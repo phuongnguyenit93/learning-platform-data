@@ -1,0 +1,1062 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng và Phân loại bảo trì phần mềm"
+    questions:
+      - index: 0
+        question: "Sau khi phần mềm được đưa vào sử dụng, những nguồn thay đổi nào khiến công việc bảo trì tiếp tục phát sinh?"
+        knowledge: "Các định luật tiến hóa phần mềm của Lehman (Continuing Change, Increasing Complexity) và các nguồn phát sinh bảo trì sau phát hành: lỗi ẩn trong sản xuất, thay đổi quy định/nghiệp vụ, biến động môi trường hạ tầng/phụ thuộc ngoài, nhu cầu tối ưu hiệu năng và suy giảm cấu trúc mã theo thời gian."
+        answer: |
+          **Trả lời trực diện:** Theo **các định luật tiến hóa phần mềm của Lehman** (*Continuing Change* và *Increasing Complexity*), một hệ thống thực tế chỉ ngừng thay đổi khi nó ngừng mang lại giá trị; sau ngày golive, bảo trì liên tục phát sinh từ 5 nguồn chính: **lỗi ẩn sản xuất**, **thay đổi nghiệp vụ/pháp lý**, **biến động môi trường & thư viện**, **yêu cầu hiệu năng/UX mới**, và **sự suy giảm cấu trúc mã (nợ kỹ thuật)**.
+
+          ### 5 nguồn phát sinh công việc bảo trì sau phát hành
+          - **Lỗi tiềm ẩn trong điều kiện sản xuất:** Dữ liệu biên, đồng thời (concurrency), độ trễ mạng thật hoặc kịch bản người dùng không xuất hiện ở môi trường test.
+          - **Biến động nghiệp vụ & quy định (Domain/Compliance Drift):** Luật thuế mới, chính sách giá mới, chuẩn hóa đơn điện tử mới khiến hệ thống phải thích ứng liên tục nếu không muốn trở nên lỗi thời (*Lehman's Law of Continuing Change*).
+          - **Thay đổi môi trường & phụ thuộc bên ngoài:** Nâng cấp JDK/OS, thư viện hết vòng đời (EOL), lỗ hổng CVE mới hoặc đối tác đổi API thanh toán.
+          - **Áp lực tăng trưởng tải & mở rộng tính năng:** Khi lượng dữ liệu và người dùng tăng gấp 10 lần, các truy vấn hoặc kiến trúc ban đầu bắt đầu nghẽn cổ chai.
+          - **Độ phức tạp tăng dần theo thời gian (*Increasing Complexity*):** Mỗi bản vá vội vàng làm kiến trúc mất dần cấu trúc sạch ban đầu, buộc phải bỏ công tái cấu trúc phòng ngừa.
+
+          ### Ví dụ minh họa
+          Một hệ thống tính lương vận hành ổn định suốt 12 tháng vẫn phát sinh cùng lúc 3 đầu việc bảo trì ở đầu năm mới: vá lỗi làm tròn thuế thu nhập (lỗi ẩn), cập nhật mức giảm trừ gia cảnh mới (thay đổi quy định) và nâng cấp driver PostgreSQL để tương thích TLS mới trên cloud (biến động hạ tầng).
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tư duy dự án (Project vs Product Mindset):** Nhiều ứng viên coi "bảo trì" chỉ là *đi sửa bug* sau khi xong dự án. Thực tế trong vòng đời phần mềm, **60–80% tổng chi phí** nằm ở giai đoạn sau golive, và phần lớn trong đó là **thích ứng + cải tiến** chứ không chỉ sửa lỗi!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt bảo trì sửa lỗi, thích ứng, cải tiến và phòng ngừa qua những tình huống sản xuất cụ thể như thế nào?"
+        knowledge: "Phân loại 4 dạng bảo trì theo chuẩn IEEE/ISO 14764: Corrective (khắc phục lỗi sai lệch đặc tả), Adaptive (thích nghi môi trường/hạ tầng/quy định mới), Perfective (nâng cấp tính năng, hiệu năng, khả năng dùng) và Preventive (refactor, cập nhật bảo mật, giảm nợ kỹ thuật trước khi sự cố xảy ra)."
+        answer: |
+          **Trả lời trực diện:** Theo chuẩn **IEEE/ISO 14764**, bảo trì được chia thành 4 loại dựa trên **mục đích thay đổi** và **nguồn kích hoạt**: **Corrective** (sửa sai lệch so với đặc tả), **Adaptive** (thích nghi với thay đổi môi trường/luật lệ), **Perfective** (nâng cao giá trị/hiệu năng/tính năng cho người dùng) và **Preventive** (tăng sức khỏe nội tại trước khi lỗi xảy ra).
+
+          ### Bảng so sánh 4 loại bảo trì kèm tình huống sản xuất
+          | Loại bảo trì | Mục tiêu cốt lõi | Tình huống sản xuất cụ thể |
+          | --- | --- | --- |
+          | **Corrective (Sửa lỗi)** | Khắc phục hành vi sai lệch so với yêu cầu đã cam kết | Đơn hàng áp mã giảm giá bị trừ tiền âm khi khách hủy một phần sản phẩm. |
+          | **Adaptive (Thích ứng)** | Giữ hệ thống chạy đúng khi môi trường ngoài thay đổi | Nâng cấp từ Java 11 lên Java 21, chuyển cổng thanh toán VNPAY sang API v2, hoặc áp dụng mức thuế VAT mới. |
+          | **Perfective (Cải tiến)** | Bổ sung giá trị mới, tối ưu tốc độ hoặc trải nghiệm người dùng | Tối ưu API tìm kiếm từ 2 giây xuống 200 ms, thêm tính năng xuất báo cáo Excel cho kế toán. |
+          | **Preventive (Phòng ngừa)** | Giảm rủi ro tương lai và tăng khả năng bảo trì nội tại | Bổ sung bộ test đặc trưng cho module cũ, tách lớp 2.000 dòng trước khi tích hợp tính năng mới, vá CVE tiềm ẩn. |
+
+          ### Ví dụ minh họa phân loại nhanh
+          Cùng một yêu cầu nâng cấp thư viện logging:
+          - Nếu bản cũ bị crash khi chạy trên Linux mới → **Adaptive**.
+          - Nếu nâng cấp để loại bỏ lỗ hổng bảo mật chưa bị khai thác hoặc dọn deprecated API trước khi bản sau xóa → **Preventive**.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phân loại nhầm Adaptive thành Corrective:** Khi đối tác đổi API hoặc luật thuế đổi làm chức năng cũ không còn phù hợp, khách hàng hay gọi đó là "lỗi phần mềm". Cần phân biệt rạch ròi vì cách lập kế hoạch, kiểm thử hợp đồng và phân bổ ngân sách (SLA bảo hành bug vs ngân sách tiến hóa sản phẩm) hoàn toàn khác nhau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Điều tra sự cố, Sửa lỗi và Khôi phục dịch vụ"
+    questions:
+      - index: 0
+        question: "Khi người dùng báo chức năng chạy sai, bạn sẽ thu thập bằng chứng nào trước khi quyết định nguyên nhân là lỗi mã nguồn?"
+        knowledge: "Quy trình phân loại sự cố (Incident Triage) và xác minh tái hiện: đối chiếu hành vi mong đợi theo tài liệu/hợp đồng, thu thập phiên bản ứng dụng, thông số đầu vào, dữ liệu trạng thái, log/trace, cấu hình môi trường và phân biệt lỗi mã nguồn với lỗi dữ liệu, cấu hình hoặc hiểu sai nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Trước khi kết luận là lỗi mã nguồn và lao vào sửa code, ta phải thực hiện **Incident Triage** để thu thập bộ bằng chứng đối chứng gồm: **hành vi kỳ vọng theo spec**, **phiên bản build & cấu hình môi trường**, **đầu vào + trạng thái dữ liệu tại thời điểm lỗi**, và **log/trace gắn `correlationId`**, nhằm loại trừ lỗi dữ liệu, cấu hình hay hiểu nhầm nghiệp vụ.
+
+          ### 4 nhóm bằng chứng bắt buộc thu thập khi Triage
+          - **1. Ngữ cảnh định danh (Who / When / Version):** Thời điểm chính xác (kèm múi giờ), môi trường (prod/staging), phiên bản ứng dụng/container đang chạy, `userId`/`tenantId` và `requestId`/`traceId`.
+          - **2. Đầu vào & Trạng thái hệ thống:** Payload request, ảnh chụp màn hình/thao tác từng bước của người dùng, và trạng thái bản ghi trong DB tại thời điểm xảy ra (ví dụ đơn hàng đã ở trạng thái `CANCELLED` trước đó chưa?).
+          - **3. Dấu vết thực thi (Logs & Metrics):** Stacktrace đầy đủ trong log có cấu trúc, bản ghi distributed trace qua các service liên quan và các sự kiện deploy/đổi cấu hình gần nhất.
+          - **4. Đối chiếu đặc tả (Expected vs Actual):** Kiểm tra tài liệu nghiệp vụ/API contract xem hành vi đó thực sự sai đặc tả hay do người dùng kỳ vọng khác quy tắc đã thống nhất.
+
+          ### Ví dụ minh họa
+          Khách hàng báo *"Thanh toán thành công nhưng đơn không chuyển trạng thái"*: trước khi sửa code `OrderService`, kiểm tra `traceId` phát hiện webhook từ cổng thanh toán bị **firewall chặn IP mới** (lỗi hạ tầng) hoặc bị **chậm 30 giây** sau thời điểm khách chụp màn hình (lỗi đồng bộ trạng thái), hoàn toàn không phải lỗi logic code.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phổ biến của dev mới:** Mở thẳng IDE đọc code đoán mò khi chưa xác minh được phiên bản đang chạy trên production hoặc chưa xem log thực tế — rất dễ "sửa nhầm một lỗi không tồn tại" hoặc tạo ra lỗi mới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt mức độ nghiêm trọng của sự cố với mức độ ưu tiên xử lý dựa trên những yếu tố nào?"
+        knowledge: "Khác biệt giữa Severity (tác động kỹ thuật/nghiệp vụ lên hệ thống, mất dữ liệu, gián đoạn dịch vụ) và Priority (tính khẩn cấp xử lý dựa trên số lượng người dùng ảnh hưởng, SLA, tồn tại phương án tạm thời workaround và chi phí cơ hội kinh doanh)."
+        answer: |
+          **Trả lời trực diện:** **Severity (Mức độ nghiêm trọng)** đo **tác động kỹ thuật/nghiệp vụ** của lỗi lên hệ thống, còn **Priority (Mức độ ưu tiên)** quyết định **thứ tự và tốc độ phải xử lý** dựa trên tần suất người dùng gặp phải, cam kết SLA, có phương án thay thế tạm thời (*workaround*) hay không và thiệt hại kinh doanh tại thời điểm đó.
+
+          ### Bảng so sánh Severity vs Priority kèm ma trận tình huống
+          | Tình huống thực tế | Severity | Priority | Giải thích |
+          | --- | --- | --- | --- |
+          | Lỗi làm sập hoàn toàn luồng thanh toán ở trang chủ | **High / Critical** | **P0 (Khẩn cấp)** | Ảnh hưởng toàn bộ doanh thu và người dùng, không có workaround. |
+          | Lỗi crash khi xuất báo cáo năm cũ của một định dạng legacy hiếm gặp, đã có nút xuất CSV thay thế | **High** (crash chức năng) | **P2 / P3 (Trung bình)** | Tác động kỹ thuật nặng nhưng rất ít người dùng gặp và đã có workaround. |
+          | Sai chính tả tên thương hiệu công ty hoặc logo bị méo trên trang khuyến mãi chiến dịch lớn | **Low** (lỗi giao diện nhẹ) | **P1 (Cao)** | Không hỏng logic nhưng ảnh hưởng trực tiếp uy tín/chiến dịch ngay lúc chạy quảng cáo. |
+
+          ### Các yếu tố quyết định Priority khi điều phối bảo trì
+          - **Số lượng người dùng / giao dịch bị ảnh hưởng** và mức độ trọng yếu của phân khúc khách hàng (VIP/SLA).
+          - **Khả năng dùng workaround** an toàn trong lúc chờ bản vá.
+          - **Rủi ro lan rộng** (lỗi có đang tiếp tục làm hỏng dữ liệu hay rò rỉ bảo mật từng phút không?).
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Điểm hay bị hỏi xoáy:** Ai là người chốt từng chỉ số? Thông thường **kỹ sư/QA** đánh giá khách quan **Severity** (mức độ hỏng hóc hệ thống), còn **Product Owner / Incident Commander** phối hợp kỹ thuật quyết định **Priority** (nguồn lực và thứ tự xử lý theo tác động kinh doanh).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một lỗi chỉ xuất hiện trên môi trường sản xuất, bạn sẽ xây dựng các bước tái hiện mà không làm lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Kỹ thuật tái hiện lỗi production an toàn: trích xuất thông tin ngữ cảnh tối thiểu (tham số cấu hình, trạng thái biên, trình tự gọi) qua correlation ID, tạo dữ liệu tổng hợp hoặc ẩn danh/che lọc PII (data masking/anonymization) trước khi đưa vào môi trường tái hiện cô lập."
+        answer: |
+          **Trả lời trực diện:** Tuyệt đối **không** sao chép nguyên dump cơ sở dữ liệu sản xuất chứa thông tin nhạy cảm (PII, số thẻ, mật khẩu) về máy cá nhân hay staging; thay vào đó, ta **trích xuất cấu trúc trạng thái và chuỗi sự kiện tối thiểu** qua `correlationId`, rồi dựng **dữ liệu tổng hợp (synthetic) hoặc đã ẩn danh hóa (masked/anonymized)** để tái hiện trong môi trường cô lập.
+
+          ### Quy trình 4 bước tái hiện an toàn không lộ dữ liệu nhạy cảm
+          1. **Khoanh vùng mẫu hình dữ liệu gây lỗi (Pattern Extraction):** Xem log/metrics/telemetry để tìm *đặc điểm cấu trúc* gây lỗi (ví dụ: tên khách dài 120 ký tự Unicode NFD, đơn hàng có 0 sản phẩm nhưng có phí ship, mã giảm giá hết hạn đúng nửa đêm UTC) thay vì nhìn vào giá trị PII thật.
+          2. **Ẩn danh hóa / Tạo dữ liệu giả tương đương (Masking & Synthetic Seed):** Thay tên, email, CCCD, số tài khoản bằng giá trị giả nhưng **giữ nguyên các thuộc tính biên** (độ dài, định dạng, nullability, phân phối dữ liệu, khóa ngoại).
+          3. **Đồng bộ cấu hình & trạng thái môi trường:** Khớp phiên bản code (Git commit SHA), biến môi trường/feature flag, tham số JVM/DB và thứ tự gọi API từ trace sản xuất.
+          4. **Khóa thành ca kiểm thử tự động:** Viết ngay test tái hiện trên môi trường dev/CI dùng dữ liệu tổng hợp đó.
+
+          ### Ví dụ minh họa
+          Thay vì copy bản ghi khách hàng `"Nguyễn Văn Bảo - CCCD 079090... - Số dư 452.100.320"` về local, kỹ sư chỉ trích mẫu đặc trưng biên: `fullName = "Test User " + "ă".repeat(50)`, `balance = 452100320.00`, `currency = "VND"` trong fixture test ẩn danh.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy rò rỉ gián tiếp từ log hoặc trace:** Đảm bảo log sản xuất đã che lọc token/mật khẩu/PII trước khi cấp quyền xem cho đội phát triển; việc copy log chứa JWT token hay payload thẻ tín dụng về ticket Jira cũng là vi phạm bảo mật nghiêm trọng!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng nhật ký, chỉ số vận hành và lịch sử thay đổi để thu hẹp nguyên nhân gốc của sự cố ra sao?"
+        knowledge: "Kỹ thuật khoanh vùng nguyên nhân gốc (Root Cause Isolation) bằng ba trụ cột quan sát và lịch sử: đối chiếu mốc thời gian tăng tỷ lệ lỗi/độ trễ trên metrics với sự kiện deploy/đổi cấu hình gần nhất, lần theo distributed trace và log có cấu trúc để xác định thành phần lỗi."
+        answer: |
+          **Trả lời trực diện:** Để thu hẹp nguyên nhân gốc nhanh chóng giữa hàng chục dịch vụ, ta kết hợp **3 trục đối chiếu theo dòng thời gian**: dùng **Metrics** định vị thời điểm và thành phần bất thường, đối chiếu **Lịch sử thay đổi (Deploy/Config/Feature Flag)** xem gì vừa biến động ngay trước mốc đó, và dùng **Distributed Trace + Structured Logs** chui sâu tới đúng dòng code/truy vấn gây lỗi.
+
+          ### Quy trình thu hẹp từ rộng xuống hẹp
+          1. **Metrics (Định vị *Khi nào* & *Ở đâu*):** Kiểm tra 4 Golden Signals (Latency, Traffic, Errors, Saturation) — lỗi tăng đột biến ở một service, một endpoint, một phiên bản container, hay toàn bộ cụm DB?
+          2. **Change History (Tìm *Gì vừa thay đổi?*):** Chồng lớp mốc thời gian lỗi bắt đầu (`T0`) với lịch sử deploy Git, thay đổi config/feature flag, certificate hết hạn, hoặc cron job chạy vào khung giờ `T0` (vì phần lớn sự cố prod xuất phát từ một thay đổi gần đó).
+          3. **Distributed Trace & Structured Logs (Tìm *Tại sao?*):** Lấy `traceId` của một request lỗi để xem span nào chậm/fail (DB timeout, downstream 502, OOM), rồi lọc structured logs theo `traceId` và `errorCode` để đọc chính xác thông số đầu vào và stacktrace.
+
+          ### Ví dụ minh họa
+          Tại `14:05`, metric `5xx` của `checkout-service` vọt từ `0.1%` lên `18%`:
+          - Đối chiếu Change History: có PR bật feature flag `new-tax-engine` lúc `14:03` (deploy code từ 2 ngày trước nhưng mới bật flag).
+          - Lọc log theo `featureFlag=new-tax-engine` + `level=ERROR`: thấy `NullPointerException` cho các đơn hàng có `provinceCode=null` (khách quốc tế).
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy nhầm tương quan (Correlation) thành nguyên nhân (Causation):** Nếu không có thay đổi code nhưng metric Traffic tăng gấp 5 lần đúng lúc 14:05 (flash sale), nguyên nhân gốc có thể là thiếu connection pool hoặc nghẽn khóa bảng DB chứ không phải bản deploy từ 3 ngày trước.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong quá trình xử lý sự cố khẩn cấp, bạn sẽ cân bằng tốc độ khôi phục dịch vụ với việc xác minh độ đúng của bản sửa như thế nào?"
+        knowledge: "Nguyên tắc Incident Response tách biệt khôi phục (mitigation: rollback, tắt feature flag, tăng tài nguyên) khỏi sửa lỗi triệt để (remediation): ưu tiên ổn định dịch vụ nhanh nhất, sau đó vẫn bắt buộc giữ cổng kiểm tra tối thiểu (smoke/regression test, peer review) cho bản hotfix."
+        answer: |
+          **Trả lời trực diện:** Nguyên tắc vàng là **tách bạch hai pha**: ưu tiên **Khôi phục dịch vụ nhanh nhất (Mitigation)** bằng các biện pháp an toàn sẵn có (rollback, tắt feature flag, giới hạn tải) để cầm máu trước, sau đó mới phát triển **bản sửa triệt để (Remediation/Hotfix)** đi qua các **cổng kiểm tra tối thiểu bắt buộc** (peer review + regression test) chứ không bao giờ bỏ qua kiểm thử để đẩy code vội lên production.
+
+          ### So sánh hai pha trong xử lý sự cố khẩn cấp
+          | Pha | Mục tiêu | Hành động tiêu biểu | Yêu cầu an toàn |
+          | --- | --- | --- | --- |
+          | **1. Mitigation (Giảm nhẹ / Khôi phục)** | Đưa SLA về ngưỡng ổn định trong vài phút | Rollback bản deploy vừa xong, tắt kill-switch/feature flag, scale out tạm, bật circuit breaker | Thao tác đã được diễn tập sẵn, đảo ngược tức thì |
+          | **2. Remediation (Sửa lỗi triệt để)** | Sửa đúng nguyên nhân gốc bằng bản hotfix | Viết test tái hiện lỗi, sửa code trên nhánh hotfix, merge về cả nhánh release lẫn main | **Bắt buộc** có peer review + CI build + smoke/regression test tối thiểu |
+
+          ### Ví dụ minh họa
+          Khi bản v2.4 gây lỗi tính phí giao hàng lúc cao điểm:
+          - **Phút T+3:** Tắt feature flag `v2_shipping_calc` (hoặc rollback về v2.3) → hệ thống ổn định lại ngay trong 2 phút.
+          - **Phút T+45:** Đội phát triển bình tĩnh viết unit test tái hiện ca biên gây lỗi, chạy qua CI, review bởi 1 senior và canary deploy bản hotfix v2.4.1 mà không gặp áp lực làm hỏng thêm hệ thống.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Sửa nóng trực tiếp trên server / tắt toàn bộ CI để đẩy hotfix":** Trong lịch sử vận hành, rất nhiều sự cố lớn trở nên thảm họa cấp độ 2 vì bản hotfix vội vàng không qua review/CI lại gây ra lỗi cú pháp hoặc sập toàn hệ thống nặng hơn lỗi ban đầu!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định trường hợp nào nên rollback phiên bản gần nhất và trường hợp nào cần một bản hotfix mới ra sao?"
+        knowledge: "Tiêu chí quyết định Rollback vs Roll-forward (Hotfix): ưu tiên rollback khi lỗi mới xuất hiện ngay sau release và dữ liệu/schema còn tương thích ngược; chọn hotfix khi bản mới đã kèm migration không thể đảo ngược, lỗi tồn tại từ lâu hoặc chi phí rollback rủi ro hơn tiến lên."
+        answer: |
+          **Trả lời trực diện:** Ta ưu tiên **Rollback** khi lỗi mới phát sinh do chính bản vừa phát hành và dữ liệu/schema vẫn **tương thích ngược** với phiên bản cũ; ngược lại, ta phải chọn **Roll-forward (Hotfix)** khi bản mới đã tạo ra dữ liệu/migration **không thể đảo ngược**, lỗi đã tồn tại qua nhiều bản phát hành trước đó, hoặc việc rollback sẽ làm mất/hỏng dữ liệu mới sinh ra.
+
+          ### Bảng tiêu chí quyết định Rollback vs Hotfix (Roll-forward)
+          | Tiêu chí | Chọn Rollback (Quay lui) | Chọn Hotfix (Tiến lên) |
+          | --- | --- | --- |
+          | **Nguồn gốc lỗi** | Lỗi hồi quy mới xuất hiện ngay sau lần deploy gần nhất | Lỗi tiềm ẩn đã tồn tại từ nhiều phiên bản trước |
+          | **Tương thích Schema & Dữ liệu** | Schema dùng *Expand-and-Contract* (code cũ vẫn đọc/ghi bình thường trên DB mới) | Migration đã xóa cột, đổi định dạng dữ liệu mới khiến code cũ crash hoặc ghi sai |
+          | **Dữ liệu phát sinh sau deploy** | Không có thay đổi ngữ nghĩa dữ liệu không đọc lại được | Bản mới đã ghi nhiều giao dịch định dạng mới nếu quay lui sẽ gãy |
+          | **Thời gian thực hiện** | Nhanh (1–5 phút bằng image cũ / Helm / Blue-Green) | Cần thời gian viết sửa, chạy CI và kiểm chứng bản mới |
+
+          ### Ví dụ minh họa
+          - **Nên Rollback:** Deploy v1.8 làm CPU tăng 100% do vòng lặp retry mới, DB chưa đổi schema destructive → chuyển traffic ngay về v1.7.
+          - **Nên Hotfix:** Lỗi tính thuế sai đã tồn tại từ 3 tháng trước (rollback về v1.7 vẫn sai!), hoặc v1.8 đã tách xong bảng mới và ghi 10.000 giao dịch mới mà v1.7 không hiểu → giữ v1.8 và tung hotfix v1.8.1 (hoặc script bù dữ liệu).
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cách để luôn giữ được quyền Rollback an toàn:** Thiết kế DB migration theo mẫu **Expand-and-Contract** (chỉ *thêm* cột/bảng mới ở bản N, chưa xóa cột cũ) và kiểm chứng khả năng chạy song song giữa code N-1 và schema N trước khi phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Sau khi hệ thống ổn định, bạn sẽ tổ chức phân tích nguyên nhân gốc để ngăn lỗi tái diễn mà không quy trách nhiệm cá nhân như thế nào?"
+        knowledge: "Văn hóa Blameless Postmortem và phân tích hệ thống (5 Whys / Fishbone): tập trung vào dòng thời gian sự cố, lỗ hổng trong kiểm thử/giám sát/quy trình phát hành và đề xuất hành động phòng ngừa có người phụ trách và hạn hoàn thành rõ ràng."
+        answer: |
+          **Trả lời trực diện:** Ta tổ chức buổi **Blameless Postmortem** (hậu kiểm không đổ lỗi cá nhân) dựa trên giả định mọi kỹ sư đều hành động với thiện chí từ thông tin họ có tại thời điểm đó; trọng tâm phân tích là **lỗ hổng của hệ thống, công cụ và quy trình** (vì sao lỗi lọt qua CI, review và giám sát?) để tạo ra các **hành động phòng ngừa cụ thể có người phụ trách và thời hạn**.
+
+          ### Cấu trúc một buổi Blameless Postmortem hiệu quả
+          1. **Tóm tắt tác động & Dòng thời gian sự kiện (Timeline):** Ghi trung thực theo mốc thời gian (`T+0` phát sinh, `T+12m` phát hiện, `T+20m` khôi phục) dựa trên log, không suy diễn cảm tính.
+          2. **Phân tích nguyên nhân hệ thống (5 Whys / Swiss Cheese Model):** Thay vì dừng ở *"Dev A quên kiểm tra null"*, hỏi tiếp:
+             - Vì sao thiếu unit test ca biên này không bị phát hiện lúc review?
+             - Vì sao staging không có dữ liệu mẫu tương ứng?
+             - Vì sao canary 5% không có cảnh báo tự rollback?
+          3. **Hành động khắc phục & phòng ngừa (Action Items):** Mỗi mục phải gắn rõ **loại hành động** (thêm regression test, thêm rule kiểm tra tĩnh CI, thêm cảnh báo phân khúc, tự động hóa rollback), **owner** và **due date** theo dõi vào backlog sprint.
+
+          ### Ví dụ minh họa (5 Whys không đổ lỗi)
+          - *Lỗi:* Production sập do deploy thiếu biến môi trường `PAYMENT_SECRET`.
+          - *Không đổ lỗi:* Không khiển trách người copy cấu hình, mà bổ sung **startup configuration validation** (ứng dụng fail-fast ngay lúc khởi động ở staging nếu thiếu biến bắt buộc) và quản lý cấu hình bằng template đồng bộ trong GitOps.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Action item chung chung kiểu 'Nhắc nhở anh em cẩn thận hơn'":** "Cẩn thận hơn" không phải là giải pháp kỹ thuật và lỗi chắc chắn sẽ lặp lại! Mọi postmortem tốt phải kết thúc bằng hàng rào tự động hóa (automated test, linter, alert, canary gate).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ định nghĩa tiêu chí đóng một báo cáo lỗi để bảo đảm đã kiểm chứng bản sửa và ghi nhận các rủi ro còn lại như thế nào?"
+        knowledge: "Tiêu chí hoàn tất vòng đời xử lý lỗi (Bug Closure Criteria): xác nhận bản sửa được kiểm chứng trên môi trường đích bằng test hồi quy tự động mới bổ sung, cập nhật trạng thái giám sát sản xuất và ghi nhận rõ các giới hạn, nợ kỹ thuật hay tác vụ phòng ngừa tiếp theo."
+        answer: |
+          **Trả lời trực diện:** Một báo cáo lỗi chỉ được đóng khi đáp ứng đủ **Definition of Done cho Bug Fix**: mã sửa đã được **merge và kiểm chứng thực tế trên môi trường đích**, có **test hồi quy tự động khóa vĩnh viễn lỗi đó**, chỉ số giám sát sản xuất ổn định sau deploy, và mọi rủi ro tồn dư hay việc làm sạch dữ liệu đã được tách thành ticket theo dõi.
+
+          ### Checklist Tiêu chí đóng Bug (Bug Closure Criteria)
+          - **1. Xác minh bản sửa & Test hồi quy tự động:** Có bài kiểm thử tái hiện đúng lỗi gốc (đã fail trước khi sửa, pass sau khi sửa) nằm trong bộ CI để chặn tái phát; QA/người báo lỗi xác nhận trên môi trường tương đồng production.
+          - **2. Theo dõi sau phát hành (Production Verification):** Với lỗi production, kiểm tra log/metrics/alert sau thời gian ủ đủ lớn (ví dụ 24 giờ hoặc qua chu kỳ batch) xác nhận lỗi không còn xuất hiện và không sinh lỗi phụ.
+          - **3. Xử lý dữ liệu bị ảnh hưởng (Data Backfill / Cleanup):** Nếu lỗi trước đó đã tạo ra bản ghi sai trong DB, đã chạy xong script đối soát/khắc phục dữ liệu.
+          - **4. Ghi nhận nguyên nhân & Tác vụ phòng ngừa còn lại:** Liên kết PR sửa lỗi, ghi tóm tắt root cause vào ticket, và mở ticket riêng (linked issue) nếu cần refactor thêm nợ kỹ thuật hay hoàn tất postmortem.
+
+          ### Ví dụ minh họa
+          Khi đóng ticket lỗi làm tròn tiền chiết khấu: trên ticket phải đính kèm link PR chứa unit test `DiscountRoundingRegressionTest`, xác nhận đã chạy script đối soát 142 đơn hàng bị lệch hôm qua, và link sang ticket nợ kỹ thuật tách logic tính giá sang thư viện dùng chung.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đóng ticket ngay khi vừa bấm `Merge PR`:** Code mới merge vào `main` chưa hề được deploy lên production hoặc chưa qua chu kỳ chạy thật vẫn có thể gặp khác biệt cấu hình môi trường; hãy tách rõ trạng thái `Resolved / In Staging` với `Closed / Verified in Production`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo trì thích ứng, Cải tiến và Phòng ngừa"
+    questions:
+      - index: 0
+        question: "Khi một thay đổi nghiệp vụ mới làm hành vi cũ không còn phù hợp, bạn sẽ phân biệt bảo trì thích ứng với sửa lỗi như thế nào?"
+        knowledge: "Phân biệt chuẩn mực đánh giá giữa Corrective và Adaptive/Perfective: hành vi cũ từng khớp đúng yêu cầu tại thời điểm phát hành thì không phải lỗi mã nguồn; việc điều chỉnh để đáp ứng luật lệ, quy trình hoặc môi trường nghiệp vụ mới thuộc bảo trì thích ứng/cải tiến."
+        answer: |
+          **Trả lời trực diện:** Mốc phân biệt cốt lõi là **bản đặc tả hợp lệ tại thời điểm tính năng được nghiệm thu**: nếu hành vi cũ từng hoạt động đúng 100% theo quy định/yêu cầu lúc phát hành nhưng nay trở nên lạc hậu vì luật lệ, chính sách hoặc môi trường mới, đó là **bảo trì thích ứng/cải tiến (Adaptive/Perfective)** chứ **không phải sửa lỗi (Corrective)**.
+
+          ### Bảng đối chiếu Sửa lỗi (Corrective) vs Thích ứng (Adaptive)
+          | Tiêu chí | Bảo trì sửa lỗi (Corrective) | Bảo trì thích ứng (Adaptive) |
+          | --- | --- | --- |
+          | **So với spec ban đầu** | Code chạy sai với tài liệu đặc tả đã chốt | Code chạy đúng spec cũ, nhưng spec cũ đã bị thay thế bởi bối cảnh mới |
+          | **Ví dụ điển hình** | Tính sai 8% VAT thành 80% do lỗi dấu phẩy | Nhà nước đổi thuế VAT từ 8% lên 10% từ ngày 01/01 |
+          | **Cách xử lý lịch sử** | Có thể cần sửa/bù lại dữ liệu quá khứ bị tính sai | **Bảo toàn dữ liệu lịch sử cũ** (hóa đơn trước 01/01 vẫn giữ 8%), chỉ áp quy tắc mới theo ngày hiệu lực |
+          | **Quản trị dự án** | Bug fix (SLA bảo hành / xử lý khẩn nếu nghiêm trọng) | Change Request / Backlog tiến hóa có kế hoạch, nghiệm thu theo yêu cầu mới |
+
+          ### Ví dụ minh họa
+          Một hệ thống hóa đơn điện tử ban hành năm 2023 dùng mẫu XML Thông tư cũ; năm 2026 cơ quan thuế bắt buộc trường định danh mới → đây là **Adaptive Maintenance**, đòi hỏi thiết kế bảng quy tắc theo `effectiveFromDate` để không làm sai lệch chứng từ đã ký từ năm 2023–2025.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy sửa đè quy tắc mới lên dữ liệu cũ:** Nếu nhầm Adaptive thành bug fix rồi sửa thẳng logic tính toán cũ mà không gắn ngày hiệu lực (*effective dating*), việc mở lại hoặc tính lại đơn hàng lịch sử sẽ làm sai sổ sách kế toán!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá tác động của việc nâng phiên bản hệ điều hành, thư viện hoặc API bên ngoài đến một hệ thống đang vận hành ra sao?"
+        knowledge: "Phân tích tương thích khi nâng cấp phụ thuộc ngoài (Dependency Upgrade Impact): rà soát release notes/breaking changes, API bị loại bỏ (deprecated), thay đổi hành vi ngầm, yêu cầu runtime/ABI, phạm vi sử dụng trong mã nguồn và kiểm thử trên môi trường tương đồng production."
+        answer: |
+          **Trả lời trực diện:** Khi nâng cấp OS, runtime (JDK) hoặc thư viện/API ngoài, ta đánh giá tác động theo 4 lớp từ tĩnh đến động: **đọc changelog/breaking changes & deprecation**, **quét phạm vi sử dụng thực tế trong codebase**, **kiểm tra tương thích runtime/ABI/hành vi ngầm**, và **chạy thử nghiệm trên môi trường giống production (kể cả canary)**.
+
+          ### Quy trình đánh giá tác động nâng cấp phụ thuộc
+          1. **Rà soát tài liệu phát hành (Release Notes & Migration Guide):** Tìm các mục *Breaking Changes*, API bị xóa (`forRemoval = true`), thay đổi giá trị mặc định (ví dụ timeout mặc định, TLS protocol, chuẩn mã hóa ký tự), và yêu cầu phiên bản nền tối thiểu (ví dụ cần JDK 17+ hoặc glibc mới).
+          2. **Định vị vùng ảnh hưởng trong mã nguồn:** Dùng công cụ tĩnh (`jdeps`, IDE call hierarchy, `grep`) xem ứng dụng gọi trực tiếp những hàm nào sắp thay đổi, đồng thời kiểm tra xung đột bắc cầu với các thư viện anh em.
+          3. **Phát hiện thay đổi hành vi ngầm (Behavioral Drift):** Những thay đổi không gây lỗi biên dịch (như Jackson đổi cách serialize ngày tháng, thư viện HTTP đổi retry policy, OS mới đổi danh sách font hệ thống).
+          4. **Kiểm chứng trên Staging + Canary:** Chạy bộ regression test, performance benchmark (kiểm tra latency/RAM) và quan sát metric sau deploy từng phần.
+
+          ### Ví dụ minh họa
+          Trước khi nâng container từ Ubuntu 20.04 lên 24.04 và Java 11 lên 21: chạy `jdeps --jdk-internals` phát hiện 1 thư viện PDF cũ dùng API nội bộ JDK, đồng thời kiểm tra ảnh hưởng thay đổi gói font tiếng Việt khi render báo cáo trên OS mới.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Compile xanh là xong":** Phần lớn sự cố nâng cấp thư viện/OS không chết ở bước `javac` mà chết ở **hành vi mặc định thay đổi lúc chạy** (connection pool, TLS 1.3, timezone/locale OS, reflection bị chặn ở Java 17+)!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một giao thức tích hợp bị ngừng hỗ trợ, bạn sẽ lập lộ trình thay thế mà vẫn bảo vệ các khách hàng hiện hữu như thế nào?"
+        knowledge: "Chiến lược chuyển đổi giao thức không gián đoạn (Strangler / Adapter Pattern + Dual-support): trừu tượng hóa giao thức sau lớp adapter, hỗ trợ chạy song song giao thức cũ và mới trong cửa sổ chuyển tiếp, thông báo deprecation có lộ trình và đo lường lưu lượng còn lại trước khi tắt hẳn."
+        answer: |
+          **Trả lời trực diện:** Để thay thế một giao thức sắp ngừng hỗ trợ (như SOAP/XML sang REST/JSON hoặc TLS 1.1 sang TLS 1.3) mà không làm gãy khách hàng hiện hữu, ta áp dụng chiến lược **trừu tượng hóa qua Adapter + hỗ trợ song song (Dual-Support Window) + lộ trình Deprecation có đo lường lưu lượng**.
+
+          ### Lộ trình chuyển đổi 4 giai đoạn an toàn
+          1. **Cô lập giao thức sau lớp Adapter (Decoupling):** Đưa phần dịch mã giao thức cũ/mới ra lớp Adapter ở rìa hệ thống để logic nghiệp vụ lõi chỉ làm việc với một mô hình domain thống nhất, không bị nhân đôi code nghiệp vụ.
+          2. **Chạy song song & So sánh (Dual-Support / Shadow Verification):** Mở cổng giao thức mới chạy song song với giao thức cũ; kiểm chứng độ tương đương dữ liệu qua shadow traffic hoặc tập khách hàng thử nghiệm (pilot).
+          3. **Thông báo Deprecation theo mốc thời gian (Sunset Policy):** Gửi thông báo kèm tài liệu chuyển đổi, header cảnh báo (`Deprecation` / `Sunset`), và hỗ trợ kỹ thuật cho khách hàng lớn; cung cấp môi trường sandbox cho đối tác test trước.
+          4. **Đo lường lưu lượng còn lại trước khi tắt hẳn (Decommission Gate):** Gắn metric đếm số request còn gọi giao thức cũ theo từng `clientId` để nhắc trực tiếp các đối tác chậm trễ; chỉ ngắt giao thức cũ khi lưu lượng về `0` (hoặc qua mốc hạn chót đã thống nhất).
+
+          ### Ví dụ minh họa
+          Khi nâng cấp cổng thanh toán từ API v1 (XML ký SHA-1) sang v2 (REST JSON HMAC-SHA256): giữ cả hai endpoint sau cùng `PaymentGatewayService` trong 6 tháng, theo dõi metric `api_requests_total{version="v1", partner_id="..."}` để hỗ trợ 3 đối tác cuối cùng nâng cấp xong trước ngày tắt v1.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tắt theo lịch cứng mà không đo traffic thực tế:** Nếu chỉ ghi ngày hết hạn trong email mà không gắn telemetry theo `partner_id`, tới ngày tắt vẫn có thể làm sập một khách hàng lớn chưa đọc thông báo!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt cải tiến trải nghiệm hoặc hiệu năng với công việc phòng ngừa rủi ro kỹ thuật qua những tiêu chí nào?"
+        knowledge: "Tiêu chí phân biệt Perfective (mang lại giá trị trực tiếp thấy được cho người dùng cuối như tốc độ, tính năng tiện ích) và Preventive (tăng khả năng bảo trì, kiểm thử, độ tin cậy nội tại nhằm giảm xác suất sự cố và chi phí sửa đổi trong tương lai)."
+        answer: |
+          **Trả lời trực diện:** Điểm phân biệt chính nằm ở **đối tượng hưởng lợi trực tiếp và thời điểm giá trị xuất hiện**: **Cải tiến (Perfective)** tạo ra **giá trị hữu hình ngay cho người dùng/kinh doanh** (nhanh hơn, dễ dùng hơn, thêm tiện ích), còn **Phòng ngừa (Preventive)** đầu tư vào **sức khỏe nội tại của hệ thống** (dễ sửa, dễ test, an toàn hơn) để ngăn sự cố và giảm chi phí bảo trì về sau.
+
+          ### Bảng tiêu chí phân biệt Perfective vs Preventive
+          | Tiêu chí | Bảo trì Cải tiến (Perfective) | Bảo trì Phòng ngừa (Preventive) |
+          | --- | --- | --- |
+          | **Người thụ hưởng trực tiếp** | Người dùng cuối, khách hàng, bộ phận kinh doanh | Đội kỹ thuật, vận hành và độ ổn định dài hạn của hệ thống |
+          | **Giá trị quan sát được** | Thấy ngay (giảm thời gian tải trang, thêm bộ lọc tìm kiếm, tối ưu UX) | Ngầm bên trong (không đổi hành vi ngoài, nhưng giảm rủi ro sập hoặc chậm sửa lỗi) |
+          | **Động lực ưu tiên** | Tăng chuyển đổi, năng suất người dùng, đáp ứng nhu cầu mới | Ngăn rủi ro bảo mật (CVE), loại bỏ điểm nghẽn, bảo toàn tốc độ phát triển bền vững |
+          | **Ví dụ cụ thể** | Thêm index/cache để API tìm kiếm giảm từ 3s xuống 150ms; xuất thêm cột báo cáo | Bổ sung ArchUnit gate, viết test cho legacy code, nâng thư viện trước khi EOL |
+
+          ### Ví dụ minh họa
+          - Tối ưu truy vấn DB giúp màn hình thu ngân phản hồi nhanh gấp 5 lần → **Perfective** (cải thiện trực tiếp trải nghiệm).
+          - Bổ sung cơ chế tự động quay vòng khóa mật mã hoặc tách class 3.000 dòng khó đọc trước khi nó gây bug → **Preventive** (giảm xác suất sự cố tương lai).
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Ranh giới thực tế đôi khi giao thoa (ví dụ tối ưu truy vấn):** Nếu tối ưu một truy vấn chậm vì nó sắp làm nghẽn CPU sập DB vào mùa cao điểm dù người dùng hiện tại chưa phàn nàn, đó mang tính **Preventive**; còn nếu tối ưu để giảm độ trễ màn hình theo phản hồi người dùng thì là **Perfective**. Khi giải trình với Product Owner, nên gắn **cả hai** với tác động kinh doanh (tránh gián đoạn doanh thu vs tăng trải nghiệm).
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân tích tác động và Tương thích thay đổi"
+    questions:
+      - index: 0
+        question: "Khi nhận yêu cầu thay đổi một tính năng cũ, bạn sẽ xác định các thành phần, giao diện và dữ liệu chịu ảnh hưởng bằng cách nào?"
+        knowledge: "Kỹ thuật Impact Analysis dựa trên truy vết phụ thuộc (Dependency & Call-graph Tracing): lần từ điểm vào giao diện/API qua các dịch vụ, sự kiện bất đồng bộ, cấu hình, công việc định kỳ (batch/cron) và bảng dữ liệu liên quan để nhận diện mọi nơi tiêu thụ hoặc chia sẻ trạng thái."
+        answer: |
+          **Trả lời trực diện:** Để không bỏ sót các nơi bị ảnh hưởng ngầm khi sửa một tính năng cũ, ta thực hiện **Impact Analysis theo luồng dữ liệu đầu-cuối (End-to-End Dependency Tracing)**: lần ngược và xuôi từ **UI/API đầu vào** → **Service/Logic** → **Sự kiện/Batch/Cấu hình** → **Bảng DB & Báo cáo hạ nguồn**.
+
+          ### Quy trình truy vết toàn diện 4 vòng
+          1. **Vòng mã nguồn & Call Graph:** Dùng IDE (*Find Usages / Call Hierarchy*), `jdeps` hoặc ArchUnit để tìm mọi class, endpoint và service phụ thuộc trực tiếp lẫn gián tiếp vào thành phần sắp sửa.
+          2. **Vòng tích hợp bất đồng bộ & Tác vụ nền:** Kiểm tra các message broker topic/queue (Kafka/RabbitMQ), webhook, và cron/batch job đọc hoặc ghi cùng thực thể dữ liệu đó (rất dễ bị bỏ sót nếu chỉ lần theo lời gọi hàm đồng bộ).
+          3. **Vòng dữ liệu & Downstream Consumers:** Kiểm tra bảng DB, view, materialized view, pipeline ETL/data warehouse hoặc hệ thống báo cáo kế toán đọc trực tiếp từ DB.
+          4. **Vòng giao diện & Đối tác ngoài:** Kiểm tra màn hình Web/Mobile app, SDK và API public đang tiêu thụ trường dữ liệu sắp thay đổi.
+
+          ### Ví dụ minh họa
+          Khi sửa logic tính trạng thái `CANCELLED` của `Order`: ngoài `OrderController` và `OrderService`, truy vết theo sự kiện `OrderCancelledEvent` và bảng `orders` phát hiện thêm `InventoryReleaseConsumer` (hoàn tồn kho), `DailyRevenueReportJob` (tính doanh thu ròng lúc 00:00) và bảng dashboard BI đều đọc cột `status` này!
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ tìm `Find Usages` trên hàm Java:** Các luồng **batch SQL**, **Kafka consumer ở repo khác** hay **file cấu hình XML/SpEL** không bao giờ hiện ra trong `Find Usages` của một method Java — luôn phải truy vết cả ở tầng **dữ liệu (bảng/cột)** và **sự kiện (event/topic)**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng ma trận tác động từ yêu cầu đến mã nguồn, kiểm thử, tài liệu và vận hành để tránh bỏ sót như thế nào?"
+        knowledge: "Lập Traceability & Impact Matrix đa chiều: ánh xạ từng thay đổi yêu cầu tới module mã nguồn, bộ kiểm thử đơn vị/tích hợp, hợp đồng API, script di trú dữ liệu, cảnh báo/dashboard giám sát, tài liệu vận hành (runbook) và bước phát hành."
+        answer: |
+          **Trả lời trực diện:** Ta lập một **Ma trận Tác động & Truy vết (Impact & Traceability Matrix)** ánh xạ từng hạng mục thay đổi yêu cầu qua 5 cột cố định (**Mã nguồn/Hợp đồng → Dữ liệu/Migration → Kiểm thử → Vận hành/Giám sát → Tài liệu/Phát hành**) để đảm bảo không sót các đầu việc phi mã nguồn trước khi ước lượng và triển khai.
+
+          ### Mẫu Ma trận Tác động đa chiều
+          | Khía cạnh | Câu hỏi kiểm tra bắt buộc | Đầu ra cụ thể cần liệt kê |
+          | --- | --- | --- |
+          | **1. Mã nguồn & Hợp đồng** | Module, API, event, config nào bị chạm? | Danh sách service/class, OpenAPI/Proto/XSD cần đổi, feature flag cần tạo |
+          | **2. Dữ liệu & Migration** | Có sửa schema, backfill dữ liệu cũ hay đổi cache format? | Script Flyway/Liquibase, ước lượng thời gian khóa bảng, xóa/đổi key Redis |
+          | **3. Kiểm thử** | Cần bổ sung/cập nhật test nào? | Unit test, Contract test, Regression suite phạm vi chịu ảnh hưởng, dữ liệu test mới |
+          | **4. Vận hành & Giám sát** | Metric, alert, dashboard, quyền IAM hay runbook có đổi? | Cảnh báo mới cho phân khúc mới, cập nhật dashboard Grafana, runbook rollback |
+          | **5. Tài liệu & Giao tiếp** | Đội/khách hàng nào cần biết? | Release notes, ADR, thông báo đối tác nếu đổi hợp đồng API |
+
+          ### Ví dụ minh họa
+          Với yêu cầu *"Thêm phương thức thanh toán Ví điện tử mới"*: ma trận chỉ ra không chỉ thêm code ở `payment-service`, mà còn phải cập nhật schema bảng `transactions`, thêm contract test webhook ví mới, thêm metric `payment_success_rate{method="ewallet"}` trên dashboard vận hành và cập nhật runbook đối soát cuối ngày cho kế toán.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy ước lượng thiếu phần Vận hành & Dữ liệu:** Trong thực tế bảo trì, thời gian viết code logic đôi khi chỉ chiếm 30%, còn 70% công sức và rủi ro lại nằm ở **data migration, hồi quy test và cập nhật cấu hình/giám sát** — ma trận tác động giúp ước lượng trung thực ngay từ đầu!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong hệ thống nhiều dịch vụ, bạn sẽ kiểm tra tương thích giữa các phiên bản khi thay đổi hợp đồng dữ liệu ra sao?"
+        knowledge: "Nguyên tắc Backward/Forward Compatibility cho triển khai độc lập (Rolling Upgrade): áp dụng kiểm thử hợp đồng (Contract Testing), schema registry và quy tắc Tolerant Reader / mở rộng cộng thêm (additive changes) để dịch vụ phiên bản cũ và mới giao tiếp an toàn song song."
+        answer: |
+          **Trả lời trực diện:** Vì trong hệ thống phân tán các dịch vụ không thể nâng cấp cùng một tích tắc (rolling upgrade), mọi thay đổi hợp đồng dữ liệu (REST/gRPC/Kafka) phải kiểm chứng **tương thích ngược và xuôi (Backward & Forward Compatibility)** bằng **quy tắc thay đổi cộng thêm (Additive)**, **Tolerant Reader**, **Schema Registry** và **Contract Testing (như Pact)**.
+
+          ### Các cơ chế đảm bảo tương thích đa phiên bản
+          - **Quy tắc mở rộng an toàn (Additive-Only Evolution):** Chỉ *thêm* trường tùy chọn (`optional`), không đổi tên/kiểu dữ liệu trường cũ, không xóa hoặc đổi nghĩa enum đang dùng (nếu cần đổi, đi qua chu kỳ Expand → Migrate Consumers → Contract).
+          - **Mẫu Tolerant Reader:** Phía tiêu thụ (Consumer) bỏ qua các trường lạ chưa biết (`FAIL_ON_UNKNOWN_PROPERTIES = false` trong Jackson) thay vì crash khi Producer thêm trường mới.
+          - **Schema Registry & Compatibility Check trên CI:** Với Avro/Protobuf/JSON Schema (Kafka), bật chế độ kiểm tra `BACKWARD` / `FULL` trên Schema Registry để chặn từ CI mọi thay đổi phá vỡ hợp đồng.
+          - **Consumer-Driven Contract Testing (CDCT / Pact):** Consumer công bố kỳ vọng tối thiểu; trước khi Producer phát hành, CI chạy xác minh hợp đồng với mọi Consumer đang hoạt động mà không cần dựng toàn bộ môi trường E2E nặng nề.
+
+          ### Ví dụ minh họa
+          Producer đổi tên trường `customerPhone` → `phoneNumber`:
+          - **Cách làm sai:** Xóa ngay `customerPhone` trong bản mới → toàn bộ Consumer cũ chưa deploy kịp bị `null`!
+          - **Cách làm đúng:** Xuất cả `customerPhone` và `phoneNumber` (additive), chạy Pact contract test xác nhận Consumer v1 vẫn pass, sau khi mọi Consumer chuyển sang `phoneNumber` mới gỡ `customerPhone` ở bản sau.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy trùng số thứ tự field trong Protobuf/Avro:** Trong Protobuf, dù bạn đã xóa một field, **tuyệt đối không được dùng lại tag number** cũ cho field mới (phải đánh dấu `reserved`) nếu không muốn message từ phiên bản cũ bị giải mã sai dữ liệu!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá ảnh hưởng của thay đổi schema cơ sở dữ liệu đến dữ liệu cũ và các tiến trình đang chạy như thế nào?"
+        knowledge: "Phân tích rủi ro Schema Migration không gián đoạn (Zero-downtime DB evolution): kiểm tra khóa bảng (table lock), chi phí backfill dữ liệu lịch sử lớn, tính tương thích giữa code cũ đang chạy song song với schema mới (mẫu Expand-and-Contract) và các báo cáo/ETL ngoài ứng dụng."
+        answer: |
+          **Trả lời trực diện:** Thay đổi schema DB là rủi ro cao nhất trong bảo trì vì vừa đụng chạm dữ liệu lịch sử vừa chạy song song với các instance code cũ lúc rolling deploy; ta phải đánh giá theo 4 yếu tố: **thời gian khóa bảng (lock)**, **tương thích code N-1 với schema N (Expand-and-Contract)**, **chi phí backfill dữ liệu lớn**, và **hệ thống đọc ngoài ứng dụng (BI/ETL)**.
+
+          ### 4 câu hỏi thẩm định trước khi chạy Schema Migration
+          1. **Câu lệnh DDL có khóa bảng lâu không?** Ví dụ `ALTER TABLE ... ADD COLUMN ... NOT NULL DEFAULT ...` (trên một số DB/phiên bản cũ), đổi kiểu cột, hoặc `CREATE INDEX` không có `CONCURRENTLY` (PostgreSQL) có thể khóa đọc/ghi bảng hàng chục phút làm treo toàn bộ API!
+          2. **Instance code cũ (đang chạy lúc rolling update) có sống sót trên schema mới không?** Áp dụng mẫu **Expand-and-Contract**:
+             - *Expand:* Thêm cột mới ở dạng `NULLABLE`, code mới ghi cả cột cũ và mới (dual-write), code cũ không lỗi.
+             - *Backfill:* Điền dữ liệu lịch sử theo từng lô nhỏ (`BATCH 1000`, có `sleep` tránh nghẽn I/O và replication lag).
+             - *Contract:* Chỉ đặt `NOT NULL` hoặc `DROP COLUMN` cũ ở bản phát hành sau khi 100% pod cũ đã tắt.
+          3. **Dữ liệu cũ có vi phạm ràng buộc mới không?** Kiểm tra giá trị `NULL`, dữ liệu trùng trước khi thêm `UNIQUE` constraint hay `CHECK`.
+          4. **Có job ETL/CDC/Debezium hoặc báo cáo SQL ngoài đọc bảng này không?** Đổi tên cột có thể làm gãy pipeline dữ liệu phân tích.
+
+          ### Ví dụ minh họa
+          Thay vì chạy một lệnh `ALTER TABLE orders RENAME COLUMN amount TO total_amount;` (làm gãy ngay toàn bộ pod cũ đang chạy `SELECT amount`), ta thêm cột `total_amount` nullable → deploy code ghi cả hai và đọc ưu tiên `total_amount` fallback `amount` → backfill theo lô → rồi mới xóa `amount` ở sprint kế tiếp.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy test migration trên DB staging chỉ có 100 dòng:** Lệnh `ALTER` hoặc `UPDATE` chạy mất `0.02s` ở staging có thể mất **20 phút** và làm đầy transaction log / khóa toàn hệ thống trên bảng production 200 triệu dòng! Luôn kiểm tra kích thước bảng thật và cơ chế lock của đúng engine DB đang dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi nhiều người dùng phụ thuộc vào hành vi chưa được ghi trong tài liệu, bạn sẽ phát hiện và quản lý rủi ro tương thích ngầm ra sao?"
+        knowledge: "Định luật Hyrum (Hyrum's Law) và quản lý Implicit Contracts: khai thác log sử dụng thực tế, telemetry và characterization test để phát hiện các phụ thuộc vào hành vi ngầm (như thứ tự mặc định, thông báo lỗi, giới hạn ngầm) trước khi thay đổi làm gãy client."
+        answer: |
+          **Trả lời trực diện:** Theo **Định luật Hyrum (Hyrum's Law)**, khi API có đủ nhiều người dùng, mọi hành vi quan sát được của hệ thống (kể cả thứ tự trả về ngẫu nhiên, format thông báo lỗi hay độ trễ) đều sẽ có ai đó phụ thuộc vào; để quản lý rủi ro này, ta kết hợp **telemetry/log thực tế**, **characterization test** và **chiến lược phát hành thăm dò (canary + dark launch)**.
+
+          ### Cách phát hiện và kiểm soát Hợp đồng ngầm (Implicit Contracts)
+          - **1. Quan sát hành vi sử dụng thực tế qua Telemetry/Logs:** Kiểm tra xem client có đang gửi thiếu tham số (dựa vào giá trị default ngầm), có đang parse chuỗi `errorMessage` thay vì `errorCode`, hoặc có giả định danh sách luôn được sắp xếp theo ID không.
+          - **2. Bao phủ bằng Characterization Tests:** Trước khi sửa đoạn mã cũ, viết test khóa lại các đầu ra thực tế hiện tại để nhìn thấy ngay nếu thay đổi làm xê dịch hành vi biên mà spec không nhắc tới.
+          - **3. Shadow / Canary + Cảnh báo thay đổi:** Khi không chắc có client nào phụ thuộc vào hành vi ngầm đó, chạy thử nghiệm nhánh mới trên tỷ lệ nhỏ (hoặc shadow comparison log sự khác biệt đầu ra), đồng thời hỗ trợ header/flag opt-in khi chuẩn hóa hành vi mới.
+
+          ### Ví dụ minh họa
+          Một API tìm kiếm không cam kết thứ tự sắp xếp trong tài liệu, nhưng DB ngầm trả về theo thứ tự `created_at ASC`. Khi tối ưu đổi sang index khác làm thứ tự trả về thay đổi, một ứng dụng đối tác bị lỗi vì luôn lấy phần tử `[0]` làm bản ghi cũ nhất. Sau khi phát hiện qua log/canary, đội giữ tạm `ORDER BY` tương thích cho v1 và công bố rõ hợp đồng sắp xếp tường minh ở v2.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nguyên tắc giảm diện tích bề mặt Hyrum từ thiết kế:** Đừng để lộ chi tiết cài đặt (như chuỗi SQL error, thứ tự `HashMap`, ID tự tăng có ý nghĩa ngầm) ra API response — càng ít thông tin thừa lộ ra, càng ít hợp đồng ngầm khó gỡ về sau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm thử hồi quy và Bảo toàn hành vi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định phạm vi kiểm thử hồi quy cho một bản sửa nhỏ dựa trên cấu trúc phụ thuộc và mức rủi ro như thế nào?"
+        knowledge: "Chiến lược Risk-based Regression Selection: chạy toàn bộ unit test nhanh làm nền tảng, sau đó chọn lọc integration/E2E test theo đồ thị phụ thuộc chịu tác động trực tiếp, luồng nghiệp vụ trọng yếu (critical path) và khu vực có lịch sử lỗi cao."
+        answer: |
+          **Trả lời trực diện:** Ta áp dụng chiến lược **Risk-based Regression Selection**: luôn chạy toàn bộ **unit test nhanh** làm lưới an toàn nền tảng, sau đó chọn lọc **integration/E2E test** dựa trên **3 tiêu chí**: nhánh đồ thị phụ thuộc chịu tác động của bản sửa, mức độ trọng yếu của luồng nghiệp vụ (thanh toán, đăng nhập), và lịch sử phát sinh lỗi (*defect hotspot*) của vùng code đó.
+
+          ### Quy trình khoanh vùng phạm vi hồi quy tối ưu chi phí
+          - **Vòng 1 (Bắt buộc 100%):** Toàn bộ Unit Test & Contract Test (chạy trong vài chục giây) để bắt mọi đứt gãy logic cục bộ.
+          - **Vòng 2 (Chọn theo đồ thị phụ thuộc):** Dựa vào bảng phân tích tác động (Impact Analysis), chạy toàn bộ Integration Test của các module vừa sửa và các module phụ thuộc ngược vào nó.
+          - **Vòng 3 (Chọn theo mức rủi ro kinh doanh):** Luôn kèm bộ Smoke E2E ngắn cho các *critical user journeys* (đặt đơn, thanh toán, xuất hóa đơn) dù bản sửa không chạm trực tiếp (phòng lỗi cấu hình/DI chung).
+          - **Vùng lịch sử lỗi cao (Hotspot):** Nếu bản sửa chạm vào module từng nhiều lần gây lỗi hồi quy hoặc có coupling cao, mở rộng phạm vi chạy full regression.
+
+          ### Ví dụ minh họa
+          Sửa 3 dòng ở hàm định dạng tiền tệ trong `shared-money`: tuy thay đổi nhỏ, nhưng vì 8 module tài chính đều gọi tới nó trên đồ thị phụ thuộc → phạm vi hồi quy phải chạy unit test toàn repo + integration test xuất hóa đơn & thanh toán thay vì chỉ test 1 màn hình!
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đánh đồng "Diff ít dòng = Rủi ro thấp":** Sửa 1 dòng trong file cấu hình chung, regex dùng chung hoặc thư viện core có bán kính ảnh hưởng gấp nhiều lần so với thêm 200 dòng ở một màn hình mới cô lập.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ bổ sung kiểm thử nào sau khi sửa lỗi để cùng lỗi đó không xuất hiện lại trong lần phát hành sau?"
+        knowledge: "Kỹ thuật Regression Guard Test (Defect-driven Testing): viết một ca kiểm thử tự động tái hiện chính xác điều kiện kích hoạt lỗi trước khi sửa (xác nhận test đỏ), sau đó giữ vĩnh viễn trong bộ CI để khóa chặt khả năng tái diễn."
+        answer: |
+          **Trả lời trực diện:** Với mỗi lỗi được sửa, ta phải bổ sung ít nhất một **Regression Guard Test (Defect-driven Test)** tái hiện chính xác đầu vào và trạng thái biên đã kích hoạt lỗi đó theo quy trình **Đỏ → Sửa → Xanh**, rồi đưa vĩnh viễn vào pipeline CI.
+
+          ### Quy trình 3 bước khóa lỗi không tái diễn
+          1. **Tái hiện bằng test thất bại trước (Red):** Viết unit test hoặc integration test mô phỏng đúng điều kiện gây bug (ví dụ: ngày 29/02, danh sách rỗng, 2 request đồng thời, hoặc chuỗi Unicode NFD). Chạy test để **khẳng định nó thất bại đúng với triệu chứng lỗi thực tế**.
+          2. **Sửa mã nguồn (Green):** Thực hiện bản sửa tối thiểu làm test vừa viết chuyển sang xanh (cùng với toàn bộ bộ test cũ).
+          3. **Khóa vào CI & Bao phủ ca biên lân cận:** Giữ test đó vĩnh viễn trong bộ kiểm thử tự động (đặt tên/comment gắn mã ticket lỗi), đồng thời thêm 1–2 biến thể biên tương tự (ví dụ lỗi `null` ở trường A → kiểm tra luôn các trường B, C cùng cấu trúc).
+
+          ### Ví dụ minh họa
+          ```java
+          @Test
+          void should_not_produce_negative_discount_when_voucher_exceeds_subtotal_BUG_1402() {
+              BigDecimal payable = pricingService.calculateTotal(new BigDecimal("50000"), new BigDecimal("100000"));
+              assertEquals(BigDecimal.ZERO, payable);
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy sửa xong code rồi mới viết test (hoặc quên chạy test ở trạng thái fail trước):** Test viết sau rất dễ vô tình khẳng định sai hoặc không chạm đúng nhánh điều kiện gây lỗi ban đầu; xác nhận test **đỏ** trước khi sửa là cách chứng minh test có hiệu lực thật.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi hệ thống cũ thiếu kiểm thử tự động, bạn sẽ tạo characterization tests để ghi nhận hành vi hiện tại trước khi thay đổi như thế nào?"
+        knowledge: "Phương pháp Characterization Testing (Working Effectively with Legacy Code): tạo điểm nối (seams) nếu cần để gọi đoạn mã cũ với nhiều đầu vào thực tế, ghi nhận đầu ra hiện tại (kể cả hành vi kỳ quặc) thành bộ test khóa bất biến trước khi chỉnh sửa."
+        answer: |
+          **Trả lời trực diện:** **Characterization Test** (theo Michael Feathers) không kiểm tra xem code cũ có "đúng theo lý thuyết" hay không, mà **ghi lại chính xác hành vi hiện tại đang chạy của legacy code** (kể cả các quirks đang được người dùng dựa vào) để làm lưới an toàn trước khi ta dám refactor hay thay đổi.
+
+          ### 4 bước xây dựng Characterization Tests cho Legacy Code
+          1. **Cô lập đoạn mã qua Seam (nếu dính chặt DB/External API):** Dùng kỹ thuật tạo đường nối (*Subclass and Override*, bọc static/singleton vào adapter tối thiểu) để gọi được hàm mục tiêu trong môi trường test mà không thay đổi logic lõi.
+          2. **Thăm dò đầu ra thực tế (Probe & Observe):** Gọi hàm với một tập đầu vào đa dạng (bình thường, biên, null, ngoại lệ) và tạm thời dùng `assertEquals("?", actual)` để xem chương trình thực sự trả về gì hoặc làm biến đổi trạng thái nào.
+          3. **Khóa hành vi quan sát được thành Assertion / Approval Test:** Cập nhật kỳ vọng trong test bằng đúng đầu ra thực tế vừa ghi nhận (có thể dùng kỹ thuật *Golden Master / Approval Testing* lưu snapshot JSON/text đầu ra).
+          4. **Phân biệt hành vi cần giữ vs bug cần sửa:** Sau khi đã có lưới test khóa chặt hành vi cũ, mới bắt đầu tách lớp hoặc sửa riêng nhánh lỗi có chủ đích.
+
+          ### Ví dụ minh họa
+          ```java
+          // Bước 1: Ghi nhận hành vi thực tế của hàm tính cước cũ với bộ input đại diện từ log production
+          @ParameterizedTest
+          @CsvSource({"HN,1.5,25000", "HCM,0.0,15000", "REMOTE,10.0,98500"})
+          void legacy_shipping_fee_characterization(String zone, BigDecimal weight, BigDecimal expectedCurrentBehavior) {
+              assertEquals(expectedCurrentBehavior, legacyCalculator.compute(zone, weight));
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy cố viết test theo "tài liệu cũ" trước khi đọc hành vi thật:** Trong hệ thống legacy, tài liệu thường đã lỗi thời từ lâu — người dùng thực tế đang phụ thuộc vào chính cách code đang chạy; Characterization Test ghi nhận **sự thật đang chạy** để tránh vô tình phá vỡ các trường hợp ngầm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh lợi ích và giới hạn của unit test, integration test và kiểm thử đầu cuối trong hoạt động bảo trì ra sao?"
+        knowledge: "Tháp kiểm thử trong bảo trì: Unit test chạy cực nhanh và khoanh vùng lỗi chính xác nhưng dễ bỏ sót sai lệch kết nối; Integration test kiểm chứng hợp đồng lưu trữ/API nhưng chậm hơn; E2E test xác nhận hành trình tổng thể nhưng đắt đỏ và dễ flaky khi bảo trì."
+        answer: |
+          **Trả lời trực diện:** Trong bảo trì, ba cấp độ kiểm thử bổ trợ cho nhau theo **Tháp kiểm thử (Test Pyramid)**: **Unit Test** cho phản hồi tức thì và cô lập lỗi chính xác khi refactor, **Integration Test** bảo vệ các điểm nối DB/API/cấu hình dễ hỏng khi nâng cấp phụ thuộc, còn **E2E Test** giữ chốt cuối cho vài luồng nghiệp vụ sống còn nhưng phải giữ số lượng tinh gọn vì chậm và dễ flaky.
+
+          ### Bảng so sánh 3 cấp kiểm thử trong hoạt động bảo trì
+          | Cấp độ | Tốc độ & Chi phí bảo trì | Điểm mạnh trong bảo trì | Giới hạn |
+          | --- | --- | --- | --- |
+          | **Unit Test** | Rất nhanh (ms), chi phí thấp | Khoanh vùng chính xác dòng lỗi; là lưới an toàn chính khi refactoring nội bộ | Không phát hiện lỗi SQL, serialization, Spring wiring hay sai hợp đồng giữa các module |
+          | **Integration Test** | Trung bình (giây, dùng Testcontainers/MockServer) | Phát hiện lỗi khi nâng cấp thư viện, đổi schema DB, sai JSON/XML/XSD, lỗi transaction | Chạy chậm hơn unit test; cần quản lý dữ liệu test sạch giữa các ca |
+          | **End-to-End (E2E) Test** | Chậm (phút), dễ vỡ khi UI/môi trường đổi | Xác nhận toàn bộ hành trình người dùng thật qua mọi tầng & dịch vụ | Khó truy vết nguyên nhân gốc khi fail; dễ *flaky* (chập chờn), chi phí sửa test cao |
+
+          ### Ví dụ minh họa
+          Khi sửa một lỗi về câu query lọc ngày hết hạn ở Repository: Unit Test mock Repository sẽ **không bao giờ bắt được** lỗi SQL sai múi giờ; bắt buộc phải dùng **Integration Test với DB thật (Testcontainers)** để khóa vĩnh viễn lỗi đó.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Ice-cream Cone Anti-pattern" (Kim tự tháp lộn ngược):** Quá ít Unit/Integration Test nhưng lại có hàng trăm kịch bản E2E UI test — kết quả là mỗi lần bảo trì nhỏ mất hàng giờ chờ CI và đội ngũ suốt ngày đi sửa script E2E bị gãy theo giao diện.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tổ chức bộ dữ liệu kiểm thử đại diện cho dữ liệu lịch sử nhằm phát hiện lỗi tương thích bằng cách nào?"
+        knowledge: "Xây dựng Golden Test Data từ mẫu dữ liệu lịch sử đa dạng: ẩn danh hóa dữ liệu thật, trích xuất các bản ghi biên, định dạng cũ qua nhiều phiên bản schema và các giá trị bất thường từng gặp trong sản xuất để chạy kiểm chứng hồi quy tự động."
+        answer: |
+          **Trả lời trực diện:** Thay vì chỉ dùng vài bản ghi sạch tự nghĩ ra khi lập trình, ta xây dựng **bộ Golden Test Data đại diện cho toàn bộ phổ dữ liệu lịch sử**: tổng hợp các **bản ghi từ mọi phiên bản schema cũ**, **ca biên từng gây lỗi sản xuất**, và **dữ liệu thật đã ẩn danh hóa PII**, lưu phiên bản cùng mã nguồn để chạy hồi quy tự động.
+
+          ### Nguyên tắc tổ chức Golden Test Data
+          - **1. Bao phủ đa thế hệ định dạng (Schema Vintage Coverage):** Giữ mẫu bản ghi được tạo từ năm 1, năm 3 và năm hiện tại (ví dụ bản ghi cũ có trường `null` mà hệ thống mới không còn cho tạo, hoặc định dạng XML/JSON v1 vs v2).
+          - **2. Bao phủ các giá trị biên & bất thường thực tế:** Ký tự tiếng Việt tổ hợp NFD, emoji, số thập phân dài, múi giờ chuyển giao ngày/năm nhuận, bản ghi mồ côi hợp lệ trong lịch sử.
+          - **3. Ẩn danh hóa nghiêm ngặt (Anonymization):** Xóa/thay thế toàn bộ PII trước khi đưa fixture vào Git/CI; giữ nguyên hình thái dữ liệu (độ dài, bộ ký tự, quan hệ khóa ngoại).
+          - **4. Lưu gọn & có phân lớp:** Đặt trong thư mục `src/test/resources/fixtures/` với mô tả ngắn gọn từng file gắn với ngữ cảnh lịch sử (như `legacy-v1-missing-taxcode.xml`).
+
+          ### Ví dụ minh họa
+          Một hệ thống đọc hợp đồng lưu 5 mẫu XML fixture đại diện: `v1_2022_basic.xml`, `v1_2023_null_optional.xml`, `v2_2024_unicode_nfd.xml`, `v2_2025_multicurrency.xml`, `edge_zero_lineitems.xml` — bất kỳ bản nâng cấp parser nào cũng phải đọc thành công cả 5 mẫu lịch sử này.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Dữ liệu test quá hoàn hảo":** Khi nâng cấp thư viện hoặc đổi validation chặt hơn (ví dụ thêm `@NotBlank` cho trường `phone`), code mới chạy tốt trên dữ liệu mới tạo, nhưng khi đọc hoặc sửa **100.000 hồ sơ khách hàng cũ từ 4 năm trước** thiếu số điện thoại lại crash hàng loạt! Golden Test Data lịch sử giúp chặn đứng lỗi này trước khi deploy.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một bản sửa làm thay đổi kết quả của các test cũ, bạn sẽ phân biệt test không còn hợp lệ với hồi quy không mong muốn ra sao?"
+        knowledge: "Phân tích Test Failure Semantics: đối chiếu thay đổi hành vi với đặc tả yêu cầu của bản sửa hiện tại—nếu test cũ khẳng định hành vi cố tình bị thay đổi (tính năng/quy tắc mới) thì cập nhật test cùng review; nếu ngoài phạm vi dự kiến thì đó là lỗi hồi quy phải sửa code."
+        answer: |
+          **Trả lời trực diện:** Khi một test cũ chuyển sang đỏ sau bản sửa, tuyệt đối không sửa test theo kết quả mới ngay theo phản xạ; ta phải **đối chiếu sự khác biệt hành vi đó với phạm vi yêu cầu của ticket hiện tại**: nếu test cũ khẳng định đúng quy tắc cũ vừa **cố tình bị thay thế** thì mới cập nhật test (kèm review), còn nếu khác biệt nằm ngoài mục đích thay đổi thì đó là **lỗi hồi quy phải sửa lại code**.
+
+          ### Quy trình 3 câu hỏi phân loại Test Failure
+          1. **Hành vi mà test cũ đang assert có nằm trong phạm vi ticket vừa sửa không?**
+             - *Không liên quan:* Ví dụ sửa màn hình báo cáo nhưng test tính phí giao hàng bị fail → **99% là lỗi hồi quy không mong muốn** (hoặc coupling ngầm qua biến dùng chung), phải sửa code!
+          2. **Nếu có liên quan, thay đổi đầu ra là *mục tiêu chủ đích* hay *tác dụng phụ ngoài ý muốn*?**
+             - Ví dụ ticket yêu cầu *"Đổi thuế VAT từ 8% sang 10% từ ngày X"* → test cũ hardcode 8% không truyền ngày hiệu lực đã lỗi thời → cập nhật test rõ ràng theo quy tắc mới (và giữ test 8% cho ngày trước mốc X).
+          3. **Cập nhật test có làm mất khả năng bảo vệ cho người dùng cũ (backward compatibility) không?** Nếu hệ thống vẫn phải hỗ trợ client cũ, không được sửa test cũ mà phải giữ nguyên test cho bản cũ và viết test mới cho phiên bản mới.
+
+          ### Ví dụ minh họa
+          Sửa hàm `normalizeName()` để cắt khoảng trắng thừa ở hai đầu, khiến 1 test cũ kiểm tra `" An "` fail. Kiểm tra lại ticket cũ phát hiện test đó dùng để kiểm tra lỗi hiển thị giữ nguyên khoảng trắng không có ý nghĩa nghiệp vụ → hợp lệ để cập nhật. Nhưng nếu test kiểm tra mã hash chữ ký điện tử của `" An "` bị đổi → đây là **breaking change hồi quy**, không được sửa test cho qua!
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy nguy hiểm nhất trong bảo trì:** Thói quen "sửa assertion trong test cho khớp với output mới vừa chạy ra" để CI xanh — hành động này phá hủy hoàn toàn giá trị bảo vệ của bộ test hồi quy. Mọi PR sửa test cũ phải giải thích rõ lý do trong phần mô tả PR để reviewer thẩm định.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá mức độ tin cậy của một lần chạy hồi quy khi có các bài kiểm thử không ổn định như thế nào?"
+        knowledge: "Ảnh hưởng của Flaky Tests lên tín hiệu hồi quy: test chập chờn làm xói mòn niềm tin khiến đội ngũ bỏ qua lỗi thật (alarm fatigue); cần cách ly/sửa dứt điểm nguyên nhân không tiền định (thời gian, thứ tự, chia sẻ trạng thái), theo dõi tỷ lệ pass lịch sử và không coi lần chạy lại xanh là vô hại."
+        answer: |
+          **Trả lời trực diện:** Một bộ kiểm thử hồi quy chứa nhiều **flaky tests** (chạy lúc pass lúc fail mà code không đổi) có **độ tin cậy rất thấp**, vì nó gây ra hiệu ứng **nhờn cảnh báo (*alarm fatigue*)**: lập trình viên quen tay bấm *Re-run CI* cho tới khi xanh và vô tình bỏ qua một lỗi hồi quy thật sự (như race condition) ngụy trang dưới cái mác "test chập chờn".
+
+          ### Cách đánh giá và xử lý Flaky Tests trong bảo trì
+          - **Không coi "Re-run rồi pass" là an toàn:** Một test bị race condition hoặc phụ thuộc thời điểm nửa đêm có xác suất lỗi thật 10% — bấm chạy lại thấy xanh nghĩa là lỗi thật đã lọt thẳng lên production!
+          - **Đo lường độ tin cậy bằng dữ liệu:** Theo dõi tỷ lệ flaky trên CI (flake rate), phân biệt test fail lặp lại xác định với test chập chờn trên nhánh chính `main`.
+          - **Cách ly (Quarantine) có hạn chót và sửa tận gốc:** Tạm đưa test flaky ra khỏi cổng chặn PR (nhưng vẫn chạy thu log) đồng thời mở ticket ưu tiên cao để sửa nguyên nhân không tiền định:
+            1. Phụ thuộc đồng hồ hệ thống (`Instant.now()`) → tiêm `Clock`.
+            2. Phụ thuộc thứ tự chạy hoặc chia sẻ biến/DB giữa các test → cô lập dữ liệu/rollback sạch.
+            3. `Thread.sleep(...)` cứng trong test bất đồng bộ → dùng polling có timeout (`Awaitility`).
+
+          ### Ví dụ minh họa
+          Một test thông báo hết hạn coupon dùng `LocalDate.now()` luôn pass ban ngày nhưng fail mỗi khi CI chạy lúc `23:59` chuyển ngày. Thay vì bấm re-run sáng hôm sau, ta tiêm `Clock.fixed(...)` vào `CouponService` để test chạy ổn định 100% ở mọi múi giờ.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Quarantine vĩnh viễn":** Nếu chuyển flaky test vào nhóm cách ly mà không có SLA sửa trong 1–2 sprint, vùng tính năng đó mất hẳn kiểm thử bảo vệ; cần giới hạn số lượng test đang cách ly (ví dụ `<= 3`) và hiển thị công khai trên dashboard chất lượng của nhóm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Refactoring an toàn trong bảo trì"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định ranh giới giữa refactoring không đổi hành vi và thay đổi chức năng để quản lý rủi ro ra sao?"
+        knowledge: "Nguyên tắc tách bạch Refactoring vs Behavioral Change (Two Hats): refactoring chỉ cải thiện cấu trúc nội tại mà giữ nguyên hành vi quan sát được và bộ test hiện có; tách riêng commit/PR giữa tái cấu trúc và sửa lỗi/thêm tính năng để dễ review và rollback."
+        answer: |
+          **Trả lời trực diện:** Theo nguyên tắc **"Hai chiếc mũ" (Two Hats)** của Kent Beck/Martin Fowler, **Refactoring** là thay đổi cấu trúc bên trong **không làm thay đổi bất kỳ hành vi quan sát được nào từ bên ngoài** (bộ test hiện tại phải giữ nguyên trạng thái xanh trước và sau khi refactor); ta quản lý rủi ro bằng cách **tách riêng hẳn PR/commit Refactoring khỏi PR sửa lỗi hoặc thêm tính năng**.
+
+          ### Bảng phân biệt ranh giới Refactoring vs Behavioral Change
+          | Tiêu chí | Refactoring thuần túy | Thay đổi chức năng / Sửa lỗi |
+          | --- | --- | --- |
+          | **Hành vi quan sát được (API, DB, Side effect)** | Giữ nguyên 100% | Có thay đổi (sửa bug, thêm rule, đổi output) |
+          | **Bộ test hiện có** | Không sửa assertion của test cũ; mọi test vẫn pass liên tục | Cần thêm test mới hoặc cập nhật test theo spec mới |
+          | **Rủi ro khi trộn chung trong 1 PR** | Nếu trộn chung, khi có lỗi sau deploy rất khó biết lỗi do tái cấu trúc nhầm hay do logic mới, và rollback sẽ mất cả hai | — |
+
+          ### Ví dụ minh họa
+          Cần thêm phương thức thanh toán mới vào `CheckoutService` dài 800 dòng:
+          - **PR 1 (Refactoring only):** Tách giao diện `PaymentStrategy` và dời nhánh cũ sang `CardPaymentStrategy`, giữ nguyên 100% hành vi và chạy toàn bộ bộ test hiện có → review nhanh, rủi ro thấp.
+          - **PR 2 (Feature only):** Thêm `WalletPaymentStrategy` và test cho ví mới trên cấu trúc đã sạch.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Tiện tay refactor toàn bộ file khi đi sửa bug khẩn":** Trong một PR sửa bug sản xuất, nếu bạn vừa sửa 2 dòng logic lỗi vừa đổi tên 15 biến và tách 4 class, người review không thể kiểm chứng nhanh được điểm sửa thực sự và không thể *cherry-pick* sạch sang nhánh hotfix!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một lớp quá phức tạp cần bảo trì thường xuyên, bạn sẽ lựa chọn chuỗi refactor nhỏ nào để giảm nguy cơ làm hỏng chức năng?"
+        knowledge: "Kỹ thuật tái cấu trúc từng bước an toàn (Baby Steps Refactoring): bao phủ vùng sửa đổi bằng characterization test trước, áp dụng các bước cơ học nhỏ có kiểm chứng liên tục (Extract Method, Introduce Parameter Object, Extract Class, Replace Conditional) trong phạm vi hẹp."
+        answer: |
+          **Trả lời trực diện:** Thay vì viết lại cả lớp phức tạp một lần (*big-bang rewrite*), ta thực hiện **Baby Steps Refactoring**: khóa hành vi bằng **characterization test** trước, sau đó đi theo chuỗi các phép biến đổi cơ học nhỏ (tận dụng refactoring tự động của IDE) và chạy lại test sau **mỗi bước nhỏ** để luôn giữ code ở trạng thái hoạt động.
+
+          ### Chuỗi 5 bước refactor nhỏ an toàn cho một God Class
+          1. **Bao phủ bằng Characterization Test:** Khóa đầu ra của các nhánh nghiệp vụ chính trong lớp phức tạp trước khi chạm vào code.
+          2. **Làm phẳng luồng điều khiển (`Replace Nested Conditional with Guard Clauses`):** Giảm độ sâu `if-else` lồng nhau bằng early return để dễ nhìn rõ từng trường hợp.
+          3. **Tách hàm nhỏ (`Extract Method`):** Rút từng khối logic gắn kết thành hàm `private` có tên diễn đạt rõ ý định (tận dụng IDE tự phân tích tham số để không làm lệch biến cục bộ).
+          4. **Gom nhóm tham số & tách lớp theo trách nhiệm (`Introduce Parameter Object` → `Extract Class`):** Khi thấy nhiều hàm truyền lặp lại cùng bộ 5–6 tham số hoặc cùng chạm một tập trường riêng, gom thành Value Object rồi tách sang lớp dịch vụ chuyên biệt (ví dụ tách `TaxCalculator` ra khỏi `InvoiceProcessor`).
+          5. **Thay `switch`/`if` lớn bằng đa hình (`Replace Conditional with Polymorphism`)** nếu các nhánh đại diện cho các loại nghiệp vụ mở rộng thường xuyên.
+
+          ### Ví dụ minh họa
+          Với hàm `processOrder()` dài 400 dòng: không tách ngay thành 5 microservice; chỉ mất 30 phút dùng `Extract Method` tách thành `validateOrder()`, `calculateDiscounts()`, `persistAndNotify()` + chạy test xanh sau từng bước — ngay lập tức giảm cognitive load cho lần bảo trì kế tiếp.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Quy tắc Boy Scout có kiểm soát (Campground Rule):** Chỉ refactor sâu ở **vùng mà bạn sắp phải sửa hoặc mở rộng** (kết hợp tách thành commit nhỏ trong luồng chuẩn bị); tránh lan man dọn sạch cả các hàm không liên quan trong cùng đợt giao hàng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định nên refactor trước khi sửa lỗi hay sau khi có bản sửa tối thiểu dựa trên những điều kiện nào?"
+        knowledge: "Đánh đổi Refactor-first vs Fix-first trong bảo trì: nếu cấu trúc quá rối khiến không thể chèn test hay xác định chỗ sửa an toàn, thực hiện refactor tối thiểu có kiểm chứng trước (Make the change easy); với sự cố khẩn cấp trên sản xuất, sửa tối thiểu để khôi phục nhanh rồi mới refactor có kiểm soát."
+        answer: |
+          **Trả lời trực diện:** Quyết định phụ thuộc vào **mức độ khẩn cấp của sự cố (SLA)** và **khả năng cô lập/kiểm thử chỗ sửa**: nếu đang chữa cháy sự cố production khẩn cấp, luôn **Fix-first** (sửa tối thiểu để khôi phục nhanh rồi mới refactor dọn dẹp ở PR sau); ngược lại với công việc theo kế hoạch mà code quá rối không chèn nổi test hay sửa dễ sót chỗ khác, hãy **Refactor-first tối thiểu** (*"Make the change easy, then make the easy change"*).
+
+          ### Bảng tiêu chí chọn Refactor-first vs Fix-first
+          | Điều kiện bối cảnh | Lựa chọn ưu tiên | Lý do |
+          | --- | --- | --- |
+          | **Sự cố khẩn cấp trên Production (P0/P1)** | **Fix-first** (Bản sửa tối thiểu) | Giảm tối đa thời gian downtime và thu hẹp diff để review/hotfix/rollback cực nhanh; lên lịch refactor sau khi ổn định. |
+          | **Code lặp ở 5 chỗ hoặc hàm quá rối không viết nổi unit test** | **Refactor-first tối thiểu** (Prep Refactoring) | Tạo seam/extract hàm chung trước để chỉ phải sửa logic lỗi tại 1 nơi duy nhất và test được ngay. |
+          | **Thay đổi nhỏ trên vùng code đã sạch & có test sẵn** | **Fix-first** | Không cần tốn thêm chi phí tái cấu trúc trước. |
+
+          ### Ví dụ minh họa
+          Một logic tính phí ship sai công thức bị copy-paste ở 4 hàm khác nhau:
+          - Nếu đang gấp P0: sửa nhanh công thức cả 4 chỗ kèm 4 test để đẩy hotfix khẩn cấp trong 15 phút.
+          - Nếu là bảo trì thường kỳ trong sprint: **refactor-first** gom 4 chỗ về 1 hàm `ShippingFormula.compute(...)` (commit 1), rồi sửa đúng 1 chỗ trong hàm đó kèm test (commit 2).
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Nợ trả sau không bao giờ được trả":** Nếu chọn *Fix-first* trong tình huống khẩn cấp, phải tạo ngay ticket *Follow-up Refactoring* gắn vào sprint kế tiếp — nếu không, mỗi lần vá vội lại chồng thêm một lớp `if-else` đặc biệt khiến code càng ngày càng không thể chạm vào.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý Nợ kỹ thuật (Technical Debt)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phát hiện nợ kỹ thuật từ các triệu chứng như thời gian sửa lỗi dài, nhiều phụ thuộc và kiểm thử khó như thế nào?"
+        knowledge: "Nhận diện Technical Debt qua cả chỉ báo quy trình và cấu trúc mã: lead time thay đổi tăng dần, mật độ lỗi cao ở vùng hotspot, thay đổi nhỏ chạm nhiều file (shotgun surgery), phụ thuộc chằng chịt, thiếu test tự động và chi phí onboarding cao."
+        answer: |
+          **Trả lời trực diện:** Nợ kỹ thuật không chỉ nằm ở "code xấu" mà biểu hiện qua **sự chậm lại có hệ thống của quy trình giao hàng**: *lead time* sửa một lỗi nhỏ kéo dài bất thường, sửa 1 chỗ phải chạm hàng loạt file (*shotgun surgery*), mật độ bug tái diễn tập trung vào vài module quen mặt (*hotspots*) và kỹ sư ngại đụng vào code vì thiếu test tự động.
+
+          ### Hai nhóm dấu hiệu nhận diện Technical Debt
+          - **Chỉ báo quy trình & vận hành (Process Signals):**
+            - Thời gian từ lúc nhận ticket tới lúc deploy (Lead Time) cho các task tương tự ngày càng tăng.
+            - Tỷ lệ thay đổi gây lỗi mới (Change Failure Rate) cao sau mỗi đợt bảo trì.
+            - Kỹ sư mới mất hàng tuần chỉ để hiểu luồng chạy của một tính năng đơn giản.
+          - **Chỉ báo cấu trúc mã (Code & Architecture Signals):**
+            - *Shotgun Surgery:* Sửa một quy tắc nghiệp vụ phải chỉnh sửa rải rác trên 10–15 file khác nhau.
+            - *Phụ thuộc chằng chịt / God Class:* Một lớp vài nghìn dòng có độ phức tạp vòng (cyclomatic complexity) cao và nhiều chu kỳ phụ thuộc.
+            - *Testability kém:* Không viết nổi unit test nếu không dựng cả container hoặc DB thật.
+
+          ### Ví dụ minh họa
+          Phân tích `git log` trong 6 tháng qua: phát hiện `OrderProcessor.java` là file có số lần chỉnh sửa nhiều nhất (42 commits), đồng thời chiếm 55% số ticket bug hồi quy — đó chính là **Defect & Debt Hotspot** cần ưu tiên xử lý.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Phân biệt "Nợ kỹ thuật" với "Code cũ nhưng ổn định":** Một đoạn mã viết xấu nhưng chạy ổn định 3 năm qua và hầu như không ai cần sửa tới không phải là khoản nợ đang trả lãi cao — đừng lãng phí ngân sách dọn sạch những nơi không có churn!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân loại nợ kỹ thuật do quyết định có chủ đích và nợ phát sinh ngoài ý muốn để chọn cách quản lý ra sao?"
+        knowledge: "Góc phần tư Technical Debt của Martin Fowler (Reckless/Prudent × Deliberate/Inadvertent): nợ có chủ đích và khôn ngoan để kịp mốc thị trường cần lập kế hoạch trả rõ ràng; nợ vô ý/thiếu hiểu biết cần cải thiện chuẩn thiết kế, review và chia sẻ kiến thức để ngăn tái phát."
+        answer: |
+          **Trả lời trực diện:** Dựa theo **Technical Debt Quadrant của Martin Fowler** (2 trục: *Có chủ đích vs Vô ý* × *Khôn ngoan vs Liều lĩnh*), ta chọn cách xử lý khác nhau hoàn toàn: nợ **có chủ đích và khôn ngoan** được quản lý bằng **lộ trình trả nợ có hạn định**, còn nợ **vô ý hoặc liều lĩnh** phải giải quyết bằng **nâng chuẩn kỹ thuật, review và cổng tự động CI**.
+
+          ### Bảng 4 góc phần tư Nợ kỹ thuật & Chiến lược quản lý
+          | Phân loại (Martin Fowler) | Bản chất tình huống | Cách quản lý & Giải pháp |
+          | --- | --- | --- |
+          | **Deliberate & Prudent** (Chủ đích & Khôn ngoan) | *"Phát hành ngay kịp chiến dịch Tết, chấp nhận hardcode tạm 1 cổng thanh toán và trả nợ vào Q1"* | Ghi nhận vào Debt Register/ADR, ước tính chi phí trả lãi và cam kết lịch trả nợ ngay sau mốc sự kiện. |
+          | **Inadvertent & Prudent** (Vô ý & Khôn ngoan) | *"Sau 6 tháng vận hành mới nhận ra mô hình domain ban đầu chưa tối ưu cho đa tiền tệ"* | Tái cấu trúc từng bước (Boy Scout / Prep Refactoring) khi mở rộng khu vực đó. |
+          | **Deliberate & Reckless** (Chủ đích & Liều lĩnh) | *"Không có thời gian viết test hay thiết kế phân lớp, cứ copy-paste cho xong"* | Chặn bằng Definition of Done, PR review và Quality Gate (ArchUnit, coverage tối thiểu). |
+          | **Inadvertent & Reckless** (Vô ý & Thiếu kỹ năng) | *"Không biết rõ về N+1 query, XXE hoặc coupling nên viết sai"* | Đào tạo, pair programming, lint/static analysis tự động trên CI để ngăn tái diễn. |
+
+          ### Ví dụ minh họa
+          Khi đội chủ động dùng bảng cấu hình tĩnh tạm thay cho màn hình Admin để ra mắt tính năng đúng hạn ký hợp đồng (Deliberate & Prudent), kỹ sư trưởng mở sẵn ticket `DEBT-204` gắn vào Sprint kế tiếp kèm ước lượng 3 story points.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy gọi mọi code cẩu thả là "Technical Debt":** Nợ đúng nghĩa là công cụ tài chính có *mục đích* và *kế hoạch trả*; nếu cứ bỏ qua chất lượng mà không có ý định hay năng lực trả nợ, đó là **code hỏng / sự cẩu thả**, không phải nợ khôn ngoan.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lượng hóa tác động kinh doanh của nợ kỹ thuật để thảo luận ưu tiên với các bên liên quan như thế nào?"
+        knowledge: "Dịch nợ kỹ thuật sang ngôn ngữ giá trị kinh doanh (Cost of Delay / Maintenance Tax): minh họa bằng thời gian bàn giao tính năng bị kéo dài, tần suất sự cố gây gián đoạn doanh thu, chi phí vận hành/hạ tầng thừa và rủi ro bảo mật hoặc tuân thủ."
+        answer: |
+          **Trả lời trực diện:** Các bên kinh doanh (PM/Stakeholder) không quan tâm tới *"tách interface"* hay *"giảm cyclomatic complexity"*; để thuyết phục đầu tư trả nợ kỹ thuật, ta phải **dịch nợ kỹ thuật sang "Thuế bảo trì" (Maintenance Tax) và "Chi phí chậm trễ" (Cost of Delay)** đo bằng thời gian ra mắt tính năng, doanh thu thất thoát do sự cố và chi phí hạ tầng.
+
+          ### 4 cách lượng hóa nợ kỹ thuật sang ngôn ngữ kinh doanh
+          - **1. Tác động tới tốc độ ra tính năng (Time-to-Market):** *"Hiện tại thêm một đối tác giao vận mất 3 tuần thay vì 3 ngày vì logic giao vận đang trộn chung trong 1 lớp; trả khoản nợ này trong 1 tuần sẽ rút ngắn thời gian tích hợp các đối tác sau xuống 3 ngày."*
+          - **2. Tổn thất do sự cố & SLA:** Thống kê số giờ kỹ sư phải trực chữa cháy, số sự cố P1/P2 và doanh thu/khách hàng bị ảnh hưởng trong quý vừa qua xuất phát từ vùng code nợ.
+          - **3. Chi phí vận hành trực tiếp (Cloud/Infra Cost):** Truy vấn chậm hoặc rò rỉ bộ nhớ khiến phải thuê gấp đôi số server/DB instance mỗi tháng.
+          - **4. Rủi ro pháp lý / Bảo mật:** Thư viện lỗi thời mang CVE có nguy cơ rò rỉ dữ liệu hoặc không đạt kiểm toán PCI-DSS/ISO.
+
+          ### Ví dụ minh họa
+          Thay vì đề xuất *"Xin 2 tuần refactor module Billing"*, hãy trình bày: *"Module Billing chiếm 40% số bug sản xuất quý trước (mất ~120 giờ kỹ sư sửa vặt) và khiến mọi tính năng khuyến mãi mới chậm thêm 1 sprint; dành 1 sprint tách riêng công thức giá sẽ thu hồi vốn sau 2 tháng."*
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng xin "dừng phát triển tính năng 3 tháng để trả toàn bộ nợ":** Kinh doanh hiếm khi chấp nhận đứng yên hoàn toàn; hãy đề xuất mô hình **ngân sách thường xuyên** (ví dụ 15–20% capacity mỗi sprint hoặc gắn trả nợ vào đúng tính năng sắp làm ở vùng đó).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi backlog có cả tính năng mới, lỗi và công việc giảm nợ kỹ thuật, bạn sẽ đề xuất thứ tự xử lý dựa trên rủi ro nào?"
+        knowledge: "Khung ưu tiên danh mục bảo trì theo rủi ro và tần suất thay đổi (Hotspot Prioritization): ưu tiên trả nợ ở khu vực vừa có độ phức tạp cao vừa thường xuyên phải sửa cho tính năng mới hoặc dễ gây sự cố nghiêm trọng, thay vì dọn dẹp vùng mã ổn định ít chạm tới."
+        answer: |
+          **Trả lời trực diện:** Ta sắp xếp thứ tự backlog dựa trên **ma trận Rủi ro × Giá trị × Tần suất chạm tới (Hotspot Analysis)**: xử lý ngay các **lỗi P0/P1** ảnh hưởng người dùng/dữ liệu, ưu tiên **trả nợ tại đúng các vùng hotspot sắp phải mở rộng tính năng**, và **trì hoãn** việc dọn dẹp các vùng mã cũ ổn định ít khi thay đổi.
+
+          ### Khung ưu tiên 3 tầng cho Backlog hỗn hợp
+          1. **Ưu tiên cao nhất (Immediate Risk Mitigation):**
+             - Lỗi sản xuất nghiêm trọng, lỗ hổng bảo mật đang phơi nhiễm, hoặc nguy cơ mất/hỏng dữ liệu.
+          2. **Ưu tiên cao trong Sprint (High Leverage — Hotspot × Roadmap):**
+             - Tính năng mới mang lại giá trị kinh doanh cao **kết hợp** khoản nợ kỹ thuật nằm trên chính đường găng phát triển tính năng đó (làm cho việc xây tính năng tiếp theo nhanh và ít lỗi hơn).
+          3. **Ưu tiên thấp / Có thể giữ nguyên (Low Churn Legacy):**
+             - Mã nguồn cũ viết chưa đẹp nhưng chạy ổn định, không có bug và 6 tháng tới không có tính năng nào đụng tới — không cần vội refactor để tránh tốn công và tạo rủi ro hồi quy vô ích.
+
+          ### Ví dụ minh họa
+          Trong sprint sắp tới, đội cần làm tính năng *"Chiết khấu bậc thang cho khách doanh nghiệp"* ở `PricingEngine` (vùng hotspot hay lỗi): đưa task *"Bổ sung characterization test & tách hàm tính thuế khỏi `PricingEngine`"* lên ngay đầu backlog trước task tính năng mới, còn task *"Refactor module xuất báo cáo năm cũ"* (ít đụng tới) lùi lại.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Công thức Hotspot = `Complexity × Churn`:** Một file phức tạp nhưng `churn = 0` có rủi ro thực tế rất thấp; chỉ khi `Complexity` cao gặp `Churn` cao mới là mỏ neo kéo chậm toàn đội!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ theo dõi việc trả nợ kỹ thuật để tránh tái cấu trúc kéo dài mà không có tiêu chí hoàn thành như thế nào?"
+        knowledge: "Quản trị công việc trả nợ kỹ thuật có đo lường (Scoped Debt Paydown): chia thành từng hạng mục nhỏ gắn với giả thuyết cải thiện cụ thể (giảm thời gian build, bỏ phụ thuộc chéo, thêm coverage ở hotspot), đặt Definition of Done rõ ràng và gắn với chu kỳ giao hàng."
+        answer: |
+          **Trả lời trực diện:** Để tránh rơi vào "hố đen tái cấu trúc vô tận" (refactor kéo dài nhiều tuần không thấy điểm dừng), mỗi hạng mục trả nợ phải được **chia nhỏ theo từng mốc đo lường được (Scoped Paydown)**, gắn với **một giả thuyết cải thiện cụ thể**, có **Definition of Done (DoD) định lượng** và **hộp thời gian (time-box)** trong từng sprint.
+
+          ### 4 nguyên tắc kiểm soát tiến độ trả nợ kỹ thuật
+          - **1. Gắn mục tiêu định lượng (Measurable Hypothesis):** Thay vì đặt tên task *"Dọn sạch module A"*, viết rõ *"Loại bỏ 2 chu kỳ phụ thuộc giữa A và B để A build độc lập"*, hoặc *"Giảm thời gian chạy test suite từ 18 phút xuống < 5 phút"*.
+          - **2. Chia nhỏ thành PR độc lập merge được hằng ngày:** Mỗi bước refactor giữ cho hệ thống luôn xanh và deploy được (Strangler / Branch by Abstraction), tránh mở nhánh refactor sống dài 3 tuần rồi conflict nát code!
+          - **3. Definition of Done rõ ràng:** Có test bảo vệ xanh trên CI, đạt chỉ số mục tiêu (số dòng vi phạm `FreezingArchRule` giảm từ 120 xuống 60), và cập nhật tài liệu nếu đổi kiến trúc.
+          - **4. Minh bạch kết quả sau trả nợ:** Đo lại tốc độ/tỷ lệ lỗi sau 1–2 sprint để chứng minh khoản đầu tư đã mang lại hiệu quả thực tế.
+
+          ### Ví dụ minh họa
+          Thay vì 1 epic mơ hồ *"Hiện đại hóa lớp OrderService"*, chia thành 4 ticket rõ DoD trong 2 sprint:
+          - Ticket 1: Thêm 15 characterization tests đạt coverage nhánh chính >= 80%.
+          - Ticket 2: Tách `OrderDiscountCalculator` + pass toàn bộ test cũ.
+          - Ticket 3: Xóa 35 vi phạm ArchUnit khỏi `archunit_store`.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Dấu hiệu cảnh báo refactor mất kiểm soát:** Một nhánh refactor mở quá 5 ngày chưa merge vào `main` hoặc đụng chạm sang hàng chục file ngoài phạm vi ban đầu — cần dừng lại, tách nhỏ và merge từng phần an toàn ngay.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Hiện đại hóa hệ thống và Di trú dữ liệu"
+    questions:
+      - index: 0
+        question: "Khi nâng cấp một thành phần lỗi thời, bạn sẽ quyết định giữ lại, thay thế dần hay viết lại toàn bộ theo những tiêu chí nào?"
+        knowledge: "Khung đánh giá hiện đại hóa hệ thống cũ (Retain, Encapsulate, Strangler Fig Replace vs Big-Bang Rewrite): cân nhắc giá trị nghiệp vụ còn ổn định, chi phí vận hành/bảo mật, độ rõ của tri thức nghiệp vụ ẩn trong mã cũ và rủi ro mất tính năng/đình trệ phát triển khi viết lại toàn bộ."
+        answer: |
+          **Trả lời trực diện:** Ta quyết định dựa trên **giá trị nghiệp vụ ổn định, tốc độ cần thay đổi, độ rõ của tri thức nghiệp vụ ẩn trong mã cũ và khả năng chịu rủi ro**: giữ lại/bọc giao diện (**Retain/Encapsulate**) nếu chạy ổn định và ít thay đổi; **thay thế từng phần (Strangler Fig)** cho thành phần cốt lõi cần tiến hóa liên tục; và **tránh viết lại toàn bộ một lần (Big-Bang Rewrite)** trừ khi hệ thống cũ quá nhỏ hoặc công nghệ đã chết hoàn toàn không thể vận hành.
+
+          ### Bảng so sánh 3 chiến lược hiện đại hóa
+          | Chiến lược | Khi nào lựa chọn? | Ưu điểm & Rủi ro |
+          | --- | --- | --- |
+          | **Giữ nguyên / Bọc Adapter (Retain & Encapsulate)** | Thành phần ổn định, ít sửa, rủi ro bảo mật kiểm soát được (chỉ giao diện cũ) | Chi phí thấp nhất, không mất tri thức nghiệp vụ ẩn; chỉ bọc API mới bên ngoài để giảm coupling. |
+          | **Thay thế dần (Strangler Fig Pattern)** | Thành phần cốt lõi hay thay đổi, nợ kỹ thuật nặng, cần vừa chạy vừa chuyển dịch | Giảm rủi ro đứt gãy, kiểm chứng từng tính năng trên traffic thật; cần duy trì lớp định tuyến/cầu nối tạm thời. |
+          | **Viết lại toàn bộ (Big-Bang Rewrite)** | Hệ thống rất nhỏ, hoặc nền tảng phần cứng/OS/framework đã ngừng hỗ trợ hoàn toàn và spec rõ ràng | **Rủi ro thất bại cao nhất:** Trễ hạn kéo dài, đóng băng tính năng mới, dễ bỏ sót hàng trăm ca biên nghiệp vụ ẩn tích lũy qua nhiều năm. |
+
+          ### Ví dụ minh họa
+          Một hệ thống tính cước viễn thông 10 năm tuổi: giữ nguyên module xuất hóa đơn PDF đã ổn định (Encapsulate sau REST API), còn module tính gói cước khuyến mãi (thay đổi mỗi tháng) áp dụng **Strangler Fig** tách dần từng loại gói cước sang dịch vụ mới.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Second System Effect" (Ảo tưởng viết lại từ đầu sẽ sạch mãi):** Nếu nguyên nhân sinh ra nợ kỹ thuật ở hệ thống cũ (thiếu test, thiếu review, áp lực deadline không trả nợ) không được sửa, hệ thống viết lại sau 1 năm sẽ lại trở thành một "legacy mới" khó bảo trì y hệt!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế giai đoạn chạy song song giữa hệ thống cũ và mới để so sánh kết quả và phát hiện sai lệch ra sao?"
+        knowledge: "Kỹ thuật Dark Launch / Shadow Traffic / Branch by Abstraction (Scientist pattern): gửi bản sao yêu cầu (hoặc chạy ngầm hệ thống mới trên luồng đọc/tính toán không gây tác dụng phụ kép), tự động đối chiếu kết quả giữa cũ và mới và ghi nhận sai lệch trước khi chuyển lưu lượng chính thức."
+        answer: |
+          **Trả lời trực diện:** Để kiểm chứng hệ thống mới trên dữ liệu và lưu lượng thực tế mà không làm ảnh hưởng tới người dùng, ta dùng mẫu **Dark Launch / Shadow Traffic** (hoặc **Scientist Pattern / Branch by Abstraction**): hệ thống cũ vẫn chịu trách nhiệm trả kết quả chính thức, còn hệ thống mới chạy song song ngầm phía sau (đảm bảo **không gây tác dụng phụ kép**) để bộ đối soát tự động so sánh kết quả cũ–mới và ghi log sai lệch.
+
+          ### Thiết kế luồng chạy song song an toàn
+          1. **Đảm bảo cô lập tác dụng phụ (No Double Side-Effects):** Với luồng đọc/tính toán thuần (tính giá, tìm kiếm, chấm điểm), chạy hệ thống mới đọc từ bản sao hoặc chế độ dry-run; **tuyệt đối không** cho hệ thống mới gửi email thật, trừ tiền thật hay ghi đè DB chính trong giai đoạn shadow!
+          2. **So sánh bất đồng bộ không làm chậm người dùng (Async Shadowing):** Hệ thống cũ trả kết quả cho khách hàng theo đúng SLA bình thường; lời gọi sang hệ thống mới chạy bất đồng bộ với timeout riêng và bỏ qua lỗi nếu hệ thống mới gặp sự cố (không để hệ thống mới kéo sập luồng chính).
+          3. **Bộ đối chiếu thông minh (Result Comparator):** Bỏ qua các trường ngẫu nhiên (`timestamp`, `UUID` mới, thứ tự mảng không quan trọng) để chỉ báo đúng các sai lệch nghiệp vụ thực sự (ví dụ lệch 1 đồng làm tròn hay thiếu trường).
+
+          ### Ví dụ minh họa
+          Khi thay thế `LegacyTaxCalculator` bằng `NewTaxEngine`: áp dụng mẫu *Scientist* gọi cả hai cho 10% đơn hàng thực tế, trả về kết quả của `LegacyTaxCalculator` cho khách, và ghi metric `tax_shadow_mismatch_total` kèm ID đơn hàng mỗi khi hai bên lệch nhau dù chỉ 1 xu cho tới khi tỷ lệ khớp đạt `99.999%`.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cẩn thận giới hạn tải & chi phí:** Đừng nhân đôi 100% traffic shadow ngay lập tức lên một DB chưa tối ưu hay dịch vụ tốn phí theo lượt gọi của bên thứ ba; hãy điều tiết tỷ lệ shadow (ví dụ `1% -> 5% -> 20%`) và gắn kill-switch tắt tức thì nếu làm tăng tải hệ thống nền.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi hiện đại hóa ứng dụng có dữ liệu lớn, bạn sẽ tổ chức chuyển đổi dữ liệu và kiểm chứng tính đầy đủ như thế nào?"
+        knowledge: "Chiến lược Data Migration quy mô lớn (Dual-write + Backfill theo lô + Reconciliation): đồng bộ ghi dữ liệu mới, chạy chuyển đổi dữ liệu lịch sử theo lô nhỏ có kiểm soát tải/idempotent, và đối soát số lượng bản ghi, checksum hoặc bất biến nghiệp vụ giữa nguồn và đích."
+        answer: |
+          **Trả lời trực diện:** Với dữ liệu hàng chục triệu đến hàng tỷ bản ghi, không thể tắt hệ thống để copy một lần; ta dùng quy trình 4 bước không gián đoạn: **Chuẩn bị đích & đồng bộ thay đổi liên tục (Dual-write hoặc CDC)** → **Backfill dữ liệu lịch sử theo lô nhỏ lũy đẳng** → **Đối soát toàn vẹn (Reconciliation)** → **Chuyển luồng đọc có kiểm chứng**.
+
+          ### Quy trình chuyển đổi và kiểm chứng dữ liệu lớn
+          1. **Đồng bộ dữ liệu phát sinh mới (CDC / Dual-write):** Dùng Change Data Capture (như Debezium đọc WAL/binlog — ít xâm lấn nhất) hoặc dual-write để mọi thay đổi mới từ thời điểm `T0` đều chảy sang hệ thống đích.
+          2. **Backfill dữ liệu lịch sử theo lô có kiểm soát (Throttled Idempotent Backfill):** Đọc theo từng khoảng khóa chính (`batch_size = 1.000–5.000`, có độ trễ nghỉ và theo dõi CPU/replication lag của DB nguồn), thiết kế thao tác ghi ở đích dạng **upsert/idempotent** để chạy lại an toàn nếu gián đoạn giữa chừng.
+          3. **Đối soát 3 lớp (Reconciliation):**
+             - *Lớp đếm:* Tổng số bản ghi (`COUNT(*)`) theo từng phân vùng ngày/tháng.
+             - *Lớp tổng hợp nghiệp vụ:* Tổng số dư tài khoản, tổng giá trị hóa đơn (`SUM(amount)`) phải khớp từng xu.
+             - *Lớp mẫu chi tiết / Checksum:* So sánh hash từng trường của mẫu ngẫu nhiên (hoặc toàn bộ bản ghi gần đây) giữa nguồn và đích.
+          4. **Chuyển đọc từng phần (Dual-read verification):** Đọc từ đích mới, đối chiếu ngầm với nguồn cũ trước khi cắt hẳn luồng ghi.
+
+          ### Ví dụ minh họa
+          Di trú 50 triệu giao dịch sang dịch vụ Ledger mới: bật CDC Debezium cho giao dịch phát sinh mới → chạy job backfill theo từng ngày lịch sử từ 2020→2026 ban đêm khi tải thấp → chạy job đối soát `SUM(debit) - SUM(credit)` từng ngày khớp `0` sai lệch trước khi chuyển luồng đọc báo cáo sang Ledger mới.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Dual-write không có giao dịch phân tán":** Nếu ghi vào DB cũ thành công nhưng ghi sang DB mới thất bại do mạng chập chờn, dữ liệu hai bên sẽ lệch âm thầm! CDC đọc từ transaction log của DB nguồn (kết hợp Outbox Pattern) đáng tin cậy hơn nhiều so với dual-write trực tiếp từ code ứng dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định các điểm có thể quay lại phiên bản cũ khi thực hiện thay đổi không tương thích một cách an toàn ra sao?"
+        knowledge: "Thiết kế Điểm kiểm soát có thể đảo ngược (Reversible Cutover Checkpoints): chia lộ trình chuyển đổi thành nhiều pha tương thích hai chiều (dual-read/dual-write tạm thời), kiểm chứng khả năng đồng bộ ngược trước khi cắt hẳn đường quay lui (point of no return)."
+        answer: |
+          **Trả lời trực diện:** Để không bị kẹt giữa chừng khi thực hiện thay đổi không tương thích (như tách microservice, đổi DB engine hoặc đổi định dạng dữ liệu), ta phải **chia nhỏ quá trình chuyển đổi thành nhiều pha có ranh giới đảo ngược rõ ràng (Reversible Checkpoints)** và **xác định tường minh "Point of No Return"** — chỉ bước qua điểm không thể quay lui sau khi toàn bộ chỉ số ổn định đã được kiểm chứng.
+
+          ### Cách thiết kế lộ trình Cutover có đường quay lui an toàn
+          - **Pha 1 — Chuẩn bị & Tương thích hai chiều (Hoàn toàn đảo ngược được):** Code mới và cũ dùng chung nguồn dữ liệu tương thích (Expand-and-Contract), bật shadow traffic / dual-read. Nếu có lỗi, quay về 100% hệ thống cũ chỉ bằng một cờ cấu hình.
+          - **Pha 2 — Cutover luồng chính + Đồng bộ ngược tạm thời (Reverse Sync):** Chuyển traffic chính sang hệ thống mới nhưng vẫn **đồng bộ ngược** các giao dịch mới phát sinh về hệ thống cũ (hoặc giữ bảng ánh xạ tương thích) trong một cửa sổ 24–72 giờ. Nếu cần rollback ở pha này, dữ liệu phát sinh sau cutover không bị mất!
+          - **Pha 3 — Điểm không thể quay lui (Point of No Return):** Sau khi hệ thống mới vận hành ổn định qua đủ chu kỳ đối soát/chốt sổ và được phê duyệt, mới tắt đồng bộ ngược, xóa cột/hệ thống cũ và dọn dẹp cầu nối.
+
+          ### Ví dụ minh họa
+          Khi chuyển kho lưu trữ phiên đăng nhập hoặc giỏ hàng từ DB quan hệ sang Redis/service mới: giữ cơ chế ghi đồng bộ ngược về bảng cũ trong 48 giờ đầu sau cutover; nhờ vậy nếu gặp lỗi hiệu năng vào giờ cao điểm ngày hôm sau, đội chỉ cần gạt router quay lại hệ thống cũ mà khách hàng không bị mất giỏ hàng vừa thêm.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Tưởng có rollback nhưng chưa từng diễn tập ngược":** Một kế hoạch quay lui chỉ nằm trên giấy (hoặc đồng bộ ngược chưa bao giờ được kiểm thử ở staging) thường hỏng ngay lúc khẩn cấp! Luôn **diễn tập thử bước rollback** tại môi trường staging trước ngày cutover thật.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Phát hành thay đổi an toàn và Giám sát"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lên kế hoạch phát hành thay đổi bảo trì qua môi trường thử nghiệm, phê duyệt và triển khai theo rủi ro như thế nào?"
+        knowledge: "Quy trình Release Management phân cấp theo rủi ro: kiểm chứng qua chuỗi môi trường tương đồng production (staging/canary), kiểm tra checklist phụ thuộc/migration, xác định người phê duyệt phù hợp mức ảnh hưởng và chuẩn bị sẵn kịch bản rollback trước giờ triển khai."
+        answer: |
+          **Trả lời trực diện:** Thay vì áp dụng một quy trình cồng kềnh giống nhau cho mọi thay đổi, ta áp dụng **Risk-based Release Management**: phân hạng thay đổi theo rủi ro (Thấp/Trung bình/Cao) để chọn đúng cấp môi trường kiểm chứng, cổng phê duyệt và khung giờ triển khai, luôn đi kèm **kịch bản rollback đã kiểm chứng sẵn** trước khi nhấn nút deploy.
+
+          ### Bảng phân cấp kế hoạch phát hành theo rủi ro
+          | Mức rủi ro | Ví dụ thay đổi | Kiểm chứng & Phê duyệt | Chiến lược triển khai |
+          | --- | --- | --- | --- |
+          | **Thấp (Standard)** | Sửa UI nhỏ, refactor thuần túy có full test, bật/tắt config an toàn | CI tự động (unit/contract/static checks) + 1 peer review | Deploy tự động giờ hành chính, rollback nhanh qua Git/tag |
+          | **Trung bình** | Sửa logic nghiệp vụ lõi, nâng cấp thư viện phụ thuộc | Staging tương đồng prod + Integration/Regression suite + Tech Lead review | Canary `5% -> 25% -> 100%`, theo dõi chỉ số 30–60 phút giữa các bước |
+          | **Cao (High-Risk)** | Schema migration lớn, thay đổi thanh toán/bảo mật, cutover kiến trúc | Staging với dữ liệu đại diện + diễn tập migration & rollback + DevOps/PO/QA sign-off | Cửa sổ bảo trì ít traffic + Blue-Green/Canary + trực chiến (war-room) |
+
+          ### Ví dụ minh họa (Pre-flight Release Checklist)
+          Trước giờ phát hành rủi ro cao: kiểm tra 4 mục bắt buộc — (1) Artifact đóng gói là *immutable* từ CI (không build lại trên prod), (2) Snapshot DB & script kiểm tra tương thích N-1, (3) Bảng điều khiển Golden Signals mở sẵn, (4) Lệnh rollback/kill-switch thử chạy thành công ở staging.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Hội đồng duyệt (CAB) thủ công kìm hãm mọi PR nhỏ":** Bắt cả bản sửa chính tả chờ họp CAB hàng tuần khiến đội ngũ gộp 50 thay đổi vào một đợt release khổng lồ — làm **tăng vọt rủi ro** thay vì giảm! Thay đổi nhỏ, đã kiểm thử tự động nên được phát hành liên tục; chỉ các thay đổi rủi ro cao mới cần quy trình phê duyệt tăng cường.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng triển khai từng phần hoặc feature flag để hạn chế phạm vi ảnh hưởng của một bản nâng cấp như thế nào?"
+        knowledge: "Kỹ thuật Progressive Delivery (Canary Release, Blue-Green, Feature Flags): tách thời điểm triển khai mã (deploy) khỏi thời điểm bật tính năng (release), mở lưu lượng từ nhỏ đến lớn (1% → 10% → 100%) theo nhóm người dùng thử nghiệm để tắt nhanh bằng cấu hình khi có bất thường."
+        answer: |
+          **Trả lời trực diện:** Ta kết hợp **Progressive Delivery (Canary / Blue-Green)** ở tầng hạ tầng với **Feature Flags** ở tầng ứng dụng để **tách rời thời điểm Deploy code khỏi thời điểm Release tính năng**, giới hạn bán kính nổ (*blast radius*) ở mức 1–5% người dùng thử nghiệm và cho phép **tắt khẩn cấp trong vài giây** mà không cần build lại hay redeploy.
+
+          ### So sánh hai lớp kiểm soát phạm vi ảnh hưởng
+          - **Canary Release (Tầng hạ tầng / Traffic Routing):** Đẩy phiên bản code mới lên một tỷ lệ nhỏ pod/instance (1% → 5% → 25% → 100%); tự động dừng hoặc rollback về bản cũ nếu error rate hay latency vượt ngưỡng SLO.
+          - **Feature Flag / Kill Switch (Tầng logic ứng dụng):** Bọc nhánh code mới sau cờ cấu hình động (`if (flags.isEnabled("new_calc", tenantId))`), cho phép bật riêng cho nhân viên nội bộ (*dogfooding*), 1 tenant pilot, rồi mới mở rộng dần.
+
+          ### Ví dụ minh họa
+          Khi thay đổi thuật toán tính cước vận chuyển:
+          1. Deploy code mới lên 100% server ở trạng thái `flag = OFF` (xác nhận không làm hỏng khởi động hay tài nguyên).
+          2. Bật flag cho nhóm đơn hàng nội bộ (0.5%) và Canary kiểm chứng 24 giờ.
+          3. Mở dần 5% → 25% → 100%; nếu phát hiện sai lệch, gạt `flag = OFF` phục hồi ngay lập tức trong 2 giây.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy nợ kỹ thuật từ Feature Flag cũ (*Flag Rot*):** Nếu giữ hàng trăm flag đã bật 100% từ 2 năm trước trong code, nhánh `if-else` và số tổ hợp cần test sẽ phình theo cấp số nhân (`2^N`). Mỗi flag bắt buộc phải gắn **ngày hết hạn** và ticket dọn dẹp nhánh code cũ sau khi ổn định 100%!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một thay đổi đi kèm migration dữ liệu không đảo ngược được, bạn sẽ chuẩn bị phương án khôi phục bằng cách nào?"
+        knowledge: "Phòng ngừa và khôi phục cho Irreversible Migration: áp dụng mẫu Expand-and-Contract tách bước xóa/đổi cấu trúc phá hủy sang một bản phát hành sau khi mã mới đã ổn định, kết hợp snapshot/backup kiểm chứng khả năng restore trước migration và kịch bản bù trừ dữ liệu (roll-forward fix)."
+        answer: |
+          **Trả lời trực diện:** Biện pháp tốt nhất với migration không thể đảo ngược là **ngăn nó xảy ra ngay từ thiết kế** bằng mẫu **Expand-and-Contract** (tách riêng bước phá hủy `DROP`/`TRUNCATE`/đổi kiểu mất dữ liệu sang một bản release sau khi code mới đã chạy ổn định); nếu vẫn bắt buộc chạy migration một chiều, ta phải chuẩn bị **snapshot kiểm chứng restore được trước giờ G**, **điểm dừng an toàn**, và **kịch bản bù trừ tiến lên (roll-forward / compensating script)**.
+
+          ### 3 lớp phòng vệ cho Migration không đảo ngược
+          1. **Chuyển hóa thành Expand-and-Contract (Loại bỏ tính bất khả nghịch lúc deploy):** Không bao giờ vừa sửa code vừa `DROP COLUMN` trong cùng 1 lần phát hành; chỉ thêm mới hoặc giữ bản sao dữ liệu cũ ở pha đầu để rollback code luôn an toàn.
+          2. **Backup / Snapshot đã kiểm chứng khả năng Restore:** Chụp snapshot DB ngay trước khi chạy migration (kèm ghi nhận mốc binlog/WAL để phục hồi theo điểm thời gian PITR), và lưu ý snapshot chỉ có giá trị khi **đã từng test restore thành công** trước đó.
+          3. **Kế hoạch Roll-forward & Script bù trừ (Compensating Fix):** Nếu migration một chiều đã chạy xong và traffic mới đã ghi thêm dữ liệu (nên restore backup sẽ làm mất giao dịch vừa phát sinh), chuẩn bị sẵn phương án sửa tiến lên: tạm khóa luồng ghi lỗi, chạy script chuẩn hóa/bù trừ bản ghi sai và tung bản hotfix đọc đúng trạng thái mới.
+
+          ### Ví dụ minh họa
+          Khi cần chuẩn hóa lại cột `phone` từ chuỗi tự do sang định dạng E.164: thay vì `UPDATE` đè mất chuỗi gốc trong cùng cột `phone`, ta tạo thêm cột `phone_e164` (Expand), giữ nguyên `phone` gốc làm nguồn đối chiếu/khôi phục trong 2 tuần, chỉ xóa cột cũ khi mọi đối soát đạt 100%.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tin tưởng vào "Down migration script" (`V2__undo.sql`) của Flyway/Liquibase:** Một script `DROP TABLE` hay `UPDATE` đè dữ liệu không thể phục hồi lại giá trị gốc chỉ bằng câu lệnh `UNDO` viết sẵn — các công cụ migration không tự lưu dữ liệu đã bị ghi đè!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đo độ ổn định của hệ thống sau phát hành bằng những chỉ số nào ngoài việc triển khai thành công?"
+        knowledge: "Bộ chỉ số xác minh sau phát hành (Post-release Health Signals): theo dõi Golden Signals (latency p95/p99, error rate 4xx/5xx, traffic, saturation), chỉ số nghiệp vụ cốt lõi (tỉ lệ đặt đơn/thanh toán thành công), mức tiêu thụ tài nguyên và cảnh báo log mới xuất hiện."
+        answer: |
+          **Trả lời trực diện:** Tín hiệu `Deployment Succeeded / Pod Ready` chỉ chứng minh container đã khởi động, hoàn toàn không chứng minh hệ thống ổn định; sau phát hành ta phải xác minh trên **3 lớp chỉ số**: **4 Golden Signals kỹ thuật**, **KPI nghiệp vụ theo thời gian thực**, và **sức khỏe tài nguyên / mẫu log mới**.
+
+          ### Bảng 3 lớp chỉ số xác minh sau phát hành (Post-Release Verification)
+          | Lớp chỉ số | Các metric trọng yếu cần đối chiếu trước & sau deploy | Ý nghĩa phát hiện sớm |
+          | --- | --- | --- |
+          | **1. Golden Signals (Hạ tầng/API)** | **Latency (p95, p99)**, **Error Rate (5xx, 4xx bất thường)**, **Traffic**, **Saturation (CPU, Heap, DB connections, Queue lag)** | Phát hiện suy giảm hiệu năng (N+1 query), memory leak chậm hoặc nghẽn pool mà HTTP 200 trung bình không thấy. |
+          | **2. Chỉ số Nghiệp vụ (Business KPIs)** | Tỷ lệ chuyển đổi đặt đơn, tỷ lệ thanh toán thành công, số webhook/email gửi đi | Phát hiện **"lỗi im lặng" (Silent Bug)** — ví dụ API trả về `200 OK` nhưng mọi giao dịch đều rơi vào nhánh từ chối hoặc không ghi nhận đơn hàng! |
+          | **3. Tài nguyên & Log Anomaly** | Tần suất `ERROR`/`WARN` mới xuất hiện theo signature, số lần GC pause / OOM / Pod restart | Bắt sớm ngoại lệ bị nuốt (`try-catch`) hoặc tăng trưởng heap bất thường sau nhiều giờ chạy. |
+
+          ### Ví dụ minh họa
+          Sau khi deploy bản cập nhật giỏ hàng, pod xanh 100% và `5xx = 0%`, nhưng dashboard **chỉ số nghiệp vụ** báo `checkout_completed_per_minute` tụt từ `120` xuống `4` và tỷ lệ `400 Bad Request` vọt lên — phát hiện ngay lỗi validation chặn nhầm mã bưu điện hợp lệ!
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ nhìn giá trị trung bình (Average Latency):** Độ trễ trung bình (`avg = 80ms`) có thể hoàn toàn bình thường trong khi **p99 vọt lên 6 giây** ảnh hưởng toàn bộ khách hàng có nhiều lịch sử giao dịch — luôn giám sát theo phân vị **p95/p99**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cảnh báo sau phát hành để phát hiện sớm lỗi chỉ xuất hiện với một phân khúc người dùng như thế nào?"
+        knowledge: "Giám sát phân rã theo chiều dữ liệu (Segmented Observability): gắn nhãn metric/log theo phiên bản, khu vực, loại thiết bị, tenant hoặc nhánh feature flag để lỗi ở một phân khúc nhỏ không bị chìm trong giá trị trung bình toàn hệ thống."
+        answer: |
+          **Trả lời trực diện:** Nếu chỉ đặt cảnh báo trên tỷ lệ lỗi tổng toàn hệ thống (ví dụ `global_5xx > 1%`), một lỗi làm chết **100% khách hàng VIP trên iOS** hoặc **100% một tenant riêng** (chỉ chiếm 0.5% tổng traffic) sẽ bị chìm nghỉm hoàn toàn; giải pháp là thiết kế **Segmented Observability** — gắn nhãn phân rã vào metric/log theo chiều nghiệp vụ chính và đặt cảnh báo theo phân khúc/canary.
+
+          ### Cách thiết kế giám sát & cảnh báo phân khúc
+          - **1. Gắn các chiều phân rã hợp lý (Low-Cardinality Dimensions):** Gắn label lên metrics/traces theo `release_version` (hoặc `canary=true/false`), `feature_flag_variant`, `platform` (`web/ios/android`), `region/country`, `payment_method`, hoặc `tier` (`enterprise/free`).
+          - **2. So sánh đối chứng giữa nhóm mới và nhóm cũ (Canary vs Baseline):** Đặt alert dựa trên **tỷ lệ chênh lệch tương đối** của riêng phiên bản mới (`error_rate{version="new"} > 2 * error_rate{version="old"}`) chứ không đợi tổng error rate toàn hệ thống vượt ngưỡng.
+          - **3. Theo dõi lỗi ở các luồng ít traffic bằng ngưỡng tuyệt đối (Count-based / Burn-rate):** Với luồng quan trọng nhưng ít lượt gọi (như thanh toán doanh nghiệp lớn), cảnh báo khi có `>= 3` lỗi liên tiếp trong 5 phút thay vì chờ tỷ lệ `%` toàn cục tăng.
+
+          ### Ví dụ minh họa
+          Một thay đổi định dạng ngày làm 100% người dùng ứng dụng Safari iOS cũ lỗi JS/API (chiếm 0.8% traffic). Nhờ dashboard và alert tách theo `client_platform` và `release_version`, hệ thống báo động ngay sau 3 phút thay vì đợi khách hàng gọi tổng đài.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "High Cardinality Explosion" trong Metrics (Prometheus):** Tuyệt đối **không** gắn `userId`, `orderId`, hay `requestId` làm label của metric (sẽ làm sập TSDB vì hàng triệu chuỗi thời gian!); thông tin định danh chi tiết (`userId`, `tenantId`) đưa vào **Structured Logs / Distributed Traces**, còn Metrics chỉ dùng nhãn có tập giá trị hữu hạn (`tier`, `platform`, `version`, `region`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định trách nhiệm giữa đội phát triển, vận hành và hỗ trợ khi chuyển giao một bản sửa lỗi khẩn cấp ra sao?"
+        knowledge: "Cơ chế phối hợp Dev–Ops–Support trong phát hành khẩn cấp (Emergency Change Handoff): phân định rõ người viết và kiểm chứng bản sửa, người thực thi triển khai/giám sát chỉ số sau release, cập nhật kịch bản hỗ trợ khách hàng/known issues và điều kiện kết thúc theo dõi tăng cường."
+        answer: |
+          **Trả lời trực diện:** Trong phát hành khẩn cấp (hotfix), mọi hiểu nhầm hay đùn đẩy trách nhiệm đều làm kéo dài sự cố; ta phải áp dụng **ma trận bàn giao rõ ràng giữa Dev – Ops/SRE – Support** bao gồm 4 phần: **ai sở hữu bản sửa & kiểm chứng**, **ai triển khai & kích hoạt rollback**, **ai thông báo khách hàng/CSKH**, và **mốc thời gian kết thúc theo dõi tăng cường (Hypercare)**.
+
+          ### Bảng phân định trách nhiệm (RACI) khi chuyển giao Hotfix
+          | Vai trò | Trách nhiệm chính khi chuyển giao Hotfix | Đầu ra bàn giao cụ thể |
+          | --- | --- | --- |
+          | **Development (Dev / QA)** | Tái hiện, viết sửa tối thiểu + test hồi quy, chứng minh đạt CI/staging, cung cấp hướng dẫn xác minh sau deploy | PR/Tag bản hotfix, ghi chú thay đổi hành vi, tiêu chí pass/fail và lệnh/dữ liệu bù nếu có |
+          | **Operations / SRE (hoặc Release Owner)** | Thực hiện deploy (canary/rolling), giám sát dashboard/log trong cửa sổ Hypercare, giữ nút rollback sẵn sàng | Xác nhận rollout hoàn tất, báo cáo chỉ số ổn định sau `T+30m` / `T+2h` |
+          | **Customer Support / Incident Comms** | Cập nhật trang trạng thái (Status Page), trả lời người dùng bị ảnh hưởng theo kịch bản thống nhất, xác nhận phản hồi từ khách hàng báo lỗi gốc | Thông báo đã khắc phục / hướng dẫn workaround (nếu cần user xóa cache/thử lại) |
+
+          ### Ví dụ minh họa
+          Khi chuyển giao hotfix sửa lỗi đăng nhập SSO: Dev cung cấp release tag `v2.4.1-hotfix`, chỉ định đường dẫn `/health` + metric `sso_login_success_rate` cần theo dõi trong 1 giờ; Ops deploy và theo dõi đạt `99.9%` sau 30 phút mới bàn giao lại cho Support đóng thông báo sự cố và phản hồi tới khách hàng.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Dev sửa xong, đẩy PR rồi đi ngủ (Throw over the wall)":** Với hotfix khẩn cấp, kỹ sư viết bản sửa phải đồng hành cùng Ops tối thiểu qua cửa sổ xác minh ngay sau deploy (Hypercare) và chỉ kết thúc khi cả 2 bên xác nhận các chỉ số đã trở về baseline bình thường.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tài liệu, Ngừng hỗ trợ, Phòng ngừa và Tiến hóa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cập nhật tài liệu kiến trúc, hướng dẫn vận hành và ghi chú phát hành như thế nào để phản ánh thay đổi thực tế?"
+        knowledge: "Kỷ luật Documentation-as-Code và cập nhật tài liệu gắn liền luồng thay đổi (ADR, Runbook, Release Notes): đưa việc cập nhật quyết định kiến trúc, thay đổi cấu hình/cảnh báo và ghi chú cho người dùng/vận hành vào ngay tiêu chí hoàn thành (DoD) của PR/release."
+        answer: |
+          **Trả lời trực diện:** Tài liệu luôn lỗi thời nếu coi nó là việc làm riêng sau khi xong dự án; giải pháp hiệu quả là áp dụng **Docs-as-Code** và gắn **cập nhật tài liệu ngay vào Definition of Done của từng PR/Release**: quyết định kiến trúc dùng **ADR (Architecture Decision Record)** lưu cùng repo, thay đổi vận hành cập nhật thẳng vào **Runbook**, còn thay đổi hướng người dùng tự động tổng hợp thành **Release Notes**.
+
+          ### Cách gắn tài liệu vào đúng luồng công việc thay đổi
+          - **1. Architecture Decision Records (ADR) trong Git:** Mỗi thay đổi kiến trúc quan trọng (chọn thư viện mới, bỏ giao thức cũ, đổi ranh giới module, mở ngoại lệ ArchUnit) đều tạo 1 file `docs/adr/0015-....md` ngắn gọn ghi *Bối cảnh → Quyết định → Hệ quả/Trade-off* nằm chung trong PR.
+          - **2. Runbook & Configuration Docs đồng bộ với code:** Khi PR thêm biến môi trường mới, metric/alert mới hay quy trình xử lý sự cố mới, cập nhật runbook và mẫu config ngay trong cùng PR (hoặc link từ alert Prometheus thẳng tới đúng mục runbook!).
+          - **3. Release Notes & API Docs sinh tự động:** Dùng Conventional Commits / changelog generator và OpenAPI/Swagger sinh từ mã nguồn hoặc schema chuẩn để không bị lệch tay.
+
+          ### Ví dụ minh họa
+          PR template của repo có mục bắt buộc tích chọn trước khi merge:
+          - `[x]` Có thay đổi cấu hình/biến môi trường hoặc alert không? Đã cập nhật `docs/runbook.md`.
+          - `[x]` Có phá vỡ hoặc thay đổi hợp đồng API/kiến trúc không? Đã thêm ADR & cập nhật OpenAPI spec.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Viết ngắn gọn, đúng điểm cần dùng (Just-enough Docs):** Đừng bắt đội ngũ viết tài liệu Word 100 trang mô tả từng hàm (chắc chắn sẽ sai lệch sau 2 tuần); hãy tập trung ghi **lý do quyết định ("Why" trong ADR)**, **hợp đồng giao tiếp** và **cách xử lý khi gặp sự cố (Runbook)** — những thứ không tự đọc ra được từ mã nguồn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một thành phần chứa lỗ hổng bảo mật nhưng không thể nâng cấp ngay, bạn sẽ đánh giá và giảm thiểu rủi ro tạm thời ra sao?"
+        knowledge: "Quản trị rủi ro lỗ hổng khẩn cấp bằng Compensating Controls: đánh giá khả năng khai thác thực tế trong ngữ cảnh sử dụng (reachability, môi trường mạng), áp dụng biện pháp giảm thiểu tạm thời (WAF rule, tắt tính năng, thu hẹp quyền/mạng, cấu hình an toàn) và đặt hạn nâng cấp dứt điểm."
+        answer: |
+          **Trả lời trực diện:** Khi một thư viện hay nền tảng có lỗ hổng bảo mật nghiêm trọng nhưng chưa thể nâng cấp ngay (vì breaking change lớn hoặc chờ nhà cung cấp ra bản vá), ta phải **đánh giá khả năng khai thác thực tế (Exploitability & Reachability)** trong ngữ cảnh hệ thống, triển khai **biện pháp bù trừ tạm thời (Compensating Controls)** để chặn đường tấn công, và đặt **mốc thời hạn nâng cấp dứt điểm có theo dõi**.
+
+          ### Quy trình ứng phó 4 bước khi chưa thể nâng cấp ngay
+          1. **Đánh giá mức độ phơi nhiễm thực tế (Contextual Risk Assessment):**
+             - Hàm/tính năng dính CVE có thực sự được gọi trong code không (Reachability)?
+             - Đầu vào từ Internet không tin cậy có chạm tới điểm lỗi đó không, hay dịch vụ chỉ chạy nội bộ sau xác thực chặt?
+          2. **Áp dụng Biện pháp kiểm soát bù trừ (Compensating Controls):**
+             - *Tầng mạng / Biên:* Chặn mẫu payload khai thác tại WAF / API Gateway (ví dụ chặn chuỗi `${jndi:` hoặc `<!DOCTYPE`), hạn chế IP/ACL truy cập.
+             - *Tầng cấu hình / Ứng dụng:* Tắt tính năng gây lỗi qua cờ hệ thống (ví dụ tắt `formatMsgNoLookups` hoặc tắt DTD/external entity trên parser XML), lọc/validate chặt đầu vào trước khi đi vào thư viện lỗi, thu hẹp quyền OS/DB (Least Privilege) để giảm thiệt hại nếu bị khai thác.
+          3. **Tăng cường giám sát phát hiện khai thác:** Bật alert theo dõi dấu hiệu payload bất thường, kết nối ra ngoài trái phép (egress monitoring).
+          4. **Lập kế hoạch & hạn chót vá dứt điểm:** Đăng ký Risk Acceptance có thời hạn (kèm chữ ký bảo mật/lãnh đạo) và mở ticket nâng cấp hoặc thay thế thư viện vào sprint gần nhất.
+
+          ### Ví dụ minh họa
+          Khi phát hiện lỗ hổng XXE ở một module báo cáo cũ dùng thư viện chưa có bản vá hoặc chưa nâng cấp kịp trong đêm: lập tức bật WAF rule từ chối request chứa `<!DOCTYPE`/`<!ENTITY` từ ngoài vào + chặn outbound network từ container báo cáo (ngăn SSRF/rò rỉ dữ liệu), đồng thời lên lịch nâng cấp thư viện vào cuối tuần.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy coi "Compensating Control = Đã vá xong vĩnh viễn":** Biện pháp bù trừ chỉ giảm xác suất/bề mặt tấn công tạm thời (vẫn có nguy cơ bị bypass bằng kỹ thuật mã hóa payload khác); luôn phải theo dõi cho tới khi nâng cấp lên bản đã vá lỗi gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lập kế hoạch ngừng hỗ trợ một phiên bản cũ và thông báo thời hạn chuyển đổi cho các bên sử dụng như thế nào?"
+        knowledge: "Quy trình End-of-Life (EOL) và Deprecation có lộ trình: thông báo sớm mốc ngừng hỗ trợ (Deprecation/Sunset), cung cấp hướng dẫn nâng cấp và bộ công cụ chuyển đổi, theo dõi mức sử dụng thực tế của từng khách hàng/client trước khi vô hiệu hóa phiên bản cũ."
+        answer: |
+          **Trả lời trực diện:** Để ngừng hỗ trợ (*Sunset / EOL*) một phiên bản API hoặc module cũ mà không gây cú sốc hay gián đoạn bất ngờ cho đối tác, ta thực hiện lộ trình **Deprecation có đo lường**: **công bố mốc thời gian sớm**, **cung cấp tài liệu & công cụ di trú dễ dàng**, **theo dõi lưu lượng từng khách hàng**, và **thử nghiệm tắt mềm (brownout) trước khi tắt vĩnh viễn**.
+
+          ### Quy trình 5 bước Deprecation & End-of-Life (EOL)
+          1. **Xác định chính sách & thông báo sớm (Announce & Deprecate):** Công bố lịch trình rõ ràng (ví dụ 3–6 tháng cho API đối tác), gắn trạng thái `@Deprecated` / trả kèm HTTP header chuẩn **`Deprecation`** và **`Sunset`** (RFC 8594) trên phản hồi bản cũ.
+          2. **Cung cấp cầu nối di trú (Migration Path):** Cung cấp Migration Guide so sánh từng trường đổi mới, bảng ánh xạ lỗi, và môi trường sandbox để khách hàng kiểm thử bản mới.
+          3. **Đo lường sử dụng theo từng Client (`telemetry`):** Lập dashboard đếm số request bản cũ theo `clientId`/`partnerId` để đội Account/Support chủ động liên hệ nhắc riêng các khách hàng lớn còn kẹt ở bản cũ.
+          4. **Tắt thử nghiệm ngắn hạn (Brownout / Scream Test):** Trước ngày EOL 1–2 tuần, tắt tạm bản cũ trong 15–30 phút ở khung giờ thông báo trước để phát hiện sớm những client quên nâng cấp (giúp họ xử lý trước khi tắt thật không quay lại được).
+          5. **Ngừng hẳn & Dọn dẹp (Sunset & Cleanup):** Trả HTTP `410 Gone` kèm link hướng dẫn nâng cấp, sau đó mới xóa mã nguồn/hạ tầng bản cũ để ngừng trả nợ bảo trì kép.
+
+          ### Ví dụ minh họa
+          ```http
+          HTTP/1.1 200 OK
+          Deprecation: @1767225600
+          Sunset: Wed, 01 Jul 2026 00:00:00 GMT
+          Link: <https://docs.example.com/migrations/v1-to-v2>; rel="sunset"
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy giữ song song 4–5 phiên bản cũ vĩnh viễn vì sợ khách hàng phàn nàn:** Mỗi phiên bản cũ còn sống đều nhân đôi/nhân ba chi phí test, vá bảo mật và đồng bộ schema! Phải có chính sách vòng đời hỗ trợ (ví dụ tối đa `N` và `N-1`) ngay từ khi phát hành API.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng dữ liệu về tần suất lỗi, thời gian phục hồi và chi phí bảo trì để xác định khu vực cần đầu tư phòng ngừa như thế nào?"
+        knowledge: "Phân tích dữ liệu vận hành dẫn dắt bảo trì phòng ngừa (DORA & Defect Hotspot Analysis): kết hợp tỷ lệ thay đổi gây lỗi (Change Failure Rate), MTTR, phân bố bug theo module và số giờ bảo trì để đầu tư tái cấu trúc hoặc tự động hóa test vào đúng nơi sinh chi phí cao nhất."
+        answer: |
+          **Trả lời trực diện:** Thay vì đầu tư phòng ngừa theo cảm tính (*"chỗ nào code nhìn xấu thì sửa"*), ta dùng **dữ liệu vận hành thực tế (DORA metrics + Defect & Effort Hotspots)** để khoanh vùng đúng những module vừa có **tần suất lỗi/thời gian phục hồi cao**, vừa tiêu tốn **nhiều giờ công bảo trì nhất**, từ đó tập trung đầu tư tái cấu trúc, observability và tự động hóa test vào đúng điểm sinh lợi cao nhất.
+
+          ### Cách kết hợp dữ liệu để chọn điểm đầu tư phòng ngừa
+          - **1. Phân bố lỗi & Change Failure Rate (CFR) theo module:** Thống kê 2 quý gần nhất xem 80% sự cố production và lỗi hồi quy đến từ 20% module nào (quy luật Pareto).
+          - **2. Thời gian phục hồi trung bình (MTTR) theo khu vực:** Nếu một module có MTTR cao bất thường (mất hàng giờ mới tìm ra nguyên nhân hoặc rollback phức tạp), khoản đầu tư phòng ngừa cần ưu tiên là **structured logging, tracing, feature flag và tách migration** chứ không chỉ sửa code.
+          - **3. Chi phí giờ công bảo trì (Effort Tracking):** Đối chiếu thời gian đội ngũ bỏ ra để sửa bug vặt/hỗ trợ vận hành cho từng thành phần để tính ROI của việc đầu tư phòng ngừa.
+
+          ### Ví dụ minh họa
+          Số liệu quý vừa qua cho thấy:
+          - Module `InventorySync` có CFR = 22% (cứ 5 lần sửa lại 1 lần lỗi) và MTTR = 3 giờ (vì thiếu log đối chiếu batch và thiếu integration test).
+          - Thay vì dàn trải đều ngân sách kỹ thuật cho 10 service, nhóm đầu tư trọn 1 sprint vào `InventorySync`: thêm Testcontainers integration suite + idempotency key + dashboard lag cảnh báo sớm → quý sau CFR giảm còn < 3%.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tối ưu chỉ số đơn lẻ (ví dụ chỉ giảm MTTR mà bỏ qua CFR):** Tự động hóa rollback giúp MTTR rất nhanh (5 phút), nhưng nếu tỷ lệ deploy gây lỗi (CFR) vẫn 30% thì khách hàng vẫn liên tục bị gián đoạn; phải nhìn đồng thời cả **tần suất lỗi** lẫn **tốc độ phục hồi**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một đợt bảo trì gây ra nhiều lỗi mới, bạn sẽ rà soát điểm yếu của quy trình phân tích tác động, kiểm thử và phát hành ra sao?"
+        knowledge: "Cải tiến vòng phản hồi chất lượng bảo trì (Quality Gate Retrospective): truy ngược các lỗi phát sinh sau bảo trì để xem lỗ hổng nằm ở thiếu truy vết phụ thuộc (impact analysis), thiếu test đặc trưng/hồi quy hay quy trình phát hành không phân tầng rủi ro."
+        answer: |
+          **Trả lời trực diện:** Khi một đợt bảo trì sinh ra hàng loạt lỗi mới (*regression storm*), ta tiến hành **Quality Gate Retrospective** — lấy từng lỗi vừa phát sinh làm mẫu đối chứng để **truy ngược xem nó đã lọt qua những hàng rào nào** (Phân tích tác động → Thiết kế/Refactor → Kiểm thử → Phát hành/Giám sát) và vá lỗ hổng hệ thống ở chính tầng bị lọt nhiều nhất.
+
+          ### Bảng truy ngược điểm yếu quy trình theo từng loại lỗi mới
+          | Triệu chứng lỗi mới phát sinh | Điểm yếu quy trình bị lộ ra | Biện pháp vá quy trình |
+          | --- | --- | --- |
+          | Sửa module A làm gãy bất ngờ module B, batch job hoặc báo cáo | **Thiếu Impact Analysis** (chỉ tìm `Find Usages` cục bộ, bỏ qua event/DB/downstream) | Bổ sung Impact Matrix đa chiều, dùng ArchUnit/contract test giữa các module |
+          | Lỗi rơi vào chính nhánh code cũ vừa refactor | **Thiếu Characterization / Regression Test** hoặc trộn lẫn refactor với sửa logic | Bắt buộc khóa test trước khi refactor, tách riêng PR refactor vs PR thay đổi hành vi |
+          | Lỗi dữ liệu cũ hoặc lỗi cấu hình chỉ xảy ra ở prod | **Dữ liệu test không đại diện lịch sử / Staging lệch Prod** | Bổ sung Golden Test Data lịch sử đã ẩn danh, kiểm tra config startup |
+          | Lỗi lan ra 100% người dùng trong nhiều giờ mới phát hiện | **Thiếu Progressive Delivery & Alert phân khúc** | Áp dụng Canary/Feature Flag và cảnh báo ngay theo phiên bản release |
+
+          ### Ví dụ minh họa
+          Sau đợt bảo trì nâng cấp thư viện thanh toán gây 4 lỗi mới: phân tích cho thấy 3/4 lỗi đến từ việc thiếu test với dữ liệu đơn hàng cũ trước năm 2024 và đẩy thẳng 100% lưu lượng không qua canary. Nhóm bổ sung ngay 10 Golden Fixtures lịch sử vào CI và bắt buộc bước Canary 5% trong 30 phút cho mọi release thanh toán.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tránh phản ứng thái quá bằng cách "thêm hàng tá chữ ký phê duyệt thủ công":** Thêm nhiều cuộc họp duyệt tay làm chậm giao hàng mà không bắt được lỗi kỹ thuật tinh vi; giải pháp bền vững luôn là **tăng cường cổng kiểm chứng tự động** (impact checks, golden tests, contract tests, canary auto-rollback).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá khi nào nên tiếp tục cải tiến hệ thống hiện có và khi nào chi phí tiến hóa đã đủ lớn để thay đổi hướng kiến trúc như thế nào?"
+        knowledge: "Điểm uốn kinh tế của tiến hóa kiến trúc (Evolutionary Architecture Tipping Point): so sánh chi phí cận biên của việc bảo trì/mở rộng hiện tại, giới hạn mở rộng/hiệu năng không thể vượt qua bằng tối ưu cục bộ và chi phí cơ hội với phương án tái cấu trúc kiến trúc từng phần có kiểm chứng."
+        answer: |
+          **Trả lời trực diện:** Quyết định tiếp tục cải tiến cục bộ hay chuyển hướng kiến trúc dựa trên **Điểm uốn kinh tế & kỹ thuật (Architecture Tipping Point)**: ta tiếp tục cải tiến khi nút thắt vẫn giải quyết được bằng tối ưu/tách module cục bộ; nhưng phải **đổi hướng kiến trúc** (chuyển đổi từng phần có kiểm chứng) khi **chi phí cận biên để thêm mỗi tính năng mới tăng vọt**, **đụng trần vật lý không thể scale** của kiến trúc cũ, hoặc **các đội liên tục giẫm chân nhau** dù đã cố gắng refactor nội bộ.
+
+          ### 4 tín hiệu cho thấy đã chạm Điểm uốn kiến trúc
+          1. **Chi phí cận biên & Lead Time bùng nổ:** Thêm một tính năng nhỏ mất nhiều tuần vì mọi đội phải phối hợp release chung một khối *distributed monolith* hoặc DB dùng chung quá tải lock.
+          2. **Đụng trần giới hạn phi chức năng (Hard Scaling / Isolation Limits):** Kiến trúc hiện tại không thể đáp ứng yêu cầu mới về độ trễ, cách ly lỗi (fault isolation), đa vùng (multi-region) hay tuân thủ dữ liệu bằng cách chỉ nâng phần cứng hay thêm cache.
+          3. **Độ phức tạp tổ chức (Conway's Law Friction):** Nhiều team độc lập không thể phát triển song song vì bị trói bởi chu kỳ release và schema chung.
+          4. **Tỷ lệ "thuế bảo trì" vượt quá đầu tư giá trị mới:** Hơn 60–70% năng lực kỹ thuật liên tục bị hút vào chữa cháy, vá tương thích và xử lý hiệu ứng domino thay vì tạo sản phẩm mới.
+
+          ### Ví dụ minh họa
+          Một hệ thống e-commerce Monolith chạy tốt ở 500 đơn/ngày bằng việc tối ưu index và tách package. Khi mở rộng lên 50.000 đơn/ngày có flash-sale (tải đọc catalog gấp 100 lần tải đặt hàng, và chiến dịch marketing làm sập luôn luồng thanh toán do chung DB pool), việc tối ưu SQL cục bộ đã chạm trần → quyết định **tách dần** Read-model Catalog/Search ra kiến trúc CQRS + dịch vụ độc lập (Strangler Fig) thay vì cố nhồi thêm vào một DB duy nhất.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đổi hướng kiến trúc ≠ Viết lại Big-Bang từ con số 0:** Ngay cả khi nhận thấy đã chạm điểm uốn kiến trúc, lộ trình thực thi an toàn nhất vẫn là **tiến hóa có kiểm chứng từng bước** (tách ranh giới dữ liệu, đặt Fitness Functions như ArchUnit, chuyển dịch bằng Strangler Fig + Shadow Traffic) để vừa giữ doanh thu hiện tại vừa chuyển sang kiến trúc mới!
+        readmeRelated:
+          anchorList: []

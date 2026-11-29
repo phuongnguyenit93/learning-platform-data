@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ chế kiểm tra, áp dụng và cấu hình Spotless cơ bản"
+    questions:
+      - index: 0
+        question: "Khi CI chỉ cần phát hiện mã Java sai định dạng, thao tác nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy spotlessApply rồi commit thay đổi"
+            explanation: "Sai vì tự động sửa và commit lại từ CI làm thay đổi mã nguồn sau khi người gửi đã review và gây lệch lịch sử commit trên nhánh."
+          - id: "B"
+            answer: "Chạy spotlessCheck để xác minh định dạng"
+            explanation: "Đúng vì tác vụ `spotlessCheck` so sánh tệp hiện tại với kết quả định dạng chuẩn và làm bước CI thất bại ngay nếu phát hiện sai lệch mà không âm thầm sửa tệp."
+          - id: "C"
+            answer: "Chạy test và bỏ qua kiểm tra định dạng"
+            explanation: "Sai vì kiểm thử đơn vị/tích hợp chỉ kiểm tra hành vi chức năng, không phát hiện các sai lệch định dạng hoặc import thừa."
+          - id: "D"
+            answer: "Chạy compileJava để tự sửa định dạng"
+            explanation: "Sai vì `compileJava` chỉ biên dịch mã nguồn thành bytecode chứ không định dạng hay chỉnh sửa tệp nguồn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Muốn Spotless ghi lại các tệp Java theo cấu hình Gradle, cần chạy tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "spotlessCheck để báo các tệp không đạt"
+            explanation: "Sai vì `spotlessCheck` chỉ chạy ở chế độ kiểm tra (read-only) và báo lỗi chênh lệch chứ không ghi đè thay đổi vào tệp."
+          - id: "B"
+            answer: "test để áp dụng lại các quy tắc kiểu"
+            explanation: "Sai vì tác vụ `test` thực thi bộ kiểm thử, không áp dụng định dạng mã nguồn."
+          - id: "C"
+            answer: "compileJava để ghi mã đã chuẩn hóa"
+            explanation: "Sai vì tác vụ biên dịch không tạo thay đổi định dạng trên tệp `.java`."
+          - id: "D"
+            answer: "spotlessApply để lưu định dạng mới"
+            explanation: "Đúng vì trong Gradle Spotless plugin, `spotlessApply` thực thi toàn bộ chuỗi bước định dạng đã khai báo và ghi kết quả trực tiếp vào các tệp nguồn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Lệnh Maven nào kiểm tra định dạng bằng Spotless mà không tự sửa tệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "mvn spotless:apply để ghi sửa đổi"
+            explanation: "Sai vì goal `spotless:apply` ghi đè các thay đổi định dạng trực tiếp lên tệp nguồn thay vì chỉ kiểm tra."
+          - id: "B"
+            answer: "mvn spotless:check để rà soát định dạng"
+            explanation: "Đúng vì goal `spotless:check` kiểm tra toàn bộ tệp thuộc phạm vi cấu hình và trả lỗi nếu có bất kỳ khác biệt định dạng nào mà không sửa tệp."
+          - id: "C"
+            answer: "mvn test để cập nhật định dạng mã"
+            explanation: "Sai vì `mvn test` mặc định chạy phase kiểm thử của Surefire chứ không cập nhật định dạng mã nguồn."
+          - id: "D"
+            answer: "mvn package để thay thế mã nguồn"
+            explanation: "Sai vì `mvn package` đóng gói artifact (JAR/WAR) chứ không phải lệnh chuyên kiểm tra định dạng Spotless."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong Gradle, nơi nào thường chứa cấu hình formatter dành riêng cho Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khối sourceSets của tác vụ biên dịch"
+            explanation: "Sai vì `sourceSets` khai báo thư mục mã nguồn và tài nguyên cho plugin Java biên dịch, không chứa cài đặt formatter của Spotless."
+          - id: "B"
+            answer: "Khối dependencies của cấu hình build"
+            explanation: "Sai vì `dependencies` khai báo thư viện phụ thuộc của dự án chứ không cấu hình quy tắc định dạng cho Spotless."
+          - id: "C"
+            answer: "Khối java bên trong cấu hình spotless"
+            explanation: "Đúng vì Spotless Gradle DSL dùng khối `spotless { java { ... } }` để cấu hình formatter (như `googleJavaFormat`, `palantirJavaFormat`, `eclipse`), quản lý import và target cho tệp Java."
+          - id: "D"
+            answer: "Khối repositories của dự án Java"
+            explanation: "Sai vì `repositories` chỉ liệt kê kho lưu trữ (như `mavenCentral()`) để tải artifact và plugin."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Vì sao nhóm nên chốt phiên bản formatter trong cấu hình Spotless?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để tự động chọn JDK mới nhất ở CI"
+            explanation: "Sai vì phiên bản formatter (như `google-java-format`) không quyết định phiên bản JDK dùng để biên dịch trên CI."
+          - id: "B"
+            answer: "Để tránh phải khai báo đích định dạng"
+            explanation: "Sai vì dù chốt phiên bản formatter thì vẫn cần cấu hình đúng phạm vi `target` nếu không dùng mặc định."
+          - id: "C"
+            answer: "Để mọi máy bỏ qua khác biệt mã nguồn"
+            explanation: "Sai vì mục tiêu của Spotless là phát hiện và chuẩn hóa khác biệt định dạng một cách nhất quán chứ không bỏ qua chúng."
+          - id: "D"
+            answer: "Để cùng đầu vào cho cùng kết quả format"
+            explanation: "Đúng vì các phiên bản khác nhau của cùng một formatter thường tinh chỉnh quy tắc ngắt dòng hay thụt lề; chốt cứng phiên bản bảo đảm kết quả trên máy lập trình và CI khớp nhau tuyệt đối."
+        correctAnswerId: "D"
+      - index: 5
+        question: "SpotlessApply chạy thành công đảm bảo điều gì về mã Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không còn lỗi logic tại tất cả đường chạy"
+            explanation: "Sai vì Spotless là công cụ định dạng mã và văn bản, không phân tích ngữ nghĩa nghiệp vụ hay phát hiện lỗi logic."
+          - id: "B"
+            answer: "Không còn cảnh báo an ninh từ dependency"
+            explanation: "Sai vì quét lỗ hổng bảo mật thư viện phụ thuộc cần công cụ SCA chuyên dụng chứ không phải formatter."
+          - id: "C"
+            answer: "Tệp tuân các bước định dạng đã cấu hình"
+            explanation: "Đúng vì `spotlessApply` biến đổi tệp theo chuỗi formatter đã khai báo nên bảo đảm sau khi chạy thành công, các tệp khớp với quy tắc định dạng đó."
+          - id: "D"
+            answer: "Các bài kiểm thử đều đã chạy thành công"
+            explanation: "Sai vì chạy `spotlessApply` không thực thi suite kiểm thử unit hay integration test."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Quản lý import, thứ tự bước và chuẩn hóa tệp"
+    questions:
+      - index: 0
+        question: "Phân biệt đúng hai bước importOrder và removeUnusedImports là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai bước đều chỉ sắp xếp import"
+            explanation: "Sai vì `removeUnusedImports` thực hiện xóa bỏ các câu lệnh `import` không còn được tham chiếu trong tệp chứ không chỉ sắp xếp."
+          - id: "B"
+            answer: "Cả hai bước đều chỉ xóa import dư"
+            explanation: "Sai vì `importOrder` sắp xếp thứ tự và nhóm các dòng `import` theo quy ước chứ không xóa import không dùng."
+          - id: "C"
+            answer: "Một bước sắp thứ tự, một bước xóa dư"
+            explanation: "Đúng vì `importOrder` chuẩn hóa thứ tự/nhóm `import` (như static, standard, third-party), còn `removeUnusedImports` dọn sạch các `import` thừa không sử dụng."
+          - id: "D"
+            answer: "Một bước đổi package, một bước tạo import"
+            explanation: "Sai vì cả hai bước đều không đổi khai báo `package` hay tự động sinh thêm `import` mới."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi cấu hình nhiều bước biến đổi Java, điều gì giúp kết quả lặp lại ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ cố định thứ tự các bước xử lý"
+            explanation: "Đúng vì Spotless thực thi tuần tự từng bước biến đổi trên nội dung tệp; giữ cố định thứ tự (ví dụ dọn import -> format mã -> thêm license header) giúp các bước không xung đột hoặc ghi đè qua lại giữa các lần chạy."
+          - id: "B"
+            answer: "Đảo thứ tự các bước giữa các lần chạy"
+            explanation: "Sai vì một số bước nhạy cảm với thứ tự (như `removeUnusedImports` trước hay sau formatter, hoặc `licenseHeader` với khoảng trắng đầu tệp); đảo thứ tự dễ tạo kết quả khác nhau."
+          - id: "C"
+            answer: "Dùng bước khác nhau trên máy và CI"
+            explanation: "Sai vì cấu hình lệch giữa local và CI khiến lập trình viên chạy `spotlessApply` ở máy xong nhưng CI `spotlessCheck` vẫn báo lỗi."
+          - id: "D"
+            answer: "Bỏ bước quản lý import khi chạy CI"
+            explanation: "Sai vì bỏ qua bước kiểm tra import trên CI sẽ để lọt các tệp sắp xếp sai thứ tự hoặc còn import dư vào nhánh chính."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Bước licenseHeader trong Spotless thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự tải giấy phép thư viện phụ thuộc"
+            explanation: "Sai vì `licenseHeader` thao tác trên phần đầu tệp mã nguồn của dự án chứ không tải tệp bản quyền của các thư viện bên thứ ba."
+          - id: "B"
+            answer: "Đổi phiên bản giấy phép của project"
+            explanation: "Sai vì công cụ không tự quyết định đổi loại giấy phép pháp lý; nó chỉ áp dụng mẫu văn bản do dự án khai báo."
+          - id: "C"
+            answer: "Thêm hoặc chuẩn hóa header theo mẫu"
+            explanation: "Đúng vì `licenseHeader` (hoặc `licenseHeaderFile`) tự động chèn hoặc cập nhật phần chú thích bản quyền chuẩn ở đầu mỗi tệp mã nguồn trước khai báo `package`."
+          - id: "D"
+            answer: "Kiểm tra quyền truy cập repository"
+            explanation: "Sai vì quyền truy cập Git/repository được quản lý bởi nền tảng lưu trữ mã nguồn, không liên quan đến Spotless."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Cấu hình xuống dòng cuối tệp và kiểu line ending giúp ích gì cho nhóm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm diff do khác biệt quy tắc xuống dòng"
+            explanation: "Đúng vì thống nhất `endWithNewline()` và `lineEndings` (ví dụ `LineEnding.UNIX`) loại bỏ các diff giả toàn tệp giữa máy Windows (`CRLF`) và Linux/macOS (`LF`)."
+          - id: "B"
+            answer: "Thay đổi mã hóa thành bytecode tối ưu hơn"
+            explanation: "Sai vì trình biên dịch Java bỏ qua khoảng trắng và ký tự xuống dòng khi sinh bytecode."
+          - id: "C"
+            answer: "Bảo đảm mọi cảnh báo compiler biến mất"
+            explanation: "Sai vì cảnh báo của `javac` liên quan đến kiểu dữ liệu, deprecation hay unchecked cast chứ không phải ký tự xuống dòng."
+          - id: "D"
+            answer: "Thay thế hoàn toàn cấu hình editorconfig"
+            explanation: "Sai vì `.editorconfig` vẫn hữu ích giúp IDE áp dụng đúng kiểu xuống dòng ngay trong lúc gõ trước khi chạy Spotless."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Ngoài Java, muốn Spotless xử lý Markdown hoặc cấu hình, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ mở rộng thuộc tính của compileJava"
+            explanation: "Sai vì `compileJava` chỉ xử lý biên dịch mã nguồn Java, không định dạng các tệp tài liệu hay cấu hình."
+          - id: "B"
+            answer: "Đưa tệp tài liệu vào sourceSets Java"
+            explanation: "Sai vì thêm tệp Markdown/YAML vào `sourceSets.main.java` sẽ làm lẫn tài nguyên không phải mã Java vào quá trình biên dịch."
+          - id: "C"
+            answer: "Thêm format target và bước xử lý tương ứng"
+            explanation: "Đúng vì Spotless hỗ trợ khối `format(...)` (hoặc cấu hình theo định dạng riêng như `prettier`, `flexmark`, `trimTrailingWhitespace`, `endWithNewline`) kèm `target` chỉ rõ các tệp `.md`, `.yml`, `.xml` cần chuẩn hóa."
+          - id: "D"
+            answer: "Dùng lại tác vụ test để tự chỉnh văn bản"
+            explanation: "Sai vì tác vụ `test` không có chức năng định dạng tệp cấu hình hay tài liệu."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Tính idempotent của một formatter được hiểu đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy lại trên kết quả đã chuẩn không tạo diff"
+            explanation: "Đúng vì formatter có tính idempotent khi áp dụng lần thứ hai trở lên trên tệp đã được format chuẩn sẽ cho ra kết quả giống hệt (0 thay đổi), bảo đảm `spotlessCheck` luôn đạt ngay sau `spotlessApply`."
+          - id: "B"
+            answer: "Formatter phải đổi tệp dù đầu vào đã chuẩn"
+            explanation: "Sai vì nếu vẫn tiếp tục thay đổi tệp đã chuẩn thì `spotlessCheck` ngay sau `spotlessApply` sẽ thất bại."
+          - id: "C"
+            answer: "Mỗi lần chạy lại sẽ đổi một phần khoảng trắng"
+            explanation: "Sai vì biến đổi qua lại giữa các lần chạy là lỗi cấu hình hoặc xung đột bước (non-idempotent), phá vỡ tính ổn định của CI."
+          - id: "D"
+            answer: "Chỉ lần đầu chạy mới kiểm tra được import"
+            explanation: "Sai vì formatter kiểm tra toàn bộ quy tắc (gồm cả import) trong mọi lần chạy."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Giới hạn phạm vi target và cấu trúc đa module"
+    questions:
+      - index: 0
+        question: "Muốn Spotless chỉ xử lý tệp Java trong một cây thư mục, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi phiên bản của Java formatter"
+            explanation: "Sai vì đổi phiên bản formatter chỉ đổi quy tắc/công cụ định dạng chứ không thu hẹp danh sách tệp đầu vào."
+          - id: "B"
+            answer: "Thêm tùy chọn cho tác vụ kiểm thử"
+            explanation: "Sai vì tham số của tác vụ kiểm thử không kiểm soát phạm vi tệp của Spotless."
+          - id: "C"
+            answer: "Đặt target bằng mẫu đường dẫn phù hợp"
+            explanation: "Đúng vì thuộc tính `target` (và `targetExclude` nếu cần loại trừ nhánh con) trong khối cấu hình Spotless cho phép giới hạn chính xác những tệp `.java` thuộc cây thư mục mong muốn."
+          - id: "D"
+            answer: "Đặt cấu hình trong khối dependencies"
+            explanation: "Sai vì khối `dependencies` chỉ khai báo thư viện phụ thuộc của dự án."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Mã Java do công cụ sinh ra liên tục thay đổi; cách quản lý Spotless hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa toàn bộ mã sinh ra vào formatter"
+            explanation: "Sai vì mã sinh tự động (từ OpenAPI, Protobuf, MapStruct, jOOQ...) thường nằm trong `build/` hoặc `target/` và bị ghi đè mỗi lần build, dễ làm chậm build và fail `spotlessCheck`."
+          - id: "B"
+            answer: "Loại trừ tệp sinh tự động khỏi target"
+            explanation: "Đúng vì loại trừ thư mục chứa mã sinh tự động (qua `targetExclude` hoặc cấu hình `target` chỉ lấy `src/**`) tránh lãng phí thời gian format và tránh xung đột với công cụ sinh mã."
+          - id: "C"
+            answer: "Đổi formatter mỗi lần chạy sinh mã"
+            explanation: "Sai vì thay đổi formatter liên tục làm mất tính nhất quán của phần mã viết tay còn lại."
+          - id: "D"
+            answer: "Chỉ áp dụng quy tắc import cho mã sinh"
+            explanation: "Sai vì sửa đổi các tệp sinh ra trong thư mục build vẫn bị ghi đè lại ở lần biên dịch kế tiếp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Gradle đa module, cách nào giúp các module Java tuân cùng quy tắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng cấu hình Spotless chung cho module cần"
+            explanation: "Đúng vì dùng convention plugin trong `buildSrc`/`build-logic` (hoặc cấu hình chia sẻ áp dụng cho các subproject có plugin Java) giúp mọi module dùng chung một quy chuẩn Spotless mà không lặp code cấu hình."
+          - id: "B"
+            answer: "Chỉ khai báo formatter ở module khởi chạy"
+            explanation: "Sai vì các module thư viện/domain khác sẽ không được kiểm tra và dễ lệch chuẩn định dạng."
+          - id: "C"
+            answer: "Để từng module tự chọn formatter riêng lẻ"
+            explanation: "Sai vì mỗi module một kiểu định dạng sẽ làm mất tính thống nhất trong cùng repository."
+          - id: "D"
+            answer: "Chạy tác vụ định dạng ở duy nhất root project"
+            explanation: "Sai vì nếu chỉ cấu hình trên root project không áp dụng cho subprojects (hoặc không gom đúng target), các module con có thể bị bỏ sót khỏi vòng đời build riêng lẻ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với Maven, khai báo trong pluginManagement có đủ để tự chạy goal ở mọi module không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, chỉ cần khai báo phiên bản trong pluginManagement"
+            explanation: "Sai vì `<pluginManagement>` trong Maven chỉ định nghĩa cấu hình mẫu và phiên bản mặc định để kế thừa chứ tự nó không kích hoạt plugin thực thi."
+          - id: "B"
+            answer: "Không, cần kích hoạt plugin ở module cần chạy"
+            explanation: "Đúng vì ngoài khai báo chuẩn hóa trong `<pluginManagement>`, cần khai báo plugin trong `<build><plugins>` ở parent POM hoặc từng module cụ thể (kèm `<executions>` nếu muốn gắn vào phase build)."
+          - id: "C"
+            answer: "Có, phần tử này tự động gán execution cho mọi module"
+            explanation: "Sai vì Maven không tự động chạy plugin chỉ từ `<pluginManagement>` nếu không được tham chiếu trong `<build><plugins>`."
+          - id: "D"
+            answer: "Không, Maven chỉ dùng pluginManagement cho dependency"
+            explanation: "Sai vì `<pluginManagement>` đúng là dành cho quản lý cấu hình plugin (còn thư viện dùng `<dependencyManagement>`), chỉ là nó không tự động kích hoạt thực thi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi build chậm do định dạng, cách tối ưu hợp lý trước tiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt luôn kiểm tra vì formatter tốn thời gian"
+            explanation: "Sai vì tắt hẳn kiểm tra sẽ khiến mã sai định dạng tích tụ trở lại và gây nhiễu khi review."
+          - id: "B"
+            answer: "Đổi kết quả check thành luôn thành công"
+            explanation: "Sai vì làm check luôn pass chỉ tạo cảm giác an toàn giả tạo trong khi không kiểm soát được chất lượng định dạng."
+          - id: "C"
+            answer: "Chạy formatter qua mọi tệp build sinh ra"
+            explanation: "Sai vì quét thêm các tệp sinh ra trong thư mục build càng làm tăng số tệp phải xử lý và làm chậm build hơn."
+          - id: "D"
+            answer: "Rà phạm vi target và khả năng dùng cache"
+            explanation: "Đúng vì thu hẹp `target` (loại bỏ `build/`, `target/`, mã sinh tự động), tận dụng incremental check/build cache của Gradle (hoặc `ratchetFrom` khi phù hợp) giúp giảm đáng kể thời gian chạy mà vẫn giữ chuẩn."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Kết hợp IDE, CI, code review và khắc phục lệch chuẩn"
+    questions:
+      - index: 0
+        question: "Hai máy định dạng cùng dự án khác nhau dù cùng dùng Spotless. Cách xử lý ưu tiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ phiên bản và cấu hình formatter"
+            explanation: "Đúng vì nguyên nhân phổ biến gây sai khác giữa hai máy dùng Spotless là khác phiên bản plugin/formatter, khác tệp cấu hình ngoài hoặc khác thiết lập line ending; đồng bộ qua build script trong repo sẽ khắc phục tận gốc."
+          - id: "B"
+            answer: "Tắt kiểm tra ở máy không giống CI"
+            explanation: "Sai vì tắt kiểm tra cục bộ không giải quyết được sai lệch định dạng khi mã được đẩy lên CI."
+          - id: "C"
+            answer: "Chạy formatter thủ công theo từng IDE"
+            explanation: "Sai vì dựa vào cài đặt tay của từng IDE càng dễ làm hai máy tạo ra định dạng khác nhau hơn."
+          - id: "D"
+            answer: "Chỉ format những tệp bị thay đổi gần đây"
+            explanation: "Sai vì thu hẹp phạm vi tệp không xử lý nguyên nhân hai máy đang tạo ra kết quả format khác nhau cho cùng một tệp."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi IDE dùng formatter khác cấu hình Spotless, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt Spotless cho mọi thay đổi từ IDE"
+            explanation: "Sai vì bỏ qua Spotless khiến mã nguồn trong kho mất chuẩn chung và xung đột định dạng liên tục giữa các lập trình viên."
+          - id: "B"
+            answer: "Chấp nhận hai kiểu định dạng trên nhánh"
+            explanation: "Sai vì chấp nhận nhiều phong cách song song làm `spotlessCheck` trên CI thất bại và tạo diff nhiễu mỗi khi hai người sửa cùng tệp."
+          - id: "C"
+            answer: "Chạy CI chỉ với tệp đã chỉnh trên IDE"
+            explanation: "Sai vì CI cần xác minh tính nhất quán toàn dự án theo một nguồn chuẩn duy nhất."
+          - id: "D"
+            answer: "Đồng bộ formatter của IDE với dự án"
+            explanation: "Đúng vì cài đặt plugin tương ứng trong IDE (như google-java-format plugin hoặc cấu hình Eclipse formatter XML/EditorConfig trùng với Spotless) giúp IDE format khớp ngay từ lúc viết mã."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong pipeline CI, vị trí phù hợp của Spotless là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy check, báo lỗi khi định dạng lệch"
+            explanation: "Đúng vì chạy `spotlessCheck` ở bước kiểm tra sớm trên CI (cùng với kiểm tra tĩnh) giúp chặn nhanh PR sai định dạng trước khi tốn chi phí chạy toàn bộ test nặng."
+          - id: "B"
+            answer: "Chạy apply rồi commit trực tiếp lên nhánh"
+            explanation: "Sai vì để CI tự commit ngược vào nhánh PR dễ gây xung đột với nhánh local của lập trình viên và bỏ qua bước xác nhận của tác giả."
+          - id: "C"
+            answer: "Chỉ chạy apply sau khi phát hành sản phẩm"
+            explanation: "Sai vì sửa định dạng sau khi release không ngăn được mã sai chuẩn đi vào nhánh chính và làm nhiễu lịch sử."
+          - id: "D"
+            answer: "Bỏ qua check nếu mã vẫn biên dịch được"
+            explanation: "Sai vì mã sai định dạng vẫn biên dịch bình thường nên bỏ qua check sẽ vô hiệu hóa toàn bộ quy chuẩn định dạng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi lần đầu áp dụng Spotless vào mã cũ, cách giảm nhiễu trong code review là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi formatter trong mọi pull request mới"
+            explanation: "Sai vì thay đổi formatter liên tục qua từng PR chỉ làm diff tiếp tục xáo trộn."
+          - id: "B"
+            answer: "Gộp đổi định dạng cùng sửa lỗi nghiệp vụ"
+            explanation: "Sai vì trộn hàng loạt dòng chỉ thay đổi khoảng trắng với thay đổi logic khiến reviewer khó nhận ra lỗi nghiệp vụ thực sự."
+          - id: "C"
+            answer: "Chỉ format những tệp đang bị CI báo lỗi"
+            explanation: "Sai vì nếu chưa chuẩn hóa toàn bộ hoặc dùng cơ chế chuyển tiếp rõ ràng thì mỗi lần chạm vào tệp cũ vẫn phát sinh diff định dạng lẫn vào diff nghiệp vụ."
+          - id: "D"
+            answer: "Tách đổi format khỏi thay đổi logic"
+            explanation: "Đúng vì thực hiện định dạng hàng loạt trong một commit/PR riêng biệt (kèm ghi vào `.git-blame-ignore-revs` nếu cần) giúp các PR tính năng và sửa lỗi giữ diff sạch sẽ, tập trung vào hành vi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "CI báo Spotless không đạt còn máy cá nhân lại đạt. Điều gì nên kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách test unit có chạy đủ không"
+            explanation: "Sai vì kết quả chạy unit test không liên quan đến sai khác kiểm tra định dạng của Spotless."
+          - id: "B"
+            answer: "Phiên bản công cụ và tệp cấu hình có khớp"
+            explanation: "Đúng vì sai lệch giữa local và CI thường đến từ việc chưa đẩy tệp cấu hình/tệp vừa format lên nhánh, khác phiên bản plugin/JDK, khác cấu hình `lineEndings` giữa OS, hoặc chạy lệnh trên thư mục con khác gốc."
+          - id: "C"
+            answer: "Có build lại toàn bộ artifact phụ thuộc không"
+            explanation: "Sai vì Spotless kiểm tra định dạng tệp nguồn trong repo chứ không phụ thuộc vào việc đóng gói lại artifact thư viện."
+          - id: "D"
+            answer: "Tốc độ tải plugin ở máy cá nhân có chậm"
+            explanation: "Sai vì tốc độ mạng chỉ ảnh hưởng thời gian tải ban đầu, không làm thay đổi kết quả so sánh định dạng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Dùng git hook để chạy formatter trước commit, cách kiểm soát nào đáng tin cậy hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dựa vào hook vì mọi thành viên đều có"
+            explanation: "Sai vì git hook chạy ở phía client hoàn toàn có thể bị bỏ qua bằng `--no-verify` hoặc chưa được cài trên máy mới."
+          - id: "B"
+            answer: "Tắt hoàn toàn CI khi đã cấu hình git hook"
+            explanation: "Sai vì tắt `spotlessCheck` trên CI khiến repository không còn cổng kiểm soát tập trung đối với mọi nhánh đẩy lên."
+          - id: "C"
+            answer: "Cho IDE tự quyết định có chạy hook hay không"
+            explanation: "Sai vì mỗi IDE hoặc người dùng có thể bỏ qua hook nên không bảo đảm tính cưỡng chế."
+          - id: "D"
+            answer: "Giữ spotlessCheck trên CI dù có git hook"
+            explanation: "Đúng vì git hook giúp phản hồi nhanh trên máy cá nhân, còn `spotlessCheck` trên CI đóng vai trò chốt chặn bắt buộc không thể bỏ qua cho mọi thay đổi hợp nhất vào nhánh chính."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Muốn CI Maven chặn bản build khi nguồn Java sai định dạng, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn spotless:apply vào bước tạo artifact"
+            explanation: "Sai vì `spotless:apply` sẽ tự sửa tệp trong workspace của CI thay vì chặn build khi mã nguồn đẩy lên chưa đúng chuẩn."
+          - id: "B"
+            answer: "Gắn spotless:check vào phase build"
+            explanation: "Đúng vì cấu hình `<execution>` chạy goal `spotless:check` vào phase như `verify` hoặc `validate` giúp `mvn verify` trên CI tự động kiểm tra và làm build thất bại nếu có sai lệch định dạng."
+          - id: "C"
+            answer: "Chỉ chạy spotless:apply trên máy lập trình"
+            explanation: "Sai vì nếu thiếu cổng kiểm tra trong build Maven trên CI thì các commit quên chạy `spotless:apply` vẫn lọt vào."
+          - id: "D"
+            answer: "Đưa plugin vào dependency của ứng dụng"
+            explanation: "Sai vì Spotless là Maven build plugin khai báo trong `<build><plugins>`, không phải thư viện runtime trong `<dependencies>`."
+        correctAnswerId: "B"

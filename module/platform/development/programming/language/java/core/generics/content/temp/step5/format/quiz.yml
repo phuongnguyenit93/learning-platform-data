@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Lớp generic, tính bất biến, wildcard và nguyên tắc PECS"
+    questions:
+      - index: 0
+        question: "Với `class Box<T> { T value; }`, lợi ích trực tiếp của `Box<String>` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM tạo một class file riêng cho từng T được dùng."
+            explanation: "Sai vì Java dùng cơ chế type erasure chứ không nhân bản mã nguồn như C++ templates; cả `Box<String>` và `Box<Integer>` dùng chung một tệp `Box.class`."
+          - id: "B"
+            answer: "Compiler kiểm tra kiểu String khi gán và đọc qua Box."
+            explanation: "Đúng vì generics cung cấp an toàn kiểu lúc biên dịch (compile-time type safety): `javac` chặn việc truyền sai kiểu vào `Box<String>` và tự động chèn ép kiểu sang `String` khi đọc `value`."
+          - id: "C"
+            answer: "Compiler bỏ qua cast vì Box luôn lưu String ở runtime."
+            explanation: "Sai vì sau type erasure, trường `value` trong bytecode là `Object`, nên compiler vẫn phải tự chèn lệnh `checkcast String` tại điểm đọc chứ không bỏ qua cast."
+          - id: "D"
+            answer: "JVM kiểm tra generic argument bằng reflection mỗi lần đọc."
+            explanation: "Sai vì đối số kiểu `String` trên từng thể hiện đã bị xóa lúc biên dịch và không được kiểm tra bằng reflection ở mỗi thao tác đọc."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Tại sao gán `List<String>` cho biến `List<Object>` không hợp lệ trong Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM không hỗ trợ object String trong generic collection."
+            explanation: "Sai vì `List<String>` hoạt động bình thường cho phần tử `String`; hạn chế nằm ở quan hệ gán giữa hai kiểu tham số hóa."
+          - id: "B"
+            answer: "`String` không phải subtype của `Object` trong Java."
+            explanation: "Sai vì `String` kế thừa trực tiếp từ `java.lang.Object`."
+          - id: "C"
+            answer: "`List<Object>` chỉ dùng với collection không có phần tử."
+            explanation: "Sai vì `List<Object>` có thể chứa bất kỳ số lượng phần tử `Object` nào."
+          - id: "D"
+            answer: "`List<T>` invariant dù `String` kế thừa `Object`."
+            explanation: "Đúng vì kiểu tham số hóa trong Java là bất biến (invariant): nếu cho phép gán `List<String>` vào `List<Object>`, người dùng có thể thêm `Integer` qua tham chiếu `List<Object>` và phá vỡ tính an toàn kiểu của `List<String>`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một biến `List<? extends CharSequence>` có thể nhận trực tiếp giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`List<String>` vì String thực hiện CharSequence."
+            explanation: "Đúng vì wildcard cận trên `? extends CharSequence` tạo quan hệ hiệp biến (covariance): nó chấp nhận `List<X>` với mọi `X` là `CharSequence` hoặc subtype của `CharSequence`, như `String` hay `StringBuilder`."
+          - id: "B"
+            answer: "`List<Object>` vì Object là supertype của String."
+            explanation: "Sai vì `Object` là kiểu cha của `CharSequence`, không thỏa điều kiện `extends CharSequence`."
+          - id: "C"
+            answer: "`List<Number>` vì Number là superclass của số."
+            explanation: "Sai vì `Number` không cài đặt giao diện `CharSequence`."
+          - id: "D"
+            answer: "`List<Integer>` vì Integer thuộc các wrapper class."
+            explanation: "Sai vì `Integer` kế thừa `Number` chứ không triển khai `CharSequence`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi đọc `items.get(0)` từ biến `List<?> items`, kiểu tĩnh an toàn nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Number` vì compiler chọn cận trên của wildcard."
+            explanation: "Sai vì unbounded wildcard `?` có cận trên ngầm định là `Object`, không phải `Number`."
+          - id: "B"
+            answer: "`void` vì không thể lấy phần tử từ wildcard."
+            explanation: "Sai vì hoàn toàn có thể đọc phần tử từ `List<?>` (unbounded wildcard chỉ hạn chế việc thêm phần tử khác `null`)."
+          - id: "C"
+            answer: "`String` vì wildcard suy luận kiểu tại runtime."
+            explanation: "Sai vì kiểu phần tử thực sự có thể là bất kỳ lớp nào (như `Integer` hoặc `Date`), không thể mặc định là `String` lúc biên dịch."
+          - id: "D"
+            answer: "`Object` vì kiểu phần tử wildcard chưa xác định."
+            explanation: "Đúng vì `List<?>` tương đương `List<? extends Object>`: mọi kiểu phần tử đều chắc chắn là `Object`, nên kiểu trả về tĩnh an toàn duy nhất của `get(0)` là `Object`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Không dùng raw cast, thao tác thêm nào hợp lệ với một `List<?> values`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`values.add(1)` vì wildcard chấp nhận mọi wrapper."
+            explanation: "Sai vì `values` có thể thực chất là `List<String>`, nên compiler từ chối truyền `Integer` vào `add(...)`."
+          - id: "B"
+            answer: "`values.add(null)` vì null hợp lệ với wildcard."
+            explanation: "Đúng vì trong Java, `null` là giá trị tương thích với mọi kiểu tham chiếu bất kỳ (kể cả kiểu phần tử ẩn chưa biết của `?`), nên `add(null)` là thao tác chèn duy nhất hợp lệ về kiểu (miễn là cài đặt list cho phép `null`)."
+          - id: "C"
+            answer: "`values.add(\"x\")` nếu list hiện có các chuỗi."
+            explanation: "Sai vì compiler chỉ xét kiểu tĩnh `List<?>` chứ không biết nội dung dữ liệu thực tế lúc chạy."
+          - id: "D"
+            answer: "`values.add(new Object())` vì Object là kiểu gốc."
+            explanation: "Sai vì `List<String>` cũng gán được cho `List<?>`, mà `List<String>` không thể nhận một `Object` tùy ý."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với `List<? extends Number> source`, phép đọc nào được compiler chấp nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán `Double n = source.get(0)` không cần cast."
+            explanation: "Sai vì `source` có thể đang tham chiếu tới `List<Integer>` hoặc `List<BigDecimal>`, không bảo đảm phần tử là `Double`."
+          - id: "B"
+            answer: "Gán `Integer n = source.get(0)` không cần cast."
+            explanation: "Sai vì `source` có thể đang tham chiếu tới `List<Double>`, nên gán trực tiếp sang `Integer` không hợp lệ lúc biên dịch."
+          - id: "C"
+            answer: "Gán `Number n = source.get(0)` từ danh sách."
+            explanation: "Đúng vì cận trên của `? extends Number` là `Number`: mọi phần tử lấy ra từ `source` chắc chắn là một thể hiện của `Number` (hoặc subtype của nó), nên gán thẳng vào `Number` luôn an toàn."
+          - id: "D"
+            answer: "Gán `String n = source.get(0)` không cần cast."
+            explanation: "Sai vì `String` không có quan hệ kế thừa với `Number`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Tại sao `source.add(1)` không hợp lệ nếu `source` có kiểu `List<? extends Number>`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phương thức add bị xóa khỏi API khi dùng wildcard."
+            explanation: "Sai vì `List` vẫn có phương thức `add`, nhưng kiểu tham số bị capture thành `? extends Number` khiến compiler không chấp nhận đối số `Integer`."
+          - id: "B"
+            answer: "Wildcard extends biến mọi List thành bất biến runtime."
+            explanation: "Sai vì wildcard chỉ là ràng buộc kiểu tại thời điểm biên dịch, không biến đối tượng `ArrayList` bên dưới thành bất biến lúc chạy."
+          - id: "C"
+            answer: "Kiểu phần tử có thể là subtype Number khác Integer."
+            explanation: "Đúng vì `source` có thể trỏ tới một `List<Double>` hoặc `List<Long>`; nếu cho phép `source.add(1)` thì sẽ chèn nhầm `Integer` vào `List<Double>`, phá vỡ an toàn kiểu."
+          - id: "D"
+            answer: "Integer không kế thừa Number nên bị từ chối."
+            explanation: "Sai vì `Integer` thực sự kế thừa `Number`; vấn đề nằm ở việc `source` không bảo đảm danh sách thực tế bên dưới là `List<Integer>`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Với `List<? super Integer> target`, thao tác nào hợp lệ về kiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`target.add(Integer.valueOf(3))` hợp lệ về kiểu."
+            explanation: "Đúng vì `target` có thể là `List<Integer>`, `List<Number>` hoặc `List<Object>`, và mọi kiểu supertype của `Integer` đều chứa được một đối tượng `Integer`."
+          - id: "B"
+            answer: "Gán `Integer x = target.get(0)` mà không có cast."
+            explanation: "Sai vì `target` có thể là `List<Object>` chứa cả `String`, nên `target.get(0)` chỉ trả về kiểu tĩnh `Object`."
+          - id: "C"
+            answer: "Gọi `target.add(Double.valueOf(3))` trên danh sách."
+            explanation: "Sai vì `target` có thể là `List<Integer>` vốn không chấp nhận `Double`."
+          - id: "D"
+            answer: "Gán `Number x = target.get(0)` mà không có cast."
+            explanation: "Sai vì `target` có thể là `List<Object>`, nên kiểu đọc ra được bảo đảm duy nhất là `Object`, không phải `Number`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Đọc `target.get(0)` từ `List<? super Integer>` trực tiếp vào biến kiểu nào là an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Integer` vì wildcard super lưu đúng mỗi Integer."
+            explanation: "Sai vì `List<? super Integer>` chấp nhận các danh sách kiểu cha như `List<Number>` hoặc `List<Object>` có thể chứa phần tử không phải `Integer`."
+          - id: "B"
+            answer: "`String` vì phần tử thực tế sẽ được cast tự động."
+            explanation: "Sai vì Java không tự động ép kiểu ngầm từ kết quả đọc của `List<? super Integer>` sang `String`."
+          - id: "C"
+            answer: "`Object` do kiểu phần tử có thể là Object."
+            explanation: "Đúng vì cận dưới `super Integer` cho phép danh sách đích là `List<Object>`, nên kiểu chung tối thiểu chắc chắn đúng cho mọi phần tử đọc ra là `Object`."
+          - id: "D"
+            answer: "`Number` vì mọi supertype Integer đều là Number."
+            explanation: "Sai vì `Object` cũng là supertype của `Integer` (cũng như các interface `Serializable`, `Comparable<Integer>`) chứ không chỉ riêng `Number`."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Trong quy tắc PECS của Java generics, ý nghĩa đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Producer dùng super; consumer dùng extends theo PECS."
+            explanation: "Sai vì đã đảo ngược ý nghĩa của chữ cái viết tắt PECS (Producer Extends, Consumer Super)."
+          - id: "B"
+            answer: "Đọc và ghi T đều dùng extends cho cùng một List."
+            explanation: "Sai vì khi vừa đọc vừa ghi cùng kiểu `T` trên một collection thì không dùng wildcard mà dùng tham số kiểu chính xác `List<T>`."
+          - id: "C"
+            answer: "Đọc và ghi T đều dùng super để giữ subtype."
+            explanation: "Sai vì nếu vừa cần đọc dưới dạng `T` vừa cần ghi `T` thì `? super T` không cho phép đọc trực tiếp ra `T`."
+          - id: "D"
+            answer: "Producer dùng extends; consumer dùng super theo PECS."
+            explanation: "Đúng vì PECS là viết tắt của Producer Extends, Consumer Super: tham số chỉ dùng để đọc/lấy dữ liệu kiểu `T` ra dùng `? extends T`, còn tham số chỉ dùng để nhận/ghi dữ liệu `T` vào dùng `? super T`."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Phương thức generic, type bounds và thành viên static"
+    questions:
+      - index: 0
+        question: "Khai báo nào định nghĩa đúng một static generic method trả lại đối số của nó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`static <T> T echo(T v) { return v; }`."
+            explanation: "Đúng vì theo cú pháp Java, danh sách tham số kiểu `<T>` của phương thức generic phải đứng trước kiểu trả về `T` (và sau các modifier như `static`)."
+          - id: "B"
+            answer: "`static T echo<T>(T v) { return v; }`."
+            explanation: "Sai vì đặt `<T>` sau tên phương thức là cú pháp của C#/TypeScript chứ không hợp lệ trong Java."
+          - id: "C"
+            answer: "`static T <T> echo(T v) { return v; }`."
+            explanation: "Sai vì kiểu trả về `T` lại đặt trước phần khai báo `<T>`, gây lỗi cú pháp."
+          - id: "D"
+            answer: "`static T echo(T v) { return v; }`."
+            explanation: "Sai vì thiếu phần khai báo `<T>`, khiến compiler hiểu `T` là một tên lớp/interface cụ thể không tồn tại (và dù nằm trong `class Box<T>`, phương thức `static` cũng không truy cập được `T` của lớp)."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với `<T extends Number> void accept(T value)`, lời gọi nào phù hợp mà không sửa type bound?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `accept(Integer.valueOf(5))` với type bound Number."
+            explanation: "Đúng vì `Integer` là lớp con của `Number`, thỏa mãn ràng buộc `<T extends Number>` nên trình biên dịch suy luận `T = Integer`."
+          - id: "B"
+            answer: "Gọi `accept(new StringBuilder(\"5\"))` vì có ký tự số."
+            explanation: "Sai vì `StringBuilder` không kế thừa `Number`, bất kể nội dung chuỗi bên trong là chữ số."
+          - id: "C"
+            answer: "Gọi `accept(\"5\")` vì String chuyển đổi thành Number."
+            explanation: "Sai vì Java không tự động ép hay chuyển đổi `String` thành `Number` ở tầng kiểm tra kiểu."
+          - id: "D"
+            answer: "Gọi `accept(new Object())` vì Object là root type."
+            explanation: "Sai vì `Object` là lớp cha chứ không phải subtype của `Number` nên vi phạm upper bound."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Muốn ràng buộc `T` vừa là subtype của Number vừa thực hiện Comparable<T>, khai báo nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`<T implements Number & Comparable<T>>` cho type variable."
+            explanation: "Sai vì trong khai báo type parameter của Java chỉ dùng từ khóa `extends` cho cả class lẫn interface, không dùng từ khóa `implements`."
+          - id: "B"
+            answer: "`<T extends Comparable<T> & Number>` đặt class cuối."
+            explanation: "Sai vì khi có nhiều ràng buộc (`A & B`), nếu có một class (như `Number`) thì class bắt buộc phải đứng ở vị trí đầu tiên trước các interface."
+          - id: "C"
+            answer: "`<T super Number & Comparable<T>>` cho type variable."
+            explanation: "Sai vì type parameter của lớp/phương thức generic không hỗ trợ ràng buộc `super` (từ khóa `super` chỉ dùng cho wildcard `? super ...`)."
+          - id: "D"
+            answer: "`<T extends Number & Comparable<T>>` đúng thứ tự bound."
+            explanation: "Đúng vì sử dụng từ khóa `extends` cùng dấu `&`, và đặt lớp `Number` đứng đầu trước giao diện `Comparable<T>`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với `class Holder<T>`, tại sao không thể khai báo `static T cached;`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Static field chỉ được chứa primitive trong generic class."
+            explanation: "Sai vì lớp generic vẫn có thể khai báo trường `static` kiểu tham chiếu thông thường như `static String tag;` hoặc `static Object empty;` miễn không dùng `T`."
+          - id: "B"
+            answer: "Static member của generic class bị JVM cấm toàn bộ."
+            explanation: "Sai vì static field hoặc static generic method riêng (`static <U> ...`) hoàn toàn hợp lệ trong lớp generic."
+          - id: "C"
+            answer: "Type parameter T chỉ dùng trong constructor generic class."
+            explanation: "Sai vì `T` dùng được cho instance field, instance method và constructor của `Holder<T>`."
+          - id: "D"
+            answer: "Static field không thể dùng type parameter T của class."
+            explanation: "Đúng vì trường `static` thuộc về một lớp `Holder` duy nhất dùng chung cho mọi cách tham số hóa (`Holder<String>`, `Holder<Integer>`) sau erasure, nên `T` gắn với từng instance không thể dùng cho thành viên `static`."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Type erasure, tính reifiable, giới hạn mảng và bridge method"
+    questions:
+      - index: 0
+        question: "Vì sao `new T()` không hợp lệ trong `class Factory<T>` thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Object tạo bởi `new T()` có thể bị GC ngay sau khởi tạo."
+            explanation: "Sai vì vấn đề không nằm ở Garbage Collector mà ở lỗi biên dịch do thiếu thông tin kiểu tại runtime."
+          - id: "B"
+            answer: "Erasure không biết constructor T để gọi `new T()`."
+            explanation: "Đúng vì do type erasure, tại thời điểm thực thi không tồn tại thông tin lớp cụ thể của `T` và Java cũng không bảo đảm `T` có constructor không tham số (cần truyền `Supplier<T>` hoặc `Class<T>` để thay thế)."
+          - id: "C"
+            answer: "Type parameter T bắt buộc phải là interface abstract."
+            explanation: "Sai vì `T` có thể là lớp cụ thể (như `String`), nhưng compiler không cho gọi `new T()` cho mọi tham số kiểu chưa xóa."
+          - id: "D"
+            answer: "Constructor của kiểu T chỉ được gọi từ static method."
+            explanation: "Sai vì ngay cả trong static generic method cũng không thể viết `new T()` trực tiếp."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao `new List<String>[2]` bị cấm khi tạo mảng generic?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM giới hạn mảng generic ở độ dài lớn hơn hai phần tử."
+            explanation: "Sai vì độ dài mảng không liên quan đến quy tắc cấm tạo mảng của kiểu không reifiable."
+          - id: "B"
+            answer: "`List<String>` không reifiable để làm component type của array."
+            explanation: "Đúng vì mảng trong Java mang thông tin kiểu phần tử lúc chạy (covariant và reifiable để kiểm tra `ArrayStoreException`), trong khi `List<String>` bị xóa thành `List` thô nên JVM không thể kiểm tra phần tử gán vào có thực sự là `List<String>` hay `List<Integer>`."
+          - id: "C"
+            answer: "Array chỉ chứa primitive và không giữ được List object."
+            explanation: "Sai vì mảng Java hoàn toàn chứa được đối tượng tham chiếu (như `new List<?>[2]` hoặc `new ArrayList[2]`)."
+          - id: "D"
+            answer: "List<String> luôn ở native memory thay vì heap."
+            explanation: "Sai vì mọi đối tượng `List<String>` thông thường đều nằm trên Java heap."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Java, biểu thức tạo mảng nào hợp lệ về reifiability?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`new List<? super Integer>[2]` vì Integer là final."
+            explanation: "Sai vì `List<? super Integer>` có bounded wildcard nên vẫn là kiểu không reifiable (non-reifiable) và bị cấm tạo mảng."
+          - id: "B"
+            answer: "`new List<String>[2]` vì String là kiểu reifiable."
+            explanation: "Sai vì dù `String` reifiable nhưng kiểu tham số hóa `List<String>` lại không reifiable nên không tạo mảng trực tiếp được."
+          - id: "C"
+            answer: "`new List<?>[2]` vì wildcard unbounded là reifiable."
+            explanation: "Đúng vì kiểu tham số hóa mà toàn bộ đối số kiểu là unbounded wildcard (`List<?>`, `Map<?, ?>`) được đặc tả là kiểu reifiable (mọi thông tin kiểu đều có sẵn lúc chạy ở mức `List`), nên `new List<?>[2]` biên dịch hợp lệ."
+          - id: "D"
+            answer: "`new List<? extends Number>[2]` vì Number là class."
+            explanation: "Sai vì wildcard có cận trên `? extends Number` khiến `List<? extends Number>` trở thành non-reifiable type."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với `Object obj`, kiểm tra `obj instanceof List<?>` có hợp lệ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, nhưng runtime xác minh type argument từng phần tử."
+            explanation: "Sai vì với `List<?>`, runtime chỉ kiểm tra `obj` có cài đặt `java.util.List` hay không chứ không duyệt kiểm tra kiểu từng phần tử."
+          - id: "B"
+            answer: "Không, vì wildcard chỉ dùng trong khai báo phương thức."
+            explanation: "Sai vì unbounded wildcard `?` hợp lệ trong biểu thức `instanceof List<?>` và trong khai báo biến."
+          - id: "C"
+            answer: "Không, vì mọi parameterized type bị cấm sau instanceof."
+            explanation: "Sai vì chỉ các kiểu không reifiable (như `List<String>`) mới bị cấm sau `instanceof`; các kiểu reifiable như `List<?>` được cho phép."
+          - id: "D"
+            answer: "Có, vì `List<?>` là dạng reifiable cho phép kiểm tra."
+            explanation: "Đúng vì `List<?>` là kiểu reifiable nên `obj instanceof List<?>` biên dịch và chạy hợp lệ để kiểm tra `obj` có phải một `List` hay không (an toàn hơn dùng raw `List`)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Hai object `new ArrayList<String>()` và `new ArrayList<Integer>()` có `getClass()` như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Object thứ hai nhận class runtime của Number."
+            explanation: "Sai vì `getClass()` trả về lớp thực thi của collection (`ArrayList.class`), không phải lớp của phần tử."
+          - id: "B"
+            answer: "Cùng runtime class `ArrayList` sau khi type erasure."
+            explanation: "Đúng vì type erasure xóa các đối số kiểu `<String>` và `<Integer>` khỏi bytecode khởi tạo, nên cả hai đối tượng chia sẻ chung một đối tượng `Class<?>` là `ArrayList.class` (`list1.getClass() == list2.getClass()` trả `true`)."
+          - id: "C"
+            answer: "Hai class runtime khác nhau ứng với String và Integer."
+            explanation: "Sai vì Java không tạo ra các lớp runtime riêng biệt cho từng lần chuyên biệt hóa kiểu generic."
+          - id: "D"
+            answer: "Class runtime được chọn theo kiểu phần tử đầu tiên."
+            explanation: "Sai vì khi vừa khởi tạo danh sách còn rỗng không có phần tử nào và kiểu lớp runtime đã cố định là `ArrayList.class`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với `class Cache<T extends Number>`, T thường bị erasure thành kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Object` bất kể upper bound đã khai báo."
+            explanation: "Sai vì `T` chỉ bị xóa thành `Object` khi là tham số kiểu không có ràng buộc (unbounded `<T>`); khi có bound thì xóa về cận trên đầu tiên."
+          - id: "B"
+            answer: "`Number` vì đó là upper bound đầu tiên."
+            explanation: "Đúng vì theo quy tắc type erasure của Java, một biến kiểu có ràng buộc `<T extends B1 & B2 ...>` sẽ bị thay bằng kiểu cận trên đầu tiên `B1`, ở đây là `Number`."
+          - id: "C"
+            answer: "`Class<T>` vì runtime giữ generic type argument."
+            explanation: "Sai vì tham số kiểu bị xóa thành kiểu thô cận trên, không biến thành `Class<T>`."
+          - id: "D"
+            answer: "`Integer` vì subtype Number thường được dùng."
+            explanation: "Sai vì quá trình biên dịch `Cache.class` độc lập với nơi gọi và chỉ dựa vào khai báo `extends Number` trên lớp."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Vì sao không thể overload hai method `print(List<String>)` và `print(List<Integer>)` trong một class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai có cùng erased parameter signature `print(List)`."
+            explanation: "Đúng vì sau type erasure, cả `print(List<String>)` và `print(List<Integer>)` đều có chữ ký bytecode giống hệt nhau là `print(Ljava/util/List;)V`, gây trùng lặp không thể phân biệt ở JVM."
+          - id: "B"
+            answer: "Java cấm mọi method overload nhận cùng một generic class."
+            explanation: "Sai vì vẫn overload được nếu khác số lượng hoặc vị trí tham số, ví dụ `print(List<String>)` và `print(List<String>, int)`."
+          - id: "C"
+            answer: "Compiler chọn method bằng generic type argument ở runtime."
+            explanation: "Sai vì overload resolution diễn ra lúc biên dịch và JVM dispatch chỉ nhìn vào mô tả phương thức đã erasure."
+          - id: "D"
+            answer: "`List<String>` và `List<Integer>` có cùng số phần tử."
+            explanation: "Sai vì số lượng phần tử là dữ liệu động lúc chạy, không liên quan tới chữ ký phương thức."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Bridge method do Java compiler sinh thường phục vụ mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay mọi cast không an toàn bằng kiểm tra vùng nhớ GC."
+            explanation: "Sai vì bridge method vẫn chèn lệnh ép kiểu (`checkcast`) chứ không thay bằng kiểm tra GC."
+          - id: "B"
+            answer: "Tạo class riêng cho từng instantiation của generic type."
+            explanation: "Sai vì bridge method là phương thức tổng hợp (synthetic) sinh ra trong lớp con, không phải tạo lớp mới cho từng kiểu generic."
+          - id: "C"
+            answer: "Giữ overriding hoạt động sau erasure của method generic."
+            explanation: "Đúng vì khi lớp con `implements Comparable<MyNode>` hay kế thừa `Node<String>`, chữ ký sau erasure của `setData(String)` khác với `setData(Object)` ở lớp cha; `javac` sinh một bridge method `setData(Object)` ép kiểu rồi chuyển tiếp sang `setData(String)` để bảo toàn tính đa hình."
+          - id: "D"
+            answer: "Cho phép runtime suy ra chính xác type argument của List."
+            explanation: "Sai vì bridge method phục vụ cơ chế ghi đè (polymorphic dispatch), không dùng để lưu đối số kiểu của `List`."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Raw type, heap pollution, type inference và @SafeVarargs"
+    questions:
+      - index: 0
+        question: "Khi truyền `List<String>` vào biến raw `List raw`, điều gì xảy ra nếu gọi `raw.add(42)`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM tự đổi Integer 42 thành String trước khi thêm."
+            explanation: "Sai vì Java không tự gọi `toString()` chuyển đổi `Integer` thành `String` khi chèn vào raw `List`."
+          - id: "B"
+            answer: "Compiler luôn từ chối vì raw type không có method add."
+            explanation: "Sai vì raw type vẫn giữ toàn bộ phương thức với kiểu đã xóa (như `add(Object)`), chỉ có điều mất kiểm tra kiểu tham số hóa và phát sinh cảnh báo `unchecked`."
+          - id: "C"
+            answer: "JVM tạo bản sao List<Integer> độc lập cho raw."
+            explanation: "Sai vì `raw` và `List<String>` trỏ tới cùng một đối tượng danh sách trên heap."
+          - id: "D"
+            answer: "Compile kèm unchecked warning, có nguy cơ heap pollution."
+            explanation: "Đúng vì `raw` bỏ qua kiểm tra kiểu generic để tương thích mã cũ; `raw.add(42)` biên dịch được kèm cảnh báo `unchecked call`, chèn một `Integer` vào vùng tham chiếu của `List<String>` (heap pollution)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một `List<String>` ban đầu rỗng bị thêm `Integer` qua `raw.add(42)`; sau đó gọi `String s = list.get(0)` có thể gặp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`NoSuchMethodError` do erasure xóa method get."
+            explanation: "Sai vì type erasure không xóa phương thức `get(int)` mà chỉ xóa kiểu trả về về `Object` kèm cast."
+          - id: "B"
+            answer: "`ClassCastException` ở cast khi đọc phần tử sai kiểu."
+            explanation: "Đúng vì compiler chèn ngầm phép ép kiểu `(String) list.get(0)` tại điểm đọc; khi phần tử thực tế tại vị trí 0 là `Integer(42)`, JVM ném `ClassCastException` ngay tại dòng đọc dù lỗi gốc xảy ra lúc ghi qua raw type."
+          - id: "C"
+            answer: "`VerifyError` khi bytecode gọi getter có generic type."
+            explanation: "Sai vì bytecode do `javac` sinh hoàn toàn hợp lệ về mặt xác minh JVM."
+          - id: "D"
+            answer: "`ArrayStoreException` khi JVM ghi vào object List."
+            explanation: "Sai vì `ArrayStoreException` chỉ xảy ra khi gán sai kiểu phần tử vào mảng Java (`Object[]` thực chất là `String[]`), không xảy ra với `List`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với `List<String> names = new ArrayList<>();`, diamond operator suy luận type argument thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Suy ra kiểu từ phần tử đầu tiên thêm vào sau."
+            explanation: "Sai vì suy luận kiểu diễn ra ngay tại biểu thức khởi tạo dựa trên ngữ cảnh biên dịch, không chờ câu lệnh `add` phía sau."
+          - id: "B"
+            answer: "String được suy luận từ target type khi dùng diamond."
+            explanation: "Đúng vì toán tử kim cương `<>` yêu cầu trình biên dịch tự suy luận đối số kiểu từ kiểu mục tiêu (target type) ở vế trái `List<String>`, giúp tránh lặp lại `<String>`."
+          - id: "C"
+            answer: "Suy ra CharSequence từ superclass của String."
+            explanation: "Sai vì biến đích khai báo chính xác là `List<String>` và `List<T>` bất biến, nên `ArrayList<>` bắt buộc phải suy luận đúng là `String`."
+          - id: "D"
+            answer: "Suy ra Object bất kể biến đích được khai báo."
+            explanation: "Sai vì suy ra `ArrayList<Object>` sẽ không thể gán cho `List<String>` do tính bất biến của generics."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với `List<String> names = Collections.emptyList();`, generic method chọn kiểu phần tử ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Compiler có thể suy luận String từ ngữ cảnh gán."
+            explanation: "Đúng vì `Collections.<T>emptyList()` là phương thức generic có kiểu trả về `List<T>`; nhờ target-type inference (đặc biệt cải tiến từ Java 8), compiler suy luận `T = String` trực tiếp từ vế trái phép gán."
+          - id: "B"
+            answer: "Method cần một phần tử String để suy ra T."
+            explanation: "Sai vì `emptyList()` không nhận tham số đầu vào nào và trả về danh sách rỗng."
+          - id: "C"
+            answer: "Method chỉ trả List<Object> và cần cast thủ công."
+            explanation: "Sai vì `emptyList()` trả về `List<T>` linh hoạt theo kiểu suy luận chứ không cố định `List<Object>`."
+          - id: "D"
+            answer: "Runtime kiểm tra List trống rồi chọn kiểu String."
+            explanation: "Sai vì suy luận kiểu là bước phân tích tĩnh ở pha biên dịch, không liên quan đến kiểm tra runtime."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một helper `<T> void swap(List<T>, int, int)` có thể hỗ trợ `swapUnknown(List<?> xs)` bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi `List<?>` thành raw List để tránh kiểm tra kiểu."
+            explanation: "Sai vì ép sang raw `List` làm mất an toàn kiểu và sinh cảnh báo unchecked không cần thiết."
+          - id: "B"
+            answer: "Chuyển `xs` sang `List<Object>` bằng phép gán trực tiếp."
+            explanation: "Sai vì `List<?>` không thể gán trực tiếp cho `List<Object>`."
+          - id: "C"
+            answer: "Gọi helper generic để capture kiểu phần tử của `xs`."
+            explanation: "Đúng vì kỹ thuật wildcard capture: truyền `xs` vào phương thức phụ trợ `<T> void swap(List<T> list, ...)` giúp compiler bắt (capture) kiểu ẩn `?` thành một biến kiểu `T` nhất quán để thực hiện `list.set(i, list.get(j))` hoàn toàn an toàn kiểu."
+          - id: "D"
+            answer: "Dùng `xs.set(i, xs.get(j))` ngay trong method wildcard."
+            explanation: "Sai vì bên trong `swapUnknown(List<?> xs)`, `xs.get(j)` trả về `Object` trong khi `xs.set(i, ...)` từ chối nhận `Object` vì hai lần xuất hiện wildcard không tự liên kết là cùng một kiểu."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Varargs kiểu `List<String>...` có thể dẫn đến vấn đề nào ở Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List<String> mất khả năng gọi get khi vào varargs."
+            explanation: "Sai vì từng phần tử bên trong mảng vẫn là `List<String>` gọi `get` bình thường."
+          - id: "B"
+            answer: "Compiler luôn chặn tất cả method dùng generic varargs."
+            explanation: "Sai vì Java cho phép khai báo generic varargs (kèm cảnh báo unchecked ở định nghĩa và nơi gọi), khác với cấm `new List<String>[]` trực tiếp."
+          - id: "C"
+            answer: "Varargs generic có thể gây heap pollution sau erasure."
+            explanation: "Đúng vì dưới lớp vỏ varargs, compiler ngầm tạo mảng `new List[...]` (do kiểu không reifiable bị xóa thành raw `List[]`); nếu thân hàm gán mảng đó vào `Object[]` và ghi nhầm `List<Integer>` vào thì sẽ gây heap pollution."
+          - id: "D"
+            answer: "JVM khởi tạo mảng String thay cho array chứa List."
+            explanation: "Sai vì mảng ngầm được tạo có kiểu phần tử là raw `List` chứ không phải `String`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Với Java 17, `@SafeVarargs` dùng đúng trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn lên method để JVM tự chặn heap pollution runtime."
+            explanation: "Sai vì `@SafeVarargs` là cam kết của lập trình viên để tắt cảnh báo biên dịch chứ không sinh cơ chế bảo vệ runtime tự động chống heap pollution."
+          - id: "B"
+            answer: "Gắn lên mọi overridable instance method varargs generic."
+            explanation: "Sai vì Java cấm gắn `@SafeVarargs` lên các instance method có thể bị override (`non-final`, `non-private`, `non-static`), bởi lớp con có thể ghi đè và làm mất tính an toàn."
+          - id: "C"
+            answer: "Gắn lên method có fixed parameters nhưng không có varargs."
+            explanation: "Sai vì `@SafeVarargs` chỉ được phép đặt trên constructor hoặc phương thức có tham số varargs không reifiable."
+          - id: "D"
+            answer: "Gắn lên static method varargs generic thực sự an toàn."
+            explanation: "Đúng vì từ Java 9+, `@SafeVarargs` hợp lệ trên các phương thức không thể bị override (`static`, `final`, hoặc `private` từ Java 9, cùng constructor) khi thân hàm không lưu mảng varargs ra ngoài và không ghi phần tử sai kiểu vào mảng."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Reflection với ParameterizedType và thực hành PECS"
+    questions:
+      - index: 0
+        question: "Khi field khai báo `List<String> names`, reflection có thể lấy type argument đã khai báo bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `field.getType().getTypeParameters()` để lấy String."
+            explanation: "Sai vì `field.getType()` chỉ trả về raw `List.class`, nên `getTypeParameters()` chỉ trả về biến kiểu hình thức `E` chứ không phải `String`."
+          - id: "B"
+            answer: "Dùng JVM classpath để suy ra type argument T."
+            explanation: "Sai vì classpath chỉ chứa các tệp `.class`; thông tin chữ ký generic của field nằm trong `Signature` attribute của chính lớp chứa field và được truy cập qua Reflection API."
+          - id: "C"
+            answer: "Dùng `Field.getGenericType()` và `ParameterizedType`."
+            explanation: "Đúng vì chữ ký generic ở cấp độ khai báo field/method/superclass vẫn được giữ trong metadata bytecode; gọi `field.getGenericType()`, ép kiểu sang `ParameterizedType` rồi gọi `getActualTypeArguments()` sẽ lấy được `String.class`."
+          - id: "D"
+            answer: "Dùng `list.getClass()` để tìm String từ phần tử."
+            explanation: "Sai vì `list.getClass()` trên instance tại runtime chỉ trả về lớp đã bị xóa kiểu như `ArrayList.class`, không chứa `String`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với `List<? super Number> target`, lời gọi thêm phần tử nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`target.add(Integer.valueOf(2))` được compiler chấp nhận."
+            explanation: "Đúng vì `target` đại diện cho một danh sách có kiểu phần tử là `Number` hoặc kiểu cha của `Number` (như `Object`); vì `Integer` là subtype của `Number` nên luôn là subtype của kiểu phần tử đích và chèn vào hợp lệ."
+          - id: "B"
+            answer: "`target.add(new Object())` vì Object là supertype."
+            explanation: "Sai vì `target` có thể là `List<Number>`, mà `List<Number>` không thể chứa một đối tượng `Object` thuần túy."
+          - id: "C"
+            answer: "Gán `Double n = target.get(0)` không cần cast."
+            explanation: "Sai vì `target.get(0)` từ `? super Number` chỉ có kiểu tĩnh là `Object`."
+          - id: "D"
+            answer: "Gán `Number n = target.get(0)` không cần cast."
+            explanation: "Sai vì `target` có thể là `List<Object>`, nên không bảo đảm phần tử đọc ra là `Number`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để chép dữ liệu từ `List<String> src` sang `List<Object> dst` bằng `Collections.copy`, nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hợp lệ nếu dst đủ chỗ, vì dest super T và source extends T."
+            explanation: "Đúng vì chữ ký chuẩn JDK áp dụng PECS là `copy(List<? super T> dest, List<? extends T> src)`: `src` đóng vai trò Producer (`? extends T`), `dst` đóng vai trò Consumer (`? super T`), nên với `T = String` (hoặc `Object`) hoàn toàn tương thích miễn `dst.size() >= src.size()`."
+          - id: "B"
+            answer: "Không hợp lệ vì Collections.copy chỉ làm việc với cùng T."
+            explanation: "Sai vì JDK thiết kế `Collections.copy` dùng wildcard PECS để hỗ trợ chép từ kiểu con sang danh sách kiểu cha."
+          - id: "C"
+            answer: "Không hợp lệ vì List<String> không phải subtype List<Object>."
+            explanation: "Sai vì nhờ có `? super T` và `? extends T`, không đòi hỏi `List<String>` phải là subtype của `List<Object>`."
+          - id: "D"
+            answer: "Hợp lệ ngay cả khi dst rỗng vì copy tự tăng kích thước."
+            explanation: "Sai vì `Collections.copy` ghi đè theo chỉ số bằng `set` và ném `IndexOutOfBoundsException` nếu `dst.size() < src.size()`."
+        correctAnswerId: "A"

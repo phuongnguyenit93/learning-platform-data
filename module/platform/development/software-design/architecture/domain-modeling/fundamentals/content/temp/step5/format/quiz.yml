@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khám phá miền, Ngôn ngữ chung và Bounded Context"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính khi xây dựng domain model từ yêu cầu nghiệp vụ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến từng trường dữ liệu thành một bảng vật lý riêng"
+            explanation: "Sai vì mô hình hóa miền tập trung vào ngữ nghĩa và hành vi nghiệp vụ, không phải việc phân rã từng trường thành bảng cơ sở dữ liệu."
+          - id: "B"
+            answer: "Ánh xạ trực tiếp từng màn hình thành một lớp domain"
+            explanation: "Sai vì giao diện người dùng thay đổi theo trải nghiệm và bố cục hiển thị, không phản ánh chính xác cấu trúc khái niệm và quy tắc của miền."
+          - id: "C"
+            answer: "Diễn đạt khái niệm, hành vi và quy tắc nghiệp vụ"
+            explanation: "Đúng vì domain model dùng để biểu diễn các khái niệm cốt lõi, quan hệ, hành vi và các ràng buộc bất biến của bài toán nghiệp vụ."
+          - id: "D"
+            answer: "Tách mọi thao tác thành thủ tục không có trạng thái"
+            explanation: "Sai vì mô hình chỉ toàn thủ tục phi trạng thái (anemic/procedural) dễ làm phân tán quy tắc nghiệp vụ và tách rời dữ liệu khỏi hành vi."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Ubiquitous language giúp nhóm kỹ thuật và chuyên gia miền làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cùng tên cột kỹ thuật cho mọi bảng của hệ thống"
+            explanation: "Sai vì ubiquitous language là ngôn ngữ nghiệp vụ chung dùng trong giao tiếp và mã nguồn miền, không phải quy ước đặt tên cột database."
+          - id: "B"
+            answer: "Tránh trao đổi với chuyên gia khi tài liệu đã được viết"
+            explanation: "Sai vì ngôn ngữ chung được hình thành và tinh chỉnh liên tục qua đối thoại giữa kỹ sư và chuyên gia miền chứ không thay thế giao tiếp."
+          - id: "C"
+            answer: "Dùng một tên duy nhất cho mọi khái niệm ở mọi ngữ cảnh"
+            explanation: "Sai vì cùng một từ có thể mang nghĩa khác nhau ở các ngữ cảnh khác nhau; cố ép một định nghĩa duy nhất xuyên suốt dễ gây mơ hồ."
+          - id: "D"
+            answer: "Dùng chung thuật ngữ với ý nghĩa rõ trong phạm vi miền"
+            explanation: "Đúng vì ubiquitous language thống nhất cách gọi và ý nghĩa của các khái niệm trong một bounded context giữa mã nguồn, tài liệu và chuyên gia."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi phỏng vấn để khám phá miền, câu hỏi nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu dữ liệu SQL nào được dùng nhiều nhất ở công ty?"
+            explanation: "Sai vì câu hỏi về kiểu dữ liệu SQL chỉ đề cập chi tiết lưu trữ kỹ thuật, không giúp hiểu quy tắc hay trạng thái nghiệp vụ."
+          - id: "B"
+            answer: "Tình huống nào làm quy tắc xử lý đơn hàng thay đổi?"
+            explanation: "Đúng vì hỏi về các tình huống thay đổi quy tắc giúp bóc tách điều kiện biên, trạng thái chuyển đổi và bất biến thực sự của miền."
+          - id: "C"
+            answer: "Màn hình nào nên chứa toàn bộ phương thức lưu dữ liệu?"
+            explanation: "Sai vì việc lưu dữ liệu không nằm ở màn hình và câu hỏi này dẫn hướng sang thiết kế UI thay vì khám phá hành vi nghiệp vụ."
+          - id: "D"
+            answer: "IDE nào đang được từng nhân viên dùng để viết Java?"
+            explanation: "Sai vì công cụ lập trình cá nhân không liên quan đến tri thức miền hay quy trình nghiệp vụ của hệ thống."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi khám phá quy trình hoàn tiền, cách nào giúp lộ invariant bị ẩn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vẽ màn hình happy path từ tài liệu thiết kế"
+            explanation: "Sai vì chỉ đi theo luồng thuận lý tưởng thường bỏ sót các điều kiện chặn, giới hạn số tiền hoặc trạng thái không cho phép hoàn."
+          - id: "B"
+            answer: "Xem cấu trúc bảng mà không hỏi ca nghiệp vụ"
+            explanation: "Sai vì schema bảng chỉ cho thấy cột dữ liệu lưu trữ, không nói lên điều kiện nghiệp vụ nào bị cấm khi chuyển trạng thái."
+          - id: "C"
+            answer: "Hỏi ví dụ thất bại, ngoại lệ và điểm không thể đổi"
+            explanation: "Đúng vì đào sâu các trường hợp từ chối, ngoại lệ và quy tắc bất biến giúp phát hiện rõ ranh giới hợp lệ của quy trình hoàn tiền."
+          - id: "D"
+            answer: "Thống kê số lần gọi endpoint hoàn tiền mỗi ngày"
+            explanation: "Sai vì số liệu lưu lượng API chỉ phản ánh tần suất sử dụng, không giúp khám phá quy tắc ràng buộc của miền hoàn tiền."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi một tên 'Customer' có hai nghĩa ở bán hàng và hỗ trợ, bước thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp hai nghĩa thành một entity có mọi thuộc tính"
+            explanation: "Sai vì gộp chung thành một entity khổng lồ sẽ pha trộn quy tắc của hai bộ phận, tạo phụ thuộc chéo và nhiều trường rỗng theo ngữ cảnh."
+          - id: "B"
+            answer: "Làm rõ ngữ cảnh và định nghĩa riêng của từng miền"
+            explanation: "Đúng vì tách theo ngữ cảnh giúp mỗi bounded context định nghĩa khái niệm `Customer` đúng với thuộc tính và hành vi mà miền đó cần."
+          - id: "C"
+            answer: "Đổi cả hai tên thành mã UUID để tránh phân biệt"
+            explanation: "Sai vì dùng tên vô nghĩa như UUID phá hủy tính biểu đạt của ngôn ngữ chung và làm nhóm phát triển khó hiểu nghiệp vụ."
+          - id: "D"
+            answer: "Chỉ lấy định nghĩa của nhóm có database lớn hơn"
+            explanation: "Sai vì kích thước dữ liệu không quyết định tính đúng đắn về mặt ngữ nghĩa nghiệp vụ của một bối cảnh khác."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ranh giới bounded context giúp ích gì trong domain modeling?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn nơi một ngôn ngữ và mô hình có hiệu lực"
+            explanation: "Đúng vì bounded context xác định phạm vi rõ ràng mà trong đó thuật ngữ, mô hình và các quy tắc bất biến giữ được ý nghĩa nhất quán."
+          - id: "B"
+            answer: "Bắt mọi context dùng chung entity và bảng dữ liệu"
+            explanation: "Sai vì mục tiêu của bounded context là tách biệt mô hình theo ngữ cảnh, không phải ép dùng chung entity hay bảng dữ liệu."
+          - id: "C"
+            answer: "Xác định chính xác số lượng server cần để triển khai"
+            explanation: "Sai vì bounded context là ranh giới về mô hình và ngôn ngữ miền, không phải công thức tính toán hạ tầng server."
+          - id: "D"
+            answer: "Buộc mỗi context phải là một microservice độc lập"
+            explanation: "Sai vì nhiều bounded context hoàn toàn có thể nằm trong cùng một modular monolith trước khi có nhu cầu tách dịch vụ vật lý."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Entity, Value Object, bất biến và hành vi miền"
+    questions:
+      - index: 0
+        question: "Hai khách hàng có cùng tên và ngày sinh nhưng là hai người khác nhau. Nên mô hình thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Value object bằng nhau vì có cùng giá trị thuộc tính"
+            explanation: "Sai vì nếu mô hình là value object, hai khách hàng trùng tên và ngày sinh sẽ bị coi là một và không phân biệt được lịch sử giao dịch riêng."
+          - id: "B"
+            answer: "Entity có danh tính riêng dù thuộc tính trùng nhau"
+            explanation: "Đúng vì khách hàng cần được theo dõi liên tục theo vòng đời và định danh duy nhất (ID), độc lập với việc các thuộc tính có thể trùng nhau."
+          - id: "C"
+            answer: "Một singleton dùng chung cho cả hai khách hàng"
+            explanation: "Sai vì singleton chỉ tạo một thể hiện duy nhất trong hệ thống, không thể biểu diễn nhiều khách hàng riêng biệt."
+          - id: "D"
+            answer: "Một enum ứng với từng tổ hợp tên và ngày sinh"
+            explanation: "Sai vì tập khách hàng thay đổi động trong vận hành và không thể định danh bằng một tập hằng số tĩnh."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Hai Money cùng số tiền và đơn vị tiền tệ có thể xem bằng nhau theo tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So bằng ID được cấp mỗi lần khởi tạo đối tượng"
+            explanation: "Sai vì `Money` không cần danh tính riêng; cấp ID mỗi lần khởi tạo sẽ làm hai giá trị 100 VND giống hệt nhau lại bị coi là khác nhau."
+          - id: "B"
+            answer: "So theo địa chỉ ô nhớ đang giữ mỗi bản Money"
+            explanation: "Sai vì so sánh tham chiếu bộ nhớ chỉ kiểm tra cùng instance trong RAM chứ không phản ánh sự ngang bằng về giá trị tiền tệ."
+          - id: "C"
+            answer: "So theo giá trị nếu Money được thiết kế là value object"
+            explanation: "Đúng vì value object được định nghĩa hoàn toàn bởi tập thuộc tính của nó nên hai `Money` có cùng số tiền và loại tiền tệ là tương đương nhau."
+          - id: "D"
+            answer: "So theo thời điểm được ghi vào bảng giao dịch"
+            explanation: "Sai vì thời điểm ghi nhận thuộc về sự kiện hoặc giao dịch, không quyết định hai giá trị `Money` có bằng nhau hay không."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Đặc điểm nào thường phù hợp nhất với value object?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không có danh tính nghiệp vụ riêng, so sánh theo giá trị"
+            explanation: "Đúng vì value object chỉ đại diện cho một giá trị mô tả (như tiền, khoảng ngày, địa chỉ) nên equality dựa trên các thuộc tính cấu thành."
+          - id: "B"
+            answer: "Có vòng đời và mã định danh độc lập theo từng bản"
+            explanation: "Sai vì có mã định danh và vòng đời riêng là đặc trưng của Entity, không phải của Value Object."
+          - id: "C"
+            answer: "Luôn cần repository riêng để sửa thuộc tính bên trong"
+            explanation: "Sai vì value object thường bất biến và được lưu kèm theo Entity hoặc Aggregate sở hữu nó, không có repository riêng."
+          - id: "D"
+            answer: "Chỉ dùng để biểu diễn record của bảng cơ sở dữ liệu"
+            explanation: "Sai vì value object là khái niệm ở mô hình miền, không phải lớp ánh xạ 1-1 cho bản ghi bảng cơ sở dữ liệu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao thay đổi value object thường tạo giá trị mới thay vì sửa tại chỗ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm tất cả entity có chung cùng một định danh"
+            explanation: "Sai vì các entity luôn cần định danh riêng biệt, không liên quan đến việc tạo instance mới cho value object."
+          - id: "B"
+            answer: "Cho phép hai transaction đồng thời bỏ qua kiểm tra"
+            explanation: "Sai vì tính bất biến của value object không nhằm bỏ qua kiểm tra tính hợp lệ trong transaction đồng thời."
+          - id: "C"
+            answer: "Buộc mọi value object phải được lưu vào event store"
+            explanation: "Sai vì value object bất biến áp dụng cho cả hệ thống dùng lưu trữ trạng thái thông thường, không bắt buộc dùng event store."
+          - id: "D"
+            answer: "Giữ tính bất biến và tránh ảnh hưởng tham chiếu chia sẻ"
+            explanation: "Đúng vì khi value object bất biến, việc chia sẻ cùng đối tượng giữa nhiều nơi sẽ an toàn, không bị lỗi thay đổi ngầm ngoài ý muốn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Ví dụ nào cho thấy cần phân biệt identity với equality theo giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai Money cùng amount và currency luôn khác vì tạo hai lần"
+            explanation: "Sai vì `Money` là value object nên hai đối tượng cùng số tiền và đơn vị tiền tệ phải bằng nhau theo giá trị dù khởi tạo hai lần."
+          - id: "B"
+            answer: "Hai DateRange có cùng đầu cuối phải có hai ID riêng"
+            explanation: "Sai vì `DateRange` là khái niệm giá trị được xác định bởi ngày bắt đầu và kết thúc, không cần identity riêng."
+          - id: "C"
+            answer: "Hai Address bằng nhau luôn là cùng một entity suốt đời"
+            explanation: "Sai vì `Address` thông thường được mô hình như value object; hai đơn hàng có cùng địa chỉ giao hàng chỉ dùng chung giá trị mô tả."
+          - id: "D"
+            answer: "Hai Customer trùng tên vẫn khác nhau theo customerId"
+            explanation: "Đúng vì khách hàng là Entity có danh tính riêng (`customerId`), nên dù thuộc tính tên giống nhau vẫn là hai cá thể tách biệt."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trường hợp nào phù hợp mô hình hóa hành vi thay vì setter công khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`order.setStatus(CANCELLED)` do UI tự quyết định"
+            explanation: "Sai vì để UI gọi setter công khai cho phép bỏ qua các điều kiện nghiệp vụ (như đơn đã giao không thể hủy) và làm rò rỉ logic ra ngoài."
+          - id: "B"
+            answer: "`order.status = CANCELLED` không kiểm tra điều kiện"
+            explanation: "Sai vì gán trực tiếp trường công khai phá vỡ tính đóng gói và không bảo vệ được quy tắc chuyển trạng thái hợp lệ."
+          - id: "C"
+            answer: "`order.cancel()` tự kiểm tra trạng thái có thể hủy"
+            explanation: "Đúng vì phương thức `order.cancel()` diễn đạt đúng ngôn ngữ nghiệp vụ và tự thực thi kiểm tra điều kiện bất biến trước khi đổi trạng thái."
+          - id: "D"
+            answer: "`order.setAnyField()` nhận mọi thay đổi từ request"
+            explanation: "Sai vì hàm gán tùy ý từ request làm mất ranh giới nghiệp vụ và dễ đưa đối tượng vào trạng thái không nhất quán."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Invariant, Aggregate và thiết kế quan hệ"
+    questions:
+      - index: 0
+        question: "Quy tắc số dư tài khoản không được âm là ví dụ của gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Invariant phải giữ khi thay đổi trạng thái liên quan"
+            explanation: "Đúng vì số dư không âm là điều kiện bất biến luôn phải đúng sau mọi thao tác nạp, rút hoặc điều chỉnh trên tài khoản."
+          - id: "B"
+            answer: "Quy tắc chỉ áp dụng khi hiển thị số dư trên UI"
+            explanation: "Sai vì nếu chỉ kiểm tra khi hiển thị UI thì dữ liệu bên dưới vẫn có thể bị ghi âm qua API hoặc tiến trình nền."
+          - id: "C"
+            answer: "Thuộc tính phi chức năng chỉ đo trong performance test"
+            explanation: "Sai vì đây là quy tắc đúng đắn về mặt nghiệp vụ (functional invariant), không phải chỉ số hiệu năng."
+          - id: "D"
+            answer: "Điều kiện chỉ cần kiểm tra khi tạo migration dữ liệu"
+            explanation: "Sai vì bất biến này phải được bảo vệ liên tục tại thời điểm thực thi nghiệp vụ chứ không chỉ lúc chạy migration."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu thay đổi đơn hàng cần giữ tổng tiền bằng tổng dòng hàng, nên đặt kiểm soát ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong controller sau khi đã lưu xong toàn bộ thay đổi"
+            explanation: "Sai vì kiểm tra ở controller sau khi đã lưu xuống DB quá muộn và khiến các luồng gọi khác ngoài controller dễ bỏ sót."
+          - id: "B"
+            answer: "Trong query báo cáo vào cuối mỗi ngày vận hành"
+            explanation: "Sai vì phát hiện sai lệch lúc cuối ngày ở báo cáo chỉ mang tính hậu kiểm, không ngăn được đơn hàng sai tổng tiền được tạo ra."
+          - id: "C"
+            answer: "Trong client, bỏ kiểm tra lại phía server khi ghi"
+            explanation: "Sai vì logic phía client có thể bị vượt qua hoặc lỗi thời, không bảo đảm toàn vẹn dữ liệu ở hệ thống lõi."
+          - id: "D"
+            answer: "Trong hành vi miền duy trì invariant của đơn hàng"
+            explanation: "Đúng vì đặt kiểm soát trong các phương thức của `Order` (Aggregate Root) bảo đảm tổng tiền luôn tự động đồng bộ mỗi khi thêm, sửa hay xóa dòng hàng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vai trò của aggregate root trong mô hình domain là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng chứa toàn bộ entity của mọi miền nghiệp vụ"
+            explanation: "Sai vì gom toàn bộ entity vào một nơi tạo nên God Object gây xung đột đồng thời nặng nề, trái ngược nguyên tắc thiết kế aggregate nhỏ gọn."
+          - id: "B"
+            answer: "Điểm truy cập kiểm soát invariant bên trong aggregate"
+            explanation: "Đúng vì mọi thay đổi từ bên ngoài tác động vào các thành phần nội bộ đều phải đi qua aggregate root để bảo vệ tính nhất quán toàn cụm."
+          - id: "C"
+            answer: "Lớp chỉ làm nhiệm vụ đổi JSON sang đối tượng Java"
+            explanation: "Sai vì chuyển đổi JSON là trách nhiệm của tầng serialization hoặc presentation, không phải vai trò của aggregate root."
+          - id: "D"
+            answer: "Đối tượng chuyên nối mọi repository vào cùng một bảng"
+            explanation: "Sai vì repository phục vụ lưu trữ và khôi phục aggregate, còn aggregate root quản lý ranh giới nhất quán nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi mô hình một mối quan hệ giữa Order và Customer khác aggregate, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn cập nhật trực tiếp dữ liệu Customer từ Order"
+            explanation: "Sai vì sửa trực tiếp aggregate khác bên trong giao dịch của `Order` phá vỡ ranh giới nhất quán độc lập của từng aggregate."
+          - id: "B"
+            answer: "Thường tham chiếu danh tính thay vì giữ object graph sâu"
+            explanation: "Đúng vì giữ `customerId` thay cho tham chiếu đối tượng trực tiếp giúp các aggregate tách rời, nạp dữ liệu gọn nhẹ và giảm khóa tranh chấp."
+          - id: "C"
+            answer: "Luôn sao chép toàn bộ Customer vào mọi dòng Order"
+            explanation: "Sai vì nhân bản toàn bộ thông tin `Customer` vào từng dòng hàng gây dư thừa dữ liệu quá mức; chỉ nên lưu snapshot tối thiểu nếu nghiệp vụ cần."
+          - id: "D"
+            answer: "Gộp hai aggregate để mọi truy vấn chỉ cần một lần đọc"
+            explanation: "Sai vì gộp hai aggregate chỉ để tiện truy vấn sẽ tạo aggregate quá lớn và làm khóa chéo nhau khi cập nhật độc lập."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi một aggregate quá lớn khiến mọi thao tác cùng tranh chấp, hướng xem xét nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm nhiều getter để bỏ qua mọi giới hạn giao dịch"
+            explanation: "Sai vì thêm getter hay cho phép sửa trực tiếp thành phần bên trong sẽ làm mất khả năng bảo vệ invariant của aggregate."
+          - id: "B"
+            answer: "Chuyển toàn bộ entity trong aggregate thành singleton"
+            explanation: "Sai vì singleton dùng chung một thể hiện cho toàn tiến trình hoàn toàn sai với bản chất nhiều bản ghi của entity nghiệp vụ."
+          - id: "C"
+            answer: "Đánh giá lại ranh giới và invariant cần atomic thật sự"
+            explanation: "Đúng vì thu gọn ranh giới aggregate dựa trên những bất biến bắt buộc phải nhất quán tức thời trong một transaction sẽ giảm xung đột đồng thời."
+          - id: "D"
+            answer: "Cho phép thay đổi trực tiếp từ UI để giảm thời gian khóa"
+            explanation: "Sai vì bỏ qua mô hình miền để cập nhật trực tiếp từ UI sẽ đánh đổi tính đúng đắn nghiệp vụ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi đặt tên quan hệ nghiệp vụ, lựa chọn nào phản ánh miền rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Invoice` nối `Order` chỉ vì có foreign key kỹ thuật"
+            explanation: "Sai vì khóa ngoại là khái niệm của cơ sở dữ liệu quan hệ, không diễn đạt được ý nghĩa hay điều kiện nghiệp vụ của mối liên kết."
+          - id: "B"
+            answer: "`Invoice` luôn thuộc mọi entity qua bảng join chung"
+            explanation: "Sai vì bảng join chung là chi tiết lưu trữ nhân tạo và làm mờ ngữ nghĩa cụ thể giữa `Invoice` và `Order`."
+          - id: "C"
+            answer: "`Invoice` chỉ là trường JSON trong mọi DTO phản hồi"
+            explanation: "Sai vì cấu trúc DTO phản hồi API chỉ phục vụ truyền tải dữ liệu ở ranh giới ngoài, không thay thế quan hệ miền."
+          - id: "D"
+            answer: "`Invoice` thuộc `Order` theo quy tắc xuất hóa đơn"
+            explanation: "Đúng vì tên và mô tả quan hệ gắn trực tiếp với quy tắc xuất hóa đơn trong ngôn ngữ miền, giúp người đọc hiểu rõ ràng ràng buộc kinh doanh."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Chính sách, Domain Service, Event và cải tiến mô hình"
+    questions:
+      - index: 0
+        question: "Một domain event như `OrderShipped` nên biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu thực hiện giao hàng ở một thời điểm tương lai"
+            explanation: "Sai vì yêu cầu hành động trong tương lai là Command (mệnh lệnh), có thể bị từ chối, không phải Domain Event."
+          - id: "B"
+            answer: "Thao tác truy vấn trạng thái giao hàng không thay đổi dữ liệu"
+            explanation: "Sai vì truy vấn trạng thái chỉ là Query đọc dữ liệu, không tạo ra sự thay đổi trạng thái nghiệp vụ nào."
+          - id: "C"
+            answer: "Lệnh đổi tên phương thức `ship()` trong ứng dụng"
+            explanation: "Sai vì domain event phản ánh sự kiện kinh doanh trong thực tế miền, không phải thao tác kỹ thuật trên mã nguồn."
+          - id: "D"
+            answer: "Sự kiện nghiệp vụ đã xảy ra và có ý nghĩa trong miền"
+            explanation: "Đúng vì tên chia ở thì quá khứ như `OrderShipped` biểu thị một sự thật nghiệp vụ đã hoàn tất để các thành phần khác phản ứng lại."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi quy tắc tính phí có nhiều biến thể thay đổi theo chính sách, cách mô hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt mọi nhánh điều kiện trong lớp trình bày UI"
+            explanation: "Sai vì đặt quy tắc tính phí ở UI khiến logic kinh doanh không được bảo vệ ở tầng miền và khó tái sử dụng cho các kênh khác."
+          - id: "B"
+            answer: "Đóng gói quy tắc thành chính sách miền rõ ràng"
+            explanation: "Đúng vì mô hình hóa thành Policy/Strategy trong domain giúp tách biệt các biến thể tính phí, dễ mở rộng và kiểm thử độc lập."
+          - id: "C"
+            answer: "Chỉ lưu mô tả quy tắc như một chuỗi trong database"
+            explanation: "Sai vì lưu chuỗi mô tả thô không giúp mã nguồn thực thi hoặc kiểm chứng tự động các nhánh quy tắc tính phí."
+          - id: "D"
+            answer: "Nhân bản đoạn mã tính phí ở mỗi endpoint ứng dụng"
+            explanation: "Sai vì sao chép logic tính phí ở nhiều endpoint sẽ gây sai lệch khi chính sách thay đổi nhưng quên cập nhật đồng bộ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một domain service thường phù hợp khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi thay đổi thuộc tính đơn giản của một entity"
+            explanation: "Sai vì các hành vi gắn với trạng thái nội tại của một entity nên nằm ngay trên chính entity đó để tránh làm entity bị rỗng hành vi."
+          - id: "B"
+            answer: "Mọi truy vấn lấy dữ liệu theo khóa chính từ repository"
+            explanation: "Sai vì tải dữ liệu theo khóa chính là trách nhiệm của repository và tầng application điều phối, không cần domain service."
+          - id: "C"
+            answer: "Hành vi nghiệp vụ không thuộc tự nhiên về một entity"
+            explanation: "Đúng vì các nghiệp vụ phối hợp nhiều aggregate/entity hoặc phép tính miền độc lập (như chuyển khoản giữa hai tài khoản) phù hợp đặt vào domain service."
+          - id: "D"
+            answer: "Mọi tác vụ biến đổi JSON đầu vào sang DTO"
+            explanation: "Sai vì ánh xạ JSON sang DTO là công việc chuyển đổi dữ liệu ở tầng giao tiếp/presentation, không phải logic miền."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao domain model không nên phụ thuộc chặt vào bảng lưu trữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì khái niệm nghiệp vụ có thể thay đổi độc lập với schema"
+            explanation: "Đúng vì thiết kế bảng phục vụ chuẩn hóa dữ liệu và tối ưu truy vấn, còn domain model phản ánh hành vi nghiệp vụ nên hai cấu trúc có thể tiến hóa khác nhau."
+          - id: "B"
+            answer: "Vì database không thể chứa các mối quan hệ nghiệp vụ"
+            explanation: "Sai vì database vẫn lưu được quan hệ qua khóa ngoại hay bảng nối, nhưng không thể thay thế hành vi và bất biến hướng đối tượng trong code."
+          - id: "C"
+            answer: "Vì entity không bao giờ có thuộc tính được lưu trữ"
+            explanation: "Sai vì trạng thái của entity vẫn cần được lưu bền vững thông qua repository, chỉ là không buộc cấu trúc lớp phải khớp 1-1 với bảng."
+          - id: "D"
+            answer: "Vì mọi quy tắc đều phải được triển khai tại controller"
+            explanation: "Sai vì quy tắc nghiệp vụ cần đặt trong domain model chứ không phải dồn lên tầng controller."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi chuyên gia thay đổi định nghĩa 'đơn hoàn tất', nhóm nên xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cập nhật thuật ngữ, invariant và ca kiểm thử liên quan"
+            explanation: "Đúng vì mô hình miền phải luôn phản ánh đúng hiểu biết nghiệp vụ mới nhất thông qua việc đồng bộ ngôn ngữ, quy tắc chuyển trạng thái và unit test."
+          - id: "B"
+            answer: "Chỉ đổi nhãn giao diện mà giữ mọi quy tắc cũ"
+            explanation: "Sai vì chỉ sửa nhãn hiển thị trên UI sẽ tạo khoảng cách nguy hiểm giữa ngôn ngữ người dùng nhìn thấy và hành vi thật trong lõi hệ thống."
+          - id: "C"
+            answer: "Chỉ đổi cấu hình CI để build lại mã nguồn hiện tại"
+            explanation: "Sai vì cấu hình CI chỉ phục vụ kiểm tra tự động, không cập nhật được logic và định nghĩa miền đã thay đổi."
+          - id: "D"
+            answer: "Giữ định nghĩa cũ vì entity đã có schema ổn định"
+            explanation: "Sai vì cố giữ mô hình lỗi thời để tránh sửa schema sẽ khiến hệ thống xử lý sai yêu cầu kinh doanh hiện tại."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Dấu hiệu nào cho thấy mô hình miền cần được cải tiến theo thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy tắc mới tạo nhiều ngoại lệ khó giải thích bằng mô hình"
+            explanation: "Đúng vì khi phải vá thêm nhiều điều kiện chắp vá mà không giải thích tự nhiên bằng ngôn ngữ miền, đó là tín hiệu cần tái cấu trúc mô hình sâu sắc hơn."
+          - id: "B"
+            answer: "Số lượng file source đã được formatter cập nhật gần đây"
+            explanation: "Sai vì thay đổi định dạng code chỉ liên quan đến quy chuẩn trình bày cú pháp, không phản ánh sự lệch pha về thiết kế miền."
+          - id: "C"
+            answer: "Thời gian khởi động IDE của lập trình viên tăng lên"
+            explanation: "Sai vì hiệu năng IDE phụ thuộc cấu hình máy và plugin, không phải dấu hiệu về chất lượng domain model."
+          - id: "D"
+            answer: "Tên repository Git được thay đổi theo phiên bản sản phẩm"
+            explanation: "Sai vì đổi tên kho mã nguồn chỉ là thay đổi hành chính ở mức quản lý dự án, không nói lên mô hình nghiệp vụ đang gặp vấn đề."
+        correctAnswerId: "A"

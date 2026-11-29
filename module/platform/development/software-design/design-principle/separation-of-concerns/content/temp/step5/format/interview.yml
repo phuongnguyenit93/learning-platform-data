@@ -1,0 +1,1190 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Separation of Concerns và phân tách tầng giao diện, nghiệp vụ, lưu trữ"
+    questions:
+      - index: 0
+        question: "Separation of Concerns giải quyết những vấn đề bảo trì nào khi một thành phần xử lý đồng thời giao diện, nghiệp vụ và dữ liệu?"
+        knowledge: "Cần nắm các rủi ro bảo trì khi gộp nhiều mối quan tâm có tốc độ thay đổi khác nhau vào cùng một lớp: một thay đổi nhỏ ở giao diện hoặc schema dữ liệu buộc phải sửa và kiểm thử lại cả logic nghiệp vụ, tăng xung đột khi nhiều người cùng chỉnh sửa, khó tái sử dụng nghiệp vụ cho kênh gọi khác và không thể chạy unit test nhanh mà không dựng hạ tầng web hoặc database."
+        answer: |
+          **1. Trả lời trực diện:**
+          Separation of Concerns (SoC) giải quyết tình trạng **"một chỗ đổi kéo theo cả khối hỏng"** khi một thành phần ôm cả giao diện, nghiệp vụ và truy cập dữ liệu. Nhờ tách các phần có tốc độ thay đổi khác nhau, ta cô lập rủi ro sửa đổi, giảm xung đột code, tái sử dụng được logic lõi và viết unit test nhanh không phụ thuộc hạ tầng.
+
+          **2. Bốn vấn đề bảo trì được giải quyết:**
+          - **Hiệu ứng domino khi thay đổi:** Sửa định dạng JSON hay đổi tên cột DB không còn buộc phải mở lại file chứa quy tắc tính toán nghiệp vụ, giảm nguy cơ regression bug.
+          - **Xung đột hợp nhất (merge conflict):** Nhóm làm API/UI, nhóm làm nghiệp vụ và nhóm tối ưu truy vấn có thể làm việc song song trên các thành phần tách biệt thay vì đụng chung một lớp khổng lồ.
+          - **Không tái sử dụng được cho kênh khác:** Nếu logic tính giá nằm kẹt trong Servlet/Controller, muốn chạy lại nó trong CLI, Kafka consumer hay batch job sẽ phải copy-paste.
+          - **Kiểm thử chậm và giòn:** Không thể test thuần túy công thức nghiệp vụ nếu hàm đó đòi cả `HttpServletRequest` lẫn kết nối `DataSource`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Trước SoC: một hàm trộn HTTP + nghiệp vụ + SQL
+          void handleCheckout(HttpServletRequest req, HttpServletResponse res) {
+              double total = parseAndCalculate(req); // sửa JSON là chạm hàm này
+              jdbc.update("INSERT INTO orders ...", total); // đổi bảng cũng chạm hàm này
+          }
+          // Sau SoC: tách thành OrderController -> CheckoutService -> OrderRepository
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Hiểu nhầm SoC là "chia file thật nhỏ cho có nhiều class". Nếu 3 class mới vẫn truyền `HttpServletRequest` và `ResultSet` cho nhau thì chưa hề tách concern.
+          - **Thực tế:** Mục tiêu cốt lõi của SoC là tách theo **nhịp độ thay đổi** và **lý do thay đổi**, không phải tách theo số dòng code.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt một concern với một chức năng cụ thể trong cùng hệ thống bằng những tiêu chí nào?"
+        knowledge: "Cần phân biệt theo trục lý do thay đổi (reason to change) và bản chất trách nhiệm: một chức năng là một luồng giá trị đầu-cuối cho người dùng (như đặt hàng), còn một concern là một khía cạnh trách nhiệm chuyên biệt hoặc xuyên suốt trong luồng đó (như xử lý HTTP, quy tắc tính giá, lưu trữ bền vững, bảo mật hay ghi log) vốn thay đổi theo nhịp độ và chủ thể khác nhau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một **chức năng (feature/use case)** là lát cắt dọc mang lại giá trị đầu-cuối cho người dùng (ví dụ: "Đặt hàng"), còn một **concern** là một khía cạnh trách nhiệm kỹ thuật hoặc nghiệp vụ bên trong (hoặc xuyên suốt) chức năng đó, được phân định theo **lý do thay đổi** và **chủ thể sở hữu**.
+
+          **2. Bảng so sánh Feature vs. Concern:**
+          | Tiêu chí | Chức năng (Feature / Use Case) | Mối quan tâm (Concern) |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Luồng giá trị nghiệp vụ đầu-cuối (đặt hàng, hoàn tiền) | Một vai trò chuyên biệt (parse HTTP, tính thuế, lưu DB, log) |
+          | **Chiều phân tích** | Cắt dọc theo bài toán người dùng | Cắt ngang theo tầng kỹ thuật hoặc khả năng xuyên suốt |
+          | **Tái sử dụng** | Gắn với một kịch bản người dùng cụ thể | Một concern (auth, logging, persistence) dùng chung nhiều feature |
+          | **Nhịp độ thay đổi** | Thay đổi khi yêu cầu sản phẩm/quy trình đổi | Thay đổi theo công nghệ, chuẩn giao thức hoặc luật chuyên biệt |
+
+          **3. Ví dụ minh họa:**
+          Trong chức năng **"Thanh toán đơn hàng"** duy nhất có các concern rất khác nhau:
+          - **Presentation concern:** đọc payload JSON, trả mã `200`/`400`.
+          - **Domain concern:** kiểm tra tồn kho, áp dụng mã giảm giá.
+          - **Persistence concern:** lưu `Order` và `Payment` trong transaction.
+          - **Cross-cutting concern:** xác thực JWT, ghi audit log.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Chia module chỉ theo chức năng rồi nhét hết UI + SQL vào một class cho từng chức năng (feature-based spaghetti), hoặc chia thuần theo tầng kỹ thuật khiến không thấy ranh giới nghiệp vụ. Thực tế cần kết hợp **vertical slice / bounded context** với **concern separation** bên trong mỗi slice.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thiết kế một ứng dụng Java từ đầu, bạn xác định ranh giới giữa trình bày, nghiệp vụ và lưu trữ như thế nào?"
+        knowledge: "Cần vận dụng phân tách trách nhiệm theo tầng và quy tắc hướng phụ thuộc: tầng trình bày lo nhận/chuyển đổi giao thức và định dạng phản hồi; tầng nghiệp vụ/miền giữ quy tắc tính toán, trạng thái và bất biến độc lập với I/O; tầng lưu trữ triển khai việc đọc/ghi bền vững thông qua hợp đồng trừu tượng do tầng ứng dụng hoặc miền định nghĩa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi xác định ranh giới theo **ba vai trò thuần nhất** và áp dụng **quy tắc phụ thuộc hướng vào lõi (Dependency Rule)**: Presentation ở ngoài cùng phụ thuộc vào Application/Domain, còn Persistence cũng ở ngoài cùng triển khai các interface do lõi định nghĩa chứ không để Domain phụ thuộc ngược vào HTTP hay SQL.
+
+          **2. Trách nhiệm từng tầng và hướng phụ thuộc:**
+          - **Tầng Trình bày (Presentation):** Chuyển đổi giao thức (HTTP/gRPC/CLI), validate cú pháp request, gọi Application Service và định dạng response/mã lỗi. Không chứa luật nghiệp vụ.
+          - **Tầng Ứng dụng & Miền (Application & Domain):** Domain giữ trạng thái, bất biến và phép tính thuần Java (không I/O); Application Service điều phối use case và ranh giới transaction thông qua port trừu tượng.
+          - **Tầng Lưu trữ (Persistence):** Cài đặt Repository interface bằng JDBC/JPA/Redis, ánh xạ sang bảng/cột và dịch lỗi DB sang ngoại lệ phù hợp hợp đồng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Lõi (Domain/Application) định nghĩa hợp đồng thuần Java
+          public interface OrderRepository {
+              Optional<Order> findById(OrderId id);
+              void save(Order order);
+          }
+          // Hạ tầng triển khai hợp đồng đó (không rò rỉ JpaEntity ra ngoài)
+          public class JpaOrderRepository implements OrderRepository { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Dùng kiến trúc 3 tầng truyền thống nhưng để `@Entity` JPA làm luôn Domain Model và Service gọi thẳng `JpaRepository` của framework — khi đó tầng nghiệp vụ đã bị dính chặt vào mô hình bảng và ORM.
+          - **Thực tế:** Với CRUD đơn giản có thể giữ gọn, nhưng bất kỳ nghiệp vụ nào có luật chuyển trạng thái phức tạp cần Domain Model độc lập I/O.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận biết dấu hiệu controller đang chứa quy tắc nghiệp vụ thông qua các thay đổi thường gặp ra sao?"
+        knowledge: "Cần nhận diện các triệu chứng fat controller: mỗi khi đổi công thức tính toán, điều kiện chuyển trạng thái hoặc quy trình duyệt lại phải sửa lớp xử lý HTTP/endpoint; các nhánh logic nghiệp vụ bị sao chép giữa nhiều controller hoặc với tác vụ chạy nền; và việc kiểm thử quy tắc nghiệp vụ buộc phải giả lập HTTP request/response."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dấu hiệu rõ nhất là **mỗi lần sản phẩm đổi luật kinh doanh** (công thức tính giá, điều kiện duyệt, quy tắc chuyển trạng thái) mà bạn phải mở file `Controller` để sửa `if/else`, thay vì chỉ sửa ở tầng Domain hoặc Service.
+
+          **2. Bốn triệu chứng nhận diện "Fat Controller":**
+          - **Thay đổi luật nghiệp vụ chạm vào lớp HTTP:** Đổi ngưỡng miễn phí ship hoặc quy tắc tích điểm mà git diff hiện lên `OrderController.java`.
+          - **Nhân bản logic giữa các điểm vào:** Điều kiện kiểm tra hợp lệ đơn hàng xuất hiện cả trong `OrderRestController`, `AdminOrderController` và `RetryOrderJob`.
+          - **Controller điều phối nhiều repository trực tiếp:** Một endpoint tự gọi 3-4 repository rồi tự ghép dữ liệu, tính toán và quyết định trạng thái lưu.
+          - **Không thể test quy tắc nghiệp vụ bằng JUnit thuần:** Muốn test tính chiết khấu lại phải khởi động `MockMvc` hoặc dựng giả lập HTTP request/headers.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Fat Controller: chứa luật chuyển trạng thái và tính phạt hủy đơn
+          @PostMapping("/orders/{id}/cancel")
+          public ResponseEntity<?> cancel(@PathVariable Long id) {
+              Order o = repo.findById(id).orElseThrow();
+              if (o.getStatus() == SHIPPED) return badRequest("Cannot cancel");
+              BigDecimal fee = o.getTotal().multiply(new BigDecimal("0.1"));
+              // ...
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Ngược lại với Fat Controller là đẩy hết validation cú pháp (null check, format ngày) vào Domain rồi bắt Controller hứng mọi lỗi. Controller **nên** giữ validation giao thức và ánh xạ DTO, chỉ đẩy quy tắc nghiệp vụ thực thụ xuống Application/Domain.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một lớp vừa đọc HTTP request vừa mở kết nối database, bạn sẽ phân tích các trách nhiệm đang bị trộn lẫn như thế nào?"
+        knowledge: "Cần bóc tách các mối quan tâm khác nhau đang dính chặt trong lớp: xử lý giao thức HTTP (đọc tham số, header, mã trạng thái trả về), điều phối và thực thi quy tắc nghiệp vụ, và quản lý kết nối/câu lệnh SQL tới database. Sự trộn lẫn này dễ làm lộ lỗi hạ tầng SQL ra phản hồi HTTP, khó kiểm soát ranh giới transaction và không thể test logic độc lập."
+        answer: |
+          **1. Trả lời trực diện:**
+          Lớp đó đang trộn ít nhất **3 mối quan tâm thuộc 3 tốc độ thay đổi khác nhau**: xử lý giao thức HTTP, điều phối/thực thi quy tắc nghiệp vụ, và quản lý kết nối/SQL tới cơ sở dữ liệu. Sự trộn lẫn này phá vỡ khả năng kiểm thử, dễ rò rỉ lỗi hạ tầng và làm mờ ranh giới transaction.
+
+          **2. Phân tích từng trách nhiệm đang bị kẹt cùng nhau:**
+          - **Giao thức vận chuyển (Transport/HTTP):** Đọc path param, header, parse JSON body, quyết định status code (`200`, `400`, `500`) — phụ thuộc thư viện web.
+          - **Nghiệp vụ & Điều phối (Business/Application):** Kiểm tra điều kiện hợp lệ, tính toán giá trị mới, quyết định thứ tự bước xử lý và phạm vi commit/rollback.
+          - **Hạ tầng lưu trữ (Persistence/JDBC):** Mở/đóng `Connection`, tạo `PreparedStatement`, gán tham số SQL, đọc `ResultSet` và bắt `SQLException`.
+
+          **3. Ví dụ minh họa (Hệ quả & hướng tách):**
+          - **Rủi ro trực tiếp:** Khi `SQLException` xảy ra giữa chừng, hàm vừa dễ quên rollback vừa dễ ném thẳng message lỗi bảng/cột ra HTTP response (lộ bảo mật).
+          - **Hướng tách:** Rút phần parse/response giữ ở `Controller`, chuyển luật kiểm tra/tính toán vào `Domain`/`Service`, và gói phần `Connection`/SQL vào `Repository` sau một interface.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Có bạn tách class mới nhưng vẫn truyền `HttpServletRequest` xuống Service hoặc trả `ResultSet` lên Controller. Tách file nhưng vẫn giữ kiểu dữ liệu của tầng khác trên chữ ký hàm thì ranh giới concern vẫn chưa sạch.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức đường đi của một request từ controller qua application service đến repository sao cho từng lớp có mục tiêu rõ ràng ra sao?"
+        knowledge: "Cần xác định rõ vai trò từng mắt xích: Controller nhận request, kiểm tra cú pháp đầu vào, chuyển đổi sang input/command DTO và ánh xạ kết quả/lỗi sang phản hồi giao thức; Application Service điều phối use case, giữ ranh giới transaction, gọi logic miền và làm việc với Repository; Repository chỉ lo truy xuất và lưu trữ dữ liệu bền vững theo hợp đồng trừu tượng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đường đi chuẩn là một **chuỗi ủy quyền một chiều qua ranh giới sạch**: `Controller` dịch HTTP sang Command/Query -> `Application Service` điều phối use case và transaction trên `Domain` -> `Repository` lo đọc/ghi bền vững qua interface, rồi kết quả được ánh xạ ngược lại thành Response DTO ở lớp ngoài.
+
+          **2. Nhiệm vụ rõ ràng của từng mắt xích:**
+          1. **Controller (Adapter vào):** Nhận HTTP request, validate định dạng đầu vào (rỗng, kiểu số, độ dài), chuyển thành `PlaceOrderCommand`, gọi Application Service, rồi map kết quả/exception thành `ResponseEntity`.
+          2. **Application Service (Điều phối use case):** Mở ranh giới transaction, nạp Aggregate từ Repository, gọi phương thức nghiệp vụ trên Domain (không tự viết công thức phức tạp), lưu lại qua Repository và trả Output DTO/kết quả.
+          3. **Domain Model (Lõi nghiệp vụ):** Thực thi quy tắc, bảo vệ bất biến bằng dữ liệu thuần Java.
+          4. **Repository (Adapter ra):** Chỉ thực hiện truy vấn/lưu trữ Aggregate theo hợp đồng trừu tượng; không chứa logic nghiệp vụ hay biết HTTP.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Luồng gọi từ Controller -> Application Service -> Domain -> Repository
+          OrderResult res = orderAppService.placeOrder(new PlaceOrderCommand(userId, items));
+          // Bên trong Application Service:
+          Order order = Order.create(customer, items); // luật miền nằm ở Domain
+          orderRepository.save(order);                 // lưu trữ qua Port
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Biến `Application Service` thành "hộp rỗng" chỉ chuyển tiếp `repo.save(dto)` (pass-through thừa), hoặc ngược lại nhét toàn bộ luật nghiệp vụ vào `Application Service` làm Domain thành *Anemic Domain Model* chỉ có getter/setter.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định vị trí đặt quy tắc tính chiết khấu để không phụ thuộc vào màn hình hoặc giao thức gọi như thế nào?"
+        knowledge: "Cần đặt quy tắc tính toán cốt lõi vào mô hình miền (Domain Entity, Value Object hoặc Domain Service) thuần Java, chỉ nhận và trả về kiểu dữ liệu miền thay vì kiểu của HTTP, giao diện hay SQL. Nhờ tách khỏi giao thức trình bày, cùng một quy tắc chiết khấu được tái sử dụng nhất quán từ REST API, giao diện nội bộ hay batch job."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quy tắc tính chiết khấu phải đặt trong **Domain Model** (Entity, Value Object hoặc Domain Service thuần Java), với chữ ký hàm chỉ nhận và trả về **khái niệm nghiệp vụ** (như `Money`, `CustomerTier`, `OrderLine`), tuyệt đối không dính `HttpServletRequest`, JSON hay bảng DB.
+
+          **2. Cách chọn vị trí cụ thể bên trong Domain:**
+          - **Entity (`Order`):** Nếu chiết khấu phụ thuộc trực tiếp vào danh sách mặt hàng và tổng đơn hiện tại (`order.applyDiscount(...)`).
+          - **Domain Service / Policy (`DiscountPolicy`):** Nếu công thức cần phối hợp nhiều đối tượng hoặc thay đổi theo chiến lược khuyến mãi (VIP, theo mùa, mã giảm giá).
+          - **Application Service chỉ đóng vai trò cấp dữ liệu:** Nạp khách hàng/khuyến mãi từ Repository, truyền vào Domain tính rồi lưu kết quả.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          public interface DiscountPolicy {
+              Money calculateDiscount(Money subtotal, CustomerTier tier);
+          }
+          // Dùng chung cho cả REST API, gRPC lẫn Batch Job tính hóa đơn cuối tháng
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Tính trước số tiền chiết khấu ở Frontend hoặc trong lớp Controller/ViewMapper để "hiển thị cho nhanh", dẫn đến lệch giá giữa màn hình xem trước và lúc chốt đơn trên server hoặc qua batch job.
+          - **Nguyên tắc:** Màn hình chỉ gọi đầu vào/hiển thị đầu ra; mọi quy tắc tiền tệ bắt buộc chạy từ một nguồn chân lý duy nhất ở Domain.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi cùng một nghiệp vụ được dùng bởi giao diện web và tác vụ chạy nền, cách phân tách concern giúp tái sử dụng ra sao?"
+        knowledge: "Cần hiểu cách tách tầng điều phối và miền khỏi các adapter đầu vào (driving adapters): khi use case nằm trong Application Service và Domain độc lập với HttpServletRequest hay bộ lập lịch, cả Web Controller lẫn Batch Job chỉ đóng vai trò điểm vào mỏng gọi chung một hợp đồng nghiệp vụ, tránh lặp logic và bảo đảm kết quả nhất quán giữa hai kênh."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi tách **driving adapter** (Web Controller và Batch Scheduler) khỏi **Application Service + Domain**, cả hai kênh chỉ khác nhau ở cách nhận đầu vào và báo cáo kết quả, còn phần lõi nghiệp vụ được gọi chung một hợp đồng duy nhất nên không bị trùng lặp hay lệch hành vi.
+
+          **2. Cách phân tách để hai kênh dùng chung an toàn:**
+          - **Web Controller:** Nhận HTTP request, lấy `userId` từ security context, tạo `Command` và gọi `UseCase`, trả JSON/HTTP status.
+          - **Batch Job / Consumer:** Đọc từng bản ghi từ file/queue/scheduler, tạo đúng cùng loại `Command` (có thể gắn `actor = SYSTEM`), gọi lại chính `UseCase` đó rồi ghi log/metric kết quả.
+          - **Lõi Application & Domain:** Hoàn toàn không biết mình đang được gọi bởi người dùng bấm nút web hay cron job lúc 2 giờ sáng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Cùng một Application Service được gọi từ 2 driving adapter:
+          // 1) REST: settleOrderService.execute(new SettleCommand(orderId, currentUser));
+          // 2) Nightly Job: pendingIds.forEach(id -> settleOrderService.execute(new SettleCommand(id, Actor.SYSTEM)));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu Application Service lén đọc `SecurityContextHolder` (gắn với HTTP session/JWT) hoặc trả về `ResponseEntity`, Batch Job sẽ nổ `NullPointerException` vì không có HTTP request thread-local. Mọi ngữ cảnh cần thiết (như `Actor`, `Clock`) phải truyền tường minh qua tham số hoặc port.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt validation về cú pháp đầu vào với invariant nghiệp vụ cần được bảo vệ ở miền như thế nào?"
+        knowledge: "Cần phân biệt hai tầng bảo vệ tính hợp lệ: validation cú pháp tại biên trình bày kiểm tra định dạng dữ liệu, trường bắt buộc hay giới hạn kiểu trước khi gọi use case (fail-fast cho request sai định dạng); còn invariant miền là các quy tắc bảo đảm tính đúng đắn trạng thái nghiệp vụ ở mọi thời điểm (như số dư không âm, chuyển trạng thái hợp lệ) phải được cưỡng chế ngay trong mô hình miền."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Validation cú pháp** kiểm tra dữ liệu đầu vào có đúng định dạng giao tiếp hay không và nằm ở biên trình bày (fail-fast), còn **invariant nghiệp vụ** là chân lý bất biến bảo vệ tính hợp lệ của trạng thái bên trong mọi lúc, bắt buộc phải cưỡng chế ngay trong **Domain Model**.
+
+          **2. Bảng phân biệt Syntax Validation vs. Domain Invariant:**
+          | Tiêu chí | Validation cú pháp (Input/Boundary) | Bất biến miền (Domain Invariant) |
+          | :--- | :--- | :--- |
+          | **Mục đích** | Ngăn dữ liệu rác/sai kiểu lọt qua biên | Đảm bảo thực thể không bao giờ rơi vào trạng thái phi lý |
+          | **Ví dụ** | `email` không trống, đúng regex; `quantity` phải là số nguyên | Số dư tài khoản >= 0; đơn đã `CANCELLED` không thể `SHIP` |
+          | **Ngữ cảnh cần có** | Chỉ cần nhìn chính Request DTO đó | Cần trạng thái hiện tại của Entity/Aggregate |
+          | **Vị trí đặt** | Controller / Request DTO / Command | Constructor, Value Object và phương thức của Entity |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Biên trình bày: @NotNull @Positive BigDecimal amount (cú pháp)
+          // Domain Entity: cưỡng chế invariant dù gọi từ Controller, Job hay Test
+          public void withdraw(Money amount) {
+              if (this.balance.isLessThan(amount)) throw new InsufficientBalanceException();
+              this.balance = this.balance.subtract(amount);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Nghĩ rằng đã gắn `@Valid` ở Controller thì không cần kiểm tra lại ở Domain. Khi một kênh gọi khác (như message consumer hoặc internal job) tạo Entity trực tiếp mà bỏ qua Controller, Domain không tự bảo vệ sẽ lưu trạng thái sai vào DB.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi yêu cầu thay đổi định dạng response nhưng quy tắc nghiệp vụ giữ nguyên, bạn muốn những thành phần nào phải sửa?"
+        knowledge: "Cần kiểm chứng mục tiêu cô lập thay đổi (change isolation): thay đổi cấu trúc JSON/XML, tên trường hiển thị hoặc kiểu view model chỉ được phép tác động tới lớp Presentation và Response Mapper ở ranh giới ngoài, trong khi Application Service, Domain Model và Repository không phải chỉnh sửa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Lý tưởng nhất là **chỉ tầng Presentation** (Response DTO, Response Mapper, hoặc Controller/Serializer) phải sửa; toàn bộ **Application Service, Domain Model và Repository** phải giữ nguyên không chạm một dòng code nào.
+
+          **2. Lý do kiểm chứng bằng "bài test thay đổi" (Change Isolation):**
+          - **Dữ liệu và ý nghĩa nghiệp vụ không đổi:** Chỉ đổi cách đóng gói cho người tiêu dùng (ví dụ đổi tên key `total_price` -> `grandTotal`, gộp `firstName` + `lastName`, hoặc đổi JSON sang CSV/XML).
+          - **Ranh giới sạch giúp khoanh vùng blast radius:** Nếu Presentation có DTO và Mapper riêng đọc từ Output Model của Application Service, thay đổi chỉ nằm ở lớp ngoài cùng và chỉ cần test lại tầng Web/Serialization.
+
+          **3. Ví dụ minh họa:**
+          - **Trước:** Controller trả thẳng Domain `Order` với `@JsonProperty("total_price")` -> muốn hỗ trợ hai định dạng hiển thị khác nhau buộc phải sửa annotation ngay trên lớp lõi `Order`.
+          - **Sau:** `OrderResult` của Application giữ nguyên; chỉ sửa `OrderResponseMapper` để xuất `grandTotal` hoặc thêm `OrderV2Response`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Nếu Response cần thêm một trường **chưa từng có trong Output của Application Service** (ví dụ thêm điểm thưởng còn lại của khách), thì tất nhiên phải mở rộng Query/Read Model để lấy thêm dữ liệu — nhưng **quy tắc tính toán và ghi của Domain** vẫn không bị sửa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế hợp đồng giữa các thành phần và cô lập phụ thuộc hạ tầng"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế hợp đồng giữa lớp ứng dụng và lớp truy cập dữ liệu để không lộ chi tiết SQL ra sao?"
+        knowledge: "Cần vận dụng Dependency Inversion Principle (DIP) qua Port/Repository interface: đặt interface tại tầng ứng dụng hoặc miền bằng ngôn ngữ nghiệp vụ (nhận và trả về đối tượng miền hoặc tiêu chí nghiệp vụ, không để ResultSet, tên bảng/cột hay câu SQL xuất hiện trong chữ ký), đồng thời dịch ngoại lệ kỹ thuật của JDBC/ORM thành ngoại lệ phù hợp hợp đồng lưu trữ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi đặt một **Repository interface thuần nghiệp vụ** ở tầng Application hoặc Domain theo nguyên lý Dependency Inversion (DIP), với chữ ký hàm chỉ dùng khái niệm miền thay vì `ResultSet`, tên cột hay `SQLException`, rồi để tầng hạ tầng triển khai interface đó.
+
+          **2. Nguyên tắc thiết kế hợp đồng Repository sạch:**
+          - **Đặt interface ở phía tiêu dùng (lõi):** Lớp nghiệp vụ sở hữu hợp đồng; tầng hạ tầng phụ thuộc vào lõi chứ không ngược lại.
+          - **Ngôn ngữ miền trên chữ ký:** Tham số và kiểu trả về là `Order`, `OrderId`, `CustomerCriteria` — tuyệt đối không truyền `whereClause`, `Sort.by("created_at")` hay `JdbcTemplate`.
+          - **Dịch ngoại lệ hạ tầng (Exception Translation):** Bọc lỗi kỹ thuật (`SQLException`, `DataIntegrityViolationException`) thành ngoại lệ phù hợp hợp đồng như `DuplicateOrderException` hoặc `StorageUnavailableException`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Nằm ở Domain/Application: không biết SQL hay JPA
+          public interface InvoiceRepository {
+              Optional<Invoice> findUnpaidByCustomer(CustomerId customerId);
+              void save(Invoice invoice);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Tạo interface `Repository` nhưng trả về `Page<InvoiceJpaEntity>` hoặc nhận `Specification<InvoiceEntity>` của Spring Data — về bản chất hợp đồng vẫn rò rỉ toàn bộ mô hình ORM và cột bảng ra lớp ứng dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một API dùng DTO khác entity lưu trữ, bạn tổ chức ánh xạ và kiểm soát ranh giới dữ liệu như thế nào?"
+        knowledge: "Cần phân tách ba vai trò mô hình qua ranh giới: API DTO phục vụ hợp đồng trình bày ngoài biên, Domain Model giữ hành vi và bất biến nghiệp vụ, và Persistence Entity phục vụ ánh xạ bảng/ORM. Việc chuyển đổi (mapping) phải nằm tại ranh giới tầng tương ứng để thay đổi schema database không làm gãy hợp đồng API và thay đổi API không làm méo cấu trúc lưu trữ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách rõ **ba loại mô hình cho ba concern khác nhau** (API DTO, Domain Model, Persistence Entity) và đặt **Mapper ngay tại từng ranh giới**, sao cho không mô hình nào vượt qua ranh giới sang tầng khác.
+
+          **2. Vai trò từng mô hình và vị trí mapping:**
+          | Mô hình | Nằm ở tầng | Mục đích & dữ liệu giữ | Ai ánh xạ? |
+          | :--- | :--- | :--- | :--- |
+          | **API DTO** | Presentation | Payload JSON, validation cú pháp, tương thích phiên bản API | Controller / Web Mapper dịch sang Command hoặc từ Result |
+          | **Domain Model** | Domain | Trạng thái, hành vi và bất biến nghiệp vụ thuần Java | Không tự biết JSON hay DB schema |
+          | **Persistence Entity** | Infrastructure | Phản ánh bảng, khóa ngoại, index, annotation ORM | Repository Impl dịch qua lại với Domain Model |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Ở biên ngoài: WebMapper(OrderRequestDto -> PlaceOrderCommand)
+          // Ở biên trong: JpaOrderMapper(Order <-> OrderJpaEntity)
+          // Nhờ vậy gộp/tách cột trong bảng orders không làm vỡ JSON contract của client.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy over-engineering:** Với màn hình đọc danh sách (CQRS Read / báo cáo) không có bất biến phức tạp, có thể dùng một **Query Projection DTO** đọc thẳng từ DB sang API DTO qua interface riêng mà không cần ép đi vòng qua Domain Entity nặng nề.
+          - **Bẫy bảo mật:** Trả thẳng Persistence Entity ra API rất dễ làm lộ cột nhạy cảm (`passwordHash`, `internalNote`) hoặc gặp lỗi lazy-loading serialization.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định mức trừu tượng phù hợp của interface repository dựa trên nhu cầu nghiệp vụ nào?"
+        knowledge: "Cần áp dụng Interface Segregation Principle (ISP) và thiết kế hướng use case: tránh biến Repository thành lớp bao tổng quát phơi bày mọi phép truy vấn động của SQL/ORM, mà chỉ định nghĩa các phương thức đọc/ghi theo aggregate phục vụ đúng nhu cầu thực tế của nghiệp vụ, cân bằng giữa tính rõ ràng hợp đồng và khả năng tái sử dụng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mức trừu tượng hợp lý của Repository được định hình theo **nhu cầu đọc/ghi thực tế của từng Aggregate và Use Case** (áp dụng ISP), tránh cực đoan tạo một "Generic Repository" phơi bày cả năng lực truy vấn SQL tùy ý lẫn cực đoan tách vụn hàng chục method trùng lặp.
+
+          **2. Cách chọn mức trừu tượng đúng:**
+          - **Theo Aggregate Root:** Repository chỉ tải và lưu toàn vẹn một Aggregate (`Order`), không tạo repository riêng cho các bảng con (`OrderItem`) vốn phải đi qua gốc để giữ bất biến.
+          - **Method mang tên ý định nghiệp vụ:** Thay vì `findByDynamicFilter(String sql)`, hãy khai báo `findOverdueInvoices(LocalDate asOf)` để tầng hạ tầng toàn quyền tối ưu câu truy vấn và index.
+          - **Tách interface đọc (Query) khi cần:** Nếu báo cáo cần lọc/phân trang phức tạp, tách sang `OrderSummaryQueryPort` thay vì làm phình `OrderRepository` của luồng ghi.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Nên: gọn, rõ ràng theo đúng nhu cầu use case
+          public interface SubscriptionRepository {
+              Optional<Subscription> findActiveByUser(UserId userId);
+              void save(Subscription sub);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Generic `IRepository<T, ID>` với `IQueryable`/Criteria:** Interface kiểu `findAll(Predicate)` thực chất ép mọi cài đặt (kể cả fake in-memory hay HTTP repository) phải mô phỏng lại bộ máy truy vấn của ORM, khiến việc viết test giả lập rất khó và làm lu mờ nhu cầu thật của nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu dịch vụ nghiệp vụ biết tên bảng và câu SQL cụ thể, bạn sẽ tách phụ thuộc đó từng bước như thế nào?"
+        knowledge: "Cần nắm trình tự tách phụ thuộc hạ tầng an toàn: trước hết rút các đoạn SQL/JDBC rải rác trong service thành các phương thức riêng đặt tên theo nghiệp vụ; di chuyển các phương thức đó sang lớp Repository mới triển khai một interface do service định nghĩa và tiêm vào qua constructor; cuối cùng thay thế tham số và kiểu trả về gắn với bảng/ResultSet bằng đối tượng miền hoặc DTO nội bộ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thực hiện refactor từng bước nhỏ theo chuỗi: **Extract Method theo tên nghiệp vụ -> Move Method sang lớp Repository mới -> Extract Interface ở tầng lõi và tiêm qua Constructor -> Loại bỏ kiểu SQL/ResultSet khỏi chữ ký**.
+
+          **2. Trình tự 4 bước an toàn (không làm gãy luồng hiện hữu):**
+          1. **Khóa hành vi và gom SQL tại chỗ:** Dùng Extract Method ngay trong service để gom các đoạn `PreparedStatement`/SQL rải rác thành hàm private đặt tên theo nghiệp vụ (ví dụ `loadActiveAccountRow(accountId)`).
+          2. **Chuyển sang lớp triển khai hạ tầng:** Di chuyển các hàm SQL đó sang `JdbcAccountRepository` nhưng tạm giữ nguyên service gọi nó để kiểm tra chạy ổn định.
+          3. **Đảo chiều phụ thuộc bằng Interface (DIP):** Trích xuất interface `AccountRepository` đặt cạnh service/domain, sửa service chỉ phụ thuộc interface này và nhận qua constructor.
+          4. **Làm sạch hợp đồng dữ liệu:** Thay kiểu trả về `ResultSet`/map cột thô bằng đối tượng miền `Account` hoặc record nội bộ, hoàn tất cô lập chi tiết bảng biểu.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Bước 1: private AccountRow fetchAccount(long id) { /* SQL */ }
+          // Bước 3-4: service nhận AccountRepository (interface) trả Optional<Account>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Viết lại toàn bộ schema và logic cùng lúc ("big bang rewrite") trước khi có test bao bọc. Nếu giữ từng bước cơ học nhỏ (Extract -> Move -> Abstract), ta có thể deploy hoặc chạy regression test sau mỗi bước.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt dependency có thể chấp nhận với liên kết làm rò rỉ chi tiết triển khai qua ranh giới concern ra sao?"
+        knowledge: "Cần đánh giá bản chất và hướng của phụ thuộc: phụ thuộc vào hợp đồng trừu tượng ổn định, thư viện chuẩn ngôn ngữ hoặc khái niệm thuộc chính miền nghiệp vụ là chấp nhận được; ngược lại, nếu chữ ký giao tiếp giữa hai tầng mang kiểu đặc thù của một công nghệ (như HttpStatus, SQLException, annotation ORM hay đối tượng phân trang của framework cụ thể) thì đó là rò rỉ chi tiết triển khai."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một phụ thuộc là **chấp nhận được** khi nó hướng tới **hợp đồng trừu tượng ổn định, thư viện chuẩn ngôn ngữ hoặc khái niệm thuộc chính miền**; ngược lại, nó là **rò rỉ chi tiết triển khai** nếu bất kỳ chữ ký hay cấu trúc giao tiếp nào để lộ kiểu dữ liệu, ngoại lệ hoặc quy ước của một công nghệ cụ thể.
+
+          **2. Bảng đối chiếu Accept vs. Leak:**
+          | Tiêu chí | Phụ thuộc chấp nhận được | Rò rỉ chi tiết triển khai (Leaky Abstraction) |
+          | :--- | :--- | :--- |
+          | **Kiểu dữ liệu trên chữ ký** | `Order`, `Money`, `List<T>`, `Instant` | `HttpServletRequest`, `ResultSet`, `Pageable`, `JsonNode` |
+          | **Ngoại lệ phát ra** | `InsufficientStockException`, `StorageException` | `SQLException`, `HttpClientErrorException` |
+          | **Quy ước ngữ nghĩa** | Đọc/lưu Aggregate theo ID | Tham số kiểu `String orderByColumn`, cờ `includeDeletedRows` lộ cấu trúc bảng |
+          | **Tác động khi đổi công nghệ** | Chỉ sửa lớp cài đặt adapter | Phải sửa cả tầng ứng dụng và tầng trình bày |
+
+          **3. Ví dụ minh họa:**
+          - **Rò rỉ:** `Page<Order> findOrders(Pageable pageable)` của Spring Data xuất hiện ngay trong `OrderUseCase` -> lõi ứng dụng bị trói chặt vào thư viện web/data của framework.
+          - **Sạch:** `PagedResult<OrderSummary> findOrders(PageCriteria criteria)` dùng record tự định nghĩa.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Cố loại bỏ cả thư viện chuẩn (`java.time`, `BigDecimal`) hoặc một thư viện tiện ích bất biến thuần toán học rồi bọc lại vô ích. Rò rỉ chỉ đáng lo khi nó kéo theo **khung I/O, framework hoặc giao thức bên ngoài** vào lõi nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi sử dụng framework web, bạn tránh để annotation và kiểu dữ liệu của framework lan vào domain như thế nào?"
+        knowledge: "Cần cô lập framework ở lớp biên và lớp cấu hình (composition root): giữ các lớp Domain là POJO thuần túy không gắn annotation routing, serialization hay ORM đặc thù; dùng DTO riêng ở controller để mang annotation validation/JSON của framework rồi ánh xạ sang domain, và thực hiện wiring dependency ở tầng cấu hình bên ngoài."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi xem framework như một **chi tiết hạ tầng ở vòng ngoài (Composition Root & Adapters)**: giữ Domain hoàn toàn là POJO thuần Java, đẩy toàn bộ annotation web/JSON/ORM ra DTO hoặc Persistence Entity ở biên, và thực hiện lắp ghép dependency qua lớp cấu hình ngoài.
+
+          **2. Ba kỹ thuật cô lập framework cụ thể:**
+          - **Domain là POJO thuần:** Không gắn `@RestController`, `@JsonProperty`, `@Entity`, `@Column` hay `@Autowired` lên class Domain. Tạo đối tượng qua constructor hoặc factory method tường minh.
+          - **Annotation nằm ở biên:** DTO ở Controller giữ `@NotBlank`, `@JsonFormat`; lớp `@Configuration` (Composition Root) chịu trách nhiệm `new` hoặc cung cấp `@Bean` cho Application Service mà không cần đánh `@Service` lên lõi thuần (nếu muốn giữ lõi 100% độc lập framework).
+          - **Ánh xạ dữ liệu tại cổng vào/ra:** Controller/Mapper chuyển đổi giữa kiểu framework (`MultipartFile`, `ResponseEntity`, `BindingResult`) và kiểu lõi (`InputStream`, `AttachmentContent`, kết quả nghiệp vụ).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Composition Root (tầng config ngoài cùng) lắp ghép Service thuần Java thành Bean
+          @Configuration
+          public class OrderModuleConfig {
+              @Bean
+              public PlaceOrderService placeOrderService(OrderRepository repo) {
+                  return new PlaceOrderService(repo); // PlaceOrderService không cần import Spring
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Đánh đổi (Trade-off):** Trong dự án Spring Boot nhỏ/vừa, việc dùng `@Transactional` hoặc `@Service` ở Application Service thường được chấp nhận thực dụng để giảm boilerplate config. Nhưng **Domain Entity và Value Object** tuyệt đối nên giữ sạch khỏi annotation web/JSON và lý tưởng là sạch cả annotation ORM nếu nghiệp vụ phức tạp.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá việc tách giao diện và nghiệp vụ chỉ bằng package so với module biên dịch độc lập ra sao?"
+        knowledge: "Cần đối chiếu ranh giới mềm (package) với ranh giới cứng (module biên dịch riêng trong build tool hoặc JPMS): tách bằng package gọn nhẹ, ít chi phí khởi tạo nhưng mọi lớp vẫn có thể import chéo nếu thiếu kiểm soát; module biên dịch độc lập cưỡng chế hướng phụ thuộc một chiều ngay lúc compile, đổi lại tăng chi phí cấu hình build và ánh xạ dữ liệu qua ranh giới module."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tách bằng **package** là ranh giới mềm — nhanh, ít boilerplate nhưng dễ bị phá vỡ bởi một dòng `import` sai; tách bằng **module biên dịch độc lập** (Maven/Gradle multi-module hoặc JPMS) tạo **ranh giới cứng ngay lúc compile**, đổi lại chi phí build và cấu trúc mapping cao hơn.
+
+          **2. Bảng so sánh Package Boundary vs. Compile Module Boundary:**
+          | Tiêu chí | Tách bằng Package (Ranh giới mềm) | Tách bằng Module biên dịch (Ranh giới cứng) |
+          | :--- | :--- | :--- |
+          | **Cưỡng chế phụ thuộc** | Không tự chặn `import` ngược từ Domain ra Web/DB (trừ khi có ArchUnit) | Trình biên dịch báo lỗi ngay nếu Domain khai báo dependency sai chiều |
+          | **Độ linh hoạt & tốc độ** | Khởi tạo nhanh, ít file `pom.xml`/`build.gradle` | Tốn công duy trì nhiều module, wiring và chia sẻ model hợp đồng |
+          | **Phạm vi đóng gói** | Public class dùng được khắp nơi; dễ rò rỉ nội bộ | Có thể ẩn lớp triển khai (hoặc package-private / JPMS exports) |
+          | **Phù hợp khi nào** | Đội nhỏ, MVP, hệ thống quy mô vừa có ArchUnit bảo vệ | Đội lớn nhiều thành viên, dự án dài hạn hoặc cần tái sử dụng lõi riêng |
+
+          **3. Ví dụ minh họa:**
+          - Trong dự án Gradle multi-module: `:order-domain` không khai báo phụ thuộc tới `:order-web` hay `:order-persistence`, còn cả `:order-web` và `:order-persistence` đều `implementation(project(":order-domain"))`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Kinh nghiệm thực chiến:** Hãy bắt đầu bằng **package sạch + kiểm thử kiến trúc tự động (như ArchUnit)** để giữ tốc độ phát triển, rồi nâng cấp lên **multi-module biên dịch** khi quy mô đội ngũ tăng hoặc khi thực sự cần phân tách build/triển khai rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu các module phụ thuộc vòng nhau, bạn sẽ truy tìm concern bị đặt sai vị trí bằng cách nào?"
+        knowledge: "Cần nắm cách phân tích chu trình phụ thuộc (dependency cycle analysis): liệt kê các cạnh import tạo vòng giữa các package hoặc module, tìm những lớp/interface dùng chung đang kéo module cấp cao phụ thuộc ngược vào module chi tiết, rồi trích xuất hợp đồng chung sang tầng trừu tượng hoặc đảo chiều phụ thuộc qua interface (DIP) để khôi phục đồ thị có hướng không chu trình."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi truy vết **cạnh phụ thuộc ngược chiều** trong chu trình (nơi module lõi/cấp cao lại `import` kiểu dữ liệu của module chi tiết/ngang hàng), nhận diện concern đang bị đặt sai chỗ hoặc dùng chung lộn xộn, rồi **trích xuất hợp đồng ra interface trừu tượng hoặc tách event** để bẻ gãy vòng lặp.
+
+          **2. Quy trình 4 bước truy tìm và phá vỡ vòng phụ thuộc:**
+          1. **Dựng đồ thị import giữa các package/module:** Tìm các cặp hoặc chuỗi `A -> B -> A` (bằng IDE dependency analyzer, JDeps hoặc ArchUnit).
+          2. **Kiểm tra từng cạnh ngược:** Hỏi xem *ai là phía ổn định/nghiệp vụ cốt lõi, ai là phía chi tiết/tiêu dùng*? Cạnh nào đi từ Domain/Order sang Presentation hoặc chi tiết cài đặt của module khác chính là ứng viên sai vị trí.
+          3. **Phân loại nguyên nhân gốc:** Thường rơi vào 3 kiểu: (a) hai module cùng cần một khái niệm chung nhưng đặt nó bên trong `A`; (b) `A` gọi trực tiếp class cụ thể của `B` thay vì interface; (c) một hàm tiện ích hoặc DTO đặt nhầm package.
+          4. **Áp dụng kỹ thuật phá vòng:** Đảo chiều bằng Interface (DIP) đặt ở phía gọi, gom khái niệm dùng chung vào một Shared Kernel/Contract nhỏ, hoặc thay gọi đồng bộ hai chiều bằng Domain Event.
+
+          **3. Ví dụ minh họa:**
+          - `billing` cần `OrderInfo`, còn `order` lại gọi thẳng `InvoiceService` ở `billing` -> vòng `order <-> billing`.
+          - **Sửa:** `order` định nghĩa interface `BillingGateway` (hoặc phát `OrderConfirmedEvent`), còn `billing` triển khai/lắng nghe sự kiện đó -> đồ thị thành một chiều `billing -> order`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy nguy hiểm:** Phá vòng bằng cách gom cả hai module lại thành một package khổng lồ hoặc tống hết model vào một module `common` phình to. Làm vậy chỉ che giấu vòng lặp chứ không tách đúng concern.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân tách xử lý lỗi, giao dịch, bảo mật và các Cross-Cutting Concerns"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế xử lý lỗi sao cho lỗi nghiệp vụ, lỗi lưu trữ và thông báo HTTP không trộn vào cùng một lớp như thế nào?"
+        knowledge: "Cần phân tầng xử lý và dịch ngoại lệ theo đúng ranh giới concern: tầng lưu trữ xử lý hoặc bọc lỗi kỹ thuật thành ngoại lệ lưu trữ/hạ tầng; tầng miền/ứng dụng phát sinh ngoại lệ nghiệp vụ mang ngữ nghĩa rõ ràng; tầng trình bày dùng bộ xử lý ngoại lệ tập trung (global exception handler) để ánh xạ từng loại ngoại lệ sang mã trạng thái HTTP và thông báo an toàn cho client."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi phân tầng **phát sinh và dịch ngoại lệ theo từng ranh giới**: tầng lưu trữ dịch lỗi kỹ thuật sang ngoại lệ hợp đồng, tầng miền/ứng dụng ném ngoại lệ mang ngữ nghĩa nghiệp vụ, và tầng trình bày dùng **Global Exception Handler** tập trung ánh xạ sang mã trạng thái HTTP an toàn cho client.
+
+          **2. Phân chia trách nhiệm xử lý lỗi qua 3 tầng:**
+          | Tầng | Loại lỗi xử lý / phát sinh | Không được làm gì? |
+          | :--- | :--- | :--- |
+          | **Persistence** | Bắt `SQLException`/ORM exception, dịch sang `DuplicateKeyException` hoặc `StorageException` | Không trả `HttpStatus`, không quyết định message giao diện |
+          | **Domain & Application** | Phát sinh ngoại lệ nghiệp vụ rõ nghĩa (`InsufficientBalanceException`, `OrderClosedException`) | Không `try/catch` để tự dựng JSON response hay status `400/409` |
+          | **Presentation** | Global handler (`@RestControllerAdvice` / Filter) map ngoại lệ sang `400/404/409/500` và che chi tiết nhạy cảm | Không viết rải rác khối `try/catch` lặp lại trong từng endpoint |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Global Exception Handler ở tầng Presentation
+          @ExceptionHandler(InsufficientBalanceException.class)
+          ResponseEntity<ErrorDto> handleBusiness(InsufficientBalanceException ex) {
+              return ResponseEntity.unprocessableEntity().body(new ErrorDto("INSUFFICIENT_BALANCE", ex.getMessage()));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bảo mật & khớp nối:** Nuốt lỗi ở Repository rồi trả `null`, hoặc ném thẳng `SQLException` ra API khiến người dùng thấy tên bảng/cột thật. Ngoài ra, ngoại lệ miền không nên chứa trường `httpStatus` vì như vậy là lộ concern giao thức vào lõi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định nơi quản lý transaction khi một thao tác nghiệp vụ phải cập nhật nhiều repository như thế nào?"
+        knowledge: "Cần hiểu khái niệm Unit of Work và tính nguyên tử của use case: ranh giới transaction gắn với một thao tác nghiệp vụ hoàn chỉnh chứ không gắn riêng lẻ vào từng phương thức repository. Vì vậy quản lý transaction (bắt đầu, commit, rollback) phải đặt ở tầng Application Service điều phối use case thông qua cơ chế khai báo hoặc port trừu tượng, giúp nhiều repository dùng chung một giao dịch."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ranh giới transaction phải đặt ở **tầng Application Service (mức Use Case)** — nơi đại diện cho một **Unit of Work** hoàn chỉnh — chứ không đặt bên trong từng Repository, để nhiều Repository có thể cùng commit hoặc cùng rollback nguyên tử.
+
+          **2. Lý do và cách giữ sạch phụ thuộc hạ tầng:**
+          - **Nếu đặt ở Repository:** Gọi `orderRepo.save()` xong rồi `inventoryRepo.reserve()` thất bại sẽ làm đơn hàng được lưu nhưng kho chưa trừ (mất nhất quán dữ liệu).
+          - **Nếu đặt ở Controller:** Dễ giữ kết nối DB mở trong suốt lúc parse/render HTTP hoặc xử lý ngoại lệ giao thức không cần thiết.
+          - **Đặt ở Application Service qua khai báo hoặc Port:** Có thể dùng `@Transactional` ở Application Service (cách thực dụng trong Java/Spring) hoặc bọc qua một `TransactionRunner` port (`tx.execute(() -> { ... })`) để giữ lõi Application không dính annotation framework.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Application Service điều phối nhiều Repository trong 1 Unit of Work
+          public void confirmOrder(OrderId id) {
+              transactionRunner.inTransaction(() -> {
+                  Order order = orderRepo.findById(id).orElseThrow();
+                  order.confirm();
+                  inventoryRepo.reserve(order.items());
+                  orderRepo.save(order);
+              });
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiệu năng nghiêm trọng:** Gọi API bên thứ ba (gửi email, thanh toán HTTP) **bên trong** cùng transaction DB đang mở. Khi đối tác chậm, connection pool bị nghẽn và có nguy cơ gửi email thành công dù DB rollback sau đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu repository tự gửi email sau khi lưu dữ liệu, bạn phân tích vấn đề phân tách trách nhiệm và hướng sửa ra sao?"
+        knowledge: "Cần nhận diện side-effect đặt sai concern: gửi email là tác vụ tích hợp thông báo ngoài hệ thống không thuộc trách nhiệm lưu trữ dữ liệu, gây khó unit test repository, có rủi ro gửi email dù transaction sau đó bị rollback và kéo dài thời gian giữ kết nối/khóa DB. Hướng sửa là tách gửi email thành cổng thông báo riêng được điều phối ở tầng ứng dụng sau khi lưu trữ thành công."
+        answer: |
+          **1. Trả lời trực diện:**
+          Repository tự gửi email là một **tác dụng phụ (side-effect) đặt sai concern**, vừa vi phạm trách nhiệm lưu trữ, vừa tạo rủi ro gửi email "ma" khi transaction rollback, làm nghẽn kết nối DB và khiến việc test repository trở nên nặng nề.
+
+          **2. Bốn vấn đề cụ thể và hướng sửa:**
+          - **Mất nhất quán khi rollback:** Nếu bước lưu thứ hai trong cùng transaction lỗi sau khi `repo.save()` chạy, DB hoàn tác nhưng email xác nhận đã bay ra ngoài.
+          - **Giữ kết nối/khóa DB quá lâu:** Độ trễ mạng của SMTP server giữ nguyên transaction đang mở.
+          - **Vi phạm SRP & khó tái sử dụng:** Khi import dữ liệu hoặc chạy lại migration bằng repository này, hệ thống vô tình spam email cho khách.
+          - **Hướng sửa:** Tách gửi email sang interface cổng thông báo (`NotificationSender` ở tầng ứng dụng/hạ tầng riêng) và chỉ kích hoạt **sau khi transaction đã commit thành công** (hoặc dùng Outbox pattern).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Đúng: Repository chỉ lưu; Application Service hoặc After-Commit listener mới gửi thông báo
+          orderRepo.save(order);
+          afterCommitDispatcher.run(() -> notificationSender.sendOrderConfirmation(order.customerEmail()));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Chuyển `emailSender` từ Repository sang ngay giữa phương thức `@Transactional` của Application Service vẫn chưa giải quyết triệt để vấn đề rollback và giữ connection; phải tách ra **pha after-commit** hoặc **bất đồng bộ qua Outbox**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cách đưa sự kiện nghiệp vụ ra khỏi lớp lưu trữ mà vẫn bảo đảm thứ tự commit như thế nào?"
+        knowledge: "Cần nắm cơ chế đồng bộ giữa commit dữ liệu và phát sự kiện nghiệp vụ (Domain Events kết hợp transaction synchronization after-commit hoặc Outbox pattern): thực thể miền hoặc service ghi nhận sự kiện trong bộ nhớ hoặc bảng outbox cùng transaction, nhưng chỉ phát sự kiện ra ngoài hoặc sang message broker sau khi transaction đã commit thành công để tránh phát tán dữ liệu bị rollback."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách quá trình **ghi nhận sự kiện** (diễn ra trong miền/transaction hiện tại) khỏi quá trình **phát tán ra ngoài**, sử dụng **Transaction Synchronization (after-commit)** cho tác vụ nội bộ hoặc **Transactional Outbox Pattern** khi cần đảm bảo tin cậy gửi sang message broker.
+
+          **2. So sánh hai lựa chọn chính:**
+          | Cơ chế | Cách hoạt động | Mức độ đảm bảo & khi nào dùng |
+          | :--- | :--- | :--- |
+          | **After-Commit Listener** | Domain gom `DomainEvent` trong bộ nhớ; sau khi DB commit xong mới gọi handler nội bộ | Đơn giản, không mất công tạo bảng; nhưng nếu process crash ngay sau commit thì sự kiện in-memory có thể mất |
+          | **Transactional Outbox** | Lưu bản ghi sự kiện vào bảng `outbox_events` **trong cùng DB transaction** với dữ liệu nghiệp vụ; worker riêng đọc bảng đó đẩy ra Kafka/RabbitMQ | Đảm bảo **at-least-once** ngay cả khi broker hoặc app sập sau commit; phù hợp tích hợp liên dịch vụ |
+
+          **3. Ví dụ minh họa:**
+          - **Nguyên tắc chung:** `Order.confirm()` chỉ gọi `registerEvent(new OrderConfirmed(...))` (thuần bộ nhớ, không biết Kafka hay DB).
+          - Ở ranh giới Application/Persistence, trước khi commit thì ghi Outbox (cùng transaction), hoặc đăng ký hook `afterCommit` để dispatch sự kiện khi DB xác nhận commit thành công.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Phát thẳng sự kiện lên Kafka ngay trong `OrderService` trước khi hàm kết thúc. Nếu câu lệnh `COMMIT` cuối hàm gặp deadlock hoặc constraint violation, consumer bên ngoài đã xử lý một đơn hàng không hề tồn tại trong DB!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân tách cơ chế xác thực với kiểm tra quyền thực hiện hành động nghiệp vụ bằng cách nào?"
+        knowledge: "Cần phân biệt Authentication (xác minh danh tính người gọi từ token/session tại filter bảo mật ở tầng trình bày) với Authorization (kiểm tra quyền thực thi theo vai trò hoặc quyền sở hữu tài nguyên). Tầng biên truyền danh tính trừu tượng vào ứng dụng, còn kiểm tra quyền gắn với dữ liệu/trạng thái nghiệp vụ (như chỉ chủ đơn hàng được hủy) phải kiểm chứng trong use case hoặc miền."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách **Authentication (Xác thực danh tính — "bạn là ai")** ở **Filter/Middleware tại tầng Presentation**, và chia **Authorization (Phân quyền — "bạn được làm gì")** làm hai mức: kiểm tra vai trò thô ở biên/ứng dụng, còn kiểm tra quyền gắn với dữ liệu và trạng thái tài nguyên phải nằm trong **Application Service hoặc Domain**.
+
+          **2. Phân tách rõ từng lớp trách nhiệm:**
+          - **Authentication (Tầng biên):** Giải mã JWT, xác minh chữ ký/session cookie, trích xuất danh tính trừu tượng (`AuthenticatedActor` gồm `userId`, `roles`). Lõi nghiệp vụ tuyệt đối không đọc JWT hay `HttpServletRequest`.
+          - **Coarse-grained Authorization (Biên / Application):** Kiểm tra quyền tổng quát (ví dụ chỉ `ADMIN` được mở màn hình cấu hình) trước khi đi sâu vào use case.
+          - **Fine-grained / Resource Authorization (Application / Domain):** Quy tắc như *"chỉ chủ sở hữu đơn hàng hoặc quản lý chi nhánh đó mới được hủy đơn khi trạng thái chưa giao"* cần dữ liệu thực tế từ DB và trạng thái Domain nên phải đặt trong Use Case / Domain Policy.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Filter tách JWT -> truyền Actor(userId, roles) vào Use Case
+          public void cancelOrder(OrderId id, Actor actor) {
+              Order order = orderRepo.findById(id).orElseThrow();
+              order.cancelBy(actor); // Domain kiểm tra actor.id().equals(order.ownerId()) và trạng thái
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Nhồi kiểm tra quyền sở hữu tài nguyên vào HTTP Filter bằng cách viết thêm câu SQL ngay trong tầng Web, gây trùng lặp truy vấn và rò rỉ logic phân quyền nghiệp vụ ra lớp hạ tầng web.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi xử lý logging, tracing và metrics xuyên nhiều lớp, bạn áp dụng cơ chế nào để tránh lặp mã ở mọi phương thức?"
+        knowledge: "Cần nắm các kỹ thuật tách cross-cutting concerns khỏi logic lõi như Decorator, Interceptor/Filter hoặc AOP, kết hợp ngữ cảnh lan truyền như MDC (Mapped Diagnostic Context) cho trace/correlation ID. Bao bọc ở ranh giới gọi hàm giúp thu thập log, trace và số đo tập trung mà không làm nhiễu mã nghiệp vụ bằng các khối đo đạc lặp đi lặp lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi cô lập logging kỹ thuật, tracing và metrics ở **vỏ bọc ranh giới gọi hàm** bằng **HTTP Filter/Interceptor, Decorator hoặc AOP**, kết hợp **MDC (Mapped Diagnostic Context)** để lan truyền `traceId`/`correlationId` xuyên lớp mà không làm nhiễu code nghiệp vụ.
+
+          **2. Cách phối hợp các cơ chế theo từng tầng:**
+          - **Tại cửa vào/ra giao thức (HTTP/Message Filter):** Sinh hoặc nhận `X-Correlation-Id`, nạp vào `MDC` (và nhớ `MDC.clear()` trong `finally`), ghi log access và tổng thời gian request.
+          - **Tại ranh giới Use Case hoặc Outbound Port (Decorator / AOP):** Đo latency (`Timer`), đếm tỷ lệ thành công/thất bại (`Counter`) và tạo span tracing bao quanh interface chứ không chèn `System.nanoTime()` vào giữa công thức tính toán.
+          - **Trong Domain (khi cần Audit/Business Log):** Chỉ ghi nhận sự kiện nghiệp vụ có ý nghĩa (ví dụ `PriceDiscountApplied`) chứ không rải `logger.debug("enter method")` khắp các entity.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Decorator bọc quanh Port nghiệp vụ để đo metrics và trace tự động
+          public class MetricsOrderUseCaseDecorator implements PlaceOrderUseCase {
+              private final PlaceOrderUseCase delegate;
+              private final MeterRegistry metrics;
+              public OrderResult execute(PlaceOrderCommand cmd) {
+                  return metrics.timer("usecase.place_order").record(() -> delegate.execute(cmd));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển với MDC:** Khi chuyển tác vụ sang thread pool bất đồng bộ (`CompletableFuture`, `@Async`), `ThreadLocal` của MDC không tự động sang thread mới — cần cấu hình context propagator để không bị đứt `traceId`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt cross-cutting concern với một quy tắc nghiệp vụ đặc thù như thế nào?"
+        knowledge: "Cần đối chiếu phạm vi áp dụng và mức phụ thuộc ngữ nghĩa: cross-cutting concern (như logging, tracing, đo độ trễ, rate limit, quản lý giao dịch) lặp lại đồng nhất trên nhiều use case mà không thay đổi công thức nghiệp vụ; ngược lại quy tắc nghiệp vụ đặc thù gắn chặt với trạng thái và mục đích của một thực thể/use case cụ thể nên cần đặt tường minh trong miền thay vì giấu trong aspect."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Cross-cutting concern** là mối quan tâm kỹ thuật hoặc vận hành lặp lại đồng nhất qua nhiều use case mà **không làm thay đổi ý nghĩa tính toán của nghiệp vụ**; còn **quy tắc nghiệp vụ đặc thù** gắn chặt với trạng thái, dữ liệu và mục tiêu của một thực thể/use case cụ thể nên phải hiển thị tường minh trong miền.
+
+          **2. Bảng đối chiếu để tránh lạm dụng AOP:**
+          | Tiêu chí | Cross-Cutting Concern | Quy tắc nghiệp vụ đặc thù |
+          | :--- | :--- | :--- |
+          | **Phạm vi tác động** | Xuyên ngang hầu hết mọi use case/endpoint | Đặc trưng cho một hoặc vài Aggregate/Use Case |
+          | **Ảnh hưởng kết quả miền** | Không đổi giá trị tính ra (chỉ đo, log, retry, tx, cache) | Trực tiếp quyết định trạng thái, giá tiền, điều kiện hợp lệ |
+          | **Mức độ phụ thuộc trạng thái** | Chỉ cần metadata lời gọi (tên hàm, user, thời gian) | Cần đọc sâu các thuộc tính và bất biến bên trong Entity |
+          | **Nơi cài đặt phù hợp** | Filter, Interceptor, Decorator, AOP Aspect | Domain Entity, Value Object, Domain Service |
+
+          **3. Ví dụ minh họa:**
+          - **Cross-cutting:** Ghi thời gian thực thi mọi use case, kiểm tra rate-limit 100 req/phút, mở transaction DB.
+          - **Nghiệp vụ đặc thù:** *"Đơn hàng VIP trên 5 triệu được miễn phí giao hàng nhưng không áp dụng cho hàng cồng kềnh"* -> phải nằm tường minh trong `ShippingFeePolicy`, tuyệt đối không giấu vào AOP Aspect.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Giấu logic trừ điểm thưởng hoặc kiểm tra số dư vào `@Aspect` để "tái sử dụng cho gọn". Điều này khiến luồng nghiệp vụ trở nên tàng hình (invisible side-effect), cực khó debug và dễ bỏ sót khi test đơn vị thuần Java.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn cân nhắc middleware, interceptor hoặc decorator để xử lý quan tâm chung dựa trên điều kiện nào?"
+        knowledge: "Cần đánh giá theo tầng áp dụng và mức độ kiểm soát tường minh: Middleware/HTTP Filter phù hợp tác vụ gắn với giao thức ở cửa vào hệ thống (auth token, CORS, request log); Interceptor/AOP thuận tiện áp dụng đồng loạt theo quy ước hoặc annotation trên nhiều service; Decorator phù hợp khi cần lắp ghép tường minh theo interface, kiểm soát rõ thứ tự bọc và cấu hình linh hoạt theo từng instance."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn dựa trên **tầng gắn kết** và **nhu cầu kiểm soát tường minh**: dùng **Middleware/HTTP Filter** ở cửa vào giao thức, **Interceptor/AOP** khi cần áp dụng đồng loạt theo quy ước trên nhiều service, và **Decorator** khi cần bọc theo interface rõ ràng, dễ test và kiểm soát thứ tự chính xác.
+
+          **2. Bảng tiêu chí lựa chọn 3 cơ chế:**
+          | Cơ chế | Tầng áp dụng tốt nhất | Điểm mạnh | Giới hạn cần cân nhắc |
+          | :--- | :--- | :--- | :--- |
+          | **Middleware / Filter** | Cửa vào HTTP / gRPC (Presentation) | Chặn sớm trước khi chạm vào tầng ứng dụng (CORS, auth, rate limit, trace ID) | Gắn chặt kiểu dữ liệu giao thức, không thấy ngữ nghĩa domain |
+          | **Interceptor / AOP** | Nhiều Application Service / Port đồng loạt | Ít code lặp, gắn qua annotation (`@Transactional`, `@Timed`) | Hành vi "ngầm" qua proxy, dễ lỗi self-invocation và thứ tự aspect khó thấy |
+          | **Decorator** | Từng Interface / Port cụ thể | Thuần OOP, kiểm soát thứ tự bọc tường minh ở Composition Root, test dễ không cần Spring | Tốn công tạo lớp bọc khi phải áp dụng cho hàng chục interface giống hệt nhau |
+
+          **3. Ví dụ minh họa:**
+          - HTTP JWT Auth & CORS -> `Servlet Filter` (Middleware).
+          - `@Transactional` trên Use Case -> `Interceptor/AOP`.
+          - Bọc `Retry` + `CircuitBreaker` + `Caching` cho riêng `ExchangeRateGateway` -> `Decorator` (thứ tự `Cache(Retry(HttpClient))` nhìn thấy rõ ngay lúc lắp ghép).
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Spring AOP:** Gọi nội bộ `this.otherMethod()` trong cùng một class sẽ đi vòng qua proxy khiến `@Transactional` hoặc `@Cacheable` không chạy. Nếu cần thứ tự bọc chặt chẽ (như Cache bên ngoài Retry hay ngược lại), Decorator tường minh an toàn hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi đưa cache vào một use case, bạn giữ chính sách cache không làm thay đổi ý nghĩa của dữ liệu trả về ra sao?"
+        knowledge: "Cần cô lập cơ chế cache (khóa cache đủ ngữ cảnh tham số, TTL, cơ chế invalidation khi ghi, defensive copy cho dữ liệu mutable) vào lớp decorator hoặc proxy bọc quanh port truy xuất/query service, tách khỏi công thức tính toán nghiệp vụ. Đồng thời bảo đảm hợp đồng độ tươi dữ liệu và kiểm tra phân quyền vẫn nhất quán giữa cache hit và cache miss."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi đặt chính sách cache vào một **Decorator hoặc lớp Query Adapter bên ngoài** tách khỏi logic tính toán, đồng thời khóa chặt 4 điểm: **đủ ngữ cảnh cache key, nhất quán phân quyền, xử lý bất biến/defensive copy và invalidation theo hợp đồng độ tươi dữ liệu**.
+
+          **2. Bốn nguyên tắc giữ cache đúng ngữ nghĩa nghiệp vụ:**
+          - **Cache Key đủ ngữ cảnh:** Khóa phải gồm mọi yếu tố làm thay đổi kết quả (như `tenantId`, `currency`, `customerTier`, `locale`), không chỉ mỗi `productId`.
+          - **Không bỏ qua phân quyền hoặc validation:** Cache chỉ bọc phần *lấy dữ liệu hoặc tính toán thuần*, còn bước kiểm tra quyền xem dữ liệu của người gọi hiện tại vẫn phải chạy nhất quán dù cache hit hay miss.
+          - **Bảo vệ dữ liệu không bị sửa chéo (Immutability):** Giá trị lưu trong in-memory cache phải bất biến (Java `record`/immutable object) hoặc trả về defensive copy, tránh trường hợp caller A chỉnh sửa làm biến dạng kết quả trả cho caller B.
+          - **Rõ ràng về độ tươi (Staleness Contract):** Chỉ cache những dữ liệu chịu được độ trễ nhất định theo TTL hoặc được xóa/cập nhật ngay khi sự kiện ghi tương ứng commit xong; tuyệt đối không đọc số dư thanh toán/tồn kho chốt đơn từ cache cũ.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // CachedCatalogQuery bọc ngoài CatalogQueryPort:
+          // Key = tenantId + ":" + productId + ":" + currency (trả về immutable ProductSummary)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy nghiêm trọng:** Nhét logic `if (redis.get(...) != null)` vào thẳng bên trong Domain Entity hoặc Application Service tính giá, khiến cả code nghiệp vụ rối rắm và dễ trả nhầm giá của khách hàng VIP cho khách thường vì thiếu `tier` trong cache key.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế hợp đồng cho hệ thống gửi thông báo để có thể thay đổi nhà cung cấp mà không sửa domain như thế nào?"
+        knowledge: "Cần vận dụng kiến trúc Port & Adapter: tầng ứng dụng/miền định nghĩa interface cổng gửi thông báo bằng khái niệm nghiệp vụ (như NotificationSender nhận thông tin người nhận, nội dung nghiệp vụ và trả kết quả/ngoại lệ trừu tượng), còn các adapter cụ thể cho từng nhà cung cấp (SMTP, SMS, Push) nằm ở tầng hạ tầng để tự xử lý giao thức SDK ngoài."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng mẫu **Port & Adapter**: định nghĩa một interface cổng gửi thông báo ở tầng Application bằng **ngữ nghĩa nghiệp vụ** (người nhận, sự kiện/mẫu thông báo, tham số), còn việc dịch sang SDK của SendGrid, Twilio hay Firebase nằm hoàn toàn trong các **Adapter ở tầng Infrastructure**.
+
+          **2. Cách giữ hợp đồng cổng thông báo sạch và bền vững:**
+          - **Chữ ký thuần nghiệp vụ:** Tham số là `Recipient`, `NotificationContent` hoặc `NotificationMessage` (chứa loại thông điệp + dữ liệu biến), không truyền `MimeMessage`, `TwilioRequest` hay HTTP headers của nhà cung cấp.
+          - **Chuẩn hóa phản hồi và lỗi:** Adapter tự chuyển các mã lỗi đặc thù của SDK ngoài (ví dụ HTTP 429, timeout, invalid token) thành các kết quả/ngoại lệ thống nhất như `TransientDeliveryException` (có thể retry) hay `InvalidRecipientException`.
+          - **Dễ hoán đổi hoặc định tuyến đa kênh:** Ở Composition Root có thể đổi cài đặt hoặc bọc thêm Decorator hỗ trợ fallback giữa nhà cung cấp A và B mà lõi nghiệp vụ không đổi một dòng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Port ở Application layer
+          public interface NotificationPort {
+              void send(NotificationCommand command);
+          }
+          // Infrastructure adapters: SendGridEmailAdapter, TwilioSmsAdapter implements NotificationPort
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Định nghĩa `sendEmail(String subject, String htmlBody)` ngay trong tầng Domain -> khi chuyển sang SMS hoặc Push Notification không có `subject`/`htmlBody`, hợp đồng bị gãy và kéo theo logic dựng HTML nằm kẹt trong lõi nghiệp vụ. Nên để phần render template theo kênh thuộc về Adapter hoặc Notification Service riêng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát mức độ phân tách, Adapter và tổ chức ranh giới mô-đun"
+    questions:
+      - index: 0
+        question: "Bạn quyết định concern nào nên nằm trong cùng một module thay vì bị chia nhỏ thành nhiều lớp như thế nào?"
+        knowledge: "Cần cân bằng giữa tính gắn kết (high cohesion) và tách biệt: các thành phần có cùng lý do thay đổi, chia sẻ chặt chẽ một tập bất biến dữ liệu hoặc thuộc cùng một ngữ cảnh nghiệp vụ (bounded context) nên đặt chung một module. Tránh chia nhỏ một quy trình gắn kết thành quá nhiều lớp rời rạc khi các phần đó không có nhu cầu thay thế hay tiến hóa độc lập."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi gom các thành phần vào **cùng một module** dựa trên **Common Closure Principle (cùng lý do và thời điểm thay đổi)** và **High Cohesion (cùng bảo vệ một tập bất biến dữ liệu hoặc một Bounded Context)**, chỉ tách nhỏ khi các phần có nhịp độ tiến hóa, chủ sở hữu hoặc nhu cầu thay thế thực sự khác nhau.
+
+          **2. Ba tiêu chí quyết định "Gom chung" thay vì "Xé nhỏ":**
+          - **Sửa một yêu cầu phải sửa cùng nhau:** Nếu mỗi lần đổi quy tắc tính thuế buộc phải sửa đồng thời lớp A và B, chúng thuộc cùng một concern gắn kết chứ không nên tách đôi qua interface giả tạo.
+          - **Cùng chia sẻ bất biến trạng thái (Aggregate):** Các thành phần cần nhất quán tức thời trên cùng tập dữ liệu nên sống chung trong một module/aggregate.
+          - **Không có trục biến thiên độc lập:** Nếu một thành phần chỉ có đúng một cài đặt nội bộ và không chạm I/O hay công nghệ ngoài, tách riêng sang package/interface khác chỉ làm rải rác ngữ cảnh đọc hiểu.
+
+          **3. Ví dụ minh họa:**
+          - `Order`, `OrderLine`, `OrderStatus` và `OrderPricingPolicy` thuộc cùng module `order.domain` vì thay đổi luật đơn hàng thường kéo theo chúng cùng lúc.
+          - Ngược lại, `OrderRestController` (web) và `JpaOrderRepository` (DB) tách ra ngoài vì thay đổi theo công nghệ HTTP và schema bảng.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Hiểu nhầm "Separation of Concerns" là tách mọi class thành 1 file chỉ có 1 method nhỏ xíu (`OrderValidator`, `OrderPriceAdder`, `OrderTotalRounder`). Làm vậy phá vỡ tính đóng gói (information hiding) và biến một quy trình dễ hiểu thành mê cung file rời rạc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những dấu hiệu nào cho thấy việc phân tách quá mức đang làm tăng số lớp và chi phí điều hướng mã nguồn?"
+        knowledge: "Cần nhận diện các dấu hiệu over-engineering/over-fragmentation: xuất hiện hàng loạt lớp trung gian chỉ gọi chuyển tiếp 1-1 không chứa logic hay kiểm soát bất biến (middle-man smell), mỗi interface chỉ có một cài đặt duy nhất không bao giờ thay đổi, thêm một trường nhỏ phải sửa nhiều DTO/mapper giống hệt nhau, và phải mở quá nhiều file để đọc một luồng đơn giản."
+        answer: |
+          **1. Trả lời trực diện:**
+          Phân tách quá mức (over-fragmentation) biểu hiện rõ qua **"mùi" Middle-Man và phí chuyển đổi lặp**: bạn phải mở hàng loạt file qua nhiều tầng chỉ để theo dõi một luồng CRUD đơn giản, trong khi phần lớn lớp trung gian chỉ gọi chuyển tiếp 1-1 mà không thêm giá trị kiểm soát nào.
+
+          **2. Bốn dấu hiệu cảnh báo phân tách quá mức:**
+          - **Lớp trung gian rỗng (Middle-Man / Pass-through):** `Controller -> Facade -> Service -> Helper -> Repository` mà 3 lớp ở giữa chỉ nhận tham số rồi gọi y nguyên lớp dưới.
+          - **Interface "1-1 không mục đích":** Mọi lớp đều có interface đi kèm (`OrderMapper` / `OrderMapperImpl`, `OrderCalculator` / `OrderCalculatorImpl`) dù không phải ranh giới I/O và không có nhu cầu đa hình hay test fake riêng.
+          - **Bản sao DTO/Mapper trùng khít:** Thêm 1 cột `note` cho màn hình xem danh sách phải sửa 5-6 file (`RequestDto`, `Command`, `Domain`, `Entity`, `Result`, `ResponseDto` và các mapper) với các trường giống hệt nhau 100%.
+          - **Chi phí đọc hiểu cao (Yo-yo problem):** Phải nhảy qua 7-8 file ở các package khác nhau mới hiểu nổi một điều kiện kiểm tra đơn giản.
+
+          **3. Ví dụ minh họa:**
+          - Nếu một chức năng chỉ đọc danh sách tra cứu từ DB ra JSON không có quy tắc miền phức tạp, ép đi qua đủ `Domain Entity -> Application Service -> Domain Mapper -> Persistence Entity` là lãng phí. Chỉ cần `QueryController -> QueryPort -> JdbcQueryAdapter` là đủ sạch SoC.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đánh đồng *nhiều tầng trừu tượng* với *kiến trúc sạch*. Kiến trúc tốt là tách **đúng những ranh giới bảo vệ tính ổn định và khả năng test**, còn phần bên trong mỗi ranh giới càng trực tiếp và ít trung gian thừa càng tốt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi giao diện cần dữ liệu tổng hợp từ nhiều nguồn, bạn phân biệt logic trình bày với điều phối use case ra sao?"
+        knowledge: "Cần tách phần thu thập và tổng hợp dữ liệu theo quyền hạn/quy tắc nghiệp vụ (thuộc Application Service hoặc Query Facade — quyết định gọi nguồn nào, lọc dữ liệu nghiệp vụ, xử lý lỗi từng phần) khỏi phần biểu diễn phục vụ màn hình (thuộc Presentation — định dạng ngày/tiền tệ theo locale, cấu trúc ViewModel/JSON cho giao diện cụ thể)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Điều phối use case (Application / Query Service)** quyết định *lấy dữ liệu từ đâu, áp dụng quyền hạn và xử lý thiếu sót từng nguồn ra sao*; còn **logic trình bày (Presentation)** chỉ lo *định dạng hiển thị* (locale, ngày giờ, nhãn trạng thái, sắp xếp bố cục cho UI cụ thể).
+
+          **2. Bảng phân định ranh giới khi tổng hợp dữ liệu (Composition):**
+          | Công việc | Thuộc tầng nào? | Lý do |
+          | :--- | :--- | :--- |
+          | Gọi `OrderRepo`, `CustomerClient`, `LoyaltyService` song song và lọc đơn hợp lệ theo quyền user | **Application / Query Facade** | Quyết định nguồn dữ liệu, chính sách fallback khi một nguồn phụ lỗi và bảo mật dữ liệu |
+          | Tính tổng điểm khả dụng hoặc trạng thái nghiệp vụ suy diễn | **Domain / Application** | Quy tắc nghiệp vụ phải nhất quán giữa các client (Web, Mobile, Export) |
+          | Format `"29/11/2026"`, `"1.500.000 ₫"`, ghép badge màu `"badge-warn"` hoặc cấu trúc cây cho bảng UI | **Presentation (BFF / ViewMapper)** | Chỉ phục vụ giao diện/thiết bị cụ thể, thay đổi theo thiết kế UI |
+
+          **3. Ví dụ minh họa:**
+          - Query Facade trả về `OrderDashboardView(Money total, OrderStatus status, Instant createdAt, boolean loyaltyUnavailable)`.
+          - Web Presenter hoặc Frontend tự chuyển `Instant` -> múi giờ user và `loyaltyUnavailable = true` -> dòng cảnh báo UI thân thiện.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Để Controller tự gọi trực tiếp 4 repository/HTTP client khác nhau rồi ghép dữ liệu bằng `if/else` (làm Controller thành trình điều phối nghiệp vụ), hoặc ngược lại đẩy chuỗi CSS/HTML/message tiếng Việt cứng vào Application Service.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý trường hợp định dạng dữ liệu bên ngoài khác mô hình nghiệp vụ mà không làm méo domain như thế nào?"
+        knowledge: "Cần áp dụng Anti-Corruption Layer (ACL) hoặc lớp dịch dữ liệu ở ranh giới hạ tầng: giữ mô hình Domain phản ánh đúng ngôn ngữ, kiểu giá trị và bất biến nghiệp vụ chuẩn của hệ thống, đặt toàn bộ logic chuyển đổi cấu trúc, chuẩn hóa mã trạng thái hoặc xử lý dữ liệu legacy của hệ thống ngoài tại lớp biên trước khi đưa vào miền."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi đặt một **Anti-Corruption Layer (ACL)** ngay tại ranh giới hạ tầng để dịch toàn bộ cấu trúc kỳ cục, mã trạng thái legacy hay kiểu dữ liệu rời rạc của hệ thống ngoài sang **ngôn ngữ và bất biến chuẩn của Domain**, giữ Domain hoàn toàn không bị "nhiễm bẩn".
+
+          **2. Cơ chế hoạt động của Anti-Corruption Layer:**
+          - **Tách model giao tiếp ngoài:** Định nghĩa DTO riêng khớp chính xác JSON/XML/SOAP của đối tác hoặc DB legacy (ví dụ chứa `"STS_01"`, chuỗi ngày `"20261129"`, số tiền dạng String).
+          - **Lớp Translator / Adapter làm bộ lọc chuẩn hóa:** Chuyển đổi mã trạng thái ngoài sang enum miền có nghĩa (`"STS_01" -> PaymentStatus.SETTLED`), parse tiền tệ thành `Money`, kiểm tra thiếu trường bắt buộc hoặc giá trị rác ngay tại biên.
+          - **Domain không biết hệ thống ngoài tồn tại:** Domain chỉ nhận đối tượng/sự kiện sạch do ACL đưa vào.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // ACL Translator ở tầng Infrastructure: cô lập mã legacy "01"/"99" của cổng thanh toán
+          public PaymentStatus mapStatus(String externalCode) {
+              return switch (externalCode) {
+                  case "01" -> PaymentStatus.SUCCEEDED;
+                  case "99" -> PaymentStatus.FAILED;
+                  default -> throw new UnknownExternalPayloadException(externalCode);
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thực tế rất hay gặp:** Dùng trực tiếp enum/tên trường kiểu `"cust_flg_x"` của hệ thống ERP cũ làm thuộc tính trong Domain Entity cho nhanh. Sau này đổi ERP hoặc kết nối đối tác thứ hai thì toàn bộ code nghiệp vụ phải mang dấu vết của hệ thống cũ rất khó bảo trì.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng adapter để cô lập thay đổi từ thư viện hoặc API bên ngoài như thế nào?"
+        knowledge: "Cần kết hợp Port (interface nội bộ ổn định) với Adapter (lớp bọc bên ngoài): ứng dụng chỉ gọi qua interface do chính mình định nghĩa theo nhu cầu nghiệp vụ; Adapter ở tầng hạ tầng bọc trực tiếp SDK hoặc HTTP client của bên thứ ba để chuyển đổi tham số, kiểu trả về và ngoại lệ kỹ thuật. Khi thư viện ngoài thay đổi phiên bản hoặc đổi nhà cung cấp, chỉ cần sửa Adapter."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kết hợp **Port (interface do ứng dụng tự định nghĩa theo nhu cầu nghiệp vụ)** với **Adapter (lớp cài đặt nằm ở hạ tầng bọc lấy SDK hoặc HTTP client bên thứ ba)** để mọi thay đổi nâng cấp thư viện hay đổi nhà cung cấp chỉ gói gọn trong một lớp Adapter duy nhất.
+
+          **2. Bốn việc Adapter phải làm tại ranh giới ngoài:**
+          - **Ẩn chữ ký SDK/API ngoài:** Lớp nghiệp vụ chỉ gọi `ExchangeRatePort.getRate(Currency from, Currency to)`, không import `RestTemplate`, `WebClient` hay class của SDK đối tác.
+          - **Chuyển đổi dữ liệu hai chiều:** Map từ tham số nghiệp vụ sang request của thư viện ngoài và map response ngoài về Value Object/DTO nội bộ.
+          - **Dịch lỗi và xử lý giao thức:** Bắt `HttpStatusCodeException`, `TimeoutException` hoặc lỗi riêng của SDK để ném ngoại lệ miền/ứng dụng thống nhất (như `RateProviderUnavailableException`).
+          - **Đóng gói cấu hình kỹ thuật:** Endpoint URL, API key, header xác thực, timeout đều nằm trong Adapter và phần cấu hình hạ tầng.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Core định nghĩa Port; Infrastructure triển khai Adapter (dễ đổi Stripe <-> VNPay)
+          public class StripePaymentAdapter implements PaymentGatewayPort {
+              private final StripeClient sdk; // SDK ngoài chỉ xuất hiện ở đây
+              @Override public ChargeResult charge(ChargeCommand cmd) { /* map & wrap exception */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thiết kế ngược:** Tạo interface `Port` bằng cách copy nguyên si chữ ký các method của SDK bên thứ ba (kể cả object request/response của SDK). Lúc đó Adapter chỉ là cái vỏ rỗng; khi đổi nhà cung cấp vẫn phải sửa toàn bộ nơi gọi.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu một service chứa hàng chục phương thức không liên quan, bạn nhóm chúng theo lý do thay đổi nào?"
+        knowledge: "Cần vận dụng Single Responsibility Principle (SRP) và Common Closure Principle: phân nhóm các phương thức dựa trên nhóm người dùng (actor), thực thể gốc hoặc quy trình nghiệp vụ mà chúng phục vụ, cũng như tập dữ liệu/repository mà chúng cùng thao tác, rồi tách God Service thành các service gọn hơn theo từng use case hoặc sub-domain (có thể tách thêm luồng đọc với luồng ghi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi gặp một **God Service** ôm hàng chục phương thức rời rạc, tôi gom nhóm lại theo **4 trục lý do thay đổi (SRP & Common Closure)**: nhóm người dùng/actor phục vụ, thực thể/aggregate gốc, tập phụ thuộc dùng chung, và tách riêng luồng ghi (Command) với luồng đọc (Query).
+
+          **2. Bốn tiêu chí phân nhóm để tách God Service:**
+          - **Theo Actor / Chủ thể thay đổi:** Nhóm method phục vụ khách hàng tự thao tác (`UserProfileService`) tách khỏi nhóm dành cho nhân viên vận hành/kiểm duyệt (`UserModerationService`) vì hai bộ phận này yêu cầu thay đổi độc lập.
+          - **Theo cụm dữ liệu & Dependency dùng chung (LCOM - Lack of Cohesion of Methods):** Các method nào dùng chung `RepoA + GatewayB` gom một nhóm; nhóm nào chỉ chạm `RepoC` tách sang service riêng để mỗi service mới chỉ nhận 1–3 dependency.
+          - **Theo từng Use Case hoặc Sub-domain:** Ví dụ tách `OrderService` 30 method thành `PlaceOrderUseCase`, `CancelOrderUseCase`, `OrderShippingCoordinator`.
+          - **Tách Đọc (Query) khỏi Ghi (Command):** Các hàm tìm kiếm, thống kê phân trang không cần đụng vào transaction/domain logic phức tạp nên tách sang `OrderQueryService`.
+
+          **3. Ví dụ minh họa:**
+          - Một `CustomerService` dài 1.500 dòng chứa `register()`, `resetPassword()`, `exportMonthlyReport()`, `banAccount()` -> tách theo lý do thay đổi thành: `CustomerRegistrationService`, `CustomerCredentialService`, `CustomerAdminActionService`, `CustomerReportingQueryService`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Tách God Service chỉ dựa trên thứ tự chữ cái hoặc chia đều "mỗi file tối đa 5 method" mà không xét đến dữ liệu dùng chung và actor — dẫn đến việc các service mới liên tục gọi chéo lẫn nhau để chia sẻ helper.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm thử theo ranh giới Concern và chiến lược tái cấu trúc mã trộn lẫn"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế unit test cho quy tắc nghiệp vụ mà không khởi động web server hoặc database bằng cách nào?"
+        knowledge: "Cần tận dụng ranh giới trừu tượng giữa miền/ứng dụng và hạ tầng: viết unit test trực tiếp cho các đối tượng Domain hoặc Application Service thuần Java bằng cách truyền dữ liệu đầu vào trực tiếp và thay thế các port hạ tầng (repository, đồng hồ hệ thống, gateway) bằng in-memory fake hoặc stub nhẹ, giúp test chạy nhanh và tất định."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nhờ đã tách quy tắc nghiệp vụ vào **Domain/Application Service thuần Java** và giao tiếp với hạ tầng qua **Port interface**, tôi khởi tạo trực tiếp đối tượng cần test trong JUnit thuần rồi tiêm **in-memory fake hoặc stub** cho Repository, `Clock` và các gateway bên ngoài — test chạy trong vài mili-giây không cần Spring context, web server hay DB thật.
+
+          **2. Hai mức unit test nhanh và tất định:**
+          - **Test Domain Model thuần túy (không cần cả fake):** Tạo trực tiếp `Order`, `Money`, gọi `order.applyDiscount(...)` và khẳng định trạng thái hoặc ngoại lệ bất biến ngay trên POJO.
+          - **Test Application Service qua Port giả lập (In-Memory Fake / Stub):** Tạo `InMemoryOrderRepository` dùng `ConcurrentHashMap`, tiêm `Clock.fixed(...)` để kiểm soát thời gian tất định và `StubNotificationPort` để kiểm tra thông báo đã được gửi sau khi lưu.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          @Test
+          void should_confirm_order_without_db_or_http() {
+              var repo = new InMemoryOrderRepository();
+              var service = new ConfirmOrderService(repo, Clock.fixed(NOW, UTC));
+              service.execute(new ConfirmOrderCommand(orderId));
+              assertEquals(OrderStatus.CONFIRMED, repo.findById(orderId).orElseThrow().status());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Gắn `@SpringBootTest` hoặc dựng H2 database chỉ để test một công thức tính tiền hay điều kiện chuyển trạng thái. Làm vậy không chỉ chậm CI mà còn che giấu lỗi thiết kế rằng lớp nghiệp vụ đang phụ thuộc chặt vào framework/DB.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một unit test cần mock quá nhiều dependency, bạn dùng tín hiệu đó để xem lại ranh giới concern ra sao?"
+        knowledge: "Cần xem độ phình của phần dựng mock như một chỉ báo thiết kế: test phải mock quá nhiều đối tượng thường phản ánh lớp đang kiểm thử ôm quá nhiều trách nhiệm điều phối (god service), trộn lẫn tính toán nghiệp vụ thuần túy với lời gọi I/O, hoặc phụ thuộc vào interface quá lớn. Hướng khắc phục là tách phần tính toán thuần túy thành đối tượng miền không cần mock và thu gọn vai trò lớp điều phối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một unit test đòi **dựng 5–8 mock với hàng chục dòng `when(...).thenReturn(...)`**, tôi coi đó là **cảnh báo sớm về sai ranh giới concern**: lớp đang test có thể là God Service, đang trộn tính toán thuần với I/O, hoặc phụ thuộc vào interface quá béo.
+
+          **2. Cách đọc tín hiệu mock để tái cấu trúc lại ranh giới:**
+          | Tín hiệu trong test | Vấn đề thiết kế gốc | Hướng tách concern tương ứng |
+          | :--- | :--- | :--- |
+          | Phải mock 6–10 repository/client cho 1 hàm | Lớp ôm quá nhiều use case hoặc điều phối quá rộng (God Service) | Chia nhỏ service theo từng use case/actor hoặc dùng Domain Event |
+          | Mock trả về dữ liệu chỉ để chạy công thức `if/else` dài | Tính toán nghiệp vụ thuần túy bị trộn lẫn với bước nạp dữ liệu I/O | Rút phần tính toán ra Domain Entity/Policy thuần túy để test **0 mock** |
+          | Phải stub các method không hề dùng tới của interface | Interface vi phạm ISP (quá nhiều trách nhiệm) | Tách port nhỏ đúng nhu cầu của người gọi |
+          | Test vỡ liên tục mỗi lần refactor bên trong dù hành vi không đổi | Đang mock chi tiết nội bộ thay vì ranh giới ổn định | Giảm mock nội bộ, chỉ fake ở ranh giới I/O bên ngoài |
+
+          **3. Ví dụ minh họa:**
+          - Thay vì mock `CustomerRepo`, `PromoRepo`, `TaxClient` chỉ để test hàm `checkout()` tính tổng tiền, hãy gom dữ liệu thành `PricingContext` đưa vào `OrderPricingCalculator.calculate(order, context)` — test logic tính giá sẽ không cần bất kỳ mock nào.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Khắc phục bằng cách tạo helper "dựng sẵn 10 mock mặc định" để che đi sự cồng kềnh của test. Làm vậy chỉ ẩn triệu chứng mà giữ nguyên sự ghép nối chặt trong mã sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn những kiểm thử tích hợp nào để xác nhận hợp đồng giữa tầng nghiệp vụ và tầng lưu trữ?"
+        knowledge: "Cần tập trung integration test vào đúng hợp đồng tương tác với cơ sở dữ liệu thật: kiểm chứng ánh xạ entity/quan hệ, câu truy vấn lọc và sắp xếp, ràng buộc khóa ngoại/duy nhất, hành vi rollback transaction khi có lỗi và việc chuyển đổi ngoại lệ kỹ thuật sang ngoại lệ hợp đồng, thay vì lặp lại toàn bộ các nhánh logic nghiệp vụ đã test ở tầng đơn vị."
+        answer: |
+          **1. Trả lời trực diện:**
+          Integration test ở ranh giới lưu trữ không dùng để test lại công thức nghiệp vụ, mà tập trung kiểm chứng **những thứ chỉ chạy trên DB thật mới lộ lỗi**: ánh xạ dữ liệu/ORM, truy vấn lọc/phân trang, ràng buộc schema, dịch ngoại lệ và ranh giới rollback transaction.
+
+          **2. Năm nhóm test tích hợp trọng tâm cho tầng lưu trữ:**
+          - **Round-trip Mapping:** Lưu một Aggregate phức tạp (có Value Object, collection con, enum, ngày giờ có múi giờ) xuống DB thật (Testcontainers PostgreSQL/MySQL) rồi đọc ngược lên phải khớp 100% ngữ nghĩa.
+          - **Truy vấn lọc, sắp xếp & phân trang:** Kiểm tra điều kiện biên của `WHERE`, `JOIN`, index, tránh lỗi N+1 hoặc mất bản ghi khi có `NULL`.
+          - **Ràng buộc dữ liệu & Exception Translation:** Khi vi phạm `UNIQUE` hoặc khóa ngoại, adapter phải ném đúng ngoại lệ hợp đồng (như `DuplicateEmailException`) chứ không làm rò `SQLException`.
+          - **Atomicity & Rollback:** Giả lập lỗi ở repository thứ hai trong cùng Use Case để xác nhận repository thứ nhất được rollback sạch sẽ.
+          - **Concurrency / Optimistic Locking:** Hai giao dịch cập nhật cùng bản ghi phải kích hoạt đúng kiểm soát xung đột (`@Version` / `OptimisticLockException`).
+
+          **3. Ví dụ minh họa:**
+          - Không cần viết 20 integration test cho 20 mức chiết khấu VIP (đã test bằng unit test 5ms); chỉ cần 1 integration test xác nhận `OrderRepository.save(order)` lưu đúng `discountAmount` với độ chính xác `DECIMAL(19,4)` và rollback khi bước trừ kho lỗi.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Dùng H2 in-memory để test tích hợp cho hệ thống chạy PostgreSQL/MySQL thật trên production -> bỏ sót lỗi cú pháp SQL đặc thù, locking behavior hoặc sai lệch kiểu ngày giờ/JSONB.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi refactor một phương thức vừa parse input vừa tính toán vừa ghi database, bạn chọn thứ tự tách các bước ra sao?"
+        knowledge: "Cần nắm trình tự tách theo mô hình lõi thuần túy - vỏ I/O (Functional Core, Imperative Shell): trước tiên viết test khóa hành vi hiện tại; tiếp theo rút phần parse/validation đầu vào và phần tính toán nghiệp vụ thuần túy thành các hàm hoặc lớp riêng không dính DB; sau cùng trích xuất thao tác truy vấn và ghi database ra repository qua interface để hàm gốc chỉ còn làm điều phối mỏng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách theo nguyên tắc **Functional Core, Imperative Shell** với thứ tự ít rủi ro nhất: **Khóa hành vi bằng test -> Rút phần thuần túy (Parse & Logic nghiệp vụ không I/O) -> Đẩy phần I/O (DB/HTTP) ra Repository/Port qua interface -> Để hàm gốc thành Application Service điều phối mỏng**.
+
+          **2. Trình tự 4 bước an toàn từng nhịp:**
+          1. **Bước 0 — Characterization Test:** Viết test bao ngoài hàm cũ để khóa đầu ra, thay đổi DB và ngoại lệ hiện hữu trước khi đụng vào dòng code nào.
+          2. **Bước 1 — Tách phần xử lý đầu vào & phản hồi (Biên ngoài):** Rút đoạn đọc JSON/tham số HTTP và kiểm tra cú pháp ra Request Mapper/Controller, chỉ truyền kiểu dữ liệu sạch vào bên trong.
+          3. **Bước 2 — Rút phần tính toán/quy tắc thuần túy (Lõi thuần):** Gom toàn bộ `if/else` nghiệp vụ không đụng DB ra một lớp/hàm thuần (ví dụ `InvoiceCalculator` hoặc Entity method) rồi viết ngay unit test nhanh cho nó.
+          4. **Bước 3 — Tách truy vấn & ghi DB ra Port (Biên trong):** Rút các câu SQL/ORM sang lớp Repository triển khai interface do lõi định nghĩa; hàm điều phối ban đầu giờ chỉ còn: *nạp dữ liệu -> gọi lõi thuần -> lưu qua repository*.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Trước: process(HttpReq req) { parse(req); dbRead(); calcDiscount(); dbWrite(); buildHttpRes(); }
+          // Sau: Controller(parse + mapRes) -> UseCase { data = repo.load(); res = domain.calc(data); repo.save(res); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Vì sao rút phần thuần trước khi tạo interface Repository?** Vì phần tính toán thuần tách rất nhanh bằng Extract Method và test được ngay không cần mock DB; nếu vội đụng vào SQL và transaction ngay từ đầu khi chưa tách được logic thuần rất dễ phá vỡ hành vi ẩn bên trong.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo toàn hành vi hiện tại trong quá trình tách concern bằng các characterization test như thế nào?"
+        knowledge: "Cần vận dụng characterization tests (kiểm thử khóa hành vi hiện hữu): viết các ca kiểm thử ở ranh giới công khai hiện tại để ghi nhận chính xác đầu ra, thay đổi trạng thái và ngoại lệ mà mã cũ đang tạo ra (gồm cả ca biên đặc thù), sau đó giữ toàn bộ test này vượt qua liên tục sau mỗi bước refactor cơ học nhỏ (extract method, extract class, introduce interface)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Characterization test** không kiểm tra xem code cũ "đúng theo lý thuyết hay chưa", mà đóng vai trò **chiếc neo ghi nhận chính xác những gì code cũ đang thực sự làm** (kể cả ca biên và hành vi ngoại lệ), giúp tôi phát hiện tức thì nếu một bước tách concern vô tình làm đổi kết quả.
+
+          **2. Cách viết và sử dụng Characterization Test khi tách concern:**
+          - **Đặt test ở ranh giới ngoài ổn định:** Bao bọc đầu vào và đầu ra công khai hiện tại (API endpoint, hàm service cũ, dữ liệu ghi xuống DB hoặc lời gọi giả lập tới hệ thống ngoài).
+          - **Ghi nhận đầy đủ các nhánh thực tế:** Bao gồm nhánh thành công, giá trị biên (`0`, `null`, làm tròn tiền), và các loại ngoại lệ/mã lỗi cụ thể đang trả về.
+          - **Giữ test xanh sau từng bước cơ học nhỏ:** Sau mỗi lần *Extract Method -> Move Class -> Extract Interface*, chạy lại toàn bộ characterization test; tuyệt đối không vừa tách cấu trúc vừa âm thầm "sửa bug" nếu chưa tách xong ranh giới.
+
+          **3. Ví dụ minh họa:**
+          - Nếu hàm cũ đang làm tròn tiền theo `HALF_UP` và ném `IllegalArgumentException` khi `qty <= 0`, characterization test khóa nguyên hai điều kiện đó. Sau khi tách xong sang `Domain` và `Repository`, test vẫn PASS thì mới mở ticket riêng nếu nghiệp vụ muốn đổi quy tắc làm tròn.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lớn nhất khi refactor:** Vừa tách lớp vừa tiện tay sửa lại logic xử lý edge case mà bạn nghĩ là "bug cũ". Nếu hành vi đầu ra bị đổi đồng thời với cấu trúc, bạn sẽ không biết lỗi phát sinh ở production là do refactor sai hay do đổi nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu mã cũ không có test, bạn lựa chọn đường tách an toàn và các điểm đo rủi ro thay đổi ra sao?"
+        knowledge: "Cần áp dụng kỹ thuật tìm vỉa cắt an toàn (seam) cho mã kế thừa: dựng kiểm thử bao bọc ở mức cao hơn (API hoặc integration test) cho các luồng quan trọng trước; thực hiện các bước tách cơ học ít rủi ro để tạo điểm tiêm dependency giả lập; refactor tăng dần tại khu vực đang có nhu cầu thay đổi và đánh giá rủi ro dựa trên độ phức tạp nhánh rẽ cũng như mức độ bao phủ đạt được."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với legacy code chưa có test, tôi không tách ồ ạt mà áp dụng chiến lược **tìm Seam (vỉa cắt an toàn) + Bao bọc từ ngoài vào + Refactor theo điểm nóng (Strangler / Incremental)**, đo rủi ro qua độ phức tạp nhánh rẽ (cyclomatic complexity) và tần suất thay đổi.
+
+          **2. Quy trình 4 bước giảm rủi ro cho mã không có test:**
+          1. **Dựng lưới an toàn mức cao trước:** Viết Integration/API test cho các luồng doanh thu hoặc luồng chính quan trọng nhất ngay tại ranh giới ngoài (dù chỉ test với DB test hoặc wiremock).
+          2. **Mở Seam bằng bước cơ học tối giản:** Trước khi viết được unit test nhanh, dùng *Extract & Override* hoặc trích xuất tham số (Parameterize constructor giữ nguyên constructor cũ gọi `this(...)`) để có chỗ tiêm fake mà không làm thay đổi bên gọi.
+          3. **Ưu tiên vùng có "độ nóng" cao:** Chỉ tập trung tách concern ở những file vừa có độ phức tạp cao vừa thường xuyên phải sửa tính năng; mã ổn định lâu năm không đụng tới thì chưa cần ép tách ngay.
+          4. **Đo lường độ phủ & rủi ro trước khi dời code:** Dùng báo cáo coverage (như JaCoCo) để biết nhánh `if/else` nào đã được test khóa hành vi, nhánh nào chưa phủ để tránh di chuyển nhầm đoạn code mù.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Mở Seam an toàn cho lớp cũ tự 'new Repo()':
+          public LegacyService() { this(new JdbcOrderRepo()); } // giữ tương thích caller cũ
+          LegacyService(OrderRepository repo) { this.repo = repo; } // Seam để unit test tiêm Fake
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Ngừng giao tính năng 2 tháng để "dọn sạch toàn bộ legacy thành Clean Architecture". Tách từng bước theo vùng thay đổi (Boy Scout Rule + Seam) mới khả thi về chi phí và hạn chế rủi ro production.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng sơ đồ phụ thuộc ra sao để phát hiện các module đang gọi ngược sang chi tiết hạ tầng?"
+        knowledge: "Cần dùng phân tích đồ thị phụ thuộc giữa các package hoặc module: lập bản đồ các cạnh import và gán nhãn tầng kiến trúc (Presentation, Application, Domain, Infrastructure). Mọi mũi tên xuất phát từ Domain hoặc Application hướng tới lớp Web, Framework hoặc Persistence cụ thể đều là vi phạm chiều phụ thuộc cần đảo ngược bằng interface đặt tại tầng lõi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi lập **đồ thị phụ thuộc import** giữa các package/module và gán nhãn tầng kiến trúc (`Presentation`, `Application`, `Domain`, `Infrastructure`); bất kỳ **mũi tên nào đi ra ngoài từ `Domain` hoặc `Application` trỏ tới Web, ORM hay SDK cụ thể** đều là dấu hiệu vi phạm cần đảo chiều bằng interface.
+
+          **2. Cách đọc sơ đồ phụ thuộc để bắt đúng chỗ sai:**
+          - **Bước 1 — Thu thập cạnh phụ thuộc thực tế:** Dùng công cụ phân tích bytecode/package (`jdeps`, IntelliJ Dependency Matrix/DSM, Sonargraph hoặc ArchUnit) thay vì tin vào sơ đồ thiết kế trên slide.
+          - **Bước 2 — Kiểm tra quy tắc một chiều (Dependency Rule):** Trong ma trận hoặc đồ thị, `Presentation -> Application -> Domain` và `Infrastructure -> Application/Domain` là hợp lệ; mọi mũi tên ngược lại (`Domain -> PersistenceEntity`, `Application -> HttpServletRequest`) đều là lỗi ranh giới.
+          - **Bước 3 — Truy tận gốc cạnh vi phạm và sửa:** Kiểm tra xem `Domain` đang import kiểu dữ liệu hay hàm tiện ích nào của hạ tầng -> trích xuất Port interface tại `Domain/Application`, chuyển phần cài đặt về `Infrastructure`.
+
+          **3. Ví dụ minh họa:**
+          - Khi chạy Dependency Matrix thấy cạnh `order.domain -> order.persistence.OrderJpaEntity` (vì `OrderService` hoặc `Order` dùng trực tiếp `OrderJpaEntity`), ta biết ngay tầng lõi đang phụ thuộc vào tầng lưu trữ và cần đảo ngược qua `OrderRepository` trả về Domain `Order`.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Chỉ xem phụ thuộc ở mức `pom.xml`/`build.gradle` mà bỏ qua phụ thuộc giữa các package bên trong cùng một module lớn, hoặc bỏ qua **phụ thuộc bắc cầu** (Domain import một class trong `shared-utils` vốn lại kéo theo Jackson/Spring Data).
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đánh giá đánh đổi kiến trúc, kiểm soát chi phí và đo hiệu quả phân tách"
+    questions:
+      - index: 0
+        question: "Khi một tính năng mới yêu cầu thay đổi ở quá nhiều thành phần không liên quan, bạn đánh giá vấn đề ghép nối ra sao?"
+        knowledge: "Cần nhận diện mùi thiết kế Shotgun Surgery: một thay đổi nhỏ buộc sửa rải rác nhiều lớp ở các tầng khác nhau cho thấy một concern đã bị phân mảnh hoặc hợp đồng giao tiếp đang rò rỉ chi tiết triển khai. Cần truy vết lý do thay đổi chung đang bị chia cắt để gom lại về đúng chủ sở hữu hoặc làm gọn hợp đồng giữa các thành phần."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đó là dấu hiệu kinh điển của **Shotgun Surgery và rò rỉ chi tiết qua hợp đồng (Leaky Abstraction)**: một concern lẽ ra có một chủ sở hữu duy nhất lại bị xé lẻ sang nhiều thành phần, hoặc hợp đồng giữa các tầng đang phản chiếu quá sát cấu trúc bên trong của nhau.
+
+          **2. Cách chẩn đoán 2 nguyên nhân gốc thường gặp:**
+          - **Phân mảnh một concern (Concern Fragmentation):** Ví dụ quy tắc kiểm tra trạng thái đơn hàng bị rải một nửa ở Frontend/Controller, một phần ở `OrderService` và một phần trong câu `WHERE` của SQL -> thêm một trạng thái mới phải sửa khắp 5 nơi.
+          - **Hợp đồng quá chi tiết / đồng bộ mô hình (Model Mirroring):** Thay vì truyền khái niệm nghiệp vụ gọn, tầng trên và tầng dưới chia sẻ quá nhiều trường rời rạc hoặc phản ánh nguyên cấu trúc bảng DB lên API.
+
+          **3. Tình huống & hướng xử lý minh họa:**
+          - **Hiện tượng:** Thêm một loại phương thức thanh toán mới (`BNPL`) phải sửa 8 file không liên quan ở Shipping, Notification, Report và Controller.
+          - **Sửa:** Gom phần phân nhánh theo loại thanh toán về một nơi qua đa hình (`PaymentMethodStrategy`) hoặc mở rộng hợp đồng bằng dữ liệu mô tả khái quát thay vì chuỗi `switch/case` rải khắp hệ thống.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Phân biệt tinh tế:** Thêm một trường dữ liệu thực sự mới đi từ màn hình vào DB (ví dụ thêm trường `taxCode` của khách hàng) đương nhiên cần đi qua UI -> API DTO -> Domain -> DB Entity; đó là thay đổi dọc theo đường ống dữ liệu. **Shotgun Surgery bất thường** là khi một thay đổi nhỏ ở **một rule duy nhất** buộc phải chạm các thành phần **không có lý do nghiệp vụ liên quan**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ theo dõi số file phải sửa cho cùng một loại yêu cầu để kiểm chứng hiệu quả phân tách như thế nào?"
+        knowledge: "Cần sử dụng phân tích lịch sử thay đổi (change localization / commit coupling): phân loại yêu cầu (đổi UI, đổi luật nghiệp vụ, đổi truy vấn DB) và theo dõi số lượng file/module phải chạm tới trong mỗi loại. Phân tách tốt sẽ khoanh vùng thay đổi trong đúng một tầng tương ứng; nếu mọi yêu cầu vẫn phải sửa xuyên suốt từ controller tới entity thì cấu trúc DTO/tầng đang bị phản chiếu quá cứng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi theo dõi **Change Localization (mức độ khoanh vùng thay đổi)** trên lịch sử commit/PR theo từng nhóm yêu cầu: phân tách hiệu quả khi yêu cầu thuần UI chỉ sửa lớp Presentation, yêu cầu thuần luật tính toán chỉ sửa Domain, và yêu cầu tối ưu truy vấn chỉ sửa Persistence.
+
+          **2. Cách phân loại và đánh giá qua git history / PR:**
+          | Loại thay đổi (Change Type) | Kỳ vọng khi SoC tốt | Dấu hiệu SoC có vấn đề (Temporal Coupling) |
+          | :--- | :--- | :--- |
+          | Đổi format JSON / tên trường API | Chỉ sửa Presentation DTO & Mapper | Phải sửa cả Domain Model và Entity ORM |
+          | Đổi công thức tính giá / điều kiện trạng thái | Chỉ sửa Domain & Unit Test | Phải sửa cả Controller và câu truy vấn SQL |
+          | Đổi thư viện DB / thêm index / tách bảng | Chỉ sửa Persistence Adapter & Migration | Phải sửa chữ ký Application Service và API |
+
+          **3. Ví dụ minh họa:**
+          - Rà soát 20 PR gần nhất thuộc nhóm "chỉnh sửa quy tắc nghiệp vụ": nếu trung bình số package bị chạm giảm từ 4 xuống 1–2 và không còn đụng tới `*.controller` hay `*.persistence`, chứng tỏ ranh giới concern đang phát huy tác dụng thật.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đo đạc:** Đừng chỉ đếm số file tuyệt đối một cách máy móc — thêm một lớp `Policy` mới hoặc tách test riêng có thể tăng số file trong một PR nhưng vẫn giữ thay đổi **nằm gọn trong cùng một module/tầng**. Chỉ số quan trọng nhất là **số tầng/module khác nhau (cross-boundary blast radius)** bị kéo theo trong cùng commit.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá ảnh hưởng của một lớp mapping bổ sung đến độ trễ, độ phức tạp và khả năng bảo trì như thế nào?"
+        knowledge: "Cần cân nhắc đánh đổi giữa chi phí runtime/boilerplate và lợi ích cô lập mô hình: về độ trễ, ánh xạ đối tượng thông thường tiêu tốn chi phí rất nhỏ trừ khi chạy với lưu lượng lớn trên đường nóng (cần đo bằng profiler/benchmark); nhưng về bảo trì, thêm lớp mapping dư thừa khi hai mô hình trùng khớp hoàn toàn sẽ tạo code lặp và dễ sót trường, nên chỉ tách model khi vòng đời hoặc cấu trúc dữ liệu thực sự khác biệt."
+        answer: |
+          **1. Trả lời trực diện:**
+          Về mặt **runtime**, chi phí copy vài chục trường Java trong bộ nhớ thường chỉ tính bằng nano-giây/micro-giây và không đáng kể so với I/O mạng hay DB; cái giá đắt hơn nhiều của một lớp mapping bổ sung chính là **độ phức tạp bảo trì và boilerplate** nếu tách model ở nơi không thực sự cần thiết.
+
+          **2. Đánh giá trên 3 trục Trade-off:**
+          - **Độ trễ (Latency & Allocation):** Với request CRUD thông thường (DB mất vài ms), chi phí mapping không đáng bận tâm. Chỉ cần cảnh giác trên **hot path** xử lý hàng trăm nghìn bản ghi/giây hoặc payload cực lớn khiến GC chịu áp lực — lúc đó phải **đo bằng JMH/profiler** thay vì đoán mò.
+          - **Độ phức tạp & Boilerplate:** Nếu API DTO, Domain Model và Entity DB giống nhau y hệt từng trường, việc bắt buộc map 2-3 lượt làm phình code, tăng nguy cơ quên gán field khi thêm thuộc tính mới.
+          - **Lợi ích bảo trì khi thực sự khác biệt:** Khi mô hình DB chuẩn hóa nhiều bảng/cột kỹ thuật còn Domain giàu hành vi hoặc API cần ẩn thông tin nhạy cảm, lớp mapping trả lại khả năng tiến hóa độc lập cực lớn.
+
+          **3. Ví dụ minh họa:**
+          - **Nên tách & map:** Luồng ghi nghiệp vụ phức tạp (`OrderApiDto` -> `Order` Domain giàu bất biến -> `OrderEntity` + `OrderItemEntity`).
+          - **Nên tối giản mapping:** Luồng đọc danh sách báo cáo -> dùng thẳng Read Projection DTO từ SQL/JPQL ra Response (hoặc chỉ 1 bước map nhẹ) để tránh boilerplate vô ích.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Dùng Reflection/AutoMapper ngầm định không kiểm tra lúc compile (dễ sót field âm thầm khi đổi tên thuộc tính). Trong Java nên ưu tiên viết constructor/factory mapping tường minh hoặc dùng trình sinh code lúc biên dịch như MapStruct có test bao phủ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi triển khai nhiều phiên bản API, bạn giữ logic nghiệp vụ chung nhưng tách phần biểu diễn khác nhau ra sao?"
+        knowledge: "Cần áp dụng mô hình nhiều adapter trình bày dùng chung một lõi ứng dụng/miền: giữ toàn bộ use case, quy tắc nghiệp vụ và mô hình miền độc lập với phiên bản API; tách các cặp Controller, Request/Response DTO và Mapper riêng cho từng phiên bản (như v1 và v2) để dịch qua lại với mô hình lõi, giúp nâng cấp hay ngừng hỗ trợ một phiên bản API mà không chạm vào nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi xem **API versioning (v1, v2)** thuần túy là một **Presentation concern**: tách các cặp `Controller + Request/Response DTO + Mapper` riêng theo từng phiên bản ở lớp biên, còn toàn bộ **Application Service, Domain Model và Persistence** dùng chung một lõi thống nhất không biết đến khái niệm v1 hay v2.
+
+          **2. Tổ chức hai adapter trình bày trên cùng một lõi:**
+          - **Tầng Presentation (`/api/v1/...` và `/api/v2/...`):** Mỗi phiên bản giữ hợp đồng JSON, tên trường cũ/mới và định dạng lỗi riêng của nó.
+          - **Lớp dịch ở biên (Version Adapter/Mapper):** Dịch cả `V1OrderRequest` và `V2OrderRequest` về cùng một `PlaceOrderCommand` chuẩn; và chuyển cùng một `OrderResult` thành `V1OrderResponse` (ví dụ ghép chuỗi địa chỉ cũ) hoặc `V2OrderResponse` (tách object địa chỉ mới).
+          - **Ngừng hỗ trợ (Deprecation) an toàn:** Khi gỡ bỏ v1 sau thời gian chuyển tiếp, chỉ cần xóa package presentation v1 mà không chạm tới nghiệp vụ cốt lõi.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // V1Controller map V1Dto -> Command -> UseCase.execute(cmd) -> V1Mapper.toResponse(res)
+          // V2Controller map V2Dto -> Command -> UseCase.execute(cmd) -> V2Mapper.toResponse(res)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Nhân bản nguyên cả `OrderServiceV1` và `OrderServiceV2`, hoặc nhét `if (apiVersion == 1)` vào sâu bên trong Domain Service. Làm vậy khiến quy tắc nghiệp vụ bị phân đôi và dễ lệch kết quả giữa khách hàng dùng v1 và v2.
+          - **Ngoại lệ:** Chỉ tách Use Case/Command mới nếu v2 thực sự thay đổi **hành vi nghiệp vụ** chứ không chỉ đổi cấu trúc payload.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng quy tắc kiểm tra kiến trúc để ngăn domain import trực tiếp lớp web hoặc persistence như thế nào?"
+        knowledge: "Cần chuyển quy tắc ranh giới thành kiểm tra tự động trong quy trình build thay vì chỉ dựa vào review thủ công: có thể tách multi-module Maven/Gradle không khai báo dependency từ domain sang web/persistence, hoặc viết bộ kiểm thử kiến trúc tự động trong Java (như ArchUnit kiểm tra ràng buộc phụ thuộc giữa các layer/package) chạy trong CI để từ chối ngay các import sai tầng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Không thể trông chờ vào nhắc nhở bằng miệng hay code review thủ công vì áp lực deadline luôn làm ranh giới bị xói mòn; tôi biến quy tắc SoC thành **cổng kiểm tra tự động trong CI** bằng **multi-module build boundaries** và **Architecture Tests (như ArchUnit)** để build fail ngay khi có import sai tầng.
+
+          **2. Hai cơ chế cưỡng chế ranh giới tự động trong Java:**
+          - **Cưỡng chế lúc biên dịch (Maven/Gradle Multi-Module hoặc JPMS):** Module `domain` không khai báo dependency tới `spring-web`, `jakarta.servlet` hay `jakarta.persistence` trong `pom.xml`/`build.gradle`. Developer gõ `import` sai là IDE báo đỏ ngay lập tức.
+          - **Kiểm thử kiến trúc tự động (ArchUnit trong JUnit):** Quét bytecode mỗi lần chạy `mvn test` / `gradle test` để kiểm tra luật phụ thuộc giữa các package, cấm phụ thuộc vòng và cấm annotation hạ tầng lọt vào domain.
+
+          **3. Ví dụ minh họa (ArchUnit rule ngắn):**
+          ```java
+          @ArchTest
+          static final ArchRule domain_must_not_depend_on_web_or_persistence =
+              noClasses().that().resideInAPackage("..domain..")
+                  .should().dependOnClassesThat().resideInAnyPackage("..web..", "..persistence..", "jakarta.persistence..");
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Kinh nghiệm áp dụng cho dự án cũ:** Nếu bật rule chặn toàn bộ codebase legacy ngay lập tức, build sẽ đỏ hàng trăm lỗi. Hãy dùng cơ chế **Freezing ArchRule** (khóa danh sách vi phạm cũ để xử lý dần) nhưng **cấm tuyệt đối phát sinh vi phạm mới** trong mọi PR mới.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu đội ngũ chia theo frontend, backend và dữ liệu, bạn phối hợp quyền sở hữu concern với ranh giới nghiệp vụ ra sao?"
+        knowledge: "Cần kết hợp tư duy định luật Conway với hợp đồng ranh giới rõ ràng: tránh chia cắt quy trình khiến một thay đổi nghiệp vụ đơn giản bị tắc nghẽn qua nhiều nhóm; thay vào đó chuẩn hóa hợp đồng ở các điểm tiếp giáp (API schema giữa frontend-backend, hợp đồng bảng/migration hoặc query contract với dữ liệu), phân định rõ nhóm sở hữu từng ranh giới và giữ ngữ cảnh nghiệp vụ thống nhất."
+        answer: |
+          **1. Trả lời trực diện:**
+          Theo **định luật Conway**, cấu trúc đội ngũ sẽ phản chiếu thành cấu trúc ranh giới hệ thống; vì vậy tôi giữ **hợp đồng rõ ràng tại các điểm tiếp giáp giữa 3 nhóm** (API schema và Migration/Query contract) đồng thời ưu tiên **tổ chức phối hợp theo lát cắt nghiệp vụ (Bounded Context)** để tránh một tính năng nhỏ bị kẹt qua 3 hàng đợi bàn giao.
+
+          **2. Cách phối hợp quyền sở hữu theo ranh giới concern & nghiệp vụ:**
+          - **Giữa Frontend và Backend:** Chốt hợp đồng **Contract-First (OpenAPI / GraphQL / Protobuf)** sớm để hai nhóm phát triển và mock độc lập; nếu UI đa thiết bị có nhu cầu ghép màn hình riêng, cân nhắc lớp BFF (Backend for Frontend) thuộc quyền phối hợp gần Frontend thay vì kéo logic hiển thị vào Core Backend.
+          - **Giữa Backend và Data/DBA:** Tách rõ *lược đồ lưu trữ vật lý* (index, partition, migration an toàn thuộc Data/Backend hạ tầng) với *Domain Model* (Backend sở hữu). Giao tiếp qua bảng/view contract ổn định hoặc Repository adapter để tối ưu DB không làm vỡ logic nghiệp vụ.
+          - **Tránh cắt ngang nghiệp vụ mù quáng:** Dùng **Ubiquitous Language (ngôn ngữ chung theo ngữ cảnh nghiệp vụ)** xuyên suốt cả UI, API và Schema để 3 nhóm không gọi cùng một khái niệm bằng 3 tên khác nhau.
+
+          **3. Ví dụ minh họa:**
+          - Khi thêm chức năng hủy đơn có hoàn tiền: nhóm sản phẩm + Backend/Frontend thống nhất sớm `CancelOrderAPI` + trạng thái `REFUND_PENDING`; lớp Persistence ẩn việc chia bảng `orders` + `refund_ledger` phía sau `OrderRepository` mà Frontend không cần quan tâm.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tổ chức (Conway ngược chiều):** Giao toàn bộ nghiệp vụ vào tay SQL Stored Procedure cho đội Data còn Backend chỉ làm pass-through, hoặc ngược lại đẩy quy tắc tính tiền lên Frontend cho nhanh — cả hai đều xé rách tính nhất quán của Domain.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý yêu cầu cần thay đổi đồng thời cả UI và quy tắc nghiệp vụ mà vẫn giữ hợp đồng giữa hai phía như thế nào?"
+        knowledge: "Cần áp dụng tiến hóa hợp đồng tương thích (contract-first và chiến lược expand-contract): thống nhất trước thay đổi hợp đồng API/DTO (thêm trường mới tùy chọn trước khi gỡ trường cũ thay vì phá vỡ đột ngột), giữ lớp ánh xạ ở biên trình bày để thích nghi giữa hai cấu trúc, nhờ đó phía UI và phần lõi nghiệp vụ vẫn có thể phát triển, test và triển khai độc lập."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng chiến lược **Contract-First kết hợp Expand–Contract (Mở rộng trước, thu gọn sau)** ở ranh giới API/DTO và giữ phần chuyển đổi tại **Mapper ở biên Presentation**, giúp UI và lõi nghiệp vụ tiến hóa, test và triển khai độc lập không làm gãy nhau giữa chừng.
+
+          **2. Quy trình 4 bước tiến hóa đồng thời không phá vỡ hợp đồng:**
+          1. **Thỏa thuận hợp đồng trước (Contract-First):** Hai phía chốt schema DTO mới (ví dụ thêm trường optional `loyaltyDiscount` thay vì xóa hay đổi kiểu trường `discount` cũ ngay lập tức).
+          2. **Pha Expand ở Backend & Biên trình bày:** Cập nhật quy tắc nghiệp vụ trong Domain; Presentation Mapper điền **cả trường cũ lẫn trường mới** (hoặc fallback mặc định nếu UI chưa gửi trường mới). Backend có thể deploy trước an toàn.
+          3. **UI chuyển sang dùng hợp đồng mới:** Frontend cập nhật giao diện sử dụng trường và luồng mới, kiểm thử end-to-end với Backend mới.
+          4. **Pha Contract (Dọn dẹp):** Khi mọi client cũ (web cache, mobile app cũ) đã nâng cấp hết, mới gỡ trường cũ và logic thích nghi tạm ở Mapper biên mà lõi Domain không hề bị bẩn.
+
+          **3. Ví dụ minh họa:**
+          - Nghiệp vụ đổi từ "1 mã giảm giá cố định" sang "nhiều mức giảm giá theo hạng": Backend mở rộng response giữ tạm `discountAmount` cũ bên cạnh mảng `discountBreakdowns` mới; Mapper ở tầng Web tính giá trị tương thích ngược cho UI cũ cho đến khi UI mới hoàn tất chuyển đổi.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy triển khai:** Đổi tên trường hoặc đổi kiểu dữ liệu trực tiếp trên API (breaking change) rồi bắt buộc Frontend và Backend phải deploy đúng cùng một giây (lock-step deployment). Điều này rất dễ gây sập hệ thống khi rollback một bên hoặc khi user chưa F5 trình duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một thư viện utility dùng chung trở nên phụ thuộc mọi tầng, bạn đánh giá lại trách nhiệm của nó ra sao?"
+        knowledge: "Cần nhận diện nguy cơ module common/utils biến thành điểm tụ phụ thuộc (dependency magnet): khi một gói dùng chung chứa lẫn tiện ích kỹ thuật, hằng số HTTP, logic nghiệp vụ và helper SQL, mọi tầng bị kéo phụ thuộc dây chuyền vào nó. Cần rà soát để tách riêng tiện ích thuần kỹ thuật không trạng thái, còn các phần gắn với miền hoặc hạ tầng phải trả về đúng module sở hữu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một module `common` hoặc `utils` bị mọi tầng `import` thường đã biến thành **Dependency Magnet (điểm tụ phụ thuộc)** và "bãi rác" chứa lẫn helper kỹ thuật, hằng số HTTP, hàm SQL và logic nghiệp vụ. Tôi sẽ rà soát từng thành phần trong đó và **trả từng concern về đúng tầng sở hữu**.
+
+          **2. Cách phân loại và giải thể gói `common/utils` phình to:**
+          | Thành phần đang nằm trong `utils` | Thuộc concern nào thật sự? | Hành động tái cấu trúc |
+          | :--- | :--- | :--- |
+          | Hàm xử lý chuỗi, ngày giờ thuần túy không trạng thái | Tiện ích ngôn ngữ thuần | Giữ rất gọn ở helper thuần (hoặc thay bằng thư viện chuẩn JDK `java.time`) |
+          | `MoneyRoundingUtil`, `TaxIdValidator` | **Domain** | Trả về `Domain` như Value Object hoặc Domain Policy |
+          | `HttpHeaderUtils`, `JwtParseUtil` | **Presentation / Security** | Trả về tầng Web/Security adapter |
+          | `SqlPaginationHelper`, `JsonMapper` | **Infrastructure** | Trả về tầng Persistence/Serialization, không để Domain kéo vào |
+
+          **3. Ví dụ minh họa:**
+          - Nếu `common-utils` có 1 class `WebErrorUtils` kéo theo dependency `spring-web`, thì mọi module `domain` và `batch` chỉ muốn dùng `StringUtils` trong `common-utils` đều bị dính gián tiếp `spring-web` vào classpath — đây là lỗi ranh giới rất hay gặp.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc vàng:** Thà chấp nhận lặp 3–5 dòng code nhỏ giữa hai concern không liên quan còn hơn tạo một gói `common` dùng chung làm dính chặt Presentation, Domain và Persistence vào cùng một vòng đời thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn chọn những bằng chứng nào để kết luận việc áp dụng Separation of Concerns đã giảm rủi ro thay đổi thay vì chỉ tăng số lượng lớp?"
+        knowledge: "Cần dựa trên các chỉ số thực chứng về khả năng bảo trì: phạm vi file phải sửa cho mỗi thay đổi đơn lẻ thu hẹp vào đúng một tầng/module, tỷ lệ unit test nghiệp vụ chạy nhanh không cần web/DB tăng lên, kiểm thử kiến trúc tự động không còn phát hiện phụ thuộc vòng hay gọi ngược xuống hạ tầng, và tần suất lỗi hồi quy ngoài ý muốn khi sửa tính năng giảm rõ rệt."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi không đánh giá SoC qua cảm tính "code trông sạch hơn" hay số lượng class tăng lên, mà dựa vào **4 bằng chứng thực chứng trên quy trình phát triển và vận hành**: thu hẹp bán kính thay đổi, tốc độ/tỷ lệ unit test độc lập hạ tầng, sạch vi phạm kiến trúc và giảm lỗi hồi quy (regression).
+
+          **2. Bốn chỉ số cụ thể để kiểm chứng hiệu quả SoC:**
+          - **Bán kính thay đổi theo tầng (Change Localization):** Đo từ lịch sử Git/PR xem một thay đổi UI, thay đổi luật tính toán hay tối ưu SQL có nằm gọn trong đúng một tầng/module thay vì sửa dây chuyền nhiều lớp hay không.
+          - **Tỷ lệ và tốc độ test thuần nghiệp vụ:** Tỷ lệ ca kiểm thử quy tắc nghiệp vụ chạy hoàn toàn bằng JUnit thuần (mili-giây, không cần khởi động web server hay DB thật) tăng rõ rệt.
+          - **Đồ thị phụ thuộc sạch (Zero Cycle & Zero Inward Leak):** Công cụ phân tích/ArchUnit xác nhận không còn phụ thuộc vòng và không còn mũi tên từ Domain/Application chỉ sang Web hay Persistence.
+          - **Tác động vận hành & giao hàng:** Tần suất bug hồi quy ở tính năng khác sau mỗi lần sửa đổi giảm xuống, và thời gian onboard/thêm kênh gọi mới (ví dụ thêm Batch Job dùng lại Use Case có sẵn) ngắn hơn đáng kể.
+
+          **3. Ví dụ minh họa:**
+          - Trước khi tách SoC: đổi cấu trúc bảng báo cáo khiến 2 test Controller vỡ và phát sinh bug ở luồng tính chiết khấu; sau tách SoC: thay đổi schema chỉ sửa 1 Persistence Adapter, 100% unit test Domain giữ nguyên màu xanh và không cần sửa Controller.
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tự lừa dối (Cargo Cult Architecture):** Nếu đã tách thành 5 tầng thư mục nhưng PR vẫn sửa xuyên suốt cả 5 tầng cho một yêu cầu nhỏ, test nghiệp vụ vẫn phải dựng `@SpringBootTest` + DB, và số lượng class tăng gấp 3 -> khi đó bạn mới chỉ tăng **chi phí điều hướng**, chưa hề đạt được lợi ích của Separation of Concerns.
+        readmeRelated:
+          anchorList: []

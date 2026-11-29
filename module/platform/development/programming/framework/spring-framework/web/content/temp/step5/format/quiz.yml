@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Spring MVC Core, Routing, Binding và Validation"
+    questions:
+      - index: 0
+        question: "Trong Spring MVC, thành phần nào là front controller nhận request rồi điều phối đến handler?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HandlerInterceptor` chạy callback quanh handler MVC"
+            explanation: "Sai: `HandlerInterceptor` là bộ lọc cho phép chèn logic `preHandle`/`postHandle`/`afterCompletion` quanh handler đã được định tuyến, không phải front controller tiếp nhận toàn bộ request."
+          - id: "B"
+            answer: "`HttpMessageConverter` chuyển dữ liệu HTTP thành object"
+            explanation: "Sai: `HttpMessageConverter` chỉ đảm nhận serialize/deserialize phần body của HTTP request và response, không điều phối định tuyến request."
+          - id: "C"
+            answer: "`ViewResolver` chọn template để hiển thị HTML response"
+            explanation: "Sai: `ViewResolver` ánh xạ tên view (như `home`) sang template thực tế (Thymeleaf, JSP) sau khi controller chạy xong, không phải điểm tiếp nhận request ban đầu."
+          - id: "D"
+            answer: "`DispatcherServlet` phân phối request đến MVC handler"
+            explanation: "Đúng: `DispatcherServlet` là trung tâm theo mẫu Front Controller của Spring MVC; nó nhận mọi HTTP request, tra cứu `HandlerMapping`, gọi `HandlerAdapter` thực thi controller, xử lý ngoại lệ và render phản hồi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "`@RestController` ở Spring MVC tương đương cách kết hợp annotation nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Configuration` cùng `@Bean` để định nghĩa handler"
+            explanation: "Sai: `@Configuration` và `@Bean` dùng để khai báo và đăng ký bean trong Spring IoC container chứ không tạo thành `@RestController`."
+          - id: "B"
+            answer: "`@Controller` cùng `@ResponseStatus` cho HTTP status"
+            explanation: "Sai: `@ResponseStatus` chỉ thiết lập mã trạng thái HTTP mặc định chứ không chuyển giá trị trả về của phương thức sang response body trực tiếp như `@ResponseBody`."
+          - id: "C"
+            answer: "`@Controller` cùng `@ResponseBody` cho response body"
+            explanation: "Đúng: `@RestController` là một stereotype annotation gộp sẵn `@Controller` và `@ResponseBody`, giúp mọi handler method mặc định ghi trực tiếp giá trị trả về qua `HttpMessageConverter` (JSON/XML) thay vì tìm view."
+          - id: "D"
+            answer: "`@ControllerAdvice` cùng `@ExceptionHandler` xử lý lỗi"
+            explanation: "Sai: `@ControllerAdvice` kết hợp `@ExceptionHandler` dùng để xử lý ngoại lệ tập trung trên nhiều controller, không tương đương `@RestController`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Muốn ánh xạ GET `/orders/{id}` vào controller method, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@PostMapping(\"/orders/{id}\")` cho HTTP POST"
+            explanation: "Sai: `@PostMapping` chỉ khớp với phương thức HTTP `POST` (thường dùng để tạo mới), sẽ trả về `405 Method Not Allowed` nếu client gửi `GET`."
+          - id: "B"
+            answer: "`@GetMapping(\"/orders/{id}\")` cho HTTP GET"
+            explanation: "Đúng: `@GetMapping('/orders/{id}')` là viết tắt của `@RequestMapping(value = '/orders/{id}', method = RequestMethod.GET)`, ánh xạ chính xác các yêu cầu HTTP `GET` tới đường dẫn `/orders/{id}`."
+          - id: "C"
+            answer: "`@PutMapping(\"/orders/{id}\")` cho HTTP PUT"
+            explanation: "Sai: `@PutMapping` chỉ khớp với yêu cầu `PUT` (cập nhật/thay thế tài nguyên), không khớp với `GET`."
+          - id: "D"
+            answer: "`@DeleteMapping(\"/orders/{id}\")` cho HTTP DELETE"
+            explanation: "Sai: `@DeleteMapping` chỉ ánh xạ phương thức HTTP `DELETE`, không tiếp nhận `GET`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong route `/orders/{id}`, annotation nào bind đoạn `{id}` vào tham số Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@RequestHeader(\"id\")` lấy từ HTTP header của client"
+            explanation: "Sai: `@RequestHeader` trích xuất giá trị từ HTTP header trong request, không lấy biến nằm trong đường dẫn URI."
+          - id: "B"
+            answer: "`@CookieValue(\"id\")` lấy từ cookie của request"
+            explanation: "Sai: `@CookieValue` đọc giá trị từ HTTP cookie gửi kèm trong header `Cookie`, không đọc URI template."
+          - id: "C"
+            answer: "`@PathVariable(\"id\")` lấy giá trị từ URI template"
+            explanation: "Đúng: `@PathVariable('id')` trích xuất giá trị tương ứng với biến mẫu `{id}` trong đường dẫn URL (ví dụ `42` từ `/orders/42`) và chuyển kiểu sang tham số Java."
+          - id: "D"
+            answer: "`@RequestParam(\"id\")` lấy từ query string của URL"
+            explanation: "Sai: `@RequestParam` lấy dữ liệu từ query string (như `?id=42`) hoặc form parameter, không lấy từ segment `{id}` trong path."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi URL là `/search?q=spring`, annotation nào bind giá trị `q` vào method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@CookieValue(\"q\")` đọc cookie từ browser request"
+            explanation: "Sai: `@CookieValue` chỉ đọc giá trị cookie, không đọc tham số truy vấn sau dấu `?` trên URL."
+          - id: "B"
+            answer: "`@PathVariable(\"q\")` đọc biến route của URI template"
+            explanation: "Sai: `@PathVariable` chỉ trích xuất biến đường dẫn dạng `/{q}`, trong khi `?q=spring` là query parameter."
+          - id: "C"
+            answer: "`@RequestHeader(\"q\")` đọc header HTTP tên tương ứng"
+            explanation: "Sai: `@RequestHeader` lấy dữ liệu từ HTTP header của request, không lấy từ query string."
+          - id: "D"
+            answer: "`@RequestParam(\"q\")` đọc query parameter từ request"
+            explanation: "Đúng: `@RequestParam('q')` ràng buộc tham số `q` trong query string `?q=spring` (hoặc dữ liệu `application/x-www-form-urlencoded`) vào tham số của controller method."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Để controller nhận giá trị header `X-Request-ID`, annotation nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@RequestHeader(\"X-Request-ID\")` lấy header theo tên"
+            explanation: "Đúng: `@RequestHeader('X-Request-ID')` trích xuất giá trị của HTTP header `X-Request-ID` từ request đến và ánh xạ vào tham số Java (không phân biệt hoa thường theo chuẩn HTTP)."
+          - id: "B"
+            answer: "`@RequestParam(\"X-Request-ID\")` đọc query parameter"
+            explanation: "Sai: `@RequestParam` đọc tham số từ URL query string hoặc form body chứ không đọc HTTP request header."
+          - id: "C"
+            answer: "`@PathVariable(\"X-Request-ID\")` đọc route variable"
+            explanation: "Sai: `@PathVariable` trích xuất đoạn giá trị từ URI template, không truy cập HTTP headers."
+          - id: "D"
+            answer: "`@CookieValue(\"X-Request-ID\")` đọc cookie request"
+            explanation: "Sai: `@CookieValue` chỉ đọc giá trị cookie có tên tương ứng bên trong header `Cookie`, không đọc các header tùy biến khác như `X-Request-ID`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong `@RequestMapping`, thuộc tính nào giới hạn request theo `Content-Type` body?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`headers = \"Accept=application/json\"` kiểm header Accept"
+            explanation: "Sai: biểu thức này kiểm tra header `Accept` (định dạng client mong muốn nhận về), không kiểm tra `Content-Type` của request body."
+          - id: "B"
+            answer: "`params = \"format=json\"` kiểm query param từ client"
+            explanation: "Sai: `params` lọc route theo query parameter/form parameter trên request, không phải `Content-Type` của body."
+          - id: "C"
+            answer: "`produces = \"application/json\"` chọn media type đầu ra"
+            explanation: "Sai: `produces` thu hẹp định dạng response trả về dựa theo header `Accept` của client, không ràng buộc `Content-Type` đầu vào."
+          - id: "D"
+            answer: "`consumes = \"application/json\"` chọn media type đầu vào"
+            explanation: "Đúng: thuộc tính `consumes` yêu cầu header `Content-Type` của request gửi lên phải khớp media type khai báo (nếu không khớp sẽ trả về `415 Unsupported Media Type`)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Trong `@RequestMapping`, thuộc tính nào góp phần chọn representation dựa trên HTTP `Accept`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`headers = \"Content-Type=application/json\"` kiểm input"
+            explanation: "Sai: kiểm tra `Content-Type` liên quan đến media type của request body gửi vào, không phải header `Accept` của đầu ra."
+          - id: "B"
+            answer: "`consumes = \"application/json\"` khai báo media type input"
+            explanation: "Sai: `consumes` đối chiếu với `Content-Type` của request đầu vào, không phải header `Accept`."
+          - id: "C"
+            answer: "`produces = \"application/json\"` khai báo kiểu output"
+            explanation: "Đúng: `produces` chỉ định media type mà handler có thể tạo ra để thương lượng nội dung (content negotiation) với header `Accept` của client (trả về `406 Not Acceptable` nếu không tương thích)."
+          - id: "D"
+            answer: "`params = \"format=json\"` kiểm query param từ client"
+            explanation: "Sai: `params` ràng buộc sự hiện diện/giá trị của request parameter, không dùng header `Accept`."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Muốn chuyển JSON trong request body thành một DTO Java, annotation nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@RequestParam` đọc trực tiếp từ query parameters"
+            explanation: "Sai: `@RequestParam` bind các tham số đơn lẻ từ query string/form data, không dùng `HttpMessageConverter` để parse JSON body thành DTO."
+          - id: "B"
+            answer: "`@RequestBody` đọc body qua HttpMessageConverter"
+            explanation: "Đúng: `@RequestBody` hướng dẫn Spring MVC đọc luồng HTTP request body và dùng `HttpMessageConverter` phù hợp (thường là Jackson `MappingJackson2HttpMessageConverter`) để deserialize JSON thành đối tượng DTO."
+          - id: "C"
+            answer: "`@PathVariable` ánh xạ đoạn path vào tham số Java"
+            explanation: "Sai: `@PathVariable` chỉ ánh xạ giá trị từ URI template, không đọc JSON từ request body."
+          - id: "D"
+            answer: "`@ModelAttribute` chủ yếu bind form và query params"
+            explanation: "Sai: `@ModelAttribute` ánh xạ từ query string, form fields (`x-www-form-urlencoded`/`multipart`) hoặc path variables vào bean chứ không đọc JSON body."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Nếu form gửi các trường `name`, `age` qua query/form data, kiểu bind object nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@RequestHeader` lấy các HTTP headers thành object"
+            explanation: "Sai: `@RequestHeader` chỉ truy xuất HTTP headers, không bind các trường form/query `name`, `age` vào DTO."
+          - id: "B"
+            answer: "`@PathVariable` lấy toàn bộ URI template thành object"
+            explanation: "Sai: `@PathVariable` đọc biến trên đường dẫn URI chứ không bind dữ liệu form/query string."
+          - id: "C"
+            answer: "`@RequestBody` giải mã JSON body thành object Java"
+            explanation: "Sai: `@RequestBody` dùng cho payload JSON/XML trong body chứ không hỗ trợ mặc định `application/x-www-form-urlencoded` hay query string thành DTO bằng Jackson."
+          - id: "D"
+            answer: "`@ModelAttribute` bind form/query vào Java bean"
+            explanation: "Đúng: `@ModelAttribute` sử dụng `WebDataBinder` để ánh xạ đồng thời các tham số form data và query parameters (`name`, `age`) vào các field/constructor của đối tượng Java."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Muốn Jakarta Validation kiểm tra DTO nhận bằng `@RequestBody`, cần annotation nào trên parameter?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@ResponseStatus` kích hoạt validation cho DTO"
+            explanation: "Sai: `@ResponseStatus` chỉ quy định HTTP status code trả về, không kích hoạt kiểm tra ràng buộc dữ liệu."
+          - id: "B"
+            answer: "`@ResponseBody` kích hoạt validation cho DTO binding"
+            explanation: "Sai: `@ResponseBody` chỉ điều khiển việc ghi giá trị trả về ra HTTP response body, không thực hiện validation đầu vào."
+          - id: "C"
+            answer: "`@RequestMapping` kích hoạt validation cho DTO"
+            explanation: "Sai: `@RequestMapping` dùng để định tuyến request tới class hoặc method handler, không kích hoạt Jakarta Validation."
+          - id: "D"
+            answer: "`@Valid` kích hoạt validation cho DTO được binding"
+            explanation: "Đúng: đặt `@Valid` (hoặc `@Validated` của Spring) ngay trước tham số `@RequestBody` yêu cầu Spring MVC chạy `Validator` trên các constraint (`@NotNull`, `@Size`,...) sau khi bind và ném `MethodArgumentNotValidException` nếu không hợp lệ."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Trong MVC controller, để xử lý các lỗi binding/validation của `@ModelAttribute` ngay tại method, nên đặt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HandlerInterceptor` ngay sau tham số model được kiểm tra"
+            explanation: "Sai: `HandlerInterceptor` không thể khai báo làm tham số của controller method để hứng lỗi binding."
+          - id: "B"
+            answer: "`WebDataBinder` ở vị trí cuối của controller method"
+            explanation: "Sai: `WebDataBinder` được cấu hình trong phương thức `@InitBinder` để tùy biến binding/validator trước khi gọi handler, không đặt làm tham số hứng lỗi trong handler method."
+          - id: "C"
+            answer: "`BindingResult` đặt ngay sau tham số cần validation"
+            explanation: "Đúng: theo quy tắc của Spring MVC, tham số `BindingResult` (hoặc `Errors`) đặt liền kề ngay sau tham số `@Valid @ModelAttribute` sẽ giữ toàn bộ lỗi chuyển đổi kiểu và validation thay vì ném exception, cho phép handler kiểm tra `result.hasErrors()`."
+          - id: "D"
+            answer: "`ModelAndView` trước tham số model đang được kiểm tra"
+            explanation: "Sai: `ModelAndView` là đối tượng chứa dữ liệu model và tên view trả về, không chứa danh sách lỗi binding/validation của tham số."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Xử lý Lỗi, Hợp đồng HTTP, Extension Points và Upload"
+    questions:
+      - index: 0
+        question: "Muốn gom xử lý exception thành JSON cho nhiều REST controller, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@RequestMapping` và các method `@ResponseBody` để bắt lỗi"
+            explanation: "Sai: `@RequestMapping` dùng để định tuyến request thông thường chứ không đánh dấu một lớp là global exception handler."
+          - id: "B"
+            answer: "`@RestControllerAdvice` và các method `@ExceptionHandler`"
+            explanation: "Đúng: `@RestControllerAdvice` (gộp `@ControllerAdvice` và `@ResponseBody`) kết hợp các phương thức `@ExceptionHandler` giúp chặn và chuyển đổi tập trung các ngoại lệ từ nhiều controller thành phản hồi JSON chuẩn hóa."
+          - id: "C"
+            answer: "`@ModelAttribute` và các method `@PostMapping` để bắt lỗi"
+            explanation: "Sai: `@ModelAttribute` và `@PostMapping` phục vụ binding model và nhận request POST, không xử lý ngoại lệ toàn cục."
+          - id: "D"
+            answer: "`@Controller` và các method `@InitBinder` để bắt lỗi"
+            explanation: "Sai: `@InitBinder` dùng để cấu hình `WebDataBinder` (property editor, formatter, validator), không bắt ngoại lệ runtime từ các controller khác."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Để tạo HTTP error body theo định dạng Problem Details trong Spring 6, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SseEmitter.send(detail)` đẩy event thay cho error body"
+            explanation: "Sai: `SseEmitter` dùng để phát chuỗi sự kiện Server-Sent Events một chiều, không phải cấu trúc JSON báo lỗi RFC 9457/7807."
+          - id: "B"
+            answer: "`ResponseEntity.ok(detail)` tạo HTTP body status 200 OK"
+            explanation: "Sai: `ResponseEntity.ok(...)` trả về mã trạng thái thành công `200 OK` và không tạo cấu trúc chuẩn Problem Details (`type`, `title`, `status`, `detail`, `instance`)."
+          - id: "C"
+            answer: "`ProblemDetail.forStatusAndDetail(status, detail)`"
+            explanation: "Đúng: Spring Framework 6 giới thiệu lớp `org.springframework.http.ProblemDetail` (hỗ trợ chuẩn RFC 9457/7807 với media type `application/problem+json`), khởi tạo nhanh qua `ProblemDetail.forStatusAndDetail(...)`."
+          - id: "D"
+            answer: "`ModelAndView(viewName, detail)` tạo HTML error view"
+            explanation: "Sai: `ModelAndView` dùng để render trang HTML phía server theo template view, không phải đối tượng biểu diễn REST error body chuẩn Problem Details."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Muốn kiểm soát đồng thời HTTP status, headers và body từ controller, kiểu trả về nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ResponseEntity<T>` đặt status, headers và body"
+            explanation: "Đúng: `ResponseEntity<T>` đóng gói trọn vẹn phản hồi HTTP gồm `HttpStatusCode`, `HttpHeaders` (như `Location`, `ETag`, `Cache-Control`) và payload kiểu `T`."
+          - id: "B"
+            answer: "`Model` chỉ gom attributes cho template render"
+            explanation: "Sai: `Model` chỉ chứa các cặp key-value truyền cho view template (như Thymeleaf), không trực tiếp kiểm soát HTTP status code và response body JSON."
+          - id: "C"
+            answer: "`HttpHeaders` chỉ biểu diễn các response headers"
+            explanation: "Sai: trả về `HttpHeaders` đơn lẻ không gói kèm được HTTP status code và body payload của API."
+          - id: "D"
+            answer: "`BindingResult` chỉ biểu diễn các lỗi dữ liệu bind"
+            explanation: "Sai: `BindingResult` là đối tượng đầu vào chứa kết quả kiểm tra validation/binding, không phải kiểu trả về HTTP response."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu controller method tạo resource và muốn mặc định trả HTTP 201, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@ResponseStatus(HttpStatus.CREATED)` đặt status response"
+            explanation: "Đúng: gắn `@ResponseStatus(HttpStatus.CREATED)` lên controller method khiến Spring MVC đặt mã phản hồi mặc định là `201 Created` khi phương thức trả về thành công."
+          - id: "B"
+            answer: "`@RequestBody(HttpStatus.CREATED)` đặt status response"
+            explanation: "Sai: `@RequestBody` chỉ nhận thuộc tính `required` để đọc HTTP body đầu vào, không có tham số `HttpStatus`."
+          - id: "C"
+            answer: "`@ExceptionHandler(HttpStatus.CREATED)` đặt status response"
+            explanation: "Sai: `@ExceptionHandler` nhận danh sách các lớp `Throwable` cần bắt khi có lỗi, không nhận `HttpStatus` và không dùng cho luồng tạo thành công."
+          - id: "D"
+            answer: "`@ResponseBody(HttpStatus.CREATED)` đặt status response"
+            explanation: "Sai: `@ResponseBody` là marker annotation không nhận `HttpStatus`; việc đặt status code là nhiệm vụ của `@ResponseStatus` hoặc `ResponseEntity`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi có một loại tham số controller tùy biến cần resolve từ request, extension point nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ViewResolver` chọn template dựa trên tên view"
+            explanation: "Sai: `ViewResolver` hoạt động ở bước render giao diện sau khi handler thực thi xong, không tham gia trích xuất tham số đầu vào cho controller."
+          - id: "B"
+            answer: "`HandlerMethodArgumentResolver` xử lý custom argument"
+            explanation: "Đúng: cài đặt interface `HandlerMethodArgumentResolver` (với hai hàm `supportsParameter` và `resolveArgument`, rồi đăng ký vào `WebMvcConfigurer.addArgumentResolvers`) cho phép inject tham số tùy biến (như `CurrentUser` hoặc `TenantContext`) trực tiếp vào controller."
+          - id: "C"
+            answer: "`HttpMessageConverter` serialize response body JSON"
+            explanation: "Sai: `HttpMessageConverter` chuyển đổi toàn bộ phần body HTTP dựa trên media type chứ không resolve các tham số tùy biến từ metadata/header/context của request."
+          - id: "D"
+            answer: "`HandlerExceptionResolver` chuyển exception thành status"
+            explanation: "Sai: `HandlerExceptionResolver` chỉ xử lý khi có ngoại lệ ném ra từ handler, không chuẩn bị tham số đầu vào."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Thành phần nào trong Spring MVC thường đọc request body và ghi response body theo media type?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HandlerInterceptor` kiểm tra logic trước handler MVC"
+            explanation: "Sai: `HandlerInterceptor` thực thi logic chặn lọc quanh handler nhưng không đảm nhiệm việc serialize/deserialize body theo `Content-Type`/`Accept`."
+          - id: "B"
+            answer: "`ViewResolver` chọn view theo tên trả về từ controller"
+            explanation: "Sai: `ViewResolver` tìm view template cho mô hình server-side rendering, không dùng để đọc `@RequestBody` hay ghi `@ResponseBody`."
+          - id: "C"
+            answer: "`HttpMessageConverter` đọc và ghi HTTP body"
+            explanation: "Đúng: `HttpMessageConverter` (như Jackson JSON, `StringHttpMessageConverter`, `ByteArrayHttpMessageConverter`) kiểm tra `canRead`/`canWrite` theo `MediaType` để chuyển đổi giữa luồng HTTP message và đối tượng Java."
+          - id: "D"
+            answer: "`LocaleResolver` quyết định locale của HTTP request"
+            explanation: "Sai: `LocaleResolver` xác định ngôn ngữ/vùng (`Locale`) của request cho đa ngôn ngữ (i18n), không đọc ghi payload JSON/XML."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Muốn chạy logic `preHandle` trước controller trong chuỗi Spring MVC, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HandlerInterceptor` gắn vào MVC handler mapping"
+            explanation: "Đúng: `HandlerInterceptor` định nghĩa `preHandle(request, response, handler)` chạy sau khi `DispatcherServlet` đã định tuyến ra handler nhưng ngay trước khi gọi phương thức controller (có thể trả về `false` để dừng chuỗi)."
+          - id: "B"
+            answer: "`ViewResolver` áp dụng trước khi chạy controller"
+            explanation: "Sai: `ViewResolver` chỉ chạy sau khi controller trả về tên view, không có callback `preHandle` trước controller."
+          - id: "C"
+            answer: "`HttpMessageConverter` chạy trước handler mapping"
+            explanation: "Sai: `HttpMessageConverter` chạy bên trong `HandlerAdapter` khi bind `@RequestBody` hoặc ghi `@ResponseBody`, không phải hook `preHandle` trước controller."
+          - id: "D"
+            answer: "`ResponseBodyAdvice` áp dụng trước khi gọi controller"
+            explanation: "Sai: `ResponseBodyAdvice` chỉ can thiệp vào dữ liệu trả về sau khi controller đã thực thi xong và chuẩn bị ghi qua `HttpMessageConverter`."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Để giới hạn nguồn cross-origin được trình duyệt cho phép gọi controller, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@PathVariable(\"Origin\")` khai báo origin được phép"
+            explanation: "Sai: `@PathVariable` chỉ đọc giá trị từ đường dẫn URL, không có tác dụng cấu hình chính sách CORS."
+          - id: "B"
+            answer: "`@CrossOrigin(origins = \"https://app.example\")` cấu hình CORS"
+            explanation: "Đúng: `@CrossOrigin` (hoặc cấu hình toàn cục `WebMvcConfigurer.addCorsMappings`) thiết lập các phản hồi CORS (như `Access-Control-Allow-Origin`) để trình duyệt chỉ cho phép origin chỉ định truy cập tài nguyên."
+          - id: "C"
+            answer: "`@RequestHeader(\"Origin\")` cấp quyền gọi API từ origin"
+            explanation: "Sai: `@RequestHeader('Origin')` chỉ đọc giá trị header `Origin` gửi lên vào biến Java, không phát hành các CORS response header cho trình duyệt."
+          - id: "D"
+            answer: "`@ResponseStatus(OK)` cấp quyền CORS cho origin"
+            explanation: "Sai: `@ResponseStatus(OK)` chỉ đặt mã trạng thái `200`, không cấu hình danh sách origin hợp lệ cho CORS."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Với conditional GET, `If-None-Match` trùng ETag hiện tại thường khiến server trả mã nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`200 OK` phải gửi lại toàn bộ response body"
+            explanation: "Sai: khi ETag khớp chứng tỏ bản cache ở client vẫn còn mới, server không cần trả `200 OK` kèm toàn bộ body nữa."
+          - id: "B"
+            answer: "`201 Created` xác nhận tạo resource mới"
+            explanation: "Sai: `201 Created` dùng cho thao tác tạo mới tài nguyên (thường là `POST`), không dùng cho phản hồi conditional GET."
+          - id: "C"
+            answer: "`412 Precondition Failed` cho GET cache hợp lệ"
+            explanation: "Sai: theo RFC 9110, `412 Precondition Failed` trả về cho các điều kiện thất bại trên phương thức không an toàn (như `PUT`/`PATCH` với `If-Match`), còn với `GET`/`HEAD` có `If-None-Match` khớp ETag thì trả `304`."
+          - id: "D"
+            answer: "`304 Not Modified` không cần gửi lại body cũ"
+            explanation: "Đúng: khi `ETag` của tài nguyên khớp với giá trị trong header `If-None-Match`, server (hoặc Spring qua `ResponseEntity.eTag(...)` / `ShallowEtagHeaderFilter`) trả về `304 Not Modified` không kèm body để tiết kiệm băng thông."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Theo HTTP semantics, method nào có ý nghĩa idempotent khi cùng request được lặp lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`PATCH` không có ràng buộc về idempotency mặc định"
+            explanation: "Sai: bản thân lựa chọn đã nêu `PATCH` không mặc định là idempotent (ví dụ patch cộng dồn `+1` tạo kết quả khác nhau qua mỗi lần gọi)."
+          - id: "B"
+            answer: "`CONNECT` mở tunnel tới máy chủ được chỉ định"
+            explanation: "Sai: theo đặc tả HTTP (RFC 9110), `CONNECT` không được định nghĩa là phương thức idempotent."
+          - id: "C"
+            answer: "`POST` tạo thao tác mới trên collection mỗi lần gọi"
+            explanation: "Sai: `POST` không idempotent — gửi lại cùng một request `POST /orders` nhiều lần thường tạo ra nhiều đơn hàng riêng biệt."
+          - id: "D"
+            answer: "`PUT` có ngữ nghĩa idempotent cho cùng request"
+            explanation: "Đúng: theo chuẩn HTTP, `PUT` mang ngữ nghĩa thay thế toàn bộ trạng thái tài nguyên đích bằng payload gửi lên, nên gọi 1 lần hay lặp lại N lần với cùng dữ liệu đều đưa server về cùng một trạng thái."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Để nhận tệp được upload qua `multipart/form-data` trong Spring MVC, kiểu nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`InputStream` được servlet tự bind thành multipart file"
+            explanation: "Sai: Spring MVC không tự bind trực tiếp một file part trong `multipart/form-data` thành tham số `InputStream` với tên file/content-type đi kèm."
+          - id: "B"
+            answer: "`Resource` đại diện file trên classpath/server"
+            explanation: "Sai: `org.springframework.core.io.Resource` thường dùng để đọc tài nguyên có sẵn hoặc trả file tải xuống, không phải kiểu nhận part upload chuẩn trong `@RequestParam`/`@RequestPart`."
+          - id: "C"
+            answer: "`MultipartFile` đại diện cho phần file upload"
+            explanation: "Đúng: `org.springframework.web.multipart.MultipartFile` cung cấp sẵn các phương thức `getOriginalFilename()`, `getContentType()`, `getSize()`, `getInputStream()` và `transferTo(...)` để xử lý tệp upload."
+          - id: "D"
+            answer: "`HttpHeaders` giữ metadata headers của request"
+            explanation: "Sai: `HttpHeaders` chỉ chứa các tiêu đề HTTP của request, không chứa nội dung nhị phân của tệp được tải lên."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Async MVC, SSE và Nền tảng Spring WebFlux"
+    questions:
+      - index: 0
+        question: "Trong Spring MVC async, controller trả `Callable<T>` chủ yếu giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhả servlet thread trong khi Callable chạy ở executor"
+            explanation: "Đúng: khi controller trả về `Callable<T>`, Spring MVC dùng Servlet AsyncContext giải phóng ngay servlet container thread để phục vụ request khác, giao `Callable` cho `AsyncTaskExecutor` chạy nền và dispatch lại kết quả khi xong."
+          - id: "B"
+            answer: "Tự đổi toàn bộ ứng dụng MVC thành Reactive Streams"
+            explanation: "Sai: `Callable<T>` vẫn hoạt động trên kiến trúc Servlet 3.0+ async của Spring MVC chứ không chuyển ứng dụng sang Reactor/WebFlux."
+          - id: "C"
+            answer: "Giữ servlet thread chờ hết Callable rồi mới trả"
+            explanation: "Sai: mục đích của async MVC chính là KHÔNG giữ servlet container thread bị chặn trong lúc chờ tác vụ chậm hoàn thành."
+          - id: "D"
+            answer: "Bỏ cơ chế Servlet async dispatch khi có Callable"
+            explanation: "Sai: ngược lại, Spring MVC dựa vào chính cơ chế async dispatch của Servlet container để ghi kết quả của `Callable` ra HTTP response sau khi tác vụ kết thúc."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu kết quả MVC async sẽ được cung cấp từ callback bên ngoài, kiểu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ModelAndView` gửi kết quả async qua HTTP streaming"
+            explanation: "Sai: `ModelAndView` là kiểu đồng bộ để render view template, không có phương thức hoàn thành từ một callback bất đồng bộ bên ngoài."
+          - id: "B"
+            answer: "`DeferredResult<T>` được complete từ callback sau đó"
+            explanation: "Đúng: `DeferredResult<T>` cho phép controller trả về ngay lập tức và giải phóng servlet thread; sau này một thread bất kỳ (từ JMS listener, Kafka consumer, event callback) chỉ cần gọi `deferredResult.setResult(...)` hoặc `setErrorResult(...)`."
+          - id: "C"
+            answer: "`ResponseEntity<T>` tự mở async task sau khi trả về"
+            explanation: "Sai: `ResponseEntity<T>` đại diện cho dữ liệu phản hồi đã hoàn chỉnh tại thời điểm controller trả về, không thể đợi callback hoàn tất sau đó."
+          - id: "D"
+            answer: "`Callable<T>` chỉ tính kết quả trong tác vụ executor"
+            explanation: "Sai: `Callable<T>` do Spring tự nộp vào `TaskExecutor` nội bộ để chạy ngay, không phù hợp khi kết quả đến từ một sự kiện hoặc callback bên ngoài (như queue message hoặc timer)."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Muốn đặt timeout riêng cho một tác vụ async MVC dùng `Callable`, wrapper nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ResponseBodyEmitter` cấu hình timeout cho stream"
+            explanation: "Sai: `ResponseBodyEmitter` dùng để gửi nhiều phần dữ liệu streaming (nhiều object) qua một HTTP response, không phải wrapper cho một `Callable<T>` đơn trị."
+          - id: "B"
+            answer: "`WebAsyncTask<T>` đặt timeout cho Callable"
+            explanation: "Đúng: `new WebAsyncTask<>(timeoutMs, executor, callable)` bọc lấy `Callable<T>` để cấu hình timeout riêng, chọn `AsyncTaskExecutor` cụ thể và gắn callback `onTimeout`/`onCompletion` cho từng endpoint."
+          - id: "C"
+            answer: "`DeferredResult<T>` cấp timeout cho Callable task"
+            explanation: "Sai: `DeferredResult` có constructor nhận timeout cho mẫu callback bên ngoài, chứ không phải wrapper nhận `Callable<T>` để Spring chạy trên executor."
+          - id: "D"
+            answer: "`SseEmitter` cấu hình timeout cho SSE stream"
+            explanation: "Sai: `SseEmitter` là lớp con của `ResponseBodyEmitter` chuyên cho Server-Sent Events, không bọc `Callable<T>`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Server chỉ cần đẩy luồng sự kiện văn bản một chiều qua HTTP tới trình duyệt, Spring MVC có gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SseEmitter` hỗ trợ stream server-sent events"
+            explanation: "Đúng: `SseEmitter` trong Spring MVC phát từng sự kiện định dạng `text/event-stream` (`SseEmitter.event().id(...).name(...).data(...)`) một chiều từ server xuống trình duyệt qua kết nối HTTP kéo dài."
+          - id: "B"
+            answer: "`WebSocketHandler` cung cấp kênh WebSocket hai chiều"
+            explanation: "Sai: `WebSocketHandler` dùng giao thức WebSocket song công hai chiều (full-duplex) chứ không phải HTTP SSE một chiều."
+          - id: "C"
+            answer: "`DeferredResult` hoàn thành một response khi sẵn sàng"
+            explanation: "Sai: `DeferredResult` chỉ trả về đúng một giá trị kết thúc cho toàn bộ response rồi đóng, không stream nhiều sự kiện liên tục."
+          - id: "D"
+            answer: "`ResponseEntity` tạo một response body thông thường"
+            explanation: "Sai: `ResponseEntity` trả về một phản hồi HTTP đơn lẻ hoàn chỉnh, không đẩy chuỗi sự kiện SSE theo thời gian thực."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong Spring WebFlux, kiểu Reactor nào biểu diễn bất đồng bộ 0 hoặc 1 phần tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ResponseEntity<T>` bao kết quả HTTP đồng bộ"
+            explanation: "Sai: `ResponseEntity<T>` chỉ là vỏ bọc chứa HTTP status, header và body; bản thân nó không phải Reactive Streams `Publisher` (dù có thể dùng `Mono<ResponseEntity<T>>`)."
+          - id: "B"
+            answer: "`DeferredResult<T>` nhận kết quả async của MVC"
+            explanation: "Sai: `DeferredResult<T>` là lớp dành cho Servlet async trong Spring MVC, không phải kiểu Reactor trong WebFlux."
+          - id: "C"
+            answer: "`Flux<T>` có thể phát một chuỗi nhiều giá trị"
+            explanation: "Sai: `Flux<T>` biểu diễn luồng có thể phát từ 0 đến N phần tử, không giới hạn ở 0 hoặc 1 phần tử."
+          - id: "D"
+            answer: "`Mono<T>` là publisher phát tối đa một giá trị"
+            explanation: "Đúng: `reactor.core.publisher.Mono<T>` là `Publisher` của Project Reactor phát 0 hoặc 1 phần tử rồi hoàn thành (hoặc phát lỗi), thường dùng cho lời gọi CRUD đơn lẻ hay kết quả một đối tượng trong WebFlux."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong Spring WebFlux, kiểu Reactor nào biểu diễn bất đồng bộ 0 đến N phần tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ModelAndView` gắn model và view cho MVC"
+            explanation: "Sai: `ModelAndView` là cấu trúc đồng bộ của Spring MVC để chọn view template, không phải reactive publisher."
+          - id: "B"
+            answer: "`Flux<T>` phát chuỗi nhiều phần tử bất đồng bộ"
+            explanation: "Đúng: `reactor.core.publisher.Flux<T>` đại diện cho một luồng reactive phát từ 0 đến N (hoặc vô hạn) phần tử kèm cơ chế backpressure trước khi kết thúc."
+          - id: "C"
+            answer: "`Mono<T>` phát tối đa một phần tử hoặc hoàn thành"
+            explanation: "Sai: `Mono<T>` chỉ phát tối đa một phần tử duy nhất chứ không phát chuỗi nhiều phần tử 0..N."
+          - id: "D"
+            answer: "`Callable<T>` dùng để trả một giá trị khi thực thi"
+            explanation: "Sai: `Callable<T>` là interface chuẩn của Java trả về đúng một giá trị đồng bộ khi chạy trên thread executor, không phải luồng 0..N của Reactor."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong Reactive Streams, cơ chế nào cho subscriber kiểm soát lượng dữ liệu nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Publisher đẩy dữ liệu không phụ thuộc subscriber"
+            explanation: "Sai: đẩy dữ liệu không kiểm soát (unbounded push) sẽ làm tràn bộ đệm của consumer chậm; Reactive Streams giải quyết điều này bằng backpressure."
+          - id: "B"
+            answer: "Subscriber chỉ đổi TCP buffer size để giới hạn"
+            explanation: "Sai: điều chỉnh bộ đệm socket TCP ở tầng mạng không phải hợp đồng backpressure của Reactive Streams ở tầng ứng dụng."
+          - id: "C"
+            answer: "HTTP response status quyết định batch size"
+            explanation: "Sai: mã trạng thái HTTP không điều phối số lượng phần tử phát trong một `Subscription` Reactive Streams."
+          - id: "D"
+            answer: "Backpressure dùng tín hiệu demand/request(n)"
+            explanation: "Đúng: qua `Subscription.request(n)`, subscriber chủ động báo cho publisher biết mình sẵn sàng xử lý thêm tối đa `n` phần tử, ngăn tình trạng producer áp đảo consumer."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi phải dùng thư viện blocking I/O bên trong WebFlux, cách tránh chặn event-loop nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Schedulers.parallel()` cho blocking I/O dài"
+            explanation: "Sai: `Schedulers.parallel()` có số thread cố định bằng số lõi CPU và được thiết kế cho tác vụ tính toán nhanh, không chặn; đưa blocking I/O lên đó sẽ làm treo toàn bộ scheduler."
+          - id: "B"
+            answer: "Gọi `block()` trong handler rồi tăng event-loop threads"
+            explanation: "Sai: gọi `.block()` trên Netty event-loop vẫn gây nghẽn (hoặc ném ngoại lệ kiểm tra non-blocking thread), đi ngược lại hoàn toàn kiến trúc WebFlux."
+          - id: "C"
+            answer: "Giữ blocking call trên event-loop của Netty server"
+            explanation: "Sai: Netty event-loop dùng rất ít thread phục vụ toàn bộ I/O mạng; giữ lời gọi blocking trên đó sẽ khiến mọi request khác bị đứng theo."
+          - id: "D"
+            answer: "Đưa bước blocking sang `Schedulers.boundedElastic()`"
+            explanation: "Đúng: bọc tác vụ blocking trong `Mono.fromCallable(...)` và chuyển sang `subscribeOn(Schedulers.boundedElastic())` cách ly thao tác I/O chặn trên một pool thread đàn hồi có giới hạn, giữ nguyên Netty event-loop thông thoáng."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "WebClient, HTTP Service Client, WebSocket và Kiểm thử"
+    questions:
+      - index: 0
+        question: "WebClient GET `/users/42` trả JSON User; pipeline nào phù hợp để nhận `Mono<User>`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`get().uri(\"/users/42\").retrieve().bodyToMono(User.class)`"
+            explanation: "Đúng: gọi `retrieve()` để nhận `ResponseSpec` (tự động ánh xạ 4xx/5xx thành `WebClientResponseException`) và `.bodyToMono(User.class)` để giải mã JSON thành `Mono<User>`."
+          - id: "B"
+            answer: "`get().uri(\"/users/42\").retrieve().bodyToMono(String.class)`"
+            explanation: "Sai: lệnh này trả về `Mono<String>` chứa chuỗi JSON thô thay vì `Mono<User>` đã deserialize."
+          - id: "C"
+            answer: "`get().uri(\"/users/42\").retrieve().bodyToFlux(User.class)`"
+            explanation: "Sai: `bodyToFlux(User.class)` trả về kiểu `Flux<User>` dùng cho luồng nhiều phần tử (như mảng JSON hoặc NDJSON/SSE), không phải `Mono<User>`."
+          - id: "D"
+            answer: "`get().uri(\"/users/42\").retrieve().toEntityList(User.class)`"
+            explanation: "Sai: `toEntityList(User.class)` trả về `Mono<ResponseEntity<List<User>>>`, không khớp kiểu `Mono<User>`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn WebClient chuyển HTTP 404 thành domain error tùy biến trong luồng `retrieve`, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ResponseSpec.onStatus(...)` ánh xạ status sang lỗi"
+            explanation: "Đúng: `retrieve().onStatus(status -> status == HttpStatus.NOT_FOUND, resp -> ...)` (hoặc `HttpStatusCode::is4xxClientError`) cho phép đọc `ClientResponse` và trả về `Mono.error(new UserNotFoundException(...))`."
+          - id: "B"
+            answer: "`RequestHeadersSpec.accept(...)` đổi response status"
+            explanation: "Sai: `.accept(...)` chỉ thiết lập header `Accept` gửi đi trong request, không xử lý hay ánh xạ status lỗi nhận về."
+          - id: "C"
+            answer: "`RequestBodySpec.contentType(...)` đọc lỗi từ body"
+            explanation: "Sai: `.contentType(...)` chỉ khai báo header `Content-Type` của request body gửi đi."
+          - id: "D"
+            answer: "`ClientResponse.cookies()` tự ném domain exception"
+            explanation: "Sai: `ClientResponse.cookies()` chỉ trả về bản đồ cookie từ HTTP response, không xử lý mã lỗi HTTP."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Nếu cần phân nhánh logic đọc body theo HTTP status của WebClient response, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `bodyToMono` đọc headers như HTTP body"
+            explanation: "Sai: `bodyToMono` chỉ giải mã phần body của response và không cung cấp trực tiếp `ClientResponse` để phân nhánh đọc body theo status code."
+          - id: "B"
+            answer: "Dùng `exchangeToMono` để xử lý `ClientResponse`"
+            explanation: "Đúng: `exchangeToMono(response -> ...)` trao trực tiếp `ClientResponse` để kiểm tra `response.statusCode()`, đọc header và rẽ nhánh gọi `response.bodyToMono(...)` hoặc `createException()` (đồng thời đảm bảo giải phóng body an toàn)."
+          - id: "C"
+            answer: "Dùng `defaultHeader` để đổi status của HTTP response"
+            explanation: "Sai: `defaultHeader` trên `WebClient.Builder` chỉ thêm header mặc định cho các request gửi đi."
+          - id: "D"
+            answer: "Dùng `retrieve()` rồi bỏ qua các status của response"
+            explanation: "Sai: `retrieve()` mặc định ném exception với 4xx/5xx chứ không bỏ qua status để phân nhánh đọc các kiểu body thành công khác nhau."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với Spring HTTP Service Client, factory nào tạo proxy từ interface khai báo HTTP method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HttpServiceProxyFactory` tạo proxy từ HTTP interface"
+            explanation: "Đúng: `HttpServiceProxyFactory.builderFor(adapter).build().createClient(MyApi.class)` phân tích các interface chứa `@HttpExchange`/`@GetExchange` và tạo proxy thực thi qua `WebClient`, `RestClient` hoặc `RestTemplate`."
+          - id: "B"
+            answer: "`RestControllerAdvice` tạo proxy từ HTTP exchange annotations"
+            explanation: "Sai: `@RestControllerAdvice` dùng để bắt ngoại lệ toàn cục ở phía server MVC, không phải factory tạo HTTP client proxy."
+          - id: "C"
+            answer: "`HandlerMapping` tạo proxy từ REST service interface"
+            explanation: "Sai: `HandlerMapping` thuộc phía server Spring MVC/WebFlux để ánh xạ request đến tới controller handler."
+          - id: "D"
+            answer: "`HandlerAdapter` tạo proxy từ REST service interface"
+            explanation: "Sai: `HandlerAdapter` là thành phần phía server thực thi handler của `DispatcherServlet`/`DispatcherHandler`, không tạo HTTP client proxy."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong một HTTP Service Client interface, annotation nào ánh xạ method đến GET `/orders/{id}`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@GetMapping(\"/orders/{id}\")` cho handler server MVC"
+            explanation: "Sai: `@GetMapping` dành cho controller ở phía server; trên HTTP Service Client interface (Spring Framework 6), các annotation khai báo thuộc nhóm `@HttpExchange`."
+          - id: "B"
+            answer: "`@RequestBody(\"/orders/{id}\")` lấy response body"
+            explanation: "Sai: `@RequestBody` gắn ở tham số để biểu diễn payload body (và cũng không nhận đường dẫn URL)."
+          - id: "C"
+            answer: "`@GetExchange(\"/orders/{id}\")` khai báo GET request"
+            explanation: "Đúng: `@GetExchange('/orders/{id}')` là composed annotation của `@HttpExchange(method = 'GET')` dùng trong HTTP interface để khai báo gọi `GET` tới endpoint đích."
+          - id: "D"
+            answer: "`@MessageMapping(\"/orders/{id}\")` cho STOMP broker"
+            explanation: "Sai: `@MessageMapping` dùng cho định tuyến thông điệp STOMP/WebSocket phía server, không dùng cho HTTP Service Client."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Muốn HTTP Service Client sử dụng `WebClient` để thực thi HTTP, adapter nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`WebClientAdapter` kết nối HTTP proxy với WebClient"
+            explanation: "Đúng: `WebClientAdapter.create(webClient)` triển khai `HttpExchangeAdapter`/`ReactorHttpExchangeAdapter`, làm cầu nối để `HttpServiceProxyFactory` gửi request qua instance `WebClient` đã cấu hình."
+          - id: "B"
+            answer: "`HttpMessageConverter` thay HTTP client transport"
+            explanation: "Sai: `HttpMessageConverter` chỉ chuyển đổi payload trong Spring MVC, không phải adapter kết nối `WebClient` vào `HttpServiceProxyFactory`."
+          - id: "C"
+            answer: "`WebSocketHandlerAdapter` chuyển HTTP calls thành WS"
+            explanation: "Sai: `WebSocketHandlerAdapter` phục vụ kết nối WebSocket ở phía server WebFlux, không liên quan đến `HttpServiceProxyFactory`."
+          - id: "D"
+            answer: "`ReactorClientHttpConnector` làm controller argument resolver"
+            explanation: "Sai: `ReactorClientHttpConnector` là tầng kết nối Netty bên dưới `WebClient`, không phải adapter đưa vào `HttpServiceProxyFactory`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Với endpoint WebSocket thuần, interface nào xử lý message và lifecycle của session?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HandlerMethodArgumentResolver` nhận các WS sessions"
+            explanation: "Sai: `HandlerMethodArgumentResolver` dùng để giải quyết tham số của HTTP MVC controller method, không xử lý frame hay vòng đời WebSocket."
+          - id: "B"
+            answer: "`WebSocketHandler` xử lý message và session callbacks"
+            explanation: "Đúng: triển khai `WebSocketHandler` (ở Spring MVC hay WebFlux) cung cấp các callback như `afterConnectionEstablished`, `handleMessage`/`handle`, `handleTransportError` và `afterConnectionClosed` để quản lý toàn bộ phiên WebSocket."
+          - id: "C"
+            answer: "`HandlerInterceptor` nhận frames từ WebSocket session"
+            explanation: "Sai: `HandlerInterceptor` chỉ chạy trên HTTP request MVC thông thường, không nhận từng khung dữ liệu WebSocket sau khi handshake nâng cấp giao thức xong."
+          - id: "D"
+            answer: "`HttpMessageConverter` phân phối WebSocket frames"
+            explanation: "Sai: `HttpMessageConverter` chỉ đọc/ghi HTTP body trong các controller REST/MVC, không xử lý WebSocket frame."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi dùng Spring STOMP messaging qua WebSocket, annotation nào nhận message ở destination ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@GetMapping(\"/chat.send\")` ánh xạ STOMP message"
+            explanation: "Sai: `@GetMapping` chỉ ánh xạ HTTP `GET` request trong Spring MVC/WebFlux, không xử lý STOMP frame gửi qua WebSocket."
+          - id: "B"
+            answer: "`@RequestBody(\"/chat.send\")` ánh xạ STOMP message"
+            explanation: "Sai: `@RequestBody` chỉ đánh dấu tham số body HTTP chứ không khai báo routing destination cho STOMP."
+          - id: "C"
+            answer: "`@MessageMapping(\"/chat.send\")` nhận STOMP message"
+            explanation: "Đúng: trong `@Controller` dùng Spring WebSocket/STOMP, `@MessageMapping('/chat.send')` tiếp nhận các STOMP `SEND` message từ client gửi tới destination có tiền tố ứng dụng (ví dụ `/app/chat.send`)."
+          - id: "D"
+            answer: "`@ResponseStatus(\"/chat.send\")` ánh xạ STOMP message"
+            explanation: "Sai: `@ResponseStatus` chỉ đặt HTTP status code cho MVC handler hoặc exception, không liên quan đến STOMP messaging."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Muốn test Spring MVC và WebFlux controller không dùng HTTP server thật, chọn cặp công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SseEmitter` cho MVC và `WebSocketHandler` cho WebFlux"
+            explanation: "Sai: `SseEmitter` và `WebSocketHandler` là các API sản xuất (streaming/WebSocket) trong ứng dụng, không phải công cụ mô phỏng gọi request kiểm thử."
+          - id: "B"
+            answer: "`HttpServiceProxyFactory` cho MVC và `ModelAndView` cho WebFlux"
+            explanation: "Sai: `HttpServiceProxyFactory` là declarative HTTP client và `ModelAndView` là kết quả view của MVC, không phải cặp test harness in-memory cho MVC/WebFlux."
+          - id: "C"
+            answer: "`MockMvc` cho MVC và `WebTestClient` bind WebFlux context"
+            explanation: "Đúng: `MockMvc` chạy trực tiếp qua `DispatcherServlet` in-memory cho Spring MVC, còn `WebTestClient.bindToApplicationContext(...)` (hoặc `bindToController(...)`) kiểm thử pipeline WebFlux hoàn chỉnh mà không cần mở cổng mạng hay khởi động server thật."
+          - id: "D"
+            answer: "`WebClient` cho MVC và `RestTemplate` cho WebFlux"
+            explanation: "Sai: cả `WebClient` và `RestTemplate` đều là HTTP client dùng để gửi request mạng tới server đang chạy (khi test mới cần port thật hoặc MockWebServer), không phải công cụ kiểm thử controller không cần HTTP server."
+        correctAnswerId: "C"

@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "EmbeddingModel, Document và ghi vào VectorStore"
+    questions:
+      - index: 0
+        question: "Embedding văn bản phục vụ tìm kiếm ngữ nghĩa nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biểu diễn nội dung thành ID để nối nhiều bảng dữ liệu."
+            explanation: "Sai vì ID chỉ là khóa định danh rời rạc dùng cho phép JOIN quan hệ, không mã hóa được mức độ tương đồng ngữ nghĩa giữa hai đoạn văn bản."
+          - id: "B"
+            answer: "Biểu diễn nội dung thành vector để so sánh ý nghĩa."
+            explanation: "Đúng vì embedding ánh xạ văn bản sang vector số thực trong không gian nhiều chiều, nơi các nội dung gần nghĩa có khoảng cách gần nhau."
+          - id: "C"
+            answer: "Biểu diễn nội dung thành token để tìm nguyên văn."
+            explanation: "Sai vì tách token chỉ phục vụ lập chỉ mục từ khóa hoặc cấp đầu vào cho mô hình ngôn ngữ, không tạo ra biểu diễn ngữ nghĩa liên tục."
+          - id: "D"
+            answer: "Biểu diễn nội dung thành schema để kiểm kiểu."
+            explanation: "Sai vì schema dùng để ràng buộc cấu trúc và kiểu dữ liệu của bản ghi, không phải phép biến đổi ngữ nghĩa phục vụ truy xuất tương đồng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong Spring AI, `EmbeddingModel` đảm nhận nhiệm vụ chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo vector số biểu diễn nội dung được cung cấp."
+            explanation: "Đúng vì EmbeddingModel là giao diện chuẩn của Spring AI nhận văn bản hoặc EmbeddingRequest và trả về vector embedding tương ứng."
+          - id: "B"
+            answer: "Sắp xếp các kết quả từ bộ lọc metadata riêng."
+            explanation: "Sai vì lọc theo metadata và sắp xếp kết quả tương đồng thuộc trách nhiệm của VectorStore khi thực thi SearchRequest."
+          - id: "C"
+            answer: "Đánh chỉ mục HNSW cho bảng PostgreSQL đang dùng."
+            explanation: "Sai vì tạo và duy trì chỉ mục HNSW là công việc của PGvector trong PostgreSQL, không phải chức năng của EmbeddingModel."
+          - id: "D"
+            answer: "Tự gộp các đoạn tài liệu trước khi lưu database."
+            explanation: "Sai vì xử lý chia tách hoặc biến đổi tài liệu trước khi lưu là vai trò của các DocumentTransformer như TokenTextSplitter."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi ghi embedding vào cột `vector(n)` của PGvector, điều gì cần khớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số chiều embedding phải tương thích với giá trị n."
+            explanation: "Đúng vì kiểu vector(n) trong PGvector ràng buộc cố định số phần tử của mỗi vector; nếu EmbeddingModel sinh vector khác n chiều thì câu lệnh ghi sẽ lỗi."
+          - id: "B"
+            answer: "Số trường metadata phải khớp số chiều của cột."
+            explanation: "Sai vì metadata được lưu ở cột riêng (thường là JSON/JSONB), hoàn toàn độc lập với số chiều n của cột vector."
+          - id: "C"
+            answer: "Số kết quả topK phải bằng số chiều của vector."
+            explanation: "Sai vì topK là số lượng tài liệu muốn lấy khi truy vấn, không liên quan đến kích thước cố định n của embedding."
+          - id: "D"
+            answer: "Số token của văn bản phải đúng bằng số chiều của cột."
+            explanation: "Sai vì văn bản dài hay ngắn với số token khác nhau vẫn được EmbeddingModel chiếu về cùng một vector có đúng n chiều cố định."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Muốn so sánh vector truy vấn và tài liệu một cách hợp lệ, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng hai tokenizer bất kỳ miễn là chunk đủ ngắn."
+            explanation: "Sai vì hai mô hình khác nhau tạo ra hai không gian vector không tương thích; việc chỉ thay đổi tokenizer hay rút ngắn chunk không làm vector khớp trục tọa độ."
+          - id: "B"
+            answer: "Dùng hai kho vector khác nhau nhưng chung tên bảng."
+            explanation: "Sai vì tên bảng hay loại kho lưu trữ không quyết định tính tương thích hình học của vector nếu các vector được sinh từ mô hình khác nhau."
+          - id: "C"
+            answer: "Dùng hai mô hình khác nhau nhưng cùng tên trường."
+            explanation: "Sai vì hai mô hình embedding khác nhau có trọng số và không gian ngữ nghĩa riêng nên không thể đo tương đồng trực tiếp dù dùng chung tên cột."
+          - id: "D"
+            answer: "Dùng mô hình embedding tương thích cho hai phía."
+            explanation: "Đúng vì vector truy vấn và vector tài liệu phải được tạo từ cùng một không gian biểu diễn (cùng mô hình và phiên bản embedding tương thích) mới đo khoảng cách có ý nghĩa."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Đối tượng `Document` trong Spring AI thường giúp lưu thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu toàn bộ câu trả lời do LLM tạo ra trước đó."
+            explanation: "Sai vì câu trả lời từ mô hình sinh thường nằm trong ChatResponse hoặc Generation, còn Document đại diện cho mảnh dữ liệu nguồn dùng để lập chỉ mục và truy xuất."
+          - id: "B"
+            answer: "Nội dung tài liệu cùng metadata phục vụ truy xuất."
+            explanation: "Đúng vì Document trong Spring AI đóng gói ID, nội dung văn bản (text/content) và bản đồ metadata đi kèm để phục vụ lọc và dẫn nguồn khi truy xuất."
+          - id: "C"
+            answer: "Chỉ vector đã chuẩn hóa, không giữ nội dung tài liệu nguồn."
+            explanation: "Sai vì VectorStore cần giữ lại nội dung text trong Document để trả về làm ngữ cảnh cho bước tạo câu trả lời hoặc hiển thị cho người dùng."
+          - id: "D"
+            answer: "Chỉ định cấu hình mạng của embedding provider."
+            explanation: "Sai vì thông số endpoint, API key hay timeout được cấu hình qua properties hoặc client options chứ không lưu trong từng đối tượng Document."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi gọi `VectorStore.add(List<Document>)`, thao tác dự kiến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển tất cả tài liệu thành SQL bảng thông thường."
+            explanation: "Sai vì VectorStore không chỉ ghi văn bản thô vào bảng quan hệ thông thường mà phải tính toán và lưu kèm biểu diễn vector phục vụ tìm tương đồng."
+          - id: "B"
+            answer: "Chỉ đo độ trễ của mỗi tài liệu mà không ghi gì."
+            explanation: "Sai vì add(List<Document>) là thao tác ghi dữ liệu (ingest) vào kho vector chứ không phải hàm benchmark đo độ trễ."
+          - id: "C"
+            answer: "Chỉ tìm các chunk đã lưu gần nội dung đầu vào."
+            explanation: "Sai vì thao tác tìm kiếm các chunk gần nhất là nhiệm vụ của phương thức similaritySearch, không phải add."
+          - id: "D"
+            answer: "Tạo embedding và lưu các tài liệu vào vector store."
+            explanation: "Đúng vì VectorStore sử dụng EmbeddingModel đã cấu hình để chuyển nội dung từng Document thành vector rồi lưu cả nội dung, metadata và vector vào kho đích."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Tìm kiếm ngữ nghĩa, topK và độ tương đồng"
+    questions:
+      - index: 0
+        question: "Trong Spring AI, `similaritySearch` thường trả về dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các row sắp theo ID tạo mới trong PostgreSQL."
+            explanation: "Sai vì thứ tự trả về của similaritySearch dựa trên mức độ gần về vector so với truy vấn chứ không sắp xếp theo ID chèn vào bảng."
+          - id: "B"
+            answer: "Các bảng index gần nhất với connection hiện tại."
+            explanation: "Sai vì similaritySearch truy xuất dữ liệu tài liệu bên trong store, không trả về danh sách bảng hay cấu trúc chỉ mục cơ sở dữ liệu."
+          - id: "C"
+            answer: "Các `Document` phù hợp với truy vấn ngữ nghĩa."
+            explanation: "Đúng vì similaritySearch trả về List<Document> gồm các đoạn tài liệu có độ tương đồng vector cao nhất (và thỏa filter/ngưỡng nếu có) kèm nội dung và metadata."
+          - id: "D"
+            answer: "Các đoạn raw có số ký tự bằng văn bản truy vấn."
+            explanation: "Sai vì tìm kiếm vector so khớp dựa trên khoảng cách ngữ nghĩa trong không gian embedding, hoàn toàn không đối chiếu độ dài ký tự."
+        correctAnswerId: "C"
+      - index: 1
+        question: "`topK` trong yêu cầu tìm kiếm vector dùng để điều chỉnh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số kết quả gần nhất tối đa cần trả về cho client."
+            explanation: "Đúng vì topK giới hạn số lượng Document tương đồng nhất mà VectorStore trả về cho một SearchRequest (có thể ít hơn nếu bộ lọc hoặc ngưỡng loại bớt)."
+          - id: "B"
+            answer: "Số lần thử lại khi model embedding timeout."
+            explanation: "Sai vì số lần retry khi gọi API embedding được cấu hình ở tầng HTTP client hoặc Spring Retry, không phải tham số topK của SearchRequest."
+          - id: "C"
+            answer: "Số chiều của embedding được sinh cho truy vấn."
+            explanation: "Sai vì số chiều vector do EmbeddingModel quy định, không thể thay đổi bằng tham số topK lúc truy vấn."
+          - id: "D"
+            answer: "Số lượng connection database được mở đồng thời."
+            explanation: "Sai vì cấu hình pool kết nối database (như HikariCP) quản lý số lượng connection, hoàn toàn tách biệt với topK."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tăng ngưỡng similarity trong một truy vấn có thể gây hệ quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ít kết quả qua ngưỡng hơn, nhưng tập kết quả sát hơn."
+            explanation: "Đúng vì similarityThreshold càng cao thì bộ lọc càng khắt khe, loại bỏ các đoạn ít liên quan hơn và có thể trả về ít hơn topK kết quả."
+          - id: "B"
+            answer: "Ép PGvector luôn trả về đúng topK kể cả điểm rất thấp."
+            explanation: "Sai vì ngưỡng similarity đóng vai trò bộ lọc chặn dưới; các kết quả có điểm thấp hơn ngưỡng sẽ bị loại bỏ chứ không được giữ lại cho đủ topK."
+          - id: "C"
+            answer: "Giảm thời gian tạo embedding cho các văn bản dài hơn."
+            explanation: "Sai vì embedding cho câu truy vấn đã được tính trước khi áp dụng ngưỡng lọc điểm tương đồng trên tập ứng viên."
+          - id: "D"
+            answer: "Tăng tự động số chiều vector của mọi Document đã lưu."
+            explanation: "Sai vì ngưỡng similarity là tham số lọc lúc đọc, không làm thay đổi dữ liệu hay số chiều vector đã lưu trữ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi so sánh điểm truy xuất giữa hai VectorStore khác metric, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần đổi `topK` để mọi score trở thành đồng nhất."
+            explanation: "Sai vì topK chỉ giới hạn số lượng bản ghi trả về, không làm thay đổi công thức tính điểm hay thang đo giữa các metric."
+          - id: "B"
+            answer: "Không nên so trực tiếp score nếu thang đo khác nhau."
+            explanation: "Đúng vì các metric như cosine similarity, inner product hay L2 distance có miền giá trị và chiều tăng giảm khác nhau nên không thể đem so sánh số thô trực tiếp."
+          - id: "C"
+            answer: "Có thể coi mọi distance nhỏ đều là similarity lớn."
+            explanation: "Sai vì một số metric trả về giá trị similarity (càng lớn càng giống) trong khi metric khác trả về distance (càng nhỏ càng gần), và inner product còn phụ thuộc độ dài vector."
+          - id: "D"
+            answer: "Có thể dùng chung threshold dù metric và chuẩn hóa đổi."
+            explanation: "Sai vì ngưỡng lọc phụ thuộc chặt chẽ vào công thức khoảng cách và việc vector có được chuẩn hóa hay không; dùng chung threshold sẽ gây lọc sai."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với cosine similarity giữa hai vector khác không, đặc điểm nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo sai khác từng tọa độ như khoảng cách Euclid."
+            explanation: "Sai vì khoảng cách Euclid (L2) đo độ dài đoạn thẳng giữa hai điểm trong không gian, còn cosine similarity tính cosin của góc giữa hai vector."
+          - id: "B"
+            answer: "Chỉ kiểm tra số chiều bằng nhau mà không xét giá trị."
+            explanation: "Sai vì công thức cosine similarity lấy tích vô hướng chia cho tích chuẩn của hai vector nên phụ thuộc trực tiếp vào giá trị từng thành phần."
+          - id: "C"
+            answer: "Ưu tiên tuyệt đối vector có độ dài Euclid lớn nhất."
+            explanation: "Sai vì phép chia cho tích độ lớn hai vector trong cosine similarity đã loại bỏ ảnh hưởng của độ dài vector; inner product chưa chuẩn hóa mới bị chi phối bởi độ dài."
+          - id: "D"
+            answer: "Đo độ gần hướng của vector, không phụ thuộc độ lớn."
+            explanation: "Đúng vì cosine similarity phản ánh góc lệch giữa hai vector trong khoảng [-1, 1], giữ nguyên giá trị khi nhân một vector với hằng số dương."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Điểm mạnh của tìm kiếm ngữ nghĩa so với dò từ khóa thuần là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tìm tài liệu có đúng độ dài như truy vấn đầu vào."
+            explanation: "Sai vì tìm kiếm ngữ nghĩa không tìm dựa trên độ dài chuỗi mà dựa trên ý nghĩa được mã hóa trong vector."
+          - id: "B"
+            answer: "Phụ thuộc vào việc trùng chuỗi ký tự với câu hỏi."
+            explanation: "Sai vì phụ thuộc vào trùng khớp chuỗi ký tự chính xác là hạn chế của tìm kiếm từ khóa truyền thống, không phải điểm mạnh của tìm kiếm ngữ nghĩa."
+          - id: "C"
+            answer: "Đòi hỏi các từ xuất hiện cùng vị trí trong từng câu."
+            explanation: "Sai vì embedding nắm bắt ngữ cảnh tổng thể của đoạn văn nên không yêu cầu vị trí từ ngữ phải trùng khớp cứng nhắc."
+          - id: "D"
+            answer: "Có thể tìm tài liệu đồng nghĩa dù ít từ trùng khớp."
+            explanation: "Đúng vì các từ hoặc cách diễn đạt đồng nghĩa thường nằm gần nhau trong không gian embedding, giúp truy xuất được tài liệu liên quan dù từ khóa khác nhau."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Chunking tài liệu và lọc Metadata"
+    questions:
+      - index: 0
+        question: "Nếu chunk quá nhỏ khi lập chỉ mục văn bản, rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiếu bối cảnh để xác định nội dung câu trả lời."
+            explanation: "Đúng vì chia đoạn quá vụn làm cắt rời chủ ngữ, điều kiện hoặc câu giải thích liền kề, khiến kết quả truy xuất không đủ ngữ cảnh để trả lời chính xác."
+          - id: "B"
+            answer: "Buộc PGvector dùng index chính thay vì index phụ."
+            explanation: "Sai vì kích thước nội dung văn bản của chunk không làm thay đổi cấu trúc chỉ mục chính hay chỉ mục vector trong PostgreSQL."
+          - id: "C"
+            answer: "Tăng số chiều embedding dù không đổi mô hình."
+            explanation: "Sai vì mô hình embedding luôn sinh vector có số chiều cố định bất kể kích thước đoạn văn đầu vào nhỏ hay lớn."
+          - id: "D"
+            answer: "Ép mọi lần tìm kiếm phải quét tuần tự toàn bảng."
+            explanation: "Sai vì việc có dùng được chỉ mục ANN hay phải quét tuần tự phụ thuộc vào chỉ mục đã tạo, cấu hình planner và bộ lọc, không phải do chunk ngắn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu chunk quá dài và chứa nhiều chủ đề, hệ quả nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Embedding tự thay đổi số chiều theo số lượng câu."
+            explanation: "Sai vì số chiều đầu ra của EmbeddingModel là hằng số theo kiến trúc mô hình, không tăng theo số lượng câu trong chunk."
+          - id: "B"
+            answer: "PGvector không thể lưu các vector được chuẩn hóa."
+            explanation: "Sai vì PGvector lưu được bất kỳ vector hợp lệ nào khớp số chiều, không liên quan đến độ dài văn bản gốc."
+          - id: "C"
+            answer: "Kết quả truy xuất kém tập trung vào một ý cụ thể."
+            explanation: "Đúng vì một vector duy nhất phải nén nhiều chủ đề khác nhau nên tín hiệu ngữ nghĩa cho từng ý bị pha loãng, làm giảm độ chính xác khi khớp câu hỏi hẹp."
+          - id: "D"
+            answer: "Bộ lọc metadata bị vô hiệu hóa trên các document."
+            explanation: "Sai vì bộ lọc metadata hoạt động dựa trên các cặp khóa-giá trị gắn kèm Document, hoàn toàn không bị ảnh hưởng bởi độ dài phần nội dung."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Cho phép overlap giữa các chunk nhằm cân bằng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo ra số chiều vector cao hơn cho mỗi chunk sau."
+            explanation: "Sai vì overlap chỉ lặp lại một phần văn bản ở điểm cắt, không làm thay đổi số chiều vector do EmbeddingModel tạo ra."
+          - id: "B"
+            answer: "Loại bỏ toàn bộ đoạn trùng để giảm số vector lưu."
+            explanation: "Sai vì overlap chủ động tạo phần lặp giữa hai chunk kề nhau nên sẽ làm tăng tổng lượng token và có thể tăng số chunk thay vì giảm."
+          - id: "C"
+            answer: "Đảm bảo kết quả tìm được không cần kiểm tra nguồn."
+            explanation: "Sai vì overlap chỉ hạn chế mất mạch ý tại ranh giới cắt đoạn chứ không thay thế được bước xác minh nguồn trích dẫn."
+          - id: "D"
+            answer: "Giữ bối cảnh ở ranh giới nhưng tăng lượng token."
+            explanation: "Đúng vì phần gối đầu giúp thông tin nằm vắt qua điểm cắt không bị đứt gãy ngữ nghĩa, đổi lại hệ thống tốn thêm chi phí token để lưu và nhúng phần lặp."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong xử lý tài liệu, `TokenTextSplitter` được dùng cho việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia kết quả theo nhãn do PGvector tự suy luận."
+            explanation: "Sai vì PGvector không tự suy luận nhãn phân nhóm văn bản và TokenTextSplitter chạy ở bước tiền xử lý tài liệu trước khi lưu."
+          - id: "B"
+            answer: "Chia văn bản thành các đoạn theo ngân sách token."
+            explanation: "Đúng vì TokenTextSplitter cắt các Document dài thành nhiều chunk nhỏ tuân theo giới hạn số token để vừa ngưỡng đầu vào của EmbeddingModel và cửa sổ ngữ cảnh."
+          - id: "C"
+            answer: "Chia request ra nhiều kết nối tới vector database."
+            explanation: "Sai vì việc điều phối kết nối tới cơ sở dữ liệu là nhiệm vụ của connection pool, không phải TokenTextSplitter."
+          - id: "D"
+            answer: "Chia dữ liệu thành nhiều bảng theo ID PostgreSQL."
+            explanation: "Sai vì TokenTextSplitter tách nội dung của Document thành danh sách Document con, không phân mảnh (partition) bảng PostgreSQL."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Metadata gắn với chunk hữu ích nhất cho tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay embedding bằng điểm similarity lưu sẵn."
+            explanation: "Sai vì điểm tương đồng phụ thuộc vào từng câu truy vấn lúc chạy nên không thể lưu cố định trong metadata để thay cho vector embedding."
+          - id: "B"
+            answer: "Lưu mã tài liệu và trang để dẫn nguồn và lọc kết quả."
+            explanation: "Đúng vì metadata chứa các thuộc tính có cấu trúc như documentId, source, page hoặc category giúp thu hẹp phạm vi tìm kiếm và hiển thị trích dẫn chính xác."
+          - id: "C"
+            answer: "Thay truy vấn tìm kiếm bằng mã giao dịch SQL trong kho."
+            explanation: "Sai vì metadata chỉ bổ sung thông tin mô tả và điều kiện lọc cho chunk, không thay thế logic truy vấn tương đồng vector."
+          - id: "D"
+            answer: "Ghi mật khẩu kết nối provider theo từng chunk."
+            explanation: "Sai vì lưu thông tin bí mật như mật khẩu hay API key vào metadata từng chunk gây rủi ro lộ lọt bảo mật nghiêm trọng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Bộ lọc metadata trong tìm kiếm VectorStore thường có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ trả tài liệu thỏa điều kiện thuộc tính đã chọn."
+            explanation: "Đúng vì filterExpression trong SearchRequest giới hạn không gian tìm kiếm theo các biểu thức metadata (như phòng ban, trạng thái, ngày) trước khi trả kết quả."
+          - id: "B"
+            answer: "Chuyển mọi điểm khoảng cách thành HTTP status."
+            explanation: "Sai vì filterExpression chỉ lọc tập Document hợp lệ trong truy vấn vector, không ánh xạ score sang mã trạng thái HTTP."
+          - id: "C"
+            answer: "Thay model embedding bằng bộ đếm tần suất từ."
+            explanation: "Sai vì lọc metadata kết hợp cùng tìm kiếm vector chứ không chuyển cơ chế truy xuất sang đếm tần suất từ (bag-of-words)."
+          - id: "D"
+            answer: "Tự thay schema của bảng vector theo từng truy vấn tìm kiếm."
+            explanation: "Sai vì truy vấn tìm kiếm chỉ đọc và đối chiếu điều kiện trên trường metadata sẵn có, không thực hiện lệnh thay đổi schema bảng."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong hệ thống nhiều tenant, giới hạn truy xuất vector nên triển khai ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin tham số tenant do client gửi mà không kiểm tra."
+            explanation: "Sai vì client có thể giả mạo tenantId trong request để đọc trộm dữ liệu của tenant khác (lỗ hổng Broken Access Control)."
+          - id: "B"
+            answer: "Chỉ ẩn tenant ID trong kết quả trả về cho client."
+            explanation: "Sai vì ẩn trường hiển thị không ngăn được dữ liệu của tenant khác rò rỉ vào ngữ cảnh RAG và xuất hiện trong câu trả lời sinh ra."
+          - id: "C"
+            answer: "Áp tenant filter phía server từ danh tính xác thực."
+            explanation: "Đúng vì backend phải trích xuất tenantId đáng tin cậy từ token/session đã xác thực rồi ép buộc gắn vào filterExpression của VectorStore."
+          - id: "D"
+            answer: "Chỉ dùng tên collection chung để tránh lọc truy cập."
+            explanation: "Sai vì dùng chung collection mà không lọc theo tenant sẽ trộn lẫn toàn bộ dữ liệu giữa các khách hàng."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "PGvector, chỉ mục HNSW và cập nhật dữ liệu"
+    questions:
+      - index: 0
+        question: "PGvector trong PostgreSQL cung cấp thành phần chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chức năng tự động tạo chunk từ mọi cột văn bản."
+            explanation: "Sai vì việc cắt nhỏ văn bản thành các chunk được thực hiện ở tầng ứng dụng (như Spring AI DocumentTransformer) trước khi ghi xuống PGvector."
+          - id: "B"
+            answer: "Trình chạy model embedding tích hợp bên trong SQL."
+            explanation: "Sai vì PGvector là extension lưu trữ và lập chỉ mục vector trong PostgreSQL, không chạy mô hình AI sinh embedding bên trong."
+          - id: "C"
+            answer: "Kiểu dữ liệu vector và toán tử tìm tương đồng."
+            explanation: "Đúng vì PGvector bổ sung kiểu dữ liệu vector cùng các toán tử khoảng cách (cosine, L2, inner product) và chỉ mục gần đúng (HNSW, IVFFlat) cho PostgreSQL."
+          - id: "D"
+            answer: "Thành phần thay thế toàn bộ transaction PostgreSQL."
+            explanation: "Sai vì PGvector kế thừa và chạy ngay trên cơ chế ACID và transaction sẵn có của PostgreSQL chứ không thay thế nó."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Index HNSW trong PGvector có đánh đổi kỹ thuật nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng tốc truy xuất gần đúng nhưng tốn công index."
+            explanation: "Đúng vì HNSW dựng đồ thị nhiều tầng giúp tìm kiếm ANN rất nhanh so với quét toàn bảng, nhưng đánh đổi bằng chi phí RAM, thời gian xây dựng chỉ mục và có sai số xấp xỉ."
+          - id: "B"
+            answer: "Cho kết quả chính xác tuyệt đối mà không tốn RAM."
+            explanation: "Sai vì HNSW là thuật toán tìm kiếm gần đúng (ANN) chứ không đảm bảo chính xác 100% như exact scan, đồng thời tiêu tốn đáng kể bộ nhớ khi dựng và lưu đồ thị."
+          - id: "C"
+            answer: "Đảm bảo mọi truy vấn luôn đọc đủ mọi row dữ liệu."
+            explanation: "Sai vì mục tiêu của chỉ mục HNSW là duyệt đồ thị để chỉ kiểm tra một tập con ứng viên thay vì đọc toàn bộ các row trong bảng."
+          - id: "D"
+            answer: "Bỏ nhu cầu tính embedding cho tài liệu mới chèn."
+            explanation: "Sai vì HNSW chỉ lập chỉ mục trên các vector đã có; mọi tài liệu mới vẫn phải qua EmbeddingModel để tạo vector trước khi chèn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi tăng tham số search effort của ANN index, xu hướng nào thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian tính embedding bằng model sẽ bằng không."
+            explanation: "Sai vì tham số tìm kiếm trên chỉ mục ANN (như hnsw.ef_search) chỉ tác động đến bước quét đồ thị trong database, không loại bỏ bước gọi EmbeddingModel."
+          - id: "B"
+            answer: "Recall luôn giảm ngay cả khi tài nguyên không đổi."
+            explanation: "Sai vì tăng search effort giúp mở rộng số nút/ứng viên được duyệt trong đồ thị nên recall thường tăng lên chứ không giảm."
+          - id: "C"
+            answer: "Recall có thể tốt hơn nhưng độ trễ truy vấn tăng."
+            explanation: "Đúng vì duyệt nhiều nhánh ứng viên hơn giúp giảm bỏ sót hàng xóm gần nhất (tăng recall), nhưng phải tính khoảng cách nhiều hơn nên thời gian phản hồi chậm hơn."
+          - id: "D"
+            answer: "Số chiều embedding tự tăng theo số lần truy vấn."
+            explanation: "Sai vì số chiều vector là cố định từ lúc khởi tạo cột và chọn mô hình, không biến đổi theo tham số truy vấn chỉ mục."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đổi sang embedding model tạo không gian vector khác cần xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên index hiện tại và giữ nguyên vector đã lưu."
+            explanation: "Sai vì tên chỉ mục không làm thay đổi hệ tọa độ của vector cũ; so sánh vector từ hai mô hình khác nhau sẽ cho kết quả sai lệch hoặc lỗi sai số chiều."
+          - id: "B"
+            answer: "Tính lại vector tài liệu và truy vấn bằng model mới."
+            explanation: "Đúng vì khi đổi không gian embedding, toàn bộ corpus đã lưu phải được re-embed (và cập nhật kích thước cột/index nếu đổi số chiều) để đồng bộ với vector truy vấn mới."
+          - id: "C"
+            answer: "Tăng tham số topK để dữ liệu cũ khớp với dữ liệu mới."
+            explanation: "Sai vì tăng topK chỉ lấy nhiều kết quả hơn từ một không gian so sánh đã sai lệch, không thể làm vector hai mô hình tương thích."
+          - id: "D"
+            answer: "Cập nhật metadata để tự quy đổi tọa độ vector cũ."
+            explanation: "Sai vì metadata chỉ lưu thuộc tính mô tả, không có cơ chế toán học nào tự động chuyển đổi vector giữa hai mô hình qua metadata."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi sửa nội dung tài liệu đã lập chỉ mục, cần thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi topK để tài liệu mới được truy xuất đúng."
+            explanation: "Sai vì nếu vector và văn bản trong kho chưa được cập nhật thì thay đổi topK vẫn chỉ truy xuất ra nội dung cũ đã lỗi thời."
+          - id: "B"
+            answer: "Giữ embedding cũ để điểm similarity không thay đổi."
+            explanation: "Sai vì nội dung mới có ý nghĩa khác trước; giữ embedding cũ sẽ khiến tìm kiếm ngữ nghĩa không khớp với nội dung thực tế."
+          - id: "C"
+            answer: "Cập nhật embedding và bỏ chunk cũ không còn hợp lệ."
+            explanation: "Đúng vì phải chia lại chunk nếu cần, tính embedding mới cho phần nội dung đã sửa và xóa các chunk cũ của phiên bản trước để tránh trả dữ liệu mâu thuẫn."
+          - id: "D"
+            answer: "Chỉ sửa tiêu đề Document dù body đã khác hoàn toàn."
+            explanation: "Sai vì embedding được tính từ phần nội dung chính của Document; nếu không re-embed phần body mới thì vector vẫn phản ánh nội dung cũ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi thêm lại một tài liệu nhiều lần, cách nào hạn chế tạo chunk trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát sinh ID ngẫu nhiên mới mỗi lần ingest lại."
+            explanation: "Sai vì sinh UUID ngẫu nhiên mới mỗi lần chạy sẽ khiến kho lưu trữ coi đó là bản ghi mới và chèn thêm bản sao trùng lặp."
+          - id: "B"
+            answer: "Chỉ dùng timestamp hiện tại để phân biệt mọi chunk."
+            explanation: "Sai vì dùng timestamp thay đổi theo mỗi lần chạy cũng tạo ra ID mới liên tục, không thể ghi đè lên các chunk cũ cùng nội dung."
+          - id: "C"
+            answer: "Chỉ tăng topK sau mỗi lần ingest cùng tài liệu."
+            explanation: "Sai vì tăng topK không ngăn được việc chèn trùng ở lúc ghi mà còn khiến danh sách kết quả chứa nhiều bản sao giống nhau hơn."
+          - id: "D"
+            answer: "Dùng ID chunk ổn định để upsert hoặc dọn bản cũ."
+            explanation: "Đúng vì tạo ID tất định theo mã tài liệu và vị trí/hash của chunk (kết hợp xóa các chunk thừa trước đó) giúp thao tác ingest lại trở nên idempotent."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Đánh giá truy xuất, tối ưu chi phí và bảo mật"
+    questions:
+      - index: 0
+        question: "Trong đánh giá retrieval, `recall@k` đo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số token trung bình của embedding cho mỗi truy vấn."
+            explanation: "Sai vì recall@k là thước đo độ phủ chất lượng truy xuất dựa trên nhãn đúng, không đo chi phí hay số lượng token."
+          - id: "B"
+            answer: "Tỷ lệ tài liệu không liên quan nằm trong top k."
+            explanation: "Sai vì tài liệu không liên quan là phần nhiễu (ngược với độ chính xác precision), còn recall tập trung vào việc tìm đủ các tài liệu đúng."
+          - id: "C"
+            answer: "Độ trễ trung bình để lấy đủ k kết quả từ kho."
+            explanation: "Sai vì độ trễ phản ánh hiệu năng thời gian (latency), còn recall@k đánh giá tỷ lệ tài liệu liên quan tìm thấy được."
+          - id: "D"
+            answer: "Tỷ lệ tài liệu liên quan được tìm thấy trong top k."
+            explanation: "Đúng vì recall@k tính bằng số tài liệu thực sự liên quan xuất hiện trong k kết quả đầu chia cho tổng số tài liệu liên quan của truy vấn đó."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong đánh giá retrieval, `precision@k` đo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng truy vấn có kết quả đứng vị trí đầu."
+            explanation: "Sai vì vị trí xuất hiện đầu tiên liên quan đến Hit Rate@1 hoặc MRR, không phải định nghĩa của precision@k."
+          - id: "B"
+            answer: "Tỷ lệ kết quả liên quan nằm trong top k trả về."
+            explanation: "Đúng vì precision@k lấy số kết quả đúng nằm trong top k chia cho k, phản ánh mức độ tinh sạch và ít nhiễu của tập kết quả trả về."
+          - id: "C"
+            answer: "Tổng chi phí tính embedding của từng chunk đã lập chỉ mục."
+            explanation: "Sai vì precision@k đánh giá độ chính xác của danh sách kết quả tìm kiếm, không đo chi phí tài chính hay token."
+          - id: "D"
+            answer: "Tỷ lệ toàn bộ mục liên quan đã được tìm thấy."
+            explanation: "Sai vì lấy số mục đúng tìm thấy chia cho tổng toàn bộ mục đúng trong tập dữ liệu chuẩn là định nghĩa của recall@k."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong đánh giá thứ hạng retrieval, MRR thường phản ánh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trung bình nghịch đảo hạng của kết quả đúng đầu."
+            explanation: "Đúng vì Mean Reciprocal Rank (MRR) tính trung bình giá trị 1/rank của tài liệu phù hợp xuất hiện sớm nhất qua các câu truy vấn, thưởng cao khi kết quả đúng nằm ở top đầu."
+          - id: "B"
+            answer: "Độ phủ toàn bộ tài liệu liên quan trong top k."
+            explanation: "Sai vì đo độ phủ tất cả tài liệu liên quan trong top k là vai trò của recall@k, trong khi MRR chỉ xét vị trí kết quả đúng đầu tiên."
+          - id: "C"
+            answer: "Tỷ lệ tài liệu có metadata được điền đầy đủ."
+            explanation: "Sai vì MRR đo chất lượng xếp hạng kết quả truy vấn chứ không kiểm tra tính đầy đủ trường metadata."
+          - id: "D"
+            answer: "Độ trễ đầu cuối của bước sinh embedding truy vấn."
+            explanation: "Sai vì MRR là chỉ số chất lượng xếp hạng (ranking quality), không liên quan đến thời gian thực thi."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Muốn so sánh hai cấu hình chunking, tập kiểm thử nào đáng tin hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử vài câu hỏi tự viết rồi đánh giá độ dài câu trả lời."
+            explanation: "Sai vì cảm nhận chủ quan trên vài câu hỏi lẻ tẻ và độ dài câu trả lời không phản ánh được chất lượng truy xuất tài liệu nguồn."
+          - id: "B"
+            answer: "Bộ câu hỏi có nhãn liên quan và thước đo retrieval."
+            explanation: "Đúng vì tập benchmark đại diện có gán nhãn tài liệu chuẩn (ground truth) kết hợp các chỉ số như recall@k, precision@k và MRR giúp so sánh khách quan và tái lập được."
+          - id: "C"
+            answer: "Đo tốc độ startup ứng dụng thay cho kết quả tìm kiếm."
+            explanation: "Sai vì thời gian khởi động ứng dụng không nói lên cấu hình chunking nào giúp tìm kiếm chính xác hơn."
+          - id: "D"
+            answer: "Đếm tổng số chunk được tạo sau mỗi lần tách tài liệu."
+            explanation: "Sai vì nhiều hay ít chunk hơn không đồng nghĩa với truy xuất tốt hơn; cần đo xem đúng chunk chứa đáp án có được truy xuất lên top hay không."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi retrieval không trả về tài liệu đủ liên quan, hệ thống RAG nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua ngưỡng lọc và khẳng định mọi kết quả đều đúng."
+            explanation: "Sai vì ép đưa ngữ cảnh không liên quan vào prompt sẽ kích thích LLM bịa thông tin (hallucination) và khẳng định sai sự thật."
+          - id: "B"
+            answer: "Chọn ngẫu nhiên tài liệu và coi nó là bằng chứng đáng tin."
+            explanation: "Sai vì dùng tài liệu ngẫu nhiên làm bằng chứng sẽ dẫn đến câu trả lời sai lệch hoàn toàn so với câu hỏi người dùng."
+          - id: "C"
+            answer: "Trả lại tài liệu khác tenant để tăng lượng thông tin."
+            explanation: "Sai vì trả dữ liệu thuộc tenant khác là vi phạm nghiêm trọng cô lập dữ liệu và bảo mật đa người dùng."
+          - id: "D"
+            answer: "Không tạo trích dẫn giả, xử lý trường hợp thiếu ngữ cảnh."
+            explanation: "Đúng vì hệ thống RAG an toàn phải nhận diện khi không có bằng chứng đạt ngưỡng để từ chối khéo, yêu cầu làm rõ hoặc báo không tìm thấy thay vì bịa trích dẫn."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Để giảm chi phí tạo embedding khi tài liệu thay đổi ít, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính lại embedding mọi chunk ở mỗi request truy vấn."
+            explanation: "Sai vì tính lại embedding cho toàn bộ corpus tại thời điểm truy vấn sẽ làm tăng vọt chi phí API và độ trễ đến mức không thể vận hành."
+          - id: "B"
+            answer: "Nhúng lại toàn bộ corpus sau mỗi lần thay metadata."
+            explanation: "Sai vì nếu nội dung văn bản của chunk giữ nguyên mà chỉ cập nhật metadata thì vector ngữ nghĩa không đổi, không cần gọi lại EmbeddingModel."
+          - id: "C"
+            answer: "Cache và chỉ nhúng lại chunk có nội dung thay đổi."
+            explanation: "Đúng vì đối chiếu hash nội dung từng chunk (hoặc cache vector theo nội dung) giúp tái sử dụng embedding cũ và chỉ trả phí gọi model cho phần thực sự thay đổi."
+          - id: "D"
+            answer: "Đổi model embedding cho mỗi lần thêm một tài liệu."
+            explanation: "Sai vì đổi model liên tục không giúp tiết kiệm chi phí mà còn phá vỡ tính nhất quán của toàn bộ kho vector."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi gửi văn bản nhạy cảm cho EmbeddingModel bên ngoài, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa tenant ID khỏi metadata rồi gửi nguyên văn bản."
+            explanation: "Sai vì văn bản thô vẫn chứa dữ liệu nhạy cảm (PII, bí mật nội bộ) và vẫn bị gửi ra bên ngoài; hơn nữa xóa tenantId còn làm hỏng cơ chế phân tách dữ liệu."
+          - id: "B"
+            answer: "Bật cache vector để thay cho kiểm soát truy cập dữ liệu."
+            explanation: "Sai vì cache chỉ tối ưu hiệu năng và chi phí cho các nội dung đã xử lý, không thể ngăn chặn việc rò rỉ dữ liệu nhạy cảm khi gửi sang dịch vụ bên thứ ba."
+          - id: "C"
+            answer: "Kiểm soát dữ liệu được phép gửi và cơ chế bảo mật."
+            explanation: "Đúng vì cần phân loại dữ liệu, ẩn danh/che thông tin nhạy cảm (PII) trước khi gửi, kiểm tra chính sách lưu giữ của provider hoặc dùng mô hình tự host nếu dữ liệu tuyệt mật."
+          - id: "D"
+            answer: "Mã hóa văn bản thành chuỗi base64 trước khi gửi."
+            explanation: "Sai vì base64 chỉ là mã hóa biểu diễn chứ không phải bảo mật, đồng thời EmbeddingModel không thể hiểu ý nghĩa ngữ nghĩa của chuỗi base64."
+        correctAnswerId: "C"

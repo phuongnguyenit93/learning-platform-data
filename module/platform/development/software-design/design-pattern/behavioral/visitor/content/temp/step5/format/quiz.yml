@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và Double Dispatch"
+    questions:
+      - index: 0
+        question: "Khi nhiều loại node AST cần thêm thao tác xuất mã, Visitor tách phần nào khỏi các node?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khả năng tạo các node mới trong trình phân tích"
+            explanation: "Sai. Tạo các node mới trong trình phân tích là nhiệm vụ của parser hoặc factory, không phải phần Visitor tách ra."
+          - id: B
+            answer: "Phần thao tác xuất mã mới sang lớp visitor riêng"
+            explanation: "Đúng. Visitor tách các thuật toán hoặc thao tác (như xuất mã, kiểm tra ngữ nghĩa) ra khỏi lớp node sang các lớp visitor độc lập."
+          - id: C
+            answer: "Định nghĩa cấu trúc mỗi node ra khỏi lớp element"
+            explanation: "Sai. Cấu trúc dữ liệu và thuộc tính của từng node vẫn nằm ở lớp element; Visitor chỉ tách phần hành vi xử lý trên chúng."
+          - id: D
+            answer: "Quan hệ cha-con của cây sang tệp cấu hình riêng"
+            explanation: "Sai. Quan hệ cha-con của cây AST được biểu diễn qua tham chiếu đối tượng giữa các node, không phải đẩy ra tệp cấu hình."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong triển khai Visitor Java cổ điển, lời gọi nào tạo bước phân phối thứ hai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Visitor tự chọn kiểu node qua một chuỗi instanceof"
+            explanation: "Sai. Dùng chuỗi instanceof là rẽ nhánh thủ công, đánh mất lợi thế phân phối đa hình sạch sẽ của double dispatch."
+          - id: B
+            answer: "Client gọi trực tiếp visit() không truyền node"
+            explanation: "Sai. Nếu không truyền đối tượng node (this), visitor không biết phần tử cụ thể nào đang được ghé thăm."
+          - id: C
+            answer: "Mỗi node trả class name để visitor dùng reflection"
+            explanation: "Sai. Reflection vừa chậm vừa mất kiểm tra kiểu tĩnh ở thời điểm biên dịch, không phải cơ chế chuẩn của Visitor Java cổ điển."
+          - id: D
+            answer: "Element.accept(v) gọi v.visit(this) ở lớp cụ thể"
+            explanation: "Đúng. Bước 1 là gọi đa hình element.accept(v) để xác định lớp element cụ thể; bước 2 là chính lớp đó gọi v.visit(this) để chọn đúng overload."
+        correctAnswerId: D
+      - index: 2
+        question: "Vai trò chính của phương thức accept(Visitor) trên element là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu visitor trong trường static dùng chung hệ thống"
+            explanation: "Sai. Lưu visitor vào trường static phá vỡ an toàn đa luồng và khiến các lời gọi lồng nhau ghi đè lên nhau."
+          - id: B
+            answer: "Tự áp dụng mọi thao tác trước khi visitor được gọi"
+            explanation: "Sai. Element không tự thực hiện các thuật toán của visitor; nó chỉ làm cầu nối chuyển ngữ cảnh của mình cho visitor."
+          - id: C
+            answer: "Gọi overload visit dành cho loại element cụ thể"
+            explanation: "Đúng. Bên trong mỗi lớp element cụ thể, accept(Visitor) gọi v.visit(this) để trình biên dịch gắn đúng overload visit(ConcreteElement) theo kiểu của this."
+          - id: D
+            answer: "Thay visitor bằng một subclass element mới ở runtime"
+            explanation: "Sai. accept(Visitor) không thay thế visitor bằng một subclass element nào ở runtime."
+        correctAnswerId: C
+      - index: 3
+        question: "Để Visitor xử lý cả Circle và Rectangle, interface visitor nên có gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một method visit() không tham số cho mọi element"
+            explanation: "Sai. Một method visit() không tham số không thể truyền dữ liệu của Circle hay Rectangle vào cho visitor."
+          - id: B
+            answer: "Một method accept() bên trong chính visitor interface"
+            explanation: "Sai. accept(Visitor) là phương thức đặt trên các lớp element, không phải trên visitor interface."
+          - id: C
+            answer: "Một factory tạo lại shape ở mỗi lời gọi visitor"
+            explanation: "Sai. Visitor xử lý trên cấu trúc element có sẵn chứ không đóng vai trò factory tạo lại các hình."
+          - id: D
+            answer: "Các method visit(Circle) và visit(Rectangle) riêng"
+            explanation: "Đúng. Interface Visitor cần khai báo từng phương thức riêng biệt như visit(Circle) và visit(Rectangle) để double dispatch chọn đúng nhánh xử lý."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong Java, tại sao chỉ gọi visitor.visit(element) khi biến element có kiểu interface có thể chưa đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Overload được chọn theo kiểu tĩnh của đối số"
+            explanation: "Đúng. Java là ngôn ngữ single-dispatch: việc chọn overload method (visit) được trình biên dịch chốt tại compile time dựa trên kiểu khai báo tĩnh (interface Element) thay vì kiểu thực runtime."
+          - id: B
+            answer: "JVM chọn overload bằng kiểu thực của đối số lúc runtime"
+            explanation: "Sai. JVM chỉ chọn method override dựa trên kiểu thực của đối tượng nhận lời gọi (receiver), không tự chọn overload theo kiểu runtime của tham số."
+          - id: C
+            answer: "Tất cả overload visit tự hợp thành một method duy nhất"
+            explanation: "Sai. Các overload visit(Circle) và visit(Rectangle) là các phương thức tách biệt nhau hoàn toàn trong bytecode."
+          - id: D
+            answer: "Method overloading chỉ tồn tại với các lớp trừu tượng"
+            explanation: "Sai. Method overloading hoạt động trên mọi class và interface trong Java, không giới hạn ở lớp trừu tượng."
+        correctAnswerId: A
+      - index: 5
+        question: "Mẫu double dispatch của Visitor chủ yếu kết hợp những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai lần đọc cùng một giá trị từ database"
+            explanation: "Sai. Double dispatch là cơ chế chọn hành vi theo hai kiểu đối tượng lúc runtime, không liên quan đến số lần đọc database."
+          - id: B
+            answer: "Hai lần tạo cùng một node qua một factory"
+            explanation: "Sai. Double dispatch không tạo thêm node qua factory."
+          - id: C
+            answer: "Hai lần override constructor trong class visitor"
+            explanation: "Sai. Constructor không thể bị override trong Java và không tham gia vào cơ chế double dispatch."
+          - id: D
+            answer: "Dispatch qua accept rồi tới visit cho element cụ thể"
+            explanation: "Đúng. Double dispatch kết hợp hai lần phân phối: lần 1 gọi đa hình accept(v) trên đối tượng Element thực, lần 2 gọi v.visit(this) trên đối tượng Visitor thực."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Mở rộng hành vi, đánh đổi và lựa chọn thay thế"
+    questions:
+      - index: 0
+        question: "Khi bổ sung một phép thống kê mới lên cấu trúc phần tử ổn định, cách mở rộng đặc trưng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm visitor mới, giữ nguyên các loại element"
+            explanation: "Đúng. Chỉ cần viết một lớp Visitor mới cài đặt logic thống kê cho từng loại element mà không cần sửa mã nguồn các lớp element hiện có."
+          - id: B
+            answer: "Thêm method thống kê vào từng node đã phát hành"
+            explanation: "Sai. Thêm trực tiếp method mới vào từng node buộc phải sửa hàng loạt lớp element đã ổn định, đi ngược mục tiêu tách biệt của Visitor."
+          - id: C
+            answer: "Đổi class cha của toàn bộ phần tử đang tồn tại"
+            explanation: "Sai. Thay đổi lớp cha của mọi phần tử làm xáo trộn hệ thống phân cấp kế thừa không cần thiết."
+          - id: D
+            answer: "Cho mỗi node tự chọn tên visitor theo cấu hình"
+            explanation: "Sai. Node chỉ chấp nhận đối tượng Visitor qua accept(Visitor), không tự chọn tên visitor từ cấu hình."
+        correctAnswerId: A
+      - index: 1
+        question: "Nếu hệ thống thêm loại phần tử Triangle vào họ shape, đánh đổi quen thuộc của Visitor là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không cần chỉnh sửa bất kỳ visitor nào hiện có"
+            explanation: "Sai. Khi thêm phần tử mới, interface Visitor phải bổ sung phương thức mới nên các lớp visitor hiện có không thể giữ nguyên không sửa."
+          - id: B
+            answer: "Chỉ cần sửa cấu hình tạo đối tượng ở client"
+            explanation: "Sai. Chỉ sửa cấu hình ở client không giúp các lớp visitor biết cách xử lý Triangle."
+          - id: C
+            answer: "Các visitor cần bổ sung xử lý visit(Triangle)"
+            explanation: "Đúng. Bổ sung Triangle đòi hỏi thêm visit(Triangle) vào interface Visitor, kéo theo phải cập nhật tất cả các lớp ConcreteVisitor đang triển khai interface đó."
+          - id: D
+            answer: "Các operation phải chuyển thành static method"
+            explanation: "Sai. Các operation của visitor vẫn là instance method bình thường để giữ tính đa hình và trạng thái riêng."
+        correctAnswerId: C
+      - index: 2
+        question: "Visitor phù hợp nhất với trường hợp phát triển nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các loại element đổi liên tục, operation hiếm thay đổi"
+            explanation: "Sai. Nếu các loại element thay đổi liên tục, mỗi lần thêm element phải sửa mọi visitor nên chi phí bảo trì sẽ rất cao."
+          - id: B
+            answer: "Tập loại element ổn định, nhiều operation mới"
+            explanation: "Đúng. Visitor tỏa sáng khi tập cấu trúc element tương đối ổn định (như AST của một ngôn ngữ) trong khi nhu cầu thêm thao tác mới (in, kiểm tra, tối ưu, xuất mã) diễn ra thường xuyên."
+          - id: C
+            answer: "Chỉ có một element, không cần thao tác nào thêm"
+            explanation: "Sai. Chỉ có một element và không thêm thao tác thì double dispatch của Visitor là dư thừa."
+          - id: D
+            answer: "Các loại element và operation đều cố định mãi"
+            explanation: "Sai. Nếu cả element lẫn operation đều cố định thì không cần kiến trúc mở rộng linh hoạt của Visitor."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao Visitor có thể giữ các thao tác khỏi làm phình lớp element?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Logic xử lý được đặt trong các visitor chuyên biệt"
+            explanation: "Đúng. Thay vì nhồi hàng chục phương thức render, validate, export vào từng lớp element, mỗi nhóm thao tác được gom gọn vào một lớp Visitor riêng biệt."
+          - id: B
+            answer: "Mọi element chuyển thành cấu trúc dữ liệu thuần JSON"
+            explanation: "Sai. Element vẫn là các lớp hướng đối tượng thực thụ với phương thức accept, không chuyển thành JSON thuần."
+          - id: C
+            answer: "Các method trên element được sinh tự động ở runtime"
+            explanation: "Sai. Visitor không tự sinh code cho element lúc runtime; code được tổ chức tường minh trong các lớp visitor."
+          - id: D
+            answer: "Visitor thay đổi danh tính element sau mỗi lần gọi"
+            explanation: "Sai. Visitor chỉ đọc hoặc xử lý element, hoàn toàn không thay đổi danh tính lớp của element."
+        correctAnswerId: A
+      - index: 4
+        question: "Nếu loại element thay đổi thường xuyên, phương án thay thế nào có thể đơn giản hơn Visitor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc sinh visitor mới khi thêm mọi field"
+            explanation: "Sai. Tạo thêm visitor mới mỗi khi thêm field chỉ làm phình số lượng lớp mà không giải quyết được vấn đề sửa đổi hàng loạt khi thêm element."
+          - id: B
+            answer: "Dùng polymorphic method theo từng element"
+            explanation: "Đúng. Đặt trực tiếp phương thức đa hình (polymorphic method) trên interface/lớp cha Element giúp việc thêm subclass element mới chỉ cần tự cài đặt method của riêng nó."
+          - id: C
+            answer: "Luôn dùng reflection để truy cập mọi thuộc tính"
+            explanation: "Sai. Reflection phá vỡ kiểm tra kiểu tại compile time, dễ lỗi runtime và khó bảo trì hơn đa hình chuẩn."
+          - id: D
+            answer: "Gắn tên method vào chuỗi rồi gọi trực tiếp"
+            explanation: "Sai. Gọi method theo tên chuỗi vừa thiếu an toàn kiểu vừa phức tạp không cần thiết."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong Visitor, nguyên tắc Open/Closed thường có đặc tính bất đối xứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dễ thêm element mới, khó thêm thao tác mới"
+            explanation: "Sai. Ngược lại hoàn toàn: Visitor dễ thêm thao tác mới (operation), nhưng khó thêm loại element mới."
+          - id: B
+            answer: "Mọi thay đổi đều không đụng vào mã đang chạy"
+            explanation: "Sai. Visitor không cho phép thay đổi tùy ý mọi chiều mà không chạm mã; nó tối ưu riêng cho chiều mở rộng operation."
+          - id: C
+            answer: "Dễ thêm operation, thêm element phải sửa nhiều visitor"
+            explanation: "Đúng. Visitor tuân thủ Open/Closed theo chiều thêm operation mới (chỉ thêm class Visitor mới), nhưng việc thêm loại element mới buộc phải sửa interface Visitor và mọi lớp triển khai."
+          - id: D
+            answer: "Visitor chỉ phát huy lợi ích khi không có interface"
+            explanation: "Sai. Visitor phụ thuộc chặt vào interface Element và interface Visitor để thực hiện double dispatch."
+        correctAnswerId: C
+      - index: 6
+        question: "Vì sao visitor cần truy cập quá nhiều field private có thể tạo đánh đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đòi lộ thêm dữ liệu element, làm tăng coupling"
+            explanation: "Đúng. Vì logic xử lý nằm ngoài lớp element, element thường phải mở thêm getter hoặc package-private access để visitor đọc dữ liệu, làm giảm tính đóng gói và tăng coupling."
+          - id: B
+            answer: "Các element không còn khả năng kế thừa interface"
+            explanation: "Sai. Element vẫn triển khai interface bình thường; việc lộ dữ liệu không tước bỏ khả năng kế thừa interface."
+          - id: C
+            answer: "Các phép duyệt tự động thành bất đồng bộ"
+            explanation: "Sai. Mức độ đóng gói dữ liệu không biến phép duyệt đồng bộ thành bất đồng bộ."
+          - id: D
+            answer: "Mọi visitor bắt buộc chạy trên cùng một thread"
+            explanation: "Sai. Lộ field private gây vấn đề kiến trúc về coupling/encapsulation chứ không ép mọi visitor chạy trên cùng một thread."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Thiết kế cài đặt và ứng dụng thực tế"
+    questions:
+      - index: 0
+        question: "Có thêm chức năng kiểm tra hợp lệ bên cạnh xuất HTML trên cùng cây, cách nào đúng tinh thần Visitor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thêm một nhánh if vào mọi node khi accept"
+            explanation: "Sai. Thêm nhánh if vào accept phá vỡ tính tách biệt thuật toán khỏi cấu trúc dữ liệu."
+          - id: B
+            answer: "Thêm subclass riêng cho từng node chỉ để validate"
+            explanation: "Sai. Tạo subclass riêng cho từng node để validate làm bùng nổ số lượng lớp phần tử."
+          - id: C
+            answer: "Đưa cả hai thuật toán vào constructor của element"
+            explanation: "Sai. Đặt logic thuật toán vào constructor của element làm sai trách nhiệm khởi tạo và nhồi nhét nghiệp vụ."
+          - id: D
+            answer: "Tạo ValidationVisitor độc lập với RenderVisitor"
+            explanation: "Đúng. Mỗi thuật toán độc lập trên cấu trúc cây nên được đóng gói thành một lớp visitor riêng biệt như ValidationVisitor và RenderVisitor."
+        correctAnswerId: D
+      - index: 1
+        question: "Một visitor cần trả kết quả số nguyên cho mỗi node; thiết kế Java nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ép mọi phần tử ghi kết quả vào biến global dùng chung"
+            explanation: "Sai. Ghi vào biến toàn cục dùng chung phá vỡ tính đóng gói và không an toàn khi đệ quy hoặc chạy đa luồng."
+          - id: B
+            answer: "Dùng generic visitor trả kết quả qua accept/visit"
+            explanation: "Đúng. Dùng kiểu tham số hóa generic như interface Visitor<R> với <R> R accept(Visitor<R> v) và R visit(Node) giúp trả về giá trị Integer an toàn kiểu."
+          - id: C
+            answer: "Bỏ phương thức accept và chỉ dùng Object.toString"
+            explanation: "Sai. Bỏ accept làm mất double dispatch, còn Object.toString chỉ trả về chuỗi mô tả chứ không phải kết quả số nguyên có kiểu."
+          - id: D
+            answer: "Dùng nhiều constructor visitor để đoán kết quả"
+            explanation: "Sai. Nhiều constructor không phải cơ chế để tính và trả về kết quả từ quá trình duyệt từng node."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi visitor duyệt cây có node chứa danh sách con, việc duyệt các con nên được thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để JVM tự gọi lần lượt cho từng field tham chiếu"
+            explanation: "Sai. JVM không tự động duyệt các trường con trong cấu trúc cây đối tượng nếu mã không gọi tường minh."
+          - id: B
+            answer: "Đặt vòng lặp duyệt node con trong constructor của node cha"
+            explanation: "Sai. Constructor chỉ nên khởi tạo cấu trúc node, không được chạy thuật toán duyệt của visitor."
+          - id: C
+            answer: "Quy định rõ traversal và gọi accept trên node con"
+            explanation: "Đúng. Cần thống nhất chiến lược duyệt (tại ObjectStructure, trong accept của composite node hoặc trong chính visit của visitor) và gọi child.accept(visitor) để giữ double dispatch cho từng con."
+          - id: D
+            answer: "Gọi trực tiếp xử lý nội bộ và bỏ qua accept ở node con"
+            explanation: "Sai. Bỏ qua accept ở node con sẽ làm mất khả năng phân phối đúng kiểu động khi danh sách con chứa nhiều loại phần tử khác nhau."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu dùng một visitor cho cả xuất JSON và kiểm tra lỗi nghiệp vụ, dấu hiệu nên tách visitor là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai thao tác luôn yêu cầu cùng một constructor"
+            explanation: "Sai. Việc dùng cùng chữ ký constructor không nói lên hai hành vi có nên gộp chung hay tách rời."
+          - id: B
+            answer: "Visitor không có trường instance mutable nào"
+            explanation: "Sai. Một visitor không có trường mutable vẫn có thể vi phạm Single Responsibility Principle nếu ôm nhiều việc."
+          - id: C
+            answer: "Hai trách nhiệm có lý do thay đổi khác nhau"
+            explanation: "Đúng. Khi định dạng JSON thay đổi (ví dụ đổi quy ước serialize) vì lý do hoàn toàn khác với khi quy tắc kiểm tra nghiệp vụ thay đổi, tách thành hai visitor giúp giảm rủi ro sửa chéo."
+          - id: D
+            answer: "Element đã được đánh dấu interface dùng chung"
+            explanation: "Sai. Các lớp element dùng chung interface là điều kiện bình thường để áp dụng nhiều visitor khác nhau, không phải dấu hiệu để gộp chung logic."
+        correctAnswerId: C
+      - index: 4
+        question: "Bài toán nào phù hợp với Visitor trên hệ thống biểu thức đại số?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa cú pháp tất cả phép tính vào một parser static"
+            explanation: "Sai. Parser static chỉ xử lý bước chuyển chuỗi thành cây biểu thức, không giải quyết nhiều phép xử lý khác nhau trên cây."
+          - id: B
+            answer: "Một visitor tính giá trị, một visitor in biểu thức"
+            explanation: "Đúng. Tập node biểu thức (Number, Add, Multiply) ổn định, còn các thao tác như EvalVisitor (tính giá trị) và PrettyPrintVisitor (in chuỗi) rất phù hợp tách thành các Visitor."
+          - id: C
+            answer: "Thay mỗi node bằng một interface mới khi tính tổng"
+            explanation: "Sai. Không cần tạo interface mới cho từng node mỗi khi thêm phép tính; bản thân cây giữ nguyên, chỉ thêm visitor mới."
+          - id: D
+            answer: "Gắn logic mọi phép xử lý vào constructor mỗi node"
+            explanation: "Sai. Gắn logic xử lý vào constructor làm mất khả năng chạy nhiều thao tác độc lập sau khi cây đã dựng."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "An toàn thực thi và kiểm thử Visitor"
+    questions:
+      - index: 0
+        question: "Khi visitor mới vô tình bỏ qua một element quan trọng, biện pháp nào giúp phát hiện sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo đủ visit overload và test từng loại node"
+            explanation: "Đúng. Không dùng hàm rỗng mặc định cho toàn bộ interface; khai báo đầy đủ các overload visit bắt buộc cài đặt để trình biên dịch báo lỗi thiếu và viết test phủ đủ mọi loại node."
+          - id: B
+            answer: "Đặt method visit mặc định rỗng và bỏ qua kiểm thử"
+            explanation: "Sai. Method mặc định rỗng sẽ âm thầm bỏ qua node mới mà không báo lỗi biên dịch hay runtime, lại thêm thiếu test nên rất dễ sót lỗi."
+          - id: C
+            answer: "Kiểm tra lớp visitor có đúng một constructor public"
+            explanation: "Sai. Kiểm tra số lượng constructor không phát hiện được phương thức visit nào đang bị bỏ trống hoặc xử lý sai."
+          - id: D
+            answer: "Cho element trả null khi gặp visitor chưa hỗ trợ"
+            explanation: "Sai. Trả về null âm thầm khi không hỗ trợ dễ gây NullPointerException ở nơi khác thay vì phát hiện rõ ràng lúc phát triển."
+        correctAnswerId: A
+      - index: 1
+        question: "Một visitor tích lũy tổng trên nhiều node và được chia sẻ giữa thread, vấn đề gì đáng lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các node tự đồng bộ trường mutable bên trong visitor"
+            explanation: "Sai. Các node element không tự động khóa hay đồng bộ hóa các biến tích lũy bên trong visitor."
+          - id: B
+            answer: "Phương thức accept tự tạo bản sao visitor khi chạy"
+            explanation: "Sai. Phương thức accept mặc định chỉ truyền lại chính tham chiếu visitor được đưa vào chứ không tự nhân bản."
+          - id: C
+            answer: "State trong visitor cần cô lập hoặc đồng bộ"
+            explanation: "Đúng. Visitor tích lũy tổng thường giữ mutable state (như biến sum); nếu chia sẻ cùng một instance giữa nhiều thread sẽ xảy ra race condition nên tốt nhất tạo instance visitor mới cho mỗi lần duyệt hoặc đồng bộ hóa chặt chẽ."
+          - id: D
+            answer: "Các phép tích lũy không chịu ảnh hưởng bởi race condition"
+            explanation: "Sai. Phép cộng tích lũy trên trường không đồng bộ là ví dụ điển hình của race condition (mất cập nhật) khi chạy song song."
+        correctAnswerId: C
+      - index: 2
+        question: "Muốn test một Visitor xuất mã mà không phải dựng toàn bộ hệ thống biên dịch, cách nào hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra tên class visitor tuân theo quy ước đặt tên"
+            explanation: "Sai. Tên class chỉ kiểm tra quy ước đặt tên, không xác minh được mã đích do visitor sinh ra có đúng không."
+          - id: B
+            answer: "Dùng reflection gọi visit trên các đối tượng ngẫu nhiên"
+            explanation: "Sai. Dùng reflection gọi visit trên đối tượng ngẫu nhiên không phản ánh cấu trúc cây hợp lệ và không kiểm chứng đầu ra."
+          - id: C
+            answer: "Đo thời gian dựng parser trước giai đoạn tạo AST"
+            explanation: "Sai. Đo thời gian dựng parser không kiểm tra logic xuất mã của visitor."
+          - id: D
+            answer: "Dựng cây nhỏ xác định và so output của visitor"
+            explanation: "Đúng. Có thể khởi tạo trực tiếp một cây AST nhỏ với các node xác định, gọi root.accept(codeGenVisitor) và đối chiếu chuỗi mã xuất ra với kết quả mong đợi."
+        correctAnswerId: D
+      - index: 3
+        question: "Một cây AST chứa chu kỳ tham chiếu, vì sao Visitor duyệt đệ quy ngây thơ có thể lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Java tự tạo visited set cho mọi accept method"
+            explanation: "Sai. Java không tự động theo dõi tập các node đã thăm trong phương thức accept."
+          - id: B
+            answer: "Visitor luôn từ chối các node đã xử lý đúng một lần"
+            explanation: "Sai. Nếu không có cơ chế kiểm tra thủ công, visitor vẫn tiếp tục gọi lại vào node đã xử lý theo cạnh chu kỳ."
+          - id: C
+            answer: "Duyệt node có chu kỳ sẽ tự kết thúc sau hai lần"
+            explanation: "Sai. Đệ quy trên đồ thị có chu kỳ không tự dừng sau hai lần mà lặp mãi tới khi tràn call stack."
+          - id: D
+            answer: "Có thể lặp vô hạn nếu không quản lý node đã thăm"
+            explanation: "Đúng. Khi node con trỏ ngược về tổ tiên mà visitor không lưu tập node đã thăm (visited set), lời gọi đệ quy accept/visit sẽ lặp vô hạn dẫn đến StackOverflowError."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong một bộ Visitor, method visit(Leaf) có thể dùng cấu trúc nào để bảo đảm mỗi node được xử lý đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào tên class runtime của visitor để phân nhánh"
+            explanation: "Sai. Tên class runtime của visitor không giúp phân biệt node nào đã được duyệt qua trong đồ thị."
+          - id: B
+            answer: "Dùng visited set/invariant để tránh xử lý trùng"
+            explanation: "Đúng. Duy trì một visited set (thường dùng IdentityHashMap/Set theo tham chiếu đối tượng) hoặc kiểm tra invariant trước khi xử lý giúp tránh lặp vô hạn và tránh tính trùng node dùng chung."
+          - id: C
+            answer: "Gọi lặp lại accept(this) hai lần nhằm đối chiếu kết quả"
+            explanation: "Sai. Gọi accept(this) hai lần tự tạo ra việc xử lý lặp lại trên cùng một node."
+          - id: D
+            answer: "Gọi method visit(Object) mặc định trước khi đọc dữ liệu node"
+            explanation: "Sai. Không cần và không nên gọi visit(Object) chung chung vì sẽ phá vỡ tính đặc hiệu kiểu của các overload visit."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi Visitor thực hiện hành vi có side effect, test nào quan trọng ngoài kết quả trả về?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra số lần và thứ tự gọi lên các node"
+            explanation: "Đúng. Với visitor phát sinh side effect (như ghi file, phát lệnh, tích lũy log), thứ tự duyệt (pre-order/in-order/post-order) và số lần gọi lên từng node ảnh hưởng trực tiếp tới tính đúng đắn."
+          - id: B
+            answer: "Kiểm tra tên lớp cụ thể của từng node trong cây AST"
+            explanation: "Sai. Kiểm tra tên lớp các node không xác minh được hành vi hay thứ tự side effect khi visitor chạy."
+          - id: C
+            answer: "Kiểm tra số lượng constructor public trên lớp visitor"
+            explanation: "Sai. Số lượng constructor public không phản ánh hành vi thực thi của visitor."
+          - id: D
+            answer: "Kiểm tra cấu trúc package chứa các lớp element"
+            explanation: "Sai. Cấu trúc package chỉ là tổ chức mã nguồn tĩnh, không kiểm tra side effect lúc chạy."
+        correctAnswerId: A

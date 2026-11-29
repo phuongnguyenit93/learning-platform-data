@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Web Flow, Tích hợp MVC và Các loại State"
+    questions:
+      - index: 0
+        question: "Spring Web Flow phù hợp nhất với loại tương tác web nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình interceptor chung cho từng handler method trong MVC"
+            explanation: "Sai vì cấu hình interceptor cho handler method là chức năng của `HandlerInterceptor` trong Spring MVC, không phải mục tiêu cốt lõi của Spring Web Flow."
+          - id: B
+            answer: "Định tuyến HTTP theo URL template mà không cần trạng thái"
+            explanation: "Sai vì định tuyến URL không trạng thái là việc của `@RequestMapping` trong Spring MVC thông thường."
+          - id: C
+            answer: "REST endpoint độc lập không lưu trạng thái giữa các request"
+            explanation: "Sai vì REST API stateless xử lý từng request độc lập, không cần state machine duy trì hội thoại nhiều bước giữa các request."
+          - id: D
+            answer: "Điều phối hành trình nhiều bước qua state, event và transition"
+            explanation: "Đúng vì Spring Web Flow là engine state-machine được thiết kế để mô hình hóa các quy trình web nhiều bước (như đặt hàng, thanh toán, đăng ký) qua `state`, `event` và `transition`."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Spring Web Flow, thành phần nào đăng ký và tra cứu các định nghĩa flow theo ID?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`FlowExecutionRepository` lưu execution state đang chạy"
+            explanation: "Sai vì `FlowExecutionRepository` quản lý việc lưu trữ và khôi phục trạng thái runtime của các flow execution đang chạy, không đăng ký định nghĩa flow tĩnh."
+          - id: B
+            answer: "`FlowDefinitionRegistry` tra cứu definitions theo flow ID"
+            explanation: "Đúng vì `FlowDefinitionRegistry` lưu trữ và cho phép tra cứu các `FlowDefinition` (được biên dịch từ XML hoặc Java) theo `flowId`."
+          - id: C
+            answer: "`FlowExecutor` thực thi một flow theo các event nhận được"
+            explanation: "Sai vì `FlowExecutor` là điểm vào thực thi (`launchExecution`, `resumeExecution`), không phải registry tra cứu định nghĩa flow theo ID."
+          - id: D
+            answer: "`FlowHandlerAdapter` xử lý HTTP request cho flow trong MVC"
+            explanation: "Sai vì `FlowHandlerAdapter` đóng vai trò cầu nối thực thi HTTP request trong Spring MVC chứ không đăng ký flow definition."
+        correctAnswerId: B
+      - index: 2
+        question: "Component nào bắt đầu và tiếp tục chạy một flow execution trong runtime?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`FlowDefinitionRegistry` đăng ký các tài liệu XML định nghĩa flow"
+            explanation: "Sai vì `FlowDefinitionRegistry` chỉ chứa mô tả định nghĩa flow, không trực tiếp điều khiển vòng đời thực thi runtime."
+          - id: B
+            answer: "`FlowHandlerMapping` chọn flow ứng với request MVC hiện tại"
+            explanation: "Sai vì `FlowHandlerMapping` chỉ giúp `DispatcherServlet` tìm `FlowHandler` tương ứng với đường dẫn URL."
+          - id: C
+            answer: "`FlowExecutor` điều khiển việc launch và resume flow execution"
+            explanation: "Đúng vì `FlowExecutor` (`FlowExecutorImpl`) là facade trung tâm nhận yêu cầu khởi tạo (`launchExecution`) và tiếp tục (`resumeExecution`) một phiên thực thi flow."
+          - id: D
+            answer: "`FlowBuilderServices` cung cấp hạ tầng expression cho builder"
+            explanation: "Sai vì `FlowBuilderServices` cung cấp các dịch vụ hỗ trợ lúc build định nghĩa flow (parser, conversion service, view factory creator), không điều hành runtime execution."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi tích hợp Spring Web Flow với Spring MVC, thành phần nào ánh xạ URL tới flow handler?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`FlowExecutor` giữ state machine của flow đang chạy"
+            explanation: "Sai vì `FlowExecutor` thực thi state machine của flow chứ không thực hiện ánh xạ URL trong Spring MVC."
+          - id: B
+            answer: "`ViewResolver` ánh xạ view name sang template để render"
+            explanation: "Sai vì `ViewResolver` phân giải tên view sang template hiển thị sau khi có model/view, không ánh xạ URL tới `FlowHandler`."
+          - id: C
+            answer: "`FlowHandlerAdapter` thực hiện flow sau bước chọn handler"
+            explanation: "Sai vì `FlowHandlerAdapter` chỉ chạy sau khi `DispatcherServlet` đã chọn xong handler."
+          - id: D
+            answer: "`FlowHandlerMapping` tìm handler cho flow từ URL MVC"
+            explanation: "Đúng vì `FlowHandlerMapping` cài đặt `HandlerMapping` của Spring MVC, tra cứu `FlowDefinitionRegistry` để ánh xạ URL request tới `FlowHandler` tương ứng."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong Spring MVC, thành phần nào thực thi request đã được map tới flow handler?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ViewResolver` chọn trang hiển thị cho response MVC"
+            explanation: "Sai vì `ViewResolver` chỉ chịu trách nhiệm render giao diện, không gọi `FlowExecutor` để thực thi flow."
+          - id: B
+            answer: "`FlowHandlerAdapter` nối Spring MVC với engine Web Flow"
+            explanation: "Đúng vì `FlowHandlerAdapter` cài đặt `HandlerAdapter` của Spring MVC, tiếp nhận request đã map tới `FlowHandler` và ủy quyền cho `FlowExecutor` khởi chạy hoặc tiếp tục flow."
+          - id: C
+            answer: "`FlowHandlerMapping` chỉ tìm flow handler cho request"
+            explanation: "Sai vì `FlowHandlerMapping` chỉ làm bước đầu là ánh xạ URL sang handler, không trực tiếp thực thi flow."
+          - id: D
+            answer: "`SimpleUrlHandlerMapping` điều hướng request tới controller"
+            explanation: "Sai vì `SimpleUrlHandlerMapping` là mapper URL thông thường của Spring MVC, không phải adapter kết nối engine Web Flow."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong XML định nghĩa flow, thuộc tính nào có thể chỉ rõ state khởi đầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`default-transition` chỉ định event đầu khi flow chạy"
+            explanation: "Sai vì XML của Spring Web Flow không có thuộc tính `default-transition` ở thẻ `<flow>` để chỉ định state bắt đầu."
+          - id: B
+            answer: "`active-state` chỉ định state phải khôi phục từ session"
+            explanation: "Sai vì `active-state` không phải thuộc tính khai báo state khởi đầu của flow."
+          - id: C
+            answer: "`next-state` chỉ định nơi resume từng flow execution"
+            explanation: "Sai vì `next-state` không tồn tại như thuộc tính gốc của `<flow>` để đánh dấu điểm bắt đầu."
+          - id: D
+            answer: "`start-state` chỉ định ID của state đầu trong flow"
+            explanation: "Đúng vì thuộc tính `start-state` trên phần tử gốc `<flow start-state=\"...\">` chỉ định ID của state đầu tiên được kích hoạt khi launch flow (mặc định là state khai báo đầu tiên)."
+        correctAnswerId: D
+      - index: 6
+        question: "State nào thường hiển thị trang và chờ sự kiện từ người dùng để chuyển bước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`decision-state` rẽ nhánh dựa trên expression test"
+            explanation: "Sai vì `decision-state` thực hiện rẽ nhánh tự động bằng điều kiện trên server mà không dừng lại chờ người dùng."
+          - id: B
+            answer: "`end-state` chấm dứt flow theo outcome đã định"
+            explanation: "Sai vì `end-state` kết thúc hoàn toàn flow execution chứ không chờ sự kiện tiếp theo."
+          - id: C
+            answer: "`view-state` render view và dừng chờ user event"
+            explanation: "Đúng vì `view-state` là pause state: nó render giao diện (view), lưu trạng thái execution vào repository và tạm dừng chờ HTTP request kèm sự kiện tiếp theo từ người dùng."
+          - id: D
+            answer: "`action-state` chạy expression rồi phát event kết quả"
+            explanation: "Sai vì `action-state` thực thi logic ngay trên server và chuyển tiếp tức thì theo outcome mà không dừng chờ người dùng."
+        correctAnswerId: C
+      - index: 7
+        question: "Trong Spring Web Flow, `action-state` thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi action nghiệp vụ rồi chuyển state theo outcome trả về"
+            explanation: "Đúng vì `action-state` chạy một hoặc nhiều action (ví dụ `<evaluate expression=\"...\"/>`) rồi dùng kết quả/outcome trả về để chọn `<transition>` tiếp theo trên server."
+          - id: B
+            answer: "Hoàn tất toàn bộ flow ngay khi được truy cập qua URL"
+            explanation: "Sai vì kết thúc flow là vai trò của `end-state`, không phải `action-state`."
+          - id: C
+            answer: "Render form và chờ người dùng gửi sự kiện từ browser"
+            explanation: "Sai vì render form và chờ sự kiện từ trình duyệt là vai trò của `view-state`."
+          - id: D
+            answer: "Khởi tạo một flow mới như child flow của phiên hiện tại"
+            explanation: "Sai vì khởi chạy child flow là vai trò của `subflow-state`."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi cần rẽ nhánh theo điều kiện như còn hàng hay hết hàng, state nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`decision-state` chọn nhánh dựa trên phép kiểm điều kiện"
+            explanation: "Đúng vì `decision-state` dùng các thẻ `<if test=\"...\" then=\"...\" else=\"...\"/>` để đánh giá biểu thức điều kiện (SpEL/OGNL) và chuyển hướng nhánh tương ứng."
+          - id: B
+            answer: "`view-state` chọn nhánh chỉ bằng cách render một template"
+            explanation: "Sai vì `view-state` dùng để hiển thị trang và nhận event người dùng, không phải state chuyên dụng cho rẽ nhánh logic trên server."
+          - id: C
+            answer: "`subflow-state` chọn nhánh qua việc mở một flow con"
+            explanation: "Sai vì `subflow-state` gọi một flow con tái sử dụng chứ không dùng để kiểm tra điều kiện còn hàng/hết hàng."
+          - id: D
+            answer: "`end-state` chọn nhánh mà vẫn tiếp tục flow hiện tại"
+            explanation: "Sai vì `end-state` kết thúc luồng thực thi chứ không điều hướng rẽ nhánh tiếp tục bên trong flow."
+        correctAnswerId: A
+      - index: 9
+        question: "State nào kết thúc flow execution và trả về outcome cuối của luồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`action-state` chạy logic rồi có thể chuyển tới state khác"
+            explanation: "Sai vì `action-state` là state trung gian thực thi logic và chuyển tiếp sang state khác."
+          - id: B
+            answer: "`decision-state` rẽ nhánh mà chưa kết thúc execution"
+            explanation: "Sai vì `decision-state` chỉ định tuyến tới state kế tiếp trong cùng execution chứ chưa kết thúc flow."
+          - id: C
+            answer: "`end-state` kết thúc execution và xác định flow outcome"
+            explanation: "Đúng vì khi execution đi vào `end-state`, flow kết thúc, giải phóng tài nguyên/scope của flow đó và dùng ID của `end-state` làm outcome trả về cho parent flow hoặc view/redirect."
+          - id: D
+            answer: "`view-state` chờ user event trong cùng flow execution"
+            explanation: "Sai vì `view-state` tạm dừng execution để chờ user event chứ không kết thúc luồng."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Transition, Lifecycle Hook và Điều khiển Event"
+    questions:
+      - index: 0
+        question: "Trong một `view-state`, ý nghĩa của `<transition on=\"next\" to=\"review\"/>` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Transition chỉ đổi tên view mà không thay current state"
+            explanation: "Sai vì thuộc tính `to=\"review\"` chỉ định ID của target state mới (chuyển trạng thái hiện tại sang `review`), không chỉ đổi tên view."
+          - id: B
+            answer: "Event `review` chuyển từ view hiện tại sang state `next`"
+            explanation: "Sai vì thứ tự bị đảo ngược: `on` chỉ tên event kích hoạt (`next`), còn `to` chỉ state đích (`review`)."
+          - id: C
+            answer: "Nhận event `next` và chuyển từ view hiện tại tới state `review`"
+            explanation: "Đúng vì trong Spring Web Flow, `<transition on=\"next\" to=\"review\"/>` lắng nghe event có ID `next` phát sinh từ `view-state` hiện tại và chuyển luồng sang state có ID `review`."
+          - id: D
+            answer: "State `next` tự kích hoạt event `review` ngay khi render"
+            explanation: "Sai vì `review` là state đích được chuyển tới khi `next` xảy ra, không phải `next` tự kích hoạt `review`."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi định nghĩa một flow có nhiều transition, event thường được chọn theo thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên bean của `FlowDefinitionRegistry` ở application context"
+            explanation: "Sai vì `FlowDefinitionRegistry` quản lý danh sách các flow definition, không quyết định chọn transition tại runtime."
+          - id: B
+            answer: "ID sự kiện mà current state nhận từ request hoặc action"
+            explanation: "Đúng vì transition được khớp dựa trên ID của `Event` hiện tại (từ tham số request của user hoặc kết quả trả về từ action) với thuộc tính `on` của các `<transition>` trong state hiện hành (hoặc global transitions)."
+          - id: C
+            answer: "Tên file XML nơi đặt flow definition cần chạy"
+            explanation: "Sai vì tên file XML chỉ dùng để định danh/nạp flow definition, không liên quan tới việc khớp transition."
+          - id: D
+            answer: "Tên SessionRepository đang giữ HttpSession của client"
+            explanation: "Sai vì `SessionRepository` chỉ lưu trữ HTTP session, không tham gia vào quy tắc chọn transition của state machine."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong XML của Spring Web Flow, hook nào chạy logic khi execution mới bắt đầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`<on-exit>` khai báo action khi rời state hiện tại"
+            explanation: "Sai vì `<on-exit>` gắn trong một state cụ thể và chạy mỗi khi rời khỏi state đó."
+          - id: B
+            answer: "`<on-end>` khai báo các action khi flow kết thúc"
+            explanation: "Sai vì `<on-end>` chạy ở cuối vòng đời khi flow kết thúc, không phải lúc mới bắt đầu."
+          - id: C
+            answer: "`<on-start>` khai báo các action lúc flow launch"
+            explanation: "Đúng vì thẻ `<on-start>` khai báo trực tiếp dưới `<flow>` chạy một lần duy nhất ngay khi flow execution được khởi tạo, trước khi vào `start-state`."
+          - id: D
+            answer: "`<on-entry>` khai báo các action mỗi lần vào state"
+            explanation: "Sai vì `<on-entry>` gắn bên trong từng state và chạy mỗi lần state đó được đi vào."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu muốn tải dữ liệu mỗi lần bước `review` được vào, vị trí khai báo action nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`<on-exit>` trong state `review` thực thi trước lúc rời"
+            explanation: "Sai vì `<on-exit>` chỉ thực thi khi rời khỏi state `review`, quá muộn để tải dữ liệu hiển thị cho `review`."
+          - id: B
+            answer: "`<on-start>` ở root flow chỉ thực thi khi tạo execution"
+            explanation: "Sai vì `<on-start>` chỉ chạy một lần lúc khởi tạo flow, không chạy lại nếu người dùng quay lui và đi vào state `review` nhiều lần."
+          - id: C
+            answer: "`<on-entry>` trong state `review` thực thi khi vào state"
+            explanation: "Đúng vì `<on-entry>` bên trong `<view-state id=\"review\">` chạy mỗi lần execution bước vào state `review`, bảo đảm dữ liệu luôn được nạp mới khi quay lại bước này."
+          - id: D
+            answer: "`<on-end>` ở root flow thực thi khi execution đã kết thúc"
+            explanation: "Sai vì `<on-end>` chỉ chạy khi toàn bộ flow đã kết thúc."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi cần chạy cleanup lúc rời một state để tới state khác, hook nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`<on-exit>` của state chạy trước khi rời state đó"
+            explanation: "Đúng vì hook `<on-exit>` khai báo trong một state được thực thi ngay trước khi rời khỏi state đó qua transition sang state khác, thích hợp để dọn dẹp tài nguyên tạm."
+          - id: B
+            answer: "`<on-entry>` của state chạy sau khi vừa tới state đó"
+            explanation: "Sai vì `<on-entry>` chạy lúc bắt đầu đi vào state, không phải lúc rời đi."
+          - id: C
+            answer: "`<on-start>` của flow chạy lúc execution được tạo"
+            explanation: "Sai vì `<on-start>` chạy một lần lúc mới launch flow."
+          - id: D
+            answer: "`<on-render>` của view chạy trước khi hiện view"
+            explanation: "Sai vì `<on-render>` chạy ngay trước khi render giao diện của `view-state`, không phải lúc rời state."
+        correctAnswerId: A
+      - index: 5
+        question: "Trong flow XML, phần tử nào gọi phương thức bean làm expression action?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`<view-state id=\"load\"/>` gọi bean method qua state ID"
+            explanation: "Sai vì `<view-state>` khai báo một bước hiển thị giao diện chứ không trực tiếp gọi bean method theo `id`."
+          - id: B
+            answer: "`<end-state id=\"load\"/>` gọi bean method theo outcome"
+            explanation: "Sai vì `<end-state>` đánh dấu điểm kết thúc flow chứ không phải thẻ gọi expression action."
+          - id: C
+            answer: "`<transition on=\"load\" to=\"next\"/>` gọi bean method trực tiếp"
+            explanation: "Sai vì `<transition>` chỉ định tuyến chuyển state khi nhận event, không tự thực thi method `service.load()` nếu không có `<evaluate>` lồng bên trong."
+          - id: D
+            answer: "`<evaluate expression=\"service.load()\"/>` gọi bean method và lấy kết quả"
+            explanation: "Đúng vì phần tử `<evaluate expression=\"service.load()\"/>` đánh giá biểu thức (gọi method trên Spring bean) và có thể gán kết quả vào scope qua thuộc tính `result` hoặc chuyển giá trị trả về thành outcome."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi action trong `action-state` trả về outcome `success`, flow thường xử lý tiếp thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết thúc flow khi outcome không phải ID của view hiện tại"
+            explanation: "Sai vì outcome của action được dùng để khớp với transition tương ứng trong `action-state` chứ không tự động kết thúc flow."
+          - id: B
+            answer: "Chọn transition có `on=\"success\"` để đi tới target state"
+            explanation: "Đúng vì `action-state` chuyển kết quả trả về (như chuỗi `\"success\"` hoặc `\"yes\"`/`\"no\"`) thành `Event` ID và đối chiếu với các `<transition on=\"success\" to=\"...\"/>` để chuyển sang state đích."
+          - id: C
+            answer: "Tìm `view-state` tên `success` bất kể transition định nghĩa"
+            explanation: "Sai vì Spring Web Flow không tự nhảy tới `view-state` trùng tên outcome nếu thiếu khai báo `<transition>` hợp lệ."
+          - id: D
+            answer: "Tạo SessionRepository mới rồi chạy lại toàn bộ flow"
+            explanation: "Sai vì transition bình thường tiếp tục trên chính flow execution hiện tại chứ không tạo `SessionRepository` mới."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi form gửi `_eventId=confirm` trong flow đang chờ, giá trị đó chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận event `confirm` và chọn transition từ state đang chờ"
+            explanation: "Đúng vì Spring Web Flow đọc tham số request `_eventId` (mặc định là `confirm`) để tạo `Event(\"confirm\")` đánh thức `view-state` đang tạm dừng và kích hoạt `<transition on=\"confirm\" .../>`."
+          - id: B
+            answer: "Tra cứu flow definition có ID `confirm` trong registry"
+            explanation: "Sai vì tham số `_eventId` xác định sự kiện chuyển bước trong flow đang chạy, không phải `flowId` trong `FlowDefinitionRegistry`."
+          - id: C
+            answer: "Đặt lại execution key thành `confirm` và render form"
+            explanation: "Sai vì mã execution nằm ở tham số `execution` (như `e1s1`), không bị `_eventId=confirm` ghi đè."
+          - id: D
+            answer: "Đổi HTTP session ID sang `confirm` sau khi validate"
+            explanation: "Sai vì `_eventId` là cơ chế báo sự kiện của Web Flow, không thay đổi HTTP session ID."
+        correctAnswerId: A
+      - index: 8
+        question: "Với HTML submit button đặt name `_eventId_cancel`, Spring Web Flow có thể suy ra event nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Event `submit` bất kể tên nút nào được nhấn"
+            explanation: "Sai vì đặt tiền tố `_eventId_` trước tên sự kiện cho phép một form có nhiều nút submit phân biệt nhau thay vì gom tất cả thành `submit`."
+          - id: B
+            answer: "Event `cancel` khi nút tương ứng được submit"
+            explanation: "Đúng vì `MvcView` / `FlowHandlerAdapter` nhận diện tham số dạng `_eventId_<eventName>` (ví dụ nút `<button name=\"_eventId_cancel\">`) và tách phần hậu tố `cancel` làm event ID gửi vào state hiện tại."
+          - id: C
+            answer: "Event `cancelled` do framework tự thêm hậu tố"
+            explanation: "Sai vì framework lấy đúng phần tên sau `_eventId_`, tức là `cancel`, không tự thêm hậu tố `cancelled`."
+          - id: D
+            answer: "Event `_eventId_cancel` gồm toàn bộ tên parameter"
+            explanation: "Sai vì tiền tố `_eventId_` được cắt bỏ khi suy ra event ID để khớp với `<transition on=\"cancel\" .../>`."
+        correctAnswerId: B
+      - index: 9
+        question: "URL tiếp tục một flow execution trong Spring Web Flow 2 thường mang query parameter nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`repositoryId` chứa mã flow execution trong session"
+            explanation: "Sai vì Spring Web Flow 2 không dùng tên tham số `repositoryId` trên URL mặc định."
+          - id: B
+            answer: "`flowId` chứa flow execution key của phiên đang chạy"
+            explanation: "Sai vì `flowId` chỉ định nghĩa flow, còn URL của một flow đang tạm dừng cần khóa phiên bản execution cụ thể."
+          - id: C
+            answer: "`execution` chứa key của flow execution đang mở"
+            explanation: "Đúng vì Spring Web Flow 2 gắn tham số query `?execution=<key>` (ví dụ `?execution=e1s1`) lên URL redirect (Post-Redirect-Get) để định vị chính xác flow execution và snapshot state cần resume."
+          - id: D
+            answer: "`_eventId` chứa key định danh conversation hiện tại"
+            explanation: "Sai vì `_eventId` dùng để gửi sự kiện hành động từ người dùng, không chứa khóa định danh của flow execution."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Scope, Subflow, Form Binding và Validation"
+    questions:
+      - index: 0
+        question: "Dữ liệu cần giữ qua nhiều state trong cùng một flow nên đặt ở scope nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`requestScope` giữ dữ liệu qua nhiều request của flow"
+            explanation: "Sai vì `requestScope` chỉ tồn tại trong phạm vi một HTTP request xử lý flow và bị hủy ngay sau khi request kết thúc."
+          - id: B
+            answer: "`viewScope` giữ dữ liệu qua nhiều state của root flow"
+            explanation: "Sai vì `viewScope` chỉ tồn tại trong một `view-state` hiện tại; khi chuyển sang state khác trong cùng flow, dữ liệu `viewScope` sẽ bị xóa."
+          - id: C
+            answer: "`flashScope` giữ dữ liệu qua nhiều phiên đăng nhập"
+            explanation: "Sai vì `flashScope` chỉ tồn tại qua một lần chuyển hướng để render view kế tiếp, không giữ xuyên suốt cả flow hay nhiều phiên đăng nhập."
+          - id: D
+            answer: "`flowScope` giữ dữ liệu qua các state thuộc cùng flow"
+            explanation: "Đúng vì `flowScope` được tạo khi một flow bắt đầu, giữ dữ liệu qua tất cả state bên trong flow đó và chỉ bị hủy khi chính flow đó kết thúc (và cô lập với subflow)."
+        correctAnswerId: D
+      - index: 1
+        question: "Dữ liệu chỉ cần trong lúc còn ở một `view-state` nên dùng scope nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`conversationScope` tự xóa dữ liệu khi user gửi một event"
+            explanation: "Sai vì `conversationScope` là scope dài nhất, tồn tại xuyên suốt cả root flow và các subflow cho đến khi toàn bộ conversation kết thúc."
+          - id: B
+            answer: "`viewScope` chỉ tồn tại khi current view-state còn active"
+            explanation: "Đúng vì `viewScope` được cấp phát khi bước vào một `view-state`, giữ dữ liệu qua các lần re-render/self-transition tại chính view đó và bị xóa khi rời sang state khác."
+          - id: C
+            answer: "`requestScope` tồn tại đến khi flow execution kết thúc"
+            explanation: "Sai vì `requestScope` kết thúc ngay khi HTTP request hiện tại xử lý xong, không tồn tại đến cuối flow execution."
+          - id: D
+            answer: "`flowScope` tự xóa dữ liệu mỗi lần view được render lại"
+            explanation: "Sai vì `flowScope` tồn tại trong suốt vòng đời của flow chứ không bị xóa khi render lại view."
+        correctAnswerId: B
+      - index: 2
+        question: "Một giá trị chỉ có ích trong một HTTP request xử lý flow nên nằm ở scope nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`requestScope` giới hạn dữ liệu vào request hiện hành"
+            explanation: "Đúng vì `requestScope` có vòng đời ngắn nhất trong Web Flow: chỉ tồn tại trong đúng một HTTP request (từ lúc launch/resume đến khi hoàn tất xử lý và render/redirect)."
+          - id: B
+            answer: "`viewScope` giới hạn dữ liệu vào request hiện hành"
+            explanation: "Sai vì `viewScope` tồn tại qua nhiều request miễn là execution vẫn đang dừng ở cùng một `view-state`."
+          - id: C
+            answer: "`flowScope` giới hạn dữ liệu vào request hiện hành"
+            explanation: "Sai vì `flowScope` tồn tại qua nhiều state và nhiều HTTP request trong cùng một flow."
+          - id: D
+            answer: "`conversationScope` giới hạn dữ liệu vào request hiện hành"
+            explanation: "Sai vì `conversationScope` tồn tại xuyên suốt toàn bộ flow conversation gồm cả parent flow và các subflow."
+        correctAnswerId: A
+      - index: 3
+        question: "Muốn truyền thông báo ngắn cho lần render kế tiếp sau transition, scope nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`flashScope` giữ dữ liệu tạm để trình bày ở bước kế"
+            explanation: "Đúng vì `flashScope` lưu dữ liệu qua ranh giới Post-Redirect-Get (khi transition dẫn tới render view kế tiếp) và tự động bị xóa sau khi view tiếp theo được render."
+          - id: B
+            answer: "`conversationScope` dùng cho kết quả tồn tại toàn hội thoại"
+            explanation: "Sai vì `conversationScope` tồn tại cho tới khi toàn bộ conversation kết thúc chứ không tự dọn sau một lần hiển thị."
+          - id: C
+            answer: "`flowScope` giữ dữ liệu tới khi root flow thực sự kết thúc"
+            explanation: "Sai vì `flowScope` giữ dữ liệu đến khi flow kết thúc, không phù hợp cho thông báo hiển thị một lần."
+          - id: D
+            answer: "`requestScope` tự duy trì qua redirect sang HTTP request mới"
+            explanation: "Sai vì `requestScope` mất sạch dữ liệu sau HTTP redirect (PRG) khi chuyển sang request render mới."
+        correctAnswerId: A
+      - index: 4
+        question: "Một parent flow và các subflow cần chia sẻ một thông tin xuyên suốt hội thoại; scope nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`viewScope` chia sẻ dữ liệu qua toàn bộ parent/subflow tree"
+            explanation: "Sai vì `viewScope` gắn chặt với một `view-state` đơn lẻ, không chia sẻ giữa parent flow và subflow."
+          - id: B
+            answer: "`flashScope` chia sẻ dữ liệu ổn định tới cuối phiên người dùng"
+            explanation: "Sai vì `flashScope` chỉ sống qua một lần render kế tiếp sau transition."
+          - id: C
+            answer: "`requestScope` chia sẻ dữ liệu qua các flow execution khác nhau"
+            explanation: "Sai vì `requestScope` chỉ sống trong một HTTP request, không chia sẻ xuyên suốt hội thoại hay giữa các execution."
+          - id: D
+            answer: "`conversationScope` dùng chung giữa root và subflow"
+            explanation: "Đúng vì `conversationScope` gắn với toàn bộ `FlowExecution` (conversation), cho phép root flow và mọi subflow con cùng đọc và ghi dữ liệu dùng chung."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi bước thanh toán muốn gọi một quy trình chọn địa chỉ tái sử dụng, loại state nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`view-state` khởi chạy flow con theo view resolver"
+            explanation: "Sai vì `view-state` chỉ hiển thị một màn hình của flow hiện tại, không khởi chạy một định nghĩa flow con riêng biệt."
+          - id: B
+            answer: "`subflow-state` khởi chạy flow con từ parent flow"
+            explanation: "Đúng vì `<subflow-state id=\"...\" subflow=\"address-flow\">` tạm dừng parent flow, khởi chạy subflow tái sử dụng và tiếp tục parent theo outcome khi subflow kết thúc."
+          - id: C
+            answer: "`decision-state` khởi chạy flow con dựa trên guard"
+            explanation: "Sai vì `decision-state` chỉ đánh giá biểu thức điều kiện để rẽ nhánh trong cùng flow."
+          - id: D
+            answer: "`end-state` khởi chạy flow con sau khi kết thúc parent"
+            explanation: "Sai vì `end-state` kết thúc flow hiện tại chứ không khởi chạy subflow sau đó."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi subflow kết thúc qua `<end-state id=\"addressSaved\"/>`, parent thường nhận thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Outcome `addressSaved` kích hoạt transition tương ứng ở parent"
+            explanation: "Đúng vì ID của `end-state` kết thúc subflow (ở đây là `addressSaved`) trở thành event/outcome gửi về `subflow-state` của parent flow để khớp `<transition on=\"addressSaved\" to=\"...\"/>`."
+          - id: B
+            answer: "Flow execution key mới để tiếp tục từ state ID trùng tên"
+            explanation: "Sai vì execution key giữ nguyên ngữ cảnh conversation hiện tại của parent thay vì nhảy tùy ý tới state trùng tên mà không qua transition."
+          - id: C
+            answer: "Event `_eventId_addressSaved` gửi lại bởi browser của parent"
+            explanation: "Sai vì outcome được engine Web Flow chuyển trực tiếp trên server từ subflow sang `subflow-state` của parent, không do trình duyệt gửi lại `_eventId_addressSaved`."
+          - id: D
+            answer: "Tên session cookie mới để thay parent conversation ID"
+            explanation: "Sai vì subflow kết thúc vẫn tiếp tục trên cùng conversation và session cũ, không đổi session cookie."
+        correctAnswerId: A
+      - index: 7
+        question: "Để truyền ID khách hàng từ parent flow sang subflow, kỹ thuật nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo input mapping từ parent vào subflow để truyền ID khách hàng"
+            explanation: "Đúng vì trong `subflow-state` khai báo `<input name=\"customerId\" value=\"...\"/>` và trong định nghĩa subflow khai báo `<input name=\"customerId\"/>` để truyền tham số rõ ràng giữa hai flow."
+          - id: B
+            answer: "Đặt giá trị vào tên transition rồi tự parse tên state tiếp theo"
+            explanation: "Sai vì tên transition là event/state ID tĩnh trong XML, không dùng để truyền giá trị biến động như ID khách hàng."
+          - id: C
+            answer: "Dùng view resolver để inject ID vào XML definition lúc runtime"
+            explanation: "Sai vì `ViewResolver` chỉ xử lý render view, không sửa XML định nghĩa flow lúc runtime."
+          - id: D
+            answer: "Đặt ID trong servlet thread-local và bỏ input mapping của flow"
+            explanation: "Sai vì dùng `ThreadLocal` thủ công phá vỡ tính đóng gói và không an toàn qua các request tạm dừng của flow; Spring Web Flow cung cấp sẵn `<input>` mapping."
+        correctAnswerId: A
+      - index: 8
+        question: "Để đưa kết quả nghiệp vụ từ subflow về parent, phần nào trong định nghĩa subflow hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`<transition>` chỉ đổi màn hình, không hỗ trợ output mapping"
+            explanation: "Sai vì `<transition>` chỉ điều hướng chuyển state chứ không khai báo hợp đồng dữ liệu đầu ra của subflow."
+          - id: B
+            answer: "`<on-entry>` của parent tự đổi dữ liệu trả về thành HTTP header"
+            explanation: "Sai vì `<on-entry>` của parent không tự biến dữ liệu trả về của subflow thành HTTP header."
+          - id: C
+            answer: "`<output>` định nghĩa giá trị trả về khi subflow kết thúc"
+            explanation: "Đúng vì trong subflow, `<output name=\"...\" value=\"...\"/>` (có thể đặt ở `<end-state>` hoặc `<flow>`) xuất kết quả ra để parent nhận lại qua `<output>` trong `<subflow-state>`."
+          - id: D
+            answer: "`<view-state>` của parent tự đọc toàn bộ biến private trong child"
+            explanation: "Sai vì `flowScope` của parent và subflow được cô lập; parent không đọc trực tiếp biến nội bộ của child nếu child không khai báo `<output>`."
+        correctAnswerId: C
+      - index: 9
+        question: "Trong `view-state`, thuộc tính `model=\"booking\"` cho phép framework hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bind giá trị form vào model `booking` khi xử lý event"
+            explanation: "Đúng vì khi khai báo `model=\"booking\"` trên `<view-state>`, Spring Web Flow tự động bind các tham số form gửi lên vào thuộc tính của đối tượng `booking` và thực hiện validate trước khi chuyển transition."
+          - id: B
+            answer: "Chỉ định URL của flow định nghĩa `booking` cho registry"
+            explanation: "Sai vì `model=\"booking\"` trỏ tới tên biến model trong scope (như `flowScope.booking`), không phải URL của flow trong registry."
+          - id: C
+            answer: "Chỉ định SessionRepository có tên `booking` để lưu flow"
+            explanation: "Sai vì `model` là đối tượng dữ liệu form/domain, không liên quan đến tên `SessionRepository`."
+          - id: D
+            answer: "Chỉ định view resolver sẽ lưu HTML vào database booking"
+            explanation: "Sai vì `ViewResolver` không lưu HTML vào database thông qua thuộc tính `model`."
+        correctAnswerId: A
+      - index: 10
+        question: "Trong Spring Web Flow XML, `<var name=\"booking\" class=\"...\"/>` thường có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký REST route `/booking` tới URL của ứng dụng"
+            explanation: "Sai vì `<var>` khai báo biến trong `flowScope`, không đăng ký đường dẫn REST route."
+          - id: B
+            answer: "Thay thế HttpSession ID bằng tên biến `booking` của request"
+            explanation: "Sai vì `<var>` không can thiệp hay thay thế `HttpSession` ID."
+          - id: C
+            answer: "Tạo một Spring MVC controller bean có request mapping booking"
+            explanation: "Sai vì `<var>` khởi tạo đối tượng dữ liệu (POJO/model) cho flow chứ không tạo Spring MVC controller bean."
+          - id: D
+            answer: "Khai báo đối tượng biến dùng trong flow cho model/binding"
+            explanation: "Đúng vì `<var name=\"booking\" class=\"...\"/>` khai báo một biến được khởi tạo tự động trong `flowScope` khi flow bắt đầu, thường dùng làm đối tượng model cho form binding."
+        correctAnswerId: D
+      - index: 11
+        question: "Muốn giới hạn những property được phép bind từ request vào model, nên dùng cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`<end-state>` với output attributes thay cho binder"
+            explanation: "Sai vì `<end-state>` định nghĩa kết thúc và output của flow chứ không kiểm soát whitelist binding trên form."
+          - id: B
+            answer: "`<transition>` với các property name được phép bind"
+            explanation: "Sai vì thẻ `<transition>` không nhận danh sách property binding."
+          - id: C
+            answer: "`<binder>` với các `<binding property=\"...\"/>` được phép"
+            explanation: "Đúng vì thẻ `<binder>` lồng trong `<view-state>` kèm các `<binding property=\"...\" converter=\"...\" required=\"...\"/>` cho phép giới hạn chính xác những field được bind (ngăn mass assignment)."
+          - id: D
+            answer: "`<on-start>` với danh sách property name để Spring validate"
+            explanation: "Sai vì `<on-start>` chạy logic khởi tạo lúc bắt đầu flow, không cấu hình danh sách field được bind của `view-state`."
+        correctAnswerId: C
+      - index: 12
+        question: "Khi submit `view-state` có model binding nhưng validation không đạt, hành vi nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển tới end-state dù model vi phạm validation constraints"
+            explanation: "Sai vì khi binding hoặc validation thất bại, transition sẽ bị hủy để người dùng không đi tiếp với dữ liệu sai."
+          - id: B
+            answer: "Xóa cả conversationScope trước khi user sửa các lỗi binding"
+            explanation: "Sai vì Web Flow giữ nguyên trạng thái và các giá trị đã nhập để người dùng sửa lỗi trên form chứ không xóa `conversationScope`."
+          - id: C
+            answer: "Bỏ qua validation để chuyển sang transition đích"
+            explanation: "Sai vì mặc định validation chạy trước khi thực hiện transition (trừ khi đặt `validate=\"false\"`), không tự bỏ qua khi có lỗi."
+          - id: D
+            answer: "Ở lại view và hiển thị các messages báo lỗi validation"
+            explanation: "Đúng vì nếu quá trình binding hoặc `Validator`/`validate<State>()` phát sinh lỗi trong `MessageContext`, Web Flow giữ nguyên ở `view-state` hiện tại và render lại view kèm thông báo lỗi."
+        correctAnswerId: D
+      - index: 13
+        question: "Muốn transition `cancel` khỏi form mà không chạy validation thông thường, tùy chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `on=\"cancel\"` ở end-state để vô hiệu hóa toàn bộ binding"
+            explanation: "Sai vì `on=\"cancel\"` đặt trên `<transition>` của `view-state` (chỉ trỏ tới `end-state` nếu muốn kết thúc), không phải đặt trực tiếp trên `end-state` để tắt binding."
+          - id: B
+            answer: "`validate=\"false\"` trong transition `cancel` của view-state"
+            explanation: "Đúng vì đặt `bind=\"false\"` hoặc `validate=\"false\"` trên `<transition on=\"cancel\" to=\"...\" validate=\"false\"/>` cho phép người dùng hủy form ngay cả khi các trường trên form đang để trống hoặc không hợp lệ."
+          - id: C
+            answer: "Đặt `start-state=\"cancel\"` để validation tự không chạy"
+            explanation: "Sai vì `start-state` chỉ định state bắt đầu của flow, không ảnh hưởng tới việc bỏ qua validation của nút cancel."
+          - id: D
+            answer: "Đặt `model=\"false\"` trên flow definition để bỏ validation"
+            explanation: "Sai vì `<flow>` không có thuộc tính `model=\"false\"` để tắt validation."
+        correctAnswerId: B
+      - index: 14
+        question: "Khi validation của model sinh lỗi, abstraction nào có thể tích lũy messages trong flow execution?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`FlowHandlerMapping` thu thập lỗi form rồi tạo HTML"
+            explanation: "Sai vì `FlowHandlerMapping` chỉ ánh xạ URL tới `FlowHandler`, không thu thập lỗi form."
+          - id: B
+            answer: "`FlowDefinitionRegistry` thu thập messages của validation"
+            explanation: "Sai vì `FlowDefinitionRegistry` chỉ giữ định nghĩa flow, không lưu thông điệp validation của từng execution."
+          - id: C
+            answer: "`FlowExecutionRepository` thu thập lỗi binding cho từng field"
+            explanation: "Sai vì `FlowExecutionRepository` lưu trữ snapshot trạng thái execution chứ không phải đối tượng tích lũy message cho view."
+          - id: D
+            answer: "`MessageContext` thu thập messages để view hiển thị"
+            explanation: "Đúng vì `MessageContext` (`org.springframework.binding.message.MessageContext`) thu thập các `Message` (lỗi binding, lỗi validation, thông báo info) trong `RequestContext` để view hiển thị qua `flowRequestContext.messageContext`."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Quản lý Phiên, Phục hồi Lỗi, Giám sát và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Vì sao flow execution cần một key khi gửi response ở state chờ người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key thay thế dữ liệu form cần bind vào model"
+            explanation: "Sai vì dữ liệu form được gửi lên trong tham số POST và bind vào model, không bị thay thế bởi execution key."
+          - id: B
+            answer: "Key là ID cố định của một flow definition trong registry"
+            explanation: "Sai vì `flowId` là cố định theo định nghĩa flow, còn mỗi phiên chạy của người dùng có một execution key riêng (như `e1s1`, `e1s2`)."
+          - id: C
+            answer: "Key chỉ là session cookie mã hóa do view-state phát hành"
+            explanation: "Sai vì execution key mặc định nằm trong query parameter `execution` (và form hidden/action URL) chứ không phải session cookie do `view-state` phát hành."
+          - id: D
+            answer: "Key định vị execution đã tạm dừng ở request sau"
+            explanation: "Đúng vì flow tạm dừng tại `view-state` và lưu snapshot vào `FlowExecutionRepository`; request tiếp theo cần gửi kèm `execution` key để engine tra cứu và khôi phục đúng trạng thái đang dừng."
+        correctAnswerId: D
+      - index: 1
+        question: "Nếu user gửi lại link mang execution key đã hết hạn hoặc bị xóa, app nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép bỏ qua validation và tới end-state nếu có cookie"
+            explanation: "Sai vì khi execution key không còn tồn tại trong repository (đã kết thúc hoặc hết hạn session), ứng dụng không thể nhảy tới `end-state` mà bỏ qua quy trình."
+          - id: B
+            answer: "Báo không phục hồi được execution và đề nghị khởi tạo flow mới"
+            explanation: "Đúng vì khi `FlowExecutionRepository` ném `NoSuchFlowExecutionException` (hoặc `FlowExecutionRestorationFailureException`), `FlowHandlerAdapter`/exception handler nên thông báo phiên thao tác đã hết hạn và điều hướng khởi tạo flow mới an toàn."
+          - id: C
+            answer: "Dùng outcome từ tab khác để tiếp tục execution không tồn tại"
+            explanation: "Sai vì trộn outcome từ một tab hoặc execution khác sẽ làm hỏng tính toàn vẹn dữ liệu nghiệp vụ."
+          - id: D
+            answer: "Tái tạo lặng lẽ state cũ từ tham số browser gửi đến"
+            explanation: "Sai vì tái tạo state ngầm chỉ từ tham số trình duyệt dễ dẫn đến bỏ qua các bước kiểm tra/state trước đó (bypasses workflow)."
+        correctAnswerId: B
+      - index: 2
+        question: "Với nhiều tab dùng cùng một flow execution, rủi ro nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu flowScope tự tách đôi giữa các tab dùng cùng key"
+            explanation: "Sai vì nếu hai tab dùng chung cùng một `execution` key thì chúng cùng trỏ tới chung một `flowScope` và `conversation` trên server chứ không tự tách đôi."
+          - id: B
+            answer: "Mỗi tab tự có flow ID mới dù chia sẻ một execution key"
+            explanation: "Sai vì cùng một execution key luôn gắn với cùng một flow execution trong `FlowExecutionRepository`."
+          - id: C
+            answer: "Key cũ hoặc event đồng thời có thể gây lệch state"
+            explanation: "Đúng vì `FlowExecutionRepository` quản lý các snapshot key (ví dụ `e1s1` -> `e1s2`); nếu hai tab gửi request đồng thời hoặc một tab gửi lại key snapshot cũ đã bị thay thế/xóa, có thể xảy ra `SnapshotNotFoundException` hoặc lệch trạng thái model."
+          - id: D
+            answer: "FlowRegistry sẽ tự khóa request cùng tên user"
+            explanation: "Sai vì `FlowRegistry` chỉ lưu định nghĩa tĩnh, không thực hiện khóa request theo tên user."
+        correctAnswerId: C
+      - index: 3
+        question: "Để quan sát các mốc start, resume và end trong flow runtime, extension point nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`FlowExecutionListener` theo dõi lifecycle của execution"
+            explanation: "Đúng vì `FlowExecutionListener` (đăng ký trên `FlowExecutor` qua `FlowExecutionListenerCriteria`) cung cấp các callback theo dõi toàn bộ vòng đời execution: `requestSubmitted`, `sessionStarting`, `stateEntering`, `paused`, `resuming`, `sessionEnding`..."
+          - id: B
+            answer: "`FlowHandlerMapping` phát event cho lifecycle listener"
+            explanation: "Sai vì `FlowHandlerMapping` chỉ ánh xạ URL của Spring MVC, không phát sự kiện lifecycle của flow execution."
+          - id: C
+            answer: "`ViewResolver` nhận các callbacks của flow execution"
+            explanation: "Sai vì `ViewResolver` chỉ phân giải giao diện hiển thị, không nhận callback start/resume/end của state machine."
+          - id: D
+            answer: "`SessionRepository` phát callback start/resume từ XML flow"
+            explanation: "Sai vì `SessionRepository` thuộc quản lý HTTP session, không hiểu các mốc lifecycle bên trong Spring Web Flow."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi unit test một XML flow, thao tác nào đánh giá đúng việc chuyển state?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm HTTP status 200 cho từng controller được khai báo"
+            explanation: "Sai vì Web Flow định tuyến qua state machine chứ không kiểm tra bằng controller rời rạc, và chỉ assert HTTP 200 không xác minh được flow đã chuyển đúng state hay end-state chưa."
+          - id: B
+            answer: "Start flow, gửi từng event rồi assert current state hoặc end outcome"
+            explanation: "Đúng vì kế thừa `AbstractXmlFlowExecutionTests` (trong `spring-webflow-test`) cho phép gọi `startFlow(context)`, đặt `MockExternalContext` với `setEventId(...)` rồi gọi `resumeFlow(context)` và dùng `assertCurrentStateEquals(...)` hoặc `assertFlowExecutionEnded()` + `assertFlowExecutionOutcomeEquals(...)`."
+          - id: C
+            answer: "Chỉ kiểm flow registry có ID mà không gửi event chuyển state"
+            explanation: "Sai vì chỉ kiểm tra registry có `flowId` mới chứng minh XML parse được chứ chưa kiểm thử logic chuyển state và transition."
+          - id: D
+            answer: "Chỉ so tên file XML với tên template mà không chạy flow"
+            explanation: "Sai vì đối chiếu tên file XML với tên template không thực thi biểu thức điều kiện, action hay transition của flow."
+        correctAnswerId: B

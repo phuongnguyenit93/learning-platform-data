@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Định nghĩa @interface và khai báo element"
+    questions:
+      - index: 0
+        question: "Annotation trong Java được dùng chủ yếu để biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một dạng statement bắt JVM gọi method khi gặp dấu `@`"
+            explanation: "Sai. Annotation không phải câu lệnh thực thi và không tự động ép JVM gọi method khi gặp ký hiệu `@`."
+          - id: "B"
+            answer: "Một bản cấu hình tự thực thi trước constructor của object"
+            explanation: "Sai. Annotation tự thân không phải mã cấu hình tự chạy trước constructor; muốn xử lý lúc chạy phải có công cụ hoặc reflection đọc nó."
+          - id: "C"
+            answer: "Cơ chế thay thế cấu trúc interface và generic type của Java"
+            explanation: "Sai. Annotation không thay thế interface hay generic; thực chất `@interface` định nghĩa một dạng interface đặc biệt ngầm mở rộng `java.lang.annotation.Annotation`."
+          - id: "D"
+            answer: "Metadata gắn với code để compiler, công cụ hoặc runtime phân tích"
+            explanation: "Đúng. Annotation là cơ chế khai báo metadata gắn lên các thành phần mã nguồn để trình biên dịch, công cụ phân tích hoặc chương trình lúc chạy đọc và xử lý."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Cú pháp nào khai báo một annotation type tên `Audit` hợp lệ trong Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`public class Audit extends @interface { }` khai báo type"
+            explanation: "Sai. Từ khóa `class` không dùng để khai báo annotation type và `extends @interface` là cú pháp không hợp lệ trong Java."
+          - id: "B"
+            answer: "`public interface @Audit { }` khai báo annotation type"
+            explanation: "Sai. Ký hiệu `@` phải đứng liền trước từ khóa `interface` (`@interface`), không phải đặt trước tên `Audit`."
+          - id: "C"
+            answer: "`public annotation Audit { }` khai báo annotation type"
+            explanation: "Sai. Java không có từ khóa `annotation` để khai báo kiểu annotation."
+          - id: "D"
+            answer: "`public @interface Audit { }` khai báo annotation type"
+            explanation: "Đúng. Cú pháp chuẩn trong Java dùng `@interface` để định nghĩa một annotation type mới."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một marker annotation thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không khai báo element, ví dụ `@interface Marker {}`"
+            explanation: "Đúng. Marker annotation là annotation không khai báo bất kỳ element nào, chỉ dùng sự hiện diện của nó để đánh dấu metadata."
+          - id: "B"
+            answer: "Có một method abstract `boolean enabled()` cần truyền"
+            explanation: "Sai. Nếu khai báo element `boolean enabled()` thì đó là single-element annotation, không còn là marker annotation."
+          - id: "C"
+            answer: "Chứa ít nhất một field instance để ghi metadata"
+            explanation: "Sai. Annotation không dùng instance field để lưu metadata; dữ liệu cấu hình được khai báo thông qua các element dạng method."
+          - id: "D"
+            answer: "Phải có element tên `value` với giá trị mặc định"
+            explanation: "Sai. Marker annotation hoàn toàn không có element nào, kể cả `value`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong thân `@interface Label`, cách khai báo element trả `String` tên `value` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`String value(String x);` là element có tham số"
+            explanation: "Sai. Element của annotation không được phép khai báo tham số đầu vào."
+          - id: "B"
+            answer: "`void value(String x);` khai báo element không có tham số"
+            explanation: "Sai. Element của annotation vừa không được trả về kiểu `void`, vừa không được khai báo tham số."
+          - id: "C"
+            answer: "`String value();` là khai báo method element của annotation"
+            explanation: "Đúng. Trong thân `@interface`, mỗi element được khai báo giống phương thức trừu tượng không tham số và có kiểu trả về hợp lệ như `String`."
+          - id: "D"
+            answer: "`String value;` là khai báo element annotation"
+            explanation: "Sai. Cú pháp `String value;` là khai báo hằng số/field chứ không phải annotation element, và constant trong `@interface` bắt buộc phải gán giá trị khởi tạo."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Kiểu trả về nào hợp lệ cho một element của annotation type?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Map<String,String>` là kiểu metadata được phép khai báo"
+            explanation: "Sai. Kiểu `Map<String,String>` không nằm trong tập kiểu được Java cho phép làm element của annotation."
+          - id: "B"
+            answer: "`List<String>` là kiểu metadata được phép khai báo"
+            explanation: "Sai. Các kiểu collection như `List<String>` không hợp lệ đối với element của annotation."
+          - id: "C"
+            answer: "`Optional<String>` là kiểu metadata được phép khai báo"
+            explanation: "Sai. `Optional<String>` không thuộc danh sách kiểu trả về hợp lệ của annotation element."
+          - id: "D"
+            answer: "`Class<?>` có thể dùng làm kiểu element của annotation"
+            explanation: "Đúng. Java chỉ cho phép element có kiểu nguyên thủy, `String`, `Class` (gồm `Class<?>`), `enum`, annotation khác hoặc mảng một chiều của các kiểu này."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Kiểu nào không hợp lệ làm return type của annotation element?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`String[]` không thuộc tập kiểu element được Java chấp nhận"
+            explanation: "Sai. `String[]` là mảng một chiều của `String`, hoàn toàn hợp lệ làm kiểu trả về cho element của annotation."
+          - id: "B"
+            answer: "`int` không thuộc tập kiểu element được Java chấp nhận"
+            explanation: "Sai. `int` là kiểu nguyên thủy nên được phép dùng làm kiểu trả về của element."
+          - id: "C"
+            answer: "`RetentionPolicy` không thuộc tập kiểu element được chấp nhận"
+            explanation: "Sai. `RetentionPolicy` là một kiểu `enum`, hoàn toàn hợp lệ cho element của annotation."
+          - id: "D"
+            answer: "`List<String>` là loại kiểu không dùng cho annotation element"
+            explanation: "Đúng. `List<String>` là kiểu collection/generic tùy ý, không thuộc tập kiểu hợp lệ (nguyên thủy, `String`, `Class`, `enum`, annotation và mảng một chiều của chúng)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trong annotation type, từ khóa nào khai báo giá trị mặc định cho element?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`fallback` đặt giá trị nếu nơi sử dụng không khai báo element"
+            explanation: "Sai. Java không dùng từ khóa `fallback` trong khai báo annotation element."
+          - id: "B"
+            answer: "`optional` đặt giá trị nếu nơi sử dụng không khai báo element"
+            explanation: "Sai. `optional` không phải từ khóa hợp lệ để gán giá trị mặc định cho element."
+          - id: "C"
+            answer: "`default` đặt giá trị nếu nơi sử dụng không khai báo element"
+            explanation: "Đúng. Từ khóa `default` đặt sau phần khai báo element để chỉ định giá trị mặc định khi nơi sử dụng bỏ qua element đó."
+          - id: "D"
+            answer: "`initial` đặt giá trị nếu nơi sử dụng không khai báo element"
+            explanation: "Sai. Java không có từ khóa `initial` trong cú pháp khai báo element của `@interface`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Nếu annotation element không có default mà nơi dùng bỏ qua element đó, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reflection tự thêm một default mới khi đọc annotation"
+            explanation: "Sai. Reflection chỉ đọc giá trị đã ghi trong bytecode hoặc giá trị `default` khai báo sẵn, không thể tự tạo default lúc chạy."
+          - id: "B"
+            answer: "JVM tự gán `null` vào element khi tạo annotation instance"
+            explanation: "Sai. Giá trị của một annotation element trong Java không bao giờ nhận `null`."
+          - id: "C"
+            answer: "Compiler báo lỗi vì giá trị element chưa được cung cấp"
+            explanation: "Đúng. Nếu một element không có `default` mà không được truyền giá trị khi gắn annotation, `javac` sẽ báo lỗi biên dịch ngay."
+          - id: "D"
+            answer: "Compiler tự dùng zero value tương ứng với kiểu element"
+            explanation: "Sai. Trình biên dịch không tự điền giá trị mặc định kiểu `0` hay `false` nếu element không khai báo tường minh mệnh đề `default`."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Với `@interface Note { String value(); }`, cú pháp dùng nào là hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Note(value(\"ready\"))` dùng shorthand cho element `value`"
+            explanation: "Sai. Cú pháp `value(\"ready\")` giống lời gọi phương thức, không phải cách truyền giá trị cho annotation element."
+          - id: "B"
+            answer: "`@Note(\"value\" = \"ready\")` gán element theo tên"
+            explanation: "Sai. Tên element `value` là định danh Java, không được đặt trong dấu nháy kép như chuỗi."
+          - id: "C"
+            answer: "`@Note(value -> \"ready\")` dùng lambda cho value"
+            explanation: "Sai. Ký hiệu `->` là cú pháp của biểu thức lambda, không dùng để gán giá trị cho annotation."
+          - id: "D"
+            answer: "`@Note(\"ready\")` dùng shorthand cho element `value`"
+            explanation: "Đúng. Khi element duy nhất cần truyền giá trị có tên là `value`, Java cho phép viết rút gọn bằng cách truyền thẳng giá trị như `@Note(\"ready\")`."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Với element `String[] tags()`, cách gán một phần tử khi sử dụng annotation là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Tags(tags = \"api\")` dùng dạng rút gọn của mảng một phần tử"
+            explanation: "Đúng. Khi element có kiểu mảng như `String[] tags()` chỉ nhận một phần tử, Java cho phép bỏ dấu ngoặc nhọn và viết gọn `@Tags(tags = \"api\")`."
+          - id: "B"
+            answer: "`@Tags(tags = List.of(\"api\"))` dùng factory của List"
+            explanation: "Sai. `List.of(\"api\")` trả về `List<String>`, vừa sai kiểu với `String[]` vừa là lời gọi phương thức không phải hằng biểu thức biên dịch."
+          - id: "C"
+            answer: "`@Tags(tags = String.valueOf(\"api\"))` gọi Java method"
+            explanation: "Sai. Giá trị truyền cho annotation phải là biểu thức hằng lúc biên dịch; lời gọi `String.valueOf(...)` không hợp lệ và cũng không khớp kiểu `String[]`."
+          - id: "D"
+            answer: "`@Tags(tags = new String[]{\"api\"})` cần tạo array bằng new"
+            explanation: "Sai. Trong annotation không được dùng toán tử `new`; nếu viết dạng mảng đầy đủ phải dùng array initializer `{\"api\"}`."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khai báo nào không hợp lệ cho element trong một annotation type?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`RetentionPolicy value();` dùng hằng enum làm annotation"
+            explanation: "Sai. `RetentionPolicy` là một kiểu `enum` nên khai báo `RetentionPolicy value();` hoàn toàn hợp lệ."
+          - id: "B"
+            answer: "`String[] values();` dùng mảng một chiều các String"
+            explanation: "Sai. `String[]` là mảng một chiều của `String`, thuộc nhóm kiểu hợp lệ cho annotation element."
+          - id: "C"
+            answer: "`String[][] values();` là dạng mảng nhiều chiều bị cấm"
+            explanation: "Đúng. Đặc tả Java chỉ cho phép mảng một chiều cho element của annotation, nên mảng nhiều chiều như `String[][]` bị cấm lúc biên dịch."
+          - id: "D"
+            answer: "`Class<?> value();` dùng class literal làm annotation value"
+            explanation: "Sai. `Class<?>` là kiểu hợp lệ để nhận class literal như `String.class` trong annotation."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Meta-annotation @Target và @Retention"
+    questions:
+      - index: 0
+        question: "`@Target(ElementType.METHOD)` giới hạn annotation ở vị trí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lời khai báo field, không áp dụng cho method declaration"
+            explanation: "Sai. Vị trí khai báo field tương ứng với `ElementType.FIELD`, không phải `ElementType.METHOD`."
+          - id: "B"
+            answer: "Biểu thức gọi method, không áp dụng lên method declaration"
+            explanation: "Sai. Java không hỗ trợ gắn annotation trực tiếp lên biểu thức gọi phương thức (method invocation)."
+          - id: "C"
+            answer: "Tham số type của generic method, không lên method declaration"
+            explanation: "Sai. Vị trí khai báo tham số kiểu generic thuộc về `ElementType.TYPE_PARAMETER`, không phải `METHOD`."
+          - id: "D"
+            answer: "Lời khai báo method, không áp dụng cho field declaration"
+            explanation: "Đúng. `@Target(ElementType.METHOD)` chỉ cho phép gắn annotation lên khai báo phương thức và trình biên dịch sẽ từ chối nếu gắn lên field."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để annotation đặt ở vị trí type use như `List<@Safe String>`, chọn Target nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ElementType.TYPE_USE` dùng cho annotation tại type use"
+            explanation: "Đúng. `ElementType.TYPE_USE` (từ Java 8) cho phép gắn annotation tại bất kỳ vị trí sử dụng kiểu nào, bao gồm type argument như `List<@Safe String>`."
+          - id: "B"
+            answer: "`ElementType.PARAMETER` cho phép ghi vào type argument"
+            explanation: "Sai. `ElementType.PARAMETER` chỉ áp dụng cho khai báo tham số hình thức của method hoặc constructor, không áp dụng vào type argument."
+          - id: "C"
+            answer: "`ElementType.FIELD` cho phép đặt trên generic type use"
+            explanation: "Sai. `ElementType.FIELD` chỉ gắn được lên khai báo field nói chung, không gắn vào bên trong tham số kiểu generic như `List<@Safe String>`."
+          - id: "D"
+            answer: "`ElementType.TYPE` cho phép ghi annotation ở type use"
+            explanation: "Sai. `ElementType.TYPE` chỉ áp dụng cho khai báo class, interface, enum, record hoặc annotation type chứ không áp dụng cho vị trí sử dụng kiểu."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để annotate biến kiểu generic `T` trong `class Box<@Marker T>`, Target nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ElementType.TYPE_PARAMETER` áp dụng vào khai báo tham số kiểu"
+            explanation: "Đúng. `ElementType.TYPE_PARAMETER` (từ Java 8) cho phép gắn annotation lên khai báo tham số kiểu generic như `T` trong `class Box<@Marker T>`."
+          - id: "B"
+            answer: "`ElementType.CONSTRUCTOR` áp dụng lên type parameter"
+            explanation: "Sai. `ElementType.CONSTRUCTOR` chỉ dùng cho khai báo hàm tạo, không dùng cho tham số kiểu generic."
+          - id: "C"
+            answer: "`ElementType.TYPE` áp dụng lên type parameter declaration"
+            explanation: "Sai. `ElementType.TYPE` áp dụng cho chính khai báo class/interface/enum/record, không áp dụng cho tham số kiểu `T`."
+          - id: "D"
+            answer: "`ElementType.LOCAL_VARIABLE` áp dụng lên type parameter"
+            explanation: "Sai. `ElementType.LOCAL_VARIABLE` chỉ áp dụng cho khai báo biến cục bộ trong thân khối lệnh hoặc phương thức."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Muốn giới hạn annotation vào chính declaration của record component, dùng Target nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ElementType.FIELD` chỉ định record component declaration"
+            explanation: "Sai. `ElementType.FIELD` nhắm vào field sinh ra cho record chứ không nhắm riêng vào khai báo `RecordComponent` để truy xuất qua `Class.getRecordComponents()`."
+          - id: "B"
+            answer: "`ElementType.METHOD` chỉ định record component declaration"
+            explanation: "Sai. `ElementType.METHOD` nhắm vào phương thức accessor tương ứng, không phải bản thân record component declaration."
+          - id: "C"
+            answer: "`ElementType.RECORD_COMPONENT` áp dụng cho khai báo record component"
+            explanation: "Đúng. `ElementType.RECORD_COMPONENT` (từ Java 16) nhắm trực tiếp vào khai báo thành phần trong header của một `record`."
+          - id: "D"
+            answer: "`ElementType.PARAMETER` chỉ định record component declaration"
+            explanation: "Sai. `ElementType.PARAMETER` nhắm vào tham số của canonical constructor được sinh ra, không nhắm trực tiếp vào record component declaration."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi đặt `@Retention(RetentionPolicy.SOURCE)`, annotation còn lại ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có trong `.class` nhưng không đọc được bằng reflection"
+            explanation: "Sai. Hành vi giữ lại trong file `.class` nhưng không đọc được bằng reflection lúc chạy thuộc về `RetentionPolicy.CLASS`."
+          - id: "B"
+            answer: "Không được compiler nhận diện ngay trong source code"
+            explanation: "Sai. `javac` và các annotation processor vẫn đọc, kiểm tra và xử lý annotation có retention `SOURCE` trong quá trình biên dịch."
+          - id: "C"
+            answer: "Có trong `.class` và đọc được bằng runtime reflection"
+            explanation: "Sai. Hành vi tồn tại trong `.class` và đọc được lúc chạy qua reflection thuộc về `RetentionPolicy.RUNTIME`."
+          - id: "D"
+            answer: "Có ở source nhưng không lưu vào output `.class` của compiler"
+            explanation: "Đúng. Với `RetentionPolicy.SOURCE`, annotation chỉ tồn tại trong mã nguồn để trình biên dịch hoặc processor kiểm tra rồi bị loại bỏ, không ghi vào file `.class`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "`RetentionPolicy.CLASS` có ý nghĩa nào với annotation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu vào tài liệu Javadoc mà không ghi class file"
+            explanation: "Sai. Việc xuất hiện trong tài liệu Javadoc được điều khiển bởi meta-annotation `@Documented`, không phải `RetentionPolicy.CLASS`."
+          - id: "B"
+            answer: "Lưu trong `.class` nhưng không hiển thị qua runtime reflection"
+            explanation: "Đúng. `RetentionPolicy.CLASS` khiến trình biên dịch ghi annotation vào file `.class` (phục vụ công cụ phân tích bytecode), nhưng JVM không nạp để đọc qua runtime reflection."
+          - id: "C"
+            answer: "Bị compiler loại khỏi class file như retention SOURCE"
+            explanation: "Sai. Khác với `SOURCE`, annotation dùng `CLASS` vẫn được trình biên dịch lưu vào trong bytecode của file `.class`."
+          - id: "D"
+            answer: "Được runtime reflection đọc như retention RUNTIME"
+            explanation: "Sai. Chỉ `RetentionPolicy.RUNTIME` mới được JVM giữ lại để truy vấn bằng API reflection lúc chạy."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Để đọc annotation bằng `getAnnotation` tại runtime, retention nào cần dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`RetentionPolicy.RUNTIME` cho phép phản chiếu lúc chạy"
+            explanation: "Đúng. Chỉ `RetentionPolicy.RUNTIME` mới giữ annotation trong `.class` và được JVM nạp để đọc qua `getAnnotation` lúc chương trình chạy."
+          - id: "B"
+            answer: "`RetentionPolicy.CLASS` giữ metadata cho runtime reflection"
+            explanation: "Sai. `RetentionPolicy.CLASS` chỉ lưu trong file `.class` và không khả dụng qua runtime reflection."
+          - id: "C"
+            answer: "`RetentionPolicy.SOURCE` giữ metadata cho runtime reflection"
+            explanation: "Sai. `RetentionPolicy.SOURCE` bị loại bỏ ngay sau giai đoạn biên dịch nên không tồn tại trong `.class` hay lúc chạy."
+          - id: "D"
+            answer: "`RetentionPolicy.METHOD` giữ metadata cho runtime reflection"
+            explanation: "Sai. `RetentionPolicy` chỉ có ba hằng số `SOURCE`, `CLASS`, `RUNTIME`; `METHOD` là hằng số của `ElementType`."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Nếu annotation type không khai báo `@Retention`, chính sách mặc định là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`RetentionPolicy.SOURCE` bỏ annotation khi compile"
+            explanation: "Sai. `RetentionPolicy.SOURCE` không phải mặc định; muốn dùng mức này phải khai báo tường minh bằng `@Retention`."
+          - id: "B"
+            answer: "`RetentionPolicy.INHERITED` giữ annotation khi kế thừa"
+            explanation: "Sai. Không tồn tại `RetentionPolicy.INHERITED`; cơ chế kế thừa được khai báo bằng meta-annotation `@Inherited`."
+          - id: "C"
+            answer: "`RetentionPolicy.CLASS` giữ annotation vào class file"
+            explanation: "Đúng. Theo đặc tả Java, nếu một annotation type không gắn `@Retention`, chính sách lưu giữ mặc định là `RetentionPolicy.CLASS`."
+          - id: "D"
+            answer: "`RetentionPolicy.RUNTIME` giữ annotation đọc qua reflection"
+            explanation: "Sai. `RetentionPolicy.RUNTIME` không phải mặc định; nếu quên khai báo `@Retention(RetentionPolicy.RUNTIME)` thì reflection lúc chạy sẽ trả về `null`."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Annotation @Inherited, @Repeatable và @Documented"
+    questions:
+      - index: 0
+        question: "Tác dụng của meta-annotation `@Inherited` trong Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép field con kế thừa annotation của field bị shadow"
+            explanation: "Sai. `@Inherited` chỉ áp dụng cho annotation gắn trên khai báo class, không truyền xuống cho field dù có bị che khuất."
+          - id: "B"
+            answer: "Cho phép method override tự nhận annotation trên method gốc"
+            explanation: "Sai. Annotation gắn trên method ở lớp cha không tự động kế thừa sang method ghi đè ở lớp con dù có dùng `@Inherited`."
+          - id: "C"
+            answer: "Subclass có thể thừa hưởng class annotation từ superclass"
+            explanation: "Đúng. Khi một annotation type được đánh dấu `@Inherited` gắn lên superclass, subclass sẽ tự động thừa hưởng annotation đó nếu subclass không khai báo trực tiếp."
+          - id: "D"
+            answer: "Cho phép class nhận annotation từ các interface implemented"
+            explanation: "Sai. Cơ chế `@Inherited` chỉ có tác dụng theo chuỗi kế thừa lớp (`extends`), không truyền từ interface sang lớp cài đặt."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với annotation được đánh dấu `@Inherited`, điều nào đúng khi class implement một interface có annotation đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class không thừa hưởng annotation gắn trên interface đã implement"
+            explanation: "Đúng. Đặc tả Java quy định `@Inherited` chỉ có hiệu lực từ superclass sang subclass, không áp dụng khi một class cài đặt interface."
+          - id: "B"
+            answer: "Annotation trên interface thành annotation declared của class cài đặt"
+            explanation: "Sai. Annotation của interface không được truyền sang class cài đặt, nên cũng không trở thành declared annotation của class."
+          - id: "C"
+            answer: "Annotation trên interface được sao chép vào các method implementation"
+            explanation: "Sai. `@Inherited` không sao chép annotation trên interface xuống các phương thức cài đặt trong class."
+          - id: "D"
+            answer: "Annotation trên interface tạo record component metadata của class"
+            explanation: "Sai. `@Inherited` không liên quan gì đến việc sinh metadata cho record component."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Muốn gắn cùng annotation `@Tag` nhiều lần vào một element, type `Tag` cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Target(Tags.class)` khai báo container annotation phù hợp"
+            explanation: "Sai. `@Target` chỉ nhận các hằng số `ElementType` để giới hạn vị trí gắn annotation, không nhận class của container."
+          - id: "B"
+            answer: "`@Repeatable(Tags.class)` khai báo container annotation phù hợp"
+            explanation: "Đúng. Từ Java 8, để gắn cùng một annotation nhiều lần trên một thành phần, annotation type `Tag` phải đánh dấu `@Repeatable(Tags.class)` chỉ đến container annotation `Tags`."
+          - id: "C"
+            answer: "`@Documented(Tags.class)` khai báo container annotation phù hợp"
+            explanation: "Sai. `@Documented` là marker meta-annotation dùng cho Javadoc và không có element nào để truyền `Tags.class`."
+          - id: "D"
+            answer: "`@Inherited(Tags.class)` khai báo container annotation phù hợp"
+            explanation: "Sai. `@Inherited` là marker meta-annotation điều khiển kế thừa class annotation, không nhận tham số `Tags.class`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Container annotation `Tags` cho repeatable annotation `Tag` cần khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Element `List<Tag> value();` để chứa các lần lặp của `Tag`"
+            explanation: "Sai. Kiểu `List<Tag>` không hợp lệ cho element của annotation; container annotation phải dùng kiểu mảng `Tag[]`."
+          - id: "B"
+            answer: "Element `Tag[] value();` để chứa các lần lặp của `Tag`"
+            explanation: "Đúng. Container annotation bắt buộc khai báo một element tên `value` có kiểu mảng một chiều của repeatable annotation (`Tag[] value();`)."
+          - id: "C"
+            answer: "Element `String[] names();` để chứa các lần lặp của `Tag`"
+            explanation: "Sai. Element trong container annotation bắt buộc phải tên `value` và có kiểu `Tag[]`, không thể đặt là `String[] names()`."
+          - id: "D"
+            answer: "Element `Class<Tag> value();` để chứa các lần lặp của `Tag`"
+            explanation: "Sai. `Class<Tag>` chỉ lưu một tham chiếu lớp chứ không thể chứa nhiều instance `@Tag` lặp lại."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Để lấy các `@Tag` lặp lại trên cùng một class thông qua reflection, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`getAnnotation(Tag.class)` trả danh sách các `Tag` lặp lại"
+            explanation: "Sai. Khi có nhiều `@Tag`, trình biên dịch gói chúng vào container `@Tags`, nên `getAnnotation(Tag.class)` sẽ trả về `null` chứ không trả mảng hay danh sách `Tag`."
+          - id: "B"
+            answer: "`getDeclaredMethods()` trả các `Tag` lặp lại trên class"
+            explanation: "Sai. `Class.getDeclaredMethods()` trả về mảng `Method[]` khai báo trong class, không liên quan đến việc đọc annotation."
+          - id: "C"
+            answer: "`getParameterAnnotations()` trả các `Tag` trên class"
+            explanation: "Sai. `getParameterAnnotations()` là phương thức của `Method`/`Constructor`/`Executable`, không tồn tại để đọc annotation trên `Class`."
+          - id: "D"
+            answer: "`getAnnotationsByType(Tag.class)` lấy các Tag lặp lại"
+            explanation: "Đúng. `getAnnotationsByType(Tag.class)` tự động giải nén container annotation `@Tags` (và xét cả kế thừa nếu có `@Inherited`) để trả về đầy đủ mảng `Tag[]`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "`@Documented` trên một annotation type ảnh hưởng chính đến công cụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM mở quyền private reflection để đọc annotation"
+            explanation: "Sai. `@Documented` không tác động đến cơ chế đóng gói hay quyền truy cập reflection của JVM."
+          - id: "B"
+            answer: "ServiceLoader đăng ký provider cho annotation type"
+            explanation: "Sai. `ServiceLoader` nạp provider dựa trên cấu hình dịch vụ (`META-INF/services` hoặc `provides` trong module), không dựa vào `@Documented`."
+          - id: "C"
+            answer: "Javac buộc processor sinh source file từ annotation"
+            explanation: "Sai. `@Documented` không kích hoạt hay ép buộc annotation processor sinh mã nguồn."
+          - id: "D"
+            answer: "Javadoc đưa annotation vào tài liệu API được sinh"
+            explanation: "Đúng. Khi một annotation type được gắn `@Documented`, công cụ `javadoc` sẽ hiển thị annotation đó trong tài liệu API của các thành phần sử dụng nó."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Annotation chuẩn của JDK và đọc metadata bằng Reflection"
+    questions:
+      - index: 0
+        question: "Ý nghĩa của `@Deprecated(forRemoval = true)` đối với một API là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu API chỉ dùng được khi bật Java preview flags"
+            explanation: "Sai. Tính năng preview trong JDK dùng cơ chế đánh dấu preview API riêng, không dùng `@Deprecated(forRemoval = true)`."
+          - id: "B"
+            answer: "Đánh dấu API deprecated có ý định loại bỏ trong tương lai"
+            explanation: "Đúng. Từ Java 9, thuộc tính `forRemoval = true` cho biết API đã lỗi thời và dự kiến bị xóa bỏ hoàn toàn ở phiên bản tới, khiến trình biên dịch phát cảnh báo mạnh hơn."
+          - id: "C"
+            answer: "Đánh dấu API để compiler xóa method khỏi bytecode build"
+            explanation: "Sai. Trình biên dịch vẫn giữ nguyên phương thức trong bytecode để đảm bảo tương thích, chỉ phát cảnh báo khi nơi khác gọi tới."
+          - id: "D"
+            answer: "Đánh dấu API thành private kể từ lần compile tiếp theo"
+            explanation: "Sai. `@Deprecated` là metadata cảnh báo, không làm thay đổi access modifier của API thành `private`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi dùng `@Override` trên method không thực sự override hoặc implement method hợp lệ, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Compiler tự tìm method cùng tên rồi sửa tham số cho khớp"
+            explanation: "Sai. Trình biên dịch không tự động thay đổi chữ ký phương thức trong mã nguồn."
+          - id: "B"
+            answer: "Runtime ném lỗi khi method bị invoke lần đầu tiên"
+            explanation: "Sai. `@Override` có retention là `SOURCE`, được kiểm tra ngay trong quá trình biên dịch chứ không chờ đến lúc chạy."
+          - id: "C"
+            answer: "Compiler báo lỗi vì method không có override hợp lệ"
+            explanation: "Đúng. `@Override` giúp `javac` kiểm tra chữ ký phương thức lúc biên dịch và báo lỗi ngay nếu phương thức không thực sự ghi đè lớp cha hoặc cài đặt interface."
+          - id: "D"
+            answer: "Javadoc loại method này khỏi trang API của class"
+            explanation: "Sai. `@Override` không làm công cụ `javadoc` ẩn phương thức khỏi tài liệu API."
+        correctAnswerId: "C"
+      - index: 2
+        question: "`@SuppressWarnings(\"unchecked\")` giải quyết vấn đề theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo phép ép kiểu generic được kiểm tra sâu lúc chạy"
+            explanation: "Sai. Generic trong Java vẫn chịu cơ chế type erasure; `@SuppressWarnings` không thêm kiểm tra kiểu lúc chạy."
+          - id: "B"
+            answer: "Bắt compiler bỏ phần bytecode có thao tác unchecked"
+            explanation: "Sai. Mã nguồn vẫn được biên dịch thành bytecode bình thường, không bị cắt bỏ thao tác ép kiểu."
+          - id: "C"
+            answer: "Compiler giảm warning unchecked trong phạm vi annotate"
+            explanation: "Đúng. `@SuppressWarnings(\"unchecked\")` chỉ dẫn cho `javac` ẩn cảnh báo biên dịch loại `unchecked` trong phạm vi phần tử được gắn annotation."
+          - id: "D"
+            answer: "Chặn runtime ClassCastException từ các generic casts"
+            explanation: "Sai. Nếu dữ liệu thực tế lúc chạy không khớp kiểu, chương trình vẫn có thể ném `ClassCastException`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để lấy annotation runtime trực tiếp khai báo trên class, không tính inherited, gọi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`getDeclaredAnnotation(Audit.class)` chỉ tìm khai báo trực tiếp"
+            explanation: "Đúng. `getDeclaredAnnotation(Audit.class)` chỉ kiểm tra các annotation gắn trực tiếp trên chính `Class` đó và bỏ qua các annotation kế thừa nhờ `@Inherited`."
+          - id: "B"
+            answer: "`getMethod(Audit.class)` chỉ tìm khai báo trực tiếp"
+            explanation: "Sai. `Class.getMethod(...)` dùng để tra cứu phương thức `public` theo tên và danh sách tham số, không dùng để lấy annotation."
+          - id: "C"
+            answer: "`getAnnotation(Audit.class)` chỉ tìm khai báo trực tiếp"
+            explanation: "Sai. `getAnnotation(Audit.class)` sẽ tiếp tục tìm lên lớp cha nếu annotation có `@Inherited` và lớp hiện tại không khai báo trực tiếp."
+          - id: "D"
+            answer: "`getAnnotationsByType(Audit.class)` chỉ tìm khai báo trực tiếp"
+            explanation: "Sai. `getAnnotationsByType` cũng xét cả annotation kế thừa qua `@Inherited`; muốn chỉ đọc trực tiếp cần dùng `getDeclaredAnnotationsByType` hoặc `getDeclaredAnnotation`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để đọc annotation `TYPE_USE` trên type của một field, API reflection nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Field.getDeclaringClass()` cho annotation trên type của field"
+            explanation: "Sai. `Field.getDeclaringClass()` trả về `Class<?>` chứa khai báo của field đó, không đọc metadata trên kiểu dữ liệu của field."
+          - id: "B"
+            answer: "`Field.getAnnotatedType()` cho thông tin annotation trên type"
+            explanation: "Đúng. `Field.getAnnotatedType()` trả về đối tượng `AnnotatedType` chứa các annotation `TYPE_USE` gắn trên kiểu của field và các tham số kiểu lồng bên trong."
+          - id: "C"
+            answer: "`Field.getGenericType()` trả `AnnotatedType` trực tiếp"
+            explanation: "Sai. `Field.getGenericType()` trả về `java.lang.reflect.Type`, không cung cấp thông tin annotation `TYPE_USE` như `AnnotatedType`."
+          - id: "D"
+            answer: "`Field.getAnnotations()` trả annotation trên generic type use"
+            explanation: "Sai. `Field.getAnnotations()` chỉ đọc annotation gắn ở cấp độ khai báo field (`FIELD`), không đọc được annotation nằm trong tham số kiểu generic như `List<@Safe String>`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Muốn đọc annotation đặt trên từng parameter declaration của method, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Method.getTypeParameters()` trả annotations của tham số thực"
+            explanation: "Sai. `Method.getTypeParameters()` trả về mảng `TypeVariable<Method>[]` biểu diễn các tham số kiểu generic, không phải annotation của tham số phương thức."
+          - id: "B"
+            answer: "`Method.getParameterAnnotations()` đọc theo từng tham số"
+            explanation: "Đúng. `Method.getParameterAnnotations()` trả về mảng hai chiều `Annotation[][]`, trong đó mỗi phần tử tương ứng với các annotation gắn trên từng tham số theo thứ tự."
+          - id: "C"
+            answer: "`Method.getExceptionTypes()` trả annotations theo tham số"
+            explanation: "Sai. `Method.getExceptionTypes()` trả về mảng `Class<?>[]` các ngoại lệ được khai báo trong mệnh đề `throws`."
+          - id: "D"
+            answer: "`Method.getAnnotatedReturnType()` trả annotations theo tham số"
+            explanation: "Sai. `Method.getAnnotatedReturnType()` trả về `AnnotatedType` của kiểu giá trị trả về, không phải của các tham số đầu vào."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Annotation Processing lúc biên dịch với javac"
+    questions:
+      - index: 0
+        question: "API chuẩn để tự viết annotation processor của javac nằm trong package nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`javax.annotation.processing` chứa Processor và AbstractProcessor của JDK"
+            explanation: "Đúng. Bộ API chuẩn Pluggable Annotation Processing (`Processor`, `AbstractProcessor`, `RoundEnvironment`, `Filer`, `Messager`) nằm trong package `javax.annotation.processing` của module `java.compiler`."
+          - id: "B"
+            answer: "`java.lang.reflect.processing` chứa Processor và AbstractProcessor"
+            explanation: "Sai. JDK không có package `java.lang.reflect.processing`; reflection thuộc `java.lang.reflect` dùng lúc chạy, khác với annotation processing lúc biên dịch."
+          - id: "C"
+            answer: "`jakarta.annotation.processing` chứa Processor và AbstractProcessor"
+            explanation: "Sai. Không tồn tại package `jakarta.annotation.processing` trong JDK; Jakarta chỉ có các annotation chung như `@Generated` hay `@PostConstruct`."
+          - id: "D"
+            answer: "`java.lang.annotation.processing` chứa Processor và AbstractProcessor"
+            explanation: "Sai. Không tồn tại package `java.lang.annotation.processing`; package `java.lang.annotation` chỉ chứa các meta-annotation và kiểu nền tảng như `Target`, `Retention`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Lớp nền tiện ích nào của Java thường được kế thừa khi xây annotation processor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Annotation` triển khai các phần nền của Processor API"
+            explanation: "Sai. `java.lang.annotation.Annotation` là interface gốc mà mọi annotation type ngầm mở rộng, không phải lớp nền để viết processor."
+          - id: "B"
+            answer: "`AbstractProcessor` cung cấp bộ khung của Processor API"
+            explanation: "Đúng. `javax.annotation.processing.AbstractProcessor` cài đặt sẵn các phương thức của interface `Processor` như `init`, `getSupportedAnnotationTypes`, `getSupportedSourceVersion`, giúp chỉ cần tập trung vào `process(...)`."
+          - id: "C"
+            answer: "`RoundEnvironment` triển khai các phần nền của Processor API"
+            explanation: "Sai. `RoundEnvironment` là interface cung cấp thông tin các phần tử trong một vòng xử lý biên dịch, không phải lớp trừu tượng để processor kế thừa."
+          - id: "D"
+            answer: "`Elements` triển khai các phần nền của Processor API"
+            explanation: "Sai. `Elements` là interface tiện ích giúp tra cứu và thao tác với các `Element` mã nguồn, không phải lớp nền của processor."
+        correctAnswerId: "B"
+      - index: 2
+        question: "`@SupportedAnnotationTypes` trên processor dùng để khai báo thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tập Java source versions mà processor có thể biên dịch"
+            explanation: "Sai. Phiên bản source Java hỗ trợ được khai báo bằng `@SupportedSourceVersion`, không phải `@SupportedAnnotationTypes`."
+          - id: "B"
+            answer: "Các annotation types được processor khai báo hỗ trợ xử lý"
+            explanation: "Đúng. `@SupportedAnnotationTypes` khai báo danh sách tên đầy đủ (hoặc wildcard `*`) của các annotation type mà processor đăng ký xử lý."
+          - id: "C"
+            answer: "Những class loader có thể nạp annotation trên module path"
+            explanation: "Sai. `@SupportedAnnotationTypes` không cấu hình class loader hay cơ chế nạp module path."
+          - id: "D"
+            answer: "Những kiểu Java mà processor được phép tạo instance"
+            explanation: "Sai. Processor chỉ phân tích `Element` và sinh file mã nguồn/tài nguyên lúc biên dịch chứ không dùng annotation này để giới hạn kiểu khởi tạo instance."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Mục đích của `@SupportedSourceVersion` trên processor là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo source retention của annotation đang được quét"
+            explanation: "Sai. Chính sách retention là thuộc tính của từng annotation type qua `@Retention`, không cấu hình trên lớp processor."
+          - id: "B"
+            answer: "Khai báo version của dependency runtime cho JAR provider"
+            explanation: "Sai. Annotation này không dùng để quản lý phiên bản dependency runtime của file JAR."
+          - id: "C"
+            answer: "Khai báo version serialization của annotation proxy"
+            explanation: "Sai. Annotation processing không dùng `@SupportedSourceVersion` để đánh số phiên bản serialization."
+          - id: "D"
+            answer: "Mức phiên bản source Java mà processor hỗ trợ xử lý"
+            explanation: "Đúng. `@SupportedSourceVersion` chỉ định `SourceVersion` tối đa mà processor tương thích; `javac` sẽ cảnh báo nếu phiên bản mã nguồn đang biên dịch mới hơn mức này."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong `process(...)`, API nào lấy các element có annotation `@Check` ở round hiện tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`processingEnv.getFiler().getElementsAnnotatedWith(Check.class)`"
+            explanation: "Sai. `Filer` dùng để tạo file nguồn, class file hoặc resource mới; nó không có phương thức `getElementsAnnotatedWith`."
+          - id: "B"
+            answer: "`processingEnv.getMessager().getElementsAnnotatedWith(Check.class)`"
+            explanation: "Sai. `Messager` chỉ dùng để xuất thông báo lỗi, cảnh báo hoặc ghi chú trong quá trình biên dịch, không truy vấn element."
+          - id: "C"
+            answer: "`roundEnv.getElementsAnnotatedWith(Check.class)` tra elements"
+            explanation: "Đúng. `RoundEnvironment.getElementsAnnotatedWith(Check.class)` trả về tập `Set<? extends Element>` các phần tử được gắn `@Check` trong round xử lý hiện tại."
+          - id: "D"
+            answer: "`roundEnv.getRootElements(Check.class)` chọn theo annotation"
+            explanation: "Sai. `RoundEnvironment.getRootElements()` là phương thức không tham số trả về toàn bộ root elements của round, không nhận `Check.class`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Annotation processor muốn báo lỗi compile tại một element nên dùng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`RoundEnvironment.printMessage(Diagnostic.Kind.ERROR, ...)`"
+            explanation: "Sai. `RoundEnvironment` chỉ cung cấp thông tin về round và các element, không có phương thức `printMessage`."
+          - id: "B"
+            answer: "`Messager.printMessage(Diagnostic.Kind.ERROR, ..., element)`"
+            explanation: "Đúng. Lấy `Messager` từ `processingEnv.getMessager()` rồi gọi `printMessage(Diagnostic.Kind.ERROR, message, element)` sẽ báo lỗi biên dịch gắn đúng vị trí của `element`."
+          - id: "C"
+            answer: "`Elements.getTypeElement(Diagnostic.Kind.ERROR, element)`"
+            explanation: "Sai. `Elements.getTypeElement(CharSequence)` dùng để tra cứu `TypeElement` theo tên đầy đủ chứ không nhận `Diagnostic.Kind` để báo lỗi."
+          - id: "D"
+            answer: "`Filer.createSourceFile(Diagnostic.Kind.ERROR, ..., element)`"
+            explanation: "Sai. `Filer.createSourceFile` dùng để tạo file mã nguồn Java mới, không dùng để ghi thông báo lỗi biên dịch."
+        correctAnswerId: "B"
+      - index: 6
+        question: "API nào cho phép annotation processor tạo file Java source mới trong quá trình xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`processingEnv.getElementUtils().createSourceFile(name)` tạo nguồn"
+            explanation: "Sai. `getElementUtils()` trả về `Elements` chuyên để tra cứu thông tin phần tử chương trình, không có phương thức tạo file."
+          - id: "B"
+            answer: "`processingEnv.getFiler().createSourceFile(name)` tạo nguồn mới"
+            explanation: "Đúng. `processingEnv.getFiler().createSourceFile(name)` tạo ra `JavaFileObject` mới để processor ghi mã nguồn `.java` sinh thêm trong quá trình biên dịch."
+          - id: "C"
+            answer: "`processingEnv.getMessager().createSourceFile(name)` tạo nguồn mới"
+            explanation: "Sai. `Messager` chỉ dùng để ghi thông điệp chẩn đoán (`Diagnostic`), không có chức năng tạo file nguồn."
+          - id: "D"
+            answer: "`roundEnv.createSourceFile(name)` tạo file trong round tiếp"
+            explanation: "Sai. `RoundEnvironment` chỉ cung cấp dữ liệu đầu vào của round hiện tại, không có phương thức `createSourceFile`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một processor sinh Java source mới trong round hiện tại thì javac có thể làm gì tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiếp tục vòng processing mới để xem xét source vừa sinh"
+            explanation: "Đúng. Mô hình annotation processing của `javac` chạy theo nhiều round: nếu round hiện tại sinh thêm file nguồn mới, trình biên dịch sẽ mở round tiếp theo để xử lý cả các file mới đó trước khi biên dịch toàn bộ."
+          - id: "B"
+            answer: "Dừng processing ngay khi file được Filer đóng lần đầu"
+            explanation: "Sai. `javac` không dừng ngay mà kích hoạt thêm round mới để kiểm tra xem trong file vừa sinh có annotation nào cần xử lý tiếp hay không."
+          - id: "C"
+            answer: "Xem source sinh ra là bytecode đã biên dịch hoàn chỉnh"
+            explanation: "Sai. File tạo bởi `createSourceFile` là mã nguồn `.java`, vẫn cần trải qua các round xử lý (nếu có) và bước biên dịch sang bytecode `.class`."
+          - id: "D"
+            answer: "Nạp class sinh ra vào JVM của ứng dụng trước khi compile"
+            explanation: "Sai. Annotation processing diễn ra hoàn toàn ở giai đoạn biên dịch của `javac`, không nạp các class vừa sinh vào JVM của ứng dụng đích."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Với `javac -proc:only`, kết quả công việc biên dịch được giới hạn thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy annotation processors mà không biên dịch class từ source"
+            explanation: "Đúng. Tùy chọn `-proc:only` yêu cầu `javac` chỉ thực thi các annotation processor (để kiểm tra hoặc sinh mã/tài nguyên) mà không tạo file `.class` biên dịch."
+          - id: "B"
+            answer: "Chỉ lưu annotation RUNTIME và loại bỏ các annotation CLASS"
+            explanation: "Sai. `-proc:only` điều khiển quy trình chạy annotation processor của `javac`, không thay đổi hay lọc `RetentionPolicy` của annotation."
+          - id: "C"
+            answer: "Chỉ chạy tests với processor đã đăng ký trên module path"
+            explanation: "Sai. `javac -proc:only` là cờ của trình biên dịch Java, không phải công cụ chạy unit test."
+          - id: "D"
+            answer: "Biên dịch class nhưng vô hiệu hóa các annotation processors"
+            explanation: "Sai. Cờ biên dịch mà tắt annotation processing là `-proc:none`, trái ngược hoàn toàn với `-proc:only`."
+        correctAnswerId: "A"

@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Vai trò hai phía, phân tách lớp và biến thể kiến trúc"
+    questions:
+      - index: 0
+        question: "Trong mô hình client–server, luồng yêu cầu–phản hồi cơ bản diễn ra thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Server luôn mở yêu cầu mới tới từng client trước"
+            explanation: "Sai. Theo mô hình yêu cầu–phản hồi chuẩn, server đóng vai trò lắng nghe thụ động và không tự chủ động mở yêu cầu trước tới từng client."
+          - id: "B"
+            answer: "Client trực tiếp phân phối yêu cầu giữa các server"
+            explanation: "Sai. Việc định tuyến và cân bằng tải giữa các server thuộc về load balancer hoặc reverse proxy chứ không phải trách nhiệm trực tiếp của client."
+          - id: "C"
+            answer: "Client gửi yêu cầu và server xử lý để trả đáp ứng"
+            explanation: "Đúng. Trong mô hình client–server, client khởi tạo kết nối và gửi yêu cầu, còn server tiếp nhận, xử lý nghiệp vụ và dữ liệu rồi trả về phản hồi tương ứng."
+          - id: "D"
+            answer: "Server chỉ lưu yêu cầu, client tự xử lý nghiệp vụ"
+            explanation: "Sai. Quy tắc nghiệp vụ cốt lõi và bảo mật dữ liệu phải được thực thi và kiểm soát ở phía server, không đẩy sang client xử lý hoàn toàn."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Lợi ích chính khi tách giao diện client khỏi xử lý nghiệp vụ server là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giao diện không cần tuân theo hợp đồng API chung"
+            explanation: "Sai. Khi tách rời client và server, hai phía càng phải giao tiếp dựa trên hợp đồng API rõ ràng và ổn định."
+          - id: "B"
+            answer: "Client có thể ghi trực tiếp lên mọi cơ sở dữ liệu"
+            explanation: "Sai. Tách lớp nhằm buộc client đi qua API của server thay vì kết nối và ghi trực tiếp xuống cơ sở dữ liệu."
+          - id: "C"
+            answer: "Hai phần có thể phát triển và triển khai độc lập hơn"
+            explanation: "Đúng. Phân tách giao diện client và dịch vụ server qua ranh giới API cho phép hai nhóm nâng cấp, mở rộng và phát hành độc lập miễn giữ tương thích hợp đồng."
+          - id: "D"
+            answer: "Server không còn chịu trách nhiệm xác thực đầu vào"
+            explanation: "Sai. Server luôn phải tự kiểm tra và xác thực lại toàn bộ đầu vào từ client vì dữ liệu phía client có thể bị giả mạo."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với kiến trúc ba lớp, lớp nào thường chứa quy tắc nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lớp giao diện trình duyệt chịu mọi quy tắc ghi dữ liệu"
+            explanation: "Sai. Lớp trình bày chỉ phụ trách hiển thị và thu nhận tương tác người dùng, không nắm quyền kiểm soát quy tắc ghi dữ liệu chính thức."
+          - id: "B"
+            answer: "Lớp ứng dụng nằm giữa giao diện và lưu trữ dữ liệu"
+            explanation: "Đúng. Trong kiến trúc ba lớp, lớp ứng dụng ở giữa đảm nhận xử lý quy tắc nghiệp vụ, phân quyền và điều phối truy xuất dữ liệu."
+          - id: "C"
+            answer: "Lớp cơ sở dữ liệu quyết định toàn bộ luồng tương tác"
+            explanation: "Sai. Lớp dữ liệu chịu trách nhiệm lưu trữ bền vững, truy vấn và toàn vẹn dữ liệu, không điều phối toàn bộ luồng tương tác nghiệp vụ của ứng dụng."
+          - id: "D"
+            answer: "Lớp cân bằng tải duy trì toàn bộ quy tắc miền nghiệp vụ"
+            explanation: "Sai. Load balancer chỉ điều phối lưu lượng mạng ở lớp hạ tầng, không chứa logic miền nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao không nên cho client gọi trực tiếp database sản xuất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Database sẽ mặc định không hỗ trợ nhiều kết nối đồng thời"
+            explanation: "Sai. Hệ quản trị cơ sở dữ liệu hỗ trợ nhiều kết nối đồng thời, nhưng vẫn không an toàn khi mở trực tiếp cho client đầu cuối."
+          - id: "B"
+            answer: "Client không thể sử dụng bất kỳ trình điều khiển dữ liệu nào"
+            explanation: "Sai. Về mặt kỹ thuật client vẫn có thể dùng driver kết nối DB, nhưng làm vậy vi phạm nghiêm trọng ranh giới bảo mật và kiến trúc."
+          - id: "C"
+            answer: "Server ứng dụng không thể mở transaction nếu có client"
+            explanation: "Sai. Cơ chế transaction của DB hoạt động độc lập theo từng phiên kết nối, không bị vô hiệu khi có client khác kết nối."
+          - id: "D"
+            answer: "Dễ lộ quyền và làm khó kiểm soát quy tắc nghiệp vụ"
+            explanation: "Đúng. Cho client truy cập thẳng vào DB làm lộ thông tin xác thực và schema, dễ bị chỉnh sửa dữ liệu trái phép và không thể tập trung thực thi quy tắc nghiệp vụ hay kiểm soát truy cập."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong ứng dụng có cả web và mobile, biến thể BFF có lợi ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi client có backend điều phối dữ liệu phù hợp riêng"
+            explanation: "Đúng. Backend for Frontend tạo lớp điều phối riêng cho từng loại giao diện như web và mobile để gộp API, định hình payload gọn nhẹ và tối ưu số vòng gọi mạng."
+          - id: "B"
+            answer: "Mọi client buộc phải hiển thị cùng cấu trúc giao diện"
+            explanation: "Sai. Ngược lại, BFF tồn tại vì màn hình web và mobile có nhu cầu hiển thị và băng thông khác nhau."
+          - id: "C"
+            answer: "Các client bỏ qua hết xác thực của hệ thống phía sau"
+            explanation: "Sai. BFF vẫn phải thực hiện hoặc chuyển tiếp ngữ cảnh xác thực và phân quyền chặt chẽ tới các dịch vụ lõi."
+          - id: "D"
+            answer: "Một server BFF bắt buộc phải nắm quyền ghi dữ liệu gốc"
+            explanation: "Sai. BFF chủ yếu làm lớp tổng hợp và chuyển đổi cho giao diện, còn quyền làm chủ dữ liệu gốc thường thuộc về các dịch vụ miền phía sau."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi nào WebSocket phù hợp hơn HTTP request–response đơn lẻ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi client chỉ tải một tài liệu tĩnh đúng một lần"
+            explanation: "Sai. Tải tài liệu tĩnh một lần dùng HTTP thông thường sẽ đơn giản hơn, tận dụng tốt CDN và cơ chế cache."
+          - id: "B"
+            answer: "Khi hai phía cần trao đổi hai chiều liên tục, độ trễ thấp"
+            explanation: "Đúng. WebSocket duy trì kết nối song công lâu dài, cho phép cả server và client đẩy thông điệp qua lại tức thì cho các tác vụ thời gian thực."
+          - id: "C"
+            answer: "Khi mọi thao tác cần gửi thành email không đồng bộ"
+            explanation: "Sai. Tác vụ gửi email bất đồng bộ nền thường dùng hàng đợi thông điệp thay vì kết nối WebSocket trực tiếp."
+          - id: "D"
+            answer: "Khi không được phép giữ kết nối quá vài mili giây"
+            explanation: "Sai. WebSocket hoạt động bằng cách giữ kết nối TCP mở liên tục trong phiên làm việc, không phù hợp nếu yêu cầu đóng kết nối ngay."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Trạng thái, lớp trung gian và cân bằng tải mở rộng"
+    questions:
+      - index: 0
+        question: "Trong HTTP, tính stateless của giao thức yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Server buộc phải xóa mọi dữ liệu giữa các request"
+            explanation: "Sai. Stateless không cấm server lưu dữ liệu nghiệp vụ trong database, mà nghĩa là server không giữ ngữ cảnh phiên giao thức trên bộ nhớ giữa các request độc lập."
+          - id: "B"
+            answer: "Client không được gửi cookie qua hai lượt yêu cầu"
+            explanation: "Sai. Client vẫn có thể gửi cookie hoặc token trong header ở mỗi lượt request để server nhận biết ngữ cảnh."
+          - id: "C"
+            answer: "Mỗi request mang ngữ cảnh đủ để server xử lý"
+            explanation: "Đúng. Với thiết kế stateless, từng HTTP request tự mang đầy đủ thông tin cần thiết như token xác thực và tham số định danh để bất kỳ server node nào cũng xử lý được độc lập."
+          - id: "D"
+            answer: "Mọi response bắt buộc không được lưu trong cache"
+            explanation: "Sai. Trái lại, tính stateless giúp phản hồi dễ dự đoán và thuận lợi hơn cho việc cache HTTP."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Nếu đặt reverse proxy trước các server ứng dụng, proxy thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận request và chuyển tiếp đến backend phù hợp"
+            explanation: "Đúng. Reverse proxy đứng trước cụm server ứng dụng để tiếp nhận yêu cầu từ client, xử lý TLS hoặc cache rồi định tuyến và chuyển tiếp tới backend thích hợp."
+          - id: "B"
+            answer: "Chuyển bytecode Java thành trang giao diện người dùng"
+            explanation: "Sai. Reverse proxy là thành phần mạng trung gian, không biên dịch hay chuyển đổi bytecode Java thành giao diện."
+          - id: "C"
+            answer: "Thay thế việc xác thực quyền truy cập trong nghiệp vụ"
+            explanation: "Sai. Proxy có thể hỗ trợ kiểm tra token cơ bản ở rìa, nhưng kiểm soát phân quyền chi tiết theo tài nguyên vẫn thuộc tầng nghiệp vụ."
+          - id: "D"
+            answer: "Đồng bộ toàn bộ dữ liệu của mọi máy chủ cơ sở dữ liệu"
+            explanation: "Sai. Sao chép và đồng bộ dữ liệu là chức năng của cơ chế replication trong hệ quản trị cơ sở dữ liệu, không phải reverse proxy HTTP."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Health check của load balancer chủ yếu phục vụ mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tránh điều hướng request vào backend đang không khỏe"
+            explanation: "Đúng. Load balancer định kỳ kiểm tra sức khỏe của các node; nếu một node ngừng phản hồi hoặc báo lỗi, lưu lượng mới sẽ được chuyển sang các node khỏe còn lại."
+          - id: "B"
+            answer: "Tự động xác nhận mọi response nghiệp vụ đều chính xác"
+            explanation: "Sai. Health check chỉ kiểm tra tình trạng sống còn và sẵn sàng phục vụ của instance, không kiểm chứng tính đúng đắn của mọi luồng nghiệp vụ."
+          - id: "C"
+            answer: "Thay thế hoàn toàn việc quan sát p95 của ứng dụng"
+            explanation: "Sai. Health check không đo phân bố độ trễ p95 của các API nghiệp vụ dưới tải thực tế."
+          - id: "D"
+            answer: "Bảo đảm mọi server có cùng lượng dữ liệu trong cache"
+            explanation: "Sai. Health check không đồng bộ hóa hay cân bằng dữ liệu cache cục bộ giữa các node."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao round-robin chưa chắc chia tải CPU đều giữa các server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi request đều có thời gian xử lý luôn như nhau"
+            explanation: "Sai. Nếu mọi request tốn chi phí y hệt nhau thì round-robin đã chia tải đều; thực tế chi phí giữa các API rất khác nhau."
+          - id: "B"
+            answer: "Round-robin bắt buộc giữ cùng user tại một backend"
+            explanation: "Sai. Giữ cùng người dùng ở một backend là sticky session, không phải thuật toán xoay vòng round-robin."
+          - id: "C"
+            answer: "Round-robin chỉ phân phối các kết nối đã thất bại"
+            explanation: "Sai. Round-robin phân phối tất cả request hợp lệ theo thứ tự lần lượt tới các backend khỏe mạnh."
+          - id: "D"
+            answer: "Các request có thời gian và chi phí xử lý khác nhau"
+            explanation: "Đúng. Round-robin chỉ chia đều số lượng request, nên nếu một server vô tình nhận nhiều truy vấn nặng về CPU hơn thì mức tải thực tế giữa các node vẫn bị lệch."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Tại sao sticky session có thể làm failover phức tạp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sticky session bảo đảm không có backend nào lỗi"
+            explanation: "Sai. Sticky session chỉ điều hướng người dùng cố định về một node, hoàn toàn không ngăn được sự cố phần cứng hay crash ứng dụng trên node đó."
+          - id: "B"
+            answer: "Session bắt buộc được tái tạo ngay trên mọi backend"
+            explanation: "Sai. Nếu session đã được nhân bản sẵn trên mọi backend thì không cần lệ thuộc vào sticky session để giữ trạng thái."
+          - id: "C"
+            answer: "Session của người dùng có thể chỉ nằm tại một node"
+            explanation: "Đúng. Khi trạng thái phiên lưu cục bộ trên node được gắn sticky, nếu node đó gặp sự cố và lưu lượng chuyển sang node khác thì người dùng có thể bị mất phiên làm việc."
+          - id: "D"
+            answer: "Load balancer sẽ tự sao chép dữ liệu ghi xuống DB"
+            explanation: "Sai. Load balancer chỉ chuyển tiếp gói tin mạng và duy trì ánh xạ định tuyến, không sao chép dữ liệu phiên xuống cơ sở dữ liệu."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Để mở rộng ngang server ứng dụng, thiết kế session nào thường thuận lợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ toàn bộ session trong RAM của một node duy nhất"
+            explanation: "Sai. Lưu phiên trong RAM cục bộ trói buộc request vào đúng node đó, cản trở việc thêm bớt node linh hoạt khi mở rộng ngang."
+          - id: "B"
+            answer: "Lưu trạng thái phiên trong kho dùng chung hoặc token"
+            explanation: "Đúng. Tách trạng thái phiên ra khỏi node ứng dụng bằng kho lưu trữ dùng chung (như Redis) hoặc token tự chứa có chữ ký giúp mọi server xử lý thay thế nhau dễ dàng."
+          - id: "C"
+            answer: "Gắn mọi client vĩnh viễn với cùng backend ban đầu"
+            explanation: "Sai. Gắn cứng client vào node ban đầu khiến các node mới thêm vào không chia sẻ được tải từ nhóm client đang hoạt động."
+          - id: "D"
+            answer: "Cho mọi client tự thay đổi quyền phiên của server"
+            explanation: "Sai. Client không bao giờ được phép tự chỉnh sửa quyền phiên; token hoặc session phải được server xác thực toàn vẹn."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Nếu backend cần tăng số node mà không thay đổi client, nên có lớp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi client tự lưu IP của tất cả server từng xuất hiện"
+            explanation: "Sai. Nhúng danh sách IP backend ở client làm mỗi lần thêm hoặc thay thế node đều đòi hỏi cập nhật lại phía client."
+          - id: "B"
+            answer: "Gắn tên node vào từng màn hình và phát hành lại app"
+            explanation: "Sai. Gắn tên node vào giao diện và phát hành lại ứng dụng hoàn toàn phá vỡ tính độc lập triển khai và khả năng mở rộng động."
+          - id: "C"
+            answer: "Buộc mọi request dùng kết nối trực tiếp tới DB chung"
+            explanation: "Sai. Cho client nối thẳng DB bỏ qua tầng server ứng dụng gây mất an toàn và không giải quyết bài toán cân bằng tải giữa các node dịch vụ."
+          - id: "D"
+            answer: "Một endpoint ổn định qua proxy hoặc load balancer"
+            explanation: "Đúng. Client chỉ gọi tới một tên miền hoặc điểm đầu cuối duy nhất do load balancer hoặc reverse proxy đại diện, che giấu toàn bộ việc thêm bớt node backend phía sau."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Khả năng chịu lỗi, retry, cache và tối ưu phản hồi"
+    questions:
+      - index: 0
+        question: "Khi backend trả HTTP 503, client thường nên hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Người dùng chưa cung cấp thông tin xác thực hợp lệ"
+            explanation: "Sai. Thiếu hoặc sai thông tin xác thực tương ứng với mã HTTP 401 Unauthorized, không phải 503."
+          - id: "B"
+            answer: "Dữ liệu được tạo thành công và có URI mới"
+            explanation: "Sai. Tạo tài nguyên mới thành công tương ứng với mã HTTP 201 Created."
+          - id: "C"
+            answer: "Server đã xử lý hoàn tất mà không có response body"
+            explanation: "Sai. Xử lý thành công không trả nội dung phản hồi tương ứng với HTTP 204 No Content."
+          - id: "D"
+            answer: "Dịch vụ tạm chưa sẵn sàng phục vụ yêu cầu"
+            explanation: "Đúng. HTTP 503 Service Unavailable báo hiệu server đang quá tải, bảo trì hoặc tạm thời gián đoạn nên client có thể cân nhắc thử lại hợp lý."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Timeout ở phía client giúp giải quyết rủi ro nào của call đồng bộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm server hủy mọi thao tác giao dịch đã bắt đầu"
+            explanation: "Sai. Hết timeout ở client chỉ đóng phía chờ của client; nếu không có cơ chế hủy riêng, server có thể vẫn tiếp tục xử lý yêu cầu đang chạy."
+          - id: "B"
+            answer: "Tự sửa được toàn bộ response không khớp JSON Schema"
+            explanation: "Sai. Timeout kiểm soát thời gian chờ phản hồi mạng, không chỉnh sửa cấu trúc dữ liệu JSON."
+          - id: "C"
+            answer: "Tránh chờ vô hạn khi server hoặc mạng không hồi đáp"
+            explanation: "Đúng. Đặt ngưỡng timeout giúp giải phóng thread, kết nối và bộ nhớ phía client thay vì bị treo vô thời hạn dẫn tới sụp dây chuyền."
+          - id: "D"
+            answer: "Bảo đảm request chỉ được xử lý chính xác một lần"
+            explanation: "Sai. Timeout có thể làm client không rõ server đã xử lý xong chưa, nên cần thêm idempotency chứ bản thân timeout không đảm bảo xử lý đúng một lần."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi retry POST tạo đơn hàng sau timeout, cần bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự tăng số kết nối đồng thời sau mỗi lần thử lại"
+            explanation: "Sai. Tăng số kết nối đồng thời khi retry không ngăn được tạo đơn trùng mà còn gây quá tải thêm cho server."
+          - id: "B"
+            answer: "Tắt mọi kiểm tra phân quyền cho yêu cầu lặp"
+            explanation: "Sai. Mọi yêu cầu retry vẫn phải được kiểm tra xác thực và phân quyền đầy đủ như yêu cầu gốc."
+          - id: "C"
+            answer: "Thay mọi mã HTTP lỗi bằng mã thành công 200"
+            explanation: "Sai. Chuyển mã lỗi thành 200 làm sai lệch trạng thái thực tế và che giấu lỗi tạo đơn hàng."
+          - id: "D"
+            answer: "Tránh tạo trùng đơn bằng khóa idempotency phù hợp"
+            explanation: "Đúng. Vì timeout có thể xảy ra sau khi server đã tạo đơn nhưng phản hồi bị rơi trên mạng, gửi kèm idempotency key giúp server nhận diện yêu cầu lặp và không tạo đơn thứ hai."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vì sao retry đồng loạt có thể gây thêm tải lên server đang hồi phục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi retry luôn giảm số kết nối xử lý ở backend"
+            explanation: "Sai. Mỗi lần retry phát sinh thêm một lượt yêu cầu mới tới backend, làm tăng chứ không giảm số kết nối cần xử lý."
+          - id: "B"
+            answer: "Các client gửi lại cùng lúc làm bùng lưu lượng đột ngột"
+            explanation: "Đúng. Nếu hàng loạt client retry ngay lập tức hoặc theo cùng chu kỳ cố định, server vừa hồi phục sẽ hứng cơn bão lưu lượng lớn hơn cả lúc bình thường nên cần backoff và jitter."
+          - id: "C"
+            answer: "Load balancer tự động từ chối mọi request có header"
+            explanation: "Sai. Load balancer không từ chối request chỉ vì có header; nó vẫn chuyển tiếp lượng retry dồn dập vào backend nếu không giới hạn."
+          - id: "D"
+            answer: "Mọi client sẽ chờ cho đến khi cache đồng bộ hoàn toàn"
+            explanation: "Sai. Client retry theo bộ đếm cục bộ của mình chứ không tự động biết trạng thái đồng bộ cache trên server."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi cache dữ liệu phía client, rủi ro nào cần quản lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ trễ của mọi request chắc chắn tăng lên gấp đôi"
+            explanation: "Sai. Mục đích của cache là phục vụ dữ liệu cục bộ nhanh hơn để giảm độ trễ, không làm tăng gấp đôi độ trễ."
+          - id: "B"
+            answer: "TLS không còn bảo vệ được đường truyền khi dùng cache"
+            explanation: "Sai. Các lần gọi mạng làm mới dữ liệu vẫn được bảo vệ qua TLS bình thường; rủi ro chính của cache là tính nhất quán dữ liệu."
+          - id: "C"
+            answer: "Dữ liệu có thể cũ sau khi nguồn trên server thay đổi"
+            explanation: "Đúng. Bản sao lưu tại client có thể bị lỗi thời khi dữ liệu gốc trên server đã cập nhật, nên cần quản lý qua TTL, ETag hoặc cơ chế làm mới phù hợp."
+          - id: "D"
+            answer: "Server mặc định không thể cập nhật bất kỳ dữ liệu nào"
+            explanation: "Sai. Server vẫn cập nhật dữ liệu gốc bình thường, chỉ là client chưa nhìn thấy thay đổi cho tới khi cache hết hạn hoặc được làm mới."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Ưu điểm của pagination ở API danh sách lớn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mọi trang luôn không thay đổi khi có bản ghi mới"
+            explanation: "Sai. Với phân trang theo offset truyền thống, dữ liệu chèn thêm ở đầu vẫn có thể làm dịch trang giữa các lần gọi."
+          - id: "B"
+            answer: "Giới hạn dữ liệu mỗi response để giảm chi phí tải"
+            explanation: "Đúng. Chia nhỏ kết quả theo từng trang giúp giảm bộ nhớ cấp phát ở server, giảm băng thông truyền qua mạng và rút ngắn thời gian hiển thị trang đầu trên client."
+          - id: "C"
+            answer: "Loại bỏ hoàn toàn nhu cầu tạo index của cơ sở dữ liệu"
+            explanation: "Sai. Truy vấn phân trang vẫn rất cần index phù hợp trên cột lọc và cột sắp xếp để tránh quét toàn bảng."
+          - id: "D"
+            answer: "Cho phép client bỏ qua tham số tìm kiếm và sắp xếp"
+            explanation: "Sai. Khi phân trang, thứ tự sắp xếp ổn định rất quan trọng để các trang không bị trùng hoặc bỏ sót bản ghi."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Cổng API, bảo mật phân quyền và quan sát hệ thống"
+    questions:
+      - index: 0
+        question: "Trong hệ thống web có API gateway, chức năng nào phù hợp đặt tại đây?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trực tiếp quyết định toàn bộ quy tắc nghiệp vụ miền"
+            explanation: "Sai. Đưa logic nghiệp vụ miền vào API gateway biến gateway thành điểm nghẽn phức tạp và vi phạm phân tách trách nhiệm."
+          - id: "B"
+            answer: "Thay thế cơ sở dữ liệu cho mọi thao tác ghi có giao dịch"
+            explanation: "Sai. API gateway là lớp điều phối ở rìa hệ thống, không lưu trữ giao dịch nghiệp vụ thay cho database."
+          - id: "C"
+            answer: "Giữ toàn bộ logic hiển thị riêng cho từng nút giao diện"
+            explanation: "Sai. Logic hiển thị từng thành phần giao diện thuộc về ứng dụng client frontend."
+          - id: "D"
+            answer: "Định tuyến, rate limit và xác thực chung ở rìa hệ"
+            explanation: "Đúng. API gateway phù hợp xử lý các mối quan tâm cắt ngang ở biên hệ thống như định tuyến, giới hạn tần suất, TLS và kiểm tra xác thực token ban đầu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khác biệt chính giữa authentication và authorization phía server là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một bên mã hóa kết nối, bên kia nén payload HTTP"
+            explanation: "Sai. Mã hóa kết nối là vai trò của TLS, còn nén payload là tính năng nén HTTP, không phải authentication hay authorization."
+          - id: "B"
+            answer: "Một bên xác minh danh tính, bên kia xét quyền thao tác"
+            explanation: "Đúng. Authentication xác minh chủ thể đang gọi là ai, còn authorization quyết định chủ thể đó có được phép thực hiện thao tác trên tài nguyên hay không."
+          - id: "C"
+            answer: "Một bên cân bằng tải, bên kia lưu response cache"
+            explanation: "Sai. Cân bằng tải và cache là chức năng hạ tầng phân phối lưu lượng, không phải hai bước kiểm soát truy cập bảo mật."
+          - id: "D"
+            answer: "Một bên đo latency, bên kia điều chỉnh số connection"
+            explanation: "Sai. Đo độ trễ và quản lý kết nối thuộc về giám sát và tối ưu hiệu năng mạng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nếu client ẩn nút 'Xóa' nhưng API vẫn cho user thường xóa, cần sửa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra quyền ở server trước khi thực hiện thao tác"
+            explanation: "Đúng. Ẩn nút trên UI chỉ là trải nghiệm người dùng; bất kỳ ai cũng có thể gọi thẳng API, nên server bắt buộc phải kiểm tra phân quyền trước khi xóa."
+          - id: "B"
+            answer: "Chỉ ẩn nút kỹ hơn bằng mã JavaScript phía client"
+            explanation: "Sai. Mọi kiểm tra chỉ nằm trên trình duyệt đều dễ dàng bị vượt qua bằng cách gửi HTTP request trực tiếp tới server."
+          - id: "C"
+            answer: "Thay đổi tên endpoint để người dùng khó đoán"
+            explanation: "Sai. Bảo mật dựa trên giấu tên đường dẫn không ngăn được người dùng quan sát request mạng hoặc dò API."
+          - id: "D"
+            answer: "Giảm tốc độ gửi request tại trình duyệt người dùng"
+            explanation: "Sai. Giảm tần suất gửi request không ngăn cản việc người dùng thường thực hiện hành động xóa trái quyền."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với hệ thống sử dụng TLS termination ở reverse proxy, điều gì cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo vệ thêm lưu lượng giữa proxy và các backend nội bộ"
+            explanation: "Đúng. Khi proxy giải mã TLS ở biên ngoài, đoạn mạng từ proxy tới các server backend phía sau có thể không còn được mã hóa mặc định nếu không cấu hình mạng nội bộ tin cậy hoặc TLS nội bộ."
+          - id: "B"
+            answer: "Bỏ kiểm tra certificate của phía client để giảm tải"
+            explanation: "Sai. Với hệ thống cần xác thực hai chiều, bỏ kiểm tra chứng chỉ client sẽ làm giảm mức độ an toàn xác thực."
+          - id: "C"
+            answer: "Chỉ mã hóa các response trên cổng HTTP nội bộ"
+            explanation: "Sai. Mã hóa đường truyền TLS bảo vệ cả chiều request lẫn response chứ không chỉ riêng chiều response."
+          - id: "D"
+            answer: "Bắt buộc lưu private key trên toàn bộ server backend"
+            explanation: "Sai. Một trong những lợi ích của TLS termination tại reverse proxy là tập trung quản lý chứng chỉ và private key thay vì phát tán ra mọi backend."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi chẩn đoán request chậm qua nhiều lớp, telemetry nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace ID kết hợp độ trễ từng lớp và tỷ lệ lỗi"
+            explanation: "Đúng. Gắn Trace ID xuyên suốt từ gateway qua các dịch vụ và database cùng số đo độ trễ từng chặng và tỷ lệ lỗi giúp xác định chính xác lớp nào đang là nút thắt."
+          - id: "B"
+            answer: "Tổng số màu sắc giao diện tại thời điểm đo"
+            explanation: "Sai. Màu sắc giao diện hoàn toàn không liên quan đến thời gian xử lý qua proxy, ứng dụng và database."
+          - id: "C"
+            answer: "Danh sách file được compiler tạo trong lần build"
+            explanation: "Sai. Danh sách tệp build tĩnh không phản ánh hành vi và độ trễ runtime của request."
+          - id: "D"
+            answer: "Số lượng người đã cài ứng dụng trên thiết bị mobile"
+            explanation: "Sai. Tổng lượt cài đặt ứng dụng không giúp khoanh vùng bước nào đang chậm trong một request cụ thể."
+        correctAnswerId: "A"

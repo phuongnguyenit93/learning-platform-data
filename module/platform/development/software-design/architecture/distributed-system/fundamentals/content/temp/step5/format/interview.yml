@@ -1,0 +1,1505 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Hệ thống Phân tán, Lỗi Từng phần, Thời gian và Idempotency"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao một lời gọi qua mạng không thể được xem như lời gọi hàm nội bộ dù cùng có đầu vào và đầu ra như thế nào?"
+        knowledge: "Những ngộ nhận về mạng (Fallacies of Distributed Computing): lời gọi qua mạng không có bộ nhớ chia sẻ, chịu độ trễ biến thiên, mất gói, trùng lặp, chia cắt mạng và chi phí tuần tự hóa (serialization); khác với gọi hàm nội bộ vốn có trạng thái thành công/thất bại xác định trong cùng tiến trình."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lời gọi qua mạng (RPC/HTTP) không thể xem như lời gọi hàm nội bộ vì giữa hai bên không có bộ nhớ chia sẻ và kênh mạng luôn không tin cậy, làm xuất hiện độ trễ biến thiên, mất/trùng gói tin và trạng thái thất bại bất định.
+
+          **2. So sánh cơ chế cốt lõi**
+          | Tiêu chí | Gọi hàm nội bộ (Local Call) | Gọi qua mạng (Remote Call) |
+          | :--- | :--- | :--- |
+          | **Độ trễ** | Nanosecond–microsecond, ổn định | Millisecond–second, dao động mạnh theo tải/mạng |
+          | **Bộ nhớ & tham số** | Truyền tham chiếu trực tiếp cùng heap | Phải serialize/deserialize qua byte stream |
+          | **Kết quả khi lỗi** | Xác định rõ thành công hay ném ngoại lệ | Có trạng thái **Unknown** (timeout sau khi server đã chạy) |
+          | **Ngữ nghĩa thực thi** | Đúng 1 lần trong tiến trình | Có thể thất lạc hoặc lặp lại khi retry |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Local:  order.markPaid() -> hoặc chạy xong, hoặc ném lỗi ngay trong cùng JVM.
+          Remote: POST /payments/charge -> sau 3s client nhận SocketTimeoutException:
+                  - Kịch bản A: Request rớt trên đường đi (chưa trừ tiền).
+                  - Kịch bản B: Server đã trừ tiền xong, gói HTTP 200 bị mất trên đường về!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy ngộ nhận (Fallacies of Distributed Computing):** Không bao giờ mặc định mạng tin cậy, độ trễ bằng 0 hay băng thông vô hạn; không ẩn lời gọi mạng sau các interface "giả vờ" như hàm cục bộ (như lỗi của RMI/CORBA cũ) mà không xử lý timeout, retry và idempotency.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt lỗi toàn bộ hệ thống với lỗi từng phần khi một số nút vẫn hoạt động còn nút khác mất kết nối ra sao?"
+        knowledge: "Khái niệm Partial Failure đặc trưng của hệ phân tán: thay vì tất cả cùng sống hoặc cùng sập (fail-stop toàn cục), một tập con nút hoặc liên kết mạng có thể hỏng hoặc chạy chậm khiến hệ thống rơi vào trạng thái bất định, đòi hỏi cơ chế cô lập lỗi và phục hồi từng phần."
+        answer: |
+          **1. Trả lời trực diện**
+          Lỗi toàn bộ làm cả hệ thống dừng hẳn một cách đồng nhất (dễ nhận biết), còn **lỗi từng phần (partial failure)** xảy ra khi một số nút hoặc đường truyền gặp sự cố/chậm trong khi các nút khác vẫn chạy, đẩy hệ thống vào trạng thái nửa sống nửa chết và dễ gây sai lệch dữ liệu nếu không cô lập.
+
+          **2. Cơ chế và điểm khác biệt**
+          - **Lỗi toàn bộ (Total / Crash-Stop hệ đơn khối):** Một máy chủ sập thì toàn bộ tiến trình dừng đồng thời; hoặc thành công hết hoặc dừng hết.
+          - **Lỗi từng phần (Partial Failure):** Đặc trưng cố hữu của hệ phân tán không đồng nhất (non-deterministic):
+            - Nút A gọi được nút B nhưng nút B mất kết nối tới nút C.
+            - Hoặc một nút không chết hẳn mà chạy cực chậm do GC pause/nghẽn đĩa (**gray failure**).
+          - **Hệ quả:** Các thành phần còn lại vẫn phục vụ nhưng có thể đọc dữ liệu cũ, giữ tài nguyên treo hoặc gây lỗi dây chuyền (cascading failure) nếu cứ chờ nút lỗi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Luồng đặt hàng: OrderService -> [Inventory OK] -> [Payment OK] -> [Shipping MẤT KẾT NỐI]
+          - Hệ thống không sập toàn bộ: Kho đã trừ, Tiền đã thu, nhưng Shipping không phản hồi.
+          - Cần cơ chế bù trừ (Saga), timeout và graceful degradation để cô lập lỗi ở Shipping.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Gray failure khó phát hiện hơn crash:** Nút chết hẳn dễ thay thế, nhưng nút chỉ chậm 10 giây vẫn vượt qua healthcheck cơ bản và âm thầm làm nghẽn toàn bộ caller; cần thiết kế giả định lỗi từng phần là trạng thái bình thường (design for failure).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi client không nhận được phản hồi, bạn phân tích những khả năng nào về việc server đã thực thi yêu cầu?"
+        knowledge: "Tính bất định của truyền thông bất đồng bộ qua mạng: yêu cầu có thể bị mất trên đường đi (chưa xử lý), server đang xử lý chậm, server đã xử lý xong nhưng phản hồi bị mất trên đường về, hoặc server sập giữa chừng; do đó timeout không đồng nghĩa với giao dịch chưa xảy ra."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi client không nhận được phản hồi (timeout), trạng thái của server là **bất định (Unknown)** — tuyệt đối không đồng nghĩa với việc server chưa xử lý yêu cầu.
+
+          **2. Bốn khả năng thực tế có thể xảy ra**
+          1. **Request mất trên đường đi:** Gói tin chưa bao giờ tới được server (chưa thực thi).
+          2. **Server đang xử lý chậm (in-flight):** Server đã nhận và đang chạy, nhưng thời gian xử lý/hàng đợi vượt ngưỡng timeout của client.
+          3. **Server xử lý xong nhưng response bị mất:** Giao dịch đã commit ở server, nhưng phản hồi bị rớt trên mạng hoặc proxy ngắt kết nối.
+          4. **Server crash giữa chừng:** Server chết sau khi nhận request — có thể đã hoặc chưa commit xuống database.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Client --(1) POST /transfers (1.000.000đ)--> Server (Commit thành công!)
+          Client <--X--(2) HTTP 200 OK bị rớt mạng---- Server
+          -> Client nhận ReadTimeoutException: nếu nghĩ "thất bại" và bỏ qua hoặc gửi lại không có key,
+             khách hoặc mất giao dịch hoặc bị trừ 2.000.000đ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cách xử lý chuẩn:** Phải truyền `Idempotency-Key` để gửi lại an toàn (retry) hoặc gọi API tra soát trạng thái (`GET /transfers/{id}`) trước khi kết luận giao dịch thất bại hay kích hoạt bù trừ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định timeout phù hợp cho một lời gọi phân tán dựa trên độ trễ mạng, tải và yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Nguyên tắc đặt ngưỡng timeout dựa trên phân bố độ trễ đuôi (tail latency như p95/p99), ngân sách thời gian toàn luồng (deadline propagation qua các chặng), phân tách connect timeout với read/request timeout và đánh đổi giữa cắt lỗi nhanh (fail fast) với tỷ lệ cắt nhầm yêu cầu hợp lệ khi tải tăng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ngưỡng timeout cần được đặt dựa trên **phân vị độ trễ đuôi (p99)** cộng biên độ tải biến động, **ngân sách thời gian toàn luồng (deadline)** của nghiệp vụ và phải tách riêng **connect timeout** với **read/request timeout**.
+
+          **2. Nguyên tắc và các lớp timeout**
+          - **Tách loại timeout:**
+            - `Connect timeout` rất ngắn (ví dụ 200–500ms) để phát hiện nhanh nút chết/không kết nối được.
+            - `Read/Request timeout` dựa trên phân bố `p99` thực tế của downstream lúc cao điểm + biên an toàn.
+          - **Deadline Propagation (Ngân sách toàn luồng):** Nếu Gateway cho tổng request `1.000ms` và Service A đã mất `700ms`, lời gọi tiếp theo sang Service B chỉ còn tối đa `300ms` (không dùng cố định `800ms` gây lãng phí tài nguyên cho request đã hết hạn ở client).
+          - **Đánh đổi:** Timeout quá ngắn -> cắt nhầm request hợp lệ (false positive) khi tải tăng; Timeout quá dài -> giữ thread chờ lâu gây cạn pool.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ngân sách Gateway = 1000ms:
+          - Service A nhận deadline T+1000ms, xử lý nội bộ 250ms -> truyền header deadline còn 750ms cho Service B.
+          - Cấu hình HTTP Client tới B: connectTimeout = 300ms, requestTimeout = min(500ms, remainingDeadline).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt timeout theo giá trị trung bình (p50):** Nếu `p50 = 20ms` mà `p99 = 350ms`, đặt timeout `50ms` sẽ giết chết cả các request bình thường ở đuôi phân phối, rồi retry lại càng làm tăng tải hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt độ trễ truyền mạng với thời gian xử lý tại một nút khi phân tích một request chậm ra sao?"
+        knowledge: "Phân rã ngân sách độ trễ đầu-cuối (end-to-end latency): tách biệt thời gian truyền qua mạng, xếp hàng (queueing), bắt tay kết nối (DNS/TCP/TLS) với thời gian CPU/I/O/GC pause bên trong nút xử lý; sử dụng đo đạc ở cả phía client và server để xác định đúng điểm nghẽn."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phân biệt độ trễ do mạng hay do nút xử lý chậm, ta phải đo và trừ hai phía thông qua distributed tracing: so sánh **thời gian client cảm nhận** (`client_duration`) với **thời gian server thực sự xử lý** (`server_duration`) và phân rã thêm pha bắt tay kết nối (DNS/TCP/TLS).
+
+          **2. Cách phân rã ngân sách độ trễ**
+          - `Client Duration` = `DNS + TCP + TLS Handshake` + `Network RTT (gửi/nhận)` + `Server Queueing` + `Server Processing (CPU/DB/GC)`.
+          - **Hai kịch bản đối chiếu nhanh:**
+            1. `Client = 800ms`, `Server = 20ms` -> Nút thắt nằm ở **mạng, TLS handshake không dùng keep-alive, packet loss** hoặc hàng đợi proxy/load balancer trước khi vào app.
+            2. `Client = 800ms`, `Server = 785ms` -> Nút thắt nằm ở **nội bộ nút** (query DB chậm, lock contention, GC pause, thread pool starvation).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Trace Span phân rã trên OpenTelemetry:
+          - client.http.call: 520ms
+            |-- dns + tls.handshake: 180ms  (bật connection pooling / keep-alive để bỏ chi phí lặp!)
+            |-- network.transit:      40ms
+            '-- server.span:         300ms  (trong đó db.query chiếm 280ms)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Thời gian chờ hàng đợi (queue wait) ở server:** Đôi khi logic nghiệp vụ chỉ mất `10ms`, nhưng request nằm trong hàng đợi socket/thread pool của server mất `600ms` trước khi được bốc lên xử lý; cần đo từ điểm ingress/filter sớm nhất ở server.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vì sao đồng hồ trên các máy có thể lệch nhau và tác động của điều đó đến việc sắp thứ tự sự kiện như thế nào?"
+        knowledge: "Giới hạn của đồng hồ vật lý (wall-clock / time-of-day clock): dao động thạch anh gây clock drift và bước nhảy đồng bộ NTP (kể cả nhảy lùi) khiến timestamp giữa các nút không đáng tin để phân định thứ tự nhân quả hoặc giải quyết xung đột Last-Write-Wins (LWW)."
+        answer: |
+          **1. Trả lời trực diện**
+          Đồng hồ vật lý (`wall-clock`) trên các máy khác nhau luôn bị trôi lệch (clock drift) do sai số dao động thạch anh và có thể **nhảy tiến hoặc nhảy lùi đột ngột** khi đồng bộ NTP, nên không thể tin cậy để sắp thứ tự sự kiện phân tán.
+
+          **2. Cơ chế lệch đồng hồ & Tác động**
+          - **Clock drift:** Bộ dao động thạch anh trên mỗi server chạy nhanh/chậm hơn nhau vài mili-giây mỗi ngày.
+          - **NTP step jump:** Khi đồng bộ lại với NTP server, `time-of-day clock` có thể bị chỉnh lùi về quá khứ.
+          - **Hệ quả khi dùng Last-Write-Wins (LWW) theo wall-clock:** Một sự kiện ghi xảy ra **sau** trên nút đồng hồ chạy chậm có thể mang timestamp nhỏ hơn bản ghi cũ trên nút đồng hồ chạy nhanh, dẫn đến **mất dữ liệu âm thầm** (silent data loss).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          t thực = 100ms: Node A (đồng hồ chạy nhanh +50ms) ghi x = 1 với ts = 150ms.
+          t thực = 120ms: Node B (đồng hồ chuẩn) ghi x = 2 với ts = 120ms.
+          -> Nếu dùng LWW theo timestamp vật lý: 150ms > 120ms -> giá trị mới x = 2 bị ghi cũ x = 1 đè mất!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Phân biệt hai loại đồng hồ:** Dùng **Monotonic clock** (`System.nanoTime()`) để đo khoảng thời gian (timeout, latency) vì nó không bao giờ nhảy lùi; còn để sắp thứ tự sự kiện đa nút hãy dùng **đồng hồ logic** (Lamport/Vector Clock) hoặc phần cứng đồng bộ có cận sai số rõ ràng (như TrueTime của Spanner).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng quan hệ nhân quả giữa các sự kiện để lý giải thứ tự thực thi trong hệ thống không có đồng hồ chung ra sao?"
+        knowledge: "Quan hệ happens-before (Lamport) và đồng hồ logic (Lamport timestamps, Vector Clocks): xác định thứ tự bộ phận dựa trên chuỗi sự kiện nội bộ và trao đổi thông điệp (gửi trước nhận), giúp phân biệt sự kiện có quan hệ nhân quả với các sự kiện đồng thời (concurrent) mà không cần đồng hồ vật lý đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng quan hệ **happens-before ($\rightarrow$)** kết hợp **đồng hồ logic (Lamport Timestamp / Vector Clock)** để xác định thứ tự nhân quả dựa trên trình tự trong cùng tiến trình và luồng gửi–nhận thông điệp, hoàn toàn không phụ thuộc đồng hồ vật lý.
+
+          **2. Quy tắc và so sánh công cụ**
+          - **Ba quy tắc của quan hệ happens-before ($a \rightarrow b$):**
+            1. Cùng một nút: nếu $a$ chạy trước $b$ thì $a \rightarrow b$.
+            2. Giao tiếp mạng: sự kiện gửi thông điệp luôn xảy ra trước sự kiện nhận thông điệp đó.
+            3. Bắc cầu: nếu $a \rightarrow b$ và $b \rightarrow c$ thì $a \rightarrow c$.
+          - **So sánh Lamport Clock vs Vector Clock:**
+            - *Lamport Clock (1 số nguyên):* Nếu $a \rightarrow b$ thì $L(a) < L(b)$, nhưng chiều ngược lại không đúng — không phân biệt được $a$ gây ra $b$ hay hai sự kiện xảy ra **đồng thời (concurrent)**.
+            - *Vector Clock (mảng bộ đếm theo từng nút):* Phân biệt chính xác cả quan hệ nhân quả ($V(a) < V(b)$) lẫn hai ghi đồng thời xung đột ($V(a) \parallel V(b)$).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Vector Clock (2 nút A, B):
+          - A ghi x=1: [1, 0], gửi cho B -> B nhận và ghi x=2: [1, 1]. Vì [1,0] < [1,1] => nhân quả (x=2 thắng).
+          - Nếu C ghi [1, 0] và D ghi [0, 1] độc lập => không vector nào nhỏ hơn hẳn => XUNG ĐỘT ĐỒNG THỜI!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Trade-off của Vector Clock:** Kích thước vector tăng theo số lượng nút/client; trong thực tế (như Dynamo/Riak) thường phải nén/cắt bớt lịch sử hoặc chuyển sang cơ chế single-leader/CRDT khi số lượng bản sao lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn nhận diện những giả định về mạng luôn ổn định, không mất gói hoặc không lặp thông điệp có thể làm thiết kế sai như thế nào?"
+        knowledge: "Mô hình mạng không tin cậy (asynchronous network): gói tin có thể bị trễ vô hạn, rớt, đảo thứ tự hoặc phân phát trùng lặp khi retry; thiết kế dựa trên giả định kết nối tức thời hay thứ tự tự nhiên sẽ sinh lỗi mất dữ liệu, treo tài nguyên hoặc nhân bản tác dụng phụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi thiết kế ngầm giả định thông điệp luôn tới đích ngay lập tức, đúng một lần và đúng thứ tự đều sẽ phát sinh lỗi mất dữ liệu, nhân bản giao dịch hoặc sai lệch trạng thái khi chạy trên mạng thực tế không tin cậy.
+
+          **2. Bốn giả định sai phổ biến và hậu quả**
+          - **"Mạng không mất gói":** Quên thiết kế timeout/retry hoặc Transactional Outbox -> thông điệp rớt khiến quy trình đứng im vĩnh viễn.
+          - **"Thông điệp chỉ đến một lần":** Consumer cộng tiền thẳng mà không kiểm tra trùng -> retry khi mất ACK làm cộng/trừ tiền hai lần.
+          - **"Thông điệp luôn đến đúng thứ tự":** Tin `Cancel` đến trước tin `Confirm` làm trạng thái cuối cùng bị ghi đè sai.
+          - **"Mạng luôn thông suốt (no partition)":** Hai phía mất liên lạc cùng nhận ghi gây split-brain.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sai lầm "đến đúng thứ tự":
+          1. Gửi Event v1 (Status=PAID), sau đó gửi Event v2 (Status=REFUNDED).
+          2. Mạng trễ làm v2 tới consumer trước, v1 tới sau -> DB cuối cùng ghi nhầm Status=PAID!
+          -> Cần gắn version/sequence và chỉ cập nhật khi event.version > db.version.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Checklist rà soát thiết kế:** Với bất kỳ đường giao tiếp mạng nào trong review kiến trúc, hãy hỏi 4 câu: *"Chuyện gì xảy ra nếu gói này mất? Nếu đến trễ 5 phút? Nếu đến 2 lần? Nếu đến ngược thứ tự?"*.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt failure detection bằng heartbeat với bằng chứng chắc chắn một nút đã chết như thế nào?"
+        knowledge: "Tính bất khả tri giữa nút chết và nút chậm/mất mạng (FLP / imperfect failure detector): thiếu heartbeat trong khoảng timeout chỉ là nghi ngờ (suspicion) do GC pause, quá tải hoặc partition mạng gây ra; cần kết hợp ngưỡng phi-accrual hoặc cơ chế fencing/lease để tránh loại nhầm nút còn sống."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc mất heartbeat trong khoảng thời gian chờ chỉ là **tín hiệu nghi ngờ (suspicion)** chứ không phải bằng chứng chắc chắn một nút đã chết, vì trong mạng bất đồng bộ không thể phân biệt nút sập hẳn với nút đang chậm (GC pause) hoặc bị chia cắt mạng.
+
+          **2. So sánh Nghi ngờ (Suspicion) vs Bằng chứng an toàn**
+          - **Heartbeat timeout cố định:** Nếu nút A không gửi heartbeat sau 5s, có thể do A chết thật, nhưng cũng có thể A bị Stop-The-World GC 6 giây hoặc link mạng nghẽn tạm thời -> dễ **loại nhầm nút còn sống** (false positive) và gây bầu leader thừa.
+          - **Phi-Accrual Failure Detector (dùng trong Cassandra/Akka):** Thay vì phán quyết nhị phân sống/chết cứng nhắc, tính xác suất nghi ngờ ($\Phi$) thích ứng theo lịch sử độ trễ mạng thực tế.
+          - **Fencing / Lease để an toàn tuyệt đối:** Dù nghi ngờ và bầu leader mới, hệ thống phải gắn **fencing token** tăng dần hoặc **lease có hạn** để nếu nút cũ "tỉnh dậy" thì mọi lệnh ghi cũ của nó vẫn bị tầng lưu trữ từ chối.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Node 1 (Leader cũ) bị GC pause 8s -> cụm hết heartbeat 5s -> bầu Node 2 (token=2).
+          Lúc giây thứ 9, Node 1 tỉnh dậy và gửi lệnh ghi kèm token=1 cũ:
+          -> Storage kiểm tra (1 < currentToken 2) -> TỪ CHỐI ghi từ Node 1!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đánh đổi ngưỡng heartbeat:** Đặt timeout quá ngắn gây "bão failover" liên tục khi mạng hơi giật; đặt quá dài làm thời gian phát hiện lỗi (MTTD) chậm. Luôn kết hợp heartbeat với **fencing token** ở lớp dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn thiết kế retry có giới hạn và backoff để giảm lỗi tạm thời mà không gây bão yêu cầu khi nhiều client cùng thất bại ra sao?"
+        knowledge: "Chiến lược retry an toàn cho lỗi thoáng qua (transient failure): giới hạn số lần thử lại (max attempts) và tổng thời gian chờ, phân biệt lỗi thử lại được (5xx/timeout) với lỗi vĩnh viễn (4xx), dùng exponential backoff kèm jitter ngẫu nhiên để tránh hiệu ứng thundering herd/retry storm."
+        answer: |
+          **1. Trả lời trực diện**
+          Retry an toàn phải **có giới hạn số lần/deadline**, chỉ retry với **lỗi thoáng qua**, và sử dụng **Exponential Backoff kèm Jitter ngẫu nhiên** để giãn nhịp các client, tránh gây bão yêu cầu (thundering herd / retry storm).
+
+          **2. Bốn nguyên tắc thiết kế Retry chuẩn**
+          1. **Phân loại lỗi:** Chỉ retry lỗi mạng, `429`, `502/503/504`; **tuyệt đối không retry** lỗi logic/input vĩnh viễn như `400 Bad Request`, `401/403`, `404`.
+          2. **Giới hạn chặn trên (Bounded Retry):** Giới hạn `maxAttempts` (thường 2–3 lần trên luồng đồng bộ) và tổng `retryBudget` để không vượt deadline của caller.
+          3. **Exponential Backoff + Jitter:** Tăng thời gian chờ theo cấp số nhân ($base \times 2^n$) và cộng/nhân thêm độ nhiễu ngẫu nhiên (`Full Jitter`) để hàng nghìn client bị lỗi cùng lúc không đồng loạt bắn lại đúng vào một giây.
+          4. **Retry Amplification Guard:** Tránh cấu hình retry ở mọi tầng chồng nhau (Gateway retry 3x * Service A retry 3x * Service B retry 3x = $3^3 = 27$ lần lưu lượng!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Exponential backoff với Full Jitter (tránh đồng loạt đâm vào server đang hồi phục)
+          long maxDelay = Math.min(capMs, baseMs * (1L << attempt));
+          long sleepMs = ThreadLocalRandom.current().nextLong(0, maxDelay + 1);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Retry không phải miễn phí:** Với dịch vụ đang quá tải CPU/DB, retry mù quáng chỉ giết dịch vụ nhanh hơn — cần kết hợp **Circuit Breaker** (ngắt retry ngay khi tỷ lệ lỗi vượt ngưỡng) và **Idempotency** ở bên nhận.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn dùng idempotency key để bảo đảm thao tác tạo đơn hàng không bị lặp khi client gửi lại yêu cầu như thế nào?"
+        knowledge: "Cơ chế định danh yêu cầu duy nhất từ phía client (Idempotency-Key): server lưu nguyên tử khóa này kèm trạng thái xử lý và kết quả phản hồi (trong cùng giao dịch hoặc bộ nhớ bền vững có TTL); khi nhận lại cùng khóa và payload khớp, trả về kết quả cũ thay vì tạo bản ghi mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Client sinh một `Idempotency-Key` duy nhất (UUID) cho mỗi ý định tạo đơn và gửi lại đúng khóa đó khi retry; server lưu khóa này nguyên tử cùng đơn hàng và trả về kết quả đã tạo trước đó nếu nhận lại cùng khóa.
+
+          **2. Quy trình xử lý chuẩn ở Server**
+          1. **Lưu khóa với ràng buộc duy nhất (`UNIQUE`):** Tạo bảng `idempotency_records(key, payload_hash, status, response_json, expires_at)`.
+          2. **Kiểm tra & khóa nguyên tử:**
+             - Nếu chưa có `key`: chèn trạng thái `IN_PROGRESS` (cùng giao dịch tạo đơn hàng hoặc khóa ngắn), thực thi tạo đơn, rồi lưu `COMPLETED` + `response_json`.
+             - Nếu đã có `key` với `COMPLETED`: đối chiếu `payload_hash` — nếu khớp, trả lại ngay `response_json` cũ; nếu khác payload, trả `409 Conflict` / `422`.
+             - Nếu đang `IN_PROGRESS` (2 request song song cùng lúc): trả `409` hoặc chờ ngắn rồi trả kết quả.
+          3. **Dọn dẹp TTL:** Đặt thời hạn lưu khóa (ví dụ 24–72 giờ) để bảng không phình vô hạn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Lần 1: POST /orders  Header: Idempotency-Key: 9f1c-...  Body: {sku: "A", qty: 1}
+                 -> Server tạo ORD-100, lưu key=9f1c-... -> 201 Created (gói tin mất trên mạng).
+          Lần 2: Client retry y hệt Idempotency-Key: 9f1c-...
+                 -> Server thấy key đã COMPLETED & payload_hash khớp -> trả lại 201 {orderId: "ORD-100"}, KHÔNG tạo ORD-101!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy sinh key ở Server:** Nếu server tự sinh UUID cho mỗi request tới thì hoàn toàn vô dụng khi retry! Khóa phải do **client tạo một lần trước khi gửi** và giữ nguyên qua mọi lần thử lại.
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn phân biệt idempotency của một API với bảo đảm thông điệp được giao đúng một lần trong thực tế như thế nào?"
+        knowledge: "Phân tách tầng truyền tải với tầng ứng dụng: trong mạng không tin cậy rất khó/đắt để đạt giao nhận đúng một lần thuần túy ở lớp vận chuyển, nên thực tế thường kết hợp giao nhận ít nhất một lần (at-least-once) với xử lý idempotent hoặc chống trùng lặp (deduplication) ở đích để đạt hiệu ứng đúng một lần."
+        answer: |
+          **1. Trả lời trực diện**
+          Giao nhận đúng một lần ở tầng mạng thuần túy là bất khả thi/quá đắt trên mạng không tin cậy, nên trong thực tế ta đạt **hiệu ứng xử lý đúng một lần (effectively-once)** bằng cách ghép **giao nhận ít nhất một lần (at-least-once)** ở tầng truyền tải với **idempotency/khử trùng lặp** ở tầng ứng dụng đích.
+
+          **2. Phân tách hai tầng rõ ràng**
+          | Khía cạnh | Exactly-Once Delivery (Tầng truyền tải) | Idempotency / Effectively-Once (Tầng ứng dụng) |
+          | :--- | :--- | :--- |
+          | **Trách nhiệm** | Đảm bảo gói tin không bao giờ tới 2 lần | Cho phép tin tới $N$ lần nhưng kết quả chỉ áp dụng 1 lần |
+          | **Tính khả thi** | Không thể đảm bảo tuyệt đối khi mất ACK/crash | Rất thực tế, bền vững và phổ biến trong hệ phân tán |
+          | **Cơ chế** | Giao thức đồng bộ/2PC phức tạp, chậm | At-least-once + `Idempotency-Key` / Inbox deduplication |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kafka đảm bảo At-Least-Once (khi consumer restart trước khi commit offset, tin P-1 được giao lại lần 2).
+          Consumer dùng bảng Inbox (UNIQUE message_id) trong cùng transaction với cập nhật số dư:
+          -> Lần 1: ghi Inbox + cộng tiền (commit).
+          -> Lần 2: chèn Inbox đụng UNIQUE constraint -> bỏ qua an toàn => Hiệu ứng Effectively-Once!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Câu hỏi xoáy "Kafka Exactly-Once":** Khi ai đó nói Kafka hỗ trợ *exactly-once semantics (EOS)*, nó chỉ có hiệu lực khép kín bên trong hệ sinh thái Kafka (`Kafka -> Kafka` qua transaction nội bộ), **không** tự động bao trùm tác dụng phụ ra bên ngoài (gửi email, gọi cổng thanh toán, ghi DB ngoài) nếu thiếu idempotency ở đích.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Replication, Consistency, CAP và Quorum"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách phân tách trạng thái trên nhiều nút có thể làm xuất hiện kết quả đọc không nhất quán ra sao?"
+        knowledge: "Độ trễ lan truyền trạng thái giữa các bản sao phân tán: khi bản ghi được cập nhật ở một nút nhưng chưa kịp sao chép hoặc chưa đồng bộ tới các nút còn lại, các yêu cầu đọc định tuyến vào nút khác nhau trong cùng thời điểm có thể quan sát được phiên bản dữ liệu khác nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dữ liệu được sao chép trên nhiều nút, bản cập nhật cần thời gian lan truyền qua mạng; nếu hai lượt đọc hoặc một lượt ghi–đọc được định tuyến vào các bản sao khác nhau trong cửa sổ trễ này, client sẽ quan sát thấy các phiên bản dữ liệu không khớp nhau.
+
+          **2. Cơ chế phát sinh đọc không nhất quán**
+          - **Cửa sổ lan truyền trạng thái:** Dữ liệu ghi tại Nút A chưa kịp đồng bộ tới Nút B và Nút C.
+          - **Định tuyến đọc phân tán:** Load balancer chia lượt đọc 1 vào Nút A (bản mới) và lượt đọc 2 vào Nút B (bản cũ), tạo cảm giác dữ liệu "nhảy lùi" về quá khứ.
+          - **Phân mảnh kết hợp trễ mạng:** Khi một thao tác cập nhật liên quan nhiều bản sao hoặc nhiều vùng địa lý, mỗi nút hội tụ ở một thời điểm khác nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          t=0ms:  Client ghi profile.avatar = "new.png" lên Node-1 (Leader).
+          t=10ms: User F5 -> Load Balancer gửi GET /profile vào Node-2 (Follower trễ 50ms) -> thấy "old.png".
+          t=20ms: User F5 lại -> trúng Node-1 -> thấy "new.png".
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Không chỉ xảy ra ở DB phân tán:** Hiện tượng này còn xuất hiện giữa **Primary DB và Read Replica**, giữa **DB và Redis Cache**, hoặc giữa **Write DB và Search Index** (Elasticsearch) khi đồng bộ bất đồng bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích mục tiêu của replication và các đánh đổi giữa độ sẵn sàng, độ trễ ghi và tính nhất quán như thế nào?"
+        knowledge: "Mục tiêu cốt lõi của sao chép dữ liệu (chịu lỗi nút, tăng thông lượng đọc, giảm độ trễ địa lý) và tam giác đánh đổi: đồng bộ chặt chẽ bảo toàn nhất quán nhưng làm tăng độ trễ ghi và giảm tính sẵn sàng khi nút sao chép chậm/lỗi; sao chép bất đồng bộ nhanh và sẵn sàng hơn nhưng mở ra cửa sổ dữ liệu cũ hoặc mất ghi."
+        answer: |
+          **1. Trả lời trực diện**
+          Replication sao chép dữ liệu sang nhiều nút nhằm **chịu lỗi phần cứng (high availability), mở rộng thông lượng đọc và đưa dữ liệu gần người dùng hơn**, nhưng buộc phải đánh đổi giữa **độ trễ ghi, tính sẵn sàng khi có nút lỗi và mức độ nhất quán**.
+
+          **2. Mục tiêu và Tam giác đánh đổi**
+          - **Ba mục tiêu chính:**
+            1. *Chịu lỗi (Fault Tolerance):* Một nút hỏng vẫn còn bản sao phục vụ.
+            2. *Mở rộng đọc (Read Scaling):* Chia tải đọc ra nhiều follower/replica.
+            3. *Giảm độ trễ địa lý:* Đặt bản sao gần người dùng ở từng châu lục.
+          - **Bảng đánh đổi khi đồng bộ bản sao:**
+          | Chiến lược | Độ trễ ghi | Tính sẵn sàng khi follower lỗi | Tính nhất quán / An toàn dữ liệu |
+          | :--- | :--- | :--- | :--- |
+          | **Đồng bộ (Sync)** | Cao (chờ nút chậm nhất trong quorum) | Giảm nếu thiếu bản sao xác nhận | Cao, không mất dữ liệu đã ACK |
+          | **Bất đồng bộ (Async)** | Thấp (ACK ngay tại leader) | Cao (không phụ thuộc follower) | Có rủi ro stale read và mất dữ liệu mới khi leader sập |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cụm 1 Leader (Hà Nội) + 1 Follower (Singapore, RTT = 45ms):
+          - Nếu Sync Replication: mọi lệnh ghi phải cộng thêm >= 45ms RTT; nếu cáp sang Singapore đứt, lệnh ghi bị chặn.
+          - Nếu Async Replication: lệnh ghi chỉ mất 2ms cục bộ, nhưng 45ms dữ liệu mới nhất có thể mất nếu Leader cháy đĩa.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Giải pháp dung hòa thực tế (Semi-Synchronous):** Chờ đúng **1 follower** xác nhận đồng bộ (hoặc quorum nội bộ vùng) và các follower còn lại nhận bất đồng bộ để cân bằng giữa an toàn dữ liệu và độ trễ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh leader-follower với mô hình cho phép nhiều nút nhận ghi theo khả năng xử lý xung đột ra sao?"
+        knowledge: "So sánh Single-Leader (mọi ghi đi qua một đầu mối nên tuần tự tự nhiên và tránh xung đột đồng thời, nhưng leader là điểm nghẽn/SPOF cần failover) với Multi-Leader / Leaderless (ghi song song ở nhiều nút tăng sẵn sàng và độ trễ cục bộ, nhưng phát sinh xung đột ghi đồng thời cần cơ chế phát hiện và hợp nhất như LWW hay CRDT)."
+        answer: |
+          **1. Trả lời trực diện**
+          Mô hình **Single-Leader** tránh được xung đột ghi vì mọi cập nhật đi tuần tự qua một đầu mối duy nhất, còn mô hình **Multi-Leader / Leaderless** cho phép ghi song song nhiều nơi để tăng sẵn sàng và giảm độ trễ địa lý nhưng bắt buộc phải đối mặt và giải quyết xung đột ghi đồng thời.
+
+          **2. Bảng so sánh theo khả năng xử lý xung đột**
+          | Tiêu chí | Single-Leader (Leader–Follower) | Multi-Leader / Leaderless |
+          | :--- | :--- | :--- |
+          | **Điểm tiếp nhận ghi** | Duy nhất 1 Leader | Nhiều Leader (đa vùng) hoặc bất kỳ tập nút nào |
+          | **Xung đột ghi đồng thời** | **Không có** (Leader sắp thứ tự tuần tự tự nhiên) | **Chắc chắn xảy ra** khi 2 nút sửa cùng khóa lúc mất liên lạc |
+          | **Cơ chế giải quyết** | Khóa cục bộ / MVCC tại Leader | Vector Clock/Version + LWW, Custom Merge, hoặc **CRDT** |
+          | **Đánh đổi chính** | Leader là nút thắt thông lượng ghi & cần failover | Độ phức tạp logic hợp nhất xung đột & nguy cơ mất ghi nếu dùng LWW thô |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Multi-Leader (US và EU cùng sửa tiêu đề tài liệu D1):
+          - US ghi D1.title = "Draft A" (v1); EU ghi D1.title = "Draft B" (v1).
+          - Nếu dùng Last-Write-Wins (LWW) theo timestamp: một bản bị âm thầm ghi đè mất!
+          - Nếu dùng cấu trúc hợp nhất hoặc giữ siblings: trả về cả 2 phiên bản cho ứng dụng/người dùng trộn lại.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lời khuyên kiến trúc:** Chỉ chọn Multi-Leader/Leaderless khi thực sự cần ghi cục bộ đa vùng chịu đứt mạng (offline-first, global multi-region active-active) và miền dữ liệu hợp nhất được; với phần lớn bài toán giao dịch (tài chính, tồn kho), Single-Leader (hoặc Raft/Paxos quorum) đơn giản và an toàn hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định chuyện gì xảy ra với yêu cầu đọc khi replica chưa nhận được một bản cập nhật vừa ghi ở leader như thế nào?"
+        knowledge: "Hiện tượng Replication Lag và Stale Read: khi độ trễ sao chép từ leader sang follower lớn hơn khoảng thời gian giữa ghi và đọc, client đọc từ follower sẽ thấy dữ liệu cũ, ảnh hưởng đến trải nghiệm người dùng hoặc luồng nghiệp vụ kế tiếp nếu không có cơ chế định tuyến đọc về leader."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi replica chưa kịp nhận bản cập nhật từ leader (**replication lag**), yêu cầu đọc rơi vào replica đó sẽ gặp hiện tượng **đọc dữ liệu cũ (stale read)**, có thể gây hiểu nhầm cho người dùng hoặc làm sai lệch quyết định của bước nghiệp vụ kế tiếp.
+
+          **2. Tác động thực tế của Replication Lag**
+          - **Trên giao diện người dùng:** Người dùng vừa sửa hồ sơ hoặc đăng bình luận, tải lại trang không thấy nội dung mình vừa tạo -> tưởng hệ thống bị lỗi nên bấm gửi lại nhiều lần.
+          - **Trong logic nghiệp vụ:** Bước A vừa ghi đơn hàng mới vào Leader, 5ms sau Bước B đọc từ Replica để kiểm tra tồn tại đơn -> thấy `NotFound` và báo lỗi sai!
+          - **Khi lag tăng đột biến:** Nếu một follower bị chậm 10 giây còn một follower khác chỉ chậm 10ms, người dùng còn thấy dữ liệu lúc mới lúc cũ giật lùi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. CheckoutService -> INSERT INTO orders(id=99) [Leader, t=0ms]
+          2. EmailWorker     -> SELECT * FROM orders WHERE id=99 [Read Replica trễ 40ms, t=15ms] -> EMPTY!
+          -> Khắc phục: Với luồng đọc ngay sau ghi (critical read-after-write), ép định tuyến đọc về Leader
+             hoặc chờ replica đạt LSN/offset >= LSN của lệnh ghi.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chia tách Read/Write tự động ở ORM:** Nhiều đội bật mặc định *"mọi `SELECT` qua Read Replica, mọi `INSERT/UPDATE` qua Leader"* dẫn đến lỗi ngẫu nhiên cực khó tái hiện trong luồng *vừa tạo bản ghi xong rồi đọc lại ngay trong cùng request/job*.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt synchronous replication và asynchronous replication về mất dữ liệu và độ trễ xác nhận ghi ra sao?"
+        knowledge: "Giao thức xác nhận ghi: synchronous replication chờ ít nhất một/tất cả follower xác nhận ghi bền vững trước khi trả OK cho client (không mất dữ liệu đã ack khi leader sập nhưng độ trễ ghi phụ thuộc nút chậm); asynchronous trả OK ngay tại leader (độ trễ thấp nhưng dữ liệu chưa kịp gửi sang follower sẽ mất nếu leader hỏng)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Synchronous replication** chờ follower xác nhận ghi bền vững rồi mới trả OK cho client nên **không mất dữ liệu đã xác nhận** nhưng độ trễ ghi cao hơn, còn **asynchronous replication** trả OK ngay tại leader để **đạt độ trễ ghi thấp** nhưng có nguy cơ **mất các bản ghi mới nhất** nếu leader sập trước khi kịp gửi sang follower.
+
+          **2. Bảng so sánh chi tiết**
+          | Tiêu chí | Synchronous Replication | Asynchronous Replication |
+          | :--- | :--- | :--- |
+          | **Thời điểm ACK cho client** | Sau khi Leader và ít nhất 1/quorum Follower đã ghi log bền vững | Ngay sau khi Leader ghi xong cục bộ |
+          | **Độ trễ ghi** | Cao (cộng thêm RTT tới Follower chậm nhất trong nhóm sync) | Thấp (không phụ thuộc mạng tới Follower) |
+          | **Mất dữ liệu khi Leader chết (RPO)** | **RPO = 0** cho mọi giao dịch đã ACK | **RPO > 0** (mất phần log chưa kịp replicate) |
+          | **Ảnh hưởng khi Follower sập** | Có thể chặn ghi (nếu yêu cầu tất cả Follower sync) | Không ảnh hưởng luồng ghi trên Leader |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ngân hàng (chuyển khoản) -> chọn Semi-Sync / Quorum Sync:
+          - Leader + ít nhất 1 Follower cùng vùng (RTT ~1ms) ghi xong mới báo "Chuyển tiền thành công".
+          - Follower DR ở vùng khác (RTT ~60ms) nhận Async để vừa an toàn dữ liệu vừa không làm chậm giao dịch.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "All-Follower Synchronous":** Nếu cấu hình bắt buộc **100%** mọi follower phải xác nhận đồng bộ thì chỉ cần **1 follower** bảo trì hay rớt mạng là toàn bộ hệ thống ngừng nhận ghi — thực tế luôn dùng **1 sync follower** hoặc **quorum ($f+1$ trên $2f+1$)** để chịu được lỗi nút.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn mức bảo đảm đọc theo phiên người dùng như read-your-writes hoặc monotonic reads cho tình huống nào?"
+        knowledge: "Các mô hình nhất quán lấy người dùng làm trung tâm (session guarantees): Read-your-writes bảo đảm người dùng thấy ngay thay đổi do chính họ tạo (như sửa hồ sơ, đăng bình luận); Monotonic reads bảo đảm người dùng không bị giật lùi thời gian khi đọc từ các replica có độ trễ khác nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **Read-your-writes** khi chính người dùng vừa cập nhật dữ liệu và cần thấy ngay thay đổi của bản thân, còn chọn **Monotonic reads** khi người dùng đọc nhiều lần liên tiếp để bảo đảm kết quả không bị giật lùi về phiên bản cũ hơn.
+
+          **2. Khi nào chọn từng mức bảo đảm**
+          - **Read-your-writes (Đọc lại được ghi của chính mình):**
+            - *Tình huống:* Cập nhật hồ sơ cá nhân, đổi mật khẩu, đăng bình luận/bài viết, sửa giỏ hàng.
+            - *Cách cài đặt:* Định tuyến đọc dữ liệu riêng của user đó về Leader trong $N$ giây sau khi ghi, hoặc gắn `last_write_lsn` vào session/cookie để chỉ đọc từ replica đã bắt kịp LSN đó.
+          - **Monotonic reads (Đọc đơn điệu không giật lùi):**
+            - *Tình huống:* Tải bảng tin (news feed), danh sách thông báo, lịch sử giao dịch qua nhiều trang/lần F5.
+            - *Cách cài đặt:* Ghim phiên đọc của user (sticky routing theo `user_id` hash) vào cố định một replica, hoặc yêu cầu replica phục vụ phải có version $\ge$ version user đã thấy ở lần đọc trước.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Read-your-writes: Alice đổi SĐT (LSN=500) -> trong 10s kế tiếp mọi GET /me của Alice đọc Leader
+            (hoặc Replica có LSN >= 500), còn các user khác vẫn đọc Replica thường.
+          - Monotonic reads: Bob thấy bình luận ở lần F5 thứ 1 (LSN=480) -> lần F5 thứ 2 không được rơi vào Replica ở LSN=450 làm bình luận biến mất.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cross-device caveat:** Nếu người dùng đổi mật khẩu trên điện thoại rồi mở laptop ngay sau đó, `last_write_lsn` chỉ lưu trong cookie trình duyệt điện thoại sẽ không tự bảo vệ được laptop — khi đó cần lưu mốc LSN theo `user_id` phía server/cache hoặc định tuyến theo đường dẫn API nhạy cảm.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt strong consistency với eventual consistency qua những kết quả quan sát được của client như thế nào?"
+        knowledge: "Góc nhìn quan sát từ client: Strong consistency bảo đảm sau khi thao tác ghi hoàn tất, mọi lượt đọc tiếp theo từ bất kỳ client nào đều thấy giá trị mới nhất; Eventual consistency cho phép tạm thời đọc thấy dữ liệu cũ khác nhau giữa các bản sao, chỉ cam kết hội tụ về cùng giá trị khi ngừng cập nhật đủ lâu."
+        answer: |
+          **1. Trả lời trực diện**
+          Từ góc nhìn quan sát của client, **Strong Consistency** bảo đảm ngay khi lệnh ghi trả về thành công thì **mọi client** đọc sau đó đều thấy giá trị mới nhất; còn **Eventual Consistency** cho phép các client tạm thời thấy giá trị cũ khác nhau và chỉ hứa sẽ hội tụ về cùng một giá trị khi ngừng ghi đủ lâu.
+
+          **2. Bảng đối chiếu hành vi quan sát của Client**
+          | Góc nhìn quan sát | Strong Consistency | Eventual Consistency |
+          | :--- | :--- | :--- |
+          | **Đọc ngay sau khi ghi xong** | Luôn thấy giá trị mới nhất trên mọi client | Có thể thấy giá trị cũ tùy nút/replica được hỏi |
+          | **Hai client đọc cùng lúc** | Không bao giờ thấy phiên bản cũ sau khi một bên đã thấy bản mới | Client A có thể thấy bản mới, Client B vẫn thấy bản cũ |
+          | **Khi ngừng ghi một thời gian** | Đã nhất quán ngay từ đầu | Hội tụ (converge) về cùng một trạng thái |
+          | **Đánh đổi vận hành** | Độ trễ cao hơn, giảm sẵn sàng khi đứt mạng (CP) | Độ trễ thấp, sẵn sàng cao ngay cả khi phân vùng (AP) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Strong Consistency (Số dư tài khoản): Alice chuyển hết 500k lúc t=10s -> lúc t=10.1s Bob hoặc ATM
+            kiểm tra ở bất kỳ đâu cũng phải thấy số dư = 0đ, không thể rút trùng.
+          - Eventual Consistency (Bộ đếm lượt thích video): Người dùng A bấm Like -> bạn B thấy sau 2 giây cũng hoàn toàn chấp nhận được.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Eventual consistency không có SLA thời gian":** Thuật ngữ lý thuyết không cam kết cụ thể là 50ms hay 5 giờ, nên khi thiết kế thực tế phải đo và giám sát **convergence lag** (ví dụ p99 replication lag < 500ms) và chọn UX phù hợp.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn giải thích tính linearizability bằng ví dụ hai client cùng đọc và cập nhật một bản ghi như thế nào?"
+        knowledge: "Định nghĩa Linearizability (nhất quán nguyên tử trên một đối tượng): mọi thao tác dường như có hiệu lực tại một điểm thời gian duy nhất nằm giữa lúc gọi và lúc trả về; một khi client bất kỳ đọc được giá trị mới trong hoặc sau khi ghi, mọi lượt đọc bắt đầu sau đó không được phép quay lại giá trị cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Linearizability** (nhất quán nguyên tử theo thời gian thực trên một bản ghi) bảo đảm mọi thao tác dường như có hiệu lực tại một thời điểm duy nhất, sao cho **một khi bất kỳ client nào đã đọc được giá trị mới, mọi lượt đọc bắt đầu sau đó đều phải thấy giá trị mới (hoặc mới hơn), không bao giờ quay lại giá trị cũ**.
+
+          **2. Cơ chế và quy tắc thời gian thực**
+          - Mỗi thao tác có khoảng thời gian thực từ `invoke` (gửi) đến `response` (nhận kết quả).
+          - Linearizability yêu cầu tồn tại một điểm linearization nằm trong `[invoke, response]` để hệ thống hành xử như chỉ có **một bản sao dữ liệu duy nhất**.
+          - Trong khoảng ghi đang bay (`invoke` rồi nhưng chưa `response`), các lượt đọc chồng lấn có thể thấy cũ hoặc mới; nhưng **ngay khi một lượt đọc đã thấy giá trị mới**, giá trị cũ chấm dứt hiệu lực với mọi lượt đọc đến sau nó.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Giá trị ban đầu x = 0.
+          - Client 1 gọi write(x = 1) từ t=1s đến t=4s.
+          - Client 2 đọc từ t=2s đến t=3s -> nhận được x = 1 (điểm hiệu lực đã xảy ra trước t=3s!).
+          - Client 3 bắt đầu đọc lúc t=3.5s (sau khi Client 2 đã kết thúc):
+            + Nếu trả về x = 1 -> HỢP LỆ (Linearizable).
+            + Nếu đọc trúng replica chậm và trả về x = 0 -> VI PHẠM Linearizability!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Phạm vi và chi phí:** Linearizability áp dụng trên **một đối tượng đơn lẻ** (single-register, như khóa phân tán, bầu leader, CAS) và theo định lý CAP, để giữ Linearizability khi có network partition bắt buộc phải từ chối phục vụ ở phía bị cô lập (giảm Availability và tăng độ trễ).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt thứ tự giao dịch theo serializability với thời điểm quan sát theo linearizability trong bài toán nào?"
+        knowledge: "Phân biệt hai trục bảo đảm: Serializability là tính cô lập đa đối tượng của transaction (kết quả tương đương một thứ tự tuần tự nào đó nhưng không ràng buộc thứ tự thời gian thực), còn Linearizability là ràng buộc thời gian thực trên từng bản ghi đơn lẻ; kết hợp cả hai tạo nên Strict Serializability."
+        answer: |
+          **1. Trả lời trực diện**
+          **Serializability** là bảo đảm cô lập cho giao dịch trên **nhiều đối tượng** (kết quả tương đương một thứ tự chạy tuần tự nào đó, nhưng không ép theo đồng hồ thời gian thực), còn **Linearizability** là bảo đảm **thời gian thực** trên **một đối tượng đơn lẻ**; ghép cả hai lại ta có **Strict Serializability**.
+
+          **2. Bảng phân biệt hai trục bảo đảm**
+          | Tiêu chí | Serializability (Isolation) | Linearizability (Recency) | Strict Serializability |
+          | :--- | :--- | :--- | :--- |
+          | **Phạm vi dữ liệu** | Nhiều bản ghi / nhiều bảng (Multi-object TX) | Một bản ghi đơn lẻ (Single-object) | Nhiều bản ghi (Multi-object TX) |
+          | **Ràng buộc thời gian thực** | **Không** (chỉ cần tương đương *một* thứ tự tuần tự hợp lệ) | **Có** (đọc sau phải thấy ghi trước theo wall-clock) | **Có** (tương đương thứ tự tuần tự khớp thời gian thực) |
+          | **Bài toán điển hình** | Chuyển tiền A -> B, tránh Write Skew | Khóa phân tán (Distributed Lock), Leader Election | Giao dịch ngân hàng đa tài khoản toàn cầu (như Spanner) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Bài toán chỉ có Serializability (không Linearizable):
+          - TX1 chuyển 100đ từ A sang B và hoàn tất lúc 10:00:00.
+          - TX2 (chỉ đọc A và B) chạy lúc 10:00:01 trên bản sao cũ vẫn thấy cả A và B trước khi chuyển -> vẫn hợp lệ với Serializability (coi như TX2 chạy trước TX1), nhưng gây sốc nếu khách vừa nhìn thấy TX1 báo xong!
+          - Khi cần TX2 bắt buộc thấy kết quả của TX1 -> cần Strict Serializability.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thuật ngữ "Serializable" trong SQL:** Mức cô lập `SERIALIZABLE` trong một số DB truyền thống không mặc định đồng nghĩa với Linearizability trên mọi read replica bất đồng bộ; nếu đọc từ follower trễ, kết quả có thể vẫn nhất quán nội tại (consistent snapshot) nhưng bị cũ theo thời gian thực.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn phân tích CAP khi xảy ra network partition và giải thích vì sao không nên hiểu CAP là chọn tùy ý hai trong ba thuộc tính lúc nào cũng đúng?"
+        knowledge: "Bản chất định lý CAP (Brewer/Gilbert-Lynch): phân vùng mạng (P) là thực tế không thể chọn bỏ trong hệ phân tán; khi P xảy ra, hệ thống buộc phải đánh đổi giữa C (Linearizability — từ chối phục vụ ở phía thiếu kết nối) và A (mọi nút còn sống đều trả phản hồi), còn khi không có P vẫn có thể đạt cả C và A (liên hệ PACELC về đánh đổi độ trễ và nhất quán)."
+        answer: |
+          **1. Trả lời trực diện**
+          Không thể hiểu CAP là "chọn bừa 2 trong 3" vì **Partition Tolerance (P)** là thực tế mạng không thể tắt bỏ; khi phân vùng mạng xảy ra, ta chỉ được chọn giữa **C (Linearizability)** hoặc **A (Availability)**, còn lúc mạng bình thường ta vẫn đạt cả C lẫn A (mở rộng bởi định lý PACELC).
+
+          **2. Giải mã đúng CAP và PACELC**
+          - **Vì sao "CA" không tồn tại trong hệ phân tán thực:** Bạn không thể cấu hình mạng *"cấm đứt cáp"* — mọi hệ thống phân tán đều phải chịu đựng Partition (`P`).
+          - **Khi P xảy ra (mạng bị chia cắt):**
+            - Chọn **CP:** Phía không đủ quorum từ chối nhận ghi/đọc chuẩn (trả lỗi) để không bao giờ trả dữ liệu lệch/mâu thuẫn.
+            - Chọn **AP:** Cả hai phía vẫn tiếp nhận đọc/ghi cục bộ để luôn sẵn sàng, chấp nhận dữ liệu phân kỳ rồi dung hòa sau khi mạng nối lại.
+          - **Định lý PACELC (bổ sung phần CAP bỏ sót):** Nếu có **P**, chọn **A** hay **C**; **Else (E)** khi mạng bình thường không có partition, vẫn phải đánh đổi giữa **Latency (L)** và **Consistency (C)** (vì chờ đồng bộ nhiều bản sao luôn tốn thêm RTT!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cụm 2 Data Center (HN và HCM) mất cáp nối (P xảy ra):
+          - Dịch vụ chuyển khoản ví điện tử -> chọn CP: HCM (thiểu số) từ chối giao dịch để không chi tiêu gấp đôi.
+          - Dịch vụ giỏ hàng TMĐT -> chọn AP: cả HN và HCM vẫn cho khách thêm hàng vào giỏ rồi hợp nhất sau.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy định nghĩa A trong CAP:** "Availability" trong CAP cực kỳ khắt khe — **mọi request gửi tới bất kỳ nút không sập nào đều phải nhận được phản hồi thành công (không lỗi)**; khác với khái niệm *high availability 99.99%* trong vận hành thường ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn lựa chọn hành vi từ chối ghi hay tiếp tục nhận ghi khi hai vùng dữ liệu mất liên lạc dựa trên tính chất nghiệp vụ nào?"
+        knowledge: "Phân tích rủi ro nghiệp vụ theo hướng CP vs AP khi mất liên lạc liên vùng: ưu tiên từ chối ghi (CP) khi dữ liệu có bất biến tài chính/số dư/tồn kho không thể chi tiêu gấp đôi; ưu tiên nhận ghi (AP) khi trải nghiệm tiếp nhận liên tục quan trọng hơn và xung đột có thể dung hòa sau (giỏ hàng, nhật ký, lượt thích)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta quyết định **từ chối ghi (CP)** hay **tiếp tục nhận ghi (AP)** dựa trên **bất biến nghiệp vụ (invariant)** và **chi phí sửa sai nếu xảy ra ghi xung đột**: nếu sai lệch gây thiệt hại tài chính/pháp lý không thể dung hòa thì từ chối ghi; nếu xung đột hợp nhất được và gián đoạn gây mất doanh thu lớn hơn thì tiếp tục nhận ghi.
+
+          **2. Tiêu chí đánh giá nghiệp vụ (CP vs AP)**
+          - **Chọn Từ chối ghi (CP / Fail-Closed):**
+            - Có bất biến cứng liên quan **tài nguyên hữu hạn hoặc tiền tệ**: rút tiền không âm số dư, bán vé ghế độc nhất, cấp mã định danh duy nhất, tồn kho độc bản.
+            - Chi phí hoàn tác ngoài đời thực cực cao (xuất vé không hoàn tiền, giao nhầm hai người cùng một ghế).
+          - **Chọn Tiếp tục nhận ghi (AP / Fail-Open + Reconcile):**
+            - Xung đột có thể **hợp nhất tự động** (CRDT, cộng dồn log, hợp nhất giỏ hàng theo union) hoặc nghiệp vụ chấp nhận xử lý ngoại lệ sau (tạo đơn hàng trạng thái `Pending` rồi kiểm tra kho lại khi hết phân vùng).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Mất liên lạc giữa Region A và Region B:
+          - Rút tiền ATM (số dư 1.000.000đ): Nếu chọn AP -> khách rút 1.000.000đ ở cả A và B = 2.000.000đ (mất tiền thật!).
+            => Phải chọn CP (từ chối hoặc hạ hạn mức ngoại tuyến cực nhỏ có kiểm soát).
+          - Tiếp nhận đơn hàng / telemetry log: Ghi nhận vào hàng đợi cục bộ (AP), đối soát kho sau khi nối lại mạng.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Không chọn một chế độ cho cả hệ thống:** Trong cùng một ứng dụng thương mại điện tử, phần *giỏ hàng/xem sản phẩm* thường chạy theo hướng **AP**, còn bước *trừ ví tiền/chốt tồn kho cuối* chạy theo hướng **CP**.
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn giải thích cách quorum đọc và ghi có thể cải thiện bảo đảm nhất quán và những giả định giới hạn của nó ra sao?"
+        knowledge: "Nguyên tắc giao nhau tập hợp quorum trong hệ N bản sao (`W + R > N` và `W > N/2`): bảo đảm tập đọc luôn chứa ít nhất một bản sao có giá trị mới nhất; đồng thời hiểu các giới hạn thực tế như không tự bảo đảm linearizability nếu thiếu read-repair/đồng bộ đọc, dễ gặp xung đột ghi đồng thời hoặc sloppy quorum."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong hệ thống có $N$ bản sao, chọn số nút ghi $W$ và số nút đọc $R$ thỏa **$W + R > N$** (và $W > N/2$) bảo đảm tập đọc và tập ghi luôn **giao nhau ít nhất 1 nút**, giúp lượt đọc chắc chắn nhìn thấy ít nhất một bản sao chứa giá trị mới nhất — nhưng điều này **không tự động đảm bảo Linearizability**.
+
+          **2. Cơ chế giao nhau và các giới hạn thực tế**
+          - **Vì sao $W + R > N$ hiệu quả:** Theo nguyên lý chuồng bồ câu, với $N=3, W=2, R=2$ ($2+2 > 3$), bất kỳ tập 2 nút nào bạn đọc đều phải chứa ít nhất 1 nút nằm trong 2 nút vừa ghi xong -> chọn bản có `version` cao nhất.
+          - **Những giới hạn thường bị bỏ sót:**
+            1. **Chưa đủ cho Linearizability:** Nếu bản ghi cũ bị lỗi giữa chừng hoặc hai client đọc trong lúc ghi đang lan truyền bất đồng bộ mà thiếu **read-repair đồng bộ** trước khi trả kết quả đọc, client sau vẫn có thể đọc trúng giá trị cũ.
+            2. **Sloppy Quorum:** Khi các nút chính không liên lạc được, một số hệ Dynamo-style ghi tạm sang nút dự phòng ngoài tập $N$ ban đầu -> lúc đó $W + R > N$ **không** còn bảo đảm giao nhau!
+            3. **Xung đột ghi đồng thời:** Hai client cùng ghi với $W=2$ trên $N=3$ vào các nút khác nhau vẫn có thể ghi đè lẫn nhau nếu thiếu leader hoặc timestamp/version chuẩn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          N = 3 bản sao (A, B, C), W = 2, R = 2:
+          - Ghi x=10 (v2) thành công trên {A, B}. C vẫn là x=5 (v1).
+          - Đọc từ {B, C}: B trả (10, v2), C trả (5, v1) -> Coordinator lấy v2 (x=10) và chạy read-repair cập nhật C!
+          - Đánh đổi: Nếu muốn đọc nhanh R=1 -> buộc W=3 (mất sẵn sàng khi chỉ 1 nút chết).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Câu hỏi xoáy hay gặp:** *"Đặt $N=3, W=2, R=2$ có chắc chắn đạt Linearizability như Raft không?"* -> Câu trả lời là **Không**, trừ khi kết hợp cơ chế giải quyết xung đột theo thứ tự toàn cục và **synchronous read-repair** (ngăn trả dữ liệu mới cho tới khi đảm bảo đọc sau không quay lại bản cũ).
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Consensus, Leader Election và Split-Brain"
+    questions:
+      - index: 0
+        question: "Bạn nhận diện split-brain trong hệ có nhiều nút tin rằng mình là leader và cơ chế hạn chế tác hại như thế nào?"
+        knowledge: "Hiện tượng Split-Brain khi phân vùng mạng khiến cả leader cũ (ví dụ bị GC pause/chậm) và leader mới cùng nghĩ mình giữ quyền điều phối; cơ chế hạn chế tác hại gồm yêu cầu quorum cho mọi ghi nhận mới và dùng fencing token tăng đơn điệu hoặc lease để tầng lưu trữ từ chối ghi từ leader cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Split-brain** xảy ra khi phân vùng mạng hoặc tạm dừng tiến trình (GC pause) khiến hai nút cùng lúc tin mình là leader hợp lệ và cùng chấp nhận thay đổi; ta ngăn tác hại bằng **majority quorum** cho mọi quyết định ghi và **fencing token** tăng đơn điệu tại tầng lưu trữ.
+
+          **2. Cơ chế nhận diện & Phòng vệ**
+          - **Cách nhận diện:** Xuất hiện hai nhánh ghi xung đột song song, hoặc có hai nút cùng báo giữ vai trò `PRIMARY/LEADER` ở các phiên (epoch/term) khác nhau trong cluster telemetry.
+          - **Hai lớp bảo vệ cốt lõi:**
+            1. *Quorum ghi:* Một leader muốn xác nhận lệnh ghi phải có ít nhất $N/2 + 1$ nút đồng ý -> phía bị cô lập thiếu đa số sẽ không thể commit.
+            2. *Fencing Token ở tầng lưu trữ:* Dịch vụ khóa/đồng thuận cấp kèm một số nguyên tăng dần (`token`) mỗi khi bầu leader; storage/DB từ chối mọi yêu cầu mang `token` nhỏ hơn `maxToken` đã thấy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. Node-1 lấy lock với fencing_token = 33 -> bị GC pause 10s (hết lease).
+          2. Cụm bầu Node-2 làm leader mới với fencing_token = 34 và ghi xuống Storage (maxToken=34).
+          3. Node-1 tỉnh dậy, tưởng mình vẫn là leader -> gửi lệnh ghi kèm token = 33 -> Storage từ chối vì 33 < 34!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng Lease/TTL thuần túy không có Fencing:** Ngay cả khi đặt lease 10s, một tiến trình chậm (GC pause, disk stall) vẫn có thể gửi gói tin cũ đã khởi tạo trước lúc hết lease tới storage muộn hơn — chỉ **fencing token kiểm tra ở chính nơi lưu dữ liệu cuối** mới chặn được 100% ghi đè từ zombie leader.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cơ chế bầu leader để giảm nguy cơ hai leader cùng chấp nhận cập nhật xung đột như thế nào?"
+        knowledge: "Nguyên tắc Leader Election an toàn dựa trên term/epoch tăng dần và điều kiện đa số (majority quorum): mỗi term chỉ có tối đa một leader nhận đủ phiếu bầu, người ứng cử phải có log cập nhật ít nhất bằng đa số và leader cũ tự thoái vị khi thấy term cao hơn hoặc mất gia hạn lease."
+        answer: |
+          **1. Trả lời trực diện**
+          Cơ chế bầu leader an toàn phải dựa trên **term/epoch tăng đơn điệu**, quy tắc **mỗi nút chỉ bỏ một phiếu trong mỗi term (majority quorum)**, điều kiện **log mới nhất mới được trúng cử**, và buộc leader cũ thoái vị ngay khi thấy term cao hơn hoặc mất gia hạn đa số.
+
+          **2. Bốn nguyên tắc thiết kế Leader Election an toàn (kiểu Raft)**
+          1. **Majority Quorum trong từng Term:** Một ứng cử viên chỉ thắng cử khi gom đủ $\lfloor N/2 \rfloor + 1$ phiếu trong cùng một `term` -> toán học bảo đảm trong cùng `term` không thể có hai leader cùng thắng.
+          2. **Log Completeness Check:** Cử tri từ chối bỏ phiếu nếu log của ứng cử viên cũ hơn log của chính cử tri -> đảm bảo leader mới luôn chứa toàn bộ dữ liệu đã commit ở các term trước.
+          3. **Step-down tự động:** Leader cũ phải liên tục gia hạn quorum heartbeat (leader lease); nếu mất đa số hoặc nhận RPC có `term > currentTerm`, nó lập tức hạ cấp về Follower.
+          4. **Randomized Election Timeout:** Đặt thời gian chờ bầu ngẫu nhiên (ví dụ 150–300ms) để tránh các nút cùng ứng cử chia phiếu (split vote) lặp lại.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cụm 5 nút (quorum = 3), Term 4:
+          - Node A cũ bị kẹt ở nhóm thiểu số {A, B} (2 nút < 3) -> không gia hạn được lease -> thoái vị.
+          - Nhóm đa số {C, D, E} chuyển sang Term 5: C (có log mới nhất) nhận 3 phiếu -> Leader Term 5 duy nhất.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chọn số nút chẵn (N=2 hoặc N=4):** Với 2 nút, đa số là $2/2$, mất 1 nút là không bầu được leader mới (tệ hơn 1 nút về độ sẵn sàng!). Hệ đồng thuận luôn dùng **số nút lẻ** ($3, 5, 7$).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích mục tiêu của consensus trong việc để nhiều nút thống nhất một quyết định trước lỗi từng phần ra sao?"
+        knowledge: "Bài toán đồng thuận (Consensus — như Raft/Paxos): giúp tập nút không tin cậy mạng vẫn thống nhất an toàn về một giá trị hoặc thứ tự cập nhật bất chấp nút chậm, rớt gói hay khởi động lại, thỏa mãn ba tính chất: nhất trí (agreement), hợp lệ (validity) và tiến triển khi đủ đa số (termination/liveness)."
+        answer: |
+          **1. Trả lời trực diện**
+          Mục tiêu của **Consensus (đồng thuận)** là giúp một nhóm nút chạy trên mạng không tin cậy và có thể gặp lỗi từng phần vẫn thống nhất chắc chắn về **một giá trị hoặc một thứ tự log duy nhất**, để hệ thống hoạt động nhất quán như một máy đơn tin cậy.
+
+          **2. Ba tính chất cốt lõi và vai trò**
+          - **Agreement (Nhất trí):** Không có hai nút lành mạnh nào quyết định hai giá trị khác nhau cho cùng một vị trí log.
+          - **Validity (Hợp lệ):** Giá trị được quyết định phải là giá trị do một nút hợp lệ đề xuất (không tự bịa).
+          - **Termination / Liveness (Tiến triển):** Khi có đủ đa số nút còn sống và mạng ổn định trở lại, mọi nút đúng đắn cuối cùng đều chốt được quyết định.
+          - **Ứng dụng thực tế:** Bầu leader, gán quyền sở hữu phân mảnh (shard assignment), cấp khóa phân tán + fencing token (ZooKeeper, etcd, Consul), và sao chép log giao dịch (CockroachDB, TiKV).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cụm 3 nút etcd/Raft nhận 2 yêu cầu tranh chấp khóa "/locks/job-1":
+          - Client X đề xuất "owner=X", Client Y đề xuất "owner=Y".
+          - Thuật toán Raft chạy đồng thuận theo log index: chỉ một đề xuất (ví dụ "owner=X") đạt đa số commit ở index #42;
+            cả 3 nút đều ghi nhận "owner=X" thắng và trả false cho Client Y.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Định lý bất khả thi FLP:** Trong mạng hoàn toàn bất đồng bộ (trễ vô hạn), không có thuật toán tất định nào đảm bảo *cả* an toàn lẫn kết thúc mọi lúc — vì vậy Raft/Paxos luôn **ưu tiên tuyệt đối Safety (Agreement)** mọi lúc và dùng timeout ngẫu nhiên để đạt **Liveness** khi mạng ổn định từng phần.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt quorum, majority và số nút chịu lỗi trong nhóm consensus khi xác định khả năng tiến triển như thế nào?"
+        knowledge: "Công thức chịu lỗi đụng hỏng (crash-fault tolerance) trong nhóm `N = 2f + 1` nút: có thể chịu tối đa `f` nút lỗi khi vẫn còn đa số tuyệt đối (majority quorum = `f + 1` nút sống giao tiếp được với nhau); phân biệt khái niệm quorum tổng quát (tập hợp giao nhau) với majority (quá bán) và lý do thường chọn N lẻ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong nhóm đồng thuận chịu lỗi sập nút (Crash-Fault Tolerant) gồm **$N = 2f + 1$** nút, **majority** là quá bán ($f + 1$ nút), giúp hệ thống chịu được tối đa **$f$ nút lỗi** mà vẫn tiến triển; còn **quorum** là khái niệm tổng quát hơn chỉ bất kỳ tập con nào có tính chất giao nhau bắt buộc.
+
+          **2. Bảng đối chiếu khái niệm & Công thức**
+          | Khái niệm | Định nghĩa & Công thức | Ví dụ với $N = 5$ ($f = 2$) |
+          | :--- | :--- | :--- |
+          | **Số nút chịu lỗi ($f$)** | Số nút tối đa có thể sập/mất mạng mà cụm vẫn ghi được | $f = 2$ (chịu hỏng tối đa 2 nút) |
+          | **Majority Quorum** | Tập đa số tuyệt đối $\lfloor N/2 \rfloor + 1 = f + 1$ | Cần $3/5$ nút sống và nối thông nhau |
+          | **Quorum tổng quát** | Bất kỳ quy tắc tập con đọc/ghi nào sao cho 2 tập bất kỳ giao nhau ($R + W > N$) | Có thể chọn lệch như $W=4, R=2$ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          So sánh cụm N = 3 vs N = 4:
+          - N = 3: quorum = 2 -> chịu lỗi tối đa f = 1 nút.
+          - N = 4: quorum = 3 -> chịu lỗi tối đa f = 1 nút! (Tốn thêm 1 máy nhưng chịu lỗi KHÔNG tăng,
+            mà khi chia 2-2 thì cả 2 phía đều không đạt quorum = 3 -> dừng hẳn!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Vì sao ít khi dựng cụm consensus 7 hay 9 nút?** Tăng từ $3 \rightarrow 5$ nút giúp chịu được 2 lỗi thay vì 1; nhưng lên 7–9 nút làm tăng độ trễ đồng bộ quorum và lưu lượng heartbeat $O(N^2)$ mà lợi ích biên rất nhỏ — thực tế cụm etcd/ZooKeeper/Raft thường đặt $N=3$ hoặc $N=5$.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá điều gì xảy ra khi nhóm consensus mất khả năng đạt đa số dù một số nút vẫn xử lý request ra sao?"
+        knowledge: "Đánh đổi an toàn (Safety) trước tính sẵn sàng khi mất đa số: các nút ở phía thiểu số không thể bầu leader mới hay xác nhận commit ghi mới (liveness dừng lại cho tới khi mạng/nút hồi phục đủ đa số), tránh nguy cơ phân kỳ trạng thái; các nút còn lại có thể phục vụ đọc cũ nếu nghiệp vụ cho phép."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhóm consensus mất khả năng đạt đa số (còn $< f+1$ nút liên lạc được với nhau), hệ thống **dừng nhận ghi và dừng bầu leader mới (hy sinh Liveness/Availability)** để bảo vệ tuyệt đối **Safety**, không cho phép phân kỳ trạng thái.
+
+          **2. Diễn biến cụ thể trên hai phía khi mất đa số**
+          - **Với thao tác Ghi (Write) và Đọc chuẩn (Linearizable Read):** Bị từ chối hoặc timeout vì nút không thể xác nhận với đa số rằng mình vẫn là leader hợp lệ (nguy cơ ở phần kia mạng có leader mới hơn!).
+          - **Với thao tác Đọc nới lỏng (Stale Read):** Nếu nghiệp vụ cho phép (ví dụ đọc cấu hình cache cũ khi khẩn cấp), các nút thiểu số vẫn có thể trả dữ liệu cục bộ kèm cảnh báo có thể cũ — nhưng không được cam kết đây là dữ liệu mới nhất.
+          - **Khi mạng/nút hồi phục đủ đa số:** Hệ thống tự động bầu lại leader và tiếp tục commit bình thường mà không cần can thiệp hợp nhất xung đột thủ công.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cụm Raft 5 nút bị chia cắt thành {N1, N2} và {N3, N4} (N5 bị tắt bảo trì):
+          - Cả hai phía đều chỉ có 2 nút (< quorum 3).
+          - Mọi lệnh ghi ở cả {N1, N2} và {N3, N4} đều bị chặn (Safety được bảo toàn 100%).
+          - Ngay khi N5 bật lại và nối vào {N3, N4} -> đủ 3 nút -> cụm tự động hồi phục ghi!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cân nhắc triển khai 2 Data Center:** Nếu đặt 2 nút ở DC-A và 2 nút ở DC-B (tổng 4) hay 2 ở DC-A và 1 ở DC-B: khi đứt cáp liên DC, phía 2 nút ở DC-A vẫn đủ quorum `2/3` để sống, còn nếu DC-A sập thì DC-B (1 nút) không tự lên được! Để chịu được sập cả 1 DC mà vẫn tự động failover cần tối thiểu **3 vùng (hoặc 2 DC + 1 nút witness/tie-breaker ở vùng thứ 3)**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vai trò của log có thứ tự trong việc tái lập trạng thái trên các nút như thế nào?"
+        knowledge: "Mô hình Replicated State Machine (Máy trạng thái sao chép): mọi nút bắt đầu từ cùng trạng thái ban đầu và thực thi lần lượt cùng một dãy lệnh tất định (deterministic) trong Append-Only Write-Ahead Log đã đạt đồng thuận, bảo đảm tất cả bản sao hội tụ về đúng một trạng thái sau sự cố hoặc phục hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo mô hình **Replicated State Machine**, một **log ghi nối tiếp (append-only log) có thứ tự đồng nhất** đóng vai trò nguồn chân lý duy nhất: chỉ cần mọi nút bắt đầu từ cùng trạng thái gốc và chạy lần lượt đúng chuỗi lệnh tất định trong log, toàn bộ bản sao sẽ tái lập chính xác cùng một trạng thái cuối.
+
+          **2. Cơ chế hoạt động của Replicated State Machine**
+          1. **Thứ tự hóa toàn cục:** Mọi thay đổi được ghi thành các mục `index 1, 2, 3...` vào Write-Ahead Log (WAL) và phải đạt đồng thuận đa số trước khi đánh dấu `committed`.
+          2. **Thực thi tất định (Deterministic):** Máy trạng thái trên mỗi nút áp dụng tuần tự các lệnh đã `committed` vào bộ nhớ/CSDL cục bộ — không phụ thuộc ngẫu nhiên hay đồng hồ máy cục bộ.
+          3. **Phục hồi & Nút mới gia nhập:** Khi một nút chết rồi bật lại hoặc có nút mới thêm vào, nó chỉ cần tải ảnh chụp (Snapshot) gần nhất cộng phần đuôi log chưa áp dụng là khôi phục khớp 100% với cụm.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Committed Log: [#10: SET x=5] -> [#11: ADD x, 3] -> [#12: MUL x, 2]
+          - Node A chạy #10,#11,#12 => x = 16.
+          - Node B mới khởi động lại từ Snapshot (trước #10) và phát lại log #10..#12 => cũng ra chính xác x = 16!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy lệnh không tất định trong log:** Tuyệt đối không ghi biểu thức `SET created_at = NOW()` hay `RAND()` vào log chưa đánh giá giá trị — leader phải tính ra giá trị cố định (ví dụ `SET created_at = 1700000000`) rồi mới ghi vào log đồng thuận, nếu không các bản sao sẽ chạy ra kết quả khác nhau!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Partitioning và Mở rộng Dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn partition key để dữ liệu phân bố đều mà những truy vấn cùng nghiệp vụ không phải phân tán quá nhiều nút ra sao?"
+        knowledge: "Tiêu chí chọn Partition/Shard Key dựa trên hai yếu tố xung đột: độ phân giải cao (high cardinality) và phân phối truy cập đều để tránh nút nóng, đồng thời nhóm cục bộ dữ liệu thường truy vấn/giao dịch cùng nhau (data locality) nhằm hạn chế scatter-gather qua nhiều shard."
+        answer: |
+          **1. Trả lời trực diện**
+          Một **partition key** tốt phải cân bằng hai mục tiêu thường xung đột nhau: **phân tán đều tải** (cardinality cao, ít lệch tần suất) và **giữ tính cục bộ dữ liệu (data locality)** để các truy vấn hay giao dịch phổ biến nhất chỉ chạm vào **một shard duy nhất**.
+
+          **2. Quy trình chọn Partition Key theo mẫu truy vấn**
+          1. **Xuất phát từ Access Pattern (Query-first):** Liệt kê 80% truy vấn và giao dịch nóng nhất (ví dụ: lấy tất cả đơn hàng của một khách, hoặc khóa một tenant).
+          2. **Đảm bảo High Cardinality & Low Skew:** Tránh chọn khóa chỉ có vài giá trị (như `status`, `country`) vì sẽ dồn tải vào vài shard cố định.
+          3. **Gom nhóm thực thể liên quan (Co-location):** Dùng khóa ghép hoặc khóa cha chung (như `tenant_id` hoặc `customer_id`) để `orders` và `order_items` của cùng khách nằm trên cùng một shard, tránh scatter-gather và 2PC.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Hệ thống TMĐT đa cửa hàng:
+          - Chọn partition_key = order_id: tải đều tuyệt đối, nhưng query "lấy 20 đơn mới nhất của shop S"
+            phải quét toàn bộ N shards (scatter-gather)!
+          - Chọn partition_key = shop_id (kèm xử lý riêng cho mega-shop): query theo shop chỉ vào đúng 1 shard!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Khóa tổng hợp (Composite Partition Key):** Khi `shop_id` quá lớn gây lệch tải mà `order_id` lại quá rời rạc, thực tế hay dùng khóa kết hợp kiểu `(shop_id, time_bucket)` để vừa gom cục bộ theo tuần/tháng của shop, vừa không phình vô hạn một phân vùng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý hot partition khi một khóa nhận phần lớn lưu lượng dù tổng dung lượng hệ thống còn dư như thế nào?"
+        knowledge: "Kỹ thuật giảm tải lệch (skew mitigation) cho hot key: thêm hậu tố ngẫu nhiên/hash (key salting/splitting) để trải ghi của một khóa nóng ra nhiều partition và gộp khi đọc, kết hợp cache lớp đọc hoặc tách riêng tenant/khóa lưu lượng lớn vào phân vùng độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một khóa nóng (**hot key**) hút phần lớn lưu lượng gây nghẽn một shard dù các shard khác còn rảnh, ta áp dụng **key salting (thêm hậu tố phân tán)** cho tải ghi nóng, kết hợp **caching/read replicas** cho tải đọc nóng, hoặc **tách riêng phân vùng chuyên biệt** cho khóa siêu lớn đó.
+
+          **2. Ba kỹ thuật xử lý Hot Partition thực tế**
+          - **Key Salting / Splitting (cho tải ghi cao):** Gắn hậu tố ngẫu nhiên từ `0..K-1` vào khóa nóng (ví dụ `celebrity_id#0` đến `celebrity_id#9`) để chia đều lệnh ghi sang $K$ shard khác nhau; khi đọc phải đọc từ đủ $K$ phân mảnh rồi hợp nhất lại.
+          - **Tầng Cache phía trước (cho tải đọc cao):** Đặt Redis/local in-memory cache (kèm kỹ thuật singleflight/request coalescing) chắn trước shard để hấp thụ hàng trăm nghìn lượt đọc cùng một khóa nóng.
+          - **Dedicated Shard Isolation:** Với mô hình multi-tenant, tách riêng các mega-tenant ra shard vật lý độc lập khỏi nhóm tenant nhỏ dùng chung.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Khóa đếm lượt xem của video viral "VID-999" (100.000 ghi/giây):
+          - Không salt: Mọi lệnh ghi dồn vào 1 shard chứa "VID-999" -> cháy CPU shard đó.
+          - Salt K=10: Client ghi ngẫu nhiên vào "VID-999#0" .. "VID-999#9" (mỗi shard chỉ chịu 10.000 ghi/s);
+            một job đọc 10 khóa gộp tổng lại mỗi giây.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đánh đổi của Salting:** Không nên salt bừa bãi cho *mọi* khóa vì sẽ làm mọi lượt đọc bình thường phải fan-out tới $K$ shard; chỉ kích hoạt salting có chọn lọc cho danh sách `hot_keys` thực sự vượt ngưỡng (adaptive salting).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt phân mảnh theo khoảng giá trị và phân mảnh theo hàm băm về truy vấn phạm vi và phân phối tải ra sao?"
+        knowledge: "So sánh Range Partitioning (duy trì thứ tự khóa giúp range scan hiệu quả trên một hoặc ít phân vùng, nhưng dễ tạo hotspot theo thời gian/tiền tố) với Hash Partitioning (băm đều khóa giúp cân bằng tải ghi/đọc ngẫu nhiên tốt, nhưng phá vỡ thứ tự nên truy vấn dải phải quét tất cả partition)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Range Partitioning** giữ nguyên thứ tự tự nhiên của khóa nên truy vấn khoảng (`BETWEEN`) cực nhanh nhưng dễ dồn tải nóng vào phân vùng mới nhất, còn **Hash Partitioning** phân phối tải đều gần như hoàn hảo nhưng phá vỡ thứ tự nên truy vấn theo khoảng phải quét mọi shard.
+
+          **2. Bảng so sánh trực quan**
+          | Tiêu chí | Range Partitioning (Theo khoảng) | Hash Partitioning (Theo hàm băm) |
+          | :--- | :--- | :--- |
+          | **Truy vấn điểm (`key = X`)** | Tốt (biết chính xác khoảng chứa X) | Tốt ($O(1)$ tính `hash(X) % N` / ring) |
+          | **Truy vấn phạm vi (`A <= key <= B`)** | **Rất tốt** (chỉ chạm 1 hoặc vài phân vùng liền kề) | **Kém** (scatter-gather quét tất cả phân vùng) |
+          | **Phân phối tải ghi** | Dễ bị hotspot nếu khóa tăng đơn điệu (timestamp, ID tự tăng) | **Đều** (băm ngẫu nhiên xóa hotspot tuần tự) |
+          | **Cân bằng động** | Cần tách/gộp khoảng (split/merge range) khi dữ liệu lệch | Dùng Consistent Hashing / Virtual Shards để chia đều |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Bảng nhật ký giao dịch:
+          - Range theo ngày (2026-01, 2026-02...): Lọc lịch sử 7 ngày gần nhất chỉ đọc đúng 1-2 partition,
+            nhưng toàn bộ lệnh INSERT hôm nay dồn hết vào duy nhất partition tháng hiện tại!
+          - Giải pháp lai (Compound Key): Hash theo user_id, rồi sắp xếp Range theo created_at bên trong mỗi shard.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mô hình kết hợp thực tế (Cassandra/DynamoDB):** Dùng **Partition Key (Hash)** để phân tải đều giữa các node vật lý và **Clustering/Sort Key (Range)** bên trong mỗi partition để vẫn truy vấn khoảng theo thời gian siêu nhanh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế kế hoạch thay đổi số partition hoặc chuyển dữ liệu giữa các nút mà vẫn duy trì khả năng phục vụ như thế nào?"
+        knowledge: "Chiến lược Rebalancing ít gián đoạn: dùng Consistent Hashing hoặc phân tách khái niệm logical partition cố định với physical node (gán nhiều virtual shard cho mỗi nút để chỉ di chuyển tỷ lệ nhỏ dữ liệu), sao chép song song và đồng bộ thay đổi (dual-write/CDC) trước khi chuyển định tuyến đọc/ghi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thay đổi số lượng nút hoặc phân bổ lại partition mà không downtime, ta tránh phép chia cứng `hash(key) % N`, thay bằng **Consistent Hashing** hoặc **Logical Shards cố định** ánh xạ động sang các nút vật lý, và di chuyển dữ liệu theo quy trình sao chép nền (snapshot + CDC) trước khi cắt chuyển định tuyến.
+
+          **2. Chiến lược Rebalancing ít gián đoạn**
+          - **Thiết kế nền tảng tránh di chuyển hàng loạt:**
+            - Không gắn chặt số lượng partition vào số máy vật lý (`hash % N`). Thay vào đó tạo sẵn số lượng lớn **virtual/logical partitions cố định** (ví dụ 1.024 vnodes) rồi phân bổ chúng lên 4, 8, 16 máy; khi thêm máy mới chỉ cần chuyển một phần các logical partition sang máy mới.
+          - **Quy trình chuyển dữ liệu online (Zero-Downtime Migration):**
+            1. *Copy Snapshot nền* của logical partition sang nút đích mới (có giới hạn băng thông I/O để không nghẽn tải thật).
+            2. *Stream thay đổi gia tăng (CDC / replication log)* để nút mới bắt kịp nút cũ.
+            3. *Kiểm chứng đối soát* dữ liệu khớp giữa hai bên.
+            4. *Cutover ngắn* cập nhật bảng định tuyến (metadata/proxy) sang nút mới và xóa dữ liệu cũ sau thời gian an toàn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Dùng hash(k) % 4 -> nâng lên 5 máy: gần 80% khóa bị đổi vị trí!
+          Dùng 1000 Logical Shards trên 4 máy (mỗi máy 250 shards) -> thêm máy thứ 5:
+          chỉ cần di chuyển đúng 50 shards từ mỗi máy cũ (tổng 20% dữ liệu) sang máy 5 mà mọi khóa còn lại đứng yên!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy rebalancing tự động quá nhạy:** Nếu chỉ vì một nút khởi động lại 2 phút mà hệ thống vội vàng bơm hàng trăm GB dữ liệu rebalance sang nút khác, bão mạng/I/O có thể đánh sập luôn các nút còn lại — cần có grace period chờ nút quay lại trước khi kích hoạt di dời dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt partitioning với replication khi giải thích mục tiêu mở rộng dung lượng và mục tiêu chịu lỗi ra sao?"
+        knowledge: "Hai chiều mở rộng bổ trợ nhau: Partitioning/Sharding chia nhỏ tập dữ liệu lên nhiều nút để mở rộng dung lượng lưu trữ và thông lượng ghi (horizontal scaling), còn Replication tạo nhiều bản sao của cùng dữ liệu để tăng khả năng chịu lỗi và thông lượng đọc; hệ thống thực tế thường kết hợp cả hai."
+        answer: |
+          **1. Trả lời trực diện**
+          **Partitioning (Sharding)** chia nhỏ tập dữ liệu thành nhiều mảnh rời rạc lên các nút khác nhau để **mở rộng dung lượng lưu trữ và thông lượng ghi**, còn **Replication** nhân bản cùng một dữ liệu ra nhiều nút để **chịu lỗi phần cứng và mở rộng thông lượng đọc**.
+
+          **2. Bảng phân biệt hai trục mở rộng**
+          | Tiêu chí | Partitioning (Sharding) | Replication |
+          | :--- | :--- | :--- |
+          | **Bản chất dữ liệu** | Mỗi nút giữ một **phần con khác nhau** của dữ liệu | Mỗi nút giữ **bản sao giống nhau** của dữ liệu |
+          | **Mục tiêu chính** | Vượt giới hạn RAM/đĩa & băng thông **Ghi** của 1 máy | Chịu lỗi (HA), giảm mất dữ liệu, tăng băng thông **Đọc** |
+          | **Nếu chỉ có cái này (thiếu cái kia)** | 1 shard chết là **mất hẳn** phần dữ liệu đó! | Toàn bộ dữ liệu vẫn phải vừa 1 máy và 1 Leader gánh hết lệnh **Ghi** |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kiến trúc kết hợp chuẩn (Sharded + Replicated):
+          - Dữ liệu 10 TB chia thành 4 Shards (mỗi shard 2.5 TB) -> giải quyết dung lượng & tải ghi 4x.
+          - Mỗi Shard lại được sao chép thành 3 bản sao (1 Leader + 2 Followers) -> bất kỳ máy nào hỏng cũng không mất dữ liệu!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy hay nhầm khi thiết kế:** Partitioning thuần túy thực chất **làm giảm** độ sẵn sàng tổng thể nếu không có Replication đi kèm (vì càng nhiều shard thì xác suất có ít nhất 1 shard gặp sự cố càng tăng). Vì vậy trong thực tế, Replication và Partitioning luôn đi cặp với nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích hệ quả của truy vấn hoặc transaction trải nhiều partition đối với độ trễ và khả năng khôi phục như thế nào?"
+        knowledge: "Chi phí của Cross-Partition Query & Distributed Transaction: truy vấn scatter-gather làm khuếch đại tail latency theo nút chậm nhất và tốn tài nguyên điều phối; giao dịch đa partition đòi hỏi giao thức phối hợp như 2PC vốn nhạy cảm với lỗi điều phối viên, giữ khóa lâu và làm giảm thông lượng."
+        answer: |
+          **1. Trả lời trực diện**
+          Truy vấn và giao dịch trải qua nhiều partition làm **khuếch đại độ trễ đuôi (tail amplification)** theo shard chậm nhất, tiêu tốn tài nguyên điều phối và buộc phải dùng giao thức phối hợp nặng (như 2PC hoặc Saga) vốn nhạy cảm với lỗi từng phần.
+
+          **2. Hệ quả cụ thể lên Độ trễ và Khả năng khôi phục**
+          - **Với Truy vấn đa partition (Scatter-Gather):**
+            - Phải gửi truy vấn tới $M$ shard song song rồi gộp kết quả (sort/limit/join) ở coordinator.
+            - **Tail-at-Scale:** Nếu mỗi shard có xác suất chậm 1% ($p99$), truy vấn chạm 20 shard sẽ có xác suất dính ít nhất 1 shard chậm lên tới $1 - 0.99^{20} \approx 18\%$!
+          - **Với Giao dịch đa partition (Cross-Shard Transaction):**
+            - Nếu dùng **2PC (Two-Phase Commit)**: giữ khóa bản ghi trên nhiều shard xuyên qua 2 vòng mạng; nếu coordinator sập sau pha `Prepare`, các shard bị kẹt giữ khóa (**blocking protocol**) tới khi coordinator hồi phục.
+            - Nếu tránh khóa dài bằng **Saga**: chấp nhận mất tính cô lập tức thời (isolation) và phải thiết kế bù trừ/khôi phục từng phần.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Truy vấn tìm kiếm không có partition key (chạm 16 shards):
+          - 15 shards trả về trong 12ms, 1 shard đang GC pause mất 450ms -> toàn bộ request chờ 450ms!
+          -> Giải pháp: Thiết kế dữ liệu co-located, dùng Secondary Index bất đồng bộ (Global Index)
+             hoặc Read Model tổng hợp sẵn cho truy vấn chéo.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Nguyên tắc thiết kế thực chiến:** Mọi thiết kế sharding tốt đều cố gắng tối đa hóa tỷ lệ giao dịch **single-partition** (trên 90–95%), vì giao dịch nằm gọn trong 1 shard chỉ cần transaction ACID cục bộ cực nhanh và không cần 2PC qua mạng.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Messaging, Giao nhận Bất đồng bộ và Saga"
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách message broker tách thời điểm producer gửi và consumer xử lý để hệ thống chịu tải biến động như thế nào?"
+        knowledge: "Tách ghép theo thời gian (temporal decoupling) và san phẳng đột biến tải (load leveling): message broker đóng vai trò bộ đệm bền vững giữa producer và consumer, giúp producer phản hồi nhanh mà không phụ thuộc vào tốc độ xử lý tức thời hay trạng thái sẵn sàng của từng consumer."
+        answer: |
+          **1. Trả lời trực diện**
+          Message broker đứng giữa đóng vai trò **bộ đệm bền vững (persistent buffer)** giúp tách rời thời điểm gửi của producer khỏi thời điểm và tốc độ xử lý của consumer (**temporal decoupling**), nhờ đó san phẳng đột biến tải (load leveling) và ngăn sập dây chuyền.
+
+          **2. Hai lợi ích kiến trúc cốt lõi**
+          - **Temporal Decoupling:** Consumer có thể bảo trì, nâng cấp hoặc tạm chết vài phút mà producer vẫn ghi thông điệp vào broker bình thường (không cần hai bên cùng sống đồng thời).
+          - **Load Leveling (San tải đỉnh):** Khi lưu lượng tăng vọt 10 lần trong vài phút (Flash Sale), broker hấp thụ toàn bộ thông điệp vào hàng đợi đĩa, còn các consumer rút ra xử lý ở tốc độ ổn định mà database phía sau chịu được.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Đỉnh Flash Sale: 5.000 đơn/giây -> OrderService đẩy event vào Kafka/RabbitMQ (mất 3ms/tin).
+          EmailWorker & AnalyticsWorker chỉ kéo tối đa 500 tin/giây phù hợp năng lực SMTP/DB,
+          backlog tự giải phóng hết sau khi qua giờ cao điểm mà 0 đơn hàng bị timeout.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Broker không phải bộ nhớ vô hạn:** Nếu consumer tụt hậu kéo dài nhiều giờ (lag tăng mãi), đĩa broker sẽ đầy hoặc tin hết TTL — vẫn cần giám sát **consumer lag**, áp dụng backpressure/scale consumer hoặc drop/shedding tin ít ưu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt at-most-once, at-least-once và effectively-once trong giao nhận thông điệp qua các tình huống mất kết nối ra sao?"
+        knowledge: "Ba ngữ nghĩa giao nhận gắn với thời điểm commit/ack offset: at-most-once ack trước xử lý (có thể mất message khi crash), at-least-once xử lý xong mới ack (không mất nhưng có thể giao lặp nếu mất ack), còn effectively-once đạt được bằng kết hợp at-least-once với consumer idempotent hoặc transactional outbox/processing."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba ngữ nghĩa khác nhau ở **thời điểm xác nhận (ACK/commit offset)** và cách đối mặt với sự cố mất kết nối: **At-most-once** có thể mất tin nhưng không lặp, **At-least-once** không mất tin nhưng có thể lặp, còn **Effectively-once** kết hợp At-least-once với xử lý idempotent ở đích để đạt hiệu ứng đúng 1 lần.
+
+          **2. Bảng so sánh chi tiết qua kịch bản lỗi**
+          | Ngữ nghĩa | Thời điểm ACK / Commit | Nếu crash giữa xử lý hoặc mất ACK | Trường hợp phù hợp |
+          | :--- | :--- | :--- | :--- |
+          | **At-most-once** | ACK **trước** khi xử lý | **Mất tin** (broker không gửi lại) | Metric/telemetry thô chấp nhận rớt |
+          | **At-least-once** | ACK **sau** khi xử lý xong | **Giao lặp** (broker gửi lại bản tin) | Chuẩn mặc định cho hầu hết nghiệp vụ |
+          | **Effectively-once** | At-least-once + Dedup ở đích | Tin có thể tới 2 lần nhưng đích chỉ áp dụng 1 lần | Thanh toán, trừ kho, số dư |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          At-least-once: Consumer nhận tin M1 -> cộng +100k vào DB thành công -> crash trước khi gửi ACK.
+          -> Consumer khởi động lại -> nhận lại M1 lần 2 -> nhờ bảng Inbox kiểm tra message_id='M1'
+             đã tồn tại nên bỏ qua & ACK ngay => Hiệu ứng Effectively-Once!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy bật Auto-Commit trong Kafka:** Bật `enable.auto.commit=true` mặc định mỗi 5 giây dễ biến hệ thống thành **lẫn lộn cả hai lỗi** — commit offset trước khi worker xử lý xong (mất tin như at-most-once) hoặc chết trước nhịp commit sau khi đã xử lý (lặp tin như at-least-once). Luôn commit offset thủ công sau khi lưu DB xong.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế consumer xử lý một sự kiện bị giao lại mà không cập nhật số dư hoặc trạng thái nghiệp vụ hai lần như thế nào?"
+        knowledge: "Xử lý Idempotent Consumer (Inbox / Deduplication table): lưu định danh sự kiện (message_id) vào bảng đã xử lý trong cùng transaction cơ sở dữ liệu với thao tác cập nhật số dư/trạng thái (nhờ khóa duy nhất unique constraint), hoặc áp dụng kiểm tra điều kiện phiên bản/trạng thái chuyển hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng mẫu **Idempotent Consumer (Inbox Pattern)**: lưu `message_id` (hoặc khóa nghiệp vụ duy nhất) vào bảng đã xử lý **bên trong cùng một local ACID transaction** với lệnh cập nhật số dư/trạng thái, dựa vào ràng buộc `UNIQUE` của database để triệt tiêu mọi bản sao đến sau.
+
+          **2. Cơ chế chống lặp nguyên tử hai lớp**
+          - **Lớp 1 — Bảng Inbox (`processed_messages`):**
+            - Cột `message_id` đặt `PRIMARY KEY` / `UNIQUE`.
+            - Khi nhận tin: mở transaction DB -> `INSERT INTO processed_messages(message_id) ... ON CONFLICT DO NOTHING` (hoặc bắt `DuplicateKeyException`) -> nếu đã tồn tại thì rollback/commit rỗng và gửi `ACK` ngay.
+            - Nếu là tin mới: thực hiện cập nhật số dư trong **cùng transaction đó** rồi mới commit.
+          - **Lớp 2 — Ràng buộc nghiệp vụ / Optimistic Lock:** Đặt thêm khóa duy nhất theo bản chất nghiệp vụ (ví dụ `UNIQUE(order_id, ledger_type)`) hoặc kiểm tra `WHERE status = 'PENDING'` / `version = expected_version`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          BEGIN;
+            INSERT INTO inbox(message_id) VALUES ('msg-901'); -- Ném lỗi UniqueViolation nếu giao lại!
+            UPDATE wallets SET balance = balance + 50000 WHERE account_id = 'ACC-1';
+          COMMIT;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy tách 2 transaction hoặc lưu `message_id` vào Redis riêng:** Nếu cập nhật DB xong rồi mới ghi `message_id` vào Redis mà app crash ngay ở giữa, lần giao lại sau Redis chưa có key và DB sẽ bị cộng tiền lần hai! Inbox table **phải nằm chung DB transaction** với dữ liệu nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định khi nào thứ tự message quan trọng và lựa chọn khóa phân vùng để giữ thứ tự trong phạm vi cần thiết ra sao?"
+        knowledge: "Đánh đổi giữa thứ tự toàn cục và song song hóa: chỉ những sự kiện tác động lên cùng một thực thể có chuyển trạng thái phụ thuộc (như cùng đơn hàng, cùng tài khoản) mới cần giữ thứ tự bằng cách định tuyến cùng partition key; phân vùng quá thô sẽ giới hạn số consumer xử lý song song."
+        answer: |
+          **1. Trả lời trực diện**
+          Thứ tự message chỉ quan trọng đối với các sự kiện tác động lên **cùng một thực thể có chuyển trạng thái phụ thuộc lẫn nhau**; ta chọn **partition key là ID của chính thực thể đó** (như `orderId`, `accountId`) để broker chỉ giữ thứ tự trong phạm vi thực thể mà vẫn xử lý song song tối đa trên các thực thể khác.
+
+          **2. Đánh đổi giữa Thứ tự toàn cục vs Song song hóa**
+          - **Giữ thứ tự toàn cục (1 partition duy nhất):** Mọi sự kiện đều nối đuôi nhau nhưng thông lượng bị bóp nghẹt còn **1 consumer** duy nhất.
+          - **Giữ thứ tự theo thực thể (Partition Key = `entityId`):** Trong Kafka/Pulsar, mọi thông điệp có cùng `key` rơi vào cùng 1 partition và chỉ được đọc tuần tự bởi 1 consumer trong consumer group -> giữ đúng thứ tự `Created -> Paid -> Cancelled` của đơn đó, trong khi hàng nghìn đơn khác chạy song song trên nhiều partition.
+          - **Phòng vệ thêm ở Consumer:** Gắn số `version`/`sequence` tăng dần cho thực thể để phát hiện nếu có sai thứ tự (ví dụ khi tái phân vùng hoặc qua dead-letter replay).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Topic "order-events" có 12 partitions:
+          - Chọn partitionKey = tenantId (quá thô): 1 khách hàng lớn chiếm 80% tải dồn hết vào 1 partition -> nghẽn!
+          - Chọn partitionKey = orderId: tải rải đều cả 12 partitions, và mọi sự kiện của ORD-123 vẫn tuần tự 100%.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Retry / DLQ làm đảo thứ tự":** Nếu sự kiện #1 (`OrderCreated`) của `ORD-123` lỗi và bị đẩy sang queue retry trễ, còn sự kiện #2 (`OrderPaid`) đi thẳng tới consumer trước, thứ tự vẫn bị đảo dù dùng đúng `partitionKey`! Phải chặn hoặc thiết kế máy trạng thái ở consumer kiểm tra `version`/tiền điều kiện.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế dead-letter queue và quy trình xử lý message không hợp lệ để tránh vòng retry vô hạn như thế nào?"
+        knowledge: "Xử lý Poison Pill Message: phân tách lỗi tạm thời (retry có backoff) với lỗi dữ liệu/lỗi vĩnh viễn; khi vượt quá ngưỡng thử lại, chuyển bản tin sang Dead-Letter Queue (DLQ) kèm metadata lỗi và trace ID để không chặn hàng đợi chính, đồng thời xây dựng cơ chế cảnh báo, kiểm tra và replay có kiểm soát."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh một **poison pill message** (bản tin lỗi định dạng hoặc lỗi vĩnh viễn) kẹt cứng và chặn toàn bộ hàng đợi chính, ta áp dụng **retry có giới hạn cho lỗi tạm thời**, chuyển ngay hoặc sau ngưỡng retry sang **Dead-Letter Queue (DLQ)** kèm đầy đủ metadata chẩn đoán, và xây dựng quy trình cảnh báo/replay có kiểm soát.
+
+          **2. Quy trình xử lý Poison Pill & DLQ chuẩn**
+          1. **Phân loại lỗi sớm:**
+             - *Lỗi vĩnh viễn* (JSON sai schema, thiếu trường bắt buộc, vi phạm nghiệp vụ bất biến): **không retry**, đẩy thẳng sang DLQ ngay lập tức.
+             - *Lỗi tạm thời* (DB timeout, 503 downstream): retry với backoff (có thể qua các retry topic/delay queue tách biệt) tối đa $K$ lần.
+          2. **Đóng gói đầy đủ ngữ cảnh vào DLQ:** Lưu bản tin gốc kèm `original_topic`, `partition`, `offset`, `error_message`, `stack_trace_summary`, `retry_count` và `trace_id`.
+          3. **Giám sát & Replay an toàn:** Đặt alert khi DLQ có tin mới; sau khi vá bug consumer hoặc sửa payload, thực hiện **replay có kiểm soát** (đảm bảo consumer xử lý idempotent).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Main Queue -> [Consumer nhận tin M-bad (amount = -500)]
+            |-- Lỗi validation (vĩnh viễn) -> Đẩy thẳng sang "orders.dlq" + ACK tin ở Main Queue
+            '-- Main Queue thông suốt tiếp tục xử lý 10.000 đơn hợp lệ phía sau; Ops nhận alert kiểm tra M-bad.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "DLQ trở thành hố đen (write-only queue)":** Rất nhiều hệ thống đẩy tin vào DLQ nhưng không có cảnh báo, không có dashboard xem và không có công cụ replay — khiến dữ liệu mất âm thầm. DLQ luôn phải đi kèm **alert + runbook xử lý/replay**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý producer đã commit dữ liệu nhưng chưa gửi được message bằng cơ chế nào nhằm hạn chế sự không nhất quán?"
+        knowledge: "Vấn đề Dual Write (ghi DB và gửi broker không thể gộp chung transaction đơn giản) và mẫu Transactional Outbox: ghi sự kiện cần phát vào bảng outbox trong cùng transaction DB với dữ liệu nghiệp vụ, rồi dùng tiến trình relay (polling hoặc Change Data Capture) đẩy ra broker theo cơ chế at-least-once."
+        answer: |
+          **1. Trả lời trực diện**
+          Đây là bài toán **Dual Write** kinh điển (không thể gộp DB và Message Broker vào một transaction đơn giản); cách xử lý chuẩn nhất là áp dụng **Transactional Outbox Pattern** để biến thao tác phát sự kiện thành bản ghi cục bộ trong cùng transaction ACID của database.
+
+          **2. Cơ chế Transactional Outbox**
+          1. **Ghi nguyên tử trong 1 Local Transaction:** Khi lưu thực thể nghiệp vụ (ví dụ bảng `orders`), ứng dụng đồng thời chèn bản ghi sự kiện vào bảng `outbox_events(id, aggregate_id, event_type, payload, created_at)` trong **cùng transaction DB** -> hoặc cả hai cùng commit, hoặc cả hai cùng rollback.
+          2. **Outbox Relay đẩy ra Broker:** Một tiến trình tách biệt đọc các bản ghi mới từ `outbox_events` bằng một trong hai cách:
+             - *Polling Publisher:* Định kỳ `SELECT ...` các dòng chưa gửi, đẩy ra broker rồi đánh dấu đã gửi/xóa.
+             - *Log-based CDC (như Debezium):* Đọc trực tiếp transaction log (WAL/binlog) của DB để đẩy ra Kafka với độ trễ thấp và ít tải truy vấn hơn.
+          3. **Consumer xử lý Idempotent:** Do Relay đảm bảo *at-least-once*, consumer dùng `outbox.id` làm khóa chống trùng lặp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          BEGIN;
+            INSERT INTO orders(id, status, total) VALUES ('ORD-1', 'PAID', 500000);
+            INSERT INTO outbox_events(id, topic, payload)
+            VALUES ('EVT-1', 'order.paid', '{"orderId":"ORD-1","total":500000}');
+          COMMIT; -- Không bao giờ có chuyện đơn đã PAID mà mất sự kiện!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt `broker.send()` bên trong `@Transactional` của Spring/Java:** Gửi tin ra mạng trong khi DB transaction chưa commit có thể làm consumer nhận tin *trước* khi DB kịp commit (hoặc nhận tin ma của một transaction lát sau bị rollback!). Phải dùng bảng Outbox và chỉ phát ra ngoài sau khi DB đã commit.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn request-response hay event-driven communication khi một bước nghiệp vụ cần kết quả tức thì hoặc có thể chờ như thế nào?"
+        knowledge: "Tiêu chí chọn mô hình giao tiếp: dùng request-response đồng bộ khi người dùng hoặc bước kế tiếp bắt buộc có kết quả ngay để quyết định luồng (cảnh báo độ trễ nối chuỗi và phụ thuộc sẵn sàng); dùng event-driven bất đồng bộ cho tác vụ hậu xử lý, thông báo đa dịch vụ hoặc quy trình chấp nhận nhất quán cuối."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **Request-Response đồng bộ** khi luồng hiện tại hoặc người dùng **bắt buộc cần kết quả tức thì** để quyết định bước kế tiếp hoặc bảo toàn bất biến ngay lập tức, và chọn **Event-Driven bất đồng bộ** khi tác vụ có thể xử lý sau, cần fan-out tới nhiều bên hoặc cần tách rời tính sẵn sàng giữa các dịch vụ.
+
+          **2. Bảng tiêu chí lựa chọn thực tế**
+          | Tiêu chí | Request–Response đồng bộ (REST/gRPC) | Event-Driven bất đồng bộ (Broker/Queue) |
+          | :--- | :--- | :--- |
+          | **Nhu cầu kết quả** | Cần ngay để trả màn hình UI hoặc rẽ nhánh logic | Không cần kết quả tức thì ở luồng gọi |
+          | **Độ sẵn sàng (Temporal Coupling)** | Caller lỗi nếu callee đang tắt hoặc chậm | Caller vẫn hoàn tất dù consumer tạm tắt |
+          | **Số bên tiêu thụ** | Giao tiếp điểm–điểm 1:1 | Dễ fan-out 1:N tới nhiều service mới mà không sửa producer |
+          | **Ví dụ điển hình** | Đăng nhập, kiểm tra số dư/tồn kho chốt đơn, báo giá | Gửi email/SMS, cập nhật tìm kiếm/báo cáo, tích điểm hậu kỳ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Luồng đặt vé xem phim:
+          - Bước 1 (Request-Response): POST /seats/hold -> Người dùng cần biết NGAY ghế còn hay đã bị đặt mất.
+          - Bước 2 (Event-Driven): Phát "TicketBooked" -> EmailService gửi vé QR, LoyaltyService cộng điểm bất đồng bộ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tránh hai thái cực:** Không lạm dụng *chỉ dùng đồng bộ* (tạo chuỗi gọi dài dễ sập dây chuyền), nhưng cũng không lạm dụng *event-driven cho mọi thứ* (biến các truy vấn đọc đơn giản thành luồng bất đồng bộ khó theo dõi và phức tạp UX).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế Saga hoặc hành động bù trừ cho quy trình nhiều dịch vụ không thể dùng một transaction cơ sở dữ liệu chung ra sao?"
+        knowledge: "Mẫu Saga điều phối chuỗi local transaction liên dịch vụ qua Choreography (sự kiện nối tiếp) hoặc Orchestration (bộ điều phối trung tâm): mỗi bước tiến có một hành động bù trừ (compensating action) đối ứng để hoàn tác ngữ nghĩa khi bước sau thất bại, kết hợp lưu trạng thái Saga và thiết kế idempotent."
+        answer: |
+          **1. Trả lời trực diện**
+          **Saga Pattern** chia một quy trình nghiệp vụ liên dịch vụ thành chuỗi **các giao dịch cục bộ (local transactions)** độc lập; mỗi bước tiến có khả năng thất bại ở bước sau phải đi kèm một **hành động bù trừ (compensating transaction)** thực hiện theo thứ tự ngược lại để khôi phục trạng thái ngữ nghĩa khi có lỗi.
+
+          **2. Hai kiểu điều phối và Nguyên tắc thiết kế cốt lõi**
+          - **Choreography vs Orchestration:**
+            - *Choreography:* Các service tự nghe và phát domain event (tốt cho luồng ngắn 2–3 bước, ít thay đổi; dễ rối thành "event spaghetti" khi phức tạp).
+            - *Orchestration:* Một bộ điều phối trung tâm giữ state machine tường minh, gửi command và kích hoạt bù trừ ngược (phù hợp luồng dài >= 4 bước hoặc nhiều nhánh lỗi).
+          - **Phân loại bước trong Saga:**
+            - *Compensable* (bù trừ được, như giữ kho) -> đặt **trước**.
+            - *Pivot* (điểm chốt không hoàn tác, như xuất vé không hoàn tiền) -> đặt ở **giữa** sau các bước hay lỗi.
+            - *Retriable* (chắc chắn phải thành công khi thử lại, như gửi email xác nhận cuối) -> đặt **sau** pivot.
+          - **Kèm Semantic Lock & Durability:** Lưu trạng thái đơn hàng là `PENDING` cho tới khi Saga kết thúc hẳn và lưu durable state cho Orchestrator.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Saga Đặt hàng (Orchestration):
+          - Forward:    T1(ReserveInventory) -> T2(ChargePayment) -> T3(CreateShipment)
+          - Nếu T3 lỗi: Compensate ngược C2(RefundPayment) -> C1(ReleaseInventory) -> Order = CANCELLED.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Thiếu tính cô lập (Isolation):** Vì mỗi local transaction commit ngay lập tức, các giao dịch khác có thể nhìn thấy thay đổi trung gian (**dirty read**); cần dùng **semantic lock** (trạng thái `PENDING_CONFIRMATION`) và thiết kế mọi bước lẫn bước bù trừ đều **idempotent**.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt rollback nguyên tử với hành động bù trừ có thể thất bại hoặc cần con người xử lý như thế nào?"
+        knowledge: "Khác biệt giữa ACID Rollback (hệ quản trị DB hoàn tác tức thì mọi thay đổi và giữ tính cô lập hoàn toàn) với Compensation trong Saga (là một giao dịch tiến mới, thiếu cô lập nên trạng thái trung gian lộ ra ngoài; bước bù trừ có thể lỗi mạng cần retry vô hạn về mặt logic hoặc chuyển hàng đợi can thiệp thủ công)."
+        answer: |
+          **1. Trả lời trực diện**
+          **ACID Rollback** của cơ sở dữ liệu xóa sạch dấu vết giao dịch tức thì trong điều kiện cô lập hoàn toàn, còn **Compensating Action** trong Saga thực chất là một **giao dịch tiến mới (forward transaction)** chạy ở thời điểm sau để đảo ngược ngữ nghĩa nghiệp vụ — nó không xóa được quá khứ đã lộ ra ngoài và chính nó cũng có thể thất bại.
+
+          **2. Bảng so sánh chi tiết**
+          | Tiêu chí | ACID Rollback (Cơ sở dữ liệu) | Compensating Transaction (Saga) |
+          | :--- | :--- | :--- |
+          | **Cơ chế** | Hoàn tác vật lý bằng undo log trong engine DB | Chạy một nghiệp vụ nghịch đảo mới (ví dụ: hoàn tiền, cộng lại kho) |
+          | **Tính cô lập (Isolation)** | Đầy đủ — bên ngoài không bao giờ thấy trạng thái dở dang | **Không có** — trạng thái trung gian đã commit có thể bị giao dịch khác đọc/tác động |
+          | **Khả năng thất bại** | Gần như tức thì nội bộ DB, không dính lỗi mạng ngoài | **Có thể lỗi** (cổng thanh toán sập, đối tác quá hạn hủy) |
+          | **Khi bù trừ bị lỗi** | Không xảy ra trong mô hình nghiệp vụ ứng dụng | Phải retry với backoff (retriable + idempotent), đẩy DLQ hoặc **con người đối soát thủ công** |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - ACID Rollback: DB trừ kho xong rồi lỗi thanh toán cùng DB -> ROLLBACK quay về như chưa từng chạy.
+          - Saga Compensation: Đã trừ 100k và gửi email thông báo; sau đó hủy đơn -> không thể "unsend" email,
+            phải gửi giao dịch hoàn tiền mới + email báo hủy; nếu API hoàn tiền lỗi 503 -> đẩy vào hàng đợi Ops xử lý!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Quy tắc bất di bất dịch trong Saga:** Không bao giờ có chuyện **"bù trừ của bù trừ"** — mọi bước bù trừ phải được thiết kế thuộc nhóm **Retriable** (thử lại cho tới khi thành công hoặc cảnh báo vận hành xử lý thủ công).
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Resilience, Backpressure và Graceful Degradation"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn giới hạn hàng đợi và backpressure để một consumer chậm không làm cạn bộ nhớ hoặc kéo sập toàn hệ thống ra sao?"
+        knowledge: "Kiểm soát luồng (Flow Control) với Bounded Queue và Backpressure: giới hạn dung lượng hàng đợi thay vì unbounded queue gây OOM và tăng trễ; khi vượt ngưỡng, phát tín hiệu làm chậm producer, trả 429/503 (load shedding) hoặc rớt thông điệp ít ưu tiên để bảo vệ tính ổn định nút."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải dùng **Bounded Queue (hàng đợi giới hạn dung lượng)** thay cho hàng đợi vô hạn để tránh tràn RAM (OOM) và bùng nổ độ trễ, đồng thời kích hoạt **Backpressure** (làm chậm nguồn phát) hoặc **Load Shedding** (từ chối bớt bằng `429/503`) khi hàng đợi chạm ngưỡng.
+
+          **2. Cơ chế kiểm soát luồng và xử lý khi quá tải**
+          - **Nguy cơ của Unbounded Queue:** Khi consumer chậm hơn producer, hàng đợi phình to làm request chờ hàng phút trước khi hết timeout (khách đã bỏ đi nhưng server vẫn tốn công xử lý rác) và cuối cùng gây `OutOfMemoryError`.
+          - **Đặt kích thước Bounded Queue hợp lý:** Đủ để hấp thụ các nhịp giật ngắn (burst), nhưng tổng thời gian chờ tối đa trong queue vẫn nằm dưới SLA/timeout.
+          - **Khi queue đầy — 3 chiến lược ứng xử:**
+            1. *Backpressure (Reactive Streams / TCP flow control / block producer):* Báo ngược cho producer giảm tốc độ phát.
+            2. *Load Shedding (Fail-fast):* Ở cổng API đồng bộ, trả ngay `429 Too Many Requests` / `503 Service Unavailable` kèm `Retry-After` để bảo vệ phần lõi không sập.
+            3. *Drop có chọn lọc:* Giữ lại tác vụ ưu tiên cao (thanh toán) và bỏ bớt tác vụ nhẹ/ít ưu tiên (gửi metric, làm mới cache).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tránh Executors.newFixedThreadPool() dùng LinkedBlockingQueue vô hạn mặc định!
+          // Dùng ThreadPoolExecutor với hàng đợi giới hạn + CallerRuns / AbortPolicy rõ ràng:
+          var pool = new ThreadPoolExecutor(4, 8, 60L, TimeUnit.SECONDS,
+                  new ArrayBlockingQueue<>(100), new ThreadPoolExecutor.AbortPolicy());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy mặc định nguy hiểm trong Java:** `Executors.newFixedThreadPool(N)` và `Executors.newSingleThreadExecutor()` mặc định dùng `LinkedBlockingQueue` kích thước `Integer.MAX_VALUE` (gần như vô hạn), rất dễ gây OOM âm thầm dưới tải cao nếu không cấu hình `ArrayBlockingQueue` giới hạn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế circuit breaker để cô lập dịch vụ phụ thuộc đang lỗi mà không chặn vô hạn các yêu cầu có thể phục hồi như thế nào?"
+        knowledge: "Máy trạng thái Circuit Breaker (Closed -> Open -> Half-Open): đếm tỷ lệ lỗi hoặc timeout trong cửa sổ trượt để ngắt mạch fail-fast ở trạng thái Open (giảm tải cho downstream đang suy yếu và giải phóng thread caller), sau khoảng cooldown cho phép một số request thăm dò ở Half-Open để tự động đóng lại khi dịch vụ hồi phục."
+        answer: |
+          **1. Trả lời trực diện**
+          **Circuit Breaker** hoạt động như một máy trạng thái 3 pha (**Closed $\rightarrow$ Open $\rightarrow$ Half-Open**): nó ngắt nhanh (**fail-fast**) khi dịch vụ phụ thuộc suy yếu để giải phóng tài nguyên cho caller và giảm áp lực cho downstream, đồng thời mở cửa thăm dò định kỳ để tự phục hồi khi downstream khỏe lại.
+
+          **2. Máy trạng thái 3 pha của Circuit Breaker**
+          1. **Closed (Bình thường):** Mọi lời gọi đi qua bình thường; bộ đếm theo dõi tỷ lệ lỗi/gọi chậm trong cửa sổ trượt (ví dụ: trong 50 request gần nhất, $\ge 50\%$ bị timeout/5xx).
+          2. **Open (Ngắt mạch):** Vượt ngưỡng -> chuyển sang `Open` trong thời gian `waitDuration` (ví dụ 30 giây). Mọi request mới **bị chặn ngay trong <1ms** (chạy fallback) mà không chạm tới downstream đang hấp hối.
+          3. **Half-Open (Thăm dò phục hồi):** Hết 30 giây -> cho phép một số lượng nhỏ request thử nghiệm (`permittedCalls = 5`) đi qua:
+             - Nếu đạt ngưỡng thành công -> đóng mạch về **Closed**.
+             - Nếu vẫn lỗi -> quay lại **Open** thêm 30 giây nữa.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          LoyaltyService bị treo 5s/request -> 30/50 request timeout (60% > ngưỡng 50%):
+          -> Circuit Breaker chuyển OPEN (30s): CheckoutService gọi fallback điểm=0 ngay (0ms),
+             không treo thêm thread và giúp LoyaltyService có thời gian hồi phục.
+          -> Sau 30s -> HALF-OPEN thử 5 request đều OK (20ms) -> tự động về CLOSED!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đếm nhầm lỗi nghiệp vụ (4xx) vào Circuit Breaker:** Lỗi `400 Bad Request` hay `404 Not Found` do người dùng nhập sai không phải là dấu hiệu dịch vụ sập — chỉ nên cấu hình Circuit Breaker tính các lỗi hệ thống (`5xx`, `TimeoutException`, `ConnectException`), và đặt ngưỡng `minimumNumberOfCalls` để tránh chỉ 1–2 lỗi lẻ tẻ lúc ít traffic đã kích hoạt ngắt mạch.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn áp dụng bulkhead hoặc giới hạn concurrency để một loại request chậm không chiếm hết tài nguyên của các chức năng khác ra sao?"
+        knowledge: "Mẫu Bulkhead (vách ngăn khoang tàu): phân vùng tài nguyên dùng chung như thread pool, connection pool hoặc semaphore theo từng downstream/tác vụ; nhờ đó khi một phụ thuộc bị treo/chậm gây cạn khoang tương ứng, các chức năng khác vẫn giữ nguyên phần tài nguyên độc lập để phục vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Mẫu **Bulkhead** (vách ngăn khoang tàu) chia tách các tài nguyên dùng chung như thread pool, connection pool hoặc giới hạn đồng thời (semaphore) thành từng khoang riêng theo dịch vụ đích hoặc loại chức năng, giúp sự cố chậm ở một nhánh **không thể làm cạn kiệt tài nguyên của toàn hệ thống**.
+
+          **2. Hai cách triển khai Bulkhead và Khi nào dùng**
+          - **Thread-Pool Bulkhead:** Cấp mỗi downstream một thread pool riêng (ví dụ `PaymentPool=20`, `RecommendationPool=10`, `ExportPool=5`). Khi `Recommendation` treo timeout, tối đa chỉ 10 thread trong khoang đó đầy, còn `Payment` vẫn chạy bình thường với 20 thread riêng.
+          - **Semaphore Bulkhead (Concurrency Limit):** Giới hạn số lời gọi đồng thời bằng `Semaphore(maxPermits)` trên cùng thread gọi (nhẹ, không tốn chi phí context-switch thread pool, phù hợp I/O bất đồng bộ/non-blocking, nhưng không tự ngắt thread bị block đồng bộ nếu thiếu timeout).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Web Server có 100 worker threads:
+          - Trước khi tách Bulkhead: PartnerShipping chậm 10s -> 100 threads dồn vào chờ PartnerShipping -> /login và /payment sập theo!
+          - Sau khi đặt Bulkhead: Giới hạn tối đa 15 concurrent calls tới PartnerShipping -> 85 threads còn lại
+            luôn sẵn sàng phục vụ /login và các chức năng khác!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng quên Bulkhead ở tầng Database Connection Pool & Tenant:** Ngoài HTTP thread pool, hiện tượng nghẽn rất hay xảy ra khi job xuất báo cáo chiếm sạch 50/50 kết nối DB — cần tách connection pool/read replica hoặc đặt quota concurrency theo từng `tenantId` (tránh *noisy neighbor*).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá mối quan hệ giữa retry, timeout và circuit breaker để tránh những chính sách tự mâu thuẫn như thế nào?"
+        knowledge: "Phối hợp thứ tự và ngân sách thời gian giữa các lớp phòng vệ: tổng thời gian các lần retry kèm backoff phải nằm gọn trong deadline/request timeout của caller; đặt circuit breaker ở ngoài hoặc phối hợp đếm đúng thất bại gốc để tránh retry khuếch đại lưu lượng vào dịch vụ đang gần ngắt mạch (cascading retry amplification)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Timeout, Retry và Circuit Breaker** phải được phối hợp chặt chẽ về **ngân sách thời gian (time budget)** và **thứ tự bọc lớp**: tổng thời gian retry phải nhỏ hơn deadline tổng của caller, và retry không được khuếch đại lưu lượng vào một mạch đã hoặc sắp ngắt.
+
+          **2. Nguyên tắc phối hợp để không tự mâu thuẫn**
+          1. **Khớp ngân sách thời gian:** $\sum (\text{attempt\_timeout} + \text{backoff}) \le \text{Caller Deadline}$. Nếu tổng timeout của caller là `1.000ms` mà bạn đặt `attemptTimeout = 500ms` và `maxRetries = 3`, thì 2 lần thử cuối trở nên vô nghĩa vì caller đã ngắt kết nối ở giây thứ 1!
+          2. **Thứ tự bọc chuẩn (`Timeout tổng -> Retry -> Circuit Breaker -> Per-attempt Timeout`):**
+             - Đặt **Circuit Breaker bọc quanh từng lần gọi (bên trong Retry)** hoặc cấu hình Retry dừng ngay khi nhận `CallNotPermittedException` của Circuit Breaker: nếu mạch đã chuyển sang `OPEN` ở lần thử 1, các lần retry 2–3 bị chặn ngay lập tức thay vì tiếp tục bắn vào downstream đang chết.
+          3. **Tránh Retry Storm nhiều tầng:** Không để cả Gateway, BFF và Service nội bộ cùng bật `retry=3` nối tiếp nhau (khuếch đại tải $3^3 = 27\times$).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cấu hình mâu thuẫn:  Gateway timeout = 800ms | Service retry = 3 lần * 500ms = 1500ms (lãng phí công sức sau khi Gateway đã 504!).
+          Cấu hình chuẩn:      Gateway timeout = 1000ms | Per-attempt timeout = 250ms | Max 2 retries (backoff 50ms, 100ms) -> Tối đa 900ms < 1000ms;
+                               và Retry dừng ngay nếu Circuit Breaker mở OPEN.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý cách đếm của Circuit Breaker (trong Resilience4j):** Nếu đặt `CircuitBreaker` bọc **ngoài** `Retry`, 3 lần thử lại thất bại chỉ tính là **1** lần lỗi tổng; ngược lại đặt `Retry` bọc **ngoài** `CircuitBreaker` thì mỗi lần thử lại thất bại được tính riêng và mở mạch nhanh hơn — cần chọn nhất quán theo ngưỡng `slidingWindowSize` bạn thiết lập.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng chiến lược graceful degradation khi dịch vụ gợi ý ngừng hoạt động nhưng luồng mua hàng vẫn cần chạy như thế nào?"
+        knowledge: "Phân loại phụ thuộc trọng yếu (critical path) và không trọng yếu (non-critical): cô lập dịch vụ gợi ý qua timeout ngắn và circuit breaker, cung cấp fallback an toàn (cache cũ, danh sách phổ biến tĩnh hoặc bỏ qua khối gợi ý) để bảo toàn luồng đặt hàng và thanh toán cốt lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Graceful Degradation** (suy giảm nhẹ nhàng) bảo toàn luồng doanh thu cốt lõi bằng cách phân loại dịch vụ gợi ý là **phụ thuộc không trọng yếu**, cô lập nó bằng **timeout ngắn + bulkhead + circuit breaker**, và trả về phương án dự phòng (**fallback**) an toàn khi nó gặp sự cố.
+
+          **2. Chiến lược 3 bước khi Dịch vụ Gợi ý gặp sự cố**
+          1. **Cô lập khỏi Critical Path:** Gọi dịch vụ gợi ý song song hoặc bất đồng bộ với timeout rất ngắn (ví dụ 80–150ms) và bulkhead riêng để nó không bao giờ kéo chậm bước *thêm vào giỏ* hay *thanh toán*.
+          2. **Thang Fallback nhiều tầng:**
+             - *Tầng 1:* Trả kết quả gợi ý cũ từ local/Redis cache (stale-while-error).
+             - *Tầng 2:* Trả danh sách sản phẩm bán chạy mặc định (static popular list).
+             - *Tầng 3:* Ẩn khối UI "Gợi ý cho bạn" (`[]`) nhưng trang sản phẩm và nút "Mua ngay" vẫn hoạt động 100%.
+          3. **Bật/Tắt chủ động (Kill Switch / Feature Flag):** Cho phép vận hành tắt tức thì lệnh gọi gợi ý khi lưu lượng tăng đột biến (Flash Sale) để nhường toàn bộ tài nguyên cho thanh toán.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          List<Product> recs = circuitBreaker.executeWithFallback(
+              () -> recommendationClient.getPersonalized(userId, timeoutMs(100)),
+              err -> cacheOrStaticTopSelling(categoryId) // Trang mua hàng vẫn render 200 OK!
+          );
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Fallback cũng đi gọi mạng hoặc chưa từng được test":** Nếu nhánh fallback lại gọi sang một dịch vụ từ xa khác cũng đang nghẽn (hoặc ném lỗi vì chưa bao giờ chạy thử), hệ thống vẫn sập như thường! Fallback phải lấy từ dữ liệu **cục bộ/nhanh/tin cậy cao** và phải được diễn tập định kỳ trong staging/chaos test.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định những thao tác nào cần ưu tiên tính đúng đắn tuyệt đối hơn độ sẵn sàng và giải thích bằng rủi ro nghiệp vụ ra sao?"
+        knowledge: "Phân tích tác động nghiệp vụ của sai lệch dữ liệu: những thao tác gắn với tiền tệ, tồn kho độc bản, cấp phát tài nguyên giới hạn hoặc tuân thủ pháp lý có chi phí sửa lỗi/rủi ro pháp lý rất lớn nếu ghi xung đột nên phải ưu tiên consistency (chặn/fail-closed); các tác vụ phụ trợ hoặc hiển thị cho phép fail-open/suy giảm nhẹ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta ưu tiên **tính đúng đắn tuyệt đối (Consistency / Fail-Closed)** thay vì độ sẵn sàng khi một sai lệch dữ liệu tạo ra **rủi ro tài chính trực tiếp, vi phạm tài nguyên độc bản hoặc hệ quả pháp lý không thể hoàn tác dễ dàng**.
+
+          **2. Ma trận phân loại theo Rủi ro Nghiệp vụ**
+          | Nhóm thao tác | Ưu tiên | Lý do rủi ro nghiệp vụ |
+          | :--- | :--- | :--- |
+          | **Trừ số dư ví, xác nhận chuyển khoản, kiểm tra quyền truy cập/xác thực** | **Đúng đắn tuyệt đối (Fail-Closed / CP)** | Sai sót dẫn tới chi tiêu gấp đôi (double-spending), âm tiền hoặc lọt lỗ hổng bảo mật nghiêm trọng |
+          | **Chốt ghế cuối cùng (vé máy bay/rạp), cấp mã duy nhất** | **Đúng đắn tuyệt đối (CP)** | Hai khách ngồi cùng 1 ghế hoặc xuất vé không hoàn tiền gây khủng hoảng vận hành & đền bù |
+          | **Hiển thị gợi ý, đếm lượt xem, ghi log hành vi, tìm kiếm phụ** | **Sẵn sàng (Fail-Open / AP)** | Dữ liệu lệch vài giây không gây thiệt hại tiền bạc và tự hội tụ sau |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Khi dịch vụ Kiểm tra hạn mức tín dụng mất kết nối:
+          - Chế độ Fail-Closed (bắt buộc với giải ngân khoản vay): Từ chối duyệt tự động (trả 503), tránh cấp nhầm tiền cho nợ xấu!
+          - Ngược lại, khi dịch vụ Đếm lượt xem bài viết mất kết nối: Cho phép đọc bài bình thường (Fail-Open).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Không có câu trả lời "tất cả đều phải CP" hay "tất cả đều AP":** Nhà phỏng vấn muốn nghe bạn **chia nhỏ hệ thống theo từng luồng nghiệp vụ** và cân đo **chi phí mất doanh thu khi từ chối phục vụ** so với **chi phí đền bù/sửa sai khi cho chạy sai dữ liệu**.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Giám sát, Kiểm thử Lỗi, Tiến hóa và Đánh đổi Kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế giám sát độ trễ, tỷ lệ lỗi, backlog và độ trễ replica để nhận diện tình trạng suy giảm của hệ phân tán như thế nào?"
+        knowledge: "Quan trắc tín hiệu vàng (Golden Signals — Latency theo phân vị p95/p99, Traffic, Errors, Saturation) kết hợp chỉ số đặc thù hệ phân tán như consumer lag/backlog và replication lag; thiết lập cảnh báo sớm dựa trên tốc độ tiêu hao SLO (error budget burn rate) trước khi suy giảm cục bộ lan thành sập toàn diện."
+        answer: |
+          **1. Trả lời trực diện**
+          Giám sát hệ phân tán hiệu quả phải theo dõi **4 tín hiệu vàng (Golden Signals)** theo phân vị đuôi (`p95/p99`) kết hợp các chỉ số đặc thù như **consumer lag** và **replication lag**, đồng thời cảnh báo theo tốc độ đốt ngân sách lỗi (**SLO burn rate**) để phát hiện sớm suy giảm trước khi sập hẳn.
+
+          **2. Các nhóm chỉ số cốt lõi cần đo**
+          - **4 Golden Signals:**
+            - *Latency:* Theo dõi `p50`, `p95`, `p99` (tránh trung bình vì nó che giấu request chậm bất thường).
+            - *Traffic:* RPS / throughput đầu vào theo từng endpoint/tenant.
+            - *Errors:* Tỷ lệ lỗi `5xx`, timeout, fallback rate.
+            - *Saturation:* Mức bão hòa CPU, RAM/GC pause, connection pool usage, disk I/O.
+          - **Chỉ số đặc thù hệ phân tán:**
+            - *Consumer Lag / Queue Depth:* Số thông điệp tồn đọng và tuổi của thông điệp cũ nhất chưa xử lý.
+            - *Replication Lag:* Khoảng trễ (ms hoặc bytes/LSN) giữa Leader và từng Follower.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cảnh báo sớm trước khi hệ thống chết:
+          - SLO: 99.9% request dưới 300ms trong 30 ngày (Error budget = 0.1%).
+          - Burn Rate Alert: Nếu trong 1 giờ qua tốc độ lỗi/chậm đang tiêu hao > 14x tốc độ ngân sách cho phép
+            -> bắn alert ngay lúc mới lệch 2% chứ không đợi sập 100%!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Average Latency & Healthcheck 200 OK":** Hệ thống có thể vẫn trả `/health 200 OK` và `avg latency = 40ms`, nhưng `p99 = 4.5s` và `consumer lag` đang tăng dốc đứng — cần gắn cảnh báo lên **lag slope** (độ dốc tăng tồn đọng) và phân vị `p99`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn truyền trace ID và thông tin nhân quả qua nhiều dịch vụ để truy vết một yêu cầu bị thất bại ở chặng nào ra sao?"
+        knowledge: "Distributed Tracing và Context Propagation (theo chuẩn như W3C Trace Context / OpenTelemetry): tạo trace_id toàn luồng và span_id cho từng chặng, truyền qua HTTP header và message metadata, đồng thời gắn vào structured logs để tái dựng biểu đồ cây nhân quả và xác định chính xác dịch vụ gây chậm hoặc lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng chuẩn **Context Propagation** (như **W3C Trace Context `traceparent`** trong OpenTelemetry): sinh một `trace_id` duy nhất ở biên đầu vào, tạo `span_id` con kèm `parent_span_id` ở mỗi chặng (cả HTTP lẫn Message Broker), và gắn vào **structured logs** để dựng lại toàn bộ cây nhân quả của request.
+
+          **2. Cơ chế truyền ngữ cảnh xuyên thành phần**
+          1. **Ở Edge/Gateway:** Kiểm tra đầu vào; nếu chưa có (hoặc từ client ngoài không tin cậy), khởi tạo `trace_id` mới và `root_span_id`.
+          2. **Qua giao tiếp đồng bộ (HTTP/gRPC):** Interceptor tự động chèn header `traceparent: 00-<trace_id>-<span_id>-01` vào mọi outgoing call.
+          3. **Qua giao tiếp bất đồng bộ (Kafka/RabbitMQ):** Producer ghi `traceparent` vào **message headers**; Consumer đọc ra, tạo child span mới có `parent_span_id` trỏ về span của producer (hoặc span link).
+          4. **Gắn vào Structured Logs (MDC):** Mọi dòng log JSON đều in `trace_id`, `span_id`, `service_name` để bấm một lần từ Trace xem được toàn bộ log liên quan.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Gateway [trace=abc, span=s1]
+            --HTTP header traceparent--> OrderService [trace=abc, span=s2, parent=s1]
+              --Kafka message header--> PaymentWorker [trace=abc, span=s3, parent=s2] -> ERROR: Timeout!
+          -> Lọc theo trace=abc trên Jaeger/Tempo thấy ngay nút thắt/lỗi nằm ở span s3 của PaymentWorker.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy mất Trace Context khi chuyển Thread Pool / CompletableFuture:** Trong Java/Spring, biến MDC dùng `ThreadLocal` không tự động truyền sang thread khác của `ExecutorService` hoặc reactor — cần bọc wrapper truyền ngữ cảnh (`Context.taskWrapping`) khi chuyển luồng bất đồng bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lập kế hoạch thử lỗi từng phần như ngắt mạng, dừng một nút hoặc làm chậm broker để kiểm chứng cơ chế phục hồi như thế nào?"
+        knowledge: "Phương pháp Chaos Engineering / Fault Injection có kiểm soát: xác định trạng thái ổn định (steady-state hypothesis), khoanh vùng bán kính ảnh hưởng (blast radius), tiêm lỗi mạng (packet loss, latency, partition), dừng tiến trình hoặc làm chậm disk/broker để kiểm chứng timeout, retry, failover và cảnh báo thực sự hoạt động đúng thiết kế."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng **Chaos Engineering (tiêm lỗi có kiểm soát)** theo quy trình khoa học: định nghĩa giả thuyết trạng thái ổn định (**steady-state**), giới hạn **bán kính ảnh hưởng (blast radius)** cùng nút dừng khẩn cấp, rồi tiêm từng loại lỗi thực tế (độ trễ mạng, chia cắt, dừng nút, chậm broker) để đo xem cơ chế phục hồi có chạy đúng kỳ vọng không.
+
+          **2. Quy trình 4 bước lập kế hoạch Fault Injection**
+          1. **Định nghĩa Steady-State:** Xác định các chỉ số bình thường (ví dụ: checkout thành công $\ge 99.5\%$, `p99 < 400ms`, không có giao dịch lặp).
+          2. **Khoanh vùng Blast Radius & Kill Switch:** Bắt đầu trên staging/canary với 1% traffic hoặc 1 tenant thử nghiệm; luôn có nút abort lập tức nếu chỉ số vượt ngưỡng nguy hiểm.
+          3. **Kịch bản tiêm lỗi đại diện:**
+             - *Network Fault:* Chèn `latency +500ms` hoặc `packet drop 50%` giữa Order và Recommendation -> kiểm tra timeout + circuit breaker + fallback.
+             - *Node Kill / Partition:* Tắt đột ngột Leader DB/Kafka broker -> kiểm tra thời gian failover và không mất dữ liệu đã ACK.
+             - *Broker Slowdown:* Làm chậm consumer/broker -> kiểm tra backpressure và bounded queue không OOM.
+          4. **Gameday & Vá lỗ hổng:** Ghi nhận cảnh báo nào kêu quá muộn, retry nào bị bão và khắc phục trước khi lên toàn production.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Thí nghiệm: Chèn độ trễ +2000ms vào PaymentGateway (Timeout đặt 500ms) cho 1% traffic staging:
+          - Giả thuyết: Circuit Breaker mở sau 20 lỗi; Checkout trả 503 gọn gàng và 0 thread bị treo.
+          - Phát hiện thực tế: ThreadPool của Order bị cạn do forgot connectTimeout! -> Sửa ngay trước khi gặp sự cố thật.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng nhầm Chaos Engineering với "tắt server bừa bãi":** Tiêm lỗi mà không có **giả thuyết steady-state** và không theo dõi metrics/alerts thì chỉ là phá hoại ngẫu nhiên, không chứng minh được hệ thống tự phục hồi đúng hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt kết quả hệ thống tự phục hồi với việc dữ liệu vẫn nhất quán sau khi nút quay lại bằng cách kiểm tra nào?"
+        knowledge: "Phân biệt khôi phục khả năng phục vụ (availability/liveness recovery) với tính toàn vẹn dữ liệu (data consistency & correctness): không chỉ kiểm tra health check hay tỷ lệ lỗi trở về 0, mà phải đối soát bất biến nghiệp vụ (reconciliation), kiểm tra mất mát/trùng lặp bản ghi, thứ tự log hoặc trạng thái treo Saga sau khi hệ thống hội tụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Hệ thống tự phục hồi về mặt vận hành (**Availability/Liveness**: `/health` xanh, tỷ lệ 5xx về 0) **không đồng nghĩa** dữ liệu đã toàn vẹn; ta bắt buộc phải chạy các bài kiểm tra **đối soát bất biến nghiệp vụ (Data Reconciliation)** sau khi các nút hội tụ lại.
+
+          **2. Phân biệt hai lớp kiểm tra sau sự cố**
+          | Lớp kiểm tra | Mục tiêu | Cách kiểm tra cụ thể |
+          | :--- | :--- | :--- |
+          | **Phục hồi vận hành (Liveness)** | Dịch vụ đã nhận và trả request bình thường chưa | Healthcheck, tỷ lệ HTTP 200, CPU/Memory ổn định, lag giảm về 0 |
+          | **Toàn vẹn dữ liệu (Consistency / Safety)** | Có mất tiền, trùng đơn, kẹt khóa hay lệch bản sao không | Đối soát (Reconciliation), kiểm tra bất biến, so khớp Leader vs Follower |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sau khi mạng giữa Payment, Order và Kafka hồi phục 15 phút:
+          1. Kiểm tra bất biến tài chính: SUM(debit) == SUM(credit) và không có ví nào âm.
+          2. Kiểm tra Saga treo: Đếm số đơn kẹt ở trạng thái PENDING/COMPENSATING quá SLA (phải = 0).
+          3. Kiểm tra trùng/mất: Số đơn thanh toán thành công ở Gateway == số bút toán ở Ledger (không lặp idempotency).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Xanh dashboard là xong sự cố":** Nhiều sự cố split-brain hoặc mất tin outbox chỉ bị phát hiện nhiều ngày sau khi kế toán đối soát thấy lệch tiền, dù trong suốt sự cố `/health` hồi phục rất nhanh — luôn xây dựng **reconciliation job** tự động chạy định kỳ và ngay sau mỗi sự cố/chaos test.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế việc triển khai phiên bản mới tương thích với message hoặc API cũ khi các nút nâng cấp không đồng thời ra sao?"
+        knowledge: "Tương thích ngược/xuôi trong triển khai cuốn chiếu (Rolling Upgrade) và mô hình Expand–Contract: giữ các trường cũ hoạt động song song, thêm trường mới dạng tùy chọn (optional), bỏ qua trường lạ ở reader cũ, đảm bảo schema registry hoặc hợp đồng API/event hỗ trợ đồng thời cả hai phiên bản trước khi dọn bỏ phiên bản cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong triển khai cuốn chiếu (**Rolling Upgrade**), phiên bản cũ và mới chạy song song với nhau, nên mọi thay đổi API hoặc message schema phải tuân thủ mô hình **Expand–Contract** và **Tolerant Reader** để bảo đảm cả tương thích ngược lẫn tương thích xuôi.
+
+          **2. Quy trình Expand–Contract 3 pha**
+          1. **Pha Expand (Mở rộng tương thích):**
+             - Thêm trường mới dạng **tùy chọn (optional / có giá trị mặc định)** vào API/Schema/DB, đồng thời **vẫn ghi và trả về trường cũ**.
+             - Đảm bảo reader cũ cấu hình **bỏ qua các trường lạ** (`ignoreUnknownProperties = true` trong JSON, hoặc cơ chế đánh số field của Protobuf/Avro).
+          2. **Pha Migrate (Nâng cấp đồng loạt):** Nâng cấp hết toàn bộ consumer/producer/app lên bản mới đọc trường mới và chạy backfill dữ liệu nếu cần.
+          3. **Pha Contract (Thu gọn dọn dẹp):** Chỉ khi xác nhận 100% thành phần cũ đã tắt (và không còn message cũ tồn trong queue/DLQ), mới xóa trường cũ ở bản phát hành kế tiếp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Đổi trường "amount" (int VND) -> "money: {amount, currency}":
+          - Bản v1.1 (Expand): Ghi CẢ "amount": 50000 VÀ "money": {"amount": 50000, "currency": "VND"}.
+            + Node v1.0 cũ vẫn đọc "amount" bình thường (nhờ ignoreUnknown "money").
+            + Node v1.1 mới ưu tiên đọc "money", fallback về "amount" nếu nhận tin từ node v1.0!
+          - Bản v1.2 (Contract, sau khi mọi node lên v1.1 và queue sạch): Xóa "amount".
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Tin nhắn nằm lâu trong hàng đợi / DLQ":** Ngay cả khi mọi node app đã lên v1.1, một tin nhắn định dạng v1.0 có thể vẫn nằm trong retry queue hoặc DLQ từ 2 ngày trước — cần giữ khả năng đọc định dạng cũ cho đến khi toàn bộ backlog cũ đã tiêu thụ hết.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn so sánh phương án tăng số replica, thêm partition hoặc tối ưu thuật toán khi hệ thống chạm giới hạn throughput như thế nào?"
+        knowledge: "Xác định đúng nút thắt cổ chai trước khi mở rộng: tối ưu thuật toán/truy vấn giảm chi phí trên mỗi đơn vị tải (luôn hiệu quả chi phí đầu tiên); tăng replica chủ yếu mở rộng thông lượng đọc và chịu lỗi nhưng làm tăng áp lực sao chép ghi; thêm partition mới thực sự chia tải ghi và dung lượng lưu trữ khi điểm nghẽn nằm ở một shard."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải chọn giải pháp theo **đúng loại nút thắt**: **tối ưu thuật toán/truy vấn** luôn làm trước tiên vì giảm chi phí trên từng đơn vị tải; **tăng replica** chỉ mở rộng tải đọc/chịu lỗi (không tăng tải ghi); còn **thêm partition** dùng khi nghẽn tải ghi hoặc chạm trần dung lượng trên một shard.
+
+          **2. Bảng so sánh tác động và giới hạn**
+          | Phương án | Mở rộng Tải Đọc | Mở rộng Tải Ghi | Chi phí & Tác dụng phụ |
+          | :--- | :--- | :--- | :--- |
+          | **Tối ưu thuật toán / Index / Batching** | Rất tốt | Rất tốt | Chi phí hạ tầng không tăng (hoặc giảm); xử lý tận gốc truy vấn $O(N)$ / N+1 |
+          | **Tăng số Replica (Read Replicas)** | **Tốt** (chia đều lượt đọc) | **Không** (thậm chí làm chậm thêm sync replication) | Tăng chi phí lưu trữ bản sao & replication lag |
+          | **Thêm Partition / Sharding** | Tốt (nếu query có partition key) | **Tốt** (chia nhỏ tải ghi & dung lượng đĩa) | Phức tạp rebalance, scatter-gather query & cross-shard transaction |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Nút thắt là truy vấn thiếu index quét 5 triệu dòng: thêm replica chỉ nhân bản câu truy vấn chậm ra nhiều máy!
+            Tạo đúng index giảm CPU từ 90% -> 5% ngay lập tức.
+          - Nút thắt là 80% lượt đọc bài viết -> Thêm Read Replica + Cache.
+          - Nút thắt là 50.000 lệnh INSERT/giây quá sức 1 Primary -> Thêm Partition/Shard theo user_id.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thêm partition nhưng vẫn hot 1 shard:** Nếu chọn sai `partition key` (hoặc có *hot key*), tăng từ 4 lên 16 partition cũng không giúp tăng throughput tổng cho khóa nóng đó — phải kiểm tra độ phân bổ tải giữa các partition trước khi chia thêm shard.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá đánh đổi giữa độ trễ, độ tin cậy, chi phí vận hành và khả năng mở rộng để chọn kiến trúc phân tán phù hợp như thế nào?"
+        knowledge: "Khung ra quyết định kiến trúc dựa trên yêu cầu phi chức năng định lượng (SLA/SLO, RPO/RTO, mô hình đọc/ghi, ngân sách vận hành): nhận thức rằng mỗi tầng đồng bộ, sao chép đa vùng hay điều phối phân tán đều cộng thêm độ trễ và độ phức tạp vận hành; ưu tiên kiến trúc đơn giản nhất đáp ứng đúng bất biến nghiệp vụ và mục tiêu tăng trưởng."
+        answer: |
+          **1. Trả lời trực diện**
+          Không có kiến trúc phân tán nào tối đa hóa đồng thời mọi chiều; ta chọn phương án **đơn giản nhất đáp ứng được các chỉ số phi chức năng định lượng** (SLO độ trễ, RPO/RTO, tỷ lệ đọc/ghi, ngân sách vận hành) và đánh đổi có chủ đích theo từng luồng nghiệp vụ.
+
+          **2. Khung 4 bước ra quyết định đánh đổi**
+          1. **Định lượng yêu cầu mục tiêu:** Đặt số liệu cụ thể thay vì nói chung chung (*p99 < 200ms*, *RPO = 0 cho thanh toán*, *RPO <= 5s cho log*, *tải đỉnh 5.000 RPS*, đội ngũ 6 kỹ sư).
+          2. **Nhận diện các trục đánh đổi tất yếu:**
+             - *Độ tin cậy/Nhất quán cao (Sync Quorum, Multi-AZ)* $\leftrightarrow$ *Tăng độ trễ ghi (RTT) & chi phí hạ tầng*.
+             - *Khả năng mở rộng & Tách rời cao (Sharding, Microservices, Event Bus)* $\leftrightarrow$ *Tăng chi phí vận hành, quan sát và độ phức tạp giao dịch (Saga/Eventual Consistency)*.
+          3. **Phân lớp theo đường găng (Critical vs Non-Critical):** Chỉ áp dụng cơ chế đắt đỏ (CP, sync quorum) cho phần tiền tệ/bất biến cứng; phần còn lại dùng async/AP/cache để giữ tốc độ và chi phí thấp.
+          4. **Kiến trúc tiến hóa (Evolutionary):** Bắt đầu gọn nhẹ (Modular Monolith + 1 Primary + Read Replica) khi quy mô nhỏ, giữ ranh giới sạch để mở rộng từng phần khi tải thực tế chạm ngưỡng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Hệ thống ví điện tử phục vụ 1 quốc gia:
+          - Không cần dựng Active-Active Multi-Continent phức tạp (đắt đỏ, RTT cao, khó đồng thuận):
+          - Chọn Single-Region Multi-AZ: Primary + Sync Standby cùng vùng (RPO=0, RTT ~1ms) cho ví tiền;
+            bổ sung Read Replica + Redis + Kafka cho lịch sử giao dịch và thông báo => Đủ tin cậy, độ trễ thấp, dễ vận hành!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Câu chốt ghi điểm khi phỏng vấn:** Mọi quyết định kiến trúc tốt đều có một **ADR (Architecture Decision Record)** nêu rõ *tại sao chọn*, *đã đánh đổi gì*, và *khi nào ngưỡng tải/đội ngũ thay đổi thì cần xem xét lại*.
+        readmeRelated:
+          anchorList: []

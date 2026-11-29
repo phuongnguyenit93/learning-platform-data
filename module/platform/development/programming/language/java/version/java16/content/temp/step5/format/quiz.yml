@@ -1,0 +1,1231 @@
+quiz:
+  - groupID: 1
+    groupName: "Record trong Java 16+"
+    questions:
+      - index: 0
+        question: "Khi nào record là lựa chọn phù hợp hơn một lớp JavaBean thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Với đối tượng cần nhiều setter để sửa trạng thái trong suốt vòng đời nghiệp vụ."
+            explanation: "Sai vì record được thiết kế làm transparent data carrier với các component là private final, không có setter để thay đổi trạng thái sau khi khởi tạo."
+          - id: B
+            answer: "Với lớp cơ sở dự kiến cho nhiều implementation kế thừa trực tiếp về sau."
+            explanation: "Sai vì mọi record đều ngầm định là final và trực tiếp kế thừa java.lang.Record, nên không thể làm lớp cha cho các lớp con khác."
+          - id: C
+            answer: "Với kiểu cần thêm trường instance vào object theo cấu hình từng request."
+            explanation: "Sai vì tập trường instance của record được cố định ngay trong danh sách component ở header, không thể thêm instance field động hoặc bổ sung ngoài header."
+          - id: D
+            answer: "Với đối tượng mang dữ liệu có cấu trúc cố định và ngữ nghĩa dựa trên giá trị."
+            explanation: "Đúng vì record sinh tự động constructor, accessor, equals, hashCode và toString dựa hoàn toàn trên giá trị của tập component cố định."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Java tự sinh các phương thức nào cho một record không tự định nghĩa chúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "compareTo, clone và finalize dựa trên thứ tự các record component khai báo."
+            explanation: "Sai vì record không tự implement Comparable nên không sinh compareTo, cũng không tự sinh clone hay finalize."
+          - id: B
+            answer: "equals, hashCode và toString dựa trên các record component đã khai báo."
+            explanation: "Đúng vì trình biên dịch tự sinh canonical constructor, các accessor cùng tên component và bộ ba equals, hashCode, toString theo giá trị các component."
+          - id: C
+            answer: "getters dạng getX, setters dạng setX và constructor không tham số."
+            explanation: "Sai vì record dùng accessor trùng tên component (ví dụ x()) thay cho getX, không có setter và mặc định sinh canonical constructor đầy đủ tham số."
+          - id: D
+            answer: "equals dựa trên tham chiếu và hashCode dựa trên địa chỉ lưu trong heap."
+            explanation: "Sai vì đó là hành vi mặc định của java.lang.Object, còn record ghi đè equals và hashCode để so khớp theo giá trị từng component."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Một record chứa component List<String> bảo đảm mức bất biến nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các phần tử trong List cũng được đóng băng, kể cả object mutable."
+            explanation: "Sai vì record chỉ bảo đảm tính bất biến nông (shallow immutability) cho các component, không tự đóng băng trạng thái bên trong object tham chiếu."
+          - id: B
+            answer: "Record tự sao chép sâu mọi List trước khi lưu vào field bên trong."
+            explanation: "Sai vì canonical constructor mặc định chỉ gán thẳng tham chiếu được truyền vào field final mà không thực hiện deep copy."
+          - id: C
+            answer: "Record biến mọi List đầu vào thành collection bất biến lúc khởi tạo."
+            explanation: "Sai vì record không tự gọi List.copyOf hay Collections.unmodifiableList; lập trình viên phải tự thực hiện trong compact constructor nếu cần."
+          - id: D
+            answer: "Tham chiếu component không đổi; nội dung List vẫn có thể bị sửa."
+            explanation: "Đúng vì field của record chỉ là final ở mức tham chiếu; nếu truyền vào một ArrayList mutable thì người giữ tham chiếu vẫn gọi được add/remove."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Trong compact canonical constructor của record, cách kiểm tra dữ liệu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán trực tiếp lại các field final thay vì làm việc với tham số truyền vào."
+            explanation: "Sai vì trong compact constructor không được gán trực tiếp this.field; việc gán vào các field final do trình biên dịch tự chèn ở cuối constructor."
+          - id: B
+            answer: "Hoãn kiểm tra đến lần đầu accessor được gọi để tránh chi phí khởi tạo."
+            explanation: "Sai vì hoãn kiểm tra đến lúc đọc làm đối tượng không hợp lệ tồn tại được trong hệ thống, trái nguyên tắc fail-fast bảo vệ invariant lúc tạo."
+          - id: C
+            answer: "Xác thực hoặc chuẩn hóa tham số trước khi compiler gán chúng vào field."
+            explanation: "Đúng vì compact constructor cho phép kiểm tra điều kiện và gán lại chính biến tham số (như trim hay List.copyOf) trước khi compiler gán vào field."
+          - id: D
+            answer: "Đưa mọi kiểm tra vào setter được Java tự sinh cho record component."
+            explanation: "Sai vì record hoàn toàn không tự sinh setter cho các component final."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Một record có được khai báo thêm field instance tùy ý bên ngoài components không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; chỉ cần đánh dấu field thêm là final để compiler chấp nhận."
+            explanation: "Sai vì trình biên dịch cấm mọi khai báo instance field bên trong thân record dù là final, để trạng thái đối tượng khớp hoàn toàn với header."
+          - id: B
+            answer: "Không; record cũng cấm mọi static field dùng chung ở cấp class."
+            explanation: "Sai ở vế thứ hai vì record vẫn cho phép khai báo các static field, static initializer và static method ở cấp class."
+          - id: C
+            answer: "Có; field instance mới sẽ được thêm vào equals và hashCode tự động."
+            explanation: "Sai vì record không cho phép khai báo thêm instance field nào ngoài danh sách component ở header."
+          - id: D
+            answer: "Không có field instance bổ sung; vẫn có thể khai báo field static."
+            explanation: "Đúng vì JLS cấm mọi instance field ngoài record components nhưng vẫn cho phép khai báo các thành viên static."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Record có thể tham gia quan hệ kiểu nào trong Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ có thể dùng độc lập, không tham gia bất kỳ interface nào."
+            explanation: "Sai vì record có thể implements một hoặc nhiều interface (và rất phổ biến khi kết hợp với sealed interface trong Java 17+)."
+          - id: B
+            answer: "Record có thể implements interface nhưng không extends class khác."
+            explanation: "Đúng vì mọi record đều ngầm extends java.lang.Record và có modifier ngầm là final nên không thể extends lớp khác nhưng vẫn implements được interface."
+          - id: C
+            answer: "Có thể extends class nghiệp vụ nhưng không được implements interface."
+            explanation: "Sai hoàn toàn ngược với đặc tả Java vì record không thể dùng mệnh đề extends nhưng lại implements được nhiều interface."
+          - id: D
+            answer: "Có thể kế thừa trực tiếp nhiều class nếu mọi component là final."
+            explanation: "Sai vì Java không hỗ trợ đa kế thừa class và bản thân record đã cố định lớp cha duy nhất là java.lang.Record."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Hai record cùng kiểu chứa hai mảng khác nhau nhưng cùng phần tử có chắc equals trả true không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; record tự so sánh sâu từng phần tử mảng để xác định bằng nhau."
+            explanation: "Sai vì equals tự sinh của record gọi Objects.equals (hoặc == với kiểu nguyên thủy) trên từng component, nên với mảng chỉ kiểm tra tham chiếu."
+          - id: B
+            answer: "Có; chỉ cần mảng có cùng kích thước thì record được xem bằng nhau."
+            explanation: "Sai vì không có quy tắc so sánh theo độ dài mảng; hai thể hiện mảng khác nhau luôn cho equals trả false dù cùng kích thước hay cùng phần tử."
+          - id: C
+            answer: "Không; các mảng vẫn dùng equality theo tham chiếu mặc định."
+            explanation: "Đúng vì Java array không ghi đè Object.equals, nên nếu không tự override equals/hashCode bằng Arrays.equals thì hai mảng khác object trả false."
+          - id: D
+            answer: "Không; record luôn so sánh object identity thay vì mọi component."
+            explanation: "Sai ở lý do vì record so sánh giá trị từng component, chỉ riêng component kiểu mảng lại so sánh tham chiếu theo hành vi mặc định của array."
+        correctAnswerId: C
+
+      - index: 7
+        question: "Cách khai báo nào được Java 16 cho phép với một record mang dữ liệu tổng quát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Record có thể khai báo tham số kiểu và được dùng như kiểu generic."
+            explanation: "Đúng vì record hỗ trợ type parameter ngay sau tên record (ví dụ record Pair<K, V>(K key, V value) {}) tương tự class thông thường."
+          - id: B
+            answer: "Record chỉ hỗ trợ generic cho method mà cấm tham số kiểu của record."
+            explanation: "Sai vì Java cho phép khai báo type parameter cả ở cấp độ record lẫn ở từng method bên trong record."
+          - id: C
+            answer: "Record có thể khai báo type parameter nhưng không thể có component."
+            explanation: "Sai vì type parameter của record thường dùng trực tiếp để định kiểu cho các record component trong header."
+          - id: D
+            answer: "Record chỉ chấp nhận tham số kiểu khi có thêm superclass riêng."
+            explanation: "Sai vì record không thể khai báo thêm superclass ngoài java.lang.Record và generic trên record không phụ thuộc điều kiện đó."
+        correctAnswerId: A
+
+      - index: 8
+        question: "Ngoài những thành viên sinh tự động, record có thể khai báo thành viên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Constructor không tham số mà không cần ủy quyền tới canonical constructor."
+            explanation: "Sai vì mọi non-canonical constructor trong record bắt buộc phải gọi this(...) ủy quyền trực tiếp hoặc gián tiếp tới canonical constructor."
+          - id: B
+            answer: "Setter cho từng component để tự cập nhật field final sau khởi tạo."
+            explanation: "Sai vì các component field đều là final nên không thể thay đổi giá trị sau khi constructor hoàn tất."
+          - id: C
+            answer: "Method nghiệp vụ và thành viên static vẫn có thể khai báo."
+            explanation: "Đúng vì trong thân record vẫn viết được instance method, factory static method, static field và thậm chí lồng thêm kiểu dữ liệu khác."
+          - id: D
+            answer: "Superclass tự chọn cùng các field instance bổ sung theo từng đối tượng."
+            explanation: "Sai vì record cấm cả việc chỉ định superclass lẫn việc thêm instance field ngoài các component ở header."
+        correctAnswerId: C
+
+      - index: 9
+        question: "Khi chuẩn hóa một tham số trong compact constructor của record, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Compiler gán field trước phần thân rồi bỏ qua mọi thay đổi tham số."
+            explanation: "Sai vì trình biên dịch chèn các lệnh gán this.field = param ở cuối compact constructor, sau toàn bộ phần thân kiểm tra và chuẩn hóa."
+          - id: B
+            answer: "Giá trị mới chỉ nằm trong biến cục bộ, còn field luôn giữ input ban đầu."
+            explanation: "Sai vì chính biến tham số được gán lại trong compact constructor sẽ được dùng để khởi tạo các component field tương ứng ở cuối thân."
+          - id: C
+            answer: "Compiler dùng tham số đã chuẩn hóa để gán vào component fields."
+            explanation: "Đúng vì compact constructor cho phép biến đổi tham số (ví dụ name = name.strip()) và giá trị sau cùng đó được gán vào field final."
+          - id: D
+            answer: "Record bắt buộc gọi một setter để lưu tham số đã thay đổi vào field."
+            explanation: "Sai vì record không dùng setter; việc gán vào field final diễn ra duy nhất trong quá trình thực thi constructor."
+        correctAnswerId: C
+
+      - index: 10
+        question: "Accessor mặc định cho component tên total của record có tên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "isTotal(), bất kể total có phải là boolean hay không."
+            explanation: "Sai vì record không dùng tiền tố is hay get cho bất kỳ kiểu dữ liệu nào, kể cả boolean."
+          - id: B
+            answer: "total(), cùng tên với component, không có tiền tố get."
+            explanation: "Đúng vì quy ước của Java record luôn đặt tên phương thức accessor trùng y hệt tên component, không tham số và trả về đúng kiểu component."
+          - id: C
+            answer: "readTotal(), theo chuẩn truy cập field bất biến của record."
+            explanation: "Sai vì Java không dùng tiền tố read khi sinh accessor cho record."
+          - id: D
+            answer: "getTotal(), theo chuẩn getter JavaBean được sinh tự động."
+            explanation: "Sai vì record chủ đích tách khỏi quy ước JavaBean có tiền tố get/set."
+        correctAnswerId: B
+
+      - index: 11
+        question: "Record component được thể hiện bằng field và accessor như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Field private final và accessor public có tên tương ứng component."
+            explanation: "Đúng vì với mỗi component trong header, trình biên dịch tạo một trường private final tương ứng và một phương thức public trùng tên không tham số."
+          - id: B
+            answer: "Field package-private volatile và getter theo chuẩn JavaBean."
+            explanation: "Sai vì field của record luôn là private final (không volatile, không package-private) và accessor không theo tiền tố get."
+          - id: C
+            answer: "Field public mutable và accessor protected do compiler tạo sẵn."
+            explanation: "Sai vì record không để field là public hay mutable, và accessor luôn có mức truy cập public."
+          - id: D
+            answer: "Field protected final và setter public để cập nhật sau constructor."
+            explanation: "Sai vì field record là private final chứ không phải protected và không bao giờ sinh setter."
+        correctAnswerId: A
+
+      - index: 12
+        question: "Mô tả nào đúng về quan hệ kế thừa của record?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Record trực tiếp kế thừa Object và có thể làm superclass tùy ý."
+            explanation: "Sai vì lớp cha trực tiếp của mọi record là java.lang.Record và bản thân lớp record luôn ngầm định final."
+          - id: B
+            answer: "Record trực tiếp kế thừa java.lang.Record và bản thân là final."
+            explanation: "Đúng vì mọi record đều mở rộng java.lang.Record (vốn mở rộng Object), không thể extends lớp khác và không thể bị kế thừa."
+          - id: C
+            answer: "Record kế thừa Enum để compiler tự quản lý tập component cố định."
+            explanation: "Sai vì java.lang.Enum là lớp cha của enum, còn record có lớp cơ sở riêng là java.lang.Record."
+          - id: D
+            answer: "Record kế thừa Serializable nên mặc định có thể ghi thành byte."
+            explanation: "Sai vì record không tự động implements Serializable; lập trình viên phải khai báo rõ khi muốn dùng Java serialization."
+        correctAnswerId: B
+
+      - index: 13
+        question: "Vì sao một entity cần thay đổi trạng thái thường không phù hợp với record?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Record không thể được truyền làm tham số của repository generic."
+            explanation: "Sai vì record là kiểu tham chiếu bình thường nên hoàn toàn truyền được làm đối số kiểu generic."
+          - id: B
+            answer: "Record luôn phải được tạo trong một module Java hoàn toàn riêng."
+            explanation: "Sai vì record có thể khai báo trong mọi package thông thường, kể cả làm nested type hay local record trong method."
+          - id: C
+            answer: "Record không thể có method nào phục vụ logic nghiệp vụ của entity."
+            explanation: "Sai vì record vẫn có thể chứa các method nghiệp vụ đọc dữ liệu hoặc tạo bản sao mới với giá trị thay đổi."
+          - id: D
+            answer: "Record không cho cập nhật component trên cùng instance bằng setter."
+            explanation: "Đúng vì các trường của record đều private final và định danh giá trị gắn với toàn bộ component, không hợp với mô hình entity mutable (như JPA entity)."
+        correctAnswerId: D
+
+      - index: 14
+        question: "Khi record nhận component có thể null nhưng nghiệp vụ yêu cầu không null, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa kiểm tra vào hashCode vì nó luôn chạy trước mọi accessor."
+            explanation: "Sai vì hashCode không được gọi lúc tạo đối tượng nên không thể chặn việc tạo record chứa dữ liệu null không hợp lệ."
+          - id: B
+            answer: "Không cần kiểm tra vì mọi component record mặc định non-null."
+            explanation: "Sai vì kiểu tham chiếu trong Java (kể cả component của record) mặc định vẫn cho phép nhận giá trị null."
+          - id: C
+            answer: "Cần tự xác thực invariant; record không cấm null theo mặc định."
+            explanation: "Đúng vì phải tự gọi Objects.requireNonNull(...) hoặc kiểm tra nghiệp vụ trong compact/canonical constructor để bảo đảm non-null ngay lúc khởi tạo."
+          - id: D
+            answer: "Chỉ cần triển khai equals để constructor tự từ chối giá trị null."
+            explanation: "Sai vì equals chỉ dùng khi so sánh hai instance và không được constructor gọi để kiểm tra tham số đầu vào."
+        correctAnswerId: C
+
+      - index: 15
+        question: "Khi dùng Java serialization chuẩn với record, phát biểu nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phải implements Serializable; khôi phục qua các component."
+            explanation: "Đúng vì record chỉ hỗ trợ serialization khi khai báo implements Serializable, và khi deserialize JVM đọc các component rồi gọi canonical constructor thay vì bypass constructor."
+          - id: B
+            answer: "Record luôn implements Serializable dù không khai báo interface."
+            explanation: "Sai vì record không mặc định implements Serializable; cố serialize một record chưa khai báo sẽ ném NotSerializableException."
+          - id: C
+            answer: "Record cấm mọi hình thức native serialization ngay từ Java 16."
+            explanation: "Sai vì Java 16 cải tiến cơ chế serialization an toàn cho record thông qua canonical constructor chứ không cấm hoàn toàn."
+          - id: D
+            answer: "Record chỉ được serialize sau khi khai báo constructor không tham số."
+            explanation: "Sai vì khi deserialize record, ObjectInputStream đi qua canonical constructor theo danh sách component chứ không cần no-arg constructor."
+        correctAnswerId: A
+
+      - index: 16
+        question: "Một constructor phụ không phải canonical của record phải bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi constructor của một superclass nghiệp vụ trước khi đọc components."
+            explanation: "Sai vì record không có superclass nghiệp vụ để gọi super(...) và không cho phép gọi super() từ constructor của record."
+          - id: B
+            answer: "Không được khai báo constructor phụ nếu record đã có compact constructor."
+            explanation: "Sai vì record vẫn có thể có thêm các overloaded constructor bên cạnh compact constructor miễn là chúng ủy quyền đúng."
+          - id: C
+            answer: "Tự gán các field final trực tiếp mà không cần gọi constructor nào."
+            explanation: "Sai vì trình biên dịch không cho constructor phụ tự gán trực tiếp các field thành phần của record."
+          - id: D
+            answer: "Phải ủy quyền tới canonical constructor qua chuỗi constructor."
+            explanation: "Đúng vì câu lệnh đầu tiên của mọi non-canonical constructor trong record bắt buộc là lời gọi this(...) dẫn về canonical constructor."
+        correctAnswerId: D
+
+      - index: 17
+        question: "Mốc phiên bản ổn định nào mô tả đúng hai tính năng record và sealed classes?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả record và sealed classes đều chính thức từ Java 21."
+            explanation: "Sai vì cả hai tính năng đều đã ổn định trước Java 21 (Java 21 chuẩn hóa pattern matching cho switch và record patterns)."
+          - id: B
+            answer: "Record chính thức ở Java 16; sealed classes ở Java 17."
+            explanation: "Đúng vì record chuẩn hóa qua JEP 395 ở Java 16, còn sealed classes còn ở dạng preview trong Java 16 và chỉ chính thức ở Java 17 (JEP 409)."
+          - id: C
+            answer: "Record chính thức từ Java 17; sealed classes chính thức từ Java 16."
+            explanation: "Sai vì bị đảo ngược mốc phiên bản: chính record mới ổn định trước ở Java 16."
+          - id: D
+            answer: "Cả record và sealed classes đều chính thức từ Java 16."
+            explanation: "Sai vì ở Java 16, sealed classes vẫn là tính năng preview (JEP 397), chưa phải tính năng ổn định."
+        correctAnswerId: B
+
+  - groupID: 2
+    groupName: "Pattern Matching cho instanceof"
+    questions:
+      - index: 0
+        question: "Pattern matching cho instanceof trong Java 16 giúp xử lý tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp kiểm tra kiểu và biến đã thu hẹp vào cùng biểu thức."
+            explanation: "Đúng vì cú pháp `obj instanceof String s` vừa kiểm tra kiểu runtime vừa khai báo biến pattern `s` có kiểu `String` trong vùng flow-scoping tương ứng."
+          - id: B
+            answer: "Tự chuyển mọi object sang kiểu đích ngay cả khi phép kiểm tra sai."
+            explanation: "Sai vì nếu đối tượng không khớp kiểu đích thì `instanceof` trả về `false` và biến pattern hoàn toàn không được gắn giá trị hay đưa vào scope."
+          - id: C
+            answer: "Thay kiểm tra kiểu runtime bằng so sánh chuỗi tên class."
+            explanation: "Sai vì `instanceof` vẫn kiểm tra quan hệ kế thừa kiểu runtime thực sự của JVM (bao gồm cả subtype và interface), không phải so sánh tên chuỗi."
+          - id: D
+            answer: "Thay đổi kiểu thực tế của object khi biểu thức instanceof trả true."
+            explanation: "Sai vì object trên heap không đổi kiểu runtime; chỉ biến pattern được khai báo với kiểu tĩnh hẹp hơn trỏ tới cùng đối tượng đó."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Khi operand của instanceof pattern nhận giá trị null, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phép kiểm tra ném NullPointerException trước khi xét kiểu pattern."
+            explanation: "Sai vì đặc tả toán tử `instanceof` (cả truyền thống lẫn pattern matching) luôn xử lý `null` an toàn bằng cách trả `false` mà không ném ngoại lệ."
+          - id: B
+            answer: "Biến pattern nhận null và vẫn được dùng như instance của kiểu đích."
+            explanation: "Sai vì trong `instanceof Type var`, biến pattern không match với `null` nên biểu thức trả `false` và `var` không có trong nhánh khớp."
+          - id: C
+            answer: "Phép kiểm tra trả true nếu pattern là một kiểu tham chiếu bất kỳ."
+            explanation: "Sai vì `null` không phải thể hiện của bất kỳ kiểu tham chiếu nào khi kiểm tra bằng `instanceof`."
+          - id: D
+            answer: "Trả false; biến pattern không được gắn trong nhánh thất bại."
+            explanation: "Đúng vì `null instanceof T t` luôn cho kết quả `false`, nên nhánh true không chạy và biến pattern `t` không được gán."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Trong điều kiện obj instanceof String s && s.isBlank(), tại sao vế phải hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vế phải chỉ chạy khi instanceof thành công và s đã được gắn kiểu."
+            explanation: "Đúng vì toán tử `&&` đánh giá đoản mạch (short-circuit) từ trái sang phải; chỉ khi vế trái `true` thì vế phải mới thực thi, lúc đó `s` chắc chắn đã khớp và nằm trong scope."
+          - id: B
+            answer: "Biến s là biến cục bộ của cả method ngay khi điều kiện được khai báo."
+            explanation: "Sai vì biến pattern dùng quy tắc flow scoping chứ không mở rộng phạm vi ra toàn bộ method như khai báo biến thông thường."
+          - id: C
+            answer: "Vế phải luôn chạy trước để Java quyết định kiểu của biến s."
+            explanation: "Sai vì biểu thức logic `&&` luôn đánh giá toán hạng trái trước và kiểu của `s` đã được khai báo tĩnh là `String`."
+          - id: D
+            answer: "Toán tử && tự chuyển obj thành String kể cả khi test kiểu sai."
+            explanation: "Sai vì nếu vế trái trả `false`, `&&` dừng ngay lập tức và không thực hiện ép kiểu hay đánh giá vế phải."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Vì sao obj instanceof String s || s.isBlank() không dùng được như mong đợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vế phải luôn được bỏ qua nên compiler coi s là biến không sử dụng."
+            explanation: "Sai vì vế phải của `||` vẫn được thực thi mỗi khi vế trái trả về `false`, không phải bị bỏ qua luôn."
+          - id: B
+            answer: "Vế phải có thể chạy khi kiểm tra kiểu thất bại, nên s chưa được gắn."
+            explanation: "Đúng vì với `||`, khi vế trái `false` (tức `obj` không phải `String`) thì luồng mới đi sang vế phải, do đó `s` không nằm trong scope của vế phải và gây lỗi biên dịch."
+          - id: C
+            answer: "Toán tử || không hỗ trợ biểu thức instanceof trong Java 16."
+            explanation: "Sai vì `||` hoàn toàn dùng được với `instanceof` phủ định (ví dụ `!(obj instanceof String s) || s.isBlank()`), nơi vế phải chỉ chạy khi vế trái `false`."
+          - id: D
+            answer: "instanceof String chỉ được kết hợp với toán tử && trong mọi ngữ cảnh."
+            explanation: "Sai vì có thể kết hợp với `||`, `!` hoặc điều kiện lồng nhau miễn sao flow scoping chứng minh biến chắc chắn đã khớp ở nhánh đang xét."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Sau kiểm tra !(obj instanceof String s) thì return ngay nếu đúng, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến s chỉ tồn tại nếu chương trình đang ở trong nhánh return."
+            explanation: "Sai vì nhánh `if (!(obj instanceof String s))` chạy khi phép kiểm tra thất bại, nên bên trong thân `if` đó biến `s` không tồn tại."
+          - id: B
+            answer: "Có thể dùng s sau if vì nhánh không match đã return."
+            explanation: "Đúng vì trình phân tích flow scoping xác định nhánh `if` hoàn tất đột ngột (abrupt completion qua `return`), nên mọi câu lệnh sau `if` chỉ đạt tới khi `obj` chắc chắn là `String`."
+          - id: C
+            answer: "Compiler luôn yêu cầu cast thủ công sau mọi instanceof phủ định."
+            explanation: "Sai vì flow scoping chính là cơ chế giúp bỏ phép cast thủ công ngay cả với guard clause `if (!(x instanceof T t)) return;`."
+          - id: D
+            answer: "Biến s chỉ được sử dụng ngay trong biểu thức phủ định ban đầu."
+            explanation: "Sai vì `s` có thể dùng ở toàn bộ phần code nối tiếp phía sau lệnh `if` cho tới hết block chứa nó."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Trong nhánh else của if (obj instanceof String s), biến s có dùng được không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; nhánh else không bảo đảm obj đã khớp kiểu String."
+            explanation: "Đúng vì nhánh `else` chỉ thực thi khi `obj instanceof String s` trả về `false`, nên biến `s` chưa được gắn và không nằm trong scope."
+          - id: B
+            answer: "Không; vì instanceof pattern chỉ dùng được trong biểu thức switch."
+            explanation: "Sai vì pattern matching cho `instanceof` trong Java 16 dùng trực tiếp trong `if`, biểu thức điều kiện và guard clause chứ không chỉ trong `switch`."
+          - id: C
+            answer: "Có; s luôn được khai báo trước cả hai nhánh của lệnh if."
+            explanation: "Sai vì phạm vi của biến pattern phụ thuộc vào việc điều kiện có chắc chắn đúng (definitely assigned) tại điểm sử dụng hay không."
+          - id: D
+            answer: "Có; s được gắn null khi đối tượng không khớp String."
+            explanation: "Sai vì Java không gán `null` cho biến pattern khi không khớp; compiler báo lỗi biến `s` không tồn tại trong nhánh `else`."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Biến s trong instanceof String s có mặc định là final từ Java 16 không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; biến pattern không mặc định final và bị giới hạn scope."
+            explanation: "Đúng vì từ bản chính thức Java 16 (JEP 394), JLS bỏ ràng buộc bắt buộc `final` từ bản preview cũ, nên biến pattern là biến cục bộ thường (có thể gán lại nếu không khai báo `final`) nhưng vẫn dùng flow scoping."
+          - id: B
+            answer: "Có; mọi biến pattern phải là final và không thể gán lại."
+            explanation: "Sai vì quy định biến pattern ngầm định `final` chỉ có ở bản preview trước đó và đã được gỡ bỏ khi chuẩn hóa ở Java 16."
+          - id: C
+            answer: "Không; biến pattern có thể được truy cập từ bất kỳ method nào."
+            explanation: "Sai vì biến pattern là biến cục bộ chịu flow scoping bên trong phạm vi method/block, không thể truy cập từ method khác."
+          - id: D
+            answer: "Có; compiler tạo field final mới trên object đang được kiểm tra."
+            explanation: "Sai vì biến pattern chỉ tồn tại như local variable trên stack frame, không sửa cấu trúc field của object."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Vì sao không thể kiểm tra runtime bằng instanceof List<String> cho object tùy ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì List<String> chỉ là kiểu hợp lệ bên trong khai báo record."
+            explanation: "Sai vì `List<String>` là kiểu tham số hóa chuẩn dùng ở mọi nơi trong Java, chỉ không thể kiểm tra tham số kiểu cụ thể bằng `instanceof` do thiếu thông tin runtime."
+          - id: B
+            answer: "Do type erasure, List<String> không reifiable tại runtime."
+            explanation: "Đúng vì thông tin đối số kiểu `<String>` bị xóa sau biên dịch nên JVM lúc chạy chỉ thấy raw type `List`, chỉ cho phép kiểu reifiable như `List<?>` hoặc khớp đúng kiểu tĩnh."
+          - id: C
+            answer: "Vì Java 16 chưa có cơ chế instanceof cho bất kỳ collection nào."
+            explanation: "Sai vì vẫn kiểm tra được `obj instanceof List<?> list` hoặc `obj instanceof List list` bình thường."
+          - id: D
+            answer: "Vì instanceof chỉ hỗ trợ class, không hỗ trợ các interface generic."
+            explanation: "Sai vì `instanceof` hỗ trợ cả class lẫn interface miễn là kiểu đích là reifiable (như `Collection<?>`, `Map<?, ?>`)."
+        correctAnswerId: B
+
+      - index: 8
+        question: "Nếu biến value đã có kiểu tĩnh String, pattern value instanceof String s gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Compiler cho phép nhưng tự động chuyển s thành biến static final."
+            explanation: "Sai vì không những không tạo biến `static final`, trình biên dịch còn từ chối đoạn mã này ngay ở bước compile."
+          - id: B
+            answer: "Compiler luôn tạo s rồi trả true cho cả trường hợp value là null."
+            explanation: "Sai vì phép kiểm tra này thậm chí không biên dịch được trong Java 16 đối với `instanceof` pattern."
+          - id: C
+            answer: "Compiler đổi value thành Object trước khi thực hiện phép kiểm tra."
+            explanation: "Sai vì trình biên dịch không tự mở rộng kiểu tĩnh của `value` lên `Object` để làm hợp lệ biểu thức kiểm tra dư thừa."
+          - id: D
+            answer: "Báo lỗi biên dịch vì String đã là subtype của pattern String."
+            explanation: "Đúng vì trong `instanceof` pattern (Java 16), kiểu tĩnh của biểu thức bên trái không được là subtype của kiểu pattern (kiểm tra luôn đúng hoặc vô nghĩa tại compile-time)."
+        correctAnswerId: D
+
+      - index: 9
+        question: "Sau if (obj instanceof String s), khi nào có thể gọi s.length() an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ở mọi dòng sau if vì s được khai báo trong phạm vi method."
+            explanation: "Sai vì nếu không có return/throw trong nhánh không match thì biến `s` hết hiệu lực ngay khi rời khỏi thân `if`."
+          - id: B
+            answer: "Trong cả else vì compiler gắn chuỗi rỗng cho biến không match."
+            explanation: "Sai vì trình biên dịch không bao giờ tự tạo giá trị mặc định cho biến pattern trong nhánh `else`."
+          - id: C
+            answer: "Ở nhánh mà flow đã chứng minh instanceof match thành công."
+            explanation: "Đúng vì quy tắc flow scoping chỉ cho phép truy cập `s` tại những điểm thực thi mà điều kiện `obj instanceof String s` chắc chắn đã trả về `true`."
+          - id: D
+            answer: "Chỉ trước if vì biến pattern không tồn tại trong thân nhánh."
+            explanation: "Sai vì biến pattern `s` chưa hề được khai báo trước lệnh `if` và chính thân nhánh `true` của `if` là nơi dùng `s`."
+        correctAnswerId: C
+
+      - index: 10
+        question: "Câu nào đúng về phạm vi biến pattern khi kết hợp điều kiện bằng toán tử AND?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến luôn tồn tại trong cả hai nhánh bất kể điều kiện kết hợp."
+            explanation: "Sai vì ở nhánh `else` của `if (a instanceof T t && check(t))`, ta không biết điều kiện sai do `a` không phải `T` hay do `check(t)` trả `false`, nên `t` không hợp lệ ở `else`."
+          - id: B
+            answer: "Biến được chuyển thành field của record nếu có một record operand."
+            explanation: "Sai vì biến pattern luôn là biến cục bộ trên stack, không liên quan gì đến việc tạo field trên record."
+          - id: C
+            answer: "Biến chỉ có ở đường chạy đã xác nhận match thành công."
+            explanation: "Đúng vì với `&&`, các toán hạng phía sau trong cùng chuỗi `&&` và nhánh `true` của `if` chắc chắn đi qua bước match thành công nên đều dùng được biến pattern."
+          - id: D
+            answer: "Biến được gắn trước khi đánh giá các toán hạng khác của biểu thức."
+            explanation: "Sai vì nếu biểu thức pattern đứng ở vế phải của `&&` thì các toán hạng đứng trước nó không truy cập được biến pattern."
+        correctAnswerId: C
+
+      - index: 11
+        question: "Khi hai nhánh instanceof dùng cùng tên biến pattern và có vùng scope chồng nhau, Java xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Compiler bỏ cả hai biến và tự thêm phép cast trong từng nhánh."
+            explanation: "Sai vì trình biên dịch không âm thầm loại bỏ khai báo biến của lập trình viên mà báo lỗi biên dịch rõ ràng."
+          - id: B
+            answer: "Báo xung đột khai báo nếu hai biến pattern có scope chồng."
+            explanation: "Đúng vì hai biến pattern cùng tên không được phép có vùng scope giao nhau (ví dụ trong `if (a instanceof A x || b instanceof B x)` hoặc trùng với biến cục bộ đang có hiệu lực)."
+          - id: C
+            answer: "Compiler tự đổi tên một biến pattern để tránh mọi xung đột."
+            explanation: "Sai vì Java yêu cầu tên biến trong cùng scope phải tường minh và duy nhất, không tự đổi tên ẩn."
+          - id: D
+            answer: "Compiler hợp nhất hai biến thành Object để dùng ở cả hai nhánh."
+            explanation: "Sai vì mỗi biến pattern gắn với kiểu riêng trong `instanceof` và không tự gộp kiểu về `Object`."
+        correctAnswerId: B
+
+      - index: 12
+        question: "Pattern instanceof giải quyết được hạn chế nào của cast thủ công sau kiểm tra kiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự bảo đảm mọi field bên trong object đều khác null."
+            explanation: "Sai vì pattern matching cho `instanceof` chỉ kiểm tra kiểu của bản thân object đó, không kiểm tra null cho các field bên trong."
+          - id: B
+            answer: "Tự xác thực toàn bộ dữ liệu nghiệp vụ trước khi xử lý object."
+            explanation: "Sai vì đây là tính năng kiểm tra kiểu và gắn biến ở mức ngôn ngữ, không thay thế logic validation nghiệp vụ."
+          - id: C
+            answer: "Biến mọi interface thành sealed hierarchy để chặn subtype lạ."
+            explanation: "Sai vì muốn giới hạn tập các lớp triển khai interface phải dùng từ khóa `sealed` và `permits` (chính thức từ Java 17)."
+          - id: D
+            answer: "Liên kết kết quả kiểm tra kiểu với biến cụ thể ngay trong nhánh."
+            explanation: "Đúng vì nó loại bỏ thao tác lặp lại tên kiểu ở dòng ép kiểu `(TargetType) obj` sau `if`, giảm boilerplate và tránh lỗi ép nhầm kiểu khi sửa code."
+        correctAnswerId: D
+
+      - index: 13
+        question: "Trong if (!(obj instanceof String s) || s.length() == 0), vì sao truy cập s ở vế phải hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toán tử || luôn gắn s bằng null nếu toán hạng đầu là true."
+            explanation: "Sai vì khi toán hạng đầu `!(obj instanceof String s)` là `true`, vế phải bị bỏ qua hoàn toàn nhờ short-circuit và `s` không được gắn giá trị."
+          - id: B
+            answer: "Java tự ép obj sang String trước khi áp dụng toán tử phủ định."
+            explanation: "Sai vì toán tử phủ định chỉ đảo giá trị boolean của phép kiểm tra kiểu, không hề ép kiểu `obj` trước khi kiểm tra."
+          - id: C
+            answer: "Vế phải chỉ được đánh giá khi phép instanceof bên trong đã match."
+            explanation: "Đúng vì với `||`, vế phải chỉ chạy khi vế trái `!(obj instanceof String s)` cho kết quả `false`, tức là `obj instanceof String s` đã trả về `true` và `s` chắc chắn có giá trị."
+          - id: D
+            answer: "Vế phải được Java chạy trước để kiểm tra String có rỗng hay không."
+            explanation: "Sai vì toán tử `||` trong Java luôn đánh giá từ trái sang phải."
+        correctAnswerId: C
+
+      - index: 14
+        question: "Khi dùng Java 16, tính năng nào được dùng ổn định mà không cần preview?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pattern matching cho instanceof; pattern switch chỉ chuẩn hóa ở Java 21."
+            explanation: "Đúng vì JEP 394 chuẩn hóa pattern matching cho `instanceof` ở Java 16, còn pattern matching cho `switch` đến Java 21 (JEP 441) mới ổn định hoàn toàn."
+          - id: B
+            answer: "Unnamed patterns trong switch; pattern instanceof vẫn chỉ là incubator."
+            explanation: "Sai vì unnamed patterns (`_`) chuẩn hóa ở Java 22 (JEP 456), còn `instanceof` pattern chưa bao giờ là incubator và đã chính thức từ Java 16."
+          - id: C
+            answer: "Pattern switch trên mọi kiểu; instanceof pattern chỉ chuẩn hóa ở Java 21."
+            explanation: "Sai vì bị đảo ngược hai mốc phiên bản giữa Java 16 và Java 21."
+          - id: D
+            answer: "Record patterns lồng nhau; instanceof pattern chỉ xuất hiện ở Java 21."
+            explanation: "Sai vì record patterns chuẩn hóa ở Java 21 (JEP 440), còn `instanceof` pattern đã chính thức từ Java 16."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "Stream.toList() và Stream.mapMulti()"
+    questions:
+      - index: 0
+        question: "Stream.toList() được bổ sung ở Java 16 trả về danh sách có thuộc tính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn trả ArrayList có thể thêm phần tử tùy ý sau khi kết thúc stream."
+            explanation: "Sai vì `Stream.toList()` trả về một unmodifiable `List`, gọi `add`, `remove` hay `set` đều ném `UnsupportedOperationException`."
+          - id: B
+            answer: "Luôn trả LinkedList có khả năng thay đổi cấu trúc qua ListIterator."
+            explanation: "Sai vì API không trả `LinkedList` mutable và mọi thao tác sửa cấu trúc qua `ListIterator` cũng bị từ chối."
+          - id: C
+            answer: "Không cho thay đổi cấu trúc bằng các thao tác thêm hoặc xóa phần tử."
+            explanation: "Đúng vì đặc tả `Stream.toList()` từ Java 16 cam kết trả về một `unmodifiable List` chứa các phần tử theo encounter order."
+          - id: D
+            answer: "Tự động làm mọi object phần tử trở thành bất biến sâu sau collect."
+            explanation: "Sai vì `Stream.toList()` chỉ khóa cấu trúc của bản thân danh sách (unmodifiable collection), không làm đóng băng trạng thái bên trong các phần tử."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Khi Stream.toList() nhận phần tử null, cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phần tử null luôn bị loại bỏ trước khi danh sách được tạo."
+            explanation: "Sai vì `Stream.toList()` không tự lọc bỏ `null`; mọi phần tử `null` trong stream vẫn được giữ nguyên vị trí."
+          - id: B
+            answer: "Danh sách chỉ chứa null nếu stream chạy ở chế độ parallel."
+            explanation: "Sai vì hành vi chấp nhận `null` là đồng nhất cho cả sequential stream lẫn parallel stream."
+          - id: C
+            answer: "Chấp nhận phần tử null; danh sách vẫn không cho sửa cấu trúc."
+            explanation: "Đúng vì khác với `List.of()` hay `Collectors.toUnmodifiableList()` (vốn ném `NullPointerException`), `Stream.toList()` cho phép phần tử `null` nhưng vẫn là unmodifiable `List`."
+          - id: D
+            answer: "Phương thức luôn ném NullPointerException ngay khi gặp null."
+            explanation: "Sai vì đó là hành vi của `Collectors.toUnmodifiableList()` và `List.copyOf()`, không phải `Stream.toList()`."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Với Collectors.toList(), có bảo đảm danh sách kết quả luôn mutable không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; API không cam kết lớp List hay khả năng sửa đổi."
+            explanation: "Đúng vì Javadoc của `Collectors.toList()` nêu rõ không có bảo đảm nào về kiểu `List`, khả năng thay đổi (mutability), tính serializable hay thread-safety."
+          - id: B
+            answer: "Không; collector luôn tạo immutable list như List.of."
+            explanation: "Sai vì trong JDK hiện tại `Collectors.toList()` thường dùng `ArrayList`, chỉ là hợp đồng API không cam kết tính mutable nên không nên dựa vào đó (muốn mutable rõ ràng dùng `Collectors.toCollection(ArrayList::new)`)."
+          - id: C
+            answer: "Có; luôn là ArrayList mutable để dùng với mọi stream."
+            explanation: "Sai vì tuy triển khai phổ biến dùng `ArrayList`, hợp đồng của `Collectors.toList()` không đảm bảo điều đó ở mọi phiên bản hay hoàn cảnh."
+          - id: D
+            answer: "Có; luôn là LinkedList mutable khi source đã có thứ tự."
+            explanation: "Sai vì `Collectors.toList()` không bao giờ cam kết trả `LinkedList` và cũng không cam kết tính mutable."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Stream.toList() xử lý thứ tự phần tử thế nào với stream có encounter order?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự sắp xếp phần tử theo thứ tự tự nhiên trước khi trả về."
+            explanation: "Sai vì `toList()` không thực hiện sắp xếp lại phần tử; muốn sắp xếp phải gọi `.sorted()` trước đó."
+          - id: B
+            answer: "Luôn đảo ngược thứ tự để tối ưu thao tác thêm phần tử."
+            explanation: "Sai vì `toList()` bảo toàn nguyên vẹn thứ tự xuất hiện của dòng dữ liệu đầu vào."
+          - id: C
+            answer: "Giữ encounter order của nguồn khi tạo danh sách kết quả."
+            explanation: "Đúng vì theo đặc tả `Stream.toList()`, thứ tự các phần tử trong `List` trả về khớp với encounter order của stream (nếu stream có thứ tự)."
+          - id: D
+            answer: "Chỉ giữ thứ tự nếu stream được tạo từ một TreeSet."
+            explanation: "Sai vì mọi nguồn có encounter order như `List`, mảng, `LinkedHashSet` hay `IntStream.range` đều được giữ đúng thứ tự."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Có nên phụ thuộc lớp triển khai cụ thể của List do Stream.toList() trả về không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; kết quả luôn dùng lớp triển khai của collection nguồn."
+            explanation: "Sai vì `Stream.toList()` dùng cài đặt nội bộ tối ưu riêng của JDK (ví dụ `ImmutableCollections.listFromTrustedArrayNullsAllowed`), không phải kiểu collection nguồn."
+          - id: B
+            answer: "Không; API không cam kết một kiểu triển khai List cụ thể."
+            explanation: "Đúng vì hợp đồng API chỉ trả về interface `List<T>` không cho sửa đổi; mã gọi không nên ép kiểu sang bất kỳ lớp triển khai nội bộ nào."
+          - id: C
+            answer: "Không; vì List trả về không thể lưu bất kỳ phần tử nào."
+            explanation: "Sai vì `List` trả về chứa đầy đủ các phần tử từ stream, chỉ không cho phép chỉnh sửa thêm/xóa sau khi tạo."
+          - id: D
+            answer: "Có; kết quả luôn được bảo đảm là java.util.ArrayList."
+            explanation: "Sai vì `Stream.toList()` không trả `ArrayList` mà trả unmodifiable `List` (cố ép kiểu sang `ArrayList` sẽ gây `ClassCastException`)."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Stream.mapMulti() phù hợp nhất với kiểu biến đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép phát không, một hay nhiều đầu ra vào consumer."
+            explanation: "Đúng vì `mapMulti(BiConsumer<T, Consumer<R>>)` cho phép mỗi phần tử đầu vào tự gọi `consumer.accept(...)` 0, 1 hoặc nhiều lần theo logic tùy ý (thay thế kết hợp `filter` + `map` hoặc `flatMap`)."
+          - id: B
+            answer: "Mỗi đầu vào luôn được gom vào Map theo key tự suy ra."
+            explanation: "Sai vì `mapMulti` là intermediate operation biến đổi thành phần tử của `Stream<R>`, không phải collector gom nhóm thành `Map`."
+          - id: C
+            answer: "Mỗi đầu vào phải tạo đúng một đầu ra của cùng một kiểu dữ liệu."
+            explanation: "Sai vì đó là mô tả thu hẹp giống `map` cùng kiểu, trong khi `mapMulti` xử lý quan hệ một-nhiều (0..N) và đổi sang kiểu `R` tùy ý."
+          - id: D
+            answer: "Mỗi đầu vào phải sinh một Stream mới rồi nối bằng flatMap."
+            explanation: "Sai vì đó là cách làm của `flatMap`, còn `mapMulti` đẩy trực tiếp kết quả vào `Consumer` để tránh cấp phát `Stream` con."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Khi so mapMulti với flatMap, lợi ích tiềm năng của mapMulti là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm tự sắp xếp đầu ra tăng dần mà không cần comparator."
+            explanation: "Sai vì `mapMulti` không sắp xếp dữ liệu mà giữ thứ tự theo các lần gọi `accept` của từng phần tử."
+          - id: B
+            answer: "Bỏ mọi bước kiểm tra kiểu generic nhờ thực hiện tại runtime."
+            explanation: "Sai vì `mapMulti` vẫn kiểm tra kiểu tĩnh đầy đủ thông qua generic `<R> Stream<R> mapMulti(BiConsumer<? super T, ? super Consumer<R>>)`."
+          - id: C
+            answer: "Phát nhiều giá trị mà không cần tạo Stream con cho từng input."
+            explanation: "Đúng vì khi mỗi phần tử chỉ sinh 0 hoặc vài phần tử đầu ra (như lọc ép kiểu kết hợp `instanceof` hoặc bung danh sách nhỏ), dùng `Consumer` trực tiếp tránh chi phí cấp phát nhiều đối tượng `Stream` nhỏ như `flatMap`."
+          - id: D
+            answer: "Cam kết tăng tốc cho mọi pipeline bất kể loại workload."
+            explanation: "Sai vì với mỗi phần tử đã sẵn một collection lớn cần lặp hoặc I/O nặng, `flatMap` vẫn gọn và hiệu quả tương đương; cần đo benchmark tùy workload."
+        correctAnswerId: C
+
+      - index: 7
+        question: "Một lời gọi mapMulti không phát phần tử nào qua consumer sẽ có kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Input đó khiến toàn bộ stream dừng như lệnh terminal."
+            explanation: "Sai vì `mapMulti` là intermediate operation tiếp tục xử lý các phần tử tiếp theo trong nguồn, không dừng stream."
+          - id: B
+            answer: "Input đó được chuyển thành null trong danh sách kết quả."
+            explanation: "Sai vì `consumer.accept(...)` không được gọi nên không có giá trị nào (kể cả `null`) được đưa xuống bước sau."
+          - id: C
+            answer: "Input đó tự động được giữ lại như một phần tử mặc định."
+            explanation: "Sai vì `mapMulti` có khả năng ánh xạ 1 -> 0 phần tử (đóng vai trò vừa lọc vừa biến đổi), không tự truyền tiếp input gốc."
+          - id: D
+            answer: "Input đó không đóng góp phần tử nào vào stream đầu ra."
+            explanation: "Đúng vì khi không gọi `consumer.accept(...)` lần nào, phần tử đầu vào coi như bị lọc bỏ hoàn toàn khỏi dòng đầu ra."
+        correctAnswerId: D
+
+      - index: 8
+        question: "Khi cần sinh luồng int chuyên biệt từ mapMulti, phương thức nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "flatMapToLong, vì Java không hỗ trợ nhánh int của mapMulti."
+            explanation: "Sai vì `Stream` có đầy đủ ba biến thể primitive là `mapMultiToInt`, `mapMultiToLong` và `mapMultiToDouble`."
+          - id: B
+            answer: "mapToInt, bắt buộc mỗi đầu vào sinh nhiều giá trị int."
+            explanation: "Sai vì `mapToInt` chỉ ánh xạ 1-1 mỗi phần tử thành đúng một giá trị `int`, không phát được 0 hoặc nhiều giá trị."
+          - id: C
+            answer: "mapMultiToInt, để phát các giá trị int vào IntStream."
+            explanation: "Đúng vì `mapMultiToInt(BiConsumer<? super T, ? super IntConsumer>)` dùng `IntConsumer` phát trực tiếp giá trị nguyên thủy vào `IntStream` mà không cần boxing `Integer`."
+          - id: D
+            answer: "mapMulti, luôn trả IntStream nếu consumer phát Integer."
+            explanation: "Sai vì `mapMulti` tổng quát luôn trả về `Stream<R>` (ví dụ `Stream<Integer>` bị boxing), không trả về `IntStream`."
+        correctAnswerId: C
+
+      - index: 9
+        question: "Sau khi gọi toList() trên một Stream, có thể chạy tiếp một terminal operation trên chính Stream đó không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; toList chỉ trả một view và không chạm vào stream."
+            explanation: "Sai vì `toList()` là terminal operation thực sự chạy toàn bộ pipeline và tiêu thụ stream."
+          - id: B
+            answer: "Có; stream tự khởi động lại nếu source là một List."
+            explanation: "Sai vì mọi `Stream` trong Java chỉ được dùng một lần duy nhất bất kể nguồn dữ liệu là gì."
+          - id: C
+            answer: "Không; stream đã được tiêu thụ bởi terminal operation."
+            explanation: "Đúng vì sau khi gọi `toList()`, stream chuyển sang trạng thái đã đóng/tiêu thụ và mọi lời gọi operation tiếp theo trên chính stream đó sẽ ném `IllegalStateException`."
+          - id: D
+            answer: "Không; vì toList luôn đóng cả collection nguồn bên ngoài."
+            explanation: "Sai ở lý do vì collection nguồn vẫn còn nguyên vẹn (có thể tạo stream mới từ collection đó), chỉ bản thân đối tượng `Stream` vừa dùng là bị tiêu thụ."
+        correctAnswerId: C
+
+      - index: 10
+        question: "List từ Stream.toList() chứa các object mutable có tự khóa trạng thái object không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; các object sẽ được JVM sao chép thành record tương ứng."
+            explanation: "Sai vì `Stream.toList()` giữ nguyên tham chiếu các object phần tử ban đầu, không tự chuyển đổi hay nhân bản thành record."
+          - id: B
+            answer: "Không; vì toList thực chất trả một mảng chứ không phải List."
+            explanation: "Sai vì giá trị trả về của `Stream.toList()` đúng là kiểu `java.util.List<T>`."
+          - id: C
+            answer: "Có; List tạo deep copy và chuyển mọi field thành final."
+            explanation: "Sai vì Java không có cơ chế tự deep copy hay biến đổi field runtime thành `final` khi thu thập stream."
+          - id: D
+            answer: "Không; chỉ cấu trúc List cố định, object bên trong vẫn mutable."
+            explanation: "Đúng vì tính unmodifiable chỉ áp dụng cho cấu trúc danh sách (không thêm/xóa/thay thế phần tử trong list), còn trạng thái bên trong từng object phần tử vẫn thay đổi được bình thường."
+        correctAnswerId: D
+
+      - index: 11
+        question: "Khi dùng mapMulti với parallel stream, việc ghi vào một ArrayList dùng chung có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Java sẽ sao chép mọi state bên ngoài cho từng phần tử nguồn."
+            explanation: "Sai vì JVM không tự sao chép hay cô lập biến mutable bên ngoài được lambda tham chiếu."
+          - id: B
+            answer: "Có thể race nếu state bên ngoài không được đồng bộ đúng."
+            explanation: "Đúng vì nhiều worker thread chạy `mapMulti` đồng thời sẽ ghi vào cùng một `ArrayList` không thread-safe, gây mất dữ liệu hoặc `ConcurrentModificationException` / hỏng mảng nội bộ; phải truyền phần tử qua `consumer.accept` thay vì side-effect."
+          - id: C
+            answer: "Không có rủi ro vì mọi callback mapMulti luôn chạy tuần tự."
+            explanation: "Sai vì trên `parallelStream()`, callback `mapMulti` được thực thi song song trên nhiều luồng ForkJoinPool."
+          - id: D
+            answer: "Đầu ra tự chuyển thành synchronized list trước khi được phát."
+            explanation: "Sai vì biến `ArrayList` bên ngoài không được tự bọc synchronized và cách đúng trong stream là không dùng shared mutable state."
+        correctAnswerId: B
+
+      - index: 12
+        question: "Tại sao gọi Stream.toList() vẫn có thể kích hoạt các phép map trước đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì toList là terminal operation làm pipeline lười được đánh giá."
+            explanation: "Đúng vì các intermediate operation như `filter` và `map` đều thực thi lười (lazy), chỉ khi terminal operation `toList()` được gọi thì dữ liệu mới bắt đầu chạy qua toàn bộ pipeline."
+          - id: B
+            answer: "Vì các phép map luôn chạy ngay lúc được khai báo trong pipeline."
+            explanation: "Sai vì `map` là intermediate operation lười; nếu không có terminal operation thì hàm lambda bên trong `map` không bao giờ chạy."
+          - id: C
+            answer: "Vì toList dùng reflection để đọc dữ liệu chưa được xử lý."
+            explanation: "Sai vì `toList()` thực thi cơ chế `Sink`/pipeline chuẩn của `java.util.stream`, không dùng reflection bỏ qua các bước biến đổi."
+          - id: D
+            answer: "Vì mỗi stream luôn thực thi tất cả intermediate operation hai lần."
+            explanation: "Sai vì mỗi phần tử chỉ đi qua chuỗi intermediate operation một lần theo cơ chế kéo/đẩy của pipeline (trừ khi lập trình viên tự tạo stream mới)."
+        correctAnswerId: A
+
+  - groupID: 4
+    groupName: "Đóng gói mặc định JDK internals và JPMS"
+    questions:
+      - index: 0
+        question: "Thay đổi đóng gói mặc định đáng chú ý của Java 16 ảnh hưởng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hạn chế truy cập phản chiếu vào các package nội bộ JDK."
+            explanation: "Đúng vì JEP 396 trong Java 16 bật strong encapsulation cho các internal API của JDK theo mặc định, chặn deep reflection (như `setAccessible(true)`) trừ khi được mở tường minh (và càng siết chặt ở Java 17)."
+          - id: B
+            answer: "Toàn bộ application package không cần module-info vẫn bị đóng kín."
+            explanation: "Sai vì các lớp ứng dụng đặt trên classpath nằm trong unnamed module vốn mặc định được mở toàn bộ cho các mã khác."
+          - id: C
+            answer: "Mọi class public từ JDK bị cấm truy cập khi dùng classpath."
+            explanation: "Sai vì mọi public API chuẩn trong các package được exports (như `java.util`, `java.nio.file`) vẫn truy cập bình thường từ classpath."
+          - id: D
+            answer: "Mọi package JDK đều tự được exports cho mọi module ngoài JVM."
+            explanation: "Sai vì ngược lại Java 16 thu hẹp quyền truy cập mặc định vào các package nội bộ (như `sun.*`, `java.lang` internals) thay vì mở rộng."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Khi framework cần deep reflection vào một package JDK bị đóng, --add-opens có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép JVM bỏ qua mọi kiểm tra kiểu dữ liệu của native memory."
+            explanation: "Sai vì `--add-opens` chỉ điều chỉnh quyền truy cập reflection ở tầng module JPMS, không liên quan đến kiểm tra kiểu native memory."
+          - id: B
+            answer: "Xuất mọi package trong module thành public API để dùng khi compile."
+            explanation: "Sai vì `--add-opens` chỉ mở quyền deep reflection tại runtime cho một package cụ thể tới module đích, không biến nó thành public compile-time API."
+          - id: C
+            answer: "Biến package thành một module độc lập có thể được tự động nạp."
+            explanation: "Sai vì một package vẫn thuộc về module gốc chứa nó; `--add-opens` chỉ bổ sung cạnh quyền mở (opens edge) trong đồ thị module."
+          - id: D
+            answer: "Mở deep reflection cho package và bên nhận quyền đã chỉ định."
+            explanation: "Đúng vì cú pháp `--add-opens <source-module>/<package>=<target-module>` (ví dụ `ALL-UNNAMED`) cho phép framework gọi `setAccessible(true)` vào thành viên không public tại runtime."
+        correctAnswerId: D
+
+      - index: 2
+        question: "--add-exports khác --add-opens chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn cho phép truy cập cả private field và private constructor qua reflection."
+            explanation: "Sai vì đó là quyền của `--add-opens`, còn `--add-exports` không cho phép `setAccessible(true)` vào thành viên private/package-private."
+          - id: B
+            answer: "Cho truy cập kiểu public ở package được nêu, không tự mở private."
+            explanation: "Đúng vì `--add-exports` chỉ mở quyền truy cập tới các class và thành viên `public` (cả lúc biên dịch lẫn runtime), không cấp quyền deep reflection vào thành viên non-public."
+          - id: C
+            answer: "Chỉ dùng để đổi tên module trong runtime image được tạo bởi jlink."
+            explanation: "Sai vì `--add-exports` là cờ cấu hình khả năng truy cập package của `javac`/`java`, không phải tùy chọn đổi tên module trong `jlink`."
+          - id: D
+            answer: "Buộc mọi class được exports phải có constructor mặc định public."
+            explanation: "Sai vì `--add-exports` chỉ nới lỏng ranh giới đóng gói module chứ không áp đặt yêu cầu về constructor lên class."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Khi module A requires module B nhưng package API của B chưa được exports, chuyện gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "B tự động mở toàn bộ package cho A khi Java phát hiện requires."
+            explanation: "Sai vì JPMS tách biệt quan hệ đọc (`requires`) và khả năng truy cập package (`exports`): đọc được module không đồng nghĩa truy cập được các package đóng kín."
+          - id: B
+            answer: "B chuyển mọi package bị đóng thành package-private trong A."
+            explanation: "Sai vì hai module hoàn toàn tách biệt ranh giới package; các kiểu trong package chưa exports không thể truy cập từ module khác."
+          - id: C
+            answer: "A được phép gọi mọi public class của B chỉ nhờ requires đã khai báo."
+            explanation: "Sai vì để A dùng được public class trong một package của B, B bắt buộc phải `exports` package đó (toàn cục hoặc `exports ... to A`)."
+          - id: D
+            answer: "A đọc được B nhưng package chưa exports vẫn không truy cập được."
+            explanation: "Đúng vì trong JPMS, truy cập một kiểu ở module khác cần cả hai điều kiện: A `requires` B (readability) và B `exports` package chứa kiểu đó (accessibility)."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Công cụ nào trong JDK có thể hỗ trợ tìm phụ thuộc đến JDK internal APIs?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "javadoc, để phát hiện mọi reflective access tạo động tại runtime."
+            explanation: "Sai vì `javadoc` chỉ sinh tài liệu HTML từ chú thích nguồn, không phân tích bytecode để dò phụ thuộc vào JDK internal API."
+          - id: B
+            answer: "jshell, để mở mọi package private bằng một interactive session."
+            explanation: "Sai vì `jshell` là môi trường REPL để thử nghiệm mã Java, không phải công cụ phân tích dependency hay mở package của ứng dụng."
+          - id: C
+            answer: "jpackage, để tự thay API nội bộ bằng API công khai tương ứng."
+            explanation: "Sai vì `jpackage` dùng để đóng gói bộ cài ứng dụng, không sửa code hay ánh xạ thay thế API nội bộ."
+          - id: D
+            answer: "jdeps giúp phát hiện phụ thuộc vào các API nội bộ của JDK."
+            explanation: "Đúng vì chạy `jdeps --jdk-internals` trên file JAR/class sẽ liệt kê các lời gọi tĩnh tới JDK internal API và gợi ý API công khai thay thế."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Nếu unit test qua IDE chạy được nhưng bản Java 16 production báo InaccessibleObjectException, cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu VM options và reflective access của thư viện."
+            explanation: "Đúng vì IDE/Maven Surefire thường có thể đang truyền sẵn `--add-opens` hoặc chạy khác phiên bản JDK/dependency so với môi trường production; cần kiểm tra stack trace và phiên bản thư viện hỗ trợ Java 16+."
+          - id: B
+            answer: "Sự khác biệt về tên biến cục bộ trong code đã biên dịch giống nhau."
+            explanation: "Sai vì tên biến cục bộ không ảnh hưởng tới quyền truy cập module JPMS dẫn đến `InaccessibleObjectException`."
+          - id: C
+            answer: "Sự khác biệt về thứ tự package import vốn bị xóa ở runtime."
+            explanation: "Sai vì câu lệnh `import` chỉ phục vụ trình biên dịch phân giải tên kiểu và không gây lỗi truy cập module lúc chạy."
+          - id: D
+            answer: "Sự khác biệt về cú pháp record accessor giữa IDE và production."
+            explanation: "Sai vì accessor của record được sinh nhất quán trong bytecode bởi `javac` và không gây `InaccessibleObjectException` vào JDK internals."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Vì sao không nên xem --add-opens là giải pháp kiến trúc dài hạn cho thư viện cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó bảo đảm mọi internal API vẫn giữ nguyên hành vi qua các JDK."
+            explanation: "Sai vì `--add-opens` chỉ cho phép truy cập tạm thời chứ không hề cam kết tính ổn định của các lớp nội bộ, vốn có thể bị đổi hoặc xóa ở các JDK mới hơn."
+          - id: B
+            answer: "Đây là ngoại lệ truy cập, cần hướng tới API được hỗ trợ."
+            explanation: "Đúng vì phụ thuộc vào internal API thông qua `--add-opens` dễ gãy khi nâng cấp JDK và làm giảm an toàn đóng gói; hướng dài hạn là nâng cấp thư viện dùng public API chính thức (như `VarHandle`, `MethodHandles.Lookup`)."
+          - id: C
+            answer: "Nó thay thế việc kiểm tra binary compatibility của dependency."
+            explanation: "Sai vì mở quyền reflection không kiểm tra hay đảm bảo tương thích nhị phân giữa các phiên bản thư viện và JDK."
+          - id: D
+            answer: "Nó tự làm JVM chuyển về phiên bản Java thấp hơn để tương thích."
+            explanation: "Sai vì JVM vẫn chạy hoàn toàn ở phiên bản hiện tại, chỉ nới lỏng kiểm tra truy cập đối với các module/package được chỉ định."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Khi dùng JPMS, exports và opens đáp ứng hai nhu cầu nào khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "exports cung cấp quyền sửa field private; opens chỉ cho public methods."
+            explanation: "Sai vì bị đảo ngược bản chất hai chỉ thị trong `module-info.java`: `exports` chỉ cấp quyền cho thành viên `public`."
+          - id: B
+            answer: "exports chỉ dùng cho native libraries; opens chỉ dùng cho classpath."
+            explanation: "Sai vì cả `exports` và `opens` đều là chỉ thị trong `module-info.java` phục vụ quan hệ giữa các module Java."
+          - id: C
+            answer: "exports cho API thông thường, opens cho deep reflection."
+            explanation: "Đúng vì `exports` cho phép các module khác truy cập các kiểu `public` cả lúc biên dịch và chạy, còn `opens` mở quyền reflection (kể cả `private`) lúc runtime cho framework như Jackson/Hibernate/Spring."
+          - id: D
+            answer: "exports tự động tạo JAR; opens tự tạo module path cho ứng dụng."
+            explanation: "Sai vì chúng là khai báo kiểm soát truy cập trong module descriptor chứ không phải công cụ đóng gói JAR hay thiết lập module path."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "Đóng gói ứng dụng với jpackage và cải tiến JVM"
+    questions:
+      - index: 0
+        question: "jpackage, chính thức trong Java 16, phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo application image hoặc native installer cho ứng dụng Java."
+            explanation: "Đúng vì JEP 392 chuẩn hóa `jpackage` ở Java 16 để đóng gói ứng dụng Java kèm runtime tối giản (qua `jlink`) thành application image tự chạy hoặc bộ cài gốc (`.msi`/`.exe`, `.pkg`/`.dmg`, `.deb`/`.rpm`)."
+          - id: B
+            answer: "Biên dịch mọi source Java thành mã máy độc lập với JVM."
+            explanation: "Sai vì `jpackage` không phải trình biên dịch AOT native (như GraalVM Native Image); ứng dụng đóng gói vẫn chạy trên một runtime JVM đi kèm."
+          - id: C
+            answer: "Tạo module descriptor từ tất cả class trên classpath."
+            explanation: "Sai vì việc sinh `module-info.java` cho JAR không có module descriptor là chức năng của `jdeps --generate-module-info`, không phải `jpackage`."
+          - id: D
+            answer: "Tự thay mọi thư viện native bằng bytecode Java thuần."
+            explanation: "Sai vì `jpackage` chỉ đóng gói các JAR và thư viện native hiện có vào bộ cài, không chuyển mã native sang bytecode."
+        correctAnswerId: A
+
+      - index: 1
+        question: "jpackage khác với jlink chủ yếu ở chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "jpackage chỉ kiểm tra dependency; jlink quản lý cửa sổ ứng dụng."
+            explanation: "Sai vì kiểm tra dependency là việc của `jdeps`, còn `jlink` không quản lý UI hay cửa sổ hệ điều hành."
+          - id: B
+            answer: "jpackage đóng gói ứng dụng; jlink tạo ảnh runtime tùy biến."
+            explanation: "Đúng vì `jlink` tập trung lắp ráp các module JDK và module ứng dụng thành custom runtime image, còn `jpackage` (có thể dùng `jlink` bên dưới) tạo native launcher và bộ cài đặt hoàn chỉnh cho người dùng cuối."
+          - id: C
+            answer: "jpackage thay thế Java compiler; jlink thay thế garbage collector."
+            explanation: "Sai vì cả hai đều là công cụ đóng gói/phân phối sau bước biên dịch `javac` và hoàn toàn không thay thế GC của JVM."
+          - id: D
+            answer: "jpackage tối ưu method JIT; jlink tạo source code Java từ JAR."
+            explanation: "Sai vì tối ưu JIT do JVM thực hiện lúc chạy, còn `jlink` không decompile mã nguồn từ JAR."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Muốn tạo bộ cài Windows và Linux bằng jpackage, giả định nào là phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ cài luôn độc lập với kiến trúc CPU nếu ứng dụng chỉ dùng Java."
+            explanation: "Sai vì bộ cài `jpackage` nhúng kèm runtime JVM và native launcher nên phụ thuộc trực tiếp vào hệ điều hành và kiến trúc CPU (x64/ARM64) của máy đích."
+          - id: B
+            answer: "Cần công cụ và môi trường build phù hợp với từng nền tảng."
+            explanation: "Đúng vì `jpackage` không hỗ trợ cross-compile bộ cài đa OS: cần chạy trên đúng OS mục tiêu cùng công cụ đóng gói bản địa (ví dụ WiX Toolset cho `.msi`/`.exe` trên Windows, `rpmbuild`/`dpkg` trên Linux)."
+          - id: C
+            answer: "Có thể tạo mọi bộ cài native trên mọi OS mà không cần công cụ khác."
+            explanation: "Sai vì `jpackage` gọi các công cụ đóng gói gốc của từng hệ điều hành để tạo installer và không tạo được bộ cài Windows trên Linux."
+          - id: D
+            answer: "Chỉ cần chạy jpackage trên bất kỳ JVM nào với cùng một tên file."
+            explanation: "Sai vì mỗi nền tảng yêu cầu build trên môi trường tương ứng với định dạng bộ cài riêng (`.exe`/`.msi`, `.deb`/`.rpm`, `.dmg`/`.pkg`)."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Một ứng dụng đóng gói bằng jpackage không tìm thấy lớp main lúc khởi động; nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần tăng kích thước heap vì class main được tạo khi GC chạy."
+            explanation: "Sai vì lớp main được biên dịch tĩnh vào JAR/module trước khi đóng gói, không liên quan đến heap hay GC."
+          - id: B
+            answer: "Thay mọi record trong ứng dụng bằng JavaBean có constructor rỗng."
+            explanation: "Sai vì lớp main chỉ cần phương thức `public static void main(String[])` hợp lệ và không liên quan đến việc dùng record hay JavaBean."
+          - id: C
+            answer: "Tắt strong encapsulation vì lớp main luôn nằm trong JDK internals."
+            explanation: "Sai vì lớp main thuộc ứng dụng của lập trình viên chứ không nằm trong các package nội bộ của JDK."
+          - id: D
+            answer: "Kiểm tra cấu hình launcher, lớp main/module và các artifact."
+            explanation: "Đúng vì lỗi không tìm thấy main class khi chạy `jpackage` thường do chỉ định sai `--main-jar`/`--main-class` (hoặc `--module`), thiếu JAR phụ thuộc trong `--input`, hoặc thiếu `Main-Class` trong manifest."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Khi phân phối runtime riêng kèm ứng dụng bằng jpackage, việc bảo trì nào vẫn cần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần cập nhật mã nguồn; mọi runtime đã phát hành tự nhận vá."
+            explanation: "Sai vì runtime JVM đóng gói bên trong bộ cài nằm cục bộ trên máy người dùng và tách biệt khỏi cập nhật JDK hệ thống."
+          - id: B
+            answer: "Chỉ cần đổi version manifest mà không cần đóng gói runtime mới."
+            explanation: "Sai vì thay đổi số version ở manifest không hề cập nhật bytecode hay bản vá bảo mật của JDK bên trong bộ cài."
+          - id: C
+            answer: "Không cần cập nhật JDK vì runtime bên trong bộ cài là bất biến."
+            explanation: "Sai vì chính sự cô lập của runtime đóng gói riêng khiến các bản vá lỗ hổng JVM/TLS/crypto từ OS không tự áp dụng vào ứng dụng."
+          - id: D
+            answer: "Vẫn phải cập nhật JDK và phát hành lại bộ cài khi cần vá."
+            explanation: "Đúng vì khi phân phối kèm runtime riêng, nhà phát triển chịu trách nhiệm build lại bằng bản JDK mới hơn và phát hành bản cập nhật mỗi khi có bản vá bảo mật JVM."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Một gói cài được tạo thành công nhưng thiếu thư viện native khi chạy; điều gì cần rà soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thuật toán ZGC vì thư viện native được GC tự tải khi cần."
+            explanation: "Sai vì ZGC là bộ thu gom rác quản lý heap chứ không liên quan đến việc đóng gói hay nạp thư viện native (`.dll`/`.so`/`.dylib`)."
+          - id: B
+            answer: "Cách sắp xếp thứ tự import của lớp Java trong source code."
+            explanation: "Sai vì lệnh `import` chỉ dùng lúc biên dịch và không quyết định tệp native nào được đưa vào bộ cài `jpackage`."
+          - id: C
+            answer: "Rà soát tài nguyên và thư viện native đi kèm gói trên OS đích."
+            explanation: "Đúng vì cần kiểm tra xem các tệp `.dll`/`.so`/`.dylib` (và thư viện hệ thống phụ thuộc như VC++ runtime) đã được đưa đúng vào thư mục `--input`/`--resource-dir` và khớp kiến trúc OS đích chưa."
+          - id: D
+            answer: "Số lượng thành viên được khai báo trong các record DTO."
+            explanation: "Sai vì số lượng component của record hoàn toàn không ảnh hưởng đến việc đóng gói thư viện native."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Elastic Metaspace được đưa vào Java 16 nhằm cải thiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp hoàn trả bộ nhớ metadata lớp không dùng cho OS hiệu quả hơn."
+            explanation: "Đúng vì JEP 387 (Elastic Metaspace) thay bộ cấp phát Metaspace bằng kiến trúc buddy/arena chia chunk nhỏ hơn, giúp trả bộ nhớ class metadata dư thừa về hệ điều hành nhanh và ít phân mảnh hơn."
+          - id: B
+            answer: "Thay thế heap bằng Metaspace để lưu mọi instance ứng dụng Java."
+            explanation: "Sai vì đối tượng ứng dụng vẫn cấp phát trên Java heap, còn Metaspace trong native memory chỉ lưu metadata của class và method."
+          - id: C
+            answer: "Bỏ hoàn toàn nhu cầu class unloading khỏi vòng đời ứng dụng."
+            explanation: "Sai vì Elastic Metaspace vẫn dựa vào cơ chế class unloading của GC để thu hồi và trả lại chunk bộ nhớ metadata không còn dùng."
+          - id: D
+            answer: "Cam kết mọi class metadata được giải phóng ngay sau mỗi method."
+            explanation: "Sai vì metadata của class chỉ có thể được giải phóng khi `ClassLoader` và các class tương ứng không còn tham chiếu và được GC unload."
+        correctAnswerId: A
+
+      - index: 7
+        question: "ZGC concurrent thread-stack processing trong Java 16 chủ yếu hướng tới điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt hoàn toàn garbage collection ở những ứng dụng nhiều thread."
+            explanation: "Sai vì cải tiến này vẫn thực hiện thu gom rác đầy đủ trên ZGC, chỉ dời khâu quét thread stack ra khỏi pha dừng safepoint."
+          - id: B
+            answer: "Đưa thêm xử lý stack sang pha concurrent để giảm pause của ZGC."
+            explanation: "Đúng vì JEP 376 chuyển việc xử lý root trong thread stack từ pha Stop-The-World safepoint sang thực hiện đồng thời (concurrent), giúp thời gian pause của ZGC giữ ở mức dưới mili-giây ngay cả khi có hàng nghìn thread."
+          - id: C
+            answer: "Buộc các thread dừng cho đến khi toàn bộ heap được quét xong."
+            explanation: "Sai vì đó là hành vi Stop-The-World truyền thống, trái ngược hoàn toàn với mục tiêu giảm pause của ZGC."
+          - id: D
+            answer: "Chuyển mọi Java thread sang virtual thread để loại bỏ thread stacks."
+            explanation: "Sai vì virtual thread xuất hiện chính thức ở Java 21 (JEP 444) và vẫn có stack riêng, không phải cơ chế của JEP 376."
+        correctAnswerId: B
+
+      - index: 8
+        question: "Unix-domain socket channels được bổ sung trong Java 16 phù hợp nhất cho việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đồng bộ hóa dữ liệu socket giữa các container khác host."
+            explanation: "Sai vì Unix-domain socket chỉ giao tiếp qua hệ thống tệp cục bộ trên cùng một máy chủ (hoặc chia sẻ volume cùng host), không tự định tuyến giữa các host khác nhau."
+          - id: B
+            answer: "Kết nối HTTP công khai giữa hai máy chủ qua địa chỉ IP Internet."
+            explanation: "Sai vì giao tiếp mạng qua IP giữa các máy chủ khác nhau phải dùng TCP/IP socket (`InetSocketAddress`), không dùng `UnixDomainSocketAddress`."
+          - id: C
+            answer: "Gửi datagram UDP qua router để phát hiện máy trong cùng subnet."
+            explanation: "Sai vì JEP 380 hỗ trợ kênh stream-oriented `SocketChannel`/`ServerSocketChannel` cục bộ qua `StandardProtocolFamily.UNIX`, không dùng cho multicast/broadcast UDP qua mạng."
+          - id: D
+            answer: "IPC giữa các tiến trình cùng host qua socket địa chỉ cục bộ."
+            explanation: "Đúng vì JEP 380 thêm hỗ trợ Unix-domain socket (`UnixDomainSocketAddress`) cho `SocketChannel` và `ServerSocketChannel`, giúp IPC cùng máy nhanh, nhẹ hơn TCP loopback và tận dụng quyền file của OS."
+        correctAnswerId: D
+
+      - index: 9
+        question: "Khi một ứng dụng Java dùng Unix-domain socket trong môi trường nhiều hệ điều hành, cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hỗ trợ nền tảng, đường dẫn socket và quyền của tiến trình."
+            explanation: "Đúng vì hỗ trợ `AF_UNIX` phụ thuộc phiên bản OS (Windows 10/Server 2019 trở lên và Unix/Linux/macOS), có giới hạn độ dài đường dẫn file socket, cần dọn file socket cũ và kiểm tra quyền thư mục/tiến trình."
+          - id: B
+            answer: "Cấu hình số cổng TCP vì mọi Unix socket đều gắn với cổng IP."
+            explanation: "Sai vì Unix-domain socket dùng đường dẫn hệ thống tệp (`Path`) qua `UnixDomainSocketAddress`, hoàn toàn không dùng số cổng TCP hay stack mạng IP."
+          - id: C
+            answer: "Phiên bản DNS vì socket luôn được xác định bằng tên miền."
+            explanation: "Sai vì kết nối cục bộ này trỏ trực tiếp tới socket path trên filesystem chứ không qua phân giải tên miền DNS."
+          - id: D
+            answer: "Chu kỳ GC vì JVM tự quyết định đường dẫn socket khi kết nối."
+            explanation: "Sai vì đường dẫn socket do mã ứng dụng chỉ định (hoặc bind tự động vào thư mục tạm cấu hình) chứ không do chu kỳ GC quyết định."
+        correctAnswerId: A

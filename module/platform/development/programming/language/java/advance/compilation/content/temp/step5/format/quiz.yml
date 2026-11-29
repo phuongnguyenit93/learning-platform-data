@@ -1,0 +1,886 @@
+quiz:
+  - groupID: 1
+    groupName: "Pipeline biên dịch javac và phân tích ngữ nghĩa"
+    questions:
+      - index: 0
+        question: "Trong javac, thứ tự khái quát nào mô tả pipeline biên dịch Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh file .class trước khi kiểm tra kiểu của nguồn"
+            explanation: "Sai vì file `.class` chỉ được sinh ở bước Generate cuối cùng sau khi AST đã được kiểm tra kiểu và phân tích ngữ nghĩa hợp lệ."
+          - id: "B"
+            answer: "Kiểm tra luồng dữ liệu sau khi JVM đã nạp class"
+            explanation: "Sai vì kiểm tra luồng dữ liệu (Flow analysis) diễn ra ngay trong `javac` ở pha compile-time, trước khi tạo `.class` chứ không phải sau khi JVM nạp class."
+          - id: "C"
+            answer: "Parse nguồn, phân tích ngữ nghĩa rồi sinh bytecode"
+            explanation: "Đúng vì `javac` phân tích từ vựng và cú pháp thành AST (Parse), nạp symbol/kiểm tra kiểu/luồng dữ liệu và hạ bậc cú pháp, rồi mới sinh bytecode `.class`."
+          - id: "D"
+            answer: "Sinh bytecode xong mới phân giải các symbol nguồn"
+            explanation: "Sai vì việc phân giải symbol (Enter/Attr) phải hoàn tất trước khi sinh bytecode để xác định chính xác tham chiếu lớp, trường và phương thức."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với biểu thức Java thiếu dấu ngoặc đóng, giai đoạn nào thường báo lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Attribution phát hiện xung đột generic type của biểu thức"
+            explanation: "Sai vì giai đoạn Attribution chỉ kiểm tra kiểu, phân giải tên và generic type trên AST đã được dựng hoàn chỉnh sau khi parse thành công."
+          - id: "B"
+            answer: "Bytecode generator báo thiếu StackMapTable trong class"
+            explanation: "Sai vì bộ sinh bytecode và thuộc tính `StackMapTable` chỉ chạy ở cuối pipeline khi mã nguồn đã hợp lệ về mặt cú pháp lẫn ngữ nghĩa."
+          - id: "C"
+            answer: "Linker JVM phát hiện lỗi khi nạp class đã sinh"
+            explanation: "Sai vì JVM linker chỉ xác minh và liên kết file `.class` tại runtime, trong khi lỗi thiếu ngoặc khiến file `.class` không thể được biên dịch ra."
+          - id: "D"
+            answer: "Parser phát hiện cú pháp không tạo thành cấu trúc hợp lệ"
+            explanation: "Đúng vì bộ phân tích cú pháp (Parser) kiểm tra cấu trúc ngữ pháp theo quy tắc Java và báo lỗi ngay khi gặp cặp dấu ngoặc không cân xứng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Gán String vào biến int mà không có chuyển đổi hợp lệ bị chặn ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Enter kiểm tra cú pháp của cặp dấu ngoặc trong source"
+            explanation: "Sai vì giai đoạn Enter chỉ đăng ký khai báo class, interface, method và field vào bảng ký hiệu chứ chưa kiểm tra cú pháp dấu ngoặc hay kiểu của biểu thức gán."
+          - id: "B"
+            answer: "Attribution thực hiện kiểm tra kiểu của biểu thức"
+            explanation: "Đúng vì giai đoạn Attribution (`Attr`) thực hiện type checking trên cây AST, đối chiếu kiểu `String` với `int` và phát hiện không có phép chuyển đổi tương thích."
+          - id: "C"
+            answer: "Lowering quyết định local variable đã gán hay chưa"
+            explanation: "Sai vì bước Lowering chỉ làm phẳng cú pháp (desugaring) sau khi toàn bộ lỗi kiểu và luồng dữ liệu đã được kiểm tra xong."
+          - id: "D"
+            answer: "JVM linker quyết định kiểu khi chương trình đã chạy"
+            explanation: "Sai vì Java là ngôn ngữ kiểm kiểu tĩnh tại thời điểm biên dịch; lỗi gán sai kiểu bị `javac` chặn trước khi sinh bytecode chứ không đợi tới JVM linker."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Giai đoạn enter trong javac thường thực hiện công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát bytecode cho toàn bộ method ngay lúc đọc token"
+            explanation: "Sai vì `javac` không phát bytecode trực tiếp lúc đọc token mà phải dựng AST, nạp symbol, kiểm tra ngữ nghĩa rồi mới tới pha Generate."
+          - id: "B"
+            answer: "Ghi các khai báo vào symbol table để phân giải tên"
+            explanation: "Đúng vì giai đoạn Enter duyệt các khai báo kiểu và thành viên trong AST để đưa symbol vào bảng ký hiệu (symbol table), phục vụ bước phân giải tên và kiểm kiểu."
+          - id: "C"
+            answer: "Kiểm tra exception path và definite assignment"
+            explanation: "Sai vì kiểm tra đường dẫn ngoại lệ và definite assignment thuộc giai đoạn Flow analysis diễn ra sau Enter và Attribution."
+          - id: "D"
+            answer: "Chuyển enhanced for thành vòng lặp có iterator"
+            explanation: "Sai vì biến đổi enhanced for thành vòng lặp dùng `Iterator` hoặc chỉ số mảng thuộc bước Lowering (desugaring) ở cuối pha phân tích."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Lỗi local variable có nhánh sử dụng trước khi được gán liên quan tới gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân giải overload dựa trên kiểu đối số method call"
+            explanation: "Sai vì phân giải overload chỉ quyết định gọi phương thức nào dựa trên chữ ký và kiểu đối số, không theo dõi biến cục bộ đã được khởi tạo trên các nhánh rẽ hay chưa."
+          - id: "B"
+            answer: "Biến đổi generic type thành kiểu đã bị erasure"
+            explanation: "Sai vì type erasure chỉ xóa tham số kiểu generic khi chuyển sang bytecode và sinh bridge method nếu cần, không kiểm tra trạng thái gán của biến cục bộ."
+          - id: "C"
+            answer: "Chạy annotation processor để tạo class còn thiếu"
+            explanation: "Sai vì annotation processor xử lý annotation ở đầu quá trình biên dịch để kiểm tra hoặc sinh mã nguồn, không phụ trách phân tích luồng dữ liệu trong thân hàm."
+          - id: "D"
+            answer: "Phân tích definite assignment trên control-flow"
+            explanation: "Đúng vì bước Flow analysis thực hiện phân tích definite assignment dọc theo đồ thị luồng điều khiển (control-flow) để bảo đảm mọi nhánh đọc biến cục bộ đều đã gán giá trị trước đó."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi xử lý enhanced for, bước lowering trong compiler thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên câu lệnh for-each dưới dạng Java source"
+            explanation: "Sai vì JVM không có lệnh bytecode riêng cho for-each, nên compiler phải hạ cú pháp đó xuống dạng vòng lặp cơ bản trước khi sinh mã máy ảo."
+          - id: "B"
+            answer: "Biên dịch toàn bộ collection thành một annotation"
+            explanation: "Sai vì câu lệnh điều khiển luồng như enhanced for không bao giờ được biến đổi thành annotation trong `.class`."
+          - id: "C"
+            answer: "Gộp mọi vòng lặp thành method native của JVM"
+            explanation: "Sai vì `javac` biên dịch vòng lặp thành các lệnh bytecode nhảy và lặp thông thường, không gộp thành `native` method của JVM."
+          - id: "D"
+            answer: "Hạ cú pháp for-each thành vòng lặp tương đương"
+            explanation: "Đúng vì bước Lowering thực hiện desugaring, chuyển `for (T x : col)` thành vòng lặp `for`/`while` sử dụng `Iterator` (với `Iterable`) hoặc biến đếm chỉ số (với mảng)."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Classpath, Module Path và cấu hình đầu ra"
+    questions:
+      - index: 0
+        question: "Với javac -d build/classes, tùy chọn -d kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đường dẫn classpath của dependency JAR đầu vào"
+            explanation: "Sai vì đường dẫn tới các dependency JAR đầu vào được khai báo bằng `-cp`/`-classpath` hoặc `--module-path`, không phải `-d`."
+          - id: "B"
+            answer: "Thư mục đích để lưu các file .class được tạo"
+            explanation: "Đúng vì `-d` chỉ định thư mục gốc đầu ra để `javac` ghi các file `.class` và tự động tạo cấu trúc thư mục con theo package tương ứng."
+          - id: "C"
+            answer: "Thư mục chứa source code của các module khác"
+            explanation: "Sai vì nơi tìm mã nguồn của các module hoặc source bổ sung được cấu hình qua `--module-source-path` hoặc `-sourcepath`, không phải `-d`."
+          - id: "D"
+            answer: "Thư mục riêng tìm annotation processor trên disk"
+            explanation: "Sai vì thư mục hoặc JAR chứa annotation processor được truyền qua `--processor-path` (`-processorpath`), không dùng tùy chọn `-d`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Để javac tìm type trong thư viện JAR thông thường, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tùy chọn -cp hoặc -classpath trỏ tới JAR cần thiết"
+            explanation: "Đúng vì `-cp` hoặc `-classpath` cho phép chỉ định danh sách thư mục và file `.jar` để compiler phân giải các type phụ thuộc khi biên dịch."
+          - id: "B"
+            answer: "Tùy chọn -d trỏ tới JAR sẽ được tạo từ source"
+            explanation: "Sai vì `-d` chỉ định thư mục xuất các file `.class` đầu ra chứ không dùng để nạp thư viện JAR đầu vào hay đóng gói trực tiếp file JAR."
+          - id: "C"
+            answer: "Tùy chọn -g trỏ tới JAR chứa thư viện của JDK"
+            explanation: "Sai vì `-g` điều khiển mức độ sinh thông tin debug (như số dòng, biến cục bộ) vào `.class`, không liên quan tới tìm thư viện."
+          - id: "D"
+            answer: "Tùy chọn -encoding trỏ tới JAR chứa class đã có"
+            explanation: "Sai vì `-encoding` chỉ quy định bảng mã ký tự khi đọc file mã nguồn `.java`, không chỉ định vị trí class hay JAR."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong biên dịch module Java, --module-path được dùng nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ định đường tìm các module dependency đã có"
+            explanation: "Đúng vì `--module-path` (hoặc `-p`) chỉ định các thư mục hoặc modular JAR nơi `javac` tìm các module đã biên dịch mà mã nguồn phụ thuộc."
+          - id: "B"
+            answer: "Chỉ định nơi lưu source code được processor tạo ra"
+            explanation: "Sai vì vị trí ghi file nguồn do annotation processor tạo ra được thiết lập bằng tùy chọn `-s`, không phải `--module-path`."
+          - id: "C"
+            answer: "Chỉ định vị trí các file class được compiler xuất ra"
+            explanation: "Sai vì thư mục lưu file `.class` đầu ra của quá trình biên dịch được chỉ định bằng tùy chọn `-d`."
+          - id: "D"
+            answer: "Chỉ định module chứa implementation của javac"
+            explanation: "Sai vì bản thân công cụ `javac` nằm sẵn trong module `jdk.compiler` của JDK, không cần dùng `--module-path` để trỏ tới implementation của chính nó."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi biên dịch cây nguồn gồm nhiều named module, option nào thường hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "--module-path trực tiếp liệt kê source của mỗi package"
+            explanation: "Sai vì `--module-path` dùng để tìm các module đã biên dịch (`.class` hoặc JAR), không dùng để khai báo cây mã nguồn nhiều module cần biên dịch."
+          - id: "B"
+            answer: "--processor-path chỉ định source tree của các module"
+            explanation: "Sai vì `--processor-path` chỉ định nơi tìm annotation processor chứ không trỏ tới cây mã nguồn của các module ứng dụng."
+          - id: "C"
+            answer: "--module-source-path xác định nơi đặt nguồn từng module"
+            explanation: "Đúng vì `--module-source-path` chỉ cho `javac` biết vị trí thư mục chứa mã nguồn của từng named module khi biên dịch nhiều module cùng lúc."
+          - id: "D"
+            answer: "--release tạo các file module-info.java từ source"
+            explanation: "Sai vì `--release` giới hạn phiên bản ngôn ngữ và API JDK mục tiêu, không tự sinh file `module-info.java`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong module-info.java, requires com.acme.lib mang ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Module đang khai báo phụ thuộc đọc module com.acme.lib"
+            explanation: "Đúng vì chỉ thị `requires` khai báo module hiện tại cần đọc (readability) module `com.acme.lib` cả khi biên dịch lẫn lúc chạy."
+          - id: "B"
+            answer: "Mọi public package trong module đều export ra bên ngoài"
+            explanation: "Sai vì `requires` chỉ thiết lập sự phụ thuộc tới module khác; việc công khai package ra ngoài phải dùng chỉ thị `exports`."
+          - id: "C"
+            answer: "Module com.acme.lib tự có quyền reflection vào private"
+            explanation: "Sai vì `requires` chỉ cho phép truy cập các type `public` trong những package được export, không cấp quyền reflection vào thành viên `private` (việc đó cần `opens`)."
+          - id: "D"
+            answer: "Compiler sinh artifact JAR mang tên com.acme.lib"
+            explanation: "Sai vì `module-info.java` mô tả ranh giới và phụ thuộc giữa các module trong mã nguồn, không quy định tên file artifact JAR được đóng gói."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong module-info.java, exports com.acme.api thường cho phép điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Module khác reflection vào private field của toàn package"
+            explanation: "Sai vì `exports` chỉ mở khả năng truy cập các kiểu `public` lúc biên dịch và chạy, không mở quyền deep reflection vào field `private` như `opens`."
+          - id: "B"
+            answer: "Module hiện tại đọc mọi dependency có cùng package name"
+            explanation: "Sai vì `exports` cấp quyền cho module khác truy cập vào package của module hiện tại, không làm module hiện tại tự đọc các dependency trùng tên package."
+          - id: "C"
+            answer: "JVM tự động mở toàn bộ package để deep reflection"
+            explanation: "Sai vì deep reflection vào các thành phần không `public` đòi hỏi khai báo `opens`, không phải `exports`."
+          - id: "D"
+            answer: "Module khác truy cập public type trong package đó"
+            explanation: "Đúng vì `exports com.acme.api` giúp các module khác (có `requires` module này) được phép truy cập các `public` type trong package `com.acme.api`."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Tương thích phiên bản Java và Class File Version"
+    questions:
+      - index: 0
+        question: "Muốn javac chạy trên JDK mới nhưng chỉ dùng API Java 17, option nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "--release 17 kiểm soát cả API và class file target"
+            explanation: "Đúng vì `--release 17` đồng thời thiết lập mức ngôn ngữ `-source 17`, định dạng bytecode `-target 17` và giới hạn bộ API chuẩn về đúng tập hợp của Java 17."
+          - id: "B"
+            answer: "--target 17 kiểm soát API thư viện được javac nhìn thấy"
+            explanation: "Sai vì `-target` (`--target` không phải tùy chọn chuẩn thay `--release`) chỉ quy định phiên bản định dạng `.class` sinh ra, không chặn việc gọi API mới của JDK đang chạy."
+          - id: "C"
+            answer: "-source 17 tự khóa boot class path vào Java 17"
+            explanation: "Sai vì `-source 17` chỉ kiểm soát cú pháp ngôn ngữ bậc Java 17 chứ không tự thay boot classpath hay ẩn API của JDK hiện tại."
+          - id: "D"
+            answer: "-parameters 17 giới hạn API theo phiên bản release"
+            explanation: "Sai vì `-parameters` chỉ lưu tên tham số phương thức vào bytecode cho reflection, không nhận số phiên bản hay giới hạn API."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu chỉ dùng -source 11 -target 11 trên JDK mới, rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bytecode sinh ra mang major version của JDK mới đang chạy"
+            explanation: "Sai vì khi truyền `-target 11`, `javac` vẫn phát bytecode có major version 55 (tương ứng Java 11), không mang major version của JDK mới."
+          - id: "B"
+            answer: "Annotation processor bị vô hiệu hóa khi hạ target về 11"
+            explanation: "Sai vì các annotation processor vẫn hoạt động bình thường với `-source 11 -target 11` nếu tương thích với JDK chạy build."
+          - id: "C"
+            answer: "Mã nguồn dễ gọi nhầm API JDK mới mà runtime 11 không có"
+            explanation: "Đúng vì `-source 11 -target 11` vẫn biên dịch dựa trên thư viện chuẩn của JDK mới đang chạy; nếu gọi method thêm sau Java 11, build vẫn qua nhưng chạy trên JRE 11 sẽ lỗi `NoSuchMethodError`."
+          - id: "D"
+            answer: "Module path sẽ tự động bỏ qua các dependency JAR cũ"
+            explanation: "Sai vì `-source`/`-target` không vô hiệu hóa module path hay bỏ qua các dependency JAR cũ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Để ngăn dùng nhầm API mới khi target Java 11, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javac --release 11 thay vì chỉ source/target 11"
+            explanation: "Đúng vì `--release 11` buộc `javac` biên dịch đối chiếu với chữ ký API công khai của Java 11 thay vì thư viện chuẩn của JDK mới, giúp báo lỗi ngay lúc build nếu dùng API mới."
+          - id: "B"
+            answer: "javac -g:vars để ẩn các API chỉ có trên JDK mới"
+            explanation: "Sai vì `-g:vars` chỉ thêm bảng thông tin biến cục bộ để hỗ trợ debug, không kiểm soát khả năng nhìn thấy các API JDK."
+          - id: "C"
+            answer: "javac -d 11 để ghi compatibility metadata vào class"
+            explanation: "Sai vì `-d` chỉ định thư mục lưu file `.class` chứ không nhận số phiên bản `11` để ghi metadata tương thích."
+          - id: "D"
+            answer: "javac -parameters để Java reflection bỏ API mới"
+            explanation: "Sai vì `-parameters` chỉ lưu tên tham số vào thuộc tính `MethodParameters` trong `.class`, không liên quan tới kiểm tra API theo phiên bản."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Class file major version 61 được tạo cho phiên bản Java nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Java 17 tương ứng với class file major version 61"
+            explanation: "Đúng vì theo quy ước đánh số class file của JVM (tăng 1 mỗi bản Java, với Java 8 là 52), major version 61 tương ứng chính xác với Java 17."
+          - id: "B"
+            answer: "Java 11 tương ứng với class file major version 61"
+            explanation: "Sai vì Java 11 sử dụng class file major version 55, không phải 61."
+          - id: "C"
+            answer: "Java 8 tương ứng với class file major version 61"
+            explanation: "Sai vì Java 8 sử dụng class file major version 52, không phải 61."
+          - id: "D"
+            answer: "Java 21 tương ứng với class file major version 61"
+            explanation: "Sai vì Java 21 sử dụng class file major version 65, không phải 61."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Cấu trúc Bytecode, javap và tùy chọn chẩn đoán javac"
+    questions:
+      - index: 0
+        question: "Ở đầu file .class hợp lệ, magic number JVM là giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "0xDEADBEEF xác định định dạng Java class file"
+            explanation: "Sai vì `0xDEADBEEF` là giá trị đánh dấu thường dùng khi debug bộ nhớ, không phải định danh của Java class file."
+          - id: "B"
+            answer: "0xCAFEBABE xác định định dạng Java class file"
+            explanation: "Đúng vì đặc tả JVM quy định 4 byte đầu tiên (`u4 magic`) của mọi file `.class` hợp lệ phải là `0xCAFEBABE`."
+          - id: "C"
+            answer: "0xFEEDFACE xác định định dạng Java class file"
+            explanation: "Sai vì `0xFEEDFACE` là magic number của định dạng nhị phân Mach-O 32-bit, không phải Java `.class`."
+          - id: "D"
+            answer: "0x504B0304 xác định định dạng Java class file"
+            explanation: "Sai vì `0x504B0304` là chữ ký phần đầu (`PK`) của định dạng nén ZIP/JAR, không phải của một file `.class` đơn lẻ."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Tùy chọn javap nào trực tiếp disassemble bytecode instruction của method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javap -c hiển thị mã lệnh bytecode của từng method"
+            explanation: "Đúng vì `javap -c` giải mã (disassemble) các lệnh bytecode JVM trong từng phương thức của class."
+          - id: "B"
+            answer: "javap -p hiển thị danh sách annotation của từng method"
+            explanation: "Sai vì `javap -p` dùng để hiển thị cả các thành viên `private` (cùng `protected`, package-private và `public`), không chuyên để in annotation."
+          - id: "C"
+            answer: "javap -s hiển thị constant pool và access flags của class"
+            explanation: "Sai vì `javap -s` in chữ ký kiểu nội bộ của JVM (internal type signatures) chứ không in bảng constant pool hay toàn bộ access flags."
+          - id: "D"
+            answer: "javap -l dịch ngược bytecode thành mã nguồn Java đầy đủ"
+            explanation: "Sai vì `javap -l` chỉ hiển thị bảng ánh xạ số dòng (`LineNumberTable`) và biến cục bộ (`LocalVariableTable`), không dịch ngược bytecode thành mã nguồn Java."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để xem constant pool và thuộc tính chi tiết của class file, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javap -c cung cấp bảng constant pool và chữ ký method"
+            explanation: "Sai vì `javap -c` chỉ in mã lệnh bytecode của method, không in đầy đủ constant pool và chi tiết các attribute của class."
+          - id: "B"
+            answer: "javap -p bật chế độ tạo WSDL từ public method"
+            explanation: "Sai vì `javap -p` chỉ mở rộng phạm vi hiển thị sang các thành viên `private`, không có chức năng tạo WSDL."
+          - id: "C"
+            answer: "javap -v in thông tin chi tiết gồm constant pool và attribute"
+            explanation: "Đúng vì `javap -v` (verbose) xuất toàn bộ thông tin chi tiết của class file bao gồm phiên bản major/minor, access flags, constant pool, stack size và các attribute."
+          - id: "D"
+            answer: "javap -s chuyển đổi bytecode thành mã nguồn Java hoàn chỉnh"
+            explanation: "Sai vì `javap -s` chỉ in internal type signatures của trường và phương thức, còn `javap` không dịch ngược `.class` thành mã nguồn Java."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi dùng javac -g:none, thông tin gì thường bị lược bỏ trong class file?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thông tin JVM method descriptor để runtime gọi được method"
+            explanation: "Sai vì method descriptor là thành phần bắt buộc của cấu trúc `.class` để JVM xác định kiểu tham số và giá trị trả về khi gọi hàm, không thể lược bỏ."
+          - id: "B"
+            answer: "Metadata debug tùy chọn như line number và local variable"
+            explanation: "Đúng vì `-g:none` tắt việc ghi các thông tin debug không bắt buộc như `SourceFile`, `LineNumberTable` và `LocalVariableTable` vào `.class`."
+          - id: "C"
+            answer: "Thông tin constant pool dùng liên kết các symbolic reference"
+            explanation: "Sai vì constant pool chứa các hằng số và symbolic reference cần thiết cho việc nạp và liên kết class tại runtime nên luôn được giữ lại."
+          - id: "D"
+            answer: "Các access flag cần để xác minh visibility của class"
+            explanation: "Sai vì access flags (`public`, `final`, `abstract`...) là metadata cốt lõi để JVM kiểm tra quyền truy cập và tính hợp lệ của class."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn reflection lấy tên parameter thực thay vì arg0 khi biên dịch, option nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javac -g:none bắt buộc reflection đọc tên tham số source"
+            explanation: "Sai vì `-g:none` loại bỏ cả bảng biến cục bộ lẫn thông tin debug, hoàn toàn không giúp reflection lấy tên tham số phương thức."
+          - id: "B"
+            answer: "javac -Xlint:all bật runtime lookup tên method parameter"
+            explanation: "Sai vì `-Xlint:all` chỉ bật toàn bộ cảnh báo chẩn đoán của `javac` lúc biên dịch, không nhúng thêm tên tham số vào `.class`."
+          - id: "C"
+            answer: "javac -Werror tự bổ sung metadata tham số còn thiếu"
+            explanation: "Sai vì `-Werror` chỉ biến warning thành lỗi làm dừng build, không tạo metadata cho reflection."
+          - id: "D"
+            answer: "javac -parameters ghi tên tham số method vào metadata"
+            explanation: "Đúng vì `-parameters` yêu cầu `javac` sinh thuộc tính `MethodParameters` trong `.class`, cho phép `Parameter.getName()` trả về tên tham số thật khi chạy."
+        correctAnswerId: "D"
+      - index: 5
+        question: "javac -Xlint thường có tác dụng gì trong chẩn đoán build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật thêm cảnh báo của compiler theo nhóm được chọn"
+            explanation: "Đúng vì `-Xlint` (như `-Xlint:all`, `-Xlint:unchecked`, `-Xlint:deprecation`) bật các cảnh báo bổ sung giúp phát hiện sớm rủi ro như unchecked cast hay dùng API lỗi thời."
+          - id: "B"
+            answer: "Biến các warning thành compile error tương tự -Werror"
+            explanation: "Sai vì `-Xlint` chỉ phát sinh cảnh báo; để biến cảnh báo thành lỗi bắt buộc phải kết hợp thêm tùy chọn `-Werror`."
+          - id: "C"
+            answer: "Giới hạn xuất file class cho các kiểu có annotation runtime"
+            explanation: "Sai vì `-Xlint` không lọc hay giới hạn việc sinh file `.class` theo annotation retention."
+          - id: "D"
+            answer: "Tắt annotation processing nhưng vẫn sinh bytecode"
+            explanation: "Sai vì `-Xlint` không tắt annotation processing (tùy chọn tắt processor là `-proc:none`)."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Với javac -Werror, điều nào xảy ra khi có warning?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Warning được bỏ qua vì chỉ error mới chặn compilation"
+            explanation: "Sai vì mục đích của `-Werror` là không cho phép bỏ qua warning mà coi chúng như lỗi nghiêm trọng."
+          - id: "B"
+            answer: "Warning được sửa tự động bằng code formatter của javac"
+            explanation: "Sai vì `javac` là trình biên dịch, không tự động chỉnh sửa hay format lại mã nguồn khi gặp warning."
+          - id: "C"
+            answer: "Warning chỉ xuất ra khi chạy class bằng Java runtime"
+            explanation: "Sai vì warning của `javac` là thông báo tại thời điểm biên dịch (compile-time), không trì hoãn tới lúc chạy trên JVM."
+          - id: "D"
+            answer: "Warning khiến quá trình biên dịch kết thúc với trạng thái lỗi"
+            explanation: "Đúng vì `-Werror` nâng mức các cảnh báo của trình biên dịch thành lỗi, khiến quá trình biên dịch thất bại nếu phát sinh bất kỳ warning nào."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi source lưu UTF-8 nhưng máy build dùng charset khác, option nào nên chỉ định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javac -classpath UTF-8 để đổi encoding của JAR class"
+            explanation: "Sai vì `-classpath` dùng để chỉ đường dẫn tìm các file class và JAR thư viện, không nhận tên bảng mã ký tự."
+          - id: "B"
+            answer: "javac -g UTF-8 để chỉ định charset debug metadata"
+            explanation: "Sai vì `-g` điều khiển thông tin debug ghi vào `.class` (như `lines`, `vars`, `source`), không dùng để chọn encoding đọc file nguồn."
+          - id: "C"
+            answer: "javac -encoding UTF-8 để đọc source đúng bảng mã"
+            explanation: "Đúng vì `-encoding UTF-8` ép `javac` giải mã nội dung file `.java` theo chuẩn UTF-8 thay vì phụ thuộc vào charset mặc định của hệ điều hành."
+          - id: "D"
+            answer: "javac -d UTF-8 để đặt charset cho output directory"
+            explanation: "Sai vì `-d` quy định thư mục đầu ra cho các file `.class`, không thiết lập charset."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Annotation Processing và RetentionPolicy"
+    questions:
+      - index: 0
+        question: "Annotation processor theo chuẩn Java thường xử lý thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi ClassLoader khởi tạo lần đầu một object đã chạy"
+            explanation: "Sai vì annotation processor chạy trước khi có file `.class` để nạp lớp và khởi tạo object trong JVM."
+          - id: "B"
+            answer: "Sau khi JarSigner hoàn tất ký artifact JAR"
+            explanation: "Sai vì ký JAR bằng `jarsigner` là bước đóng gói/bảo mật sau khi mã nguồn đã biên dịch xong thành `.class`."
+          - id: "C"
+            answer: "Trong lúc trình biên dịch javac xử lý mã nguồn Java"
+            explanation: "Đúng vì cơ chế JSR 269 (Pluggable Annotation Processing) chạy bên trong `javac` ngay lúc biên dịch để kiểm tra annotation hoặc sinh thêm mã nguồn/tài nguyên."
+          - id: "D"
+            answer: "Khi JIT biên dịch hot method tại thời điểm runtime"
+            explanation: "Sai vì JIT compiler tối ưu bytecode sang mã máy khi ứng dụng đang chạy, hoàn toàn không thực thi annotation processor."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Để chỉ định tên các processor được javac gọi, tùy chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javac -parameters nêu processor class dùng cho reflection"
+            explanation: "Sai vì `-parameters` dùng để lưu tên tham số method vào `.class` cho reflection, không chỉ định processor class."
+          - id: "B"
+            answer: "javac -processor nêu processor class muốn thực thi"
+            explanation: "Đúng vì `-processor <class1>,<class2>,...` liệt kê tường minh tên đầy đủ các lớp annotation processor mà `javac` sẽ gọi thay vì chỉ dựa vào cơ chế tự phát hiện."
+          - id: "C"
+            answer: "javac -Xlint nêu processor class cần bật warning"
+            explanation: "Sai vì `-Xlint` bật các nhóm cảnh báo biên dịch chứ không khai báo lớp processor."
+          - id: "D"
+            answer: "javac -encoding nêu class đọc annotation metadata"
+            explanation: "Sai vì `-encoding` chỉ định bảng mã đọc file nguồn `.java`, không liên quan đến lớp annotation processor."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Để javac tìm annotation processor trong JAR riêng, dùng đường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "--processor-path chỉ định đường dẫn tìm JAR processor"
+            explanation: "Đúng vì `--processor-path` (hoặc `-processorpath`) tách riêng đường dẫn tìm các JAR chứa annotation processor khỏi classpath biên dịch thông thường của ứng dụng."
+          - id: "B"
+            answer: "--module-source-path khai vị trí bytecode processor JAR"
+            explanation: "Sai vì `--module-source-path` chỉ định thư mục chứa mã nguồn của các module cần biên dịch, không dùng để tìm JAR processor."
+          - id: "C"
+            answer: "--release chỉ định JAR dùng làm annotation processor"
+            explanation: "Sai vì `--release` chỉ định phiên bản Java mục tiêu của biên dịch, không trỏ tới JAR processor."
+          - id: "D"
+            answer: "--add-exports tự tìm processor từ các module của JDK"
+            explanation: "Sai vì `--add-exports` dùng để mở tạm thời package nội bộ của một module cho module khác, không tìm annotation processor từ JDK."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Muốn chạy annotation processor mà không tạo class output cho source, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javac -proc:none chỉ chạy processor và bỏ code generation"
+            explanation: "Sai vì `-proc:none` làm ngược lại: tắt hoàn toàn việc chạy annotation processor và chỉ biên dịch mã nguồn bình thường."
+          - id: "B"
+            answer: "javac -g:none tắt sinh .class nhưng vẫn chạy processors"
+            explanation: "Sai vì `-g:none` chỉ loại bỏ thông tin debug khỏi file `.class` chứ vẫn biên dịch và xuất `.class` bình thường."
+          - id: "C"
+            answer: "javac -Werror chuyển processor output sang file nguồn"
+            explanation: "Sai vì `-Werror` biến warning thành compile error, không điều khiển chế độ chạy processor hay xuất `.class`."
+          - id: "D"
+            answer: "javac -proc:only thực hiện riêng annotation processing"
+            explanation: "Đúng vì `-proc:only` yêu cầu `javac` chỉ thực thi các vòng annotation processing (kể cả việc processor tạo file mới qua `Filer`) rồi dừng mà không biên dịch sinh `.class`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Processor.process trả true cho annotation mà nó nhận xử lý có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Processor bảo đảm không còn round processing nào tiếp theo"
+            explanation: "Sai vì nếu trong round hiện tại processor vừa sinh ra file nguồn mới bằng `Filer`, compiler vẫn mở round tiếp theo bất kể giá trị trả về của `process`."
+          - id: "B"
+            answer: "Processor khẳng định đã tạo ít nhất một valid class file"
+            explanation: "Sai vì giá trị `boolean` trả về không phản ánh việc đã tạo được file `.class` hợp lệ hay chưa."
+          - id: "C"
+            answer: "Processor ngăn compiler phát mọi warning ở round hiện tại"
+            explanation: "Sai vì trả `true` không tắt các cảnh báo của trình biên dịch trong round đó."
+          - id: "D"
+            answer: "Processor claim các annotation type tương ứng trong round"
+            explanation: "Đúng vì theo hợp đồng của `Processor.process`, trả `true` nghĩa là processor đã tiếp nhận (claim) các annotation type được truyền vào để các processor sau không xử lý lại chúng ở round đó."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Filer.createSourceFile được annotation processor dùng cho việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo Java source mới để javac có thể xử lý round tiếp theo"
+            explanation: "Đúng vì `Filer.createSourceFile` mở một file `.java` mới do compiler quản lý; nội dung vừa sinh sẽ được `javac` đưa vào vòng phân tích và biên dịch kế tiếp."
+          - id: "B"
+            answer: "Chỉnh trực tiếp method body của file Java source gốc"
+            explanation: "Sai vì API `Filer` chuẩn không cho phép chỉnh sửa trực tiếp AST hay thân method của file nguồn `.java` gốc."
+          - id: "C"
+            answer: "Tạo module descriptor bằng cách sửa file JAR đang có"
+            explanation: "Sai vì `Filer` tạo file nguồn, file class hoặc tài nguyên mới cho đầu ra biên dịch hiện tại, không chỉnh sửa file JAR sẵn có."
+          - id: "D"
+            answer: "Ghi đè class file của JDK bằng code processor tự sinh"
+            explanation: "Sai vì processor không thể và không dùng `Filer.createSourceFile` để ghi đè các class chuẩn của JDK."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Tại sao compiler có thể cần nhiều round annotation processing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi annotation buộc javac khởi động lại tiến trình biên dịch"
+            explanation: "Sai vì các round diễn ra nối tiếp ngay trong một tiến trình biên dịch của `javac`, không khởi động lại tiến trình hay JVM cho mỗi annotation."
+          - id: "B"
+            answer: "Source mới sinh có thể cần processing round tiếp"
+            explanation: "Đúng vì các file nguồn mới do processor sinh ra trong một round có thể lại chứa annotation, nên `javac` phải chạy round tiếp theo cho đến khi không còn mã nguồn mới nào phát sinh."
+          - id: "C"
+            answer: "Mỗi round được dành cho một dependency JAR trong classpath"
+            explanation: "Sai vì round không chia theo từng dependency JAR trong classpath mà dựa trên chu kỳ sinh file nguồn mới."
+          - id: "D"
+            answer: "Mỗi round thực hiện tối ưu JVM bytecode cho method ở runtime"
+            explanation: "Sai vì các round annotation processing xảy ra tại compile-time để phân tích và sinh mã, không phải để tối ưu bytecode lúc runtime."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Nếu một processor tạo lặp cùng đường dẫn source trong một compilation, thường gặp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ClassCastException vì source file được xem là Java class"
+            explanation: "Sai vì `ClassCastException` là lỗi ép kiểu đối tượng tại runtime, không phải ngoại lệ do tạo trùng file trong `Filer`."
+          - id: "B"
+            answer: "NoSuchMethodError khi classloader tìm processor method"
+            explanation: "Sai vì `NoSuchMethodError` xảy ra khi không tìm thấy chữ ký phương thức lúc chạy, không liên quan đến ghi trùng file nguồn."
+          - id: "C"
+            answer: "FilerException khi cố tạo một file trùng đã tạo trước đó"
+            explanation: "Đúng vì `Filer` nghiêm cấm ghi đè hoặc tạo lặp cùng một tệp trong một lần biên dịch và sẽ ném `javax.annotation.processing.FilerException`."
+          - id: "D"
+            answer: "UnsupportedClassVersionError do JAR thiếu manifest version"
+            explanation: "Sai vì `UnsupportedClassVersionError` xảy ra khi JVM cố nạp `.class` biên dịch cho phiên bản Java cao hơn, không phải lỗi tạo trùng file nguồn."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Annotation với RetentionPolicy.SOURCE thường tồn tại tới lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được lưu trong .class để reflection đọc được khi runtime"
+            explanation: "Sai vì annotation dùng `RetentionPolicy.SOURCE` bị trình biên dịch loại bỏ khi sinh `.class`, nên reflection lúc runtime không thể thấy được."
+          - id: "B"
+            answer: "Được giữ trong class file nhưng runtime không thể đọc"
+            explanation: "Sai vì hành vi giữ trong `.class` nhưng ẩn với reflection tại runtime thuộc về `RetentionPolicy.CLASS`, không phải `SOURCE`."
+          - id: "C"
+            answer: "Chỉ phục vụ compilation, không được lưu trong .class"
+            explanation: "Đúng vì `RetentionPolicy.SOURCE` chỉ giữ annotation trong mã nguồn để phục vụ kiểm tra cú pháp hoặc annotation processing lúc biên dịch và không ghi vào file `.class`."
+          - id: "D"
+            answer: "Được đưa vào module-info.class với retention runtime"
+            explanation: "Sai vì `RetentionPolicy.SOURCE` không được ghi vào `module-info.class` hay bất kỳ class file nào với mức runtime."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Muốn reflection đọc annotation từ class ở runtime, nên khai retention nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RetentionPolicy.CLASS vì runtime reflection luôn thấy nó"
+            explanation: "Sai vì `RetentionPolicy.CLASS` tuy ghi annotation vào file `.class` nhưng JVM không giữ sẵn để truy xuất qua API reflection lúc chạy."
+          - id: "B"
+            answer: "RetentionPolicy.RUNTIME để annotation còn tồn tại khi chạy"
+            explanation: "Đúng vì chỉ `RetentionPolicy.RUNTIME` mới yêu cầu compiler ghi annotation vào thuộc tính `RuntimeVisibleAnnotations` để JVM giữ lại và cung cấp qua reflection khi chạy."
+          - id: "C"
+            answer: "RetentionPolicy.SOURCE vì javac tự sinh runtime proxy"
+            explanation: "Sai vì `RetentionPolicy.SOURCE` bị loại bỏ hoàn toàn trước khi sinh `.class`, `javac` không sinh proxy nào để giữ lại lúc chạy."
+          - id: "D"
+            answer: "Không gắn @Retention để JVM mặc định giữ lúc chạy"
+            explanation: "Sai vì nếu không gắn `@Retention`, giá trị mặc định của Java là `RetentionPolicy.CLASS` chứ không phải `RUNTIME`, nên reflection vẫn không đọc được."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "JavaCompiler API và biên dịch trong bộ nhớ"
+    questions:
+      - index: 0
+        question: "Trong JDK có công cụ biên dịch, lấy JavaCompiler qua API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ClassLoader.getSystemClassLoader() trực tiếp trả compiler"
+            explanation: "Sai vì `ClassLoader.getSystemClassLoader()` trả về system `ClassLoader` để nạp lớp, không cung cấp đối tượng `JavaCompiler`."
+          - id: "B"
+            answer: "ToolProvider.getSystemJavaCompiler() lấy compiler hệ thống"
+            explanation: "Đúng vì `javax.tools.ToolProvider.getSystemJavaCompiler()` là điểm vào chuẩn để lấy instance `JavaCompiler` do JDK cung cấp."
+          - id: "C"
+            answer: "DiagnosticCollector.getJavaCompiler() tạo compiler object"
+            explanation: "Sai vì `DiagnosticCollector` chỉ là listener thu thập thông báo lỗi/cảnh báo biên dịch và không có phương thức tạo compiler."
+          - id: "D"
+            answer: "StandardJavaFileManager.getSystemCompiler() tạo compiler"
+            explanation: "Sai vì `StandardJavaFileManager` được lấy từ chính đối tượng `JavaCompiler` (qua `getStandardFileManager`) để quản lý file, không phải ngược lại."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nếu runtime image không kèm jdk.compiler, ToolProvider.getSystemJavaCompiler() có thể trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Instance JavaCompiler tự tạo bằng JIT compiler trong JVM"
+            explanation: "Sai vì JIT compiler của JVM chỉ dịch bytecode sang mã máy native chứ không thể thay thế `javac` để biên dịch mã nguồn `.java`."
+          - id: "B"
+            answer: "DiagnosticCollector tự thay thế khi thiếu compiler module"
+            explanation: "Sai vì `DiagnosticCollector` là lớp chứa thông điệp chẩn đoán, không thể làm giá trị thay thế cho `JavaCompiler`."
+          - id: "C"
+            answer: "Giá trị null khi không tìm thấy system JavaCompiler"
+            explanation: "Đúng vì theo đặc tả `ToolProvider.getSystemJavaCompiler()`, nếu môi trường chạy (như JRE hoặc custom `jlink` image) không có module `jdk.compiler` thì phương thức trả về `null`."
+          - id: "D"
+            answer: "JavaCompiler mặc định chỉ hỗ trợ Java source trên network"
+            explanation: "Sai vì thiếu `jdk.compiler` đồng nghĩa không có implementation compiler hệ thống, không có compiler mặc định biên dịch qua mạng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi muốn đưa source code dạng chuỗi vào JavaCompiler API, giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DiagnosticCollector chứa source rồi đưa thẳng cho ClassLoader"
+            explanation: "Sai vì `DiagnosticCollector` dùng để nhận thông báo biên dịch chứ không chứa mã nguồn đầu vào hay truyền thẳng cho `ClassLoader`."
+          - id: "B"
+            answer: "SimpleJavaFileObject biểu diễn nội dung source trong bộ nhớ"
+            explanation: "Đúng vì kế thừa `SimpleJavaFileObject` (với `Kind.SOURCE`) và ghi đè `getCharContent` giúp trả về chuỗi mã nguồn trực tiếp từ RAM mà không cần ghi file `.java` ra đĩa."
+          - id: "C"
+            answer: "ClassFileTransformer nhận source Java chưa parse để compile"
+            explanation: "Sai vì `ClassFileTransformer` thuộc `java.lang.instrument` dùng để biến đổi mảng byte `.class` khi JVM nạp lớp, không nhận mã nguồn Java chưa biên dịch."
+          - id: "D"
+            answer: "JavaFileManager.getClassLoader sinh source từ file .class"
+            explanation: "Sai vì `JavaFileManager.getClassLoader` trả về `ClassLoader` cho một location đã cấu hình, không chuyển đổi `.class` thành mã nguồn đầu vào."
+        correctAnswerId: "B"
+      - index: 3
+        question: "JavaCompiler.getTask dùng để tạo compilation task từ những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách loaded Class<?> và bytecode do ClassLoader phát"
+            explanation: "Sai vì `CompilationTask` nhận mã nguồn (dạng `JavaFileObject`) để biên dịch thành `.class`, không nhận các `Class<?>` đã nạp vào JVM."
+          - id: "B"
+            answer: "Danh sách stack frame cùng đối số của main method"
+            explanation: "Sai vì tham số của `getTask` mô tả cấu hình biên dịch chứ không nhận stack frame hay đối số hàm `main`."
+          - id: "C"
+            answer: "Tập Java module đã nạp và JVM runtime instrumentation"
+            explanation: "Sai vì `getTask` cấu hình quá trình biên dịch của `javac`, không lấy tập module đã nạp hay runtime instrumentation của JVM."
+          - id: "D"
+            answer: "File manager, diagnostic listener, options và JavaFileObject"
+            explanation: "Đúng vì `JavaCompiler.getTask` nhận `Writer` xuất thông báo, `JavaFileManager`, `DiagnosticListener`, danh sách compiler `options`, các lớp xử lý annotation và tập `JavaFileObject` chứa mã nguồn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Sau khi gọi CompilationTask.call(), kết quả thông thường cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Boolean thể hiện task biên dịch thành công hay thất bại"
+            explanation: "Đúng vì `CompilationTask.call()` trả về `Boolean`: `true` nếu toàn bộ các đơn vị biên dịch hoàn tất không có lỗi biên dịch và `false` nếu thất bại."
+          - id: "B"
+            answer: "Class<?> của các lớp vừa được nạp vào JVM hiện tại"
+            explanation: "Sai vì `CompilationTask` chỉ thực hiện biên dịch ra bytecode chứ không tự động nạp lớp vào JVM hay trả về `Class<?>`."
+          - id: "C"
+            answer: "ByteBuffer chứa mã bytecode của chương trình"
+            explanation: "Sai vì dữ liệu bytecode được ghi thông qua `JavaFileManager`/`JavaFileObject`, còn `call()` chỉ trả về cờ `Boolean` báo thành công hay không."
+          - id: "D"
+            answer: "Danh sách diagnostic đã phân loại theo số error"
+            explanation: "Sai vì các thông điệp diagnostic được đẩy qua `DiagnosticListener` (như `DiagnosticCollector`), không phải giá trị trả về của `call()`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "StandardJavaFileManager thường xử lý phần nào trong JavaCompiler API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi source và .class hoàn toàn trong RAM theo mặc định"
+            explanation: "Sai vì `StandardJavaFileManager` mặc định thao tác với tệp trên đĩa (filesystem); muốn giữ mọi thứ trong RAM cần tùy biến `JavaFileManager` và `JavaFileObject`."
+          - id: "B"
+            answer: "Quản lý vòng đời custom ClassLoader để chạy code mới"
+            explanation: "Sai vì quản lý vòng đời hay nạp lớp thực thi từ bytecode trong RAM do custom `ClassLoader` đảm nhiệm, không phải `StandardJavaFileManager`."
+          - id: "C"
+            answer: "Ánh xạ Java annotation sang JVM invokedynamic instruction"
+            explanation: "Sai vì việc sinh lệnh `invokedynamic` hay xử lý annotation do nội bộ các pha của `javac` thực hiện, không thuộc trách nhiệm của `StandardJavaFileManager`."
+          - id: "D"
+            answer: "Đọc và ghi Java file trên hệ thống tệp tin thông thường"
+            explanation: "Đúng vì `StandardJavaFileManager` là cài đặt chuẩn giúp chuyển đổi giữa `File`/`Path` trên hệ thống tệp tin thông thường và các `JavaFileObject` cho compiler đọc/ghi."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để giữ output .class trong bộ nhớ, cách mở rộng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng SimpleJavaFileObject làm input để giữ luôn cả output"
+            explanation: "Sai vì `SimpleJavaFileObject` đầu vào chỉ cung cấp mã nguồn; compiler vẫn yêu cầu `JavaFileManager.getJavaFileForOutput` tạo `JavaFileObject` riêng cho file `.class` đầu ra."
+          - id: "B"
+            answer: "Thêm tùy chọn -d vào task trỏ tới một vùng nhớ JVM"
+            explanation: "Sai vì tùy chọn `-d` của `StandardJavaFileManager` mong đợi một đường dẫn thư mục trên hệ thống tệp, không nhận địa chỉ vùng nhớ JVM."
+          - id: "C"
+            answer: "Dùng DiagnosticCollector làm buffer lưu class output"
+            explanation: "Sai vì `DiagnosticCollector` chỉ thu thập lỗi và cảnh báo (`Diagnostic`), không nhận luồng byte của file `.class`."
+          - id: "D"
+            answer: "Tùy biến JavaFileManager trả JavaFileObject ghi vào RAM"
+            explanation: "Đúng vì cần bọc hoặc mở rộng `ForwardingJavaFileManager` (hoặc `JavaFileManager`) và ghi đè `getJavaFileForOutput` để trả về `JavaFileObject` ghi bytecode vào `ByteArrayOutputStream` trong RAM."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Để thực thi class vừa compile thành công trong RAM, còn thiếu bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi lại CompilationTask.call() để khởi tạo main class"
+            explanation: "Sai vì `CompilationTask.call()` chỉ chạy một lần cho mỗi task biên dịch để tạo bytecode, không nạp lớp hay tạo instance của `main` class."
+          - id: "B"
+            answer: "Dùng ClassLoader phù hợp định nghĩa class từ bytecode"
+            explanation: "Đúng vì sau khi có mảng byte `.class` trong RAM, cần một `ClassLoader` tùy biến gọi `defineClass` để chuyển mảng byte thành đối tượng `Class<?>` trước khi khởi tạo hoặc gọi hàm qua reflection."
+          - id: "C"
+            answer: "Đưa class mới qua DiagnosticCollector vào boot classpath"
+            explanation: "Sai vì `DiagnosticCollector` không liên quan tới việc nạp lớp và không đưa class vào boot classpath."
+          - id: "D"
+            answer: "Yêu cầu JavaFileObject chạy constructor của class mới"
+            explanation: "Sai vì `JavaFileObject` chỉ là lớp trừu tượng biểu diễn nguồn hoặc đích dữ liệu file, không có khả năng nạp lớp hay gọi constructor."
+        correctAnswerId: "B"
+  - groupID: 7
+    groupName: "Chẩn đoán lỗi biên dịch và phân tích dependency"
+    questions:
+      - index: 0
+        question: "DiagnosticCollector trong API biên dịch dùng để thu thập thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thông báo gồm lỗi, warning và vị trí trong source"
+            explanation: "Đúng vì `DiagnosticCollector` cài đặt `DiagnosticListener` để lưu lại danh sách các đối tượng `Diagnostic` gồm mức độ (error/warning/note), thông điệp, số dòng và vị trí cột trong mã nguồn."
+          - id: "B"
+            answer: "Class bytecode đã được ghi bằng JavaFileManager"
+            explanation: "Sai vì bytecode `.class` được xuất qua `JavaFileObject` do `JavaFileManager` quản lý, không đi qua `DiagnosticCollector`."
+          - id: "C"
+            answer: "Danh sách type mà ClassLoader đã liên kết runtime"
+            explanation: "Sai vì `DiagnosticCollector` chỉ thu thập thông báo từ pha biên dịch, không theo dõi các type được `ClassLoader` liên kết ở runtime."
+          - id: "D"
+            answer: "Đồ thị phụ thuộc module được tạo bằng jdeps"
+            explanation: "Sai vì đồ thị phụ thuộc module là kết quả phân tích bytecode của công cụ dòng lệnh `jdeps`, không phải dữ liệu của `DiagnosticCollector`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu CompilationTask.call() trả false nhưng không thấy nhiều output, bước chẩn đoán nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy javap -c trên một class file chưa được sinh"
+            explanation: "Sai vì khi biên dịch thất bại (`false`), file `.class` đích thường chưa được tạo nên không thể dùng `javap -c` để kiểm tra."
+          - id: "B"
+            answer: "Tăng heap rồi bỏ qua kết quả false của CompilationTask"
+            explanation: "Sai vì kết quả `false` báo hiệu lỗi biên dịch (cú pháp, kiểu, classpath...) chứ không phải thiếu heap để có thể bỏ qua."
+          - id: "C"
+            answer: "Đọc DiagnosticCollector để xem lỗi và vị trí được ghi"
+            explanation: "Đúng vì khi truyền `DiagnosticCollector` vào `getTask`, các thông điệp lỗi được gom vào collector thay vì in ra console mặc định, nên cần duyệt `getDiagnostics()` để xem chi tiết lỗi và vị trí."
+          - id: "D"
+            answer: "Đặt -parameters để tự giải quyết lỗi cú pháp Java"
+            explanation: "Sai vì `-parameters` chỉ lưu tên tham số phương thức vào `.class`, không tự sửa lỗi cú pháp hay in chẩn đoán lỗi biên dịch."
+        correctAnswerId: "C"
+      - index: 2
+        question: "JVM ném UnsupportedClassVersionError khi load .class thường do đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Source có import thiếu trong giai đoạn compile thành công"
+            explanation: "Sai vì thiếu `import` khiến mã nguồn không thể biên dịch thành `.class`, không dẫn tới lỗi sai phiên bản `.class` lúc chạy."
+          - id: "B"
+            answer: "Class được compile cho Java mới hơn JVM đang chạy"
+            explanation: "Đúng vì mỗi phiên bản JVM chỉ hỗ trợ tới một class file major version tối đa; nếu `.class` được biên dịch ở bản Java mới hơn (chẳng hạn JDK 21 chạy trên JRE 17), JVM sẽ ném `UnsupportedClassVersionError`."
+          - id: "C"
+            answer: "Compiler đã bật -Xlint nhưng gặp warning chưa xử lý"
+            explanation: "Sai vì `-Xlint` chỉ tạo cảnh báo lúc biên dịch và không làm thay đổi major version trong header của `.class`."
+          - id: "D"
+            answer: "Classpath chứa hai tên package giống nhau khi parse"
+            explanation: "Sai vì việc có hai package trùng tên trên classpath không gây ra lỗi không tương thích class file version."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi javac báo package ... does not exist, hướng chẩn đoán nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra option -g để bật debug local variable table"
+            explanation: "Sai vì tùy chọn `-g` chỉ quyết định việc ghi metadata debug vào `.class`, không ảnh hưởng tới đường dẫn tìm kiếm package thư viện."
+          - id: "B"
+            answer: "Kiểm tra class file major version của class hiện tại"
+            explanation: "Sai vì lỗi không tìm thấy package nghĩa là `javac` chưa định vị được class/module tương ứng; nếu không tương thích version `.class` sẽ báo lỗi khác chứ không phải `package ... does not exist`."
+          - id: "C"
+            answer: "Kiểm tra module path, classpath và JAR dependency"
+            explanation: "Đúng vì lỗi `package ... does not exist` thường xuất phát từ việc thiếu thư viện JAR trên `-classpath`, thiếu module trên `--module-path` hoặc quên khai báo `requires` trong `module-info.java`."
+          - id: "D"
+            answer: "Kiểm tra JIT compiler đang nạp package từ RAM"
+            explanation: "Sai vì `javac` tìm phụ thuộc từ mã nguồn, classpath và module path trên hệ thống biên dịch, không nạp package từ JIT compiler runtime."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nếu incremental build dùng class cũ sau khi đổi interface, kiểm tra nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật -g:none để JIT lấy lại interface từ source mới"
+            explanation: "Sai vì `-g:none` chỉ bỏ thông tin debug trong `.class` và JIT không biên dịch lại mã nguồn thành `.class` mới."
+          - id: "B"
+            answer: "Chạy javap -c trên các artifact cũ mà không biên dịch lại"
+            explanation: "Sai vì chỉ chạy `javap -c` trên artifact cũ không cập nhật lại các class phụ thuộc đã bị lỗi thời (stale) do thay đổi interface."
+          - id: "C"
+            answer: "Clean rebuild, soát cache và dependency graph"
+            explanation: "Đúng vì khi đổi chữ ký interface mà build gia tăng (incremental build) không nhận diện hết các lớp phụ thuộc, file `.class` cũ bị giữ lại từ cache; thực hiện clean rebuild và kiểm tra dependency graph giúp biên dịch lại đồng bộ toàn bộ."
+          - id: "D"
+            answer: "Tăng bộ nhớ heap cho javac để tự làm mới class bị stale"
+            explanation: "Sai vì tăng heap cho `javac` chỉ giúp tránh thiếu bộ nhớ khi biên dịch dự án lớn, không tự phát hiện hay xóa các `.class` cũ bị stale trong thư mục build."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Sau khi biên dịch, công cụ jdeps có thể hỗ trợ phân tích điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cú pháp source Java trước khi javac chạy parser"
+            explanation: "Sai vì `jdeps` phân tích các file `.class` và `.jar` đã biên dịch, không kiểm tra cú pháp mã nguồn `.java` trước bước parser của `javac`."
+          - id: "B"
+            answer: "Các lỗi definite assignment trong Java source mới"
+            explanation: "Sai vì kiểm tra definite assignment là phân tích luồng dữ liệu của `javac` trên mã nguồn mới, `jdeps` không thực hiện bước này."
+          - id: "C"
+            answer: "Các vòng annotation processing đang chờ compile"
+            explanation: "Sai vì `jdeps` chạy trên artifact bytecode sau biên dịch, không theo dõi các vòng annotation processing đang chờ trong `javac`."
+          - id: "D"
+            answer: "Các phụ thuộc package và module từ bytecode"
+            explanation: "Đúng vì `jdeps` đọc metadata và constant pool trong bytecode `.class`/JAR để thống kê phụ thuộc ở cấp package và module, bao gồm phát hiện dùng JDK internal API."
+        correctAnswerId: "D"

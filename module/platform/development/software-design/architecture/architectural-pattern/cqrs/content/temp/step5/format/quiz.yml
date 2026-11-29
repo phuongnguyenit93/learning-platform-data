@@ -1,0 +1,442 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý tách mô hình Command/Query và eventual consistency"
+    questions:
+      - index: 0
+        question: "Ý tưởng cốt lõi của CQRS trong thiết kế hệ thống là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cho phép đọc dữ liệu trực tiếp từ một bảng nghiệp vụ"
+            explanation: "Sai. CQRS thường tạo các mô hình đọc riêng biệt (denormalized views) thay vì ép mọi truy vấn đọc trực tiếp từ một bảng nghiệp vụ duy nhất."
+          - id: "B"
+            answer: "Gộp mọi thao tác đọc ghi vào một interface duy nhất"
+            explanation: "Sai. Gộp mọi thao tác đọc ghi vào một mô hình/interface duy nhất là mô hình CRUD truyền thống, trái ngược với CQRS."
+          - id: "C"
+            answer: "Tách mô hình lệnh ghi và mô hình truy vấn đọc riêng"
+            explanation: "Đúng. CQRS (Command Query Responsibility Segregation) tách biệt mô hình xử lý lệnh thay đổi trạng thái (Command) khỏi mô hình truy vấn dữ liệu (Query)."
+          - id: "D"
+            answer: "Buộc mỗi lệnh nghiệp vụ phải tạo một bản sao database"
+            explanation: "Sai. Một command thay đổi trạng thái nghiệp vụ chứ không tạo bản sao toàn bộ database cho mỗi lần thực thi."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Command trong CQRS thường biểu diễn loại yêu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ý định thay đổi trạng thái theo quy tắc nghiệp vụ"
+            explanation: "Đúng. Command đại diện cho một hành động mang ngữ nghĩa nghiệp vụ (như PlaceOrder, ApprovePayment) nhằm kiểm tra quy tắc miền và cập nhật trạng thái."
+          - id: "B"
+            answer: "Yêu cầu đọc danh sách mà không thay đổi trạng thái"
+            explanation: "Sai. Yêu cầu đọc danh sách không thay đổi trạng thái là vai trò của Query, không phải Command."
+          - id: "C"
+            answer: "Yêu cầu tải toàn bộ projection vào RAM của server"
+            explanation: "Sai. Tải toàn bộ projection vào RAM không phải định nghĩa của Command nghiệp vụ."
+          - id: "D"
+            answer: "Yêu cầu tạo index mới cho kho dữ liệu truy vấn"
+            explanation: "Sai. Tạo index mới là tác vụ quản trị cơ sở dữ liệu (DDL), không phải Command miền trong CQRS."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Query trong CQRS thông thường nên có đặc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo ra event ghi mới cho mọi lần khách hàng đọc"
+            explanation: "Sai. Query tuân theo nguyên tắc không gây tác dụng phụ (side-effect free) nên không phát sinh event ghi mới mỗi lần đọc."
+          - id: "B"
+            answer: "Trả dữ liệu có sẵn, không làm thay đổi trạng thái miền"
+            explanation: "Đúng. Query chỉ đọc dữ liệu từ read model đã chuẩn bị sẵn và tuyệt đối không làm thay đổi trạng thái nghiệp vụ miền."
+          - id: "C"
+            answer: "Tự đồng bộ tất cả aggregate trước khi trả dữ liệu"
+            explanation: "Sai. Truy vấn không ép đồng bộ tất cả aggregate trước khi trả kết quả vì sẽ phá vỡ lợi thế tách biệt hiệu năng của read model."
+          - id: "D"
+            answer: "Bắt buộc chạy cùng transaction với lệnh ghi gần nhất"
+            explanation: "Sai. Query thường đọc từ read model độc lập và không bị buộc chạy chung transaction với lệnh ghi."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Đối với trang tổng hợp đơn hàng, read model có thể tối ưu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc query luôn đọc từng aggregate và join ở client"
+            explanation: "Sai. Bắt client gọi đọc từng aggregate rồi tự join sẽ làm chậm tải trang, tăng số request và đẩy độ phức tạp sang client."
+          - id: "B"
+            answer: "Để client phát lệnh cập nhật trước mỗi lượt truy vấn"
+            explanation: "Sai. Để client phát lệnh cập nhật trước mỗi lượt xem đi ngược lại bản chất phân tách đọc/ghi của CQRS."
+          - id: "C"
+            answer: "Chỉ lưu bản sao thô của toàn bộ command nhận được"
+            explanation: "Sai. Lưu danh sách command thô không cung cấp cấu trúc tổng hợp sẵn sàng để truy vấn nhanh theo màn hình."
+          - id: "D"
+            answer: "Tiền tính dữ liệu và lưu cấu trúc phù hợp màn hình"
+            explanation: "Đúng. Read model có thể phi chuẩn hóa (denormalize), tiền tính tổng hợp/bộ đếm và lưu đúng định dạng màn hình cần để truy vấn chỉ cần một lượt đọc đơn giản."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao read model và write model của CQRS có thể khác cấu trúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai mô hình buộc phải có đúng cùng schema vật lý"
+            explanation: "Sai. CQRS không bắt buộc hai mô hình phải có chung schema vật lý; đó chính là điểm khác biệt cốt lõi so với mô hình CRUD đơn nhất."
+          - id: "B"
+            answer: "Mô hình đọc không thể chứa dữ liệu đã tính trước"
+            explanation: "Sai. Mô hình đọc hoàn toàn có thể và thường chứa dữ liệu đã tổng hợp hoặc tính toán sẵn."
+          - id: "C"
+            answer: "Mỗi mô hình tối ưu cho tải và nhu cầu riêng"
+            explanation: "Đúng. Write model tối ưu cho tính toàn vẹn giao dịch, bất biến nghiệp vụ và concurrency; còn read model tối ưu cho mẫu truy vấn nhanh, phân trang, tìm kiếm và hiển thị."
+          - id: "D"
+            answer: "Mô hình ghi chỉ dùng được với định dạng tài liệu JSON"
+            explanation: "Sai. Write model có thể dùng RDBMS chuẩn hóa, event store hoặc bất kỳ kho lưu trữ phù hợp nào, không giới hạn ở JSON."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi projection cập nhật sau command qua event bất đồng bộ, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Query có thể thấy dữ liệu cũ trong thời gian ngắn"
+            explanation: "Đúng. Khi đồng bộ qua event bất đồng bộ, có một khoảng trễ giữa lúc command commit ở write model và lúc consumer cập nhật xong projection (eventual consistency), khiến query có thể thấy dữ liệu cũ tạm thời."
+          - id: "B"
+            answer: "Truy vấn luôn thấy giá trị mới ngay trước khi commit"
+            explanation: "Sai. Trước khi commit thì dữ liệu ghi còn chưa xác nhận, và với đồng bộ bất đồng bộ thì read model chưa chắc cập nhật tức thì ngay sau commit."
+          - id: "C"
+            answer: "Mọi command buộc phải bị từ chối khi consumer chậm"
+            explanation: "Sai. Consumer projection chậm chỉ làm tăng projection lag chứ không khiến write service từ chối command hợp lệ."
+          - id: "D"
+            answer: "Dữ liệu mới không thể truy vấn cho tới khi deploy lại"
+            explanation: "Sai. Consumer sẽ tự xử lý event để cập nhật read model sau vài mili-giây hoặc vài giây, không cần deploy lại ứng dụng."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Ứng dụng vừa đổi địa chỉ nhưng màn hình đọc còn giá trị cũ. Giải pháp UX nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự cho rằng lệnh ghi đã thất bại dù được xác nhận"
+            explanation: "Sai. Lệnh ghi đã được write model xác nhận thành công; báo lỗi giả cho người dùng sẽ khiến họ gửi lặp lệnh hoặc hiểu nhầm hệ thống hỏng."
+          - id: "B"
+            answer: "Hiển thị trạng thái đang đồng bộ hoặc phản hồi ghi hợp lệ"
+            explanation: "Đúng. Có thể cập nhật lạc quan (optimistic UI) dựa trên phản hồi hợp lệ từ command kèm trạng thái đang đồng bộ, hoặc truyền phiên bản/read-your-writes token để UI theo dõi."
+          - id: "C"
+            answer: "Bỏ kiểm tra phản hồi command để cập nhật màn hình ngẫu nhiên"
+            explanation: "Sai. Cập nhật màn hình ngẫu nhiên mà không kiểm tra phản hồi command dễ hiển thị sai lệch nếu lệnh ghi thực tế bị từ chối."
+          - id: "D"
+            answer: "Bắt client phát lệnh ghi liên tục đến khi màn hình đổi"
+            explanation: "Sai. Ép client gửi lại command ghi liên tục sẽ tạo dữ liệu trùng lặp hoặc lỗi nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 7
+        question: "CQRS có bắt buộc sử dụng hai hệ quản trị cơ sở dữ liệu không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; write phải dùng SQL còn read bắt buộc dùng NoSQL"
+            explanation: "Sai. Không bắt buộc tách hai hệ quản trị khác nhau (SQL vs NoSQL); đó chỉ là một tùy chọn mở rộng khi cần."
+          - id: "B"
+            answer: "Có; mỗi query phải được xử lý trên một máy độc lập"
+            explanation: "Sai. Hai mô hình có thể chạy trên cùng một database hoặc cùng tiến trình ứng dụng nếu quy mô chưa đòi hỏi tách vật lý."
+          - id: "C"
+            answer: "Không; hai mô hình có thể cùng tồn tại trong một database"
+            explanation: "Đúng. CQRS là mẫu thiết kế logic tách mô hình ghi và mô hình đọc; cả hai có thể dùng chung một database (khác bảng/view) hoặc tách hẳn hai database khác loại tùy nhu cầu."
+          - id: "D"
+            answer: "Không; cả hai mô hình phải cùng một bảng và schema"
+            explanation: "Sai. Nếu dùng chung bảng và chung schema mà không tách mô hình/view đọc riêng thì không thể tối ưu riêng cho đọc và ghi như CQRS."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Đồng bộ projection, outbox, transaction và idempotency"
+    questions:
+      - index: 0
+        question: "Khi ghi trạng thái và phát event cho projection, rủi ro dual-write là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi event đến broker đều được xử lý đúng một lần"
+            explanation: "Sai. Dual-write giữa DB và message broker không thể bảo đảm xử lý đúng một lần khi có lỗi mạng hoặc crash tiến trình."
+          - id: "B"
+            answer: "Database đã ghi nhưng event chưa được phát đi"
+            explanation: "Đúng. Dual-write xảy ra khi thao tác ghi DB thành công nhưng phát event tới broker thất bại (hoặc ngược lại), khiến read model bị lệch vĩnh viễn so với write model."
+          - id: "C"
+            answer: "Client sẽ luôn đọc được projection mới ngay lập tức"
+            explanation: "Sai. Dual-write không giúp projection cập nhật tức thì; ngược lại nó gây rủi ro mất đồng bộ khi một trong hai bước lỗi."
+          - id: "D"
+            answer: "Dữ liệu nghiệp vụ tự được khôi phục khi broker lỗi"
+            explanation: "Sai. Một khi DB đã commit giao dịch cục bộ trước lúc gọi broker, lỗi từ broker sẽ không tự động rollback dữ liệu nghiệp vụ đã commit."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Transactional outbox thường giải quyết dual-write bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu thay đổi và outbox record trong cùng transaction"
+            explanation: "Đúng. Bằng cách ghi trạng thái nghiệp vụ và bản ghi outbox trong cùng một local ACID transaction trên DB, rồi dùng relay/CDC đọc outbox đẩy ra broker, hệ thống tránh được lỗi mất event do dual-write."
+          - id: "B"
+            answer: "Ghi database rồi gọi broker mà không cần xử lý lỗi"
+            explanation: "Sai. Ghi DB rồi gọi trực tiếp broker không qua outbox hay cơ chế phục hồi chính là anti-pattern dual-write."
+          - id: "C"
+            answer: "Cho client tự công bố event thay cho write service"
+            explanation: "Sai. Giao cho client tự phát event không an toàn vì client có thể mất kết nối hoặc giả mạo sự kiện nghiệp vụ."
+          - id: "D"
+            answer: "Bỏ commit dữ liệu cho tới khi mọi read model phản hồi"
+            explanation: "Sai. Giữ transaction DB mở để chờ mọi read model phản hồi sẽ khóa tài nguyên kéo dài và làm hệ thống phụ thuộc đồng bộ vào consumer."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao consumer cập nhật projection cần xử lý idempotent?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì mọi event chắc chắn mang bản ghi duy nhất mới"
+            explanation: "Sai. Trong hệ thống phân tán với giao nhận at-least-once, một event có thể bị phát lặp chứ không bảo đảm chỉ đến một lần."
+          - id: "B"
+            answer: "Vì projection không thể sử dụng khóa định danh"
+            explanation: "Sai. Projection vẫn sử dụng khóa định danh hoặc event ID bình thường để phục vụ truy vấn và chống trùng."
+          - id: "C"
+            answer: "Broker có thể gửi lại event sau lỗi hoặc retry"
+            explanation: "Đúng. Do retry khi timeout, mất ACK hoặc rebalance consumer, broker có thể gửi lại cùng một event nhiều lần, nên projection handler phải idempotent để không làm sai lệch dữ liệu."
+          - id: "D"
+            answer: "Vì event luôn được phát theo thứ tự ngược thời gian"
+            explanation: "Sai. Broker không phát event theo thứ tự ngược thời gian."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để tránh cộng doanh thu hai lần khi event phát lặp, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng số luồng consumer khi thấy thông báo trùng"
+            explanation: "Sai. Tăng số luồng consumer khi chưa chống trùng thậm chí dễ gây race condition và cộng dồn doanh thu sai nhiều hơn."
+          - id: "B"
+            answer: "Dedupe event ID hoặc áp dụng phép cập nhật idempotent"
+            explanation: "Đúng. Lưu bảng event_processed để bỏ qua event ID đã xử lý (trong cùng transaction cập nhật projection) hoặc thiết kế phép ghi idempotent (như ghi đè trạng thái theo version) giúp không bị cộng dồn hai lần."
+          - id: "C"
+            answer: "Bỏ mọi lần cập nhật projection trong thời gian cao điểm"
+            explanation: "Sai. Bỏ cập nhật projection trong giờ cao điểm làm read model bị đứng dữ liệu và sai lệch báo cáo."
+          - id: "D"
+            answer: "Tự đổi khóa đơn hàng để mỗi lượt xử lý thành bản ghi mới"
+            explanation: "Sai. Đổi khóa đơn hàng thành bản ghi mới sẽ biến một đơn hàng thành nhiều bản ghi giả, làm doanh thu càng bị nhân đôi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi event cho cùng một aggregate đến lệch thứ tự, cần kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ dài của payload nhận được trước lúc cập nhật projection"
+            explanation: "Sai. Độ dài payload không phản ánh thứ tự logic của các thay đổi trên cùng một aggregate."
+          - id: "B"
+            answer: "Số lượng partition đã cấu hình trên broker cho topic"
+            explanation: "Sai. Số partition trên broker chỉ ảnh hưởng phân vùng định tuyến; nếu dữ liệu vẫn đến lệch thứ tự (do retry hoặc replay), consumer vẫn phải kiểm soát ở mức bản ghi."
+          - id: "C"
+            answer: "Tên tiến trình consumer vừa đọc bản ghi event gần nhất"
+            explanation: "Sai. Tên tiến trình consumer không giúp phát hiện event đến sau nhưng mang trạng thái cũ hơn."
+          - id: "D"
+            answer: "Version hoặc thứ tự event khi cập nhật projection"
+            explanation: "Đúng. Kiểm tra aggregate version hoặc sequence number khi cập nhật projection (bỏ qua event cũ hơn version hiện tại hoặc đợi event thiếu) giúp ngăn dữ liệu mới bị ghi đè bởi event cũ đến muộn."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Nếu command vi phạm quy tắc tồn kho không âm, nơi nào nên từ chối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Read model trong lần tìm kiếm tiếp theo của người dùng"
+            explanation: "Sai. Read model chỉ phản ánh dữ liệu sau khi sự kiện đã xảy ra, không phải nơi thực thi ràng buộc nghiệp vụ cho lệnh ghi."
+          - id: "B"
+            answer: "API gateway sau khi projection đã phát ra dữ liệu"
+            explanation: "Sai. API gateway không nắm đầy đủ trạng thái nhất quán hiện tại của aggregate để kiểm tra tồn kho chính xác."
+          - id: "C"
+            answer: "Dashboard giám sát khi phát hiện truy vấn bị chậm"
+            explanation: "Sai. Dashboard giám sát chỉ quan sát vận hành, không tham gia xử lý hay từ chối command nghiệp vụ."
+          - id: "D"
+            answer: "Write model kiểm tra và từ chối trước khi commit trạng thái"
+            explanation: "Đúng. Write model là nguồn chân lý bảo vệ các bất biến nghiệp vụ (invariants); mọi kiểm tra tồn kho không âm phải thực hiện trong write model trước khi commit."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi hai command cùng sửa một aggregate, kỹ thuật nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Optimistic concurrency với version chống ghi đè"
+            explanation: "Đúng. Optimistic concurrency control (kiểm tra version/ETag khi update) phát hiện ngay hai command cùng sửa một aggregate dựa trên cùng trạng thái cũ và ngăn mất cập nhật (lost update)."
+          - id: "B"
+            answer: "Cứ ghi lần lượt theo thời điểm response đến client"
+            explanation: "Sai. Ghi lần lượt mà không kiểm tra version sẽ làm lệnh đến sau vô tình ghi đè kết quả của lệnh trước."
+          - id: "C"
+            answer: "Chỉ kiểm tra cache của mô hình đọc trước mỗi lệnh"
+            explanation: "Sai. Read model có độ trễ eventual consistency nên không đủ làm khóa kiểm soát đồng thời đáng tin cậy cho write model."
+          - id: "D"
+            answer: "Bỏ transaction và để consumer tự sửa mọi xung đột"
+            explanation: "Sai. Bỏ transaction và đẩy xung đột cho consumer không bảo vệ được tính hợp lệ của nghiệp vụ tại thời điểm ghi."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Mối quan hệ giữa CQRS và Event Sourcing được hiểu đúng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CQRS luôn bắt buộc lưu mỗi thay đổi thành event bất biến"
+            explanation: "Sai. CQRS không bắt buộc Event Sourcing; write model hoàn toàn có thể lưu trạng thái hiện tại trong bảng SQL thông thường."
+          - id: "B"
+            answer: "Event Sourcing chỉ tồn tại khi mọi query dùng cùng bảng ghi"
+            explanation: "Sai. Event Sourcing dùng event store làm nguồn ghi trạng thái và thường kết hợp tốt với CQRS để tách projection đọc, không phụ thuộc việc dùng chung bảng."
+          - id: "C"
+            answer: "CQRS tự động thay thế mọi cơ chế event và transaction"
+            explanation: "Sai. CQRS là mẫu phân tách mô hình đọc/ghi, không thay thế cơ chế transaction hay event."
+          - id: "D"
+            answer: "Có thể kết hợp, CQRS không bắt buộc event store"
+            explanation: "Đúng. CQRS và Event Sourcing bổ trợ tốt cho nhau nhưng độc lập: có thể dùng CQRS với lưu trữ trạng thái thông thường mà không cần event store."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Rebuild projection, vận hành, kiểm thử và đánh giá trade-off CQRS"
+    questions:
+      - index: 0
+        question: "Khi read model lỗi và mất dữ liệu, điều kiện nào giúp xây dựng lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cache RAM tạm thời của một node đã vừa khởi động lại"
+            explanation: "Sai. Cache RAM tạm thời đã mất dữ liệu khi khởi động lại và không phải nguồn sự thật đầy đủ."
+          - id: "B"
+            answer: "Bản build giao diện frontend mà trình duyệt vừa tải về"
+            explanation: "Sai. Bản build frontend chỉ chứa mã giao diện phía trình duyệt, không chứa dữ liệu nghiệp vụ của hệ thống."
+          - id: "C"
+            answer: "Tổng số query thành công ghi nhận trước thời điểm lỗi"
+            explanation: "Sai. Số lượng query thành công trước đó chỉ là thống kê lưu lượng, không tái tạo được dữ liệu các bản ghi."
+          - id: "D"
+            answer: "Có nguồn dữ liệu hoặc event tin cậy để tái dựng"
+            explanation: "Đúng. Read model là dữ liệu suy diễn (derived data); miễn còn nguồn sự thật đáng tin cậy (write DB hoặc event store) thì ta luôn có thể replay/đọc lại để tái dựng projection."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để giảm gián đoạn khi rebuild projection lớn, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựng bản mới song song và chuyển đọc sau khi sẵn sàng"
+            explanation: "Đúng. Chiến lược blue-green projection (tạo bảng/index mới ở nền, replay lịch sử kèm bắt kịp event mới, rồi chuyển con trỏ/view đọc sang bản mới) giúp rebuild gần như zero-downtime."
+          - id: "B"
+            answer: "Xóa read model đang phục vụ trước khi bắt đầu dựng lại"
+            explanation: "Sai. Xóa read model đang chạy trước khi dựng xong bản mới sẽ làm mọi truy vấn đọc của người dùng lỗi hoặc trống dữ liệu trong suốt thời gian rebuild."
+          - id: "C"
+            answer: "Tắt toàn bộ lệnh ghi cho đến khi mọi index được tạo"
+            explanation: "Sai. Tắt toàn bộ lệnh ghi khiến hệ thống ngừng nhận nghiệp vụ và gây gián đoạn lớn cho người dùng."
+          - id: "D"
+            answer: "Chuyển thẳng các event chưa kiểm tra vào production"
+            explanation: "Sai. Đẩy event chưa kiểm tra vào production có nguy cơ làm hỏng thêm dữ liệu projection đang hoạt động."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi handler projection liên tục lỗi vì một event không hợp lệ, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry vô hạn không giới hạn mà không ghi nhận nguyên nhân"
+            explanation: "Sai. Retry vô hạn một poison-pill message không hợp lệ sẽ làm consumer kẹt mãi tại điểm đó và chặn toàn bộ các event phía sau."
+          - id: "B"
+            answer: "Đánh dấu toàn bộ event sau nó đều đã xử lý thành công"
+            explanation: "Sai. Đánh dấu thành công giả cho các event phía sau sẽ làm mất dữ liệu cập nhật và khiến read model sai vĩnh viễn."
+          - id: "C"
+            answer: "Xóa các event trước đó để consumer được bắt đầu lại"
+            explanation: "Sai. Xóa các event trước đó không sửa được event lỗi hiện tại mà còn làm mất lịch sử đồng bộ."
+          - id: "D"
+            answer: "Quarantine event lỗi, cảnh báo và cho phép xử lý lại"
+            explanation: "Đúng. Đưa event lỗi vào Dead-Letter Queue/bảng quarantine để giải phóng luồng xử lý (nếu không phụ thuộc thứ tự chặt), phát cảnh báo điều tra nguyên nhân và hỗ trợ replay sau khi sửa lỗi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Chỉ số nào phản ánh độ trễ đồng bộ của mô hình đọc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Projection lag giữa event ghi và lúc read model cập nhật"
+            explanation: "Đúng. Projection lag đo khoảng thời gian (hoặc số event chênh lệch) từ lúc event được ghi/phát ở write side tới khi read model cập nhật xong."
+          - id: "B"
+            answer: "Số lượng dòng Java trong module tiếp nhận command"
+            explanation: "Sai. Số dòng mã Java không phản ánh hiệu năng hay độ trễ đồng bộ lúc chạy."
+          - id: "C"
+            answer: "Thời gian biên dịch package ở máy developer local"
+            explanation: "Sai. Thời gian biên dịch ở máy local thuộc quy trình phát triển, không liên quan độ trễ đồng bộ read model."
+          - id: "D"
+            answer: "Tổng số session người dùng đã đăng nhập trong ngày"
+            explanation: "Sai. Tổng số session đăng nhập là số liệu người dùng, không đo độ trễ cập nhật projection."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trong hệ thống CQRS tải đọc lớn hơn tải ghi, khả năng mở rộng nào đáng cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng writer node mỗi khi số truy vấn tăng một chút"
+            explanation: "Sai. Tăng writer node không giải quyết được nghẽn cổ chai ở phía truy vấn đọc."
+          - id: "B"
+            answer: "Thêm command cho mọi query để đều phân bố lên broker"
+            explanation: "Sai. Tạo command giả cho mỗi query làm tăng tải ghi không cần thiết và đi ngược bản chất CQRS."
+          - id: "C"
+            answer: "Scale phần read riêng với dịch vụ xử lý command"
+            explanation: "Đúng. Một lợi ích lớn của CQRS là cho phép scale ngang riêng cụm query service và read database/replica theo tải đọc lớn mà không phải nhân bản tốn kém cụm write."
+          - id: "D"
+            answer: "Giữ cả đọc và ghi trên một luồng tuần tự cố định"
+            explanation: "Sai. Ép mọi thao tác đọc/ghi vào một luồng tuần tự cố định sẽ tạo nghẽn nghiêm trọng khi tải đọc tăng cao."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Kiểm thử tính đúng đắn của projection nên tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo thời gian bắt tay HTTP khi trình duyệt tải danh sách"
+            explanation: "Sai. Thời gian HTTP handshake chỉ đo kết nối mạng cơ bản, không xác nhận projection biến đổi dữ liệu đúng hay sai."
+          - id: "B"
+            answer: "Đối chiếu event đầu vào với trạng thái đọc được kỳ vọng"
+            explanation: "Đúng. Kiểm thử projection tập trung xác minh hàm chiếu/handler: đưa chuỗi event đầu vào (kể cả trùng lặp hoặc lệch thứ tự) và đối chiếu trạng thái đọc sinh ra với kết quả mong đợi."
+          - id: "C"
+            answer: "Đếm số lượng trường dữ liệu giữa read model và write model"
+            explanation: "Sai. Read model thường có số lượng trường khác write model do phi chuẩn hóa hoặc tổng hợp; đếm số trường không kiểm tra được tính đúng đắn logic."
+          - id: "D"
+            answer: "Kiểm tra tên các index không trùng nhau trên những node"
+            explanation: "Sai. Kiểm tra tên index không chứng minh projection tính toán và cập nhật đúng dữ liệu từ event."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi nào CQRS có thể làm hệ thống phức tạp không cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tải đọc vượt trội và cần read model chuyên biệt rõ"
+            explanation: "Sai. Tải đọc vượt trội và cần mô hình đọc chuyên biệt chính là tình huống phù hợp để cân nhắc CQRS."
+          - id: "B"
+            answer: "Tải đọc ghi đơn giản, không có nhu cầu mô hình tách"
+            explanation: "Đúng. Với hệ thống CRUD đơn giản có mô hình đọc/ghi gần giống nhau và tải vừa phải, áp dụng CQRS chỉ tăng thêm lớp code, hạ tầng đồng bộ, eventual consistency và chi phí debug không cần thiết."
+          - id: "C"
+            answer: "Nhiều màn hình cần dữ liệu kết hợp phức tạp khác nhau"
+            explanation: "Sai. Nhiều màn hình cần dữ liệu tổng hợp phức tạp khác nhau là lý do phổ biến mang lại lợi ích khi tách read model riêng."
+          - id: "D"
+            answer: "Hệ thống có yêu cầu mở rộng đọc độc lập với ghi"
+            explanation: "Sai. Yêu cầu mở rộng đọc độc lập với ghi là một trong những động lực chính để dùng CQRS."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Trước khi triển khai CQRS, nhóm nên đánh giá trade-off nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng tệp cấu hình XML phát sinh trong dự án Java"
+            explanation: "Sai. Số lượng file XML cấu hình không phải yếu tố đánh giá kiến trúc cốt lõi của CQRS."
+          - id: "B"
+            answer: "Giao diện hiển thị của bảng điều khiển message broker"
+            explanation: "Sai. Giao diện bảng điều khiển broker chỉ là công cụ phụ trợ, không phải trade-off kiến trúc."
+          - id: "C"
+            answer: "Lợi ích đọc nhanh với chi phí đồng bộ và vận hành"
+            explanation: "Đúng. Cần cân nhắc giữa lợi ích (truy vấn nhanh, schema đọc tối ưu, scale độc lập) với chi phí đánh đổi (eventual consistency, đồng bộ projection, xử lý idempotency/lỗi, độ phức tạp vận hành)."
+          - id: "D"
+            answer: "Số thành viên tham gia duyệt từng pull request mới"
+            explanation: "Sai. Số người duyệt PR thuộc quy trình làm việc nhóm, không phải trade-off kỹ thuật của mô hình CQRS."
+        correctAnswerId: "C"

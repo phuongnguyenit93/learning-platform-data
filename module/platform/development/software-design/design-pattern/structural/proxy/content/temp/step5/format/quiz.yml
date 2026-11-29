@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Hợp đồng Proxy và các loại Proxy phổ biến"
+    questions:
+      - index: 0
+        question: "Proxy và đối tượng thật nên có quan hệ hợp đồng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Proxy triển khai cùng interface với đối tượng thật"
+            explanation: "Đúng. Proxy triển khai cùng interface (hoặc kế thừa cùng kiểu trừu tượng) với đối tượng thật để client có thể thay thế và gọi qua cùng hợp đồng mà không phụ thuộc vào lớp cụ thể."
+          - id: "B"
+            answer: "Proxy bắt buộc kế thừa lớp giao diện người dùng"
+            explanation: "Sai. Proxy không bắt buộc kế thừa lớp giao diện người dùng; hợp đồng của Proxy phụ thuộc vào kiểu nghiệp vụ mà target cung cấp."
+          - id: "C"
+            answer: "Proxy chỉ cung cấp API riêng, khác với target"
+            explanation: "Sai. Nếu Proxy dùng API riêng khác với target, client sẽ không thể gọi Proxy thay thế trong suốt cho đối tượng thật."
+          - id: "D"
+            answer: "Proxy đổi toàn bộ hợp đồng thành câu lệnh SQL"
+            explanation: "Sai. Proxy giữ nguyên hợp đồng hướng đối tượng với target, không biến đổi giao diện thành câu lệnh SQL."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Virtual Proxy hữu ích với đối tượng khởi tạo rất tốn kém nhờ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo mới target sau mỗi lần gọi dù còn dùng"
+            explanation: "Sai. Tạo mới target sau mỗi lần gọi làm tăng gấp nhiều lần chi phí khởi tạo thay vì tiết kiệm tài nguyên."
+          - id: "B"
+            answer: "Khởi tạo target khi toàn bộ request kết thúc"
+            explanation: "Sai. Nếu chờ đến khi request kết thúc mới khởi tạo thì trong quá trình xử lý đã không có đối tượng thật để phục vụ."
+          - id: "C"
+            answer: "Khởi tạo toàn bộ target ngay lúc tạo proxy"
+            explanation: "Sai. Khởi tạo ngay lúc tạo proxy chính là eager initialization, làm mất lợi ích trì hoãn chi phí của Virtual Proxy."
+          - id: "D"
+            answer: "Trì hoãn tạo target tới khi thật sự cần dùng"
+            explanation: "Đúng. Virtual Proxy áp dụng lazy initialization: chỉ giữ thông tin tối thiểu ban đầu và trì hoãn việc khởi tạo target nặng cho tới khi có lời gọi thật sự cần dùng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Protection Proxy nên làm gì khi client không có quyền thực hiện lệnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo target mới với quyền của tài khoản khác"
+            explanation: "Sai. Tự ý chạy target bằng quyền của tài khoản khác vi phạm nguyên tắc kiểm soát truy cập và gây lỗ hổng leo thang đặc quyền."
+          - id: "B"
+            answer: "Chuyển tiếp rồi chỉ ghi cảnh báo quyền"
+            explanation: "Sai. Chỉ ghi cảnh báo mà vẫn chuyển tiếp xuống target đồng nghĩa cho phép thao tác trái phép xảy ra."
+          - id: "C"
+            answer: "Cho phép gọi target nhưng xóa kết quả"
+            explanation: "Sai. Khi đã gọi target thì các thay đổi trạng thái hoặc tác dụng phụ bên trong target có thể đã xảy ra dù kết quả bị xóa sau đó."
+          - id: "D"
+            answer: "Từ chối trước khi chuyển tiếp tới target"
+            explanation: "Đúng. Protection Proxy kiểm tra quyền trước tại lớp đại diện và từ chối ngay (ví dụ ném ngoại lệ bảo mật) trước khi chuyển tiếp lời gọi tới target."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Proxy dùng cache trước service thật cần quản lý yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lịch sử tạo class của mọi client đang gọi"
+            explanation: "Sai. Cache Proxy quan tâm khóa cache, dữ liệu kết quả và độ tươi mới của dữ liệu, không lưu lịch sử nạp class của các client."
+          - id: "B"
+            answer: "Lệnh SQL nội bộ của những service không liên quan"
+            explanation: "Sai. Proxy chỉ quản lý dữ liệu trả về gắn với hợp đồng của service nó đại diện, không can thiệp vào SQL nội bộ của service khác."
+          - id: "C"
+            answer: "Chính sách hết hạn và vô hiệu dữ liệu cache"
+            explanation: "Đúng. Caching Proxy phải quản lý TTL/chính sách hết hạn và cơ chế vô hiệu hóa (invalidation) để tránh trả về dữ liệu cũ hoặc gây phình bộ nhớ."
+          - id: "D"
+            answer: "Thứ tự nạp thư viện Java khi khởi động JVM"
+            explanation: "Sai. Thứ tự nạp thư viện khi khởi động JVM do ClassLoader xử lý, không phải yếu tố quản lý dữ liệu của Caching Proxy."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Remote Proxy giúp client gọi service ở máy khác như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mọi RPC luôn thành công và tức thời"
+            explanation: "Sai. Không thể bảo đảm mọi lời gọi mạng đều thành công và tức thời vì mạng luôn tiềm ẩn độ trễ, mất gói và lỗi kết nối."
+          - id: "B"
+            answer: "Ẩn chi tiết gọi mạng và chuyển đổi thông điệp"
+            explanation: "Đúng. Remote Proxy đóng gói giao tiếp mạng, tuần tự hóa/giải tuần tự hóa thông điệp (marshalling/unmarshalling) và xử lý kết nối để client gọi tương tự đối tượng cục bộ."
+          - id: "C"
+            answer: "Chuyển toàn bộ dữ liệu vào cùng một JVM duy nhất"
+            explanation: "Sai. Service thật vẫn chạy ở tiến trình hoặc máy chủ từ xa, không gom toàn bộ dữ liệu vào cùng một JVM."
+          - id: "D"
+            answer: "Thay mọi kết nối mạng bằng lời gọi method nội bộ"
+            explanation: "Sai. Remote Proxy vẫn phải truyền thông điệp qua mạng chứ không biến kết nối mạng thành lời gọi method nội bộ."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "JDK Dynamic Proxy và InvocationHandler"
+    questions:
+      - index: 0
+        question: "JDK Dynamic Proxy phù hợp để tạo đại diện cho những loại hợp đồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các interface Java được proxy triển khai"
+            explanation: "Đúng. Proxy.newProxyInstance của JDK tạo lớp proxy động tại runtime dựa trên danh sách các Java interface mà proxy triển khai."
+          - id: "B"
+            answer: "Mọi static method của lớp triển khai cụ thể"
+            explanation: "Sai. Static method gắn với lớp chứ không tham gia đa hình theo instance hay dispatch qua interface của JDK Dynamic Proxy."
+          - id: "C"
+            answer: "Mọi final class mà không cần interface nào"
+            explanation: "Sai. JDK Dynamic Proxy không hỗ trợ bọc trực tiếp class (đặc biệt là final class) nếu không đi qua interface."
+          - id: "D"
+            answer: "Bất kỳ private constructor trong class bất biến"
+            explanation: "Sai. JDK Dynamic Proxy không đại diện cho private constructor của class; nếu cần proxy cho class không có interface thường dùng thư viện sinh bytecode như CGLIB hoặc ByteBuddy."
+        correctAnswerId: "A"
+      - index: 1
+        question: "InvocationHandler.invoke nhận thông tin nào để xử lý lời gọi tới JDK Proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một JDBC Connection và tên bảng được gọi"
+            explanation: "Sai. InvocationHandler thuộc java.lang.reflect ở tầng phản chiếu tổng quát, không nhận JDBC Connection hay tên bảng CSDL."
+          - id: "B"
+            answer: "Tham chiếu proxy, Method và mảng arguments"
+            explanation: "Đúng. Chữ ký invoke(Object proxy, Method method, Object[] args) truyền vào instance proxy, đối tượng Method được gọi và mảng đối số args (có thể là null nếu không có tham số)."
+          - id: "C"
+            answer: "Danh sách Spring Bean cùng DataSource mặc định"
+            explanation: "Sai. InvocationHandler là giao diện chuẩn của JDK nên không gắn trực tiếp với Spring Bean hay DataSource."
+          - id: "D"
+            answer: "Một HTTP request đã được parse thành JSON"
+            explanation: "Sai. InvocationHandler xử lý lời gọi phương thức Java ở mức reflection chứ không nhận HTTP request JSON."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi InvocationHandler chuyển tiếp lời gọi, cách nào bảo toàn hành vi target?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ mọi đối số và gửi giá trị mặc định tới target"
+            explanation: "Sai. Bỏ đối số và truyền giá trị mặc định sẽ làm sai lệch dữ liệu đầu vào và phá vỡ hành vi thật của target."
+          - id: "B"
+            answer: "Chỉ thực thi phần before mà không gọi target"
+            explanation: "Sai. Chỉ chạy logic before mà không gọi method.invoke(target, args) sẽ chặn mất nghiệp vụ của đối tượng thật."
+          - id: "C"
+            answer: "Gọi Method trên target với arguments tương ứng"
+            explanation: "Đúng. Gọi method.invoke(target, args) trên đối tượng target thật (cùng các đối số ban đầu) giúp thực thi đúng hành vi gốc và trả lại kết quả hoặc ngoại lệ."
+          - id: "D"
+            answer: "Gọi Method trên chính proxy để sinh đệ quy"
+            explanation: "Sai. Gọi method.invoke(proxy, args) trên chính proxy sẽ quay lại InvocationHandler.invoke tạo thành vòng lặp đệ quy vô hạn dẫn tới StackOverflowError."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Proxy trong Spring AOP và @Transactional"
+    questions:
+      - index: 0
+        question: "Với Spring AOP dựa trên proxy, advice thường chạy khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng không đi qua proxy nào của Spring"
+            explanation: "Sai. Nếu lời gọi không đi qua proxy do Spring tạo ra (ví dụ tự new đối tượng hoặc gọi trực tiếp target), advice AOP sẽ không được kích hoạt."
+          - id: "B"
+            answer: "Bean tự gọi private method bằng tham chiếu this"
+            explanation: "Sai. Gọi qua this bên trong cùng bean (đặc biệt với method private) đi thẳng tới instance thật nên bỏ qua lớp proxy của Spring."
+          - id: "C"
+            answer: "Java gọi trực tiếp constructor của mọi đối tượng"
+            explanation: "Sai. Proxy của Spring AOP chặn các lời gọi method trên bean, không áp advice lên lời gọi constructor thuần của Java."
+          - id: "D"
+            answer: "Caller bên ngoài gọi method qua proxy của bean"
+            explanation: "Đúng. Spring AOP hoạt động bằng cách bọc bean trong một proxy, nên advice chỉ chạy khi caller bên ngoài gọi phương thức thông qua tham chiếu proxy đó."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao self-invocation trong cùng bean có thể bỏ qua advice của Spring Proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spring bắt buộc gọi lại advice hai lần liên tiếp"
+            explanation: "Sai. Self-invocation không làm advice chạy hai lần; ngược lại, nó khiến advice bị bỏ qua hoàn toàn."
+          - id: "B"
+            answer: "JVM cấm mọi method trong cùng class gọi nhau"
+            explanation: "Sai. JVM hoàn toàn cho phép các method trong cùng class gọi lẫn nhau bình thường."
+          - id: "C"
+            answer: "Transaction tự chuyển sang một service khác"
+            explanation: "Sai. Transaction không tự chuyển sang service khác; vấn đề là ngữ cảnh giao dịch mới từ annotation của method nội bộ không được proxy đánh chặn."
+          - id: "D"
+            answer: "Lời gọi qua this không đi qua proxy bên ngoài"
+            explanation: "Đúng. Khi một method bên trong target gọi this.otherMethod(), this trỏ thẳng tới đối tượng thật chứ không phải proxy bọc ngoài, nên interceptor/advice không chạy."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi @Transactional dùng cơ chế proxy, điều kiện gọi nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi hàm private mặc định mở một transaction"
+            explanation: "Sai. Với proxy mặc định của Spring AOP, method private không thể bị proxy chặn để mở transaction."
+          - id: "B"
+            answer: "Không cần Spring quản lý bean có annotation"
+            explanation: "Sai. Đối tượng phải là bean do Spring IoC container quản lý và được tạo proxy bọc ngoài thì @Transactional mới có hiệu lực."
+          - id: "C"
+            answer: "Lời gọi cần đi qua proxy để áp interceptor"
+            explanation: "Đúng. Lời gọi từ bên ngoài phải đi qua Spring proxy (thường trên method public và không phải final khi dùng class-based proxy) để TransactionInterceptor mở và quản lý giao dịch."
+          - id: "D"
+            answer: "Chỉ cần method gọi trực tiếp bằng this là đủ"
+            explanation: "Sai. Gọi nội bộ trực tiếp qua this là trường hợp self-invocation bỏ qua proxy nên không kích hoạt giao dịch mới."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với class-based proxy của Spring, final method tạo hạn chế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể override final method để chặn lời gọi"
+            explanation: "Đúng. Class-based proxy (như CGLIB) tạo lớp con kế thừa lớp target để chặn lời gọi; vì Java cấm override final method nên proxy không thể chèn advice vào method đó."
+          - id: "B"
+            answer: "Final method bắt buộc gọi trực tiếp từ interface"
+            explanation: "Sai. Class-based proxy được dùng khi proxy trực tiếp class chứ không bắt buộc gọi qua interface."
+          - id: "C"
+            answer: "Final method luôn được bọc qua kế thừa class"
+            explanation: "Sai. Kế thừa class không thể bọc hay override một final method theo quy tắc ngôn ngữ Java."
+          - id: "D"
+            answer: "Final method tự chạy advice trước khi vào target"
+            explanation: "Sai. Vì không thể override final method trong lớp con proxy, lời gọi đi thẳng vào target mà không chạy advice trước."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Xử lý lỗi, Hiệu năng, Đồng thời và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Một proxy thêm logging quanh target nên xử lý exception thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi exception thành kết quả mặc định"
+            explanation: "Sai. Biến mọi ngoại lệ thành giá trị mặc định làm sai lệch hợp đồng nghiệp vụ và che giấu lỗi thật."
+          - id: "B"
+            answer: "Bỏ lỗi để client tin mọi thao tác đều thành công"
+            explanation: "Sai. Nuốt lỗi để báo thành công giả gây mất dữ liệu hoặc trạng thái nhất quán mà caller không phát hiện được."
+          - id: "C"
+            answer: "Giữ đúng hợp đồng lỗi thay vì nuốt exception"
+            explanation: "Đúng. Logging Proxy chỉ ghi nhận thông tin lỗi rồi ném lại đúng exception gốc (hoặc giải nén InvocationTargetException trong Dynamic Proxy) để giữ nguyên hợp đồng lỗi của target."
+          - id: "D"
+            answer: "Chỉ ghi lỗi rồi tự retry vô hạn với mỗi request"
+            explanation: "Sai. Tự retry vô hạn trên mọi request dễ gây treo luồng và làm quá tải hệ thống khi gặp lỗi không thể phục hồi."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi cân nhắc đưa proxy vào đường gọi thường xuyên, cần đánh giá gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự thêm mọi wrapper mà không cần đo hiệu năng"
+            explanation: "Sai. Chồng nhiều lớp wrapper/reflection trên hot path mà không đo đạc có thể làm suy giảm thông lượng và tăng phân bổ bộ nhớ."
+          - id: "B"
+            answer: "Chi phí intercept, cache và round-trip khi có RPC"
+            explanation: "Đúng. Cần đo và đánh giá chi phí chặn lời gọi (reflection/proxy dispatch), kích thước và hit-rate của cache cũng như độ trễ round-trip mạng nếu là Remote Proxy."
+          - id: "C"
+            answer: "Bỏ đo latency vì proxy không chạm tới target"
+            explanation: "Sai. Proxy vẫn nằm trên đường gọi tới target (hoặc giao tiếp mạng) nên ảnh hưởng trực tiếp tới latency đầu cuối."
+          - id: "D"
+            answer: "Giả định mọi proxy đều giảm độ trễ thành một nửa"
+            explanation: "Sai. Chỉ riêng việc thêm tầng proxy trung gian sẽ cộng thêm chi phí; độ trễ chỉ có thể giảm nếu dùng Caching Proxy với tỷ lệ cache hit đủ cao."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một lazy proxy được nhiều thread gọi cùng lúc cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ khởi tạo target trong thread đóng ứng dụng"
+            explanation: "Sai. Khởi tạo target ở lúc tắt ứng dụng là vô nghĩa với mục đích phục vụ lời gọi đồng thời lúc chạy."
+          - id: "B"
+            answer: "Đảm bảo khởi tạo target an toàn và đúng một lần"
+            explanation: "Đúng. Cần cơ chế đồng bộ an toàn (như double-checked locking với volatile hoặc lazy holder/lock) để tránh race condition khiến target bị khởi tạo nhiều lần hoặc nhìn thấy trạng thái chưa hoàn chỉnh."
+          - id: "C"
+            answer: "Để mỗi thread tạo riêng target rồi giữ mãi không giới hạn"
+            explanation: "Sai. Tạo riêng target nặng cho từng thread và giữ mãi gây lãng phí bộ nhớ và đi ngược lại mục tiêu dùng chung một instance trì hoãn."
+          - id: "D"
+            answer: "Tắt đồng bộ ngay cả khi target có state mutable"
+            explanation: "Sai. Nếu bỏ đồng bộ khi khởi tạo hoặc khi target có mutable state dùng chung, nhiều thread sẽ gặp race condition và sai lệch dữ liệu."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Kiểm thử một Protection Proxy hiệu quả nên xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn caller thiếu quyền và forward khi đủ quyền"
+            explanation: "Đúng. Test cần kiểm chứng cả hai nhánh hành vi: chặn lời gọi khi caller thiếu quyền (không gọi tới target) và chuyển tiếp đầy đủ khi caller hợp lệ."
+          - id: "B"
+            answer: "Kiểm tra tên class Proxy có chứa chữ Security"
+            explanation: "Sai. Tên class chứa từ khóa Security không chứng minh được logic kiểm tra quyền hoạt động đúng."
+          - id: "C"
+            answer: "So sánh số lượng constructor của target thực tế"
+            explanation: "Sai. So sánh số lượng constructor của target không liên quan tới hành vi kiểm soát truy cập của proxy."
+          - id: "D"
+            answer: "Xác minh proxy đã được tạo mà không cần gọi"
+            explanation: "Sai. Chỉ tạo đối tượng proxy mà không thực hiện lời gọi thử sẽ không kiểm tra được quy tắc phân quyền và chuyển tiếp."
+        correctAnswerId: "A"

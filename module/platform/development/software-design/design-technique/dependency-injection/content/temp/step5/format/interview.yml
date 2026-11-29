@@ -1,0 +1,1438 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, IoC/DIP, các kiểu Injection và thiết kế phụ thuộc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Dependency Injection giải quyết vấn đề gì khi một lớp Java tự tạo các phụ thuộc của mình như thế nào?"
+        knowledge: "Cần nắm hệ quả của việc khởi tạo cứng bằng toán tử new bên trong lớp nghiệp vụ (gắn chặt vào lớp cụ thể, không thể hoán đổi cài đặt khi kiểm thử hay đổi cấu hình) và cách Dependency Injection chuyển giao quyền cung cấp phụ thuộc từ bên ngoài vào."
+        answer: |
+          **Trả lời trực diện:** Khi một lớp tự dùng toán tử `new` để tạo phụ thuộc bên trong, nó tự khóa chặt mình vào một lớp cài đặt cụ thể (tight coupling), kéo theo toàn bộ cấu hình và hạ tầng của lớp đó vào nghiệp vụ; Dependency Injection (DI) giải quyết vấn đề này bằng cách **tách việc sử dụng phụ thuộc khỏi việc khởi tạo nó**, chuyển giao các đối tượng cộng tác từ bên ngoài vào qua constructor hoặc phương thức.
+
+          **Hệ quả của tự khởi tạo (`new`) và cách DI tháo gỡ:**
+          - **Khó kiểm thử cô lập:** Nếu `OrderService` tự `new StripeGateway(apiKey)`, mọi unit test cho `OrderService` đều buộc phải dựng cấu hình Stripe hoặc gọi mạng thật. Với DI, test chỉ cần truyền một `FakePaymentGateway` trong bộ nhớ.
+          - **Phình to dây chuyền khởi tạo:** Khi lớp con bên dưới cần thêm một tham số cấu hình (như `timeout`, `HttpClient`), lớp nghiệp vụ ở tầng trên dù không dùng tới vẫn phải sửa code để truyền hộ tham số đó xuống.
+          - **Không thể hoán đổi hành vi theo môi trường:** Muốn chuyển từ `SmtpEmailSender` sang `ConsoleEmailSender` ở môi trường dev hoặc thay đổi nhà cung cấp, bạn buộc phải sửa mã nguồn lớp nghiệp vụ (vi phạm Open/Closed Principle).
+
+          **Ví dụ minh họa (Trước và sau DI):**
+          ```java
+          // Trước DI: tự new làm nghiệp vụ dính chặt vào hạ tầng SMTP cụ thể
+          class OrderServiceBad {
+              private final EmailSender sender = new SmtpEmailSender("smtp.prod.local", 587);
+          }
+
+          // Sau DI: chỉ nhận abstraction từ ngoài, không biết cách tạo hay cấu hình
+          class OrderService {
+              private final EmailSender sender;
+              public OrderService(EmailSender sender) { this.sender = sender; }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Không cấm hoàn toàn `new`:* DI không có nghĩa là cấm dùng `new` ở mọi nơi — bạn vẫn dùng `new` bình thường cho Value Object, DTO, Entity (`new OrderLine(...)`, `new ArrayList<>()`) ngay trong hàm nghiệp vụ; chỉ tách việc tạo đối với **các dịch vụ cộng tác (collaborators)** và tài nguyên hạ tầng.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt nguyên lý Inversion of Control với kỹ thuật Dependency Injection bằng một ví dụ cụ thể ra sao?"
+        knowledge: "Cần phân biệt mức độ trừu tượng: Inversion of Control (IoC) là nguyên lý đảo ngược quyền điều khiển luồng khởi tạo và vòng đời từ thành phần sử dụng sang khung hoặc tầng lắp ghép bên ngoài; Dependency Injection là một kỹ thuật cụ thể hiện thực IoC bằng cách truyền phụ thuộc vào đối tượng qua constructor, setter hoặc tham số."
+        answer: |
+          **Trả lời trực diện:** **Inversion of Control (IoC)** là **nguyên lý thiết kế tổng quát** đảo ngược quyền kiểm soát luồng thực thi hoặc việc tạo đối tượng từ mã ứng dụng sang một bộ điều phối bên ngoài ("Don't call us, we'll call you"); còn **Dependency Injection (DI)** chỉ là **một kỹ thuật cụ thể** để hiện thực IoC tập trung vào khâu *cung cấp phụ thuộc* từ bên ngoài thay vì để lớp tự tạo hoặc tự tìm kiếm.
+
+          **So sánh IoC và DI:**
+
+          | Tiêu chí | Inversion of Control (IoC) | Dependency Injection (DI) |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Nguyên lý kiến trúc mức cao | Mẫu / kỹ thuật lắp ghép cụ thể |
+          | **Phạm vi đảo ngược** | Quyền gọi hàm, vòng đời, luồng điều khiển và khởi tạo | Riêng quyền khởi tạo và truyền phụ thuộc vào đối tượng |
+          | **Các cách hiện thực** | Template Method, Event/Callback, Strategy, Service Locator, DI | Constructor Injection, Setter Injection, Method Injection |
+
+          **Ví dụ minh họa (Cùng IoC nhưng DI chỉ là một phần):**
+          ```java
+          // 1. IoC qua Event Listener (framework gọi bạn khi có sự kiện, không phải DI)
+          button.onClick(event -> checkoutHandler.handle(event));
+
+          // 2. IoC qua DI (bên lắp ghép tạo sẵn NotificationClient rồi tiêm vào Service)
+          public ReportService(NotificationClient client) {
+              this.client = client; // Service không tự quyết định tạo hay tìm client
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy nhầm lẫn thuật ngữ:* Nhiều lập trình viên gọi Spring Container là "IoC Container" nên nghĩ IoC đồng nghĩa với DI; khi trả lời phỏng vấn hãy nhấn mạnh: **Mọi DI đều là IoC, nhưng không phải mọi IoC đều là DI** (ví dụ `Comparable.compareTo` cho `Collections.sort` hay Template Method đều là IoC mà không hề dùng DI).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định những đối tượng nào là dependency của một service và trách nhiệm tạo chúng nên thuộc về đâu như thế nào?"
+        knowledge: "Cần phân biệt các thành phần cộng tác cung cấp năng lực kỹ thuật hoặc nghiệp vụ (như gateway, repository, clock) khỏi dữ liệu đầu vào từng lần gọi; đồng thời xác định trách nhiệm khởi tạo và lắp ghép thuộc về điểm cấu hình trung tâm (Composition Root) thay vì nằm rải rác trong service."
+        answer: |
+          **Trả lời trực diện:** Một đối tượng là **dependency (collaborator)** của service nếu nó cung cấp **năng lực xử lý, truy cập I/O hoặc chính sách nghiệp vụ** dùng xuyên suốt nhiều lần gọi (như Repository, Gateway, Clock, Policy), chứ không phải dữ liệu biến thiên theo từng request; trách nhiệm tạo và nối các dependency này phải nằm ở **Composition Root** tại ranh giới khởi động ứng dụng.
+
+          **Tiêu chí phân loại đối tượng quanh một service:**
+          - **Dependency (nên inject qua constructor):** Thành phần không trạng thái hoặc chia sẻ tài nguyên có vòng đời dài bằng/lớn hơn service (`OrderRepository`, `PaymentGateway`, `Clock`, `PasswordEncoder`).
+          - **Dữ liệu từng lời gọi (truyền qua tham số phương thức):** Tham số ngữ cảnh thay đổi theo mỗi nghiệp vụ (`CreateOrderCommand`, `orderId`, `UserContext`).
+          - **Đối tượng giá trị nội bộ (tự tạo cục bộ):** Các đối tượng dữ liệu thuần không có I/O hoặc không cần thay thế (`Money.of(...)`, `StringBuilder`, danh sách tạm).
+
+          **Ví dụ minh họa (Phân định rạch ròi trách nhiệm):**
+          ```java
+          public class InvoiceService {
+              private final InvoiceRepository repo; // Dependency -> tạo ở Composition Root
+              private final Clock clock;            // Dependency -> inject từ ngoài
+
+              public InvoiceService(InvoiceRepository repo, Clock clock) {
+                  this.repo = repo; this.clock = clock;
+              }
+
+              public Invoice issue(Order order) {   // 'order' là dữ liệu từng lần gọi
+                  return new Invoice(order.id(), clock.instant()); // Value/Entity tạo cục bộ
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Quy tắc tìm nơi tạo chuẩn:* Nếu bạn tự hỏi "ai nên gọi `new PostgresOrderRepository(dataSource)`?", câu trả lời luôn là **tầng khởi chạy ngoài cùng (Composition Root)** chứ không phải `InvoiceService` hay một lớp tiện ích tĩnh ở giữa.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ so sánh constructor injection, setter injection và method injection theo yêu cầu về tính bắt buộc của phụ thuộc ra sao?"
+        knowledge: "Cần nắm ngữ nghĩa từng kiểu tiêm: constructor injection bắt buộc mọi phụ thuộc thiết yếu phải có mặt lúc khởi tạo và giữ được trường final bất biến; setter injection phù hợp cho phụ thuộc tùy chọn hoặc thay đổi sau tạo nhưng dễ bỏ sót cấu hình; method injection phù hợp cho phụ thuộc thay đổi theo từng lời gọi riêng lẻ."
+        answer: |
+          **Trả lời trực diện:** Trong ba kiểu tiêm, **Constructor Injection** diễn đạt **phụ thuộc bắt buộc** (không có thì không tạo được đối tượng), **Setter Injection** diễn đạt **phụ thuộc tùy chọn hoặc có thể tái cấu hình**, còn **Method Injection** phù hợp khi **phụ thuộc chỉ gắn với một lần gọi cụ thể** hoặc thay đổi theo từng ngữ cảnh gọi hàm.
+
+          **Bảng so sánh 3 kiểu Injection:**
+
+          | Tiêu chí | Constructor Injection | Setter Injection | Method Injection |
+          | :--- | :--- | :--- | :--- |
+          | **Tính bắt buộc** | Bắt buộc 100% lúc khởi tạo | Tùy chọn (dễ quên gọi setter) | Bắt buộc riêng cho lời gọi đó |
+          | **Tính bất biến (`final`)** | Hỗ trợ hoàn toàn (`private final`) | Không (trường phải mutable) | Không cần giữ làm field |
+          | **An toàn đa luồng** | Rất cao (safe publication của `final`) | Thấp hơn (có thể bị đổi giữa chừng) | Cao (chỉ sống trong stack lời gọi) |
+          | **Khi nào ưu tiên** | Mặc định cho 90%+ dịch vụ | Plugin tùy chọn, có giá trị mặc định an toàn | Phụ thuộc biến thiên theo request (như `TaxCalculator`) |
+
+          **Ví dụ minh họa (Dùng đúng kiểu theo tính bắt buộc):**
+          ```java
+          public class NotificationService {
+              private final EmailSender requiredSender;    // Bắt buộc -> Constructor
+              private MetricsRecorder metrics = MetricsRecorder.NOOP; // Tùy chọn -> Setter
+
+              public NotificationService(EmailSender sender) { this.requiredSender = sender; }
+              public void setMetrics(MetricsRecorder m) { this.metrics = m; }
+              public void send(Message msg, TemplateEngine engine) { /* Method injection */ }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tránh lạm dụng Field Injection (`@Autowired` lên field private):* Dù ngắn gọn ở các framework, field injection không cho khai báo `final`, che giấu số lượng phụ thuộc thật và ép unit test phải dựng reflection hoặc container mới gán được phụ thuộc.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn constructor injection để biểu diễn các bất biến của một đối tượng ngay khi khởi tạo như thế nào?"
+        knowledge: "Cần vận dụng cơ chế khai báo trường private final kết hợp kiểm tra hợp lệ ngay trong constructor (fail-fast) để bảo đảm mọi instance sau khi khởi tạo xong đều ở trạng thái đầy đủ, hợp lệ và tham chiếu phụ thuộc không bị thay đổi hoặc null hóa giữa chừng."
+        answer: |
+          **Trả lời trực diện:** Để biến tính hợp lệ của đối tượng thành một **bất biến (invariant) được trình biên dịch và runtime bảo vệ**, bạn khai báo mọi phụ thuộc bắt buộc là `private final`, gán duy nhất trong constructor và kiểm tra điều kiện đầu vào (`Objects.requireNonNull` hoặc kiểm tra miền giá trị) ngay tại đầu constructor.
+
+          **Cơ chế đảm bảo bất biến ngay lúc khởi tạo:**
+          - **Không tồn tại "trạng thái nửa vời" (partially initialized):** Nếu bất kỳ dependency nào là `null` hoặc cấu hình sai, constructor ném ngoại lệ ngay lập tức — caller không bao giờ cầm trên tay một reference `OrderService` bị thiếu `PaymentGateway`.
+          - **Khóa cứng tham chiếu bằng `final`:** Sau khi constructor kết thúc, không phương thức nội bộ hay luồng nào có thể ghi đè tham chiếu phụ thuộc sang đối tượng khác hoặc gán về `null`.
+          - **Safe publication trong Java Memory Model:** JVM đảm bảo mọi luồng nhìn thấy giá trị đã gán xong của các trường `final` ngay khi constructor hoàn tất an toàn mà không cần `synchronized`.
+
+          **Ví dụ minh họa (Bảo vệ bất biến trong constructor):**
+          ```java
+          public class RetryableClient {
+              private final HttpTransport transport;
+              private final int maxRetries;
+
+              public RetryableClient(HttpTransport transport, int maxRetries) {
+                  this.transport = Objects.requireNonNull(transport, "transport must not be null");
+                  if (maxRetries < 0) throw new IllegalArgumentException("maxRetries >= 0");
+                  this.maxRetries = maxRetries;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Đừng để constructor làm quá nhiều I/O nặng:* Kiểm tra `null` và tham số hợp lệ trong constructor là tốt (fail-fast), nhưng tránh mở kết nối mạng hay gọi DB ngay trong constructor vì sẽ khiến việc khởi tạo dễ lỗi khó kiểm soát và làm chậm tạo test double.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao một class phụ thuộc vào interface thay vì implementation có thể dễ thay thế và kiểm thử hơn ra sao?"
+        knowledge: "Cần hiểu vai trò của lập trình theo hợp đồng: lớp sử dụng chỉ ràng buộc vào chữ ký hành vi tối thiểu nên có thể hoán đổi giữa cài đặt thật (cơ sở dữ liệu, HTTP) và cài đặt giả lập (stub, fake) ở unit test mà không sửa mã lớp gọi."
+        answer: |
+          **Trả lời trực diện:** Khi một lớp chỉ phụ thuộc vào **interface (hợp đồng hành vi tối thiểu)** thay vì lớp cài đặt cụ thể, mã nghiệp vụ hoàn toàn mù trước chi tiết hạ tầng bên dưới (HTTP, JDBC, Redis), cho phép bạn **cắm vào một Fake/Stub nhẹ trong bộ nhớ khi chạy unit test** hoặc **hoán đổi sang implementation mới ở production** mà không sửa một dòng nào trong lớp gọi.
+
+          **Cơ chế tạo ra khả năng thay thế và kiểm thử:**
+          - **Tách hợp đồng khỏi chi tiết thực thi:** Lớp gọi chỉ biết phương thức `charge(Money)` trả về kết quả gì, không biết bên dưới gọi REST API, gRPC hay đọc từ một `Map` trong RAM.
+          - **Cô lập ranh giới I/O khi kiểm thử:** Các cài đặt cụ thể thường kéo theo mạng, ổ đĩa, đồng hồ thật hoặc cơ sở dữ liệu khiến test chậm và chập chờn (flaky). Interface tạo một "đường nối" (seam) sạch sẽ để test thay thế ranh giới đó.
+          - **Tuân thủ Liskov Substitution Principle:** Mọi cài đặt thay thế tuân thủ cùng ngữ nghĩa hợp đồng của interface đều vận hành khớp với kỳ vọng của lớp gọi.
+
+          **Ví dụ minh họa (Một interface, hai thế giới):**
+          ```java
+          public interface StockChecker { int availableQuantity(String sku); }
+
+          // Production: gọi kho Redis / SQL thật
+          class SqlStockChecker implements StockChecker { /* query DB */ }
+
+          // Unit test: tạo ngay lambda/stub 1 dòng, chạy trong < 1ms không cần DB
+          var service = new CartService(sku -> sku.equals("ITEM-1") ? 5 : 0);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cảnh giác "Interface bẩn" (Leaky Abstraction):* Nếu interface của bạn nhận `ResultSet`, ném `SQLException` hay dùng annotation của một ORM cụ thể, bạn chỉ đang ngụy trang lớp cài đặt dưới vỏ bọc interface chứ chưa thực sự cô lập được phụ thuộc để thay thế hay test dễ dàng.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt Dependency Injection với nguyên tắc Dependency Inversion mà không coi chúng là cùng một khái niệm như thế nào?"
+        knowledge: "Cần phân biệt nguyên tắc kiến trúc và cơ chế lắp ghép: Dependency Inversion Principle (DIP) quy định module cấp cao và cấp thấp đều phụ thuộc vào abstraction do cấp cao định nghĩa để đảo ngược hướng phụ thuộc mã nguồn; Dependency Injection chỉ là cách đưa instance vào đối tượng lúc chạy và vẫn có thể tiêm lớp cụ thể nếu không theo DIP."
+        answer: |
+          **Trả lời trực diện:** **Dependency Inversion Principle (DIP)** là nguyên tắc kiến trúc quy định **module cấp cao (nghiệp vụ) và cấp thấp (hạ tầng) đều phải phụ thuộc vào abstraction do cấp cao làm chủ** để đảo ngược hướng phụ thuộc mã nguồn; trong khi **Dependency Injection (DI)** chỉ là **kỹ thuật truyền đối tượng từ ngoài vào lúc chạy**, và bạn hoàn toàn có thể dùng DI mà vẫn vi phạm DIP.
+
+          **Bảng phân biệt DIP và DI:**
+
+          | Khía cạnh | Dependency Inversion (DIP) | Dependency Injection (DI) |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Nguyên tắc thiết kế (chữ D trong SOLID) | Kỹ thuật lắp ghép đối tượng (Constructor/Setter/Method) |
+          | **Giải quyết bài toán** | Hướng phụ thuộc biên dịch (`import`) giữa các tầng/package | Cách cung cấp instance cho lớp lúc runtime |
+          | **Điều kiện đạt được** | Cấp cao định nghĩa interface; cấp thấp `implements` nó | Chỉ cần truyền tham số từ bên ngoài thay vì tự `new` |
+          | **Quan hệ độc lập** | Có thể theo DIP nhưng tự lắp bằng Factory; hoặc dùng DI mà tiêm thẳng concrete class (vi phạm DIP) | Là công cụ tự nhiên nhất để nối cấp cao với cấp thấp đã theo DIP |
+
+          **Ví dụ minh họa (Có DI nhưng vi phạm DIP vs Đạt cả hai):**
+          ```java
+          // Dùng DI nhưng VI PHẠM DIP: domain vẫn import trực tiếp class hạ tầng cụ thể
+          public OrderService(MySqlOrderRepository concreteRepo) { ... }
+
+          // Đạt cả DIP + DI: interface thuộc package domain, implementation thuộc infrastructure
+          public OrderService(OrderRepository domainPort) { ... }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Câu trả lời ghi điểm:* Khi phỏng vấn, hãy chỉ rõ **quyền sở hữu interface (Separated Interface)**: nếu interface `OrderRepository` nằm trong package của lớp hạ tầng (`infra.mysql`) rồi `domain` phải `import infra.mysql.OrderRepository`, thì về mặt hướng phụ thuộc module, đó vẫn **chưa thực sự đảo ngược phụ thuộc theo DIP**.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế ví dụ Java thuần mà OrderService nhận PaymentGateway qua constructor thay vì tự new đối tượng như thế nào?"
+        knowledge: "Cần nắm cấu trúc Java thuần của Constructor Injection: định nghĩa interface PaymentGateway ở tầng nghiệp vụ, để OrderService khai báo trường private final PaymentGateway và nhận tham số qua constructor, còn lớp khởi chạy bên ngoài tạo implementation cụ thể để truyền vào."
+        answer: |
+          **Trả lời trực diện:** Trong Java thuần, bạn định nghĩa hợp đồng `PaymentGateway` dạng `interface`, khai báo trường `private final PaymentGateway` trong `OrderService` và nhận instance qua constructor (kèm kiểm tra non-null), rồi để hàm `main` hoặc lớp lắp ghép bên ngoài khởi tạo implementation cụ thể để truyền vào.
+
+          **Cấu trúc 3 phần tách biệt hoàn toàn:**
+          - **Hợp đồng (Port):** `PaymentGateway` chỉ mô tả hành vi thanh toán theo ngôn ngữ nghiệp vụ.
+          - **Lớp nghiệp vụ (Consumer):** `OrderService` giữ `private final PaymentGateway`, không `import` bất kỳ lớp cài đặt cổng thanh toán cụ thể nào.
+          - **Lắp ghép bên ngoài (Caller / Composition Root):** Quyết định dùng `StripePaymentGateway` ở production hay bản giả lập khi test.
+
+          **Ví dụ minh họa (Code Java thuần chuẩn Constructor Injection):**
+          ```java
+          public interface PaymentGateway { boolean charge(String orderId, long amountVnd); }
+
+          public class OrderService {
+              private final PaymentGateway paymentGateway;
+
+              public OrderService(PaymentGateway paymentGateway) {
+                  this.paymentGateway = Objects.requireNonNull(paymentGateway, "paymentGateway required");
+              }
+
+              public void placeOrder(String orderId, long amountVnd) {
+                  if (!paymentGateway.charge(orderId, amountVnd)) {
+                      throw new IllegalStateException("Thanh toán thất bại cho đơn " + orderId);
+                  }
+              }
+          }
+
+          // Nơi khởi chạy lắp ghép bằng Java thuần:
+          OrderService service = new OrderService(new StripePaymentGateway("live_key"));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Chứng minh bạn hiểu DI không cần framework:* Nhiều ứng viên nghĩ cứ nhắc đến DI là phải dùng `@Autowired` của Spring. Viết sạch ví dụ Java thuần trên cho thấy DI là kỹ thuật hướng đối tượng thuần túy; container chỉ tự động hóa phần `new OrderService(new StripePaymentGateway(...))` ở quy mô lớn.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ tạo một implementation giả của interface để kiểm thử nghiệp vụ mà không gọi dịch vụ bên ngoài ra sao?"
+        knowledge: "Cần biết tự viết lớp Fake hoặc Stub trong Java thuần cài đặt interface cộng tác (ví dụ giả lập cổng thanh toán trong bộ nhớ hoặc trả kết quả định sẵn), rồi truyền trực tiếp qua constructor khi test để kiểm chứng logic nghiệp vụ nhanh và ổn định."
+        answer: |
+          **Trả lời trực diện:** Bạn tạo một lớp test double trong Java thuần (dạng **Stub** cố định kết quả hoặc **Fake** mô phỏng trạng thái nhẹ trong bộ nhớ) cùng cài đặt `interface` cộng tác, ghi nhận các lần gọi nếu cần kiểm chứng, rồi truyền trực tiếp vào constructor của service trong hàm unit test.
+
+          **Hai cách triển khai giả lập gọn nhẹ bằng Java thuần:**
+          - **Stub (trả về kết quả định sẵn):** Dùng cho các tình huống thành công/thất bại hoặc ném ngoại lệ mạng giả định để kiểm tra cách `OrderService` phản ứng.
+          - **Fake (cài đặt thu gọn trong bộ nhớ):** Dùng `Map`/`List` thay cho DB hay hàng đợi thật để kiểm tra luồng nhiều bước (tạo rồi truy vấn lại) mà không đụng I/O.
+
+          **Ví dụ minh họa (Stub và Fake thuần không cần Mockito):**
+          ```java
+          class RecordingFakeGateway implements PaymentGateway {
+              private final boolean shouldSucceed;
+              final List<String> chargedOrders = new ArrayList<>();
+
+              RecordingFakeGateway(boolean shouldSucceed) { this.shouldSucceed = shouldSucceed; }
+
+              @Override public boolean charge(String orderId, long amount) {
+                  if (shouldSucceed) chargedOrders.add(orderId + ":" + amount);
+                  return shouldSucceed;
+              }
+          }
+
+          // Trong unit test:
+          var fake = new RecordingFakeGateway(true);
+          new OrderService(fake).placeOrder("ORD-1", 150_000);
+          assertEquals(List.of("ORD-1:150000"), fake.chargedOrders);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Phân biệt khi nào dùng Fake tự viết vs Mock framework:* Fake/Stub tự viết bằng tay (hoặc lambda nếu interface là `@FunctionalInterface`) giúp test đọc rõ ràng như code thật, chạy cực nhanh và có thể dùng lại qua nhiều bài test; chỉ cần mock library khi interface có quá nhiều phương thức hoặc cần kiểm tra hợp đồng tương tác phức tạp.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định những phụ thuộc nào là dữ liệu của một lần gọi và không nên inject thành dependency sống lâu như thế nào?"
+        knowledge: "Cần phân biệt cộng tác viên sống lâu (stateless collaborator) với dữ liệu ngữ cảnh theo yêu cầu (như thông tin đơn hàng, định danh người dùng): dữ liệu biến thiên theo từng thao tác phải truyền qua tham số phương thức để tránh làm service bị trạng thái hóa và mất an toàn đa luồng."
+        answer: |
+          **Trả lời trực diện:** Mọi dữ liệu **biến thiên theo từng thao tác hoặc từng request** (như `orderId`, `CurrentUser`, `Cart`, tham số lọc tìm kiếm) đều là **dữ liệu đầu vào của lời gọi** chứ không phải dependency sống lâu; chúng phải được truyền qua **tham số phương thức**, tuyệt đối không tiêm vào constructor của một service dùng chung.
+
+          **Quy tắc kiểm tra nhanh (Rule of Thumb):**
+          - **Hỏi 1 — "Nó tồn tại khi chưa có request nào không?":** `OrderRepository` hay `Clock` tồn tại từ lúc app khởi động → Inject vào constructor. `OrderRequest` hay `UserSession` chỉ sinh ra khi có user bấm nút → Truyền vào method.
+          - **Hỏi 2 — "Hai request đồng thời có giá trị khác nhau không?":** Nếu có, việc tiêm nó vào trường của singleton service sẽ gây **race condition** và rò rỉ dữ liệu người dùng A sang người dùng B.
+          - **Hỏi 3 — "Nó thực hiện hành động hay chỉ mang dữ liệu?":** Dịch vụ thực hiện hành động (`Validator`, `Encoder`) là dependency; dữ liệu được xử lý (`Order`, `PaymentInput`) là tham số phương thức.
+
+          **Ví dụ minh họa (Lỗi tiêm dữ liệu vào service vs Cách đúng):**
+          ```java
+          // SAI: userId chỉ của 1 request nhưng lại nhét vào constructor của Singleton Service
+          class ReportServiceBad {
+              private final String currentUserId; // Gây hỏng khi nhiều request chạy song song!
+          }
+
+          // ĐÚNG: chỉ inject dịch vụ sống lâu; dữ liệu từng lần gọi truyền qua tham số hàm
+          class ReportService {
+              private final ReportRepository repo;
+              public ReportService(ReportRepository repo) { this.repo = repo; }
+              public Report generateFor(String currentUserId, LocalDate month) { ... }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy `RequestScope` proxy trong framework:* Một số dev lạm dụng proxy `@RequestScope` để tiêm `CurrentUser` thẳng vào `@Service` singleton cho "tiện"; cách này che giấu ngữ cảnh ẩn, làm service khó chạy ngoài web request (như trong background job hoặc unit test thuần). Truyền `UserContext` qua tham số phương thức luôn minh bạch và an toàn hơn.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ phân biệt đối tượng mang trạng thái nghiệp vụ với một dependency cung cấp dịch vụ kỹ thuật khi xây dựng constructor ra sao?"
+        knowledge: "Cần phân tách rõ mô hình dữ liệu miền hoặc value object (mang trạng thái nghiệp vụ ngắn hạn, thường tạo qua dữ liệu đầu vào hoặc factory) với dịch vụ cộng tác (repository, client API, encoder) được quản lý và tiêm bởi DI; tránh dùng DI container để quản lý vòng đời thực thể nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Khi thiết kế constructor, **đối tượng mang trạng thái nghiệp vụ** (Entity, Value Object như `Order`, `Money`, `Customer`) chỉ nhận **dữ liệu thuộc tính tạo nên bản thân nó** và tự quản lý bất biến nội tại mà không phụ thuộc vào I/O; ngược lại, **dịch vụ kỹ thuật/ứng dụng** (`OrderService`, `PaymentAdapter`) chỉ nhận **các cộng tác viên không trạng thái** (Repository, Gateway) từ tầng DI.
+
+          **So sánh hai nhóm đối tượng:**
+
+          | Đặc điểm | Đối tượng trạng thái nghiệp vụ (Entity / VO) | Dịch vụ kỹ thuật / ứng dụng (Service / Collaborator) |
+          | :--- | :--- | :--- |
+          | **Constructor nhận vào** | Dữ liệu thuộc tính (`orderId`, `items`, `Money`) | Cộng tác viên (`Repository`, `Clock`, `Client`) |
+          | **Vòng đời** | Ngắn hạn, gắn với dữ liệu từ DB hoặc request | Dài hạn (thường singleton/per-scope), do DI quản lý |
+          | **Truy cập hạ tầng (I/O)** | Không giữ Repository hay HTTP Client bên trong | Trực tiếp điều phối Repository, Gateway, Cache |
+          | **Cách khởi tạo** | `new` trực tiếp, Builder hoặc Domain Factory | Lắp ghép tại Composition Root / DI Container |
+
+          **Ví dụ minh họa (Không tiêm Repository vào Entity):**
+          ```java
+          // Entity chỉ nhận dữ liệu nghiệp vụ, tính toán thuần túy trong bộ nhớ
+          public class Order {
+              private final String id;
+              private final List<OrderLine> lines;
+              public Order(String id, List<OrderLine> lines) { ... }
+              public Money totalAmount() { /* tính tổng từ lines, không gọi DB */ }
+          }
+
+          // Application Service nhận Repository qua DI rồi nạp/lưu Entity
+          public class OrderApplicationService {
+              private final OrderRepository orders;
+              public OrderApplicationService(OrderRepository orders) { this.orders = orders; }
+              public Money checkout(String orderId) {
+                  Order order = orders.findById(orderId);
+                  return order.totalAmount();
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Chống mẫu Active Record lẫn với DI:* Nếu bạn tiêm `OrderRepository` vào chính `Order` để gọi `order.save()` (kiểu Active Record) hoặc đăng ký `Order` làm một bean trong DI container, ranh giới vòng đời sẽ rối tung và unit test logic tính tiền của `Order` lại bị vướng phụ thuộc hạ tầng.
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ đánh giá nguy cơ constructor có quá nhiều dependency như một dấu hiệu lớp đang gánh quá nhiều trách nhiệm như thế nào?"
+        knowledge: "Cần nhận diện dấu hiệu 'Constructor Over-injection': khi danh sách tham số constructor phình lớn, đó là tín hiệu lớp đang vi phạm Single Responsibility Principle và cần trích xuất các cụm hành vi liên quan thành lớp mặt tiền hoặc dịch vụ miền gọn hơn."
+        answer: |
+          **Trả lời trực diện:** Khi một constructor cần tới 6–10 dependency trở lên (**Constructor Over-injection**), đó không phải lỗi của kỹ thuật Constructor Injection mà là **tín hiệu cảnh báo sớm (code smell)** cho thấy lớp đang **vi phạm Single Responsibility Principle (SRP)** — ôm đồm quá nhiều luồng xử lý rời rạc và cần được tách nhỏ thành các dịch vụ gắn kết hơn.
+
+          **Cách đọc tín hiệu và hướng tái cấu trúc:**
+          - **Phát hiện cụm phụ thuộc tách biệt:** Nếu trong 8 tham số có 3 dependency chỉ dùng cho thanh toán/thuế, 3 dependency chỉ dùng cho kho/vận chuyển, và 2 dependency chỉ dùng cho thông báo/audit → lớp đang làm việc của 3 dịch vụ.
+          - **Tách thành Facade Service hoặc Domain Service nhỏ:** Gom từng cụm nghiệp vụ liên quan kèm các dependency tương ứng vào một lớp riêng (`PricingFacade`, `FulfillmentCoordinator`), sau đó lớp điều phối cấp cao chỉ cần inject 2–3 facade gọn gàng.
+          - **Không trốn tránh bằng Field Injection:** Việc chuyển sang `@Autowired` trên từng field chỉ *giấu* độ phình to của lớp đi chứ không làm lớp bớt phức tạp.
+
+          **Ví dụ minh họa (Nhận diện và gom cụm qua Facade Service):**
+          ```java
+          // Trước: Constructor 7 tham số quá tải trách nhiệm
+          public OrderHandler(OrderRepo o, StockRepo s, TaxClient t, DiscountSvc d,
+                              MailSender m, SmsSender sms, AuditLogger a) { ... }
+
+          // Sau: Gom các cộng tác viên thông báo thành NotificationFacade, phần giá thành PricingService
+          public OrderHandler(OrderRepo o, StockRepo s,
+                              PricingService pricing, NotificationFacade notifier) { ... }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Ngưỡng thực tế khi review code:* Thường từ **4–5 tham số trở lên** nên dừng lại kiểm tra độ gắn kết (High Cohesion) của lớp; tuy nhiên ngoại lệ hợp lệ vẫn có ở các **Controller/Application Orchestrator** thuần túy điều phối luồng tổng hợp, miễn là mỗi dependency đều thực sự cần cho nhiệm vụ điều phối duy nhất của nó.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Composition Root, lắp ghép đối tượng, cấu hình và tính hợp lệ khởi tạo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng composition root để tập trung việc tạo và lắp ghép các đối tượng khi ứng dụng Java khởi động ra sao?"
+        knowledge: "Cần nắm khái niệm Composition Root: điểm duy nhất ở sát ranh giới đầu vào của ứng dụng (như hàm main hoặc cấu hình khởi động) nơi toàn bộ đồ thị đối tượng được khởi tạo, cấu hình và kết nối với nhau trước khi xử lý yêu cầu."
+        answer: |
+          **Trả lời trực diện:** **Composition Root** là vị trí duy nhất, đặt sát điểm đầu vào của ứng dụng (như hàm `main`, `AppBootstrap` hoặc lớp cấu hình khởi động server), nơi bạn **đọc cấu hình, khởi tạo tất cả thành phần hạ tầng/nghiệp vụ và nối chúng thành một đồ thị đối tượng hoàn chỉnh** trước khi ứng dụng nhận request đầu tiên.
+
+          **Vai trò của Composition Root khi khởi động:**
+          - **Tập trung hóa mọi `new` của dịch vụ:** Thay vì để `Controller` hay `Service` tự `new` cấp dưới, toàn bộ quyết định chọn implementation nào (`PostgresRepo` hay `InMemoryRepo`) tập trung tại một chỗ duy nhất.
+          - **Xây dựng object graph theo tầng:** Khởi tạo cấu hình → hạ tầng (`DataSource`, `HttpClient`) → Repository/Adapter → Domain/Application Service → Controller/Endpoint.
+          - **Dễ kiểm soát lỗi khởi động (Fail-Fast):** Mọi lỗi thiếu cấu hình hay sai lắp ghép nổ ra ngay trong pha boot trước khi mở cổng nhận traffic.
+
+          **Ví dụ minh họa (Composition Root trong hàm `main`):**
+          ```java
+          public final class ApplicationMain {
+              public static void main(String[] args) {
+                  AppConfig cfg = AppConfig.fromEnv();
+                  DataSource ds = HikariFactory.create(cfg.dbUrl(), cfg.dbUser(), cfg.dbPass());
+                  OrderRepository repo = new JdbcOrderRepository(ds);
+                  PaymentGateway gateway = new StripeGatewayAdapter(cfg.stripeKey());
+                  OrderService orderService = new OrderService(repo, gateway, Clock.systemUTC());
+                  HttpServer.start(cfg.port(), new OrderController(orderService));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Composition Root không phải lúc nào cũng là 1 hàm khổng lồ:* Khi ứng dụng lớn lên, bạn có thể tách Composition Root thành nhiều module/lớp lắp ghép theo feature (`OrderModule`, `BillingModule`) nhưng vẫn phải **nằm cùng ở tầng khởi động ngoài cùng**, tuyệt đối không đặt lẫn vào bên trong các lớp domain.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định ranh giới composition root với lớp nghiệp vụ để việc khởi tạo không lan khắp mã nguồn như thế nào?"
+        knowledge: "Cần giữ quy tắc một chiều phụ thuộc cho việc lắp ghép: Composition Root có quyền biết mọi lớp cụ thể ở các tầng để kết nối chúng, nhưng không một lớp nghiệp vụ hay tầng giữa nào được phép gọi ngược vào Composition Root hay tự ý khởi tạo implementation của tầng khác."
+        answer: |
+          **Trả lời trực diện:** Ranh giới chuẩn tuân theo **luật phụ thuộc một chiều**: **Composition Root có quyền biết (import) tất cả các tầng** để thực hiện nối dây, nhưng **mọi lớp nghiệp vụ, tầng ứng dụng và tầng adapter tuyệt đối không được tham chiếu ngược lại Composition Root** hay tự gọi `new` cho implementation của tầng khác.
+
+          **Quy tắc giữ ranh giới sạch sẽ:**
+          - **Tách package/module biên dịch:** Đặt Composition Root ở module hoặc package cao nhất (`com.app.bootstrap`); nếu dùng đa module (Maven/Gradle), `bootstrap` phụ thuộc vào `domain` và `infrastructure`, nên trình biên dịch tự động cấm `domain` gọi ngược vào `bootstrap`.
+          - **Cấm truyền Container/Bootstrap vào Service:** Không truyền `ApplicationContext`, `Injector` hay `AppConfigRoot` làm dependency cho lớp nghiệp vụ vì làm vậy là mở cửa cho việc khởi tạo/tra cứu tràn ra ngoài ranh giới.
+          - **Hạ tầng không tự lắp tầng khác:** Một `Repository` không tự `new` `CacheClient` bên trong mà cũng phải nhận qua constructor từ Composition Root.
+
+          **Ví dụ minh họa (Luồng phụ thuộc chuẩn vs Vi phạm ranh giới):**
+          ```text
+          [Bootstrap / Composition Root] ──imports──> [Controllers] ──> [Services] ──> [Domain Ports]
+                         │                                                                  ▲
+                         └──────────────imports───────────> [Infra Adapters] ──implements───┘
+          (SAI nếu bất kỳ lớp nào ở Services/Adapters gọi lại Bootstrap.getOrderService())
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Kiểm tra ranh giới bằng công cụ:* Ngoài kỷ luật code review, trên thực tế các đội kỹ thuật thường dùng **ArchUnit** (trong Java) hoặc cấu trúc multi-module Gradle để **fail build ngay** nếu có bất kỳ lớp nào bên ngoài `bootstrap` gọi `new` trên các lớp ở package `infrastructure`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế một object graph từ controller đến service và repository rồi lắp ghép hoàn toàn bằng Java thuần như thế nào?"
+        knowledge: "Cần nắm cách lắp ghép từ dưới lên (bottom-up wiring) trong Java thuần: tạo trước các thành phần hạ tầng hoặc nguồn dữ liệu, truyền vào constructor của repository, tiếp tục truyền repository vào service, rồi truyền service vào controller ngay tại hàm khởi động hoặc lớp cấu hình thuần."
+        answer: |
+          **Trả lời trực diện:** Khi lắp ghép hoàn toàn bằng Java thuần (**Pure DI**), bạn áp dụng cách **lắp từ dưới lên (bottom-up wiring)**: khởi tạo trước các thành phần hạ tầng nền tảng (như `DataSource`, `Clock`), truyền chúng vào constructor của các `Repository`/`Adapter`, truyền tiếp vào `Service`, và cuối cùng truyền `Service` vào `Controller`.
+
+          **Các bước dựng đồ thị đối tượng (Object Graph):**
+          1. **Lá đồ thị (Leaf dependencies):** Các nguồn tài nguyên, đồng hồ, client SDK không phụ thuộc thành phần ứng dụng nào khác (`Clock`, `DataSource`, `HttpClient`).
+          2. **Tầng hạ tầng (Adapters / Repositories):** Nhận lá đồ thị, hiện thực các interface do nghiệp vụ định nghĩa (`JdbcOrderRepository`, `SmtpMailer`).
+          3. **Tầng nghiệp vụ (Services):** Nhận interface repository/adapter qua constructor (`OrderService`).
+          4. **Tầng biên vào (Controllers / Handlers):** Nhận service để xử lý request đầu vào (`OrderController`).
+
+          **Ví dụ minh họa (Bottom-up wiring bằng Java thuần):**
+          ```java
+          public class AppAssembler {
+              public OrderController createOrderController(String jdbcUrl) {
+                  // 1. Lá đồ thị
+                  ConnectionPool pool = new ConnectionPool(jdbcUrl);
+                  Clock clock = Clock.systemUTC();
+                  // 2. Hạ tầng
+                  OrderRepository orderRepo = new JdbcOrderRepository(pool);
+                  NotificationPort notifier = new EmailNotificationAdapter("smtp.internal");
+                  // 3. Nghiệp vụ -> 4. Controller
+                  OrderService orderService = new OrderService(orderRepo, notifier, clock);
+                  return new OrderController(orderService);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lợi ích trình biên dịch của Pure DI:* Nếu `OrderService` thêm một tham số mới vào constructor, toàn bộ `AppAssembler` sẽ **báo lỗi đỏ ngay lúc biên dịch** thay vì chờ tới khi chạy app mới báo lỗi thiếu bean như một số DI container dùng reflection.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao việc gọi container để lấy bean từ mọi lớp có thể trở thành Service Locator và che giấu phụ thuộc ra sao?"
+        knowledge: "Cần phân biệt tiêm phụ thuộc minh bạch với anti-pattern Service Locator: khi một lớp giữ tham chiếu tới container để tự tra cứu bean bên trong phương thức, chữ ký constructor không còn phản ánh nhu cầu thực của lớp và dễ gây lỗi thiếu bean muộn ở runtime."
+        answer: |
+          **Trả lời trực diện:** Khi các lớp nghiệp vụ giữ tham chiếu tới DI container (hoặc lớp tĩnh `Locator.get(...)`) rồi **tự gọi `getBean(...)` bên trong phương thức**, bạn đã biến DI container thành **Service Locator anti-pattern**: lớp không còn khai báo trung thực phụ thuộc qua constructor, khiến nhu cầu thật bị **che giấu** và lỗi thiếu cấu hình bị đẩy sang runtime mới phát hiện.
+
+          **Bảng so sánh Constructor DI vs Service Locator:**
+
+          | Tiêu chí | Constructor DI (Minh bạch) | Service Locator (Che giấu) |
+          | :--- | :--- | :--- |
+          | **Khả năng nhìn phụ thuộc** | Nhìn chữ ký constructor là biết ngay lớp cần gì | Phải đọc hết code từng method mới biết lớp gọi bean nào |
+          | **Thời điểm phát hiện lỗi** | Lúc khởi động ứng dụng hoặc biên dịch | Muộn lúc runtime khi nhánh code đó thực sự được gọi |
+          | **Viết Unit Test** | Truyền thẳng 2–3 mock/fake vào `new Service(...)` | Phải dựng cả container/locator giả và đăng ký đủ key ẩn |
+          | **Phát hiện lớp phình to** | Constructor 8 tham số cảnh báo ngay vi phạm SRP | Dễ dàng gọi thêm `locator.get(...)` mà không ai nhận ra |
+
+          **Ví dụ minh họa (Service Locator che giấu phụ thuộc):**
+          ```java
+          // ANTI-PATTERN Service Locator: constructor rỗng, nhưng bên trong lại tra cứu ngầm
+          public class BillingService {
+              public void charge(Order o) {
+                  PaymentGateway gw = AppContainer.getBean(PaymentGateway.class); // Ẩn phụ thuộc!
+                  AuditLog log = AppContainer.getBean(AuditLog.class);           // Dễ nổ lúc chạy!
+                  gw.pay(o); log.record(o.id());
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nơi duy nhất được gọi `container.getBean(...)`:* Lời gọi lấy root object từ container chỉ hợp lệ **bên trong Composition Root** (ví dụ lấy `OrderController` khi đăng ký route khởi động). Mọi lớp phía sau điểm đó phải nhận phụ thuộc thụ động qua constructor.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ so sánh manual DI với container tự động về độ rõ ràng, chi phí cấu hình và khả năng kiểm soát như thế nào?"
+        knowledge: "Cần đánh giá đánh đổi giữa Pure DI (Java thuần) và DI container: Pure DI cho phép kiểm tra tính đủ của phụ thuộc ngay lúc biên dịch, dễ lần theo code và không tốn chi phí quét reflection; DI container giảm mã lắp ghép lặp lại khi đồ thị lớn và hỗ trợ tự động quản lý scope nhưng tăng độ ẩn và kiểm tra muộn lúc khởi chạy."
+        answer: |
+          **Trả lời trực diện:** **Manual DI (Pure DI)** thắng tuyệt đối về **độ minh bạch, an toàn lúc biên dịch và kiểm soát hiệu năng khởi động** vì mọi kết nối đều là code Java thuần; ngược lại, **DI Container** (như Spring, Guice) giúp **giảm mã lắp ghép lặp lại (boilerplate) ở ứng dụng hàng trăm lớp** và **tự động quản lý scope/AOP/vòng đời**, đổi lại phải đánh đổi bằng độ ẩn reflection và phát hiện lỗi muộn lúc chạy.
+
+          **Bảng đánh giá chi tiết Pure DI vs DI Container:**
+
+          | Khía cạnh | Manual DI (Pure DI) | DI Container (Spring / Guice / Dagger) |
+          | :--- | :--- | :--- |
+          | **Độ rõ ràng & Truy vết** | IDE Jump-to-Definition thấy ngay chỗ `new` | Nhiều phép màu ẩn (classpath scan, annotation, proxy) |
+          | **Kiểm tra lỗi** | Compile-time (gõ sai/thiếu là đỏ ngay) | Thường là Startup-time hoặc Runtime (trừ compile-time DI như Dagger) |
+          | **Chi phí khởi động & RAM** | Gần như bằng 0, không reflection | Quét classpath, tạo proxy và metadata gây tốn RAM/startup |
+          | **Quản lý quy mô lớn** | Boilerplate lắp ghép tăng tuyến tính theo số lớp | Tự động nối dây nhanh khi đồ thị có hàng trăm bean |
+          | **Scope & Cross-cutting** | Phải tự viết quản lý `AutoCloseable`, scope, decorator | Tích hợp sẵn `@RequestScope`, `@Transactional`, lifecycle hook |
+
+          **Ví dụ minh họa (Pure DI module gọn nhẹ vs Annotation container):**
+          ```java
+          // Pure DI: kiểm tra kiểu tĩnh 100%, không cần framework
+          var repo = new JdbcUserRepo(dataSource);
+          var auth = new AuthService(repo, new BCryptHasher(), Clock.systemUTC());
+
+          // Container DI: tự nối bằng metadata, gọn khi có 300 service nhưng khó nhìn luồng khởi tạo
+          // @Service class AuthService { public AuthService(UserRepo r, Hasher h, Clock c) {...} }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Không xem Pure DI là "đồ chơi":* Với các CLI tool, AWS Lambda/Serverless cần cold-start cực nhanh, hoặc microservice gọn dưới ~30–40 class, **Pure DI thường vượt trội hơn** Spring nhờ khởi động vài mili-giây và không phụ thuộc reflection/GraalVM metadata phức tạp.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ quyết định khi nào một factory có trách nhiệm tạo đối tượng runtime và khi nào cần inject factory đó như thế nào?"
+        knowledge: "Cần phân biệt thời điểm có đủ thông tin khởi tạo: nếu phụ thuộc cần dữ liệu động chỉ xuất hiện lúc xử lý yêu cầu hoặc cần tạo nhiều instance mới độc lập trong một lần chạy, hãy định nghĩa một interface Factory và tiêm factory đó vào service thay vì tiêm trực tiếp đối tượng đích."
+        answer: |
+          **Trả lời trực diện:** Bạn giữ việc tạo đối tượng ở **Composition Root** nếu mọi thông tin cấu hình đã có sẵn lúc khởi động; ngược lại, bạn định nghĩa và **inject một Factory interface** vào service khi **việc tạo đối tượng phụ thuộc vào dữ liệu runtime chỉ xuất hiện lúc xử lý request**, hoặc khi service cần **tạo mới nhiều instance độc lập/ngắn hạn** trong một lần chạy.
+
+          **Ba tình huống bắt buộc dùng Factory được inject:**
+          - **Cần dữ liệu động lúc chạy (Runtime parameters):** Ví dụ chọn `PaymentProcessor` theo quốc gia của khách hàng hoặc tạo `ExportJob(userId, dateRange)` ngay trong request.
+          - **Cần nhiều instance tươi mới (Transient / per-operation):** Ví dụ mỗi file tải lên cần một `CsvStreamParser` có bộ đệm trạng thái riêng.
+          - **Tránh Captive Dependency:** Một Singleton service không thể giữ trực tiếp một dependency scope ngắn hạn, nên phải giữ `Factory` / `Provider` để xin instance mới mỗi lần thực thi.
+
+          **Ví dụ minh họa (Tiêm Factory interface thay vì `new` cứng implementation):**
+          ```java
+          public interface ExporterFactory {
+              ReportExporter create(ExportFormat format, Locale locale);
+          }
+
+          public class ReportService {
+              private final ExporterFactory exporterFactory; // Không dính vào PdfExporter/CsvExporter
+              public ReportService(ExporterFactory exporterFactory) { this.exporterFactory = exporterFactory; }
+
+              public byte[] export(ReportData data, ExportFormat fmt, Locale loc) {
+                  return exporterFactory.create(fmt, loc).render(data);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Đặt implementation của Factory ở Composition Root:* Bản thân `DefaultExporterFactory` có quyền biết các lớp cụ thể (`PdfExporter`, `CsvExporter`), còn interface `ExporterFactory` nằm cùng tầng nghiệp vụ với `ReportService` để không lộ implementation ra ngoài và dễ viết stub khi unit test.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ tránh việc lạm dụng interface cho các lớp không có nhu cầu thay thế hoặc cô lập khi kiểm thử ra sao?"
+        knowledge: "Cần vận dụng tư duy thực dụng tránh thừa trừu tượng hóa: chỉ trích xuất interface tại ranh giới I/O, tích hợp ngoài, đa chiến lược hoặc nơi cần cắt phụ thuộc giữa các tầng; với các lớp logic nội bộ thuần túy không có nhu cầu thay thế, có thể tiêm trực tiếp lớp cụ thể."
+        answer: |
+          **Trả lời trực diện:** Bạn chỉ trích xuất `interface` tại **ranh giới I/O, tích hợp dịch vụ ngoài, điểm mở rộng đa chiến lược (Strategy)** hoặc **ranh giới tách module**; với các lớp logic nội bộ thuần túy không có I/O và chỉ có một cài đặt duy nhất (như `PriceCalculator`, `TaxRuleEngine`), hãy **inject trực tiếp lớp cụ thể (concrete class)** để tránh tạo ra hàng loạt cặp `Foo` / `FooImpl` vô nghĩa.
+
+          **Tiêu chí thực dụng để quyết định có cần Interface hay không:**
+          - **NÊN tạo interface:** Lớp chạm DB/HTTP/Filesystem/Clock/Random (cần giả lập khi test), có >= 2 implementation thật (`Stripe` vs `Paypal`), hoặc đóng vai trò Port cắt phụ thuộc giữa Domain và Infrastructure.
+          - **KHÔNG NÊN tạo interface:** Lớp xử lý thuật toán thuần trong bộ nhớ (`DiscountCalculator`), Mapper (`OrderMapper`), Value Object hay một Service nội bộ duy nhất mà bạn chẳng bao giờ cần mock vì chạy thẳng trong test mất 0.01ms.
+
+          **Ví dụ minh họa (Tiêm thẳng concrete class thuần logic, chỉ tách interface cho ranh giới I/O):**
+          ```java
+          public class CheckoutService {
+              private final TaxCalculator taxCalc;      // Thuần CPU, 1 cài đặt -> tiêm thẳng concrete class
+              private final PaymentGateway gateway;     // Chạm mạng ngoài -> bắt buộc dùng interface
+
+              public CheckoutService(TaxCalculator taxCalc, PaymentGateway gateway) {
+                  this.taxCalc = taxCalc;
+                  this.gateway = gateway;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Chống mẫu "Header-file syndrome" (`UserService` + `UserServiceImpl`):* Việc máy móc sinh 1 interface cho mọi class làm nhân đôi số file, khiến IDE Ctrl+Click nhảy vào interface rỗng thay vì code chạy thật, và che mờ những interface thực sự đóng vai trò trừu tượng kiến trúc quan trọng.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ tổ chức cấu hình để chọn implementation cho môi trường thử nghiệm và triển khai mà không sửa logic nghiệp vụ như thế nào?"
+        knowledge: "Cần biết tách cấu hình chọn lựa sang Composition Root dựa trên tham số môi trường (profile, biến môi trường, tệp properties): tại điểm lắp ghép, ánh xạ giá trị cấu hình sang implementation tương ứng rồi tiêm vào abstraction để lớp nghiệp vụ giữ nguyên không đổi."
+        answer: |
+          **Trả lời trực diện:** Mọi nhánh rẽ chọn implementation theo môi trường (`dev`, `staging`, `prod`) đều được cô lập hoàn toàn tại **Composition Root** dựa trên biến môi trường hoặc profile cấu hình: tại điểm khởi động, bạn ánh xạ cấu hình sang cài đặt tương ứng (`ConsoleEmailSender` cho local, `SesEmailSender` cho prod) rồi tiêm qua cùng một interface vào service để **logic nghiệp vụ không chứa một dòng `if (env == PROD)` nào**.
+
+          **Quy trình tổ chức chuẩn 3 bước:**
+          1. **Đọc cấu hình đầu vào tại ranh giới ngoài:** Nạp `APP_ENV` hoặc file cấu hình vào đối tượng `AppConfig` lúc boot.
+          2. **Ánh xạ chọn implementation trong Composition Root:** Dùng `switch` hoặc map cấu hình ở tầng lắp ghép để khởi tạo adapter phù hợp với môi trường.
+          3. **Tiêm cùng hợp đồng vào nghiệp vụ:** Các lớp nghiệp vụ chỉ biết `EmailSender` hoặc `FileStorage`, hành xử đồng nhất bất kể đang chạy local hay cloud.
+
+          **Ví dụ minh họa (Chọn adapter theo môi trường tại Composition Root):**
+          ```java
+          public static MailSender buildMailer(AppConfig cfg) {
+              return switch (cfg.env()) {
+                  case DEV, TEST -> new InMemoryMailSender();
+                  case PROD      -> new AwsSesMailSender(cfg.awsRegion(), cfg.sesApiKey());
+              };
+          }
+          // Nghiệp vụ RegistrationService chỉ nhận MailSender, không hề biết biến cfg.env() tồn tại!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cẩn thận cấu hình "chìm" trong code nghiệp vụ:* Nếu bạn tiêm thẳng chuỗi `env` vào `RegistrationService` để nó tự quyết định ghi log hay gửi mail thật, mã test và mã prod đã đi theo 2 nhánh logic khác nhau — làm mất giá trị kiểm chứng của việc tách abstraction qua DI.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ thiết kế cách inject nhiều implementation của cùng một interface và chọn implementation phù hợp theo yêu cầu ra sao?"
+        knowledge: "Cần nắm cách truyền tập hợp (List hoặc Map theo khóa định danh) các implementation vào thành phần điều phối, kết hợp phương thức tự nhận diện điều kiện hỗ trợ thay vì tiêm rời từng biến riêng lẻ và viết câu lệnh rẽ nhánh cứng."
+        answer: |
+          **Trả lời trực diện:** Thay vì tiêm rời rạc 4–5 biến hoặc viết `switch` cứng tên lớp, bạn **inject cả một tập hợp (`List<PaymentProcessor>` hoặc `Map<PaymentMethod, PaymentProcessor>`)** vào thành phần điều phối; mỗi implementation tự khai báo loại hoặc điều kiện mà nó hỗ trợ (`supports(...)` hoặc khóa enum) để bộ điều phối tra cứu động theo từng yêu cầu.
+
+          **Hai mẫu chọn động phổ biến:**
+          - **`Map<Key, Strategy>` (Tra cứu `O(1)` theo khóa định danh):** Phù hợp khi mỗi implementation gắn với một khóa rõ ràng (`PaymentMethod.MOMO`, `VNPAY`, `CARD`).
+          - **`List<Handler>` kèm `supports(Context)`:** Phù hợp khi điều kiện chọn là quy tắc phức tạp (dựa theo số tiền, quốc gia, loại khách hàng) hoặc cần duyệt chuỗi ưu tiên (Chain / Pipeline).
+
+          **Ví dụ minh họa (Inject `Map` hoặc `List` và chọn động):**
+          ```java
+          public class PaymentDispatcher {
+              private final Map<PaymentMethod, PaymentProcessor> processors;
+
+              public PaymentDispatcher(List<PaymentProcessor> list) {
+                  this.processors = list.stream()
+                      .collect(Collectors.toUnmodifiableMap(PaymentProcessor::method, p -> p));
+              }
+
+              public Receipt pay(PaymentMethod method, Order order) {
+                  PaymentProcessor p = processors.get(method);
+                  if (p == null) throw new UnsupportedOperationException("Unsupported: " + method);
+                  return p.process(order);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Chú ý trùng khóa & thứ tự:* Khi gom `List` thành `Map` lúc khởi tạo, hãy kiểm tra trùng khóa (fail-fast ngay lúc tạo `PaymentDispatcher`); nếu dùng `List` với `supports(...)` thì nhớ kiểm soát thứ tự ưu tiên rõ ràng ở Composition Root.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xác định khi nào dùng một Strategy được inject thay vì chuỗi if/else chọn implementation ngay trong service như thế nào?"
+        knowledge: "Cần nhận diện dấu hiệu áp dụng Strategy kết hợp DI: khi service lặp lại các nhánh if/else hoặc switch theo loại để tự chọn cách xử lý và mỗi nhánh đòi hỏi phụ thuộc kỹ thuật riêng, nên tách thành các Strategy cài đặt chung một interface để mở rộng theo nguyên lý Open/Closed."
+        answer: |
+          **Trả lời trực diện:** Bạn nên thay chuỗi `if/else` bằng **Strategy được inject** khi **mỗi nhánh xử lý có logic đáng kể, hay thay đổi độc lập, đòi hỏi những phụ thuộc hạ tầng khác nhau**, hoặc khi chuỗi rẽ nhánh theo cùng một phân loại bị **lặp lại ở nhiều hàm** trong service; ngược lại, nếu chỉ có 2 nhánh đơn giản ít đổi (1–3 dòng), giữ `if/else` sẽ gọn và dễ đọc hơn.
+
+          **Dấu hiệu nhận biết cần nâng cấp lên Strategy + DI:**
+          - **Bùng nổ dependency ở Service cha:** Service phải inject `S3Client` chỉ cho nhánh `CLOUD`, `LocalFs` chỉ cho nhánh `DISK`, `FtpClient` chỉ cho nhánh `LEGACY` — tách thành Strategy giúp mỗi lớp chỉ giữ đúng dependency của nhánh mình.
+          - **Vi phạm Open/Closed thường xuyên:** Mỗi tháng thêm 1 hình thức tính khuyến mãi hoặc vận chuyển lại phải mở file Service chính ra sửa và test lại toàn bộ các nhánh cũ.
+          - **Khó unit test riêng từng nhánh:** Tách Strategy cho phép test từng thuật toán hoàn toàn tách biệt khỏi service điều phối.
+
+          **Ví dụ minh họa (Thay `if/else` mang nhiều dependency bằng Strategy):**
+          ```java
+          // Trước: Service ôm đủ phụ thuộc của mọi nhánh
+          // if (type == SMS) smsClient.send(...); else if (type == PUSH) fcmClient.push(...);
+
+          // Sau: Tiêm Strategy phù hợp hoặc Map<Channel, NotificationStrategy>
+          public class AlertService {
+              private final Map<Channel, NotificationStrategy> strategies;
+              public void notify(Channel ch, Alert alert) { strategies.get(ch).send(alert); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tránh over-engineering cho rẽ nhánh nhỏ:* Nếu logic chỉ là chọn mức phí `isVip ? 0.9 : 1.0` ổn định suốt nhiều năm, đẻ ra `PricingStrategy` + `VipPricingStrategy` + `StandardPricingStrategy` chỉ làm tăng số file không cần thiết.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xử lý dependency tùy chọn sao cho constructor không dễ tạo đối tượng ở trạng thái thiếu hợp lệ như thế nào?"
+        knowledge: "Cần biết các kỹ thuật thay thế việc truyền null cho phụ thuộc tùy chọn: áp dụng mẫu Null Object (cài đặt mặc định không làm gì), dùng constructor quá tải gán mặc định an toàn hoặc setter injection có giá trị mặc định hợp lệ sẵn."
+        answer: |
+          **Trả lời trực diện:** Tuyệt đối tránh truyền `null` vào constructor cho dependency tùy chọn (gây bẫy `NullPointerException` và rác `if (x != null)` khắp code); thay vào đó, hãy áp dụng **mẫu Null Object** (cung cấp một cài đặt mặc định hợp lệ không làm gì), dùng **constructor quá tải (chaining)** gán sẵn Null Object đó, hoặc dùng **Setter với giá trị mặc định an toàn**.
+
+          **Ba cách xử lý sạch sẽ cho phụ thuộc tùy chọn:**
+          1. **Null Object Pattern (Khuyên dùng nhất):** Định nghĩa hằng `MetricsRecorder.NOOP = (name, val) -> {};` sao cho `OrderService` luôn gọi `metrics.record(...)` trực tiếp mà không cần kiểm tra `null`.
+          2. **Constructor Overloading (Chaining):** Constructor chính nhận đủ tham số và cấm `null`; constructor phụ ít tham số hơn gọi `this(repo, MetricsRecorder.NOOP)`.
+          3. **Setter Injection có mặc định sẵn:** Field được khởi tạo mặc định bằng Null Object ngay từ đầu (`private AuditLog audit = AuditLog.NOOP;`), setter chỉ thay đổi khi cần và cũng cấm truyền `null`.
+
+          **Ví dụ minh họa (Null Object + Constructor Chaining):**
+          ```java
+          public interface AuditSink {
+              AuditSink NOOP = event -> {}; // Cài đặt mặc định an toàn
+              void record(String event);
+          }
+
+          public class TransferService {
+              private final AccountRepo repo;
+              private final AuditSink audit;
+
+              public TransferService(AccountRepo repo) { this(repo, AuditSink.NOOP); }
+              public TransferService(AccountRepo repo, AuditSink audit) {
+                  this.repo = Objects.requireNonNull(repo);
+                  this.audit = Objects.requireNonNull(audit); // Không bao giờ chấp nhận null!
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Không dùng `Optional<Dependency>` làm tham số constructor:* Trong Java, `Optional` được thiết kế cho **giá trị trả về**, dùng làm tham số constructor vừa cồng kềnh khi gọi (`Optional.empty()`), vừa chính tham số `Optional` đó vẫn có thể bị truyền `null`.
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ xác định cách kiểm tra đối số constructor bị null để lỗi cấu hình xuất hiện sớm và dễ chẩn đoán ra sao?"
+        knowledge: "Cần vận dụng cơ chế fail-fast ngay trong constructor (như Objects.requireNonNull kèm thông báo tên tham số rõ ràng): giúp lỗi thiếu hoặc sai cấu hình nổ ra lập tức tại thời điểm lắp ghép đồ thị thay vì gây NullPointerException khó lần vết khi nghiệp vụ chạy thật."
+        answer: |
+          **Trả lời trực diện:** Bạn áp dụng nguyên tắc **Fail-Fast ngay đầu constructor** bằng `Objects.requireNonNull(arg, "argName must not be null")` cho mọi dependency bắt buộc; nhờ vậy mọi thiếu sót trong quá trình lắp ghép object graph sẽ **nổ ra tức thì lúc khởi động ứng dụng** kèm chính xác tên lớp và tên tham số bị thiếu, thay vì âm thầm tạo ra đối tượng lỗi rồi mới sập giữa lúc khách hàng gọi API.
+
+          **Vì sao kiểm tra `null` sớm quan trọng trong DI:**
+          - **Khoanh vùng lỗi tức thì:** Nếu không kiểm tra lúc tạo `OrderService`, trường `gateway` bị `null` có thể nằm im hàng giờ cho tới khi một nhánh hiếm hoi (như hoàn tiền) chạy vào `this.gateway.refund(...)` mới ném `NullPointerException` — khi đó dấu vết chỗ lắp ghép sai đã mất.
+          - **Thông điệp chẩn đoán rõ ràng:** Chuỗi thông báo truyền vào `Objects.requireNonNull` giúp nhận diện ngay field nào bị thiếu ngay cả khi đọc stacktrace trên production hoặc file log không có mã nguồn.
+
+          **Ví dụ minh họa (Fail-fast chuẩn trong Java):**
+          ```java
+          public class PaymentProcessor {
+              private final LedgerRepository ledgerRepo;
+              private final Clock clock;
+
+              public PaymentProcessor(LedgerRepository ledgerRepo, Clock clock) {
+                  this.ledgerRepo = Objects.requireNonNull(ledgerRepo, "PaymentProcessor: ledgerRepo is required");
+                  this.clock = Objects.requireNonNull(clock, "PaymentProcessor: clock is required");
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Chỉ kiểm tra tính hợp lệ cấu trúc, không nuốt lỗi:* Nếu dùng thư viện/container cho phép lazy injection hay proxy, lỗi `null` có thể bị trì hoãn; với Pure DI hoặc constructor injection chuẩn, kiểm tra `Objects.requireNonNull` ngay ở dòng đầu constructor luôn là rào chắn rẻ nhất và hiệu quả nhất.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Scope, vòng đời, đồng thời và xử lý lỗi cấu hình đồ thị phụ thuộc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm soát thứ tự khởi tạo khi một đối tượng phụ thuộc vào nhiều tài nguyên cần mở kết nối như thế nào?"
+        knowledge: "Cần nắm cơ chế đồ thị có hướng không chu trình (DAG) khi khởi tạo phụ thuộc: dựng tài nguyên nền trước (connection pool, client SDK) và tách bước mở kết nối hoặc kiểm tra sẵn sàng ra khỏi constructor nặng để dễ kiểm soát thứ tự và xử lý lỗi."
+        answer: |
+          **Trả lời trực diện:** Với Constructor Injection, thứ tự khởi tạo tuân theo tự nhiên của **đồ thị có hướng không chu trình (DAG)**: các tài nguyên nền (`ConnectionPool`, `KafkaClient`) luôn phải được tạo xong trước mới truyền vào đối tượng dùng chúng; đồng thời bạn nên **tách thao tác I/O mở kết nối mạng/kiểm tra sẵn sàng ra khỏi constructor** sang một pha khởi động tường minh (`start()` / `connect()` / health probe).
+
+          **Chiến lược kiểm soát thứ tự và lỗi kết nối:**
+          - **Dựng theo DAG từ lá lên gốc:** Constructor của service chỉ nhận đối tượng tài nguyên đã được dựng sẵn và lưu tham chiếu, không tự mở socket hay chạy migration trong constructor.
+          - **Tách pha Wire (khởi tạo bộ nhớ) và pha Start (mở I/O):** Sau khi lắp ghép xong toàn bộ đồ thị, Composition Root gọi `start()` theo thứ tự phụ thuộc (hoặc kiểm tra readiness probe trước khi mở HTTP port).
+          - **Xử lý lỗi rõ ràng:** Nếu một tài nguyên cần retry kết nối hay dọn dẹp khi tài nguyên kế tiếp lỗi, tách pha `start()` giúp try-with-resources hoặc cleanup hook đóng các kết nối đã mở sạch sẽ.
+
+          **Ví dụ minh họa (DAG + tách pha mở kết nối):**
+          ```java
+          // 1. Tạo object graph nhẹ trong bộ nhớ (không I/O trong constructor)
+          DbPool dbPool = new DbPool(cfg.dbUrl());
+          CacheClient redis = new CacheClient(cfg.redisUrl());
+          OrderService service = new OrderService(new JdbcOrderRepo(dbPool), redis);
+
+          // 2. Mở kết nối theo thứ tự kiểm soát được tại Composition Root
+          dbPool.openAndVerify();
+          redis.connect();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao ghét I/O trong constructor?* Nếu constructor gọi kết nối DB thật, chỉ riêng việc tạo đối tượng hay chạy kiểm tra cấu hình đã có thể treo vì timeout mạng, không thể áp dụng retry sạch sẽ, và nếu tài nguyên thứ 2 ném ngoại lệ thì tài nguyên thứ 1 đã mở kết nối rất dễ bị rò rỉ (leak).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt vòng đời của dependency singleton, đối tượng theo request và đối tượng được tạo mới cho mỗi lần sử dụng ra sao?"
+        knowledge: "Cần phân biệt ba scope vòng đời chuẩn: Singleton dùng chung một instance suốt vòng đời ứng dụng; Request hoặc Scoped tồn tại trọn vẹn một yêu cầu hay phiên giao dịch để chia sẻ ngữ cảnh cục bộ; Transient hoặc Prototype tạo instance mới hoàn toàn ở mỗi lần tiêm hoặc yêu cầu."
+        answer: |
+          **Trả lời trực diện:** Ba scope vòng đời chuẩn khác nhau ở **thời điểm tạo, phạm vi chia sẻ instance và thời điểm hủy**: **Singleton** dùng chung **một instance duy nhất** cho toàn ứng dụng; **Request/Scoped** tạo **một instance cho mỗi request hoặc unit-of-work** và chia sẻ giữa các bước trong request đó; còn **Transient/Prototype** tạo **instance hoàn toàn mới** mỗi khi được yêu cầu hoặc tiêm.
+
+          **Bảng so sánh 3 Scope vòng đời:**
+
+          | Scope | Số lượng instance | Phạm vi chia sẻ | Ví dụ điển hình |
+          | :--- | :--- | :--- | :--- |
+          | **Singleton** | 1 trên toàn ứng dụng (Composition Root) | Toàn bộ các luồng và mọi request | `DataSource`, `Clock`, `OrderService` stateless, `HttpClient` |
+          | **Request / Scoped** | 1 cho mỗi HTTP request / DB transaction | Các service cùng tham gia xử lý 1 request đó | `DbTransaction` / `EntityManager`, `RequestTraceContext` |
+          | **Transient / Prototype** | Tạo mới hoàn toàn mỗi lần resolve/gọi | Không chia sẻ (hoặc chỉ riêng 1 điểm tiêm) | `CommandHandler` có state tạm, `BufferParser` không thread-safe |
+
+          **Ví dụ minh họa (Thể hiện 3 scope trong Java thuần):**
+          ```java
+          // Singleton: tạo 1 lần ở ngoài vòng lặp phục vụ request
+          OrderRepository repo = new JdbcOrderRepository(dataSource);
+
+          void handleHttpRequest(HttpRequest req) {
+              // Request-scoped: tạo đầu request, truyền cho các bước cùng request, cuối request đóng
+              try (RequestContext ctx = RequestContext.from(req)) {
+                  // Transient: tạo mới riêng cho thao tác parse hiện tại
+                  PayloadParser parser = new PayloadParser();
+                  orderService.process(ctx, parser.parse(req.body()));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi phổ biến khi dùng thuật ngữ:* Nhiều người tưởng Singleton scope trong DI đồng nghĩa với mẫu `Singleton` (`private static INSTANCE`). Thực tế Singleton trong DI là **single-instance được Composition Root/Container tạo 1 lần** — vẫn tạo được nhiều instance độc lập trong unit test song song mà không đụng biến tĩnh toàn cục!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân tích rủi ro khi một singleton giữ tham chiếu trực tiếp tới dependency có scope ngắn hơn như thế nào?"
+        knowledge: "Cần hiểu lỗi 'Captive Dependency' (lệch scope): khi singleton giữ tham chiếu trực tiếp tới đối tượng scope ngắn hơn (như request hoặc transient), đối tượng ngắn hạn bị giữ sống mãi thành singleton giả hiệu, gây rò rỉ dữ liệu giữa các request, hết hạn kết nối hoặc lỗi đa luồng."
+        answer: |
+          **Trả lời trực diện:** Khi một **Singleton** giữ tham chiếu trực tiếp qua constructor tới một dependency có vòng đời ngắn hơn (**Request-scoped** hoặc **Transient**), ta gặp lỗi **Captive Dependency (lệch scope)**: đối tượng ngắn hạn bị "giam giữ" và **sống dai bằng tuổi thọ của Singleton**, biến thành một singleton giả hiệu ngoài ý muốn.
+
+          **Ba hậu quả nghiêm trọng trên production:**
+          - **Rò rỉ dữ liệu chéo giữa các user:** Nếu `UserSession` hay `ShoppingCart` (vốn theo request) bị kẹt trong trường `final` của `OrderService` (singleton), request của người dùng B có thể đọc nhầm thông tin của người dùng A.
+          - **Hỏng tài nguyên đã đóng (Use-after-close):** Nếu dependency ngắn hạn là `DbConnection` hay `UnitOfWork` đã bị đóng cuối request đầu tiên, mọi request sau gọi qua singleton sẽ chết ngay với lỗi `Connection closed`.
+          - **Race condition & Memory leak:** Đối tượng Transient vốn được thiết kế không thread-safe hoặc tích lũy cache cục bộ nay bị nhiều luồng gọi đồng thời và không bao giờ được Garbage Collector thu hồi.
+
+          **Ví dụ minh họa (Captive Dependency trong code):**
+          ```java
+          // LỖI Captive Dependency: AuditService sống suốt đời app,
+          // nhưng lại giữ trực tiếp Connection/Context của một phiên duy nhất!
+          public class AuditServiceSingleton {
+              private final DbTransaction tx; // Lẽ ra chỉ sống 1 request -> nay bị giam vĩnh viễn!
+              public AuditServiceSingleton(DbTransaction tx) { this.tx = tx; }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao Pure DI phát hiện lỗi này dễ hơn container?* Trong Pure DI, bạn chỉ tạo được `Singleton` một lần lúc boot nên **không thể truyền biến `RequestContext` chưa tồn tại lúc boot** vào constructor của Singleton! Còn ở một số DI container không bật scope validation, nếu không cẩn thận đăng ký nhầm scope, bug Captive Dependency có thể lọt thẳng lên production.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ quyết định có cần factory hoặc provider để tạo dependency theo từng lần gọi khi object sống lâu hơn ra sao?"
+        knowledge: "Cần biết cách giải quyết Captive Dependency an toàn: thay vì tiêm trực tiếp đối tượng ngắn hạn vào singleton, hãy tiêm Provider, Supplier hoặc Factory để singleton yêu cầu lấy instance mới đúng scope tại thời điểm thực thi từng lời gọi."
+        answer: |
+          **Trả lời trực diện:** Bất cứ khi nào một thành phần sống lâu (Singleton) cần sử dụng một thành phần có vòng đời ngắn hơn (Request-scoped hoặc Transient), bạn **tuyệt đối không tiêm trực tiếp đối tượng ngắn hạn đó**, mà phải **tiêm một `Factory`, `Supplier<T>` hoặc `Provider<T>`** để đối tượng sống lâu yêu cầu tạo/lấy instance mới ngay tại thời điểm thực thi từng lần gọi.
+
+          **Quy tắc chọn giữa `Supplier`/`Provider` và `Factory`:**
+          - **Dùng `Supplier<T>` / `Provider<T>` (không tham số):** Khi việc tạo instance ngắn hạn không cần tham số động lúc gọi (ví dụ xin một `UnitOfWork` mới hay `BatchBuffer` tươi cho mỗi job).
+          - **Dùng `Factory` interface (có tham số):** Khi việc tạo dependency vừa cần instance mới theo từng lần chạy, vừa cần tham số runtime như `tenantId`, `locale` hay `requestId`.
+          - **Truyền thẳng qua tham số method (ưu tiên hàng đầu nếu có thể):** Nếu request handler đã tạo sẵn `RequestContext`, hãy truyền `ctx` làm tham số phương thức thay vì bắt singleton phải gọi factory.
+
+          **Ví dụ minh họa (Dùng `Supplier` / Factory giải quyết Captive Dependency):**
+          ```java
+          public class JobRunnerSingleton {
+              private final Supplier<UnitOfWork> uowProvider; // Hợp lệ: Provider là singleton, UoW là per-job
+
+              public JobRunnerSingleton(Supplier<UnitOfWork> uowProvider) {
+                  this.uowProvider = uowProvider;
+              }
+
+              public void runJob(JobPayload payload) {
+                  try (UnitOfWork uow = uowProvider.get()) { // Lấy instance mới tinh cho riêng job này
+                      uow.execute(payload);
+                  }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy nhầm lẫn với Service Locator:* Có người hỏi "Tiêm `Supplier<T>` / `Factory` có phải là Service Locator không?" — Câu trả lời là **KHÔNG**, vì `Supplier<OrderParser>` chỉ cung cấp **đúng một kiểu phụ thuộc cụ thể** được khai báo tường minh ngay trên chữ ký constructor, chứ không phải một container vạn năng cho phép lấy bất kỳ bean nào!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ bảo đảm dependency singleton an toàn khi được nhiều luồng gọi đồng thời như thế nào?"
+        knowledge: "Cần nắm điều kiện thread-safety bắt buộc của Singleton trong DI: ưu tiên thiết kế hoàn toàn phi trạng thái (stateless) với các trường phụ thuộc bất biến (final); nếu buộc phải giữ trạng thái chia sẻ (bộ đếm, cache), phải dùng cấu trúc dữ liệu thread-safe hoặc đồng bộ hóa chặt chẽ."
+        answer: |
+          **Trả lời trực diện:** Vì một **Singleton dependency** sẽ bị hàng chục luồng request gọi phương thức đồng thời, bạn phải đảm bảo nó **hoàn toàn phi trạng thái (stateless)** với mọi trường phụ thuộc là `private final` bất biến; nếu buộc phải giữ trạng thái chia sẻ trong bộ nhớ (như bộ đếm, rate limiter, local cache), phải dùng **cấu trúc dữ liệu thread-safe (`ConcurrentHashMap`, `AtomicLong`)** hoặc khóa đồng bộ chặt chẽ.
+
+          **Ba nguyên tắc đảm bảo Thread-Safety cho Singleton:**
+          - **1. Stateless + Immutable fields (`final`):** Không giữ trường dữ liệu biến đổi (`lastOrderId`, `currentErrorList`, `SimpleDateFormat`) ở cấp class; mọi biến tạm phục vụ tính toán đều phải là biến cục bộ (local variable) nằm trong stack riêng của từng luồng.
+          - **2. An toàn đồng thời theo chiều sâu:** Nếu `OrderService` (singleton) vô tình giữ một `LegacyXmlParser` (singleton) vốn có biến trạng thái bên trong không thread-safe, thì cả `OrderService` cũng mất thread-safety!
+          - **3. Tránh chia sẻ mutable state không kiểm soát:** Với cache hoặc bộ đếm dùng chung, dùng `ConcurrentHashMap`, `LongAdder`, hoặc thư viện cache chuẩn thay vì `HashMap` thông thường.
+
+          **Ví dụ minh họa (Singleton lỗi trạng thái vs Stateless an toàn):**
+          ```java
+          // NGUY HIỂM: Có trường mutable dùng chung giữa các luồng -> Race condition!
+          class UnsafeDiscountService {
+              private double tempRate; // Luồng A ghi, luồng B đọc nhầm!
+          }
+
+          // AN TOÀN: Toàn bộ dependency là final & stateless; trạng thái chia sẻ dùng Atomic/Concurrent
+          public class SafeRateLimiter {
+              private final Clock clock; // Thread-safe immutable
+              private final ConcurrentHashMap<String, AtomicInteger> counters = new ConcurrentHashMap<>();
+              public SafeRateLimiter(Clock clock) { this.clock = clock; }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy kinh điển với thư viện chuẩn JDK cũ:* Rất nhiều lập trình viên inject `SimpleDateFormat` làm singleton vì nghĩ "chỉ dùng để format ngày", dẫn đến sai dữ liệu âm thầm khi đa luồng; phải dùng `DateTimeFormatter` (immutable & thread-safe) thay thế.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ tổ chức việc đóng kết nối, thread pool và các tài nguyên khác khi composition root kết thúc vòng đời ra sao?"
+        knowledge: "Cần thiết lập cơ chế quản lý giải phóng tài nguyên tập trung tại nơi tạo ra chúng: các thành phần giữ tài nguyên cài đặt AutoCloseable hoặc Closeable, được Composition Root đăng ký quản lý và đóng theo thứ tự ngược với lúc khởi tạo (LIFO) khi ứng dụng tắt."
+        answer: |
+          **Trả lời trực diện:** Ai tạo ra tài nguyên thì người đó có trách nhiệm giải phóng: các lớp giữ tài nguyên (`ConnectionPool`, `ExecutorService`, `KafkaConsumer`) nên cài đặt `AutoCloseable`, còn **Composition Root** giữ danh sách hoặc lồng khối `try-with-resources` để **đóng toàn bộ tài nguyên theo thứ tự ngược lại với lúc khởi tạo (LIFO)** khi ứng dụng nhận tín hiệu shutdown.
+
+          **Cơ chế dọn dẹp sạch (Graceful Shutdown) trong Pure DI:**
+          - **Service nghiệp vụ không tự `close()` dependency của mình:** `OrderService` không đóng `DataSource` vì nó không sở hữu vòng đời của `DataSource` (các service khác vẫn đang dùng chung).
+          - **Đóng theo thứ tự ngược (LIFO):** Thành phần tầng trên (HTTP Server / Message Consumer) dừng nhận việc trước, chờ tác vụ đang chạy xong, rồi mới đóng `ExecutorService` và cuối cùng mới đóng `DataSource`.
+          - **Tích hợp `Runtime.getRuntime().addShutdownHook(...)` hoặc `try-with-resources`:** Bảo đảm dù ứng dụng thoát bình thường hay nhận `SIGTERM` từ Kubernetes/OS, tài nguyên vẫn được đóng an toàn.
+
+          **Ví dụ minh họa (Quản lý vòng đời LIFO trong Composition Root):**
+          ```java
+          public final class AppRuntime implements AutoCloseable {
+              private final Deque<AutoCloseable> resources = new ArrayDeque<>();
+
+              public <T extends AutoCloseable> T register(T resource) {
+                  resources.push(resource); // Đẩy vào stack để đóng ngược LIFO
+                  return resource;
+              }
+
+              @Override public void close() {
+                  while (!resources.isEmpty()) {
+                      try { resources.pop().close(); } catch (Exception e) { /* log & tiếp tục đóng phần còn lại */ }
+                  }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bắt ngoại lệ cho từng tài nguyên khi đóng:* Khi vòng lặp đóng tài nguyên thứ nhất gặp lỗi, **không được để exception làm sập vòng lặp** khiến `DataSource` phía sau bị bỏ quên không đóng; luôn log lỗi từng bước và tiếp tục dọn dẹp phần còn lại.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ nhận diện phụ thuộc vòng giữa hai service và tìm cách tách trách nhiệm thay vì chỉ che giấu vòng lặp như thế nào?"
+        knowledge: "Cần hiểu vì sao Constructor Injection giúp lộ rõ phụ thuộc vòng ngay khi lắp ghép và cách xử lý tận gốc: thay vì dùng setter injection hay proxy lười để che giấu vòng lặp, hãy trích xuất phần logic chung sang service thứ ba, áp dụng sự kiện miền hoặc đảo chiều phụ thuộc qua callback hoặc interface."
+        answer: |
+          **Trả lời trực diện:** **Constructor Injection** khiến **phụ thuộc vòng (`A -> B -> A`) trở thành bất khả thi về mặt vật lý** (không thể khởi tạo `A` nếu chưa có `B` và ngược lại), từ đó phơi bày lỗi thiết kế ngay tức thì; thay vì che giấu bằng Setter Injection hay `@Lazy` proxy, bạn phải **tách phần trách nhiệm chung sang Service C thứ ba**, **đảo chiều phụ thuộc bằng Event/Callback**, hoặc **gộp hai lớp nếu chúng thực chất là một trách nhiệm**.
+
+          **Ba kỹ thuật tháo gỡ phụ thuộc vòng tận gốc:**
+          1. **Extract Common Service (Tách lớp thứ ba):** Nếu `OrderService` cần `DiscountCalculator` từ `CustomerService` và `CustomerService` lại cần lịch sử đơn từ `OrderService`, hãy tách phần truy vấn/quy tắc dùng chung ra một lớp mới (`OrderHistoryReader` hoặc `LoyaltyPolicy`) để cả hai cùng trỏ xuống (tạo thành DAG).
+          2. **Domain Events / Observer:** Thay vì `OrderService` gọi trực tiếp `NotificationService` rồi `NotificationService` gọi ngược `OrderService`, `OrderService` chỉ phát ra sự kiện `OrderPlaced` qua `EventBus`.
+          3. **Merge (Gộp lớp):** Nếu hai lớp phụ thuộc lẫn nhau chặt chẽ ở hầu hết mọi phương thức, có thể chúng vốn bị chia tách nhân tạo và nên gộp lại thành một lớp gắn kết.
+
+          **Ví dụ minh họa (Phá vòng lặp `A <-> B` thành DAG):**
+          ```text
+          VÒNG LẶP LỖI:   OrderService <──────> CustomerService
+
+          SAU TÁCH (DAG): OrderService ──> OrderQueryRepo <── CustomerService
+                          (Cả hai cùng phụ thuộc xuống lớp cấp thấp hơn, hết vòng lặp!)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao `@Lazy` hoặc Setter Injection là thuốc giảm đau nguy hiểm?* Dùng `@Lazy` để vá vòng lặp `A <-> B` không sửa được thiết kế: đồ thị vẫn rối, dễ nổ `StackOverflowError` khi A gọi B rồi B gọi lại A lúc runtime, và khiến unit test không thể khởi tạo sạch sẽ.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt lỗi do thiếu binding, có nhiều binding khả dĩ và lỗi phát sinh trong constructor khi lắp ghép phụ thuộc ra sao?"
+        knowledge: "Cần phân biệt ba nhóm lỗi khởi tạo đồ thị đối tượng: thiếu binding (không có implementation đăng ký cho abstraction), mơ hồ binding (nhiều implementation cùng khớp mà thiếu qualifier lựa chọn) và lỗi thực thi bên trong constructor (tham số cấu hình sai, lỗi kết nối) khi instance đã được ghép nhưng khởi tạo thất bại."
+        answer: |
+          **Trả lời trực diện:** Khi lắp ghép object graph thất bại, cần phân biệt 3 nhóm nguyên nhân khác hẳn nhau về bản chất: **Thiếu binding** (chưa đăng ký implementation nào cho interface cần tiêm), **Mơ hồ binding (Ambiguity)** (có từ 2 implementation trở lên cùng khớp mà không chỉ rõ chọn cái nào), và **Lỗi thực thi trong constructor** (đã ghép đúng lớp nhưng constructor ném ngoại lệ do tham số null, sai cấu hình hoặc tài nguyên lỗi).
+
+          **Bảng phân biệt 3 nhóm lỗi lắp ghép:**
+
+          | Nhóm lỗi | Nguyên nhân gốc | Biểu hiện ở Pure DI vs Container | Cách khắc phục |
+          | :--- | :--- | :--- | :--- |
+          | **1. Thiếu binding** | Quên tạo/đăng ký implementation cho interface `X` | Pure DI: không có biến để truyền (compile error). Container: `NoSuchBeanDefinitionException` | Tạo và đăng ký adapter/implementation phù hợp ở Composition Root |
+          | **2. Nhiều binding khả dĩ** | Có cả `StripeGateway` & `PaypalGateway` cùng implement `PaymentGateway` | Pure DI: dev tự chọn rõ biến nào (không bị mơ hồ). Container: `NoUniqueBeanDefinitionException` | Chỉ định `@Qualifier`, đánh dấu mặc định hoặc inject `List`/`Map` |
+          | **3. Lỗi trong constructor** | Đã nối đúng dây nhưng tham số giá trị sai (`port = -1`, `key = ""`) hoặc mở kết nối lỗi | Nổ `IllegalArgumentException` / `BeanCreationException` tại lúc `new` | Kiểm tra log `caused by` bên trong constructor, sửa env/config hoặc bỏ I/O khỏi constructor |
+
+          **Ví dụ minh họa (Đọc đúng bản chất lỗi khi boot):**
+          ```text
+          - Missing binding:   OrderService cần PaymentGateway -> Tìm thấy 0 implementation.
+          - Ambiguous binding: OrderService cần PaymentGateway -> Tìm thấy 2 (Stripe, Paypal), không rõ chọn ai.
+          - Constructor fail:  OrderService -> StripeGateway -> NPE / InvalidApiKeyException bên trong constructor!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Đọc ngược `Caused by` cuối stacktrace:* Với lỗi số 3 (lỗi trong constructor), các DI container thường bọc nó bằng một chuỗi dài ngoại lệ wrapper (`UnsatisfiedDependencyException` -> `BeanCreationException`); nhiều bạn đọc dòng đầu tưởng lỗi thiếu bean nhưng thực chất dòng cuối cùng (`root cause`) lại là `IllegalArgumentException` do sai biến môi trường!
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xác định thông tin nào cần ghi lại để một lỗi cấu hình object graph dễ được tìm ra như thế nào?"
+        knowledge: "Cần nắm các thông tin chẩn đoán cần thiết khi lắp ghép thất bại: chuỗi đường dẫn phụ thuộc từ gốc tới nút lỗi, kiểu abstraction đang yêu cầu, tên hoặc qualifier các implementation ứng viên và nguyên nhân gốc từ tham số hay cấu hình môi trường."
+        answer: |
+          **Trả lời trực diện:** Để debug lỗi cấu hình object graph trong vài giây thay vì mò mẫm hàng trăm lớp, thông báo lỗi hoặc log khởi động cần ghi đủ **4 mảnh thông tin**: **(1) đường dẫn phụ thuộc từ gốc tới nút lỗi**, **(2) kiểu abstraction và tên tham số đang yêu cầu**, **(3) danh sách implementation/qualifier ứng viên khả dĩ**, và **(4) nguyên nhân gốc (root cause) kèm tên khóa cấu hình bị sai**.
+
+          **Checklist thông tin chẩn đoán chuẩn:**
+          - **Dependency Path (Chuỗi lắp ghép):** Ví dụ `OrderController -> OrderService -> PaymentGateway` để biết ngữ cảnh nào đang đòi hỏi phụ thuộc đó.
+          - **Target & Parameter:** Kiểu mong đợi (`PaymentGateway`), tên tham số (`fallbackGateway`), và môi trường/profile đang kích hoạt (`profile=staging`).
+          - **Available Candidates:** Nếu thiếu hoặc trùng binding, liệt kê rõ hiện đang có 0 ứng viên hay có 2 ứng viên (`StripeGateway`, `VnpayGateway`).
+          - **Sanitized Config Context:** Khi lỗi do thiếu cấu hình hay constructor ném lỗi, ghi rõ tên biến cấu hình lỗi (`STRIPE_TIMEOUT_MS must be > 0`) — nhưng **tuyệt đối ẩn giá trị bí mật** (API key, password).
+
+          **Ví dụ minh họa (Thông điệp lỗi tự thiết kế giàu ngữ cảnh khi boot):**
+          ```text
+          [StartupWiringError] Không thể khởi tạo đồ thị tại node 'OrderService' (param: 'paymentGateway'):
+            Path: OrderController -> OrderService -> PaymentGateway
+            Profile active: 'staging'
+            Reason: Giá trị cấu hình 'PAYMENT_PROVIDER=crypto' không khớp implementation nào (hỗ trợ: stripe, vnpay).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Không bao giờ dump giá trị raw của secret vào log lỗi cấu hình:* Một bẫy bảo mật phổ biến khi ghi log thất bại kết nối DB hoặc API client lúc boot là in nguyên `jdbcUrl` chứa username/password hoặc `apiKey` ra stdout/log aggregator; luôn che (mask) giá trị nhạy cảm và chỉ giữ tên key cấu hình.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Kiểm thử đơn vị, kiểm thử tích hợp và quản lý cấu hình an toàn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đưa Clock hoặc nguồn tạo số ngẫu nhiên vào constructor để test không phụ thuộc vào thời gian thực như thế nào?"
+        knowledge: "Cần biết cách trừu tượng hóa các nguồn phi tất định như java.time.Clock, bộ sinh số ngẫu nhiên hoặc bộ sinh định danh thành dependency truyền qua constructor, cho phép môi trường thật dùng đồng hồ hệ thống còn unit test truyền đồng hồ cố định để kiểm chứng chính xác điều kiện thời gian."
+        answer: |
+          **Trả lời trực diện:** Những nguồn tạo giá trị không tất định như thời gian hệ thống (`Instant.now()`) hay số ngẫu nhiên (`UUID.randomUUID()`, `ThreadLocalRandom`) phải được **trừu tượng hóa thành dependency truyền qua constructor** (dùng `java.time.Clock` hoặc interface `IdGenerator` / `RandomSource`); lúc chạy thật thì tiêm đồng hồ hệ thống, còn lúc chạy test thì tiêm `Clock.fixed(...)` hoặc bộ sinh tất định để kết quả test luôn ổn định 100%.
+
+          **Lợi ích khi tiêm `Clock` và `IdGenerator`:**
+          - **Loại bỏ test chập chờn (flaky tests):** Không còn cảnh test hết hạn token phải gọi `Thread.sleep(2000)` hay lỗi ngẫu nhiên vào nửa đêm cuối tháng/năm nhuận.
+          - **Kiểm chứng chính xác từng mili-giây biên:** Bạn có thể cố định thời gian tại `23:59:59`, kiểm tra coupon còn hiệu lực, rồi nhích đồng hồ giả thêm 2 giây sang `00:00:01` để xác minh hết hạn.
+
+          **Ví dụ minh họa (Tiêm `java.time.Clock` trong Java thuần):**
+          ```java
+          public class TokenService {
+              private final Clock clock;
+              public TokenService(Clock clock) { this.clock = Objects.requireNonNull(clock); }
+
+              public boolean isExpired(Instant expiresAt) {
+                  return !Instant.now(clock).isBefore(expiresAt); // Không gọi Instant.now() không tham số!
+              }
+          }
+
+          // Unit test: cố định thời gian, chạy 0ms
+          Clock fixed = Clock.fixed(Instant.parse("2026-01-01T10:00:00Z"), ZoneOffset.UTC);
+          assertFalse(new TokenService(fixed).isExpired(Instant.parse("2026-01-01T10:05:00Z")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến với `Clock`:* Nhiều bạn inject `Clock` vào constructor xong bên trong hàm lại quên dùng và gõ nhầm `LocalDateTime.now()` thay vì `LocalDateTime.now(clock)`! Có thể dùng công cụ lint/static analysis cấm gọi `.now()` không tham số trong tầng nghiệp vụ.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ dùng fake, stub và mock ở những tình huống khác nhau để kiểm chứng hành vi của class có DI ra sao?"
+        knowledge: "Cần phân biệt ba loại test double khi dùng DI: dùng Stub để trả về dữ liệu định sẵn cho kiểm thử trạng thái; dùng Fake (như kho lưu trữ trong bộ nhớ) khi cần hành vi gần thực tế nhưng nhẹ để kiểm thử luồng nhiều bước; và dùng Mock khi cần xác minh hợp đồng tương tác hoặc lời gọi ra ngoài."
+        answer: |
+          **Trả lời trực diện:** Khi đã tách dependency qua DI, bạn chọn loại **Test Double** theo mục tiêu kiểm chứng: dùng **Stub** để cung cấp dữ liệu đầu vào cố định cho bài test; dùng **Fake** (như `InMemoryOrderRepo`) khi cần mô phỏng trạng thái thật qua nhiều bước; và dùng **Mock** chỉ khi cần xác minh **lời gọi tương tác ra ngoài** (như chắc chắn đã gửi đúng 1 email khi đơn hoàn tất).
+
+          **Bảng phân biệt Stub, Fake và Mock:**
+
+          | Loại | Cơ chế hoạt động | Mục tiêu kiểm chứng | Ví dụ phù hợp nhất |
+          | :--- | :--- | :--- | :--- |
+          | **Stub** | Trả về giá trị cứng (hardcoded) hoặc ném lỗi định sẵn | Kiểm thử trạng thái / đầu ra của lớp đang test (State verification) | `RateProvider` trả cứng `25_000`, `StockChecker` trả hết hàng |
+          | **Fake** | Cài đặt chạy thật nhưng rút gọn nhẹ trong RAM | Kiểm thử luồng nhiều bước (tạo → cập nhật → tìm lại) không cần DB | `InMemoryOrderRepository` dùng `ConcurrentHashMap` |
+          | **Mock** | Ghi nhận lời gọi và kiểm tra kỳ vọng số lần/tham số gọi | Kiểm thử tương tác đầu ra không trả giá trị (Behavior verification) | Xác minh `EmailSender.send(...)` được gọi đúng 1 lần khi hủy đơn |
+
+          **Ví dụ minh họa (Kết hợp Stub + Fake + Mock trong cùng 1 hệ sinh thái DI):**
+          ```java
+          var orderRepo = new InMemoryOrderRepository();            // Fake: lưu/đọc thật trong RAM
+          TaxService fixedTax = amount -> amount / 10;              // Stub: luôn tính 10%
+          RecordingEmailSpy emailMock = new RecordingEmailSpy();    // Mock/Spy: ghi nhận lời gọi gửi mail
+
+          var service = new OrderService(orderRepo, fixedTax, emailMock);
+          service.confirm("ORD-9");
+          assertEquals(1, emailMock.sentCountFor("ORD-9"));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Ưu tiên Stub/Fake hơn Mock cho truy vấn (Query), dùng Mock cho tác dụng phụ (Command):* Nếu cái gì trả về giá trị (như `findById`), kiểm tra kết quả đầu ra dựa trên Fake/Stub luôn bền vững hơn việc dùng Mock khẳng định "phải gọi `repo.findById` đúng 1 lần".
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế unit test cho service bằng các dependency thủ công thay vì cần khởi chạy DI container như thế nào?"
+        knowledge: "Cần tận dụng giá trị cốt lõi của Constructor Injection trong unit test: khởi tạo trực tiếp service trong hàm test bằng từ khóa new với các test double viết tay hoặc mock cục bộ, giúp bộ test chạy nhanh và hoàn toàn độc lập với DI container."
+        answer: |
+          **Trả lời trực diện:** Vì service chỉ dùng **Constructor Injection thuần túy**, bạn không cần khởi động bất kỳ DI container hay annotation scanner nào trong unit test: chỉ cần tạo trực tiếp instance trong hàm test bằng **`new OrderService(fakeRepo, stubGateway, fixedClock)`**, nhờ đó mỗi bài unit test chạy trong **vài mili-giây**, cô lập hoàn toàn và chạy được ở mọi nơi.
+
+          **Quy trình viết Unit Test thuần không container:**
+          1. **Khởi tạo test doubles gọn nhẹ trong `@BeforeEach` hoặc ngay trong hàm test:** Dùng class `Fake`/`Stub` tái sử dụng hoặc lambda Java cho interface chỉ có 1 phương thức.
+          2. **Tạo System Under Test (SUT) bằng `new`:** Truyền trực tiếp test double vào constructor của `OrderService`.
+          3. **Gọi phương thức nghiệp vụ & Assert kết quả/trạng thái:** Không reflection, không khởi chạy server, không kết nối DB.
+
+          **Ví dụ minh họa (Unit test sạch sẽ bằng Java + JUnit thuần):**
+          ```java
+          @Test
+          void shouldRejectOrderWhenStockIsInsufficient() {
+              InMemoryOrderRepo fakeRepo = new InMemoryOrderRepo();
+              InventoryCheck emptyStock = sku -> false; // Lambda stub 1 dòng
+              Clock fixedClock = Clock.fixed(Instant.parse("2026-05-01T00:00:00Z"), ZoneOffset.UTC);
+
+              OrderService sut = new OrderService(fakeRepo, emptyStock, fixedClock);
+
+              assertThrows(OutOfStockException.class, () -> sut.place("SKU-1", 2));
+              assertEquals(0, fakeRepo.count());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao tránh `@SpringBootTest` cho unit test nghiệp vụ?* Khởi chạy DI container cho hàng trăm unit test có thể đẩy thời gian chạy bộ test từ 1 giây lên 3–5 phút, khiến lập trình viên ngại chạy test thường xuyên. Hãy để **90% test là Pure Java `new SUT(...)`**, và chỉ giữ một số ít test khởi chạy container để kiểm tra wiring.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ nhận biết test dùng quá nhiều mock tương tác nội bộ khiến refactor khó khăn dù có Dependency Injection ra sao?"
+        knowledge: "Cần nhận diện hiện tượng lạm dụng mock (test gắn chặt chi tiết cài đặt): khi một bài test phải cấu hình kiểm tra chính xác thứ tự từng lời gọi nội bộ hoặc mock cả các đối tượng dữ liệu đơn giản khiến mỗi lần đổi cấu trúc bên trong là test gãy, dù logic đầu ra vẫn đúng."
+        answer: |
+          **Trả lời trực diện:** Bạn nhận ra dấu hiệu **lạm dụng mock (Over-mocking)** khi một bài test chứa phần `given(...)` / `verify(...)` dài gấp 3–4 lần phần xử lý thật, ép cứng thứ tự và chữ ký các lời gọi trung gian nội bộ, hoặc mock cả các lớp tính toán thuần/DTO; kết quả là **bạn chỉ đổi cách tổ chức nội bộ mà hành vi đầu ra không đổi, nhưng hàng loạt test vẫn đỏ rực** (test giòn — brittle tests).
+
+          **Bốn triệu chứng điển hình của test gắn chặt chi tiết cài đặt:**
+          - **Mock mọi thứ thay vì chỉ mock ranh giới I/O:** Mock cả `PriceCalculator` hay `OrderMapper` thay vì dùng object thật.
+          - **Khẳng định chi tiết thứ tự gọi nội bộ không có ý nghĩa hợp đồng:** `InOrder` kiểm tra bắt buộc gọi `validate()` trước `checkStock()` dù đảo thứ tự không ảnh hưởng kết quả nghiệp vụ.
+          - **Mock trả về Mock (Mock-returning-Mock):** Cấu hình dây chuyền `when(a.getB()).thenReturn(mockB); when(mockB.getC()).thenReturn(mockC);` do vi phạm Law of Demeter.
+          - **Refactoring gây gãy test hàng loạt:** Tách 1 private helper thành 1 collaborator mới hoặc đổi 2 câu truy vấn thành 1 câu batch làm 20 unit test gãy dù nghiệp vụ chạy đúng hệt trước đó.
+
+          **Ví dụ minh họa (Test giòn dùng nhiều Mock vs Test bền vững theo kết quả):**
+          ```java
+          // GIÒN: khóa cứng cả cách gọi nội bộ
+          verify(discountCalc).compute(order);
+          verify(repo).existsById(order.id());
+          verify(repo).save(order);
+
+          // BỀN VỮNG: dùng Calculator thật + InMemoryRepo Fake, chỉ assert kết quả cuối
+          Order saved = fakeRepo.findById(order.id()).orElseThrow();
+          assertEquals(Money.vnd(90_000), saved.finalAmount());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nguyên tắc vàng:* **Mock các ranh giới bạn không kiểm soát hoặc gây tác dụng phụ bên ngoài (External API, Email, Payment)**; dùng **đối tượng thật hoặc In-memory Fake** cho các thành phần nội bộ thuộc quyền sở hữu của ứng dụng.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn kiểm thử tích hợp nào để bảo đảm composition root thực sự ghép đúng các implementation như thế nào?"
+        knowledge: "Cần thiết kế kiểm thử lắp ghép ở ranh giới Composition Root: khởi tạo đồ thị đối tượng thật theo từng profile cấu hình (hoặc với môi trường test container) và thực thi một luồng đại diện xuyên tầng để phát hiện thiếu binding, sai qualifier hoặc lỗi kết nối thực tế."
+        answer: |
+          **Trả lời trực diện:** Vì unit test dùng giả lập nên **không thể phát hiện lỗi quên nối dây ở Composition Root**; bạn cần bổ sung một lớp **Integration Test (Wiring / Smoke Test) ở ranh giới Composition Root** để khởi tạo đồ thị đối tượng thật theo cấu hình chuẩn (dùng DB thật qua Testcontainers hoặc sandbox giả lập ngoại vi) và chạy qua **một luồng đại diện xuyên suốt Controller → Service → Repository**.
+
+          **Chiến lược kiểm thử lắp ghép hiệu quả:**
+          - **Profile Wiring Test:** Kiểm tra với từng profile (`prod-like`, `staging`, `worker`), hàm lắp ghép của Composition Root dựng thành công toàn bộ graph mà không thiếu cấu hình hay sai qualifier.
+          - **End-to-End Thin Slice Test (1–2 luồng chính mỗi module):** Gửi 1 request thực qua `OrderController` xuống DB thật trong Testcontainers để xác minh hợp đồng ánh xạ SQL, transaction, serialization và binding thực sự khớp nhau.
+          - **Thay đúng ranh giới ngoài cùng:** Chỉ giả lập HTTP server của bên thứ 3 (như WireMock cho Stripe), giữ nguyên toàn bộ adapter và repository nội bộ.
+
+          **Ví dụ minh họa (Wiring Smoke Test cho Composition Root):**
+          ```java
+          @Test
+          void compositionRootWiresAndExecutesOrderFlowAgainstRealDb() {
+              AppConfig testCfg = new AppConfig(postgresContainer.getJdbcUrl(), Env.PROD, ...);
+              try (AppRuntime runtime = Bootstrap.start(testCfg, new StubStripeServer().url())) {
+                  OrderController controller = runtime.orderController();
+                  Response res = controller.createOrder(new CreateOrderCmd("SKU-1", 1));
+                  assertEquals(201, res.status());
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Đừng nhân bản toàn bộ edge-case của unit test lên integration test:* Các trường hợp biên nghiệp vụ (giảm giá, tồn kho = 0) đã được unit test kiểm tra rất nhanh rồi; integration test ở Composition Root chỉ cần **tập trung chứng minh các mắt xích lắp ghép và cấu hình giao tiếp với hạ tầng thật hoạt động khớp nhau**.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm tra một application context có khởi tạo đầy đủ và giải phóng tài nguyên đúng vòng đời mà không kiểm thử lặp logic nghiệp vụ ra sao?"
+        knowledge: "Cần tách biệt kiểm thử vòng đời hạ tầng khỏi kiểm thử nghiệp vụ: viết integration test chỉ tập trung dựng context hoặc Composition Root với cấu hình hợp lệ, kiểm tra các điểm vào chính được tạo thành công không lỗi vòng lặp rồi kích hoạt đóng context để xác minh tài nguyên được giải phóng sạch sẽ."
+        answer: |
+          **Trả lời trực diện:** Bạn viết một bài **Lifecycle & Context Smoke Test** chuyên biệt tách rời khỏi test nghiệp vụ: test chỉ thực hiện **(1) nạp cấu hình tối thiểu hợp lệ, (2) khởi tạo toàn bộ Composition Root / ApplicationContext, (3) xác nhận mọi điểm vào chính (Controller, Consumer, HealthCheck) được dựng thành công không lỗi binding/vòng lặp, và (4) gọi `close()` để xác nhận kết nối/thread pool tắt sạch không bị treo hay leak**.
+
+          **Những kiểm chứng hạ tầng thuần túy trong bài test này:**
+          - **Khởi tạo đủ đồ thị (Completeness):** Chắc chắn mọi entry point (`controllers`, `scheduledJobs`, `messageHandlers`) đều khởi tạo được (không bị ẩn lỗi bởi `@Lazy` hay lỗi cấu hình).
+          - **Đóng tài nguyên sạch sẽ (Clean Shutdown):** Gọi `runtime.close()`, sau đó assert `dataSource.isClosed() == true`, `executor.isTerminated() == true`, và không ném exception trong pha shutdown.
+          - **Không lặp lại assert nghiệp vụ:** Không cần tạo đơn hàng phức tạp hay tính thuế ở test này để giữ test ngắn gọn và tập trung vào vòng đời DI.
+
+          **Ví dụ minh họa (Lifecycle Smoke Test cho Composition Root):**
+          ```java
+          @Test
+          void contextBootsAndClosesResourcesCleanly() {
+              AppRuntime runtime = Bootstrap.assemble(minimalValidConfig());
+              assertNotNull(runtime.orderController());
+              assertNotNull(runtime.healthCheck());
+
+              assertDoesNotThrow(runtime::close);
+              assertTrue(runtime.pool().isClosed());
+              assertTrue(runtime.workerPool().isShutdown());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Phát hiện sớm lỗi cấu hình CI/CD:* Chỉ một bài test `contextBootsAndClosesCleanly()` chạy trong vài trăm mili-giây có thể chặn đứng thảm họa deploy lên server mới bị crash lúc khởi động vì quên đăng ký bean hoặc quên khai báo biến môi trường mới.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ so sánh cấu hình lắp ghép bằng mã Java với cấu hình khai báo và đánh giá khả năng truy vết phụ thuộc như thế nào?"
+        knowledge: "Cần so sánh lắp ghép bằng mã Java tường minh với cấu hình khai báo ẩn (classpath scanning, XML): cấu hình bằng mã Java giúp IDE tìm tham chiếu, kiểm tra kiểu tĩnh khi biên dịch và truy vết chính xác nơi implementation được chọn."
+        answer: |
+          **Trả lời trực diện:** Lắp ghép bằng **mã Java tường minh (Pure DI hoặc Java Config `@Bean`)** cho khả năng **truy vết phụ thuộc vượt trội** vì mọi mối nối là lời gọi hàm/constructor thật — IDE "Find Usages" thấy ngay nơi tạo và truyền đối tượng, trình biên dịch bắt lỗi thiếu tham số ngay lập tức; trái lại, **cấu hình khai báo ẩn** (XML, classpath scanning `@Component` tự động) ngắn gọn hơn khi dự án lớn nhưng làm **đứt gãy khả năng truy vết tĩnh**, khiến bạn khó nhìn thấy bức tranh toàn cảnh object graph nếu không chạy app.
+
+          **Bảng so sánh khả năng truy vết giữa 2 cách lắp ghép:**
+
+          | Tiêu chí | Lắp ghép bằng Mã Java tường minh | Cấu hình Khai báo ẩn (XML / Auto-Scan) |
+          | :--- | :--- | :--- |
+          | **IDE Find Usages / Call Hierarchy** | Chính xác 100%, thấy ngay nơi `new` và truyền tham số | IDE thường báo "class never instantiated" hoặc phải cài plugin riêng |
+          | **Kiểm tra sai kiểu / thiếu tham số** | Compile-time (trình biên dịch Java bắt lỗi ngay) | Startup-time hoặc Runtime (sau khi scan classpath) |
+          | **Nhìn rõ implementation được chọn** | Đọc trực tiếp hàm assembly biết ngay chọn lớp nào | Phải dò `@Profile`, `@Primary`, `@ConditionalOnProperty` rải rác |
+          | **Rủi ro khi refactor** | Rất thấp (đổi chữ ký constructor báo đỏ mọi nơi cần sửa) | Cao hơn nếu rename bean name string trong XML/annotation |
+
+          **Ví dụ minh họa (Truy vết rõ ràng trong Java Config vs Khai báo ẩn):**
+          ```java
+          // Mã Java tường minh: Ctrl+Click trên PaymentGateway thấy ngay dòng này
+          @Bean
+          public OrderService orderService(OrderRepo repo, @Value("${app.env}") String env) {
+              PaymentGateway gw = env.equals("prod") ? new StripeGateway() : new FakeGateway();
+              return new OrderService(repo, gw);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Chiến lược lai tốt nhất trong thực tế framework:* Ngay cả khi dùng Spring Boot, nhiều đội có kinh nghiệm tránh quét `@Service/@Component` rải rác ở tầng domain mà dùng **Java `@Configuration` + `@Bean` tường minh** cho các module lõi để giữ được độ minh bạch và khả năng truy vết gần như Pure DI.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định trường hợp inject đối tượng cấu hình đã được kiểm tra hợp lệ sẽ an toàn hơn đọc biến môi trường trong mọi service ra sao?"
+        knowledge: "Cần nắm nguyên lý tập trung hóa đọc và kiểm tra cấu hình (Typed Configuration): đọc biến môi trường hoặc tệp cấu hình một lần ở Composition Root, ép kiểu và kiểm tra ràng buộc hợp lệ trước khi tiêm đối tượng cấu hình bất biến hẹp vào từng service thay vì đọc rải rác khắp nơi."
+        answer: |
+          **Trả lời trực diện:** Nếu để từng service tự gọi `System.getenv("RETRY_COUNT")` hay đọc file cấu hình rải rác, ứng dụng vừa **khó test, dễ lặp logic parse kiểu dữ liệu**, vừa **có thể chạy nửa ngày mới sập** khi một nhánh ít dùng đọc trúng biến môi trường bị thiếu hoặc gõ sai kiểu; ngược lại, đọc và **validate cấu hình một lần tại Composition Root thành các Typed Config Object bất biến rồi inject hẹp vào từng service** bảo đảm an toàn Fail-Fast ngay lúc khởi động.
+
+          **Lợi ích của Typed & Validated Configuration qua DI:**
+          - **Fail-Fast tập trung lúc boot:** Thiếu `STRIPE_TIMEOUT_MS` hoặc gõ nhầm `"abc"` làm app dừng ngay lúc khởi động ở giây đầu tiên thay vì đợi đến nửa đêm khi khách bấm thanh toán.
+          - **An toàn kiểu (Type Safety) & Ngữ nghĩa hẹp (ISP):** `RetryClient` chỉ nhận `RetryConfig(int maxAttempts, Duration backoff)` bất biến chứ không nhận toàn bộ `Properties` khổng lồ chứa hàng trăm key không liên quan.
+          - **Unit test cực dễ:** Test chỉ cần truyền `new RetryConfig(2, Duration.ofMillis(10))` bằng Java thuần thay vì phải hack biến môi trường hệ điều hành vốn gây xung đột khi test chạy song song.
+
+          **Ví dụ minh họa (Typed Config bất biến thay cho `System.getenv`):**
+          ```java
+          public record PaymentConfig(URI endpoint, Duration timeout, int maxRetries) {
+              public PaymentConfig {
+                  Objects.requireNonNull(endpoint, "endpoint required");
+                  if (timeout.isNegative() || timeout.isZero()) throw new IllegalArgumentException("timeout > 0");
+                  if (maxRetries < 0) throw new IllegalArgumentException("maxRetries >= 0");
+              }
+          }
+          // Composition Root nạp + validate 1 lần; PaymentAdapter chỉ nhận PaymentConfig đã sạch sẽ!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tránh "God Config Object":* Không truyền cả đối tượng `GlobalAppConfig` (chứa 50 thông số DB, Redis, S3, SMTP) vào constructor của `OrderService`; chỉ cắt đúng lát cắt cấu hình hẹp (`OrderPolicyConfig`) mà service đó thực sự cần.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ bảo vệ khóa và mật khẩu bằng cách giới hạn nơi cấu hình nhạy cảm được đọc và truyền qua object graph như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc tối thiểu đặc quyền cho bí mật cấu hình: chỉ đọc mật khẩu hay khóa API ở tầng khởi động và truyền trực tiếp xuống duy nhất lớp adapter hoặc client thực sự cần xác thực, tránh nhồi vào đối tượng cấu hình chung hay lớp nghiệp vụ và tránh lộ qua log."
+        answer: |
+          **Trả lời trực diện:** Theo **nguyên tắc tối thiểu đặc quyền (Least Privilege)** trong object graph, bạn chỉ đọc bí mật cấu hình (API key, DB password, private key) **duy nhất tại Composition Root** (từ secret manager hoặc biến môi trường) và **truyền thẳng vào duy nhất lớp Adapter/Client thực sự dùng nó để xác thực**, tuyệt đối không nhồi vào đối tượng config dùng chung hay đưa đi vòng qua controller/service nghiệp vụ.
+
+          **Bốn hàng rào bảo vệ secret trong đồ thị phụ thuộc:**
+          - **Khoanh vùng đọc & truyền hẹp:** `OrderService` hoàn toàn không biết `stripeSecretKey` tồn tại; chỉ `StripeHttpAdapter` mới nhận khóa đó lúc khởi tạo ở Composition Root.
+          - **Che giấu `toString()` và Serialize:** Với các lớp config chứa secret (nếu có), bắt buộc override `toString()` trả về `"***"` hoặc tránh lưu secret dưới dạng chuỗi trong các DTO dễ bị log/serialize JSON tự động.
+          - **Tách riêng Secret với Non-secret Config:** Cấu hình thông thường (`timeout`, `region`) có thể log lúc boot để debug, còn secret phải nằm riêng để không bao giờ vô tình bị dump ra log khởi động.
+          - **Hỗ trợ xoay khóa (Secret Rotation) khi cần:** Nếu khóa hết hạn định kỳ, bọc secret sau một `TokenProvider` chuyên biệt tại tầng Adapter để làm mới mà không đụng nghiệp vụ.
+
+          **Ví dụ minh họa (Khoanh vùng bí mật tại ranh giới Adapter):**
+          ```java
+          public record StripeCredentials(String secretKey) {
+              @Override public String toString() { return "StripeCredentials[secretKey=***]"; }
+          }
+
+          // Composition Root chỉ truyền secret vào lớp cuối cùng cần ký HTTP request:
+          PaymentGateway gw = new StripeHttpAdapter(cfg.stripeBaseUrl(), new StripeCredentials(envSecret));
+          OrderService orderService = new OrderService(repo, gw); // OrderService hoàn toàn mù về secretKey
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cẩn thận với Java `record` mặc định:* Java `record` tự động sinh `toString()` in ra giá trị mọi trường — nếu dùng `record` để chứa `apiKey` hay `dbPassword`, hãy luôn ghi đè `toString()` (hoặc chỉ truyền chuỗi thô vào `StripeHttpAdapter` rồi dùng nội bộ trong field `private final`) để tránh rò rỉ khi có ngoại lệ hoặc logging tự động!
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Ranh giới kiến trúc, tối ưu khởi tạo, refactor và đánh giá thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế lớp adapter để che giấu SDK bên ngoài sau một interface được inject vào nghiệp vụ như thế nào?"
+        knowledge: "Cần kết hợp Dependency Injection với mẫu Adapter: định nghĩa interface theo ngôn ngữ và kiểu dữ liệu của miền nghiệp vụ, viết lớp Adapter bọc SDK bên thứ ba để ánh xạ dữ liệu và ngoại lệ rồi tiêm Adapter đó vào service tại Composition Root."
+        answer: |
+          **Trả lời trực diện:** Để nghiệp vụ không bị khóa chặt vào SDK của bên thứ ba (như AWS SDK, Stripe, SendGrid), bạn **định nghĩa một Port interface hoàn toàn dùng ngôn ngữ và kiểu dữ liệu miền của mình**, viết một lớp **Adapter** ở tầng hạ tầng để bọc SDK ngoài (dịch request/response và ngoại lệ SDK sang ngoại lệ nghiệp vụ), rồi **inject Adapter đó qua constructor của service tại Composition Root**.
+
+          **Ba lớp trách nhiệm khi kết hợp DI + Adapter:**
+          - **Domain Port (`interface`):** Không chứa một `import` nào từ SDK bên ngoài; tham số vào/ra dùng DTO/Value Object nội bộ (`Money`, `UploadResult`), ném exception thuần miền (`PaymentRejectedException`).
+          - **Infra Adapter (`implements Port`):** Nhận `ThirdPartyClient` và credential qua constructor; làm nhiệm vụ dịch tham số, gọi SDK, map lỗi HTTP/SDK sang domain exception.
+          - **Composition Root:** Lắp ghép Adapter thật vào service ở production, hoặc thay bằng `FakeStoragePort` trong unit test.
+
+          **Ví dụ minh họa (Bọc SDK lưu trữ file sau interface miền):**
+          ```java
+          // Port thuộc Domain: không hề biết tới AWS S3 SDK
+          public interface FileStorage { String store(String fileName, byte[] content); }
+
+          // Adapter thuộc Infrastructure: bọc S3Client và dịch SdkException
+          public class S3FileStorageAdapter implements FileStorage {
+              private final S3Client s3;
+              private final String bucket;
+              public S3FileStorageAdapter(S3Client s3, String bucket) { this.s3 = s3; this.bucket = bucket; }
+
+              @Override public String store(String fileName, byte[] content) {
+                  try {
+                      s3.putObject(bucket, fileName, content);
+                      return "s3://" + bucket + "/" + fileName;
+                  } catch (AwsSdkException ex) { throw new StorageUnavailableException(ex); }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Đừng để kiểu dữ liệu của SDK "rò rỉ" qua interface:* Nếu `FileStorage` trả về `PutObjectResponse` của AWS hoặc bắt `OrderService` tự `catch (SdkException)`, lớp Adapter đã thất bại vì khi đổi từ S3 sang GCS bạn vẫn phải sửa mã nghiệp vụ!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ đánh giá việc inject repository có làm domain phụ thuộc vào chi tiết persistence hay không bằng cách nào?"
+        knowledge: "Cần kiểm tra hướng phụ thuộc và chữ ký hợp đồng của Repository interface: nếu interface nằm ở tầng domain hoặc application, chỉ dùng thực thể miền hay value object và không chứa annotation, ngoại lệ hay kiểu truy vấn riêng của JDBC hay ORM thì domain hoàn toàn độc lập với persistence."
+        answer: |
+          **Trả lời trực diện:** Bản thân việc inject `OrderRepository` vào service **không** làm domain phụ thuộc vào persistence nếu đáp ứng đủ **3 điều kiện kiểm tra (Litmus Test)**: **(1) interface `OrderRepository` đặt ngay trong tầng domain/application**, **(2) chữ ký hàm chỉ dùng Entity/Value Object miền**, và **(3) tuyệt đối không rò rỉ annotation ORM, `SQLException`, `ResultSet` hay `Pageable` của framework persistence vào hợp đồng interface**.
+
+          **Checklist đánh giá sự độc lập persistence của Repository:**
+
+          | Tiêu chí kiểm tra | Độc lập hoàn toàn (Clean / Hexagonal) | Bị rò rỉ chi tiết Persistence (Vi phạm) |
+          | :--- | :--- | :--- |
+          | **Vị trí package của interface** | Nằm ở `domain.port` / `domain.model` | Nằm ở `infrastructure.jpa` hoặc `repository.sql` |
+          | **Tham số & kiểu trả về** | `Optional<Order> findById(OrderId id)` | `OrderJpaEntity findById(Long id)` hoặc trả về `ResultSet` |
+          | **Ngữ nghĩa phương thức** | Theo ngôn ngữ nghiệp vụ (`findPendingOrders`) | Phơi bày chi tiết SQL/ORM (`flush()`, `merge()`, `nativeQuery`) |
+          | **Ngoại lệ & Import** | Không import `java.sql.*`, `jakarta.persistence.*` | Ném `SQLException` hoặc dính annotation `@Entity`/`@Table` |
+
+          **Ví dụ minh họa (Hợp đồng sạch vs Rò rỉ persistence):**
+          ```java
+          // SẠCH: Domain tự chủ 100%, cài đặt bằng JDBC, JPA hay InMemory Map đều khớp
+          package com.shop.domain;
+          public interface OrderRepository {
+              void save(Order order);
+              Optional<Order> findById(OrderId id);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Đánh đổi khi dùng `@Entity` JPA trực tiếp lên Domain Entity:* Trong nhiều dự án Spring/JPA thực tế, đội phát triển chấp nhận dùng cùng class `Order` gắn annotation `@Entity` để đỡ viết lớp mapper, nhưng vẫn giữ `OrderRepository` interface sạch kiểu SQL/ORM; đây là **sự đánh đổi có chủ đích** — miễn là bạn nhận thức rõ chi phí khi cần tách hoặc chuyển sang NoSQL về sau.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân tích tác động của việc tạo dependency quá sớm đến thời gian khởi động và mức tiêu thụ tài nguyên như thế nào?"
+        knowledge: "Cần đánh giá chi phí khởi tạo sớm (eager initialization) trong Composition Root lớn: khởi tạo đồng loạt toàn bộ object graph và kết nối mạng ngay lúc khởi động có thể kéo dài thời gian khởi chạy, chiếm dụng RAM cho các nhánh tính năng ít dùng và khiến ứng dụng không khởi động được nếu một dịch vụ phụ tạm mất kết nối."
+        answer: |
+          **Trả lời trực diện:** Khởi tạo sớm đồng loạt (**Eager Initialization**) toàn bộ object graph lúc boot giúp phát hiện lỗi cấu hình sớm, nhưng nếu đẩy quá mức (tạo mọi client nặng, nạp cache lớn, mở kết nối tới mọi dịch vụ phụ ngay trong constructor), nó sẽ gây ra **3 tác động tiêu cực**: **kéo dài cold-start khi khởi động**, **lãng phí RAM/connection cho những tính năng hiếm khi dùng**, và **làm cả ứng dụng không boot lên được dù chỉ một dependency không thiết yếu đang bảo trì**.
+
+          **Phân tích chi tiết chi phí Eager Initialization:**
+          - **Thời gian khởi động (Startup latency):** Đặc biệt nghiêm trọng trên môi trường **Serverless (AWS Lambda)**, CLI tool hoặc khi auto-scale pod Kubernetes cần lên nhanh trong vài giây.
+          - **Tiêu thụ RAM và Pool tài nguyên:** Nạp trước một mô hình AI, bảng tra cứu 500MB hoặc mở sẵn 20 kết nối tới hệ thống xuất báo cáo tháng (mỗi tháng chạy 1 lần) là sự lãng phí lớn.
+          - **Tăng bán kính sập lúc khởi động (Startup blast radius):** Nếu service chính cần mở kết nối ngay lúc boot tới `PdfArchiveService` vốn chỉ là nhánh phụ tùy chọn, khi `PdfArchiveService` tạm sập thì toàn bộ service chính cũng không thể khởi động.
+
+          **Ví dụ minh họa (Eager I/O nặng khiến boot chậm và dễ gãy):**
+          ```java
+          // NGUY HIỂM: Nạp trước 300MB dictionary và mở kết nối báo cáo ngay khi khởi tạo bean
+          public class HeavyReportExporter {
+              private final byte[] hugeTemplateCache = Files.readAllBytes(Path.of("300mb.bin"));
+              private final ExternalArchiveConn conn = ExternalArchiveConn.connectBlocking();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Phân biệt "tạo object Java nhẹ" với "mở tài nguyên nặng/I/O":* Khởi tạo vài trăm object Java thuần có constructor gán `final` chỉ tốn **vài mili-giây**; thứ thực sự làm chậm startup và tốn RAM là **reflection quét classpath của container** và **các thao tác I/O, mở socket, nạp dữ liệu lớn bên trong constructor/init**.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn khởi tạo lười và khởi tạo sớm dựa trên khả năng phát hiện lỗi cấu hình và nhu cầu runtime ra sao?"
+        knowledge: "Cần cân bằng giữa fail-fast lúc khởi động và tối ưu tài nguyên lúc chạy: ưu tiên khởi tạo sớm cho các phụ thuộc cốt lõi để phát hiện ngay lỗi thiếu cấu hình hoặc sai lắp ghép; chỉ dùng khởi tạo lười (lazy hoặc provider) cho tài nguyên nặng ít sử dụng hoặc cần trì hoãn đến khi có ngữ cảnh runtime."
+        answer: |
+          **Trả lời trực diện:** Nguyên tắc chọn lựa là **mặc định Eager (khởi tạo sớm) cho đồ thị cấu trúc và các phụ thuộc cốt lõi để đạt Fail-Fast lúc khởi động**; chỉ áp dụng **Lazy Initialization (hoặc inject `Supplier`/`Factory`)** một cách có chọn lọc cho **tài nguyên cực nặng, ít dùng (cold path), nhánh tùy chọn** hoặc đối tượng **phụ thuộc vào ngữ cảnh chỉ có lúc runtime**.
+
+          **Bảng quyết định Eager vs Lazy:**
+
+          | Tiêu chí | Chọn Khởi tạo sớm (Eager - Mặc định) | Chọn Khởi tạo lười (Lazy / Provider) |
+          | :--- | :--- | :--- |
+          | **Tần suất sử dụng** | Dùng cho hầu hết mọi request (Hot path: Auth, Order, DB chính) | Hiếm khi dùng (Xuất báo cáo năm, Migration tool, Admin fallback) |
+          | **Khả năng phát hiện lỗi** | Phát hiện ngay lúc boot trước khi nhận traffic (An toàn cao) | Đẩy rủi ro thiếu cấu hình/sai binding sang runtime lúc user bấm nút |
+          | **Độ trễ lần gọi đầu** | Không bị khựng ở request đầu tiên | Request đầu tiên phải gánh toàn bộ chi phí khởi tạo |
+          | **Phụ thuộc thông tin runtime** | Không, cấu hình biết hết lúc boot | Có, cần dữ liệu theo request hoặc điều kiện động |
+
+          **Ví dụ minh họa (Giữ đồ thị Fail-Fast, chỉ lazy phần tải nặng hiếm dùng):**
+          ```java
+          public class BillingFacade {
+              private final PaymentService corePayment;         // Eager: lõi dùng mỗi giây
+              private final Supplier<PdfEngine> heavyPdfEngine; // Lazy/memoized: chỉ tạo khi có yêu cầu PDF
+
+              public BillingFacade(PaymentService corePayment, Supplier<PdfEngine> heavyPdfEngine) {
+                  this.corePayment = Objects.requireNonNull(corePayment);
+                  this.heavyPdfEngine = Objects.requireNonNull(heavyPdfEngine);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tránh bật Lazy toàn cục ở DI container:* Một số người bật `default-lazy-init=true` trên toàn app để thấy startup nhanh hơn vài giây; hậu quả là **mất hoàn toàn cơ chế kiểm tra đồ thị lúc khởi động** và khiến request đầu tiên của khách hàng hứng trọn độ trễ khởi tạo hàng loạt bean (hoặc lỗi 500 vì sai cấu hình!).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ chuyển một lớp Java đang dùng static global hoặc singleton tự quản lý sang constructor injection theo từng bước như thế nào?"
+        knowledge: "Cần nắm lộ trình refactor an toàn từng bước: thêm constructor mới nhận dependency qua tham số, giữ tạm constructor không tham số ủy quyền lấy từ singleton cũ để không gãy các caller hiện tại, chuyển dần từng điểm gọi lên Composition Root rồi cuối cùng xóa constructor cũ và lời gọi tĩnh."
+        answer: |
+          **Trả lời trực diện:** Khi tái cấu trúc một hệ thống cũ đang gọi `ConfigManager.getInstance()` hay `Logger.staticLog(...)` rải rác, bạn **không nên đập đi sửa hết trong một commit lớn dễ gãy**, mà áp dụng lộ trình **refactor 4 bước an toàn theo kiểu Strangler / Telescoping Constructor** để mã nguồn luôn biên dịch xanh sau từng bước nhỏ.
+
+          **Lộ trình 4 bước chuyển sang Constructor Injection:**
+          1. **Thêm trường `final` và constructor mới nhận dependency qua tham số:** Thay mọi lời gọi `Singleton.getInstance()` bên trong các method nghiệp vụ bằng việc dùng trường `final` đó.
+          2. **Giữ tạm constructor không tham số ủy quyền về constructor mới:** Bên trong constructor cũ, gọi `this(OldSingleton.getInstance())` (đánh dấu `@Deprecated`) để **toàn bộ code caller cũ vẫn biên dịch và chạy bình thường** — trong khi unit test mới đã có thể gọi thẳng constructor mới để truyền Fake!
+          3. **Di chuyển từng caller lên Composition Root:** Lần lượt chuyển các điểm khởi tạo từ constructor cũ sang truyền dependency tường minh từ tầng gọi cấp trên.
+          4. **Xóa constructor `@Deprecated` và lời gọi tĩnh:** Khi IDE xác nhận constructor cũ còn 0 người dùng, xóa bỏ hoàn toàn để khóa chặt thiết kế sạch mới.
+
+          **Ví dụ minh họa (Bước 1 & 2 — Giữ tương thích tạm thời để test ngay):**
+          ```java
+          public class InvoiceGenerator {
+              private final TaxClient taxClient;
+
+              @Deprecated // Bước 2: tạm giữ để không gãy 30 caller hiện tại
+              public InvoiceGenerator() { this(LegacyTaxSingleton.getInstance()); }
+
+              // Bước 1: Constructor Injection chuẩn — unit test gọi ngay được từ hôm nay!
+              public InvoiceGenerator(TaxClient taxClient) {
+                  this.taxClient = Objects.requireNonNull(taxClient);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Chiến thắng lớn nhất ngay ở Bước 2:* Ngay cả khi cả hệ thống legacy chưa thể dọn hết trong một sprint, chỉ sau Bước 1–2 bạn **đã viết được unit test nhanh hoàn toàn cô lập** cho lớp đang sửa bằng cách gọi constructor mới trong test!
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giữ tính tương thích của public API khi bổ sung dependency mới vào constructor của một lớp đang được nhiều nơi sử dụng ra sao?"
+        knowledge: "Cần sử dụng kỹ thuật tương thích ngược trong giai đoạn chuyển tiếp: giữ constructor cũ (đánh dấu deprecated) gọi sang constructor mới với implementation mặc định hoặc Null Object an toàn, hoặc dùng Factory/Builder bọc việc khởi tạo để tách caller khỏi thay đổi chữ ký constructor trực tiếp."
+        answer: |
+          **Trả lời trực diện:** Khi cần thêm dependency mới vào một public class hoặc thư viện có nhiều caller bên ngoài đang gọi `new MyService(a, b)`, bạn giữ nguyên **binary & source compatibility** bằng cách **giữ lại constructor cũ (đánh dấu `@Deprecated` kèm lộ trình gỡ bỏ)** để ủy quyền (`this(...)`) sang **constructor mới với một fallback mặc định an toàn / Null Object**, hoặc cung cấp một **Factory/Builder** để che giấu việc mở rộng tham số khởi tạo trong tương lai.
+
+          **Ba chiến thuật giữ tương thích ngược an toàn:**
+          - **Constructor Delegation + Null Object (cho phụ thuộc tùy chọn/mở rộng):** Constructor cũ `(a, b)` gọi `this(a, b, MetricsSink.NOOP)`. Tất cả caller cũ vẫn biên dịch và chạy an toàn.
+          - **Static Factory hoặc Builder ở public API:** Nếu đây là class thuộc thư viện public thường xuyên thêm cấu hình/phụ thuộc mới, cung cấp `MyClient.builder(requiredDep).withTelemetry(sink).build()` giúp thêm dependency mới mà không làm vỡ chữ ký hàm gọi cũ.
+          - **Lộ trình Deprecation có hạn định:** Ghi rõ trong Javadoc `@Deprecated(since = "2.4", forRemoval = true)` lý do chuyển sang constructor mới trước khi xóa ở bản major tiếp theo (SemVer).
+
+          **Ví dụ minh họa (Tương thích ngược bằng Constructor Delegation):**
+          ```java
+          public class RateLimiter {
+              private final Store store;
+              private final Clock clock;
+              private final AuditHook audit;
+
+              @Deprecated(since = "2.1", forRemoval = true)
+              public RateLimiter(Store store, Clock clock) {
+                  this(store, clock, AuditHook.NOOP); // Hành vi cũ giữ nguyên 100%
+              }
+
+              public RateLimiter(Store store, Clock clock, AuditHook audit) {
+                  this.store = Objects.requireNonNull(store);
+                  this.clock = Objects.requireNonNull(clock);
+                  this.audit = Objects.requireNonNull(audit);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cảnh giác với DI Container khi có nhiều constructor:* Một số DI container (như Spring cũ hoặc Guice) sẽ báo lỗi không biết chọn constructor nào nếu một class có 2 `public` constructor mà không đánh dấu `@Autowired`/`@Inject` lên constructor chính; khi thêm constructor giữ tương thích, nhớ gắn annotation vào constructor đầy đủ nhất (nếu dùng với container).
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đo mức cải thiện về khả năng kiểm thử và thay thế implementation sau khi áp dụng DI như thế nào?"
+        knowledge: "Cần dùng các chỉ số thực chứng để đánh giá hiệu quả DI: thời gian chạy bộ unit test và tỷ lệ test chạy không cần cơ sở dữ liệu hay mạng, số lượng thiết lập giả lập hoặc reflection hack giảm đi, và số tệp phải sửa khi thêm mới hoặc hoán đổi một implementation hạ tầng."
+        answer: |
+          **Trả lời trực diện:** Thay vì cảm tính "code đẹp hơn", bạn đo hiệu quả thực sự của DI qua **3 nhóm chỉ số định lượng rõ ràng**: **(1) tốc độ và độ độc lập của bộ unit test** (tỷ lệ test chạy không cần DB/container/mạng), **(2) độ gọn nhẹ khi thiết lập test** (giảm reflection hack hay reset singleton toàn cục), và **(3) phạm vi ảnh hưởng khi thay đổi hạ tầng (Blast Radius)** — đo bằng số file nghiệp vụ phải sửa khi thêm hoặc thay mới một implementation.
+
+          **Bảng chỉ số đo lường trước và sau DI:**
+
+          | Chỉ số đánh giá | Trước DI (Tight Coupling) | Sau DI (Chuẩn Port + Constructor DI) |
+          | :--- | :--- | :--- |
+          | **Tốc độ chạy Unit Test nghiệp vụ** | Chậm (giây/phút do bật DB, container, sleep) | Rất nhanh (< 5–10ms/test, thuần bộ nhớ JVM) |
+          | **Tỷ lệ Test chạy song song không lỗi** | Thấp (đụng độ biến static global / bảng DB chung) | Gần 100% (mỗi test giữ instance đồ thị riêng biệt) |
+          | **Kỹ thuật Hack trong Test** | Cần Mockito `mockStatic`, reflection set private field | Chỉ gọi `new Service(fake)` bằng Java thuần |
+          | **Số file phải sửa khi đổi Adapter** | Sửa nhiều class nghiệp vụ + rải rác nơi gọi `new` | Chỉ viết Adapter mới + sửa **1 chỗ ở Composition Root** |
+
+          **Ví dụ minh họa (Đo thực chứng bằng bài toán đổi nhà cung cấp SMS):**
+          ```text
+          - Trước DI: Đổi từ Twilio sang Viettel SMS phải sửa 4 Service đang tự new TwilioClient(),
+                      sửa lại 12 file test đang mockStatic(TwilioClient.class).
+          - Sau DI:   Viết 1 class ViettelSmsAdapter implements SmsPort, đổi 1 dòng ở Composition Root;
+                      toàn bộ Service + Unit Test chạy xanh nguyên vẹn không sửa 1 dòng!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Đừng nhầm số lượng interface với hiệu quả DI:* Nếu sau khi áp dụng DI mà mọi unit test vẫn phải khởi chạy Docker Postgres hay `@SpringBootTest`, hoặc thêm 1 phương thức mới phải sửa 6 file mock thì chứng tỏ bạn đang gắn kết sai ranh giới chứ DI chưa phát huy đúng giá trị.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xử lý tình huống test chạy đúng với dependency giả nhưng ứng dụng thất bại khi được lắp ghép với dependency thật như thế nào?"
+        knowledge: "Cần nhận diện khoảng trống giữa giả định của test double và hành vi thật: kiểm tra lại hợp đồng interface (xử lý null, timeout, transaction, thứ tự dữ liệu, ngoại lệ), bổ sung contract test chạy chung cho cả fake lẫn cài đặt thật và viết integration test xác minh ở Composition Root."
+        answer: |
+          **Trả lời trực diện:** Hiện tượng unit test dùng Fake/Stub xanh hết nhưng ghép dependency thật lại chết là dấu hiệu **giả định của test double đã lệch khỏi hợp đồng thực tế (Fake-Real Drift)** — chẳng hạn Fake trả về list rỗng còn DB thật ném lỗi hoặc trả `null`, hoặc Fake bỏ qua ràng buộc transaction, timeout và thứ tự sắp xếp; cách xử lý triệt để là **chuẩn hóa lại hợp đồng interface**, viết **Contract Test chạy chung cho cả Fake và Real Adapter**, kết hợp **Integration Test ở Composition Root**.
+
+          **Quy trình 4 bước khắc phục Fake-Real Drift:**
+          1. **Truy tìm chỗ lệch hợp đồng (Contract mismatch):** Kiểm tra ngay 5 điểm hay lệch nhất: giá trị trả về khi không tìm thấy (`Optional.empty()` vs `null` vs throw exception), thứ tự phần tử trả về, giới hạn transaction/rollback, trường hợp đầu vào rỗng/trùng khóa, và ngoại lệ timeout mạng.
+          2. **Viết lại hợp đồng rõ ràng ở interface + Fake:** Cập nhật `FakeRepository` (ví dụ thêm mô phỏng lỗi trùng khóa `DuplicateKeyException`) để Fake phản ánh đúng luật chơi của Real Adapter.
+          3. **Áp dụng Contract Test Suite (Abstract Test):** Viết một bộ test trừu tượng (JUnit `@Test` trên interface `OrderRepository`) rồi cho cả `InMemoryOrderRepoTest` và `PostgresOrderRepoTest` kế thừa chạy cùng một tập assertion hành vi!
+          4. **Chốt bằng Wiring Integration Test:** Luôn giữ một lớp integration test mỏng qua Composition Root chạm dependency thật (Testcontainers/WireMock) trong CI.
+
+          **Ví dụ minh họa (Contract Test bảo chứng Fake và Real hành xử giống hệt nhau):**
+          ```java
+          public abstract class OrderRepositoryContractTest {
+              protected abstract OrderRepository repo();
+
+              @Test
+              void savingDuplicateIdThrowsDomainConflictException() {
+                  repo().save(new Order("ORD-1"));
+                  assertThrows(DuplicateOrderException.class, () -> repo().save(new Order("ORD-1")));
+              }
+          }
+          // Cả InMemoryOrderRepoContractTest và PostgresOrderRepoContractTest đều phải pass test này!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bài học sâu sắc:* DI giúp cô lập rất tốt, nhưng **Mock/Fake chỉ tốt bằng độ trung thực của hợp đồng interface**. Một Fake "quá dễ dãi" (không kiểm tra ràng buộc duy nhất, không mô phỏng lỗi) sẽ tạo ra cảm giác an toàn giả tạo trên unit test nếu thiếu Contract Test đi kèm.
+        readmeRelated: {anchorList: []}

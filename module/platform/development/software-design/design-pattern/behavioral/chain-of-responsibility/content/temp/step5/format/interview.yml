@@ -1,0 +1,1238 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mục đích, cấu trúc cơ bản và hợp đồng của Chain of Responsibility"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích của mẫu Chain of Responsibility khi một yêu cầu có thể được xử lý bởi nhiều đối tượng như thế nào?"
+        knowledge: "Ý định cốt lõi của Chain of Responsibility (GoF): tách rời người gửi yêu cầu (sender) khỏi các đối tượng có khả năng xử lý (receivers) bằng cách liên kết chúng thành một chuỗi và cho phép yêu cầu đi dọc theo chuỗi cho đến khi có đối tượng phù hợp xử lý hoặc hoàn tất luồng, giảm ghép nối trực tiếp."
+        answer: |
+          **Trả lời trực diện:** Mục đích của mẫu **Chain of Responsibility** (GoF) là tách rời người gửi yêu cầu (sender) khỏi các đối tượng có khả năng xử lý (receivers) bằng cách liên kết các handler thành một chuỗi. Yêu cầu đi dọc theo chuỗi cho đến khi có handler phù hợp đứng ra xử lý hoặc hoàn tất chuỗi bước kiểm tra, giúp loại bỏ ghép nối trực tiếp giữa client và từng bộ xử lý cụ thể.
+
+          **Cơ chế cốt lõi:**
+          - **Tách người gửi khỏi người nhận:** Client chỉ gửi yêu cầu vào mắt xích đầu tiên của chuỗi mà không cần biết mắt xích nào sẽ xử lý.
+          - **Linh hoạt bổ sung/thay đổi thứ tự:** Có thể thêm, bớt hoặc sắp xếp lại các handler tại thời điểm lắp ráp hoặc lúc chạy mà không sửa mã của client hay các handler khác.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          interface SupportHandler {
+              void setNext(SupportHandler next);
+              String handle(Ticket ticket);
+          }
+          // Client chỉ gọi đầu chuỗi: l1Handler.handle(ticket); (L1 -> L2 -> L3)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Trade-off:** Giảm mạnh coupling và nhánh `if-else`, nhưng làm luồng chạy phân tán qua nhiều lớp và dễ tăng độ sâu call stack nếu chuỗi quá dài.
+          - **Bẫy hay gặp:** Trong thực tế không chỉ có kiểu "một handler xử lý rồi dừng" (GoF cổ điển), mà còn phổ biến biến thể "mỗi mắt xích đều xử lý một phần rồi chuyển tiếp" như Servlet Filter hay HTTP Middleware.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ nhận diện tình huống nào nên dùng chuỗi handler thay vì một khối điều kiện if/else lớn ra sao?"
+        knowledge: "Tiêu chí áp dụng Chain of Responsibility thay thế câu lệnh rẽ nhánh lớn: tập hợp các bước hoặc quy tắc xử lý thay đổi thường xuyên, thứ tự kiểm tra cần cấu hình động lúc chạy, nhiều đối tượng có thể nhận xử lý theo điều kiện riêng, và nhu cầu tuân thủ Open/Closed Principle cùng Single Responsibility Principle."
+        answer: |
+          **Trả lời trực diện:** Bạn nên chuyển khối `if/else` lớn sang **Chain of Responsibility** khi tập hợp quy tắc xử lý **thay đổi thường xuyên**, **thứ tự kiểm tra cần cấu hình động**, mỗi nhánh chứa logic xử lý riêng khá nặng hoặc cần bật/tắt độc lập theo từng môi trường, giúp giữ vững Open/Closed và Single Responsibility.
+
+          **Bảng tiêu chí nhận diện nên dùng Chain vs giữ `if/else`:**
+
+          | Tiêu chí | Giữ `if/else` / `switch` đơn giản | Chuyển sang Chain of Responsibility |
+          | :--- | :--- | :--- |
+          | Số nhánh & tần suất đổi | Ít nhánh (2–3 nhánh), rất ổn định | Nhiều nhánh, thường xuyên thêm/bớt/đổi thứ tự |
+          | Độ phức tạp từng nhánh | Vài dòng gán giá trị đơn giản | Mỗi nhánh có phụ thuộc riêng (DB, API, logging) |
+          | Cấu hình lúc chạy | Thứ tự kiểm tra cố định ở compile-time | Cần sắp xếp, bật/tắt theo plugin hoặc cấu hình |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Dấu hiệu nên refactor sang Chain:
+          if (canAutoApprove(req)) { ... }
+          else if (needsManagerApproval(req)) { ... }
+          else if (needsDirectorApproval(req)) { ... } // Mỗi nhánh gọi dịch vụ & quy tắc riêng
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy over-engineering:** Nếu chỉ cần ánh xạ 1-1 từ một khóa cố định (như `countryCode -> TaxCalculator`) mà không có thứ tự rơi tiếp (fall-through) hay tiền xử lý chồng lớp, dùng `Map<Key, Strategy>` sẽ đơn giản và nhanh hơn `O(N)` duyệt chuỗi.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt vai trò của client, request, handler trừu tượng và concrete handler qua một ví dụ Java như thế nào?"
+        knowledge: "Các thành phần trong cấu trúc GoF Chain of Responsibility: Client (tạo và gửi request vào đầu chuỗi mà không cần biết đối tượng nào sẽ xử lý), Request/Context (đóng gói dữ liệu đầu vào), Handler interface/abstract class (khai báo hợp đồng xử lý và tham chiếu next), và ConcreteHandler (kiểm tra điều kiện xử lý hoặc chuyển tiếp)."
+        answer: |
+          **Trả lời trực diện:** Trong cấu trúc Chain of Responsibility chuẩn GoF, **Client** khởi tạo và gửi **Request** vào đầu chuỗi, **Handler trừu tượng** định nghĩa hợp đồng chung và giữ liên kết tới mắt xích kế tiếp, còn **ConcreteHandler** kiểm tra điều kiện của riêng mình để quyết định tự xử lý hay chuyển tiếp.
+
+          **Bảng phân biệt 4 vai trò:**
+
+          | Thành phần | Vai trò chính | Trách nhiệm trong Java |
+          | :--- | :--- | :--- |
+          | `Client` | Người gửi yêu cầu | Tạo `Request` và gọi `headHandler.handle(req)` |
+          | `Request / Context` | Gói dữ liệu yêu cầu | Chứa thông tin đầu vào (số tiền, user, metadata) cần xử lý |
+          | `Handler` (Interface / Abstract) | Hợp đồng chuỗi | Khai báo `handle(Request)` và giữ tham chiếu `next` |
+          | `ConcreteHandler` | Mắt xích cụ thể | Kiểm tra điều kiện; xử lý nếu khớp hoặc gọi `next.handle(req)` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          record Expense(long amount) {}
+          abstract class Approver {
+              protected Approver next;
+              void setNext(Approver next) { this.next = next; }
+              abstract String approve(Expense e);
+          }
+          class TeamLead extends Approver {
+              String approve(Expense e) { return e.amount() <= 5_000_000 ? "LEAD_OK" : next.approve(e); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý thực hành:** Client có thể vừa là người lắp chuỗi vừa gửi request, nhưng tốt nhất nên tách việc lắp chuỗi sang một `ChainBuilder` riêng để Client chỉ gọi vào đầu chuỗi.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế hợp đồng Handler để từng mắt xích có thể xử lý hoặc chuyển tiếp yêu cầu ra sao?"
+        knowledge: "Thiết kế giao diện Handler trong Java (như handle(Request) kết hợp tham chiếu next hoặc tham số HandlerChain/callback): phân định rõ điểm nhận biết khi mắt xích tự xử lý hoàn toàn, khi xử lý một phần rồi chuyển tiếp, và khi bỏ qua để gọi mắt xích kế tiếp."
+        answer: |
+          **Trả lời trực diện:** Hợp đồng `Handler` cần tách rõ **ba khả năng hành động** của mỗi mắt xích: tự xử lý hoàn toàn và kết thúc chuỗi, thực hiện một phần rồi chuyển tiếp cho mắt xích sau, hoặc bỏ qua để giao cho mắt xích kế tiếp — thường thiết kế bằng `handle(Request)` với tham chiếu `next` (hoặc truyền vào đối tượng `HandlerChain`).
+
+          **Hai mẫu thiết kế hợp đồng `Handler` phổ biến trong Java:**
+          - **Kiểu GoF cổ điển (liên kết trực tiếp):** Mỗi `Handler` giữ `next` và tự quyết định `return result;` (dừng) hoặc `return next.handle(req);` (chuyển tiếp).
+          - **Kiểu Chain Parameter (như Servlet `Filter`):** `void handle(Request req, Response res, HandlerChain chain)` -> nếu muốn đi tiếp gọi `chain.proceed(req, res)`, nếu muốn dừng chỉ cần `return` hoặc ghi lỗi vào `res`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Kiểu Chain Parameter rõ ràng cho cả tiền xử lý, hậu xử lý và ngắt chuỗi:
+          interface RequestFilter {
+              void doFilter(Request req, Response res, FilterChain chain);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Kiểu truyền `HandlerChain` giúp từng `ConcreteHandler` trở nên **stateless** (không giữ trường `next` mutable trên chính instance handler), rất tiện khi tái sử dụng cùng một handler trong nhiều chuỗi khác nhau.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ chọn cách biểu diễn kết quả xử lý để client biết yêu cầu đã được nhận hay chưa như thế nào?"
+        knowledge: "Thiết kế kiểu trả về cho phương thức xử lý: so sánh giữa boolean (báo đã xử lý hay chưa), Optional<Response> hoặc Result object (chứa trạng thái handled/rejected, dữ liệu trả về hoặc danh sách lỗi), và cơ chế ném ngoại lệ khi không có handler nào nhận xử lý để hợp đồng với client rõ ràng."
+        answer: |
+          **Trả lời trực diện:** Để client biết chắc yêu cầu đã được xử lý hay chưa thay vì phương thức `void` mập mờ, hãy chọn kiểu trả về tường minh theo ngữ cảnh: `boolean` (chỉ cần biết có/không), `Optional<Response>` (có thể không có kết quả), hoặc một **`HandlingResult` sealed/record** (mang rõ trạng thái `HANDLED`, `REJECTED`, `UNHANDLED` kèm dữ liệu/lý do).
+
+          **So sánh các cách biểu diễn kết quả:**
+          - **`boolean`:** Đơn giản nhất cho chuỗi kiểm tra, nhưng không mang theo dữ liệu kết quả hay lý do từ chối.
+          - **`Optional<Response>`:** Khá gọn trong Java cho trường hợp trả dữ liệu hoặc rỗng (`Optional.empty()`), nhưng chưa phân biệt được "từ chối nghiệp vụ hợp lệ" với "không có handler nào nhận".
+          - **Đối tượng `HandlingResult` (Khuyên dùng cho nghiệp vụ phức tạp):** Chứa đủ trạng thái, payload kết quả, tên handler đã xử lý và danh sách lỗi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          sealed interface HandleOutcome permits HandleOutcome.Handled, HandleOutcome.Rejected, HandleOutcome.Unhandled {
+              record Handled(String byHandler, Object payload) implements HandleOutcome {}
+              record Rejected(String byHandler, String reason) implements HandleOutcome {}
+              record Unhandled() implements HandleOutcome {}
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu quy ước thiết kế là *bắt buộc* phải có ít nhất 1 handler nhận xử lý, hãy đặt một Terminal Handler ở cuối chuỗi ném ngoại lệ miền rõ ràng thay vì trả `null` cho client.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định điều kiện dừng chuỗi khi một handler đã xử lý thành công yêu cầu ra sao?"
+        knowledge: "Cơ chế Short-circuiting (dừng sớm) trong chuỗi: ConcreteHandler tự quyết định kết thúc luồng bằng cách trả về kết quả mà không gọi mắt xích kế tiếp sau khi điều kiện khớp và xử lý thành công, phân biệt với trường hợp chỉ tiền/hậu xử lý rồi vẫn tiếp tục chuyển giao."
+        answer: |
+          **Trả lời trực diện:** Trong biến thể dừng sớm (**short-circuiting**), một `ConcreteHandler` kết thúc chuỗi ngay khi điều kiện nghiệp vụ của nó khớp và đã xử lý xong bằng cách **trả về kết quả trực tiếp mà không gọi `next`**, khác với các mắt xích chỉ tiền/hậu xử lý luôn chuyển tiếp xuống sau.
+
+          **Phân biệt hai hành vi dừng và đi tiếp:**
+          - **Short-circuit (Dừng sớm):**
+            - *Khi xử lý thành công:* Ví dụ `CacheHandler` thấy hit -> trả kết quả ngay, không gọi `DbHandler`. Hoặc `DirectorApprover` duyệt xong khoản chi -> trả `APPROVED`, kết thúc chuỗi.
+            - *Khi chặn hợp lệ/lỗi:* Ví dụ `AuthHandler` thấy token sai -> trả `401 Unauthorized` ngay, chặn mọi handler nghiệp vụ phía sau.
+          - **Pass-through (Tiền/hậu xử lý):** `LoggingHandler` hoặc `MetricsHandler` luôn gọi `next.handle(req)` ở giữa và thực hiện phần việc của mình trước/sau lời gọi đó.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Response handle(Request req) {
+              if (cache.contains(req.key())) {
+                  return Response.ok(cache.get(req.key())); // Short-circuit: không gọi next!
+              }
+              return next.handle(req); // Miss cache: chuyển tiếp xuống tầng sau
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Luôn làm rõ trên hợp đồng tài liệu của từng handler xem nó thuộc loại *tự ngắt khi khớp* hay *luôn chuyển tiếp*, nếu không đồng đội rất dễ đặt nhầm vị trí làm ngắn mạch mất các bước quan trọng phía sau.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế hành vi khi tất cả handler đều từ chối hoặc không thể xử lý yêu cầu như thế nào?"
+        knowledge: "Xử lý trường hợp rơi khỏi cuối chuỗi (Unhandled Request): đặt một Terminal/Fallback Handler mặc định ở cuối chuỗi (Null Object hoặc Default Handler), trả về kết quả trạng thái chưa xử lý hoặc Optional rỗng, hoặc ném ngoại lệ miền rõ ràng để yêu cầu không bị bỏ qua âm thầm."
+        answer: |
+          **Trả lời trực diện:** Để yêu cầu không bị rơi khỏi cuối chuỗi một cách âm thầm (`NullPointerException` do `next == null` hoặc trả `null` khó hiểu), hãy luôn đặt một **Terminal / Fallback Handler** ở cuối chuỗi (theo mẫu Null Object / Default Handler) để trả về trạng thái `UNHANDLED` chuẩn hóa hoặc ném ngoại lệ miền rõ ràng.
+
+          **Ba cách xử lý an toàn ở cuối chuỗi:**
+          1. **Terminal Fallback Handler (Khuyên dùng):** Một handler mặc định luôn gắn ở cuối cùng khi lắp chuỗi (ví dụ `UnsupportedRequestHandler` trả về `Result.rejected("NO_HANDLER")` hoặc `404 Not Found`).
+          2. **Kiểm tra `next == null` ở lớp cơ sở:** Trong `AbstractHandler.passToNext(req)`, nếu `next == null` thì trả `Optional.empty()` hoặc ném `UnhandledRequestException`.
+          3. **Log cảnh báo quan sát:** Ghi lại thông tin yêu cầu bị rơi vào terminal handler để đội phát triển phát hiện thiếu quy tắc hỗ trợ.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Gắn mặc định ở cuối chuỗi khi build:
+          chainBuilder.add(leadApprover)
+                      .add(directorApprover)
+                      .withTerminal(req -> Result.rejected("Exceeds max approval authority: " + req.amount()));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu dùng `DefaultFallbackHandler` ở cuối chuỗi, phải phân biệt rõ "không handler nào nhận" với "handler ưu tiên cao hơn đã nhận nhưng gặp lỗi kỹ thuật" — tránh đẩy lỗi kỹ thuật xuống fallback làm che khuất sự cố.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt chuỗi chọn một handler xử lý với chuỗi mà nhiều handler đều được phép thực hiện công việc ra sao?"
+        knowledge: "Hai biến thể thực thi của Chain of Responsibility: Pure/Single-handler Chain (GoF cổ điển — chỉ một mắt xích nhận xử lý rồi dừng chuỗi) và Multi-handler / Intercepting Chain (nhiều mắt xích đều có thể xử lý hoặc bổ sung tác vụ lên yêu cầu trước khi chuyển tiếp hoặc trước khi một mắt xích ngắt chuỗi)."
+        answer: |
+          **Trả lời trực diện:** **Single-handler Chain** (GoF cổ điển) chọn duy nhất một mắt xích phù hợp để xử lý rồi **dừng chuỗi ngay**, còn **Multi-handler Chain** (Intercepting / Pipeline Chain) cho phép **nhiều mắt xích cùng thực hiện tác vụ** tuần tự lên cùng yêu cầu trước khi kết thúc hoặc cho đến khi có mắt xích chủ động ngắt chuỗi.
+
+          **Bảng so sánh hai biến thể thực thi:**
+
+          | Tiêu chí | Single-handler Chain (GoF cổ điển) | Multi-handler / Intercepting Chain |
+          | :--- | :--- | :--- |
+          | Số handler xử lý | Đúng 1 (hoặc 0 nếu rơi vào fallback) | Nhiều handler cùng tham gia |
+          | Điều kiện dừng | Dừng ngay khi handler đầu tiên khớp & xử lý | Chạy hết chuỗi (hoặc dừng khi có lỗi/short-circuit) |
+          | Ví dụ thực tế | Chuỗi duyệt hạn mức (Lead -> Manager -> VP), Support L1/L2/L3 | Chuỗi validation gom lỗi, HTTP middleware (`Log -> Auth -> RateLimit -> Controller`) |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Single-handler: trả ngay khi một cấp duyệt được
+          // Multi-handler (Validation): mỗi validator kiểm tra 1 luật, thêm lỗi vào `errors` rồi LUÔN gọi next
+          void validate(Input in, List<String> errors) {
+              if (in.email().isBlank()) errors.add("Email required");
+              if (next != null) next.validate(in, errors);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi phỏng vấn, hãy chủ động hỏi lại ngữ cảnh bài toán thuộc kiểu "chọn 1 người duyệt" hay "chạy qua nhiều bộ lọc" trước khi đề xuất cấu trúc `handle(...)`.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Thứ tự, liên kết chuỗi và tính toàn vẹn cấu trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định thứ tự các handler khi nhiều quy tắc cùng có thể áp dụng cho một yêu cầu như thế nào?"
+        knowledge: "Nguyên tắc sắp xếp thứ tự chuỗi: ưu tiên phụ thuộc dữ liệu và tiền điều kiện (bước xác thực, chuẩn hóa đi trước bước nghiệp vụ), mức độ đặc thù của quy tắc (quy tắc cụ thể đứng trước quy tắc tổng quát/fallback), và chi phí kiểm tra (fail-fast với điều kiện chi phí thấp đứng trước)."
+        answer: |
+          **Trả lời trực diện:** Khi nhiều quy tắc cùng có thể khớp một yêu cầu, thứ tự các handler phải được sắp xếp theo ba tiêu chí rõ ràng: **phụ thuộc dữ liệu & bảo mật** (xác thực, chuẩn hóa dữ liệu đứng đầu), **độ đặc thù của quy tắc** (quy tắc hẹp/ngoại lệ cụ thể đứng trước quy tắc tổng quát/fallback), và **chi phí thực thi** (fail-fast với kiểm tra rẻ ở trên, kiểm tra I/O nặng ở dưới).
+
+          **Thứ tự ưu tiên chuẩn khi thiết kế chuỗi:**
+          1. **Security & Validation cơ bản trước:** Chặn token lỗi hoặc input sai định dạng ngay lập tức (chi phí CPU rất nhỏ).
+          2. **Quy tắc đặc thù -> Quy tắc tổng quát:** Ví dụ `VipCustomerHandler` hoặc `FlashSaleRule` phải đứng trước `StandardRule` và `DefaultFallbackHandler`, nếu đặt ngược thì quy tắc tổng quát sẽ nuốt mất mọi trường hợp đặc biệt.
+          3. **Rẻ trước -> Đắt sau:** Kiểm tra bộ nhớ cục bộ (`InMemoryQuotaCheck`) đứng trước kiểm tra gọi mạng/DB (`ExternalFraudCheck`).
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Thứ tự chuẩn cho luồng xử lý yêu cầu:
+          // [1. Auth/Signature] -> [2. Schema Validation] -> [3. Cache/Special Rule] -> [4. Heavy DB Rule] -> [5. Fallback]
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu hai quy tắc có mức độ đặc thù ngang nhau nhưng xung đột kết quả, phải gán `priority` tường minh kèm bài test thứ tự chứ không dựa vào thứ tự khai báo ngẫu nhiên.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế chuỗi handler có thể thay đổi thứ tự theo cấu hình mà không sửa mã của từng handler ra sao?"
+        knowledge: "Tách biệt cấu trúc lắp ráp khỏi logic từng ConcreteHandler (Externalized Chain Assembly): dùng danh sách có thứ tự hoặc bảng cấu hình/metadata ưu tiên kết hợp Builder, Factory hoặc Dependency Injection (sắp xếp danh sách handler theo priority/order) để lắp chuỗi linh hoạt mà không hard-code liên kết trong handler."
+        answer: |
+          **Trả lời trực diện:** Để đổi thứ tự chuỗi theo cấu hình mà không sửa mã từng `ConcreteHandler`, hãy tách hoàn toàn việc liên kết chuỗi ra khỏi handler (**Externalized Chain Assembly**): từng handler chỉ khai báo một mã định danh (và độ ưu tiên mặc định nếu cần), còn `ChainBuilder` đọc danh sách mã/ưu tiên từ file cấu hình bên ngoài để tự sắp xếp và lắp chuỗi.
+
+          **Cơ chế lắp chuỗi theo cấu hình động:**
+          - **Tách Handler khỏi `next` cứng:** Không viết `new AuthHandler(new CacheHandler(...))` rải rác hay gán `setNext` bên trong handler.
+          - **Registry + Config Ordered List:** Các handler đăng ký vào `Map<String, HandlerFactory>` theo tên (`"auth"`, `"rateLimit"`, `"discount"`). File cấu hình chỉ định mảng thứ tự `chain: ["auth", "rateLimit", "discount"]`.
+          - **Kiểm định lúc nạp cấu hình:** Kiểm tra thiếu handler, sai tên hoặc vi phạm quy tắc bảo mật bắt buộc (như `"auth"` phải đứng trước `"business"`) trước khi kích hoạt chuỗi mới.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Config: ["auth", "rate-limit", "vip-discount", "default-discount"]
+          List<Handler> ordered = configNames.stream()
+              .map(name -> registry.getRequired(name))
+              .toList();
+          Handler head = ChainAssembler.build(ordered);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy bảo mật:** Cho phép cấu hình tự do thứ tự có thể khiến người vận hành vô tình xếp `cache` lên trước `auth` — hãy khóa cứng nhóm bảo mật ở đầu chuỗi và chỉ cho phép cấu hình lại thứ tự trong nhóm quy tắc nghiệp vụ.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định trách nhiệm nào nên đặt trong handler và trách nhiệm nào thuộc đối tượng xây dựng chuỗi như thế nào?"
+        knowledge: "Phân tách Single Responsibility giữa Handler và Chain Assembler/Builder: mỗi ConcreteHandler chỉ tập trung vào điều kiện nhận diện và logic xử lý của riêng nó; đối tượng lắp ráp (Builder hoặc Configurator) chịu trách nhiệm chọn danh sách handler, sắp xếp thứ tự, gắn liên kết hoặc thêm terminal handler."
+        answer: |
+          **Trả lời trực diện:** Áp dụng Single Responsibility Principle: mỗi **`ConcreteHandler`** chỉ chịu trách nhiệm cho điều kiện khớp và logic xử lý của riêng nó (không biết chuỗi dài bao nhiêu hay ai đứng trước/sau mình), còn **`ChainBuilder / Assembler`** chịu trách nhiệm chọn tập handler, sắp xếp thứ tự, kiểm tra chu trình và gắn mắt xích fallback cuối chuỗi.
+
+          **Bảng phân tách trách nhiệm Handler vs ChainBuilder:**
+
+          | Trách nhiệm | Thuộc về `ConcreteHandler` | Thuộc về `ChainBuilder / Assembler` |
+          | :--- | :--- | :--- |
+          | Logic kiểm tra & xử lý nghiệp vụ riêng | Có | Không |
+          | Quyết định xử lý, dừng hay chuyển tiếp | Có | Không |
+          | Chọn danh sách handler theo cấu hình/môi trường | Không | Có |
+          | Sắp xếp thứ tự, kiểm tra chu trình, gắn Terminal Handler | Không | Có |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ConcreteHandler không tự biết thứ tự toàn chuỗi:
+          class PromoHandler extends AbstractHandler {
+              protected Optional<Result> tryHandle(Order o) { /* chỉ xử lý promo */ return Optional.empty(); }
+          }
+          // ChainBuilder chịu trách nhiệm lắp ghép và gắn terminal handler:
+          Handler head = new ChainBuilder().add(new AuthHandler()).add(new PromoHandler()).build();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu một `ConcreteHandler` tự `new NextHandler()` ở bên trong nó, bạn đã làm mất toàn bộ khả năng tái sử dụng và đổi thứ tự chuỗi — đó là lỗi vi phạm ranh giới lắp ráp phổ biến nhất.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ mô tả cách liên kết các handler trong Java bằng tham chiếu tới mắt xích tiếp theo ra sao?"
+        knowledge: "Kỹ thuật liên kết kiểu danh sách liên kết (Linked-list style chaining) trong Java: khai báo lớp cơ sở giữ trường tham chiếu tới handler kế tiếp cùng phương thức gắn liên kết (setNext trả về next để nối chuỗi hoặc truyền qua constructor/fluent builder) và phương thức trợ giúp kiểm tra null trước khi chuyển tiếp."
+        answer: |
+          **Trả lời trực diện:** Trong Java, cách liên kết cổ điển theo kiểu **danh sách liên kết (linked-list chaining)** là khai báo một lớp cơ sở `AbstractHandler` giữ field `protected Handler next` cùng phương thức `linkWith(Handler next)` trả về chính `next` (hoặc nhận qua constructor), kèm hàm trợ giúp `passToNext(req)` kiểm tra `next != null` trước khi chuyển tiếp.
+
+          **Hai cách nối chuỗi phổ biến trong Java:**
+          - **Fluent `linkWith` (trả về tham số `next`):** Cho phép nối chuỗi tuần tự từ trái sang phải rất gọn: `head.linkWith(step2).linkWith(step3);`.
+          - **Constructor / Builder bất biến:** Xây dựng từ cuối chuỗi lên đầu hoặc qua `ChainBuilder` nhận `List<Handler>` để sau khi lắp xong không ai sửa `next` được nữa.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          abstract class AbstractHandler {
+              private AbstractHandler next;
+              public AbstractHandler linkWith(AbstractHandler next) {
+                  this.next = next;
+                  return next; // Trả về next để nối liên tiếp h1.linkWith(h2).linkWith(h3)
+              }
+              protected Result passToNext(Request req) {
+                  return next != null ? next.handle(req) : Result.unhandled();
+              }
+              public abstract Result handle(Request req);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển khi viết `linkWith`:** Nếu `linkWith` trả về `this` thay vì `next`, thì `h1.linkWith(h2).linkWith(h3)` sẽ ghi đè `h1.next = h3` và làm mất `h2` khỏi chuỗi!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ so sánh việc mỗi handler tự gọi next với cơ chế một bộ điều phối duyệt danh sách handler như thế nào?"
+        knowledge: "So sánh Linked Handler (mỗi mắt xích giữ next, cho phép thực thi logic cả trước và sau lời gọi next, dễ bọc try/catch/finally quanh phần còn lại nhưng dễ quên gọi next và tăng độ sâu call stack) với Dispatcher/Iterator Loop (bộ điều phối duyệt danh sách handler tuyến tính, chống quên chuyển tiếp và tránh tràn stack nhưng khó bọc hậu xử lý lồng nhau)."
+        answer: |
+          **Trả lời trực diện:** Mô hình **Linked Handler** (mỗi mắt xích giữ và tự gọi `next`) cho phép thực thi tự nhiên cả **tiền xử lý lẫn hậu xử lý** (bọc `try-catch-finally` quanh `next`) nhưng dễ làm tăng độ sâu stack và dễ quên gọi `next`; còn mô hình **Dispatcher duyệt danh sách** loại bỏ rủi ro quên chuyển tiếp và tràn stack nhưng khó bọc hậu xử lý lồng nhau.
+
+          **Bảng so sánh Linked Handler vs Dispatcher Loop:**
+
+          | Tiêu chí | Linked Handler (tự gọi `next`) | Dispatcher duyệt `List<Handler>` |
+          | :--- | :--- | :--- |
+          | Tiền xử lý & Hậu xử lý | Bọc `try-finally` tự nhiên quanh `next.handle()` | Dễ cho tiền xử lý; hậu xử lý lồng nhau phức tạp hơn |
+          | Độ sâu Call Stack | Tăng tuyến tính $O(N)$ theo số mắt xích | $O(1)$ stack frame (duyệt vòng lặp `for`) |
+          | Rủi ro quên gọi `next` | Cao nếu không dùng Template Method | Không có (vòng lặp tự chuyển bước tiếp theo) |
+          | Tái sử dụng 1 handler ở nhiều chuỗi | Khó nếu giữ field `next` trên instance | Rất dễ vì handler hoàn toàn stateless |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Dispatcher Loop: duyệt danh sách handler stateless, không tăng stack
+          for (StepHandler h : handlers) {
+              Outcome out = h.tryHandle(req);
+              if (out.isTerminal()) return out;
+          }
+          return Outcome.unhandled();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Với chuỗi dài hàng trăm phần tử (hoặc không cần hậu xử lý lồng nhau), chọn **Dispatcher Loop** để tránh `StackOverflowError`; với middleware cần bọc timing/transaction quanh phần còn lại, chọn **Linked Handler / FilterChain**.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm soát việc một handler vô tình không gọi mắt xích tiếp theo khiến yêu cầu bị bỏ sót ra sao?"
+        knowledge: "Áp dụng Template Method Pattern trong lớp AbstractHandler (tách phương thức final điều khiển việc gọi hook xử lý trả về trạng thái tiếp tục/dừng và tự động gọi next) hoặc dùng bộ điều phối duyệt danh sách tập trung để ConcreteHandler không tự quản lý lời gọi chuyển tiếp bằng tay."
+        answer: |
+          **Trả lời trực diện:** Để ngăn một handler vô tình quên gọi `next` làm rơi mất yêu cầu, hãy áp dụng **Template Method** trong `AbstractHandler` (đặt `handle()` là `final` tự động gọi `next` dựa trên kết quả của hook `tryHandle()`) hoặc chuyển sang dùng **Dispatcher duyệt danh sách tập trung**.
+
+          **Cơ chế Template Method chống quên gọi `next`:**
+          - `ConcreteHandler` **không được phép** override `handle()` và cũng không tự đụng vào biến `next`.
+          - `ConcreteHandler` chỉ cài đặt một phương thức hook trả về kết quả rõ ràng (như `Optional<Response>` hoặc enum `CONTINUE / STOP`).
+          - Phương thức `public final Response handle(Request req)` ở lớp cha kiểm tra kết quả hook: nếu chưa dừng thì **luôn tự động chuyển tiếp** sang `next`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          abstract class SafeHandler {
+              private SafeHandler next;
+              public final Optional<String> handle(Request req) {
+                  Optional<String> res = doHandle(req); // Hook của lớp con
+                  if (res.isPresent()) return res;      // Tự động dừng khi đã xử lý
+                  return next != null ? next.handle(req) : Optional.empty(); // Tự động chuyển tiếp
+              }
+              protected abstract Optional<String> doHandle(Request req);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu kết hợp với **Dispatcher Loop**, lập trình viên thậm chí không có cả biến `next` để gọi nhầm hay gọi lặp 2 lần trong cùng một lượt.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ ngăn một chuỗi handler bị nối thành vòng và gây đệ quy vô hạn như thế nào?"
+        knowledge: "Biện pháp ngăn chu trình (Cycle Prevention): thiết kế chuỗi bất biến qua Builder/Constructor từ danh sách phẳng thay vì mở setter công khai cho phép nối vòng, kiểm tra phát hiện trùng tham chiếu hoặc chu trình (dùng tập Set các handler đã duyệt) lúc lắp ráp chuỗi, và đặt giới hạn độ sâu thực thi."
+        answer: |
+          **Trả lời trực diện:** Để ngăn chuỗi handler bị nối thành vòng gây `StackOverflowError`, hãy xây dựng chuỗi **bất biến từ một danh sách phẳng qua Builder/Constructor** (không mở setter `setNext` công khai), kiểm tra trùng tham chiếu bằng `IdentityHashMap` / `Set` lúc lắp ráp, và có thể thêm giới hạn độ sâu thực thi tại runtime nếu chuỗi cấu hình động.
+
+          **Ba lớp bảo vệ chống chu trình (Cycle Prevention):**
+          1. **Cấm sửa `next` sau khởi tạo:** Loại bỏ `setNext` công khai; chỉ cho phép `ChainBuilder` nhận `List<Handler>` và nối một lần duy nhất lúc `build()`.
+          2. **Phát hiện trùng instance khi lắp chuỗi:** Trong `ChainBuilder.add(h)`, kiểm tra qua tập các tham chiếu đã thêm (ví dụ `Collections.newSetFromMap(new IdentityHashMap<>())`): nếu `h` đã có trong chuỗi -> ném `IllegalStateException("Cycle detected")` ngay lập tức!
+          3. **Giới hạn độ sâu (Max Hop Guard):** Với hệ thống động phức tạp, truyền `remainingHops` trong ngữ cảnh hoặc đếm bước trên Dispatcher để fail-fast trước khi tràn stack.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class SafeChainBuilder {
+              private final List<Handler> nodes = new ArrayList<>();
+              private final Set<Handler> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+              SafeChainBuilder add(Handler h) {
+                  if (!seen.add(h)) throw new IllegalStateException("Duplicate/cycle handler in chain: " + h);
+                  nodes.add(h);
+                  return this;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý tinh tế:** Dùng `IdentityHashMap` (so sánh `==`) thay vì `HashSet` thông thường để tránh hai instance khác nhau nhưng `equals()` bằng nhau bị từ chối nhầm, hoặc cùng một instance bị gắn thành vòng.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ chọn cách xây dựng chuỗi bất biến sau khởi tạo hay cho phép thay đổi lúc chạy dựa trên tiêu chí nào?"
+        knowledge: "Đánh đổi giữa Immutable Chain (lắp một lần khi khởi tạo, an toàn đa luồng tự nhiên, luồng xử lý dễ dự đoán) và Dynamic Chain (hỗ trợ bật/tắt plugin hoặc đổi quy tắc lúc chạy nhưng đòi hỏi cơ chế cập nhật an toàn như copy-on-write hoặc hoán đổi tham chiếu nguyên tử để không ảnh hưởng request đang chạy)."
+        answer: |
+          **Trả lời trực diện:** Chọn **chuỗi bất biến (Immutable Chain)** khi tập quy tắc ổn định theo môi trường để đạt **an toàn đa luồng tự nhiên** và dễ dự đoán, còn chọn **chuỗi động (Dynamic Chain)** khi cần bật/tắt plugin hoặc thay đổi chính sách lúc chạy bằng cách **dựng chuỗi mới hoàn chỉnh rồi hoán đổi tham chiếu nguyên tử** thay vì sửa tại chỗ chuỗi đang phục vụ.
+
+          **Bảng so sánh Immutable Chain vs Dynamic Chain:**
+
+          | Tiêu chí | Chuỗi bất biến sau khởi tạo | Chuỗi cho phép thay đổi lúc chạy |
+          | :--- | :--- | :--- |
+          | An toàn đa luồng | Tuyệt đối, zero synchronization overhead | Phải dùng `AtomicReference` / Copy-on-Write khi cập nhật |
+          | Tính nhất quán giữa request | 100% request dùng cùng cấu trúc chuỗi | Cần chốt snapshot đầu chuỗi cho trọn vẹn 1 request |
+          | Khi nào lựa chọn | Luật nghiệp vụ, bảo mật cố định theo lần deploy | Feature flag, hot-reload rule engine, plugin manager |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Cập nhật chuỗi động an toàn (atomic swap snapshot, không mutate mắt xích cũ):
+          private final AtomicReference<Handler> activeChain = new AtomicReference<>(initialHead);
+          void reloadChain(List<Handler> newHandlers) { activeChain.set(ChainBuilder.build(newHandlers)); }
+          Result process(Request req) { return activeChain.get().handle(req); } // Request đọc 1 snapshot cố định
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Không bao giờ gọi `h2.setNext(h4)` trên một chuỗi đang chạy đa luồng để "gỡ `h3`" giữa chừng — thao tác đó tạo race condition khiến request đang chạy thấy trạng thái nửa vời hoặc vòng lặp!
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Trạng thái, dữ liệu truyền qua chuỗi và tình huống ứng dụng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích ảnh hưởng của việc nhiều luồng cùng dùng một chuỗi handler có trạng thái thay đổi như thế nào?"
+        knowledge: "Rủi ro concurrency khi ConcreteHandler lưu trạng thái biến đổi trong thuộc tính đối tượng (mutable instance state): các luồng xử lý đồng thời sẽ ghi đè lẫn nhau gây race condition, rò rỉ dữ liệu giữa các request hoặc làm sai lệch điều kiện dừng chuỗi."
+        answer: |
+          **Trả lời trực diện:** Nếu một chuỗi handler được tái sử dụng làm singleton cho nhiều luồng đồng thời nhưng `ConcreteHandler` lại giữ **trạng thái biến đổi theo request** trong field của đối tượng (như `private Order currentOrder` hay `private int stepCounter`), các luồng sẽ ghi đè lẫn nhau gây race condition, rò rỉ dữ liệu giữa các người dùng và sai lệch điều kiện dừng chuỗi.
+
+          **Các hậu quả cụ thể dưới tải đa luồng:**
+          - **Nhiễm chéo dữ liệu (Data Leakage):** Luồng A vừa gán `this.currentUser = "Alice"`, luồng B ghi đè `"Bob"` -> mắt xích phía sau của luồng A xử lý nhầm dưới danh nghĩa `"Bob"`.
+          - **Sai điều kiện ngắt chuỗi / bộ đếm:** Biến đếm `retryCount` hay `accumulatedErrors` lưu trên instance handler làm request sau gánh lỗi của request trước.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // NGUY HIỂM: Field mutable dùng chung trên singleton handler
+          class LeakyDiscountHandler extends AbstractHandler {
+              private long lastSubtotal; // Bị các luồng khác ghi đè!
+              public Result handle(Request req) {
+                  this.lastSubtotal = req.amount();
+                  return applyDiscount(this.lastSubtotal);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Phân biệt nhanh:** Trạng thái cấu hình bất biến (như `private final long approvalLimit`) thì an toàn; chỉ trạng thái thay đổi theo từng request mới gây lỗi concurrency.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế handler không giữ trạng thái request để tránh lỗi khi xử lý đồng thời ra sao?"
+        knowledge: "Nguyên tắc Stateless Handler (Singleton-safe): mọi trạng thái biến thiên theo từng lần thực thi phải nằm trong tham số Request/Context hoặc biến cục bộ của phương thức xử lý, còn bản thân handler chỉ giữ cấu hình và phụ thuộc bất biến (hoặc khởi tạo chuỗi riêng cho mỗi request nếu buộc phải có trạng thái)."
+        answer: |
+          **Trả lời trực diện:** Để chuỗi handler an toàn tuyệt đối khi dùng chung giữa nhiều luồng, hãy thiết kế mọi `ConcreteHandler` hoàn toàn **stateless (phi trạng thái)**: chỉ giữ cấu hình và phụ thuộc bất biến `final`, còn toàn bộ dữ liệu biến động theo lượt chạy phải truyền qua **tham số `RequestContext`** hoặc biến cục bộ trong thân phương thức.
+
+          **3 nguyên tắc giữ Handler Stateless:**
+          - **Không dùng field mutable cho dữ liệu request:** Mọi trạng thái trung gian (số lần thử, danh sách lỗi thu thập, cờ đã kiểm tra) đều nằm trong `RequestContext` được tạo mới riêng cho từng request.
+          - **Biến cục bộ trên stack:** Mỗi lời gọi tạo frame stack riêng nên biến cục bộ hoàn toàn cô lập theo từng thread.
+          - **Khởi tạo per-request (ngoại lệ):** Nếu một handler buộc phải dùng thư viện di sản không thread-safe giữ trạng thái nội bộ, hãy tạo chuỗi/instance handler đó mới cho mỗi request thay vì dùng singleton.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // AN TOÀN ĐA LUỒNG: Handler hoàn toàn stateless, mọi trạng thái nằm trong RequestContext
+          class SafeValidationHandler implements ChainHandler {
+              private final int minLength; // Hằng số cấu hình bất biến
+              SafeValidationHandler(int minLength) { this.minLength = minLength; }
+              public void handle(ValidationContext ctx, Chain next) {
+                  if (ctx.input().length() < minLength) ctx.addError("TOO_SHORT");
+                  next.proceed(ctx);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu dùng mô hình **Dispatcher Loop** kết hợp `StatelessHandler`, bạn thậm chí có thể dùng lại một danh sách handler toàn cục duy nhất cho hàng nghìn request song song mà không cần cấp phát lại chuỗi.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ quyết định thông tin nào cần truyền trong đối tượng request để từng handler xử lý độc lập như thế nào?"
+        knowledge: "Thiết kế Request/Context Envelope đủ dùng và ít ghép nối: đóng gói dữ liệu đầu vào kèm thông tin ngữ cảnh cần thiết (định danh, quyền hạn, metadata) để từng handler tự quyết định độc lập mà không phụ thuộc vào chi tiết nội bộ của handler đứng trước; tránh biến Context thành túi dữ liệu hỗn tạp (God Context)."
+        answer: |
+          **Trả lời trực diện:** Đối tượng `Request/Context` truyền qua chuỗi phải đóng gói **đủ dữ liệu đầu vào gốc và siêu dữ liệu ngữ cảnh cần thiết** (định danh request, thông tin xác thực, quyền hạn) để mỗi handler tự quyết định độc lập mà không phải phụ thuộc vào chi tiết nội bộ của handler đứng trước, đồng thời tránh phình thành "God Context" nhồi mọi thứ không liên quan.
+
+          **Tiêu chí thiết kế `RequestContext` cân bằng:**
+          - **Tự đủ để độc lập (Self-contained):** Mọi thông tin chung như `userId`, `correlationId`, `payload` nằm sẵn ở `RequestContext` thay vì bắt `HandlerB` gọi hỏi lại `HandlerA`.
+          - **Tránh God Context:** Không nhồi các biến tạm chỉ phục vụ riêng một handler vào `RequestContext` chung — chỉ đưa những thông tin thực sự dùng chung giữa nhiều bước hoặc kết quả chuẩn hóa của giai đoạn trước.
+          - **Tách Input và Output tích lũy:** Giữ đầu vào bất biến riêng và vùng ghi nhận kết quả/metadata bổ sung riêng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          record RequestMetadata(String correlationId, String callerId, Set<String> roles) {}
+          class ProcessingContext {
+              private final OrderInput input;        // Dữ liệu gốc bất biến
+              private final RequestMetadata meta;    // Ngữ cảnh dùng chung
+              private final List<String> errors = new ArrayList<>(); // Vùng tích lũy kết quả
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Dấu hiệu xấu:** Nếu thấy `RequestContext` có một `Map<String, Object> bag` cho các handler tự nhét khóa chuỗi tùy tiện (`ctx.put("temp_val_x", ...)`), chuỗi đã bị khớp nối ngầm cực kỳ khó bảo trì.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ bảo vệ dữ liệu đầu vào khỏi việc bị các handler sửa đổi ngoài dự kiến ra sao?"
+        knowledge: "Kỹ thuật Immutability và Defensive Copying cho dữ liệu đầu vào: biểu diễn dữ liệu request gốc bằng đối tượng bất biến (Java record hoặc trường final, collection không sửa đổi được), tách biệt phần dữ liệu đầu vào chỉ đọc với phần kết quả hoặc trạng thái đầu ra tích lũy qua chuỗi."
+        answer: |
+          **Trả lời trực diện:** Bảo vệ dữ liệu đầu vào bằng **tính bất biến (Immutability)** và **Defensive Copying**: biểu diễn dữ liệu yêu cầu gốc bằng Java `record` hoặc lớp `final` chỉ có getter, bọc các collection bên trong bằng `List.copyOf()`/`Map.copyOf()`, và tách riêng phần dữ liệu gốc chỉ đọc khỏi phần kết quả tích lũy qua chuỗi.
+
+          **Cơ chế ngăn sửa đổi ngoài ý muốn:**
+          - **Bất biến ở compile-time:** Dùng `record OrderData(String id, long amount, List<Item> items)` không có bất kỳ `setter` nào.
+          - **Defensive Copy cho Collection:** Trong compact constructor của `record`, sao chép `items = List.copyOf(items)` để không handler nào gọi được `req.items().add(...)` làm thay đổi đơn hàng gốc.
+          - **Tách phần trả về:** Nếu một handler cần tính giá sau giảm, nó tạo đối tượng kết quả mới hoặc ghi vào trường `computedPrice` tách biệt trong `Response/Context` chứ không ghi đè trường `originalPrice`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public record OrderInput(String orderId, long originalTotal, List<String> promoCodes) {
+              public OrderInput {
+                  promoCodes = List.copyOf(promoCodes); // Mọi nỗ lực sửa đổi sẽ ném UnsupportedOperationException
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu chuỗi dùng song song nhiều nhánh hoặc có bước rollback/audit ở cuối chuỗi, giữ nguyên `OrderInput` bất biến giúp đối chiếu chính xác dữ liệu khách gửi ban đầu so với kết quả sau chuỗi.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý tình huống một handler cần bổ sung ngữ cảnh cho các bước sau nhưng không được làm mất dữ liệu gốc như thế nào?"
+        knowledge: "Mẫu Enriched Request / Context Wrapper: giữ nguyên đối tượng đầu vào gốc ở trạng thái chỉ đọc bên trong một ProcessingContext hoặc tạo bản sao mở rộng bất biến chứa các thuộc tính bổ sung có kiểu tường minh, giúp các handler sau đọc được thông tin mới mà vẫn truy nguyên được dữ liệu gốc."
+        answer: |
+          **Trả lời trực diện:** Khi một handler (như bước xác thực hoặc tra cứu hồ sơ) cần bổ sung ngữ cảnh cho các mắt xích phía sau mà vẫn bảo toàn dữ liệu gốc, hãy dùng mẫu **Enriched Context Wrapper** (hoặc tạo bản sao mở rộng bất biến chứa trường `rawInput` chỉ đọc và các thuộc tính bổ sung có kiểu tường minh).
+
+          **Hai cách triển khai sạch trong Java:**
+          - **Context Wrapper tách lớp:** `ProcessingContext` giữ `private final RawRequest raw` bất biến, kèm các slot tường minh như `Optional<AuthenticatedUser> authenticatedUser` được điền bởi `AuthHandler`.
+          - **Immutable Copy / Wither Pattern:** Mỗi bước tạo một đối tượng ngữ cảnh mới `ctx.withAuthenticatedUser(user)` truyền tiếp sang `next.handle(enrichedCtx)`, giữ nguyên tính bất biến hoàn toàn.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          record EnrichedContext(RawOrder rawOrder, CustomerTier resolvedTier) {
+              EnrichedContext withTier(CustomerTier tier) {
+                  return new EnrichedContext(rawOrder, tier); // Không làm mất hay sửa rawOrder gốc
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Tránh truyền `Map<String, Object> attributes` tự do vì dễ sai tên key và ép kiểu; nếu cần mở rộng động cho plugin, dùng **Typed Attribute Key** (`AttributeKey<CustomerTier>`) để giữ an toàn kiểu tĩnh.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xây dựng chuỗi kiểm tra tính hợp lệ của dữ liệu theo từng quy tắc độc lập ra sao?"
+        knowledge: "Áp dụng Multi-handler Chain cho Validation Pipeline: mỗi ConcreteHandler đóng gói một quy tắc kiểm tra đơn lẻ (định dạng, phạm vi giá trị, ràng buộc nghiệp vụ), nhận dữ liệu đầu vào cùng đối tượng thu thập kết quả/lỗi, kiểm tra độc lập và chuyển tiếp hoặc dừng tùy chiến lược."
+        answer: |
+          **Trả lời trực diện:** Xây dựng chuỗi kiểm tra tính hợp lệ (Validation Pipeline) bằng biến thể **Multi-handler Chain**: mỗi `ConcreteHandler` đóng gói đúng **một quy tắc kiểm tra độc lập**, nhận `ValidationContext` chứa dữ liệu gốc và danh sách lỗi, ghi nhận lỗi nếu vi phạm rồi chuyển tiếp cho quy tắc kế tiếp.
+
+          **Cấu trúc Validation Chain chuẩn:**
+          - **Mỗi rule là một lớp nhỏ, dễ unit test:** `RequiredFieldsValidator`, `FormatValidator`, `BusinessQuotaValidator`.
+          - **Thu thập lỗi có cấu trúc:** Thay vì nối chuỗi text tự do, ghi `ValidationError(field, errorCode, message)`.
+          - **Linh hoạt bật/tắt chiến lược:** Có thể dùng Template Method hoặc cờ trên Context để hỗ trợ cả hai chế độ *dừng sớm* lẫn *gom toàn bộ lỗi*.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          interface Validator {
+              void validate(SignupRequest req, List<String> errors, ValidatorChain chain);
+          }
+          class EmailFormatValidator implements Validator {
+              public void validate(SignupRequest req, List<String> errors, ValidatorChain chain) {
+                  if (!req.email().contains("@")) errors.add("INVALID_EMAIL");
+                  chain.next(req, errors);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý phụ thuộc thứ tự:** Ví dụ `EmailFormatValidator` không nên chạy khi `RequiredFieldsValidator` phát hiện `email == null`, nếu không dễ văng `NullPointerException` — có thể cho kiểm tra null hoặc đặt bước kiểm tra cấu trúc cơ bản dừng sớm trước các luật nghiệp vụ sâu.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định khi nào việc dừng ngay ở lỗi đầu tiên phù hợp hơn việc thu thập toàn bộ lỗi validation như thế nào?"
+        knowledge: "So sánh chiến lược Fail-Fast (dừng ngay khi gặp lỗi đầu tiên — phù hợp kiểm tra bảo mật, tiền điều kiện tốn chi phí I/O hoặc các bước phụ thuộc chặt nhau) với Error Accumulation (thu thập mọi lỗi độc lập trong một lượt — phù hợp kiểm tra biểu mẫu đầu vào người dùng hoặc xử lý lô để phản hồi đầy đủ một lần)."
+        answer: |
+          **Trả lời trực diện:** Chọn **Fail-Fast** (dừng ngay ở lỗi đầu tiên) khi kiểm tra **bảo mật/quyền hạn**, khi các bước sau **phụ thuộc điều kiện vào bước trước** hoặc bước sau tốn **chi phí I/O nặng**; ngược lại chọn **Error Accumulation** (thu thập tất cả lỗi trong một lượt) khi kiểm tra **biểu mẫu người dùng hoặc nhập liệu lô** để phản hồi đầy đủ một lần.
+
+          **Bảng so sánh Fail-Fast vs Error Accumulation:**
+
+          | Tiêu chí | Fail-Fast (Dừng ngay lỗi đầu) | Error Accumulation (Gom đủ lỗi) |
+          | :--- | :--- | :--- |
+          | Mục tiêu chính | Bảo mật, tiết kiệm tài nguyên, bảo vệ bước sau | Trải nghiệm người dùng (UX), đối soát dữ liệu lô |
+          | Ví dụ điển hình | Kiểm tra chữ ký HMAC, JWT, phân quyền, tiền điều kiện DB | Validate form đăng ký (email + password + SĐT), import CSV |
+          | Tương tác các bước | Bước sau phụ thuộc bước trước hợp lệ | Các quy tắc độc lập với nhau |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Kết hợp thực tế hai pha:
+          // Pha 1 (Fail-Fast): Auth -> RateLimit -> NonNullPayload
+          // Pha 2 (Accumulate): ValidateEmail + ValidateAge + ValidateAddress -> trả List<Error>
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong thực tế hệ thống hay **kết hợp cả hai**: dùng Fail-Fast cho hàng rào bảo mật & định dạng thô, sau đó dùng Error Accumulation cho các trường nghiệp vụ độc lập.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ triển khai chuỗi phê duyệt theo hạn mức mà mỗi cấp chỉ xử lý yêu cầu trong thẩm quyền của mình như thế nào?"
+        knowledge: "Mẫu Approval Hierarchy cổ điển của Chain of Responsibility: mỗi ConcreteHandler giữ ngưỡng thẩm quyền (như Trưởng nhóm -> Quản lý -> Giám đốc), tự kiểm tra xem giá trị yêu cầu có thuộc phạm vi cho phép không; nếu đủ thẩm quyền thì phê duyệt và kết thúc chuỗi, ngược lại chuyển tiếp lên cấp cao hơn."
+        answer: |
+          **Trả lời trực diện:** Trong chuỗi phê duyệt theo hạn mức (**Approval Hierarchy**), mỗi cấp (`TeamLead`, `Manager`, `Director`) là một `ConcreteHandler` giữ ngưỡng thẩm quyền tối đa của mình: nếu số tiền yêu cầu nằm trong hạn mức thì cấp đó **phê duyệt và kết thúc chuỗi**, ngược lại **chuyển tiếp lên cấp cao hơn**, kèm cấp cuối xử lý hoặc từ chối khi vượt thẩm quyền tối đa.
+
+          **Thiết kế chuẩn cho Approval Chain:**
+          - **Dữ liệu tối thiểu:** `ApprovalRequest(requestId, amount, requesterId)` và kết quả `ApprovalResult(approved, approverLevel, reason)`.
+          - **Ngưỡng cấu hình qua constructor:** Dùng cùng một lớp tham số hóa hoặc các lớp chuyên biệt nếu ngoài hạn mức còn điều kiện riêng (ví dụ `FinanceDirector` kiểm tra thêm ngân sách quý).
+          - **Chặn trường hợp vượt trần:** Gắn Terminal Handler ở cuối chuỗi (như `BoardEscalationHandler` hoặc `ExceedsAuthorityRejectHandler`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class LimitApprover extends AbstractApprover {
+              private final String role; private final long maxLimit;
+              LimitApprover(String role, long maxLimit) { this.role = role; this.maxLimit = maxLimit; }
+              public ApprovalResult handle(long amount) {
+                  if (amount <= maxLimit) return ApprovalResult.approvedBy(role);
+                  return next != null ? next.handle(amount) : ApprovalResult.rejected("EXCEEDS_MAX_LIMIT");
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy nghiệp vụ:** Nếu người gửi yêu cầu chính là `TeamLead` muốn duyệt khoản chi của chính mình, chuỗi phải kiểm tra thêm nguyên tắc **tách biệt nhiệm vụ (no self-approval)** để tự động chuyển lên cấp trên bất kể số tiền nhỏ!
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "So sánh Chain of Responsibility với các mẫu thiết kế liên quan"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt Chain of Responsibility với Strategy khi chọn cách xử lý một yêu cầu ra sao?"
+        knowledge: "So sánh tiêu chí lựa chọn: Strategy chọn trực tiếp một thuật toán phù hợp nhất từ bên ngoài (thường ánh xạ 1-1 qua context hoặc factory) để giải quyết một bài toán cố định; Chain of Responsibility gửi yêu cầu qua chuỗi các ứng viên để từng mắt xích tự quyết định nhận xử lý hay chuyển tiếp mà client không cần biết trước ai sẽ xử lý."
+        answer: |
+          **Trả lời trực diện:** **Strategy** chọn trực tiếp **một thuật toán tối ưu nhất từ bên ngoài** (qua `Context` hoặc `Map` tra cứu 1-1) để giải quyết một nhiệm vụ cố định, trong khi **Chain of Responsibility** đẩy yêu cầu đi dọc qua **một chuỗi ứng viên** để từng mắt xích tự quyết định nhận xử lý hay chuyển tiếp mà client không cần biết trước ai sẽ xử lý.
+
+          **Bảng so sánh Chain of Responsibility vs Strategy:**
+
+          | Tiêu chí | Chain of Responsibility | Strategy |
+          | :--- | :--- | :--- |
+          | Cách chọn bộ xử lý | Tự động dò dọc theo chuỗi tới khi khớp (hoặc chạy nhiều bước) | Bên ngoài (`Context`/Factory) chọn sẵn 1 strategy cụ thể |
+          | Số thành phần thực thi | 0, 1 hoặc nhiều handler trên cùng 1 lượt gọi | Đúng 1 strategy (trừ khi bọc thêm Composite) |
+          | Vai trò thứ tự | Thứ tự mắt xích mang ý nghĩa quyết định | Các strategy độc lập, không xếp chuỗi tuần tự |
+          | Độ phức tạp tra cứu | $O(N)$ theo chiều dài chuỗi | $O(1)$ nếu chọn qua Map/EnumMap |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Strategy: chọn thẳng 1 cách tính phí -> shippingContext.calc(order, new GhnStrategy());
+          // Chain: thử từng bộ lọc/duyệt theo cấp -> leadApprover.handle(expense);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Điểm chốt phỏng vấn:** Nếu điều kiện chọn chỉ là so khớp bằng một khóa duy nhất (`countryCode == "VN"`), đừng dùng Chain of Responsibility dài dòng mà hãy dùng `Map<CountryCode, Strategy>`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ so sánh Chain of Responsibility với Decorator khi mỗi đối tượng đều bọc hoặc chuyển tiếp lời gọi như thế nào?"
+        knowledge: "So sánh cấu trúc và ý định GoF giữa hai mẫu đều dùng liên kết chuỗi: Decorator luôn bao bọc đối tượng lõi để mở rộng hoặc bổ sung hành vi trước và sau lời gọi và luôn đi tới lõi (không tự ý cắt ngang); Chain of Responsibility tập trung vào quyền tự quyết xử lý, chuyển tiếp hoặc ngắt chuỗi tại bất kỳ mắt xích nào."
+        answer: |
+          **Trả lời trực diện:** Cả **Decorator** và **Chain of Responsibility** đều dùng cấu trúc các đối tượng liên kết gọi kế tiếp nhau cùng giao diện, nhưng **Decorator** luôn hướng vào **bổ sung hành vi quanh một đối tượng lõi đích** (luôn đi xuyên tới lõi), còn **Chain of Responsibility** tập trung vào **quyền tự quyết xử lý, chuyển tiếp hoặc cắt ngang dừng chuỗi** tại bất kỳ mắt xích nào.
+
+          **Bảng so sánh Chain of Responsibility vs Decorator:**
+
+          | Tiêu chí | Chain of Responsibility | Decorator |
+          | :--- | :--- | :--- |
+          | Mục đích cốt lõi | Tách người gửi khỏi người nhận; tìm nơi xử lý hoặc lọc chuỗi | Mở rộng động hành vi của đối tượng gốc (wrap) |
+          | Đối tượng lõi đích | Không nhất thiết có một lõi cố định; có thể dừng ở bất kỳ mắt xích nào | Luôn bọc quanh một `ConcreteComponent` lõi cụ thể |
+          | Quyền ngắt luồng | Tự nhiên dừng sớm (short-circuit) khi xử lý xong hoặc từ chối | Mặc định luôn ủy quyền tiếp vào lớp trong tới tận lõi |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Decorator:  Log(Compress(Encrypt(FileStorage))) -> luôn nhằm làm giàu thao tác ghi xuống FileStorage
+          // Chain:      L1Support -> L2Support -> L3Support -> L2 giải quyết xong là DỪNG, không đi tới L3
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Một số mẫu hiện đại như **Auth/Cache wrapper** nằm ở vùng giao thoa: khi nó đoản mạch lúc cache hit hoặc từ chối quyền, nó mang hành vi giống Chain of Responsibility, còn khi bổ sung timing/logging rồi luôn đi tiếp tới lõi thì mang bản chất Decorator.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt chuỗi handler với pipeline xử lý nơi mọi bước thường phải được thực thi theo thứ tự ra sao?"
+        knowledge: "Phân biệt Chain of Responsibility với Pipes and Filters / Pipeline: trong Pipeline, mỗi filter biến đổi dữ liệu đầu ra làm đầu vào cho bước kế tiếp và kỳ vọng chạy tuần tự qua toàn bộ các bước; trong Chain of Responsibility, trọng tâm là tìm người xử lý hoặc kiểm tra điều kiện có thể kết thúc sớm (short-circuit) ở giữa chuỗi."
+        answer: |
+          **Trả lời trực diện:** Trong **Pipeline (Pipes and Filters)**, mọi bước xử lý thường **chạy tuần tự từ đầu tới cuối**, mỗi bước biến đổi dữ liệu đầu ra làm đầu vào cho bước kế tiếp; ngược lại, **Chain of Responsibility** nhấn mạnh quyền của từng mắt xích được **nhận xử lý và dừng chuỗi sớm (short-circuit)** hoặc chỉ phản ứng khi điều kiện khớp.
+
+          **Bảng so sánh Chain of Responsibility vs Pipeline (Pipes & Filters):**
+
+          | Tiêu chí | Chain of Responsibility | Pipeline (Pipes & Filters) |
+          | :--- | :--- | :--- |
+          | Mục tiêu chính | Tìm đúng người xử lý hoặc cổng kiểm tra có thể dừng sớm | Biến đổi dữ liệu qua một chuỗi công đoạn cố định |
+          | Dữ liệu giữa các bước | Thường giữ nguyên `Request` (hoặc enrich thêm ngữ cảnh) | Đầu ra bước $k$ là kiểu đầu vào bước $k+1$ (`A -> B -> C`) |
+          | Dừng giữa chừng | Rất phổ biến (xử lý xong hoặc fail-fast là dừng) | Ít khi dừng giữa chừng (kỳ vọng chạy đủ công đoạn) |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Pipeline biến đổi dữ liệu tuần tự: RawCsv -> ParsedRows -> NormalizedRows -> ParquetBytes
+          // Chain: Request -> AuthFilter (dừng nếu 401) -> CacheFilter (dừng nếu hit) -> BusinessHandler
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong kiến trúc Java thực tế, kiểu dữ liệu đầu vào/đầu ra của các bước trong Pipeline có thể *khác nhau* (`Function<A, B>.andThen(Function<B, C>)`), còn các mắt xích trong Chain of Responsibility dùng *cùng một hợp đồng `Handler`*.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giải thích khi nào một chuỗi middleware hoặc filter thể hiện ý tưởng Chain of Responsibility như thế nào?"
+        knowledge: "Ánh xạ kiến trúc thực tế (Servlet FilterChain, Spring HandlerInterceptor, HTTP Middleware): thể hiện rõ Chain of Responsibility khi mỗi middleware kiểm tra request và có quyền tự kết thúc sớm bằng phản hồi lỗi/cache (short-circuit) hoặc gọi hàm tiếp theo (doFilter/next) để chuyển giao cho mắt xích sau."
+        answer: |
+          **Trả lời trực diện:** Một chuỗi **Middleware** hoặc **Servlet Filter / Spring Interceptor** thể hiện đúng tinh thần **Chain of Responsibility** khi mỗi thành phần kiểm tra yêu cầu theo một giao diện thống nhất và nắm quyền tự quyết: hoặc **ngắt chuỗi trả phản hồi sớm** (ví dụ `401`, `429`, cache hit), hoặc **gọi `next`/`doFilter` để chuyển giao** cho mắt xích kế tiếp.
+
+          **Ánh xạ các thành phần Middleware sang Chain of Responsibility:**
+          - `Handler`: Interface `Filter` / `Middleware` với `doFilter(req, res, chain)`.
+          - `Chain`: Đối tượng `FilterChain` giữ con trỏ tới mắt xích tiếp theo và controller đích ở cuối chuỗi.
+          - `Short-circuit`: `AuthMiddleware` hoặc `RateLimitMiddleware` ghi mã `401`/`429` vào `Response` rồi `return` mà **không gọi `chain.doFilter()`**.
+          - `Pass-through + Hậu xử lý`: `LoggingMiddleware` đo thời gian trước và sau khi gọi `chain.doFilter(req, res)`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class AuthMiddleware implements HttpMiddleware {
+              public void handle(HttpContext ctx, MiddlewareChain chain) {
+                  if (!ctx.hasValidToken()) { ctx.send(401); return; } // Ngắt chuỗi bảo vệ các lớp sau
+                  chain.next(ctx); // Cho phép đi tiếp tới RateLimit -> Controller
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Điểm thú vị:** Chuỗi HTTP Middleware là sự kết hợp thực dụng giữa **Chain of Responsibility** (quyền ngắt chuỗi ở bất kỳ tầng nào) và **Decorator** (khả năng bọc tiền xử lý + hậu xử lý quanh lời gọi `chain.next(ctx)`).
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Bảo mật, xử lý lỗi, retry, transaction và quan sát luồng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế chuỗi kiểm tra xác thực và phân quyền sao cho handler nghiệp vụ không chạy trước các bước bảo vệ như thế nào?"
+        knowledge: "Nguyên tắc thứ tự bảo mật bắt buộc (Security Gates First): đặt nhóm Security Handlers (xác thực danh tính, kiểm tra phiên/token, phân quyền) ở đầu chuỗi với cơ chế fail-closed; dùng cấu trúc lắp chuỗi phân tầng (nhóm bảo mật cố định đứng trước nhóm nghiệp vụ) hoặc kiểm tra tự động thứ tự chuỗi khi khởi động."
+        answer: |
+          **Trả lời trực diện:** Để bảo đảm các bước bảo mật luôn chạy trước xử lý nghiệp vụ, hãy áp dụng nguyên tắc **Security Gates First** bằng cách tách chuỗi làm hai pha cố định tại `ChainBuilder` (nhóm `SecurityHandlers` đứng đầu không thể bị đảo vị trí xuống sau nhóm nghiệp vụ) kết hợp kiểm định thứ tự tự động lúc khởi động và cơ chế **fail-closed**.
+
+          **Cơ chế khóa cứng vị trí bảo mật:**
+          - **Phân tầng trong `ChainBuilder`:** Thay vì một danh sách chung dễ xếp nhầm, `ChainBuilder` có hai vùng rõ ràng: `securityHandlers` (xác thực JWT/HMAC -> kiểm tra phiên -> phân quyền RBAC) luôn được nối trước `businessHandlers`.
+          - **Kiểm tra lúc khởi động (Startup Invariant Check):** Từ chối khởi động ứng dụng nếu chuỗi thiếu handler xác thực bắt buộc hoặc một handler nghiệp vụ bị xếp trước cổng bảo mật.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class SecureChainBuilder {
+              private final List<Handler> securityGates = new ArrayList<>();
+              private final List<Handler> businessHandlers = new ArrayList<>();
+              Handler build() {
+                  if (securityGates.isEmpty()) throw new IllegalStateException("Missing security gate!");
+                  return ChainAssembler.link(Stream.concat(securityGates.stream(), businessHandlers.stream()).toList());
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong các hệ thống plugin, luôn chạy `SecurityHandlers` ở lõi trước khi cho phép bất kỳ plugin handler nào tiếp cận dữ liệu đầu vào.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định nguy cơ bảo mật khi một handler cho phép yêu cầu đi tiếp dù bước kiểm tra bắt buộc thất bại ra sao?"
+        knowledge: "Lỗ hổng Fail-Open và Bypass Authorization: nếu handler bảo mật nuốt lỗi hoặc vẫn gọi mắt xích tiếp theo khi xác thực/phân quyền thất bại, các handler nghiệp vụ phía sau sẽ thực thi trái phép; nguyên tắc Fail-Closed bắt buộc dừng chuỗi ngay và trả từ chối truy cập khi kiểm tra an ninh không đạt."
+        answer: |
+          **Trả lời trực diện:** Nếu một handler bảo mật nuốt lỗi hoặc vẫn chuyển tiếp sang mắt xích sau khi xác thực/phân quyền thất bại, hệ thống sẽ mắc lỗ hổng **Fail-Open (Bypass Authorization)**: kẻ tấn công dễ dàng vượt qua bước kiểm tra an ninh và thực thi trái phép toàn bộ logic nghiệp vụ ở các handler phía sau.
+
+          **Cơ chế Fail-Open vs Fail-Closed:**
+          - **Lỗi Fail-Open thường gặp:**
+            - Viết `try { verifyToken(req); } catch (Exception e) { log.warn(...); }` rồi vẫn gọi `next.handle(req)`.
+            - Hoặc quên kiểm tra trường hợp `userRoles == null` và mặc định cho đi tiếp.
+          - **Chuẩn bắt buộc Fail-Closed:** Khi xác thực/phân quyền thất bại (hoặc dịch vụ kiểm tra quyền gặp lỗi không xác định), **dừng chuỗi ngay lập tức**, không gọi `next` và trả về kết quả từ chối truy cập rõ ràng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // FAIL-CLOSED: Khi lỗi hoặc không hợp lệ -> dừng ngay tại chỗ
+          public Result handle(Request req) {
+              if (!authService.isAuthorized(req)) {
+                  return Result.forbidden("Authorization failed"); // TUYỆT ĐỐI không gọi next.handle(req)
+              }
+              return next.handle(req);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Kiểm thử bắt buộc:** Luôn viết unit test với `mockNextHandler` và khẳng định `verifyNoInteractions(mockNextHandler)` cho mọi kịch bản token thiếu, hết hạn hoặc sai quyền.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xử lý ngoại lệ từ một handler và quyết định có nên chuyển tiếp yêu cầu sang handler kế tiếp như thế nào?"
+        knowledge: "Phân loại chiến lược xử lý ngoại lệ trong chuỗi: lỗi kỹ thuật nghiêm trọng hoặc vi phạm quy tắc bắt buộc (validation, bảo mật) phải dừng chuỗi và lan truyền lỗi ra ngoài (hoặc bắt tại Exception Handler đầu chuỗi); chỉ nên chuyển tiếp sang handler dự phòng (fallback) khi chuỗi được thiết kế có chủ đích thử lần lượt các phương án thay thế."
+        answer: |
+          **Trả lời trực diện:** Quyết định dừng hay chuyển tiếp khi một handler ném ngoại lệ phụ thuộc vào **bản chất ngoại lệ và mục đích của chuỗi**: lỗi kỹ thuật nghiêm trọng hoặc vi phạm quy tắc bắt buộc (bảo mật, validation) phải **dừng chuỗi ngay** và lan truyền/chuyển đổi lỗi tại đầu chuỗi; chỉ chuyển tiếp sang handler dự phòng (**fallback**) khi chuỗi được thiết kế có chủ đích thử lần lượt các phương án thay thế.
+
+          **Bảng quyết định xử lý ngoại lệ trong chuỗi:**
+
+          | Loại ngoại lệ / Bối cảnh | Hành động với chuỗi | Lý do |
+          | :--- | :--- | :--- |
+          | Vi phạm bảo mật, validation bắt buộc | Dừng chuỗi & báo lỗi ngay | Không được cho bước sau chạy trên dữ liệu/quyền sai |
+          | Lỗi kỹ thuật không khôi phục ở nghiệp vụ chính | Dừng chuỗi, để Exception Handler đầu chuỗi bắt & log | Tránh che giấu lỗi thật hoặc chạy tiếp sai trạng thái |
+          | Chuỗi thử các nguồn dự phòng (Cache -> Primary DB -> Replica) | Bắt lỗi nguồn hiện tại, log WARN và chuyển `next` | Chuỗi được thiết kế chuyên cho cơ chế failover |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Đặt ExceptionMappingHandler ở ngay đầu chuỗi để gom xử lý lỗi tập trung:
+          public Response handle(Request req) {
+              try { return next.handle(req); }
+              catch (ValidationException ve) { return Response.badRequest(ve.getMessage()); }
+              catch (RuntimeException ex) { log.error("Chain error", ex); return Response.serverError(); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tránh tuyệt đối việc để từng `ConcreteHandler` tự nuốt `Exception` rồi âm thầm gọi `next` ở chuỗi nghiệp vụ thông thường — điều này làm lỗi bị chôn vùi và gây hỏng trạng thái dữ liệu ở phía sau.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế hành vi retry ở một mắt xích mà không vô tình thực thi lặp các thao tác có tác dụng phụ như thế nào?"
+        knowledge: "Nguyên tắc cô lập phạm vi Retry và Idempotency: chỉ đặt cơ chế retry bao quanh đúng thao tác gọi ngoài cục bộ của mắt xích gặp lỗi tạm thời (thay vì chạy lại cả chuỗi từ đầu), bảo đảm các bước có tác dụng phụ trước đó không bị kích hoạt lại và sử dụng khóa idempotency cho thao tác cần thử lại."
+        answer: |
+          **Trả lời trực diện:** Để retry an toàn mà không kích hoạt lại tác dụng phụ của các mắt xích trước đó, phải **cô lập phạm vi retry bao quanh đúng thao tác gọi ngoài cục bộ** bên trong chính mắt xích gặp lỗi tạm thời (thay vì chạy lại cả chuỗi từ đầu), và chỉ retry khi thao tác đó **lũy đẳng (idempotent)** hoặc mang `idempotencyKey`.
+
+          **Nguyên tắc cô lập Retry trong chuỗi:**
+          - **Cấm retry ở đầu chuỗi nếu chuỗi có tác dụng phụ:** Nếu `Handler1` ghi log/trừ kho rồi `Handler2` gọi API ngoài bị timeout, retry lại từ `Handler1` sẽ làm trừ kho hai lần!
+          - **Retry cục bộ tại mắt xích (Local Retry):** Chỉ thử lại đúng lời gọi mạng tạm lỗi (HTTP 503/connect timeout) bên trong `Handler2` (kèm backoff và giới hạn số lần).
+          - **Bảo đảm Idempotency:** Truyền kèm `request.idempotencyKey()` trong payload gửi ra ngoài để phòng trường hợp retry sau timeout mạng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Retry cục bộ đúng bước gọi đối tác trong Handler2, không chạy lại Handler1
+          public Result handle(Request req) {
+              return retryPolicy.execute(() -> partnerGateway.call(req.idempotencyKey(), req.payload()));
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu bắt buộc phải đặt retry ở đầu chuỗi (ví dụ retry toàn bộ request), toàn bộ chuỗi handler phải tuân thủ kiến trúc idempotent hoặc kiểm tra transaction rollback sạch sẽ trước khi chạy lại.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ quản lý việc handler mở transaction hoặc ghi dữ liệu rồi từ chối xử lý yêu cầu ra sao?"
+        knowledge: "Nguyên tắc tách bước kiểm tra điều kiện khỏi bước ghi dữ liệu (Evaluate before Mutate) hoặc quản lý ranh giới Transaction ở lớp điều phối đầu chuỗi (Unit of Work): không để một handler vừa commit thay đổi dữ liệu vừa chuyển tiếp như chưa xử lý nếu phía sau có thể từ chối, tránh dữ liệu ghi dở dang không rollback được."
+        answer: |
+          **Trả lời trực diện:** Không được để một `ConcreteHandler` vừa commit thay đổi dữ liệu bền vững vào DB vừa trả "chưa xử lý xong" để chuyển tiếp cho handler sau có khả năng từ chối. Hãy áp dụng nguyên tắc **Evaluate Before Mutate** (tách pha kiểm tra/quyết định thuần túy khỏi pha ghi dữ liệu) hoặc quản lý **một ranh giới Transaction tập trung (Unit of Work)** ở đầu chuỗi.
+
+          **Hai cách giữ toàn vẹn Transaction qua chuỗi:**
+          1. **Ranh giới Transaction ở đầu chuỗi (`TransactionHandler`):** Mở transaction ở mắt xích đầu chuỗi, các handler phía sau chạy trong cùng transaction; nếu bất kỳ handler nào phía sau ném lỗi hoặc từ chối -> rollback toàn bộ rồi mới trả kết quả thất bại.
+          2. **Evaluate-before-Mutate (Sạch hơn cho hệ phân tán):** Các handler trong chuỗi chỉ đọc và tạo `Decision / ProposedChanges` trong bộ nhớ (không ghi DB); chỉ sau khi chuỗi kết thúc với kết quả `APPROVED`, lớp điều phối mới thực hiện commit thay đổi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // TransactionHandler bọc toàn bộ chuỗi nghiệp vụ:
+          public Result handle(Request req) {
+              return txTemplate.execute(status -> {
+                  Result res = next.handle(req);
+                  if (!res.isAccepted()) status.setRollbackOnly(); // Từ chối ở bước sau -> rollback sạch bước trước!
+                  return res;
+              });
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Với tác dụng phụ bên ngoài DB (gửi email, gọi webhook), tuyệt đối không thực hiện ngay giữa chuỗi nếu các handler sau vẫn còn quyền từ chối — hãy đẩy các tác dụng phụ đó vào cuối chuỗi hoặc Transactional Outbox sau khi commit.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế cơ chế ghi log để biết một yêu cầu đã đi qua những handler nào và dừng ở đâu như thế nào?"
+        knowledge: "Cơ chế Observability tại lớp cơ sở hoặc bộ điều phối chuỗi (Cross-cutting Logging / Decorator quanh Handler): tự động ghi nhận tên handler, quyết định (PROCESSED, PASSED, REJECTED), lý do và thời gian thực thi mỗi khi đi qua mắt xích mà không phải lặp mã ghi log trong từng ConcreteHandler."
+        answer: |
+          **Trả lời trực diện:** Thay vì lặp lại code `log.info(...)` ở từng `ConcreteHandler`, hãy đặt cơ chế ghi log chẩn đoán ngay tại **lớp cơ sở `AbstractHandler` (qua Template Method)** hoặc bọc một **Observability Decorator / Hook trong `Dispatcher`** để tự động ghi nhận tên handler, quyết định (`PROCESSED`, `PASSED`, `REJECTED`) và thời gian thực thi mỗi khi request đi qua mắt xích.
+
+          **Cơ chế ghi vết hành trình chuẩn (Chain Traceability):**
+          - **Tích hợp vào Template Method / Dispatcher:** Tại một điểm duy nhất, ghi `handlerName`, `decision` (`HANDLED` / `FORWARDED` / `FAILED`) và `durationMs`.
+          - **Gắn lịch sử tóm tắt vào Response/Debug Context (tùy chọn):** Lưu danh sách ngắn các bước đã qua (ví dụ `["Auth:PASS", "Cache:MISS", "VipRule:HANDLED"]`) giúp nhìn một dòng log biết ngay request dừng ở đâu.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trong Dispatcher / AbstractHandler:
+          for (NamedHandler h : handlers) {
+              long t0 = System.nanoTime();
+              Outcome out = h.handle(ctx);
+              log.debug("req={} handler={} outcome={} tookNs={}", ctx.reqId(), h.name(), out.status(), System.nanoTime() - t0);
+              if (out.isTerminal()) return out;
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhớ ghi log ở mức `DEBUG` hoặc ghi tóm tắt một dòng `trail` ở mức `INFO` khi kết thúc chuỗi nếu chuỗi dài và lưu lượng lớn để tránh ngập log ổ đĩa.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đưa thông tin định danh request qua các handler để liên kết metric và trace như thế nào?"
+        knowledge: "Lan truyền ngữ cảnh quan sát (Correlation ID, Trace Context và MDC): gắn định danh duy nhất vào RequestContext (và Mapped Diagnostic Context khi xử lý đồng bộ hoặc truyền tường minh trong ngữ cảnh bất đồng bộ) để mọi bản log, metric theo tên handler và trace span đều liên kết về cùng một request."
+        answer: |
+          **Trả lời trực diện:** Gắn một **`correlationId` / `traceId`** duy nhất ngay tại điểm vào đầu chuỗi vào `RequestContext` và nạp vào **MDC (`Mapped Diagnostic Context`)** trong khối `try-finally` ở đầu chuỗi (hoặc truyền tường minh qua ngữ cảnh bất đồng bộ) để mọi log, metric tag tên handler và trace span đều liên kết về cùng một request.
+
+          **Cơ chế truyền ngữ cảnh quan sát xuyên chuỗi:**
+          - **Đồng bộ (Cùng Thread):** Đặt `MDC.put("correlationId", ctx.correlationId())` ở mắt xích đầu tiên của chuỗi và bắt buộc gọi `MDC.clear()` / `close()` trong `finally` để không rò rỉ sang request sau khi dùng thread pool.
+          - **Bất đồng bộ (Qua Executor / CompletableFuture):** `ThreadLocal` của MDC không tự nhảy sang thread khác -> phải chụp `MDC.getCopyOfContextMap()` hoặc truyền tường minh `correlationId` qua đối tượng `RequestContext` bất biến.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Ở đầu chuỗi đồng bộ:
+          try (var ignored = MDC.putCloseable("correlationId", req.correlationId())) {
+              return headHandler.handle(req);
+          } // Tự động dọn MDC sạch sẽ dù handler bên trong ném ngoại lệ
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đừng dùng `correlationId` làm tag (label) cho Prometheus metrics — hãy chỉ dùng `handlerName` và `outcome` làm metric label, còn `correlationId` dùng cho log và distributed trace span/exemplar.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Hiệu năng, mở rộng động, ưu tiên plugin và fallback"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích tác động của việc tăng số lượng handler lên độ trễ xử lý và cách tối ưu thứ tự kiểm tra ra sao?"
+        knowledge: "Phân tích độ phức tạp tuyến tính O(N) theo chiều dài chuỗi (độ trễ duyệt và độ sâu call stack): tối ưu bằng cách đặt các handler khớp tần suất cao hoặc loại trừ nhanh với chi phí thấp lên đầu chuỗi, tránh tính toán lặp giữa các mắt xích hoặc chuyển sang bảng tra cứu (dispatch map) nếu điều kiện phân loại chỉ dựa trên một khóa đơn giản."
+        answer: |
+          **Trả lời trực diện:** Vì chuỗi chuẩn duyệt tuần tự nên độ phức tạp thời gian xấu nhất là **$O(N)$ theo số lượng handler** (cùng độ sâu call stack tăng tương ứng nếu dùng linked handler). Để tối ưu, hãy đặt **handler khớp tần suất cao hoặc loại trừ nhanh với chi phí thấp lên đầu chuỗi**, tránh tính toán lặp giữa các mắt xích và chuyển sang **`Map` tra cứu $O(1)$** nếu thực chất chỉ định tuyến theo một khóa đơn giản.
+
+          **Các kỹ thuật tối ưu độ trễ cho chuỗi dài:**
+          1. **Sắp xếp theo xác suất & chi phí (Frequency + Cost ordering):** Đưa điều kiện khớp 80% lưu lượng hoặc điều kiện từ chối rẻ lên đầu chuỗi để rút ngắn chiều dài duyệt trung bình.
+          2. **Pre-compute dùng chung:** Nếu 5 handler đều cần phân tích chuỗi JSON hoặc giải mã header, thực hiện 1 lần ở đầu chuỗi và lưu vào `EnrichedContext` thay vì mỗi mắt xích tự parse lại.
+          3. **Dùng Dispatcher Loop thay vì đệ quy Linked Handler:** Tránh tốn stack frame khi chuỗi có hàng chục bước.
+          4. **Thay bằng `Map` khi chỉ rẽ nhánh theo khóa:** Nếu các handler chỉ kiểm tra `req.type().equals("...")`, dùng `Map<Type, Handler>` cho độ phức tạp $O(1)$.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Tối ưu chiều dài trung bình:
+          // Nếu 85% request là khách STANDARD -> đừng đặt 10 handler hiếm gặp đứng trước STANDARD nếu không xung đột!
+          // Hoặc tách bảng Map<Type, SubChain> để nhảy thẳng vào chuỗi con phù hợp.
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Chỉ tối ưu sắp xếp thứ tự sau khi đảm bảo không vi phạm **tính đúng đắn ngữ nghĩa** (ví dụ quy tắc hẹp/ngoại lệ vẫn phải đứng trước quy tắc mặc định tổng quát).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định điểm mà Chain of Responsibility trở nên khó theo dõi vì logic phân tán qua quá nhiều handler như thế nào?"
+        knowledge: "Dấu hiệu lạm dụng mẫu (Over-fragmentation): khó biết toàn bộ kịch bản nào được hỗ trợ chỉ bằng cách đọc một điểm vào, phải lần qua hàng chục lớp nhỏ mới hiểu luồng thực thi, phát sinh xung đột ngầm khi thêm hoặc đổi vị trí handler, và khó chẩn đoán vì sao một request rơi vào fallback."
+        answer: |
+          **Trả lời trực diện:** Chain of Responsibility bắt đầu bị lạm dụng (**Over-fragmentation**) khi lập trình viên không thể biết toàn bộ kịch bản hỗ trợ từ một điểm đọc, phải lần theo hàng chục lớp nhỏ để hiểu một luồng đơn giản, xuất hiện xung đột ngầm mỗi khi thêm hoặc đổi chỗ handler, và rất khó giải thích vì sao một yêu cầu rơi vào nhánh fallback.
+
+          **4 dấu hiệu cảnh báo cần dừng tách nhỏ hoặc đơn giản hóa:**
+          - **Mất toàn cảnh luồng (Loss of Locality):** Một quy trình chỉ có vài bước cố định bị xé thành 15 class rải ở nhiều package khác nhau.
+          - **Phụ thuộc ngầm vào thứ tự không khai báo:** Đổi vị trí 2 handler làm gãy chức năng mà nhìn code từng handler không biết tại sao.
+          - **Trạng thái ngầm (`Map<String, Object>`) truyền chéo:** Handler sau phụ thuộc một key bí mật do handler trước nhét vào context.
+          - **Thực chất chỉ là bảng ánh xạ tĩnh:** Dùng chuỗi 20 handler chỉ để kiểm tra `if (code.equals(...))` thay vì dùng bảng cấu hình/Map đơn giản.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Dấu hiệu quá mảnh: 1 quy tắc 1 dòng "if (age < 18)" tách thành 1 file + 1 interface + 1 bean riêng
+          // -> Nên gom các quy tắc cùng nhóm nhỏ gọn hoặc dùng bảng dữ liệu/Strategy rõ ràng hơn.
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Giải pháp khi chuỗi phình lớn:** Gom nhóm thành các **chuỗi con theo pha** (ví dụ `SecurityChain -> ValidationChain -> PricingChain`) và cung cấp phương thức `describeChain()` in ra toàn bộ sơ đồ thứ tự khi khởi động.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ thiết kế cơ chế đăng ký handler mới mà không phải sửa mọi thành phần gọi chuỗi ra sao?"
+        knowledge: "Áp dụng Inversion of Control (DI Collection Injection, ServiceLoader hoặc Registry Pattern): các thành phần client chỉ gọi một cổng đầu chuỗi ổn định, còn các ConcreteHandler mới tự đăng ký vào container hoặc Registry theo giao diện chung để hệ thống tự lắp ráp khi khởi động."
+        answer: |
+          **Trả lời trực diện:** Để thêm handler mới mà không phải sửa các thành phần gọi chuỗi, hãy áp dụng **Inversion of Control** thông qua **Dependency Injection thu thập tập hợp (`List<Handler>`)**, **`ServiceLoader`** hoặc **Handler Registry** ở tầng lắp ráp trung tâm, sao cho client chỉ gọi một cổng đầu chuỗi ổn định duy nhất.
+
+          **Cơ chế mở rộng không sửa caller:**
+          - **DI Collection Injection (Spring/Guice):** Container tự động tìm mọi bean triển khai interface `OrderHandler` (sắp xếp theo `@Order` / `priority()`) và truyền `List<OrderHandler>` vào `OrderChainDispatcher`.
+          - **ServiceLoader / Plugin Registry:** Với module ngoài, `ServiceLoader` hoặc `PluginRegistry` quét các provider mới lúc khởi động và chèn vào đúng vị trí trong `ChainBuilder`.
+          - **Client cô lập hoàn toàn:** Mọi controller/service chỉ gọi `orderProcessingEntrypoint.process(req)` mà không bao giờ biết có bao nhiêu handler phía sau.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Spring / Constructor DI tự thu thập mọi Handler mới thêm vào classpath:
+          class OrderChainDispatcher {
+              private final List<OrderHandler> orderedHandlers;
+              OrderChainDispatcher(List<OrderHandler> discovered) {
+                  this.orderedHandlers = discovered.stream().sorted(Comparator.comparingInt(OrderHandler::order)).toList();
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu chỉ dùng DI tự động thu thập mà không kiểm tra trùng `order()` hay kiểm tra đủ các handler bắt buộc lúc startup, việc thêm một bean mới có thể âm thầm chen sai vị trí vào luồng bảo mật.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn cách quản lý độ ưu tiên khi hai plugin cung cấp handler xử lý cùng loại yêu cầu như thế nào?"
+        knowledge: "Cơ chế giải quyết xung đột thứ tự plugin: gắn thuộc tính độ ưu tiên tường minh (priority/order score) hoặc ràng buộc tương đối (before/after), kiểm tra xung đột mức ưu tiên lúc nạp plugin, và quy định chính sách giải quyết xác định (như ưu tiên cấu hình quản trị hoặc tie-breaker cố định)."
+        answer: |
+          **Trả lời trực diện:** Khi hai plugin cùng cung cấp handler cho một yêu cầu, bạn cần quản lý thứ tự tất định bằng **chỉ số độ ưu tiên tường minh (`priority`/`order`)** hoặc **ràng buộc tương đối (`before`/`after`)**, kiểm tra xung đột lúc nạp plugin và quy định rõ **tie-breaker cố định** (hoặc quyền ghi đè từ cấu hình quản trị).
+
+          **Cơ chế giải quyết xung đột giữa các Plugin Handler:**
+          1. **Priority Score + Tie-breaker tất định:** Sắp xếp theo `priority` giảm dần; nếu bằng nhau, so sánh theo `pluginId` (hoặc cấu hình ưu tiên của quản trị viên) để thứ tự không bao giờ phụ thuộc thứ tự nạp file JAR.
+          2. **Ràng buộc tương đối (`before` / `after`) + Topological Sort:** Khi plugin B cần chạy ngay trước plugin C, dựng đồ thị DAG và báo lỗi ngay lúc khởi động nếu hai plugin khai báo ràng buộc mâu thuẫn thành chu trình.
+          3. **Chính sách xung đột theo miền:** Xác định rõ extension point đó chạy kiểu *chỉ 1 plugin thắng* (`first-match`) hay *chạy cả hai cộng dồn*, hoặc yêu cầu cấu hình quản trị viên chỉ định rõ plugin mặc định khi trùng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          Comparator<PluginHandler> deterministicOrder = Comparator
+              .comparingInt((PluginHandler h) -> adminOverrideOrder.getOrDefault(h.id(), h.defaultPriority()))
+              .thenComparing(PluginHandler::id);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Để ý trường hợp cấu hình quản trị viên (`adminOverrideOrder`) luôn được quyền thắng `defaultPriority` tự khai báo của plugin bên thứ ba để tránh plugin tự gán `priority = Integer.MAX_VALUE` giành chạy trước mọi plugin khác!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý một handler chỉ hoạt động khi một tính năng hoặc cấu hình nhất định được bật như thế nào?"
+        knowledge: "Kết hợp Feature Flag hoặc Condition Predicate với Chain Assembly: có thể loại bỏ handler khỏi chuỗi ngay lúc lắp ráp theo cấu hình tĩnh, hoặc bọc điều kiện kiểm tra cấu hình (hoặc decorator kiểm tra feature flag) bên ngoài mắt xích để chuyển tiếp thẳng sang mắt xích kế tiếp khi tính năng đang tắt."
+        answer: |
+          **Trả lời trực diện:** Để bật/tắt một handler theo cấu hình hoặc feature flag, bạn có thể **loại bỏ handler đó ngay lúc lắp chuỗi** (với cấu hình tĩnh lúc khởi động), hoặc bọc bên ngoài mắt xích bằng một **Conditional / Feature-Flag Wrapper** (hoặc kiểm tra điều kiện đầu hàm) để chuyển tiếp thẳng sang `next` khi cờ đang tắt ở runtime.
+
+          **So sánh hai cách xử lý theo vòng đời cờ cấu hình:**
+          - **Lọc lúc lắp chuỗi (Static Assembly):** Nếu cờ cấu hình cố định theo môi trường, không đưa handler vào chuỗi khi `ChainBuilder.build()` -> zero overhead lúc chạy và chuỗi gọn hơn.
+          - **Conditional Wrapper lúc chạy (Dynamic Feature Flag):** Bọc `new FeatureFlagHandler(flagKey, flagService, actualHandler)`: khi cờ bật thì chạy `actualHandler`, khi cờ tắt thì chuyển tiếp thẳng sang `next` -> cho phép bật/tắt tức thì không cần restart.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Conditional Wrapper cho phép bật/tắt động mà không sửa mã của actualHandler:
+          class FeatureFlagHandler extends AbstractHandler {
+              private final String flagKey; private final FlagService flags; private final AbstractHandler delegate;
+              public Result handle(Request req) {
+                  return flags.isEnabled(flagKey, req) ? delegate.handle(req) : passToNext(req);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Cẩn trọng khi tắt một handler có hậu quả cho bước sau:** Không bao giờ gắn feature flag tùy tiện cho các handler bảo mật bắt buộc, và nếu là chuỗi nhiều bước trong cùng 1 giao dịch thì hãy chốt giá trị cờ một lần ở đầu giao dịch.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ bảo đảm logic fallback không che giấu lỗi thực sự của handler có mức ưu tiên cao hơn ra sao?"
+        knowledge: "Phân biệt rõ điều kiện chuyển tiếp hợp lệ ('không thuộc phạm vi xử lý' / Not Applicable) với thất bại thực thi ('thuộc phạm vi xử lý nhưng gặp lỗi' / Execution Failure): handler ưu tiên cao khi gặp lỗi nghiệp vụ hoặc lỗi kỹ thuật nghiêm trọng phải báo lỗi rõ ràng thay vì im lặng đẩy sang fallback phía sau."
+        answer: |
+          **Trả lời trực diện:** Để fallback handler ở cuối chuỗi không che giấu lỗi thật của handler ưu tiên cao hơn, hợp đồng của mỗi handler phải phân tách rành mạch hai trạng thái: **"Không thuộc phạm vi xử lý" (`NOT_APPLICABLE` -> chuyển tiếp `next`)** với **"Thuộc phạm vi nhưng thực thi thất bại" (`EXECUTION_FAILURE` -> dừng chuỗi và báo lỗi ngay)**.
+
+          **Cơ chế phân biệt chuyển tiếp hợp lệ vs lỗi thực thi:**
+          - **Không dùng `try { return handle(); } catch (Exception e) { return next.handle(); }` bừa bãi:** Cách viết này biến mọi lỗi DB/NullPointerException/timeout của handler chính thành việc rơi âm thầm xuống fallback.
+          - **Tách `canHandle(req)` hoặc trả về `Result` 3 trạng thái:**
+            - `NOT_APPLICABLE`: Điều kiện đầu vào không khớp phạm vi -> chuyển tiếp sang mắt xích kế tiếp (hoặc fallback).
+            - `HANDLED`: Đã nhận và xử lý thành công -> dừng chuỗi.
+            - `FAILED`: Đúng phạm vi của mình nhưng gặp lỗi nghiệp vụ/hạ tầng -> **dừng chuỗi và báo lỗi**, không đẩy xuống fallback (trừ khi đây là chuỗi failover chuyên biệt có chủ đích).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Chỉ chuyển tiếp khi không khớp phạm vi; lỗi thực thi trong phạm vi phải báo ngay!
+          if (!supports(req)) return passToNext(req);
+          return executeStrictly(req); // Nếu executeStrictly ném lỗi -> KHÔNG rơi vào fallback handler
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đây là một trong những lỗi thiết kế phổ biến nhất của Chain of Responsibility trong thực tế: gộp nhầm *"tôi không phụ trách cái này"* với *"tôi phụ trách nhưng làm hỏng rồi"*, khiến fallback xử lý sai nghiệp vụ và giấu nhẹm bug production.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Kiểm thử, tái cấu trúc và đánh giá thiết kế Chain of Responsibility"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết unit test cho một handler ở cả hai trường hợp nhận xử lý và chuyển tiếp yêu cầu như thế nào?"
+        knowledge: "Cô lập kiểm thử từng ConcreteHandler (Isolated Handler Unit Testing): truyền một stub/spy làm mắt xích kế tiếp; với trường hợp khớp điều kiện, xác minh kết quả đúng và mắt xích sau không bị gọi (nếu dừng chuỗi); với trường hợp không khớp, xác minh handler ủy quyền nguyên vẹn cho mắt xích kế tiếp."
+        answer: |
+          **Trả lời trực diện:** Để unit test cô lập một `ConcreteHandler`, bạn chỉ cần gắn một **stub/spy handler** làm mắt xích kế tiếp (`next`) và viết hai nhóm test đối lập: (1) khi đầu vào **khớp điều kiện**, khẳng định kết quả trả về đúng và **`next` không bị gọi** (nếu là chuỗi dừng sớm), và (2) khi đầu vào **không khớp**, khẳng định handler **ủy quyền nguyên vẹn cho `next`** và trả đúng giá trị của `next`.
+
+          **Hai kịch bản Unit Test bắt buộc cho mọi `ConcreteHandler`:**
+          - **Nhánh nhận xử lý (Match):** Truyền request thỏa điều kiện -> `assertEquals(expected, actual)` và `assertFalse(spyNext.wasCalled())`.
+          - **Nhánh chuyển tiếp (Delegate):** Truyền request ngoài phạm vi -> `assertEquals(stubResponse, actual)`, `assertTrue(spyNext.wasCalled())` và kiểm tra tham số truyền tới `next` không bị biến dạng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Test void shouldHandleWithinLimitWithoutCallingNext() {
+              SpyHandler spyNext = new SpyHandler("NEXT_RES");
+              var lead = new LimitApprover("LEAD", 5_000_000).linkWithAndReturnSelf(spyNext);
+              assertEquals("LEAD", lead.approve(3_000_000).approver());
+              assertFalse(spyNext.called);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhớ test thêm cả **điểm biên ngưỡng** (ví dụ `5_000_000` vs `5_000_001`) để bảo đảm điều kiện `<=` với `<` không bị sai lệch giữa hai cấp.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ dùng handler giả lập để kiểm tra thứ tự gọi và điều kiện dừng của toàn chuỗi ra sao?"
+        knowledge: "Kỹ thuật Spy/Recording Handler trong kiểm thử tích hợp chuỗi: gắn các handler giả ghi nhận danh sách tên/ID đã đi qua theo trình tự vào chuỗi (Recording Spy) để khẳng định đúng thứ tự thực thi qua các mắt xích và xác nhận các mắt xích sau điểm dừng không được kích hoạt."
+        answer: |
+          **Trả lời trực diện:** Dùng các **Recording Spy Handler** (handler giả lập ghi lại ID/tên của mình vào một `List<String> executionTrace` theo đúng thứ tự chạy rồi chuyển tiếp hoặc dừng theo cấu hình) để kiểm chứng chính xác **thứ tự đi qua từng mắt xích** và **điểm dừng của toàn chuỗi** trong bài test tích hợp.
+
+          **Cách thiết kế Spy Chain Test:**
+          - **Truyền danh sách vết chung (`List<String> trace`):** Mỗi handler giả được cấu hình tên (`"H1"`, `"H2"`, `"H3"`) và hành động (`FORWARD`, `STOP_WITH_RESULT`).
+          - **Khẳng định thứ tự & điểm dừng:** Nếu `"H2"` được cấu hình `STOP_WITH_RESULT`, khẳng định `trace` sau khi chạy đúng bằng `["H1", "H2"]`, chứng minh cả thứ tự gọi lẫn điều kiện ngắt không chạm tới `"H3"`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          List<String> trace = new ArrayList<>();
+          Handler chain = ChainBuilder.of(
+              SpyHandler.forwarding("AUTH", trace),
+              SpyHandler.handling("VIP", trace),
+              SpyHandler.forwarding("FALLBACK", trace)
+          );
+          chain.handle(req);
+          assertEquals(List.of("AUTH", "VIP"), trace); // Xác nhận đúng thứ tự & dừng trước FALLBACK
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Với biến thể **Intercepting Chain** (có cả tiền và hậu xử lý quanh `next`), cho spy ghi `"BEFORE:H1"` trước `next` và `"AFTER:H1"` sau `next` để khẳng định tính đối xứng `["BEFORE:H1", "BEFORE:H2", "AFTER:H2", "AFTER:H1"]`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm thử trường hợp chuỗi rỗng, một handler và không handler nào phù hợp như thế nào?"
+        knowledge: "Kiểm thử các trường hợp biên cấu trúc chuỗi (Structural Edge Cases): kiểm chứng hành vi khi danh sách handler rỗng (không gây NullPointerException, trả về kết quả hoặc ngoại lệ đúng hợp đồng), chuỗi chỉ có một mắt xích duy nhất (xử lý được và từ chối được), và chuỗi nhiều mắt xích nhưng không ai nhận yêu cầu."
+        answer: |
+          **Trả lời trực diện:** Luôn kiểm thử **3 trường hợp biên cấu trúc** của chuỗi: (1) **chuỗi rỗng** (0 handler — đảm bảo không nổ `NullPointerException`, trả về trạng thái `UNHANDLED` hoặc ném ngoại lệ theo hợp đồng), (2) **chuỗi chỉ có 1 handler** (cả hai trường hợp nhận và từ chối), và (3) **chuỗi nhiều handler nhưng không ai khớp** (kiểm chứng fallback/terminal behavior).
+
+          **Bộ Edge-Case Test cấu trúc chuỗi:**
+          - **Empty Chain (0 handler):** `ChainBuilder.build(List.of())` -> hoặc từ chối xây dựng chuỗi rỗng (fail-fast) nếu hệ thống yêu cầu tối thiểu 1 handler, hoặc trả về Terminal Handler mặc định an toàn.
+          - **Single-Node Chain (1 handler):** Gọi trường hợp khớp (thành công) và trường hợp không khớp (`next == null`, không NPE!).
+          - **All-Decline Chain (N handler đều chuyển tiếp):** Mọi mắt xích từ chối -> phải rơi đúng vào Terminal Handler hoặc trả `Result.unhandled()`, không mất vết.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Test void emptyChainMustNotThrowNullPointer() {
+              HandlerChain empty = ChainBuilder.build(List.of());
+              HandleOutcome out = empty.execute(new Request("ANY"));
+              assertTrue(out instanceof HandleOutcome.Unhandled);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Rất nhiều bug production xảy ra khi một tính năng bị tắt hết các handler theo cấu hình (chuỗi rỗng) làm `head == null` -> kiểm thử biên cấu trúc chuỗi sẽ chặn triệt để lỗi này.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác minh một handler không được gọi khi handler trước đã kết thúc việc xử lý như thế nào?"
+        knowledge: "Kiểm chứng hành vi Short-Circuit bằng Mock/Spy Verification (như kiểm tra không có tương tác nào lên nextHandler hoặc cờ đánh dấu chưa gọi trong fake handler đặt ngay sau mắt xích xử lý), bảo đảm không có lời gọi dư thừa gây lãng phí hoặc tác dụng phụ kép."
+        answer: |
+          **Trả lời trực diện:** Để xác minh tuyệt đối một mắt xích sau không bị gọi khi mắt xích trước đã kết thúc xử lý (short-circuit), hãy đặt một **Mock hoặc Spy Handler** ngay phía sau mắt xích đang kiểm thử và khẳng định `verifyNoInteractions(nextMock)` (hoặc `assertEquals(0, spy.invocationCount())`).
+
+          **Tầm quan trọng của Short-Circuit Verification:**
+          - Nếu chỉ kiểm tra giá trị trả về của `head.handle(req)` là `"APPROVED_BY_H1"`, một lỗi lập trình như `Result r = approve(); next.handle(req); return r;` (quên `return` sớm hoặc gọi thừa `next` trước khi trả về) vẫn trả ra đúng `"APPROVED_BY_H1"` nhưng đã **âm thầm gây tác dụng phụ kép** ở `H2`!
+          - Kiểm tra `verifyNoInteractions(nextHandler)` bắt đứng lỗi gọi thừa này ngay lập tức.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          Handler mockNext = mock(Handler.class);
+          Handler cacheHitHandler = new CacheHandler(prePopulatedCache).linkWithAndReturnSelf(mockNext);
+
+          Result res = cacheHitHandler.handle(cachedRequest);
+          assertEquals(cachedResult, res);
+          verifyNoInteractions(mockNext); // Bắt buộc không chạm DB/handler phía sau khi cache hit!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tương tự cho `SecurityHandler`: ngoài `assertEquals(403, res.status())`, bắt buộc phải `verifyNoInteractions(businessHandler)` để chắc chắn không có lỗ hổng fail-open.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế kiểm thử khi một handler ném ngoại lệ hoặc trả kết quả không hợp lệ ra sao?"
+        knowledge: "Kiểm thử đường dẫn lỗi (Failure Path Testing): tiêm handler giả lập ném ngoại lệ hoặc trả kết quả lỗi tại vị trí giữa chuỗi để xác nhận chuỗi dừng đúng quy ước, các handler phía sau không chạy ngoài ý muốn, thông tin lỗi và ngữ cảnh không bị mất và tài nguyên đã mở (nếu có) được dọn dẹp."
+        answer: |
+          **Trả lời trực diện:** Thiết kế **Failure Path Test** bằng cách tiêm một handler giả lập ném ngoại lệ (hoặc trả kết quả lỗi không hợp lệ) ở giữa chuỗi, rồi xác minh đồng thời 4 điểm: (1) ngoại lệ/lỗi trả ra đúng hợp đồng và **giữ nguyên `cause`**, (2) **các handler đứng sau không chạy**, (3) **dữ liệu đầu vào gốc không bị hỏng nửa chừng**, và (4) **tài nguyên/MDC/transaction đã mở được dọn sạch**.
+
+          **Các điểm khẳng định trong Failure Path Test:**
+          - **Ngừng lan truyền xuống sau:** `SpyHandler` đặt sau handler ném lỗi phải có `callCount == 0`.
+          - **Bảo toàn thông tin lỗi:** Exception nhận ở caller giữ đúng loại và thông điệp/cause gốc (nếu có Exception Handler ở đầu chuỗi thì xác minh ánh xạ đúng HTTP/Error Code).
+          - **Dọn dẹp tài nguyên:** `MDC.get("correlationId") == null` sau khi chuỗi thoát bằng exception; transaction giả lập đánh dấu `rolledBack == true`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          Handler failing = req -> { throw new IllegalStateException("DB down"); };
+          SpyHandler downstream = SpyHandler.forwarding("DOWNSTREAM", trace);
+          Handler chain = ChainBuilder.of(txWrapper, failing, downstream);
+
+          assertThrows(IllegalStateException.class, () -> chain.handle(req));
+          assertFalse(downstream.wasCalled());
+          assertTrue(txWrapper.wasRolledBack());
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng quên kiểm thử cả tình huống một handler trả về `null` vi phạm hợp đồng nếu dùng interface không có type-guard, để bảo đảm `Dispatcher`/lớp cha phát hiện fail-fast thay vì đẩy `null` xuống gây NPE mơ hồ ở bước sau.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ bảo vệ khả năng thay đổi độc lập của từng handler khi yêu cầu nghiệp vụ thường xuyên được bổ sung như thế nào?"
+        knowledge: "Giữ từng handler tuân thủ Single Responsibility Principle và hợp đồng đầu vào/đầu ra ổn định: tránh chia sẻ trạng thái ngầm giữa các handler, dùng Request Context rõ nghĩa, không để handler phụ thuộc vào kiểu cụ thể của handler khác, và duy trì unit test độc lập cho từng handler song song với test lắp ráp chuỗi."
+        answer: |
+          **Trả lời trực diện:** Để mỗi handler vẫn thay đổi được độc lập khi nghiệp vụ bổ sung liên tục, hãy giữ từng handler tuân thủ **Single Responsibility**, **không chia sẻ trạng thái mutable ngầm**, giao tiếp qua **`RequestContext` có hợp đồng rõ ràng**, **tách phần lắp chuỗi ra khỏi handler**, và duy trì **unit test độc lập** cho từng handler song song với contract test chuỗi.
+
+          **5 nguyên tắc giữ tính độc lập lâu dài của các Handler:**
+          1. **Một lý do để thay đổi (SRP):** Mỗi handler chỉ phụ trách đúng một quy tắc hoặc một cổng bảo vệ.
+          2. **Không phụ thuộc vào lớp cụ thể khác:** Giao tiếp thuần túy qua `RequestContext` và abstraction `Handler`, không `instanceof` mắt xích kế tiếp.
+          3. **Stateless handler:** Không giữ trạng thái request trong field, giúp ghép vào bất kỳ chuỗi nào.
+          4. **Hợp đồng Context ổn định:** Bổ sung trường tùy chọn rõ kiểu thay vì sửa/xóa trường cũ đang có handler khác đọc.
+          5. **Hai tầng kiểm thử:** Unit test riêng từng handler (test nhanh mọi nhánh biên) + Integration test lắp chuỗi kiểm tra thứ tự.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Mỗi handler đọc trực tiếp RequestContext chuẩn, hoàn toàn độc lập với handler khác
+          class LoyaltyBonusHandler implements ChainHandler {
+              public Outcome handle(OrderContext ctx) { /* chỉ dùng ctx.order() và ctx.customerTier() */ }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi thêm quy tắc mới, nếu thấy phải sửa lại 3 handler cũ chỉ để chèn được quy tắc mới vào chuỗi, đó là dấu hiệu ranh giới trách nhiệm giữa các handler hoặc thiết kế `RequestContext` đang bị rò rỉ.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ nhận diện dấu hiệu lớp handler đang phụ thuộc vào chi tiết triển khai của handler kế tiếp và cải thiện thiết kế như thế nào?"
+        knowledge: "Nhận diện Tight Coupling trong chuỗi: dấu hiệu như ép kiểu (instanceof/cast) tới lớp cụ thể của handler kế tiếp, giả định một trường ngữ cảnh ngầm do handler cụ thể khác tạo ra, hoặc tự khởi tạo concrete handler tiếp theo bên trong. Khắc phục bằng giao tiếp qua abstraction, hợp đồng dữ liệu tường minh và Dependency Injection."
+        answer: |
+          **Trả lời trực diện:** Dấu hiệu handler đang phụ thuộc chặt vào chi tiết của handler kế tiếp gồm: kiểm tra **`instanceof` / ép kiểu** `next`, **tự `new ConcreteNextHandler()`** bên trong, hoặc **giả định một key ẩn** do một handler cụ thể trước đó nhét vào `Map`. Cách khắc phục là giao tiếp thuần qua abstraction `Handler`, chuyển dữ liệu phụ thuộc thành trường tường minh trên `EnrichedContext` và tiêm liên kết từ `ChainBuilder`.
+
+          **3 dấu hiệu Tight Coupling & cách khắc phục:**
+
+          | Dấu hiệu xấu trong Handler | Hệ quả | Cách cải thiện |
+          | :--- | :--- | :--- |
+          | `if (next instanceof AuditHandler)` | Không thể chèn hay đổi thứ tự handler | Đưa nhu cầu chẩn đoán vào `Context` hoặc hợp đồng chung |
+          | `this.next = new ManagerApprover()` | Khóa cứng chuỗi, không test cô lập được | Tiêm `next` từ `ChainBuilder` / DI bên ngoài |
+          | Đọc `ctx.getAttr("magic_key")` từ `HandlerA` | Đảo vị trí là nổ NPE | Tạo trường tường minh trên `EnrichedContext` hoặc tính tại nguồn |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // XẤU: if (next instanceof TaxHandler t) t.setBypass(true);
+          // TỐT: Truyền flag tường minh trong RequestContext bất biến:
+          // ctx.withTaxExempt(true) -> TaxHandler chỉ đọc ctx.isTaxExempt(), không cần biết ai đặt!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Mục tiêu của Chain of Responsibility là **handler chỉ biết hợp đồng trừu tượng của dữ liệu và mắt xích kế tiếp**, tuyệt đối không biết danh tính cụ thể của bất kỳ đồng nghiệp nào trong chuỗi.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ chuyển một phương thức kiểm tra điều kiện dài thành chuỗi handler từng bước mà vẫn bảo toàn hành vi cũ ra sao?"
+        knowledge: "Kỹ thuật tái cấu trúc Replace Conditional Logic with Chain of Responsibility an toàn: viết Characterization Tests bao phủ mọi nhánh if/else hiện tại trước, tách dần từng nhánh điều kiện thành một ConcreteHandler giữ nguyên thứ tự đánh giá ban đầu, nối thành chuỗi và kiểm tra hồi quy qua từng bước tách."
+        answer: |
+          **Trả lời trực diện:** Chuyển một phương thức `if/else` dài sang Chain of Responsibility an toàn bằng quy trình **4 bước từng phần**: (1) viết **Characterization Tests** khóa chặt hành vi mọi nhánh hiện tại, (2) **Extract Method** cho từng điều kiện nhánh, (3) tách từng nhánh thành **`ConcreteHandler` giữ nguyên thứ tự đánh giá gốc**, và (4) lắp chuỗi thay thế dần rồi chạy lại toàn bộ bộ test sau mỗi bước.
+
+          **Lộ trình 4 bước tái cấu trúc an toàn:**
+          1. **Khóa hành vi bằng Characterization Tests:** Bao phủ tất cả nhánh `if / else if / else` (kể cả các nhánh biên chồng lấn để khóa đúng thứ tự ưu tiên cũ).
+          2. **Làm sạch & tách nhánh tại chỗ:** Chuyển mỗi nhánh thành một hàm riêng có đầu vào/đầu ra đồng nhất (chuẩn bị chữ ký chung `Handler`).
+          3. **Tạo từng `ConcreteHandler` giữ nguyên thứ tự:** Đưa từng nhánh ra lớp riêng và nối vào `ChainBuilder` theo **chính xác thứ tự từ trên xuống dưới** của khối `if/else` cũ (gắn `else` cuối làm Terminal Handler).
+          4. **Đối chiếu & xóa mã cũ:** Chạy parity check/characterization test sau mỗi nhánh được tách cho tới khi phương thức `if/else` dài biến mất hoàn toàn.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trước: if (condA) return handleA(); else if (condB) return handleB(); else return defaultHandle();
+          // Sau:   ChainBuilder.of(handlerA, handlerB).withTerminal(defaultHandler).execute(req);
+          // Lưu ý: giữ đúng thứ tự handlerA -> handlerB để bảo toàn hành vi khi condA && condB cùng đúng!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Nếu `condA` và `condB` trong code cũ có phần giao nhau, trong chuỗi mới bắt buộc `handlerA` phải đứng trước `handlerB`, nếu đổi thứ tự hành vi sẽ lệch ngay.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ đánh giá thành công của việc áp dụng Chain of Responsibility dựa trên khả năng mở rộng, kiểm thử và độ rõ ràng của luồng xử lý như thế nào?"
+        knowledge: "Tiêu chí đánh giá hiệu quả thiết kế: khả năng thêm, bớt hoặc đổi thứ tự quy tắc mới mà không sửa mã các handler hiện có (Open/Closed), từng handler viết được unit test nhanh và cô lập, cấu trúc lắp ráp chuỗi dễ đọc để nắm bắt thứ tự luồng, và không gây suy giảm hiệu năng hay phân mảnh quá mức."
+        answer: |
+          **Trả lời trực diện:** Bạn đánh giá thành công của việc áp dụng Chain of Responsibility qua **4 tiêu chí đo được**: (1) **khả năng mở rộng Open/Closed** (thêm/đổi thứ tự quy tắc không sửa handler cũ), (2) **tính cô lập kiểm thử** (mỗi handler test độc lập nhanh gọn), (3) **độ rõ ràng luồng xử lý** (nhìn một nơi assembly là hiểu toàn bộ thứ tự), và (4) **chi phí hiệu năng/độ phức tạp** nằm trong ngưỡng chấp nhận.
+
+          **Bảng tiêu chí đánh giá thiết kế Chain of Responsibility:**
+
+          | Tiêu chí | Dấu hiệu thành công | Dấu hiệu cần xem xét lại |
+          | :--- | :--- | :--- |
+          | Mở rộng (OCP) | Thêm quy tắc mới chỉ viết 1 class + đăng ký vào Builder | Phải sửa `Chain` hoặc nhiều handler cũ mỗi lần thêm quy tắc |
+          | Kiểm thử | Unit test từng handler < vài ms chỉ với 1 spy next | Phải dựng cả chuỗi 10 lớp + DB mới test được 1 quy tắc |
+          | Độ rõ ràng | Cấu hình lắp chuỗi tập trung, đọc 1 file thấy rõ thứ tự | Chuỗi rải rác, lồng ghép ngầm, khó lần vết request dừng ở đâu |
+          | Hiệu năng | Độ dài chuỗi hợp lý, đáp ứng SLA độ trễ | Chuỗi quá dài duyệt tuyến tính $O(N)$ cho bài toán đáng ra là `Map` $O(1)$ |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Một thiết kế Chain đạt chuẩn trong thực tế:
+          // - Mỗi ConcreteHandler < 50-80 dòng, 0 trạng thái mutable, 100% unit test nhánh khớp & chuyển tiếp
+          // - 1 ChainAssembler rõ ràng in được topology lúc startup + observability trace mỗi mắt xích
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Câu trả lời senior luôn nhấn mạnh: áp dụng mẫu thiết kế không phải đích đến — nếu sau khi tách chuỗi mà chi phí đọc hiểu và trace lỗi tăng cao hơn lợi ích tách rời, cần mạnh dạn thu gọn thành các pha rõ ràng hoặc bảng quy tắc.
+        readmeRelated: {anchorList: []}

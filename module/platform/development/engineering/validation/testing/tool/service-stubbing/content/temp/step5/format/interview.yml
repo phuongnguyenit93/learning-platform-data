@@ -1,0 +1,1332 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên lý service stubbing và lựa chọn công cụ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích của service stubbing và giới hạn của việc thay thế một dịch vụ phụ thuộc thật trong kiểm thử như thế nào?"
+        knowledge: "Mục tiêu của service stubbing (cô lập hệ thống đang kiểm thử khỏi biến động mạng/chi phí/giới hạn tải của API ngoài, tạo các kịch bản lỗi hiếm gặp và giữ test tất định) cùng giới hạn cố hữu (stub phản ánh giả định của phía gọi nên không tự chứng minh được tương thích thật khi provider thay đổi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Service stubbing dựng một dịch vụ giả lập cục bộ (qua HTTP thật) để **cô lập ứng dụng khỏi sự bất ổn, chi phí và giới hạn của API thật** đồng thời chủ động tạo các tình huống lỗi hiếm gặp; tuy nhiên, stub chỉ phản ánh **giả định của bên gọi** nên không tự chứng minh được tính tương thích với provider thật.
+
+          **2. Mục đích chính & giới hạn cốt lõi:**
+          - **Lợi ích cốt lõi:**
+            - *Tính tất định & tốc độ:* Test chạy trong vài giây, không bị hỏng ngẫu nhiên vì mạng chập chờn hay sandbox đối tác bảo trì.
+            - *Kiểm thử kịch bản lỗi khó tái hiện:* Dễ dàng giả lập `429 Too Many Requests`, `504 Gateway Timeout`, cắt kết nối giữa chừng hoặc độ trễ cao.
+            - *Tiết kiệm chi phí & tránh đụng quota:* Không tốn tiền gọi cổng thanh toán/SMS thật hay đụng rate limit môi trường sandbox.
+          - **Giới hạn cố hữu (Stub Drift):**
+            - Nếu provider âm thầm đổi tên trường JSON hay thay đổi định dạng lỗi mà team không cập nhật stub, test với stub vẫn **xanh giả** trong khi production bị gãy.
+
+          **3. Ví dụ minh họa:**
+          - Khi kiểm thử tính năng thanh toán qua cổng đối tác, stub trả về `503` sau 400ms để kiểm tra mạch retry + circuit breaker — điều gần như không thể ép sandbox thật thực hiện đều đặn trong mỗi lần chạy PR.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không dùng service stubbing làm bằng chứng duy nhất cho độ tương thích liên dịch vụ; luôn kết hợp với **OpenAPI schema validation** hoặc **Contract Testing (Pact)** để chống trôi lệch stub (*stub drift*).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt stub, mock và fake khi xác định mục tiêu kiểm thử tương tác giữa các dịch vụ ra sao?"
+        knowledge: "Phân loại Test Doubles ở ranh giới dịch vụ: Stub (cung cấp phản hồi định sẵn cho các request khớp), Mock (kỳ vọng và xác minh số lần/nội dung tương tác gọi đi) và Fake (triển khai thay thế gọn nhẹ có logic trạng thái thật như in-memory server hoặc fake repository)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ở biên giao tiếp giữa các dịch vụ, **Stub** tập trung vào việc **trả phản hồi định sẵn** (state verification), **Mock** tập trung vào **xác minh cách gọi đi** (behavior verification: gọi bao nhiêu lần, payload gì), còn **Fake** là một **bản cài đặt rút gọn có trạng thái/logic thật**.
+
+          **2. Bảng phân biệt Stub, Mock và Fake ở tầng dịch vụ:**
+
+          | Loại Test Double | Cơ chế hoạt động | Mục tiêu kiểm chứng | Ví dụ cụ thể |
+          | :--- | :--- | :--- | :--- |
+          | **Stub** | Khớp request và trả về response cấu hình sẵn | Kiểm tra ứng dụng xử lý kết quả trả về (200, 404, timeout) đúng không | WireMock trả `429` + `Retry-After: 2` khi gọi `/pay` |
+          | **Mock** | Ghi nhận mọi request gọi tới và assert số lần, header, body | Kiểm tra ứng dụng gọi đúng số lần, đúng tham số hay không gọi khi cache hit | `wiremock.verify(exactly(1), postRequestedFor(...))` |
+          | **Fake** | Cài đặt gọn nhẹ có logic lưu trạng thái thực sự | Kiểm thử workflow nhiều bước (tạo -> đọc -> sửa -> xóa) không cần viết tay từng rule | In-memory HTTP server hoặc Fake S3/H2 DB |
+
+          **3. Ví dụ minh họa:**
+          - Dùng WireMock ở chế độ **Stub** để giả lập trả lỗi `503`, rồi gọi thêm `verify(exactly(3), ...)` ở chế độ **Mock** để khẳng định client đã retry đúng 3 lần.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng lạm dụng **Mock verification** quá chặt lên mọi chi tiết không cần thiết (như thứ tự gọi các endpoint không phụ thuộc nhau hay các header kỹ thuật ngẫu nhiên) vì sẽ làm test mong manh mỗi khi refactor nội bộ.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trong trường hợp nào bạn sẽ chọn WireMock hoặc MockServer thay vì gọi trực tiếp API của đối tác?"
+        knowledge: "Tiêu chí chuyển sang HTTP stub server cục bộ (WireMock/MockServer) thay cho gọi API thật: cần kiểm thử qua HTTP client thật (serialization, header, TLS, timeout, retry) trong khi đối tác có rate limit, mất phí, thiếu sandbox ổn định hoặc không tạo được lỗi `5xx`/network fault theo ý muốn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn **WireMock hoặc MockServer** thay cho gọi API đối tác thật khi cần kiểm chứng **cả tầng HTTP client thực tế** (serialization, TLS, header, timeout, retry) trong điều kiện sandbox đối tác mất phí, giới hạn quota, thiếu ổn định hoặc không tự tạo được các lỗi `5xx`/rớt mạng theo ý muốn.
+
+          **2. So sánh với Mockito in-memory & API Sandbox thật:**
+          - **Vì sao hơn Mockito trên `PaymentClient`:** Mockito bỏ qua hoàn toàn HTTP client, JSON serialization, URL encoding, TLS và timeout thật của socket. WireMock/MockServer mở cổng HTTP thật nên bắt được lỗi sai đường dẫn, thiếu `Content-Type` hay cấu hình `ReadTimeout`.
+          - **Khi nào chọn thay cho Sandbox đối tác:**
+            - Sandbox đối tác hay sập, chậm hoặc dữ liệu bị nhóm khác sửa lẫn lộn.
+            - API đối tác tính phí theo lượt gọi (SMS, eKYC, bản đồ) hoặc chặn rate limit thấp.
+            - Cần kiểm thử có tính lặp lại các lỗi hiếm gặp (`502`, connection reset, chunk hỏng).
+
+          **3. Ví dụ minh họa:**
+          - Dùng `@SpringBootTest` kết hợp `WireMockExtension` chạy ngay trên cổng động cục bộ trong CI để kiểm thử cả `WebClient` + Resilience4j retry + Jackson error decoder mà không cần internet ra sandbox ngân hàng.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Giữ lại một tập nhỏ **smoke/contract verification** định kỳ với sandbox hoặc OpenAPI spec thật của đối tác; nếu cắt đứt 100% không bao giờ đối chiếu, bộ stub sẽ nhanh chóng lỗi thời.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định những hành vi quan sát được nào của dịch vụ bên ngoài phải được mô phỏng để phép thử có ý nghĩa?"
+        knowledge: "Mô hình hóa ranh giới giao thức HTTP: không chỉ mô phỏng JSON body mà cần bao gồm đúng HTTP status code, header quan trọng (`Content-Type`, `Retry-After`, `Location`, correlation ID), phân bố độ trễ và các trạng thái lỗi/ngắt kết nối mà client phải xử lý."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phép thử có giá trị thực tế, stub không chỉ trả về mỗi JSON body mà phải mô phỏng đầy đủ **mọi yếu tố giao thức mà client quan sát và phụ thuộc**: HTTP status code, các header điều khiển (`Content-Type`, `Retry-After`, `Location`), phân bố độ trễ và các lỗi mạng/định dạng.
+
+          **2. Bốn khía cạnh quan sát được cần đưa vào stub:**
+          - **Status Code theo nhánh hành vi:** Đủ cả `200/201/204` lẫn các mã lỗi `400`, `401/403`, `404`, `409`, `429`, `500/503`.
+          - **HTTP Headers quan trọng:**
+            - `Content-Type` (kèm biến thể `application/problem+json` hoặc `text/html` khi API Gateway trả lỗi `502`).
+            - `Retry-After` (cho `429`/`503`), `Location` (cho `201`/`302`), `ETag`, `X-Request-Id`.
+          - **Đặc tính thời gian (Latency Profile):** Mô phỏng phản hồi chậm vượt ngưỡng `readTimeout` hoặc chậm bất thường theo phân vị để kiểm tra timeout và thread pool.
+          - **Sự cố vận chuyển & Body biên:** Rớt kết nối giữa chừng, body rỗng, hoặc `null` trên các trường tùy chọn.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          stubFor(post("/v1/payments").willReturn(aResponse()
+              .withStatus(429)
+              .withHeader("Content-Type", "application/json")
+              .withHeader("Retry-After", "2")
+              .withBody("{\"error\":\"RATE_LIMITED\"}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Stub chỉ set `.withStatus(400)` mà **quên `Content-Type: application/json`** -> thư viện HTTP client (như RestClient/Feign) không chạy `JacksonHttpMessageConverter` để parse error body mà trả chuỗi thô hoặc ném lỗi sai kiểu!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ tổ chức hợp đồng request và response của dịch vụ phụ thuộc để tạo stub không lệch khỏi hành vi thực tế như thế nào?"
+        knowledge: "Nguyên tắc neo stub vào nguồn hợp đồng đáng tin cậy (OpenAPI/Swagger specification, tài liệu API chính thức, bản ghi snapshot từ sandbox hoặc contract Pact) và rà soát định kỳ để tránh hiện tượng stub tự bịa (stub drift)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tránh tình trạng lập trình viên tự bịa cấu trúc stub (*stub drift*), tôi **neo dữ liệu stub vào các nguồn hợp đồng chuẩn** như **OpenAPI/Swagger spec**, **bản ghi thực tế đã ẩn danh từ sandbox**, hoặc **tệp hợp đồng Pact/Spring Cloud Contract**, kèm bước kiểm tra đối chiếu tự động trong CI.
+
+          **2. Quy trình giữ stub bám sát dịch vụ thật:**
+          - **Nguồn chuẩn từ OpenAPI / JSON Schema:** Dùng plugin hoặc test kiểm tra payload của các tệp mapping WireMock/MockServer phải hợp lệ với file `openapi.yaml` mới nhất của provider.
+          - **Record-and-Playback có chọn lọc:** Dùng WireMock Recorder ghi lại tương tác thật trên môi trường sandbox (một lần để lấy cấu trúc thật, sau đó thay thế giá trị nhạy cảm/động bằng fixture sạch và matcher).
+          - **Tích hợp Contract Testing:** Nếu đối tác là service nội bộ, sinh stub trực tiếp từ Pact hoặc `*-stubs.jar` đã được provider verify thành công.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          Provider OpenAPI / Pact Broker ---> Kiểm tra khớp schema ---> WireMock Mappings (trong Git của Consumer)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi ghi lại (*record*) từ sandbox thật, tuyệt đối không commit nguyên token xác thực, PII khách hàng hay timestamp quá khứ dễ hết hạn vào thư mục `mappings/`.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Ghép request (Request Matching) và độ ưu tiên stub"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng quy tắc ghép request dựa trên phương thức HTTP và đường dẫn mà không bắt nhầm endpoint khác ra sao?"
+        knowledge: "Phân biệt các matcher đường dẫn trong WireMock/MockServer (`urlPathEqualTo` so khớp chính xác phần path tách khỏi query string, `urlEqualTo` khớp cả path lẫn query, và `urlPathMatching` dùng regex có neo `^...$`) kết hợp bắt buộc HTTP method cụ thể thay vì `any()`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi luôn chỉ định **HTTP method tường minh** (`get`, `post`, `put`, `delete` thay vì `any`) và dùng matcher khớp chính xác phần path tách khỏi query string (**`urlPathEqualTo`** trong WireMock hoặc `withPath` trong MockServer), hoặc regex có neo **`^...$`** (`urlPathMatching`) để không bao giờ bắt nhầm endpoint khác.
+
+          **2. Bảng phân biệt các Path Matcher trong WireMock:**
+
+          | Matcher | Khớp phần nào? | Rủi ro nếu dùng sai |
+          | :--- | :--- | :--- |
+          | **`urlEqualTo("/orders?s=1")`** | Khớp chính xác **cả path lẫn nguyên chuỗi query** | Gãy ngay nếu thứ tự query param đổi hoặc thêm tham số mới |
+          | **`urlPathEqualTo("/orders")`** | Chỉ khớp **chính xác phần path**, tách query ra ghép riêng | An toàn nhất cho endpoint cố định |
+          | **`urlPathMatching("/orders/[0-9]+")`** | Khớp regex phần path | Nếu **quên neo `^...$`** hoặc dùng `urlMatching`, `/api/orders/1/cancel` có thể khớp nhầm! |
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          // Khớp chính xác GET /api/v1/orders/{digits}, không bắt nhầm /api/v1/orders/123/items
+          stubFor(get(urlPathMatching("^/api/v1/orders/\\d+$"))
+              .willReturn(okJson("{\"id\":\"123\"}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy rất hay gặp:** Dùng `urlMatching("/orders/.*")` để ghép `GET /orders/1` -> vô tình bắt luôn cả `GET /orders/1/invoice` hoặc `GET /v2/orders/1`! Luôn neo đầu-cuối `^...$` và tách query param ra bằng `withQueryParam`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi request chứa query parameter ở nhiều thứ tự, bạn sẽ thiết kế matcher sao cho ổn định như thế nào?"
+        knowledge: "Nguyên tắc tách rời khớp path và khớp từng tham số truy vấn (`withQueryParam` / `queryParams` độc lập trong WireMock và MockServer) thay vì ghép nguyên chuỗi URL cứng vốn dễ vỡ khi thứ tự query parameter thay đổi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách phần đường dẫn bằng `urlPathEqualTo` và khai báo từng tham số truy vấn độc lập qua **`withQueryParam(...)`** (WireMock) hoặc **`withQueryStringParameter(...)`** (MockServer) để kết quả khớp hoàn toàn bất biến với thứ tự các query parameter trên URL.
+
+          **2. Cơ chế hoạt động của Query Param Matcher:**
+          - `urlEqualTo("/search?q=java&page=1")` so sánh chuỗi thô -> nếu HTTP client dựng URL thành `/search?page=1&q=java` (rất hay xảy ra khi duyệt `HashMap`), stub trả về `404` ngay!
+          - Khi dùng `urlPathEqualTo("/search")` + `.withQueryParam("q", equalTo("java"))` + `.withQueryParam("page", equalTo("1"))`, stub server tự parse query string thành map rồi kiểm tra từng khóa độc lập.
+          - Nếu cần khẳng định một tham số **không được gửi lên**, dùng `.withQueryParam("debug", absent())`.
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          stubFor(get(urlPathEqualTo("/api/products"))
+              .withQueryParam("category", equalTo("books"))
+              .withQueryParam("page", matching("\\d+"))
+              .willReturn(okJson("{\"items\":[]}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Chú ý **URL encoding**: giá trị truyền vào `withQueryParam` trong WireMock/MockServer được so sánh **sau khi đã URL-decode** (ví dụ client gửi `q=java%20book`, matcher viết `equalTo("java book")`), khác với `urlEqualTo` so sánh chuỗi raw.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ so sánh ghép chính xác giá trị header với ghép theo mẫu khi kiểm thử header xác thực hoặc phiên bản như thế nào?"
+        knowledge: "Lựa chọn mức độ ràng buộc của header matcher: dùng khớp chính xác (`equalTo`) cho giá trị cố định như phiên bản API hay `Content-Type`, và dùng khớp mẫu (`matching`, `containing`, `absent`) cho header động như `Bearer <token>` hoặc `Idempotency-Key`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng **khớp chính xác (`equalTo`)** cho các header mang giá trị cố định mang tính giao thức (như `Accept`, `X-Api-Version`), và dùng **khớp theo mẫu (`matching` / `containing`)** cho các header có giá trị sinh động lúc chạy như `Authorization: Bearer ...` hay `X-Correlation-Id`.
+
+          **2. Bảng lựa chọn Header Matcher:**
+
+          | Loại Header | Matcher phù hợp | Lý do |
+          | :--- | :--- | :--- |
+          | **`X-Api-Version`**, **`Accept`** | `equalTo("2026-01")` / `equalTo("application/json")` | Giá trị tĩnh cố định, sai phiên bản là lỗi hợp đồng rõ ràng |
+          | **`Content-Type`** | `containing("application/json")` | Client có thể tự thêm `; charset=UTF-8` phía sau |
+          | **`Authorization`**, **`X-Request-Id`**, **`Idempotency-Key`** | `matching("^Bearer [A-Za-z0-9._-]+$")` hoặc UUID regex | Giá trị sinh mới mỗi lượt chạy, không thể hardcode chính xác |
+          | **Endpoint public không được gửi auth** | `absent()` | Bảo đảm client không vô tình rò rỉ token nội bộ ra API ngoài |
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          stubFor(post(urlPathEqualTo("/v1/charges"))
+              .withHeader("Content-Type", containing("application/json"))
+              .withHeader("Authorization", matching("^Bearer .+"))
+              .withHeader("Idempotency-Key", matching("^[0-9a-fA-F-]{36}$"))
+              .willReturn(created()));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tên header HTTP là **case-insensitive** (`content-type` và `Content-Type` tương đương nhau), nhưng giá trị của token hoặc custom header thì nhạy cảm hoa/thường -> nếu cần so khớp giá trị không phân biệt hoa/thường dùng `equalToIgnoreCase(...)`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ lựa chọn cách kiểm tra cấu trúc JSON body thay vì so sánh nguyên chuỗi nhằm tránh phụ thuộc vào thứ tự trường ra sao?"
+        knowledge: "Cơ chế so khớp JSON theo cây ngữ nghĩa (`equalToJson` trong WireMock với cờ bỏ qua thứ tự mảng/trường thừa, hoặc `JsonBody` / `MatchType.ONLY_MATCHING_FIELDS` trong MockServer) giúp miễn nhiễm với định dạng khoảng trắng và thứ tự key khi serialize."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thay vì so sánh chuỗi thô (`equalTo("{\"a\":1,\"b\":2}")`) rất dễ gãy vì khoảng trắng hay thứ tự thuộc tính JSON, tôi dùng bộ **so khớp JSON theo cây ngữ nghĩa** (`equalToJson` trong WireMock hoặc `JsonBody` trong MockServer) để bỏ qua khác biệt format và thứ tự key.
+
+          **2. Cơ chế hoạt động của Semantic JSON Matching:**
+          - **Trong WireMock (`equalToJson(json, ignoreArrayOrder, ignoreExtraElements)`):**
+            - Parse cả chuỗi kỳ vọng lẫn body thực tế thành cây JSON để so sánh từng khóa–giá trị.
+            - Tham số `ignoreArrayOrder = true`: bỏ qua thứ tự phần tử trong mảng JSON.
+            - Tham số `ignoreExtraElements = true`: bỏ qua các trường bổ sung ngoài dự kiến (Tolerant Matching).
+            - Hỗ trợ kết hợp placeholder `${json-unit.any-string}` hoặc `${json-unit.regex}...` cho trường động.
+          - **Trong MockServer (`json(body, MatchType.ONLY_MATCHING_FIELDS)`):** Chỉ kiểm tra các trường có mặt trong JSON mẫu, bỏ qua trường thừa và thứ tự.
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          stubFor(post(urlPathEqualTo("/api/orders"))
+              .withRequestBody(equalToJson("""
+                  {"sku":"BOOK-1","qty":2}
+                  """, true, true)) // ignoreArrayOrder=true, ignoreExtraElements=true
+              .willReturn(okJson("{\"status\":\"OK\"}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy:** Dùng `equalToJson(expected)` bản 1 tham số mặc định có `ignoreArrayOrder = false` và `ignoreExtraElements = false` -> nếu client thêm trường `timestamp` hoặc `Set` đổi thứ tự phần tử mảng, stub sẽ trả `404` khó chịu!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi chỉ một vài trường trong JSON quyết định hành vi, bạn sẽ thiết kế matcher để không ràng buộc các trường không cần thiết như thế nào?"
+        knowledge: "Sử dụng `matchingJsonPath` (hoặc `JsonPath` matcher / `equalToJson` với `ignoreExtraElements`) để chỉ neo vào các khóa quyết định định tuyến phản hồi (như `orderType`, `currency`), giảm mong manh khi DTO bổ sung thuộc tính không liên quan."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi chỉ một hoặc hai trường trong JSON body quyết định nhánh phản hồi (như `currency` hoặc `paymentMethod`), tôi dùng **`matchingJsonPath`** (hoặc `JsonPath` của MockServer) thay vì khớp toàn bộ body, giúp test bền vững ngay cả khi DTO thêm bớt các trường mô tả không liên quan.
+
+          **2. Lợi ích và cách viết JsonPath Matcher hiệu quả:**
+          - **Tách riêng trường định tuyến khỏi phần còn lại:** Nếu request có 20 trường thông tin khách hàng nhưng stub chỉ cần phân biệt `currency == "USD"` vs `"VND"`, `matchingJsonPath` chỉ đánh giá đúng biểu thức `$.currency`.
+          - **Kết hợp nhiều `matchingJsonPath`:** Có thể nối tiếp nhiều `.withRequestBody(matchingJsonPath("$.field", ...))` để kiểm tra đồng thời vài điều kiện mà vẫn bỏ qua 18 trường còn lại.
+          - **Dùng value matcher lồng bên trong (WireMock):** `matchingJsonPath("$.amount", matching("^[1-9]\\d*$"))` hỗ trợ kiểm tra cả điều kiện giá trị hoặc regex.
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          stubFor(post(urlPathEqualTo("/v1/payouts"))
+              .withRequestBody(matchingJsonPath("$.currency", equalTo("VND")))
+              .withRequestBody(matchingJsonPath("$.amount", matching("^[1-9]\\d*$")))
+              .willReturn(okJson("{\"approved\":true}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cẩn thận khi một trường có giá trị chuỗi chứa khoảng trắng hay thiếu trường: `matchingJsonPath("$.currency")` bản 1 tham số chỉ kiểm tra **sự tồn tại** và không rỗng, muốn kiểm tra đúng giá trị phải truyền thêm matcher thứ 2 như `equalTo("VND")`.
+          - Nếu muốn kiểm tra chính xác giá trị payload cho bài test nghiệp vụ quan trọng, kết hợp stub gọn ở lúc match và kiểm chứng chi tiết bằng `verify(...)` hoặc AssertJ trên `findAll(...)`.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ mô phỏng nhiều response khác nhau cho cùng một endpoint tùy theo dữ liệu request bằng cách nào?"
+        knowledge: "Kỹ thuật phân nhánh stub theo điều kiện phân biệt trên cùng endpoint (kết hợp `urlPathEqualTo` với các `withQueryParam`, `withHeader` hoặc `withRequestBody` riêng biệt cho từng nhánh thành công, thiếu quyền hoặc lỗi nghiệp vụ)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi đăng ký nhiều stub mapping cho **cùng một `urlPathEqualTo`**, nhưng gắn thêm bộ **điều kiện phân biệt** riêng biệt (`withQueryParam`, `withHeader`, `matchingJsonPath`) cho từng nhánh thành công, hết hàng hay lỗi nghiệp vụ.
+
+          **2. Cách phân nhánh stub rõ ràng cho cùng 1 endpoint:**
+          - **Phân nhánh theo Path/Query Param:** `/users/u-valid` trả `200`, `/users/u-missing` trả `404`.
+          - **Phân nhánh theo Body (`matchingJsonPath`):** Cùng `POST /payments`, nhưng `$.cardNumber == "4111..."` trả `200 APPROVED`, còn `$.cardNumber == "4000..."` trả `402 DECLINED`.
+          - **Phân nhánh theo Header:** `Authorization: Bearer expired` trả `401`, `Authorization: Bearer valid` trả `200`.
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          stubFor(post(urlPathEqualTo("/api/payments"))
+              .withRequestBody(matchingJsonPath("$.cardToken", equalTo("tok_ok")))
+              .willReturn(okJson("{\"status\":\"SUCCEEDED\"}")));
+
+          stubFor(post(urlPathEqualTo("/api/payments"))
+              .withRequestBody(matchingJsonPath("$.cardToken", equalTo("tok_insufficient")))
+              .willReturn(aResponse().withStatus(402).withBody("{\"code\":\"INSUFFICIENT_FUNDS\"}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy:** Quên đặt phạm vi điều kiện loại trừ nhau khi có thêm một stub "mặc định/catch-all" trên cùng URL -> nếu không gắn `atPriority`, request đặc biệt có thể rơi nhầm vào stub mặc định!
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xác định mức ưu tiên khi nhiều stub cùng khớp một request để tránh kết quả không xác định như thế nào?"
+        knowledge: "Cơ chế giải quyết xung đột khớp nhiều stub: thiết lập `atPriority` (số nhỏ ưu tiên cao hơn trong WireMock) hoặc thứ tự đăng ký expectation với điều kiện đặc hiệu nhất đứng trước stub mặc định/fallback, tránh phụ thuộc ngẫu nhiên vào thứ tự nạp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi nhiều stub cùng có thể khớp một request (như một stub chuyên biệt và một stub fallback mặc định), tôi **khai báo độ ưu tiên tường minh (`atPriority(1)` cho nhánh đặc hiệu, `atPriority(10)` cho fallback)** trong WireMock hoặc sắp thứ tự đăng ký cụ thể trước trong MockServer để kết quả hoàn toàn tất định.
+
+          **2. Quy tắc giải quyết xung đột độ ưu tiên:**
+          - **Quy ước số của WireMock:** Mặc định mọi stub có priority `5`; **số càng nhỏ thì độ ưu tiên càng cao** (`1` thắng `5`, `5` thắng `10`). Nếu bằng priority, WireMock chọn stub **được đăng ký sau cùng** (dễ gây phụ thuộc thứ tự nạp file JSON trong thư mục `mappings/`!).
+          - **Trong MockServer:** Khi nhiều expectation đều khớp, MockServer đánh giá theo **thứ tự đã tạo** (first-created wins) kèm bộ đếm `Times` còn lại.
+          - **Nguyên tắc thiết kế:** Luôn đặt điều kiện càng hẹp (nhiều matcher cụ thể) thì priority càng cao (`atPriority(1)`), và chỉ đặt stub fallback tổng quát ở priority thấp (`atPriority(10)`).
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          // Fallback chung cho mọi account (ưu tiên thấp = 10)
+          stubFor(get(urlPathMatching("^/accounts/.*")).atPriority(10)
+              .willReturn(aResponse().withStatus(404)));
+          // Trường hợp đặc biệt VIP-1 (ưu tiên cao = 1)
+          stubFor(get(urlPathEqualTo("/accounts/VIP-1")).atPriority(1)
+              .willReturn(okJson("{\"tier\":\"VIP\"}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy rất hay gặp:** Đảo ngược quy ước — nghĩ `atPriority(10)` cao hơn `atPriority(1)`! Hãy nhớ: trong WireMock, priority hoạt động như **hạng nhất (`1`) đứng trên hạng mười (`10`)**.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi không có stub khớp request, bạn muốn phép thử thất bại theo cách nào để lộ ra tương tác chưa được mô tả?"
+        knowledge: "Cơ chế phát hiện tương tác chưa khai báo (`unmatched requests`): mặc định stub trả `404` nhưng có thể làm fail test rõ ràng bằng kiểm tra `findAllUnmatchedRequests()` trong WireMock hoặc cấu hình fail-fast ở `@AfterEach` để không che giấu lời gọi ngoài dự kiến."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mặc định khi không khớp stub nào, stub server chỉ trả `404` — dễ khiến code client hiểu nhầm là "tài nguyên không tồn tại" hoặc pass nhầm nếu test kiểm tra nhánh `404`! Để lộ ngay tương tác bị thiếu hoặc matcher viết sai, tôi thêm kiểm tra **`findAllUnmatchedRequests()` phải rỗng** trong `@AfterEach`.
+
+          **2. Cơ chế phát hiện Unmatched Requests:**
+          - **Vì sao `404` mặc định nguy hiểm:** Trong bài test kiểm tra "khi API trả 404 thì trả `Optional.empty()`", nếu URL matcher trong stub bị gõ sai chính tả, WireMock cũng trả `404` (unmatched) -> test vẫn **PASS giả** dù stub không hề được khớp!
+          - **Khẳng định trong `@AfterEach`:** Sau mỗi test, gọi `wireMockServer.findAllUnmatchedRequests()` (hoặc kiểm tra MockServer log) và fail ngay nếu `unmatched.isEmpty() == false`, trừ khi test đó chủ đích kiểm tra 404 không có stub (lúc đó vẫn nên stub 404 tường minh!).
+
+          **3. Ví dụ minh họa (JUnit 5 `@AfterEach`):**
+          ```java
+          @AfterEach
+          void assertNoUnmatchedStubRequests() {
+              List<LoggedRequest> unmatched = wireMock.findAllUnmatchedRequests();
+              assertThat(unmatched)
+                  .as("Phát hiện request gọi tới WireMock nhưng không khớp bất kỳ stub nào")
+                  .isEmpty();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn viết stub **tường minh trả 404** cho các bài test trường hợp "Không tìm thấy" (`given/when`), thay vì trông chờ vào phản hồi 404 mặc định của WireMock khi không có stub — nhờ vậy rule `assertNoUnmatchedStubRequests()` luôn sạch 100%!
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Mô phỏng response, lỗi nghiệp vụ, độ trễ và sự cố mạng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế response với status code, header và body như thế nào để mô phỏng đúng nhánh xử lý lỗi của client?"
+        knowledge: "Cấu trúc phản hồi lỗi HTTP đầy đủ: không chỉ trả mã `4xx`/`5xx` mà phải cung cấp đúng `Content-Type` (như `application/json` hoặc `application/problem+json`) và cấu trúc payload lỗi mà bộ giải mã/error decoder phía client kỳ vọng đọc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để mô phỏng đúng nhánh xử lý lỗi của client, response của stub phải khớp đủ **3 thành phần**: đúng **HTTP status code** (`400`, `409`, `503`), đúng header **`Content-Type`** (`application/json` hoặc `application/problem+json`), và đúng **cấu trúc JSON payload lỗi** mà error decoder của client phân tích.
+
+          **2. Cơ chế hoạt động của Error Decoder phía client:**
+          - Hầu hết HTTP client (`RestClient`, `WebClient`, `Feign`, `RestTemplate`) chọn bộ giải mã phản hồi lỗi dựa trên **cả status code lẫn `Content-Type`**.
+          - Nếu chỉ cấu hình `withStatus(422)` mà thiếu `Content-Type` hay thiếu trường `errorCode`/`detail`, test sẽ fail vì lỗi parse JSON hoặc không chạm đúng nhánh `switch(errorCode)`.
+          - Cần bao phủ cả tình huống thực tế khi gateway trả `502 Bad Gateway` kèm body `text/html` hoặc body rỗng (để kiểm tra client không ném `JsonParseException` che mất lỗi `502`).
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          stubFor(post(urlPathEqualTo("/v1/orders"))
+              .willReturn(aResponse()
+                  .withStatus(422)
+                  .withHeader("Content-Type", "application/problem+json")
+                  .withBody("{\"errorCode\":\"INVALID_COUPON\",\"detail\":\"Coupon expired\"}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh trả về chuỗi HTML tự chế đơn giản cho lỗi `4xx` nếu API thật trả RFC 7807 `ProblemDetail` (`type`, `title`, `status`, `detail`) — luôn đối chiếu mẫu response lỗi thật trong tài liệu API của provider.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ chọn dữ liệu response đại diện cho trường hợp thành công, dữ liệu rỗng và thông tin bị thiếu dựa trên tiêu chí nào?"
+        knowledge: "Thiết kế lớp tương đương cho dữ liệu đầu vào từ provider: trường hợp đầy đủ hợp lệ, danh sách rỗng `[]`/`204 No Content`, trường tùy chọn bị `null`/vắng mặt nhằm xác minh khả năng phòng vệ null-safety và phân nhánh của client."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi lựa chọn bộ response theo **lớp tương đương cấu trúc dữ liệu (equivalence classes)**: gồm ca **đầy đủ trường**, ca **tập hợp rỗng (`[]` hoặc `204`)**, và ca **trường tùy chọn bị `null` hoặc vắng mặt** nhằm kiểm tra triệt để khả năng phòng vệ *null-safety* của client.
+
+          **2. Ba nhóm dữ liệu response đại diện cần có:**
+          - **Thành công đầy đủ (Nominal):** Có đủ trường bắt buộc, trường tùy chọn và mảng >= 1 phần tử; dùng cho happy path và ánh xạ DTO chuẩn.
+          - **Dữ liệu rỗng (`items: []` hoặc `204 No Content`):** Xác nhận client không gọi `items.get(0)` gây `IndexOutOfBoundsException` và không cố parse JSON trên body rỗng của `204`.
+          - **Thông tin tùy chọn bị `null` hoặc thiếu key:** Kiểm tra client không bị `NullPointerException` khi mở khóa lồng nhau (ví dụ `customer.shippingAddress.city` khi `shippingAddress` là `null`).
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Case biên thiếu trường tùy chọn & mảng rỗng trong WireMock:
+          stubFor(get(urlPathEqualTo("/v1/customers/u-new"))
+              .willReturn(okJson("{\"id\":\"u-new\",\"phone\":null,\"orders\":[]}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy:** Dùng một file fixture JSON "hoàn hảo" có đủ 100% các trường cho mọi test -> client ẩn chứa lỗi `NPE` khi đối tác không trả trường tùy chọn trên các tài khoản mới tạo sẽ không bao giờ bị phát hiện trên test!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ mô phỏng dịch vụ trả lỗi xác thực hoặc phân quyền để kiểm tra logic ứng dụng phía client như thế nào?"
+        knowledge: "Phân biệt ngữ nghĩa phản hồi `401 Unauthorized` (kèm header `WWW-Authenticate` hoặc kích hoạt luồng làm mới token nếu client hỗ trợ) với `403 Forbidden` (không đủ quyền, không nên thử lại cùng thông tin đăng nhập) để xác minh client ánh xạ lỗi đúng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách riêng hai kịch bản stub **`401 Unauthorized`** (token thiếu/hết hạn, kèm `WWW-Authenticate` và kiểm tra luồng **refresh token rồi gọi lại**) và **`403 Forbidden`** (không đủ quyền — xác minh client **không** thử lại vô ích và ánh xạ đúng lỗi từ chối truy cập).
+
+          **2. Phân biệt mô phỏng `401` vs `403`:**
+          - **Kịch bản `401 Unauthorized` (Token hết hạn + Tự động refresh):**
+            - Dùng *Scenario* có trạng thái: lần gọi 1 nhận `Authorization: Bearer old_tok` trả `401` (`WWW-Authenticate: Bearer error="invalid_token"`); sau đó stub endpoint `/oauth/token` cấp `new_tok`; lần gọi 2 nhận `Bearer new_tok` trả `200 OK`.
+          - **Kịch bản `403 Forbidden` (Thiếu quyền):**
+            - Trả `403` kèm payload lỗi phân quyền; dùng `verify(exactly(1), ...)` xác nhận client **không** gọi lại endpoint chính hay spam endpoint refresh token.
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          stubFor(get(urlPathEqualTo("/v1/admin/audit"))
+              .willReturn(aResponse().withStatus(403)
+                  .withHeader("Content-Type", "application/json")
+                  .withBody("{\"error\":\"ACCESS_DENIED\"}")));
+          // Sau khi gọi client -> verify(exactly(1), getRequestedFor(urlPathEqualTo("/v1/admin/audit")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy:** Ánh xạ nhầm cả `401` lẫn `403` thành cùng một ngoại lệ chung hoặc cấu hình retry trên mọi lỗi `4xx` -> gây vòng lặp thử lại khi nhận `403 Forbidden`!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi một dịch vụ bị giới hạn tần suất, bạn sẽ giả lập phản hồi quá tải và thông tin yêu cầu thử lại ra sao?"
+        knowledge: "Mô phỏng chuẩn HTTP `429 Too Many Requests` (hoặc `503`) kết hợp header `Retry-After` (dạng số giây hoặc HTTP-date) và payload lỗi quota để kiểm chứng client tôn trọng thời gian chờ hoặc dừng đúng giới hạn thay vì bắn dồn dập."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi cấu hình stub trả mã **`429 Too Many Requests`** (hoặc `503 Service Unavailable`) kèm header **`Retry-After`** (số giây chờ hoặc HTTP-date) và thông tin quota, rồi kết hợp Scenario chuyển trạng thái sang `200` để kiểm chứng client có **tôn trọng thời gian chờ** trước khi gọi lại hay không.
+
+          **2. Các hành vi cần kiểm chứng khi giả lập `429`:**
+          - **Đọc đúng `Retry-After`:** Giả lập `Retry-After: 1` (chỉ đặt 1 giây hoặc 200ms trong test để không làm chậm suite) và xác minh thời gian giữa lần gọi 1 và lần gọi 2 >= ngưỡng chờ (hoặc kiểm tra exception mang theo giá trị `retryAfter` đúng).
+          - **Tránh spam khi `Retry-After` quá lớn:** Nếu provider trả `Retry-After: 3600` (1 giờ), client không nên ngủ block HTTP thread suốt 1 giờ mà phải fail-fast hoặc đẩy tác vụ vào hàng đợi trì hoãn.
+          - **Kiểm tra giới hạn số lần retry:** Nếu cả 3 lần đều trả `429`, client phải dừng đúng giới hạn thay vì lặp vô tận.
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          stubFor(post(urlPathEqualTo("/v1/sms/send")).inScenario("rate-limit")
+              .whenScenarioStateIs(Scenario.STARTED)
+              .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "1"))
+              .willSetStateTo("RECOVERED"));
+          stubFor(post(urlPathEqualTo("/v1/sms/send")).inScenario("rate-limit")
+              .whenScenarioStateIs("RECOVERED").willReturn(okJson("{\"sent\":true}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng cấu hình `Retry-After: 60` trong unit/integration test thông thường nếu client thực sự `Thread.sleep(60_000)` -> giữ `Retry-After: 1` hoặc tiêm `Sleeper`/`ScheduledExecutor` để test chạy nhanh.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ mô phỏng thời gian phản hồi chậm để xác minh timeout của ứng dụng mà không làm suite kiểm thử kéo dài không cần thiết như thế nào?"
+        knowledge: "Cơ chế tiêm độ trễ (`withFixedDelay`, `withLogNormalRandomDelay`, `withChunkedDribbleDelay` trong WireMock hoặc `Delay` trong MockServer) kết hợp cấu hình timeout ngắn riêng trong profile test (ví dụ 200-500ms thay vì 30s) để vừa kích hoạt read timeout thật vừa giữ suite nhanh."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm chứng read timeout thực tế mà không làm test chạy mất 30 giây, tôi **cấu hình giá trị timeout ngắn riêng trong test profile (ví dụ `200–300 ms`)** rồi đặt độ trễ trên stub lớn hơn ngưỡng đó một chút (ví dụ `withFixedDelay(600)`) hoặc dùng **`withChunkedDribbleDelay`** cho trường hợp stream chậm.
+
+          **2. Hai kỹ thuật tiêm độ trễ trong WireMock & MockServer:**
+          - **Fixed Delay + Short Test Timeout:** Nếu production đặt `readTimeout = 5000ms`, trong `@TestPropertySource` của test đặt `client.read-timeout-ms=200` và trên WireMock đặt `.withFixedDelay(600)`. Kết quả: kích hoạt đúng `SocketTimeoutException` / `ReadTimeoutException` thật chỉ trong `200 ms`!
+          - **Chunked Dribble Delay (`withChunkedDribbleDelay(chunks, totalDurationMs)`):** Dùng để kiểm thử trường hợp server trả header + vài byte đầu rất nhanh, nhưng nhỏ giọt phần body còn lại suốt nhiều giây (bắt lỗi các client chỉ đặt *response-header timeout* mà quên *total request timeout*).
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          // Test profile đặt client readTimeout = 200ms -> stub delay 600ms kích hoạt timeout thật cực nhanh
+          stubFor(get(urlPathEqualTo("/v1/quote"))
+              .willReturn(okJson("{\"price\":100}").withFixedDelay(600)));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy rất hay gặp:** Dùng `withLogNormalRandomDelay` trong unit/CI test chức năng -> đôi khi sinh độ trễ nhỏ hơn timeout, đôi khi lớn hơn timeout, biến test timeout thành **flaky test**! Chỉ dùng `withFixedDelay` xác định cho test chức năng, còn phân bố ngẫu nhiên dành riêng cho load/chaos test.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế kịch bản kết nối bị ngắt hoặc response chưa hoàn chỉnh để đánh giá hành vi phục hồi của client ra sao?"
+        knowledge: "Mô phỏng lỗi giao thức/vận chuyển (`Fault.CONNECTION_RESET_BY_PEER`, `EMPTY_RESPONSE`, `MALFORMED_RESPONSE_CHUNK`, `RANDOM_DATA_THEN_CLOSE` trong WireMock hoặc `HttpError` trong MockServer) để kiểm chứng client xử lý I/O exception, đóng kết nối và phục hồi an toàn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng cơ chế tiêm lỗi tầng vận chuyển có sẵn của WireMock (`withFault(Fault.*)`) hoặc MockServer (`HttpError`) để mô phỏng **đứt kết nối TCP (`CONNECTION_RESET_BY_PEER`)**, **phản hồi rỗng (`EMPTY_RESPONSE`)** và **chunk cắt ngang (`MALFORMED_RESPONSE_CHUNK`)**, qua đó kiểm chứng client bắt I/O exception, không rò rỉ connection pool và hồi phục đúng.
+
+          **2. Các loại Fault quan trọng và ý nghĩa kiểm thử:**
+          - **`Fault.CONNECTION_RESET_BY_PEER`:** Stub gửi gói TCP RST ngắt ngang kết nối -> kiểm tra client phân loại được lỗi mạng (khác với `4xx` nghiệp vụ) và kích hoạt circuit breaker/retry nếu an toàn.
+          - **`Fault.EMPTY_RESPONSE`:** Stub đóng socket ngay lập tức mà không trả HTTP status line -> xác minh client không nổ `NullPointerException` khi đọc status code.
+          - **`Fault.MALFORMED_RESPONSE_CHUNK` / `RANDOM_DATA_THEN_CLOSE`:** Stub gửi header `200 OK` rồi trả dữ liệu hỏng giữa chừng -> kiểm tra client hủy bỏ kết quả dở dang, đóng socket sạch và không đưa bản ghi lỗi vào cache.
+
+          **3. Ví dụ minh họa (WireMock Fault + Recovery Scenario):**
+          ```java
+          stubFor(get(urlPathEqualTo("/v1/catalog")).inScenario("fault-recovery")
+              .whenScenarioStateIs(Scenario.STARTED)
+              .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER))
+              .willSetStateTo("HEALTHY"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Sau khi test chạy qua chuỗi `Fault` (nhất là `MALFORMED_RESPONSE_CHUNK`), nên kiểm tra xem HTTP connection pool của client có **loại bỏ kết nối hỏng** và vẫn gọi thành công request kế tiếp (`HEALTHY`) hay bị kẹt pool.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Kịch bản có trạng thái, retry và chuỗi tương tác"
+    questions:
+      - index: 0
+        question: "Khi cần mô phỏng lỗi xảy ra ở lần gọi đầu tiên rồi thành công ở lần tiếp theo, bạn sẽ quản lý trạng thái kịch bản như thế nào?"
+        knowledge: "Mô hình máy trạng thái hữu hạn trong stub (WireMock Scenarios với `inScenario`, `whenScenarioStateIs`, `willSetScenarioStateTo` bắt đầu từ `Scenario.STARTED`, hoặc đếm số lần khớp `Times.once()` rồi chuyển tiếp sang expectation kế tiếp trong MockServer)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi mô hình hóa chuỗi gọi tuần tự bằng **máy trạng thái hữu hạn (Scenario State Machine)** trong WireMock (`inScenario` / `whenScenarioStateIs` / `willSetScenarioStateTo`) bắt đầu từ `Scenario.STARTED`, hoặc dùng bộ đếm **`Times.once()`** kế tiếp nhau trong MockServer.
+
+          **2. Cơ chế hoạt động của State Machine trong hai công cụ:**
+          - **Trong WireMock (`Scenarios`):** Mọi scenario bắt đầu ở trạng thái mặc định `Scenario.STARTED`. Stub 1 khớp ở `STARTED`, trả lỗi `503`, đồng thời chuyển scenario sang trạng thái mới (ví dụ `"RETRY_OK"`). Stub 2 chỉ khớp khi trạng thái là `"RETRY_OK"` và trả `200 OK`.
+          - **Trong MockServer (`Times.once()`):** Đăng ký Expectation 1 với `Times.once()` trả `503` (sau 1 lần khớp tự hết hiệu lực), ngay sau đó đăng ký Expectation 2 với `Times.unlimited()` trả `200` -> request thứ 2 tự động rơi sang Expectation 2.
+
+          **3. Ví dụ minh họa (WireMock Scenario):**
+          ```java
+          stubFor(get(urlPathEqualTo("/v1/rates")).inScenario("transient-err")
+              .whenScenarioStateIs(Scenario.STARTED)
+              .willReturn(serverError()).willSetStateTo("SECOND_TRY"));
+
+          stubFor(get(urlPathEqualTo("/v1/rates")).inScenario("transient-err")
+              .whenScenarioStateIs("SECOND_TRY")
+              .willReturn(okJson("{\"rate\":25400}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Quên gọi `wireMock.resetScenarios()` (hoặc `resetAll()`) trong `@BeforeEach` khi dùng lại cùng server qua nhiều test -> test thứ 2 khởi đầu với scenario vẫn đang nằm ở `"SECOND_TRY"` nên không bao giờ đi qua nhánh lỗi đầu tiên!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kiểm thử chính sách retry của ứng dụng bằng cách cấu hình chuỗi phản hồi và giới hạn số lần gọi ra sao?"
+        knowledge: "Cách dựng chuỗi chuyển trạng thái qua nhiều lần gọi (`503` -> `503` -> `200` hoặc luôn `503` vượt ngưỡng retry) kết hợp xác minh số request thực tế nhận được (`verify(exactly(N), ...)`) để kiểm chứng chính xác số lần retry tối đa và kết quả cuối cùng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm thử đầy đủ chính sách retry (`maxAttempts = 3`), tôi viết ít nhất **2 kịch bản**: (1) **lỗi tạm thời rồi hồi phục** (`503 -> 503 -> 200` -> thành công sau đúng 3 lần gọi) và (2) **lỗi kéo dài vượt ngưỡng** (trả `503` liên tục -> client fail và `verify(exactly(3), ...)` xác nhận không retry quá số lần cho phép).
+
+          **2. Bộ kiểm chứng chính sách Retry hoàn chỉnh:**
+          - **Case 1 — Phục hồi ở lần thử cuối:** Chain 2 lần `503` rồi `200` -> khẳng định hàm client trả về kết quả thành công và stub nhận đúng `3` request (`1` gốc + `2` retry).
+          - **Case 2 — Cạn số lần retry (Exhausted):** Stub luôn trả `503` (không chuyển trạng thái) -> khẳng định client ném đúng ngoại lệ cuối cùng và `verify(exactly(3), ...)` (chứ không phải 4 hay vô hạn).
+          - **Case 3 — Kiểm tra `Idempotency-Key`:** Xác minh ở cả 3 lần gọi cùng một thao tác, header `Idempotency-Key` phải giữ **cùng một giá trị** để tránh tạo đơn/trừ tiền trùng lặp!
+
+          **3. Ví dụ minh họa (MockServer `Times.exactly(2)` + `verify`):**
+          ```java
+          mockServer.when(request().withPath("/v1/inventory"), Times.exactly(2))
+              .respond(response().withStatusCode(503));
+          mockServer.when(request().withPath("/v1/inventory"), Times.once())
+              .respond(response().withStatusCode(200).withBody("{\"ok\":true}"));
+          // Sau khi chạy client -> mockServer.verify(request().withPath("/v1/inventory"), VerificationTimes.exactly(3));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Giữ khoảng `backoff` trong profile test thật ngắn (ví dụ `10–30 ms` thay vì `2–4 giây`) để test retry chạy mượt mà trong vài chục mili-giây mà vẫn kiểm chứng đúng số lần gọi.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác minh ứng dụng không thử lại một yêu cầu không an toàn sau lỗi bằng những bằng chứng tương tác nào?"
+        knowledge: "Nguyên tắc retry an toàn với phương thức không lũy đẳng (`POST` tạo giao dịch) và lỗi client (`400`/`404`/`422`): kiểm chứng số lần gọi endpoint chỉ đúng `1` (`exactly(1)`) ngay cả khi trả lỗi, và xác nhận trạng thái lỗi được báo về caller."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với thao tác không lũy đẳng (như `POST /charges` không có `Idempotency-Key`) hoặc các lỗi phía client (`400`, `404`, `422`), tôi cấu hình stub trả lỗi đó, rồi dùng **`verify(exactly(1), postRequestedFor(...))`** làm bằng chứng tuyệt đối rằng client chỉ gọi **đúng 1 lần** và lập tức truyền lỗi về caller mà không tự retry.
+
+          **2. Hai nhóm tình huống bắt buộc cấm retry (Non-Retryable):**
+          - **Lỗi phía Client (`400 Bad Request`, `401`, `403`, `404`, `422`):** Dữ liệu gửi lên sai hoặc thiếu quyền — thử lại 10 lần vẫn nhận cùng lỗi mà còn làm tăng tải vô ích.
+          - **Lỗi `5xx`/Timeout trên thao tác ghi không có cơ chế chống trùng (`POST` tạo thanh toán):** Nếu client bị timeout khi server đã xử lý xong nhưng response chưa kịp về, retry mù quáng sẽ gây **trừ tiền 2 lần (double charge)**!
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          stubFor(post(urlPathEqualTo("/v1/payments/charge"))
+              .willReturn(aResponse().withStatus(422).withBody("{\"error\":\"INVALID_CARD\"}")));
+
+          assertThrows(PaymentRejectedException.class, () -> client.charge(cmd));
+          verify(exactly(1), postRequestedFor(urlPathEqualTo("/v1/payments/charge"))); // Cấm retry!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kinh điển khi cấu hình Resilience4j / Spring Retry:** Nhiều đội dùng `@Retryable` mặc định trên `Exception.class` hoặc `RestClientException.class` -> vô tình retry luôn cả `400 Bad Request` hoặc `POST` tạo giao dịch! Bài test `exactly(1)` với lỗi `400`/`422` và `POST` timeout là chốt chặn sống còn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi ứng dụng gọi nhiều dịch vụ liên tiếp, bạn sẽ tổ chức stub theo thứ tự sự kiện nào mà không tạo phụ thuộc thời gian mong manh?"
+        knowledge: "Thay vì dựa vào độ trễ cứng hoặc thứ tự tuần tự ngầm giữa nhiều endpoint độc lập, gắn chuỗi nhân quả bằng giá trị truyền từ response dịch vụ trước (ID phiên, token, khóa tài nguyên) vào request matcher của dịch vụ sau và dùng `VerificationInOrder` khi thứ tự là hợp đồng bắt buộc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thay vì dùng `Thread.sleep` hay giả định thời gian, tôi ràng buộc **chuỗi nhân quả dữ liệu (causal data chaining)** — giá trị trả về từ stub của dịch vụ A (như `token`, `reservationId`) chính là điều kiện matcher bắt buộc trong request gọi tới stub dịch vụ B — kết hợp **`VerificationInOrder`** khi thứ tự gọi là bất biến nghiệp vụ.
+
+          **2. Cơ chế thiết kế chuỗi tương tác không phụ thuộc thời gian:**
+          - **Liên kết nhân quả (Data Dependency):** Dịch vụ A (`POST /inventory/reserve`) trả `{"reservationId": "RES-777"}`; dịch vụ B (`POST /payments/capture`) chỉ khớp khi `matchingJsonPath("$.reservationId", equalTo("RES-777"))` -> tự động chứng minh A phải chạy xong trước B mà không cần đếm mili-giây!
+          - **Xác minh thứ tự tường minh (`VerificationInOrder`):** Khi hai lời gọi không chia sẻ ID đầu ra nhưng thứ tự vẫn bắt buộc (ví dụ phải ghi audit log trước khi xóa tài khoản), dùng API kiểm tra thứ tự theo danh sách `ServeEvent` / `VerificationInOrder` trong WireMock/MockServer.
+          - **Tránh khóa thứ tự khi hai lệnh gọi có thể chạy song song:** Nếu logic ứng dụng dùng `CompletableFuture.allOf(callA, callB)`, tuyệt đối không ép thứ tự A trước B trong test.
+
+          **3. Ví dụ minh họa (Causal Chaining):**
+          ```java
+          stubFor(post("/inventory/reserve").willReturn(okJson("{\"reservationId\":\"RES-777\"}")));
+          stubFor(post("/payments/capture")
+              .withRequestBody(matchingJsonPath("$.reservationId", equalTo("RES-777")))
+              .willReturn(okJson("{\"paid\":true}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không cài đặt giả lập `delay` trên stub A để ép A kết thúc sau B hoặc ngược lại trong test chức năng; mọi ràng buộc thứ tự chỉ nên dựa vào nhân quả dữ liệu hoặc thứ tự ghi nhận trong request log.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Xác minh tương tác (Verification) và chẩn đoán sai lệch"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra chính xác số lần một endpoint được gọi và phân biệt một lần gọi hợp lệ với các lần gọi thừa ra sao?"
+        knowledge: "Sử dụng API xác minh số lần gọi trong WireMock (`verify(exactly(1), postRequestedFor(...))`) hoặc `VerificationTimes.exactly(1)` trong MockServer, tách biệt với các assertion lỏng như `moreThanOrExactly(1)` vốn bỏ lọt lỗi gọi lặp hoặc vòng lặp retry thừa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phân biệt một lần gọi hợp lệ với các lần gọi lặp thừa do bug vòng lặp hay retry nhầm, tôi dùng assertion số lần chính xác **`verify(exactly(1), ...)`** trong WireMock hoặc **`VerificationTimes.exactly(1)`** trong MockServer, tránh dùng `moreThanOrExactly(1)` quá lỏng.
+
+          **2. So sánh các mức kiểm đếm tương tác:**
+          - **`exactly(1)`:** Chỉ pass khi endpoint nhận đúng 1 request khớp tiêu chí — bắt được cả trường hợp *không gọi* (`0`) lẫn *gọi trùng* (`2+`).
+          - **`moreThanOrExactly(1)` (`atLeastOnce`):** Nguy hiểm với các endpoint tạo giao dịch (`POST /charge`) hoặc có cache (đáng lẽ chỉ gọi 1 lần nhưng gọi 5 lần vẫn pass).
+          - **Phạm vi đếm:** Luôn `resetRequests()` giữa các test (hoặc cô lập server theo test) để số đếm của test trước không cộng dồn sang test sau.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // WireMock: khẳng định gọi đúng 1 lần duy nhất
+          verify(exactly(1), postRequestedFor(urlPathEqualTo("/v1/orders/confirm")));
+
+          // MockServer: khẳng định gọi đúng 1 lần
+          mockServer.verify(request().withMethod("POST").withPath("/v1/orders/confirm"),
+              VerificationTimes.exactly(1));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy:** Nếu gọi `verify(exactly(1), postRequestedFor(...))` trong bài test kiểm tra *cache hit* mà thiếu assertion cho lời gọi thứ hai -> nên gọi endpoint ứng dụng **2 lần liên tiếp**, rồi dùng `verify(exactly(1), ...)` để chứng minh lần thứ 2 trúng cache!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác minh nội dung request phát ra có chứa đúng ID liên kết, tham số và dữ liệu nghiệp vụ như thế nào?"
+        knowledge: "Kết hợp kiểm chứng ngay tại matcher của `verify(...)` (kiểm tra path, query param, header `X-Correlation-Id`, trường JSON qua `matchingJsonPath`) hoặc truy vấn nhật ký request (`findAll(...)` / `retrieveRecordedRequests`) để kiểm tra chi tiết bằng AssertJ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kết hợp kiểm tra tiêu chí cốt lõi ngay trong **`verify(...)`** (path, query param, `X-Correlation-Id`, `matchingJsonPath`), hoặc trích xuất request thực tế bằng **`findAll(...)`** (WireMock) / **`retrieveRecordedRequests(...)`** (MockServer) để kiểm định chi tiết các trường nghiệp vụ bằng AssertJ.
+
+          **2. Hai cách kiểm chứng payload & header gọi đi:**
+          - **Cách 1 — Trực tiếp trong `verify(...)`:** Gọn nhẹ cho số ít điều kiện như header tương quan hoặc một trường ID.
+          - **Cách 2 — Truy vấn lịch sử + AssertJ (`findAll`):** Khi payload lớn hoặc cần so sánh đối tượng JSON linh hoạt (như kiểm tra `amount > 0`, mảng chứa đúng các SKU), lấy `LoggedRequest` rồi parse JSON bằng Jackson/AssertJ giúp thông báo lỗi dễ đọc hơn rất nhiều.
+
+          **3. Ví dụ minh họa (WireMock `findAll` + AssertJ):**
+          ```java
+          List<LoggedRequest> requests = findAll(postRequestedFor(urlPathEqualTo("/v1/invoices")));
+          assertThat(requests).hasSize(1);
+          assertThat(requests.get(0).getHeader("X-Correlation-Id")).isEqualTo(expectedTraceId);
+          assertThat(requests.get(0).getBodyAsString()).contains("\"orderId\":\"ORD-99\"");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tách biệt rõ vai trò: giữ phần **stub matcher** tương đối rộng để trả response cho request vào, còn phần kiểm tra chi tiết **ID liên kết / dữ liệu nghiệp vụ** đặt ở **`verify` / `findAll`** -> khi sai dữ liệu, test báo lỗi assertion rõ ràng thay vì nhận `404` khó hiểu!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định trường hợp nào cần kiểm tra rằng một API bên ngoài hoàn toàn không bị gọi?"
+        knowledge: "Các tình huống cần khẳng định không phát sinh tương tác (`verify(exactly(0), ...)`): đầu vào không hợp lệ bị chặn ở bước validation nội bộ, dữ liệu đã trúng cache cục bộ, circuit breaker đang mở (open state) hoặc người dùng không có quyền thực hiện thao tác."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng **`verify(exactly(0), ...)`** (hoặc `VerificationTimes.never()`) cho mọi kịch bản mà ứng dụng **phải chặn trước ở nội bộ**: đầu vào sai validation, kiểm tra phân quyền thất bại, dữ liệu đã có trong cache cục bộ, hoặc circuit breaker đang ở trạng thái *OPEN*.
+
+          **2. Bốn kịch bản bắt buộc phải khẳng định `exactly(0)`:**
+          - **Early Validation Failure:** Dữ liệu đầu vào invalid (số tiền âm, thiếu trường bắt buộc) -> phải trả `400` nội bộ chứ không gọi ra cổng thanh toán mất phí!
+          - **Cache Hit:** Lần đọc thứ 2 trong TTL phải phục vụ từ cache -> `verify(exactly(0), ...)` sau khi `resetRequests()`.
+          - **Circuit Breaker Open:** Khi breaker đã ngắt mạch, các request kế tiếp phải đi thẳng vào fallback với `0` kết nối mạng gửi ra stub.
+          - **Feature Flag tắt / Dry-Run / Thiếu quyền:** Đảm bảo không vô tình bắn webhook hay gọi API ghi bên ngoài.
+
+          **3. Ví dụ minh họa (WireMock):**
+          ```java
+          assertThrows(ValidationException.class, () -> orderService.placeOrder(invalidCmd));
+          verify(exactly(0), anyRequestedFor(urlMatching("/v1/payments.*")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu chỉ assert hàm `placeOrder` ném `ValidationException` mà không `verify(exactly(0), ...)`, một bug gọi API đối tác rồi mới validate hoặc gọi trong `@Async` nền sẽ lọt qua kiểm thử dễ dàng.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đối chiếu nhật ký request nhận bởi stub với mong đợi của test để chẩn đoán lỗi ghép request ra sao?"
+        knowledge: "Kỹ thuật đọc báo cáo sai lệch của stub server: đối chiếu bảng `Closest stub` / diff chi tiết mà WireMock hoặc MockServer in ra (chỉ rõ từng matcher khớp hay lệch ở method, URL, header, body) cùng nhật ký toàn bộ request đã nhận để tìm sai khác thực tế."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi stub không khớp (trả `404` hoặc `verify` fail), tôi đọc ngay **bảng diff `Closest stub` / `VerificationException`** của WireMock (hoặc MockServer expectation match log) để xem từng tiêu chí `method`, `path`, `query`, `header`, `body` nào bị lệch, kết hợp in danh sách `getAllServeEvents()` / `retrieveRecordedRequests()`.
+
+          **2. Quy trình 3 bước đọc diff chẩn đoán sai lệch:**
+          1. **Kiểm tra xem stub có nhận được request nào không:** Nếu `getAllServeEvents()` rỗng -> client gọi sai `host:port` (chưa trỏ về cổng động của stub) hoặc bị chặn ở tầng khác trước khi ra HTTP.
+          2. **Đọc cột `Matched` vs `Non-match` trong Closest Stub Diff:** WireMock liệt kê cạnh nhau kỳ vọng của stub gần nhất với request thực tế đến từng header/JSONPath (ví dụ `Header Content-Type: expected 'application/json', actual 'text/plain'`).
+          3. **Kiểm tra Encoding & Trailing Slash:** Các lỗi hay ẩn mình là `%20` vs `+`, dấu `/` cuối URL (`/orders/` vs `/orders`), hoặc JSON số nguyên `100` vs thập phân `100.0`.
+
+          **3. Ví dụ minh họa (in nhanh serve events khi debug test fail):**
+          ```java
+          wireMock.getAllServeEvents().forEach(e ->
+              System.err.println(e.getRequest().getMethod() + " " + e.getRequest().getUrl()
+                  + " | matched=" + e.getWasMatched()));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Bật console notifier của WireMock (`notifier(new ConsoleNotifier(true))`) trong cấu hình test tạm thời (hoặc khi fail trên CI) để tự động in chi tiết request vào và lý do không khớp ngay tại thời điểm xảy ra.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế thông báo khi một matcher thất bại để lập trình viên nhìn thấy khác biệt cần sửa như thế nào?"
+        knowledge: "Cách làm nổi bật nguyên nhân khi fail trong test tương tác: giữ matcher tập trung vào thuộc tính mang nghĩa nghiệp vụ, bật log diff request/expectation của stub và kết hợp assertion mô tả rõ ngữ cảnh ca test (`as(...)`) thay vì chỉ báo chung chung là nhận được `404`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thay vì để bài test nổ lỗi chung chung kiểu `500 / 404 Not Found` khi matcher không khớp, tôi thiết kế **matcher tối giản ở tầng stub**, **bắt buộc kiểm tra `unmatchedRequests` có in diff**, và dùng **AssertJ `.as(...)` trên `findAll`** để chỉ thẳng thuộc tính nghiệp vụ sai lệch.
+
+          **2. Ba cách làm thông báo lỗi matcher rõ nét hơn:**
+          - **Tránh gom quá nhiều điều kiện vào stub matching:** Nếu stub yêu cầu khớp 15 trường JSON, sai 1 trường là stub trả `404`, làm ứng dụng báo `HttpClientErrorException$NotFound` che khuất nguyên nhân! Hãy để stub khớp đơn giản theo endpoint, rồi dùng `verify` / AssertJ kiểm tra 15 trường đó sau -> thông báo lỗi sẽ nói rõ `"Expected $.currency='VND' but was 'USD'"`.
+          - **Bật `ConsoleNotifier` / `MockServerLog`:** In rõ bảng đối chiếu kỳ vọng và thực tế ngay dưới stack trace.
+          - **Gắn mô tả ngữ cảnh vào assertion:** Dùng `.as("Kịch bản %s: ...", scenarioName)` của AssertJ để lập trình viên đọc trên CI là hiểu ngay ý đồ test.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          List<LoggedRequest> reqs = wireMock.findAll(postRequestedFor(urlPathEqualTo("/v1/tax")));
+          assertThat(reqs).as("Phải gọi API tính thuế đúng 1 lần").hasSize(1);
+          assertThat(reqs.get(0).getBodyAsString())
+              .as("Payload gửi API thuế phải có countryCode VN")
+              .contains("\"countryCode\":\"VN\"");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng viết matcher regex quá phức tạp dài 200 ký tự trên một dòng — khi fail, bảng diff rất khó đọc điểm sai ở vị trí nào; chia nhỏ theo từng `withQueryParam` hoặc `matchingJsonPath` riêng rẽ sẽ hiển thị chính xác trường nào gãy!
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ đặt tiêu chí nào để không biến test tương tác thành bài thử quá phụ thuộc vào chi tiết triển khai?"
+        knowledge: "Nguyên tắc kiểm chứng hợp đồng ngoài (contract-level verification): chỉ verify các thuộc tính request ảnh hưởng tới kết quả của dịch vụ đối tác (method, endpoint, tham số bắt buộc, khóa nghiệp vụ), tránh khóa chặt vào thứ tự trường JSON, header kỹ thuật biến đổi hay số lần gọi nội bộ không cam kết."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chỉ kiểm chứng các chi tiết ở **biên giao thức bên ngoài** mà dịch vụ đối tác thực sự cần để xử lý đúng (method, path, tham số bắt buộc, khóa nghiệp vụ), tránh khóa cứng vào **chi tiết cài đặt nội bộ** của HTTP client như thứ tự trường JSON hay các header kỹ thuật tự động.
+
+          **2. Tiêu chí phân biệt Giao thức Bắt buộc vs Chi tiết Triển khai:**
+          - **NÊN kiểm chứng:**
+            - Đúng endpoint và HTTP method (`POST /v1/orders`).
+            - Đúng các trường/tham số nghiệp vụ quyết định kết quả (`amount`, `currency`, `Idempotency-Key`, `Authorization`).
+            - Số lần gọi ở những nơi mang ý nghĩa nghiệp vụ/hiệu năng (cấm double-charge `exactly(1)`, cache hit `exactly(0)`).
+          - **KHÔNG NÊN khóa cứng:**
+            - Thứ tự thuộc tính trong JSON hoặc khoảng trắng formatting.
+            - Các header kỹ thuật do thư viện tự sinh (`User-Agent: ReactorNetty/...`, `Accept-Encoding`, thứ tự query params).
+            - Chi tiết bên trong payload không ảnh hưởng tới đối tác.
+
+          **3. Ví dụ minh họa:**
+          - *Quá phụ thuộc triển khai:* Verify `withHeader("User-Agent", equalTo("Apache-HttpClient/5.2"))` -> khi nâng cấp HTTP client sang `Java HttpClient`, hàng loạt test gãy vô ích!
+          - *Đúng mức hợp đồng:* Chỉ verify `withHeader("Content-Type", containing("application/json"))` và `matchingJsonPath("$.orderId", equalTo("ORD-1"))`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tự hỏi câu kiểm tra nhanh khi viết `verify(...)`: *"Nếu tôi nâng cấp thư viện HTTP client hoặc đổi cấu trúc DTO nội bộ mà API đối tác vẫn hiểu như cũ, test này có bị fail không?"* — Nếu có, matcher đang quá chặt!
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Tổ chức fixture, vòng đời WireMock/MockServer và cô lập test"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý dữ liệu stub dạng tệp riêng so với định nghĩa bằng mã để cân bằng khả năng đọc và bảo trì như thế nào?"
+        knowledge: "Đánh đổi giữa mapping/JSON file (`mappings/`, `__files/` cho payload lớn hoặc dùng chung nhiều kịch bản) và Java DSL trực tiếp trong ca test (giúp thấy ngay dữ liệu đầu vào/kỳ vọng tại chỗ với type-safety và dễ refactor theo từng ca riêng lẻ)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng mô hình kết hợp: đặt các **payload JSON mẫu lớn hoặc mapping dùng chung nhiều nơi** trong thư mục tệp riêng (`__files/`, `mappings/`), còn **quy tắc khớp request và kịch bản lỗi/biên đặc thù của từng ca test** viết bằng **Java DSL ngay trong hàm test** để đọc hiểu tại chỗ và dễ refactor.
+
+          **2. Bảng đánh đổi File Mapping (`mappings/`, `__files/`) vs Java DSL:**
+
+          | Tiêu chí | File JSON riêng (`mappings/`, `__files/`) | Code Java DSL trong lớp test |
+          | :--- | :--- | :--- |
+          | **Khả năng đọc tại chỗ** | Phải mở 2–3 file khác nhau để hiểu 1 test case | Thấy ngay input -> stub response -> assertion trong cùng 1 màn hình |
+          | **Payload lớn (50–200 dòng JSON)** | Rất gọn, sạch cho lớp test (`.withBodyFile("order-ok.json")`) | Làm file test Java dài và rối mắt nếu nhúng chuỗi lớn |
+          | **Refactor & Type-safety** | Dễ bị sót hoặc hỏng khi đổi URL/tên trường | IDE hỗ trợ refactor hằng số đường dẫn/DTO an toàn kiểu |
+          | **Dùng trong Docker / Standalone** | Bắt buộc (hoặc qua REST API admin) | Chỉ dùng trực tiếp khi nhúng cùng JVM test |
+
+          **3. Ví dụ minh họa (kết hợp Java DSL + `withBodyFile`):**
+          ```java
+          // Quy tắc khớp & status viết bằng Java DSL ngay trong test; JSON dài nạp từ __files/
+          wireMock.stubFor(get(urlPathEqualTo("/v1/catalog/full"))
+              .willReturn(okJson("").withBodyFile("catalog-200-sample.json")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy:** Bỏ toàn bộ mapping của cả 30 test vào một thư mục `mappings/` tự động nạp toàn cục -> test A và test B giẫm chân lên nhau khi sửa một file mapping dùng chung! Chỉ nạp file tĩnh cho cấu hình nền bất biến, còn biến thể lỗi của từng ca nên cấu hình tường minh trong test đó.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi có nhiều kịch bản dùng chung một response, bạn sẽ tái sử dụng fixture mà không che giấu ý nghĩa từng bài kiểm thử ra sao?"
+        knowledge: "Mẫu builder hoặc template JSON tối thiểu cho dữ liệu phản hồi: giữ giá trị nền mặc định hợp lệ trong fixture/helper và ghi đè tường minh các trường quyết định kết quả (như trạng thái, số tiền, mã lỗi) ngay trong từng test case."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng mẫu **Test Data Builder / Fixture Template tối thiểu**: giữ các trường nền hợp lệ mặc định trong một hàm helper dùng chung, nhưng **bắt buộc truyền hoặc ghi đè tường minh các trường quyết định hành vi của bài test đó** (như `status`, `amount`, `errorCode`) ngay tại nơi gọi trong test.
+
+          **2. Cơ chế giữ ý nghĩa rõ ràng khi dùng chung fixture:**
+          - **Không giấu dữ liệu quyết định vào file JSON ẩn:** Nếu bài test `shouldRejectExpiredCard` đọc `card-expired.json`, người đọc không biết bên trong có gì hết hạn nếu không mở file JSON. Thay vào đó, gọi `orderStubResponse().withStatus("EXPIRED").buildJson()` để làm nổi bật nguyên nhân ngay trong test.
+          - **Giữ helper gọn tối thiểu:** Chỉ chứa các trường bắt buộc để deserialization hợp lệ, tránh nhét hàng chục trường dư thừa khiến mọi test đều nặng nề.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          String body = PaymentResponseFixture.valid()
+              .status("DECLINED")
+              .declineCode("FRAUD_SUSPECTED")
+              .toJson();
+          wireMock.stubFor(post("/v1/pay").willReturn(okJson(body)));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không dùng chung một biến `Map`/đối tượng fixture khả biến giữa các test — mỗi test phải nhận một bản sao hoặc chuỗi JSON mới hoàn toàn để tránh test trước làm đột biến fixture của test sau.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ cách ly trạng thái kịch bản và lịch sử request giữa các test để tránh ảnh hưởng theo thứ tự chạy như thế nào?"
+        knowledge: "Kỷ luật dọn dẹp giữa các ca kiểm thử (`resetAll()` / `resetRequests()` / `resetScenarios()` trong WireMock hoặc `reset()` trong MockServer ở `@BeforeEach`/`@AfterEach`) để xóa stub cũ, đặt lại trạng thái scenario và nhật ký request trước khi ca mới bắt đầu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi tái sử dụng một server stub qua nhiều phương thức `@Test`, tôi luôn gọi **`wireMock.resetAll()`** (hoặc **`mockServer.reset()`**) trong `@BeforeEach` / `@AfterEach` để xóa sạch mapping cũ, đặt lại trạng thái scenario về `STARTED` và xóa nhật ký request đã ghi.
+
+          **2. Những gì cần reset để đảm bảo test độc lập tuyệt đối:**
+          - **Stub Mappings (`resetMappings()`):** Tránh stub `503` của test trước còn sót lại làm hỏng happy path của test chạy sau.
+          - **Request Journal (`resetRequests()`):** Tránh `verify(exactly(1), ...)` của test sau đếm nhầm cả request từ test trước.
+          - **Scenario State (`resetScenarios()`):** Đặt lại toàn bộ các máy trạng thái về `Scenario.STARTED`.
+          - *Lưu ý:* Trong WireMock, **`resetAll()`** thực hiện cả 3 việc trên (và tự nạp lại mapping mặc định nếu dùng file tĩnh, hoặc dùng `resetToDefaultMappings()`).
+
+          **3. Ví dụ minh họa (JUnit 5):**
+          ```java
+          @BeforeEach
+          void resetStubState() {
+              wireMock.resetAll(); // Xóa mọi stub, request journal và scenario state của test trước
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy với `@WireMockTest` / `WireMockExtension`:** Ở JUnit 5 với `@WireMockTest`, WireMock mặc định tự reset sau mỗi method test **nếu** chạy ở mức method, nhưng nếu bạn giữ một `static WireMockServer` hoặc dùng trong `@SpringBootTest` chia sẻ context giữa các lớp test, quên `resetAll()` trong `@BeforeEach` sẽ gây lỗi thứ tự chạy (*flaky tests*) ngay lập tức!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi bộ test được chạy song song, bạn sẽ phân bổ cổng mạng hoặc phiên stub độc lập để tránh xung đột ra sao?"
+        knowledge: "Chiến lược tránh đụng độ port và trạng thái khi chạy song song: cấp port động (`dynamicPort()` trong WireMock hoặc port `0` của MockServer) gắn theo từng class/instance riêng, hoặc phân vùng đường dẫn/header định danh theo luồng nếu dùng chung một stub server."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chạy song song nhiều lớp hoặc phương thức test mà không đụng port (`BindException`) hay đè trạng thái nhau, tôi **cấp phát port động (`dynamicPort()` / port `0`) với một instance stub server riêng cho mỗi lớp/tiến trình test** và tiêm URL động đó vào ứng dụng qua `@DynamicPropertySource`.
+
+          **2. Hai chiến lược cô lập khi chạy song song:**
+          - **Chiến lược 1 — Port động riêng biệt (Khuyến nghị):**
+            - WireMock dùng `options().dynamicPort()` (hoặc `@WireMockTest`, không cố định `8089`).
+            - MockServer dùng `ClientAndServer.startClientAndServer(0)` (OS tự cấp cổng rỗi).
+            - Lưu ý: nếu chạy nhiều `@Test` **song song trong cùng 1 lớp** mà dùng chung 1 `WireMockServer` mức lớp, các method sẽ đụng nhau khi gọi `resetAll()` -> lúc đó hoặc chạy tuần tự trong lớp (`PER_METHOD` + server mức method), hoặc tách ra Chiến lược 2.
+          - **Chiến lược 2 — Phân vùng theo Header / Path Prefix (khi dùng chung 1 container):**
+            - Mỗi test tạo một `UUID` gắn vào header `X-Test-Run-Id` (hoặc prefix URL `/run-{uuid}/...`) để tách biệt stub & verification theo từng luồng.
+
+          **3. Ví dụ minh họa (Spring Boot + WireMock port động):**
+          ```java
+          @RegisterExtension
+          static WireMockExtension wm = WireMockExtension.newInstance()
+              .options(wireMockConfig().dynamicPort()).build();
+
+          @DynamicPropertySource
+          static void registerProps(DynamicPropertyRegistry r) {
+              r.add("partner.api.base-url", wm::baseUrl);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tuyệt đối không hardcode `http://localhost:8089` trong `application-test.yml` khi bật JUnit/Maven Surefire parallel execution -> chắc chắn gặp `Address already in use` trên CI!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ chọn vòng đời khởi tạo và dừng máy chủ WireMock trong JUnit dựa trên phạm vi sử dụng của bài kiểm thử như thế nào?"
+        knowledge: "Cơ chế tích hợp JUnit 5 cho WireMock (`@WireMockTest` / `WireMockExtension` với cấu hình `static` ở mức lớp hoặc instance ở mức từng test, kết hợp với Spring TestContext caching để không phải tái khởi động Spring context liên tục)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn vòng đời khởi tạo WireMock theo **phạm vi dùng chung**: dùng **`static WireMockExtension` (cấp lớp)** kết hợp `resetAll()` trong `@BeforeEach` cho `@SpringBootTest` để giữ Spring TestContext caching chạy nhanh, và dùng **cấp method (non-static / `@WireMockTest`)** cho các unit/client test nhẹ không boot Spring.
+
+          **2. So sánh các lựa chọn vòng đời trong JUnit 5:**
+          - **Mức Method (`@WireMockTest` mặc định hoặc field non-static):** Bật/tắt server mới cho mỗi `@Test`; cô lập tối đa nhưng tốn thêm chi phí mở/đóng Jetty socket ở mỗi hàm và không dùng được trong `@DynamicPropertySource` `static` của Spring Boot.
+          - **Mức Class (`static @RegisterExtension WireMockExtension`):** Khởi tạo server 1 lần cho cả lớp test, rất hợp với `@DynamicPropertySource` trong `@SpringBootTest`, chỉ cần `wm.resetAll()` ở `@BeforeEach`.
+          - **Mức Suite (Shared base class / Extension Root Store):** Dùng 1 `WireMockExtension` static ở lớp cha chung cho hàng chục lớp `@SpringBootTest` -> giữ nguyên 1 cổng cố định để Spring tái sử dụng cùng 1 `ApplicationContext` cho cả suite!
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Cấp lớp: tương thích hoàn hảo với @DynamicPropertySource và Spring Context Caching
+          @RegisterExtension
+          static WireMockExtension wireMock = WireMockExtension.newInstance()
+              .options(wireMockConfig().dynamicPort()).build();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy hiệu năng Spring:** Nếu mỗi lớp test tạo một `WireMockExtension` với cổng ngẫu nhiên khác nhau -> `@DynamicPropertySource` trả ra URL khác nhau -> Spring buộc phải **boot lại toàn bộ `ApplicationContext`** cho từng lớp test, làm thời gian CI tăng gấp 5–10 lần! Dùng chung một base class giữ cùng instance `WireMock` cho suite sẽ tối ưu tốc độ vượt trội.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ giải thích cách MockServer quản lý expectation và cách dọn expectation sau mỗi kịch bản ra sao?"
+        knowledge: "Mô hình Expectation trong MockServer (`when(request).respond(response)` kèm giới hạn số lần khớp `Times` và vòng đời `TimeToLive`), và cơ chế dọn dẹp có chọn lọc (`clear(request)` chỉ xóa expectation/log khớp mẫu hoặc `reset()` xóa toàn bộ)."
+        answer: |
+          **1. Trả lời trực diện:**
+          MockServer quản lý các quy tắc giả lập dưới dạng **Expectation** (`when(request, Times, TimeToLive).respond(response)`) có vòng đời và số lần khớp giới hạn; sau mỗi kịch bản, ta có thể xóa toàn bộ bằng **`reset()`** hoặc xóa có chọn lọc bằng **`clear(requestDefinition)`**.
+
+          **2. Cơ chế quản lý Expectation & Dọn dẹp trong MockServer:**
+          - **Số lần khớp (`Times`):**
+            - `Times.once()`, `Times.exactly(n)` -> tự hết hiệu lực sau $n$ lần khớp (rất tiện để dựng kịch bản retry mà không cần tự đặt tên state).
+            - `Times.unlimited()` -> khớp mọi lần cho tới khi bị xóa.
+          - **Thời gian sống (`TimeToLive`):** Có thể giới hạn expectation tự hết hạn sau $X$ giây (`TimeToLive.seconds(10)`).
+          - **Cơ chế dọn dẹp:**
+            - `mockServer.reset()`: Xóa sạch toàn bộ expectation lẫn nhật ký request đã ghi (dùng giữa các test đơn lẻ).
+            - `mockServer.clear(request().withPath("/v1/orders"), ClearType.ALL)`: Chỉ xóa các expectation và log khớp đúng mẫu request đó — cực kỳ hữu ích khi nhiều test chạy song song trên cùng một MockServer container!
+
+          **3. Ví dụ minh họa:**
+          ```java
+          mockServer.when(request().withMethod("GET").withPath("/v1/health"), Times.once())
+              .respond(response().withStatusCode(503));
+          // Dọn sạch sau test (hoặc clear theo prefix riêng của test đó):
+          mockServer.clear(request().withPath("/v1/health"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Chú ý tham số `ClearType`: `ClearType.EXPECTATIONS` chỉ xóa rule (giữ lại log để `verify`), `ClearType.LOG` chỉ xóa log, còn mặc định `ClearType.ALL` xóa cả hai — chọn đúng để không mất log trước khi gọi `verify`!
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Kịch bản nâng cao: dữ liệu động, phân trang, webhook và HTTPS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá khi nào dùng response templating để tạo dữ liệu động từ request và rủi ro làm stub trở nên khó dự đoán như thế nào?"
+        knowledge: "Cơ chế response templating (như Handlebars trong WireMock sao chép lại `request.path`, `request.headers` hay sinh ngày/UUID): hữu ích để phản hồi khớp ID tương quan động, nhưng nếu nhúng quá nhiều logic điều kiện sẽ biến stub thành mã phức tạp khó gỡ lỗi và thiếu tất định."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chỉ nên dùng **response templating** khi phản hồi cần phản chiếu trực tiếp dữ liệu tương quan từ request (như ID phiên, correlation ID, giá trị path/query vừa gửi) hoặc tạo dấu thời gian/UUID hợp lệ theo ngữ cảnh thực thi. Không nên nhúng logic rẽ nhánh nghiệp vụ, tính toán phức tạp hoặc biến trạng thái vào template vì điều đó biến stub thành một dịch vụ thu nhỏ khó gỡ lỗi và làm mất tính tất định của ca kiểm thử.
+
+          **2. Nguyên tắc đánh giá và các rủi ro chính:**
+          - **Trường hợp nên dùng:** Phản chiếu `request.pathSegments`, `request.headers['X-Correlation-Id']`, hoặc trích xuất trường từ body JSON bằng helper để tránh phải khai báo hàng chục stub tĩnh gần giống hệt nhau chỉ khác mã tham chiếu.
+          - **Rủi ro thiếu tất định (non-determinism):** Sinh giá trị ngẫu nhiên (`randomValue`) hoặc thời gian hiện tại (`now`) khiến assertion so sánh nguyên chuỗi JSON thất bại ngẫu nhiên, hoặc tạo cảm giác pass giả nếu ca kiểm thử không kiểm soát giá trị biên thời gian.
+          - **Rủi ro phình to logic:** Đưa nhiều khối `{{#if}}`, `{{#each}}` và chuyển đổi dữ liệu vào tệp JSON/Handlebars dễ gây lỗi cú pháp ngầm, khó refactor và không có kiểm tra kiểu tĩnh như mã kiểm thử thông thường.
+
+          **3. Ví dụ minh họa:**
+          Sử dụng response templating ở mức tối giản trong WireMock để phản chiếu ID đơn hàng và header tương quan:
+          ```java
+          stubFor(post(urlPathMatching("/orders/[a-zA-Z0-9-]+/confirm"))
+              .willReturn(aResponse()
+                  .withStatus(200)
+                  .withHeader("Content-Type", "application/json")
+                  .withHeader("X-Correlation-Id", "{{request.headers.X-Correlation-Id}}")
+                  .withTransformers("response-template")
+                  .withBody("""
+                      {
+                        "orderId": "{{request.pathSegments.[1]}}",
+                        "status": "CONFIRMED"
+                      }
+                      """)));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Lưu ý bảo mật & phạm vi:** Trong WireMock, bật `response-template` ở chế độ `local` (chỉ áp dụng cho stub gắn `withTransformers("response-template")`) thay vì `global` để tránh vô tình render chuỗi `{{...}}` xuất hiện trong dữ liệu test thông thường.
+          - **Bẫy phỏng vấn:** Nhiều ứng viên đề xuất viết lại toàn bộ quy tắc tính giá/giảm giá bằng Handlebars trong stub để "giống thật hơn"; câu trả lời chuẩn là stub chỉ nên mô phỏng ranh giới hợp đồng cụ thể cho từng kịch bản, nếu cần logic động phức tạp hãy tách thành stub riêng cho từng ca hoặc viết fake server nhỏ có unit test riêng.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi request chứa giá trị động như timestamp hoặc token, bạn sẽ thiết kế matcher không phụ thuộc vào giá trị ngẫu nhiên như thế nào?"
+        knowledge: "Kỹ thuật khớp mẫu cấu trúc thay cho giá trị cụ thể: dùng `matching` với biểu thức chính quy (kiểm tra định dạng ISO-8601, tiền tố `Bearer `, UUID), `isPresent()` hoặc `absent()` cho các trường biến động theo thời gian thực hay ngẫu nhiên."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để matcher không bị gãy trước các giá trị sinh lúc chạy như `timestamp`, `nonce`, `requestId` hay `JWT token`, cần tách biệt phần **hợp đồng cấu trúc bất biến** với phần **giá trị ngẫu nhiên**. Thay vì khớp bằng giá trị cứng (`equalTo`), hãy dùng matcher kiểm tra định dạng (`matching` với regex chuẩn), kiểm tra sự tồn tại (`isPresent()` / `absent()`) hoặc kết hợp JSONPath / `matchingJsonPath` kiểm tra cấu trúc cục bộ.
+
+          **2. Chiến lược thiết kế matcher cho trường biến động:**
+          - **Kiểm tra định dạng bằng Regex (`matching`):** Xác nhận trường đó không rỗng và tuân thủ đúng quy ước hợp đồng (ví dụ ISO-8601 UTC timestamp, UUID v4, tiền tố `Bearer <token>`), tránh dùng `.*` quá lỏng làm mất tác dụng kiểm chứng.
+          - **Kiểm tra sự hiện diện (`isPresent()` / `absent()`):** Áp dụng cho header bảo mật hoặc trường bắt buộc có nhưng nội dung được ký động bởi thư viện bên ngoài; ngược lại dùng `absent()` để đảm bảo trường nhạy cảm không bị rò rỉ.
+          - **So khớp JSON có chọn lọc (`equalToJson` với placeholder hoặc `matchingJsonPath`):** Cho phép cố định các trường nghiệp vụ trọng tâm (số tiền, mã tiền tệ, loại giao dịch) trong khi bỏ qua hoặc chỉ kiểm tra pattern ở `createdAt`, `traceId`.
+
+          **3. Ví dụ minh họa:**
+          Cấu hình WireMock vừa siết chặt định dạng header/timestamp động vừa cố định payload nghiệp vụ:
+          ```java
+          stubFor(post(urlEqualTo("/payments"))
+              .withHeader("Authorization", matching("^Bearer [A-Za-z0-9\\-._~+/]+=*$"))
+              .withHeader("X-Request-Id", matching("^[0-9a-fA-F-]{36}$"))
+              .withRequestBody(matchingJsonPath("$.createdAt",
+                  matching("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$")))
+              .withRequestBody(matchingJsonPath("$.amount", equalTo("150000")))
+              .willReturn(okJson("{\"result\":\"ACCEPTED\"}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `ignoreExtraElements` quá rộng:** Nếu dùng `equalToJson(..., true, true)` để bỏ qua mọi trường thừa và thứ tự mảng một cách mù quáng, bài kiểm thử có thể bỏ sót việc client gửi sai tên trường động mới thêm hoặc gửi thiếu trường bắt buộc.
+          - **Kiểm soát từ nguồn sinh nếu có thể:** Với `Clock` hoặc `IdGenerator` thuộc quyền kiểm soát của ứng dụng, ưu tiên inject `Clock.fixed(...)` trong test để đạt tính tất định tuyệt đối, chỉ dùng regex matcher cho token/timestamp phát sinh ngoài tầm kiểm soát.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giả lập phân trang với nhiều trang dữ liệu và điều kiện kết thúc để kiểm tra client như thế nào?"
+        knowledge: "Thiết kế nhiều stub phân biệt theo tham số phân trang (`page`/`cursor`/`offset` và `limit`) trả về các tập bản ghi khác nhau, trang cuối có số phần tử ít hơn `limit` hoặc không có `nextCursor`/`nextPage` để xác minh client dừng đúng lúc và không lặp vô hạn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm thử đầy đủ vòng lặp phân trang của client, cần khai báo chuỗi stub phân biệt rõ theo tham số điều hướng (`page`/`offset` hoặc `cursor`) cùng `limit`, trả về các tập bản ghi khác nhau ở từng trang và thiết kế rõ **điều kiện dừng ở trang cuối** (số phần tử nhỏ hơn `limit`, mảng rỗng hoặc `nextCursor: null`). Sau khi chạy, cần xác minh số lần gọi và thứ tự tham số trang để đảm bảo client không dừng sớm, không bỏ sót trang và không rơi vào vòng lặp vô hạn.
+
+          **2. Thiết kế kịch bản phân trang chuẩn:**
+          - **Trang đầu & trang giữa:** Trả đủ `limit` bản ghi kèm con trỏ/liên kết trỏ tới trang kế tiếp (ví dụ `nextCursor="c2"` hoặc `hasMore=true`).
+          - **Trang cuối cùng:** Trả ít hơn `limit` bản ghi (hoặc danh sách rỗng nếu tổng số bản ghi chia hết cho `limit`) kèm `nextCursor: null` / `hasMore: false` để kiểm tra cả hai nhánh kết thúc phổ biến của client.
+          - **Biên bất thường (edge cases):** Giả lập phản hồi trang có `nextCursor` trỏ lại cursor cũ hoặc lỗi `400`/`500` ở trang thứ 2 để kiểm tra client có giới hạn số trang tối đa hoặc cơ chế retry/hủy giao dịch từng phần hay không.
+
+          **3. Ví dụ minh họa:**
+          Giả lập phân trang dạng cursor trong WireMock với `limit=2` và tổng 3 bản ghi qua 2 trang:
+          ```java
+          // Trang 1: chưa truyền cursor -> trả 2 bản ghi + nextCursor
+          stubFor(get(urlPathEqualTo("/invoices"))
+              .withQueryParam("limit", equalTo("2"))
+              .withQueryParam("cursor", absent())
+              .willReturn(okJson("""
+                  {"items":[{"id":"inv-1"},{"id":"inv-2"}],"nextCursor":"cur-2"}
+                  """)));
+
+          // Trang 2 (trang cuối): cursor=cur-2 -> trả 1 bản ghi (< limit) + nextCursor null
+          stubFor(get(urlPathEqualTo("/invoices"))
+              .withQueryParam("limit", equalTo("2"))
+              .withQueryParam("cursor", equalTo("cur-2"))
+              .willReturn(okJson("""
+                  {"items":[{"id":"inv-3"}],"nextCursor":null}
+                  """)));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng chung một response tĩnh cho mọi trang:** Nếu stub không phân biệt `cursor`/`page` mà luôn trả `nextCursor: "cur-2"`, client dùng vòng `while (nextCursor != null)` sẽ lặp vô hạn cho tới khi timeout trên CI.
+          - **Xác minh sau khi chạy:** Luôn kèm `verify(1, getRequestedFor(...withQueryParam("cursor", absent())))` và `verify(1, getRequestedFor(...withQueryParam("cursor", equalTo("cur-2"))))` để chứng minh client đã duyệt đúng từng trang và dừng ngay tại trang cuối.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ mô phỏng cùng một tài nguyên trả kết quả thay đổi sau thao tác ghi để kiểm tra workflow nhiều bước ra sao?"
+        knowledge: "Kết hợp Scenario theo trạng thái (trước thao tác `POST`/`PUT` thì `GET` trả trạng thái ban đầu hoặc `404`; thao tác ghi chuyển trạng thái scenario để các lần `GET` sau trả dữ liệu đã cập nhật) nhằm kiểm chứng workflow đọc-ghi-đọc lại hoàn chỉnh."
+        answer: |
+          **1. Trả lời trực diện:**
+          HTTP stub mặc định không lưu trạng thái, nên để cùng một endpoint `GET` trả kết quả khác nhau trước và sau thao tác ghi (`POST`/`PUT`/`PATCH`/`DELETE`), cần dùng **Stateful Scenarios** (máy trạng thái hữu hạn trong WireMock hoặc expectation theo thứ tự/trạng thái trong MockServer). Thao tác đọc ban đầu gắn với trạng thái khởi tạo (`Started`), thao tác ghi thực hiện chuyển trạng thái (`willSetStateTo`), và các lần đọc tiếp theo chỉ khớp ở trạng thái mới để phản ánh dữ liệu đã cập nhật.
+
+          **2. Cấu trúc một workflow Đọc - Ghi - Đọc lại:**
+          - **Bước 1 (`Scenario.STARTED`):** `GET /orders/101` trả `404 Not Found` hoặc trạng thái `PENDING` để đại diện cho trạng thái ban đầu trước khi tác động.
+          - **Bước 2 (Chuyển trạng thái):** `PUT /orders/101` hoặc `POST /orders/101/approve` yêu cầu đúng `whenScenarioStateIs(STARTED)`, trả về `200`/`204` và kích hoạt `willSetStateTo("APPROVED")`.
+          - **Bước 3 (`"APPROVED"`):** Một stub khác cho cùng URL `GET /orders/101` nhưng điều kiện `whenScenarioStateIs("APPROVED")` trả về body đã cập nhật (`status: "APPROVED"`).
+
+          **3. Ví dụ minh họa:**
+          Cài đặt chuỗi kiểm chứng Đọc - Ghi - Đọc lại với WireMock Scenario:
+          ```java
+          String scenario = "order-approval-flow";
+
+          stubFor(get(urlEqualTo("/orders/101"))
+              .inScenario(scenario)
+              .whenScenarioStateIs(Scenario.STARTED)
+              .willReturn(okJson("{\"id\":\"101\",\"status\":\"PENDING\"}")));
+
+          stubFor(post(urlEqualTo("/orders/101/approve"))
+              .inScenario(scenario)
+              .whenScenarioStateIs(Scenario.STARTED)
+              .willReturn(okJson("{\"approved\":true}"))
+              .willSetStateTo("APPROVED"));
+
+          stubFor(get(urlEqualTo("/orders/101"))
+              .inScenario(scenario)
+              .whenScenarioStateIs("APPROVED")
+              .willReturn(okJson("{\"id\":\"101\",\"status\":\"APPROVED\"}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Cô lập trạng thái giữa các test:** Nếu các test dùng chung server WireMock mà không gọi `reset()` hoặc `resetAllScenarios()` trong `@BeforeEach`/`@AfterEach`, scenario đang kẹt ở `"APPROVED"` sẽ làm test kế tiếp fail do nhận nhầm trạng thái cũ.
+          - **Rủi ro chạy song song:** Tránh dùng chung một tên scenario cố định trên một instance stub server chia sẻ cho nhiều test chạy song song; hãy tạo mỗi test một ID tài nguyên riêng hoặc dùng instance/container độc lập.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi hệ thống gửi webhook tới một bên nhận, bạn sẽ dựng stub phía nhận và xác minh callback như thế nào?"
+        knowledge: "Mô hình stub làm điểm nhận webhook (callback endpoint) kết hợp thăm dò bất đồng bộ có giới hạn (`Awaitility` kiểm tra `verify(...)` trên stub server) để xác nhận payload, chữ ký HMAC/header xác thực và hành vi thử lại khi webhook receiver trả `5xx`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong kịch bản webhook, ứng dụng của chúng ta đóng vai trò bên gọi đi (sender), còn **stub server đóng vai trò bên nhận webhook (callback receiver)**. Do việc gửi webhook thường chạy bất đồng bộ qua hàng đợi hoặc thread nền, không được gọi `verify(...)` ngay lập tức hay dùng `Thread.sleep()`, mà phải kết hợp thăm dò bất đồng bộ có giới hạn thời gian (như **Awaitility**) cho đến khi stub ghi nhận đủ số request hợp lệ về payload, header xác thực và chữ ký HMAC.
+
+          **2. Quy trình dựng và kiểm chứng webhook callback:**
+          - **Bước 1 - Dựng endpoint nhận:** Cấu hình URL callback của ứng dụng trỏ vào địa chỉ/port động của WireMock/MockServer (ví dụ `/webhooks/payment-events`), trả về `200 OK` hoặc `202 Accepted` cho ca thành công.
+          - **Bước 2 - Xác minh bất đồng bộ bằng Awaitility:** Kích hoạt sự kiện nghiệp vụ trên ứng dụng, sau đó dùng `await().atMost(...)` bọc quanh `verify(...)` của stub để xác nhận đúng đường dẫn, body JSON và chữ ký `X-Signature` đã được gửi tới.
+          - **Bước 3 - Kiểm thử cơ chế thử lại (retry):** Dùng Scenario cho lần gọi webhook đầu tiên trả `503 Service Unavailable`, lần gọi thứ hai trả `200 OK`, rồi xác minh tổng số lần gọi là `2` và khoảng cách thời gian hoặc header idempotency key được giữ nguyên giữa các lần retry.
+
+          **3. Ví dụ minh họa:**
+          Dùng WireMock làm webhook receiver kết hợp Awaitility và Scenario kiểm tra retry khi bên nhận lỗi tạm thời:
+          ```java
+          stubFor(post(urlEqualTo("/webhooks/orders"))
+              .inScenario("webhook-retry")
+              .whenScenarioStateIs(Scenario.STARTED)
+              .willReturn(serverError())
+              .willSetStateTo("RECOVERED"));
+
+          stubFor(post(urlEqualTo("/webhooks/orders"))
+              .inScenario("webhook-retry")
+              .whenScenarioStateIs("RECOVERED")
+              .willReturn(ok()));
+
+          orderService.completeOrder("ord-99"); // bắn webhook bất đồng bộ
+
+          Awaitility.await()
+              .atMost(Duration.ofSeconds(5))
+              .pollInterval(Duration.ofMillis(100))
+              .untilAsserted(() -> verify(2, postRequestedFor(urlEqualTo("/webhooks/orders"))
+                  .withHeader("X-Webhook-Signature", matching("^sha256=[0-9a-f]{64}$"))
+                  .withRequestBody(matchingJsonPath("$.orderId", equalTo("ord-99")))));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `Thread.sleep(2000)`:** Dùng sleep cứng vừa làm test suite chậm dù webhook đã tới sau 50ms, vừa dễ flaky khi máy CI tải cao và webhook mất 2.2s mới bắn xong.
+          - **Phân biệt xác minh khớp stub và bắt sự kiện bất ngờ:** Nếu dùng matcher quá chặt ngay tại `stubFor(...)` (ví dụ sai chữ ký ở header), server sẽ trả `404 Unmatched`; vì vậy nên để stub nhận rộng theo path rồi kiểm tra chi tiết payload/HMAC trong bước `verify(...)` hoặc tìm unmatched requests để thông báo lỗi rõ ràng hơn.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xử lý trường hợp dịch vụ phụ thuộc dùng HTTPS hoặc yêu cầu chứng chỉ để môi trường kiểm thử phản ánh đúng giao tiếp ra sao?"
+        knowledge: "Cấu hình HTTPS/mTLS trên WireMock hoặc MockServer (`httpsPort`, keystore/truststore kiểm thử) kết hợp nạp truststore chứng chỉ test vào `SSLContext`/HTTP client của ứng dụng, thay vì tắt kiểm tra chứng chỉ toàn cục khiến lỗ hổng TLS lọt qua."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi dịch vụ phụ thuộc giao tiếp qua HTTPS hoặc yêu cầu xác thực hai chiều (**mTLS**), cần cấu hình stub server mở cổng TLS thực sự (`httpsPort`, kèm `keystore` của server và `truststore` nếu kiểm chứng client cert), đồng thời cấu hình `SSLContext` của ứng dụng kiểm thử tin cậy `truststore` test đó. Tuyệt đối tránh dùng `TrustAllStrategy` hay tắt xác minh hostname trên toàn ứng dụng vì sẽ che khuất hoàn toàn lỗi cấu hình TLS/chứng chỉ thật khi lên production.
+
+          **2. Cách tổ chức chứng chỉ và cấu hình kiểm thử an toàn:**
+          - **Tạo cặp chứng chỉ riêng cho test:** Sinh keystore/truststore tự ký hoặc CA nội bộ test lưu trong `src/test/resources/certs/` (chỉ dùng cho môi trường test, không bao giờ dùng chứng chỉ thật của production).
+          - **HTTPS một chiều:** Cấu hình WireMock bật `httpsPort(0)` (dynamic port) và trỏ `keystorePath`/`keystorePassword`; ứng dụng trỏ `truststore` tới chứng chỉ công khai tương ứng để kiểm chứng chuỗi tin cậy (certificate chain) và kiểm tra hostname (SAN khớp `localhost` / tên service trong Docker).
+          - **mTLS hai chiều:** Bật `needClientAuth(true)` và khai báo `trustStorePath` trên WireMock để xác minh ứng dụng thực sự gửi kèm client certificate hợp lệ khi bắt tay TLS.
+
+          **3. Ví dụ minh họa:**
+          Cấu hình WireMock chạy HTTPS/mTLS trên cổng động trong JUnit Jupiter:
+          ```java
+          @RegisterExtension
+          static WireMockExtension wm = WireMockExtension.newInstance()
+              .options(wireMockConfig()
+                  .dynamicHttpsPort()
+                  .httpDisabled(true)
+                  .keystorePath("src/test/resources/certs/server-keystore.p12")
+                  .keystorePassword("testpass")
+                  .needClientAuth(true)
+                  .trustStorePath("src/test/resources/certs/server-truststore.p12")
+                  .trustStorePassword("testpass"))
+              .build();
+          ```
+          Sau đó ứng dụng dùng URL `wm.baseUrl()` (`https://localhost:<port>`) với `WebClient`/`RestClient` nạp `SSLContext` từ `client-keystore.p12` và `client-truststore.p12`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy tắt xác minh SSL bằng `insecure()` / `HostnameVerifier = true`:** Việc vô hiệu hóa kiểm tra TLS trong profile test có thể khiến code cấu hình sai `SSLContext` hoặc hết hạn/thiếu SAN chứng chỉ không bao giờ bị phát hiện trước khi triển khai.
+          - **Kiểm thử ca âm tính TLS:** Ngoài luồng thành công, nên có ít nhất một bài test dùng chứng chỉ không được tin cậy hoặc sai client cert để đảm bảo client từ chối kết nối (`SSLHandshakeException`) thay vì âm thầm bỏ qua lỗi bảo mật.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân biệt giả lập giao thức HTTP hợp lệ với giả lập lỗi tầng mạng để chọn cơ chế stubbing phù hợp như thế nào?"
+        knowledge: "Ranh giới mô phỏng của HTTP stub server: WireMock/MockServer xử lý tốt ngữ nghĩa HTTP (`4xx`/`5xx`, header, độ trễ phản hồi, ngắt kết nối cơ bản), còn các sự cố tầng mạng sâu hơn (mất gói TCP, giới hạn băng thông, lỗi phân giải DNS) cần proxy lỗi chuyên dụng như Toxiproxy."
+        answer: |
+          **1. Trả lời trực diện:**
+          HTTP stub server như WireMock hoặc MockServer hoạt động ở **tầng ứng dụng (HTTP/TLS)** nên phù hợp nhất để giả lập ngữ nghĩa HTTP (`4xx`/`5xx`, header `Retry-After`, độ trễ trước khi gửi response, dữ liệu chunked chậm hoặc đóng kết nối sau khi gửi phần đầu HTTP). Ngược lại, khi cần kiểm thử các sự cố **tầng vận chuyển và mạng (TCP/IP, DNS)** như mất gói tin giữa chừng, rớt kết nối nửa chừng TCP half-open, bóp băng thông hay treo phân giải DNS, cần dùng proxy lỗi chuyên dụng như **Toxiproxy** đặt giữa ứng dụng và stub server.
+
+          **2. Tiêu chí phân ranh giới lựa chọn công cụ:**
+          - **Dùng HTTP Stub Server (WireMock/MockServer) khi kiểm thử:** Hợp đồng API, mã lỗi HTTP (`400`, `401`, `429`, `503`), payload lỗi không hợp lệ (`MALFORMED_RESPONSE_CHUNK`), `CONNECTION_RESET_BY_PEER` mức socket cơ bản, hoặc độ trễ xử lý server (`withFixedDelay`, `withLogNormalRandomDelay`, `withChunkedDribbleDelay`).
+          - **Dùng Network Fault Proxy (Toxiproxy) khi kiểm thử:** Bóp nghẽn băng thông (`bandwidth`), biến thiên trễ mức gói tin (`latency` + `jitter`), làm chậm từng byte tới mức kích hoạt read timeout của socket (`slow_close`, `timeout`), cắt kết nối TCP đột ngột hoặc mô phỏng đứt mạng hoàn toàn giữa chừng (`disable()`).
+          - **Mô hình kết hợp thực chiến:** Chạy ứng dụng kết nối qua `Toxiproxy` -> `WireMock` container trong Testcontainers để vừa kiểm soát phản hồi HTTP chuẩn xác, vừa tiêm nhiễu mạng thực tế ở tầng TCP.
+
+          **3. Ví dụ minh họa:**
+          Phân biệt fault ở tầng HTTP (WireMock) với fault ở tầng TCP (Toxiproxy):
+          ```java
+          // Tầng HTTP với WireMock: trả phản hồi HTTP hỏng giữa chừng hoặc reset kết nối
+          stubFor(get("/ledger/balance")
+              .willReturn(aResponse().withFault(Fault.MALFORMED_RESPONSE_CHUNK)));
+
+          // Tầng TCP với Toxiproxy (bọc trước WireMock proxy): giới hạn băng thông còn 1 KB/s
+          proxy.toxics().bandwidth("slow-network", ToxicDirection.DOWNSTREAM, 1);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng `withFixedDelay` thay thế cho mọi lỗi mạng:** `withFixedDelay` chỉ làm server im lặng một khoảng thời gian trước khi trả response một lần, không tái hiện được tình huống socket nhận từng mảnh chậm kéo dài khiến client không kích hoạt connect timeout mà dính read timeout hoặc cạn connection pool.
+          - **Kiểm tra khả năng giải phóng tài nguyên:** Khi test lỗi tầng mạng bằng fault của WireMock hoặc Toxiproxy, luôn kiểm tra thêm kết nối có bị rò rỉ trong HTTP connection pool hay không sau khi sự cố kết thúc.
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Tương thích hợp đồng, tích hợp CI và đánh giá chất lượng stubbing"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác minh định dạng dữ liệu lỗi của provider không làm hỏng cơ chế phân tích response của ứng dụng ra sao?"
+        knowledge: "Kiểm thử khả năng phòng vệ khi giải mã phản hồi lỗi: tạo stub trả về các biến thể thực tế (lỗi JSON chuẩn, HTML lỗi từ reverse proxy/API gateway như `502 Bad Gateway`, body rỗng hoặc `Content-Type` bất ngờ) để chắc chắn error decoder không ném lỗi phân tích ngoài dự kiến."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để bảo đảm cơ chế phân tích phản hồi lỗi (error decoder/deserializer) không bị sập khi gặp lỗi từ bên ngoài, không nên chỉ stub mỗi payload JSON lỗi đẹp đẽ theo tài liệu API. Cần chủ động stub đầy đủ các biến thể lỗi thực tế từ gateway, reverse proxy hoặc server sập đột ngột — bao gồm **HTML error page (`502`/`504`)**, **body rỗng**, **text thuần** và **`Content-Type` sai lệch** — rồi kiểm chứng ứng dụng bọc lỗi vào domain exception an toàn thay vì ném `JsonParseException` chưa xử lý.
+
+          **2. Các biến thể phản hồi lỗi cần đưa vào bộ stub:**
+          - **Lỗi ứng dụng theo chuẩn (RFC 7807 / JSON error):** Mã `400`/`422` kèm `Content-Type: application/problem+json` hoặc `application/json` để kiểm tra trích xuất mã lỗi nghiệp vụ và thông điệp chi tiết.
+          - **Lỗi từ hạ tầng trung gian (Reverse Proxy / API Gateway):** Phản hồi `502 Bad Gateway` hoặc `504 Gateway Timeout` trả về `text/html` (trang lỗi mặc định của Nginx/Cloudflare/ALB) khiến parser mặc định nổ lỗi nếu cố ép giải mã JSON.
+          - **Body rỗng hoặc JSON bị cắt cụt:** Mã `500`/`503` với `Content-Length: 0` hoặc chuỗi JSON lỗi cú pháp để kiểm tra bộ giải mã có fallback đọc raw text/status code an toàn và log đủ ngữ cảnh chẩn đoán hay không.
+
+          **3. Ví dụ minh họa:**
+          Kiểm thử phòng vệ error decoder trong WireMock với trang HTML `502` từ gateway và body rỗng `503`:
+          ```java
+          stubFor(post("/partners/charge")
+              .willReturn(aResponse()
+                  .withStatus(502)
+                  .withHeader("Content-Type", "text/html; charset=utf-8")
+                  .withBody("<html><body><h1>502 Bad Gateway</h1></body></html>")));
+
+          GatewayException ex = assertThrows(GatewayException.class,
+              () -> billingClient.charge("ord-502"));
+          assertEquals(502, ex.getHttpStatus());
+          assertTrue(ex.isRetryable());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "happy-error stub":** Nhiều đội chỉ viết stub trả `{"errorCode":"E01","message":"..."}` cho mọi mã `4xx`/`5xx`; đến khi production bị API gateway chặn trả về HTML hoặc chuỗi rỗng, cả luồng retry và circuit breaker đều gãy vì `HttpMessageNotReadableException`.
+          - **Bảo toàn nguyên nhân gốc:** Trong test phòng vệ, hãy xác minh thêm rằng ứng dụng không nuốt mất HTTP status code gốc hay vứt bỏ đoạn body trích rút (đã che thông tin nhạy cảm) khi chuyển đổi sang exception nội bộ.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kiểm tra tính tương thích giữa stub và API thật khi provider thay đổi schema hoặc hành vi trả lỗi như thế nào?"
+        knowledge: "Cơ chế chống trôi lệch hợp đồng (preventing stub drift): đối chiếu tệp stub định kỳ với lược đồ OpenAPI/JSON Schema mới nhất của provider, cập nhật từ dữ liệu ghi nhận ở sandbox hoặc chạy bộ kiểm thử xác minh hợp đồng tự động."
+        answer: |
+          **1. Trả lời trực diện:**
+          Stub tĩnh theo thời gian rất dễ bị **trôi lệch hợp đồng (stub drift)** khi provider đổi tên trường, thêm/bỏ giá trị enum hoặc thay đổi cấu trúc lỗi mà consumer không hay biết. Để phát hiện sớm, cần gắn vòng đời của bộ stub vào nguồn sự thật của hợp đồng: **kiểm chứng tự động các tệp stub (request matcher & response body) với đặc tả OpenAPI/JSON Schema mới nhất** trong CI, kết hợp làm mới fixture định kỳ từ bản ghi thực tế ở sandbox hoặc chạy contract verification tests.
+
+          **2. Các lớp phòng chống stub drift hiệu quả:**
+          - **Xác thực stub dựa trên OpenAPI/JSON Schema:** Chạy bước kiểm tra trong CI (ví dụ bằng công cụ validate mapping/schema) để đảm bảo đường dẫn, method, header bắt buộc và payload mẫu trong thư mục `mappings/` / `__files/` vẫn hợp lệ theo file `openapi.yaml` mới phát hành từ provider.
+          - **Ghi nhận lại ở sandbox có chọn lọc (controlled re-recording):** Định kỳ chạy chế độ record từ môi trường staging/sandbox (sau khi ẩn dữ liệu nhạy cảm) để so sánh diff cấu trúc response thực tế với response stub đang dùng.
+          - **Tích hợp bộ kiểm thử xác minh hợp đồng:** Với các API nội bộ hoặc có thể phối hợp, biến các kịch bản stub thành hợp đồng chia sẻ để phía provider chạy kiểm chứng ngay trên pipeline của mình trước khi merge breaking change.
+
+          **3. Ví dụ minh họa:**
+          Một bài test tự động đọc các response fixture của WireMock (`src/test/resources/__files/*.json`) và kiểm tra hợp lệ với JSON Schema trích từ OpenAPI của provider:
+          ```java
+          @Test
+          void stubResponsesShouldConformToLatestProviderSchema() throws Exception {
+              JsonSchema schema = schemaFactory.getSchema(
+                  getClass().getResourceAsStream("/contracts/provider-order-v2.schema.json"));
+              JsonNode stubPayload = objectMapper.readTree(
+                  Files.readString(Path.of("src/test/resources/__files/order-success.json")));
+
+              Set<ValidationMessage> errors = schema.validate(stubPayload);
+              assertTrue(errors.isEmpty(), () -> "Stub drift detected: " + errors);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy sửa schema thật trên production nhưng quên cập nhật stub:** Chỉ khi schema OpenAPI được đồng bộ tự động (qua package registry hoặc submodule/artifact versioned) vào repo consumer, bước kiểm tra stub mới phát huy tác dụng ngay trước lúc tích hợp.
+          - **Không chỉ kiểm tra nhánh `200 OK`:** Nhớ validate cả schema cho các payload lỗi (`4xx`/`5xx`) và các tiêu đề bắt buộc (`Content-Type`, `X-RateLimit-Remaining`) vì provider thường thay đổi định dạng lỗi âm thầm hơn là thay đổi response thành công.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ quyết định khi nào cần kết hợp kiểm thử contract với service stubbing để tránh cảm giác an toàn giả ra sao?"
+        knowledge: "Vai trò bổ trợ nhau: service stubbing giúp kiểm thử sâu mọi nhánh logic và lỗi phía consumer, nhưng chỉ contract testing (như Pact/Spring Cloud Contract) mới xác minh được phía provider thực sự đáp ứng đúng kỳ vọng đó khi hai dịch vụ tiến hóa độc lập."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Service stubbing** và **contract testing** không thay thế cho nhau mà bổ trợ ở hai nửa đối xứng: stubbing giúp kiểm thử sâu hành vi nội bộ của consumer (timeout, retry, fallback, phân trang, lỗi gateway), nhưng chỉ chứng minh được ứng dụng chạy đúng *trên giả định do chính mình viết*. Khi hai dịch vụ tiến hóa độc lập và chi phí lỗi tích hợp cao, phải kết hợp **contract testing (như Pact hoặc Spring Cloud Contract)** để xác minh phía provider thực sự đáp ứng đúng những giả định đó, từ đó loại bỏ cảm giác an toàn giả.
+
+          **2. Khung quyết định kết hợp hai kỹ thuật:**
+          - **Chỉ cần service stubbing khi:** Kiểm thử kịch bản phi chức năng và sự cố hạ tầng (độ trễ mạng, `502` HTML từ gateway, socket reset, circuit breaker, giới hạn luồng retry) — những trạng thái không thuộc hợp đồng nghiệp vụ chuẩn mà provider test khó/không tái hiện.
+          - **Bắt buộc bổ sung contract testing khi:** Tích hợp giữa các microservice nội bộ do các team khác nhau phát triển và deploy độc lập, hợp đồng JSON/sự kiện phức tạp hay thay đổi, hoặc lỗi sai lệch schema sẽ gây gián đoạn nghiêm trọng ở môi trường staging/production.
+          - **Với API bên thứ ba không chạy được provider verification:** Kết hợp stubbing với bước đối chiếu OpenAPI schema + một bộ smoke test nhẹ định kỳ trên sandbox thật.
+
+          **3. Ví dụ minh họa:**
+          Phân vai rõ ràng trong pipeline kiểm thử cho luồng thanh toán:
+          - **Trong test của Consumer với WireMock:** Kiểm tra 12 nhánh gồm `200`, `429 + Retry-After`, `504` timeout, JSON hỏng, retry 3 lần và mở circuit breaker.
+          - **Trong hợp đồng Pact (Consumer-Driven Contract):** Chỉ định nghĩa các tương tác hợp đồng tối giản (request shape + `200`/`400`/`404` response schema cốt lõi) rồi phát hành Pact file lên Broker để pipeline của **Provider** tự chạy xác minh mỗi khi Provider thay đổi code.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy nhầm lẫn Pact mock server với công cụ test chaos/fault:** Đừng cố nhồi độ trễ, retry lặp 5 lần hay lỗi proxy vào contract test vì mục tiêu của contract test là xác minh tính tương thích cấu trúc hợp đồng, còn hành vi chống chịu lỗi là trách nhiệm của service stubbing.
+          - **Cảm giác an toàn giả điển hình:** Test suite xanh 100% nhờ WireMock trong nhiều tháng nhưng vừa lên staging là sập vì Provider đổi field `totalAmount` sang `amountCents`; câu trả lời phỏng vấn tốt luôn chỉ rõ contract test bị thiếu ở khâu nào.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đưa máy chủ stub vào Docker hoặc môi trường CI và kiểm soát địa chỉ kết nối của ứng dụng cần kiểm thử như thế nào?"
+        knowledge: "Triển khai stub server độc lập trong Docker/Testcontainers (như container WireMock/MockServer) cho kiểm thử hộp đen hoặc đa ngôn ngữ: gắn vào cùng mạng container hoặc truyền URL/port động qua biến môi trường và `@DynamicPropertySource`."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi cần kiểm thử hộp đen toàn container ứng dụng hoặc hệ thống đa ngôn ngữ trên CI, nên đóng gói stub server (như WireMock hoặc MockServer) thành một container độc lập qua **Testcontainers** hoặc Docker Compose mạng riêng. Tuyệt đối không hard-code `localhost:8080`, mà phải dùng **port động** và truyền địa chỉ kết nối thực tế (theo tên service nội mạng Docker hoặc `host:mappedPort`) vào ứng dụng qua biến môi trường hay `@DynamicPropertySource`.
+
+          **2. Hai mô hình kết nối phổ biến trên CI:**
+          - **Ứng dụng chạy trên host (JVM test) gọi tới Stub Container:** Khởi chạy `GenericContainer` / `WireMockContainer` trên một random host port (Testcontainers ánh xạ cổng `8080` trong container ra cổng ngẫu nhiên ngoài host), rồi bơm `http://" + wiremock.getHost() + ":" + wiremock.getMappedPort(8080)` thông qua `@DynamicPropertySource` hoặc biến môi trường trước khi khởi tạo app context.
+          - **Cả Ứng dụng và Stub đều chạy trong Docker Network (hộp đen hoàn toàn):** Gắn cả hai container vào cùng một `Network.newNetwork()`, đặt network alias cho stub (ví dụ `payment-stub`) và cấu hình ứng dụng gọi nội bộ `http://payment-stub:8080` qua mạng Docker, còn test runner trên host gọi Admin API của stub qua cổng đã map để nạp mapping và verify tương tác.
+
+          **3. Ví dụ minh họa:**
+          Triển khai WireMock trong Docker network bằng Testcontainers cho kiểm thử hộp đen:
+          ```java
+          static Network network = Network.newNetwork();
+
+          @Container
+          static GenericContainer<?> stubContainer = new GenericContainer<>("wiremock/wiremock:3.5.4")
+              .withNetwork(network)
+              .withNetworkAliases("payment-stub")
+              .withExposedPorts(8080)
+              .waitingFor(Wait.forHttp("/__admin/health").forStatusCode(200));
+
+          @Container
+          static GenericContainer<?> appContainer = new GenericContainer<>("my-org/order-service:test")
+              .withNetwork(network)
+              .dependsOn(stubContainer)
+              .withEnv("PAYMENT_API_BASE_URL", "http://payment-stub:8080")
+              .withExposedPorts(8080);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `localhost` bên trong container ứng dụng:** Nếu `appContainer` nhận biến môi trường `http://localhost:8080`, nó sẽ gọi vào chính container của mình chứ không gọi sang `stubContainer`; cần nắm vững sự khác biệt giữa địa chỉ nội mạng container (`payment-stub:8080`) và địa chỉ map ra host (`getHost():getMappedPort(8080)`).
+          - **Tránh xung đột port trên CI:** Luôn cấp phát port động cho cổng expose ra host để nhiều job CI hoặc test suite chạy song song trên cùng runner không bị lỗi `BindException: Address already in use`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi stub khởi động chậm trong CI, bạn sẽ thiết kế kiểm tra sẵn sàng và cơ chế chờ có giới hạn ra sao?"
+        knowledge: "Thiết lập readiness probe (`Wait.forHttp(\"/__admin/health\")` cho WireMock container hoặc `Wait.forListeningPort()`/`status` endpoint cho MockServer) với startup timeout hợp lý trước khi nạp bộ mapping và chạy test."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi chạy trên CI nhiều tải hoặc kéo container image chậm, bài test rất dễ fail sớm bằng `ConnectionRefusedException` nếu bắn request hoặc nạp mapping ngay khi container vừa được start. Cách chuẩn là cấu hình **readiness probe hướng HTTP/trạng thái** ngay ở bước khởi tạo (`Wait.forHttp("/__admin/health")` cho WireMock hoặc `Wait.forListeningPort()` / endpoint trạng thái cho MockServer) kèm **startup timeout có giới hạn rõ ràng**, chỉ mở cổng cho test và nạp stub sau khi probe báo sẵn sàng.
+
+          **2. Thiết kế chiến lược readiness probe đáng tin cậy:**
+          - **Ưu tiên HTTP readiness thay vì chỉ kiểm tra mở port:** Port TCP có thể được kernel/Docker proxy mở trước khi JVM của stub server nạp xong extension hoặc bộ mapping lớn; gọi thẳng `/__admin/health` (WireMock) hoặc `PUT /mockserver/status` giúp xác nhận tầng HTTP thực sự sẵn sàng nhận lệnh.
+          - **Giới hạn thời gian chờ có chủ đích (`withStartupTimeout`):** Đặt ngưỡng hợp lý theo môi trường CI (ví dụ 30–60 giây) để không fail oan khi runner bận, nhưng vẫn fail nhanh và rõ nguyên nhân nếu container crash vòng lặp thay vì treo hàng chục phút.
+          - **Thứ tự đồng bộ rõ ràng:** Phải đợi `stubContainer` chuyển sang trạng thái Ready hoàn toàn rồi mới thực hiện 2 việc: (1) đẩy mapping động qua Admin Client và (2) khởi chạy `appContainer` hoặc test case.
+
+          **3. Ví dụ minh họa:**
+          Cấu hình `Wait.forHttp` có giới hạn timeout và kiểm tra log container khi khởi động lỗi trong Testcontainers:
+          ```java
+          @Container
+          static GenericContainer<?> wiremock = new GenericContainer<>("wiremock/wiremock:3.5.4")
+              .withExposedPorts(8080)
+              .withClasspathResourceMapping("wiremock/mappings", "/home/wiremock/mappings", BindMode.READ_ONLY)
+              .waitingFor(Wait.forHttp("/__admin/health")
+                  .forStatusCode(200)
+                  .withStartupTimeout(Duration.ofSeconds(45)));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng `Thread.sleep(5000)` trước khi chạy test:** Ngủ cố định vừa lãng phí thời gian trên máy nhanh (container đã lên sau 600ms), vừa vẫn nổ lỗi trên runner CI chậm mất 7 giây khởi động.
+          - **Đọc container logs khi timeout:** Nếu `withStartupTimeout` hết hạn, luôn cấu hình log consumer hoặc in log stderr của stub container ra console CI để biết ngay nguyên nhân là lỗi JSON mapping hỏng cú pháp hay thiếu quyền mount file chứ không mất công đoán mò.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thu thập log và lịch sử tương tác của stub như thế nào để chẩn đoán bài kiểm thử thất bại trên CI?"
+        knowledge: "Tích hợp xuất nhật ký tương tác của stub khi test fail (bật `WireMockNotifier`/console log có chọn lọc hoặc ghi lại danh sách unmatched requests và serve events ra artifact CI sau khi che dữ liệu nhạy cảm)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trên CI không thể debug từng dòng nên mỗi khi bài kiểm thử thất bại, hệ thống phải tự động thu thập đầy đủ **nhật ký tương tác của stub** — đặc biệt là **unmatched requests**, **serve events** (request thực nhận và stub đã khớp) cùng log container — xuất ra artifact hoặc stdout có cấu trúc, nhưng phải qua bước **lọc và che dữ liệu nhạy cảm** trước khi lưu trữ.
+
+          **2. Cơ chế thu thập chẩn đoán hiệu quả và sạch sẽ:**
+          - **Chỉ dump chi tiết khi test thất bại (TestWatcher / Extension):** Bật toàn bộ verbose log cho mọi test pass sẽ làm tràn log CI; thay vào đó dùng JUnit `TestWatcher` hoặc `AfterTestExecutionCallback` chỉ in `findUnmatchedRequests()` và `getAllServeEvents()` khi test fail.
+          - **Truy vấn cụ thể unmatched diff:** WireMock/MockServer cung cấp sẵn thông tin request nào không khớp stub nào (và khớp gần nhất ở điểm nào: lệch query param, lệch header hay sai JSON field), giúp khoanh vùng lỗi chỉ trong vài giây.
+          - **Che giấu bí mật (sanitization):** Trước khi xuất `Authorization`, token, API key hoặc PII trong header/body ra artifact CI, phải mask các trường nhạy cảm (chỉ giữ tiền tố hoặc `[REDACTED]`).
+
+          **3. Ví dụ minh họa:**
+          Cài đặt JUnit 5 `TestWatcher` tự động xuất unmatched requests và serve events (có che header nhạy cảm) khi test thất bại:
+          ```java
+          class StubDiagnosticsExtension implements TestWatcher {
+              private final WireMockServer server;
+
+              StubDiagnosticsExtension(WireMockServer server) { this.server = server; }
+
+              @Override
+              public void testFailed(ExtensionContext ctx, Throwable cause) {
+                  var unmatched = server.findAllUnmatchedRequests();
+                  var events = server.getAllServeEvents();
+                  Path report = Path.of("build/test-results/stub-diag-" + ctx.getDisplayName() + ".txt");
+                  // Format unmatched + serveEvents sau khi mask header Authorization/Cookie
+                  writeSanitizedDiagnostics(report, unmatched, events);
+              }
+          }
+          ```
+          Sau đó pipeline CI upload thư mục `build/test-results/` làm artifact khi step test có lỗi (`if: failure()`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy xóa trắng stub quá sớm trước khi ghi log:** Nếu đặt `wireMock.resetAll()` trong `@AfterEach` chạy trước `TestWatcher.testFailed(...)`, toàn bộ lịch sử serve events và unmatched requests đã bị xóa sạch trước khi kịp xuất báo cáo chẩn đoán! Hãy đặt logic dump diagnostics ở `AfterTestExecutionCallback` chạy **trước** bước reset.
+          - **Cân bằng dung lượng log:** Tránh lưu body nhị phân lớn hoặc payload hàng megabyte vào console log CI; hãy xuất ra file artifact riêng và cắt gọn phần body quá dài.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi bài thử thành công với stub nhưng thất bại khi tích hợp dịch vụ thật, bạn sẽ xác định giả định mô phỏng sai ở đâu?"
+        knowledge: "Quy trình rà soát sai lệch giả định giữa stub và thực tế: đối chiếu từng lớp từ URL/method, header xác thực/`Content-Type`, tên và kiểu dữ liệu trường JSON (nullability, enum, định dạng ngày), mã trạng thái lỗi thực tế đến hành vi timeout/TLS."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi test xanh với stub nhưng gãy khi tích hợp dịch vụ thật, nguyên nhân cốt lõi luôn là **khoảng cách giả định (assumption gap)** giữa những gì stub mô phỏng và hành vi thực tế của provider. Cần rà soát có hệ thống theo **từng lớp từ ngoài vào trong** — từ URL/method, cơ chế xác thực và header giao thức, cấu trúc/kiểu dữ liệu payload JSON, hành vi mã lỗi thật cho tới tầng TLS/timeout — bằng cách đối chiếu bản ghi request/response thực tế (ở sandbox hoặc WireMock proxy/record) với định nghĩa stub hiện tại.
+
+          **2. Quy trình rà soát sai lệch theo 5 lớp:**
+          - **Lớp 1 - Định tuyến & Giao thức HTTP:** Kiểm tra base path (có thiếu version `/v1` hoặc trailing slash không), HTTP method, encoding query param và `Content-Type`/`Accept` (nhiều provider thật trả `415` nếu thiếu `charset` hoặc gửi sai header).
+          - **Lớp 2 - Xác thực & Chữ ký:** Kiểm tra định dạng token, tên header (`X-Api-Key` vs `Authorization`), múi giờ/chuẩn tính chữ ký HMAC hay cơ chế cấp lại token khi hết hạn.
+          - **Lớp 3 - Schema & Kiểu dữ liệu JSON:** Đối chiếu `nullability` (trường có thể `null` hoặc vắng mặt thay vì luôn có), kiểu dữ liệu (`"100.50"` chuỗi vs `100.5` số), tên enum phân biệt hoa/thường và định dạng ngày giờ (có offset `+07:00` hay mili-giây hay không).
+          - **Lớp 4 - Ngữ nghĩa lỗi & Phân trang thật:** Provider thật có thể trả `200` kèm mảng rỗng hoặc `404` khi không tìm thấy, trả `429` theo sliding window khác dự kiến, hoặc thay đổi cấu trúc body lỗi giữa `400` và `500`.
+          - **Lớp 5 - TLS, Redirect & Timeout:** Dịch vụ thật có thể trả `301`/`302` redirect, dùng chứng chỉ CA riêng, hoặc thời gian xử lý thực tế vượt read timeout quá ngắn mà stub mặc định (trả về trong 5ms) không làm lộ ra.
+
+          **3. Ví dụ minh họa:**
+          Sử dụng chính WireMock ở chế độ **Proxy & Record tạm thời** tới môi trường sandbox để bắt cặp request/response thật và so sánh diff với stub cũ:
+          ```text
+          Giả định trong Stub:  { "settledAt": "2026-05-01T10:00:00Z", "fee": 2500 }
+          Phản hồi thật sandbox: { "settledAt": "2026-05-01T10:00:00+0000", "fee": "2500.00", "note": null }
+          -> Lộ 3 sai lệch: format offset (+0000 không có dấu ':'), fee là String thập phân, note trả null.
+          ```
+          Sau khi phát hiện, cập nhật ngay fixture stub + bổ sung test hồi quy cho biến thể dữ liệu thật này.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy sửa code ứng dụng qua loa rồi bỏ qua stub:** Nếu chỉ sửa ứng dụng cho chạy được với sandbox mà giữ nguyên stub cũ sai lệch, bộ test CI tiếp tục xác nhận sai quy chuẩn và lỗi rất dễ tái phát khi refactor sau này.
+          - **Kiểm tra giả định ẩn về độ trễ:** Đừng quên các lỗi timeout hoặc rate-limit chỉ xảy ra dưới độ trễ/tải thật của provider mà stub tức thì không phơi bày.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ đánh giá bộ service stubbing theo độ bao phủ kịch bản lỗi, tính tái lập và chi phí bảo trì như thế nào?"
+        knowledge: "Bộ tiêu chí đánh giá chất lượng suite stubbing: mức bao phủ các trạng thái lỗi và biên mạng trọng yếu (timeout, `429`, `5xx`, fault), tính tái lập ổn định khi chạy song song trong CI, mức tách biệt khỏi chi tiết triển khai dễ vỡ và độ gắn kết với hợp đồng thật."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một bộ service stubbing chất lượng cao không đo bằng số lượng stub file hay 100% happy-path pass, mà được đánh giá theo **4 trụ cột**: (1) **độ bao phủ kịch bản lỗi và biên mạng trọng yếu**, (2) **tính tái lập và cô lập khi chạy song song trên CI**, (3) **chi phí bảo trì (tính tách biệt khỏi chi tiết nội bộ dễ vỡ)**, và (4) **độ gắn kết chống trôi lệch với hợp đồng thật**.
+
+          **2. Bốn tiêu chí đánh giá cụ thể:**
+          - **Độ bao phủ kịch bản lỗi & biên vận hành:** Bộ suite có kiểm chứng đầy đủ timeout (`connect`/`read`), `429` kèm `Retry-After`, `5xx` phục hồi sau retry, `502` HTML/body rỗng làm hỏng parser và lỗi TCP/TLS thay vì chỉ kiểm thử `200 OK` và `400` đơn giản?
+          - **Tính tái lập & cô lập song song:** Chạy lại 50 lần trên CI hoặc chạy song song nhiều class test có bao giờ gặp flaky do xung đột port cứng, rò rỉ mapping giữa các test, phụ thuộc đồng hồ hệ thống hay `Thread.sleep`?
+          - **Chi phí bảo trì & độ bền matcher:** Stub có quá nhạy (khớp cứng cả body JSON 50 trường không liên quan hoặc thứ tự mảng ngẫu nhiên) khiến mỗi lần thêm một trường vô hại là hàng loạt test gãy, hay chỉ ràng buộc chặt phần hợp đồng thực sự quan trọng qua builder/helper tái sử dụng?
+          - **Độ trung thực với hợp đồng thật:** Các fixture stub có được đối chiếu định kỳ với OpenAPI/JSON Schema hoặc gắn kèm contract test (Pact/SCC) để bảo đảm không tự tạo "hệ sinh thái giả" tách rời thực tế?
+
+          **3. Ví dụ minh họa:**
+          Bảng kiểm (rubric) rà soát nhanh khi review PR thêm hoặc sửa suite service stubbing:
+          - *Bao phủ lỗi:* Có test timeout + `502` HTML/empty body + `429` retry cho client mới chưa?
+          - *Cô lập:* Đã dùng dynamic port, `reset()` giữa các test và `Awaitility` thay `Thread.sleep` chưa?
+          - *Bảo trì:* Đã tách matcher/JSON fixture dùng chung qua helper/DSL thay vì copy-paste chuỗi JSON dài vào 10 file test chưa?
+          - *Chống trôi lệch:* Response mẫu trong stub đã khớp OpenAPI/contract schema hiện hành chưa?
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy chạy theo độ phủ dòng code (line coverage) thuần túy:** Có thể đạt 90% coverage chỉ bằng stub trả `200` và 1 nhánh `500` đơn giản, nhưng vẫn bỏ sót hoàn toàn các đường dẫn nguy hiểm ở production như fallback khi hết timeout hoặc rò rỉ kết nối lúc `MALFORMED_RESPONSE_CHUNK`.
+          - **Dấu hiệu chi phí bảo trì báo động:** Khi lập trình viên ngại sửa một trường nhỏ ở API client vì phải sửa tay hàng chục file JSON mapping cồng kềnh, đó là tín hiệu cần tái cấu trúc sang helper/builder theo kịch bản và nới lỏng matcher cho các trường không thiết yếu.
+        readmeRelated: {anchorList: []}

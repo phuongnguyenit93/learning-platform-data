@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: 'TestContext Framework, SpringExtension và Cấu hình môi trường'
+    questions:
+      - index: 0
+        question: 'Trong JUnit Jupiter, annotation nào kết nối test class với Spring TestContext Framework?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@ContextConfiguration` thay thế extension Jupiter'
+            explanation: 'Sai vì `@ContextConfiguration` chỉ khai báo lớp cấu hình/tài nguyên để tạo `ApplicationContext`; nếu thiếu `SpringExtension`, JUnit Jupiter không kích hoạt Spring TestContext Framework.'
+          - id: B
+            answer: '`@ExtendWith(SpringExtension.class)` cho JUnit Jupiter'
+            explanation: 'Đúng vì `SpringExtension` triển khai các extension callback của JUnit Jupiter (JUnit 5), gắn vòng đời test với `TestContextManager` để tạo/tái sử dụng `ApplicationContext` và inject bean vào test.'
+          - id: C
+            answer: '`@TestPropertySource` đăng ký extension Jupiter'
+            explanation: 'Sai vì `@TestPropertySource` chỉ bổ sung file hoặc cặp key-value property vào `Environment` của test chứ không đăng ký JUnit extension.'
+          - id: D
+            answer: '`@RunWith(SpringRunner.class)` kích hoạt Jupiter'
+            explanation: 'Sai vì `@RunWith(SpringRunner.class)` thuộc mô hình runner của JUnit 4, không phải cơ chế extension của JUnit Jupiter (JUnit 5).'
+        correctAnswerId: B
+      - index: 1
+        question: '`@SpringJUnitConfig(TestConfig.class)` kết hợp những cấu hình nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@WebAppConfiguration` kết hợp với `@ActiveProfiles`'
+            explanation: 'Sai vì `@SpringJUnitConfig` không tự kích hoạt `@WebAppConfiguration` (đó là `@SpringJUnitWebConfig`) hay `@ActiveProfiles`.'
+          - id: B
+            answer: '`@Sql` và `@TestPropertySource` cho test class'
+            explanation: 'Sai vì `@SpringJUnitConfig` chỉ nạp context và đăng ký extension chứ không chạy script SQL hay nạp property file.'
+          - id: C
+            answer: '`SpringExtension` cùng với `@ContextConfiguration`'
+            explanation: 'Đúng vì `@SpringJUnitConfig` là composed annotation gộp `@ExtendWith(SpringExtension.class)` và `@ContextConfiguration`, cho phép truyền `classes` (như `TestConfig.class`) ngắn gọn trong JUnit 5.'
+          - id: D
+            answer: '`@DirtiesContext` và `@Transactional` cho test'
+            explanation: 'Sai vì `@SpringJUnitConfig` không đánh dấu dirty context và cũng không bọc transaction cho test.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Muốn tải `AppTestConfig` làm nguồn cấu hình context của integration test, dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@DirtiesContext(classes = AppTestConfig.class)`'
+            explanation: 'Sai vì `@DirtiesContext` chỉ định đánh dấu xóa context khỏi cache sau test và không có thuộc tính `classes`.'
+          - id: B
+            answer: '`@ContextConfiguration(classes = AppTestConfig.class)`'
+            explanation: 'Đúng vì `@ContextConfiguration(classes = AppTestConfig.class)` chỉ định chính xác các lớp `@Configuration`/component mà TestContext dùng để dựng `ApplicationContext`.'
+          - id: C
+            answer: '`@TestPropertySource(classes = AppTestConfig.class)`'
+            explanation: 'Sai vì `@TestPropertySource` dùng `locations` hoặc `properties` để nạp cấu hình property chứ không nhận `classes` cấu hình bean.'
+          - id: D
+            answer: '`@ActiveProfiles(classes = AppTestConfig.class)`'
+            explanation: 'Sai vì `@ActiveProfiles` nhận danh sách tên profile hoạt động (`value`/`profiles`), không nạp class cấu hình context.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Khi `SpringExtension` quản lý test, cách nhận bean `OrderService` từ context là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@Value` trên field để quét component của test'
+            explanation: 'Sai vì `@Value` dùng để tiêm giá trị property hoặc biểu thức SpEL, không dùng để autowire bean `OrderService` thông thường hay quét component.'
+          - id: B
+            answer: '`@TestPropertySource` trên field để lấy bean'
+            explanation: 'Sai vì `@TestPropertySource` là annotation cấp class để nạp property vào `Environment` chứ không gắn lên field để inject bean.'
+          - id: C
+            answer: '`@Mock` trên field để lấy Spring bean thực'
+            explanation: 'Sai vì `@Mock` của Mockito tạo một mock object giả lập độc lập trong test chứ không lấy bean thực từ Spring `ApplicationContext`.'
+          - id: D
+            answer: '`@Autowired` trên field để nhận bean từ context'
+            explanation: 'Đúng vì `DependencyInjectionTestExecutionListener` (được `SpringExtension` kích hoạt) thực hiện tiêm các bean từ `ApplicationContext` vào field hoặc constructor/method tham số có `@Autowired` của test.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Muốn chạy integration test với các bean `@Profile("test")`, dùng annotation nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@ActiveProfiles("test")` kích hoạt profile test'
+            explanation: 'Đúng vì `@ActiveProfiles("test")` thiết lập active profile `test` trong `Environment` của `ApplicationContext` kiểm thử, nhờ đó các bean đánh dấu `@Profile("test")` được đăng ký.'
+          - id: B
+            answer: '`@TestPropertySource("test")` kích hoạt profile test'
+            explanation: 'Sai vì `@TestPropertySource("test")` hiểu `"test"` là đường dẫn tài nguyên property file chứ không kích hoạt Spring profile.'
+          - id: C
+            answer: '`@ContextHierarchy("test")` kích hoạt profile test'
+            explanation: 'Sai vì `@ContextHierarchy` dùng để khai báo cây context cha–con bằng các `@ContextConfiguration`, không kích hoạt profile.'
+          - id: D
+            answer: '`@DirtiesContext("test")` kích hoạt profile test'
+            explanation: 'Sai vì `@DirtiesContext` điều khiển việc loại bỏ context khỏi cache chứ không bật profile.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Muốn ghi đè property `feature.enabled` cho test bằng giá trị cố định, nên dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@DirtiesContext(properties = "feature.enabled=true")`'
+            explanation: 'Sai vì `@DirtiesContext` không có thuộc tính `properties` và không dùng để ghi đè cấu hình `Environment`.'
+          - id: B
+            answer: '`@TestPropertySource(properties = "feature.enabled=true")`'
+            explanation: 'Đúng vì `@TestPropertySource(properties = ...)` chèn các cặp key-value nội tuyến ở mức ưu tiên cao vào `Environment` của test context, ghi đè giá trị mặc định trong file cấu hình.'
+          - id: C
+            answer: '`@ActiveProfiles(properties = "feature.enabled=true")`'
+            explanation: 'Sai vì `@ActiveProfiles` chỉ khai báo tên các profile đang bật chứ không nhận danh sách property.'
+          - id: D
+            answer: '`@Sql(properties = "feature.enabled=true")`'
+            explanation: 'Sai vì `@Sql` chỉ định câu lệnh/tệp SQL thực thi trên `DataSource`, không cấu hình property của Spring `Environment`.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Với URL database do Testcontainers cấp sau khi khởi chạy, cách cấp property động nào hợp lý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Method static `@DynamicPropertySource` với `DynamicPropertyRegistry`'
+            explanation: 'Đúng vì phương thức `static` gắn `@DynamicPropertySource` nhận `DynamicPropertyRegistry` chạy sau khi container đã khởi động và biết cổng động, cho phép đăng ký `spring.datasource.url` trước khi `ApplicationContext` được khởi tạo.'
+          - id: B
+            answer: 'Method static `@ActiveProfiles` với `DynamicPropertyRegistry`'
+            explanation: 'Sai vì `@ActiveProfiles` là annotation cấp class để bật profile, không gắn lên method nhận `DynamicPropertyRegistry`.'
+          - id: C
+            answer: 'Method static `@BeforeTransaction` với `DynamicPropertyRegistry`'
+            explanation: 'Sai vì `@BeforeTransaction` chạy ngay trước transaction của từng test method sau khi `ApplicationContext` (và `DataSource`) đã được dựng xong, quá muộn để cấp JDBC URL.'
+          - id: D
+            answer: 'Method static `@TestPropertySource` với `DynamicPropertyRegistry`'
+            explanation: 'Sai vì `@TestPropertySource` chỉ nhận giá trị tĩnh lúc biên dịch trên annotation, không gắn lên method nhận `DynamicPropertyRegistry` để đọc cổng động lúc runtime.'
+        correctAnswerId: A
+  - groupID: 2
+    groupName: 'Context Caching, Vòng đời Context và Context Hierarchy'
+    questions:
+      - index: 0
+        question: 'Spring TestContext có thể dùng lại ApplicationContext giữa hai test class trong trường hợp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tên method test của hai class đều giống nhau'
+            explanation: 'Sai vì khóa cache của `ContextCache` dựa trên cấu hình dựng context (`MergedContextConfiguration`), không dựa vào tên của các method test.'
+          - id: B
+            answer: 'Hai class có cùng số lượng lời gọi tới repository'
+            explanation: 'Sai vì số lượng lời gọi tới repository lúc chạy test không liên quan gì đến việc tái sử dụng `ApplicationContext`.'
+          - id: C
+            answer: 'JUnit tái sử dụng cùng một instance test object'
+            explanation: 'Sai vì mặc định JUnit tạo instance test mới cho mỗi test method (`PER_METHOD`), nhưng Spring vẫn tái sử dụng `ApplicationContext` nếu cấu hình giống nhau.'
+          - id: D
+            answer: 'Hai test có khóa cấu hình context cache tương đương'
+            explanation: 'Đúng vì TestContext Framework tạo `MergedContextConfiguration` từ `classes`/`locations`, `activeProfiles`, `propertySources`, `contextCustomizers` (bao gồm mock/bean override), `parent`, v.v.; nếu khóa tương đương nhau thì `ApplicationContext` được dùng lại từ cache.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Khi test class thay đổi bean singleton khiến context không còn dùng được, annotation nào đánh dấu cần loại cache?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@SqlConfig` dùng để loại context khỏi cache'
+            explanation: 'Sai vì `@SqlConfig` chỉ cấu hình cách chạy script SQL (encoding, separator, transactionMode) chứ không loại bỏ `ApplicationContext` khỏi cache.'
+          - id: B
+            answer: '`@DirtiesContext` dùng để loại context khỏi cache'
+            explanation: 'Đúng vì `@DirtiesContext` báo cho `DirtiesContextTestExecutionListener` đóng `ApplicationContext` và xóa nó khỏi `ContextCache` theo chế độ đã chọn (`AFTER_CLASS`, `AFTER_METHOD`, v.v.).'
+          - id: C
+            answer: '`@ActiveProfiles` dùng để loại context khỏi cache'
+            explanation: 'Sai vì `@ActiveProfiles` chỉ chọn profile hoạt động; nó làm thay đổi khóa cache chứ không đánh dấu hủy context sau khi làm bẩn trạng thái.'
+          - id: D
+            answer: '`@TestPropertySource` dùng để loại context khỏi cache'
+            explanation: 'Sai vì `@TestPropertySource` bổ sung thuộc tính môi trường chứ không đóng hay dọn context bẩn.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Vì sao tránh gắn `@DirtiesContext` cho mọi test method khi context vẫn sạch?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'MockMvc mất khả năng xác minh HTTP response'
+            explanation: 'Sai vì `MockMvc` vẫn kiểm tra HTTP response bình thường sau khi context được dựng lại.'
+          - id: B
+            answer: 'Tạo lại ApplicationContext làm test chạy chậm'
+            explanation: 'Đúng vì vô hiệu hóa context cache sau mỗi method buộc Spring đóng rồi khởi tạo lại toàn bộ bean, connection pool, JPA/Hibernate và web context liên tục, làm thời gian chạy test suite tăng vọt.'
+          - id: C
+            answer: 'Repository không nhận transaction do hết cache'
+            explanation: 'Sai vì `ContextCache` lưu trữ `ApplicationContext`, không phải cơ chế bật/tắt transaction cho repository.'
+          - id: D
+            answer: 'TestContext bỏ qua profile đã được kích hoạt'
+            explanation: 'Sai vì khi tạo lại context, TestContext vẫn áp dụng đầy đủ `@ActiveProfiles` như cấu hình ban đầu.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Muốn thêm hook trước/sau execution test vào Spring TestContext, extension point nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `HandlerInterceptor` cho vòng đời test'
+            explanation: 'Sai vì `HandlerInterceptor` thuộc Spring MVC để chặn xử lý HTTP request tới controller, không phải hook vòng đời của TestContext.'
+          - id: B
+            answer: 'Dùng `BeanFactoryPostProcessor` cho mỗi assertion'
+            explanation: 'Sai vì `BeanFactoryPostProcessor` chạy một lần lúc khởi tạo `BeanFactory` của container chứ không chạy quanh mỗi test method.'
+          - id: C
+            answer: 'Dùng `ApplicationListener` bao mỗi JUnit test'
+            explanation: 'Sai vì `ApplicationListener` lắng nghe sự kiện của `ApplicationContext` chứ không phải SPI vòng đời `beforeTestMethod`/`afterTestMethod` chuẩn của TestContext (dù Spring có phát event test nhưng `TestExecutionListener` mới là extension point chính).'
+          - id: D
+            answer: 'Dùng `TestExecutionListener` nhận lifecycle callbacks'
+            explanation: 'Đúng vì `TestExecutionListener` (đăng ký qua `@TestExecutionListeners` hoặc `spring.factories`) cung cấp các callback `beforeTestClass`, `prepareTestInstance`, `beforeTestMethod`, `afterTestMethod`, `afterTestClass` với `TestContext`.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khi cần quan hệ context cha–con trong một test integration, annotation nào mô tả hierarchy?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@ActiveProfiles` thiết lập các tầng ApplicationContext'
+            explanation: 'Sai vì `@ActiveProfiles` chỉ chọn các profile hoạt động chứ không định nghĩa phân cấp context cha–con.'
+          - id: B
+            answer: '`@ContextHierarchy` khai báo parent/child context'
+            explanation: 'Đúng vì `@ContextHierarchy({@ContextConfiguration(...), @ContextConfiguration(...)})` cho phép khai báo nhiều tầng `@ContextConfiguration` xếp từ parent tới child (và giữ context cha tái sử dụng giữa các test con).'
+          - id: C
+            answer: '`@ContextConfiguration` tự suy ra parent test context'
+            explanation: 'Sai vì một `@ContextConfiguration` đơn lẻ không tự tạo phân cấp cha–con trừ khi đặt trong `@ContextHierarchy` hoặc kế thừa lớp test cha có sẵn cấu hình.'
+          - id: D
+            answer: '`@WebAppConfiguration` tạo các tầng parent context'
+            explanation: 'Sai vì `@WebAppConfiguration` chỉ chuyển context hiện tại thành `WebApplicationContext`, không tự chia thành hierarchy cha–con.'
+        correctAnswerId: B
+  - groupID: 3
+    groupName: 'Kiểm thử tầng dữ liệu và Giao dịch kiểm thử'
+    questions:
+      - index: 0
+        question: 'Muốn chạy `schema.sql` trước mỗi test method, annotation nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@TestPropertySource(scripts = "classpath:schema.sql")`'
+            explanation: 'Sai vì `@TestPropertySource` chỉ nạp file `.properties` vào `Environment` và không có thuộc tính `scripts` để chạy SQL.'
+          - id: B
+            answer: '`@DirtiesContext(scripts = "classpath:schema.sql")`'
+            explanation: 'Sai vì `@DirtiesContext` quản lý việc làm sạch context cache và không hỗ trợ thuộc tính `scripts`.'
+          - id: C
+            answer: '`@Sql(scripts = "classpath:schema.sql")`'
+            explanation: 'Đúng vì `SqlScriptsTestExecutionListener` thực thi các tệp SQL hoặc câu lệnh nội tuyến trong `@Sql` (mặc định ở pha `BEFORE_TEST_METHOD`) trên `DataSource` của test context.'
+          - id: D
+            answer: '`@Import(scripts = "classpath:schema.sql")`'
+            explanation: 'Sai vì `@Import` dùng để nạp thêm các Java class cấu hình/component vào `ApplicationContext`, không chạy file SQL.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Nếu dữ liệu SQL setup phải commit độc lập với rollback của transaction test, chọn cấu hình nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@SqlConfig(transactionMode = DEFAULT)` tách transaction'
+            explanation: 'Sai vì `TransactionMode.DEFAULT` tham gia vào transaction hiện tại của test nếu có, nên dữ liệu setup sẽ bị rollback theo transaction của test.'
+          - id: B
+            answer: '`@Rollback(false)` trên script chạy riêng trong SQL tx'
+            explanation: 'Sai vì `@Rollback(false)` chỉ định giữ lại toàn bộ transaction của chính test method (không đặt lên script) và không tách riêng transaction cho `@Sql`.'
+          - id: C
+            answer: '`@Commit` trên method làm SQL scripts commit độc lập'
+            explanation: 'Sai vì `@Commit` khiến cả phần thay đổi của test method lẫn SQL script đều commit chung một transaction chứ không tách độc lập.'
+          - id: D
+            answer: '`@SqlConfig(transactionMode = ISOLATED)` tạo transaction riêng'
+            explanation: 'Đúng vì `TransactionMode.ISOLATED` buộc `SqlScriptsTestExecutionListener` chạy các script `@Sql` trong một transaction mới tách biệt và commit ngay lập tức trước khi transaction của test method bắt đầu hoặc rollback.'
+        correctAnswerId: D
+      - index: 2
+        question: 'Với Spring TestContext hỗ trợ transaction, test method `@Transactional` mặc định kết thúc thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Transaction được lưu lại để test method tiếp theo dùng'
+            explanation: 'Sai vì mỗi test method có ranh giới transaction riêng biệt và được kết thúc ngay sau khi method chạy xong.'
+          - id: B
+            answer: 'Transaction do test quản lý được commit sau assertion'
+            explanation: 'Sai vì mặc định `@Rollback` là `true` trên test `@Transactional` để tránh làm bẩn cơ sở dữ liệu dùng chung giữa các test.'
+          - id: C
+            answer: 'Test-managed transaction rollback khi test kết thúc'
+            explanation: 'Đúng vì `TransactionalTestExecutionListener` mặc định đánh dấu rollback tự động khi test method `@Transactional` hoàn tất (trừ khi có `@Commit` hoặc `@Rollback(false)`).'
+          - id: D
+            answer: 'Transaction được đóng trước khi method test chạy'
+            explanation: 'Sai vì transaction phải duy trì mở suốt quá trình chạy test method (và `@BeforeEach`/`@AfterEach`) rồi mới rollback ở cuối.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Để transaction test được commit thay vì rollback mặc định, annotation nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@ActiveProfiles` trên method/class yêu cầu commit'
+            explanation: 'Sai vì `@ActiveProfiles` chỉ chọn profile cấu hình Spring, không ảnh hưởng tới hành vi commit/rollback.'
+          - id: B
+            answer: '`@WebAppConfiguration` trên method/class yêu cầu commit'
+            explanation: 'Sai vì `@WebAppConfiguration` chỉ định tạo `WebApplicationContext`, không điều khiển transaction.'
+          - id: C
+            answer: '`@Commit` trên method/class yêu cầu commit'
+            explanation: 'Đúng vì `@Commit` (tương đương `@Rollback(false)`) báo cho `TransactionalTestExecutionListener` thực hiện commit thay vì rollback khi test method `@Transactional` kết thúc.'
+          - id: D
+            answer: '`@DirtiesContext` trên method/class yêu cầu commit'
+            explanation: 'Sai vì `@DirtiesContext` chỉ loại `ApplicationContext` khỏi cache chứ không thay đổi chế độ rollback của transaction.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Đang trong transactional test, thao tác nào cho phép kết thúc transaction với commit theo chương trình?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`TestTransaction.flagForRollback(); TestTransaction.end();`'
+            explanation: 'Sai vì `flagForRollback()` đánh dấu hủy giao dịch trước khi `end()`, dẫn tới rollback thay vì commit.'
+          - id: B
+            answer: '`TestTransaction.start(); TestTransaction.flagForRollback();`'
+            explanation: 'Sai vì `start()` dùng để mở transaction mới khi hiện chưa có transaction, còn `flagForRollback()` chỉ đặt cờ rollback chứ chưa kết thúc transaction.'
+          - id: C
+            answer: '`TestTransaction.isActive(); TestTransaction.start();`'
+            explanation: 'Sai vì `isActive()` chỉ kiểm tra trạng thái đang hoạt động và không đóng/commit transaction hiện tại.'
+          - id: D
+            answer: '`TestTransaction.flagForCommit(); TestTransaction.end();`'
+            explanation: 'Đúng vì `TestTransaction.flagForCommit()` đặt cờ commit cho test-managed transaction hiện tại và `TestTransaction.end()` lập tức kết thúc (commit) transaction đó ngay giữa thân hàm test.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Method mang `@BeforeTransaction` trong transactional integration test được gọi khi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trong transaction do `@Sql` thiết lập cho test'
+            explanation: 'Sai vì `@BeforeTransaction` chạy ngoài ranh giới transaction do `TransactionalTestExecutionListener` quản lý.'
+          - id: B
+            answer: 'Trong transaction của `@BeforeEach` trước các assert'
+            explanation: 'Sai vì `@BeforeEach` chạy bên trong test-managed transaction, còn `@BeforeTransaction` chạy trước khi transaction đó được mở.'
+          - id: C
+            answer: 'Sau khi transaction test đã commit hoặc rollback'
+            explanation: 'Sai vì hàm chạy sau khi transaction kết thúc là `@AfterTransaction`, không phải `@BeforeTransaction`.'
+          - id: D
+            answer: 'Trước khi transaction của test được bắt đầu'
+            explanation: 'Đúng vì `TransactionalTestExecutionListener` gọi các method gắn `@BeforeTransaction` trước khi bắt đầu transaction cho test method `@Transactional` (thích hợp để chuẩn bị dữ liệu ngoài transaction hoặc kiểm tra trạng thái nền).'
+        correctAnswerId: D
+      - index: 6
+        question: 'Với `@Transactional` test chạy qua SpringExtension, callback JUnit `@BeforeEach` thường ở đâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chạy trong test-managed transaction cùng test method'
+            explanation: 'Đúng vì `TransactionalTestExecutionListener.beforeTestMethod` mở transaction trước khi JUnit thực thi `@BeforeEach`, nên mọi thao tác DB trong `@BeforeEach` cùng nằm trong test-managed transaction và sẽ rollback chung sau test.'
+          - id: B
+            answer: 'Chạy ngoài transaction như `@BeforeTransaction`'
+            explanation: 'Sai vì `@BeforeTransaction` mới chạy ngoài transaction; `@BeforeEach` chạy bên trong transaction do Spring mở.'
+          - id: C
+            answer: 'Được chạy trong transaction do listener tự commit'
+            explanation: 'Sai vì dữ liệu trong `@BeforeEach` gắn chung vào test-managed transaction và mặc định được rollback khi kết thúc test chứ không tự commit.'
+          - id: D
+            answer: 'Nằm sau transaction test đã rollback xong'
+            explanation: 'Sai vì `@BeforeEach` chạy trước thân test method và trước pha kết thúc/rollback transaction.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Khi service mở transaction `REQUIRES_NEW` và commit trong transactional test, điều gì cần chú ý?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Commit `REQUIRES_NEW` không bị rollback của test hoàn tác'
+            explanation: 'Đúng vì `Propagation.REQUIRES_NEW` tạm treo transaction ngoài của test để mở một transaction vật lý độc lập; khi transaction con đó commit xuống DB thì rollback cuối test của transaction cha không thể hoàn tác nó, dễ gây rò rỉ dữ liệu sang test sau.'
+          - id: B
+            answer: 'Rollback test sẽ hoàn tác cả transaction mới đã commit'
+            explanation: 'Sai vì một transaction vật lý riêng đã commit xuống database thì transaction bên ngoài không thể rollback lại được.'
+          - id: C
+            answer: '`REQUIRES_NEW` tái sử dụng cùng transaction của test'
+            explanation: 'Sai vì tái sử dụng transaction hiện có là hành vi của `REQUIRED`, còn `REQUIRES_NEW` luôn tạo transaction độc lập mới.'
+          - id: D
+            answer: 'Commit transaction mới chỉ xảy ra sau khi test teardown'
+            explanation: 'Sai vì transaction `REQUIRES_NEW` thực hiện commit ngay khi phương thức service mang `REQUIRES_NEW` kết thúc.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Muốn một test method không chạy trong test-managed transaction, cấu hình nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@Transactional(propagation = MANDATORY)` trên method'
+            explanation: 'Sai vì `MANDATORY` yêu cầu bắt buộc phải có transaction đang mở (nếu không sẽ ném ngoại lệ), không tắt test-managed transaction.'
+          - id: B
+            answer: '`@Transactional(propagation = REQUIRED)` trên method'
+            explanation: 'Sai vì `REQUIRED` là mặc định, luôn mở test-managed transaction cho method đó.'
+          - id: C
+            answer: '`@Transactional(propagation = REQUIRES_NEW)` trên method'
+            explanation: 'Sai vì `REQUIRES_NEW` vẫn khiến Spring mở một transaction mới cho test method chứ không chạy phi giao dịch.'
+          - id: D
+            answer: '`@Transactional(propagation = NOT_SUPPORTED)` trên method'
+            explanation: 'Đúng vì gắn `@Transactional(propagation = Propagation.NOT_SUPPORTED)` (hoặc `NEVER`) lên test method báo cho `TransactionalTestExecutionListener` không bắt đầu test-managed transaction cho riêng method đó, ngay cả khi class cha có `@Transactional`.'
+        correctAnswerId: D
+      - index: 9
+        question: 'Vì sao Testcontainers dùng đúng engine DB production có giá trị trong integration test?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kiểm SQL dialect và constraint trên engine DB thực'
+            explanation: 'Đúng vì chạy trực tiếp trên container PostgreSQL/MySQL/Oracle thật giúp phát hiện chính xác lỗi SQL đặc thù (JSONB, CTE, sequence, index, constraint, migration Flyway/Liquibase) mà H2 in-memory thường giả lập sai hoặc bỏ qua.'
+          - id: B
+            answer: 'Kiểm controller bằng mock response mà không nạp schema'
+            explanation: 'Sai vì Testcontainers dựng database thật để kiểm thử tầng dữ liệu và tích hợp đầy đủ kèm schema, không dùng để mock controller.'
+          - id: C
+            answer: 'Thay entity mapping để không mở connection pool'
+            explanation: 'Sai vì ứng dụng test vẫn dùng entity mapping và connection pool (như HikariCP) kết nối tới DB container.'
+          - id: D
+            answer: 'Tách JDBC query khỏi DB nên không cần migrations'
+            explanation: 'Sai vì Testcontainers thực thi query trực tiếp trên DB thật nên càng giúp kiểm chứng chính xác các script migration.'
+        correctAnswerId: A
+  - groupID: 4
+    groupName: 'Thay thế Bean và Quản lý trạng thái Context'
+    questions:
+      - index: 0
+        question: 'Spring Framework 6.2+ hỗ trợ annotation nào thay một bean bằng Mockito mock trong test context?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@MockitoBean` ghi đè bean bằng Mockito mock'
+            explanation: 'Đúng vì từ Spring Framework 6.2, `@MockitoBean` (thay thế `@MockBean` cũ của Spring Boot) được tích hợp trực tiếp vào `spring-test` để đăng ký hoặc thay thế bean trong `ApplicationContext` bằng một Mockito mock.'
+          - id: B
+            answer: '`@MockitoSpyBean` bọc bean hiện hữu thành spy'
+            explanation: 'Sai vì `@MockitoSpyBean` bọc một bean thật sẵn có thành Mockito spy để gọi code thật mặc định, không thay hẳn bằng mock trống.'
+          - id: C
+            answer: '`@TestBean` gắn bean factory theo cấu hình riêng'
+            explanation: 'Sai vì `@TestBean` dùng một static factory method tự viết để cung cấp bean thay thế chứ không tự tạo Mockito mock.'
+          - id: D
+            answer: '`@DirtiesContext` đánh dấu context cần được tạo lại'
+            explanation: 'Sai vì `@DirtiesContext` chỉ loại bỏ context khỏi cache sau test chứ không thay thế bean bằng Mockito mock.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi muốn theo dõi lời gọi nhưng vẫn chạy logic của bean thực, dùng annotation nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@Autowired` inject bean thực vào field của test'
+            explanation: 'Sai vì `@Autowired` chỉ tiêm bean thực thông thường mà không gắn Mockito spy để xác minh (`verify`) hay stub cục bộ.'
+          - id: B
+            answer: '`@MockitoSpyBean` dùng spy bọc bean thực'
+            explanation: 'Đúng vì `@MockitoSpyBean` (Spring Framework 6.2+) bọc bean thực trong `ApplicationContext` bằng Mockito spy, cho phép chạy logic thật mặc định đồng thời hỗ trợ `verify(...)` hoặc `doReturn(...)` trên từng method.'
+          - id: C
+            answer: '`@MockitoBean` thay bean hiện có bằng Mockito mock'
+            explanation: 'Sai vì `@MockitoBean` thay thế hoàn toàn bean thật bằng mock (các method không stub sẽ trả về giá trị mặc định thay vì chạy logic thực).'
+          - id: D
+            answer: '`@TestBean` dùng factory method để thay bean gốc'
+            explanation: 'Sai vì `@TestBean` thay bean gốc bằng đối tượng do factory method tạo ra chứ không tự động bọc bean thật bằng Mockito spy.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Trong Spring Framework 6.2+, `@TestBean` thường dùng theo cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo Mockito spy bằng cách bọc bean gốc tại runtime'
+            explanation: 'Sai vì tạo Mockito spy bọc bean gốc là chức năng của `@MockitoSpyBean`.'
+          - id: B
+            answer: 'Tạo bean thay thế qua static factory method'
+            explanation: 'Đúng vì `@TestBean` gắn trên field của test class sẽ tìm static factory method không tham số cùng tên với field (hoặc chỉ định qua `methodName`) để tạo instance thay thế hoặc đăng ký mới trong `ApplicationContext`.'
+          - id: C
+            answer: 'Tạo TestExecutionListener bằng constructor JUnit'
+            explanation: 'Sai vì `@TestBean` là cơ chế Bean Override trong context, không tạo `TestExecutionListener`.'
+          - id: D
+            answer: 'Tạo dữ liệu JPA bằng script SQL trước test method'
+            explanation: 'Sai vì chạy script SQL trước test method là vai trò của `@Sql`, không phải `@TestBean`.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Khi một test method làm context bẩn, muốn đóng context sau đúng method đó thì dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@DirtiesContext(classMode = AFTER_CLASS)` trên method'
+            explanation: 'Sai vì `classMode` là thuộc tính cấu hình ở cấp class (và `AFTER_CLASS` chờ cả test class chạy xong mới đóng context).'
+          - id: B
+            answer: '`@Sql(executionPhase = AFTER_TEST_METHOD)` trên method'
+            explanation: 'Sai vì `@Sql` chỉ chạy script SQL dọn bảng dữ liệu DB sau test chứ không đóng hay evict `ApplicationContext` khỏi `ContextCache`.'
+          - id: C
+            answer: '`@DirtiesContext(methodMode = AFTER_METHOD)` trên method'
+            explanation: 'Đúng vì gắn `@DirtiesContext(methodMode = MethodMode.AFTER_METHOD)` (mặc định khi đặt trên method) chỉ đánh dấu đóng và loại context khỏi cache ngay sau khi đúng test method đó kết thúc.'
+          - id: D
+            answer: '`@Rollback(false)` trên method để context tự evict'
+            explanation: 'Sai vì `@Rollback(false)` giữ lại thay đổi DB của test-managed transaction, không đóng `ApplicationContext`.'
+        correctAnswerId: C
+  - groupID: 5
+    groupName: 'Kiểm thử Web (MockMvc, WebTestClient) và Ổn định test tích hợp'
+    questions:
+      - index: 0
+        question: 'Muốn test một MVC controller bằng MockMvc mà không nạp ApplicationContext, tạo nó thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`MockRestServiceServer.bindTo(restTemplate).build()`'
+            explanation: 'Sai vì `MockRestServiceServer` dùng để giả lập server đích cho outbound `RestTemplate`/`RestClient`, không dùng để test MVC controller.'
+          - id: B
+            answer: '`MockMvcBuilders.webAppContextSetup(wac).build()`'
+            explanation: 'Sai vì `webAppContextSetup(wac)` yêu cầu một `WebApplicationContext` đầy đủ đã được Spring nạp.'
+          - id: C
+            answer: '`WebTestClient.bindToApplicationContext(ctx).build()`'
+            explanation: 'Sai vì `bindToApplicationContext` dành cho WebFlux `ApplicationContext` và vẫn cần nạp Spring context.'
+          - id: D
+            answer: '`MockMvcBuilders.standaloneSetup(controller).build()`'
+            explanation: 'Đúng vì `standaloneSetup(controller)` khởi tạo `MockMvc` nhẹ chỉ xoay quanh controller truyền vào (có thể gắn converter/advice thủ công) mà không cần dựng `ApplicationContext`, rất nhanh cho unit/web-slice test thuần.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Muốn MockMvc sử dụng cấu hình MVC thật của WebApplicationContext, chọn setup nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`WebTestClient.bindToServer().build()`'
+            explanation: 'Sai vì `WebTestClient.bindToServer()` gọi qua mạng tới một HTTP server thật đang chạy chứ không tạo `MockMvc` từ `WebApplicationContext`.'
+          - id: B
+            answer: '`MockRestServiceServer.bindTo(restTemplate).build()`'
+            explanation: 'Sai vì `MockRestServiceServer` dùng cho outbound HTTP client test với `RestTemplate`.'
+          - id: C
+            answer: '`MockMvcBuilders.webAppContextSetup(wac).build()`'
+            explanation: 'Đúng vì `webAppContextSetup(wac)` tạo `MockMvc` dựa trên `DispatcherServlet` và toàn bộ cấu hình Spring MVC thật (filter, interceptor, `@ControllerAdvice`, formatter, message converter) có trong `WebApplicationContext`.'
+          - id: D
+            answer: '`MockMvcBuilders.standaloneSetup(controller).build()`'
+            explanation: 'Sai vì `standaloneSetup` bỏ qua `WebApplicationContext` và các bean cấu hình MVC toàn cục của ứng dụng.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Để kiểm HTTP 200 của request GET `/orders/42` bằng MockMvc, câu lệnh nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`perform(get("/orders/42")).andExpect(status().isOk())`'
+            explanation: 'Đúng vì `MockMvcRequestBuilders.get("/orders/42")` gửi HTTP GET tới đường dẫn đích và `MockMvcResultMatchers.status().isOk()` kiểm tra mã trạng thái trả về là `200 OK`.'
+          - id: B
+            answer: '`perform(get("/orders/42")).andExpect(status().isCreated())`'
+            explanation: 'Sai vì `status().isCreated()` kiểm tra mã HTTP `201 Created`, không phải `200 OK`.'
+          - id: C
+            answer: '`perform(post("/orders/42")).andExpect(status().isOk())`'
+            explanation: 'Sai vì `post("/orders/42")` gửi phương thức HTTP `POST` thay vì `GET` như đề bài yêu cầu.'
+          - id: D
+            answer: '`perform(get("/orders/42")).andExpect(status().isNotFound())`'
+            explanation: 'Sai vì `status().isNotFound()` kiểm tra mã HTTP `404 Not Found`, không phải `200 OK`.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Khi MockMvc nhận JSON body `{"status":"PAID"}`, matcher nào kiểm đúng thuộc tính?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`content().contentType("PAID")` kiểm giá trị JSON'
+            explanation: 'Sai vì `content().contentType(...)` kiểm tra header `Content-Type` (như `application/json`), không đọc nội dung JSON body.'
+          - id: B
+            answer: '`header().string("status", "PAID")` kiểm giá trị JSON'
+            explanation: 'Sai vì `header().string(...)` kiểm tra HTTP response header chứ không truy vấn payload JSON.'
+          - id: C
+            answer: '`jsonPath("$.status").value("PAID")` kiểm giá trị JSON'
+            explanation: 'Đúng vì `MockMvcResultMatchers.jsonPath("$.status").value("PAID")` đánh giá biểu thức JsonPath trên response body và khẳng định trường `status` có giá trị `"PAID"`.'
+          - id: D
+            answer: '`cookie().value("status", "PAID")` kiểm giá trị JSON'
+            explanation: 'Sai vì `cookie().value(...)` kiểm tra HTTP cookie trong response, không kiểm tra JSON body.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Để MockMvc gửi JSON POST tới `/orders`, phần cấu hình request nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`post("/orders").accept(APPLICATION_JSON).param("body", json)`'
+            explanation: 'Sai vì `.param("body", json)` gửi dữ liệu dạng query/form parameter tên `body` chứ không đặt chuỗi JSON vào HTTP request body kèm `Content-Type: application/json`.'
+          - id: B
+            answer: '`post("/orders").header("body", json).accept(APPLICATION_JSON)`'
+            explanation: 'Sai vì `.header("body", json)` đưa JSON vào HTTP header thay vì request body.'
+          - id: C
+            answer: '`post("/orders").contentType(APPLICATION_JSON).content(json)`'
+            explanation: 'Đúng vì `contentType(MediaType.APPLICATION_JSON)` thiết lập header `Content-Type` để `@RequestBody`/Jackson parse đúng định dạng, còn `content(json)` gắn payload JSON vào body của request `POST`.'
+          - id: D
+            answer: '`get("/orders").contentType(APPLICATION_JSON).content(json)`'
+            explanation: 'Sai vì dùng `get("/orders")` thay vì `post("/orders")` như yêu cầu.'
+        correctAnswerId: C
+      - index: 5
+        question: 'Một controller Spring MVC trả `Callable` và xử lý async, bước nào xác minh response sau khi tác vụ xong?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `standaloneSetup` lần nữa để chạy async controller'
+            explanation: 'Sai vì gọi `standaloneSetup` chỉ dựng một instance `MockMvc` mới chứ không dispatch tiếp kết quả async của `MvcResult` trước đó.'
+          - id: B
+            answer: 'Chỉ assert `request().asyncStarted()` là đã có response'
+            explanation: 'Sai vì `request().asyncStarted()` chỉ xác nhận request đã bắt đầu luồng bất đồng bộ (và có thể đợi `asyncResult(...)`), chưa thực hiện bước async dispatch để kiểm tra status/body cuối cùng.'
+          - id: C
+            answer: 'Gọi `webAppContextSetup` sau khi HTTP request kết thúc'
+            explanation: 'Sai vì `webAppContextSetup` là builder tạo `MockMvc` ban đầu, không dùng để lấy kết quả xử lý async.'
+          - id: D
+            answer: 'Dùng `asyncDispatch(result)` kiểm kết quả MVC async'
+            explanation: 'Đúng vì với Spring MVC async (`Callable`, `DeferredResult`, `WebAsyncTask`), sau khi nhận `MvcResult` từ `.andExpect(request().asyncStarted()).andReturn()`, ta gọi `mockMvc.perform(asyncDispatch(result))` để kiểm tra status và body cuối cùng.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Khi kiểm authorization trong MockMvc với Spring Security, cấu hình nào gắn security test filter?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`apply(springSecurity())` trên MockMvc builder'
+            explanation: 'Đúng vì `SecurityMockMvcConfigurers.springSecurity()` gắn `springSecurityFilterChain` vào `MockMvc`, giúp kiểm tra xác thực/phân quyền cùng `@WithMockUser` hay `SecurityMockMvcRequestPostProcessors`.'
+          - id: B
+            answer: '`apply(activeProfiles())` trên MockMvc builder'
+            explanation: 'Sai vì không có `MockMvcConfigurer` tên `activeProfiles()` cho MockMvc builder.'
+          - id: C
+            answer: '`apply(transactional())` trên MockMvc builder'
+            explanation: 'Sai vì giao dịch test do `@Transactional` và `TransactionalTestExecutionListener` quản lý, không phải filter gắn qua `apply(transactional())` trên `MockMvc`.'
+          - id: D
+            answer: '`apply(contextCaching())` trên MockMvc builder'
+            explanation: 'Sai vì context caching là cơ chế nội bộ của TestContext Framework, không phải `MockMvcConfigurer`.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Muốn test WebFlux controller qua WebTestClient mà không mở server HTTP thật, nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`MockMvcBuilders.webAppContextSetup(wac).build()`'
+            explanation: 'Sai vì `MockMvcBuilders` dành cho Spring MVC dựa trên Servlet API (`WebApplicationContext`), không dùng cho WebFlux reactive.'
+          - id: B
+            answer: '`WebTestClient.bindToApplicationContext(context).build()`'
+            explanation: 'Đúng vì `WebTestClient.bindToApplicationContext(context)` gắn trực tiếp `WebTestClient` với `HttpHandler` của WebFlux `ApplicationContext` trong bộ nhớ, chạy qua đầy đủ filter/router/controller mà không mở cổng TCP thật.'
+          - id: C
+            answer: '`MockRestServiceServer.bindTo(restTemplate).build()`'
+            explanation: 'Sai vì `MockRestServiceServer` mock server ngoài cho `RestTemplate`, không test controller WebFlux.'
+          - id: D
+            answer: '`WebTestClient.bindToServer().baseUrl(url).build()`'
+            explanation: 'Sai vì `bindToServer()` kết nối qua mạng tới một HTTP server thật đang lắng nghe tại `url`.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Muốn WebTestClient thực sự gọi endpoint HTTP đang chạy ở port ngẫu nhiên, chọn gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`WebTestClient.bindToApplicationContext(context).build()`'
+            explanation: 'Sai vì `bindToApplicationContext` kiểm thử trực tiếp trên `ApplicationContext` trong bộ nhớ mà không đi qua socket HTTP của server đang chạy.'
+          - id: B
+            answer: '`MockMvcBuilders.standaloneSetup(controller).build()`'
+            explanation: 'Sai vì `MockMvc` giả lập vòng đời Servlet của Spring MVC trong bộ nhớ, không gọi qua cổng HTTP thật.'
+          - id: C
+            answer: '`MockRestServiceServer.bindTo(restTemplate).build()`'
+            explanation: 'Sai vì `MockRestServiceServer` chặn và giả lập HTTP response cho `RestTemplate` chứ không gọi server thật.'
+          - id: D
+            answer: '`WebTestClient.bindToServer().baseUrl(url).build()`'
+            explanation: 'Đúng vì `WebTestClient.bindToServer().baseUrl("http://localhost:" + port).build()` tạo HTTP client thật (dựa trên `WebClient`) gửi request qua mạng tới server đang chạy ở port ngẫu nhiên.'
+        correctAnswerId: D
+      - index: 9
+        question: 'Với HTTP 200 và JSON body `{"id":42}`, bước nào của WebTestClient kiểm cả status lẫn ID?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`expectStatus().isOk().expectCookie().valueEquals("id", "42")`'
+            explanation: 'Sai vì `expectCookie()` kiểm tra HTTP cookie trả về chứ không kiểm tra thuộc tính `id` trong JSON body.'
+          - id: B
+            answer: '`expectStatus().isOk().expectBody().jsonPath("$.id").isEqualTo(42)`'
+            explanation: 'Đúng vì `expectStatus().isOk()` xác nhận mã `200 OK` và `expectBody().jsonPath("$.id").isEqualTo(42)` xác minh trường `id` trong JSON response có giá trị số `42`.'
+          - id: C
+            answer: '`expectStatus().isCreated().expectBody().jsonPath("$.id").isEqualTo(42)`'
+            explanation: 'Sai vì `expectStatus().isCreated()` kiểm tra mã `201 Created` thay vì `200 OK`.'
+          - id: D
+            answer: '`expectStatus().isOk().expectHeader().valueEquals("id", "42")`'
+            explanation: 'Sai vì `expectHeader()` kiểm tra HTTP header chứ không phải JSON body.'
+        correctAnswerId: B
+      - index: 10
+        question: 'Muốn dùng cú pháp WebTestClient để kiểm Spring MVC trên MockMvc, công cụ nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`MockRestServiceServer.bindTo(restTemplate).build()`'
+            explanation: 'Sai vì `MockRestServiceServer` dùng để kiểm thử HTTP client `RestTemplate`, không điều khiển `MockMvc`.'
+          - id: B
+            answer: '`MockMvcBuilders.standaloneSetup(controller).build()`'
+            explanation: 'Sai vì lệnh này trả về `MockMvc` với API `.perform(...)` truyền thống chứ không cung cấp fluent API của `WebTestClient`.'
+          - id: C
+            answer: '`MockMvcWebTestClient.bindTo(mockMvc).build()`'
+            explanation: 'Đúng vì `MockMvcWebTestClient.bindTo(mockMvc).build()` (trong `spring-test`) bọc một `MockMvc` hiện có để viết test Spring MVC bằng API thống nhất của `WebTestClient`.'
+          - id: D
+            answer: '`WebTestClient.bindToServer().baseUrl(url).build()`'
+            explanation: 'Sai vì `bindToServer()` gọi qua HTTP server thật thay vì chạy trên `MockMvc`.'
+        correctAnswerId: C
+      - index: 11
+        question: 'Trong integration test của service dùng RestTemplate để gọi HTTP outbound, công cụ nào giả lập server đích?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`MockRestServiceServer` mock HTTP response cho RestTemplate'
+            explanation: 'Đúng vì `MockRestServiceServer.bindTo(restTemplate).build()` gắn một `MockClientHttpRequestFactory` vào `RestTemplate` để kiểm tra request gửi đi (`expect(...)`) và trả về phản hồi giả lập (`andRespond(...)`) mà không cần gọi mạng thật.'
+          - id: B
+            answer: '`MockMvc` mock HTTP responses từ RestTemplate trực tiếp'
+            explanation: 'Sai vì `MockMvc` giả lập đầu vào tới Spring MVC controller phía server, không chặn các lệnh gọi outbound của `RestTemplate`.'
+          - id: C
+            answer: '`WebTestClient` mock RestTemplate request thông qua JUnit'
+            explanation: 'Sai vì `WebTestClient` là client dùng để test server endpoint (WebFlux/MockMvc/HTTP server), không phải server giả lập cho `RestTemplate`.'
+          - id: D
+            answer: '`@Sql` mock RestTemplate response bằng DB scripts'
+            explanation: 'Sai vì `@Sql` chỉ chạy các câu lệnh SQL lên `DataSource` chứ không giả lập HTTP response.'
+        correctAnswerId: A
+      - index: 12
+        question: 'Để Spring TestContext tạo WebApplicationContext với MockServletContext, annotation nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@WebAppConfiguration` đánh dấu web application test context'
+            explanation: 'Đúng vì `@WebAppConfiguration` báo cho TestContext Framework tải `WebApplicationContext` (tạo `MockServletContext`, `MockHttpServletRequest`, `MockHttpSession`) thay vì `GenericApplicationContext` thông thường.'
+          - id: B
+            answer: '`@TestPropertySource` đánh dấu web application test context'
+            explanation: 'Sai vì `@TestPropertySource` chỉ nạp cấu hình thuộc tính, không chuyển kiểu context sang `WebApplicationContext`.'
+          - id: C
+            answer: '`@SpringJUnitConfig` đánh dấu web application test context'
+            explanation: 'Sai vì `@SpringJUnitConfig` tạo `ApplicationContext` chuẩn (phi web); muốn gộp web phải dùng `@SpringJUnitWebConfig`.'
+          - id: D
+            answer: '`@ActiveProfiles` đánh dấu web application test context'
+            explanation: 'Sai vì `@ActiveProfiles` chỉ kích hoạt profile chứ không tạo `WebApplicationContext` hay `MockServletContext`.'
+        correctAnswerId: A
+      - index: 13
+        question: 'Nhiều test chạy song song cùng sửa shared singleton state, cách nào giảm flakiness tốt nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bật context caching để chia sẻ mutable test state'
+            explanation: 'Sai vì chia sẻ trạng thái có thể thay đổi (mutable singleton state) giữa các test chạy song song chính là nguyên nhân trực tiếp gây race condition và flakiness.'
+          - id: B
+            answer: 'Tăng timeout chờ để các task đồng thời tự đồng bộ'
+            explanation: 'Sai vì tăng timeout không giải quyết việc dữ liệu dùng chung bị ghi đè chéo giữa các test chạy đồng thời.'
+          - id: C
+            answer: 'Cô lập dữ liệu và reset shared state giữa các test'
+            explanation: 'Đúng vì để test ổn định (kể cả khi dùng lại context cache hoặc chạy song song), mỗi test phải dùng dữ liệu độc lập (key/ID riêng, rollback transaction hoặc cô lập tài nguyên) và dọn sạch trạng thái dùng chung sau/trước khi chạy.'
+          - id: D
+            answer: 'Dùng thêm `@Order` để chia thread chạy các JUnit test'
+            explanation: 'Sai vì `@Order` chỉ gợi ý thứ tự chạy trong cùng lớp test chứ không chia thread hay ngăn xung đột trên shared mutable state khi thực thi song song.'
+        correctAnswerId: C

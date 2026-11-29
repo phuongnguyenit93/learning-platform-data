@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc, vai trò và cơ chế kết nối Bridge"
+    questions:
+      - index: 0
+        question: "Bridge Pattern chủ yếu hướng tới vấn đề nào của thiết kế hướng đối tượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách hai chiều biến thể để chúng tiến hóa độc lập"
+            explanation: "Đúng. Bridge tách phần Abstraction và Implementation thành hai hệ phân cấp riêng nối qua composition, tránh bùng nổ lớp con khi cả hai chiều cùng mở rộng."
+          - id: B
+            answer: "Thích nghi API cũ với interface client mới"
+            explanation: "Sai. Đây là mục tiêu của Adapter Pattern nhằm chuyển đổi giao diện không tương thích, không phải tách hai chiều biến thể độc lập như Bridge."
+          - id: C
+            answer: "Bọc thêm trách nhiệm vào cùng interface có sẵn"
+            explanation: "Sai. Việc bọc đối tượng cùng interface để bổ sung hành vi động là đặc trưng của Decorator Pattern, không phải Bridge."
+          - id: D
+            answer: "Đơn giản hóa subsystem qua một facade duy nhất"
+            explanation: "Sai. Cung cấp điểm vào đơn giản cho một hệ thống con phức tạp là nhiệm vụ của Facade Pattern."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong Bridge, Abstraction thường giữ quan hệ gì với Implementor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kế thừa trực tiếp từ một concrete Implementor"
+            explanation: "Sai. Nếu kế thừa trực tiếp một concrete Implementor, Abstraction sẽ bị khóa chặt vào cài đặt cụ thể và mất khả năng tách hai trục độc lập."
+          - id: B
+            answer: "Lưu tên tệp triển khai của Implementor dạng chuỗi"
+            explanation: "Sai. Lưu tên tệp dạng chuỗi không tạo được mối nối đa hình theo hợp đồng và không thể ủy quyền thao tác trực tiếp cho Implementor."
+          - id: C
+            answer: "Khởi tạo Implementor mới bằng reflection ở mỗi lời gọi"
+            explanation: "Sai. Tạo mới bằng reflection ở mỗi lời gọi gây tốn chi phí, mất trạng thái đối tượng và phá vỡ nguyên tắc tiêm phụ thuộc rõ ràng của Bridge."
+          - id: D
+            answer: "Chứa tham chiếu đến hợp đồng Implementor"
+            explanation: "Đúng. Abstraction giữ một tham chiếu (has-a / composition) tới interface hoặc abstract type Implementor để ủy quyền các thao tác nền tảng."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong Bridge, Implementor interface thường quy định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ logic nghiệp vụ cấp cao của mọi client"
+            explanation: "Sai. Logic cấp cao và quy trình phối hợp thuộc về phía Abstraction và RefinedAbstraction, không đẩy xuống Implementor."
+          - id: B
+            answer: "Các thao tác nền tảng mà Abstraction cần dùng"
+            explanation: "Đúng. Implementor định nghĩa tập thao tác cơ sở (primitive operations) ổn định để Abstraction gọi khi thực thi các hành vi cấp cao hơn."
+          - id: C
+            answer: "Cách tạo request HTTP cho tất cả controller"
+            explanation: "Sai. Đây là chi tiết tầng web/giao vận cụ thể, không phải vai trò tổng quát của Implementor trong cấu trúc Bridge."
+          - id: D
+            answer: "Chi tiết giao diện người dùng của từng biến thể"
+            explanation: "Sai. Biến thể giao diện cấp cao thường nằm ở nhánh Abstraction/RefinedAbstraction, còn Implementor tập trung vào cơ chế thực thi bên dưới."
+        correctAnswerId: B
+      - index: 3
+        question: "RefinedAbstraction có thể mở rộng điều gì mà vẫn dùng chung Implementor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã driver riêng cho mỗi hệ điều hành hỗ trợ"
+            explanation: "Sai. Mã driver theo hệ điều hành là chi tiết thấp tầng thuộc trách nhiệm của các ConcreteImplementor, không đặt trong RefinedAbstraction."
+          - id: B
+            answer: "Lớp JDBC được tạo bởi concrete database adapter"
+            explanation: "Sai. Chi tiết tích hợp driver hoặc adapter cho từng CSDL cụ thể thuộc phía triển khai nền tảng, không phải phần mở rộng của RefinedAbstraction."
+          - id: C
+            answer: "Hành vi cấp cao và cách phối hợp các thao tác"
+            explanation: "Đúng. RefinedAbstraction bổ sung nghiệp vụ hoặc kết hợp nhiều lời gọi tới Implementor theo ngữ nghĩa mới mà không phải sửa phía Implementor."
+          - id: D
+            answer: "Danh sách classpath của mọi thư viện runtime"
+            explanation: "Sai. Quản lý classpath là cấu hình môi trường chạy, không phải trách nhiệm thiết kế của lớp RefinedAbstraction."
+        correctAnswerId: C
+      - index: 4
+        question: "ConcreteImplementor thường đảm nhiệm trách nhiệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định mọi rule nghiệp vụ của Abstraction"
+            explanation: "Sai. Rule nghiệp vụ cấp cao thuộc phía Abstraction; nếu ConcreteImplementor nắm rule này thì hai trục sẽ bị trộn lẫn."
+          - id: B
+            answer: "Tạo giao diện sử dụng cho tất cả các client"
+            explanation: "Sai. Giao diện hướng về client là vai trò của Abstraction, giúp che giấu chi tiết nền tảng của các ConcreteImplementor."
+          - id: C
+            answer: "Hiện thực thao tác thấp tầng cho một biến thể"
+            explanation: "Đúng. Mỗi ConcreteImplementor cài đặt cụ thể hợp đồng Implementor cho một nền tảng, thiết bị hoặc công nghệ riêng biệt."
+          - id: D
+            answer: "Lưu lịch sử hoàn tác trên mọi request"
+            explanation: "Sai. Cơ chế lưu trạng thái để undo thuộc về Command hoặc Memento Pattern, không phải trách nhiệm mặc định của ConcreteImplementor."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong Java, cách nối hai phía Bridge dễ thay thế nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng static singleton cố định một implementation"
+            explanation: "Sai. Static singleton gắn cứng toàn cục một cài đặt duy nhất, làm mất khả năng thay thế linh hoạt theo từng đối tượng hoặc môi trường."
+          - id: B
+            answer: "Tiêm Implementor qua constructor hoặc setter"
+            explanation: "Đúng. Truyền đối tượng kiểu Implementor qua constructor hoặc setter cho phép đổi cài đặt khi khởi tạo hay lúc runtime mà không sửa mã Abstraction."
+          - id: C
+            answer: "Để Abstraction tự new driver trong từng method"
+            explanation: "Sai. Tự new concrete class bên trong method khiến Abstraction phụ thuộc cứng vào lớp cụ thể, phá vỡ tính tách rời của Bridge."
+          - id: D
+            answer: "Đặt concrete Implementor thành class cha của Abstraction"
+            explanation: "Sai. Kế thừa trực tiếp concrete class làm hai trục dính chặt lúc biên dịch và tái diễn bùng nổ lớp con."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong Bridge, Abstraction bắt buộc là abstract class Java không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không, đó là vai trò; có thể là class cụ thể"
+            explanation: "Đúng. Abstraction là vai trò kiến trúc đại diện cho trục cấp cao; trong Java nó có thể là concrete class bình thường nếu đã đủ hành vi cơ sở."
+          - id: B
+            answer: "Có, vì mọi Bridge cần từ khóa abstract Java"
+            explanation: "Sai. Từ khóa abstract chỉ cần khi muốn định nghĩa lớp cơ sở chưa hoàn chỉnh hoặc chia sẻ field chung với các lớp con, không phải điều kiện bắt buộc."
+          - id: C
+            answer: "Có, vì Implementor luôn là superclass của nó"
+            explanation: "Sai. Trong Bridge, Abstraction giữ tham chiếu tới Implementor bằng composition chứ không kế thừa từ Implementor."
+          - id: D
+            answer: "Không, vì Abstraction bắt buộc là interface rỗng"
+            explanation: "Sai. Abstraction thường giữ field tham chiếu tới Implementor và cài đặt các phương thức ủy quyền, nên hiếm khi là interface rỗng."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Ví dụ áp dụng và refactor tránh bùng nổ lớp con"
+    questions:
+      - index: 0
+        question: "Có 3 loại Remote và 4 loại Device, Bridge giúp tránh vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa interface cho các Device khác nhau"
+            explanation: "Sai. Bridge vẫn cần định nghĩa interface chung cho Device (vai trò Implementor), nên không loại bỏ bước này."
+          - id: B
+            answer: "Tạo 12 class con ứng với từng cặp biến thể"
+            explanation: "Đúng. Thay vì nhân chéo 3 x 4 = 12 lớp tổ hợp bằng kế thừa, Bridge chỉ cần 3 lớp phía Remote và 4 lớp phía Device nối qua composition."
+          - id: C
+            answer: "Phải chạy integration test trên bốn thiết bị"
+            explanation: "Sai. Bridge giúp cô lập logic khi unit test, nhưng không miễn trừ nhu cầu kiểm chứng tích hợp với các thiết bị thực tế."
+          - id: D
+            answer: "Phải dùng abstraction thay cho concrete type"
+            explanation: "Sai. Ngược lại, Bridge khuyến khích lập trình theo abstraction (Implementor) thay vì phụ thuộc concrete type."
+        correctAnswerId: B
+      - index: 1
+        question: "Ví dụ RemoteControl điều khiển TV và Radio, đâu là Implementor hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AdvancedRemote chứa nút mute trên UI"
+            explanation: "Sai. AdvancedRemote mở rộng tính năng điều khiển cấp cao trên nền RemoteControl nên đóng vai trò RefinedAbstraction."
+          - id: B
+            answer: "UniversalRemote phối hợp các lệnh của user"
+            explanation: "Sai. Lớp điều phối lệnh người dùng thuộc trục giao diện điều khiển (Abstraction/RefinedAbstraction), không phải trục thiết bị."
+          - id: C
+            answer: "Device cung cấp bật/tắt và chỉnh âm lượng"
+            explanation: "Đúng. Device đóng vai trò Implementor định nghĩa các thao tác nền tảng để TV và Radio hiện thực riêng, còn RemoteControl gọi thông qua hợp đồng đó."
+          - id: D
+            answer: "RemoteControl chứa state nút điều khiển"
+            explanation: "Sai. RemoteControl là Abstraction phía người dùng gọi tới Device, không phải interface thực thi phần cứng."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi thêm Projector vào hệ RemoteControl–Device, thay đổi nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm ProjectorImplementor, không nhân bản mọi Remote"
+            explanation: "Đúng. Nhờ hai trục đã tách biệt, chỉ cần tạo một lớp ConcreteImplementor mới cho Projector và gắn vào bất kỳ loại Remote nào hiện có."
+          - id: B
+            answer: "Tạo lại BasicRemoteProjector và AdvancedRemoteProjector"
+            explanation: "Sai. Tạo lớp tổ hợp cho từng loại Remote lặp lại đúng nhược điểm bùng nổ lớp con mà Bridge muốn loại bỏ."
+          - id: C
+            answer: "Đổi RemoteControl thành class phụ thuộc trực tiếp máy chiếu"
+            explanation: "Sai. Làm vậy sẽ phá vỡ tính đa hình của RemoteControl với TV và Radio."
+          - id: D
+            answer: "Chuyển mọi class Remote thành subclass của Projector"
+            explanation: "Sai. Khiến cả hệ thống điều khiển bị gắn chết vào Projector bằng quan hệ kế thừa cứng nhắc."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi Circle và Rectangle dùng CanvasRenderer hoặc SvgRenderer, hai trục là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên package hình vẽ và tên file Java"
+            explanation: "Sai. Package và tên tệp chỉ là cách tổ chức mã nguồn, không phải hai chiều biến thể kiến trúc."
+          - id: B
+            answer: "Số lượng điểm và thứ tự khai báo class"
+            explanation: "Sai. Đây là thuộc tính hình học hoặc thứ tự viết mã, không tạo thành hai nhánh mở rộng độc lập."
+          - id: C
+            answer: "Loại hình vẽ và cách biểu diễn hình vẽ"
+            explanation: "Đúng. Loại hình vẽ (Shape: Circle, Rectangle) là trục Abstraction, còn cơ chế kết xuất (Renderer: Canvas, SVG) là trục Implementor."
+          - id: D
+            answer: "Loại exception và số lần gọi constructor"
+            explanation: "Sai. Ngoại lệ và số lần khởi tạo không liên quan đến hai chiều biến thể miền nghiệp vụ và kỹ thuật vẽ."
+        correctAnswerId: C
+      - index: 4
+        question: "Phương thức Shape.draw() trong Bridge nên phối hợp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự ghi cú pháp SVG và Canvas ngay trong Shape"
+            explanation: "Sai. Nhúng cú pháp SVG/Canvas vào Shape làm trục hình học bị dính chặt vào chi tiết từng backend vẽ."
+          - id: B
+            answer: "Tự tạo database transaction cho từng lần draw"
+            explanation: "Sai. Quản lý giao dịch CSDL không thuộc trách nhiệm kết xuất hình học của Shape."
+          - id: C
+            answer: "Tự chạy thuật toán parse CSS trong mỗi Shape"
+            explanation: "Sai. Việc phân tích CSS không phải nhiệm vụ phối hợp chuẩn của Shape khi ủy quyền vẽ qua Renderer."
+          - id: D
+            answer: "Tính thông số hình rồi gọi thao tác của Renderer"
+            explanation: "Đúng. Shape giữ dữ liệu hình học như tọa độ, bán kính rồi ủy quyền bước vẽ cụ thể cho đối tượng Renderer thông qua hợp đồng chung."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong hệ thông báo gồm Urgent/Normal và Email/SMS, Bridge có thể tổ chức sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi cặp ưu tiên–kênh phải có subclass riêng"
+            explanation: "Sai. Cách này tạo ra các lớp như UrgentEmail, UrgentSms, NormalEmail, NormalSms, gây phình to nhanh khi thêm mức ưu tiên hoặc kênh mới."
+          - id: B
+            answer: "Kênh Email kế thừa trực tiếp class Urgent"
+            explanation: "Sai. Kênh gửi và mức độ ưu tiên không có quan hệ is-a, kế thừa kiểu này làm lẫn lộn hoàn toàn ngữ nghĩa thiết kế."
+          - id: C
+            answer: "Mỗi loại thông báo tự viết lại toàn bộ SMTP"
+            explanation: "Sai. Lặp lại mã gửi SMTP ở từng loại thông báo gây trùng lặp code và không thay thế được kênh gửi."
+          - id: D
+            answer: "Ưu tiên thông báo tách khỏi kênh gửi"
+            explanation: "Đúng. Mức độ thông báo (Urgent/Normal) đóng vai trò Abstraction, giữ tham chiếu tới kênh gửi (Email/SMS) đóng vai trò Implementor."
+        correctAnswerId: D
+      - index: 6
+        question: "Thêm kênh Push vào Bridge thông báo ảnh hưởng phần nào chủ yếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm Implementor mới cho cơ chế gửi Push"
+            explanation: "Đúng. Chỉ cần triển khai một ConcreteImplementor mới tuân theo interface kênh gửi, các loại thông báo Urgent/Normal có thể dùng ngay."
+          - id: B
+            answer: "Sao chép toàn bộ Urgent và Normal theo kênh mới"
+            explanation: "Sai. Không cần nhân bản nhánh Abstraction vì Bridge đã tách mức độ thông báo ra khỏi kênh vận chuyển."
+          - id: C
+            answer: "Đổi hợp đồng nghiệp vụ của mọi notification"
+            explanation: "Sai. Nếu hợp đồng gửi cơ bản đã đủ cho Push, phần Abstraction và client hiện tại không cần sửa đổi."
+          - id: D
+            answer: "Buộc mọi client dùng trực tiếp Push SDK"
+            explanation: "Sai. Chi tiết Push SDK được đóng gói bên trong lớp PushImplementor để client không bị phụ thuộc."
+        correctAnswerId: A
+      - index: 7
+        question: "Để refactor 12 class như PdfLocal/PdfCloud, CsvLocal/CsvCloud, bước nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm một cấp kế thừa cho mỗi cặp báo cáo"
+            explanation: "Sai. Tiếp tục dùng kế thừa chỉ làm cây phân cấp sâu thêm mà vẫn không giải quyết phép nhân định dạng với nơi lưu trữ."
+          - id: B
+            answer: "Đưa mọi nhánh xuất vào một switch toàn cục"
+            explanation: "Sai. Dồn vào switch tập trung vi phạm Open/Closed Principle và làm hàm khổng lồ khó bảo trì."
+          - id: C
+            answer: "Tạo lớp Facade bao toàn bộ 12 class nguyên bản"
+            explanation: "Sai. Facade chỉ che đi điểm gọi bên ngoài chứ vẫn phải duy trì cả 12 lớp tổ hợp bên dưới."
+          - id: D
+            answer: "Tách kiểu báo cáo khỏi cơ chế xuất dữ liệu"
+            explanation: "Đúng. Tách định dạng báo cáo (PDF, CSV...) thành trục Abstraction và nơi xuất dữ liệu (Local, Cloud...) thành trục Implementor nối bằng composition."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "So sánh mẫu thiết kế và nguyên tắc áp dụng"
+    questions:
+      - index: 0
+        question: "Nếu Abstraction trực tiếp gọi OpenGLDriver cụ thể, điều gì bị ảnh hưởng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dễ thay mọi backend không cần viết interface"
+            explanation: "Sai. Không có interface trung gian thì không có điểm thay thế đa hình, việc đổi backend sẽ rất khó."
+          - id: B
+            answer: "Khó thay driver vì phía trên dính implementation"
+            explanation: "Đúng. Abstraction bị ghép chặt với OpenGLDriver cụ thể nên muốn đổi sang Vulkan hay SVG phải sửa chính mã nguồn tầng Abstraction."
+          - id: C
+            answer: "Tách biệt hoàn toàn trục shape và renderer"
+            explanation: "Sai. Gọi trực tiếp concrete driver là biểu hiện của sự dính chặt (tight coupling), trái ngược với tách biệt hai trục."
+          - id: D
+            answer: "Các concrete renderer tự động trở nên bất biến"
+            explanation: "Sai. Việc phụ thuộc cứng vào một lớp cụ thể không liên quan gì đến tính bất biến (immutability) của các renderer."
+        correctAnswerId: B
+      - index: 1
+        question: "Điểm phân biệt Bridge và Adapter theo mục tiêu thiết kế là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bridge chỉ dịch lỗi; Adapter phân tách hai trục"
+            explanation: "Sai. Mô tả này đảo ngược hoàn toàn chức năng cốt lõi của hai mẫu thiết kế."
+          - id: B
+            answer: "Bridge tách trục biến thể; Adapter nối API lệch"
+            explanation: "Đúng. Bridge được chủ động thiết kế từ đầu để hai chiều mở rộng độc lập; Adapter thường dùng để ghép các lớp sẵn có nhưng không khớp interface."
+          - id: C
+            answer: "Bridge dùng kế thừa; Adapter bắt buộc dùng singleton"
+            explanation: "Sai. Bridge ưu tiên composition giữa Abstraction và Implementor, còn Adapter cũng không bắt buộc dùng singleton."
+          - id: D
+            answer: "Bridge chỉ dùng Java; Adapter chỉ dùng thư viện native"
+            explanation: "Sai. Cả hai đều là mẫu thiết kế hướng đối tượng độc lập ngôn ngữ, không giới hạn ở Java hay thư viện native."
+        correctAnswerId: B
+      - index: 2
+        question: "Bridge khác Strategy chủ yếu ở điểm nhấn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Strategy yêu cầu hai hệ phân cấp kế thừa song song"
+            explanation: "Sai. Strategy thường chỉ thay đổi một trục thuật toán bên trong một Context ổn định, không nhấn mạnh hai hệ phân cấp mở rộng song song."
+          - id: B
+            answer: "Bridge cố định việc chọn implementation lúc biên dịch"
+            explanation: "Sai. Bridge nối qua tham chiếu interface nên hoàn toàn có thể truyền hoặc đổi implementation lúc runtime."
+          - id: C
+            answer: "Bridge phát triển hai hệ phân cấp độc lập"
+            explanation: "Đúng. Bridge thuộc nhóm Structural tập trung tách hai cây phân cấp (Abstraction và Implementor) cùng mở rộng, còn Strategy thuộc Behavioral để hoán đổi thuật toán cho một Context."
+          - id: D
+            answer: "Strategy vận hành dựa trên đa kế thừa lớp trong Java"
+            explanation: "Sai. Java không hỗ trợ đa kế thừa lớp, và Strategy cũng dùng composition với interface Strategy."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi nào composition đơn thuần chưa đủ để gọi thiết kế là Bridge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi class có một field interface được tiêm"
+            explanation: "Sai. Có field interface được tiêm mới chỉ là điều kiện kỹ thuật của dependency injection, chưa nói lên cấu trúc hai trục."
+          - id: B
+            answer: "Khi object được lắp bằng dependency injection"
+            explanation: "Sai. Lắp ghép bằng DI áp dụng cho rất nhiều mẫu và cấu trúc thông thường, không riêng gì Bridge."
+          - id: C
+            answer: "Khi các class được chia thành package riêng"
+            explanation: "Sai. Chia package chỉ là tổ chức không gian tên, không quyết định một thiết kế có phải Bridge hay không."
+          - id: D
+            answer: "Khi không tồn tại hai chiều thay đổi độc lập"
+            explanation: "Đúng. Bản chất của Bridge là ngăn bùng nổ tổ hợp giữa hai trục biến thể độc lập (Abstraction và Implementation); nếu chỉ có một trục thì đó chỉ là composition hoặc Strategy thông thường."
+        correctAnswerId: D
+      - index: 4
+        question: "Nếu chỉ một renderer cố định và không có trục thứ hai, quyết định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc tạo RefinedAbstraction cho mỗi method"
+            explanation: "Sai. Tạo class con cho từng phương thức gây dư thừa và phá vỡ thiết kế hướng đối tượng."
+          - id: B
+            answer: "Có thể chưa cần Bridge để tránh lớp thừa"
+            explanation: "Đúng. Bridge tăng thêm độ phức tạp cấu trúc nên chỉ đáng áp dụng khi thực sự có hoặc dự kiến hai chiều biến thể độc lập."
+          - id: C
+            answer: "Bắt buộc viết Implementor cho từng loại exception"
+            explanation: "Sai. Implementor đại diện cho chiều triển khai nền tảng, không phải để bọc từng loại exception."
+          - id: D
+            answer: "Tạo class cho mọi tổ hợp chưa có nhu cầu"
+            explanation: "Sai. Sinh class trước cho nhu cầu chưa tồn tại dẫn đến over-engineering và mã nguồn cồng kềnh."
+        correctAnswerId: B
+      - index: 5
+        question: "Bridge và Dependency Inversion liên quan với nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phía Abstraction phải import mọi concrete driver"
+            explanation: "Sai. Làm vậy đi ngược lại Dependency Inversion Principle vì tầng cao phụ thuộc trực tiếp vào chi tiết tầng thấp."
+          - id: B
+            answer: "Implementor tự biết mọi RefinedAbstraction cụ thể"
+            explanation: "Sai. Nếu Implementor tham chiếu ngược các RefinedAbstraction thì hai chiều phụ thuộc vòng và mất tính độc lập."
+          - id: C
+            answer: "Phía Abstraction dựa hợp đồng của Implementor"
+            explanation: "Đúng. Tầng cao (Abstraction) và các cài đặt chi tiết (ConcreteImplementor) đều phụ thuộc vào interface trừu tượng Implementor, thể hiện đúng DIP."
+          - id: D
+            answer: "Client phải truy cập nội bộ concrete implementation"
+            explanation: "Sai. Việc client phụ thuộc nội bộ lớp cụ thể phá vỡ đóng gói và tính đảo ngược phụ thuộc."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong cấu hình runtime cần đổi backend renderer, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ class hierarchy khi khởi động lại"
+            explanation: "Sai. Sửa hay thay hệ phân cấp class không phải cơ chế đổi cấu hình linh hoạt ở runtime."
+          - id: B
+            answer: "Lắp Implementor khác vào Abstraction qua cấu hình"
+            explanation: "Đúng. Nhờ composition với interface Implementor, factory hoặc DI container chỉ cần đọc cấu hình để tiêm ConcreteImplementor tương ứng vào Abstraction."
+          - id: C
+            answer: "Sửa source của Abstraction trước khi mỗi request"
+            explanation: "Sai. Không thể và không nên sửa mã nguồn Abstraction theo từng request để đổi backend."
+          - id: D
+            answer: "Để client sửa field private bên trong concrete driver"
+            explanation: "Sai. Can thiệp field private phá vỡ tính đóng gói và không thay thế được toàn bộ backend renderer."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Ranh giới tách trục, dấu hiệu lỗi và kiểm thử"
+    questions:
+      - index: 0
+        question: "Để unit test Abstraction trong Bridge, nên thay Implementor bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Fake hoặc spy Implementor để kiểm tra lời gọi"
+            explanation: "Đúng. Vì Abstraction giao tiếp qua interface Implementor, ta có thể tiêm fake hoặc spy để xác minh logic tầng trên và tham số truyền xuống."
+          - id: B
+            answer: "Render thật trên mọi thiết bị đồ họa production"
+            explanation: "Sai. Chạy trên phần cứng production làm unit test chậm, khó tái lập và phụ thuộc môi trường."
+          - id: C
+            answer: "Mở HTTP server để giả lập tất cả client"
+            explanation: "Sai. HTTP server chỉ phục vụ kiểm thử tầng mạng hoặc tích hợp web, không giúp cô lập Abstraction khỏi Implementor."
+          - id: D
+            answer: "Tạo subclass cho mọi hệ điều hành có thể"
+            explanation: "Sai. Việc sinh subclass theo hệ điều hành không phải cách cô lập phụ thuộc trong unit test."
+        correctAnswerId: A
+      - index: 1
+        question: "Để kiểm chứng CanvasRenderer gọi API vẽ đúng, test nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Test riêng ConcreteImplementor với API thử nghiệm"
+            explanation: "Đúng. Có thể kiểm thử độc lập CanvasRenderer bằng cách truyền hoặc gắn API/surface thử nghiệm để xác nhận từng lệnh vẽ được gọi chính xác."
+          - id: B
+            answer: "Gọi constructor của Shape mà không kích hoạt Renderer"
+            explanation: "Sai. Chỉ gọi constructor chưa thực thi phương thức vẽ nên không kiểm chứng được hành vi của CanvasRenderer."
+          - id: C
+            answer: "Đối chiếu sơ đồ UML dựa trên tên các class con"
+            explanation: "Sai. Kiểm tra sơ đồ UML chỉ xem cấu trúc thiết kế tĩnh, không xác minh được lời gọi API lúc chạy."
+          - id: D
+            answer: "Chạy test với một Renderer fake bỏ qua backend thật"
+            explanation: "Sai. Dùng Renderer fake thay thế hoàn toàn CanvasRenderer thì không kiểm thử được mã của chính CanvasRenderer."
+        correctAnswerId: A
+      - index: 2
+        question: "Một Implementor interface lộ quá nhiều OpenGL API cụ thể gây hệ quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi renderer tự nhiên cùng chia sẻ một ngữ nghĩa"
+            explanation: "Sai. Ngược lại, các renderer khác như SVG hay Canvas sẽ khó hoặc không thể ánh xạ tự nhiên các hàm đặc thù của OpenGL."
+          - id: B
+            answer: "Bất kỳ backend mới nào cũng không cần adapter"
+            explanation: "Sai. Khi hợp đồng thiên lệch theo OpenGL, các backend khác thậm chí cần thêm lớp chuyển đổi phức tạp mới triển khai được."
+          - id: C
+            answer: "Abstraction chỉ còn phụ thuộc vào logic miền"
+            explanation: "Sai. Abstraction bị kéo vào khái niệm kỹ thuật của OpenGL thay vì chỉ thao tác trên ngữ nghĩa miền."
+          - id: D
+            answer: "Ranh giới Bridge rò rỉ chi tiết nền tảng"
+            explanation: "Đúng. Leaky abstraction khiến các lớp phía trên vô tình phụ thuộc khái niệm đặc thù của một công nghệ, làm mất khả năng thay thế backend."
+        correctAnswerId: D
+      - index: 3
+        question: "Một biến thể RefinedAbstraction mới nên phụ thuộc những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách tất cả concrete Implementor đang có"
+            explanation: "Sai. Nếu phải biết toàn bộ ConcreteImplementor, RefinedAbstraction sẽ vi phạm Open/Closed Principle mỗi khi thêm backend mới."
+          - id: B
+            answer: "Tên thư viện riêng của backend được chọn"
+            explanation: "Sai. Phụ thuộc tên thư viện của backend làm rò rỉ chi tiết triển khai lên tầng Abstraction."
+          - id: C
+            answer: "Hợp đồng Implementor và logic cấp cao riêng"
+            explanation: "Đúng. RefinedAbstraction chỉ cần dựa vào Abstraction cha, hợp đồng trừu tượng Implementor và logic bổ sung của chính nó."
+          - id: D
+            answer: "Mã source của mọi RefinedAbstraction khác"
+            explanation: "Sai. Các biến thể anh em trong trục Abstraction cần độc lập với nhau để tránh ràng buộc chéo."
+        correctAnswerId: C
+      - index: 4
+        question: "Nếu dùng Bridge nhưng mỗi RefinedAbstraction vẫn có switch theo backend, đó là dấu hiệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai trục chưa tách hết khỏi logic tầng trên"
+            explanation: "Đúng. Sự xuất hiện của switch/instanceof theo backend cho thấy hành vi đặc thù chưa được đẩy xuống ConcreteImplementor đúng mức."
+          - id: B
+            answer: "Bridge bảo đảm tính độc lập của backend đã đủ"
+            explanation: "Sai. Nếu tầng trên vẫn rẽ nhánh theo backend thì mỗi lần thêm backend mới lại phải sửa các RefinedAbstraction."
+          - id: C
+            answer: "ConcreteImplementor không cần định nghĩa nữa"
+            explanation: "Sai. Switch nằm sai chỗ không có nghĩa là không cần ConcreteImplementor, mà là hợp đồng Implementor chưa thiết kế đủ tốt."
+          - id: D
+            answer: "Các backend tự động trở thành singleton dùng chung"
+            explanation: "Sai. Việc rẽ nhánh bằng switch không liên quan đến vòng đời singleton của các backend."
+        correctAnswerId: A
+      - index: 5
+        question: "Kiểm thử tổ hợp nhiều Abstraction và Implementor nên ưu tiên cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ test một cặp rồi khẳng định mọi cặp sẽ hoạt động"
+            explanation: "Sai. Một cặp chạy đúng chưa đảm bảo mọi ConcreteImplementor hoặc RefinedAbstraction khác đều tuân thủ hợp đồng."
+          - id: B
+            answer: "Bỏ test backend vì đã có interface Java"
+            explanation: "Sai. Interface chỉ kiểm tra chữ ký kiểu tĩnh lúc biên dịch, không bảo đảm hành vi thực thi đúng."
+          - id: C
+            answer: "Chạy một lớp con chứa toàn bộ cặp cùng lúc"
+            explanation: "Sai. Gom hết vào một lớp kiểm thử đơn lẻ làm test cồng kềnh, khó khoanh vùng nguyên nhân khi lỗi."
+          - id: D
+            answer: "Tách test hợp đồng mỗi trục và vài tổ hợp trọng yếu"
+            explanation: "Đúng. Kiểm thử độc lập từng RefinedAbstraction với fake, kiểm tra từng ConcreteImplementor theo contract test và phủ thêm các tổ hợp tích hợp quan trọng giúp tránh bùng nổ test."
+        correctAnswerId: D

@@ -1,0 +1,1149 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng ATDD, Hợp tác ba bên và Phạm vi tiêu chí"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích ATDD khác gì với việc chỉ viết acceptance test sau khi lập trình xong tính năng như thế nào?"
+        knowledge: "Bản chất dịch chuyển về trước (shift-left) và giao tiếp của ATDD: viết tiêu chí chấp nhận có thể thực thi trước khi code nhằm làm rõ hiểu lầm nghiệp vụ, khóa phạm vi hoàn thành (Definition of Done) và dẫn dắt thiết kế, thay vì chỉ kiểm chứng muộn sau khi giả định sai đã ăn sâu vào mã."
+        answer: |
+          **Trả lời trực diện:**
+          ATDD dịch chuyển việc xác minh yêu cầu về **trước khi lập trình** (shift-left) để tạo nhận thức chung giữa các bên và dẫn dắt thiết kế, trong khi viết acceptance test sau khi code xong chỉ là kiểm tra hồi quy muộn khi mọi hiểu lầm đã ăn sâu vào mã nguồn.
+
+          **So sánh cơ chế hoạt động:**
+          | Tiêu chí | ATDD (Test-First) | Viết Acceptance Test sau khi code |
+          |---|---|---|
+          | **Mục tiêu chính** | Làm rõ yêu cầu, phát hiện điểm mơ hồ và chốt ranh giới *trước* khi code | Kiểm tra xem mã vừa viết có chạy khớp với trí nhớ/mã hiện tại hay không |
+          | **Tác động thiết kế** | Thúc đẩy thiết kế port/boundary rõ ràng, dễ kiểm thử từ đầu | Dễ sinh thiên kiến xác nhận (confirmation bias) và khó gắn test vào mã đã ghép chặt |
+          | **Chi phí sửa sai** | Thấp: sửa ngay trên ví dụ trước khi viết dòng code nào | Cao: phải đập đi viết lại cấu trúc và dữ liệu nếu hiểu sai nghiệp vụ |
+
+          **Ví dụ cụ thể:**
+          - Khi thảo luận tính năng *"Hoàn tiền trong 7 ngày"*, nếu viết ví dụ trước (`Đặt 01/06 23:00, yêu cầu hoàn 08/06 23:01 -> Từ chối`), cả nhóm phát hiện ngay sự khác biệt giữa *7 ngày lịch* và *168 giờ* trước khi code. Nếu viết test sau, lập trình viên đã code theo ngày lịch còn tester lại test theo giờ.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Người phỏng vấn hay hỏi *"Nếu vậy ATDD có phải chỉ là viết Cucumber/Selenium trước không?"*. Hãy nhấn mạnh: **80% giá trị của ATDD nằm ở cuộc đối thoại và ví dụ thống nhất trước khi code**, tự động hóa chỉ là phần biến thỏa thuận đó thành đặc tả sống (*Living Documentation*).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả vai trò của đại diện nghiệp vụ, lập trình viên và tester khi cùng làm rõ một yêu cầu trước khi viết mã ra sao?"
+        knowledge: "Mô hình hợp tác Three Amigos trong ATDD: nghiệp vụ (PO/BA) làm rõ giá trị, quy tắc và ưu tiên; tester khai thác ngoại lệ, biên và rủi ro; lập trình viên phát hiện điểm mơ hồ kỹ thuật, tính khả thi và ràng buộc thiết kế để tạo nhận thức chung (shared understanding)."
+        answer: |
+          **Trả lời trực diện:**
+          ATDD vận hành theo mô hình **Three Amigos** (Ba người bạn), nơi đại diện nghiệp vụ, lập trình viên và tester mang ba góc nhìn bổ trợ nhau để chuyển một yêu cầu thành các ví dụ không thể hiểu nhầm trước khi bắt đầu code.
+
+          **Vai trò cụ thể của từng bên:**
+          - **Đại diện nghiệp vụ (PO / BA):** Giải thích mục tiêu kinh doanh, giá trị người dùng, các quy tắc cốt lõi và mức độ ưu tiên (cái gì làm ngay, cái gì cắt giảm).
+          - **Tester / QA:** Khai thác các tình huống ngoại lệ (*sad path*), giá trị biên, trạng thái lỗi và rủi ro tích hợp mà người mô tả quy trình thường bỏ sót.
+          - **Lập trình viên (Developer):** Đặt câu hỏi làm rõ các điểm mơ hồ về dữ liệu, tính nhất quán, đồng thời đánh giá tính khả thi kỹ thuật và cách cấu trúc biên để tự động hóa nhanh.
+
+          **Ví dụ cụ thể (Story: Chuyển khoản nhanh):**
+          - **PO:** *"Chuyển khoản tối đa 50 triệu/lần."*
+          - **Tester:** *"Thế đúng 50.000.000đ có được không? Nếu khách chuyển 2 lần 30 triệu trong ngày thì sao?"*
+          - **Dev:** *"Nếu cổng ngân hàng timeout giữa chừng thì trạng thái giao dịch là Đang xử lý hay Thất bại?"*
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Buổi Three Amigos chỉ nên kéo dài **15–30 phút cho mỗi user story** (không biến thành cuộc họp thiết kế cả hệ thống); nếu nảy sinh câu hỏi chưa có câu trả lời ngay, ghi vào danh sách câu hỏi mở để PO chốt sau chứ không đoán mò.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức buổi thảo luận để chuyển một yêu cầu mơ hồ thành các ví dụ có kết quả mong đợi như thế nào?"
+        knowledge: "Kỹ thuật Specification by Example / Example Mapping: phân rã user story thành các quy tắc nghiệp vụ, dùng ví dụ cụ thể với dữ liệu đầu vào–đầu ra xác định để minh họa từng quy tắc và ghi nhận các câu hỏi mở cần giải đáp trước khi lập trình."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng kỹ thuật **Example Mapping** (hoặc *Specification by Example*) trong buổi Three Amigos: tách câu chuyện thành các **quy tắc**, gắn **ví dụ cụ thể** với đầu vào–đầu ra rõ ràng cho từng quy tắc, và cô lập các **câu hỏi mở** chưa chốt.
+
+          **Quy trình 4 bước ngắn gọn:**
+          1. **Chốt Story (Thẻ vàng):** Nhắc lại phạm vi bài toán trong 2 phút.
+          2. **Liệt kê Quy tắc (Thẻ xanh dương):** Viết từng điều kiện/ràng buộc nghiệp vụ độc lập.
+          3. **Minh họa bằng Ví dụ (Thẻ xanh lá):** Mỗi quy tắc đi kèm ít nhất 1–2 ví dụ cụ thể (dữ liệu thật + kết quả mong đợi, không nói chung chung).
+          4. **Tách Câu hỏi mở (Thẻ đỏ):** Bất kỳ điểm nào không thống nhất được ngay được ghi lại kèm người chịu trách nhiệm trả lời trước khi code.
+
+          **Ví dụ minh họa (Example Mapping - Phí hủy đặt phòng):**
+          ```text
+          [Story] Hủy đặt phòng khách sạn
+          ├── [Rule] Hủy trước check-in >= 48h thì miễn phí
+          │    ├── [Ex] Check-in 10/06 14:00, hủy 08/06 14:00 -> Phí 0đ
+          │    └── [Ex] Check-in 10/06 14:00, hủy 08/06 14:01 -> Phí 50%
+          └── [Question] Khách VIP có được miễn phí kể cả khi hủy muộn < 48h không?
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Dấu hiệu dừng đúng lúc:** Nếu một story sinh ra quá nhiều thẻ quy tắc (> 5–6 quy tắc) hoặc nhiều thẻ câu hỏi đỏ, đó là tín hiệu cần **chia nhỏ story** theo chiều dọc trước khi đưa vào sprint.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt tiêu chí chấp nhận có thể kiểm chứng với mô tả giải pháp kỹ thuật trong một user story ra sao?"
+        knowledge: "Nguyên tắc tách What/Outcome khỏi How/Implementation: tiêu chí chấp nhận mô tả hành vi quan sát được và giá trị nghiệp vụ có thể kiểm chứng đúng/sai (falsifiable), không áp đặt cấu trúc bảng DB, tên lớp hay chi tiết giao diện cụ thể."
+        answer: |
+          **Trả lời trực diện:**
+          Tiêu chí chấp nhận (Acceptance Criteria) mô tả **cái gì và kết quả nghiệp vụ nào** phải đúng (*What / Observable Outcome*) một cách kiểm chứng được, còn giải pháp kỹ thuật mô tả **cách cài đặt bên trong** (*How / Implementation*).
+
+          **Bảng phân biệt nhanh:**
+          | Tiêu chí chấp nhận chuẩn (What) | Mô tả giải pháp kỹ thuật (How — cần tránh) |
+          |---|---|
+          | Khi đơn hàng bị hủy thành công, số tiền đã thu phải được hoàn về phương thức thanh toán ban đầu và đơn chuyển trạng thái `Đã hoàn tiền`. | Hệ thống gọi `POST /internal/refund`, chèn 1 dòng vào bảng `refund_outbox` với `status = 1` và đẩy message vào topic `refund-events`. |
+          | Có thể kiểm chứng đúng/sai từ góc nhìn nghiệp vụ và giữ nguyên giá trị kể cả khi đổi DB hoặc giao thức. | Gắn chặt vào schema DB, endpoint nội bộ; đổi thiết kế là toàn bộ tiêu chí vỡ theo. |
+
+          **Ví dụ chuyển đổi ngắn:**
+          - *Sai (lẫn giải pháp):* "Lưu mã giảm giá vào Redis với TTL 300 giây và hiển thị modal màu đỏ nếu hết hạn."
+          - *Đúng (kiểm chứng được):* "Mã giảm giá hết hiệu lực sau 5 phút kể từ lúc phát hành; khi áp dụng mã đã hết hạn, đơn hàng không được giảm giá và hệ thống thông báo mã không còn hiệu lực."
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Kiểm tra nhanh (Falsifiability Check):** Nếu tiêu chí chỉ viết *"Hệ thống phải thân thiện/nhanh chóng"* thì không kiểm chứng được; nếu viết *"Dùng bảng X/cột Y"* thì đã khóa cứng thiết kế kỹ thuật. Tiêu chí tốt phải đo được kết quả mà không nhắc tới công nghệ cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định phạm vi của một acceptance test sao cho phản ánh giá trị người dùng thay vì chi tiết phương thức nội bộ như thế nào?"
+        knowledge: "Thiết kế kiểm thử ở mức năng lực hệ thống (system/capability level): tập trung vào ranh giới use case từ tác nhân ngoài đến kết quả nghiệp vụ cuối cùng, không ghép nối vào cấu trúc lớp, hàm private hay chuỗi gọi nội bộ."
+        answer: |
+          **Trả lời trực diện:**
+          Một acceptance test tốt phải chạy xuyên qua **ranh giới công khai của một năng lực nghiệp vụ (use case)** — bắt đầu từ đầu vào của tác nhân bên ngoài và kiểm chứng kết quả quan sát được bên ngoài — tuyệt đối không gọi hàm nội bộ hay verify cấu trúc lớp.
+
+          **Nguyên tắc xác định phạm vi:**
+          - **Điểm vào (Entry Point):** Gọi qua ranh giới cao nhất phù hợp (use case/application boundary, REST API hoặc UI hành trình chính), không đi thẳng vào class helper hay hàm `private`.
+          - **Điểm kiểm chứng (Verification):** Xác nhận trạng thái bền vững người dùng thấy được (lịch sử đơn hàng, số dư, email/thông báo phát ra), không mock/verify các service nội bộ cộng tác với nhau thế nào.
+          - **Độ phủ một kịch bản:** Đủ trọn vẹn một mục tiêu người dùng (*"Khách hàng đặt hàng thành công và nhận xác nhận"*), không bị cắt vụn thành các bước kỹ thuật rời rạc như *"validate DTO"* hay *"lưu bảng order_items"*.
+
+          **Ví dụ đối chiếu:**
+          ```gherkin
+          # Đúng phạm vi (giá trị người dùng):
+          Given tài khoản có số dư 500.000đ
+          When khách hàng thanh toán đơn hàng 200.000đ
+          Then đơn hàng ở trạng thái "Đã thanh toán" và số dư còn lại là 300.000đ
+          ```
+          *(Tránh viết kiểu: "Then PricingHelper.applyTax() được gọi 1 lần và OrderRepo.save() nhận entity có status = 2")*.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu acceptance test thất bại khi bạn refactor tách/gộp các lớp bên trong mà hành vi nghiệp vụ không đổi, đó là dấu hiệu rõ ràng acceptance test đang bị đặt phạm vi quá hẹp và dính vào triển khai.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Khám phá ví dụ, Ranh giới và Thống nhất yêu cầu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn ví dụ minh họa trường hợp phổ biến và trường hợp ngoại lệ cho một quy tắc tính giảm giá ra sao?"
+        knowledge: "Kỹ thuật phân vùng tương đương (Equivalence Partitioning) trong khám phá ví dụ: chọn đại diện tối thiểu cho luồng chuẩn (happy path), từng nhánh điều kiện áp dụng giảm giá, trường hợp không đủ điều kiện và xung đột chồng chéo khuyến mãi."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **phân vùng tương đương** để chọn đúng một ví dụ đại diện sắc nét cho mỗi phân vùng hành vi: luồng đạt điều kiện, các nhánh không đạt điều kiện và các trường hợp ngoại lệ/xung đột khuyến mãi.
+
+          **Danh sách ví dụ cốt lõi cần chọn (cho quy tắc: Giảm 10% đơn >= 500k, không cộng dồn mã khác):**
+          - **Trường hợp phổ biến (Happy path):** Đơn `600.000đ`, không dùng mã khác -> giảm `60.000đ`, còn `540.000đ`.
+          - **Không đủ điều kiện:** Đơn `300.000đ` -> giảm `0đ`, còn `300.000đ`.
+          - **Ngoại lệ 1 — Xung đột khuyến mãi:** Đơn `600.000đ` đã áp dụng mã giảm `100.000đ` -> xác định rõ có được giảm thêm 10% hay chỉ chọn ưu đãi lớn hơn.
+          - **Ngoại lệ 2 — Dữ liệu bất thường:** Đơn sau chiết khấu/hủy toàn phần hoặc tổng tiền `0đ` / âm -> từ chối hoặc không giảm vượt quá giá trị đơn.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Tránh bẫy liệt kê thừa:** Không cần viết 5 ví dụ cùng rơi vào một phân vùng (`600k`, `700k`, `800k`). Chỉ cần **1 ví dụ đại diện mỗi phân vùng** cộng thêm các điểm biên để bảng ví dụ gọn mà sắc bén.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng các giá trị ở ranh giới điều kiện để phát hiện những cách hiểu khác nhau về một yêu cầu như thế nào?"
+        knowledge: "Phân tích giá trị biên (Boundary Value Analysis) để bóc tách sự mơ hồ ngôn ngữ tự nhiên (như `>=` hay `>`, làm tròn lên/xuống, mốc thời gian nửa đêm): kiểm tra các điểm sát ngưỡng, đúng ngưỡng và vượt ngưỡng để buộc các bên chốt quy tắc chính xác."
+        answer: |
+          **Trả lời trực diện:**
+          Ngôn ngữ tự nhiên thường mơ hồ ở các từ như *"trên"*, *"từ"*, *"trong vòng 7 ngày"* hoặc *"làm tròn"* — đưa ngay **bộ 3 điểm sát ngưỡng, đúng ngưỡng và vượt ngưỡng** ra hỏi các bên sẽ buộc mọi người chốt đúng một cách hiểu duy nhất.
+
+          **Cách áp dụng bộ 3 điểm biên:**
+          - **Điểm ngay dưới ngưỡng (`threshold - 1`):** Chứng minh trường hợp chưa đạt điều kiện.
+          - **Điểm đúng ngưỡng (`threshold`):** Phát hiện ngay sự bất đồng giữa `>` và `>=`.
+          - **Điểm ngay trên ngưỡng (`threshold + 1`):** Chứng minh trường hợp chắc chắn đạt điều kiện.
+
+          **Ví dụ thực tế (Chốt ngưỡng miễn phí vận chuyển "trên 500k"):**
+          | Giá trị đơn hàng | Hiểu theo `> 500.000` | Hiểu theo `>= 500.000` |
+          |---|---|---|
+          | `499.999đ` | Có phí ship | Có phí ship |
+          | **`500.000đ`** | **Có phí ship** | **Miễn phí ship** |
+          | `500.001đ` | Miễn phí ship | Miễn phí ship |
+
+          Chỉ cần hỏi PO đúng dòng `500.000đ`, cả nhóm lập tức biết phải dùng `>` hay `>=` thay vì mỗi người đoán một kiểu.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Ngoài biên số lượng/tiền tệ, đừng quên biên **làm tròn thập phân** (ví dụ `.005` làm tròn lên hay xuống) và biên **thời gian** (`23:59:59` vs `00:00:00` qua nửa đêm).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phát hiện mâu thuẫn giữa các ví dụ chấp nhận do hai bên nghiệp vụ đưa ra và giải quyết ra sao?"
+        knowledge: "Cách dùng ví dụ cụ thể làm công cụ phát hiện xung đột quy tắc: đối chiếu các ví dụ có cùng tiền đề nhưng khác kết quả mong đợi, cô lập quy tắc ưu tiên (rule precedence) và đưa về người sở hữu quyết định sản phẩm chốt một nguồn sự thật duy nhất."
+        answer: |
+          **Trả lời trực diện:**
+          Khi các bên nghiệp vụ đưa ra ví dụ mâu thuẫn, tôi đặt các ví dụ có **cùng điều kiện đầu vào nhưng khác đầu ra** cạnh nhau trong một bảng đối chiếu, cô lập đúng quy tắc đang xung đột thứ tự ưu tiên rồi đưa lên người có thẩm quyền sản phẩm (PO) chốt một quy tắc duy nhất.
+
+          **Quy trình xử lý 3 bước:**
+          1. **Đối chiếu trực diện:** Ghép hai ví dụ vào cùng một bảng dữ liệu cụ thể (cùng khách hàng, cùng đơn hàng, cùng thời điểm) để chỉ rõ hai đầu ra đang trái ngược nhau.
+          2. **Làm rõ thứ tự ưu tiên (Rule Precedence):** Xác định nguyên nhân mâu thuẫn là do thiếu luật ưu tiên (ví dụ *Khách VIP* đụng *Đơn hàng khuyến mãi Flash Sale*) hay do khác chính sách giữa các phòng ban.
+          3. **Chốt một nguồn sự thật và cập nhật đặc tả:** Ghi quyết định cuối cùng của PO thành quy tắc tường minh (ví dụ *"Áp dụng mức giảm cao nhất, không cộng dồn"*) và xóa ví dụ cũ gây hiểu nhầm.
+
+          **Ví dụ minh họa (Xung đột Marketing vs Tài chính):**
+          ```text
+          Đầu vào chung: Khách VIP, đơn 1.000.000đ đang giảm Flash Sale 20%
+          - Ví dụ Marketing: Được giảm thêm 10% VIP -> Còn 720.000đ (Cộng dồn)
+          - Ví dụ Tài chính: Chỉ áp dụng 1 ưu đãi cao nhất -> Còn 800.000đ (Không cộng dồn)
+          => PO chốt: Không cộng dồn, giữ mức giảm cao nhất 20% (800.000đ).
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tuyệt đối không để lập trình viên tự chọn một trong hai cách hoặc viết cấu hình phức tạp chiều cả hai bên khi chưa có quyết định chính thức từ PO, vì điều đó chỉ đẩy xung đột nghiệp vụ xuống thành lỗi production.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt quy tắc nghiệp vụ được thống nhất với một giả định cần xác nhận thêm trước khi bắt đầu phát triển như thế nào?"
+        knowledge: "Quản lý rủi ro yêu cầu bằng thẻ câu hỏi mở (Question cards / Assumptions tracking): phân loại rõ phần đã đủ đồng thuận để tự động hóa thành ví dụ chấp nhận với phần còn mơ hồ cần xác nhận bổ sung nhằm tránh lập trình dựa trên suy đoán."
+        answer: |
+          **Trả lời trực diện:**
+          Quy tắc đã thống nhất là điều kiện có **ví dụ đầu vào–đầu ra được cả Three Amigos đồng thuận và sẵn sàng viết thành test**, còn giả định chưa xác nhận phải được tách riêng thành **thẻ câu hỏi mở** kèm thời hạn chốt, không được ngầm coi là đúng để lập trình.
+
+          **Cách phân loại rõ ràng khi làm rõ story:**
+          - **Quy tắc đã thống nhất (Confirmed Rule):** Đã có ví dụ cụ thể, không ai phản đối -> Đưa ngay vào file `.feature` hoặc bảng ví dụ để triển khai.
+          - **Giả định / Câu hỏi mở (Unverified Assumption / Question Card):** Là câu trả lời kiểu *"Chắc là..."*, *"Mình nghĩ hệ thống cũ làm thế..."* -> Đánh dấu màu riêng (thẻ đỏ trong Example Mapping), gắn tên người xác nhận (thường là PO) và thời hạn trước khi bắt đầu nhánh code liên quan.
+
+          **Ví dụ cụ thể:**
+          - *Đã thống nhất:* "Đơn thanh toán bằng ví điện tử thất bại sau 3 lần thử sẽ chuyển trạng thái `Thất bại`."
+          - *Giả định cần xác nhận:* "Khi chuyển sang `Thất bại`, mã giảm giá khách đã chọn có được tự động hoàn lại vào ví voucher hay không?" -> Tạo thẻ câu hỏi cho PO trước khi lập trình bước xử lý thất bại.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu phát triển phần cốt lõi không bị chặn bởi câu hỏi mở, nhóm có thể code lát cắt đã chốt trước nhưng **tuyệt đối không tự bịa hành vi** cho phần đang còn là giả định.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định khi nào một yêu cầu đã có đủ ví dụ chấp nhận để nhóm tự tin bắt đầu triển khai ra sao?"
+        knowledge: "Tiêu chí sẵn sàng (Definition of Ready) cho một lát cắt ATDD: mỗi quy tắc nghiệp vụ chính đều có ít nhất một ví dụ rõ ràng cùng các biên quan trọng, không còn câu hỏi mở chặn luồng chính, và không sa đà liệt kê mọi tổ hợp dư thừa."
+        answer: |
+          **Trả lời trực diện:**
+          Một yêu cầu đủ ví dụ để bắt đầu triển khai khi đạt **Definition of Ready của ATDD**: mọi quy tắc chính và biên quan trọng đều có ví dụ cụ thể, không còn câu hỏi mở chặn luồng chính, và cả ba vai trò đều hiểu cùng một kết quả.
+
+          **Checklist 4 tiêu chí kiểm tra độ sẵn sàng:**
+          1. **Bao phủ quy tắc chính:** Mỗi quy tắc nghiệp vụ có ít nhất 1 ví dụ luồng chuẩn (*happy path*) và các ví dụ ngoại lệ/từ chối chính (*sad path*).
+          2. **Chốt xong các điểm biên nhạy cảm:** Các ngưỡng số lượng, thời gian, tiền tệ, làm tròn và quyền hạn đã có giá trị biên xác định.
+          3. **Sạch câu hỏi mở chặn đường (No Blocking Questions):** Không còn thẻ câu hỏi đỏ nào ảnh hưởng tới lát cắt chuẩn bị code.
+          4. **Tinh gọn, không nổ tổ hợp:** Không sa đà viết hàng chục ví dụ lặp lại cùng một phân vùng tương đương (phần tổ hợp chi tiết sẽ để unit test/TDD lo).
+
+          **Ví dụ minh họa (Đủ để bắt đầu vs Chưa đủ):**
+          - *Đủ:* Story "Áp dụng mã giảm giá cố định" đã có 4 ví dụ: mã hợp lệ, mã hết hạn, đơn dưới mức tối thiểu, và đúng bằng mức tối thiểu -> Có thể code ngay lát cắt này.
+          - *Chưa đủ:* Còn câu hỏi mở *"Mã giảm giá có áp dụng cho phí ship không?"* chưa có câu trả lời -> Chưa đủ để tính tổng tiền cuối cùng.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - "Đủ ví dụ" không có nghĩa là dự đoán trước 100% mọi ca tương lai ngay ngày đầu; chỉ cần đủ rõ cho **lát cắt sắp code** để bắt đầu vòng lặp phản hồi nhanh, phần mở rộng bổ sung dần khi xuất hiện quy tắc mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Diễn đạt kịch bản Gherkin và Given–When–Then"
+    questions:
+      - index: 0
+        question: "Bạn sẽ biểu diễn một ví dụ chấp nhận bằng cấu trúc Given–When–Then để người không lập trình vẫn kiểm tra được ý nghĩa như thế nào?"
+        knowledge: "Cấu trúc Gherkin chuẩn (`Given` thiết lập ngữ cảnh tiền đề, `When` kích hoạt một hành động nghiệp vụ, `Then` xác nhận kết quả quan sát được) sử dụng ngôn ngữ miền (Ubiquitous Language) rõ ràng, ngắn gọn để mọi vai trò đều đọc và phản biện được."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi biểu diễn ví dụ bằng cấu trúc **Given–When–Then** dùng đúng **ngôn ngữ miền (Ubiquitous Language)** của người dùng/PO thay vì thuật ngữ kỹ thuật, giúp người không lập trình đọc như một văn bản nghiệp vụ rành mạch để phản biện ngay.
+
+          **Vai trò từng mệnh đề trong Gherkin:**
+          - **`Given` (Ngữ cảnh):** Thiết lập trạng thái ban đầu trước khi hành động diễn ra.
+          - **`When` (Hành động):** Mô tả đúng một sự kiện/hành động nghiệp vụ do tác nhân thực hiện.
+          - **`Then` (Kết quả mong đợi):** Nêu rõ trạng thái mới hoặc đầu ra người dùng quan sát được.
+
+          **Ví dụ cụ thể:**
+          ```gherkin
+          Scenario: Khách hàng thân thiết nhận chiết khấu khi đặt đơn đủ ngưỡng
+            Given khách hàng thuộc hạng "Vàng"
+            And giỏ hàng hiện có tổng giá trị 1.000.000đ
+            When khách hàng xác nhận đặt hàng
+            Then tổng tiền phải thanh toán là 900.000đ
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Mẹo kiểm tra độ dễ đọc:** Nếu đọc to kịch bản cho PO nghe mà phải dừng lại giải thích các từ như *JSON payload, HTTP 200, database row, selector*, nghĩa là kịch bản đang rò chi tiết kỹ thuật và cần viết lại bằng từ vựng miền.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn chi tiết nào nên đưa vào Given để tập trung vào trạng thái tiền đề có liên quan như thế nào?"
+        knowledge: "Tính tối giản và liên quan của phần `Given`: chỉ khai báo trạng thái tiền đề ảnh hưởng trực tiếp đến kết quả kịch bản (ví dụ loại khách hàng, số dư, trạng thái đơn), lược bỏ dữ liệu phụ trợ mặc định hoặc các bước thiết lập kỹ thuật rườm rà."
+        answer: |
+          **Trả lời trực diện:**
+          Phần `Given` chỉ nên giữ lại **những trạng thái tiền đề tác động trực tiếp đến kết quả của kịch bản**, còn mọi dữ liệu bắt buộc nhưng không liên quan (email, địa chỉ phụ, mật khẩu mẫu) sẽ được lớp tự động hóa điền mặc định ngầm.
+
+          **Nguyên tắc lọc chi tiết trong `Given`:**
+          - **Giữ lại:** Thuộc tính quyết định nhánh nghiệp vụ (hạng thành viên, số dư tài khoản, trạng thái đơn hàng, tồn kho).
+          - **Loại bỏ:** Các bước đăng nhập lặp lại vô nghĩa (nếu kịch bản không test đăng nhập), số điện thoại/avatar mẫu, hay thao tác chuẩn bị DB kỹ thuật.
+
+          **Ví dụ đối chiếu:**
+          - *Dư thừa:* `Given người dùng "an@x.com" mật khẩu "123" SĐT "090..." ở Hà Nội đã đăng nhập và có số dư 500.000đ...`
+          - *Tối giản chuẩn:* `Given khách hàng đã đăng nhập với số dư ví 500.000đ`
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu dùng `Background` chung cho quá nhiều kịch bản trong cùng một file `.feature`, `Given` ẩn có thể che khuất nguyên nhân khiến người đọc khó hiểu vì sao kịch bản hoạt động; chỉ đưa vào `Background` những tiền đề thực sự dùng chung cho **100% kịch bản** trong feature đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả When như một hành động nghiệp vụ thay vì chuỗi thao tác giao diện gây phụ thuộc triển khai ra sao?"
+        knowledge: "Nguyên tắc Declarative Gherkin (mô tả ý định nghiệp vụ thay vì Imperative UI steps): diễn đạt `When` bằng một hành động cấp nghiệp vụ (ví dụ xác nhận đặt hàng, yêu cầu hoàn tiền) thay vì click nút, nhập ô hay chọn dropdown cụ thể."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi viết `When` theo phong cách **khai báo ý định nghiệp vụ (Declarative)** — nêu người dùng muốn *làm gì* ở mức use case — thay vì phong cách **mệnh lệnh giao diện (Imperative)** mô tả từng cú click chuột hay nhập ô text.
+
+          **So sánh Imperative vs Declarative:**
+          | Phong cách Imperative (Cần tránh) | Phong cách Declarative (Nên dùng) |
+          |---|---|
+          | `When tôi nhập "SALE20" vào ô #coupon`<br>`And tôi bấm nút "Áp dụng"`<br>`And tôi bấm nút "Thanh toán"` | `When khách hàng thanh toán đơn hàng với mã giảm giá "SALE20"` |
+          | Vỡ hàng loạt khi UI đổi tên nút, đổi bước wizard hoặc chuyển sang mobile/API. | Bền vững với mọi thay đổi UI và dễ tái sử dụng để chạy ở tầng API/service. |
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Ngoại lệ nhỏ:** Chỉ mô tả thao tác tương tác UI trong một số ít bài kiểm thử hành trình UI đặc thù (ví dụ kiểm tra phím tắt hoặc tính năng kéo-thả); còn mọi quy tắc nghiệp vụ phải giữ `When` ở mức hành động nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ diễn đạt Then theo kết quả người dùng quan sát được thay vì kiểm tra lời gọi hàm nội bộ như thế nào?"
+        knowledge: "Xác nhận đầu ra cấp hệ thống (Observable Outcomes) trong `Then`: kiểm chứng thay đổi trạng thái nghiệp vụ, phản hồi trả về, thông báo hoặc sự kiện phát ra mà người dùng/hệ thống ngoài quan sát được, tránh ràng buộc vào mock hay chi tiết nội bộ."
+        answer: |
+          **Trả lời trực diện:**
+          Mệnh đề `Then` chỉ kiểm chứng **kết quả cuối cùng mà người dùng hoặc hệ thống đối tác bên ngoài quan sát được** (trạng thái mới, số tiền, thông báo, sự kiện xuất ra), tuyệt đối không khẳng định phương thức hay bảng nội bộ nào được gọi bên trong.
+
+          **Các dạng kết quả quan sát được chuẩn:**
+          - **Giá trị trả về / Hiển thị:** Tổng tiền sau giảm giá, mã xác nhận đơn hàng, danh sách kết quả tìm kiếm.
+          - **Trạng thái bền vững có ý nghĩa nghiệp vụ:** Số dư tài khoản thay đổi, trạng thái đơn chuyển sang `Đã hủy` khi truy vấn lại.
+          - **Tương tác ở ranh giới ngoài:** Email xác nhận được gửi tới khách hàng hoặc hóa đơn được xuất ra cổng kế toán.
+
+          **Ví dụ đối chiếu:**
+          - *Sai (nội bộ):* `Then InventoryService.deductStock() được gọi 1 lần và cột status trong bảng orders là 3`
+          - *Đúng (quan sát được):* `Then đơn hàng ở trạng thái "Đã xác nhận" và tồn kho khả dụng của sản phẩm "Áo sơ mi" giảm từ 10 xuống 8`
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Luôn đặt câu hỏi ngược: *"Người dùng cuối hoặc hệ thống ngoài có tự mình kiểm tra được mệnh đề `Then` này không?"* — nếu câu trả lời là không, bạn đang kiểm tra chi tiết cài đặt.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ viết một kịch bản Gherkin cho giao dịch bị từ chối mà vẫn nêu rõ điều kiện và kết quả mong đợi như thế nào?"
+        knowledge: "Diễn đạt kịch bản thất bại/ngoại lệ (sad path) rõ ràng: nêu cụ thể điều kiện gây từ chối ở `Given`/`When`, kết quả từ chối hoặc thông điệp nghiệp vụ ở `Then`, kèm kiểm chứng bất biến không có tác dụng phụ ngoài ý muốn (như số dư không bị trừ)."
+        answer: |
+          **Trả lời trực diện:**
+          Một kịch bản giao dịch bị từ chối (*sad path*) chuẩn phải nêu rõ **nguyên nhân gây từ chối**, **phản hồi từ chối nghiệp vụ** và đặc biệt là **bất biến trạng thái không bị thay đổi** sau khi từ chối.
+
+          **Ba thành phần không thể thiếu của kịch bản từ chối:**
+          1. **Điều kiện kích hoạt lỗi rõ ràng:** Nêu cụ thể dữ liệu khiến giao dịch thất bại (số dư thấp hơn giá trị đơn, thẻ hết hạn, quá hạn mức).
+          2. **Kết quả từ chối có ý nghĩa:** Nêu lý do nghiệp vụ người dùng nhận được (thay vì chỉ ghi "báo lỗi 400").
+          3. **Kiểm chứng bất biến an toàn (No Partial Side Effects):** Xác nhận tiền không bị trừ, tồn kho không bị giữ nhầm và không gửi email xác nhận thành công.
+
+          **Ví dụ Gherkin chuẩn:**
+          ```gherkin
+          Scenario: Từ chối thanh toán khi số dư ví không đủ
+            Given ví của khách hàng có số dư 100.000đ
+            When khách hàng thanh toán đơn hàng trị giá 150.000đ
+            Then giao dịch bị từ chối với lý do "Số dư không đủ"
+            And số dư ví của khách hàng vẫn giữ nguyên là 100.000đ
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn hay gặp:** Nhiều đội chỉ assert thông báo lỗi ở `Then` mà quên kiểm tra dòng `And số dư ví vẫn giữ nguyên là 100.000đ`, dẫn đến lọt lỗi trừ tiền dở dang trước khi ném ngoại lệ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tránh việc một kịch bản Given–When–Then chứa quá nhiều hành động và kết quả không liên quan ra sao?"
+        knowledge: "Nguyên tắc One Behavior per Scenario: mỗi kịch bản chỉ tập trung vào một lần chuyển trạng thái chính (`When` đơn nhất) và các `Then` kiểm chứng đúng hệ quả của quy tắc đó, tách các hành trình nhiều chặng độc lập thành các kịch bản riêng."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng nguyên tắc **One Behavior per Scenario**: mỗi kịch bản chỉ giữ **một mệnh đề `When` duy nhất** đại diện cho một quy tắc hoặc chuyển trạng thái chính, và tách các chặng hành trình tiếp theo thành các kịch bản độc lập.
+
+          **Dấu hiệu kịch bản bị phình to và cách tách:**
+          - **Dấu hiệu lỗi:** Xuất hiện chuỗi `Given -> When -> Then -> When -> Then -> When -> Then` (nhiều cặp `When–Then` nối đuôi kiểm tra cả đăng ký, nạp tiền, mua hàng và hoàn tiền trong 1 scenario dài 30 dòng).
+          - **Cách tách chuẩn:** Thiết lập trạng thái cần thiết của chặng sau trực tiếp bằng `Given` sạch (ví dụ `Given khách hàng đã có đơn hàng ở trạng thái "Đã giao"`) rồi chỉ kiểm chứng duy nhất hành động `When khách hàng yêu cầu hoàn tiền`.
+
+          **Ví dụ ngắn (Tách thay vì dồn):**
+          ```gherkin
+          # Không dồn chung đăng ký + đặt hàng + hủy đơn vào 1 scenario
+          Scenario: Hủy đơn hàng đang chờ xác nhận
+            Given đơn hàng "#101" đang ở trạng thái "Chờ xác nhận"
+            When khách hàng yêu cầu hủy đơn hàng "#101"
+            Then đơn hàng "#101" chuyển sang trạng thái "Đã hủy"
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi một kịch bản dài bị lỗi ở bước 2, toàn bộ bước 3–4 không được chạy; tách nhỏ giúp khoanh vùng lỗi tức thì và tái sử dụng tiền đề linh hoạt.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chọn khi nào dùng Scenario Outline và bảng ví dụ để giảm trùng lặp nhưng vẫn giữ ngữ nghĩa dễ đọc như thế nào?"
+        knowledge: "Cách dùng `Scenario Outline` và `Examples`: áp dụng khi nhiều ca kiểm thử chia sẻ cùng một cấu trúc quy tắc và luồng hành vi, chỉ khác bộ dữ liệu đầu vào/đầu ra (như bảng thuế suất, ngưỡng chiết khấu), tránh nhồi cờ boolean biến đổi luồng xử lý."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ nên dùng `Scenario Outline` với bảng `Examples` khi các ca kiểm thử tuân theo **cùng một quy tắc và cùng một luồng hành vi**, chỉ khác nhau về bộ giá trị đầu vào và kết quả tính toán đầu ra.
+
+          **Khi nào NÊN và KHÔNG NÊN dùng `Scenario Outline`:**
+          | NÊN dùng | KHÔNG NÊN dùng |
+          |---|---|
+          | Bảng ngưỡng phí ship, bậc thuế, chiết khấu theo hạng thành viên, các mã lỗi validation cùng cấu trúc phản hồi. | Nhồi cột cờ boolean kiểu `<isVip>`, `<hasError>`, `<skipEmail>` làm câu `Then` trở nên tối nghĩa hoặc đổi hẳn nhánh xử lý. |
+
+          **Ví dụ chuẩn (`Examples` dễ đọc cho PO):**
+          ```gherkin
+          Scenario Outline: Tính phí vận chuyển theo ngưỡng giá trị đơn hàng
+            Given đơn hàng có tổng giá trị <giaTriDon>
+            When hệ thống tính phí vận chuyển
+            Then phí vận chuyển là <phiShip>
+
+            Examples:
+              | giaTriDon | phiShip |
+              | 499.999đ  | 30.000đ |
+              | 500.000đ  | 0đ      |
+              | 750.000đ  | 0đ      |
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Có thể đặt tên hoặc chia nhiều khối `Examples:` có chú thích (ví dụ `Examples: Dưới ngưỡng miễn phí` và `Examples: Đạt ngưỡng miễn phí`) để người nghiệp vụ nhìn vào thấy ngay ý đồ từng nhóm biên.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định những ví dụ nào phải tách thành kịch bản riêng vì chúng thể hiện các quy tắc nghiệp vụ khác nhau ra sao?"
+        knowledge: "Tiêu chí tách Scenario theo quy tắc nghiệp vụ: khi các trường hợp có tiền đề khác biệt bản chất, kích hoạt luồng xử lý khác nhau hoặc cần tiêu đề mô tả rõ ý định riêng biệt, phải tách thành các `Scenario` độc lập thay vì gộp vào một `Scenario Outline` khó hiểu."
+        answer: |
+          **Trả lời trực diện:**
+          Hai ví dụ phải được tách thành **các `Scenario` riêng biệt** ngay khi chúng có tiền đề khác biệt về bản chất, kích hoạt cơ chế xử lý/tác dụng phụ khác nhau, hoặc cần một tiêu đề riêng để giải thích ý định nghiệp vụ.
+
+          **3 dấu hiệu bắt buộc phải tách Scenario:**
+          1. **Khác câu `Then` về mặt cấu trúc:** Một ca kiểm tra tổng tiền giảm giá, ca kia lại kiểm tra thông báo từ chối và giữ nguyên trạng thái.
+          2. **Khác quy tắc nghiệp vụ gốc:** Ví dụ *"Từ chối vì hết hàng"* khác hoàn toàn với *"Từ chối vì tài khoản bị khóa"* — không nên nhét chung vào một bảng `Examples` đầy cột `null`.
+          3. **Cần bảng biến thể có cột "không áp dụng" (`N/A`):** Nếu trong bảng `Examples` xuất hiện các ô gạch ngang hoặc bỏ trống cho một số dòng, đó là dấu hiệu chắc chắn bạn đang ép 2 quy tắc khác nhau vào 1 `Scenario Outline`.
+
+          **Ví dụ minh họa:**
+          - **Tách riêng:**
+            - `Scenario: Áp dụng mã giảm giá hợp lệ cho đơn đủ điều kiện`
+            - `Scenario: Từ chối mã giảm giá đã hết hạn`
+            - `Scenario: Áp dụng ưu đãi cao nhất khi mã giảm giá trùng khuyến mãi tự động`
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Gherkin ưu tiên **tính rõ ràng cho người đọc** hơn là tối thiểu số dòng code (*DRY* trong test không nên đánh đổi bằng sự khó hiểu như cố nhồi mọi trường hợp vào một `Scenario Outline`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Trường hợp biên, Phân quyền và Tiêu chí phi chức năng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ làm rõ ý nghĩa của giá trị trống, không hợp lệ và không tồn tại trong các ví dụ chấp nhận như thế nào?"
+        knowledge: "Phân biệt ngữ nghĩa dữ liệu biên tại ranh giới nghiệp vụ: giá trị trống/bỏ qua (thiếu dữ liệu bắt buộc vs dùng mặc định), giá trị sai định dạng/miền hợp lệ (validation error) và định danh hợp lệ nhưng không tồn tại tài nguyên (not found)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong ví dụ chấp nhận, tôi tách bạch ba trạng thái dữ liệu biên này thành **ba kịch bản độc lập với kết quả mong đợi khác nhau**, vì chúng phản ánh ba quy tắc nghiệp vụ hoàn toàn khác nhau ở ranh giới hệ thống.
+
+          **Bảng phân biệt ba nhóm giá trị biên:**
+          | Trạng thái đầu vào | Ý nghĩa nghiệp vụ | Kết quả mong đợi điển hình (ví dụ tra cứu/nhập mã giảm giá) |
+          |---|---|---|
+          | **Trống / Bỏ qua** (`""`, `null`, khoảng trắng) | Người dùng không nhập | Nếu là trường tùy chọn -> dùng mặc định (không giảm); nếu bắt buộc -> báo thiếu thông tin |
+          | **Không hợp lệ** (`"@@@"`, số âm `-10`) | Sai định dạng hoặc ngoài miền cho phép | Từ chối ngay ở bước xác thực đầu vào với thông báo sai quy cách |
+          | **Không tồn tại** (`"SAVE999"` đúng định dạng nhưng không có trong kho mã) | Định dạng hợp lệ nhưng tài nguyên không có | Báo không tìm thấy / mã không tồn tại (không nhầm với lỗi cú pháp) |
+
+          **Ví dụ minh họa:**
+          - Không nhập mã giảm giá -> Thanh toán bình thường với giá gốc.
+          - Nhập mã `"AB"` (dưới 4 ký tự) -> Báo *"Mã giảm giá sai định dạng"*.
+          - Nhập mã `"TET2099"` -> Báo *"Mã giảm giá không tồn tại hoặc chưa kích hoạt"*.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy bảo mật cần cân nhắc:** Riêng với luồng đăng nhập/quên mật khẩu, lại phải cố tình trả cùng một thông báo chung (*"Email hoặc mật khẩu không đúng"*) để không làm lộ tài khoản nào đang tồn tại — đây là điểm cần chốt rõ với PO/Security trong Three Amigos.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đưa điều kiện phân quyền và vai trò người dùng vào ví dụ chấp nhận mà không đánh mất mục đích nghiệp vụ ra sao?"
+        knowledge: "Diễn đạt ngữ cảnh vai trò/quyền hạn theo ngôn ngữ miền trong `Given`: gắn rõ tác nhân có quyền hoặc không có quyền thực hiện hành động nghiệp vụ (ví dụ nhân viên duyệt vs người tạo), kiểm chứng đúng hành vi cho phép hoặc từ chối bảo vệ quy tắc."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi đặt vai trò nghiệp vụ trực tiếp làm chủ thể trong mệnh đề `Given` và `When` bằng ngôn ngữ miền (như *"Nhân viên kế toán"* vs *"Nhân viên bán hàng"*), tách riêng kịch bản **được phép** và **bị từ chối** thay vì nhồi chi tiết token, JWT hay role ID kỹ thuật.
+
+          **Cách diễn đạt giữ nguyên trọng tâm nghiệp vụ:**
+          - Gắn **ý định của hành động** với **trách nhiệm của vai trò**: *"Ai được phép phê duyệt chi tiêu?"* thay vì *"JWT có claim `ROLE_FINANCE_MGR` gọi POST /approve"*.
+          - Với kịch bản từ chối, luôn xác nhận trạng thái tài nguyên không bị thay đổi.
+
+          **Ví dụ cụ thể (Gherkin phân quyền tách biệt):**
+          ```gherkin
+          Scenario: Chỉ quản lý bộ phận mới được duyệt đơn hoàn tiền trên 5 triệu
+            Given đơn hoàn tiền "#RF-10" có giá trị 6.000.000đ đang chờ duyệt
+            And tài khoản "An" chỉ có vai trò "Nhân viên hỗ trợ"
+            When "An" thực hiện duyệt đơn hoàn tiền "#RF-10"
+            Then yêu cầu bị từ chối vì không đủ thẩm quyền
+            And đơn hoàn tiền "#RF-10" vẫn giữ trạng thái "Chờ duyệt"
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tránh kiểm tra phân quyền bằng mỗi một tài khoản Admin cho toàn bộ bộ test; mọi hành động nhạy cảm cần ít nhất **1 kịch bản có quyền** và **1 kịch bản trái quyền** tương ứng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ diễn đạt tiêu chí chấp nhận về việc không lộ dữ liệu giữa hai người dùng như thế nào?"
+        knowledge: "Mô tả kịch bản cô lập dữ liệu đa người dùng/multi-tenant: thiết lập hai chủ thể với dữ liệu riêng trong `Given`, thực hiện truy vấn/truy cập chéo ở `When`, và xác nhận ở `Then` hệ thống không trả dữ liệu lẫn cũng như không rò rỉ thông tin tồn tại qua thông báo lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng cô lập dữ liệu (data isolation / chống IDOR), kịch bản phải thiết lập **hai chủ thể độc lập với dữ liệu riêng** ở `Given`, cho chủ thể A cố truy cập tài nguyên của B ở `When`, và khẳng định ở `Then` hệ thống **chặn truy cập lẫn không làm lộ sự tồn tại** của dữ liệu đó.
+
+          **3 điểm bắt buộc trong kịch bản cô lập dữ liệu:**
+          1. **Dữ liệu của cả hai bên đều tồn tại thật:** Để loại trừ trường hợp test xanh giả chỉ vì ID không tồn tại trong DB.
+          2. **Thao tác chéo ranh giới:** Người dùng A (hoặc Tenant A) tìm kiếm, xem chi tiết hoặc chỉnh sửa ID thuộc về Người dùng B (hoặc Tenant B).
+          3. **Kiểm chứng chống rò rỉ gián tiếp:** Kết quả tìm kiếm không chứa bản ghi của B, và thông báo lỗi khi truy cập ID của B không phân biệt giữa *"không tồn tại"* và *"thuộc người khác"* (cùng trả không tìm thấy/từ chối truy cập).
+
+          **Ví dụ cụ thể:**
+          ```gherkin
+          Scenario: Khách hàng không thể xem hóa đơn của khách hàng khác
+            Given khách hàng "An" sở hữu hóa đơn "#HD-100"
+            And khách hàng "Bình" đã đăng nhập vào hệ thống
+            When "Bình" yêu cầu xem chi tiết hóa đơn "#HD-100"
+            Then hệ thống từ chối truy cập và không hiển thị thông tin của hóa đơn "#HD-100"
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Không chỉ test thao tác xem chi tiết theo ID, cần có ví dụ cho **tìm kiếm/xuất báo cáo tổng hợp** để chắc chắn bộ lọc tenant/user không bị quên ở query danh sách.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định tiêu chí chấp nhận cho yêu cầu phi chức năng, chẳng hạn giới hạn thời gian phản hồi, bằng những phép đo nào?"
+        knowledge: "Biến tiêu chí phi chức năng thành ngưỡng định lượng kiểm chứng được (SLI/SLO, percentile latency như p95/p99 dưới tải xác định, thông lượng hoặc giới hạn kích thước) và tách phần kiểm thử hiệu năng chuyên biệt khỏi bộ kịch bản Gherkin chức năng thuần túy."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chuyển các từ mơ hồ như *"hệ thống chạy nhanh"* thành **ngưỡng định lượng gắn với phân vị (percentile), tải xác định và phạm vi dữ liệu**, sau đó đưa chúng vào bài kiểm thử hiệu năng chuyên biệt thay vì nhồi vào bộ Gherkin chức năng hàng ngày.
+
+          **Bộ phép đo chuẩn cho yêu cầu phi chức năng (hiệu năng):**
+          - **Độ trễ theo phân vị (Latency Percentile):** Dùng **p95 / p99** (ví dụ `p95 <= 300ms`, `p99 <= 800ms`) thay vì giá trị trung bình (*average*) dễ che giấu các điểm chậm cục bộ.
+          - **Điều kiện tải & dữ liệu đi kèm:** Nêu rõ số lượng người dùng đồng thời / RPS (ví dụ `200 req/s` trong 10 phút) và quy mô dữ liệu giả lập (ví dụ `1 triệu đơn hàng`).
+          - **Tỷ lệ lỗi cho phép:** Ví dụ tỷ lệ lỗi HTTP 5xx `< 0.1%` dưới tải đỉnh.
+
+          **Ví dụ đối chiếu:**
+          - *Không kiểm chứng được:* "Trang tìm kiếm đơn hàng phải tải nhanh."
+          - *Định lượng chuẩn:* "Với tập dữ liệu 500.000 đơn hàng ở tải ổn định 100 truy vấn/giây, API tìm kiếm đạt độ trễ `p95 <= 250ms` và tỷ lệ lỗi `0%`."
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thực tế:** Đừng gắn assertion `assertTrue(durationMs < 200)` vào acceptance test Gherkin chạy trên máy CI chia sẻ tài nguyên, vì tải máy CI dao động sẽ làm test flaky liên tục — hãy đo hiệu năng trên môi trường tải ổn định riêng biệt (k6/Gatling/JMeter).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt tiêu chí chấp nhận của một tính năng với các tiêu chuẩn chất lượng áp dụng cho toàn sản phẩm ra sao?"
+        knowledge: "Phân biệt Acceptance Criteria (quy tắc hành vi đặc thù của từng story/tính năng) với Definition of Done / Non-functional Standards (tiêu chuẩn chất lượng xuyên suốt mọi story như bảo mật nền tảng, logging, độ phủ kiểm thử, khả năng truy cập)."
+        answer: |
+          **Trả lời trực diện:**
+          **Acceptance Criteria (AC)** quy định *hành vi nghiệp vụ đặc thù riêng cho từng story*, trong khi **Definition of Done (DoD) / Product-wide Quality Standards** là *chuẩn chất lượng nền tảng bắt buộc cho mọi story* mà không cần viết lặp lại trong từng ticket.
+
+          **Bảng so sánh rõ ràng:**
+          | Khía cạnh | Acceptance Criteria (Theo tính năng) | Chuẩn chất lượng toàn sản phẩm (DoD / Global) |
+          |---|---|---|
+          | **Phạm vi** | Riêng cho 1 User Story / Use Case cụ thể | Áp dụng chung cho mọi Story trong sản phẩm |
+          | **Nội dung** | Quy tắc tính giá, luồng duyệt, ngoại lệ nghiệp vụ cụ thể | Có unit/acceptance test pass, code review, không lộ secret, có audit log, tuân thủ WCAG/bảo mật |
+          | **Cách kiểm chứng** | Kịch bản Gherkin / ví dụ riêng của story | Checklist DoD, Quality Gate CI, SAST, bộ kiểm tra nền tảng tự động |
+
+          **Ví dụ cụ thể:**
+          - **AC của Story "Hoàn tiền":** *"Hoàn tiền trong 7 ngày miễn phí; quá 7 ngày bị từ chối."*
+          - **DoD toàn sản phẩm:** *"Mọi API mới đều yêu cầu xác thực hợp lệ, ghi log giao dịch có `correlationId` và vượt qua Quality Gate CI."*
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Chỉ đưa một tiêu chuẩn toàn sản phẩm vào AC của story nếu story đó có **yêu cầu khắt khe hơn hoặc ngoại lệ khác với DoD chung** (ví dụ màn hình thanh toán đòi hỏi độ trễ nghiêm ngặt hơn chuẩn chung).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tự động hóa Acceptance Test và Cô lập hạ tầng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn điểm tự động hóa acceptance test tại tầng API, service hoặc giao diện theo mức rủi ro nào?"
+        knowledge: "Chiến lược đặt điểm tự động hóa (Test Automation Layering / Subcutaneous Testing): ưu tiên tầng service/domain hoặc API cho phần lớn quy tắc nghiệp vụ để chạy nhanh và ổn định, chỉ giữ một số ít bài kiểm thử qua UI cho hành trình trọng yếu hoặc rủi ro tích hợp giao diện."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng chiến lược **kiểm thử dưới da (Subcutaneous Testing)** và phân tầng theo rủi ro: tự động hóa phần lớn kịch bản quy tắc nghiệp vụ ở tầng **Service/Application hoặc API**, chỉ đẩy qua **UI/Trình duyệt** cho số ít hành trình người dùng cốt lõi và rủi ro tích hợp giao diện cao.
+
+          **Bảng chọn tầng tự động hóa theo rủi ro:**
+          | Tầng tự động hóa | Phù hợp cho rủi ro nào | Tốc độ & Độ ổn định |
+          |---|---|---|
+          | **Service / Application API** | Quy tắc tính giá, phân quyền logic, chuyển trạng thái, hàng loạt biến thể biên | Rất nhanh (vài giây), cực kỳ ổn định |
+          | **HTTP / REST Contract API** | Xác thực JWT, serialization JSON, HTTP status, validation ranh giới | Nhanh, kiểm chứng đủ lớp web |
+          | **UI / Browser E2E** | Luồng thanh toán đầu-cuối, hiển thị lỗi cho người dùng, luồng chuyển hướng OAuth | Chậm và dễ flaky -> chỉ giữ tỷ lệ nhỏ (5–15%) |
+
+          **Ví dụ cụ thể:**
+          - Kịch bản Gherkin *"Tính phí vận chuyển theo 10 mức trọng lượng và vùng"* được gắn driver chạy thẳng qua `ShippingUseCase` hoặc `POST /api/shipping/quote`, còn luồng *"Khách đặt hàng thành công trên giao diện giỏ hàng"* chạy 1 kịch bản smoke qua Playwright/Selenium.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý quan trọng:** File `.feature` Gherkin không thay đổi khi đổi tầng chạy — chỉ đổi lớp **Step Definition / Driver** bên dưới. Đây là lý do viết Gherkin theo kiểu *Declarative* rất quan trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao không phải mọi kịch bản chấp nhận đều cần được chạy qua trình duyệt thực như thế nào?"
+        knowledge: "Nhược điểm của E2E UI-heavy acceptance tests (chậm, dễ flaky vì selector/render/timing, khó cô lập nguyên nhân lỗi quy tắc nghiệp vụ): kiểm chứng phần lớn logic và biến thể dữ liệu dưới tầng UI giúp rút ngắn vòng phản hồi mà vẫn bảo đảm hành vi nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Chạy mọi kịch bản chấp nhận qua trình duyệt thực sẽ tạo ra mô hình **Ice Cream Cone Anti-pattern**: bộ test chậm hàng chục phút, dễ chập chờn (*flaky*) vì animation/DOM/mạng, và che mờ nguyên nhân thực sự khi quy tắc nghiệp vụ sai.
+
+          **4 lý do cốt lõi không nên chạy tất cả qua trình duyệt:**
+          - **Vòng phản hồi chậm:** Mở trình duyệt, render DOM, đăng nhập UI mất vài giây cho mỗi kịch bản; 200 biến thể biên sẽ tốn 20–30 phút thay vì 5 giây ở tầng API/service.
+          - **Tỷ lệ lỗi giả cao (Flakiness):** Test có thể fail do đổi CSS class, toast biến mất sớm hoặc độ trễ mạng, khiến nhóm mất niềm tin vào bộ ATDD.
+          - **Khó khoanh vùng nguyên nhân:** Khi test UI đỏ, chưa biết lỗi ở frontend JavaScript, API gateway hay công thức tính thuế backend.
+          - **Trùng lặp kiểm chứng UI không cần thiết:** Trình duyệt không cần render lại 20 lần chỉ để kiểm tra bảng 20 mức thuế suất ở backend.
+
+          **Ví dụ minh họa:**
+          - Thay vì mở Chrome 15 lần để điền form kiểm tra 15 mã lỗi validation, chỉ cần chạy **1 test UI** xác nhận form hiển thị được thông báo lỗi từ API, và chạy **14 biến thể còn lại** trực tiếp ở tầng HTTP API/Service.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu người phỏng vấn hỏi *"Vậy làm sao biết frontend không quên gọi API mới?"*, hãy trả lời: dùng **một vài bài E2E smoke test** cho hành trình chính kết hợp **UI component test / contract test** chứ không biến bộ quy tắc nghiệp vụ thành 100% browser test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức lớp diễn giải bước Gherkin để không trộn câu chữ nghiệp vụ với chi tiết HTTP hoặc database ra sao?"
+        knowledge: "Kiến trúc tầng trừu tượng hóa kiểm thử (Specification → Step Definitions → Test DSL/Drivers/Page Objects): tách lớp đặc tả Gherkin và step bindings khỏi lớp driver giao tiếp HTTP, DB hay UI để thay đổi kỹ thuật không làm hỏng kịch bản nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tách kiến trúc tự động hóa thành **3 lớp tách biệt**: lớp **Đặc tả Gherkin** (ngôn ngữ nghiệp vụ), lớp **Step Definitions mỏng** (ánh xạ câu chữ sang hành động) và lớp **Test Driver / DSL** (chứa chi tiết HTTP, SQL hoặc Playwright).
+
+          **Kiến trúc 3 lớp rõ ràng:**
+          ```text
+          [1. Feature File (.feature)]   -> "When khách hàng đặt 2 sản phẩm 'A'"
+                    │
+                    ▼
+          [2. Step Definitions]          -> Nhận tham số nghiệp vụ, gọi orderDriver.placeOrder("A", 2)
+                    │                       (Lưu kết quả vào ScenarioContext, KHÔNG viết RestAssured/SQL ở đây)
+                    ▼
+          [3. Test Driver / Page Object] -> Chứa RestAssured POST /api/orders, JWT header, JDBC setup
+          ```
+
+          **Ví dụ code Step Definition gọn nhẹ:**
+          ```java
+          @When("khách hàng đặt {int} sản phẩm {string}")
+          public void customerPlacesOrder(int qty, String sku) {
+              lastResponse = orderDriver.placeOrder(currentCustomerToken, sku, qty);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lợi ích thiết thực:** Nếu API đổi từ REST `/v1/orders` sang `/v2/orders` hoặc chuyển driver từ HTTP sang gọi thẳng Application Service, bạn chỉ sửa đúng một file `OrderDriver` mà không phải chạm vào hàng trăm dòng Gherkin hay Step Definitions.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế fixture và dữ liệu đầu vào để mỗi acceptance test có thể chạy độc lập theo thứ tự bất kỳ như thế nào?"
+        knowledge: "Nguyên tắc Test Isolation và Fresh Fixture: mỗi kịch bản tự tạo dữ liệu định danh duy nhất (hoặc reset trạng thái/sandbox cô lập) và tự dọn dẹp hoặc rollback hợp lý, loại bỏ hoàn toàn phụ thuộc thứ tự chạy (test interdependence) và khả năng chạy song song an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Mỗi kịch bản chấp nhận phải tự tạo một **Fresh Fixture cô lập hoàn toàn với định danh duy nhất** (ví dụ gắn UUID/suffix riêng theo kịch bản) và không dùng chung hay sửa dữ liệu của kịch bản khác, bảo đảm chạy đơn lẻ hay song song theo thứ tự ngẫu nhiên đều cho cùng kết quả.
+
+          **3 kỹ thuật bảo đảm tính độc lập dữ liệu:**
+          - **Unique Identifiers per Scenario:** Sinh `email`, `orderCode`, `tenantId` duy nhất cho từng lần chạy kịch bản (nhờ đó chạy song song nhiều luồng trên cùng DB test không đụng `UNIQUE constraint`).
+          - **Không chia sẻ trạng thái tĩnh (No Shared Static State):** Khởi tạo mới `ScenarioContext` (hoặc PicoContainer/Spring test scope per-scenario) cho mỗi kịch bản.
+          - **Chiến lược dọn dẹp an toàn:** Dùng cơ sở dữ liệu test riêng (Testcontainers/sandbox) và dọn dữ liệu theo `scenarioId` trong hook `@After` (hoặc truncate/reset sạch trước bộ chạy).
+
+          **Ví dụ cụ thể:**
+          ```java
+          // Thay vì dùng cứng "an@test.com" dễ đụng độ khi chạy song song:
+          String uniqueEmail = "user-" + UUID.randomUUID() + "@test.local";
+          customerDriver.createWithBalance(uniqueEmail, 500_000L);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp với Acceptance Test qua HTTP:** Không thể dùng `@Transactional` rollback của Spring Test cho test gọi server qua HTTP/WebClient vì request HTTP chạy ở thread/transaction riêng trên server — bắt buộc phải dùng định danh duy nhất hoặc dọn dữ liệu tường minh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tạo trạng thái hệ thống trước mỗi kịch bản mà không dùng dữ liệu tồn tại sẵn trong môi trường thật ra sao?"
+        knowledge: "Kỹ thuật xây dựng tiền đề có kiểm soát (Test Data Builders / API Seeding / Domain Setup): dùng API công khai, service dựng trạng thái hoặc factory builder để tạo dữ liệu tối thiểu cho từng kịch bản ngay trước khi chạy, tránh phụ thuộc dữ liệu cứng dễ bị biến đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì dựa vào dữ liệu seed cố định dễ bị người khác sửa trên môi trường chung, tôi dùng **Test Data Builder kết hợp API Seeding hoặc Test Setup Port** để tạo đúng tập dữ liệu tối thiểu mà kịch bản cần ngay trong bước `Given`.
+
+          **So sánh các cách dựng tiền đề `Given`:**
+          - **Qua Public API / Admin Seeding API (khuyên dùng):** Gọi endpoint tạo khách hàng, nạp ví, tạo sản phẩm — tận dụng toàn bộ logic hợp lệ của hệ thống thật.
+          - **Qua Test Data Builder / Domain Fixture (khi chạy dưới tầng UI):** Dùng mẫu Builder với giá trị mặc định hợp lý, chỉ ghi đè thuộc tính kịch bản quan tâm.
+          - **Tránh chèn SQL thô rải rác (Raw SQL Insert):** Trừ trường hợp cực cần tốc độ cho dữ liệu tham chiếu lớn, SQL thô dễ tạo dữ liệu thiếu ràng buộc hoặc lệch schema khi DB thay đổi.
+
+          **Ví dụ minh họa (`Test Data Builder`):**
+          ```java
+          // Bước Given chỉ truyền thuộc tính liên quan, builder tự điền các trường hợp lệ còn lại:
+          OrderFixture order = OrderBuilder.aDefaultOrder()
+              .withCustomerTier("VIP")
+              .withTotalAmount(1_000_000L)
+              .buildAndSaveViaApi(testDriver);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu bước `Given` phải gọi 10 API phức tạp để dựng tiền đề, hãy đóng gói nó thành một helper rõ nghĩa ở tầng Driver (hoặc một Test-only seeding endpoint chỉ bật ở profile `test`) để giữ phần `.feature` sạch và nhanh.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng đồng hồ giả hoặc nguồn thời gian kiểm soát được khi tiêu chí chấp nhận phụ thuộc ngày và giờ như thế nào?"
+        knowledge: "Trừu tượng hóa thời gian (Clock / TimeProvider injection): thay vì gọi trực tiếp thời gian hệ thống hoặc dùng `sleep`, truyền nguồn thời gian điều khiển được vào ứng dụng hoặc test harness để kiểm chứng chính xác các mốc hết hạn, múi giờ và lịch biểu."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi trừu tượng hóa thời gian qua **`java.time.Clock` (hoặc `TimeProvider`)** được tiêm vào ứng dụng; khi chạy acceptance test, test harness điều khiển đồng hồ giả (`MutableClock` / test-only clock endpoint) để dịch chuyển thời gian tức thì qua các mốc hết hạn hay nửa đêm mà không cần đợi thật.
+
+          **Cơ chế kiểm soát thời gian trong ATDD:**
+          1. **Ở mã ứng dụng:** Cấm gọi `Instant.now()`, `LocalDate.now()` trực tiếp; luôn dùng `Instant.now(clock)` với `Clock` được inject.
+          2. **Ở test harness:** Cung cấp `MutableTestClock` (khi chạy in-process/subcutaneous) hoặc cấu hình test endpoint `POST /__test/clock/advance?hours=24` (chỉ kích hoạt ở Spring profile `test`).
+          3. **Ở kịch bản Gherkin:** Diễn đạt tự nhiên như `Given mã giảm giá có hiệu lực đến "2026-06-10 23:59"` -> `And thời gian hiện tại là "2026-06-11 00:00"`.
+
+          **Ví dụ ngắn:**
+          ```java
+          // Khi bước Given/When muốn dịch thời gian qua 7 ngày để test hết hạn hoàn tiền:
+          testClock.setInstant(Instant.parse("2026-06-01T10:00:00Z"));
+          orderDriver.placeOrder("ORD-1");
+          testClock.advanceDays(8); // Tức thì 0ms, không cần sleep 8 ngày!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy bảo mật:** Tuyệt đối đảm bảo endpoint/bean điều chỉnh đồng hồ giả chỉ tồn tại ở môi trường kiểm thử (`@Profile("test")`) và bị loại bỏ hoàn toàn khỏi build production; đồng thời lưu ý nếu test dùng JWT có `exp` thật từ bên ngoài thì đồng hồ giả phải đồng bộ với thời gian tạo token.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát tương tác với dịch vụ bên ngoài khi tự động hóa một luồng chấp nhận có thanh toán hoặc gửi thông báo ra sao?"
+        knowledge: "Kỹ thuật kiểm soát phụ thuộc ngoài qua Fake/Stub/HTTP Mock Server (như WireMock hoặc fake gateway): mô phỏng phản hồi thành công, từ chối và timeout của cổng thanh toán/thông báo một cách tiền định, đồng thời kiểm chứng payload hệ thống gửi ra đúng hợp đồng."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi đặt một **HTTP Mock Server (như WireMock) hoặc Fake Gateway** ngay tại ranh giới ngoài của hệ thống đang kiểm thử để mô phỏng tiền định các phản hồi thành công, từ chối, timeout của đối tác, đồng thời kiểm tra lại payload thực tế hệ thống đã gửi ra.
+
+          **Hai chiều kiểm soát bắt buộc với dịch vụ ngoài:**
+          - **Chiều vào (Stubbing Response):** Cấu hình WireMock/Fake trả về JSON thành công, mã lỗi từ chối thẻ (`422`), hoặc độ trễ vượt timeout (`withFixedDelay(5000)`) tùy theo từng kịch bản `Given`.
+          - **Chiều ra (Inspecting Outgoing Side Effects):** Với dịch vụ thông báo (Email/SMS/Webhook), kiểm tra lại hộp thư giả (Mailpit/GreenMail hoặc Fake Notification Store) để khẳng định nội dung, người nhận và số lần gửi khớp tiêu chí `Then`.
+
+          **Ví dụ cụ thể (WireMock trong Step Definition):**
+          ```java
+          // Given cổng thanh toán trả về trạng thái "Thẻ hết hạn"
+          paymentWireMock.stubFor(post("/charges")
+              .willReturn(aResponse().withStatus(422).withBody("{\"code\":\"card_expired\"}")));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** *"Dùng WireMock thì làm sao biết payload giả định của bạn không bị lệch so với cổng thanh toán thật?"* -> Phải kết hợp với **Contract Test** (hoặc kiểm thử định kỳ với sandbox của đối tác) để giữ bản mô phỏng WireMock luôn đồng bộ với hợp đồng thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định khi nào dùng stub cho hệ thống ngoài và khi nào cần chạy một bài kiểm thử tích hợp thật như thế nào?"
+        knowledge: "Phân định ranh giới giữa ATDD cô lập và Integration/Contract Testing: dùng stub/fake để chạy nhanh và kiểm soát biến thể lỗi trong bộ acceptance test thường xuyên; dùng bài kiểm thử tích hợp thật (với sandbox hoặc contract test) để xác nhận cấu hình, xác thực và định dạng thực tế."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **stub/fake** cho bộ acceptance test chạy thường xuyên để kiểm chứng mọi nhánh quy tắc nghiệp vụ một cách nhanh và tiền định, và dùng **kiểm thử tích hợp thật / sandbox / contract test** cho tầng adapter nhằm xác nhận xác thực, TLS, serialization và hành vi giao thức thực tế.
+
+          **Ma trận quyết định Stub vs Tích hợp thật:**
+          | Yếu tố kiểm chứng | Dùng Stub / Fake (ATDD thường xuyên) | Dùng Tích hợp thật / Sandbox / Contract |
+          |---|---|---|
+          | **Mục tiêu** | Kiểm chứng logic nghiệp vụ, biến thể từ chối, timeout, retry nội bộ | Kiểm chứng API key, chữ ký số, schema JSON thật, header, lỗi mạng thực |
+          | **Tần suất chạy** | Mọi commit / mọi PR | Trước release hoặc pipeline định kỳ (hoặc tầng adapter riêng) |
+          | **Chi phí & Rủi ro** | 0đ, không bị rate-limit hay sập mạng ngoài | Chậm hơn, phụ thuộc sandbox đối tác và dữ liệu test thật |
+
+          **Ví dụ phân chia thực tế:**
+          - **95% kịch bản ATDD** (hết tiền, sai OTP, hoàn tiền 1 phần, timeout 3s) chạy qua WireMock/Fake trên PR.
+          - **1–2 bài Contract/Sandbox Integration Test** chạy xác thực kết nối thật tới sandbox của cổng thanh toán với thẻ test chuẩn của nhà cung cấp.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu phát hiện sai lệch khi chạy thử với sandbox thật (ví dụ đối tác đổi tên trường JSON), bước đầu tiên là **cập nhật lại stub/WireMock trong bộ ATDD** để đồng bộ hóa sự thật.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chu trình ATDD–TDD, Thiết kế và Quản lý thay đổi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ làm gì để một acceptance test mới thất bại vì tính năng còn thiếu, thay vì do môi trường hoặc thiết lập sai, ra sao?"
+        knowledge: "Kỷ luật Red phase có ý nghĩa trong ATDD (Watch the test fail for the right reason): xác nhận hạ tầng kiểm thử, step definitions và dữ liệu tiền đề đã kết nối đúng, để lý do thất bại khớp chính xác với tiêu chí nghiệp vụ chưa được cài đặt."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi bắt đầu code tính năng, tôi luôn kiểm tra log lỗi ở pha Red để chắc chắn acceptance test **thất bại đúng tại bước `Then` (assertion nghiệp vụ)** với giá trị thực tế phản ánh đúng hành vi còn thiếu, chứ không phải lỗi biên dịch, thiếu step definition hay sập kết nối ở `Given`.
+
+          **Checklist xác minh "Red đúng lý do" (Fail for the right reason):**
+          - **Bước `Given` và `When` đi qua trơn tru:** Dữ liệu tiền đề được tạo đúng và hệ thống nhận được yêu cầu (không lỗi `404`/`500` do sai URL, không `UndefinedStepException` hay `NullPointerException` ở test driver).
+          - **Dừng đúng tại bước `Then`:** Thông báo lỗi chỉ rõ độ lệch nghiệp vụ (ví dụ: `Expected total: 900.000đ, but was: 1.000.000đ` vì chưa áp dụng quy tắc chiết khấu mới).
+
+          **Ví dụ đối chiếu:**
+          - *Red sai lý do (vô nghĩa):* `Connection refused: localhost:8080` hoặc `Step 'When khách đặt hàng' is undefined`.
+          - *Red đúng lý do (có giá trị dẫn đường):* `AssertionFailedError: Trạng thái đơn hàng mong đợi [Đã hủy] nhưng thực tế là [Đang xử lý]`.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu bỏ qua bước kiểm chứng "Red đúng lý do" và gặp lỗi cấu hình mà vẫn đi sửa code sản phẩm, bạn dễ rơi vào vòng xoáy sửa sai chỗ rồi tưởng tính năng đã chạy khi sửa lại config.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng kết quả acceptance test thất bại để định hướng thiết kế chức năng tiếp theo như thế nào?"
+        knowledge: "Quy trình Outside-In Development (Double-Loop TDD): dùng câu khẳng định thất bại ở acceptance test làm kim chỉ nam xác định API công khai, ranh giới module và các cộng tác viên cần xây dựng trước khi đi vào cài đặt chi tiết."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng acceptance test thất bại như một **la bàn phát triển từ ngoài vào trong (Outside-In)**: lỗi ở bước `Then` chỉ ra chính xác hợp đồng API bên ngoài còn thiếu gì, từ đó giúp thiết kế ranh giới use case và các port/cộng tác viên cần thiết trước khi viết logic chi tiết bên trong.
+
+          **Chu trình định hướng thiết kế từng bước:**
+          1. **Đọc lỗi ở `Then`:** Xác định đầu vào và đầu ra công khai của hệ thống (controller/use case signature, DTO).
+          2. **Tạo lớp khung tối thiểu (Walking Skeleton):** Viết controller/use case nhận input và xác định các cộng tác viên trừu tượng (port interface như `DiscountPolicy`, `PaymentGateway`) mà nó cần gọi.
+          3. **Xuống vòng trong TDD cho từng cộng tác viên:** Cài đặt và unit test chi tiết từng thành phần vừa thiết kế bằng TDD cho đến khi quay lên chạy lại acceptance test thấy chuyển **Green**.
+
+          **Ví dụ ngắn:**
+          - Acceptance test báo đỏ: *"Thiếu endpoint hủy đơn hàng và hoàn tiền"*.
+          - Thay vì viết ngay SQL hay gọi thẳng SDK ngân hàng, dev thiết kế ngay `CancelOrderUseCase` với hai port rõ ràng `OrderRepository` và `RefundPort`, rồi dùng TDD cài đặt từng port.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Điểm mạnh của Outside-In ATDD là **tránh over-engineering**: bạn chỉ thiết kế đúng các interface và phương thức thực sự phục vụ cho tiêu chí chấp nhận đang thất bại, không đẻ ra các lớp "phòng hờ" thừa thãi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt acceptance test với unit test do lập trình viên viết trong chu trình phát triển ra sao?"
+        knowledge: "So sánh vai trò và đặc tính của Acceptance Test (vòng ngoài, kiểm chứng giá trị nghiệp vụ từ góc nhìn người dùng, tốc độ vừa phải, phạm vi xuyên suốt tính năng) và Unit Test (vòng trong, kiểm chứng logic từng lớp/hàm cô lập, cực nhanh, phục vụ thiết kế nội tại)."
+        answer: |
+          **Trả lời trực diện:**
+          **Acceptance Test** đứng ở vòng ngoài để xác nhận *"chúng ta đang xây đúng sản phẩm nghiệp vụ yêu cầu"* (*building the right thing*), còn **Unit Test** đứng ở vòng trong để xác nhận *"chúng ta đang xây mã nguồn đúng kỹ thuật và dễ bảo trì"* (*building the thing right*).
+
+          **Bảng so sánh chi tiết:**
+          | Tiêu chí | Acceptance Test (ATDD) | Unit Test (TDD) |
+          |---|---|---|
+          | **Đối tượng đọc & sở hữu** | Ba bên: PO/BA, Tester, Developer | Lập trình viên |
+          | **Ngôn ngữ & Mức độ** | Ngôn ngữ miền (Gherkin / Given–When–Then) | Code kỹ thuật (JUnit, test từng hàm/lớp) |
+          | **Phạm vi & Tốc độ** | Xuyên suốt 1 lát cắt tính năng từ ranh giới hệ thống (ms–giây) | Cô lập 1 đơn vị logic trong bộ nhớ (< vài ms) |
+          | **Độ phủ chi tiết** | Quy tắc cốt lõi & trường hợp biên nghiệp vụ đại diện | Mọi nhánh rẽ, điều kiện biên toán học, xử lý ngoại lệ kỹ thuật |
+
+          **Ví dụ ngắn:**
+          - **Acceptance Test:** *"Khách VIP đặt đơn 1 triệu được giảm 10% còn 900 nghìn."*
+          - **Unit Test:** Kiểm tra `BigDecimalDiscountPolicy` làm tròn `HALF_UP` đúng ở `.005`, từ chối số âm, xử lý danh sách rỗng.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Không dùng Acceptance Test để thay thế Unit Test (sẽ chậm và khó tìm bug nội bộ), và cũng không dùng Unit Test để thay thế Acceptance Test (có thể từng hàm chạy đúng nhưng ghép lại không đáp ứng nhu cầu người dùng).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức phối hợp giữa ATDD và TDD để vừa bảo vệ tiêu chí nghiệp vụ vừa cải thiện thiết kế bên trong như thế nào?"
+        knowledge: "Chu trình vòng lặp kép (Outer ATDD loop – Inner TDD loop): viết một acceptance test đỏ cho lát cắt tính năng, sau đó lặp nhiều chu kỳ Red–Green–Refactor của unit test để thiết kế các thành phần bên trong cho đến khi acceptance test chuyển xanh."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi kết hợp hai thực hành theo mô hình **Vòng lặp kép (Double-Loop TDD)**: vòng ngoài (ATDD) giữ một acceptance test đỏ để khóa mục tiêu nghiệp vụ, còn vòng trong (TDD) chạy nhiều chu kỳ Red–Green–Refactor nhanh để xây dựng và tinh chỉnh thiết kế các lớp bên trong.
+
+          **Sơ đồ vận hành vòng lặp kép:**
+          ```text
+          [Outer Loop - ATDD]
+            1. Three Amigos thống nhất 1 kịch bản -> Viết Acceptance Test -> Chạy RED (đúng lý do)
+                 │
+                 ├──> [Inner Loop - TDD] (Lặp nhiều lần trong vài phút)
+                 │      Red (Unit Test) -> Green (Code tối thiểu) -> Refactor (Sạch thiết kế)
+                 │
+            2. Chạy lại Acceptance Test -> GREEN!
+            3. Refactor cấp tính năng nếu cần -> Toàn bộ suite GREEN -> Xong lát cắt.
+          ```
+
+          **Ví dụ thực tế:**
+          - Với kịch bản ATDD *"Đặt hàng và trừ tồn kho"*: Dev giữ acceptance test đỏ ở ngoài, rồi xuống vòng trong chạy 4 vòng TDD nhanh cho `OrderValidator`, `PricingCalculator`, `StockReservationService` và `OrderController`, cuối cùng thấy acceptance test bật xanh.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Kỷ luật quan trọng:** Chỉ mở **một** acceptance test đỏ tại một thời điểm (tránh biến cả 10 kịch bản thành đỏ cùng lúc khiến bạn mất tập trung và không biết khi nào xong một lát cắt).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định khi nào có thể bắt đầu phát triển một lát cắt chức năng đủ nhỏ dựa trên các ví dụ chấp nhận như thế nào?"
+        knowledge: "Kỹ thuật Vertical Slicing dựa trên ví dụ: chọn một hoặc một nhóm nhỏ kịch bản chấp nhận mang lại giá trị đầu-cuối hoàn chỉnh (thường bắt đầu từ luồng cốt lõi tối giản), hoàn thành trọn vẹn từ giao diện/API đến lưu trữ trước khi mở rộng các nhánh biên."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng chính các **ví dụ chấp nhận đã thống nhất để cắt story theo chiều dọc (Vertical Slicing)**: chọn ví dụ cốt lõi tối giản nhất mang lại luồng giá trị đầu-cuối hoàn chỉnh để triển khai và kiểm thử xanh trước, rồi mới nối tiếp các ví dụ ngoại lệ và biên.
+
+          **Tiêu chí chọn lát cắt đầu tiên (Walking Skeleton / Core Slice):**
+          - **Đi xuyên suốt kiến trúc:** Từ điểm vào (API/UI) qua nghiệp vụ xuống đến lưu trữ/đầu ra, không tách theo chiều ngang kiểu *"tuần 1 làm hết DB, tuần 2 làm hết API"*.
+          - **Độc lập và tự kiểm chứng được:** Chỉ cần 1–2 kịch bản Gherkin cốt lõi đã rõ ràng, không phải chờ câu hỏi mở của các nhánh phụ.
+          - **Có thể demo hoặc tích hợp ngay:** Sau khi lát cắt xanh, có thể merge sớm để tích hợp liên tục.
+
+          **Ví dụ minh họa (Story: Thanh toán giỏ hàng):**
+          - *Lát cắt 1 (làm ngay):* Thanh toán thành công bằng số dư ví cho đơn thường (1 kịch bản happy path + 1 kịch bản thiếu tiền).
+          - *Lát cắt 2:* Bổ sung quy tắc áp dụng mã giảm giá.
+          - *Lát cắt 3:* Bổ sung retry và timeout khi gọi cổng thanh toán ngoài.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu một lát cắt không gắn với ít nhất 1 ví dụ chấp nhận quan sát được bởi người dùng, đó thường là task kỹ thuật tách ngang chứ chưa phải vertical slice.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ theo dõi mối liên hệ giữa yêu cầu, ví dụ đã thống nhất và kết quả tự động kiểm thử trong quá trình triển khai ra sao?"
+        knowledge: "Khái niệm Living Documentation (Đặc tả sống): gắn kịch bản Gherkin/ví dụ với mã yêu cầu hoặc tính năng trong cùng kho mã nguồn, tạo báo cáo thực thi tự động sau mỗi lần build để phản ánh trung thực hệ thống đang thực sự làm được gì."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi lưu các tệp đặc tả Gherkin **chung một kho mã nguồn (Git)** với mã sản phẩm, gắn tag tham chiếu mã yêu cầu (như `@JIRA-123`) và xuất báo cáo thực thi tự động sau mỗi lần build CI để biến chúng thành **Living Documentation** (Đặc tả sống).
+
+          **Cách thiết lập khả năng truy vết hai chiều:**
+          - **Cùng vòng đời phiên bản (Versioned with Code):** File `.feature` được chỉnh sửa và review ngay trong cùng Pull Request với code cài đặt.
+          - **Gắn thẻ liên kết yêu cầu:** Dùng tag `@STORY-452` hoặc liên kết URL trong phần mô tả `Feature:` để lọc báo cáo theo từng tính năng hoặc epic.
+          - **Xuất báo cáo cho cả người không code:** CI xuất báo cáo HTML (Cucumber Reports / Serenity / Allure BDD) sau mỗi build xanh để PO/Tester xem chính xác kịch bản nào đang chạy và đạt.
+
+          **Ví dụ ngắn:**
+          ```gherkin
+          @STORY-452 @checkout
+          Feature: Miễn phí vận chuyển theo ngưỡng đơn hàng
+            # Đối chiếu trực tiếp với ticket STORY-452 trên Jira
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tài liệu yêu cầu trên Wiki/Confluence thường nhanh chóng lỗi thời sau 2 sprint, còn **Living Documentation** luôn phản ánh trung thực trạng thái hiện tại của hệ thống vì nếu lệch với code, pipeline CI sẽ báo đỏ ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý trường hợp nghiệp vụ thay đổi kỳ vọng sau khi kịch bản đã được tự động hóa mà không che giấu thay đổi hợp đồng như thế nào?"
+        knowledge: "Quản trị thay đổi đặc tả sống có minh bạch: cập nhật lại kịch bản Gherkin cùng các bên liên quan (Three Amigos) trước hoặc cùng lúc với thay đổi mã, tránh sửa âm thầm assertion trong step code để ép test xanh mà làm sai lệch giữa tài liệu và hành vi thật."
+        answer: |
+          **Trả lời trực diện:**
+          Khi quy tắc nghiệp vụ thay đổi, tôi cập nhật **lại câu chữ và ví dụ trong tệp Gherkin cùng với xác nhận của PO/Three Amigos** trước khi sửa mã, tuyệt đối không sửa ngầm logic trong step definition để làm câu chữ đặc tả và hành vi thật vênh nhau.
+
+          **Quy trình cập nhật hợp đồng minh bạch 3 bước:**
+          1. **Đồng thuận thay đổi trên ví dụ:** Xác nhận với PO/BA xem đây là *cập nhật quy tắc cũ* (sửa kịch bản hiện có) hay *bổ sung ngoại lệ mới* (thêm kịch bản mới).
+          2. **Cập nhật file `.feature` để thấy Red:** Chỉnh sửa câu `Given/When/Then` hoặc bảng `Examples` trong cùng PR thay đổi tính năng (tạo dấu vết diff rõ ràng trên Git).
+          3. **Sửa mã sản phẩm và step mapping khớp nghĩa mới:** Tuyệt đối cấm giữ câu Gherkin cũ *"miễn phí từ 500k"* trong khi sửa ngầm step Java thành kiểm tra `600k`!
+
+          **Ví dụ lỗi cần tránh:**
+          - *Che giấu thay đổi:* Gherkin vẫn ghi `Then phí vận chuyển là 0đ`, nhưng dev sửa code step thành `if (expected == 0) expected = 15000;` để qua test — biến Living Documentation thành tài liệu dối trá.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Mọi thay đổi trên file `.feature` trong Pull Request nên yêu cầu review từ BA/QA (có thể cấu hình `CODEOWNERS` cho thư mục `src/test/resources/features/`) để không bao giờ bị sửa âm thầm.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế quy trình review câu chữ kịch bản để những người không lập trình có thể phát hiện hiểu sai yêu cầu như thế nào?"
+        knowledge: "Quy trình review ngôn ngữ miền và tính dễ đọc: trình bày kịch bản sạch chi tiết kỹ thuật trong PR hoặc báo cáo Living Documentation, kiểm tra tính rõ ràng của tiêu đề, giả định ẩn và kết quả mong đợi cùng PO/tester trước khi chốt tính năng."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tách review phần đặc tả `.feature` thành một góc nhìn dễ tiếp cận cho người không lập trình (qua Git PR diff sạch trên thư mục `features/` hoặc bản dựng Living Documentation HTML), dùng checklist kiểm tra tính rõ nghĩa của tiêu đề, tiền đề và giả định ẩn.
+
+          **Quy trình review 3 bước thân thiện với PO/BA/QA:**
+          1. **Tách biệt góc nhìn đọc:** Gửi riêng link file `.feature` (hoặc trang HTML Living Documentation render từ CI) thay vì bắt PO đọc giữa hàng trăm dòng code Java/Spring.
+          2. **Review theo checklist 4 câu hỏi:**
+             - Tiêu đề `Scenario` có nêu rõ *quy tắc nghiệp vụ* không?
+             - Trong `Given` có ngầm định dữ liệu ẩn mà người ngoài không hiểu không?
+             - `When` có dính từ ngữ UI/kỹ thuật không?
+             - `Then` có khẳng định đúng giá trị mà người dùng/nghiệp vụ mong đợi không?
+          3. **Phê duyệt trước hoặc ngay đầu PR:** Nếu phát hiện hiểu nhầm câu chữ, chỉnh sửa ngay ở bước review này trước khi tiếp tục mở rộng code.
+
+          **Ví dụ cụ thể:**
+          - Dùng `CODEOWNERS` gắn `/features/ @product-owners @qa-team` trên GitHub/GitLab để bất kỳ thay đổi nào trên kịch bản chấp nhận đều gửi thông báo trực tiếp cho BA/QA xem phần câu chữ tiếng Việt/Anh dễ hiểu.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng đợi đến buổi demo cuối sprint mới đưa kịch bản cho PO xem lại; review ngay khi viết file `.feature` trong PR giúp phát hiện sai lệch từ ngữ sớm gấp nhiều lần.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Độ ổn định, Bất đồng bộ, CI và Báo cáo lỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt một kịch bản thất bại do lỗi sản phẩm với thất bại do dữ liệu kiểm thử hoặc hạ tầng không ổn định ra sao?"
+        knowledge: "Kỹ thuật chẩn đoán lỗi trong kiểm thử chấp nhận (Triage Flaky vs Real Regression): kiểm tra thông điệp assertion ở bước `Then` (sai lệch logic nghiệp vụ) so với lỗi timeout, kết nối hoặc tiền đề ở `Given`, kết hợp log tương quan (`correlationId`) và tính tái lập cô lập."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi phân biệt qua **vị trí bước dừng, bản chất lỗi và khả năng tái lập cô lập**: lỗi sản phẩm thường fail nhất quán tại assertion bước `Then` với sai lệch giá trị nghiệp vụ rõ ràng, còn lỗi hạ tầng/flaky thường nổ ở bước `Given`/`When` do timeout, đụng độ dữ liệu hoặc mất kết nối.
+
+          **Bảng chẩn đoán nhanh (Triage Matrix):**
+          | Dấu hiệu | Khả năng cao là Lỗi sản phẩm (Real Bug) | Khả năng cao là Hạ tầng / Flaky |
+          |---|---|---|
+          | **Bước bị dừng** | Bước `Then` (sai tổng tiền, sai trạng thái, thiếu sự kiện) | Bước `Given` (setup dữ liệu) hoặc timeout khi chờ response/element |
+          | **Tính tái lập** | Fail 100% khi chạy đơn lẻ kịch bản đó trên local & CI | Chạy lại đơn lẻ lại xanh; chỉ lỗi khi chạy song song hoặc tải cao |
+          | **Dấu vết log** | App trả về JSON/HTTP 200/4xx hợp lệ nhưng sai kết quả nghiệp vụ | `ConnectionRefused`, `TimeoutException`, `UniqueConstraintViolation` dữ liệu test |
+
+          **Ví dụ hành động thực tế:**
+          - Gắn `correlationId` duy nhất cho mỗi kịch bản trong header HTTP (`X-Test-Correlation-Id`) để khi fail có thể lọc đúng log server của duy nhất kịch bản đó trong 10 giây.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy chết người:** Tuyệt đối không cấu hình *auto-retry 3 lần rồi cho qua xanh* để che giấu flaky test mà không điều tra nguyên nhân, vì một lỗi race condition thật trên sản phẩm cũng thường biểu hiện chập chờn giống flaky test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giảm tính mong manh của acceptance test khi giao diện thay đổi nhưng quy tắc nghiệp vụ không đổi như thế nào?"
+        knowledge: "Áp dụng mô hình Screenplay / Page Object / Test DSL và semantic selectors (ví dụ `data-testid` hoặc ARIA role): cách ly cấu trúc DOM/CSS khỏi kịch bản và step definitions, đồng thời đẩy phần lớn kiểm chứng biến thể quy tắc xuống tầng API/service."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi giảm độ mong manh bằng hai lớp phòng vệ: **chuyển phần lớn kịch bản quy tắc xuống tầng API/service** và đối với phần test UI bắt buộc thì dùng **Page Object / Screenplay Pattern kết hợp semantic selectors** (`data-testid`, ARIA role) thay vì CSS/XPath phụ thuộc bố cục.
+
+          **Ba biện pháp chống gãy test khi UI đổi:**
+          - **Đẩy logic về API/Service:** Khi nút bấm chuyển từ modal sang trang riêng, các kịch bản tính thuế/giảm giá chạy dưới UI không bị ảnh hưởng chút nào.
+          - **Bọc tương tác UI vào Page Object / Screenplay:** Nếu đổi thiết kế form thanh toán, chỉ sửa 1 phương thức trong `CheckoutPage`, toàn bộ step và file `.feature` giữ nguyên.
+          - **Dùng bộ chọn bền vững (Semantic / Test ID):** Ưu tiên `getByRole("button", "Đặt hàng")` hoặc `data-testid="submit-order-btn"` thay vì `div.col-md-4 > button:nth-child(2)`.
+
+          **Ví dụ ngắn:**
+          ```java
+          // Tránh XPath mong manh: //div[2]/form/div[3]/button
+          // Dùng semantic selector ổn định trong Page Object:
+          page.getByTestId("checkout-submit-btn").click();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đưa quy ước gắn `data-testid` hoặc ARIA label vào **Checklist UI Review** để lập trình viên frontend không vô tình xóa mất selector khi refactor CSS/component.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tránh phụ thuộc thời gian chờ cố định trong các kịch bản chấp nhận liên quan đến xử lý bất đồng bộ ra sao?"
+        knowledge: "Thay thế `Thread.sleep` cố định bằng cơ chế chờ theo điều kiện có timeout (Polling / Awaitility / Explicit Wait / Event Latch): liên tục thăm dò hoặc lắng nghe tín hiệu hoàn thành trong khoảng thời gian trần hợp lý để vừa ổn định vừa không kéo dài thời gian chạy vô ích."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi loại bỏ hoàn toàn `Thread.sleep(...)` cố định và thay bằng **cơ chế chờ theo điều kiện có ngưỡng timeout (Condition Polling / Awaitility / Explicit Wait hoặc Event Latch)**, giúp test kết thúc ngay khi điều kiện đạt mà vẫn chịu được dao động tốc độ của CI.
+
+          **So sánh hai cách chờ trong kiểm thử bất đồng bộ:**
+          | `Thread.sleep(5000)` cố định | Condition Polling (như Awaitility / Explicit Wait) |
+          |---|---|
+          | Luôn tốn đủ 5 giây kể cả khi tác vụ xong sau 50ms | Xong sau 50ms -> đi tiếp ngay (tiết kiệm 4.95s/test) |
+          | Nếu CI chậm bất thường mất 5.2 giây -> test fail oan | Chờ tới tối đa 10s với nhịp poll 100ms -> ổn định cao |
+
+          **Ví dụ code với Awaitility (Java):**
+          ```java
+          // Chờ tối đa 5 giây cho đến khi hóa đơn xuất hiện, kiểm tra mỗi 100ms
+          Awaitility.await()
+              .atMost(Duration.ofSeconds(5))
+              .pollInterval(Duration.ofMillis(100))
+              .untilAsserted(() ->
+                  assertEquals("ISSUED", invoiceDriver.statusOf(orderId)));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Với các kịch bản chạy hoàn toàn in-process, nếu có thể thì dùng **Event Latch (`CountDownLatch` / message spy)** hoặc kích hoạt consumer đồng bộ trong test để triệt tiêu hẳn yếu tố thời gian chờ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách kiểm chứng trạng thái cuối khi một yêu cầu kích hoạt nhiều bước xử lý qua hàng đợi như thế nào?"
+        knowledge: "Kiểm chứng tính nhất quán cuối (Eventual Consistency) trong ATDD bất đồng bộ: xác nhận phản hồi tiếp nhận ban đầu, sau đó chờ theo điều kiện qua API truy vấn trạng thái, sự kiện đầu ra hoặc kho lưu trữ đích với cơ chế tương quan yêu cầu rõ ràng."
+        answer: |
+          **Trả lời trực diện:**
+          Với hệ thống bất đồng bộ qua hàng đợi (Kafka/RabbitMQ), bước `Then` phải kiểm chứng theo mô hình **Eventual Consistency hai nhịp**: xác nhận hệ thống đã tiếp nhận yêu cầu hợp lệ tức thì, rồi dùng **condition polling** kiểm tra trạng thái đích hoặc sự kiện đầu ra qua `correlationId` / `orderId`.
+
+          **Chiến lược kiểm chứng luồng đa bước qua hàng đợi:**
+          1. **Kiểm chứng tức thì tại điểm vào:** Xác nhận API trả về mã chấp nhận (ví dụ `202 Accepted`) kèm mã theo dõi đơn hàng (`orderId`).
+          2. **Chờ điều kiện trên trạng thái quan sát được:** Dùng Polling/Awaitility hỏi API đọc trạng thái cuối (ví dụ `GET /orders/{id}` đạt `COMPLETED`) hoặc kiểm tra topic/hộp thư đầu ra của bước cuối cùng.
+          3. **Đảm bảo tính định danh tương quan (Correlation):** Lọc đúng message/record thuộc `orderId` của kịch bản hiện tại để không bắt nhầm sự kiện từ kịch bản chạy song song khác.
+
+          **Ví dụ Gherkin rõ ràng cho luồng bất đồng bộ:**
+          ```gherkin
+          Scenario: Đơn hàng được xác nhận sau khi xử lý thanh toán và trừ kho bất đồng bộ
+            Given sản phẩm "SKU-1" còn 5 đơn vị tồn kho
+            When khách hàng gửi yêu cầu đặt 2 sản phẩm "SKU-1"
+            Then yêu cầu đặt hàng được tiếp nhận
+            And trong vòng 5 giây đơn hàng chuyển sang trạng thái "Đã xác nhận"
+            And tồn kho khả dụng của "SKU-1" còn 3 đơn vị
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng kiểm tra các hàng đợi trung gian nội bộ nếu không phải hợp đồng bên ngoài; hãy kiểm tra **trạng thái nghiệp vụ cuối cùng** hoặc **sự kiện công khai** ở đầu ra cuối để giữ quyền tự do tái cấu trúc pipeline queue bên trong.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát thời gian chạy của bộ acceptance test để nhóm vẫn nhận được phản hồi nhanh trong CI ra sao?"
+        knowledge: "Tối ưu tốc độ thực thi bộ ATDD trong CI: đẩy kịch bản quy tắc thuần về tầng dưới UI, dùng dữ liệu tối giản, hỗ trợ chạy song song nhờ cô lập dữ liệu và chia tầng chạy theo rủi ro (fast feedback suite vs full regression)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi giữ tốc độ bộ ATDD nhanh trên CI bằng 4 đòn bẩy: **chạy phần lớn ở tầng dưới UI**, **tối giản dữ liệu dựng trong `Given`**, **chạy song song các kịch bản cô lập**, và **tái sử dụng môi trường test thay vì khởi động lại app mỗi kịch bản**.
+
+          **4 kỹ thuật tối ưu thời gian thực thi cụ thể:**
+          - **Đẩy xuống tầng Service/API (Subcutaneous):** Tránh mở trình duyệt cho 80–90% kịch bản quy tắc tính toán và validation.
+          - **Dữ liệu tối thiểu (Minimal Fixture):** Kịch bản tính phí chỉ cần tạo 1 sản phẩm và 1 khách hàng, không chạy seed script 5.000 dòng cho mỗi test.
+          - **Chạy song song (Parallel Execution):** Khi mỗi kịch bản dùng UUID riêng và không dùng biến `static`, JUnit/Cucumber có thể chạy song song 4–8 worker để giảm thời gian chạy xuống theo hệ số nhân.
+          - **Chia sẻ Application Context / Testcontainers:** Dùng chung một instance DB/app trong cùng một suite chạy (chỉ cô lập dữ liệu theo ID) thay vì boot lại Spring/container cho từng file `.feature`.
+
+          **Ví dụ phân bổ thời gian thực tế:**
+          - 120 kịch bản quy tắc chạy ở Service/API song song 4 luồng: **~15–25 giây**.
+          - 10 kịch bản hành trình UI cốt lõi chạy qua Playwright headless song song: **~45–60 giây**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Cảnh báo:** Đừng hy sinh tính độc lập dữ liệu để lấy tốc độ (như dựa vào thứ tự chạy chung 1 tài khoản cố định); chỉ chạy song song khi đã đảm bảo cô lập dữ liệu 100%.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn tập acceptance test bắt buộc trước merge và tập kiểm thử chạy theo lịch dựa trên tiêu chí nào?"
+        knowledge: "Phân tầng cổng chất lượng CI (PR Gate vs Nightly/Release Suite): đưa các luồng nghiệp vụ cốt lõi, hợp đồng quan trọng và bài chạy nhanh/ổn định làm điều kiện bắt buộc trước merge; đẩy các kịch bản E2E nặng, đa trình duyệt hoặc phụ thuộc môi trường lớn sang pipeline sau merge/định kỳ."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi phân tầng bộ acceptance test dựa trên **tỷ lệ Rủi ro nghiệp vụ / Thời gian & Độ ổn định**: mọi PR bắt buộc chạy tập nhanh, ổn định phủ các luồng cốt lõi (*PR Gate*), còn các kịch bản E2E nặng, đa trình duyệt hoặc phụ thuộc sandbox ngoài chạy ở pipeline sau merge / định kỳ (*Nightly / Pre-Release*).
+
+          **Bảng tiêu chí phân tầng CI:**
+          | Tiêu chí | PR Gate (Bắt buộc trước merge) | Post-Merge / Nightly / Pre-Release |
+          |---|---|---|
+          | **Ngân sách thời gian** | Tổng thời gian toàn PR < 5–10 phút | 20–60 phút (chấp nhận dài hơn) |
+          | **Phạm vi kiểm thử** | Toàn bộ quy tắc nghiệp vụ (Service/API) + 3–5 E2E smoke luồng tiền/auth | E2E đầy đủ đa trình duyệt, kiểm thử tích hợp sandbox đối tác thật, tải hiệu năng |
+          | **Độ ổn định yêu cầu** | Gần 100% tất định (cô lập bằng WireMock/Testcontainers) | Cho phép kiểm tra hệ thống ngoài dễ biến động hơn |
+
+          **Ví dụ gắn tag phân tầng trong Gherkin:**
+          ```gherkin
+          @pr-gate @checkout
+          Scenario: Thanh toán đơn hàng bằng ví nội bộ thành công
+          ...
+          @nightly @partner-sandbox
+          Scenario: Đối soát giao dịch thật với cổng thanh toán sandbox cuối ngày
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu một luồng thanh toán cốt lõi được gắn `@nightly` vì chạy chậm, nguy cơ lọt lỗi nghiêm trọng lên `main` là rất cao — thay vì đẩy nó ra khỏi PR gate, hãy **tách phần quy tắc của nó xuống tầng API/Stub** để chạy ngay trên mọi PR.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế báo cáo lỗi hiển thị kịch bản, dữ liệu, bước thất bại và hành vi thực tế đủ rõ cho cả ba vai trò như thế nào?"
+        knowledge: "Thiết kế báo cáo Living Documentation phục vụ chẩn đoán liên chức năng: hiển thị tên kịch bản Gherkin, dữ liệu đầu vào cụ thể, bước bị dừng, kỳ vọng vs giá trị thực tế bằng ngôn ngữ nghiệp vụ, kèm đính kèm kỹ thuật (request/response, screenshot, log) thu gọn cho dev/tester."
+        answer: |
+          **Trả lời trực diện:**
+          Một báo cáo lỗi ATDD hiệu quả phải tách thành **hai tầng thông tin trong cùng một kết quả**: phần tóm tắt **ngôn ngữ nghiệp vụ** ở trên cùng cho PO/BA/Tester đọc ngay, và phần **bằng chứng kỹ thuật thu gọn** ở dưới cho Dev debug nhanh.
+
+          **4 thông tin bắt buộc trong báo cáo khi kịch bản fail:**
+          1. **Định danh & Ngữ cảnh kịch bản:** Tên `Feature`, `Scenario`, tag liên kết ticket, và bộ dữ liệu `Examples` cụ thể đang chạy.
+          2. **Bước bị dừng chính xác:** Highlight rõ dòng `Given`/`When`/`Then` nào thất bại (các bước sau đánh dấu `Skipped`).
+          3. **Kỳ vọng vs Thực tế bằng ngôn ngữ miền:** Ví dụ *"Mong đợi trạng thái đơn là [Đã hoàn tiền] nhưng thực tế là [Đang chờ xử lý]"*, không chỉ ném `AssertionError: expected true but was false`.
+          4. **Bằng chứng kỹ thuật đính kèm (Attachment):** Payload HTTP request/response, `correlationId`, hoặc screenshot/DOM trace nếu là UI test.
+
+          **Ví dụ cấu trúc thông báo assertion rõ ràng:**
+          ```java
+          assertThat(actualOrder.status())
+              .as("Trạng thái đơn %s sau khi hủy thanh toán (correlationId=%s)", orderId, cid)
+              .isEqualTo("CANCELLED");
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhìn vào báo cáo lỗi tốt, **PO phải hiểu tính năng nào bị hỏng**, **Tester biết tái hiện lại với dữ liệu gì**, và **Dev có ngay request/log để sửa** mà không phải chạy lại test để đoán.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Chất lượng đặc tả sống, Bảo trì và Nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý kịch bản Gherkin có vẻ đúng nhưng chỉ xác minh trang xuất hiện chứ không xác minh nghiệp vụ ra sao?"
+        knowledge: "Nhận diện và sửa lỗi Smoke-only / Weak Assertions trong `Then`: rà soát lại phần `Then` để bổ sung khẳng định về dữ liệu nghiệp vụ, tính toán, trạng thái bền vững hoặc quyền hạn thay vì chỉ kiểm tra mã HTTP 200 hay sự hiện diện của thành phần giao diện."
+        answer: |
+          **Trả lời trực diện:**
+          Đây là lỗi **Smoke-only / Weak Assertions** — kịch bản chỉ chứng minh ứng dụng "không bị sập" chứ không chứng minh quy tắc nghiệp vụ đúng; cần viết lại mệnh đề `Then` và step assertion để kiểm chứng **giá trị tính toán, trạng thái bền vững và tác dụng phụ cụ thể**.
+
+          **Dấu hiệu nhận biết và cách nâng cấp `Then`:**
+          | `Then` yếu (chỉ là smoke test) | `Then` mạnh (xác minh giá trị nghiệp vụ) |
+          |---|---|
+          | `Then trang xác nhận đơn hàng hiển thị` (hoặc chỉ check HTTP `200 OK`) | `Then đơn hàng hiển thị tổng tiền 900.000đ, trạng thái "Đã xác nhận" và số dư ví còn 100.000đ` |
+          | Nếu hàm tính chiết khấu trả sai thành `1.000.000đ`, test vẫn xanh! | Bất kỳ sai lệch tính toán hay lưu trạng thái nào cũng chuyển Red ngay. |
+
+          **Cách rà soát nhanh (Mutation Mindset):**
+          - Đặt câu hỏi cho từng kịch bản: *"Nếu tôi cố tình làm sai công thức tính hoặc bỏ bước lưu DB, kịch bản này có chuyển sang Red không?"* — nếu không, `Then` đang quá yếu và phải bổ sung assertion ngay.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi review file `.feature` và code step definition, luôn kiểm tra cả hai lớp: Gherkin có nêu giá trị cụ thể không, và code Java bên dưới có thực sự assert đầy đủ giá trị đó hay chỉ kiểm tra `isDisplayed()` / `statusCode == 200`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá mức độ thành công của ATDD qua số lần làm lại yêu cầu, mức hiểu thống nhất và chất lượng bàn giao như thế nào?"
+        knowledge: "Thước đo hiệu quả quy trình ATDD: theo dõi tỉ lệ bug do hiểu nhầm yêu cầu sau khi code, số vòng làm lại (rework cycles) trong sprint, mức độ sử dụng chung bộ đặc tả sống khi onboarding/bàn giao và độ tin cậy khi phát hành."
+        answer: |
+          **Trả lời trực diện:**
+          Thành công của ATDD không đo bằng số lượng file `.feature` hay % coverage, mà đo bằng việc **giảm số lần làm lại do hiểu sai yêu cầu (rework), giảm lỗi thoát sang QA/production và tăng tốc độ hiểu chung của cả nhóm**.
+
+          **4 chỉ số thực chất phản ánh hiệu quả ATDD:**
+          - **Tỷ lệ Rework / Bug hiểu nhầm yêu cầu:** Số ticket bị trả lại từ QA/UAT với lý do *"dev làm đúng code nhưng hiểu sai ý nghiệp vụ"* giảm rõ rệt qua từng sprint.
+          - **Thời gian từ lúc chốt story đến lúc phát hành (Lead Time / First-Pass Acceptance):** Giảm số vòng hỏi-đáp lắt nhắt giữa chừng khi đang code.
+          - **Giá trị của Living Documentation:** Người mới hoặc đội khác có thể đọc bộ kịch bản và báo cáo thực thi để hiểu quy tắc hệ thống đang chạy mà không cần hỏi truyền miệng.
+          - **Tỷ lệ Defect Escape Rate & Độ tin cậy release:** Ít lỗi hồi quy ở các luồng nghiệp vụ quan trọng sau khi đẩy lên môi trường thật.
+
+          **Ví dụ đối chiếu:**
+          - *ATDD hình thức:* Có 300 file Gherkin nhưng 30% story vẫn bị BA trả lại ở buổi demo vì thiếu trường hợp biên -> buổi Three Amigos và việc chọn ví dụ đang thất bại.
+          - *ATDD hiệu quả:* Thảo luận trước tốn thêm 20 phút/story, nhưng tỷ lệ đạt nghiệm thu ngay lần demo đầu tiên tăng từ 65% lên > 90%.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong 2–3 sprint đầu áp dụng ATDD, tốc độ viết code thô có thể chậm hơn một chút vì đội phải đầu tư thời gian vào Three Amigos và dựng harness — hãy đo hiệu quả theo **tổng thời gian đến khi nghiệm thu sạch (end-to-end delivery)** chứ không đo tốc độ gõ code ban đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định khi nào nên bỏ hoặc gộp các acceptance test trùng lặp để bộ đặc tả còn dễ duy trì ra sao?"
+        knowledge: "Bảo trì bộ đặc tả sống (Test Suite Pruning): loại bỏ hoặc gộp các kịch bản phủ cùng một phân vùng tương đương không mang thêm thông tin quy tắc mới, chuyển kiểm thử tổ hợp chi tiết xuống tầng unit test và giữ mỗi quy tắc một tập ví dụ đại diện sắc nét."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi định kỳ rà soát và **gộp hoặc xóa bỏ (pruning) các kịch bản cùng kiểm tra một phân vùng tương đương mà không bổ sung giá trị quy tắc mới**, đồng thời đẩy các biến thể tổ hợp chi tiết xuống tầng unit test để giữ bộ đặc tả sống sắc nét và nhanh.
+
+          **3 tiêu chí quyết định nên Gộp / Bỏ / Hạ tầng:**
+          1. **Trùng lặp phân vùng tương đương:** Hai kịch bản chỉ khác con số đầu vào nhưng đi qua cùng một nhánh quy tắc (ví dụ `đơn 600k` và `đơn 700k` đều nằm trong phân vùng `>= 500k`) -> Chỉ giữ 1 ví dụ đại diện.
+          2. **Tổ hợp chi tiết quá mức ở tầng cao:** 24 kịch bản tổ hợp 4 loại thuế x 3 loại khách hàng x 2 loại tiền tệ -> Giữ 2–3 ví dụ đại diện ở ATDD để chứng minh hệ thống nối dây đúng, chuyển 24 tổ hợp xuống `@ParameterizedTest` ở tầng Unit Test.
+          3. **Tính năng đã ngừng kinh doanh (Deprecated):** Xóa ngay các kịch bản gắn với quy tắc đã gỡ bỏ để Living Documentation phản ánh đúng hiện trạng sản phẩm.
+
+          **Ví dụ thực tế:**
+          - Sau một đợt dọn dẹp rút 80 kịch bản validation lặp lại thành 12 kịch bản Gherkin đại diện + 68 unit test nhanh, thời gian chạy suite ATDD giảm từ 12 phút xuống 2 phút mà độ an toàn nghiệp vụ không hề giảm.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trước khi xóa bất kỳ kịch bản nào ở tầng ATDD vì thấy chậm, luôn kiểm tra xem **đã có unit test tương ứng phủ chi tiết quy tắc đó ở tầng dưới chưa** để không tạo ra lỗ hổng kiểm chứng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức buổi nghiệm thu một tính năng khi toàn bộ kịch bản tự động đạt nhưng đại diện nghiệp vụ vẫn thấy thiếu trường hợp quan trọng như thế nào?"
+        knowledge: "Vòng cải tiến liên tục giữa nghiệm thu và ATDD: coi khoảng trống phát hiện ở buổi demo/exploratory testing là tín hiệu thiếu sót của bước khám phá ví dụ, bổ sung ví dụ chấp nhận mới cùng nghiệp vụ, tái hiện lỗi tự động trước khi sửa và rút kinh nghiệm cho Three Amigos."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi không lấy việc *"bộ test tự động đã xanh hết"* làm lý do ép nghiệm thu; ngược lại, tôi coi trường hợp thiếu sót được PO/Exploratory Testing phát hiện là **một khoảng trống của bước khám phá ví dụ** cần được chuyển ngay thành kịch bản Red mới trước khi sửa.
+
+          **Quy trình 4 bước xử lý minh bạch và cải tiến:**
+          1. **Ghi nhận tình huống thiếu dưới dạng ví dụ cụ thể:** Cùng PO viết ngay kịch bản `Given–When–Then` cho trường hợp vừa phát hiện (ví dụ: *"Đơn hàng thanh toán một phần bằng điểm thưởng rồi hủy thì hoàn điểm thế nào?"*).
+          2. **Đánh giá phạm vi & ưu tiên:** Nếu nằm trong cam kết của story hiện tại -> sửa ngay trước khi đóng story; nếu là yêu cầu phát sinh mới ngoài phạm vi -> tạo story/sub-task ưu tiên cao cho sprint kế.
+          3. **Áp dụng đúng vòng lặp ATDD khi sửa:** Tự động hóa ví dụ mới để thấy **Red** (tái hiện khoảng trống), sau đó mới sửa mã cho **Green**.
+          4. **Phản hồi lại vào buổi Three Amigos:** Đặt câu hỏi trong Retrospective: *"Vì sao buổi Three Amigos trước đã bỏ sót nhánh hủy đơn kết hợp điểm thưởng này?"* để bổ sung vào checklist khám phá ví dụ lần sau.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Tư duy cốt lõi:** Tự động hóa ATDD **hỗ trợ chứ không thay thế** kiểm thử thăm dò (*Exploratory Testing*) và buổi demo nghiệm thu cùng con người — mỗi phát hiện từ con người là cơ hội làm giàu thêm bộ đặc tả sống.
+        readmeRelated:
+          anchorList: []

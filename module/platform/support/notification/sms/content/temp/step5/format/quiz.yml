@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Chuẩn hóa số E.164, Mẫu nội dung, Mã hóa và Thời hạn tin"
+    questions:
+      - index: 0
+        question: "Hệ thống Java nhận số điện thoại ở nhiều quốc gia với cách nhập khác nhau; biểu diễn đích gửi phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi số giữ nguyên ký tự nhập trên giao diện người dùng"
+            explanation: "Sai vì giữ nguyên khoảng trắng, dấu gạch ngang, ngoặc đơn hay số `0` đầu nội địa khiến các SMS gateway từ chối hoặc định tuyến nhầm."
+          - id: "B"
+            answer: "Số được chuẩn hóa theo dạng quốc tế E.164"
+            explanation: "Đúng vì chuẩn quốc tế `E.164` (`+<countryCode><subscriberNumber>`, tối đa 15 chữ số, không dấu cách/ký tự đặc biệt) là định dạng thống nhất mà hầu hết SMS gateway và thư viện như `libphonenumber` yêu cầu."
+          - id: "C"
+            answer: "Số nội địa ghép với mã vùng server đang chạy"
+            explanation: "Sai vì ghép số nội địa với mã vùng nơi đặt server sẽ sai hoàn toàn khi khách hàng ở quốc gia khác."
+          - id: "D"
+            answer: "Mã người dùng thay cho số thuê bao của nhà mạng"
+            explanation: "Sai vì SMS gateway định tuyến qua mạng viễn thông bằng số điện thoại MSISDN/E.164 chứ không hiểu ID nội bộ người dùng của ứng dụng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khách nhập số nội địa có số 0 đầu và mã quốc gia được chọn riêng; backend cần chú ý điều gì khi chuẩn hóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn nối trực tiếp số 0 với mã quốc gia đã chọn"
+            explanation: "Sai vì ở nhiều nước (như Việt Nam `+84`, Anh `+44`), số `0` đầu là trunk prefix nội địa phải bỏ khi ghép mã quốc gia, trong khi một số nước (như Ý `+39` với số cố định) lại giữ; không thể nối mù quáng."
+          - id: "B"
+            answer: "Xóa mọi chữ số 0 ở bất kỳ vị trí nào của số"
+            explanation: "Sai vì xóa mọi chữ số `0` ở giữa hoặc cuối số điện thoại sẽ làm biến dạng sai hoàn toàn số thuê bao."
+          - id: "C"
+            answer: "Dùng mã vùng của IP máy chủ thay cho quốc gia"
+            explanation: "Sai vì IP máy chủ hay VPN không phản ánh chính xác mã quốc gia của số điện thoại khách hàng đã chọn."
+          - id: "D"
+            answer: "Quy tắc quốc gia trước khi tạo số chuẩn E.164"
+            explanation: "Đúng vì cần dùng thư viện chuẩn hóa (như Google `libphonenumber`) áp dụng đúng quy tắc quay số từng quốc gia (`regionCode`) để xử lý trunk prefix `0` trước khi xuất chuỗi `E.164`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nhiều số điện thoại được nhập sai định dạng dẫn đến SMS không đến; đâu là nơi kiểm soát cần ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự thêm mã quốc gia của máy chủ cho mọi số nhận"
+            explanation: "Sai vì tự gắn mã quốc gia của server cho mọi số không rõ vùng sẽ gửi nhầm sang thuê bao ở quốc gia khác."
+          - id: "B"
+            answer: "Gửi nguyên chuỗi nhập rồi đợi delivery receipt lỗi"
+            explanation: "Sai vì đẩy số lỗi vào hàng đợi rồi chờ gateway trả lỗi hoặc delivery receipt thất bại gây lãng phí kết nối, trễ phản hồi và có thể vẫn mất phí xử lý."
+          - id: "C"
+            answer: "Đổi route nhà mạng ngẫu nhiên khi thiếu số quốc gia"
+            explanation: "Sai vì đổi nhà mạng ngẫu nhiên không sửa được số điện thoại vốn sai định dạng hoặc thiếu mã quốc gia."
+          - id: "D"
+            answer: "Chuẩn hóa và xác minh số trước khi xếp hàng gửi"
+            explanation: "Đúng vì kiểm tra hợp lệ, parse và chuẩn hóa sang `E.164` ngay ở bước đầu vào trước khi đưa vào queue giúp từ chối sớm lỗi nhập liệu và bảo đảm mọi job trong hàng đợi đều có đích gửi hợp lệ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một chiến dịch SMS sử dụng nội dung có dấu và emoji, chi phí đột ngột tăng; nguyên nhân nào cần đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã quốc gia trong E.164 tự thêm phí cho mọi tin"
+            explanation: "Sai vì chuẩn `E.164` chỉ là định dạng số điện thoại chuẩn quốc tế, không tự cộng thêm phụ phí cố định cho từng tin nhắn."
+          - id: "B"
+            answer: "Mã hóa ký tự ảnh hưởng số phân đoạn SMS"
+            explanation: "Đúng vì bảng mã `GSM-7` hỗ trợ tối đa 160 ký tự cho 1 segment, nhưng chỉ cần xuất hiện ký tự tiếng Việt có dấu hoặc emoji sẽ chuyển toàn bộ tin sang mã hóa `UCS-2`/`UTF-16` (giới hạn 70 ký tự/segment, ghép nhiều tin còn 67 ký tự/segment), làm tăng số segment tính phí."
+          - id: "C"
+            answer: "Số lượng object Java trong payload HTTP lớn hơn"
+            explanation: "Sai vì nhà mạng và SMS gateway tính cước theo số phân đoạn (segment) SMS viễn thông, không tính theo kích thước object Java trong JSON."
+          - id: "D"
+            answer: "Bản ghi delivery receipt được gửi quá nhiều lần"
+            explanation: "Sai vì delivery receipt chỉ là thông báo trạng thái chiều về, không làm nhân bản số phân đoạn tính phí của tin gửi đi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Ứng dụng có mẫu SMS theo từng ngôn ngữ và tham số tên khách; khi gửi cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn mã OTP thật vào mọi mẫu để dễ kiểm thử"
+            explanation: "Sai vì dùng mã OTP thật trong mẫu test dễ gây lộ mã xác thực hoặc nhầm lẫn dữ liệu thật vào kiểm thử."
+          - id: "B"
+            answer: "Dùng một mẫu tiếng Anh cho tất cả số quốc tế"
+            explanation: "Sai vì ép một mẫu tiếng Anh cho toàn bộ khách hàng quốc tế làm giảm trải nghiệm và có thể vi phạm quy định nội dung địa phương."
+          - id: "C"
+            answer: "Biến mẫu được xử lý đúng và nội dung đã kiểm tra"
+            explanation: "Đúng vì cần escape/làm sạch biến đầu vào, kiểm soát độ dài biến sau khi ghép (tránh tràn segment hoặc cắt giữa mã OTP) và kiểm tra đúng bản địa hóa mẫu trước khi gửi."
+          - id: "D"
+            answer: "Chèn toàn bộ thông tin cá nhân vào nội dung SMS"
+            explanation: "Sai vì nhồi quá nhiều PII (như số CMND, địa chỉ, số dư) vào SMS gây lộ thông tin trên màn hình khóa điện thoại và tăng dung lượng tin."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một tin nhắc lịch phải đến trước giờ hẹn nhưng nằm trong queue quá lâu; cần áp dụng thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã số nhà mạng được lưu trong tên template SMS"
+            explanation: "Sai vì nhúng mã nhà mạng vào tên template không giúp hủy các tin nhắn đã quá hạn."
+          - id: "B"
+            answer: "Phiên bản hệ điều hành của người dùng nhận lịch"
+            explanation: "Sai vì hệ điều hành điện thoại người nhận không quyết định thời hạn hiệu lực nghiệp vụ của tin nhắc trên hàng đợi."
+          - id: "C"
+            answer: "Số lần dựng lại object Java trước khi gọi gateway"
+            explanation: "Sai vì số lần khởi tạo object Java không liên quan tới tính hợp lệ theo thời gian của thông báo."
+          - id: "D"
+            answer: "Thời hạn hữu ích của tin trước khi thực hiện gửi"
+            explanation: "Đúng vì cần gắn `TTL` / thời hạn hiệu lực (`validUntil` hoặc `validity_period` trên gateway) để worker bỏ qua không gửi những tin đã quá giờ hẹn và thông báo trạng thái hết hạn."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Kết nối SMS Gateway (HTTP API, SMPP) và Delivery Receipt"
+    questions:
+      - index: 0
+        question: "Backend phải gửi SMS qua một nhà cung cấp có REST API; kiểu tích hợp nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP API với xác thực và xử lý phản hồi gửi"
+            explanation: "Đúng vì gọi HTTP/REST API qua client (như `RestClient`/`WebClient`) có xác thực (API key/HMAC/Basic Auth), cấu hình timeout và đọc mã trạng thái/message ID phản hồi là cách chuẩn để tích hợp gateway REST."
+          - id: "B"
+            answer: "SMPP bind trực tiếp qua giao diện người nhận SMS"
+            explanation: "Sai vì SMPP dùng để kết nối giữa ứng dụng (ESME) và SMSC/aggregator, không kết nối trực tiếp vào giao diện điện thoại người nhận."
+          - id: "C"
+            answer: "Webhook chỉ dùng để đẩy nhận dạng người dùng"
+            explanation: "Sai vì webhook là chiều callback từ provider gọi ngược về backend, không dùng để gửi lệnh phát tin nhắn đi."
+          - id: "D"
+            answer: "Gửi email rồi xem như SMS đã đến nhà mạng"
+            explanation: "Sai vì giao thức email SMTP không gửi được SMS chuẩn qua mạng di động nếu không có gateway chuyển đổi chuyên dụng và quản lý trạng thái."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Hệ thống gửi số lượng SMS lớn qua kết nối dài tới SMSC; giao thức nào phù hợp hơn HTTP đơn lẻ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SMPP với phiên kết nối và quản lý trao đổi PDU"
+            explanation: "Đúng vì `SMPP` (Short Message Peer-to-Peer) duy trì phiên TCP kết nối liên tục (`bind_transmitter`/`bind_transceiver`), hỗ trợ cửa sổ bất đồng bộ (pipelining) nhiều PDU (`submit_sm`, `deliver_sm`) với thông lượng cao hơn HTTP request-response rời rạc."
+          - id: "B"
+            answer: "HTTP polling tới website công khai của nhà mạng"
+            explanation: "Sai vì nhà mạng không cung cấp trang web công khai để polling gửi hàng loạt SMS."
+          - id: "C"
+            answer: "WebSocket mở từ điện thoại từng người nhận SMS"
+            explanation: "Sai vì điện thoại người nhận không mở kết nối WebSocket tới máy chủ ứng dụng để nhận SMS viễn thông."
+          - id: "D"
+            answer: "IMAP đọc hộp thư xác nhận của mỗi khách hàng"
+            explanation: "Sai vì IMAP là giao thức đọc hộp thư điện tử, không dùng để trao đổi tin nhắn SMS với SMSC."
+        correctAnswerId: "A"
+      - index: 2
+        question: "SMPP gateway phản hồi chậm và liên tục ngắt phiên kết nối; hệ thống cần quan sát yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ độ dài title của trang quản trị chiến dịch"
+            explanation: "Sai vì tiêu đề giao diện trang quản trị không liên quan tới sức khỏe phiên TCP/SMPP."
+          - id: "B"
+            answer: "Chỉ số lượng bảng trong cơ sở dữ liệu người dùng"
+            explanation: "Sai vì tổng số bảng trong cơ sở dữ liệu người dùng không phản ánh nguyên nhân rớt kết nối SMPP."
+          - id: "C"
+            answer: "Chỉ tên biến dùng để lưu số điện thoại E.164"
+            explanation: "Sai vì tên biến lưu số `E.164` trong code không ảnh hưởng tới cơ chế giữ phiên SMPP."
+          - id: "D"
+            answer: "Trạng thái bind, kết nối và kết quả gửi qua phiên"
+            explanation: "Đúng vì cần theo dõi trạng thái phiên `bind`, nhịp `enquire_link` (keep-alive), kích thước cửa sổ (`window size`) đang chờ `submit_sm_resp` và tỉ lệ lỗi/ngắt kết nối của từng phiên để phát hiện nghẽn hoặc reconnect kịp thời."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một SMS gateway trả về mã đã tiếp nhận yêu cầu gửi, nhưng người dùng chưa nhận được tin; điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đã chắc chắn thiết bị nhận được nội dung đầy đủ"
+            explanation: "Sai vì phản hồi `accepted` chỉ xác nhận gateway đã nhận yêu cầu vào hàng đợi, chưa đi qua quá trình chuyển tiếp tới nhà mạng và thiết bị."
+          - id: "B"
+            answer: "Đã xác nhận người nhận đọc nội dung trên điện thoại"
+            explanation: "Sai vì ngay cả delivery receipt thành công ở tầng mạng cũng chỉ báo tin đã tới máy, không thể biết người dùng đã mở đọc tin hay chưa."
+          - id: "C"
+            answer: "Đã chứng minh mọi nhà mạng đều định tuyến thành công"
+            explanation: "Sai vì định tuyến qua nhà mạng đích có thể thất bại sau đó do thuê bao tắt máy, hết vùng phủ sóng hoặc bị bộ lọc spam chặn."
+          - id: "D"
+            answer: "Tiếp nhận yêu cầu không chứng minh SMS đã phát tới máy"
+            explanation: "Đúng vì gửi SMS là quy trình bất đồng bộ qua nhiều chặng (gateway -> aggregator -> SMSC -> nhà mạng -> thiết bị), nên mã tiếp nhận ban đầu chưa bảo đảm tin đã phát tới điện thoại."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một provider trả kết quả đã nhận request nhưng chưa có delivery receipt; backend nên thể hiện trạng thái nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đã phát thành công và người dùng đã đọc mã OTP"
+            explanation: "Sai vì chưa nhận được delivery receipt thì chưa có bằng chứng tin nhắn đã đến máy người nhận, càng không biết đã đọc OTP."
+          - id: "B"
+            answer: "Đã bị thất bại vĩnh viễn và không cần theo dõi"
+            explanation: "Sai vì yêu cầu mới được tiếp nhận hoàn toàn có thể giao thành công sau vài giây, không được đánh dấu thất bại vĩnh viễn."
+          - id: "C"
+            answer: "Đã tiếp nhận hoặc đang chờ xác nhận giao nhận"
+            explanation: "Đúng vì máy trạng thái cần ghi nhận `ACCEPTED` / `SENT_TO_PROVIDER` (đang chờ DLR) và chỉ chuyển sang `DELIVERED` hoặc `FAILED` khi nhận callback delivery receipt hoặc tra cứu đối soát."
+          - id: "D"
+            answer: "Đã hoàn tiền SMS ngay khi HTTP response thành công"
+            explanation: "Sai vì không có cơ chế tự động hoàn tiền ngay khi gateway vừa tiếp nhận request thành công."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Ứng dụng cần biết SMS đã tới thiết bị hay chưa sau khi gửi; loại thông tin nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Delivery receipt từ nhà cung cấp hoặc nhà mạng"
+            explanation: "Đúng vì `Delivery Receipt (DLR)` là tín hiệu phản hồi từ nhà mạng/SMSC thông qua gateway (qua webhook hoặc `deliver_sm` trong SMPP) báo trạng thái giao nhận cuối như `DELIVRD`, `UNDELIV` hoặc `EXPIRED`."
+          - id: "B"
+            answer: "Mã HTTP của request tạo đơn hàng ban đầu"
+            explanation: "Sai vì mã HTTP lúc tạo đơn hàng chỉ phản ánh kết quả xử lý đơn hàng nội bộ, không liên quan tới mạng viễn thông."
+          - id: "C"
+            answer: "Tên class Java dùng chuyển mẫu SMS thành chuỗi"
+            explanation: "Sai vì tên class Java render template không cung cấp thông tin trạng thái chuyển phát ngoài thực tế."
+          - id: "D"
+            answer: "Phiên bản giao diện web của người quản trị hệ thống"
+            explanation: "Sai vì phiên bản giao diện quản trị không liên quan tới việc nhà mạng đã chuyển phát tin nhắn tới thuê bao hay chưa."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Callback trạng thái và Luồng OTP an toàn"
+    questions:
+      - index: 0
+        question: "Gateway phát delivery receipt bất đồng bộ sau vài phút; backend nên liên kết nó với gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên mẫu nội dung của tin được tạo gần nhất"
+            explanation: "Sai vì một mẫu tin nhắn được dùng chung cho hàng nghìn người nhận, không thể định danh một tin nhắn cụ thể bằng tên mẫu."
+          - id: "B"
+            answer: "Địa chỉ IP của worker gửi tin vào hàng đợi"
+            explanation: "Sai vì một worker IP gửi đi rất nhiều tin nhắn khác nhau nên không dùng làm khóa tương quan cho từng DLR."
+          - id: "C"
+            answer: "Màu cảnh báo được dùng trên dashboard giám sát"
+            explanation: "Sai vì màu sắc cảnh báo trên dashboard giám sát chỉ phục vụ hiển thị trực quan."
+          - id: "D"
+            answer: "Message ID và trạng thái gửi đã lưu trước đó"
+            explanation: "Đúng vì khi gọi gateway gửi tin, backend phải lưu `providerMessageId` (và `correlationId` nội bộ) cùng trạng thái hiện tại để khi DLR đến bất đồng bộ có thể tra cứu và cập nhật đúng bản ghi SMS."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một SMS bị báo DELIVERED sau khi callback FAILED tới trước do nguồn khác nhau; nguyên tắc nào cần xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn lấy callback cuối cùng không xét thời điểm sự kiện"
+            explanation: "Sai vì nếu chỉ ghi đè theo thứ tự webhook đến mạng mà không xét thứ tự thời gian hay luật chuyển trạng thái, một callback trễ có thể làm sai lệch trạng thái thực."
+          - id: "B"
+            answer: "Ngữ nghĩa trạng thái và thứ tự receipt bất đồng bộ"
+            explanation: "Đúng vì phải kiểm tra ngữ nghĩa của từng loại receipt (ví dụ lỗi tạm thời trước khi chuyển tuyến hoặc trạng thái cuối `terminal state`), so sánh timestamp sự kiện và áp dụng state machine hợp lệ."
+          - id: "C"
+            answer: "Xem mọi receipt thất bại là bằng chứng máy đã nhận"
+            explanation: "Sai vì receipt thất bại (`UNDELIV`/`REJECTD`) báo tin không đến được thiết bị chứ không phải bằng chứng máy đã nhận."
+          - id: "D"
+            answer: "Tự xóa lịch sử trạng thái khi có phản hồi mới bất kỳ"
+            explanation: "Sai vì xóa lịch sử trạng thái làm mất toàn bộ dấu vết kiểm toán (audit trail) khi cần điều tra khiếu nại với nhà cung cấp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một callback delivery receipt tới backend từ nguồn Internet và có thể bị giả mạo; cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra tên template có chứa mã chiến dịch"
+            explanation: "Sai vì tên template hay mã chiến dịch là dữ liệu văn bản dễ bị bên thứ ba đoán và giả mạo trong payload."
+          - id: "B"
+            answer: "Cho phép mọi địa chỉ IP tự cập nhật trạng thái tin"
+            explanation: "Sai vì mở endpoint webhook cho mọi IP mà không xác thực cho phép kẻ tấn công tùy ý làm giả trạng thái giao nhận."
+          - id: "C"
+            answer: "Nguồn gửi được xác thực và dữ liệu khớp message ID"
+            explanation: "Đúng vì endpoint nhận DLR phải xác thực nguồn gửi (xác minh chữ ký HMAC/header bí mật, mTLS hoặc IP allowlist của provider) và đối chiếu tồn tại `message ID` hợp lệ trong hệ thống."
+          - id: "D"
+            answer: "Tin mọi request có trường delivered trong body"
+            explanation: "Sai vì bất kỳ request giả mạo nào cũng có thể chứa trường `status: delivered` trong JSON body."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nhiều dịch vụ cần gửi OTP nhưng một số lần xác thực không thành công vẫn giữ mã cũ dùng lại; thuộc tính nào thiết yếu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "OTP giữ hiệu lực vô thời hạn để hạn chế số SMS"
+            explanation: "Sai vì OTP tồn tại vô thời hạn dễ bị dò đoán theo thời gian hoặc dùng lại khi thiết bị lộ tin nhắn cũ."
+          - id: "B"
+            answer: "OTP được đưa vào log đầy đủ để hỗ trợ tra cứu"
+            explanation: "Sai vì ghi nguyên mã OTP vào log hệ thống gây lỗ hổng bảo mật nghiêm trọng cho nhân sự vận hành đọc được."
+          - id: "C"
+            answer: "OTP được dùng chung cho mọi người trong một phiên gửi"
+            explanation: "Sai vì dùng chung một mã OTP cho nhiều người dùng làm mất hoàn toàn tính xác thực cá nhân."
+          - id: "D"
+            answer: "OTP có hạn dùng và chỉ chấp nhận một lần hợp lệ"
+            explanation: "Đúng vì mã OTP an toàn phải có thời gian hết hạn ngắn (`TTL`, ví dụ 2–5 phút), giới hạn số lần nhập sai và bị vô hiệu hóa ngay sau một lần xác thực thành công (`one-time use`)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Hệ thống cho phép yêu cầu OTP liên tục không giới hạn nên SMS bị gửi dồn vào một số; cần kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng tốc gateway để mỗi mã đến nhanh hơn"
+            explanation: "Sai vì tăng tốc gateway còn khiến tin nhắn spam dồn về số điện thoại nạn nhân nhanh hơn và tốn cước nhiều hơn (SMS pumping/bombing)."
+          - id: "B"
+            answer: "Đặt thời hạn OTP dài hơn để giảm độ trễ mạng"
+            explanation: "Sai vì kéo dài thời hạn OTP không ngăn được người dùng hoặc bot bấm nút yêu cầu gửi lại mã liên tục."
+          - id: "C"
+            answer: "Dùng nhiều nhà cung cấp để tăng số tin trên mỗi số"
+            explanation: "Sai vì chia qua nhiều nhà cung cấp làm tăng tổng số tin spam đổ vào một số thuê bao."
+          - id: "D"
+            answer: "Giới hạn tần suất cấp OTP theo ngữ cảnh xác thực"
+            explanation: "Đúng vì cần áp dụng rate limiting và thời gian chờ cooldown (ví dụ theo số điện thoại, user ID, IP và phiên xác thực) để chống spam OTP và lạm dụng cước phí."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một khách nhấn gửi lại OTP sau khi request đầu timeout; backend cần cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo mã mới cho mọi lần nhấn mà không kiểm tra lịch sử"
+            explanation: "Sai vì sinh mã mới liên tục không kiểm tra lịch sử vừa gây tốn tiền gửi trùng vừa làm mã trước đó (nếu đến chậm) bị mất hiệu lực gây nhầm lẫn cho người dùng."
+          - id: "B"
+            answer: "Giữ mọi OTP cũ còn hiệu lực để khách chọn tùy ý"
+            explanation: "Sai vì giữ mọi OTP cũ còn sống cùng lúc làm tăng bề mặt tấn công brute-force nhiều mã hợp lệ song song."
+          - id: "C"
+            answer: "Trạng thái lần gửi và giới hạn cấp mã theo yêu cầu"
+            explanation: "Đúng vì cần kiểm tra trạng thái lần gửi trước, áp dụng khoảng chờ resend tối thiểu, giới hạn tổng số lần cấp mã và chính sách rõ ràng (dùng lại mã còn hạn hay vô hiệu hóa mã cũ khi cấp mã mới)."
+          - id: "D"
+            answer: "Gửi cùng lúc qua mọi gateway cho mỗi yêu cầu retry"
+            explanation: "Sai vì bắn đồng loạt qua mọi gateway sẽ làm người dùng nhận nhiều SMS cùng lúc và nhân đôi/nhân ba chi phí."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Tích hợp Spring, Hàng đợi, Retry và Chống gửi trùng"
+    questions:
+      - index: 0
+        question: "Một ứng dụng Spring gửi SMS ngay trong transaction xác nhận đơn, làm đơn lỗi khi gateway gián đoạn; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ SMS được phát tới máy rồi mới commit đơn hàng"
+            explanation: "Sai vì giữ DB transaction mở để chờ mạng viễn thông giao tin có thể mất nhiều giây đến hàng phút, gây cạn kiệt connection pool và deadlock."
+          - id: "B"
+            answer: "Tách yêu cầu gửi SMS khỏi transaction cốt lõi"
+            explanation: "Đúng vì cần tách việc gọi SMS gateway ra khỏi DB transaction chính (ví dụ dùng Outbox pattern hoặc phát sự kiện sau commit tới queue bất đồng bộ) để sự cố gateway không làm rollback giao dịch nghiệp vụ."
+          - id: "C"
+            answer: "Hủy đơn nếu nhà mạng chưa trả receipt trong vài giây"
+            explanation: "Sai vì hủy đơn hàng chỉ vì receipt SMS đến chậm vài giây gây trải nghiệm tệ và mất doanh thu không đáng có."
+          - id: "D"
+            answer: "Đưa OTP vào bảng đơn để coi là đã gửi thông báo"
+            explanation: "Sai vì lưu dữ liệu vào bảng đơn hàng không đồng nghĩa với việc đã phát thông báo SMS ra ngoài."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Backend Java bị restart sau khi xác nhận đơn hàng nhưng trước khi gọi gateway; cần cơ chế nào để không mất SMS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ thông báo chỉ trong một danh sách bộ nhớ tạm"
+            explanation: "Sai vì danh sách trong RAM (in-memory queue/list) sẽ mất sạch khi tiến trình JVM tắt hoặc crash."
+          - id: "B"
+            answer: "Gửi SMS trực tiếp trong phần tạo giao diện đơn hàng"
+            explanation: "Sai vì gọi gửi SMS đồng bộ ở tầng giao diện không giải quyết được độ bền vững khi server khởi động lại giữa chừng."
+          - id: "C"
+            answer: "Lưu bền vững công việc gửi và tiến độ xử lý"
+            explanation: "Đúng vì lưu tác vụ gửi tin vào kho bền vững (bảng Outbox trong DB cùng transaction đơn hàng hoặc broker bền vững như Kafka/RabbitMQ có persistence) kèm trạng thái xử lý để worker phục hồi gửi tiếp sau khi restart."
+          - id: "D"
+            answer: "Ghi mỗi số điện thoại vào log rồi xóa job gửi tin"
+            explanation: "Sai vì xóa job sau khi chỉ ghi số điện thoại vào log khiến hệ thống không tự động gửi bù được."
+        correctAnswerId: "C"
+      - index: 2
+        question: "SMS nhắc lịch và OTP dùng cùng hàng đợi; khi có hàng nghìn tin nhắc, OTP đến trễ; thay đổi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kéo dài thời gian sống OTP theo mọi tình huống"
+            explanation: "Sai vì kéo dài TTL của OTP chỉ che giấu vấn đề chậm trễ; người dùng vẫn phải chờ đợi lâu mới đăng nhập hoặc thanh toán được."
+          - id: "B"
+            answer: "Gửi lại toàn bộ tin nhắc ngay khi OTP được tạo"
+            explanation: "Sai vì gửi lại hàng nghìn tin nhắc chỉ làm hàng đợi càng tắc nghẽn hơn."
+          - id: "C"
+            answer: "Phân mức ưu tiên và điều phối các loại thông báo"
+            explanation: "Đúng vì cần tách queue riêng hoặc phân làn ưu tiên (ví dụ queue `sms.otp.high` và `sms.marketing.low`) cùng phân bổ worker/rate budget ưu tiên cho luồng OTP nhạy cảm độ trễ."
+          - id: "D"
+            answer: "Dùng một template chung cho mọi tin trong hàng đợi"
+            explanation: "Sai vì dùng chung một template không thay đổi thứ tự xử lý FIFO trong hàng đợi đang bị nghẽn."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một gateway báo timeout sau request gửi SMS, nhưng có thể đã tiếp nhận tin; retry ngay có rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gateway luôn tự từ chối mọi yêu cầu có nội dung trùng"
+            explanation: "Sai vì nhiều gateway không tự khử trùng theo nội dung giống nhau (nhất là nếu thiếu `idempotency-key`) hoặc coi đó là hai yêu cầu gửi độc lập."
+          - id: "B"
+            answer: "Người nhận có thể nhận hai SMS cho cùng sự kiện"
+            explanation: "Đúng vì timeout ở phía client không đồng nghĩa với việc server chưa nhận xử lý; gửi lại ngay khi không có cơ chế chống trùng có thể khiến khách nhận hai SMS giống nhau và bị tính phí hai lần."
+          - id: "C"
+            answer: "Mọi SMS gửi qua HTTP đều được đảm bảo exactly-once"
+            explanation: "Sai vì HTTP qua mạng không đảm bảo `exactly-once` mặc định nếu không có khóa idempotency ở tầng ứng dụng/gateway."
+          - id: "D"
+            answer: "Nhà mạng tự kết hợp mọi tin trùng thành một bản"
+            explanation: "Sai vì nhà mạng chuyển phát từng tin theo yêu cầu nhận được từ gateway chứ không tự gộp hai SMS trùng nhau."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một sự kiện thanh toán được queue nhận lại nhiều lần, khiến hệ thống gửi SMS trùng; khóa nào hữu ích để ngăn trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời điểm hiện tại tại mỗi worker xử lý message"
+            explanation: "Sai vì timestamp lúc worker chạy thay đổi ở mỗi lần thử lại nên không thể phát hiện hai lần xử lý thuộc cùng một sự kiện."
+          - id: "B"
+            answer: "Định danh sự kiện nghiệp vụ ổn định qua lần retry"
+            explanation: "Đúng vì dùng khóa idempotency ổn định gắn với sự kiện nghiệp vụ (như `paymentId + notificationType`) kết hợp ràng buộc `UNIQUE` trong DB hoặc khóa phân tán đảm bảo chỉ gửi một lần duy nhất."
+          - id: "C"
+            answer: "Mã ngẫu nhiên mới sinh cho mọi lần gọi gateway"
+            explanation: "Sai vì sinh UUID ngẫu nhiên mới ở mỗi lần retry khiến gateway lẫn DB đều tưởng là các yêu cầu gửi mới hoàn toàn."
+          - id: "D"
+            answer: "Tên của template không kèm định danh giao dịch"
+            explanation: "Sai vì tên template dùng chung cho mọi giao dịch, nếu không kèm mã giao dịch sẽ chặn nhầm cả các giao dịch hợp lệ khác."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Nhà cung cấp SMS thay đổi cách phân loại lỗi gửi; hệ thống retry mọi lỗi, kể cả số không hợp lệ; nên cải thiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân biệt lỗi tạm thời với lỗi không thể khắc phục"
+            explanation: "Đúng vì cần ánh xạ mã lỗi mới của provider để phân biệt lỗi tạm thời có thể thử lại (timeout, 429, 5xx) với lỗi vĩnh viễn không nên retry (số sai định dạng, thuê bao chặn, thiếu số dư, template sai)."
+          - id: "B"
+            answer: "Tăng số lần thử lại cho mọi mã lỗi giống nhau"
+            explanation: "Sai vì tăng số lần retry cho số không hợp lệ chỉ đốt thêm CPU/băng thông và có thể bị gateway khóa tài khoản vì gửi lỗi lặp lại."
+          - id: "C"
+            answer: "Gửi sang nhà cung cấp khác trước khi đọc mã lỗi"
+            explanation: "Sai vì chưa phân tích nguyên nhân mã lỗi đã chuyển sang provider khác cũng sẽ thất bại nếu số điện thoại vốn không hợp lệ."
+          - id: "D"
+            answer: "Đổi tên template cho tất cả request gặp lỗi"
+            explanation: "Sai vì đổi tên template không sửa được lỗi số điện thoại sai hay lỗi kết nối."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Gateway giới hạn số SMS mỗi giây, nhưng worker Java đẩy đồng loạt nhiều request; chiến lược nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều tiết thông lượng và giãn cách retry khi cần"
+            explanation: "Đúng vì áp dụng rate limiter (token bucket/leaky bucket) khớp ngưỡng TPS cho phép của gateway và giãn cách retry (backoff) giúp luồng gửi đều đặn, hạn chế HTTP 429."
+          - id: "B"
+            answer: "Tạo nhiều thread hơn để cố vượt qua mọi giới hạn"
+            explanation: "Sai vì tăng thêm thread càng dồn nhiều request cùng lúc vào gateway, làm vượt ngưỡng TPS nhanh hơn và tăng tỉ lệ bị từ chối."
+          - id: "C"
+            answer: "Đổi số điện thoại nhận thành một topic chung"
+            explanation: "Sai vì gộp số điện thoại thành một topic chung không giải quyết bài toán điều tiết số request mỗi giây tới gateway."
+          - id: "D"
+            answer: "Bỏ kiểm tra kết quả để giảm chi phí xử lý gateway"
+            explanation: "Sai vì bỏ qua kiểm tra phản hồi sẽ làm mất khả năng phát hiện tin bị từ chối do vượt rate limit."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Một SMS gửi qua HTTP API trả lỗi tạm thời; cách retry nào giảm quá tải khi nhiều worker cùng lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry mọi tin ngay đúng cùng một thời điểm cố định"
+            explanation: "Sai vì các worker retry đồng thời đúng một mốc cố định tạo hiện tượng `thundering herd`, làm gateway sập lại ngay khi vừa hồi phục."
+          - id: "B"
+            answer: "Tạo phiên HTTP mới và gửi vô hạn không giới hạn"
+            explanation: "Sai vì mở phiên HTTP mới liên tục và retry vô hạn sẽ làm cạn kiệt socket, thread và đánh sập cả hệ thống."
+          - id: "C"
+            answer: "Backoff có độ lệch thời gian và giới hạn thử lại"
+            explanation: "Đúng vì dùng exponential backoff kèm jitter (độ lệch ngẫu nhiên) để dàn đều thời điểm thử lại và đặt số lần thử lại tối đa (`maxRetries`) trước khi chuyển sang DLQ/tuyến dự phòng."
+          - id: "D"
+            answer: "Giữ toàn bộ worker chờ đồng bộ trong transaction"
+            explanation: "Sai vì giữ mọi worker chờ đồng bộ trong transaction DB gây nghẽn toàn bộ kết nối cơ sở dữ liệu."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Định tuyến dự phòng, Bảo mật Log, Chẩn đoán và Chi phí"
+    questions:
+      - index: 0
+        question: "Một doanh nghiệp có hai nhà cung cấp SMS; khi tuyến chính gặp sự cố cần quyết định gì trước khi chuyển tuyến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn gửi qua cả hai gateway với mọi đơn hàng"
+            explanation: "Sai vì gửi song song qua cả hai gateway cho mọi đơn hàng làm nhân đôi chi phí và khiến khách nhận 2 SMS giống nhau."
+          - id: "B"
+            answer: "Xác định trạng thái lần gửi đầu để tránh gửi trùng"
+            explanation: "Đúng vì phải kiểm tra trạng thái lần gửi qua tuyến chính (đã bị từ chối rõ ràng hay đang mơ hồ timeout đã gửi sang nhà mạng chưa) trước khi failover sang tuyến dự phòng để tránh gửi trùng."
+          - id: "C"
+            answer: "Bỏ receipt trước đó vì tuyến dự phòng tách biệt"
+            explanation: "Sai vì bỏ qua receipt của tuyến trước có thể khiến hệ thống gửi lại một tin vốn đã đang trên đường phát thành công."
+          - id: "D"
+            answer: "Thay số điện thoại người nhận để phù hợp tuyến mới"
+            explanation: "Sai vì số điện thoại người nhận phải giữ nguyên theo chuẩn `E.164`, không được tự thay đổi theo tuyến gửi."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một nhóm hỗ trợ muốn tìm lỗi OTP nhưng log Java chứa cả mã xác thực và số đầy đủ; rủi ro nào cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiếu metadata định dạng nội dung trên điện thoại"
+            explanation: "Sai vì vấn đề bảo mật ở đây nằm ở việc phơi bày mã OTP và số thuê bao trong file log chứ không phải thiếu metadata hiển thị."
+          - id: "B"
+            answer: "Số lượng worker retry ít hơn các lần đăng nhập"
+            explanation: "Sai vì số lượng worker retry không liên quan tới việc ghi lộ bí mật vào nhật ký ứng dụng."
+          - id: "C"
+            answer: "Lộ dữ liệu nhạy cảm qua nhật ký ứng dụng"
+            explanation: "Đúng vì ghi nguyên văn mã OTP (bí mật xác thực) và số điện thoại (PII) vào log cho phép ai đọc log có thể chiếm quyền tài khoản người dùng; cần mask/che dữ liệu nhạy cảm và chỉ log `correlationId`/`messageId`."
+          - id: "D"
+            answer: "Giới hạn nhắn tin ở một nhà mạng cụ thể"
+            explanation: "Sai vì giới hạn nhắn tin của một nhà mạng không phải nguyên nhân rủi ro từ việc log chứa đầy đủ mã OTP."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một số khách không nhận SMS dù gateway báo đã tiếp nhận; dữ liệu chẩn đoán nào nên được lưu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message ID, lỗi tuyến, receipt và thời điểm xử lý"
+            explanation: "Đúng vì lưu `messageId` của provider, tuyến/nhà cung cấp đã chọn, mã lỗi trả về, các bản ghi `delivery receipt` và các mốc thời gian (`queuedAt`, `sentAt`, `dlrAt`) giúp truy vết chính xác tin tắc ở chặng nào."
+          - id: "B"
+            answer: "Số dòng Java chứa đoạn gọi tới API của gateway"
+            explanation: "Sai vì số dòng code Java gọi API không cho biết lý do nhà mạng chặn hoặc không phát được tin."
+          - id: "C"
+            answer: "Mã phiên giao diện trình duyệt của quản trị viên"
+            explanation: "Sai vì ID phiên đăng nhập của quản trị viên trên web không liên quan tới hành trình tin nhắn của khách hàng."
+          - id: "D"
+            answer: "Tên nhánh Git của lần cuối sửa mẫu thông báo"
+            explanation: "Sai vì tên nhánh Git khi sửa template không giúp tra soát một tin nhắn cụ thể với SMS gateway."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một chiến dịch SMS quốc tế có tỷ lệ lỗi cao ở một mạng nhưng nhà cung cấp khác hoạt động tốt; cách phân tích nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ so sánh tổng SMS theo ngày không phân tách mạng"
+            explanation: "Sai vì tổng hợp số liệu gộp toàn bộ theo ngày sẽ che lấp sự cố cục bộ ở một quốc gia hoặc một nhà mạng (MNC/MCC) cụ thể."
+          - id: "B"
+            answer: "Theo dõi lỗi theo quốc gia, nhà mạng và tuyến gửi"
+            explanation: "Đúng vì bóc tách tỉ lệ thành công/lỗi và mã lỗi DLR theo từng chiều `quốc gia + nhà mạng + gateway/tuyến` giúp phát hiện tuyến yếu và chuyển trọng số định tuyến sang nhà cung cấp ổn định hơn."
+          - id: "C"
+            answer: "Chỉ xem số tin có nội dung dài hơn một phân đoạn"
+            explanation: "Sai vì chỉ lọc các tin dài hơn 1 phân đoạn sẽ bỏ sót các tin ngắn 1 phân đoạn cũng đang bị lỗi ở mạng đó."
+          - id: "D"
+            answer: "Thay toàn bộ mẫu tin trước khi kiểm tra trạng thái gửi"
+            explanation: "Sai vì thay đổi mẫu nội dung hàng loạt khi chưa phân tích lỗi theo mạng và tuyến có thể không khắc phục được sự cố kết nối nhà mạng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một doanh nghiệp muốn đo chi phí SMS theo từng bộ phận, tuyến và loại thông báo; dữ liệu nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhà cung cấp, số phân đoạn và thông tin quy chiếu"
+            explanation: "Đúng vì cước SMS tính theo từng phân đoạn (`segmentCount`), đơn giá của nhà cung cấp/tuyến quốc gia và thông tin quy chiếu nghiệp vụ (`departmentId`, `notificationType`, `campaignId`) để đối soát và phân bổ ngân sách."
+          - id: "B"
+            answer: "Tên class thực thi HTTP và phiên bản thư viện JSON"
+            explanation: "Sai vì tên class HTTP và phiên bản thư viện JSON chỉ là chi tiết cài đặt code, không tính được cước phí viễn thông."
+          - id: "C"
+            answer: "Chỉ trạng thái xanh đỏ của dashboard cảnh báo"
+            explanation: "Sai vì trạng thái xanh/đỏ của cảnh báo vận hành không cung cấp số liệu định lượng để đối soát chi phí."
+          - id: "D"
+            answer: "Địa chỉ IP của máy chủ tạo yêu cầu gửi đầu tiên"
+            explanation: "Sai vì địa chỉ IP máy chủ gửi không cho biết tin dài mấy segment, đi qua tuyến nào hay thuộc bộ phận nào."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Hệ thống thông báo SMS Java/Spring cần gửi OTP và tin dịch vụ đáng tin cậy với nhiều gateway; tiêu chí nào bao quát nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "E.164, quyền truy cập, hàng đợi, receipt và chi phí"
+            explanation: "Đúng vì một hệ thống SMS production hoàn chỉnh phải chuẩn hóa số `E.164`, kiểm soát bảo mật/quyền gửi, tách hàng đợi bền vững có retry/chống trùng, đối chiếu `delivery receipt` và theo dõi chi phí theo tuyến/phân đoạn."
+          - id: "B"
+            answer: "Chọn gateway có tên ngắn và mẫu SMS đẹp nhất"
+            explanation: "Sai vì tên gateway hay hình thức mẫu tin không bảo đảm tính bền vững, chống gửi trùng hay khả năng phục hồi khi lỗi."
+          - id: "C"
+            answer: "Chỉ tối ưu tốc độ HTTP của request đầu tiên"
+            explanation: "Sai vì tối ưu tốc độ một request HTTP đầu tiên không giải quyết được vấn đề mất tin khi restart, retry trùng hay quản lý DLR bất đồng bộ."
+          - id: "D"
+            answer: "Dựa vào phản hồi accepted như bằng chứng đã đọc"
+            explanation: "Sai vì phản hồi `accepted` từ gateway chỉ là bước tiếp nhận ban đầu, hoàn toàn không phải bằng chứng tin đã phát tới máy hay được người dùng đọc."
+        correctAnswerId: "A"

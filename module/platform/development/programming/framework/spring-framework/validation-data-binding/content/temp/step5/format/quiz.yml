@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "DataBinder, BeanWrapper và cấu hình binding"
+    questions:
+      - index: 0
+        question: "Trong Spring Framework, `DataBinder` có vai trò chính nào khi tiếp nhận dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo database transaction cho mọi lần cập nhật JavaBean."
+            explanation: "Sai: Quản lý transaction database là nhiệm vụ của `PlatformTransactionManager` / `@Transactional`, không phải `DataBinder`."
+          - id: B
+            answer: "Chuyển entity sang JSON rồi quyết định HTTP response status."
+            explanation: "Sai: `DataBinder` không chuyển entity sang JSON hay quyết định HTTP response status (việc này do `HttpMessageConverter` và controller/handler xử lý)."
+          - id: C
+            answer: "Ánh xạ property values vào đối tượng đích và ghi nhận lỗi binding."
+            explanation: "Đúng: `DataBinder` bọc đối tượng đích (qua `BeanWrapper` hoặc truy cập field trực tiếp), bind `PropertyValues` vào các thuộc tính, thực hiện chuyển kiểu/formatting và ghi nhận các lỗi binding/validation vào `BindingResult`."
+          - id: D
+            answer: "Biên dịch các constraint Jakarta thành câu SQL kiểm tra."
+            explanation: "Sai: `DataBinder` không biên dịch Jakarta constraint thành câu SQL kiểm tra."
+        correctAnswerId: C
+      - index: 1
+        question: "Đã tạo `DataBinder binder` cho một bean; thao tác nào nạp dữ liệu dạng property vào bean?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `binder.bind(new MutablePropertyValues(values))`."
+            explanation: "Đúng: `binder.bind(new MutablePropertyValues(values))` đọc từng cặp tên-giá trị trong `PropertyValues` và gán vào các thuộc tính tương ứng của target object (kèm chuyển kiểu và ghi nhận lỗi nếu có)."
+          - id: B
+            answer: "Gọi `binder.validate(new MutablePropertyValues(values))`."
+            explanation: "Sai: `binder.validate()` không nhận `PropertyValues` và chỉ chạy các `Validator` sau khi đã gọi `bind(...)`."
+          - id: C
+            answer: "Gọi `binder.setValidator(new MutablePropertyValues(values))`."
+            explanation: "Sai: `setValidator(...)` dùng để gắn `Validator` cho `DataBinder`, không nhận `MutablePropertyValues`."
+          - id: D
+            answer: "Gọi `binder.getBindingResult().addAllErrors(values)`."
+            explanation: "Sai: `getBindingResult().addAllErrors(...)` thêm danh sách `Errors` sẵn có, không thực hiện bind dữ liệu vào property của bean."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi bind chuỗi `abc` vào property `age` kiểu `int`, nơi nào phản ánh lỗi chuyển kiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra `BeanWrapper.getPropertyDescriptors()` để đọc lỗi."
+            explanation: "Sai: `BeanWrapper.getPropertyDescriptors()` chỉ mô tả metadata `PropertyDescriptor` của lớp JavaBean, không chứa lỗi binding."
+          - id: B
+            answer: "Kiểm tra `ConversionService.canConvert()` để lấy FieldError."
+            explanation: "Sai: `ConversionService.canConvert()` chỉ kiểm tra xem có converter đăng ký giữa hai kiểu hay không (trả về `boolean`), không lưu `FieldError` khi bind giá trị cụ thể `\"abc\"`."
+          - id: C
+            answer: "Kiểm tra `MessageSource.getMessage()` để lấy exception SQL."
+            explanation: "Sai: `MessageSource.getMessage()` dùng để phân giải mã lỗi thành thông điệp theo `Locale`, không tạo ra hay chứa exception SQL."
+          - id: D
+            answer: "Kiểm tra `FieldError` trong `binder.getBindingResult()`."
+            explanation: "Đúng: Khi chuyển kiểu thất bại (`typeMismatch`), `DataBinder` không ném exception ngay mà ghi nhận một `FieldError` (có code `typeMismatch`) vào `binder.getBindingResult()`."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn đọc và ghi property lồng nhau `address.city` theo quy tắc JavaBean, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `BeanWrapper` với property path `address.city`."
+            explanation: "Đúng: `BeanWrapper` (`BeanWrapperImpl`) hỗ trợ đầy đủ quy ước JavaBean getter/setter và nested property path như `address.city` (hoặc chỉ số mảng/list `items[0]`) để đọc/ghi và chuyển kiểu."
+          - id: B
+            answer: "Dùng `Validator` để cập nhật nested property vào target."
+            explanation: "Sai: `Validator` chỉ kiểm tra tính hợp lệ của target object và ghi lỗi vào `Errors`, không dùng để đọc/ghi property lồng nhau."
+          - id: C
+            answer: "Dùng `BindingResult` để đổi field name thành JavaBean accessor."
+            explanation: "Sai: `BindingResult` lưu kết quả và lỗi của quá trình binding/validation, không phải API thao tác getter/setter JavaBean."
+          - id: D
+            answer: "Dùng `MessageCodesResolver` để ghi giá trị property con."
+            explanation: "Sai: `MessageCodesResolver` chỉ sinh các mã lỗi (error codes) từ tên lỗi và tên trường để `MessageSource` tra cứu."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi bean không có setter nhưng muốn bind trực tiếp field, `DataBinder` hỗ trợ cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `setAutoGrowNestedPaths(false)` để bind trực tiếp field."
+            explanation: "Sai: `setAutoGrowNestedPaths(false)` chỉ tắt việc tự động khởi tạo object lồng nhau đang `null`, không chuyển sang truy cập field trực tiếp."
+          - id: B
+            answer: "Gọi `setIgnoreUnknownFields(false)` để viết vào private field."
+            explanation: "Sai: `setIgnoreUnknownFields(false)` yêu cầu báo lỗi nếu input chứa field không tồn tại trên target, không bật direct field access."
+          - id: C
+            answer: "Gọi `initDirectFieldAccess()` thay cho truy cập property."
+            explanation: "Đúng: `binder.initDirectFieldAccess()` cấu hình `DataBinder` sử dụng `DirectFieldAccessor` để đọc/ghi trực tiếp vào các field (kể cả không có getter/setter) thay vì qua JavaBean property accessor."
+          - id: D
+            answer: "Gọi `setRequiredFields(...)` để không cần setter cho field."
+            explanation: "Sai: `setRequiredFields(...)` chỉ đánh dấu các trường bắt buộc phải có mặt trong `PropertyValues`, không thay thế setter."
+        correctAnswerId: C
+      - index: 5
+        question: "Form gửi thêm field `isAdmin`; để giới hạn property có thể bind, cấu hình nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `WebDataBinder.setAllowedFields(...)` theo danh sách an toàn."
+            explanation: "Đúng: `WebDataBinder.setAllowedFields(...)` thiết lập allowlist các tên/mẫu trường được phép gán từ request, giúp chặn các trường nhạy cảm như `isAdmin` khỏi lỗ hổng mass assignment."
+          - id: B
+            answer: "Gọi `WebDataBinder.setRequiredFields(...)` để chặn field lạ."
+            explanation: "Sai: `setRequiredFields(...)` chỉ kiểm tra các trường bắt buộc phải gửi lên chứ không chặn các trường dư thừa ngoài danh sách."
+          - id: C
+            answer: "Gọi `WebDataBinder.setAutoGrowCollectionLimit(...)` để chặn."
+            explanation: "Sai: `setAutoGrowCollectionLimit(...)` giới hạn kích thước tối đa khi tự động mở rộng collection theo index, không lọc tên trường như `isAdmin`."
+          - id: D
+            answer: "Gọi `WebDataBinder.setIgnoreInvalidFields(true)` để cấm ghi."
+            explanation: "Sai: `setIgnoreInvalidFields(true)` bỏ qua các đường dẫn không hợp lệ (ví dụ nested object `null`), không dùng để chặn quyền ghi vào một field hợp lệ như `isAdmin`."
+        correctAnswerId: A
+      - index: 6
+        question: "Sau khi DataBinder có danh sách allowed fields, muốn biết field nào đã bị bỏ qua, đọc ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `BindingResult.getGlobalErrors()` để đọc field bị chặn."
+            explanation: "Sai: `getGlobalErrors()` trả về lỗi cấp object (từ `errors.reject(...)`), không liệt kê tên các field bị chặn bởi `allowedFields`/`disallowedFields`."
+          - id: B
+            answer: "Gọi `BindingResult.getSuppressedFields()` để kiểm tra."
+            explanation: "Đúng: `BindingResult.getSuppressedFields()` trả về mảng tên các trường đã bị `DataBinder` từ chối gán do không nằm trong `allowedFields` hoặc nằm trong `disallowedFields`."
+          - id: C
+            answer: "Gọi `BindingResult.getErrorCount()` để lấy tên field bị chặn."
+            explanation: "Sai: `getErrorCount()` chỉ trả về tổng số lỗi binding/validation (`int`), không trả tên các trường bị bỏ qua."
+          - id: D
+            answer: "Gọi `BindingResult.getTarget()` để trả danh sách bị từ chối."
+            explanation: "Sai: `getTarget()` trả về đối tượng bean đích đang được bind, không trả danh sách tên field bị chặn."
+        correctAnswerId: B
+      - index: 7
+        question: "Trong Spring MVC controller, cách nào tùy chỉnh `WebDataBinder` cho việc bind form?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa method `@ModelAttribute` để thay toàn bộ binder."
+            explanation: "Sai: `@ModelAttribute` dùng để nạp dữ liệu model trước khi gọi handler hoặc bind tham số request, không cấu hình `WebDataBinder`."
+          - id: B
+            answer: "Định nghĩa method `@ResponseBody` để ghi cấu hình binder."
+            explanation: "Sai: `@ResponseBody` chỉ thị ghi giá trị trả về trực tiếp vào HTTP response body qua `HttpMessageConverter`."
+          - id: C
+            answer: "Định nghĩa method `@ExceptionHandler` để cấu hình allowed fields."
+            explanation: "Sai: `@ExceptionHandler` dùng để xử lý ngoại lệ ném ra từ controller method, không cấu hình `WebDataBinder`."
+          - id: D
+            answer: "Định nghĩa method `@InitBinder` để đặt editor hoặc allowed fields."
+            explanation: "Đúng: Method gắn `@InitBinder` (trong controller hoặc `@ControllerAdvice`) nhận `WebDataBinder` để cấu hình `setAllowedFields`, `setDisallowedFields`, `registerCustomEditor` hoặc `addValidators` trước khi bind."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "ConversionService, Converter và Formatter"
+    questions:
+      - index: 0
+        question: "Để đổi giá trị nguồn `String` sang kiểu domain `Money`, interface nào dễ cài đặt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cài đặt `Converter<String, Money>` với phương thức `convert`."
+            explanation: "Đúng: `org.springframework.core.convert.converter.Converter<String, Money>` là SPI 1-1 đơn giản nhất (chỉ cần cài đặt `Money convert(String source)`) và không phụ thuộc `Locale`."
+          - id: B
+            answer: "Cài đặt `BeanWrapper<String, Money>` với phương thức `parse`."
+            explanation: "Sai: `BeanWrapper` không phải generic interface `<S, T>` để chuyển đổi kiểu nguồn-đích."
+          - id: C
+            answer: "Cài đặt `Formatter<String, Money>` với phương thức `convert`."
+            explanation: "Sai: `Formatter<T>` chỉ có một tham số kiểu `<T>` (chuyển từ `String` sang `T` và ngược lại kèm `Locale` qua `parse`/`print`), không có dạng `Formatter<String, Money>` hay hàm `convert`."
+          - id: D
+            answer: "Cài đặt `Validator<String, Money>` với phương thức `validate`."
+            explanation: "Sai: `Validator` chỉ có một tham số kiểu không generic và dùng để kiểm tra hợp lệ chứ không chuyển đổi `String` thành `Money`."
+        correctAnswerId: A
+      - index: 1
+        question: "Muốn xác định liệu hệ thống chuyển được từ `String` sang `LocalDate`, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `conversionService.bind(String.class, LocalDate.class)`."
+            explanation: "Sai: `ConversionService` không có phương thức `bind(...)`."
+          - id: B
+            answer: "Gọi `conversionService.supports(String.class, LocalDate.class)`."
+            explanation: "Sai: `ConversionService` không có phương thức `supports(...)` (đó là tên phương thức của `Validator`)."
+          - id: C
+            answer: "Gọi `conversionService.parse(String.class, LocalDate.class)`."
+            explanation: "Sai: `ConversionService` không có phương thức `parse(...)` (đó là của `Formatter`/`Parser`)."
+          - id: D
+            answer: "Gọi `conversionService.canConvert(String.class, LocalDate.class)`."
+            explanation: "Đúng: `conversionService.canConvert(Class<?> sourceType, Class<?> targetType)` kiểm tra xem `ConversionService` có bộ chuyển đổi phù hợp từ `String.class` sang `LocalDate.class` hay không."
+        correctAnswerId: D
+      - index: 2
+        question: "Nhiều enum cần dùng cùng cơ chế chuyển từ `String`; abstraction nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `Converter<String, Object>` để ghi đè toàn bộ formatter."
+            explanation: "Sai: `Converter<String, Object>` quá chung chung và không tự nhận biết kiểu `Enum` đích cụ thể cần chuyển đổi."
+          - id: B
+            answer: "Dùng `PropertyEditorRegistrar` để thực hiện group validation."
+            explanation: "Sai: `PropertyEditorRegistrar` đăng ký `PropertyEditor` cũ (không thread-safe) cho `PropertyEditorRegistry`, không thực hiện group validation."
+          - id: C
+            answer: "Dùng `MessageCodesResolver` để tạo converter mỗi enum."
+            explanation: "Sai: `MessageCodesResolver` sinh mã lỗi thông báo chứ không tạo converter cho enum."
+          - id: D
+            answer: "Dùng `ConverterFactory<String, Enum>` cho nhóm kiểu đích."
+            explanation: "Đúng: `ConverterFactory<String, Enum>` (hoặc `GenericConverter`) cho phép viết một factory duy nhất cung cấp `Converter<String, T>` động cho từng lớp `Enum` đích cụ thể."
+        correctAnswerId: D
+      - index: 3
+        question: "Với `Formatter<T>` của Spring, cặp phương thức nào phục vụ chuyển đổi có Locale?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Triển khai `bind(String)` và `getMessage(Locale)`."
+            explanation: "Sai: `Formatter<T>` không có `bind(String)` hay `getMessage(Locale)`."
+          - id: B
+            answer: "Triển khai `convert(String)` và `supports(Class<?>)`."
+            explanation: "Sai: `convert` là phương thức của `Converter`, còn `supports` là của `Validator`."
+          - id: C
+            answer: "Triển khai `parse(String, Locale)` và `print(T, Locale)`."
+            explanation: "Đúng: `Formatter<T>` kế thừa `Parser<T>` (`T parse(String text, Locale locale)`) và `Printer<T>` (`String print(T object, Locale locale)`), chuyên dùng cho chuyển đổi chuỗi-đối tượng có nhận biết `Locale`."
+          - id: D
+            answer: "Triển khai `validate(T, Errors)` và `format(Locale)`."
+            explanation: "Sai: `validate(T, Errors)` là của `Validator`, còn `Formatter<T>` dùng `parse` và `print`."
+        correctAnswerId: C
+      - index: 4
+        question: "Form gửi chuỗi ngày `2026-11-26` cho field `LocalDate`; annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@DateTimeFormat(iso = ISO.DATE)` trên field."
+            explanation: "Đúng: `@DateTimeFormat(iso = DateTimeFormat.ISO.DATE)` hướng dẫn `DateTimeFormatterFactory` phân tích và định dạng chuỗi chuẩn ISO-8601 `yyyy-MM-dd` sang `LocalDate`."
+          - id: B
+            answer: "Dùng `@Temporal(TemporalType.DATE)` trên field."
+            explanation: "Sai: `@Temporal` thuộc JPA (`jakarta.persistence.Temporal`) dành cho `java.util.Date`/`Calendar` khi ánh xạ cột database, không dùng cho Spring data binding trên `LocalDate`."
+          - id: C
+            answer: "Dùng `@NumberFormat(style = Style.NUMBER)` trên field."
+            explanation: "Sai: `@NumberFormat` dùng để định dạng và parse các kiểu số (`Number`), không áp dụng cho `LocalDate`."
+          - id: D
+            answer: "Dùng `@Pattern(regexp = \"yyyy-MM-dd\")` trên field."
+            explanation: "Sai: `@Pattern` là constraint validation kiểm tra regex trên chuỗi (`CharSequence`), không dùng để chuyển đổi định dạng sang `LocalDate`."
+        correctAnswerId: A
+      - index: 5
+        question: "Muốn bind giá tiền từ chuỗi với ký hiệu và dấu phân cách theo vùng, annotation nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@DateTimeFormat` phối hợp `Converter` theo ngày."
+            explanation: "Sai: `@DateTimeFormat` chỉ áp dụng cho các kiểu ngày/giờ, không parse giá tiền."
+          - id: B
+            answer: "Dùng `@JsonFormat` để thay binding form thành JSON."
+            explanation: "Sai: `@JsonFormat` thuộc Jackson dùng cho JSON serialization/deserialization, không chuyển form data binding thành JSON."
+          - id: C
+            answer: "Dùng `@NumberFormat` phối hợp `Formatter` nhận biết Locale."
+            explanation: "Đúng: `@NumberFormat` (ví dụ `style = Style.CURRENCY` hoặc `pattern`) phối hợp với `NumberFormatAnnotationFormatterFactory` parse/print số tiền theo `Locale` hiện tại."
+          - id: D
+            answer: "Dùng `@Digits` để format input theo Locale khi bind."
+            explanation: "Sai: `@Digits` là constraint của Jakarta Bean Validation để kiểm tra số chữ số phần nguyên/phân thập phân, không định dạng hay parse chuỗi theo `Locale` khi bind."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Spring Validator và cơ chế báo lỗi Errors"
+    questions:
+      - index: 0
+        question: "Sau khi `binder.bind(...)`, muốn chạy các quy tắc kiểm tra từ Validator đã đăng ký, gọi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `binder.close()` để mọi Validator chạy trước khi bind."
+            explanation: "Sai: `binder.close()` hoàn tất phiên binding và ném `BindException` nếu có lỗi chứ không chạy `Validator` trước `bind`."
+          - id: B
+            answer: "Gọi `binder.validate()` rồi kiểm tra `BindingResult`."
+            explanation: "Đúng: Gọi `binder.validate()` để kích hoạt các `Validator` đã gắn qua `setValidator`/`addValidators`, sau đó kiểm tra `binder.getBindingResult()` để xem có lỗi không."
+          - id: C
+            answer: "Gọi `binder.getTarget()` để Validator tự được kích hoạt."
+            explanation: "Sai: `binder.getTarget()` chỉ trả về đối tượng đích, không tự động kích hoạt validation."
+          - id: D
+            answer: "Gọi `binder.setRequiredFields()` để chạy Jakarta Validation."
+            explanation: "Sai: `setRequiredFields()` chỉ khai báo các trường bắt buộc khi bind chứ không kích hoạt `Validator` hay Jakarta Validation."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong Spring `Validator`, `supports(Class<?>)` thường quyết định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MessageSource nào được nạp theo Locale của request."
+            explanation: "Sai: Nạp `MessageSource` theo `Locale` là việc của tầng phân giải thông báo lỗi, không phải nhiệm vụ của `Validator.supports`."
+          - id: B
+            answer: "Đối tượng thuộc kiểu nào có thể được Validator xử lý."
+            explanation: "Đúng: `supports(Class<?> clazz)` trả về `boolean` cho biết `Validator` này có thể kiểm tra các đối tượng thuộc lớp `clazz` hay không (nếu `false`, `DataBinder` hoặc `Assert` sẽ từ chối áp dụng)."
+          - id: C
+            answer: "Constraint nào của Jakarta được lưu thành SQL check."
+            explanation: "Sai: `Validator` của Spring chạy trên đối tượng Java trong bộ nhớ, không chuyển constraint thành SQL check."
+          - id: D
+            answer: "Property nào được phép ghi khi DataBinder nhận input."
+            explanation: "Sai: Giới hạn property được phép ghi khi bind là chức năng của `DataBinder.setAllowedFields(...)`."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong `Validator.validate(target, errors)`, khi `email` không hợp lệ, cách báo lỗi field nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `errors.addAllErrors(\"email.invalid\")` để tạo lỗi field."
+            explanation: "Sai: `addAllErrors(Errors)` nhận đối tượng `Errors`, không nhận chuỗi mã lỗi `\"email.invalid\"`."
+          - id: B
+            answer: "Gọi `errors.reject(\"email\", \"email.invalid\")` để tạo FieldError."
+            explanation: "Sai: `errors.reject(errorCode, defaultMessage)` tạo lỗi toàn cục (`ObjectError` / global error) chứ không gắn lỗi vào field `email`."
+          - id: C
+            answer: "Gọi `errors.setFieldValue(\"email\", \"email.invalid\")`."
+            explanation: "Sai: `Errors` không có phương thức `setFieldValue(...)`."
+          - id: D
+            answer: "Gọi `errors.rejectValue(\"email\", \"email.invalid\")`."
+            explanation: "Đúng: `errors.rejectValue(\"email\", \"email.invalid\")` tạo một `FieldError` gắn cụ thể vào thuộc tính `email` kèm mã lỗi để `MessageSource` tra cứu."
+        correctAnswerId: D
+      - index: 3
+        question: "Một quy tắc kiểm tra đồng thời hai field và cần báo lỗi toàn object, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `errors.rejectValue(\"startDate\", \"date.range.invalid\")` cho global error."
+            explanation: "Sai: `errors.rejectValue(\"startDate\", ...)` tạo `FieldError` gắn vào trường `startDate` chứ không phải global error."
+          - id: B
+            answer: "Gọi `errors.reject(\"date.range.invalid\")` cho global error."
+            explanation: "Đúng: `errors.reject(\"date.range.invalid\")` ghi nhận một `ObjectError` (global error) ở cấp toàn bộ đối tượng thay vì gắn vào một field riêng lẻ."
+          - id: C
+            answer: "Gọi `errors.getFieldError(\"date.range.invalid\")` để tạo lỗi."
+            explanation: "Sai: `getFieldError(...)` là phương thức đọc lỗi đã tồn tại trên một field, không tạo lỗi mới."
+          - id: D
+            answer: "Gọi `errors.pushNestedPath(\"date.range.invalid\")` để tạo lỗi."
+            explanation: "Sai: `pushNestedPath(...)` dùng để chuyển ngữ cảnh đường dẫn lồng nhau khi gọi validator con, không tạo global error."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Jakarta Bean Validation và quy tắc nâng cao"
+    questions:
+      - index: 0
+        question: "Field `displayName` phải có ký tự không phải khoảng trắng; constraint nào đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@NotNull` để từ chối cả chuỗi toàn dấu cách."
+            explanation: "Sai: `@NotNull` chỉ kiểm tra giá trị khác `null`, vẫn chấp nhận chuỗi rỗng `\"\"` hoặc chuỗi toàn khoảng trắng `\"   \"`."
+          - id: B
+            answer: "Dùng `@NotBlank` của Jakarta Bean Validation cho String."
+            explanation: "Đúng: `@NotBlank` yêu cầu chuỗi khác `null` và sau khi `trim()` vẫn có độ dài lớn hơn 0 (tức chứa ít nhất một ký tự không phải khoảng trắng)."
+          - id: C
+            answer: "Dùng `@Size(min = 0)` để từ chối chuỗi rỗng."
+            explanation: "Sai: `@Size(min = 0)` cho phép cả chuỗi rỗng có độ dài 0 (và cũng không loại bỏ chuỗi toàn khoảng trắng)."
+          - id: D
+            answer: "Dùng `@NotEmpty` để từ chối chuỗi gồm dấu cách."
+            explanation: "Sai: `@NotEmpty` chỉ yêu cầu độ dài > 0 nên chuỗi toàn dấu cách `\"   \"` vẫn vượt qua `@NotEmpty`."
+        correctAnswerId: B
+      - index: 1
+        question: "Với property String có giá trị `\"\"`, nhận định nào đúng về constraint `@NotNull`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@NotNull` chỉ áp dụng cho Collection thay vì String."
+            explanation: "Sai: `@NotNull` áp dụng được cho mọi kiểu tham chiếu, bao gồm `String`, `Collection`, DTO..."
+          - id: B
+            answer: "`@NotNull` tự trim rồi chuyển String rỗng thành null."
+            explanation: "Sai: `@NotNull` không tự động trim hay biến đổi giá trị chuỗi."
+          - id: C
+            answer: "`@NotNull` thất bại vì chuỗi không có ký tự nào."
+            explanation: "Sai: Chuỗi rỗng `\"\"` là một đối tượng `String` hợp lệ khác `null`, nên `@NotNull` vẫn PASS (muốn chặn chuỗi rỗng phải dùng `@NotEmpty` hoặc `@NotBlank`)."
+          - id: D
+            answer: "`@NotNull` vẫn hợp lệ vì chuỗi rỗng không phải null."
+            explanation: "Đúng: `@NotNull` chỉ kiểm tra tham chiếu không bằng `null`; chuỗi `\"\"` không phải `null` nên vẫn hợp lệ theo `@NotNull`."
+        correctAnswerId: D
+      - index: 2
+        question: "Để giới hạn số phần tử của `List<String>` trong khoảng 1 đến 5, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@Min(1)` và `@Max(5)` lên field List."
+            explanation: "Sai: `@Min`/`@Max` kiểm tra giá trị số học (như `int`, `BigDecimal`), không dùng để đếm kích thước `List`."
+          - id: B
+            answer: "Đặt `@Length(min = 1, max = 5)` lên field List."
+            explanation: "Sai: `@Length` (của Hibernate Validator) chỉ áp dụng cho `CharSequence` (chuỗi), không áp dụng cho `Collection`/`List`."
+          - id: C
+            answer: "Đặt `@Size(min = 1, max = 5)` lên field List."
+            explanation: "Đúng: `@Size(min = 1, max = 5)` là constraint chuẩn của Jakarta Bean Validation hỗ trợ kiểm tra số phần tử của `Collection`, `Map`, mảng và độ dài chuỗi."
+          - id: D
+            answer: "Đặt `@Digits(integer = 5)` lên field List."
+            explanation: "Sai: `@Digits` dùng để kiểm tra số chữ số phần nguyên và phần thập phân của giá trị số."
+        correctAnswerId: C
+      - index: 3
+        question: "Field `age` dạng số nguyên phải từ 18 trở lên; constraint nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@Pattern(regexp = \"18+\")` lên field int."
+            explanation: "Sai: `@Pattern` chỉ áp dụng cho `CharSequence` (chuỗi), không dùng cho kiểu số nguyên `int`/`Integer`."
+          - id: B
+            answer: "Đặt `@NotEmpty` lên field tuổi để kiểm tra ngưỡng."
+            explanation: "Sai: `@NotEmpty` áp dụng cho chuỗi/collection/map/mảng để kiểm tra không rỗng, không dùng để kiểm tra ngưỡng số >= 18."
+          - id: C
+            answer: "Đặt `@Min(18)` lên field tuổi của request DTO."
+            explanation: "Đúng: `@Min(18)` kiểm tra giá trị số học của trường `age` phải lớn hơn hoặc bằng 18."
+          - id: D
+            answer: "Đặt `@Size(min = 18)` lên field tuổi kiểu int."
+            explanation: "Sai: `@Size` kiểm tra độ dài chuỗi hoặc kích thước collection/map/mảng, không áp dụng cho kiểu `int`."
+        correctAnswerId: C
+      - index: 4
+        question: "DTO `Order` có field `shippingAddress` là bean con; cách nào kiểm tra constraint của bean con?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@Valid` trên `shippingAddress` và validate Order."
+            explanation: "Đúng: Gắn `@Valid` lên trường `shippingAddress` kích hoạt cascaded validation để `Validator` kiểm tra tiếp toàn bộ constraint bên trong đối tượng `Address`."
+          - id: B
+            answer: "Đặt `@NotNull` trên field để tự kiểm tra mọi property con."
+            explanation: "Sai: `@NotNull` chỉ đảm bảo `shippingAddress` không `null` chứ không đi sâu kiểm tra các constraint trên các thuộc tính bên trong nó."
+          - id: C
+            answer: "Đặt `@ConvertGroup` lên field mà không cần `@Valid`."
+            explanation: "Sai: `@ConvertGroup` chỉ đổi nhóm validation khi cascade; nó vẫn đòi hỏi phải có `@Valid` đi kèm."
+          - id: D
+            answer: "Đặt `@Validated` trên field để bật autoGrowNestedPaths."
+            explanation: "Sai: `@Validated` là annotation của Spring dùng ở mức class/method/tham số để chỉ định validation group, không dùng trên field để bật `autoGrowNestedPaths` hay cascade thay `@Valid`."
+        correctAnswerId: A
+      - index: 5
+        question: "Cần áp constraint dành riêng nhóm `Update` khi validate DTO, dùng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@InitBinder(Update.class)` để bật validation group."
+            explanation: "Sai: `@InitBinder` không nhận class validation group như `@InitBinder(Update.class)` để kích hoạt nhóm khi validate."
+          - id: B
+            answer: "Dùng `@Validated(Update.class)` trong điểm gọi validation."
+            explanation: "Đúng: `@Validated(Update.class)` của Spring hỗ trợ truyền validation group `Update.class` tại tham số controller hoặc service để chỉ đánh giá các constraint thuộc nhóm đó."
+          - id: C
+            answer: "Dùng `@Valid(Update.class)` để chỉ rõ validation group."
+            explanation: "Sai: Annotation chuẩn `@Valid` của Jakarta không nhận tham số group (`@Valid(Update.class)` không hợp lệ về cú pháp)."
+          - id: D
+            answer: "Dùng `@GroupSequence(Update.class)` thay thế method call."
+            explanation: "Sai: `@GroupSequence` dùng để định nghĩa thứ tự đánh giá các group trên một interface/class chứ không đặt ở điểm gọi method để thay `@Validated`."
+        correctAnswerId: B
+      - index: 6
+        question: "Cần kiểm tra `startDate <= endDate` trên cùng một DTO; cách mở rộng Jakarta Validation nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@Pattern` trên field date để so sánh bean cha."
+            explanation: "Sai: `@Pattern` chỉ kiểm tra một chuỗi theo regex, không thể đọc và so sánh hai trường ngày trên bean cha."
+          - id: B
+            answer: "Đặt `@NotNull` lên cả hai ngày để kiểm tra thứ tự."
+            explanation: "Sai: `@NotNull` chỉ đảm bảo hai trường không `null`, không kiểm tra quan hệ `startDate <= endDate`."
+          - id: C
+            answer: "Tạo class-level constraint cùng `ConstraintValidator` so hai field."
+            explanation: "Đúng: Định nghĩa custom constraint annotation ở mức class (`@Target(TYPE)`) gắn lên DTO cùng lớp `ConstraintValidator<..., Dto>` để đọc đồng thời `startDate` và `endDate` rồi so sánh."
+          - id: D
+            answer: "Đặt `@Min` trên startDate để đọc endDate ở runtime."
+            explanation: "Sai: `@Min` chỉ nhận hằng số `long` tĩnh tại compile time, không thể đọc động giá trị của `endDate` lúc runtime."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Binding trong MVC/WebFlux, đa ngôn ngữ, bảo mật và kiểm thử"
+    questions:
+      - index: 0
+        question: "Trong Spring MVC, `@ModelAttribute` binding chủ yếu lấy dữ liệu theo cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc response body từ service trước khi dựng model attribute."
+            explanation: "Sai: `@ModelAttribute` xử lý dữ liệu đầu vào từ request gửi lên chứ không đọc response body từ service."
+          - id: B
+            answer: "Deserialize JSON body trực tiếp bằng Jackson cho mọi field."
+            explanation: "Sai: Deserialize JSON request body bằng Jackson là cơ chế của `@RequestBody` (`HttpMessageConverter`), không phải `@ModelAttribute`."
+          - id: C
+            answer: "Bind request parameters vào property của object đích."
+            explanation: "Đúng: `@ModelAttribute` sử dụng `WebDataBinder` để bind query parameters, form fields (`application/x-www-form-urlencoded` / `multipart/form-data`) và path variables vào các property của đối tượng đích."
+          - id: D
+            answer: "Thực thi Jakarta Validation mà bỏ qua mọi bước binding."
+            explanation: "Sai: Spring MVC chạy bước data binding trước rồi mới thực hiện validation nếu có `@Valid`/`@Validated`."
+        correctAnswerId: C
+      - index: 1
+        question: "Với Spring MVC, `@Valid @RequestBody CreateUserRequest` chủ yếu kết hợp những bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua các constraint Jakarta vì RequestBody là JSON."
+            explanation: "Sai: Khi kết hợp `@Valid` và `@RequestBody`, Spring vẫn thực thi đầy đủ Jakarta Bean Validation trên đối tượng sau khi deserialize."
+          - id: B
+            answer: "Chạy Validator trước khi body được deserialize."
+            explanation: "Sai: Không thể validate các field của DTO trước khi body JSON được deserialize thành đối tượng Java."
+          - id: C
+            answer: "Chạy DataBinder setter từ query string rồi tạo JSON response."
+            explanation: "Sai: `@RequestBody` đọc HTTP request body qua `HttpMessageConverter` (như `MappingJackson2HttpMessageConverter`) chứ không dùng `DataBinder` đọc query string."
+          - id: D
+            answer: "Giải mã HTTP body rồi chạy validation trên DTO."
+            explanation: "Đúng: `RequestResponseBodyMethodProcessor` dùng `HttpMessageConverter` để giải mã HTTP body (JSON/XML) thành `CreateUserRequest`, sau đó gọi `WebDataBinder.validate()` để kiểm tra các constraint trên DTO (ném `MethodArgumentNotValidException` nếu lỗi)."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong MVC handler, muốn nhận lỗi validation của `@ModelAttribute` vào `BindingResult`, đặt tham số ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `BindingResult` đầu tiên trước mọi tham số handler."
+            explanation: "Sai: Đặt `BindingResult` ở đầu trước model khiến Spring không liên kết nó với tham số `@ModelAttribute` cần kiểm tra."
+          - id: B
+            answer: "Đặt `BindingResult` ngay sau tham số model được validate."
+            explanation: "Đúng: Trong Spring MVC, tham số `BindingResult` (hoặc `Errors`) phải đứng ngay liền kề sau tham số model có gắn `@Valid`/`@ModelAttribute` tương ứng."
+          - id: C
+            answer: "Đặt `BindingResult` làm return type của controller method."
+            explanation: "Sai: `BindingResult` là tham số đầu vào nhận kết quả kiểm tra chứ không phải kiểu trả về của controller method."
+          - id: D
+            answer: "Đặt `BindingResult` sau `HttpServletResponse` của method."
+            explanation: "Sai: Nếu chèn `HttpServletResponse` vào giữa model và `BindingResult`, Spring sẽ ném lỗi khi có validation error thay vì truyền vào `BindingResult`."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong Spring WebFlux, `@Valid @RequestBody Payload` có dữ liệu không hợp lệ và không xử lý lỗi tại chỗ, lỗi thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`WebExchangeBindException` khi validation dữ liệu request thất bại."
+            explanation: "Đúng: Trong Spring WebFlux, khi validation trên `@RequestBody` hoặc `@ModelAttribute` thất bại mà không có `Errors`/`BindingResult` đi kèm, Spring ném `WebExchangeBindException` (mặc định trả HTTP 400 Bad Request)."
+          - id: B
+            answer: "`InvalidMediaTypeException` cho mọi lỗi Jakarta constraint."
+            explanation: "Sai: `InvalidMediaTypeException` xảy ra khi header `Content-Type`/`Accept` sai cú pháp media type, không phải do lỗi Jakarta constraint."
+          - id: C
+            answer: "`NoSuchBeanDefinitionException` vì thiếu HTTP body mapper."
+            explanation: "Sai: `NoSuchBeanDefinitionException` là lỗi thiếu bean trong IoC container, không phải lỗi validation request."
+          - id: D
+            answer: "`MethodArgumentNotValidException` của Spring MVC Servlet."
+            explanation: "Sai: `MethodArgumentNotValidException` là ngoại lệ của Spring MVC (Servlet), còn Spring WebFlux ném `WebExchangeBindException`."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn phản hồi lỗi field có nội dung theo ngôn ngữ của request, hạ tầng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `DataBinder` tự dịch từng constraint thành HTTP header."
+            explanation: "Sai: `DataBinder` ghi nhận mã lỗi (`FieldError.getCodes()`) vào `BindingResult`, không tự dịch sang HTTP header."
+          - id: B
+            answer: "Dùng `MessageSource` resolve mã lỗi theo Locale request."
+            explanation: "Đúng: `MessageSource` (ví dụ `ReloadableResourceBundleMessageSource` với các file `messages_vi.properties`, `messages_en.properties`) kết hợp `LocaleResolver`/`LocaleContextHolder` sẽ phân giải mã lỗi của `FieldError` hoặc thông điệp Bean Validation theo `Locale` của request."
+          - id: C
+            answer: "Dùng `BeanWrapper` nạp file dịch từ tên field của entity."
+            explanation: "Sai: `BeanWrapper` dùng để đọc/ghi property JavaBean, không nạp file đa ngôn ngữ."
+          - id: D
+            answer: "Dùng `ConversionService` định nghĩa ngôn ngữ của FieldError."
+            explanation: "Sai: `ConversionService` chuyển đổi kiểu dữ liệu chứ không định nghĩa ngôn ngữ hiển thị cho `FieldError`."
+        correctAnswerId: B
+      - index: 5
+        question: "API nhận JSON cập nhật user có field `role`; để ngăn mass assignment, cách nào hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho client gửi entity trực tiếp và ẩn `role` khỏi response."
+            explanation: "Sai: Ẩn `role` khỏi response không ngăn được client gửi `\"role\": \"ADMIN\"` trong request JSON để Jackson ghi đè lên entity."
+          - id: B
+            answer: "Đặt `setAllowedFields` trên WebDataBinder rồi coi Jackson bị chặn."
+            explanation: "Sai: `WebDataBinder.setAllowedFields(...)` chỉ áp dụng cho `DataBinder` (`@ModelAttribute`/form binding), không chặn trường trong quá trình Jackson deserialize `@RequestBody` JSON."
+          - id: C
+            answer: "Đặt `@NotNull` trên role để chặn thay đổi role trái phép."
+            explanation: "Sai: `@NotNull` chỉ kiểm tra `role` khác `null`, hoàn toàn không ngăn client gửi giá trị `\"ADMIN\"`."
+          - id: D
+            answer: "Dùng request DTO giới hạn trường nhận và map rõ sang domain."
+            explanation: "Đúng: Tách riêng Request DTO chỉ chứa các trường người dùng được phép sửa (không có `role`) và ánh xạ tường minh sang domain entity giúp chặn mass assignment ở cả JSON lẫn form binding."
+        correctAnswerId: D
+      - index: 6
+        question: "Muốn kiểm thử binding và thông báo lỗi của MVC lẫn WebFlux, bộ công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng MockMvc và WebTestClient với input sai, assert lỗi."
+            explanation: "Đúng: Dùng `MockMvc` (cho Spring MVC) và `WebTestClient` (cho Spring WebFlux) gửi request thực tế qua tầng HTTP binding/converter/validation/exception handler để xác minh status 400 và nội dung lỗi trả về."
+          - id: B
+            answer: "Dùng JdbcTemplate và DataBinder chỉ test dữ liệu SQL."
+            explanation: "Sai: `JdbcTemplate` kiểm tra SQL chứ không kiểm thử pipeline HTTP binding và validation của MVC/WebFlux."
+          - id: C
+            answer: "Dùng JConsole kiểm tra annotation của DTO khi request lỗi."
+            explanation: "Sai: JConsole là công cụ giám sát JMX JVM, không dùng để kiểm thử HTTP request validation."
+          - id: D
+            answer: "Dùng BeanWrapper trên DTO rồi coi HTTP validation đã đúng."
+            explanation: "Sai: Test riêng `BeanWrapper` bỏ qua `HttpMessageConverter`, `@InitBinder`, `@ControllerAdvice` và mã hóa HTTP response."
+        correctAnswerId: A

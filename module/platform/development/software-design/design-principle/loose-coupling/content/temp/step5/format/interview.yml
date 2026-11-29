@@ -1,0 +1,1200 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và nhận diện Coupling chặt"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích Loose Coupling và cách nó làm giảm phạm vi ảnh hưởng của một thay đổi triển khai như thế nào?"
+        knowledge: "Khái niệm mức độ phụ thuộc giữa các mô-đun (coupling) và vai trò của ranh giới trừu tượng ổn định trong việc cô lập thay đổi triển khai (blast radius), giúp sửa nội bộ một thành phần mà không kéo theo chỉnh sửa ở các thành phần cộng tác."
+        answer: |
+          **Trả lời trực diện:** **Loose Coupling** (liên kết lỏng) là mức độ thiết kế trong đó các thành phần chỉ biết và phụ thuộc vào **hợp đồng công khai tối thiểu** (abstraction/interface) của nhau thay vì biết chi tiết cài đặt bên trong. Nhờ vậy, khi thay đổi thuật toán, thư viện hoặc cấu trúc lưu trữ nội bộ ở một thành phần, phạm vi ảnh hưởng (**blast radius**) được chặn đứng tại ranh giới hợp đồng và không lan dây chuyền sang các thành phần cộng tác.
+
+          **Cơ chế giảm tác động dây chuyền:**
+          - **Cô lập thay đổi sau ranh giới ổn định:** Miễn hợp đồng (input, output, invariant) giữ nguyên, bên trong có thể đổi từ lưu file sang PostgreSQL hay từ API hãng A sang hãng B mà không phải sửa hay kiểm thử lại các caller.
+          - **Tăng khả năng kiểm thử & thay thế:** Dễ dàng thay thế implementation thật bằng fake/stub trong unit test hoặc hoán đổi biến thể theo cấu hình.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Liên kết lỏng qua hợp đồng PaymentPort: đổi Stripe sang MoMo không chạm vào OrderService
+          interface PaymentPort { ChargeResult charge(String orderId, long amount); }
+          class OrderService {
+              private final PaymentPort payment; // Không phụ thuộc StripeClient cụ thể
+              OrderService(PaymentPort payment) { this.payment = payment; }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy nhận thức:** Loose Coupling **không có nghĩa là zero coupling** (hai thành phần cộng tác bắt buộc phải biết hợp đồng của nhau); mục tiêu là loại bỏ phụ thuộc thừa vào *chi tiết triển khai* chứ không phải xóa bỏ sự cộng tác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ nhận biết một thành phần đang phụ thuộc vào chi tiết nội bộ của thành phần khác bằng những dấu hiệu nào trong mã Java?"
+        knowledge: "Các chỉ dấu tight coupling trong mã Java: tự khởi tạo lớp cụ thể (new ConcreteClass), truy cập trường công khai/DTO hạ tầng trực tiếp, ép kiểu tường minh (instanceof/cast), phụ thuộc chuỗi lời gọi sâu (Law of Demeter) và khó thay thế khi viết unit test."
+        answer: |
+          **Trả lời trực diện:** Trong mã Java, dấu hiệu rõ nhất của **Tight Coupling** (liên kết chặt vào chi tiết nội bộ) gồm: tự gọi `new ConcreteClass()` trực tiếp bên trong lớp nghiệp vụ, truy cập field công khai hoặc DTO của thư viện hạ tầng, dùng `instanceof`/ép kiểu tường minh, chuỗi gọi móc sâu (`a.getB().getC().doX()`) vi phạm Law of Demeter và phải khởi tạo cả cụm hạ tầng mới viết được unit test.
+
+          **5 chỉ dấu nhận diện nhanh khi review code Java:**
+          - **`new` cứng lớp hạ tầng/cụ thể:** `new PostgresOrderRepo()` hay `new SmtpEmailSender()` ngay trong `OrderService`.
+          - **Ép kiểu & nhánh theo lớp cụ thể:** `if (gateway instanceof VnPayGateway) ...`.
+          - **Train wreck (vi phạm Law of Demeter):** `order.getCustomer().getAddress().getPostalCode()` — phụ thuộc cấu trúc đồ thị nội bộ 3 tầng của `Order`.
+          - **Rò rỉ kiểu thư viện ngoài vào chữ ký nghiệp vụ:** Hàm nghiệp vụ nhận/trả `ResultSet`, `HttpServletRequest` hay `JsonNode`.
+          - **Testability kém:** Muốn test một quy tắc tính giá phải dựng DB thật hoặc server HTTP.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // TIGHT COUPLING: tự new hạ tầng + đào sâu cấu trúc nội bộ
+          void sendReceipt(Order o) {
+              new SmtpMailer().send(o.getCustomer().getProfile().getPrimaryEmail(), "OK");
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong thực tế, việc `new` một Value Object thuần túy ổn định (như `new Money(100, VND)` hoặc `new ArrayList<>()`) là hoàn toàn bình thường — chỉ coi là tight coupling nguy hiểm khi `new` cứng các **collaborator có I/O, vòng đời riêng hoặc chính sách dễ thay đổi**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt phụ thuộc cần thiết vào hợp đồng với phụ thuộc không cần thiết vào cách triển khai ra sao?"
+        knowledge: "Phân loại phụ thuộc tất yếu (essential coupling vào giao diện, bất biến và ngữ nghĩa cộng tác miền) với phụ thuộc ngẫu nhiên (accidental coupling vào thuật toán, cấu trúc lưu trữ nội bộ, thư viện hạ tầng hoặc lớp cụ thể)."
+        answer: |
+          **Trả lời trực diện:** **Phụ thuộc cần thiết (Essential Coupling)** là việc một thành phần bắt buộc phải biết hợp đồng giao tiếp, kiểu dữ liệu miền và bất biến cộng tác để hoàn thành nghiệp vụ; còn **phụ thuộc không cần thiết (Accidental Coupling)** là việc bị ràng buộc vào thuật toán cụ thể, cấu trúc lưu trữ nội bộ, thư viện hạ tầng hoặc lớp cụ thể của bên kia.
+
+          **Bảng phân biệt Essential vs Accidental Coupling:**
+
+          | Khía cạnh | Essential Coupling (Cần thiết) | Accidental Coupling (Thừa / Ngẫu nhiên) |
+          | :--- | :--- | :--- |
+          | Điểm bám vào | Interface miền, Value Object, bất biến hợp đồng | Lớp cụ thể, bảng SQL, SDK bên thứ 3, định dạng JSON |
+          | Độ ổn định | Cao (chỉ đổi khi chính nghiệp vụ cộng tác đổi) | Thấp (đổi mỗi khi nâng cấp thư viện hoặc đổi nhà cung cấp) |
+          | Khả năng thay thế | Dễ hoán đổi implementation và giả lập khi test | Phải sửa caller và không thay thế được khi test |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Essential: OrderService cần biết hợp đồng `InventoryChecker.hasStock(sku, qty)`
+          // Accidental: OrderService phải truyền JDBC `Connection` hoặc biết tên bảng `inv_stock_v2` để kiểm tra kho
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Mẹo phân loại:** Tự hỏi "Nếu đổi công nghệ lưu trữ từ PostgreSQL sang Redis hoặc đổi hãng vận chuyển, dòng code ở tầng nghiệp vụ có phải sửa không?" — Nếu câu trả lời là *có*, đó chắc chắn là Accidental Coupling.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi sửa một lớp khiến nhiều lớp không liên quan phải biên dịch lại hoặc đổi theo, bạn sẽ phân tích nguyên nhân coupling như thế nào?"
+        knowledge: "Phân tích lan truyền thay đổi (ripple effect / transitive dependency): kiểm tra biểu đồ phụ thuộc kiểu biên dịch, mô hình dữ liệu dùng chung bị phơi bày quá rộng, rò rỉ chi tiết triển khai qua chữ ký công khai và vi phạm nguyên lý ISP/DIP."
+        answer: |
+          **Trả lời trực diện:** Khi sửa một lớp mà kéo theo hàng loạt lớp không liên quan phải biên dịch lại hoặc sửa theo (**ripple effect**), nguyên nhân thường nằm ở **phụ thuộc bắc cầu (transitive dependency)** qua biểu đồ kiểu biên dịch, dùng chung **God DTO/Entity** bị phơi bày quá rộng, rò rỉ kiểu cài đặt qua chữ ký công khai, hoặc vi phạm nguyên lý **ISP và DIP**.
+
+          **Quy trình 4 bước truy tìm gốc rễ Ripple Effect:**
+          1. **Dò đồ thị phụ thuộc biên dịch:** Xem lớp A có đang `import` một lớp tiện ích hay Entity khổng lồ (như `UserEntity`) mà thực tế chỉ dùng đúng 2 trường `id` và `email` không.
+          2. **Kiểm tra rò rỉ chữ ký công khai:** Lớp B sửa kiểu nội bộ hoặc thêm tham số cho riêng một màn hình, nhưng hàm đó lại nằm trên interface chung mà 10 module khác đang phụ thuộc (vi phạm ISP).
+          3. **Kiểm tra hướng phụ thuộc (DIP):** Tầng nghiệp vụ ổn định có đang phụ thuộc trực tiếp vào tầng hạ tầng hay lớp chi tiết hay không.
+          4. **Kiểm tra lớp gom trách nhiệm (`CommonUtils`, `SharedModels`):** Một module chứa quá nhiều thứ không liên quan sẽ kéo tất cả caller phụ thuộc chéo vào nhau.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Nguyên nhân ripple: PaymentService, Mailer, Report đều nhận nguyên `UserEntity` của JPA
+          // -> Thêm 1 cột/relation vào UserEntity làm cả 3 module không liên quan bị ảnh hưởng!
+          // Khắc phục: Mỗi bên nhận interface/DTO nhỏ hẹp (UserEmailView, BillingUserRef).
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong dự án multi-module Maven/Gradle, tách nhỏ hợp đồng (`api` module) và kiểm soát `api` vs `implementation` scope giúp cắt đứt phụ thuộc bắc cầu ngay ở cấp trình biên dịch.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những điểm cộng tác quan trọng cần được biểu diễn bằng hợp đồng tường minh thay vì trao đổi dữ liệu tùy ý ra sao?"
+        knowledge: "Nguyên tắc thiết kế ranh giới cộng tác: nhận diện các điểm biến thiên (axes of change), ranh giới I/O hoặc khác biệt vòng đời để định nghĩa hợp đồng rõ tiền điều kiện, hậu điều kiện và kiểu dữ liệu miền thay cho Map/cấu trúc tự do."
+        answer: |
+          **Trả lời trực diện:** Các điểm cộng tác cần nâng lên thành **hợp đồng tường minh** (interface + typed DTO + quy ước lỗi/bất biến rõ ràng) là những **trục biến thiên nghiệp vụ (axes of change)**, **ranh giới I/O hoặc hạ tầng ngoài**, và **ranh giới giữa các module/bounded context có vòng đời phát triển độc lập**, thay vì truyền tay `Map<String, Object>` hay chuỗi thô tùy ý.
+
+          **3 dấu hiệu nhận diện điểm cộng tác cần hợp đồng tường minh:**
+          - **Ranh giới thay đổi độc lập (Axis of change):** Nơi dự kiến có nhiều cách cài đặt (như cổng thanh toán, chiến lược tính cước, nguồn dữ liệu).
+          - **Ranh giới hạ tầng / bên thứ ba:** Database, HTTP client, message broker, đồng hồ hệ thống (`Clock`) — nơi cần cô lập khi test và khi đổi nhà cung cấp.
+          - **Ranh giới giao tiếp đa đội / đa module:** Nơi hai đội cần cam kết rõ tiền điều kiện, hậu điều kiện và kiểu dữ liệu đầu ra để phát triển song song không giẫm chân nhau.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // TRÁNH trao đổi tùy ý: Map<String, Object> process(Map<String, Object> params);
+          // HÃY dùng hợp đồng tường minh:
+          interface TaxCalculator {
+              TaxQuote calculate(TaxRequest request); // Rõ kiểu đầu vào, đầu ra và invariant
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Ngược lại, **bên trong cùng một module gắn kết cao** (các lớp helper nội bộ luôn thay đổi cùng nhau), không cần dựng interface tường minh cho từng lớp nhỏ lẻ để tránh thừa tầng gián tiếp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Encapsulation, thiết kế hợp đồng ổn định và kiểm soát phụ thuộc ngầm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế interface theo nhu cầu của bên sử dụng để giảm số phương thức mà client phải biết như thế nào?"
+        knowledge: "Nguyên lý Interface Segregation Principle (ISP) và cách định nghĩa role interface theo góc nhìn caller (client-owned interface): chỉ phơi bày các thao tác tối thiểu mà client thực sự cần để tránh phụ thuộc thừa."
+        answer: |
+          **Trả lời trực diện:** Áp dụng **Interface Segregation Principle (ISP)** theo hướng **Client-owned Role Interface**: thiết kế interface dựa trên đúng những gì **bên sử dụng (caller)** thực sự cần thay vì bê toàn bộ các phương thức của lớp cài đặt vào một interface lớn.
+
+          **Cách thiết kế Role Interface hẹp theo từng caller:**
+          - **Tách theo vai trò người gọi:** Một `OrderRepository` thực tế có 15 hàm CRUD và báo cáo, nhưng `CheckoutService` chỉ cần `saveOrder(...)` còn `AuditService` chỉ cần `findOrderSummary(...)` -> tách thành `OrderWriter` và `OrderSummaryReader`.
+          - **Giảm phạm vi ảnh hưởng khi mở rộng:** Khi bổ sung thêm báo cáo mới vào `OrderReportReader`, `CheckoutService` không phụ thuộc nó nên hoàn toàn không bị biên dịch lại hay phải cập nhật mock trong unit test.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Thay vì 1 FatRepository 12 hàm khiến mọi caller phụ thuộc thừa:
+          interface OrderCreator { void save(Order o); }
+          interface OrderStatusReader { Optional<OrderStatus> findStatus(String id); }
+          // Lớp DB implement cả 2, còn mỗi service chỉ nhận đúng interface nhỏ mình cần!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Đặt interface cùng module với `PostgresOrderRepo` và đặt tên `IPostgresOrderRepo` với đủ 15 hàm — khi đó dù có interface nhưng client vẫn gánh nguyên coupling vào toàn bộ năng lực của DB adapter.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một interface thay đổi thường xuyên theo thư viện hạ tầng, bạn sẽ đặt ranh giới abstraction ở đâu để bảo vệ nghiệp vụ?"
+        knowledge: "Đặt abstraction ở ranh giới lớp nghiệp vụ (Ports/Anti-Corruption Layer) theo ngôn ngữ miền thay vì sao chép nguyên si API của thư viện ngoài, biến lớp hạ tầng thành adapter triển khai port đó."
+        answer: |
+          **Trả lời trực diện:** Khi một thư viện hạ tầng (SDK thanh toán, ORM, HTTP client) thường xuyên thay đổi phiên bản hoặc API, bạn phải đặt lớp **abstraction (Port) ngay tại ranh giới của tầng nghiệp vụ** theo ngôn ngữ miền, còn lớp hạ tầng đóng vai trò **Adapter** dịch ngược từ Port đó sang API thư viện ngoài (mô hình **Ports & Adapters / Anti-Corruption Layer**).
+
+          **Nguyên tắc bảo vệ miền nghiệp vụ:**
+          - **Abstraction nói ngôn ngữ nghiệp vụ, không nói ngôn ngữ SDK:** Port khai báo `ChargeResult charge(Money amount, CardToken token)` thay vì `StripeChargeResponse create(ChargeCreateParams params)`.
+          - **Đặt Port ở phía Domain/Application:** Nghiệp vụ chỉ phụ thuộc Port ổn định do chính nó định nghĩa; mọi thay đổi từ thư viện ngoài bị chặn lại ở lớp Adapter bên ngoài.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Port nằm ở nghiệp vụ (ổn định theo miền):
+          public interface FileStoragePort { String store(String key, byte[] bytes); }
+          // Adapter nằm ở hạ tầng (thay đổi theo AWS SDK v1 -> v2):
+          class AwsS3StorageAdapter implements FileStoragePort { /* dịch sang S3Client SDK */ }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Tạo interface `S3Wrapper` nhưng lại truyền `PutObjectRequest` của AWS SDK vào tham số của interface — như vậy abstraction không bảo vệ được nghiệp vụ chút nào khi đổi sang Google Cloud Storage hay nâng cấp AWS SDK!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng encapsulation để ngăn client đọc hoặc sửa trực tiếp trạng thái bên trong một đối tượng cộng tác như thế nào?"
+        knowledge: "Nguyên lý Tell, Don't Ask và đóng gói hành vi (encapsulation): ẩn biểu diễn dữ liệu nội bộ sau phương thức nghiệp vụ, giới hạn phạm vi truy cập và kiểm soát mọi thay đổi trạng thái qua bất biến của đối tượng."
+        answer: |
+          **Trả lời trực diện:** Sử dụng **Encapsulation** kết hợp nguyên tắc **Tell, Don't Ask**: che giấu cấu trúc dữ liệu nội bộ (`private` fields, không phơi bày setter/trạng thái sống) và cung cấp các **phương thức hành vi mang ý nghĩa nghiệp vụ** để đối tượng tự kiểm tra bất biến và tự thực hiện thay đổi trạng thái.
+
+          **Cơ chế Tell, Don't Ask giúp giảm coupling:**
+          - **Không hỏi dữ liệu ra rồi xử lý hộ (Ask):** Nếu client tự gọi `if (account.getBalance() >= amt) account.setBalance(account.getBalance() - amt)`, mọi caller đều bị gắn chặt vào cách `Account` lưu trữ số dư và tự phải nhớ kiểm tra bất biến không âm.
+          - **Ra lệnh cho đối tượng thực hiện (Tell):** Gọi `account.withdraw(amt)` — chỉ `Account` biết cấu trúc lưu số dư bên trong và tự bảo vệ toàn vẹn nghiệp vụ.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ASK (Coupling chặt vào dữ liệu nội bộ):
+          // if (cart.getItems().size() < 10) { cart.getItems().add(item); cart.setTotal(...); }
+          // TELL (Đóng gói sạch sẽ):
+          cart.addItem(item); // Cart tự kiểm tra giới hạn 10 món và tự cập nhật tổng tiền
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Encapsulation không đơn thuần là biến field thành `private` rồi sinh đủ cặp `getX/setX` — sinh getter/setter tràn lan cho mọi field chính là **Anemic Domain Model** và vẫn làm rò rỉ toàn bộ cấu trúc nội bộ ra ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá tác động của việc trả về một cấu trúc dữ liệu mutable nội bộ đối với mức coupling giữa các thành phần ra sao?"
+        knowledge: "Rủi ro phơi bày tham chiếu khả biến (escaping reference): client vô tình gắn chặt vào kiểu collection cụ thể và có thể phá vỡ bất biến nội bộ từ bên ngoài; giải pháp bằng bản sao phòng thủ, unmodifiable view hoặc kiểu bất biến."
+        answer: |
+          **Trả lời trực diện:** Việc trả về một cấu trúc dữ liệu **mutable nội bộ** qua getter (hiện tượng **escaping reference**) tạo ra coupling chặt ngầm cực kỳ nguy hiểm: client vô tình phụ thuộc vào đúng kiểu collection cụ thể (`ArrayList`, `HashMap`) và có thể sửa trực tiếp trạng thái bên trong đối tượng chủ, phá vỡ mọi bất biến từ bên ngoài.
+
+          **Hệ quả và cách khắc phục chuẩn:**
+          - **Phá vỡ bất biến từ xa:** Client gọi `order.getItems().clear()` khiến tổng tiền của `Order` lệch với danh sách món mà `Order` không hề hay biết.
+          - **Khóa cứng kiểu lưu trữ:** Nếu đổi nội bộ từ `ArrayList` sang `Set` hay mảng, các caller đang dựa vào việc chỉnh sửa list trả về sẽ gãy.
+          - **Giải pháp:** Trả về `List.copyOf(...)` / `Collections.unmodifiableList(...)`, truyền bản sao phòng vệ, hoặc cung cấp các phương thức truy vấn nghiệp vụ thay vì trả thẳng collection nội bộ.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // NGUY HIỂM: public List<Item> getItems() { return this.items; } -> client có thể .add()/.clear()
+          // AN TOÀN:
+          public List<Item> getItems() { return List.copyOf(this.items); } // Bất biến & cô lập nội bộ
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy tinh tế:** Với mảng Java (`byte[]`, `String[]`), `private final byte[] data` vẫn có thể bị client sửa phần tử `obj.getData()[0] = 0` nếu getter không trả về `data.clone()`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi client phải gọi nhiều phương thức theo đúng thứ tự để hoàn thành tác vụ, bạn sẽ cải tiến hợp đồng để giảm phụ thuộc quy trình như thế nào?"
+        knowledge: "Giảm temporal coupling bằng cách gộp chuỗi bước thành một thao tác nguyên tử mức cao hơn, hoặc áp dụng Fluent Builder/Type-State/Token đối tượng trung gian để trình biên dịch hoặc hợp đồng ép đúng trình tự hợp lệ."
+        answer: |
+          **Trả lời trực diện:** Khi client bắt buộc phải gọi nhiều phương thức theo đúng thứ tự ngầm định mới hoàn thành tác vụ (**Temporal Coupling**), hãy cải tiến hợp đồng bằng cách **gộp thành một thao tác nguyên tử mức cao hơn**, dùng **Staged Builder / Type-State** để trình biên dịch ép đúng trình tự, hoặc truyền **Token/Handle trung gian** làm điều kiện tiên quyết giữa các bước.
+
+          **3 kỹ thuật giảm Temporal Coupling:**
+          1. **Hợp nhất thành phương thức nguyên tử (Facade / Coarse-grained method):** Thay vì bắt client gọi `connect() -> authenticate() -> send() -> close()`, cung cấp `sendSecurely(credentials, payload)` tự thực hiện đúng trình tự bên trong.
+          2. **Step / Type-State API:** Bước 1 trả về một kiểu mới (ví dụ `DraftSession.authenticate()` trả về `AuthenticatedSession`), chỉ kiểu mới đó mới có phương thức `submitOrder()`.
+          3. **Khởi tạo hoàn chỉnh qua Constructor/Builder:** Đưa mọi thiết lập bắt buộc vào lúc tạo đối tượng để đối tượng sinh ra luôn sẵn sàng dùng ngay.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // TRƯỚC (Temporal Coupling): client.init(cfg); client.login(cred); client.fetch();
+          // SAU (Token/Type-State):
+          AuthenticatedSession session = client.openSession(cfg, cred); // Chưa login thì không có session để gọi fetch!
+          session.fetchData();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Temporal coupling là loại coupling **khó phát hiện nhất** vì trình biên dịch không báo lỗi nếu gọi sai thứ tự; chuyển phụ thuộc thứ tự từ "ghi nhớ trong đầu/tài liệu" sang **ràng buộc kiểu compile-time** là chuẩn thiết kế mạnh nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt coupling về kiểu dữ liệu với coupling về thời gian hoặc thứ tự thực hiện trong một quy trình như thế nào?"
+        knowledge: "So sánh type/data coupling (phụ thuộc vào chữ ký và cấu trúc dữ liệu truyền nhận, dễ phát hiện khi biên dịch) với temporal/protocol coupling (phụ thuộc ngầm vào trạng thái khởi tạo trước hoặc thứ tự gọi giữa các bước)."
+        answer: |
+          **Trả lời trực diện:** **Type/Data Coupling** là sự phụ thuộc tường minh vào chữ ký phương thức và kiểu dữ liệu truyền nhận (được **trình biên dịch kiểm tra ngay**), còn **Temporal/Protocol Coupling** là sự phụ thuộc ngầm vào **thứ tự thời gian gọi hàm hoặc trạng thái chuẩn bị trước** giữa các bước (lỗi chỉ lộ ra lúc chạy).
+
+          **Bảng so sánh Type/Data Coupling vs Temporal/Protocol Coupling:**
+
+          | Tiêu chí | Type / Data Coupling | Temporal / Protocol Coupling |
+          | :--- | :--- | :--- |
+          | Bản chất | Phụ thuộc vào tham số, kiểu trả về, interface | Phụ thuộc vào trình tự gọi (`init()` trước `run()`) hoặc trạng thái ẩn |
+          | Thời điểm phát hiện lỗi | Compile-time (sửa chữ ký là IDE/compiler báo đỏ ngay) | Runtime (quên bước hoặc đảo thứ tự mới nổ `IllegalStateException`) |
+          | Cách giảm thiểu | Role interface hẹp (ISP), DTO tối thiểu | Hợp nhất thao tác nguyên tử, Type-State, Immutable Constructor |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Data Coupling (tường minh): long calcTax(Money netAmount);
+          // Temporal Coupling (ngầm):    calc.setNetAmount(m); calc.compute(); long tax = calc.getLastTax();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong review code, cứ thấy một lớp có bộ ba `prepareX() -> execute() -> getResult()` là tín hiệu chắc chắn của temporal coupling cần gộp thành một hàm `Result execute(Input)` thuần túy.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ nhận biết sự phụ thuộc ngầm qua biến toàn cục, singleton có trạng thái hoặc cấu hình chung bằng cách nào?"
+        knowledge: "Dấu hiệu hidden/global coupling: hàm có chữ ký ít tham số nhưng hành vi thay đổi theo môi trường/static state, thứ tự chạy test ảnh hưởng kết quả do trạng thái chia sẻ rò rỉ và khó chạy song song hay cô lập thành phần."
+        answer: |
+          **Trả lời trực diện:** Bạn nhận diện sự phụ thuộc ngầm qua biến toàn cục, `static` state hay Singleton có trạng thái qua 3 triệu chứng điển hình: **chữ ký hàm rất ít tham số nhưng hành vi lại đổi theo môi trường/lịch sử gọi trước đó**, **kết quả unit test phụ thuộc thứ tự chạy các test case**, và **không thể chạy song song đa luồng hoặc cô lập test mà không reset trạng thái toàn cục**.
+
+          **Các dấu hiệu cảnh báo Hidden Global Coupling:**
+          - **Chữ ký nói dối (Dishonest Signature):** Hàm `calculatePrice(long amount)` trông thuần túy nhưng bên trong đọc `GlobalConfig.CURRENT_TAX` hoặc `UserContextSingleton.getInstance().getTier()`.
+          - **Test Flakiness theo thứ tự chạy:** Chạy riêng `TestB` thì đậu, chạy sau `TestA` thì trượt vì `TestA` đã làm thay đổi biến `static` dùng chung.
+          - **Race condition dưới tải đồng thời:** Các request song song ghi đè vào cùng một `Singleton` lưu trạng thái phiên.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // PHỤ THUỘC NGẦM: long finalPrice(long base) { return base - SessionSingleton.get().discount(); }
+          // TƯỜNG MINH:     long finalPrice(long base, CustomerTier tier) { ... }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Cách khắc phục dứt điểm là truyền mọi ngữ cảnh biến động qua **tham số lời gọi** hoặc **Constructor DI**, chỉ giữ Singleton hoàn toàn stateless (hoặc hằng số cấu hình bất biến).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi nhiều lớp cùng truy cập một cấu trúc lưu trữ, bạn sẽ giới hạn sự phụ thuộc vào schema bên trong như thế nào?"
+        knowledge: "Mẫu Repository/Data Access Facade và đóng gói truy vấn: tập trung hiểu biết về bảng/cột/schema vào một lớp truy xuất duy nhất và trả về đối tượng miền đã ánh xạ cho các lớp nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Khi nhiều lớp cùng cần dữ liệu từ một cấu trúc lưu trữ (bảng SQL, Redis, file), hãy tập trung toàn bộ hiểu biết về schema và câu truy vấn vào **một lớp Repository hoặc Data Access Facade duy nhất**, buộc nó **trả về đối tượng miền/DTO đã ánh xạ** thay vì cho các lớp nghiệp vụ tự viết SQL hay đọc trực tiếp cấu trúc bảng/cột thô.
+
+          **Cơ chế cô lập Schema nội bộ:**
+          - **Một chủ sở hữu schema (Single Data Access Point):** Chỉ `OrderRepositoryImpl` biết tên bảng `orders_v2`, cột `total_cents`, hay khóa Redis `ord:{id}`.
+          - **Ánh xạ tại ranh giới Repository:** Chuyển `ResultSet` / JPA Entity sang Domain Model hoặc Projection DTO tối thiểu trước khi trả lên tầng nghiệp vụ.
+          - **Hạn chế sửa dây chuyền:** Khi tách bảng, đổi tên cột hay thêm cache Redis vào đường đọc, chỉ duy nhất `OrderRepositoryImpl` thay đổi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Tầng nghiệp vụ chỉ dùng Port trả về Domain/DTO chuẩn:
+          interface OrderRepository { Optional<OrderSummary> findSummary(OrderId id); }
+          // Toàn bộ SQL JOIN / tên cột `ord_total_amt` nằm gọn trong JdbcOrderRepository
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu dùng JPA/Hibernate Entity (gắn chặt annotation `@Table`, `@Column`, lazy-loading) truyền thẳng lên tận Controller và View, mọi thay đổi schema DB vẫn sẽ làm vỡ tầng trình bày — cần tách rõ Persistence Entity với Domain/DTO ở các ranh giới lớn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Dependency Inversion và Constructor Injection"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng Dependency Inversion để logic nghiệp vụ không import trực tiếp implementation của repository ra sao?"
+        knowledge: "Nguyên lý Dependency Inversion (DIP): đảo ngược hướng phụ thuộc mã nguồn bằng cách cho tầng nghiệp vụ định nghĩa interface Repository và ép tầng hạ tầng/persistence triển khai interface đó."
+        answer: |
+          **Trả lời trực diện:** Áp dụng **Dependency Inversion Principle (DIP)**: thay vì để tầng nghiệp vụ `import` trực tiếp lớp cài đặt DB (`PostgresOrderRepository`), hãy để **tầng nghiệp vụ định nghĩa một interface `OrderRepository`** theo nhu cầu của mình và ép tầng hạ tầng (`persistence`) triển khai interface đó, đảo ngược hoàn toàn hướng phụ thuộc mã nguồn.
+
+          **Cơ chế đảo hướng phụ thuộc:**
+          - **Trước DIP:** `OrderService` -> `PostgresOrderRepository` (hướng phụ thuộc đi từ chính sách ổn định xuống chi tiết hay đổi).
+          - **Sau DIP:** `OrderService` -> `OrderRepository (interface trong domain)` <- `PostgresOrderRepository (trong infrastructure)`.
+          - **Kết quả:** Mã nguồn tầng nghiệp vụ hoàn toàn không chứa câu lệnh `import` nào tới JDBC, JPA hay driver PostgreSQL.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Module domain:
+          public interface OrderRepository { void save(Order order); }
+          public class PlaceOrderUseCase {
+              private final OrderRepository repo; // Chỉ import interface của chính domain
+              public PlaceOrderUseCase(OrderRepository repo) { this.repo = repo; }
+          }
+          // Module infrastructure: class JpaOrderRepository implements OrderRepository { ... }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Phân biệt rõ:** Lúc *runtime*, `PlaceOrderUseCase` vẫn gọi vào instance `JpaOrderRepository`, nhưng ở *compile-time* hướng phụ thuộc mã nguồn đã đảo ngược về phía domain — đó mới là bản chất của DIP.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định interface nên nằm ở module nào để hướng phụ thuộc đi về chính sách ổn định thay vì chi tiết thay đổi như thế nào?"
+        knowledge: "Quy tắc vị trí sở hữu abstraction (Separated Interface / Stable Dependencies Principle): đặt interface trong package/module của bên tiêu thụ chính sách (domain/application) để tầng chi tiết phụ thuộc ngược vào tầng ổn định."
+        answer: |
+          **Trả lời trực diện:** Theo quy tắc **Separated Interface** và **Stable Dependencies Principle**, interface (abstraction) phải nằm trong **package/module của bên tiêu thụ chính sách (domain hoặc application)** chứ không nằm trong module của implementation hạ tầng, để hướng phụ thuộc mã nguồn luôn chảy từ chi tiết hay đổi về phía chính sách ổn định.
+
+          **Vì sao đặt interface ở bên tiêu thụ (Domain/Application):**
+          - Nếu đặt interface `OrderRepository` ngay trong module `persistence-postgres`, tầng `domain` vẫn phải `import` và phụ thuộc vào module `persistence-postgres` (cùng các thư viện ORM của nó) -> **chưa đảo ngược được phụ thuộc**.
+          - Khi đặt interface ở `domain` (hoặc module `domain-ports`), `domain` không phụ thuộc ai, còn `persistence-postgres`, `persistence-mongo` hay `in-memory-fake` đều phụ thuộc ngược vào `domain`.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // ĐÚNG (DIP chuẩn): [infrastructure-jpa] --(implements)--> [domain: interface OrderRepo] <-- [domain: OrderService]
+          // SAI:               [domain: OrderService] -------------> [infrastructure-jpa: interface OrderRepo + JpaImpl]
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu có nhiều consumer độc lập cùng dùng chung một hợp đồng (như `SharedKernel` hay `PluginAPI`), có thể đặt interface trong một **module hợp đồng ổn định mỏng** tách riêng khỏi cả consumer lẫn provider cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt nguyên tắc Dependency Inversion với việc chỉ tạo một interface cho mọi class như thế nào?"
+        knowledge: "Sự khác biệt giữa DIP thực chất (tạo abstraction ở ranh giới chính sách/biến thiên do client định nghĩa) với máy móc 1-class-1-interface (vẫn rò rỉ chi tiết triển khai vào chữ ký và tăng lớp dư thừa mà không đảo hướng phụ thuộc)."
+        answer: |
+          **Trả lời trực diện:** Tạo một interface cho mọi class một cách máy móc (`1-class-1-interface`) không phải là Dependency Inversion mà là **Speculative Generality**: nếu interface đó chỉ là bản sao 1-1 mọi phương thức của lớp cài đặt, giữ nguyên kiểu DTO hạ tầng và nằm cùng chỗ với implementation thì nó **không đảo ngược hướng phụ thuộc** mà chỉ thêm tầng gián tiếp thừa.
+
+          **Bảng so sánh DIP thực chất vs 1-Class-1-Interface máy móc:**
+
+          | Tiêu chí | DIP thực chất | 1-Class-1-Interface máy móc |
+          | :--- | :--- | :--- |
+          | Vị trí & Quyền sở hữu | Interface đặt ở bên gọi (client-owned) theo ngôn ngữ miền | Đặt cạnh lớp cài đặt, phản ánh cấu trúc lớp cài đặt |
+          | Mục tiêu | Bảo vệ chính sách ổn định tại ranh giới biến thiên/I/O | Tuân thủ quy tắc hình thức cho cả lớp helper nội bộ đơn lẻ |
+          | Tác dụng giảm coupling | Cắt đứt phụ thuộc hạ tầng, hoán đổi và test cô lập dễ dàng | Vẫn rò rỉ kiểu hạ tầng và nhân đôi file cần sửa |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // MÁY MÓC: interface IPriceHelper { BigDecimal calc(TaxEntity row); } -> vẫn dính TaxEntity của DB!
+          // DIP THỰC CHẤT: interface TaxPolicy { Money computeTax(OrderSubtotal net, Country country); }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Với các lớp thuần tính toán nội bộ trong cùng một module (như `DiscountFormula` không làm I/O và chỉ có 1 cách cài đặt), **không cần interface** — chỉ tạo interface tại điểm có ranh giới kiến trúc hoặc trục biến thiên thật sự.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn constructor injection thay cho việc tự new dependency trong class dựa trên những lý do nào?"
+        knowledge: "Lợi ích của Constructor Injection: công khai rõ toàn bộ phụ thuộc bắt buộc trên chữ ký khởi tạo, bảo đảm đối tượng luôn hợp lệ ngay sau khởi tạo (bất biến trường final) và cho phép thay bằng test double khi kiểm thử."
+        answer: |
+          **Trả lời trực diện:** Bạn nên chọn **Constructor Injection** thay cho tự `new` dependency bên trong class vì ba lý do cốt lõi: **công khai toàn bộ phụ thuộc bắt buộc** ngay trên chữ ký khởi tạo, đảm bảo đối tượng luôn hợp lệ và **bất biến với trường `final`** ngay sau khi tạo, và cho phép **thay thế dễ dàng bằng test double** khi viết unit test.
+
+          **4 ưu điểm vượt trội của Constructor Injection:**
+          - **Fail-fast ngay lúc khởi tạo:** Quên truyền phụ thuộc hoặc truyền `null` bị chặn ngay ở constructor (kết hợp `Objects.requireNonNull`), không bao giờ tồn tại đối tượng nửa hợp lệ.
+          - **Hỗ trợ `private final`:** Bảo vệ tham chiếu collaborator không bị thay thế bất ngờ lúc chạy, tăng an toàn đa luồng.
+          - **Dễ kiểm thử độc lập (Testability):** Không cần reflection hay DI container nặng để chạy unit test — chỉ gọi `new Service(fakeRepo, stubClock)`.
+          - **Phát hiện sớm God Class:** Nếu constructor cần tới 8–10 tham số, đó là tín hiệu cảnh báo ngay lập tức lớp đang ôm quá nhiều trách nhiệm.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public final class CheckoutService {
+              private final PaymentPort paymentPort;
+              private final Clock clock;
+              public CheckoutService(PaymentPort paymentPort, Clock clock) {
+                  this.paymentPort = Objects.requireNonNull(paymentPort);
+                  this.clock = Objects.requireNonNull(clock);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - So với Field Injection (`@Autowired` trực tiếp lên field private) hay Setter Injection, Constructor Injection là lựa chọn mặc định chuẩn mực trong Java hiện đại (kể cả trong Spring Boot).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một dependency là tùy chọn, bạn sẽ thiết kế hợp đồng khởi tạo để không tạo ra trạng thái thiếu nhất quán như thế nào?"
+        knowledge: "Kỹ thuật xử lý phụ thuộc tùy chọn an toàn: ưu tiên Null Object pattern (triển khai mặc định không tác dụng), tách vai trò thành lớp riêng hoặc overload constructor cung cấp giá trị mặc định thay vì để trường null rải rác kiểm tra."
+        answer: |
+          **Trả lời trực diện:** Khi một dependency là tùy chọn (ví dụ `MetricsRecorder` hay `AuditNotifier`), tuyệt đối tránh để field thành `null` rồi rải rác `if (metrics != null)` khắp code; thay vào đó hãy dùng **Null Object Pattern** (cài đặt mặc định không làm gì — no-op), cung cấp **constructor overload** tự điền Null Object, hoặc tách vai trò tùy chọn ra ngoài (qua Decorator/Observer).
+
+          **Ba kỹ thuật xử lý Optional Dependency sạch sẽ:**
+          1. **Null Object Pattern (Khuyên dùng nhất):** Tạo `MetricsRecorder.NO_OP = (name, val) -> {};`. Field trên service vẫn luôn là `private final` non-null, loại bỏ 100% nhánh `if (metrics != null)` trong logic nghiệp vụ.
+          2. **Constructor Overload tiện lợi:** Giữ một constructor chính đầy đủ mọi tham số non-null (để test hoặc DI), và thêm constructor rút gọn gọi `this(requiredDep, MetricsRecorder.NO_OP)`.
+          3. **Tách khỏi cốt lõi (Decorator/Event):** Nếu tính năng tùy chọn chỉ là phụ trợ cắt ngang (log, thông báo), tách thành Observer hoặc Decorator bọc ngoài thay vì nhét vào constructor của lớp lõi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          interface AuditSink { void record(String event); AuditSink NO_OP = e -> {}; }
+          class TransferService {
+              private final AuditSink audit;
+              TransferService(LedgerRepo repo) { this(repo, AuditSink.NO_OP); } // Không bao giờ null
+              TransferService(LedgerRepo repo, AuditSink audit) { this.audit = Objects.requireNonNull(audit); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu dùng `Optional<Dependency>` làm tham số constructor trong Java, các framework DI và công cụ phân tích tĩnh thường cảnh báo xấu vì buộc caller phải tạo `Optional` và vẫn phải viết `if (opt.isPresent())` ở mỗi nơi gọi — Null Object gọn hơn hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định vòng đời dependency được tiêm để tránh chia sẻ sai trạng thái giữa các lời gọi hoặc các luồng ra sao?"
+        knowledge: "Sự tương thích vòng đời (scope mismatch / captive dependency): phân biệt thành phần stateless singleton với thành phần giữ trạng thái theo request/lời gọi, tránh tiêm đối tượng ngắn hạn có trạng thái trực tiếp vào singleton dài hạn."
+        answer: |
+          **Trả lời trực diện:** Để tránh chia sẻ sai trạng thái giữa các request hay các luồng, bạn phải kiểm soát sự **tương thích vòng đời (Scope Compatibility)**: các dependency tiêm vào một **Singleton** bắt buộc phải **phi trạng thái (stateless)** hoặc tự quản lý trạng thái theo thread/request an toàn; tuyệt đối tránh lỗi **Captive Dependency** (tiêm trực tiếp đối tượng giữ trạng thái ngắn hạn vào một singleton sống suốt vòng đời ứng dụng).
+
+          **Cách xử lý chuẩn khi vòng đời khác nhau:**
+          - **Stateless Singleton -> Stateless Singleton:** Tiêm trực tiếp qua constructor là an toàn nhất.
+          - **Singleton cần dùng đối tượng ngắn hạn per-request (như `UserSession`, `UnitOfWork`, `DatabaseTransaction`):**
+            - *Cách 1 (Khuyên dùng):* Không tiêm qua constructor của singleton; hãy truyền `RequestContext` / `Session` làm **tham số của phương thức xử lý** (`execute(RequestContext ctx)`).
+            - *Cách 2:* Tiêm một **Factory / Provider** (`Supplier<UnitOfWork>` hoặc `ObjectProvider<T>`) để mỗi lượt gọi xin một instance mới và đóng sạch sau lượt gọi đó.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // CAPTIVE DEPENDENCY (Lỗi): Singleton OrderService giữ `private final ShoppingCart sessionCart;`
+          // ĐÚNG: Singleton OrderService truyền `ShoppingCart` theo từng lượt gọi hoặc tạo mới từ Factory
+          void checkout(OrderCommand cmd, ShoppingCart currentCart) { ... }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển trong Spring/Guice:** Khai báo một bean `@RequestScope` nhưng tiêm trực tiếp vào một `@Service` singleton (nếu không bật scoped proxy) sẽ biến bean request đó thành **captive dependency** dùng chung dữ liệu giữa các user!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi một component cần nhiều dependency, bạn sẽ đánh giá đó là nhu cầu hợp lệ hay dấu hiệu trách nhiệm bị gom quá mức như thế nào?"
+        knowledge: "Phân tích constructor over-injection: kiểm tra các dependency có cùng thuộc một lý do thay đổi (Single Responsibility Principle) hay đang ôm nhiều kịch bản độc lập để cân nhắc tách lớp hoặc trích xuất facade theo ngữ cảnh."
+        answer: |
+          **Trả lời trực diện:** Một component có nhiều dependency (ví dụ > 5–6 tham số constructor) thường là **tín hiệu cảnh báo vi phạm Single Responsibility Principle (God Class)**; nhưng đôi khi cũng hợp lệ nếu đó là **Application Service / Orchestrator** ở biên điều phối một quy trình tổng hợp nhiều bước — cách phân biệt là kiểm tra xem các dependency có phục vụ **cùng một ca sử dụng gắn kết** hay đang ôm nhiều kịch bản độc lập.
+
+          **Tiêu chí phân biệt và hướng xử lý:**
+          - **Dấu hiệu vi phạm SRP (Cần tách lớp):** Service có 8 dependency nhưng 4 cái chỉ dùng cho hàm `createOrder()`, 4 cái khác chỉ dùng cho `exportMonthlyInvoice()` -> tách thành hai Use Case / Service độc lập (`CreateOrderUseCase`, `ExportInvoiceUseCase`).
+          - **Trường hợp hợp lệ nhưng cần làm gọn (Facade / Aggregate Service):** Nếu một ca sử dụng thật sự cần tới 6 bước (tồn kho, khuyến mãi, thuế, thanh toán, outbox, audit), cân nhắc gom các bước gắn kết thành các **Domain Service cấp trung** (ví dụ `OrderPricingFacade` gom `PromoRepo` + `TaxPolicy` + `RoundingPolicy`) để giữ đồ thị phụ thuộc nông và dễ đọc.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trước: CheckoutService(Inventory, Promo, Tax, Rounding, Payment, Email, Audit) -> 7 deps!
+          // Sau:   CheckoutService(Inventory, PricingFacade, Payment, Outbox) -> 4 deps rõ vai trò
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi tách thành `Facade`, tránh tạo ra "God Facade" chỉ để che giấu số lượng tham số cho đẹp — mỗi Facade phải đại diện cho một **khái niệm miền gắn kết thực sự** (như `PricingFacade`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Composition Root, cô lập DI Framework và chọn Implementation"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức composition root để quyết định các implementation cụ thể mà không để mã nghiệp vụ biết bộ khung DI ra sao?"
+        knowledge: "Mẫu Composition Root (Register–Resolve–Release ở điểm khởi đầu ứng dụng): tập trung toàn bộ việc lắp ghép đồ thị đối tượng (Pure DI hoặc cấu hình container) tại biên ngoài cùng để phần lõi nghiệp vụ thuần POJO."
+        answer: |
+          **Trả lời trực diện:** **Composition Root** là một điểm duy nhất nằm sát ranh giới khởi đầu của ứng dụng (`main()` hoặc lớp cấu hình bootstrap ngoài cùng), nơi duy nhất được quyền biết các implementation cụ thể và lắp ráp đồ thị phụ thuộc (**Register–Resolve–Release**), giúp toàn bộ tầng nghiệp vụ bên trong thuần POJO và không hề biết tới sự tồn tại của bộ khung DI.
+
+          **3 nguyên tắc tổ chức Composition Root chuẩn:**
+          - **Vị trí ngoài cùng (Entry point):** Đặt ở module ứng dụng/startup (`app-bootstrap`), nơi được phép phụ thuộc vào cả `domain` lẫn `infrastructure`.
+          - **Lắp ráp tập trung (Pure DI hoặc Framework Config):** Toàn bộ lời gọi `new PostgresRepo(...)`, `new StripeAdapter(...)`, `new OrderService(...)` nằm gọn tại đây.
+          - **Không gọi Container từ Domain:** Các lớp nghiệp vụ chỉ nhận phụ thuộc qua constructor; tuyệt đối không giữ tham chiếu `Container` hay gọi `resolve()` bên trong lớp nghiệp vụ (tránh biến thành *Service Locator*).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Pure DI Composition Root tại điểm khởi động ứng dụng:
+          public class AppBootstrap {
+              public static OrderController wire(AppConfig cfg) {
+                  OrderRepository repo = new PostgresOrderRepo(cfg.dataSource());
+                  PaymentPort pay = new StripePaymentAdapter(cfg.stripeKey());
+                  return new OrderController(new PlaceOrderUseCase(repo, pay));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lợi ích thực tế:** Với ứng dụng quy mô vừa, **Pure DI** ở Composition Root cho phép kiểm tra đủ đồ thị phụ thuộc ngay lúc biên dịch, khởi động siêu nhanh và không cần phép màu reflection.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi triển khai một hệ thống bằng dependency injection framework, bạn sẽ tránh rò rỉ annotation hoặc container API vào miền nghiệp vụ như thế nào?"
+        knowledge: "Kỹ thuật giữ tính độc lập framework cho tầng domain: dùng Java config/factory bean tại module lắp ráp thay vì gắn annotation của container lên lớp nghiệp vụ, và tuyệt đối không gọi ApplicationContext/Service Locator bên trong logic nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Để giữ tầng domain/nghiệp vụ hoàn toàn độc lập với DI framework (Spring, Guice, Micronaut), hãy giữ các lớp miền là **Java thuần không gắn annotation của framework** (`@Service`, `@Component`, `@Autowired`), và chuyển toàn bộ việc khai báo bean sang các **`@Configuration` / Factory class đặt ở module cấu hình ngoài cùng**.
+
+          **3 kỹ thuật giữ Domain sạch bóng DI Framework:**
+          1. **Java Config thay cho Component Scanning trên Domain:** Không gắn `@Service`/`@Autowired` vào `PlaceOrderUseCase`; thay vào đó viết `@Bean PlaceOrderUseCase placeOrderUseCase(OrderRepo r, PaymentPort p) { return new PlaceOrderUseCase(r, p); }` trong lớp `@Configuration` ở tầng bootstrap.
+          2. **Tách biệt DTO/Annotation hạ tầng:** Không gắn `@Entity`, `@JsonProperty` hay `@Value` trực tiếp lên thực thể miền cốt lõi nếu muốn tách rời framework.
+          3. **Cấm gọi `ApplicationContext.getBean()` trong nghiệp vụ:** Kiểm tra bằng quy tắc ArchUnit trên CI để chắc chắn package `..domain..` có `0` import từ `org.springframework.*` hay `jakarta.inject.*` (hoặc tùy mức quy ước dự án).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Domain thuần Java (0 import Spring):
+          public class BillingService { public BillingService(InvoicePort port) { ... } }
+          // Infrastructure/Config module:
+          @Configuration class BillingWiringConfig {
+              @Bean BillingService billingService(InvoicePort port) { return new BillingService(port); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Trade-off thực tế:** Một số đội chấp nhận dùng chuẩn trung lập nhẹ như `@Named`/`@Inject` (Jakarta Inject) cho tiện, nhưng với các thư viện lõi hoặc Clean/Hexagonal Architecture nghiêm ngặt thì giữ 0 framework dependency ở `domain` mang lại tính di động và tốc độ unit test cao nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải quyết việc nhiều implementation cùng đáp ứng một interface mà vẫn chọn đúng dependency theo cấu hình ra sao?"
+        knowledge: "Cơ chế định tuyến/chọn triển khai tại Composition Root: dùng cấu hình theo môi trường/profile, qualifier tường minh ở lớp cấu hình, hoặc Strategy/Factory map theo khóa cấu hình thay vì đẩy logic chọn lựa vào client."
+        answer: |
+          **Trả lời trực diện:** Khi có nhiều implementation cùng cài đặt một interface (ví dụ `StripeAdapter` vs `VnPayAdapter` cho `PaymentPort`), hãy giải quyết việc chọn lựa ngay tại **Composition Root** dựa trên cấu hình môi trường/profile hoặc một **Selector/Map Registry**, tuyệt đối không để client dùng `if-else` tự chọn hay phải biết các implementation tồn tại.
+
+          **Hai kịch bản chọn Implementation theo cấu hình:**
+          - **Chọn cố định theo môi trường lúc khởi động (Static Deployment Choice):** Tại Composition Root đọc `cfg.storageProvider()` (`"S3"` hay `"LOCAL"`) để tạo đúng 1 bean `FileStoragePort` duy nhất tiêm vào `DocumentService`.
+          - **Chọn động theo từng request/tenant lúc chạy (Runtime Multi-Implementation):** Tiêm vào `OrderService` một `PaymentPortResolver` (hoặc `Map<GatewayCode, PaymentPort>` đã lắp sẵn ở Composition Root) để định tuyến theo mã cổng của từng giao dịch mà `OrderService` vẫn không biết chi tiết từng adapter.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Tại Composition Root:
+          PaymentPort activeGateway = switch (config.provider()) {
+              case "STRIPE" -> new StripeAdapter(config.stripeKey());
+              case "VNPAY"  -> new VnPayAdapter(config.vnpaySecret());
+              default -> throw new IllegalStateException("Unsupported provider: " + config.provider());
+          };
+          OrderService service = new OrderService(activeGateway);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu dùng Spring DI với nhiều `@Component` cùng implement một interface mà quên `@Primary` hoặc cấu hình chọn lọc theo `@ConditionalOnProperty`, ứng dụng sẽ sập lúc khởi động với `NoUniqueBeanDefinitionException`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt coupling của client với interface và coupling của hệ thống với cơ chế tạo đối tượng bằng những cách nào?"
+        knowledge: "Phân tách hai mối quan tâm sử dụng và khởi tạo: client chỉ phụ thuộc vào hợp đồng trừu tượng lúc chạy, còn trách nhiệm biết lớp cụ thể và thứ tự tạo lập được dồn về factory hoặc composition root."
+        answer: |
+          **Trả lời trực diện:** Cần tách biệt rành mạch hai mối quan tâm: **coupling lúc sử dụng (Usage Coupling)** giữa client với hợp đồng interface, và **coupling lúc khởi tạo (Construction Coupling)** giữa hệ thống với các lớp cụ thể — bằng cách để client chỉ gọi qua interface còn toàn bộ tri thức khởi tạo (`new`, thứ tự tham số, chọn cấu hình) được dồn về **Factory** hoặc **Composition Root**.
+
+          **Cách tách biệt Usage vs Construction Coupling:**
+          - **Client chỉ phụ thuộc `Interface`:** `ReportExporter` chỉ nhận `StoragePort` qua constructor -> `ReportExporter` có `0` phụ thuộc vào `S3StorageAdapter` hay `AwsS3ClientBuilder`.
+          - **Factory / Composition Root gánh Construction Coupling:** Chỉ có một nơi ngoài cùng biết cách tạo `AwsS3ClientBuilder`, nạp credential và tạo `S3StorageAdapter`.
+          - **Với đối tượng tạo động nhiều lần lúc chạy (không phải singleton):** Tiêm một `ConnectionFactory` / `TaskFactory` interface vào client thay vì để client tự `new ConcreteTask(...)`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Client không dính vào cách tạo đối tượng cụ thể:
+          interface ReportFormatterFactory { ReportFormatter create(FormatType type); }
+          class ReportService {
+              private final ReportFormatterFactory factory; // Tách rời khỏi `new PdfFormatter()`
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu một client đã dùng interface `PaymentPort` nhưng lại viết `PaymentPort p = new StripeAdapter();` ở bên trong, nó vẫn đang gánh 100% construction coupling vào `StripeAdapter` — lợi ích loose coupling lúc này bằng không.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ranh giới Adapter, hợp đồng lỗi và phân tách Interface"
+    questions:
+      - index: 0
+        question: "Khi một service gọi trực tiếp API bên thứ ba, bạn sẽ đặt adapter như thế nào để cô lập giao thức và thay đổi của nhà cung cấp?"
+        knowledge: "Mẫu Adapter và lớp chống tham nhũng (Anti-Corruption Layer): dịch lời gọi từ port miền sang SDK/giao thức HTTP của bên thứ ba để mọi thay đổi phiên bản API hay đổi nhà cung cấp chỉ gói gọn trong adapter."
+        answer: |
+          **Trả lời trực diện:** Khi một service đang gọi trực tiếp SDK hoặc HTTP API của bên thứ ba, bạn cần đặt một **Adapter (Anti-Corruption Layer)** đứng giữa: tầng nghiệp vụ chỉ gọi vào một **Port interface** định nghĩa theo ngôn ngữ miền, còn lớp Adapter bên ngoài thực hiện dịch lời gọi sang giao thức của nhà cung cấp, giúp cô lập mọi thay đổi phiên bản API hay thay nhà cung cấp chỉ trong phạm vi Adapter.
+
+          **Các bước cô lập API bên thứ ba bằng Adapter:**
+          1. **Định nghĩa Port ở tầng nghiệp vụ:** Chỉ dùng kiểu dữ liệu miền (`ShippingQuoteRequest`, `ShippingQuote`), không chứa URL, HTTP header hay tên trường của đối tác.
+          2. **Đóng gói SDK/HTTP trong Adapter:** Lớp `GhnShippingAdapter implements ShippingPort` tự giữ `RestClient`, API key, mapping JSON và retry đặc thù của đối tác.
+          3. **Thay thế không chạm nghiệp vụ:** Khi chuyển từ đối tác A sang đối tác B, chỉ viết thêm `PartnerBShippingAdapter` và đổi cấu hình tại Composition Root.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Port miền:
+          interface ShippingPort { ShippingQuote quote(Address from, Address to, double kg); }
+          // Adapter cô lập toàn bộ REST/JSON của hãng:
+          class GhnShippingAdapter implements ShippingPort {
+              public ShippingQuote quote(Address from, Address to, double kg) { /* gọi REST GHN & dịch về ShippingQuote */ }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Đừng để Adapter chỉ làm vỏ bọc mỏng truyền nguyên si chuỗi JSON thô của đối tác lên tầng nghiệp vụ — Adapter phải **dịch thuật mô hình dữ liệu** thì mới gọi là Anti-Corruption Layer.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế dữ liệu đi qua ranh giới adapter sao cho không làm lộ các kiểu lỗi hoặc DTO riêng của thư viện bên ngoài như thế nào?"
+        knowledge: "Kỹ thuật dịch ranh giới (Boundary Mapping): chuyển đổi DTO ngoài thành đối tượng giá trị/kết quả miền ngay trong adapter, không để annotation Jackson/SDK hoặc kiểu ngoại lệ thư viện lọt vào chữ ký interface nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Mọi dữ liệu và lỗi đi qua ranh giới Adapter phải được **ánh xạ hoàn toàn sang kiểu miền sạch (Boundary Mapping)** ngay bên trong Adapter: không để DTO sinh tự động của thư viện ngoài (như lớp có annotation `@JsonProperty` của đối tác, `StripeObject`) hay kiểu ngoại lệ riêng của SDK lọt vào chữ ký interface nghiệp vụ.
+
+          **3 nguyên tắc bảo vệ ranh giới dữ liệu tại Adapter:**
+          - **Dịch DTO đầu vào & đầu ra ngay ở biên:** Chuyển `DomainCommand -> PartnerPayload` trước khi gửi và `PartnerResponse -> DomainResult` ngay sau khi nhận.
+          - **Không dùng lại class SDK/JSON trong Domain:** Dù hai đối tượng có 5 trường tên giống nhau, vẫn nên tách `DomainModel` khỏi `ExternalApiDto` để khi đối tác đổi tên field JSON (`total_amt -> amount`), chỉ 1 dòng mapping trong Adapter thay đổi.
+          - **Dịch cả ngoại lệ thư viện:** Bắt `SdkTimeoutException` / `HttpClientErrorException` bên trong Adapter và chuyển thành ngoại lệ hợp đồng của Port.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trong Adapter: ánh xạ toàn bộ sang kiểu miền sạch
+          PartnerResp raw = partnerSdk.call(toPartnerReq(domainCmd)); // PartnerResp KHÔNG xuất hiện ở interface Port
+          return new PaymentReceipt(raw.txRef(), Money.of(raw.cents() / 100));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Cẩn trọng với `null` từ API ngoài: Adapter có trách nhiệm chuẩn hóa các giá trị thiếu/lệch chuẩn từ đối tác thành cấu trúc hợp lệ theo bất biến của miền (hoặc từ chối fail-fast ngay ở biên).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát hợp đồng lỗi giữa hai thành phần để caller không phải kiểm tra ngoại lệ triển khai cụ thể ra sao?"
+        knowledge: "Nguyên lý trừu tượng hóa ngoại lệ (Exception Translation): ánh xạ lỗi kỹ thuật cụ thể (SQLException, HttpClientException) sang phân cấp ngoại lệ miền ổn định hoặc kiểu Result mà hợp đồng đã công bố."
+        answer: |
+          **Trả lời trực diện:** Để caller không phải bắt hay kiểm tra các ngoại lệ triển khai cụ thể (như `SQLException`, `SocketTimeoutException`, `StripeException`), hãy áp dụng **Exception Translation** ngay trong Adapter: chuyển đổi toàn bộ lỗi hạ tầng sang **phân cấp ngoại lệ miền ổn định** (hoặc kiểu `Result` chuẩn hóa) mà hợp đồng Port đã công bố, kèm giữ nguyên `cause` gốc để debug.
+
+          **Cách thiết kế hợp đồng lỗi ổn định qua ranh giới:**
+          - **Phân loại theo ý nghĩa cho caller:** Thay vì lộ `PSQLException` hay `HttpStatusCodeException`, Port chỉ công bố các lỗi có nghĩa hành động với caller như `TemporaryUnavailableException` (có thể retry), `DuplicateResourceException`, hay `InvalidInputException`.
+          - **Bảo toàn nguyên nhân gốc (`cause`):** Luôn truyền exception hạ tầng vào constructor của exception miền (`new StorageUnavailableException("Save failed", sqlEx)`) để không mất stack trace khi điều tra sự cố.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          try {
+              jdbc.update(sql, id);
+          } catch (DuplicateKeyException dupEx) {
+              throw new DuplicateOrderException(id, dupEx); // Caller không phụ thuộc Spring/JDBC
+          } catch (DataAccessException daEx) {
+              throw new PersistenceUnavailableException("Order store error", daEx);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu bọc mọi lỗi (cả `IllegalArgumentException` lẫn `TimeoutException`) thành một ngoại lệ chung duy nhất `SystemException`, caller lại bị mất khả năng phân biệt lỗi tạm thời (nên retry) với lỗi dữ liệu vĩnh viễn!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một implementation thêm tham số bắt buộc, bạn sẽ đánh giá liệu hợp đồng chung có cần thay đổi hay chỉ adapter cần điều chỉnh như thế nào?"
+        knowledge: "Phân biệt dữ liệu thuộc bản chất nghiệp vụ chung (cần bổ sung vào hợp đồng cho mọi triển khai) với dữ liệu đặc thù của một hạ tầng cụ thể (cung cấp qua cấu hình/dependency riêng của adapter đó để tránh làm vỡ client và các triển khai khác)."
+        answer: |
+          **Trả lời trực diện:** Khi một implementation mới đòi thêm tham số bắt buộc, bạn cần phân biệt: nếu tham số đó thuộc **bản chất nghiệp vụ chung** mà mọi implementation đều cần (ví dụ thêm `currency` vào lệnh thanh toán), hãy cập nhật **hợp đồng chung**; còn nếu đó là tham số **đặc thù riêng của hạ tầng/đối tác đó** (ví dụ `merchantSecret` của VnPay hay `region` của AWS S3), hãy tiêm qua **constructor/cấu hình riêng của Adapter đó** để không làm vỡ client và các implementation khác.
+
+          **Bảng quyết định đặt tham số mới ở Hợp đồng chung vs Adapter:**
+
+          | Bản chất tham số mới | Nơi đặt | Ví dụ |
+          | :--- | :--- | :--- |
+          | Thuộc nghiệp vụ cốt lõi, thay đổi theo từng request | Đưa vào hợp đồng chung (`Port` / `Request`) | `currency`, `orderId`, `amount`, `customerId` |
+          | Đặc thù cấu hình tĩnh của 1 nhà cung cấp | Tiêm qua constructor/config của Adapter đó | `s3BucketName`, `vnpayTmnCode`, `apiEndpoint` |
+          | Dữ liệu có thể suy dẫn/mặc định cho 1 đối tác | Tính hoặc ánh xạ cục bộ bên trong Adapter | `partnerChannelCode = "WEB_APP"` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: `bucketName` đặc thù S3 tiêm vào Adapter, KHÔNG làm bẩn interface FileStoragePort
+          class S3Adapter implements FileStoragePort {
+              private final String bucketName;
+              S3Adapter(String bucketName) { this.bucketName = bucketName; }
+              public String store(String key, byte[] data) { /* dùng this.bucketName */ }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đây là câu hỏi kiểm tra xem bạn có biết giữ **abstraction không bị rò rỉ (leaky abstraction)** khi tích hợp nhiều bên thứ ba hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận biết interface quá tổng quát làm giảm khả năng mô tả cộng tác và tăng coupling về ngữ nghĩa ra sao?"
+        knowledge: "Cạm bẫy của interface quá chung chung (như execute(Map<String, Object>) hoặc Object process(Object)): đánh mất an toàn kiểu, giấu kín yêu cầu thực sự vào khóa chuỗi ngầm và tạo coupling ngữ nghĩa khó phát hiện khi biên dịch."
+        answer: |
+          **Trả lời trực diện:** Một interface quá tổng quát (như `Object execute(Map<String, Object> input)` hay `void handle(Object payload)`) đánh mất hoàn toàn **an toàn kiểu lúc biên dịch**, che giấu các tham số thực sự bắt buộc vào những **key chuỗi ngầm**, và tạo ra **coupling ngữ nghĩa ẩn** khiến caller và callee dễ hiểu sai lẫn nhau mà lỗi chỉ nổ lúc chạy.
+
+          **3 hệ quả xấu của Over-generalized Interface:**
+          - **Mất kiểm tra biên dịch & khó đọc hợp đồng:** Nhìn `Result run(Map<String, Object> ctx)` không thể biết cần truyền key nào, kiểu giá trị nào hay trả về trường nào.
+          - **Coupling ngữ nghĩa ngầm (Hidden Semantic Coupling):** Callee đổi tên key `"userId"` thành `"accountId"` -> biên dịch vẫn xanh 100%, chỉ gãy khi chạy thật!
+          - **Khó tái cấu trúc tự động:** IDE không thể tìm tham chiếu hay đổi tên trường an toàn trên các chuỗi key trong `Map`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // XẤU (Coupling ngữ nghĩa ẩn):
+          Map<String, Object> process(Map<String, Object> args);
+          // TỐT (Hợp đồng tường minh):
+          QuoteResult calculateQuote(QuoteRequest request);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Chỉ dùng cấu trúc tổng quát kiểu generic `Handler<Req, Res>` khi viết framework/pipeline hạ tầng, nhưng ngay cả lúc đó mỗi concrete use case vẫn dùng **type-safe `Req` và `Res` cụ thể** chứ không dùng `Map<String, Object>`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chia một interface lớn theo các nhóm client để giảm ảnh hưởng khi thêm một phương thức mới như thế nào?"
+        knowledge: "Áp dụng ISP tách fat interface thành các interface gắn kết theo từng vai trò sử dụng (ví dụ tách Reader và Writer): giúp client chỉ phụ thuộc đúng phần mình gọi và giảm biên dịch lại khi mở rộng năng lực mới."
+        answer: |
+          **Trả lời trực diện:** Áp dụng **Interface Segregation Principle (ISP)** để tách một interface lớn ("fat interface") thành các **role interface nhỏ gọn theo từng nhóm client sử dụng** (ví dụ tách `Repository` thành `Reader` và `Writer`, hoặc tách `PaymentGateway` thành `ChargePort`, `RefundPort`, `PayoutPort`), giúp khi thêm năng lực mới chỉ nhóm client liên quan bị ảnh hưởng còn các client khác không phải biên dịch lại hay sửa mock test.
+
+          **Cách tách Fat Interface thực tế:**
+          1. **Lập ma trận Client x Method:** Liệt kê xem từng client đang thực sự gọi những phương thức nào.
+          2. **Nhóm các phương thức theo lý do thay đổi & vai trò dùng:** Ví dụ tách `UserReader` (cho Search/Display), `UserWriter` (cho Admin/Registration), `UserCredentialPort` (cho Auth).
+          3. **Class cài đặt vẫn có thể implement nhiều interface nhỏ** (hoặc tách thành các adapter nhỏ tương ứng).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trước: FatUserPort (findById, search, create, updatePassword, exportCsv)
+          // Sau:
+          interface UserLookup { Optional<User> findById(String id); }
+          interface UserExporter { byte[] exportCsv(); }
+          // AuthService chỉ phụ thuộc UserLookup -> thêm tham số cho exportCsv() không chạm vào AuthService!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lợi ích kiểm thử rất rõ:** Khi `AuthService` chỉ nhận `UserLookup` (1–2 method), test double cho `AuthService` chỉ là một lambda 1 dòng thay vì phải stub hàng loạt method vô nghĩa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phụ thuộc vòng, ranh giới Module/Dịch vụ và dữ liệu qua Boundary"
+    questions:
+      - index: 0
+        question: "Khi hai module liên tục gọi qua lại, bạn sẽ tìm ranh giới trách nhiệm nào để hạn chế phụ thuộc vòng tròn ra sao?"
+        knowledge: "Nguyên lý Acyclic Dependencies Principle (ADP): nhận diện cặp trách nhiệm bị tách sai ranh giới (cần gộp lại thành một module gắn kết) hoặc phần logic điều phối chung cần rút lên tầng cao hơn để đồ thị phụ thuộc thành DAG."
+        answer: |
+          **Trả lời trực diện:** Theo **Acyclic Dependencies Principle (ADP)**, khi hai module A và B liên tục gọi qua lại lẫn nhau, đó là dấu hiệu ranh giới trách nhiệm đã chia sai: bạn cần tìm một trong ba ranh giới chỉnh sửa — **(1) gộp lại nếu thực chất thuộc cùng một khái niệm gắn kết**, **(2) rút phần điều phối chung lên tầng cao hơn**, hoặc **(3) dùng DIP/Event tách phần gọi ngược thành abstraction một chiều**.
+
+          **3 chiến lược tái thiết kế ranh giới khi 2 module gọi qua lại:**
+          1. **Điều phối ở tầng cao hơn (Mediator / Application Service):** Thay vì `OrderModule` gọi `InventoryModule` rồi `InventoryModule` gọi lại `OrderModule`, để `FulfillmentCoordinator` ở tầng trên gọi lần lượt cả hai.
+          2. **Đảo ngược bằng Callback / Domain Event (DIP):** Nếu `InventoryModule` chỉ cần báo cho `OrderModule` biết hàng đã về, để `InventoryModule` phát `StockReplenishedEvent` (hoặc gọi `StockListener` do chính nó định nghĩa) mà không biết tới `OrderModule`.
+          3. **Gộp lại nếu gắn kết quá chặt (High Cohesion):** Nếu hai module luôn thay đổi cùng nhau trên cùng tập dữ liệu, việc chia đôi chỉ tạo ranh giới giả tạo -> hợp nhất thành một module sạch sẽ.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // VÒNG:  [Order] <---> [Payment]
+          // SỬA:   [CheckoutCoordinator] ---> [Order] & [Payment]  (hoặc [Payment] phát Event cho [Order] nghe)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong kiến trúc modular monolith hay microservice, phụ thuộc vòng giữa các module là nguyên nhân hàng đầu khiến không thể deploy hay test riêng từng phần.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phát hiện và loại bỏ vòng phụ thuộc giữa các package Java mà vẫn giữ khả năng cộng tác cần thiết như thế nào?"
+        knowledge: "Công cụ kiểm tra kiến trúc (như ArchUnit/JDepend) và kỹ thuật phá vỡ chu trình phụ thuộc package: đưa interface cộng tác (Callback/Listener/Domain Event) vào package ổn định hoặc trích xuất khái niệm dùng chung ra package độc lập."
+        answer: |
+          **Trả lời trực diện:** Để phát hiện và loại bỏ vòng phụ thuộc giữa các package Java, hãy tích hợp công cụ kiểm tra tự động như **ArchUnit** (hoặc JDepend) vào bài test CI (`slices().matching("...").should().beFreeOfCycles()`), sau đó phá vỡ từng chu trình bằng cách **đưa interface cộng tác sang package ổn định** hoặc **trích xuất khái niệm dùng chung ra package cấp dưới độc lập**.
+
+          **Quy trình 3 bước dọn sạch Package Cycle:**
+          1. **Phát hiện tự động bằng ArchUnit:** Thêm test kiểm tra kiến trúc để liệt kê chính xác cạnh phụ thuộc nào đang nối ngược (`package B -> package A` trong khi `A -> B`).
+          2. **Phân tích cạnh yếu nhất để cắt:** Thường chỉ có 1–2 lời gọi (như dùng chung một enum, một exception, hoặc một callback) gây ra chu trình giữa hai package lớn.
+          3. **Phá vòng bằng 1 trong 2 kỹ thuật:**
+             - *Trích xuất khái niệm chung (`Shared Kernel` nhỏ):* Đưa `Money`, `OrderId` ra package `common/model` để cả `A` và `B` cùng trỏ xuống.
+             - *DIP (`Separated Interface`):* Đặt interface trong `A`, để `B` implement, hoặc dùng Event/Listener.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Bài test ArchUnit chặn đứng chu trình package ngay trên CI:
+          @ArchTest static final ArchRule noPackageCycles =
+              SlicesRuleDefinition.slices().matching("com.app.modules.(*)..").should().beFreeOfCycles();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Việc chỉ sửa bằng tay một lần rất dễ bị tái phát khi thành viên mới thêm `import` chéo — chỉ khi gắn rule ArchUnit vào CI thì đồ thị phụ thuộc DAG mới được giữ vững lâu dài.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt coupling giữa các lớp ở thời điểm biên dịch với coupling giữa dịch vụ ở thời điểm chạy như thế nào?"
+        knowledge: "Khác biệt giữa compile-time coupling (phụ thuộc mã nguồn, kiểu dữ liệu, thư viện dùng chung) và runtime coupling (phụ thuộc đồng thời về độ sẵn sàng, độ trễ mạng, thứ tự triển khai và phiên bản API giữa các tiến trình)."
+        answer: |
+          **Trả lời trực diện:** **Compile-time Coupling** là sự ràng buộc giữa các lớp/module về mã nguồn, chữ ký interface và thư viện dùng chung (phát hiện ngay khi biên dịch), còn **Runtime Coupling** là sự ràng buộc giữa các dịch vụ/tiến trình lúc chạy về **tính sẵn sàng đồng thời, độ trễ mạng, thứ tự triển khai và tương thích phiên bản API**.
+
+          **Bảng phân biệt Compile-time Coupling vs Runtime Coupling:**
+
+          | Khía cạnh | Compile-time Coupling | Runtime Coupling |
+          | :--- | :--- | :--- |
+          | Phạm vi | Giữa các lớp/package/module trong một codebase | Giữa các service/tiến trình qua mạng hoặc IPC |
+          | Biểu hiện | `import`, kế thừa, chữ ký hàm, transitive dependency | Gọi HTTP/gRPC đồng bộ (sập dây chuyền), phụ thuộc schema JSON lúc chạy |
+          | Công cụ kiểm soát | DIP, ISP, JPMS, ArchUnit, compiler | Async messaging, timeout/circuit breaker, backward-compatible contract |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Hai microservice không share code (Compile-time coupling = 0),
+          // nhưng Service A gọi HTTP đồng bộ sang Service B -> vẫn có Runtime Coupling (B sập thì A lỗi theo)!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều người tách microservice để xóa bỏ compile-time coupling nhưng lại nối chúng bằng chuỗi gọi REST đồng bộ — kết quả là mất khả năng phát triển nhanh của monolith mà vẫn giữ nguyên runtime coupling nguy hiểm!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích vì sao đổi từ lời gọi trực tiếp sang sự kiện không tự động xóa bỏ phụ thuộc về dữ liệu và ý nghĩa nghiệp vụ ra sao?"
+        knowledge: "Khái niệm semantic và schema coupling trong kiến trúc hướng sự kiện: dù giảm temporal coupling và bỏ gọi đồng bộ, producer và consumer vẫn gắn chặt qua cấu trúc payload sự kiện và kỳ vọng ngữ nghĩa nghiệp vụ của sự kiện."
+        answer: |
+          **Trả lời trực diện:** Chuyển từ lời gọi đồng bộ sang kiến trúc hướng sự kiện giúp xóa bỏ **temporal coupling** (không cần bên nhận online cùng lúc) và **behavioral coupling** (producer không cần biết ai đang nghe), nhưng **không tự động xóa bỏ Schema Coupling và Semantic Coupling**: producer và consumer vẫn phụ thuộc chặt vào cấu trúc payload sự kiện và ý nghĩa nghiệp vụ của dữ liệu trong đó.
+
+          **Hai loại coupling vẫn tồn tại trong hệ thống Event-Driven:**
+          - **Schema / Format Coupling:** Nếu producer đổi tên trường `totalAmount` thành `amount` hoặc đổi kiểu dữ liệu trong event, mọi consumer đọc trường cũ đều gãy nếu không tiến hóa tương thích ngược.
+          - **Semantic Coupling:** Nếu producer thay đổi quy ước (ví dụ chuyển `price` từ trước thuế sang sau thuế) mà vẫn giữ nguyên cấu trúc JSON, consumer sẽ tính sai toàn bộ báo cáo.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Dù giao tiếp bất đồng bộ qua Kafka:
+          // Producer phát: { "orderId": "O1", "amount": 1000 } (đổi tên từ "totalAmount")
+          // Consumer vẫn bị gãy vì Schema Coupling trên hợp đồng sự kiện!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Để kiểm soát coupling trong kiến trúc sự kiện, bắt buộc phải áp dụng **tối thiểu hóa payload**, **Schema Registry (Backward/Forward compatibility)** và **Contract Testing (AsyncAPI/Pact)** tương tự như API đồng bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi các dịch vụ chia sẻ cùng bảng dữ liệu, bạn sẽ đánh giá mức phụ thuộc và lựa chọn cách tách quyền sở hữu như thế nào?"
+        knowledge: "Rủi ro của Shared Database Integration (coupling ngầm qua schema, lock cạnh tranh, không đổi được bảng độc lập); chiến lược tách quyền sở hữu dữ liệu theo bounded context và trao đổi qua API/sự kiện miền."
+        answer: |
+          **Trả lời trực diện:** Khi nhiều dịch vụ truy cập trực tiếp vào **cùng một bảng cơ sở dữ liệu (Shared Database Integration)**, chúng bị khóa chặt vào **coupling ngầm qua schema**: không thể đổi cấu trúc cột/chỉ mục độc lập, tranh chấp lock và khó kiểm soát invariant dữ liệu. Giải pháp chuẩn là **tách quyền sở hữu dữ liệu theo Bounded Context** (mỗi bảng chỉ có đúng 1 dịch vụ ghi) và giao tiếp qua **API hoặc sự kiện miền**.
+
+          **Lộ trình tách Shared Database an toàn:**
+          1. **Xác định chủ sở hữu duy nhất (Single Writer):** Chỉ định đúng một dịch vụ sở hữu bảng `orders` và chịu trách nhiệm toàn bộ thao tác ghi/migration bảng đó.
+          2. **Thay thế đọc trực tiếp của dịch vụ khác:** Các dịch vụ còn lại ngừng `JOIN` chéo sang bảng `orders`; chuyển sang gọi API truy vấn (với nhu cầu tức thời) hoặc lắng nghe sự kiện `OrderCreated/Updated` để tự dựng bản sao read-model cục bộ (Event-Carried State Transfer).
+          3. **Cô lập vật lý:** Thu hồi quyền DB user đọc/ghi chéo bảng hoặc tách sang database/schema riêng.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // TRƯỚC: [OrderSvc] --(R/W)--> [DB.orders] <--(R/W)-- [BillingSvc] & [AnalyticsSvc]
+          // SAU:   [OrderSvc] --(R/W)--> [OrderDB] --(API / OrderEvents)--> [BillingSvc (BillingDB)]
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Trade-off cần nêu:** Tách DB tăng chi phí đồng bộ dữ liệu (eventual consistency) và phức tạp truy vấn báo cáo đa miền — vì vậy với báo cáo tổng hợp phân tích, nên dùng Data Warehouse/CDC sink riêng thay vì cho service nghiệp vụ chọc thẳng vào DB tác nghiệp.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế hợp đồng cộng tác sao cho dữ liệu đầu vào đủ rõ ràng nhưng không buộc caller biết chi tiết quy trình bên trong ra sao?"
+        knowledge: "Nguyên tắc thiết kế hợp đồng hướng mục tiêu (intent-revealing contract): yêu cầu tham số theo kết quả/ngữ cảnh nghiệp vụ cần đạt thay vì cờ điều khiển luồng rẽ nhánh (boolean flags) hay dữ liệu trung gian nội bộ."
+        answer: |
+          **Trả lời trực diện:** Để dữ liệu đầu vào rõ ràng mà không buộc caller biết quy trình xử lý bên trong, hãy thiết kế hợp đồng **hướng mục tiêu nghiệp vụ (Intent-Revealing Contract)**: yêu cầu caller truyền đúng **ngữ cảnh và kết quả muốn đạt** thay vì các **cờ điều khiển luồng rẽ nhánh (`skipStepA`, `useFastAlgorithm`)** hay dữ liệu trung gian chỉ phục vụ cài đặt nội bộ.
+
+          **Cách loại bỏ Leaky Implementation Details khỏi Contract:**
+          - **Thay cờ điều khiển nội bộ bằng ý định nghiệp vụ:** Thay vì `process(order, boolean skipDbCache, boolean useV2Tax)`, dùng `process(order)` (quyết định cache/tax thuộc nội bộ hoặc cấu hình) hoặc tách phương thức mang ý định rõ ràng như `previewTotal(order)` vs `commitOrder(order)`.
+          - **Không yêu cầu tham số mà caller không nên biết:** Ví dụ caller không cần truyền `shardIndex` hay `lockTimeoutMs` vào một lệnh tạo đơn hàng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // LEAKY (lộ quy trình nội bộ): void saveUser(User u, boolean writeAuditLog, boolean invalidateRedis);
+          // INTENT-REVEALING:
+          void registerNewUser(RegisterUserCommand cmd); // Audit & cache thuộc trách nhiệm đóng gói bên trong
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Câu hỏi kiểm tra nhanh:** "Nếu sau này bỏ Redis chuyển sang caffeine cache, tham số `invalidateRedis` trên interface có trở thành vô nghĩa không?" — Đó chính là dấu hiệu caller đang bị gắn vào chi tiết quy trình nội bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ so sánh cách truyền toàn bộ entity với truyền đối tượng dữ liệu tối thiểu qua boundary theo những rủi ro nào?"
+        knowledge: "Đánh đổi giữa Stamp Coupling (truyền cả entity cồng kềnh làm lộ cấu trúc lưu trữ, kéo theo phụ thuộc thừa và khó tái sử dụng) với Data Coupling tối giản (DTO/Value Object chỉ chứa đúng trường cần thiết tại ranh giới)."
+        answer: |
+          **Trả lời trực diện:** Truyền **toàn bộ Entity** qua ranh giới tạo ra **Stamp Coupling**: caller và callee cùng bị trói vào cả đồ thị dữ liệu cồng kềnh (kéo theo các bảng/trường không liên quan, annotation JPA và rủi ro lộ dữ liệu nhạy cảm); trong khi truyền **DTO / Value Object tối thiểu (Data Coupling)** chỉ mang đúng các trường cần thiết giúp ranh giới gọn nhẹ, an toàn và dễ tái sử dụng.
+
+          **Bảng so sánh Stamp Coupling (Truyền cả Entity) vs Data Coupling (DTO tối thiểu):**
+
+          | Tiêu chí | Truyền cả Entity | Truyền DTO / Value Object tối thiểu |
+          | :--- | :--- | :--- |
+          | Phạm vi phụ thuộc | Bị ảnh hưởng khi *bất kỳ* trường nào trên Entity đổi | Chỉ ảnh hưởng khi đúng các trường sử dụng đổi |
+          | Rủi ro bảo mật & hiệu năng | Có thể lộ PII (`passwordHash`) hoặc lỗi lazy-loading ORM | Kiểm soát chặt trường dữ liệu truyền qua biên |
+          | Tính tái sử dụng | Khó gọi từ luồng khác không có đủ cả Entity | Dễ gọi từ bất kỳ nguồn nào dựng đủ vài trường cần thiết |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Stamp Coupling: long calculateShipping(OrderJpaEntity fullOrderEntity); // Cần cả Payment, Customer, Notes...
+          // Data Coupling:  long calculateShipping(ShippingSpec spec); // Chỉ gồm (weightKg, destinationZone, fragile)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Cân bằng thực tế:** Không nên nhân bản hàng chục DTO giống hệt nhau giữa các lớp nội bộ trong cùng một module nhỏ; chỉ áp dụng tách DTO tối thiểu nghiêm ngặt tại **các ranh giới module, API công khai, event bus và port hạ tầng**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử ranh giới, Contract Test và xử lý lỗi cộng tác"
+    questions:
+      - index: 0
+        question: "Khi cần thay đổi implementation mà giữ nguyên hợp đồng, bạn sẽ chứng minh khả năng thay thế bằng kiểm thử nào?"
+        knowledge: "Nguyên lý thay thế Liskov (LSP) và Contract Test: chạy cùng một bộ kiểm thử hành vi dựa trên giao diện công khai cho cả triển khai cũ và triển khai mới để xác minh kết quả và bất biến tương đương."
+        answer: |
+          **Trả lời trực diện:** Để chứng minh hai implementation có thể thay thế cho nhau mà vẫn giữ trọn hợp đồng theo **Liskov Substitution Principle (LSP)**, bạn phải chạy **cùng một bộ Contract Test (Parameterized / Abstract Test Suite)** dựa trên giao diện công khai cho cả implementation cũ và mới, đối chiếu đầu ra, ngoại lệ và mọi bất biến trạng thái.
+
+          **Nội dung bắt buộc trong bộ kiểm thử thay thế:**
+          - **Bất biến tiền/hậu điều kiện:** Với cùng input hợp lệ, hai implementation cho cùng kết quả nghiệp vụ (hoặc thỏa cùng tập hậu điều kiện).
+          - **Quy tắc ngoại lệ & giá trị biên:** Input `null`, rỗng, âm hoặc không tìm thấy đều phải trả về cùng kiểu `Optional`/`Result` hoặc ném cùng kiểu ngoại lệ hợp đồng.
+          - **Tác dụng phụ & tính lũy đẳng:** Ví dụ `save()` rồi `findById()` trả về dữ liệu tương đương ở cả `InMemoryRepo` lẫn `PostgresRepo`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @ParameterizedTest
+          @MethodSource("provideImplementations") // [new InMemoryOrderRepo(), new PostgresOrderRepo()]
+          void saveThenFindMustReturnSameOrder(OrderRepository repo) {
+              repo.save(sampleOrder);
+              assertEquals(sampleOrder, repo.findById(sampleOrder.id()).orElseThrow());
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Chỉ viết unit test riêng cho `InMemoryRepo` và bỏ qua `PostgresRepo` trong Contract Test sẽ khiến hai bên lệch nhau âm thầm (ví dụ bên này ghi đè khi trùng ID, bên kia ném `DuplicateKeyException`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng test double để cô lập một dependency và kiểm tra hành vi client mà không mô phỏng quá mức chi tiết nội bộ như thế nào?"
+        knowledge: "Lựa chọn test double phù hợp (Stub/Fake hướng trạng thái hoặc kiểm chứng ở ranh giới công cộng thay vì verify quá chặt chuỗi gọi nội bộ) để tránh test giòn (fragile test) khi refactor chi tiết triển khai."
+        answer: |
+          **Trả lời trực diện:** Để test client không trở nên **giòn (fragile test)** khi refactor chi tiết bên trong, hãy ưu tiên **Stub hoặc In-Memory Fake** kiểm chứng kết quả và trạng thái cuối cùng ở ranh giới công khai, và chỉ dùng `verify(...)` của Mock cho **tác dụng phụ thực sự quan trọng** (như gọi cổng thanh toán, gửi email) thay vì khóa cứng mọi lời gọi nội bộ từng bước.
+
+          **Bảng chọn Test Double giảm coupling cho bài test:**
+
+          | Loại Test Double | Khi nào nên dùng | Rủi ro nếu lạm dụng |
+          | :--- | :--- | :--- |
+          | **Fake** (In-memory Repo) | Mô phỏng trạng thái lưu trữ thực tế nhanh gọn | Cần chạy Contract Test để bảo đảm Fake giống DB thật |
+          | **Stub** | Trả về dữ liệu cố định cho truy vấn/đồng hồ (`Clock`) | Không kiểm tra được số lần gọi nếu cần xác minh side effect |
+          | **Mock** (`verify`) | Xác minh tác dụng phụ quan trọng ra ngoài (Charge/Email) | Quá lạm dụng `verify` chi tiết nội bộ làm test gãy mỗi lần refactor |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // TRÁNH test giòn: verify(repo).exists(id); verify(repo).save(any()); verify(cache).evict(id);
+          // HÃY test hành vi ở ranh giới:
+          FakeOrderRepo fakeRepo = new FakeOrderRepo();
+          new PlaceOrderUseCase(fakeRepo).execute(cmd);
+          assertTrue(fakeRepo.findById(cmd.id()).isPresent()); // Không phụ thuộc cách bên trong dùng exists hay upsert
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong cộng đồng kiểm thử, trường phái **Classical/Detroit** ưu tiên Fake/Stub cho collaborator nội bộ để giữ test bền khi refactor, kết hợp Mock cho ranh giới tác dụng phụ không hoàn tác được.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng bộ kiểm thử hợp đồng chung cho nhiều implementation để ngăn chúng diễn giải interface khác nhau ra sao?"
+        knowledge: "Mẫu Abstract/Parameterized Contract Test Suite: định nghĩa tập kịch bản chung (trường hợp biên, quy tắc null, ngoại lệ, tính idempotent) và chạy lại với từng implementation cụ thể như in-memory fake và DB adapter thật."
+        answer: |
+          **Trả lời trực diện:** Thiết kế một **Abstract Contract Test Class** (hoặc `@ParameterizedTest` với `@MethodSource`) nằm chung nhóm kiểm định của giao diện Port, định nghĩa sẵn các kịch bản chuẩn về biên, `null`, ngoại lệ và thứ tự/lũy đẳng, rồi cho từng implementation (`InMemoryFake`, `JpaAdapter`, `RestAdapter`) kế thừa hoặc truyền vào để chạy chung một bộ quy chuẩn.
+
+          **Cấu trúc Contract Test Suite hiệu quả:**
+          - **Định nghĩa một nơi, chạy nhiều lần:** Mỗi khi thêm implementation mới (như chuyển sang Redis hoặc DynamoDB), chỉ cần tạo lớp test con kế thừa `OrderRepoContractTest` và cung cấp `createRepository()`.
+          - **Bao phủ các điểm dễ diễn giải khác nhau:** Trả về `Optional.empty()` vs ném `NotFoundException`, hành vi với danh sách rỗng, trùng khóa chính, phân trang khi vượt số trang, và concurrency update.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public abstract class PaymentPortContractTest {
+              protected abstract PaymentPort subject();
+              @Test void mustFailClosedOnMissingToken() {
+                  assertThrows(InvalidPaymentException.class, () -> subject().charge(1000, ""));
+              }
+          }
+          class StripeAdapterContractTest extends PaymentPortContractTest { /* trả về Stripe sandbox/WireMock adapter */ }
+          class FakePaymentContractTest extends PaymentPortContractTest { /* trả về FakePaymentPort */ }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhớ đảm bảo `Fake` dùng trong unit test cũng phải chạy qua chính bộ `ContractTest` này — nếu `Fake` không tuân hợp đồng, unit test chạy trên `Fake` sẽ tạo cảm giác an toàn giả tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi unit test thường phải khởi tạo nửa hệ thống, bạn sẽ xem đó là tín hiệu coupling chặt và chọn điểm tách nào như thế nào?"
+        knowledge: "Testability như thước đo thiết kế: đồ thị phụ thuộc phình to khi test là dấu hiệu thiếu ranh giới abstraction/I/O seam; cần trích xuất port ở ranh giới hạ tầng và đưa logic thuần ra khỏi khung khởi tạo nặng."
+        answer: |
+          **Trả lời trực diện:** Khi một bài unit test nhỏ phải khởi tạo cả DB, message broker, Spring context hoặc nửa hệ thống chỉ để kiểm tra một quy tắc nghiệp vụ, đó là thước đo trực quan nhất cho thấy **thiếu ranh giới abstraction/I/O seam**. Điểm tách lý tưởng là tách **hàm thuần nghiệp vụ (Functional Core)** khỏi **tầng giao tiếp I/O (Imperative Shell)** thông qua các Port interface.
+
+          **Quy trình tìm điểm tách khi gặp Testability Smell:**
+          1. **Nhìn vào `@BeforeEach` / Setup của bài test:** Thành phần nào buộc bạn phải dựng Docker, file tạm, hoặc mock 8 tầng? -> Đó chính là điểm đang bị ghép chặt.
+          2. **Tách quy tắc thuần khỏi I/O (Functional Core, Imperative Shell):** Đưa phần tính toán/quyết định ra các lớp POJO chỉ nhận dữ liệu đã đọc và trả về quyết định (test chạy trong vài mili-giây không cần mock).
+          3. **Đặt Port interface ngay sát ranh giới I/O:** Tiêm `TimeProvider`/`Clock`, `RepositoryPort`, `GatewayPort` qua constructor để unit test chỉ truyền stub nhẹ.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // TRƯỚC: DiscountService tự khởi tạo DataSource + RestTemplate -> test phải boot cả app!
+          // SAU:   DiscountPolicy (POJO thuần nhận Order + CustomerHistory) -> unit test 1ms;
+          //        Port DB chỉ đọc dữ liệu ở lớp vỏ mỏng bên ngoài.
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Câu nói nổi tiếng của Michael Feathers: *"Khó viết unit test gần như luôn là vấn đề thiết kế (coupling), không phải vấn đề của công cụ test."*
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế kiểm thử tích hợp tại ranh giới thực để phát hiện giả định sai mà mock không thể bắt được ra sao?"
+        knowledge: "Vai trò của boundary integration test (với DB/WireMock/Testcontainers thực): kiểm chứng tuần tự hóa, mã lỗi thật, timeout, truy vấn SQL và ràng buộc giao dịch mà test double giả lập không phản ánh được."
+        answer: |
+          **Trả lời trực diện:** Unit test dùng mock chỉ chứng minh giả định của bạn về bên thứ ba, không bắt được sai sót về SQL, serialization JSON, HTTP status thật hay constraint DB; vì vậy bắt buộc phải có **Boundary Integration Test** chạy trực tiếp vào ranh giới hạ tầng thật (qua **Testcontainers** cho DB/Kafka và **WireMock** cho HTTP API) tập trung cho chính các lớp Adapter.
+
+          **Những lỗi mà Mock không bao giờ bắt được (cần Boundary Integration Test):**
+          - **Mapping & Serialization:** Sai tên cột SQL, sai `@JsonProperty` (`snake_case` vs `camelCase`), mất múi giờ `Instant`/`OffsetDateTime`.
+          - **Hành vi giao thức & lỗi thật:** HTTP 429/503, response body lỗi đặc thù của đối tác, timeout TCP, hoặc vi phạm `UNIQUE`/`FOREIGN KEY` constraint trên DB.
+          - **Chiến lược giữ suite nhanh (Test Pyramid):** Chỉ cần chạy Boundary Integration Test tập trung cho các **Adapter ở ranh giới** (số lượng vừa phải), còn toàn bộ tổ hợp logic nghiệp vụ đã được test siêu nhanh ở tầng Unit Test.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Chỉ kiểm thử PostgresOrderAdapter với PostgreSQL Testcontainer thật:
+          // Kiểm tra INSERT trùng orderId ném đúng DuplicateOrderException, không phải lỗi SQL thô!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu mock `JdbcTemplate` hoặc `RestTemplate` bên trong test của chính `Adapter`, bài test đó gần như vô giá trị vì Adapter sinh ra chính là để nói chuyện với JDBC/HTTP thật!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi dependency bị timeout hoặc mất kết nối, bạn sẽ xác định trách nhiệm xử lý lỗi và giới hạn retry của caller như thế nào?"
+        knowledge: "Phân định ranh giới phục hồi lỗi: hợp đồng cần làm rõ thao tác có idempotent hay không, ngoại lệ tạm thời so với vĩnh viễn, vị trí đặt timeout/retry/circuit breaker để tránh nhân bản lỗi hoặc chồng chéo retry ở nhiều tầng."
+        answer: |
+          **Trả lời trực diện:** Để xử lý timeout hoặc mất kết nối ở dependency một cách sạch sẽ, hợp đồng Port phải quy định rõ **thao tác có idempotent không** và phân biệt **lỗi tạm thời vs lỗi vĩnh viễn**; trách nhiệm **giới hạn timeout** nằm ngay tại Adapter sát I/O, còn **retry/circuit breaker/fallback** chỉ đặt ở **một tầng xác định** để tránh nhân bản bão retry qua nhiều tầng.
+
+          **Phân định trách nhiệm xử lý lỗi giữa Adapter và Caller:**
+          - **Tại Adapter (ranh giới I/O):** Luôn đặt `connectTimeout` và `readTimeout` cụ thể (không bao giờ chờ vô hạn), ánh xạ timeout sang `TransientDependencyException` rõ ràng.
+          - **Về Retry:** Chỉ retry lỗi tạm thời trên thao tác idempotent (hoặc có `idempotencyKey`); tránh để cả `Caller` lẫn `Adapter` cùng bọc retry (`3 lần x 3 lần = 9 lần`!).
+          - **Tại Caller (nghiệp vụ):** Quyết định chính sách nghiệp vụ khi dependency sập (ví dụ dùng giá trị dự phòng cache, đưa vào hàng đợi xử lý sau, hoặc báo lỗi tạm thời cho người dùng).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Adapter đặt timeout cứng và dịch lỗi rõ; Policy retry nằm ở 1 nơi duy nhất:
+          // Timeout 2s -> nếu lỗi kết nối an toàn -> retry tối đa 2 lần có jitter -> mở Circuit Breaker nếu liên tục sập
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Retry tự động khi gặp `ReadTimeout` trên API thanh toán **chưa có idempotency key** sẽ dẫn đến trừ tiền khách hàng nhiều lần!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra việc thêm một adapter mới có làm thay đổi code nghiệp vụ hay không để đánh giá mức coupling ra sao?"
+        knowledge: "Kiểm chứng nguyên lý Open/Closed (OCP) và kiến trúc Ports & Adapters qua tiêu chí thực nghiệm: bổ sung triển khai adapter mới hoặc đổi cấu hình ở Composition Root mà không cần sửa file hay kiểm thử đơn vị của miền nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Bài kiểm tra thực nghiệm đơn giản và thuyết phục nhất cho **Open/Closed Principle** và mức độ **Loose Coupling** là bài kiểm tra **"Zero-Diff ở Core"**: khi thêm một Adapter mới (như thêm `MoMoPaymentAdapter`) hoặc thay đổi Implementation cũ, xem có cần sửa bất kỳ dòng code hay unit test nào trong module `domain/application` hay không — chỉ duy nhất module `adapter` mới và `Composition Root` được phép thay đổi.
+
+          **Checklist đánh giá khi thêm Adapter mới:**
+          1. **Git Diff Scope:** Các file trong `domain/` và `application/` có `0` dòng thay đổi?
+          2. **Unit Test nghiệp vụ:** Toàn bộ bộ unit test của nghiệp vụ chạy lại xanh nguyên vẹn mà không phải sửa mock hay dữ liệu kỳ vọng?
+          3. **Contract Test:** `MoMoPaymentAdapter` vượt qua toàn bộ `PaymentPortContractTest` dùng chung?
+          4. **Cấu hình chọn lựa:** Chỉ thay đổi ở `Composition Root` / file cấu hình để bật adapter mới?
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Kết quả kiểm chứng kiến trúc Ports & Adapters tốt:
+          // Added:    adapters/MomoPaymentAdapter.java, adapters/MomoContractTest.java
+          // Modified: app/CompositionRoot.java (đăng ký thêm bean/key MOMO)
+          // Untouched: domain/*, application/* (0 files changed!)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu chỉ để thêm `MoMoPaymentAdapter` mà bạn phải thêm `if (gateway == MOMO)` ở `OrderService` hoặc thêm trường riêng của MoMo vào `Order` entity, thì ranh giới decoupling vẫn chưa đạt.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Refactoring theo từng bước, đánh đổi Abstraction và đo lường hiệu quả"
+    questions:
+      - index: 0
+        question: "Khi refactor một class đang gọi trực tiếp thư viện hạ tầng, bạn sẽ đưa abstraction vào từng bước mà không làm gián đoạn chức năng như thế nào?"
+        knowledge: "Kỹ thuật refactoring an toàn (Extract Method/Class, Parameterize Constructor, Extract Interface/Adapter): giữ hành vi hiện tại qua các bước nhỏ tương thích ngược trước khi dịch chuyển khởi tạo ra Composition Root."
+        answer: |
+          **Trả lời trực diện:** Để refactor một lớp đang gọi trực tiếp thư viện hạ tầng sang kiến trúc liên kết lỏng mà không làm gián đoạn chức năng, hãy áp dụng chuỗi bước nhỏ giữ hành vi (**Characterization Test -> Extract Method/Adapter -> Extract Interface/Port -> Parameterize Constructor -> Di chuyển khởi tạo ra Composition Root**), đảm bảo mọi bài test luôn xanh sau từng bước.
+
+          **Lộ trình 5 bước Refactor an toàn không gián đoạn:**
+          1. **Khóa hành vi hiện có:** Viết characterization/integration test cho luồng hiện tại trước khi sửa cấu trúc.
+          2. **Cô lập lời gọi hạ tầng tại chỗ:** Dùng `Extract Method` gom các dòng gọi SDK/SQL vào các phương thức riêng, sau đó dùng `Extract Class` đẩy chúng sang một `LegacyInfraAdapter`.
+          3. **Trích xuất Port Interface (`Extract Interface`):** Tách interface theo ngôn ngữ miền ngay tại module nghiệp vụ và chuyển kiểu dữ liệu trả về sang DTO/Domain sạch.
+          4. **Tiêm qua Constructor (`Parameterize Constructor`):** Giữ tạm constructor cũ mặc định gọi `this(new LegacyInfraAdapter())` để không vỡ các caller khác trong lúc di trú từng nơi gọi.
+          5. **Dọn constructor cũ:** Khi mọi caller đã chuyển sang lắp ráp ở Composition Root, xóa constructor mặc định có `new` cứng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Bước chuyển tiếp (tương thích ngược từng phần):
+          class ReportService {
+              private final StoragePort storage;
+              @Deprecated ReportService() { this(new S3StorageAdapter()); } // Giữ tạm cho caller cũ
+              ReportService(StoragePort storage) { this.storage = storage; } // Đích DI sạch
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Chìa khóa thành công là **không bao giờ vừa sửa cấu trúc tách interface vừa sửa logic nghiệp vụ trong cùng một commit**, tránh không phân biệt được lỗi do refactor hay do đổi nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng kiểm thử hồi quy để kiểm chứng hành vi trước và sau khi thay khởi tạo trực tiếp bằng dependency injection ra sao?"
+        knowledge: "Vai trò của characterization/regression test ở ranh giới hành vi bên ngoài (input–output và tác dụng phụ quan sát được) làm lưới an toàn trước khi tái cấu trúc bên trong sang DI."
+        answer: |
+          **Trả lời trực diện:** Trước khi thay khởi tạo trực tiếp (`new ConcreteDep()`) bằng Dependency Injection, bạn viết các **Characterization / Regression Test ở ranh giới hành vi bên ngoài** (kiểm chứng cặp `input -> output` và tác dụng phụ quan sát được như bản ghi lưu ra DB giả lập/TempDir), giữ nguyên bộ test đó trong suốt quá trình refactor để chứng minh hành vi trước và sau khi chuyển sang DI là **tương đương 100%**.
+
+          **Cách dùng Regression Test làm lưới an toàn khi chuyển sang DI:**
+          - **Không gắn chặt test vào chi tiết nội bộ cũ:** Test ở mức cổng công khai của lớp (hoặc dùng `WireMock`/H2/TempDir ở ranh giới ngoài) để test không bị gãy khi bạn đổi cấu trúc bên trong sang DI.
+          - **Chạy lại liên tục sau mỗi bước nhỏ:** Sau bước Extract Interface -> chạy test; sau bước Parameterize Constructor -> chạy test; sau bước chuyển lắp ráp ra Composition Root -> chạy test.
+          - **Bổ sung Unit Test cô lập mới:** Sau khi DI đã vào vị trí, viết thêm unit test nhanh bằng Fake/Stub cho các nhánh biên mà trước đây không test được.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Regression test ở ranh giới hành vi (không đổi qua quá trình refactor):
+          var service = AppTestFactory.createInvoiceService(); // Ban đầu dùng new cứng, sau đổi sang DI trong factory
+          InvoiceResult res = service.issue(sampleOrder);
+          assertEquals(110_000L, res.grandTotal());
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tránh xóa bộ regression test cũ ngay sau khi viết unit test với mock; bộ regression/integration test ở ranh giới vẫn là bằng chứng xác thực cuối cùng rằng Composition Root đã lắp ghép đúng các mảnh thật với nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá ảnh hưởng của abstraction mới đến số lớp, mức gián tiếp và khả năng tìm hiểu luồng xử lý như thế nào?"
+        knowledge: "Chi phí của indirection (tăng số tệp/interface, khó nhảy thẳng tới implementation khi đọc/debug); cần cân đối lợi ích tách biệt thay đổi với mức độ dễ hiểu và khả năng theo dõi luồng chạy."
+        answer: |
+          **Trả lời trực diện:** Mỗi abstraction mới đều mang theo **chi phí gián tiếp (indirection cost)**: tăng số lượng interface, lớp adapter và file cấu hình, khiến người đọc khi bấm "Go to Definition" chỉ dừng ở interface và khó lần theo luồng thực thi nếu thiếu chuẩn tổ chức rõ ràng. Do đó, chỉ nên thêm abstraction tại các **ranh giới biến thiên hoặc I/O thực thụ**.
+
+          **Cách cân bằng giữa Decoupling và Khả năng đọc hiểu:**
+          - **Đánh giá chi phí indirection:** Nếu từ Controller tới DB phải nhảy qua 5 interface 1-1 không có logic (Controller -> Facade -> Service -> Logic -> Repo -> Dao) mà mỗi interface chỉ có đúng 1 cài đặt, khả năng đọc hiểu và debug giảm sút nghiêm trọng.
+          - **Biện pháp giữ luồng dễ theo dõi:**
+            - Đặt tên implementation phản ánh rõ ngữ cảnh (`PostgresOrderRepository`, `StripePaymentAdapter`).
+            - Dùng `Structured Logging` / OpenTelemetry trace spans ở ranh giới Port để nhìn ngay implementation nào đang chạy thực tế.
+            - Giữ các lớp thuần tính toán nội bộ cùng module liên kết trực tiếp, không chèn interface thừa.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Hợp lý:   UseCase -> PaymentPort -> StripePaymentAdapter (1 bước abstraction bảo vệ SDK ngoài)
+          // Quá mức:  UseCase -> IPriceCalc -> PriceCalcImpl -> ITaxHelper -> TaxHelperImpl (thuần tính toán nội bộ!)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Câu trả lời trưởng thành luôn thừa nhận: Abstraction tốt giúp **cô lập độ phức tạp theo vùng** (đọc module A không cần đọc module B), nhưng abstraction sai chỗ lại chỉ làm **tăng tổng độ phức tạp** của cả hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích tình huống coupling chặt có chủ đích giữa hai thành phần luôn thay đổi cùng nhau và khi nào nên chấp nhận nó ra sao?"
+        knowledge: "Mối quan hệ giữa High Cohesion và Loose Coupling (Common Closure Principle): những thành phần cùng chung một lý do thay đổi nên gắn kết gần nhau thay vì tách giả tạo qua interface chỉ làm tăng chi phí bảo trì."
+        answer: |
+          **Trả lời trực diện:** Theo **Common Closure Principle (CCP)** và mối quan hệ với **High Cohesion**, hai thành phần luôn có **cùng một lý do thay đổi và thay đổi đồng thời** nên được đặt gần nhau và cho phép gắn kết trực tiếp (tight coupling có chủ đích) thay vì tách rời giả tạo qua interface — vì tách ra chỉ làm tăng số file cần sửa cùng lúc mà không bảo vệ được ai khỏi ai.
+
+          **Khi nào nên chấp nhận Coupling chặt có chủ đích:**
+          - **Các lớp nội bộ trong cùng một Aggregate / Module gắn kết cao:** Ví dụ `Order` và `OrderLine` thuộc cùng một bất biến nghiệp vụ (`total = sum(lines)`), luôn tiến hóa cùng nhau trong cùng một package/bounded context.
+          - **Thuật toán và cấu trúc dữ liệu nội bộ đi cặp:** Tách riêng chỉ làm rò rỉ chi tiết đóng gói ra ngoài.
+          - **Code nhỏ, vòng đời ngắn hoặc hiệu năng hot-path cực gắt:** Nơi chi phí trừu tượng hóa cao hơn lợi ích thay thế.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trong cùng package `order.domain`: Order gắn trực tiếp với OrderLine (High Cohesion, cùng lý do thay đổi)
+          // Nhưng ra ngoài ranh giới sang `payment` hay `persistence`: dùng Loose Coupling qua Port interface!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Nguyên tắc tổng thể kinh điển:** **"High Cohesion within modules, Loose Coupling between modules"** — gắn kết chặt bên trong từng ranh giới module và liên kết lỏng qua hợp đồng ổn định giữa các module.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định dấu hiệu loose coupling bị lạm dụng thành quá nhiều interface, adapter và cấu hình gây khó bảo trì như thế nào?"
+        knowledge: "Triệu chứng over-abstraction (Speculative Generality): interface chỉ có một implementation không bao giờ đổi, nhiều lớp pass-through không xử lý logic, và thay đổi nhỏ phải sửa xuyên qua hàng loạt tầng ánh xạ DTO."
+        answer: |
+          **Trả lời trực diện:** Dấu hiệu rõ nhất của việc lạm dụng Loose Coupling (**Over-abstraction / Lasagna Architecture**) là xuất hiện hàng loạt **interface chỉ có đúng 1 implementation** suốt nhiều năm, nhiều lớp **Middle Man** chỉ chuyển tiếp lời gọi 1-1 không làm gì cả, và một thay đổi nghiệp vụ nhỏ buộc phải sửa dây chuyền **4–5 tầng DTO mapping giống hệt nhau**.
+
+          **4 triệu chứng nhận diện Over-abstraction:**
+          1. **Interface 1-1 vô nghĩa (`IService` + `ServiceImpl`):** Đặt ngay cạnh nhau, không có mock hay biến thể thứ hai thực sự (thậm chí test cũng không cần tách nếu là logic thuần).
+          2. **Passthrough Adapter / Middle Man:** Lớp bọc chỉ nhận DTO A, chép từng field sang DTO B giống y hệt rồi gọi lớp tiếp theo.
+          3. **Thay đổi một trường phải sửa xuyên 5 lớp:** Thêm 1 trường `note` vào form phải sửa `ReqDTO -> Cmd -> DomainModel -> InfraDTO -> Entity` khi tất cả thực chất cùng một cấu trúc CRUD đơn giản.
+          4. **Cấu hình DI/XML khổng lồ:** Lắp ghép hàng trăm bean rời rạc khó truy vết luồng chạy.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Dấu hiệu xấu: OrderController -> IOrderFacade -> OrderFacadeImpl -> IOrderService -> OrderServiceImpl -> IOrderDao -> OrderDaoImpl
+          // Chữa trị: Remove Middle Man & Inline Interface thừa; chỉ giữ Port ở ranh giới thực sự (API ngoài, DB, biến thiên chính sách).
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi phát hiện over-abstraction, không ngần ngại dùng IDE **Inline Class / Remove Middle Man** để thu gọn các tầng chuyển tiếp không mang giá trị tách rời thật sự.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đo hiệu quả sau khi giảm coupling bằng phạm vi thay đổi, khả năng kiểm thử độc lập và mức ổn định của hợp đồng như thế nào?"
+        knowledge: "Các chỉ số đánh giá thực tế (fan-in/fan-out, Instability/Abstractness, số tệp bị sửa mỗi thay đổi nghiệp vụ, tỷ lệ kiểm thử chạy nhanh không cần hạ tầng ngoài và tần suất phá vỡ hợp đồng)."
+        answer: |
+          **Trả lời trực diện:** Để chứng minh hiệu quả sau khi giảm coupling bằng số liệu khách quan thay vì cảm tính, bạn đo qua **3 nhóm chỉ số thực tế**: (1) **phạm vi ảnh hưởng thay đổi** (số file/module phải sửa và thời gian biên dịch lại cho một thay đổi triển khai), (2) **tính độc lập kiểm thử** (tỷ lệ unit test chạy nhanh không cần dựng hạ tầng ngoài), và (3) **độ ổn định hợp đồng & kiến trúc** (số chu kỳ phụ thuộc, fan-in/fan-out, tần suất breaking change).
+
+          **Bộ chỉ số đo lường hiệu quả Loose Coupling:**
+
+          | Nhóm chỉ số | Cách đo cụ thể | Mục tiêu mong muốn |
+          | :--- | :--- | :--- |
+          | **Phạm vi thay đổi (Blast Radius)** | Đếm số file/module chạm tới trong mỗi PR đổi thư viện/adapter | Thay đổi chi tiết chỉ giới hạn trong 1 module Adapter + Composition Root |
+          | **Khả năng kiểm thử (Testability)** | Tỷ lệ unit test chạy thuần bộ nhớ (< 10 ms/test) không cần DB/Docker | Phần lớn logic nghiệp vụ test cô lập hoàn toàn không cần hạ tầng |
+          | **Độ ổn định & Đồ thị phụ thuộc** | ArchUnit cycle check, Fan-in / Fan-out, Instability ($I = \frac{C_e}{C_a + C_e}$) | 0 chu trình phụ thuộc; tầng nghiệp vụ ổn định ($I \approx 0$), tầng hạ tầng phụ thuộc vào lõi |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Ví dụ đo trước vs sau refactor Ports & Adapters:
+          // Trước: Đổi cổng SMS sửa 9 file trên 4 package; suite test cần Docker chạy mất 4 phút.
+          // Sau:   Đổi cổng SMS chỉ thêm 1 Adapter + sửa 2 dòng Composition Root; 95% test nghiệp vụ chạy trong 2 giây.
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Điểm chốt phỏng vấn:** Luôn gắn việc cải thiện coupling với **kết quả kỹ thuật đo được** (tốc độ feedback test, giảm xung đột merge giữa các đội, giảm bug hồi quy dây chuyền) chứ không chỉ vẽ sơ đồ đẹp hơn.
+        readmeRelated:
+          anchorList: []

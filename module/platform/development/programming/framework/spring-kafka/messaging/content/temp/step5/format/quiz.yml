@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "KafkaTemplate, @KafkaListener, Partition và Offset"
+    questions:
+      - index: 0
+        question: "Trong Spring Kafka 3.x, `KafkaTemplate.send(topic, key, value)` trả về kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ConsumerRecord<K,V>` chứa dữ liệu đã được consumer đọc."
+            explanation: "Sai. `ConsumerRecord<K,V>` là kiểu dữ liệu đại diện cho bản ghi phía consumer đọc từ broker, không phải kiểu trả về của `KafkaTemplate.send(...)`."
+          - id: "B"
+            answer: "`RecordMetadata` trả trực tiếp ngay khi gọi method send."
+            explanation: "Sai. `send(...)` gửi bất đồng bộ qua producer nên không trả `RecordMetadata` ngay lập tức; `RecordMetadata` chỉ lấy được từ `SendResult.getRecordMetadata()` sau khi future hoàn tất."
+          - id: "C"
+            answer: "`Mono<SendResult<K,V>>` được Reactor tự động subscribe."
+            explanation: "Sai. `KafkaTemplate` thuộc API blocking/CompletableFuture truyền thống, không trả về `Mono` của Project Reactor (dùng ở `ReactiveKafkaProducerTemplate`)."
+          - id: "D"
+            answer: "`CompletableFuture<SendResult<K,V>>` theo cơ chế bất đồng bộ."
+            explanation: "Đúng. Từ Spring Kafka 3.0, `KafkaTemplate.send(...)` trả về `CompletableFuture<SendResult<K,V>>` để xử lý kết quả gửi bất đồng bộ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "`KafkaTemplate.send(...)` hoàn thành thành công khi nào theo cấu hình producer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi listener của mọi consumer group xử lý xong record."
+            explanation: "Sai. Producer chỉ làm việc với Kafka broker; nó không biết và không chờ các consumer group đọc hay xử lý record."
+          - id: "B"
+            answer: "Khi tất cả replica và subscriber trả kết quả nghiệp vụ."
+            explanation: "Sai. Broker chỉ xác nhận việc ghi log vào partition theo `acks`, không chờ phản hồi nghiệp vụ từ subscriber."
+          - id: "C"
+            answer: "Khi transaction database của consumer đã được commit."
+            explanation: "Sai. Transaction database của consumer hoàn toàn tách biệt với quá trình xác nhận ghi record của producer trên broker."
+          - id: "D"
+            answer: "Khi broker xác nhận gửi theo mức `acks` đã cấu hình."
+            explanation: "Đúng. Future của `KafkaTemplate.send(...)` hoàn thành khi broker phản hồi ack theo cấu hình `acks` (`0`, `1` hoặc `all`)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một method gắn `@KafkaListener(topics=\"orders\")` nhận dữ liệu bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Controller MVC nhận webhook rồi chuyển payload tới listener."
+            explanation: "Sai. `@KafkaListener` không qua Spring MVC hay HTTP webhook mà kết nối trực tiếp tới Kafka broker qua consumer client."
+          - id: "B"
+            answer: "Listener container poll Kafka rồi chuyển record tới method."
+            explanation: "Đúng. Spring Kafka tạo `MessageListenerContainer` chạy vòng lặp `poll()` lấy record từ Kafka rồi điều phối tới method gắn `@KafkaListener`."
+          - id: "C"
+            answer: "Kafka broker gọi HTTP endpoint do annotation tự tạo."
+            explanation: "Sai. Kafka dùng mô hình pull (consumer chủ động poll broker), broker không tự gọi HTTP endpoint của ứng dụng."
+          - id: "D"
+            answer: "Producer gọi trực tiếp method Java sau mỗi lần gửi message."
+            explanation: "Sai. Producer và consumer giao tiếp gián tiếp qua Kafka topic trên broker, không gọi trực tiếp method của nhau."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong `@KafkaListener(groupId=\"billing\")`, `groupId` ảnh hưởng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker tạo partition mới tên `billing` khi listener chạy."
+            explanation: "Sai. `groupId` là định danh phía consumer group, không dùng để đặt tên hay tạo partition trên broker."
+          - id: "B"
+            answer: "KafkaTemplate dùng `billing` làm transactional producer ID."
+            explanation: "Sai. Transactional producer ID được cấu hình qua `transactional.id` / `transactionIdPrefix` ở producer, không lấy từ `groupId` của listener."
+          - id: "C"
+            answer: "Consumer của listener tham gia group có tên `billing`."
+            explanation: "Đúng. Thuộc tính `groupId` gán thuộc tính `group.id` cho consumer của listener để tham gia nhóm tiêu thụ `billing` và cùng chia partition/quản lý offset."
+          - id: "D"
+            answer: "Producer gửi mọi record đến topic có tên `billing`."
+            explanation: "Sai. `groupId` không định tuyến producer; topic nhận dữ liệu của listener được khai báo qua `topics` hoặc `topicPattern`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Kafka bảo đảm thứ tự record theo offset trong phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trên mọi partition của topic theo thứ tự thời gian gửi."
+            explanation: "Sai. Kafka không bảo đảm thứ tự toàn cục giữa các partition khác nhau trong cùng một topic."
+          - id: "B"
+            answer: "Trong cùng một partition của topic đối với consumer."
+            explanation: "Đúng. Mỗi partition là một append-only log bất biến tăng dần theo offset, nên thứ tự ghi và đọc được bảo đảm trong phạm vi từng partition."
+          - id: "C"
+            answer: "Giữa các topic cùng được xử lý trong một consumer group."
+            explanation: "Sai. Các topic khác nhau có log và offset độc lập nên không có bảo đảm thứ tự xuyên topic."
+          - id: "D"
+            answer: "Giữa các consumer group đang đọc cùng một partition."
+            explanation: "Sai. Mỗi consumer group đọc theo tiến độ offset riêng, không có cơ chế đồng bộ thứ tự xử lý giữa các group."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một topic có 3 partition, group có 5 consumer cùng subscribe; tối đa bao nhiêu consumer nhận assignment?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một consumer nhận topic; bốn consumer làm standby."
+            explanation: "Sai. Kafka phân chia ở mức partition chứ không gán cả topic cho một consumer duy nhất khi có nhiều consumer trong group."
+          - id: "B"
+            answer: "Năm consumer được chia đều từng partition khi poll."
+            explanation: "Sai. Trong cùng một consumer group, tại một thời điểm mỗi partition chỉ được gán cho tối đa một consumer để tránh đọc trùng."
+          - id: "C"
+            answer: "Mỗi consumer nhận đủ ba partition của topic đó."
+            explanation: "Sai. Nếu cả 5 consumer đều nhận đủ 3 partition thì cả 5 sẽ xử lý trùng toàn bộ dữ liệu trong cùng một group."
+          - id: "D"
+            answer: "Ba consumer nhận partition; hai consumer có thể nhàn rỗi."
+            explanation: "Đúng. Vì mỗi partition chỉ gán cho một consumer trong group, với 3 partition chỉ tối đa 3 consumer nhận việc và 2 consumer còn lại ở trạng thái idle."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Hai consumer group khác nhau cùng subscribe topic `events`; hành vi nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi group quản lý offset và nhận luồng record riêng."
+            explanation: "Đúng. Kafka lưu offset theo từng `groupId`, nên các consumer group độc lập đều đọc được toàn bộ dòng sự kiện của topic theo tốc độ riêng."
+          - id: "B"
+            answer: "Broker chỉ cho một group đọc một topic tại thời điểm."
+            explanation: "Sai. Kafka hỗ trợ mô hình publish-subscribe cho phép nhiều consumer group đọc đồng thời cùng một topic."
+          - id: "C"
+            answer: "Hai group chia chung offset và luân phiên các record."
+            explanation: "Sai. Việc chia partition và luân phiên record chỉ diễn ra giữa các consumer trong cùng một group, không giữa các group khác nhau."
+          - id: "D"
+            answer: "Group thứ hai chỉ nhận record chưa được group đầu đọc."
+            explanation: "Sai. Offset của group thứ nhất không ảnh hưởng đến vị trí đọc hay khả năng nhận record của group thứ hai."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Producer gửi nhiều record với cùng key và số partition không đổi; tác động thường gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Partitioner theo key đưa các record tới cùng partition."
+            explanation: "Đúng. Partitioner mặc định băm `key` theo modulo số partition, nên các record có cùng key sẽ vào cùng một partition khi số partition giữ nguyên."
+          - id: "B"
+            answer: "Kafka tự bảo đảm record vào mọi partition để cân bằng tải."
+            explanation: "Sai. Chiến lược phân tán đều (như sticky/round-robin) chỉ áp dụng khi `key` là `null`, còn khi có `key` thì ưu tiên giữ cùng partition để bảo toàn thứ tự."
+          - id: "C"
+            answer: "Broker tạo một topic riêng cho từng key khi ghi message."
+            explanation: "Sai. Key chỉ dùng để định tuyến vào partition trong topic đã chọn, broker không tự tạo topic theo giá trị key."
+          - id: "D"
+            answer: "Consumer group tự gán key thành offset chung toàn topic."
+            explanation: "Sai. Offset là số thứ tự tuần tự do broker cấp trong từng partition, không phải giá trị key của record."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Trong Kafka, offset của một record có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số thứ tự toàn cục của record trên mọi topic của cluster."
+            explanation: "Sai. Offset chỉ có phạm vi cục bộ trong từng partition, không đánh số xuyên suốt nhiều topic hay toàn cluster."
+          - id: "B"
+            answer: "Thời điểm chính xác broker xác nhận producer gửi record."
+            explanation: "Sai. Thời gian ghi nhận được lưu ở trường `timestamp` của record, không phải ở `offset`."
+          - id: "C"
+            answer: "Vị trí của record trong log thuộc một partition cụ thể."
+            explanation: "Đúng. Offset là số nguyên tăng dần đơn điệu xác định vị trí duy nhất của từng record trong log của một partition."
+          - id: "D"
+            answer: "Định danh consumer group đã xử lý record lần gần nhất."
+            explanation: "Sai. Consumer group được nhận diện bằng `group.id`, còn offset là chỉ mục vị trí dữ liệu trong partition."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Khi consumer group đã commit offset 42 cho partition, offset commit thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vị trí 42 là record tiếp theo nhóm sẽ đọc khi phục hồi."
+            explanation: "Đúng. Trong giao thức Kafka consumer, committed offset biểu thị offset của bản ghi kế tiếp cần đọc (`last_processed_offset + 1`) khi khởi động lại hoặc rebalance."
+          - id: "B"
+            answer: "Record ở offset 42 đã được xóa vĩnh viễn khỏi partition."
+            explanation: "Sai. Commit offset chỉ cập nhật con trỏ vị trí đọc của group (thường trong `__consumer_offsets`), không xóa dữ liệu khỏi partition."
+          - id: "C"
+            answer: "Partition được tăng số bản sao từ 1 lên 42 trên broker."
+            explanation: "Sai. Replication factor là cấu hình của topic/partition trên broker, hoàn toàn không liên quan tới giá trị offset đã commit."
+          - id: "D"
+            answer: "Toàn bộ consumer group phải bắt đầu đọc lại từ offset 0."
+            explanation: "Sai. Khi đã có committed offset 42, consumer sẽ tiếp tục từ offset 42 chứ không quay về 0 (trừ khi reset offset thủ công hoặc offset hết retention)."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Một record đã được consumer đọc, nhưng chưa hết retention; điều nào thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Record được chuyển thành metadata và bỏ phần payload."
+            explanation: "Sai. Kafka không cắt bỏ payload sau khi có consumer đọc vì các consumer group khác hoặc quá trình replay có thể cần đọc lại nguyên vẹn record."
+          - id: "B"
+            answer: "Broker xóa record ngay sau khi listener xác nhận offset."
+            explanation: "Sai. Khác với queue truyền thống, Kafka lưu log bất biến và không xóa record theo hành động ack/commit của consumer."
+          - id: "C"
+            answer: "Kafka chuyển record ra DLT ngay khi consumer commit offset."
+            explanation: "Sai. DLT chỉ dùng cho record xử lý lỗi vượt quá số lần retry, không dành cho record đã đọc và commit thành công."
+          - id: "D"
+            answer: "Record vẫn còn trong log theo chính sách lưu giữ của topic."
+            explanation: "Đúng. Kafka giữ nguyên record trong log của partition cho đến khi vượt quá ngưỡng retention theo thời gian (`retention.ms`) hoặc dung lượng (`retention.bytes`)."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Commit Offset, Concurrency, Batch và Serialization"
+    questions:
+      - index: 0
+        question: "Trong listener cần xác nhận thủ công, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn `AckMode.RECORD` rồi gọi `ConsumerRecord.acknowledge()`."
+            explanation: "Sai. `AckMode.RECORD` là chế độ container tự động commit sau mỗi record, và `ConsumerRecord` không có method `acknowledge()`."
+          - id: "B"
+            answer: "Dùng `AckMode.BATCH` rồi gọi `ConsumerFactory.acknowledge()`."
+            explanation: "Sai. `AckMode.BATCH` là chế độ tự động commit theo lô `poll()`, còn `ConsumerFactory` chỉ tạo consumer chứ không có method `acknowledge()`."
+          - id: "C"
+            answer: "Bật `enable.auto.commit=true` và gọi `KafkaTemplate.flush()`."
+            explanation: "Sai. `enable.auto.commit=true` giao việc commit định kỳ cho Kafka client ngầm, còn `KafkaTemplate.flush()` thuộc phía producer để đẩy buffer gửi."
+          - id: "D"
+            answer: "Dùng AckMode thủ công và gọi `Acknowledgment.acknowledge()`."
+            explanation: "Đúng. Cần cấu hình `AckMode.MANUAL` hoặc `AckMode.MANUAL_IMMEDIATE` trên container và inject `Acknowledgment` vào `@KafkaListener` để gọi `acknowledge()`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với listener record, `AckMode.RECORD` của container ảnh hưởng thời điểm commit thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Container commit offset sau khi listener xử lý record xong."
+            explanation: "Đúng. Với `AckMode.RECORD`, listener container tự động commit offset ngay sau khi từng lời gọi `@KafkaListener` hoàn thành không ném ngoại lệ."
+          - id: "B"
+            answer: "Container ủy quyền KafkaTemplate commit offset của producer."
+            explanation: "Sai. Producer không có offset consumer để commit; việc commit offset là trách nhiệm của consumer/container (trừ trường hợp transaction read-process-write)."
+          - id: "C"
+            answer: "Container chỉ commit sau khi toàn bộ topic được tiêu thụ."
+            explanation: "Sai. `AckMode.RECORD` commit theo từng bản ghi riêng lẻ chứ không đợi đọc hết topic (vốn là luồng sự kiện liên tục)."
+          - id: "D"
+            answer: "Container commit trước khi record được giao cho listener."
+            explanation: "Sai. Commit trước khi xử lý sẽ gây mất dữ liệu (at-most-once) nếu listener lỗi; `AckMode.RECORD` chỉ commit sau khi method listener return."
+        correctAnswerId: "A"
+      - index: 2
+        question: "`ConcurrentKafkaListenerContainerFactory.setConcurrency(3)` thường điều chỉnh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số bản sao dữ liệu do leader broker ghi cho mỗi record."
+            explanation: "Sai. Số bản sao dữ liệu (replication factor) là cấu hình của topic trên Kafka cluster, không phải tham số của container factory."
+          - id: "B"
+            answer: "Số producer KafkaTemplate được tạo cho mỗi lần gửi record."
+            explanation: "Sai. `ConcurrentKafkaListenerContainerFactory` chỉ quản lý listener container phía consumer, không tạo `KafkaTemplate` cho producer."
+          - id: "C"
+            answer: "Số consumer đồng thời của listener container theo cấu hình."
+            explanation: "Đúng. `setConcurrency(3)` cấu hình `ConcurrentMessageListenerContainer` tạo 3 `KafkaMessageListenerContainer` (3 consumer thread song song) để đọc các partition được phân bổ."
+          - id: "D"
+            answer: "Số partition Kafka phải tạo mới mỗi khi ứng dụng khởi động."
+            explanation: "Sai. Concurrency phía consumer không tự động tạo thêm partition trên broker; việc tạo/chỉnh topic thuộc `KafkaAdmin`/`NewTopic`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn method `@KafkaListener` nhận nhiều record trong một lần gọi, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `@KafkaListener` trên method có một `ConsumerRecord`."
+            explanation: "Sai. Tham số đơn `ConsumerRecord` chỉ nhận từng bản ghi một (record listener) trong mỗi lần container gọi method."
+          - id: "B"
+            answer: "Dùng `KafkaTemplate.executeInTransaction()` trên consumer method."
+            explanation: "Sai. `executeInTransaction()` dùng để gom các thao tác producer (và offset) trong Kafka transaction, không chuyển listener sang chế độ batch."
+          - id: "C"
+            answer: "Giữ record listener mặc định và đổi tên tham số thành list."
+            explanation: "Sai. Chỉ đổi tên tham số mà không bật batch listener (`setBatchListener(true)`) sẽ khiến container tiếp tục dispatch từng record hoặc lỗi binding kiểu."
+          - id: "D"
+            answer: "Bật batch listener trong container factory và nhận danh sách."
+            explanation: "Đúng. Khi cấu hình `factory.setBatchListener(true)` (hoặc `spring.kafka.listener.type=batch`) và dùng tham số `List<...>`/`ConsumerRecords<K,V>`, listener nhận cả lô record từ một lần `poll()`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Ứng dụng trao đổi JSON qua Kafka; để consumer đọc đúng DTO và an toàn kiểu, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để `StringDeserializer` tự đổi mọi JSON thành DTO domain."
+            explanation: "Sai. `StringDeserializer` chỉ giải mã byte thành chuỗi `String`, không tự parse JSON thành đối tượng DTO domain."
+          - id: "B"
+            answer: "Dùng `ByteArrayDeserializer` rồi coi đó là Bean Validation."
+            explanation: "Sai. `ByteArrayDeserializer` trả về `byte[]` thô và không liên quan tới Bean Validation hay deserialize thành DTO an toàn kiểu."
+          - id: "C"
+            answer: "Dùng `JsonSerializer` ở consumer để giải mã record nhận."
+            explanation: "Sai. `JsonSerializer` dùng ở phía producer để chuyển object thành JSON bytes; phía consumer phải dùng `Deserializer`."
+          - id: "D"
+            answer: "Cấu hình `JsonDeserializer` với kiểu đích và trusted packages."
+            explanation: "Đúng. Cấu hình `JsonDeserializer` (chỉ định default target type và `spring.json.trusted.packages`) giúp deserialize đúng DTO đồng thời ngăn lỗi bảo mật/deserialization từ class không tin cậy."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi deserializer của Kafka gặp payload lỗi trước khi vào listener, Spring Kafka hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `AckMode.RECORD` để tự sửa dữ liệu lỗi trong payload."
+            explanation: "Sai. `AckMode.RECORD` chỉ quyết định thời điểm commit offset sau khi xử lý, không thể sửa hay bắt lỗi deserialization trước khi gọi listener."
+          - id: "B"
+            answer: "Bọc deserializer bằng `ErrorHandlingDeserializer` để ghi lỗi."
+            explanation: "Đúng. `ErrorHandlingDeserializer` bọc delegate deserializer để bắt exception ngay tầng deserialization, gắn vào header và chuyển record tới `CommonErrorHandler` (như `DefaultErrorHandler`) thay vì làm kẹt vòng `poll()`."
+          - id: "C"
+            answer: "Dùng `DefaultErrorHandler` mà không cần capture lỗi deserializer."
+            explanation: "Sai. Nếu không bọc `ErrorHandlingDeserializer`, lỗi xảy ra ngay trong `KafkaConsumer.poll()` trước khi vào listener container nên `DefaultErrorHandler` không nhận được record để skip/DLT."
+          - id: "D"
+            answer: "Dùng `JsonSerializer` để chuyển payload lỗi thành Java object."
+            explanation: "Sai. `JsonSerializer` là thành phần tuần tự hóa phía producer, không có chức năng xử lý hay phục hồi payload hỏng phía consumer."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong `@KafkaListener`, muốn nhận topic nguồn qua method parameter, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inject `@Header(KafkaHeaders.RECEIVED_TOPIC)` vào parameter."
+            explanation: "Đúng. Spring Kafka map thông tin topic của bản ghi đến vào header `KafkaHeaders.RECEIVED_TOPIC` để inject trực tiếp bằng `@Header`."
+          - id: "B"
+            answer: "Inject `@Header(KafkaHeaders.GROUP_ID)` làm tên topic."
+            explanation: "Sai. `KafkaHeaders.GROUP_ID` chứa định danh consumer group của listener, không phải tên topic nguồn của bản ghi."
+          - id: "C"
+            answer: "Inject `@Header(KafkaHeaders.TOPIC)` để nhận topic gốc."
+            explanation: "Sai. `KafkaHeaders.TOPIC` là header dùng cho chiều gửi outbound (producer), còn chiều nhận inbound ở `@KafkaListener` sử dụng `KafkaHeaders.RECEIVED_TOPIC`."
+          - id: "D"
+            answer: "Inject `@Payload(KafkaHeaders.RECEIVED_TOPIC)` vào parameter."
+            explanation: "Sai. `@Payload` dùng để trích xuất phần thân message (payload), không dùng để đọc metadata header như tên topic."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Xử lý Lỗi, Retry, Dead-Letter Topic và Idempotency"
+    questions:
+      - index: 0
+        question: "Khi `@KafkaListener` ném exception, thành phần nào thường cấu hình retry/backoff ở container?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `ReplyingKafkaTemplate` để tự retry record bất kỳ."
+            explanation: "Sai. `ReplyingKafkaTemplate` phục vụ mô hình request-reply bất đồng bộ qua Kafka, không phải error handler cấu hình retry/backoff cho listener container."
+          - id: "B"
+            answer: "Dùng `DefaultErrorHandler` cùng chính sách `BackOff`."
+            explanation: "Đúng. Spring Kafka dùng `DefaultErrorHandler` (kết hợp `FixedBackOff` hoặc `ExponentialBackOff`) trên container factory để seek và thử lại record lỗi theo số lần/độ trễ cấu hình."
+          - id: "C"
+            answer: "Dùng `KafkaTemplate` làm transaction manager cho listener."
+            explanation: "Sai. `KafkaTemplate` dùng để gửi record; nếu muốn đồng bộ transaction cho container cần `KafkaTransactionManager`, không phải để cấu hình backoff retry."
+          - id: "D"
+            answer: "Dùng `RecordFilterStrategy` để tự chạy lại lời gọi bị lỗi."
+            explanation: "Sai. `RecordFilterStrategy` dùng để lọc bỏ những record không thỏa điều kiện trước khi gọi listener, không thực hiện retry hay backoff khi có exception."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sau khi retry thất bại, muốn chuyển record sang dead-letter topic, dùng thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `KafkaTransactionManager` để thay toàn bộ error handler."
+            explanation: "Sai. `KafkaTransactionManager` quản lý vòng đời transaction Kafka, không tự động định tuyến record thất bại sang dead-letter topic."
+          - id: "B"
+            answer: "Dùng `JsonDeserializer` để tạo topic dead-letter mới."
+            explanation: "Sai. `JsonDeserializer` chỉ chuyển byte JSON thành object khi đọc record, không đảm nhiệm việc publish sang dead-letter topic."
+          - id: "C"
+            answer: "Dùng `DeadLetterPublishingRecoverer` với KafkaTemplate."
+            explanation: "Đúng. `DeadLetterPublishingRecoverer` là `ConsumerRecordRecoverer` dùng `KafkaTemplate` để gửi bản ghi kèm metadata lỗi sang DLT sau khi hết lượt retry của `DefaultErrorHandler`."
+          - id: "D"
+            answer: "Dùng `Acknowledgment` để tự phát message vào DLT."
+            explanation: "Sai. `Acknowledgment` chỉ có tác dụng xác nhận offset đã xử lý cho container, không có API gửi message vào topic khác."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi dùng `DeadLetterPublishingRecoverer` mặc định, tên topic DLT thường được suy ra thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ topic gốc thêm hậu tố `.DLT` theo resolver mặc định."
+            explanation: "Đúng. Destination resolver mặc định của `DeadLetterPublishingRecoverer` chuyển bản ghi sang topic có tên `<topic_gốc>.DLT` trên cùng số partition tương ứng."
+          - id: "B"
+            answer: "Từ group ID thêm hậu tố `.errors` theo consumer factory."
+            explanation: "Sai. Tên topic DLT mặc định không lấy từ `groupId` hay hậu tố `.errors` của consumer factory."
+          - id: "C"
+            answer: "Từ tên listener thêm hậu tố `.failed` theo KafkaTemplate."
+            explanation: "Sai. `DeadLetterPublishingRecoverer` không dựa vào tên method listener hay hậu tố `.failed` để suy ra topic đích."
+          - id: "D"
+            answer: "Từ tên partition thêm hậu tố `.retry` theo broker config."
+            explanation: "Sai. Broker không cấu hình tên DLT theo số partition hay hậu tố `.retry`; việc đặt tên đích do `DeadLetterPublishingRecoverer` ở client quyết định."
+        correctAnswerId: "A"
+      - index: 3
+        question: "`@RetryableTopic` trong Spring Kafka chủ yếu thực hiện chiến lược nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lặp vô hạn cùng record trên consumer thread ban đầu."
+            explanation: "Sai. Mục tiêu của `@RetryableTopic` là retry không chặn (non-blocking), tránh treo consumer thread chính trên topic gốc."
+          - id: "B"
+            answer: "Dùng retry topic để trì hoãn xử lý rồi chuyển DLT nếu cần."
+            explanation: "Đúng. `@RetryableTopic` tự động đẩy record lỗi qua các retry topic có độ trễ tăng dần (non-blocking) và chuyển sang DLT khi vượt quá số lần `attempts`."
+          - id: "C"
+            answer: "Khóa partition gốc cho tới khi handler thành công lần nữa."
+            explanation: "Sai. Blocking retry mới giữ nguyên partition gốc; `@RetryableTopic` đẩy bản ghi sang topic phụ để partition gốc tiếp tục phục vụ các record khác."
+          - id: "D"
+            answer: "Thay retry bằng Kafka producer transaction trên mọi record."
+            explanation: "Sai. `@RetryableTopic` là cơ chế định tuyến retry nhiều chặng phía consumer/listener, không thay thế bằng producer transaction."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao retry qua topic riêng cần cân nhắc khi nghiệp vụ yêu cầu thứ tự tuyệt đối theo key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker đợi record lỗi được xử lý trước khi phát record mới."
+            explanation: "Sai. Broker chỉ ghi và cung cấp record theo log; nó không tạm dừng phân phối các record mới trên topic gốc để chờ retry topic."
+          - id: "B"
+            answer: "Retry topic luôn dùng cùng offset với topic gốc để giữ thứ tự."
+            explanation: "Sai. Retry topic là một topic độc lập có chuỗi offset riêng và consumer group riêng, không dùng chung offset với topic gốc."
+          - id: "C"
+            answer: "Record retry có thể được xử lý muộn hơn record kế tiếp."
+            explanation: "Đúng. Vì topic gốc không bị chặn trong lúc record lỗi nằm chờ ở retry topic, một sự kiện mới hơn cùng `key` trên topic gốc có thể được xử lý trước khi record cũ retry thành công."
+          - id: "D"
+            answer: "Consumer tự khóa producer của key tới lúc retry kết thúc."
+            explanation: "Sai. Consumer không có cơ chế khóa producer theo `key` trong giao thức Kafka."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Kafka producer bật `enable.idempotence=true` mang lại bảo đảm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ record trùng nghiệp vụ giữa các consumer group."
+            explanation: "Sai. Idempotent producer chỉ chống ghi trùng ở tầng producer-broker, không xử lý trùng lặp nghiệp vụ ở tầng ứng dụng hay giữa các consumer group."
+          - id: "B"
+            answer: "Tự rollback mọi lần cập nhật database của phía consumer."
+            explanation: "Sai. Cấu hình của Kafka producer không kiểm soát hay rollback được transaction database phía consumer."
+          - id: "C"
+            answer: "Giảm ghi trùng do retry gửi của producer tới một partition."
+            explanation: "Đúng. Với `enable.idempotence=true`, broker dựa vào Producer ID (`PID`) và sequence number để khử trùng các lần producer retry gửi lại vào cùng partition khi mất ack mạng."
+          - id: "D"
+            answer: "Ngăn mọi request ghi trùng qua các lần restart ứng dụng."
+            explanation: "Sai. `PID` mới được cấp sau khi producer khởi động lại, nên `enable.idempotence` chỉ khử trùng trong một phiên producer; xuyên restart hoặc cấp ứng dụng cần transactional ID/idempotency key."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Listener xử lý thành công nhưng chết trước khi offset được commit; rủi ro nào còn tồn tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Record có thể được giao lại; handler nên hỗ trợ idempotency."
+            explanation: "Đúng. Theo cơ chế at-least-once mặc định, nếu crash xảy ra trước khi commit offset, consumer khởi động lại hoặc rebalance sẽ đọc lại record đó, nên logic xử lý cần idempotent."
+          - id: "B"
+            answer: "Record bị xóa khỏi Kafka ngay khi method return thành công."
+            explanation: "Sai. Việc method Java return không xóa record trên broker; record vẫn tồn tại theo retention và vị trí đọc dựa trên committed offset."
+          - id: "C"
+            answer: "Kafka mặc định ghi nhận offset trong database của handler."
+            explanation: "Sai. Kafka lưu committed offset trong topic nội bộ `__consumer_offsets` trên broker, không tự ghi vào database nghiệp vụ của handler."
+          - id: "D"
+            answer: "Consumer kế tiếp bỏ qua record vì payload đã được xử lý."
+            explanation: "Sai. Consumer kế tiếp chỉ căn cứ vào offset đã commit trên broker; nếu chưa commit, nó vẫn đọc và giao lại record đó."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Transaction, Exactly-Once, Rebalance và Vận hành"
+    questions:
+      - index: 0
+        question: "Muốn KafkaTemplate gửi nhiều record trong một Kafka transaction, dùng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `send(...).join()` để mở transaction trên từng topic."
+            explanation: "Sai. `send(...).join()` chỉ chặn đồng bộ chờ future của một lệnh gửi hoàn tất, không mở hay gom nhiều record vào cùng Kafka transaction."
+          - id: "B"
+            answer: "Dùng `executeInTransaction(...)` với producer có cấu hình tx."
+            explanation: "Đúng. Khi `ProducerFactory` cấu hình `transactionIdPrefix`, `KafkaTemplate.executeInTransaction(...)` mở transaction, thực thi chuỗi lệnh `send(...)` và commit hoặc abort nguyên tử."
+          - id: "C"
+            answer: "Dùng `KafkaListenerEndpointRegistry.stop()` trước khi gửi."
+            explanation: "Sai. `KafkaListenerEndpointRegistry.stop()` dùng để dừng các listener container phía consumer, hoàn toàn không liên quan tới Kafka producer transaction."
+          - id: "D"
+            answer: "Dùng `ConsumerFactory.createConsumer()` để commit producer."
+            explanation: "Sai. `ConsumerFactory` tạo Kafka consumer; việc quản lý và commit producer transaction do `KafkaTemplate`/`ProducerFactory` thực hiện."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Consumer đặt `isolation.level=read_committed` sẽ xử lý transaction record thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc record chưa commit rồi rollback nếu consumer báo lỗi."
+            explanation: "Sai. Consumer không tự rollback transaction của producer; với `read_committed`, consumer chờ cho đến khi transaction có dấu hiệu commit mới trả record cho ứng dụng."
+          - id: "B"
+            answer: "Đọc mọi record nhưng tự gắn trạng thái commit vào header."
+            explanation: "Sai. Kafka broker và consumer lọc trực tiếp ở tầng fetch/poll chứ không giao record chưa commit kèm header trạng thái cho listener."
+          - id: "C"
+            answer: "Đọc record đã abort và gửi trực tiếp vào dead-letter topic."
+            explanation: "Sai. Record thuộc transaction bị abort sẽ bị consumer ở chế độ `read_committed` bỏ qua hoàn toàn, không xử lý và không gửi vào DLT."
+          - id: "D"
+            answer: "Đọc record của tx đã commit, bỏ qua record của tx abort."
+            explanation: "Đúng. Với `isolation.level=read_committed`, consumer chỉ nhận các bản ghi không thuộc transaction hoặc thuộc transaction đã commit, đồng thời loại bỏ bản ghi từ transaction bị abort."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với read-process-write Kafka exactly-once, yếu tố nào cần phối hợp trong transaction?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Producer idempotence tự commit cả offset và SQL transaction."
+            explanation: "Sai. `enable.idempotence` chỉ chống trùng ở mức producer gửi vào partition, không tự commit offset consumer hay gộp transaction SQL."
+          - id: "B"
+            answer: "Record output và offset nguồn được ghi nhận trong Kafka tx."
+            explanation: "Đúng. Mô hình consume-transform-produce trong Kafka EOS gắn cả việc gửi record đầu ra và `sendOffsetsToTransaction` (offset nguồn theo `groupId`) vào cùng một Kafka transaction."
+          - id: "C"
+            answer: "Consumer auto-commit offset trước khi producer gửi output."
+            explanation: "Sai. Auto-commit offset trước khi ghi output sẽ gây mất dữ liệu nếu producer lỗi sau khi offset đã commit; EOS yêu cầu commit offset nguyên tử cùng record đầu ra."
+          - id: "D"
+            answer: "Dead-letter topic tự gắn offset nguồn vào database tx."
+            explanation: "Sai. DLT chỉ dùng để cô lập bản ghi lỗi sau retry, không phải cơ chế phối hợp offset và output của luồng exactly-once."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao Kafka transaction không tự bảo đảm exactly-once cho side effect trong database ngoài Kafka?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer group tự rollback bảng SQL khi producer thất bại."
+            explanation: "Sai. Kafka consumer group chỉ quản lý phân chia partition và offset trong Kafka, không có khả năng rollback bảng dữ liệu trong SQL database."
+          - id: "B"
+            answer: "Kafka transaction tự mở XA transaction với mỗi JDBC DataSource."
+            explanation: "Sai. Kafka transaction là giao thức nội bộ của Kafka coordinator và broker, không tự tham gia giao thức 2PC/XA với JDBC DataSource."
+          - id: "C"
+            answer: "Thay đổi database không được bao gồm nguyên tử trong Kafka tx."
+            explanation: "Đúng. Giao dịch Kafka chỉ bao phủ việc ghi topic và commit offset trong Kafka; cập nhật database bên ngoài nằm ngoài ranh giới nguyên tử của Kafka transaction nên vẫn cần outbox/idempotency."
+          - id: "D"
+            answer: "Broker tự kiểm tra commit database trước khi ghi offset nguồn."
+            explanation: "Sai. Kafka broker không kết nối hay kiểm tra trạng thái commit của database ứng dụng bên ngoài."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một Kafka listener xử lý lâu hơn `max.poll.interval.ms`; hệ quả có thể xảy ra là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer tự mở thêm partition mới để giữ ownership hiện tại."
+            explanation: "Sai. Consumer không có quyền tự tạo partition mới và cũng không giữ được ownership bằng cách đó khi quá thời gian poll."
+          - id: "B"
+            answer: "Consumer bị xem không tiến triển và partition bị rebalance."
+            explanation: "Đúng. Nếu khoảng thời gian giữa hai lần `poll()` vượt quá `max.poll.interval.ms`, group coordinator coi consumer bị treo/không tiến triển, loại khỏi group và kích hoạt rebalance partition cho consumer khác."
+          - id: "C"
+            answer: "Broker tăng `max.poll.records` để consumer xử lý nhanh hơn."
+            explanation: "Sai. `max.poll.records` là cấu hình phía consumer và broker không tự động tăng nó; ngược lại, xử lý chậm thường cần giảm `max.poll.records` hoặc tăng `max.poll.interval.ms`."
+          - id: "D"
+            answer: "Producer tự chuyển record đang xử lý sang một topic DLT."
+            explanation: "Sai. Producer không theo dõi tiến độ xử lý của consumer và không tự đẩy record sang DLT khi listener chạy lâu."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Muốn integration test `KafkaTemplate` và `@KafkaListener` trên broker thực, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Embedded Kafka hoặc Testcontainers rồi assert send/receive."
+            explanation: "Đúng. `@EmbeddedKafka` hoặc `Testcontainers` (`KafkaContainer`) khởi chạy broker Kafka thực/nhúng trong bài test để kiểm chứng end-to-end việc serialize, `KafkaTemplate.send(...)`, `@KafkaListener` và commit offset."
+          - id: "B"
+            answer: "Mock KafkaTemplate và suy ra broker đã commit record."
+            explanation: "Sai. Mock `KafkaTemplate` chỉ kiểm tra lời gọi method trong bộ nhớ, không kiểm chứng được giao tiếp broker, serialization hay listener container."
+          - id: "C"
+            answer: "Unit test serializer để suy ra offset consumer đã commit."
+            explanation: "Sai. Unit test serializer chỉ xác minh chuyển đổi JSON/byte, hoàn toàn không test được hành vi broker hay việc commit offset của consumer."
+          - id: "D"
+            answer: "Kiểm tra annotation listener và giả định group đã join."
+            explanation: "Sai. Kiểm tra reflection/annotation không khởi chạy listener container hay xác nhận consumer đã kết nối và join group thành công trên broker."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi lag tăng sau deploy Spring Kafka, bộ số liệu nào hữu ích để chẩn đoán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra số partition tĩnh và tên topic đang cấu hình."
+            explanation: "Sai. Chỉ xem tên topic và số partition tĩnh không cho biết nguyên nhân tốc độ tiêu thụ sụt giảm hay lỗi xử lý sau deploy."
+          - id: "B"
+            answer: "Đo tốc độ serialize ở producer và dung lượng đĩa broker."
+            explanation: "Sai. Tốc độ serialize producer hay dung lượng đĩa không phản ánh trực tiếp tình trạng nghẽn hoặc lỗi ở phía consumer group."
+          - id: "C"
+            answer: "Theo dõi consumer lag, thời gian xử lý, retry và DLT."
+            explanation: "Đúng. Theo dõi consumer lag theo partition kết hợp với listener latency, tỷ lệ retry và lưu lượng DLT giúp phân biệt lag do xử lý chậm, lỗi retry lặp lại hay poison pill."
+          - id: "D"
+            answer: "Xem cấu hình `acks` của producer và phiên bản client."
+            explanation: "Sai. Cấu hình `acks` ảnh hưởng độ bền vững phía producer gửi vào broker, không giải thích được vì sao consumer đọc và commit chậm hơn tốc độ sinh dữ liệu."
+        correctAnswerId: "C"

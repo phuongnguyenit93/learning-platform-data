@@ -1,0 +1,1293 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phạm vi hỗ trợ & Xây dựng Ma trận Tương thích"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu kiểm thử tương thích và phân biệt nó với kiểm thử chức năng trên một môi trường cố định như thế nào?"
+        knowledge: "Phân biệt theo mục tiêu bảo chứng: kiểm thử chức năng trên môi trường chuẩn xác minh logic nghiệp vụ đúng với đặc tả, còn kiểm thử tương thích xác minh phần mềm giữ nguyên hành vi, hợp đồng dữ liệu và trải nghiệm chấp nhận được khi thay đổi hệ điều hành, JDK/runtime, trình duyệt, thiết bị hoặc phiên bản phụ thuộc."
+        answer: |
+          **1. Trả lời trực diện**
+          **Kiểm thử chức năng** trả lời câu hỏi *"Tính năng có chạy đúng nghiệp vụ trên môi trường chuẩn không?"*, còn **Kiểm thử tương thích (Compatibility Testing)** trả lời câu hỏi *"Hành vi, giao diện và hợp đồng dữ liệu đó có giữ nguyên tính đúng đắn khi thay đổi OS, JDK/runtime, trình duyệt, thiết bị hay phiên bản thư viện không?"*.
+
+          **2. Giải thích cơ chế & bảng so sánh**
+          | Tiêu chí | Kiểm thử chức năng (Functional) | Kiểm thử tương thích (Compatibility) |
+          | :--- | :--- | :--- |
+          | **Biến số kiểm soát** | Giữ môi trường cố định, thay đổi input/luồng nghiệp vụ | Giữ kịch bản nghiệp vụ lõi cố định, **thay đổi môi trường & phiên bản** |
+          | **Lỗi mục tiêu** | Sai công thức tính, thiếu validate, lỗi nhánh nghiệp vụ | Lỗi đường dẫn `\` vs `/`, lệch CSS/JS browser, lỗi `NoSuchMethodError` trên JDK/lib khác |
+          | **Phạm vi thực thi** | Bao phủ sâu mọi case nghiệp vụ trên môi trường chính | Bao phủ rộng trên ma trận môi trường (smoke + luồng rủi ro tương thích) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Functional Test: Kiểm tra tính thuế VAT 8% và giảm giá 10% cho đơn hàng trên Ubuntu + JDK 21.
+          - Compatibility Test: Chạy luồng xuất hóa đơn PDF & gọi API đó trên Windows/Linux, JDK 17/21, và Chrome/Safari để bắt lỗi font, newline CRLF hay API deprecation.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy lặp lại toàn bộ functional suite trên mọi ô ma trận:** Không nên chạy 100% test nghiệp vụ trên 20 tổ hợp OS/Browser/JDK vì quá chậm; hãy tách rõ logic thuần chạy 1 lần, chỉ chạy **compatibility/smoke suite** và các bài nhạy môi trường lên toàn ma trận.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định phạm vi nền tảng được sản phẩm cam kết hỗ trợ dựa trên người dùng, hợp đồng và chi phí vận hành ra sao?"
+        knowledge: "Xác định phạm vi hỗ trợ bằng cách cân bằng ba yếu tố: phân bố nền tảng thực tế của người dùng (telemetry/analytics), nghĩa vụ SLA hoặc ràng buộc hợp đồng doanh nghiệp, và chi phí bảo trì hạ tầng kiểm thử cùng thời gian chạy CI cho từng cấu hình bổ sung."
+        answer: |
+          **1. Trả lời trực diện**
+          Phạm vi nền tảng cam kết hỗ trợ (Supported Matrix) được xác định tại giao điểm của **3 yếu tố**: **thống kê người dùng thực tế** (Analytics/RUM), **ràng buộc hợp đồng & SLA khách hàng doanh nghiệp**, và **ngân sách chi phí kiểm thử CI + bảo trì sửa lỗi**.
+
+          **2. Giải thích cơ chế cân bằng 3 đầu vào**
+          1. **Dữ liệu người dùng thực tế (Data-driven):** Thu thập phân bố OS, browser, độ phân giải, phiên bản Java runtime từ telemetry/analytics (thường nhắm bao phủ >= 95–98% lưu lượng truy cập thay vì chạy theo 0.1% trình duyệt quá cũ).
+          2. **Cam kết hợp đồng / Compliance:** Một khách hàng B2B lớn ký hợp đồng yêu cầu hỗ trợ RHEL 8 + JDK 17 LTS hoặc Safari iOS 16 thì buộc phải đưa vào danh sách cam kết dù tỷ lệ chung nhỏ.
+          3. **Chi phí vận hành (Cost of Support):** Mỗi tổ hợp thêm vào nghĩa là tốn thêm runner CI (đặc biệt macOS/Windows VM hoặc device farm), thời gian triage lỗi và giữ fallback code cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Quyết định phạm vi hỗ trợ bản phát hành v3.0:
+          - Telemetry: Chrome/Edge (72%), Safari/WebKit (20%), Firefox (6%), IE/cũ (<0.2%) -> Cắt IE/trình duyệt < 1%.
+          - Hợp đồng B2B: Bắt buộc chạy được trên Windows Server + Linux x86_64/ARM64 với JDK 17 & 21 LTS.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy "Hỗ trợ mọi phiên bản đang có trên thị trường":** Tuyên bố hỗ trợ quá rộng không có năng lực CI kiểm chứng sẽ biến mọi lỗi ở môi trường lạ thành vi phạm SLA; luôn công bố rõ ràng phiên bản tối thiểu (Minimum Supported Version) trong Release Notes.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi cần hỗ trợ nhiều phiên bản hệ điều hành, bạn sẽ quyết định phiên bản nào bắt buộc nằm trong ma trận kiểm thử như thế nào?"
+        knowledge: "Chọn lọc phiên bản hệ điều hành theo mức độ phổ biến và rủi ro kỹ thuật: ưu tiên bản đang được nhà cung cấp hỗ trợ (LTS/active support), phiên bản mới nhất, phiên bản cũ nhất còn cam kết, và các biến thể có khác biệt lớn về nhân hệ điều hành, thư viện chuẩn (glibc/musl) hoặc quyền bảo mật."
+        answer: |
+          **1. Trả lời trực diện**
+          Không đưa toàn bộ mọi bản OS lẻ vào ma trận; chọn lọc các phiên bản đại diện theo 4 điểm neo: **bản cũ nhất còn cam kết hỗ trợ**, **bản LTS phổ biến nhất**, **bản mới nhất (hoặc beta)**, và **các biến thể có khác biệt kỹ thuật cốt lõi** (như `glibc` Ubuntu/Debian vs `musl` Alpine, Windows NTFS vs Linux POSIX).
+
+          **2. Giải thích cơ chế chọn lọc theo rủi ro kỹ thuật**
+          * **Độ khác biệt tầng dưới (Technical Divergence):** Hai bản Ubuntu 22.04 và Ubuntu 24.04 cùng dùng `glibc` ít khác biệt hơn nhiều so với cặp **Ubuntu (`glibc`) vs Alpine (`musl`)** — nơi thư viện native JNI/Netty hay DNS resolver hoạt động rất khác!
+          * **Biến thể bảo mật & quyền hệ thống:** Windows có khác biệt về ACL, khóa file handle và đường dẫn `\`/`CRLF`; macOS có khác biệt về Gatekeeper/notarization và filesystem mặc định case-insensitive (`APFS`).
+          * **Vòng đời nhà cung cấp:** Loại bỏ các bản OS đã hết hỗ trợ bảo mật (EOL) trừ trường hợp có phụ phí hỗ trợ mở rộng riêng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # Ma trận OS tối ưu cho sản phẩm Java CLI/Server:
+          os_matrix:
+            - ubuntu-22.04 (glibc baseline LTS)
+            - alpine-3.20  (musl libc & container nhẹ)
+            - windows-2022 (NTFS, CRLF, file lock)
+            - macos-14-arm64 (Apple Silicon / ARM64 + case-insensitive APFS)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy test nhiều bản Linux giống hệt nhau nhưng bỏ qua Alpine (`musl`) hoặc Windows:** Chạy 3 bản Ubuntu/Debian/Fedora khác nhau thường ít bắt thêm lỗi mới bằng việc thay 1 bản bằng **Alpine (`musl`)** hoặc **ARM64** để kiểm tra khác biệt libc và kiến trúc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lập ma trận tương thích gồm hệ điều hành, JDK, trình duyệt và phiên bản thư viện mà không tạo quá nhiều tổ hợp như thế nào?"
+        knowledge: "Tránh bùng nổ tổ hợp Cartesian bằng các kỹ thuật thu gọn có cơ sở: phân loại chiều phụ thuộc độc lập hay tương tác mạnh, áp dụng kiểm thử từng cặp (pairwise/combinatorial testing) hoặc ma trận theo tầng (cấu hình vàng bắt buộc kết hợp cấu hình đại diện cho từng chiều)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh bùng nổ tổ hợp Cartesian (ví dụ `4 OS × 3 JDK × 4 Browser × 3 DB = 144` job), hãy **tách các chiều độc lập** (Backend JDK/DB không tương tác với CSS Browser), áp dụng **Ma trận theo tầng (Tiered Matrix)** kết hợp **Kiểm thử từng cặp (Pairwise Testing)** để bảo đảm mọi cặp giá trị có tương tác đều được phủ chỉ với 10–15 tổ hợp.
+
+          **2. Giải thích cơ chế thu gọn ma trận khoa học**
+          * **Tách lớp độc lập (Decoupling Dimensions):**
+            - Ma trận **Backend** chỉ kết hợp `(OS/Arch × JDK × Dependency/DB version)`.
+            - Ma trận **Frontend** chỉ kết hợp `(OS/Device × Browser Engine × Viewport)`.
+            Không nhân chéo Browser với phiên bản PostgreSQL!
+          * **Kỹ thuật Pairwise (All-pairs) & Tiered Matrix:**
+            - **Tier 1 (Golden Baseline - chạy mỗi PR):** 1–2 cấu hình phổ biến nhất + 1 cấu hình biên quan trọng nhất.
+            - **Tier 2 (Pairwise Matrix - chạy Nightly/Pre-release):** Dùng công cụ như PICT/ACTS sinh tập tổ hợp nhỏ nhất sao cho **mọi cặp giá trị giữa 2 chiều bất kỳ** đều xuất hiện ít nhất 1 lần.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # GitHub Actions: Tách ma trận Backend thay vì nhân chéo toàn bộ 4x3x3 = 36 job
+          strategy:
+            matrix:
+              include: # Tập hợp đại diện theo Pairwise + Golden Baseline (~6 job thay vì 36!)
+                - { os: ubuntu-latest, jdk: 21, arch: x64 }
+                - { os: ubuntu-latest, jdk: 17, arch: arm64 }
+                - { os: windows-latest, jdk: 21, arch: x64 }
+                - { os: macos-latest, jdk: 17, arch: arm64 }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `exclude` thủ công làm mất cặp quan trọng:** Khi thu gọn ma trận bằng `exclude` hoặc `include`, luôn kiểm tra lại xem các cặp có tương tác rủi ro cao (ví dụ *JDK 21 + ARM64 + Alpine musl* nếu có native lib) đã có mặt đầy đủ hay chưa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích Rủi ro, Mức độ Hỗ trợ & Smoke Test đa nền tảng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá mức rủi ro của một tổ hợp môi trường dựa trên tỷ lệ sử dụng, mức độ khác biệt và tác động lỗi ra sao?"
+        knowledge: "Tính điểm ưu tiên rủi ro từ ba thành phần: tần suất người dùng hoặc khách hàng trọng yếu đang chạy trên tổ hợp đó, mức độ khác biệt kiến trúc/API/engine so với môi trường chuẩn, và mức độ nghiêm trọng nếu lỗi xảy ra (sập ứng dụng, mất dữ liệu hoặc không thể sử dụng tính năng cốt lõi)."
+        answer: |
+          **1. Trả lời trực diện**
+          Xếp hạng ưu tiên cho từng ô trong ma trận bằng công thức rủi ro 3 thành phần: **`Risk Score = Tỷ lệ người dùng (hoặc khách hàng trọng yếu) × Độ lệch kỹ thuật so với baseline × Mức nghiêm trọng khi hỏng`**.
+
+          **2. Giải thích cơ chế chấm điểm rủi ro**
+          * **Tần suất / Tầm quan trọng (Exposure):** Lưu lượng truy cập (40% trên Chrome Android) hoặc giá trị hợp đồng (khách hàng Enterprise dùng RHEL 8).
+          * **Độ lệch kỹ thuật (Technical Divergence):** Mức độ khác biệt về nhân OS, JVM version, engine trình duyệt (WebKit Safari khác hẳn Blink Chrome) hoặc thư viện C (`musl` vs `glibc`).
+          * **Tác động lỗi (Impact):** Lỗi sập tiến trình/mất dữ liệu/chặn thanh toán (mức 5) so với lỗi lệch pixel giao diện nhỏ (mức 1).
+          * Các ô điểm cao nhất được đưa vào **PR Gate**; ô trung bình chạy **Nightly**; ô điểm rất thấp chuyển xuống **Best-effort**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - iOS Safari (22% user × WebKit engine khác hẳn Chrome × Lỗi nút thanh toán không bấm được) -> Risk CAO (Bắt buộc test).
+          - Windows 10 Firefox ESR (1% user × Gecko khá chuẩn × Lệch 2px footer) -> Risk THẤP (Chạy định kỳ).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy đánh giá rủi ro chỉ dựa vào thị phần mà bỏ qua "độ lệch kỹ thuật":** Safari iOS có thể chỉ chiếm 20% thị phần nhưng khác hoàn toàn Chromium về chính sách cookie/storage, viewport `vh`, và date parsing -> xác suất phát sinh bug tương thích cao gấp nhiều lần so với Edge (vốn dùng chung nhân Chromium với Chrome).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi khả năng kiểm thử có hạn, bạn sẽ chọn cặp cấu hình quan trọng và cấu hình biên bằng những tiêu chí nào?"
+        knowledge: "Áp dụng chiến lược chọn điểm neo và biên: giữ các cặp phổ biến nhất ngoài thực tế (primary baseline), bổ sung các điểm biên có xác suất lỗi tương thích cao nhất (phiên bản thấp nhất/cao nhất hỗ trợ, kiến trúc CPU hoặc rendering engine khác họ, môi trường tài nguyên hạn chế) thay vì dàn trải ngẫu nhiên."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi ngân sách CI có hạn, hãy áp dụng nguyên tắc **"Neo chính + Biên cực trị"**: giữ **1–2 cấu hình chính phổ biến nhất** (Primary Baseline) và dùng phần ngân sách còn lại cho **các cấu hình biên có xác suất lộ bug cao nhất** (bản cũ nhất còn hỗ trợ, bản mới nhất/beta, engine/kiến trúc khác họ, và thiết bị cấu hình yếu).
+
+          **2. Giải thích 4 tiêu chí chọn cấu hình biên**
+          1. **Cận dưới & Cận trên phiên bản (Min & Max Supported):** Ví dụ hỗ trợ JDK 17..21 -> test **JDK 17** (bắt lỗi dùng nhầm API Java 21) và **JDK 21** (bắt lỗi deprecation/reflection access mới); với màn hình test **320–360px** (rất nhỏ) và **4K/DPR 3x**.
+          2. **Khác họ Engine / Kiến trúc:** Chọn 1 đại diện **Chromium** (thay vì test cả Chrome + Edge + Opera cùng lúc), 1 **WebKit (Safari)**, 1 **Gecko (Firefox)**; chọn **x86_64** + **ARM64**.
+          3. **Môi trường khắt khe về tài nguyên / quyền:** Runner non-root, container `musl`, hoặc giả lập mạng 3G/CPU 4x slowdown.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ngân sách chỉ chạy được 3 trình duyệt -> Chọn:
+          1. Chrome Latest Desktop (Baseline phổ biến nhất - Blink)
+          2. Safari iOS Min-Supported (Biên WebKit + màn hình nhỏ + touch + chính sách storage chặt)
+          3. Firefox ESR (Biên Gecko + bản doanh nghiệp cũ)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy lãng phí slot test vào các trình duyệt/OS cùng nhân:** Dùng 2/3 ngân sách test cả Chrome lẫn Edge trên cùng Windows 11 không mang lại giá trị phát hiện lỗi mới tương xứng bằng việc thay Edge bằng **Safari (WebKit)** hoặc **Firefox (Gecko)**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt tuyên bố hỗ trợ chính thức, môi trường đã được kiểm thử và môi trường chỉ có khả năng hoạt động như thế nào?"
+        knowledge: "Phân cấp rõ ràng trong tài liệu phát hành và SLA: mức hỗ trợ chính thức (supported) đi kèm cam kết kiểm thử định kỳ và sửa lỗi; mức đã kiểm thử (tested/verified) xác nhận từng chạy đạt tại thời điểm nhất định; mức tương thích tiềm năng (best-effort/compatible) chỉ kỳ vọng hoạt động nhờ chuẩn chung nhưng không có cam kết kiểm thử hay vá lỗi riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần phân định rạch ròi 3 cấp độ trong tài liệu sản phẩm và SLA để tránh rủi ro pháp lý lẫn quá tải đội ngũ: **Officially Supported** (có chạy CI liên tục + cam kết vá lỗi theo SLA), **Tested / Verified** (từng kiểm chứng chạy đạt ở mốc phát hành nhất định), và **Compatible / Best-Effort** (kỳ vọng chạy được nhờ tuân thủ chuẩn chung nhưng không cam kết kiểm thử hay hotfix riêng).
+
+          **2. Giải thích cơ chế phân cấp Support Tiers**
+          | Mức tuyên bố | Có chạy CI định kỳ? | Cam kết vá lỗi (SLA) | Ví dụ thực tế |
+          | :--- | :--- | :--- | :--- |
+          | **Tier 1: Officially Supported** | Có (PR / Nightly) | **Có** (ưu tiên cao theo SLA) | Ubuntu 22.04 + JDK 21, Chrome 2 bản mới nhất |
+          | **Tier 2: Tested / Verified** | Chạy lúc Release hoặc kiểm tra mẫu | Có giới hạn / đánh giá theo trường hợp | RHEL 9, Edge trên macOS |
+          | **Tier 3: Best-Effort / Compatible** | Không | **Không cam kết** (hỗ trợ cộng đồng/nâng cấp) | Các bản Linux phân nhánh khác (Arch, Fedora) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```markdown
+          ## Support Policy (v2.4)
+          - **Supported (SLA):** JDK 17 LTS, JDK 21 LTS on Linux x86_64/ARM64.
+          - **Verified at release:** Windows Server 2022, macOS 14 (Apple Silicon).
+          - **Best-effort:** Other POSIX systems / JDK 22+ non-LTS.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy ghi chung chung "Chạy trên mọi Java >= 17":** Nếu không giới hạn rõ bản LTS hoặc nhà phân phối trong chính sách hỗ trợ, khi có lỗi trên JDK 22/23 non-LTS hoặc trình duyệt lạ, đội phát triển bị kẹt giữa việc vi phạm lời hứa với khách hàng hoặc phải gánh thêm ma trận CI ngoài kế hoạch.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng bộ kiểm tra khói chung cho mọi nền tảng để phát hiện sớm hỏng hóc tương thích ra sao?"
+        knowledge: "Thiết kế smoke suite gọn nhẹ, tất định và ít phụ thuộc dữ liệu ngoài để chạy trên mọi ô trong ma trận: tập trung vào khởi động runtime, nạp cấu hình/native library, kết nối cơ sở hạ tầng, luồng đăng nhập/API cốt lõi và render màn hình chính nhằm phát hiện sớm lỗi hỏng môi trường."
+        answer: |
+          **1. Trả lời trực diện**
+          Bộ **Cross-Platform Smoke Suite** phải **rất gọn (chạy < 2–3 phút mỗi ô), tất định và chạy trên mọi cấu hình của ma trận**, tập trung kiểm chứng các điểm hay gãy khi đổi môi trường nhất: khởi động runtime, nạp native library, xử lý file/encoding/locale, kết nối TLS/DB, luồng đăng nhập/API lõi và render giao diện chính.
+
+          **2. Giải thích cơ chế & các bài kiểm tra bắt buộc trong Smoke Suite**
+          * **Backend / CLI Java Smoke:**
+            1. Boot ứng dụng thành công trên JRE/OS đích (`--version` hoặc `/actuator/health` trả `200 UP`).
+            2. Nạp thành công thư viện native (JNI/JNA/Snappy/Netty epoll/kqueue) nếu có.
+            3. Đọc/ghi file đường dẫn tương đối chứa ký tự Unicode UTF-8 và kiểm tra múi giờ/format số chuẩn.
+            4. Thực thi 1 vòng tròn API cốt lõi (Request JSON -> DB -> Response JSON).
+          * **Web / Mobile Smoke:** Mở trang chủ không có `console.error` / unhandled promise rejection, render đúng layout cơ bản không tràn ngang, thực hiện thành công 1 thao tác tương tác chính (đăng nhập / tìm kiếm).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Tag("compat-smoke")
+          @Test
+          void shouldBootLoadNativeLibsAndHandleUtf8PathAcrossAllMatrixTargets() throws Exception {
+              Path f = tempDir.resolve("tài-liệu-utf8.txt");
+              Files.writeString(f, "1250.50", StandardCharsets.UTF_8);
+              assertThat(Files.readString(f, StandardCharsets.UTF_8)).isEqualTo("1250.50");
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy nhét quá nhiều test nghiệp vụ vào Smoke Suite:** Khi smoke suite kéo dài 25 phút trên mỗi ô của ma trận 12 cấu hình (= 300 phút runner!), đội ngũ sẽ bắt đầu tắt bớt ô ma trận vì quá chậm và đắt; hãy giữ smoke suite tập trung vào **rủi ro môi trường**, còn logic nghiệp vụ chạy ở unit test trên 1 nền tảng chuẩn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tương thích JDK, Bytecode & JVM Runtime"
+    questions:
+      - index: 0
+        question: "Một ứng dụng Java cần chạy trên nhiều bản JDK, bạn sẽ xác minh khả năng biên dịch và khả năng chạy khác nhau như thế nào?"
+        knowledge: "Phân biệt hai giai đoạn kiểm chứng: khả năng biên dịch liên quan tới `source`/`target` và `--release` trên JDK công cụ xây dựng, trong khi khả năng chạy đòi hỏi thực thi bộ test trên chính JRE/JDK đích (qua toolchain hoặc container runtime) để phát hiện khác biệt API runtime, reflection, module access (`--add-opens`) và hành vi thư viện chuẩn."
+        answer: |
+          **1. Trả lời trực diện**
+          **Kiểm chứng biên dịch** chỉ bảo đảm mã nguồn hợp lệ về cú pháp và API bề mặt ở mức `--release` mục tiêu; còn **kiểm chứng runtime** bắt buộc phải **chạy thật bộ test/smoke test trên từng JRE/JDK đích** (qua CI matrix hoặc Java Toolchains) để phát hiện lỗi chỉ nổ lúc chạy như module encapsulation (`--add-opens`), reflection, thư viện native, bảo mật TLS hoặc thay đổi hành vi thư viện chuẩn.
+
+          **2. Giải thích cơ chế & bảng so sánh**
+          | Giai đoạn | Công cụ / Cơ chế | Bắt được lỗi gì? | Bỏ sót lỗi gì? |
+          | :--- | :--- | :--- | :--- |
+          | **Compile-time** | `javac --release 17` | Sai cú pháp Java mới, gọi method JDK 21 không có ở JDK 17 | Lỗi reflection vào `java.base`, TLS cipher mặc định, hành vi GC/Locale |
+          | **Runtime** | Chạy JAR/test trên container `temurin:17-jre`, `21-jre` | `InaccessibleObjectException`, lỗi SSL/TLS cũ, lỗi JIT/ClassLoader | Không bắt được lỗi biên dịch nếu không chạy test trên nhánh code |
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Biên dịch nhắm chuẩn JDK 17 nhưng chạy kiểm chứng runtime trên cả JRE 17 và JRE 21:
+          ./mvnw verify -Dmaven.compiler.release=17
+          docker run --rm -v "$PWD/target:/app" eclipse-temurin:17-jre java -jar /app/app.jar --smoke-test
+          docker run --rm -v "$PWD/target:/app" eclipse-temurin:21-jre java -jar /app/app.jar --smoke-test
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy "Biên dịch `--release 17` trên JDK 21 rồi yên tâm không test trên JRE 17":** Ví dụ một thư viện phụ thuộc (compiled bằng JDK 21 hoặc dùng `MethodHandles`/reflection vào nội bộ JDK) có thể chỉ gãy khi thực thi thật trên JRE 17, hoặc ngược lại app biên dịch cho JDK 17 chạy trên JDK 21 bị chặn `setAccessible(true)` do Strong Encapsulation (JEP 403)!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ nhận diện một API JDK mới vô tình được dùng trong mã cần chạy trên phiên bản JDK cũ bằng cách nào?"
+        knowledge: "Sử dụng cờ `--release <version>` của `javac` thay vì chỉ đặt `-source/-target` vì `--release` kiểm tra cả chữ ký thư viện chuẩn JDK ở phiên bản đích; kết hợp công cụ kiểm tra bytecode/API tĩnh (như Animal Sniffer hoặc plugin tương thích Maven/Gradle) để ngăn lỗi `NoSuchMethodError` lúc chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay thế ngay cặp cờ `-source`/`-target` bằng cờ **`--release <version>`** của `javac` (hoặc `JavaToolchain` đúng bản JDK đích), vì `--release` buộc trình biên dịch đối chiếu cả **public API của thư viện chuẩn JDK ở phiên bản đích** — kết hợp thêm **Animal Sniffer** nếu cần quét lại cả bytecode các dependency hoặc trường hợp dùng reflection.
+
+          **2. Giải thích cơ chế khác biệt `-source/-target` vs `--release`**
+          * **Lỗ hổng của `-source 17 -target 17` trên máy cài JDK 21:** Cờ này chỉ ép cú pháp ngôn ngữ và classfile version 61 (Java 17), nhưng vẫn **link với thư viện chuẩn `rt.jar`/jmod của JDK 21**! Ví dụ gọi `List.getFirst()` (mới có ở Java 21) vẫn **biên dịch thành công** trên JDK 21, nhưng khi chạy trên JRE 17 sẽ nổ `NoSuchMethodError: java.util.List.getFirst()`.
+          * **Cách `--release 17` ngăn chặn:** `javac --release 17` sử dụng bảng chữ ký API lịch sử (`ct.sym`) đi kèm JDK, lập tức báo **lỗi biên dịch** nếu code chạm vào `List.getFirst()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```xml
+          <!-- Maven: Luôn dùng <release> thay cho <source>/<target> -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <configuration><release>17</release></configuration>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy kinh điển với `ByteBuffer.flip()` trên JDK 8 vs JDK 9+:** Trên JDK 9+, `ByteBuffer.flip()` trả về `ByteBuffer` (covariant return type) thay vì `Buffer` như JDK 8; nếu biên dịch bằng `-source 8 -target 8` trên JDK 11/17 mà không dùng `--release 8`, file `.class` sẽ mang chữ ký `()Ljava/nio/ByteBuffer;` và nổ ngay `NoSuchMethodError` trên JRE 8!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích rủi ro khi thay đổi mức bytecode và cấu hình compiler đối với các máy chủ dùng JDK cũ ra sao?"
+        knowledge: "Hiểu cơ chế class file major version của JVM: nâng `--release` hoặc target bytecode khiến JVM cũ từ chối nạp lớp với lỗi `UnsupportedClassVersionError`, đồng thời các cờ compiler mới hoặc tối ưu hóa thư viện phụ thuộc (compiled ở JDK cao hơn) cũng phá vỡ tương thích nhị phân trên runtime cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Nâng mức bytecode (`--release` / `target`) làm tăng **class file major version** trong header `.class`, khiến mọi máy chủ chạy JVM cũ hơn từ chối nạp lớp với lỗi **`UnsupportedClassVersionError`** ngay lúc khởi động; ngoài ra còn phải kiểm tra cả **major version của mọi thư viện phụ thuộc (transitive JARs)** và khả năng hỗ trợ các cờ compiler/preview của runtime đích.
+
+          **2. Giải thích cơ chế Class File Version & tác động**
+          * **Quy tắc phiên bản nhị phân JVM:** JDK 8 = major `52`, JDK 11 = `55`, JDK 17 = `61`, JDK 21 = `65` (công thức `44 + JavaVersion`). Một JVM có thể chạy classfile của phiên bản **bằng hoặc thấp hơn** nó, tuyệt đối không chạy được bản cao hơn.
+          * **Rủi ro từ thư viện bên thứ ba:** Dù ứng dụng của bạn đặt `--release 17`, nếu bạn nâng cấp một dependency (ví dụ Spring Boot 3.x hay thư viện nội bộ) đã biên dịch ở JDK 21 (`major 65`), máy chủ JRE 17 vẫn sập khi nạp class của dependency đó!
+          * **Kiểm tra tự động:** Dùng plugin như `maven-enforcer-plugin` (`enforceBytecodeVersion`) quét **toàn bộ classpath** (cả app lẫn transitive dependency) bảo đảm `maxJdkVersion <= 17`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Kiểm tra nhanh major version thực tế của một file .class bên trong JAR:
+          javap -v -cp target/app.jar com.example.Main | grep "major version"
+          # Output: major version: 61 -> Yêu cầu tối thiểu JRE 17 (sẽ lỗi trên JRE 11/8)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy Multi-Release JAR (`META-INF/versions/`):** Một thư viện hỗ trợ đa JDK thường đóng gói Multi-Release JAR (có cả bản class 17 lẫn 21 bên trong). Khi quét bytecode version bằng công cụ kiểm tra, phải cấu hình loại trừ thư mục `META-INF/versions/21/` hoặc kiểm tra đúng đường dẫn gốc để không báo lỗi giả.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi nâng cấp JDK làm thay đổi hành vi mã hóa ký tự hoặc múi giờ, bạn sẽ thiết kế kiểm thử hồi quy như thế nào?"
+        knowledge: "Nắm các thay đổi lịch sử giữa các bản JDK (như JEP 400 mặc định UTF-8 từ Java 18 hay chuyển đổi dữ liệu CLDR/TZDB ảnh hưởng định dạng ngày giờ, tên múi giờ); viết test xác minh tường minh với dữ liệu đa ngôn ngữ, mã hóa byte-chuỗi và các múi giờ có DST/quy tắc lịch sử khi chạy trên nhiều bản JDK."
+        answer: |
+          **1. Trả lời trực diện**
+          Các bản nâng cấp JDK thường mang theo thay đổi ngầm về **Charset mặc định** (JEP 400 đổi `Charset.defaultCharset()` sang UTF-8 từ JDK 18) và **dữ liệu Locale/Timezone (`CLDR` & `TZDB`)**; vì vậy phải thiết kế bộ regression test kiểm tra dữ liệu đa ngôn ngữ tường minh `UTF-8`, định dạng ngày/số/tên viết tắt múi giờ và chuyển đổi DST trên cả **JDK cũ lẫn JDK mới**.
+
+          **2. Giải thích cơ chế các thay đổi dễ gây hỏng âm thầm**
+          * **Charset mặc định (JEP 400 - JDK 18+):** Trước JDK 18, `new FileReader(...)`, `new String(bytes)` không truyền charset trên Windows lấy `Cp1252` (lỗi font tiếng Việt hoặc lệch checksum), từ JDK 18 mặc định là `UTF-8`. Nếu phần mềm cũ phụ thuộc gián tiếp vào encoding OS (hoặc tích hợp hệ thống legacy Windows), kết quả đọc/ghi sẽ thay đổi!
+          * **Locale Data (`CLDR` vs `COMPAT`) & `TZDB`:** Từ JDK 9+ chuyển sang chuẩn CLDR (và JDK 23 bỏ hẳn `COMPAT`), cách viết dấu phẩy/chấm, ký hiệu tiền tệ hay tên viết tắt múi giờ/ngày (`Sept` vs `Sep` ở một số locale) thay đổi -> làm gãy các bộ parser dùng `DateTimeFormatter` không khóa pattern hoặc assertion so chuỗi cứng!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Test hồi quy phát hiện lệch Locale/CLDR và Charset qua các bản JDK:
+          @Test
+          void shouldFormatAndEncodeConsistentlyAcrossJdkVersions() {
+              DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z", Locale.US);
+              String formatted = fmt.format(ZonedDateTime.of(2026, 9, 15, 10, 30, 0, 0, ZoneId.of("America/New_York")));
+              assertThat(formatted).isEqualTo("2026-09-15 10:30 EDT"); // Kiểm chứng quy tắc DST + CLDR
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `DateTimeFormatter.ofLocalizedDateTime(...)` để serialize dữ liệu trao đổi:** Đầu ra phụ thuộc hoàn toàn vào phiên bản CLDR của từng bản JDK! Trong giao tiếp hệ thống/test assertion, luôn dùng chuẩn cố định ISO-8601 (`DateTimeFormatter.ISO_OFFSET_DATE_TIME`) và `StandardCharsets.UTF_8` tường minh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra tác động của bộ thu gom rác hoặc thay đổi runtime lên hành vi quan sát được của ứng dụng bằng cách nào?"
+        knowledge: "Không kiểm tra chi tiết nội bộ GC vốn không đảm bảo giữa các phiên bản, mà kiểm chứng các tính chất quan sát được dưới tải thực tế: độ trễ đuôi (pause/tail latency), mức dùng bộ nhớ đỉnh, xử lý `SoftReference`/`WeakReference`/`Cleaner` và các cờ JVM còn hiệu lực hay đã bị loại bỏ qua các bản JDK."
+        answer: |
+          **1. Trả lời trực diện**
+          Không viết test phụ thuộc vào thời điểm chính xác `finalize()` hay GC chạy (vốn không tất định); thay vào đó kiểm chứng **hai lớp hành vi quan sát được**: (1) **Kiểm tra khởi động & cờ JVM** (phát hiện cờ GC cũ đã bị xóa như CMS hay thay đổi mặc định G1/ZGC), và (2) **Đo hiệu năng tải thực tế (`p99` tail latency, pause time, heap peak) kèm bài test vòng đời `WeakReference`/`Cleaner`**.
+
+          **2. Giải thích cơ chế & các điểm cần xác minh khi đổi JDK/GC**
+          * **Thay đổi cờ JVM & Hành vi mặc định:** Nâng từ JDK 8 lên 17/21 làm nhiều cờ bị xóa (`-XX:+UseConcMarkSweepGC`, `-XX:PermSize`) khiến container từ chối khởi động (`Unrecognized VM option`), và mặc định đổi từ Parallel GC sang **G1GC** (hoặc chọn **Generational ZGC** trên JDK 21+).
+          * **Đo lường quan sát được (Observable Properties):**
+            - Chạy soak/load test dưới áp lực heap thực tế, đọc **JFR (Java Flight Recorder)** hoặc `gc` log (`-Xlog:gc*:...` thống nhất từ JDK 9+) để so sánh `max pause`, `p99 latency` và `allocation rate`.
+            - Với cache tự viết dùng `SoftReference`/`WeakReference` hoặc tài nguyên off-heap giải phóng qua `Cleaner`, chạy test áp lực tạo/hủy liên tục (có giới hạn `-Xmx` chặt) để xác nhận không bị `OutOfMemoryError` hay giữ tài nguyên quá lâu.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Smoke check toàn bộ JVM flags sản phẩm trên JDK mới trước khi deploy:
+          java -XX:+UseG1GC -Xlog:gc*:file=gc.log:time,uptime -Xmx512m -jar app.jar --smoke-test
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `System.gc()` trong unit test để khẳng định logic dọn tài nguyên:** `System.gc()` chỉ là gợi ý (có thể bị tắt bởi `-XX:+DisableExplicitGC` trên production!) và không đảm bảo thu hồi tức thì mọi đối tượng; nếu cần dọn tài nguyên tất định (file handle, socket, native memory), bắt buộc dùng **`AutoCloseable` + `try-with-resources`** thay vì dựa vào GC/`Cleaner`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Hệ điều hành, Locale, Native Library & Kiến trúc CPU"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra khác biệt về dấu phân cách đường dẫn, quyền tệp và tính phân biệt chữ hoa chữ thường giữa các hệ điều hành ra sao?"
+        knowledge: "Hiểu khác biệt cốt lõi giữa Windows (case-insensitive, `\\`, khóa file đang mở, mô hình ACL) và Linux/macOS (case-sensitive, `/`, quyền POSIX): kiểm thử đọc ghi bằng API chuẩn (`java.nio.file.Path`), tên file trùng khác hoa thường, đường dẫn dài/khoảng trắng và kiểm chứng xử lý quyền truy cập cũng như đóng stream trước khi xóa."
+        answer: |
+          **1. Trả lời trực diện**
+          Chạy bộ test đọc/ghi tệp trên **cả Windows lẫn Linux** trong CI matrix, sử dụng API chuẩn **`java.nio.file.Path`** (tránh nối chuỗi `/` hoặc `\\`), kiểm thử rõ các tình huống biên: **tên file chỉ khác hoa/thường**, **xóa/di chuyển file ngay sau khi đọc** (bắt lỗi khóa file handle trên Windows), và **quyền POSIX non-root** trên Linux.
+
+          **2. Giải thích cơ chế khác biệt OS & các ca test cần có**
+          | Khía cạnh | Windows (NTFS) | Linux (ext4/overlayfs) | Ca test tương thích cần viết |
+          | :--- | :--- | :--- | :--- |
+          | **Hoa / thường (Case sensitivity)** | Mặc định **không phân biệt** (`a.txt == A.txt`) | **Phân biệt** (`a.txt != A.txt`) | Kiểm tra đọc resource đúng chính xác chữ hoa/thường như trong JAR/Linux |
+          | **Khóa file (File locking)** | **Không thể xóa/đổi tên** file đang có stream mở | Vẫn `unlink` được dù tiến trình khác đang mở | Đóng mọi `InputStream`/`Files.walk`/`Stream<Path>` bằng `try-with-resources` rồi mới xóa `@TempDir` |
+          | **Đường dẫn & Quyền** | `\`, ổ đĩa `C:\`, ACL | `/`, quyền `rwx` / `chmod` | Dùng `Path.resolve(...)`, kiểm tra đường dẫn có khoảng trắng & chạy user non-root |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Dùng Path.resolve() và try-with-resources để không bị lỗi xóa file đang mở trên Windows
+          Path target = tempDir.resolve("sub dir").resolve("report.csv");
+          Files.createDirectories(target.getParent());
+          try (var lines = Files.lines(target, StandardCharsets.UTF_8)) {
+              assertThat(lines.count()).isPositive();
+          } // Stream được đóng trước khi JUnit @TempDir dọn thư mục trên Windows!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hay gặp trên Windows với `Files.walk()` / `Files.list()`:** Rất nhiều lập trình viên gọi `Files.list(dir).findFirst()` mà không bọc trong `try-with-resources` — trên Linux test vẫn xanh, nhưng lên Windows giữ nguyên directory handle khiến bước xóa `@TempDir` cuối test nổ `IOException: The process cannot access the file`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi thao tác đọc ghi tệp thất bại chỉ trên Windows hoặc Linux, bạn sẽ thu thập dấu vết môi trường nào để tìm nguyên nhân?"
+        knowledge: "Thu thập ngữ cảnh hệ điều hành và hệ thống tệp nơi lỗi xảy ra: đường dẫn tuyệt đối đã chuẩn hóa, encoding tên tệp, `umask`/quyền POSIX hoặc ACL, trạng thái khóa tệp (file lock/open handle trên Windows), loại filesystem (NTFS, ext4, overlayfs) và giới hạn độ dài đường dẫn hoặc ký tự bị cấm."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lỗi I/O chỉ xảy ra trên một hệ điều hành, cần thu thập **5 dấu vết ngữ cảnh tại thời điểm lỗi**: **(1) Đường dẫn tuyệt đối thực tế & độ dài ký tự**, **(2) User/UID đang chạy & quyền POSIX/ACL (`umask`)**, **(3) Loại filesystem & mount flags (`ro`/`noexec`)**, **(4) Trạng thái file lock/open handles**, và **(5) Tên OS/JVM `file.encoding`**.
+
+          **2. Giải thích quy trình thu thập dấu vết theo từng hệ điều hành**
+          * **Trên Linux:**
+            - `id` (UID/GID, kiểm tra user non-root trong container), `ls -ld <parent_dir> <file>` (quyền rwx và sticky bit), `umask`.
+            - `df -Th <path>` và `mount` (xác định `overlayfs`, `tmpfs`, `nfs` hoặc cờ `ro` read-only / `noexec` khi nạp `.so`!).
+            - `lsof <file>` (file descriptor đang mở/giữ xóa).
+          * **Trên Windows:**
+            - Độ dài đường dẫn vượt 260 ký tự (`MAX_PATH` nếu chưa bật `LongPathsEnabled`), ký tự cấm (`:`, `*`, `?`, `<`, `>`, `|`, tên `CON`/`NUL`), quyền NTFS (`icacls <path>`), và tiến trình/antivirus đang giữ handle khóa file (`handle.exe` / Resource Monitor).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Log ngữ cảnh chẩn đoán an toàn khi thao tác file thất bại trong test/app:
+          log.error("File op failed: os={}, user={}, path={}, exists={}, writable={}, fs={}",
+                  System.getProperty("os.name"), System.getProperty("user.name"),
+                  target.toAbsolutePath().normalize(), Files.exists(target),
+                  Files.isWritable(target.getParent()), Files.getFileStore(target.getParent()).type());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy container mount `/tmp` với cờ `noexec` trên Linux bảo mật cao:** Các thư viện JNI (như RocksDB, Snappy, SQLite JDBC) thường giải nén file `.so` vào `/tmp` rồi gọi `System.load(...)` -> trên Linux hardened có `noexec` trên `/tmp` sẽ báo `Permission denied (failed to map segment from shared object)` dù quyền file là `755`! Khắc phục bằng chỉ định `-Djava.io.tmpdir` hoặc thư mục nạp native riêng có quyền `exec`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm chứng tính tương thích của xử lý Unicode và kết thúc dòng giữa các nền tảng như thế nào?"
+        knowledge: "Kiểm tra đồng thời encoding (`UTF-8` tường minh thay cho `Charset.defaultCharset()`), chuẩn hóa Unicode (NFC vs NFD thường gặp giữa macOS và Linux/Windows) trong so sánh chuỗi/tên tệp, ký tự ngoài BMP (emoji/surrogate pair) và sự khác nhau giữa `CRLF` (`\r\n`) với `LF` (`\n`) khi parse hoặc tính hash tệp."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế bộ test đa nền tảng kiểm chứng 4 điểm gãy kinh điển về văn bản: **(1) Ép dùng `StandardCharsets.UTF_8` tường minh**, **(2) So sánh chuỗi/tên file có dấu tiếng Việt dưới cả hai dạng chuẩn hóa `NFC` và `NFD`**, **(3) Ký tự ngoài BMP (emoji/surrogate pairs 4 byte)** khi cắt chuỗi/tính độ dài, và **(4) Kết thúc dòng `CRLF` (`\r\n`) vs `LF` (`\n`)** khi parse hoặc băm checksum file.
+
+          **2. Giải thích cơ chế các bẫy Unicode & Line Ending**
+          * **NFC vs NFD (rất hay gặp giữa macOS và Linux/Windows):** macOS `APFS`/`HFS+` thường lưu tên file dạng **NFD** (phân rã: `"á"` = `"a"` + dấu sắc `\u0301`, dài 2 `char`), trong khi Linux/Windows dùng **NFC** (dựng sẵn: `"\u00E1"`, dài 1 `char`). Hai chuỗi nhìn y hệt trên màn hình nhưng `stringA.equals(stringB)` trả **`false`**! Phải gọi `Normalizer.normalize(s, Normalizer.Form.NFC)` trước khi so sánh/băm tên file.
+          * **Emoji & Surrogate Pair (ngoài BMP):** Một emoji `"🚀"` trong Java chiếm `2` `char` (`String.length() == 2`), nếu cắt chuỗi bằng `substring(0, 1)` sẽ tạo nửa surrogate lỗi vỡ UTF-8! Cần kiểm tra bằng `codePointCount(...)` / `offsetByCodePoints(...)`.
+          * **Line Endings (`\r\n` vs `\n`):** Git trên Windows với `core.autocrlf=true` biến `\n` thành `\r\n`, làm sai `SHA-256` file hoặc sai kích thước byte; chuẩn hóa bằng `.gitattributes` (`* text=auto eol=lf`) và dùng `\R` trong regex tách dòng Java.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          String nfc = Normalizer.normalize("Hóa đơn 🚀", Normalizer.Form.NFC);
+          String nfd = Normalizer.normalize("Hóa đơn 🚀", Normalizer.Form.NFD);
+          assertThat(nfc).isNotEqualTo(nfd); // Lệch nếu không chuẩn hóa!
+          assertThat(Normalizer.normalize(nfd, Normalizer.Form.NFC)).isEqualTo(nfc);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy `UTF8` vs `UTF8MB4` trên MySQL:** Nhiều database MySQL cũ cấu hình `utf8` (thực chất là `utf8mb3`, chỉ tối đa 3 byte), khi app gửi emoji hoặc ký tự 4 byte hợp lệ từ mobile sẽ nổ ngay `SQLException: Incorrect string value` — luôn đưa ký tự 4-byte (`🚀`, `𠮷`) vào bộ test tương thích!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá khác biệt về locale, định dạng số và lịch hiển thị khi chạy trên các thiết bị có vùng ngôn ngữ khác nhau ra sao?"
+        knowledge: "Kiểm thử ứng dụng dưới nhiều `Locale` khác nhau (như dấu thập phân `,` vs `.`, phân cách hàng nghìn, `toLowerCase()` nhạy locale như tiếng Thổ Nhĩ Kỳ `I/ı`, định dạng tiền tệ và lịch/tuần đầu tiên) để đảm bảo logic giao thức nội bộ luôn dùng `Locale.ROOT` còn tầng hiển thị tuân thủ vùng người dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân tách rạch ròi hai lớp khi kiểm thử đa vùng ngôn ngữ: **Lớp logic/giao thức nội bộ** (parse CSV, SQL, JSON, enum, header HTTP) phải luôn dùng **`Locale.ROOT` / `Locale.US`** bất biến dưới mọi thiết bị; còn **Lớp hiển thị UI** phải được test dưới nhiều Locale đặc thù (như `vi-VN`, `de-DE`, `tr-TR`, `ar-SA`) để xác minh định dạng số, tiền tệ, lịch và viết hoa/thường đúng ngữ cảnh.
+
+          **2. Giải thích các điểm gãy Locale phổ biến cần đưa vào test**
+          * **Dấu thập phân & Hàng nghìn:** Tại `vi-VN` hoặc `fr-FR`, `1250.5` được `NumberFormat` định dạng thành `"1.250,50"` hoặc `"1250,50"` (dấu phẩy!). Nếu backend dùng `String.format("%.2f", price)` không truyền `Locale.ROOT` để xuất file CSV/XML hay câu query, dữ liệu sẽ hỏng ngay trên máy người dùng châu Âu/Việt Nam.
+          * **Bẫy Turkish Locale (`tr-TR`):** Trong tiếng Thổ Nhĩ Kỳ, `"TITLE".toLowerCase(new Locale("tr", "TR"))` cho ra `"tıtle"` (chữ `ı` không chấm) thay vì `"title"`, làm gãy tra cứu key Map, tên bảng hay HTTP header! Mọi chuyển đổi hoa/thường kỹ thuật bắt buộc dùng `toLowerCase(Locale.ROOT)`.
+          * **Lịch & Tuần đầu tiên:** Ngày bắt đầu tuần (Chủ nhật ở Mỹ vs Thứ Hai ở Việt Nam/Châu Âu theo chuẩn ISO), định dạng `dd/MM` vs `MM/dd`, hoặc lịch Phật lịch (`th-TH` năm 2569 thay vì 2026!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {"en-US", "vi-VN", "tr-TR", "th-TH"})
+          void shouldKeepProtocolKeysAndCsvNumbersInvariantUnderAnyDeviceLocale(String langTag) {
+              Locale.setDefault(Locale.forLanguageTag(langTag));
+              assertThat("HEADER".toLowerCase(Locale.ROOT)).isEqualTo("header");
+              assertThat(String.format(Locale.ROOT, "%.2f", 1250.5)).isEqualTo("1250.50");
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chạy CI chỉ với `en_US.UTF-8`:** Nếu không chạy một job hoặc parameterized test giả lập `vi-VN` và `tr-TR`, các lỗi `Locale.getDefault()` sẽ không bao giờ lộ cho tới khi khách hàng ở khu vực đó sử dụng sản phẩm!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi sản phẩm phụ thuộc vào thư viện native, bạn sẽ xác minh kiến trúc CPU và khả năng tải thư viện trên các nền tảng như thế nào?"
+        knowledge: "Kiểm chứng toàn bộ chuỗi nạp JNI/JNA trên từng tổ hợp OS-kiến trúc-libc: đúng binary cho `x86_64` vs `aarch64`, tương thích `glibc` vs `musl` (Alpine) và các thư viện động hệ thống đi kèm (`ldd`/`otool`), kết hợp smoke test gọi thực tế hàm native ngay lúc khởi động."
+        answer: |
+          **1. Trả lời trực diện**
+          Với sản phẩm có thư viện native (JNI/JNA như RocksDB, Netty `tcnative`, SQLite, OpenCV), không thể chỉ kiểm tra ở mức bytecode Java; phải **chạy smoke test gọi thực tế hàm native trên từng tổ hợp `(OS × Kiến trúc CPU x86_64/arm64 × C-library glibc/musl)`**, kèm kiểm tra dependency thư viện động (`ldd` / `otool -L`) trong container/môi trường đích.
+
+          **2. Giải thích cơ chế & 3 nguyên nhân lỗi nạp native thường gặp**
+          1. **Sai kiến trúc CPU (`x86_64` vs `aarch64`):** Developer dùng Mac M1/M2/M3 (ARM64) hoặc deploy lên AWS Graviton (ARM64), nhưng artifact chỉ đóng gói file `.so`/`.dylib` cho `x86_64` -> lỗi `UnsatisfiedLinkError: wrong ELF class` hoặc `no ... in java.library.path`.
+          2. **Lệch chuẩn thư viện C (`glibc` vs `musl` trên Alpine):** File `.so` biên dịch trên Ubuntu (`glibc`) khi chạy trên Docker `eclipse-temurin:21-jre-alpine` (`musl`) sẽ lỗi `Error loading shared library ...: symbol not found` hoặc `ld-linux-x86-64.so.2: No such file`.
+          3. **Thiếu thư viện hệ thống đi kèm (vd `libstdc++`, `libgomp`):** Kiểm tra trước bằng `ldd` trên Linux (`not found` là báo động đỏ!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Kiểm tra trong CI Docker matrix (cả amd64/arm64 & alpine/ubuntu):
+          docker run --rm --platform linux/arm64 my-app:test java -jar app.jar --verify-native-libs
+          # Kiểm tra các shared library bị thiếu trên binary .so:
+          ldd /path/to/libnative.so | grep "not found" && exit 1 || echo "All native deps resolved"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên kiểm tra khởi tạo thực sự của lớp JNI:** Một số ứng dụng chỉ nạp thư viện native theo kiểu *lazy* khi user gọi tới tính năng nén/mã hóa cụ thể; nên nếu smoke test chỉ kiểm tra `/actuator/health` mà không gọi thực tế 1 thao tác đi qua JNI, lỗi `UnsatisfiedLinkError` vẫn lọt lên production!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế bài thử để phát hiện khác biệt giữa kiến trúc x86-64 và ARM64 mà không phụ thuộc vào giả định hiệu năng ra sao?"
+        knowledge: "Tập trung vào các khác biệt ngữ nghĩa và hành vi thực thi giữa x86-64 và ARM64 thay vì benchmark tốc độ: mô hình bộ nhớ yếu hơn trên ARM64 dễ bộc lộ thiếu đồng bộ/volatile trong code đa luồng, khác biệt làm tròn dấu phẩy động/SIMD, tràn bit hoặc sai lệch endianness/alignment trong thao tác cấp thấp."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì so sánh tốc độ thô, hãy thiết kế bài test nhắm vào **các khác biệt ngữ nghĩa phần cứng giữa x86-64 và ARM64**: chạy **stress test đa luồng** (để mô hình bộ nhớ yếu *weak memory model* của ARM64 phơi bày lỗi thiếu `volatile`/barrier), kiểm tra **toán học dấu phẩy động (FMA) & phép dịch bit/unaligned memory access** (`ByteBuffer` / `VarHandle`), và kiểm tra **SIMD/native extension**.
+
+          **2. Giải thích cơ chế khác biệt ngữ nghĩa x86-64 vs ARM64**
+          * **Memory Ordering Model (quan trọng nhất trong Java đa luồng):** x86-64 có mô hình bộ nhớ mạnh (*TSO - Total Store Order*), vô tình che giấu nhiều lỗi thiếu `volatile` hoặc `happens-before` trong code concurrent. ARM64 có **Weak Memory Model** (cho phép CPU/compiler đảo thứ tự load/store mạnh hơn) -> code đa luồng thiếu đồng bộ chạy xanh 1000 lần trên Intel x86-64 nhưng có thể đọc thấy dữ liệu khởi tạo nửa vời trên ARM64 (Apple Silicon / AWS Graviton)!
+          * **Floating-Point FMA (`Fused Multiply-Add`) & Vectorization:** ARM64 có thể gộp `a * b + c` thành 1 lệnh phần cứng không làm tròn trung gian (khác nhẹ ở bit cuối ULP nếu không khóa `strictfp`/thuật toán chuẩn).
+          * **Byte Order / Unaligned Access / Native Struct Padding:** Khi tương tác với `ByteBuffer` hoặc JNA/FFM API, kiểm tra tường minh `ByteOrder.BIG_ENDIAN` / `LITTLE_ENDIAN` và alignment.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Stress test đa luồng chạy lặp trên runner ARM64 (Graviton/Apple Silicon) để bắt thiếu `volatile`/happens-before
+          @RepeatedTest(500)
+          void shouldNeverObservePartiallyPublishedStateUnderWeakMemoryModel() throws Exception {
+              // Dùng 2 thread song song (writer publish object + reader assert fields) với jcstress hoặc CountDownLatch
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng QEMU emulation (`docker run --platform linux/arm64` trên máy x86) để kết luận về concurrency ARM64:** QEMU user-mode emulation trên máy x86 thực chất chạy trên nhân/bộ nhớ x86 và **rất chậm hoặc không tái hiện đúng weak memory reordering phần cứng của ARM64 thật**! Để bắt lỗi đồng thời trên ARM64, bắt buộc chạy trên **runner ARM64 vật lý/cloud** (AWS Graviton hoặc macOS M-series).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Trình duyệt, Thiết bị, Giao diện & Nhập liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn phiên bản trình duyệt nào để kiểm tra giao diện và dựa trên chính sách hỗ trợ nào?"
+        knowledge: "Phân nhóm theo nhân trình duyệt (Chromium, Gecko/Firefox, WebKit/Safari) thay vì chỉ đếm tên trình duyệt thương mại, kết hợp dữ liệu thị phần người dùng thực tế và chính sách cửa sổ hỗ trợ (thường là N phiên bản ổn định gần nhất, Safari gắn với bản macOS/iOS và các bản ESR cho doanh nghiệp)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn trình duyệt kiểm thử theo **nhân render (Browser Engine)**: **Chromium (Chrome/Edge)**, **Gecko (Firefox)** và **WebKit (Safari)** dựa trên dữ liệu người dùng thực tế, áp dụng chính sách cửa sổ trượt **"N bản ổn định gần nhất"** (ví dụ 2 bản gần nhất cho evergreen browser, bản **Firefox ESR** cho doanh nghiệp và **2 phiên bản iOS/macOS lớn gần nhất** cho Safari).
+
+          **2. Giải thích cơ chế & chính sách phân nhóm**
+          * **Nhóm theo Engine thay vì tên thương mại:** Chrome, Edge, Opera và Android WebView đều dùng Blink/Chromium -> kiểm tra 1 đại diện chính (Chrome) kèm kiểm tra nhanh Edge/WebView là đủ; ưu tiên tài nguyên cho **Safari (WebKit)** và **Firefox (Gecko)** vốn có engine khác hẳn.
+          * **Đặc thù của Safari:** Safari cập nhật gắn liền với OS (macOS/iOS) chứ không tự cập nhật độc lập như Chrome, và trên iOS **mọi trình duyệt (kể cả Chrome iOS)** đều buộc dùng nhân WebKit của Apple -> bắt buộc kiểm thử trên iOS Safari thật/WebKit!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Chính sách Browserslist & Playwright Matrix chuẩn:
+          - Evergreen: last 2 Chrome versions, last 2 Firefox versions, Firefox ESR
+          - Apple/WebKit: last 2 Safari major versions (macOS + iOS WebKit)
+          - Loại bỏ: IE11, trình duyệt < 0.5% thị phần nếu không có SLA riêng.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiểu nhầm "Test Chrome trên iPhone là test nhân Blink":** Trên iOS, Chrome chỉ là lớp vỏ bọc quanh **WKWebView (WebKit)** của iOS; nếu chỉ test Chrome trên Android/Desktop mà bỏ qua WebKit iOS, bạn sẽ bỏ sót toàn bộ lỗi CSS/JS đặc thù của Apple!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phát hiện hành vi JavaScript hoặc CSS khác nhau giữa các trình duyệt bằng cách xây dựng tình huống kiểm thử nào?"
+        knowledge: "Tập trung kiểm thử các điểm dễ sai lệch giữa engine: CSS layout (flex/grid subgrid, viewport unit `vh`/`dvh`, sticky/scroll container, font rendering), API JavaScript mới/bất đồng bộ (date parsing, `Intl`, clipboard, storage quota) và thực thi cùng bộ E2E/visual regression trên đa trình duyệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Xây dựng bộ **Cross-Browser E2E + Visual Regression** (bằng Playwright chạy cả `chromium`, `firefox`, `webkit`) tập trung vào các điểm engine hay khác nhau nhất: **CSS layout & viewport mobile (`100vh` vs `100dvh`, `position: sticky`, Flexbox gap/shrink)**, **Date parsing (`new Date("2026-11-29 10:00")`)**, **`Intl`/Clipboard/Storage API** và **animation/focus handling**.
+
+          **2. Giải thích các tình huống dễ gãy giữa Blink / Gecko / WebKit**
+          * **CSS & Viewport:** Trên Safari iOS, `100vh` tính cả thanh địa chỉ nên che mất nút CTA ở đáy màn hình (phải dùng `100dvh`); `position: sticky` hỏng nếu phần tử cha có `overflow: hidden`; `<input type="date">` hay thanh cuộn hiển thị khác nhau giữa các OS.
+          * **JavaScript Engine (`V8` vs `SpiderMonkey` vs `JavaScriptCore`):**
+            - `new Date("2026-11-29 10:00:00")` chạy được trên V8 Chrome nhưng trả về **`Invalid Date`** trên Safari JavaScriptCore (đòi hỏi đúng chuẩn ISO `T`!).
+            - API `navigator.clipboard.writeText` trên Safari yêu cầu gọi trực tiếp đồng bộ trong user-gesture handler (nếu gọi sau `await fetch(...)` có thể bị chặn!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```typescript
+          // Playwright config: Chạy cùng 1 bộ E2E & visual snapshot trên 3 engine độc lập
+          projects: [
+            { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+            { name: 'firefox',  use: { ...devices['Desktop Firefox'] } },
+            { name: 'webkit',   use: { ...devices['Desktop Safari'] } },
+          ]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng Pixel-by-pixel Screenshot Diff quá chặt giữa Windows và Linux/macOS:** Khác biệt font rendering (ClearType vs CoreText vs FreeType) làm lệch vài pixel anti-aliasing gây fail giả; hãy đặt ngưỡng `maxDiffPixelRatio` hợp lý, khóa webfont cố định và kiểm tra **bounding box / visibility / overflow** bằng DOM assertions trước khi chụp ảnh.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một tính năng web phụ thuộc vào API của trình duyệt, bạn sẽ xác định cách kiểm tra hỗ trợ và phương án dự phòng ra sao?"
+        knowledge: "Áp dụng chiến lược phát hiện tính năng (feature detection như kiểm tra tồn tại API hoặc `CSS.supports`) thay vì dò User-Agent dễ sai; kiểm thử cả nhánh trình duyệt hỗ trợ đầy đủ lẫn nhánh mô phỏng thiếu API/bị từ chối quyền để xác nhận cơ chế fallback hoặc thông báo suy giảm duyên dáng (graceful degradation) hoạt động đúng."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn dùng **Feature Detection** (`if ('clipboard' in navigator)`, `CSS.supports(...)`) thay cho User-Agent sniffing mong manh, đồng thời viết test kiểm chứng **cả hai nhánh**: nhánh API được hỗ trợ đầy đủ và nhánh **giả lập thiếu API / bị người dùng từ chối quyền** để bảo đảm fallback hoặc **Graceful Degradation** không làm sập trang.
+
+          **2. Giải thích cơ chế & quy trình kiểm thử fallback**
+          * **Vì sao không dùng User-Agent Sniffing:** Chuỗi `User-Agent` bị đóng băng/rút gọn (User-Agent Reduction), dễ giả mạo, và không phản ánh trạng thái bật/tắt quyền hay trình duyệt ở chế độ ẩn danh (Private Browsing chặn `localStorage` hoặc `IndexedDB` ở một số ngữ cảnh!).
+          * **Cách kiểm thử cả hai nhánh trong Playwright/Jest:**
+            1. *Nhánh hỗ trợ:* Dùng trình duyệt hỗ trợ API (WebAuthn, Clipboard, WebSocket, IntersectionObserver) chạy luồng chính.
+            2. *Nhánh thiếu API / từ chối quyền:* Dùng `page.addInitScript(() => { delete (navigator as any).share; })` hoặc `context.clearPermissions()` để xác minh UI hiện phương án thay thế (ví dụ ô copy thủ công hoặc tải xuống file thay vì crash trắng trang `TypeError: Cannot read properties of undefined`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```javascript
+          // Kiểm thử nhánh Fallback bằng Playwright khi trình duyệt không hỗ trợ Clipboard API:
+          await page.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: undefined }); });
+          await page.goto('/share');
+          await page.click('#copy-link');
+          await expect(page.locator('#manual-copy-input')).toBeVisible(); // Xác nhận fallback hoạt động!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên kiểm tra trường hợp API tồn tại nhưng throw `SecurityError` / `QuotaExceededError`:** Ví dụ `window.localStorage` có tồn tại nhưng khi gọi `.setItem()` ở chế độ chặn cookie/hết dung lượng vẫn ném lỗi; test fallback phải mô phỏng cả trường hợp **hàm ném exception** chứ không chỉ `undefined`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra hành vi nhập liệu bằng chuột, bàn phím và cảm ứng trên các loại thiết bị khác nhau như thế nào?"
+        knowledge: "Xác minh sự khác biệt giữa các phương thức tương tác: hover không tồn tại hoặc gây dính trạng thái trên cảm ứng, thứ tự sự kiện `pointer`/`touch`/`mouse`, thao tác kéo-thả/cuộn trên màn hình cảm ứng, bàn phím ảo che khuất form trên mobile và khả năng điều hướng đầy đủ bằng bàn phím (`Tab`, `Enter`, `Esc`) trên desktop."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử độc lập cả 3 kênh nhập liệu (**chuột, cảm ứng, bàn phím**) vì thiết bị cảm ứng không có `:hover` thực sự và có bàn phím ảo che màn hình, trong khi người dùng bàn phím/accessibility cần điều hướng trọn vẹn bằng **`Tab`, `Enter`, `Space`, `Esc`** mà không phụ thuộc thao tác chuột.
+
+          **2. Giải thích các điểm gãy tương tác cần kiểm tra**
+          * **Cảm ứng (Touch):**
+            - Menu mở bằng CSS `:hover` không mở được (hoặc nhấn lần 1 chỉ kích hoạt `:hover`, nhấn lần 2 mới đi link -> "double-tap trap"). Dùng `@media (hover: hover)` trong CSS hoặc kích hoạt bằng `click`/`pointer`.
+            - Kích thước vùng chạm tối thiểu `44×44 px` để không bấm nhầm.
+            - Khi bàn phím ảo bật lên ở form cuối trang, ô `<input>` và nút Submit không bị che khuất.
+          * **Bàn phím (Keyboard & A11y):** Toàn bộ modal, dropdown, form đi qua được bằng `Tab` / `Shift+Tab`, có vòng focus rõ ràng (`:focus-visible`), đóng được bằng `Esc` và không bị **keyboard trap**.
+          * **Sự kiện hợp nhất:** Ưu tiên dùng **Pointer Events** (`pointerdown`/`pointerup`) thay cho trộn lẫn `touchstart` + `mousedown` dễ kích hoạt sự kiện hai lần!
+
+          **3. Ví dụ minh họa ngắn**
+          ```typescript
+          // Playwright: Kiểm thử điều hướng bàn phím & mô phỏng thiết bị cảm ứng
+          await page.keyboard.press('Tab');
+          await page.keyboard.press('Enter');
+          await expect(dialog).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(dialog).toBeHidden();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `page.click()` trên Playwright desktop để kết luận UI hoạt động trên mobile:** `page.click()` mặc định chỉ giả lập chuột; phải bật `hasTouch: true` trong device profile và dùng `locator.tap()` cùng kiểm tra `:hover` không khóa thao tác chạm đầu tiên trên thiết bị cảm ứng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá khả năng hiển thị và thao tác trên màn hình nhỏ, độ phân giải lớn hoặc tỉ lệ điểm ảnh khác nhau ra sao?"
+        knowledge: "Kiểm thử theo dải breakpoint và mật độ điểm ảnh (DPR 1x/2x/3x): kiểm tra tràn ngang (horizontal overflow), cắt chữ/chồng lấn nút bấm trên màn hình hẹp, kích thước vùng chạm tối thiểu, độ sắc nét hình ảnh/SVG và khả năng giữ bố cục khi người dùng phóng to văn bản (zoom/font scaling)."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử giao diện trên cả **dải chiều rộng breakpoint biên** (`320px/360px` mobile hẹp, `768px` tablet, `1440px+` desktop) lẫn **mật độ điểm ảnh cao (DPR `1x`/`2x`/`3x`) và zoom 200%**, kiểm tra tự động phát hiện **tràn ngang (`scrollWidth > clientWidth`)**, **cắt chữ/chồng lấn nút** và **ảnh vỡ nét trên Retina**.
+
+          **2. Giải thích cơ chế & các assertion tự động cần thiết**
+          * **Phát hiện tràn ngang & chồng lấn tự động:** Không chỉ nhìn bằng mắt; dùng DOM assertion kiểm tra `document.documentElement.scrollWidth <= window.innerWidth` ở mọi breakpoint (nhất là với chuỗi dài không khoảng trắng như email/URL dài hoặc bảng dữ liệu rộng).
+          * **Tỉ lệ điểm ảnh (DPR `2x`/`3x`) & Zoom/Font Scaling:** Kiểm tra ảnh dùng `srcset` / `SVG` sắc nét trên màn hình Retina; phóng to trình duyệt lên **200%** (WCAG) hoặc tăng cỡ chữ hệ thống trên mobile để chắc chắn chữ không đè lên nhau hay văng ra khỏi khung `height` cố định.
+
+          **3. Ví dụ minh họa ngắn**
+          ```javascript
+          // Assertion tự động phát hiện lỗi tràn ngang trên mọi viewport trong Playwright:
+          await page.setViewportSize({ width: 360, height: 640 });
+          const hasHorizontalOverflow = await page.evaluate(
+            () => document.documentElement.scrollWidth > window.innerWidth
+          );
+          expect(hasHorizontalOverflow).toBe(false);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chỉ test ở `375px` (iPhone) và `1920px` (Full HD) mà bỏ qua các điểm gãy sát breakpoint (`767px`/`768px`) hoặc `320px`/`1280px`:** Nhiều lỗi CSS `@media (min-width: 768px)` hay navbar đè logo chỉ lộ đúng ở `1024px–1280px` (màn hình laptop phổ thông có bật scale 125% trên Windows!) hoặc `320px`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi thay đổi orientation của thiết bị hoặc kích thước cửa sổ, bạn sẽ xác minh trạng thái ứng dụng được giữ đúng như thế nào?"
+        knowledge: "Kiểm tra cả bố cục lẫn tính toàn vẹn trạng thái khi xoay màn hình (portrait/landscape) hoặc resize cửa sổ giữa chừng: dữ liệu đang nhập trong form, vị trí cuộn, hộp thoại/menu đang mở và kết nối/media đang phát không bị mất hoặc reset do remount component ngoài ý muốn."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm tra cả **tính toàn vẹn bố cục** lẫn **tính liên tục trạng thái (state preservation)** khi xoay màn hình (`portrait <-> landscape`) hoặc resize cửa sổ vượt qua breakpoint giữa lúc người dùng đang thao tác: dữ liệu form đang gõ dở, tab/modal đang mở, vị trí cuộn và luồng media/WebSocket **không được phép bị reset**.
+
+          **2. Giải thích nguyên nhân lỗi mất trạng thái hay gặp**
+          * **Lỗi remount component theo breakpoint:** Trên React/Vue, nếu viết điều kiện `isMobile ? <MobileForm /> : <DesktopForm />` khi dùng state cục bộ bên trong mỗi component, việc kéo cửa sổ hoặc xoay ngang máy tính bảng vượt mốc `768px` sẽ **unmount `<MobileForm />` và mount mới `<DesktopForm />`**, làm mất sạch dữ liệu đang nhập dở!
+          * **Trên Android/iOS Native hoặc WebView:** Xoay màn hình kích hoạt Activity/ViewController recreation nếu không lưu trạng thái qua `ViewModel` / `savedInstanceState` hoặc URL/store tập trung.
+
+          **3. Ví dụ minh họa ngắn**
+          ```javascript
+          // E2E Test giữ trạng thái form khi resize qua lại giữa mobile (390px) và tablet landscape (1024px)
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.fill('#checkout-note', 'Giao gio hanh chinh');
+          await page.setViewportSize({ width: 1024, height: 768 }); // Vượt breakpoint!
+          await expect(page.locator('#checkout-note')).toHaveValue('Giao gio hanh chinh');
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chỉ resize 1 lần lúc mới mở trang:** Lỗi mất trạng thái chỉ bộc lộ khi bạn **nhập dữ liệu, mở modal hoặc bắt đầu phát video TRƯỚC**, rồi mới resize/xoay màn hình **TRONG LÚC** đang ở trạng thái trung gian đó.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt lỗi do trình duyệt, hệ điều hành, phần cứng và cấu hình mạng thông qua bằng chứng nào?"
+        knowledge: "Cô lập nguyên nhân bằng ma trận đối chứng và bằng chứng kỹ thuật: thu thập console/network HAR log, kết xuất DOM/computed styles và User-Agent/OS build, sau đó tái hiện có kiểm soát bằng cách đổi từng biến một (cùng thiết bị đổi trình duyệt, cùng trình duyệt đổi OS/GPU acceleration, hoặc giả lập băng thông/proxy mạng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Thu thập bộ bằng chứng kỹ thuật chuẩn (**Console logs, Network HAR file, Computed CSS/DOM snapshot, Device/OS/GPU metadata**) rồi áp dụng **phương pháp đối chứng thay đổi từng biến một (Single-Variable Isolation)** để tách bạch lỗi thuộc về trình duyệt, hệ điều hành, phần cứng hay mạng.
+
+          **2. Giải thích quy trình cô lập 4 lớp nguyên nhân**
+          | Tầng nghi ngờ | Bằng chứng kỹ thuật cần thu thập | Phép thử đối chứng (Control Experiment) |
+          | :--- | :--- | :--- |
+          | **Mạng / Proxy / TLS** | **HAR log** (DNS, TLS handshake, HTTP status, CORS preflight, header CSP) | Cùng máy & trình duyệt, đổi sang mạng 4G/tắt VPN/tắt ad-blocker |
+          | **Trình duyệt (Engine/Ext)** | Console JS error, `navigator.userAgent`, lỗi WebGL/Storage, chế độ ẩn danh | **Cùng máy & OS**, mở bằng trình duyệt nhân khác (Firefox/Safari) hoặc Incognito tắt extension |
+          | **Hệ điều hành (OS)** | OS build, font hệ thống, DPI scaling, chính sách quyền OS (camera/file) | **Cùng phiên bản Chrome**, chạy trên Windows vs macOS vs Linux |
+          | **Phần cứng / GPU** | `chrome://gpu`, WebGL renderer, RAM thiết bị, thermal throttling | Tắt Hardware Acceleration hoặc thử trên thiết bị cấu hình yếu khác |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ví dụ thực tế: Video bị đen trên Chrome Windows của 1 nhóm user, trên macOS bình thường:
+          1. Kiểm tra HAR -> Video tải 200 OK (loại trừ lỗi mạng).
+          2. Thử tắt Hardware Acceleration trong Chrome -> Video hiện hình (xác định lỗi driver GPU/codec phần cứng!).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên kiểm tra Browser Extensions & Ad-blockers:** Rất nhiều lỗi mất request tracking, hỏng nút thanh toán hay lỗi DOM ở máy khách hàng thực chất do extension chặn quảng cáo/privacy script gây ra — luôn dùng phép thử **Incognito (không extension)** làm bước đối chứng đầu tiên!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tương thích Hợp đồng API & Giao thức HTTP/JSON"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử tương thích của một REST API khi bên gọi sử dụng phiên bản client cũ bằng cách nào?"
+        knowledge: "Dùng bộ kiểm thử hồi quy hợp đồng hoặc golden payload/client SDK từ phiên bản phát hành cũ gửi request thực tế tới server mới (hỗ trợ cả header version cũ và schema cũ), xác nhận server tiếp tục xử lý đúng ngữ nghĩa mà không đòi hỏi client cũ phải nâng cấp ngay."
+        answer: |
+          **1. Trả lời trực diện**
+          Không chỉ test server mới với client mới; phải giữ lại **bộ Golden Request Payloads / Contract Tests (Pact) hoặc chính bản đóng gói Client SDK của các phiên bản cũ đang chạy ngoài thực tế (`N-1`, `N-2`)** để bắn request thật vào server mới và kiểm chứng cả response lẫn hành vi nghiệp vụ vẫn tương thích ngược.
+
+          **2. Giải thích cơ chế & 2 cách triển khai hiệu quả**
+          * **Cách 1 — Consumer-Driven Contract Testing (Pact):** Mọi phiên bản consumer còn hoạt động trên production (`can-i-deploy` / tags `prod`) đều lưu file Pact trên Pact Broker; mỗi lần server mới build trên CI phải chạy **Provider Verification** chống lại toàn bộ các bản Pact cũ đó.
+          * **Cách 2 — Golden Regression Suite + Archived Old SDK:** Lưu tập request/response mẫu của client v1/v2 (bao gồm header cũ, thiếu các trường mới được thêm sau này) và chạy đối chiếu response qua schema validator + bộ parser của client cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Pact CI gate: Provider mới bắt buộc verify hợp đồng của mọi consumer đang ở tag `production`
+          pact-broker can-i-deploy --pacticipant order-api --version "$GIT_SHA" --to-environment production
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chỉ test bằng OpenAPI diff tĩnh:** OpenAPI diff bắt được thay đổi cấu trúc nhưng không bắt được thay đổi **ngữ nghĩa ngầm** (ví dụ server mới đòi hỏi trường optional cũ nay lại ném `400`, hoặc đổi logic tính giá trị trả về); phải kết hợp chạy **behavior/contract verification** trên provider thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi provider thêm trường mới vào JSON, bạn sẽ xác minh các client cũ có tiếp tục đọc được dữ liệu ra sao?"
+        knowledge: "Kiểm chứng nguyên tắc Tolerant Reader ở phía client cũ: mô phỏng phản hồi JSON từ server mới có chứa thêm thuộc tính lạ hoặc giá trị bổ sung, rồi chạy bộ deserialize của client cũ (ví dụ kiểm tra Jackson `FAIL_ON_UNKNOWN_PROPERTIES=false` hoặc cấu hình parser tương ứng) để đảm bảo không ném lỗi ánh xạ."
+        answer: |
+          **1. Trả lời trực diện**
+          Thực hiện **kiểm thử Tolerant Reader** ở tầng giải mã của client cũ: đưa phản hồi JSON mẫu từ server mới (có chèn thêm các trường mới ở cấp root, bên trong object con và phần tử mảng) chạy qua đúng `ObjectMapper` / `Gson` / `Codable` / `moshi` đang cấu hình ở client cũ để khẳng định nó **bỏ qua trường lạ an toàn mà không ném ngoại lệ**.
+
+          **2. Giải thích cơ chế & các bẫy deserialize**
+          * **Vì sao thêm trường mới vẫn có thể làm gãy client cũ:** Mặc dù theo lý thuyết REST đây là *additive non-breaking change*, nhưng trong Java `new ObjectMapper()` của Jackson mặc định bật `FAIL_ON_UNKNOWN_PROPERTIES = true` (hoặc Kotlin `kotlinx.serialization` mặc định `ignoreUnknownKeys = false`), chỉ 1 trường mới xuất hiện là app mobile/client cũ crash `UnrecognizedPropertyException` ngay!
+          * **Phạm vi kiểm tra:** Phải test thêm trường mới ở **cả object cha, nested object, phần tử trong `List`** và kiểm tra phản hồi khi trả về `enum` mới chưa có trong client cũ (`@JsonEnumDefaultValue`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Test
+          void legacyClientDecoderMustTolerateAdditiveFieldsFromNewServer() throws Exception {
+              String newServerJson = "{\"orderId\":\"O1\",\"total\":100,\"newField\":{\"nested\":true}}";
+              LegacyOrderDto dto = legacyClientMapper.readValue(newServerJson, LegacyOrderDto.class);
+              assertThat(dto.orderId()).isEqualTo("O1");
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Phân biệt Response vs Request:** Client đọc **Response** nên theo *Tolerant Reader* (bỏ qua field lạ); ngược lại Server nhận **Request** thường cần cấu hình chặt (`additionalProperties: false` trên request) để bắt lỗi client gõ nhầm tên trường!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế kiểm thử cho tình huống server thay đổi tên trường, kiểu dữ liệu hoặc giá trị enum như thế nào?"
+        knowledge: "Phân biệt thay đổi tương thích và phá vỡ hợp đồng bằng schema diff + consumer contract test: kiểm tra việc đổi tên hoặc đổi kiểu (ví dụ chuỗi sang số, nullable thay đổi) gây lỗi parse trên consumer cũ, và kiểm tra khả năng xử lý giá trị enum mới phát sinh từ server bằng nhánh mặc định/fallback an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Kết hợp **2 lớp kiểm thử tự động trên CI**: (1) **Schema Breaking Change Diff** (dùng `oasdiff` / OpenAPI diff / Schema Registry compatibility check) để tự động chặn đổi tên trường, đổi kiểu dữ liệu hay thu hẹp/bỏ trường, và (2) **Consumer Resilience Test** chạy với **enum lạ/mới và payload chuyển tiếp** để kiểm tra client xử lý fallback an toàn.
+
+          **2. Giải thích cơ chế kiểm tra từng loại thay đổi**
+          * **Đổi tên trường / Xóa trường / Đổi kiểu dữ liệu (`int -> string`, non-null -> nullable):** Đây là **Breaking Change trực tiếp** -> công cụ diff OpenAPI/Avro phải báo `FAIL` ngay trên PR nếu không đi qua phiên bản mới (`/v2`) hoặc pha chuyển tiếp **Expand-and-Contract** (giữ song song cả trường cũ và mới).
+          * **Thay đổi giá trị Enum:**
+            - *Xóa bớt enum cũ* hoặc *thêm enum mới vào Request*: dễ phá vỡ client/server cũ.
+            - *Thêm enum mới vào Response* (vd `REFUNDED`): test phía consumer phải kiểm tra payload chứa `"status": "FUTURE_ENUM_VALUE"` không làm sập `Enum.valueOf()` / Jackson mà rơi về `@JsonEnumDefaultValue UNKNOWN`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Chạy công cụ so sánh OpenAPI spec hiện tại với nhánh main để chặn breaking change ngay trên PR:
+          oasdiff breaking openapi-main.yaml openapi-pr.yaml --fail-on ERR
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `oasdiff` nhưng quên đặt `--fail-on ERR` hoặc bỏ qua response schema:** Một số cấu hình chỉ kiểm tra request path/method mà bỏ qua thay đổi `type` hay `required` bên trong nested response object hoặc error `4xx` response; cần bật kiểm tra toàn bộ cả request, response và error schema.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định trường hợp nào là thay đổi phá vỡ hợp đồng mặc dù endpoint và mã trạng thái HTTP vẫn giữ nguyên?"
+        knowledge: "Nhận diện breaking change ngữ nghĩa dù URL và status code không đổi: thay đổi quy tắc bắt buộc của trường (optional thành required), thu hẹp miền giá trị hợp lệ, đổi đơn vị/định dạng dữ liệu (giây sang mili-giây, UTC sang local), thay đổi điều kiện phân trang/sắp xếp mặc định hoặc đổi tác dụng phụ nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Rất nhiều thay đổi làm sập hệ thống consumer mà **URL endpoint, HTTP method lẫn status code `200`/`400` không hề đổi** — đó là **Semantic & Constraint Breaking Changes**: siết trường optional thành bắt buộc, thu hẹp giới hạn giá trị, đổi đơn vị/múi giờ của giá trị, đổi cấu trúc payload lỗi, hay đổi thứ tự sắp xếp/phân trang mặc định.
+
+          **2. Giải thích 5 nhóm "Silent Breaking Changes" phổ biến**
+          1. **Thay đổi ngữ nghĩa / đơn vị giá trị:** Giữ nguyên `"timeout": 30` (kiểu `number`) nhưng đổi đơn vị từ *giây* sang *mili-giây*, hoặc `"weight"` từ *kg* sang *gram*, hoặc timestamp đổi từ UTC sang giờ local.
+          2. **Thắt chặt ràng buộc đầu vào:** Biến trường optional thành `required`, giảm `maxLength` từ `100` xuống `50`, hoặc thêm validation mới từ chối dữ liệu client cũ vẫn hay gửi.
+          3. **Nới lỏng ràng buộc đầu ra:** Trường response vốn luôn có giá trị nay có thể trả `null` hoặc vắng mặt.
+          4. **Đổi quy ước mặc định & phân trang:** Đổi `pageSize` mặc định từ `50` xuống `10`, đổi thứ tự sort mặc định từ `ASC` sang `DESC`.
+          5. **Đổi cấu trúc body lỗi (`4xx`) hoặc mã lỗi ứng dụng (`errorCode`):** Client vẫn nhận `400` nhưng không parse được mảng `validationErrors` nữa.
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // Cùng endpoint GET /v1/orders và HTTP 200, nhưng đổi đơn vị `discountRate` từ 0.1 (10%) -> 10 (10%):
+          // JSON Schema {"type": "number"} vẫn PASS 100%, nhưng client tính giảm giá tăng gấp 100 lần!
+          { "orderId": "O1", "discountRate": 10 }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Cách phòng thủ duy nhất cho nhóm lỗi này:** Kết hợp **Integration/Contract Tests có assertion về giá trị, đơn vị và quy tắc biên nghiệp vụ** (không chỉ check HTTP `200` + schema type) và ghi rõ đơn vị, timezone, default behavior ngay trong đặc tả OpenAPI/Data Contract.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tương thích Dữ liệu, Schema & Đa ngôn ngữ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra khả năng đọc dữ liệu do phiên bản phần mềm cũ lưu lại sau khi nâng cấp schema như thế nào?"
+        knowledge: "Thiết lập dữ liệu mẫu đại diện được tạo bởi phiên bản ứng dụng và schema cũ (snapshot/seed thực tế), chạy script migration nâng cấp schema lên phiên bản mới rồi thực thi các luồng đọc, cập nhật và truy vấn báo cáo của ứng dụng mới để đảm bảo không lỗi null, sai kiểu hay mất dữ liệu lịch sử."
+        answer: |
+          **1. Trả lời trực diện**
+          Không chỉ chạy test trên database trống; phải dựng **database test chứa dữ liệu thực tế do phiên bản `N-1` tạo ra** (bao gồm cả dữ liệu cũ thiếu các cột/trường mới hoặc chứa `NULL` cũ), chạy chuỗi **Flyway/Liquibase migration lên phiên bản `N`**, rồi chạy bộ kiểm thử đọc, sửa và xuất báo cáo của ứng dụng mới trên dữ liệu lịch sử đó.
+
+          **2. Giải thích quy trình kiểm thử tương thích dữ liệu lịch sử**
+          1. **Seed Golden Snapshot `N-1`:** Nạp bản sao schema + dữ liệu mẫu từ phiên bản cũ (có cả các bản ghi biên: trường cũ bằng `null`, mảng rỗng, giá trị enum cũ, `schemaVersion = 1`).
+          2. **Chạy Migration nâng cấp thật:** Thực thi migration script lên phiên bản `N` trên DB đó (bắt lỗi như thêm cột `NOT NULL` không có `DEFAULT` hay `BACKFILL` bị sập ngay khi bảng đã có dữ liệu!).
+          3. **Kiểm chứng luồng đọc/ghi ứng dụng mới:** Gọi API đọc, cập nhật và tính toán trên dữ liệu vừa nâng cấp để xác nhận không bị `NullPointerException` hay lệch tổng hợp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Kịch bản CI Migration Compatibility Test với Testcontainers:
+          # 1. Flyway migrate -target=10 -> chạy seed dữ liệu N-1
+          # 2. Flyway migrate (lên latest) -> chạy Integration Test đọc/cập nhật dữ liệu N-1 bằng App N
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chỉ chạy Flyway từ đầu trên bảng trống:** Một lệnh `ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL;` sẽ **PASS 100%** khi test trên bảng rỗng, nhưng **chết ngay lập tức** trên production vì bảng `users` đang có hàng triệu dòng cũ thiếu giá trị `DEFAULT`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dữ liệu được trao đổi giữa hai phiên bản chạy song song, bạn sẽ kiểm tra tính tương thích xuôi và ngược ra sao?"
+        knowledge: "Áp dụng kịch bản triển khai cuốn chiếu (rolling upgrade / N và N-1 cùng đọc ghi một kho dữ liệu hoặc hàng đợi): kiểm thử cả chiều ngược (code mới đọc/xử lý bản ghi hoặc message do code cũ tạo) lẫn chiều xuôi (code cũ vẫn đọc an toàn bản ghi do code mới ghi theo mô hình expand-and-contract)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Rolling Upgrade hoặc Canary Deploy làm bản `N-1` và bản `N` **cùng chạy song song trên một DB hoặc Kafka cluster**, phải kiểm thử **cả hai chiều chéo**: **Backward Compatibility** (`App N` đọc/xử lý dữ liệu & event do `App N-1` ghi) và **Forward Compatibility** (`App N-1` đọc an toàn dữ liệu & event do `App N` ghi) theo quy trình **Expand-and-Contract**.
+
+          **2. Giải thích cơ chế kiểm thử chéo hai phiên bản**
+          | Chiều tương thích | Kịch bản kiểm thử bắt buộc | Ví dụ hay gãy lúc Rolling Deploy |
+          | :--- | :--- | :--- |
+          | **Backward (`N` đọc `N-1`)** | `App N-1` ghi DB/Kafka -> `App N` đọc & xử lý | `App N` kỳ vọng trường mới không null nên bị NPE khi đọc dữ liệu từ `App N-1` |
+          | **Forward (`N-1` đọc `N`)** | `App N` ghi DB/Kafka -> `App N-1` đọc & giải mã | `App N` ghi giá trị enum mới hoặc xóa cột cũ -> `App N-1` crash khi đọc! |
+
+          * **Triển khai kiểm thử trên CI:** Chạy 2 container ứng dụng (`image:N-1` và `image:N`) nối vào cùng 1 `PostgreSQLContainer`/`KafkaContainer`, thực hiện kịch bản ghi chéo nhau (Cross-Version Matrix Test).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cross-version test (Rolling Deploy N-1 <-> N):
+          1. App v1 tạo đơn -> App v2 cập nhật/đọc đơn (Backward OK)
+          2. App v2 tạo đơn (có thêm field mới, vẫn giữ field cũ) -> App v1 đọc đơn không crash (Forward OK)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên Forward Compatibility trong Serialization Cache/Session (Redis):** Khi nâng cấp class `UserSession` trên `App N` (thêm field hoặc đổi `serialVersionUID` của Java Serialization) và ghi vào Redis, các pod `App N-1` đang chạy song song đọc lại session đó sẽ nổ `InvalidClassException`! Nên dùng JSON/Protobuf với Tolerant Reader thay vì Java native serialization.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra những giả định nào về thứ tự trường, giá trị null và số thập phân khi các ngôn ngữ lập trình trao đổi JSON?"
+        knowledge: "Kiểm chứng các điểm dễ gãy trong trao đổi JSON đa ngôn ngữ: parser không được phụ thuộc thứ tự key trong object; phân biệt rõ trường vắng mặt (absent) và trường có giá trị `null`; tránh mất độ chính xác số lớn (> 2^53 - 1 ở JavaScript) hoặc sai số dấu phẩy động cho tiền tệ (cần chuỗi decimal thay vì float); và chuẩn hóa định dạng timestamp ISO-8601."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi các dịch vụ khác ngôn ngữ (Java, Go, Python, JavaScript/TypeScript) trao đổi JSON, phải thiết kế test kiểm chứng 5 giả định hay gãy nhất: **(1) Không phụ thuộc thứ tự key trong object**, **(2) Phân biệt rõ `absent` vs `null`**, **(3) Số nguyên > `2^53 - 1` (53-bit JS limit)**, **(4) Số thập phân tiền tệ dạng chuỗi `decimal` thay vì binary float**, và **(5) Timestamp ISO-8601 có múi giờ**.
+
+          **2. Giải thích cơ chế từng điểm gãy đa ngôn ngữ**
+          * **Thứ tự key (`key order`):** JSON object theo RFC 8259 là tập không có thứ tự; test ký HMAC hay so chuỗi trực tiếp không được giả định key luôn theo thứ tự ABC (phải dùng canonical JSON hoặc so sánh cấu trúc parse).
+          * **`null` vs Omitted (Vắng mặt):** Java `record` không phân biệt tự nhiên giữa `{"phone": null}` và `{}` (đều thành `null`), trong khi TypeScript (`undefined` vs `null`) hoặc Go (`*string` vs `omitempty`) phân biệt rõ -> cần test cả 2 payload.
+          * **Số nguyên > `9,007,199,254,740,991` (`2^53 - 1`):** Java `Long` 64-bit truyền dạng JSON number sang trình duyệt JavaScript sẽ bị làm tròn mất chữ số cuối (ví dụ Snowflake ID `1732880000123456789` biến thành `1732880000123456800`!); ID 64-bit và tiền tệ phải truyền dưới dạng **`String`**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // Payload chuẩn đa ngôn ngữ kiểm chứng biên 64-bit, tiền tệ và timestamp UTC:
+          {
+            "snowflakeId": "1732880000123456789",
+            "amount": "199.95",
+            "occurredAt": "2026-11-29T12:00:00Z",
+            "note": null
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `NaN` / `Infinity` hoặc ngày dạng số epoch giây vs mili-giây:** JSON chuẩn **không hỗ trợ `NaN`/`Infinity`** (Python `json.dumps` mặc định lại cho phép xuất `NaN`, làm Jackson/Java `JSON.parse` nổ lỗi ngay lập tức!); luôn test dữ liệu biên số học này ở biên hệ thống.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tương thích Dependency, Framework & Thư viện"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá rủi ro của việc nâng cấp dependency bắc cầu mà ứng dụng không khai báo trực tiếp như thế nào?"
+        knowledge: "Phân tích cây phụ thuộc đầy đủ (`dependency:tree` / Gradle `dependencies`) để xác định mọi thư viện bắc cầu bị đổi phiên bản, đối chiếu release notes/CVE và kiểm tra xem mã ứng dụng hoặc các thư viện khác có gọi gián tiếp API thuộc dependency bắc cầu đó để tránh lỗi xung đột classpath/diamond dependency."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc nâng cấp một thư viện trực tiếp (hoặc BOM) có thể kéo theo hàng loạt **dependency bắc cầu (transitive)** nhảy phiên bản ngầm; để đánh giá rủi ro, phải xuất **diff cây phụ thuộc đầy đủ (`dependency:tree` / `gradle.lockfile` diff)** trước và sau nâng cấp, kiểm tra xung đột *diamond dependency* và rà soát xem code app hay thư viện khác có gọi trực tiếp vào các gói vừa đổi phiên bản không.
+
+          **2. Giải thích quy trình đánh giá rủi ro nâng cấp bắc cầu**
+          1. **Xuất Diff cây phụ thuộc:** So sánh `compileClasspath` và `runtimeClasspath` giữa nhánh `main` và nhánh nâng cấp (qua lockfile diff hoặc `dependency:tree`) để liệt kê mọi thư viện bắc cầu bị nâng/hạ phiên bản.
+          2. **Kiểm tra nhảy Major Version & Breaking Change:** Nếu một transitive lib nhảy major (vd `guava` hoặc `netty` 4.1 -> 4.2, `protobuf` 3 -> 4), đọc release notes và kiểm tra các thư viện anh em khác trên classpath có tương thích nhị phân với bản mới đó không.
+          3. **Kiểm tra sử dụng ngầm (Undeclared Direct Usage):** Chạy `mvn dependency:analyze` (hoặc Gradle Dependency Analysis plugin) để phát hiện mã nguồn chính của mình đang `import` trực tiếp class của thư viện bắc cầu.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # So sánh chính xác toàn bộ dependency (kể cả bắc cầu) thay đổi giữa 2 nhánh:
+          ./mvnw dependency:list -Dsort=true -DoutputFile=deps-after.txt
+          diff -u deps-before.txt deps-after.txt
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy nâng cấp 1 thư viện để vá CVE nhưng lại vô tình kéo theo bản bắc cầu hạ cấp/lỗi cho thư viện khác (Diamond Dependency):** Trong Maven (*nearest wins*), nếu bạn khai báo trực tiếp một phiên bản cũ của Jackson/Guava ở root POM để giữ tương thích, nó có thể **ghìm phiên bản đó xuống dưới mức tối thiểu mà Spring Boot mới yêu cầu**, dẫn đến `NoSuchMethodError` lúc chạy!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định khi nào thay đổi phiên bản thư viện gây lỗi nhị phân, lỗi nguồn hoặc thay đổi hành vi lúc chạy ra sao?"
+        knowledge: "Phân biệt ba cấp độ tương thích thư viện: tương thích nguồn (biên dịch lại thành công), tương thích nhị phân (bytecode đã biên dịch của module khác không gặp `NoSuchMethodError`/`IncompatibleClassChangeError` khi liên kết động), và tương thích hành vi (giá trị trả về mặc định, ngoại lệ ném ra hoặc xử lý biên không đổi thầm lặng lúc chạy)."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần kiểm chứng đầy đủ **3 cấp độ tương thích từ nông tới sâu**: **Source Compatibility** (biên dịch lại code nguồn không lỗi), **Binary Compatibility** (JAR đã biên dịch trước đó chạy cùng phiên bản thư viện mới không vấp `NoSuchMethodError` / `LinkageError`), và **Behavioral Compatibility** (giá trị mặc định, ngoại lệ và logic xử lý lúc chạy không bị đổi thầm lặng).
+
+          **2. Giải thích cơ chế & bảng phân biệt 3 cấp độ**
+          | Cấp độ | Định nghĩa | Ví dụ gây lỗi thực tế | Cách phát hiện |
+          | :--- | :--- | :--- | :--- |
+          | **Source Compatibility** | Code nguồn hiện tại biên dịch lại được với bản lib mới | Đổi tên hàm, thêm checked exception, đổi số tham số | Biên dịch lại toàn bộ module (`mvn test-compile`) |
+          | **Binary Compatibility** | Bytecode cũ (không compile lại) liên kết động chạy được với lib mới | Đổi kiểu trả về `void -> Builder`, đổi `interface` thành `abstract class` | Công cụ quét bytecode **Japicmp / Revapi** + chạy runtime test với JAR cũ |
+          | **Behavioral Compatibility** | Ngữ nghĩa thực thi lúc chạy giữ nguyên | Spring Boot 3 đổi `trailingSlashMatch` mặc định từ `true -> false` -> `/users/` thành `404`! | **Integration & Regression Test** trên hành vi runtime |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thay đổi Source-Compatible nhưng Binary-INCOMPATIBLE:
+          // v1: public void setName(String n)
+          // v2: public UserBuilder setName(String n) -> Code nguồn gọi `b.setName("A");` biên dịch lại OK,
+          // nhưng JAR cũ đã biên dịch gọi chữ ký trả về `void` sẽ nổ `NoSuchMethodError` lúc chạy với v2!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiểu nhầm "Compile xanh = Tương thích":** Thay đổi kiểu trả về từ `void` sang `Builder` hay thêm method mới vào `interface` không có `default` (hoặc đổi giá trị mặc định trong Spring Boot / Jackson / Hibernate) đều có thể vượt qua biên dịch nhưng **làm sập runtime**!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một thư viện bỏ hoặc đổi chữ ký phương thức, bạn sẽ thiết kế cách phát hiện lỗi trên các module phụ thuộc như thế nào?"
+        knowledge: "Kết hợp biên dịch lại toàn bộ các module tiêu thụ với phiên bản thư viện mới để bắt lỗi nguồn sớm, chạy công cụ kiểm tra tương thích nhị phân/API (như Revapi/Japicmp) để liệt kê chữ ký bị xóa hoặc thay đổi, và chạy integration test với đồ thị classpath thực tế để phát hiện lỗi nạp lớp lúc chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          Kết hợp **3 chốt chặn tự động**: (1) Bật **Revapi hoặc Japicmp** ở phía thư viện phát hành để chặn vô tình xóa/đổi chữ ký public API khi chưa tăng Major Version, (2) **Biên dịch và chạy test toàn bộ các module/consumer phụ thuộc** (trong monorepo hoặc downstream CI trigger) với bản thư viện mới, và (3) **Integration test trên `runtimeClasspath` thực tế** để bắt các lỗi nạp lớp gián tiếp qua reflection/SPI.
+
+          **2. Giải thích cơ chế từng lớp phát hiện**
+          * **Phía Producer (Thư viện dùng chung):** Plugin `japicmp` / `revapi` so sánh bytecode JAR vừa đóng gói với bản phát hành trước đó (`v1.2.0`), xuất báo cáo chi tiết mọi phương thức bị xóa, đổi tham số hoặc thu hẹp visibility và tự động fail build nếu vi phạm SemVer.
+          * **Phía Consumer (Các module tiêu thụ):** Không để một module dùng `lib:2.0` còn module khác trong cùng ứng dụng vẫn compile trên giả định `lib:1.0`; dùng BOM thống nhất phiên bản và chạy `clean test` trên toàn bộ Reactor/Multi-project.
+
+          **3. Ví dụ minh họa ngắn**
+          ```xml
+          <!-- Maven Japicmp: Chặn xóa/đổi chữ ký binary breaking change khi chưa tăng Major Version -->
+          <plugin>
+            <groupId>com.github.siom79.japicmp</groupId><artifactId>japicmp-maven-plugin</artifactId>
+            <configuration>
+              <parameter><breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications></parameter>
+            </configuration>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên các class gọi bằng Reflection / Spring `@ConditionalOnClass`:** Trình biên dịch không phát hiện được tên class/method viết trong chuỗi `"com.old.LibHelper"` hay `Method.invoke(...)`; chỉ có chạy integration test đầy đủ lúc khởi động `ApplicationContext` mới phơi bày các lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng quy trình thử nghiệm nâng cấp framework theo từng bước để cô lập thay đổi gây phá vỡ ra sao?"
+        knowledge: "Tách quá trình nâng cấp thành các bước nhỏ tăng dần: nâng theo từng bản minor/major kèm ghi chú di chuyển (migration guide), tách riêng PR nâng cấp dependency khỏi PR sửa logic nghiệp vụ, chạy ngay kiểm thử tĩnh/migration/smoke test để khoanh vùng đúng thay đổi cấu hình mặc định hoặc hành vi bị phá vỡ."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối không nhảy cóc nhiều phiên bản lớn hoặc gộp nâng cấp framework chung với code tính năng mới; hãy **nâng theo từng bước nhỏ (step-by-step minor/major)** trong **PR tách biệt hoàn toàn**, đọc Migration Guide trước để bật cảnh báo deprecation ở bản trung gian, và chạy **kiểm chứng 3 tầng (Startup/Config -> Unit/Contract -> Integration/Smoke)** sau mỗi bước.
+
+          **2. Giải thích quy trình nâng cấp từng bước an toàn**
+          1. **Dọn đường trên bản hiện tại:** Nâng lên bản vá cuối cùng của nhánh cũ trước, xử lý hết các API `@Deprecated(forRemoval = true)` và cấu hình chuẩn bị.
+          2. **Tách PR nâng cấp thuần túy (Zero Business Logic Change):** Chỉ sửa version framework + các điểm buộc phải thích nghi để toàn bộ bộ test cũ pass — giúp `git bisect` hoặc review khoanh vùng nguyên nhân lỗi dễ dàng.
+          3. **Kiểm tra cấu hình mặc định & Hành vi ngầm:** Rà soát các thay đổi mặc định (ví dụ Spring Boot đổi path matching, Jakarta `javax.* -> jakarta.*`, Hibernate 6 sinh query/sequence mới) bằng OpenRewrite (tự động hóa nâng cấp cú pháp) + Integration test trên Testcontainers.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Lộ trình an toàn: Spring Boot 2.6 -> 2.7 (sửa hết deprecation) -> 3.0 (OpenRewrite javax->jakarta) -> 3.2 -> 3.4
+          Mỗi bước là 1 PR độc lập vượt qua toàn bộ CI & Staging Smoke Test trước khi bước tiếp.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy sửa cấu hình hoặc tắt bớt test để ép bản nâng cấp pass nhanh:** Nếu một test cũ hỏng sau khi nâng framework, cần xác định rõ đó là **bug hồi quy của framework/app** hay **hành vi mặc định mới an toàn hơn của framework** để sửa đúng gốc rễ chứ không xóa test.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát phiên bản dependency và môi trường chạy để kết quả kiểm thử tương thích có thể tái lập như thế nào?"
+        knowledge: "Khóa cứng đồ thị phụ thuộc bằng lockfile/BOM, ghim digest hoặc tag cụ thể của container image, cố định phiên bản JDK/Node/browser trong định nghĩa pipeline và lưu trữ artifact/log cấu hình môi trường thực tế cho mỗi lần chạy để có thể tái dựng chính xác tổ hợp khi điều tra lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Muốn kết quả kiểm thử tương thích hôm nay và 6 tháng sau giống hệt nhau, phải khóa cứng **toàn bộ 4 lớp bất biến**: **(1) Dependency Lockfile / BOM** (cấm `+`, `latest`, `SNAPSHOT`), **(2) Container image tag cụ thể + SHA-256 digest** (cho DB/Browser/OS), **(3) Wrapper + Java Toolchain / Node/Playwright version**, và **(4) Lưu Environment Manifest** vào CI artifact mỗi lần chạy.
+
+          **2. Giải thích cơ chế khóa từng lớp**
+          * **Thư viện:** Dùng `gradle.lockfile` + `verification-metadata.xml` hoặc `maven-enforcer-plugin` (`banDynamicVersions`) để không bao giờ kéo bản phụ thuộc trôi nổi lúc build lại commit cũ.
+          * **Môi trường chạy & Container:** Ghim `mcr.microsoft.com/playwright:v1.48.0-noble@sha256:...`, `postgres:16.4-alpine`, `eclipse-temurin:21.0.4_7-jdk` — tuyệt đối không dùng tag `:latest` hoặc `:lts` trôi nổi!
+          * **Metadata truy vết:** Đầu mỗi job matrix in và lưu lại `java -version`, `uname -a`, phiên bản browser thực tế, danh sách biến môi trường (đã che secret) để khi 1 ô matrix fail, kỹ sư tái dựng lại y hệt cấu hình đó trên máy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # Ghim cứng version Playwright image + JDK + Lockfile trong CI:
+          container:
+            image: mcr.microsoft.com/playwright:v1.48.0-noble@sha256:abcdef123456...
+          steps:
+            - run: ./gradlew test --locked
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chỉ ghim `actions/setup-java` với `java-version: '21'` mà không ghim bản patch hay runner:** Bản `ubuntu-latest` và `21` trên GitHub Actions tự động nâng cấp âm thầm từ `21.0.2` lên `21.0.5` hoặc Ubuntu `22.04` lên `24.04`! Với kiểm thử tương thích nghiêm ngặt, hãy ghim rõ tên OS (`ubuntu-22.04`) và dùng container image/checksum cố định.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tự động hóa Ma trận Kiểm thử, Container & CI/CD"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng container và máy ảo trong ma trận kiểm thử như thế nào và đánh giá các giới hạn mô phỏng của chúng ra sao?"
+        knowledge: "Phân công vai trò đúng với khả năng mô phỏng: dùng container để kiểm thử nhanh các biến thể JDK, phiên bản Linux userspace và dependency; dùng máy ảo khi cần kernel/hệ điều hành khác biệt (Windows, macOS) hoặc driver/dịch vụ hệ thống riêng. Lưu ý container dùng chung kernel máy chủ nên không thay thế hoàn toàn kiểm thử OS khác nhân hoặc GPU/cảm biến phần cứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **Docker Container** để kiểm thử nhanh các biến thể userspace Linux (`glibc`/`musl`), phiên bản JDK, browser headless và dependency/database vì khởi động tính bằng giây; chuyển sang **Máy ảo (VM)** khi cần mô phỏng **nhân hệ điều hành khác nhau** (Windows, macOS, nhân Linux đặc thù), thiết bị ngoại vi hoặc dịch vụ cấp hệ điều hành.
+
+          **2. Giải thích cơ chế & giới hạn mô phỏng**
+          | Tiêu chí | Container (Docker/Testcontainers) | Máy ảo (VM / Cloud Runner) |
+          | :--- | :--- | :--- |
+          | **Tốc độ & Chi phí CI** | Rất nhanh, nhẹ, dễ chạy song song cao | Nặng RAM/CPU, khởi động lâu hơn |
+          | **Kernel & Hardware** | **Dùng chung nhân (kernel) với host!** Không kiểm chứng được khác biệt nhân OS/Windows/macOS | Có nhân OS độc lập hoàn toàn (`NTFS`, `APFS`, Registry, driver) |
+          | **Giới hạn mô phỏng** | Không tái hiện đầy đủ lỗi GPU, WebGL driver, audio/camera thật hay bộ nhớ ARM phần cứng nếu dùng QEMU emulation | Vẫn có thể khác thiết bị vật lý về pin, thermal throttling, cảm biến và mạng di động thật |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Test JDK 17 vs 21, Postgres 14 vs 16, Ubuntu vs Alpine -> Container (nhanh, rẻ).
+          - Test khóa file NTFS Windows, macOS Safari WebKit, Apple Silicon ARM64 -> VM / Native Runner thật.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng Docker Desktop trên macOS/Windows để giả lập kiểm thử hiệu năng/I/O Linux:** Docker Desktop chạy toàn bộ container bên trong một Linux VM ảo hóa nên hành vi filesystem (`bind mount`, `inotify`, quyền `UID`) khác với Linux bare-metal thật!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một lỗi chỉ xảy ra trên thiết bị vật lý nhưng không xuất hiện trên giả lập, bạn sẽ tổ chức xác minh bổ sung như thế nào?"
+        knowledge: "Kết hợp device farm trên đám mây hoặc bộ thiết bị vật lý đại diện cho nhóm phân khúc hay phát sinh lỗi (hiệu năng GPU/WebView đặc thù, quản lý bộ nhớ của hãng thiết bị, cảm biến, mạng di động thật), đồng thời tái cấu trúc test tái hiện tối giản để ghi log chi tiết ngay trên thiết bị đích."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lỗi chỉ xuất hiện trên thiết bị thật (do WebView tùy biến của hãng, GPU driver, giới hạn RAM/thermal throttling, hoặc mạng di động thật), cần **thu gọn ca tái hiện tối giản (minimal repro)** và chạy trên **Cloud Device Farm** (BrowserStack/Sauce Labs/Firebase Test Lab) hoặc nhóm thiết bị vật lý đại diện, đồng thời thu thập device log (`adb logcat`, Web Inspector, crash trace).
+
+          **2. Giải thích quy trình xác minh & thu thập bằng chứng trên thiết bị thật**
+          1. **Khoanh vùng phân khúc lỗi:** Dựa vào crash analytics để chọn đúng thiết bị đại diện (ví dụ: iOS Safari thật cho lỗi viewport/touch/WebAuthn; một dòng Android phổ biến RAM thấp như 3–4 GB hoặc MIUI/Samsung Internet cho lỗi WebView/memory kill).
+          2. **Tạo Minimal Repro & Remote Debugging:** Tách bước lỗi thành kịch bản E2E ngắn (chạy được trên Device Farm hoặc qua USB debug `chrome://inspect` / Safari Web Inspector) kèm quay video, network log và memory profile.
+          3. **Đưa thành bài kiểm thử cổng phát hành (Pre-release Gate):** Sau khi sửa lỗi, giữ kịch bản đó chạy tự động trên Device Farm trước mỗi đợt phát hành bản mới (không chạy mỗi PR để tiết kiệm chi phí).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Chiến lược 2 tầng Mobile/Browser:
+          - PR Gate: Playwright WebKit/Chromium + Android Emulator (nhanh, chi phí thấp).
+          - Pre-release Gate (Tag/Nightly): BrowserStack / Firebase Test Lab trên iPhone thật (iOS min & latest) + Android tầm trung.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy tin tưởng 100% vào chế độ "Device Emulation" của Chrome DevTools:** Chrome DevTools chỉ đổi kích thước viewport và giả lập User-Agent/touch event trên nhân Blink desktop — hoàn toàn **không mô phỏng được** nhân WebKit của iOS Safari, bàn phím ảo thật hay giới hạn RAM phần cứng của điện thoại!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn những kiểm thử nào chạy trên mọi pull request và những kiểm thử nào chạy theo lịch hoặc trước phát hành ra sao?"
+        knowledge: "Thiết kế pipeline đa tầng theo thời gian phản hồi và chi phí hạ tầng: mỗi PR chạy bộ kiểm thử lõi trên môi trường chuẩn cộng với smoke test cho một số trục rủi ro cao (kiểm tra compiler `--release`, contract API); toàn bộ ma trận đa OS/trình duyệt/JDK và kiểm thử thiết bị thật chạy theo lịch đêm (nightly) hoặc cổng trước phát hành."
+        answer: |
+          **1. Trả lời trực diện**
+          Chia ma trận tương thích thành **3 tầng thực thi theo tốc độ phản hồi và chi phí**: **Mỗi Pull Request (< 5–8 phút)** chỉ chạy môi trường Baseline + các chốt kiểm tra tĩnh nhanh (`--release`, `oasdiff`, Pact, smoke 2 biên chính); **Nightly hàng đêm** chạy toàn bộ ma trận Pairwise đa OS/JDK/Browser; và **Pre-release Gate** chạy thêm thiết bị thật, upgrade/rollback trên dữ liệu lịch sử.
+
+          **2. Giải thích kiến trúc Pipeline đa tầng**
+          | Tầng Pipeline | Thời điểm chạy | Nội dung kiểm thử | Mục tiêu |
+          | :--- | :--- | :--- | :--- |
+          | **Tier 1: PR Gate** | Mọi Pull Request | Baseline OS/JDK + Compile `--release` min JDK + API Contract/OpenAPI diff + Smoke trên Chromium & WebKit | Chặn ngay 90% lỗi phổ biến với phản hồi nhanh |
+          | **Tier 2: Nightly Matrix** | Hàng đêm (Scheduled) | Full Pairwise Matrix (Windows/macOS/Linux, Alpine, JDK min/max/EA, Firefox/Safari) + Migration N-1 | Phát hiện lỗi môi trường ngách trong vòng 24h |
+          | **Tier 3: Release Gate** | Trước khi cắt bản phát hành | Cloud Device Farm (thiết bị thật) + Cross-version Rolling Upgrade/Rollback + Soak test | Xác nhận toàn vẹn trước khi tới tay người dùng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # GitHub Actions: Tách điều kiện PR vs Nightly/Release
+          on:
+            pull_request:
+            schedule: [{ cron: "0 1 * * *" }]
+          # Job full-matrix chỉ kích hoạt khi schedule hoặc gán label `run-full-matrix` trên PR đụng core!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Cơ chế Opt-in trên PR rủi ro cao:** Nếu một PR sửa trực tiếp file native JNI, Gradle config, CSS global hoặc OpenAPI spec, nên cho phép gắn label (ví dụ `run-full-matrix`) hoặc path-filter tự động kích hoạt ma trận mở rộng ngay trên PR đó thay vì đợi tới đêm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức chạy ma trận CI song song và chia sẻ kết quả mà vẫn giữ rõ mỗi tổ hợp môi trường như thế nào?"
+        knowledge: "Dùng cơ chế matrix strategy của CI để tách từng tổ hợp thành job song song độc lập, gắn nhãn định danh rõ ràng (OS, JDK, browser, kiến trúc) vào báo cáo JUnit/Allure, artifact log và ảnh chụp màn hình, rồi tổng hợp thành bảng trạng thái theo ô ma trận để dễ khoanh vùng lỗi thuộc về một môi trường hay toàn hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **CI Matrix Strategy (`strategy.matrix`)** với `fail-fast: false` để chạy song song toàn bộ tổ hợp và thu đủ kết quả mọi ô ngay cả khi 1 ô hỏng; đồng thời **gắn nhãn định danh môi trường (`{os}-{arch}-{jdk}-{browser}`)** vào tên test suite, file JUnit XML và thư mục artifact để tổng hợp thành bảng ma trận trực quan.
+
+          **2. Giải thích cơ chế tổ chức báo cáo & artifact**
+          * **Đặt `fail-fast: false`:** Nếu `windows + jdk17` fail sớm, đừng hủy ngang `ubuntu + jdk21` và `macos + jdk21` — giữ chúng chạy hết giúp lập trình viên biết ngay đây là **lỗi đặc thù của Windows** hay lỗi chung trên cả 3 OS!
+          * **Định danh duy nhất cho báo cáo & artifact:** Đặt tên artifact có đủ biến ma trận (`test-report-${{ matrix.os }}-jdk${{ matrix.jdk }}`) để không bị ghi đè khi upload cùng một job tổng hợp, và gắn property môi trường vào Allure/JUnit report.
+          * **Job Tổng hợp (Matrix Summary):** Một job cuối chạy `if: always()` tải các report về tạo bảng Markdown tổng hợp trạng thái Xanh/Đỏ từng ô ngay trên PR/Slack.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          strategy:
+            fail-fast: false # Cực kỳ quan trọng để biết lỗi xảy ra ở 1 ô hay tất cả các ô!
+            matrix:
+              os: [ubuntu-22.04, windows-2022]
+              jdk: [17, 21]
+          steps:
+            - uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                name: junit-report-${{ matrix.os }}-jdk${{ matrix.jdk }}
+                path: target/surefire-reports/
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy để mặc định `fail-fast: true` trên GitHub Actions:** Khi `fail-fast: true` (mặc định!), chỉ cần 1 ô fail là CI hủy ngay tất cả các ô còn lại -> mất dữ liệu đối chứng đa nền tảng và rất khó khoanh vùng nguyên nhân!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định cách xử lý kiểm thử thất bại không ổn định chỉ trên một phiên bản trình duyệt hoặc JDK ra sao?"
+        knowledge: "Không vội đánh dấu flaky rồi bỏ qua trên môi trường đặc thù: phân tách xem nguyên nhân đến từ khác biệt tốc độ/timing của engine (thiếu điều kiện chờ rõ ràng) hay là lỗi tương thích thật của phiên bản đó (race condition, bug trình duyệt/GC). Thu thập trace, lặp lại có kiểm soát trên đúng tổ hợp đó và chỉ cô lập tạm thời kèm ticket theo dõi rõ thời hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ vội gắn `@Disabled` hay bỏ qua chỉ vì lỗi xuất hiện chập chờn trên một trình duyệt/JDK cụ thể — đó thường là dấu hiệu của **race condition bị lộ do tốc độ/memory model của đúng engine đó**; cần **thu thập trace trên đúng tổ hợp đó**, chạy lặp lại nhiều lần để xác định lỗi timing test hay bug sản phẩm thật, và sửa tận gốc.
+
+          **2. Giải thích quy trình phân tách nguyên nhân**
+          1. **Phân biệt Lỗi Test Timing vs Lỗi Sản phẩm thật:**
+             - *Lỗi Test Timing:* Ví dụ Firefox/WebKit render chậm hơn Chromium 100ms nên nút chưa gắn xong event listener lúc click -> sửa test dùng web-first assertion (`await expect(btn).toBeEnabled()`), bỏ `waitForTimeout`.
+             - *Lỗi Sản phẩm thật:* Ví dụ ZGC/ARM64 lộ race condition đa luồng trong code Java, hoặc Safari xử lý bất đồng bộ microtask/animation khác Chrome -> phải sửa mã nguồn sản phẩm!
+          2. **Thu thập Trace chuyên sâu:** Bật Playwright Trace Viewer (video, DOM snapshot, network từng mili-giây) hoặc JFR/thread dump đúng trên ô matrix bị lỗi.
+          3. **Chính sách Quarantine có kỷ luật:** Nếu là bug đã biết của trình duyệt/JDK beta cần thời gian workaround, chỉ tạm loại trừ đúng tổ hợp đó kèm **issue ID và ngày hết hạn review** trên cấu hình CI.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Chạy lặp 10 lần chỉ trên ô matrix đang flaky (vd webkit) kèm trace để bắt quả tang:
+          npx playwright test tests/checkout.spec.ts --project=webkit --repeat-each=10 --trace=on
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng retry che lỗi tương thích trên 1 trình duyệt:** Nếu bài test fail 30% trên Safari nhưng 0% trên Chrome và bạn bật `retries: 2` để pipeline xanh, người dùng Safari ngoài production sẽ vẫn gặp đúng 30% xác suất hỏng tính năng đó!
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản trị Vòng đời Ma trận, Phản hồi Sản xuất & Phát hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ theo dõi độ bao phủ của ma trận hỗ trợ khi các phiên bản hệ điều hành và trình duyệt liên tục thay đổi như thế nào?"
+        knowledge: "Thiết lập cơ chế rà soát định kỳ đối chiếu ma trận CI hiện tại với lộ trình phát hành của nhà cung cấp và thống kê người dùng mới nhất; dùng dashboard theo dõi tỷ lệ tổ hợp đang được chạy tự động, cấu hình sắp lỗi thời và khoảng trống chưa có bài kiểm thử tương thích."
+        answer: |
+          **1. Trả lời trực diện**
+          Quản lý ma trận tương thích như một **tài sản sống (living inventory)**: thiết lập lịch **rà soát hàng tháng/hàng quý** đối chiếu danh sách các ô đang chạy trên CI với **lịch phát hành/EOL của nhà cung cấp (OpenJDK, Chrome/Safari/OS)** và **telemetry người dùng thực tế**, theo dõi qua bảng **Matrix Coverage & Drift Dashboard**.
+
+          **2. Giải thích cơ chế giữ ma trận luôn cập nhật**
+          * **Tự động phát hiện trôi dạt (Drift Detection):** Dùng Renovate/Dependabot hoặc script kiểm tra API vòng đời (`endoflife.date` API cho JDK/Ubuntu/Node) cảnh báo khi bản OS/JDK trong CI sắp hết hỗ trợ hoặc có bản LTS mới.
+          * **Đo lường độ bao phủ ma trận:**
+            - `% Lưu lượng người dùng thực tế` được phủ bởi các ô Tier 1 + Tier 2 hiện có (mục tiêu >= 95%).
+            - Số ô đang cam kết hỗ trợ trong SLA nhưng chưa được tự động hóa trên CI (*Coverage Gap* -> phải bằng `0`).
+            - Tuổi đời các bản evergreen browser image (tránh trường hợp Playwright container đóng băng từ 1 năm trước không phản ánh Chrome/WebKit hiện hành!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Bảng kiểm tra định kỳ hàng quý:
+          - Telemetry: iOS 18 tăng lên 35%, iOS 15 giảm xuống 0.4% -> Cập nhật iOS 18 vào Tier 1, lên lịch deprecate iOS 15.
+          - Container Playwright: Cập nhật từ v1.42 lên v1.49 để theo kịp Chromium/WebKit mới nhất.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy "Thiết lập ma trận 1 lần rồi bỏ quên 2 năm":** Trình duyệt evergreen ra bản mới mỗi 4 tuần; một ma trận CI không cập nhật image sẽ nhanh chóng kiểm thử những phiên bản không còn ai dùng và bỏ lọt toàn bộ thay đổi bảo mật/API mới của trình duyệt hiện đại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhà cung cấp ngừng hỗ trợ một phiên bản nền tảng, bạn sẽ quyết định ngừng hỗ trợ và thông báo cho người dùng ra sao?"
+        knowledge: "Xây dựng chính sách vòng đời hỗ trợ (End-of-Support) dựa trên lịch EOL của nhà cung cấp, tỷ lệ người dùng còn lại và rủi ro bảo mật/chi phí duy trì; công bố lộ trình cảnh báo ngừng hỗ trợ (deprecation notice) trước nhiều chu kỳ phát hành, chỉ dẫn nâng cấp và dỡ bỏ dần khỏi ma trận bắt buộc khi hết hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhà cung cấp công bố EOL (hết vá lỗi bảo mật) cho một OS/JDK/Browser, cần đánh giá **tỷ lệ người dùng còn lại + rủi ro bảo mật/chi phí duy trì**, rồi thực hiện lộ trình **Deprecation có báo trước (3–6 tháng / nhiều chu kỳ phát hành)**: thông báo rõ mốc End-of-Support, cung cấp hướng dẫn nâng cấp, hạ từ Tier 1 xuống Best-Effort rồi mới gỡ hẳn khỏi mã nguồn và CI.
+
+          **2. Giải thích quy trình 4 giai đoạn End-of-Support chuẩn**
+          1. **Đánh giá tác động:** Kiểm tra số lượng khách hàng trả phí/lưu lượng đang ở bản sắp EOL; chủ động liên hệ khách hàng lớn có hợp đồng ràng buộc để lên lịch nâng cấp.
+          2. **Thông báo & Cảnh báo (Deprecation Window):** Ghi rõ trong Release Notes, tài liệu hỗ trợ, banner UI (hoặc header `Warning` / log cảnh báo lúc khởi động nếu là SDK/Server trên JDK sắp bỏ).
+          3. **Hạ bậc hỗ trợ (Grace Period):** Chuyển từ *Officially Supported* sang *Deprecated* (vẫn cảnh báo nếu gãy nghiêm trọng, không đầu tư tính năng mới).
+          4. **Ngừng hỗ trợ chính thức (Removal):** Xóa polyfill/workaround cũ, nâng `--release` tối thiểu và gỡ ô đó khỏi CI matrix trong bản **Major/Minor đã thông báo**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Lộ trình ngừng hỗ trợ JDK 11 -> yêu cầu tối thiểu JDK 17:
+          - v2.8 (Tháng 3): Thông báo Deprecated JDK 11 trong Release Notes & log cảnh báo lúc boot.
+          - v2.9 (Tháng 6): Tiếp tục chạy nightly trên JDK 11, nhắc lần cuối trước EOL.
+          - v3.0 (Tháng 9): Nâng `--release 17`, bỏ job JDK 11 khỏi CI matrix.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy cắt hỗ trợ đột ngột ở bản vá nhỏ (Patch Release):** Nâng mức JDK tối thiểu từ 11 lên 17 hay xóa hỗ trợ trình duyệt ở bản `v2.8.1` sẽ phá vỡ hoàn toàn Semantic Versioning và niềm tin khách hàng; thay đổi yêu cầu nền tảng tối thiểu phải nằm ở mốc **Major (hoặc Minor có báo trước nhiều tháng theo chính sách công khai)**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế quy trình thử nghiệm phiên bản beta của JDK hoặc trình duyệt để phát hiện sớm nguy cơ tương thích như thế nào?"
+        knowledge: "Tạo làn chạy cảnh báo sớm không chặn PR (non-blocking canary job) trên CI sử dụng bản Early-Access/Beta/Canary của JDK và trình duyệt để chạy smoke và regression suite định kỳ; giúp phát hiện sớm API bị loại bỏ, thay đổi chính sách bảo mật trình duyệt hoặc lỗi JIT/runtime trước khi bản chính thức ra mắt."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết lập một **Canary / Early-Access CI Job chạy định kỳ ở chế độ non-blocking (`continue-on-error: true`)** sử dụng bản **JDK Early-Access (EA)** và **Chrome Canary / Firefox Nightly / Safari Technology Preview** để phát hiện sớm các API bị xóa, cảnh báo deprecation mới hay thay đổi chính sách bảo mật **vài tháng trước ngày bản chính thức ra mắt**.
+
+          **2. Giải thích cơ chế & lợi ích thực tế**
+          * **Không chặn PR hàng ngày (`non-blocking`):** Vì bản EA/Beta có thể chứa bug tạm thời từ chính nhà cung cấp, không để nó làm đỏ PR của lập trình viên; thay vào đó gửi cảnh báo về kênh Slack/Issue triage của nhóm platform/QA.
+          * **Những lỗi thường bắt sớm được nhờ Canary Lane:**
+            - *JDK EA:* Cảnh báo `forRemoval = true` (như SecurityManager, `sun.misc.Unsafe` memory access methods, thay đổi TLS cipher cũ hoặc Lombok/ByteBuddy chưa kịp hỗ trợ classfile version mới).
+            - *Browser Beta/Canary:* Thay đổi chính sách SameSite/Third-party cookie, Private Network Access, quyền Permissions API hoặc thay đổi hành vi CSS/JS mới.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # GitHub Actions: Làn thử nghiệm sớm JDK Early Access chạy hàng tuần, không chặn merge PR
+          canary-jdk-ea:
+            runs-on: ubuntu-latest
+            continue-on-error: true
+            steps:
+              - uses: actions/setup-java@v4
+                with: { distribution: temurin, java-version: 24-ea } # Bản sắp ra mắt
+              - run: ./mvnw verify -Dtags=compat-smoke
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy bật `continue-on-error: true` rồi không ai đọc kết quả:** Một job non-blocking không có người theo dõi sẽ đỏ suốt 6 tháng mà không ai hay biết! Cần gắn thông báo tự động lên Slack/Jira khi job Canary chuyển từ Xanh sang Đỏ (*regression alert*).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi phát hiện lỗi chỉ xảy ra với một tổ hợp hiếm gặp, bạn sẽ đánh giá mức độ ưu tiên sửa và cách giảm tác động ra sao?"
+        knowledge: "Đánh giá ưu tiên dựa trên mức độ nghiêm trọng của lỗi (mất dữ liệu/bảo mật vs thẩm mỹ) nhân với tầm quan trọng khách hàng bị ảnh hưởng; nếu chi phí sửa hoặc hỗ trợ quá cao cho cấu hình sắp lỗi thời, áp dụng phương án giảm nhẹ như feature flag, polyfill/fallback, chặn có hướng dẫn nâng cấp hoặc cập nhật tài liệu giới hạn đã biết."
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá ưu tiên sửa theo công thức **`Severity (mất dữ liệu/bảo mật/chặn luồng chính) × Impact (tỷ lệ & tầm quan trọng khách hàng ở tổ hợp đó)`**; nếu không đáng viết code vá đặc thù cho một cấu hình quá cũ/hiếm, áp dụng **các biện pháp giảm nhẹ (Mitigation)** như bật **Fallback/Polyfill**, tắt tính năng qua **Feature Flag**, hiển thị **cảnh báo nâng cấp trình duyệt/JRE**, hoặc ghi nhận vào **Known Limitations**.
+
+          **2. Giải thích ma trận quyết định hành động**
+          * **Sửa ngay (P0/P1):** Dù tổ hợp hiếm (< 1%) nhưng gây **mất dữ liệu, lỗ hổng bảo mật** hoặc ảnh hưởng khách hàng chiến lược.
+          * **Giảm tác động (Workaround / Graceful Degradation - P2):** Tính năng phụ hỏng trên trình duyệt/OS cũ -> tắt riêng hiệu ứng/tính năng nâng cao cho môi trường đó (progressive enhancement) hoặc cung cấp đường dẫn dự phòng đơn giản hơn.
+          * **Không sửa code nhưng minh bạch (Known Limitation / Upgrade Prompt):** Nếu môi trường đó đã EOL hoặc quá đặc thù (chi phí bảo trì lớn hơn giá trị), hiển thị thông báo thân thiện hướng dẫn người dùng nâng cấp thay vì để màn hình crash im lặng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ví dụ: Lỗi WebGPU canvas crash trên Safari macOS 13 cũ (< 0.8% user):
+          - Không cố viết workaround phức tạp cho WebGPU cũ; phát hiện thất bại khởi tạo WebGPU -> fallback sang Canvas 2D mượt mà + log telemetry theo dõi.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy vá lỗi bằng hack dễ gãy cho 0.1% user làm hỏng 99% user còn lại:** Mọi bản vá đặc thù cho môi trường hiếm bắt buộc phải được cô lập bằng **feature detection** rõ ràng và chạy kiểm chứng lại trên toàn bộ các ô Tier 1 trước khi phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng dữ liệu lỗi sản xuất, thống kê thiết bị và phản hồi khách hàng để điều chỉnh ma trận kiểm thử như thế nào?"
+        knowledge: "Khép kín vòng phản hồi từ production về QA: phân tích báo cáo sự cố (crash/Sentry/RUM) phân nhóm theo OS, phiên bản trình duyệt, JDK và thiết bị để bổ sung các tổ hợp hay phát sinh lỗi thực tế vào ma trận ưu tiên cao, đồng thời cắt giảm các cấu hình có tỷ lệ dùng tiến về 0."
+        answer: |
+          **1. Trả lời trực diện**
+          Xây dựng **vòng phản hồi khép kín Production -> QA Matrix**: gắn thẻ ngữ cảnh môi trường (`os`, `browser`, `jdkVersion`, `deviceModel`, `arch`) vào mọi báo cáo lỗi **Sentry/RUM/APM**, định kỳ phân nhóm các lỗi thoát lọt (escaped defects) theo tổ hợp môi trường để **thêm ô phát sinh lỗi thật vào ma trận** và **cắt bỏ các ô có lưu lượng thực tế về gần 0**.
+
+          **2. Giải thích quy trình điều chỉnh ma trận dựa trên dữ liệu**
+          1. **Gắn tag môi trường chuẩn hóa cho telemetry/crash:** Mọi error log trên frontend (Sentry) và backend (JVM startup metadata) đều đính kèm `os.name`, `browser.name/version`, `runtime.version`, `device.tier`.
+          2. **Phân tích Escaped Defects hàng tháng:** Nếu 3 bug production liên tiếp xảy ra trên *iOS Safari 17 + tiếng Việt* hoặc *Alpine Linux ARM64* mà ma trận CI chưa có ô đó -> ngay lập tức **bổ sung kịch bản test tái hiện + đưa ô đó vào Nightly/PR matrix**.
+          3. **Cắt tỉa chi phí (Pruning):** Các tổ hợp chạy CI tốn tiền nhưng telemetry 6 tháng liền có `< 0.1%` traffic và `0` ticket hỗ trợ -> xem xét gỡ khỏi Tier 1/2 theo chính sách EOL.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Vòng lặp cải tiến ma trận:
+          Sentry báo tăng đột biến lỗi `Invalid Date` chỉ ở iOS Safari 16-17 ->
+          1) Vá code parser ISO -> 2) Thêm regression test ngày giờ -> 3) Đưa `webkit + iOS` vào PR Smoke Gate!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy thu thập telemetry chứa PII khi theo dõi lỗi tương thích:** Khi log chi tiết thiết bị, locale, đường dẫn lỗi hay user agent về hệ thống giám sát, phải bảo đảm **che giấu thông tin định danh cá nhân (PII)** và tuân thủ chính sách quyền riêng tư/GDPR.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chuẩn bị bằng chứng gì để xác nhận phiên bản phát hành mới không làm mất khả năng tương thích với các môi trường được cam kết?"
+        knowledge: "Tổng hợp gói bằng chứng phát hành gồm: kết quả đạt của toàn bộ các ô bắt buộc trong ma trận hỗ trợ, báo cáo kiểm tra tương thích API/schema và dependency diff, kết quả chạy nâng cấp trên dữ liệu phiên bản cũ, cùng danh sách các ngoại lệ/hạn chế đã biết được phê duyệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi ký duyệt phát hành (Release Sign-off), cần tổng hợp một **Release Compatibility Evidence Pack** bất biến gắn với tag phát hành, gồm 4 bằng chứng cụ thể: **(1) Bảng kết quả Xanh của toàn bộ các ô bắt buộc trong ma trận**, **(2) Báo cáo API/Schema & Binary Compatibility Diff**, **(3) Kết quả kiểm thử nâng cấp dữ liệu từ `N-1`**, và **(4) Danh sách ngoại lệ/giới hạn đã biết có phê duyệt**.
+
+          **2. Giải thích chi tiết 4 thành phần trong Gói Bằng Chứng**
+          1. **Matrix Execution Report:** Kết quả chạy thật trên từng ô Tier 1 + Tier 2 (OS/JDK/Browser/Device) kèm log, screenshot/trace và Git commit SHA khớp với artifact phát hành.
+          2. **Contract & Dependency Diff Reports:** Kết quả `oasdiff` / Pact `can-i-deploy` PASS, báo cáo `japicmp`/`revapi` (xác nhận không breaking API ngoài kế hoạch) và diff lockfile dependency.
+          3. **Upgrade & Rollback Verification:** Bằng chứng chạy migration thành công trên bản sao dữ liệu `N-1` và smoke test kịch bản rollback.
+          4. **Approved Exceptions & Release Notes:** Mọi vấn đề còn tồn đọng ở cấu hình hiếm đều có ticket theo dõi, phương án giảm tác động và được Product/Tech Lead ký duyệt công khai.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Release Evidence Checklist (v2.5.0 - SHA 9f3a21c):
+          [PASS] CI Matrix (Ubuntu/Windows, JDK 17/21, Chrome/Firefox/Safari)
+          [PASS] Pact can-i-deploy & oasdiff breaking check
+          [PASS] Flyway upgrade test from v2.4.0 golden DB snapshot
+          [NOTE] Known issue #412: Minor layout wrap on 320px landscape (approved for v2.5.1)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chạy test bằng chứng trên phiên bản mã nguồn cũ hơn tag phát hành (Test Stale Commit):** Nếu sau khi chạy full nightly matrix lại có thêm 1 commit hotfix vào nhánh release, mọi bằng chứng trước commit đó đều **mất hiệu lực**; gói bằng chứng phải gắn chặt với **chính xác commit SHA / checksum của artifact cuối cùng**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức kiểm thử nâng cấp và quay lui phiên bản hệ thống khi dữ liệu hoặc API có khả năng không tương thích như thế nào?"
+        knowledge: "Kiểm thử cả chu trình hai chiều trên môi trường mô phỏng production: nâng cấp từ phiên bản N-1 lên N có sẵn dữ liệu thực tế, thực hiện giao dịch mới trên N, rồi kiểm chứng kịch bản quay lui (rollback) về N-1 hoặc cơ chế down-migration không làm hỏng ứng dụng cũ hay mất toàn vẹn dữ liệu đã ghi."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử nâng cấp/quay lui phải chạy **đầy đủ chu trình 2 chiều (`N-1 -> N -> N-1`) trên môi trường mô phỏng production có sẵn dữ liệu thật**: dựng `N-1` tạo dữ liệu mẫu -> nâng cấp lên `N` (kiểm tra migration + dữ liệu cũ) -> **thực hiện giao dịch mới trên `N`** -> rồi **rollback ứng dụng về `N-1`** và xác nhận `N-1` vẫn khởi động, đọc/ghi an toàn trên dữ liệu mới tạo mà không mất dữ liệu.
+
+          **2. Giải thích cơ chế & nguyên tắc thiết kế để Rollback được**
+          * **Vì sao Rollback hay thất bại thảm hại trên thực tế:** Mọi người thường chỉ test `N-1 -> N`, đến khi `N` gặp sự cố trên production và bấm rollback code về `N-1`, thì `N` đã kịp chạy `ALTER TABLE DROP COLUMN` hoặc ghi các bản ghi mang `enum`/định dạng mới mà **`N-1` không đọc được** (hoặc `ddl-auto: validate` của `N-1` từ chối khởi động)!
+          * **Quy tắc bắt buộc (Expand-and-Contract tách pha):**
+            - Trong bản `N`, schema migration chỉ thực hiện **Expand** (thêm cột mới nullable, thêm bảng mới, **tuyệt đối không xóa/đổi kiểu cột của `N-1`**).
+            - Chỉ chạy **Contract** (xóa cột cũ) ở bản `N+1` sau khi bản `N` đã chạy ổn định qua cửa sổ không còn nhu cầu rollback!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Bài test chu trình N-1 -> N -> N-1 tự động trên Staging/Testcontainers:
+          1. Boot App(N-1) + Flyway(N-1) -> Tạo 100 đơn hàng mẫu.
+          2. Run Flyway(N) [Expand only] -> Boot App(N) -> Tạo thêm 20 đơn hàng mới ở format N.
+          3. Rollback: Tắt App(N), Boot lại App(N-1) trên CÙNG DB đó -> Kiểm tra App(N-1) vẫn lên OK và xử lý được cả 100 đơn cũ lẫn 20 đơn mới!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy tin vào "Down-migration script (`undo` SQL)" khi đã có traffic thật ghi vào bản `N`:** Trên production, chạy script `undo` xóa cột mới hay truncate bảng mới lúc rollback sẽ **làm mất trắng dữ liệu người dùng vừa tạo trong lúc bản `N` đang chạy**! Cách rollback an toàn nhất là giữ schema tiến hóa tương thích ngược để **rollback code `N -> N-1` mà không phải chạy `DROP` dữ liệu**.
+        readmeRelated:
+          anchorList: []

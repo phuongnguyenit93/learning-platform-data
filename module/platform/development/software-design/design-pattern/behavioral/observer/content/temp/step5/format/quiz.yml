@@ -1,0 +1,304 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ chế Observer, Đăng ký/Hủy đăng ký và Event Payload"
+    questions:
+      - index: 0
+        question: "Trong Observer, khi subject đổi trạng thái, cơ chế nào được sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi listener đọc định kỳ mọi biến của subject"
+            explanation: "Sai. Để các listener tự polling định kỳ từng biến của subject gây lãng phí CPU và làm tăng coupling vào cấu trúc nội bộ của subject."
+          - id: B
+            answer: "Subject thông báo cho các listener đã đăng ký"
+            explanation: "Đúng. Subject giữ danh sách các listener đã đăng ký và chủ động gọi thông báo (push/notify) tới chúng mỗi khi trạng thái thay đổi."
+          - id: C
+            answer: "Subject chỉ gọi một listener được chọn lúc build"
+            explanation: "Sai. Subject trong Observer hỗ trợ một-nhiều (one-to-many) và cho phép đăng ký/hủy động lúc runtime, không cố định một listener lúc build."
+          - id: D
+            answer: "Mọi listener cập nhật lẫn nhau theo chuỗi kế thừa"
+            explanation: "Sai. Các listener độc lập với nhau và nhận thông báo từ subject, không cập nhật lẫn nhau qua chuỗi kế thừa."
+        correctAnswerId: B
+      - index: 1
+        question: "Một listener muốn nhận sự kiện từ subject cần thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa trực tiếp danh sách listener trong source"
+            explanation: "Sai. Sửa mã nguồn để gắn cứng listener làm mất tính mở rộng động và phá vỡ nguyên lý tách rời của Observer Pattern."
+          - id: B
+            answer: "Đăng ký qua cơ chế subscribe hoặc addListener"
+            explanation: "Đúng. Listener phải đăng ký chính thức với subject thông qua phương thức subscribe hoặc addListener để được thêm vào danh sách nhận thông báo."
+          - id: C
+            answer: "Gọi notify mà không lưu thông tin đăng ký"
+            explanation: "Sai. Nếu không lưu thông tin đăng ký thì subject không biết đối tượng listener nào để gọi notify."
+          - id: D
+            answer: "Tạo bản sao của subject rồi dùng đối tượng riêng"
+            explanation: "Sai. Tạo bản sao riêng của subject sẽ tách rời trạng thái khỏi subject gốc đang phát sinh sự kiện."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi màn hình đóng, cách quản lý observer nào giảm rò rỉ bộ nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hủy đăng ký listener khi không còn sử dụng"
+            explanation: "Đúng. Subject thường sống lâu hơn màn hình và giữ tham chiếu mạnh tới listener (lapsed listener problem); hủy đăng ký khi đóng giúp GC thu hồi được màn hình/listener."
+          - id: B
+            answer: "Chỉ dừng render nhưng giữ subscription vô hạn"
+            explanation: "Sai. Ngừng render mà giữ subscription khiến subject vẫn giữ tham chiếu tới listener và cả cây UI liên quan, gây rò rỉ bộ nhớ."
+          - id: C
+            answer: "Giữ listener trong danh sách global để tái dùng"
+            explanation: "Sai. Giữ listener trong danh sách toàn cục kéo dài vòng đời của nó vô thời hạn và ngăn thu gom rác."
+          - id: D
+            answer: "Tạo thêm subject mới mà không dọn listener cũ"
+            explanation: "Sai. Tạo thêm subject mới mà không dọn listener cũ càng làm tích tụ nhiều tham chiếu rác hơn."
+        correctAnswerId: A
+      - index: 3
+        question: "Muốn listener biết giá trị mới mà không đọc lại subject, nên thiết kế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ phát tín hiệu không kèm ngữ cảnh thay đổi"
+            explanation: "Sai. Phát tín hiệu rỗng (mô hình pull thuần túy) buộc listener phải giữ tham chiếu và tự gọi getter đọc lại dữ liệu từ subject."
+          - id: B
+            answer: "Bắt listener truy vấn lại mọi thuộc tính từ đầu"
+            explanation: "Sai. Bắt listener truy vấn lại mọi thuộc tính vừa tạo ghép nối chặt vừa tốn công gọi nhiều lần khi chỉ một phần nhỏ thay đổi."
+          - id: C
+            answer: "Gửi dữ liệu liên quan trong event payload"
+            explanation: "Đúng. Theo mô hình push, subject đóng gói trạng thái mới (hoặc delta thay đổi) trực tiếp vào đối tượng event payload truyền cho listener."
+          - id: D
+            answer: "Truyền trực tiếp toàn bộ bộ nhớ của subject"
+            explanation: "Sai. Truyền toàn bộ cấu trúc bộ nhớ nội bộ của subject phá vỡ tính đóng gói và không an toàn về trạng thái."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao nên giữ event payload bất biến sau khi phát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp subject tự xóa mọi subscriber khi phát xong"
+            explanation: "Sai. Tính bất biến của payload bảo vệ dữ liệu sự kiện chứ không tự xóa các subscriber."
+          - id: B
+            answer: "Bắt listener chỉ được trả về dữ liệu bất biến"
+            explanation: "Sai. Hàm callback của listener thường trả về void; bất biến ở đây áp dụng cho đối tượng event payload truyền vào listener."
+          - id: C
+            answer: "Đảm bảo mọi listener đều chạy trên cùng một lõi"
+            explanation: "Sai. Event payload bất biến không ép các listener chạy trên cùng một lõi CPU; thực tế nó còn giúp chia sẻ an toàn giữa nhiều luồng."
+          - id: D
+            answer: "Tránh listener khác sửa dữ liệu mà bên sau nhận"
+            explanation: "Đúng. Khi nhiều listener nhận cùng một tham chiếu event object, tính bất biến ngăn listener đứng trước sửa đổi payload làm sai lệch dữ liệu mà listener sau nhận được."
+        correctAnswerId: D
+
+  - groupID: 2
+    groupName: "Thông báo Đồng bộ, Cách ly Lỗi và An toàn Luồng"
+    questions:
+      - index: 0
+        question: "Với notification đồng bộ, listener chậm có thể gây tác động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kéo dài thời gian thực thi lệnh phát sự kiện"
+            explanation: "Đúng. Vì notify đồng bộ duyệt từng listener trên chính luồng phát sự kiện, một listener chạy chậm hoặc nghẽn I/O sẽ chặn các listener sau và kéo dài thời gian của lệnh phát."
+          - id: B
+            answer: "Cho phép subject bỏ qua toàn bộ listener còn lại"
+            explanation: "Sai. Subject không tự động bỏ qua các listener còn lại khi một listener trước chạy chậm, trừ khi có cơ chế timeout/bất đồng bộ riêng."
+          - id: C
+            answer: "Tự động tăng số worker chạy trong JVM"
+            explanation: "Sai. Thông báo đồng bộ chạy tuần tự trên luồng hiện tại chứ không tự sinh thêm worker thread trong JVM."
+          - id: D
+            answer: "Làm thông báo được gửi trước khi đổi trạng thái"
+            explanation: "Sai. Thứ tự phát thông báo trước hay sau khi cập nhật trạng thái phụ thuộc vào thời điểm gọi notify trong subject, không do listener chậm quyết định."
+        correctAnswerId: A
+      - index: 1
+        question: "Một listener ném exception trong vòng lặp notify có thể gây điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động tạo retry riêng cho mọi listener khác"
+            explanation: "Sai. Vòng lặp notify thông thường không tự sinh cơ chế retry cho các listener khác khi có ngoại lệ."
+          - id: B
+            answer: "Không ảnh hưởng tới subject trong mọi triển khai"
+            explanation: "Sai. Nếu subject không bọc try-catch quanh từng lần gọi listener, exception chưa bắt sẽ lan ngược ra và làm gián đoạn chính lời gọi của subject."
+          - id: C
+            answer: "Buộc Java hoàn tác trạng thái subject đã đổi"
+            explanation: "Sai. Ngoại lệ tại listener không tự động rollback các biến trạng thái mà subject đã gán trước khi gọi notify."
+          - id: D
+            answer: "Ngắt việc thông báo nếu thiếu chính sách cách ly lỗi"
+            explanation: "Đúng. Nếu không có try-catch cách ly lỗi cho từng listener, exception từ một listener sẽ làm văng khỏi vòng lặp và khiến các listener xếp sau bị bỏ sót."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi nhiều thread đăng ký và phát thông báo, cần quan tâm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ một Iterator dùng chung cho mọi thread"
+            explanation: "Sai. Iterator của collection thông thường không thread-safe; chia sẻ giữa nhiều luồng dễ gây ConcurrentModificationException hoặc hỏng dữ liệu."
+          - id: B
+            answer: "Chỉ giảm số lần notify mà không đồng bộ dữ liệu"
+            explanation: "Sai. Giảm tần suất notify không loại bỏ được race condition khi một luồng đang duyệt danh sách còn luồng khác thêm hoặc xóa listener."
+          - id: C
+            answer: "Duyệt danh sách listener an toàn khi đồng thời sửa"
+            explanation: "Đúng. Cần đồng bộ hóa hoặc dùng cấu trúc thread-safe/snapshot để việc thêm, hủy đăng ký đồng thời không gây ConcurrentModificationException hay bỏ sót khi notify."
+          - id: D
+            answer: "Cho mọi thread trực tiếp chỉnh ArrayList không khóa"
+            explanation: "Sai. Cho nhiều thread chỉnh sửa ArrayList không khóa sẽ gây mất phần tử, hỏng cấu trúc mảng nội bộ và lỗi khi duyệt."
+        correctAnswerId: C
+      - index: 3
+        question: "CopyOnWriteArrayList thường thích hợp cho registry listener khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một subject cần ghi dữ liệu trên cùng buffer mutable"
+            explanation: "Sai. CopyOnWriteArrayList sao chép toàn bộ mảng mỗi lần ghi; không dùng cho việc ghi dữ liệu liên tục trên buffer mutable."
+          - id: B
+            answer: "Có hàng triệu lần thêm xóa listener mỗi giây"
+            explanation: "Sai. Nếu thêm/xóa listener hàng triệu lần mỗi giây, chi phí cấp phát và sao chép mảng mới của CopyOnWriteArrayList sẽ làm sập hiệu năng."
+          - id: C
+            answer: "Mọi listener đều giữ một kết nối database riêng"
+            explanation: "Sai. Việc listener có giữ kết nối database hay không không phải tiêu chí chọn CopyOnWriteArrayList."
+          - id: D
+            answer: "Ít thay đổi đăng ký nhưng duyệt danh sách nhiều"
+            explanation: "Đúng. CopyOnWriteArrayList cho phép duyệt snapshot không cần khóa (lock-free iteration), rất lý tưởng khi số lần notify (đọc) áp đảo số lần subscribe/unsubscribe (ghi)."
+        correctAnswerId: D
+
+  - groupID: 3
+    groupName: "Thông báo Bất đồng bộ, Re-entrancy và Ngữ nghĩa Subscribe"
+    questions:
+      - index: 0
+        question: "Khi chuyển thông báo sang hàng đợi bất đồng bộ, giả định nào cần xem xét lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi listener sẽ hoàn tất trước khi publish trả về"
+            explanation: "Sai. Thực chất khi chuyển sang hàng đợi bất đồng bộ, hàm publish trả về ngay trước khi các listener xử lý xong, nên không còn giả định hoàn tất trước khi return."
+          - id: B
+            answer: "Cập nhật trạng thái subject tự bị rollback"
+            explanation: "Sai. Đẩy event vào hàng đợi không khiến cập nhật trạng thái trước đó của subject tự rollback."
+          - id: C
+            answer: "Mỗi listener mặc định nhận chính xác một thông báo"
+            explanation: "Sai. Tùy thuộc broker/queue và cơ chế retry, việc giao thông điệp bất đồng bộ có thể là at-least-once chứ không mặc định đúng một lần."
+          - id: D
+            answer: "Thứ tự và thời điểm nhận không tự được đảm bảo"
+            explanation: "Đúng. Khi xử lý bất đồng bộ qua nhiều worker hoặc hàng đợi, thứ tự đến và thời điểm hoàn tất ở từng listener không còn tức thời và tuần tự như gọi trực tiếp đồng bộ."
+        correctAnswerId: D
+      - index: 1
+        question: "Một listener phát sinh thêm thay đổi lên chính subject đang notify; nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thông báo lồng nhau gây vòng gọi hoặc trạng thái khó đoán"
+            explanation: "Đúng. Hiện tượng re-entrancy khiến lời gọi notify lồng nhau, có thể tạo vòng lặp vô hạn hoặc làm các listener nhận sự kiện theo thứ tự đảo lộn, trạng thái khó đoán."
+          - id: B
+            answer: "Mọi sự kiện trước đó luôn được gộp thành một"
+            explanation: "Sai. Cơ chế Observer mặc định không tự động gộp (coalesce) các sự kiện lồng nhau thành một sự kiện duy nhất."
+          - id: C
+            answer: "Hệ thống tự đảm bảo không có đệ quy sự kiện"
+            explanation: "Sai. Hệ thống không tự động chặn đệ quy sự kiện nếu developer không thiết kế cơ chế phát hiện vòng lặp hoặc hàng đợi tuần tự."
+          - id: D
+            answer: "Listener sẽ tự bị xóa khỏi danh sách subscription"
+            explanation: "Sai. Listener gọi ngược vào subject không tự bị xóa khỏi danh sách subscription."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao không nên coi việc subscribe là đã nhận được trạng thái hiện tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Observer chỉ hoạt động nếu subject chưa có dữ liệu"
+            explanation: "Sai. Observer hoạt động bình thường cả khi subject đã có sẵn trạng thái từ trước lúc đăng ký."
+          - id: B
+            answer: "Đăng ký chỉ cam kết cập nhật sau đó nếu có phát"
+            explanation: "Đúng. Theo hợp đồng Observer chuẩn, subscribe chỉ đăng ký nhận các thông báo phát sinh trong tương lai khi có sự kiện mới, trừ khi subject hỗ trợ thêm cơ chế replay/initial snapshot."
+          - id: C
+            answer: "Mọi subject luôn tự gửi snapshot ngay khi đăng ký"
+            explanation: "Sai. Không phải mọi subject đều tự động đẩy snapshot trạng thái ban đầu ngay tại thời điểm gọi subscribe."
+          - id: D
+            answer: "Subscribe tự khóa mọi lần cập nhật trạng thái"
+            explanation: "Sai. Subscribe chỉ thêm listener vào danh sách theo dõi, không khóa các lần cập nhật trạng thái của subject."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Kiểm thử Luồng Thông báo, So sánh Mẫu và Quản lý Vòng đời"
+    questions:
+      - index: 0
+        question: "Muốn kiểm thử notify sau khi subject cập nhật, assertion nào tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra tên lớp listener có chứa từ Observer"
+            explanation: "Sai. Tên lớp chỉ là quy ước đặt tên, không chứng minh listener thực sự được gọi khi subject đổi trạng thái."
+          - id: B
+            answer: "Đếm số method public của đối tượng subject"
+            explanation: "Sai. Số lượng method public của subject không kiểm chứng hành vi phát thông báo lúc chạy."
+          - id: C
+            answer: "Listener giả nhận đúng event và dữ liệu cần thiết"
+            explanation: "Đúng. Dùng test double (mock/spy/recording listener) đăng ký vào subject rồi assert chính xác số lần được gọi và nội dung event payload nhận được."
+          - id: D
+            answer: "Xác nhận đối tượng subject đã khởi tạo thành công"
+            explanation: "Sai. Khởi tạo subject thành công mới chỉ xác minh constructor, chưa kiểm tra luồng cập nhật và notify."
+        correctAnswerId: C
+      - index: 1
+        question: "Một test cho unsubscribe cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Subject luôn xóa dữ liệu trạng thái khi bỏ listener"
+            explanation: "Sai. Hủy đăng ký một listener không làm xóa dữ liệu nghiệp vụ của subject."
+          - id: B
+            answer: "Tất cả listener khác cũng bị hủy đăng ký theo"
+            explanation: "Sai. Unsubscribe chỉ gỡ đúng listener được chỉ định; các listener khác vẫn phải tiếp tục nhận thông báo bình thường."
+          - id: C
+            answer: "Listener bị gỡ không nhận sự kiện phát sau đó"
+            explanation: "Đúng. Sau khi gọi unsubscribe cho một listener rồi kích hoạt thay đổi trên subject, test phải xác nhận listener đó không còn nhận được event nào nữa."
+          - id: D
+            answer: "Listener vẫn nhận ít nhất một event sau khi gỡ"
+            explanation: "Sai. Nếu listener vẫn nhận thêm event sau khi đã hủy đăng ký đồng bộ thì chức năng unsubscribe đang bị lỗi."
+        correctAnswerId: C
+      - index: 2
+        question: "So với Mediator, nhiệm vụ đặc trưng của Observer là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu snapshot nội tại để hỗ trợ thao tác undo"
+            explanation: "Sai. Lưu snapshot trạng thái nội tại để hỗ trợ undo là đặc trưng của Memento Pattern."
+          - id: B
+            answer: "Phân phối thông báo thay đổi cho nhiều subscriber"
+            explanation: "Đúng. Observer tập trung vào cơ chế pub/sub một-nhiều để subject phát tán thông báo thay đổi trạng thái tới nhiều subscriber độc lập."
+          - id: C
+            answer: "Điều phối mọi quy tắc tương tác giữa các colleague"
+            explanation: "Sai. Điều phối luồng tương tác phức tạp hai chiều giữa các colleague là vai trò đặc trưng của Mediator Pattern."
+          - id: D
+            answer: "Đóng gói chiến lược chọn thuật toán theo trạng thái"
+            explanation: "Sai. Đóng gói thuật toán thay đổi theo trạng thái thuộc về State hoặc Strategy Pattern."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi listener gắn với tài nguyên cần giải phóng, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy định rõ vòng đời đăng ký và bước hủy đăng ký"
+            explanation: "Đúng. Cần thiết kế rõ ràng vòng đời (như trả về handle Subscription/AutoCloseable hoặc hook close/dispose) để chủ động hủy đăng ký và đóng tài nguyên đúng lúc."
+          - id: B
+            answer: "Giữ subscription sống cho đến khi JVM tự thoát"
+            explanation: "Sai. Giữ subscription sống tới khi tắt JVM gây rò rỉ tài nguyên và bộ nhớ trong các ứng dụng chạy dài ngày."
+          - id: C
+            answer: "Coi listener sẽ tự biến mất nếu không render UI"
+            explanation: "Sai. Miễn là subject còn giữ tham chiếu tới listener trong danh sách subscriber thì GC không thể tự thu hồi listener dù UI không còn render."
+          - id: D
+            answer: "Để callback mở thêm tài nguyên sau mỗi lần notify"
+            explanation: "Sai. Mở thêm tài nguyên sau mỗi lần notify mà không giải phóng sẽ nhanh chóng làm cạn kiệt file descriptor hoặc connection."
+        correctAnswerId: A

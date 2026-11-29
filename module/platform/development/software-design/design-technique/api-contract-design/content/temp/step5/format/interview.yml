@@ -1,0 +1,1667 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Thiết kế theo Consumer và Mô hình hóa Tài nguyên"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thu thập nhu cầu của các consumer trước khi định nghĩa hợp đồng API để tránh thiết kế theo cấu trúc database như thế nào?"
+        knowledge: "Nguyên tắc Consumer-Driven / Outside-In API Design: bắt đầu từ hành trình sử dụng, tần suất gọi và mô hình ngữ nghĩa của client thay vì phơi bày bảng/cột cơ sở dữ liệu nội bộ, giúp tách chu kỳ tiến hóa schema DB khỏi hợp đồng giao tiếp."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi áp dụng thiết kế **Outside-In (Consumer-Driven)**: bắt đầu từ hành trình người dùng, các tác vụ client thực sự cần và mô hình ngữ nghĩa nghiệp vụ, rồi mới ánh xạ vào mô hình lưu trữ nội bộ. Cách làm này ngăn việc lộ cấu trúc bảng/cột database ra ngoài hợp đồng API và giữ cho schema DB có thể tái cấu trúc độc lập.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Để thu thập nhu cầu consumer có hệ thống trước khi viết schema:
+          - **Phỏng vấn use case & journey**: liệt kê từng màn hình/dịch vụ gọi API cần dữ liệu gì để ra quyết định, tránh trả nguyên hàng cột trong DB.
+          - **Phân tích mẫu truy cập (Access Patterns)**: xác định tần suất đọc/ghi, yêu cầu độ trễ và mức độ kết hợp dữ liệu (tránh N+1 call do tách API theo từng bảng join).
+          - **Định hình ngôn ngữ chung**: dùng thuật ngữ nghiệp vụ (ví dụ `shippingAddress`, `totalPayable`) thay vì tên cột kỹ thuật (`cust_addr_tbl_id`, `amt_val`).
+          - **Thiết kế thử với payload giả lập / spec sớm**: rà soát OpenAPI mẫu cùng team frontend/mobile/đối tác trước khi code backend.
+
+          | Tiêu chí | DB-Driven (Inside-Out) | Consumer-Driven (Outside-In) |
+          |---|---|---|
+          | Điểm xuất phát | Bảng, khóa ngoại, cột DB | Use case và luồng tiêu thụ của client |
+          | Rủi ro coupling | Sửa DB dễ gây breaking change | Tách biệt lớp domain/DB và hợp đồng |
+          | Hiệu năng gọi | Dễ buộc client tự join nhiều endpoint | Payload khớp đúng ngữ cảnh sử dụng |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // Thay vì lộ bảng trung gian order_header + order_tax_line (DB-driven):
+          // Trả hợp đồng hướng consumer cho màn hình chi tiết đơn hàng:
+          {
+            "orderId": "ord_9f2a1c",
+            "status": "CONFIRMED",
+            "totalPayable": { "amount": 250000, "currency": "VND" },
+            "lineItems": [
+              { "sku": "BOOK-01", "quantity": 2, "unitPrice": 125000 }
+            ]
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Cân bằng giữa BFF và API tổng quát**: chiều theo một consumer quá mức sẽ tạo API quá hẹp khó tái sử dụng; cần phân biệt API dùng chung (canonical resource) và lớp BFF cho màn hình đặc thù.
+          - **Bẫy thường gặp**: tự hào sinh CRUD API trực tiếp từ ORM/Entity rồi xem đó là hợp đồng hoàn chỉnh, khiến mọi thay đổi chuẩn hóa bảng DB sau này đều làm vỡ client.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định ranh giới tài nguyên và quan hệ giữa chúng khi thiết kế API cho hệ thống quản lý đơn hàng ra sao?"
+        knowledge: "Kỹ thuật mô hình hóa tài nguyên (Resource Modeling) gắn với ranh giới Aggregate và vòng đời tồn tại: phân biệt tài nguyên độc lập (Order, Customer) với tài nguyên con phụ thuộc ngữ cảnh (OrderItem, Shipment), cân nhắc nhúng dữ liệu vs tham chiếu/sub-resource theo kích thước và nhu cầu truy vấn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi xác định ranh giới tài nguyên dựa trên **vòng đời tồn tại, ranh giới nhất quán (Aggregate) và nhu cầu truy vấn độc lập** của consumer. Thực thể có vòng đời riêng và được tái sử dụng nhiều nơi được tách thành top-level resource, còn thành phần phụ thuộc chặt chẽ vào cha được mô hình hóa thành thuộc tính nhúng hoặc sub-resource.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Khi phân tích hệ thống quản lý đơn hàng:
+          - **Top-level resource độc lập**: `customers`, `orders`, `payments`, `shipments` — có thể tra cứu, phân trang hoặc thay đổi vòng đời riêng ngoài ngữ cảnh một đơn hàng đơn lẻ (ví dụ kho xem danh sách `shipments` cần giao).
+          - **Sub-resource / thuộc tính phụ thuộc**: `order items` thuộc về ranh giới nhất quán của `Order`; nếu chỉnh sửa số lượng item làm thay đổi tổng tiền và trạng thái đơn, giữ chung trong aggregate `Order` hoặc dưới `/orders/{orderId}/items`.
+          - **Nhúng (embed) vs Tham chiếu (reference)**:
+            - Nhúng bản chụp (snapshot) thông tin sản phẩm/địa chỉ giao hàng ngay trong `Order` nếu cần bất biến theo thời điểm đặt hàng và số lượng item nhỏ.
+            - Tham chiếu bằng ID (`customerId`) hoặc link sub-resource (`/orders/{orderId}/shipments`) khi dữ liệu con lớn, phân trang riêng hoặc biến đổi độc lập.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          GET /orders/ord_101                 # Lấy đơn hàng kèm items nhúng (số lượng giới hạn)
+          GET /orders/ord_101/shipments       # Danh sách vận đơn tách sub-resource theo ngữ cảnh đơn
+          GET /shipments/shp_55               # Top-level resource để bộ phận kho xử lý trực tiếp
+          GET /customers/cus_88/orders        # Truy vấn đơn theo khách hàng
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Tránh lồng URL quá sâu** (như `/customers/{id}/orders/{id}/items/{id}/discounts`): khó định tuyến, khó cache và trói chặt client vào một đường duyệt duy nhất.
+          - **Bẫy chụp tham chiếu sống**: nhúng tham chiếu động tới `Product.price` trong đơn hàng cũ là sai nghiệp vụ; hợp đồng `Order` phải phản ánh snapshot giá tại thời điểm tạo đơn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn tên tài nguyên, cấu trúc URL và tham số định danh để hợp đồng dễ hiểu và ổn định như thế nào?"
+        knowledge: "Quy ước đặt tên URI hướng danh từ số nhiều, phân cấp nông hợp lý, nhất quán casing và dùng opaque/surrogate ID ổn định (tránh khóa tự nhiên dễ đổi hay lộ khóa nội bộ tuần tự) để URL giữ tính trực quan và bền vững lâu dài."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi ưu tiên đặt tên URI bằng **danh từ số nhiều, cấu trúc phân cấp nông, nhất quán một quy ước casing** (thường là `kebab-case`) và dùng **mã định danh thay thế mờ (opaque/surrogate ID)** thay cho khóa tự nhiên dễ đổi hay ID tự tăng nội bộ. Mục tiêu là URL tự giải thích ngữ nghĩa nhưng không bị gãy khi dữ liệu nghiệp vụ hoặc hạ tầng lưu trữ thay đổi.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Các quy tắc giúp URL ổn định và dễ dự đoán:
+          - **Danh từ số nhiều & nhất quán casing**: dùng `/order-items` thay vì pha trộn `/orderItems`, `/Order_Item` hay động từ `/getOrderList`.
+          - **Phân cấp nông (tối đa 2–3 cấp)**: chỉ lồng tài nguyên khi thể hiện quan hệ sở hữu/lọc rõ ràng; sau khi đã có ID toàn cục của tài nguyên con, cho phép truy cập trực tiếp ở top-level.
+          - **Lựa chọn định danh (ID)**:
+            - Tránh **natural key** (email, số điện thoại, mã số thuế) trên path vì chúng có thể thay đổi và mang PII vào access log/URL.
+            - Tránh **sequential integer ID** (`1, 2, 3`) ở public API vì dễ bị đoán quy mô dữ liệu và tấn công enumeration (IDOR).
+            - Ưu tiên **UUID/ULID hoặc prefixed opaque ID** (`ord_01J...`) để URL bất biến và an toàn.
+          - **Query parameters cho lọc/sắp xếp**: giữ path cho định danh tài nguyên, đưa bộ lọc, sắp xếp và phân trang vào query string (`?status=PAID&sort=-createdAt`).
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          # Tránh: động từ, lẫn casing, natural key chứa PII và lồng sâu
+          GET /getUserOrders/alice@example.com/OrderDetails?SortBy=date
+
+          # Chuẩn hóa: danh từ số nhiều, kebab-case, opaque ID, phân cấp nông
+          GET /customers/cus_01HV9X2K/orders?status=PAID&limit=20
+          GET /shipping-labels/lbl_01HV9Y8M
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Không mã hóa ý nghĩa nghiệp vụ vào ID**: nhét mã chi nhánh hoặc loại gói cước vào định danh tài nguyên sẽ làm hợp đồng cứng nhắc khi tái phân loại sau này.
+          - **Tra cứu theo mã nghiệp vụ**: nếu client bắt buộc tìm theo `orderCode` thân thiện người dùng, nên dùng query lọc `/orders?code=DH2026-001` hoặc endpoint lookup rõ ràng thay vì lấy khóa dễ sửa làm primary path ID.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt thiết kế API hướng tài nguyên với API hướng thao tác dựa trên yêu cầu nghiệp vụ ra sao?"
+        knowledge: "So sánh mô hình REST/Resource-oriented (tốt cho CRUD và quản lý trạng thái thực thể) với Action/Command-oriented hoặc RPC (phù hợp với quy trình chuyển trạng thái phức tạp, tính toán, xác nhận/hủy hoặc tác vụ không ánh xạ tự nhiên sang trạng thái thuần túy)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn **thiết kế hướng tài nguyên (Resource-oriented)** khi nghiệp vụ xoay quanh quản lý vòng đời dữ liệu, tra cứu và cập nhật trạng thái thực thể, và chuyển sang **hướng thao tác (Action/Command-oriented hoặc RPC)** cho các lệnh chuyển trạng thái có tác dụng phụ phức tạp, tính toán động hoặc quy trình không ánh xạ tự nhiên thành thao tác CRUD.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Việc ép mọi nghiệp vụ thành `PATCH` thuần túy thường làm hợp đồng mơ hồ (ví dụ gửi `PATCH /orders/123` với `{"status": "CANCELLED"}` nhưng lại cần `cancellationReason` và hoàn tiền đồng thời). Ta phân định theo bản chất nghiệp vụ:
+
+          | Khía cạnh | Resource-oriented (REST CRUD) | Action / Command-oriented (hoặc RPC) |
+          |---|---|---|
+          | Trọng tâm | Thực thể dữ liệu và thuộc tính | Ý định nghiệp vụ, lệnh chuyển trạng thái |
+          | Phù hợp khi | Tạo, đọc, sửa thuộc tính, liệt kê | Hủy đơn, hoàn tiền, tính báo giá, xác thực OTP |
+          | Điều kiện ràng buộc | Kiểm tra trường hợp lệ trên thực thể | Kèm tham số riêng của lệnh và side-effect đa hệ thống |
+          | Biểu diễn HTTP | `GET/POST/PUT/PATCH/DELETE /orders` | Custom method `POST /orders/{id}:cancel` hoặc RPC |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          # Hướng tài nguyên cho quản lý và đọc dữ liệu đơn hàng:
+          GET  /orders/ord_101
+          POST /orders
+
+          # Hướng thao tác (controller/custom action) cho chuyển trạng thái kèm tham số nghiệp vụ:
+          POST /orders/ord_101:cancel
+          {
+            "reason": "CUSTOMER_REQUEST",
+            "refundMethod": "ORIGINAL_PAYMENT"
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Cách tiếp cận lai (Hybrid)**: trong thực tế HTTP API chuẩn công nghiệp (như Google AIP), 80% endpoint dùng mô hình tài nguyên chuẩn và phần còn lại dùng custom action (`POST /resource/{id}:action` hoặc sub-resource lệnh như `/orders/{id}/cancellations`) để giữ rõ ý định nghiệp vụ.
+          - **Bẫy phỏng vấn**: cố gượng ép mọi command thành `PATCH` một trường `status` khiến validation và quyền hạn (ví dụ quyền hủy khác quyền sửa địa chỉ) bị trộn lẫn vào một endpoint duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định khi nào dùng GET, POST, PUT, PATCH hoặc DELETE theo ngữ nghĩa và tính idempotent như thế nào?"
+        knowledge: "Ngữ nghĩa HTTP methods theo chuẩn RFC: phân biệt tính an toàn (Safe: `GET`) và tính lũy đẳng (Idempotent: `GET`, `PUT`, `DELETE` vs non-idempotent mặc định `POST`, và `PATCH` tùy chiến lược), cũng như sự khác nhau giữa thay thế toàn phần (`PUT`) và cập nhật từng phần (`PATCH`)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn HTTP method dựa trên hai thuộc tính chuẩn RFC 9110 là **tính an toàn (Safe)** và **tính lũy đẳng (Idempotent)** cùng phạm vi thay đổi tài nguyên: `GET` chỉ đọc không đổi trạng thái, `POST` tạo mới hoặc kích hoạt xử lý không mặc định idempotent, `PUT` thay thế toàn phần idempotent, `PATCH` cập nhật từng phần, và `DELETE` xóa idempotent.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          - **Safe (An toàn)**: gọi lặp lại không tạo thay đổi trạng thái nghiệp vụ ở server — `GET` (và `HEAD`/`OPTIONS`) bắt buộc phải Safe để proxy/browser có thể prefetch hoặc retry tự do.
+          - **Idempotent (Lũy đẳng)**: gửi cùng một request 1 lần hay N lần đều đưa trạng thái tài nguyên đích về cùng kết quả (lưu ý HTTP status code trả về ở lần sau có thể khác, ví dụ `DELETE` lần 1 trả `204`, lần 2 trả `404` hoặc `204` tùy thiết kế, miễn trạng thái tài nguyên không đổi thêm).
+          - **PUT vs PATCH**:
+            - `PUT /users/42`: client gửi **đầy đủ** biểu diễn tài nguyên; trường nào vắng mặt sẽ bị xóa/đặt lại mặc định (thay thế toàn bộ, idempotent).
+            - `PATCH /users/42`: client gửi **delta** thay đổi từng phần; tính idempotent phụ thuộc loại thao tác (gán giá trị `{"email": "a@b.com"}` là idempotent, nhưng phép tăng `{"op": "increment", "delta": 1}` thì không).
+
+          | Method | Safe | Idempotent | Khi nào dùng |
+          |---|---|---|---|
+          | `GET` | Có | Có | Đọc tài nguyên hoặc danh sách |
+          | `POST` | Không | Không (mặc định) | Tạo tài nguyên server sinh ID, hoặc thực thi action |
+          | `PUT` | Không | Có | Thay thế toàn phần / upsert theo ID client biết trước |
+          | `PATCH` | Không | Tùy payload | Cập nhật một số trường cụ thể |
+          | `DELETE` | Không | Có | Xóa tài nguyên |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          # PUT: thay thế toàn bộ cấu hình thông báo (thiếu smsEnabled sẽ reset về mặc định/null)
+          PUT /users/usr_12/notification-preferences
+          { "emailEnabled": true, "pushEnabled": false, "smsEnabled": false }
+
+          # PATCH: chỉ sửa emailEnabled, giữ nguyên các cấu hình khác
+          PATCH /users/usr_12/notification-preferences
+          { "emailEnabled": false }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Đừng dùng `GET` cho thao tác có side-effect** (như `GET /orders/123/cancel` hoặc `GET /unsubscribe`): crawler, prefetch của trình duyệt hoặc retry mạng có thể vô tình kích hoạt thao tác.
+          - **Nhầm lẫn `PUT` với `PATCH`**: dùng `PUT` nhưng backend chỉ cập nhật những trường client gửi lên sẽ vi phạm hợp đồng chuẩn HTTP và gây bất ngờ cho gateway/tool tự động sinh client.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu trúc Request, Response và Quy ước Dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế request cho thao tác tạo tài nguyên để tránh client gửi các trường chỉ do server quản lý ra sao?"
+        knowledge: "Tách biệt Create/Update Request Model khỏi Response Model (hoặc dùng `readOnly` trong OpenAPI): loại bỏ các trường do server sinh hoặc kiểm soát (id, trạng thái khởi tạo, timestamp, audit, tổng tiền tính toán) khỏi payload tạo mới để ngăn mass assignment và mâu thuẫn dữ liệu."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi tách riêng schema Request (`CreateOrderRequest`) khỏi schema Response (`OrderResponse`) thay vì dùng chung một DTO, đồng thời loại bỏ hoàn toàn các trường do server sở hữu (`id`, `status`, `createdAt`, `totalAmount`) hoặc đánh dấu `readOnly: true` và cấu hình từ chối/bỏ qua thuộc tính thừa rõ ràng.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Việc dùng chung một model cho cả request tạo mới và response dẫn tới hai rủi ro lớn: **Mass Assignment** (client tự gửi `status: "PAID"` hoặc `role: "ADMIN"`) và **mâu thuẫn nguồn chân lý** (client gửi `totalAmount` tự tính lệch với server).
+          - **Tách DTO theo ngữ cảnh**: Request tạo chỉ chứa đầu vào nghiệp vụ tối thiểu từ phía client (`items`, `shippingAddress`, `couponCode`); Response mới trả đủ ID, trạng thái khởi tạo, timestamp audit và các trường dẫn xuất.
+          - **Kiểm soát thuộc tính lạ**: đặt `additionalProperties: false` trên request tạo (nếu muốn strict) để trả lỗi `400`/`422` khi client cố tình gửi `id` hay `createdBy`, giúp phát hiện nhầm lẫn tích hợp sớm.
+          - **Dùng `readOnly: true` khi tái sử dụng schema cơ sở**: nếu đặc tả dùng chung phần lõi qua `allOf`, đánh dấu `readOnly: true` giúp công cụ sinh SDK không đưa trường đó vào model request.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          components:
+            schemas:
+              CreateOrderRequest:
+                type: object
+                additionalProperties: false
+                required: [customerId, items]
+                properties:
+                  customerId: { type: string }
+                  items: { type: array, minItems: 1 }
+              OrderResponse:
+                type: object
+                properties:
+                  id: { type: string, readOnly: true }
+                  status: { type: string, enum: [PENDING, CONFIRMED] }
+                  totalAmount: { type: integer }
+                  createdAt: { type: string, format: date-time }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Strict `additionalProperties: false` vs linh hoạt**: từ chối trường lạ giúp chặn mass assignment và typo (`custmerId`), nhưng nếu bật quá chặt ở mọi nơi có thể cản trở client thử nghiệm trường mở rộng; cần phân biệt rõ request model (chặt hơn) và response model (để client dùng Tolerant Reader).
+          - **Bẫy phỏng vấn**: chỉ viết note trong document "client không nên gửi `status`" nhưng backend lại bind trực tiếp JSON vào entity DB có setter `setStatus()` mà không lọc DTO.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định những trường nào bắt buộc, tùy chọn hoặc chỉ đọc trong request và response như thế nào?"
+        knowledge: "Quy tắc phân định `required`, optional và `readOnly`/`writeOnly` theo ngữ cảnh thao tác (Create vs Patch vs Read): phân tích điều kiện tối thiểu để thực hiện nghiệp vụ, tránh đánh dấu `required` tràn lan gây cứng nhắc tiến hóa hợp đồng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi phân định `required`, tùy chọn (optional) và `readOnly`/`writeOnly` dựa trên **tính bất biến tối thiểu của từng thao tác** (Create, Patch, Read) và **bên chịu trách nhiệm tạo giá trị**. Chỉ trường thực sự cần để thực thể hợp lệ ở thao tác đó mới nên đặt `required`, tránh đánh dấu `required` tràn lan làm khóa chặt khả năng tiến hóa hợp đồng.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Nguyên tắc phân loại theo ngữ cảnh:
+          - **Trong Create Request**: chỉ đặt `required` cho dữ liệu tối thiểu để khởi tạo nghiệp vụ hợp lệ (ví dụ `items`, `currency`). Mọi cấu hình có giá trị mặc định hợp lý (như `locale`, `note`) để optional.
+          - **Trong Partial Update (`PATCH`) Request**: hầu hết các trường đều optional vì client chỉ gửi tập trường cần thay đổi; dùng `minProperties: 1` thay cho `required` cứng trên từng trường.
+          - **Trong Response (`Read`)**: trường do server luôn đảm bảo sinh ra (`id`, `createdAt`, `status`) nên đánh dấu `required` để client không phải kiểm tra `null` dư thừa; trường chỉ tồn tại ở một số trạng thái (như `cancelledAt`) để optional.
+          - **`readOnly` vs `writeOnly`**: `readOnly` dùng cho dữ liệu server xuất ra (`id`, `audit`), còn `writeOnly` dùng cho thông tin nhạy cảm client gửi vào nhưng không bao giờ được phản hồi lại (`password`, `clientSecret`).
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          UserAccount:
+            type: object
+            required: [id, email, createdAt]
+            properties:
+              id: { type: string, readOnly: true }
+              email: { type: string, format: email }
+              password: { type: string, writeOnly: true, minLength: 12 }
+              nickname: { type: string } # optional: không bắt buộc khi tạo/đọc
+              createdAt: { type: string, format: date-time, readOnly: true }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Rủi ro tiến hóa khi đặt `required` trong Request**: thêm một trường mới vào mảng `required` của Request là **breaking change** cho toàn bộ client hiện hữu; vì vậy khi nghi ngờ, hãy để optional kèm default phía server.
+          - **Rủi ro khi quên `required` trong Response**: bỏ trống `required` cho trường luôn tồn tại khiến OpenAPI generator tạo ra kiểu `Optional/Nullable` cho mọi thuộc tính ở phía client SDK, làm code consumer đầy kiểm tra null không cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt ý nghĩa của trường vắng mặt, giá trị null và giá trị rỗng trong hợp đồng cập nhật một phần ra sao?"
+        knowledge: "Ngữ nghĩa tri-state trong Partial Update (JSON Merge Patch vs JSON Patch RFC 6902): phân biệt rõ bỏ qua trường (giữ nguyên giá trị hiện tại), truyền `null` (xóa/reset trường), và truyền chuỗi rỗng hay mảng rỗng `[]` (cập nhật thành giá trị rỗng hợp lệ)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong hợp đồng cập nhật một phần (`PATCH`), tôi quy định rõ ngữ nghĩa **tri-state (3 trạng thái)**: **vắng mặt** nghĩa là giữ nguyên giá trị hiện tại, **`null`** nghĩa là xóa/đưa trường về không có giá trị (nếu trường cho phép nullable), và **giá trị rỗng** (`""` hoặc `[]`) nghĩa là ghi đè bằng giá trị rỗng hợp lệ (ví dụ xóa sạch danh sách tag).
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Nhiều ngôn ngữ/DTO mặc định gộp `trường vắng mặt` và `null` thành cùng giá trị `null`, khiến server vô tình xóa dữ liệu khi client chỉ muốn sửa một trường khác. Hai chuẩn RFC giải quyết vấn đề này:
+          - **JSON Merge Patch (RFC 7396, `application/merge-patch+json`)**:
+            - Bỏ qua key trong JSON -> giữ nguyên.
+            - Gửi `"middleName": null` -> xóa trường `middleName`.
+            - Gửi `"tags": []` -> thay toàn bộ mảng bằng mảng rỗng (không hỗ trợ sửa từng phần tử trong mảng).
+          - **JSON Patch (RFC 6902, `application/json-patch+json`)**:
+            - Dùng mảng các phép toán tường minh (`replace`, `remove`, `add`, `test`) trỏ theo JSON Pointer (`/shipping/note`), tách bạch tuyệt đối giữa sửa, xóa và thao tác trên phần tử mảng.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // PATCH /customers/cus_10 (Content-Type: application/merge-patch+json)
+          // phone: vắng mặt -> giữ nguyên số cũ
+          // middleName: null -> xóa tên đệm
+          // labels: [] -> đặt danh sách nhãn thành rỗng
+          {
+            "middleName": null,
+            "labels": []
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Cài đặt phía server**: khi deserialize bằng Java/Go/C#, không dùng trực tiếp kiểu nguyên thủy mặc định vì không phân biệt được omitted và `null`; cần wrapper kiểu `Optional`/`JsonNullable` hoặc `hasField` bitmask.
+          - **Bẫy với `""` vs `null`**: nếu trường như `email` có ràng buộc `format: email`, chuỗi rỗng `""` thường không hợp lệ và nên bị từ chối ở schema, chỉ cho phép `null` khi thực sự muốn xóa giá trị.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn định dạng dữ liệu và kiểu số cho số tiền, tỷ lệ và mã định danh mà không làm mất ý nghĩa ra sao?"
+        knowledge: "Rủi ro mất độ chính xác của IEEE 754 floating-point trong JSON và giới hạn `MAX_SAFE_INTEGER` ở JS: biểu diễn tiền tệ bằng đơn vị nhỏ nhất (integer minor units) hoặc chuỗi thập phân kèm mã tiền tệ ISO 4217, tỷ lệ bằng kiểu decimal/basis points rõ đơn vị, và định danh lớn (64-bit snowflake/UUID) bằng `string`."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi tuyệt đối tránh dùng số dấu phẩy động (`float`/`double`) cho tiền tệ hoặc số nguyên 64-bit cho mã định danh trong JSON. Tiền tệ được biểu diễn bằng **đơn vị nhỏ nhất (minor units dạng integer) hoặc chuỗi thập phân chính xác kèm mã tiền tệ ISO 4217**; tỷ lệ dùng chuỗi thập phân hoặc đơn vị cơ sở rõ ràng (như basis points); còn mã định danh lớn luôn dùng **`string`**.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          JSON chỉ có một kiểu `number` và các trình duyệt/JavaScript dùng IEEE 754 `double` với giới hạn số nguyên an toàn là $2^{53} - 1$ (`Number.MAX_SAFE_INTEGER` = `9007199254740991`):
+          - **Số tiền**: `0.1 + 0.2 = 0.30000000000000004` làm sai lệch đối soát kế toán.
+            - *Cách 1 (Minor units)*: `{ "amount": 1999, "currency": "USD" }` ($19.99 = 1999 cents) — gọn, nhanh, không sai số với đồng tiền có bội số chuẩn, nhưng cần cẩn thận với tiền có 0 chữ số thập phân (VND, JPY) hoặc 3 chữ số (BHD, KWD).
+            - *Cách 2 (Decimal string)*: `{ "amount": "19.99", "currency": "USD" }` — hỗ trợ tiền có nhiều chữ số lẻ (tỷ giá, đơn giá micro-billing) mà không lo tràn 53-bit.
+          - **Tỷ lệ / Phần trăm**: nêu rõ hệ quy chiếu qua tên trường hoặc đơn vị (`interestRatePercent: "5.25"` hoặc `feeBasisPoints: 250` cho 2.50%) tránh nhầm giữa `0.05` và `5`.
+          - **Mã định danh (64-bit Snowflake ID, UUID, số hóa đơn có số 0 đầu)**: dùng `string` vì số 64-bit (`7123456789012345678`) sẽ bị làm tròn chữ số cuối khi parse bằng `JSON.parse()` trên JavaScript.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          {
+            "transactionId": "7291847291048291843",
+            "subtotal": { "amount": 150000, "currency": "VND" },
+            "exchangeRate": "25450.50",
+            "discountBasisPoints": 500
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Chọn minor units hay decimal string**: nếu hệ thống đa tiền tệ phức tạp hoặc có đơn vị nhỏ hơn cent (crypto, phí quảng cáo, năng lượng), chuỗi thập phân `^\\d+(\\.\\d{1,6})?$` an toàn hơn; nếu chỉ giao dịch thanh toán bán lẻ chuẩn ISO 4217, integer minor units phổ biến (như Stripe).
+          - **Bẫy phỏng vấn**: gửi `userId: 9007199254740993` dưới dạng JSON number — client JS tự động biến nó thành `9007199254740992` và gọi nhầm sang tài nguyên của người khác.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế quy tắc biểu diễn ngày giờ và múi giờ để các consumer ở nhiều khu vực hiểu thống nhất như thế nào?"
+        knowledge: "Chuẩn hóa biểu diễn thời gian theo ISO 8601 / RFC 3339: dùng UTC kèm hậu tố `Z` hoặc offset tường minh cho thời điểm tuyệt đối (timestamp), phân biệt với ngày lịch thuần (`YYYY-MM-DD`) hoặc giờ địa phương kèm IANA time zone khi nghiệp vụ phụ thuộc quy tắc múi giờ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chuẩn hóa mọi giá trị thời gian theo **ISO 8601 / RFC 3339** và tách bạch rõ ba khái niệm: **thời điểm tuyệt đối** dùng UTC với hậu tố `Z` (hoặc offset tường minh), **ngày lịch thuần** dùng `YYYY-MM-DD` không gắn giờ/múi giờ, và **lịch hẹn phụ thuộc địa phương** lưu cả giờ địa phương lẫn **múi giờ IANA** (`Asia/Ho_Chi_Minh`).
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Nhầm lẫn phổ biến nhất là chuyển mọi thứ sang UTC kể cả ngày sinh hay lịch hẹn tương lai:
+          - **Timestamp / Instant (`2026-11-29T12:30:00Z`)**: dùng cho sự kiện đã/đang xảy ra (`createdAt`, `paidAt`, `expiresAt`). UTC `Z` đảm bảo mọi consumer sắp xếp và so sánh trước/sau chính xác bất kể đặt máy chủ ở đâu.
+          - **Date only (`2026-11-29`, `format: date`)**: dùng cho `birthDate`, `invoiceDueDate`. Nếu gắn `T00:00:00Z`, người dùng ở múi giờ `UTC-7` khi chuyển sang giờ địa phương sẽ bị lùi thành ngày `2026-11-28`.
+          - **Local wall-clock + IANA Zone (`2026-12-20T09:00:00` + `timeZone: "America/New_York"`)**: dùng cho lịch họp định kỳ hoặc giờ mở cửa tương lai vì quy tắc DST (Daylight Saving Time) có thể thay đổi giữa lúc đặt lịch và lúc diễn ra.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          {
+            "createdAt": "2026-11-29T12:30:00Z",
+            "birthDate": "1995-04-12",
+            "scheduledMeeting": {
+              "localDateTime": "2027-03-15T09:00:00",
+              "timeZone": "Asia/Ho_Chi_Minh"
+            }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Không dùng viết tắt múi giờ mơ hồ** như `CST` (vừa là Central Standard Time, vừa là China Standard Time) hay offset số trần cho lịch tương lai; hãy dùng chuẩn IANA Time Zone Database.
+          - **Độ chính xác giây/mili-giây**: quy định rõ có chấp nhận fractional seconds (`.123Z`) hay không và thống nhất RFC 3339 để tránh parser một số client bị lỗi khi gặp 3 vs 6 chữ số mili-giây.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ định nghĩa schema cho đối tượng lồng nhau và collection để client biết trường hợp rỗng hoặc không có dữ liệu ra sao?"
+        knowledge: "Tính nhất quán của kiểu dữ liệu trong JSON Schema: chuẩn hóa collection luôn trả về mảng rỗng `[]` thay vì `null` hoặc vắng trường, phân biệt rõ đối tượng tùy chọn không tồn tại (`nullable` vs omitted) và giới hạn độ sâu lồng nhau để payload dễ tiêu thụ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi giữ **tính nhất quán kiểu dữ liệu (type consistency)** trong mọi trạng thái: collection luôn trả về **mảng rỗng `[]`** (không bao giờ lúc là `[]`, lúc là `null` hoặc biến mất), còn đối tượng con tùy chọn thì thống nhất một quy ước (trả `null` nếu thể hiện trường đã biết là không có, hoặc lược bỏ nếu chưa áp dụng) và giới hạn độ sâu lồng nhau.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Client xử lý mảng dễ nhất khi kiểu dữ liệu bất biến: `items.map(...)` chạy an toàn trên `[]` nhưng ném ngoại lệ nếu bất ngờ nhận `null` hoặc `undefined`.
+          - **Quy ước cho Collection**:
+            - Luôn có mặt và có kiểu `array`, mặc định `[]` khi không có phần tử.
+            - Bọc danh sách top-level trong một **object envelope** (`{ "items": [...], "page": {...} }`) thay vì trả mảng trần `[...]`, giúp sau này bổ sung metadata phân trang hoặc tổng hợp mà không gây breaking change.
+          - **Quy ước cho Nested Object tùy chọn**:
+            - Tránh pha trộn ngẫu nhiên giữa vắng key và `null`. Chọn một chuẩn thống nhất trong toàn API (ví dụ: thuộc tính luôn xuất hiện với giá trị `null` khi chưa có như `cancelledInfo: null`, hoặc lược bỏ hẳn nhưng khai báo optional trong OpenAPI).
+          - **Kiểm soát độ sâu lồng nhau**: giữ cấu trúc lồng tối đa 3–4 tầng; nếu lồng sâu hơn, cân nhắc làm phẳng tên trường có ngữ nghĩa hoặc tách sub-resource.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          {
+            "orderId": "ord_101",
+            "appliedCoupons": [],
+            "cancellation": null,
+            "items": [
+              { "sku": "SKU-1", "quantity": 1 }
+            ]
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Top-level JSON array là bẫy thiết kế phổ biến**: trả trực tiếp `[{"id": 1}]` ở `GET /orders` làm bạn bế tắc hoàn toàn nếu sau này muốn thêm `nextCursor` hay `totalCount` mà không tạo endpoint/version mới.
+          - **Cảnh giác serializer mặc định**: nhiều framework (như Jackson hoặc Go `encoding/json`) mặc định serialize mảng nil/chưa khởi tạo thành `null` thay vì `[]`; cần kiểm tra bằng contract test cho kịch bản danh sách rỗng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "JSON Schema và Đặc tả OpenAPI"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng JSON Schema để mô tả kiểu dữ liệu, giới hạn giá trị và ràng buộc cấu trúc của payload như thế nào?"
+        knowledge: "Các từ khóa ràng buộc của JSON Schema (`type`, `format`, `minimum/maximum`, `minLength/maxLength`, `pattern`, `enum`, `required`, `additionalProperties`, `oneOf/anyOf`) giúp định nghĩa chính xác hình dạng và miền giá trị hợp lệ của payload ngay tại hợp đồng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi dùng các từ khóa ràng buộc đặc tả của JSON Schema (`type`, `format`, `minimum/maximum`, `minLength/maxLength`, `pattern`, `enum`, `required`, `additionalProperties`, và `oneOf`/`discriminator`) để khóa chặt **hình dạng cấu trúc và miền giá trị hợp lệ** của từng trường ngay trong hợp đồng, giúp cả gateway, code generator và consumer tự động kiểm tra trước khi chạm tới logic nghiệp vụ.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Mỗi nhóm từ khóa đảm nhận một tầng ràng buộc rõ ràng:
+          - **Kiểu & định dạng (`type`, `format`)**: phân biệt `string`, `integer`, `number`, `boolean`, `array`, `object` cùng định dạng chuẩn như `uuid`, `date-time`, `email`, `uri`.
+          - **Biên giá trị & độ dài (`minimum`/`maximum`, `exclusiveMinimum`, `minLength`/`maxLength`, `minItems`/`maxItems`, `uniqueItems`)**: ngăn dữ liệu quá cỡ hoặc giá trị âm vô nghĩa (ví dụ `quantity >= 1`, `items` không rỗng).
+          - **Miền hữu hạn & mẫu chuỗi (`enum`, `pattern`)**: giới hạn tập giá trị cố định (`currency` theo ISO 4217 hoặc regex `^[A-Z]{3}$`).
+          - **Cấu trúc đa hình & đóng kín (`oneOf`/`anyOf`, `discriminator`, `additionalProperties`)**: mô tả phương thức thanh toán đa hình (thẻ vs chuyển khoản) không cho phép trộn lẫn trường của hai nhánh, đồng thời kiểm soát trường lạ ở request.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          PaymentMethod:
+            oneOf:
+              - $ref: "#/components/schemas/CardPayment"
+              - $ref: "#/components/schemas/BankTransfer"
+            discriminator:
+              propertyName: type
+          CardPayment:
+            type: object
+            additionalProperties: false
+            required: [type, token, installmentMonths]
+            properties:
+              type: { type: string, enum: [CARD] }
+              token: { type: string, minLength: 10, maxLength: 128 }
+              installmentMonths: { type: integer, minimum: 1, maximum: 24 }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Chặt ở Request, thoáng ở Response**: đặt `additionalProperties: false` cho request giúp chặn typo sớm, nhưng đặt lên response dễ làm vỡ client cũ nếu server thêm trường mới sau này.
+          - **Cẩn thận với `enum` trên response**: client sinh code cứng từ `enum` có thể throw lỗi deserialize khi server thêm giá trị mới; với trường mở rộng trong tương lai, cân nhắc quy ước xử lý `UNKNOWN` ở phía consumer.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích giới hạn của kiểm tra schema khi nghiệp vụ cần các ràng buộc liên trường hoặc phụ thuộc trạng thái như thế nào?"
+        knowledge: "Phân biệt Syntactic/Structural Validation (JSON Schema kiểm tra cấu trúc tĩnh của từng payload) với Semantic/Stateful Business Validation (ràng buộc liên trường phức tạp, tồn kho, quyền sở hữu hay chuyển trạng thái hợp lệ chỉ kiểm tra được ở tầng ứng dụng/domain)."
+        answer: |
+          ### 1. Trả lời trực diện
+          JSON Schema chỉ mạnh ở **kiểm tra cú pháp và cấu trúc tĩnh trên một payload đơn lẻ (Syntactic/Structural Validation)**, còn các **ràng buộc ngữ nghĩa liên trường phức tạp hoặc phụ thuộc trạng thái hệ thống (Stateful Business Validation)** như kiểm tra tồn kho, ngày kết thúc sau ngày bắt đầu theo múi giờ, hay chuyển trạng thái hợp lệ bắt buộc phải nằm ở tầng ứng dụng/domain.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Việc cố nhồi toàn bộ quy tắc nghiệp vụ vào JSON Schema (qua `if/then/else` hay `dependentSchemas` phức tạp) làm đặc tả khó đọc, khó sinh SDK và vẫn bất lực trước dữ liệu nằm ngoài payload:
+
+          | Tầng kiểm tra | Phạm vi xử lý | Ví dụ điển hình | Công cụ / Nơi thực thi |
+          |---|---|---|---|
+          | Structural (Schema) | Kiểu, định dạng, biên tĩnh từng trường | `email` đúng format, `amount > 0` | OpenAPI / JSON Schema validator tại Gateway/Filter |
+          | Cross-field đơn giản | Điều kiện hiện diện có điều kiện | Nếu `shippingMethod == EXPRESS` phải có `phone` | `if/then` nhẹ hoặc Application Validator |
+          | Semantic / Stateful | Phụ thuộc DB, thời gian hiện tại, trạng thái | `startDate < endDate`, số dư đủ, đơn chưa `CANCELLED` | Domain / Application Service (`422` / `409`) |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          # Schema chỉ kiểm tra được hình dạng tĩnh:
+          DateRangeFilter:
+            type: object
+            required: [startDate, endDate]
+            properties:
+              startDate: { type: string, format: date }
+              endDate: { type: string, format: date }
+          # Quy tắc "endDate >= startDate" và "khoảng tối đa 90 ngày"
+          # được ghi trong description và thực thi ở Domain Validator (trả 422).
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Đừng lạm dụng regex hoặc `if/then` khổng lồ**: sinh code từ OpenAPI (`openapi-generator`) thường không hỗ trợ đầy đủ `if/then/else` hoặc `not` phức tạp, dẫn đến sai lệch giữa validator và SDK.
+          - **Tài liệu hóa quy tắc ngoài schema**: mọi ràng buộc liên trường hoặc điều kiện chuyển trạng thái không diễn đạt được bằng schema phải được mô tả rõ trong `description` và bảng mã lỗi (`422`/`409`) của OpenAPI.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng OpenAPI để mô tả endpoint, request, response, tham số và ví dụ mà không mâu thuẫn với triển khai ra sao?"
+        knowledge: "Nguyên lý Single Source of Truth giữa đặc tả OpenAPI và mã thực thi: lựa chọn quy trình Design-first (sinh code/server stub từ spec) hoặc Code-first kèm kiểm tra khớp runtime/schema assertion để đảm bảo paths, parameters, status codes và examples luôn đồng bộ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi loại bỏ sự mâu thuẫn giữa tài liệu và code bằng cách thiết lập một **Single Source of Truth** rõ ràng — ưu tiên quy trình **Design-first** (viết OpenAPI trước, sinh interface/DTO cho server và client, rồi kiểm tra payload thực tế đối chiếu trực tiếp với spec trong test), hoặc nếu dùng **Code-first** thì phải bắt buộc test đối chiếu schema đầu ra trong CI.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Tài liệu viết tay rời rạc gần như chắc chắn sẽ lệch khỏi code sau vài sprint. Hai mô hình đồng bộ hóa phổ biến:
+          - **Design-first (Contract-first)**:
+            - Nhóm sản phẩm, frontend và backend duyệt file `openapi.yaml` trước khi viết logic.
+            - Dùng công cụ sinh server controller interface/DTO (như OpenAPI Generator) để compiler bắt lỗi ngay nếu handler đổi kiểu dữ liệu hoặc thiếu tham số.
+            - Dùng **runtime/test schema validator** (như Prism validation proxy hoặc OpenAPI request/response validator trong integration test) kiểm chứng cả status code `2xx`, `4xx`, header và ví dụ.
+          - **Code-first có kiểm soát**:
+            - Sinh OpenAPI từ annotation/code lúc build (không chỉnh tay file sinh ra), chạy snapshot/breaking-change check trên spec sinh ra đó để ngăn thay đổi ngoài ý muốn lọt ra ngoài.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          paths:
+            /orders/{orderId}:
+              get:
+                parameters:
+                  - name: orderId
+                    in: path
+                    required: true
+                    schema: { type: string, pattern: "^ord_[a-zA-Z0-9]+$" }
+                responses:
+                  "200":
+                    description: Chi tiết đơn hàng
+                    content:
+                      application/json:
+                        schema: { $ref: "#/components/schemas/OrderResponse" }
+                  "404":
+                    $ref: "#/components/responses/NotFoundProblem"
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Ví dụ cũng có thể lệch schema**: ví dụ viết tay trong OpenAPI không tự kiểm tra sẽ nhanh chóng sai kiểu/thiếu trường `required`; cần chạy linter/validator kiểm chứng toàn bộ `examples` khớp 100% với `schema` tương ứng.
+          - **Bẫy phỏng vấn**: xem OpenAPI chỉ là file "tài liệu Swagger UI cho đẹp" sau khi đã code xong, dẫn đến thiếu mô tả các mã lỗi `400`, `409`, `422` và header bắt buộc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định cách quản lý file đặc tả OpenAPI cùng phiên bản mã và phát hiện sai lệch hợp đồng trong CI như thế nào?"
+        knowledge: "Quản trị OpenAPI Specification trong VCS và CI/CD pipeline: lưu spec cạnh mã nguồn dịch vụ, chạy linter (như Spectral), công cụ phát hiện breaking changes (OpenAPI Diff), và kiểm thử xác thực request/response thực tế đối chiếu trực tiếp với spec trong pipeline."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi lưu file đặc tả OpenAPI **trong cùng kho mã nguồn (VCS) với service provider** (gắn liền từng commit/tag phát hành) và tích hợp các cổng kiểm tra tự động trong CI: **linting quy chuẩn**, **so sánh breaking change giữa nhánh PR với nhánh chính**, và **kiểm thử xác thực request/response thực tế đối chiếu với OpenAPI spec**.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Quy trình CI/CD bảo vệ hợp đồng gồm 4 bước tự động:
+          1. **Đồng vị trí theo phiên bản**: đặt spec (ví dụ `api/openapi.yaml`) cạnh code dịch vụ để mọi thay đổi API và code đi qua cùng một Pull Request và chung thẻ tag phát hành.
+          2. **Style & Quality Linting (Spectral / Vacuum)**: tự động kiểm tra quy ước đặt tên URL, bắt buộc có mô tả lỗi `4xx`, định dạng bảo mật và tính hợp lệ của OpenAPI.
+          3. **Breaking Change Detection (`oasdiff` / OpenAPI Diff)**: so sánh `openapi.yaml` của PR với bản `main`/production đang chạy; nếu xóa trường response, thêm trường `required` ở request hay đổi kiểu dữ liệu thì fail CI (hoặc yêu cầu nhãn phê duyệt nâng major version).
+          4. **Conformance / Validation Test**: chạy integration test cho toàn bộ endpoint qua middleware/filter xác thực OpenAPI (ví dụ `openapi-core` hoặc RestAssured OpenAPI validator) để đảm bảo không có endpoint hay mã lỗi nào sai lệch với đặc tả.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          # Trích luồng kiểm tra hợp đồng trong GitHub Actions CI
+          - name: Lint OpenAPI rules
+            run: npx @stoplight/spectral-cli lint api/openapi.yaml
+          - name: Check breaking changes against main
+            run: oasdiff breaking origin/main:api/openapi.yaml api/openapi.yaml --fail-on ERR
+          - name: Run integration tests with OpenAPI validator
+            run: ./mvnw test -Dopenapi.validate=true
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Lưu spec ở repo riêng vs repo của provider**: nếu tách repo tài liệu riêng, PR sửa code và PR sửa hợp đồng dễ bị lệch nhịp phát hành; nếu tổ chức cần cổng tra cứu tập trung, hãy giữ nguồn gốc tại repo provider và tự động xuất bản sang registry/portal khi CI pass.
+          - **Bẫy phỏng vấn**: chỉ chạy `openapi-validator` trên happy path (`200`), bỏ quên kiểm tra định dạng response `400`/`404`/`409` thực tế của framework (ví dụ lỗi mặc định của Spring/Express lọt ra ngoài thay vì chuẩn Problem Details đã khai báo).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tạo ví dụ request/response đủ đại diện để consumer hiểu cả tình huống thành công và thất bại như thế nào?"
+        knowledge: "Kỹ thuật viết OpenAPI `examples` đa kịch bản: cung cấp nhiều ví dụ có tên cụ thể (named examples) bao phủ trường hợp tối thiểu, đầy đủ tùy chọn, ranh giới phân trang/rỗng và các mã lỗi 4xx/5xx điển hình khớp đúng với schema khai báo."
+        answer: |
+          ### 1. Trả lời trực diện
+          Thay vì dùng một `example` đơn lẻ sơ sài, tôi dùng từ khóa **`examples` (named examples)** trong OpenAPI cho từng media type để minh họa đủ các kịch bản đại diện: **payload tối thiểu hợp lệ, payload đầy đủ tùy chọn, trạng thái biên/rỗng** và **các kịch bản lỗi cụ thể (`400`, `409`, `422`)**, đồng thời đảm bảo mọi ví dụ đều vượt qua bước kiểm tra khớp schema.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Một schema phức tạp (có nhiều nhánh `oneOf` hoặc quy tắc có điều kiện) rất khó hình dung nếu thiếu ví dụ đa dạng:
+          - **Kịch bản thành công tối thiểu (Minimal)**: chỉ gồm các trường `required`, giúp consumer mới tích hợp nhanh mà không bị choáng ngợp.
+          - **Kịch bản đầy đủ / phức tạp (Full & Polymorphic)**: minh họa đủ các trường optional, các biến thể phương thức thanh toán hoặc danh sách phần tử đại diện.
+          - **Kịch bản biên (Edge cases)**: trang cuối phân trang có `items: []`, `nextCursor: null`, hoặc trường nullable có giá trị `null`.
+          - **Kịch bản lỗi thực tế**: cung cấp named examples cho `422` (lỗi từng field `errors[]`), `409` (xung đột trạng thái), `429` (kèm header `Retry-After`) dùng dữ liệu giả an toàn (không lộ PII thật).
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          responses:
+            "422":
+              description: Dữ liệu đầu vào không hợp lệ theo ngữ cảnh nghiệp vụ
+              content:
+                application/problem+json:
+                  schema: { $ref: "#/components/schemas/ProblemDetails" }
+                  examples:
+                    invalidQuantity:
+                      summary: Số lượng vượt tồn kho khả dụng
+                      value:
+                        type: "https://api.example.com/errors/insufficient-stock"
+                        title: "Unprocessable Content"
+                        status: 422
+                        errors: [{ field: "items[0].quantity", code: "EXCEEDS_STOCK" }]
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Dữ liệu giả an toàn**: tuyệt đối không sao chép payload thật từ log production vào `examples` (dễ lộ email, số thẻ, token thật). Hãy dùng định danh giả rõ ràng (`cus_demo_01`, `example.com`).
+          - **Tận dụng `examples` cho mock server**: các công cụ như Prism hoặc Mockoon có thể trả đúng ví dụ theo tên thông qua header/query giả lập, giúp frontend phát triển ngay khi backend chưa xong.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ngữ nghĩa Lỗi, Status Code và Idempotency"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn status code cho thao tác tạo, đọc, cập nhật và xóa dựa trên kết quả thực tế ra sao?"
+        knowledge: "Ánh xạ ngữ nghĩa kết quả sang HTTP Status Codes chuẩn: `201 Created` kèm header `Location` (hoặc `202 Accepted` nếu bất đồng bộ), `200 OK` / `204 No Content` cho đọc/cập nhật/xóa, phân biệt `400`/`422` (lỗi dữ liệu), `404` (không tìm thấy), `409` (xung đột trạng thái)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn HTTP status code theo **trạng thái thực thi thực tế của thao tác** thay vì lúc nào cũng trả `200 OK` kèm trường `success: false` trong body: tạo thành công đồng bộ dùng `201 Created` kèm `Location`, tác vụ nhận xử lý nền dùng `202 Accepted`, đọc/cập nhật có body dùng `200 OK`, xóa hoặc cập nhật không body dùng `204 No Content`, còn lỗi ánh xạ chính xác sang nhóm `4xx`/`5xx`.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Việc dùng đúng status code chuẩn giúp proxy, API gateway, thư viện retry của client và hệ thống giám sát phân biệt tự động thành công vs lỗi:
+          - **Tạo tài nguyên (`POST`)**:
+            - Tạo xong ngay: `201 Created` + header `Location: /orders/ord_101` + biểu diễn tài nguyên vừa tạo.
+            - Đưa vào hàng đợi xử lý bất đồng bộ: `202 Accepted` + header `Location: /jobs/job_88`.
+          - **Đọc (`GET`)**: `200 OK` nếu tìm thấy (kể cả tìm kiếm không có kết quả vẫn trả `200` với mảng rỗng `items: []`), `404 Not Found` khi định danh tài nguyên đơn lẻ không tồn tại.
+          - **Cập nhật (`PUT`/`PATCH`) & Xóa (`DELETE`)**: `200 OK` khi trả về bản cập nhật mới nhất; `204 No Content` khi không cần body phản hồi (phổ biến cho `DELETE` hoặc `PUT` tối giản).
+          - **Lỗi phía client (`4xx`)**: `400` (JSON hỏng, sai cú pháp/kiểu), `422` (đúng JSON nhưng sai quy tắc dữ liệu/nghiệp vụ đầu vào), `409` (xung đột trạng thái vòng đời hoặc phiên bản `ETag`/unique key).
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          POST /orders -> 201 Created
+          Location: /orders/ord_991
+
+          DELETE /orders/ord_991/items/itm_2 -> 204 No Content
+
+          POST /orders/ord_991:ship (khi đơn đang ở trạng thái CANCELLED) -> 409 Conflict
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Không bao giờ trả `200 OK` cho lỗi nghiệp vụ** kiểu `{ "code": 404, "message": "Not found" }`: điều này đánh lừa cache, circuit breaker, gateway metrics và khiến client tưởng request thành công.
+          - **`400 Bad Request` vs `422 Unprocessable Content`**: dù cả hai đều là lỗi từ input của client, tách `400` cho lỗi cấu trúc/parse và `422` cho lỗi ngữ nghĩa trường giúp frontend nhanh chóng phân biệt lỗi kỹ thuật do SDK với lỗi biểu mẫu cần hiển thị cho người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ định nghĩa định dạng lỗi thống nhất gồm mã lỗi máy đọc được, thông điệp và thông tin liên quan như thế nào?"
+        knowledge: "Chuẩn Problem Details cho HTTP APIs (RFC 9457 / RFC 7807) hoặc cấu trúc error envelope nhất quán: tách biệt mã lỗi ổn định cho máy xử lý (`type`/`code`), thông điệp mô tả cho con người (`title`/`detail`), chi tiết lỗi theo từng trường và `traceId`/`correlationId` để đối soát."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chuẩn hóa toàn bộ phản hồi lỗi theo chuẩn **Problem Details (RFC 9457, media type `application/problem+json`)**, tách bạch rõ **mã lỗi ổn định cho máy xử lý** (`type`, `errorCode`), **thông điệp mô tả cho kỹ sư/người dùng** (`title`, `detail`), **danh sách lỗi chi tiết theo từng trường (`errors[]`)** và **`traceId`** để truy vết log.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Consumer không bao giờ nên parse chuỗi tiếng Anh/Việt trong `message` để rẽ nhánh logic vì câu chữ có thể thay đổi hoặc bản địa hóa. Cấu trúc Problem Details giải quyết triệt để điều này:
+          - **`type` (URI) & `errorCode` (enum/slug ổn định)**: khóa định danh bất biến cho từng loại lỗi (ví dụ `INSUFFICIENT_BALANCE`), client dùng để xử lý nghiệp vụ và dịch thông báo UI.
+          - **`title` & `detail`**: mô tả ngắn gọn loại lỗi và giải thích ngữ cảnh cụ thể của lần gọi này (không chứa thông tin nhạy cảm hay stack trace).
+          - **`status` & `instance`**: nhắc lại HTTP status code và đường dẫn/tài nguyên phát sinh lỗi.
+          - **Extension members (`errors`, `traceId`)**: mảng `errors` chỉ rõ `field`/`pointer` (như `#/items/0/quantity`) và `code` cho lỗi validation nhiều trường; `traceId` giúp đội hỗ trợ tra log tức thì.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // HTTP/1.1 422 Unprocessable Content
+          // Content-Type: application/problem+json
+          {
+            "type": "https://api.example.com/problems/validation-error",
+            "title": "Dữ liệu đơn hàng không hợp lệ",
+            "status": 422,
+            "detail": "Một hoặc nhiều trường dữ liệu không đạt ràng buộc.",
+            "errorCode": "ORDER_VALIDATION_FAILED",
+            "traceId": "tr_01HV9Z8K12M",
+            "errors": [
+              { "pointer": "/items/0/quantity", "code": "MIN_VALUE", "message": "Phải >= 1" }
+            ]
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Mọi lớp trong hạ tầng phải dùng chung định dạng lỗi**: đảm bảo lỗi từ API Gateway (`401`, `429`), validation filter (`400`) và domain service (`409`, `422`) đều trả cùng schema Problem Details, tránh việc lỗi `401` trả HTML/text còn lỗi `422` trả JSON.
+          - **Coi `errorCode` là một phần của hợp đồng ổn định**: đổi tên mã lỗi mà không báo trước là breaking change đối với client có logic xử lý lỗi tự động.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lỗi xác thực, thiếu quyền, dữ liệu sai, xung đột trạng thái và lỗi hạ tầng trong hợp đồng ra sao?"
+        knowledge: "Phân loại lỗi tại ranh giới hợp đồng: `401 Unauthorized` (thiếu/sai thông tin xác thực), `403 Forbidden` (không đủ quyền), `400`/`422` (sai cú pháp hoặc ngữ nghĩa đầu vào), `409 Conflict` (sai trạng thái vòng đời hoặc optimistic lock), và `500`/`502`/`503`/`504` (lỗi hạ tầng/phụ thuộc ngoài)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi phân tách rạch ròi theo **bên chịu trách nhiệm và khả năng khắc phục của client**: `401` khi chưa xác định được danh tính, `403` khi đã biết danh tính nhưng không có quyền, `400`/`422` khi payload đầu vào sai, `409` khi xung đột với trạng thái hiện tại trên server, và `500`/`502`/`503`/`504` khi lỗi thuộc hạ tầng hoặc dịch vụ phụ thuộc ngoài.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Phân loại đúng giúp client biết nên **đăng nhập lại, sửa input, tải lại trạng thái hay thử lại (retry)**:
+
+          | Nhóm lỗi | Status Code | Bản chất & hành động kỳ vọng của client |
+          |---|---|---|
+          | Xác thực (Authentication) | `401 Unauthorized` | Thiếu, hết hạn hoặc sai token (kèm header `WWW-Authenticate`); client làm mới token |
+          | Phân quyền (Authorization) | `403 Forbidden` | Đã xác thực nhưng thiếu scope/role/quyền sở hữu; retry cùng token vô ích |
+          | Dữ liệu sai (Input) | `400` / `422` | Sai cú pháp JSON (`400`) hoặc sai quy tắc dữ liệu (`422`); phải sửa payload |
+          | Xung đột trạng thái | `409 Conflict` | Lệnh hợp lệ về cú pháp nhưng mâu thuẫn trạng thái hiện tại (đơn đã hủy, trùng mã, sai `ETag` có thể dùng `412`); client cần đọc lại trạng thái |
+          | Lỗi hạ tầng / Upstream | `500`, `502`, `503`, `504` | Lỗi nội bộ, upstream trả hỏng, quá tải bảo trì hoặc timeout; có thể retry có backoff nếu thao tác an toàn/idempotent |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          # Chưa có Bearer token -> 401
+          # Token hợp lệ của user A nhưng gọi xóa đơn không đủ scope orders:write -> 403
+          # Gửi quantity = -5 -> 422
+          # Hủy đơn đã COMPLETED -> 409 (errorCode: INVALID_ORDER_TRANSITION)
+          # Cổng thanh toán đối tác timeout -> 504 Gateway Timeout
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Lỗi phụ thuộc ngoài (3rd party) đừng trả `400` hay `500` chung chung**: nếu đối tác thanh toán tạm thời không phản hồi hoặc timeout, trả `502`/`503`/`504` thay vì `500` giúp hệ thống cảnh báo phân biệt bug nội bộ với sự cố bên thứ ba và cho phép retry có kiểm soát.
+          - **Lưu ý bảo mật `403` vs `404`**: với tài nguyên riêng tư của người dùng khác, đôi khi hợp đồng cố ý trả `404` thay vì `403` để không tiết lộ sự tồn tại của ID đó.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế trường hợp client gửi request lặp do timeout để tránh tạo hai giao dịch không mong muốn như thế nào?"
+        knowledge: "Cơ chế Retry an toàn cho thao tác không tự idempotent (như tạo thanh toán/đơn hàng): kết hợp `Idempotency-Key` do client sinh trước khi gọi, lưu kết quả giao dịch theo khóa ở server với cơ chế khóa đồng thời, và trả lại kết quả cũ khi nhận request lặp."
+        answer: |
+          ### 1. Trả lời trực diện
+          Vì `POST` tạo giao dịch không tự idempotent, tôi thiết kế cơ chế **`Idempotency-Key` qua HTTP header** do client sinh (ví dụ UUIDv4) trước khi gửi request lần đầu. Khi client retry cùng key do timeout mạng, server phát hiện khóa đã tồn tại, chặn thực thi lần hai bằng khóa đồng thời, và **phát lại chính xác response ban đầu**.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Khi request bị timeout ở phía client, client không thể biết server chưa nhận được request hay đã xử lý xong nhưng mất gói tin phản hồi. Cơ chế Idempotency xử lý an toàn theo luồng:
+          1. **Client sinh key trước vòng lặp retry**: tạo một `Idempotency-Key` duy nhất cho ý định giao dịch đó và giữ nguyên key này qua mọi lần retry.
+          2. **Server nhận & kiểm tra nguyên tử (Atomic Lock / `INSERT ... ON CONFLICT`)**:
+             - Nếu key chưa có: ghi nhận trạng thái `IN_PROGRESS` kèm **hash của payload request**, thực thi nghiệp vụ trong transaction, rồi lưu status code + response body vào bản ghi idempotency.
+             - Nếu key đang `IN_PROGRESS` (hai request trùng đến gần như song song): trả `409 Conflict` hoặc chờ có giới hạn (không chạy giao dịch thứ hai).
+             - Nếu key đã `COMPLETED`: kiểm tra payload hash khớp rồi trả lại đúng response (`201`/`200` hoặc `4xx` nghiệp vụ) đã lưu trước đó.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          POST /payments
+          Idempotency-Key: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+          Content-Type: application/json
+
+          { "orderId": "ord_101", "amount": 250000, "currency": "VND" }
+
+          # Lần 1 (client timeout nhưng server đã xử lý xong) -> lưu 201 + body ch_882
+          # Lần 2 (client retry cùng Idempotency-Key) -> server trả lại đúng 201 + body ch_882, không trừ tiền lần 2
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Tránh chỉ check-then-insert trên Redis không nguyên tử**: hai request retry bấm đúp cách nhau 2ms có thể cùng thấy chưa có key (TOCTOU race condition) và trừ tiền hai lần nếu không dùng atomic lock/unique constraint trong DB giao dịch.
+          - **Lỗi tạm thời (`5xx`) vs lỗi vĩnh viễn (`4xx`)**: không nên cache kết quả `500`/`503` hạ tầng vào idempotency store, vì như thế sẽ chặn luôn khả năng client retry sau khi hệ thống phục hồi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định khi nào cần idempotency key và quy tắc lưu, hết hạn và tái sử dụng khóa ra sao?"
+        knowledge: "Thiết kế vòng đời Idempotency Key: áp dụng cho thao tác tạo/chuyển tiền/lệnh có tác dụng phụ không idempotent tự nhiên; gắn khóa với phạm vi client và hash payload (trả lỗi `409`/`422` nếu tái sử dụng khóa cho payload khác), đồng thời quy định TTL lưu trữ phù hợp cửa sổ retry."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chỉ yêu cầu `Idempotency-Key` cho các **thao tác mutating không idempotent tự nhiên có tác dụng phụ quan trọng** (tạo thanh toán, tạo đơn, xuất kho, gửi lệnh `POST`), gắn khóa theo **phạm vi từng client/tenant + hàm băm payload**, đặt **TTL đủ bao phủ cửa sổ retry (ví dụ 24 giờ)** và từ chối bằng `409`/`422` nếu client tái sử dụng cùng khóa cho payload khác.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Thiết kế vòng đời đầy đủ cho `Idempotency-Key` trong hợp đồng API:
+          - **Khi nào cần**: không ép `GET`, `PUT`, `DELETE` dùng `Idempotency-Key` vì chúng vốn đã idempotent theo chuẩn HTTP; tập trung vào `POST` tạo tài nguyên hoặc custom action có rủi ro nhân đôi giao dịch.
+          - **Phạm vi khóa (Key Scoping)**: khóa lưu trữ phải là `(clientId/tenantId, method, path, idempotencyKey)` để hai client khác nhau vô tình sinh trùng chuỗi khóa ngắn không đụng độ nhau.
+          - **Bảo vệ tái sử dụng nhầm (Payload Fingerprinting)**: lưu kèm SHA-256 của request body chuẩn hóa. Nếu client dùng lại key cũ nhưng đổi `amount` từ `100` thành `200`, server bắt buộc trả lỗi (`422` hoặc `409` - `IDEMPOTENCY_KEY_MISMATCH`) thay vì âm thầm trả kết quả của số tiền cũ.
+          - **Quy tắc hết hạn (TTL)**: chọn TTL lớn hơn thời gian retry tối đa của client và webhook/job nền (thường 24h–72h). Sau TTL, khóa có thể bị dọn dẹp để tránh phình lưu trữ.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          parameters:
+            IdempotencyKeyHeader:
+              name: Idempotency-Key
+              in: header
+              required: true
+              description: "UUIDv4 duy nhất cho mỗi giao dịch; hết hạn sau 24 giờ. Dùng lại với payload khác sẽ trả 422."
+              schema: { type: string, format: uuid }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Cửa sổ thời gian sau khi TTL hết**: hợp đồng cần nêu rõ TTL (ví dụ 24h) và có chính sách không cho phép retry vô thời hạn qua nhiều ngày bằng khóa cũ; nếu giao dịch cần tính duy nhất vĩnh viễn (như chỉ một hóa đơn cho một đơn hàng), phải kết hợp **ràng buộc unique nghiệp vụ** (`unique(orderId)`), không chỉ dựa vào TTL của idempotency cache.
+          - **Bẫy phỏng vấn**: lưu response trong Redis tách rời DB giao dịch mà không giải quyết kịch bản DB commit xong nhưng ghi Redis thất bại — tốt nhất là lưu bảng `idempotency_records` trong cùng transaction với bản ghi nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phân trang, Giới hạn, Content Negotiation và Cache"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế phân trang với cursor hoặc offset và giải thích các đánh đổi về tính ổn định dữ liệu như thế nào?"
+        knowledge: "So sánh Offset/Page-based Pagination và Cursor/Keyset Pagination: offset hỗ trợ nhảy trang tùy ý nhưng chậm với trang sâu và dễ bị trôi/trùng bản ghi khi dữ liệu thêm xóa; cursor ổn định và hiệu năng cao trên tập lớn nhưng hạn chế nhảy trang ngẫu nhiên."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi ưu tiên **Cursor/Keyset Pagination** cho danh sách biến động nhanh, dữ liệu lớn hoặc tích hợp machine-to-machine (nơi tính ổn định và hiệu năng $O(1)$ theo chỉ mục quan trọng), và chỉ dùng **Offset/Page Pagination** cho tập dữ liệu nhỏ ít thay đổi hoặc màn hình quản trị bắt buộc phải nhảy trực tiếp tới số trang cụ thể.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Khi dữ liệu đang được thêm/xóa liên tục trong lúc client duyệt các trang:
+          - **Offset (`?page=5&size=20` hoặc `?offset=100&limit=20`)**:
+            - DB vẫn phải quét/bỏ qua `offset` dòng đầu tiên, chậm dần theo độ sâu trang.
+            - Nếu có 1 bản ghi mới chèn vào trang 1 trong khi client chuyển từ trang 1 sang trang 2, phần tử cuối trang 1 bị đẩy xuống đầu trang 2 -> **lặp bản ghi** (hoặc ngược lại bị **sót bản ghi** nếu có phần tử bị xóa).
+          - **Cursor / Keyset (`?cursor=eyJjcm...&limit=20`)**:
+            - Cursor mã hóa (opaque base64url) vị trí bản ghi ranh giới (ví dụ `(createdAt, id)`), giúp DB lọc thẳng `WHERE (createdAt, id) < (...) LIMIT 20` bằng index mà không phụ thuộc độ sâu trang và không bị trôi khi chèn bản ghi mới ở đầu danh sách.
+
+          | Tiêu chí | Offset Pagination | Cursor / Keyset Pagination |
+          |---|---|---|
+          | Độ ổn định khi thêm/xóa | Kém (dễ trùng/sót dòng) | Cao (mốc neo vào giá trị bản ghi) |
+          | Hiệu năng trang sâu | Giảm tuyến tính $O(offset + limit)$ | Ổn định $O(limit)$ nhờ index |
+          | Nhảy tới trang `N` bất kỳ | Có | Không (chỉ next/prev) |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // GET /orders?limit=20&cursor=eyJ0cyI6IjIwMjYtMTEtMjlUMTA6MDA6MDBaIiwiaWQiOiJvcmRfODkifQ
+          {
+            "items": [ { "id": "ord_88", "createdAt": "2026-11-29T09:58:00Z" } ],
+            "page": {
+              "limit": 20,
+              "hasMore": true,
+              "nextCursor": "eyJ0cyI6IjIwMjYtMTEtMjlUMDk6NTg6MDBaIiwiaWQiOiJvcmRfODgifQ"
+            }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Cursor phải mờ (Opaque)** đối với client: không để client tự chế hoặc sửa JSON bên trong cursor; nếu đổi cấu trúc sort nội bộ sau này, server vẫn giữ quyền nâng cấp định dạng token (hoặc ký HMAC nhẹ để phát hiện chỉnh sửa).
+          - **Tránh tính `totalCount` đắt đỏ mặc định** ở API cursor lớn: đếm tổng số dòng toàn bảng trên hàng chục triệu bản ghi thường chậm hơn chính câu query lấy 20 dòng; chỉ cung cấp `hasMore` hoặc tham số opt-in rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ định nghĩa bộ lọc và thứ tự sắp xếp sao cho việc phân trang không làm mất hoặc lặp bản ghi như thế nào?"
+        knowledge: "Nguyên tắc Deterministic Ordering trong phân trang: luôn kết hợp tiêu chí sắp xếp chính với một tie-breaker duy nhất (như `id` tăng/giảm dần) và giữ nguyên tập filter/sort gắn với cursor/trang để đảm bảo thứ tự toàn phần không lặp hoặc sót phần tử."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi đảm bảo thứ tự phân trang không bị lặp hoặc sót phần tử bằng nguyên tắc **Deterministic Total Ordering**: mọi tiêu chí sắp xếp đều phải nối thêm một **tie-breaker duy nhất và bất biến** (thường là `id` hoặc khóa chính), đồng thời trói chặt tập filter + sort vào cursor (hoặc kiểm tra khớp tham số giữa các lần gọi trang kế tiếp).
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Nếu danh sách đơn hàng sắp xếp chỉ theo `createdAt DESC` hoặc `status ASC`, hàng trăm bản ghi có thể có cùng giá trị `createdAt` (đến từng mili-giây) hoặc cùng `status`. Database không đảm bảo thứ tự ổn định giữa các bản ghi đồng hạng qua nhiều lần truy vấn, dẫn đến cùng một đơn hàng xuất hiện ở cả trang 1 và trang 2 hoặc biến mất hoàn toàn.
+          - **Tie-breaker bắt buộc**: luôn biên dịch sort của client (`sort=-totalAmount`) thành mệnh đề sắp xếp toàn phần (`ORDER BY total_amount DESC, id DESC`), và đưa cả cặp `(totalAmount, id)` vào điều kiện keyset của cursor.
+          - **Whitelisting trường filter & sort trong hợp đồng**: liệt kê rõ `enum` các trường được phép sort/filter để khớp với index DB và trả `400`/`422` nếu client truyền trường không hỗ trợ thay vì âm thầm bỏ qua.
+          - **Nhất quán filter/sort qua các trang**: lưu ngữ cảnh filter/sort bên trong cursor hoặc quy định trong hợp đồng rằng đổi filter thì phải reset `cursor` về null.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          # Hợp đồng chỉ cho phép các khóa sort đã đánh index + tie-breaker ngầm theo id:
+          GET /orders?status=PAID&sort=-createdAt&limit=20
+
+          # Câu truy vấn keyset tương ứng phía provider cho trang kế tiếp:
+          # WHERE status = 'PAID' AND (created_at, id) < (:lastCreatedAt, :lastId)
+          # ORDER BY created_at DESC, id DESC LIMIT 20
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Trường có giá trị `NULL` khi sắp xếp**: cần quy định rõ `NULLS LAST`/`NULLS FIRST` và xử lý cẩn thận trong điều kiện so sánh tuple `(col, id) < (...)` vì so sánh với `NULL` trong SQL trả về `UNKNOWN`.
+          - **Bẫy phỏng vấn**: dùng `updatedAt` làm khóa sắp xếp duy nhất cho phân trang; nếu một bản ghi ở trang 2 vừa được cập nhật trong lúc client đọc trang 1, nó nhảy lên trang 1 và bị client bỏ sót hoàn toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn giới hạn kích thước request, số phần tử trả về và cách xử lý vượt giới hạn để bảo vệ dịch vụ ra sao?"
+        knowledge: "Kỹ thuật bảo vệ tài nguyên qua bounded payloads: đặt `maxPageSize` mặc định và trần tối đa cho `limit`, giới hạn độ lớn payload (`413 Payload Too Large`) và độ sâu bộ lọc, trả `400`/`422` hoặc clamp có tài liệu rõ ràng khi client vượt ngưỡng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi áp dụng nguyên tắc **mọi đầu vào và đầu ra đều phải có cận trên (Bounded Payloads)** ghi rõ ngay trong OpenAPI: đặt giá trị mặc định hợp lý và trần tối đa cho `limit` phân trang, giới hạn kích thước request body/số lượng item trong mảng/độ phức tạp filter, đồng thời **từ chối rõ ràng bằng `400`/`422` hoặc `413 Payload Too Large`** thay vì âm thầm cắt bớt dữ liệu.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Không có giới hạn rõ ràng, một client vô tình gửi `?limit=1000000` hoặc mảng `items` 50.000 phần tử có thể gây OOM hoặc khóa DB cho toàn bộ tenant khác:
+          - **Phân trang (`limit`/`pageSize`)**: khai báo `default: 20, minimum: 1, maximum: 100` trong schema. Nếu client truyền `limit=500`, ưu tiên trả `400`/`422` (fail loudly để client sửa bug) thay vì âm thầm ép xuống 100 (dễ làm logic client hiểu nhầm danh sách đã hết nếu chỉ kiểm tra `items.length < requestedLimit`).
+          - **Kích thước body & mảng đầu vào**: giới hạn kích thước HTTP payload tại Gateway (trả `413 Payload Too Large`), và đặt `maxItems` trên mọi mảng trong JSON Schema (ví dụ tối đa 100 dòng mỗi request bulk).
+          - **Độ dài chuỗi & độ sâu bộ lọc**: luôn gắn `maxLength` cho các chuỗi văn bản tự do và giới hạn số lượng phần tử trong filter kiểu `?id=1,2,...,500`.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          parameters:
+            PageLimit:
+              name: limit
+              in: query
+              schema:
+                type: integer
+                default: 20
+                minimum: 1
+                maximum: 100
+          # Yêu cầu limit=250 -> trả 422 Problem Details với errors[].code = "MAX_LIMIT_EXCEEDED"
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Fail loudly (`422`) vs Clamp im lặng**: nếu buộc phải clamp ở API legacy vì tương thích ngược, phải trả lại giá trị `limit` thực tế đã áp dụng trong metadata `page.limit` và dùng `hasMore` thay vì so sánh độ dài mảng.
+          - **Bẫy phỏng vấn**: chỉ đặt giới hạn trên số phần tử nhưng quên `maxLength` của từng chuỗi bên trong, khiến một request chỉ 10 item nhưng mỗi `note` dài 5 MB vẫn đánh sập bộ nhớ serializer.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế các header về Content-Type, Accept và content negotiation để hai phía diễn giải payload đúng như thế nào?"
+        knowledge: "Cơ chế HTTP Content Negotiation: dùng `Content-Type` xác định định dạng payload gửi lên (`415 Unsupported Media Type` nếu không hỗ trợ) và `Accept` thương lượng định dạng phản hồi (`406 Not Acceptable` nếu không đáp ứng được), kèm quy ước charset UTF-8."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi ràng buộc hai phía diễn giải payload chính xác bằng **HTTP Content Negotiation chuẩn**: client gửi body phải khai báo đúng `Content-Type` (nếu sai/không hỗ trợ server trả **`415 Unsupported Media Type`**), và chỉ định định dạng mong muốn qua `Accept` (nếu server không hỗ trợ định dạng đó thì trả **`406 Not Acceptable`**), kèm chuẩn hóa mã hóa ký tự UTF-8.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Nếu bỏ qua các header này, server dễ đoán sai parser hoặc client parse nhầm phản hồi lỗi/nhị phân thành JSON:
+          - **`Content-Type` (Mô tả dữ liệu đang gửi đi)**:
+            - Áp dụng cho cả request có body (`POST`, `PUT`, `PATCH`) và mọi response có body.
+            - Dùng media type đặc thù khi cần ngữ nghĩa riêng, ví dụ `application/json`, `application/merge-patch+json`, `application/problem+json` (cho lỗi RFC 9457), hoặc `application/vnd.company.v2+json` nếu version qua media type.
+            - Không chấp nhận request gửi JSON dưới nhãn `text/plain` để tránh lỗ hổng CSRF đơn giản và lỗi parse.
+          - **`Accept` (Yêu cầu định dạng phản hồi)**:
+            - Rất hữu ích cho endpoint hỗ trợ đa định dạng như xuất báo cáo (`application/json` vs `text/csv` vs `application/pdf`).
+            - Khi trả phản hồi thay đổi theo header `Accept`, nhớ kèm `Vary: Accept` để CDN/proxy không trả nhầm bản cache CSV cho client yêu cầu JSON.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          # Request gửi JSON nhưng quên Content-Type hoặc gửi text/plain -> 415 Unsupported Media Type
+          # Request đòi Accept: application/xml trong khi API chỉ hỗ trợ JSON/CSV -> 406 Not Acceptable
+
+          GET /reports/monthly-sales
+          Accept: text/csv; charset=utf-8
+          # Response: 200 OK | Content-Type: text/csv; charset=utf-8 | Vary: Accept
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Tránh đoán định dạng bằng suffix URL (`.json`, `.csv`) nếu đã dùng `Accept`**, hoặc chọn thống nhất một cách để routing/caching không phân mảnh.
+          - **Lưu ý charset**: RFC 8259 quy định `application/json` mặc định là UTF-8, nên không cần ép thêm `; charset=utf-8` vào media type JSON khi đối chiếu chuỗi cứng, nhưng vẫn phải quy định dữ liệu luôn mã hóa UTF-8.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát cache và các request có điều kiện bằng ETag hoặc phiên bản tài nguyên trong hợp đồng như thế nào?"
+        knowledge: "Cơ chế Caching và Optimistic Concurrency Control qua HTTP Conditional Requests: dùng `Cache-Control` cho chính sách lưu đệm, `ETag` + `If-None-Match` (`304 Not Modified`) để tối ưu đọc, và `If-Match` (`412 Precondition Failed`) để chống ghi đè mất dữ liệu (lost update)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi kết hợp **`Cache-Control`** để quy định phạm vi và thời gian lưu đệm với cặp **`ETag` + Conditional Request Headers** cho hai mục đích rõ rệt: **`If-None-Match`** để tối ưu băng thông đọc (`304 Not Modified`), và **`If-Match`** cho thao tác ghi (`PUT`/`PATCH`/`DELETE`) nhằm kiểm soát đồng thời lạc quan (Optimistic Concurrency Control), trả **`412 Precondition Failed`** nếu dữ liệu đã bị người khác sửa trước đó.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          - **Kiểm soát đọc & tiết kiệm băng thông**:
+            - Server trả `ETag: "v7-a91f"` (gắn với version/hash tài nguyên) và `Cache-Control` phù hợp (`public, max-age=60` cho danh mục công khai; `private, no-cache` cho dữ liệu người dùng cần tái xác thực; `no-store` cho dữ liệu nhạy cảm như số dư/OTP).
+            - Client lưu `ETag` và gửi lại `If-None-Match: "v7-a91f"` ở lần `GET` sau; nếu chưa đổi, server trả `304 Not Modified` không kèm body.
+          - **Chống Lost Update khi ghi đồng thời**:
+            - Hai nhân viên cùng mở đơn hàng ở version `"v7"`, người A sửa địa chỉ thành `"v8"`, sau đó người B gửi `PATCH` kèm `If-Match: "v7"`.
+            - Server thấy ETag hiện tại đã là `"v8"`, lập tức từ chối bằng `412 Precondition Failed` thay vì âm thầm ghi đè thay đổi của người A.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          GET /orders/ord_101
+          -> 200 OK | ETag: "3" | Cache-Control: private, max-age=0, must-revalidate
+
+          PATCH /orders/ord_101
+          If-Match: "3"
+          { "shippingNote": "Giao giờ hành chính" }
+          -> 200 OK | ETag: "4"   (hoặc 412 Precondition Failed nếu đã thành "4" trước đó)
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Ghi rõ `If-Match` là bắt buộc hay tùy chọn trong OpenAPI**: nếu endpoint yêu cầu `If-Match` cho OCC mà client gửi thiếu header này, chuẩn RFC 9110 khuyến nghị trả **`428 Precondition Required`**.
+          - **Bẫy phỏng vấn**: đặt `Cache-Control: public` cho response có chứa dữ liệu riêng tư theo `Authorization` header (nếu thiếu `Vary: Authorization` hoặc quên `private`/`no-store`, CDN có thể cache nhầm dữ liệu user A trả cho user B).
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật Hợp đồng, Rate Limit, Bất đồng bộ và Bulk API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả quy tắc xác thực và phạm vi quyền của từng thao tác mà không ràng buộc hợp đồng vào token thử nghiệm ra sao?"
+        knowledge: "Mô tả bảo mật trừu tượng trong OpenAPI (`components.securitySchemes` và `security` theo endpoint với OAuth2 scopes/Bearer/API Key): khai báo rõ cơ chế xác thực và quyền tối thiểu cho từng thao tác mà không hardcode secret hay định dạng token nội bộ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi khai báo bảo mật ở mức **trừu tượng và chuẩn hóa theo OpenAPI** qua `components.securitySchemes` (OAuth2, OpenID Connect, HTTP Bearer JWT hoặc API Key) kết hợp **`security` + danh sách scope/quyền tối thiểu trên từng endpoint**. Hợp đồng chỉ mô tả cơ chế xác thực và phạm vi quyền, tuyệt đối không nhúng token mẫu thật, secret hay cấu trúc claims nội bộ của nhà cung cấp identity.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Việc tách bạch đặc tả quyền khỏi hiện thực token giúp đội bảo mật có thể đổi IdP hoặc xoay khóa mà không phá vỡ hợp đồng:
+          - **`components.securitySchemes`**: định nghĩa tập cơ chế được hỗ trợ ở mức tổng thể (như OAuth2 Client Credentials/Authorization Code hoặc `bearerAuth` định dạng JWT) cùng đường dẫn tài liệu `tokenUrl` môi trường chuẩn.
+          - **Áp dụng `security` ở mức Operation thay vì chỉ ở Root**: mỗi endpoint khai báo rõ scope tối thiểu (Principle of Least Privilege), ví dụ `GET /orders` cần `orders:read`, `POST /orders/{id}:refund` cần `orders:refund`, còn endpoint `/health` công khai ghi đè `security: []`.
+          - **Tách biến môi trường khỏi hợp đồng**: không hardcode test credentials hay giá trị `Authorization` tĩnh trong `examples` OpenAPI; nếu cần minh họa header, dùng placeholder rõ nghĩa (`Bearer <ACCESS_TOKEN>`).
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          components:
+            securitySchemes:
+              oauth2:
+                type: oauth2
+                flows:
+                  clientCredentials:
+                    tokenUrl: https://auth.example.com/oauth/token
+                    scopes:
+                      orders:read: Xem danh sách và chi tiết đơn hàng
+                      orders:write: Tạo hoặc hủy đơn hàng
+          paths:
+            /orders:
+              post:
+                security:
+                  - oauth2: [orders:write]
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Phân quyền ở tầng Scope vs tầng Ownership (Object-level Authorization)**: OpenAPI `security` chỉ mô tả được *scope loại thao tác* (`orders:read`), còn quy tắc "chỉ được xem đơn của chính mình" là kiểm tra BOLA/IDOR ở runtime — vẫn nên ghi chú rõ trong description để consumer hiểu.
+          - **Bẫy phỏng vấn**: dùng chung một `security` mặc định ở cấp toàn cục (`top-level`) rồi quên ghi đè `security: []` ở endpoint đăng nhập/public, hoặc tệ hơn là lọt API key sandbox vào file spec công khai trên Git.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ ngăn lộ thông tin nhạy cảm trong schema, ví dụ response và lỗi mà vẫn giữ đủ dữ liệu cho consumer như thế nào?"
+        knowledge: "Nguyên tắc Data Minimization và Error Sanitization ở hợp đồng API: chỉ trả các trường consumer thực sự cần (tránh PII/secret thừa), dùng dữ liệu giả định an toàn trong ví dụ spec, và lọc stack trace, tên bảng DB hay chi tiết cấu hình khỏi thông điệp lỗi công khai."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi áp dụng **giảm thiểu dữ liệu ngay từ thiết kế schema (Data Minimization)**, **mask/ẩn các giá trị bí mật** (`writeOnly` cho credential, chỉ trả 4 số cuối cho thẻ), dùng **dữ liệu tổng hợp an toàn trong OpenAPI examples**, và **làm sạch thông điệp lỗi (Error Sanitization)** để không bao giờ rò rỉ stack trace, câu SQL, tên bảng DB hay khóa nội bộ ra bên ngoài.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Rò rỉ dữ liệu qua API thường không đến từ lỗi mã hóa mà từ việc trả quá nhiều trường thừa ("Excessive Data Exposure" - OWASP API3):
+          - **Schema tối giản theo nhu cầu consumer**: không dùng `SELECT *` map sang DTO; chỉ đưa các trường consumer cần hiển thị hoặc xử lý, tách PII nhạy cảm (`nationalId`, `taxCode`) sang endpoint có quyền cao hơn nếu ít dùng.
+          - **Che giấu thông tin bí mật & PII**: trường đầu vào nhạy cảm (`password`, `secretKey`) đặt `writeOnly: true` và không tồn tại trong Response schema; số thẻ/tài khoản trả dạng masked (`last4: "4242"`).
+          - **Error Sanitization**: mọi ngoại lệ hệ thống `5xx` phải được chặn ở global exception handler để trả thông điệp tổng quát kèm `traceId`, trong khi chi tiết kỹ thuật (stack trace, IP nội bộ, query SQL) chỉ ghi vào log nội bộ an toàn.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // Response tài khoản thanh toán: chỉ trả dữ liệu tối thiểu cho UI, không trả PAN/token thô
+          {
+            "paymentMethodId": "pm_01HV",
+            "brand": "VISA",
+            "last4": "4242",
+            "expiresMonth": 8,
+            "expiresYear": 2028
+          }
+          // Lỗi 500 công khai: không lộ "PSQLException: duplicate key on table orders_prod"
+          // Chỉ trả: { "status": 500, "errorCode": "INTERNAL_ERROR", "traceId": "tr_91a8f" }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Đừng chỉ lọc ở frontend**: nhiều đội trả nguyên object `User` gồm `passwordHash`, `internalRiskScore`, `adminNote` rồi chỉ ẩn trên UI web — bất kỳ ai gọi API trực tiếp đều đọc được toàn bộ.
+          - **Phân biệt môi trường Dev vs Production ở error response**: tuyệt đối không tin tưởng cấu hình mặc định "debug error page" của framework ở production; hợp đồng API phải khóa cứng schema lỗi an toàn cho mọi môi trường tích hợp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định thông tin nào cần được che giấu khi người dùng truy cập tài nguyên không thuộc quyền của họ như thế nào?"
+        knowledge: "Phòng chống rò rỉ thông tin tồn tại tài nguyên (IDOR / Resource Enumeration): cân nhắc giữa trả `403 Forbidden` (minh bạch về thiếu quyền khi ID có thể biết) và `404 Not Found` (che giấu hoàn toàn việc tài nguyên có tồn tại hay không đối với dữ liệu nhạy cảm/riêng tư)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi người dùng đã xác thực nhưng truy cập tài nguyên không thuộc quyền sở hữu của họ, tôi quyết định giữa **`404 Not Found`** và **`403 Forbidden`** dựa trên mức độ nhạy cảm của việc **tiết lộ sự tồn tại tài nguyên**: với dữ liệu riêng tư/đa tenant (hồ sơ y tế, đơn hàng cá nhân, tài liệu nội bộ), tôi trả **`404 Not Found`** để chống dò quét tồn tại (Resource Enumeration); chỉ trả **`403 Forbidden`** khi sự tồn tại của tài nguyên vốn công khai hoặc người dùng biết rõ đối tượng và cần thông báo thiếu quyền thao tác.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Nếu trả `403` cho `/invoices/inv_12345` của người khác và `404` cho `/invoices/inv_99999` không tồn tại, kẻ tấn công chỉ cần thử hàng loạt ID để biết chính xác ID nào đang có thật trong hệ thống (đặc biệt nguy hiểm nếu kết hợp với lỗi lộ thông tin khác):
+
+          | Tình huống | Mã trả về khuyến nghị | Lý do bảo mật & trải nghiệm |
+          |---|---|---|
+          | Dữ liệu riêng tư / Multi-tenant (`GET /invoices/{id}`) | `404 Not Found` | Kẻ ngoài không phân biệt được "không có" với "của người khác" |
+          | Không khớp quyền ngay trong câu truy vấn (`WHERE id = ? AND tenant_id = ?`) | `404 Not Found` | Đóng kín rò rỉ cả về logic lẫn timing difference |
+          | Tài nguyên dùng chung trong tổ chức nhưng user thiếu vai trò (`POST /orgs/acme/billing`) | `403 Forbidden` | User đã biết org `acme` tồn tại; báo rõ thiếu quyền để họ xin cấp role |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          # Tenant B cố đọc hợp đồng thuộc Tenant A:
+          GET /contracts/ctr_7712
+          Authorization: Bearer <token_tenant_B>
+
+          # Server truy vấn theo phạm vi tenant của token -> không tìm thấy -> trả 404 đồng nhất:
+          HTTP/1.1 404 Not Found
+          Content-Type: application/problem+json
+          { "type": ".../not-found", "status": 404, "errorCode": "RESOURCE_NOT_FOUND" }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Lưu ý timing attack ở lớp `404`**: nếu nhánh "không tồn tại" trả sau 2ms còn nhánh "có nhưng không thuộc quyền rồi mới giả vờ trả 404" mất 40ms, kẻ tấn công vẫn đo được độ trễ; tốt nhất là lọc `tenantId`/`ownerId` ngay trong điều kiện `WHERE` của truy vấn chính.
+          - **Trade-off debug cho consumer hợp pháp**: trả `404` cho lỗi sai tenant có thể khiến dev tích hợp nhầm token tưởng dữ liệu bị mất; nên ghi log nội bộ rõ lý do `ACCESS_DENIED_MASKED_AS_404` gắn với `traceId` để hỗ trợ tra cứu khi có ticket.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ định nghĩa giới hạn tốc độ, tín hiệu 429 và gợi ý retry để client xử lý quá tải an toàn ra sao?"
+        knowledge: "Hợp đồng Rate Limiting và Backpressure: trả mã `429 Too Many Requests` kèm header chuẩn (`Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`) để hướng dẫn client thực hiện exponential backoff + jitter thay vì retry dồn dập."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi đưa chính sách Rate Limiting vào hợp đồng chính thức thay vì coi là cơ chế ẩn của hạ tầng: trả mã **`429 Too Many Requests`** khi vượt hạn mức, luôn đính kèm các header **`Retry-After`** và bộ **`RateLimit-*`** (IETF RateLimit headers) để consumer điều tiết lưu lượng chủ động và thực hiện **exponential backoff + jitter** khi thử lại.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Nếu server từ chối đột ngột bằng `503` hoặc `429` không có hướng dẫn thời gian chờ, hàng nghìn client sẽ retry ngay lập tức ở cùng một mili-giây gây bão retry (retry storm):
+          - **Header báo trước trạng thái hạn mức** (ngay cả trên response `200` thành công):
+            - `RateLimit-Limit`: tổng quota trong cửa sổ hiện tại (hoặc chính sách kèm burst).
+            - `RateLimit-Remaining`: số request còn lại trước khi bị chặn.
+            - `RateLimit-Reset`: số giây còn lại tới khi quota được làm mới.
+          - **Phản hồi khi vượt ngưỡng (`429 Too Many Requests`)**:
+            - Bắt buộc trả `Retry-After` (số giây cần đợi, ví dụ `Retry-After: 12`, hoặc HTTP-date).
+            - Body lỗi Problem Details nêu rõ `errorCode: "RATE_LIMIT_EXCEEDED"` và phạm vi bị giới hạn (theo API key, IP hay endpoint).
+          - **Khuyến nghị hành vi client trong tài liệu**: tôn trọng `Retry-After`, nếu không có thì áp dụng exponential backoff kèm random jitter để làm mượt đỉnh tải.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          HTTP/1.1 429 Too Many Requests
+          Content-Type: application/problem+json
+          Retry-After: 15
+          RateLimit-Limit: 100
+          RateLimit-Remaining: 0
+          RateLimit-Reset: 15
+
+          { "status": 429, "errorCode": "RATE_LIMIT_EXCEEDED", "detail": "Vượt quá 100 req/phút." }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Gắn phạm vi rate limit hợp lý**: giới hạn chỉ theo IP sẽ phạt oan cả một doanh nghiệp hoặc mạng di động dùng chung NAT; cần phân tầng theo `tenantId`/`clientId` cho API đã xác thực và theo IP cho endpoint công khai.
+          - **Bẫy phỏng vấn**: đặt `Retry-After` cố định mà không có jitter ở client khiến hàng loạt worker thức dậy cùng giây thứ 15 và đồng loạt tạo ra một đợt quá tải thứ hai.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế thao tác bất đồng bộ có trạng thái công việc và cơ chế theo dõi tiến trình thay vì giữ kết nối lâu như thế nào?"
+        knowledge: "Mẫu Asynchronous Request-Reply (202 Accepted Pattern): trả về `202 Accepted` kèm tài nguyên job/operation ID và header `Location` trỏ tới endpoint polling trạng thái (hoặc kết hợp webhook/callback), mô tả rõ máy trạng thái job (`PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`) và kết quả cuối."
+        answer: |
+          ### 1. Trả lời trực diện
+          Đối với tác vụ chạy lâu (xuất báo cáo lớn, nhập hàng loạt, đối soát), tôi áp dụng mẫu **Asynchronous Request-Reply**: endpoint khởi tạo trả ngay **`202 Accepted`** kèm tài nguyên công việc (`jobId`, trạng thái ban đầu) và header **`Location`** trỏ tới endpoint theo dõi tiến trình (`/jobs/{jobId}`), hỗ trợ cả **polling có tiết chế (`Retry-After`)** lẫn **webhook callback** khi hoàn tất.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Giữ kết nối HTTP mở quá 30–60 giây dễ bị timeout ở Load Balancer/API Gateway và làm kiệt quệ thread/connection pool của server. Hợp đồng bất đồng bộ chuẩn gồm:
+          1. **Khởi tạo tác vụ (`POST /exports`)**: xác thực đầu vào nhanh trước khi đẩy vào hàng đợi; trả `202 Accepted` + `Location: /jobs/job_01HV` + thông tin job (`status: "PENDING"`).
+          2. **Endpoint theo dõi (`GET /jobs/{jobId}`)**:
+             - Mô tả rõ **máy trạng thái hữu hạn**: `PENDING` -> `RUNNING` -> trạng thái kết thúc (`SUCCEEDED`, `FAILED`, `CANCELLED`).
+             - Trong khi chưa xong (`PENDING`/`RUNNING`), có thể trả thêm tiến độ (`progressPercent`) và header `Retry-After: 5` để client không poll dồn dập từng 100ms.
+             - Khi `SUCCEEDED`: trả `result` hoặc `resultUrl` (ví dụ signed URL tải file hoặc liên kết tài nguyên vừa tạo).
+             - Khi `FAILED`: trả object `error` theo chuẩn Problem Details để client biết lý do thất bại mà không phải đoán.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          POST /reports:export -> 202 Accepted | Location: /jobs/job_901 | Retry-After: 5
+          { "jobId": "job_901", "status": "PENDING" }
+
+          GET /jobs/job_901 -> 200 OK
+          {
+            "jobId": "job_901",
+            "status": "SUCCEEDED",
+            "resultUrl": "https://api.example.com/downloads/rep_901"
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Kết hợp Webhook cho server-to-server**: polling đơn giản để tích hợp ban đầu và có khả năng tự phục hồi, nhưng lãng phí nếu job kéo dài hàng chục phút; với đối tác backend, cho phép truyền `callbackUrl` (kèm chữ ký HMAC và idempotency) vẫn giữ `GET /jobs/{id}` làm cơ chế dự phòng.
+          - **Vòng đời lưu giữ job (`expiresAt`)**: phải quy định rõ kết quả job tồn tại bao lâu (ví dụ 24h) rồi trả `404`/`410 Gone` sau khi hết hạn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc hợp đồng bulk API khi consumer cần gửi nhiều thay đổi và một phần tác vụ có thể thất bại ra sao?"
+        knowledge: "Thiết kế Bulk/Batch API cho Partial Failure: cân nhắc giữa ngữ nghĩa all-or-nothing và partial success (`200`/`207` trả danh sách kết quả/lỗi theo từng item với `correlationId` hoặc index tương ứng), kèm giới hạn kích thước batch và cơ chế idempotency từng phần."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi thiết kế Bulk API, trước tiên tôi xác định rõ ngữ nghĩa giao dịch là **All-or-Nothing (nguyên tử toàn batch)** hay **Partial Success (thành công từng phần)**. Nếu cho phép thành công từng phần, tôi giữ mảng kết quả `results[]` ánh xạ **1-1 theo `index` hoặc `clientRequestId` của từng phần tử đầu vào**, trả rõ trạng thái thành công/lỗi Problem Details cho từng item, giới hạn kích thước batch và hỗ trợ retry từng phần tử an toàn.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Sai lầm phổ biến ở Bulk API là dùng `POST /items:bulk` rồi khi 1/100 item lỗi lại trả về một mã `400` chung chung khiến client không biết 99 item còn lại đã được tạo hay chưa:
+          - **All-or-Nothing (Transactional Batch)**: chỉ dùng khi batch nhỏ và nghiệp vụ bắt buộc toàn vẹn cùng lúc (ví dụ nhập một bút toán kế toán cân bằng nợ/có); một item sai -> rollback cả batch và trả `422` chỉ rõ `pointer: "/items[3]/amount"`.
+          - **Partial Success (Independent Items)**: phổ biến hơn cho đồng bộ dữ liệu lớn; trả `200 OK` (hoặc `207 Multi-Status` nếu theo WebDAV convention, tuy `200 OK` kèm summary `succeededCount`/`failedCount` thường dễ dùng hơn với HTTP client/SDK), mỗi phần tử trong `results[]` gắn chặt `index` (hoặc `externalId`) cùng kết quả riêng (`status`, `resourceId` hoặc `error`).
+          - **Bảo vệ & Idempotency**: bắt buộc giới hạn `maxItems` (ví dụ tối đa 100 phần tử/lần gọi) và cân nhắc chuyển sang bất đồng bộ `202 Accepted` nếu thời gian xử lý batch vượt ngưỡng timeout.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // HTTP/1.1 200 OK (Partial Success Envelope cho POST /inventory:batch-update)
+          {
+            "summary": { "total": 2, "succeeded": 1, "failed": 1 },
+            "results": [
+              { "index": 0, "sku": "SKU-A", "status": 200 },
+              {
+                "index": 1, "sku": "SKU-B", "status": 422,
+                "error": { "errorCode": "NEGATIVE_STOCK", "detail": "Tồn kho không thể âm" }
+              }
+            ]
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Thứ tự và định danh đối chiếu**: đừng để client đoán item lỗi dựa vào việc đếm vị trí nếu response chỉ trả về mảng các item bị lỗi; luôn trả mảng `results` đủ phần tử hoặc gắn kèm `correlationId`/`index` rõ ràng.
+          - **Bẫy retry cả batch khi partial failure**: nếu client retry lại toàn bộ mảng 100 item chỉ vì 1 item thất bại mà không có cơ chế idempotency ở mức từng item, 99 item thành công trước đó có thể bị tạo lặp hoặc trừ số lượng lần nữa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tương thích ngược, Versioning và Ngừng hỗ trợ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định thế nào là thay đổi tương thích ngược khi thêm trường tùy chọn vào response hoặc request như thế nào?"
+        knowledge: "Nguyên tắc Tương thích ngược (Backward Compatibility) và Tolerant Reader: thêm trường mới vào response thường tương thích ngược nếu consumer bỏ qua trường lạ; thêm trường tùy chọn vào request tương thích ngược nếu server giữ hành vi mặc định khi trường vắng mặt."
+        answer: |
+          ### 1. Trả lời trực diện
+          Thay đổi chỉ thực sự **tương thích ngược (Backward Compatible)** khi các consumer đang chạy không cần sửa code hay cấu hình mà vẫn hoạt động đúng như trước: thêm trường mới vào **response** tương thích ngược với giả định consumer áp dụng mẫu **Tolerant Reader** (bỏ qua thuộc tính lạ), còn thêm trường vào **request** chỉ tương thích ngược nếu trường đó là **tùy chọn** và server giữ nguyên **hành vi mặc định cũ** khi nó vắng mặt.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Cần phân biệt hai chiều dữ liệu (Postel's Law / Robustness Principle):
+          - **Mở rộng Response (Producer -> Consumer)**:
+            - An toàn nếu thêm một key mới vào JSON object, miễn là không làm thay đổi kiểu dữ liệu hay ngữ nghĩa các trường hiện có.
+            - Điều kiện tiên quyết: client không bật chế độ deserialize nghiêm ngặt kiểu `FAIL_ON_UNKNOWN_PROPERTIES = true` (hoặc `additionalProperties: false` bên phía validator của client).
+          - **Mở rộng Request (Consumer -> Producer)**:
+            - An toàn khi trường mới **không nằm trong `required`** và không làm thay đổi logic mặc định cho client cũ (ví dụ thêm trường tùy chọn `deliveryNote?: string`; client cũ không gửi thì coi như `null`/không có ghi chú).
+            - Sẽ thành breaking change nếu thêm trường tùy chọn nhưng lại bắt buộc điều kiện chéo với một trường cũ mà client cũ đang gửi.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // v1.0 Response -> v1.1 Response (tương thích ngược với Tolerant Reader)
+          {
+            "orderId": "ord_101",
+            "status": "PAID",
+            "estimatedDeliveryDate": "2026-12-02" // Trường mới thêm: client cũ tự bỏ qua
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Lưu ý với `enum` ở Response**: thêm một giá trị enum mới vào response (ví dụ `status: "ON_HOLD"`) **vẫn có thể làm vỡ client cũ** nếu SDK của client ánh xạ cứng enum và throw ngoại lệ khi gặp giá trị chưa biết; cần hướng dẫn consumer luôn có nhánh `default`/`UNKNOWN`.
+          - **Bẫy phỏng vấn**: nghĩ rằng "trường trong request để optional là chắc chắn an toàn" — nếu bạn thêm tham số query `?includeTax=true` nhưng đổi mặc định khi vắng mặt từ `true` sang `false`, bạn đã tạo ra **behavioral breaking change** cho toàn bộ client cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá tác động của việc đổi tên trường, đổi kiểu dữ liệu hoặc thêm trường request bắt buộc lên consumer hiện tại ra sao?"
+        knowledge: "Nhận diện Breaking Changes trong hợp đồng: xóa/đổi tên trường, đổi kiểu dữ liệu, thu hẹp enum/giá trị chấp nhận, thêm trường request bắt buộc hoặc đổi ngữ nghĩa mã lỗi đều phá vỡ khả năng parse hoặc giả định logic của consumer đang chạy."
+        answer: |
+          ### 1. Trả lời trực diện
+          Cả ba thao tác (**đổi tên trường, đổi kiểu dữ liệu, thêm trường request bắt buộc**) đều là **Breaking Change trực tiếp**: chúng lập tức làm hỏng bước deserialize JSON, gãy validation đầu vào hoặc phá vỡ logic nghiệp vụ của mọi consumer hiện hữu nếu triển khai ngay trên cùng phiên bản API mà không qua bước chuyển tiếp.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Phân tích mức độ phá vỡ cụ thể của từng thay đổi (và những breaking change ngầm đi kèm):
+
+          | Thay đổi trên hợp đồng | Tác động tức thời lên Consumer cũ | Đường khắc phục an toàn |
+          |---|---|---|
+          | Đổi tên trường (`price` -> `unitPrice`) | Client đọc `data.price` nhận `undefined`/`null`, hoặc gửi `price` bị `400` | Thêm `unitPrice` mới, giữ song song `price` ở trạng thái `deprecated` qua mẫu Expand-and-Contract |
+          | Đổi kiểu dữ liệu (`"100"` -> `100`, object -> array) | Parser typed language (Java/TS/Go/Swift) lỗi deserialize ngay lập tức | Thêm trường mới tên khác (`amountMinorUnits`) hoặc nâng Major Version |
+          | Thêm trường request `required` | Toàn bộ request từ client cũ đang chạy production bị từ chối với `400`/`422` | Để optional kèm giá trị mặc định, hoặc tách sang endpoint/version mới |
+          | Thu hẹp ràng buộc (giảm `maxLength`, bỏ giá trị `enum`) | Dữ liệu từng hợp lệ hôm qua nay bất ngờ bị từ chối hoặc xử lý sai | Chỉ siết chặt ở Major Version mới sau khi rà soát lưu lượng thực tế |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // Áp dụng Expand-and-Contract khi muốn đổi tên customerName -> fullName ở Response:
+          {
+            "id": "cus_12",
+            "customerName": "Nguyen Van A", // deprecated: giữ lại trong thời gian chuyển đổi
+            "fullName": "Nguyen Van A"      // trường chuẩn mới cho consumer mới
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Đừng quên Breaking Change về hành vi và lỗi**: đổi HTTP status trả về (ví dụ từ `400` sang `422`), đổi `errorCode`, hoặc siết lại giới hạn `maxPageSize` từ 100 xuống 20 đều là breaking change dù JSON Schema trông không đổi nhiều.
+          - **Công cụ phát hiện tự động**: luôn chạy `oasdiff` trong CI trên mọi Pull Request để không bỏ sót một thuộc tính bị đổi kiểu hay bị thêm vào danh sách `required`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn cơ chế versioning trong đường dẫn, header hoặc media type dựa trên khả năng vận hành của hệ thống như thế nào?"
+        knowledge: "Đánh đổi giữa các chiến lược API Versioning: URI Path (`/v1/...`) dễ định tuyến, cache và kiểm thử trực tiếp nhưng nhân bản URL; Custom Header hoặc Content-Type/Media Type giữ nguyên định danh tài nguyên nhưng phức tạp hơn cho gateway, cache key và browser/client đơn giản."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi chọn chiến lược versioning dựa trên **khả năng vận hành của API Gateway/CDN, hệ sinh thái consumer và tính chất thay đổi**: với hầu hết API công khai hoặc đa nhóm tích hợp, **URI Path Versioning (`/v1/orders`)** tối ưu nhất về tính rõ ràng, định tuyến và cache; chỉ dùng **Custom Header** hoặc **Media Type (`Accept`)** khi cần giữ URI tài nguyên bất biến và hạ tầng proxy/gateway kiểm soát tốt `Vary` và routing theo header.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          So sánh đánh đổi vận hành của ba chiến lược phổ biến:
+
+          | Chiến lược | Ví dụ | Ưu điểm vận hành | Nhược điểm / Đánh đổi |
+          |---|---|---|---|
+          | URI Path | `/v1/orders` | Dễ debug bằng URL, dễ cấu hình route ở Gateway/ALB, cache CDN tự nhiên | URL tài nguyên bị gắn với version, dễ tạo thói quen nâng `/v2` cho cả hệ thống |
+          | Custom Header | `API-Version: 2026-06-01` | Giữ URI sạch và ổn định; hỗ trợ tốt mô hình date-based version (kiểu Stripe) | Khó thử nhanh trên trình duyệt/link; CDN phải cấu hình `Vary: API-Version` đúng chuẩn |
+          | Media Type (Content Negotiation) | `Accept: application/vnd.myapi.v2+json` | Thuần khiết REST nhất, version độc lập theo từng representation | Khó dùng với client đơn giản, dễ sai cấu hình cache proxy và tooling OpenAPI phức tạp hơn |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          # Lựa chọn phổ biến cho hệ thống lớn dễ vận hành tại Gateway/CDN:
+          GET https://api.example.com/v1/orders/ord_101
+          GET https://api.example.com/v2/orders/ord_101
+
+          # Hoặc Header date-based version khi muốn tiến hóa mịn theo từng ngày phát hành:
+          GET https://api.example.com/orders/ord_101
+          API-Version: 2026-11-01
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Tránh version ở cấp độ quá chi tiết gây phân mảnh**: dù chọn URI `/v1`, không nên nhân bản `/v2` cho toàn bộ 50 endpoint nếu chỉ 1 endpoint thay đổi breaking; có thể version theo từng resource/endpoint (`/v2/orders` dùng chung `/v1/customers`) nếu kiến trúc cho phép.
+          - **Bẫy vận hành với Header versioning**: quên cấu hình cache key theo header tại CDN/Reverse Proxy sẽ khiến response `v1` bị cache và trả nhầm cho client gọi `v2`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lập kế hoạch ngừng hỗ trợ một trường cũ để các phiên bản consumer đang chạy còn thời gian chuyển đổi ra sao?"
+        knowledge: "Quy trình Deprecation & Sunset có kiểm soát: đánh dấu `deprecated: true` trong đặc tả, phát header `Deprecation` và `Sunset` (RFC 8594), hỗ trợ song song trường cũ và mới (expand-and-contract), đo lường lưu lượng consumer còn dùng trường cũ trước khi gỡ bỏ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi triển khai lộ trình **Deprecation & Sunset có kiểm soát theo mô hình Expand-and-Contract**: đánh dấu `deprecated: true` trong OpenAPI, duy trì song song trường cũ và mới trong thời gian chuyển đổi, phát tín hiệu chuẩn qua HTTP header (`Deprecation` và `Sunset` theo RFC 8594), **đo lường telemetry thực tế xem consumer nào còn đọc/gửi trường cũ**, chủ động liên hệ chuyển đổi, rồi mới gỡ bỏ khi lưu lượng về ngưỡng an toàn.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Gỡ bỏ một trường chỉ dựa trên thông báo email một chiều gần như chắc chắn làm sập đối tác chưa kịp đọc thư. Quy trình chuẩn gồm 5 bước:
+          1. **Expand**: bổ sung trường/endpoint mới, giữ trường cũ hoạt động đồng bộ từ cùng dữ liệu nguồn.
+          2. **Announce & Spec**: gắn `deprecated: true` trong OpenAPI kèm ngày ngừng hỗ trợ và hướng dẫn thay thế; phát header `Deprecation`, `Sunset` (RFC 8594) và `Link: <...>; rel="deprecation"` ở response để hệ thống client tự cảnh báo sớm.
+          3. **Observe**: ghi nhận metrics/telemetry ở server/gateway xem `clientId` nào vẫn gửi trường cũ ở request (hoặc vẫn gọi phiên bản endpoint cũ).
+          4. **Notify & Scream Test (nếu cần)**: liên hệ trực tiếp các nhóm còn lưu lượng cũ; với consumer nội bộ lì lợm, có thể đặt cửa sổ thử nghiệm tắt ngắn (brownout) có báo trước để họ nhận ra sự phụ thuộc.
+          5. **Contract**: khi telemetry xác nhận không còn consumer hoạt động trên phần cũ (hoặc hết hạn SLA đã cam kết), chính thức xóa trường và cập nhật đặc tả.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          HTTP/1.1 200 OK
+          Deprecation: @1796083200
+          Sunset: Wed, 31 Mar 2027 23:59:59 GMT
+          Link: <https://docs.example.com/migrations/order-price>; rel="deprecation"
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Lưu ý riêng cho Response fields**: server rất dễ biết client nào gửi trường cũ trong *Request*, nhưng khó biết client nào còn đang đọc trường cũ trong *Response*! Cần theo dõi theo `User-Agent`/phiên bản app/API version hoặc khảo sát contract tests của các consumer (như Pact Broker) để biết ai thực sự phụ thuộc vào trường response đó.
+          - **Tôn trọng khung thời gian cam kết (Deprecation Window)**: API nội bộ có thể chỉ cần 1–3 tháng, nhưng API đối tác B2B hoặc mobile app (người dùng chậm cập nhật app) thường cần 6–12 tháng trở lên.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định tiêu chí khi nào cần phiên bản API mới thay vì mở rộng tương thích phiên bản hiện tại như thế nào?"
+        knowledge: "Tiêu chí cắt Major Version mới: ưu tiên tiến hóa tương thích (additive evolution) tối đa; chỉ tạo phiên bản mới khi thay đổi phá vỡ mô hình tài nguyên cốt lõi, ngữ nghĩa nghiệp vụ không thể dung hòa hoặc chi phí duy trì cấu trúc cũ quá lớn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Nguyên tắc mặc định của tôi là **tránh tạo Major Version mới tối đa** bằng cách tiến hóa tương thích (additive evolution & expand-and-contract). Tôi chỉ cắt Major Version mới khi **mô hình tài nguyên cốt lõi hoặc ngữ nghĩa nghiệp vụ thay đổi đến mức không thể dung hòa song song**, hoặc khi **nợ tương thích ngược cũ tích tụ làm tăng chi phí bảo trì, kiểm thử và rủi ro bảo mật vượt quá chi phí chuyển đổi của các consumer**.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Mỗi Major Version mới nhân đôi gánh nặng vận hành (pipeline, routing, bảo mật, vá lỗi, tài liệu và hỗ trợ nhiều phiên bản cùng chạy production). Vì vậy cần cân nhắc theo tiêu chí rõ ràng:
+          - **Khi nào KHÔNG cần cắt Major Version (mở rộng tương thích hoặc endpoint mới)**:
+            - Thêm thuộc tính mới, thêm bộ lọc mới, thêm enum giá trị mới có hướng dẫn fallback.
+            - Tách thêm sub-resource hoặc action mới song song với endpoint hiện tại.
+            - Sửa lỗi nhỏ không chạm phá vỡ đa số consumer.
+          - **Khi nào NÊN cắt Major Version mới**:
+            - Thay đổi cấu trúc cốt lõi của hợp đồng: chuyển đơn hàng 1 người bán sang mô hình đa giỏ hàng con (`Order` -> `SubOrders`), đổi toàn bộ quy ước tiền tệ từ float sang minor-unit object, hoặc đổi cơ chế phân trang toàn hệ thống từ offset sang cursor.
+            - Ngữ nghĩa nghiệp vụ xung đột không thể tự suy diễn: ví dụ quy trình thanh toán 1 bước bị thay bằng 2 bước authorize/capture bắt buộc.
+            - Dọn dẹp nợ kỹ thuật tích tụ qua nhiều năm deprecation để có một hợp đồng sạch sẽ, thống nhất.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```http
+          # Không cần /v2: thêm trường tùy chọn couponCodes[] vào POST /v1/orders
+          # Cần /v2: /v1/orders chỉ hỗ trợ 1 địa chỉ giao hàng mỗi đơn,
+          # còn /v2/orders tách thành danh sách shipments[] với mô hình định giá và trạng thái hoàn toàn khác.
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Chống bùng nổ phiên bản (Version Sprawl)**: không bao giờ duy trì 4–5 major version song song vô thời hạn; mỗi lần mở `v(N+1)` phải gắn kèm lịch trình sunset cho `v(N-1)`.
+          - **Bẫy phỏng vấn**: hễ thêm hay đổi bất kỳ trường nhỏ nào cũng đòi nâng lên `/v2`, `/v3`, `/v4` trong vòng vài tháng — điều này phản ánh quy trình thiếu thiết kế tương thích ngược chứ không phải quản trị phiên bản tốt.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Hợp đồng RPC và Message Contract"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế hợp đồng RPC cho phương thức, kiểu request/response và lỗi khác gì so với API tài nguyên như thế nào?"
+        knowledge: "Đặc trưng hợp đồng RPC (gRPC/Protobuf): định nghĩa dịch vụ xoay quanh động từ/hành động, message request/response định kiểu chặt qua IDL, mã lỗi chuẩn hóa của RPC (`Status` codes + error details) và chú ý dùng wrapper message cho request/response để dễ mở rộng sau này."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khác với API tài nguyên xoay quanh danh từ + HTTP methods, hợp đồng RPC (như gRPC/Protobuf) định nghĩa trực tiếp các **phương thức hành động (`service` + `rpc`)**, ràng buộc **kiểu message chặt chẽ qua IDL**, chuẩn hóa lỗi bằng **RPC `Status` code + typed error details**, và bắt buộc **bọc request/response trong wrapper message riêng** để mở rộng không phá vỡ chữ ký hàm.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Những khác biệt cốt lõi khi thiết kế hợp đồng RPC:
+          - **Mỗi RPC đều có cặp `MethodNameRequest` và `MethodNameResponse` riêng**: không dùng chung một kiểu nguyên thủy (`string id`) hay tái sử dụng chung một message entity cho cả request và response; nhờ đó sau này muốn thêm trường tham số hay metadata trả về chỉ cần thêm field vào message wrapper mà không sửa signature của phương thức.
+          - **Định kiểu chặt & nhị phân qua IDL**: không phụ thuộc phỏng đoán media type JSON; kiểu số (`int64`, `sint32`), enum (luôn bắt đầu bằng `..._UNSPECIFIED = 0`) và thời gian (`google.protobuf.Timestamp`) được biên dịch thành SDK đa ngôn ngữ.
+          - **Ngữ nghĩa lỗi riêng của RPC**: ánh xạ vào tập mã chuẩn gRPC (`INVALID_ARGUMENT`, `NOT_FOUND`, `ALREADY_EXISTS`, `FAILED_PRECONDITION`, `PERMISSION_DENIED`, `UNAVAILABLE`) kết hợp `google.rpc.Status` + `ErrorInfo`/`BadRequest` thay vì HTTP `422` hay `409`.
+
+          | Khía cạnh | REST / Resource API | RPC (gRPC / Protobuf) |
+          |---|---|---|
+          | Mô hình chính | Tài nguyên (danh từ) + HTTP verb | Service + Phương thức (động từ) |
+          | Đặc tả | OpenAPI + JSON Schema | IDL (`.proto`) định kiểu mạnh |
+          | Tiến hóa chữ ký | Query/header/JSON object linh hoạt | Phải bọc Request/Response message riêng |
+          | Lỗi chuẩn | HTTP Status + RFC 9457 | gRPC `Status` + `ErrorDetails` |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```protobuf
+          service OrderCommandService {
+            rpc CancelOrder(CancelOrderRequest) returns (CancelOrderResponse);
+          }
+          message CancelOrderRequest {
+            string order_id = 1;
+            string reason = 2;
+          }
+          message CancelOrderResponse {
+            string order_id = 1;
+            OrderStatus status = 2;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Bẫy đặt tên enum số 0**: trong Proto3, giá trị mặc định của enum khi không gửi là `0`; nếu đặt `0` là `STATUS_ACTIVE` thay vì `ORDER_STATUS_UNSPECIFIED = 0`, server không phân biệt được client cố ý chọn `ACTIVE` hay quên truyền trường này.
+          - **Streaming & Deadline**: hợp đồng RPC nội bộ nên quy định rõ kỳ vọng timeout/deadline và tính idempotent cho từng RPC để caller đặt chính sách retry an toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm soát khả năng tiến hóa schema của hợp đồng RPC khi client và server được triển khai độc lập ra sao?"
+        knowledge: "Quy tắc Schema Evolution trong IDL nhị phân (Protobuf/Avro): giữ ổn định field tag/number, không tái sử dụng số tag đã xóa (`reserved`), ưu tiên trường optional/mặc định an toàn, tránh đổi wire type và kiểm tra tương thích backward/forward qua schema registry hoặc linter (như Buf)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong hợp đồng nhị phân như Protobuf, tên trường không truyền qua dây mạng mà **số thứ tự tag (field number)** và **wire type** mới là định danh thật trên wire. Vì vậy để client và server triển khai lệch nhịp mà vẫn tương thích hai chiều (backward & forward), tôi giữ **bất biến field number & wire type**, khóa số tag đã xóa bằng **`reserved`**, và bắt buộc kiểm tra tự động trong CI bằng **linter/breaking-change detector (như Buf hoặc Schema Registry)**.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Khi server nâng cấp trước client (hoặc ngược lại), dữ liệu cũ và mới phải đọc được lẫn nhau:
+          - **Tuyệt đối không đổi hoặc tái sử dụng field number**: nếu xóa `string legacy_note = 3;`, bắt buộc khai báo `reserved 3;` và `reserved "legacy_note";` để lập trình viên tương lai không bao giờ gán `int32 discount = 3;` khiến client cũ đọc nhầm bytes chuỗi thành số nguyên.
+          - **Không đổi wire type không tương thích**: đổi `string` sang `bytes` hoặc `int32` sang `string` sẽ làm hỏng giải mã nhị phân; cần tạo field tag mới cho kiểu mới.
+          - **Quản lý tương thích `optional` và `oneof`**: thêm trường mới ở dạng optional/mặc định an toàn (client cũ nhận message mới sẽ tự giữ unknown fields và bỏ qua; server nhận message cũ sẽ áp dụng giá trị mặc định). Lưu ý chuyển một trường có sẵn vào trong `oneof` là breaking change trong Protobuf.
+          - **Kiểm tra tự động trong CI**: chạy `buf breaking --against '.git#branch=main'` (hoặc Avro Schema Registry mode `FULL_TRANSITIVE`) trước mọi lần merge.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```protobuf
+          message OrderItem {
+            reserved 2;
+            reserved "old_discount_text";
+
+            string sku = 1;
+            int32 quantity = 3;
+            optional int64 discount_minor_units = 4; // Thêm trường mới với tag mới hoàn toàn
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Phân biệt Backward vs Forward Compatibility**: nếu deploy server mới trước khi client nâng cấp -> cần backward compatible; nếu deploy producer mới trước consumer cũ (hoặc có hàng đợi lưu message cũ) -> cần cả forward và backward (full compatibility).
+          - **Bẫy phỏng vấn**: nghĩ rằng đổi *tên biến* trong `.proto` không sao — thực ra trên wire Protobuf JSON mapping (`protojson`) và generated code ở các service khác *vẫn bị gãy* khi đổi tên field!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả message contract gồm loại sự kiện, payload, định danh, thời gian và phiên bản như thế nào?"
+        knowledge: "Cấu trúc chuẩn của Event/Message Contract (như CloudEvents / AsyncAPI): tách phần metadata phong bì (`id`, `type`, `source`, `time`, `specversion`/`schemaVersion`, `correlationId`) khỏi `data` payload, giúp định tuyến, kiểm tra phiên bản và truy vết độc lập với nội dung nghiệp vụ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi thiết kế Message Contract theo mô hình **Envelope (phong bì) tách rời Payload**, tuân theo chuẩn mở **CloudEvents** và đặc tả bằng **AsyncAPI**. Phần phong bì chứa các metadata bất biến phục vụ định tuyến, lọc, khử trùng và truy vết (`id`, `type`, `source`, `time`, `dataschema`/`schemaVersion`, `correlationId`), còn phần `data` chỉ tập trung vào nội dung sự kiện nghiệp vụ đã định kiểu chặt.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Tách phong bì khỏi payload giúp broker, gateway sự kiện và hạ tầng observability xử lý thông điệp mà không cần parse sâu vào cấu trúc nghiệp vụ của từng domain:
+          - **Định danh & Nguồn phát (`id`, `source`)**: `id` là UUID duy nhất của lần phát sự kiện (dùng cho deduplication); `source` định danh service/context phát hành (`/services/order-service`).
+          - **Loại & Phiên bản (`type`, `dataschema` / `schemaVersion`)**: `type` dùng namespace rõ ràng (`com.example.order.paid.v1`); `dataschema` trỏ tới phiên bản schema của `data` để consumer biết cách deserialize đúng khi có nhiều version cùng lưu thông trên topic.
+          - **Thời gian & Truy vết (`time`, `correlationId`, `traceparent`)**: `time` theo RFC 3339 UTC ghi thời điểm sự kiện xảy ra tại nguồn phát (event time, khác với thời điểm consumer đọc); `correlationId`/`traceparent` nối liền luồng phân tán qua các hàng đợi.
+          - **Nội dung nghiệp vụ (`data`)**: ưu tiên trạng thái rõ ngữ nghĩa (fact-carried hoặc slim notification tùy băng thông và bảo mật).
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          {
+            "specversion": "1.0",
+            "id": "evt_01HV9Z9P2Q8X",
+            "source": "urn:example:order-service",
+            "type": "com.example.order.paid",
+            "dataschema": "https://schemas.example.com/order-paid/v1.json",
+            "time": "2026-11-29T12:40:00Z",
+            "correlationid": "cor_8812af",
+            "data": { "orderId": "ord_101", "paidAmount": 250000, "currency": "VND" }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Tránh dùng tên event chung chung** như `OrderUpdated` cho mọi thay đổi vì consumer không biết thực sự cái gì vừa xảy ra; nên phát sự kiện cụ thể theo nghiệp vụ như `OrderPaid`, `ShippingAddressChanged`.
+          - **Bẫy dữ liệu nhạy cảm trên message bus**: event thường được lưu lâu ngày trong Kafka/DLQ hoặc nhiều subscriber cùng đọc; tránh nhét PII thô hoặc token vào phong bì/payload nếu không thực sự cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định quy tắc xử lý thứ tự, gửi trùng và giao hàng ít nhất một lần trong hợp đồng message ra sao?"
+        knowledge: "Ngữ nghĩa truyền tải bất đồng bộ (At-least-once delivery & Out-of-order): hợp đồng message cần cung cấp khóa phân vùng (partition key) cho thứ tự cục bộ, `eventId`/sequence để consumer phát hiện trùng lặp (idempotent consumer) hoặc loại bỏ thông điệp đến muộn cũ hơn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Vì các message broker phân tán thực tế mặc định bảo đảm **At-least-once delivery** (có thể gửi trùng và lệch thứ tự giữa các partition/retry), hợp đồng message phải cung cấp đủ công cụ để hai phía phối hợp an toàn: **khóa phân vùng (Partition Key)** để giữ thứ tự cục bộ theo thực thể, **`id` duy nhất** để consumer khử trùng (Idempotent Consumer), và **số thứ tự phiên bản (`aggregateVersion`/`sequence`)** để phát hiện và xử lý thông điệp đến muộn.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Không thể dựa vào hạ tầng mạng để giả định "mỗi sự kiện chỉ tới đúng 1 lần và đúng thứ tự toàn cục". Hợp đồng cần cam kết rõ:
+          - **Partition Key (`subject` / `partitionKey`)**: quy định khóa phân vùng (ví dụ `orderId`) để mọi sự kiện của cùng một đơn hàng đi vào cùng partition của Kafka/queue -> bảo đảm thứ tự tương đối trong phạm vi từng thực thể, trong khi các đơn hàng khác nhau vẫn xử lý song song.
+          - **Chống gửi trùng (Deduplication / Idempotency)**: `id` bất biến giúp consumer lưu vào bảng `processed_events(event_id)` (trong cùng transaction cập nhật DB nghiệp vụ) hoặc thiết kế cập nhật trạng thái mang tính lũy đẳng tự nhiên.
+          - **Chống lệch thứ tự (Out-of-order / Stale events)**: gắn `sequenceNumber` tăng đơn điệu (hoặc `version`) theo từng thực thể (`orderId`); nếu consumer đã xử lý `version = 5` mà nhận sự kiện cũ hơn `version = 4` (từ DLQ replay hoặc luồng song song), consumer nhận biết ngay để bỏ qua thay vì ghi đè ngược trạng thái cũ.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // Partition Key = "ord_101" (trường subject hoặc Kafka message key)
+          {
+            "id": "evt_771a",
+            "type": "com.example.order.shipped",
+            "subject": "ord_101",
+            "entityVersion": 4,
+            "time": "2026-11-29T13:00:00Z",
+            "data": { "orderId": "ord_101", "trackingCode": "VN12345" }
+          }
+          // Consumer kiểm tra: INSERT INTO processed_events(id) + UPDATE orders SET ... WHERE version < 4
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Dùng `entityVersion` (số nguyên tăng dần từ DB nguồn) thay vì chỉ dựa vào `timestamp`**: đồng hồ giữa các node microservice có thể lệch (clock skew), nên so sánh hai timestamp gần nhau rất dễ sai thứ tự thật.
+          - **Bẫy DLQ (Dead Letter Queue) replay**: khi đưa một thông điệp lỗi vào DLQ rồi phát lại sau 2 tiếng, nó chắc chắn đến sau các thông điệp mới hơn — nếu hợp đồng không có `entityVersion`, replay DLQ sẽ âm thầm làm hỏng trạng thái hiện tại.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt một event mô tả sự việc đã xảy ra với một command yêu cầu hành động khi thiết kế message như thế nào?"
+        knowledge: "Phân biệt ngữ nghĩa Event vs Command trong thiết kế message: Event đặt tên ở thì quá khứ (`OrderPaid`), phát tán sự thật đã xảy ra tới nhiều subscriber không ràng buộc người nhận; Command ở dạng mệnh lệnh (`ChargePayment`), hướng tới một đích xử lý cụ thể và có thể bị từ chối."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi phân tách rạch ròi theo **ngữ nghĩa sở hữu và khả năng từ chối**: **Event** mô tả một **sự thật đã xảy ra trong quá khứ** (tên thì quá khứ như `OrderPaid`), do producer phát tán theo mô hình Pub/Sub mà không quan tâm ai nghe; còn **Command** là một **yêu cầu thực hiện hành động** (tên dạng mệnh lệnh như `ChargePayment`), nhắm tới **một đích sở hữu cụ thể** qua point-to-point queue và **có thể bị từ chối** nếu không hợp lệ.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Nhầm lẫn giữa Event và Command dẫn đến kiến trúc phân tán rối rắm (ví dụ producer phát event `OrderCreated` nhưng lại ngầm kỳ vọng duy nhất Payment Service phải trừ tiền và báo lỗi lại theo kiểu RPC):
+
+          | Tiêu chí | Event (Sự kiện) | Command (Mệnh lệnh) |
+          |---|---|---|
+          | Cách đặt tên | Thì quá khứ (`OrderConfirmed`, `PaymentFailed`) | Động từ mệnh lệnh (`ReserveInventory`, `SendInvoice`) |
+          | Hướng giao tiếp | 1-nhiều (Pub/Sub topic), producer không biết subscriber | 1-1 (Queue đích danh tới service xử lý) |
+          | Quyền từ chối | Không — sự thật đã xảy ra rồi | Có — handler có thể từ chối do hết hàng/sai trạng thái |
+          | Coupling | Lỏng: dễ thêm subscriber mới mà không sửa producer | Chặt hơn về ý định: bên gửi biết rõ bên nhận phải làm gì |
+          | Xử lý thất bại | Subscriber tự retry/DLQ hoặc phát event bù trừ | Phản hồi qua reply queue / phát event kết quả thất bại |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          # Command gửi tới hàng đợi của Payment Service (có thể bị từ chối bằng PaymentRejected):
+          channel: "payments.commands.charge"
+          messageName: "ChargePayment"
+          payload: { "commandId": "cmd_01", "orderId": "ord_101", "amount": 250000 }
+
+          # Event phát trên topic sau khi xử lý xong (sự thật bất biến, nhiều bên lắng nghe):
+          channel: "payments.events"
+          messageName: "PaymentCaptured"
+          payload: { "eventId": "evt_99", "orderId": "ord_101", "capturedAt": "2026-11-29T13:05:00Z" }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Đừng ngụy trang Command thành Event**: đặt tên `CreateShippingLabelEvent` hay gửi `UserRegistered` nhưng producer lại mặc định Email Service phải gửi thư chào trong SLA 1 giây chính là đang dùng sai Event thay cho Command (hoặc thiếu hợp đồng Saga rõ ràng).
+          - **Chọn Orchestration (Command) vs Choreography (Event)**: quy trình nhiều bước cần kiểm soát thứ tự, timeout và rollback rõ ràng (như Saga thanh toán) dùng Command từ orchestrator kết hợp Event phản hồi sẽ dễ theo dõi hơn là chuỗi Event ngầm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Contract Testing và Giả lập kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng contract testing do consumer dẫn dắt để kiểm chứng provider còn đáp ứng những tương tác quan trọng như thế nào?"
+        knowledge: "Quy trình Consumer-Driven Contract Testing (như Pact / Spring Cloud Contract): consumer định nghĩa tập kỳ vọng request/response tối thiểu (chỉ trên các trường thực sự dùng), xuất bản contract artifact để provider tự chạy xác minh trong CI của mình trước khi phát hành."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi áp dụng **Consumer-Driven Contract Testing (CDCT)** với công cụ như Pact hoặc Spring Cloud Contract theo hai pha tách rời: từng consumer định nghĩa tập **tương tác kỳ vọng tối thiểu (chỉ những endpoint, status code và trường mà consumer thực sự đọc)** thành file contract, xuất bản lên **Contract Broker**, sau đó provider kéo toàn bộ contract của các consumer về tự chạy xác minh ngay trong CI của chính mình trước khi triển khai.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Điểm mạnh cốt lõi của CDCT là không cần dựng đồng thời cả chục microservice thật cùng lúc mà vẫn bắt được thay đổi phá vỡ consumer:
+          1. **Pha Consumer**: unit/component test của consumer chạy với mock server cục bộ do framework sinh ra, chỉ khẳng định các trường consumer sử dụng (Postel's Law: bỏ qua trường dư thừa của provider) -> phát sinh file contract JSON (Pact file) và upload lên Broker.
+          2. **Pha Provider**: trong pipeline CI của provider, framework dựng service provider thực (có thể mock DB hoặc dùng test container cô lập), phát lại từng request từ contract của *mọi consumer đang chạy production/staging*, thiết lập tiền điều kiện tương ứng và kiểm tra response thực tế thỏa mãn mọi matcher.
+          3. **Can-I-Deploy**: trước khi deploy provider hoặc consumer, CI hỏi Broker để biết tổ hợp phiên bản giữa hai bên đã được xác minh chéo an toàn chưa.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```json
+          // Trích đoạn kỳ vọng trong Pact contract do OrderWebConsumer xuất bản:
+          {
+            "providerState": "order ord_101 exists with status PAID",
+            "request": { "method": "GET", "path": "/orders/ord_101" },
+            "response": {
+              "status": 200,
+              "body": { "orderId": "ord_101", "status": "PAID" },
+              "matchingRules": { "$.body.orderId": { "match": "type" } }
+            }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Chỉ kỳ vọng những trường consumer thực sự dùng**: nếu consumer copy toàn bộ 30 trường của response mẫu vào contract dù chỉ dùng `id` và `status`, provider sẽ bị khóa tay không xóa được 28 trường không ai dùng.
+          - **Bi-Directional Contract Testing (OpenAPI + Consumer Pact)**: với public API có hàng trăm đối tác bên ngoài không viết Pact chung repo, có thể kết hợp OpenAPI spec của provider với contract consumer qua Broker để so sánh tương thích mà không ép provider chạy code test của từng đối tác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn kiểm thử schema, contract test và end-to-end test theo những rủi ro tích hợp khác nhau ra sao?"
+        knowledge: "Phân vai chiến lược kiểm thử tích hợp: Schema validation kiểm tra định dạng cấu trúc tĩnh; Contract test xác minh tương thích tương tác giữa cặp consumer–provider nhanh và độc lập; End-to-End test kiểm chứng luồng nghiệp vụ xuyên suốt môi trường thật ở quy mô chọn lọc."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi phân tầng ba loại kiểm thử theo mô hình tháp kiểm thử để tối ưu tốc độ phản hồi và độ phủ rủi ro: dùng **Schema Validation** để bắt sai lệch cấu trúc tĩnh của OpenAPI/IDL ngay tức thì, dùng **Contract Test** để xác minh từng cặp consumer–provider tương thích độc lập mà không cần môi trường tích hợp chung, và giữ **End-to-End (E2E) Test** ở quy mô tinh gọn cho vài luồng nghiệp vụ trọng yếu trên môi trường gần thật.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Không một lớp kiểm thử đơn lẻ nào thay thế được hai lớp còn lại:
+
+          | Lớp kiểm thử | Rủi ro bắt được | Tốc độ & Chi phí | Điểm mù cần lớp khác bù |
+          |---|---|---|---|
+          | Schema Validation | Sai kiểu dữ liệu, thiếu trường `required`, sai status code trong OpenAPI/Protobuf | Rất nhanh (ms), chạy cục bộ | Không biết consumer có thực sự hiểu/dùng đúng trường đó hay không |
+          | Contract Test | Lệch kỳ vọng trường, path, header, status giữa consumer & provider cụ thể | Nhanh (giây), độc lập từng repo | Không kiểm chứng logic chuỗi nhiều dịch vụ hay cấu hình hạ tầng mạng thật |
+          | End-to-End Test | Lỗi chuỗi nghiệp vụ xuyên nhiều service, gateway, auth, message queue thật | Chậm (phút), dễ flaky, đắt bảo trì | Quá chậm và cồng kềnh nếu dùng để bắt mọi lỗi đổi tên field hay thiếu header |
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```text
+          PR Pipeline (nhanh, chạy mỗi commit):
+            1. OpenAPI Linter + oasdiff + Schema Validation Test -> chặn sai đặc tả
+            2. Pact Consumer / Provider Verification -> chặn gãy tương tác từng cặp dịch vụ
+          Release / Staging Gate (chọn lọc):
+            3. E2E Smoke Test (đăng nhập -> tạo đơn -> thanh toán -> webhook) -> xác nhận thông luồng
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Bẫy "Kem ốc quế ngược" (Ice-cream Cone Anti-pattern)**: bỏ qua Contract Test và dồn toàn bộ kiểm thử tích hợp vào bộ E2E khổng lồ chạy trên staging chung — chỉ cần 1 service khác chết là cả chục đội bị kẹt deploy và mất hàng giờ tìm nguyên nhân.
+          - **Lưu ý ranh giới**: Contract Test *không* phải chỗ kiểm thử toàn bộ biến thể logic nghiệp vụ nội bộ của provider (ví dụ 20 công thức tính thuế); logic đó thuộc về unit/integration test nội bộ của provider.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức stub hoặc mock server từ hợp đồng để consumer phát triển sớm mà vẫn phát hiện sai lệch với provider ra sao?"
+        knowledge: "Mô hình Contract-backed Stubs (như WireMock/Prism/Pact Stub): sinh mock server trực tiếp từ OpenAPI hoặc contract đã được xác minh, kết hợp kiểm tra schema tự động và chạy lại verification từ phía provider để tránh mock lệch dần khỏi thực tế."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để consumer phát triển song song ngay từ ngày đầu mà không rơi vào cảnh mock tự chế bị lệch thực tế, tôi dùng **Contract-backed Mock/Stub Server** sinh trực tiếp từ **OpenAPI Spec (như Prism) hoặc từ Verified Contract Artifacts (như Pact Stub / WireMock sinh từ Spring Cloud Contract)**, đồng thời nối chặt vòng khép kín: chỉ coi stub là đáng tin khi đặc tả/contract đó được **CI của provider xác minh liên tục**.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Mock viết tay bằng JSON rời rạc là nguồn gốc lớn nhất của câu nói "trên mock chạy ngon nhưng lên staging thì gãy":
+          - **Giai đoạn chưa có code provider (Design-first)**:
+            - Dùng **Prism** (hoặc mock server đọc trực tiếp `openapi.yaml`) để vừa trả dữ liệu mẫu theo `examples`/schema, vừa **bật chế độ validate request** của consumer — nếu frontend gửi sai kiểu hoặc thiếu `Idempotency-Key`, mock từ chối ngay `400`/`422` y như server thật.
+          - **Giai đoạn cả hai phía đang phát triển**:
+            - Consumer lấy stub đã được gán nhãn **`verified` trên Contract Broker** (hoặc artifact stub do chính pipeline build của provider xuất bản sau khi test của provider pass).
+          - **Chống Mock Drift**:
+            - Không cho phép consumer tự sửa tay stub dùng chung; mọi thay đổi kỳ vọng phải cập nhật vào OpenAPI/Pact contract và kích hoạt provider CI kiểm chứng lại.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```bash
+          # Chạy mock server từ OpenAPI spec để frontend tích hợp sớm kèm kiểm tra request nghiêm ngặt:
+          npx @stoplight/prism-cli mock -h 0.0.0.0 -p 4010 api/openapi.yaml --errors
+          # Hoặc phía provider xuất bản WireMock stubs JAR/artifact sau khi contract test pass
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Mock từ OpenAPI thuần túy vẫn thiếu ngữ nghĩa động**: OpenAPI mock không tự biết "tạo đơn xong rồi `GET` lại thì phải thấy đơn vừa tạo" hoặc "hủy đơn lần 2 trả `409`"; cần kết hợp named examples/headers giả lập kịch bản lỗi và luôn chạy Contract Verification trên provider thật khi provider hoàn thiện.
+          - **Bẫy phỏng vấn**: dùng mock trả cứng `200 OK` cho mọi input kể cả payload sai hoàn toàn — làm frontend không phát hiện được bug gửi sai format cho tới tận lúc ghép môi trường thật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quản lý trạng thái và dữ liệu kiểm thử để hợp đồng không phụ thuộc vào tài khoản hoặc bản ghi của môi trường thật như thế nào?"
+        knowledge: "Cơ chế Provider States và Test Data Isolation trong Contract Testing: thiết lập tiền điều kiện tổng quát qua provider state hooks (dữ liệu seed/in-memory theo từng kịch bản) và dùng matcher theo kiểu/định dạng thay vì hardcode ID hay dữ liệu tĩnh của môi trường thật."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi loại bỏ hoàn toàn sự phụ thuộc vào dữ liệu tĩnh của môi trường staging/production bằng hai cơ chế: **Provider States (thiết lập tiền điều kiện động theo từng kịch bản)** và **Type/Pattern Matchers thay cho giá trị cứng**. Mỗi kịch bản hợp đồng tự khởi tạo dữ liệu cô lập (seed vào DB tạm/in-memory hoặc stub repository) ngay trước khi chạy và dọn sạch sau khi xong.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Nếu contract test gọi `GET /orders/998877` vì kỳ vọng bản ghi đó đang tồn tại sẵn trên DB staging, bài test sẽ sập ngay khi ai đó xóa bản ghi hoặc reset DB:
+          - **Provider State Hooks**: hợp đồng mô tả tiền điều kiện ở mức ngữ nghĩa (ví dụ `given("order ord_101 exists and is cancellable")` hoặc kèm tham số `{ "orderId": "ord_101" }`). Khi provider chạy verification, framework tự gọi hook setup tương ứng để chèn bản ghi hợp lệ vào test DB/stub trước khi thực thi request.
+          - **Flexible Matchers thay cho Hardcoded Values**: trong contract kỳ vọng response, dùng matcher theo kiểu, regex, UUID hoặc định dạng ISO date (`like("ord_101")`, `term(ISO_DATE_REGEX, "2026-11-29T10:00:00Z")`) thay vì so khớp chính xác chuỗi ngày giờ hay ID tự sinh lúc runtime.
+          - **Cô lập tài khoản/xác thực khi test**: không dùng tài khoản thật hay token production; inject auth context giả lập hoặc test key chỉ có hiệu lực trong test harness.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```java
+          // Provider State handler (chỉ chạy trong môi trường test của provider):
+          @State("order exists in PAID status")
+          public void setupPaidOrder(Map<String, Object> params) {
+              String orderId = (String) params.getOrDefault("orderId", "ord_test_1");
+              testOrderRepository.save(OrderFixture.paidOrder(orderId));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Đừng viết logic nghiệp vụ phức tạp trong Provider State setup**: chỉ seed trạng thái cần thiết (tốt nhất qua repository/test builder hoặc API nội bộ của chính provider), và đảm bảo mỗi test case dùng dữ liệu riêng hoặc rollback transaction để chạy song song không đụng nhau.
+          - **Bẫy phỏng vấn**: dùng `match: exact` trên các trường động như `createdAt`, `traceId` hoặc UUID do server sinh -> test chạy hỏng liên tục dù hợp đồng hoàn toàn đúng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quản trị thay đổi và Sai lệch tích hợp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế quy trình review và phê duyệt thay đổi hợp đồng khi nhiều nhóm sở hữu các consumer khác nhau như thế nào?"
+        knowledge: "Quản trị API Governance liên nhóm (API Design Review & RFC): thiết lập chuẩn thiết kế chung, công cụ tự động phát hiện breaking change trong PR, kênh thông báo/phê duyệt với các consumer bị ảnh hưởng và kiểm chứng contract tests trước khi merge thay đổi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi kết hợp **kiểm tra tự động ở mức PR (CI Guardrails)** với **quy trình API Design Review (RFC + CODEOWNERS phân tầng)** để tránh vừa buông lỏng gây gãy hệ thống, vừa quan liêu làm chậm tốc độ phát hành: thay đổi tương thích ngược chỉ cần qua linter tự động và peer review chuẩn mực; còn thay đổi lớn hoặc có nguy cơ phá vỡ phải qua RFC, thông báo tới các consumer đăng ký phụ thuộc và chạy đủ contract test liên nhóm trước khi merge.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Để quản trị hiệu quả khi có hàng chục nhóm tiêu thụ cùng một API:
+          1. **Bộ quy tắc thiết kế chung (API Style Guide)**: chuẩn hóa thành rule chạy tự động (Spectral/Buf) để mọi tranh cãi về casing, pagination, Problem Details hay versioning được máy kiểm tra trước, review tập trung vào mô hình nghiệp vụ.
+          2. **Phân loại luồng review theo mức độ rủi ro**:
+             - *Additive / Non-breaking PR*: qua linter + `oasdiff` (xác nhận 0 breaking change) + review của API Guild/Tech Lead nhóm sở hữu -> merge nhanh.
+             - *New Domain Endpoint / Breaking Change*: viết **RFC ngắn** lý giải ngữ nghĩa, tác động và lộ trình migrate; gắn reviewer đại diện từ các nhóm consumer bị ảnh hưởng qua `CODEOWNERS` hoặc Contract Broker impact graph.
+          3. **Đăng ký Consumer & Matrix Check**: duy trì danh sách consumer phụ thuộc (hoặc Pact Broker `can-i-deploy`), đảm bảo không merge thay đổi nếu chưa có sự đồng thuận hoặc kế hoạch chuyển đổi song song.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          # Kết hợp CODEOWNERS + CI gate trên đường dẫn đặc tả:
+          # .github/CODEOWNERS
+          /api/openapi.yaml   @api-guild @order-service-owners
+          # Trong PR CI:
+          # 1. spectral lint -> chuẩn phong cách chung
+          # 2. oasdiff breaking -> chặn merge nếu phát hiện breaking change không có RFC/major version
+          # 3. pact-broker can-i-deploy -> xác minh không làm vỡ bất kỳ consumer production nào
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Tránh nút cổ chai tập trung (Central Review Bottleneck)**: nếu một hội đồng API duy nhất phải họp duyệt từng trường JSON nhỏ, các đội sẽ tìm cách lách qua "internal endpoint không tài liệu". Hãy tự động hóa 80% quy tắc bằng linter và chỉ họp review phần thiết kế cốt lõi/breaking.
+          - **Lưu lại lịch sử quyết định (ADR/RFC)**: ghi rõ *tại sao* chọn mô hình hợp đồng đó để thành viên mới 6 tháng sau không vô tình đảo ngược thiết kế gây mất ổn định.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm soát sự khác biệt giữa hợp đồng công khai và khả năng thực tế của những phiên bản provider đang được triển khai ra sao?"
+        knowledge: "Chống Contract Drift giữa tài liệu và môi trường triển khai: gắn đặc tả hợp đồng theo từng release tag của provider, chạy contract/conformance verification chống lại bản build thực tế và ghi nhận ma trận tương thích (như Pact Broker Can-I-Deploy) trước khi deploy."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi ngăn chặn **Contract Drift (lệch giữa tài liệu công khai và code đang chạy thực tế)** bằng cách gắn mỗi phiên bản đặc tả với **một release artifact/commit cụ thể của provider**, chạy **conformance & contract verification trực tiếp trên bản build đóng gói** trước khi phát hành, và chỉ cập nhật cổng tài liệu công khai + kiểm tra **ma trận tương thích môi trường (`can-i-deploy`)** ngay sau khi phiên bản đó thực sự lên môi trường tương ứng.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Drift thường xảy ra khi dev merge tài liệu lên `main` trước lúc deploy, hoặc hotfix trực tiếp code trên production mà quên sửa OpenAPI:
+          - **Đồng bộ artifact theo release**: đặc tả OpenAPI/Protobuf phải được đóng gói hoặc gắn tag chung với binary/Docker image của provider; cổng Developer Portal hiển thị đúng đặc tả theo phiên bản đang chạy trên production chứ không chỉ trỏ vào nhánh `main` chưa deploy.
+          - **Runtime Conformance Testing**: trong CI/staging pipeline, chạy các test đối chiếu response thực tế từ ứng dụng đang chạy (status codes, headers, schema body `2xx`/`4xx`) khớp với OpenAPI spec; nếu phát hiện field chưa khai báo hay mã lỗi lệch spec thì chặn release.
+          - **Ma trận tương thích (Deployment Matrix / Pact Broker)**: theo dõi chính xác bản consumer `vX` và provider `vY` nào đang sống ở môi trường `staging`/`prod`; chặn deploy provider `v(Y+1)` nếu nó chưa pass verification với toàn bộ bản consumer đang còn phục vụ traffic thật (bao gồm các bản mobile app cũ).
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```bash
+          # Trước khi deploy OrderService build $GIT_SHA lên production:
+          pact-broker can-i-deploy \
+            --pacticipant OrderService \
+            --version "$GIT_SHA" \
+            --to-environment production
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Cẩn thận với Gateway Transform & Feature Flag**: API Gateway đôi khi thêm/xóa header hoặc đổi path, hoặc Feature Flag bật một hành vi mới chỉ cho 10% user trên cùng phiên bản binary — bài test conformance phải chạy qua đúng cấu hình định tuyến/gateway đại diện hoặc kiểm tra cả hai nhánh flag.
+          - **Bẫy phỏng vấn**: phát hành tài liệu OpenAPI "cho bản sắp tới" lên trang docs công khai trong khi production chưa deploy tính năng đó — khiến đối tác tích hợp gặp `404`/`400` hàng loạt dù làm đúng y tài liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ theo dõi lỗi tích hợp, thay đổi phá vỡ tương thích và phản hồi consumer để cải thiện thiết kế hợp đồng như thế nào?"
+        knowledge: "Vòng phản hồi vận hành cho API Contract: theo dõi chỉ số `4xx` theo endpoint/mã lỗi/phiên bản client, telemetry về trường bị bỏ sót hoặc retry bất thường, kết hợp kênh phản hồi developer để nhận diện điểm gây nhầm lẫn trong hợp đồng và tài liệu."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tôi biến dữ liệu vận hành thành **vòng phản hồi cải tiến thiết kế hợp đồng**: giám sát chi tiết tỷ lệ **`4xx` theo endpoint, `errorCode` và phiên bản client/consumer**, theo dõi mẫu retry/timeout bất thường, kiểm tra **schema validation failures ở production**, và kết hợp với phản hồi từ kênh hỗ trợ tích hợp để phát hiện những điểm mơ hồ, khó dùng hoặc breaking change ngầm trong hợp đồng.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          Một hợp đồng API không kết thúc ở bước deploy; cách consumer mắc lỗi trên production chính là bài kiểm tra trung thực nhất cho chất lượng thiết kế:
+          - **Telemetry phân rã theo `errorCode` và `clientId`/`clientVersion`**:
+            - Nếu một endpoint bỗng tăng vọt `400`/`422` sau một đợt release mới của provider -> dấu hiệu của breaking change ngầm hoặc siết validation ngoài ý muốn.
+            - Nếu nhiều consumer mới liên tục gặp cùng một lỗi `422` (ví dụ gửi sai định dạng ngày giờ hoặc nhầm đơn vị tiền tệ) -> hợp đồng/tài liệu/tên trường đang đặt tên gây hiểu nhầm (low DX).
+          - **Theo dõi hành vi bất thường**:
+            - Client liên tục retry sau `400`/`409` -> consumer chưa phân biệt được lỗi vĩnh viễn và lỗi tạm thời.
+            - Tỷ lệ gọi lặp lại nhiều endpoint để gom 1 màn hình -> dấu hiệu hợp đồng thiếu dữ liệu phù hợp với use case thực tế (cần xem xét tổng hợp hoặc thêm field).
+          - **Gắn `traceId` xuyên suốt ticket hỗ trợ**: liên kết log lỗi thực tế với phản hồi của developer đối tác để sửa trực tiếp tài liệu, named examples hoặc cải tiến thông điệp lỗi Problem Details.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```text
+          Metric quan sát tại Gateway / Service:
+            http_contract_errors_total{endpoint="/v1/payments", status="422", error_code="INVALID_CURRENCY_FORMAT", client_id="partner_abc"}
+          -> Phát hiện 40% request tích hợp mới gửi "vnd" thường thay vì "VND" -> bổ sung example rõ ràng trong spec và cân nhắc chuẩn hóa hướng dẫn/mã lỗi chỉ rõ ISO 4217 uppercase.
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Tránh biến `errorCode` thành thẻ metric có cardinality vô hạn**: chỉ gắn label theo tập hữu hạn (`endpoint_template`, `status`, `errorCode`, `clientId`), tuyệt đối không gắn `orderId`, `userId` hay raw URL path vào Prometheus metric labels.
+          - **Cẩn thận khi "nới lỏng tự động" lỗi `422` ở production**: nếu thấy client gửi sai định dạng, đừng âm thầm đoán và sửa dữ liệu tiền tệ/thời gian trên server mà không có nguyên tắc rõ ràng — hãy cải thiện thông báo lỗi cụ thể chỉ đúng trường sai và tài liệu hóa minh bạch.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý tình huống API đã đạt kiểm tra OpenAPI nhưng một consumer production vẫn gặp lỗi do giả định ngầm về thứ tự dữ liệu như thế nào?"
+        knowledge: "Nhận diện Implicit/Behavioral Contract ngoài phạm vi JSON Schema (như thứ tự mảng mặc định, độ trễ, quy tắc làm tròn hay ngữ nghĩa trạng thái rỗng): trước hết khôi phục hành vi/bảo vệ tương thích cho consumer, bổ sung đặc tả rõ ràng vào hợp đồng và viết contract/regression test khóa chặt giả định hành vi đó."
+        answer: |
+          ### 1. Trả lời trực diện
+          Đây là lỗi phá vỡ **Implicit Behavioral Contract (hợp đồng hành vi ngầm)** — thứ nằm ngoài khả năng kiểm tra cấu trúc của JSON Schema. Tôi xử lý theo thứ tự ưu tiên: **1) Khôi phục ngay hành vi cũ để giải cứu consumer production**, **2) Điều tra vì sao thứ tự thay đổi (ví dụ query thiếu `ORDER BY` hoặc đổi thuật toán sort)**, **3) Chính thức hóa quy tắc thứ tự vào đặc tả hợp đồng (tường minh hoặc qua tham số `sort`)**, và **4) Viết regression/contract test khóa chặt hành vi thứ tự đó**.
+
+          ### 2. Giải thích cơ chế / so sánh rõ ràng
+          JSON Schema chỉ kiểm tra "trường `items` là một `array`", chứ không kiểm tra được mảng đó đang sắp xếp tăng dần theo `createdAt` hay ngẫu nhiên theo vị trí vật lý trong DB:
+          - **Ứng cứu tức thời (Mitigate)**: nếu consumer đang giả định phần tử `[0]` là bản ghi mới nhất (do trước đây DB tình cờ trả theo thứ tự insert, nay nâng cấp DB/chạy song song làm đảo thứ tự), ưu tiên phục hồi thứ tự mặc định cũ hoặc rollback thay đổi gây xáo trộn trước khi bàn tới việc sửa code consumer.
+          - **Chuyển giả định ngầm thành hợp đồng tường minh**:
+            - Nếu thứ tự đó có ý nghĩa nghiệp vụ thực sự: ghi rõ vào `description` của OpenAPI ("Mặc định sắp xếp giảm dần theo `createdAt`, tie-breaker `id`") và đảm bảo tầng truy vấn luôn có mệnh đề `ORDER BY` tường minh (đặt index phù hợp).
+            - Nếu thứ tự không được cam kết đảm bảo: thông báo rõ trong tài liệu "Thứ tự không xác định trừ khi truyền `?sort=...`", đồng thời hướng dẫn consumer chuyển sang dùng `?sort=-createdAt` hoặc tra cứu theo khóa/trạng thái thay vì lấy cứng `items[0]` trong đợt chuyển đổi có kiểm soát.
+          - **Khóa bằng Regression & Contract Test**: thêm test case tạo nhiều bản ghi có thứ tự thời gian/giá trị khác nhau (kể cả trùng timestamp) và assert chính xác thứ tự mảng đầu ra.
+
+          ### 3. Ví dụ minh họa ngắn gọn, cụ thể
+          ```yaml
+          # Đặc tả tường minh trong OpenAPI thay cho kỳ vọng ngầm:
+          paths:
+            /orders/{orderId}/timeline:
+              get:
+                description: >
+                  Trả về lịch sử sự kiện theo thứ tự mới nhất trước (occurredAt DESC, id DESC).
+                  Thứ tự mặc định này được bảo đảm bởi hợp đồng và kiểm thử hồi quy.
+          ```
+
+          ### 4. Lưu ý thực tế / Trade-off / Bẫy phỏng vấn
+          - **Hyrum's Law trong thiết kế API**: bất kỳ hành vi quan sát được nào của API (thứ tự mảng, thời gian phản hồi, thứ tự key JSON, format mặc định) dù không ghi trong tài liệu, nếu đủ người dùng thì cuối cùng cũng sẽ có consumer phụ thuộc vào nó.
+          - **Bẫy phỏng vấn**: đổ lỗi cho consumer "tài liệu không hứa thứ tự nên tự chịu" trong khi hệ thống production của họ đang lỗi — đội cung cấp API phải xử lý phục hồi tương thích trước, rồi mới chuẩn hóa hợp đồng và cùng consumer thoát khỏi sự phụ thuộc nguy hiểm (như lấy `items[0]` không sort).
+        readmeRelated:
+          anchorList: []

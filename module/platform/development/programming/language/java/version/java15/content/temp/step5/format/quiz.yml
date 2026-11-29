@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: 'Text Blocks và các phương thức String mới'
+    questions:
+      - index: 0
+        question: 'Text block hoàn thiện ở Java 15 được biểu diễn bằng kiểu dữ liệu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'String, dùng được với các API xử lý chuỗi Java.'
+            explanation: 'Đúng: Text block (JEP 378, chuẩn hóa ở Java 15) chỉ là một dạng literal mới của lớp java.lang.String tại compile-time, tương thích hoàn toàn với mọi API nhận String.'
+          - id: B
+            answer: 'StringBuilder, hỗ trợ thay đổi trực tiếp nội dung chuỗi.'
+            explanation: 'Sai: StringBuilder là lớp bộ đệm có thể thay đổi nội dung (mutable) tạo qua constructor, không phải kiểu biểu diễn của literal text block.'
+          - id: C
+            answer: 'CharBuffer, lưu ký tự trong vùng nhớ có thể chỉnh sửa.'
+            explanation: 'Sai: CharBuffer thuộc java.nio dùng để đọc/ghi ký tự theo buffer, không phải kiểu dữ liệu của literal text block.'
+          - id: D
+            answer: 'StringBuffer, đồng bộ hóa thao tác chỉnh sửa ký tự.'
+            explanation: 'Sai: StringBuffer là lớp bộ đệm chuỗi đồng bộ hóa (thread-safe mutable), hoàn toàn tách biệt với literal String của text block.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Sau dấu phân cách mở của text block, cú pháp Java yêu cầu điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phải xuống dòng trước khi bắt đầu phần nội dung.'
+            explanation: 'Đúng: Cú pháp Java bắt buộc ngay sau dấu mở """ (có thể kèm khoảng trắng ngang) phải là ký tự xuống dòng trước khi bắt đầu nội dung text block.'
+          - id: B
+            answer: 'Có thể viết ngay văn bản trên cùng dòng với dấu mở.'
+            explanation: 'Sai: Viết nội dung văn bản ngay trên cùng dòng sau """ sẽ gây lỗi biên dịch (illegal text block open delimiter sequence).'
+          - id: C
+            answer: 'Phải ghi dấu phân cách đóng trên cùng dòng với dấu mở.'
+            explanation: 'Sai: Không thể đặt dấu đóng """ trên cùng dòng với dấu mở; dạng một dòng vẫn dùng cặp dấu nháy kép truyền thống "...".'
+          - id: D
+            answer: 'Có thể dùng dấu nháy kép đơn thay cho ba dấu mở.'
+            explanation: 'Sai: Text block bắt buộc mở và đóng bằng ba dấu nháy kép """, còn một dấu nháy kép đơn " dùng cho string literal thông thường.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Quy tắc xử lý thụt lề của text block Java hoạt động như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giữ nguyên mọi khoảng trắng đầu dòng trong mã nguồn.'
+            explanation: 'Sai: Nếu giữ nguyên mọi khoảng trắng đầu dòng, phần thụt lề căn chỉnh theo cấu trúc code Java sẽ bị lọt vào giá trị chuỗi thực tế.'
+          - id: B
+            answer: 'Xóa toàn bộ thụt lề đầu dòng, kể cả phần chủ ý.'
+            explanation: 'Sai: Trình biên dịch chỉ cắt phần tiền tố khoảng trắng chung nhỏ nhất (incidental indentation) chứ không xóa sạch phần thụt lề chủ ý sâu hơn mức chuẩn.'
+          - id: C
+            answer: 'Thay mọi thụt lề bằng ký tự tab trước khi dùng.'
+            explanation: 'Sai: Quy tắc text block không tự động chuyển đổi khoảng trắng sang ký tự tab.'
+          - id: D
+            answer: 'Loại phần thụt lề ngẫu nhiên, giữ phần thụt lề chủ ý.'
+            explanation: 'Đúng: Thuật toán re-indentation của trình biên dịch xác định tiền tố khoảng trắng chung (tính cả dòng chứa dấu đóng """) để loại bỏ phần thụt lề ngẫu nhiên và giữ nguyên thụt lề chủ ý.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Khi mã nguồn text block dùng kết thúc dòng CRLF, giá trị String xử lý xuống dòng thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giữ nguyên CRLF để chuỗi giống từng byte trong tệp nguồn.'
+            explanation: 'Sai: Nếu giữ nguyên CRLF theo tệp nguồn Windows, cùng một mã nguồn biên dịch trên Windows và Linux sẽ cho hai chuỗi có độ dài khác nhau.'
+          - id: B
+            answer: 'Chuẩn hóa dấu xuống dòng trong nội dung về dạng LF.'
+            explanation: 'Đúng: Trước khi xử lý escape, trình biên dịch chuẩn hóa mọi dấu xuống dòng CR hoặc CRLF trong tệp nguồn thành LF (\n) để chuỗi nhất quán trên mọi hệ điều hành.'
+          - id: C
+            answer: 'Xóa dấu xuống dòng để nối các dòng thành một chuỗi.'
+            explanation: 'Sai: Trình biên dịch giữ lại ngắt dòng giữa các dòng nội dung (dưới dạng LF), trừ khi bạn chủ động đặt dấu \ ở cuối dòng.'
+          - id: D
+            answer: 'Thay dấu xuống dòng bằng phân cách hiện hành của hệ điều hành.'
+            explanation: 'Sai: Nếu cần ký tự phân cách dòng theo OS lúc runtime phải dùng System.lineSeparator(), không phải cơ chế chuẩn hóa compile-time của text block.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Khi dấu phân cách đóng của text block nằm trên dòng riêng sau nội dung, điều gì đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trình biên dịch tự bỏ ký tự xuống dòng cuối cùng.'
+            explanation: 'Sai: Trình biên dịch không xóa ký tự xuống dòng trước dấu đóng """; đặt dấu đóng trên dòng riêng tạo ra một dòng kết thúc (trailing newline).'
+          - id: B
+            answer: 'Nội dung chỉ có xuống dòng khi thêm dấu escape thủ công.'
+            explanation: 'Sai: Các ngắt dòng vật lý giữa các dòng bên trong text block tự động trở thành \n mà không cần ghi escape thủ công.'
+          - id: C
+            answer: 'Chuỗi luôn được tự động thêm hai ký tự xuống dòng cuối.'
+            explanation: 'Sai: Chỉ có đúng một ký tự \n ứng với lần xuống dòng trước dòng chứa dấu đóng, không bao giờ tự thêm hai ký tự.'
+          - id: D
+            answer: 'Ký tự xuống dòng trước dấu đóng vẫn thuộc nội dung.'
+            explanation: 'Đúng: Khi dấu đóng """ đứng ở dòng riêng phía dưới, ký tự xuống dòng ngay cuối dòng nội dung trước đó được giữ nguyên thành \n cuối chuỗi (muốn bỏ thì đặt dấu đóng cùng dòng cuối hoặc dùng \).'
+        correctAnswerId: D
+      - index: 5
+        question: 'Escape \s trong text block hữu ích ở trường hợp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giữ dấu cách cuối dòng có nguy cơ bị loại bỏ.'
+            explanation: 'Đúng: Trình biên dịch mặc định cắt bỏ khoảng trắng dư ở cuối mỗi dòng text block; đặt \s ở cuối dòng giữ lại một dấu cách ngay trước nó không bị cắt.'
+          - id: B
+            answer: 'Thay dấu cách cuối dòng bằng một ký tự tab để căn đều.'
+            explanation: 'Sai: Escape \s biểu diễn đúng một ký tự dấu cách ASCII (\u0020), không phải ký tự tab (\t).'
+          - id: C
+            answer: 'Bỏ dấu xuống dòng trước dấu phân cách kết thúc text block.'
+            explanation: 'Sai: Muốn bỏ ký tự xuống dòng trước dấu đóng phải đặt dấu backslash \ (line terminator escape) ở cuối dòng, không phải \s.'
+          - id: D
+            answer: 'Xóa toàn bộ khoảng trắng ở giữa các từ trên một dòng.'
+            explanation: 'Sai: Khoảng trắng nằm giữa các từ trên một dòng vốn được giữ nguyên và \s không xóa khoảng trắng nào cả.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Khi đặt dấu backslash ở cuối dòng text block, hiệu ứng đặc biệt là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giữ cả dấu backslash lẫn dấu xuống dòng trong giá trị.'
+            explanation: 'Sai: Dấu \ đứng ngay cuối dòng là escape sequence đặc biệt của text block bị trình biên dịch tiêu thụ cùng với ký tự xuống dòng theo sau nó.'
+          - id: B
+            answer: 'Tự động xóa toàn bộ phần thụt lề của dòng kế tiếp.'
+            explanation: 'Sai: Dấu \ cuối dòng không thay đổi quy tắc tính thụt lề chung; phần thụt lề của dòng sau vẫn xử lý theo quy tắc bình thường.'
+          - id: C
+            answer: 'Đổi dấu xuống dòng thành hai dấu cách trong giá trị.'
+            explanation: 'Sai: Ký tự \ cuối dòng nối trực tiếp hai dòng mà không tự chèn thêm bất kỳ dấu cách nào (muốn có dấu cách phải gõ rõ trước dấu \).'
+          - id: D
+            answer: 'Nối dòng kế tiếp mà không đưa xuống dòng vào chuỗi.'
+            explanation: 'Đúng: Đặt \ ở cuối dòng trong text block loại bỏ ký tự xuống dòng tại vị trí đó, giúp ngắt dòng cho dễ đọc trong code nhưng giá trị String vẫn liền mạch.'
+        correctAnswerId: D
+      - index: 7
+        question: 'String.stripIndent() giải quyết loại nhu cầu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thay mọi ký tự xuống dòng bằng dấu cách giữa từ.'
+            explanation: 'Sai: stripIndent() không thay thế ký tự xuống dòng bằng dấu cách; nó giữ nguyên cấu trúc nhiều dòng và chỉ xử lý khoảng trắng đầu/cuối dòng.'
+          - id: B
+            answer: 'Chuyển escape kiểu Java thành ký tự điều khiển.'
+            explanation: 'Sai: Chức năng diễn giải escape Java (\n, \t, ...) thuộc về String.translateEscapes(), không phải stripIndent().'
+          - id: C
+            answer: 'Áp dụng tham số định dạng kiểu printf cho chuỗi.'
+            explanation: 'Sai: Áp dụng tham số định dạng kiểu printf là nhiệm vụ của String.formatted(Object...), không liên quan đến stripIndent().'
+          - id: D
+            answer: 'Loại thụt lề ngẫu nhiên khỏi chuỗi nhiều dòng.'
+            explanation: 'Đúng: String.stripIndent() (chuẩn hóa ở Java 15) áp dụng đúng thuật toán loại bỏ thụt lề ngẫu nhiên và khoảng trắng cuối dòng cho chuỗi đọc từ tệp hoặc mạng tại runtime.'
+        correctAnswerId: D
+      - index: 8
+        question: 'String.translateEscapes() có chức năng chính nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Diễn giải các escape Java trong chuỗi văn bản.'
+            explanation: 'Đúng: String.translateEscapes() chuyển đổi các chuỗi escape ký tự của Java như \n, \t, \s, \" trong một String runtime thành ký tự thực tương ứng.'
+          - id: B
+            answer: 'Loại thụt lề ngẫu nhiên cho từng dòng văn bản.'
+            explanation: 'Sai: Loại bỏ thụt lề ngẫu nhiên theo tiền tố chung của nhiều dòng là chức năng của String.stripIndent().'
+          - id: C
+            answer: 'Chuyển Unicode sang dãy byte UTF-8 trong JVM.'
+            explanation: 'Sai: Chuyển đổi ký tự sang mảng byte UTF-8 là việc của String.getBytes(StandardCharsets.UTF_8), không phải translateEscapes().'
+          - id: D
+            answer: 'Áp dụng các giá trị lên placeholder định dạng.'
+            explanation: 'Sai: Thay thế các placeholder định dạng (%s, %d) bằng giá trị truyền vào là chức năng của String.formatted(Object...).'
+        correctAnswerId: A
+      - index: 9
+        question: 'Biểu thức "%s-%d".formatted("A", 3) cho kết quả nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuỗi %s-%d, vì formatted không thực hiện thay thế.'
+            explanation: 'Sai: Phương thức instance formatted(...) thực hiện định dạng chuỗi mẫu tương tự String.format(this, args), không giữ nguyên %s-%d.'
+          - id: B
+            answer: 'Chuỗi A3, vì formatted tự loại ký tự phân cách.'
+            explanation: 'Sai: Dấu gạch ngang - là ký tự văn bản cố định trong chuỗi mẫu nên được giữ nguyên trong kết quả.'
+          - id: C
+            answer: 'Chuỗi A-3, do thay các tham số theo mẫu.'
+            explanation: 'Đúng: "%s-%d".formatted("A", 3) thay %s bằng "A" và %d bằng 3, giữ dấu gạch ngang ở giữa tạo thành "A-3".'
+          - id: D
+            answer: 'Chuỗi A-%d, vì formatted chỉ thay tham số đầu.'
+            explanation: 'Sai: formatted(Object... args) thay thế lần lượt toàn bộ các format specifier tương ứng với danh sách đối số truyền vào.'
+        correctAnswerId: C
+      - index: 10
+        question: 'Khi đưa dữ liệu người dùng vào JSON từ text block, cách làm phù hợp là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Nối trực tiếp chuỗi vì text block tự escape JSON.'
+            explanation: 'Sai: Text block chỉ hiểu escape của ngôn ngữ Java chứ không tự escape dấu nháy kép hay ký tự điều khiển trong dữ liệu người dùng theo chuẩn JSON.'
+          - id: B
+            answer: 'Dùng bộ tuần tự hóa JSON để mã hóa giá trị được chèn.'
+            explanation: 'Đúng: Mọi dữ liệu động (nhất là đầu vào người dùng) phải qua thư viện JSON serializer (như Jackson, Gson) để escape ký tự đặc biệt đúng chuẩn RFC 8259, tránh lỗi cú pháp và JSON injection.'
+          - id: C
+            answer: 'Chỉ gọi stripIndent rồi nối, không cần mã hóa JSON.'
+            explanation: 'Sai: stripIndent() chỉ xử lý thụt lề dòng chứ hoàn toàn không mã hóa dấu ", \ hay xuống dòng bên trong chuỗi JSON.'
+          - id: D
+            answer: 'Đổi mọi dấu nháy kép sang dấu nháy đơn trước khi nối.'
+            explanation: 'Sai: Chuẩn JSON không chấp nhận chuỗi bọc bằng dấu nháy đơn và việc thay thế thủ công vẫn bỏ sót dấu xuống dòng hoặc backslash.'
+        correctAnswerId: B
+      - index: 11
+        question: 'Khi dùng text block viết SQL nhiều dòng có tham số động, cách nào an toàn?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Nối giá trị vào text block vì xuống dòng đã lọc ký tự.'
+            explanation: 'Sai: Ký tự xuống dòng trong text block không có tác dụng lọc hay ngăn chặn SQL injection khi nối trực tiếp chuỗi người dùng vào câu lệnh.'
+          - id: B
+            answer: 'Dùng String.formatted để tự loại nguy cơ SQL injection.'
+            explanation: 'Sai: String.formatted() chỉ ghép chuỗi thuần túy giống String.format(), không thực hiện SQL escaping hay bind tham số an toàn.'
+          - id: C
+            answer: 'Gắn giá trị bằng tham số qua PreparedStatement.'
+            explanation: 'Đúng: Viết khung câu lệnh SQL nhiều dòng sạch sẽ bằng text block có dấu giữ chỗ ? rồi gắn giá trị qua PreparedStatement (hoặc named parameter JDBC) giúp tách biệt mã lệnh SQL và dữ liệu.'
+          - id: D
+            answer: 'Gọi translateEscapes trước khi đưa mọi tham số vào SQL.'
+            explanation: 'Sai: translateEscapes() diễn giải escape Java chứ không bảo vệ trước các ký tự điều khiển SQL như dấu nháy đơn hay chú thích --.'
+        correctAnswerId: C
+      - index: 12
+        question: 'Khi cần chèn một dấu nháy kép đơn trong nội dung text block, nên làm thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Luôn phải escape mọi dấu nháy kép bằng backslash.'
+            explanation: 'Sai: Một ưu điểm lớn của text block là cho phép gõ trực tiếp một hoặc hai dấu nháy kép " liên tiếp mà không cần backslash.'
+          - id: B
+            answer: 'Đổi dấu nháy kép thành dấu nháy đơn tương đương.'
+            explanation: 'Sai: Trong JSON hoặc HTML thuộc tính chuẩn thường bắt buộc dùng dấu nháy kép ", không thể tùy tiện đổi sang nháy đơn.'
+          - id: C
+            answer: 'Viết dấu nháy kép trực tiếp mà không cần escape.'
+            explanation: 'Đúng: Trong text block, dấu nháy kép đơn lẻ " được viết trực tiếp không cần escape (chỉ cần escape \" khi có chuỗi từ ba dấu """ liên tiếp dễ nhầm với dấu đóng).'
+          - id: D
+            answer: 'Đóng text block trước mọi dấu nháy kép ở nội dung.'
+            explanation: 'Sai: Việc đóng mở text block liên tục rồi nối + làm mất mục đích gọn gàng và tính dễ đọc của text block.'
+        correctAnswerId: C
+  - groupID: 2
+    groupName: 'Hidden Classes và Lookup.defineHiddenClass'
+    questions:
+      - index: 0
+        question: 'API nào dùng để định nghĩa hidden class từ bytecode hợp lệ trên JDK hiện đại?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'ClassLoader.loadClass(String) với tên chưa có trên classpath.'
+            explanation: 'Sai: ClassLoader.loadClass(String) dùng để tìm và nạp lớp thông thường có tên nhị phân đã đăng ký với class loader, không tạo hidden class.'
+          - id: B
+            answer: 'Class.forName(String) với tên lớp sinh tạm trong runtime.'
+            explanation: 'Sai: Class.forName(String) chỉ tìm kiếm các lớp thông thường được loader biết tên, không thể định nghĩa hay tra cứu hidden class.'
+          - id: C
+            answer: 'Object.getClass() với một byte[] chứa dữ liệu class file.'
+            explanation: 'Sai: Object.getClass() chỉ trả về metadata Class của đối tượng đang tồn tại, không nhận mảng byte class file.'
+          - id: D
+            answer: 'MethodHandles.Lookup.defineHiddenClass(byte[], boolean, ...).'
+            explanation: 'Đúng: JEP 371 (Java 15) cung cấp MethodHandles.Lookup.defineHiddenClass(byte[] bytes, boolean initialize, ClassOption... options) để định nghĩa hidden class chuẩn trên JDK hiện đại.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Kết quả trả về từ Lookup.defineHiddenClass khi định nghĩa thành công là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một ClassLoader mới chỉ chứa class vừa sinh.'
+            explanation: 'Sai: defineHiddenClass() không tạo ClassLoader mới mà định nghĩa hidden class gắn với defining class loader của Lookup hiện tại (nhưng không đăng ký tên vào từ điển của loader).'
+          - id: B
+            answer: 'Một Method biểu diễn phương thức của class.'
+            explanation: 'Sai: Kết quả trả về không phải java.lang.reflect.Method mà là đối tượng Lookup đại diện cho quyền truy cập của hidden class mới.'
+          - id: C
+            answer: 'Một Lookup liên kết với hidden class vừa tạo.'
+            explanation: 'Đúng: defineHiddenClass() trả về một MethodHandles.Lookup có lookupClass() chính là hidden class vừa tạo, giúp caller truy cập method/constructor qua MethodHandles hoặc gọi lookup.lookupClass().'
+          - id: D
+            answer: 'Một instance của class sau khi gọi constructor.'
+            explanation: 'Sai: Hàm chỉ nạp (và tùy chọn khởi tạo static) class chứ không tự động gọi constructor để tạo instance.'
+        correctAnswerId: C
+      - index: 2
+        question: 'API nào xác định một đối tượng Class có phải hidden class hay không?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Class.isAnonymousClass() cho mọi class được sinh động.'
+            explanation: 'Sai: Class.isAnonymousClass() kiểm tra lớp vô danh trong mã nguồn Java (như new Runnable() {...}), không dành riêng cho hidden class sinh ở JVM level.'
+          - id: B
+            answer: 'Class.isSynthetic() như cờ bắt buộc của hidden class.'
+            explanation: 'Sai: Class.isSynthetic() phản ánh cờ ACC_SYNTHETIC do trình biên dịch gắn lên thành phần phụ trợ thông thường, không xác định tính chất hidden.'
+          - id: C
+            answer: 'Class.isHidden() trên đối tượng Class tương ứng.'
+            explanation: 'Đúng: Java 15 bổ sung phương thức Class.isHidden() trả về true nếu Class<?> đó được tạo dưới dạng hidden class (và false với các lớp thông thường).'
+          - id: D
+            answer: 'Class.getName().isEmpty() để nhận biết class ẩn.'
+            explanation: 'Sai: Class.getName() của hidden class không rỗng mà có dạng tên nhị phân kèm hậu tố địa chỉ/số duy nhất (như pkg.Foo/0x0000...); không dùng chuỗi rỗng để nhận diện.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Vì sao Class.forName không phù hợp để lấy lại hidden class từ tên?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hidden class chỉ có thể tra cứu bằng tên package của nó.'
+            explanation: 'Sai: Không có cơ chế tra cứu hidden class qua tên package bằng Class.forName().'
+          - id: B
+            answer: 'Hidden class luôn dùng tên nhị phân của lookup class.'
+            explanation: 'Sai: Tên của hidden class được JVM tạo dựa trên tên trong class file kèm hậu tố không hợp lệ cho tên nhị phân chuẩn, không dùng trùng tên lookup class.'
+          - id: C
+            answer: 'Hidden class luôn thuộc riêng bootstrap class loader.'
+            explanation: 'Sai: Hidden class thuộc cùng defining class loader với lookup class đã gọi defineHiddenClass(), không tự chuyển sang bootstrap class loader.'
+          - id: D
+            answer: 'Hidden class không tìm được qua tên nhị phân thông thường.'
+            explanation: 'Đúng: Theo thiết kế JEP 371, hidden class không được class loader ghi nhận tên (non-discoverable), nên mọi lệnh Class.forName() hay linkage bằng tên nhị phân từ class khác đều không tìm thấy và ném ClassNotFoundException.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Trường hợp nào phù hợp với hidden classes trong một framework?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Định nghĩa model public để các module khác import trực tiếp.'
+            explanation: 'Sai: Model public dùng chung cần tên nhị phân ổn định để các module khác import và liên kết tĩnh lúc biên dịch.'
+          - id: B
+            answer: 'Thay mọi class nghiệp vụ thành class ẩn để tăng tốc tự động.'
+            explanation: 'Sai: Hidden class không giúp tăng tốc tự động các lớp nghiệp vụ tĩnh mà chỉ phục vụ sinh mã động (dynamic code generation).'
+          - id: C
+            answer: 'Sinh lớp trợ giúp runtime không cần tên công khai ổn định.'
+            explanation: 'Đúng: Hidden classes sinh ra cho framework/JVM (như lambda metafactory, dynamic proxy, bytecode generator) tạo lớp trợ giúp ngắn hạn tại runtime và cho phép GC thu hồi độc lập khi không còn tham chiếu.'
+          - id: D
+            answer: 'Đăng ký class API công khai lâu dài để tra bằng tên.'
+            explanation: 'Sai: Trái ngược hoàn toàn với bản chất không thể tra cứu bằng tên của hidden class.'
+        correctAnswerId: C
+      - index: 5
+        question: 'Tham số boolean initialize của defineHiddenClass có ý nghĩa gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Yêu cầu tạo instance mặc định ngay lập tức nếu true.'
+            explanation: 'Sai: Tham số initialize chỉ quyết định việc chạy khối static initializer (<clinit>), không tạo thực thể đối tượng mới.'
+          - id: B
+            answer: 'Yêu cầu khởi tạo class ngay khi định nghĩa nếu là true.'
+            explanation: 'Đúng: Nếu initialize là true, JVM lập tức thực thi khởi tạo lớp (chạy khối static) trước khi trả Lookup; nếu false, lớp chỉ được nạp và sẽ khởi tạo trễ khi có thao tác truy cập đầu tiên.'
+          - id: C
+            answer: 'Yêu cầu ghi bytecode ra tệp .class nếu đặt true.'
+            explanation: 'Sai: Hidden class tồn tại hoàn toàn trong bộ nhớ JVM và không ghi tệp .class ra đĩa.'
+          - id: D
+            answer: 'Yêu cầu đăng ký tên nhị phân với loader nếu true.'
+            explanation: 'Sai: Hidden class không bao giờ đăng ký tên vào bảng lớp của class loader dù initialize là true hay false.'
+        correctAnswerId: B
+      - index: 6
+        question: 'ClassOption.NESTMATE liên quan đến khả năng nào của hidden class?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự kế thừa các interface mà lookup class đã cài đặt.'
+            explanation: 'Sai: ClassOption.NESTMATE không tự động sao chép hay kế thừa danh sách interface của lookup class.'
+          - id: B
+            answer: 'Công khai tên nhị phân cho tất cả các class loader.'
+            explanation: 'Sai: Hidden class vẫn không công khai tên nhị phân dù có bật NESTMATE hay không.'
+          - id: C
+            answer: 'Bỏ mọi kiểm tra truy cập thành viên Java lúc runtime.'
+            explanation: 'Sai: Cơ chế nestmate vẫn tuân thủ đầy đủ kiểm tra truy cập của JVM (chỉ cho phép chia sẻ thành viên private giữa các lớp trong cùng một nest).'
+          - id: D
+            answer: 'Tham gia cùng nest với lookup class theo quy tắc nestmate.'
+            explanation: 'Đúng: Tùy chọn ClassOption.NESTMATE đưa hidden class vào cùng nest với lookup class, cho phép cả hai truy cập trực tiếp các thành viên private của nhau một cách hợp pháp.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Vì sao quyền của Lookup quan trọng khi gọi defineHiddenClass?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bytecode đầu vào luôn được cấp toàn quyền truy cập Java.'
+            explanation: 'Sai: Bytecode nạp qua defineHiddenClass() không được cấp toàn quyền; nó chịu ràng buộc chặt chẽ bởi gói và đặc quyền của đối tượng Lookup.'
+          - id: B
+            answer: 'Tên class bất kỳ đủ để định nghĩa trong mọi package.'
+            explanation: 'Sai: Tên class bên trong byte[] phải cùng package với lookupClass và Lookup phải có quyền FULL_PRIVILEGE_ACCESS (nếu không sẽ ném IllegalArgumentException hoặc IllegalAccessException).'
+          - id: C
+            answer: 'Quyền chỉ được xác minh lúc instance sang thread khác.'
+            explanation: 'Sai: Kiểm tra quyền của Lookup và ràng buộc package diễn ra ngay tại thời điểm gọi defineHiddenClass().'
+          - id: D
+            answer: 'Ràng buộc package và ngữ cảnh truy cập khi định nghĩa.'
+            explanation: 'Đúng: Lookup xác định defining class loader, package bắt buộc của hidden class, nest host (nếu dùng NESTMATE) và kiểm tra caller thực sự có đủ quyền tạo lớp trong ngữ cảnh đó.'
+        correctAnswerId: D
+      - index: 8
+        question: 'byte[] truyền cho defineHiddenClass phải chứa nội dung nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Các byte class file hợp lệ theo đặc tả JVM.'
+            explanation: 'Đúng: Mảng byte[] đầu vào phải là bytecode class file hoàn chỉnh hợp lệ theo JVM Specification (bắt đầu bằng magic 0xCAFEBABE, cùng package với lookup class).'
+          - id: B
+            answer: 'Văn bản mã nguồn Java được mã hóa thành UTF-8.'
+            explanation: 'Sai: defineHiddenClass() là API ở tầng bytecode JVM, không tích hợp trình biên dịch javac để biên dịch chuỗi mã nguồn Java.'
+          - id: C
+            answer: 'Dãy ký tự là tên class muốn tải bằng reflection.'
+            explanation: 'Sai: Tham số đầu vào không phải tên lớp dạng chuỗi mà là nội dung nhị phân của file .class.'
+          - id: D
+            answer: 'Dữ liệu serialize của một đối tượng có sẵn.'
+            explanation: 'Sai: Dữ liệu ObjectInputStream serialized chứa trạng thái đối tượng, không phải định nghĩa class file JVM.'
+        correctAnswerId: A
+      - index: 9
+        question: 'Giới hạn nào cần nhớ khi muốn tham chiếu hidden class ở mã nguồn khác?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không thể dùng tên nhị phân thông thường để liên kết đến nó.'
+            explanation: 'Đúng: Vì không có tên nhị phân khả dụng cho symbolic reference, mã nguồn khác không thể gọi trực tiếp tên lớp mà phải tương tác gián tiếp thông qua interface/superclass hoặc MethodHandle/Reflection trên Class<?> trả về.'
+          - id: B
+            answer: 'Có thể import trực tiếp như với bất kỳ lớp public nào.'
+            explanation: 'Sai: Lớp ẩn không tồn tại trên classpath lúc biên dịch và không thể import bằng từ khóa import.'
+          - id: C
+            answer: 'Có thể gọi Class.forName để phục hồi tên của nó.'
+            explanation: 'Sai: Class.forName() không thể tìm thấy hidden class kể cả khi lấy được chuỗi từ getName().'
+          - id: D
+            answer: 'Có thể ghi tên class ẩn trong source và compile.'
+            explanation: 'Sai: Trình biên dịch không cho phép định danh chứa ký tự đặc biệt của tên hidden class và lớp này chỉ tồn tại lúc runtime.'
+        correctAnswerId: A
+      - index: 10
+        question: 'ClassOption.STRONG tác động tới vòng đời hidden class như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giữ class tồn tại vĩnh viễn kể cả sau khi JVM dừng.'
+            explanation: 'Sai: Không có class nào tồn tại sau khi tiến trình JVM đã dừng.'
+          - id: B
+            answer: 'Gắn vòng đời class mạnh hơn với defining class loader.'
+            explanation: 'Đúng: Mặc định (không có STRONG), hidden class có liên kết yếu với defining class loader nên được phép unload ngay khi không còn tham chiếu; ClassOption.STRONG gắn chặt vòng đời class với loader để chỉ unload khi chính loader bị GC.'
+          - id: C
+            answer: 'Giữ mọi instance sống bằng một static field tự tạo.'
+            explanation: 'Sai: STRONG gắn mối quan hệ giữa Class metadata và ClassLoader, không tự sinh static field giữ các instance.'
+          - id: D
+            answer: 'Tự thêm final vào toàn bộ các trường của class.'
+            explanation: 'Sai: ClassOption.STRONG không thay đổi modifier final của các trường trong bytecode.'
+        correctAnswerId: B
+      - index: 11
+        question: 'Về bảo mật, nhận định nào đúng khi dùng hidden class?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Class ẩn tự được cấp mọi quyền trong JVM khi tạo thành công.'
+            explanation: 'Sai: Hidden class vẫn chịu sự kiểm soát đóng gói của hệ thống module (JPMS) và quy tắc truy cập JVM giống các lớp khác trong cùng loader/package.'
+          - id: B
+            answer: 'Ẩn tên không thay thế các kiểm tra quyền truy cập dữ liệu.'
+            explanation: 'Đúng: Việc không tra cứu được bằng Class.forName() chỉ ngăn liên kết theo tên, không phải rào chắn bảo mật thay thế đóng gói module, kiểm tra Lookup hay xác thực dữ liệu.'
+          - id: C
+            answer: 'Bytecode class ẩn không thể bị quan sát bởi công cụ JVM.'
+            explanation: 'Sai: Các công cụ chuẩn của JVM (như JFR, JVM TI, heap dump, debugger) vẫn có thể quan sát hidden class và bytecode của nó.'
+          - id: D
+            answer: 'Reflection không thể truy cập bất kỳ thành viên nào của class.'
+            explanation: 'Sai: Nếu nắm giữ tham chiếu Class<?> của hidden class, Reflection vẫn có thể truy cập các thành viên public (hoặc theo quy tắc mở module/setAccessible thông thường).'
+        correctAnswerId: B
+  - groupID: 3
+    groupName: 'Chữ ký số EdDSA (Ed25519 và Ed448)'
+    questions:
+      - index: 0
+        question: 'Để sử dụng chữ ký Ed25519 bằng JCA, nên gọi API nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cipher.getInstance("Ed25519") để mã hóa và giải mã.'
+            explanation: 'Sai: Cipher dùng cho mã hóa/giải mã (encryption/decryption), còn Ed25519 là thuật toán chữ ký số thuần túy (JEP 339, Java 15).'
+          - id: B
+            answer: 'MessageDigest.getInstance("Ed25519") để tạo chữ ký.'
+            explanation: 'Sai: MessageDigest chỉ tính hàm băm không khóa (như SHA-256), không tạo hoặc xác minh chữ ký số.'
+          - id: C
+            answer: 'Mac.getInstance("Ed25519") để tạo chữ ký đối xứng.'
+            explanation: 'Sai: Mac tạo mã xác thực thông điệp đối xứng dùng chung khóa bí mật (như HmacSHA256), khác với chữ ký bất đối xứng Ed25519.'
+          - id: D
+            answer: 'Signature.getInstance("Ed25519") để ký hoặc xác minh.'
+            explanation: 'Đúng: Trong Java Cryptography Architecture (JCA) từ JDK 15, dùng Signature.getInstance("Ed25519") (hoặc "Ed448", "EdDSA") để ký và xác minh chữ ký số.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Để sinh cặp khóa Ed25519 chuẩn trong JCA, lời gọi nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'KeyPairGenerator.getInstance("Ed25519").generateKeyPair().'
+            explanation: 'Đúng: Ed25519 là thuật toán khóa bất đối xứng nên sử dụng KeyPairGenerator.getInstance("Ed25519").generateKeyPair() để tạo cặp PublicKey và PrivateKey (EdECPublicKey/EdECPrivateKey).'
+          - id: B
+            answer: 'KeyGenerator.getInstance("Ed25519").generateKey().'
+            explanation: 'Sai: KeyGenerator dùng để sinh SecretKey cho thuật toán đối xứng (như AES, HmacSHA256), không sinh cặp khóa công khai/riêng.'
+          - id: C
+            answer: 'SecretKeyFactory.getInstance("Ed25519").generateSecret().'
+            explanation: 'Sai: SecretKeyFactory dùng cho dẫn xuất hoặc chuyển đổi khóa đối xứng, không áp dụng cho Ed25519.'
+          - id: D
+            answer: 'MessageDigest.getInstance("Ed25519").digest().'
+            explanation: 'Sai: MessageDigest.digest() tạo mảng byte băm dữ liệu chứ không sinh cặp khóa mật mã.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Trong quy trình ký Ed25519, initSign phải nhận loại khóa nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khóa riêng tương ứng với danh tính bên tạo chữ ký.'
+            explanation: 'Đúng: Phía tạo chữ ký dùng Signature.initSign(privateKey) với khóa riêng (PrivateKey) để chứng minh thông điệp được ký bởi chủ sở hữu khóa đó.'
+          - id: B
+            answer: 'Khóa công khai tương ứng với danh tính bên tạo chữ ký.'
+            explanation: 'Sai: Khóa công khai dùng ở bước xác minh (initVerify), không thể dùng để tạo chữ ký số hợp lệ (sẽ ném InvalidKeyException nếu truyền cho initSign).'
+          - id: C
+            answer: 'Khóa bí mật dùng chung giữa hai bên tham gia xác minh.'
+            explanation: 'Sai: Ed25519 là mật mã khóa công khai (bất đối xứng), không dùng khóa bí mật dùng chung.'
+          - id: D
+            answer: 'Chứng thư X.509 thay thế hoàn toàn khóa riêng bên ký.'
+            explanation: 'Sai: Chứng thư X.509 chỉ chứa khóa công khai và thông tin định danh, không chứa khóa riêng để ký.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Trong quy trình xác minh Ed25519, initVerify dùng loại khóa nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khóa riêng tương ứng với khóa công khai bên gửi.'
+            explanation: 'Sai: Bên xác minh không được phép sở hữu khóa riêng của bên gửi và initVerify() chỉ chấp nhận PublicKey hoặc Certificate.'
+          - id: B
+            answer: 'Chuỗi băm thông điệp thay thế toàn bộ khóa xác minh.'
+            explanation: 'Sai: Chữ ký số cần khóa công khai để kiểm tra tính xác thực nguồn gốc; bản thân thông điệp hoặc giá trị băm chỉ là dữ liệu đưa vào update().'
+          - id: C
+            answer: 'Khóa công khai tương ứng với khóa riêng đã ký.'
+            explanation: 'Đúng: Bên kiểm tra truyền khóa công khai (PublicKey) khớp với khóa riêng đã ký vào Signature.initVerify(publicKey) trước khi gọi verify(signatureBytes).'
+          - id: D
+            answer: 'Cặp khóa mới sinh cùng thuật toán ngay trước verify.'
+            explanation: 'Sai: Sinh cặp khóa mới sẽ tạo ra một khóa công khai hoàn toàn khác, chắc chắn khiến verify() trả về false.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Khi gọi Signature.update để ký và xác minh, điều kiện dữ liệu quan trọng nhất là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hai bên chỉ cần cùng ký tự trước khi chọn mã hóa khác nhau.'
+            explanation: 'Sai: Nếu hai bên mã hóa cùng một chuỗi ký tự bằng charset khác nhau (ví dụ UTF-8 vs UTF-16LE), dãy byte truyền vào update() sẽ khác nhau và xác minh thất bại.'
+          - id: B
+            answer: 'Hai bên chỉ cần cùng độ dài byte, không cần nội dung.'
+            explanation: 'Sai: Chữ ký số EdDSA bảo vệ nội dung từng bit của dữ liệu; chỉ cần khác một bit dù cùng độ dài byte thì verify() sẽ trả false.'
+          - id: C
+            answer: 'Hai bên phải dùng đúng cùng chuỗi byte thông điệp.'
+            explanation: 'Đúng: API Signature làm việc trên luồng byte thô; bên ký và bên xác minh bắt buộc phải nạp chính xác cùng dãy byte (cùng encoding, cùng thứ tự canonical) vào update().'
+          - id: D
+            answer: 'Hai bên chỉ cần cùng tên file chứa thông điệp.'
+            explanation: 'Sai: Tên tệp không tự động tham gia tính toán chữ ký trừ khi ứng dụng chủ động đưa vào payload byte.'
+        correctAnswerId: C
+      - index: 5
+        question: 'EdDSA hỗ trợ mục tiêu bảo mật nào trong ứng dụng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mã hóa nội dung để chỉ bên giữ khóa riêng đọc được.'
+            explanation: 'Sai: EdDSA là thuật toán chữ ký số (digital signature), không cung cấp tính năng bảo mật/mã hóa nội dung thông điệp.'
+          - id: B
+            answer: 'Thiết lập phiên TLS mà không phải kiểm tra chứng thư.'
+            explanation: 'Sai: Trong TLS, chữ ký EdDSA dùng để xác thực chứng thư và bắt tay chứ không bỏ qua bước kiểm tra chứng thư.'
+          - id: C
+            answer: 'Dẫn xuất khóa đối xứng từ một chuỗi mật khẩu.'
+            explanation: 'Sai: Dẫn xuất khóa từ mật khẩu là vai trò của các thuật toán KDF như PBKDF2 hay Argon2.'
+          - id: D
+            answer: 'Xác minh tính toàn vẹn và nguồn ký qua chữ ký số.'
+            explanation: 'Đúng: EdDSA (JEP 339) bảo đảm tính toàn vẹn (dữ liệu không bị sửa đổi) và tính xác thực nguồn ký (chỉ bên giữ private key mới tạo được chữ ký khớp với public key).'
+        correctAnswerId: D
+      - index: 6
+        question: 'Ed25519 và Ed448 nên được phân biệt theo cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hai phương thức nén văn bản trước khi ký thông điệp.'
+            explanation: 'Sai: Cả hai đều là thuật toán chữ ký mật mã học, hoàn toàn không liên quan đến nén dữ liệu.'
+          - id: B
+            answer: 'Hai chế độ AES dùng một khóa đối xứng có cùng độ dài.'
+            explanation: 'Sai: AES là mã hóa khối đối xứng; Ed25519 và Ed448 thuộc họ Edwards-curve Digital Signature Algorithm (EdDSA).'
+          - id: C
+            answer: 'Hai biến thể chữ ký EdDSA với đường cong khác nhau.'
+            explanation: 'Đúng: Ed25519 (dựa trên đường cong Edwards25519, mức bảo mật ~128-bit, chữ ký 64 byte, rất nhanh) và Ed448 (đường cong Edwards448, mức bảo mật ~224-bit, chữ ký 114 byte) là hai biến thể chuẩn RFC 8032 được JDK hỗ trợ.'
+          - id: D
+            answer: 'Hai định dạng JSON đóng gói kết quả chữ ký số.'
+            explanation: 'Sai: Đóng gói JSON (như JWS/JWT) là định dạng vỏ bọc bên ngoài, không phải định nghĩa của Ed25519 và Ed448.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Cặp KeySpec chuẩn nào thường dùng khi đọc khóa Ed25519 đã mã hóa?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'X509EncodedKeySpec cho khóa riêng và PKCS8EncodedKeySpec cho khóa công khai.'
+            explanation: 'Sai: Bị đảo ngược hai chuẩn KeySpec; X.509 SubjectPublicKeyInfo dành cho PublicKey còn PKCS#8 dành cho PrivateKey.'
+          - id: B
+            answer: 'SecretKeySpec cho khóa riêng và IvParameterSpec cho khóa công khai.'
+            explanation: 'Sai: SecretKeySpec và IvParameterSpec dùng cho mật mã đối xứng (như AES-CBC/GCM).'
+          - id: C
+            answer: 'PKCS8EncodedKeySpec cho khóa riêng, X509EncodedKeySpec cho khóa công khai.'
+            explanation: 'Đúng: Theo chuẩn JCA với KeyFactory.getInstance("Ed25519"), PKCS8EncodedKeySpec giải mã khóa riêng (generatePrivate) và X509EncodedKeySpec giải mã khóa công khai (generatePublic).'
+          - id: D
+            answer: 'PBEKeySpec cho khóa riêng và GCMParameterSpec cho khóa công khai.'
+            explanation: 'Sai: PBEKeySpec dùng cho mã hóa dựa trên mật khẩu và GCMParameterSpec dùng cho chế độ AES-GCM.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Khi nội dung byte đã ký Ed25519 bị thay đổi, xác minh bằng chữ ký cũ ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không hợp lệ với thông điệp mới khi chữ ký không được tạo lại.'
+            explanation: 'Đúng: Ed25519 băm và ký gắn chặt với toàn bộ nội dung thông điệp; bất kỳ thay đổi nào trên byte thông điệp mà không ký lại bằng khóa riêng đều làm Signature.verify() trả về false.'
+          - id: B
+            answer: 'Vẫn đúng vì chữ ký chỉ phụ thuộc vào khóa công khai đã phát hành.'
+            explanation: 'Sai: Chữ ký số phụ thuộc toán học vào cả khóa riêng lẫn chính nội dung thông điệp.'
+          - id: C
+            answer: 'Vẫn đúng miễn hai thông điệp có cùng độ dài tính bằng byte.'
+            explanation: 'Sai: Thuật toán không chỉ kiểm tra độ dài mà kiểm tra toàn bộ từng byte của thông điệp.'
+          - id: D
+            answer: 'Vẫn đúng miễn hai bên đều khai báo thuật toán là Ed25519.'
+            explanation: 'Sai: Khớp tên thuật toán chỉ giúp khởi tạo đúng thực thể Signature, không làm thông điệp bị sửa đổi vượt qua bước verify().'
+        correctAnswerId: A
+  - groupID: 4
+    groupName: 'Mạng UDP với DatagramSocket và DatagramChannel'
+    questions:
+      - index: 0
+        question: 'API nào vẫn phù hợp để ứng dụng Java gửi và nhận gói UDP?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Socket và InputStream để bảo toàn từng datagram riêng.'
+            explanation: 'Sai: java.net.Socket và InputStream dùng cho giao thức TCP hướng kết nối (luồng byte), không bảo toàn ranh giới từng datagram UDP.'
+          - id: B
+            answer: 'ServerSocket cùng OutputStream để tạo gói UDP.'
+            explanation: 'Sai: ServerSocket lắng nghe kết nối TCP đến, không xử lý gói UDP.'
+          - id: C
+            answer: 'SSLSocket cùng Reader để nhận các gói UDP mã hóa.'
+            explanation: 'Sai: SSLSocket hoạt động trên nền kết nối TCP có TLS, không dùng để nhận gói UDP thuần.'
+          - id: D
+            answer: 'DatagramSocket cùng DatagramPacket để xử lý datagram.'
+            explanation: 'Đúng: Trên JDK hiện đại (sau khi JEP 373 ở Java 15 tái triển khai DatagramSocket/MulticastSocket sạch sẽ và tương thích Virtual Threads sau này), DatagramSocket + DatagramPacket (blocking) và DatagramChannel (NIO) là các API chuẩn cho UDP.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Giả định nào an toàn khi ứng dụng cần bảo đảm độ tin cậy qua UDP?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ứng dụng tự xử lý khả năng mất gói và đảo thứ tự.'
+            explanation: 'Đúng: UDP chỉ cung cấp cơ chế gửi tốt nhất (best-effort) không kết nối; nếu cần tin cậy, ứng dụng bắt buộc tự cài đặt số thứ tự (sequence number), ACK, timeout/retransmission hoặc chuyển sang TCP/QUIC.'
+          - id: B
+            answer: 'UDP tự giao đúng một lần theo thứ tự đã gửi.'
+            explanation: 'Sai: UDP không đánh số gói ở tầng vận chuyển nên gói có thể bị rơi, nhân đôi hoặc đến sai thứ tự.'
+          - id: C
+            answer: 'UDP tự retry mọi gói không có xác nhận thành công.'
+            explanation: 'Sai: UDP không có cơ chế xác nhận ACK hay tự gửi lại gói tin mất.'
+          - id: D
+            answer: 'UDP bảo đảm gói đến nếu DatagramSocket chưa đóng.'
+            explanation: 'Sai: Trạng thái mở của DatagramSocket cục bộ không ngăn được bộ định tuyến trung gian đánh rơi gói tin trên mạng.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Khi gửi qua DatagramSocket, DatagramPacket cần thêm thông tin nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Địa chỉ và cổng đích để định tuyến gói UDP.'
+            explanation: 'Đúng: Vì UDP là giao thức phi kết nối (trừ khi đã gọi connect() cố định đích trước đó), DatagramPacket dùng để send() phải gắn rõ InetAddress và port đích (hoặc SocketAddress).'
+          - id: B
+            answer: 'IP nguồn bắt buộc được ứng dụng tạo chữ ký trước.'
+            explanation: 'Sai: IP nguồn do hệ điều hành gán theo giao diện mạng và gói UDP không yêu cầu chữ ký của ứng dụng.'
+          - id: C
+            answer: 'Tên DNS của từng router trên đường tới đích.'
+            explanation: 'Sai: Ứng dụng chỉ chỉ định địa chỉ đích cuối; việc định tuyến qua các router do tầng mạng IP đảm nhận.'
+          - id: D
+            answer: 'Chứng thư TLS gắn riêng theo mỗi datagram được gửi.'
+            explanation: 'Sai: Chứng thư TLS không tự động gắn vào DatagramPacket của UDP thuần.'
+        correctAnswerId: A
+      - index: 3
+        question: 'setSoTimeout trên DatagramSocket tác động ra sao nếu receive chờ quá lâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'receive trả null và socket tự đóng sau khi hết hạn chờ.'
+            explanation: 'Sai: Khi hết timeout, receive() ném ngoại lệ chứ không trả về null và cũng không tự đóng socket.'
+          - id: B
+            answer: 'receive ném SocketTimeoutException, socket vẫn sử dụng được.'
+            explanation: 'Đúng: setSoTimeout(ms) giới hạn thời gian chặn của receive(); nếu hết hạn mà chưa có datagram, receive() ném SocketTimeoutException trong khi DatagramSocket vẫn mở để tiếp tục nhận hoặc đóng chủ động.'
+          - id: C
+            answer: 'receive trả packet rỗng và tự tăng thời hạn chờ.'
+            explanation: 'Sai: Không có cơ chế trả packet rỗng hay tự động nhân đôi thời hạn timeout.'
+          - id: D
+            answer: 'receive chuyển sang TCP để tiếp tục đợi dữ liệu.'
+            explanation: 'Sai: DatagramSocket không bao giờ tự chuyển giao thức từ UDP sang TCP.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Khi cần đăng ký kênh UDP với Selector qua Java NIO, API nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'DatagramChannel ở chế độ nonblocking làm việc với Selector.'
+            explanation: 'Đúng: java.nio.channels.DatagramChannel hỗ trợ configureBlocking(false) và triển khai SelectableChannel để đăng ký OP_READ/OP_WRITE với NIO Selector.'
+          - id: B
+            answer: 'ServerSocketChannel dùng để đọc từng gói UDP trong selector.'
+            explanation: 'Sai: ServerSocketChannel là kênh NIO dành cho máy chủ TCP.'
+          - id: C
+            answer: 'AsynchronousSocketChannel dùng làm kênh UDP có packet.'
+            explanation: 'Sai: AsynchronousSocketChannel dùng cho kết nối TCP bất đồng bộ và không hỗ trợ đăng ký Selector truyền thống.'
+          - id: D
+            answer: 'FileChannel đăng ký sự kiện đọc datagram từ mạng.'
+            explanation: 'Sai: FileChannel thao tác với tệp tin trên đĩa và không phải SelectableChannel nên không đăng ký được vào Selector.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Khác biệt về ranh giới dữ liệu giữa UDP và TCP là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'UDP là luồng byte, TCP giữ ranh giới thông điệp.'
+            explanation: 'Sai: Đây là mô tả bị đảo ngược hoàn toàn giữa UDP và TCP.'
+          - id: B
+            answer: 'Cả UDP lẫn TCP tự giữ thông điệp ứng dụng nguyên vẹn.'
+            explanation: 'Sai: TCP là luồng byte liên tục (byte stream), bên nhận có thể đọc một lần được nửa thông điệp hoặc gộp hai lần gửi vào một lần đọc nếu ứng dụng không tự đóng khung (framing).'
+          - id: C
+            answer: 'UDP giữ ranh giới datagram, TCP cung cấp luồng byte.'
+            explanation: 'Đúng: Mỗi lần nhận UDP thành công đọc trọn một datagram độc lập (giữ ranh giới thông điệp), trong khi TCP cung cấp luồng byte không có ranh giới thông điệp tự nhiên.'
+          - id: D
+            answer: 'Cả UDP lẫn TCP đều nhận packet có kích thước cố định.'
+            explanation: 'Sai: Kích thước từng datagram UDP có thể thay đổi linh hoạt theo gói gửi (trong giới hạn cho phép), còn TCP là luồng byte.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Lý do nào khiến cần hạn chế datagram UDP quá lớn trong thực tế?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'DatagramSocket tự chia thông điệp thành nhiều gói có ack.'
+            explanation: 'Sai: DatagramSocket không tự chia một thông điệp quá lớn thành nhiều gói có ACK ở tầng ứng dụng.'
+          - id: B
+            answer: 'Phân mảnh IP có thể làm tăng xác suất mất cả datagram.'
+            explanation: 'Đúng: Nếu datagram vượt quá Path MTU (~1200-1472 byte payload trên Internet/Ethernet), tầng IP phải phân mảnh thành nhiều fragment; chỉ cần rớt 1 mảnh là toàn bộ datagram bị loại bỏ ở máy nhận.'
+          - id: C
+            answer: 'UDP tự sửa mọi mảnh gói bị mất trước khi giao ứng dụng.'
+            explanation: 'Sai: Giao thức UDP không có cơ chế khôi phục mảnh gói tin bị mất.'
+          - id: D
+            answer: 'Bên nhận luôn thu đủ datagram dù MTU đường truyền thấp.'
+            explanation: 'Sai: MTU thấp khiến gói tin lớn bị phân mảnh hoặc bị drop (nếu đặt cờ DF), làm giảm mạnh tỷ lệ nhận thành công.'
+        correctAnswerId: B
+  - groupID: 5
+    groupName: 'ZGC, Shenandoah và quan sát thu gom rác hiện đại'
+    questions:
+      - index: 0
+        question: 'Khi cân nhắc ZGC trên JDK hiện đại, mục tiêu chính thường là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tăng thời gian dừng ứng dụng để tối ưu nén heap.'
+            explanation: 'Sai: Mục tiêu của ZGC (chính thức production-ready ở Java 15 qua JEP 377) là giữ pause time cực ngắn, không phải kéo dài thời gian dừng.'
+          - id: B
+            answer: 'Giảm thời gian tạm dừng GC trong tải nhạy độ trễ.'
+            explanation: 'Đúng: ZGC thực hiện gần như toàn bộ công việc đánh dấu và di chuyển/nén đối tượng đồng thời (concurrently) với luồng ứng dụng, giữ stop-the-world pause ở mức dưới mili-giây (hoặc vài trăm micro-giây) ngay cả trên heap lớn.'
+          - id: C
+            answer: 'Thay toàn bộ cấp phát heap bằng cấp phát trên stack.'
+            explanation: 'Sai: ZGC là bộ thu gom rác cho vùng heap JVM (dù JIT có escape analysis tối ưu một phần), không thay thế toàn bộ cấp phát heap.'
+          - id: D
+            answer: 'Chỉ chạy GC sau khi ứng dụng gọi trực tiếp System.gc.'
+            explanation: 'Sai: ZGC tự động kích hoạt chu kỳ thu gom dựa trên ngưỡng cấp phát và áp lực bộ nhớ, không đợi System.gc().'
+        correctAnswerId: B
+      - index: 1
+        question: 'Với Shenandoah GC trên bản JDK có hỗ trợ, đặc điểm nào đáng quan tâm?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mọi chu kỳ đều dừng toàn bộ ứng dụng trong suốt GC.'
+            explanation: 'Sai: Shenandoah (chính thức production ở Java 15 qua JEP 379) không dừng toàn bộ ứng dụng suốt chu kỳ mà chỉ có các điểm đồng bộ root pause rất ngắn.'
+          - id: B
+            answer: 'Chỉ quản lý các đối tượng trong vùng bộ nhớ native.'
+            explanation: 'Sai: Shenandoah quản lý bộ nhớ đối tượng trên heap JVM giống các garbage collector khác.'
+          - id: C
+            answer: 'Nhiều công việc GC chạy đồng thời nhằm giảm pause.'
+            explanation: 'Đúng: Shenandoah thực hiện concurrent marking và đặc biệt là concurrent evacuation (di chuyển nén vùng nhớ song song với luồng ứng dụng nhờ load-reference barriers) nhằm giữ pause ngắn độc lập kích thước heap.'
+          - id: D
+            answer: 'Chỉ quét vùng young generation mà không xử lý vùng old.'
+            explanation: 'Sai: Shenandoah thu gom toàn bộ các vùng (regions) trên heap (và ở các bản mới còn hỗ trợ chế độ generational), không bỏ qua vùng đối tượng sống lâu.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Để quan sát hoạt động GC của JVM hiện đại, cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng javac -Xlog:gc* để xem pause trong runtime.'
+            explanation: 'Sai: javac là trình biên dịch mã nguồn sang bytecode; cờ -Xlog:gc* là tùy chọn runtime của lệnh java, không phải của javac.'
+          - id: B
+            answer: 'Dùng unified logging như -Xlog:gc* để lấy log GC.'
+            explanation: 'Đúng: Từ JDK 9+ đến nay, hệ thống Unified JVM Logging với cờ java -Xlog:gc* (hoặc xuất ra file -Xlog:gc*:file=gc.log:time,uptime,level,tags) là cách chuẩn và hiện đại để theo dõi các pha và pause của GC (thay cho các cờ cũ đã bị loại bỏ).'
+          - id: C
+            answer: 'Dùng javap -Xlog:gc* để đo thời gian chạy GC.'
+            explanation: 'Sai: javap là công cụ phân rã bytecode (disassembler), không chạy ứng dụng để đo GC.'
+          - id: D
+            answer: 'Dùng javadoc -Xlog:gc* để ghi các lần cấp phát.'
+            explanation: 'Sai: javadoc chỉ tạo tài liệu HTML từ chú thích mã nguồn.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Khi so sánh ZGC hoặc Shenandoah với collector khác, bộ chỉ số nào hữu ích nhất?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ thời gian khởi động JVM, bỏ qua các pause.'
+            explanation: 'Sai: Chỉ nhìn startup time sẽ bỏ qua toàn bộ hành vi ổn định của ứng dụng về độ trễ và thông lượng khi tải thực.'
+          - id: B
+            answer: 'Pause tail latency, throughput, CPU và mức dùng bộ nhớ.'
+            explanation: 'Đúng: Khi chọn giữa ZGC, Shenandoah hay G1/Parallel, cần đánh giá toàn diện độ trễ đuôi (p99/p99.9 pause & latency), throughput tổng thể, chi phí CPU cho concurrent GC threads và footprint RAM dư (headroom).'
+          - id: C
+            answer: 'Chỉ kích thước JAR, không đo allocation trên heap.'
+            explanation: 'Sai: Kích thước file JAR không phản ánh hiệu năng thu gom rác trên heap.'
+          - id: D
+            answer: 'Chỉ số class đã load, không xét tốc độ xử lý.'
+            explanation: 'Sai: Số class đã nạp không cho biết chi phí pause hay throughput của garbage collector.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Ứng dụng Java tạo quá nhiều object tạm; nên khảo sát chỉ số nào trước khi chỉnh GC?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kích thước text block lớn nhất trong mã nguồn.'
+            explanation: 'Sai: Kích thước literal text block là hằng số tĩnh trong constant pool, không phải nguyên nhân sinh rác liên tục lúc chạy.'
+          - id: B
+            answer: 'Thời gian ký Ed25519 thay cho lượng phân bổ.'
+            explanation: 'Sai: Thời gian ký Ed25519 đo hiệu năng mật mã, không đo mức độ cấp phát đối tượng trên heap.'
+          - id: C
+            answer: 'Số phương thức String.formatted được khai báo.'
+            explanation: 'Sai: Số phương thức được khai báo không phản ánh tần suất cấp phát object tạm tại runtime.'
+          - id: D
+            answer: 'Allocation rate và các vị trí cấp phát nổi bật.'
+            explanation: 'Đúng: Trước khi tinh chỉnh cờ GC, phải đo allocation rate (MB/s) và xác định hotspot cấp phát qua JFR (Java Flight Recorder) hoặc async-profiler để giảm tạo rác thừa từ gốc mã nguồn.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Với bản JDK hỗ trợ ZGC, tùy chọn nào chọn bộ thu gom đó?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '-XX:+UseG1GC là tùy chọn bật ZGC trong JVM.'
+            explanation: 'Sai: -XX:+UseG1GC bật bộ thu gom G1 (mặc định trên server JVM hiện đại), không phải ZGC.'
+          - id: B
+            answer: '-XX:+UseZGC là tùy chọn bật ZGC trong JVM.'
+            explanation: 'Đúng: Từ Java 15 (khi ZGC không còn cần -XX:+UnlockExperimentalVMOptions), chỉ cần truyền -XX:+UseZGC để kích hoạt ZGC (trên JDK 21+ có thể kết hợp -XX:+ZGenerational nếu dùng thế hệ phân tầng).'
+          - id: C
+            answer: '-XX:+UseSerialGC là tùy chọn bật ZGC trong JVM.'
+            explanation: 'Sai: -XX:+UseSerialGC chọn Serial GC đơn luồng dành cho heap rất nhỏ.'
+          - id: D
+            answer: '-XX:+UseParallelGC là tùy chọn bật ZGC trong JVM.'
+            explanation: 'Sai: -XX:+UseParallelGC chọn Parallel GC tối ưu thông lượng thay vì độ trễ thấp.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Nhận định nào đúng về lời gọi System.gc() trên JDK hiện đại?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đây là lệnh bắt buộc mọi collector phải dọn toàn bộ heap.'
+            explanation: 'Sai: JVM có quyền bỏ qua System.gc() (đặc biệt khi bật -XX:+DisableExplicitGC) hoặc chạy thu gom theo cơ chế không chặn tùy cấu hình collector.'
+          - id: B
+            answer: 'Đây là gợi ý thu gom, không bảo đảm GC hoàn tất như mong muốn.'
+            explanation: 'Đúng: Theo đặc tả Java, System.gc() chỉ là lời gợi ý (hint) gửi tới JVM rằng đây là thời điểm phù hợp để thu gom rác; không đảm bảo GC chạy ngay lập tức hay giải phóng toàn bộ heap.'
+          - id: C
+            answer: 'Đây là lệnh luôn đóng ngay tất cả tài nguyên native.'
+            explanation: 'Sai: Tài nguyên native (file descriptor, socket, off-heap memory) phải được đóng tường minh qua try-with-resources / AutoCloseable hoặc Cleaner chứ không phụ thuộc System.gc().'
+          - id: D
+            answer: 'Đây là lệnh hủy mọi đối tượng không còn tham chiếu.'
+            explanation: 'Sai: Không có cam kết thời điểm hủy đối tượng và nhiều collector thực hiện thu gom từng phần hoặc concurrent chứ không dọn ngay mọi đối tượng sau một lời gọi.'
+        correctAnswerId: B

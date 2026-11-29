@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc, hợp đồng Component và cách hoạt động của Decorator"
+    questions:
+      - index: 0
+        question: "Trong Decorator, wrapper và đối tượng được bọc liên hệ qua kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cùng hợp đồng Component để thay thế được cho nhau"
+            explanation: "Đúng: Cả decorator (wrapper) và đối tượng gốc cùng triển khai chung kiểu/interface Component nên client dùng chúng hoán đổi cho nhau và có thể bọc lồng nhiều lớp."
+          - id: "B"
+            answer: "Wrapper kế thừa duy nhất lớp ứng dụng chính"
+            explanation: "Sai: Decorator dùng composition (chứa tham chiếu Component) kết hợp cùng kiểu Component, không phải kế thừa duy nhất một lớp ứng dụng cụ thể."
+          - id: "C"
+            answer: "Wrapper buộc triển khai API riêng không tương thích"
+            explanation: "Sai: Nếu wrapper dùng API riêng không tương thích thì client không thể thay thế trong suốt đối tượng gốc và cũng không thể ghép chuỗi nhiều wrapper."
+          - id: "D"
+            answer: "Đối tượng gốc phải import mọi loại wrapper"
+            explanation: "Sai: Đối tượng gốc không biết và không cần import các wrapper; chính wrapper mới giữ tham chiếu tới interface Component để giữ tính tách rời."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Lời gọi tới Decorator thường được xử lý theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy cập trực tiếp field private của đối tượng gốc"
+            explanation: "Sai: Decorator giao tiếp với đối tượng được bọc qua hợp đồng public của Component, không phá vỡ đóng gói bằng cách truy cập trực tiếp field private."
+          - id: "B"
+            answer: "Chuyển mọi lời gọi tới một singleton toàn cục"
+            explanation: "Sai: Decorator ủy quyền cho thể hiện Component cụ thể mà nó đang bọc chứ không định tuyến toàn bộ lời gọi về một singleton dùng chung."
+          - id: "C"
+            answer: "Thêm xử lý và ủy quyền đến Component bên trong"
+            explanation: "Đúng: Decorator thực hiện logic bổ sung trước hoặc sau khi gọi, đồng thời ủy quyền (delegate) lời gọi tới Component bên trong để giữ nguyên hành vi lõi."
+          - id: "D"
+            answer: "Bỏ qua Component để tự chạy tất cả nghiệp vụ"
+            explanation: "Sai: Bỏ qua Component khiến hành vi nghiệp vụ gốc không được thực thi, làm sai lệch vai trò mở rộng hành vi của Decorator."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao Decorator hữu ích khi cần ghép nhiều tính năng tùy chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ nhu cầu phân định hợp đồng phương thức"
+            explanation: "Sai: Decorator vẫn phụ thuộc chặt chẽ vào hợp đồng phương thức của Component chung chứ không xóa bỏ việc định nghĩa interface."
+          - id: "B"
+            answer: "Tránh tạo nhiều lớp con cho mọi tổ hợp tính năng"
+            explanation: "Đúng: Thay vì bùng nổ số lớp con cho từng tổ hợp tính năng, chỉ cần một lớp cho mỗi tính năng và kết hợp linh hoạt lúc runtime bằng cách bọc lồng nhau."
+          - id: "C"
+            answer: "Ép mỗi lớp con kế thừa hai lớp cơ sở cùng lúc"
+            explanation: "Sai: Java không hỗ trợ đa kế thừa lớp, và Decorator giải quyết bài toán tổ hợp bằng composition thay vì ép đa kế thừa."
+          - id: "D"
+            answer: "Buộc cập nhật source Component khi thêm tính năng"
+            explanation: "Sai: Một lợi ích cốt lõi của Decorator là tuân thủ Open/Closed Principle, bổ sung hành vi mà không phải chỉnh sửa mã nguồn của Component hiện có."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Có hai decorator nén và mã hóa, thứ tự ghép có ảnh hưởng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi decorator luôn giao hoán với nhau tuyệt đối"
+            explanation: "Sai: Nhiều decorator không có tính giao hoán; nén trước rồi mã hóa cho ra đầu ra và tỉ lệ nén khác hoàn toàn với mã hóa trước rồi nén."
+          - id: "B"
+            answer: "Thứ tự có thể đổi dữ liệu và quy trình giải mã"
+            explanation: "Đúng: Thứ tự bọc quyết định luồng biến đổi dữ liệu: nén trước khi mã hóa giúp giảm kích thước hiệu quả, đồng thời bên nhận phải giải mã trước rồi mới giải nén."
+          - id: "C"
+            answer: "Chỉ ảnh hưởng tên lớp, không đổi kết quả xử lý"
+            explanation: "Sai: Thứ tự ghép thay đổi trực tiếp thứ tự thực thi pipeline xử lý và định dạng dữ liệu đầu ra, không chỉ khác nhau ở tên lớp."
+          - id: "D"
+            answer: "JVM tự sắp xếp các wrapper theo kiểu dữ liệu"
+            explanation: "Sai: JVM thực thi đúng theo cấu trúc tham chiếu bọc lồng mà lập trình viên khởi tạo, không tự ý sắp xếp lại thứ tự các wrapper."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong Java, một decorator thường giữ thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một lớp con của mọi implementation hiện có"
+            explanation: "Sai: Decorator chỉ triển khai/kế thừa kiểu Component chung, không phải làm lớp con của mọi lớp triển khai cụ thể."
+          - id: "B"
+            answer: "Một bản sao source của đối tượng được trang trí"
+            explanation: "Sai: Decorator bọc đối tượng ở mức tham chiếu runtime chứ không sao chép mã nguồn của đối tượng được trang trí."
+          - id: "C"
+            answer: "Một bảng ánh xạ mọi instance đang chạy trong JVM"
+            explanation: "Sai: Decorator chỉ cần giữ tham chiếu đến đối tượng Component mà nó bọc, không duy trì bảng ánh xạ toàn bộ instance trong JVM."
+          - id: "D"
+            answer: "Một tham chiếu tới Component được bọc bên trong"
+            explanation: "Đúng: Theo cấu trúc Decorator, wrapper giữ một field tham chiếu kiểu Component để ủy quyền lời gọi tới đối tượng được bọc bên trong."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khách hàng có thể thêm logging rồi metrics vào service khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi client gọi trực tiếp constructor implementation"
+            explanation: "Sai: Gọi trực tiếp constructor của lớp triển khai cụ thể sẽ gắn cứng client vào một class duy nhất, không ghép thêm được chuỗi wrapper."
+          - id: "B"
+            answer: "Chỉ khi service có sẵn lớp con LoggingMetrics"
+            explanation: "Sai: Không cần tạo lớp con kết hợp sẵn như LoggingMetrics; client có thể tự bọc tuần tự hai decorator riêng lẻ là Logging và Metrics."
+          - id: "C"
+            answer: "Khi các wrapper cùng triển khai interface service"
+            explanation: "Đúng: Khi cả service gốc, Logging wrapper và Metrics wrapper đều triển khai cùng interface service, client có thể bọc lồng chúng theo đúng thứ tự mong muốn."
+          - id: "D"
+            answer: "Chỉ khi tất cả wrapper được tạo lúc biên dịch"
+            explanation: "Sai: Ưu điểm của Decorator là cho phép lắp ghép và thay đổi tổ hợp wrapper linh hoạt lúc runtime thay vì phải cố định mọi tổ hợp từ lúc biên dịch."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Thứ tự chuỗi wrapper, quản lý lỗi và tài nguyên"
+    questions:
+      - index: 0
+        question: "Để giữ hợp đồng của Component, decorator nên tránh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi ý nghĩa trả về trái với interface gốc"
+            explanation: "Đúng: Theo nguyên lý thay thế Liskov và hợp đồng Component, decorator chỉ nên mở rộng hành vi bổ trợ chứ không làm sai lệch ngữ nghĩa giá trị trả về hoặc vi phạm bất biến của interface."
+          - id: "B"
+            answer: "Định tuyến lời gọi đến thành phần được bọc"
+            explanation: "Sai: Ủy quyền lời gọi tới thành phần được bọc là cơ chế hoạt động chuẩn của Decorator, không phải điều cần tránh."
+          - id: "C"
+            answer: "Kiểm tra tham số như hợp đồng đã quy định"
+            explanation: "Sai: Kiểm tra điều kiện đầu vào đúng theo hợp đồng đã định giúp bảo vệ tính đúng đắn của Component chứ không phá vỡ hợp đồng."
+          - id: "D"
+            answer: "Bổ sung ghi log không làm đổi kết quả nghiệp vụ"
+            explanation: "Sai: Ghi log bổ trợ mà không làm thay đổi kết quả nghiệp vụ chính là ví dụ điển hình của việc mở rộng hành vi an toàn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi một decorator bao hai decorator khác, lời gọi chạy theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn chạy các wrapper song song không đợi nhau"
+            explanation: "Sai: Trong chuỗi bọc lồng nhau đồng bộ thông thường, lời gọi chạy tuần tự trên call stack qua từng tầng wrapper chứ không tự chạy song song."
+          - id: "B"
+            answer: "Theo tên class xếp theo thứ tự chữ cái"
+            explanation: "Sai: Thứ tự thực thi phụ thuộc vào cấu trúc lồng nhau khi lắp ghép đối tượng, hoàn toàn không dựa trên tên class theo bảng chữ cái."
+          - id: "C"
+            answer: "Luôn từ Component gốc ra ngoài bất kể lời gọi"
+            explanation: "Sai: Lời gọi từ client luôn đi vào wrapper ngoài cùng trước, xuyên qua các lớp vào tới Component gốc rồi mới trả kết quả ngược ra ngoài."
+          - id: "D"
+            answer: "Theo chuỗi wrapper bên ngoài vào trong và quay lại"
+            explanation: "Đúng: Tiền xử lý chạy từ lớp decorator ngoài cùng đi sâu vào từng lớp bên trong tới Component gốc, sau đó hậu xử lý chạy ngược từ trong ra ngoài khi hàm trả về."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi ghép cache và kiểm soát quyền, điều gì cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để cache tự quyết định danh tính người yêu cầu"
+            explanation: "Sai: Trách nhiệm xác thực và kiểm tra quyền thuộc về lớp bảo mật hoặc ngữ cảnh caller, lớp cache không tự suy đoán danh tính người dùng."
+          - id: "B"
+            answer: "Thứ tự wrapper để không trả dữ liệu vượt quyền"
+            explanation: "Đúng: Cần đặt kiểm soát quyền ở bên ngoài cache (chạy trước khi đọc cache) để mọi yêu cầu trái phép bị chặn ngay, tránh trả nhầm dữ liệu đã cache cho người không đủ quyền."
+          - id: "C"
+            answer: "Đặt cache ngoài cùng luôn bảo đảm an toàn quyền"
+            explanation: "Sai: Nếu đặt cache ở ngoài cùng, request chưa kiểm tra quyền có thể trúng cache và nhận dữ liệu nhạy cảm mà không bị chặn."
+          - id: "D"
+            answer: "Bỏ kiểm tra quyền nếu kết quả đã nằm trong cache"
+            explanation: "Sai: Bỏ qua bước kiểm tra quyền khi cache hit tạo ra lỗ hổng rò rỉ dữ liệu nghiêm trọng giữa các người dùng có quyền hạn khác nhau."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một decorator thêm đo thời gian nên đặt logic kết thúc thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi số đo khi lời gọi hoàn tất không exception"
+            explanation: "Sai: Nếu chỉ ghi số đo sau lời gọi thành công, mọi request ném exception sẽ bị bỏ sót dữ liệu thời gian thực thi khi phân tích sự cố."
+          - id: "B"
+            answer: "Nuốt mọi exception để số đo không bị gián đoạn"
+            explanation: "Sai: Nuốt exception sẽ che giấu lỗi nghiệp vụ hoặc kỹ thuật và phá vỡ hợp đồng xử lý lỗi của Component với caller."
+          - id: "C"
+            answer: "Chỉ đo thời điểm tạo wrapper, bỏ qua request"
+            explanation: "Sai: Thời điểm khởi tạo wrapper chỉ đo lúc lắp ghép đối tượng, không phản ánh độ trễ của từng lời gọi phương thức."
+          - id: "D"
+            answer: "Dọn đo trong finally để bao gồm cả trường hợp lỗi"
+            explanation: "Đúng: Đặt logic tính toán và ghi nhận thời gian trong khối finally đảm bảo số đo luôn được ghi lại chính xác ngay cả khi lời gọi bên trong ném exception, đồng thời không nuốt lỗi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Nếu decorator không gọi Component bên trong khi cần, nguy cơ nào xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi trạng thái decorator sẽ được JVM tự reset"
+            explanation: "Sai: JVM không tự động reset trạng thái của decorator khi thiếu lời gọi ủy quyền."
+          - id: "B"
+            answer: "Hành vi cốt lõi có thể bị bỏ qua ngoài ý muốn"
+            explanation: "Đúng: Trừ trường hợp có chủ đích như cache hit hoặc chặn truy cập hợp lệ, việc quên ủy quyền cho Component bên trong khiến logic nghiệp vụ cốt lõi bị bỏ qua."
+          - id: "C"
+            answer: "Component tự triển khai phần logic bổ sung còn thiếu"
+            explanation: "Sai: Component bên trong là đối tượng thụ động được gọi; nó không thể tự chạy nếu wrapper không gọi tới phương thức của nó."
+          - id: "D"
+            answer: "Lời gọi sẽ được Java tự chuyển đến đối tượng gốc"
+            explanation: "Sai: Java chỉ thực thi đúng những lệnh viết trong phương thức của wrapper, không có cơ chế tự động chuyển tiếp lời gọi xuống đối tượng được bọc."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một decorator quản lý resource được mở trong lời gọi cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giải phóng resource cả khi lời gọi bên trong ném lỗi"
+            explanation: "Đúng: Tài nguyên mở theo từng lời gọi (như stream, lock, connection) phải được giải phóng trong try-with-resources hoặc khối finally để tránh rò rỉ tài nguyên ngay cả khi Component ném lỗi."
+          - id: "B"
+            answer: "Dùng finalize thay cho quy tắc đóng tài nguyên"
+            explanation: "Sai: Phương thức finalize đã bị deprecated từ Java 9 và không bảo đảm thời điểm chạy, không thể dùng thay cho việc đóng tài nguyên tường minh."
+          - id: "C"
+            answer: "Chỉ giải phóng resource nếu caller yêu cầu thêm"
+            explanation: "Sai: Caller không biết và không thể trực tiếp quản lý tài nguyên nội bộ do decorator tự mở trong quá trình bọc lời gọi."
+          - id: "D"
+            answer: "Giữ resource mở xuyên mọi request để tối ưu"
+            explanation: "Sai: Giữ tài nguyên mở xuyên suốt mọi request mà không kiểm soát vòng đời sẽ gây cạn kiệt handle, kết nối hoặc deadlock."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Kiểm thử, hiệu năng và đồng bộ hóa trong Decorator"
+    questions:
+      - index: 0
+        question: "Client chỉ biết Component interface được lợi gì khi dùng Decorator?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client phải ép kiểu lần lượt qua mọi wrapper"
+            explanation: "Sai: Client làm việc qua interface Component chung nên không cần biết hay ép kiểu qua từng lớp wrapper cụ thể."
+          - id: "B"
+            answer: "Client bắt buộc đọc source của decorator cụ thể"
+            explanation: "Sai: Client chỉ cần phụ thuộc vào hợp đồng của interface Component, không cần đọc mã nguồn các decorator."
+          - id: "C"
+            answer: "Có thể thay đổi chuỗi wrapper mà không sửa client"
+            explanation: "Đúng: Nhờ chỉ phụ thuộc vào interface Component, hệ thống có thể thêm, bớt hoặc đảo thứ tự các decorator lúc cấu hình/runtime mà không phải sửa code của client."
+          - id: "D"
+            answer: "Client cần khởi tạo trực tiếp mọi lớp con của Component"
+            explanation: "Sai: Việc lắp ghép chuỗi wrapper thường được tách sang factory, builder hoặc DI container; client không cần tự khởi tạo mọi lớp con."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn unit test một decorator ghi log mà không dùng service thật, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm thử chỉ số dòng trong class decorator"
+            explanation: "Sai: Kiểm tra số dòng code không chứng minh được decorator có ủy quyền đúng tham số/kết quả và ghi log chính xác hay không."
+          - id: "B"
+            answer: "Chạy toàn hệ thống rồi chỉ kiểm tra thời gian"
+            explanation: "Sai: Chạy toàn hệ thống là kiểm thử tích hợp chậm và khó cô lập hành vi riêng của decorator, đồng thời chỉ đo thời gian không xác minh được nội dung log."
+          - id: "C"
+            answer: "Dùng fake Component để kiểm tra ủy quyền và log"
+            explanation: "Đúng: Truyền một fake hoặc stub Component vào constructor của decorator giúp kiểm soát đầu vào/ngoại lệ giả lập và xác minh cả việc ủy quyền lẫn bản ghi log một cách cô lập."
+          - id: "D"
+            answer: "Mock chính decorator để bỏ qua logic cần kiểm tra"
+            explanation: "Sai: Nếu mock chính lớp đang cần test (decorator) thì logic ghi log và ủy quyền bên trong nó sẽ bị thay thế bởi hành vi giả, mất tác dụng kiểm thử."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Ghép hàng chục decorator quanh lời gọi rất nhỏ có đánh đổi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mọi decorator được JVM hợp nhất thành một"
+            explanation: "Sai: Dù JIT compiler có thể tối ưu hóa một phần bằng inlining, không có đảm bảo mọi chuỗi hàng chục wrapper đa hình đều được hợp nhất hoàn toàn thành một đối tượng."
+          - id: "B"
+            answer: "Tự giảm thời gian xử lý vì thêm nhiều interface"
+            explanation: "Sai: Thêm nhiều lớp wrapper đồng nghĩa với thêm các lớp phân phối lời gọi và xử lý phụ, không thể tự làm giảm thời gian thực thi thuần."
+          - id: "C"
+            answer: "Không còn phát sinh đối tượng trong heap Java"
+            explanation: "Sai: Mỗi decorator được khởi tạo là một object riêng trên heap kèm tham chiếu lồng nhau, làm tăng cấp phát bộ nhớ chứ không triệt tiêu."
+          - id: "D"
+            answer: "Tăng chi phí ủy quyền và khó theo dõi call chain"
+            explanation: "Đúng: Chuỗi quá sâu làm tăng số lớp gọi hàm trung gian (delegation overhead), tăng số lượng object nhỏ trên heap và khiến stack trace dài, khó debug thứ tự thực thi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Decorator chứa bộ đếm mutable dùng chung giữa thread cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ thích hợp hoặc dùng bộ đếm thread-safe"
+            explanation: "Đúng: Nếu nhiều thread dùng chung một instance decorator có trạng thái thay đổi, cần đồng bộ hóa truy cập hoặc dùng kiểu an toàn luồng như AtomicLong/LongAdder để tránh race condition."
+          - id: "B"
+            answer: "Dùng int bình thường vì decorator luôn có một thread"
+            explanation: "Sai: Trong ứng dụng đa luồng, một chuỗi decorator dùng chung có thể phục vụ đồng thời nhiều thread; dùng int thường sẽ bị mất cập nhật (lost update)."
+          - id: "C"
+            answer: "Thêm wrapper khác để tự loại bỏ mọi race condition"
+            explanation: "Sai: Thêm một wrapper khác không tự động làm cho trạng thái bên trong trở nên thread-safe trừ khi wrapper đó kiểm soát đồng bộ mọi truy cập tới instance được bọc."
+          - id: "D"
+            answer: "Bỏ unit test vì race chỉ xảy ra trên production"
+            explanation: "Sai: Race condition có thể tái hiện và kiểm tra bằng unit test đa luồng; bỏ qua test chỉ khiến lỗi khó phát hiện trước khi lên production."
+        correctAnswerId: "A"

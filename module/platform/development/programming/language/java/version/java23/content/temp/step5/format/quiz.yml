@@ -1,0 +1,1171 @@
+quiz:
+  - groupID: 1
+    groupName: "Javadoc Markdown: Cú pháp cơ bản, liên kết và tài liệu gói"
+    questions:
+      - index: 0
+        question: "JEP 467 đưa điểm mới nào vào Javadoc từ JDK 23?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hỗ trợ nội dung Markdown trong Javadoc."
+            explanation: "Đúng vì JEP 467 chuẩn hóa việc viết tài liệu Javadoc bằng cú pháp Markdown thông qua các dòng comment bắt đầu bằng /// bên cạnh kiểu HTML truyền thống."
+          - id: "B"
+            answer: "Chuyển các comment thành file README riêng."
+            explanation: "Sai vì JEP 467 cho phép nhúng cú pháp Markdown trực tiếp trong comment tài liệu của mã nguồn Java để sinh trang API HTML, không tách mọi comment thành file README riêng."
+          - id: "C"
+            answer: "Thay Javadoc truyền thống hoàn toàn bằng HTML."
+            explanation: "Sai vì Javadoc truyền thống /** ... */ dùng HTML vốn có từ lâu và vẫn được duy trì; JEP 467 chỉ bổ sung thêm lựa chọn Markdown với ///."
+          - id: "D"
+            answer: "Tự động chạy các ví dụ mã trong Javadoc."
+            explanation: "Sai vì Javadoc và JEP 467 chỉ phân tích và kết xuất tài liệu (còn kiểm tra snippet nếu có dùng công cụ/bộ test ngoài), không tự thực thi code trong comment."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Dòng Markdown documentation comment trong Java bắt đầu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một dấu /* ở đầu mỗi dòng mã."
+            explanation: "Sai vì /* mở một block comment thông thường chứ không phải documentation comment Markdown."
+          - id: "B"
+            answer: "Dùng hai dấu // trước nội dung tài liệu."
+            explanation: "Sai vì // là end-of-line comment thông thường bị trình biên dịch và công cụ javadoc bỏ qua."
+          - id: "C"
+            answer: "Dùng dấu /// trước mỗi dòng tài liệu."
+            explanation: "Đúng vì theo đặc tả JEP 467, mỗi dòng thuộc khối Markdown documentation comment đều mở đầu bằng ba dấu gạch chéo ///."
+          - id: "D"
+            answer: "Dùng ba dấu ### trước mỗi dòng mã."
+            explanation: "Sai vì ### là cú pháp heading cấp 3 trong nội dung Markdown, không phải tiền tố chú thích hợp lệ trong cú pháp Java."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Giữ một dòng trống trong cùng khối /// bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn dòng /** mở một comment riêng."
+            explanation: "Sai vì mở /** sẽ kết thúc khối tài liệu trước đó và tạo ra một comment truyền thống tách biệt."
+          - id: "B"
+            answer: "Chèn dòng hoàn toàn trống không có ///."
+            explanation: "Sai vì một dòng trống không có /// sẽ cắt khối comment thành hai documentation comment độc lập và khối phía trên sẽ bị bỏ qua."
+          - id: "C"
+            answer: "Chèn dòng /// không có nội dung theo sau."
+            explanation: "Đúng vì một dòng chỉ có /// vẫn nối liền các dòng thành cùng một khối Markdown documentation comment đồng thời tạo đoạn trống ngắt đoạn văn."
+          - id: "D"
+            answer: "Chèn dòng // giữa hai phần mô tả."
+            explanation: "Sai vì chèn comment // thường ở giữa sẽ ngắt khối /// thành hai khối riêng lẻ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hai nhóm /// ngăn cách bởi dòng trống trước cùng method được xử lý sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai nhóm đều xuất hiện ở tài liệu method."
+            explanation: "Sai vì mỗi khai báo Java chỉ gắn với tối đa một documentation comment duy nhất."
+          - id: "B"
+            answer: "Nhóm gần method nhất là comment được chọn."
+            explanation: "Đúng vì khi có nhiều documentation comment đứng trước cùng một khai báo và bị ngăn bởi dòng không thuộc khối ///, công cụ javadoc chỉ lấy khối liền kề gần khai báo nhất."
+          - id: "C"
+            answer: "Nhóm ở xa method nhất được ưu tiên chọn."
+            explanation: "Sai vì quy tắc của trình phân tích Javadoc luôn lấy documentation comment nằm sát ngay trước khai báo, nhóm ở xa bị bỏ qua."
+          - id: "D"
+            answer: "Hai nhóm được ghép thành một comment chung."
+            explanation: "Sai vì dòng trống không có /// đã chia cắt chúng thành hai khối tách rời, không gộp lại thành một tài liệu."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Javadoc truyền thống /** ... */ có còn dùng được ở JDK 23 không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, vẫn được hỗ trợ bên cạnh kiểu ///."
+            explanation: "Đúng vì JEP 467 giữ nguyên khả năng tương thích ngược hoàn toàn: kiểu /** ... */ truyền thống vẫn hoạt động bình thường song song với kiểu /// mới."
+          - id: "B"
+            answer: "Không, comment dạng /** chỉ dùng cho javac."
+            explanation: "Sai vì /** ... */ vẫn là documentation comment hợp lệ được cả javac (qua Trees/DocTrees API) lẫn công cụ javadoc xử lý."
+          - id: "C"
+            answer: "Không, bắt buộc chuyển sang /// từ JDK 23."
+            explanation: "Sai vì hệ sinh thái Java vẫn hỗ trợ toàn bộ kho mã cũ dùng /** ... */ mà không hề ép buộc chuyển đổi."
+          - id: "D"
+            answer: "Có, nhưng chỉ chạy với tùy chọn preview."
+            explanation: "Sai vì cả Javadoc truyền thống lẫn Javadoc Markdown (JEP 467) đều là tính năng chuẩn ổn định trong JDK 23, không cần --enable-preview."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một file Java có thể trộn hai kiểu comment Javadoc không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không, Markdown chỉ tồn tại ở file doc-files."
+            explanation: "Sai vì Markdown Javadoc dùng trực tiếp ngay trong tệp .java qua tiền tố /// (bên cạnh hỗ trợ tệp .md trong doc-files)."
+          - id: "B"
+            answer: "Có, kiểu /// và /** cùng tồn tại trong file."
+            explanation: "Đúng vì mỗi khai báo (class, method, field) độc lập về loại comment tài liệu nên các phần tử khác nhau trong cùng một tệp .java có thể dùng xen kẽ /// và /** ... */."
+          - id: "C"
+            answer: "Không, mỗi file phải chọn chính xác một kiểu."
+            explanation: "Sai vì ngôn ngữ và công cụ javadoc không ràng buộc cả tệp phải đồng nhất một loại comment; có thể nâng cấp dần từng khai báo sang ///."
+          - id: "D"
+            answer: "Có, nhưng chỉ trong file package-info.java."
+            explanation: "Sai vì khả năng dùng /// hay /** áp dụng cho mọi tệp nguồn Java thông thường chứ không giới hạn ở package-info.java."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Liên kết Markdown trong /// tới kiểu String dùng ký pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Annotation tài liệu theo dạng @String."
+            explanation: "Sai vì @... trong Javadoc dùng cho block tag (như @param, @return), không tạo liên kết tới kiểu String."
+          - id: "B"
+            answer: "Wildcard import theo dạng [java.lang.*]."
+            explanation: "Sai vì liên kết tham chiếu Javadoc phải trỏ tới một phần tử API cụ thể (package, class, method hoặc field), không hỗ trợ cú pháp wildcard .*."
+          - id: "C"
+            answer: "Đường dẫn source theo dạng String.java."
+            explanation: "Sai vì Javadoc tạo liên kết tới phần tử Java API theo tên kiểu/thành viên chứ không trỏ bằng tên tệp mã nguồn String.java."
+          - id: "D"
+            answer: "Tham chiếu liên kết theo dạng [String]."
+            explanation: "Đúng vì JEP 467 mở rộng reference link của Markdown để viết ngắn gọn dạng [String] (hoặc [văn bản hiển thị][String]) tương đương với {@link String}."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Tham chiếu tới String.length() từ Markdown Javadoc dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng link tới member dạng [String::length()]."
+            explanation: "Sai vì :: là toán tử method reference trong mã Java, còn Javadoc vẫn dùng dấu # để phân tách kiểu với thành viên bên trong."
+          - id: "B"
+            answer: "Dùng link tới member dạng [String.length()]."
+            explanation: "Sai vì dấu chấm . trong tham chiếu Javadoc chỉ dùng cho gói và lớp lồng nhau, không dùng để trỏ tới phương thức hoặc trường."
+          - id: "C"
+            answer: "Dùng link tới member dạng [String#length()]."
+            explanation: "Đúng vì cú pháp liên kết Markdown trong JEP 467 giữ nguyên quy ước tham chiếu thành viên chuẩn của Javadoc là Type#member, nên viết là [String#length()]."
+          - id: "D"
+            answer: "Dùng link tới member dạng [String->length()]."
+            explanation: "Sai vì Java Javadoc không dùng ký hiệu mũi tên -> để phân tách kiểu và thành viên."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Các thẻ @param và @return trong Markdown Javadoc có còn hợp lệ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, vẫn là block tag được Javadoc nhận diện."
+            explanation: "Đúng vì JEP 467 giữ nguyên các block tag chuẩn của Javadoc như @param, @return, @throws ở đầu dòng, đồng thời nội dung mô tả sau thẻ cũng viết được bằng Markdown."
+          - id: "B"
+            answer: "Có, nhưng được in nguyên văn mà không xử lý."
+            explanation: "Sai vì standard doclet vẫn phân tích @param và @return thành các mục Parameters và Returns chuẩn trên trang tài liệu."
+          - id: "C"
+            answer: "Không, phải thay thế bằng HTML table tương ứng."
+            explanation: "Sai vì block tag @param/@return vẫn là cách chuẩn để mô tả tham số và giá trị trả về, tránh phải tự dựng bảng HTML thủ công."
+          - id: "D"
+            answer: "Không, chỉ còn hỗ trợ trong comment /**."
+            explanation: "Sai vì cả khối /// và khối /** đều hỗ trợ đầy đủ hệ thống block tag của Javadoc."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Nếu đặt {@link String} vào code span Markdown, Javadoc làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo link API như khi nằm ngoài code span."
+            explanation: "Sai vì bên trong code span (dấu backtick) hoặc fenced code block, nội dung được xem là mã ví dụ nguyên văn nên inline tag không được mở rộng thành liên kết."
+          - id: "B"
+            answer: "Bỏ nội dung code span khỏi trang được tạo."
+            explanation: "Sai vì Javadoc không xóa bỏ nội dung trong code span mà hiển thị lại đúng ký tự gốc trong thẻ <code>."
+          - id: "C"
+            answer: "Thay dòng code span bằng đường dẫn class."
+            explanation: "Sai vì inline tag bên trong code span không bị thay thế bằng đường dẫn tới class."
+          - id: "D"
+            answer: "Hiển thị mã nguyên văn, không tạo link API."
+            explanation: "Đúng vì theo đặc tả Markdown (CommonMark) được JEP 467 áp dụng, các cấu trúc đặt trong code span như `{@link String}` được giữ nguyên văn để hiển thị cú pháp ví dụ chứ không phân giải thành liên kết."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Để hiển thị khối mã nhiều dòng trong ///, nên dùng cú pháp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng bảng HTML riêng cho từng khối code."
+            explanation: "Sai vì dùng bảng HTML vừa rườm rà vừa sai ngữ nghĩa trình bày khối mã; Markdown hỗ trợ sẵn fenced code block."
+          - id: "B"
+            answer: "Dùng heading code với ba dấu #."
+            explanation: "Sai vì ba dấu ### tạo tiêu đề cấp 3 trong Markdown chứ không tạo khối code."
+          - id: "C"
+            answer: "Dùng fenced code với ba dấu backtick."
+            explanation: "Đúng vì Javadoc Markdown hỗ trợ fenced code block chuẩn với ba dấu backtick (```java ... ```) hoặc dấu ngã ~~~ để trình bày ví dụ mã nhiều dòng sạch đẹp."
+          - id: "D"
+            answer: "Dùng comment với ba dấu gạch / trong mã."
+            explanation: "Sai vì /// ở đầu mỗi dòng chỉ là tiền tố của khối tài liệu, bản thân nó không tự tạo khối code nhiều dòng nếu không có backtick hoặc thụt lề code block."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Kiểu bảng nào Javadoc Markdown hỗ trợ trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảng đơn giản theo GitHub Flavored Markdown."
+            explanation: "Đúng vì trình phân tích Markdown trong JDK 23 (CommonMark tích hợp phần mở rộng GFM) hỗ trợ cú pháp bảng dùng dấu gạch đứng | và hàng phân cách --- của GitHub Flavored Markdown."
+          - id: "B"
+            answer: "Bảng YAML dạng object với dấu hai chấm."
+            explanation: "Sai vì Markdown của Javadoc không phân tích cấu trúc object YAML thành bảng HTML."
+          - id: "C"
+            answer: "Bảng XML dạng phần tử table và row."
+            explanation: "Sai vì cú pháp bảng Markdown gốc là bảng GFM dùng | và - (trong khi bảng HTML dùng <table>, <tr>, <td>)."
+          - id: "D"
+            answer: "Bảng SQL theo cú pháp CREATE TABLE nguyên bản."
+            explanation: "Sai vì cú pháp DDL SQL không phải cú pháp đánh dấu bảng của Markdown."
+        correctAnswerId: "A"
+      - index: 12
+        question: "Một file .md bổ sung cho package nên đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thư mục bin thuộc bộ cài đặt JDK."
+            explanation: "Sai vì thư mục bin của JDK chứa các tệp thực thi như java, javac, javadoc, không phải nơi chứa tài liệu dự án."
+          - id: "B"
+            answer: "Thư mục META-INF thuộc runtime classpath."
+            explanation: "Sai vì META-INF dùng cho siêu dữ liệu đóng gói JAR/service provider, công cụ javadoc không tự tìm tài liệu bổ sung của package ở đó."
+          - id: "C"
+            answer: "Thư mục build/classes chứa file .class."
+            explanation: "Sai vì build/classes chứa sản phẩm biên dịch bytecode chứ không phải thư mục nguồn tài liệu của package."
+          - id: "D"
+            answer: "Thư mục doc-files thuộc source package."
+            explanation: "Đúng vì theo quy ước chuẩn của Javadoc, các tệp tài nguyên và tài liệu bổ sung (kể cả tệp .md từ JDK 23) được đặt trong thư mục con doc-files nằm trong thư mục nguồn của package."
+        correctAnswerId: "D"
+      - index: 13
+        question: "Tệp doc-files/guide.md được standard doclet xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "In nguyên văn mà không xử lý định dạng."
+            explanation: "Sai vì từ JDK 23, standard doclet không copy thô tệp .md trong doc-files nữa mà chuyển đổi nội dung Markdown sang trang HTML theo giao diện Javadoc."
+          - id: "B"
+            answer: "Biên dịch từng đoạn thành các class độc lập."
+            explanation: "Sai vì tệp guide.md chỉ là tài liệu hướng dẫn, không chứa mã nguồn Java để biên dịch thành file .class."
+          - id: "C"
+            answer: "Đọc như nội dung của một tài liệu Markdown."
+            explanation: "Đúng vì standard doclet nhận diện các tệp .md trong doc-files (cũng như tệp overview .md) và kết xuất chúng thành trang HTML với định dạng Markdown và liên kết API tương ứng."
+          - id: "D"
+            answer: "Lưu như dữ liệu constant pool của bytecode."
+            explanation: "Sai vì Javadoc tạo bộ trang tài liệu HTML độc lập ở thư mục đầu ra chứ không nhúng nội dung Markdown vào constant pool của tệp .class."
+        correctAnswerId: "C"
+      - index: 14
+        question: "Muốn khai báo API deprecated trong Markdown Javadoc, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng thẻ @deprecated trong /// thay cho annotation."
+            explanation: "Sai vì thẻ @deprecated chỉ giải thích lý do và hướng thay thế; nếu thiếu annotation @Deprecated thì trình biên dịch javac sẽ không phát cảnh báo khi nơi khác gọi API đó và doclint cũng báo thiếu đồng bộ."
+          - id: "B"
+            answer: "Dùng hậu tố Deprecated trong tên method được khai báo."
+            explanation: "Sai vì tên định danh method không mang ngữ nghĩa đánh dấu deprecated trong ngôn ngữ Java hay Javadoc."
+          - id: "C"
+            answer: "Dùng annotation @Deprecated trên khai báo API."
+            explanation: "Đúng vì @Deprecated là annotation chuẩn của ngôn ngữ Java giúp cả javac và javadoc nhận diện chính thức API bị lỗi thời (kết hợp với thẻ @deprecated trong /// để nêu lý do và API thay thế)."
+          - id: "D"
+            answer: "Dùng tiêu đề heading Deprecated ở đầu comment."
+            explanation: "Sai vì heading Markdown chỉ trình bày văn bản hiển thị, không làm trình biên dịch hay Javadoc đánh dấu thành phần đó là deprecated."
+        correctAnswerId: "C"
+      - index: 15
+        question: "Có nhiều documentation comments trước cùng khai báo thì chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các comment đều bị từ chối vì trùng lặp."
+            explanation: "Sai vì javac và javadoc không báo lỗi biên dịch hay từ chối toàn bộ mà chỉ lấy khối liền kề sát khai báo nhất (có thể kèm cảnh báo nếu kiểm tra doc)."
+          - id: "B"
+            answer: "Các comment sẽ ghép lại thành một tài liệu."
+            explanation: "Sai vì các khối documentation comment tách rời không tự động nối ghép thành một khối tài liệu duy nhất."
+          - id: "C"
+            answer: "Comment có số lượng dòng lớn nhất được dùng."
+            explanation: "Sai vì tiêu chí lựa chọn dựa trên vị trí sát khai báo, không dựa vào số dòng dài hay ngắn."
+          - id: "D"
+            answer: "Comment sát khai báo nhất được dùng."
+            explanation: "Đúng vì theo quy tắc phân tích Javadoc (với cả /** ... */ lẫn ///), nếu nhiều comment tài liệu đứng nối tiếp nhưng tách rời trước một khai báo thì chỉ comment cuối cùng sát khai báo nhất được gắn vào phần tử đó."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Javadoc Markdown: Thẻ, công cụ dòng lệnh và chuyển đổi doclet"
+    questions:
+      - index: 0
+        question: "Heading của Markdown Javadoc thường được viết thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng :: kèm khoảng trắng trước tên tiêu đề."
+            explanation: "Sai vì :: không phải cú pháp tiêu đề của CommonMark/Markdown."
+          - id: "B"
+            answer: "Dùng @ kèm khoảng trắng trước tên tiêu đề."
+            explanation: "Sai vì ký tự @ ở đầu dòng trong Javadoc dùng để khai báo block tag (như @param, @return), không dùng tạo heading."
+          - id: "C"
+            answer: "Dùng # kèm khoảng trắng trước tên tiêu đề."
+            explanation: "Đúng vì Markdown Javadoc sử dụng cú pháp ATX heading chuẩn của Markdown với một hoặc nhiều dấu # theo sau bởi khoảng trắng (ví dụ ### Chi tiết sử dụng)."
+          - id: "D"
+            answer: "Dùng $ kèm khoảng trắng trước tên tiêu đề."
+            explanation: "Sai vì dấu $ không có ý nghĩa tạo heading trong đặc tả Markdown của Javadoc."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Javadoc xử lý thụt lề chung sau /// thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ whitespace trong các code block."
+            explanation: "Sai vì Javadoc chỉ cắt phần thụt lề phụ chung ở lề trái ngoài cùng, còn phần thụt lề tương đối bên trong code block vẫn được giữ nguyên."
+          - id: "B"
+            answer: "Giữ nguyên thụt lề gốc của từng dòng."
+            explanation: "Sai vì nếu giữ nguyên thụt lề chung sau /// (ví dụ 4 dấu cách ở mọi dòng), CommonMark sẽ hiểu nhầm toàn bộ comment là indented code block."
+          - id: "C"
+            answer: "Loại phần whitespace thụt lề phụ chung."
+            explanation: "Đúng vì giống như text block trong Java, JEP 467 tự động loại bỏ phần khoảng trắng đầu dòng chung (incidental whitespace) sau tiền tố /// để giữ đúng cấu trúc thụt lề tương đối."
+          - id: "D"
+            answer: "Thay các ký tự tab trong source thành một dấu cách."
+            explanation: "Sai vì quy tắc chuẩn của JEP 467 là đo và loại bỏ tiền tố khoảng trắng chung tối thiểu của các dòng không trống chứ không biến mọi tab thành một dấu cách."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Có thể dùng HTML xen vào Markdown Javadoc không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không, bất kỳ thẻ HTML nào cũng bị từ chối."
+            explanation: "Sai vì CommonMark cho phép nhúng HTML inline và HTML block khi cần trình bày các bố cục phức tạp mà Markdown thuần không biểu diễn được."
+          - id: "B"
+            answer: "Có, nhưng chỉ trong module-info.java."
+            explanation: "Sai vì khả năng xen kẽ thẻ HTML hợp lệ trong Markdown comment áp dụng ở mọi tệp Java, không giới hạn trong module-info.java."
+          - id: "C"
+            answer: "Không, chỉ Markdown văn bản được chấp nhận."
+            explanation: "Sai vì Markdown trong Javadoc được xây trên CommonMark, vốn hỗ trợ trộn lẫn thẻ HTML trực tiếp trong nội dung."
+          - id: "D"
+            answer: "Có, HTML có thể xuất hiện trong Markdown."
+            explanation: "Đúng vì theo chuẩn CommonMark và JEP 467, người viết có thể dùng xen thẻ HTML (như <dl>, <details>, <sub>) ngay trong khối /// khi Markdown không đủ biểu đạt."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Inline tag nào tiếp tục tạo liên kết API trong kiểu comment ///?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng {@attach ...} để chèn tên module."
+            explanation: "Sai vì {@attach ...} không phải inline tag tiêu chuẩn trong Javadoc."
+          - id: "B"
+            answer: "Dùng {@import ...} thay cho liên kết."
+            explanation: "Sai vì Javadoc không có inline tag {@import ...}."
+          - id: "C"
+            answer: "Dùng {@link ...} để chèn liên kết API."
+            explanation: "Đúng vì ngoài cú pháp link Markdown [Type], các inline tag chuẩn như {@link ...} và {@linkplain ...} vẫn được hỗ trợ đầy đủ bên trong khối ///."
+          - id: "D"
+            answer: "Dùng {@execute ...} để mở URL của class."
+            explanation: "Sai vì Javadoc không tồn tại thẻ {@execute ...}."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Phần tóm tắt API trong Javadoc thường xuất phát từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Heading Markdown cuối cùng trong comment."
+            explanation: "Sai vì heading cuối cùng không phải tóm tắt API; trang tổng hợp của Javadoc luôn trích phần mở đầu của comment."
+          - id: "B"
+            answer: "Câu tóm tắt đầu của phần mô tả chính."
+            explanation: "Đúng vì giống Javadoc truyền thống, standard doclet trích câu đầu tiên (hoặc thẻ {@summary ...}) ở phần mô tả chính để hiển thị trong bảng tóm tắt lớp/phương thức."
+          - id: "C"
+            answer: "Tên class file vừa được javac tạo ra."
+            explanation: "Sai vì Javadoc phân tích nội dung mô tả trong documentation comment của mã nguồn chứ không lấy tên tệp .class làm câu tóm tắt."
+          - id: "D"
+            answer: "Dòng @return cuối cùng trong comment."
+            explanation: "Sai vì @return chỉ mô tả giá trị trả về trong trang chi tiết phương thức, không phải câu tóm tắt API."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Mô tả tham số method trong /// bằng thẻ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng @module tương ứng với từng tham số."
+            explanation: "Sai vì @module không phải block tag dùng để mô tả tham số phương thức trong Javadoc."
+          - id: "B"
+            answer: "Dùng @param tương ứng với từng tham số."
+            explanation: "Đúng vì JEP 467 giữ nguyên các block tag chuẩn của Javadoc, trong đó @param <tên_tham_số> <mô_tả> dùng để giải thích từng tham số phương thức hoặc type parameter."
+          - id: "C"
+            answer: "Dùng @import tương ứng với từng tham số."
+            explanation: "Sai vì Javadoc không có block tag @import cho tham số."
+          - id: "D"
+            answer: "Dùng @export tương ứng với từng tham số."
+            explanation: "Sai vì Javadoc không có block tag @export cho tham số."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Javadoc Markdown hỗ trợ thẻ {@snippet ...} không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, thẻ inline Javadoc vẫn được xử lý."
+            explanation: "Đúng vì thẻ {@snippet ...} (chuẩn hóa từ JDK 18 theo JEP 413) là một inline tag của Javadoc nên vẫn hoạt động bình thường trong khối /// để nhúng mã nguồn có highlight/region hoặc lấy từ file ngoài."
+          - id: "B"
+            answer: "Có, nhưng bắt buộc bật --enable-preview."
+            explanation: "Sai vì cả {@snippet ...} (từ JDK 18) lẫn Javadoc Markdown /// (từ JDK 23) đều là tính năng chuẩn, không yêu cầu --enable-preview."
+          - id: "C"
+            answer: "Không, snippet đã bị thay bằng file CSV."
+            explanation: "Sai vì {@snippet ...} không hề bị loại bỏ hay thay bằng CSV."
+          - id: "D"
+            answer: "Không, snippet chỉ hoạt động với /**."
+            explanation: "Sai vì khối /// hỗ trợ toàn bộ các inline tag chuẩn của Javadoc bao gồm {@snippet ...}, {@code ...} và {@link ...}."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Liên kết tới website bên ngoài từ Markdown Javadoc nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lệnh requires trong module-info.java."
+            explanation: "Sai vì requires khai báo phụ thuộc biên dịch/chạy giữa các module JPMS, không tạo liên kết siêu văn bản ra website bên ngoài."
+          - id: "B"
+            answer: "Tên file class trong javac classpath."
+            explanation: "Sai vì tên file class trên classpath chỉ phục vụ trình biên dịch và không tạo liên kết tới trang web ngoài."
+          - id: "C"
+            answer: "Annotation Java định nghĩa @WebLink ở class."
+            explanation: "Sai vì Java SE chuẩn không có annotation @WebLink cho mục đích tạo hyperlink tài liệu."
+          - id: "D"
+            answer: "Liên kết Markdown có địa chỉ URL phù hợp."
+            explanation: "Đúng vì trong khối ///, liên kết ngoài được viết trực tiếp bằng cú pháp Markdown chuẩn dạng [nhãn](https://example.com) rất gọn gàng."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Dùng /// với javadoc JDK 22 gặp vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật tùy chọn -Xmx để Javadoc 22 hiểu ///."
+            explanation: "Sai vì -Xmx chỉ cấp giới hạn bộ nhớ heap tối đa cho JVM chạy công cụ javadoc, không bổ sung bộ phân tích cú pháp Markdown của JDK 23."
+          - id: "B"
+            answer: "Javadoc 22 chưa nhận Markdown kiểu ///."
+            explanation: "Đúng vì JEP 467 mới được đưa vào từ JDK 23; trên JDK 22 trở xuống, các dòng /// bị xem như comment // thông thường nên không sinh ra tài liệu API."
+          - id: "C"
+            answer: "Đổi phần mở rộng file Java thành .md."
+            explanation: "Sai vì tệp mã nguồn Java bắt buộc có đuôi .java để javac và javadoc biên dịch/phân tích."
+          - id: "D"
+            answer: "Javadoc 22 tự nhận /// như Java 23."
+            explanation: "Sai vì tính năng Markdown documentation comments chưa tồn tại ở JDK 22."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Thư mục xuất tài liệu HTML của javadoc được chỉ bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tùy chọn -d kèm đường dẫn thư mục đích."
+            explanation: "Đúng vì tùy chọn -d <directory> chỉ định thư mục gốc nơi công cụ javadoc xuất các tệp HTML, CSS và chỉ mục tìm kiếm được sinh ra."
+          - id: "B"
+            answer: "Tùy chọn -encoding kèm tên thư mục đích."
+            explanation: "Sai vì -encoding dùng để chỉ định bảng mã ký tự của các tệp nguồn (ví dụ UTF-8), không phải thư mục xuất HTML."
+          - id: "C"
+            answer: "Tùy chọn -source kèm đường dẫn thư mục đích."
+            explanation: "Sai vì -source chỉ định phiên bản cú pháp mã nguồn Java được đọc, không phải nơi lưu tài liệu đầu ra."
+          - id: "D"
+            answer: "Tùy chọn -cp kèm đường dẫn thư mục đích."
+            explanation: "Sai vì -cp (hoặc --class-path) chỉ định đường dẫn tìm các lớp phụ thuộc khi phân tích tài liệu, không phải thư mục đích."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Tùy chọn nào dùng để kiểm tra vấn đề trong Javadoc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng -Xdoclint để kiểm tra lỗi tài liệu."
+            explanation: "Đúng vì -Xdoclint (hỗ trợ cả trên javadoc lẫn javac) giúp kiểm tra các lỗi cú pháp, liên kết hỏng, thiếu thẻ @param/@return hoặc HTML không hợp lệ trong tài liệu."
+          - id: "B"
+            answer: "Dùng -Xmx để kiểm tra lỗi tài liệu."
+            explanation: "Sai vì -Xmx cấu hình kích thước heap tối đa của tiến trình JVM, không liên quan đến kiểm tra chất lượng tài liệu."
+          - id: "C"
+            answer: "Dùng -XX:+UseZGC để kiểm tra lỗi comment."
+            explanation: "Sai vì -XX:+UseZGC là cờ chọn bộ thu gom rác ZGC cho JVM."
+          - id: "D"
+            answer: "Dùng --module-path để kiểm tra lỗi comment."
+            explanation: "Sai vì --module-path khai báo vị trí chứa các module phụ thuộc khi chạy công cụ javadoc."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Muốn trỏ sang tài liệu API của thư viện khác, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tùy chọn -source dẫn tới tài liệu API ngoài."
+            explanation: "Sai vì -source quy định phiên bản ngôn ngữ nguồn Java chứ không gắn liên kết tài liệu API ngoài."
+          - id: "B"
+            answer: "Tùy chọn -classpath dẫn tới tài liệu ngoài."
+            explanation: "Sai vì -classpath trỏ tới tệp .class/.jar để giải quyết kiểu lúc biên dịch, không liên kết trang HTML tài liệu API ngoài."
+          - id: "C"
+            answer: "Tùy chọn -jar dẫn tới tài liệu API bên ngoài."
+            explanation: "Sai vì công cụ javadoc không dùng -jar để liên kết tới trang tài liệu API của thư viện ngoài."
+          - id: "D"
+            answer: "Tùy chọn -link dẫn tới tài liệu API bên ngoài."
+            explanation: "Đúng vì tùy chọn -link <url> (hoặc -linkoffline) giúp javadoc đọc element-list/package-list tại URL đích để biến các tham chiếu tới lớp thư viện ngoài thành siêu liên kết hoạt động."
+        correctAnswerId: "D"
+      - index: 12
+        question: "Muốn dùng tệp overview.md làm trang tổng quan Javadoc, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng -verbose để chỉ đường dẫn tới file .md."
+            explanation: "Sai vì -verbose chỉ bật nhật ký chi tiết về quá trình tải lớp và xử lý của công cụ javadoc."
+          - id: "B"
+            answer: "Dùng -overview để chỉ đường dẫn tới file .md."
+            explanation: "Đúng vì từ JDK 23, tùy chọn -overview <path> chấp nhận tệp có phần mở rộng .md (như overview.md) bên cạnh .html để sinh trang tổng quan đầu tiên của bộ tài liệu API."
+          - id: "C"
+            answer: "Dùng -version để chỉ đường dẫn tới file .md."
+            explanation: "Sai vì -version dùng để bật hiển thị thẻ @version trong trang HTML đầu ra."
+          - id: "D"
+            answer: "Dùng -source để chỉ đường dẫn tới file .md."
+            explanation: "Sai vì -source chỉ định phiên bản ngôn ngữ Java dùng để phân tích mã nguồn."
+        correctAnswerId: "B"
+      - index: 13
+        question: "Một link Markdown tới method không tồn tại có thể kiểm tra qua đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra chẩn đoán sau khi chạy javadoc."
+            explanation: "Đúng vì khi phân giải tham chiếu như [MyClass#missingMethod()] trong ///, công cụ javadoc (và doclint) sẽ phát cảnh báo/lỗi ngay trong đầu ra chẩn đoán nếu đích không tồn tại."
+          - id: "B"
+            answer: "Chạy chương trình chính của ứng dụng."
+            explanation: "Sai vì comment Javadoc không được thực thi khi chạy ứng dụng nên lỗi liên kết tài liệu không xuất hiện ở runtime."
+          - id: "C"
+            answer: "Đếm số dòng của các Java source file."
+            explanation: "Sai vì số dòng mã nguồn không phản ánh tính hợp lệ của các liên kết tham chiếu bên trong Javadoc."
+          - id: "D"
+            answer: "So sánh độ dài file README đã biên dịch."
+            explanation: "Sai vì độ dài file README hoàn toàn không giúp xác minh tham chiếu API trong mã nguồn Java."
+        correctAnswerId: "A"
+      - index: 14
+        question: "Khi dự án thay custom doclet cũ bằng ///, cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Doclet có hiểu dạng Markdown comment mới không."
+            explanation: "Đúng vì các custom doclet hoặc công cụ phân tích tài liệu dựa trên Compiler Tree API (DocCommentTree / DocTreeVisitor) cần hỗ trợ các node Markdown (như RawTextTree với Kind.MARKDOWN) mới trong JDK 23."
+          - id: "B"
+            answer: "Doclet có tự tối ưu bytecode Java khi build không."
+            explanation: "Sai vì doclet chỉ xử lý cây cú pháp và tài liệu của chương trình để tạo đầu ra tài liệu/báo cáo, không tối ưu bytecode."
+          - id: "C"
+            answer: "Doclet có tự thay module-info khi build không."
+            explanation: "Sai vì doclet không chỉnh sửa tệp cấu hình module-info.java."
+          - id: "D"
+            answer: "Doclet có tự chạy code Java trong comment không."
+            explanation: "Sai vì vấn đề tương thích chính khi chuyển sang /// là bộ phân tích AST/DocTree của doclet cũ có nhận diện và xử lý đúng cấu trúc Markdown mới hay không."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Generational ZGC và đo lường chẩn đoán JVM"
+    questions:
+      - index: 0
+        question: "Với flag -XX:+UseZGC trên JDK 23, collector chọn mode nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Serial GC được bật vì mode ZGC bị bỏ."
+            explanation: "Sai vì ZGC không bị thay thế bởi Serial GC; cờ -XX:+UseZGC luôn kích hoạt bộ thu gom rác ZGC."
+          - id: "B"
+            answer: "ZGC phân thế hệ làm chế độ mặc định."
+            explanation: "Đúng vì theo JEP 474 từ JDK 23, khi dùng -XX:+UseZGC thì Generational ZGC được chọn làm mặc định (và mode non-generational bị đánh dấu deprecated rồi gỡ bỏ ở JDK 24)."
+          - id: "C"
+            answer: "ZGC một thế hệ được chọn làm mặc định."
+            explanation: "Sai vì đó là hành vi cũ của JDK 21 (khi phải thêm -XX:+ZGenerational); từ JDK 23 trở đi chế độ phân thế hệ đã đảo thành mặc định."
+          - id: "D"
+            answer: "Parallel GC được bật theo cấu hình code."
+            explanation: "Sai vì cờ -XX:+UseZGC chỉ định rõ bộ thu gom ZGC chứ không bao giờ bật Parallel GC."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Tuyên bố nào đúng về ZGC và collector mặc định trong JDK 23?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ZGC chỉ dùng được với các ứng dụng có JPMS."
+            explanation: "Sai vì việc chọn GC qua cờ JVM độc lập hoàn toàn với việc ứng dụng dùng classpath hay JPMS module."
+          - id: "B"
+            answer: "ZGC chỉ dùng khi project bật preview."
+            explanation: "Sai vì ZGC (cũng như Generational ZGC) là tính năng sản xuất ổn định, không cần cờ --enable-preview."
+          - id: "C"
+            answer: "ZGC không tự là collector mặc định của JVM."
+            explanation: "Đúng vì bộ thu gom rác mặc định của HotSpot JVM trên đa số cấu hình máy chủ vẫn là G1 GC; muốn dùng ZGC cần truyền tường minh -XX:+UseZGC."
+          - id: "D"
+            answer: "ZGC là collector mặc định trên các JVM JDK 23."
+            explanation: "Sai vì JEP 474 chỉ đặt Generational làm mode mặc định bên trong ZGC chứ không thay G1 GC thành ZGC làm mặc định toàn cục của JVM."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Generational ZGC khai thác đặc tính nào của các đối tượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tuổi thọ giữa các đối tượng thường khác nhau."
+            explanation: "Đúng vì giả thuyết thế hệ yếu (weak generational hypothesis) cho thấy phần lớn đối tượng chết rất sớm sau khi cấp phát; tách vùng young và old giúp ZGC thu hồi đối tượng ngắn hạn thường xuyên hơn với chi phí thấp hơn."
+          - id: "B"
+            answer: "Các đối tượng đều có kích thước bằng nhau."
+            explanation: "Sai vì đối tượng trên Java heap có kích thước khác nhau tùy trường và mảng, ZGC quản lý qua các vùng page nhỏ/vừa/lớn chứ không giả định kích thước đồng nhất."
+          - id: "C"
+            answer: "Các đối tượng đều phải nằm ngoài Java heap."
+            explanation: "Sai vì Generational ZGC thu gom các đối tượng cấp phát ngay bên trong Java heap được quản lý bởi JVM."
+          - id: "D"
+            answer: "Các đối tượng đều tồn tại tới khi JVM dừng."
+            explanation: "Sai vì nếu mọi đối tượng đều sống mãi thì việc chia thế hệ trẻ/già sẽ không mang lại lợi ích thu gom sớm."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi benchmark ZGC cho API production, nên đo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "GC pause, p99 latency và chi phí CPU."
+            explanation: "Đúng vì ZGC tối ưu độ trễ đuôi (pause dưới mức mili-giây) bằng cách làm nhiều việc đồng thời với ứng dụng; đo p99/p99.9 latency, thời gian pause và CPU overhead giúp đánh giá chính xác mức đánh đổi trên workload thực tế."
+          - id: "B"
+            answer: "Số class, tên module và tổng import."
+            explanation: "Sai vì các chỉ số cấu trúc tĩnh này không phản ánh hiệu năng thu gom rác hay độ trễ đáp ứng của dịch vụ API."
+          - id: "C"
+            answer: "Số heading Javadoc và file tài liệu."
+            explanation: "Sai vì tài liệu Javadoc không tồn tại trong runtime heap và không ảnh hưởng tới hành vi GC."
+          - id: "D"
+            answer: "Số dòng mã nguồn và số file .jar."
+            explanation: "Sai vì benchmark hiệu năng GC cần đo hành vi bộ nhớ, độ trễ và tài nguyên CPU lúc chạy chứ không đo kích thước mã nguồn tĩnh."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Flag nào bật Unified Logging cho thông tin GC của JVM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng -Xdoclint khi khởi động tiến trình."
+            explanation: "Sai vì -Xdoclint là tùy chọn của javac/javadoc để kiểm tra tài liệu, không phải cờ JVM Unified Logging."
+          - id: "B"
+            answer: "Dùng --module-path khi khởi động tiến trình."
+            explanation: "Sai vì --module-path chỉ định đường dẫn chứa các module ứng dụng."
+          - id: "C"
+            answer: "Dùng -sourcepath khi khởi động tiến trình."
+            explanation: "Sai vì -sourcepath là tùy chọn của trình biên dịch và công cụ tài liệu để tìm mã nguồn."
+          - id: "D"
+            answer: "Dùng -Xlog:gc* khi khởi động tiến trình."
+            explanation: "Đúng vì từ Java 9+, khung Unified JVM Logging (JEP 158/271) dùng -Xlog:gc* (ví dụ kèm file đầu ra và rotation) để ghi nhận chi tiết các pha GC, thời gian pause và dung lượng heap."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Đánh giá đổi collector sang ZGC cần so sánh yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lệnh trong file manifest của ứng dụng."
+            explanation: "Sai vì thông tin trong MANIFEST.MF không dùng để đánh giá hiệu năng của bộ thu gom rác."
+          - id: "B"
+            answer: "Độ trễ, throughput và chi phí tài nguyên."
+            explanation: "Đúng vì chuyển từ G1 sang Generational ZGC là quyết định kiến trúc cần cân đối giữa độ trễ đuôi thấp, thông lượng xử lý (throughput) và mức tiêu thụ CPU/RAM thực tế."
+          - id: "C"
+            answer: "Số lượng dòng comment Java của dự án."
+            explanation: "Sai vì comment trong mã nguồn bị lược bỏ khi biên dịch và không ảnh hưởng đến hiệu năng runtime của GC."
+          - id: "D"
+            answer: "Kích thước của mã nguồn chưa biên dịch."
+            explanation: "Sai vì kích thước mã nguồn không phản ánh tốc độ cấp phát đối tượng hay áp lực heap khi ứng dụng chạy."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi container giới hạn bộ nhớ, nên quan sát gì với ZGC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số các lệnh import trong project."
+            explanation: "Sai vì import chỉ là chỉ dẫn tên kiểu lúc biên dịch, không tiêu tốn bộ nhớ runtime liên quan đến giới hạn container."
+          - id: "B"
+            answer: "Heap, native memory và RSS của tiến trình."
+            explanation: "Đúng vì ngoài Java heap (-Xmx), JVM và ZGC còn dùng native memory cho cấu trúc dữ liệu nội bộ, metaspace, code cache và thread stack; theo dõi đồng thời heap, NMT và RSS giúp tránh OOMKiller trong container."
+          - id: "C"
+            answer: "Tên file, package và phiên bản thư viện."
+            explanation: "Sai vì thông tin đóng gói không cho biết mức tiêu thụ RAM thực tế của tiến trình so với giới hạn cgroup của container."
+          - id: "D"
+            answer: "Kích thước tài liệu HTML trong Javadoc."
+            explanation: "Sai vì tài liệu HTML do Javadoc sinh ra không được nạp vào bộ nhớ của tiến trình dịch vụ Java."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Stream Gatherers: Biến đổi luồng tùy biến"
+    questions:
+      - index: 0
+        question: "Stream Gatherers ở JDK 23 khi nào trở thành API chuẩn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được chuẩn hóa từ JDK 21 cùng virtual thread."
+            explanation: "Sai vì JDK 21 chuẩn hóa Virtual Threads (JEP 444) nhưng chưa có Stream Gatherers."
+          - id: "B"
+            answer: "Được chuẩn hóa từ JDK 17 cùng sealed class."
+            explanation: "Sai vì JDK 17 chuẩn hóa Sealed Classes (JEP 409) và chưa hề có java.util.stream.Gatherer."
+          - id: "C"
+            answer: "Được chuẩn hóa từ JDK 24 sau các đợt preview."
+            explanation: "Đúng vì Stream Gatherers trải qua preview ở JDK 22 (JEP 461) và JDK 23 (JEP 473), sau đó chính thức trở thành API chuẩn ở JDK 24 (JEP 485)."
+          - id: "D"
+            answer: "Được chuẩn hóa ngay trong Java 23 preview."
+            explanation: "Sai vì tại JDK 23 (JEP 473), Stream Gatherers vẫn là tính năng preview thứ hai nên cần bật --enable-preview; đến JDK 24 mới bỏ cờ preview."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Phép biến đổi trung gian với Gatherer được gọi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Stream.toList với ClassLoader tương ứng."
+            explanation: "Sai vì Stream.toList() là terminal operation thu thập kết quả thành List chứ không nhận Gatherer hay làm phép biến đổi trung gian."
+          - id: "B"
+            answer: "Dùng Stream.collect với ClassFile tương ứng."
+            explanation: "Sai vì Stream.collect nhận Collector (phép kết thúc luồng) chứ không nhận Gatherer, và ClassFile là API thao tác bytecode."
+          - id: "C"
+            answer: "Dùng Stream.concat với MethodHandle tương ứng."
+            explanation: "Sai vì Stream.concat dùng để nối hai Stream chứ không thực hiện phép biến đổi Gatherer."
+          - id: "D"
+            answer: "Dùng Stream.gather với Gatherer tương ứng."
+            explanation: "Đúng vì java.util.stream.Stream bổ sung intermediate operation gather(Gatherer<? super T, A, R>) để chèn logic biến đổi tùy biến vào giữa pipeline (ví dụ kết hợp với các factory trong java.util.stream.Gatherers)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Gatherers.windowFixed(3) trên 1,2,3,4,5,6,7 cho gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các nhóm [1], [2], [3] và [4,5,6,7]."
+            explanation: "Sai vì windowFixed(3) gom lần lượt từng lô tối đa 3 phần tử từ đầu luồng, không giữ 3 nhóm đơn lẻ rồi dồn hết phần còn lại vào cuối."
+          - id: "B"
+            answer: "Các nhóm [1,2], [3,4] và [5,6,7]."
+            explanation: "Sai vì kích thước cửa sổ cố định được truyền là 3 chứ không phải 2."
+          - id: "C"
+            answer: "Các nhóm [1,2,3], [4,5,6] và [7]."
+            explanation: "Đúng vì Gatherers.windowFixed(int windowSize) gom các phần tử nối tiếp thành từng List kích thước windowSize, và phát nốt nhóm cuối còn lại (nhỏ hơn windowSize) là [7] khi luồng kết thúc."
+          - id: "D"
+            answer: "Các nhóm [1,2,3] và [4,5,6] thôi."
+            explanation: "Sai vì windowFixed không bỏ qua phần tử dư ở cuối luồng; phần tử 7 được phát ra trong nhóm cuối [7]."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Gatherers.windowSliding(3) trên 1,2,3,4 tạo cửa sổ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cửa sổ [1,2,3] và [2,3,4] giao nhau."
+            explanation: "Đúng vì Gatherers.windowSliding(3) trượt từng bước 1 phần tử qua luồng đầu vào [1,2,3,4], tạo thành hai cửa sổ liên tiếp [1,2,3] và [2,3,4]."
+          - id: "B"
+            answer: "Cửa sổ [1,3,4] và [1,2,4] lệch nhau."
+            explanation: "Sai vì cửa sổ trượt chỉ lấy các phần tử đứng liền kề liên tiếp trong thứ tự của Stream, không nhảy cóc bỏ phần tử ở giữa."
+          - id: "C"
+            answer: "Cửa sổ [1,2] và [3,4] không giao nhau."
+            explanation: "Sai vì kích thước cửa sổ được chỉ định là 3 và windowSliding có sự gối đầu (trượt từng 1 phần tử), không phải chia cố định từng cặp 2."
+          - id: "D"
+            answer: "Cửa sổ [1,2,3] và [4] không giao nhau."
+            explanation: "Sai vì kết quả tách rời đó là hành vi của windowFixed(3), còn windowSliding(3) trượt bước 1 nên tạo [1,2,3] và [2,3,4]."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Gatherers.scan áp dụng lên stream có thứ tự cho kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một danh sách lệnh bytecode sau khi build."
+            explanation: "Sai vì Gatherers.scan là phép biến đổi Stream xử lý phần tử tuần tự theo hàm tích lũy, không liên quan đến bytecode."
+          - id: "B"
+            answer: "Một giá trị tổng duy nhất khi luồng kết thúc."
+            explanation: "Sai vì chỉ phát một giá trị tổng hợp duy nhất ở cuối luồng là hành vi của Gatherers.fold (hoặc Stream.reduce), không phải scan."
+          - id: "C"
+            answer: "Một danh sách phần tử đã xóa các bản sao."
+            explanation: "Sai vì xóa bản sao là nhiệm vụ của distinct(), còn scan tính toán tích lũy lũy tiến (prefix scan) qua từng phần tử."
+          - id: "D"
+            answer: "Các giá trị tích lũy sau mỗi phần tử mới."
+            explanation: "Đúng vì Gatherers.scan(initialSupplier, scanner) duy trì trạng thái tích lũy và phát ra kết quả tích lũy mới ngay sau mỗi phần tử đầu vào được xử lý."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Gatherers.fold khác scan ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát bản sao của từng phần tử đầu vào."
+            explanation: "Sai vì cả fold và scan đều áp dụng hàm kết hợp trạng thái chứ không phát nguyên trạng phần tử gốc."
+          - id: "B"
+            answer: "Phát các cửa sổ trượt ở mỗi bước."
+            explanation: "Sai vì phát cửa sổ trượt là nhiệm vụ của Gatherers.windowSliding."
+          - id: "C"
+            answer: "Phát kết quả tích lũy sau từng phần tử."
+            explanation: "Sai vì đó chính là hành vi của Gatherers.scan, khác với fold."
+          - id: "D"
+            answer: "Phát một kết quả tổng hợp khi kết thúc."
+            explanation: "Đúng vì Gatherers.fold(initialSupplier, folder) chỉ tích lũy trạng thái trong suốt luồng và phát ra đúng một giá trị kết quả cuối cùng trong finisher khi upstream hoàn tất (hữu ích khi muốn giữ tính chất intermediate operation thay vì kết thúc ngay như reduce)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Gatherers.mapConcurrent bảo đảm đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy tác vụ tuần tự trên một thread cố định."
+            explanation: "Sai vì mapConcurrent chạy các lời gọi mapper đồng thời (trên các virtual thread) tối đa theo tham số maxConcurrency."
+          - id: "B"
+            answer: "Chạy song song và đảo thứ tự kết quả đầu ra."
+            explanation: "Sai vì mapConcurrent luôn thu nhận và đẩy kết quả ra downstream theo đúng encounter order của luồng gốc."
+          - id: "C"
+            answer: "Giới hạn tác vụ đồng thời nhưng giữ thứ tự kết quả."
+            explanation: "Đúng vì Gatherers.mapConcurrent(maxConcurrency, mapper) giới hạn số lượng virtual thread chạy đồng thời không vượt quá maxConcurrency, đồng thời vẫn bảo toàn thứ tự xuất hiện của kết quả theo thứ tự đầu vào."
+          - id: "D"
+            answer: "Chạy tác vụ không giới hạn độ đồng thời."
+            explanation: "Sai vì tham số đầu tiên maxConcurrency bắt buộc phải được truyền để chặn trần số tác vụ chạy đồng thời, tránh quá tải tài nguyên bên ngoài."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Gatherers.mapConcurrent(0, mapper) sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném IllegalArgumentException với mức 0."
+            explanation: "Đúng vì đặc tả Gatherers.mapConcurrent(int maxConcurrency, Function) yêu cầu maxConcurrency > 0; nếu truyền giá trị <= 0 sẽ ném IllegalArgumentException."
+          - id: "B"
+            answer: "Trả Stream rỗng mà không có ngoại lệ."
+            explanation: "Sai vì 0 là tham số cấu hình độ đồng thời không hợp lệ nên bị từ chối ngay bằng IllegalArgumentException."
+          - id: "C"
+            answer: "Tự đổi sang mức 1 rồi thực hiện tuần tự."
+            explanation: "Sai vì API chuẩn không âm thầm sửa tham số 0 thành 1; muốn giới hạn 1 tác vụ đồng thời phải truyền tường minh 1."
+          - id: "D"
+            answer: "Tự chọn mức theo số CPU đang hoạt động."
+            explanation: "Sai vì mapConcurrent dùng cho các tác vụ I/O/blocking trên virtual thread với giới hạn tường minh do caller quy định, không tự lấy Runtime.availableProcessors() khi truyền 0."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Custom Gatherer thích hợp với loại xử lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp quyền deep reflection cho một package."
+            explanation: "Sai vì quyền reflection thuộc cơ chế JPMS (--add-opens / Module.addOpens), không liên quan đến Stream Gatherer."
+          - id: "B"
+            answer: "Biến đổi trung gian có trạng thái qua nhiều phần tử."
+            explanation: "Đúng vì Gatherer bổ sung cho Stream khả năng định nghĩa các intermediate operation tùy biến (có thể 1-1, 1-n, n-1, n-m, có trạng thái và hỗ trợ short-circuiting) mà map/filter/flatMap khó hoặc không biểu diễn được."
+          - id: "C"
+            answer: "Sinh bảng cơ sở dữ liệu với chú thích Javadoc."
+            explanation: "Sai vì Gatherer là trừu tượng xử lý luồng dữ liệu tại runtime trong java.util.stream."
+          - id: "D"
+            answer: "Thêm exports vào module-info của ứng dụng."
+            explanation: "Sai vì xuất package trong module là khai báo cấu trúc module, không phải phép biến đổi dữ liệu trên Stream."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Nếu Gatherer không có combiner có ích, cần lưu ý gì khi dùng parallel?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo thread mới cho mỗi bản ghi đầu vào."
+            explanation: "Sai vì Stream song song dùng ForkJoinPool và khi thiếu combiner hợp lệ, gather sẽ không tự chia nhỏ song song từng bản ghi vào pool mới."
+          - id: "B"
+            answer: "Tự chạy song song các integrator của gatherer."
+            explanation: "Sai vì để chạy song song nhiều phân đoạn độc lập rồi ghép trạng thái lại, Stream bắt buộc cần một combiner thực thụ; thiếu combiner (dùng defaultCombiner()) thì khâu gather phải đánh giá tuần tự."
+          - id: "C"
+            answer: "Phát sinh lỗi khi Stream có nhiều phần tử."
+            explanation: "Sai vì Stream.gather trên parallel stream vẫn chạy đúng và không ném ngoại lệ khi Gatherer dùng defaultCombiner(); nó chỉ không tận dụng được thực thi song song cho bước gather."
+          - id: "D"
+            answer: "Không mặc định tối ưu song song việc gather dữ liệu."
+            explanation: "Đúng vì theo thiết kế của Gatherer API, một Gatherer chỉ được song song hóa trên parallel stream nếu cung cấp combiner hợp lệ (khác defaultCombiner()); nếu không, bước gather được thực hiện tuần tự để bảo toàn tính đúng đắn của trạng thái."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Class-File API chuẩn hóa"
+    questions:
+      - index: 0
+        question: "Class-File API từng preview ở Java 23 chuẩn hóa từ bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được chuẩn hóa ngay tại JDK 23 preview."
+            explanation: "Sai vì ở JDK 23 (JEP 466), Class-File API vẫn ở trạng thái Second Preview chứ chưa phải API chính thức."
+          - id: "B"
+            answer: "Được chuẩn hóa từ JDK 17, cùng sealed class."
+            explanation: "Sai vì ở thời điểm JDK 17, Class-File API chưa tồn tại trong thư viện chuẩn."
+          - id: "C"
+            answer: "Được chuẩn hóa từ JDK 21, cùng record pattern."
+            explanation: "Sai vì JEP đầu tiên của Class-File API mới chỉ ở mức preview tại JDK 22 (JEP 457)."
+          - id: "D"
+            answer: "Được chuẩn hóa từ JDK 24, dùng Class-File API."
+            explanation: "Đúng vì sau hai đợt preview ở JDK 22 (JEP 457) và JDK 23 (JEP 466), Class-File API chính thức được chuẩn hóa ở JDK 24 (JEP 484)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Package chuẩn của Class-File API trên JDK mới là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng java.nio.classloader của java.net.http."
+            explanation: "Sai vì không tồn tại package java.nio.classloader, và module java.net.http chỉ phục vụ HTTP Client."
+          - id: "B"
+            answer: "Dùng java.lang.classfile thuộc module java.base."
+            explanation: "Đúng vì từ JDK 24 (sau preview ở JDK 22–23), toàn bộ Class-File API nằm trong gói java.lang.classfile (và các gói con như attribute, instruction, constantpool) thuộc module lõi java.base."
+          - id: "C"
+            answer: "Dùng java.util.bytecode thuộc module java.sql."
+            explanation: "Sai vì không có package java.util.bytecode và module java.sql chỉ xử lý JDBC."
+          - id: "D"
+            answer: "Dùng javax.classfile.parser của jdk.compiler."
+            explanation: "Sai vì API chuẩn đặt trong java.lang.classfile thuộc java.base, không nằm ở javax.classfile.parser hay jdk.compiler."
+        correctAnswerId: "B"
+      - index: 2
+        question: "ClassFile.of().parse(bytes) tạo ra đối tượng kiểu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ClassModel mô tả cấu trúc class file đã đọc."
+            explanation: "Đúng vì ClassFile.of().parse(byte[]) phân tích mảng byte của tệp .class và trả về java.lang.classfile.ClassModel biểu diễn các trường, phương thức, thuộc tính và hằng số của lớp đó."
+          - id: "B"
+            answer: "ClassLoader có quyền tải bytecode của class."
+            explanation: "Sai vì ClassFile.parse chỉ đọc cấu trúc dữ liệu tệp .class ở dạng mô hình, không tạo ClassLoader hay nạp lớp vào JVM."
+          - id: "C"
+            answer: "MethodHandle có thể chạy method main của class."
+            explanation: "Sai vì MethodHandle thuộc java.lang.invoke để gọi phương thức runtime, còn ClassFile.parse trả về ClassModel phục vụ kiểm tra/biến đổi cấu trúc classfile."
+          - id: "D"
+            answer: "Object instance được khởi tạo ngay từ bytecode."
+            explanation: "Sai vì parse(bytes) không khởi chạy static initializer hay tạo thực thể đối tượng của class."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Mô hình ClassModel trên API hiện đại có thuộc tính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu tên class, không có metadata khác."
+            explanation: "Sai vì ClassModel cung cấp đầy đủ thông tin về fields, methods, interfaces, superclass, attributes, flags và constant pool của classfile."
+          - id: "B"
+            answer: "Mutable và ghi tự động vào class file gốc."
+            explanation: "Sai vì Class-File API áp dụng mô hình dữ liệu bất biến (immutable elements) và biến đổi luồng qua ClassTransform chứ không sửa trực tiếp tại chỗ."
+          - id: "C"
+            answer: "Bất biến và có thể đọc metadata theo nhu cầu."
+            explanation: "Đúng vì ClassModel được thiết kế bất biến (immutable) và phân giải lười (lazy parsing) các thành phần bên trong khi caller truy cập, giúp tiết kiệm bộ nhớ và chi phí phân tích."
+          - id: "D"
+            answer: "Tự chuyển các bytecode thành Java source."
+            explanation: "Sai vì Class-File API thao tác ở mức cấu trúc bytecode và attribute chứ không phải trình dịch ngược (decompiler) ra mã nguồn Java."
+        correctAnswerId: "C"
+      - index: 4
+        question: "ClassFile.build dùng cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi file HTML thành tài liệu Markdown."
+            explanation: "Sai vì ClassFile thuộc java.lang.classfile dùng để làm việc với bytecode JVM, không xử lý HTML hay Markdown."
+          - id: "B"
+            answer: "Sinh một class file thành dữ liệu mảng byte."
+            explanation: "Đúng vì ClassFile.build(ClassDesc, Consumer<ClassBuilder>) dựng một định nghĩa lớp mới thông qua ClassBuilder và trả về mảng byte[] hoàn chỉnh của tệp .class."
+          - id: "C"
+            answer: "Chạy method main của class vừa được đọc."
+            explanation: "Sai vì ClassFile.build chỉ sinh mảng byte .class chứ không nạp hay thực thi phương thức main."
+          - id: "D"
+            answer: "Cho phép reflection vào các private member."
+            explanation: "Sai vì ClassFile.build sinh bytecode class mới chứ không mở quyền reflection của JPMS."
+        correctAnswerId: "B"
+      - index: 5
+        question: "ClassFile.transformClass làm việc gì cùng ClassTransform?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo byte class file đã biến đổi theo quy tắc."
+            explanation: "Đúng vì ClassFile.transformClass(ClassModel, ClassTransform) duyệt các phần tử của ClassModel gốc qua pipeline ClassTransform (lọc, thay thế, thêm mới method/code) và xuất ra byte[] của class file mới."
+          - id: "B"
+            answer: "Biên dịch file nguồn chưa được tạo trên đĩa."
+            explanation: "Sai vì transformClass nhận vào ClassModel đã có từ bytecode chứ không biên dịch mã nguồn .java."
+          - id: "C"
+            answer: "Đổi tên các package mà project đang dùng."
+            explanation: "Sai vì transformClass chỉ biến đổi đúng một ClassModel thành byte[] theo logic trong ClassTransform được truyền vào, không tự động đổi tên hàng loạt package của dự án."
+          - id: "D"
+            answer: "Chuyển object MethodHandle thành Java thread."
+            explanation: "Sai vì ClassTransform xử lý mô hình bytecode class file chứ không liên quan tới Thread hay MethodHandle."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Tiến hóa ngôn ngữ JDK 24–26 và quản lý tính năng Preview"
+    questions:
+      - index: 0
+        question: "Module import declarations có trạng thái nào ở JDK 25?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vẫn là incubator không có cú pháp ổn định."
+            explanation: "Sai vì Module Import Declarations là tính năng ngôn ngữ (preview ở JDK 23 JEP 476 và JDK 24 JEP 494, không phải incubator module) và đã ổn định tại JDK 25."
+          - id: "B"
+            answer: "Chỉ còn thẻ @import của công cụ Javadoc."
+            explanation: "Sai vì Javadoc không có thẻ @import thay cho cú pháp ngôn ngữ Java import module."
+          - id: "C"
+            answer: "Đã bị gỡ khỏi trình biên dịch Java hiện đại."
+            explanation: "Sai vì tính năng này không bị gỡ bỏ mà được hoàn thiện qua hai kỳ preview rồi đưa vào chuẩn ngôn ngữ JDK 25."
+          - id: "D"
+            answer: "Đã thành tính năng ngôn ngữ chính thức ở JDK 25."
+            explanation: "Đúng vì JEP 511 ở JDK 25 đã chuẩn hóa Module Import Declarations (cú pháp import module M;), không còn phải bật --enable-preview."
+        correctAnswerId: "D"
+      - index: 1
+        question: "import module java.base ở JDK 25 hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mở các private package để reflection tùy ý."
+            explanation: "Sai vì import module chỉ hỗ trợ tra cứu tên kiểu trong tệp nguồn lúc biên dịch, hoàn toàn không thay đổi đóng gói mạnh hay quyền reflection của JPMS."
+          - id: "B"
+            answer: "Thêm requires vào module-info của các module."
+            explanation: "Sai vì khai báo phụ thuộc giữa các module vẫn phải viết tường minh bằng requires trong tệp module-info.java."
+          - id: "C"
+            answer: "Nhập tên kiểu public từ các package được export."
+            explanation: "Đúng vì import module java.base cho phép dùng trực tiếp tên ngắn của mọi public top-level class/interface thuộc tất cả package mà java.base exports cho module hiện tại (cùng các module được requires transitive)."
+          - id: "D"
+            answer: "Tải trước các class của java.base khi chạy."
+            explanation: "Sai vì tương tự import pkg.*, import module chỉ có tác dụng rút gọn tên kiểu ở thời điểm biên dịch, không làm thay đổi cơ chế nạp lớp lười (lazy class loading) của JVM."
+        correctAnswerId: "C"
+      - index: 2
+        question: "import module và requires trong module-info khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một bên xóa package, một bên thay class loader."
+            explanation: "Sai vì cả import module lẫn requires đều không xóa package hay thay đổi cơ chế ClassLoader."
+          - id: "B"
+            answer: "Cả hai chỉ khai báo quyền reflection private."
+            explanation: "Sai vì quyền deep reflection vào thành viên private trong module-info do từ khóa opens đảm nhiệm, không phải import module hay requires."
+          - id: "C"
+            answer: "Cả hai chỉ tác động khi chạy javadoc tạo HTML."
+            explanation: "Sai vì cả hai đều là cơ chế chính thức của trình biên dịch Java (và requires còn tham gia đồ thị module khi JVM khởi động)."
+          - id: "D"
+            answer: "Một bên nhập tên kiểu, một bên nêu phụ thuộc module."
+            explanation: "Đúng vì import module nằm ở đầu tệp .java để rút gọn việc viết tên kiểu public từ module được phép đọc, còn requires nằm trong module-info.java để thiết lập phụ thuộc đọc giữa các module ở cả compile time và runtime."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Flexible Constructor Bodies ổn định từ JDK 25 cho phép điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự biến constructor thành phương thức static."
+            explanation: "Sai vì constructor vẫn dùng để khởi tạo instance; JEP 513 chỉ nới lỏng vị trí câu lệnh trong phần prologue trước super(...) hoặc this(...)."
+          - id: "B"
+            answer: "Kiểm tra dữ liệu trước super mà chưa truy cập this."
+            explanation: "Đúng vì JEP 513 (JDK 25) cho phép viết các câu lệnh hợp lệ (như kiểm tra tham số, tính toán biến cục bộ hoặc khởi tạo trường chưa đọc this) ở phần prologue trước lời gọi super(...)/this(...), miễn không đọc hay gọi phương thức trên this chưa khởi tạo xong."
+          - id: "C"
+            answer: "Dùng this tự do trước lời gọi super của lớp cha."
+            explanation: "Sai vì trình biên dịch vẫn cấm đọc trường từ this hoặc gọi method của đối tượng trước khi super(...) hoàn thành để bảo đảm an toàn đối tượng chưa khởi tạo."
+          - id: "D"
+            answer: "Bỏ qua lời gọi superclass constructor trong Java."
+            explanation: "Sai vì chuỗi khởi tạo lớp cha vẫn bắt buộc diễn ra qua super(...) hoặc ủy quyền qua this(...); chỉ có các câu lệnh kiểm tra/chuẩn bị được phép chạy trước đó."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Compact Source Files and Instance Main Methods thành chuẩn ở JDK nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JDK 17, cùng tính năng sealed classes."
+            explanation: "Sai vì tính năng đơn giản hóa chương trình đầu tiên mới bắt đầu preview ở JDK 21 (JEP 445)."
+          - id: "B"
+            answer: "JDK 23, ngay lần công bố preview mới."
+            explanation: "Sai vì tại JDK 23 (JEP 477), tính năng này vẫn là Third Preview chứ chưa ổn định."
+          - id: "C"
+            answer: "JDK 25, sau nhiều đợt thử nghiệm preview."
+            explanation: "Đúng vì sau các vòng preview ở JDK 21–24, JEP 512 trong JDK 25 chính thức chuẩn hóa Compact Source Files and Instance Main Methods (cùng java.lang.IO và tự động import module java.base cho compact source file)."
+          - id: "D"
+            answer: "JDK 21, cùng tính năng virtual thread."
+            explanation: "Sai vì ở JDK 21 (JEP 445), Unnamed Classes and Instance Main Methods mới ở đợt preview đầu tiên."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Scoped Values trong JDK 25 giúp chia sẻ kiểu dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự gán volatile vào các field của object."
+            explanation: "Sai vì ScopedValue là lớp chứa dữ liệu theo phạm vi thực thi chứ không tự biến đổi modifier của các field trên object khác."
+          - id: "B"
+            answer: "Ngữ cảnh bất biến trong phạm vi được ràng buộc."
+            explanation: "Đúng vì JEP 506 chuẩn hóa ScopedValue ở JDK 25 để truyền dữ liệu ngữ cảnh bất biến một chiều trong phạm vi gọi ScopedValue.where(...).run/call(...), nhẹ và an toàn hơn ThreadLocal khi dùng với hàng triệu virtual thread."
+          - id: "C"
+            answer: "Tự thay các List thành immutable collection."
+            explanation: "Sai vì ScopedValue quản lý ràng buộc giá trị theo lexical/dynamic scope chứ không chuyển đổi các kiểu Collection."
+          - id: "D"
+            answer: "Trạng thái global mutable cho các Java thread."
+            explanation: "Sai vì ScopedValue cố ý thiết kế là bất biến trong suốt phạm vi thực thi (và tự gỡ khi thoát scope), tránh rò rỉ hoặc đột biến trạng thái chia sẻ như ThreadLocal."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Structured concurrency trên JDK 26 có trạng thái sử dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự kích hoạt trong các ứng dụng virtual thread."
+            explanation: "Sai vì StructuredTaskScope là API cần chủ động sử dụng và nếu đang ở trạng thái preview thì phải bật cờ preview khi biên dịch và chạy."
+          - id: "B"
+            answer: "Chỉ là API nội bộ của công cụ javadoc."
+            explanation: "Sai vì Structured Concurrency là API đồng thời (concurrency) nằm trong java.util.concurrent (StructuredTaskScope), không thuộc javadoc."
+          - id: "C"
+            answer: "Đã thành ngôn ngữ ổn định từ JDK 17."
+            explanation: "Sai vì ở JDK 17 chưa có Virtual Threads (chuẩn hóa ở JDK 21) lẫn Structured Concurrency."
+          - id: "D"
+            answer: "Vẫn là API preview theo tài liệu JDK 26."
+            explanation: "Đúng vì Structured Concurrency tiếp tục tinh chỉnh thiết kế qua nhiều kỳ incubator/preview (tới JDK 26 vẫn cần --enable-preview), nên cần phân biệt rõ với các API đã ổn định như Virtual Threads hoặc Scoped Values."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Dùng --release 23 thì API chuẩn hóa ở JDK 24 có sẵn để biên dịch không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, khi file source được lưu dưới UTF-8."
+            explanation: "Sai vì bảng mã tệp nguồn UTF-8 không mở khóa các lớp/phương thức chưa tồn tại trong phiên bản phát hành được chỉ định bởi --release."
+          - id: "B"
+            answer: "Không, vì API chưa có ở mức release 23."
+            explanation: "Đúng vì cờ --release 23 giới hạn compiler chỉ nhìn thấy hệ thống API chuẩn của đúng JDK 23 (ví dụ chưa có java.lang.classfile hay Stream.gather ở dạng ổn định của JDK 24)."
+          - id: "C"
+            answer: "Có, chỉ cần có file module-info.java."
+            explanation: "Sai vì module-info.java không thể vượt qua bảng ký hiệu API giới hạn bởi cờ --release 23."
+          - id: "D"
+            answer: "Có, vì compiler mới mở các API hiện có."
+            explanation: "Sai vì mục đích của --release N chính là ngăn code vô tình dùng API chỉ mới được bổ sung ở các phiên bản sau N."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi một tính năng Java 23 ở preview, cần xác minh điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nội dung các comment Javadoc đã sinh."
+            explanation: "Sai vì nội dung Javadoc được xuất ra không kích hoạt hay cấp quyền chạy các tính năng preview của ngôn ngữ/API."
+          - id: "B"
+            answer: "Phiên bản JDK và cờ preview thích hợp."
+            explanation: "Đúng vì tính năng preview luôn gắn chặt với đúng một phiên bản JDK phát hành và bắt buộc phải truyền --enable-preview (cùng --release tương ứng khi biên dịch) ở cả lúc compile lẫn runtime."
+          - id: "C"
+            answer: "Tệp manifest và tên class main."
+            explanation: "Sai vì manifest hay tên lớp main không thay thế được yêu cầu khớp đúng phiên bản JDK và bật cờ --enable-preview."
+          - id: "D"
+            answer: "Phiên bản IDE và số lượng Java source."
+            explanation: "Sai vì cấu hình thực sự quyết định việc biên dịch và thực thi tính năng preview là phiên bản JDK đích và cờ --enable-preview của javac/java."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Nâng code từ preview cũ sang API chuẩn hóa nên thực hiện cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối chiếu API JDK đích và chạy kiểm thử lại."
+            explanation: "Đúng vì các tính năng preview có thể thay đổi chữ ký lớp, tên phương thức hoặc ngữ nghĩa trước khi ổn định (ví dụ giữa JDK 23 preview và JDK 24/25 chuẩn), nên cần bỏ cờ preview, đối chiếu API chính thức ở JDK đích và chạy lại toàn bộ kiểm thử."
+          - id: "B"
+            answer: "Dùng reflection để bỏ qua các lỗi API."
+            explanation: "Sai vì reflection không khắc phục được việc lớp hoặc phương thức preview đã đổi tên/chữ ký ở JDK mới và chỉ làm ẩn lỗi tới runtime."
+          - id: "C"
+            answer: "Giữ nguyên lời gọi cũ vì preview mặc định tương thích."
+            explanation: "Sai vì mục đích của cơ chế JEP preview là thu thập phản hồi để sẵn sàng chỉnh sửa breaking change trước khi chuẩn hóa."
+          - id: "D"
+            answer: "Thay số phiên bản trong tài liệu README."
+            explanation: "Sai vì chỉ sửa tài liệu README không cập nhật mã nguồn hay xác minh tính tương thích với API chuẩn trên JDK mới."
+        correctAnswerId: "A"

@@ -1,0 +1,922 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu trúc PDF, Tọa độ trang, Font và Unicode"
+    questions:
+      - index: 0
+        question: "Cấu trúc nào quyết định thứ tự trang trong PDF?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự content stream được tạo trước"
+            explanation: "Sai vì một trang có thể có nhiều content stream và thứ tự tạo stream trong file vật lý không quy định thứ tự hiển thị trang."
+          - id: "B"
+            answer: "Thứ tự object trong bảng cross-reference"
+            explanation: "Sai vì bảng cross-reference (`xref`) chỉ lưu vị trí byte offset của các object gián tiếp trong tệp để truy xuất ngẫu nhiên, không quy định thứ tự trang."
+          - id: "C"
+            answer: "Thứ tự resource dictionary được khai báo"
+            explanation: "Sai vì resource dictionary khai báo font, ảnh, ExtGState mà trang sử dụng, không quyết định vị trí của trang trong tài liệu."
+          - id: "D"
+            answer: "Cây Page được tham chiếu từ catalog"
+            explanation: "Đúng vì PDF Catalog trỏ tới nút gốc `/Pages`, và cây `/Pages` duyệt mảng `/Kids` theo thứ tự để xác định danh sách và thứ tự các trang."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi đặt nội dung bằng tọa độ PDF, cần tính đến yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự text operator trong stream"
+            explanation: "Sai vì thứ tự các text operator trong content stream quyết định thứ tự vẽ (z-order) chứ không quyết định hệ quy chiếu tọa độ trang."
+          - id: "B"
+            answer: "Độ lớn font đang dùng trên trang"
+            explanation: "Sai vì cỡ font ảnh hưởng tới kích thước chữ hiển thị chứ không xác định gốc tọa độ hay vùng hiển thị của trang."
+          - id: "C"
+            answer: "Hộp trang và ma trận tọa độ hiện hành"
+            explanation: "Đúng vì vị trí hiển thị thực tế phụ thuộc vào `MediaBox`/`CropBox` của trang và Current Transformation Matrix (CTM) đang áp dụng phép dịch chuyển, co giãn hoặc xoay."
+          - id: "D"
+            answer: "Giá trị MediaBox và bỏ qua rotation"
+            explanation: "Sai vì bỏ qua thuộc tính `/Rotate` của trang khi đặt nội dung sẽ khiến chữ hoặc hình bị xoay ngược hoặc lệch vị trí trên các trang landscape."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với PDF có nhiều khổ và hướng trang, cần xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xét khổ và rotation của mỗi trang"
+            explanation: "Đúng vì từng trang PDF có thể khai báo `MediaBox`/`CropBox` và góc `/Rotate` riêng, nên phải đọc kích thước và hướng của từng trang khi vẽ hoặc ghép nội dung."
+          - id: "B"
+            answer: "Chiều rộng của trang cuối cùng"
+            explanation: "Sai vì lấy chiều rộng của trang cuối cùng áp cho mọi trang sẽ gây cắt xén hoặc dư khoảng trắng trên các trang có khổ giấy khác."
+          - id: "C"
+            answer: "Kích thước trang đầu tiên"
+            explanation: "Sai vì các trang sau không bắt buộc giống trang đầu tiên (chẳng hạn báo cáo trộn trang dọc A4 và trang ngang A3)."
+          - id: "D"
+            answer: "Tỷ lệ nén áp dụng toàn tài liệu"
+            explanation: "Sai vì bộ lọc nén stream (như FlateDecode) chỉ nén dữ liệu byte, không ảnh hưởng tới kích thước hình học hay hướng xoay của trang."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao chữ vẽ ở tọa độ cố định có thể bị cắt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Content stream không cho xuống dòng"
+            explanation: "Sai vì content stream cho phép đặt nhiều dòng hoặc dịch chuyển vị trí text (`Td`, `Tm`), vấn đề là phần mềm phải tự tính toán ngắt dòng và kiểm tra biên."
+          - id: "B"
+            answer: "Text stream luôn cắt tại ký tự thứ 100"
+            explanation: "Sai vì định dạng PDF không đặt giới hạn cố định 100 ký tự cho mỗi text stream."
+          - id: "C"
+            answer: "Text có thể vượt phạm vi tọa độ vẽ"
+            explanation: "Đúng vì PDF không tự động co chữ hay đẩy xuống dòng; nếu chuỗi dài vượt quá chiều rộng vùng vẽ hoặc `CropBox`/`MediaBox`, phần tràn ra ngoài sẽ bị cắt mất."
+          - id: "D"
+            answer: "PDF tự bỏ ký tự sau dấu chấm cuối"
+            explanation: "Sai vì dấu chấm câu hay ký tự đặc biệt không làm PDF tự động cắt bỏ phần văn bản phía sau."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Để hiển thị Unicode tiếng Việt ổn định, nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi chuỗi thành WinAnsiEncoding"
+            explanation: "Sai vì `WinAnsiEncoding` (Windows-1252) thiếu nhiều ký tự tiếng Việt có dấu như `ă`, `ơ`, `ư`, `đ` hoặc dấu thanh tổ hợp, dẫn tới lỗi ký tự hoặc exception."
+          - id: "B"
+            answer: "Nhúng font có đủ glyph cần thiết"
+            explanation: "Đúng vì nhúng font TrueType/OpenType Unicode đầy đủ (như Noto Sans, DejaVu Sans, Roboto) dùng `Identity-H` và bảng `/ToUnicode` đảm bảo hiển thị đúng dấu tiếng Việt và copy/search được."
+          - id: "C"
+            answer: "Đặt ToUnicode map mà bỏ font"
+            explanation: "Sai vì `/ToUnicode` chỉ ánh xạ mã glyph sang Unicode khi trích xuất text, không thay thế được dữ liệu hình dáng glyph trong file font để hiển thị."
+          - id: "D"
+            answer: "Chọn Base14 font không kèm dữ liệu glyph"
+            explanation: "Sai vì 14 font chuẩn Base14 (như Helvetica, Times-Roman) chỉ hỗ trợ tập ký tự Latin cơ bản với encoding WinAnsi/MacRoman, không đủ dấu tiếng Việt."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Mục đích chính khi nhúng subset font vào PDF là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ cmap để giảm kích thước tối đa"
+            explanation: "Sai vì giữ bảng ánh xạ ký tự sang glyph (cmap/ToUnicode) vẫn cần thiết để hiển thị và trích xuất văn bản chính xác."
+          - id: "B"
+            answer: "Chuyển font vector thành ảnh bitmap"
+            explanation: "Sai vì font subset vẫn giữ nguyên định dạng vector outline (TrueType/CFF) để phóng to sắc nét ở mọi mức zoom, không chuyển thành bitmap."
+          - id: "C"
+            answer: "Giữ toàn bộ bộ glyph để dễ tìm kiếm"
+            explanation: "Sai vì nhúng toàn bộ font chứa hàng nghìn glyph không dùng tới sẽ làm file PDF phình to không cần thiết, đặc biệt với font CJK hoặc đa ngôn ngữ."
+          - id: "D"
+            answer: "Chỉ nhúng glyph đã dùng để giảm dung lượng"
+            explanation: "Đúng vì font subsetting chỉ trích và nhúng các glyph thực sự xuất hiện trong tài liệu vào PDF, giúp đảm bảo hiển thị chuẩn trên mọi máy mà vẫn tối ưu dung lượng tệp."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Vì sao cần kiểm tra font fallback trong báo cáo tiếng Việt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Fallback luôn giữ nguyên độ rộng từng glyph"
+            explanation: "Sai vì mỗi font có bộ metric (độ rộng, kerning, chiều cao dòng) khác nhau nên font fallback có thể làm tràn cột hoặc lệch bảng."
+          - id: "B"
+            answer: "Fallback luôn chuyển mọi chữ sang font nhúng"
+            explanation: "Sai vì cơ chế fallback chỉ dùng font thay thế khi font chính thiếu glyph, chứ không chuyển ngược các ký tự về font nhúng ban đầu."
+          - id: "C"
+            answer: "Font Unicode nào cũng có cùng bảng glyph"
+            explanation: "Sai vì không phải font nào tự xưng là Unicode cũng chứa đủ mọi khối ký tự, đặc biệt là tập ký tự tiếng Việt có dấu ghép phức tạp."
+          - id: "D"
+            answer: "Font thay thế có thể thiếu glyph và sai bố cục"
+            explanation: "Đúng vì nếu font chính thiếu một số ký tự và engine fallback sang font khác, font thay thế vẫn có thể thiếu glyph (hiện ô vuông `.notdef`) hoặc sai metric làm vỡ bố cục."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Để hỗ trợ văn bản đa ngôn ngữ trong PDF, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển hết sang encoding Latin-1"
+            explanation: "Sai vì Latin-1 (ISO-8859-1) chỉ biểu diễn được một số ngôn ngữ Tây Âu, hoàn toàn không chứa tiếng Việt đầy đủ, tiếng Nhật, Ả Rập hay Thái."
+          - id: "B"
+            answer: "Đổi chiều rộng trang theo ngôn ngữ"
+            explanation: "Sai vì thay đổi khổ giấy không giải quyết được vấn đề thiếu bộ ký tự hay quy tắc ghép dấu của từng hệ chữ."
+          - id: "C"
+            answer: "Dùng một Base14 font mặc định"
+            explanation: "Sai vì Base14 font mặc định không có dữ liệu glyph cho hầu hết các hệ chữ ngoài bảng mã Latin cơ bản."
+          - id: "D"
+            answer: "Glyph và shaping cho hệ chữ"
+            explanation: "Đúng vì hiển thị đa ngôn ngữ (tiếng Việt, CJK, Ả Rập, Ấn Độ...) đòi hỏi font chứa đủ glyph và text shaping (HarfBuzz/ICU) để xử lý dấu ghép, ligature và hướng viết RTL/LTR."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Dàn trang, Bảng, Hình ảnh và Watermark"
+    questions:
+      - index: 0
+        question: "Vì sao PDF tự vẽ text không tự chia trang?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bố trí là thao tác đặt vị trí tường minh"
+            explanation: "Đúng vì ở mức thấp (như `PDPageContentStream`), các toán tử vẽ PDF chỉ đặt ký tự tại tọa độ `(x, y)` cụ thể trên một trang cố định chứ không có mô hình flow layout tự ngắt trang."
+          - id: "B"
+            answer: "PDF không cho phép nhiều đoạn trong trang"
+            explanation: "Sai vì một trang PDF có thể chứa vô số đoạn văn bản và đối tượng đồ họa khác nhau."
+          - id: "C"
+            answer: "Mọi trang chỉ có đúng một content stream"
+            explanation: "Sai vì một trang PDF có thể tham chiếu tới một mảng nhiều content stream chứ không bị giới hạn một stream."
+          - id: "D"
+            answer: "Mọi text stream chỉ hỗ trợ một dòng"
+            explanation: "Sai vì một khối text (`BT...ET`) có thể chứa nhiều dòng bằng các lệnh dịch chuyển dòng như `Td` hoặc `T*`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi vẽ bảng nhiều trang bằng thư viện PDF, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn tất cả hàng rồi sửa số trang"
+            explanation: "Sai vì chèn tất cả hàng vào cùng một trang trước khi ngắt sẽ làm các hàng dưới tràn ra ngoài vùng nhìn thấy của trang đầu tiên."
+          - id: "B"
+            answer: "Tính chiều cao và xử lý ngắt trang"
+            explanation: "Đúng vì khi tự vẽ bảng (hoặc tùy biến layout), phải đo chiều cao từng hàng sau khi wrap text, theo dõi vị trí `y` còn lại và tạo trang mới kèm vẽ lại header khi vượt lề dưới."
+          - id: "C"
+            answer: "Chia đều hàng bất kể chiều cao chữ"
+            explanation: "Sai vì các ô có nội dung dài ngắn khác nhau sẽ có số dòng khác nhau; chia chiều cao cố định đều nhau gây cắt chữ hoặc thừa khoảng trống."
+          - id: "D"
+            answer: "Tăng giới hạn kích thước content stream"
+            explanation: "Sai vì kích thước content stream không tự động chia bảng sang trang kế tiếp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao footer có thể đè lên bảng cuối trang?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lề dưới chưa dành chỗ cho footer"
+            explanation: "Đúng vì nếu phần tính toán ngắt trang cho bảng chỉ dừng ở sát mép dưới trang mà không trừ phần chiều cao dành riêng cho vùng footer (bottom margin), hàng cuối của bảng sẽ vẽ chồng lên footer."
+          - id: "B"
+            answer: "File thiếu thông tin tên người tạo"
+            explanation: "Sai vì trường metadata tên người tạo (`Author`) không tác động tới hình học hay vị trí vẽ của bảng và footer."
+          - id: "C"
+            answer: "Chưa bật chế độ nén content stream"
+            explanation: "Sai vì nén content stream chỉ giảm dung lượng lưu trữ dữ liệu vẽ, không thay đổi tọa độ hiển thị trên trang."
+          - id: "D"
+            answer: "Bảng thiếu định danh trong metadata"
+            explanation: "Sai vì bảng trong content stream là tập các nét kẻ và chữ, không có định danh metadata quyết định tránh va chạm."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi đánh số trang X trên Y trong PDF, thách thức chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không có cách đặt chữ vào footer"
+            explanation: "Sai vì có thể vẽ chữ vào vùng footer của bất kỳ trang nào bằng tọa độ tương ứng."
+          - id: "B"
+            answer: "Chỉ biết số trang sau khi dàn trang"
+            explanation: "Đúng vì trong khi đang render trang đầu tiên theo một lượt (single-pass), tổng số trang `Y` chưa được biết cho tới khi toàn bộ nội dung hoàn tất dàn trang, nên cần render hai lượt hoặc điền `Y` hậu kỳ."
+          - id: "C"
+            answer: "Mỗi trang có giới hạn một số nguyên"
+            explanation: "Sai vì PDF không giới hạn mỗi trang chỉ chứa một số nguyên."
+          - id: "D"
+            answer: "PDF không cho chèn tổng số trang"
+            explanation: "Sai vì có thể chèn tổng số trang bằng cách quay lại cập nhật các trang trước khi lưu tài liệu (hoặc dùng Form XObject placeholder)."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Làm sao giữ đúng tỉ lệ ảnh khi chèn vào PDF?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Co đều theo cả hai chiều của ảnh"
+            explanation: "Đúng vì phải tính cùng một hệ số tỉ lệ `scale` cho cả chiều rộng và chiều cao (`width * scale`, `height * scale`) dựa theo kích thước gốc của ảnh để tránh bị méo hình."
+          - id: "B"
+            answer: "Kéo ngang theo lề trái và phải"
+            explanation: "Sai vì kéo giãn chiều ngang vừa khít lề mà giữ nguyên hoặc đặt tùy ý chiều cao sẽ làm ảnh bị bẹt hoặc dãn lệch tỉ lệ."
+          - id: "C"
+            answer: "Dùng kích thước trang làm chiều ảnh"
+            explanation: "Sai vì gán kích thước ảnh bằng kích thước trang mà không tính tỉ lệ gốc của ảnh sẽ làm biến dạng ảnh."
+          - id: "D"
+            answer: "Giảm chiều cao để vừa trang"
+            explanation: "Sai vì chỉ giảm một chiều (chiều cao) mà không giảm tương ứng chiều rộng sẽ khiến ảnh bị nén dẹt theo chiều dọc."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi thêm watermark, yếu tố nào cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần xét thứ tự vẽ và opacity"
+            explanation: "Đúng vì cần kiểm soát thứ tự vẽ (vẽ trước hay sau nội dung chính để không che khuất chữ) và độ trong suốt (`opacity` qua `ExtGState`) để watermark đủ rõ mà vẫn đọc được tài liệu."
+          - id: "B"
+            answer: "Tốc độ mạng khi xuất file"
+            explanation: "Sai vì tốc độ mạng khi truyền file không ảnh hưởng đến việc hiển thị watermark bên trong tài liệu PDF."
+          - id: "C"
+            answer: "Tên font dùng trong tên tệp"
+            explanation: "Sai vì tên tệp vật lý chứa font trên ổ đĩa không quyết định watermark có che mất nội dung hay không."
+          - id: "D"
+            answer: "Số lượng từ của metadata"
+            explanation: "Sai vì độ dài từ ngữ trong metadata tài liệu không liên quan tới lớp đồ họa watermark trên trang."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "PDFBox, iText/OpenPDF và kết xuất HTML/Markdown sang PDF"
+    questions:
+      - index: 0
+        question: "Trong PDFBox, PDDocument có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý lệnh vẽ cho một trang"
+            explanation: "Sai vì lớp quản lý các lệnh vẽ đồ họa và văn bản trên một trang đơn lẻ là `PDPageContentStream`, không phải `PDDocument`."
+          - id: "B"
+            answer: "Quản lý mô hình tài liệu và trang"
+            explanation: "Đúng vì `PDDocument` là biểu diễn mức cao của toàn bộ tài liệu PDF trong bộ nhớ, quản lý danh sách `PDPage`, metadata, mã hóa và thao tác nạp/lưu file."
+          - id: "C"
+            answer: "Đóng vai trò trình đánh giá chữ ký"
+            explanation: "Sai vì `PDDocument` là mô hình tài liệu tổng thể; việc ký/xác thực chữ ký dùng thêm `PDSignature` và các lớp bảo mật/CMS chuyên biệt."
+          - id: "D"
+            answer: "Chứa thông tin font được nhúng"
+            explanation: "Sai vì thông tin font được biểu diễn bởi các lớp `PDFont` (như `PDType0Font`), gắn vào resource của trang hoặc tài liệu."
+        correctAnswerId: "B"
+      - index: 1
+        question: "PDPageContentStream trong PDFBox dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giải mã toàn bộ tệp đính kèm"
+            explanation: "Sai vì tệp đính kèm được quản lý qua cấu trúc EmbeddedFiles trong document names tree, không qua `PDPageContentStream`."
+          - id: "B"
+            answer: "Ghi các lệnh vẽ lên một trang"
+            explanation: "Đúng vì `PDPageContentStream` cung cấp API cấp thấp để ghi các toán tử vẽ text, đường thẳng, hình chữ nhật, ảnh XObject và biến đổi tọa độ vào content stream của một `PDPage`."
+          - id: "C"
+            answer: "Phân tích chứng thư trong chữ ký"
+            explanation: "Sai vì phân tích chứng thư X.509 trong chữ ký số sử dụng API mật mã (như Java Security/BouncyCastle) kết hợp `PDSignature`, không dùng content stream."
+          - id: "D"
+            answer: "Thêm mục lục ngoài cây tài liệu"
+            explanation: "Sai vì mục lục điều hướng (Outline/Bookmark) thuộc `PDDocumentOutline` gắn trên `PDDocumentCatalog`, không nằm trong `PDPageContentStream`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Sau khi xuất PDF bằng Java, thao tác nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng tài liệu và stream đúng vòng đời"
+            explanation: "Đúng vì cần đóng `PDPageContentStream`/`Document`, `PDDocument` và `OutputStream` theo đúng thứ tự (thường dùng `try-with-resources`) để flush dữ liệu đầy đủ và giải phóng file handle/tài nguyên bộ nhớ tạm."
+          - id: "B"
+            answer: "Giải phóng font rồi giữ stream"
+            explanation: "Sai vì giữ stream mở sau khi xuất xong gây rò rỉ file descriptor và có thể khiến dữ liệu đệm chưa được ghi xuống đĩa."
+          - id: "C"
+            answer: "Đợi GC tự xử lý các stream đã mở"
+            explanation: "Sai vì không nên trông chờ Garbage Collector đóng stream; GC chạy không xác định thời điểm dễ gây lỗi thiếu dữ liệu cuối file hoặc cạn tài nguyên."
+          - id: "D"
+            answer: "Đóng FileOutputStream nhưng giữ document"
+            explanation: "Sai vì đóng `FileOutputStream` trước khi `PDDocument.save()`/đóng document hoàn tất dễ gây `IOException` hoặc hỏng cấu trúc trailer/xref của tệp PDF."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi chọn iText hoặc OpenPDF, yếu tố nào cần xem trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức hỗ trợ đổi tên phương thức"
+            explanation: "Sai vì khả năng đổi tên phương thức khi refactor không phải tiêu chí quyết định khi lựa chọn giữa iText và OpenPDF."
+          - id: "B"
+            answer: "Số lượng file class trong JAR"
+            explanation: "Sai vì số lượng file `.class` trong file JAR ít ảnh hưởng hơn nhiều so với ràng buộc pháp lý, tính năng và bảo trì."
+          - id: "C"
+            answer: "Tốc độ biên dịch mã nguồn"
+            explanation: "Sai vì tốc độ biên dịch dự án Java không phụ thuộc đáng kể vào việc chọn iText hay OpenPDF."
+          - id: "D"
+            answer: "Giấy phép của phiên bản thư viện"
+            explanation: "Đúng vì iText 5/7+ dùng giấy phép AGPL (yêu cầu mở mã nguồn ứng dụng hoặc mua license thương mại), trong khi OpenPDF (fork từ iText cũ) dùng LGPL/MPL thân thiện hơn với phần mềm đóng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để tránh lỗi khi tạo PDF đồng thời, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng document riêng cho mỗi tác vụ"
+            explanation: "Đúng vì các đối tượng như `PDDocument`, `Document` hay `PdfWriter` không thread-safe và giữ trạng thái nội bộ; mỗi request/tác vụ cần khởi tạo instance tài liệu và stream riêng biệt."
+          - id: "B"
+            answer: "Chia sẻ một content stream giữa các luồng"
+            explanation: "Sai vì chia sẻ một content stream giữa nhiều luồng sẽ làm xáo trộn thứ tự toán tử PDF (`BT`/`ET`, `q`/`Q`) và gây hỏng file hoặc exception."
+          - id: "C"
+            answer: "Cho nhiều luồng sửa chung một PDPage"
+            explanation: "Sai vì cho nhiều luồng cùng ghi vào một `PDPage` dẫn đến race condition trên resource dictionary và content stream của trang."
+          - id: "D"
+            answer: "Dùng một OutputStream chung cho mọi tệp"
+            explanation: "Sai vì nhiều luồng ghi chung vào một `OutputStream` sẽ làm dữ liệu byte của các PDF khác nhau trộn lẫn vào nhau."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao HTML sang PDF dễ lệch bố cục so với browser?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PDF buộc mọi phần tử nằm một cột"
+            explanation: "Sai vì PDF hỗ trợ bố cục nhiều cột và tự do đặt tọa độ, không hề ép mọi phần tử vào một cột."
+          - id: "B"
+            answer: "HTML không cho phép dùng font trong PDF"
+            explanation: "Sai vì có thể nhúng font từ HTML/CSS vào PDF thông qua quy tắc `@font-face` hoặc cấu hình font của engine kết xuất."
+          - id: "C"
+            answer: "Engine kết xuất hỗ trợ CSS khác nhau"
+            explanation: "Đúng vì nhiều engine HTML-to-PDF (như Flying Saucer, OpenHTMLtoPDF) không dùng nhân trình duyệt đầy đủ nên hỗ trợ hạn chế CSS hiện đại như Flexbox, Grid hoặc `calc()` so với Chromium/Firefox."
+          - id: "D"
+            answer: "Trình duyệt luôn dùng đơn vị khác CSS"
+            explanation: "Sai vì cả trình duyệt và engine CSS-to-PDF đều tuân theo các đơn vị chuẩn CSS (`px`, `pt`, `mm`, `cm`), sự khác biệt nằm ở mức hỗ trợ thuộc tính và cơ chế phân trang in ấn."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Quy trình chuyển Markdown có cấu trúc sang PDF phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tích Markdown rồi kết xuất PDF"
+            explanation: "Đúng vì cần parse Markdown thành AST/HTML (bằng CommonMark hoặc Flexmark) giữ nguyên heading, bảng, code block rồi áp CSS và render sang PDF bằng engine phù hợp."
+          - id: "B"
+            answer: "Chuyển mã nguồn Markdown thành ảnh"
+            explanation: "Sai vì chuyển văn bản thô `.md` thành ảnh vừa mất khả năng tìm kiếm/copy text vừa làm chữ bị mờ khi phóng to."
+          - id: "C"
+            answer: "Nối toàn bộ các dòng rồi xuất text"
+            explanation: "Sai vì nối toàn bộ dòng thành plain text sẽ làm mất sạch định dạng bảng, danh sách, tiêu đề và liên kết của Markdown."
+          - id: "D"
+            answer: "Đổi trực tiếp extension .md sang .pdf"
+            explanation: "Sai vì đổi tên phần mở rộng `.md` sang `.pdf` không tạo ra cấu trúc nhị phân PDF hợp lệ; trình đọc PDF sẽ báo lỗi hỏng file."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi render HTML với web font, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi font-weight sang giá trị 400"
+            explanation: "Sai vì ép `font-weight: 400` không giải quyết được vấn đề font chữ không được nạp hoặc thiếu glyph."
+          - id: "B"
+            answer: "Khai báo font-family là đủ mọi máy"
+            explanation: "Sai vì chỉ khai báo `font-family` trong CSS mà trên máy chủ hoặc trong bundle không có file font `.ttf`/`.otf` tương ứng thì engine sẽ fallback sai font."
+          - id: "C"
+            answer: "Dùng @media screen để xuất PDF"
+            explanation: "Sai vì khi xuất PDF thường áp dụng `@media print` (và `@page`), không dựa vào `@media screen`."
+          - id: "D"
+            answer: "Engine có thể truy cập và nhúng font"
+            explanation: "Đúng vì engine kết xuất PDF phải đọc được tệp font (qua local path, classpath hoặc URL hợp lệ) và nhúng dữ liệu font vào PDF thì đầu ra mới hiển thị đồng nhất trên mọi thiết bị."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi đánh giá engine HTML-to-PDF, ưu tiên khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý HTML bằng regex từng dòng"
+            explanation: "Sai vì HTML là ngôn ngữ lồng ghép cây DOM, dùng regex xử lý từng dòng rất dễ hỏng cấu trúc và không dựng được layout."
+          - id: "B"
+            answer: "CSS in ấn và khả năng nhúng font"
+            explanation: "Đúng vì chuyển HTML sang PDF chất lượng sản xuất đòi hỏi hỗ trợ tốt `@page`, page-break, lặp `thead` khi ngắt bảng (`CSS Paged Media`) và khả năng nhúng font Unicode đầy đủ."
+          - id: "C"
+            answer: "Tạo ảnh rồi đổi đuôi thành PDF"
+            explanation: "Sai vì tạo ảnh bitmap rồi đổi đuôi `.pdf` sẽ cho file không mở được như PDF chuẩn hoặc mất hoàn toàn text vector."
+          - id: "D"
+            answer: "Hỗ trợ screenshot của trang web"
+            explanation: "Sai vì chụp screenshot toàn trang web không tách trang tự nhiên theo khổ A4/Letter, dễ cắt ngang dòng chữ và tạo file rất nặng."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Trích xuất text/ảnh, OCR, Ghép tách và Liên kết"
+    questions:
+      - index: 0
+        question: "Vì sao text extraction từ PDF có thể sai thứ tự đọc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi trang chỉ được trích từ cuối lên đầu"
+            explanation: "Sai vì không có quy tắc cố định nào buộc trích xuất theo chiều từ cuối trang lên đầu trang."
+          - id: "B"
+            answer: "Văn bản trong PDF luôn được sắp theo từ điển"
+            explanation: "Sai vì PDF lưu các lệnh vẽ theo thứ tự xuất hiện trong content stream chứ không sắp xếp chữ theo thứ tự từ điển."
+          - id: "C"
+            answer: "Lệnh vẽ không bảo đảm thứ tự ngữ nghĩa"
+            explanation: "Đúng vì content stream chỉ chứa các lệnh đặt từng đoạn ký tự ở tọa độ `(x, y)` (ví dụ vẽ cột phải trước cột trái, hoặc vẽ bảng theo cột), nên nếu không có Tagged PDF hoặc thuật toán sắp xếp hình học thì thứ tự text bị đảo lộn."
+          - id: "D"
+            answer: "Bảng xref luôn đảo thứ tự từng từ"
+            explanation: "Sai vì bảng `xref` chỉ quản lý vị trí object trong tệp, không đảo ngược thứ tự từng từ trong nội dung trang."
+        correctAnswerId: "C"
+      - index: 1
+        question: "PDF được scan thành hình ảnh cần bước gì để lấy chữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng độ phân giải khi render PDF"
+            explanation: "Sai vì tăng độ phân giải khi render chỉ làm ảnh hiển thị rõ hơn chứ không biến pixel ảnh thành văn bản có thể copy."
+          - id: "B"
+            answer: "Nhận dạng ký tự bằng OCR phù hợp"
+            explanation: "Đúng vì trang PDF dạng scan thực chất chỉ là ảnh bitmap nhúng bên trong, cần trích xuất/render ảnh trang rồi chạy công cụ OCR (như Tesseract) hỗ trợ ngôn ngữ tương ứng để nhận dạng thành text."
+          - id: "C"
+            answer: "Thay thế font mặc định của PDF"
+            explanation: "Sai vì thay đổi font mặc định không tác dụng lên dữ liệu ảnh raster vốn không hề chứa đối tượng text hay font."
+          - id: "D"
+            answer: "Đọc ToUnicode map của ảnh bitmap"
+            explanation: "Sai vì ảnh bitmap không có bảng `/ToUnicode`; bảng này chỉ tồn tại ở đối tượng font dùng cho text vector."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao thư viện PDF không tự thay thế được OCR?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi hình scan đều có sẵn glyph map"
+            explanation: "Sai vì hình ảnh scan lưu dưới dạng lưới điểm ảnh (pixel), hoàn toàn không có bảng ánh xạ glyph hay mã ký tự."
+          - id: "B"
+            answer: "Mọi PDF đều chứa text đã mã hóa đúng"
+            explanation: "Sai vì rất nhiều PDF xuất từ máy scan hoặc phần mềm cũ chỉ là tập hợp ảnh hoặc vector nét vẽ không có lớp text."
+          - id: "C"
+            answer: "OCR chỉ dùng để ghép tài liệu PDF"
+            explanation: "Sai vì OCR là công nghệ nhận dạng ký tự quang học từ hình ảnh, không phải công cụ ghép nối tệp PDF."
+          - id: "D"
+            answer: "Vẽ PDF không thể tự nhận dạng chữ"
+            explanation: "Đúng vì thư viện PDF (như PDFBox, iText) chỉ đọc/ghi cấu trúc đối tượng PDF và lớp text có sẵn, không có mô hình thị giác máy tính để nhận dạng chữ từ ảnh pixel."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi trích ảnh từ PDF, điều gì cần phân biệt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Content stream với lớp bảo mật tệp"
+            explanation: "Sai vì lớp bảo mật mã hóa áp dụng ở tầng tài liệu hoặc chuỗi/stream, không phải hai loại hình đồ họa khác nhau trên trang."
+          - id: "B"
+            answer: "Image XObject với nội dung vector"
+            explanation: "Đúng vì ảnh raster được lưu dưới dạng `Image XObject` (dữ liệu pixel JPEG/PNG/raw), còn biểu đồ, logo hoặc sơ đồ có thể là `path`/lệnh vẽ vector trong content stream nên không trích được bằng cách quét Image XObject đơn thuần."
+          - id: "C"
+            answer: "Annotation liên kết với trường form"
+            explanation: "Sai vì annotation liên kết và trường AcroForm là các phần tử tương tác, không phải nguồn ảnh nhúng trên trang."
+          - id: "D"
+            answer: "Outline bookmark với metadata trang"
+            explanation: "Sai vì outline bookmark và metadata thuộc phần điều hướng/mô tả tài liệu, tách biệt với đối tượng hình ảnh trong nội dung trang."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi ghép PDF từ nhiều nguồn, điều gì cần giữ nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tham chiếu tài nguyên của trang"
+            explanation: "Đúng vì mỗi trang tham chiếu đến các tài nguyên dùng chung (font, ảnh XObject, ExtGState, color space) qua dictionary; khi copy trang sang PDF đích phải mang theo toàn bộ cây tài nguyên tham chiếu đó."
+          - id: "B"
+            answer: "Chuỗi text được trích từ trang"
+            explanation: "Sai vì ghép PDF hoạt động ở mức đối tượng trang và tài nguyên gốc, không trích text thô rồi vẽ lại."
+          - id: "C"
+            answer: "Nội dung metadata của file đầu"
+            explanation: "Sai vì metadata của file đầu tiên không quyết định việc các trang ghép từ file thứ hai có hiển thị đúng font và ảnh hay không."
+          - id: "D"
+            answer: "Thứ tự byte của các object gốc"
+            explanation: "Sai vì khi ghép sang tệp PDF mới, số hiệu object ID và offset byte trong bảng `xref` chắc chắn phải được đánh số lại."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi tách PDF, cách nào giúp giữ nguyên nội dung trang?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tái tạo trang bằng văn bản trích xuất"
+            explanation: "Sai vì trích văn bản rồi tạo lại trang mới sẽ làm mất sạch định dạng font, hình ảnh, bảng biểu và đồ họa vector của tài liệu gốc."
+          - id: "B"
+            answer: "Cắt file theo các offset byte"
+            explanation: "Sai vì cắt tệp PDF theo byte offset thô sẽ phá hủy header, bảng `xref`, trailer và các object dùng chung."
+          - id: "C"
+            answer: "Sao chép trang kèm tài nguyên tham chiếu"
+            explanation: "Đúng vì sử dụng API tách trang của thư viện PDF (như `Splitter` trong PDFBox) sẽ sao chép từng `PDPage` cùng toàn bộ tài nguyên (font, ảnh, stream) được tham chiếu vào tài liệu mới."
+          - id: "D"
+            answer: "Tạo trang cùng kích thước gốc"
+            explanation: "Sai vì chỉ tạo trang trống cùng kích thước gốc mà không copy content stream và resource sẽ cho ra trang trắng."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Outline hay bookmark trong PDF chủ yếu phục vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân quyền chỉnh sửa từng dòng chữ"
+            explanation: "Sai vì quyền chỉnh sửa nội dung được điều khiển bởi lớp mã hóa/permissions hoặc chữ ký chứng nhận, không phải outline."
+          - id: "B"
+            answer: "Tối ưu nén hình ảnh giữa các trang"
+            explanation: "Sai vì tối ưu nén hình ảnh thuộc cấu trúc stream ảnh và bộ lọc nén, không liên quan đến outline."
+          - id: "C"
+            answer: "Điều hướng theo mục lục phân cấp"
+            explanation: "Đúng vì Document Outline (hiển thị dạng cây Bookmark trong trình đọc PDF) lưu các mục phân cấp trỏ đến trang hoặc tọa độ đích giúp người đọc nhảy nhanh tới từng chương mục."
+          - id: "D"
+            answer: "Mã hóa tài liệu bằng chứng thư số"
+            explanation: "Sai vì mã hóa và chữ ký số sử dụng chứng thư/khóa mật mã trong từ điển `/Encrypt` và `/Sig`, không nằm ở outline."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Để tạo hyperlink nhấp được trên trang PDF, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm URL vào metadata trang"
+            explanation: "Sai vì ghi URL vào metadata tài liệu không tạo ra vùng tương tác có thể bấm vào trên trang."
+          - id: "B"
+            answer: "Dùng annotation có đích liên kết"
+            explanation: "Đúng vì cần gắn một `Link Annotation` (`/Subtype /Link`) với vùng hình chữ nhật (`Rect`) bao quanh chữ/hình và khai báo hành động `/URI` hoặc đích đến trong tài liệu."
+          - id: "C"
+            answer: "Tạo một text field không giá trị"
+            explanation: "Sai vì text field thuộc biểu mẫu AcroForm dùng để nhập dữ liệu, không phải cơ chế tạo liên kết điều hướng."
+          - id: "D"
+            answer: "Gạch chân và tô màu văn bản"
+            explanation: "Sai vì gạch chân và tô xanh văn bản chỉ là trang trí trực quan; nếu thiếu Link Annotation thì người dùng không thể click mở liên kết."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Biểu mẫu AcroForm và Chữ ký số"
+    questions:
+      - index: 0
+        question: "Trường trong PDF AcroForm biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mục lục điều hướng từ trang đầu"
+            explanation: "Sai vì mục lục điều hướng thuộc cấu trúc Document Outline (Bookmark), không phải trường AcroForm."
+          - id: "B"
+            answer: "Lệnh vẽ cố định trên canvas trang"
+            explanation: "Sai vì lệnh vẽ cố định nằm trong content stream tĩnh của trang, còn trường AcroForm là đối tượng tương tác có thể nhập liệu."
+          - id: "C"
+            answer: "Nhóm object nén riêng cho ảnh"
+            explanation: "Sai vì đối tượng nén ảnh là Image XObject, không phải thành phần biểu mẫu."
+          - id: "D"
+            answer: "Trường cho nhập hoặc chọn dữ liệu"
+            explanation: "Đúng vì AcroForm định nghĩa các field tương tác (TextField, CheckBox, RadioButton, ComboBox...) gắn với Widget Annotation trên trang để người dùng hoặc chương trình điền và đọc dữ liệu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi flatten AcroForm, kết quả mong đợi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa giá trị field thành phần hiển thị tĩnh"
+            explanation: "Đúng vì thao tác flatten chuyển nội dung hiển thị (appearance stream) của các field vào content stream tĩnh của trang và xóa trường tương tác, khiến người nhận không sửa được giá trị form nữa."
+          - id: "B"
+            answer: "Tự động ký số mọi trường sau khi điền"
+            explanation: "Sai vì flatten chỉ cố định phần hiển thị của biểu mẫu thành đồ họa tĩnh chứ không tự động thực hiện ký số mật mã."
+          - id: "C"
+            answer: "Đổi field thành các liên kết ngoài tài liệu"
+            explanation: "Sai vì flatten không biến các trường nhập liệu thành hyperlink ra bên ngoài."
+          - id: "D"
+            answer: "Giữ field chỉnh sửa và chỉ khóa metadata"
+            explanation: "Sai vì mục đích của flatten là loại bỏ khả năng chỉnh sửa tương tác của các field, chứ không giữ nguyên field có thể sửa."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi đọc form PDF, thuộc tính nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu field và giá trị hiện hành"
+            explanation: "Đúng vì cần xác định kiểu field (text, checkbox, radio, choice) để hiểu định dạng giá trị và đọc giá trị hiện hành (cũng như tùy chọn export value nếu là nút chọn)."
+          - id: "B"
+            answer: "Phiên bản Java của người tạo"
+            explanation: "Sai vì phiên bản Java của hệ thống tạo file không nằm trong định nghĩa trường biểu mẫu và không giúp giải mã dữ liệu form."
+          - id: "C"
+            answer: "Cỡ giấy khai báo ở trang đầu"
+            explanation: "Sai vì khổ giấy trang đầu không phản ánh tên, kiểu hay giá trị dữ liệu của các trường AcroForm."
+          - id: "D"
+            answer: "Tên file lưu trữ trên đĩa"
+            explanation: "Sai vì tên file lưu trên đĩa chỉ là định danh hệ thống tệp, không chứa thông tin về các trường bên trong biểu mẫu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Điều gì làm một chữ ký số PDF có thể kiểm chứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên người ký trong thuộc tính Author"
+            explanation: "Sai vì thuộc tính `Author` trong metadata chỉ là chuỗi văn bản tự khai báo, ai cũng có thể sửa đổi mà không cần khóa riêng tư."
+          - id: "B"
+            answer: "Chữ ký mật mã bảo vệ dữ liệu được ký"
+            explanation: "Đúng vì chữ ký số PDF tính hàm băm trên phạm vi byte được khai báo trong `/ByteRange` và ký bằng khóa riêng tư kèm chứng thư số (PKCS#7/CMS), giúp xác minh danh tính người ký và tính toàn vẹn dữ liệu."
+          - id: "C"
+            answer: "Ảnh chữ ký sắc nét đặt vào trang cuối"
+            explanation: "Sai vì hình ảnh chữ ký viết tay chèn lên trang chỉ mang tính minh họa trực quan, hoàn toàn có thể bị sao chép và không có giá trị xác thực mật mã."
+          - id: "D"
+            answer: "Dấu thời gian ghi thủ công vào footer"
+            explanation: "Sai vì dòng chữ thời gian gõ ở footer chỉ là text tĩnh thông thường, khác hoàn toàn với dấu thời gian RFC 3161 có chữ ký của TSA."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao thay đổi PDF sau ký có thể làm chữ ký không hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số trang luôn tự tăng sau thao tác lưu"
+            explanation: "Sai vì thao tác lưu bình thường không tự động tăng số trang của tài liệu."
+          - id: "B"
+            answer: "Mọi font tự chuyển sang một mã hóa khác"
+            explanation: "Sai vì font nhúng không tự động đổi bảng mã sau khi ký số."
+          - id: "C"
+            answer: "Byte thuộc phạm vi ký bị thay đổi"
+            explanation: "Đúng vì chữ ký số bảo vệ toàn vẹn theo vùng `/ByteRange` của file; mọi sửa đổi làm thay đổi các byte trong phạm vi đã ký (thay vì thêm incremental update hợp lệ được cho phép) sẽ khiến hàm băm không khớp."
+          - id: "D"
+            answer: "Outline của tài liệu tự bị xóa sạch"
+            explanation: "Sai vì việc chỉnh sửa file không tự động xóa sạch Document Outline, nguyên nhân mất hiệu lực là do sai khác byte hash."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi chèn ảnh chữ ký vào trang, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ảnh PNG luôn đi kèm chứng thư số"
+            explanation: "Sai vì ảnh PNG chỉ là dữ liệu pixel thông thường, không tự mang theo chứng thư số X.509 hay khóa ký mật mã."
+          - id: "B"
+            answer: "Ảnh chữ ký không thay chữ ký số"
+            explanation: "Đúng vì hình ảnh chữ ký chỉ là lớp hiển thị trực quan (visual appearance); để có chữ ký số kiểm chứng được phải thực hiện ký mật mã theo chuẩn PDF signature với chứng thư số."
+          - id: "C"
+            answer: "Độ nét ảnh quyết định xác thực chữ ký"
+            explanation: "Sai vì độ phân giải ảnh nét hay mờ không liên quan đến thuật toán kiểm tra chữ ký số hay chuỗi tin cậy chứng thư."
+          - id: "D"
+            answer: "Tên ảnh đủ để xác nhận người ký"
+            explanation: "Sai vì tên tệp ảnh không có giá trị pháp lý hay mật mã để xác thực danh tính người ký."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong luồng xuất PDF cần ký số, thứ tự nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hoàn thiện tài liệu trước khi ký số"
+            explanation: "Đúng vì phải hoàn tất toàn bộ nội dung, nhúng font, điền/flatten form và metadata trước rồi mới thực hiện ký số ở bước cuối cùng để mọi dữ liệu đều nằm trong vùng bảo vệ toàn vẹn."
+          - id: "B"
+            answer: "Ký số trước khi nhúng font còn thiếu"
+            explanation: "Sai vì nhúng thêm font sau khi ký sẽ làm thay đổi cấu trúc và nội dung byte của PDF, phá vỡ chữ ký đã tạo."
+          - id: "C"
+            answer: "Ký số rồi thay đổi metadata tùy ý"
+            explanation: "Sai vì thay đổi metadata sau khi ký (nếu ghi đè lên vùng đã ký) sẽ làm hỏng chữ ký số; ngay cả incremental update cũng bị hạn chế tùy mức certification."
+          - id: "D"
+            answer: "Ký số trước khi thêm các trang nội dung"
+            explanation: "Sai vì thêm trang nội dung mới sau khi đã ký thường khiến chữ ký trước đó bị đánh dấu không hợp lệ hoặc mất ý nghĩa bảo vệ toàn bộ tài liệu."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Bảo mật, Redaction, Lưu trữ PDF/A và Khả năng tiếp cận"
+    questions:
+      - index: 0
+        question: "Đâu là cách hiểu đúng về bảo vệ PDF bằng mật khẩu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mật khẩu user luôn loại bỏ được metadata"
+            explanation: "Sai vì mật khẩu người dùng (`user password`) dùng để mã hóa và kiểm soát quyền mở file chứ không tự động xóa trường metadata."
+          - id: "B"
+            answer: "Đổi mật khẩu không cần xem thuật toán mã hóa"
+            explanation: "Sai vì các chuẩn mã hóa cũ như RC4 40-bit rất yếu và dễ bẻ khóa; cần chọn thuật toán đủ mạnh như AES-256."
+          - id: "C"
+            answer: "Hạn chế in luôn chống được mọi công cụ"
+            explanation: "Sai vì cờ giới hạn quyền (như cấm in hoặc cấm copy, liên quan `owner password`) chỉ mang tính tuân thủ ở trình đọc PDF; nhiều công cụ bên thứ ba có thể bỏ qua cờ này."
+          - id: "D"
+            answer: "Mã hóa và giới hạn quyền là hai khía cạnh"
+            explanation: "Đúng vì trong PDF, mã hóa nội dung (yêu cầu `user password` để giải mã) và cờ phân quyền thao tác (`owner password`) là hai cơ chế tách biệt với mức độ đảm bảo an toàn khác nhau."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi cần xóa bí mật khỏi PDF, biện pháp nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thu nhỏ chữ về kích thước thấp"
+            explanation: "Sai vì chữ thu nhỏ vẫn tồn tại nguyên vẹn trong content stream, có thể trích xuất text hoặc phóng to đọc lại dễ dàng."
+          - id: "B"
+            answer: "Đổi màu chữ sang nền trắng"
+            explanation: "Sai vì chữ màu trắng trên nền trắng chỉ ẩn về mặt thị giác; công cụ trích xuất hoặc bôi đen chọn text vẫn lấy được toàn bộ nội dung bí mật."
+          - id: "C"
+            answer: "Redact thực sự xóa nội dung nguồn"
+            explanation: "Đúng vì redaction thực sự phải loại bỏ các đối tượng text, ký tự hoặc phần ảnh nằm trong vùng nhạy cảm khỏi content stream và tài nguyên gốc của PDF chứ không chỉ che phủ bên trên."
+          - id: "D"
+            answer: "Đặt khối màu đen che vùng chữ"
+            explanation: "Sai vì đặt một hình chữ nhật màu đen đè lên trên chỉ che mắt người xem nhưng dữ liệu văn bản gốc vẫn nằm ngay bên dưới trong tệp PDF."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi xuất PDF chứa dữ liệu nhạy cảm, metadata nên được xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng metadata thay cơ chế phân quyền truy cập"
+            explanation: "Sai vì metadata (Info dictionary và XMP stream) chỉ là thông tin mô tả công khai bên trong tệp, không có chức năng kiểm soát quyền truy cập."
+          - id: "B"
+            answer: "Đưa toàn bộ thông tin tài khoản vào Author"
+            explanation: "Sai vì đưa thông tin tài khoản vào trường `Author` sẽ làm lộ dữ liệu nhạy cảm cho bất kỳ ai mở xem Document Properties."
+          - id: "C"
+            answer: "Ghi token xác thực vào trường Producer"
+            explanation: "Sai vì ghi token xác thực vào trường `Producer` gây rò rỉ bí mật nghiêm trọng ra tệp PDF xuất khẩu."
+          - id: "D"
+            answer: "Loại bỏ metadata nhạy cảm trước khi xuất"
+            explanation: "Đúng vì cần rà soát và xóa bỏ các trường metadata nhạy cảm (như đường dẫn nội bộ, tên người dùng hệ thống, lịch sử chỉnh sửa hoặc ghi chú ẩn) trước khi phát hành PDF ra ngoài."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi mở PDF không tin cậy trong ứng dụng, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin vào phần mở rộng để bỏ qua kiểm tra"
+            explanation: "Sai vì kẻ tấn công có thể đổi đuôi tệp bất kỳ thành `.pdf` hoặc nhồi payload độc hại; không bao giờ chỉ tin vào phần mở rộng tên tệp."
+          - id: "B"
+            answer: "Cho parser quyền truy cập hệ thống rộng"
+            explanation: "Sai vì cấp quyền hệ thống rộng cho tiến trình parser làm tăng thiệt hại nếu thư viện parse gặp lỗ hổng bảo mật hoặc thực thi mã."
+          - id: "C"
+            answer: "Giới hạn tài nguyên của bộ phân tích"
+            explanation: "Đúng vì file PDF từ nguồn ngoài có thể chứa cấu trúc lồng ghép sâu, stream nén phình to (compression bomb) hoặc font lỗi gây tràn bộ nhớ/CPU, nên cần giới hạn RAM, số trang, kích thước file và timeout."
+          - id: "D"
+            answer: "Tắt mọi giới hạn tài nguyên của thư viện"
+            explanation: "Sai vì tắt mọi giới hạn tài nguyên khiến ứng dụng dễ bị tấn công từ chối dịch vụ (DoS / OOM) khi xử lý tệp PDF độc hại."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Đối với lưu trữ PDF lâu dài, cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các yêu cầu tương thích của PDF/A"
+            explanation: "Đúng vì chuẩn `PDF/A` (ISO 19005) quy định tài liệu phải tự chứa hoàn toàn: bắt buộc nhúng mọi font, chuẩn hóa không gian màu (ICC profile), XMP metadata và cấm nội dung ngoài như JavaScript hay liên kết font hệ thống."
+          - id: "B"
+            answer: "Ghi năm vào tên tệp đầu ra"
+            explanation: "Sai vì đặt năm vào tên file chỉ giúp quản lý thư mục, không đảm bảo tệp PDF có thể đọc và hiển thị chính xác sau nhiều thập kỷ."
+          - id: "C"
+            answer: "Sử dụng độ nén ảnh cao nhất"
+            explanation: "Sai vì nén ảnh quá mức (lossy cao) làm giảm chất lượng tài liệu lưu trữ và không đáp ứng các ràng buộc về font/màu sắc của chuẩn lưu trữ."
+          - id: "D"
+            answer: "Giữ dữ liệu OCR và bỏ các trang"
+            explanation: "Sai vì bỏ các trang nội dung sẽ làm mất dữ liệu tài liệu gốc cần lưu trữ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Điều gì tăng khả năng tiếp cận PDF cho trình đọc màn hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng độ phân giải trang PDF"
+            explanation: "Sai vì tăng độ phân giải chỉ làm hình ảnh sắc nét hơn, không cung cấp cấu trúc ngữ nghĩa cho trình đọc màn hình."
+          - id: "B"
+            answer: "Tô màu các heading thật đậm"
+            explanation: "Sai vì tô đậm màu chữ chỉ là thay đổi thị giác, trình đọc màn hình không tự hiểu đó là thẻ tiêu đề (heading) nếu thiếu cấu trúc tag."
+          - id: "C"
+            answer: "Tag cấu trúc và thứ tự đọc hợp lý"
+            explanation: "Đúng vì Tagged PDF (chuẩn PDF/UA) gắn các thẻ cấu trúc (`/H1`, `/P`, `/Table`, thuộc tính `Alt` cho ảnh) và xác định thứ tự đọc logic giúp phần mềm hỗ trợ người khuyết tật đọc đúng nội dung."
+          - id: "D"
+            answer: "Chuyển toàn bộ trang thành hình ảnh"
+            explanation: "Sai vì chuyển toàn bộ trang thành hình ảnh sẽ xóa bỏ lớp văn bản và cấu trúc, khiến trình đọc màn hình không thể đọc được nếu không có `Alt` text hoặc OCR."
+        correctAnswerId: "C"
+  - groupID: 7
+    groupName: "Tối ưu bộ nhớ, Dung lượng và Kiểm thử kết xuất PDF"
+    questions:
+      - index: 0
+        question: "Để kiểm soát bộ nhớ khi tạo PDF lớn, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một font mới cho mỗi dòng văn bản"
+            explanation: "Sai vì nạp lại và tạo một đối tượng font mới cho từng dòng sẽ nhân bản tài nguyên font lặp lại và gây phình heap nhanh chóng."
+          - id: "B"
+            answer: "Giải phóng tài nguyên theo giai đoạn"
+            explanation: "Đúng vì giải phóng hoặc đẩy tài nguyên trung gian theo giai đoạn (như dùng `MemoryUsageSetting` với file tạm trong PDFBox, đóng stream trang xong mới qua trang mới, tái sử dụng font/ảnh dùng chung) giúp tránh `OutOfMemoryError`."
+          - id: "C"
+            answer: "Giữ mọi ảnh giải nén tới cuối quá trình"
+            explanation: "Sai vì giữ toàn bộ ảnh đã giải nén trong RAM cho tới cuối tiến trình dễ làm cạn bộ nhớ heap khi xuất báo cáo hàng trăm trang."
+          - id: "D"
+            answer: "Tạo bản sao toàn bộ trang sau mỗi lần vẽ"
+            explanation: "Sai vì sao chép toàn bộ trang sau mỗi lần vẽ sẽ làm lượng bộ nhớ tiêu thụ tăng theo cấp số nhân."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao PDF ít trang vẫn có dung lượng lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng thuộc tính của Page object"
+            explanation: "Sai vì vài thuộc tính tham chiếu trong Page object chỉ chiếm vài trăm byte, không phải nguyên nhân khiến file nặng nhiều megabyte."
+          - id: "B"
+            answer: "Nhiều chữ in hoa trong file nguồn"
+            explanation: "Sai vì chữ in hoa hay in thường đều lưu bằng mã ký tự hoặc glyph ID tương đương, không làm tăng đáng kể kích thước tệp."
+          - id: "C"
+            answer: "Ảnh lớn hoặc font nhúng dư"
+            explanation: "Đúng vì chèn ảnh độ phân giải quá cao chưa nén/chưa downsample hoặc nhúng toàn bộ bộ font lớn (đặc biệt nhiều biến thể đậm/nghiêng hoặc font CJK không subset) thường chiếm phần lớn dung lượng PDF."
+          - id: "D"
+            answer: "Thiếu mục lục bookmark cho tài liệu"
+            explanation: "Sai vì thiếu bookmark làm file nhẹ đi đôi chút chứ không bao giờ làm dung lượng tăng lên."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Cách giảm dung lượng ảnh PDF mà vẫn dễ đọc là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên hình ảnh đã được nhúng"
+            explanation: "Sai vì đổi tên định danh nội bộ của ảnh không làm giảm số byte dữ liệu pixel đã nhúng."
+          - id: "B"
+            answer: "Chuyển mọi ảnh sang một bảng font"
+            explanation: "Sai vì ảnh bitmap không thể chuyển trực tiếp thành bảng font vector."
+          - id: "C"
+            answer: "Tăng không giới hạn kích thước trang"
+            explanation: "Sai vì tăng kích thước trang vật lý không giảm dung lượng pixel ảnh mà còn sai khổ giấy in."
+          - id: "D"
+            answer: "Giảm độ phân giải và nén phù hợp"
+            explanation: "Đúng vì tính lại kích thước điểm ảnh theo DPI phù hợp mục đích sử dụng (ví dụ 150–300 DPI cho in ấn/xem màn hình) kết hợp chuẩn nén phù hợp (JPEG cho ảnh chụp, PNG/Flate/CCITT cho ảnh chữ/đơn sắc) giúp giảm mạnh dung lượng mà vẫn sắc nét."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong kiểm thử tạo PDF, kiểm chứng nào có ý nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra file được tạo cùng ngày"
+            explanation: "Sai vì kiểm tra ngày tạo file không chứng minh được nội dung, số trang hay định dạng PDF bên trong có đúng yêu cầu hay không."
+          - id: "B"
+            answer: "Kiểm tra trang, text và bố cục file"
+            explanation: "Đúng vì test cần parse lại file PDF đầu ra để kiểm tra số trang, văn bản trích xuất ở từng vùng/trang, font nhúng và bố cục hình ảnh (visual regression) đảm bảo đúng thiết kế."
+          - id: "C"
+            answer: "Kiểm tra tệp có tên kết thúc .pdf"
+            explanation: "Sai vì tệp rỗng hoặc tệp hỏng vẫn có thể mang phần mở rộng `.pdf`."
+          - id: "D"
+            answer: "Kiểm tra hàm Java trả về non-null"
+            explanation: "Sai vì hàm trả về non-null hoặc mảng byte không rỗng không đảm bảo PDF mở được hay hiển thị đúng nội dung và tiếng Việt."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Để so sánh PDF trước và sau refactor, nên kết hợp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh đường dẫn thư mục xuất"
+            explanation: "Sai vì đường dẫn thư mục lưu file chỉ là vị trí trên hệ thống tệp, không kiểm tra được sự tương đồng nội dung PDF."
+          - id: "B"
+            answer: "So sánh hash byte của hai file"
+            explanation: "Sai vì nhiều thư viện PDF ghi timestamp (`/CreationDate`, `/ModDate`) hoặc ID ngẫu nhiên vào trailer mỗi lần tạo, nên hash byte của hai file giống hệt nội dung vẫn khác nhau."
+          - id: "C"
+            answer: "Đối chiếu text và hình render"
+            explanation: "Đúng vì kết hợp so sánh văn bản trích xuất (phát hiện sai chữ, mất dấu, sai số liệu) và đối chiếu hình ảnh render từng trang (phát hiện lệch lề, đè bảng, mất font) cho độ tin cậy cao nhất."
+          - id: "D"
+            answer: "So sánh thuộc tính CreatedDate"
+            explanation: "Sai vì thuộc tính `CreatedDate` thay đổi theo thời điểm chạy test và không phản ánh nội dung hay bố cục trang."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi HTML có bảng nhiều trang, cần test điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên file HTML có khoảng trắng"
+            explanation: "Sai vì khoảng trắng trong tên tệp HTML đầu vào không quyết định chất lượng dàn trang của bảng nhiều trang."
+          - id: "B"
+            answer: "Nội dung thuộc tính alt của ảnh"
+            explanation: "Sai vì thuộc tính `alt` của thẻ `<img>` không liên quan đến hành vi ngắt trang của bảng dữ liệu."
+          - id: "C"
+            answer: "Chiều dài tiêu đề metadata PDF"
+            explanation: "Sai vì độ dài chuỗi tiêu đề trong metadata PDF không ảnh hưởng tới bố cục các hàng bảng trên trang."
+          - id: "D"
+            answer: "Ngắt hàng, lặp tiêu đề và lề"
+            explanation: "Đúng vì bảng nhiều trang từ HTML rất dễ gặp lỗi cắt đôi dòng chữ qua trang (`page-break-inside: avoid`), quên lặp dòng tiêu đề `<thead>` ở trang sau hoặc nội dung đè vào lề/footer."
+        correctAnswerId: "D"

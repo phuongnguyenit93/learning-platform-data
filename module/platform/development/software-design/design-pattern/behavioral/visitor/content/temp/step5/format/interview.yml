@@ -1,0 +1,1345 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, cấu trúc và cơ chế Double Dispatch"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vấn đề thiết kế nào được Visitor giải quyết khi có nhiều thao tác trên một cấu trúc đối tượng nhiều loại?"
+        knowledge: "Bài toán cốt lõi mà Visitor Pattern (GoF) giải quyết: khi có một cấu trúc đối tượng gồm nhiều lớp phần tử ổn định nhưng thường xuyên cần bổ sung các thao tác khác nhau lên chúng, việc nhồi mọi thao tác vào từng lớp phần tử làm phình to lớp và vi phạm Single Responsibility / Open/Closed Principle; Visitor gom từng thao tác thành một đối tượng riêng biệt."
+        answer: |
+          **1. Trả lời trực diện**
+          **Visitor Pattern** giải quyết bài toán **thường xuyên cần bổ sung các thao tác mới** lên một **cấu trúc đối tượng gồm nhiều loại phần tử ổn định**. Thay vì nhồi mọi thao tác (tính toán, xuất XML, kiểm tra hợp lệ) vào từng lớp phần tử gây phình to và vi phạm Single Responsibility / Open-Closed Principle, Visitor tách mỗi thao tác thành một đối tượng riêng biệt.
+
+          **2. Cơ chế cô lập thao tác khỏi cấu trúc dữ liệu**
+          - **Vấn đề khi không dùng Visitor:** Nếu cây tài liệu có 5 loại nút (`Paragraph`, `Table`, `Image`, ...) và bạn cần thêm thao tác mới (`exportMarkdown()`, `spellCheck()`, `countWords()`), bạn phải mở và sửa cả 5 lớp nút mỗi lần thêm một chức năng mới.
+          - **Cách Visitor giải quyết:** Mỗi lớp nút chỉ cài đặt đúng một phương thức `accept(Visitor)` một lần duy nhất; mọi thao tác mới được viết gọn trong một lớp `ConcreteVisitor` mới (ví dụ `MarkdownExportVisitor`, `SpellCheckVisitor`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thêm thao tác xuất JSON mới mà KHÔNG sửa Paragraph, Table hay Image:
+          class JsonExportVisitor implements DocumentVisitor {
+              public void visit(Paragraph p) { /* xuất JSON đoạn văn */ }
+              public void visit(Table t)     { /* xuất JSON bảng */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Áp dụng Visitor cho mô hình mà các loại phần tử thêm mới mỗi tuần — Visitor chỉ tỏa sáng khi **cấu trúc phần tử ổn định** (như AST ngôn ngữ, DOM tài liệu, cây biểu thức), còn thao tác thì thay đổi/thêm mới thường xuyên.
+          - **Trade-off:** Giảm mạnh coupling của lớp phần tử với thư viện phụ trợ (báo cáo, format), nhưng bắt buộc phần tử phải mở một số getter cho Visitor đọc dữ liệu.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt trường hợp thêm hành vi mới thường xuyên với trường hợp thêm loại phần tử mới thường xuyên để quyết định dùng Visitor như thế nào?"
+        knowledge: "Bài toán Expression Problem và hướng mở rộng của Visitor: Visitor tối ưu cho chiều thêm thao tác mới (chỉ cần thêm một lớp `ConcreteVisitor`), nhưng tốn kém theo chiều thêm loại phần tử mới (phải cập nhật interface `Visitor` và mọi lớp cài đặt nó); ngược lại với OOP đa hình thông thường."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định dùng **Visitor** hay **OOP đa hình thông thường** chính là bài toán **Expression Problem**: Visitor tối ưu cho chiều **thêm hành vi/thao tác mới thường xuyên** (chỉ thêm 1 lớp `ConcreteVisitor`), nhưng lại rất tốn kém cho chiều **thêm loại phần tử mới** (phải sửa interface `Visitor` và toàn bộ các `ConcreteVisitor` hiện có).
+
+          **2. Bảng so sánh theo 2 chiều mở rộng**
+
+          | Chiều thay đổi thường xuyên | Đa hình OOP chuẩn (`element.op()`) | Visitor Pattern (`element.accept(visitor)`) |
+          |---|---|---|
+          | **Thêm loại Element mới** (VD: `VideoNode`) | **Dễ (OCP):** Chỉ tạo 1 class `VideoNode` mới, không sửa code cũ | **Khó:** Phải thêm `visit(VideoNode)` vào `Visitor` và sửa mọi `ConcreteVisitor` |
+          | **Thêm thao tác mới** (VD: `exportPdf()`) | **Khó:** Phải sửa interface `Element` và tất cả các class `ConcreteElement` | **Dễ (OCP):** Chỉ tạo 1 class `PdfExportVisitor` mới, không sửa `Element` |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Dùng Đa hình chuẩn: Hệ thống plugin thêm nhiều loại Widget mới liên tục (Button, Chart, Map...) với 2 hàm cố định render(), resize().
+          Dùng Visitor:        Trình biên dịch có AST cố định (Add, Mul, Num...) nhưng liên tục thêm pass mới (Eval, TypeCheck, Optimize, Print).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trả lời "Visitor luôn tuân thủ Open/Closed Principle" là thiếu chính xác — nó **mở cho thao tác mới**, nhưng lại **đóng/tốn kém cho loại phần tử mới**.
+          - **Lưu ý thực tế:** Trong Java 21+, nếu hệ phân cấp phần tử cố định có thể thay Visitor bằng `sealed interface` + `switch` pattern matching để giảm boilerplate mà vẫn giữ đúng đánh đổi này.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích vai trò của Element, Concrete Element, Visitor và Concrete Visitor trong một thiết kế điển hình ra sao?"
+        knowledge: "Cấu trúc bốn vai trò của mẫu Visitor: `Element` khai báo phương thức `accept(Visitor)`; `ConcreteElement` cài đặt `accept` bằng cách gọi lại `visitor.visitX(this)` và phơi bày dữ liệu cần thiết; `Visitor` khai báo tập phương thức `visit` cho từng loại phần tử; `ConcreteVisitor` triển khai thuật toán cụ thể cho mỗi loại."
+        answer: |
+          **1. Trả lời trực diện**
+          Một thiết kế Visitor chuẩn gồm **4 vai trò chính**: **`Element`** (khai báo `accept`), **`ConcreteElement`** (cài đặt `accept` gọi lại `visitor.visitX(this)`), **`Visitor`** (khai báo các phương thức `visit` cho từng loại phần tử cụ thể) và **`ConcreteVisitor`** (triển khai thuật toán cho một thao tác cụ thể).
+
+          **2. Bảng tóm tắt 4 vai trò (và `ObjectStructure`)**
+
+          | Vai trò | Trách nhiệm cốt lõi | Ví dụ |
+          |---|---|---|
+          | **`Element`** | Interface chung khai báo cổng tiếp nhận `accept(Visitor)` | `interface Expr { <R> R accept(ExprVisitor<R> v); }` |
+          | **`ConcreteElement`** | Thực thể dữ liệu cụ thể; gọi `v.visitX(this)` trong `accept` | `NumberExpr`, `AddExpr` |
+          | **`Visitor`** | Interface khai báo đủ `visitX(ConcreteElementX)` cho từng loại nút | `interface ExprVisitor<R>` |
+          | **`ConcreteVisitor`** | Hiện thực hóa một thuật toán cụ thể xuyên qua các nút | `EvalVisitor`, `PrintVisitor` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          interface Visitor { void visitCircle(Circle c); void visitRect(Rect r); }
+          interface Shape   { void accept(Visitor v); }
+          class Circle implements Shape { public void accept(Visitor v) { v.visitCircle(this); } }
+          class AreaVisitor implements Visitor { /* triển khai visitCircle & visitRect */ }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Quên vai trò thứ 5 hay đi kèm là **`ObjectStructure`** (cấu trúc chứa tập hợp hoặc cây `Element`, cung cấp khả năng lặp qua các phần tử để Visitor ghé thăm).
+          - **Lưu ý thực tế:** `ConcreteElement` cần giữ dữ liệu vừa đủ cho `ConcreteVisitor` đọc qua getter/view an toàn, tránh đưa logic của thao tác vào lại `ConcreteElement`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ thiết kế phương thức accept trên mỗi phần tử để chuyển quyền xử lý sang Visitor như thế nào?"
+        knowledge: "Hợp đồng `accept(Visitor visitor)` (hoặc generic `<R> R accept(Visitor<R> visitor)`): trong từng `ConcreteElement`, phương thức này chỉ làm một nhiệm vụ là gọi `visitor.visit(this)` (hoặc `visitConcreteElement(this)`) để trình biên dịch phân giải đúng kiểu tĩnh `this` tại điểm gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          Phương thức `accept` trên mỗi `ConcreteElement` phải được giữ tối giản theo một hợp đồng duy nhất: nhận vào `Visitor` (hoặc `Visitor<R>`) và **chỉ gọi lại đúng phương thức `visitor.visit(this)`** (hoặc `visitConcreteElement(this)`). Nhờ gọi ngay bên trong `ConcreteElement`, trình biên dịch biết chính xác kiểu tĩnh của `this` để định tuyến đúng nhánh xử lý.
+
+          **2. Cơ chế thiết kế `accept` chuẩn mực**
+          - **Hợp đồng bất biến trên Element:** `void accept(Visitor v)` hoặc `<R> R accept(Visitor<R> v)` (hoặc `<R, P> R accept(Visitor<R, P> v, P param)` nếu có truyền ngữ cảnh).
+          - **Ủy quyền thuần túy trong ConcreteElement:** Không nhồi logic điều kiện nghiệp vụ vào `accept`; chỉ gọi `return visitor.visitAddExpr(this);`.
+          - **Không đặt `accept` ở lớp cha chung kiểu kế thừa nếu dễ quên override:** Luôn khai báo `accept` abstract ở interface/lớp cha để trình biên dịch ép **mọi lớp con lá** phải tự viết `visitor.visit(this)` — nếu quên override ở lớp con `SubCircle`, `this` sẽ mang kiểu cha `Circle` và gọi nhầm vào `visit(Circle)`!
+
+          **3. Ví dụ minh họa**
+          ```java
+          public interface Expr { <R> R accept(ExprVisitor<R> visitor); }
+          public final class AddExpr implements Expr {
+              @Override public <R> R accept(ExprVisitor<R> visitor) {
+                  return visitor.visitAdd(this); // "this" có kiểu tĩnh chắc chắn là AddExpr!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Một lớp `SpecialAddExpr extends AddExpr` nhưng **quên override `accept()`** -> khi gọi `specialAdd.accept(visitor)`, `this` bên trong `AddExpr.accept` vẫn gọi `visitor.visitAdd(this)` thay vì `visitSpecialAdd`!
+          - **Lưu ý thực tế:** Dùng `final class` (hoặc `record` trong Java) cho các `ConcreteElement` giúp loại bỏ hoàn toàn rủi ro quên override `accept` ở lớp con.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giải thích double dispatch trong Visitor và sự khác biệt so với một lần gọi phương thức đa hình thông thường ra sao?"
+        knowledge: "Cơ chế Double Dispatch mô phỏng trên ngôn ngữ đơn phân phối (single-dispatch như Java): một lần gọi đa hình thường chỉ chọn phương thức dựa trên kiểu runtime của receiver (`element.op()`); Visitor thực hiện hai lần phân giải động liên tiếp (`element.accept(visitor)` chọn kiểu thực của `Element`, sau đó `visitor.visit(this)` chọn phương thức thực của `Visitor` với kiểu tĩnh cụ thể của `Element`)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Double Dispatch** trong Visitor là kỹ thuật chọn phương thức thực thi dựa trên **kiểu runtime của cả hai đối tượng** (`Element` lẫn `Visitor`), được mô phỏng trên ngôn ngữ **Single Dispatch** (như Java, C#) bằng **hai bước phân giải đa hình liên tiếp**: `element.accept(visitor)` chọn kiểu thực của `Element`, sau đó `visitor.visit(this)` chọn kiểu thực của `Visitor` với kiểu tĩnh cụ thể của `Element`.
+
+          **2. So sánh Single Dispatch thông thường vs Double Dispatch**
+
+          | Tiêu chí | Single Dispatch (`element.op()`) | Double Dispatch (`element.accept(visitor)`) |
+          |---|---|---|
+          | Số đối tượng quyết định hàm chạy | **1** (chỉ kiểu runtime của `element`) | **2** (kiểu runtime của `element` **VÀ** kiểu runtime của `visitor`) |
+          | Cơ chế thực hiện | 1 lần tra bảng vtable trên `element` | Bước 1: vtable trên `element.accept`; Bước 2: overload `this` + vtable trên `visitor.visitX` |
+          | Ứng dụng | Gọi hành vi thuộc nội tại `element` | Tách hành vi ngoài phụ thuộc đồng thời cặp `(ConcreteElement, ConcreteVisitor)` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          Shape s = new Circle();          // Biến kiểu Shape, thực thể runtime là Circle
+          ShapeVisitor v = new DrawVisitor(); // Biến kiểu ShapeVisitor, thực thể runtime là DrawVisitor
+          s.accept(v); // Dispatch 1 -> vào Circle.accept(v) -> gọi v.visit(this) -> Dispatch 2 -> DrawVisitor.visit(Circle)!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều ứng viên nhầm lẫn giữa **Overload resolution (compile-time)** và **Double Dispatch (runtime)**. Trong Java không có native multi-methods (như Clojure/Julia), nên Visitor thực chất ghép `Single Dispatch (accept) + Static Overload (visit(this)) + Single Dispatch (visit)` để đạt hiệu ứng Double Dispatch.
+          - **Lưu ý thực tế:** Nhờ `this` trong `Circle.accept` có kiểu compile-time là `Circle`, bước thứ 2 hoàn toàn an toàn kiểu mà không cần `instanceof` hay ép kiểu.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi Visitor có phương thức visit cho từng loại phần tử, bạn sẽ xác định phương thức nào được gọi trong một tình huống cụ thể như thế nào?"
+        knowledge: "Quy tắc phân giải hai bước trong Java: bước 1 chọn `accept` theo kiểu runtime của đối tượng phần tử; bước 2 bên trong `ConcreteElement.accept(v)`, kiểu tĩnh của `this` là chính `ConcreteElement` đó nên overload `v.visit(this)` được gắn cố định tại compile-time, còn bản cài đặt cụ thể của `visit` được chọn theo kiểu runtime của `v`."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi có nhiều `ConcreteElement` và nhiều `ConcreteVisitor`, phương thức được chạy tại runtime được xác định qua **quy tắc 2 bước của Java**: Bước 1 chọn hàm `accept` dựa trên **kiểu thực tế (runtime type) của biến `element`**; Bước 2 bên trong `ConcreteElement.accept(v)`, trình biên dịch khóa cứng overload `v.visit(this)` theo **kiểu lớp hiện tại của `this`**, rồi JVM chọn bản ghi đè dựa trên **kiểu runtime của `v`**.
+
+          **2. Truy vết từng bước phân giải khi chạy**
+          Giả sử có `Expr e = new MulExpr(...);` và `ExprVisitor v = new EvalVisitor();`, gọi `e.accept(v)`:
+          1. **Dynamic dispatch #1 (trên receiver `e`):** JVM nhìn vào thực thể thật của `e` là `MulExpr` -> nhảy vào `MulExpr.accept(ExprVisitor v)`.
+          2. **Static overload binding (trên tham số `this`):** Bên trong thân lớp `MulExpr`, từ khóa `this` có kiểu biên dịch chắc chắn là `MulExpr` -> trình biên dịch gắn lời gọi `v.visit(this)` tới chữ ký `ExprVisitor.visit(MulExpr)`.
+          3. **Dynamic dispatch #2 (trên receiver `v`):** JVM nhìn vào thực thể thật của `v` là `EvalVisitor` -> thực thi `EvalVisitor.visit(MulExpr)`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          Expr e = new AddExpr(new NumExpr(2), new NumExpr(3));
+          ExprVisitor v = new PrintVisitor();
+          // e.accept(v) -> AddExpr.accept(v) -> v.visit((AddExpr) this) -> PrintVisitor.visit(AddExpr)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Phỏng vấn hay hỏi: *"Nếu gọi `v.visit(e)` trực tiếp (không qua `accept`) thì hàm nào chạy?"* -> Khi `e` khai báo kiểu `Expr`, trình biên dịch chỉ thấy kiểu tĩnh `Expr` nên sẽ báo lỗi compile (nếu không có `visit(Expr)`) hoặc luôn rơi vào nhánh chung `visit(Expr)` chứ không vào `visit(AddExpr)`!
+          - **Lưu ý thực tế:** Nếu `MulExpr` có lớp con kế thừa mà quên override `accept()`, bước 2 sẽ khóa nhầm `this` theo lớp cha.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ phân tích vì sao chỉ overload phương thức visit mà không có accept có thể chưa đủ để chọn đúng xử lý trong Java ra sao?"
+        knowledge: "Phân biệt Method Overloading (static dispatch dựa trên kiểu khai báo compile-time của tham số) và Method Overriding (dynamic dispatch dựa trên kiểu runtime của đối tượng nhận lời gọi): trong Java, gọi trực tiếp `visitor.visit(element)` khi biến `element` mang kiểu cha `Element` sẽ luôn chọn `visit(Element)` chứ không chọn overload lớp con."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ viết các hàm overload `visit(Circle)`, `visit(Rectangle)` trên `Visitor` mà không có `accept()` sẽ thất bại khi duyệt danh sách đa hình `List<Shape>`, vì **Method Overloading trong Java là Static Dispatch (chọn tại compile-time dựa trên kiểu khai báo của biến)**, không phải kiểu đối tượng thật lúc runtime.
+
+          **2. Phân biệt Method Overloading vs Method Overriding**
+
+          | Tiêu chí | Method Overloading (Nạp chồng) | Method Overriding (Ghi đè) |
+          |---|---|---|
+          | Thời điểm quyết định | **Compile-time** (Static Dispatch) | **Runtime** (Dynamic Dispatch) |
+          | Dựa vào yếu tố nào? | Kiểu **khai báo tĩnh** của tham số truyền vào | Kiểu **thực thể thật (runtime)** của đối tượng receiver |
+          | Hệ quả với `List<Shape>` | `for (Shape s : shapes) visitor.visit(s);` luôn tìm `visit(Shape)`! | `s.accept(visitor)` nhảy đúng vào `Circle.accept` hoặc `Rect.accept` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          Shape s = new Circle(); // Kiểu tĩnh = Shape, kiểu runtime = Circle
+          // visitor.visit(s);    // Lỗi biên dịch nếu chỉ có visit(Circle), hoặc chạy nhầm vào visit(Shape)!
+          s.accept(visitor);      // ĐÚNG: vào Circle.accept -> gọi visitor.visit(Circle)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đây là câu hỏi kiểm tra nền tảng OOP Java cực kỳ phổ biến ("Tại sao phải viết `element.accept(visitor)` vòng vo thế, sao không gọi thẳng `visitor.visit(element)`?"). Câu trả lời chốt là **Java chỉ dynamic dispatch trên đối tượng đứng trước dấu chấm (receiver), không dynamic dispatch trên tham số**.
+          - **Lưu ý thực tế:** Trong Java 21+, `switch (shape) { case Circle c -> ...; case Rect r -> ...; }` giải quyết được việc chọn theo kiểu runtime của `shape` ngay tại điểm gọi mà không cần `accept()`.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Duyệt cấu trúc, truyền ngữ cảnh, kết quả và hợp đồng xử lý"
+    questions:
+      - index: 0
+        question: "Trong mô hình cây biểu thức số học, bạn sẽ áp dụng Visitor để bổ sung thao tác tính giá trị mà không sửa từng lớp nút như thế nào?"
+        knowledge: "Áp dụng Visitor trên AST biểu thức: các nút như `NumberExpr`, `AddExpr`, `MultiplyExpr` chỉ cài đặt `accept(ExprVisitor)` một lần; thuật toán tính giá trị được tách thành `EvalVisitor` triển khai `visitNumber`, `visitAdd`, `visitMultiply` để tính đệ quy trên các nút con."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên mô hình cây biểu thức số học (AST), các lớp nút (`NumberExpr`, `AddExpr`, `MultiplyExpr`) chỉ giữ dữ liệu cấu trúc và cài đặt một lần `accept(ExprVisitor<R>)`. Khi cần bổ sung thao tác tính giá trị, ta chỉ cần viết một lớp **`EvalVisitor implements ExprVisitor<Integer>`** tính đệ quy trên các nút con thông qua `accept(this)` mà không chạm vào bất kỳ lớp nút nào.
+
+          **2. Cơ chế hoạt động trên AST số học**
+          1. **Cây nút ổn định:** Mỗi nút biểu thức chỉ chứa toán hạng và phương thức `accept`.
+          2. **Đánh giá đệ quy trong `EvalVisitor`:**
+             - `visitNumber(NumberExpr n)` trả về trực tiếp `n.value()`.
+             - `visitAdd(AddExpr a)` gọi `a.left().accept(this) + a.right().accept(this)`.
+             - `visitMultiply(MulExpr m)` gọi `m.left().accept(this) * m.right().accept(this)`.
+          3. **Lợi ích:** Tách sạch thuật toán đánh giá khỏi cấu trúc cây; dễ thêm quy tắc chia cho 0 hoặc làm tròn mà không sửa các lớp nút.
+
+          **3. Ví dụ minh họa**
+          ```java
+          class EvalVisitor implements ExprVisitor<Integer> {
+              public Integer visitNumber(NumberExpr n) { return n.value(); }
+              public Integer visitAdd(AddExpr a)       { return a.left().accept(this) + a.right().accept(this); }
+              public Integer visitMultiply(MulExpr m)  { return m.left().accept(this) * m.right().accept(this); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gọi đệ quy trực tiếp hàm `eval(node)` thay vì `node.accept(this)` bên trong `visitAdd` — như vậy phải viết lại switch/`instanceof` ở nút con thay vì tận dụng double dispatch.
+          - **Lưu ý thực tế:** Với biểu thức thực tế có thể lồng rất sâu (hàng nghìn toán tử), cần lưu ý giới hạn ngăn xếp của đệ quy và cân nhắc chuyển sang stack lặp nếu cần.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế thêm một Visitor xuất biểu thức thành chuỗi mà vẫn giữ nguyên mô hình nút hiện có ra sao?"
+        knowledge: "Mở rộng hành vi theo Open/Closed Principle: bổ sung lớp `PrintVisitor` (hoặc `FormatVisitor`) mới cài đặt interface `ExprVisitor` hiện có, kết hợp xử lý ngoặc hoặc ký hiệu tiền tố/trung tố/hậu tố bên trong Visitor mà không chạm vào bất kỳ lớp nút biểu thức nào."
+        answer: |
+          **1. Trả lời trực diện**
+          Để xuất biểu thức thành chuỗi (ví dụ dạng trung tố có dấu ngoặc hoặc ký pháp Ba Lan ngược) mà giữ nguyên mô hình nút hiện có, chỉ cần tạo thêm lớp **`PrintVisitor implements ExprVisitor<String>`** mới. Lớp này tận dụng lại interface `ExprVisitor` và phương thức `accept` sẵn có trên các nút, tuân thủ trọn vẹn **Open/Closed Principle**.
+
+          **2. Cơ chế triển khai `PrintVisitor` đa định dạng**
+          - **Trung tố đầy đủ ngoặc (Infix):** `visitAdd(a)` trả về `"(" + a.left().accept(this) + " + " + a.right().accept(this) + ")"`.
+          - **Hậu tố (Postfix / RPN):** `visitAdd(a)` chỉ cần đổi thứ tự ghép chuỗi thành `a.left().accept(this) + " " + a.right().accept(this) + " +"`.
+          - **Giảm ngoặc thừa theo độ ưu tiên:** Truyền thêm ngữ cảnh độ ưu tiên toán tử cha (`parentPrecedence`) qua tham số Visitor để chỉ bọc ngoặc khi toán tử con có độ ưu tiên thấp hơn toán tử cha.
+
+          **3. Ví dụ minh họa**
+          ```java
+          class InfixPrintVisitor implements ExprVisitor<String> {
+              public String visitNumber(NumberExpr n) { return String.valueOf(n.value()); }
+              public String visitAdd(AddExpr a)       { return "(" + a.left().accept(this) + " + " + a.right().accept(this) + ")"; }
+              public String visitMultiply(MulExpr m)  { return "(" + m.left().accept(this) + " * " + m.right().accept(this) + ")"; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Ghép chuỗi `String + String` lồng nhau trên cây khổng lồ hàng trăm nghìn nút tạo nhiều chuỗi trung gian tốn bộ nhớ (`O(N^2)` nếu nối dài liên tục) — lúc đó nên truyền chung một `StringBuilder` qua tham số ngữ cảnh hoặc giữ `StringBuilder` cục bộ bên trong lượt duyệt.
+          - **Lưu ý thực tế:** So sánh ngay được ưu điểm của Visitor: `EvalVisitor` trả `Integer/BigDecimal`, `PrintVisitor` trả `String`, cùng dùng một bộ AST không thay đổi.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi duyệt một cây tài liệu, bạn sẽ quyết định đối tượng nào chịu trách nhiệm đi qua các phần tử con như thế nào?"
+        knowledge: "Ba lựa chọn vị trí đặt logic traversal trong Visitor: đặt trong `ObjectStructure`/Iterator bên ngoài (tách rời cấu trúc và thuật toán); đặt trong chính `ConcreteElement.accept` (tiện cho duyệt chuẩn mực nhưng khóa cứng thứ tự duyệt); hoặc đặt trong `ConcreteVisitor.visit` (cho phép mỗi Visitor chọn thứ tự hoặc cắt tỉa nhánh con)."
+        answer: |
+          **1. Trả lời trực diện**
+          Có **ba vị trí** để đặt logic duyệt qua các phần tử con (traversal) trong thiết kế Visitor: đặt trong **`ObjectStructure` / trình duyệt ngoài**, đặt trong **`ConcreteElement.accept`**, hoặc đặt trực tiếp trong **`ConcreteVisitor.visit`**. Việc chọn vị trí nào phụ thuộc vào việc **các Visitor có cần thay đổi thứ tự duyệt hoặc cắt tỉa nhánh con khác nhau hay không**.
+
+          **2. Bảng so sánh 3 vị trí đặt Traversal**
+
+          | Vị trí đặt Traversal | Ưu điểm | Nhược điểm | Khi nào chọn? |
+          |---|---|---|---|
+          | **1. Trong `ObjectStructure` / Walker ngoài** | Tách rời cấu trúc duyệt và hành động tại nút; tái sử dụng bộ duyệt cho nhiều Visitor | Khó cho một Visitor tự cắt tỉa (skip) nhánh con theo điều kiện riêng | Cây cấu trúc phức tạp nhưng mọi Visitor dùng chung 1–2 thứ tự duyệt chuẩn |
+          | **2. Trong `ConcreteElement.accept`** | Code `ConcreteVisitor` ngắn gọn, không phải lặp `for (child : children)` | Khóa cứng 1 thứ tự duyệt (Pre/Post-order) cho mọi Visitor | Khi cây đơn giản và mọi thao tác luôn duyệt hết cùng thứ tự |
+          | **3. Trong `ConcreteVisitor.visit`** | Toàn quyền chọn Pre/In/Post-order, cắt tỉa nhánh (short-circuit), truyền ngữ cảnh xuống con | Lặp lại code lặp qua con ở các Visitor (có thể khắc phục bằng BaseVisitor) | **Phổ biến nhất** cho AST/tài liệu cần đánh giá điều kiện, `if/else`, tính toán đệ quy |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Đặt traversal trong ConcreteVisitor (cắt tỉa được nhánh 'else' nếu điều kiện đúng!):
+          public Value visitIfExpr(IfExpr node) {
+              return eval(node.condition()) ? node.thenBranch().accept(this) : node.elseBranch().accept(this);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt vòng lặp duyệt con bên trong `CompositeElement.accept()` rồi sau đó lại phải viết thêm `ShortCircuitVisitor` muốn bỏ qua nhánh con -> buộc phải sửa ngược lại `accept()`!
+          - **Lưu ý thực tế:** Nếu đặt traversal trong `ConcreteVisitor`, có thể cung cấp một `AbstractTraversingVisitor` làm lớp nền cho các Visitor cần duyệt toàn cây mặc định.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt Visitor chỉ xử lý một nút với Visitor thực hiện luôn traversal qua cả cấu trúc như thế nào?"
+        knowledge: "So sánh Node-only Visitor (trình duyệt ngoài chịu trách nhiệm gọi `accept` trên từng nút, Visitor chỉ tập trung vào logic tại nút) với Traversing Visitor (mỗi hàm `visit` chủ động gọi `child.accept(this)` để kiểm soát luồng đi xuống, điều kiện bỏ qua nhánh con và kết hợp ngữ cảnh)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Node-only Visitor** chỉ tập trung xử lý logic tại **một nút đơn lẻ** và phó mặc việc đi qua cấu trúc cho trình duyệt bên ngoài (`Walker`/`Iterator`), trong khi **Traversing Visitor** tự chủ động gọi `child.accept(this)` bên trong từng hàm `visit` để kiểm soát hoàn toàn **thứ tự đi xuống, điều kiện bỏ qua nhánh con và truyền ngữ cảnh**.
+
+          **2. Bảng phân biệt Node-only Visitor vs Traversing Visitor**
+
+          | Tiêu chí | Node-only Visitor | Traversing Visitor |
+          |---|---|---|
+          | Ai gọi `child.accept(this)`? | Trình duyệt ngoài (`TreeWalker` / `ObjectStructure`) | Chính các phương thức `visitX` trong `ConcreteVisitor` |
+          | Cắt tỉa nhánh con (Skip subtree) | Khó (trình duyệt ngoài tự đi hết) | **Dễ dàng** (chỉ gọi `accept` trên nhánh cần thiết) |
+          | Kết hợp giá trị trả về từ con | Khó, thường phải dùng accumulator state ngoài | **Rất tự nhiên** (`left.accept(this) + right.accept(this)`) |
+          | Độ gọn nhẹ của Visitor | Rất gọn, không có code lặp `for (child)` | Có thể lặp vòng lặp duyệt con nếu không kế thừa BaseVisitor |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Node-only Visitor (trình duyệt ngoài gọi):
+          void visitHeading(Heading h) { headings.add(h.text()); }
+          // Traversing Visitor (tự điều khiển đi xuống con):
+          void visitSection(Section s) { if (s.isVisible()) s.children().forEach(c -> c.accept(this)); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cho `ConcreteElement.accept` tự động duyệt toàn bộ con **TRƯỚC** (hoặc **SAU**) khi gọi `visitor.visit(this)`, đồng thời lại để `ConcreteVisitor` cũng gọi `child.accept(this)` -> dẫn đến **mỗi nút con bị thăm lặp nhiều lần**! Phải thống nhất rõ một nơi duy nhất chịu trách nhiệm gọi `child.accept`.
+          - **Lưu ý thực tế:** Với bài toán chỉ thu thập metadata trên tài liệu tĩnh (tìm tất cả link/ảnh), dùng Node-only Visitor + một `Walker` chuẩn giúp tránh lặp code duyệt.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xử lý thứ tự duyệt trước, giữa hoặc sau các nút khi kết quả phụ thuộc vào cấu trúc cây ra sao?"
+        knowledge: "Kiểm soát thứ tự duyệt cây (Pre-order, In-order, Post-order) bằng vị trí gọi `child.accept(this)` tương đối với logic xử lý của nút hiện tại trong `visit`, hoặc tách các hook `enterNode`/`exitNode` (như mô hình Listener/Walker) khi cấu trúc duyệt chung tách khỏi hành động."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thứ tự duyệt (**Pre-order**, **In-order** hay **Post-order**) quyết định kết quả xử lý cây, ta kiểm soát thứ tự bằng **vị trí gọi `child.accept(this)` tương đối với logic xử lý của nút hiện tại** bên trong `visit`, hoặc dùng **cặp hook `enterNode` / `exitNode`** nếu dùng trình duyệt ngoài tách rời.
+
+          **2. Ba thứ tự duyệt trong Visitor**
+          - **Pre-order (Xử lý nút cha trước -> duyệt các con):** Phù hợp khi tạo mục lục, mở thẻ HTML (`<div> ... </div>`), hoặc áp dụng định dạng/quyền từ cha xuống con.
+          - **In-order (Duyệt con trái -> xử lý nút cha -> duyệt con phải):** Phù hợp khi in biểu thức trung tố (`left + right`) hoặc duyệt cây tìm kiếm nhị phân theo thứ tự tăng dần.
+          - **Post-order (Duyệt hết các con trước -> xử lý nút cha sau):** Phù hợp khi tính giá trị biểu thức, tính tổng dung lượng thư mục, hoặc kiểm tra kiểu (type checking) từ lá lên gốc.
+
+          **3. Ví dụ minh họa**
+          ```java
+          public void visitFolder(Folder f) {
+              // Pre-order: in tên thư mục trước khi vào con
+              out.println(indent + f.name());
+              for (Node child : f.children()) child.accept(this);
+              // Post-order: đóng thẻ hoặc tổng hợp tổng size sau khi duyệt xong toàn bộ con
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng `Walker` cố định chỉ hỗ trợ Pre-order trong khi một thao tác (như tính kích thước cây hoặc đóng thẻ XML `</section>`) lại cần Post-order hoặc cả hai pha `enter` + `exit`.
+          - **Lưu ý thực tế:** Trong bộ phân tích cú pháp lớn (như ANTLR), mô hình Listener tách `enterX` (Pre-order) và `exitX` (Post-order) tự động còn mô hình Visitor trao toàn quyền gọi đệ quy cho lập trình viên.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế cách Visitor truyền ngữ cảnh từ nút cha xuống nút con mà không dùng trạng thái toàn cục như thế nào?"
+        knowledge: "Truyền ngữ cảnh cục bộ thay cho biến toàn cục/static: bổ sung tham số ngữ cảnh vào hợp đồng (`accept(Visitor<R, C>, C context)` và `visit(Element, C context)`) hoặc duy trì ngăn xếp ngữ cảnh (`Deque<Context>`) đẩy vào trước khi duyệt con và lấy ra sau khi duyệt xong."
+        answer: |
+          **1. Trả lời trực diện**
+          Để truyền ngữ cảnh từ nút cha xuống nút con mà **không dùng biến toàn cục hay `ThreadLocal` tĩnh** (tránh mất an toàn luồng và lỗi rò trạng thái), ta có hai cách sạch: **truyền tham số ngữ cảnh trực tiếp vào hợp đồng `accept(visitor, context)` -> `visit(element, context)`**, hoặc dùng **ngăn xếp ngữ cảnh cục bộ (`Deque<Context>`)** đẩy vào trước khi duyệt con và pop ra ở khối `finally`.
+
+          **2. So sánh 2 cách truyền ngữ cảnh không dùng Global State**
+          - **Cách 1 — Parameterized Context (`accept(Visitor<R, C>, C ctx)`):** Mọi `visit(Element, C ctx)` nhận trực tiếp `ctx` bất biến của nút cha và tạo `ctx.nextLevel()` truyền cho con (`child.accept(this, childCtx)`). An toàn luồng 100%, không cần pop thủ công.
+          - **Cách 2 — Stack cục bộ trong lần duyệt:** Nếu chữ ký `accept(Visitor)` không nhận tham số phụ, tạo một `Deque<Ctx>` mới cục bộ cho lượt duyệt đó: `stack.push(childCtx); try { child.accept(this); } finally { stack.pop(); }`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Cách 1 (Sạch và bất biến): Truyền độ sâu thụt lề (indentLevel) từ cha xuống con
+          public Void visitSection(Section s, Integer indent) {
+              sb.append(" ".repeat(indent)).append(s.title()).append("\n");
+              for (DocNode child : s.children()) child.accept(this, indent + 2);
+              return null;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tăng biến `this.indent += 2;` trước vòng lặp con rồi quên `this.indent -= 2;` trong `finally` nếu có ngoại lệ xảy ra — dùng **tham số ngữ cảnh bất biến `indent + 2`** loại bỏ hoàn toàn bug quên khôi phục trạng thái!
+          - **Lưu ý thực tế:** Nếu có quá nhiều thông tin ngữ cảnh (indent, biến môi trường, cấu hình), gom chúng vào một `record VisitContext(...)` bất biến.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi một Visitor cần tổng hợp kết quả từ nhiều phần tử, bạn sẽ lựa chọn trạng thái trong Visitor hay giá trị trả về từ visit ra sao?"
+        knowledge: "Đánh đổi Accumulator State trong Visitor vs Return Value từ `visit`: dùng biến tích lũy nội bộ (ví dụ `StringBuilder`, tổng đếm) phù hợp với `Visitor<Void>` và duyệt một chiều đơn giản nhưng không thread-safe nếu tái sử dụng; dùng giá trị trả về `<R>` giúp hàm `visit` thuần khiết, dễ kết hợp kết quả từ nút con theo kiểu đệ quy."
+        answer: |
+          **1. Trả lời trực diện**
+          Lựa chọn giữa **giữ trạng thái tích lũy (Accumulator State) trong Visitor** hay **trả về giá trị từ `visit`** phụ thuộc vào bản chất tính toán và yêu cầu tái sử dụng: **dùng giá trị trả về `<R>`** giúp hàm `visit` thuần khiết, thread-safe và dễ kết hợp đệ quy từ nút con; còn **dùng Accumulator State** phù hợp khi cần thu thập một tập hợp lớn dọc theo một lượt duyệt `Visitor<Void>` (như gom lỗi hoặc ghi vào một `StringBuilder` chung).
+
+          **2. Bảng đánh đổi Accumulator State vs Return Value**
+
+          | Tiêu chí | Accumulator State trong Visitor (`Visitor<Void>`) | Return Value từ `visit` (`Visitor<R>`) |
+          |---|---|---|
+          | Tính thuần khiết & Thread-safety | **Không thread-safe** nếu dùng chung instance; cần reset/tạo mới mỗi lần duyệt | **Thuần khiết & thread-safe** nếu Visitor không có field khả biến |
+          | Kết hợp kết quả từ nút con | Phải cẩn thận thứ tự cộng dồn hoặc đẩy/lấy từ stack tạm | **Rất tự nhiên:** `return left.accept(this) + right.accept(this);` |
+          | Cấp phát bộ nhớ cho chuỗi/list lớn | Rất hiệu quả khi ghi chung vào một `StringBuilder`/`List` duy nhất | Tạo nhiều chuỗi/list trung gian nếu gộp ở mọi nút cha (trừ khi truyền accumulator làm tham số) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Return Value (Thuần khiết, kết hợp đệ quy gọn):
+          Integer visitAdd(AddExpr a) { return a.left().accept(this) + a.right().accept(this); }
+          // Accumulator State (Hiệu quả khi thu thập nhiều lỗi trên cây tài liệu):
+          void visitImage(Image img) { if (img.altText().isBlank()) errors.add("Missing alt on " + img.id()); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng một `SumVisitor` có trường `private int total = 0;` làm Spring Singleton bean — hai request chạy song song cùng gọi `tree.accept(sumVisitor)` sẽ cộng dồn trộn lẫn kết quả của nhau!
+          - **Giải pháp kết hợp tốt nhất:** Truyền `StringBuilder` hoặc `List<Error>` như một **tham số ngữ cảnh** (`accept(visitor, collector)`) để vừa tối ưu bộ nhớ cấp phát, vừa giữ Visitor hoàn toàn phi trạng thái!
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ cân nhắc một Visitor có kết quả trả về theo kiểu generic khi các thao tác có kiểu kết quả khác nhau như thế nào?"
+        knowledge: "Thiết kế Generic Visitor `interface Visitor<R>` (cùng `Element.<R> R accept(Visitor<R> v)`): cho phép `EvalVisitor implements Visitor<BigDecimal>`, `PrintVisitor implements Visitor<String>`, `ValidateVisitor implements Visitor<List<Error>>` giữ an toàn kiểu tại compile-time mà không cần ép kiểu `Object`."
+        answer: |
+          **1. Trả lời trực diện**
+          Để các thao tác khác nhau trả về đúng kiểu dữ liệu mong muốn mà **không phải ép kiểu `Object` thủ công**, cần định nghĩa interface Visitor theo **kiểu Generic `interface Visitor<R>`** kết hợp phương thức generic `<R> R accept(Visitor<R> visitor)` trên `Element`.
+
+          **2. Cơ chế thiết kế Generic Visitor an toàn kiểu**
+          - **Trên `Element`:** Khai báo `<R> R accept(Visitor<R> visitor);` (trả về đúng kiểu `R` do `Visitor<R>` quyết định).
+          - **Trên `Visitor<R>`:** Mọi phương thức `R visitX(ConcreteElementX e);` đều trả về `R`.
+          - **Với Visitor không cần trả kết quả:** Cài đặt `implements Visitor<Void>` và `return null;` (hoặc có thêm adapter `VoidVisitor` giúp code con gọn hơn không phải `return null` lặp lại).
+
+          **3. Ví dụ minh họa**
+          ```java
+          interface ExprVisitor<R> { R visitNum(NumExpr n); R visitAdd(AddExpr a); }
+          interface Expr { <R> R accept(ExprVisitor<R> visitor); }
+          class EvalVisitor  implements ExprVisitor<BigDecimal> { /* ... */ }
+          class PrintVisitor implements ExprVisitor<String>     { /* ... */ }
+          // Gọi an toàn kiểu tại compile-time: BigDecimal val = expr.accept(new EvalVisitor());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt `<R>` lên toàn bộ interface `Element<R>` thay vì chỉ đặt trên phương thức `<R> R accept(Visitor<R> v)` — nếu đặt lên `Element<R>`, một `Expr<BigDecimal>` sẽ không thể dùng chung với `PrintVisitor` trả về `String`!
+          - **Lưu ý thực tế:** Khi phần lớn Visitor là `Void` nhưng một số ít trả giá trị, giữ `<R>` ở `accept` giúp hỗ trợ cả hai chỉ với một bộ interface duy nhất.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ tổ chức cách truyền tham số đầu vào cho từng lượt visit để tránh nhồi quá nhiều thuộc tính tạm vào đối tượng Visitor ra sao?"
+        knowledge: "Thiết kế Parameterized Visitor `Visitor<R, P>` (truyền tham số ngữ cảnh `P` trực tiếp qua `accept(visitor, param)` -> `visit(element, param)`): giúp Visitor không phải lưu trường tạm thay đổi theo từng lượt gọi, giữ Visitor gọn nhẹ, bất biến và dễ tái sử dụng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để truyền dữ liệu đầu vào riêng cho từng lượt duyệt mà **không phải nhồi các thuộc tính tạm khả biến vào đối tượng Visitor** (vốn làm Visitor mất thread-safety và khó tái sử dụng), ta thiết kế **Parameterized Visitor `Visitor<R, P>`** truyền trực tiếp đối tượng tham số `P` qua `accept(visitor, param)` -> `visit(element, param)`.
+
+          **2. Lợi ích của Parameterized Visitor `Visitor<R, P>`**
+          - **Loại bỏ trạng thái tạm trên Visitor:** Toàn bộ cấu hình của lượt gọi (như `Locale`, `Currency`, `ValidationMode`, `StringBuilder output`) nằm trên tham số `P`, không lưu vào field của Visitor.
+          - **An toàn đa luồng & Tái sử dụng singleton:** Một thể hiện `PrintVisitor` duy nhất có thể phục vụ hàng nghìn luồng song song với các `Locale` và `IndentConfig` khác nhau.
+          - **Giữ chữ ký gọn gàng:** Dù cần thêm ngữ cảnh mới về sau, chỉ cần mở rộng lớp `VisitParams` (`P`) mà không phải sửa chữ ký của tất cả các `accept`/`visit`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          interface DocVisitor<R, P> { R visitParagraph(Paragraph p, P param); }
+          interface DocNode { <R, P> R accept(DocVisitor<R, P> visitor, P param); }
+          // Dùng 1 singleton visitor cho nhiều luồng với tham số khác nhau:
+          String html = doc.accept(markdownVisitor, new RenderOptions(Locale.forLanguageTag("vi"), true));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Truyền ngữ cảnh qua constructor của `ConcreteVisitor` mỗi lần gọi dù `ConcreteVisitor` đã được thiết kế có thêm các dependency service nặng -> buộc phải tạo lại cả dependency hoặc rơi vào bẫy chia sẻ trạng thái. Tách rõ **dependency dài hạn (qua constructor)** và **ngữ cảnh từng lượt duyệt (qua tham số `P`)**.
+          - **Lưu ý thực tế:** Nếu dùng biến tích lũy `P` (như `List<Error>`), truyền một instance mới ở đầu lượt duyệt để kết quả không bị trộn lẫn.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Khi cấu trúc chứa nút null hoặc phần tử tùy chọn, bạn sẽ định nghĩa hành vi xử lý vắng mặt trong hợp đồng như thế nào?"
+        knowledge: "Quy ước an toàn với phần tử vắng mặt: ưu tiên tránh lưu `null` trong cấu trúc bằng Null Object / `Optional` hoặc kiểm tra trước khi gọi `accept`; nếu buộc phải hỗ trợ nút tùy chọn, quy định rõ trong hợp đồng liệu trình duyệt bỏ qua hay gọi phương thức xử lý vắng mặt tường minh để tránh `NullPointerException`."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi cấu trúc dữ liệu có thể chứa nút `null` hoặc nhánh con tùy chọn (như nút `elseBranch` trong câu lệnh `if` không có nhánh `else`), cách an toàn nhất là **tránh lưu `null` bằng mẫu Null Object** (ví dụ `EmptyBlock` / `NoOpExpr`) hoặc dùng `Optional` ở getter để kiểm tra trước khi gọi `accept`; nếu buộc phải hỗ trợ nút tùy chọn, hợp đồng phải quy định tường minh cách xử lý để tránh `NullPointerException`.
+
+          **2. Các chiến lược xử lý phần tử vắng mặt**
+          - **Null Object Pattern (Khuyến nghị):** Tạo `NullExpr implements Expr` (hoặc `EmptyNode`) để `node.elseBranch().accept(this)` vẫn chạy mượt qua `visitEmpty(...)` mà không cần `if (node != null)` rải rác khắp mọi Visitor.
+          - **Dùng `Optional<Expr>` tại ranh giới nút:** Buộc người viết Visitor xử lý tường minh `node.elseBranch().ifPresent(b -> b.accept(this))`.
+          - **Hợp đồng rõ ràng khi duyệt:** Tài liệu/interface quy định chắc chắn tập con không chứa `null` (`List.copyOf` từ chối phần tử `null` ngay lúc tạo nút).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Dùng Null Object hoặc Optional thay vì truyền null:
+          if (ifExpr.elseBranch().isPresent()) {
+              ifExpr.elseBranch().get().accept(this);
+          }
+          // Hoặc: NoOpNode.INSTANCE.accept(this) -> vào visitNoOp(NoOpNode) không bao giờ NPE!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cho phép `node.left == null` âm thầm và chỉ viết `if (left != null)` ở `EvalVisitor`, nhưng người viết `PrintVisitor` mới sau này quên kiểm tra `null` -> nổ `NullPointerException` trên production khi gặp cây thiếu nhánh.
+          - **Lưu ý thực tế:** Khi dùng `Null Object`, lưu ý nó cũng là một `ConcreteElement` nên mọi Visitor cần hỗ trợ xử lý nó (thường trả giá trị đơn vị trung tính hoặc chuỗi rỗng).
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xử lý một loại phần tử chưa được Visitor hỗ trợ mà không âm thầm bỏ qua hành vi bắt buộc ra sao?"
+        knowledge: "Tránh nuốt lỗi im lặng khi thiếu xử lý: không nên cung cấp `default` rỗng cho interface `Visitor` nếu mọi `ConcreteVisitor` bắt buộc xử lý đủ loại phần tử (để trình biên dịch báo lỗi thiếu override); nếu dùng Base/Adapter Visitor có hành vi mặc định thì ném `UnsupportedOperationException` rõ ràng cho các loại bắt buộc chưa hỗ trợ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh việc thêm một loại phần tử mới mà các Visitor cũ **âm thầm bỏ qua hành vi bắt buộc**, nguyên tắc quan trọng nhất là **không đặt triển khai `default` rỗng** trên interface `Visitor` khi mọi loại phần tử đều bắt buộc phải được xử lý — nhờ đó trình biên dịch sẽ báo lỗi ngay tại tất cả các `ConcreteVisitor` còn thiếu `visitNewElement`.
+
+          **2. Cơ chế phòng chống bỏ sót xử lý phần tử**
+          - **Cưỡng chế tại Compile-time (Không dùng `default` rỗng):** Để mọi phương thức `visitX` trong interface `Visitor` đều là abstract bắt buộc. Khi thêm `VideoNode`, trình biên dịch chỉ ra ngay danh sách các `ConcreteVisitor` cần bổ sung.
+          - **Fail-fast tại Runtime (nếu bắt buộc dùng Base/Adapter Visitor):** Một số cây AST khổng lồ có `BaseVisitor` chỉ quan tâm vài nút; trong trường hợp này, phương thức mặc định cho các loại nút quan trọng không được im lặng mà phải ném `UnsupportedOperationException("Visitor " + getClass().getSimpleName() + " does not support " + element)` nếu không được override tường minh.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // ĐÚNG (Bắt lỗi ngay lúc compile khi thêm TableNode):
+          interface DocumentVisitor {
+              void visitParagraph(Paragraph p);
+              void visitTable(Table t); // KHÔNG để default {}!
+          }
+          // Nếu dùng BaseVisitor cho luồng chọn lọc:
+          abstract class StrictBaseVisitor implements DocumentVisitor {
+              public void visitTable(Table t) { throw new UnsupportedOperationException("Must handle Table explicitly"); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt sẵn `default void visitX(X x) {}` trong interface `Visitor` "cho đỡ phải sửa các lớp cũ" — điều này biến lỗi thiếu nghiệp vụ (như quên tính thuế cho loại sản phẩm mới vừa thêm!) thành lỗ hổng im lặng đi thẳng ra production.
+          - **Trade-off:** Nếu một thao tác thực sự chỉ quan tâm 2/50 loại nút (như `LinkExtractorVisitor` chỉ cần lấy thẻ `<a>`), tách riêng một `AbstractTraversingVisitor` mặc định duyệt tiếp xuống con nhưng vẫn kiểm tra cẩn thận với các Visitor tính toán bắt buộc.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Mở rộng hệ thống, tính đóng gói, bất biến và xử lý lỗi"
+    questions:
+      - index: 0
+        question: "Khi thêm một lớp Concrete Element mới, bạn sẽ đánh giá những thay đổi bắt buộc trên interface Visitor và các lớp triển khai như thế nào?"
+        knowledge: "Đánh giá tác động theo chiều phần tử: thêm một `ConcreteElement` mới buộc phải thêm phương thức `visitNewElement` vào interface `Visitor` và cập nhật toàn bộ các `ConcreteVisitor` hiện có (trình biên dịch sẽ nhắc mọi nơi thiếu cài đặt, giúp an toàn nhưng tốn chi phí sửa diện rộng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thêm một **`ConcreteElement` mới**, tác động bắt buộc lan tỏa theo bề rộng tới **toàn bộ hệ thống Visitor**: phải thêm một phương thức `visitNewElement(NewElement)` vào interface `Visitor` và cập nhật **tất cả các lớp `ConcreteVisitor` hiện có** để xử lý phần tử mới đó.
+
+          **2. Chuỗi thay đổi bắt buộc & Tác động**
+          1. **Lớp phần tử mới:** Tạo `VideoNode implements DocElement` và cài đặt `accept(Visitor v) { return v.visitVideo(this); }`.
+          2. **Interface `Visitor`:** Bắt buộc mở interface `DocVisitor` thêm `R visitVideo(VideoNode v);`.
+          3. **Toàn bộ `ConcreteVisitor`:** Mọi lớp như `HtmlExportVisitor`, `PdfVisitor`, `WordCountVisitor`, `ValidationVisitor` đều phải implement `visitVideo(...)` mới biên dịch được.
+          - *Điểm tích cực duy nhất:* Trình biên dịch đóng vai trò lưới an toàn nhắc chính xác 100% các nơi cần cập nhật, không bỏ sót.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thêm 1 ConcreteElement (VideoNode) -> Phải sửa interface Visitor + N ConcreteVisitors:
+          interface DocVisitor<R> { R visitText(TextNode t); R visitImage(ImageNode i); R visitVideo(VideoNode v); }
+          // Toàn bộ TextExportVisitor, PdfVisitor, SecurityAuditVisitor đều phải thêm visitVideo(...)!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố né việc sửa các `ConcreteVisitor` cũ bằng cách gắn `default R visitVideo(...) { return null; }` vào interface `DocVisitor` — hậu quả là `PdfVisitor` chạy trên production sẽ âm thầm bỏ qua mọi video mà không ai hay biết!
+          - **Lưu ý thực tế:** Nếu dự đoán tập phần tử sẽ thêm mới bởi plugin bên ngoài không có mã nguồn interface `Visitor`, hãy chuyển sang **Acyclic Visitor** hoặc kiến trúc đa hình thông thường.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân tích vì sao việc thêm một thao tác mới bằng Concrete Visitor có thể thuận lợi hơn thêm phương thức vào mọi Element?"
+        knowledge: "Lợi thế cô lập thay đổi (Cohesion & OCP): thêm thao tác mới chỉ cần tạo một lớp `ConcreteVisitor` tập trung toàn bộ logic của thao tác đó ở một nơi thay vì phân tán sửa hàng chục lớp `Element`, giảm xung đột hợp nhất mã và tránh phụ thuộc chéo từ mô hình miền vào thư viện xuất báo cáo hay kiểm tra."
+        answer: |
+          **1. Trả lời trực diện**
+          Thêm một thao tác mới bằng **`ConcreteVisitor`** thuận lợi hơn hẳn việc thêm phương thức trực tiếp vào mọi `Element` vì toàn bộ logic của thao tác đó được **gom tụ tại một lớp duy nhất** (High Cohesion), tuân thủ **Open/Closed Principle**, giảm xung đột merge khi nhiều người làm việc song song và giữ các lớp `Element` sạch sẽ không dính phụ thuộc thư viện ngoài.
+
+          **2. Bảng so sánh khi thêm một thao tác mới (VD: Xuất báo cáo PDF)**
+
+          | Tiêu chí | Thêm `exportPdf()` vào mọi `Element` | Tạo `PdfExportVisitor` mới |
+          |---|---|---|
+          | Số file phải sửa | Sửa `Element` interface + **tất cả** `N` lớp `ConcreteElement` | **0 file cũ bị sửa**, chỉ tạo 1 file `PdfExportVisitor` mới |
+          | Độ gắn kết (Cohesion) | Thấp: logic xuất PDF bị xé lẻ rải rác vào `Paragraph`, `Table`, `Image` | Cao: toàn bộ logic/cấu hình PDF nằm chung một chỗ dễ đọc |
+          | Phụ thuộc thư viện | `Domain Element` bị ép `import` thư viện PDF (`iText`/`PDFBox`)! | Chỉ `PdfExportVisitor` import thư viện PDF; Domain vẫn thuần khiết |
+          | Rủi ro xung đột Git | Cao nếu Dev A thêm `exportPdf` và Dev B thêm `exportMarkdown` cùng lúc | Rất thấp: hai người làm trên hai file Visitor độc lập |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Toàn bộ logic phụ thuộc thư viện ngoài (PDFBox) nằm gọn trong PdfExportVisitor:
+          class PdfExportVisitor implements DocVisitor<Void> {
+              private final PdfDocument pdf;
+              public Void visitParagraph(Paragraph p) { pdf.writeText(p.text()); return null; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Quên nhắc đến **lợi ích tách phụ thuộc thư viện (Decoupling Dependencies)**: nhiều ứng viên chỉ nói "đỡ phải sửa nhiều file", nhưng trong thiết kế kiến trúc sạch, việc không làm bẩn các lớp miền (`Element`) bằng thư viện xuất PDF/HTML/JSON là lợi ích giá trị nhất!
+          - **Trade-off:** Nếu một `ConcreteVisitor` cần một dữ liệu nội bộ trước đây `Element` chưa phơi bày, vẫn phải mở thêm getter trên `Element` đó.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ cân nhắc chi phí sửa nhiều Visitor khi hệ phân cấp phần tử thay đổi liên tục và kết luận mức phù hợp của mẫu ra sao?"
+        knowledge: "Tiêu chí đánh giá tính phù hợp của Visitor: khi tập lớp `Element` biến động thường xuyên (nhất là trong giai đoạn đầu phát triển hoặc hệ thống có plugin mở rộng thêm loại phần tử từ bên ngoài), chi phí bảo trì đồng loạt nhiều Visitor rất cao nên cần tránh Visitor hoặc chuyển sang đa hình chuẩn / Acyclic Visitor."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hệ phân cấp `Element` **thay đổi liên tục** (thường xuyên thêm/xóa loại phần tử mới hoặc cho phép bên thứ ba mở rộng thêm nút qua plugin), chi phí bảo trì đồng loạt mọi `ConcreteVisitor` là quá cao và phá vỡ tính đóng gói. Trong bối cảnh này, **Visitor cổ điển không phù hợp** — nên dùng **đa hình OOP thông thường** hoặc cân nhắc biến thể **Acyclic Visitor**.
+
+          **2. Bảng đánh giá mức độ phù hợp của Visitor**
+
+          | Bối cảnh hệ thống | Mức phù hợp của Visitor | Giải pháp thay thế tốt hơn |
+          |---|---|---|
+          | Cấu trúc `Element` rất ổn định, thao tác thêm liên tục | **Rất phù hợp** | GoF Visitor chuẩn (hoặc `sealed` + `switch` ở Java 21+) |
+          | `Element` thay đổi liên tục qua mỗi sprint | **Không phù hợp** | Đa hình OOP chuẩn (`Element.operation()`) |
+          | Nhiều module/plugin bên ngoài tự thêm `Element` mới | **Không phù hợp** | **Acyclic Visitor** (interface `Visitor` đánh dấu rỗng + `ElementVisitorX` riêng cho từng loại nút) hoặc `Map<Class<?>, Handler>` |
+
+          **3. Ví dụ minh họa (Acyclic Visitor giải bài toán plugin mở rộng Element)**
+          ```java
+          interface AcyclicVisitor {} // Interface đánh dấu rỗng, không liệt kê cố định tất cả Element!
+          interface VideoVisitor { void visit(VideoNode v); }
+          // Plugin mới chỉ cần định nghĩa VideoNode + VideoVisitor, không cần sửa các Visitor cũ không liên quan!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Trả lời "chỉ cần thêm `default` rỗng vào `Visitor` là giải quyết được việc hay thêm `Element`" — cách này chỉ che giấu lỗi thiếu xử lý lúc biên dịch chứ không làm cấu trúc plugin sạch hơn.
+          - **Trade-off của Acyclic Visitor:** Phá vỡ chu trình phụ thuộc và cho phép thêm `Element` tự do, nhưng đổi lại mất kiểm tra đầy đủ (exhaustiveness) lúc compile và tốn chi phí `instanceof` ép kiểu nhẹ tại `accept`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ bảo vệ tính đóng gói của Element khi Visitor cần đọc dữ liệu nhưng không được quyền thay đổi trạng thái nội bộ như thế nào?"
+        knowledge: "Đánh đổi Encapsulation trong Visitor: vì logic nằm ngoài `Element`, `Element` thường phải mở getter; để bảo vệ đóng gói, chỉ phơi bày các thuộc tính hoặc read-only view/copy bất biến tối thiểu qua package-private hoặc interface chỉ đọc thay vì trả tham chiếu bộ sưu tập hay trường nội bộ khả biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì **Visitor** tách logic ra khỏi `Element`, `Element` thường buộc phải mở dữ liệu ra cho Visitor đọc — đây là điểm đánh đổi cố hữu về tính đóng gói. Để bảo vệ `Element` không bị sửa trạng thái nội bộ trái phép, cần chỉ phơi bày **read-only view/bản sao bất biến tối thiểu**, thu hẹp tầm nhìn truy cập (`package-private` hoặc Read-only View Interface) và tuyệt đối không trả tham chiếu tới bộ sưu tập hay trường khả biến bên trong.
+
+          **2. Các kỹ thuật bảo vệ Encapsulation cho Element**
+          - **Chỉ phơi bày bản sao/tập hợp bất biến:** Getter trả về `List.copyOf(children)` hoặc `Collections.unmodifiableList(...)`, không bao giờ trả `ArrayList` gốc.
+          - **Thu hẹp phạm vi (`package-private`) hoặc Module:** Nếu các Visitor chuẩn nằm cùng package/module với `Element`, giữ các getter nội bộ ở phạm vi package-private thay vì `public`.
+          - **Phơi bày Read-Only Interface / Snapshot DTO:** `ConcreteElement` truyền một bản chụp chỉ-đọc tối giản cho Visitor thay vì mở toàn bộ trạng thái nội bộ nhạy cảm.
+
+          **3. Ví dụ minh họa**
+          ```java
+          final class TableElement implements DocElement {
+              private final List<Row> rows = new ArrayList<>();
+              // Chỉ cho đọc bản sao bất biến, Visitor không thể gọi element.rows().clear()!
+              public List<Row> rows() { return List.copyOf(rows); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tạo một `Element` đầy `public setter` chỉ để một `TransformVisitor` nào đó dễ sửa trực tiếp -> phá hủy toàn bộ bất biến của `Element`.
+          - **Lưu ý thực tế:** Bản chất GoF Visitor đánh đổi một phần encapsulation (buộc `Element` mở getter đọc dữ liệu cần thiết) để đổi lấy tính mô-đun cho các thao tác; hãy coi việc thiết kế *minimal read-only surface* là kỷ luật bắt buộc.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi một Visitor cần cập nhật phần tử, bạn sẽ kiểm soát bất biến của mô hình thay vì cho phép sửa trường trực tiếp ra sao?"
+        knowledge: "Bảo toàn bất biến (Invariants) khi biến đổi cấu trúc: hoặc giữ các `Element` bất biến để Visitor biến đổi trả về bản sao/cây mới (immutable rewrite), hoặc yêu cầu Visitor gọi các phương thức nghiệp vụ có kiểm tra hợp lệ của `Element` thay vì truy cập setter/trường thô."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một **Visitor** cần cập nhật hoặc biến đổi cấu trúc phần tử, không được phép mở `public setter` cho Visitor tự sửa từng trường rời rạc (dễ làm lệch tổng tiền/bất biến). Thay vào đó, hãy chọn một trong hai cách an toàn: **giữ `Element` bất biến và dùng Transforming Visitor trả về cây/phần tử mới**, hoặc bắt buộc Visitor gọi **phương thức hành vi có kiểm tra bất biến** trên chính `Element`.
+
+          **2. So sánh 2 cách biến đổi cấu trúc bảo toàn bất biến**
+
+          | Cách tiếp cận | Cơ chế hoạt động | Ưu điểm |
+          |---|---|---|
+          | **1. Immutable Rewrite Visitor** (Khuyến nghị cho AST/Biểu thức) | `Element` hoàn toàn bất biến (`record`/final). `OptimizeVisitor implements ExprVisitor<Expr>` trả về cây biểu thức mới (VD rút gọn `x + 0 -> x`) | Không bao giờ làm hỏng cây gốc, an toàn đa luồng, dễ hoàn tác/so sánh |
+          | **2. Behavioral Update trên Mutable Element** | `Element` giữ setter ẩn; chỉ mở phương thức nghiệp vụ có guard (VD `item.applyDiscount(Percent)`) bảo vệ bất biến sau mỗi cập nhật | Tránh cấp phát lại toàn bộ cây lớn khi chỉ sửa vài thuộc tính cục bộ |
+
+          **3. Ví dụ minh họa (Immutable Rewrite Visitor)**
+          ```java
+          // Rút gọn biểu thức x + 0 -> x mà không đột biến cây gốc:
+          public Expr visitAdd(AddExpr a) {
+              Expr left = a.left().accept(this), right = a.right().accept(this);
+              if (right instanceof NumExpr n && n.value() == 0) return left;
+              return new AddExpr(left, right);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Vừa duyệt bằng Iterator trên `List<Element>` vừa để `MutatingVisitor` tự ý thêm/xóa phần tử ngay trong danh sách đang duyệt -> nổ ngay **`ConcurrentModificationException`**! Với cấu trúc cây cần thêm/xóa nút, **Immutable Rewrite Visitor** (tạo nút/cây mới) an toàn và sạch hơn hẳn.
+          - **Lưu ý thực tế:** Khi dùng *Immutable Rewrite*, áp dụng kỹ thuật *structural sharing* (giữ nguyên tham chiếu nút con nếu không có con nào bên trong thay đổi) để tiết kiệm bộ nhớ.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân biệt Visitor chỉ đọc với Visitor có tác dụng phụ trong thiết kế API và cách kiểm thử như thế nào?"
+        knowledge: "Phân tách hợp đồng theo tác dụng phụ: Read-only Visitor không làm thay đổi cấu trúc phần tử được thăm và dễ kiểm thử bằng so sánh giá trị trả về cùng xác nhận trạng thái trước-sau không đổi; Mutating/Side-effect Visitor phải khai báo rõ quyền biến đổi và kiểm thử hậu điều kiện, tính idempotency hoặc thứ tự tác động."
+        answer: |
+          **1. Trả lời trực diện**
+          **Read-only Visitor** không làm thay đổi bất kỳ trạng thái nào của cấu trúc phần tử và tập trung vào tính toán/trích xuất dữ liệu, trong khi **Mutating (Side-effect) Visitor** làm biến đổi cấu trúc đối tượng hoặc tương tác với thế giới ngoài (I/O, file, DB). Do đó, thiết kế API và chiến lược test của hai loại này phải tách bạch rõ ràng.
+
+          **2. Bảng so sánh Read-only Visitor vs Side-effect Visitor**
+
+          | Khía cạnh | Read-only Visitor (Query) | Side-effect / Mutating Visitor (Command) |
+          |---|---|---|
+          | Hợp đồng API | Nên trả kết quả qua `<R>`, truyền vào `ReadOnlyView`/immutable elements | Trả về cây mới (immutable rewrite) hoặc đặt tên rõ ý định biến đổi (`ApplyDiscountVisitor`) |
+          | Độ an toàn | Có thể tái sử dụng/song song nếu không có mutable state nội bộ | Phải kiểm soát thứ tự duyệt, tránh sửa collection đang lặp |
+          | Cách kiểm thử | Kiểm tra **giá trị trả về** + khẳng định snapshot cấu trúc gốc không đổi | Kiểm tra **hậu điều kiện** trên cấu trúc/spy I/O, thứ tự tác động và tính idempotency |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Read-only: BigDecimal total = cart.accept(new PriceSummaryVisitor()); // cart giữ nguyên 100%
+          // Mutating:  cart.accept(new ApplyHolidayDiscountVisitor(0.10));      // Cần test hậu điều kiện giá đã giảm & không giảm 2 lần!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Một Visitor tự nhận là `ValidationVisitor` (chỉ kiểm tra đọc) nhưng lại âm thầm sửa giá trị mặc định của nút trong lúc duyệt (`if (title == null) node.setTitle("Untitled")`) -> vi phạm **Command–Query Separation (CQS)** và gây lỗi khó hiểu khi chạy hai lượt duyệt liên tiếp.
+          - **Lưu ý thực tế:** Tách pha kiểm tra/tính toán (Read-only) khỏi pha biến đổi/ghi (Side-effect) để dễ kiểm thử và tái sử dụng.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế cơ chế báo lỗi khi xử lý một phần tử thất bại để caller biết vị trí xảy ra sự cố ra sao?"
+        knowledge: "Chẩn đoán lỗi có ngữ cảnh trong traversal: kèm theo đường dẫn nút (node path/breadcrumb), ID phần tử hoặc tọa độ dòng/cột (nếu có) vào ngoại lệ hoặc đối tượng `DiagnosticCollector` trong quá trình duyệt; phân biệt chính sách dừng ngay khi gặp lỗi đầu tiên hay thu thập toàn bộ lỗi trên cả cây."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một phần tử trong cấu trúc lớn bị lỗi lúc Visitor xử lý, nếu chỉ ném ngoại lệ thô như `IllegalArgumentException` thì caller không thể biết lỗi nằm ở nút nào. Thiết kế chuẩn là **lưu vết đường dẫn ngữ cảnh (`nodePath` / breadcrumb) và ID phần tử** dọc theo lượt duyệt để gắn vào ngoại lệ (fail-fast) hoặc vào đối tượng **`DiagnosticCollector`** (gom toàn bộ lỗi).
+
+          **2. Cơ chế chẩn đoán lỗi có ngữ cảnh theo 2 chính sách**
+          - **Duy trì Breadcrumb Path trong ngữ cảnh:** Khi đi từ `Document -> Section("1.2") -> Table("T3") -> Row(5)`, đẩy/tạo bản sao đường dẫn vào context truyền xuống con (hoặc stack cục bộ pop trong `finally`).
+          - **Chính sách 1 — Fail-fast:** Dừng ngay tại lỗi đầu tiên, ném ngoại lệ miền mang `nodePath`, `elementId`, `line/column` và nguyên nhân gốc.
+          - **Chính sách 2 — Collect-all (thu thập toàn bộ lỗi):** Thay vì ném exception làm đứt lượt duyệt, truyền `DiagnosticCollector` (trong tham số ngữ cảnh) để ghi lại toàn bộ lỗi kèm vị trí từng nút, giúp người dùng sửa một lượt toàn bộ tài liệu.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Context mang theo đường dẫn nút khi duyệt xuống con:
+          void visitSection(Section s, VisitPath path, DiagnosticCollector diags) {
+              VisitPath current = path.child("Section:" + s.id());
+              if (s.title().isBlank()) diags.addError(current, "Section title must not be blank");
+              for (DocNode c : s.children()) c.accept(this, current, diags);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng `stack.push(nodeName)` ở đầu hàm `visit` và `stack.pop()` ở cuối hàm nhưng **không bọc trong `try/finally`** — khi hàm con ném lỗi và caller bắt lại, stack ngữ cảnh bị lệch cho mọi lượt duyệt sau!
+          - **Lưu ý thực tế:** Trong trình biên dịch hay bộ kiểm tra tài liệu lớn, người dùng luôn ưu tiên nhận được danh sách đầy đủ lỗi ở nhiều nút cùng lúc (Collect-all) thay vì sửa 1 lỗi rồi chạy lại mới thấy lỗi thứ 2.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Thuật toán duyệt nâng cao, quản lý trạng thái và tách trách nhiệm"
+    questions:
+      - index: 0
+        question: "Khi duyệt một cây rất sâu, bạn sẽ xem xét nguy cơ tràn stack từ đệ quy và cách thay đổi thuật toán duyệt như thế nào?"
+        knowledge: "Giới hạn của duyệt đệ quy trong JVM: mỗi lần `accept` -> `visit` -> `accept` tiêu tốn khung ngăn xếp (call stack frames) dễ gây `StackOverflowError` khi độ sâu lớn; khắc phục bằng cách chuyển sang duyệt lặp sử dụng `Deque` tường minh trên heap (iterative stack/queue traversal) với trạng thái bước xử lý."
+        answer: |
+          **1. Trả lời trực diện**
+          Duyệt cây rất sâu (ví dụ hàng chục nghìn tầng lồng nhau) bằng cơ chế đệ quy `accept -> visit -> accept` trên JVM sẽ tích lũy khung ngăn xếp (**call stack frames**) và gây **`StackOverflowError`**. Cách khắc phục chuẩn là chuyển từ **duyệt đệ quy** sang **duyệt lặp bằng `Deque` tường minh trên Heap** (Iterative Traversal) kết hợp với Double Dispatch tại mỗi nút.
+
+          **2. Cơ chế chuyển sang Iterative Visitor trên Heap**
+          - **Nguyên nhân tràn stack:** Mỗi lượt xuống 1 tầng cây tốn 2–3 stack frame (`ConcreteElement.accept` -> `Visitor.visit` -> `child.accept`). Với stack mặc định JVM (~1MB), chỉ khoảng 5.000–10.000 tầng là tràn.
+          - **Giải pháp Iterative Stack / Queue:**
+            - Dùng `ArrayDeque<Frame>` lưu trên Heap (Heap mở rộng tới hàng GB).
+            - *Pre-order đơn giản:* Lấy nút từ `stack.pop()`, gọi `node.accept(nodeOnlyVisitor)`, rồi đẩy các con vào `stack` theo thứ tự ngược lại.
+            - *Post-order / Có ngữ cảnh:* Đẩy `Frame(node, State.ENTER)` và `Frame(node, State.EXIT)` vào `Deque` để vẫn kiểm soát chính xác thứ tự Pre-order và Post-order không cần đệ quy!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Duyệt lặp bằng ArrayDeque trên Heap kết hợp Double Dispatch (0 nguy cơ StackOverflowError):
+          Deque<Expr> stack = new ArrayDeque<>();
+          stack.push(root);
+          while (!stack.isEmpty()) {
+              Expr current = stack.pop();
+              current.accept(nodeOnlyVisitor); // Chỉ xử lý tại nút, không gọi đệ quy con!
+              for (Expr child : current.childrenReversed()) stack.push(child);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đề xuất "tăng `-Xss` lên thật lớn" như giải pháp kiến trúc — tăng `-Xss` tiêu tốn RAM trên *tất cả* mọi thread của ứng dụng (kể cả thread không duyệt cây) và vẫn có giới hạn cứng. Chuyển sang `Deque` trên Heap là giải pháp triệt để.
+          - **Lưu ý thực tế:** Khi chuyển sang duyệt lặp, nhớ tách Visitor thành **Node-only Visitor** (chỉ xử lý nút, không gọi lại `child.accept(this)`) để tránh quay lại đệ quy.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ xác định cách phát hiện chu trình nếu cấu trúc là đồ thị chứ không phải cây để tránh Visitor lặp vô hạn ra sao?"
+        knowledge: "Phòng chống vòng lặp vô hạn trên đồ thị có chu trình: duy trì tập `visited` (dựa theo danh tính tham chiếu `Collections.newSetFromMap(new IdentityHashMap<>())` hoặc ID duy nhất) trong ngữ cảnh duyệt để bỏ qua hoặc báo lỗi chu trình khi gặp lại nút đang/đã duyệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu cấu trúc đối tượng là **đồ thị có thể chứa chu trình (cyclic graph)** thay vì cây, Visitor sẽ rơi vào vòng lặp vô hạn (`StackOverflowError` hoặc treo CPU) nếu không theo dõi nút đã đi qua. Cách xử lý chuẩn là duy trì một tập **`visited`** dựa trên **danh tính tham chiếu đối tượng (`IdentityHashMap`) hoặc ID duy nhất** trong ngữ cảnh lượt duyệt.
+
+          **2. Cơ chế phát hiện và xử lý chu trình**
+          - **Phân biệt `visited` toàn cục vs `visiting` trên đường đi hiện tại:**
+            - *Tập `visited` (`IdentityHashMap`):* Ngăn thăm lại bất kỳ nút nào đã ghé qua (hợp cho BFS/DFS duyệt đồ thị tổng quát).
+            - *Tập `onCurrentPath` (màu Xám vs Đen trong DFS):* Nếu chỉ muốn phát hiện **chu trình thực sự** (khác với nút chia sẻ trong DAG không chu trình), đánh dấu nút đang trên nhánh DFS hiện tại (`visiting`); gặp lại nút trong `visiting` -> báo lỗi `CycleDetectedException` kèm đường dẫn chu trình!
+          - **Tại sao dùng `IdentityHashMap`:** Tránh phụ thuộc vào `equals/hashCode` dựa theo giá trị của các phần tử (hai nút khác nhau có giá trị giống nhau vẫn phải phân biệt theo tham chiếu bộ nhớ).
+
+          **3. Ví dụ minh họa**
+          ```java
+          Set<Node> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+          public Void visitComposite(CompositeNode n) {
+              if (!visited.add(n)) return null; // Đã thăm -> dừng ngay, chống lặp vô hạn!
+              for (Node child : n.neighbors()) child.accept(this);
+              return null;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt `Set<Node> visited = new HashSet<>()` khi `Node` cài đặt `equals/hashCode` theo giá trị (như `record NumExpr(int value)`) — hai nút `NumExpr(5)` độc lập ở hai nhánh cây sẽ bị hiểu nhầm là đã thăm và bị bỏ sót một nhánh! Phải dùng `IdentityHashMap` hoặc định danh nút duy nhất.
+          - **Lưu ý thực tế:** Đặt tập `visited` làm biến cục bộ trong ngữ cảnh từng lượt duyệt (không đặt static/field cố định) để Visitor vẫn thread-safe và tái sử dụng được.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi cùng một nút được chia sẻ giữa nhiều nhánh, bạn sẽ xác định có cần thăm lại nút hay ghi nhớ kết quả như thế nào?"
+        knowledge: "Xử lý cấu trúc DAG (Directed Acyclic Graph có nút dùng chung): phân biệt nhu cầu giữa thăm theo từng ngữ cảnh đường đi (phải thăm lại để tính đúng bối cảnh cha) với xử lý một lần/tái sử dụng kết quả (dùng bảng memoization `Map<Element, R>` theo danh tính nút để tránh lặp tính toán cấp số nhân)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một nút được chia sẻ giữa nhiều nhánh cha trong cấu trúc **DAG (Directed Acyclic Graph)**, quyết định **thăm lại** hay **ghi nhớ kết quả (memoize)** phụ thuộc vào ngữ nghĩa của thao tác: nếu kết quả phụ thuộc vào **ngữ cảnh đường đi từ cha xuống** (như in toàn bộ các đường dẫn hoặc thụt lề theo từng nhánh) thì **phải thăm lại**; nếu kết quả chỉ phụ thuộc vào **bản thân nút con** (như tính giá trị biểu thức con thuần túy hoặc đếm chi phí độc lập) thì dùng **memoization `Map<Element, R>`** để tránh bùng nổ tính toán cấp số nhân.
+
+          **2. Bảng quyết định: Thăm lại vs Memoization trên DAG**
+
+          | Nhu cầu thao tác trên DAG | Thăm lại (Re-visit) | Ghi nhớ kết quả (Memoization) |
+          |---|---|---|
+          | **In tài liệu / Liệt kê mọi đường dẫn** | **Bắt buộc thăm lại** theo từng nhánh cha để in đúng vị trí & ngữ cảnh | Sai: bỏ qua nhánh 2 sẽ làm thiếu nội dung hiển thị |
+          | **Đánh giá biểu thức con thuần / Kiểm tra kiểu** | Lãng phí: DAG có 50 tầng chia sẻ kim cương sẽ thành `2^50` lần tính! | **Bắt buộc Memoization** (`IdentityHashMap<Element, R>`) đưa về `O(V + E)` |
+          | **Thao tác có tác dụng phụ (cộng dồn/tăng bộ đếm)** | Sai: làm cộng trùng nhiều lần cùng một nút chia sẻ | Dùng `visited` set để chỉ thực thi hiệu ứng đúng **1 lần** |
+
+          **3. Ví dụ minh họa (Memoization theo danh tính nút)**
+          ```java
+          // Dùng IdentityHashMap lưu cache kết quả trong phạm vi 1 lượt duyệt DAG:
+          Map<Expr, Integer> memo = new IdentityHashMap<>();
+          Integer eval(Expr node) {
+              if (memo.containsKey(node)) return memo.get(node);
+              Integer res = node.accept(this);
+              memo.put(node, res);
+              return res;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Quên hiệu ứng **bùng nổ mũ (`O(2^N)`)** khi viết `EvalVisitor` đơn giản cho cấu trúc DAG (ví dụ bảng tính Excel có nhiều ô tham chiếu chéo công thức của nhau không chu trình) -> chạy vài chục nút đã treo máy nếu thiếu bảng memoization!
+          - **Lưu ý thực tế:** Khi memoize kết quả gắn với ngữ cảnh, khóa cache phải là cặp `(IdentityKey(node), contextKey)`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ kiểm soát việc tái sử dụng một Visitor có trạng thái giữa các lần duyệt để tránh trộn kết quả cũ và mới ra sao?"
+        knowledge: "Quản lý vòng đời Stateful Visitor: ưu tiên thiết kế Visitor phi trạng thái (stateless, trả về kết quả hoặc truyền accumulator mới qua tham số ngữ cảnh); nếu Visitor giữ trạng thái nội bộ thì tạo mới instance cho mỗi lần duyệt (single-use) hoặc tách hàm khởi tạo/reset rõ ràng trước khi duyệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh một **Stateful Visitor** làm trộn lẫn kết quả cũ và mới giữa các lần duyệt, ưu tiên hàng đầu là thiết kế **Visitor phi trạng thái (stateless)** bằng cách trả về kết quả hoặc truyền bộ tích lũy mới qua tham số ngữ cảnh; nếu bắt buộc phải giữ trạng thái nội bộ trong Visitor, áp dụng mô hình **single-use (tạo instance mới cho mỗi lần duyệt)** hoặc cung cấp phương thức `reset()` / đóng gói qua một `run(root)` trả về bản sao kết quả sạch sẽ.
+
+          **2. Ba chiến lược quản lý vòng đời Stateful Visitor**
+          - **Cách 1 — Chuyển sang Stateless (Tốt nhất):** Không lưu `total`, `errors`, `StringBuilder` làm field của Visitor; truyền một `VisitState` mới ở mỗi lần gọi `root.accept(visitor, state)`.
+          - **Cách 2 — Single-Use Method Wrapper:** Đặt constructor `private` và cung cấp hàm tĩnh `public static Result evaluate(Node root) { var v = new MyStatefulVisitor(); root.accept(v); return v.result(); }` — người dùng ngoài không thể vô tình gọi lại lần 2 trên cùng instance!
+          - **Cách 3 — Reset tường minh:** Nếu tái sử dụng để tối ưu cấp phát, buộc gọi `reset()` ở đầu quy trình duyệt (nhưng vẫn không thread-safe).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Đóng gói single-use an toàn, caller không thể dùng lại instance bẩn:
+          class WordCountVisitor implements DocVisitor<Void> {
+              private int words = 0;
+              private WordCountVisitor() {}
+              public static int count(DocNode root) {
+                  WordCountVisitor v = new WordCountVisitor();
+                  root.accept(v);
+                  return v.words;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tạo một `ValidationVisitor` có `private List<String> errors = new ArrayList<>();` rồi đăng ký làm Spring Singleton bean — sau lần kiểm tra tài liệu A có 3 lỗi, tài liệu B hợp lệ đi qua vẫn nhận về 3 lỗi của tài liệu A!
+          - **Lưu ý thực tế:** Trong test đơn vị, thử gọi Visitor hai lần liên tiếp trên cùng một biến instance (nếu được phép tái sử dụng) để chắc chắn không rò trạng thái.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi nhiều luồng dùng chung một Visitor, bạn sẽ đánh giá an toàn luồng và khả năng chia sẻ trạng thái theo tiêu chí nào?"
+        knowledge: "Đánh giá Thread-Safety của Visitor: một Visitor chỉ an toàn khi dùng chung giữa nhiều luồng nếu hoàn toàn phi trạng thái (không có trường khả biến dùng làm bộ tích lũy) và không làm thay đổi trạng thái cấu trúc phần tử; mọi trạng thái tạm của lượt duyệt phải nằm cục bộ trên stack/tham số từng luồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Một đối tượng **Visitor** chỉ **an toàn đa luồng (thread-safe)** khi chia sẻ qua nhiều luồng đồng thời nếu nó đáp ứng đủ 3 tiêu chí: **(1) hoàn toàn phi trạng thái** (không có trường khả biến dùng để tích lũy kết quả hay lưu stack đường đi), **(2) mọi cấu hình chia sẻ trên Visitor là bất biến** (`final`), và **(3) cấu trúc phần tử đang duyệt không bị thay đổi đồng thời bởi chính Visitor hay luồng khác**.
+
+          **2. Tiêu chí kiểm tra Thread-Safety của Visitor**
+          - **Trạng thái tích lũy:** Không giữ `int count`, `StringBuilder`, `List<Error>` hay `Set<Node> visited` làm trường instance của Visitor; mọi trạng thái của một lượt duyệt phải sống trên **stack cục bộ của luồng** (truyền qua tham số ngữ cảnh `P` hoặc biến cục bộ trong `visit`).
+          - **Cấu hình phụ thuộc:** Các dependency tiêm vào Visitor (như formatter, rule config) cũng phải thread-safe/immutable.
+          - **Tính bất biến của cấu trúc được thăm:** Nếu một luồng khác vừa chạy `MutatingVisitor` sửa cây trong lúc luồng này chạy `ReadVisitor`, vẫn xảy ra race condition dù bản thân Visitor phi trạng thái.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thread-safe Visitor (có thể dùng làm Singleton dùng chung cho 100 luồng):
+          class ThreadSafeAreaVisitor implements ShapeVisitor<Double, Void> {
+              // 0 mutable fields! Mọi tính toán dùng biến cục bộ & giá trị trả về
+              public Double visitCircle(Circle c, Void unused) { return Math.PI * c.radius() * c.radius(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Thấy `this.total` bị race condition bèn thêm từ khóa `synchronized` lên phương thức `visit(...)` — làm vậy không chỉ **khóa tuần tự hóa toàn bộ các luồng** (hỏng hiệu năng), mà **kết quả của hai luồng vẫn bị cộng dồn lẫn vào cùng một biến `this.total`**!
+          - **Giải pháp đúng:** Tách trạng thái từng lượt duyệt vào biến cục bộ hoặc `ThreadLocal`/tham số ngữ cảnh riêng của mỗi luồng.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ áp dụng Visitor cho thao tác kiểm tra hợp lệ trên các loại thành phần tài liệu mà không chứa logic kiểm tra trong mỗi lớp như thế nào?"
+        knowledge: "Ứng dụng Validation Visitor: tách toàn bộ quy tắc kiểm tra theo từng loại thành phần tài liệu (đoạn văn, bảng, liên kết, hình ảnh) vào `ValidationVisitor`, truyền bộ thu thập lỗi/ngữ cảnh quy tắc vào quá trình duyệt để giữ các lớp mô hình tài liệu gọn và thuần dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm tra hợp lệ trên nhiều loại thành phần tài liệu (`Paragraph`, `Table`, `Link`, `Image`) mà giữ các lớp mô hình tài liệu thuần dữ liệu, ta thiết kế một **`ValidationVisitor`** chứa toàn bộ quy tắc kiểm tra chuyên biệt cho từng loại phần tử, nhận đầu vào là **ngữ cảnh quy tắc (`ValidationConfig`) + bộ thu thập lỗi (`DiagnosticCollector`)** và tự duyệt xuống các phần tử con.
+
+          **2. Cơ chế hoạt động của Validation Visitor**
+          - **Mô hình tài liệu sạch:** Các lớp `Paragraph`, `Table`, `Link`, `Image` chỉ lưu dữ liệu và cài đặt `accept(DocVisitor<R, C>, C ctx)`, hoàn toàn không chứa logic regex URL hay kiểm tra độ phân giải ảnh.
+          - **Chuyên biệt hóa quy tắc trong `ValidationVisitor`:**
+            - `visitImage(Image img, ...)` kiểm tra `altText` không rỗng và kích thước tệp <= giới hạn.
+            - `visitLink(Link link, ...)` kiểm tra định dạng HTTPS hợp lệ.
+            - `visitTable(Table table, ...)` kiểm tra số cột các hàng khớp nhau và tiếp tục duyệt từng ô con.
+          - **Hỗ trợ nhiều bộ quy tắc:** Dễ dàng truyền `ValidationProfile` (ví dụ `DRAFT` nhẹ hơn `PUBLISHED`) hoặc tách thành `AccessibilityValidationVisitor`, `ComplianceValidationVisitor`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          class AccessibilityValidationVisitor implements DocVisitor<Void, List<String>> {
+              public Void visitImage(Image img, List<String> errors) {
+                  if (img.altText().isBlank()) errors.add("Image " + img.id() + " missing alt-text");
+                  return null;
+              }
+              public Void visitSection(Section s, List<String> errors) {
+                  s.children().forEach(c -> c.accept(this, errors));
+                  return null;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Phân biệt **bất biến cấu tạo nội tại** của chính nút (như `Table` không được có số cột âm -> đặt ngay trong constructor của `Table`) với **quy tắc kiểm tra theo ngữ cảnh xuất bản** (như "tài liệu xuất bản công khai bắt buộc ảnh phải có `altText`" -> đặt trong `ValidationVisitor`).
+          - **Lưu ý thực tế:** Không ném exception ở lỗi đầu tiên trong `ValidationVisitor`; gom toàn bộ vào `List<ValidationIssue>` kèm `nodeId/path` để người dùng sửa một lần.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ tách một Visitor kiểm tra điều kiện nghiệp vụ khỏi Visitor sinh báo cáo để mỗi thao tác có trách nhiệm rõ ra sao?"
+        knowledge: "Áp dụng Single Responsibility Principle cho Visitor: tránh gộp nhiều mối quan tâm vào một lượt duyệt rối rắm; thiết kế `BusinessRuleCheckVisitor` và `ReportExportVisitor` thành hai lớp độc lập, hoặc để pha kiểm tra chạy trước tạo kết quả/cảnh báo chuẩn hóa cho pha xuất báo cáo."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Single Responsibility Principle (SRP)**, không nên nhồi cả việc **kiểm tra điều kiện nghiệp vụ** và **sinh báo cáo định dạng đầu ra** vào cùng một Visitor. Ta tách thành hai lớp độc lập: **`BusinessRuleCheckVisitor`** (chỉ đánh giá quy tắc và xuất ra danh sách kết quả/cảnh báo chuẩn hóa) và **`ReportExportVisitor`** (nhận cấu trúc + kết quả kiểm tra để xuất HTML/PDF/CSV).
+
+          **2. Cơ chế phối hợp 2 pha rõ trách nhiệm**
+          - **Pha 1 — `BusinessRuleCheckVisitor`:** Duyệt cấu trúc đối tượng thuần nghiệp vụ, áp dụng các quy tắc tính toán/thẩm định và trả về `Map<NodeId, RuleResult>` hoặc danh sách cảnh báo thuần túy.
+          - **Pha 2 — `ReportExportVisitor`:** Chỉ tập trung vào trình bày (HTML, Markdown, CSV), tra cứu `RuleResult` theo `NodeId` nếu cần tô màu cảnh báo lên báo cáo mà không chứa bất kỳ phép tính nghiệp vụ nào.
+          - **Lợi ích:** Khi đổi định dạng báo cáo từ CSV sang PDF, `BusinessRuleCheckVisitor` không bị đụng tới; khi đổi luật thuế/chiết khấu, `ReportExportVisitor` giữ nguyên.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Pha 1 (Nghiệp vụ thuần):
+          ValidationReport findings = invoice.accept(new TaxComplianceCheckVisitor());
+          // Pha 2 (Trình bày thuần):
+          String html = invoice.accept(new HtmlReportVisitor(findings));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gộp chung thành một lớp `ValidateAndExportHtmlVisitor` vừa kiểm tra ngưỡng thuế vừa nối chuỗi `<tr><td>...` trong cùng hàm `visit` — kết quả là không thể unit test quy tắc kiểm tra thuế mà không phải parse chuỗi HTML!
+          - **Trade-off:** Tách 2 Visitor đồng nghĩa phải duyệt cấu trúc 2 lượt thay vì 1 lượt; trên phần lớn cấu trúc nghiệp vụ (vài nghìn nút) chi phí duyệt thêm là không đáng kể so với sự sạch sẽ của code (chỉ tối ưu gộp khi dữ liệu hàng triệu nút và profiler chứng minh là nút cổ chai).
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định khi nào một Visitor trở nên quá lớn vì chứa nhiều quy tắc không liên quan và cách chia nhỏ nó như thế nào?"
+        knowledge: "Nhận diện God Visitor (nhiều nhánh điều kiện lồng nhau, giữ nhiều bộ đếm/cờ không liên quan, thay đổi vì nhiều lý do): tái cấu trúc bằng cách tách thành nhiều Visitor chuyên biệt theo từng thao tác, trích xuất helper/policy theo miền hoặc gom các Visitor độc lập qua Composite/Pipeline Visitor."
+        answer: |
+          **1. Trả lời trực diện**
+          Một **Visitor trở thành "God Visitor"** khi nó chứa hàng loạt nhánh điều kiện lồng nhau không liên quan, giữ nhiều cờ/bộ đếm rời rạc và phải sửa đổi vì nhiều lý do nghiệp vụ khác nhau. Cách tái cấu trúc chuẩn là **tách thành nhiều `ConcreteVisitor` chuyên biệt theo từng thao tác**, trích xuất helper/policy thuần miền cho từng nhóm quy tắc hoặc kết hợp các Visitor độc lập qua **Composite / Pipeline Visitor**.
+
+          **2. Dấu hiệu nhận diện God Visitor & Cách chia nhỏ**
+          - **Dấu hiệu Code Smell:**
+            - Một lớp `OrderProcessingVisitor` dài hàng nghìn dòng vừa tính giá, vừa kiểm tra tồn kho, vừa ghi log audit, vừa dựng chuỗi JSON.
+            - Phải giữ 6–7 cờ `boolean` trạng thái nội bộ để điều khiển các phần không liên quan nhau.
+          - **3 bước chia nhỏ an toàn:**
+            1. **Tách theo trách nhiệm (Vertical Split):** Tách thành `PricingVisitor`, `StockValidationVisitor`, `AuditVisitor`.
+            2. **Trích xuất Policy/Strategy con:** Nếu riêng `visitOrderItem` có 10 trường hợp khuyến mãi phức tạp, đẩy phần tính khuyến mãi ra `DiscountPolicy` rồi tiêm vào Visitor.
+            3. **Composite Visitor (nếu cần chạy một lượt duyệt):** Tạo `CompositeDocVisitor(List<DocVisitor> delegates)` gọi tuần tự các Visitor con sạch sẽ mà vẫn giữ mỗi lớp nhỏ gọn.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thay vì 1 GodVisitor ôm đồm tất cả:
+          List<DocVisitor<Void>> pipeline = List.of(new LinkCheckVisitor(), new WordCountVisitor(), new TocVisitor());
+          for (DocVisitor<Void> v : pipeline) document.accept(v);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Sau khi tách thành công khỏi các lớp `Element`, lập trình viên lại dồn toàn bộ logic của ứng dụng vào một lớp Visitor khổng lồ duy nhất — thực chất chỉ là chuyển "God Class" từ `Element` sang `Visitor`!
+          - **Lưu ý thực tế:** Nếu hai quy tắc thực sự cần phối hợp trạng thái chặt trên cùng một nút, ưu tiên đưa quy tắc đó thành hành vi nội tại trên Domain Entity thay vì viết cồng kềnh trong Visitor.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "So sánh giải pháp thay thế, hướng phụ thuộc và thiết kế API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế một adapter Visitor cho phần tử của thư viện không thể sửa để bổ sung phương thức accept bằng cách nào?"
+        knowledge: "Giải pháp bọc phần tử bên ngoài không thể thêm `accept`: dùng Adapter/Wrapper bao bọc từng đối tượng thư viện kèm phương thức `accept`, hoặc kết hợp bảng ánh xạ loại (`Map<Class<?>, BiConsumer<...>>` / pattern matching ngoài) làm bộ điều phối thay thế cho `accept` nội tại."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi các phần tử thuộc về **thư viện bên ngoài không thể sửa mã nguồn** để thêm phương thức `accept(Visitor)`, có hai cách giải quyết sạch: **(1) bọc từng đối tượng thư viện bằng lớp Adapter/Wrapper** tự cài đặt `accept`, hoặc **(2) dùng bảng ánh xạ kiểu `Map<Class<?>, Function<...>>` / pattern matching bên ngoài** để điều phối thay thế cho `accept` nội tại.
+
+          **2. So sánh 2 giải pháp cho lớp thư viện ngoài**
+
+          | Giải pháp | Cơ chế | Ưu / Nhược điểm |
+          |---|---|---|
+          | **Adapter / Wrapper** (`LibNodeAdapter` cài đặt `accept`) | Bọc mỗi đối tượng thư viện bằng wrapper của bạn triển khai `Element` | Giữ nguyên giao diện `accept`/`visit` chuẩn; tốn chi phí tạo object wrapper nếu cây lớn |
+          | **External Dispatcher (`Map<Class<?>, ...>` hoặc Java 21 `switch`)** | Đăng ký hàm xử lý theo `node.getClass()` hoặc dùng `switch` trên lớp thư viện | Không cần sửa/bọc thư viện, không cấp phát wrapper; nhưng mất kiểm tra đầy đủ ở compile-time nếu dùng `Map` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // External Dispatcher không cần sửa lớp thư viện ngoài:
+          Map<Class<?>, Function<Object, String>> handlers = Map.of(
+              LibText.class, o -> formatText((LibText) o),
+              LibTable.class, o -> formatTable((LibTable) o)
+          );
+          String out = handlers.getOrDefault(libNode.getClass(), o -> fail(o)).apply(libNode);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu chọn `Map<Class<?>, ...>` cho lớp thư viện ngoài mà lớp đó có **kế thừa nhiều tầng** (`SubLibText extends LibText`), `map.get(node.getClass())` chỉ khớp chính xác lớp lá chứ không khớp lớp cha trừ khi duyệt lên `getSuperclass()` hoặc dùng `switch` pattern matching của Java 21+.
+          - **Lưu ý thực tế:** Khi dùng Adapter Wrapper cho cấu trúc cây lồng nhau, nhớ bọc luôn cả các con hoặc cung cấp phương thức chuyển đổi cây một lần ở ranh giới (Anti-Corruption Layer).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ so sánh Visitor với việc dùng instanceof liên tiếp khi số loại phần tử được biết trước và ít thay đổi như thế nào?"
+        knowledge: "So sánh Visitor (double dispatch) với chuỗi `if/else instanceof`: Visitor nhận được kiểm tra đầy đủ các loại phần tử ngay lúc biên dịch (compile-time exhaustiveness) khi thêm loại mới; chuỗi `instanceof` viết nhanh hơn cho ít loại nhưng dễ bỏ sót nhánh khi mở rộng và mất tính an toàn kiểu nếu thiếu kiểm tra."
+        answer: |
+          **1. Trả lời trực diện**
+          So với chuỗi **`if/else instanceof`** liên tiếp, **Visitor Pattern** có lợi thế vượt trội về **tính an toàn kiểu tại compile-time (compile-time exhaustiveness)**: khi thêm một loại phần tử mới vào interface `Visitor`, trình biên dịch ép phải cập nhật mọi nơi xử lý; trong khi chuỗi `instanceof` viết nhanh hơn cho ít loại nhưng rất dễ bỏ sót nhánh và phải ép kiểu thủ công.
+
+          **2. Bảng so sánh Visitor vs chuỗi `if/else instanceof`**
+
+          | Tiêu chí | Visitor Pattern (Double Dispatch) | Chuỗi `if/else instanceof` |
+          |---|---|---|
+          | Kiểm tra thiếu loại lúc biên dịch | **Có** (compile error nếu thiếu `visitNewNode` trên `Visitor`) | **Không** (chỉ phát hiện ở runtime hoặc rơi vào nhánh `else`) |
+          | Boilerplate code | Nhiều hơn (`accept` trên mọi `Element` + `Visitor` interface) | Ít, viết thẳng ngay tại chỗ |
+          | Ép kiểu (Casting) | **Không cần** (an toàn kiểu tĩnh nhờ `this`) | Phải ép kiểu thủ công (trừ pattern matching Java 16+) |
+          | Khi nào phù hợp? | Hệ thống lớn, nhiều thao tác, cần kỷ luật an toàn cao | Số lượng loại phần tử rất ít (2–3 loại) và dùng ở 1–2 chỗ đơn giản |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Dễ bỏ sót nhánh lúc thêm Circle mới (runtime bug):
+          if (s instanceof Rect r) return r.w() * r.h();
+          else throw new IllegalStateException("Quên xử lý Circle!");
+          // Với Visitor: thêm Circle vào ShapeVisitor -> Compiler báo lỗi ngay tất cả các nơi chưa cài đặt!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đưa mặc định `else { /* ignore */ }` vào chuỗi `instanceof` hoặc viết `default` rỗng trong `Visitor` -> cả hai đều làm mất khả năng phát hiện thiếu nhánh xử lý khi hệ thống mở rộng.
+          - **Lưu ý thực tế:** Trong Java 21+, sự kết hợp `sealed interface` + `switch` pattern matching khắc phục được nhược điểm "thiếu kiểm tra compile-time" của `instanceof` truyền thống.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ đánh giá một giải pháp dựa trên pattern matching hoặc sealed hierarchy so với Visitor trong Java hiện đại bằng những tiêu chí nào?"
+        knowledge: "So sánh `sealed interface` + `switch` pattern matching (Java 21+) với Visitor Pattern cổ điển: `sealed` + `switch` vẫn bảo đảm kiểm tra đầy đủ trường hợp tại compile-time (exhaustiveness) mà không cần viết boilerplate `accept`/`visit` và dễ truy cập trực tiếp qua record pattern; Visitor vẫn hữu ích khi cần tính đa hình mở rộng ngoài switch hoặc tương thích Java cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong **Java 21+**, **`sealed interface` kết hợp `switch` Pattern Matching** giải quyết cùng bài toán với Visitor (thêm thao tác mới dễ dàng và kiểm tra đầy đủ nhánh tại compile-time) nhưng **loại bỏ hoàn toàn boilerplate `accept`/`visit`** và hỗ trợ **record deconstruction** cực kỳ gọn gàng. Tuy nhiên, Visitor vẫn hữu dụng khi cần tương thích Java cũ (< 21), cần đa hình qua interface độc lập, hoặc tách cấu trúc khỏi logic ngoài module.
+
+          **2. Bảng so sánh `sealed` + `switch` (Java 21+) vs Visitor Pattern**
+
+          | Tiêu chí | `sealed` + Pattern Matching `switch` | GoF Visitor Pattern |
+          |---|---|---|
+          | Kiểm tra đầy đủ (Exhaustiveness) | **Có** tại compile-time (`switch` expression không cần `default`!) | **Có** tại compile-time (interface `Visitor` không `default`) |
+          | Boilerplate | **Rất ít** (không cần `accept()`, không cần interface `Visitor`) | Nhiều (`accept` + `visitX` ở mọi lớp) |
+          | Truy cập dữ liệu con | **Record Pattern** (`case Add(var l, var r) -> ...`) cực ngắn gọn | Phải gọi getter hoặc tham số trên `ConcreteElement` |
+          | Giới hạn / Đánh đổi | Các `permits` subclass phải nằm cùng package/module; khó mở rộng nếu lớp trải nhiều module | Hoạt động trên mọi phiên bản Java; hỗ trợ chèn interceptor/decorator quanh `Visitor` dễ dàng |
+
+          **3. Ví dụ minh họa (Java 21+)**
+          ```java
+          sealed interface Expr permits Num, Add {}
+          record Num(int v) implements Expr {}
+          record Add(Expr l, Expr r) implements Expr {}
+          int eval(Expr e) {
+              return switch (e) { case Num(int v) -> v; case Add(var l, var r) -> eval(l) + eval(r); };
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu thêm nhánh `default -> ...` vào `switch` trên `sealed interface`, bạn sẽ **tự đánh mất tính năng kiểm tra đầy đủ lúc compile** khi thêm lớp con mới! Luôn bỏ `default` để trình biên dịch báo lỗi ngay nếu thiếu case.
+          - **Lưu ý thực tế:** Khi phỏng vấn Java hiện đại, nêu rõ `sealed` + `switch` là cách tiếp cận chuẩn cho Algebraic Data Types (AST, Domain Result/Error), còn Visitor vẫn là kiến thức nền tảng cho codebase Java 8–17 và thư viện ngoài (ASM, JavaParser, ANTLR).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt Visitor với Strategy khi cả hai đều tách hành vi khỏi đối tượng đang xử lý theo cách nào?"
+        knowledge: "Phân biệt Visitor và Strategy: Strategy thay thế một thuật toán đơn lẻ trên cùng một giao diện ngữ cảnh đồng nhất (1-1 dispatch); Visitor áp dụng một họ các thuật toán phụ thuộc vào kiểu cụ thể của từng loại phần tử khác nhau trong một cấu trúc đa hình (double dispatch)."
+        answer: |
+          **1. Trả lời trực diện**
+          Cả **Visitor** và **Strategy** đều tách hành vi ra khỏi đối tượng chính, nhưng **Strategy** thay thế **một thuật toán đơn lẻ** trên cùng một giao diện đồng nhất (**Single Dispatch**), còn **Visitor** áp dụng **một họ các thao tác phân nhánh theo kiểu cụ thể của nhiều lớp phần tử khác nhau** trong một cấu trúc đa hình (**Double Dispatch**).
+
+          **2. Bảng so sánh Strategy vs Visitor**
+
+          | Tiêu chí | Strategy Pattern | Visitor Pattern |
+          |---|---|---|
+          | Mục đích chính | Đổi thuật toán cho **một** nhiệm vụ (VD: tính phí ship, sắp xếp) | Thêm nhiều thao tác mới lên **nhiều loại phần tử** khác nhau |
+          | Cơ chế phân phối | Single Dispatch: `context.execute(strategy)` -> `strategy.compute(...)` | Double Dispatch: `element.accept(visitor)` -> `visitor.visitConcrete(this)` |
+          | Cấu trúc đối tượng | Thường làm việc với một Context hoặc dữ liệu đồng nhất | Làm việc trên cây/tập hợp nhiều lớp phần tử không đồng nhất |
+          | Độ ổn định | Dễ thêm Strategy mới; interface Strategy ổn định | Dễ thêm Visitor mới; interface Visitor khóa theo tập Element |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Strategy: ShippingCalculator chọn 1 trong [StandardShipping, ExpressShipping] để tính phí cho cùng 1 Order.
+          Visitor:  DocumentExporter duyệt cây gồm [Paragraph, Table, Image] và chạy hàm xử lý riêng cho từng loại nút!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gọi `PriceVisitor` cho một đối tượng đơn lẻ không có cây đa hình chỉ để đổi công thức giảm giá — đó thực chất là **Strategy**, dùng Visitor chỉ gây thừa thãi `accept`/`visit`.
+          - **Kết hợp thực tế:** Bên trong một `ConcreteVisitor` hoàn toàn có thể tiêm các **Strategy** con (ví dụ `ExportVisitor` dùng `CurrencyFormattingStrategy`).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ so sánh Visitor và Command khi mục tiêu là biểu diễn thao tác trên nhiều đối tượng theo những khía cạnh nào?"
+        knowledge: "Phân biệt Visitor và Command: Command đóng gói một yêu cầu hành động cụ thể thành đối tượng để xếp hàng, lập lịch, ghi log hoặc undo/redo trên receiver; Visitor định nghĩa một thao tác phân nhánh theo kiểu tĩnh của từng lớp phần tử khi duyệt qua cấu trúc đối tượng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Command** đóng gói **một yêu cầu hành động cụ thể** (kèm tham số và receiver) thành đối tượng để **xếp hàng, lập lịch, ghi log hoặc undo/redo**, trong khi **Visitor** đóng gói **một thao tác cần phân nhánh theo kiểu tĩnh của từng phần tử** khi duyệt qua một cấu trúc đối tượng nhiều loại.
+
+          **2. Bảng so sánh Command vs Visitor**
+
+          | Tiêu chí | Command Pattern | Visitor Pattern |
+          |---|---|---|
+          | Trọng tâm thiết kế | Đóng gói **lời gọi hành động** như dữ liệu (reified method call) | Tách **thuật toán phụ thuộc kiểu phần tử** khỏi cấu trúc lớp phần tử |
+          | Vòng đời & Khả năng | Lưu vào Queue, thực thi trễ, Undo/Redo, Macro, Retry | Thực thi duyệt cấu trúc ngay qua Double Dispatch (`accept` -> `visit`) |
+          | Sự phụ thuộc vào cấu trúc | `Invoker` chỉ gọi `command.execute()`, không biết chi tiết receiver | `Visitor` biết chi tiết từng lớp `ConcreteElement` để xử lý riêng biệt |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Command: Đóng gói `new ResizeImageCommand(img, 800, 600)` vào lịch sử Ctrl+Z để hỗ trợ Undo/Redo.
+          Visitor: Duyệt toàn bộ cây tài liệu bằng `new SpellCheckVisitor()` áp dụng quy tắc kiểm lỗi khác nhau cho Paragraph, Table, Caption.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố ép dùng Visitor để làm tính năng Undo/Redo hoặc hàng đợi tác vụ — Visitor không giữ snapshot trước/sau của một hành động riêng lẻ như Command.
+          - **Kết hợp thực tế:** Một `Command` khi thực thi (`execute()`) có thể kích hoạt một `Visitor` đi qua cấu trúc tài liệu để thực hiện thay đổi hoặc tính toán.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân tích tác động của việc Visitor phụ thuộc vào các lớp Concrete Element đối với hướng phụ thuộc và khả năng đóng gói ra sao?"
+        knowledge: "Đồ thị phụ thuộc hai chiều trong Visitor: `Element` phụ thuộc vào interface `Visitor`, đồng thời interface `Visitor` phụ thuộc trực tiếp vào mọi lớp `ConcreteElement` (gây chu trình phụ thuộc ở mức gói nếu tách không khéo); có thể giảm bớt bằng biến thể Acyclic Visitor (tách mỗi `visit` thành interface nhỏ) khi cần."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong mẫu Visitor chuẩn, tồn tại **phụ thuộc hai chiều ở mức interface**: `Element` phụ thuộc vào interface `Visitor` (qua `accept(Visitor)`), đồng thời interface `Visitor` lại phụ thuộc trực tiếp vào **mọi lớp `ConcreteElement`** (qua `visitConcreteElementA`, `visitB`). Điều này tạo **chu trình phụ thuộc giữa các gói** nếu không tổ chức khéo và làm giảm khả năng tách rời biên dịch từng phần tử.
+
+          **2. Phân tích đồ thị phụ thuộc & Cách khắc phục**
+          - **Chu trình phụ thuộc trong GoF Visitor:**
+            - `Element` -> `Visitor` -> `ConcreteElementA` -> `Element` (vòng khép kín!).
+            - Do đó mọi `ConcreteElement` và interface `Visitor` thường phải nằm chung trong cùng một module/package biên dịch.
+          - **Cách xử lý khi cần phá chu trình giữa các module:**
+            1. **Giữ `ConcreteVisitor` ở module ngoài, chỉ đặt `Element` + `Visitor` interface cùng package miền:** Các lớp triển khai thuật toán (`PdfVisitor`, `JsonVisitor`) chỉ phụ thuộc một chiều vào module miền.
+            2. **Dùng Acyclic Visitor (Robert C. Martin):** Interface `Visitor` là marker rỗng; mỗi `ConcreteElement` có interface `ConcreteElementAVisitor` riêng -> xóa bỏ hoàn toàn chu trình phụ thuộc giữa `Visitor` và `ConcreteElement`!
+
+          **3. Ví dụ minh họa (Đặt đúng vị trí gói để giữ phụ thuộc sạch)**
+          ```text
+          Module Domain (AST):   chứa Expr, AddExpr, NumExpr, ExprVisitor (interface)
+          Module Export (Ngoài): chứa JsonPrintVisitor implements ExprVisitor (phụ thuộc 1 chiều vào Domain!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt interface `Visitor` ở package `reporting` còn `Element` ở package `domain` — khi đó `domain` buộc phải `import reporting.Visitor`, tạo phụ thuộc ngược chiều vào tầng ngoài! Luôn đặt interface `Visitor` cùng phía với `Element`.
+          - **Trade-off:** *Acyclic Visitor* phá được chu trình phụ thuộc giữa các `Element` với nhau, nhưng phải trả giá bằng `instanceof` cast và mất kiểm tra đầy đủ tại compile-time.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đặt tên các phương thức visit và kiểu phần tử thế nào để người dùng API không nhầm các overload?"
+        knowledge: "Quy ước đặt tên API rõ ràng trong Visitor: cân nhắc đặt tên tường minh theo loại phần tử (như `visitParagraph(Paragraph p)`, `visitTable(Table t)`) thay vì quá nhiều overload cùng tên `visit(...)` nếu cây phân cấp có quan hệ kế thừa dễ gây nhầm độ ưu tiên overload, kết hợp đặt tên tham số và tài liệu JavaDoc rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để người dùng API không nhầm lẫn các overload khi viết và đọc `Visitor`, nên đặt **tên phương thức tường minh gắn với tên loại phần tử** (như `visitParagraph(Paragraph p)`, `visitTable(Table t)`) thay vì dùng chung một tên `visit(...)` nạp chồng quá nhiều nếu cây phân cấp có tính kế thừa sâu, kết hợp tên tham số rõ ràng và tránh để tham số kiểu cha chung chung.
+
+          **2. Tại sao tên tường minh `visitX` an toàn hơn Overload `visit(...)`?**
+          - **Tránh bẫy kế thừa trong Overload Resolution:** Nếu có `class SpecialParagraph extends Paragraph` nhưng quên override `accept()`, gọi `visitor.visit(this)` có thể chọn nhầm overload `visit(Paragraph)` một cách im lặng; còn `visitSpecialParagraph` buộc phải tường minh.
+          - **Dễ đọc & dễ tìm kiếm trong IDE:** `grep`/`Find Usages` cho `visitTable` tìm chính xác chỗ xử lý bảng, không bị lẫn với 20 hàm `visit` khác tên giống hệt nhau.
+          - **Dễ phát hiện khi thiếu method:** Nếu dùng `visit(Paragraph)` và quên khai báo `visit(SpecialParagraph)`, `v.visit(this)` bên trong `SpecialParagraph` vẫn biên dịch lọt qua `visit(Paragraph)`! Còn với `visitSpecialParagraph(this)` sẽ **báo lỗi biên dịch ngay lập tức** nếu thiếu trong interface `Visitor`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Dễ sập bẫy kế thừa âm thầm: interface Visitor { void visit(Paragraph p); /* quên SpecialParagraph nhưng vẫn compile qua cha! */ }
+          // An toàn & Rõ nghĩa hơn:
+          interface DocVisitor<R> {
+              R visitParagraph(Paragraph p);
+              R visitSpecialParagraph(SpecialParagraph sp);
+              R visitTable(Table t);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Điểm tinh tế cực hay được hỏi: *"Khi `SpecialParagraph extends Paragraph` và quên thêm `visit(SpecialParagraph)` vào interface `Visitor`, chuyện gì xảy ra nếu dùng tên chung `visit(...)`?"* -> Code `v.visit(this)` vẫn compile êm ru và gọi nhầm `visit(Paragraph)`! Đặt tên riêng `visitSpecialParagraph` chặn đứng lỗi này ngay lúc biên dịch.
+          - **Lưu ý thực tế:** Khi các lớp phần tử hoàn toàn rời rạc (`final class` cùng implement interface chung không kế thừa nhau), cả `visit(T)` lẫn `visitT(T)` đều an toàn, nhưng `visitT(T)` vẫn rõ ràng hơn khi đọc stack trace hoặc dùng mock.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Kiểm thử, hiệu năng, refactor và đánh giá thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết test để chứng minh accept trên từng Concrete Element chuyển đúng loại đối tượng đến phương thức visit tương ứng như thế nào?"
+        knowledge: "Kiểm thử cơ chế Double Dispatch: tạo một Spy/Mock `Visitor` ghi nhận chính xác tên phương thức `visitX` và tham chiếu phần tử được gọi, truyền vào `element.accept(spyVisitor)` dưới biến kiểu cha `Element` cho mọi `ConcreteElement` để khẳng định không bị rẽ nhầm nhánh."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chứng minh cơ chế **Double Dispatch** trên mỗi `ConcreteElement` định tuyến đúng về phương thức `visitX` tương ứng, ta viết unit test dùng một **Spy/Recording Visitor** ghi nhận chính xác tên phương thức được gọi và tham chiếu đối tượng truyền vào, rồi gọi **`element.accept(spyVisitor)` thông qua biến mang kiểu cha `Element`** cho từng lớp con.
+
+          **2. Cơ chế thiết lập test kiểm chứng Double Dispatch**
+          - **Khai báo biến ở kiểu tổng quát (`Element`):** Bắt buộc biến tham chiếu mang kiểu cha `Element` (không khai báo `Circle c`) để mô phỏng đúng ngữ cảnh đa hình lúc chạy.
+          - **Spy Visitor ghi dấu vết:** Mỗi phương thức `visitCircle`, `visitRect` ghi lại `"Circle"` / `"Rect"` và đối tượng nhận được (`assertSame(circle, visitedTarget)`).
+          - **Bao phủ toàn bộ lớp lá:** Nếu có 5 `ConcreteElement`, chạy parameterized test qua cả 5 lớp để bảo đảm không có lớp con nào quên override `accept()`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void eachConcreteElementDispatchesToMatchingVisitMethod() {
+              List<String> calls = new ArrayList<>();
+              ShapeVisitor spy = new ShapeVisitor() {
+                  public void visitCircle(Circle c) { calls.add("circle:" + c.id()); }
+                  public void visitRect(Rect r)     { calls.add("rect:" + r.id()); }
+              };
+              Element e1 = new Circle("c1"), e2 = new Rect("r1"); // Biến kiểu cha!
+              e1.accept(spy); e2.accept(spy);
+              assertEquals(List.of("circle:c1", "rect:r1"), calls);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gọi trực tiếp `spy.visitCircle(new Circle("c1"))` trong test rồi kết luận "Visitor hoạt động đúng" — cách test đó không hề chạy qua `accept()` nên không phát hiện được lỗi một lớp con quên cài đặt/override `accept()`!
+          - **Lưu ý thực tế:** Có thể dùng reflection quét toàn bộ subtype của `Element` trong package để tự động cảnh báo nếu có lớp mới tạo chưa có test dispatch.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thiết kế bộ test cho Visitor tính tổng trên cây có nút lồng nhau, nút rỗng và nút có giá trị biên ra sao?"
+        knowledge: "Thiết kế test dữ liệu cấu trúc cây toàn diện: bao phủ nút lá đơn, cây lồng sâu nhiều tầng, nhánh con rỗng (empty collection), nút mang giá trị biên (0, số âm, tràn số tiềm ẩn) và xác minh thứ tự tổng hợp kết quả."
+        answer: |
+          **1. Trả lời trực diện**
+          Bộ test cho một **Visitor tính tổng trên cây** (như tính tổng biểu thức hoặc tổng dung lượng/giá trị cây danh mục) cần bao phủ 4 nhóm dữ liệu: **nút lá đơn**, **cây lồng sâu nhiều tầng**, **nhánh/tập hợp con rỗng** và **các giá trị biên** (`0`, số âm, tràn số `int`/`long` tiềm ẩn), đồng thời kiểm tra cả cấu trúc cây bất đối xứng.
+
+          **2. Ma trận ca kiểm thử (Test Cases) cần thiết**
+          - **Nút lá đơn:** Cây chỉ có 1 `NumberExpr(42)` hoặc 1 item duy nhất -> kết quả trả về chính xác giá trị nút đó.
+          - **Nhánh rỗng (Empty Composite):** Một `Folder` hoặc `Section` không có phần tử con nào (`children = []`) -> tổng phải trả về `0` (phần tử đơn vị), không ném `NoSuchElementException` hay `NullPointerException`.
+          - **Cây lồng sâu & Bất đối xứng:** Cây lệch trái/lệch phải 5–10 tầng (và thêm test độ sâu `10.000` tầng nếu cần kiểm tra chống tràn stack `StackOverflowError`).
+          - **Giá trị biên số học:** Nút mang giá trị `0`, số âm, `Integer.MAX_VALUE` (kiểm tra dùng `long` / `BigDecimal` / `Math.addExact` tránh tràn số im lặng).
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void sumVisitorHandlesEmptyGroupNestedTreesAndZeroBoundary() {
+              Node emptyFolder = new Folder(List.of());
+              Node nested = new Folder(List.of(new FileItem(0), new Folder(List.of(new FileItem(100), emptyFolder))));
+              assertEquals(0L, emptyFolder.accept(new TotalSizeVisitor()));
+              assertEquals(100L, nested.accept(new TotalSizeVisitor()));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ viết 1 test mẫu hình cây cân đối 2 tầng với các số dương nhỏ (`1, 2, 3`) -> khi gặp thư mục rỗng hoặc tổng vượt 2 tỷ (`int` overflow) trên production mới sập!
+          - **Lưu ý thực tế:** Với phép toán không giao hoán (như `SubExpr(a, b)` = `a - b`), bắt buộc test trường hợp con trái khác con phải (`10 - 3 == 7`, không được nhầm thành `3 - 10`).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm thử Visitor có tác dụng phụ sao cho mỗi phần tử được xử lý đúng số lần kỳ vọng như thế nào?"
+        knowledge: "Kiểm thử đếm lượt thăm và hậu điều kiện: dùng Spy/Recording Visitor ghi lại chuỗi ID phần tử đã thăm để khẳng định không bỏ sót nút và không thăm lặp (đặc biệt trên cấu trúc chia sẻ/DAG), đồng thời kiểm tra trạng thái cuối cùng sau khi duyệt xong."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử **Visitor có tác dụng phụ** (như gửi thông báo, cộng dồn doanh thu, ghi audit log) bảo đảm mỗi phần tử chỉ được xử lý **đúng số lần kỳ vọng**, ta sử dụng **Recording/Spy Receiver** ghi lại danh sách ID phần tử theo đúng thứ tự thực thi để assert **không bỏ sót nút nào** và **không thăm lặp** (đặc biệt trên cấu trúc có nút dùng chung/DAG), kèm kiểm tra hậu điều kiện trạng thái cuối cùng.
+
+          **2. Cơ chế kiểm thử số lần xử lý & thứ tự tác dụng phụ**
+          - **Khẳng định tập ID đã xử lý:** Thay vì chỉ assert tổng số lượng (`assertEquals(3, count)` — có thể che giấu việc thăm nút A 2 lần và bỏ qua nút B!), hãy assert chính xác danh sách ID (`assertEquals(List.of("A", "B", "C"), processedIds)`).
+          - **Test cấu trúc DAG chia sẻ nút (Diamond Graph):** Dựng đồ thị nơi `Root` trỏ tới `Branch1` và `Branch2`, cả hai cùng trỏ tới chung một `SharedLeaf` -> xác minh `SharedLeaf` chỉ bị tác động **1 lần** (nếu yêu cầu each-once) hoặc **2 lần** (nếu yêu cầu theo từng đường dẫn).
+          - **Test tính Idempotency (nếu chạy lại Visitor 2 lần):** Kiểm tra xem chạy lại lượt thứ 2 có gây nhân đôi tác dụng phụ hay không.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void sideEffectVisitorProcessesSharedDagNodeExactlyOnce() {
+              Leaf shared = new Leaf("L1");
+              Composite root = new Composite(List.of(new Composite(List.of(shared)), new Composite(List.of(shared))));
+              List<String> appliedIds = new ArrayList<>();
+              root.accept(new DeduplicatingApplyVisitor(appliedIds));
+              assertEquals(List.of("L1"), appliedIds); // Không được xuất hiện ["L1", "L1"]!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ kiểm tra kết quả tổng hợp cuối cùng mà không kiểm tra kịch bản nút chia sẻ hoặc chạy Visitor lần thứ 2 -> bỏ sót lỗi áp dụng trùng giảm giá/tác dụng phụ lên phần tử dùng chung.
+          - **Lưu ý thực tế:** Khi tách pha kiểm tra sang `Spy`, có thể kiểm tra cả **thứ tự tác dụng phụ** (ví dụ cha phải được ghi nhận trước con) bằng `assertEquals` trên `List` theo thứ tự.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ kiểm tra rằng việc thêm một Concrete Visitor không vô tình làm thay đổi trạng thái của cấu trúc phần tử như thế nào?"
+        knowledge: "Kiểm chứng tính chất bất biến/không tác dụng phụ ngoài ý muốn: chụp snapshot (deep equality / hash trạng thái trước khi duyệt) của cấu trúc phần tử, chạy Visitor mới qua cấu trúc đó và khẳng định toàn bộ cấu trúc dữ liệu gốc vẫn bằng nguyên trạng sau khi kết thúc."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chứng minh một **`ConcreteVisitor` chỉ đọc** không vô tình làm đột biến trạng thái của cấu trúc phần tử, ta thực hiện **Snapshot Equality Assertion**: chụp bản sao sâu (hoặc bản serialized/deep equality) của toàn bộ cây phần tử trước khi duyệt, chạy Visitor mới qua cấu trúc đó, rồi khẳng định cấu trúc hiện tại **bằng hoàn toàn với snapshot ban đầu** (và kiểm tra xem các bộ sưu tập con không bị thay đổi kích thước hay thứ tự).
+
+          **2. Ba cách bảo đảm và kiểm chứng tính bất biến sau lượt duyệt**
+          - **Snapshot / Deep Comparison trong Test:** Tạo hai cây giống hệt nhau (`original` và `expectedCopy`), chạy `original.accept(newVisitor)` rồi khẳng định `assertEquals(expectedCopy, original)` (hoặc so sánh JSON serialized trước và sau).
+          - **Thiết kế bất biến ngay từ gốc (Preventive):** Dùng Java `record` và `List.copyOf(...)` cho mọi `ConcreteElement` — khi đó trình biên dịch và runtime tự ngăn chặn mọi nỗ lực sửa cấu trúc từ Visitor!
+          - **Kiểm tra lặp nhiều lượt:** Chạy `visitor` 2–3 lần liên tiếp trên cùng cây để xác nhận đầu ra các lần giống hệt nhau.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void readOnlyReportVisitorDoesNotMutateDocumentStructure() {
+              Document doc = sampleDocument();
+              String snapshotBefore = serializeToJson(doc);
+              String report = doc.accept(new MarkdownExportVisitor());
+              assertNotNull(report);
+              assertEquals(snapshotBefore, serializeToJson(doc)); // Cây gốc nguyên vẹn 100%!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Kiểm tra `assertSame(docBefore, docAfter)` — `assertSame` chỉ kiểm tra cùng tham chiếu địa chỉ bộ nhớ của nút gốc, **không hề phát hiện** nếu Visitor bên trong đã gọi `doc.children().clear()` hay `node.setTitle("...")`! Phải dùng **deep structural equality** hoặc mô hình dữ liệu bất biến.
+          - **Lưu ý thực tế:** Ngay cả khi `doc` cho phép đột biến ở một số chỗ, việc đóng gói getter trả `ReadOnlyView` ở nhóm 3 sẽ ngăn chặn lỗi này từ lúc viết code.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ tổ chức dữ liệu thử nghiệm để phân biệt lỗi traversal với lỗi xử lý tại từng phương thức visit ra sao?"
+        knowledge: "Cô lập lỗi Traversal vs Visit Logic trong test: tách unit test gọi trực tiếp `visitor.visitConcreteElement(...)` với phần tử cô lập (kiểm tra logic nghiệp vụ của nút) khỏi test với `RecordingVisitor` chạy trên cây mẫu (kiểm tra thứ tự và số lượng nút traversal đi qua)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phân biệt nhanh **lỗi do logic duyệt cây (traversal)** với **lỗi do phép xử lý tại từng nút (`visit`)**, cần **tách dữ liệu và bài test thành 2 tầng**: (1) **Unit test cô lập từng hàm `visitor.visitConcreteElement(...)`** trên một nút đơn lẻ không cần cây phức tạp để kiểm tra logic nghiệp vụ của nút đó, và (2) **Traversal test** dùng một `RecordingVisitor` trên cây mẫu để kiểm tra đúng thứ tự và số lượng nút đi qua.
+
+          **2. Cơ chế cô lập lỗi Traversal vs Visit Logic**
+          - **Tầng 1 — Test trực tiếp `visitX` (Cô lập logic nút):** Truyền thẳng `new ImageNode("a.png", 0)` vào `validationVisitor.visitImage(img, collector)` — nếu test này fail, chắc chắn 100% lỗi nằm ở logic xử lý nút ảnh chứ không phải do duyệt cây sai!
+          - **Tầng 2 — Test Traversal trên cây mẫu đa tầng:** Tạo `OrderSpyVisitor` chỉ ghi lại chuỗi tên nút đi qua (`["Root", "Sec1", "P1", "Sec2", "Img1"]`) — nếu thiếu `Img1` hoặc sai thứ tự Pre/Post-order, chắc chắn lỗi nằm ở logic traversal.
+          - **Test dữ liệu tối giản (Minimal Failing Tree):** Khi có lỗi tổng hợp trên cây thật lớn, rút gọn test thành cây 2–3 nút để tách bạch lỗi công thức và lỗi đi qua nhánh con.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void unitTestVisitRuleDirectlyWithoutTraversal() {
+              var errors = new ArrayList<String>();
+              new ImageValidationVisitor().visitImage(new ImageNode("img-1", ""), errors); // Gọi thẳng visitImage!
+              assertEquals(1, errors.size());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ viết duy nhất 1 test dựng cây tài liệu 30 nút lồng nhau rồi assert tổng điểm/chuỗi HTML cuối cùng — khi test fail, lập trình viên mất hàng chục phút debug mới biết do bỏ sót một nhánh `children` trong traversal hay do công thức trong `visitTable` sai!
+          - **Lưu ý thực tế:** Khi đặt traversal ở `ConcreteVisitor` (Traversing Visitor), có thể truyền mock/stub con hoặc tách hàm `visitX` thuần tính toán riêng khỏi vòng lặp gọi `child.accept(this)`.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ ước lượng chi phí cấp phát và lời gọi đa hình của Visitor trên một cấu trúc lớn mà không suy luận hiệu năng chỉ từ lý thuyết như thế nào?"
+        knowledge: "Đo kiểm thực nghiệm với JMH (Java Microbenchmark Harness) và profiler (JFR/async-profiler): đo thông lượng, độ trễ và tỷ lệ cấp phát bộ nhớ trên kích thước cây thực tế (tính cả tác động JIT devirtualization/inlining và chi phí cấp phát đối tượng ngữ cảnh nếu có) thay vì đoán mò chi phí dispatch."
+        answer: |
+          **1. Trả lời trực diện**
+          Không nên đoán hiệu năng của Visitor chỉ qua lý thuyết "double dispatch tốn 2 lần gọi ảo", mà phải **đo kiểm thực nghiệm bằng JMH (Java Microbenchmark Harness)** kết hợp profiler (**JFR / async-profiler**) trên kích thước dữ liệu thực tế. Nhờ **JIT compiler (devirtualization & inlining)** trong JVM, phần lớn chi phí gọi ảo của Visitor thường nhỏ hơn nhiều so với tưởng tượng, trong khi nút cổ chai thực tế hay nằm ở **cấp phát bộ nhớ** (wrapper/context/boxing).
+
+          **2. Quy trình đo kiểm hiệu năng Visitor bài bản**
+          - **Dùng JMH (tránh bẫy microbenchmark thủ công):** Khởi động warm-up JIT đầy đủ, dùng `Blackhole` chống dead-code elimination, đo cả throughput (`ops/ms`) và phân phối độ trễ trên cây kích thước thật (`100`, `10.000`, `100.000` nút).
+          - **Bật GC Allocation Profiler (`-prof gc` trong JMH / JFR):** Kiểm tra `B/op` (byte cấp phát mỗi lượt duyệt) — ví dụ dùng `Integer` boxing trong `Visitor<Integer>`, hoặc cấp phát `VisitContext` / `String` mới ở mỗi nút thường tốn kém hơn nhiều so với 2 lệnh `invokeinterface`.
+          - **Kiểm chứng ảnh hưởng JIT Megamorphic Call Site:** Nếu chỉ có 1–2 `ConcreteVisitor` đang hoạt động (monomorphic/bimorphic), JIT thường inline xuyên qua cả `accept` lẫn `visit`; nếu có hàng chục `ConcreteVisitor` gọi xen kẽ tại cùng điểm gọi (megamorphic), JMH sẽ phản ánh chính xác mức suy giảm thực tế.
+
+          **3. Ví dụ minh họa (Cấu trúc JMH Benchmark so sánh)**
+          ```java
+          @BenchmarkMode(Mode.AverageTime) @OutputTimeUnit(TimeUnit.MICROSECONDS)
+          public class VisitorBenchmark {
+              @Benchmark public int measureVisitor(TreeState s) { return s.root.accept(s.evalVisitor); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tự ý tối ưu sớm bỏ mẫu Visitor sang code `switch` thủ công rối rắm chỉ vì nghe nói "double dispatch chậm" khi chưa có số đo profiler nào — phần lớn ứng dụng dành 99% thời gian ở I/O hoặc cấp phát chuỗi, không phải ở lệnh gọi `accept`.
+          - **Lưu ý thực tế:** Nếu đo JMH thực tế thấy `Visitor<Integer>` gây boxing nặng ở cây 1 triệu nút, giữ primitive accumulator truyền vào hoặc dùng `ToIntVisitor` chuyên biệt (trả `int` thay vì `Integer`).
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi refactor một đoạn mã xử lý từng loại nút bằng switch, bạn sẽ chuyển sang Visitor từng bước và giữ kết quả cũ ra sao?"
+        knowledge: "Quy trình Refactor an toàn (Characterization Tests + Strangler): viết bộ test khóa chặt đầu ra hiện tại của `switch`, bổ sung `accept` lên hệ phân cấp phần tử, chuyển từng nhánh `case` thành một phương thức `visit` trong `ConcreteVisitor` mới và đối chiếu kết quả song song trước khi xóa `switch` cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tái cấu trúc một khối `switch` (hoặc chuỗi `if/else instanceof`) sang **Visitor Pattern**, cần thực hiện theo quy trình **an toàn từng bước (Characterization Tests + Strangler)**: trước tiên khóa chặt hành vi cũ bằng bộ test hồi quy, bổ sung `accept()` lên các lớp phần tử, chuyển từng thao tác sang `ConcreteVisitor` mới và đối chiếu kết quả song song trước khi xóa bỏ `switch` cũ.
+
+          **2. Quy trình 5 bước Refactor sang Visitor không làm vỡ kết quả cũ**
+          1. **Phủ Characterization Tests:** Viết test phủ mọi nhánh `case` và trường hợp biên trên hàm `switch` hiện tại để làm chuẩn đối chiếu.
+          2. **Mở rộng interface `Visitor` & cài đặt `accept`:** Thêm `<R> R accept(Visitor<R>)` lên interface/lớp cha phần tử và cài `visitor.visitX(this)` cho từng lớp con (lúc này `switch` cũ vẫn đang chạy bình thường ở production!).
+          3. **Di chuyển từng nhánh `case` sang `ConcreteVisitor`:** Tạo lớp `MyOperationVisitor` và copy từng nhánh `case` vào hàm `visitX` tương ứng.
+          4. **Chạy kiểm chứng song song (Shadow/Regression Check):** Trong test (hoặc tạm thời ở runtime), gọi cả `oldSwitch(node)` và `node.accept(newVisitor)` để khẳng định đầu ra giống nhau 100%.
+          5. **Thay thế dần các điểm gọi và xóa `switch` cũ:** Khi tất cả điểm gọi chuyển sang `accept(newVisitor)`, xóa hàm `switch` cũ.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Bước 4 đối chiếu song song trong test hồi quy trước khi xóa switch cũ:
+          assertEquals(legacySwitchEval(expr), expr.accept(new EvalVisitor()));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cố gắng refactor 5 khối `switch` lớn sang Visitor cùng một lúc trong một nhánh làm việc kéo dài 2 tuần -> vừa dễ sai lệch logic ở các nhánh phức tạp, vừa xung đột git với đồng đội. Hãy chuyển **từng `switch` (từng thao tác)** một cách tuần tự.
+          - **Lưu ý thực tế:** Chú ý giữ nguyên thứ tự kiểm tra đặc biệt của `switch`/`if-else` cũ (ví dụ nếu trước đây nhánh cha và con chồng lấn thứ tự kiểm tra, phải bảo đảm `accept` của lớp con xử lý đúng logic riêng).
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xác định những trường hợp không nên dùng Visitor vì các phần tử hiếm khi giữ cấu trúc ổn định như thế nào?"
+        knowledge: "Nhận diện chống chỉ định của Visitor: hệ phân cấp lớp phần tử thay đổi liên tục qua mỗi sprint, các phần tử được mở rộng bởi module/plugin bên thứ ba (không thể liệt kê cố định trong interface `Visitor`), hoặc chỉ có 1–2 thao tác đơn giản khiến chi phí boilerplate double dispatch vượt quá lợi ích."
+        answer: |
+          **1. Trả lời trực diện**
+          Không nên dùng **Visitor Pattern** trong ba trường hợp chống chỉ định rõ ràng: **(1) hệ phân cấp lớp phần tử thay đổi liên tục** (thêm loại nút mới mỗi sprint), **(2) các loại phần tử được mở rộng bởi plugin/module bên ngoài** không thể liệt kê đóng trong interface `Visitor`, và **(3) bài toán chỉ có 1–2 thao tác đơn giản** khiến chi phí boilerplate double dispatch vượt xa lợi ích.
+
+          **2. Bảng nhận diện các trường hợp KHÔNG nên dùng Visitor**
+
+          | Dấu hiệu chống chỉ định | Vì sao Visitor gây hại? | Giải pháp thay thế phù hợp |
+          |---|---|---|
+          | Tập `Element` thêm/sửa liên tục ở giai đoạn đầu | Mỗi lần thêm 1 `Element` phải sửa interface `Visitor` và toàn bộ `ConcreteVisitor` | **Đa hình OOP thông thường** (`element.execute()`) |
+          | Kiến trúc mở cho plugin bên ngoài thêm `Element` mới | Bên ngoài không sửa được code interface `Visitor` cốt lõi | **Đa hình** hoặc **Acyclic Visitor / Handler Registry** |
+          | Chỉ có 1–2 thao tác cố định, ít khi thêm thao tác mới | Boilerplate `accept`/`visit` làm code dài và khó đọc hơn giá trị mang lại | Phương thức trực tiếp trên `Element` hoặc `switch` gọn nhẹ |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Không nên dùng Visitor: Hệ thống E-commerce thường xuyên thêm loại Khuyến mãi mới mỗi tháng (FlashSale, Bundle, FreeShip, Voucher...) nhưng chỉ cần 2 hàm cố định: isEligible() và calculateDiscount(). -> Dùng Strategy / Polymorphism chuẩn tốt hơn hẳn!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Lạm dụng Visitor ở mọi nơi có kế thừa với suy nghĩ "tách logic ra khỏi data luôn luôn tốt" — trong OOP, việc tách dữ liệu khỏi hành vi chỉ hợp lý khi chiều mở rộng là *thêm thao tác mới trên tập dữ liệu cố định*; nếu làm ngược lại sẽ phá vỡ tính đóng gói và tăng chi phí bảo trì.
+          - **Lưu ý thực tế:** Trong Java 21+, với cấu trúc dữ liệu đóng (`sealed interface`) và ít nhu cầu kế thừa phức tạp, hãy cân nhắc `switch` pattern matching trước khi chọn Visitor cổ điển.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ xây dựng quy ước kiểm soát thay đổi để một loại phần tử mới không làm thiếu triển khai ở các Visitor hiện có ra sao?"
+        knowledge: "Cơ chế kiểm soát tính đầy đủ (Exhaustiveness Enforcement): không đặt cài đặt `default` âm thầm bỏ qua trên interface `Visitor` (để trình biên dịch Java báo lỗi bắt buộc khi thiếu `visitX`), kết hợp quy ước review/test kiểm tra toàn bộ tập phần tử đã đăng ký đều có hành vi tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách hiệu quả nhất để đảm bảo một loại phần tử mới không bao giờ bị thiếu cài đặt ở các Visitor hiện có là **tận dụng trình biên dịch làm công cụ kiểm tra bắt buộc (Compile-Time Exhaustiveness)**: tuyệt đối **không đặt phương thức `default` rỗng** trên interface `Visitor`, kết hợp quy ước test kiểm tra toàn bộ các lớp triển khai `Element` và tránh kiểu fallback im lặng.
+
+          **2. Bốn lớp quy ước kiểm soát tính đầy đủ**
+          1. **Interface `Visitor` thuần abstract:** Mọi phương thức `visitNewElement` mới thêm đều không có thân `default` — trình biên dịch Java sẽ báo lỗi đỏ trên 100% các `ConcreteVisitor` chưa cập nhật.
+          2. **Dùng `final class` (hoặc `sealed`) cho các `ConcreteElement`:** Ngăn tình trạng tạo lớp con kế thừa `ConcreteElement` mà quên override `accept()`, làm rơi về nhánh xử lý của lớp cha.
+          3. **Nếu buộc có `BaseVisitor` mặc định (selective visitor):** Mọi phương thức không được override trên `BaseVisitor` cho các loại nút bắt buộc phải ném **`UnsupportedOperationException`** (fail-fast) thay vì trả `null` hay bỏ qua im lặng.
+          4. **Reflection / Architecture Test trong CI:** Viết test tự động quét mọi lớp con của `Element` để xác nhận mỗi lớp con đều có đúng một phương thức `visit` tương ứng trên `Visitor` và có test Double Dispatch đi kèm.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Cưỡng chế ngay tại Compile-time: thêm VideoNode vào DocElement -> thêm vào DocVisitor (KHÔNG có default!):
+          public interface DocVisitor<R> {
+              R visitParagraph(Paragraph p);
+              R visitVideo(VideoNode v); // Mọi ConcreteVisitor thiếu hàm này lập tức fail build!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều đội thấy build đỏ nhiều file khi thêm một `Element` mới nên vội thêm `default R visitVideo(VideoNode v) { return null; }` vào interface `Visitor` để "build xanh nhanh" — đây là lỗi nghiêm trọng biến lỗi compile-time dễ sửa thành bug `NullPointerException` hoặc thiếu dữ liệu thầm lặng trên production.
+          - **Lưu ý thực tế:** Kết hợp checklist PR: *"Khi thêm lớp implements `Element`, kiểm tra đã có `visitX` trong `Visitor` và đã xử lý ở mọi `ConcreteVisitor` hay chưa."*
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ đánh giá hiệu quả thiết kế sau khi dùng Visitor bằng khả năng thêm thao tác mới, độ rõ của kiểu dữ liệu và chi phí bảo trì như thế nào?"
+        knowledge: "Tiêu chí đánh giá hậu kiểm của thiết kế Visitor: mức độ dễ dàng và độc lập khi thêm `ConcreteVisitor` mới (không sửa lớp `Element`), an toàn kiểu tại compile-time so với `instanceof` rời rạc, độ rõ ràng của ranh giới trách nhiệm và chi phí bảo trì thực tế nếu có thay đổi cấu trúc phần tử."
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá hiệu quả thiết kế sau khi áp dụng **Visitor** cần dựa trên 4 tiêu chí hậu kiểm cụ thể: **(1) tốc độ và độ độc lập khi thêm thao tác mới (`ConcreteVisitor`)**, **(2) mức độ an toàn kiểu tại compile-time** so với `instanceof` rời rạc, **(3) độ sạch và độ gắn kết của các lớp `Element`** (không dính thư viện ngoài), và **(4) chi phí bảo trì thực tế** khi có thay đổi cấu trúc phần tử.
+
+          **2. Bảng tiêu chí đánh giá hậu kiểm thiết kế Visitor**
+
+          | Tiêu chí đánh giá | Dấu hiệu Visitor đang phát huy hiệu quả | Dấu hiệu cần xem xét lại thiết kế |
+          |---|---|---|
+          | **Khả năng thêm thao tác mới** | Thêm thao tác mới chỉ tạo 1 file `ConcreteVisitor`, 0 sửa file `Element` cũ | Phải liên tục quay lại sửa `Element` để mở thêm nhiều getter/setter nội bộ |
+          | **Độ rõ và an toàn kiểu** | Compiler bắt đủ thiếu sót khi thêm loại nút; không có `instanceof`/ép kiểu thủ công | Đầy `default {}` rỗng bỏ sót logic hoặc ép kiểu `Object` khắp nơi |
+          | **Đóng gói & Trách nhiệm** | `Element` sạch sẽ thuần dữ liệu/bất biến; mỗi Visitor làm đúng 1 việc gọn | Xuất hiện *God Visitor* dài hàng nghìn dòng hoặc lộ toàn bộ cấu trúc khả biến |
+          | **Chi phí thay đổi phần tử** | Cấu trúc phần tử ổn định suốt nhiều tháng | Liên tục phải sửa hàng loạt Visitor vì cấu trúc `Element` thay đổi mỗi tuần |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Hậu kiểm thành công trên AST/Báo cáo:
+            - Sau 6 tháng: Thêm 4 thao tác mới (PDF, Markdown, Lint, CostEstimate) với 0 lần sửa các lớp Node.
+            - Sau 6 tháng nhưng đổi 10 lần tập Node -> Nên đánh giá chuyển về Đa hình OOP chuẩn hoặc Acyclic Visitor.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ đánh giá thiết kế bằng cảm tính ("code trông có vẻ chuẩn GoF") mà không đo xem có bao nhiêu file phải sửa trong 10 PR gần nhất, có bao nhiêu `NullPointerException`/`UnsupportedOperation` hay `God Visitor` đã hình thành hay chưa.
+          - **Kết luận thực tế:** Mọi mẫu thiết kế đều là công cụ giải quyết lực căng thay đổi; khi lực căng thay đổi từ "thêm thao tác" sang "thêm phần tử", hãy sẵn sàng refactor sang giải pháp phù hợp hơn.
+        readmeRelated: {anchorList: []}

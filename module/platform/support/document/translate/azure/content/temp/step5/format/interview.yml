@@ -1,0 +1,1627 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tạo tài nguyên, cấu hình, xác thực và phân quyền"
+    questions:
+      - index: 0
+        question: "Bạn giải thích các tình huống nên sử dụng Azure Translator thay vì tự triển khai mô hình dịch offline dựa trên chất lượng, quy mô và yêu cầu bảo mật như thế nào?"
+        knowledge: "Tiêu chí đánh đổi giữa dịch vụ cloud được quản lý (Azure Translator) và mô hình tự vận hành (self-hosted/offline): Azure Translator mạnh về chất lượng đa ngôn ngữ cập nhật liên tục, hỗ trợ sẵn dịch tài liệu giữ định dạng/glossary và co giãn theo tải đột biến mà không cần đầu tư hạ tầng GPU; ngược lại mô hình offline phù hợp khi dữ liệu bắt buộc không rời mạng riêng hoặc cần toàn quyền kiểm soát trọng số và chi phí cố định ở lưu lượng cực lớn."
+        answer: |
+          **Trả lời trực diện:** Chọn **Azure Translator** khi cần chất lượng dịch đa ngôn ngữ cập nhật liên tục, dịch giữ nguyên bố cục Office/PDF kèm glossary và khả năng co giãn linh hoạt mà không phải vận hành GPU; chỉ tự triển khai mô hình offline khi dữ liệu tuyệt đối không được rời mạng riêng (air-gapped) hoặc lưu lượng cực lớn ổn định khiến chi phí cloud vượt chi phí hạ tầng GPU cố định.
+
+          **So sánh tiêu chí đánh đổi:**
+
+          | Tiêu chí | Azure Translator (Cloud Managed) | Mô hình dịch offline (Self-hosted) |
+          | :--- | :--- | :--- |
+          | **Chất lượng & ngôn ngữ** | Hỗ trợ 100+ ngôn ngữ, mô hình NMT liên tục cập nhật | Tùy mô hình mở/tự tinh chỉnh, cần tự bảo trì từng cặp ngôn ngữ |
+          | **Dịch tài liệu & Glossary** | Hỗ trợ sẵn DOCX/XLSX/PPTX/PDF giữ bố cục và glossary | Phải tự viết parser tách/ghép XML Office/PDF rất phức tạp |
+          | **Quy mô & vận hành** | Co giãn tức thì theo tải đột biến, trả phí theo ký tự | Cần đầu tư cụm GPU, tự lo autoscale, monitoring và nâng cấp |
+          | **Bảo mật & cư trú dữ liệu** | Hỗ trợ TLS, không lưu văn bản (tier chuẩn), Private Endpoint | Dữ liệu 100% nằm nội bộ on-premise / air-gapped |
+
+          **Ví dụ quyết định kiến trúc ngắn:**
+          - *Hệ thống SaaS tiếp nhận hợp đồng đa ngôn ngữ tăng đột biến cuối tháng:* dùng **Azure Translator Document Translation** kết hợp **Private Endpoint** + **Managed Identity** để vừa giữ bố cục DOCX/PDF vừa không lộ dữ liệu ra Internet công cộng.
+          - *Mạng nội bộ quốc phòng không kết nối Internet:* bắt buộc chạy mô hình dịch offline (hoặc Azure Translator Container triển khai trong mạng riêng nếu có bản quyền phù hợp).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chi phí:** Dịch offline không hề "miễn phí" — chi phí thuê/mua GPU, kỹ sư MLOps và viết bộ giữ nguyên định dạng DOCX/PDF thường đắt hơn nhiều so với giá theo ký tự của Azure ở quy mô vừa và nhỏ.
+          - **Follow-up về quyền riêng tư:** Cần làm rõ Azure Translator cam kết **No-trace** (không lưu lại văn bản gửi lên để huấn luyện lại mô hình) trên các tier trả phí tiêu chuẩn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những thông tin nào cần có khi tạo tài nguyên Azure Translator để ứng dụng Java có thể gọi dịch vụ đúng vùng và cấu hình ra sao?"
+        knowledge: "Các thông số cốt lõi khi khởi tạo tài nguyên Translator trên Azure: phân biệt tài nguyên Translator chuyên biệt với tài nguyên đa dịch vụ `CognitiveServices`, chọn `Region` phù hợp cho độ trễ và cư trú dữ liệu, kích hoạt `Custom subdomain` (bắt buộc cho xác thực Microsoft Entra ID và dịch tài liệu), cùng `Pricing tier` phù hợp và cặp endpoint/key hoặc Managed Identity."
+        answer: |
+          **Trả lời trực diện:** Khi tạo tài nguyên Azure Translator để ứng dụng Java kết nối đúng vùng, bạn cần xác định rõ **loại tài nguyên** (Translator chuyên biệt vs CognitiveServices đa dịch vụ), **Region** triển khai, **Custom subdomain** (bắt buộc cho Microsoft Entra ID và Document Translation), **Pricing tier** và **Endpoint + Credential** (Key hoặc Managed Identity).
+
+          **Các thông số cốt lõi cần cấu hình:**
+          - **Loại tài nguyên:** chọn **Translator** chuyên biệt (nếu chỉ dùng dịch thuật) hoặc **Azure AI Services / CognitiveServices** (nếu dùng chung key cho nhiều dịch vụ AI).
+          - **Region & Data Residency:** đặt cùng vùng với ứng dụng Java (ví dụ `southeastasia`) để giảm độ trễ mạng và đáp ứng quy định lưu trú dữ liệu.
+          - **Custom subdomain (`<ten-tai-nguyen>.cognitiveservices.azure.com`):** bắt buộc phải bật để dùng xác thực **Entra ID (Bearer token)** và gọi các API **Document Translation**.
+          - **Pricing tier:** chọn `F0` (Free — giới hạn ký tự/tháng, chỉ dùng thử nghiệm) hoặc `S1` (Pay-as-you-go — dùng cho production và hỗ trợ Document Translation).
+
+          **Ví dụ lệnh Azure CLI tạo tài nguyên và lấy thông tin kết nối:**
+          ```bash
+          az cognitiveservices account create \
+            --name my-translator-prod \
+            --resource-group rg-platform-prod \
+            --kind TextTranslation \
+            --sku S1 \
+            --location southeastasia \
+            --custom-domain my-translator-prod
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Tài nguyên **Global** (`location=global`) dùng được cho Text Translation cơ bản nhưng **Document Translation yêu cầu tài nguyên gắn với một Region cụ thể** và phải có Custom Subdomain.
+          - **Lưu ý môi trường:** Gói `F0` có quota rất thấp (2 triệu ký tự/tháng và giới hạn ký tự/phút chặt), dễ gây `429` hoặc `403 Out of quota` nếu dùng nhầm lên staging/production.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt endpoint, vùng triển khai và thông tin xác thực của tài nguyên dịch vụ về vai trò trong một yêu cầu API như thế nào?"
+        knowledge: "Vai trò tách biệt của ba thành phần trong mỗi HTTP request tới Azure Translator: `Endpoint` (endpoint toàn cầu `api.cognitive.microsofttranslator.com` hoặc custom domain `<name>.cognitiveservices.azure.com`) định tuyến đích gọi dịch vụ; `Region` (`Ocp-Apim-Subscription-Region`) giúp định tuyến đúng vùng chứa tài nguyên khi dùng key ở endpoint toàn cầu; và thông tin xác thực (`Ocp-Apim-Subscription-Key` hoặc `Authorization: Bearer`) xác minh danh tính và quyền truy cập."
+        answer: |
+          **Trả lời trực diện:** Trong một HTTP request tới Azure Translator, **Endpoint** xác định địa chỉ máy chủ đích, **Region** chỉ định vùng chứa tài nguyên để định tuyến/tính cước khi gọi endpoint toàn cầu, còn **Thông tin xác thực** chứng minh danh tính và quyền gọi API của ứng dụng.
+
+          **Phân tách vai trò 3 thành phần:**
+
+          | Thành phần | Header / URL tương ứng | Vai trò trong HTTP Request |
+          | :--- | :--- | :--- |
+          | **Endpoint** | `api.cognitive.microsofttranslator.com` hoặc `<name>.cognitiveservices.azure.com` | Định tuyến tới cổng dịch vụ (toàn cầu hoặc custom domain riêng) |
+          | **Region** | Header `Ocp-Apim-Subscription-Region: southeastasia` | Cho gateway toàn cầu biết tài nguyên khóa nằm ở vùng nào (không cần nếu dùng custom domain) |
+          | **Credential** | Header `Ocp-Apim-Subscription-Key` hoặc `Authorization: Bearer <JWT>` | Xác thực API Key hoặc token Microsoft Entra ID đã được cấp RBAC |
+
+          **Ví dụ HTTP request minh họa dùng Global Endpoint + Key + Region:**
+          ```http
+          POST https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=vi HTTP/1.1
+          Ocp-Apim-Subscription-Key: <API_KEY>
+          Ocp-Apim-Subscription-Region: southeastasia
+          Content-Type: application/json; charset=UTF-8
+
+          [{"Text": "Hello world"}]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Khi dùng tài nguyên tạo ở một **Region cụ thể** (không phải `global`) và gọi qua **Global Endpoint**, nếu quên header `Ocp-Apim-Subscription-Region`, Azure sẽ trả lỗi **`401 Access Denied`**.
+          - Ngược lại, khi dùng **Custom Subdomain** (`<name>.cognitiveservices.azure.com`) với `Authorization: Bearer`, URL đã định danh chính xác tài nguyên và vùng nên không bắt buộc gửi header Region.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức cấu hình kết nối Azure Translator trong môi trường development, staging và production mà không đưa khóa bí mật vào mã nguồn ra sao?"
+        knowledge: "Nguyên tắc tách biệt cấu hình theo môi trường (12-factor config): lưu endpoint, region và tên tài nguyên ngoài mã nguồn qua biến môi trường hoặc tệp cấu hình theo profile (`dev`/`staging`/`prod`), tuyệt đối không commit secret vào Git; trên môi trường cloud lưu khóa trong Azure Key Vault hoặc ưu tiên bỏ hẳn API key bằng `DefaultAzureCredential`/Managed Identity."
+        answer: |
+          **Trả lời trực diện:** Áp dụng nguyên tắc **12-Factor App**: tách toàn bộ thông số kết nối (`endpoint`, `region`) theo profile Spring (`dev`, `staging`, `prod`) qua biến môi trường, tuyệt đối không commit API key vào Git; trên staging/production loại bỏ hẳn API key tĩnh bằng **Managed Identity** (`DefaultAzureCredential`) hoặc lấy secret từ **Azure Key Vault**.
+
+          **Cơ chế tổ chức theo môi trường:**
+          - **Local / Development:** `application-dev.yml` đọc từ biến môi trường cục bộ hoặc đăng nhập bằng `az login` để `DefaultAzureCredential` tự lấy token developer.
+          - **Staging / Production:** gán **System-assigned / User-assigned Managed Identity** cho pod AKS hoặc App Service; ứng dụng chỉ cần biết `endpoint` và `clientId` (không có mật khẩu/key nào lưu trong file config).
+          - **Trường hợp bắt buộc dùng Key:** lưu key trong **Azure Key Vault** và nạp vào app qua Azure Key Vault Spring Boot Starter hoặc Kubernetes CSI Secrets Store, kèm pre-commit secret scanning (`gitleaks`) chặn lộ key.
+
+          **Ví dụ `application.yml` & khởi tạo client Java sạch secret:**
+          ```yaml
+          azure:
+            translator:
+              endpoint: ${AZURE_TRANSLATOR_ENDPOINT}
+              region: ${AZURE_TRANSLATOR_REGION:southeastasia}
+          ```
+          ```java
+          TextTranslationClient client = new TextTranslationClientBuilder()
+              .endpoint(properties.getEndpoint())
+              .credential(new DefaultAzureCredentialBuilder().build())
+              .buildClient();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bảo mật:** Lưu secret trong `application-prod.yml` rồi chỉ mã hóa sơ sài hoặc đưa vào repo private vẫn là rủi ro rò rỉ nghiêm trọng khi xoay vòng nhân sự.
+          - **Phân biệt môi trường:** Đảm bảo tài nguyên Translator của `dev`, `staging`, `prod` tách rời nhau để tránh test tải ở staging làm cạn quota production.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn phương án xác thực phù hợp cho ứng dụng Java dựa trên mô hình triển khai và quyền truy cập được cấp như thế nào?"
+        knowledge: "Lựa chọn cơ chế xác thực theo hạ tầng vận hành: dùng Microsoft Entra ID (`DefaultAzureCredential` trong `azure-identity` gắn với Managed Identity khi chạy trên Azure hoặc Service Principal/CLI khi phát triển) để tránh quản lý secret tĩnh; chỉ dùng API Key (`AzureKeyCredential` / `Ocp-Apim-Subscription-Key`) khi ứng dụng chạy ngoài Azure chưa tích hợp Entra ID hoặc gọi endpoint chỉ dùng key."
+        answer: |
+          **Trả lời trực diện:** Ưu tiên dùng **Microsoft Entra ID (`DefaultAzureCredential`)** khi ứng dụng Java chạy trên Azure (AKS, App Service, VM) hoặc môi trường có tích hợp Entra ID để loại bỏ hoàn toàn secret tĩnh; chỉ dùng **API Key (`AzureKeyCredential`)** khi hệ thống chạy bên ngoài Azure chưa có danh tính Entra ID hoặc gọi endpoint toàn cầu chỉ dùng key.
+
+          **So sánh hai cơ chế xác thực trong Java SDK:**
+
+          | Tiêu chí | `DefaultAzureCredential` (Entra ID / RBAC) | `AzureKeyCredential` (Subscription Key) |
+          | :--- | :--- | :--- |
+          | **Cách hoạt động** | Xin short-lived OAuth2 Bearer token từ Entra ID | Gửi kèm chuỗi key tĩnh trong header `Ocp-Apim-Subscription-Key` |
+          | **Bảo mật & xoay khóa** | Rất cao — token tự hết hạn sau ~1h, không lộ secret | Rủi ro lộ key cao, phải tự lên lịch xoay vòng Key1/Key2 |
+          | **Điều kiện sử dụng** | Yêu cầu tài nguyên Translator có **Custom Subdomain** | Hoạt động cả với Global endpoint lẫn Custom Subdomain |
+          | **Phù hợp với** | Microservices chạy trên Azure & dev dùng `az login` | Tích hợp nhanh từ bên thứ ba hoặc on-prem chưa liên kết Entra |
+
+          **Ví dụ code Java chuyển đổi linh hoạt theo credential:**
+          ```java
+          TextTranslationClientBuilder builder = new TextTranslationClientBuilder().endpoint(endpoint);
+          if (useManagedIdentity) {
+              builder.credential(new DefaultAzureCredentialBuilder().build());
+          } else {
+              builder.credential(new AzureKeyCredential(apiKey));
+          }
+          TextTranslationClient client = builder.buildClient();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy cấu hình:** Khi dùng `DefaultAzureCredential` với Translator, nếu endpoint vẫn để `https://api.cognitive.microsofttranslator.com` (global) thay vì custom domain `https://<name>.cognitiveservices.azure.com`, xác thực Bearer token sẽ thất bại.
+          - Có thể tắt hoàn toàn xác thực bằng key (`disableLocalAuth = true`) trên tài nguyên production để ép 100% lưu lượng đi qua Entra ID RBAC.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lập kế hoạch xoay vòng khóa hoặc thay đổi thông tin xác thực mà không làm gián đoạn các tác vụ dịch đang chạy ra sao?"
+        knowledge: "Quy trình xoay vòng khóa không gián đoạn (zero-downtime rotation) dựa trên cặp `Key1` và `Key2` của tài nguyên Azure: nạp khóa dự phòng còn lại vào cấu hình ứng dụng/Key Vault, triển khai hoặc làm mới cấu hình ở toàn bộ instance để ngừng dùng khóa cũ, xác nhận lưu lượng thành công rồi mới tái tạo (regenerate) khóa cũ; nếu dùng Managed Identity thì không cần xoay vòng khóa định kỳ."
+        answer: |
+          **Trả lời trực diện:** Azure Translator cung cấp sẵn cặp hai khóa **`Key1` và `Key2`** hoạt động song song; quy trình xoay vòng không gián đoạn (zero-downtime rotation) thực hiện theo 4 bước: chuyển toàn bộ instance sang dùng khóa dự phòng (`Key2`), xác nhận lưu lượng ổn định, rồi mới regenerate khóa cũ (`Key1`).
+
+          **Quy trình xoay vòng 4 bước chuẩn:**
+          1. **Chuẩn bị:** Lấy `Key2` hiện đang hoạt động từ Azure Translator và lưu vào phiên bản mới trên **Azure Key Vault** / biến môi trường.
+          2. **Chuyển đổi (Cutover):** Kích hoạt ứng dụng nạp cấu hình mới (rollout pods hoặc refresh config) để 100% traffic chuyển sang dùng `Key2`.
+          3. **Xác minh:** Kiểm tra log/metric không còn request nào dùng `Key1` (và không có lỗi `401`).
+          4. **Tái tạo (Regenerate):** Thực hiện `Regenerate Key1` trên Azure; lúc này `Key1` mới trở thành khóa dự phòng cho chu kỳ xoay vòng tiếp theo.
+
+          **Ví dụ lệnh Azure CLI xoay vòng an toàn:**
+          ```bash
+          # 1. Xem cặp key hiện tại -> lấy Key2 cập nhật cho app trước
+          az cognitiveservices account keys list -n my-translator-prod -g rg-platform-prod
+          # 2. Sau khi toàn bộ instance đã chạy Key2 ổn định, mới tạo lại Key1:
+          az cognitiveservices account keys regenerate -n my-translator-prod -g rg-platform-prod --key-name Key1
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy vận hành:** Nếu ứng dụng giữ `AzureKeyCredential` hoặc chuỗi key trong singleton không hỗ trợ reload động, phải restart/rolling-update toàn bộ container sau khi cập nhật secret rồi mới được regenerate khóa cũ.
+          - **Cách triệt để nhất:** Chuyển sang **Managed Identity** (`DefaultAzureCredential`) — Entra ID tự cấp và làm mới token định kỳ, loại bỏ hoàn toàn nhu cầu xoay vòng API key.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế chính sách phân quyền tối thiểu cho ứng dụng được phép dịch văn bản nhưng không được quản trị mọi tài nguyên Azure như thế nào?"
+        knowledge: "Áp dụng Nguyên tắc Đặc quyền Tối thiểu (Least Privilege) bằng Azure RBAC: gán vai trò phạm vi dữ liệu như `Cognitive Services User` cho danh tính ứng dụng ở đúng phạm vi tài nguyên Translator (resource scope) thay vì gán `Contributor` hoặc `Owner` ở cấp Resource Group/Subscription, tách biệt hoàn toàn quyền gọi API dịch khỏi quyền thay đổi cấu hình, xem key hay xóa tài nguyên."
+        answer: |
+          **Trả lời trực diện:** Áp dụng **Nguyên tắc Đặc quyền Tối thiểu (Least Privilege)** bằng cách gán vai trò RBAC mức dữ liệu **`Cognitive Services User`** cho Managed Identity của ứng dụng ở đúng phạm vi tài nguyên Translator cụ thể (**resource scope**), thay vì gán `Contributor` hay `Owner` ở cấp Resource Group hoặc Subscription.
+
+          **Phân tách vai trò RBAC chính xác:**
+          - **Ứng dụng Java gọi dịch:** gán **`Cognitive Services User`** (hoặc custom role chỉ cho phép action dữ liệu `Microsoft.CognitiveServices/accounts/Translator/*`) — đủ quyền gọi API dịch văn bản/tài liệu, **không** có quyền đọc API key (`listKeys`), sửa SKU hay xóa tài nguyên.
+          - **Đội vận hành / IaC (Terraform/Bicep):** giữ vai trò quản trị (`Cognitive Services Contributor`) ở pipeline triển khai hạ tầng riêng.
+          - **Phạm vi (Scope):** gắn chặt vào `/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<translator-name>` để ứng dụng không truy cập nhầm sang các dịch vụ AI khác trong cùng Resource Group.
+
+          **Ví dụ lệnh Azure CLI gán quyền tối thiểu:**
+          ```bash
+          az role assignment create \
+            --assignee-object-id "<APP_MANAGED_IDENTITY_PRINCIPAL_ID>" \
+            --assignee-principal-type ServicePrincipal \
+            --role "Cognitive Services User" \
+            --scope "/subscriptions/<SUB_ID>/resourceGroups/rg-prod/providers/Microsoft.CognitiveServices/accounts/my-translator-prod"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay nhầm:** Nhiều kỹ sư gán `Contributor` vì tiện, nhưng vai trò `Contributor` cho phép gọi `listKeys` lấy luôn cả API key gốc và xóa tài nguyên.
+          - **Ghi nhớ bổ sung:** Nếu dùng thêm **Document Translation**, chính bản thân tài nguyên Translator (Managed Identity của nó) cũng cần quyền RBAC tối thiểu trên **Blob Storage** (`Reader` ở container nguồn, `Contributor` ở container đích).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm soát việc sử dụng tài nguyên và quota Azure Translator khi nhiều nhóm ứng dụng dùng chung một tài khoản như thế nào?"
+        knowledge: "Các biện pháp phân tách và kiểm soát hạn mức khi dùng chung tài khoản: xác định giới hạn ký tự/phút của gói cước đang dùng, áp dụng gateway/rate-limiter ở tầng ứng dụng theo từng client hoặc tenant, gắn `X-ClientTraceId`/telemetry theo mã ứng dụng để quy bổ lưu lượng, hoặc tách riêng tài nguyên Azure Translator cho các nhóm/môi trường có SLA và ngân sách độc lập."
+        answer: |
+          **Trả lời trực diện:** Khi nhiều nhóm/ứng dụng dùng chung một tài khoản Azure Translator, cần kiểm soát ở cả tầng ứng dụng và tầng định danh: áp đặt **rate-limiter theo tenant/client** trước khi gọi Azure, gắn **`X-ClientTraceId` / telemetry** theo từng nhóm để quy bổ chi phí-lưu lượng, hoặc **tách riêng tài nguyên Translator** cho các hệ thống có SLA nghiêm ngặt.
+
+          **Các lớp kiểm soát hạn mức và cô lập:**
+          - **Đo lường & quy bổ:** Gắn `X-ClientTraceId` hoặc log custom dimension (`teamId`, `tenantId`, `charCount`) cho mỗi lời gọi API để theo dõi ai đang tiêu tốn nhiều ký tự/phút nhất.
+          - **Điều phối lưu lượng (Rate Limiting):** Azure Translator tính hạn mức theo **số ký tự/phút** của từng SKU (ví dụ `S1` mặc định ~2 triệu ký tự/giờ hoặc theo mức tăng quota). Đặt token-bucket rate limiter (Resilience4j / Bucket4j) chia quota theo từng nhóm để tránh một batch lớn của Nhóm A làm Nhóm B nhận lỗi `429 Too Many Requests` ("noisy neighbor").
+          - **Tách tài nguyên khi cần SLA:** Với môi trường Production vs Staging, hoặc hệ thống real-time vs batch chạy đêm, nên tạo các tài nguyên Translator độc lập.
+
+          **Ví dụ gắn telemetry `X-ClientTraceId` và giới hạn ký tự trên Java client:**
+          ```java
+          String traceId = tenantId + "-" + UUID.randomUUID();
+          HttpRequest req = HttpRequest.newBuilder(uri)
+              .header("X-ClientTraceId", traceId)
+              .header("Ocp-Apim-Subscription-Key", apiKey)
+              .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+              .build();
+          metricsRegistry.counter("translator.chars", "team", teamId).increment(totalChars);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tính quota:** Hạn mức ký tự/phút được tính bằng **tổng số ký tự đầu vào × số ngôn ngữ đích** (dịch 1.000 ký tự sang 5 ngôn ngữ = 5.000 ký tự quota).
+          - Khi cần hạn mức cao hơn mặc định cho tải lớn thực tế, có thể gửi Azure Support Ticket để nâng quota ký tự/giờ cho tài nguyên `S1`/`S2..S4`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tích hợp REST API, Java SDK và xử lý ngôn ngữ"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt dịch một đoạn văn bản qua API với dịch cả tệp tài liệu về đầu vào, đầu ra và thời gian xử lý ra sao?"
+        knowledge: "So sánh hai năng lực chính của Azure Translator: Text Translation nhận mảng chuỗi văn bản thuần hoặc HTML trong thân JSON và trả kết quả đồng bộ tức thì theo giới hạn ký tự nhỏ; Document Translation nhận tệp hoàn chỉnh (Office, PDF, HTML, Markdown...) để giữ nguyên cấu trúc bố cục, hỗ trợ cả chế độ đồng bộ một tệp lẫn bất đồng bộ theo lô qua Blob Storage với thời gian xử lý dài hơn."
+        answer: |
+          **Trả lời trực diện:** **Text Translation** nhận mảng chuỗi văn bản thuần hoặc HTML trong JSON và trả kết quả **đồng bộ tức thì** (giới hạn nhỏ theo ký tự), còn **Document Translation** nhận cả tệp hoàn chỉnh (Word, Excel, PowerPoint, PDF...) để **giữ nguyên bố cục định dạng**, hỗ trợ chế độ đồng bộ 1 tệp nhỏ hoặc bất đồng bộ theo lô qua Blob Storage.
+
+          **Bảng so sánh hai API chính:**
+
+          | Tiêu chí | Text Translation API | Document Translation API |
+          | :--- | :--- | :--- |
+          | **Đầu vào** | Mảng chuỗi JSON (Plain text hoặc HTML) | Tệp hoàn chỉnh (`.docx`, `.xlsx`, `.pptx`, `.pdf`, `.html`...) |
+          | **Đầu ra** | Chuỗi JSON đã dịch | Tệp mới giữ nguyên style, bảng, hình ảnh, cấu trúc |
+          | **Chế độ xử lý** | Đồng bộ (Synchronous) tức thì | Đồng bộ (1 tệp ≤ 40MB) hoặc Bất đồng bộ theo lô qua Blob |
+          | **Giới hạn & thời gian** | Tối đa 50.000 ký tự / 1.000 phần tử mỗi request; ms–vài giây | Hỗ trợ nhiều tệp lớn hàng chục/trăm MB; vài giây đến nhiều phút |
+          | **Glossary** | Thẻ `<mstrans:dictionary>` inline trong văn bản | Tệp glossary (TSV/CSV/XLIFF) gắn trực tiếp theo job |
+
+          **Ví dụ chọn lựa theo kịch bản thực tế:**
+          - *Dịch tin nhắn chat, tên sản phẩm, mô tả ngắn:* dùng **Text Translation** đồng bộ.
+          - *Dịch hợp đồng `.docx`, báo cáo `.xlsx` hoặc slide `.pptx` giữ nguyên bảng và tiêu đề:* dùng **Document Translation**.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy sai công cụ:** Tự tách text từ file `.docx` bằng Apache POI rồi gửi từng đoạn qua Text Translation chỉ nên làm khi cần kiểm soát layout đặc thù không thể dùng Document Translation, vì làm mất ngữ cảnh đoạn và phải tự xử lý XML run/table/header rất tốn công.
+          - **Lưu ý giá cước:** Đơn giá Document Translation (tính theo triệu ký tự) khác với Text Translation chuẩn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn dùng REST API trực tiếp hay Java SDK dựa trên khả năng kiểm soát request, vòng đời phụ thuộc và xử lý lỗi như thế nào?"
+        knowledge: "Tiêu chí chọn giữa Azure Java SDK (`azure-ai-translation-text`, `azure-ai-translation-document`) và HTTP client trực tiếp (`HttpClient`/`WebClient`): SDK cung cấp sẵn mô hình dữ liệu định kiểu mạnh, tích hợp `TokenCredential` và chính sách retry/pipeline chuẩn nhưng kéo thêm bộ phụ thuộc `azure-core`; gọi REST trực tiếp nhẹ phụ thuộc và linh hoạt dùng tính năng API mới nhất nhưng phải tự cài đặt serialize JSON, retry và polling."
+        answer: |
+          **Trả lời trực diện:** Chọn **Azure Java SDK** (`azure-ai-translation-text`, `azure-ai-translation-document`) khi cần mô hình đối tượng định kiểu mạnh, tích hợp sẵn `TokenCredential` (Entra ID), pipeline retry và `SyncPoller` cho batch; chỉ chọn **gọi REST trực tiếp** (`HttpClient`/`WebClient`) khi cần tối giản dependency tối đa hoặc dùng tham số API preview mới mà SDK chưa kịp cập nhật.
+
+          **Bảng so sánh Java SDK vs REST API trực tiếp:**
+
+          | Tiêu chí | Azure Java SDK (`azure-ai-translation-*`) | REST API trực tiếp (`HttpClient` / `WebClient`) |
+          | :--- | :--- | :--- |
+          | **Kiểm soát request** | Đóng gói qua `HttpPipelinePolicy`, che chi tiết HTTP | Toàn quyền kiểm soát header, raw JSON, streaming |
+          | **Phụ thuộc (Dependencies)** | Kéo theo `azure-core`, Reactor/Netty hoặc OkHttp | Rất nhẹ — có thể dùng thuần `java.net.http.HttpClient` |
+          | **Xác thực & Retry** | Tích hợp sẵn `DefaultAzureCredential` & Exponential Backoff | Phải tự viết logic lấy Entra token, polling và xử lý `Retry-After` |
+          | **Bảo trì & Type-safety** | Model class rõ ràng, dễ refactor theo compile-time | Dễ sai tên field JSON hoặc quên xử lý edge case schema |
+
+          **Ví dụ so sánh ngắn khởi tạo lời gọi dịch:**
+          ```java
+          // Dùng Java SDK (ngắn gọn, sẵn retry + credential):
+          TextTranslationClient client = new TextTranslationClientBuilder()
+              .endpoint(endpoint).credential(new DefaultAzureCredentialBuilder().build()).buildClient();
+          List<TranslatedTextItem> res = client.translate(List.of("vi"), List.of(new InputTextItem("Hello")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dependency conflict:** `azure-core` dùng Reactor Netty và Jackson; trong dự án Spring Boot lớn cần kiểm tra version compatibility (`azure-sdk-bom`) để tránh xung đột thư viện Netty/Jackson.
+          - Với **Document Translation bất đồng bộ**, dùng SDK giúp tiết kiệm rất nhiều code nhờ `SyncPoller<TranslationStatusResult, ...>` thay vì tự viết vòng lặp polling.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế một lớp client Java che giấu chi tiết HTTP hoặc SDK khỏi nghiệp vụ yêu cầu dịch như thế nào?"
+        knowledge: "Áp dụng mẫu kiến trúc Port/Adapter (Facade/Gateway): định nghĩa interface nghiệp vụ thuần Java (nhận văn bản/tài liệu, ngôn ngữ nguồn-đích, glossary và trả về DTO miền hoặc mã lỗi nghiệp vụ chuẩn hóa), đóng gói toàn bộ lời gọi REST/SDK, ánh xạ exception HTTP (`429`, `401`, `4xx`/`5xx`), timeout và cấu hình xác thực vào lớp adapter để dễ thay thế hoặc mock khi kiểm thử."
+        answer: |
+          **Trả lời trực diện:** Áp dụng mẫu **Port / Adapter (Hexagonal Architecture)**: định nghĩa một interface nghiệp vụ thuần Java ở tầng domain/application không dính bất kỳ lớp nào của `com.azure.*` hay `HttpResponse`, còn toàn bộ lời gọi REST/SDK, timeout, retry và ánh xạ mã lỗi đều cô lập trong lớp Adapter hạ tầng.
+
+          **Cấu trúc thiết kế 3 lớp sạch sẽ:**
+          - **Port (Domain Interface):** `TranslationGateway` nhận `TranslationRequest(texts, sourceLang, targetLangs, glossaryId)` và trả về `TranslationResult` hoặc ném `TranslationException` mang mã lỗi nghiệp vụ (`RATE_LIMITED`, `UNSUPPORTED_FORMAT`, `AUTH_ERROR`).
+          - **Adapter (Infrastructure):** `AzureTranslatorAdapter` triển khai `TranslationGateway`, gói gọn `TextTranslationClient` / `DocumentTranslationClient`, cấu hình timeout và chuyển đổi `HttpResponseException` (`429`, `401`, `4xx`/`5xx`) sang `TranslationException`.
+          - **Lợi ích:** Nghiệp vụ dễ unit test bằng fake/mock `TranslationGateway` trong 1 ms, và có thể nâng cấp SDK hoặc đổi nhà cung cấp dịch thuật mà không sửa dòng code nghiệp vụ nào.
+
+          **Ví dụ minh họa ngắn Port & Adapter:**
+          ```java
+          // Port thuần domain (không import com.azure.*)
+          public interface TranslationGateway {
+              List<String> translateTexts(List<String> texts, String sourceLang, String targetLang);
+          }
+
+          // Adapter hạ tầng gói SDK và chuẩn hóa exception
+          @Component
+          public class AzureTranslatorAdapter implements TranslationGateway {
+              private final TextTranslationClient client;
+              public List<String> translateTexts(List<String> texts, String src, String dst) {
+                  try { /* gọi client.translate(...) và map DTO */ return List.of(); }
+                  catch (HttpResponseException e) { throw mapToDomainException(e); }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy rò rỉ abstraction:** Tuyệt đối không để `TranslatedTextItem` hay `HttpResponseException` của Azure lọt ra chữ ký phương thức của interface `TranslationGateway`.
+          - Lớp Adapter nên gắn thêm metrics (`latency`, `charCount`, `errorCode`) tập trung tại một chỗ duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn truyền ngôn ngữ nguồn và ngôn ngữ đích trong yêu cầu dịch văn bản và xử lý trường hợp chưa chắc ngôn ngữ nguồn ra sao?"
+        knowledge: "Cơ chế tham số ngôn ngữ trong Text Translation: tham số `to` là bắt buộc (có thể truyền nhiều mã ngôn ngữ đích chuẩn BCP-47/ISO trong một request), còn tham số `from` là tùy chọn; khi bỏ trống `from`, dịch vụ tự động nhận diện ngôn ngữ và trả về `detectedLanguage` kèm điểm tin cậy `score` để ứng dụng quyết định ngưỡng chấp nhận hoặc yêu cầu xác nhận."
+        answer: |
+          **Trả lời trực diện:** Trong Text Translation API, tham số **`to`** (ngôn ngữ đích theo chuẩn BCP-47/ISO, có thể truyền nhiều ngôn ngữ cùng lúc) là **bắt buộc**, còn **`from`** (ngôn ngữ nguồn) là **tùy chọn**; khi bỏ trống `from`, Azure tự động nhận diện ngôn ngữ và trả về `detectedLanguage` kèm điểm tin cậy `score` (`0.0`–`1.0`) để ứng dụng kiểm tra ngưỡng trước khi tin dùng.
+
+          **Cơ chế xử lý khi chưa chắc ngôn ngữ nguồn:**
+          - **Nếu biết chắc ngôn ngữ nguồn:** luôn truyền tường minh `from` (ví dụ `from=en`) để tránh dịch vụ đoán nhầm trên các từ viết tắt, tên riêng hoặc câu quá ngắn.
+          - **Nếu không truyền `from`:** đọc `item.getDetectedLanguage().getLanguage()` và `getScore()` trong kết quả trả về:
+            - `score >= 0.8`: chấp nhận tự động bản dịch.
+            - `score < 0.8`: gắn cờ cảnh báo độ tin cậy thấp, gọi lại với ngôn ngữ mặc định của người dùng hoặc yêu cầu người dùng xác nhận.
+
+          **Ví dụ minh họa đọc `detectedLanguage` và `score` bằng Java SDK:**
+          ```java
+          TranslateOptions options = new TranslateOptions().addTargetLanguage("vi"); // Không setSourceLanguage -> auto-detect
+          List<TranslatedTextItem> items = client.translate(options, List.of("Bonjour tout le monde"));
+          DetectedLanguage detected = items.get(0).getDetectedLanguage();
+          if (detected != null && detected.getScore() < 0.75) {
+              log.warn("Độ tin cậy nhận diện ngôn ngữ thấp: {} ({})", detected.getLanguage(), detected.getScore());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đa ngôn ngữ đích:** Có thể truyền nhiều `to` trong 1 request (`to=vi&to=ja&to=fr`), nhưng lưu ý tổng ký tự tính quota sẽ nhân lên theo số lượng ngôn ngữ đích.
+          - **Từ ngắn / mã kỹ thuật:** Chuỗi chỉ gồm 1–2 từ (như `"OK"`, `"Login"`, `"Server"`) rất dễ bị auto-detect nhầm sang ngôn ngữ khác nếu không truyền `from`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế cách phân biệt lỗi phát hiện ngôn ngữ với bản dịch có chất lượng kém khi đầu vào chứa nhiều ngôn ngữ như thế nào?"
+        knowledge: "Hạn chế của auto-detection trên văn bản trộn nhiều ngôn ngữ (code-switching) hoặc đoạn quá ngắn: `detectedLanguage` trả về một ngôn ngữ chiếm ưu thế kèm `score`, có thể nhận diện sai dẫn đến dịch hỏng hoặc giữ nguyên từ ngữ ngôn ngữ phụ; cần kết hợp kiểm tra ngưỡng `score`, tách đoạn theo ngữ cảnh hoặc chạy bước nhận diện ngôn ngữ trước khi gọi dịch theo từng đoạn."
+        answer: |
+          **Trả lời trực diện:** Khi đầu vào trộn nhiều ngôn ngữ (code-switching, ví dụ tiếng Việt xen thuật ngữ tiếng Anh), dịch vụ auto-detect chỉ trả về **một ngôn ngữ chiếm ưu thế** kèm `score`; nếu nhận diện sai ngôn ngữ gốc hoặc đoạn văn lẫn hai ngôn ngữ, kết quả sẽ bị giữ nguyên không dịch hoặc dịch méo nghĩa. Cần phân tách rõ hai loại lỗi qua ngưỡng `score`, kiểm tra tỷ lệ giữ nguyên từ gốc và tách đoạn theo ngôn ngữ trước khi dịch.
+
+          **Cách chẩn đoán và xử lý:**
+          - **Phân biệt lỗi phát hiện ngôn ngữ:** Nếu `detectedLanguage` khác với ngôn ngữ người dùng kỳ vọng hoặc `score < 0.7` (thường gặp khi câu trộn nửa Anh nửa Việt, hoặc câu quá ngắn), đó là lỗi **auto-detection** — giải pháp là truyền tường minh `from` hoặc gọi endpoint `/detect` kiểm tra trước.
+          - **Phân biệt lỗi chất lượng dịch:** Khi `detectedLanguage` đúng và `score` cao (> `0.9`), nhưng bản dịch đầu ra bị lặp từ, giữ nguyên cụm từ khóa hoặc sai ngữ nghĩa chuyên ngành — đó là lỗi **ngữ cảnh/thuật ngữ** của NMT, cần xử lý bằng **glossary** hoặc chia đơn vị đoạn có ngữ cảnh đầy đủ hơn.
+          - **Xử lý văn bản trộn ngôn ngữ:** Tách câu/đoạn theo ngữ cảnh hoặc bọc các cụm từ không cần dịch (tên sản phẩm/thuật ngữ tiếng Anh) trong `<span class="notranslate">` ở chế độ HTML.
+
+          **Ví dụ minh họa phát hiện sớm lỗi nhận diện vs lỗi dịch:**
+          ```java
+          String source = "User cần reset password trước khi login.";
+          // Nếu không truyền from='vi', đoạn nhiều từ tiếng Anh dễ bị detect thành 'en' -> giữ nguyên "User cần..."!
+          // Kiểm tra trước: nếu text chứa ký tự dấu tiếng Việt hoặc detectedLanguage != expected -> ép from="vi"
+          boolean hasViDiacritics = Normalizer.normalize(source, Normalizer.Form.NFD).matches(".*\\p{InCombiningDiacriticalMarks}.*");
+          String resolvedFrom = hasViDiacritics ? "vi" : detectedLang;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Khi `from` vô tình trùng với `to` (do auto-detect đoán nhầm ngôn ngữ nguồn trùng ngôn ngữ đích), Azure Translator trả về **nguyên văn chuỗi gốc** không báo lỗi — đây là nguyên nhân phổ biến nhất khiến ứng dụng tưởng API không dịch.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Mã hóa chuỗi, chia lô và bảo toàn định danh văn bản"
+    questions:
+      - index: 0
+        question: "Bạn xử lý văn bản có ký tự Unicode, dấu tiếng Việt và chuỗi thoát JSON khi gửi qua REST và nhận kết quả trong Java ra sao?"
+        knowledge: "Nguyên tắc toàn vẹn mã hóa ký tự (encoding safety): luôn thiết lập `Content-Type: application/json; charset=UTF-8` và đọc phản hồi theo chuẩn UTF-8; dùng trình serialize/deserialize JSON chuẩn (như Jackson) thay vì ghép chuỗi thủ công để tự động thoát dấu ngoặc kép, xuống dòng, ký tự điều khiển và giữ nguyên tổ hợp ký tự Unicode/dấu tiếng Việt (cân nhắc chuẩn hóa NFC khi so khớp)."
+        answer: |
+          **Trả lời trực diện:** Để bảo toàn Unicode, dấu tiếng Việt và ký tự đặc biệt khi gọi REST Azure Translator từ Java, luôn ép **`UTF-8`** ở cả header gửi/nhận (`Content-Type: application/json; charset=UTF-8`) và sử dụng bộ serialize/deserialize chuẩn như **Jackson `ObjectMapper`** thay cho ghép chuỗi JSON thủ công.
+
+          **Cơ chế đảm bảo an toàn mã hóa (Encoding Safety):**
+          - **Phía gửi (Request):** Dùng `ObjectMapper.writeValueAsString(payload)` tự động escape chuẩn JSON cho dấu `"`, `\`, ký tự xuống dòng `\n`/`\r\n`, và ký tự điều khiển; gửi byte với `StandardCharsets.UTF_8` thay vì `Charset.defaultCharset()` (vốn có thể là `Cp1252` trên Windows cũ).
+          - **Phía nhận (Response):** Đọc luồng phản hồi theo `StandardCharsets.UTF_8` rồi deserialize qua Jackson; cân nhắc chuẩn hóa `Normalizer.normalize(text, Normalizer.Form.NFC)` trước khi lưu DB hoặc so khớp chuỗi tiếng Việt.
+
+          **Ví dụ minh họa ngắn dùng Jackson + `HttpClient` UTF-8:**
+          ```java
+          record TextBody(String Text) {}
+          String json = objectMapper.writeValueAsString(List.of(new TextBody("Chào \"Đối tác\"\nDòng 2 – Tiếng Việt")));
+          HttpRequest req = HttpRequest.newBuilder(uri)
+              .header("Content-Type", "application/json; charset=UTF-8")
+              .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+              .build();
+          HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đếm ký tự JSON:** Chuỗi thoát `\n` trong JSON dài 2 ký tự trên wire, nhưng Azure Translator tính quota theo **số ký tự Unicode thực sau khi parse JSON** (tuy nhiên HTML tags trong `textType=html` vẫn bị tính vào số ký tự).
+          - **Bẫy Windows JVM:** Nếu chạy `String.getBytes()` không truyền `UTF_8`, dấu tiếng Việt dễ biến thành `?` (`mojibake`) trước khi tới Azure.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế request dịch nhiều đoạn văn bản sao cho vẫn ánh xạ đúng thứ tự đầu vào và đầu ra như thế nào?"
+        knowledge: "Quy ước bảo toàn thứ tự mảng trong Text Translation API: phản hồi trả về một danh sách kết quả có số phần tử và chỉ số vị trí (index) khớp 1-1 với mảng `Text` đầu vào; cần gắn chỉ số hoặc ID định danh ở tầng ứng dụng trước khi chia lô/gửi request và đối chiếu độ dài mảng trả về để ghép lại đúng vị trí ban đầu."
+        answer: |
+          **Trả lời trực diện:** Text Translation API đảm bảo **thứ tự 1-1** giữa mảng phần tử đầu vào và mảng kết quả trả về; tuy nhiên khi tách nhiều lô lớn hoặc lọc bỏ chuỗi rỗng trước khi gửi, ứng dụng phải gắn **chỉ số gốc (`index`) hoặc ID** cho từng đoạn để ghép nối chính xác kết quả sau khi nhận.
+
+          **Cơ chế ánh xạ đầu vào – đầu ra:**
+          - **Trong phạm vi 1 request:** Nếu gửi `[A, B, C]`, Azure trả về mảng JSON có đúng 3 phần tử tại vị trí `0, 1, 2` tương ứng với `A, B, C` (mỗi phần tử chứa mảng `translations` tương ứng từng ngôn ngữ đích `to`).
+          - **Khi lọc chuỗi rỗng / chạy nhiều lô song song:** Tầng ứng dụng đóng gói mỗi mục thành `IndexedSegment(int originalIndex, String text)`, bỏ qua không gửi các chuỗi blank (để tiết kiệm chi phí), chia thành các batch nhỏ hơn giới hạn, thực hiện gọi (kể cả bất đồng bộ) rồi lắp lại theo `originalIndex` vào mảng kết quả cuối.
+
+          **Ví dụ minh họa ngắn ánh xạ theo `originalIndex`:**
+          ```java
+          record IndexedText(int index, String text) {}
+          // Giả sử đã tách batch và gửi xong từng lô:
+          String[] results = new String[originalSegments.size()];
+          for (int i = 0; i < batchItems.size(); i++) {
+              int originalIdx = batchItems.get(i).index();
+              results[originalIdx] = apiResponse.get(i).getTranslations().get(0).getText();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy defensive check:** Luôn kiểm tra `apiResponse.size() == batchItems.size()` trước khi ghép để phát hiện sớm trường hợp response bị cắt hoặc lỗi parse.
+          - **Bẫy concurrency:** Nếu gửi nhiều batch song song qua `CompletableFuture`, không bao giờ dùng chung một `List.add(...)` không đồng bộ theo thứ tự hoàn thành; luôn ghi theo `originalIndex` hoặc `Map<Integer, String>`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định giới hạn kích thước request hoặc số đoạn và tổ chức chia lô khi văn bản vượt giới hạn dịch vụ ra sao?"
+        knowledge: "Hai ràng buộc song song khi gom lô Text Translation: giới hạn số lượng phần tử mảng và tổng số ký tự trong một request (bao gồm khoảng trắng và thẻ đánh dấu, tính nhân theo số ngôn ngữ đích nếu áp dụng hạn mức); thuật toán chia lô (batching) phải cộng dồn cả số phần tử lẫn độ dài ký tự, và tách đoạn dài vượt ngưỡng tại ranh giới câu/đoạn trước khi gửi."
+        answer: |
+          **Trả lời trực diện:** Mỗi request Text Translation v3.0 chịu **hai giới hạn đồng thời**: tối đa **1.000 phần tử** trong mảng đầu vào và tổng độ dài văn bản tối đa **50.000 ký tự** (tính cả khoảng trắng, thẻ HTML và **nhân với số ngôn ngữ đích**). Thuật toán chia lô phải kiểm tra cả hai ngưỡng này và tách nhỏ các đoạn vượt ngưỡng tại ranh giới câu/đoạn trước khi gửi.
+
+          **Chiến lược chia lô (Batching Algorithm):**
+          - **Ngưỡng tính toán an toàn:** Tính `effectiveChars = segment.length() * targetLanguageCount` (nên đặt trần an toàn ví dụ `40.000` ký tự hoặc `500` phần tử để dự phòng ký tự đặc biệt).
+          - **Gom lô tham lam (Greedy batching):** Cộng dồn từng đoạn vào lô hiện tại nếu `currentCount + 1 <= maxItems` và `currentChars + effectiveChars <= maxChars`; nếu vượt, chốt lô hiện tại và mở lô mới.
+          - **Tách đoạn quá dài:** Nếu bản thân **1 đoạn duy nhất** vượt `maxChars`, cắt nhỏ theo ranh giới đoạn văn (`\n`), sau đó tới ranh giới câu (`. `, `? `, `! `) qua `BreakIterator` để không cắt ngang giữa từ/chữ.
+
+          **Ví dụ minh họa ngắn thuật toán gom lô 2 ràng buộc:**
+          ```java
+          List<List<String>> batches = new ArrayList<>();
+          List<String> current = new ArrayList<>();
+          int currentChars = 0;
+          for (String text : texts) {
+              int cost = text.length() * targetLangCount;
+              if (!current.isEmpty() && (current.size() + 1 > 1000 || currentChars + cost > 45_000)) {
+                  batches.add(current);
+                  current = new ArrayList<>();
+                  currentChars = 0;
+              }
+              current.add(text);
+              currentChars += cost;
+          }
+          if (!current.isEmpty()) batches.add(current);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn hay hỏi xoáy:** Rất nhiều ứng viên nhớ giới hạn `50.000` ký tự nhưng quên rằng gửi `20.000` ký tự sang `3` ngôn ngữ đích (`to=vi&to=ja&to=fr`) tương đương **`60.000` ký tự** và sẽ bị Azure trả lỗi `400 Text too long`!
+          - Khi tách đoạn quá dài ở tầng ứng dụng, ưu tiên dùng `java.text.BreakIterator.getSentenceInstance(...)` thay vì `split("\\.")` để không cắt nhầm số thập phân `"3.14"` hay `"Dr. Smith"`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quyết định nên giữ từng câu, đoạn hay toàn bộ khối văn bản làm đơn vị dịch dựa trên ngữ cảnh và độ chính xác như thế nào?"
+        knowledge: "Tác động của độ dài đơn vị ngữ cảnh lên mô hình dịch máy nơ-ron (NMT): cắt rời từng từ hoặc cụm quá ngắn làm mất ngữ cảnh đại từ, thì và từ đa nghĩa; gộp quá lớn khó chia lô và dễ chạm giới hạn ký tự; đơn vị tối ưu thường là theo đoạn văn hoặc nhóm câu trọn vẹn ngữ cảnh (trong ngưỡng kích thước request) kèm bảo toàn cấu trúc xuống dòng."
+        answer: |
+          **Trả lời trực diện:** Đơn vị dịch tối ưu nhất cho mô hình dịch máy nơ-ron (NMT) của Azure Translator là **từng đoạn văn hoàn chỉnh** (hoặc nhóm câu có liên kết ngữ cảnh trong ngưỡng kích thước lô), tránh cắt rời từng từ/từng cụm từ ngắn vì làm mất ngữ cảnh đại từ, thì và từ đa nghĩa.
+
+          **So sánh tác động của các cấp đơn vị dịch:**
+
+          | Đơn vị dịch | Chất lượng ngữ nghĩa | Bảo toàn cấu trúc / Chia lô | Khi nào nên dùng |
+          | :--- | :--- | :--- | :--- |
+          | **Từng từ / cụm ngắn** | Kém — mất ngữ cảnh, dịch sai nghĩa từ đa nghĩa | Rất dễ chia lô nhưng ghép câu gãy ngữ pháp | Chỉ dùng cho nhãn UI đơn lẻ (`"Save"`, `"Cancel"`) |
+          | **Từng câu độc lập** | Khá — đúng ngữ pháp câu nhưng dễ sai đại từ (`it`/`they`) | Dễ chia lô | Khi cấu trúc file yêu cầu ánh xạ từng câu riêng |
+          | **Cả đoạn văn (Paragraph)** | **Tốt nhất** — NMT nắm trọn ngữ cảnh, thì và đại từ | Gọn lô, giữ nguyên ranh giới xuống dòng | Mặc định khuyến nghị cho văn bản thông thường |
+          | **Khối rất lớn (nhiều trang)** | Tốt nhưng dễ chạm ngưỡng 50.000 ký tự | Khó retry từng phần nếu lỗi mạng | Nên dùng **Document Translation** thay cho Text API |
+
+          **Ví dụ minh họa ngắn sự khác biệt ngữ cảnh:**
+          - *Cắt lẻ 2 chuỗi:* `"Order failed."` + `"Retry it now."` → NMT không biết `"it"` là nam/nữ/đơn hàng hay giao dịch.
+          - *Gộp đúng 1 đoạn:* `"Order failed. Retry it now."` → `"Đơn hàng thất bại. Hãy thử lại đơn hàng ngay bây giờ."` (dịch chính xác mạch lạc).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy khi nối XML/HTML:** Khi dịch văn bản có nhiều `<span>` in đậm/nghiêng xen kẽ (như trong Word run), nếu tách từng run nhỏ gửi đi thì bản dịch bị rời rạc; thay vào đó giữ nguyên cả câu dưới dạng **`textType=html`** (ví dụ `"Tôi <b>rất</b> thích"`) để NMT vừa có đủ ngữ cảnh vừa tự sắp xếp lại vị trí thẻ `<b>` theo ngữ pháp ngôn ngữ đích.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm chứng rằng nội dung định danh như mã đơn, URL và placeholder không bị thay đổi ngoài ý muốn qua bước dịch như thế nào?"
+        knowledge: "Kỹ thuật bảo vệ token bất biến và kiểm thử hậu dịch: sử dụng chế độ `textType=html` bọc các phần không dịch trong `<span class=\"notranslate\">` (hoặc thay thế placeholder tạm trước khi dịch nếu đầu vào là văn bản thuần), sau đó chạy bước đối chiếu regex/kiểm chứng sau dịch để đảm bảo toàn bộ mã đơn, URL và biến giữ chỗ (`{0}`, `%s`, `{{name}}`) vẫn nguyên vẹn."
+        answer: |
+          **Trả lời trực diện:** Để bảo vệ các token bất biến như mã đơn hàng, URL, email hay biến giữ chỗ (`{0}`, `%s`, `{{name}}`), sử dụng chế độ **`textType=html`** bọc token trong thẻ **`<span class="notranslate">...</span>`** (hoặc thay thế bằng mã giữ chỗ an toàn trước khi dịch đối với plain text), kết hợp bước **kiểm chứng regex hậu dịch**.
+
+          **Cơ chế bảo vệ và kiểm chứng 2 lớp:**
+          - **Lớp 1 — Ngăn dịch ngay trong request:**
+            - Nếu gọi chế độ HTML (`textType=html`): bọc token bằng `<span class="notranslate">ORD-2026-99</span>`; mô hình Azure Translator nhận diện class `notranslate` và giữ nguyên văn token, đồng thời vẫn chia đúng trật tự câu xung quanh.
+            - Nếu gọi chế độ plain text: tạm thay `{{customerName}}` bằng token trung tính ít bị dịch (hoặc dùng HTML wrapper rồi gỡ tag sau khi nhận kết quả).
+          - **Lớp 2 — Hậu kiểm (Post-translation Assertion):** Trích xuất tập các mã định danh/placeholder/URL từ chuỗi gốc và đối chiếu lại trên chuỗi đích; nếu thiếu hoặc biến dạng (ví dụ `{0}` bị đổi thành `{ 0 }`) thì cảnh báo/khôi phục hoặc đưa vào hàng đợi kiểm duyệt.
+
+          **Ví dụ minh họa dùng `textType=html` với `notranslate`:**
+          ```java
+          String htmlInput = "Đơn hàng <span class=\"notranslate\">ORD-2026-01</span> của "
+                  + "<span class=\"notranslate\">{{user}}</span> đã gửi qua "
+                  + "<span class=\"notranslate\">https://track.vn/123</span>.";
+          // Gửi với TextType.HTML -> đầu ra giữ nguyên 100% ORD-2026-01, {{user}}, https://track.vn/123!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chữ ký HTML:** Khi chuyển từ plain text sang bọc `<span class="notranslate">` với `textType=html`, nhớ **escape XML/HTML** cho phần chữ thường (`<`, `>`, `&` -> `&lt;`, `&gt;`, `&amp;`) trước khi gửi, nếu không chuỗi như `"A < B"` sẽ làm lỗi phân tích thẻ HTML!
+          - **Bẫy tính phí:** Các ký tự của thẻ `<span class="notranslate">...</span>` được tính vào tổng ký tự tính cước của request.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý thuật ngữ và Glossary"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt việc sử dụng glossary với việc xử lý thuật ngữ ở tầng ứng dụng để bảo đảm nhất quán từ chuyên ngành ra sao?"
+        knowledge: "Sự khác nhau giữa dùng glossary tích hợp của Azure Translator (bảng thuật ngữ động trong Document Translation hoặc thẻ `<mstrans:dictionary>` trong Text Translation) và xử lý tiền/hậu kỳ ở ứng dụng: glossary giúp mô hình dịch tôn trọng thuật ngữ mà vẫn chia ngữ pháp và sắp xếp trật tự câu tự nhiên xung quanh, trong khi thay thế chuỗi ở tầng ứng dụng dễ làm gãy ngữ pháp hoặc xung đột chuỗi con."
+        answer: |
+          **Trả lời trực diện:** Dùng **glossary tích hợp của Azure Translator** (tệp TSV/CSV/XLIFF trong Document Translation hoặc thẻ `<mstrans:dictionary>` trong Text Translation) giúp mô hình NMT đặt thuật ngữ chuyên ngành vào đúng ngữ pháp và trật tự từ tự nhiên của câu; ngược lại, tìm-thay chuỗi ở tầng ứng dụng rất dễ làm gãy ngữ pháp, chia sai giới từ hoặc thay nhầm chuỗi con.
+
+          **Bảng so sánh Glossary tích hợp vs Xử lý ở tầng ứng dụng:**
+
+          | Tiêu chí | Glossary tích hợp Azure Translator | Tiền/hậu xử lý chuỗi ở tầng ứng dụng |
+          | :--- | :--- | :--- |
+          | **Độ tự nhiên ngữ pháp** | **Cao** — NMT biết thuật ngữ để chia trật tự từ xung quanh | **Thấp** — dễ sai trật tự tính từ/danh từ hoặc giới từ |
+          | **Xung đột chuỗi con** | Xử lý theo token/cụm từ trong pipeline dịch | Dễ thay nhầm chuỗi con (ví dụ thay `API` dính vào `APIs` / `RAPID`) |
+          | **Áp dụng trên Office/PDF** | Hỗ trợ tự động trực tiếp trên mọi trang/bảng/header | Phải tự viết parser mở file DOCX/XLSX/PDF rất phức tạp |
+          | **Khả năng kiểm soát cứng** | Cao với thuật ngữ khớp chính xác | Tuyệt đối 100% với mã code bất biến (`notranslate`) |
+
+          **Ví dụ minh họa ngắn:**
+          - *Glossary TSV trong Document Translation (`en` → `vi`):*
+            ```tsv
+            Credit Note	Giấy báo có
+            Zero-Trust Architecture	Kiến trúc Zero-Trust
+            ```
+          - *Thẻ dictionary inline trong Text Translation:*
+            ```xml
+            Use <mstrans:dictionary translation="Giấy báo có">Credit Note</mstrans:dictionary> for refunds.
+            ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phân biệt vai trò:** Với **mã định danh không bao giờ thay đổi** (mã SKU, UUID, placeholder `{0}`) nên dùng `<span class="notranslate">` / regex guard; còn với **thuật ngữ chuyên ngành cần dịch đúng quy chuẩn** (như `"Credit Note"` → `"Giấy báo có"`) mới dùng **Glossary**.
+          - **Giới hạn độ dài:** Lưu ý giới hạn số lượng glossary tối đa mỗi tài liệu/batch (tối đa 5 tệp glossary cho mỗi target language trong Document Translation, tổng kích thước giới hạn theo quy định dịch vụ).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế và quản lý một glossary có nhiều thuật ngữ cần giữ nguyên hoặc dịch theo quy ước nghiệp vụ như thế nào?"
+        knowledge: "Quy chuẩn thiết kế tệp glossary cho Azure Document Translation (TSV, CSV hoặc XLIFF): cấu trúc cặp cột nguồn-đích rõ ràng (giữ nguyên thì điền giá trị đích trùng nguồn), kiểm soát phân biệt hoa/thường và từ ghép tránh trùng đè, mã hóa UTF-8 đúng chuẩn và quản lý phiên bản tệp glossary trên Blob Storage/Git theo từng cặp ngôn ngữ và miền nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Để quản lý hiệu quả glossary có nhiều thuật ngữ giữ nguyên hoặc dịch quy ước, hãy lưu glossary ở định dạng chuẩn **TSV/CSV (UTF-8 có hoặc không BOM thống nhất)** hoặc **XLIFF** trên Git/Blob Storage theo từng cặp ngôn ngữ, với cột nguồn–đích tường minh (thuật ngữ giữ nguyên thì cột đích ghi trùng cột nguồn) kèm bước kiểm tra trùng lặp và phân biệt hoa/thường trước khi xuất bản.
+
+          **Quy chuẩn thiết kế và quản trị Glossary:**
+          - **Cấu trúc tệp TSV chuẩn (2 cột phân cách bằng Tab):**
+            - Dòng 1 có thể chứa mã ngôn ngữ hoặc chỉ định qua API (`glossary.format = "TSV"`).
+            - Thuật ngữ cần giữ nguyên (tên thương hiệu, tên sản phẩm): điền giá trị cột đích giống hệt cột nguồn (`Azure Kubernetes Service\tAzure Kubernetes Service`).
+          - **Kiểm soát chất lượng tệp Glossary (Glossary Linting):**
+            - Kiểm tra **không có khóa nguồn trùng lặp** ánh xạ sang 2 nghĩa khác nhau.
+            - Kiểm tra **phân biệt hoa/thường** và từ ghép dài-ngắn (ví dụ định nghĩa cả `"Cloud"` và `"Cloud Storage"` để tránh nhập nhằng).
+            - Lưu trữ tệp nguồn glossary trên **Git** để review PR giống mã nguồn, sau đó pipeline CI/CD đồng bộ lên **Azure Blob Storage** theo phiên bản (`v1`, `v2`).
+
+          **Ví dụ minh họa tệp `glossary-en-vi.tsv`:**
+          ```tsv
+          Azure Translator	Azure Translator
+          Managed Identity	Danh tính được quản lý (Managed Identity)
+          Service Level Agreement	Thỏa thuận mức dịch vụ (SLA)
+          Rate Limiting	Giới hạn tốc độ
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy TSV/CSV:** Nếu dùng CSV mà thuật ngữ chứa dấu phẩy `,`, quên bọc ngoặc kép sẽ làm lệch cột và hỏng toàn bộ glossary; vì vậy **TSV (Tab-Separated Values)** thường an toàn và ít lỗi hơn CSV.
+          - **Lưu ý phân biệt hoa/thường:** Trong Azure Document Translation, việc khớp thuật ngữ glossary mang tính **case-sensitive** (phân biệt hoa thường) tùy thuộc từ khóa — nếu từ đó có thể xuất hiện ở đầu câu viết hoa và giữa câu viết thường, nên cân nhắc bổ sung cả hai biến thể hoặc kiểm thử kỹ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định cách kiểm thử glossary khi cùng một thuật ngữ xuất hiện ở tiêu đề, bảng và đoạn văn trong một tài liệu ra sao?"
+        knowledge: "Chiến lược kiểm thử độ phủ vị trí cấu trúc của glossary trên tài liệu thực tế (Word, Excel, PowerPoint, PDF): tạo tài liệu mẫu chứa cùng thuật ngữ ở heading, ô bảng, danh sách, đầu/chân trang và đoạn văn thường (gồm cả biến thể viết hoa và đứng cạnh dấu câu), sau khi dịch kiểm tra tự động hoặc thủ công để đảm bảo mọi vị trí đều áp dụng đúng quy ước."
+        answer: |
+          **Trả lời trực diện:** Để kiểm chứng glossary không bị sót ở bất kỳ vùng nào của tài liệu (heading, ô bảng, danh sách, header/footer, footnote), cần tạo **tài liệu kiểm thử tổng hợp (canary document)** đặt cùng một thuật ngữ vào đủ mọi thành phần cấu trúc đó — gồm cả biến thể viết hoa và đứng cạnh dấu câu — rồi đối chiếu tự động bản dịch đầu ra.
+
+          **Chiến lược kiểm thử độ phủ vị trí 3 bước:**
+          1. **Dựng tài liệu mẫu đa cấu trúc:** Tạo một tệp `.docx` (hoặc `.xlsx`/`.pptx`) chuẩn chứa các thuật ngữ mục tiêu xuất hiện tại: Heading 1/2, đoạn văn thường, ô bảng (kể cả ô đầu bảng và ô gộp), danh sách bullet, Header/Footer và đứng sát dấu ngoặc/dấu phẩy (`(Managed Identity)`).
+          2. **Chạy dịch qua Document Translation API:** Gửi tệp mẫu kèm tệp glossary cần kiểm thử qua môi trường dev/staging.
+          3. **Kiểm chứng tự động hậu dịch:** Dùng Apache POI đọc lại tệp `.docx` đã dịch qua tất cả các phần (`getParagraphs()`, `getTables()`, `getHeaderList()`, `getFooterList()`), khẳng định tại mọi vị trí đều xuất hiện bản dịch quy ước trong glossary.
+
+          **Ví dụ đoạn test JUnit 5 kiểm tra độ phủ glossary trong DOCX sau dịch:**
+          ```java
+          String fullDocText = extractBodyTablesHeadersFooters(translatedDocxBytes);
+          for (String requiredTermTranslation : List.of("Giấy báo có", "Thỏa thuận mức dịch vụ")) {
+              long count = countOccurrences(fullDocText, requiredTermTranslation);
+              assertTrue(count >= 4, "Thiếu thuật ngữ glossary ở một số vùng (heading/table/header/body): " + requiredTermTranslation);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dấu câu và khoảng trắng:** Một số thuật ngữ đứng liền dấu gạch ngang hoặc ký tự đặc biệt trong bảng/PDF (do PDF tách dòng ngắt từ) có thể không khớp trọn vẹn cụm từ trong glossary — cần test trực tiếp trên cả **PDF** nếu khách hàng tải lên PDF chứ không chỉ test trên DOCX.
+          - **Lưu ý Header/Footer:** Trong một số định dạng tài liệu, text nằm trong **ảnh chụp/logo** hoặc **SmartArt/TextBox** đặc biệt có thể không được trích xuất để áp glossary như văn bản thông thường.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý xung đột giữa glossary của khách hàng với thuật ngữ chung của hệ thống bằng quy trình ưu tiên nào?"
+        knowledge: "Nguyên tắc phân tầng và giải quyết xung đột thuật ngữ theo phạm vi tenant: tách glossary dùng chung (system baseline) khỏi glossary riêng của từng khách hàng, áp dụng quy tắc ưu tiên mức hẹp thắng mức rộng (thuật ngữ khách hàng ghi đè thuật ngữ chung khi trùng từ khóa nguồn) trước khi biên dịch/tải tệp glossary hợp nhất lên Blob Storage cho tác vụ dịch."
+        answer: |
+          **Trả lời trực diện:** Khi thuật ngữ riêng của khách hàng xung đột với glossary chung của hệ thống, áp dụng nguyên tắc phân tầng **"phạm vi hẹp thắng phạm vi rộng"** (tenant override baseline) ngay tại bước hợp nhất glossary ở ứng dụng trước khi tải tệp glossary cuối cùng lên Blob Storage cho job dịch.
+
+          **Quy trình hợp nhất và ưu tiên 3 bước:**
+          - **Tầng 1 — System Baseline Glossary:** Tập thuật ngữ chuẩn chung của toàn nền tảng (bảo trì bởi đội sản phẩm).
+          - **Tầng 2 — Domain / Industry Glossary (tùy chọn):** Thuật ngữ theo ngành (Tài chính, Y tế, Pháp lý).
+          - **Tầng 3 — Tenant / Customer Glossary (ưu tiên cao nhất):** Thuật ngữ riêng của từng khách hàng.
+          - **Cơ chế giải quyết xung đột:** Đọc theo thứ tự `Baseline -> Domain -> Tenant` vào một `LinkedHashMap<String, String>` (chuẩn hóa khóa theo quy ước so khớp), cho phép bản ghi ở tầng sau **ghi đè** bản ghi trùng khóa ở tầng trước, ghi log audit các khóa bị ghi đè rồi xuất ra một tệp `merged-glossary-{jobId}.tsv` duy nhất gửi kèm batch job.
+
+          **Ví dụ code Java ngắn hợp nhất glossary theo thứ tự ưu tiên:**
+          ```java
+          Map<String, String> merged = new LinkedHashMap<>(systemBaselineTerms);
+          merged.putAll(domainTerms);
+          merged.putAll(tenantCustomTerms); // Tenant thắng tuyệt đối khi trùng khóa nguồn!
+          Path mergedTsv = writeAsTsv(merged, tenantId, jobId);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy gộp nhiều file trực tiếp qua API:** Dù Azure Document Translation cho phép truyền nhiều glossary trong một target, việc **tự hợp nhất trước thành một tệp TSV duy nhất có thứ tự tất định** giúp kiểm soát 100% quy tắc thắng-thua (determinism) mà không phụ thuộc thứ tự xử lý nội bộ khi hai file chứa khóa trùng nhau.
+          - **Lưu ý cache:** Nếu dùng Translation Cache (Translation Memory), khóa cache bắt buộc phải gắn kèm `glossaryVersion` của từng tenant.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Dịch tài liệu đồng bộ, theo lô và Azure Blob Storage"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn dịch tài liệu đồng bộ hay theo lô bất đồng bộ dựa trên kích thước file, số lượng file và trải nghiệm người dùng như thế nào?"
+        knowledge: "Tiêu chí chọn giữa Synchronous Document Translation và Asynchronous Batch Document Translation: chế độ đồng bộ gửi trực tiếp một tệp nhỏ qua HTTP và nhận kết quả ngay mà không cần Blob Storage trung gian, phù hợp cho tương tác thời gian thực; chế độ theo lô bất đồng bộ qua Blob Storage phù hợp cho tệp lớn, nhiều tệp cùng lúc, chạy nền hoặc cần theo dõi tiến độ từng tệp."
+        answer: |
+          **Trả lời trực diện:** Chọn **Dịch tài liệu đồng bộ (Synchronous Document Translation)** khi chỉ dịch **1 tệp nhỏ (≤ 40 MB)** trong luồng tương tác thời gian thực để tránh chi phí quản lý Blob Storage trung gian; chọn **Dịch theo lô bất đồng bộ (Asynchronous Batch Document Translation)** qua Blob Storage khi cần dịch **nhiều tệp cùng lúc**, tệp lớn, chạy nền hoặc cần theo dõi trạng thái từng tệp.
+
+          **Bảng so sánh hai chế độ Document Translation:**
+
+          | Tiêu chí | Synchronous (Single Document) | Asynchronous Batch (qua Blob Storage) |
+          | :--- | :--- | :--- |
+          | **Số lượng & kích thước tệp** | **1 tệp duy nhất**, tối đa 40 MB | Nhiều tệp / cả container hoặc nhiều ngôn ngữ đích |
+          | **Hạ tầng trung gian** | **Không cần** Blob Storage — gửi file trực tiếp qua HTTP multipart | **Bắt buộc** có source & target Blob containers |
+          | **Thời gian & UX** | Người dùng đợi nhận file ngay trong response HTTP | Trả `202 Accepted` ngay, xử lý nền + polling tiến độ |
+          | **Độ bền & theo dõi chi tiết** | Phụ thuộc timeout kết nối HTTP đơn lẻ | Theo dõi tiến độ từng file (`Succeeded`/`Failed`), xử lý partial failure |
+
+          **Ví dụ chọn lựa theo API Java SDK:**
+          ```java
+          // Synchronous (1 tệp nhỏ, trả ngay byte[]):
+          BinaryData translatedBytes = singleDocClient.translate("vi", new DocumentTranslateContent(fileBinaryData));
+
+          // Asynchronous Batch (nhiều tệp qua Blob):
+          SyncPoller<TranslationStatusResult, TranslationStatusResult> poller =
+              batchClient.beginTranslation(new DocumentTranslationInput(source, target));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy timeout:** Dù tệp chỉ 10 MB nhưng có hàng trăm trang PDF phức tạp, thời gian dịch đồng bộ vẫn có thể vượt ngưỡng timeout mặc định của HTTP gateway/load balancer (30–60s) -> khi có nguy cơ xử lý > 15s, nên chuyển sang chế độ Batch bất đồng bộ.
+          - Chế độ đồng bộ sử dụng `SingleDocumentTranslationClient`, khác với `DocumentTranslationClient` của chế độ theo lô.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả vai trò của Azure Blob Storage trong quy trình dịch tài liệu theo lô từ nguồn đầu vào đến vùng chứa bản dịch ra sao?"
+        knowledge: "Kiến trúc lưu trữ tách biệt của Batch Document Translation: Azure Translator không nhận luồng file trực tiếp trong lệnh tạo batch mà đọc tài liệu nguồn (và glossary nếu có) từ một `source` Blob container/blob, thực thi chuyển ngữ bất đồng bộ rồi ghi các tệp kết quả sang `target` Blob container đích theo đúng cấu trúc tương ứng để ứng dụng tải về hoặc phân phối."
+        answer: |
+          **Trả lời trực diện:** Trong quy trình dịch tài liệu theo lô, **Azure Blob Storage** đóng vai trò là kho trung chuyển bất đồng bộ giữa ứng dụng và dịch vụ dịch: Azure Translator không nhận luồng tệp trực tiếp trong body lệnh batch mà **đọc tệp nguồn (và glossary)** từ `source` container, rồi **tự ghi các tệp kết quả** sang `target` container theo đường dẫn tương ứng.
+
+          **Luồng dữ liệu đầu-cuối (End-to-End Flow):**
+          1. **Upload nguồn:** Ứng dụng Java đẩy các tệp gốc (`.docx`, `.pdf`...) vào prefix nguồn trong `source` container và tệp glossary (nếu có) vào vùng glossary.
+          2. **Gửi lệnh Batch:** Ứng dụng gọi API Batch Document Translation truyền URL của `source`, danh sách `targets` (mỗi ngôn ngữ đích trỏ tới một URL container/prefix riêng) và thông tin glossary.
+          3. **Xử lý bất đồng bộ:** Azure Translator đọc trực tiếp từ `source`, thực hiện chuyển ngữ giữ định dạng và ghi tệp kết quả sang `target` container.
+          4. **Thu nhận kết quả:** Khi job báo `Succeeded` (hoặc từng file xong), ứng dụng tải tệp từ `target` container về lưu trữ chính hoặc cấp link tải cho người dùng.
+
+          **Ví dụ minh họa cấu trúc payload Batch (`POST /translator/document/batches`):**
+          ```json
+          {
+            "inputs": [{
+              "source": { "sourceUrl": "https://acct.blob.core.windows.net/src/job-101/", "filter": { "prefix": "contracts/" } },
+              "targets": [{
+                "targetUrl": "https://acct.blob.core.windows.net/dst/job-101/vi/",
+                "language": "vi"
+              }]
+            }]
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy ghi đè tệp:** `targetUrl` phải trỏ tới container hoặc thư mục/prefix riêng **tách biệt với `sourceUrl`** (hoặc dùng tên/thư mục đích khác); nếu trùng tệp đã tồn tại ở đích, dịch vụ sẽ báo lỗi xung đột (`TargetFileAlreadyExists`) chứ không tự ghi đè bừa bãi.
+          - Giao tiếp đọc/ghi dữ liệu giữa Azure Translator và Blob Storage diễn ra trực tiếp trong mạng Azure Backbone, không đi vòng qua server Java của bạn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cách đặt tên blob và tổ chức vùng chứa để không trộn tài liệu gốc với bản dịch của những khách hàng khác nhau như thế nào?"
+        knowledge: "Mô hình cách ly dữ liệu đa khách hàng (multi-tenant isolation) trên Blob Storage: phân tách container nguồn và đích (tránh ghi đè tệp gốc), tổ chức prefix theo định danh khách hàng, mã tác vụ (`jobId`) và mã ngôn ngữ đích (như `{tenantId}/{jobId}/source/...` và `{tenantId}/{jobId}/target/{lang}/...`), kết hợp bộ lọc prefix khi gọi API để mỗi batch chỉ chạm đúng phạm vi dữ liệu được phép."
+        answer: |
+          **Trả lời trực diện:** Để cách ly tuyệt đối tài liệu giữa các khách hàng và không bao giờ trộn tệp gốc với bản dịch, cần **tách riêng container nguồn (`docs-source`) và container đích (`docs-target`)**, đồng thời phân cấp đường dẫn blob theo **`{tenantId}/{jobId}/{lang}/...`** kết hợp bộ lọc `prefix` khi tạo batch job.
+
+          **Mô hình đặt tên & cô lập Multi-tenant:**
+          - **Tách container nguồn và đích:** Không bao giờ dùng chung 1 container cho cả input và output.
+          - **Đường dẫn có cấu trúc rõ ràng:**
+            - Nguồn: `docs-source/{tenantId}/{jobId}/input/{originalFilename}`
+            - Glossary (nếu theo tenant): `docs-glossary/{tenantId}/v{version}/glossary-{src}-{dst}.tsv`
+            - Đích: `docs-target/{tenantId}/{jobId}/{targetLang}/{originalFilename}`
+          - **Phạm vi truy cập theo job:** Khi gửi request batch cho `jobId`, truyền `filter.prefix = "{tenantId}/{jobId}/input/"` (hoặc cấp SAS/folder riêng cho đúng prefix đó) để job của Tenant A tuyệt đối không bao giờ quét thấy tệp của Tenant B.
+
+          **Ví dụ cấu trúc đường dẫn & cấu hình filter trong Java:**
+          ```java
+          String sourcePrefix = tenantId + "/" + jobId + "/input/";
+          TranslationSource source = new TranslationSource(sourceContainerUrl)
+              .setFilter(new DocumentFilter().setPrefix(sourcePrefix));
+          TranslationTarget target = new TranslationTarget(targetContainerUrl + "/" + tenantId + "/" + jobId + "/vi", "vi");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tên tệp trùng hoặc ký tự đặc biệt:** Nếu người dùng upload hai file cùng tên `"HopDong.docx"` trong cùng một job (hoặc tên file chứa ký tự lạ), cần chuẩn hóa/gắn `documentId` vào tên thư mục con (`.../input/{docId}/HopDong.docx`) để tránh ghi đè lẫn nhau.
+          - **Bẫy rò rỉ dữ liệu:** Nếu dùng chung container cho nhiều tenant với một Managed Identity dùng chung, **tầng ứng dụng** phải kiểm soát chặt `prefix` truyền vào batch và không bao giờ cho phép `tenantId` do client tự truyền mà không qua xác thực JWT.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cấp quyền đọc tài liệu nguồn và quyền ghi kết quả cho tác vụ dịch theo nguyên tắc tối thiểu như thế nào?"
+        knowledge: "Phân quyền tối thiểu giữa Azure Translator và Blob Storage theo hai cơ chế: nếu dùng Managed Identity, gán `Storage Blob Data Reader` trên phạm vi container nguồn và `Storage Blob Data Contributor` trên container đích; nếu dùng SAS URL, cấp quyền chỉ đọc/liệt kê (`rl`) cho nguồn và chỉ ghi/liệt kê (`wl`) cho đích ở cấp container hoặc prefix riêng biệt."
+        answer: |
+          **Trả lời trực diện:** Áp dụng **Nguyên tắc Đặc quyền Tối thiểu (Least Privilege)** giữa Azure Translator và Blob Storage: nếu dùng **Managed Identity** của tài nguyên Translator, gán **`Storage Blob Data Reader`** chỉ trên container nguồn và **`Storage Blob Data Contributor`** chỉ trên container đích; nếu dùng **SAS URL**, cấp quyền chỉ đọc/liệt kê (`rl`) cho nguồn và chỉ ghi/liệt kê (`wl`) cho đích.
+
+          **Bảng ma trận phân quyền tối thiểu:**
+
+          | Cơ chế | Container Nguồn (`docs-source`) | Container Đích (`docs-target`) | Container Glossary (`docs-glossary`) |
+          | :--- | :--- | :--- | :--- |
+          | **Managed Identity (RBAC)** | `Storage Blob Data Reader` | `Storage Blob Data Contributor` | `Storage Blob Data Reader` |
+          | **SAS Token (Permissions)** | `r` (Read) + `l` (List) | `w` (Write) + `l` (List) (hoặc `cwl`) | `r` (Read) |
+
+          *(Lưu ý: quyền `l` / List ở nguồn cần thiết khi Translator quét một container/prefix nhiều tệp; nếu chỉ dịch 1 blob cụ thể thì chỉ cần `r`.)*
+
+          **Ví dụ lệnh Azure CLI gán quyền RBAC cho Managed Identity của Translator:**
+          ```bash
+          # Quyền chỉ đọc ở container nguồn:
+          az role assignment create --assignee "<TRANSLATOR_MI_PRINCIPAL_ID>" \
+            --role "Storage Blob Data Reader" \
+            --scope "/subscriptions/<SUB>/resourceGroups/<RG>/providers/Microsoft.Storage/storageAccounts/<STG>/blobServices/default/containers/docs-source"
+
+          # Quyền ghi ở container đích:
+          az role assignment create --assignee "<TRANSLATOR_MI_PRINCIPAL_ID>" \
+            --role "Storage Blob Data Contributor" \
+            --scope "/subscriptions/<SUB>/resourceGroups/<RG>/providers/Microsoft.Storage/storageAccounts/<STG>/blobServices/default/containers/docs-target"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Quên quyền **`List` (`l`)** khi dùng SAS URL trỏ tới thư mục/container nguồn — Translator không liệt kê được danh sách blob bên trong và trả lỗi `InvalidDocumentAccessLevel` hoặc `403`.
+          - Tuyệt đối không gán quyền `Storage Blob Data Owner` hoặc cấp `Account Key` / SAS cấp toàn Storage Account cho tác vụ dịch.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá cách sử dụng quyền truy cập Blob Storage có thời hạn để giảm rủi ro lộ dữ liệu tài liệu ra sao?"
+        knowledge: "Đánh giá bảo mật của Shared Access Signature (SAS) giới hạn thời gian: dùng User Delegation SAS (ký bằng Entra ID thay vì Account Key) với thời hạn hiệu lực ngắn, giới hạn giao thức HTTPS và quyền tối thiểu giúp giảm bán kính thiệt hại nếu URL bị rò rỉ; đồng thời cân nhắc dùng Managed Identity kết hợp Private Endpoint khi triển khai hoàn toàn trong Azure VNet."
+        answer: |
+          **Trả lời trực diện:** Sử dụng **Shared Access Signature (SAS) giới hạn thời gian ngắn** giúp thu hẹp bán kính thiệt hại nếu URL bị rò rỉ (tự hết hiệu lực, giới hạn đúng container/blob và chỉ đọc hoặc chỉ ghi); tuy nhiên nên ưu tiên **User Delegation SAS** (ký bằng Entra ID thay vì Storage Account Key) hoặc **Managed Identity kết hợp Private Endpoint** trong môi trường production Azure.
+
+          **Đánh giá ưu – nhược điểm bảo mật của SAS:**
+          - **Điểm mạnh (khi buộc dùng SAS):**
+            - Thời hạn ngắn (`Expiry` chỉ vừa đủ cho job, ví dụ 1–2 giờ).
+            - Khóa giao thức `httpsOnly`, phạm vi hẹp ở cấp container/blob, quyền tối thiểu (`rl` cho nguồn, `wl` cho đích).
+            - **User Delegation SAS** không dùng Account Key nên không ảnh hưởng khi xoay Account Key và dễ kiểm toán qua Entra ID.
+          - **Rủi ro còn tồn tại của SAS:**
+            - Bất kỳ ai cầm được chuỗi URL chứa SAS token trong thời gian hiệu lực đều truy cập được dữ liệu (bearer token).
+            - Nếu ghi nhầm full URL vào application log hoặc exception stack trace, token bị lộ ngay.
+          - **Phương án ưu việt hơn trên Azure:** Dùng **Managed Identity** của Translator truy cập Storage Account đã tắt hoàn toàn Shared Key access (`allowSharedKeyAccess = false`) và chặn public network bằng **Private Endpoint**.
+
+          **Ví dụ tạo User Delegation SAS ngắn hạn bằng Java Azure Blob SDK:**
+          ```java
+          BlobSasPermission readList = new BlobSasPermission().setReadPermission(true).setListPermission(true);
+          BlobServiceSasSignatureValues sasValues = new BlobServiceSasSignatureValues(OffsetDateTime.now().plusHours(2), readList)
+              .setProtocol(SasProtocol.HTTPS_ONLY);
+          String sasToken = containerClient.generateUserDelegationSas(sasValues, userDelegationKey);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bảo mật log:** Phải mask phần query string (`?sv=...&sig=...`) của SAS URL trước khi ghi log HTTP request/response hoặc lưu trạng thái job vào database.
+          - **Thu hồi SAS:** Service SAS thông thường không thu hồi lẻ từng token trừ khi gắn **Stored Access Policy** (hoặc xoay Account Key / thu hồi User Delegation Key cho toàn bộ).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý URL truy cập tài liệu hoặc token lưu trữ hết hạn giữa một tác vụ dịch tài liệu dài như thế nào?"
+        knowledge: "Nguyên nhân lỗi hết hạn xác thực trên job chạy lâu: nếu SAS token hết hạn trước khi dịch vụ đọc xong tệp nguồn hoặc ghi xong tệp đích, tác vụ sẽ thất bại với lỗi truy cập storage; cần ước lượng thời lượng tối đa của lô (kèm biên an toàn) khi cấp SAS, ưu tiên Managed Identity (tự động cấp mới token) để tránh hết hạn giữa chừng, và có quy trình tái gửi phần chưa hoàn tất nếu SAS quá hạn."
+        answer: |
+          **Trả lời trực diện:** Nếu SAS token hết hạn giữa một batch job chạy lâu, Azure Translator mất quyền đọc blob nguồn hoặc ghi blob đích khiến các tệp còn lại thất bại với lỗi `403` / `BlobAccessDenied`. Cách xử lý căn cơ là **dùng Managed Identity** (token Entra ID được làm mới tự động), hoặc khi bắt buộc dùng SAS phải **ước lượng thời lượng tối đa kèm biên an toàn** và có cơ chế tái gửi các tệp chưa hoàn thành.
+
+          **Nguyên nhân & Giải pháp theo cấp độ:**
+          - **Tại sao xảy ra:** Khi tạo một lô lớn hàng trăm file PDF hoặc gặp hàng đợi dịch cao điểm, thời gian từ lúc gửi `202 Accepted` đến khi dịch xong tệp cuối có thể vượt quá `Expiry` 15–30 phút của SAS ngắn hạn.
+          - **Cách khắc phục triệt để (Ưu tiên 1):** Chuyển sang **Managed Identity** giữa Azure Translator và Blob Storage (không gửi SAS trong URL batch nữa) — Azure tự quản lý gia hạn token trong suốt vòng đời job.
+          - **Cách khắc phục khi bắt buộc dùng SAS (Ưu tiên 2):**
+            1. Tính `sasExpiry = now + maxEstimatedBatchDuration + safetyBuffer` (ví dụ 4–8 giờ cho lô lớn, hoặc tách lô lớn thành các batch nhỏ hơn 50–100 tệp).
+            2. Nếu job lỡ fail do hết hạn SAS giữa chừng: lọc ra danh sách các tệp có trạng thái khác `Succeeded`, cấp SAS mới và gửi một batch mới chỉ cho phần tệp còn thiếu đó.
+
+          **Ví dụ minh họa phát hiện lỗi SAS hết hạn để tái gửi chọn lọc:**
+          ```java
+          boolean isStorageAuthError = "DocumentAccessDenied".equals(docStatus.getError().getCode())
+              || docStatus.getError().getMessage().contains("403");
+          if (isStorageAuthError) {
+              // Tái cấp SAS với TTL dài hơn cho riêng danh sách tệp chưa Succeeded và gửi batch bù
+              retryRemainingDocumentsWithFreshSas(failedDocs);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt `StartTime` của SAS:** Nếu đặt `sasValues.setStartTime(OffsetDateTime.now())`, lệch đồng hồ vài giây giữa server ứng dụng và Azure Storage có thể làm request đầu tiên bị từ chối ngay; nên đặt `startTime` lùi lại 5 phút (`now.minusMinutes(5)`) hoặc bỏ trống `startTime`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Theo dõi tác vụ, retry và xử lý lỗi từng phần"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt trạng thái yêu cầu dịch đã được tiếp nhận với trạng thái từng file đã dịch thành công trong một job theo lô như thế nào?"
+        knowledge: "Cấu trúc trạng thái hai tầng của Batch Document Translation: phản hồi `202 Accepted` kèm `Operation-Location` chỉ xác nhận yêu cầu hợp lệ và đã vào hàng đợi; trạng thái tổng của job (`NotStarted`, `Running`, `Succeeded`, `Failed`...) nằm ở endpoint batch status, còn trạng thái chi tiết và mã lỗi riêng của từng tệp nằm ở danh sách documents status của job đó."
+        answer: |
+          **Trả lời trực diện:** Batch Document Translation tách làm **hai tầng trạng thái**: mã HTTP **`202 Accepted`** (kèm header `Operation-Location`) chỉ xác nhận yêu cầu hợp lệ và đã vào hàng đợi; trạng thái **toàn bộ job** (`NotStarted`, `Running`, `Succeeded`, `Failed`) nằm ở endpoint batch status, còn kết quả thành/bại của **từng tệp cụ thể** nằm ở endpoint danh sách documents của job đó.
+
+          **Cấu trúc trạng thái hai tầng:**
+
+          | Tầng | Endpoint / SDK Method | Các trạng thái & ý nghĩa |
+          | :--- | :--- | :--- |
+          | **1. Tiếp nhận yêu cầu** | `POST .../document/batches` | `202 Accepted` + `Operation-Location` (chưa dịch xong file nào) |
+          | **2. Trạng thái tổng Job** | `GET .../batches/{jobId}` (`TranslationStatusResult`) | `NotStarted`, `Running`, `Succeeded`, `ValidationFailed`, `Failed`, `Canceling`, `Canceled` + summary (`total`, `succeeded`, `failed`) |
+          | **3. Trạng thái từng tệp** | `GET .../batches/{jobId}/documents` (`listDocumentStatus`) | Từng `DocumentStatusResult`: `status` (`Succeeded`/`Failed`), `sourceDocumentUrl`, `translatedDocumentUrl`, `error.code` |
+
+          **Ví dụ minh họa đọc cả trạng thái tổng và chi tiết từng tệp bằng Java SDK:**
+          ```java
+          TranslationStatusResult jobStatus = poller.getFinalResult();
+          log.info("Job {} status={}, succeeded={}, failed={}",
+              jobStatus.getId(), jobStatus.getStatus(), jobStatus.getDocumentsSucceeded(), jobStatus.getDocumentsFailed());
+
+          batchClient.listDocumentStatus(jobStatus.getId()).forEach(doc -> {
+              if (doc.getStatus() == DocumentTranslationStatus.FAILED) {
+                  log.error("File lỗi {}: code={}, msg={}", doc.getSourceDocumentUrl(),
+                      doc.getError().getCode(), doc.getError().getMessage());
+              }
+          });
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn cực phổ biến:** Khi job có 9 tệp `Succeeded` và 1 tệp `Failed`, trạng thái tổng của job vẫn có thể kết thúc là `Succeeded` (hoặc tùy loại lỗi) trong khi `documentsFailed > 0`! Do đó **không bao giờ chỉ kiểm tra `jobStatus == SUCCEEDED`** mà phải kiểm tra cả `documentsFailed == 0` và duyệt `listDocumentStatus`.
+          - Lỗi cấp `ValidationFailed` ở job (như sai SAS container) làm job dừng ngay trước khi xử lý từng tệp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cơ chế theo dõi tác vụ dịch theo ID và ghi nhận tiến độ mà không gửi yêu cầu kiểm tra quá dày ra sao?"
+        knowledge: "Thiết kế vòng đời theo dõi job bất đồng bộ bền vững: lưu `operationId`/`jobId`, trạng thái hiện tại và bộ đếm (`total`, `succeeded`, `failed`, `inProgress`) vào cơ sở dữ liệu; lên lịch kiểm tra trạng thái theo chu kỳ hợp lý (tôn trọng header `Retry-After` nếu có hoặc khoảng giãn tăng dần) và đặt ngưỡng timeout tối đa cho job."
+        answer: |
+          **Trả lời trực diện:** Để theo dõi job bất đồng bộ bền vững mà không spam API, hãy lưu **`jobId` / `Operation-Location`**, trạng thái hiện tại và bộ đếm (`total`, `succeeded`, `failed`) vào cơ sở dữ liệu ngay khi nhận `202 Accepted`, rồi dùng tác vụ nền kiểm tra định kỳ theo chu kỳ hợp lý (ưu tiên tôn trọng header **`Retry-After`**) kèm ngưỡng timeout tối đa.
+
+          **Thiết kế bảng theo dõi và luồng polling bền vững:**
+          - **Lưu trạng thái bền vững (Persistent Tracking):** Lưu bản ghi `translation_jobs(job_id, tenant_id, operation_url, status, total_docs, succeeded_docs, failed_docs, next_poll_at, deadline_at)` để dù pod Java có khởi động lại giữa chừng, worker khác vẫn tiếp tục theo dõi được job đang chạy.
+          - **Kiểm soát tần suất hỏi (Polling Cadence):** Không dùng `while(true)` không nghỉ; đọc header `Retry-After` từ phản hồi `GET` của Azure (hoặc dùng khoảng nghỉ tối thiểu 5–10 giây tăng dần lên 30–60 giây cho job dài).
+          - **Giới hạn vòng đời (Max Deadline):** Gắn `deadline_at` (ví dụ 2 giờ) để phát hiện job treo bất thường và kích hoạt cảnh báo hoặc hủy.
+
+          **Ví dụ minh họa ngắn vòng kiểm tra có tôn trọng `Retry-After`:**
+          ```java
+          Duration delay = extractRetryAfter(responseHeaders).orElse(Duration.ofSeconds(10));
+          jobRepository.scheduleNextPoll(jobId, Instant.now().plus(delay),
+              status.getDocumentsSucceeded(), status.getDocumentsFailed());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chặn thread HTTP:** Tuyệt đối không gọi `poller.waitForCompletion()` ngay trong luồng HTTP request của Tomcat/Netty cho batch lớn, vì sẽ giữ chặt thread phục vụ suốt nhiều phút và gây cạn thread pool khi nhiều người dùng gửi cùng lúc.
+          - Kiểm tra `GET .../batches/{jobId}` có rate limit riêng; nếu có hàng trăm job chạy đồng thời, không poll mỗi giây.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn polling với backoff hoặc cơ chế nhận thông báo hoàn tất theo điều kiện hỗ trợ của hệ thống như thế nào?"
+        knowledge: "Lựa chọn mô hình đồng bộ tiến độ phù hợp với khả năng của dịch vụ: Batch Document Translation cung cấp mô hình polling qua `Operation-Location` (hoặc `SyncPoller` trong Java SDK) chứ không hỗ trợ webhook trực tiếp từ Translator; ứng dụng có thể chạy polling bằng background worker với exponential backoff (có giới hạn trần) kết hợp Event Grid trên Blob target hoặc phát sự kiện nội bộ khi job kết thúc."
+        answer: |
+          **Trả lời trực diện:** Vì Azure Translator Batch Document Translation **không hỗ trợ webhook callback trực tiếp**, mô hình chuẩn là dùng **background polling với Exponential Backoff + trần tối đa (capped backoff)** (hoặc `SyncPoller` ở worker nền), và có thể kết hợp **Azure Event Grid** lắng nghe sự kiện `BlobCreated` trên container đích để kích hoạt tải kết quả tức thì.
+
+          **So sánh hai cách nhận biết hoàn tất:**
+
+          | Cơ chế | Cách hoạt động | Ưu điểm | Nhược điểm |
+          | :--- | :--- | :--- | :--- |
+          | **Polling + Capped Backoff** | Worker hỏi `Operation-Location` theo nhịp `2s -> 4s -> 8s -> ... -> max 60s` | Đơn giản, nắm chính xác lỗi từng tệp và trạng thái job | Tốn request GET định kỳ nếu job kéo dài |
+          | **Event Grid (trên Blob target) + Polling** | Event Grid báo khi file mới ghi xong vào `docs-target`; polling kiểm tra chốt job | Phản hồi gần thời gian thực ngay khi từng file hoàn thành | Thêm hạ tầng Event Grid, cần đối chiếu số lượng file hoàn tất |
+
+          **Ví dụ cấu hình `SyncPoller` với chiến lược `PollInterval` / backoff trong Java SDK:**
+          ```java
+          SyncPoller<TranslationStatusResult, TranslationStatusResult> poller =
+              batchClient.beginTranslation(input)
+                  .setPollInterval(Duration.ofSeconds(10)); // Thực thi trong worker nền, không chạy trên HTTP request thread
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều ứng viên tự tin trả lời "đăng ký webhook URL vào request tạo batch của Azure Translator" — cần nắm rõ **Azure Document Translation hiện không có tham số `callbackUrl`/`webhookUrl`** trong request tạo batch; bắt buộc phải poll `Operation-Location` (hoặc kết hợp Event Grid từ Azure Blob Storage).
+          - Khi dùng Exponential Backoff ở worker, luôn đặt **mức trần (cap)** khoảng 30–60 giây (không tăng mãi lên vài giờ) để người dùng không chờ quá lâu sau khi job thực sự xong.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý trường hợp một số file trong lô dịch thành công nhưng những file khác thất bại để không làm mất kết quả hợp lệ ra sao?"
+        knowledge: "Xử lý thành công từng phần (partial success) ở cấp từng tài liệu: kiểm tra danh sách trạng thái từng tệp trong batch để phân tách tệp `Succeeded` (vẫn cho phép tải về/xuất bản từ container đích) với tệp `Failed` (ghi nhận `error.code` và `error.message` cụ thể từng tệp), tránh coi toàn bộ lô là mất trắng hoặc xóa kết quả hợp lệ của các tệp khác."
+        answer: |
+          **Trả lời trực diện:** Khi một batch có cả tệp `Succeeded` lẫn tệp `Failed` (partial success), tuyệt đối **không đánh dấu mất trắng cả lô hay xóa kết quả thành công**; ứng dụng phải duyệt danh sách trạng thái từng tệp để **phân phối các tệp `Succeeded`** từ container đích và **ghi nhận mã lỗi + thông báo riêng cho từng tệp `Failed`** để xử lý lại chọn lọc.
+
+          **Quy trình xử lý Partial Success 3 bước:**
+          1. **Kiểm tra danh sách tài liệu:** Khi job kết thúc (`poller.isDone()`), gọi `listDocumentStatus(jobId)` để phân loại từng tài liệu thành hai tập: `succeededDocs` và `failedDocs`.
+          2. **Bảo toàn & giao kết quả đạt:** Với mọi tệp `Succeeded`, cho phép người dùng tải về ngay hoặc chuyển sang bước hậu kiểm/xuất bản.
+          3. **Báo cáo & cô lập tệp lỗi:** Với mỗi tệp `Failed`, lưu `sourceDocumentUrl`, `error.code` (ví dụ `InvalidDocument`, `PasswordProtected`, `UnsupportedFileFormat`) và `error.message` để người dùng sửa tệp gốc hoặc hệ thống retry riêng tệp đó.
+
+          **Ví dụ code Java tách riêng tệp đạt và tệp lỗi:**
+          ```java
+          List<String> readyUrls = new ArrayList<>();
+          List<FailedDocReport> errors = new ArrayList<>();
+          for (DocumentStatusResult doc : batchClient.listDocumentStatus(jobId)) {
+              if (doc.getStatus() == DocumentTranslationStatus.SUCCEEDED) {
+                  readyUrls.add(doc.getTranslatedDocumentUrl());
+              } else if (doc.getStatus() == DocumentTranslationStatus.FAILED) {
+                  errors.add(new FailedDocReport(doc.getSourceDocumentUrl(),
+                      doc.getError().getCode(), doc.getError().getMessage()));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy giao dịch "all-or-nothing":** Nếu bọc toàn bộ batch trong logic rollback xóa hết file đích khi `documentsFailed > 0`, bạn vừa làm mất kết quả hợp lệ vừa **vẫn bị Azure tính tiền** toàn bộ ký tự của những tệp đã dịch thành công!
+          - Cung cấp nút **"Tải về các tệp thành công (.zip)"** kèm danh sách lý do từng tệp lỗi giúp trải nghiệm người dùng chuyên nghiệp hơn hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định chiến lược retry cho một file dịch lỗi tạm thời nhằm tránh tạo nhiều bản sao kết quả hoặc phát sinh chi phí trùng như thế nào?"
+        knowledge: "Nguyên tắc retry có chọn lọc và đảm bảo tính lũy đẳng: chỉ retry các lỗi tạm thời (mạng, `429`, `5xx`), tuyệt đối không retry lỗi định dạng/quyền (`400`, `403`); tách riêng danh sách chỉ gồm các tệp thất bại sang một thư mục/prefix nguồn mới (hoặc batch mới chỉ chứa tệp lỗi) thay vì gửi lại toàn bộ lô ban đầu để tránh dịch lại và tính phí trùng cho những tệp đã thành công."
+        answer: |
+          **Trả lời trực diện:** Chỉ retry tự động với các **lỗi tạm thời** (`429 Too Many Requests`, `5xx`, timeout mạng) — tuyệt đối không retry lỗi cố định (`400`, `403`, file hỏng/đặt mật khẩu) — và khi chạy lại cho phần thất bại trong batch, **tách riêng các tệp lỗi sang một prefix/batch mới** thay vì gửi lại cả lô cũ để tránh dịch lại và bị tính phí trùng cho các tệp đã thành công.
+
+          **Chiến lược retry có chọn lọc & tránh tính phí trùng:**
+          - **Phân loại lỗi có thể retry (Retryable vs Non-retryable):**
+            - *Retryable:* `429`, `500`, `502`, `503`, `504`, lỗi kết nối tạm thời tới Blob Storage.
+            - *Non-retryable:* `InvalidFileFormat`, `DocumentPasswordProtected`, `UnsupportedLanguage`, `403` do thiếu quyền RBAC vĩnh viễn.
+          - **Cô lập tệp lỗi trước khi tạo batch bù:** Copy (hoặc đặt prefix riêng `{tenantId}/{jobId}/retry-1/`) chỉ những tệp có status `FAILED` và có mã lỗi retryable, tạo batch job mới trỏ riêng vào prefix đó (hoặc dùng `sourceUrl` trỏ từng blob cụ thể).
+          - **Giới hạn số lần retry:** Tối đa 2–3 lần kèm Exponential Backoff + Jitter, sau đó đẩy sang Dead-Letter Queue (DLQ) để vận hành kiểm tra.
+
+          **Ví dụ minh họa lọc và tạo batch bù chỉ cho tệp lỗi tạm thời:**
+          ```java
+          List<DocumentStatusResult> retryableFailures = failedDocs.stream()
+              .filter(d -> isTransientError(d.getError().getCode()))
+              .toList();
+          if (!retryableFailures.isEmpty() && attempt < MAX_RETRIES) {
+              String retryPrefix = tenantId + "/" + jobId + "/retry-" + (attempt + 1) + "/";
+              copyBlobsToPrefix(retryableFailures, retryPrefix);
+              submitBatchForPrefix(retryPrefix, targetPrefix);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tính phí trùng:** Nếu gửi lại nguyên `sourceContainerUrl` ban đầu mà xóa mất container đích cũ để khỏi lỗi `TargetFileAlreadyExists`, Azure sẽ dịch lại 100% các tệp cũ và **tính cước gấp đôi**.
+          - Nên lưu `retryCount` trên từng tệp tài liệu trong DB chứ không chỉ trên toàn bộ job.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế quy trình hủy một tác vụ dịch đã gửi và làm rõ điều gì cần làm với các kết quả đã được tạo ra sao?"
+        knowledge: "Cơ chế hủy tác vụ qua API `DELETE` trên job URL (chuyển sang `Canceling` rồi `Canceled`): cần hiểu việc hủy chỉ dừng các tệp chưa hoàn tất chứ không tự động thu hồi chi phí hay xóa các tệp đã được dịch xong và ghi sang container đích trước thời điểm hủy; ứng dụng cần cập nhật trạng thái hủy, dọn tệp đầu ra dở dang và đối soát phần đã xử lý."
+        answer: |
+          **Trả lời trực diện:** Để hủy một batch job đang chạy trên Azure Translator, gọi API **`DELETE` trên job URL** (hoặc `batchClient.cancelTranslation(jobId)`), job sẽ chuyển qua `Canceling` rồi `Canceled`; tuy nhiên việc hủy **chỉ dừng các tệp chưa hoàn tất**, còn các tệp đã dịch xong trước thời điểm hủy **vẫn nằm ở container đích và vẫn bị tính phí**.
+
+          **Cơ chế hủy & hậu xử lý chuẩn:**
+          1. **Gửi lệnh hủy:** Gọi `DELETE /translator/document/batches/{jobId}?api-version=2024-05-01` (hoặc `cancelTranslation`). Lưu ý `cancelTranslation` chỉ phát tín hiệu hủy; job có thể mất vài giây để hoàn tất các tệp đang dở và chuyển sang `Canceled`.
+          2. **Chốt trạng thái thực tế:** Poll tiếp cho tới khi trạng thái đạt terminal state (`Canceled` hoặc `Succeeded` nếu job kịp chạy xong trước khi lệnh hủy có hiệu lực).
+          3. **Dọn dẹp & đối soát:**
+             - Kiểm tra `listDocumentStatus(jobId)` xem những tệp nào đã kịp ghi sang `target` container (`Succeeded`).
+             - Quyết định theo chính sách sản phẩm: xóa các tệp đã xuất ở `target` container (nếu người dùng hủy không nhận kết quả) hoặc giữ lại kèm đối soát đúng số ký tự đã tiêu thụ thực tế.
+
+          **Ví dụ code Java hủy job và chờ xác nhận trạng thái cuối:**
+          ```java
+          TranslationStatusResult current = batchClient.cancelTranslation(jobId);
+          // Chờ hoàn tất chuyển từ CANCELING -> CANCELED (hoặc SUCCEEDED nếu đã kịp xong)
+          while (current.getStatus() == DocumentTranslationStatus.CANCELING
+              || current.getStatus() == DocumentTranslationStatus.RUNNING) {
+              Thread.sleep(2000);
+              current = batchClient.getTranslationStatus(jobId);
+          }
+          cleanupTargetPrefixIfPolicyRequires(jobId);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Người dùng thường nghĩ bấm "Hủy" là không mất tiền và không có file nào được tạo. Cần giải thích rõ việc hủy ở hệ thống bất đồng bộ mang tính **best-effort trên phần việc còn lại** — mọi tệp đã chuyển ngữ xong trước khi tín hiệu cancel tới worker đều đã tiêu tốn tài nguyên và bị tính cước.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng giao diện trạng thái cho người dùng để phân biệt đang chờ, đang dịch, hoàn tất một phần và thất bại như thế nào?"
+        knowledge: "Ánh xạ trạng thái kỹ thuật của Azure Translator sang mô hình trạng thái thân thiện người dùng (state machine): tách rõ `Pending` (`NotStarted`), `Processing` (`Running` kèm tiến độ `x/n` tệp), `Completed` (mọi tệp thành công), `PartiallyCompleted` (có tệp thành công lẫn tệp lỗi kèm chi tiết từng tệp để người dùng tải phần đạt và xử lý lại phần lỗi), `Failed` và `Canceled`."
+        answer: |
+          **Trả lời trực diện:** Thiết kế một **máy trạng thái (State Machine)** rõ ràng ở tầng ứng dụng tách biệt 6 trạng thái hiển thị cho người dùng — `Pending`, `Processing` (kèm tiến độ `x/n`), `Completed`, `PartiallyCompleted`, `Failed`, `Canceled` — ánh xạ từ hai tầng trạng thái kỹ thuật của Azure Translator (`jobStatus` + số liệu `succeeded`/`failed` từng tài liệu).
+
+          **Bảng ánh xạ State Machine từ Azure sang UI người dùng:**
+
+          | Trạng thái Azure (`jobStatus` & counts) | Trạng thái UI | Hành động / Thông điệp cho người dùng |
+          | :--- | :--- | :--- |
+          | `NotStarted` | `Pending` | "Đang trong hàng đợi xử lý" |
+          | `Running` | `Processing` (`x/n` tệp) | Thanh tiến độ `(succeeded + failed) / total`, nút Hủy |
+          | `Succeeded` và `documentsFailed == 0` | `Completed` | Nút tải toàn bộ bản dịch |
+          | `Succeeded`/`Failed` và `succeeded > 0 && failed > 0` | `PartiallyCompleted` | Nút tải các tệp đạt + bảng chi tiết lỗi & nút Thử lại tệp lỗi |
+          | `ValidationFailed` hoặc `succeeded == 0 && failed > 0` | `Failed` | Thông báo nguyên nhân rõ ràng (sai định dạng/hết quyền) |
+          | `Canceling` / `Canceled` | `Canceling` -> `Canceled` | Xác nhận đã dừng, hiển thị tệp nào đã kịp xong (nếu có) |
+
+          **Ví dụ hàm Java ánh xạ trạng thái cho API frontend:**
+          ```java
+          public UiJobState mapToUiState(TranslationStatusResult res) {
+              return switch (res.getStatus().toString()) {
+                  case "NotStarted" -> UiJobState.PENDING;
+                  case "Running" -> UiJobState.PROCESSING;
+                  case "Canceling", "Canceled" -> UiJobState.CANCELED;
+                  case "Succeeded" -> res.getDocumentsFailed() > 0 ? UiJobState.PARTIALLY_COMPLETED : UiJobState.COMPLETED;
+                  default -> res.getDocumentsSucceeded() > 0 ? UiJobState.PARTIALLY_COMPLETED : UiJobState.FAILED;
+              };
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiển thị sai:** Nếu giao diện chỉ kiểm tra `jobStatus == Succeeded` để hiện icon xanh thành công, người dùng sẽ mở zip thấy thiếu file mà không hiểu tại sao; trạng thái **`PartiallyCompleted`** là bắt buộc phải có trong hệ thống dịch tài liệu theo lô.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Xử lý định dạng Office, PDF và bảo toàn bố cục"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cách tiếp nhận file Office hoặc PDF và kiểm tra định dạng được hỗ trợ trước khi gửi đến Azure Translator ra sao?"
+        knowledge: "Xác thực đầu vào trước khi gọi dịch vụ (fail-fast validation): kiểm tra phần mở rộng và MIME/magic bytes so với danh sách định dạng tài liệu được Azure Translator hỗ trợ (`.docx`, `.xlsx`, `.pptx`, `.pdf`, `.html`, `.md`, `.txt`...), kiểm tra kích thước tệp, mã hóa mật khẩu/DRM và tính hợp lệ của cấu trúc tệp trước khi đưa lên Blob Storage để tránh tốn lượt gọi lỗi."
+        answer: |
+          **Trả lời trực diện:** Thực hiện **kiểm tra sớm (fail-fast validation)** ngay khi tiếp nhận tệp trước khi đẩy lên Blob Storage: xác minh định dạng bằng **magic bytes** (không chỉ nhìn đuôi tệp), đối chiếu với danh sách định dạng Azure Document Translation hỗ trợ (`.docx`, `.xlsx`, `.pptx`, `.pdf`, `.html`, `.md`, `.txt`...), kiểm tra giới hạn kích thước và phát hiện tệp đặt mật khẩu/mã hóa hoặc DRM.
+
+          **Checklist xác thực đầu vào 4 lớp:**
+          1. **Magic bytes & MIME thực tế:** Đọc header byte đầu bằng Apache Tika hoặc `FileMagic` của POI để phát hiện tệp `.doc` cũ (OLE2 — **không** hỗ trợ trực tiếp nếu không chuyển đổi sang `.docx`) hay tệp RTF giả đuôi `.docx`.
+          2. **Danh sách định dạng hỗ trợ:** Truy vấn danh sách động từ endpoint `GET /translator/document/formats?type=document` (hoặc cấu hình chuẩn từ danh sách chính thức).
+          3. **Kích thước & giới hạn gói:** Kiểm tra ngưỡng dung lượng tệp (ví dụ `<= 40 MB` cho chế độ đồng bộ hoặc ngưỡng hệ thống cho batch) và chống ZIP bomb.
+          4. **Phát hiện mã hóa/mật khẩu:** Kiểm tra PDF có bị encrypt (`PDDocument` password check) hoặc DOCX bọc `EncryptionInfo` để từ chối ngay tại bước upload.
+
+          **Ví dụ minh họa ngắn kiểm tra magic bytes trước khi upload Blob:**
+          ```java
+          FileMagic magic = FileMagic.valueOf(FileMagic.prepareToCheckMagic(inputStream));
+          if (magic == FileMagic.OLE2) {
+              throw new UnsupportedDocumentException("Định dạng .doc/.xls cũ hoặc file đặt mật khẩu chưa được hỗ trợ trực tiếp; hãy chuyển sang .docx.");
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đuôi tệp cũ:** Rất nhiều doanh nghiệp có kho `.doc` / `.xls` / `.ppt` (Office 97–2003); Azure Document Translation **yêu cầu định dạng OOXML** (`.docx`, `.xlsx`, `.pptx`), nên cần bước tiền xử lý chuyển đổi qua LibreOffice hoặc từ chối hướng dẫn người dùng lưu lại ở `.docx`.
+          - Kiểm tra trước khi gửi giúp tiết kiệm chi phí lưu trữ Blob và tránh job `Failed` hàng loạt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh yêu cầu giữ định dạng giữa văn bản thuần, Word, bảng tính và PDF khi đánh giá kết quả dịch như thế nào?"
+        knowledge: "Mức độ phức tạp bảo toàn định dạng theo từng loại tài liệu: văn bản thuần chỉ giữ ngắt dòng; Word (`.docx`) giữ tốt heading, style, bảng và danh sách nhưng dễ dãn số trang; Excel (`.xlsx`) nhạy cảm với độ rộng ô, tên sheet và công thức không bị phá vỡ; PDF là định dạng cố định vị trí tọa độ nên dễ gặp lỗi ngắt dòng, lệch cột hoặc mất font hơn định dạng XML mở như Office."
+        answer: |
+          **Trả lời trực diện:** Mức độ giữ nguyên định dạng tăng dần độ khó từ **Văn bản thuần** -> **Word (`.docx`)** -> **Excel (`.xlsx`)** -> **PDF**: các định dạng XML mở như Word/Excel giữ cấu trúc style và bảng tốt hơn hẳn, còn **PDF** dùng tọa độ cố định nên dễ bị lệch cột, tràn dòng hoặc đổi font khi độ dài câu dịch thay đổi.
+
+          **Bảng so sánh khả năng bảo toàn định dạng theo loại tệp:**
+
+          | Loại tệp | Điểm mạnh khi Azure Translator dịch | Rủi ro bố cục thường gặp |
+          | :--- | :--- | :--- |
+          | **Plain text (`.txt`)** | Không có bố cục phức tạp, giữ ngắt dòng/UTF-8 sạch | Không giữ style; chỉ cần chú ý ngắt dòng LF/CRLF |
+          | **Word (`.docx`)** | Giữ tốt Heading, bảng, danh sách, ảnh, header/footer | Bản dịch dài hơn làm dãn số trang, đẩy vùng chữ ký |
+          | **Excel (`.xlsx`)** | Giữ sheet, công thức, định dạng ô | Tên sheet giới hạn 31 ký tự; văn bản dài bị che khuất bởi độ rộng ô cố định |
+          | **PDF (`.pdf`)** | Tiện cho đầu vào cố định có text layer | Tọa độ tuyệt đối dễ bị tràn chữ đè cột, lỗi font tiếng Việt hoặc mất cấu trúc bảng phức tạp |
+
+          **Ví dụ minh họa đánh giá thực tế:**
+          - *Hợp đồng cần chỉnh sửa tiếp hoặc giữ bảng biểu hoàn hảo:* ưu tiên gửi nguồn **`.docx`** thay vì xuất từ Word ra **`.pdf`** rồi mới gửi dịch.
+          - *Bảng tính Excel có công thức `=VLOOKUP(...)`:* kiểm tra không dịch tên sheet/range tham chiếu bên trong công thức.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Khi có sẵn file Word gốc, tuyệt đối không chuyển sang PDF rồi mới đưa vào Azure Translator để dịch; dịch trên `.docx` giữ cấu trúc chuẩn xác hơn rồi hãy xuất PDF sau cùng.
+          - Với `.xlsx`, nếu tên sheet bị dịch dài vượt quá 31 ký tự hoặc trùng nhau, Excel có thể báo lỗi hoặc cắt ngắn tên sheet.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm chứng bố cục bảng, hình ảnh, tiêu đề và ngắt trang trong một file Office sau khi dịch bằng cách nào?"
+        knowledge: "Phương pháp kiểm thử cấu trúc và trực quan cho tệp Office hậu dịch: phân tích cấu trúc XML bên trong (qua thư viện như Apache POI) để xác minh số lượng bảng, hàng/cột, hình ảnh nhúng, heading style và mục lục không bị mất; kết hợp chuyển đổi sang PDF/ảnh xem trước để kiểm tra ngắt trang, căn lề và định dạng tổng thể."
+        answer: |
+          **Trả lời trực diện:** Để kiểm chứng bố cục một tệp Office hậu dịch một cách đáng tin cậy, cần kết hợp **kiểm tra cấu trúc DOM/XML tự động** (dùng Apache POI xác minh số lượng bảng, hàng/cột, hình ảnh nhúng, style tiêu đề không bị mất) với **kiểm tra trực quan sau dàn trang** (kết xuất sang PDF/PNG xem trước để phát hiện tràn trang hay lệch căn lề).
+
+          **Chiến lược kiểm chứng 2 tầng cho tệp `.docx`/`.pptx`:**
+          - **Tầng 1 — Kiểm chứng cấu trúc (Structural Assertions via Apache POI):**
+            - Mở cả tệp gốc (`srcDoc`) và tệp sau dịch (`dstDoc`) bằng `XWPFDocument`.
+            - Xác nhận bất biến cấu trúc: `dstDoc.getTables().size() == srcDoc.getTables().size()`, số hàng/cột từng bảng khớp nhau, `dstDoc.getAllPictures().size() == srcDoc.getAllPictures().size()`, các đoạn tiêu đề vẫn giữ `styleId` (`Heading1`, `Heading2`), không có XML bị lỗi schema.
+          - **Tầng 2 — Kiểm chứng hiển thị (Visual & Pagination Check):**
+            - Chuyển đổi tệp Office hậu dịch sang PDF bằng LibreOffice headless (`soffice --headless --convert-to pdf`) và dùng PDFBox kiểm tra số trang chênh lệch không vượt ngưỡng hoặc xuất ảnh PNG từng trang cho người kiểm duyệt so sánh side-by-side.
+
+          **Ví dụ đoạn test JUnit 5 đối chiếu bất biến cấu trúc DOCX trước và sau dịch:**
+          ```java
+          try (XWPFDocument src = new XWPFDocument(Files.newInputStream(sourcePath));
+               XWPFDocument dst = new XWPFDocument(Files.newInputStream(translatedPath))) {
+              assertEquals(src.getTables().size(), dst.getTables().size());
+              assertEquals(src.getAllPictures().size(), dst.getAllPictures().size());
+              assertEquals(src.getHeaderList().size(), dst.getHeaderList().size());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy so sánh XML thô:** Không so sánh `xmlText()` nguyên văn giữa file trước và sau dịch vì ngoài nội dung chữ thay đổi, trình xuất của Azure có thể chuẩn hóa lại một số thuộc tính `rsid` hoặc tách/gộp `<w:r>`.
+          - Với `.docx` có **Mục lục tự động (TOC)**, cần lưu ý số trang trong TOC cũ có thể chưa cập nhật cho tới khi mở lại trong Word hoặc chạy bước update fields.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý tài liệu PDF có văn bản trích xuất được khác với PDF chỉ chứa ảnh quét khi thiết kế quy trình dịch như thế nào?"
+        knowledge: "Phân biệt PDF kỹ thuật số (có text layer trích xuất được) với PDF dạng ảnh quét (scanned PDF): PDF thường cho phép dịch trực tiếp văn bản giữ cấu trúc, còn PDF scan hoặc trang chứa văn bản trong ảnh đòi hỏi năng lực OCR (hoặc bước tiền xử lý nhận dạng ký tự trước khi dịch); cần kiểm tra trước mật độ text layer trên PDF đầu vào để định tuyến quy trình xử lý phù hợp."
+        answer: |
+          **Trả lời trực diện:** Trước khi gửi PDF vào quy trình dịch, cần phân loại rõ **PDF kỹ thuật số (có lớp text trích xuất được)** với **PDF ảnh quét (scanned PDF)**: PDF có text layer gửi dịch trực tiếp được, còn PDF ảnh quét đòi hỏi bước **OCR (hoặc dùng Azure AI Document Intelligence / OCR hỗ trợ)** trích xuất text kèm tọa độ trước khi chuyển sang dịch và dựng lại tài liệu.
+
+          **So sánh luồng xử lý hai loại PDF:**
+
+          | Tiêu chí | Digital PDF (có text layer) | Scanned PDF (ảnh quét) |
+          | :--- | :--- | :--- |
+          | **Cách phát hiện trước khi gửi** | Dùng PDFBox (`PDFTextStripper`) đếm mật độ ký tự/trang > ngưỡng | Số ký tự trích xuất ≈ 0 trên mỗi trang dù có ảnh nhúng lớn |
+          | **Luồng xử lý** | Gửi trực tiếp qua Azure Document Translation | Tiền xử lý bằng OCR (như Azure Document Intelligence Read/Layout) hoặc bật khả năng nhận diện phù hợp |
+          | **Chất lượng & bố cục sau dịch** | Giữ được font vector và cấu trúc văn bản tốt hơn | Phụ thuộc độ nét bản quét (DPI ≥ 300), dễ sai sót chữ viết tay, dấu tiếng Việt hoặc bảng mờ |
+
+          **Ví dụ đoạn code Java phát hiện PDF scan bằng Apache PDFBox trước khi định tuyến:**
+          ```java
+          try (PDDocument pdf = Loader.loadPDF(pdfFile)) {
+              String extracted = new PDFTextStripper().getText(pdf).trim();
+              boolean likelyScanned = pdf.getNumberOfPages() > 0 && extracted.length() < pdf.getNumberOfPages() * 20;
+              return likelyScanned ? PdfRoute.OCR_PIPELINE : PdfRoute.DIRECT_DOCUMENT_TRANSLATION;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tài liệu PDF lai (Hybrid PDF):** Nhiều hợp đồng PDF có 9 trang đánh máy nhưng **trang cuối hoặc phụ lục bảng giá là ảnh chụp dán vào**! Nếu chỉ kiểm tra tổng ký tự cả file sẽ bỏ sót trang scan đó — cần kiểm tra mật độ text **trên từng trang** một.
+          - Với PDF scan tiếng Việt chất lượng thấp (mờ, nghiêng, dấu đóng chồng lên chữ), cần cảnh báo người dùng kiểm duyệt thủ công vì lỗi OCR sẽ khuếch đại thành lỗi dịch sai.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá mức độ giữ được font tiếng Việt và độ rộng đoạn văn sau dịch để phát hiện phần nội dung tràn trang như thế nào?"
+        knowledge: "Rủi ro hiển thị đặc thù khi dịch sang/từ tiếng Việt: nếu tài liệu gốc dùng font không đầy đủ bộ ký tự tiếng Việt (glyph dấu thanh) sẽ bị fallback font làm đổi kích thước chữ, cộng thêm độ dài chuỗi tiếng Việt/Anh chênh lệch gây tràn khung văn bản hoặc đẩy sang trang mới; cần kiểm tra font nhúng, độ giãn dòng và so sánh số trang/vùng tràn sau khi render."
+        answer: |
+          **Trả lời trực diện:** Khi dịch từ tiếng Anh/Nhật sang **tiếng Việt** (hoặc ngược lại), rủi ro lớn nhất về hiển thị là **font gốc không có đủ glyph dấu tiếng Việt** gây fallback font lởm chởm và **giãn độ dài văn bản** đẩy nội dung tràn trang. Cần kiểm tra bộ font trong tệp kết quả, thay/nhúng font hỗ trợ Unicode tiếng Việt đầy đủ (như Noto Sans, Times New Roman, Arial) và so sánh số trang sau khi kết xuất PDF.
+
+          **Hai cơ chế kiểm tra và khắc phục:**
+          - **Kiểm tra khả năng hiển thị dấu tiếng Việt (Font Glyph Check):**
+            - Tài liệu gốc tiếng Anh/Nhật hay dùng font không đủ bảng mã tiếng Việt (`MS Mincho`, `Meiryo`, hoặc font trang trí Latin chỉ có ASCII). Sau khi dịch sang tiếng Việt, các chữ như `ă, ơ, ư, đ, ệ` bị rơi về font fallback khác cỡ làm lệch chiều cao dòng.
+            - Khắc phục: kiểm tra danh sách `fontFamily` trong `.docx`/`.pptx` sau dịch và chuẩn hóa về font đa ngôn ngữ hỗ trợ đầy đủ Unicode tiếng Việt (hoặc cài đặt font fallback chuẩn trên môi trường render).
+          - **Phát hiện tràn trang (Overflow / Pagination Drift):**
+            - Đo tỷ lệ số trang `translatedPages / sourcePages` bằng PDFBox sau khi render; nếu tăng đột biến (ví dụ hợp đồng 2 trang nhảy thành 3 trang chỉ dư 2 dòng chữ ký), cảnh báo để điều chỉnh cỡ chữ, khoảng cách dòng hoặc độ rộng lề.
+
+          **Ví dụ kiểm tra tỷ lệ giãn trang sau khi render PDF:**
+          ```java
+          int srcPages = countPdfPages(renderedSourcePdf);
+          int dstPages = countPdfPages(renderedTranslatedPdf);
+          if (dstPages > srcPages) {
+              log.warn("Phát hiện đẩy trang sau dịch: gốc={} trang -> dịch={} trang (kiểm tra font/giãn văn bản)", srcPages, dstPages);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy độ dài Anh ↔ Việt:** Bản dịch tiếng Việt thường **dài hơn tiếng Anh ~15–30%** về số ký tự/từ; đặc biệt các ô bảng hẹp hoặc nhãn nút trên PPTX rất dễ xuống thêm dòng.
+          - Trên server Linux xuất PDF xem trước bản dịch, nếu thiếu font `Calibri`/`Times New Roman`, bản xem trước cũng bị phóng đại tràn trang giả — phải cài đủ gói font chuẩn trên Linux.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý tài liệu có ký hiệu, biểu đồ hoặc chú thích không cần dịch bằng cách xác định vùng nội dung phù hợp ra sao?"
+        knowledge: "Chiến lược cô lập vùng bất biến trong tài liệu cấu trúc: tận dụng glossary để giữ nguyên mã ký hiệu/thuật ngữ, đánh dấu hoặc tách riêng vùng không dịch ở nguồn (như cấu trúc HTML với `class=\"notranslate\"`, bỏ qua sheet/cột ẩn hoặc dữ liệu biểu đồ cố định), hoặc trích xuất chọn lọc các đoạn cần dịch rồi ghép lại vào mẫu tài liệu gốc nếu yêu cầu kiểm soát tuyệt đối."
+        answer: |
+          **Trả lời trực diện:** Để giữ nguyên các vùng không cần dịch như ký hiệu kỹ thuật, nhãn biểu đồ hay chú thích mã trong tài liệu có cấu trúc, kết hợp ba kỹ thuật theo mức độ kiểm soát: dùng **Glossary giữ nguyên** cho từ/cụm cố định, đánh dấu **`class="notranslate"`** khi chuyển qua luồng HTML, hoặc **trích xuất chọn lọc** chỉ gửi các nút văn bản cần dịch rồi ghép lại vào khung gốc.
+
+          **Lựa chọn kỹ thuật theo loại nội dung:**
+          - **Thuật ngữ / Ký hiệu / Tên riêng rời rạc:** Đưa vào tệp Glossary với cột nguồn = cột đích (ví dụ `ISO/IEC 27001\tISO/IEC 27001`).
+          - **Nội dung cấu trúc HTML / Tài liệu trích xuất sang HTML:** Bọc thẻ `<span class="notranslate">...</span>` (hoặc thuộc tính `translate="no"`) quanh khối công thức, đoạn code mẫu, hoặc chú thích kỹ thuật.
+          - **Tài liệu Office phức tạp có sheet ẩn, cột mã hoặc biểu đồ cố định:**
+            - Nếu dùng Document Translation trực tiếp: ẩn hoặc tách riêng các thành phần không được phép chạm tới nếu cần bảo toàn tuyệt đối.
+            - Nếu cần kiểm soát từng ô/vùng chi tiết: dùng Apache POI trích xuất riêng nội dung các ô/đoạn cần dịch, gửi Text Translation (kèm `notranslate`), rồi ghi ngược lại đúng ô đích để không đụng vào biểu đồ hay sheet công thức.
+
+          **Ví dụ minh họa bảo vệ chú thích/ký hiệu bằng `translate="no"` trên HTML hoặc trích xuất chọn lọc:**
+          ```html
+          <p>Áp dụng tiêu chuẩn <span class="notranslate">ISO-9001:2015</span> cho quy trình
+          <code translate="no">SYNC_BATCH_V2</code>.</p>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với biểu đồ trong DOCX/XLSX:** Azure Document Translation dịch cả nhãn/tiêu đề trong biểu đồ nhúng; nếu yêu cầu nghiệp vụ cấm dịch tên trục/mã ký hiệu trên biểu đồ, phải đưa các mã đó vào glossary giữ nguyên hoặc kiểm tra lại biểu đồ hậu dịch.
+          - **Bẫy sheet ẩn trong Excel:** Azure Document Translation mặc định có thể dịch cả sheet ẩn; nếu sheet ẩn chứa cấu hình/lookup key, công thức `VLOOKUP` đối chiếu theo chuỗi cứng sẽ gãy nếu không cô lập trước.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra tình huống bản dịch dài hơn nhiều so với văn bản gốc khiến phần tử trong bảng hoặc slide bị chồng lấn như thế nào?"
+        knowledge: "Kiểm tra hiện tượng nở văn bản (text expansion) trong vùng có kích thước cố định như ô bảng, text box trên PowerPoint (`.pptx`) hay cột báo cáo: đo tỷ lệ độ dài chuỗi dịch so với gốc theo từng phần tử, kiểm tra thuộc tính tự co chữ/mở rộng khung và render xem trước từng slide/trang để phát hiện chữ bị cắt xén hoặc đè lên hình khác."
+        answer: |
+          **Trả lời trực diện:** Hiện tượng **nở văn bản (text expansion)** (nhất là khi dịch từ tiếng Anh/Trung/Nhật sang tiếng Việt hoặc tiếng Đức) dễ làm chữ vượt khỏi khung kích thước cố định của ô bảng Excel/Word hoặc text box PowerPoint (`.pptx`) gây cắt chữ hoặc đè lên hình khác. Cần kiểm tra tỷ lệ giãn độ dài theo từng phần tử, bật cơ chế tự co chữ (`shrink-to-fit`) trên mẫu và render xem trước từng slide/trang.
+
+          **Các biện pháp phòng ngừa và phát hiện tràn khung:**
+          - **Phát hiện tự động ở tầng dữ liệu (Pre-render Ratio Check):** Khi xử lý định dạng XML (`.pptx`, `.xlsx`, `.docx`), so sánh độ dài chuỗi gốc và chuỗi dịch ở từng shape/cell; gắn cờ cảnh báo nếu `translatedLen / sourceLen > 1.35` trong một khung có kích thước cố định nhỏ.
+          - **Thiết kế mẫu thân thiện đa ngôn ngữ (Internationalization-ready Templates):**
+            - Trên **PowerPoint (`.pptx`)**: bật *Shrink text on overflow* (`<a:normAutofit/>`) cho các text box có không gian hẹp và chừa khoảng trống đệm ~25–30%.
+            - Trên **Word/Excel**: tránh dùng Text Box nổi chiều cao cố định (`EXACT`); ưu tiên ô bảng tự giãn chiều cao (`AT_LEAST` / `wrapText=true`).
+          - **Kiểm chứng trực quan:** Render các slide/trang bị gắn cờ sang ảnh PNG (LibreOffice -> PDF -> PNG) để kiểm tra chồng lấn trước khi phát hành.
+
+          **Ví dụ kiểm tra cảnh báo nở văn bản trên các shape của slide PPTX:**
+          ```java
+          double expansionRatio = (double) translatedText.length() / Math.max(1, originalText.length());
+          if (expansionRatio > 1.35 && originalText.length() > 15) {
+              warnings.add("Nguy cơ tràn text box tại Slide #" + slideNum + " (tỷ lệ giãn=" + String.format("%.2f", expansionRatio) + ")");
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy PowerPoint & PDF:** Khác với Word vốn tự đẩy trang xuống dưới khi câu dài ra, **PowerPoint và PDF có khung tọa độ cố định** nên text dài ra sẽ lập tức tràn ra ngoài viền hoặc đè lên hình ảnh bên cạnh!
+          - Nếu dịch sang tiếng Nhật/Trung (ngắn hơn tiếng Anh) thường không tràn, nhưng dịch từ Nhật/Trung sang tiếng Việt/Anh độ dài có thể tăng gấp 1.5–2 lần.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn bảo toàn tên riêng, số tiền, mã sản phẩm và định dạng ngày tháng khi chuyển ngữ tài liệu nghiệp vụ ra sao?"
+        knowledge: "Kết hợp nhiều lớp bảo toàn dữ liệu định lượng và định danh nghiệp vụ: đưa tên riêng và mã sản phẩm vào glossary giữ nguyên (hoặc thẻ `notranslate` khi xử lý dạng HTML), nhận diện các mẫu số tiền/đơn vị tiền tệ/ngày tháng (ISO so với `dd/MM/yyyy` hay `MM/dd/yyyy`), và chạy kiểm tra hậu dịch so khớp toàn bộ con số và mã định danh với tài liệu gốc."
+        answer: |
+          **Trả lời trực diện:** Để bảo toàn tên riêng, số tiền, mã sản phẩm và tránh đảo lộn định dạng ngày tháng (`dd/MM/yyyy` vs `MM/dd/yyyy`) khi chuyển ngữ tài liệu nghiệp vụ, cần kết hợp **bảo vệ tiền dịch** (`notranslate` / glossary tên riêng & mã sản phẩm) với **bộ kiểm tra đối soát hậu dịch** so khớp toàn bộ con số định lượng và định dạng ngày giữa bản gốc và bản dịch.
+
+          **Chiến lược bảo toàn 3 nhóm dữ liệu nhạy cảm:**
+          - **Tên riêng & Mã sản phẩm:** Đưa danh sách mã sản phẩm/tên công ty vào Glossary (nguồn = đích) hoặc bọc `<span class="notranslate">` nếu dùng luồng HTML; tránh để mô hình NMT tự phiên âm hoặc dịch nghĩa tên riêng (ví dụ `"Apple"` thành `"Quả táo"`, `"Golden Gate"` thành `"Cổng Vàng"`).
+          - **Số tiền & Dấu phân cách thập phân/hàng nghìn:** Lưu ý tiếng Anh dùng `1,250.50` còn tiếng Việt dùng `1.250,50` — thống nhất quy ước hiển thị ngay từ đầu (hoặc giữ nguyên con số kèm đơn vị rõ ràng như `1,250.50 USD`) và viết regex trích xuất mọi chuỗi số từ bản gốc đối chiếu với bản dịch để đảm bảo không rơi mất chữ số hay biến `100` thành `10`.
+          - **Ngày tháng:** Khuyến nghị chuẩn hóa ngày trên tài liệu đa quốc gia theo dạng rõ tháng bằng chữ hoặc ISO (`2026-11-29`, `29 Nov 2026`) để tránh hiểu nhầm giữa `04/05/2026` (4 tháng 5 ở VN vs 5 tháng 4 ở Mỹ).
+
+          **Ví dụ kiểm tra đối soát toàn bộ số liệu định lượng giữa gốc và dịch:**
+          ```java
+          List<String> extractDigits(String text) {
+              return Pattern.compile("\\d+(?:[.,]\\d+)*").matcher(text).results().map(MatchResult::group).toList();
+          }
+          // Kiểm tra tập các con số cốt lõi (không bị rớt hoặc biến đổi chữ số qua bước dịch)
+          assertEquals(extractNormalizedNumbers(sourceText), extractNormalizedNumbers(translatedText));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Các con số có thể bị NMT đổi vị trí hoặc chuyển đổi dấu `,` ↔ `.` tùy ngôn ngữ đích; do đó bộ kiểm tra hậu dịch nên chuẩn hóa về giá trị số học (hoặc dùng `notranslate` cho các số liệu hợp đồng không được phép tự đổi định dạng).
+          - Đặc biệt cẩn trọng với **từ phủ định** đi kèm số liệu (như `"không vượt quá 500"` bị dịch nhầm thành `"vượt quá 500"`) — với tài liệu pháp lý cần quy trình duyệt người thật.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm soát và đánh giá chất lượng bản dịch"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế quy trình duyệt trước khi xuất bản dịch có nội dung pháp lý hoặc chuyên môn cần độ chính xác cao như thế nào?"
+        knowledge: "Mô hình Human-in-the-Loop (HITL) cho tài liệu rủi ro cao: dịch tự động bằng Azure Translator kèm glossary chuẩn đóng vai trò bản nháp ban đầu, chuyển sang trạng thái chờ duyệt (`PendingReview`) cùng bản gốc đối chiếu song song (side-by-side) để biên dịch viên chuyên môn hiệu đính và phê duyệt trước khi công bố chính thức."
+        answer: |
+          **Trả lời trực diện:** Với tài liệu pháp lý, y tế hoặc tài chính có độ rủi ro cao, không xuất bản tự động bản dịch máy trực tiếp; áp dụng quy trình **Human-in-the-Loop (HITL)** trong đó Azure Translator (kèm glossary chuẩn) tạo **bản nháp đầu tiên**, đưa vào trạng thái `PendingReview` hiển thị **song song (side-by-side)** cho biên dịch viên chuyên môn hiệu đính và phê duyệt trước khi công bố.
+
+          **Luồng quy trình duyệt 4 bước:**
+          1. **Dịch nháp có kiểm soát:** Chạy Azure Translator kết hợp glossary chuyên ngành và đánh dấu tự động các vùng có độ tin cậy thấp hoặc nghi ngờ tràn khung/sai số liệu.
+          2. **Giao diện hiệu đính song song (Side-by-side Post-editing):** Hiển thị đoạn gốc và đoạn dịch đối chiếu từng phần (kèm highlight các thuật ngữ từ glossary và số tiền/ngày tháng đã đối soát).
+          3. **Phê duyệt & Lưu vết kiểm toán (Audit Trail):** Chuyển trạng thái sang `Approved`, lưu danh tính người duyệt, thời điểm phê duyệt và bản diff các chỗ biên dịch viên đã chỉnh sửa.
+          4. **Phát hành & Tái sử dụng:** Xuất bản tài liệu chính thức, đồng thời đưa các cặp thuật ngữ đã sửa (sau khi ẩn danh PII) vào đề xuất cập nhật glossary định kỳ.
+
+          **Ví dụ chuyển đổi trạng thái tài liệu pháp lý trong ứng dụng:**
+          ```java
+          public enum LegalTranslationState {
+              DRAFT_TRANSLATING, PENDING_HUMAN_REVIEW, REVISION_REQUESTED, APPROVED_FOR_RELEASE
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy trách nhiệm pháp lý:** Bản dịch máy thuần túy không có giá trị pháp lý thay thế bản dịch công chứng/chuyên môn đã phê duyệt; quy trình HITL giúp giảm 60–80% thời gian dịch thô cho biên dịch viên mà vẫn giữ chốt kiểm soát chất lượng cuối cùng ở con người.
+          - Cần giữ lại **bản gốc bất biến** gắn kèm với bản dịch đã duyệt để phục vụ đối chiếu khi có tranh chấp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá bản dịch theo độ chính xác ngữ nghĩa, tính trôi chảy và mức độ nhất quán thuật ngữ bằng những bộ dữ liệu tham chiếu nào?"
+        knowledge: "Khung đánh giá chất lượng bản dịch kết hợp định lượng và định tính: chuẩn bị bộ dữ liệu vàng (golden dataset) theo từng lĩnh vực gồm văn bản gốc và bản dịch chuẩn do chuyên gia duyệt, sử dụng chỉ số tự động (như BLEU, chrF hoặc tỷ lệ tuân thủ glossary) kết hợp chấm điểm chuyên gia (MQM/LQA) về độ chính xác ngữ nghĩa, văn phong tự nhiên và tính nhất quán thuật ngữ."
+        answer: |
+          **Trả lời trực diện:** Để đánh giá toàn diện chất lượng bản dịch (độ chính xác ngữ nghĩa, tính trôi chảy và nhất quán thuật ngữ), cần xây dựng **bộ dữ liệu vàng (golden dataset)** đại diện cho từng miền nghiệp vụ, kết hợp **chỉ số tự động** (`BLEU`, `chrF`, tỷ lệ tuân thủ glossary) cho kiểm tra nhanh với **đánh giá chuyên gia theo khung chuẩn (MQM / LQA)** cho chiều sâu ngữ nghĩa.
+
+          **Bộ tiêu chí và dữ liệu đánh giá kết hợp:**
+
+          | Phương pháp | Đầu vào tham chiếu | Đo lường cái gì | Vai trò |
+          | :--- | :--- | :--- | :--- |
+          | **Chỉ số tự động (`BLEU` / `chrF` / `COMET`)** | Golden dataset (cặp câu gốc – bản dịch chuẩn của chuyên gia) | Độ tương đồng n-gram / ngữ nghĩa với bản chuẩn | So sánh nhanh xu hướng giữa các phiên bản |
+          | **Glossary Compliance Rate** | Danh sách cặp thuật ngữ chuẩn + văn bản sau dịch | % thuật ngữ nguồn xuất hiện đúng từ quy ước ở đích | Đo tính nhất quán thuật ngữ tự động 100% |
+          | **Chấm điểm chuyên gia (MQM – Multidimensional Quality Metrics)** | Mẫu tài liệu thật rút ngẫu nhiên theo tuần/miền | Phân loại lỗi chính xác (Accuracy), trôi chảy (Fluency), văn phong, thuật ngữ theo trọng số | Đánh giá sát thực tế trải nghiệm người đọc |
+
+          **Ví dụ tính tự động Glossary Compliance Rate trên tập kiểm thử:**
+          ```java
+          long matched = termPairs.stream()
+              .filter(pair -> sourceText.contains(pair.src()) && translatedText.contains(pair.expectedDst()))
+              .count();
+          double complianceRate = (double) matched / totalExpectedTermsInSource;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chỉ số BLEU:** Điểm `BLEU` cao không đồng nghĩa bản dịch hoàn hảo, và `BLEU` thấp đôi khi chỉ do câu dịch dùng từ đồng nghĩa tự nhiên khác với câu mẫu tham chiếu. Đặc biệt với tiếng Việt/tiếng Nhật, **`chrF` (character n-gram F-score)** hoặc đánh giá theo ngữ nghĩa (**COMET**) phản ánh sát hơn `BLEU` thuần theo từ.
+          - Bộ dữ liệu vàng phải được **bảo trì theo miền** (hợp đồng pháp lý khác với hướng dẫn sử dụng kỹ thuật hay mô tả sản phẩm e-commerce).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt lỗi thuật ngữ, lỗi bỏ sót nội dung và lỗi bố cục để ưu tiên khắc phục theo rủi ro sử dụng như thế nào?"
+        knowledge: "Phân loại mức độ nghiêm trọng của lỗi hậu dịch theo tác động nghiệp vụ: lỗi bỏ sót nội dung hoặc đảo ngược nghĩa/con số là nghiêm trọng nhất vì làm sai lệch thông tin; lỗi sai thuật ngữ chuyên ngành ảnh hưởng tính chính xác và uy tín ở mức trung bình-cao; lỗi bố cục/tràn dòng chủ yếu ảnh hưởng trải nghiệm đọc trừ khi che mất nội dung quan trọng."
+        answer: |
+          **Trả lời trực diện:** Phân loại lỗi hậu dịch theo **mức độ tác động rủi ro lên quyết định của người dùng**: nghiêm trọng nhất (**Critical**) là **bỏ sót nội dung hoặc sai lệch con số/nghĩa phủ định**; mức cao (**Major**) là **sai thuật ngữ chuyên ngành** làm hiểu nhầm nghiệp vụ; mức thấp hơn (**Minor**) là **lỗi bố cục/tràn dòng** chưa che mất thông tin.
+
+          **Ma trận phân loại & ưu tiên khắc phục:**
+
+          | Mức độ | Loại lỗi | Ví dụ hậu quả | Hướng xử lý ưu tiên |
+          | :--- | :--- | :--- | :--- |
+          | **Critical (P0)** | Bỏ sót đoạn, dịch ngược nghĩa (`must` ↔ `must not`), sai số tiền/ngày | Sai điều khoản hợp đồng, thiệt hại tài chính/pháp lý | **Chặn phát hành ngay**; thêm automated check (số lượng đoạn, đối soát số liệu) + HITL review |
+          | **Major (P1)** | Sai thuật ngữ chuyên ngành, sai đại từ làm mơ hồ nghĩa | Khách hàng hiểu nhầm tính năng/quy trình nghiệp vụ | Bổ sung vào **Glossary** và nâng cấp quy tắc chia ngữ cảnh |
+          | **Minor (P2)** | Lỗi tràn dòng, rớt 1 dòng sang trang mới, sai nhẹ dấu câu | Giảm tính thẩm mỹ khi đọc (nhưng không mất chữ) | Chỉnh template (margin, auto-fit) hoặc hậu xử lý trình bày |
+
+          *(Ngoại lệ: nếu lỗi bố cục làm chữ bị cắt cụt mất số liệu hoặc ảnh đè che mất phần chữ ký, lỗi bố cục đó được nâng lên mức **Critical**!)*
+
+          **Ví dụ kiểm tra tự động lỗi Critical bỏ sót đoạn trong tài liệu:**
+          ```java
+          if (translatedSegments.size() != sourceSegments.size()
+              || translatedSegments.stream().anyMatch(String::isBlank)) {
+              throw new CriticalTranslationException("Phát hiện bỏ sót đoạn sau khi dịch!");
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều người xếp lỗi giao diện/bố cục lên đầu vì dễ nhìn thấy bằng mắt, nhưng trong dịch thuật chuyên nghiệp, **lỗi ngữ nghĩa âm thầm** (dịch mượt mà nhưng sai nghĩa phủ định hoặc thiếu 1 câu điều khoản) nguy hiểm hơn nhiều vì người đọc bình thường không phát hiện ra.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng kiểm thử hồi quy với cùng bộ văn bản và tài liệu để phát hiện thay đổi bất ngờ về chất lượng sau khi cập nhật dịch vụ ra sao?"
+        knowledge: "Thiết lập kiểm thử hồi quy định kỳ (translation regression suite): duy trì bộ câu và tài liệu đại diện (gồm case có glossary, placeholder, bảng biểu, PDF/Office phức tạp) chạy định kỳ hoặc trước khi đổi cấu hình/glossary/phiên bản API, đối chiếu kết quả mới với bản tham chiếu lịch sử để phát hiện sụt giảm tỷ lệ tuân thủ thuật ngữ, hỏng cấu trúc hay rò rỉ ký tự."
+        answer: |
+          **Trả lời trực diện:** Xây dựng một **bộ kiểm thử hồi quy dịch thuật (Translation Regression Suite)** chạy định kỳ hoặc trước mỗi lần thay đổi glossary, cấu hình batch hay nâng cấp API version: chạy dịch lại tập mẫu đại diện cố định (câu có placeholder, glossary, bảng biểu, Office/PDF phức tạp) và so sánh tự động các **bất biến cấu trúc & thuật ngữ** với bản chuẩn lịch sử.
+
+          **Thiết kế Regression Suite gồm 4 nhóm test case chuẩn:**
+          1. **Bất biến Token & Placeholder:** `{0}`, `{{name}}`, URL, mã SKU không được biến đổi.
+          2. **Tuân thủ Glossary:** 100% thuật ngữ trong bộ kiểm thử phải xuất hiện đúng bản dịch quy ước ở cả thân bài, bảng, header.
+          3. **Toàn vẹn cấu trúc Office/PDF:** Số bảng, số hàng/cột, số ảnh, số trang không lệch bất thường.
+          4. **Đo lường độ ổn định ngữ nghĩa:** So sánh điểm `chrF`/similarity của bản dịch mới trên tập golden dataset; cảnh báo nếu độ lệch vượt ngưỡng cho phép.
+
+          **Ví dụ cấu trúc chạy regression test trước khi phát hành thay đổi glossary:**
+          ```java
+          @Tag("regression-translation")
+          @Test
+          void shouldMaintainGlossaryAndPlaceholderInvariantsAcrossGoldenSamples() {
+              for (GoldenSample sample : goldenDataset) {
+                  String actual = translationService.translate(sample.source(), sample.srcLang(), sample.dstLang(), activeGlossary);
+                  assertAllPlaceholdersIntact(sample.source(), actual);
+                  assertGlossaryTermsApplied(actual, sample.expectedTerms());
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy test quá cứng nhắc (Brittle Assertion):** Mô hình NMT cloud có thể được Microsoft cập nhật âm thầm làm thay đổi cách diễn đạt đồng nghĩa (ví dụ `"vui lòng"` ↔ `"xin vui lòng"`). Do đó **không assert `assertEquals(exactHistoricalSentence, actual)`** cho toàn bộ câu văn tự nhiên, mà chỉ assert **bất biến cấu trúc, placeholder, thuật ngữ glossary và ngưỡng điểm tương đồng**!
+          - Nên tách regression suite gọi Azure thật thành pipeline chạy đêm hoặc thủ công có kiểm soát ngân sách (dùng `@Tag`), không chạy bừa bãi trên mọi commit nhỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thu thập phản hồi chỉnh sửa của biên dịch viên mà không đưa dữ liệu nhạy cảm vào log hoặc công cụ phân tích như thế nào?"
+        knowledge: "Nguyên tắc bảo vệ quyền riêng tư trong vòng lặp phản hồi (privacy-preserving feedback loop): tách dữ liệu chỉnh sửa (post-editing) khỏi hệ thống log ứng dụng thông thường, ẩn danh hoặc loại bỏ PII (tên, số tài khoản, hợp đồng) trước khi tổng hợp phân tích, chỉ lưu cặp cụm từ phục vụ cập nhật glossary vào kho được mã hóa và kiểm soát truy cập theo chính sách lưu giữ."
+        answer: |
+          **Trả lời trực diện:** Để thu thập phản hồi chỉnh sửa của biên dịch viên nhằm cải thiện glossary mà không làm rò rỉ dữ liệu nhạy cảm, cần **tách biệt luồng phản hồi khỏi application logs thông thường**, áp dụng **ẩn danh/loại bỏ PII** trước khi lưu phân tích, và chỉ lưu **cặp thuật ngữ ngắn** (không lưu nguyên văn hợp đồng nhạy cảm) vào kho dữ liệu được mã hóa có kiểm soát truy cập và chính sách xóa định kỳ.
+
+          **Quy trình Privacy-Preserving Feedback Loop 4 bước:**
+          1. **Không ghi nguyên văn vào log:** Tắt log body request/response ở tầng HTTP/SLF4J; log vận hành chỉ lưu `jobId`, `charCount`, `latencyMs`, `status`.
+          2. **Trích xuất cặp chỉnh sửa có lọc PII:** Khi biên dịch viên sửa bản dịch, dùng bộ lọc PII (regex + NER nhận diện tên người, CCCD, email, số tài khoản, số hợp đồng) để che/loại bỏ dữ liệu định danh trước khi đưa vào hàng đợi phân tích.
+          3. **Tổng hợp ở mức thuật ngữ (Term-level Aggregation):** Thay vì lưu cả đoạn văn hợp đồng nhạy cảm, chỉ trích xuất cặp cụm từ chuyên ngành sai-đúng phổ biến để đề xuất cập nhật vào Glossary.
+          4. **Mã hóa & Retention Policy:** Kho lưu feedback được mã hóa at-rest, giới hạn quyền truy cập cho nhóm quản trị glossary và tự động xóa bản ghi thô sau 30–90 ngày.
+
+          **Ví dụ minh họa lọc PII trước khi ghi nhận đề xuất cải thiện thuật ngữ:**
+          ```java
+          String sanitizedOriginal = piiMasker.maskEmailsPhonesIds(segmentOriginal);
+          String sanitizedEdited = piiMasker.maskEmailsPhonesIds(humanEditedText);
+          // Chỉ đẩy cặp thuật ngữ đã làm sạch vào kho review glossary, KHÔNG ghi vào logger.info(...)!
+          glossaryFeedbackRepository.saveSuggestion(tenantId, sanitizedOriginal, sanitizedEdited);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy log ẩn trong exception:** Khi `WebClient`/`HttpClient` ném lỗi timeout hoặc `400 Bad Request`, thông điệp exception mặc định đôi khi in cả JSON body hoặc URL chứa SAS token! Phải cấu hình sanitizer cho exception/log để không lộ PII lẫn credential.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Xử lý lỗi, giới hạn tốc độ và kiểm soát chi phí"
+    questions:
+      - index: 0
+        question: "Bạn phân loại các mã lỗi xác thực, thiếu quyền, sai định dạng, quá giới hạn và lỗi dịch vụ để trả thông báo hữu ích cho người dùng ra sao?"
+        knowledge: "Ma trận ánh xạ mã lỗi HTTP và mã lỗi chi tiết của Azure Translator sang thông điệp nghiệp vụ: `401`/`403` tách riêng lỗi cấu hình hệ thống (key/token/RBAC/hết hạn mức gói miễn phí) để cảnh báo vận hành thay vì lộ chi tiết bảo mật; `400`/`413`/`415` báo rõ tệp hỏng, sai định dạng hay vượt kích thước cho người dùng; `429`/`5xx` báo tạm bận và kích hoạt thử lại."
+        answer: |
+          **Trả lời trực diện:** Xây dựng một **bảng ánh xạ lỗi chuẩn hóa** tách bạch rõ lỗi hệ thống nội bộ (`401`/`403` cấu hình xác thực, hết hạn mức gói) với lỗi dữ liệu người dùng (`400`/`413`/`415`) và lỗi tạm thời (`429`/`5xx`), đảm bảo người dùng nhận thông điệp rõ ràng có thể hành động mà **không lộ chi tiết nhạy cảm** (API key, SAS URL, stack trace Azure).
+
+          **Ma trận phân loại mã lỗi & phản hồi chuẩn:**
+
+          | HTTP Status / Mã lỗi Azure | Nguyên nhân gốc | Hành động hệ thống & Thông điệp trả người dùng |
+          | :--- | :--- | :--- |
+          | `401` / `403` (`403001` hết quota F0, sai RBAC/SAS) | Sai Key/Region, thiếu RBAC `Cognitive Services User`, hoặc hết quota gói | Log CRITICAL + alert vận hành; trả người dùng `503 Service Unavailable` ("Hệ thống dịch tạm gián đoạn") |
+          | `400` / `413` / `415` (`InvalidDocument`, `TextTooLong`, `UnsupportedFileFormat`) | File hỏng, file đặt mật khẩu, sai định dạng, vượt ngưỡng ký tự | **Không retry**; trả `400 Bad Request` kèm hướng dẫn cụ thể ("Định dạng không hỗ trợ hoặc file có mật khẩu") |
+          | `429` (`TooManyRequests`) | Vượt giới hạn ký tự/phút hoặc concurrent requests | Kích hoạt retry theo `Retry-After` / backoff; nếu quá ngưỡng đẩy queue / trả `429` |
+          | `500` / `502` / `503` / `504` | Lỗi tạm thời phía Azure hoặc timeout mạng | Retry giới hạn với Exponential Backoff + Jitter; sau retry hết vẫn lỗi thì đưa vào DLQ |
+
+          **Ví dụ minh họa ngắn hàm ánh xạ lỗi trong Adapter:**
+          ```java
+          return switch (httpStatus) {
+              case 401, 403 -> new TranslationSystemException("AUTH_OR_QUOTA_ERROR", "Dịch vụ tạm thời không khả dụng.");
+              case 400, 413, 415 -> new InvalidTranslationInputException(mapAzureCodeToUserHint(azureErrorCode));
+              case 429, 500, 502, 503, 504 -> new TransientTranslationException(httpStatus, retryAfterHeader);
+              default -> new TranslationSystemException("UNKNOWN_ERROR", "Lỗi không xác định khi dịch.");
+          };
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Ở Azure Translator, lỗi **`403001` (Free tier / out of quota)** trả mã HTTP `403` giống lỗi phân quyền RBAC; do đó bắt buộc phải đọc cả trường `error.code` bên trong JSON phản hồi để phân biệt hết tiền/quota với thiếu quyền!
+          - Tuyệt đối không chuyển tiếp nguyên văn thông điệp lỗi chứa URL SAS của Blob Storage về trình duyệt người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn timeout và chính sách retry ở Java client khi gặp giới hạn tốc độ hoặc lỗi tạm thời từ Azure Translator như thế nào?"
+        knowledge: "Thiết lập khả năng phục hồi (resilience) ở tầng HTTP/SDK client: tách biệt connect timeout và read/response timeout (dài hơn cho synchronous document translation), áp dụng retry có giới hạn số lần kèm exponential backoff và jitter cho lỗi mạng/`429`/`500`/`503`, đồng thời ưu tiên tuân thủ giá trị header `Retry-After` khi bị throttling."
+        answer: |
+          **Trả lời trực diện:** Ở Java client, luôn tách riêng **connect timeout** ngắn (2–5 giây) với **read/response timeout** phù hợp từng loại tác vụ (10–15 giây cho Text Translation, 60–120 giây cho Synchronous Document Translation), kết hợp **retry có giới hạn** (tối đa 3 lần) dùng **Exponential Backoff + Jitter** cho lỗi mạng/`429`/`5xx` và ưu tiên tôn trọng header **`Retry-After`**.
+
+          **Thiết kế cấu hình Resilience chuẩn:**
+          - **Phân tách Timeout:**
+            - `connectTimeout`: 3 giây (phát hiện nhanh mất kết nối mạng/DNS).
+            - `responseTimeout`: 15 giây cho Text Translation API; 60–90 giây cho Single Document Translation đồng bộ; với Batch API chỉ gửi `POST` (timeout 15s) rồi poll định kỳ.
+          - **Chiến lược Retry thông minh:**
+            - Chỉ retry trên `429`, `500`, `502`, `503`, `504`, `SocketTimeoutException`.
+            - Khi nhận `429`, kiểm tra header **`Retry-After`** (tính bằng giây hoặc HTTP-date) và chờ đúng khoảng thời gian đó thay vì bắn ngay làm `429` kéo dài thêm.
+            - Cộng thêm **Jitter ngẫu nhiên** vào Exponential Backoff (`2s, 4s, 8s ± 20%`) để tránh *thundering herd* khi nhiều worker cùng retry một lúc.
+
+          **Ví dụ cấu hình `HttpClient` / `RetryOptions` trong Azure Java SDK:**
+          ```java
+          HttpClient nettyClient = new NettyAsyncHttpClientBuilder()
+              .connectTimeout(Duration.ofSeconds(3))
+              .responseTimeout(Duration.ofSeconds(15))
+              .build();
+          ExponentialBackoffOptions backoff = new ExponentialBackoffOptions()
+              .setMaxRetries(3)
+              .setBaseDelay(Duration.ofSeconds(2))
+              .setMaxDelay(Duration.ofSeconds(30));
+          TextTranslationClient client = new TextTranslationClientBuilder()
+              .httpClient(nettyClient).retryOptions(new RetryOptions(backoff))
+              .endpoint(endpoint).credential(credential).buildClient();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy double-retry:** Azure Java SDK mặc định đã có `RetryPolicy` tích hợp sẵn (`azure-core`). Nếu bạn bọc thêm `@Retryable` của Spring hoặc Resilience4j Retry bên ngoài mà không tắt một lớp, tổng số lần gọi có thể nhân lên `3 × 4 = 12` lần làm nghẽn luồng và tốn quota!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế cơ chế giới hạn số yêu cầu đồng thời để tránh vượt quota khi hàng nghìn file được đưa vào hàng đợi ra sao?"
+        knowledge: "Kiểm soát lưu lượng và điều phối hàng đợi (backpressure & throttling): đưa yêu cầu dịch số lượng lớn qua message queue thay vì bắn đồng thời từ HTTP thread, giới hạn số worker/batch hoạt động song song (concurrency cap) và tốc độ ký tự/phút (rate limiter) khớp với hạn mức của gói Translator đang dùng."
+        answer: |
+          **Trả lời trực diện:** Khi hàng nghìn tệp cùng được đưa vào hệ thống, tuyệt đối không đẩy thẳng đồng thời từ HTTP thread tới Azure Translator; phải đưa toàn bộ vào **hàng đợi bất đồng bộ (Message Queue)** kèm lớp **điều phối concurrency & rate limiter** (tính theo số batch đồng thời và ngân sách ký tự/phút) khớp với quota gói dịch vụ đang sử dụng.
+
+          **Kiến trúc điều phối lưu lượng (Backpressure & Throttling):**
+          1. **Tiếp nhận bất đồng bộ (Queue Ingestion):** API upload lưu tệp vào Blob, ghi DB và đẩy job vào hàng đợi (Azure Service Bus / RabbitMQ / Kafka), trả ngay `202 Accepted` cho client.
+          2. **Giới hạn đồng thời (Concurrency Cap):** Cấu hình số worker/consumer song song (`maxConcurrentJobs`, ví dụ 5–10 batch song song) và tận dụng gom nhiều tệp vào một batch hợp lý thay vì tạo 1.000 batch đơn lẻ.
+          3. **Token-Bucket Rate Limiter theo ký tự/phút:** Trước khi worker gửi text/document, tiêu thụ token tương ứng `charCount * targetLangs` từ Redis/Bucket4j (ví dụ giới hạn 80% quota thực của gói S1) để phân phối tải đều, giữ tỷ lệ `429` gần bằng `0`.
+
+          **Ví dụ minh họa ngắn kiểm soát concurrency và rate limit ở worker:**
+          ```java
+          @RabbitListener(queues = "translation.jobs", concurrency = "4") // Giới hạn cứng số worker song song
+          public void processJob(TranslationJobMessage msg) {
+              charRateLimiter.acquire(msg.estimatedChars()); // Chờ token-bucket trước khi gọi Azure
+              azureTranslatorGateway.submitBatch(msg);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy batch nhỏ lẻ:** Gửi 1.000 file dưới dạng 1.000 batch job riêng lẻ dễ chạm giới hạn số **concurrent batch jobs** của Azure Document Translation nhanh hơn hẳn so với việc gom 1.000 file vào 5–10 batch job hợp lý!
+          - Nên tách hàng đợi **ưu tiên cao (real-time / 1 file nhỏ)** khỏi hàng đợi **xử lý lô lớn chạy nền** để tác vụ lớn không làm nghẽn người dùng tương tác trực tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ước lượng chi phí dịch theo khối lượng ký tự hoặc tài liệu trước khi cho phép bắt đầu một tác vụ lớn như thế nào?"
+        knowledge: "Cơ chế dự toán và phê duyệt ngân sách trước thực thi (pre-flight cost estimation): tính tổng số ký tự đầu vào (với văn bản là độ dài chuỗi nhân số ngôn ngữ đích; với tài liệu ước lượng từ trích xuất text/kích thước theo đơn giá từng loại tác vụ Standard hay Document Translation), đối chiếu với hạn mức ngân sách còn lại của tenant/dự án trước khi cho phép chạy lô lớn."
+        answer: |
+          **Trả lời trực diện:** Trước khi khởi chạy tác vụ lớn, thực hiện **dự toán chi phí tiền thực thi (pre-flight cost estimation)** bằng cách tính tổng số ký tự dự kiến nhân số ngôn ngữ đích (với văn bản tính trực tiếp `length`, với tài liệu ước lượng từ text trích xuất bằng Apache POI/PDFBox), quy đổi theo đơn giá từng loại dịch vụ (**Text Translation** vs **Document Translation**) và đối chiếu với ngân sách còn lại của tenant trước khi phê duyệt chạy.
+
+          **Công thức và quy trình Pre-flight Cost Estimation:**
+          - **Text Translation:**
+            - `billableChars = sum(segment.length()) * targetLanguages.size()` (tính cả khoảng trắng và thẻ HTML nếu dùng `textType=html`).
+            - `estimatedCost = (billableChars / 1_000_000.0) * unitPricePerMillionChars`.
+          - **Document Translation:**
+            - Trích xuất sơ bộ số ký tự trong DOCX/XLSX/PPTX/PDF (hoặc ước lượng bảo thủ theo KB/trang nếu là PDF scan), nhân với `targetLanguages.size()` và áp dụng **đơn giá Document Translation** (khác đơn giá Text Translation chuẩn).
+          - **Cổng kiểm soát ngân sách (Budget Gate):** Nếu `estimatedCost > tenant.remainingMonthlyBudget` hoặc `billableChars > approvalThreshold`, tạm dừng ở trạng thái `AwaitingBudgetApproval` yêu cầu quản lý xác nhận.
+
+          **Ví dụ minh họa ngắn tính toán dự toán trước khi chạy lô:**
+          ```java
+          long totalSourceChars = files.stream().mapToLong(docParser::estimateCharCount).sum();
+          long totalBillableChars = totalSourceChars * targetLanguages.size();
+          BigDecimal estimatedUsd = BigDecimal.valueOf(totalBillableChars)
+              .divide(BigDecimal.valueOf(1_000_000), 6, RoundingMode.HALF_UP)
+              .multiply(docUnitPricePerMillion);
+          if (estimatedUsd.compareTo(tenantQuota.remainingBudgetUsd()) > 0) {
+              throw new BudgetExceededException("Chi phí dự kiến $" + estimatedUsd + " vượt ngân sách còn lại.");
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy sai đơn giá & nhân ngôn ngữ:** Nhiều bạn quên nhân với `targetLanguages.size()` (dịch 1 tài liệu 100.000 ký tự sang 4 thứ tiếng = tính phí 400.000 ký tự) và quên rằng chữ nằm trong **Header, Footer, Comment, Slide Notes** của file Office cũng được Azure Document Translation dịch và tính phí!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn theo dõi chi phí thực tế theo tenant, cặp ngôn ngữ và loại tác vụ để phát hiện tăng chi phí bất thường ra sao?"
+        knowledge: "Hệ thống quan sát chi phí đa chiều (cost observability): ghi nhận số ký tự đã gửi, số ngôn ngữ đích, mã tenant và loại tác vụ (text vs document) từ telemetry ứng dụng song song với dữ liệu Azure Cost Management/Metrics (`TextCharactersTranslated`), thiết lập cảnh báo đột biến khi lưu lượng vượt ngưỡng ngày hoặc tỷ lệ retry tăng bất thường."
+        answer: |
+          **Trả lời trực diện:** Để theo dõi chi phí thực tế theo từng **tenant, cặp ngôn ngữ và loại tác vụ**, ứng dụng phải tự ghi nhận telemetry chi tiết tại tầng Gateway (`charsSent`, `targetLangCount`, `taskType`, `tenantId`, `retryAttempt`) đồng thời đối chiếu với **Azure Monitor Metrics** (`TextCharactersTranslated`) và **Azure Cost Management** gắn tag tài nguyên, kèm cảnh báo đột biến.
+
+          **Kiến trúc quan sát chi phí đa chiều (Cost Observability):**
+          - **Tầng ứng dụng (Granular Attribution):** Azure Metrics không tự biết `tenantId` của bạn là ai. Vì vậy mọi lời gọi qua `AzureTranslatorAdapter` phải emit metric/event lưu `tenantId`, `srcLang -> dstLang`, `mode` (`TEXT` | `SYNC_DOC` | `BATCH_DOC`), `billableChars`, và `isRetry`.
+          - **Tầng Azure (Source of Truth để đối soát hóa đơn):** Theo dõi metric `TextCharactersTranslated` trên Azure Monitor, phân tách theo `PricingTier` và cấu hình **Azure Budget Alert** (cảnh báo khi đạt 50%, 80%, 100% ngân sách tháng).
+          - **Phát hiện bất thường (Anomaly Detection):** Thiết lập rule cảnh báo khi:
+            - Lưu lượng ký tự/giờ của một tenant tăng > 3x trung bình 7 ngày.
+            - Tỷ lệ `retryChars / totalChars` tăng cao (dấu hiệu vòng lặp retry gây đội chi phí hoặc `429` kéo dài).
+
+          **Ví dụ minh họa ghi nhận metric đa chiều bằng Micrometer trong Java:**
+          ```java
+          meterRegistry.counter("azure.translator.billable_chars",
+              "tenant", tenantId,
+              "pair", srcLang + "->" + dstLang,
+              "mode", mode.name(),
+              "retry", String.valueOf(isRetry)
+          ).increment(chars * targetLangCount);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chi phí ngầm từ Retry và Cache Miss:** Một vòng lặp retry vô hạn ở tầng message queue (nhất là khi gặp lỗi định dạng không retryable nhưng vẫn re-queue) hoặc cấu hình sai khóa cache làm cache miss 100% là nguyên nhân phổ biến gây tăng hóa đơn Azure đột biến qua đêm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định khi nào nên cache những đoạn dịch giống nhau để giảm thời gian và chi phí mà vẫn bảo đảm đúng ngôn ngữ, ngữ cảnh và quyền dữ liệu như thế nào?"
+        knowledge: "Thiết kế Translation Memory / Cache an toàn và chính xác: khóa cache phải gồm hàm băm nội dung nguồn, cặp ngôn ngữ nguồn-đích, phiên bản glossary/chế độ định dạng và phạm vi `tenantId` (tránh rò rỉ dữ liệu hoặc trộn thuật ngữ giữa các khách hàng); chỉ cache các đoạn văn bản độc lập ngữ cảnh hoặc thông điệp lặp lại cao và đặt TTL phù hợp."
+        answer: |
+          **Trả lời trực diện:** Chỉ nên cache (Translation Memory) cho **các đoạn văn bản độc lập ngữ cảnh hoặc thông điệp UI/thông báo lặp lại tần suất cao**, với **khóa cache bắt buộc bao gồm cả `tenantId`, cặp ngôn ngữ, chế độ định dạng, phiên bản glossary và SHA-256 nội dung nguồn** — tuyệt đối không dùng chung cache giữa các tenant có dữ liệu riêng tư hay glossary khác nhau.
+
+          **Thiết kế khóa Cache an toàn và chính xác:**
+          - **Cấu trúc Cache Key chuẩn:**
+            `SHA256(tenantId + "|" + srcLang + "->" + dstLang + "|" + textType + "|" + glossaryVersion + "|" + normalizedSourceText)`
+          - **Khi nào NÊN cache:** Chuỗi thông báo hệ thống, nhãn danh mục sản phẩm, câu điều khoản chuẩn lặp lại hàng nghìn lần (giảm 50–80% chi phí và độ trễ về < 5 ms).
+          - **Khi nào KHÔNG NÊN cache:** Các câu ngắn phụ thuộc chặt vào ngữ cảnh đoạn trước/sau (như `"Yes"`, `"It applies"`, đại từ thay thế) hoặc dữ liệu chứa PII nhạy cảm chỉ xuất hiện 1 lần (cache gây tốn RAM Redis và tăng bề mặt rò rỉ dữ liệu nếu không mã hóa/đặt TTL ngắn).
+
+          **Ví dụ minh họa tạo khóa Cache cô lập tenant & glossary trong Java:**
+          ```java
+          String rawKey = String.join("|", tenantId, srcLang, dstLang, textType, glossaryVersion, normalizedText);
+          String cacheKey = "tr:" + DigestUtils.sha256Hex(rawKey);
+          String cached = redisTemplate.opsForValue().get(cacheKey);
+          if (cached != null) return cached;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bảo mật & thuật ngữ (Cross-tenant Cache Poisoning):** Nếu thiếu `tenantId` hoặc `glossaryVersion` trong khóa cache, Tenant A dùng glossary dịch `"Account"` là `"Tài khoản thanh toán"` sẽ làm Tenant B (vốn dịch `"Tài khoản người dùng"` hoặc có tài liệu mật) nhận nhầm kết quả hoặc rò rỉ dữ liệu!
+          - Khi cập nhật glossary của một tenant, chỉ cần tăng `glossaryVersion` là toàn bộ cache cũ tự động vô hiệu sạch sẽ không cần quét xóa Redis.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Bảo mật dữ liệu, kiểm thử tích hợp và vận hành"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế chính sách lưu giữ và xóa tài liệu gốc, bản dịch, glossary và tệp trung gian trên Blob Storage để đáp ứng yêu cầu bảo mật ra sao?"
+        knowledge: "Quản trị vòng đời dữ liệu trên Blob Storage theo mức độ nhạy cảm: áp dụng Azure Blob Lifecycle Management tự động xóa các tệp nguồn, tệp kết quả và tệp tạm sau thời hạn ngắn ngay khi ứng dụng đã tải xong; tách riêng container lưu `glossary` lâu dài có kiểm soát phiên bản, và hỗ trợ xóa tức thời theo yêu cầu tuân thủ."
+        answer: |
+          **Trả lời trực diện:** Để đáp ứng bảo mật và tối ưu chi phí lưu trữ trên Blob Storage, tách riêng vòng đời dữ liệu theo mức nhạy cảm: thiết lập **Azure Blob Lifecycle Management** tự động xóa tệp nguồn, bản dịch và tệp tạm sau thời hạn ngắn (ví dụ 1–7 ngày) — đồng thời xóa chủ động ngay khi ứng dụng đã tải/xác nhận xong — trong khi giữ `glossary` ở container riêng có versioning và cho phép xóa tức thời theo yêu cầu tuân thủ (GDPR/compliance).
+
+          **Chính sách quản trị vòng đời 3 vùng chứa:**
+
+          | Container | Nội dung | Thời gian lưu giữ (Retention) | Cơ chế xóa & bảo mật |
+          | :--- | :--- | :--- | :--- |
+          | `docs-source` | Tài liệu gốc nhạy cảm của khách hàng | Ngắn hạn (24h – 7 ngày) | Xóa chủ động sau khi job hoàn tất + Lifecycle rule tự xóa dự phòng |
+          | `docs-target` | Kết quả bản dịch đầu ra | Ngắn hạn sau khi người dùng tải về | Xóa chủ động sau khi giao nhận + Lifecycle rule tự xóa |
+          | `docs-glossary` | Tệp thuật ngữ TSV/XLIFF theo tenant | Dài hạn (theo vòng đời hợp đồng) | Bật Blob Versioning + xóa mềm (soft delete) có kiểm soát |
+
+          **Ví dụ quy tắc Azure Blob Lifecycle Management Policy (JSON):**
+          ```json
+          {
+            "rules": [{
+              "name": "purge-transient-translation-docs",
+              "enabled": true,
+              "type": "Lifecycle",
+              "definition": {
+                "actions": { "baseBlob": { "delete": { "daysAfterModificationGreaterThan": 3 } } },
+                "filters": { "blobTypes": ["blockBlob"], "prefixMatch": ["docs-source/", "docs-target/"] }
+              }
+            }]
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy xóa sớm khi retry:** Nếu xóa blob ở `docs-source` ngay sau khi gửi batch `202 Accepted` mà chưa đợi job `Succeeded`, tác vụ đang chạy hoặc cần retry sẽ lỗi mất file nguồn; chỉ xóa `docs-source` sau khi job đạt trạng thái kết thúc hoặc đã lưu bản sao an toàn ở kho chính nếu nghiệp vụ cần lưu lâu.
+          - Bật thêm kiểm soát khi có yêu cầu **Right to be Forgotten**: cho phép API xóa ngay lập tức mọi blob theo `{tenantId}/{jobId}/` thay vì chờ rule lifecycle chạy cuối ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn bảo vệ nội dung tài liệu khi truyền qua mạng, lưu trong Blob Storage và ghi log truy cập bằng những nguyên tắc nào?"
+        knowledge: "Bảo vệ dữ liệu toàn trình (end-to-end data protection): ép buộc HTTPS/TLS tối thiểu 1.2 khi truyền, bật mã hóa lưu trữ (SSE với Microsoft-managed hoặc Customer-managed keys) và chặn public blob access trên Storage Account, sử dụng Private Endpoint khi có yêu cầu cô lập mạng, và tuyệt đối không ghi nội dung văn bản/tài liệu hay SAS token/API key vào log."
+        answer: |
+          **Trả lời trực diện:** Bảo vệ dữ liệu tài liệu toàn trình (end-to-end) qua 4 lớp: ép **HTTPS/TLS ≥ 1.2** khi truyền, bật **mã hóa lưu trữ (SSE)** kèm tắt hoàn toàn **Public Blob Access** trên Storage Account, cô lập mạng bằng **Private Endpoint** khi chạy trong Azure VNet, và tuyệt đối **không ghi nội dung tài liệu, API key hay SAS token vào log**.
+
+          **Nguyên tắc bảo vệ dữ liệu theo 3 trạng thái:**
+          - **Data in Transit:** Mọi kết nối tới Azure Translator và Blob Storage bắt buộc dùng `https://` với TLS 1.2+ (`supportsHttpsTrafficOnly = true`, `minimumTlsVersion = TLS1_2`). Trong mạng doanh nghiệp nhạy cảm, tắt public network access và định tuyến qua **Azure Private Link / Private Endpoint**.
+          - **Data at Rest:** Storage Account mặc định bật mã hóa AES-256 (SSE); với dữ liệu yêu cầu tuân thủ cao, dùng **Customer-Managed Keys (CMK)** lưu trong Azure Key Vault và tắt truy cập ẩn danh (`allowBlobPublicAccess = false`).
+          - **Data in Logs / Observability:** Cấu hình log masking ở Logback/HTTP client interceptor: chỉ log metadata (`jobId`, `traceId`, `charCount`, `httpStatus`, `durationMs`); cấm log body văn bản gốc/đã dịch, tên file nhạy cảm (nếu chứa PII) hoặc query string `?sv=...&sig=...` của SAS URL.
+
+          **Ví dụ cấu hình Logback / URL sanitizer trước khi ghi log trong Java:**
+          ```java
+          String safeUrlForLog = blobUrlWithSas.replaceAll("(\\?.*)$", "?[SAS_REDACTED]");
+          log.info("Submitted batch jobId={}, chars={}, source={}", jobId, charCount, safeUrlForLog);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy log HTTP mặc định của Azure SDK:** Bật `HttpLogDetailLevel.BODY_AND_HEADERS` để debug ở dev là bình thường, nhưng nếu quên tắt ở production sẽ ghi toàn bộ nội dung hợp đồng, API key hoặc Bearer token ra stdout/ELK! Trên production chỉ dùng `HttpLogDetailLevel.BASIC` hoặc `NONE`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng kiểm thử tích hợp Java cho luồng gửi yêu cầu, theo dõi tác vụ và tải file kết quả mà không gọi nhầm tài nguyên production như thế nào?"
+        knowledge: "Chiến lược kiểm thử tích hợp cô lập môi trường: dùng WireMock/MockServer giả lập các endpoint REST của Azure Translator (gồm trạng thái polling chuyển từ `Running` sang `Succeeded`, lỗi `429`, partial failure) kết hợp Azurite (Blob Storage emulator) cho test tự động trên CI; còn test end-to-end thật chạy trên tài nguyên `dev`/sandbox tách biệt và bị khóa qua profile/biến môi trường."
+        answer: |
+          **Trả lời trực diện:** Để chạy kiểm thử tích hợp Java đầy đủ cho luồng gửi yêu cầu, polling tiến độ và tải file kết quả mà **không bao giờ gọi nhầm tài nguyên production**, sử dụng **WireMock / MockServer** giả lập toàn bộ REST API của Azure Translator kết hợp **Azurite** (Azure Storage emulator qua Testcontainers) trên CI, còn kiểm thử end-to-end thật chạy trên tài nguyên `dev/sandbox` tách biệt và khóa an toàn qua profile.
+
+          **Chiến lược kiểm thử 2 lớp tách biệt môi trường:**
+          - **Lớp 1 — Integration Test tự động trên CI (0% chi phí, 100% deterministic):**
+            - Dùng **WireMock** giả lập phản hồi từ Azure Translator: `POST /batches` trả `202` + `Operation-Location`, lần poll 1 trả `Running`, lần poll 2 trả `Succeeded` (và giả lập được cả `429 + Retry-After`, `Partial Failure` mà test thật rất khó tái hiện).
+            - Dùng **Azurite** (Testcontainers) chạy Blob Storage cục bộ để test thật bước upload tệp nguồn, đọc tệp kết quả và dọn dẹp blob.
+          - **Lớp 2 — Smoke / E2E Test với Azure thật (Manual / Nightly):**
+            - Chạy trong profile riêng `@Tag("azure-e2e")`, chỉ kích hoạt khi có biến môi trường `AZURE_E2E_ENABLED=true` và endpoint trỏ về tài nguyên sandbox giới hạn ngân sách.
+
+          **Ví dụ kiểm thử luồng polling 2 bước với WireMock trong JUnit 5:**
+          ```java
+          wireMock.stubFor(post(urlPathEqualTo("/translator/document/batches"))
+              .willReturn(aResponse().withStatus(202).withHeader("Operation-Location", baseUrl + "/batches/job-1")));
+          wireMock.stubFor(get(urlPathEqualTo("/batches/job-1")).inScenario("poll").whenScenarioStateIs(STARTED)
+              .willReturn(okJson("{\"id\":\"job-1\",\"status\":\"Running\"}")).willSetStateTo("DONE"));
+          wireMock.stubFor(get(urlPathEqualTo("/batches/job-1")).inScenario("poll").whenScenarioStateIs("DONE")
+              .willReturn(okJson("{\"id\":\"job-1\",\"status\":\"Succeeded\",\"summary\":{\"total\":1,\"succeeded\":1,\"failed\":0}}")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy cấu hình URL production vào test:** Không bao giờ nạp `application-prod.yml` khi chạy test; thêm assertion khởi động test kiểm tra `endpoint` không phải tên tài nguyên production, và CI runner mặc định không có quyền truy cập mạng/RBAC vào Translator production.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá năng lực vận hành Azure Translator bằng thời gian hoàn tất, tỷ lệ thành công, chi phí và chất lượng bản dịch để quyết định cải tiến quy trình ra sao?"
+        knowledge: "Vòng lặp cải tiến vận hành dựa trên 4 nhóm chỉ số (KPI/SLI): hiệu năng (độ trễ p95 text translation và thời gian hoàn tất batch theo MB), độ tin cậy (tỷ lệ thành công từng tệp, tỷ lệ lỗi `429`/`5xx`), hiệu quả chi phí (chi phí trên mỗi nghìn ký tự/tài liệu, tỷ lệ hit cache) và chất lượng (tỷ lệ biên dịch viên sửa đổi sau dịch, lỗi glossary) để tinh chỉnh batch size, glossary và quy trình."
+        answer: |
+          **Trả lời trực diện:** Đánh giá và cải tiến vận hành Azure Translator dựa trên **4 nhóm chỉ số SLI/KPI cân bằng**: **Hiệu năng** (p95 latency, thời gian hoàn tất batch/MB), **Độ tin cậy** (tỷ lệ thành công từng tệp, tỷ lệ `429`/`5xx`), **Chi phí** (chi phí/1.000 ký tự, tỷ lệ cache hit), và **Chất lượng** (tỷ lệ biên dịch viên sửa sau dịch, tỷ lệ tuân thủ glossary).
+
+          **Khung 4 nhóm chỉ số & hành động cải tiến tương ứng:**
+
+          | Nhóm KPI / SLI | Chỉ số cụ thể cần đo | Tín hiệu cảnh báo & Hành động cải tiến |
+          | :--- | :--- | :--- |
+          | **1. Hiệu năng** | p95 Text API latency; thời gian batch trên mỗi MB | p95 tăng -> kiểm tra kích thước batch, bật connection pooling hoặc đặt Translator cùng region với Blob/App |
+          | **2. Độ tin cậy** | Document success rate (%); tỷ lệ lỗi `429` và `5xx` | `429` > 1% -> giảm concurrency worker, điều chỉnh rate limiter, tách lô nhỏ hoặc xin tăng quota |
+          | **3. Chi phí** | Cost per 1M chars; tỷ lệ Cache Hit; % ký tự từ retry | Chi phí tăng bất thường -> kiểm tra lỗi vòng lặp retry, mở rộng Translation Cache cho chuỗi lặp |
+          | **4. Chất lượng** | Post-editing distance (tỷ lệ người sửa); Glossary error rate | Người dùng sửa nhiều cùng một cụm từ -> cập nhật lại Glossary và điều chỉnh cách tách ngữ cảnh đoạn |
+
+          **Ví dụ dashboard metric tổng hợp hàng tuần để ra quyết định tối ưu:**
+          - *Phát hiện:* 35% chi phí đến từ dịch lặp lại thông báo hệ thống + 18% lượt biên dịch viên sửa rơi vào nhóm thuật ngữ thanh toán.
+          - *Hành động:* Bật Redis Translation Cache (giảm ngay ~30% chi phí) và bổ sung 45 cặp thuật ngữ thanh toán vào Glossary chuẩn (giảm thời gian hiệu đính).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tối ưu lệch một chiều:** Nếu chỉ tối ưu **chi phí** (cắt giảm batch quá nhỏ hoặc tắt HITL) sẽ làm giảm chất lượng và độ tin cậy; ngược lại nếu chỉ tối ưu **tốc độ** (bắn song song không giới hạn) sẽ gây bão `429` vừa chậm lại vì retry vừa đội chi phí — phải theo dõi đồng thời cả 4 trụ cột KPI.
+        readmeRelated:
+          anchorList: []

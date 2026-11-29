@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Entity Mapping và Khóa chính trong Spring Data Cassandra"
+    questions:
+      - index: 0
+        question: "Để Spring Boot tích hợp repository Cassandra, dependency nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm `spring-boot-starter-data-cassandra` cho ứng dụng."
+            explanation: "Đúng: `spring-boot-starter-data-cassandra` kéo theo `spring-data-cassandra`, DataStax Java Driver cho Apache Cassandra và auto-configuration tạo `CqlSession`, `CassandraTemplate` cùng Cassandra repositories."
+          - id: "B"
+            answer: "Thêm `spring-boot-starter-data-mongodb` cho Cassandra cluster."
+            explanation: "Sai: `spring-boot-starter-data-mongodb` dùng cho MongoDB (BSON/Document), không hỗ trợ giao thức CQL hay kết nối tới Cassandra cluster."
+          - id: "C"
+            answer: "Thêm `spring-boot-starter-data-jpa` rồi dùng CassandraRepository."
+            explanation: "Sai: `spring-boot-starter-data-jpa` dành cho cơ sở dữ liệu quan hệ chuẩn JPA/JDBC, không cung cấp driver hay repository cho Cassandra."
+          - id: "D"
+            answer: "Thêm `spring-boot-starter-jdbc` rồi dùng CassandraTemplate."
+            explanation: "Sai: `spring-boot-starter-jdbc` chỉ cấu hình `DataSource` và `JdbcTemplate` cho SQL qua JDBC, không có `CassandraTemplate`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Spring Data Cassandra, annotation nào ánh xạ class Java thành bảng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@MappedSuperclass` để đăng ký CQL table trực tiếp."
+            explanation: "Sai: `@MappedSuperclass` là annotation của JPA để chia sẻ thuộc tính kế thừa chứ không đăng ký bảng CQL trong Spring Data Cassandra."
+          - id: "B"
+            answer: "Dùng `@Table` trên class domain được lưu bằng Cassandra."
+            explanation: "Đúng: `@Table` (`org.springframework.data.cassandra.core.mapping.Table`) đánh dấu class domain ánh xạ tới một bảng CQL trong Cassandra (có thể chỉ định tên bảng tùy chọn)."
+          - id: "C"
+            answer: "Dùng `@Entity` của JPA để quản lý Cassandra partition."
+            explanation: "Sai: `@Entity` thuộc Jakarta Persistence (JPA) dành cho cơ sở dữ liệu quan hệ, không được Spring Data Cassandra dùng để ánh xạ bảng CQL."
+          - id: "D"
+            answer: "Dùng `@Document` trên class domain để tạo bảng CQL."
+            explanation: "Sai: `@Document` thuộc Spring Data MongoDB/Elasticsearch để ánh xạ document NoSQL, không dùng cho bảng CQL của Cassandra."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Entity Cassandra có một khóa chính đơn giản `UUID id`; annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn `@Version` để làm `id` thành partition key."
+            explanation: "Sai: `@Version` dùng cho kiểm soát xung đột đồng thời (optimistic locking), không dùng để khai báo partition key cho entity."
+          - id: "B"
+            answer: "Gắn `@PrimaryKey` cho field `id` của entity."
+            explanation: "Đúng: Với khóa chính đơn (chỉ gồm một cột), gắn `@PrimaryKey` trên field `id` đánh dấu cột đó là primary key (và mặc định là partition key) của bảng Cassandra."
+          - id: "C"
+            answer: "Gắn `@IdClass` để định nghĩa partition key Cassandra."
+            explanation: "Sai: `@IdClass` là annotation khai báo khóa tổng hợp trong JPA, không phải cách đánh dấu khóa chính đơn trong Spring Data Cassandra."
+          - id: "D"
+            answer: "Gắn `@GeneratedValue` để Cassandra tự cấp UUID."
+            explanation: "Sai: `@GeneratedValue` là annotation sinh khóa tự động của JPA; trong Cassandra ứng dụng thường tự cấp `UUID`/`TimeUUID` (ví dụ `UuidCreator` / `UUID.randomUUID()`) hoặc dùng hàm CQL `uuid()`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Entity dùng khóa tổng hợp; cách mapping Spring Data Cassandra nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định nghĩa `@IdClass` cùng `@GeneratedValue` cho khóa CQL."
+            explanation: "Sai: `@IdClass` và `@GeneratedValue` thuộc đặc tả JPA, không hoạt động để ánh xạ partition/clustering key trong Spring Data Cassandra."
+          - id: "B"
+            answer: "Định nghĩa JPA `@EmbeddedId` rồi dùng JPA repository Cassandra."
+            explanation: "Sai: `@EmbeddedId` thuộc JPA và Cassandra không dùng JPA repository."
+          - id: "C"
+            answer: "Định nghĩa `@Table` lồng nhau rồi Cassandra tạo composite key."
+            explanation: "Sai: `@Table` chỉ gắn cho entity gốc tương ứng một bảng CQL, không lồng `@Table` để định nghĩa composite primary key."
+          - id: "D"
+            answer: "Định nghĩa `@PrimaryKeyClass` rồi gắn `@PrimaryKey` cho field key."
+            explanation: "Đúng: Spring Data Cassandra mô hình hóa khóa tổng hợp bằng một class riêng đánh dấu `@PrimaryKeyClass` (chứa các `@PrimaryKeyColumn` với partition/clustering) và gắn `@PrimaryKey` lên field kiểu class đó trong entity."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong `@PrimaryKeyColumn`, thuộc tính nào phân biệt partition với clustering?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn `CascadeType.PERSIST` hoặc `MERGE` theo vị trí khóa."
+            explanation: "Sai: `CascadeType` là cấu hình lan truyền thao tác quan hệ trong JPA; Cassandra không hỗ trợ quan hệ cascade giữa các bảng."
+          - id: "B"
+            answer: "Chọn `GenerationType.AUTO` hoặc `IDENTITY` để phân phối khóa."
+            explanation: "Sai: `GenerationType` là chiến lược sinh khóa chính trong JPA (như auto-increment), không tồn tại trong `@PrimaryKeyColumn`."
+          - id: "C"
+            answer: "Chọn `PrimaryKeyType.PARTITIONED` hoặc `CLUSTERED` đúng vai trò."
+            explanation: "Đúng: Thuộc tính `type` của `@PrimaryKeyColumn` nhận `PrimaryKeyType.PARTITIONED` cho partition key hoặc `PrimaryKeyType.CLUSTERED` cho clustering column (kèm `ordinal` và `ordering`)."
+          - id: "D"
+            answer: "Chọn `FetchType.LAZY` hoặc `EAGER` cho từng thành phần khóa."
+            explanation: "Sai: `FetchType` dùng cho tải liên kết thực thể trong JPA, không dùng để phân loại cột khóa trong Cassandra."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Thiết kế bảng theo truy vấn, Partition Key và Clustering Column"
+    questions:
+      - index: 0
+        question: "Với khóa `(tenant_id, event_day)` làm partition key và `event_time` là clustering, truy vấn nào thuận lợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc riêng `event_time` trên toàn bộ tenant để tìm phân vùng."
+            explanation: "Sai: Nếu thiếu `tenant_id` và `event_day` trong `WHERE`, coordinator không xác định được partition cần đọc và sẽ từ chối truy vấn (hoặc buộc phải quét toàn cluster nếu dùng `ALLOW FILTERING`)."
+          - id: "B"
+            answer: "Lọc theo payload không có index rồi quét nhiều partition."
+            explanation: "Sai: Lọc trên cột dữ liệu thường không nằm trong primary key và không có index buộc phải quét nhiều partition, gây hiệu năng rất kém."
+          - id: "C"
+            answer: "Lọc riêng `tenant_id` rồi ORDER BY các cột của nhiều ngày."
+            explanation: "Sai: Vì `(tenant_id, event_day)` là composite partition key, nếu thiếu `event_day` thì không xác định được partition cụ thể và CQL cũng không cho `ORDER BY` xuyên nhiều partition."
+          - id: "D"
+            answer: "Lọc đủ `tenant_id`, `event_day` rồi lấy sự kiện theo thời gian."
+            explanation: "Đúng: Cung cấp đầy đủ cả hai thành phần của partition key (`tenant_id` và `event_day`) giúp định vị đúng một partition và đọc tuần tự theo clustering column `event_time`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Chọn partition key chỉ từ một giá trị cố định cho dữ liệu ghi lớn gây vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Clustering key bị vô hiệu và mọi record mất thứ tự."
+            explanation: "Sai: Clustering key vẫn sắp xếp các row trong nội bộ partition đó, không bị vô hiệu hóa."
+          - id: "B"
+            answer: "Quá nhiều partition nhỏ khiến mỗi query phải fan-out."
+            explanation: "Sai: Dùng một giá trị cố định tạo ra ít partition khổng lồ (wide/hot partition), ngược lại với trường hợp phân mảnh thành quá nhiều partition nhỏ."
+          - id: "C"
+            answer: "Các mutation dùng lightweight transaction thay cho regular write."
+            explanation: "Sai: Giá trị partition key không tự biến các thao tác ghi thông thường thành lightweight transaction (Paxos)."
+          - id: "D"
+            answer: "Nhiều ghi dồn vào một partition, dễ tạo hotspot."
+            explanation: "Đúng: Mọi row có cùng partition key sẽ được định tuyến tới cùng một nhóm replica; ghi lưu lượng lớn vào một giá trị cố định làm mất cân bằng phân tán, tạo hotspot và phình to một partition duy nhất."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Cần tra cứu đơn hàng theo `customer_id` nhưng bảng chính partition theo `order_id`; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo bảng truy vấn theo `customer_id` và đồng bộ dữ liệu phù hợp."
+            explanation: "Đúng: Theo nguyên tắc query-driven modeling trong Cassandra, nên tạo một bảng phụ (ví dụ `orders_by_customer`) có partition key là `customer_id` và cập nhật đồng bộ từ luồng ghi ứng dụng."
+          - id: "B"
+            answer: "Đổi `consistency` thành `ALL` để tra phân vùng theo customer."
+            explanation: "Sai: `ConsistencyLevel.ALL` chỉ yêu cầu mọi replica phản hồi, không giúp tìm kiếm hiệu quả khi truy vấn thiếu partition key `order_id`."
+          - id: "C"
+            answer: "Gắn `ORDER BY customer_id` vào CQL của bảng theo `order_id`."
+            explanation: "Sai: CQL chỉ cho phép `ORDER BY` trên clustering column trong cùng một partition, không dùng để tra cứu toàn bảng theo một cột không phải khóa chính."
+          - id: "D"
+            answer: "Dùng `ALLOW FILTERING` khi thiếu partition key trong production."
+            explanation: "Sai: Dùng `ALLOW FILTERING` thiếu partition key trong production buộc quét toàn cluster/nhiều node, gây độ trễ cao và dễ timeout."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao Cassandra thường thiết kế bảng theo mẫu truy vấn trước khi xây API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Join đa bảng được CQL optimizer dùng để chọn access path."
+            explanation: "Sai: Cassandra CQL không hỗ trợ `JOIN` giữa các bảng như RDBMS."
+          - id: "B"
+            answer: "Partition và clustering key chi phối đường đọc hiệu quả."
+            explanation: "Đúng: Trong Cassandra, cấu trúc lưu trữ vật lý và khả năng truy vấn không cần quét toàn cục phụ thuộc chặt chẽ vào partition key và clustering columns, nên phải xuất phát từ các mẫu truy vấn (query patterns) trước."
+          - id: "C"
+            answer: "Optimizer tự chọn partition khác nếu truy vấn thiếu khóa."
+            explanation: "Sai: Cassandra không có cost-based optimizer tự suy diễn partition khác khi câu lệnh thiếu partition key."
+          - id: "D"
+            answer: "Cassandra tự lập index đa cột cho tất cả trường khi ghi."
+            explanation: "Sai: Cassandra không tự động tạo secondary index cho mọi cột; mỗi bảng chỉ tối ưu đường đọc theo khóa chính được thiết kế."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Clustering column trong Cassandra chủ yếu ảnh hưởng đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cách driver chọn datacenter làm local cho consistency."
+            explanation: "Sai: Việc chọn local datacenter được cấu hình ở mức driver/session (`local-datacenter`), không phụ thuộc clustering column."
+          - id: "B"
+            answer: "Số partition được tạo mới sau mỗi lần commit batch."
+            explanation: "Sai: Số lượng partition phụ thuộc vào số giá trị phân biệt của partition key, không do clustering column quyết định."
+          - id: "C"
+            answer: "Số lượng bản sao được lưu ở các datacenter của cluster."
+            explanation: "Sai: Số bản sao (replication factor) được khai báo ở mức `KEYSPACE`, không liên quan đến clustering column."
+          - id: "D"
+            answer: "Thứ tự lưu và khả năng sắp xếp các row trong một partition."
+            explanation: "Đúng: Clustering columns xác định định danh duy nhất của từng row trong cùng một partition và quy định thứ tự sắp xếp vật lý trên đĩa (ASC/DESC), giúp truy vấn khoảng (range query) và `ORDER BY` trong partition rất nhanh."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Cần danh sách sự kiện gần nhất của một tenant theo ngày; mô hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Partition theo giá trị status có ít loại, không theo tenant."
+            explanation: "Sai: Partition theo cột ít giá trị như `status` sẽ dồn toàn bộ dữ liệu vào vài partition khổng lồ (low cardinality) và không phục vụ lọc trực tiếp theo tenant."
+          - id: "B"
+            answer: "Partition theo payload JSON rồi sort bằng ORDER BY ngoài khóa."
+            explanation: "Sai: CQL không cho phép `ORDER BY` trên cột không phải clustering column và partition theo payload JSON không gom được sự kiện theo từng tenant/ngày."
+          - id: "C"
+            answer: "Partition theo tenant/ngày và clustering theo thời gian."
+            explanation: "Đúng: Gom nhóm theo `(tenant_id, event_day)` làm partition key (time-bucketing tránh partition vô hạn) và đặt `event_time` (có thể `DESC`) làm clustering column giúp lấy ngay sự kiện mới nhất của tenant trong ngày."
+          - id: "D"
+            answer: "Partition theo timestamp duy nhất rồi lọc tenant khi đọc."
+            explanation: "Sai: Partition theo `timestamp` riêng lẻ khiến mỗi sự kiện nằm một partition khác nhau, không thể lấy danh sách theo tenant mà không quét toàn bộ dữ liệu."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Cassandra thường chấp nhận nhân bản một phần dữ liệu qua nhiều bảng vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi consistency level giúp truy vấn join hoạt động nhanh."
+            explanation: "Sai: Cassandra không hỗ trợ câu lệnh `JOIN` dù ở bất kỳ mức `ConsistencyLevel` nào."
+          - id: "B"
+            answer: "Mỗi bảng tối ưu đường truy vấn riêng, giảm nhu cầu join."
+            explanation: "Đúng: Thiết kế phi chuẩn hóa (denormalization) cho phép mỗi bảng có partition/clustering key khớp đúng một truy vấn đọc hiệu suất cao (O(1) định vị partition) thay cho `JOIN` đa bảng."
+          - id: "C"
+            answer: "Replication của Cassandra chỉ hoạt động trên dữ liệu trùng."
+            explanation: "Sai: Cơ chế replication nhân bản dữ liệu của cùng một bảng qua các node replica theo token ring, không bắt buộc người dùng phải tạo nhiều bảng trùng dữ liệu."
+          - id: "D"
+            answer: "Transaction nhiều bảng bảo đảm bản sao được cập nhật nguyên tử."
+            explanation: "Sai: Cassandra không có distributed ACID transaction kiểu RDBMS qua nhiều bảng; batch logged chỉ bảo đảm tính nguyên tử ở mức eventual (all-or-nothing trong tương lai) chứ không cô lập tức thời như ACID."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Repository, CassandraTemplate, Cấu hình Keyspace và Reactive"
+    questions:
+      - index: 0
+        question: "Repository đơn giản cho entity `Event` có ID kiểu `EventKey` nên khai báo thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho interface kế thừa `JpaRepository<Event, UUID>` cho CQL."
+            explanation: "Sai: `JpaRepository` thuộc Spring Data JPA dành cho cơ sở dữ liệu quan hệ, và kiểu ID cũng không khớp `EventKey`."
+          - id: "B"
+            answer: "Cho interface kế thừa `CassandraRepository<Event, EventKey>`."
+            explanation: "Đúng: `CassandraRepository<T, ID>` là giao diện repository chuyên biệt của Spring Data Cassandra, truyền vào entity `Event` và kiểu khóa chính `EventKey`."
+          - id: "C"
+            answer: "Cho interface kế thừa `CrudRepository<Event, Long>` mặc định."
+            explanation: "Sai: Kiểu ID ở đây là `Long` không khớp với `EventKey`, đồng thời dùng `CassandraRepository` cung cấp sẵn các tiện ích đặc thù cho Cassandra (như `Slice` phân trang CQL)."
+          - id: "D"
+            answer: "Cho interface kế thừa `MongoRepository<Event, EventKey>`."
+            explanation: "Sai: `MongoRepository` thuộc Spring Data MongoDB, không tương thích với Cassandra."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Muốn khai báo CQL tùy chỉnh trực tiếp trên repository method, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@EntityListeners` để chèn điều kiện vào CQL."
+            explanation: "Sai: `@EntityListeners` dùng cho callback vòng đời entity trong JPA, không dùng để viết truy vấn CQL."
+          - id: "B"
+            answer: "Dùng `@NamedEntityGraph` để tạo CQL có điều kiện."
+            explanation: "Sai: `@NamedEntityGraph` dùng để chỉ định fetch plan của các quan hệ JPA, không tồn tại trong CQL."
+          - id: "C"
+            answer: "Dùng `@Query` với CQL và tham số bind phù hợp."
+            explanation: "Đúng: Annotation `@Query` (`org.springframework.data.cassandra.repository.Query`) cho phép viết trực tiếp câu lệnh CQL và bind tham số theo vị trí (`?0`) hoặc tên (`:param`)."
+          - id: "D"
+            answer: "Dùng `@Transactional` thay cho phần WHERE của CQL."
+            explanation: "Sai: `@Transactional` quản lý ranh giới transaction ở các hệ thống hỗ trợ transaction manager (như JPA/JDBC), không định nghĩa câu lệnh hay mệnh đề `WHERE` CQL."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi muốn thao tác entity linh hoạt ngoài repository method, API nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `CassandraTemplate` với select hoặc insert phù hợp."
+            explanation: "Đúng: `CassandraTemplate` (implement `CassandraOperations`) cung cấp API linh hoạt để thực thi `select`, `insert` (kèm `InsertOptions` như TTL/LWT), `update`, `delete`, `slice` hoặc CQL động."
+          - id: "B"
+            answer: "Dùng `JdbcTemplate` để gửi CQL lên PostgreSQL driver."
+            explanation: "Sai: `JdbcTemplate` với PostgreSQL driver làm việc với SQL trên PostgreSQL, không giao tiếp được với Cassandra CQL."
+          - id: "C"
+            answer: "Dùng `EntityManager` của JPA để phát câu lệnh CQL."
+            explanation: "Sai: `EntityManager` là API lõi của JPA cho cơ sở dữ liệu quan hệ, không kết nối tới Cassandra."
+          - id: "D"
+            answer: "Dùng `MongoTemplate` để thao tác Cassandra keyspace."
+            explanation: "Sai: `MongoTemplate` thuộc Spring Data MongoDB để làm việc với MongoDB collections, không phải Cassandra keyspace."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với Spring Boot hiện đại, property nào chỉ định keyspace Cassandra mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `spring.data.mongodb.database` thành keyspace."
+            explanation: "Sai: `spring.data.mongodb.database` là thuộc tính cấu hình tên database của MongoDB."
+          - id: "B"
+            answer: "Đặt `spring.cassandra.keyspace-name` trong cấu hình app."
+            explanation: "Đúng: Từ Spring Boot 3 trở đi, các thuộc tính cấu hình Cassandra chuyển sang tiền tố `spring.cassandra.*`, trong đó `spring.cassandra.keyspace-name` chỉ định keyspace mặc định cho `CqlSession`."
+          - id: "C"
+            answer: "Đặt `spring.jpa.database-platform` thành tên keyspace."
+            explanation: "Sai: `spring.jpa.database-platform` cấu hình Hibernate Dialect cho JPA SQL, không liên quan đến keyspace Cassandra."
+          - id: "D"
+            answer: "Đặt `spring.datasource.schema` thành Cassandra namespace."
+            explanation: "Sai: `spring.datasource.*` là nhóm thuộc tính của JDBC `DataSource` cho cơ sở dữ liệu quan hệ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi ứng dụng có client reactive, API repository nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `ReactiveCassandraRepository` trả publisher reactive."
+            explanation: "Đúng: `ReactiveCassandraRepository<T, ID>` (cùng `ReactiveCassandraTemplate`) trả về `Mono` và `Flux` bất đồng bộ non-blocking dựa trên reactive driver của DataStax, phù hợp với kiến trúc WebFlux."
+          - id: "B"
+            answer: "Dùng `CassandraRepository` kết hợp blocking trên event loop."
+            explanation: "Sai: Gọi `CassandraRepository` đồng bộ (blocking) ngay trên WebFlux event-loop sẽ làm nghẽn các I/O thread và giảm mạnh khả năng xử lý đồng thời."
+          - id: "C"
+            answer: "Dùng `JpaRepository` rồi bao phương thức blocking trong Flux."
+            explanation: "Sai: `JpaRepository` dùng cho JPA/SQL chứ không kết nối được Cassandra, và bọc lệnh blocking vào `Flux` cũng không biến I/O thành non-blocking thực sự."
+          - id: "D"
+            answer: "Dùng `CrudRepository` và tự thêm annotation `@Async`."
+            explanation: "Sai: `CrudRepository` thuần với `@Async` trả về `Future`/`CompletableFuture` theo thread pool riêng chứ không tận dụng chuẩn Reactive Streams (`Mono`/`Flux`) của `ReactiveCassandraRepository`."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Tính nhất quán, Lightweight Transaction, TTL, Tombstone và Batch"
+    questions:
+      - index: 0
+        question: "Với replication factor 3 trong một datacenter, `QUORUM` cần bao nhiêu replica đáp ứng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần ít nhất 2 replica để đạt quorum trong nhóm 3."
+            explanation: "Đúng: Công thức tính quorum là `(RF / 2) + 1` (làm tròn xuống phần nguyên); với `RF = 3`, `(3 / 2) + 1 = 2`, nên cần ít nhất 2 trong 3 replica phản hồi."
+          - id: "B"
+            answer: "Cần đúng 1 replica vì Cassandra vẫn eventual consistent."
+            explanation: "Sai: Đáp ứng bởi 1 replica tương ứng với mức consistency `ONE`, không phải `QUORUM`."
+          - id: "C"
+            answer: "Cần 2 datacenter thay vì 2 replica trong cùng DC."
+            explanation: "Sai: Câu hỏi xét cụm trong một datacenter với RF=3; ngưỡng quorum tính trên số replica của keyspace chứ không phải số datacenter."
+          - id: "D"
+            answer: "Cần cả 3 replica dù có consistency thấp hơn ALL."
+            explanation: "Sai: Yêu cầu toàn bộ 3 replica (với RF=3) là hành vi của mức `ALL`, không phải `QUORUM`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với multi-datacenter Cassandra, `LOCAL_QUORUM` chủ yếu yêu cầu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Replica ở datacenter xa hơn phải nhận dữ liệu đầu tiên."
+            explanation: "Sai: `LOCAL_QUORUM` tránh chờ phản hồi qua liên kết WAN tới datacenter từ xa để giảm độ trễ."
+          - id: "B"
+            answer: "Đủ quorum replica trong datacenter local của coordinator."
+            explanation: "Đúng: `LOCAL_QUORUM` tính quorum dựa trên replication factor của riêng datacenter cục bộ (nơi coordinator node đang chạy), giúp giữ độ trễ thấp mà vẫn đảm bảo nhất quán mạnh nội bộ DC."
+          - id: "C"
+            answer: "Đủ quorum gộp giữa toàn bộ datacenter của cluster."
+            explanation: "Sai: Quorum tính trên tổng số replica của tất cả các datacenter gộp lại là `QUORUM`, không phải `LOCAL_QUORUM`."
+          - id: "D"
+            answer: "Toàn bộ replica local và remote đều phải ACK mới thành công."
+            explanation: "Sai: Yêu cầu tất cả replica ở mọi datacenter xác nhận là `ALL`, gây độ trễ cao và mất tính sẵn sàng khi đứt liên kết giữa các DC."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi chọn consistency `ONE` cho read sau write gần đây, rủi ro nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CQL tự nâng read level thành SERIAL để đọc mới nhất."
+            explanation: "Sai: Driver/CQL thực thi đúng mức consistency `ONE` được yêu cầu, không tự ý nâng lên `SERIAL`."
+          - id: "B"
+            answer: "Driver chờ quorum replica rồi trả kết quả cho read ONE."
+            explanation: "Sai: Read `ONE` chỉ cần câu trả lời từ một replica nhanh nhất (kèm digest/read-repair nền nếu cấu hình), không đợi đủ quorum."
+          - id: "C"
+            answer: "Read `ONE` có thể trả bản cũ từ replica chưa cập nhật."
+            explanation: "Đúng: Nếu ghi cũng dùng `ONE` (hoặc `W + R <= RF`), replica phục vụ lệnh đọc `ONE` có thể chưa kịp nhận bản ghi mới nhất qua bất đồng bộ, dẫn tới đọc phải dữ liệu cũ (stale read)."
+          - id: "D"
+            answer: "Kết quả được trả từ replica leader với thứ tự tuyến tính."
+            explanation: "Sai: Cassandra là kiến trúc masterless (không có replica leader cố định cho partition ở regular read/write) và `ONE` không đảm bảo tính tuyến tính (linearizability)."
+        correctAnswerId: "C"
+      - index: 3
+        question: "CQL `INSERT ... IF NOT EXISTS` dùng cơ chế nào để tránh ghi đè dữ liệu tồn tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng lightweight transaction với điều kiện có kiểm chứng."
+            explanation: "Đúng: Mệnh đề `IF NOT EXISTS` (hoặc `IF <condition>`) kích hoạt Lightweight Transaction (LWT) sử dụng giao thức đồng thuận Paxos để kiểm tra và ghi nguyên tử có điều kiện, tránh ghi đè ngoài ý muốn."
+          - id: "B"
+            answer: "Dùng batch logged bao phủ tất cả partition khi ghi row."
+            explanation: "Sai: `LOGGED BATCH` chỉ đảm bảo các câu lệnh trong batch đều sẽ được áp dụng (atomicity), không kiểm tra điều kiện tồn tại trước khi ghi."
+          - id: "C"
+            answer: "Dùng `ALLOW FILTERING` để kiểm tra table trước khi insert."
+            explanation: "Sai: `ALLOW FILTERING` là tùy chọn cho phép lọc quét ở câu `SELECT`, hoàn toàn không liên quan đến `INSERT ... IF NOT EXISTS`."
+          - id: "D"
+            answer: "Dùng TTL mặc định để khóa record được lưu không trùng."
+            explanation: "Sai: TTL chỉ quy định thời gian tự hết hạn của cột/dữ liệu, không thực hiện kiểm tra tồn tại hay khóa chống ghi đè."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn bản ghi tự hết hạn sau một thời gian, CQL hỗ trợ cú pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết lập `IF NOT EXISTS` cho các lần SELECT dữ liệu."
+            explanation: "Sai: `IF NOT EXISTS` dùng cho LWT trong `INSERT` hoặc `CREATE`, không có trong `SELECT` và không đặt thời gian hết hạn."
+          - id: "B"
+            answer: "Thiết lập `ORDER BY` với thời gian hết hạn trên row."
+            explanation: "Sai: `ORDER BY` chỉ sắp xếp kết quả trả về theo clustering column, không làm bản ghi hết hạn."
+          - id: "C"
+            answer: "Thiết lập `ALLOW FILTERING` và expire theo page size."
+            explanation: "Sai: `ALLOW FILTERING` và page size liên quan tới đọc dữ liệu, không quy định vòng đời hết hạn (TTL)."
+          - id: "D"
+            answer: "Thiết lập `USING TTL` với số giây khi ghi dữ liệu."
+            explanation: "Đúng: Trong CQL, mệnh đề `USING TTL <seconds>` (trên `INSERT`/`UPDATE`) hoặc `default_time_to_live` của bảng gắn thời gian sống tính bằng giây; quá hạn dữ liệu sẽ chuyển thành tombstone và bị dọn khi compaction."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Xóa nhiều hàng hoặc hết hạn TTL dồn dập trong Cassandra gây vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Clustering order bị xóa khỏi schema khi số TTL lớn."
+            explanation: "Sai: Schema bảng và thứ tự clustering column không bị thay đổi khi xóa dữ liệu hay dùng nhiều TTL."
+          - id: "B"
+            answer: "Tombstone làm tăng chi phí đọc và tác vụ compaction."
+            explanation: "Đúng: Lệnh `DELETE` và dữ liệu hết hạn TTL đều sinh ra dấu đánh dấu xóa (tombstone) để đồng bộ giữa các replica; quá nhiều tombstone khiến lệnh đọc phải quét qua rác, tăng latency/heap và thậm chí chạm ngưỡng `tombstone_failure_threshold`, đồng thời gây áp lực compaction."
+          - id: "C"
+            answer: "Truy vấn chuyển sang consistency SERIAL để quét tombstone."
+            explanation: "Sai: Sự hiện diện của tombstone không làm CQL tự chuyển mức consistency sang `SERIAL`."
+          - id: "D"
+            answer: "Memtable tự giải phóng ngay khi delete được xác nhận."
+            explanation: "Sai: Trong kiến trúc LSM-tree của Cassandra, xóa không xóa ngay trên đĩa mà ghi thêm một tombstone vào memtable/SSTable cho đến khi hết `gc_grace_seconds` và compaction dọn dẹp."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Cassandra `INSERT` cùng primary key vào bảng thông thường thường có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chọn partition key khác để tránh ghi đè row hiện hữu."
+            explanation: "Sai: Cassandra luôn băm đúng giá trị primary key do người dùng truyền vào, không tự đổi partition key."
+          - id: "B"
+            answer: "Chèn row mới trùng primary key như bảng SQL không ràng buộc."
+            explanation: "Sai: Trong một bảng Cassandra, tổ hợp primary key là duy nhất; không tồn tại hai row tách biệt có cùng một primary key."
+          - id: "C"
+            answer: "Upsert cập nhật các cột tương ứng của row theo key."
+            explanation: "Đúng: Trong Cassandra, `INSERT` thông thường (không kèm `IF NOT EXISTS`) hoạt động theo ngữ nghĩa upsert: nếu primary key chưa có sẽ tạo mới, nếu đã tồn tại sẽ ghi đè giá trị các cột được chỉ định theo timestamp mới nhất."
+          - id: "D"
+            answer: "Trả lỗi duplicate-key nếu row đang tồn tại ở một replica."
+            explanation: "Sai: Cassandra không kiểm tra tồn tại trước khi thực hiện `INSERT` thông thường (trừ khi dùng LWT `IF NOT EXISTS`) nên không báo lỗi duplicate-key."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Dùng một batch rất lớn trải qua nhiều partition để bulk import Cassandra có rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Batch loại bỏ hoàn toàn network overhead khi ghi phân tán."
+            explanation: "Sai: Vì batch chạm nhiều partition phân bố trên nhiều node khác nhau, coordinator vẫn phải gửi mạng tới từng nhóm replica tương ứng."
+          - id: "B"
+            answer: "Batch chuyển các ghi thành transaction ACID toàn cluster."
+            explanation: "Sai: Cassandra `BATCH` không cung cấp transaction ACID hay tính cô lập snapshot toàn cluster."
+          - id: "C"
+            answer: "Batch sẽ tự tách song song thành các partition tối ưu."
+            explanation: "Sai: Client gửi cả cụm batch lớn về một node coordinator xử lý tuần tự/ghi batchlog, chứ không tự động chia nhỏ tối ưu như các lệnh ghi bất đồng bộ đơn lẻ theo token-aware."
+          - id: "D"
+            answer: "Batch coordinator chịu tải lớn; throughput có thể giảm."
+            explanation: "Đúng: Một logged batch lớn xuyên nhiều partition buộc node coordinator phải ghi batchlog qua mạng, giữ toàn bộ batch trong bộ nhớ và phân phát tới nhiều node khác, dễ gây quá tải coordinator, tăng độ trễ và giảm throughput."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Paging, Hiệu năng truy vấn CQL, Kiểm thử và Bảo mật vận hành"
+    questions:
+      - index: 0
+        question: "Khi quét một kết quả CQL lớn, cơ chế paging nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng `LIMIT` tuyến tính rồi đọc lại toàn bộ trang trước."
+            explanation: "Sai: Tăng `LIMIT` và đọc lại toàn bộ từ đầu khiến càng về trang sau lượng dữ liệu đọc và truyền mạng càng tăng tuyến tính, rất lãng phí."
+          - id: "B"
+            answer: "Dùng `ORDER BY` mà không cần paging state của driver."
+            explanation: "Sai: `ORDER BY` chỉ quyết định thứ tự sắp xếp trong partition, không thay thế cơ chế phân trang theo con trỏ để tải từng phần tập kết quả lớn."
+          - id: "C"
+            answer: "Dùng `OFFSET` cho mỗi trang như PostgreSQL để bỏ qua row."
+            explanation: "Sai: CQL của Cassandra không hỗ trợ mệnh đề `OFFSET` để nhảy tới vị trí hàng bất kỳ."
+          - id: "D"
+            answer: "Fetch theo page size và tiếp tục bằng paging state."
+            explanation: "Đúng: Driver Cassandra hỗ trợ phân trang chuẩn bằng cách đặt `pageSize` (hoặc dùng `CassandraPageRequest` / `Slice` trong Spring Data) và truyền lại `pagingState` để lấy trang kế tiếp hiệu quả."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao không nên giả định Cassandra hỗ trợ phân trang `OFFSET` như SQL truyền thống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng paging state thay vì truy cập trực tiếp theo OFFSET."
+            explanation: "Đúng: Cassandra lưu trữ phân tán theo token ring và không duy trì bộ đếm vị trí toàn cục để bỏ qua N dòng (`OFFSET`); thay vào đó CQL dùng `pagingState` (hoặc keyset pagination theo clustering column) để tiếp tục đọc từ điểm dừng."
+          - id: "B"
+            answer: "Driver tự dựng row number toàn cluster cho mỗi câu SELECT."
+            explanation: "Sai: Driver không đánh số thứ tự dòng toàn cluster cho mỗi câu `SELECT` để giả lập `OFFSET` hiệu quả."
+          - id: "C"
+            answer: "Primary key không thể được dùng làm điều kiện phân trang."
+            explanation: "Sai: Trên thực tế, clustering columns trong primary key hoàn toàn có thể dùng làm điều kiện keyset pagination (ví dụ `WHERE ... AND event_time < :lastTime`)."
+          - id: "D"
+            answer: "Clustering column không có ý nghĩa với thứ tự đọc CQL."
+            explanation: "Sai: Clustering column quyết định trực tiếp thứ tự lưu và thứ tự đọc tuần tự trong mỗi partition."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong Cassandra, `ALLOW FILTERING` với truy vấn thiếu partition key thường tiềm ẩn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cassandra tự xây secondary index phù hợp rồi retry CQL."
+            explanation: "Sai: `ALLOW FILTERING` không tạo secondary index tự động; nó chỉ cho phép coordinator thực hiện quét và lọc toàn dải dữ liệu."
+          - id: "B"
+            answer: "Driver tự tạo materialized view tối ưu theo mọi field."
+            explanation: "Sai: Driver không tự động tạo materialized view trên cluster khi gặp `ALLOW FILTERING`."
+          - id: "C"
+            answer: "Đọc nhiều dữ liệu rồi lọc, tạo latency khó dự đoán."
+            explanation: "Đúng: Khi thiếu partition key, `ALLOW FILTERING` buộc coordinator phải đọc dữ liệu trên nhiều/tất cả partition ở các node rồi mới lọc bỏ phần không khớp, làm tốn I/O, CPU và gây độ trễ tăng vọt khó lường."
+          - id: "D"
+            answer: "Query được tách thành local-quorum transaction nguyên tử."
+            explanation: "Sai: `ALLOW FILTERING` là cờ cho phép quét lọc trên lệnh đọc, không biến truy vấn thành transaction nguyên tử."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với cột collection lớn và tăng không giới hạn, rủi ro vận hành thường gặp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Collection giúp giảm tombstone dù các phần tử bị xóa."
+            explanation: "Sai: Thao tác ghi đè toàn bộ collection hoặc xóa phần tử trong collection vẫn tạo ra nhiều tombstone."
+          - id: "B"
+            answer: "Collection chia partition theo từng phần tử trong một map."
+            explanation: "Sai: Toàn bộ cột collection (list/set/map) của một row đều nằm gọn trong cùng một partition, không tự tách sang các partition khác."
+          - id: "C"
+            answer: "Collection tăng lớn làm đọc/ghi nặng và phình dữ liệu."
+            explanation: "Đúng: Khi đọc một cột collection (hoặc kiểm tra/ghi đè toàn bộ collection), Cassandra thường phải đọc/tuần tự hóa cả collection vào bộ nhớ; nếu collection phình to không giới hạn sẽ gây áp lực lớn lên heap, mạng và compaction."
+          - id: "D"
+            answer: "Cassandra tự chuyển collection thành index có phân trang."
+            explanation: "Sai: Cassandra không tự động tách cột collection thành một bảng hay index có phân trang riêng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi ứng dụng bị timeout CQL dù CPU client thấp, tín hiệu nào nên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo latency, tombstone, timeout và mức lệch phân vùng."
+            explanation: "Đúng: CPU client thấp cho thấy nút thắt nằm ở phía cụm Cassandra hoặc mạng; cần kiểm tra phân phối latency (p95/p99), số lượng tombstone đọc phải (tombstone warning/failure), read/write timeout trên node và tình trạng partition quá lớn hoặc hotspot."
+          - id: "B"
+            answer: "Đo thời gian build JAR thay cho tình trạng node Cassandra."
+            explanation: "Sai: Thời gian build JAR ở CI/CD không liên quan đến nguyên nhân timeout truy vấn CQL lúc runtime."
+          - id: "C"
+            answer: "Đo heap client và số connection đang mở trong pool."
+            explanation: "Sai: Mặc dù cũng nên quan sát tài nguyên client, việc thiếu kiểm tra phía Cassandra (tombstone, partition skew, node latency) sẽ bỏ qua nguyên nhân gốc thường gặp của CQL timeout."
+          - id: "D"
+            answer: "Đếm truy vấn CQL nhưng bỏ qua latency tail của cluster."
+            explanation: "Sai: Chỉ đếm tổng số query mà bỏ qua tail latency của cluster không giúp phát hiện các truy vấn chậm hoặc node bị nghẽn."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn kiểm thử mapping repository và truy vấn CQL đúng hành vi thật, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mock CassandraRepository rồi xem như đã xác minh CQL."
+            explanation: "Sai: Mock repository chỉ kiểm tra logic gọi hàm trong service chứ không chạy CQL thật, không phát hiện lỗi schema, thiếu partition key hay lỗi mapping `@PrimaryKeyClass`."
+          - id: "B"
+            answer: "Dùng H2 in-memory để kiểm tra partition key và TTL."
+            explanation: "Sai: H2 là cơ sở dữ liệu SQL quan hệ, không hỗ trợ ngữ nghĩa CQL, partition key, clustering order hay `USING TTL` của Cassandra."
+          - id: "C"
+            answer: "Kiểm tra mapping annotation thay cho thực thi query."
+            explanation: "Sai: Chỉ đọc annotation bằng reflection/unit test tĩnh không kiểm chứng được tính hợp lệ của câu CQL trên schema Cassandra thực tế."
+          - id: "D"
+            answer: "Dùng Cassandra Testcontainers và chạy schema CQL cho test."
+            explanation: "Đúng: Khởi chạy container Cassandra thật qua Testcontainers kèm khởi tạo keyspace/schema CQL giúp kiểm thử chính xác entity mapping, repository query, paging state và TTL."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi kết nối Cassandra trong môi trường production, biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để kết nối không mã hóa nếu đã cấu hình consistency ALL."
+            explanation: "Sai: `ConsistencyLevel.ALL` chỉ quy định mức xác nhận replica chứ không mã hóa dữ liệu truyền trên mạng."
+          - id: "B"
+            answer: "Đặt timeout trên driver để thay xác thực và phân quyền."
+            explanation: "Sai: Timeout chỉ giới hạn thời gian chờ phản hồi mạng, hoàn toàn không thay thế cơ chế xác thực (authentication) và phân quyền (authorization)."
+          - id: "C"
+            answer: "Bật TLS và auth, dùng credential có quyền keyspace tối thiểu."
+            explanation: "Đúng: Trong production cần mã hóa đường truyền bằng TLS (client-to-node encryption), bật xác thực và cấp tài khoản với quyền tối thiểu (least privilege) giới hạn trên đúng keyspace/bảng cần thiết."
+          - id: "D"
+            answer: "Ghi thông tin mật khẩu trong source và dùng chung mọi cluster."
+            explanation: "Sai: Hardcode mật khẩu trong mã nguồn và dùng chung tài khoản giữa các môi trường làm tăng nghiêm trọng nguy cơ lộ lọt và lây lan sự cố bảo mật."
+        correctAnswerId: "C"

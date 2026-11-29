@@ -1,0 +1,886 @@
+quiz:
+  - groupID: 1
+    groupName: "Ba Tín Hiệu Observability và Micrometer Observation"
+    questions:
+      - index: 0
+        question: "Khi điều tra độ trễ tăng trên nhiều request, tín hiệu nào thường phù hợp để thấy xu hướng ban đầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Logs chứa stack trace cho một request cụ thể"
+            explanation: "Sai. Logs chi tiết từng request hữu ích khi đào sâu một lỗi cụ thể, nhưng khó cho cái nhìn tổng quan xu hướng độ trễ trên hàng loạt yêu cầu."
+          - id: "B"
+            answer: "Trace mô tả chuỗi span của một request riêng"
+            explanation: "Sai. Distributed trace giúp phân tích đường đi và nút thắt của từng yêu cầu riêng lẻ sau khi đã phát hiện vùng chậm, không phải công cụ chính để nhìn xu hướng tổng thể ban đầu."
+          - id: "C"
+            answer: "Baggage chứa metadata được truyền qua dịch vụ"
+            explanation: "Sai. Baggage là cặp khóa-giá trị ngữ cảnh truyền dọc chuỗi gọi dịch vụ, không đo hay tổng hợp xu hướng độ trễ."
+          - id: "D"
+            answer: "Metrics về latency và throughput theo thời gian"
+            explanation: "Đúng. Metrics tổng hợp theo chuỗi thời gian (như p95/p99 latency và RPS) cho thấy ngay thời điểm, mức độ và xu hướng tăng độ trễ trên toàn hệ thống."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi cần biết request đi qua những service nào và chậm ở đâu, nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Counter tổng request của từng service không có nhãn"
+            explanation: "Sai. Counter không có nhãn chỉ đếm tổng lưu lượng tại từng service riêng lẻ, không liên kết được đường đi hay thời gian từng bước của một request."
+          - id: "B"
+            answer: "Log startup chứa các thông số cấu hình của JVM"
+            explanation: "Sai. Log khởi động chỉ ghi lại cấu hình lúc boot ứng dụng, không theo dõi đường đi và độ trễ của các request runtime."
+          - id: "C"
+            answer: "Dùng distributed trace nối các span cùng trace ID"
+            explanation: "Đúng. Distributed tracing gán chung `traceId` cho toàn bộ chuỗi gọi liên dịch vụ, hiển thị cây span với thời lượng từng bước để chỉ rõ service hoặc lệnh nào gây chậm."
+          - id: "D"
+            answer: "Gauge số connection hiện tại ở mỗi connection pool"
+            explanation: "Sai. Gauge cho biết trạng thái pool tức thời tại từng service, không tái hiện chuỗi thực thi xuyên suốt nhiều service của một request."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Thông tin nào phù hợp nhất để tra chi tiết exception xảy ra tại một thời điểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Timer tổng hợp thời gian phản hồi của endpoint"
+            explanation: "Sai. Timer chỉ thống kê số lượng và thời lượng thực thi chứ không lưu nội dung ngoại lệ hay stack trace."
+          - id: "B"
+            answer: "Histogram độ trễ đã gom theo các bucket"
+            explanation: "Sai. Histogram phân nhóm thời gian phản hồi vào các khoảng bucket, không chứa chi tiết exception."
+          - id: "C"
+            answer: "Metric gauge đang đo số worker thread hoạt động"
+            explanation: "Sai. Gauge chỉ phản ánh con số tức thời của worker thread, không mô tả nguyên nhân hay stack trace của lỗi."
+          - id: "D"
+            answer: "Xem log có timestamp, ngữ cảnh và stack trace"
+            explanation: "Đúng. Logs sự kiện rời rạc cung cấp đầy đủ dấu thời gian, thông điệp lỗi, ngữ cảnh (như `traceId`, `spanId`) và stack trace dòng mã gây ra exception."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong Micrometer, ObservationRegistry chủ yếu giữ vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý observation và thông báo các handler"
+            explanation: "Đúng. `ObservationRegistry` là trung tâm tạo/quản lý vòng đời `Observation` và điều phối các sự kiện (`onStart`, `onError`, `onStop`) tới những `ObservationHandler` đã đăng ký."
+          - id: "B"
+            answer: "Lưu mọi log message để truy vấn theo trace ID"
+            explanation: "Sai. Lưu trữ và truy vấn log message là nhiệm vụ của hệ thống logging/aggregator (như Logback + Loki/ELK), không phải `ObservationRegistry`."
+          - id: "C"
+            answer: "Cung cấp kho lưu bền vững toàn bộ trace span"
+            explanation: "Sai. Span sau khi kết thúc được xuất ra backend tracing (Zipkin/Tempo/Jaeger) thông qua handler, `ObservationRegistry` không làm kho lưu trữ bền vững."
+          - id: "D"
+            answer: "Tự mở HTTP endpoint exporter cho mọi registry"
+            explanation: "Sai. Việc mở HTTP endpoint (như `/actuator/prometheus`) thuộc về Spring Boot Actuator và các registry exporter riêng, không phải vai trò của `ObservationRegistry`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Micrometer Observation tích hợp được nhiều tín hiệu bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MeterFilter tự phát hiện mọi child span trong request"
+            explanation: "Sai. `MeterFilter` dùng để lọc, đổi tên hoặc cấu hình thuộc tính của metric, không quản lý quan hệ child span."
+          - id: "B"
+            answer: "Slf4jLogger tự tạo histogram cho mỗi dòng log"
+            explanation: "Sai. SLF4J chỉ đảm nhiệm ghi log, không tự sinh histogram metric cho từng dòng log."
+          - id: "C"
+            answer: "ObservationHandler xử lý sự kiện vòng đời observation"
+            explanation: "Đúng. Một `Observation` chỉ cần đo một lần trong code, còn các `ObservationHandler` khác nhau (cho metrics, tracing, logging) sẽ cùng lắng nghe sự kiện vòng đời để phát ra tín hiệu tương ứng."
+          - id: "D"
+            answer: "HealthIndicator tự xuất cả metric và trace span"
+            explanation: "Sai. `HealthIndicator` của Spring Boot Actuator chỉ báo cáo trạng thái sức khỏe cho `/actuator/health`, không phát triển trace span hay observation chung."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao phải stop một Observation đã start khi công việc kết thúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hoàn tất lifecycle để handler ghi độ trễ và kết quả"
+            explanation: "Đúng. Chỉ khi gọi `observation.stop()` (hoặc đóng try-with-resources tương ứng), các handler mới nhận sự kiện `onStop` để ghi nhận duration vào `Timer` và kết thúc/export span."
+          - id: "B"
+            answer: "Đăng ký lại tên metric trước khi mở observation mới"
+            explanation: "Sai. Gọi `stop()` kết thúc phiên đo hiện tại chứ không phải để đăng ký lại tên metric."
+          - id: "C"
+            answer: "Xóa toàn bộ parent trace để tránh vượt cardinality"
+            explanation: "Sai. Kết thúc observation không xóa parent trace và `traceId` cũng không phải cơ chế giảm cardinality của metric."
+          - id: "D"
+            answer: "Buộc exporter đồng bộ trước khi trả HTTP response"
+            explanation: "Sai. `stop()` đánh dấu kết thúc đo trên observation; việc export telemetry ra ngoài vẫn thường chạy bất đồng bộ theo batch hoặc theo chu kỳ scrape."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi Observation.openScope() được dùng, điều nào cần chú ý khi thoát scope?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng scope để khôi phục observation hiện hành trước đó"
+            explanation: "Đúng. `openScope()` gắn observation hiện tại vào thread-local và trả về `Scope`; luôn phải đóng `Scope` (tốt nhất bằng `try (var scope = observation.openScope())`) để trả lại context trước đó và tránh rò rỉ context."
+          - id: "B"
+            answer: "Stop toàn bộ registry để ngăn tiếp tục ghi metrics"
+            explanation: "Sai. Không bao giờ stop toàn bộ `ObservationRegistry` khi thoát một scope của request."
+          - id: "C"
+            answer: "Xóa tất cả tags của những observation cùng tên"
+            explanation: "Sai. Thoát scope chỉ gỡ observation hiện hành khỏi thread chứ không xóa tags của các observation khác."
+          - id: "D"
+            answer: "Đổi span hiện tại thành root span của trace mới"
+            explanation: "Sai. Đóng scope khôi phục observation/span cha trước đó trên thread, không tạo trace mới."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Trong một Observation, low-cardinality key-value thường phù hợp với dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Order ID duy nhất được sinh cho mỗi request"
+            explanation: "Sai. Order ID tăng không giới hạn theo từng đơn hàng, thuộc nhóm high-cardinality sẽ gây bùng nổ time series nếu đưa vào metric tag."
+          - id: "B"
+            answer: "Email người dùng được gửi trong header xác thực"
+            explanation: "Sai. Email người dùng vừa là high-cardinality vừa chứa dữ liệu cá nhân (PII) nhạy cảm."
+          - id: "C"
+            answer: "Session token thay đổi giữa các lần đăng nhập"
+            explanation: "Sai. Session token thay đổi liên tục và là thông tin xác thực bí mật, không được phép dùng làm low-cardinality tag."
+          - id: "D"
+            answer: "Route mẫu và HTTP method có tập giá trị ổn định"
+            explanation: "Đúng. Route template (như `/orders/{id}`) và HTTP method (`GET`, `POST`) có tập giá trị hữu hạn, ổn định nên rất an toàn làm low-cardinality key-value cho cả metrics và traces."
+        correctAnswerId: "D"
+      - index: 8
+        question: "High-cardinality key-value trong Observation phù hợp với cách dùng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một time series riêng cho từng request ID trong metrics"
+            explanation: "Sai. Đưa `requestId` vào metric tag sẽ tạo vô số time series gây tràn bộ nhớ ứng dụng và time-series database."
+          - id: "B"
+            answer: "Giữ chi tiết trong trace, hạn chế đưa vào metric label"
+            explanation: "Đúng. Mặc định `DefaultMeterObservationHandler` chỉ lấy `lowCardinalityKeyValues` làm metric tag, còn `highCardinalityKeyValues` (như `orderId`, `userId`) được `TracingObservationHandler` ghi làm thuộc tính của span để điều tra chi tiết."
+          - id: "C"
+            answer: "Dùng làm tên metric động khi một request sinh span mới"
+            explanation: "Sai. Tạo tên metric động theo request làm hỏng khả năng tổng hợp truy vấn và gây bùng nổ cardinality nghiêm trọng."
+          - id: "D"
+            answer: "Thay toàn bộ low-cardinality tags để histogram chính xác"
+            explanation: "Sai. Histogram cần các nhãn phân loại hữu hạn ổn định (low-cardinality), không thay thế bằng giá trị high-cardinality."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Micrometer Meters, Cardinality và Histogram"
+    questions:
+      - index: 0
+        question: "Một Metric Counter trong Micrometer thích hợp để đo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số sự kiện như lỗi xử lý được ghi nhận"
+            explanation: "Đúng. `Counter` biểu diễn bộ đếm tích lũy chỉ tăng đơn điệu, rất thích hợp đếm số lượng sự kiện như request lỗi, thanh toán thành công hay retry."
+          - id: "B"
+            answer: "Thời gian trung bình của từng request ở một route"
+            explanation: "Sai. Đo khoảng thời gian xử lý và tính phân bố độ trễ là chức năng của `Timer`."
+          - id: "C"
+            answer: "Giá trị hàng đợi hiện tại có thể tăng hoặc giảm"
+            explanation: "Sai. Đại lượng có thể tăng và giảm theo thời gian phải dùng `Gauge`, vì `Counter` không được phép giảm."
+          - id: "D"
+            answer: "Độ dài một transaction theo từng trace ID"
+            explanation: "Sai. Độ dài thời gian transaction đo bằng `Timer` và không gắn nhãn `traceId` lên metric."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi cần ghi nhận số item đang chờ trong queue tại thời điểm đọc, meter nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Counter cộng thêm mỗi lần hàng đợi tăng một item"
+            explanation: "Sai. `Counter` không thể giảm khi item được lấy ra khỏi queue, nên không phản ánh số item đang chờ hiện tại."
+          - id: "B"
+            answer: "Timer tổng hợp duration của các item đã xử lý"
+            explanation: "Sai. `Timer` đo thời gian xử lý chứ không đo kích thước hiện tại của hàng đợi."
+          - id: "C"
+            answer: "Gauge lấy giá trị hiện tại từ nguồn trạng thái"
+            explanation: "Đúng. `Gauge` đọc trực tiếp giá trị tức thời từ đối tượng trạng thái (như `queue::size` hoặc `AtomicInteger`), phản ánh chính xác mức tăng giảm hiện tại."
+          - id: "D"
+            answer: "DistributionSummary đo số request mỗi giây"
+            explanation: "Sai. `DistributionSummary` thống kê phân bố giá trị của các sự kiện rời rạc không phải thời gian, không dùng để theo dõi kích thước queue tức thời."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Timer của Micrometer chủ yếu đo tập thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số item trong cache tại thời điểm scrape hiện tại"
+            explanation: "Sai. Số item hiện có trong cache là giá trị tức thời nên dùng `Gauge`."
+          - id: "B"
+            answer: "Số message chưa được xác nhận trong message broker"
+            explanation: "Sai. Số message chưa ack biến thiên lên xuống theo trạng thái hàng đợi, phù hợp với `Gauge`."
+          - id: "C"
+            answer: "Số lần gọi và phân bố tổng thời gian thực thi"
+            explanation: "Đúng. `Timer` đồng thời ghi nhận số lượng sự kiện (`count`), tổng thời gian (`totalTime`), giá trị lớn nhất (`max`) và các bucket histogram/percentile nếu được bật."
+          - id: "D"
+            answer: "Số thread đã bị tạo trong suốt vòng đời JVM"
+            explanation: "Sai. Đếm số lượng sự kiện tích lũy dùng `Counter`, không phải `Timer`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi đo kích thước payload tính bằng byte thay vì duration, nên cân nhắc meter nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Timer vì mọi kích thước đều biểu diễn bằng thời gian"
+            explanation: "Sai. `Timer` gắn chặt với đơn vị thời gian (`TimeUnit`), không phù hợp để đo dung lượng byte."
+          - id: "B"
+            answer: "Gauge đếm mọi payload đã hoàn tất trong lịch sử"
+            explanation: "Sai. `Gauge` chỉ lấy mẫu một giá trị tại thời điểm scrape, làm mất phân bố của các payload giữa hai lần scrape."
+          - id: "C"
+            answer: "LongTaskTimer thay cho tổng dung lượng response"
+            explanation: "Sai. `LongTaskTimer` dùng để theo dõi các tác vụ đang chạy kéo dài (duration), không đo kích thước byte."
+          - id: "D"
+            answer: "DistributionSummary cho phân bố giá trị kích thước"
+            explanation: "Đúng. `DistributionSummary` được thiết kế riêng cho các phép đo phân bố giá trị không phải thời gian như kích thước payload theo byte (hỗ trợ base unit, histogram, percentile)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Tại sao tag userId trên mỗi metric request là thiết kế rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm trace ID không còn được truyền qua HTTP header"
+            explanation: "Sai. Metric tag không cản trở cơ chế propagation header của distributed tracing."
+          - id: "B"
+            answer: "Tạo nhiều tổ hợp nhãn và chi phí lưu trữ time series"
+            explanation: "Đúng. Tập `userId` rất lớn và tăng liên tục (high cardinality); mỗi giá trị tạo thành một time series riêng biệt, nhanh chóng làm cạn bộ nhớ ứng dụng và quá tải hệ thống lưu trữ metric."
+          - id: "C"
+            answer: "Buộc timer chuyển thành counter do label không ổn định"
+            explanation: "Sai. Loại meter (`Timer`) không tự biến đổi thành `Counter` vì giá trị nhãn."
+          - id: "D"
+            answer: "Khiến một observation tự động mất trạng thái parent"
+            explanation: "Sai. Tag trên metric không làm mất liên kết parent-child của span trong trace."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Cách nào giúp theo dõi độ trễ theo API mà không gây cardinality quá cao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng HTTP route mẫu thay cho URI chứa ID thực"
+            explanation: "Đúng. Chuẩn hóa đường dẫn về route template (như `/api/users/{id}` thay vì `/api/users/10293`) giữ số lượng time series ở mức hữu hạn bằng đúng số endpoint."
+          - id: "B"
+            answer: "Dùng URL đầy đủ gồm ID để giữ từng request riêng"
+            explanation: "Sai. URL chứa ID thực và query string làm số chuỗi nhãn tăng vô hạn theo từng bản ghi/người dùng."
+          - id: "C"
+            answer: "Dùng request ID làm tag để lọc mọi mẫu độ trễ"
+            explanation: "Sai. `requestId` là duy nhất cho mỗi yêu cầu, gây bùng nổ cardinality cực nhanh."
+          - id: "D"
+            answer: "Dùng timestamp đến mili giây làm tên metric"
+            explanation: "Sai. Đưa timestamp vào tên metric tạo ra metric mới liên tục mỗi mili giây, phá vỡ hệ thống metric."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Nếu cần p95 latency bằng histogram, cần lưu ý cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tạo Counter vì percentile lấy từ số lượng request"
+            explanation: "Sai. `Counter` không lưu thời gian xử lý từng request nên không thể tính p95 latency."
+          - id: "B"
+            answer: "Chỉ bật debug log để collector tự tạo mọi bucket"
+            explanation: "Sai. Debug log không tạo dữ liệu bucket histogram cho `MeterRegistry`."
+          - id: "C"
+            answer: "Bật xuất phân bố hoặc histogram phù hợp với backend"
+            explanation: "Đúng. Cần bật `management.metrics.distribution.percentiles-histogram.<metric>=true` (hoặc cấu hình SLO buckets) để Micrometer xuất các bucket tích lũy cho Prometheus/OTLP tính đúng phân vị p95."
+          - id: "D"
+            answer: "Dùng Gauge để lưu một duration của request mới nhất"
+            explanation: "Sai. Lưu giá trị mới nhất vào `Gauge` làm mất phân bố các request trước đó, không tính được p95."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Vì sao không nên lấy trung bình các p95 theo từng instance để suy ra p95 toàn hệ thống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi instance phải có cùng giá trị p95 dù tải khác nhau"
+            explanation: "Sai. Thực tế các instance thường có p95 khác nhau tùy tải và đặc điểm request."
+          - id: "B"
+            answer: "Histogram chỉ được tạo tại collector không có dữ liệu gốc"
+            explanation: "Sai. Các bucket histogram được ghi nhận ngay tại từng ứng dụng trước khi tổng hợp ở backend."
+          - id: "C"
+            answer: "Percentile không thể gộp bằng trung bình số học đơn giản"
+            explanation: "Đúng. Về mặt toán học, trung bình của các phân vị (average of percentiles) là sai; phải gộp số đếm ở từng bucket histogram trên các instance rồi mới nội suy phân vị (ví dụ `histogram_quantile` trong PromQL)."
+          - id: "D"
+            answer: "Timer chỉ ghi số request chứ không ghi duration"
+            explanation: "Sai. `Timer` có ghi duration và bucket khi bật histogram; vấn đề nằm ở phép toán gộp phân vị qua nhiều instance."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Khi tạo metric tuỳ chỉnh, tên và unit nên được chọn thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên ổn định và unit nhất quán để truy vấn dễ hiểu"
+            explanation: "Đúng. Đặt tên theo quy ước Micrometer (dạng phân tách dấu chấm, ổn định theo thời gian) và khai báo `baseUnit` rõ ràng giúp dashboard, alert và biểu thức truy vấn nhất quán."
+          - id: "B"
+            answer: "Tên ghép trace ID để phân biệt từng lần gọi"
+            explanation: "Sai. Ghép `traceId` vào tên metric khiến không thể gom nhóm hay vẽ biểu đồ chuỗi thời gian."
+          - id: "C"
+            answer: "Đổi unit theo từng request để giảm phép chuyển đổi"
+            explanation: "Sai. Trộn lẫn đơn vị trên cùng một metric làm các phép cộng, tính tỷ lệ và so sánh trở nên vô nghĩa."
+          - id: "D"
+            answer: "Tên trùng nhau nhưng unit thay đổi theo backend"
+            explanation: "Sai. Micrometer tự động chuẩn hóa đơn vị phù hợp cho từng backend (như giây cho Prometheus), không cần tự đổi unit theo cách gây lệch ngữ nghĩa."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "MeterRegistry, Actuator, Prometheus và OTLP Exporter"
+    questions:
+      - index: 0
+        question: "MeterRegistry trong Micrometer thực hiện trách nhiệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ toàn bộ HTTP request body cho mọi observation"
+            explanation: "Sai. `MeterRegistry` chỉ quản lý số liệu thống kê (meters), không lưu trữ nội dung HTTP body."
+          - id: "B"
+            answer: "Quản lý meter để backend lấy hoặc nhận telemetry"
+            explanation: "Đúng. `MeterRegistry` là kho quản lý và tạo các meter (`Counter`, `Timer`, `Gauge`, `DistributionSummary`) với triển khai chuyên biệt theo từng backend như Prometheus, OTLP hay Graphite."
+          - id: "C"
+            answer: "Sinh parent span mới cho mỗi log record của ứng dụng"
+            explanation: "Sai. Quản lý span thuộc về `Tracer` và tầng tracing, không phải `MeterRegistry`."
+          - id: "D"
+            answer: "Xác thực OAuth token của hệ thống nhận telemetry"
+            explanation: "Sai. Xác thực OAuth không phải trách nhiệm cốt lõi của `MeterRegistry`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong Spring Boot, Actuator endpoint nào dùng để xem danh sách metric đã ghi nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "/actuator/health khi cần duyệt các timer theo tên"
+            explanation: "Sai. `/actuator/health` hiển thị trạng thái sống/sẵn sàng của ứng dụng và các dependency."
+          - id: "B"
+            answer: "/actuator/conditions khi cần xem bucket histogram"
+            explanation: "Sai. `/actuator/conditions` hiển thị báo cáo khớp điều kiện auto-configuration."
+          - id: "C"
+            answer: "/actuator/loggers khi cần số lần gọi từng endpoint"
+            explanation: "Sai. `/actuator/loggers` dùng để kiểm tra và đổi cấp độ ghi log."
+          - id: "D"
+            answer: "/actuator/metrics khi endpoint đã được expose"
+            explanation: "Đúng. Sau khi expose trong `management.endpoints.web.exposure.include`, `/actuator/metrics` liệt kê các tên metric và `/actuator/metrics/{name}` xem giá trị cùng tags."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để Prometheus scrape metrics của Spring Boot qua HTTP, thông thường cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm Zipkin exporter để nhận counters từ trace"
+            explanation: "Sai. Zipkin exporter phục vụ xuất trace span, không cung cấp endpoint định dạng Prometheus cho metric."
+          - id: "B"
+            answer: "Thêm Prometheus registry và expose actuator/prometheus"
+            explanation: "Đúng. Cần thêm dependency `micrometer-registry-prometheus` và mở endpoint `prometheus` trong cấu hình web exposure của Actuator để Prometheus scrape `/actuator/prometheus`."
+          - id: "C"
+            answer: "Bật trace sampling để nhận metric trên endpoint"
+            explanation: "Sai. Trace sampling điều khiển tỷ lệ thu thập span, không tạo endpoint `/actuator/prometheus`."
+          - id: "D"
+            answer: "Dùng logging.file.name để sinh định dạng Prometheus"
+            explanation: "Sai. `logging.file.name` chỉ định tệp ghi log văn bản, không xuất dữ liệu metric cho Prometheus."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong mô hình Prometheus pull, ai chủ động thu thập metric?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Prometheus định kỳ scrape endpoint metric ứng dụng"
+            explanation: "Đúng. Prometheus server chủ động thực hiện HTTP GET theo chu kỳ (`scrape_interval`) tới `/actuator/prometheus` của các instance được cấu hình."
+          - id: "B"
+            answer: "Ứng dụng gửi từng request trace tới Prometheus scraper"
+            explanation: "Sai. Theo mô hình pull, ứng dụng không chủ động push từng request tới Prometheus."
+          - id: "C"
+            answer: "Collector đợi ứng dụng gửi toàn bộ log qua stdin"
+            explanation: "Sai. Đây không phải cơ chế thu thập metric HTTP của Prometheus."
+          - id: "D"
+            answer: "Browser của người dùng gửi kết quả timer tới registry"
+            explanation: "Sai. Trình duyệt người dùng không chuyển số liệu server metric cho Prometheus registry."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi dùng OTLP exporter cho metric, cơ chế phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đẩy metric qua giao thức OTLP đến collector/backend"
+            explanation: "Đúng. `OtlpMeterRegistry` định kỳ đóng gói và đẩy (push) dữ liệu metric theo chuẩn OpenTelemetry Protocol (OTLP qua HTTP/protobuf hoặc gRPC) tới OpenTelemetry Collector hoặc backend."
+          - id: "B"
+            answer: "Mở endpoint /actuator/prometheus để collector tự scrape"
+            explanation: "Sai. Mở `/actuator/prometheus` là mô hình pull của Prometheus, không phải cơ chế đẩy OTLP."
+          - id: "C"
+            answer: "Chuyển mọi meter thành câu SQL để database ingest"
+            explanation: "Sai. OTLP truyền dữ liệu qua giao thức OpenTelemetry chuẩn (HTTP/gRPC), không sinh câu SQL trực tiếp."
+          - id: "D"
+            answer: "Dùng traceparent HTTP header để đính kèm time series"
+            explanation: "Sai. Header `traceparent` dùng để truyền ngữ cảnh distributed tracing giữa các service, không dùng để chở dữ liệu metric."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nếu một backend export tạm thời không truy cập được, ứng dụng nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn mọi request đến khi nhận đủ ACK cho từng metric"
+            explanation: "Sai. Chặn luồng xử lý nghiệp vụ chính chỉ vì hệ thống giám sát gặp sự cố sẽ làm sập luôn trải nghiệm người dùng."
+          - id: "B"
+            answer: "Tạo thêm một exporter cho mỗi request thất bại"
+            explanation: "Sai. Khởi tạo thêm exporter liên tục khi mất kết nối sẽ gây rò rỉ tài nguyên và tăng áp lực lỗi."
+          - id: "C"
+            answer: "Xóa tất cả meter khỏi registry khi mất kết nối"
+            explanation: "Sai. Xóa toàn bộ meter làm mất dữ liệu đo cục bộ của ứng dụng ngay cả sau khi kết nối phục hồi."
+          - id: "D"
+            answer: "Giới hạn retry và buffer để tránh cản request chính"
+            explanation: "Đúng. Telemetry export phải chạy bất đồng bộ với kích thước hàng đợi/buffer hữu hạn, timeout ngắn và giới hạn retry (chấp nhận drop dữ liệu đo khi tràn) để bảo vệ tính sẵn sàng của luồng nghiệp vụ."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Vì sao nên đặt giới hạn số tag-value trong metric production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng độ ngẫu nhiên của trace sampling theo request"
+            explanation: "Sai. Giới hạn giá trị tag là biện pháp bảo vệ cardinality cho metric, không điều chỉnh thuật toán ngẫu nhiên của trace sampling."
+          - id: "B"
+            answer: "Bảo đảm mọi log có chính xác một trace ID"
+            explanation: "Sai. Số lượng giá trị tag của metric không quyết định việc gắn `traceId` vào log."
+          - id: "C"
+            answer: "Giảm số time series và chi phí lưu trữ, truy vấn"
+            explanation: "Đúng. Giới hạn số giá trị hợp lệ của tag (ví dụ qua `MeterFilter.maximumAllowableTags(...)`) ngăn chặn bùng nổ cardinality, giữ ổn định RAM, dung lượng lưu trữ TSDB và tốc độ truy vấn."
+          - id: "D"
+            answer: "Làm exporter tự động đổi từ pull sang push"
+            explanation: "Sai. Cấu hình giới hạn tag không làm thay đổi mô hình giao thức truyền của exporter."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Distributed Tracing, Context Propagation và Baggage"
+    questions:
+      - index: 0
+        question: "Một trace trong distributed tracing thường bao gồm những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một dòng log duy nhất ghi lỗi của toàn bộ service"
+            explanation: "Sai. Trace không phải là một dòng log đơn lẻ, mà là đồ thị thời gian các công đoạn thực thi."
+          - id: "B"
+            answer: "Các span của cùng một yêu cầu liên kết qua trace ID"
+            explanation: "Đúng. Một distributed trace là tập hợp cây các span (mỗi span đại diện cho một thao tác/đoạn xử lý) dùng chung một `traceId` và nối nhau bằng quan hệ `parentSpanId`."
+          - id: "C"
+            answer: "Một metric time series duy nhất cho mỗi HTTP route"
+            explanation: "Sai. Time series theo route thuộc về tín hiệu Metrics, không phải cấu trúc của một trace."
+          - id: "D"
+            answer: "Một bean ObservationRegistry dùng chung cả application"
+            explanation: "Sai. `ObservationRegistry` là thành phần runtime tạo observation trong JVM, không phải dữ liệu một trace."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Span parent-child giúp diễn đạt quan hệ nào trong tracing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công việc con nằm trong ngữ cảnh thao tác cha"
+            explanation: "Đúng. Quan hệ `parent-child` biểu thị một span con (như truy vấn DB hoặc gọi HTTP downstream) được kích hoạt và thực thi bên trong phạm vi của một span cha."
+          - id: "B"
+            answer: "Một lần scrape metric thuộc về một collector cụ thể"
+            explanation: "Sai. Hoạt động scrape metric của Prometheus không biểu diễn bằng cây span parent-child."
+          - id: "C"
+            answer: "Một log event luôn tạo parent request mới"
+            explanation: "Sai. Log event tham chiếu tới span đang hoạt động qua MDC chứ không tự tạo parent request mới."
+          - id: "D"
+            answer: "Một exception làm thay đổi tên ứng dụng trong trace"
+            explanation: "Sai. Exception được gắn vào trạng thái/event của span hiện tại, không đổi tên ứng dụng hay quan hệ cha-con."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi hai service trao đổi qua HTTP, thành phần nào cần truyền để nối trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên metric timer trong HTTP query parameter"
+            explanation: "Sai. Tên metric trong query parameter không mang định danh trace/span để nối các service."
+          - id: "B"
+            answer: "Nội dung stack trace ở header Authorization"
+            explanation: "Sai. Header `Authorization` dùng cho thông tin xác thực/token, không dùng để chở stack trace hay trace context."
+          - id: "C"
+            answer: "Giá trị p95 được gắn cố định vào mỗi request"
+            explanation: "Sai. Giá trị p95 là chỉ số thống kê tổng hợp, không phải ngữ cảnh định danh của từng request."
+          - id: "D"
+            answer: "Trace context được truyền qua HTTP headers theo chuẩn"
+            explanation: "Đúng. Service gọi (client như `RestClient`/`WebClient`) chèn trace context vào HTTP headers chuẩn (như W3C `traceparent` hoặc B3) để service nhận trích xuất và tiếp tục cùng `traceId`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Header traceparent của W3C Trace Context thường chứa thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Username, session ID và quyền của người dùng HTTP"
+            explanation: "Sai. W3C `traceparent` không chứa thông tin định danh người dùng hay phân quyền bảo mật."
+          - id: "B"
+            answer: "Trace ID, parent span ID và trace flags theo chuẩn"
+            explanation: "Đúng. Định dạng chuẩn W3C `traceparent` gồm `version-traceId-parentId-traceFlags` (ví dụ cờ sampled), cho phép mọi hệ thống tương thích nối đúng chuỗi span."
+          - id: "C"
+            answer: "Giá trị hiện hành của counter và histogram bucket"
+            explanation: "Sai. `traceparent` chỉ phục vụ distributed tracing propagation, không chứa số liệu metric."
+          - id: "D"
+            answer: "Địa chỉ collector và API key dùng gửi telemetry"
+            explanation: "Sai. Địa chỉ collector và API key là cấu hình exporter phía ứng dụng, không truyền qua `traceparent` giữa các microservice."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nếu service B không nhận được trace context từ A, hậu quả dễ gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "B tự suy ra parent span từ response status của HTTP"
+            explanation: "Sai. HTTP status code (như 200, 500) không chứa thông tin gì về `traceId` hay `parentSpanId` của service A."
+          - id: "B"
+            answer: "Service B có thể tạo root trace nếu mất context từ A"
+            explanation: "Đúng. Khi thiếu header propagation (do chưa instrument client/server hoặc bị proxy lọc mất), service B không thấy ngữ cảnh đến nên khởi tạo một `traceId` mới độc lập, làm đứt gãy trace đầu-cuối."
+          - id: "C"
+            answer: "A tự tạo lại toàn bộ span của B trong local process"
+            explanation: "Sai. Service A không thể biết các bước xử lý nội bộ bên trong service B nếu B không ghi và nối chung trace."
+          - id: "D"
+            answer: "Metric request của B lập tức ngừng thu thập"
+            explanation: "Sai. Việc mất trace context làm đứt chuỗi trace chứ không làm tắt bộ đếm metric request cục bộ của B."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi gửi công việc sang thread pool, tại sao có thể mất span hiện hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi thread mới đều tự dùng trace ID của thread cha"
+            explanation: "Sai. Các worker thread trong thread pool được tái sử dụng qua nhiều tác vụ và không tự động kế thừa `ThreadLocal` tại thời điểm submit tác vụ."
+          - id: "B"
+            answer: "Counter chỉ hoạt động trên thread khởi tạo registry"
+            explanation: "Sai. `Counter` là thread-safe trên mọi thread và không liên quan đến nguyên nhân mất span trên executor."
+          - id: "C"
+            answer: "Exporter sẽ gỡ toàn bộ parent span trước khi submit"
+            explanation: "Sai. Exporter chỉ gửi span đã đóng ra backend, không can thiệp gỡ context khi bạn submit tác vụ vào `Executor`."
+          - id: "D"
+            answer: "Thread-local context không tự truyền sang executor"
+            explanation: "Đúng. Ngữ cảnh observation/span hiện hành thường lưu trong `ThreadLocal`; khi chuyển tác vụ sang `ExecutorService` hoặc `@Async`, phải bọc executor bằng `ContextExecutorService` / `TaskDecorator` để sao chép và khôi phục context."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trong pipeline Reactor bất đồng bộ, cách nào thích hợp để giữ ngữ cảnh tracing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ trace ID trong biến static cho toàn bộ subscription"
+            explanation: "Sai. Biến `static` dùng chung toàn JVM sẽ làm các request đồng thời ghi đè `traceId` của nhau."
+          - id: "B"
+            answer: "Tạo một Timer mới cho mỗi lần chuyển Scheduler"
+            explanation: "Sai. Tạo `Timer` mới không truyền tải ngữ cảnh `Observation`/`Tracer` xuyên qua các toán tử reactive."
+          - id: "C"
+            answer: "Bỏ sampling để span được truyền qua ThreadLocal"
+            explanation: "Sai. Pipeline reactive chuyển đổi qua nhiều thread trên event loop/scheduler nên `ThreadLocal` thuần túy không tự bám theo tín hiệu nếu không có cơ chế propagation."
+          - id: "D"
+            answer: "Dùng Reactor Context và context propagation phù hợp"
+            explanation: "Đúng. Kết hợp `Reactor Context` cùng thư viện `micrometer-context-propagation` (và `Hooks.enableAutomaticContextPropagation()` hoặc `.tap()`/`.contextCapture()`) giúp ngữ cảnh observation/MDC tự đồng bộ qua các chuyển đổi thread."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi đưa baggage chứa tenant ID qua nhiều service, cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Baggage chỉ được dùng nội bộ, không thể ra khỏi JVM"
+            explanation: "Sai. Mục đích của remote baggage là đính kèm metadata qua HTTP/messaging headers để truyền sang các service khác."
+          - id: "B"
+            answer: "Mọi baggage key đều trở thành metric tag mặc định"
+            explanation: "Sai. Baggage không tự động trở thành metric tag mặc định (và nếu cấu hình gắn vào metric cũng phải cẩn thận cardinality)."
+          - id: "C"
+            answer: "Giới hạn nội dung nhạy cảm và chi phí truyền metadata"
+            explanation: "Đúng. Baggage truyền trên mọi request qua wire header (như header `baggage`), nên cần giữ kích thước nhỏ, không nhồi dữ liệu nhạy cảm/PII và chỉ khai báo whitelist các field cần thiết."
+          - id: "D"
+            answer: "Baggage tự cấp quyền truy cập dữ liệu cho tenant"
+            explanation: "Sai. Baggage chỉ là metadata quan sát/truyền ngữ cảnh, tuyệt đối không thay thế cơ chế xác thực và phân quyền bảo mật."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Sự khác biệt quan trọng giữa trace ID và span ID là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trace ID nhận diện metric, span ID nhận diện MeterRegistry"
+            explanation: "Sai. Cả `traceId` và `spanId` đều là định danh của distributed tracing, không phải định danh cho metric hay `MeterRegistry`."
+          - id: "B"
+            answer: "Trace ID chỉ dùng cho logs, span ID chỉ dùng counters"
+            explanation: "Sai. Cả hai được sinh ra trong tracing và cùng được đưa vào log (qua MDC) để liên kết log với đúng span trong trace."
+          - id: "C"
+            answer: "Trace ID nhóm cả trace, span ID nhận diện từng span"
+            explanation: "Đúng. Một yêu cầu đi qua nhiều service chia sẻ chung một `traceId` để gom thành toàn bộ luồng thực thi, trong khi mỗi công đoạn/bước gọi cụ thể có một `spanId` riêng."
+          - id: "D"
+            answer: "Trace ID đổi mỗi bước, span ID giữ nguyên toàn request"
+            explanation: "Sai. Mô tả này bị ngược: `traceId` giữ nguyên xuyên suốt yêu cầu, còn `spanId` thay đổi cho từng bước/span."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Chiến Lược Trace Sampling"
+    questions:
+      - index: 0
+        question: "Khi cấu hình tỷ lệ trace sampling 10%, ý nghĩa phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ 10% log được phép ghi xuống file của ứng dụng"
+            explanation: "Sai. Cấu hình `management.tracing.sampling.probability=0.1` điều chỉnh tỷ lệ lấy mẫu trace, không tự động cắt 90% log ứng dụng."
+          - id: "B"
+            answer: "Chọn một phần trace theo chính sách sampling"
+            explanation: "Đúng. Sampling xác suất 10% giữ lại khoảng 10% số trace (theo quyết định ở root span và truyền cờ sampled qua `traceparent`) để cân bằng khả năng quan sát và chi phí lưu trữ/export."
+          - id: "C"
+            answer: "Timer chỉ đo đúng 10% request trước khi export metric"
+            explanation: "Sai. Micrometer `Timer` vẫn đo toàn bộ 100% request vì metrics có chi phí lưu trữ nhỏ và cần độ chính xác thống kê."
+          - id: "D"
+            answer: "Exporter sẽ luôn lấy đúng mỗi request thứ mười"
+            explanation: "Sai. Xác suất sampling thường dựa trên quyết định ngẫu nhiên/hash theo tỷ lệ trung bình chứ không nhất thiết đếm cứng theo chu kỳ mỗi request thứ mười."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao head-based sampling có thể bỏ lỡ một số trace lỗi hiếm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sampler sẽ tự thêm lỗi vào các trace đã bị loại"
+            explanation: "Sai. Sampler không tự chèn lỗi vào trace; nó chỉ quyết định giữ hay bỏ qua việc export span."
+          - id: "B"
+            answer: "Sampling chỉ áp dụng cho spans kết thúc thành công"
+            explanation: "Sai. Head-based sampling áp dụng lúc bắt đầu request, không phân biệt request đó lát sau thành công hay thất bại."
+          - id: "C"
+            answer: "Quyết định chọn trace trước khi biết kết quả cuối"
+            explanation: "Đúng. Head-based sampling đưa ra quyết định ngay khi root span bắt đầu (trước khi biết request có gặp exception, HTTP 500 hay độ trễ cao ở downstream hay không), nên các lỗi hiếm dễ rơi vào phần bị bỏ qua."
+          - id: "D"
+            answer: "Head-based sampling lấy mẫu sau khi backend nhận đủ span"
+            explanation: "Sai. Lấy mẫu sau khi nhận đủ toàn bộ span của trace ở collector là cơ chế của tail-based sampling, không phải head-based."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Tail-based sampling tại collector thường hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn giữ trace sau khi thấy kết quả và thuộc tính"
+            explanation: "Đúng. Tail-based sampling đệm các span ở OpenTelemetry Collector cho đến khi trace hoàn tất, cho phép giữ 100% các trace có lỗi hoặc độ trễ vượt ngưỡng và chỉ lấy mẫu nhỏ các trace bình thường."
+          - id: "B"
+            answer: "Giảm số request được ứng dụng gửi đến service đích"
+            explanation: "Sai. Sampling chỉ lọc dữ liệu telemetry ở pipeline quan sát, không chặn hay giảm lưu lượng request nghiệp vụ thực tế."
+          - id: "C"
+            answer: "Thay thế mọi bước propagation qua HTTP headers"
+            explanation: "Sai. Collector vẫn cần các span có chung `traceId` nhờ context propagation để gom đủ trace trước khi quyết định giữ hay bỏ."
+          - id: "D"
+            answer: "Gộp tất cả spans khác trace ID thành một trace"
+            explanation: "Sai. Tail-based sampling giữ hoặc loại bỏ từng trace nguyên vẹn theo `traceId`, không gộp các trace khác nhau."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi thay đổi tỷ lệ sampling, tín hiệu nào thường không nên bị ảnh hưởng trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Metric vẫn đếm request theo cấu hình meter độc lập"
+            explanation: "Đúng. Tỷ lệ trace sampling chỉ quyết định phần trăm trace/span được export; các metric trong `MeterRegistry` (như counter tổng request, error rate, timer latency) vẫn ghi nhận đầy đủ 100% lưu lượng."
+          - id: "B"
+            answer: "Tổng số trace được ghi nhận trong backend tracing"
+            explanation: "Sai. Giảm hay tăng tỷ lệ sampling tác động trực tiếp tới số lượng trace lưu được ở backend tracing."
+          - id: "C"
+            answer: "Số span có mặt trong một tập trace đã lấy mẫu"
+            explanation: "Sai. Tỷ lệ sampling thay đổi trực tiếp quy mô tập span được giữ lại trên mỗi đơn vị thời gian."
+          - id: "D"
+            answer: "Lưu lượng span được gửi đến hệ thống tracing"
+            explanation: "Sai. Mục đích chính của việc chỉnh sampling rate là điều tiết lưu lượng span gửi tới hệ thống tracing."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Liên Kết Tín Hiệu, Điều Tra Sự Cố và Bảo Mật Dữ Liệu"
+    questions:
+      - index: 0
+        question: "Khi điều tra một lần request chậm, kết hợp metric và trace thế nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ so tần suất log INFO rồi kết luận không có lỗi"
+            explanation: "Sai. Không có log lỗi không có nghĩa là hệ thống không bị chậm ở truy vấn DB hoặc dịch vụ ngoài."
+          - id: "B"
+            answer: "Dùng p95 tìm route, rồi xem các trace chậm"
+            explanation: "Đúng. Bắt đầu từ Metrics (xem p95/p99 theo route để khoanh vùng endpoint và khung giờ bất thường), sau đó nhảy sang Trace của các request chậm trong khung giờ đó để tìm span nút thắt."
+          - id: "C"
+            answer: "Lấy trung bình các span ID để xác định bước chậm"
+            explanation: "Sai. `spanId` là chuỗi định danh ngẫu nhiên/hex, không phải con số độ trễ để tính trung bình."
+          - id: "D"
+            answer: "Dùng endpoint health thay cho việc phân tích latency"
+            explanation: "Sai. Endpoint `/actuator/health` chỉ kiểm tra tình trạng kết nối cơ bản, không phân tích được độ trễ từng bước của request."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Log có traceId và spanId cung cấp khả năng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự sinh các timer histogram cho mọi method đã log"
+            explanation: "Sai. Việc gắn `traceId`/`spanId` vào dòng log là log correlation, không tự tạo metric histogram."
+          - id: "B"
+            answer: "Thay việc truyền traceparent qua request liên service"
+            explanation: "Sai. Để các service có chung `traceId` in ra log, chúng vẫn bắt buộc phải truyền `traceparent` qua mạng."
+          - id: "C"
+            answer: "Nối log với span qua traceId và spanId tương ứng"
+            explanation: "Đúng. Nhờ Spring Boot tự động đưa `traceId` và `spanId` vào SLF4J MDC, ta có thể lọc toàn bộ log của một giao dịch xuyên nhiều service và nhảy trực tiếp giữa log và biểu đồ span tương ứng."
+          - id: "D"
+            answer: "Bảo đảm log không bao giờ chứa dữ liệu nhạy cảm"
+            explanation: "Sai. Định danh trace không tự lọc PII hay secret nằm trong nội dung thông điệp log."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi gặp log lỗi nhưng trace tương ứng không có trên backend, cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng bean controller do ứng dụng tạo ra"
+            explanation: "Sai. Số lượng controller bean không giải thích vì sao trace của một request đã có `traceId` lại vắng mặt trên backend."
+          - id: "B"
+            answer: "Thứ tự class được Spring component scan nạp"
+            explanation: "Sai. Thứ tự component scan không làm mất span của một request cụ thể trong runtime."
+          - id: "C"
+            answer: "Kích thước package JAR khi build bản release"
+            explanation: "Sai. Kích thước file JAR không quyết định span có được export lên tracing backend hay không."
+          - id: "D"
+            answer: "Cấu hình sampling, propagation và pipeline exporter"
+            explanation: "Đúng. Log có `traceId` nhưng không thấy trace trên backend thường do request không được sample (`sampled=0`), cấu hình exporter/collector sai địa chỉ, rớt buffer do quá tải hoặc span chưa kịp đóng/export."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nếu p99 latency tăng nhưng tỷ lệ lỗi vẫn thấp, hướng khảo sát nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt metric latency vì request đã trả về thành công"
+            explanation: "Sai. Độ trễ đuôi tăng mạnh là dấu hiệu suy giảm hiệu năng sắp dẫn tới timeout hoặc nghẽn dây chuyền, không thể bỏ qua."
+          - id: "B"
+            answer: "Chỉ xem HTTP 500 vì p99 không liên quan throughput"
+            explanation: "Sai. Khi tỷ lệ lỗi vẫn thấp, việc chỉ tìm HTTP 500 sẽ không thấy nguyên nhân gây chậm ở 1% request chậm nhất."
+          - id: "C"
+            answer: "Đổi toàn bộ tên metric để bắt collector tính lại"
+            explanation: "Sai. Đổi tên metric làm đứt lịch sử theo dõi chứ không tìm ra nguyên nhân kỹ thuật làm p99 tăng."
+          - id: "D"
+            answer: "So trace chậm với pool, queue và downstream latency"
+            explanation: "Đúng. Đối chiếu các trace ở vùng p99 với chỉ số connection/thread pool pending, độ dài queue, GC pause hoặc độ trễ dịch vụ downstream giúp xác định chính xác nút thắt cổ chai."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một observation có error nên ghi thông tin như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn toàn bộ exception message làm low-cardinality metric tag"
+            explanation: "Sai. Exception message thường chứa ID, tham số động hoặc dữ liệu nhạy cảm, đưa vào metric tag sẽ gây bùng nổ cardinality và lộ dữ liệu."
+          - id: "B"
+            answer: "Đánh dấu lỗi trong observation/span mà tránh lộ secret"
+            explanation: "Đúng. Gọi `observation.error(ex)` giúp handler ghi nhận trạng thái lỗi (như tên lớp exception hợp chuẩn trên metric và error status trên span) đồng thời cần kiểm soát không làm lộ token/secret."
+          - id: "C"
+            answer: "Gắn stack trace vào tên meter để phân loại từng exception"
+            explanation: "Sai. Stack trace dài và biến thiên không thể làm tên meter."
+          - id: "D"
+            answer: "Thay trace ID bằng nội dung lỗi để dễ truy vấn"
+            explanation: "Sai. `traceId` phải tuân thủ định dạng hex chuẩn (như 128-bit W3C) để nối hệ thống phân tán."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi thiết kế custom metrics cho HTTP endpoint, cách nào giúp tránh lộ PII?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng route template và nhãn loại kết quả đã chuẩn hóa"
+            explanation: "Đúng. Sử dụng template đường dẫn (như `/customers/{id}`) và nhóm giá trị kết quả chuẩn hóa (như `SUCCESS`, `VALIDATION_ERROR`) vừa đảm bảo low cardinality vừa không đưa dữ liệu cá nhân vào metrics."
+          - id: "B"
+            answer: "Gắn nguyên email của khách hàng vào mọi request tag"
+            explanation: "Sai. Email khách hàng là dữ liệu định danh cá nhân (PII) và gây high-cardinality."
+          - id: "C"
+            answer: "Đưa access token vào metric label để tái tạo request"
+            explanation: "Sai. Đưa access token vào metric là lỗ hổng bảo mật nghiêm trọng làm lộ thông tin xác thực."
+          - id: "D"
+            answer: "Ghi payload đầy đủ trong tên timer trước khi publish"
+            explanation: "Sai. Payload request thường chứa PII và làm tên timer tăng vô hạn."
+        correctAnswerId: "A"
+  - groupID: 7
+    groupName: "Kiểm Thử Observability, Tối Ưu Chi Phí và Exemplar"
+    questions:
+      - index: 0
+        question: "Để kiểm thử context propagation qua hai service, assertion nào có ý nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi service phải tạo trace ID khác để khỏi trùng nhau"
+            explanation: "Sai. Nếu mỗi service tạo `traceId` khác nhau thì nghĩa là context propagation đã thất bại."
+          - id: "B"
+            answer: "Mỗi span B phải có cùng span ID với span bên A"
+            explanation: "Sai. Span bên B phải có `spanId` mới của riêng nó và trường `parentSpanId` trỏ về `spanId` của client span bên A (trừ cấu hình đặc biệt hiếm gặp)."
+          - id: "C"
+            answer: "B chỉ cần trả HTTP 200 mà không xem trace context"
+            explanation: "Sai. HTTP 200 chỉ chứng minh API trả lời thành công, không kiểm chứng việc header `traceparent` đã được truyền và nối đúng."
+          - id: "D"
+            answer: "Trace B dùng cùng trace ID và nối parent đến A"
+            explanation: "Đúng. Kiểm thử propagation cần xác nhận span tại service B giữ nguyên `traceId` từ A và có `parentId` khớp với span gọi đi của A (có thể kiểm bằng `TestObservationRegistry` hoặc `SimpleTracer`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi kiểm thử export metrics ra Prometheus, nên kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi request phải tạo thêm một metric name duy nhất"
+            explanation: "Sai. Một metric name phải ổn định qua các request; mỗi request chỉ tăng giá trị hoặc ghi thêm mẫu vào meter đó."
+          - id: "B"
+            answer: "Giá trị của gauge phải luôn bằng số lần request"
+            explanation: "Sai. `Gauge` đo trạng thái tức thời (như bộ nhớ, queue), còn tổng số lần request đo bằng `Counter` hoặc `Timer.count()`."
+          - id: "C"
+            answer: "Kiểm tra metric và nhãn tại endpoint đã expose"
+            explanation: "Đúng. Test tích hợp có thể thực thi nghiệp vụ rồi gọi GET `/actuator/prometheus` (hoặc kiểm tra `PrometheusMeterRegistry.scrape()`), xác nhận đúng tên metric, đơn vị chuẩn hóa và các tag/value kỳ vọng."
+          - id: "D"
+            answer: "Chỉ cần actuator health trả UP là registry đã scrape"
+            explanation: "Sai. `/actuator/health` trả `UP` không chứng minh custom metric đã được đăng ký đúng tên và tag trên `/actuator/prometheus`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong môi trường production, muốn giảm chi phí lưu trace mà vẫn tìm được sự cố, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi mọi span thành log INFO để giữ đúng quan hệ cha con"
+            explanation: "Sai. Log văn bản không tự biểu diễn cây thời gian span trực quan và vẫn tốn chi phí lưu trữ log lớn."
+          - id: "B"
+            answer: "Sampling có mục tiêu kết hợp metrics và trace"
+            explanation: "Đúng. Dùng metrics liên tục trên 100% lưu lượng để phát hiện xu hướng/cảnh báo, kết hợp lấy mẫu trace thông minh (tỷ lệ thấp cho traffic bình thường và giữ ưu tiên trace lỗi/chậm qua tail-based sampling) giúp tối ưu chi phí mà không mù sự cố."
+          - id: "C"
+            answer: "Tăng số high-cardinality tag cho tất cả metric timer"
+            explanation: "Sai. Tăng high-cardinality tag trên metrics làm chi phí TSDB tăng vọt chứ không giúp tiết kiệm chi phí quan sát."
+          - id: "D"
+            answer: "Tắt propagation để mỗi service chỉ có trace cục bộ"
+            explanation: "Sai. Tắt propagation làm mất khả năng lần vết xuyên dịch vụ khi điều tra lỗi phân tán."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi backend hỗ trợ exemplar của histogram, lợi ích quan trọng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng exemplar thay mọi tag route trong toàn bộ registry"
+            explanation: "Sai. Exemplar là mẫu đính kèm bổ sung cho bucket histogram, không thay thế các low-cardinality tag như `uri` hay `method`."
+          - id: "B"
+            answer: "Gắn mẫu đo metric với trace để mở chi tiết request"
+            explanation: "Đúng. Exemplar đính kèm `trace_id` và `span_id` của một request đại diện ngay lên điểm dữ liệu/bucket trên biểu đồ metric (như Grafana + Prometheus + Tempo), cho phép nhấp thẳng từ đỉnh latency sang trace chi tiết."
+          - id: "C"
+            answer: "Tự động tăng sampling cho tất cả metric cùng tên"
+            explanation: "Sai. Exemplar chỉ lưu tham chiếu tới trace đã được sample tại thời điểm ghi nhận mẫu đo, không tự động nâng tỷ lệ sampling."
+          - id: "D"
+            answer: "Chuyển toàn bộ log của trace thành metric mới"
+            explanation: "Sai. Exemplar liên kết giữa metric và trace, không chuyển đổi log thành metric."
+        correctAnswerId: "B"

@@ -1,0 +1,1168 @@
+quiz:
+  - groupID: 1
+    groupName: 'Số nguyên, thăng hạng kiểu, tràn số và phép chia'
+    questions:
+      - index: 0
+        question: 'Kiểu nguyên thủy `int` trong Java có biểu diễn nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '32 bit, là số nguyên có dấu theo bù hai.'
+            explanation: 'Đúng vì theo đặc tả Java, `int` có kích thước cố định 32 bit, biểu diễn số nguyên có dấu dạng bù hai trong khoảng `-2^31` đến `2^31 - 1`.'
+          - id: B
+            answer: '32 bit nhưng không mang dấu.'
+            explanation: 'Sai vì `int` luôn mang dấu (signed); kiểu nguyên thủy 16-bit không dấu duy nhất trong Java là `char`.'
+          - id: C
+            answer: '64 bit và có dấu theo bù hai.'
+            explanation: 'Sai vì 64 bit có dấu theo bù hai là biểu diễn của kiểu `long`, không phải `int`.'
+          - id: D
+            answer: '16 bit và có dấu theo bù hai.'
+            explanation: 'Sai vì 16 bit có dấu theo bù hai là biểu diễn của kiểu `short`.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Muốn lưu literal thập phân `3_000_000_000` trong biến `long`, khai báo nào biên dịch?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`long n = 3_000_000_000L;`'
+            explanation: 'Đúng vì `3_000_000_000` vượt quá `Integer.MAX_VALUE` (`2_147_483_647`), nên cần hậu tố `L` để trình biên dịch hiểu đây là literal kiểu `long`.'
+          - id: B
+            answer: '`long n = 3_000_000_000F;`'
+            explanation: 'Sai vì hậu tố `F` tạo literal kiểu `float`, và không thể gán `float` vào biến `long` nếu không ép kiểu tường minh.'
+          - id: C
+            answer: '`long n = (long) 3_000_000_000;`'
+            explanation: 'Sai vì literal `3_000_000_000` không có hậu tố `L` vẫn bị coi là `int` nên gây lỗi vượt miền `int` ngay trước khi ép kiểu.'
+          - id: D
+            answer: '`long n = 3_000_000_000;`'
+            explanation: 'Sai vì mọi literal số nguyên không có hậu tố đều mặc định là `int`, nên giá trị 3 tỷ sẽ báo lỗi biên dịch "integer number too large".'
+        correctAnswerId: A
+      - index: 2
+        question: 'Nếu `a` và `b` đều là biến `byte`, biểu thức `a + b` có kiểu gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kiểu `short` để hạn chế nguy cơ tràn số.'
+            explanation: 'Sai vì quy tắc binary numeric promotion trong Java nâng các kiểu nhỏ hơn `int` (`byte`, `short`, `char`) lên ít nhất là `int`, không nâng lên `short`.'
+          - id: B
+            answer: 'Kiểu `int` vì phép cộng thực hiện thăng hạng số nguyên.'
+            explanation: 'Đúng vì trong phép toán số học hai ngôi trên các toán hạng nhỏ hơn `int`, Java luôn thăng hạng cả `a` và `b` lên `int` trước khi cộng.'
+          - id: C
+            answer: 'Kiểu `long` để chứa được mọi tổng byte.'
+            explanation: 'Sai vì kết quả chỉ lên `long` nếu một trong hai toán hạng có kiểu `long`.'
+          - id: D
+            answer: 'Kiểu `byte` vì hai toán hạng đều là byte.'
+            explanation: 'Sai vì Java không thực hiện phép cộng trực tiếp ở kiểu `byte`; mọi phép `+` trên `byte` đều cho kết quả `int`.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Với `short s = 100; s = s + 1;`, điều gì xảy ra khi biên dịch?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Biên dịch vì Java tự thu hẹp về `short`.'
+            explanation: 'Sai vì phép gán `=` thông thường không tự động thu hẹp biểu thức kiểu `int` có chứa biến (`s + 1`) về `short`.'
+          - id: B
+            answer: 'Không biên dịch vì `s + 1` có kiểu `int`.'
+            explanation: 'Đúng vì `s` được thăng hạng thành `int` khi cộng với `1`, nên `s + 1` mang kiểu `int` và không thể gán lại vào biến `short` nếu thiếu ép kiểu `(short)`.'
+          - id: C
+            answer: 'Không biên dịch vì `short` cấm toán tử cộng.'
+            explanation: 'Sai vì `short` vẫn dùng được toán tử `+`, chỉ là kết quả biểu thức có kiểu `int`.'
+          - id: D
+            answer: 'Biên dịch vì phép cộng giữ kiểu `short`.'
+            explanation: 'Sai vì phép cộng số nguyên trên `short` luôn cho kết quả kiểu `int`.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Với `short s = 100; s += 1;`, kết quả nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Biên dịch; `+=` thu hẹp kết quả về `short`.'
+            explanation: 'Đúng vì theo đặc tả Java, toán tử gán ghép `s += 1` tương đương với `s = (short) (s + 1)` nên tự chèn bước ép kiểu thu hẹp về `short`.'
+          - id: B
+            answer: 'Không biên dịch do `s + 1` luôn là `int`.'
+            explanation: 'Sai vì tuy `s + 1` là `int` nhưng toán tử `+=` có kèm ép kiểu thu hẹp ngầm định nên vẫn biên dịch bình thường.'
+          - id: C
+            answer: 'Ném ngoại lệ vì `short` không được dùng `+=`.'
+            explanation: 'Sai vì `short` hỗ trợ đầy đủ các toán tử gán ghép như `+=`, `-=` và không ném ngoại lệ.'
+          - id: D
+            answer: 'Biên dịch nhưng biến `s` đổi thành kiểu `int`.'
+            explanation: 'Sai vì Java là ngôn ngữ định kiểu tĩnh; kiểu của biến `s` luôn giữ nguyên là `short`.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Kết quả của `Integer.MAX_VALUE + 1` khi tính bằng `int` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về giá trị `0` sau khi tràn.'
+            explanation: 'Sai vì phép cộng số học bù hai không đặt lại kết quả về `0` khi vượt `MAX_VALUE`.'
+          - id: B
+            answer: 'Quay vòng thành `Integer.MIN_VALUE`.'
+            explanation: 'Đúng vì trong số học bù hai 32 bit không kiểm tra tràn của toán tử `+`, `0x7FFFFFFF + 1` quay vòng (wrap around) thành `0x80000000` tức `Integer.MIN_VALUE`.'
+          - id: C
+            answer: 'Giữ ở giá trị `Integer.MAX_VALUE`.'
+            explanation: 'Sai vì Java không dùng cơ chế bão hòa (saturating arithmetic) cho toán tử `+`.'
+          - id: D
+            answer: 'Ném `ArithmeticException` khi vượt miền.'
+            explanation: 'Sai vì toán tử `+` chuẩn bỏ qua lỗi tràn một cách im lặng; chỉ các hàm như `Math.addExact` mới ném `ArithmeticException`.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Điều gì xảy ra khi `Math.addExact(Integer.MAX_VALUE, 1)` được gọi?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về `Integer.MIN_VALUE` do quay vòng.'
+            explanation: 'Sai vì quay vòng im lặng là hành vi của toán tử `+`, còn `Math.addExact` được thiết kế để phát hiện tràn số.'
+          - id: B
+            answer: 'Chuyển kết quả lên kiểu `long` tự động.'
+            explanation: 'Sai vì chữ ký của `Math.addExact(int, int)` luôn trả về kiểu `int`.'
+          - id: C
+            answer: 'Trả về `Integer.MAX_VALUE` do bão hòa.'
+            explanation: 'Sai vì `Math.addExact` không kẹp giá trị tại biên trên mà báo lỗi rõ ràng.'
+          - id: D
+            answer: 'Ném `ArithmeticException` khi phép cộng tràn.'
+            explanation: 'Đúng vì các phương thức `*Exact` trong `java.lang.Math` kiểm tra tràn miền kiểu đích và ném `ArithmeticException("integer overflow")` ngay khi tràn.'
+        correctAnswerId: D
+      - index: 7
+        question: 'Khi tích của hai biến `long` vượt phạm vi, `Math.multiplyExact` có hành vi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về số `long` đã quay vòng như toán tử `*`.'
+            explanation: 'Sai vì quay vòng âm thầm là hành vi của toán tử `*` thường, không phải `multiplyExact`.'
+          - id: B
+            answer: 'Giữ giá trị lớn nhất biểu diễn được của `long`.'
+            explanation: 'Sai vì `Math.multiplyExact` không dùng phép nhân bão hòa.'
+          - id: C
+            answer: 'Tự tạo `BigInteger` để giữ đầy đủ tích.'
+            explanation: 'Sai vì kiểu trả về của `Math.multiplyExact(long, long)` là `long`, không tự chuyển sang `BigInteger`.'
+          - id: D
+            answer: 'Ném `ArithmeticException` thay vì quay vòng.'
+            explanation: 'Đúng vì `Math.multiplyExact(long, long)` phát hiện tràn 64-bit và ném `ArithmeticException("long overflow")` thay vì trả kết quả sai lệch.'
+        correctAnswerId: D
+      - index: 8
+        question: 'Giá trị `Math.abs(Integer.MIN_VALUE)` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ném `ArithmeticException` trong mọi JDK.'
+            explanation: 'Sai vì `Math.abs` không ném ngoại lệ (muốn ném ngoại lệ khi trị tuyệt đối `MIN_VALUE` phải dùng `Math.absExact` từ Java 15).'
+          - id: B
+            answer: 'Vẫn là `Integer.MIN_VALUE` do tràn số.'
+            explanation: 'Đúng vì trong biểu diễn bù hai 32 bit, `-Integer.MIN_VALUE` (`+2_147_483_648`) vượt quá `Integer.MAX_VALUE` (`2_147_483_647`) nên bị tràn và quay về chính `Integer.MIN_VALUE`.'
+          - id: C
+            answer: 'Bằng `Integer.MAX_VALUE` do giới hạn giá trị.'
+            explanation: 'Sai vì `Math.abs` không kẹp giá trị về `Integer.MAX_VALUE`.'
+          - id: D
+            answer: 'Bằng `0` vì trị tuyệt đối gây tràn.'
+            explanation: 'Sai vì phép lấy bù hai của `0x80000000` (`~x + 1`) cho lại đúng `0x80000000`, không phải `0`.'
+        correctAnswerId: B
+      - index: 9
+        question: 'Biểu thức Java `7 / 2` với hai literal nguyên cho kết quả nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Số nguyên `4`, vì phép chia làm tròn gần.'
+            explanation: 'Sai vì phép chia số nguyên trong Java cắt bỏ phần thập phân về phía 0 chứ không làm tròn gần.'
+          - id: B
+            answer: 'Số thực `3.5`, kiểu `double` tự chọn.'
+            explanation: 'Sai vì cả hai toán hạng đều là `int` nên toán tử `/` thực hiện phép chia nguyên.'
+          - id: C
+            answer: 'Số nguyên `3`, phần lẻ của thương bị bỏ.'
+            explanation: 'Đúng vì phép chia giữa hai số `int` trả về kết quả `int` và cắt phần thập phân về phía 0 (`3.5` thành `3`).'
+          - id: D
+            answer: 'Số thực `3.0`, kiểu kết quả là `double`.'
+            explanation: 'Sai vì biểu thức `7 / 2` có kiểu kết quả là `int`, không phải `double`.'
+        correctAnswerId: C
+      - index: 10
+        question: 'Trong Java, `-7 % 3` có kết quả nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`-1`, phần dư cùng dấu với số bị chia.'
+            explanation: 'Đúng vì toán tử `%` trong Java thỏa mãn `(a / b) * b + (a % b) == a` với phép chia cắt về 0, nên `-7 = (-2) * 3 + (-1)` và phần dư mang dấu của `-7`.'
+          - id: B
+            answer: '`2`, phần dư luôn không âm với mọi toán hạng.'
+            explanation: 'Sai vì phần dư không âm theo số chia dương là hành vi của `Math.floorMod(-7, 3)`, không phải toán tử `%`.'
+          - id: C
+            answer: '`-2`, lấy dấu theo số chia là số dương.'
+            explanation: 'Sai vì giá trị phần dư khi chia 7 cho 3 có độ lớn 1 chứ không phải 2, và dấu phụ thuộc số bị chia.'
+          - id: D
+            answer: '`1`, lấy trị tuyệt đối của phần dư.'
+            explanation: 'Sai vì toán tử `%` giữ dấu âm của số bị chia (`-7`) chứ không lấy trị tuyệt đối.'
+        correctAnswerId: A
+      - index: 11
+        question: '`Math.floorDiv(-7, 3)` trả về giá trị nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`-3`, thương được làm tròn về âm vô cực.'
+            explanation: 'Đúng vì thương thực `-7 / 3 ≈ -2.333...`; `Math.floorDiv` làm tròn xuống về phía âm vô cực (`floor`) nên cho kết quả `-3`.'
+          - id: B
+            answer: '`-1`, kết quả chỉ là phần dư có dấu.'
+            explanation: 'Sai vì `-1` là phần dư của `-7 % 3`, không phải thương của `floorDiv`.'
+          - id: C
+            answer: '`2`, thương được đổi thành phần dư dương.'
+            explanation: 'Sai vì `2` là kết quả của `Math.floorMod(-7, 3)`, còn `floorDiv` trả về thương phép chia.'
+          - id: D
+            answer: '`-2`, thương được cắt về phía số không.'
+            explanation: 'Sai vì `-2` là kết quả của toán tử chia nguyên thông thường `-7 / 3`, không phải `floorDiv`.'
+        correctAnswerId: A
+      - index: 12
+        question: '`Math.floorMod(-7, 3)` trả về giá trị nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`-2`, là trị âm của phần dư không dấu.'
+            explanation: 'Sai vì `floorMod` thỏa mãn `floorDiv(x, y) * y + floorMod(x, y) == x`, nên với `floorDiv = -3` thì phần dư là `-7 - (-3)*3 = 2`.'
+          - id: B
+            answer: '`1`, bằng trị tuyệt đối của toán tử `%`.'
+            explanation: 'Sai vì `-7 = (-3) * 3 + 2`, không phải phần dư `1`.'
+          - id: C
+            answer: '`-1`, giống toán tử phần dư `%` của Java.'
+            explanation: 'Sai vì `-1` là kết quả của `-7 % 3`, còn `floorMod` đồng bộ với `floorDiv` để cùng dấu với số chia dương.'
+          - id: D
+            answer: '`2`, theo phép floorMod với số chia dương.'
+            explanation: 'Đúng vì `Math.floorMod(-7, 3)` cho phần dư cùng dấu với số chia (`3 > 0`), tức `-7 - (-3 * 3) = 2`.'
+        correctAnswerId: D
+  - groupID: 2
+    groupName: 'Ép kiểu, dịch bit, Unsigned và Boxing/Unboxing'
+    questions:
+      - index: 0
+        question: 'Khi ép kiểu `(int) 7.9d`, kết quả nhận được là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`7`, do phần thập phân bị cắt về phía không.'
+            explanation: 'Đúng vì phép ép kiểu thu hẹp từ `double` sang `int` trong Java cắt bỏ toàn bộ phần thập phân về phía 0 chứ không làm tròn.'
+          - id: B
+            answer: '`8`, do tự làm tròn tới số nguyên gần nhất.'
+            explanation: 'Sai vì muốn làm tròn tới số nguyên gần nhất cần dùng `Math.round(7.9d)`.'
+          - id: C
+            answer: 'Lỗi biên dịch, vì không thể ép `double` sang `int`.'
+            explanation: 'Sai vì Java cho phép ép kiểu thu hẹp tường minh `(int)` từ `double` sang `int`.'
+          - id: D
+            answer: '`7.9`, vì giữ nguyên phần thập phân của double.'
+            explanation: 'Sai vì kiểu nguyên `int` không thể lưu phần thập phân.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi ép kiểu `(int) Double.NaN`, kết quả là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`0`, theo quy tắc thu hẹp số thực sang nguyên.'
+            explanation: 'Đúng vì theo đặc tả ngôn ngữ Java (JLS §5.1.3), khi thu hẹp giá trị `NaN` của số thực sang bất kỳ kiểu nguyên nào, kết quả luôn là `0`.'
+          - id: B
+            answer: '`Integer.MIN_VALUE`, vì NaN nhỏ hơn mọi số.'
+            explanation: 'Sai vì `Integer.MIN_VALUE` là kết quả khi ép `Double.NEGATIVE_INFINITY` hoặc số âm nhỏ hơn `Integer.MIN_VALUE`, không phải `NaN`.'
+          - id: C
+            answer: '`Integer.MAX_VALUE`, vì NaN vượt mọi số.'
+            explanation: 'Sai vì `Integer.MAX_VALUE` là kết quả khi ép `Double.POSITIVE_INFINITY` hoặc số dương vượt `Integer.MAX_VALUE`.'
+          - id: D
+            answer: 'Ném `ArithmeticException`, vì NaN không hữu hạn.'
+            explanation: 'Sai vì phép ép kiểu `(int)` không bao giờ ném `ArithmeticException` đối với `NaN` hay vô cực.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Khi ép `(int) Double.POSITIVE_INFINITY`, Java cho kết quả nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`0`, vì giá trị vô cực không có phần nguyên.'
+            explanation: 'Sai vì `0` chỉ là kết quả của `(int) Double.NaN`.'
+          - id: B
+            answer: '`Integer.MIN_VALUE`, do tràn vòng số nguyên.'
+            explanation: 'Sai vì thu hẹp số thực sang số nguyên dùng cơ chế kẹp bão hòa ở hai đầu biên chứ không quay vòng.'
+          - id: C
+            answer: '`Integer.MAX_VALUE`, vì bị chặn ở biên trên.'
+            explanation: 'Đúng vì theo JLS §5.1.3, giá trị số thực quá lớn hoặc `+Infinity` khi ép sang `int` được kẹp về `Integer.MAX_VALUE`.'
+          - id: D
+            answer: 'Ném `ArithmeticException`, vì không chuyển được.'
+            explanation: 'Sai vì ép kiểu số thực sang số nguyên không ném ngoại lệ.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Đoạn `long n = 1 << 40;` gán giá trị nào cho `n`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`256`, vì 40 được rút gọn theo khoảng dịch của `int`.'
+            explanation: 'Đúng vì toán hạng trái `1` có kiểu `int` nên phép dịch `<<` chỉ dùng 5 bit thấp của khoảng dịch (`40 & 31 = 8`), cho ra `1 << 8 = 256` trước khi mở rộng lên `long`.'
+          - id: B
+            answer: '`1099511627776`, vì biến đích có kiểu `long`.'
+            explanation: 'Sai vì phép tính `1 << 40` được định kiểu theo toán hạng trái `int` trước khi gán sang biến `long n`.'
+          - id: C
+            answer: 'Lỗi biên dịch, vì khoảng dịch bit vượt 31.'
+            explanation: 'Sai vì Java không báo lỗi biên dịch khi khoảng dịch lớn hơn 31 mà áp dụng phép chia lấy dư theo 32 (mask `0x1F`).'
+          - id: D
+            answer: '`0`, vì dịch quá 31 bit làm mất mọi bit.'
+            explanation: 'Sai vì `1 << 40` không dịch hết 40 bit trên `int`, mà tương đương `1 << (40 % 32) = 1 << 8 = 256`.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Đoạn `long n = 1L << 40;` gán giá trị nào cho `n`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`1099511627776`, vì toán hạng trái có kiểu `long`.'
+            explanation: 'Đúng vì `1L` có kiểu `long` (64 bit), nên phép dịch dùng 6 bit thấp của khoảng dịch (`40 & 63 = 40`) và tính đúng `2^40 = 1099511627776`.'
+          - id: B
+            answer: '`256`, vì mọi phép dịch đều được tính bằng `int`.'
+            explanation: 'Sai vì kiểu của phép dịch bit phụ thuộc vào toán hạng bên trái sau unary numeric promotion: nếu bên trái là `long` thì phép dịch thực hiện ở 64-bit `long`.'
+          - id: C
+            answer: '`0`, vì 40 vượt kích thước toán hạng số nguyên.'
+            explanation: 'Sai vì `1L` có kích thước 64 bit nên vị trí bit thứ 40 hoàn toàn nằm trong phạm vi của `long`.'
+          - id: D
+            answer: 'Lỗi biên dịch, vì Java giới hạn số bit dịch ở 31.'
+            explanation: 'Sai vì `1L << 40` hợp lệ hoàn toàn và biên dịch bình thường.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Khi gọi `Integer.parseInt("2147483648")`, điều gì xảy ra?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về `Integer.MIN_VALUE` do tràn vòng.'
+            explanation: 'Sai vì `Integer.parseInt` kiểm tra tràn miền `int` chứ không cho quay vòng âm thầm.'
+          - id: B
+            answer: 'Ném `NumberFormatException` vì vượt miền.'
+            explanation: 'Đúng vì `"2147483648"` lớn hơn `Integer.MAX_VALUE` (`2147483647`), nên `Integer.parseInt` không biểu diễn được thành `int` có dấu và ném `NumberFormatException`.'
+          - id: C
+            answer: 'Trả về `Integer.MAX_VALUE` do bị giới hạn.'
+            explanation: 'Sai vì `parseInt` không kẹp chuỗi vượt biên về `MAX_VALUE`.'
+          - id: D
+            answer: 'Tự trả về `long` vì chuỗi quá phạm vi `int`.'
+            explanation: 'Sai vì chữ ký của `Integer.parseInt` cố định kiểu trả về là `int`; muốn phân tích giá trị này phải dùng `Long.parseLong` hoặc `Integer.parseUnsignedInt`.'
+        correctAnswerId: B
+      - index: 6
+        question: '`Integer.toUnsignedString(-1)` tạo chuỗi thập phân nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`2147483647`, vì bỏ bit dấu của số nguyên.'
+            explanation: 'Sai vì `toUnsignedString` không xóa bit dấu mà diễn giải tất cả 32 bit như một số nguyên không dấu (`0xFFFFFFFF = 2^32 - 1`).'
+          - id: B
+            answer: '`4294967295`, diễn giải số không dấu 32 bit.'
+            explanation: 'Đúng vì `-1` trong bù hai có toàn bộ 32 bit là `1` (`0xFFFFFFFF`), khi hiểu là số không dấu 32 bit sẽ bằng `2^32 - 1 = 4294967295`.'
+          - id: C
+            answer: '`-1`, vì vẫn hiển thị giá trị có dấu ban đầu.'
+            explanation: 'Sai vì hiển thị có dấu là hành vi của `Integer.toString(-1)`, còn `toUnsignedString` không bao giờ có dấu âm.'
+          - id: D
+            answer: '`0`, vì số âm được quy đổi về không.'
+            explanation: 'Sai vì các bit của `-1` được giữ nguyên để tính giá trị không dấu tương ứng là `4294967295`.'
+        correctAnswerId: B
+      - index: 7
+        question: '`Integer.compareUnsigned(-1, 1)` cho kết quả có dấu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Âm, vì `-1` nhỏ hơn `1` khi so sánh signed.'
+            explanation: 'Sai vì `compareUnsigned` không so sánh có dấu; đó là kết quả của `Integer.compare(-1, 1)`.'
+          - id: B
+            answer: 'Ném ngoại lệ, vì không thể so unsigned số âm.'
+            explanation: 'Sai vì `compareUnsigned` xem hai tham số `int` như mẫu 32 bit không dấu hợp lệ, không ném ngoại lệ.'
+          - id: C
+            answer: 'Dương, vì `-1` lớn hơn `1` theo unsigned.'
+            explanation: 'Đúng vì theo biểu diễn không dấu 32 bit, `-1` tương ứng `4294967295` (`0xFFFFFFFF`), lớn hơn `1` nên `compareUnsigned(-1, 1)` trả về số dương (`1`).'
+          - id: D
+            answer: 'Bằng không, vì bỏ bit dấu làm hai số bằng nhau.'
+            explanation: 'Sai vì mẫu bit của `-1` (`0xFFFFFFFF`) và `1` (`0x00000001`) khác nhau hoàn toàn.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Với `Integer a = 127; Integer b = 127;`, nhận định nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`a == b` không xác định cả ở phạm vi 127.'
+            explanation: 'Sai vì đặc tả Java (JLS §5.1.7) bắt buộc JVM phải cache các giá trị `Integer` ít nhất trong khoảng `-128` đến `127` khi autoboxing.'
+          - id: B
+            answer: '`a == b` luôn sai vì tạo hai đối tượng mới.'
+            explanation: 'Sai vì `Integer.valueOf(127)` dùng trong autoboxing trả về cùng một instance trong `IntegerCache`.'
+          - id: C
+            answer: '`a == b` lỗi biên dịch với hai wrapper.'
+            explanation: 'Sai vì `==` giữa hai tham chiếu `Integer` biên dịch hợp lệ để so sánh danh tính tham chiếu.'
+          - id: D
+            answer: '`a == b` đúng theo bảo đảm cache cho 127.'
+            explanation: 'Đúng vì autoboxing gọi `Integer.valueOf(127)`, trả về cùng đối tượng trong `IntegerCache` (bắt buộc cho `-128..127`), nên `a == b` là `true`.'
+        correctAnswerId: D
+      - index: 9
+        question: 'Với `Integer a = 1000; Integer b = 1000;`, nên so sánh giá trị thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'So `System.identityHashCode(a)` và `System.identityHashCode(b)`.'
+            explanation: 'Sai vì `identityHashCode` phản ánh định danh object chứ không phải giá trị số học, nên hai instance `1000` khác nhau thường có identityHashCode khác nhau.'
+          - id: B
+            answer: 'Dùng `a == b`, vì boxing luôn dùng cùng instance.'
+            explanation: 'Sai vì `1000` mặc định nằm ngoài vùng `IntegerCache` (`-128..127`), nên `a` và `b` có thể là hai đối tượng khác nhau khiến `a == b` trả về `false`.'
+          - id: C
+            answer: 'Dùng `a.equals(b)`, không dựa vào identity `==`.'
+            explanation: 'Đúng vì `equals` (hoặc `Objects.equals(a, b)` khi có thể null) so sánh đúng giá trị số nguyên bên trong wrapper, độc lập với vùng nhớ đối tượng.'
+          - id: D
+            answer: 'Dùng `a.toString() == b.toString()` để so chuỗi.'
+            explanation: 'Sai vì `toString()` tạo hai chuỗi mới khác tham chiếu, nên so sánh `==` trên hai chuỗi đó vẫn cho kết quả `false`.'
+        correctAnswerId: C
+      - index: 10
+        question: 'Với `Integer n = null; int x = n;`, điều gì xảy ra khi chạy?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lỗi biên dịch vì không thể dùng wrapper với `int`.'
+            explanation: 'Sai vì Java hỗ trợ tự động unboxing từ `Integer` sang `int` tại compile-time.'
+          - id: B
+            answer: 'Gán `Integer.MIN_VALUE` để biểu thị thiếu dữ liệu.'
+            explanation: 'Sai vì Java không thay `null` bằng `Integer.MIN_VALUE` khi unboxing.'
+          - id: C
+            answer: 'Ném `NullPointerException` khi tự unboxing giá trị `null`.'
+            explanation: 'Đúng vì trình biên dịch chuyển `int x = n;` thành `int x = n.intValue();`, nên khi `n` là `null` sẽ ném `NullPointerException` lúc chạy.'
+          - id: D
+            answer: 'Gán `0` vì wrapper null có giá trị mặc định.'
+            explanation: 'Sai vì unboxing `null` không bao giờ tự quy đổi về `0`.'
+        correctAnswerId: C
+      - index: 11
+        question: 'Khác biệt chính giữa `Integer.parseInt("42")` và `Integer.valueOf("42")` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cả hai đều trả `Integer` và tạo instance mới.'
+            explanation: 'Sai vì `parseInt` trả về kiểu nguyên thủy `int`, còn `valueOf` dùng cache cho khoảng `-128..127`.'
+          - id: B
+            answer: '`parseInt` trả `int`, `valueOf` trả `Integer`.'
+            explanation: 'Đúng vì `Integer.parseInt` trả về giá trị nguyên thủy `int` (tránh boxing), còn `Integer.valueOf` trả về đối tượng wrapper `Integer` (có tận dụng `IntegerCache`).'
+          - id: C
+            answer: 'Cả hai đều trả `long` nếu chuỗi là số nguyên.'
+            explanation: 'Sai vì cả hai phương thức của lớp `Integer` đều không bao giờ trả về kiểu `long`.'
+          - id: D
+            answer: '`parseInt` trả `Integer`, còn `valueOf` trả `int`.'
+            explanation: 'Sai vì mô tả này đảo ngược kiểu trả về của hai phương thức.'
+        correctAnswerId: B
+      - index: 12
+        question: 'Miền giá trị của kiểu nguyên thủy `byte` là miền nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Từ `-32768` đến `32767`, tính hai đầu.'
+            explanation: 'Sai vì `-32768` đến `32767` là miền giá trị của kiểu `short` (16 bit có dấu).'
+          - id: B
+            answer: 'Từ `-255` đến `255`, tính cả hai đầu.'
+            explanation: 'Sai vì `byte` chỉ có 8 bit (256 giá trị phân biệt), không thể chứa tới 511 giá trị từ `-255` đến `255`.'
+          - id: C
+            answer: 'Từ `0` đến `255`, tính cả hai đầu.'
+            explanation: 'Sai vì `byte` trong Java là kiểu có dấu (signed), không phải unsigned byte.'
+          - id: D
+            answer: 'Từ `-128` đến `127`, tính cả hai đầu.'
+            explanation: 'Đúng vì `byte` là số nguyên 8 bit có dấu theo bù hai, biểu diễn được từ `-2^7 = -128` đến `2^7 - 1 = 127`.'
+        correctAnswerId: D
+      - index: 13
+        question: 'Kiểu nguyên thủy `char` trong Java lưu giá trị số theo cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đơn vị mã UTF-16 không dấu, rộng 16 bit.'
+            explanation: 'Đúng vì `char` là kiểu nguyên thủy 16 bit không dấu duy nhất trong Java (`0` đến `65535`), biểu diễn một UTF-16 code unit.'
+          - id: B
+            answer: 'Mã Unicode code point đầy đủ trong 32 bit.'
+            explanation: 'Sai vì các ký tự Unicode ngoài BMP (supplementary characters > `U+FFFF`) cần một cặp surrogate gồm 2 `char` hoặc lưu dưới dạng `int` code point.'
+          - id: C
+            answer: 'Số nguyên có dấu 16 bit cho mọi ký tự.'
+            explanation: 'Sai vì số nguyên có dấu 16 bit là `short`, còn `char` không mang dấu.'
+          - id: D
+            answer: 'Đơn vị mã UTF-8 thay đổi từ 1 đến 4 byte.'
+            explanation: 'Sai vì `char` trong Java luôn cố định 16 bit theo UTF-16 chứ không dùng độ dài biến thiên UTF-8.'
+        correctAnswerId: A
+  - groupID: 3
+    groupName: 'Số thực dấu phẩy động IEEE 754 và làm tròn Math'
+    questions:
+      - index: 0
+        question: 'Khai báo `float f = 0.1;` có vấn đề gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không biên dịch vì `float` chỉ chứa số nguyên.'
+            explanation: 'Sai vì `float` là kiểu dấu phẩy động 32 bit biểu diễn số thực, không chỉ chứa số nguyên.'
+          - id: B
+            answer: 'Biên dịch vì `float` tự giữ chính xác literal số thực.'
+            explanation: 'Sai vì Java không cho phép gán literal `double` vào biến `float` nếu không có hậu tố `f` hoặc ép kiểu.'
+          - id: C
+            answer: 'Không biên dịch: `0.1` là `double`, cần hậu tố `f`.'
+            explanation: 'Đúng vì mọi literal dấu phẩy động không có hậu tố đều mặc định là `double` (64 bit); gán trực tiếp vào `float` (32 bit) là thu hẹp mất độ chính xác nên trình biên dịch từ chối nếu thiếu `0.1f`.'
+          - id: D
+            answer: 'Biên dịch nhưng `float` tự được nâng thành `double`.'
+            explanation: 'Sai vì kiểu khai báo của biến `f` vẫn là `float` và mã nguồn sẽ không biên dịch được.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Trong Java dùng `double`, biểu thức `0.1 + 0.2 == 0.3` thường có giá trị nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lỗi biên dịch, vì không được so sánh hai `double`.'
+            explanation: 'Sai vì toán tử `==` hoàn toàn biên dịch hợp lệ với các giá trị `double`.'
+          - id: B
+            answer: '`true`, vì toán tử `==` tự làm tròn số trước khi so.'
+            explanation: 'Sai vì toán tử `==` so sánh chính xác giá trị IEEE 754 hiện có chứ không tự làm tròn hai vế.'
+          - id: C
+            answer: '`false`, vì phép cộng nhị phân không cho đúng tổng `0.3`.'
+            explanation: 'Đúng vì `0.1`, `0.2` và `0.3` đều là số thập phân vô hạn tuần hoàn trong hệ nhị phân IEEE 754; sai số làm tròn tích lũy khiến `0.1 + 0.2` ra `0.30000000000000004`, khác với biểu diễn của `0.3`.'
+          - id: D
+            answer: '`true`, vì mọi literal thập phân đều lưu chính xác.'
+            explanation: 'Sai vì phần lớn phân số thập phân (như `1/10`) không biểu diễn chính xác hữu hạn được trong cơ số 2 của `double`/`float`.'
+        correctAnswerId: C
+      - index: 2
+        question: 'So sánh `Double.NaN == Double.NaN` trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`true`, vì NaN được xem là vô cực dương.'
+            explanation: 'Sai vì `NaN` (Not-a-Number) biểu thị giá trị không xác định, hoàn toàn khác với `POSITIVE_INFINITY`.'
+          - id: B
+            answer: 'Ném ngoại lệ, vì toán tử `==` không nhận NaN.'
+            explanation: 'Sai vì toán tử `==` với số thực IEEE 754 không ném ngoại lệ khi gặp `NaN`.'
+          - id: C
+            answer: '`true`, vì hai hằng đều có cùng dạng NaN.'
+            explanation: 'Sai vì chuẩn IEEE 754 quy định `NaN` không bằng bất kỳ giá trị nào, kể cả chính nó.'
+          - id: D
+            answer: '`false`, vì NaN không bằng chính nó qua `==`.'
+            explanation: 'Đúng vì theo quy ước IEEE 754 trong Java, mọi phép so sánh có thứ tự hoặc bằng (`==`, `<`, `<=`, `>`, `>=`) có sự tham gia của `NaN` đều trả về `false` (riêng `!=` trả về `true`).'
+        correctAnswerId: D
+      - index: 3
+        question: 'Cách nhận biết một giá trị `double` là NaN theo API chuẩn là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `Double.isNaN(value)` để kiểm tra.'
+            explanation: 'Đúng vì `Double.isNaN(double v)` kiểm tra chính xác trường hợp `v != v` (hoặc bit pattern của NaN theo IEEE 754) để nhận diện `NaN`.'
+          - id: B
+            answer: 'So `value == Double.POSITIVE_INFINITY` để kiểm tra.'
+            explanation: 'Sai vì `Double.POSITIVE_INFINITY` là vô cực dương, hoàn toàn khác với `NaN`.'
+          - id: C
+            answer: 'So `value == Double.NaN` để kiểm tra.'
+            explanation: 'Sai vì `value == Double.NaN` luôn trả về `false` kể cả khi `value` đúng là `NaN`.'
+          - id: D
+            answer: 'So `value > Double.MAX_VALUE` để kiểm tra.'
+            explanation: 'Sai vì phép so sánh `NaN > Double.MAX_VALUE` cũng trả về `false` (chỉ `POSITIVE_INFINITY` mới lớn hơn `MAX_VALUE`).'
+        correctAnswerId: A
+      - index: 4
+        question: 'Kết quả của phép chia số thực `1.0 / 0.0` trong Java là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`0.0`, vì thương được làm tròn về không.'
+            explanation: 'Sai vì chia một số dương hữu hạn cho `0.0` cho kết quả vô cực dương chứ không phải `0.0`.'
+          - id: B
+            answer: '`Double.POSITIVE_INFINITY`, không ném ngoại lệ.'
+            explanation: 'Đúng vì số học dấu phẩy động IEEE 754 trong Java không ném `ArithmeticException` khi chia cho `0.0`; phép chia `1.0 / 0.0` cho `Double.POSITIVE_INFINITY`.'
+          - id: C
+            answer: '`ArithmeticException`, vì không thể chia cho không.'
+            explanation: 'Sai vì chỉ phép chia số nguyên (`int`/`long`) cho `0` mới ném `ArithmeticException("/ by zero")`.'
+          - id: D
+            answer: '`Double.NaN`, vì số chia bằng không.'
+            explanation: 'Sai vì `NaN` chỉ xuất hiện ở dạng vô định như `0.0 / 0.0`, không phải `1.0 / 0.0`.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Kết quả của biểu thức số thực `0.0 / 0.0` trong Java là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`0.0`, vì cả tử và mẫu đều bằng không.'
+            explanation: 'Sai vì dạng `0.0 / 0.0` là dạng vô định trong toán học và chuẩn IEEE 754.'
+          - id: B
+            answer: '`ArithmeticException`, vì đây là chia cho không.'
+            explanation: 'Sai vì phép chia dấu phẩy động trong Java không ném `ArithmeticException`.'
+          - id: C
+            answer: '`Double.POSITIVE_INFINITY`, vì số chia bằng không.'
+            explanation: 'Sai vì chỉ khi tử số khác 0 chia cho `0.0` mới ra `POSITIVE_INFINITY` hoặc `NEGATIVE_INFINITY`.'
+          - id: D
+            answer: '`Double.NaN`, do phép toán không xác định.'
+            explanation: 'Đúng vì theo chuẩn IEEE 754, phép chia dạng vô định `0.0 / 0.0` trả về `Double.NaN`.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Với `double a = -0.0, b = +0.0;`, nhận định nào chính xác?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`a == b` sai, nhưng `Double.compare(a,b)` dương.'
+            explanation: 'Sai vì theo IEEE 754 thì `-0.0 == +0.0` là `true`, còn `Double.compare(-0.0, +0.0)` trả về giá trị âm.'
+          - id: B
+            answer: '`a == b` đúng, và `Double.compare(a,b)` bằng không.'
+            explanation: 'Sai vì `Double.compare` phân biệt `-0.0` nhỏ hơn `+0.0` để bảo đảm thứ tự toàn phần nhất quán (total order) cho `TreeMap`/`Arrays.sort`.'
+          - id: C
+            answer: '`a == b` sai, nhưng `Double.compare(a,b)` bằng không.'
+            explanation: 'Sai vì cả hai vế đều ngược với đặc tả: `==` coi `-0.0` bằng `+0.0`, còn `Double.compare` coi `-0.0 < +0.0`.'
+          - id: D
+            answer: '`a == b` đúng, nhưng `Double.compare(-0.0,+0.0)` âm.'
+            explanation: 'Đúng vì toán tử `==` theo chuẩn IEEE 754 xem `-0.0` bằng `+0.0` (`true`), trong khi `Double.compare(-0.0, +0.0)` trả về `-1` (số âm) để phân biệt bit dấu.'
+        correctAnswerId: D
+      - index: 7
+        question: '`Float.MIN_VALUE` biểu thị điều gì trong Java?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Số `float` dương nhỏ nhất lớn hơn không.'
+            explanation: 'Đúng vì khác với `Integer.MIN_VALUE`, hằng `Float.MIN_VALUE` (và `Double.MIN_VALUE`) là giá trị dương nhỏ nhất khác 0 (subnormal) biểu diễn được (`~1.4e-45f`), còn số âm nhỏ nhất là `-Float.MAX_VALUE`.'
+          - id: B
+            answer: 'Số `float` âm nhỏ nhất gần số không nhất.'
+            explanation: 'Sai vì `Float.MIN_VALUE` là một số dương, không mang dấu âm.'
+          - id: C
+            answer: 'Giá trị chuẩn hóa dương lớn nhất của `float`.'
+            explanation: 'Sai vì giá trị dương lớn nhất của `float` là `Float.MAX_VALUE`, còn giá trị chuẩn hóa dương nhỏ nhất là `Float.MIN_NORMAL`.'
+          - id: D
+            answer: 'Số `float` âm hữu hạn có độ lớn cực đại.'
+            explanation: 'Sai vì số `float` âm hữu hạn nhỏ nhất (độ lớn cực đại) là `-Float.MAX_VALUE`, không phải `Float.MIN_VALUE`.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Kết quả của `Math.round(-2.5d)` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`-1L`, vì bỏ dấu âm trước khi làm tròn.'
+            explanation: 'Sai vì `Math.round` không bao giờ bỏ dấu âm của số đầu vào.'
+          - id: B
+            answer: '`-2L`, vì quy tắc làm tròn về `floor(x + 0.5)`.'
+            explanation: 'Đúng vì Java định nghĩa `Math.round(double a)` bằng `(long) Math.floor(a + 0.5d)` cho các số thông thường, nên `floor(-2.5 + 0.5) = floor(-2.0) = -2L`.'
+          - id: C
+            answer: '`-3L`, vì luôn làm tròn xa số không tại điểm giữa.'
+            explanation: 'Sai vì `Math.round` làm tròn nửa tăng lên theo hướng `+Infinity`, không phải làm tròn xa 0 (`HALF_UP` của `BigDecimal`).'
+          - id: D
+            answer: '`-2.5d`, vì giữ nguyên kiểu và giá trị đầu vào.'
+            explanation: 'Sai vì `Math.round(double)` trả về giá trị số nguyên kiểu `long`.'
+        correctAnswerId: B
+      - index: 9
+        question: '`Math.floor(-1.2d)` trả về giá trị nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`-3.0`, vì luôn lùi hai đơn vị trên số âm.'
+            explanation: 'Sai vì số nguyên lớn nhất không vượt quá `-1.2` là `-2.0`, không phải `-3.0`.'
+          - id: B
+            answer: '`-1.2`, vì không đổi giá trị số thực đầu vào.'
+            explanation: 'Sai vì `Math.floor` trả về giá trị nguyên dạng `double` không lớn hơn đối số.'
+          - id: C
+            answer: '`-1.0`, số nguyên gần nhất không nhỏ hơn đầu vào.'
+            explanation: 'Sai vì `-1.0 > -1.2`, đó là kết quả của `Math.ceil(-1.2d)`.'
+          - id: D
+            answer: '`-2.0`, do floor làm tròn về âm vô cực.'
+            explanation: 'Đúng vì `Math.floor(x)` tìm giá trị nguyên (kiểu `double`) lớn nhất nhỏ hơn hoặc bằng `x`, nên với `-1.2` kết quả là `-2.0`.'
+        correctAnswerId: D
+      - index: 10
+        question: '`Math.ceil(-1.2d)` trả về giá trị nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`-2.0`, số nguyên gần nhất không lớn hơn đầu vào.'
+            explanation: 'Sai vì `-2.0` là kết quả của `Math.floor(-1.2d)`.'
+          - id: B
+            answer: '`-1.2`, vì không đổi giá trị số thực đầu vào.'
+            explanation: 'Sai vì `Math.ceil` làm tròn lên tới giá trị nguyên dạng `double`.'
+          - id: C
+            answer: '`-1.0`, do ceil làm tròn về dương vô cực.'
+            explanation: 'Đúng vì `Math.ceil(x)` tìm giá trị nguyên (kiểu `double`) nhỏ nhất lớn hơn hoặc bằng `x`, nên với `-1.2` kết quả là `-1.0`.'
+          - id: D
+            answer: '`0.0`, vì số âm được làm tròn về số không.'
+            explanation: 'Sai vì `-1.0` đã lớn hơn `-1.2` và là số nguyên gần nhất theo chiều dương.'
+        correctAnswerId: C
+      - index: 11
+        question: '`Double.isFinite(Double.POSITIVE_INFINITY)` trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`true`, vì không phải giá trị `Double.NaN`.'
+            explanation: 'Sai vì `Double.isFinite` loại trừ cả `NaN` lẫn hai giá trị vô cực (`POSITIVE_INFINITY` và `NEGATIVE_INFINITY`).'
+          - id: B
+            answer: '`false`, vì vô cực không phải số hữu hạn.'
+            explanation: 'Đúng vì `Double.isFinite(d)` chỉ trả về `true` khi `Math.abs(d) <= Double.MAX_VALUE`, nên với vô cực kết quả là `false`.'
+          - id: C
+            answer: '`true`, vì vô cực là một giá trị `double`.'
+            explanation: 'Sai vì tuy hằng này có kiểu `double` nhưng không biểu diễn một giá trị số hữu hạn.'
+          - id: D
+            answer: 'Lỗi runtime, vì isFinite không nhận số vô cực.'
+            explanation: 'Sai vì `Double.isFinite` được thiết kế chính để kiểm tra an toàn các giá trị đặc biệt như vô cực hoặc `NaN` mà không ném lỗi.'
+        correctAnswerId: B
+      - index: 12
+        question: 'Khi gọi `Math.toIntExact(Long.MAX_VALUE)`, điều gì xảy ra?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về `long` nguyên vẹn để tránh mất dữ liệu.'
+            explanation: 'Sai vì kiểu trả về của `Math.toIntExact(long)` là `int`.'
+          - id: B
+            answer: 'Ném `ArithmeticException` vì vượt phạm vi `int`.'
+            explanation: 'Đúng vì `Long.MAX_VALUE` vượt quá khoảng biểu diễn của `int`, nên `Math.toIntExact` từ chối thu hẹp và ném `ArithmeticException("integer overflow")`.'
+          - id: C
+            answer: 'Quay vòng thành `-1` như phép ép kiểu xuống `int`.'
+            explanation: 'Sai vì cắt 32 bit thấp thành `-1` là hành vi của `(int) Long.MAX_VALUE`, còn `toIntExact` kiểm tra tràn.'
+          - id: D
+            answer: 'Trả `Integer.MAX_VALUE` do giới hạn đầu ra.'
+            explanation: 'Sai vì `Math.toIntExact` báo lỗi tràn bằng ngoại lệ chứ không bão hòa về `Integer.MAX_VALUE`.'
+        correctAnswerId: B
+  - groupID: 4
+    groupName: 'BigDecimal, Scale và RoundingMode'
+    questions:
+      - index: 0
+        question: 'Điều gì khác nhau giữa `new BigDecimal(0.1)` và `new BigDecimal("0.1")`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bản nhận `double` giữ xấp xỉ nhị phân chính xác.'
+            explanation: 'Đúng vì `0.1` kiểu `double` thực chất là `0.1000000000000000055511151231257827021181583404541015625`, và `new BigDecimal(double)` chuyển đổi chính xác giá trị nhị phân đó, khác hẳn `new BigDecimal("0.1")` biểu diễn đúng `0.1`.'
+          - id: B
+            answer: 'Bản nhận chuỗi chuyển qua `float` trước khi lưu.'
+            explanation: 'Sai vì `new BigDecimal("0.1")` phân tích trực tiếp chuỗi ký tự thập phân thành `unscaledValue = 1` và `scale = 1`, không đi qua `float` hay `double`.'
+          - id: C
+            answer: 'Hai cách luôn tạo cùng giá trị thập phân 0.1.'
+            explanation: 'Sai vì `new BigDecimal(0.1).equals(new BigDecimal("0.1"))` và thậm chí `compareTo` đều cho kết quả khác nhau.'
+          - id: D
+            answer: 'Bản nhận `double` tự động làm tròn hai chữ số.'
+            explanation: 'Sai vì constructor `BigDecimal(double)` không làm tròn mà bảo toàn toàn bộ các chữ số thập phân tương ứng với giá trị `double`.'
+        correctAnswerId: A
+      - index: 1
+        question: '`BigDecimal.valueOf(0.1d)` có đặc điểm nào so với `new BigDecimal(0.1d)`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về một `double` chứ không phải `BigDecimal`.'
+            explanation: 'Sai vì `BigDecimal.valueOf(double)` trả về đối tượng `BigDecimal`.'
+          - id: B
+            answer: 'Luôn có cùng scale và unscaled value như constructor.'
+            explanation: 'Sai vì `valueOf(0.1d)` cho `0.1` (`scale = 1`), còn `new BigDecimal(0.1d)` có `scale = 55`.'
+          - id: C
+            answer: 'Tạo `BigDecimal` chứa đúng `0.1` qua chuỗi của `double`.'
+            explanation: 'Đúng vì `BigDecimal.valueOf(double val)` nội bộ dùng `Double.toString(val)` rồi gọi `new BigDecimal(String)`, nên `BigDecimal.valueOf(0.1d)` cho kết quả chuẩn `0.1`.'
+          - id: D
+            answer: 'Tự làm tròn về hai chữ số thập phân của giá trị.'
+            explanation: 'Sai vì `valueOf(double)` dùng biểu diễn chuỗi ngắn nhất phân biệt được của `Double.toString`, không cố định làm tròn 2 chữ số.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Gọi `a.add(b)` với hai đối tượng `BigDecimal` có làm đổi `a` không?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Không; lời gọi chỉ có tác dụng khi `b` bằng không.'
+            explanation: 'Sai vì ngay cả khi `b` khác không, `a` vẫn giữ nguyên và tổng mới được trả về.'
+          - id: B
+            answer: 'Không; phép cộng trả về một `BigDecimal` mới.'
+            explanation: 'Đúng vì `BigDecimal` là lớp bất biến (immutable); mọi phép toán như `add`, `subtract`, `multiply`, `setScale` đều giữ nguyên `a` và trả về đối tượng mới.'
+          - id: C
+            answer: 'Có; cả hai đối tượng đều được cập nhật giá trị.'
+            explanation: 'Sai vì cả `a` và `b` đều bất biến.'
+          - id: D
+            answer: 'Có; đối tượng `a` được thay đổi trực tiếp.'
+            explanation: 'Sai vì một lỗi phổ biến là gọi `a.add(b);` mà quên gán lại giá trị trả về.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Với `new BigDecimal("2.0")` và `new BigDecimal("2.00")`, `equals` trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ném ngoại lệ, vì hai số có scale khác nhau.'
+            explanation: 'Sai vì `BigDecimal.equals` luôn trả về `boolean` hợp lệ và không ném ngoại lệ.'
+          - id: B
+            answer: '`false`, vì `equals` xét cả giá trị và scale.'
+            explanation: 'Đúng vì `BigDecimal.equals` chỉ trả về `true` khi hai số bằng nhau về cả giá trị số học lẫn `scale` (`2.0` có `scale = 1`, còn `2.00` có `scale = 2`).'
+          - id: C
+            answer: '`true`, vì hai đối tượng đều ở kiểu BigDecimal.'
+            explanation: 'Sai vì cùng kiểu không đồng nghĩa với bằng nhau theo `equals`.'
+          - id: D
+            answer: '`true`, vì `equals` chỉ xét độ lớn số học.'
+            explanation: 'Sai vì so sánh chỉ theo giá trị số học là hành vi của `compareTo`, không phải `equals`.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Với hai `BigDecimal` lần lượt là `2.0` và `2.00`, `compareTo` trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`0`, vì hai số bằng nhau về số học dù scale khác nhau.'
+            explanation: 'Đúng vì `BigDecimal.compareTo` chỉ so sánh giá trị toán học, xem `2.0` và `2.00` là tương đương nhau và trả về `0`.'
+          - id: B
+            answer: 'Ném ngoại lệ, vì không thể so scale khác nhau.'
+            explanation: 'Sai vì `compareTo` tự căn chỉnh scale nội bộ để so sánh giá trị số học.'
+          - id: C
+            answer: '`-1`, vì số đầu có ít chữ số thập phân.'
+            explanation: 'Sai vì số chữ số `0` ở cuối sau dấu thập phân không làm thay đổi độ lớn số học trong `compareTo`.'
+          - id: D
+            answer: '`1`, vì scale đầu nhỏ hơn scale thứ hai.'
+            explanation: 'Sai vì `compareTo` không so sánh trực tiếp giá trị `scale`.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Khi chia `BigDecimal.ONE` cho `new BigDecimal("3")` bằng `divide` một tham số, điều gì xảy ra?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về `0.33` vì mặc định làm tròn hai chữ số.'
+            explanation: 'Sai vì `divide(BigDecimal)` một tham số không có quy tắc làm tròn mặc định nào.'
+          - id: B
+            answer: 'Trả về `0` vì chia số nguyên trước khi chuyển kiểu.'
+            explanation: 'Sai vì `BigDecimal` thực hiện phép chia thập phân chính xác chứ không chia nguyên mặc định.'
+          - id: C
+            answer: 'Ném `ArithmeticException` vì thương vô hạn.'
+            explanation: 'Đúng vì `1 / 3 = 0.3333...` là số thập phân vô hạn tuần hoàn không có biểu diễn thập phân chính xác hữu hạn, nên `divide(divisor)` một tham số sẽ ném `ArithmeticException("Non-terminating decimal expansion")`.'
+          - id: D
+            answer: 'Trả về `0.3333333333333333` theo chuẩn double.'
+            explanation: 'Sai vì `BigDecimal` chỉ cắt/làm tròn khi caller truyền tường minh `scale`/`RoundingMode` hoặc `MathContext`.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Kết quả `new BigDecimal("2.345").setScale(2, RoundingMode.HALF_UP)` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`2.36`, vì luôn tăng thêm hai đơn vị cuối.'
+            explanation: 'Sai vì chữ số cần giữ tại vị trí phần trăm là `4`, làm tròn lên chỉ tăng 1 đơn vị thành `5` (`2.35`).'
+          - id: B
+            answer: '`2.34`, vì luôn bỏ phần sau scale.'
+            explanation: 'Sai vì bỏ phần dư sau scale là hành vi của `RoundingMode.DOWN` (hoặc `FLOOR` với số dương), không phải `HALF_UP`.'
+          - id: C
+            answer: '`2.345`, vì setScale không thay đổi giá trị.'
+            explanation: 'Sai vì `setScale(2, ...)` buộc kết quả mới có đúng 2 chữ số sau dấu thập phân.'
+          - id: D
+            answer: '`2.35`, vì chữ số tiếp theo là năm.'
+            explanation: 'Đúng vì `RoundingMode.HALF_UP` làm tròn xa số 0 khi phần bỏ đi đúng bằng `>= 0.5` đơn vị vị trí làm tròn (`2.345` -> `2.35`).'
+        correctAnswerId: D
+      - index: 7
+        question: 'Kết quả `new BigDecimal("2.345").setScale(2, RoundingMode.HALF_EVEN)` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`2.345`, vì HALF_EVEN không làm tròn số.'
+            explanation: 'Sai vì `setScale(2, ...)` luôn rút về `scale = 2` bằng cách làm tròn phần dư.'
+          - id: B
+            answer: '`2.36`, vì chuyển tới số chẵn kế tiếp.'
+            explanation: 'Sai vì hai ứng viên gần nhất có scale 2 của `2.345` là `2.34` và `2.35`, không phải `2.36`.'
+          - id: C
+            answer: '`2.34`, vì tại điểm giữa HALF_EVEN giữ chữ số cuối chẵn.'
+            explanation: 'Đúng vì `2.345` nằm chính giữa `2.34` và `2.35`; chế độ Banker rounding (`HALF_EVEN`) chọn chữ số cuối chẵn là `4`, cho kết quả `2.34`.'
+          - id: D
+            answer: '`2.35`, vì mọi điểm giữa đều làm tròn lên.'
+            explanation: 'Sai vì làm tròn lên tại mọi điểm giữa là hành vi của `HALF_UP`, còn `HALF_EVEN` chỉ làm tròn về phía số có chữ số cuối chẵn.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Với `new BigDecimal("123.45")`, cặp unscaled value và scale là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`123` và `2`, vì phần thập phân bị loại bỏ.'
+            explanation: 'Sai vì `unscaledValue` lưu toàn bộ các chữ số của giá trị (`12345`), giá trị bằng `unscaledValue * 10^(-scale)`.'
+          - id: B
+            answer: '`12345` và `5`, vì có năm chữ số có nghĩa.'
+            explanation: 'Sai vì `scale` là số chữ số đứng sau dấu thập phân (`2`), không phải tổng số chữ số (`precision = 5`).'
+          - id: C
+            answer: '`12345` và `0`, vì số đã được chuẩn hóa.'
+            explanation: 'Sai vì nếu `scale = 0` thì giá trị sẽ là `12345` chứ không phải `123.45`.'
+          - id: D
+            answer: '`12345` và `2`, theo biểu diễn thập phân.'
+            explanation: 'Đúng vì `BigDecimal` biểu diễn giá trị theo công thức `unscaledValue * 10^(-scale)`, nên `123.45 = 12345 * 10^(-2)`.'
+        correctAnswerId: D
+      - index: 9
+        question: 'Điểm chính của `BigDecimal.toPlainString()` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển số về chuỗi nhị phân đúng theo IEEE 754.'
+            explanation: 'Sai vì `BigDecimal` là số thập phân và `toPlainString()` xuất chuỗi thập phân chứ không xuất chuỗi nhị phân IEEE 754.'
+          - id: B
+            answer: 'Đổi mọi giá trị về hai chữ số thập phân cố định.'
+            explanation: 'Sai vì `toPlainString()` giữ đúng `scale` hiện tại của `BigDecimal` (thêm số 0 đứng trước/sau nếu scale âm hoặc lớn) chứ không ép về 2 chữ số.'
+          - id: C
+            answer: 'Thay toàn bộ chữ số không có nghĩa bằng dấu cách.'
+            explanation: 'Sai vì `toPlainString()` không chèn khoảng trắng.'
+          - id: D
+            answer: 'Hiển thị số thập phân không dùng ký pháp số mũ.'
+            explanation: 'Đúng vì khác với `toString()` (có thể dùng ký pháp khoa học như `1E+3` hoặc `1E-7`), `toPlainString()` luôn định dạng dạng thập phân thuần không chứa trường mũ `E`.'
+        correctAnswerId: D
+      - index: 10
+        question: 'Khi gọi `new BigDecimal("1000").stripTrailingZeros()`, điều nào có thể xảy ra?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ném ngoại lệ vì không thể bỏ số không ở cuối.'
+            explanation: 'Sai vì `stripTrailingZeros()` hợp lệ với mọi `BigDecimal` và không ném ngoại lệ.'
+          - id: B
+            answer: 'Giá trị số học bị đổi từ 1000 thành 1.'
+            explanation: 'Sai vì `stripTrailingZeros()` bảo toàn giá trị số học bằng cách giảm `scale` tương ứng (`1 * 10^3 = 1000`).'
+          - id: C
+            answer: 'Scale có thể âm và chuỗi có thể dùng số mũ.'
+            explanation: 'Đúng vì `1000` được rút gọn thành `unscaledValue = 1` và `scale = -3`, khiến `toString()` trả về `"1E+3"` (dùng `toPlainString()` nếu muốn `"1000"`).'
+          - id: D
+            answer: 'Scale giữ bằng không trong mọi trường hợp.'
+            explanation: 'Sai vì `BigDecimal` cho phép `scale` âm khi rút gọn các số `0` ở cuối phần nguyên.'
+        correctAnswerId: C
+      - index: 11
+        question: '`MathContext.DECIMAL64` kiểm soát điều gì trong phép tính BigDecimal?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Precision 16 chữ số có nghĩa và làm tròn.'
+            explanation: 'Đúng vì `MathContext.DECIMAL64` tương ứng chuẩn IEEE 754R Decimal64, quy định `precision = 16` chữ số có nghĩa cùng `RoundingMode.HALF_EVEN` cho phép toán.'
+          - id: B
+            answer: 'Phạm vi tối đa 64 bit cho mọi BigDecimal.'
+            explanation: 'Sai vì `BigDecimal` vẫn biểu diễn các số thập phân độ lớn tùy ý (chỉ giới hạn số chữ số có nghĩa là 16 theo quy chuẩn Decimal64).'
+          - id: C
+            answer: 'Tự chuyển mọi phép toán sang kiểu double.'
+            explanation: 'Sai vì các phép tính với `MathContext.DECIMAL64` vẫn thực hiện hoàn toàn bằng số học thập phân của `BigDecimal`, không dùng nhị phân `double`.'
+          - id: D
+            answer: 'Scale cố định 16 chữ số sau dấu thập phân.'
+            explanation: 'Sai vì `MathContext` kiểm soát `precision` (tổng số chữ số có nghĩa), không phải `scale` cố định sau dấu thập phân.'
+        correctAnswerId: A
+      - index: 12
+        question: '`new BigDecimal("12.5").intValueExact()` có hành vi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả `12`, vì phép đổi số nguyên tự cắt phần lẻ.'
+            explanation: 'Sai vì cắt phần lẻ một cách im lặng là hành vi của `intValue()`, còn `intValueExact()` kiểm tra mất mát thông tin.'
+          - id: B
+            answer: 'Trả `13`, vì tự làm tròn đến số nguyên gần nhất.'
+            explanation: 'Sai vì `intValueExact()` không làm tròn.'
+          - id: C
+            answer: 'Trả `12.5`, nhưng đóng gói trong đối tượng Integer.'
+            explanation: 'Sai vì kiểu `int` và `Integer` không thể chứa phần thập phân `.5`.'
+          - id: D
+            answer: 'Ném `ArithmeticException` vì có phần thập phân.'
+            explanation: 'Đúng vì `intValueExact()` ném `ArithmeticException` nếu `BigDecimal` có phần thập phân khác 0 hoặc giá trị vượt khỏi miền `int`.'
+        correctAnswerId: D
+      - index: 13
+        question: 'Kết quả `new BigDecimal("5").divide(new BigDecimal("2"), 2, RoundingMode.HALF_UP)` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`2.5`, vì mọi số không cuối đều được lược bỏ.'
+            explanation: 'Sai vì `divide(divisor, scale, roundingMode)` giữ nguyên `scale = 2` đã chỉ định chứ không lược bỏ số `0` ở cuối.'
+          - id: B
+            answer: '`2.00`, vì phép chia được thực hiện trên số nguyên.'
+            explanation: 'Sai vì `BigDecimal.divide` thực hiện phép chia thập phân theo scale yêu cầu (`5 / 2 = 2.50`), không chia nguyên.'
+          - id: C
+            answer: '`3.00`, vì mọi phép chia đều được làm tròn lên.'
+            explanation: 'Sai vì `5 / 2` cho giá trị chính xác `2.5` trong phạm vi scale `2`, nên không cần làm tròn lên `3.00`.'
+          - id: D
+            answer: '`2.50`, vì thương được biểu diễn với scale 2.'
+            explanation: 'Đúng vì thương của `5 / 2` có đúng giá trị `2.5` và được căn chỉnh với `scale = 2` thành `"2.50"`.'
+        correctAnswerId: D
+  - groupID: 5
+    groupName: 'BigInteger, thao tác bit và chọn kiểu dữ liệu'
+    questions:
+      - index: 0
+        question: '`new BigInteger("FF", 16)` biểu thị giá trị thập phân nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`1515`, vì hai chữ số F được ghép thành số.'
+            explanation: 'Sai vì ở cơ số 16, giá trị của `"FF"` là `15 * 16 + 15 = 255`, không phải ghép chuỗi chữ số `15` và `15`.'
+          - id: B
+            answer: '`255`, vì `FF` được đọc theo cơ số mười sáu.'
+            explanation: 'Đúng vì constructor `BigInteger(String val, int radix)` phân tích chuỗi `"FF"` theo hệ thập lục phân (`radix = 16`), cho giá trị `255`.'
+          - id: C
+            answer: '`16`, vì `F` là chữ số lớn nhất của cơ số.'
+            explanation: 'Sai vì mỗi chữ số `F` mang giá trị `15` và tổng hai chữ số hệ 16 là `255`.'
+          - id: D
+            answer: 'Ném lỗi, vì BigInteger chỉ nhận chuỗi thập phân.'
+            explanation: 'Sai vì constructor hai tham số `BigInteger(String, int)` hỗ trợ mọi cơ số từ `Character.MIN_RADIX` (2) đến `Character.MAX_RADIX` (36).'
+        correctAnswerId: B
+      - index: 1
+        question: 'Gọi `a.add(b)` với `BigInteger` có thay đổi đối tượng `a` không?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Có; đối tượng `b` cũng tăng theo giá trị `a`.'
+            explanation: 'Sai vì cả `a` và `b` đều bất biến.'
+          - id: B
+            answer: 'Có; `BigInteger` tự sửa vùng nhớ của `a`.'
+            explanation: 'Sai vì `BigInteger` không cung cấp phương thức đột biến giá trị nội tại.'
+          - id: C
+            answer: 'Không; `BigInteger.add` trả về số mới.'
+            explanation: 'Đúng vì `BigInteger` là lớp bất biến (immutable); `a.add(b)` luôn giữ nguyên `a` và trả về một instance `BigInteger` chứa tổng mới.'
+          - id: D
+            answer: 'Không; phép cộng luôn trả về cùng đối tượng `a`.'
+            explanation: 'Sai vì nếu `b` khác `0` thì kết quả là một giá trị khác với `a`, nên hàm trả về đối tượng mới.'
+        correctAnswerId: C
+      - index: 2
+        question: '`BigInteger.valueOf(-7).mod(BigInteger.valueOf(3))` có kết quả gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ném lỗi, vì toán hạng bên trái âm.'
+            explanation: 'Sai vì `BigInteger.mod(m)` chỉ yêu cầu số chia `m > 0` (ném `ArithmeticException` khi `m <= 0`), còn số bị chia âm hoàn toàn hợp lệ.'
+          - id: B
+            answer: '`-1`, vì phép mod giống toán tử `%` số nguyên.'
+            explanation: 'Sai vì `-1` là kết quả của `remainder(...)`, còn `mod(m)` luôn trả về giá trị nằm trong `[0, m - 1]`.'
+          - id: C
+            answer: '`2`, vì môđun dương cho phần dư không âm.'
+            explanation: 'Đúng vì `BigInteger.mod` luôn trả về số không âm nhỏ hơn số chia (`-7 ≡ 2 (mod 3)`).'
+          - id: D
+            answer: '`1`, vì lấy trị tuyệt đối của phần dư.'
+            explanation: 'Sai vì `mod` tính đồng dư chuẩn (`-7 + 3*3 = 2`), không phải trị tuyệt đối của `-1`.'
+        correctAnswerId: C
+      - index: 3
+        question: '`BigInteger.valueOf(-7).remainder(BigInteger.valueOf(3))` trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`2`, vì remainder luôn đưa về số không âm.'
+            explanation: 'Sai vì đưa phần dư về không âm là hành vi của `mod`, không phải `remainder`.'
+          - id: B
+            answer: '`1`, vì tự đổi dấu phần dư khi có số âm.'
+            explanation: 'Sai vì `remainder` giữ nguyên dấu của số bị chia (`-7`).'
+          - id: C
+            answer: 'Ném lỗi, vì remainder không nhận số âm.'
+            explanation: 'Sai vì `remainder` hỗ trợ cả số bị chia và số chia âm (miễn số chia khác `0`).'
+          - id: D
+            answer: '`-1`, vì remainder giữ dấu của số bị chia âm.'
+            explanation: 'Đúng vì `BigInteger.remainder` hoạt động tương tự toán tử `%` trên số nguyên Java: `-7 = (-2) * 3 + (-1)`, trả về `-1`.'
+        correctAnswerId: D
+      - index: 4
+        question: '`BigInteger.TEN.pow(-1)` có hành vi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ném `NumberFormatException` vì số mũ không hợp lệ.'
+            explanation: 'Sai vì `NumberFormatException` dùng cho lỗi phân tích chuỗi, còn lỗi phép toán số học trên `BigInteger` ném `ArithmeticException`.'
+          - id: B
+            answer: 'Trả về `0`, do chia nguyên sau khi lấy nghịch đảo.'
+            explanation: 'Sai vì `BigInteger.pow(int exponent)` không chấp nhận số mũ âm để tính nghịch đảo.'
+          - id: C
+            answer: 'Trả về `0.1` dưới dạng đối tượng BigInteger.'
+            explanation: 'Sai vì `BigInteger` chỉ biểu diễn số nguyên, không thể chứa giá trị `0.1`.'
+          - id: D
+            answer: 'Ném `ArithmeticException` vì số mũ nguyên âm.'
+            explanation: 'Đúng vì `BigInteger.pow(int exponent)` đòi hỏi `exponent >= 0` và sẽ ném `ArithmeticException("Negative exponent")` nếu truyền số âm.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Khi dịch trái một `BigInteger` 1000 bit, nhận định nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kết quả tự trở thành một đối tượng BigDecimal.'
+            explanation: 'Sai vì `BigInteger.shiftLeft(1000)` vẫn trả về đối tượng `BigInteger`.'
+          - id: B
+            answer: 'Giá trị luôn bị cắt về 64 bit như kiểu long.'
+            explanation: 'Sai vì `BigInteger` biểu diễn số nguyên độ chính xác tùy ý (arbitrary-precision), không giới hạn ở 64 bit.'
+          - id: C
+            answer: 'Không bị giới hạn 32 hay 64 bit như `int`/`long`.'
+            explanation: 'Đúng vì `BigInteger` tự mở rộng mảng `int[] mag` nội bộ để lưu trữ giá trị lớn hàng nghìn bit mà không bị tràn vòng như `int` hay `long`.'
+          - id: D
+            answer: 'Phép dịch ném lỗi khi khoảng dịch vượt 63 bit.'
+            explanation: 'Sai vì `shiftLeft(1000)` thực hiện hợp lệ và mở rộng kích thước lưu trữ theo số bit cần thiết.'
+        correctAnswerId: C
+      - index: 6
+        question: '`BigInteger.valueOf(48).gcd(BigInteger.valueOf(18))` trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`864`, tích của hai đối số đầu vào.'
+            explanation: 'Sai vì `864` là `48 * 18`, không phải ước chung lớn nhất.'
+          - id: B
+            answer: '`6`, ước chung lớn nhất của hai số.'
+            explanation: 'Đúng vì `gcd` (Greatest Common Divisor) của `48` và `18` là `6`.'
+          - id: C
+            answer: '`66`, tổng của hai đối số đầu vào.'
+            explanation: 'Sai vì `66` là `48 + 18`, không phải ước chung lớn nhất.'
+          - id: D
+            answer: '`3`, ước chung nguyên tố nhỏ nhất của hai số.'
+            explanation: 'Sai vì `gcd` tìm ước chung lớn nhất (`6`), không phải ước nguyên tố.'
+        correctAnswerId: B
+      - index: 7
+        question: '`BigInteger.valueOf(-7).divide(BigInteger.valueOf(3))` trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`-1`, vì trả về phần dư của phép chia.'
+            explanation: 'Sai vì trả về phần dư `-1` là kết quả của `remainder`, không phải `divide`.'
+          - id: B
+            answer: '`-3`, phép chia nguyên lấy sàn về âm vô cực.'
+            explanation: 'Sai vì `BigInteger.divide` cắt phần thập phân về phía 0 giống toán tử `/` của Java chứ không làm tròn về âm vô cực.'
+          - id: C
+            answer: '`-2`, do thương bị cắt về phía số không.'
+            explanation: 'Đúng vì `BigInteger.divide` tuân theo quy tắc chia nguyên cắt về phía `0` giống `/` trong Java (`-7 / 3 = -2`).'
+          - id: D
+            answer: '`2`, vì đối tượng BigInteger chỉ lưu độ lớn.'
+            explanation: 'Sai vì `BigInteger` là số nguyên có dấu nên thương của số âm chia số dương vẫn mang dấu âm (`-2`).'
+        correctAnswerId: C
+      - index: 8
+        question: 'Kết quả của phép dịch phải không dấu `-1 >>> 1` với kiểu `int` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`0`, vì số âm bị đổi thành giá trị không.'
+            explanation: 'Sai vì dịch phải 1 bit trên `0xFFFFFFFF` chỉ đẩy mất 1 bit thấp nhất và điền một bit `0` vào bit dấu.'
+          - id: B
+            answer: '`2147483647`, vì phép dịch điền bit không ở bên trái.'
+            explanation: 'Đúng vì `-1` là `0xFFFFFFFF`; toán tử `>>>` dịch phải logic điền bit `0` vào vị trí bit cao nhất, tạo thành `0x7FFFFFFF = 2147483647` (`Integer.MAX_VALUE`).'
+          - id: C
+            answer: '`-1`, vì phép dịch phải luôn giữ bit dấu.'
+            explanation: 'Sai vì giữ bit dấu (sign-extension) là hành vi của toán tử dịch phải có dấu `>>`, không phải `>>>`.'
+          - id: D
+            answer: '`-2147483648`, vì bit dấu được đảo lại.'
+            explanation: 'Sai vì `>>>` điền bit `0` vào bit dấu nên kết quả luôn không âm khi dịch ít nhất 1 bit.'
+        correctAnswerId: B
+      - index: 9
+        question: 'Ứng dụng tính số tiền theo thập phân với yêu cầu làm tròn công khai nên ưu tiên cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng BigDecimal từ chuỗi, làm tròn tường minh.'
+            explanation: 'Đúng vì khởi tạo `BigDecimal` từ `String` (hoặc đơn vị nhỏ nhất dạng nguyên) bảo toàn chính xác từng chữ số thập phân và cho phép kiểm soát rõ ràng `scale` cùng `RoundingMode` theo nghiệp vụ tài chính.'
+          - id: B
+            answer: 'Dùng int cho mọi giao dịch mà không xét đơn vị.'
+            explanation: 'Sai vì `int` dễ tràn ở giá trị lớn và không thể bỏ qua quy ước đơn vị tiền tệ nhỏ nhất (cent/đồng) hay quy tắc làm tròn.'
+          - id: C
+            answer: 'Dùng float vì biểu diễn gọn hơn double trong heap.'
+            explanation: 'Sai vì `float` dùng hệ nhị phân với độ chính xác chỉ khoảng 7 chữ số thập phân, gây sai số làm tròn nghiêm trọng trong tính toán tiền tệ.'
+          - id: D
+            answer: 'Dùng double và so sánh trực tiếp sau mỗi phép tính.'
+            explanation: 'Sai vì `double` mang sai số biểu diễn nhị phân (như `0.1 + 0.2 != 0.3`), không đáp ứng tính chính xác của phép tính tiền tệ thập phân.'
+        correctAnswerId: A

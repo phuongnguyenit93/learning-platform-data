@@ -1,0 +1,1309 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc và cơ chế hoạt động của Error Prone trong javac"
+    questions:
+      - index: 0
+        question: "Error Prone tích hợp vào quá trình biên dịch Java để phát hiện bug pattern theo cơ chế nào?"
+        knowledge: "Cơ chế mở rộng trình biên dịch javac thông qua JavacPlugin (TaskListener): Error Prone móc vào pha sau bước kiểm tra kiểu và phân tích dòng chảy (TaskEvent.Kind.ANALYZE), duyệt cây AST đã được gán đầy đủ thông tin kiểu và symbol để chạy các BugChecker và phát diagnostic ngay trong luồng biên dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Error Prone không chạy như một tool quét ngoài mà tích hợp trực tiếp vào `javac` thông qua chuẩn `com.sun.source.util.Plugin` (cơ chế `JavacPlugin`). Nó đăng ký một `TaskListener` để chạy các `BugChecker` ngay sau khi `javac` hoàn tất kiểm tra kiểu và phân tích dòng chảy dữ liệu, biến bug pattern thành lỗi hoặc cảnh báo biên dịch thực sự.
+
+          **2. Cơ chế hoạt động bên trong `javac`**
+          - **Kích hoạt plugin:** `javac` nhận cờ `-Xplugin:ErrorProne`, tải lớp `ErrorPronePlugin` qua `ServiceLoader`.
+          - **Điểm móc pha biên dịch:** `TaskListener.finished(TaskEvent)` lắng nghe sự kiện `TaskEvent.Kind.ANALYZE` — thời điểm AST đã được gắn đầy đủ thông tin kiểu (`Type`) và tham chiếu ký hiệu (`Symbol`), đồng thời các bước kiểm tra `definite assignment` của `javac` đã xong.
+          - **Duyệt cây & phát diagnostic:** `ErrorProneScanner` duyệt từng node trên `CompilationUnitTree`, kích hoạt các `BugChecker` đã đăng ký, rồi báo cáo kết quả qua `Log` / `Diagnostic` của chính `javac`.
+
+          **3. Ví dụ cấu hình kích hoạt plugin trong `javac`**
+          ```text
+          javac -XDcompilePolicy=simple -Xplugin:ErrorProne -cp error_prone_core.jar Main.java
+          ```
+          *(Trên `ANALYZE`, lệnh `new BigDecimal(0.1)` bị chặn ngay khi biên dịch bởi checker `[BigDecimalLiteralDouble]`.)*
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy thường gặp:** Nhiều ứng viên nhầm Error Prone là một Annotation Processor (`javax.annotation.processing.Processor`). Thực tế, Error Prone là **Javac Plugin** chạy ở pha `ANALYZE` *sau* khi các vòng Annotation Processing (`APT`) sinh mã xong, nhờ đó mới đọc được thân phương thức và kiểu suy luận chi tiết (APT chuẩn không cho đọc body biểu thức bên trong method).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Error Prone khác các công cụ kiểm tra phong cách như Checkstyle ở mục tiêu và thời điểm phát hiện lỗi ra sao?"
+        knowledge: "So sánh mục tiêu và đầu vào phân tích: Checkstyle chủ yếu kiểm tra cú pháp định dạng và quy ước trình bày trên AST thuần mà không cần biên dịch; Error Prone chạy bên trong javac với đầy đủ thông tin kiểu, phân giải symbol và ngữ nghĩa để bắt lỗi đúng đắn (correctness bug) ngay lúc compile."
+        answer: |
+          **1. Trả lời trực diện**
+          Checkstyle tập trung vào **quy ước trình bày và cú pháp thuần (style & formatting)** trên cây cú pháp chưa gán kiểu, còn Error Prone chạy bên trong `javac` với đầy đủ thông tin kiểu và symbol để bắt **lỗi logic/đúng đắn (correctness bugs)** ngay trong pha biên dịch.
+
+          **2. Bảng so sánh cơ chế và mục tiêu**
+
+          | Tiêu chí | Checkstyle | Error Prone |
+          |---|---|---|
+          | **Mục tiêu chính** | Quy ước code: thụt lề, đặt tên, Javadoc, độ dài dòng | Lỗi đúng đắn & bẫy API: `equals` sai kiểu, bỏ qua giá trị trả về, race condition |
+          | **Đầu vào phân tích** | AST cú pháp thuần (parse cây từ file `.java`, không cần classpath đầy đủ) | AST đã gán kiểu + `Symbol` + `Type` từ `javac` (bắt buộc biên dịch thành công) |
+          | **Thời điểm chạy** | Bước riêng trước/sau compile | Tích hợp trực tiếp vào pha `ANALYZE` của `javac` |
+          | **Tự động sửa** | Hạn chế (chủ yếu format bằng Spotless) | Sinh `SuggestedFix` chính xác theo ngữ nghĩa/type |
+
+          **3. Ví dụ minh họa sự khác biệt**
+          ```java
+          Set<Long> ids = Set.of(1L, 2L);
+          boolean found = ids.contains("1"); // Checkstyle: HỢP LỆ hoàn toàn!
+                                             // Error Prone: ERROR [CollectionIncompatibleType]
+          ```
+          Checkstyle không biết `"1"` là `String` còn `ids` chứa `Long` vì không phân giải kiểu generic; Error Prone biết ngay nhờ type system của `javac`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Hai công cụ **bổ trợ cho nhau**, không thay thế nhau: vẫn cần Checkstyle/Spotless cho chuẩn format và Error Prone cho bug đúng đắn.
+          - Nếu mã có lỗi cú pháp hoặc thiếu dependency không compile được, `javac` dừng trước pha `ANALYZE` nên Error Prone chưa chạy, trong khi Checkstyle vẫn quét được.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Error Prone khai thác AST, symbol và thông tin kiểu của javac để phân tích một lời gọi phương thức như thế nào?"
+        knowledge: "Vai trò của ba tầng dữ liệu trong javac đối với MethodInvocationTree: AST biểu diễn cấu trúc cú pháp lời gọi và đối số; Symbol xác định chính xác lớp khai báo, chữ ký phương thức và overload được chọn; Type cung cấp kiểu thực của receiver, đối số và kiểu generic sau suy luận (type inference)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi phân tích một lời gọi phương thức (`MethodInvocationTree`), Error Prone kết hợp đồng thời cả 3 lớp dữ liệu của `javac`: **AST** cho cấu trúc cú pháp, **Symbol** cho định danh chính xác overload/lớp khai báo, và **Type** cho kiểu thực tế của receiver cùng đối số sau suy luận generic.
+
+          **2. Vai trò từng tầng dữ liệu trong `javac`**
+          - **Tầng AST (`MethodInvocationTree`):** Cho biết tên phương thức, biểu thức gọi (`methodSelect`) và danh sách cây biểu thức đối số (`getArguments()`).
+          - **Tầng Symbol (`Symbol.MethodSymbol` via `ASTHelpers.getSymbol(tree)`):** Phân giải chính xác phương thức nào trong overload được gọi, thuộc lớp/interface nào (`symbol.owner`), là `static` hay instance method — tránh nhầm với hàm trùng tên ở lớp khác.
+          - **Tầng Type (`com.sun.tools.javac.code.Type` via `ASTHelpers.getType(...)`):** Cung cấp kiểu thực của đối tượng nhận (`receiver`), kiểu từng đối số và tham số kiểu generic đã được trình biên dịch suy luận.
+
+          **3. Ví dụ minh họa kiểm tra `Map.get(K)` sai kiểu**
+          ```java
+          Map<UUID, User> cache = new HashMap<>();
+          cache.get("not-a-uuid");
+          ```
+          - **AST:** thấy lời gọi `get` với 1 đối số `"not-a-uuid"`.
+          - **Symbol:** xác định đúng `java.util.Map.get(Object)`.
+          - **Type:** suy luận `receiver` là `Map<UUID, User>` (khóa kiểu `UUID`) còn đối số là `String` -> không tương thích -> phát `[CollectionIncompatibleType]`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy hay gặp:** Nếu tự viết checker mà chỉ kiểm tra chuỗi `tree.getMethodSelect().toString().equals("get")` trên AST thuần, checker sẽ báo nhầm hàng loạt cho `Optional.get()`, `List.get()`, `HttpClient.get()`. Luôn dùng `MethodMatchers` đối chiếu qua Symbol và Type.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Việc chạy checker ngay trong compilation có những ưu điểm và giới hạn nào so với quét bytecode sau build?"
+        knowledge: "Đánh đổi giữa phân tích ở mức javac AST có kiểu với phân tích bytecode (như SpotBugs): chạy trong compilation có ngữ cảnh mã nguồn đầy đủ, vị trí dòng/cột chính xác, hỗ trợ tạo bản vá SuggestedFix và phản hồi tức thì khi build thất bại; nhưng giới hạn ở phạm vi từng đơn vị biên dịch/AST trước khi tối ưu bytecode và phụ thuộc chặt vào phiên bản nội bộ của javac."
+        answer: |
+          **1. Trả lời trực diện**
+          Chạy trong quá trình biên dịch giúp Error Prone có ngữ cảnh mã nguồn đầy đủ (tên biến, generics chưa bị xóa, vị trí ký tự chính xác) để tạo `SuggestedFix` và chặn lỗi tức thì, nhưng phải đánh đổi bằng việc phụ thuộc chặt vào API nội bộ của `javac` và khó phân tích xuyên nhiều file ngoài phạm vi biên dịch hiện tại.
+
+          **2. Bảng so sánh Error Prone (Compile-time AST) vs SpotBugs (Post-build Bytecode)**
+
+          | Khía cạnh | Error Prone (`javac` AST có kiểu) | Quét Bytecode sau build (SpotBugs) |
+          |---|---|---|
+          | **Thông tin Generic** | Còn nguyên vẹn (trước type erasure) | Đã bị type erasure phần lớn |
+          | **Độ chính xác vị trí & Auto-fix** | Tới từng token/cột -> sinh `SuggestedFix` trực tiếp | Chỉ có số dòng gần đúng -> không vá source tự động an toàn |
+          | **Phản hồi lập trình viên** | Tức thì ngay lệnh `compile` | Phải thêm bước chạy riêng sau khi đóng gói `.class` |
+          | **Phân tích toàn chương trình** | Chủ yếu trong 1 `CompilationUnit` (hạn chế inter-procedural sâu) | Có thể phân tích dataflow liên phương thức trên toàn bộ JAR |
+          | **Chi phí bảo trì JDK** | Phụ thuộc `com.sun.tools.javac` (`--add-exports` trên JDK 16+) | Đọc chuẩn `.class` bytecode ổn định qua các đời JDK |
+
+          **3. Ví dụ minh họa lợi thế trước Type Erasure**
+          ```java
+          List<String> names = List.of("An");
+          names.remove(123); // Ở bytecode chỉ còn List.remove(Object) -> khó phân biệt kiểu gốc;
+                             // Tại javac AST, Error Prone thấy rõ E=String vs arg=Integer!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Do ràng buộc chặt với nội bộ `javac`, khi nâng cấp lên phiên bản JDK mới (ví dụ JDK 21 -> 23), bạn thường phải nâng cấp đồng thời `error_prone_core` và cập nhật cờ `--add-exports`.
+          - Không nên dùng Error Prone để thay thế các bài phân tích taint analysis / call-graph liên service vốn là thế mạnh của công cụ bytecode/SAST chuyên sâu.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vòng đời của một checker từ lúc javac phân tích mã đến khi xuất diagnostic ra sao?"
+        knowledge: "Vòng đời thực thi của BugChecker trong một pha biên dịch: javac phân tích cú pháp và kiểu xong thì phát sự kiện ANALYZE; bộ quét (Scanner) duyệt qua các AST node, kích hoạt các matcher đăng ký theo loại node tương ứng; khi thỏa điều kiện, checker trả về Description (gồm vị trí, thông điệp, mức độ và SuggestedFix tùy chọn) để javac phát ra diagnostic."
+        answer: |
+          **1. Trả lời trực diện**
+          Vòng đời của một `BugChecker` bắt đầu khi `javac` hoàn tất phân tích kiểu một file và bắn sự kiện `ANALYZE`, sau đó bộ `Scanner` duyệt AST để gọi các `Matcher` tương ứng, và nếu phát hiện vi phạm, checker trả về một `Description` để `javac` phát thành lỗi hoặc cảnh báo.
+
+          **2. Các bước chi tiết trong vòng đời thực thi**
+          1. **Khởi tạo & lọc cấu hình:** `ErrorPronePlugin` nạp danh sách checker qua `ServiceLoader` và áp dụng cờ `-Xep` (bỏ qua các checker ở trạng thái `OFF`).
+          2. **Sự kiện `TaskEvent.Kind.ANALYZE`:** Khi `javac` hoàn tất `Enter` + `Attr` + `Flow` cho một `CompilationUnitTree`, `TaskListener` kích hoạt `ErrorProneAnalyzer`.
+          3. **Duyệt AST & Suppress check:** `ErrorProneScanner` đi qua từng node (có kiểm tra `@SuppressWarnings` hoặc `-XepExcludedPaths` tại phạm vi đang đứng) và gọi đúng các `BugChecker` triển khai interface khớp loại node (ví dụ `MethodInvocationTreeMatcher`).
+          4. **Khớp điều kiện & tạo `Description`:** Checker kiểm tra AST/Symbol/Type; nếu khớp lỗi, gọi `buildDescription(tree).addFix(fix).build()` (hoặc `describeMatch(...)`) trả về `Description`.
+          5. **Phát Diagnostic / Áp dụng Patch:** `javac` in thông báo `[CheckerName]` ra console (và fail build nếu mức `ERROR`) hoặc ghi bản vá nếu chạy chế độ `-XepPatchChecks`.
+
+          **3. Ví dụ luồng trả về `Description` trong một checker**
+          ```java
+          @Override
+          public Description matchMethodInvocation(MethodInvocationTree tree, VisitorState state) {
+              if (!BAD_METHOD.matches(tree, state)) return Description.NO_MATCH;
+              return describeMatch(tree, SuggestedFix.replace(tree, "safeCall()"));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - `Description.NO_MATCH` là hằng số biểu thị không có lỗi; matcher được gọi trên hàng nghìn node trong mỗi file nên điều kiện kiểm tra rẻ tiền (như khớp tên/số tham số) phải đặt trước để trả `NO_MATCH` sớm nhất có thể.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu hình mức độ kiểm tra và quản lý suppression"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt mức ERROR, WARNING và việc tắt một checker trong Error Prone như thế nào?"
+        knowledge: "Ngữ nghĩa ba mức hiệu lực của BugPattern trong Error Prone: ERROR khiến javac báo lỗi và dừng biên dịch nếu không sửa hoặc suppress; WARNING chỉ phát cảnh báo biên dịch (trừ khi kết hợp cờ ép warning thành error như -Werror); OFF tắt hoàn toàn checker để không chạy phân tích và không tốn chi phí duyệt cây cho quy tắc đó."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba mức hiệu lực của một checker quyết định cả **hành vi build** lẫn **chi phí thực thi**: `ERROR` chặn biên dịch thất bại, `WARNING` chỉ in cảnh báo nhưng vẫn cho biên dịch tiếp (trừ khi bật `-Werror`), còn `OFF` tắt hẳn checker đó khỏi bộ quét nên không chạy phân tích và không tốn CPU.
+
+          **2. Bảng so sánh 3 mức hiệu lực**
+
+          | Mức hiệu lực | Kết quả khi khớp bug pattern | Tác động thời gian compile | Khi nào nên dùng |
+          |---|---|---|---|
+          | `ERROR` | `javac` báo `error:`, build thất bại | Chạy checker đầy đủ | Lỗi độ tin cậy cao, rủi ro bug thật cao |
+          | `WARNING` | `javac` báo `warning:`, build vẫn pass (trừ khi bật `-Werror`) | Chạy checker đầy đủ | Rule mới bật thử nghiệm hoặc di chuyển dần codebase cũ |
+          | `OFF` | Không kiểm tra, không có diagnostic | **0 chi phí** (bỏ qua khỏi scanner) | Rule không phù hợp kiến trúc dự án hoặc lỗi false positive nặng |
+
+          **3. Ví dụ cấu hình chuyển đổi mức bằng cờ `-Xep`**
+          ```text
+          -Xep:MissingOverride:ERROR
+          -Xep:FutureReturnValueIgnored:WARN
+          -Xep:JavaTimeDefaultTimeZone:OFF
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy `-Werror`:** Nếu dự án bật sẵn `-Werror` trên `javac` thì mọi `WARNING` của Error Prone cũng làm fail build giống `ERROR`. Khi muốn phân biệt rõ cảnh báo mềm với lỗi chặn build trong dự án có `-Werror`, cần hạ hoặc tắt các rule chưa sẵn sàng thay vì để `WARN`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn các bug pattern cần bật trong dự án dựa trên rủi ro và độ chính xác ra sao?"
+        knowledge: "Nguyên tắc phân tầng độ tin cậy và hậu quả khi chọn rule set: giữ mặc định nhóm lỗi có độ chính xác cao và rủi ro lớn ở mức ERROR; các checker thử nghiệm (experimental) hoặc thiên về gợi ý/ngữ cảnh hẹp chỉ bật ở mức WARNING hoặc áp dụng chọn lọc theo từng module sau khi đo tỷ lệ cảnh báo sai."
+        answer: |
+          **1. Trả lời trực diện**
+          Nguyên tắc cốt lõi là ưu tiên **tỷ lệ tín hiệu trên nhiễu (high signal-to-noise)**: giữ nguyên mặc định các checker độ chính xác cao của Error Prone ở mức `ERROR`, chỉ bật thêm checker thử nghiệm (`experimental`) hoặc thiên về style/ngữ cảnh hẹp ở mức `WARNING` và đánh giá tỷ lệ cảnh báo sai trên một nhánh thử nghiệm trước khi áp đặt toàn đội.
+
+          **2. Phân tầng lựa chọn rule theo rủi ro & độ chính xác**
+          - **Nhóm 1 — Bật mặc định ở `ERROR`:** Các lỗi gần như chắc chắn sai (`CollectionIncompatibleType`, `FormatString`, `SelfAssignment`, `NullTernary`, `CheckReturnValue` trên API chuẩn) vì rủi ro runtime cao và tỷ lệ false positive cực thấp.
+          - **Nhóm 2 — Bật chọn lọc theo ngữ cảnh ở `ERROR`/`WARN`:** Checker yêu cầu kỷ luật chặt (như `JavaTimeDefaultTimeZone` cho hệ thống đa múi giờ, `MissingSummary` hoặc quy tắc `NullAway` tích hợp thêm).
+          - **Nhóm 3 — Bật thử nghiệm ở `WARN` hoặc theo module:** Các `Experimental` / `Suggestion` checker bật riêng ở module lõi trước để đo tỷ lệ phải suppress; nếu tỷ lệ false positive > 10% thì không bật ở `ERROR` để tránh "mờ cảnh báo" (alert fatigue).
+
+          **3. Ví dụ chọn lọc rule theo module trong Gradle**
+          ```groovy
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  check("MissingOverride", CheckSeverity.ERROR)
+                  check("FieldCanBeFinal", CheckSeverity.WARN) // Bật gợi ý nhẹ
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Đừng bật toàn bộ mọi checker experimental với `-XepAllSuggestionsAsWarnings` ngay ngày đầu trên codebase lớn; làm đội phát triển ngập trong hàng nghìn cảnh báo ít giá trị sẽ khiến họ ghét công cụ và lạm dụng `@SuppressWarnings`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng cờ cấu hình dạng -Xep để thay đổi mức nghiêm trọng của một checker như thế nào?"
+        knowledge: "Cú pháp tham số plugin -Xep trong dòng lệnh javac của Error Prone: dùng dạng `-Xep:<CheckerName>` (bật mặc định) hoặc `-Xep:<CheckerName>:<ERROR|WARN|OFF>` để ghi đè mức nghiêm trọng cho từng checker cụ thể, cùng các cờ tổng quát như `-XepAllErrorsAsWarnings` hay `-XepExcludedPaths`."
+        answer: |
+          **1. Trả lời trực diện**
+          Error Prone nhận các cờ cấu hình trực tiếp qua tham số plugin `javac` với tiền tố `-Xep`: dùng `-Xep:<CheckerName>:<ERROR|WARN|OFF>` để đổi mức từng rule riêng lẻ, kết hợp các cờ phạm vi toàn cục như `-XepExcludedPaths` hoặc `-XepAllErrorsAsWarnings`.
+
+          **2. Các dạng cờ `-Xep` quan trọng**
+          - **Ghi đè một checker:** `-Xep:StringSplitter:ERROR` (nâng lên lỗi), `-Xep:CatchAndPrintStackTrace:WARN` (hạ xuống cảnh báo), `-Xep:InlineFormatString:OFF` (tắt hẳn).
+          - **Bật checker ở mức mặc định của chính nó:** `-Xep:FieldCanBeFinal` (thường dùng cho các rule mặc định tắt).
+          - **Áp dụng hàng loạt:** `-XepAllErrorsAsWarnings` (hữu ích khi mới đưa Error Prone vào legacy repo), `-XepAllDisabledChecksAsWarnings` (thử quét toàn bộ rule đang tắt).
+          - **Loại trừ đường dẫn:** `-XepExcludedPaths:.*/build/generated/.*` để bỏ qua mã nguồn sinh tự động.
+
+          **3. Ví dụ truyền cờ `-Xep` trong `pom.xml` (Maven)**
+          ```xml
+          <compilerArgs>
+            <arg>-XDcompilePolicy=simple</arg>
+            <arg>-Xplugin:ErrorProne -Xep:ReturnValueIgnored:ERROR -Xep:InlineMeSuggester:OFF -XepExcludedPaths:.*/target/generated-sources/.*</arg>
+          </compilerArgs>
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy cú pháp rất hay gặp:** Toàn bộ chuỗi `-Xplugin:ErrorProne -Xep:...` là **một đối số duy nhất** truyền cho `javac` (ngăn cách bằng dấu cách bên trong một `<arg>` của Maven, KHÔNG tách `-Xep:...` thành `<arg>` riêng của `javac` vì `javac` sẽ báo `invalid flag: -Xep:...`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một checker làm build thất bại, bạn xác định tên quy tắc và vị trí mã gây lỗi ra sao?"
+        knowledge: "Cấu trúc đầu ra diagnostic của Error Prone trong log javac: dòng lỗi hiển thị tệp, số dòng, mức độ (`error:`/`warning:`), tên checker đặt trong ngoặc vuông `[CheckerName]`, đoạn mã trích dẫn kèm con trỏ vị trí và liên kết giải thích nguyên nhân/gợi ý sửa."
+        answer: |
+          **1. Trả lời trực diện**
+          Bạn đọc trực tiếp dòng diagnostic do `javac` xuất ra: dòng đầu tiên luôn chỉ rõ **đường dẫn file + số dòng**, **mức độ (`error:`/`warning:`)**, và **tên checker nằm trong cặp ngoặc vuông `[CheckerName]`**, ngay bên dưới là dòng code trích dẫn có dấu `^` chỉ đúng token lỗi kèm URL tra cứu và gợi ý sửa.
+
+          **2. Cấu trúc các thành phần trong một diagnostic**
+          1. **Dòng tiêu đề:** `<FilePath>:<Line>: error: [<CheckerName>] <Thông điệp ngắn>`.
+          2. **Trích dẫn mã & con trỏ:** In dòng mã nguồn kèm dấu `^` trỏ chính xác vào biểu thức kích hoạt checker.
+          3. **Gợi ý sửa (`Did you mean ...`) & Tài liệu:** In đoạn code thay thế từ `SuggestedFix` (nếu có) và đường dẫn `(see https://errorprone.info/bugpattern/<CheckerName>)`.
+
+          **3. Ví dụ diagnostic thực tế**
+          ```text
+          src/main/java/com/app/OrderService.java:42: error: [BigDecimalEquals] BigDecimal#equals checks value AND scale; consider compareTo
+                  if (price.equals(expected)) {
+                                  ^
+              (see https://errorprone.info/bugpattern/BigDecimalEquals)
+          ```
+          Từ đây xác định ngay: file `OrderService.java` dòng `42`, checker `BigDecimalEquals`, mức `ERROR`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Tên chính xác trong `[BigDecimalEquals]` chính là định danh dùng để cấu hình `-Xep:BigDecimalEquals:...` hoặc viết `@SuppressWarnings("BigDecimalEquals")` khi cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ ghi lại lý do và phạm vi khi cần tắt tạm một checker đang gây cảnh báo sai như thế nào?"
+        knowledge: "Nguyên tắc giảm thiểu phạm vi ảnh hưởng khi xử lý false positive: ưu tiên suppress cục bộ thay vì tắt toàn cục bằng `-Xep:<Name>:OFF`; nếu bắt buộc tắt ở mức cấu hình build, phải thu hẹp theo đường dẫn hoặc module liên quan và ghi rõ chú thích nguyên nhân, phiên bản Error Prone gặp lỗi và điều kiện bật lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp cảnh báo sai (false positive), nguyên tắc là **khoanh vùng hẹp nhất có thể** và luôn ghi lại đầy đủ **nguyên nhân, mã ticket, phiên bản Error Prone gặp lỗi, và điều kiện bật lại**, tránh tắt trắng cả checker trên toàn repository.
+
+          **2. Các bước xử lý và ghi nhận có kiểm soát**
+          - **Bước 1 — Thu hẹp phạm vi:** Nếu chỉ lỗi ở 1–2 chỗ, dùng `@SuppressWarnings` tại chỗ thay vì tắt toàn cục. Nếu lỗi lan rộng do mã sinh tự động hoặc thư viện đặc thù, giới hạn bằng `-XepExcludedPaths` theo đúng thư mục hoặc chỉ cấu hình trên đúng module bị ảnh hưởng.
+          - **Bước 2 — Ghi chú bắt buộc ngay tại cấu hình:** Ghi rõ 4 thông tin: (1) vì sao false positive xảy ra, (2) phiên bản `error_prone_core` hiện tại, (3) link issue/ticket theo dõi, (4) điều kiện để gỡ bỏ tạm thời (ví dụ sau khi nâng cấp Error Prone hoặc refactor class X).
+
+          **3. Ví dụ comment chuẩn trong `build.gradle`**
+          ```groovy
+          // [TECH-1420] Tạm tắt UnnecessaryParentheses trên module legacy-parser với Error Prone 2.26.1
+          // Lý do: false positive với biểu thức switch lồng nhau; bật lại khi nâng lên >= 2.28.0
+          options.errorprone.disable("UnnecessaryParentheses")
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu tắt toàn cục bằng `-Xep:CheckerName:OFF` không có chú thích và ticket theo dõi, sau vài tháng không ai dám bật lại và cả dự án mất hoàn toàn lớp bảo vệ cho lỗi thật ở các file mới.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng @SuppressWarnings để miễn kiểm tra cho một trường hợp cụ thể theo nguyên tắc nào?"
+        knowledge: "Cơ chế `@SuppressWarnings(\"CheckerName\")` trong Error Prone: đặt ở phạm vi hẹp nhất có thể (biến cục bộ, phương thức thay vì cả lớp) nếu checker hỗ trợ suppressibility (Unsuppressible thì không cho tắt); luôn đi kèm comment nêu rõ bất biến khiến cảnh báo là vô hại hoặc kế hoạch xử lý."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng `@SuppressWarnings("<CheckerName>")` tại **node hẹp nhất có thể** (biến cục bộ hoặc phương thức đơn lẻ, tránh gắn ở cấp class), kiểm tra xem checker có cho phép suppress hay thuộc nhóm `Unsuppressible`, và luôn kèm chú thích chứng minh vì sao đoạn mã đó thực sự an toàn.
+
+          **2. Nguyên tắc áp dụng `@SuppressWarnings` chuẩn**
+          - **Phạm vi hẹp nhất (Least Scope):** Ưu tiên gắn lên khai báo biến cục bộ hoặc method thay vì toàn class để không vô tình che mờ các vi phạm thật ở các hàm khác trong cùng file.
+          - **Dùng đúng tên checker:** Truyền chính xác tên trong ngoặc vuông của diagnostic (hoặc tên nhóm `altNames` nếu checker hỗ trợ).
+          - **Tôn trọng `Unsuppressible`:** Một số lỗi nghiêm trọng hoặc nội bộ (hoặc khi đặt cờ cấu hình đặc biệt) không cho phép suppress; buộc phải sửa mã nguồn.
+          - **Bắt buộc có comment giải trình bất biến:** Giải thích điều kiện bảo đảm an toàn mà phân tích tĩnh không nhìn thấy được.
+
+          **3. Ví dụ đặt suppression đúng phạm vi**
+          ```java
+          @SuppressWarnings("ReferenceEquality") // Chủ đích so sánh tham chiếu với sentinel instance nội bộ
+          boolean isSentinel = (node == EMPTY_SENTINEL);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không dùng `@SuppressWarnings("all")` vì nó tắt toàn bộ cảnh báo của cả `javac` lẫn Error Prone, rất nguy hiểm khi code bảo trì về sau.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát các suppression tồn tại lâu ngày để tránh che giấu lỗi mới ra sao?"
+        knowledge: "Kỹ thuật kiểm soát nợ suppression trong codebase: gắn mã ticket/ngày rà soát ngay cạnh annotation, rà soát định kỳ các `@SuppressWarnings` hoặc cờ `-Xep:...:OFF`, giới hạn đặt suppression ở cấp class/package để tránh che mờ mã mới thêm vào, và kiểm tra qua code review hoặc rule kiểm soát suppression."
+        answer: |
+          **1. Trả lời trực diện**
+          Để suppression không biến thành "điểm mù vĩnh viễn", đội kỹ thuật cần coi chúng là **nợ kỹ thuật có kiểm toán**: yêu cầu gắn mã ticket/lý do trong code review, cấm đặt ở cấp class/package cho mã mới, chạy script thống kê định kỳ để dọn các suppression đã lỗi thời, và kiểm tra bằng rule bổ sung khi cần.
+
+          **2. Các biện pháp kiểm soát hiệu quả**
+          - **Quy chuẩn PR Review:** Từ chối PR nếu có `@SuppressWarnings("<Checker>")` mới mà không có giải thích bất biến hoặc mã ticket đi kèm, hoặc đặt quá rộng trên cả lớp.
+          - **Audit định kỳ theo quý/sprint dọn nợ:** Thống kê tần suất `@SuppressWarnings` và `-Xep:...:OFF` trên toàn repo; kiểm tra xem nguyên nhân (hoặc bản Error Prone cũ) đã được khắc phục để gỡ bỏ hay chưa.
+          - **Kiểm tra tự động trong CI:** Dùng check/script cảnh báo nếu số lượng suppression tăng đột biến hoặc xuất hiện suppression ở cấp class trên thư mục domain trọng yếu.
+
+          **3. Ví dụ script kiểm toán nhanh trong CI**
+          ```bash
+          git grep -n "@SuppressWarnings" src/main/java | grep -v "TODO(" || true
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Error Prone còn có cơ chế `RedundantSuppression` (hoặc kiểm tra suppression thừa khi nâng cấp phiên bản): nếu code đã hết lỗi mà `@SuppressWarnings` vẫn còn nằm đó, nên xóa ngay để giữ code sạch và tránh hiểu nhầm cho người đọc sau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp Maven, Gradle, toolchain và CI"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình Maven Compiler Plugin để chạy Error Prone trong quá trình biên dịch như thế nào?"
+        knowledge: "Cấu hình `maven-compiler-plugin` cho Error Prone: bật `fork` khi cần truyền cờ JVM mở module nội bộ của javac (trên JDK 16+), khai báo `-Xplugin:ErrorProne` cùng các cờ `-Xep...` trong `compilerArgs`, và thêm `error_prone_core` vào `annotationProcessorPaths` của plugin."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Maven, bạn cấu hình `maven-compiler-plugin` bằng cách đưa `com.google.errorprone:error_prone_core` vào `annotationProcessorPaths`, truyền `-XDcompilePolicy=simple` cùng `-Xplugin:ErrorProne` trong `compilerArgs`, và bật `<fork>true</fork>` để truyền các cờ `--add-exports`/`--add-opens` cho JVM chạy `javac` (trên JDK 16+).
+
+          **2. Các thành phần cấu hình bắt buộc**
+          - **`annotationProcessorPaths`:** Khai báo `error_prone_core` (tách khỏi dependencies runtime của ứng dụng để không đóng gói vào JAR/WAR sản xuất).
+          - **`compilerArgs`:** Bật `-XDcompilePolicy=simple` và `-Xplugin:ErrorProne` (cùng các cờ `-Xep:...` nối chung trong cùng một chuỗi đối số).
+          - **`fork=true` + `--add-exports`/`--add-opens`:** Cần thiết từ JDK 16+ (JEP 396/403) do Error Prone truy cập API nội bộ của `jdk.compiler`.
+
+          **3. Ví dụ trích đoạn `pom.xml` chuẩn cho JDK 17+**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <configuration>
+              <fork>true</fork>
+              <compilerArgs>
+                <arg>-XDcompilePolicy=simple</arg>
+                <arg>-Xplugin:ErrorProne</arg>
+                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>
+                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED</arg>
+                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED</arg>
+              </compilerArgs>
+              <annotationProcessorPaths>
+                <path><groupId>com.google.errorprone</groupId><artifactId>error_prone_core</artifactId><version>2.28.0</version></path>
+              </annotationProcessorPaths>
+            </configuration>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy quên `annotationProcessorPaths` khác:** Nếu dự án đã dùng Lombok hoặc MapStruct, khai báo thêm `error_prone_core` vào *cùng* danh sách `annotationProcessorPaths` thay vì tạo block thứ hai hay chuyển sang `<dependencies>` thông thường; nếu quên, `javac` sẽ báo không tìm thấy plugin `ErrorProne`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dùng phiên bản JDK khác nhau, bạn kiểm tra tương thích giữa javac, Error Prone và plugin Maven ra sao?"
+        knowledge: "Mối ràng buộc chặt giữa Error Prone và API nội bộ `com.sun.tools.javac`: cần đối chiếu ma trận hỗ trợ JDK của phiên bản `error_prone_core` đang dùng, cấu hình các tham số `--add-exports` / `--add-opens` cho các gói compiler khi chạy trên JDK mới, và bảo đảm phiên bản `maven-compiler-plugin` hỗ trợ truyền đúng các tham số này."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Error Prone gọi trực tiếp các lớp nội bộ của `jdk.compiler` (`com.sun.tools.javac.*`), mỗi khi thay đổi phiên bản JDK bạn phải đối chiếu **ma trận hỗ trợ JDK của `error_prone_core`**, cập nhật đủ cờ `--add-exports`/`--add-opens` cho module `jdk.compiler`, và kiểm tra phiên bản `maven-compiler-plugin` hỗ trợ truyền `-J` / `compilerArgs` khi fork.
+
+          **2. Checklist kiểm tra tương thích đa phiên bản JDK**
+          - **Ma trận phiên bản `error_prone_core`:** Đọc release notes của Error Prone để chắc chắn phiên bản đang dùng hỗ trợ JDK runtime hiện tại (ví dụ JDK 21 đòi hỏi `error_prone_core` bản đủ mới hỗ trợ cấu trúc AST/switch pattern mới).
+          - **Quyền truy cập module nội bộ (JDK 16+):** Kiểm tra đủ các gói `api`, `file`, `main`, `model`, `parser`, `processing`, `tree`, `util`, `comp` của `jdk.compiler` được export/open cho `ALL-UNNAMED` (hoặc đặt trong `.mvn/jvm.config` nếu không fork).
+          - **Phiên bản `maven-compiler-plugin`:** Bảo đảm plugin đủ mới (ví dụ `>= 3.11.0`) để truyền đúng tham số fork mà không lỗi tách khoảng trắng hoặc lỗi `NoSuchMethodError` ở `javac`.
+
+          **3. Ví dụ triệu chứng lệch phiên bản JDK**
+          ```text
+          java.lang.IllegalAccessError: class com.google.errorprone.BaseErrorProneJavaCompiler
+          cannot access class com.sun.tools.javac.api.BasicJavacTask (module jdk.compiler does not export ...)
+          ```
+          *(Nguyên nhân: thiếu cờ `--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED` trên JDK 17+.)*
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Đừng nhầm `--release 17` trên JDK 21: Error Prone chạy trên **JDK thực thi tiến trình `javac`** (JDK 21), không phải phiên bản bytecode đích (`--release 17`). Do đó sự tương thích phải kiểm tra theo JDK chạy compiler!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tích hợp Error Prone vào Gradle thông qua plugin và task JavaCompile như thế nào?"
+        knowledge: "Mô hình tích hợp Gradle với Error Prone (như `net.ltgt.errorprone` plugin): khai báo dependency `errorprone` trong cấu hình tương ứng và tùy chỉnh qua extension `options.errorprone` trên các task `JavaCompile` (ví dụ bật/tắt checker, loại trừ đường dẫn sinh tự động, hoặc tắt riêng cho task test nếu cần)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Gradle, cách chuẩn và gọn nhất là dùng plugin **`net.ltgt.errorprone`**: khai báo `com.google.errorprone:error_prone_core` vào configuration `errorprone` và cấu hình chi tiết qua DSL `options.errorprone` trên từng task `JavaCompile`.
+
+          **2. Cơ chế hoạt động của `net.ltgt.errorprone` trên Gradle**
+          - Plugin tự động gắn cờ `-Xplugin:ErrorProne`, `-XDcompilePolicy=simple` và tự tiêm các `--add-exports`/`--add-opens` cần thiết vào `forkOptions` của `JavaCompile` tùy theo phiên bản JDK.
+          - Cho phép cấu hình linh hoạt theo từng task (ví dụ áp dụng chặt cho `compileJava`, nới lỏng hoặc tắt một số rule trên `compileTestJava`, hoặc loại trừ mã sinh tự động).
+
+          **3. Ví dụ cấu hình `build.gradle.kts`**
+          ```kotlin
+          plugins {
+              java
+              id("net.ltgt.errorprone") version "4.0.1"
+          }
+          dependencies {
+              errorprone("com.google.errorprone:error_prone_core:2.28.0")
+          }
+          tasks.withType<JavaCompile>().configureEach {
+              options.errorprone {
+                  disableWarningsInGeneratedCode.set(true)
+                  excludedPaths.set(".*/build/generated/.*")
+                  check("MissingOverride", net.ltgt.gradle.errorprone.CheckSeverity.ERROR)
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Với dự án multi-module lớn, nên đóng gói cấu hình `options.errorprone` vào một **Gradle Convention Plugin** trong `buildSrc/` để mọi module kế thừa đồng nhất, tránh sao chép cấu hình rời rạc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi dự án dùng Java toolchain, bạn đảm bảo Error Prone chạy bằng đúng compiler như thế nào?"
+        knowledge: "Tương tác giữa Java toolchain và Error Prone trong build: phân biệt JDK chạy tiến trình build (Gradle daemon/Maven) với JDK biên dịch mục tiêu do toolchain chọn; cần kiểm tra phiên bản JDK thực thi javac (cùng các cờ JVM như `--add-exports` áp cho fork compiler) khớp với yêu cầu tương thích của Error Prone."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dùng Java Toolchain, phải phân biệt **JDK chạy Gradle Daemon/Maven** với **JDK do toolchain cấp để thực thi `javac`**. Error Prone chạy bên trong tiến trình `javac` của toolchain, nên cần cấu hình plugin toolchain tương thích và đảm bảo các cờ `--add-exports`/`--add-opens` được truyền tới **forked compiler JVM** của đúng toolchain đó.
+
+          **2. Cơ chế phối hợp giữa Toolchain và Error Prone**
+          - **Gradle Toolchain + `net.ltgt.errorprone`:** Plugin đọc `javaCompiler.get().metadata.languageVersion` từ `JavaCompile` task; nếu toolchain >= JDK 16, plugin tự động bật `options.isFork = true` và thêm `--add-exports` vào `forkOptions.jvmArgs` cho tiến trình javac ngoài.
+          - **Maven Toolchains (`maven-toolchains-plugin`):** Khi dùng `jdkToolchain` cho `maven-compiler-plugin`, bắt buộc bật `<fork>true</fork>` vì `javac` chạy ở JVM ngoài theo đúng bản toolchain thay vì nhúng chung JVM của Maven.
+          - **JDK 8 toolchain vs JDK 17 daemon (hoặc ngược lại):** Error Prone mới đã ngừng hỗ trợ chạy `javac` trên JDK 8; nếu toolchain compile là JDK 17/21 còn daemon là JDK 17, cấu hình `error_prone_core` phải khớp với phiên bản JDK của toolchain.
+
+          **3. Ví dụ cấu hình Gradle Toolchain kết hợp Error Prone**
+          ```kotlin
+          java {
+              toolchain { languageVersion.set(JavaLanguageVersion.of(21)) }
+          }
+          tasks.withType<JavaCompile>().configureEach {
+              options.errorprone.isEnabled.set(true)
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy hay gặp:** Đặt `--add-exports` trong `GRADLE_OPTS` của Gradle daemon nhưng toolchain lại fork một `javac` JDK 21 riêng -> cờ JVM của daemon không truyền sang tiến trình compiler được fork! Phải đặt trong `options.forkOptions.jvmArgs` (hoặc dùng plugin `net.ltgt.errorprone` tự xử lý).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết lập pipeline CI để phát hiện bug pattern trong mỗi pull request và trình bày lỗi ra sao?"
+        knowledge: "Tích hợp Error Prone vào quy trình CI/PR: chạy bước compile có kích hoạt Error Prone trên mọi PR, cấu hình mức lỗi chặn merge nhất quán với quy định dự án, và xuất log javac hoặc báo cáo SARIF/chú thích inline lên dòng thay đổi để lập trình viên sửa nhanh ngay trên PR."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên CI, gắn Error Prone trực tiếp vào lệnh compile bắt buộc của mọi Pull Request (không tách thành job tùy chọn), thiết lập trạng thái fail-on-error nhất quán với local build, và chuyển đổi diagnostic từ `javac` sang **PR inline annotations / SARIF** để dev thấy lỗi ngay tại dòng thay đổi mà không phải đào log thô.
+
+          **2. Quy trình thiết lập trên CI/CD**
+          - **Bước compile đồng nhất:** Chạy `./gradlew check --no-daemon` hoặc `mvn -B test-compile` với cùng cấu hình plugin/cờ `-Xep` như trên máy phát triển.
+          - **Hiển thị trực quan trên PR:** Dùng problem matcher (trên GitHub Actions) hoặc xuất báo cáo SARIF (ví dụ qua tool chuyển đổi `javac` log / Gradle annotation) để gắn comment trực tiếp vào dòng code vi phạm trên giao diện PR.
+          - **Gợi ý sửa nhanh:** In đầy đủ URL tài liệu rule và phần `Did you mean ...` của `SuggestedFix` trong log CI để lập trình viên tự sửa hoặc chạy auto-patch ngay.
+
+          **3. Ví dụ GitHub Actions workflow step**
+          ```yaml
+          - name: Build & Run Error Prone
+            run: ./gradlew compileJava compileTestJava --no-daemon --console=plain
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không dùng cờ `-XepAllErrorsAsWarnings` trong CI cho nhánh `main`/PR nếu mục tiêu là chặn bug trước khi merge; chỉ nên dùng `WARN` cho rule mới đang thử nghiệm theo lộ trình.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi kết quả Error Prone trên máy phát triển khác CI, bạn kiểm tra cờ compiler và dependency nào?"
+        knowledge: "Các điểm gây sai lệch giữa môi trường local và CI: phiên bản JDK chạy javac khác nhau, cache build/incremental compilation của IDE không kích hoạt javac plugin như build sạch, khác biệt phiên bản `error_prone_core`/plugin trong file build, hoặc thiếu/khác cờ `-Xep` và `compilerArgs` giữa các profile."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi local pass nhưng CI báo lỗi (hoặc ngược lại), nguyên nhân thường nằm ở 4 chỗ: **khác JDK thực thi `javac`**, **chế độ biên dịch gia tăng (incremental) hoặc compiler riêng của IDE**, **khác profile/cờ `-Xep` giữa Maven/Gradle**, hoặc **chưa chạy build sạch (`clean`)**.
+
+          **2. Checklist kiểm tra chênh lệch Local vs CI**
+          - **Kiểm tra phiên bản `javac` & Toolchain:** So sánh `java -version` và toolchain trên máy dev với container CI (cùng một phiên bản `error_prone_core` chạy trên JDK 17 vs JDK 21 có thể khác nhau ở một số checker).
+          - **Kiểm tra IDE Compiler:** IntelliJ IDEA mặc định dùng trình build riêng hoặc tắt annotation/plugin argument nếu cấu hình Maven/Gradle chưa sync lại, hoặc chỉ biên dịch các file vừa sửa. Cần chạy `./gradlew clean compileJava` / `mvn clean test-compile` để đối chiếu công bằng với CI.
+          - **Kiểm tra profile & biến môi trường:** Xem CI có truyền `-Pci`, `-Derrorprone=...` hay profile Maven bật cờ `-Xep` khác với profile mặc định local không.
+          - **Kiểm tra version lock:** Xác nhận `error_prone_core` và các custom checker JAR có dùng phiên bản cố định (không dùng `LATEST`/`SNAPSHOT`).
+
+          **3. Lệnh đối chiếu cờ thực tế của Gradle/Maven**
+          ```bash
+          ./gradlew compileJava --info | grep -i "ErrorProne"
+          mvn help:effective-pom | grep -A 15 "maven-compiler-plugin"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy build cache:** Nếu bật Gradle Build Cache mà cấu hình cờ `-Xep` thay đổi nhưng không được khai báo đúng vào input của task (plugin cũ), cache cũ có thể trả kết quả xanh giả -> luôn kiểm tra với `--rerun-tasks` khi nghi ngờ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của annotation processor đến quá trình chạy Error Prone như thế nào?"
+        knowledge: "Tương tác giữa vòng lặp Annotation Processing (APT) và Error Prone trong javac: annotation processor sinh ra mã nguồn mới qua nhiều round trước khi pha phân tích cuối cùng chạy; Error Prone có thể quét cả mã sinh nếu không loại trừ (`-XepExcludedPaths` hoặc cờ tắt kiểm tra mã `@Generated`), đồng thời làm tăng thời gian compile hoặc phát sinh lỗi trên mã do tool tạo."
+        answer: |
+          **1. Trả lời trực diện**
+          Annotation Processor (`APT`) chạy các vòng sinh mã nguồn *trước* pha `ANALYZE` của Error Prone, nên mọi file `.java` do APT tạo ra (MapStruct, Immutables, OpenAPI Generator) đều đi vào vòng quét của Error Prone — dễ làm **tăng thời gian build** và phát sinh **cảnh báo giả trên mã sinh tự động** nếu không loại trừ đúng cách.
+
+          **2. Tác động và cách kiểm soát**
+          - **Quét nhầm mã sinh tự động:** Các generator thường tạo code dư thừa (biến tạm, ép kiểu, import thừa) khiến Error Prone báo lỗi ở mã mà dev không thể sửa tay.
+          - **Giải pháp lọc mã sinh:**
+            - Bật `-XepDisableWarningsInGeneratedCode` (hoặc `disableWarningsInGeneratedCode.set(true)` trong Gradle) để tắt các checker mức `WARNING` trên lớp có `@javax.annotation.processing.Generated`.
+            - Dùng `-XepExcludedPaths:.*/(target/generated-sources|build/generated)/.*` để bỏ qua hoàn toàn thư mục mã sinh kể cả lỗi `ERROR` do generator tạo ra.
+          - **Chi phí thời gian build:** Nhiều round APT + Error Prone trên dự án lớn làm tăng thời gian compile, nên tối ưu bằng Gradle/Maven incremental build cho source chính và tách thư viện mã sinh thành module riêng ít thay đổi.
+
+          **3. Ví dụ cấu hình loại trừ thư mục sinh tự động**
+          ```kotlin
+          options.errorprone {
+              disableWarningsInGeneratedCode.set(true)
+              excludedPaths.set(".*/build/generated/sources/.*")
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy `@Generated`:** `-XepDisableWarningsInGeneratedCode` chỉ áp dụng cho `WARNING` trên class có annotation `@Generated` chuẩn, **không** tự tắt các rule mức `ERROR`; với generator cũ không gắn `@Generated` hoặc gây `ERROR`, bắt buộc dùng `-XepExcludedPaths`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Trong dự án có Lombok hoặc mã sinh tự động, bạn điều tra xung đột phân tích và cách xử lý ra sao?"
+        knowledge: "Đặc thù tương tác giữa Lombok/code generator và Error Prone: Lombok biến đổi trực tiếp AST nội bộ của javac trước khi phân tích nên đôi khi tạo ra node tổng hợp thiếu thông tin vị trí hoặc kích hoạt cảnh báo sai (như trường không dùng tới, nullability); cần kiểm tra cờ bỏ qua mã `@Generated` (`-XepDisableWarningsInGeneratedCode`), cấu hình `lombok.addLombokGeneratedAnnotation` và loại trừ thư mục mã sinh."
+        answer: |
+          **1. Trả lời trực diện**
+          Khác với APT chuẩn tạo file `.java` mới, **Lombok sửa đổi trực tiếp cây AST nội bộ của `javac`** ngay khi biên dịch nên thường tạo ra các node tổng hợp (synthetic AST) làm Error Prone báo nhầm (như `UnusedVariable`, `MissingSummary`, `OperatorPrecedence`) hoặc gặp lỗi vị trí `EndPosTable`. Cách xử lý là bật gắn `@lombok.Generated`, bật cờ bỏ qua mã sinh, và tách/delombok khi điều tra xung đột.
+
+          **2. Quy trình điều tra và khắc phục xung đột Lombok**
+          - **Bước 1 — Bật annotation đánh dấu mã sinh của Lombok:** Trong `lombok.config`, đặt `lombok.addLombokGeneratedAnnotation = true` để các method/class do Lombok tạo ra (getter, builder, `@Data`) có chú thích `@Generated`.
+          - **Bước 2 — Cấu hình Error Prone tôn trọng mã sinh:** Bật `-XepDisableWarningsInGeneratedCode` (và kiểm tra phiên bản Error Prone có nhận diện `@lombok.Generated` hay không; một số checker có hỗ trợ hoặc cần tắt chọn lọc checker xung đột).
+          - **Bước 3 — Dùng `delombok` để chẩn đoán:** Khi gặp lỗi khó hiểu trên class dùng `@Builder`/`@Value`, chạy `delombok` để xem chính xác mã Java mà Lombok sinh ra cho `javac` và Error Prone đọc.
+
+          **3. Ví dụ `lombok.config` ở thư mục gốc dự án**
+          ```ini
+          config.stopBubbling = true
+          lombok.addLombokGeneratedAnnotation = true
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy thứ tự `annotationProcessorPaths`:** Trên Maven, `lombok` và `error_prone_core` phải cùng nằm trong `annotationProcessorPaths` của `maven-compiler-plugin` (và trên JDK 16+ cả hai đều cần `--add-opens`/`--add-exports` của `jdk.compiler` để không đụng quyền module).
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đọc diagnostic, phân tích bug pattern và hợp đồng API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đọc thông điệp diagnostic để phân biệt lỗi biên dịch gốc với lỗi do checker phát hiện thế nào?"
+        knowledge: "Cấu trúc diagnostic của javac khi tích hợp Error Prone: lỗi ngôn ngữ gốc của javac không gắn tên rule trong ngoặc vuông và dừng ở pha phân tích cú pháp/kiểu; lỗi do Error Prone luôn đi kèm thẻ `[TênChecker]`, mô tả mẫu lỗi cụ thể, đường dẫn tài liệu tra cứu và đôi khi kèm đoạn mã gợi ý thay thế."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách nhận diện nhanh nhất là nhìn vào **thẻ `[TênChecker]` trong ngoặc vuông** và **URL tra cứu `errorprone.info`** đi kèm: lỗi cú pháp/kiểu gốc của `javac` không có thẻ `[TênChecker]` và không đính kèm `Did you mean`, còn mọi diagnostic của Error Prone đều gắn đúng tên checker trong ngoặc vuông.
+
+          **2. Bảng phân biệt Diagnostic gốc của `javac` vs Error Prone**
+
+          | Dấu hiệu | Lỗi `javac` gốc | Lỗi / Cảnh báo Error Prone |
+          |---|---|---|
+          | **Định danh rule** | Không có `[CheckerName]` (trừ lint kiểu `-Xlint:unchecked`) | Luôn có `[CheckerName]`, ví dụ `[ReturnValueIgnored]` |
+          | **Pha phát sinh** | Parse, Symbol resolution, Type checking | Pha `ANALYZE` sau khi code đã hợp lệ theo JLS |
+          | **Nội dung đi kèm** | Thông báo chuẩn `cannot find symbol`, `incompatible types` | Mô tả bug pattern + gợi ý `Did you mean ...` + link `https://errorprone.info/bugpattern/...` |
+          | **Cách tắt riêng** | Chỉ sửa code (lỗi ngôn ngữ không suppress được) | Có thể cấu hình `-Xep:<Name>:<WARN|OFF>` hoặc `@SuppressWarnings("<Name>")` |
+
+          **3. Ví dụ so sánh trực tiếp 2 dòng log**
+          ```text
+          // Lỗi javac gốc:
+          App.java:10: error: incompatible types: String cannot be converted to int
+          // Lỗi Error Prone:
+          App.java:14: error: [EqualsIncompatibleType] Calling equals on incompatible types: UserId and String
+              (see https://errorprone.info/bugpattern/EqualsIncompatibleType)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Nếu file đang có lỗi biên dịch gốc của `javac` (ví dụ thiếu import ở dòng 5), `javac` dừng trước pha `ANALYZE` -> Error Prone chưa chạy để báo các lỗi ở dòng 20. Cần sửa hết lỗi `javac` gốc trước.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một bug pattern về bỏ qua giá trị trả về có thể chỉ ra sai sót logic Java như thế nào?"
+        knowledge: "Bản chất lỗi liên quan đến `CheckReturnValue` / `ReturnValueIgnored`: nhiều phương thức Java (trên String, BigDecimal, Stream, Instant, Optional hoặc builder bất biến) không thay đổi đối tượng hiện tại mà trả về thực thể mới, hoặc trả về trạng thái thành công/Future chứa lỗi; bỏ qua giá trị trả về khiến phép biến đổi mất tác dụng hoặc nuốt lỗi ngầm."
+        answer: |
+          **1. Trả lời trực diện**
+          Lỗi bỏ qua giá trị trả về (`ReturnValueIgnored` / `CheckReturnValue`) thường phơi bày hai sai sót kinh điển trong Java: **nhầm lẫn đối tượng bất biến (immutable) với thay đổi tại chỗ**, hoặc **nuốt mất trạng thái thất bại / `Future` bất đồng bộ** mà người gọi tưởng là đã thực thi xong.
+
+          **2. Các nhóm lỗi thực tế mà pattern này bắt được**
+          - **Hàm trên kiểu bất biến (`String`, `BigDecimal`, `Instant`, `LocalDate`):** Gọi `amount.add(tax)` hay `str.trim()` mà không gán lại biến -> phép tính biến mất hoàn toàn.
+          - **Lazy `Stream` hoặc `Optional`:** Gọi `list.stream().map(...)` không có terminal operation -> không chạy bất kỳ phần tử nào.
+          - **Bỏ qua `Future<?>` (`FutureReturnValueIgnored`):** Gọi `executor.submit(...)` mà không giữ `Future` -> ngoại lệ ném ra bên trong task bị nuốt âm thầm không ai biết.
+          - **Trạng thái kết quả boolean:** Gọi `file.delete()` hoặc `queue.offer(x)` không kiểm tra `boolean` trả về -> tưởng đã xóa/đưa vào hàng đợi thành công dù thực tế thất bại.
+
+          **3. Ví dụ minh họa lỗi âm thầm với `BigDecimal` và `Future`**
+          ```java
+          BigDecimal total = new BigDecimal("100");
+          total.add(new BigDecimal("20")); // [ReturnValueIgnored] total vẫn là 100!
+          executor.submit(() -> chargeCustomer()); // [FutureReturnValueIgnored] exception bị nuốt!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi thực sự cố tình bỏ qua `Future` (fire-and-forget có chủ đích), hãy xử lý exception ngay trong task hoặc dùng biến/phương thức ghi rõ ý định thay vì tắt trắng checker `FutureReturnValueIgnored` trên cả dự án.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá cảnh báo so sánh hai kiểu dữ liệu không tương thích trong equals bằng cách nào?"
+        knowledge: "Ngữ nghĩa kiểm tra kiểu tĩnh trong các checker như `EqualsIncompatibleType` / `CollectionIncompatibleType`: khi gọi `equals`, `contains` hoặc `remove` với hai kiểu không có quan hệ kế thừa/giao nhau hợp lý, kết quả gần như luôn là `false` do nhầm biến (ví dụ so sánh `UserId` với `String`), phản ánh lỗi logic âm thầm mà trình biên dịch Java gốc cho phép vì chữ ký nhận `Object`."
+        answer: |
+          **1. Trả lời trực diện**
+          Cảnh báo `EqualsIncompatibleType` (hoặc `CollectionIncompatibleType`) hầu như **luôn là lỗi logic thật**, bởi phương thức `Object.equals(Object)` và `Collection.contains(Object)` nhận tham số `Object` nên `javac` cho qua khi lập trình viên truyền nhầm hai kiểu không liên quan — khiến biểu thức luôn trả về `false` âm thầm tại runtime.
+
+          **2. Quy trình đánh giá cảnh báo `EqualsIncompatibleType`**
+          - **Kiểm tra quan hệ phân cấp kiểu:** Xác nhận xem hai kiểu có thể chia sẻ cùng một lớp con hoặc cùng cài đặt `equals` đối xứng với nhau không. Ví dụ `UserId` và `String` là hai lớp `final` rời nhau -> `userId.equals(rawString)` chắc chắn luôn `false`.
+          - **Truy vết biến bị truyền nhầm:** Thường dev muốn gọi `userId.value().equals(rawString)` hoặc `map.containsKey(OrderId.of(id))` nhưng quên chuyển đổi wrapper/DTO.
+          - **Xem xét ngoại lệ hợp lệ hiếm hoi:** Chỉ có thể hợp lệ nếu một interface thiết kế `equals` liên lớp có chủ đích (như `List` của `ArrayList` và `LinkedList`), vốn là trường hợp Error Prone đã hiểu để không báo nhầm.
+
+          **3. Ví dụ lỗi thực tế mà `javac` bỏ qua nhưng Error Prone bắt được**
+          ```java
+          record OrderId(String value) {}
+          Set<OrderId> processed = Set.of(new OrderId("ORD-1"));
+          boolean exists = processed.contains("ORD-1"); // javac: OK; Error Prone: [CollectionIncompatibleType] -> luôn false!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy refactor:** Khi đổi khóa `Map` từ `String` sang Value Object (`OrderId`), `javac` *không* báo lỗi tại các điểm gọi `map.get(orderIdString)` hay `set.remove(orderIdString)` vì tham số đều là `Object`. Error Prone chính là lưới an toàn bắt toàn bộ các điểm gọi bị sót sau refactor!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi checker nghi ngờ thao tác với null, bạn xác minh đường chạy có thể gây lỗi thực tế ra sao?"
+        knowledge: "Phân tích bối cảnh với các checker về null (như kiểm tra điều kiện luôn đúng/sai với null, unboxing kiểu wrapper, `Objects.requireNonNull` thừa hoặc thiếu): truy vết nguồn gốc biến xem có thể nhận null từ caller/external input không, kiểm tra hợp đồng `@Nullable` và xác minh liệu giả định non-null có thực sự được bảo đảm trên mọi nhánh gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để xác minh một cảnh báo liên quan đến `null` (như `NullableDereference`, `NullTernary`, `ConstantOverflow` hay `BoxedPrimitiveEquality`/unboxing), bạn cần **truy vết ngược từ nguồn dữ liệu đầu vào** qua mọi nhánh gọi (`call sites`) và kiểm tra **hợp đồng `@Nullable`**, nhằm phân biệt giữa rủi ro `NullPointerException` thật sự với kiểm tra dư thừa.
+
+          **2. Các bước xác minh đường chạy gây lỗi**
+          - **Bước 1 — Đọc rõ loại bug pattern về null:**
+            - *Dereference / Unboxing rủi ro:* Biến wrapper `Integer` hoặc giá trị trả về `@Nullable` (như `Map.get`) được unbox thành `int` hoặc gọi method trực tiếp.
+            - *Null check vô nghĩa (`Objects.requireNonNull` trên `Optional`, hoặc `x != null` cho giá trị primitive/mới `new`):* Phơi bày việc tác giả hiểu nhầm kiểu hoặc truyền nhầm biến.
+          - **Bước 2 — Truy vết nguồn gốc (`Data Origin`):** Xem giá trị đến từ external API/DB/DTO (có thể null) hay từ nội bộ đã bảo đảm bất biến.
+          - **Bước 3 — Kiểm tra mọi nhánh rẽ (`If/Switch/Ternary`):** Đặc biệt chú ý toán tử ba ngôi `cond ? a : b` trong Java tự động **unbox** kiểu wrapper nếu một nhánh là primitive -> ném `NullPointerException` nếu nhánh kia đang `null`.
+
+          **3. Ví dụ bẫy unboxing trong toán tử ba ngôi (`NullTernary`)**
+          ```java
+          Integer discount = request.getDiscount(); // có thể null
+          int applied = hasCoupon ? discount : 0;   // [NullTernary] Nếu hasCoupon=true & discount=null -> NPE khi unbox!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Error Prone thuần chỉ có một số checker null cục bộ (chủ yếu theo luồng nội hàm); nếu muốn phân tích nullability xuyên phương thức chặt chẽ ở compile-time, các đội thường tích hợp thêm plugin **NullAway** chạy chung trên nền tảng Error Prone.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng checker để nhận diện thao tác trên collection hoặc Optional có nguy cơ lỗi như thế nào?"
+        knowledge: "Các mẫu lỗi phổ biến với Collection và Optional mà Error Prone phát hiện: truyền sai kiểu khóa vào `Map.get`/`Set.contains`, sửa collection trong khi đang lặp, dùng `Optional.get()` không kiểm tra `isPresent()`, truyền `Optional` làm tham số/trường, hoặc dùng `Optional.of` cho giá trị có thể null thay vì `ofNullable`."
+        answer: |
+          **1. Trả lời trực diện**
+          Error Prone cung cấp một bộ checker chuyên sâu cho Collection và `Optional` để chặn từ lúc compile các lỗi kinh điển như truyền sai kiểu khóa vào `Map`/`Set`, sửa đổi `Collection` trong vòng lặp, gọi `Optional.get()` thiếu kiểm tra hay so sánh `Optional` sai cách.
+
+          **2. Nhóm bug pattern tiêu biểu cần nắm**
+          - **Trên `Collection` / `Map`:**
+            - `CollectionIncompatibleType`: Gọi `map.get(key)`, `set.contains(elem)`, `list.remove(obj)` với kiểu không tương thích.
+            - `ModifyCollectionInEnhancedForLoop`: Gọi `list.remove(x)` ngay trong vòng `for (T x : list)` gây `ConcurrentModificationException`.
+            - `ArraysAsListPrimitiveArray`: Truyền `int[]` vào `Arrays.asList(arr)` tạo ra `List<int[]>` 1 phần tử thay vì `List<Integer>`.
+          - **Trên `Optional`:**
+            - `OptionalNotPresent`: Gọi `opt.get()` mà chưa kiểm tra `isPresent()` trong cùng nhánh.
+            - `OptionalEquality` / `OptionalOfRedundantMethod`: Dùng `==` so sánh hai `Optional`, hoặc truyền biến chắc chắn non-null vào `Optional.ofNullable`.
+
+          **3. Ví dụ minh họa hai lỗi thường gặp**
+          ```java
+          for (String item : items) {
+              if (item.isEmpty()) items.remove(item); // [ModifyCollectionInEnhancedForLoop] -> ConcurrentModificationException
+          }
+          int[] nums = {1, 2, 3};
+          var list = Arrays.asList(nums); // [ArraysAsListPrimitiveArray] -> size là 1, không phải 3!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy `Collection.remove(int)` vs `remove(Object)`:** Trên `List<Integer>`, `list.remove(1)` xóa phần tử ở *chỉ mục* `1` chứ không phải giá trị `1`. Kết hợp các checker kiểu của Error Prone và viết rõ `Integer.valueOf(1)` giúp tránh nhầm lẫn tai hại này.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Các annotation như @CheckReturnValue và @CanIgnoreReturnValue có thể làm rõ hợp đồng API ra sao?"
+        knowledge: "Cơ chế khai báo hợp đồng giá trị trả về qua annotation: `@CheckReturnValue` (ở mức phương thức, lớp hoặc package) yêu cầu mọi caller phải sử dụng kết quả trả về để tránh mất giá trị bất biến hay bỏ sót lỗi; `@CanIgnoreReturnValue` đánh dấu ngoại lệ có chủ đích cho những hàm mà giá trị trả về chỉ mang tính phụ trợ (như builder fluent hoặc `Map.put` khi không cần giá trị cũ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Hai annotation `@CheckReturnValue` và `@CanIgnoreReturnValue` (trong `com.google.errorprone.annotations`) biến quy ước *"có được phép bỏ qua kết quả trả về hay không"* thành **hợp đồng API kiểm chứng được lúc biên dịch** bởi checker `CheckReturnValue`.
+
+          **2. Cách phối hợp hai annotation để thiết kế API an toàn**
+          - **`@CheckReturnValue`:** Gắn lên phương thức, toàn bộ class, hoặc cấp `package-info.java` cho các kiểu dữ liệu bất biến / hàm tính toán thuần túy / hàm trả kết quả thành công-thất bại. Mọi caller gọi mà không dùng giá trị trả về đều bị chặn compile.
+          - **`@CanIgnoreReturnValue`:** Dùng để tạo **ngoại lệ tường minh** bên trong một class/package đã gắn `@CheckReturnValue`, dành cho các hàm có tác dụng phụ chính còn giá trị trả về chỉ là phụ trợ (ví dụ fluent builder `return this`, hoặc `register()` trả về ID tham chiếu tùy chọn).
+
+          **3. Ví dụ áp dụng lên class dịch vụ / builder**
+          ```java
+          @CheckReturnValue
+          public class OrderBuilder {
+              private long amount;
+              @CanIgnoreReturnValue
+              public OrderBuilder setAmount(long amount) { this.amount = amount; return this; }
+              public Order build() { return new Order(amount); } // Bắt buộc caller phải nhận Order
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Xu hướng hiện đại của Error Prone:** Từ các bản mới, Error Prone đẩy mạnh chế độ coi mặc định nhiều phương thức như `@CheckReturnValue` (qua cờ `-XepOpt:CheckReturnValue:CheckAllReturnValues` hoặc package-level annotation), giúp bắt sót lỗi rộng hơn nhưng đòi hỏi gắn `@CanIgnoreReturnValue` đầy đủ cho các fluent API/builder cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá việc áp dụng annotation liên quan đến đóng tài nguyên và sử dụng kết quả phương thức như thế nào?"
+        knowledge: "Hợp đồng vòng đời tài nguyên và kết quả gọi hàm (ví dụ `@MustBeClosed` trong Error Prone): khi gắn lên phương thức trả về tài nguyên mở như `Stream` hay kết nối, checker ép buộc caller phải đặt lời gọi trong khối `try-with-resources` hoặc truyền tiếp theo đúng hợp đồng đóng; cần cân nhắc chi phí áp dụng lên API hiện hữu và tính rõ ràng về quyền sở hữu đóng tài nguyên."
+        answer: |
+          **1. Trả lời trực diện**
+          Annotation như **`@MustBeClosed`** giúp ép buộc người gọi phải quản lý đóng tài nguyên (`AutoCloseable`) ngay tại thời điểm biên dịch thay vì để rò rỉ socket/file descriptor ở production, nhưng cần cân nhắc kỹ **tính minh bạch quyền sở hữu tài nguyên** và **chi phí sửa đổi trên caller hiện hữu** trước khi gắn rộng rãi.
+
+          **2. Cơ chế và đánh đổi khi áp dụng `@MustBeClosed`**
+          - **Cách hoạt động của `@MustBeClosed` (`MustBeClosedChecker`):** Khi một phương thức hoặc constructor được gắn `@MustBeClosed`, caller bắt buộc phải đặt lời gọi trong `try (var s = openStream()) { ... }` hoặc phương thức bao ngoài cũng phải gắn `@MustBeClosed` để chuyển giao trách nhiệm đóng lên tầng trên.
+          - **Lợi ích lớn:** Ngăn rò rỉ `Stream<Path>` (`Files.list`), `Connection`, `ResultSet` hoặc khóa `Lock` bọc `AutoCloseable`.
+          - **Giới hạn & chi phí:** Nếu gắn lên API cũ đang được gọi ở nhiều nơi dưới dạng truyền callback hoặc lưu field đóng ở hàm `close()` riêng, checker có thể báo lỗi hàng loạt và yêu cầu refactor kiến trúc sở hữu tài nguyên rõ ràng hơn.
+
+          **3. Ví dụ áp dụng `@MustBeClosed` cho API mở tài nguyên**
+          ```java
+          @MustBeClosed
+          public Stream<String> streamAuditLines(Path logFile) throws IOException {
+              return Files.lines(logFile);
+          }
+          // Caller gọi `streamAuditLines(p).count();` ngoài try-with-resources -> Compile ERROR [MustBeClosedChecker]!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Với các wrapper `AutoCloseable` mà thực tế **không** giữ tài nguyên hệ thống (ví dụ `ByteArrayInputStream` hay `StringReader`), tuyệt đối *không* gắn `@MustBeClosed` để tránh ép caller viết `try-with-resources` dư thừa gây nhiễu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tự động sửa lỗi và quản lý bản vá"
+    questions:
+      - index: 0
+        question: "Khi một checker đề xuất sửa mã tự động, bạn đánh giá tính an toàn của thay đổi bằng tiêu chí nào?"
+        knowledge: "Tiêu chí đánh giá `SuggestedFix` trước khi áp dụng tự động: mức độ bảo toàn ngữ nghĩa (semantic equivalence) trong mọi trường hợp biên, không làm thay đổi thứ tự đánh giá biểu thức có tác dụng phụ, không phá vỡ tương thích ngược của chữ ký public API và phù hợp ý định nghiệp vụ thực tế thay vì chỉ xóa triệu chứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Không phải mọi `SuggestedFix` đều an toàn để áp dụng hàng loạt một cách mù quáng: bạn cần đánh giá theo 4 tiêu chí là **bảo toàn ngữ nghĩa (kể cả trường hợp biên)**, **không đổi tác dụng phụ/thứ tự thực thi**, **không phá vỡ public API**, và **đúng ý định nghiệp vụ gốc**.
+
+          **2. Checklist đánh giá độ an toàn của `SuggestedFix`**
+          - **Tương đương ngữ nghĩa trong edge case:** Ví dụ sửa `a.equals(b)` thành `Objects.equals(a, b)` có thể làm đổi hành vi nếu trước đó code mong đợi `NullPointerException` khi `a == null` để báo lỗi dữ liệu bẩn, hoặc sửa `Arrays.asList` sang `List.of` sẽ thay đổi hành vi chấp nhận phần tử `null` / danh sách có thể `set()`.
+          - **Tác dụng phụ (`Side Effects`):** Nếu bản vá lặp lại một biểu thức đối số hai lần (ví dụ `expr` là `getNextItem()`), nó làm hàm bị gọi đúp.
+          - **Tương thích ngược Public API:** Các checker như `FieldCanBeFinal` hoặc đổi chữ ký `Iterable` sang `Collection` có thể phá vỡ mã bên ngoài module/subclass đang gọi.
+          - **Sửa đúng gốc thay vì che triệu chứng:** Ví dụ một checker đề xuất thêm `@SuppressWarnings` hay xóa biến không dùng trong khi thực chất dev quên truyền biến đó vào hàm nghiệp vụ.
+
+          **3. Ví dụ minh họa bản vá cần kiểm tra ngữ nghĩa**
+          ```java
+          // Đề xuất đổi sang List.of(...) sẽ ném NPE nếu userInputList có chứa null hoặc caller gọi result.set(0, x)
+          List<String> tags = Collections.unmodifiableList(Arrays.asList(rawTags));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi chạy bản vá quy mô lớn trên nhiều file, chỉ chạy auto-patch cho từng nhóm checker cụ thể đã được kiểm chứng độ an toàn cao (như `MissingOverride`, `UnnecessaryParentheses`), không bật gộp tất cả gợi ý vào một commit khổng lồ khó review.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tạo bản vá bằng cơ chế patch của Error Prone và rà soát phần diff như thế nào?"
+        knowledge: "Cơ chế xuất và áp dụng bản vá của Error Prone (`-XepPatchChecks`, `-XepPatchLocation`): cho phép Error Prone ghi ra tệp patch hoặc sửa trực tiếp tại chỗ cho một tập checker chỉ định; sau đó rà soát diff theo từng hunk để kiểm tra import mới, ngữ cảnh xung quanh, phạm vi ảnh hưởng và chạy lại toàn bộ kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+          Error Prone cho phép tự động sinh hoặc áp dụng bản vá ngay trong lúc biên dịch bằng cặp cờ **`-XepPatchChecks:<CheckerList>`** và **`-XepPatchLocation:<IN_PLACE|path>`**; sau khi chạy xong, luôn kiểm tra `git diff` từng hunk (đặc biệt là `import` mới và logic biên) rồi chạy lại toàn bộ unit/integration test.
+
+          **2. Quy trình tạo và rà soát bản vá chuẩn**
+          - **Bước 1 — Khoanh vùng checker cần vá:** Truyền `-XepPatchChecks:MissingOverride,UnusedVariable` (tránh vá trộn lẫn nhiều loại lỗi trong 1 PR).
+          - **Bước 2 — Xuất file `.patch` hoặc vá tại chỗ (`IN_PLACE`):**
+            - `IN_PLACE` sửa thẳng vào file nguồn trong workspace (an toàn khi đang đứng trên nhánh Git sạch).
+            - Chỉ định đường dẫn file (ví dụ `/tmp/ep.patch`) nếu muốn rà soát patch trước khi `git apply`.
+          - **Bước 3 — Rà soát `git diff` & kiểm thử:** Kiểm tra import xung đột tên, xóa nhầm biến có tác dụng phụ hoặc thay đổi ngữ nghĩa, rồi chạy lại test suite.
+
+          **3. Ví dụ lệnh chạy patch với Gradle / `javac`**
+          ```bash
+          ./gradlew compileJava -PerrorProneArgs="-XepPatchChecks:MissingOverride -XepPatchLocation:IN_PLACE"
+          git diff --stat
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy sửa mã sinh tự động:** Nếu chưa loại trừ thư mục generated sources (`-XepExcludedPaths`), `-XepPatchLocation:IN_PLACE` có thể sửa cả vào file tạm hoặc fail khi ghi đè; luôn kiểm tra `git status` để chắc chắn chỉ file nguồn chính bị thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu bản vá tự động va chạm với quy tắc format hoặc convention khác, bạn sẽ xử lý ra sao?"
+        knowledge: "Phân tách hai lớp công cụ trong quy trình sửa mã tự động: Error Prone tạo bản vá dựa trên cây AST nhằm sửa đúng ngữ nghĩa nên có thể sinh khoảng trắng, ngắt dòng hoặc thứ tự import lệch chuẩn format dự án; cần chạy công cụ định dạng mã (như Spotless/google-java-format) sau bước áp dụng patch và kiểm tra lại Checkstyle trước khi commit."
+        answer: |
+          **1. Trả lời trực diện**
+          Error Prone tạo `SuggestedFix` ở cấp AST nên tập trung vào **tính đúng đắn ngữ nghĩa**, không đảm bảo tuân thủ độ dài dòng hay thứ tự import của dự án; cách xử lý chuẩn là **xếp chuỗi công cụ**: áp dụng patch Error Prone -> chạy trình format tự động (`Spotless` / `google-java-format`) -> chạy lại `Checkstyle` và compile/test trước khi commit.
+
+          **2. Vai trò tách bạch trong chuỗi tự động hóa**
+          - **Error Prone (`-XepPatchChecks`):** Chỉnh sửa cấu trúc mã, thêm import cần thiết, thay lời gọi API đúng chuẩn Java.
+          - **Formatter (`Spotless` / `Palantir` / `google-java-format`):** Chuẩn hóa lại thụt lề, xuống dòng quá 100/120 ký tự, gộp và sắp xếp lại thứ tự `import` (loại bỏ import trùng hoặc đặt sai nhóm).
+          - **Linter phong cách (`Checkstyle`):** Xác nhận sau khi format vẫn đạt toàn bộ quy ước đặt tên, Javadoc hay quy tắc kiểm tra cuối cùng.
+
+          **3. Ví dụ chuỗi lệnh trong quy trình làm sạch codebase**
+          ```bash
+          ./gradlew compileJava -PpatchChecks=DefaultCharset \
+            && ./gradlew spotlessApply \
+            && ./gradlew check
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không nên cố viết logic canh lề phức tạp bằng chuỗi tay bên trong custom `BugChecker` của Error Prone; để Error Prone sinh code đúng cú pháp và giao việc canh lề cho `Spotless`/`google-java-format` giúp checker gọn và ít lỗi hơn hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định khi nào dùng gợi ý sửa tự động và khi nào cần refactor thủ công như thế nào?"
+        knowledge: "Ranh giới giữa auto-fix máy móc và refactor thiết kế: dùng gợi ý sửa tự động cho các mẫu cục bộ, rõ nghĩa một-một (thêm `Objects.equals`, sửa cú pháp API thay thế, bỏ ép kiểu thừa); chọn refactor thủ công khi cảnh báo phơi bày vấn đề kiến trúc sâu hơn như hợp đồng API mập mờ, quyền sở hữu tài nguyên sai hoặc logic điều kiện lồng ghép phức tạp."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **sửa tự động (`SuggestedFix`)** cho các lỗi cục bộ có phép biến đổi **1-1 rõ nghĩa và bảo toàn hành vi**, còn bắt buộc **refactor thủ công** khi cảnh báo của Error Prone chỉ là triệu chứng của một lỗi thiết kế sâu hơn như sai kiểu dữ liệu miền, mơ hồ quyền sở hữu tài nguyên hay bỏ sót xử lý bất đồng bộ.
+
+          **2. Bảng tiêu chí ra quyết định Auto-fix vs Refactor thủ công**
+
+          | Trường hợp | Quyết định | Lý do |
+          |---|---|---|
+          | Thiếu `@Override`, ép kiểu thừa, `new BigDecimal(0.1)` -> `BigDecimal.valueOf(0.1)`, thiếu `UTF_8` ở `getBytes()` | **Auto-fix** | Biến đổi cục bộ, 1-1, ý định hoàn toàn rõ ràng |
+          | `EqualsIncompatibleType` (`userId.equals(rawStr)`), `CollectionIncompatibleType` | **Refactor thủ công** | Cần xem xét lại kiểu dữ liệu thật của biến hoặc hợp đồng API |
+          | `FutureReturnValueIgnored` hoặc `MustBeClosedChecker` | **Refactor thủ công** | Phải thiết kế lại cách xử lý lỗi bất đồng bộ hoặc phạm vi `try-with-resources` |
+          | `ModifyCollectionInEnhancedForLoop` | **Refactor thủ công** | Quyết định dùng `removeIf`, tạo bản sao, hay `Iterator` tùy ngữ cảnh đồng bộ |
+
+          **3. Ví dụ cần refactor thủ công dù checker gợi ý nhanh**
+          ```java
+          executor.submit(() -> syncInventory()); // [FutureReturnValueIgnored]
+          // Gợi ý kiểu `var unused = executor.submit(...)` chỉ che triệu chứng;
+          // đúng đắn phải thêm `.exceptionally(...)` hoặc xử lý try/catch và log lỗi bên trong task!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** "Auto-fix xanh build là xong" — hoàn toàn sai với các lỗi về kiến trúc và xử lý lỗi (`Future`, nullability, resource closing).
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thiết kế và triển khai checker tùy biến"
+    questions:
+      - index: 0
+        question: "Một checker tùy biến của Error Prone cần những thành phần chính nào để nhận diện một bug pattern?"
+        knowledge: "Cấu trúc tối thiểu của một custom BugChecker trong Error Prone: lớp kế thừa `BugChecker` và triển khai ít nhất một `Matcher` tương ứng với loại AST node mục tiêu, annotation `@BugPattern` khai báo tên, tóm tắt và mức mặc định, logic kiểm tra điều kiện trên AST/symbol/type, phương thức `describeMatch` trả về `Description`, và cơ chế đăng ký qua `ServiceLoader` (`@AutoService(BugChecker.class)`)."
+        answer: |
+          **1. Trả lời trực diện**
+          Một custom checker hoàn chỉnh của Error Prone gồm 5 thành phần cốt lõi: lớp kế thừa **`BugChecker`**, annotation **`@BugPattern`**, ít nhất một interface **`*TreeMatcher`**, logic khớp bằng AST/Symbol/Type trả về **`Description`**, và tệp đăng ký **`ServiceLoader`** (thường sinh tự động qua `@AutoService(BugChecker.class)`).
+
+          **2. Vai trò từng thành phần**
+          - **`@AutoService(BugChecker.class)` (hoặc `META-INF/services/com.google.errorprone.bugpatterns.BugChecker`):** Để `ErrorPronePlugin` tự phát hiện và nạp checker lúc `javac` khởi chạy.
+          - **`@BugPattern`:** Khai báo metadata (`name`, `summary`, `severity`).
+          - **Kế thừa `BugChecker` + triển khai `*TreeMatcher`:** Đăng ký điểm neo trên cây AST (ví dụ `MethodInvocationTreeMatcher`).
+          - **Logic phân tích + `describeMatch(...)` / `buildDescription(...)`:** Kiểm tra điều kiện và xuất diagnostic kèm `SuggestedFix` (hoặc trả `Description.NO_MATCH`).
+
+          **3. Ví dụ khung tối thiểu của một Custom `BugChecker`**
+          ```java
+          @AutoService(BugChecker.class)
+          @BugPattern(summary = "Avoid System.out.println in production code", severity = SeverityLevel.ERROR)
+          public final class NoSystemOutChecker extends BugChecker implements MethodInvocationTreeMatcher {
+              private static final Matcher<ExpressionTree> PRINTLN = instanceMethod()
+                      .onExactClass("java.io.PrintStream").named("println");
+              @Override
+              public Description matchMethodInvocation(MethodInvocationTree tree, VisitorState state) {
+                  return PRINTLN.matches(tree, state) ? describeMatch(tree) : Description.NO_MATCH;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy quên `ServiceLoader`:** Nếu viết đủ lớp kế thừa `BugChecker` nhưng thiếu `@AutoService(BugChecker.class)` (hoặc thiếu file trong `META-INF/services`), `javac` biên dịch thành công JAR checker nhưng lúc chạy plugin sẽ không hề kích hoạt checker mới (hoặc `-Xep:MyChecker:ERROR` báo `invalid check name`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế lớp kế thừa BugChecker và chọn interface matcher phù hợp với node AST như thế nào?"
+        knowledge: "Nguyên tắc ánh xạ mẫu lỗi vào các interface `*TreeMatcher` của Error Prone (như `MethodInvocationTreeMatcher`, `ClassTreeMatcher`, `BinaryTreeMatcher`): chọn đúng node AST xuất hiện ít nhưng đủ ngữ cảnh nhất để giảm chi phí duyệt cây, cài đặt phương thức `match...` nhận node và `VisitorState` để truy cập cây cha/con và tiện ích phân tích."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thiết kế `BugChecker`, hãy chọn interface `*TreeMatcher` ứng với **loại node AST cụ thể nhất và xuất hiện ít nhất** nhưng vẫn chứa đủ ngữ cảnh để quyết định lỗi, rồi dùng `VisitorState` để tra cứu cây cha (`getPath()`) hoặc thông tin kiểu khi cần.
+
+          **2. Bảng ánh xạ mẫu lỗi sang `*TreeMatcher` phù hợp**
+
+          | Mẫu lỗi cần phát hiện | Interface nên triển khai | Lý do chọn |
+          |---|---|---|
+          | Gọi hàm/API sai (`Thread.sleep`, `String.format`) | `MethodInvocationTreeMatcher` | Chỉ chạy trên node gọi hàm thay vì duyệt mọi biểu thức |
+          | Khởi tạo đối tượng sai (`new BigDecimal(0.1)`) | `NewClassTreeMatcher` | Bắt đúng điểm gọi constructor |
+          | Phép so sánh nhầm (`==` trên `String`/boxed) | `BinaryTreeMatcher` | Khớp trực tiếp toán tử 2 ngôi |
+          | Quy tắc cấu trúc lớp/annotation/field | `ClassTreeMatcher` / `VariableTreeMatcher` | Chỉ chạy một lần cho mỗi lớp/biến |
+          | Lỗi rải rác toàn file hoặc ghép nhiều thành phần | `CompilationUnitTreeMatcher` | Chỉ dùng khi thực sự cần toàn cảnh cả file |
+
+          **3. Ví dụ chọn đúng `NewClassTreeMatcher` + truy xuất `VisitorState`**
+          ```java
+          @Override
+          public Description matchNewClass(NewClassTree tree, VisitorState state) {
+              if (!TARGET_CTOR.matches(tree, state)) return Description.NO_MATCH;
+              Tree parent = state.getPath().getParentPath().getLeaf(); // Kiểm tra ngữ cảnh node cha
+              return (parent instanceof ExpressionStatementTree) ? describeMatch(tree) : Description.NO_MATCH;
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy hiệu năng:** Tránh triển khai `CompilationUnitTreeMatcher` rồi tự viết `TreePathScanner` duyệt lại toàn cây cho một mẫu đơn giản như gọi hàm; Error Prone đã duyệt một lượt chung, việc dùng đúng `MethodInvocationTreeMatcher` giúp chia sẻ chi phí duyệt cây với hàng trăm checker khác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng thông tin symbol hoặc type để checker tránh báo nhầm những phương thức trùng tên ra sao?"
+        knowledge: "Kỹ thuật khớp chính xác phần tử ngôn ngữ trong Error Prone bằng `Matcher<ExpressionTree>` (như `MethodMatchers`): thay vì chỉ kiểm tra chuỗi tên phương thức trên AST, phải đối chiếu lớp sở hữu (owner type hoặc subtype), tên phương thức và danh sách kiểu tham số thực tế từ Symbol/Type của javac."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không bao giờ báo nhầm các phương thức trùng tên từ lớp khác, tuyệt đối không kiểm tra tên hàm bằng chuỗi AST thuần; hãy sử dụng **`MethodMatchers`** (`staticMethod()` / `instanceMethod()`) để ràng buộc chặt **lớp sở hữu (`onExactClass` / `onDescendantOf`)**, **tên phương thức (`named`)**, và **chữ ký tham số (`withParameters`)** dựa trên Symbol và Type của `javac`.
+
+          **2. Cơ chế khớp chính xác qua `MethodMatchers` & `ASTHelpers`**
+          - **`onExactClass(fqcn)` vs `onDescendantOf(fqcn)`:** `onExactClass` chỉ khớp đúng lớp đó (ví dụ `java.util.Date`), còn `onDescendantOf` khớp cả các lớp con/cài đặt interface (ví dụ `java.util.Collection` hoặc `java.sql.Statement`).
+          - **`withParameters(...)`:** Ràng buộc chính xác kiểu các tham số (hoặc `withNoParameters()`) để phân biệt ngay giữa các overload trùng tên.
+          - **`ASTHelpers.getSymbol(tree)` & `ASTHelpers.isSubtype(...)`:** Dùng khi cần kiểm tra sâu hơn về annotation trên method khai báo hoặc kiểu generic của đối số.
+
+          **3. Ví dụ phân biệt `String.getBytes()` không có Charset vs `getBytes(Charset)`**
+          ```java
+          private static final Matcher<ExpressionTree> UNSAFE_GET_BYTES = instanceMethod()
+                  .onExactClass("java.lang.String")
+                  .named("getBytes")
+                  .withNoParameters(); // Không khớp getBytes(StandardCharsets.UTF_8) và không khớp MyBuffer.getBytes()!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy `onExactClass` trên Interface:** Nếu mục tiêu là interface như `java.util.List` mà lời gọi nằm trên biến kiểu `ArrayList`, dùng `onExactClass("java.util.List")` sẽ bị trượt — phải dùng `onDescendantOf("java.util.List")`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một API có overload hoặc generic type, bạn thiết kế điều kiện phát hiện chính xác thế nào?"
+        knowledge: "Xử lý đa hình, overload và generic trong custom checker: dùng `MethodMatchers` chỉ định rõ chữ ký tham số (`withParameters`) hoặc khớp linh hoạt theo từng overload cần kiểm tra, kiểm tra kiểu tham số hóa (type arguments) qua `ASTHelpers.getType` và `Types` của javac, đồng thời chú ý sự khác biệt giữa kiểu khai báo với kiểu suy luận tại điểm gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          Với API có **overload**, dùng `MethodMatchers.withParameters(...)` (hoặc `anyOf(...)` cho nhiều overload mục tiêu) để khớp đúng chữ ký compiler đã chọn; còn với **generic type**, dùng `ASTHelpers.getType(...)` kết hợp `state.getTypes()` (`asSuper`, `isSameType`, `isSubtype`) để lấy kiểu tham số hóa thực tế sau suy luận tại điểm gọi.
+
+          **2. Kỹ thuật xử lý Overload và Generic chính xác**
+          - **Xử lý Overload:** Symbol mà `javac` gắn vào `MethodInvocationTree` đã trải qua bước overload resolution, nên `withParameters("java.lang.String")` phân biệt rạch ròi với `withParameters("int")` hoặc varargs.
+          - **Xử lý Generic (`Type` & `Types`):** Khi gọi `cache.get(key)` trên `class MyCache extends HashMap<UUID, User>`, kiểu khai báo của `cache` chưa ghi tường minh `<UUID, User>`; dùng `state.getTypes().asSuper(receiverType, mapSymbol)` để trích xuất đúng `typeArgs.get(0)` là `UUID`.
+          - **Kiểu khai báo vs kiểu suy luận:** Với biến `var x = List.of(1L)`, `ASTHelpers.getType(x)` trả về kiểu suy luận `List<Long>` để kiểm tra tiếp đối số truyền vào.
+
+          **3. Ví dụ trích xuất tham số kiểu generic từ `VisitorState`**
+          ```java
+          Type receiverType = ASTHelpers.getReceiverType(tree);
+          Type asCollection = state.getTypes().asSuper(receiverType, state.getSymbolFromString("java.util.Collection"));
+          if (asCollection != null && !asCollection.getTypeArguments().isEmpty()) {
+              Type elementType = asCollection.getTypeArguments().get(0); // Lấy đúng T của Collection<T>
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy raw type và wildcard:** Khi người dùng dùng raw type (`List rawList = ...`), `asCollection.getTypeArguments()` sẽ rỗng; hoặc khi dùng wildcard (`List<? extends Number>`), `elementType` là `WildcardType`. Luôn kiểm tra `isEmpty()` và giải bọc wildcard bằng `state.getTypes().upperBound(...)` để tránh `IndexOutOfBoundsException` hay báo sai trong checker.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ dùng @BugPattern để mô tả mức độ nghiêm trọng và thông điệp của checker tự viết ra sao?"
+        knowledge: "Các thuộc tính cốt lõi của `@BugPattern`: `summary` giải thích ngắn gọn bản chất lỗi và cách khắc phục, `severity` chọn mức `ERROR`/`WARNING`/`SUGGESTION` tương xứng độ tin cậy, `tags` phân loại nhóm lỗi và `linkType` trỏ tới tài liệu hướng dẫn nội bộ để lập trình viên hiểu nhanh vì sao mã bị gắn cờ."
+        answer: |
+          **1. Trả lời trực diện**
+          Annotation `@BugPattern` đóng vai trò bản mô tả công khai của checker: dùng `summary` để nói ngắn gọn **lỗi gì và sửa ra sao**, chọn `severity` (`ERROR`/`WARNING`/`SUGGESTION`) tương xứng độ chính xác, phân loại bằng `tags`, và cấu hình `linkType = CUSTOM` + `link` trỏ về wiki/tài liệu nội bộ của đội.
+
+          **2. Cách chọn từng thuộc tính `@BugPattern` hợp lý**
+          - **`name`:** Mặc định lấy theo tên class (hoặc khai báo rõ); dùng PascalCase ngắn gọn, gợi hành vi sai (ví dụ `RawJdbcQueryConcat`).
+          - **`summary`:** Viết 1 câu súc tích giải thích *vì sao sai* và *nên đổi sang gì*, sẽ được in trực tiếp trong log `javac`.
+          - **`severity`:** Chỉ đặt `ERROR` khi độ tin cậy rất cao và hậu quả nghiêm trọng; mới triển khai thử nghiệm hoặc mang tính khuyến nghị nên đặt `WARNING` / `SUGGESTION`.
+          - **`linkType` & `link`:** Đặt `linkType = BugPattern.LinkType.CUSTOM` trỏ tới trang hướng dẫn nội bộ để developer đọc ví dụ Before/After khi bị CI chặn.
+
+          **3. Ví dụ khai báo `@BugPattern` chuẩn mực**
+          ```java
+          @BugPattern(
+              name = "UnsafePlainHttpUrl",
+              summary = "Use HTTPS instead of plain HTTP for external service calls",
+              severity = BugPattern.SeverityLevel.ERROR,
+              tags = BugPattern.StandardTags.SECURITY,
+              linkType = BugPattern.LinkType.CUSTOM,
+              link = "https://wiki.internal/java-standards/unsafe-plain-http"
+          )
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Với lỗi mang tính ngữ cảnh hẹp có thể có trường hợp ngoại lệ, giữ `suppressionAnnotations` mặc định (cho phép `@SuppressWarnings`) thay vì đặt `Suppressibility.UNSUPPRESSIBLE` làm tắc nghẽn lập trình viên khi gặp false positive hợp lệ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tạo diagnostic với SuggestedFix để gợi ý sửa cú pháp Java như thế nào?"
+        knowledge: "Xây dựng bản vá đề xuất bằng `SuggestedFix.builder()` cùng các thao tác chỉnh sửa nguồn (`replace`, `prefixWith`, `postfixWith`, `delete`, `addImport`) dựa trên vị trí AST node hoặc `VisitorState`; sau đó gắn `SuggestedFix` vào `buildDescription(tree).addFix(fix).build()` để Error Prone vừa hiển thị gợi ý vừa hỗ trợ tự động vá."
+        answer: |
+          **1. Trả lời trực diện**
+          Bạn dùng `SuggestedFix.builder()` với các phép sửa dựa trên vị trí AST như `replace`, `prefixWith`, `postfixWith`, `delete` và `addImport` (trích đoạn code gốc qua `state.getSourceForNode(...)`), rồi gắn vào `buildDescription(tree).addFix(fix).build()` để vừa in gợi ý sửa vừa dùng được với `-XepPatchChecks`.
+
+          **2. Các thao tác cốt lõi của `SuggestedFix`**
+          - **`replace(node, newText)`:** Thay thế toàn bộ đoạn nguồn của một AST node.
+          - **`prefixWith(node, prefix)` / `postfixWith(node, suffix)`:** Chèn thêm tiền tố/hậu tố mà giữ nguyên phần bên trong (rất an toàn khi bọc hàm như `Objects.requireNonNull(...)`).
+          - **`delete(node)`:** Xóa bỏ hoàn toàn một statement, annotation hoặc import thừa.
+          - **`addImport(fqcn)` / `removeImport(fqcn)`:** Tự động thêm/xóa import tương ứng mà không gây trùng lặp.
+
+          **3. Ví dụ tạo `SuggestedFix` chuyển `new BigDecimal(0.1)` sang `BigDecimal.valueOf(0.1)`**
+          ```java
+          ExpressionTree arg = tree.getArguments().get(0);
+          SuggestedFix fix = SuggestedFix.builder()
+                  .addImport("java.math.BigDecimal")
+                  .replace(tree, "BigDecimal.valueOf(" + state.getSourceForNode(arg) + ")")
+                  .build();
+          return buildDescription(tree).addFix(fix).build();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy sửa node quá rộng:** Dùng `state.getSourceForNode(arg)` giữ nguyên cách viết gốc của đối số (kể cả số `0.1_0` hay biểu thức con) thay vì `arg.toString()` vốn là chuỗi đã qua chuẩn hóa nội bộ của `javac` có thể mất comment hoặc sai định dạng gốc.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử, tinh chỉnh và tối ưu checker tùy biến"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử checker tùy biến bằng CompilationTestHelper với các ví dụ có và không có lỗi ra sao?"
+        knowledge: "Mô hình kiểm thử positive và negative với `CompilationTestHelper`: khởi tạo helper gắn lớp checker cần test, nạp đoạn mã Java mẫu chứa trường hợp vi phạm (gắn comment `// BUG: Diagnostic contains: ...` tại dòng kỳ vọng) và trường hợp hợp lệ không được phép báo lỗi để xác minh cả độ nhạy lẫn tính đúng đắn."
+        answer: |
+          **1. Trả lời trực diện**
+          Error Prone cung cấp **`CompilationTestHelper`** (trong artifact `error_prone_test_helpers`) để chạy biên dịch `javac` thật trong bộ test JUnit cho từng checker, xác minh đồng thời cả **positive case** (phải báo đúng diagnostic tại dòng có `// BUG: Diagnostic contains:`) và **negative case** (không được phép báo lỗi nhầm).
+
+          **2. Cơ chế hoạt động của `CompilationTestHelper`**
+          - **Khởi tạo:** `CompilationTestHelper.newInstance(MyChecker.class, getClass())` tạo trình biên dịch nhúng chỉ bật đúng checker cần test.
+          - **Positive assertion:** Đặt comment `// BUG: Diagnostic contains: <tên checker hoặc thông điệp>` ngay phía trên (hoặc cùng dòng) biểu thức vi phạm; thiếu diagnostic tại đó hoặc xuất hiện diagnostic ở dòng không đánh dấu sẽ làm test FAIL.
+          - **Negative assertion:** Viết các hàm hợp lệ tương tự (như quá tải khác, phương thức trùng tên ở lớp khác) không có comment `// BUG:` để chứng minh không có false positive.
+
+          **3. Ví dụ test positive và negative với `CompilationTestHelper`**
+          ```java
+          CompilationTestHelper.newInstance(NoSystemOutChecker.class, getClass())
+              .addSourceLines("Test.java",
+                  "class Test {",
+                  "  void bad() {",
+                  "    // BUG: Diagnostic contains: NoSystemOutChecker",
+                  "    System.out.println(\"hi\");",
+                  "  }",
+                  "  void good(MyLogger log) { log.println(\"hi\"); }",
+                  "}")
+              .doTest();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy comment `// BUG:` sai vị trí:** `javac` đặt vị trí diagnostic tại `tree` mà bạn truyền vào `describeMatch(tree)`/`buildDescription(tree)`. Nếu checker neo vào node cha (như cả `MethodTree` hoặc `BlockTree`), comment `// BUG:` đặt ở dòng gọi hàm sẽ báo không khớp dòng!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng BugCheckerRefactoringTestHelper để xác nhận output sau khi áp dụng SuggestedFix như thế nào?"
+        knowledge: "Kiểm thử biến đổi mã nguồn bằng `BugCheckerRefactoringTestHelper`: cung cấp cặp mã đầu vào (input) và mã kỳ vọng sau khi áp dụng bản vá (expected output), chạy biến đổi và đối chiếu kết quả biên dịch/so sánh mã nguồn để bảo đảm `SuggestedFix` sinh ra mã hợp lệ, đúng định dạng và giải quyết triệt để lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong khi `CompilationTestHelper` chỉ kiểm tra việc *phát hiện* lỗi, **`BugCheckerRefactoringTestHelper`** kiểm tra trực tiếp **kết quả mã nguồn sau khi áp dụng `SuggestedFix`**: nó chạy checker, áp bản vá lên mã đầu vào (`addInputLines`) và so sánh từng dòng với mã kỳ vọng (`addOutputLines`), đồng thời đảm bảo mã sau sửa biên dịch sạch sẽ.
+
+          **2. Các bước kiểm thử Refactoring chuẩn**
+          - **Cung cấp đầu vào (`addInputLines`):** Viết đoạn code có lỗi kèm các trường hợp không cần sửa (để chứng minh bản vá không động vào mã sạch).
+          - **Khai báo đầu ra kỳ vọng (`addOutputLines`):** Bao gồm cả `import` mới do `SuggestedFix.addImport(...)` thêm vào nếu có.
+          - **Thực thi `doTest()`:** Chọn `TestMode.TEXT_MATCH` (khớp từng ký tự) hoặc `TestMode.AST_MATCH` (nếu chỉ muốn kiểm tra tương đương cấu trúc AST).
+
+          **3. Ví dụ test `SuggestedFix` bằng `BugCheckerRefactoringTestHelper`**
+          ```java
+          BugCheckerRefactoringTestHelper.newInstance(BigDecimalDoubleChecker.class, getClass())
+              .addInputLines("Sample.java",
+                  "import java.math.BigDecimal;",
+                  "class Sample { BigDecimal d = new BigDecimal(0.1); }")
+              .addOutputLines("Sample.java",
+                  "import java.math.BigDecimal;",
+                  "class Sample { BigDecimal d = BigDecimal.valueOf(0.1); }")
+              .doTest();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Nếu viết checker có hỗ trợ auto-fix, luôn viết **cả hai** bộ test (`CompilationTestHelper` cho thông điệp/vị trí và `BugCheckerRefactoringTestHelper` cho bản vá) — vì một `SuggestedFix` sai dấu ngoặc hoặc thiếu `addImport` vẫn có thể pass `CompilationTestHelper` nhưng phá vỡ code khi chạy `-XepPatchChecks`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những trường hợp biên như lambda, method reference và anonymous class cần được kiểm thử ra sao?"
+        knowledge: "Đặc thù biểu diễn AST của biểu thức hàm và lớp ẩn danh trong javac: method reference (`Class::method`) không phải `MethodInvocationTree` mà là `MemberReferenceTree`; lambda và anonymous class tạo phạm vi lồng nhau (`LambdaExpressionTree`, `NewClassTree`) ảnh hưởng đến việc truy tìm lớp bao ngoài hoặc luồng trả về nên cần bộ test case riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Lambda, method reference và anonymous class có cấu trúc AST và phạm vi bao ngoài khác hẳn lời gọi hàm thông thường, nên bộ test của custom checker phải có test case riêng cho cả 3 dạng này để tránh **bỏ sót lỗi (false negative)** hoặc **báo nhầm phạm vi (false positive)**.
+
+          **2. Đặc thù AST từng trường hợp biên**
+          - **Method Reference (`Foo::bar`):** Trong AST của `javac`, `list.forEach(System.out::println)` là **`MemberReferenceTree`**, *không phải* `MethodInvocationTree`! Checker chỉ implement `MethodInvocationTreeMatcher` sẽ bỏ sót hoàn toàn; phải triển khai thêm `MemberReferenceTreeMatcher` (và kiểm tra `MethodMatchers` khớp `MemberReferenceTree`).
+          - **Lambda (`LambdaExpressionTree`):** Một lệnh `return` bên trong lambda thuộc về chính `LambdaExpressionTree` đó chứ không phải `MethodTree` bao ngoài; nếu dùng `ASTHelpers.findEnclosingNode(path, MethodTree.class)` mà không dừng ở `LambdaExpressionTree`/`ClassTree`, checker kiểm tra luồng trả về hoặc `@MustBeClosed` sẽ suy luận sai.
+          - **Anonymous Class (`NewClassTree` có `getClassBody() != null`):** Tạo ra một `ClassTree` con lồng bên trong phương thức; ảnh hưởng đến tên lớp bao ngoài và việc kế thừa `@SuppressWarnings` hay `@CheckReturnValue`.
+
+          **3. Ví dụ test bổ sung cho Method Reference và Lambda**
+          ```java
+          // Phải kiểm thử cả 2 dạng gọi cùng một API:
+          list.forEach(s -> System.out.println(s)); // MethodInvocationTree
+          list.forEach(System.out::println);        // MemberReferenceTree!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy tạo `SuggestedFix` cho `MemberReferenceTree`:** Không thể sửa `System.out::println` bằng cùng template thay thế tham số như `MethodInvocationTree`; hoặc chuyển nó về biểu thức lambda khi sửa, hoặc chỉ phát hiện mà không gắn `SuggestedFix` gãy cú pháp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi checker tự viết báo sai vị trí source, bạn truy vết AST node và phạm vi token như thế nào?"
+        knowledge: "Cơ chế ánh xạ vị trí nguồn của `DiagnosticPosition` và `ASTHelpers`: kiểm tra xem `describeMatch` đang gắn vào node cha quá rộng hay node con lệch vị trí, truy vấn tọa độ bắt đầu/kết thúc token thực tế qua `VisitorState` (bảng vị trí `EndPosTable`) và lưu ý các nút tổng hợp do trình biên dịch sinh ra (synthetic AST nodes)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi diagnostic chỉ mũi tên `^` sai dòng hoặc `SuggestedFix` cắt nhầm ký tự, nguyên nhân thường là do truyền **sai AST node cho `describeMatch(node)`**, đụng phải **synthetic AST node** do `javac` tự sinh (như `super()` ngầm), hoặc tính toán offset không qua `VisitorState`/`EndPosTable`.
+
+          **2. Quy trình truy vết và chỉnh sửa vị trí nguồn**
+          - **Kiểm tra node truyền vào `describeMatch(targetTree)`:** Ví dụ với `MethodInvocationTree` dạng chuỗi `a.b().c()`, `tree` là toàn bộ `a.b().c()` còn `tree.getMethodSelect()` lại gồm cả `a.b().c`; muốn chỉ vào chính tên hàm hoặc nhận diện đúng range, kiểm tra phân cấp `JCFieldAccess` / `IdentifierTree`.
+          - **Dùng `VisitorState` và `EndPosTable` (`state.getEndPosition(node)`):** Để đọc chính xác điểm bắt đầu/kết thúc ký tự trên `CharSequence` của file gốc (`state.getSourceCode()`), phát hiện xem `getEndPosition` có trả `-1` (`Position.NOPOS`) hay không.
+          - **Tránh synthetic node:** Các node do `javac` tự chèn (default constructor, `super()`, `enum` `values()`, biến ẩn của `try-with-resources`/lambda) có vị trí trùng vị trí node bao ngoài hoặc `NOPOS` -> kiểm tra `ASTHelpers.isGeneratedSymbol(...)` hoặc tránh gán diagnostic trực tiếp lên node tổng hợp.
+
+          **3. Ví dụ thu hẹp vị trí diagnostic đúng điểm gọi**
+          ```java
+          // Thay vì gắn lỗi lên cả MethodTree (20 dòng), chỉ gắn lên đúng statement hoặc expression vi phạm:
+          return buildDescription(badExpressionTree)
+                  .setMessage("Avoid calling deprecated internal helper")
+                  .build();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Trên mã bị Lombok hoặc APT biến đổi, vị trí `EndPosTable` có thể bị lệch về đầu annotation `@Builder`/`@Data`; đây là lý do phải test thực tế trên class có annotation nếu dự án dùng Lombok.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá nguy cơ false positive của checker khi mã dùng reflection hoặc cơ chế runtime linh hoạt ra sao?"
+        knowledge: "Giới hạn cố hữu của phân tích tĩnh khi gặp reflection, proxy động, DI container hoặc cấu hình runtime: những lời gọi qua tên chuỗi hoặc nạp động làm đứt gãy dấu vết sử dụng/khởi tạo trong AST; cần nhận diện mẫu sử dụng hợp lệ của framework để loại trừ qua annotation đánh dấu hoặc hạ mức cảnh báo tránh chặn build oan."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân tích tĩnh ở cấp AST không thấy được các lời gọi động qua **reflection (`Class.forName`, `Method.invoke`), dynamic proxy, hay DI framework (Spring `@Autowired`, Jackson serialization)**; do đó các checker kiểu *"field/method chưa từng được gọi"* hoặc *"constructor không dùng"* rất dễ báo **false positive** nếu không loại trừ các entry-point của framework.
+
+          **2. Cách đánh giá và giảm thiểu false positive do cơ chế động**
+          - **Nhận diện điểm mù runtime:** Trường `private` trong DTO chỉ được Jackson/Hibernate gán bằng reflection, phương thức `@Scheduled`/`@EventListener` chỉ được Spring gọi ở runtime, hay lớp cài đặt được nạp qua `ServiceLoader`.
+          - **Cơ chế loại trừ trong thiết kế checker:**
+            - Không báo lỗi `Unused` nếu class/field/method có annotation của framework (`@Autowired`, `@Inject`, `@JsonProperty`, `@Bean`, `@Entity`, `@Keep`) — Error Prone dựng sẵn danh sách `exemptingAnnotations` cho `UnusedVariable`/`UnusedMethod`.
+            - Chạy thử checker trên một repo lớn nội bộ ở mức `WARN` trước để đo tỷ lệ cảnh báo sai trên code dùng Spring/Jackson trước khi nâng lên `ERROR`.
+
+          **3. Ví dụ xử lý miễn trừ annotation framework trong checker**
+          ```java
+          if (ASTHelpers.hasAnnotation(symbol, "org.springframework.scheduling.annotation.Scheduled", state)) {
+              return Description.NO_MATCH; // Được gọi qua reflection bởi Spring scheduler
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Một checker có 1.000 lượt khớp đúng nhưng gây 50 lỗi false positive chặn build vô lý trên Spring DTO sẽ mất uy tín nhanh hơn một checker hẹp hơn nhưng chính xác 99.9%. Luôn tối ưu độ chính xác (precision) trước độ bao phủ (recall) khi đặt mức `ERROR`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giảm chi phí phân tích của checker tùy biến trong codebase lớn mà vẫn giữ độ chính xác thế nào?"
+        knowledge: "Tối ưu hiệu năng cho BugChecker chạy trong mọi lượt biên dịch: chọn `TreeMatcher` hẹp nhất thay vì duyệt toàn cây không cần thiết, đặt các kiểm tra rẻ tiền (tên phương thức, số lượng đối số, cờ AST) trước các phép kiểm tra tốn kém (subtyping, duyệt cây cha/con, regex biên dịch sẵn thành hằng số tĩnh)."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì custom checker chạy trên **mọi file trong mọi lần biên dịch**, bạn phải tối ưu theo nguyên tắc **lọc sớm với chi phí rẻ (fast-fail cheap checks first)**: chọn đúng `*TreeMatcher` hẹp, kiểm tra cấu trúc AST/tên/số đối số trước, biên dịch sẵn `Pattern` và `Matcher` làm hằng số `static final`, rồi mới chạy các phép tra cứu Symbol/Type đắt đỏ.
+
+          **2. Các kỹ thuật tối ưu hiệu năng thực tế**
+          - **Chọn matcher hẹp nhất:** Dùng `MethodInvocationTreeMatcher` hoặc `NewClassTreeMatcher` thay vì `CompilationUnitTreeMatcher` kèm tự viết scanner.
+          - **Dùng `static final` cho mọi `Matcher` & `Pattern`:** Tuyệt đối không gọi `Pattern.compile(...)` hay `MethodMatchers.instanceMethod()...` bên trong hàm `match...` (vì hàm này chạy hàng chục nghìn lần mỗi build).
+          - **Sắp xếp thứ tự điều kiện từ rẻ -> đắt:**
+            1. Kiểm tra AST rẻ (`tree.getArguments().size() == 1`, `modifiers.contains(STATIC)`).
+            2. Khớp nhanh `MethodMatchers` hoặc tên.
+            3. Mới gọi `ASTHelpers.isSubtype(...)`, duyệt ngược `state.getPath()` lên cây cha, hoặc `state.getSourceForNode(...)`.
+
+          **3. Ví dụ sắp xếp fast-path trả `NO_MATCH` sớm**
+          ```java
+          private static final Pattern BAD_REGEX = Pattern.compile(".*password.*", Pattern.CASE_INSENSITIVE);
+          @Override
+          public Description matchVariable(VariableTree tree, VisitorState state) {
+              if (tree.getInitializer() == null) return Description.NO_MATCH; // Rẻ nhất: check AST trước
+              if (!STRING_TYPE.matches(tree, state)) return Description.NO_MATCH; // Tiếp theo: check Type
+              // Cuối cùng mới kiểm tra giá trị chuỗi / regex hoặc duyệt ngữ cảnh
+              return Description.NO_MATCH;
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi nghi ngờ một checker làm chậm compile trong dự án triệu dòng, có thể đo thời gian từng checker bằng cờ thống kê của Error Prone (`-XepTiming` / profiler trong build test) để phát hiện nút thắt cổ chai.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Vận hành nâng cấp, phân phối checker và đánh giá hiệu quả"
+    questions:
+      - index: 0
+        question: "Khi nâng cấp Error Prone làm xuất hiện diagnostic mới, bạn lập kế hoạch tiếp nhận và sửa dần ra sao?"
+        knowledge: "Quy trình nâng cấp phiên bản Error Prone có kiểm soát: chạy thử bản mới trên nhánh tách biệt để thống kê toàn bộ diagnostic phát sinh theo từng checker, tạm hạ các checker mới gây lỗi hàng loạt xuống mức WARNING hoặc tắt tạm thời trong cấu hình để tách việc nâng cấp công cụ khỏi đợt dọn nợ kỹ thuật, rồi bật lại từng bước."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nâng cấp `error_prone_core` (hoặc JDK) làm bùng phát hàng loạt diagnostic mới, nguyên tắc vàng là **tách riêng đợt nâng cấp phiên bản công cụ khỏi đợt dọn nợ mã nguồn**: hạ tạm các rule mới gây ồn xuống `WARN` hoặc `OFF` kèm ticket trên một PR nâng cấp sạch, sau đó mới sửa dần và bật lại `ERROR` từng checker một.
+
+          **2. Quy trình nâng cấp 4 bước có kiểm soát**
+          - **Bước 1 — Thử nghiệm & phân loại trên nhánh tách biệt:** Nâng version trên 1 branch thử nghiệm với `-XepAllErrorsAsWarnings` (hoặc gom log `javac`) để đếm số lượng vi phạm theo từng `[CheckerName]`.
+          - **Bước 2 — Chia nhóm xử lý:**
+            - Nhóm ít lỗi (< 10 chỗ) hoặc có auto-fix an toàn: vá luôn bằng `-XepPatchChecks` trong PR nhỏ riêng.
+            - Nhóm nhiều lỗi hoặc cần refactor sâu: tạm đặt `-Xep:<NewChecker>:WARN` (hoặc `:OFF`) có comment ticket theo dõi.
+          - **Bước 3 — Hợp nhất nâng cấp công cụ:** Merge PR nâng cấp `error_prone_core` vào `main` mà không làm gián đoạn đồng đội.
+          - **Bước 4 — Bật lại dần theo từng rule:** Dọn xong code cho rule nào thì nâng rule đó từ `WARN` lên `ERROR` để khóa vĩnh viễn.
+
+          **3. Ví dụ cấu hình chuyển tiếp trong PR nâng cấp**
+          ```text
+          -Xep:MissingSummary:OFF         # TODO(TECH-210): 340 vi phạm cũ khi lên 2.28, dọn theo từng module
+          -Xep:InlineMeInliner:WARN       # Theo dõi trên CI trước khi nâng lên ERROR
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Đừng cố nhét việc sửa 500 dòng code rải khắp 40 package vào chung một PR nâng version Error Prone — PR khổng lồ vừa khó review, vừa dễ gây merge conflict liên tục và có nguy cơ làm chậm kế hoạch nâng cấp JDK.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn baseline và ngưỡng fail CI thế nào khi dự án còn nhiều cảnh báo cũ?"
+        knowledge: "Chiến lược áp dụng cho dự án đã có sẵn cảnh báo (legacy code): tách biệt cảnh báo tồn đọng cũ với mã mới bằng cách bật `ERROR` cho các rule mới trong mã thay đổi hoặc áp dụng theo từng module đã dọn sạch, đặt baseline/chế độ cảnh báo cho phần cũ và thiết lập chính sách giảm dần có thời hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Với dự án legacy còn hàng nghìn cảnh báo cũ, tuyệt đối không bật toàn bộ rule ở mức `ERROR` ngay từ đầu (gây tê liệt CI); hãy áp dụng chiến lược **ratchet (chốt một chiều)**: khóa chặt mọi **mã mới/module đã sạch** ở mức `ERROR`, còn phần nợ cũ dùng baseline hoặc cấu hình riêng theo module kèm lộ trình giảm dần.
+
+          **2. Ba cách thiết lập baseline hiệu quả cho dự án legacy**
+          - **Theo từng module (Module-by-Module):** Bật cấu hình chặt ở các module mới và các module lõi đã dọn xong; các module legacy tạm giữ danh sách ngoại lệ riêng trong `build.gradle` và thu hẹp dần danh sách đó mỗi sprint.
+          - **Theo đường dẫn (`-XepExcludedPaths`) hoặc Diff-based PR gate:** Với các rule mới bổ sung mà chưa thể sửa ngay trên 500 file cũ, dùng script CI chỉ fail PR nếu diagnostic xuất hiện trên **dòng mới thêm/sửa (`git diff`)**, hoặc gắn `WARN` cho rule đó ở build chung nhưng chặn PR có cảnh báo mới.
+          - **Auto-patch dọn nhanh các rule an toàn:** Chạy `-XepPatchChecks` trước cho các lỗi cơ học để giảm 60–70% số cảnh báo cũ trong 1–2 PR sạch.
+
+          **3. Ví dụ tách cấu hình giữa module mới và module legacy**
+          ```kotlin
+          // legacy-core/build.gradle.kts
+          tasks.withType<JavaCompile>().configureEach {
+              options.errorprone.disable("CatchAndPrintStackTrace") // TODO(DEBT-88): còn 45 chỗ cũ
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "cảnh báo không ai đọc":** Nếu giữ hàng nghìn `WARN` trong log CI mà không có cơ chế ratchet chặn *cảnh báo mới trên PR*, số cảnh báo sẽ tăng dần theo thời gian thay vì giảm xuống.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đối chiếu kết quả Error Prone với SpotBugs và PMD để tránh yêu cầu sửa trùng lặp ra sao?"
+        knowledge: "Phân định vai trò trong hệ sinh thái công cụ phân tích tĩnh Java: đối chiếu vùng giao nhau (ví dụ kiểm tra null, equals/hashCode, bỏ qua giá trị trả về); ưu tiên giữ Error Prone cho các lỗi bắt được chính xác tại compile-time kèm auto-fix và tắt quy tắc tương đương gây nhiễu ở PMD/SpotBugs để giữ một nguồn sự thật thống nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh tình trạng 2–3 công cụ cùng báo trùng (hoặc đề xuất trái ngược nhau) cho một dòng code, bạn cần lập **bản đồ phân công rõ vai trò** cho từng công cụ: ưu tiên giữ **Error Prone** làm nguồn chuẩn cho các lỗi bắt chính xác bằng type system lúc biên dịch, và tắt các rule chồng lấn ở PMD/SpotBugs.
+
+          **2. Bảng phân vai chuẩn giữa Error Prone, SpotBugs và PMD**
+
+          | Nhóm kiểm tra | Công cụ giữ làm chuẩn | Lý do |
+          |---|---|---|
+          | Bỏ qua giá trị trả về, `equals` sai kiểu, `BigDecimal(double)`, `Optional`, `@MustBeClosed` | **Error Prone** | Phân giải type/generic chính xác trước erasure, có `SuggestedFix` |
+          | Quy ước đặt tên, độ phức tạp vòng cyclomatic, class quá dài, thiết kế package | **PMD / Checkstyle** | Error Prone không thiết kế để đo độ phức tạp/style |
+          | Phân tích luồng dữ liệu sâu liên hàm trên bytecode hoặc lỗ hổng SAST (`SQLi`) | **SpotBugs (+ FindSecBugs)** | Phân tích bytecode toàn JAR mà AST đơn file khó phủ hết |
+
+          **3. Ví dụ loại bỏ chồng lấn thực tế**
+          - Tắt rule `RV_RETURN_VALUE_IGNORED` trong SpotBugs hoặc `EmptyCatchBlock` / `OverrideBothEqualsAndHashcode` trong PMD nếu Error Prone đã bật `CheckReturnValue` / `EqualsHashCode` ở mức `ERROR`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Luôn kiểm tra khi hai công cụ mâu thuẫn gợi ý (ví dụ PMD báo biến có thể bỏ `final` hoặc gộp dòng nhưng Error Prone/Checkstyle yêu cầu ngược lại) — quy tắc chung là giữ thống nhất một nguồn chân lý duy nhất cho mỗi loại lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một bug pattern có mức cảnh báo cao nhưng tái hiện khó, bạn thu thập bằng chứng kỹ thuật như thế nào?"
+        knowledge: "Phương pháp điều tra cảnh báo có độ nghiêm trọng cao nhưng khó tái hiện: truy vết luồng gọi (call graph) để kiểm tra dữ liệu thực tế có thể đi tới điểm lỗi không, đối chiếu bất biến của tầng lưu trữ/API đầu vào, kiểm tra log hoặc dấu vết lỗi lịch sử và viết test đơn vị mô phỏng điều kiện biên để xác nhận true positive hay false positive."
+        answer: |
+          **1. Trả lời trực diện**
+          Với cảnh báo mức cao nhưng khó tái hiện (như race condition, `Lock` sai, hoặc NPE trên nhánh hiếm), tuyệt đối không vội tắt cảnh báo hay sửa mò; hãy thu thập bằng chứng có hệ thống qua 4 bước: **truy vết call graph**, **kiểm tra bất biến dữ liệu đầu vào/DB**, **soi log/incident lịch sử**, và **viết unit/concurrency test tái hiện biên**.
+
+          **2. Quy trình 4 bước thu thập bằng chứng kỹ thuật**
+          1. **Truy vết Call Graph & Luồng dữ liệu:** Mở cây tham chiếu (`Find Usages`) từ hàm bị cảnh báo ngược lên tận REST controller/message consumer để xem dữ liệu đầu vào có thực sự chạm được điều kiện kích hoạt lỗi hay bị chặn bởi validation phía trên.
+          2. **Đối chiếu bất biến hệ thống (`Invariants`):** Kiểm tra ràng buộc `NOT NULL` ở schema DB, annotation `@NotNull` ở boundary hoặc bất biến đồng bộ hóa của caller.
+          3. **Đối chiếu dữ liệu vận hành:** Tìm trong log/APM xem đã từng xuất hiện ngoại lệ tương ứng (ví dụ `ConcurrentModificationException` hay `ClassCastException`) mà trước đây bị nuốt hoặc gắn nhãn nhầm không.
+          4. **Viết Test chứng minh:** Tạo bài test đơn vị (hoặc test đa luồng với `CountDownLatch`) ép đúng đầu vào biên mà checker chỉ ra để xác nhận dứt khoát đây là **True Positive** hay **False Positive**.
+
+          **3. Ví dụ tái hiện lỗi `ModifyCollectionInEnhancedForLoop` hoặc race condition hiếm**
+          ```java
+          // Checker báo [UnsynchronizedOverridesSynchronized] hoặc [DoubleCheckedLocking] không có volatile:
+          // Viết test đa luồng hoặc stress test với JMH/ExecutorService để xác nhận hành vi trước khi kết luận!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Câu trả lời *"Chạy thử bằng tay trên UI không thấy lỗi nên chắc là false positive"* là sai lầm lớn khi phỏng vấn — các lỗi về concurrency, resource leak hoặc edge case dữ liệu chính là những thứ test thủ công hiếm khi chạm tới nhưng Error Prone phát hiện được từ cấu trúc mã.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý phiên bản và phân phối checker tùy biến cho các module hoặc repository Java ra sao?"
+        knowledge: "Vòng đời đóng gói và phân phối custom BugChecker: đóng gói thành thư viện JAR riêng với tệp đăng ký `ServiceLoader`, áp dụng đánh số phiên bản ngữ nghĩa (SemVer) tương thích với phiên bản `error_prone_core` và JDK mục tiêu, phát hành lên artifact repository nội bộ và khai báo tập trung qua BOM hoặc build convention plugin."
+        answer: |
+          **1. Trả lời trực diện**
+          Custom `BugChecker` phải được tách thành **một thư viện JAR độc lập** (chứa `@AutoService`/`META-INF/services`), đánh số phiên bản theo **SemVer** gắn chặt với ma trận phiên bản `error_prone_core` + JDK, rồi phát hành lên Maven/Artifactory nội bộ và phân phối đồng bộ qua **BOM** hoặc **Gradle Convention Plugin**.
+
+          **2. Chuẩn đóng gói và phân phối đa repository**
+          - **Đóng gói JAR tách biệt:** Thư viện `company-errorprone-checks.jar` chỉ chứa các checker + dependency kiểm thử tách riêng (`testImplementation` cho `error_prone_test_helpers`), không kéo theo thư viện nghiệp vụ của app.
+          - **Đánh phiên bản tương thích (SemVer):** Tăng MAJOR khi thay đổi mức `ERROR` gây break build cho các repo tiêu thụ hoặc nâng cấp breaking API của `error_prone_core`/JDK; tăng MINOR khi thêm checker mới ở mức `WARN` ban đầu.
+          - **Phân phối tập trung:**
+            - Khai báo trong **Gradle Convention Plugin** (`company.java-conventions`) hoặc **Maven Parent POM / BOM** để mọi microservice dùng chung một bộ cờ `-Xep` và phiên bản checker đồng nhất.
+
+          **3. Ví dụ khai báo dùng chung trong Gradle `buildSrc` / Convention Plugin**
+          ```kotlin
+          dependencies {
+              errorprone("com.google.errorprone:error_prone_core:2.28.0")
+              errorprone("com.company.quality:company-errorprone-checks:1.4.0")
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phá vỡ build hàng loạt khi ra checker mới:** Khi phát hành một custom checker mới vào thư viện dùng chung cho 30 microservice, luôn đặt mặc định mức `WARNING` ở bản `1.x.0`, thông báo cho các đội dọn dần, rồi mới nâng lên `ERROR` ở bản `2.0.0` (hoặc cấu hình bật opt-in trước).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đo hiệu quả sử dụng Error Prone bằng số lỗi phát hiện sớm, thời gian sửa và tỉ lệ cảnh báo sai như thế nào?"
+        knowledge: "Bộ chỉ số đánh giá ROI và sức khỏe của phân tích tĩnh trong tổ chức: đo số bug pattern bị chặn ngay ở CI/compile trước khi vào code review hoặc production, theo dõi tỷ lệ cảnh báo bị suppress do false positive trên từng checker, và đo chi phí thời gian build tăng thêm cùng thời gian trung bình xử lý lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chứng minh giá trị (ROI) và giữ sức khỏe hệ thống phân tích tĩnh, bạn không nên chỉ đếm tổng số lỗi mà cần theo dõi cân bằng 4 chỉ số: **số lỗi bắt sớm ở PR/compile**, **tỷ lệ suppression/false positive trên từng rule**, **thời gian sửa trung bình**, và **chi phí thời gian build tăng thêm**.
+
+          **2. Bảng chỉ số đo lường hiệu quả & ngưỡng hành động**
+
+          | Chỉ số | Cách thu thập | Ý nghĩa & ngưỡng hành động |
+          |---|---|---|
+          | **PR Catch Rate (Lỗi bắt trước merge)** | Tổng số lỗi Error Prone từ log CI theo từng checker | Chứng minh lỗi được chặn trước code review/production |
+          | **Suppression / False-Positive Rate** | Tỷ lệ `@SuppressWarnings("<Rule>")` mới trên tổng số lượt khớp | Nếu một rule có tỷ lệ suppress > 15–20%, cần tinh chỉnh hoặc hạ xuống `WARN` |
+          | **Mean Time to Fix (MTTF)** | Thời gian từ lần commit lỗi đầu tiên đến khi PR pass CI | Đánh giá xem thông điệp lỗi & `SuggestedFix` có đủ rõ ràng cho dev không |
+          | **Compile Time Overhead** | So sánh `compileJava` bật vs tắt Error Prone | Nếu tăng > 15–20%, kiểm tra lại custom checker chậm hoặc tách bước |
+
+          **3. Ví dụ thống kê nhanh nợ suppression theo checker**
+          ```bash
+          git grep -oh '@SuppressWarnings("[^"]*")' src/ | sort | uniq -c | sort -rn
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Đừng lấy *"0 lỗi trên main"* làm chỉ số thành công duy nhất — con số 0 có thể chỉ vì mọi người đang gắn `@SuppressWarnings` hàng loạt hoặc đã tắt hết checker! Luôn đọc cặp đôi **Catch Rate** cùng **Suppression Rate**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi một bản phát hành bị chặn do checker mới, bạn sẽ quyết định sửa lỗi, điều chỉnh quy tắc hay hoãn triển khai ra sao?"
+        knowledge: "Khung ra quyết định khi release gate bị chặn bởi checker mới: đánh giá nhanh xem diagnostic chỉ ra lỗi thật có tác động sản xuất hay là cảnh báo sai/thay đổi hành vi nhẹ; nếu lỗi nghiêm trọng và phạm vi sửa nhỏ thì sửa ngay, nếu cảnh báo sai hoặc rủi ro refactor cao trước giờ phát hành thì suppress có điều kiện/chuyển WARNING kèm ticket xử lý ngay sau release."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi release gate bị chặn sát giờ phát hành bởi một checker mới, quyết định dựa trên ma trận **Mức độ nghiêm trọng của lỗi (True Bug Severity)** so với **Rủi ro thay đổi mã sát giờ G (Change Blast Radius)**: sửa ngay nếu là bug thật nghiêm trọng và sửa gọn, còn nếu là false positive hoặc cần refactor lớn có rủi ro hồi quy thì hạ/suppress có điều kiện kèm ticket xử lý ngay sau release.
+
+          **2. Khung ra quyết định 3 nhánh khi chặn Release**
+
+          | Tình huống diagnostic | Hành động quyết định | Yêu cầu đi kèm |
+          |---|---|---|
+          | **Lỗi thật nghiêm trọng** (mất dữ liệu, bảo mật, NPE chắc chắn) và sửa cục bộ an toàn | **Chặn release & sửa ngay** (hoặc hoãn release nếu phạm vi sửa rộng cần QA lại) | Viết thêm unit test xác nhận fix |
+          | **Cảnh báo sai (False Positive)** hoặc quy tắc phong cách không ảnh hưởng hành vi | **Suppress có phạm vi hẹp** hoặc hạ checker về `WARN` để thông luồng release | Ghi rõ comment lý do + ticket dọn/bật lại |
+          | **Lỗi thật mức nhẹ/nợ cũ** đòi hỏi refactor lớn xuyên nhiều module | **Tạm hạ xuống `WARN`** ở branch release để không gây regression sát giờ | Tạo ticket ưu tiên cao xử lý trong sprint kế tiếp |
+
+          **3. Ví dụ ghi nhận quyết định ngoại lệ sát release**
+          ```java
+          @SuppressWarnings("MustBeClosedChecker") // [REL-405] Đã kiểm chứng resource được đóng ở finally của caller; refactor sau release
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cứng nhắc *"CI đỏ là tuyệt đối không được release bất kể nguyên nhân"* (khi chính checker mới bị false positive) cũng dở tương đương *"Luôn tắt checker cho qua"* (làm lọt bug sản xuất). Người phỏng vấn muốn thấy quy trình triage có trách nhiệm và kiểm soát rủi ro minh bạch.
+        readmeRelated:
+          anchorList: []

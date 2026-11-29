@@ -1,0 +1,1314 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên lý Onion Architecture, chiều phụ thuộc hướng vào trong và thiết kế abstraction"
+    questions:
+      - index: 0
+        question: "Bạn giải thích nguyên tắc đặt domain model ở trung tâm của Onion Architecture bằng một bài toán nghiệp vụ cụ thể như thế nào?"
+        knowledge: "Nguyên tắc cốt lõi của Onion Architecture (Jeffrey Palermo): domain model (entities, value objects, quy tắc bất biến) nằm ở tâm và không phụ thuộc vào UI, database hay framework; các vòng ngoài (application, infrastructure) phụ thuộc vào vòng trong. Cách dùng một nghiệp vụ cụ thể (như phê duyệt đơn hàng hoặc rút tiền) để minh họa rằng quy tắc cốt lõi tồn tại độc lập với cách lưu trữ hay giao thức giao tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt domain model ở trung tâm nghĩa là toàn bộ thực thể, value object và quy tắc bất biến nghiệp vụ hoàn toàn không biết đến cơ sở dữ liệu, giao diện web hay framework; mọi vòng ngoài đều phải xoay quanh và phụ thuộc vào tâm.
+
+          **2. Cơ chế hoạt động qua bài toán rút tiền ngân hàng**
+          - **Tâm (Domain Model):** `Account` giữ số dư và bất biến "không được rút quá số dư khả dụng"; quy tắc này đúng dù bạn rút tiền qua cây ATM, app mobile hay quầy giao dịch.
+          - **Vòng giữa (Application Service):** Điều phối tải `Account` qua port `AccountRepository`, gọi `account.withdraw(amount)` và lưu lại.
+          - **Vòng ngoài (Infrastructure & UI):** REST controller nhận JSON, JPA/PostgreSQL lưu bảng `accounts` và triển khai `AccountRepository` — nếu đổi từ PostgreSQL sang MongoDB hay từ REST sang gRPC, lớp `Account` ở tâm không sửa một dòng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Ở tâm Domain: thuần Java, không JPA/Spring/HTTP
+          public void withdraw(Money amount) {
+              if (this.balance.isLessThan(amount)) {
+                  throw new InsufficientBalanceException(this.id, amount);
+              }
+              this.balance = this.balance.subtract(amount);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Hiểu nhầm thường gặp:* "Đặt domain ở tâm" không có nghĩa là mọi logic tính năng đều nhét vào domain; logic điều phối luồng hay gọi dịch vụ ngoài thuộc Application Layer.
+          - *Follow-up hay gặp:* Nếu nghiệp vụ chỉ là CRUD đơn giản không có bất biến phức tạp, chi phí tách các vòng Onion có thể không mang lại nhiều giá trị.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt Onion Architecture với cách chia lớp controller, service và repository truyền thống dựa trên chiều phụ thuộc mã nguồn ra sao?"
+        knowledge: "So sánh kiến trúc phân tầng truyền thống (Layered/N-tier: Controller -> Service -> Repository -> Database, khiến lớp nghiệp vụ phụ thuộc bắc cầu vào persistence) với Onion Architecture (Dependency Rule hướng vào tâm, Domain định nghĩa interface và Infrastructure triển khai). Phân biệt mức độ ổn định của cốt lõi nghiệp vụ so với tính hay thay đổi của chi tiết kỹ thuật."
+        answer: |
+          **1. Trả lời trực diện**
+          Khác biệt cốt lõi nằm ở **chiều mũi tên phụ thuộc**: kiến trúc phân tầng truyền thống (N-tier) kéo lớp nghiệp vụ phụ thuộc xuống Repository và Database, còn Onion Architecture đảo ngược mũi tên để cả UI lẫn Database đều phụ thuộc vào Domain ở tâm.
+
+          **2. Bảng so sánh chiều phụ thuộc**
+
+          | Tiêu chí | Layered (Controller -> Service -> Repo) | Onion Architecture |
+          |---|---|---|
+          | **Chiều phụ thuộc** | Từ trên xuống: `Service` phụ thuộc trực tiếp `Repository` / ORM | Hướng vào tâm: `Infrastructure` và `UI` đều phụ thuộc vào `Domain` |
+          | **Vị trí định nghĩa Repository interface** | Thường gắn với tầng persistence (như `JpaRepository`) | Đặt ở tầng trong (`Domain` hoặc `Application`), `Infrastructure` triển khai |
+          | **Độ ổn định** | Nghiệp vụ dễ bị kéo thay đổi khi đổi ORM/DB | Cốt lõi nghiệp vụ ổn định, cô lập khỏi chi tiết kỹ thuật hay đổi |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Truyền thống: Service import trực tiếp JpaRepository / EntityManager
+          // Onion: Domain sở hữu interface, Infrastructure implement
+          // package domain.order
+          public interface OrderRepository { void save(Order order); }
+          // package infrastructure.jpa -> implements domain.order.OrderRepository
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nhiều ứng dụng tự gọi là "Onion" nhưng vẫn cho `Service` dùng kiểu `Page<T>` hoặc `@Entity` của Spring Data JPA — lúc đó thực chất vẫn là Layered Architecture có phụ thuộc bắc cầu vào persistence.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định những quy tắc nghiệp vụ nào nên thuộc domain thay vì application service khi bắt đầu thiết kế hệ thống như thế nào?"
+        knowledge: "Phân biệt domain business rules (bất biến trạng thái, phép tính nghiệp vụ, ràng buộc hợp lệ nội tại của thực thể) với application-specific rules (điều phối luồng use case, gọi port bên ngoài, kiểm tra phiên làm việc/phân quyền). Tiêu chí: quy tắc vẫn đúng ngay cả khi đổi kênh tương tác hay bỏ tự động hóa thì thuộc về domain."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy tắc thuộc **Domain** là những bất biến cốt lõi vẫn đúng ngay cả khi doanh nghiệp vận hành thủ công trên giấy, còn **Application Service** giữ các quy tắc điều phối luồng use case đặc thù của phần mềm.
+
+          **2. Tiêu chí phân loại rõ ràng**
+          - **Đưa vào Domain:**
+            - Bất biến trạng thái (ví dụ: không thể hủy đơn hàng đã giao thành công).
+            - Công thức nghiệp vụ nội tại (tính chiết khấu theo hạng thành viên, làm tròn tiền tệ, hợp lệ khoảng ngày).
+            - Logic liên quan trực tiếp đến trạng thái của Entity / Value Object / Aggregate.
+          - **Đặt ở Application Service:**
+            - Thứ tự điều phối bước: tải Aggregate từ repository -> gọi phương thức domain -> lưu lại -> gửi thông báo.
+            - Quy tắc phiên làm việc/kênh gọi: kiểm tra người gọi có quyền thực thi use case, ranh giới transaction, chuyển đổi DTO đầu ra.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Application Service: điều phối tải, lưu, gửi mail
+          Order order = orderRepo.findById(cmd.orderId());
+          order.cancel(clock.now()); // Quy tắc "chỉ hủy khi chưa giao" nằm trong Domain!
+          orderRepo.save(order);
+          notifier.sendCancelledEmail(order.customerId());
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Câu hỏi thử nhanh khi thiết kế:* "Nếu mai bỏ giao diện web và chỉ xử lý qua file batch, quy tắc này có còn đúng không?" — nếu **có**, nó thuộc Domain; nếu chỉ phục vụ cách phần mềm giao tiếp hoặc điều phối tác vụ phụ, nó thuộc Application.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sử dụng những dấu hiệu nào để phát hiện domain model đang phụ thuộc vào framework hoặc cơ sở dữ liệu?"
+        knowledge: "Nhận diện sự rò rỉ phụ thuộc vào tâm: lệnh import các gói web/ORM/DI (jakarta.persistence, org.springframework, SQL driver), annotation ánh xạ bảng hoặc JSON trên entity, kiểu dữ liệu đặc thù hạ tầng (ResultSet, HttpServletRequest), hoặc hành vi domain đòi hỏi container/database mới khởi tạo và kiểm tra được."
+        answer: |
+          **1. Trả lời trực diện**
+          Dấu hiệu rõ nhất là nhìn thấy lệnh `import` của web, ORM, SQL hoặc DI container xuất hiện trong package domain, hoặc không thể khởi tạo và unit-test một entity bằng Java thuần mà không bật framework.
+
+          **2. Checklist 4 dấu hiệu rò rỉ phổ biến**
+          - **Import hạ tầng/framework:** Xuất hiện `jakarta.persistence.*`, `org.springframework.*`, `com.fasterxml.jackson.*`, `java.sql.*` trong lớp Entity/Value Object.
+          - **Annotation chi phối vòng đời:** Gắn `@Entity`, `@Table`, `@JsonProperty`, `@Service` trực tiếp lên domain model khiến cấu trúc domain bị ép theo bảng DB (ví dụ bắt buộc constructor không tham số, bỏ tính bất biến).
+          - **Kiểu dữ liệu kỹ thuật:** Phương thức domain nhận hoặc trả `ResultSet`, `HttpServletRequest`, `Pageable` của Spring Data.
+          - **Test chậm/phụ thuộc môi trường:** Muốn kiểm tra một quy tắc trong entity lại phải mock `EntityManager` hoặc khởi động Spring context.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dấu hiệu rò rỉ (SAI): Entity bị cột vào JPA và Jackson
+          // @Entity @Table(name = "orders")
+          // public class Order { protected Order() {} @JsonProperty("total_amt") private BigDecimal total; }
+          // Chuẩn Onion: POJO thuần với constructor kiểm tra bất biến, tách OrderJpaEntity ở Infrastructure.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nhiều đội bỏ qua `@Transactional` hay `@Component` trong domain vì nghĩ "chỉ là annotation nhỏ", nhưng chúng kéo dependency framework vào classpath của domain và phá vỡ ranh giới kiến trúc khi tách module.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn tổ chức các vòng phụ thuộc trong Onion Architecture để lớp bên ngoài có thể sử dụng lớp bên trong nhưng không xảy ra điều ngược lại như thế nào?"
+        knowledge: "Quy tắc phụ thuộc một chiều (Dependency Rule) qua các vòng đồng tâm (Domain Model -> Domain Services -> Application Services -> Infrastructure/UI), kết hợp Dependency Inversion Principle (DIP): vòng trong khai báo interface/port và vòng ngoài cung cấp implementation/adapter để vòng trong sử dụng mà không biết chi tiết bên ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Tổ chức theo **Dependency Rule**: mọi tham chiếu mã nguồn (`import`) chỉ đi từ vòng ngoài vào vòng trong, và khi vòng trong cần gọi khả năng ở vòng ngoài (như lưu DB hay gửi email), vòng trong tự định nghĩa **interface (port)** rồi để vòng ngoài cài đặt qua **Dependency Inversion (DIP)**.
+
+          **2. Cấu trúc các vòng đồng tâm từ trong ra ngoài**
+          - **Vòng 1 — Domain Model (Tâm):** Entities, Value Objects, Domain Exceptions, Domain Events (0 phụ thuộc ra ngoài).
+          - **Vòng 2 — Domain Services & Repository/Domain Ports:** Logic nghiệp vụ đa thực thể và các interface trừu tượng mà domain cần.
+          - **Vòng 3 — Application Services (Use Cases):** Điều phối ca sử dụng, định nghĩa Input/Output Port và gọi xuống Domain.
+          - **Vòng 4 — Infrastructure & Presentation (Vòng ngoài cùng):** Web controllers, JPA adapters, Email/Broker clients, và **Composition Root** nối mọi implementation vào interface bên trong.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Vòng 3 (Application) định nghĩa interface:
+          public interface PaymentGateway { boolean charge(OrderId id, Money amount); }
+          // Vòng 4 (Infrastructure) import và triển khai:
+          public class StripePaymentGateway implements PaymentGateway { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực thi:* Quy ước đặt thư mục chưa đủ để giữ kiến trúc sạch qua thời gian; cần khóa cứng bằng cấu hình multi-module Gradle/Maven (tạo vòng biên dịch nếu sai chiều) hoặc test ArchUnit trong CI.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt sự phụ thuộc khi biên dịch với luồng gọi hàm lúc chạy trong kiến trúc có dependency inversion ra sao?"
+        knowledge: "Phân biệt compile-time dependency (hướng phụ thuộc import/package từ Infrastructure vào Domain/Application qua interface) với runtime control flow (Application gọi interface -> đa hình điều hướng tới lớp triển khai ở Infrastructure -> trả kết quả về). Vai trò của polymorphism và DI trong việc đảo ngược chiều phụ thuộc mã nguồn."
+        answer: |
+          **1. Trả lời trực diện**
+          **Phụ thuộc lúc biên dịch (compile-time)** luôn hướng từ vòng ngoài (`Infrastructure`) vào vòng trong (`Domain`/`Application`), trong khi **luồng điều khiển lúc chạy (runtime)** đi từ vòng trong gọi qua interface và được đa hình điều hướng ra vòng ngoài để thực thi.
+
+          **2. Bảng đối chiếu Compile-time vs Runtime**
+
+          | Chiều xem xét | Hướng mũi tên | Cơ chế kỹ thuật |
+          |---|---|---|
+          | **Compile-time dependency** | `Infrastructure` ──► `Application / Domain` | `JpaOrderRepository implements OrderRepository` phải `import` interface của vòng trong |
+          | **Runtime control flow** | `Application` ──► `Interface` ──► `JpaOrderRepository` | Use Case gọi phương thức trên interface; JVM dispatch tới object thật được tiêm qua DI |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Application biên dịch chỉ biết OrderRepository (cùng/trong vòng mình)
+          public class CreateOrderUseCase {
+              private final OrderRepository repo; // Runtime là JpaOrderRepository do Composition Root tiêm vào
+              public void execute(Order order) { repo.save(order); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Ứng viên hay nói nhầm "Application gọi Infrastructure nên Application phụ thuộc Infrastructure". Hãy phân biệt rạch ròi **chiều gọi thực thi (control flow)** và **chiều phụ thuộc mã nguồn (source code dependency)** — đây chính là bản chất của Dependency Inversion Principle (DIP).
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi một domain service cần tra cứu dữ liệu, bạn đặt interface ở lớp nào và giải thích lý do như thế nào?"
+        knowledge: "Nguyên lý đặt abstraction tại nơi tiêu thụ (Domain layer sở hữu interface tra cứu hoặc domain repository port) theo Dependency Inversion, còn Infrastructure layer triển khai interface đó. Lý do là giữ Domain Service không phụ thuộc ra vòng ngoài và bảo đảm dữ liệu trao đổi dùng ngôn ngữ domain."
+        answer: |
+          **1. Trả lời trực diện**
+          Interface tra cứu dữ liệu phải được đặt ở **Domain layer** (ngay tại nơi tiêu thụ interface đó), còn lớp cài đặt cụ thể (như SQL, HTTP client hay cache) nằm ở **Infrastructure layer**.
+
+          **2. Lý do kiến trúc**
+          - **Bảo toàn Dependency Rule:** Nếu đặt interface ở `Application` hoặc `Infrastructure`, `Domain Service` (vòng trong) sẽ phải `import` ra vòng ngoài — vi phạm chiều phụ thuộc hướng vào tâm.
+          - **Client-owned Abstraction:** Interface thuộc quyền sở hữu của Domain nên chữ ký phương thức, tham số và kiểu trả về phải dùng hoàn toàn **Ubiquitous Language** (Value Object/Entity của Domain) chứ không lộ tham số kỹ thuật của DB hay API ngoài.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đặt trong package domain.pricing:
+          public interface ExchangeRateProvider {
+              ExchangeRate rateFor(Currency from, Currency to);
+          }
+          // Đặt trong package infrastructure.forex:
+          public class ECBExchangeRateAdapter implements ExchangeRateProvider { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi Domain Service cần tra cứu dữ liệu, cố gắng giữ interface hẹp chỉ phục vụ đúng phép tính nghiệp vụ (như lấy tỷ giá hoặc bảng thuế), tránh biến Domain Service thành nơi thực hiện truy vấn phân trang/báo cáo lớn.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế abstraction cho việc lưu trữ đơn hàng mà không làm lộ thuật ngữ SQL hoặc ORM vào domain ra sao?"
+        knowledge: "Thiết kế Repository interface theo Ubiquitous Language của domain (ví dụ OrderRepository nhận và trả Order, OrderId thay vì Table, Row, EntityManager, JpaRepository hay tham số SQL/Criteria). Phân biệt mô hình lưu trữ hướng tập hợp (collection-oriented persistence abstraction) với API truy vấn đặc thù của ORM."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế `OrderRepository` như một **bộ sưu tập nghiệp vụ trừu tượng** (collection-oriented abstraction) hoàn toàn dùng ngôn ngữ domain (`Order`, `OrderId`, `CustomerId`), tuyệt đối không kế thừa `JpaRepository` và không chứa tên bảng, cột hay kiểu truy vấn SQL/ORM.
+
+          **2. Nguyên tắc thiết kế cụ thể**
+          - **Chỉ thao tác trên Aggregate Root:** Lưu và tải trọn vẹn `Order` thay vì tách các hàm CRUD cho từng bảng con (`OrderLineDao`).
+          - **Tên phương thức mang ngữ nghĩa nghiệp vụ:** Dùng `findById(OrderId)`, `findPendingOrdersFor(CustomerId)` thay vì `selectRowsByWhereClause(...)`.
+          - **Loại bỏ kiểu ORM/SQL:** Không trả về `ResultSet`, `Page<T>` của Spring Data hay nhận chuỗi `JPQL` / `Specification` của JPA.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Domain Repository Port sạch hoàn toàn:
+          public interface OrderRepository {
+              Optional<Order> findById(OrderId id);
+              void save(Order order);
+              List<Order> findUnpaidExpiredBefore(Instant cutoff);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Dù gọi là collection-oriented, ở tầng Infrastructure vẫn có thể ánh xạ linh hoạt sang `INSERT`/`UPDATE` hay `MERGE` SQL; tránh thiết kế hàm `saveAll` với cờ `flush = true` làm rò rỉ khái niệm session của Hibernate vào Domain.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Domain Model, Aggregate, quy tắc nghiệp vụ và xử lý ngoại lệ"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt entity, value object và domain service qua trách nhiệm giữ bất biến nghiệp vụ như thế nào?"
+        knowledge: "Đặc trưng DDD của ba khối xây dựng: Entity (có định danh xuyên suốt vòng đời, trạng thái biến đổi kèm bảo vệ bất biến nội tại), Value Object (không định danh, bất biến/immutable, tự xác thực hợp lệ khi khởi tạo, so sánh theo giá trị), và Domain Service (chứa logic nghiệp vụ liên quan nhiều aggregate hoặc không tự nhiên thuộc một entity đơn lẻ)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Entity** bảo vệ bất biến chuyển đổi trạng thái gắn với định danh xuyên suốt vòng đời, **Value Object** bảo vệ tính hợp lệ ngay lúc khởi tạo thông qua tính bất biến (immutability), còn **Domain Service** thực thi quy tắc nghiệp vụ liên kết nhiều thực thể/aggregate không thuộc về riêng một đối tượng nào.
+
+          **2. Bảng phân biệt trách nhiệm giữ bất biến**
+
+          | Khối xây dựng | Định danh & Khả biến | Trách nhiệm giữ bất biến |
+          |---|---|---|
+          | **Entity** (`Order`, `Account`) | Có `Id` duy nhất; trạng thái có thể đổi theo thời gian | Ngăn chuyển trạng thái sai (ví dụ không thể hủy đơn đã giao) |
+          | **Value Object** (`Money`, `Email`) | Không có `Id`; bất biến hoàn toàn (`immutable`) | Tự kiểm tra hợp lệ trong constructor/record (ví dụ tiền không âm) |
+          | **Domain Service** (`TransferService`) | Không trạng thái (`stateless`) | Bảo đảm quy tắc liên kết nhiều aggregate (chuyển tiền giữa 2 `Account`) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public record Money(long amount, String currency) { // Value Object bất biến tự kiểm tra hợp lệ
+              public Money { if (amount < 0) throw new IllegalArgumentException("Tiền không được âm"); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi ứng viên đẩy mọi quy tắc vào Domain Service dù logic chỉ cần dữ liệu của một Entity, domain sẽ nhanh chóng thoái hóa thành Anemic Domain Model. Hãy ưu tiên đặt hành vi vào Entity/Value Object trước, chỉ dùng Domain Service khi cần phối hợp đa đối tượng.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế một aggregate để bảo đảm trạng thái đơn hàng không thể chuyển sang trạng thái không hợp lệ ra sao?"
+        knowledge: "Nguyên lý đóng gói của Aggregate Root: ẩn setter công khai của trạng thái, chỉ cho phép chuyển trạng thái qua các phương thức nghiệp vụ có ngữ nghĩa rõ ràng (state transition methods), kiểm tra tiền điều kiện và bất biến trước khi cập nhật, đồng thời bảo vệ tính nhất quán toàn vẹn trong ranh giới aggregate."
+        answer: |
+          **1. Trả lời trực diện**
+          Ẩn toàn bộ setter công khai của trạng thái và danh sách dòng hàng, chỉ cho phép thay đổi trạng thái thông qua các **phương thức hành vi nghiệp vụ** trên Aggregate Root (`confirm()`, `ship()`, `cancel()`) có kiểm tra tiền điều kiện chặt chẽ trước khi cập nhật.
+
+          **2. Cơ chế bảo vệ bất biến trong Aggregate**
+          - **Đóng gói trạng thái:** `status` và `items` là `private`, bên ngoài chỉ đọc bản sao bất biến (`List.copyOf(items)`), không thể tự gọi `order.setStatus(CANCELLED)`.
+          - **Kiểm tra máy trạng thái (State Machine):** Mỗi phương thức chuyển trạng thái kiểm tra rõ trạng thái hiện tại hợp lệ mới cho chuyển tiếp; nếu sai lập tức ném Domain Exception.
+          - **Bảo toàn toàn vẹn nội bộ:** Thêm/xóa `OrderLine` phải đi qua `order.addItem(...)` để tự động tính lại `totalAmount` và chặn thêm món sau khi đơn đã khóa (`CONFIRMED`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public void cancel() {
+              if (this.status == OrderStatus.SHIPPED || this.status == OrderStatus.DELIVERED) {
+                  throw new OrderStateViolationException("Không thể hủy đơn đã giao vận: " + this.id);
+              }
+              this.status = OrderStatus.CANCELLED;
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu mapper từ Persistence cần dựng lại `Order` từ DB với trạng thái có sẵn, hãy cung cấp phương thức tái tạo chuyên biệt (`rehydrate(...)`) chỉ dùng cho repository adapter thay vì mở `setStatus()` công khai.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xử lý quy tắc tính giá hoặc chiết khấu thay đổi thường xuyên mà không làm domain phụ thuộc vào API ngoài như thế nào?"
+        knowledge: "Áp dụng Strategy/Policy pattern hoặc Specification dưới dạng interface trong domain để biểu diễn các biến thể quy tắc tính giá, kết hợp truyền dữ liệu đầu vào cần thiết qua Value Object hoặc định nghĩa port lấy bảng giá/tỷ giá. Tách thuật toán nghiệp vụ khỏi cơ chế gọi API ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Đóng gói công thức tính giá thành các **Pricing Policy / Strategy interface** thuần Java bên trong Domain, còn dữ liệu động bên ngoài (bảng khuyến mãi, tỷ giá) được đưa vào qua một **Domain Port** hoặc truyền sẵn dưới dạng Value Object bất biến.
+
+          **2. Cách tổ chức hai chiều tách biệt**
+          - **Biến thể thuật toán (`PricingPolicy`):** Interface trong Domain (ví dụ `VipDiscountPolicy`, `SeasonalDiscountPolicy`) dễ dàng thêm/đổi quy tắc mới mà không sửa `Order` (Open-Closed Principle).
+          - **Dữ liệu tham chiếu từ bên ngoài:** Nếu quy tắc cần dữ liệu từ hệ thống ngoài (như hạn mức thuế/tỷ giá theo ngày), Domain định nghĩa port `TaxRateProvider`; Application tải hoặc truyền snapshot `TaxRate` vào hàm domain, còn Infrastructure chịu trách nhiệm gọi HTTP/Cache.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trong Domain: thuật toán tính giá không biết HTTP/JSON bên ngoài
+          public interface DiscountPolicy {
+              Money discountFor(Order order, CustomerTier tier);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tuyệt đối không tiêm thẳng `RestTemplate` hay `FeignClient` vào `DiscountPolicy`; nếu cần gọi API ngoài, tách bước lấy dữ liệu sang Infrastructure Adapter sau một Domain/Application Port để thuật toán tính giá vẫn unit-test được trong vài mili-giây.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định khi nào hành vi nghiệp vụ nên nằm trong entity thay vì được viết hết trong application service ra sao?"
+        knowledge: "Nguyên tắc Rich Domain Model và Information Expert: hành vi gắn trực tiếp với dữ liệu và bất biến của thực thể cần đặt trong entity để tránh trùng lặp và phá vỡ đóng gói; application service chỉ giữ vai trò điều phối (tải aggregate, gọi hành vi domain, lưu thay đổi, kích hoạt tác vụ phụ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Information Expert**: bất kỳ logic nào thao tác trực tiếp trên dữ liệu và bảo vệ bất biến của một thực thể (hoặc cụm Aggregate) phải nằm ngay trong Entity đó; Application Service chỉ điều phối vòng đời tải, gọi và lưu.
+
+          **2. Phân ranh giới Entity vs Application Service**
+          - **Nằm trong Entity (Rich Domain Model):**
+            - Kiểm tra điều kiện hợp lệ nội tại (ví dụ `invoice.markAsPaid(amount)` kiểm tra đủ tiền và chưa thanh toán).
+            - Cập nhật đồng bộ nhiều trường liên quan (ví dụ thêm dòng hàng -> tự tính lại tổng tiền).
+            - Nếu viết các nhánh `if (order.getStatus() == ...)` ngoài Application Service, mọi use case khác đụng tới `Order` sẽ phải lặp lại và dễ bỏ sót quy tắc.
+          - **Nằm trong Application Service:**
+            - Tải nhiều đối tượng từ các repository khác nhau, kiểm tra quyền tác nhân, mở transaction và phát thông báo sau khi xong.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tránh: service lấy order.getLines(), tự cộng tiền rồi gọi order.setTotal(...)
+          // Chuẩn: hành vi thuộc về chính Order
+          order.addLineItem(productId, unitPrice, quantity);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Dấu hiệu nhận diện chuyển sai chỗ là Application Service ngày càng dài với toàn lệnh `get`/`set`, còn Entity chỉ là túi chứa dữ liệu (Anemic Domain Model).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn mô hình hóa domain exception để thể hiện lỗi nghiệp vụ mà không gắn vào mã trạng thái HTTP như thế nào?"
+        knowledge: "Thiết kế ngoại lệ nghiệp vụ mang ngữ nghĩa domain (như vượt hạn mức, sai trạng thái chuyển tiếp) kế thừa từ phân cấp exception thuộc domain và mang thông tin/mã lỗi trung lập giao thức. Việc ánh xạ domain exception sang HTTP status code (400, 409, 422) thuộc trách nhiệm của lớp presentation/web adapter."
+        answer: |
+          **1. Trả lời trực diện**
+          Domain Exception được thiết kế như các lớp lỗi thuần nghiệp vụ (kế thừa từ một `DomainException` chung) mang **mã lỗi định danh nghiệp vụ và ngữ cảnh miền** (như `orderId`, `availableQty`), hoàn toàn không chứa `HttpStatus` hay tên trường JSON.
+
+          **2. Cơ chế ánh xạ qua các vòng Onion**
+          - **Tại Domain:** Ném ngoại lệ đặc thù như `InsufficientStockException(sku, requested, available)` hoặc `InvalidOrderStateException`.
+          - **Tại Web/Presentation Adapter:** Lớp `@RestControllerAdvice` (hoặc gRPC interceptor / CLI formatter) bắt `DomainException` và dịch sang giao thức tương ứng: ví dụ `InvalidOrderStateException` -> HTTP `409 Conflict`, `InvalidOrderInputException` -> HTTP `422 Unprocessable Entity`.
+          - Nhờ vậy cùng một Domain phục vụ được cả REST API, gRPC, Kafka consumer lẫn CLI mà không phải sửa ngoại lệ bên trong.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Domain: trung lập giao thức
+          public class OrderCancellationNotAllowedException extends DomainException {
+              public OrderCancellationNotAllowedException(OrderId id, OrderStatus current) {
+                  super("ORDER_CANCEL_NOT_ALLOWED", "Đơn " + id + " đang ở trạng thái " + current);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Có thể dùng kiểu trả về `Result<T, DomainError>` thay cho ném exception với các lỗi nghiệp vụ thường xuyên để luồng điều khiển tường minh hơn, nhưng nguyên tắc trung lập với HTTP status code vẫn giữ nguyên.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân biệt lỗi vi phạm bất biến domain với lỗi hạ tầng khi tổ chức xử lý ngoại lệ qua các lớp ra sao?"
+        knowledge: "Phân loại ngoại lệ theo nguồn gốc và khả năng phục hồi: domain rule violation (lỗi tất định do dữ liệu/trạng thái vi phạm quy tắc nghiệp vụ, không cần retry kỹ thuật) và infrastructure failure (timeout, mất kết nối DB/mạng được dịch ở adapter hoặc xử lý ở ranh giới ngoài). Cách tránh nuốt lỗi hoặc để lộ SQL/network exception vào domain."
+        answer: |
+          **1. Trả lời trực diện**
+          **Lỗi vi phạm bất biến domain** là lỗi nghiệp vụ tất định (deterministic — retry vẫn lỗi nên trả phản hồi rõ cho người dùng), còn **lỗi hạ tầng** là sự cố kỹ thuật bên ngoài (DB sập, network timeout — có thể retry/circuit-break và ẩn chi tiết kỹ thuật khi trả ra ngoài).
+
+          **2. Bảng phân biệt xử lý qua các lớp**
+
+          | Tiêu chí | Lỗi bất biến Domain | Lỗi Hạ tầng (Infrastructure) |
+          |---|---|---|
+          | **Nguồn gốc** | Dữ liệu/trạng thái vi phạm luật nghiệp vụ (số dư âm, sai trạng thái) | Mất kết nối DB, SQL constraint bất ngờ, HTTP/Broker timeout |
+          | **Khả năng retry** | Không retry (lặp lại vẫn sai) | Có thể retry tạm thời hoặc mở Circuit Breaker ở Infrastructure |
+          | **Phản hồi ở tầng ngoài** | Ánh xạ sang `400/409/422` với thông điệp nghiệp vụ rõ ràng | Ghi log stack trace đầy đủ ở server; trả `500/503` an toàn ra ngoài |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Infrastructure adapter dịch lỗi kỹ thuật, không ném SQLException thô vào Domain:
+          try { jpaRepo.save(entity); }
+          catch (DataAccessException ex) { throw new PersistenceUnavailableException("Lỗi lưu đơn hàng", ex); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Sai lầm nguy hiểm là dùng `catch (Exception e)` chung chung rồi biến cả `NullPointerException` hoặc `TimeoutException` thành thông báo lỗi nghiệp vụ giả cho người dùng, hoặc ngược lại trả nguyên thông báo lỗi SQL ra API công khai.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Application Layer, Use Case, Mapping và giảm phụ thuộc framework"
+    questions:
+      - index: 0
+        question: "Bạn xác định đầu vào, đầu ra và trách nhiệm điều phối của một application use case như thế nào?"
+        knowledge: "Vai trò của Application Layer / Use Case: định nghĩa input command/query và output response rõ ràng cho từng kịch bản nghiệp vụ của tác nhân, điều phối trình tự tải dữ liệu qua port, gọi domain model thực thi quy tắc, lưu trạng thái và trả kết quả mà không tự chứa logic nghiệp vụ cốt lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi Application Use Case đại diện cho **một kịch bản hành động trọn vẹn của người dùng/hệ thống**, nhận một `Input Command/Query`, điều phối các Port và Domain Model để thực hiện kịch bản đó, và trả về một `Output DTO` tách biệt.
+
+          **2. Hợp đồng và trách nhiệm chuẩn của Use Case**
+          - **Đầu vào (`Command` / `Query`):** Chỉ mang dữ liệu thô đã tách khỏi HTTP/CLI (ví dụ `PlaceOrderCommand(customerId, items)`), không chứa `HttpServletRequest`.
+          - **Điều phối (Orchestration):** Kiểm tra quyền truy cập/tồn tại tài nguyên qua Outbound Port -> gọi hành vi trên Domain Aggregate -> lưu trạng thái qua Repository -> phát Domain Event/Outbox trong ranh giới transaction.
+          - **Đầu ra (`Response`):** Dữ liệu phẳng tối giản phục vụ tác nhân gọi (như `PlaceOrderResult(orderId, totalAmount)`), không trả nguyên Aggregate.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public PlaceOrderResult execute(PlaceOrderCommand cmd) {
+              Customer customer = customerRepo.findById(cmd.customerId()).orElseThrow();
+              Order order = Order.create(idGen.nextOrderId(), customer.tier(), cmd.lines(), clock.now());
+              orderRepo.save(order);
+              return new PlaceOrderResult(order.id().value(), order.total());
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Use Case nên giữ mỏng ở phần tính toán nghiệp vụ; nếu thấy bên trong `execute()` có nhiều vòng `for` và `if/else` tính chiết khấu hay kiểm tra trạng thái đơn, đó là dấu hiệu quy tắc đang bị rò rỉ ra khỏi Domain.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế use case tạo đơn hàng có nhiều bước mà vẫn tránh đưa quy tắc cốt lõi ra khỏi domain ra sao?"
+        knowledge: "Phân tách rạch ròi giữa orchestration (Use Case kiểm tra tồn tại tài nguyên qua port, gọi factory hoặc phương thức tạo/cập nhật trên Aggregate, lưu qua repository, phát sự kiện) và core business invariants (kiểm tra tổng tiền, hợp lệ dòng hàng, tính toán giá trị nằm trong Aggregate hoặc Domain Service)."
+        answer: |
+          **1. Trả lời trực diện**
+          Application Use Case chỉ chịu trách nhiệm **chuẩn bị ngữ cảnh và trình tự các bước I/O**, còn mọi phép tính và bất biến khi khởi tạo đơn hàng được ủy quyền trọn vẹn vào phương thức tạo của `Order` (Aggregate) hoặc `OrderPlacementDomainService`.
+
+          **2. Phân công rõ giữa Use Case và Domain**
+          - **Application Use Case làm:**
+            1. Lấy thông tin khách hàng, tồn kho khả dụng, chính sách khuyến mãi hiện hành qua các Port.
+            2. Gọi `Order.place(...)` (hoặc `OrderPlacementService.placeOrder(...)`) và truyền các đối tượng/giá trị domain cần thiết vào.
+            3. Lưu `Order`, lưu cập nhật tồn kho (hoặc phát sự kiện giữ kho) và commit transaction.
+          - **Domain làm:**
+            1. Kiểm tra đơn hàng có ít nhất 1 dòng hàng, số lượng dương.
+            2. Áp dụng chính sách giảm giá theo hạng khách hàng, kiểm tra giới hạn giá trị đơn và phát sự kiện `OrderPlacedEvent`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trong Use Case: không tự tính tổng tiền hay tự kiểm tra hạng VIP
+          PricingPolicy policy = pricingPolicyFactory.forTier(customer.tier());
+          Order newOrder = Order.place(orderId, customer.id(), requestedLines, policy, clock.now());
+          orderRepo.save(newOrder);
+          eventPublisher.publishAll(newOrder.pullDomainEvents());
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi bước tạo đơn cần kiểm tra dữ liệu liên nhiều Aggregate (ví dụ vừa kiểm tra hạn mức khách vừa kiểm tra tồn kho), dùng Domain Service nhận hai đối tượng đầu vào để không biến Application Service thành nơi chứa luật nghiệp vụ.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn trả về domain object hay DTO từ application layer dựa trên nhu cầu kiểm soát ranh giới như thế nào?"
+        knowledge: "Nguyên tắc bảo vệ ranh giới và đóng gói: tránh trả trực tiếp domain entity ra lớp trình bày để ngăn việc gọi nhầm phương thức biến đổi trạng thái, lộ cấu trúc nội tại hoặc phát sinh lỗi lazy-loading. Sử dụng Output DTO / Read Model khi cần tách biệt hợp đồng bên ngoài với mô hình domain."
+        answer: |
+          **1. Trả lời trực diện**
+          Thông thường nên trả về **Output DTO / Read Model** từ Application Layer để bảo vệ ranh giới đóng gói; chỉ cân nhắc dùng chung kiểu dữ liệu cho những dự án rất nhỏ nơi Domain không lộ setter hay chi tiết nội bộ.
+
+          **2. Bảng cân nhắc chọn DTO vs Domain Object**
+
+          | Tiêu chí | Trả Output DTO | Trả trực tiếp Domain Entity |
+          |---|---|---|
+          | **Bảo vệ bất biến** | Cao: tầng UI/Web không thể gọi nhầm `order.cancel()` ngoài luồng Use Case | Thấp: Controller có thể gọi phương thức thay đổi trạng thái ngoài transaction |
+          | **Ổn định hợp đồng** | Đổi cấu trúc nội bộ Domain không làm gãy JSON của API | Sửa thuộc tính trong Entity lập tức làm đổi cấu trúc trả về ra ngoài |
+          | **Chi phí code** | Tốn thêm lớp DTO và mapper | Ít boilerplate hơn nhưng dễ rò rỉ nội bộ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Application trả Output DTO bất biến thay vì trả Order Entity:
+          public record OrderSummaryDto(String orderId, String status, long totalAmount) {}
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Trả Domain Entity trực tiếp lên Controller rồi gắn `@JsonIgnore` vào các trường nhạy cảm là dấu hiệu phá vỡ ranh giới Onion (Domain phải biết đến Jackson/JSON của tầng Presentation).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý mapping từ HTTP request sang application command rồi sang domain model ở những vị trí nào?"
+        knowledge: "Vị trí chuyển đổi dữ liệu qua từng ranh giới từ ngoài vào trong: Web Controller/Adapter ánh xạ HTTP request DTO sang Application Command; Application hoặc Domain Factory/Value Object chuyển dữ liệu thô thành Domain Entity/Value Object hợp lệ, bảo đảm domain không biết đến cấu trúc JSON hay HTTP payload."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc mapping diễn ra tại **hai ranh giới rõ rệt theo chiều từ ngoài vào trong**: Controller ánh xạ HTTP Request sang Application Command, còn Application/Domain chuyển đổi Command thành Domain Entity và Value Object.
+
+          **2. Trách nhiệm tại từng điểm chuyển đổi**
+          - **Ranh giới 1 — Presentation -> Application (Controller):**
+            - Nhận HTTP JSON body, path variable, header (`X-User-Id`), kiểm tra định dạng cú pháp cơ bản (`@NotBlank`), rồi dựng `ApplicationCommand` trung lập giao thức.
+            - Domain và Application không biết tới HTTP header hay JSON schema.
+          - **Ranh giới 2 — Application -> Domain:**
+            - Chuyển đổi kiểu nguyên thủy từ Command (`String email`, `long amount`) thành các Value Object hợp lệ (`new Email(...)`, `new Money(...)`) hoặc tra cứu Entity từ Repository để gọi hành vi nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // 1. Web Controller: HTTP Request -> Command
+          var cmd = new RegisterUserCommand(httpReq.email(), httpReq.fullName());
+          return registerUserUseCase.execute(cmd);
+          // 2. Application -> Domain: Command -> Value Object / Entity
+          User user = User.register(idGen.nextId(), new Email(cmd.email()), cmd.fullName());
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không dùng chung `HttpRequestDto` làm tham số cho Use Case vì khi muốn tái sử dụng Use Case đó cho Kafka consumer hay CLI, bạn sẽ bị kẹt vào đối tượng của Web layer.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn ngăn các annotation của ORM hoặc web framework lan vào những lớp domain nào và bằng cách nào?"
+        knowledge: "Áp dụng trên toàn bộ Entities, Value Objects, Aggregates, Domain Services và Domain Ports bằng cách giữ domain ở dạng POJO thuần Java, tách riêng lớp JPA/ORM Entity hoặc Web DTO ở Infrastructure/Presentation cùng mapper chuyển đổi (hoặc dùng cấu hình ánh xạ ngoài như XML/code mapping)."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải ngăn tuyệt đối annotation của ORM (`@Entity`, `@Column`) và Web (`@JsonProperty`, `@NotNull`) khỏi **toàn bộ Entities, Value Objects, Aggregates, Domain Services và Ports** bằng cách giữ chúng là POJO thuần và tách riêng Persistence Entity/Web DTO ở vòng ngoài.
+
+          **2. Biện pháp kỹ thuật ngăn rò rỉ**
+          - **Tách riêng Persistence Model:** Đặt `OrderJpaEntity` (có `@Entity`, `@Table`, constructor rỗng cho Hibernate) ở package `infrastructure.persistence`, kèm lớp `OrderMapper` chuyển đổi hai chiều với `Order` thuần trong Domain.
+          - **Tách riêng Web DTO:** Đặt request/response DTO có Jackson/Bean Validation annotation ở `presentation.web`.
+          - **Khóa cứng bằng công cụ:** Bỏ dependency `jakarta.persistence` và `spring-web` ra khỏi `build.gradle`/`pom.xml` của module `domain` (nếu tách multi-module) hoặc dùng ArchUnit cấm import các package này.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // infrastructure.persistence (có @Entity)  <-- Mapper -->  domain.order (POJO thuần)
+          @Entity @Table(name = "orders")
+          class OrderJpaEntity { @Id String id; String status; /* mapper to/from Order */ }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off thực tế:* Nếu dự án có mô hình dữ liệu gần như 1-1 và muốn giảm mapper, một số nhóm dùng tệp cấu hình XML mapping (`orm.xml`) của JPA để ánh xạ POJO thuần mà vẫn giữ không annotation trên lớp domain; tuy nhiên cần cẩn thận yêu cầu constructor không tham số và proxy của Hibernate.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn dùng những tiêu chí nào để đánh giá annotation từ thư viện chung có làm suy giảm tính độc lập framework của domain?"
+        knowledge: "Tiêu chí đánh giá phụ thuộc: mức độ gắn kết vòng đời với runtime container/framework (DI, transaction, serialization, ORM proxy), khả năng biên dịch và chạy unit test thuần Java không cần thư viện đó, phạm vi transitive dependency và ranh giới giữa tiện ích thuần túy với framework chi phối kiến trúc."
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá dựa trên 3 tiêu chí chính: **mức độ chi phối vòng đời runtime**, **khả năng biên dịch/chạy unit test thuần không cần container**, và **phạm vi phụ thuộc bắc cầu (transitive dependencies)** mà annotation đó kéo theo.
+
+          **2. Bộ 4 tiêu chí kiểm tra thực tế**
+          - **Chi phối kiến trúc / runtime:** Annotation như `@Service`, `@Transactional`, `@Entity` đòi hỏi DI container, AOP proxy hoặc ORM session mới có hiệu lực — chúng làm Domain mất tính tự chủ.
+          - **Ổn định và tính thuần túy:** Annotation chuẩn JDK (`@Override`, `@Deprecated`) hoặc công cụ phân tích tĩnh compile-time (`@Nullable` chuẩn JSpecify, không kéo runtime nặng) hầu như không gây hại.
+          - **Ràng buộc cấu trúc thiết kế:** Thư viện ép Entity phải bỏ `final`, mở constructor `public/protected` rỗng hay bỏ bất biến là dấu hiệu xâm lấn trực tiếp.
+          - **Chi phí thay thế:** Nếu bỏ framework đang dùng (ví dụ đổi Spring sang Micronaut/Quarkus hoặc đổi Jackson sang Protobuf), Domain có phải sửa code hay không.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đánh giá: Lombok @Getter hoặc JSpecify @Nullable -> chỉ compile-time, không kéo runtime container.
+          // Ngược lại: Spring @Component hay JPA @ManyToOne -> gắn chặt vào DI/ORM runtime, loại khỏi Domain!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Ngay cả một dependency tưởng vô hại như Bean Validation (`jakarta.validation.constraints.*`) nếu dùng trực tiếp trong Domain cũng khiến Domain phụ thuộc chuẩn Jakarta và trộn lẫn quy tắc cú pháp input với bất biến nghiệp vụ; nên giữ validation định dạng ở Web/Command và validation bất biến bằng Java thuần trong Domain.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn thiết kế interface cho đồng hồ thời gian hoặc bộ sinh định danh khi domain cần những khả năng này ra sao?"
+        knowledge: "Trừu tượng hóa các yếu tố không tất định (non-deterministic dependencies) như thời gian hiện tại (Clock/TimeProvider) và sinh định danh (IdGenerator) thành interface/port ở lớp trong hoặc truyền giá trị vào như tham số từ application. Lợi ích trong việc giữ domain thuần khiết và dễ viết unit test tất định."
+        answer: |
+          **1. Trả lời trực diện**
+          Trừu tượng hóa thời gian (`Clock`/`TimeProvider`) và sinh mã (`IdGenerator`) thành **interface thuần trong Domain** (hoặc truyền giá trị `Instant now` / `OrderId` trực tiếp vào phương thức Domain từ Application Layer), không gọi trực tiếp `Instant.now()` hay `UUID.randomUUID()` rải rác trong Entity.
+
+          **2. Hai cách triển khai sạch**
+          - **Cách 1 — Truyền qua tham số (Pure Domain Function):** Phương thức `order.expireIfOverdue(Instant currentTime)` hoặc `Order.create(OrderId newId, ...)` nhận thẳng giá trị thời gian/ID từ Application Service — giúp Entity không giữ thêm phụ thuộc nào.
+          - **Cách 2 — Định nghĩa Port ở Domain/Application:** Khi Domain Service cần sinh nhiều ID hoặc kiểm tra mốc thời gian nhiều lần, tạo interface `TimeProvider` / `OrderIdGenerator` ở lớp trong và cài đặt `SystemTimeProvider` / `UuidGenerator` ở Infrastructure.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Unit test tất định 100% không phụ thuộc đồng hồ hệ thống:
+          Instant fixedNow = Instant.parse("2026-05-01T10:00:00Z");
+          boolean expired = coupon.isExpiredAt(fixedNow);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích trực tiếp:* Tránh hoàn toàn các unit test chập chờn (flaky tests) vì lệch mili-giây hoặc chuyển ngày lúc nửa đêm, đồng thời dễ dàng test các mốc biên như hết hạn hợp đồng, năm nhuận hay múi giờ.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Infrastructure Layer, Dependency Inversion và Composition Root"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng dependency inversion để thay một hệ quản trị cơ sở dữ liệu mà không chỉnh sửa quy tắc domain như thế nào?"
+        knowledge: "Cơ chế đảo ngược phụ thuộc (DIP) thông qua Repository Port ở vòng trong và Adapter ở vòng ngoài: giữ nguyên domain model và interface hợp đồng, triển khai adapter mới cho hệ quản trị CSDL mới cùng lớp ánh xạ dữ liệu tương ứng, rồi đổi cấu hình binding tại Composition Root mà không chạm vào mã nguồn domain."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhờ **Dependency Inversion**, Domain chỉ giao tiếp với `OrderRepository` interface thuần nghiệp vụ; khi đổi từ MySQL/JPA sang MongoDB hay jOOQ, ta chỉ viết một Adapter mới triển khai `OrderRepository` ở Infrastructure và đổi cấu hình lắp ráp ở Composition Root mà **không sửa bất kỳ dòng nào trong Domain**.
+
+          **2. Quy trình thay thế CSDL không chạm Domain**
+          - **Bước 1:** Giữ nguyên hoàn toàn `Order`, `OrderRepository` interface và Use Case.
+          - **Bước 2:** Tạo `MongoOrderRepositoryAdapter implements OrderRepository` kèm `MongoOrderDocument` và mapper chuyển đổi trong package `infrastructure.persistence.mongo`.
+          - **Bước 3:** Cập nhật binding tại Composition Root (hoặc profile Spring `@Profile("mongo")`) để tiêm `MongoOrderRepositoryAdapter` thay cho `JpaOrderRepositoryAdapter`.
+          - **Bước 4:** Chạy chung **Repository Contract Test** để xác minh adapter mới giữ đúng mọi hành vi nghiệp vụ như adapter cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Composition Root chuyển binding mà Domain/Application giữ nguyên 100%:
+          OrderRepository repo = useMongo ? new MongoOrderRepository(mongoTemplate) : new JpaOrderRepository(em);
+          CreateOrderUseCase useCase = new CreateOrderUseCase(repo);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Việc thay CSDL chỉ trơn tru nếu `OrderRepository` không rò rỉ khái niệm đặc thù của CSDL cũ (như `Session.flush()`, `RowId` tự tăng gắn cứng hay câu truy vấn `Specification` của JPA).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn tổ chức các implementation của repository, notification gateway và external client trong infrastructure layer ra sao?"
+        knowledge: "Cách tổ chức vòng ngoài Infrastructure theo từng năng lực kỹ thuật (persistence, messaging, notification, external client), tách biệt adapter triển khai port, lớp cấu hình framework/SDK, mô hình dữ liệu đặc thù hạ tầng và mapper chuyển đổi qua lại với domain model."
+        answer: |
+          **1. Trả lời trực diện**
+          Tổ chức tầng Infrastructure theo **từng năng lực kỹ thuật/tích hợp** (`persistence`, `messaging`, `notification`, `payment`), trong mỗi nhóm tách rạch ròi 4 thành phần: **Adapter triển khai Port**, **Mô hình dữ liệu hạ tầng**, **Mapper**, và **Cấu hình SDK/Driver**.
+
+          **2. Cấu trúc tổ chức đề xuất trong Infrastructure**
+          - `infrastructure.persistence.jpa`: Chứa `JpaOrderEntity`, `SpringDataOrderDao` (nội bộ package), `OrderPersistenceMapper` và `JpaOrderRepositoryAdapter implements OrderRepository`.
+          - `infrastructure.notification.email`: Chứa `SmtpConfig`, `EmailTemplateRenderer` và `SmtpNotificationAdapter implements NotificationGateway`.
+          - `infrastructure.external.stripe`: Chứa `StripePayloadDto`, `StripeRetryDecorator` và `StripePaymentAdapter implements PaymentGateway`.
+          - Đặt các lớp entity/DAO nội bộ ở phạm vi `package-private` để chỉ lớp Adapter công khai thực hiện Port, ngăn tầng khác dùng nhầm.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          infrastructure/
+            ├── persistence/order/  (OrderJpaEntity, OrderJpaMapper, JpaOrderRepositoryAdapter)
+            ├── notification/email/ (EmailConfig, SmtpNotificationAdapter)
+            └── payment/stripe/     (StripeClientDto, StripePaymentAdapter)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi các ứng dụng có nhiều Bounded Context, tránh để adapter của Context A chọc thẳng vào bảng DB nội bộ trong `persistence` của Context B — mỗi adapter chỉ phục vụ dữ liệu thuộc sở hữu của bối cảnh mình.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt interface đại diện cho nhu cầu của use case với interface chỉ phản chiếu toàn bộ API của thư viện hạ tầng như thế nào?"
+        knowledge: "Áp dụng Interface Segregation Principle (ISP) và thiết kế từ góc nhìn người dùng (client-owned abstraction): port chỉ khai báo các thao tác có ý nghĩa nghiệp vụ mà use case/domain thực sự cần, tránh bọc 1-1 toàn bộ phương thức CRUD kỹ thuật hay kiểu trả về của thư viện bên thứ ba."
+        answer: |
+          **1. Trả lời trực diện**
+          Interface chuẩn của Onion được thiết kế **từ nhu cầu của Use Case (client-owned, tuân thủ ISP)** chỉ gồm vài phương thức nghiệp vụ tối giản, khác hẳn với kiểu interface **bọc 1-1 (mirroring)** sao chép lại toàn bộ hàm CRUD và tham số của thư viện hạ tầng.
+
+          **2. Bảng so sánh Port theo nhu cầu vs Mirror Interface**
+
+          | Tiêu chí | Client-Owned Port (Chuẩn Onion) | Mirror Interface (Phản chiếu hạ tầng) |
+          |---|---|---|
+          | **Nguồn thiết kế** | Từ góc nhìn Use Case đang cần gì | Từ danh sách hàm của SDK/DAO (`insert`, `update`, `flush`, `findAll`) |
+          | **Số lượng phương thức** | Ít, cô đọng đúng ca sử dụng (`save`, `findPendingByCustomer`) | Hàng chục hàm dư thừa không có use case nào gọi |
+          | **Khả năng thay thế & Mock** | Rất dễ viết Fake/Test và dễ thay đổi nhà cung cấp | Đổi thư viện là vỡ interface; unit test phải mock quá nhiều hàm |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Mirror (TRÁNH): sendHtml(String from, String to, List<String> cc, Map<String, byte[]> attachments, MimeConfig cfg)
+          // Chuẩn Use Case:
+          public interface OrderConfirmationNotifier { void notifyOrderConfirmed(CustomerContact to, OrderSummary order); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu thấy một interface có tên giống hệt thư viện (`S3StoragePort` có `putObject`, `createBucket`, `setBucketPolicy`) dù Use Case chỉ cần `storeInvoicePdf(InvoiceId, byte[])`, đó là dấu hiệu mirror interface cần thu gọn lại.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn nhận diện abstraction quá rộng khiến application layer vô tình phụ thuộc vào chi tiết triển khai như thế nào?"
+        knowledge: "Dấu hiệu của leaky hoặc bloated abstraction: interface chứa tham số kiểu đặc thù công nghệ (query builder, pagination của ORM, HTTP header), nhiều phương thức dư thừa không dùng tới, hoặc buộc application layer phải biết thứ tự gọi kỹ thuật của thư viện hạ tầng (như mở session, flush, commit thủ công)."
+        answer: |
+          **1. Trả lời trực diện**
+          Abstraction bị quá rộng hoặc rò rỉ (leaky abstraction) khi **chữ ký interface chứa kiểu dữ liệu đặc thù công nghệ**, **có nhiều hàm mà Use Case không bao giờ gọi**, hoặc **ép Application phải nắm thứ tự vận hành kỹ thuật** của thư viện bên dưới.
+
+          **2. Ba dấu hiệu cảnh báo rõ nhất**
+          - **Rò rỉ kiểu công nghệ:** Interface nhận `Specification<Order>` của Spring Data, `Document` của MongoDB hoặc trả `HttpHeaders` / `ResponseEntity`.
+          - **Rò rỉ quy trình kỹ thuật:** Port bắt Application phải gọi `openSession()` -> `save()` -> `flush()` -> `closeSession()` (chi tiết vòng đời ORM).
+          - **Quá tải phương thức (Fat Interface):** Một `GenericRepository<T>` có đủ `deleteAllInBatch`, `getReferenceById`, `saveAndFlush` trong khi Domain chỉ cho phép lưu hoặc đánh dấu hủy mềm (`soft-delete`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Leaky abstraction (SAI): lộ khái niệm flush & Pageable của JPA vào Port
+          // Page<Order> search(Specification<Order> spec, Pageable pageable);
+          // Chuẩn Onion:
+          PagedResult<Order> searchOrders(OrderFilter filter, PageRequest page);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* `GenericRepository<T, ID>` dùng chung cho mọi aggregate thường là bẫy khiến các Use Case vô tình có quyền xóa cứng (`deleteById`) những aggregate mà nghiệp vụ cấm xóa. Nên khai báo Repository riêng và hẹp cho từng Aggregate Root.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết lập dependency injection ở composition root để nối các interface bên trong với implementation bên ngoài ra sao?"
+        knowledge: "Khái niệm Composition Root: điểm lắp ráp duy nhất ở vòng ngoài cùng của ứng dụng (nơi khởi động main hoặc cấu hình framework) chịu trách nhiệm khởi tạo và nối các implementation của Infrastructure vào port của Application/Domain qua constructor injection, giúp các lớp bên trong không phụ thuộc vào DI container."
+        answer: |
+          **1. Trả lời trực diện**
+          **Composition Root** là điểm lắp ráp duy nhất nằm ở vòng ngoài cùng của ứng dụng (hàm `main` hoặc lớp `@Configuration` bootstrap), nơi khởi tạo các adapter ở Infrastructure và tiêm chúng vào Use Case/Domain qua **constructor injection**.
+
+          **2. Nguyên tắc thiết lập Composition Root sạch**
+          - **Các vòng trong không biết DI container:** `Domain` và `Application` chỉ khai báo constructor thuần Java nhận interface (`OrderRepository`, `TimeProvider`), không dùng `@Autowired` lên field và lý tưởng nhất là không import annotation của DI framework.
+          - **Tập trung cấu hình nối dây tại vòng ngoài:** Mọi quyết định chọn bean nào (Prod JPA vs Dev In-Memory, Stripe vs MockPay) được cấu hình tập trung ở lớp config của Infrastructure/Bootstrap.
+          - **Dễ kiểm thử và khởi tạo thủ công:** Khi chạy unit test hay CLI mới, có thể tự `new PlaceOrderUseCase(fakeRepo, fixedClock)` mà không cần bật DI container.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trong lớp Bootstrap / @Configuration ở vòng ngoài cùng:
+          @Bean
+          PlaceOrderUseCase placeOrderUseCase(OrderRepository repo, PaymentGateway gateway, TimeProvider clock) {
+              return new PlaceOrderUseCase(repo, gateway, clock); // Use Case hoàn toàn không có @Service/@Autowired
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tránh dùng Service Locator (`ApplicationContext.getBean(...)`) bên trong Application hoặc Domain vì nó giấu phụ thuộc và kéo cả DI container vào tâm kiến trúc.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Transaction, Domain Event, Query và chống suy thoái kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn xác định lớp nào nên quản lý transaction khi một use case phải ghi dữ liệu và gửi thông báo như thế nào?"
+        knowledge: "Trách nhiệm xác định ranh giới transaction (Unit of Work / Transaction Boundary) thuộc Application Layer (nơi điều phối một use case hoàn chỉnh), trong khi cơ chế thực thi kỹ thuật nằm ở Infrastructure qua abstraction hoặc decorator/proxy; tránh đặt quản lý transaction trong domain entity hay tách rời thành nhiều giao dịch nhỏ làm mất tính nguyên tử."
+        answer: |
+          **1. Trả lời trực diện**
+          **Application Layer** chịu trách nhiệm xác định **ranh giới nghiệp vụ của transaction** (một Use Case hoàn chỉnh), còn cơ chế kỹ thuật (mở/commit/rollback) được thực thi bởi **Infrastructure** thông qua Unit of Work port hoặc Decorator/Proxy bọc quanh Use Case.
+
+          **2. Phân tách vai trò rõ ràng**
+          - **Domain Model:** Không biết tới transaction; chỉ giữ tính nhất quán nội tại của Aggregate.
+          - **Application Use Case:** Định nghĩa toàn bộ bước ghi dữ liệu phải nằm chung một ranh giới nguyên tử (không đặt transaction quá nhỏ ở từng lời gọi `repo.save()` riêng lẻ).
+          - **Infrastructure:** Cung cấp `TransactionManager` / `TransactionalUseCaseDecorator` (hoặc cấu hình ở Composition Root) để mở giao dịch trước khi Use Case chạy và chỉ phát thông báo ra ngoài sau khi commit thành công.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // TransactionDecorator ở Infrastructure bọc quanh Use Case thuần ở Application:
+          public PlaceOrderResult execute(PlaceOrderCommand cmd) {
+              return txManager.inTransaction(() -> innerUseCase.execute(cmd));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đặt `@Transactional` của Spring trực tiếp lên Application Use Case tuy tiện nhưng kéo framework vào tầng Application; dùng `TransactionTemplate` sau một port hoặc bọc Decorator ở Composition Root giúp Application giữ sạch phụ thuộc.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân tích giới hạn của một transaction cơ sở dữ liệu khi use case còn gọi dịch vụ bên ngoài ra sao?"
+        knowledge: "Giới hạn của local ACID transaction: giao dịch CSDL không thể rollback lời gọi HTTP/email/message broker đã phát ra ngoài, và việc giữ transaction mở trong lúc chờ mạng gây khóa tài nguyên, giảm thông lượng. Kiến thức về tách tác vụ ngoài khỏi transaction chính, Outbox pattern hoặc eventual consistency."
+        answer: |
+          **1. Trả lời trực diện**
+          Transaction CSDL cục bộ chỉ bảo đảm tính nguyên tử bên trong một DB: nó **không thể rollback** email hay API thanh toán đã gửi ra ngoài, và giữ transaction DB mở trong lúc chờ mạng sẽ làm cạn connection pool và khóa bản ghi.
+
+          **2. Hai rủi ro lớn và cách giải quyết**
+          - **Rủi ro 1 — Lệch dữ liệu khi rollback:** Nếu gọi email/webhook bên trong transaction rồi DB rollback, khách vẫn nhận email sai sự thật. -> *Giải pháp:* Chỉ kích hoạt tác dụng phụ sau khi commit thành công hoặc ghi vào bảng **Transactional Outbox** trong cùng transaction DB để worker nền gửi ra ngoài.
+          - **Rủi ro 2 — Giữ khóa DB qua mạng:** Gọi HTTP đối tác mất 2 giây trong lúc transaction đang mở khiến lock trên bảng kéo dài. -> *Giải pháp:* Tách bước gọi mạng ra ngoài transaction DB (hoặc dùng Saga nhiều giao dịch cục bộ có hành động bù trừ).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Chuẩn: ghi Order + OutboxEvent trong 1 transaction ngắn, không gọi SMTP/HTTP ở đây
+          tx.run(() -> { orderRepo.save(order); outboxRepo.save(OrderPlacedEvent.from(order)); });
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng cố dùng 2PC (Two-Phase Commit) giữa DB và HTTP API đối tác bên ngoài vì hầu hết dịch vụ ngoài không hỗ trợ XA và 2PC làm giảm nghiêm trọng độ sẵn sàng của hệ thống.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế cơ chế phát domain event mà không buộc entity phải biết message broker cụ thể như thế nào?"
+        knowledge: "Tách biệt giữa việc ghi nhận sự kiện nghiệp vụ bên trong Aggregate/Entity (lưu danh sách domain event thuần Java trong bộ nhớ) với việc phát hành qua DomainEventPublisher port ở Application Layer sau khi lưu thành công và adapter ở Infrastructure đẩy lên message broker."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng mô hình **Collect-and-Dispatch**: Entity chỉ ghi nhận các đối tượng sự kiện thuần Java vào một danh sách nội bộ trong bộ nhớ; sau khi lưu Aggregate thành công, Application Layer rút danh sách đó gửi qua `DomainEventPublisher` port để Infrastructure Adapter đẩy ra broker.
+
+          **2. Quy trình 3 bước tách biệt**
+          - **Trong Domain Entity:** Khi thực hiện hành vi (ví dụ `order.confirm()`), gọi `registerEvent(new OrderConfirmedEvent(...))` — hoàn toàn không tiêm `KafkaTemplate` hay `RabbitTemplate` vào Entity.
+          - **Trong Application Use Case:** Gọi `orderRepo.save(order)`, sau đó lấy `order.pullDomainEvents()` truyền cho `DomainEventPublisher` interface.
+          - **Trong Infrastructure Adapter:** Triển khai `DomainEventPublisher` để chuyển sự kiện sang bảng Outbox hoặc serialize JSON đẩy lên Kafka/RabbitMQ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trong Order (Domain thuần):
+          public void confirm() { this.status = CONFIRMED; domainEvents.add(new OrderConfirmed(this.id)); }
+          // Trong Use Case (Application):
+          orderRepo.save(order);
+          eventPublisher.publishAll(order.pullDomainEvents());
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Phương thức `pullDomainEvents()` nên vừa trả danh sách vừa xóa sạch danh sách tạm bên trong entity để tránh phát trùng lặp nếu entity tiếp tục được xử lý trong cùng phiên.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn lựa chọn đồng bộ hay bất đồng bộ cho một adapter gửi thông báo và làm rõ tác động đến hợp đồng use case ra sao?"
+        knowledge: "Đánh đổi giữa đồng bộ (use case biết kết quả gửi ngay nhưng chịu độ trễ và nguy cơ lỗi từ dịch vụ ngoài) và bất đồng bộ (use case chỉ cam kết đã xếp hàng/outbox, cô lập lỗi nhất thời nhưng trạng thái gửi mang tính eventual consistency). Tác động đến ngữ nghĩa thành công/thất bại và hợp đồng đầu ra của port."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **đồng bộ** khi người dùng bắt buộc biết kết quả gửi tức thì (như gửi mã OTP đăng nhập), và chọn **bất đồng bộ** khi thông báo không nằm trên đường găng nghiệp vụ (như email xác nhận đơn hàng) — lựa chọn này quyết định trực tiếp trạng thái trả về trong hợp đồng Use Case.
+
+          **2. Bảng đánh đổi Đồng bộ vs Bất đồng bộ**
+
+          | Tiêu chí | Adapter Đồng bộ | Adapter Bất đồng bộ (Queue / Outbox) |
+          |---|---|---|
+          | **Độ trễ & Chịu lỗi** | Use Case chịu độ trễ và lỗi trực tiếp từ SMTP/SMS ngoài | Phản hồi nhanh, cô lập sự cố tạm thời của kênh gửi |
+          | **Hợp đồng Use Case** | `execute()` trả thành công = đã gửi xong tới đối tác | `execute()` trả thành công = đã nhận lệnh / xếp hàng (`QUEUED`) |
+          | **Khi nào dùng** | OTP xác thực, bước cần kết quả tức thì | Email biên nhận, thông báo đẩy, đồng bộ thống kê |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Hợp đồng Port phải phản ánh trung thực ngữ nghĩa:
+          // Đồng bộ: DeliveryReceipt sendOtpNow(Phone phone, String code);
+          // Bất đồng bộ: void enqueueReceiptEmail(OrderId orderId);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu dùng adapter bất đồng bộ nhưng đặt tên hàm là `sendEmail(...)` và trả `boolean true` ngay khi đẩy vào queue, caller sẽ hiểu nhầm thư chắc chắn đã tới hộp thư khách hàng.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xử lý timeout hoặc mất kết nối từ infrastructure để domain không bị trộn logic retry kỹ thuật như thế nào?"
+        knowledge: "Nguyên tắc giữ Domain thuần nghiệp vụ: các chính sách phục hồi kỹ thuật như timeout, retry với backoff, circuit breaker được đặt tại Infrastructure adapter hoặc lớp decorator bọc quanh port, đồng thời chuyển lỗi hạ tầng thành ngoại lệ/kết quả rõ ràng cho Application xử lý mà không đưa logic retry vào domain."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt toàn bộ cấu hình **timeout, retry với backoff và circuit breaker** ở Infrastructure Adapter (hoặc lớp Decorator ở vòng ngoài bọc quanh Port), rồi dịch lỗi cuối cùng sang ngoại lệ/kết quả trung lập công nghệ để Domain hoàn toàn không chứa code retry kỹ thuật.
+
+          **2. Cách tổ chức sạch bằng Decorator**
+          - **Domain & Application:** Chỉ gọi `paymentGateway.charge(cmd)` một lần và xử lý kết quả thành công, từ chối nghiệp vụ hoặc lỗi tạm thời (`GatewayUnavailableException`).
+          - **Infrastructure Adapter:** Triển khai kết nối HTTP kèm timeout chặt chẽ.
+          - **Resilience Decorator (tại Infrastructure / Composition Root):** Bọc quanh adapter để thực hiện retry (chỉ khi có `idempotencyKey`) hoặc cắt mạch khi đối tác suy giảm.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Composition Root bọc RetryDecorator quanh HttpPaymentAdapter mà Application không hề hay biết:
+          PaymentGateway gateway = new RetryPaymentDecorator(new StripeHttpAdapter(timeout), maxRetries);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không được retry tự động đối với lỗi nghiệp vụ (như "Thẻ không đủ số dư") hay với thao tác tạo giao dịch không có khóa lũy đẳng (idempotency key) khi bị read timeout.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế giao diện repository để phục vụ truy vấn nghiệp vụ mà không đưa cú pháp lọc của ORM vào trong như thế nào?"
+        knowledge: "Định nghĩa các phương thức truy vấn mang tên gọi nghiệp vụ rõ ràng, hoặc dùng Specification / Query Criteria object viết bằng ngôn ngữ domain làm tham số cho Repository Port; Infrastructure Adapter chịu trách nhiệm dịch các tiêu chí đó thành câu lệnh SQL, JPQL hay ORM Criteria tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Cung cấp các **phương thức truy vấn đặt tên theo ngữ nghĩa nghiệp vụ** hoặc dùng một **Criteria/Specification object thuần Java** ở tầng Domain/Application, để Infrastructure Adapter tự dịch sang SQL, JPQL hoặc JPA Criteria bên dưới.
+
+          **2. Hai cách thiết kế phổ biến**
+          - **Tên hàm nghiệp vụ tường minh:** Phù hợp khi số lượng điều kiện tìm kiếm ít và ổn định (ví dụ `findOverdueInvoices(Instant asOfDate)`).
+          - **Domain Query Criteria / Specification:** Khi có nhiều bộ lọc kết hợp (lọc theo khoảng ngày, trạng thái, hạn mức), định nghĩa một `record OrderSearchCriteria(...)` thuần Java; Adapter kiểm tra từng trường không null và lắp `Predicate` của JPA/jOOQ bên trong Infrastructure.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Domain/Application Port dùng ngôn ngữ thuần:
+          public record InvoiceCriteria(CustomerId customerId, InvoiceStatus status, LocalDate dueBefore) {}
+          public interface InvoiceRepository { List<Invoice> findMatching(InvoiceCriteria criteria); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tránh biến `OrderSearchCriteria` thành một AST SQL thu nhỏ (nhận tên cột `"created_at"`, toán tử `"LIKE"`), vì lúc đó Domain lại biết cấu trúc bảng cơ sở dữ liệu.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn cân nhắc đặt những truy vấn báo cáo phức tạp ngoài domain khi chúng không thể hiện quy tắc nghiệp vụ ra sao?"
+        knowledge: "Phân tách mô hình ghi (Command/Domain model bảo vệ bất biến) và mô hình đọc báo cáo (Query/Read service theo tư duy CQRS nhẹ): truy vấn tổng hợp, phân trang phức tạp từ nhiều bảng không cần đi qua Aggregate/Domain Entity mà có thể dùng Read Port ở Application và triển khai truy vấn tối ưu trực tiếp tại Infrastructure."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **CQRS nhẹ (tách đường Đọc và Ghi)**: các truy vấn báo cáo, thống kê hay tìm kiếm ghép nhiều bảng không giữ bất biến nghiệp vụ nào nên bỏ qua Aggregate mà đi qua một **Query Port** ở Application, được Infrastructure cài đặt trực tiếp bằng SQL tối ưu trả về Read DTO.
+
+          **2. Lý do nên tách khỏi Domain Model**
+          - **Hiệu năng:** Nếu ép báo cáo doanh thu 10.000 đơn phải load toàn bộ 10.000 `Order` Aggregate đầy đủ cùng các `OrderLine` vào bộ nhớ để cộng tổng, hệ thống sẽ cực kỳ chậm và tốn RAM.
+          - **Độ sạch của Domain:** Aggregate sinh ra để bảo vệ bất biến khi **ghi/thay đổi trạng thái**, không phải để phục vụ mọi kiểu `JOIN` và `GROUP BY` của màn hình báo cáo.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Application Read Port:
+          public interface SalesReportQuery { List<MonthlySalesDto> summarizeByMonth(int year); }
+          // Infrastructure: dùng thẳng SELECT SUM(...) GROUP BY ... ánh xạ trực tiếp sang MonthlySalesDto.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Dù tối ưu SQL trực tiếp ở Infrastructure, phần hợp đồng `SalesReportQuery` và `MonthlySalesDto` vẫn thuộc Application để Presentation không gọi thẳng vào `JdbcTemplate` hay SQL view.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn ngăn domain model trở thành mô hình dữ liệu nghèo hành vi chỉ chứa getter và setter bằng biện pháp nào?"
+        knowledge: "Nhận diện Anemic Domain Model anti-pattern và biện pháp khắc phục: áp dụng đóng gói (giới hạn setter, dùng constructor/factory có kiểm tra hợp lệ), chuyển logic tính toán và kiểm tra bất biến từ service vào phương thức mang ngữ nghĩa nghiệp vụ trên Entity/Value Object, thiết kế model xoay quanh hành vi thay vì cấu trúc bảng."
+        answer: |
+          **1. Trả lời trực diện**
+          Chặn ngay từ gốc bằng cách **loại bỏ setter công khai**, dùng **constructor/factory kiểm tra hợp lệ**, và đưa mọi logic tính toán cùng quy tắc chuyển trạng thái thành **phương thức hành vi** ngay trên Entity và Value Object.
+
+          **2. Bốn biện pháp kỷ luật thiết kế**
+          - **Tell, Don't Ask:** Thay vì hỏi `order.getStatus()` và `order.getItems()` rồi tính ở Service, hãy bảo `order.applyDiscount(coupon)` tự xử lý.
+          - **Đóng gói bộ sưu tập:** Không trả `List` khả biến từ `order.getItems()`, chỉ cho thêm/bớt qua `order.addItem(...)` để tự động cập nhật tổng tiền.
+          - **Dùng Value Object giàu hành vi:** Tách `Money`, `DateRange`, `Quantity` thành kiểu riêng tự kiểm tra hợp lệ thay cho `BigDecimal`/`String` trần (tránh Primitive Obsession).
+          - **Thiết kế theo ca sử dụng trước, bảng DB sau:** Mô hình hóa hành vi nghiệp vụ bằng ngôn ngữ miền trước khi nghĩ tới cột cơ sở dữ liệu.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Rich Domain: không có setTotal() hay setStatus() công khai
+          public void applyCoupon(Coupon coupon, Instant now) {
+              if (!coupon.isValidAt(now)) throw new ExpiredCouponException(coupon.code());
+              this.discount = coupon.computeDiscount(this.subtotal);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi phỏng vấn, nếu người hỏi nói "Entity của chúng tôi có Lombok `@Data`", đó gần như chắc chắn là Anemic Domain Model vì `@Data` tự sinh toàn bộ setter công khai cho mọi trường.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn nhận diện application service quá lớn đang tích tụ logic domain qua những dấu hiệu gì?"
+        knowledge: "Dấu hiệu Application Service phình to và hút logic domain: chứa nhiều nhánh if/else kiểm tra điều kiện nghiệp vụ trực tiếp trên dữ liệu lấy qua getter của entity, tự tính toán công thức nghiệp vụ, tự thay đổi trạng thái entity qua setter, và khó kiểm thử nếu không mock nhiều repository."
+        answer: |
+          **1. Trả lời trực diện**
+          Application Service đang hút logic domain khi nó chứa đầy nhánh `if/else` kiểm tra trạng thái qua getter, tự tính công thức nghiệp vụ, gọi hàng loạt setter lên entity, và bạn buộc phải mock nhiều repository chỉ để test một quy tắc tính toán.
+
+          **2. Bốn dấu hiệu nhận diện cụ thể (Code Smells)**
+          - **Chuỗi getter/setter dày đặc:** Service lấy dữ liệu từ Entity ra tính toán rồi gọi `entity.setX(...)` ngược lại.
+          - **Logic rẽ nhánh nghiệp vụ lặp lại:** Cùng điều kiện kiểm tra "đơn hợp lệ để hoàn tiền" bị copy-paste ở nhiều Use Case khác nhau thay vì nằm một chỗ trên `Order`.
+          - **Method dài và ít tính tái sử dụng:** Một hàm Use Case dài hàng trăm dòng trộn lẫn tải dữ liệu, tính toán, validate bất biến và gửi sự kiện.
+          - **Test nặng nề:** Muốn kiểm tra công thức tính phạt trả chậm lại phải dựng mock cho 3–4 Port của Application Service.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dấu hiệu Application Service phình to (CẦN REFACTOR vào Domain):
+          // if (order.getStatus() == PAID && order.getItems().size() > 0 && now.isBefore(order.getCancelDeadline()))
+          // -> Chuyển thành: order.cancel(now);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Cách xử lý khi gặp:* Tách dần từng cụm điều kiện `if/else` và phép tính đang thao tác trên dữ liệu của một Entity vào chính Entity đó (Extract Method -> Move Method), giữ lại trong Application Service đúng phần tải -> gọi -> lưu.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Tổ chức package/module và kiểm soát ranh giới phụ thuộc"
+    questions:
+      - index: 0
+        question: "Bạn áp dụng quy tắc phụ thuộc hướng vào trong ở cấp package hoặc module bằng cấu trúc mã nguồn như thế nào?"
+        knowledge: "Cách tổ chức cấu trúc package/module phản ánh các vòng của Onion (phân tách domain, application, infrastructure, presentation/bootstrap) và dùng cơ chế kiểm soát khả năng truy cập của ngôn ngữ (package-private, Java Platform Module System, hoặc tách Maven/Gradle submodules với đồ thị phụ thuộc một chiều)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tổ chức mã nguồn theo các vòng `domain`, `application`, `infrastructure`, `presentation` (hoặc chia theo module build Maven/Gradle độc lập) với **đồ thị phụ thuộc một chiều ở mức trình biên dịch**, kết hợp khóa quyền truy cập nội bộ bằng `package-private` hoặc `module-info.java`.
+
+          **2. Hai cấp độ áp dụng thực tế**
+          - **Cấp single-module (nhiều package):** Dùng kết hợp package rõ ràng (`com.app.order.domain`, `.application`, `.infrastructure`, `.web`) cùng `package-private` cho các JPA entity/mapper nội bộ và ArchUnit kiểm tra quy tắc import.
+          - **Cấp multi-module (Gradle/Maven subprojects):** Tách thành `domain`, `application` (`dependsOn :domain`), `infrastructure` (`dependsOn :application, :domain`), và `bootstrap` (Composition Root) — trình biên dịch tự động báo lỗi ngay nếu `domain` cố tham chiếu ra ngoài.
+
+          **3. Ví dụ minh họa ngắn**
+          ```groovy
+          // Trong application/build.gradle: chỉ phụ thuộc domain, KHÔNG thấy infrastructure hay spring-boot-starter-data-jpa
+          dependencies {
+              implementation project(':domain')
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Tách multi-module khóa cứng kiến trúc ngay lúc biên dịch nhưng làm tăng chi phí cấu hình build ở dự án nhỏ; khi mới bắt đầu có thể dùng single-module + package-private + ArchUnit trước rồi tách Gradle module khi đội lớn lên.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế kiểm tra kiến trúc tự động để phát hiện package domain import các lớp web hoặc persistence ra sao?"
+        knowledge: "Nguyên lý Architectural Fitness Functions: sử dụng các công cụ kiểm tra tĩnh hoặc kiểm thử kiến trúc tự động (như ArchUnit trong Java, cấu hình dependency rules của build tool/linter) trong pipeline CI để khẳng định package domain không được phép tham chiếu đến application, infrastructure, web hay ORM."
+        answer: |
+          **1. Trả lời trực diện**
+          Viết **Architectural Fitness Function** bằng **ArchUnit** (hoặc JQAssistant / Spring Modulith) chạy như một JUnit test ngay trong pipeline CI để chặn tự động mọi lượt build nếu package `..domain..` có bất kỳ tham chiếu nào tới `..application..`, `..infrastructure..`, `jakarta.persistence..` hay `org.springframework..`.
+
+          **2. Bộ quy tắc ArchUnit cốt lõi cần có**
+          - **Cấm phụ thuộc ra vòng ngoài:** `noClasses().that().resideInAPackage("..domain..")` không được truy cập `..application..`, `..infrastructure..`, `..presentation..`.
+          - **Cấm phụ thuộc framework trong Domain:** `noClasses().that().resideInAPackage("..domain..")` không được tham chiếu `jakarta.persistence..`, `org.springframework..`, `com.fasterxml.jackson..`.
+          - **Kiểm tra cấu trúc Onion tổng thể:** Dùng sẵn DSL `onionArchitecture()` của ArchUnit khai báo rõ từng vòng và chạy bắt buộc trên mọi Pull Request.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @ArchTest
+          static final ArchRule domain_must_be_framework_free = noClasses()
+              .that().resideInAPackage("..domain..")
+              .should().dependOnClassesThat().resideInAnyPackage(
+                  "..application..", "..infrastructure..", "jakarta.persistence..", "org.springframework..");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Chỉ nhắc nhau trong code review sẽ nhanh chóng bị xói mòn dưới áp lực deadline; biến quy tắc kiến trúc thành bài test CI fail tự động mới giữ được Onion Architecture bền vững lâu dài.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn đặt các interface ở những module nào để tránh vòng phụ thuộc khi chia application thành nhiều project xây dựng độc lập?"
+        knowledge: "Quy tắc vị trí đặt port trong kiến trúc đa module (multi-module Maven/Gradle): module domain chứa domain model và repository/domain service interface; module application phụ thuộc domain và chứa use case cùng outbound port của use case; module infrastructure phụ thuộc application và domain để triển khai port mà không tạo vòng lặp build."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt mỗi interface tại **đúng module tiêu thụ nó (Separated Interface Pattern)**: Repository/Domain Port nằm ở module `domain`, còn Use Case (Input Port) và các Outbound Port phục vụ riêng điều phối (như `NotificationGateway`, `PdfExporter`) nằm ở module `application`.
+
+          **2. Đồ thị phụ thuộc đa module không chu trình (DAG)**
+          - `domain` **(0 phụ thuộc):** Chứa Entities, Value Objects, Domain Services, `OrderRepository` interface, `TimeProvider`.
+          - `application` **(chỉ phụ thuộc `domain`):** Chứa Input Port (`PlaceOrderUseCase`), Command/Response DTO và các Outbound Port cấp ứng dụng (`PaymentGateway`, `EmailNotifier`).
+          - `infrastructure` **(phụ thuộc `application` và `domain`):** Triển khai toàn bộ Repository của `domain` và Gateway của `application`.
+          - `web` / `bootstrap` **(phụ thuộc `application` và `infrastructure`):** Chứa Controller gọi Input Port của `application` và Composition Root lắp ráp toàn bộ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          web ──► application ──► domain
+           ▲           ▲            ▲
+           └── bootstrap ──► infrastructure
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Vòng phụ thuộc build (`application` <-> `infrastructure`) xảy ra ngay lập tức nếu bạn đặt `OrderRepository` ở `domain` nhưng lại đặt `PaymentGateway` ở `infrastructure` rồi bắt `application` tham chiếu `infrastructure` để dùng `PaymentGateway`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn so sánh mức độ linh hoạt khi thay UI web bằng CLI trong kiến trúc Onion với kiến trúc gắn logic vào controller như thế nào?"
+        knowledge: "So sánh khả năng tái sử dụng lõi ứng dụng (Application Use Cases và Domain) độc lập với delivery mechanism: trong Onion Architecture, UI chỉ là một driving adapter gọi cùng Input Port nên thay Web bằng CLI chỉ cần thêm adapter mới; ngược lại, logic dính vào Controller buộc phải sao chép hoặc tách rời nghiệp vụ khỏi HTTP framework."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Onion Architecture, Web UI hay CLI đều chỉ là **Driving Adapter** ở vòng ngoài gọi chung một **Input Port** của Application, nên thay Web bằng CLI chỉ cần viết thêm bộ chuyển đổi đối số dòng lệnh mà **không sửa dòng logic nghiệp vụ nào**; ngược lại khi logic nằm trong Controller, bạn buộc phải sao chép code hoặc phẫu thuật tách code khỏi HTTP.
+
+          **2. Bảng so sánh khi chuyển đổi kênh giao tiếp (Web -> CLI)**
+
+          | Tiêu chí | Onion Architecture | Logic gắn trong Controller |
+          |---|---|---|
+          | **Khả năng tái sử dụng** | CLI và Web gọi chung 1 Use Case (`execute(command)`) | Phải tách hoặc copy-paste toàn bộ luồng từ `OrderController` |
+          | **Xử lý đầu vào / lỗi** | Controller dịch HTTP/JSON; CLI dịch `args[]`/exit code từ cùng Command & DomainException | Logic đọc `HttpServletRequest` và trả `ResponseEntity` trộn lẫn vào nghiệp vụ |
+          | **Phạm vi kiểm thử** | Test nghiệp vụ giữ nguyên 100%, chỉ test thêm CLI parser | Dễ làm gãy nghiệp vụ cũ khi trích xuất ra khỏi Controller |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Web Adapter và CLI Adapter gọi cùng 1 Use Case:
+          // Web:  useCase.execute(new PlaceOrderCommand(req.sku(), req.qty()));
+          // CLI:  useCase.execute(new PlaceOrderCommand(args[0], Integer.parseInt(args[1])));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nguyên tắc tương tự áp dụng khi hệ thống cần bổ sung thêm kênh tiêu thụ mới như **Kafka Consumer** hay **Scheduled Batch Job** chạy lại cùng quy trình nghiệp vụ mà giao diện Web đang phục vụ.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Tổ chức kiểm thử qua các vòng Domain, Application và Infrastructure"
+    questions:
+      - index: 0
+        question: "Bạn kiểm thử một entity và các bất biến bằng unit test thuần Java mà không khởi động framework ra sao?"
+        knowledge: "Lợi thế kiểm thử của Domain thuần POJO: khởi tạo trực tiếp Entity/Value Object với dữ liệu đầu vào trong bộ nhớ (in-memory), kiểm chứng các chuyển đổi trạng thái hợp lệ và ngoại lệ khi vi phạm bất biến bằng JUnit thuần túy với tốc độ thực thi nhanh, không cần DI container, mock framework hay cơ sở dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Domain là POJO thuần Java không gắn annotation hay DI container, bạn chỉ cần khởi tạo trực tiếp Entity/Value Object bằng `new` hoặc factory method trong JUnit 5 và khẳng định kết quả chuyển trạng thái hoặc ngoại lệ bất biến trong vài mili-giây mà **không cần Spring context hay database**.
+
+          **2. Cấu trúc unit test Domain chuẩn**
+          - **Arrange:** Dựng Value Object/Entity bằng dữ liệu bộ nhớ và truyền thời gian giả lập cố định (`Instant.parse(...)`) nếu có logic thời gian.
+          - **Act:** Gọi phương thức hành vi nghiệp vụ (`order.cancel(now)`, `account.withdraw(amount)`).
+          - **Assert:** Kiểm tra trạng thái mới, Domain Event phát sinh trong `pullDomainEvents()` hoặc dùng `assertThrows(DomainException.class, ...)` cho các trường hợp biên vi phạm bất biến.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Test
+          void cannotCancelShippedOrder() {
+              Order order = Order.rehydrate(OrderId.of("O1"), OrderStatus.SHIPPED);
+              assertThrows(OrderStateViolationException.class, () -> order.cancel());
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích thực tế:* Hàng trăm unit test domain chạy xong trong chưa tới 1 giây, phản hồi tức thì cho lập trình viên và không bao giờ cần dùng Mockito nếu entity không phụ thuộc vào I/O.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sử dụng fake repository khi kiểm thử một application use case và xác định giới hạn của fake như thế nào?"
+        knowledge: "Vai trò của In-memory Fake Repository (triển khai thật interface với hành vi lưu trữ đơn giản trong bộ nhớ) giúp test Use Case nhanh và tập trung vào luồng điều phối/trạng thái thay vì chi tiết mock. Giới hạn của fake: không mô phỏng được truy vấn SQL phức tạp, ràng buộc duy nhất/khóa ngoại của DB, cơ chế locking đồng thời hay lỗi kết nối thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          **In-memory Fake Repository** triển khai thật interface `OrderRepository` bằng `HashMap`/`ConcurrentHashMap` để test Use Case kiểm chứng được trạng thái lưu-đọc thực sự mà không bị gắn chặt vào lệnh mock; tuy nhiên Fake **không thể thay thế hoàn toàn DB thật** ở mảng ràng buộc SQL, khóa đồng thời và truy vấn phức tạp.
+
+          **2. Lợi ích vs Giới hạn của In-memory Fake**
+          - **Khi dùng Fake:** Kiểm thử luồng Use Case hoàn chỉnh (tạo đơn -> lưu vào Fake -> Use Case thứ hai đọc lại từ chính Fake đó để xác nhận) giúp test ít gãy hơn dùng `Mockito.verify` vào từng lời gọi nội bộ.
+          - **Giới hạn bắt buộc phải nhớ:**
+            - `HashMap` không kiểm tra được ràng buộc `UNIQUE`, `FOREIGN KEY`, hay chiều dài cột `VARCHAR(50)`.
+            - Không mô phỏng được `OptimisticLockException`, isolation level (`READ COMMITTED` vs `SERIALIZABLE`), deadlock hay lỗi mapping ORM/SQL.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          class InMemoryOrderRepository implements OrderRepository {
+              private final Map<OrderId, Order> store = new HashMap<>();
+              public void save(Order o) { store.put(o.id(), o); }
+              public Optional<Order> findById(OrderId id) { return Optional.ofNullable(store.get(id)); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để đảm bảo `InMemoryOrderRepository` không hành xử lệch với `JpaOrderRepository` thật, hãy chạy **Contract Test** chung cho cả hai implementation.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn kiểm thử integration nào để xác nhận adapter persistence thực hiện đúng hợp đồng interface ra sao?"
+        knowledge: "Mục tiêu của Persistence Adapter Integration Test: chạy adapter thực tế kết nối tới cơ sở dữ liệu thật (qua Testcontainers hoặc DB kiểm thử tương đương sản phẩm) để xác nhận ánh xạ ORM/SQL, xử lý ràng buộc toàn vẹn, hành vi transaction và dữ liệu lưu-đọc khôi phục đúng trạng thái Domain Model."
+        answer: |
+          **1. Trả lời trực diện**
+          Viết **Persistence Adapter Integration Test** chạy adapter thật (`JpaOrderRepositoryAdapter`) kết nối với **Testcontainers** dùng đúng engine DB của production (như PostgreSQL) để xác minh mapping ORM/SQL, truy vấn lọc, ràng buộc duy nhất và rollback transaction.
+
+          **2. Những kịch bản bắt buộc phải kiểm chứng ở Persistence Integration Test**
+          - **Round-trip Mapping:** Lưu một `Order` đầy đủ Value Object và `OrderLine` con xuống DB, xóa cache session (`flush()` + `clear()`), đọc lại và kiểm tra từng trường Domain khớp 100%.
+          - **Ràng buộc & Đồng thời:** Kiểm tra lỗi `UNIQUE` (trùng mã đơn/email), cập nhật đồng thời (`@Version` optimistic locking) và rollback khi ném lỗi giữa transaction.
+          - **Truy vấn thực tế:** Kiểm tra các hàm lọc ngày tháng, sắp xếp, phân trang chạy đúng cú pháp SQL của engine đích (H2 in-memory thường khác PostgreSQL/MySQL ở các điểm này).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sau khi save(order) và entityManager.clear(), tải lại từ DB thật để chống cache ảo cấp 1:
+          orderRepoAdapter.save(order);
+          em.flush(); em.clear();
+          Order reloaded = orderRepoAdapter.findById(order.id()).orElseThrow();
+          assertEquals(order.total(), reloaded.total());
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Rất nhiều test JPA pass vì chỉ đọc lại đối tượng từ Hibernate First-Level Cache trong cùng transaction mà chưa `flush()`/`clear()` — khi lên production mới phát hiện sai mapping cột hoặc thiếu `cascade`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xây dựng contract test cho hai implementation khác nhau của cùng gateway để bảo đảm cùng ý nghĩa nghiệp vụ như thế nào?"
+        knowledge: "Khái niệm Contract Test (Abstract/Shared Test Suite): định nghĩa tập kịch bản kiểm thử chung cho một Port/Gateway (áp dụng cho cả In-memory Fake và Adapter thật) nhằm xác minh đầu vào, đầu ra, điều kiện biên và ngoại lệ nghiệp vụ nhất quán, tránh tình trạng fake hoạt động khác với implementation thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Tạo một **Abstract Contract Test Suite** (lớp test trừu tượng trong JUnit 5) chỉ tương tác qua Port interface, sau đó cho hai lớp con cung cấp implementation thật (`JpaOrderRepo` / `StripeGateway`) và implementation giả lập (`InMemoryOrderRepo` / `FakeGateway`) cùng chạy chung bộ test đó.
+
+          **2. Cách Contract Test đồng bộ hóa Fake và Adapter thật**
+          - **Hợp đồng hành vi chuẩn:** Lớp cha trừu tượng kiểm tra các ca: lưu đè cùng ID (upsert vs lỗi trùng), tìm ID không tồn tại trả `Optional.empty()`, thứ tự sắp xếp, ngoại lệ nghiệp vụ khi vi phạm ràng buộc.
+          - **Hai lớp con kế thừa:**
+            - `InMemoryOrderRepoContractTest` chạy cực nhanh ở tầng Unit/Component.
+            - `PostgresOrderRepoContractTest` (gắn Testcontainers) chạy ở tầng Integration.
+          - Nhờ vậy nếu Adapter thật đổi ngữ nghĩa (ví dụ ném lỗi thay vì trả `Optional.empty()`), Contract Test phát hiện độ vênh với Fake ngay lập tức.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          abstract class OrderRepositoryContractTest {
+              protected abstract OrderRepository repository();
+              @Test void findByMissingIdReturnsEmpty() {
+                  assertTrue(repository().findById(OrderId.of("MISSING")).isEmpty());
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Kết hợp Contract Test giúp bạn hoàn toàn tự tin dùng In-memory Fake nhanh trong hàng trăm bài test Use Case vì hợp đồng hành vi của Fake đã được chứng minh khớp với Adapter thật.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn quyết định thành phần nào được mock và thành phần nào phải chạy thật khi kiểm thử xuyên qua domain, application và infrastructure ra sao?"
+        knowledge: "Chiến lược Test Pyramid và xác định ranh giới test double trong Onion Architecture: luôn chạy thật Domain Model và logic nghiệp vụ; dùng Fake/Stub/Mock tại ranh giới outbound port khi kiểm thử đơn vị Application Use Case; dùng tài nguyên thật hoặc container ở Integration Test cho Adapter và End-to-End Test giới hạn cho luồng trọng yếu xuyên qua Composition Root."
+        answer: |
+          **1. Trả lời trực diện**
+          Nguyên tắc vàng là **luôn chạy thật Domain Model và Application logic**; chỉ dùng Fake/Mock tại **ranh giới Outbound Port** khi unit-test Use Case, còn khi test Infrastructure Adapter và E2E thì kết nối DB/container thật và chỉ stub dịch vụ đối tác bên ngoài tổ chức.
+
+          **2. Bảng chiến lược Test Double qua từng vòng Onion**
+
+          | Tầng kiểm thử | Chạy thật | Dùng Test Double (Fake / Stub / Mock) |
+          |---|---|---|
+          | **Domain Unit Test** | Entity, Value Object, Domain Service | Hầu như không cần (cùng lắm truyền `Clock` cố định) |
+          | **Application Use Case Test** | Use Case + Domain Model thật | Fake/Stub tại Outbound Port (`OrderRepo`, `PaymentGateway`) |
+          | **Infrastructure Integration Test** | Persistence/Messaging Adapter thật | DB/Broker thật (Testcontainers); WireMock cho API đối tác ngoài |
+          | **E2E Smoke Test** | Toàn bộ qua Composition Root (Web -> DB) | Chỉ giả lập cổng thanh toán/SMS của bên thứ ba |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khi test PlaceOrderUseCase: KHÔNG mock Order hay PricingPolicy (chạy thật Domain!),
+          // chỉ thay OrderRepository bằng InMemoryFake và PaymentGateway bằng Stub.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Mock luôn cả Domain Entity hay Value Object trong Use Case test làm mất toàn bộ ý nghĩa kiểm thử bất biến nghiệp vụ và khiến test phụ thuộc chặt vào cấu trúc gọi hàm nội bộ.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế một use case để dễ kiểm tra nhánh thành công, vi phạm quy tắc và lỗi hạ tầng riêng biệt như thế nào?"
+        knowledge: "Thiết kế Use Case có khả năng kiểm thử cao (testability): tiêm mọi phụ thuộc ngoài qua interface (constructor injection), tách bạch kết quả/ngoại lệ nghiệp vụ từ Domain với lỗi kỹ thuật từ Port, và giữ mỗi Use Case có trách nhiệm đơn lẻ với đầu vào/đầu ra tường minh để kiểm tra từng nhánh kịch bản độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Tiêm toàn bộ phụ thuộc qua **constructor injection dưới dạng interface**, giữ mỗi Use Case một trách nhiệm đơn lẻ, và tách bạch rõ ràng đầu ra thành công, ngoại lệ/kết quả vi phạm quy tắc Domain, và ngoại lệ hạ tầng từ Port để test độc lập từng nhánh.
+
+          **2. Ba nguyên tắc giúp Use Case cực kỳ dễ test**
+          - **Không tạo mới phụ thuộc hoặc gọi static (`Instant.now()`):** Mọi nguồn I/O, thời gian, sinh ID đều đi qua interface tiêm vào constructor.
+          - **Tách lỗi nghiệp vụ vs lỗi kỹ thuật:** Khi `OrderRepository` giả lập ném `PersistenceUnavailableException`, Use Case không được nuốt lỗi hay đổi nhầm thành lỗi nghiệp vụ, và bước gửi thông báo phía sau không được gọi.
+          - **Một Use Case — Một kịch bản:** Tách `CreateOrderUseCase` và `CancelOrderUseCase` thay vì gom 10 hàm vào một `OrderService` khổng lồ phải dựng hàng loạt mock không liên quan cho mỗi test.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // 3 test độc lập cho 1 Use Case:
+          // (1) Happy path -> repo lưu thành công, trả OrderResult
+          // (2) Rule violation -> Domain ném InsufficientStockException, repo không save()
+          // (3) Infra failure -> PaymentGateway ném GatewayTimeoutException, rollback/không gửi email
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu một Use Case cần hơn 4–5 port tiêm vào constructor, hãy kiểm tra xem Use Case đó có đang ôm nhiều kịch bản cần tách nhỏ hoặc cần gộp bước gửi sự kiện thành một `DomainEventPublisher` port duy nhất hay không.
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Đánh đổi thiết kế, chuyển đổi hệ thống và đo lường hiệu quả"
+    questions:
+      - index: 0
+        question: "Bạn phân tích chi phí thêm interface và lớp adapter đối với một ứng dụng nhỏ có yêu cầu ít thay đổi ra sao?"
+        knowledge: "Đánh giá trade-off kiến trúc: chi phí của Onion Architecture gồm số lượng file/interface tăng, chi phí mapping qua lại giữa các lớp mô hình và độ dốc học tập ban đầu. Với hệ thống CRUD đơn giản, ít logic nghiệp vụ phức tạp hoặc vòng đời ngắn, chi phí trừu tượng hóa có thể lớn hơn lợi ích tách phụ thuộc dài hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Với ứng dụng nhỏ, thiên về CRUD đơn giản và vòng đời ngắn, chi phí của Onion Architecture (tăng số lượng interface, DTO, mapper và độ phức tạp điều hướng code) có thể **lớn hơn giá trị tách phụ thuộc** mà nó mang lại.
+
+          **2. Phân tích chi phí vs lợi ích**
+          - **Chi phí phải trả:** Nhân bản cấu trúc model (`WebRequest` -> `Command` -> `DomainEntity` -> `JpaEntity`), bảo trì các lớp mapper hai chiều và thời gian làm quen cho thành viên mới.
+          - **Khi nào chi phí này xứng đáng:** Hệ thống có nhiều quy tắc nghiệp vụ phức tạp dễ thay đổi, nhiều kênh đầu vào (Web, CLI, Message Queue), nhiều đối tác tích hợp ngoài cần thay thế/mock, hoặc sống lâu dài nhiều năm.
+          - **Khi nào nên đơn giản hóa:** Microservice nhỏ chủ yếu đọc/ghi bảng thẳng (Transaction Script / Simple Layered) hoàn toàn có thể bỏ bớt lớp trung gian thừa.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          CRUD 1 bảng danh mục tĩnh:  Controller -> Service -> Repository (3 lớp gọn nhẹ)
+          Core Billing / Order engine: Web -> UseCase -> Domain Aggregate <- JpaAdapter (Onion phát huy tối đa)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Câu trả lời trưởng thành nhất trong phỏng vấn kiến trúc luôn nhấn mạnh **tính phù hợp theo bối cảnh (context-driven)**, không áp dụng Onion giáo điều cho mọi service lớn nhỏ như nhau.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn mức độ tách lớp hợp lý để không biến Onion Architecture thành nhiều wrapper chỉ truyền tham số như thế nào?"
+        knowledge: "Nhận diện over-engineering (pass-through layers): cân nhắc chỉ tạo interface và mô hình tách biệt tại những ranh giới thực sự có giá trị bảo vệ nghiệp vụ hoặc có khả năng thay đổi hạ tầng, tránh tạo thêm lớp service/port trung gian chỉ chuyển tiếp lời gọi 1-1 mà không có điều phối hay chuyển đổi ngữ nghĩa."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ tạo lớp trừu tượng và mapping tại những ranh giới thực sự có **chuyển đổi ngữ nghĩa, bảo vệ bất biến hoặc nhu cầu đảo ngược phụ thuộc**, tránh tạo các lớp wrapper "chỉ nhận tham số rồi gọi y hệt xuống lớp dưới" (pass-through layers).
+
+          **2. Quy tắc giữ kiến trúc tinh gọn (Pragmatic Onion)**
+          - **Hợp nhất Input Port nếu không cần đa hình:** Nếu một `PlaceOrderUseCase` chỉ có duy nhất một cài đặt, không nhất thiết phải đẻ thêm interface `IPlaceOrderUseCase` rồi `PlaceOrderUseCaseImpl` vô ích (trừ khi tách module build hoàn toàn).
+          - **Bỏ qua lớp trung gian cho luồng đọc thuần (CQRS nhẹ):** Controller/Query handler có thể gọi thẳng `ReadQueryPort` thay vì đi vòng qua Domain Entity không có hành vi nào.
+          - **Kiểm tra giá trị của từng lớp:** Hỏi nhanh *"Nếu gộp hai lớp này lại thì có rò rỉ framework hoặc mất khả năng test không?"* — nếu **không**, hãy bỏ lớp trung gian thừa.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tránh: Controller -> OrderFacade -> OrderAppService -> OrderDomainService -> OrderRepo (chỉ truyền 1-1)
+          // Chuẩn gọn: Controller -> PlaceOrderUseCase -> Order (Aggregate) + OrderRepository
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Việc tạo `FooService` + `FooServiceImpl` theo thói quen cũ cho mọi class không phải là Dependency Inversion; DIP chỉ có ý nghĩa khi có **nhiều cài đặt** hoặc khi **lớp bên trong sở hữu interface để cắt phụ thuộc ra lớp ngoài**.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn chuyển một ứng dụng Java đang để SQL trong service sang cấu trúc Onion theo các bước ít rủi ro như thế nào?"
+        knowledge: "Chiến lược tái cấu trúc tăng dần (incremental refactoring theo từng lát cắt tính năng): xác định ranh giới use case, trích xuất truy vấn SQL ra ngoài thành adapter sau một repository port, chuyển dần logic kiểm tra/tính toán từ service vào domain entity và áp dụng kiểm soát chiều phụ thuộc theo từng module."
+        answer: |
+          **1. Trả lời trực diện**
+          Thực hiện **tái cấu trúc tăng dần theo từng lát cắt tính năng (vertical slice)** kết hợp kiểm thử bao bọc, đi từ tách SQL ra sau Repository Port -> gom logic nghiệp vụ vào Domain Entity -> siết dần ranh giới import bằng ArchUnit, tuyệt đối tránh viết lại toàn bộ từ đầu.
+
+          **2. Lộ trình 4 bước an toàn (Strangler / Incremental Refactoring)**
+          - **Bước 1 — Khóa hành vi hiện tại:** Viết Integration/Characterization test ở ranh giới API/Service cho luồng đang chạy.
+          - **Bước 2 — Đảo phụ thuộc I/O (Extract Repository Port):** Tách câu SQL/JDBC ra khỏi Service thành `JdbcOrderAdapter` cài đặt `OrderRepository` interface thuần.
+          - **Bước 3 — Làm giàu Domain (Extract Domain Logic):** Đưa dần các khối `if/else` kiểm tra trạng thái, tính tiền từ Service vào các phương thức của `Order` Entity/Value Object thuần Java và viết unit test nhanh cho chúng.
+          - **Bước 4 — Khóa ranh giới:** Áp dụng quy tắc ArchUnit cho từng tính năng đã hoàn tất chuyển đổi để ngăn code mới chọc ngược SQL vào Domain.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Hiện trạng:  OrderService (HTTP + Validation + Business Rule + JDBC SQL)
+          Bước 2:      OrderService (Business Rule) ──► OrderRepository ◄── JdbcOrderAdapter (SQL)
+          Bước 3:      OrderUseCase ──► Order (Business Rule) + OrderRepository ◄── JdbcOrderAdapter
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Luôn chuyển từng tính năng quan trọng có tần suất thay đổi cao trước; các màn hình ít đổi có thể giữ nguyên cho tới khi cần đụng tới mới refactor.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn bảo vệ hành vi hiện có bằng kiểm thử ra sao khi di chuyển quy tắc nghiệp vụ ra khỏi controller hoặc repository?"
+        knowledge: "Kỹ thuật Characterization Testing (kiểm thử đặc tả hành vi hiện trạng): viết kiểm thử bao bọc ở ranh giới ngoài (API hoặc Service integration test) để khóa hành vi đang chạy trước khi tái cấu trúc, rồi di chuyển dần logic vào Domain và bổ sung unit test thuần cho domain mà không làm đổi hợp đồng đầu ra."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Characterization Testing**: viết bộ test bao bọc ở ranh giới ngoài (Controller/API + DB test thật) để khóa cứng mọi đầu vào, đầu ra và tác dụng phụ hiện tại **trước khi sửa code**, rồi mới di chuyển dần logic vào Domain và bổ sung unit test thuần cho Domain.
+
+          **2. Quy trình bảo vệ an toàn khi refactor**
+          - **Trước khi di chuyển code:** Chụp lại hành vi hiện trạng (kể cả các trường hợp biên, mã lỗi HTTP, bản ghi DB sau khi chạy) bằng test cấp API/Use Case ở vòng ngoài.
+          - **Trong khi di chuyển:** Mỗi bước tách một quy tắc từ Controller/Repository vào Entity đều chạy lại bộ Characterization Test để bảo đảm hợp đồng bên ngoài không đổi 1%.
+          - **Sau khi tách xong:** Viết thêm unit test thuần Java tốc độ cao ngay trên Entity mới tách, rồi giữ lại một phần Integration Test mỏng ở ranh giới Adapter.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Characterization test ở mức HTTP giữ nguyên qua suốt quá trình dời logic từ Controller -> Domain:
+          // mockMvc.perform(post("/orders").content(...)).andExpect(status().isConflict());
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu vừa tách code sang Domain vừa tiện tay "sửa luôn bug nghiệp vụ cũ" mà không tách riêng hai commit/bước, bạn sẽ không biết lỗi test do refactor sai hay do đổi nghiệp vụ chủ đích.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xử lý việc domain và persistence có cách biểu diễn quan hệ khác nhau mà không làm rò rỉ mô hình ORM ra sao?"
+        knowledge: "Xử lý Object-Relational Impedance Mismatch bằng tách biệt mô hình: Domain Model biểu diễn quan hệ theo ranh giới Aggregate và tham chiếu ID giữa các aggregate khác nhau; Persistence Entity trong Infrastructure ánh xạ theo khóa ngoại, bảng nối và chiến lược fetch của ORM thông qua lớp Mapper hai chiều."
+        answer: |
+          **1. Trả lời trực diện**
+          Giải quyết **Object-Relational Impedance Mismatch** bằng cách tách riêng mô hình: Domain chỉ giữ đồ thị đối tượng **trong cùng Aggregate** và dùng **ID reference** giữa các Aggregate khác nhau, còn Persistence Entity ở Infrastructure tự do dùng khóa ngoại, bảng nối và chiến lược `@OneToMany`/`LAZY` qua Mapper hai chiều.
+
+          **2. Cách xử lý các khác biệt quan hệ phổ biến**
+          - **Quan hệ liên Aggregate:** Trong `Order` (Domain) chỉ lưu `CustomerId customerId` (Value Object), không giữ nguyên object `Customer` để tránh kéo toàn bộ cây quan hệ qua ORM; trong `OrderJpaEntity` (Infrastructure) vẫn có thể ánh xạ cột `customer_id` hoặc khóa ngoại `@ManyToOne` tùy nhu cầu DB.
+          - **Kế thừa / Value Object nhúng:** Bảng DB phẳng có thể ghép 5 cột tiền/địa chỉ thành `Money`/`Address` Value Object sạch sẽ ở Domain thông qua Mapper.
+          - **Bộ sưu tập nội bộ:** `Order` giữ `List<OrderLine>` bất biến; `OrderPersistenceMapper` tự xử lý đồng bộ tập con và orphan removal trên JPA Entity.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Domain: tham chiếu Aggregate khác bằng ID -> không dính LazyInitializationException!
+          public class Order { private final OrderId id; private final CustomerId customerId; ... }
+          // Persistence: @Column(name = "customer_id") private String customerId;
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Rò rỉ mô hình ORM xảy ra mạnh nhất khi giữ quan hệ hai chiều (`Order <-> Customer <-> Orders`) trong Domain chỉ để chiều lòng `@OneToMany(mappedBy = ...)` của Hibernate.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định thời điểm dùng domain model riêng với persistence model thay vì ánh xạ chung một lớp theo tiêu chí nào?"
+        knowledge: "Tiêu chí đánh đổi giữa tách riêng hai mô hình và dùng chung có kiểm soát: mức độ khác biệt giữa cấu trúc hướng đối tượng và lược đồ bảng (nhiều-nhiều, lịch sử, đa hình), sự hiện diện của annotation/proxy ORM làm cản trở tính bất biến khi khởi tạo, và chi phí bảo trì mapper so với rủi ro rò rỉ chi tiết persistence."
+        answer: |
+          **1. Trả lời trực diện**
+          **Nên tách riêng Domain Model và Persistence Model** khi cấu trúc nghiệp vụ khác xa cấu trúc bảng DB hoặc ORM ép phá vỡ tính đóng gói/bất biến; chỉ **dùng chung có kiểm soát** (qua file XML mapping ngoài) khi lược đồ đơn giản 1-1 và không gắn annotation lên Domain.
+
+          **2. Bảng tiêu chí quyết định**
+
+          | Tiêu chí | Tách riêng Domain & Persistence Model | Dùng chung 1 lớp (kèm mapping ngoài `orm.xml`) |
+          |---|---|---|
+          | **Độ lệch cấu trúc (Impedance Mismatch)** | Lớn: Value Object phức hợp, tách/gộp bảng, đa hình | Nhỏ: 1 class khớp gần như 1-1 với 1 bảng |
+          | **Tính bất biến & Đóng gói** | Tuyệt đối: `final` fields, constructor kiểm tra chặt chẽ | Bị hạn chế nếu ORM đòi constructor rỗng, field non-final |
+          | **Chi phí bảo trì** | Cần viết và cập nhật Mapper hai chiều | Ít code boilerplate hơn |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khi DB lưu 4 cột (street, city, zip, country) và JSON audit history,
+          // tách riêng JpaEntity + Mapper giúp Domain giữ gọn Value Object Address(street, city, zip, country).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu hệ thống dùng JDBC thuần / jOOQ / MyBatis thay cho Hibernate, viết Mapper ánh xạ thẳng từ `ResultSet`/Record sang Domain Model rất nhẹ nhàng và giúp tách hai mô hình với chi phí cực thấp.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn thiết kế quy ước đặt tên package và interface để người mới nhìn vào có thể nhận ra hướng phụ thuộc như thế nào?"
+        knowledge: "Thiết kế cấu trúc mã nguồn mang tính tự giải thích (Screaming Architecture và quy ước đặt tên theo vai trò vòng Onion): nhóm package theo lớp hoặc tính năng (domain, application, infrastructure) và đặt tên port theo ngữ nghĩa nghiệp vụ (OrderRepository, PaymentGateway) đối lập với tên adapter mang tên công nghệ (JpaOrderRepository, StripePaymentGateway)."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt tên package phản ánh rõ **vòng Onion hoặc tính năng nghiệp vụ** (`domain`, `application`, `infrastructure`, `web`), đồng thời đặt tên Port hoàn toàn bằng **ngôn ngữ nghiệp vụ** còn Adapter mang **tiền tố công nghệ** để nhìn tên là biết ngay vị trí và hướng phụ thuộc.
+
+          **2. Quy ước đặt tên tự giải thích**
+          - **Cấu trúc package theo tính năng + vòng (Package-by-Feature + Onion rings):** `com.shop.order.domain`, `com.shop.order.application`, `com.shop.order.infrastructure`, `com.shop.order.web`.
+          - **Port (ở vòng trong):** Không dùng tiền tố `I` (`IOrderRepo`) hay tên công nghệ; đặt theo vai trò nghiệp vụ: `OrderRepository`, `PaymentGateway`, `OrderConfirmationNotifier`.
+          - **Adapter (ở vòng ngoài):** Ghép tên công nghệ cụ thể vào trước tên Port: `JpaOrderRepository`, `StripePaymentGateway`, `SmtpOrderConfirmationNotifier`.
+          - **Use Case:** Đặt tên theo động từ ca sử dụng: `PlaceOrderUseCase`, `CancelOrderUseCase`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          com.shop.order/
+            ├── domain/         Order, OrderRepository, InsufficientStockException
+            ├── application/    PlaceOrderUseCase, PlaceOrderCommand, PaymentGateway
+            ├── infrastructure/ JpaOrderRepository, StripePaymentGateway
+            └── web/            OrderController, OrderHttpRequest
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nhờ quy ước này, khi code review chỉ cần thấy một class trong `..domain..` hay `..application..` import class có tên bắt đầu bằng `Jpa*`, `Stripe*` hoặc `Http*`, người review nhận ra ngay vi phạm Dependency Rule.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn đánh giá liệu thay đổi framework web có còn buộc sửa domain hay không bằng cách kiểm tra những điểm tiếp xúc nào?"
+        knowledge: "Kiểm tra tính độc lập với web framework thông qua các điểm tiếp xúc: rà soát biểu đồ import của package domain và application, kiểm tra sự tồn tại của kiểu dữ liệu HTTP/Servlet, annotation validation/serialization đặc thù web, cơ chế exception mapping và luồng truyền tham số từ controller xuống use case."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm tra tại **5 điểm tiếp xúc** giữa tầng Web và lõi bên trong: biểu đồ `import`, chữ ký đầu vào/ra của Use Case, annotation validation/JSON, cơ chế phân quyền/session, và luồng ánh xạ ngoại lệ — nếu cả 5 đều sạch thì thay Spring MVC bằng Javalin/gRPC/CLI sẽ **không đụng một dòng code Domain**.
+
+          **2. Checklist 5 điểm tiếp xúc cần rà soát**
+          - **1. Import graph:** Package `domain` và `application` có import `org.springframework.web.*`, `jakarta.servlet.*` hay `HttpStatus` không.
+          - **2. Tham số & Giá trị trả về:** Use Case có nhận `MultipartFile`, `HttpServletRequest` hoặc trả `ResponseEntity<?>` không (nếu upload file, phải đổi thành `InputStream`/`byte[]` + `FileMetadata`).
+          - **3. Annotation Web/JSON:** Entity hay Command có gắn `@JsonProperty`, `@RequestParam`, `@Valid` của Web framework không.
+          - **4. Security & Request Context:** Domain/Application có gọi static `SecurityContextHolder` hay đọc `ThreadLocal` của Servlet không (nên truyền `CallerId`/`Principal` tường minh).
+          - **5. Exception Handling:** Domain Exception có gắn `@ResponseStatus(HttpStatus.CONFLICT)` không (phải chuyển toàn bộ sang `@RestControllerAdvice` ở tầng Web).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Điểm tiếp xúc SẠCH: Web đổi từ Spring MVC sang gRPC, Use Case vẫn nhận nguyên UploadInvoiceCommand(bytes, fileName)
+          // Điểm tiếp xúc BẨN: Use Case nhận org.springframework.web.multipart.MultipartFile!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Kiểu `MultipartFile` hoặc `Pageable` của Spring Web/Data là hai "gián điệp" lọt vào tầng Application/Domain nhiều nhất khi đội ngũ không chú ý rà soát điểm tiếp xúc.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn dùng những tín hiệu nào về khả năng kiểm thử, tốc độ thay đổi và số phụ thuộc để đánh giá Onion Architecture đang mang lại lợi ích thực tế?"
+        knowledge: "Các tín hiệu thực tế đánh giá hiệu quả kiến trúc: tỷ lệ và tốc độ chạy unit test domain/application không cần khởi động framework, phạm vi file bị ảnh hưởng khi đổi yêu cầu nghiệp vụ so với khi đổi công nghệ hạ tầng (coupling/blast radius), và độ ổn định của đồ thị phụ thuộc hướng vào tâm qua thời gian."
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá qua 3 nhóm tín hiệu đo lường được: **tốc độ và tỷ lệ test lõi không cần framework**, **bán kính ảnh hưởng (blast radius)** khi đổi nghiệp vụ vs đổi hạ tầng, và **độ ổn định của đồ thị phụ thuộc** hướng vào tâm theo thời gian.
+
+          **2. Bộ tín hiệu định lượng cụ thể**
+          - **Khả năng kiểm thử (Testability):**
+            - Bộ unit test Domain + Application chạy trong vài giây mà không cần khởi động Spring context/DB, tỷ lệ phủ bất biến cao và ít phải dùng mock phức tạp.
+          - **Bán kính ảnh hưởng & tốc độ thay đổi (Blast Radius):**
+            - Khi đổi một quy tắc tính giá/trạng thái đơn hàng, chỉ sửa các file trong `domain` (và test tương ứng) mà không phải đụng Controller hay SQL Mapper.
+            - Khi nâng cấp thư viện SDK đối tác hay đổi cấu hình DB/ORM, số file Domain/Application bị sửa bằng `0`.
+          - **Độ sạch phụ thuộc (Coupling & Fitness):**
+            - Tỷ lệ lỗi vi phạm quy tắc ArchUnit bằng `0` qua các sprint, số dependency ngoài trong `domain` giữ nguyên gần bằng `0`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Tín hiệu TỐT:  80% test là Pure Domain/UseCase Unit Test (< 2s); nâng cấp ORM chỉ chạm package infrastructure.
+          Tín hiệu XẤU:  Đổi 1 cột DB phải sửa 12 file ở Domain/Service; chạy 1 test quy tắc nghiệp vụ mất 15s boot Spring!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Chốt ý phỏng vấn:* Nếu áp dụng Onion Architecture mà mọi thay đổi nhỏ đều phải sửa qua 6–7 file wrapper giống hệt nhau và test vẫn phải boot cả container, nghĩa là đội đang gánh chi phí hình thức của Onion mà chưa đạt được tách biệt thực chất — cần tinh gọn lại ngay.
+        readmeRelated: {anchorList: []}

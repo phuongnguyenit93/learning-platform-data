@@ -1,0 +1,1504 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: Phân tích yêu cầu, truy vết và cấu trúc test case
+    questions:
+      - index: 0
+        question: "Bạn sẽ chuyển một yêu cầu nghiệp vụ diễn đạt bằng ngôn ngữ tự nhiên thành các điều kiện kiểm thử có thể quan sát như thế nào?"
+        knowledge: "Kỹ thuật phân tích yêu cầu thành quy tắc nghiệp vụ nguyên tử (tác nhân, điều kiện kích hoạt, ràng buộc dữ liệu, đầu ra và hậu điều kiện), chuyển đổi các mệnh đề mơ hồ thành tiêu chí chấp nhận đo lường và quan sát được (testable acceptance criteria)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi bóc tách yêu cầu ngôn ngữ tự nhiên thành các **quy tắc nghiệp vụ nguyên tử (Atomic Business Rules)** theo cấu trúc *Tác nhân – Tiền điều kiện – Điều kiện kích hoạt – Đầu ra quan sát được – Hậu điều kiện*, rồi loại bỏ mọi tính từ mơ hồ để chuyển thành các điều kiện kiểm thử đo lường được.
+
+          **2. Quy trình 4 bước chuyển hóa yêu cầu thành điều kiện kiểm thử**
+
+          - **Bước 1 — Tách câu ghép thành từng mệnh đề đơn:** Mỗi câu chứa "và/hoặc/nếu... thì... ngoại trừ..." được tách thành một quy tắc đánh mã riêng (`BR-01`, `BR-02`) để dễ truy vết.
+          - **Bước 2 — Thay từ định tính bằng ngưỡng định lượng:** Chuyển *"xử lý nhanh"*, *"mật khẩu mạnh"*, *"tự động hủy"* thành con số/trạng thái cụ thể (`p95 <= 500ms`, `>= 8 ký tự gồm chữ+số`, `sau 15 phút 00 giây trạng thái chuyển CANCELLED`).
+          - **Bước 3 — Xác định đủ 2 mặt quan sát (Phản hồi + Trạng thái bền vững):** Ghi rõ cả phản hồi tức thời (HTTP code, thông báo UI) lẫn trạng thái lưu trong DB/sự kiện phát ra.
+          - **Bước 4 — Đảo ngược quy tắc để tìm điều kiện âm tính:** Mỗi điều kiện "phải thỏa X" lập tức sinh ra điều kiện kiểm thử "khi thiếu/vi phạm X thì từ chối như thế nào".
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Yêu cầu gốc: "Người dùng VIP được miễn phí ship nếu đơn đủ lớn, trừ hàng cồng kềnh."
+          Chuyển thành điều kiện kiểm thử quan sát được:
+          - TC-COND-01 (BR-01): Hạng=VIP, loại=Thường, tổng sau giảm=300.000đ -> Phí ship=0đ (hiển thị checkout & lưu DB).
+          - TC-COND-02 (BR-02): Hạng=VIP, loại=Cồng kềnh, tổng=500.000đ -> Vẫn tính phí ship theo biểu phí cồng kềnh.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu chấp nhận giữ nguyên những cụm từ như *"hệ thống hoạt động bình thường"* hoặc *"báo lỗi phù hợp"* trong điều kiện kiểm thử, hai người test khác nhau sẽ cho ra hai kết quả đúng/sai trái ngược nhau. Mọi kỳ vọng đều phải neo vào **giá trị, mã trạng thái hoặc nội dung quan sát cụ thể**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi yêu cầu có nhiều cách hiểu, bạn sẽ đặt những câu hỏi gì để xác định chính xác hành vi mong đợi trước khi thiết kế test case?"
+        knowledge: "Kỹ thuật làm rõ tính mơ hồ trong đặc tả (ambiguity review): khai thác trường hợp biên, quy tắc ưu tiên khi xung đột điều kiện, xử lý ngoại lệ/giá trị thiếu, quyền hạn tác nhân và tiêu chí thành công hay thất bại cụ thể để chốt oracle trước khi viết test."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi yêu cầu có nhiều cách hiểu, tôi dùng **kỹ thuật phản biện đặc tả (Ambiguity Review)** đặt năm nhóm câu hỏi xoáy vào **điểm biên, xung đột ưu tiên, dữ liệu thiếu/sai, quyền hạn và hậu điều kiện** để chốt *Test Oracle* duy nhất với PO/Dev trước khi viết test case.
+
+          **2. Năm nhóm câu hỏi làm rõ hành vi mong đợi**
+
+          - **1. Điểm biên & Bao gồm/Loại trừ:** *"Ngưỡng 300.000 là `>=` hay `>`? Tính trên giá trước giảm hay sau giảm giá và VAT?"*
+          - **2. Thứ tự ưu tiên & Xung đột quy tắc:** *"Nếu khách vừa có hạng VIP vừa nhập mã giảm giá không cộng dồn, hệ thống chọn mức giảm cao hơn hay từ chối mã?"*
+          - **3. Ngoại lệ, giá trị rỗng & chuẩn hóa:** *"Khi bỏ qua trường trong PATCH vs gửi `null` vs gửi chuỗi rỗng thì hành vi khác nhau thế nào? Email phân biệt hoa-thường không?"*
+          - **4. Quyền hạn & Trạng thái tiên quyết:** *"Ai được thực hiện hành động này? Nếu đơn đã sang `SHIPPING` hoặc phiên hết hạn đúng lúc bấm thanh toán thì từ chối ra sao?"*
+          - **5. Tính nguyên tử & Khôi phục khi lỗi:** *"Nếu import CSV có 1 dòng lỗi thì từ chối cả file hay lưu các dòng hợp lệ? Lỗi mạng có hoàn lại mã giảm giá không?"*
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Yêu cầu mơ hồ: "Hoàn tiền cho khách khi hủy đơn trong vòng 24 giờ."
+          Câu hỏi chốt Oracle:
+          1) Tính 24 giờ từ lúc đặt đơn, lúc thanh toán thành công hay lúc nhận hàng?
+          2) Đúng mốc 24 giờ 00 phút 00 giây còn được hoàn không?
+          3) Hoàn 100% hay trừ phí vận chuyển/mã giảm giá đã dùng?
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Đừng tự suy đoán cách hiểu "hợp lý nhất" theo cảm tính rồi viết test case — mọi câu trả lời đã chốt với PO phải được **cập nhật ngược lại vào Acceptance Criteria / Jira** để lập trình viên và người kiểm thử dùng chung một chuẩn duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt mục tiêu kiểm thử, điều kiện kiểm thử và test case trong quá trình phân tích yêu cầu ra sao?"
+        knowledge: "Hệ thống phân cấp thiết kế kiểm thử theo chuẩn kỹ thuật phần mềm (Test Objective nêu lý do/phạm vi cần bảo vệ, Test Condition là hạng mục hoặc mệnh đề cần xác minh, còn Test Case cụ thể hóa tiền điều kiện, đầu vào, bước thực hiện và kết quả kỳ vọng)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Ba khái niệm này tạo thành **hệ thống phân cấp từ mục đích đến thực thi**: **Test Objective** xác định *tại sao phải kiểm thử* (mục tiêu/rủi ro cần bảo vệ), **Test Condition** xác định *cần kiểm chứng điều gì* (một hạng mục/quy tắc cụ thể), và **Test Case** cụ thể hóa *kiểm thử như thế nào* với đầu vào và kết quả kỳ vọng tường minh.
+
+          **2. Bảng phân biệt ba cấp độ phân tích**
+
+          | Cấp độ | Câu hỏi trả lời | Mức độ trừu tượng | Tác dụng chính |
+          | :--- | :--- | :--- | :--- |
+          | **Test Objective** (Mục tiêu kiểm thử) | *Kiểm thử để bảo vệ rủi ro/mục đích gì?* | Cao (cấp tính năng / chiến lược) | Định hướng phạm vi và mức ưu tiên đầu tư |
+          | **Test Condition** (Điều kiện kiểm thử) | *Quy tắc, trạng thái hay biên nào phải xác minh?* | Trung bình (ánh xạ 1-1 với yêu cầu/luật) | Dùng để kiểm tra độ phủ yêu cầu (truy vết) |
+          | **Test Case** (Trường hợp kiểm thử) | *Tiền điều kiện, input, bước làm và expected output cụ thể là gì?* | Cụ thể (thực thi được) | Thực thi lặp lại được, dùng chạy tay hoặc tự động |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Test Objective: Đảm bảo tính chính xác và an toàn tài chính cho chức năng hoàn tiền.
+          - Test Condition (TCond-04): Không cho phép tổng số tiền hoàn tích lũy vượt quá số tiền khách đã thanh toán.
+          - Test Case (TC-REFUND-04):
+            * Precondition: Đơn đã thu 1.000.000đ, đã hoàn thành công 700.000đ (còn lại 300.000đ).
+            * Input: Gửi yêu cầu hoàn 300.001đ.
+            * Expected: API trả 422, thông báo vượt số dư hoàn, tổng đã hoàn trong DB giữ nguyên 700.000đ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Một Test Condition có thể sinh ra nhiều Test Case (ví dụ các dòng của test tham số hóa), và ngược lại một Test Case E2E có thể kiểm chứng nhiều Test Condition cùng lúc — tách riêng Test Condition giúp đánh giá chính xác độ bao phủ ngay cả trước khi viết xong hàng loạt test case chi tiết.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một test case tốt cần mô tả đầu vào, tiền điều kiện, các bước thực hiện và kết quả kỳ vọng ở mức chi tiết nào?"
+        knowledge: "Nguyên tắc tính tái lập và độ rõ ràng của đặc tả test case (đủ cụ thể để bất kỳ người kiểm thử hoặc kịch bản tự động nào cũng thực thi ra cùng kết quả, nhưng đủ trừu tượng khỏi chi tiết UI dễ thay đổi để tránh mong manh khi bảo trì)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Một test case tốt cần đạt mức chi tiết **"vừa đủ để tái lập chính xác cùng kết quả, nhưng đủ trừu tượng khỏi chi tiết giao diện dễ đổi"**: phải tường minh dữ liệu đầu vào, tiền điều kiện và kết quả đo lường được, nhưng mô tả bước theo **hành động nghiệp vụ** thay vì gắn cứng vào màu nút hay vị trí phần tử.
+
+          **2. Chuẩn mực cho 4 thành phần của một Test Case**
+
+          - **Tiền điều kiện (Preconditions):** Nêu rõ trạng thái hệ thống, vai trò tài khoản và dữ liệu nền cần có (ví dụ *"Tài khoản `buyer` đã đăng nhập, sản phẩm `SKU-A` tồn kho `= 1`, giá `200.000`đ"*), không viết chung chung *"đã có dữ liệu"*.
+          - **Đầu vào (Test Data / Input):** Ghi giá trị cụ thể (như `quantity = 0`, `email = "An@EXAMPLE.COM"`), không viết *"nhập giá trị hợp lệ/không hợp lệ"*.
+          - **Các bước thực hiện (Steps):** Viết theo **ngữ nghĩa hành vi** (*"Cập nhật số lượng `SKU-A` thành `0` và lưu giỏ hàng"*), tránh chi tiết giòn (*"Bấm icon dấu trừ màu xám thứ 2 từ trái sang"*).
+          - **Kết quả kỳ vọng (Expected Results):** Nêu rõ kết quả quan sát ở cả phản hồi bề mặt và hậu điều kiện dữ liệu (*"Dòng `SKU-A` bị xóa khỏi giỏ, tổng tiền `= 0`, bản ghi giỏ hàng trong DB trống"*).
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Quá sơ sài (Khó tái lập): "Nhập email sai -> Kiểm tra báo lỗi."
+          Quá vụn vặt (Dễ gãy): "Click ô input ở góc trên phải -> gõ 'abc' -> click nút xanh -> thấy chữ đỏ."
+          Chuẩn mực (Rõ & Bền):
+          - Precondition: Màn hình đăng ký tài khoản mới.
+          - Input & Steps: Nhập email không chứa '@' (`nguyenvana.example.com`) và gửi biểu mẫu đăng ký.
+          - Expected: API trả 400; màn hình hiện lỗi định dạng email; không tạo bản ghi mới trong DB.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Test case viết quá chi tiết vào từng cú click ở trang đăng nhập lặp lại ở 50 bài test khác nhau sẽ trở thành **ác mộng bảo trì** khi luồng đăng nhập thêm bước chọn tenant hoặc đổi giao diện. Hãy tái sử dụng tiền điều kiện chuẩn (như *"Đã đăng nhập với quyền Staff"*).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định oracle kiểm thử khi không có sẵn câu trả lời đúng cho một phép tính phức tạp như thế nào?"
+        knowledge: "Các chiến lược xây dựng test oracle thay thế (pseudo-oracle độc lập, tính chất bất biến toán học/nghiệp vụ, kiểm thử đối chiếu ngược/đối xứng, kiểm tra tham chiếu chuẩn hoặc tập mẫu đã kiểm toán) khi thiếu kết quả tính sẵn."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi không có sẵn đáp án tính sẵn cho một phép tính phức tạp (như bảng tính thuế lũy tiến, lãi suất, tìm kiếm xếp hạng hoặc tối ưu định tuyến), tôi xây dựng **Test Oracle thay thế** dựa trên năm kỹ thuật: **tập mẫu kiểm toán thủ công (Golden Dataset)**, **Pseudo-oracle độc lập**, **bất biến toán học**, **quan hệ đối xứng/ngược** và **so sánh tham chiếu (Differential Testing)**.
+
+          **2. Năm chiến lược xây dựng Test Oracle thay thế**
+
+          - **1. Bộ mẫu chuẩn đã kiểm toán (Golden Dataset / Hand-Calculated Anchors):** Tự tính bằng tay/Excel độc lập với chuyên gia nghiệp vụ (kế toán/PO) cho một số mốc biên quan trọng để neo độ chính xác tuyệt đối.
+          - **2. Tính chất bất biến (Invariants):** Kiểm tra các quy luật luôn đúng bất kể đầu vào (ví dụ: tổng tiền chia các dòng hóa đơn + tiền lẻ làm tròn phải khớp đúng tổng đơn, lãi suất không âm, tổng phần trăm phân bổ `= 100%`).
+          - **3. Phép kiểm đối xứng / nghịch đảo (Inverse / Consistency Checks):** Áp dụng hai phép biến đổi ngược nhau (nén rồi giải nén, mã hóa rồi giải mã, cộng rồi hoàn tiền toàn phần) phải quay về trạng thái gốc.
+          - **4. Quan hệ biến hình (Metamorphic Relations):** Tăng số lượng mua gấp đôi thì tổng tiền trước giảm giá phải tăng đúng gấp đôi; thêm bộ lọc hẹp hơn thì số kết quả phải `<=` tập ban đầu.
+          - **5. Differential / Pseudo-Oracle:** So sánh đầu ra của thuật toán tối ưu mới với thuật toán vét cạn đơn giản dễ tin cậy (trên tập dữ liệu nhỏ) hoặc hệ thống cũ đã kiểm chứng.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Kiểm thử thuật toán chia tiền hoàn lại theo tỷ lệ coupon cho giỏ gồm N sản phẩm:
+          - Không cần tính tay cho cả 1.000 giỏ hàng ngẫu nhiên:
+            1) Golden test: 3 giỏ mẫu tính tay bởi kế toán (kể cả số lẻ chia không hết như 100.000đ chia 3 món).
+            2) Invariant test trên 1.000 giỏ ngẫu nhiên: `sum(refundPerLine) == totalPaid` (không lệch 1 đồng do làm tròn) và `0 <= refundPerLine <= linePaid`.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Tuyệt đối **không lấy chính công thức vừa copy từ code của lập trình viên để làm Oracle** (gọi là *self-referential oracle*) — nếu code của dev sai dấu hoặc sai thứ tự làm tròn, test của bạn cũng tính sai y hệt và vẫn pass!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ liên kết test case với yêu cầu và quy tắc nghiệp vụ để phát hiện khoảng trống truy vết ra sao?"
+        knowledge: "Ma trận truy vết hai chiều (Requirements Traceability Matrix - RTM): ánh xạ từng mã yêu cầu và quy tắc nghiệp vụ với các test case tương ứng để phát hiện yêu cầu chưa có kiểm thử (coverage gap) và test case mồ côi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi thiết lập **Ma trận truy vết hai chiều (Bidirectional Requirements Traceability Matrix — RTM)** liên kết giữa **Mã yêu cầu / Quy tắc nghiệp vụ** và **Mã Test Case**, nhờ đó phát hiện ngay cả hai loại khuyết tật thiết kế: **khoảng trống bao phủ (yêu cầu không có test)** và **test case mồ côi (test không gắn với yêu cầu hiện hành nào)**.
+
+          **2. Hai chiều truy vết trong RTM**
+
+          - **Chiều xuôi (Forward Traceability: Requirement -> Test Cases):** Giúp kiểm tra 100% quy tắc nghiệp vụ, ngoại lệ và tiêu chí chấp nhận đều có ít nhất một điều kiện/test case tương ứng (yêu cầu nào trống cột test case là *coverage gap*).
+          - **Chiều ngược (Backward Traceability: Test Case -> Requirement):** Giúp xác minh mỗi test case đang viết đều phục vụ một mục tiêu nghiệp vụ thực tế, phát hiện *test case dư thừa/mồ côi* khi yêu cầu đã bị cắt bỏ hoặc thay đổi, và truy ngược nhanh khi một bài test fail trên CI xem quy tắc kinh doanh nào đang bị ảnh hưởng.
+
+          **3. Ví dụ minh họa**
+
+          | Mã Yêu cầu / Quy tắc | Mức rủi ro | Các Test Case liên kết | Trạng thái bao phủ |
+          | :--- | :---: | :--- | :--- |
+          | **BR-01:** Giảm giá theo hạng VIP | High | `TC-DISC-01`, `TC-DISC-02` | Đủ |
+          | **BR-02:** Hủy đơn chỉ trước khi giao vận | Critical | `TC-ORD-05`, `TC-ORD-06` | Đủ |
+          | **BR-03:** Tự động hoàn voucher khi lỗi mạng | Critical | *(Trống)* | **GAP — Cần bổ sung ngay** |
+          | *(Không gắn BR)* | - | `TC-OLD-99` (tính năng cũ đã xóa) | **Mồ côi — Cần rà soát xóa** |
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Trong dự án Agile, RTM không nhất thiết phải là bảng Excel nặng nề tách rời — có thể hiện thực nhẹ nhàng bằng cách gắn tag/ID yêu cầu trực tiếp trong công cụ quản lý test (`@Tag("BR-01")`, Jira issue link) để tự động sinh báo cáo truy vết.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi một yêu cầu thay đổi, bạn sẽ nhận diện những test case bị ảnh hưởng và điều chỉnh chúng theo quy trình nào?"
+        knowledge: "Quy trình phân tích tác động thay đổi (impact analysis) thông qua ma trận truy vết: khoanh vùng các điều kiện kiểm thử liên quan, phân loại test case cần cập nhật kỳ vọng, bổ sung ca mới hay loại bỏ ca lỗi thời và rà soát lại độ bao phủ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi một yêu cầu thay đổi, tôi dùng **ma trận truy vết (RTM) làm bản đồ phân tích tác động (Impact Analysis)** để khoanh vùng toàn bộ test case liên quan (cả trực tiếp lẫn gián tiếp), rồi phân loại xử lý theo 3 nhóm: **Cập nhật kỳ vọng**, **Bổ sung ca mới** và **Ngừng hiệu lực ca lỗi thời**.
+
+          **2. Quy trình 4 bước cập nhật bộ test khi yêu cầu đổi**
+
+          - **Bước 1 — Tra cứu vùng ảnh hưởng qua RTM:** Từ mã yêu cầu/quy tắc thay đổi, truy xuất mọi test case trực tiếp và kiểm tra các quy tắc tương tác chéo (ví dụ đổi công thức giảm giá có thể làm đổi điều kiện đạt ngưỡng miễn phí ship).
+          - **Bước 2 — Phân loại & Cập nhật từng Test Case:**
+            - *Modify:* Test case vẫn giữ nguyên luồng nhưng sửa input biên hoặc kết quả kỳ vọng mới.
+            - *Add:* Quy tắc mới bổ sung thêm nhánh điều kiện, ngoại lệ hoặc trạng thái mới -> viết thêm test case tương ứng.
+            - *Deprecate/Retire:* Quy tắc cũ bị bỏ -> đánh dấu ngừng hiệu lực (giữ lịch sử tham chiếu cho các bản cũ) và gỡ khỏi bộ chạy hiện hành.
+          - **Bước 3 — Rà soát lại độ phủ & Hồi quy:** Kiểm tra xem thay đổi có tạo lỗ hổng mới ở lớp tương đương, biên hay chuyển trạng thái không, rồi chạy hồi quy toàn vùng bị tác động.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Thay đổi: Ngưỡng miễn phí giao hàng tăng từ `300.000đ` lên `500.000đ` (BR-SHIP-01):
+          - Truy vết RTM trả về: `TC-SHIP-01..04` (trực tiếp), `TC-CART-08` (tổng tiền checkout), `TC-COUPON-03` (tương tác mã giảm giá).
+          - Hành động:
+            1) Cập nhật biên `299.999 / 300.000` -> `499.999 / 500.000` ở `TC-SHIP-01..04`.
+            2) Cập nhật kỳ vọng tổng thanh toán ở `TC-CART-08` và `TC-COUPON-03`.
+            3) Kiểm tra lại báo cáo hóa đơn PDF không còn hardcode ngưỡng cũ 300.000đ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nhiều người khi đổi ngưỡng nghiệp vụ chỉ sửa đúng test case trực tiếp của tính năng đó mà **quên cập nhật các test case tương tác chéo hoặc dữ liệu mẫu E2E** dùng lại ngưỡng cũ, dẫn đến hàng loạt test dây chuyền fail oan hoặc assert sai kỳ vọng mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: Phân lớp tương đương và giá trị biên
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân loại đầu vào thành các lớp tương đương hợp lệ và không hợp lệ dựa trên tiêu chí nào?"
+        knowledge: "Nguyên lý phân lớp tương đương (Equivalence Partitioning): chia miền giá trị đầu vào thành các tập rời nhau mà hệ thống được kỳ vọng xử lý đồng nhất, tách riêng lớp hợp lệ với từng lớp không hợp lệ theo kiểu dữ liệu, phạm vi, định dạng hoặc trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi chia miền đầu vào thành các **lớp tương đương rời nhau (Equivalence Partitions)** dựa trên giả định rằng mọi giá trị trong cùng một lớp sẽ đi qua **cùng một nhánh xử lý và cho ra hành vi giống nhau**, từ đó tách rạch ròi lớp hợp lệ với từng lớp không hợp lệ theo *phạm vi giá trị, kiểu dữ liệu, định dạng và trạng thái nghiệp vụ*.
+
+          **2. Bốn tiêu chí phân chia lớp tương đương**
+
+          - **Phạm vi số học / thời gian:** Tách thành lớp hợp lệ (`[1..999]`) và ít nhất hai lớp không hợp lệ hai đầu (`<= 0`, `>= 1000`), hoặc chia nhỏ theo từng bậc quy tắc (ví dụ hạng bạc/vàng/kim cương).
+          - **Kiểu dữ liệu & Độ dài:** Chuỗi hợp lệ vs số âm, số thập phân (khi đòi hỏi số nguyên), quá ngắn, quá dài, sai kiểu (`"abc"` cho trường số).
+          - **Định dạng & Ký tự (Pattern):** Đúng regex vs thiếu `@`, sai tên miền, chứa ký tự cấm, null, rỗng hoặc chỉ toàn khoảng trắng.
+          - **Trạng thái & Điều kiện ngữ cảnh:** Mã giảm giá còn hiệu lực vs hết hạn vs đã dùng hết lượt vs chưa đủ đơn tối thiểu.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Trường "Số lượng đặt hàng" (số nguyên từ 1 đến 999):
+          - Lớp hợp lệ: EP1 = [1..999] (đại diện: 50)
+          - Các lớp không hợp lệ tách riêng (vì mã lỗi/nhánh check có thể khác nhau!):
+            * EP2: <= 0 (đại diện: -5, 0) -> Lỗi nhỏ hơn tối thiểu
+            * EP3: >= 1000 (đại diện: 1500) -> Lỗi vượt tối đa
+            * EP4: Số thập phân / Ký tự chữ (`2.5`, `"ten"`) -> Lỗi sai kiểu dữ liệu
+            * EP5: Rỗng / null -> Lỗi thiếu trường bắt buộc
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Sai lầm phổ biến là gộp tất cả đầu vào sai vào **một lớp không hợp lệ chung** (ví dụ chỉ test `-5` rồi nghĩ đã phủ hết các ca sai). Mỗi nguyên nhân từ chối khác nhau (`< 1`, `> 999`, `null`, `sai kiểu`) phải là một lớp không hợp lệ riêng biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Làm thế nào để chọn đại diện từ mỗi lớp tương đương mà vẫn phát hiện được lỗi đặc trưng của lớp đó?"
+        knowledge: "Giả định đồng nhất trong mỗi phân vùng và kỹ thuật chọn giá trị đại diện tiêu biểu kết hợp nhận diện lỗi thường gặp (chọn giá trị không quá tầm thường, tránh trùng lặp giữa các lớp và tách nhỏ thêm lớp nếu nghi ngờ nhánh xử lý khác nhau)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để chọn đại diện vừa gọn vừa bắt trúng lỗi đặc trưng của từng lớp tương đương, tôi chọn **giá trị điển hình không quá tầm thường nằm gọn trong lòng phân vùng**, kết hợp **tách nhỏ thêm phân vùng con** ngay khi phát hiện dấu hiệu hệ thống rẽ nhánh xử lý khác nhau (như chuẩn hóa chuỗi, làm tròn hay khuyến mãi phụ).
+
+          **2. Nguyên tắc chọn đại diện chất lượng cao**
+
+          - **Tránh giá trị quá tầm thường hoặc quá dễ:** Ví dụ với ô tên người dùng `3..50` ký tự, thay vì chọn `"aaa"`, nên chọn tên thật có dấu tiếng Việt và khoảng trắng (`"Nguyễn Văn An"`); với email thay vì `"a@b.c"`, nên chọn `"user.name+01@Company.COM"` để kiểm tra luôn ký tự `.`, `+` và chữ hoa ở domain.
+          - **Tách phân vùng khi có nghi ngờ rẽ nhánh ngầm (Sub-partitioning):** Nếu lớp `"email sai định dạng"` có thể đi qua 2 nhánh check khác nhau (*thiếu `@`* vs *domain không hợp lệ*), hãy tách thành 2 lớp nhỏ hơn thay vì gộp làm 1.
+          - **Không trùng lặp vô ích:** Mỗi lớp chỉ cần `1` đại diện tiêu biểu (nếu không phải giá trị biên), nhưng đảm bảo mọi lớp hợp lệ và không hợp lệ đều có mặt.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Lớp hợp lệ "Chuỗi mật khẩu 8..32 ký tự":
+          - Đại diện yếu: "12345678" (dễ trùng quy tắc cấm toàn số, không kiểm tra được ký tự đặc biệt).
+          - Đại diện tốt: "Tr@nAn#2026" (kiểm tra được độ dài giữa khoảng, chữ hoa/thường, số và ký tự đặc biệt mà không lo bị lỗi escape/hash).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Khi test một form có nhiều trường cùng lúc, đừng ghép nhiều giá trị không hợp lệ từ các lớp khác nhau vào **cùng 1 test case** (ví dụ vừa sai email vừa sai số lượng) — vì lỗi ở trường đầu tiên có thể chặn form trước và **che khuất** hoàn toàn lỗi ở trường thứ hai!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Với trường nhập tuổi được phép từ 18 đến 65, bạn sẽ thiết kế bộ kiểm thử giá trị biên và giải thích từng giá trị ra sao?"
+        knowledge: "Phân tích giá trị biên (Boundary Value Analysis - BVA 2 giá trị và 3 giá trị): xác định cặp biên dưới và biên trên hợp lệ (`18`, `65`), các giá trị ngay ngoài biên (`17`, `66`) và các điểm sát trong biên (`19`, `64`) để bắt lỗi lệch toán tử so sánh (`<`, `<=`, `>`, `>=`)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Với miền số nguyên `[18, 65]`, tôi áp dụng **Phân tích giá trị biên (BVA)** tập trung vào hai mép `18` và `65`: dùng bộ **4 điểm (BVA 2 giá trị: `17, 18, 65, 66`)** khi tối ưu số ca hoặc bộ **6 điểm (BVA 3 giá trị: `17, 18, 19` và `64, 65, 66`)** để bắt triệt để mọi lỗi lệch toán tử (`<`, `<=`, `>`, `>=`) và lỗi off-by-one.
+
+          **2. Bảng giải thích từng giá trị kiểm thử biên cho `[18, 65]`**
+
+          | Giá trị | Vị trí | Kỳ vọng | Lỗi điển hình bắt được |
+          | :---: | :--- | :---: | :--- |
+          | **`17`** | Ngay ngoài biên dưới (`min - 1`) | Từ chối | Lỗi viết nhầm `age >= 17` hoặc thiếu kiểm tra cận dưới |
+          | **`18`** | Tại biên dưới hợp lệ (`min`) | Chấp nhận | Lỗi dùng so sánh ngặt `age > 18` làm rớt đúng tuổi `18` |
+          | **`19`** | Sát trong biên dưới (`min + 1`, BVA-3) | Chấp nhận | Kiểm chứng khoảng chuyển tiếp bên trong khi nghi ngờ off-by-one (`> 19`) |
+          | **`64`** | Sát trong biên trên (`max - 1`, BVA-3) | Chấp nhận | Kiểm chứng khoảng sát mép trên khi nghi ngờ lệch mốc (`< 64`) |
+          | **`65`** | Tại biên trên hợp lệ (`max`) | Chấp nhận | Lỗi dùng so sánh ngặt `age < 65` làm từ chối nhầm tuổi `65` |
+          | **`66`** | Ngay ngoài biên trên (`max + 1`) | Từ chối | Lỗi viết nhầm `age <= 66` hoặc tự kẹp giá trị (*silent clamping*) về `65` |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Nếu lập trình viên viết nhầm: `if (age > 18 && age <= 65)`
+          - Chỉ thử giá trị đại diện phân vùng `age = 30` -> PASS (BỎ LỌT LỖI!).
+          - BVA 2 giá trị `{17, 18, 65, 66}` -> Điểm `18` FAIL ngay lập tức vì bị từ chối sai!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Ngoài `17, 18, 65, 66`, với trường nhập tuổi thực tế đừng quên kiểm tra thêm các biên kỹ thuật và kiểu dữ liệu như `0`, `-1`, `18.5` (số thập phân) hoặc tính theo **ngày sinh** (đúng ngày sinh nhật tròn 18 tuổi vs trước 1 ngày) nếu đầu vào là `dateOfBirth`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt kiểm tra sát biên, tại biên và ngoài biên khi giới hạn có tính bao gồm hoặc loại trừ như thế nào?"
+        knowledge: "Quy tắc xác định bước nhảy nhỏ nhất của miền giá trị (số nguyên bước `1`, số thập phân bước `0.01`, ngày bước `1 ngày`) kết hợp phân biệt khoảng đóng `[a, b]` (bao gồm biên) và khoảng mở `(a, b)` (loại trừ biên) để chọn đúng điểm tại biên, sát trong và ngoài biên."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để chọn đúng điểm tại biên, sát trong và ngoài biên, trước tiên tôi xác định **bước nhảy nhỏ nhất (`step / precision`) của kiểu dữ liệu**, rồi phân biệt xem giới hạn là **khoảng đóng `[a, b]` (bao gồm biên)** hay **khoảng mở `(a, b)` (loại trừ biên)** vì điểm "hợp lệ cuối cùng" của hai trường hợp này dịch nhau đúng 1 đơn vị `step`.
+
+          **2. Quy tắc xác định 3 điểm biên theo loại khoảng và kiểu dữ liệu**
+
+          - **Bước 1 — Xác định độ phân giải (`step`):**
+            - Số nguyên: `step = 1`.
+            - Tiền tệ / Thập phân 2 chữ số lẻ: `step = 0.01` (với VND không lẻ: `1` đồng).
+            - Ngày: `step = 1 ngày`; Thời gian TTL giây/mili-giây: `step = 1 giây` (hoặc `1ms`).
+          - **Bước 2 — Xác định giá trị hợp lệ và không hợp lệ quanh cận `a` (tương tự cho cận `b`):**
+            - **Khoảng đóng `[a, b]` (ví dụ `x >= 200.000`):** Tại biên `a` (`200.000`) là **hợp lệ**, ngoài biên `a - step` (`199.999`) là **không hợp lệ**, sát trong `a + step` (`200.001`) là **hợp lệ**.
+            - **Khoảng mở `(a, b)` (ví dụ `amount > 0.00`):** Chính điểm `a` (`0.00`) lại là **không hợp lệ**, giá trị hợp lệ nhỏ nhất sát trong là `a + step` (`0.01`), và `a - step` (`-0.01`) là **không hợp lệ**.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Miền đóng số thập phân [0.01, 100.00] (step = 0.01):
+            Cận dưới: 0.00 (Fail), 0.01 (Pass - tại biên), 0.02 (Pass - sát trong).
+            Cận trên: 99.99 (Pass - sát trong), 100.00 (Pass - tại biên), 100.01 (Fail).
+          - Miền mở một đầu "Thời gian giữ chỗ < 10 phút 00 giây (600s)" (step = 1s):
+            599s (Pass - sát trong), 600s (Fail - đúng điểm loại trừ), 601s (Fail - ngoài biên).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Khi đặc tả viết bằng ngôn ngữ tự nhiên *"giảm giá cho đơn trên 500.000đ"* hay *"miễn phí từ 500.000đ"*, từ *"trên"* thường là `> 500.000` (mở) còn *"từ"* là `>= 500.000` (đóng). Luôn xác nhận lại dấu `>` hay `>=` với PO rồi mới viết assertion tại điểm `500.000`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi nhiều trường đều có miền giá trị riêng, bạn sẽ phối hợp phân lớp tương đương và kiểm thử biên để tránh số trường hợp bùng nổ ra sao?"
+        knowledge: "Chiến lược kết hợp từng trường hợp lệ và một lỗi đơn lẻ (Single-Defect Assumption / each-choice cho lớp không hợp lệ, thay đổi từng biên trong khi giữ các trường khác ở giá trị danh định hợp lệ) để tránh che khuất lỗi xác thực và tránh bùng nổ tổ hợp."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi biểu mẫu có nhiều trường độc lập cùng có miền giá trị riêng, tôi áp dụng chiến lược **biến thiên từng trường trên nền giá trị danh định hợp lệ (One-at-a-Time / Single-Defect Isolation)** thay vì nhân chéo toàn bộ biên của các trường, vừa tránh bùng nổ tổ hợp vừa không để lỗi trường này che khuất lỗi trường khác.
+
+          **2. Cơ chế phối hợp cho biểu mẫu đa trường**
+
+          - **Bước 1 — Ca dương tính nền (Nominal Baseline):** Giữ tất cả các trường ở giá trị danh định giữa khoảng hợp lệ -> bảo đảm đường cơ sở thành công.
+          - **Bước 2 — Kiểm tra từng biên hợp lệ và từng lớp không hợp lệ cô lập:**
+            - Với trường `X`, lần lượt thử biên dưới, biên trên, ngoài biên dưới, ngoài biên trên (hoặc các lớp sai định dạng/null) trong khi **giữ tất cả trường khác cố định ở giá trị hợp lệ**.
+            - *Lý do cô lập lỗi đơn lẻ:* Nếu gửi 2 trường sai cùng lúc, backend có thể dừng ở trường thứ 1 và không bao giờ chạy tới nhánh kiểm tra trường thứ 2.
+          - **Bước 3 — Kiểm tra các biên kết hợp đồng thời (nếu có phụ thuộc):** Chỉ bổ sung ca kết hợp nhiều trường tại biên khi chúng **cùng tham gia vào một công thức hoặc điều kiện chéo** (ví dụ `startDate == endDate`, hay `subtotal - discount == 300.000`).
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Form có 4 trường, mỗi trường có 4 điểm biên (tổng nhân chéo = 4^4 = 256 ca!).
+          Áp dụng chiến lược cô lập từng trường:
+          - 1 ca Nominal tất cả hợp lệ.
+          - 4 trường × 4 điểm biên = 16 ca (thay đổi từng trường, 3 trường còn lại giữ danh định).
+          -> Giảm từ 256 ca xuống còn 17 ca mà vẫn phát hiện chính xác lỗi từng trường!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu yêu cầu UI quy định *"trả về đồng thời toàn bộ lỗi của tất cả các ô sai trong form"* (batch validation), bên cạnh các ca lỗi đơn lẻ nên thêm **1 ca nhiều trường cùng sai** để xác nhận frontend hiển thị đủ cả danh sách lỗi chứ không chỉ báo lỗi đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra các giá trị đặc biệt như null, chuỗi rỗng, khoảng trắng và ký tự Unicode trong một quy tắc xác thực như thế nào?"
+        knowledge: "Phân tách rõ các lớp đầu vào đặc thù (thiếu trường/`null`, chuỗi rỗng `''`, chuỗi chỉ gồm khoảng trắng, ký tự Unicode/dấu phụ, độ dài byte vs số ký tự) vì mỗi dạng thường đi qua nhánh chuẩn hóa (`trim`, mã hóa UTF-8, bắt buộc nhập) khác nhau."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi **không bao giờ gộp chung `null`, `""`, khoảng trắng và ký tự Unicode vào một ca test "chuỗi rỗng/đặc biệt"**, vì mỗi dạng đi qua một nhánh xử lý khác nhau trong code (`missing key`, `trim()`, `isEmpty()`, kiểm tra độ dài ký tự vs byte UTF-8 và chuẩn hóa NFC/NFD).
+
+          **2. Bảng phân tách 5 lớp đầu vào chuỗi đặc biệt**
+
+          | Giá trị đầu vào | Nhánh xử lý hay lỗi trong code | Kỳ vọng kiểm thử tiêu biểu |
+          | :--- | :--- | :--- |
+          | **Thiếu khóa (omitted) vs `null`** | `NullPointerException` hoặc nhầm giữ nguyên vs xóa trong `PATCH` | Rõ ràng theo hợp đồng (`400` nếu bắt buộc, hoặc xóa/giữ nguyên trong `PATCH`) |
+          | **Chuỗi rỗng `""`** | Một số validator dùng `!= null` mà quên `!isBlank()` -> lọt chuỗi rỗng vào DB | Bị từ chối nếu trường bắt buộc, hoặc chuẩn hóa theo quy ước |
+          | **Chỉ khoảng trắng `"   "` / có khoảng trắng hai đầu `"  An  "`** | Độ dài trước `trim()` = 3 đạt `minLength`, sau `trim()` = 0 rỗng | Kiểm tra từ chối `"   "` và kiểm tra `trim()` hai đầu trước khi kiểm tra độ dài/trùng |
+          | **Unicode / Tiếng Việt có dấu (`Đ/đ`, NFD vs NFC, Emoji `🚀`)** | Lệch hoa-thường `Đ/đ`, vỡ collation DB hoặc lỗi `varchar` đếm sai byte | Lưu và tìm kiếm lại nguyên vẹn dấu thanh, không lỗi encoding `????` |
+          | **Độ dài ký tự vs Byte UTF-8** | Giới hạn `max=50`: 50 chữ tiếng Việt có dấu chiếm `> 100` bytes UTF-8 | Thử đúng 50 ký tự có dấu để bắt lỗi cột DB `VARCHAR(50 BYTES)` hoặc surrogate pair emoji |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Trường "Họ tên" (bắt buộc, 2..50 ký tự):
+          - `null` -> 400 Missing required field
+          - `""` -> 400 Must not be blank
+          - `"   "` -> 400 Must not be blank (bắt lỗi quên .trim())
+          - `"  Đặng   Thị   Ánh  "` -> Trim đầu cuối hợp lệ (kiểm tra lưu đúng chữ Đ và dấu thanh)
+          - Chuỗi 50 ký tự tiếng Việt có dấu (`"Đ" * 50`) -> Phải lưu thành công không văng `Data too long`!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Với **mật khẩu**, đừng tự động áp dụng `trim()` giống các trường văn bản thông thường — một số mật khẩu có chủ đích chứa khoảng trắng cần được giữ nguyên vẹn khi hash và khi đăng nhập lại.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: Bảng quyết định, chuyển trạng thái và kiểm thử tổ hợp
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng bảng quyết định cho một chính sách giảm giá phụ thuộc đồng thời vào hạng khách hàng, số tiền và mã ưu đãi ra sao?"
+        knowledge: "Cấu trúc bảng quyết định (Decision Table Testing): liệt kê các điều kiện đầu vào (condition stubs), tập hành động/mức giảm giá đầu ra (action stubs), tổ hợp giá trị điều kiện thành các cột quy tắc (rules) và rút gọn bảng mà không làm mất ngữ nghĩa nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi xây dựng **Bảng quyết định (Decision Table)** bằng cách liệt kê toàn bộ **điều kiện đầu vào (`Conditions`)** và **hành động đầu ra (`Actions`)**, lập đủ các cột tổ hợp quy tắc (`Rules`), sau đó **rút gọn các cột trùng hành động bằng ký hiệu `Don't Care (-)`** mà vẫn bảo toàn nguyên vẹn logic nghiệp vụ.
+
+          **2. Quy trình 4 bước lập Bảng quyết định**
+
+          - **Bước 1 — Xác định Condition Stubs:** Tách từng điều kiện rõ ràng: *Hạng khách (`VIP` / `Thường`)*, *Giá trị đơn (`>= 500k` / `< 500k`)*, *Mã ưu đãi (`Có` / `Không`)*.
+          - **Bước 2 — Xác định Action Stubs:** Liệt kê mọi kết quả có thể (*Giảm 20%*, *Giảm 10%*, *Áp dụng mã 50k*, *Từ chối cộng dồn*).
+          - **Bước 3 — Liệt kê đầy đủ tổ hợp cột (Full Table):** Với 3 điều kiện nhị phân có `2 × 2 × 2 = 8` cột quy tắc, điền kết quả chính xác cho từng cột theo đặc tả.
+          - **Bước 4 — Rút gọn bảng (Collapsing):** Nếu hai cột chỉ khác nhau ở đúng một điều kiện nhưng cho cùng một Action, gộp lại bằng dấu `-` (*không quan tâm*).
+
+          **3. Ví dụ minh họa**
+
+          | Điều kiện / Hành động | R1 | R2 | R3 | R4 | R5 | R6 |
+          | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+          | **Khách VIP?** | Y | Y | Y | N | N | N |
+          | **Đơn >= 500.000đ?** | Y | Y | N | Y | Y | N |
+          | **Có mã ưu đãi 50k?** | Y | N | - | Y | N | - |
+          | *Hành động:* Giảm hạng VIP 10% | X | X | - | - | - | - |
+          | *Hành động:* Áp mã ưu đãi 50k | (X hoặc từ chối tùy luật) | - | - | X | - | - |
+          | *Hành động:* Không giảm | - | - | X | - | X | X |
+
+          Mỗi cột còn lại sau rút gọn (`R1..R6`) chuyển trực tiếp thành **1 Test Case**.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Khi điều kiện có nhiều hơn 2 giá trị (ví dụ Hạng = `Silver / Gold / Platinum`), cần dùng **Extended-Entry Decision Table** và kết hợp **BVA** cho các ngưỡng số (`499.999` vs `500.000`) ngay khi chọn dữ liệu thực thi cho từng cột.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi bảng quyết định chứa các tổ hợp điều kiện không thể xảy ra, bạn sẽ xác minh và loại bỏ chúng bằng cách nào?"
+        knowledge: "Phân tích ràng buộc phụ thuộc lẫn nhau giữa các điều kiện (impossible combinations / domain constraints), đối chiếu lại với chủ sở hữu nghiệp vụ để phân biệt tổ hợp thực sự bất khả thi với trường hợp bất thường cần từ chối có kiểm soát trước khi lược bỏ cột."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi gặp tổ hợp điều kiện có vẻ "không thể xảy ra" trong bảng quyết định, tôi **không tự ý xóa ngay**, mà xác minh với PO/Dev xem đó là **bất khả thi về mặt miền/vật lý** hay chỉ là **tổ hợp bị cấm về nghiệp vụ** — vì loại thứ hai vẫn cần giữ lại test case âm tính để kiểm tra hệ thống từ chối đúng.
+
+          **2. Phân biệt hai loại tổ hợp "không hợp lệ" trước khi loại bỏ**
+
+          - **Bất khả thi tuyệt đối (Truly Impossible Combination):** Hai điều kiện loại trừ nhau về mặt logic hoặc cấu trúc dữ liệu (ví dụ: *Đơn hàng chưa tạo = `True` VÀ Đã giao thành công = `True`*, hoặc *Loại tài khoản = `Khách vãng lai` VÀ Đã đăng nhập với hạng `Platinum`*). Những cột này có thể ghi chú `Impossible` và lược bỏ khỏi tập test UI bình thường.
+          - **Bất hợp lệ về nghiệp vụ nhưng vẫn gửi được qua API (Invalid / Restricted Combination):** Ví dụ *Người dùng chưa đăng nhập nhưng gửi kèm `voucher` chỉ dành cho thành viên* hoặc *Trạng thái đã hủy nhưng vẫn gửi yêu cầu thanh toán*. Dù trên UI nút bấm bị ẩn, kẻ dùng API trực tiếp vẫn tạo ra được tổ hợp này -> **bắt buộc giữ cột đó với Action = Từ chối (`400/403`)**.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Bảng quyết định có 2 điều kiện:
+          C1: Khách hàng thuộc loại "Chưa kích hoạt tài khoản"
+          C2: Khách hàng đang ở "Hạng Kim cương"
+          - Xác nhận nghiệp vụ: Khách chưa kích hoạt thì không thể có lịch sử mua để lên Hạng Kim cương.
+          - Nhưng ở tầng API: vẫn cần 1 ca kiểm tra nếu dữ liệu/token lỗi làm C1=True & C2=True thì không được cấp ưu đãi Kim cương; còn ở mức UI business table, đánh dấu cột này là Impossible và ghi rõ lý do loại trừ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng bao giờ xóa âm thầm một cột khỏi bảng quyết định mà không để lại dấu vết — hãy đánh dấu cột đó là `N/A (Impossible: lý do)` để khi review hoặc khi quy tắc nghiệp vụ thay đổi (ví dụ cho phép tặng hạng Kim cương ngay khi đăng ký), mọi người biết ngay cần mở lại cột đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phát hiện các quy tắc thiếu, mâu thuẫn hoặc chồng lấp khi đọc bảng quyết định như thế nào?"
+        knowledge: "Kỹ thuật kiểm chứng tính đầy đủ và nhất quán của bảng quyết định: đối chiếu tổng số tổ hợp lý thuyết với các cột đã phủ (completeness), tìm hai cột cùng điều kiện nhưng khác hành động (contradiction) hoặc có điều kiện giao nhau không rõ ưu tiên (overlap)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi rà soát bảng quyết định dựa trên **ba kiểm tra hình thức**: **Tính đầy đủ (Completeness)** bằng cách đếm tổng số tổ hợp lý thuyết đã phủ hết chưa, **Tính mâu thuẫn (Contradiction)** khi hai cột giống hệt điều kiện nhưng khác kết quả, và **Tính chồng lấp (Overlap)** khi có dùng `Don't Care (-)` làm hai cột cùng khớp một đầu vào.
+
+          **2. Ba lỗi cấu trúc cần rà soát trên bảng quyết định**
+
+          | Lỗi bảng quyết định | Cách phát hiện | Hậu quả nếu bỏ sót |
+          | :--- | :--- | :--- |
+          | **Thiếu quy tắc (Incompleteness)** | Tổng số tổ hợp đơn giản mà các cột phủ được `< ∏(số giá trị mỗi điều kiện)` (nhớ trừ các cột `Impossible` đã ghi rõ) | Có tình huống thực tế rơi vào "khoảng trống" mà code xử lý tùy tiện (`else` sai) |
+          | **Mâu thuẫn (Contradiction)** | Hai cột có cùng tổ hợp giá trị điều kiện (hoặc vùng giao khi mở rộng `-`) nhưng hành động đầu ra trái ngược nhau | Đặc tả mâu thuẫn nội tại, Dev và QA hiểu hai kiểu khác nhau |
+          | **Chồng lấp (Overlap / Ambiguity)** | Cột A có `(Y, -)` và Cột B có `(-, Y)` cùng khớp với đầu vào `(Y, Y)` mà chưa quy định cột nào ưu tiên hơn | Hệ thống áp dụng phụ thuộc vào thứ tự `if/else` ngẫu nhiên trong code |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Với 2 điều kiện Y/N (tổng 4 tổ hợp: YY, YN, NY, NN):
+          - Quy tắc 1: Nếu (VIP = Y, Đơn >= 500k = -) -> Giảm 15% (phủ YY, YN)
+          - Quy tắc 2: Nếu (VIP = -, Đơn >= 500k = Y) -> Tặng freeship hoặc Giảm 10% (phủ YY, NY)
+          Kiểm tra:
+          1) Thiếu: Cột NN chưa được nhắc tới -> Thiếu rule mặc định!
+          2) Chồng lấp tại YY: Khách VIP mua >= 500k khớp cả R1 và R2 -> Phải hỏi PO là cộng dồn hay chọn mức cao hơn!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Chính việc kiểm tra bảng quyết định theo cách toán học này giúp QA phát hiện **lỗ hổng đặc tả của PO ngay trước khi lập trình viên viết code** — đây là một trong những giá trị lớn nhất của kỹ thuật *Decision Table Testing*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn các test case từ bảng quyết định để kiểm tra thứ tự ưu tiên của các quy tắc nghiệp vụ ra sao?"
+        knowledge: "Phương pháp chọn tổ hợp giao thoa (multi-condition match cases): thiết kế đầu vào thỏa mãn đồng thời nhiều quy tắc giảm giá hoặc loại trừ nhau để xác minh hệ thống áp dụng đúng thứ tự ưu tiên hoặc chính sách cộng dồn theo đặc tả."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để kiểm tra **thứ tự ưu tiên (precedence)** giữa các quy tắc nghiệp vụ, tôi chủ động chọn các ca kiểm thử nằm tại **vùng giao thoa đa điều kiện (Multi-Condition Match)** — tức một đầu vào thỏa mãn đồng thời từ `2` quy tắc trở lên với mức kết quả khác nhau — để xác minh hệ thống chọn đúng quy tắc thắng thế hoặc cộng dồn theo đúng thứ tự.
+
+          **2. Cơ chế thiết kế ca kiểm thử kiểm tra thứ tự ưu tiên**
+
+          - **Trường hợp 1 — Quy tắc loại trừ nhau (Mutually Exclusive / Best-Offer / Priority Order):**
+            - Tạo đầu vào thỏa mãn cả `Rule A` (ưu tiên 1, ví dụ giảm 20%) và `Rule B` (ưu tiên 2, giảm 10%).
+            - Thử cả 2 chiều giá trị (lúc `Rule A > Rule B` và lúc thay đổi cấu hình sao cho `Rule B > Rule A` nếu luật là *"chọn mức có lợi nhất cho khách"*) để bắt lỗi chỉ viết cứng thứ tự `if (ruleA) ... else if (ruleB)` mà không so sánh.
+          - **Trường hợp 2 — Quy tắc cộng dồn có thứ tự áp dụng (Order-Dependent Stacking):**
+            - Ví dụ: *Giảm 10% trước rồi trừ mã 50.000đ* sẽ cho số khác hẳn *Trừ 50.000đ trước rồi giảm 10%*!
+            - Chọn bộ số đầu vào sao cho hai thứ tự tính cho ra **hai con số kết quả khác biệt rõ rệt** để phát hiện ngay lỗi đảo thứ tự.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Đơn hàng = 500.000đ; Khách có cả (Giảm VIP 10%) và (Voucher 50.000đ):
+          - Nếu áp VIP trước rồi trừ 50k: 500.000 * 0.9 - 50.000 = 400.000đ.
+          - Nếu trừ 50k trước rồi áp VIP: (500.000 - 50.000) * 0.9 = 405.000đ.
+          -> Chỉ cần chọn đầu vào 500.000đ + VIP + Voucher là phân biệt được ngay code có đúng thứ tự ưu tiên không!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng chọn dữ liệu test mà cả hai thứ tự đều ra cùng một kết quả (ví dụ `Voucher = 0đ` hoặc `Giảm 0%`), vì ca test đó sẽ bị "mù" trước lỗi đảo thứ tự quy tắc!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi ứng dụng có các trạng thái tạo mới, chờ duyệt, đã duyệt và bị hủy, bạn sẽ mô hình hóa các chuyển trạng thái hợp lệ như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử chuyển trạng thái (State Transition Testing): xây dựng sơ đồ trạng thái và bảng chuyển trạng thái gồm trạng thái nguồn, sự kiện kích hoạt, điều kiện canh gác (guard condition), hành động phụ và trạng thái đích hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi mô hình hóa bằng **Sơ đồ trạng thái (State Diagram)** kết hợp **Bảng chuyển trạng thái (State Transition Table)**, xác định đầy đủ năm thành phần cho mỗi bước chuyển hợp lệ: **Trạng thái nguồn -> Sự kiện kích hoạt -> Điều kiện canh gác (Guard) -> Hành động phụ (Side Effect) -> Trạng thái đích**.
+
+          **2. Năm thành phần khi mô hình hóa chuyển trạng thái**
+
+          - **Trạng thái (States):** `DRAFT` (Tạo mới), `PENDING_APPROVAL` (Chờ duyệt), `APPROVED` (Đã duyệt), `CANCELLED` (Bị hủy).
+          - **Sự kiện (Events):** `Submit`, `Approve`, `Reject`, `Cancel`.
+          - **Điều kiện canh gác (Guard Conditions):** Ràng buộc kèm theo sự kiện (ví dụ: *chỉ quản lý mới có quyền `Approve`*, hoặc *chỉ `Cancel` được khi chưa bàn giao*).
+          - **Hành động phụ (Actions / Side Effects):** Gửi thông báo, hoàn tiền, ghi audit log, trừ/hoàn tồn kho.
+          - **Trạng thái đích (Next State):** Trạng thái cuối cùng sau khi chuyển tiếp thành công.
+
+          **3. Ví dụ minh họa**
+
+          | Trạng thái nguồn | Sự kiện | Guard Condition | Hành động phụ | Trạng thái đích |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `DRAFT` | `Submit` | Đủ trường bắt buộc | Gửi email tới người duyệt | `PENDING_APPROVAL` |
+          | `PENDING_APPROVAL` | `Approve` | Vai trò = Manager | Ghi audit + kích hoạt cấp phát | `APPROVED` |
+          | `PENDING_APPROVAL` | `Reject` | Có lý do từ chối | Thông báo người tạo | `DRAFT` (hoặc `REJECTED`) |
+          | `DRAFT` / `PENDING` | `Cancel` | Chủ sở hữu / Admin | Giải phóng tài nguyên giữ chỗ | `CANCELLED` |
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Không chỉ kiểm tra tên `status` đổi đúng trong DB — mỗi bước chuyển trạng thái phải kiểm chứng cả **Guard Condition** (ví dụ thiếu lý do từ chối thì không được chuyển) và **Side Effects** (ví dụ không gửi email hai lần hoặc quên hoàn tồn kho khi hủy).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế kiểm thử cho chuyển trạng thái không hợp lệ và xác định kết quả từ chối cần quan sát ra sao?"
+        knowledge: "Khai thác các ô trống hoặc chuyển tiếp cấm trong bảng trạng thái (negative state transitions): gửi sự kiện không hợp lệ ở từng trạng thái (như duyệt lại đơn đã hủy) và kiểm chứng cả phản hồi từ chối lẫn bất biến trạng thái không bị biến đổi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi thiết kế các ca kiểm thử chuyển trạng thái không hợp lệ bằng cách **khai thác toàn bộ các ô trống (chuyển tiếp cấm) trong State Table** — gửi trực tiếp từng sự kiện bị cấm qua API ở mỗi trạng thái, và kiểm chứng đồng thời **mã lỗi từ chối**, **trạng thái gốc không đổi**, và **không phát sinh tác dụng phụ**.
+
+          **2. Quy trình thiết kế và quan sát cho Chuyển trạng thái âm tính**
+
+          - **Bước 1 — Dựng bảng đầy đủ `States × Events`:** Bất kỳ ô nào không có đường chuyển hợp lệ (ví dụ: `CANCELLED + Approve`, `APPROVED + Submit`, `DRAFT + Approve`) đều là một ca **Negative State Transition**.
+          - **Bước 2 — Gọi trực tiếp API bỏ qua UI:** Vì trên giao diện thường ẩn nút "Duyệt" ở đơn đã hủy, ca test bắt buộc phải gọi thẳng endpoint (`POST /requests/{id}/approve`) bằng URL/API hoặc mô phỏng tab mở lâu (TOCTOU).
+          - **Bước 3 — Xác minh 3 kết quả sau từ chối:**
+            1. HTTP status từ chối rõ ràng (`409 Conflict` hoặc `400`/`422`), không trả `200` hay `500`.
+            2. Truy vấn lại DB thấy `status` vẫn giữ nguyên trạng thái trước đó (ví dụ vẫn là `CANCELLED`, không bị kéo lùi hay ghi đè).
+            3. Kiểm tra không có tác dụng phụ nào phát sinh (0 email gửi đi, 0 giao dịch hoàn tiền/trừ tiền lặp lại).
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Bảng ô trống cần kiểm thử:
+          - [CANCELLED] + `Approve` -> API trả 409; DB vẫn `CANCELLED`; không kích hoạt cấp phát.
+          - [APPROVED]  + `Cancel` (khi đã bàn giao) -> API trả 409; DB vẫn `APPROVED`; không hoàn tiền.
+          - [CANCELLED] + `Cancel` (gửi lặp lại 2 lần) -> Request 2 trả 409 (hoặc idempotent 200), chỉ có 1 bản ghi hoàn tiền.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Trạng thái kết thúc (*Terminal States* như `CANCELLED` hoặc `COMPLETED`) là nơi hay bị bỏ sót bảo vệ nhất trên backend, dễ xảy ra lỗi chuyển ngược trạng thái khi nhận sự kiện lặp hoặc sự kiện đến trễ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định những chuỗi sự kiện nào cần kiểm thử khi lỗi chỉ xuất hiện sau nhiều lần chuyển trạng thái?"
+        knowledge: "Khái niệm chuyển tiếp bậc cao (N-switch coverage, ví dụ 1-switch cho cặp chuyển tiếp liên tiếp và vòng lặp trạng thái như sửa-chờ duyệt-từ chối-gửi lại) để phát hiện trạng thái rò rỉ hoặc dữ liệu tích lũy sai qua nhiều bước."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi lỗi chỉ bộc lộ sau nhiều bước chuyển trạng thái nối tiếp (như tích lũy sai số dư, kẹt tham chiếu cũ hoặc vòng lặp từ chối–gửi lại), tôi nâng mức bao phủ từ chuyển tiếp đơn (`0-switch`) lên **chuỗi chuyển tiếp bậc cao (`N-switch coverage`, phổ biến là `1-switch` cho cặp 2 bước liên tiếp) và kịch bản vòng lặp trạng thái**.
+
+          **2. Các mẫu chuỗi sự kiện trọng tâm cần kiểm thử**
+
+          - **Cặp chuyển tiếp liên tiếp (`1-switch`):** Mọi cặp `(Trạng thái A -> B -> C)` hợp lệ liên tiếp nhau để kiểm tra trạng thái/dữ liệu từ bước `A -> B` có làm hỏng điều kiện ở bước `B -> C` không.
+          - **Chuỗi vòng lặp khứ hồi (Loop / Rework Transitions):** Ví dụ `DRAFT -> Submit -> PENDING -> Reject -> DRAFT -> Edit -> Submit -> PENDING -> Approve` — rất hay bắt lỗi ghi đè mất lý do từ chối cũ, nhân đôi thông báo hoặc tăng nhầm bộ đếm phiên bản.
+          - **Chuỗi tích lũy giới hạn (Cumulative Chains):** Như hoàn tiền nhiều lần liên tiếp (`1000k -> hoàn 400k -> hoàn 300k -> thử hoàn 400k`), hoặc nhập sai OTP nhiều lần rồi nhập đúng.
+          - **Chuỗi quay ngược bước (Backtrack):** Chọn ghế -> áp voucher -> quay lại đổi ghế -> thanh toán.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Chỉ chạy `0-switch` (từng bước riêng lẻ) sẽ BỎ LỌT:
+          - Chuỗi vòng lặp: `Tạo đơn nháp -> Gửi duyệt -> Bị từ chối -> Sửa số tiền nhỏ hơn -> Gửi duyệt lại -> Duyệt`.
+          - Lỗi hay gặp ở bước duyệt cuối: hệ thống vẫn giữ snapshot số tiền cũ từ lần `Submit` thứ nhất hoặc giữ cờ "Đã từ chối" ngăn xuất hóa đơn!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** `N-switch` càng lớn thì số chuỗi tăng theo cấp số nhân. Thực tế không bao giờ phủ hết `2-switch` hay `3-switch` cho toàn bộ hệ thống; hãy chọn **`1-switch` có mục tiêu** kết hợp với các **vòng lặp có thay đổi dữ liệu ở giữa** nơi rủi ro rò rỉ trạng thái cao nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi trạng thái phụ thuộc vào thời hạn hoặc sự kiện bất đồng bộ, bạn sẽ đưa điều kiện thời gian vào test case như thế nào?"
+        knowledge: "Mô hình hóa thời gian hết hạn và tác nhân bất đồng bộ thành sự kiện kích hoạt (timeout event / webhook trễ) trong mô hình trạng thái, đồng thời thiết kế kiểm thử tranh chấp (race condition) khi sự kiện người dùng và hết hạn xảy ra sát nhau."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi mô hình hóa thời hạn hết hạn và phản hồi bất đồng bộ như những **sự kiện kích hoạt tường minh (`TimeoutEvent`, `WebhookEvent`) trong State Transition Model**, đồng thời kiểm thử ba lớp: **ranh giới thời gian (`T-1`, `T`, `T+1`)**, **sự kiện đến sai thứ tự**, và **tranh chấp ngay tại mốc hết hạn**.
+
+          **2. Cách đưa yếu tố thời gian và bất đồng bộ vào Test Case**
+
+          - **Biến thời gian thành sự kiện tất định:** Thay vì dùng `Thread.sleep(10 phút)`, thiết kế test sử dụng **đồng hồ kiểm soát được (`Clock` / time-travel)** hoặc TTL rút ngắn cấu hình được để kích hoạt chính xác mốc ranh giới (ví dụ `09:59`, `10:00`, `10:01`).
+          - **Kiểm tra tái xác minh lúc sử dụng (TOCTOU):** Người dùng mở bước thanh toán lúc ghế còn giữ chỗ, chờ qua mốc hết hạn + 1 giây rồi mới bấm Thanh toán -> phải từ chối và không trừ tiền.
+          - **Kịch bản sự kiện bất đồng bộ đến trễ / đảo ngược:** Giả lập `Delivered` tới trước `InTransit`, hoặc `BookingCancelled` chạy xong trước `BookingCreated` để xác nhận máy trạng thái chỉ tiến một chiều.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Mô hình giữ ghế TTL = 10 phút (600s):
+          - TC-TIME-01 (Biên hợp lệ): Giữ lúc T=0 -> Thanh toán lúc T=599s -> Thành công (BOOKED).
+          - TC-TIME-02 (Biên hết hạn): Giữ lúc T=0 -> Thanh toán lúc T=601s -> Từ chối 410 Gone, ghế về AVAILABLE.
+          - TC-RACE-03 (Tranh chấp): User A giữ tới T=601s -> User B đặt và trả xong -> User A bấm thanh toán -> Từ chối 409, chỉ B có vé!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng viết test case phụ thuộc `sleep(600_000)` (chờ 10 phút thật) hay lấy giờ hệ thống thực mà không tiêm `Clock` — bộ test sẽ cực chậm và không bao giờ chạy được trên CI/CD.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ dùng đồ thị hoặc mô hình trạng thái để đo độ bao phủ trạng thái và chuyển tiếp ra sao?"
+        knowledge: "Các tiêu chí bao phủ đồ thị trạng thái: bao phủ mọi trạng thái (all-states), bao phủ mọi chuyển tiếp hợp lệ (all-transitions / 0-switch), bao phủ cặp chuyển tiếp (1-switch) và kiểm thử chuyển tiếp không hợp lệ, tính tỷ lệ phần trăm đạt được trên tổng mô hình."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi đo độ bao phủ trên mô hình trạng thái theo **thước đo phân cấp từ cơ bản đến chặt chẽ**: từ *All-States* (đi qua mọi nút), *All-Transitions / 0-Switch* (đi qua mọi cạnh hợp lệ), đến *1-Switch* (mọi cặp cạnh liên tiếp) và *Invalid Transition Coverage* (mọi ô trống bị cấm trong bảng trạng thái).
+
+          **2. Bốn mức độ đo bao phủ đồ thị trạng thái**
+
+          | Tiêu chí bao phủ | Công thức đo | Mức độ phát hiện lỗi |
+          | :--- | :--- | :--- |
+          | **All-States (Đỉnh)** | `Số trạng thái đã thăm / Tổng số trạng thái` | Yếu nhất: có thể thăm hết 4 trạng thái qua 1 đường thẳng mà bỏ qua nhánh Reject/Cancel |
+          | **All-Transitions (`0-Switch`, Cạnh)** | `Số chuyển tiếp hợp lệ đã test / Tổng số chuyển tiếp hợp lệ` | Tiêu chuẩn tối thiểu bắt buộc cho mọi luồng nghiệp vụ |
+          | **`1-Switch` Coverage (Cặp cạnh)** | `Số cặp chuyển tiếp liên tiếp đã test / Tổng cặp hợp lệ` | Cao: bắt lỗi rò rỉ dữ liệu hoặc cờ sai qua 2 bước kế tiếp / vòng lặp |
+          | **Invalid Transitions (Ô cấm)** | `Số cặp (State, Event) cấm đã test / Tổng ô trống State Table` | Rất cao cho bảo mật và toàn vẹn trạng thái trên backend API |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Đồ thị có 4 trạng thái, 6 chuyển tiếp hợp lệ, 4 sự kiện (tổng 4×4 = 16 ô bảng trạng thái, trong đó 10 ô là chuyển tiếp cấm):
+          - Test suite A đi qua 4 trạng thái bằng 3 chuyển tiếp -> 100% All-States, nhưng chỉ 50% All-Transitions (bỏ sót nhánh Reject, Cancel)!
+          - Test suite chuẩn: đạt 100% All-Transitions (6/6 cạnh) + 100% Invalid Transitions quan trọng (10/10 ô cấm qua API) + các cặp 1-switch vòng lặp chính.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đạt `100% All-States` là cái bẫy rất dễ đánh lừa người mới — bạn có thể đi thăm đủ mọi trạng thái mà vẫn bỏ sót hoàn toàn các đường chuyển quan trọng như `PENDING -> CANCELLED` hay `REJECTED -> DRAFT`. Tiêu chuẩn thực chiến tối thiểu luôn phải là **100% All-Transitions (`0-Switch`) + Negative State Transitions**.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn kiểm thử cặp đôi khi số tổ hợp cấu hình đầu vào quá lớn bằng những giả định nào?"
+        knowledge: "Nguyên lý kiểm thử tổ hợp cặp đôi (Pairwise / 2-wise combinatorial testing): dựa trên giả định phần lớn lỗi phát sinh từ tương tác của đơn tham số hoặc cặp hai tham số, dùng thuật toán sinh tập phủ mọi cặp giá trị để giảm mạnh số ca kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi chọn **Pairwise Testing (kiểm thử tổ hợp cặp đôi — 2-wise)** khi số tổ hợp đầu vào bùng nổ quá lớn để chạy hết, dựa trên giả định thực nghiệm cốt lõi rằng **đa số lỗi cấu hình phát sinh do giá trị của một tham số đơn lẻ hoặc tương tác giữa hai tham số với nhau**, chứ hiếm khi đòi hỏi đúng 4–5 tham số cùng rơi vào giá trị đặc biệt mới lỗi.
+
+          **2. Các giả định và điều kiện áp dụng Pairwise hiệu quả**
+
+          - **Giả định 1 — Tương tác chủ yếu ở bậc 1 và bậc 2:** Lỗi xuất hiện khi kết hợp cặp `(A_i, B_j)` bất kỳ (ví dụ *Trình duyệt Safari + Thanh toán ApplePay*, hoặc *Hạng VIP + Mã giảm giá %*), không phụ thuộc đồng thời 4–5 biến khác.
+          - **Giả định 2 — Các tham số có tập giá trị rời rạc độc lập (hoặc ít ràng buộc chéo):** Mỗi biến đã được rút gọn bằng *Phân lớp tương đương* và *BVA* trước khi đưa vào ma trận sinh tổ hợp.
+          - **Giả định 3 — Có thể khai báo Constraint loại trừ cặp bất hợp lệ:** Ví dụ loại bỏ cặp `(OS = iOS, Browser = EdgeLegacy)` để công cụ sinh không tạo tổ hợp vô nghĩa.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Màn hình Cấu hình & Checkout có 5 tham số (mỗi tham số 3 lựa chọn):
+          - Kiểm thử vét cạn toàn bộ (Exhaustive): 3^5 = 243 kịch bản.
+          - Áp dụng Pairwise (2-wise): chỉ cần ~11–13 kịch bản nhưng bảo đảm 100% mọi cặp giá trị giữa 2 tham số bất kỳ đều xuất hiện ít nhất 1 lần!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Pairwise **chỉ định hướng chọn tổ hợp tham số**, nó không biết giá trị nào có giá trị biên hay lớp tương đương quan trọng nếu bạn đưa dữ liệu rác vào. Ngoài ra, đừng dùng Pairwise thay thế cho test chuỗi thời gian/trạng thái, và luôn kiểm tra xem có ngoại lệ nào cần tới tương tác `3` tham số hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Khi tương tác giữa ba điều kiện có thể gây lỗi, bạn sẽ bổ sung trường hợp nào ngoài bộ pairwise thông thường?"
+        knowledge: "Giới hạn của phủ cặp đôi (2-wise) và cách mở rộng bằng t-wise (ví dụ 3-wise cho nhóm tham số có ràng buộc nghiệp vụ chặt) hoặc bổ sung có mục tiêu các bộ ba có rủi ro cao đã nhận diện từ phân tích nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Vì Pairwise (`2-wise`) chỉ bảo đảm phủ mọi cặp hai điều kiện nên có thể bỏ lọt lỗi chỉ kích hoạt khi **3 điều kiện cùng xảy ra đồng thời**; để khắc phục, tôi **nâng mức lên `3-wise` cục bộ (variable-strength combinatorial testing)** cho nhóm tham số có tương tác chặt, hoặc **bổ sung tường minh các bộ ba rủi ro cao** từ bảng quyết định/lịch sử lỗi.
+
+          **2. Hai cách khắc phục điểm mù tương tác 3 điều kiện**
+
+          - **Cách 1 — Tổ hợp đa cường độ (Mixed-Strength / Selective 3-wise):** Nếu tổng thể có `8` tham số, không cần chạy `3-wise` cho cả 8 biến (rất lớn), mà chỉ áp đặt `3-wise` cho nhóm `3–4` biến liên quan mật thiết (ví dụ *Loại khách hàng × Mã giảm giá × Ngưỡng miễn phí ship*), các biến còn lại giữ `2-wise`.
+          - **Cách 2 — Bổ sung thủ công các bộ ba kịch bản trọng điểm (Targeted Seed Cases):** Từ buổi review nghiệp vụ hoặc danh mục lỗi lịch sử, đưa thẳng những tổ hợp 3 biến cụ thể vào danh sách *seed* bắt buộc của bộ test.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Lỗi thực tế chỉ xảy ra khi đồng thời:
+          (1) Có mã giảm giá + (2) Đơn hàng ban đầu đạt ngưỡng freeship 300k + (3) Loại giao hàng Hỏa tốc.
+          - Pairwise (2-wise) có thể test đủ từng cặp (1,2), (2,3), (1,3) ở các ca khác nhau nhưng chưa từng gộp cả (1+2+3) vào 1 ca -> BỎ LỌT!
+          - Giải pháp: Đưa nhóm 3 biến `{Coupon, SubtotalThreshold, ShippingMethod}` lên `3-wise` hoặc thêm ca seed cụ thể `(Có mã giảm + Đúng 300k + Hỏa tốc)`.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Khi giải thích trong phỏng vấn, nhắc đến **Variable-Strength Combinatorial Testing (kết hợp `2-wise` toàn cục + `3-wise` cho cụm rủi ro cao)** cho thấy bạn hiểu rõ giới hạn thực tế của Pairwise thay vì áp dụng máy móc.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: Thiết kế dữ liệu, kỳ vọng và kỹ thuật bổ sung
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt trường hợp dương tính, âm tính và kiểm thử lạm dụng ở cấp độ thiết kế kịch bản như thế nào?"
+        knowledge: "Phân loại mục tiêu kịch bản: kiểm thử dương tính (positive: dữ liệu hợp lệ tạo kết quả đúng), âm tính (negative: dữ liệu/trạng thái sai bị từ chối chuẩn xác) và kiểm thử lạm dụng (abuse/misuse: cố tình thao tác sai mục đích, vượt quyền, chèn payload bất thường để bảo vệ tính an toàn)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Ở cấp độ thiết kế kịch bản, tôi tách rõ ba nhóm theo **ý định sử dụng và kỳ vọng bảo vệ**: **Dương tính (Positive)** chứng minh hệ thống làm đúng cho người dùng hợp lệ, **Âm tính (Negative)** chứng minh hệ thống từ chối sạch sẽ các sai sót vô tình, còn **Lạm dụng (Abuse/Misuse)** giả lập kẻ cố tình phá hoại hoặc khai thác lỗ hổng để bảo vệ tính an toàn của hệ thống.
+
+          **2. Bảng so sánh Positive, Negative và Abuse Test Cases**
+
+          | Loại kịch bản | Ý định đầu vào | Ví dụ mục tiêu kiểm chứng |
+          | :--- | :--- | :--- |
+          | **Dương tính (Positive)** | Người dùng dùng đúng quy trình với dữ liệu hợp lệ | Đặt đơn `quantity=2`, áp mã hợp lệ -> trả `201`, lưu DB đúng số tiền |
+          | **Âm tính (Negative)** | Người dùng nhập nhầm hoặc vi phạm điều kiện nghiệp vụ thông thường | Nhập `quantity=0/-1`, sai mật khẩu cũ, hủy đơn khi đang `SHIPPING` -> trả `400/409`, không hỏng trạng thái |
+          | **Lạm dụng (Abuse / Misuse)** | Kẻ tấn công/bot cố tình vượt UI, chèn payload hoặc trục lợi | Gửi `userId` người khác (IDOR), gửi `quantity=-5` mong hoàn tiền dương, phát lại callback thanh toán 10 lần song song, chèn `<script>`/SQLi/`../` |
+
+          **3. Ví dụ minh họa**
+
+          Với chức năng **Áp mã giảm giá**:
+          - *Positive:* Mã hợp lệ, đơn đủ điều kiện -> giảm đúng số tiền.
+          - *Negative:* Mã hết hạn -> báo lỗi `"Mã đã hết hạn"`.
+          - *Abuse:* Dùng token khác tài khoản gửi 20 request đồng thời với cùng mã dùng 1 lần để trục lợi nhiều đơn giảm giá -> chỉ tối đa 1 đơn được áp dụng.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nhiều bộ test chỉ dừng ở *Negative* kiểu "bỏ trống ô nhập" trên UI mà thiếu hẳn *Abuse* (gọi thẳng API bỏ qua nút khóa trên UI, gửi giá trị âm để đảo dấu cộng tiền, race condition), trong khi đó mới là những lỗi gây thiệt hại tài chính thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định test case nào có thể tái sử dụng dữ liệu chung và trường hợp nào cần dữ liệu độc lập để tránh phụ thuộc ra sao?"
+        knowledge: "Phân biệt dữ liệu chỉ đọc (read-only reference data có thể dùng chung giữa nhiều test) với dữ liệu bị biến đổi hoặc xóa (mutable state cần tạo cô lập riêng cho từng test case) nhằm tránh nhiễu chéo và phụ thuộc thứ tự chạy."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi phân tách dữ liệu theo **tính bất biến (immutability)**: **dữ liệu tham chiếu chỉ đọc (Read-Only Reference Data)** có thể tái sử dụng chung giữa các test case để tăng tốc chạy, còn bất kỳ **dữ liệu nào bị tạo mới, cập nhật hay xóa (Mutable State)** bắt buộc phải cô lập riêng cho từng ca test để tránh nhiễu chéo và chạy song song an toàn.
+
+          **2. Bảng quy tắc phân loại tái sử dụng vs cô lập dữ liệu**
+
+          | Loại dữ liệu | Đặc điểm hành vi trong test | Chiến lược quản lý |
+          | :--- | :--- | :--- |
+          | **Read-Only Reference Data** | Danh mục tỉnh/thành, bảng thuế suất, sản phẩm mẫu chỉ đọc xem/tìm kiếm | Seed một lần dùng chung cho cả suite (cấm các ca test sửa/xóa bản ghi này) |
+          | **Mutable State Data** | Tài khoản sẽ đổi mật khẩu/khóa, đơn hàng sẽ hủy/hoàn tiền, tồn kho sẽ trừ, voucher dùng 1 lần | Mỗi ca test **tự sinh dữ liệu riêng qua factory/API** với ID duy nhất và dọn sau khi chạy |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Dùng chung được: `GET /api/products?category=laptop` đọc danh sách laptop mẫu bất biến.
+          - PHẢI cô lập riêng: Test xóa khách hàng (soft delete), test khóa tài khoản, test trừ tồn kho món cuối cùng (`stock = 1`).
+            Nếu 2 ca dùng chung `SKU-LAST-ONE`, ca chạy trước mua hết làm ca chạy sau fail ngẫu nhiên!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Một lỗi kinh điển là cho 10 bài test dùng chung một tài khoản `"test-user@example.com"` nhưng có 1 bài test **đổi mật khẩu hoặc vô hiệu hóa tài khoản đó** — khi chạy song song hoặc đổi thứ tự chạy, toàn bộ 9 bài kia gãy hàng loạt!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế dữ liệu kiểm thử đại diện cho thực tế nhưng không chứa thông tin cá nhân nhạy cảm bằng cách nào?"
+        knowledge: "Các kỹ thuật chuẩn bị dữ liệu an toàn và chân thực: dữ liệu tổng hợp theo phân bố thực (synthetic data), ẩn danh hóa/giả lập (masking, tokenization, pseudonymization) tách biệt hoàn toàn khỏi PII thật và bảo đảm giữ nguyên ràng buộc định dạng cùng trường hợp biên thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để vừa giống thực tế vừa bảo đảm an toàn thông tin (không chứa PII thật), tôi ưu tiên dùng **dữ liệu tổng hợp theo phân bố thống kê thực tế (Synthetic Data)** cho kiểm thử chức năng/biên và áp dụng **ẩn danh hóa giữ định dạng (Format-Preserving Masking / Tokenization)** khi cần tập dữ liệu quy mô lớn.
+
+          **2. Cơ chế thiết kế dữ liệu chân thực mà không dùng PII thật**
+
+          - **Tổng hợp theo đặc trưng miền thực (Domain-Aware Synthetic Data):** Sinh dữ liệu giả hợp lệ về cấu trúc (tên tiếng Việt có dấu, độ dài chuỗi dài/ngắn giống thực tế, tỷ lệ null/tùy chọn, phân bố hạng khách hàng) bằng Test Data Factory / Faker có seed cố định.
+          - **Bảo toàn ràng buộc định dạng & trường hợp biên:** SĐT giả theo đầu số hợp lệ (`0900xxxxxx`), email dùng tên miền an toàn riêng (`.test.local` hoặc `@example.com` theo RFC 2606) để không bao giờ gửi nhầm email/SMS ra khách hàng thật.
+          - **Masking/Tokenization khi mượn cấu trúc dữ liệu lớn:** Với test hiệu năng hoặc báo cáo, thay toàn bộ họ tên, email, CCCD, số thẻ bằng giá trị băm/giả lập, chỉ giữ lại phân bố số lượng bản ghi và khóa liên kết.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Không dùng: `nguyen.van.a@gmail.com` hay số điện thoại thật lấy từ production.
+          - Dùng Synthetic Factory:
+            * Email: `e2e-u1042@example.test` (domain an toàn không tồn tại thật)
+            * Tên khách: `"Đặng Thị Ngọc Ánh (Test-1042)"` (giữ được dấu tiếng Việt `Đ`, thanh sắc/hỏi, độ dài thực tế)
+            * Số thẻ: dùng số thẻ test chính thức của sandbox thanh toán.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Dữ liệu test ngẫu nhiên kiểu `"test1"`, `"abc"`, `"111111"` thường quá sạch và quá ngắn so với dữ liệu thực tế — khiến bộ test bỏ sót lỗi cắt chữ UI, lỗi tràn cột DB với chuỗi Unicode dài, hay lỗi tìm kiếm có dấu tiếng Việt.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi kết quả phụ thuộc vào múi giờ, ngôn ngữ hoặc định dạng số, bạn sẽ thiết kế dữ liệu và kỳ vọng như thế nào?"
+        knowledge: "Thiết kế dữ liệu và oracle theo ngữ cảnh bản địa hóa (locale/timezone-aware testing): tách phần lưu trữ chuẩn hóa (UTC/ISO-8601, số chuẩn) khỏi tầng định dạng hiển thị, kiểm thử qua mốc ranh giới ngày, DST và định dạng dấu thập phân/phân cách nghìn theo từng locale."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi đầu ra phụ thuộc vào múi giờ, ngôn ngữ hoặc định dạng số, tôi **tách biệt kiểm chứng lớp dữ liệu lõi (lưu chuẩn UTC / số nguyên chuẩn) với lớp hiển thị (định dạng theo `locale` & `timezoneId`)**, đồng thời thiết kế test case ở các mốc **chuyển ngày `00:00`, đổi giờ mùa hè (DST) và khác biệt dấu thập phân (`.` vs `,`)**.
+
+          **2. Chiến lược thiết kế dữ liệu & kỳ vọng theo Locale / Timezone**
+
+          - **Với Múi giờ (Timezone):**
+            - Neo *Oracle* ở dữ liệu gốc là mốc thời gian tuyệt đối `UTC` (`2026-01-15T02:00:00Z`).
+            - Thiết kế cặp người tạo và người xem ở 2 múi giờ khác nhau (`Asia/Ho_Chi_Minh` UTC+7 vs `Europe/Paris` UTC+1 mùa đông / UTC+2 mùa hè DST) và kiểm tra ca **vượt mốc nửa đêm `00:00` làm đổi ngày**.
+            - Trong lọc báo cáo ngày, đặt dữ liệu sát mép `00:00:00` và `23:59:59.999` của múi giờ người dùng.
+          - **Với Ngôn ngữ & Định dạng số (i18n/l10n):**
+            - Khóa rõ `locale` trên trình duyệt/API (`Accept-Language`) khi thực thi để kết quả không trôi theo máy chạy.
+            - Kiểm tra đúng dấu phân cách nghìn và thập phân theo locale (ví dụ `en-US`: `1,234.56` vs `vi-VN`: `1.234,56`) và thông báo lỗi từ backend đồng bộ với ngôn ngữ đã chọn.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Cuộc hẹn tạo tại Hà Nội (UTC+7): `2026-01-16 02:00`
+          - Expected DB/API (UTC): `2026-01-15T19:00:00Z`
+          - Expected UI (Viewer ở Paris UTC+1): `2026-01-15 20:00` (đổi cả giờ lẫn lùi 1 ngày!)
+          - Expected UI (Viewer ở Paris tháng 7 DST UTC+2): chênh 5 giờ thay vì 6 giờ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Rất nhiều bài test chạy tốt trên máy dev ở Việt Nam (`UTC+7`) nhưng lên CI (`UTC+0`) lại fail ở các mốc sát nửa đêm vì test case viết kỳ vọng phụ thuộc `LocalDate.now()` của máy chạy thay vì cố định `Clock` và `ZoneId`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chỉ rõ kết quả kỳ vọng cho cả thay đổi trạng thái hệ thống và thông báo trả về trong một test case ra sao?"
+        knowledge: "Thiết kế hậu điều kiện toàn diện (comprehensive expected results): tách rõ phản hồi tức thời cho người dùng/API (mã trạng thái, thông báo) với thay đổi trạng thái bền vững phía sau (bản ghi DB, số dư, hàng đợi) để tránh chỉ kiểm bề mặt."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Trong mỗi test case, tôi luôn tách phần kết quả kỳ vọng thành hai nửa bắt buộc: **Phản hồi tức thời ở bề mặt (UI message / HTTP response)** và **Hậu điều kiện bền vững ở hệ thống phía sau (DB state / số dư / trạng thái khóa)** để không bị đánh lừa bởi lỗi giao diện báo thành công giả.
+
+          **2. Cấu trúc Expected Result hai lớp**
+
+          - **Lớp 1 — Phản hồi trực tiếp cho tác nhân gọi:**
+            - *API:* HTTP Status Code (`201`, `400`, `409`), mã lỗi nghiệp vụ (`QUANTITY_OUT_OF_RANGE`), và các trường dữ liệu chính trong payload.
+            - *UI:* Thông báo hiển thị đúng ngữ cảnh, trạng thái nút bấm (disabled/enabled), và dữ liệu giữ lại hay xóa sau **tải lại trang (reload)**.
+          - **Lớp 2 — Hậu điều kiện trạng thái hệ thống (Post-Conditions):**
+            - Bản ghi nào được thêm/sửa/xóa trong DB (hoặc vẫn giữ nguyên không đổi khi ca âm tính bị từ chối!).
+            - Các giá trị dẫn xuất (tổng tiền, tồn kho, số dư hoàn còn lại) và hành động kế tiếp (ví dụ đổi mật khẩu sai -> đăng nhập lại bằng mật khẩu cũ phải vẫn thành công).
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          TC-CART-01: Cập nhật số lượng sản phẩm duy nhất trong giỏ về 0
+          - Expected Surface Response: API trả `200 OK`; UI hiển thị giỏ hàng trống và nút Thanh toán bị khóa.
+          - Expected System State (Post-condition):
+            1) Bản ghi sản phẩm bị xóa khỏi bảng `cart_items` trong DB (không còn dòng `quantity=0`).
+            2) `subtotal = 0`, `shippingFee = 0`, `grandTotal = 0` khớp khi gọi lại `GET /api/cart` và sau khi reload trang.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Với các **ca kiểm thử âm tính** (ví dụ gửi số lượng `1.000` vượt trần `999`), nhiều người chỉ ghi *"API trả 400"* mà quên kiểm tra hậu điều kiện *"DB không có đơn hàng nào được tạo thêm"*. Nếu thiếu vế sau, bạn sẽ bỏ lọt lỗi hệ thống ghi nhầm trước khi văng lỗi!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra tính nhất quán giữa kết quả hiển thị, dữ liệu lưu trữ và sự kiện được phát ra bằng những quan sát nào?"
+        knowledge: "Kỹ thuật kiểm chứng đa điểm quan sát (multi-layer assertion): đối chiếu cùng một mã giao dịch và giá trị nghiệp vụ qua giao diện/phản hồi API, truy vấn dữ liệu lưu trữ bền vững và payload sự kiện miền (domain event/audit log) phát sinh."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để bảo đảm tính nhất quán xuyên tầng, tôi thiết kế các **điểm quan sát đối chiếu chéo (Cross-Layer Assertions)** neo theo cùng một định danh giao dịch (`orderId`/`bookingId`), kiểm tra ba nơi khớp nhau tuyệt đối: **kết quả hiển thị trên giao diện**, **dữ liệu lưu trữ bền vững ở backend** và **sự kiện/thông điệp phát ra**.
+
+          **2. Ba điểm quan sát cần đối chiếu**
+
+          - **Điểm 1 — Giao diện & Phản hồi API:** Mã đơn/mã ghế, tổng tiền (sau giảm giá, thuế, phí ship) và trạng thái hiển thị trên màn xác nhận (và sau khi reload).
+          - **Điểm 2 — Dữ liệu lưu trữ bền vững (DB / API đọc lại nguồn chân lý):** Truy vấn bản ghi thực tế trong dịch vụ lõi để bảo đảm không có lỗi làm tròn lệch giữa frontend và backend, không kẹt tham chiếu cũ (như đặt ghế B5 nhưng DB lưu A1).
+          - **Điểm 3 — Sự kiện miền / Hàng đợi / Audit Log:** Kiểm tra sự kiện phát ra (ví dụ `OrderConfirmedEvent`, nội dung email thông báo hoặc hóa đơn PDF) chứa đúng mã định danh, số tiền và trạng thái cuối cùng, không phát sự kiện trùng hoặc sự kiện lỗi thời sau khi đã hủy.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Hành trình Đặt chỗ: Chọn A1 -> Áp voucher -> Quay lại đổi sang B5 -> Thanh toán:
+          1) UI & Receipt: hiển thị ghế `B5`, số tiền `200.000đ`.
+          2) DB (`bookings` & `seats`): `booking.seat_id == 'B5'`, ghế `B5` trạng thái `BOOKED`, ghế `A1` vẫn `AVAILABLE`.
+          3) Event/Email xuất vé: chỉ có 1 `TicketIssuedEvent` với `seatId='B5'`, `paidAmount=200000`.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Khi sự kiện được phát bất đồng bộ, điểm quan sát thứ 3 không kiểm tra ngay lập tức sau HTTP `202`, mà dùng **polling có giới hạn SLA** để kiểm tra hộp thư giả/broker/audit log cho tới khi thông điệp hội tụ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi nghiệp vụ có nhiều phép làm tròn, bạn sẽ xác định quy tắc kỳ vọng và giá trị biên của sai số như thế nào?"
+        knowledge: "Quy tắc số học chính xác trong nghiệp vụ tài chính/đo lường: xác định rõ chế độ làm tròn (HALF_UP, HALF_EVEN, làm tròn từng bước hay cuối cùng), dùng kiểu số thập phân chính xác thay vì dấu phẩy động nhị phân và định nghĩa ngưỡng dung sai (tolerance) cụ thể nếu được phép."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi nghiệp vụ có nhiều phép làm tròn (giảm giá, thuế VAT, chia tỷ lệ hoặc quy đổi ngoại tệ), tôi xác định kỳ vọng bằng cách chốt rõ **chế độ làm tròn (`HALF_UP` vs `HALF_EVEN`)**, **vị trí làm tròn (từng dòng hay trên tổng cuối)** và dùng **số thập phân chính xác (`BigDecimal`)** cùng kiểm tra biên nửa đơn vị (`.5`) và bất biến bảo toàn tổng.
+
+          **2. Ba yếu tố phải khóa chặt khi thiết kế test case làm tròn**
+
+          - **Chế độ làm tròn & vị trí làm tròn:** Làm rõ với PO: làm tròn từng dòng rồi cộng (`round(line1) + round(line2)`) hay cộng chính xác rồi làm tròn tổng (`round(line1 + line2)`)? Dùng `HALF_UP` (`.5` lên) hay `HALF_EVEN` (ngân hàng)?
+          - **Giá trị biên nửa đơn vị & số lặp:** Chọn dữ liệu test rơi đúng vào đuôi `.5` (ví dụ `10.005`, `15.5`, `33.333 × 3`) và các trường hợp biểu diễn nhị phân hay lỗi như `0.1 + 0.2` (bắt lỗi dùng `float`/`double`).
+          - **Ngưỡng dung sai (Tolerance) & Bất biến phân bổ:** Với tài chính kế toán chính xác, dung sai giữa màn hình xác nhận, API và hóa đơn phải bằng **`0`**; với đo lường khoa học/xấp xỉ mới dùng dung sai tường minh (`|actual - expected| <= 0.001`), còn khi chia tổng thành `N` phần không hết phải kiểm tra *phần dư dồn vào mục cuối* để tổng các phần bằng đúng số gốc.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Giỏ hàng 3 món giá 33.333đ, giảm 10%, VAT 8%:
+          - Làm tròn từng bước (HALF_UP): tính giảm từng món vs giảm trên tổng 99.999đ cho ra kết quả khác nhau 1đ!
+          - Bộ test chọn đúng bộ số lẻ này để đối chiếu 100% giữa UI Preview, API Checkout và Hóa đơn cuối.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Một lỗi kinh điển là frontend tự tính bằng JavaScript `Number` (`double`) còn backend tính bằng `BigDecimal`, gây lệch 1–2 đồng ở màn xác nhận so với hóa đơn — test case cần thiết kế đúng những giỏ hàng giá lẻ nhiều dòng để lôi ra sự khác biệt này.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế trường hợp kiểm thử cho thao tác lặp lại để phát hiện lỗi tính lũy đẳng và nhân đôi tác dụng ra sao?"
+        knowledge: "Nguyên lý tính lũy đẳng (idempotency) và kiểm thử gửi lặp (duplicate submission/retry): thiết kế test gửi cùng yêu cầu hoặc cùng khóa lũy đẳng nhiều lần liên tiếp hoặc đồng thời để xác minh hệ thống không trừ tiền hai lần hay tạo bản ghi trùng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để phát hiện lỗi tính lũy đẳng và nhân đôi tác dụng phụ, tôi thiết kế test case **gửi lặp cùng một yêu cầu (cùng `Idempotency-Key` hoặc cùng `providerTxId`) theo cả hai kiểu: tuần tự liên tiếp và đồng thời song song**, rồi kiểm chứng phản hồi an toàn lẫn số lượng bản ghi/tác dụng phụ trong hệ thống phía sau.
+
+          **2. Ba kịch bản thiết kế cho kiểm thử Idempotency**
+
+          - **Kịch bản 1 — Gửi lặp tuần tự (Retry after Timeout / Double Click):** Gửi request giống hệt nhau 2–3 lần liên tiếp -> lần 1 tạo mới (`201`/`200`), các lần sau trả kết quả idempotent (`200` trả về đúng `orderId` ban đầu hoặc `409` rõ ràng theo hợp đồng), **không tạo thêm đơn, không trừ tồn kho lần 2, không gửi email lần 2**.
+          - **Kịch bản 2 — Gửi đồng thời (Concurrent Replay / Race Condition):** Dùng 2–5 luồng phát cùng lúc tại một barrier (`CountDownLatch`) để bắt lỗi thiếu khóa nguyên tử hoặc thiếu `UNIQUE INDEX` trong DB.
+          - **Kịch bản 3 — Cùng `Idempotency-Key` nhưng khác nội dung payload:** Cố tình gửi lại khóa cũ với số tiền mới để xác minh hệ thống từ chối (`422/409`) thay vì âm thầm trả lại kết quả cũ gây nhầm lẫn.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          TC-WEBHOOK-IDEM-01: Callback thanh toán `{txId: "VNP-998", amount: 500000}`
+          - Steps: Bắn đồng thời 2 request callback cùng lúc, sau đó bắn tiếp lần 3 sau 1 giây.
+          - Expected:
+            1) Cả 3 đều trả HTTP 200 (để đối tác ngừng retry).
+            2) DB có ĐÚNG 1 đơn hàng, 1 bản ghi thanh toán, tồn kho giảm 1, outbox gửi đúng 1 email xác nhận.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng chỉ kiểm tra mỗi việc *"API trả HTTP 200"* khi gửi lặp webhook — bạn phải đếm số bản ghi thực tế trong bảng `orders`, `payments`, `inventory` và `email_outbox` để chắc chắn không có tác dụng phụ kép.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt kiểm thử một quy tắc độc lập với kiểm thử tương tác giữa nhiều quy tắc như thế nào?"
+        knowledge: "Phân tách hai mục tiêu thiết kế: kiểm thử đơn quy tắc (cô lập các yếu tố khác ở giá trị danh định để xác minh đúng bản chất một luật) và kiểm thử tương tác (cho nhiều luật kích hoạt đồng thời để kiểm tra thứ tự áp dụng, loại trừ lẫn nhau hoặc tác dụng cộng hưởng)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          **Kiểm thử đơn quy tắc** cô lập mọi yếu tố xung quanh về giá trị danh định trung tính để xác minh một luật chạy đúng bản chất, còn **kiểm thử tương tác đa quy tắc** cố ý kích hoạt đồng thời nhiều luật trên cùng một dữ liệu để bắt lỗi **sai thứ tự áp dụng, dùng nhầm biến đầu vào hoặc xung đột ưu tiên**.
+
+          **2. Bảng phân biệt Kiểm thử Đơn quy tắc vs Tương tác Đa quy tắc**
+
+          | Tiêu chí | Đơn quy tắc (Isolated Rule) | Tương tác đa quy tắc (Rule Interaction) |
+          | :--- | :--- | :--- |
+          | **Cách chọn đầu vào** | Chỉ kích hoạt 1 quy tắc mục tiêu; các ưu đãi/điều kiện khác tắt hoặc đặt trung tính | Đầu vào nằm tại giao điểm khiến >= 2 quy tắc cùng kích hoạt hoặc đẩy giá trị qua ngưỡng của nhau |
+          | **Loại lỗi phát hiện** | Sai công thức, sai dấu biên (`>` vs `>=`) của chính quy tắc đó | Sai thứ tự trừ thuế/giảm giá, nhầm `subtotal` trước giảm vs sau giảm, cộng dồn trái phép |
+          | **Độ khó chẩn đoán khi fail** | Rất dễ (biết ngay luật nào sai) | Khó hơn nếu chưa có test đơn quy tắc chứng minh từng luật lẻ đã đúng |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Đơn quy tắc (Freeship >= 300k): Không dùng mã giảm giá -> thử 299.999đ (tính phí) và 300.000đ (miễn phí).
+          - Tương tác (Coupon + Freeship): Giỏ tạm tính 350.000đ + áp mã giảm 50.000đ -> giá trị sau giảm đúng 300.000đ!
+            -> Kiểm tra xem hệ thống lấy biến `tạm tính` hay `thực trả sau giảm` làm đầu vào cho ngưỡng freeship.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Nguyên tắc thiết kế:** Luôn viết **test đơn quy tắc xanh trước** rồi mới viết **test tương tác** — nếu chạy thẳng test tương tác mà fail, bạn sẽ không biết lỗi nằm ở công thức gốc của từng luật hay ở thứ tự ghép nối giữa chúng.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi một bước test case thất bại, bạn sẽ thiết kế đầu ra chẩn đoán nào để xác định điều kiện lỗi nhanh nhất?"
+        knowledge: "Thiết kế thông tin chẩn đoán trong kết quả kỳ vọng và báo cáo bước (giá trị đầu vào cụ thể, điều kiện biên/quy tắc đang kiểm chứng, giá trị kỳ vọng đối chiếu giá trị thực tế và ngữ cảnh trạng thái trước bước lỗi) giúp khoanh vùng ngay nguyên nhân."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để khi một bước thất bại có thể khoanh vùng lỗi ngay mà không phải chạy dò lại từ đầu, tôi thiết kế báo cáo bước và assertion luôn đi kèm **bốn thông tin chẩn đoán**: **mã quy tắc/điều kiện đang kiểm chứng**, **đầu vào & trạng thái nền trước bước lỗi**, **giá trị kỳ vọng vs thực tế có cấu trúc**, và **dấu vết tương quan (`correlationId`/URL/payload)**.
+
+          **2. Bốn thành phần đầu ra chẩn đoán cần có**
+
+          - **Ngữ cảnh nghiệp vụ & Ca đang chạy:** Ghi rõ mã quy tắc hoặc dòng tham số (`[Case: BVA_MAX_PLUS_1 | qty=1000]`) thay vì chỉ báo `AssertionFailedError`.
+          - **So sánh Expected vs Actual rõ ràng:** In đủ cả trường/bản ghi sai lệch (`Expected shipping=0 for discountedTotal=300000, but got 30000`), tránh dùng `assertTrue(ok)` không thông điệp.
+          - **Trạng thái đầu vào & Tiền điều kiện:** Lưu lại ID dữ liệu test vừa tạo (`orderId`, `userId`, `version`), biến môi trường (`timezone`, `locale`) và bước ngay trước đó.
+          - **Dấu vết kỹ thuật (khi test API/E2E):** Đính kèm `X-Correlation-ID`, HTTP request/response payload, và với UI E2E là screenshot + Playwright Trace/HAR ở thời điểm lỗi.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Assertion nghèo nàn: `Expected true but was false` (mất 20 phút debug!).
+          Assertion giàu thông tin chẩn đoán:
+          `[BR-SHIP-02][Coupon+Threshold] Expected shippingFee=0 for subtotal=350000, discount=50000 (afterDiscount=300000),
+           but API returned shippingFee=30000 (orderId=ORD-882, corrId=e2e-991a)`
+          -> Đọc 1 dòng là biết ngay lỗi off-by-one `>` tại đúng mốc 300.000 sau giảm giá!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Khi xuất đầu ra chẩn đoán lên log CI, luôn **che (redact) thông tin nhạy cảm** như mật khẩu, token `Bearer`, hoặc khóa API để vừa dễ debug vừa không vi phạm bảo mật.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ dùng kỹ thuật đoán lỗi dựa trên kinh nghiệm như thế nào mà vẫn bảo đảm những giả định được ghi nhận rõ?"
+        knowledge: "Kỹ thuật đoán lỗi có hệ thống (Error Guessing & Failure Mode Catalog): dựa trên kinh nghiệm lỗi phổ biến (tràn số, ký tự đặc biệt, đồng thời, rỗng) nhưng phải ghi rõ giả định rủi ro, điều kiện kích hoạt và liên kết vào bộ kiểm thử để đồng đội review và tái sử dụng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi sử dụng **Đoán lỗi có hệ thống (Structured Error Guessing)** như một lớp bổ sung sau các kỹ thuật hình thức (EP, BVA, Decision Table): xuất phát từ **danh mục mẫu lỗi phổ biến (Failure Mode Catalog)** nhưng bắt buộc ghi rõ **giả định lỗi, điều kiện kích hoạt và mã truy vết** để đồng đội có thể review, tranh luận và tái sử dụng.
+
+          **2. Cách biến kinh nghiệm cá nhân thành thiết kế có kỷ luật**
+
+          - **Dùng Failure Mode Checklist làm điểm neo:** Thay vì "nghĩ gì test nấy", rà theo danh sách các mẫu lỗi hay gặp theo từng miền:
+            - *Số & Tiền:* `0`, số âm, tràn `int`/`long`, chia cho `0`, làm tròn `.5`.
+            - *Chuỗi & Tệp:* UTF-8 BOM, ký tự `Đ/đ`, NFD/NFC, path traversal `../`, tệp 0 byte.
+            - *Đồng thời & Thời gian:* double-submit, hết hạn giữa chừng (TOCTOU), nhảy ngày qua `00:00` / DST.
+          - **Ghi rõ giả định trong mỗi ca Error Guessing:** Mỗi test case sinh ra phải ghi chú *"Giả định rủi ro: hệ thống có thể tự cắt/clamp số lượng 1000 về 999 khi lưu DB"* để người review hiểu mục tiêu và không xóa nhầm khi tối ưu bộ test.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Error Guessing cho chức năng nhập CSV (bổ sung sau khi đã làm BVA/EP):
+          - Ca EG-CSV-01: File CSV lưu từ Excel Windows có `UTF-8 BOM (\uFEFF)` ở đầu dòng header.
+            * Giả định rủi ro: Parser đọc nguyên `\uFEFFcode` nên báo sai tên cột đầu tiên dù file nhìn hoàn toàn bình thường.
+          - Ca EG-CSV-02: File chỉ có dòng tiêu đề (0 dòng dữ liệu).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Error Guessing **không bao giờ thay thế** các kỹ thuật hệ thống như BVA hay Decision Table — nó đóng vai trò *vợt thêm* những lỗi ngóc ngách mà đặc tả không viết thành quy tắc tường minh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: Kiểm thử theo rủi ro, độ bao phủ và chiến lược tối ưu bộ test
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá rủi ro theo xác suất và hậu quả để quyết định độ sâu kiểm thử cho từng chức năng ra sao?"
+        knowledge: "Mô hình kiểm thử dựa trên rủi ro (Risk-Based Testing): chấm điểm mức độ rủi ro sản phẩm theo hai trục khả năng xảy ra (likelihood: độ phức tạp, mức độ thay đổi, lịch sử lỗi) và mức độ tác động (impact: tài chính, pháp lý, người dùng) để phân bổ kỹ thuật và độ sâu kiểm thử tương xứng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi chấm điểm từng chức năng trên hai trục — **Xác suất xảy ra lỗi (Likelihood)** và **Mức độ hậu quả (Impact)** — rồi dùng hạng rủi ro kết quả để quyết định **chọn kỹ thuật thiết kế test nào và đầu tư độ sâu bao nhiêu** thay vì chia đều công sức cho mọi màn hình.
+
+          **2. Cơ chế ánh xạ mức rủi ro sang độ sâu kỹ thuật thiết kế**
+
+          | Hạng rủi ro (`Likelihood × Impact`) | Tiêu chí nhận diện | Kỹ thuật thiết kế & Độ sâu áp dụng |
+          | :--- | :--- | :--- |
+          | **Critical (Cao × Cao)** | Luồng tiền, bảo mật, toàn vẹn dữ liệu, logic mới/phức tạp, nhiều phụ thuộc | BVA 3 giá trị + Decision Table đầy đủ + State Transition (`1-switch` + ô cấm) + Concurrency/Abuse + E2E |
+          | **High / Medium** | Tính năng chính nhưng ít rủi ro mất dữ liệu, lỗi dễ phát hiện và sửa nhanh | Equivalence Partitioning + BVA 2 giá trị + All-Transitions (`0-Switch`) + API Test |
+          | **Low (Thấp × Thấp)** | Trang tĩnh, cấu hình phụ ít dùng, ít thay đổi, hậu quả nhỏ | 1–2 ca positive/smoke + Exploratory nhanh khi cần |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Cùng nằm trong một Sprint:
+          - Tính năng "Hoàn tiền một phần" (tiền tệ + trạng thái tích lũy + lịch sử hay lỗi): Rủi ro CRITICAL -> viết đủ BVA 3 điểm, chuỗi hoàn tích lũy, 2 request đồng thời và hậu kiểm DB.
+          - Tính năng "Cập nhật lời chào trang Giới thiệu": Rủi ro LOW -> kiểm tra lưu & tải lại 1 ca hợp lệ + 1 ca rỗng/quá dài.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Rủi ro không tĩnh mãi mãi; một tính năng `Medium` hôm nay có thể trở thành `Critical` ở bản phát hành tới nếu vừa thay đổi kiến trúc lõi hoặc xuất hiện cụm lỗi mới trên production.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi thời gian kiểm thử bị rút ngắn, bạn sẽ lựa chọn tập test case ưu tiên theo rủi ro và phạm vi thay đổi như thế nào?"
+        knowledge: "Chiến lược hồi quy có chọn lọc dưới áp lực thời gian: kết hợp xếp hạng mức rủi ro nghiệp vụ với phân tích tác động thay đổi (change impact analysis) để giữ chắc nhóm kiểm thử khói và vùng chịu ảnh hưởng trực tiếp trước khi cắt giảm vùng ít rủi ro."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi thời gian kiểm thử bị rút ngắn, tôi áp dụng **lọc ưu tiên hai lớp (Risk × Change Impact)**: bảo vệ tuyệt đối nhóm **Smoke luồng P0** và **các ca nằm trong vùng chịu tác động trực tiếp của thay đổi mã**, rồi mới rút gọn theo thứ tự ưu tiên từ cao xuống thấp cho phần còn lại.
+
+          **2. Thứ tự ưu tiên chọn Test Case dưới áp lực thời gian**
+
+          - **Nhóm 1 — Bất khả xâm phạm (Chạy 100%):** Smoke Test các hành trình sống còn (đăng nhập, tìm kiếm chính, đặt đơn/thanh toán) + toàn bộ test case `Critical` thuộc vùng vừa sửa hoặc chia sẻ code chung.
+          - **Nhóm 2 — Ưu tiên theo tác động (Impact-Driven):** Các ca `High` ở module phụ thuộc trực tiếp vào API/schema vừa đổi; dùng **Pairwise / BVA 2 giá trị** thay cho tổ hợp đầy đủ nếu cần rút gọn số dòng dữ liệu.
+          - **Nhóm 3 — Cắt giảm có báo cáo (De-scope):** Các ca `Low`, biến thể trình duyệt phụ hoặc tổ hợp ít gặp — nhưng **bắt buộc ghi nhận phần đã cắt giảm** vào báo cáo rủi ro trước release.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Release gấp chỉ còn 4 giờ kiểm thử cho bản sửa lỗi "Tính phí vận chuyển":
+          - Giữ 100%: 12 ca BVA/Coupon của Shipping & Checkout + Smoke đăng nhập/đặt hàng.
+          - Rút gọn: Chỉ chạy 1 trình duyệt chính (Chrome) + 1 viewport mobile thay vì ma trận 3 trình duyệt.
+          - Cắt bỏ đợt này (ghi nhận rủi ro): Hồi quy màn hình quản trị báo cáo PDF không dùng dịch vụ Shipping.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Tuyệt đối đừng cắt giảm bằng cách *"chạy ngẫu nhiên từ trên xuống dưới theo thứ tự danh sách, hết giờ thì dừng"* — vì các ca quan trọng nhất có thể nằm ở cuối danh sách và chưa kịp chạy!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt độ bao phủ yêu cầu, bao phủ dữ liệu đầu vào và bao phủ luồng nghiệp vụ bằng những số liệu nào?"
+        knowledge: "Các thước đo bao phủ đa chiều: tỷ lệ yêu cầu/quy tắc có test liên kết (requirements coverage), tỷ lệ phân vùng/biên/tổ hợp đầu vào được phủ (input space coverage) và tỷ lệ nhánh/trạng thái/hành trình người dùng được kiểm chứng (flow/state coverage)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi theo dõi độ bao phủ thiết kế test qua **ba chiều số liệu độc lập** trả lời ba câu hỏi khác nhau: **Bao phủ yêu cầu** (*đã test hết luật nghiệp vụ chưa?*), **Bao phủ dữ liệu đầu vào** (*đã test hết phân vùng, biên và tổ hợp chưa?*) và **Bao phủ luồng nghiệp vụ** (*đã đi qua hết trạng thái, nhánh lỗi và hành trình chưa?*).
+
+          **2. Bảng đối chiếu ba thước đo độ bao phủ**
+
+          | Chiều bao phủ | Số liệu đo cụ thể | Điểm mù nếu thiếu chiều này |
+          | :--- | :--- | :--- |
+          | **1. Bao phủ Yêu cầu** (`Requirements Coverage`) | `% Yêu cầu / Quy tắc nghiệp vụ có >= 1 Test Case liên kết trên RTM` | Có thể test rất kỹ 1 màn hình nhưng bỏ quên hẳn 1 quy tắc nghiệp vụ trong đặc tả |
+          | **2. Bao phủ Dữ liệu đầu vào** (`Input Space Coverage`) | `% Lớp tương đương, % Giá trị biên (BVA), % Cặp Pairwise hoặc Cột Decision Table được phủ` | Có ca test gắn với yêu cầu nhưng chỉ thử 1 giá trị "đẹp" giữa khoảng nên lọt lỗi off-by-one |
+          | **3. Bao phủ Luồng & Trạng thái** (`Flow/State Coverage`) | `% State, % Transition (0-switch/1-switch), % Nhánh ngoại lệ & Phục hồi` | Đầu vào đúng hết ở từng bước lẻ nhưng gãy khi chuyển trạng thái cấm hoặc quay ngược luồng |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Chức năng "Đặt phòng khách sạn":
+          - Requirements Coverage = 100% (cả 5 quy tắc đều có test).
+          - Input Space Coverage = 50% (mới test ngày bình thường, chưa test biên `checkOut == checkIn + 1` và giá trị âm).
+          - Flow/State Coverage = 60% (đủ luồng đặt thành công, nhưng thiếu luồng hết hạn giữ chỗ và hủy đơn lặp 2 lần).
+          -> Nhìn 3 số liệu biết ngay phải bổ sung đúng phần biên dữ liệu và trạng thái âm tính!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng nhầm 3 thước đo thiết kế test này với `Line/Branch Code Coverage` của mã nguồn — ngay cả khi code đạt `90% line coverage`, nếu một yêu cầu nghiệp vụ chưa từng được lập trình (`missing requirement`), chỉ số `Requirements Coverage` mới chỉ ra được lỗ hổng đó.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Vì sao số lượng test case lớn chưa đủ để khẳng định chất lượng thiết kế kiểm thử cao?"
+        knowledge: "Phân biệt số lượng (volume) với hiệu lực phát hiện lỗi (effectiveness): bộ test lớn vẫn có thể trùng lặp cùng một lớp tương đương, thiếu giá trị biên, thiếu nhánh lỗi hoặc không gắn với rủi ro trọng yếu, làm tăng chi phí bảo trì mà độ bao phủ thực chất thấp."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Số lượng test case chỉ đo **khối lượng (volume)** chứ không đo **hiệu lực phát hiện lỗi (effectiveness)**; một bộ gồm `500` test case hoàn toàn có thể chỉ kiểm đi kiểm lại cùng một lớp tương đương hợp lệ, bỏ sót giá trị biên, trạng thái cấm và gây gánh nặng bảo trì khổng lồ.
+
+          **2. Bốn lý do khiến bộ test lớn vẫn có chất lượng thấp**
+
+          - **Trùng lặp cùng phân vùng (Redundancy):** Viết 20 ca thử `quantity = 2, 5, 10, 20, 50...` đều nằm trong cùng một lớp tương đương `[1..999]` nhưng không hề thử biên `0`, `1`, `999`, `1000`.
+          - **Thiên lệch đường đi hạnh phúc (Happy-Path Bias):** 90% ca test là dữ liệu hợp lệ, thiếu hẳn nhánh ngoại lệ, phục hồi lỗi mạng và abuse testing.
+          - **Oracle nông (Weak Assertions):** Test case chạy hết luồng nhưng chỉ kiểm tra *"API trả 200"* hoặc *"màn hình có thông báo"* mà không kiểm tra dữ liệu lưu thực tế ở DB hay trạng thái sau reload.
+          - **Chi phí bảo trì & Nhiễu cao:** Bộ test phình to làm thời gian chạy chậm và mỗi lần đổi nhỏ giao diện phải sửa hàng trăm ca trùng lặp.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Bộ A (30 ca): thử 30 số tuổi ngẫu nhiên từ 20 đến 60 -> 30 ca đều thuộc 1 lớp hợp lệ duy nhất -> BỎ LỌT lỗi `> 18` tại tuổi 18!
+          - Bộ B (7 ca): 1 đại diện hợp lệ (30) + 6 điểm BVA 3 giá trị (17, 18, 19, 64, 65, 66) -> Ít hơn gấp 4 lần nhưng bắt sạch mọi lỗi lệch toán tử biên!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đánh giá năng suất người thiết kế test bằng *"mỗi ngày viết được bao nhiêu test case"* là một anti-pattern kinh điển (Goodhart's Law) — thước đo đúng phải là **tỷ lệ bao phủ rủi ro/yêu cầu với số lượng ca tối giản không dư thừa**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ rà soát một tập test case để phát hiện các trường hợp trùng mục tiêu hoặc thiếu tính phân biệt như thế nào?"
+        knowledge: "Kỹ thuật kiểm toán và tối ưu hóa bộ kiểm thử (test suite pruning): đối chiếu điều kiện kiểm thử và lớp tương đương mà mỗi ca nhắm tới, gộp hoặc loại bỏ các ca đi qua cùng nhánh logic và cùng mục tiêu xác minh mà không bổ sung giá trị phát hiện lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi kiểm toán tập test case bằng cách **ánh xạ ngược từng ca về Điều kiện kiểm thử / Lớp tương đương / Chuyển trạng thái mục tiêu**; bất kỳ hai ca nào đi qua cùng một đường dẫn logic, cùng lớp tương đương và cùng loại assertion mà không mở rộng thêm vùng rủi ro nào đều được đánh dấu để **gộp tham số hóa hoặc cắt bỏ**.
+
+          **2. Quy trình 4 bước rà soát và tinh gọn bộ Test Case**
+
+          - **Bước 1 — Nhóm theo Test Condition & Partition:** Sắp xếp các test case đang gắn vào cùng một mã yêu cầu/chức năng cạnh nhau.
+          - **Bước 2 — Phát hiện ca trùng mục tiêu (Duplicate Intent):** Tìm các ca có cùng tiền điều kiện, đầu vào rơi vào cùng một phân lớp (không phải điểm biên mới) và kiểm tra cùng một kết quả kỳ vọng.
+          - **Bước 3 — Kiểm tra tính phân biệt (Discriminating Power):** Hỏi câu hỏi: *"Nếu xóa bỏ ca này, có loại lỗi nào mà các ca còn lại không thể phát hiện được không?"* Nếu câu trả lời là *"Không"*, ca đó dư thừa.
+          - **Bước 4 — Gộp hoặc Hạ tầng (Consolidate / Push Down):** Chuyển các biến thể cùng luồng thành bảng dữ liệu của 1 ca tham số hóa, hoặc đẩy các ca kiểm tra validation thuần túy từ E2E xuống API/Unit test.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Trong chức năng Tìm kiếm sản phẩm có 4 test case:
+          - TC-01: Tìm "áo" | TC-02: Tìm "quần" | TC-03: Tìm "giày" -> Cả 3 đều là chữ thường không dấu, cùng 1 lớp tương đương! -> Gộp giữ lại 1 ca đại diện.
+          - TC-04: Tìm "ĐỒNG HỒ" (chữ hoa có dấu Đ) -> Thuộc phân lớp khác (Unicode case-folding) -> GIỮ LẠI vì có tính phân biệt!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Khi thấy hai test case có đầu vào khác nhau nhưng đừng vội gộp nếu chúng kiểm tra **hai kỳ vọng khác nhau** (ví dụ `quantity = 0` kích hoạt xóa sản phẩm vs `quantity = -1` kích hoạt lỗi validation `400`). Chỉ gộp khi cả **lớp tương đương lẫn hành vi mục tiêu** trùng nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khi nào nên gộp nhiều biến thể đầu vào vào một test case tham số hóa mà vẫn giữ được truy vết ra sao?"
+        knowledge: "Nguyên tắc kiểm thử hướng dữ liệu (Data-Driven / Parameterized Testing): chỉ gộp khi các biến thể chia sẻ chung cấu trúc bước và hợp đồng hành vi; gắn định danh ca con (case ID), mô tả lý do từng dòng dữ liệu và ánh xạ quy tắc nghiệp vụ tương ứng để không mất truy vết."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi chỉ gộp các biến thể đầu vào vào một **test case tham số hóa (Data-Driven Test)** khi chúng **chia sẻ cùng một trình tự bước và hợp đồng hành vi**, đồng thời gắn cho mỗi dòng dữ liệu **một `subCaseId`, lý do kiểm tra và mã quy tắc nghiệp vụ tương ứng** để không bị mất dấu truy vết khi đọc báo cáo hoặc cập nhật RTM.
+
+          **2. Tiêu chí khi nào NÊN gộp và cách giữ truy vết**
+
+          - **Khi nào NÊN gộp:** Toàn bộ các dòng dữ liệu đi qua cùng một thao tác (ví dụ gửi `POST /orders` với `quantity`), chỉ khác đầu vào và mã kết quả (`201` vs `400/422`), như tập BVA hoặc ma trận Pairwise.
+          - **Khi nào KHÔNG NÊN gộp:** Các biến thể có luồng rẽ nhánh hoặc tiền điều kiện hoàn toàn khác nhau (ví dụ *Thanh toán thành công* vs *Giữ chỗ hết hạn khi thanh toán* -> gộp sẽ sinh ra `if/else` phức tạp bên trong code test!).
+          - **Cách giữ nguyên khả năng truy vết:** Mỗi dòng tham số phải chứa cột `[caseId, ruleId, input..., expectedStatus, rationale]` và được in ra trong tên test khi chạy (`@ParameterizedTest(name = "{0} [{1}]")`).
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Bảng dữ liệu tham số hóa cho `POST /orders` (BR-QTY-01):
+          | subCaseId     | ruleId    | quantity | expectedHttp | rationale                    |
+          | QTY-BVA-01    | BR-QTY-01 | 0        | 422          | Ngoài biên dưới (min - 1)    |
+          | QTY-BVA-02    | BR-QTY-01 | 1        | 201          | Tại biên dưới hợp lệ (min)   |
+          | QTY-BVA-03    | BR-QTY-01 | 999      | 201          | Tại biên trên hợp lệ (max)   |
+          | QTY-BVA-04    | BR-QTY-01 | 1000     | 422          | Ngoài biên trên (chống clamp)|
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Tham số hóa quá đà bằng cách nhét các ca có luồng bước khác nhau vào chung một hàm test kèm nhiều câu lệnh `if (type == "A") ... else ...` — điều đó làm test rất khó đọc, khó debug khi fail và dễ chính code test bị bug!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt test case phù hợp để tự động hóa với trường hợp cần đánh giá thủ công dựa trên tiêu chí nào?"
+        knowledge: "Bộ tiêu chí chọn lọc tự động hóa kiểm thử: tính lặp lại cao, oracle tất định và ổn định, chi phí kiểm tra thủ công lớn hoặc rủi ro hồi quy cao phù hợp tự động hóa; còn đánh giá thẩm mỹ, trải nghiệm khám phá hay bài chạy một lần ưu tiên kiểm thủ công."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi phân loại dựa trên bốn tiêu chí thực tế: **tần suất lặp lại**, **tính tất định của Test Oracle**, **mức độ ổn định của giao diện/quy trình**, và **nhu cầu phán đoán trực quan của con người**.
+
+          **2. Bảng tiêu chí chọn Tự động hóa vs Thủ công**
+
+          | Tiêu chí | Phù hợp Tự động hóa (Automation) | Nên giữ Kiểm thử Thủ công (Manual / Exploratory) |
+          | :--- | :--- | :--- |
+          | **Tần suất thực thi** | Chạy lặp đi lặp lại mỗi PR, mỗi đêm hoặc mỗi release (regression, smoke, BVA) | Chạy một lần (tính năng sự kiện ngắn ngày, di trú 1 lần) |
+          | **Tính tất định của Oracle** | Kết quả đúng/sai kiểm chứng chính xác bằng số liệu, HTTP status, DB, JSON schema | Đòi hỏi cảm nhận chủ quan về thẩm mỹ, độ dễ hiểu câu chữ, độ mượt UX |
+          | **Tính ổn định & Khối lượng** | Dữ liệu nhiều dòng/tổ hợp (BVA, Pairwise, đa ngôn ngữ, tải đồng thời) mà người làm rất dễ sót | Tính năng mới đang đổi layout liên tục hoặc kịch bản khám phá hành vi chưa định nghĩa |
+
+          **3. Ví dụ minh họa**
+
+          - **Tự động hóa ngay:** 20 ca giá trị biên tính giá + mã giảm giá, kiểm tra trùng email chuẩn hóa hoa/thường, gửi callback lặp idempotency và luồng E2E thanh toán cốt lõi.
+          - **Kiểm thủ công / Exploratory:** Đánh giá trải nghiệm đọc màn hình hóa đơn trên điện thoại thật, kiểm tra bố cục ảnh/chữ bị chồng lấp ở tính năng vừa thiết kế thử nghiệm.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng trả lời *"những ca khó quá thì để manual, dễ thì automate"*. Thực tế nhiều ca rất khó và mệt mỏi với con người (như test tranh chấp 2 request đồng thời cách nhau 5ms hay đối chiếu 500 dòng CSV) lại **bắt buộc phải tự động hóa**, còn những ca đòi hỏi trực giác con người mới nên làm thủ công.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế test case sao cho kết quả ổn định khi dữ liệu nền hoặc đồng hồ hệ thống thay đổi như thế nào?"
+        knowledge: "Nguyên tắc thiết kế test case bất biến theo thời gian và trạng thái nền: tự tạo dữ liệu tiền điều kiện cần dùng thay vì dựa vào bản ghi sẵn có, dùng mốc thời gian tương đối hoặc đồng hồ tiêm giả lập (injected clock) và tránh phụ thuộc thứ tự dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để test case luôn cho kết quả ổn định bất kể ngày chạy, múi giờ hay dữ liệu tồn dư trên môi trường, tôi thiết kế test **tự chủ hoàn toàn về dữ liệu và thời gian**: tự tạo tiền điều kiện riêng với định danh duy nhất, tránh ngày tháng hardcode cố định (hoặc tiêm `Clock` kiểm soát được), và neo assertion vào đúng đối tượng vừa tạo.
+
+          **2. Ba nguyên tắc làm Test Case miễn nhiễm với biến động nền**
+
+          - **Tự tạo tiền điều kiện (Self-Contained Setup):** Không dựa vào *"tài khoản mẫu số 1 sẵn có"* hay *"bảng sản phẩm đang có 10 dòng"* — mỗi ca tự tạo bản ghi riêng qua API/factory trước khi chạy và dọn sạch sau khi chạy.
+          - **Kiểm soát đồng hồ & ngày tháng (Time-Independent Design):**
+            - Không hardcode ngày quá khứ/tương lai cố định kiểu `"2026-05-01"` cho bài test coupon còn hạn (qua ngày đó toàn bộ bộ test sẽ fail!). Hãy tính ngày tương đối (`today + 7 days`) hoặc ở tầng Unit/Integration tiêm `Clock.fixed(...)`.
+            - Khóa rõ `timezoneId` của phiên test để không bị lệch qua mốc `00:00` trên máy CI.
+          - **Không phụ thuộc thứ tự hay vị trí toàn cục:** Truy vấn và assert theo `orderId`/`userId` cụ thể vừa sinh ra thay vì chọn `"dòng đầu tiên"` hay `"đếm tổng số dòng toàn bảng"`.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Test dễ hỏng theo thời gian: Tạo coupon `expiresAt = "2026-06-01"` -> Đến ngày 02/06/2026 cả team ngỡ ngàng vì CI bỗng đỏ đồng loạt!
+          - Test ổn định: Tạo coupon với `expiresAt = Instant.now(clock).plus(Duration.ofDays(7))`, hoặc dùng `MutableClock` đặt cố định ở `2026-01-01T10:00:00Z` rồi tăng đúng `601s` để test hết hạn.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Cẩn thận với các bài test liên quan đến **cuối tháng, năm nhuận (`29/02`) hoặc đổi giờ DST** — nếu dùng `LocalDate.now().plusDays(1)` mà chạy vào đúng ngày `31/03` hay `28/02`, logic tính kỳ vọng sơ sài có thể vỡ ngay! Với mốc lịch đặc biệt, hãy dùng `Clock` cố định ngày cụ thể đó.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi test case phụ thuộc vào dịch vụ bên ngoài, bạn sẽ xác định những tiền điều kiện và cách kiểm soát môi trường nào?"
+        knowledge: "Quản lý ranh giới phụ thuộc ngoài trong thiết kế test case: xác định rõ trạng thái dữ liệu ở dịch vụ đối tác, chính sách sandbox hoặc kịch bản stub/contract kiểm soát được, cùng cơ chế xử lý độ trễ/rate limit để kết quả test không bị nhiễu bởi bên thứ ba."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi test case phụ thuộc vào dịch vụ bên ngoài (cổng thanh toán, SMS, bản đồ, xác thực), tôi **khai báo tường minh ranh giới phụ thuộc ngay trong tiền điều kiện** và thiết kế theo **hai chế độ kiểm soát**: dùng **Stub/Mock xác định** để mô phỏng đủ nhánh thành công–lỗi–timeout trong kiểm thử thường xuyên, và tách riêng cấu hình **Sandbox thật** cho kiểm tra tích hợp định kỳ.
+
+          **2. Bốn yếu tố môi trường cần khóa rõ trong đặc tả Test Case**
+
+          - **Chế độ kết nối & Trạng thái đối tác:** Ghi rõ test chạy ở chế độ `Stub/WireMock` hay `Partner Sandbox`, và tài khoản/thẻ test/mã giao dịch quy ước của đối tác (ví dụ số thẻ test báo thành công vs số thẻ báo không đủ tiền).
+          - **Giả lập lỗi biên & độ trễ ngoài tầm kiểm soát:** Với Stub/Route interception, thiết kế rõ các tiền điều kiện tiêm lỗi (`timeout > SLA`, trả `503`, gửi webhook trùng 2 lần, gửi webhook sai thứ tự).
+          - **Chiến lược chờ & Rate Limit:** Đặt timeout/polling theo SLA hợp lý (không `sleep` cứng) và tránh tạo quá nhiều request làm chạm ngưỡng rate-limit của sandbox đối tác.
+          - **Tiêu chí dọn dẹp / Cô lập hộp thư giả:** Khi dùng hộp thư/SMS giả, mỗi test dùng địa chỉ nhận duy nhất và lọc chính xác theo người nhận đó.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          TC-PAY-TIMEOUT-01: Xử lý khi cổng thanh toán phản hồi chậm vượt ngưỡng 5 giây
+          - Precondition & Env Control: Bật WireMock/Route stub cho `POST /partner/charge` với `fixedDelay = 6000ms` (vượt timeout client 3000ms).
+          - Expected: Hệ thống ngắt kết nối đúng hạn ở ~3s, giữ đơn ở trạng thái `PENDING_RECONCILE` (không trừ kho sai, không báo thành công giả).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Khi mô phỏng bên thứ 3 bằng Stub/Mock, phải kèm **Contract Check** định kỳ với dữ liệu mẫu thật từ sandbox — tránh trường hợp đối tác đã đổi tên trường JSON từ tháng trước mà stub vẫn trả schema cũ khiến cả bộ test xanh giả tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân chia test case theo cấp độ đơn vị, tích hợp và hệ thống dựa trên hành vi cần xác minh như thế nào?"
+        knowledge: "Phân tầng trách nhiệm kiểm thử theo tháp kiểm thử: đẩy tổ hợp quy tắc thuần túy, phép tính và biên dữ liệu xuống unit test; kiểm tra hợp đồng giao tiếp và truy vấn dữ liệu ở integration test; giữ luồng phối hợp đa thành phần đầu cuối ở cấp hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi phân chia test case theo nguyên tắc **"kiểm chứng mỗi loại hành vi ở cấp độ thấp nhất có thể phát hiện lỗi chính xác và nhanh nhất"**: logic thuần và biến thể biên ở **Unit**, giao tiếp dữ liệu/API/đồng thời ở **Integration**, và sự phối hợp xuyên suốt người dùng thật ở **System/E2E**.
+
+          **2. Bảng phân chia hành vi theo ba cấp độ kiểm thử**
+
+          | Cấp độ | Hành vi cần xác minh | Ví dụ Test Case tiêu biểu |
+          | :--- | :--- | :--- |
+          | **Đơn vị (Unit)** | Công thức tính giá, làm tròn, phân nhánh bảng quyết định, regex/chuẩn hóa chuỗi, BVA hàm thuần | 20 ca BVA tính thuế + chiết khấu + làm tròn `BigDecimal`; chuẩn hóa Unicode `Đ/đ` |
+          | **Tích hợp (Integration)** | Câu truy vấn SQL/phân trang tie-breaker, transaction rollback, khóa đồng thời, PATCH 3 trạng thái JSON, Contract API/Consumer event | 2 request hoàn tiền song song; PATCH `null` vs omitted; `Out-of-order` Kafka event |
+          | **Hệ thống (System / E2E)** | Hành trình đa bước UI -> API -> DB -> Auth -> Redirect/Popup, đồng bộ hiển thị reload & đa trình duyệt | Chọn ghế -> áp voucher -> đổi ghế -> thanh toán popup -> kiểm tra vé & DB |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Với chức năng Đặt vé (chọn ghế + tính giá + giữ chỗ 10 phút + thanh toán):
+          - Unit: 10 ca tính giá vé theo hạng ghế & mã giảm giá.
+          - Integration: 5 ca DB lock & TTL 10m00s vs 10m01s với Clock giả lập + 2 luồng tranh chấp.
+          - System/E2E: 2 ca trình duyệt đi trọn luồng mua vé thành công và luồng hủy thanh toán.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng thiết kế lại `20` biến thể biên của công thức tính thuế ở tầng **System/E2E** — nó chỉ làm bộ E2E chạy chậm gấp 50 lần và dễ vỡ UI mà không tăng thêm giá trị phát hiện lỗi nào so với Unit test.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: Review, cải tiến và duy trì chất lượng thiết kế kiểm thử
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá bộ test hiện có có bỏ qua đường đi lỗi hoặc thao tác phục hồi sau thất bại như thế nào?"
+        knowledge: "Phương pháp rà soát khoảng trống nhánh lỗi (negative & recovery path audit): đối chiếu mọi điểm thất bại có thể xảy ra (lỗi nhập liệu, timeout, lỗi phụ thuộc, hủy giữa chừng) và xác minh xem bộ test có kiểm tra cơ chế rollback, retry hay khôi phục trạng thái nhất quán không."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi thực hiện **Kiểm toán nhánh lỗi và phục hồi (Negative & Recovery Path Audit)** bằng cách liệt kê mọi điểm có thể thất bại dọc theo luồng nghiệp vụ và kiểm tra xem bộ test có xác minh **hành vi từ chối, rollback tài nguyên, tính idempotent khi retry và trạng thái hậu lỗi** hay không.
+
+          **2. Checklist 4 nhóm điểm gãy cần rà soát**
+
+          - **1. Lỗi đầu vào & điều kiện tiên quyết:** Đã phủ đủ giá trị biên lỗi, sai định dạng, thiếu quyền, trạng thái cấm và xác minh **DB không bị sửa dở dang** chưa (ví dụ sai mật khẩu cũ nhưng làm hỏng hash).
+          - **2. Lỗi giữa luồng đa bước (Partial Failure & Rollback):** Khi bước lưu đơn hoặc gọi cổng thanh toán lỗi mạng/timeout giữa chừng, có ca test nào kiểm tra **hoàn trả mã giảm giá/điểm thưởng dùng 1 lần** và không hiện thông báo thành công giả trên UI không?
+          - **3. Thao tác thử lại (Retry) & Hủy giữa chừng:** Sau khi lỗi tạm thời xảy ra, người dùng bấm "Thử lại" có thành công bình thường không (nút không bị kẹt disabled, không tạo 2 đơn)?
+          - **4. Bất đồng bộ & Tác vụ nền:** Khi API trả `202 Accepted` nhưng worker nền thất bại (hết tồn kho), test có kiểm tra giao diện cập nhật về thất bại và giải phóng giữ chỗ không?
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Rà soát bộ test luồng "Đăng ký khóa học áp mã giảm giá":
+          - Đã có: Áp mã thành công -> thanh toán thành công (5 ca).
+          - Phát hiện khoảng trống nhánh lỗi/phục hồi:
+            * Chưa có ca: Gửi đơn bị timeout mạng -> kiểm tra mã giảm giá vẫn AVAILABLE và gửi lại lần 2 thành công!
+            * Chưa có ca: API trả 500 -> UI phải báo lỗi và giữ dữ liệu form thay vì hiện toast thành công giả.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nhiều bộ test có tỷ lệ ca âm tính nhưng **chỉ test bước từ chối mà quên bước "hành động tiếp theo sau khi lỗi"** (recovery path) — ví dụ sau khi báo lỗi đổi mật khẩu, không thử đăng nhập lại; sau khi lỗi lưu form, không thử sửa lại cho đúng rồi lưu lại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một lỗi sản xuất không được bộ test phát hiện, bạn sẽ phân tích thiếu sót trong kỹ thuật thiết kế test case ra sao?"
+        knowledge: "Phân tích nguyên nhân gốc rễ lỗi lọt lưới (Defect Escape Analysis): truy ngược xem lỗi thuộc lỗ hổng đặc tả, thiếu phân vùng/giá trị biên, thiếu tổ hợp quy tắc, chuyển trạng thái không hợp lệ hay oracle kiểm chứng quá nông để cải thiện kỹ thuật thiết kế."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi một lỗi thoát ra production, tôi không chỉ viết thêm đúng 1 test case để vá lại triệu chứng đó, mà thực hiện **Phân tích nguyên nhân gốc thiết kế (Defect Escape Root-Cause Analysis)** xem lỗi lọt qua do **kỹ thuật thiết kế nào bị thiếu hoặc áp dụng chưa tới**, từ đó nhân rộng phòng vệ cho cả lớp tính năng tương tự.
+
+          **2. Năm nhóm nguyên nhân thiết kế test hay để lọt lỗi nhất**
+
+          | Nhóm lỗ hổng thiết kế | Dấu hiệu nhận diện ở bug production | Hành động cải tiến kỹ thuật |
+          | :--- | :--- | :--- |
+          | **1. Lỗ hổng đặc tả / Oracle mơ hồ** | Dev hiểu một kiểu, QA/PO hiểu kiểu khác (như múi giờ, làm tròn, giữ trường `PUT`) | Siết chặt *Ambiguity Review* & *Three Amigos* trước khi code |
+          | **2. Thiếu Phân lớp / BVA** | Sai dấu `>` vs `>=`, thiếu chuẩn hóa `Đ/đ`, thiếu ca `quantity = 0` hay `startDate == endDate` | Bắt buộc checklist BVA 3 điểm & chuỗi đặc biệt cho mọi trường nhập/lọc |
+          | **3. Thiếu Tổ hợp / Tương tác** | Hai quy tắc đúng khi đứng riêng nhưng sai khi chạy chung (Coupon + Freeship, Filter + Pagination) | Bổ sung *Decision Table* & ma trận tương tác chéo giữa các control |
+          | **4. Thiếu Trạng thái cấm / Đồng thời / Bất đồng bộ** | TOCTOU, double-submit, out-of-order event, bỏ qua bước tiên quyết qua API | Bắt buộc *State Table ô cấm*, *UI bypass* và test gửi lặp/đồng thời |
+          | **5. Oracle kiểm chứng quá nông** | Test cũ có chạy qua luồng nhưng chỉ check HTTP `200` / text màn hình, quên check DB hoặc reload | Bắt buộc *Multi-layer assertion* (UI + Reload + API + DB) trong DoD |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Bug production: "Lọc khách hàng còn 12 người khi đang ở trang 3 làm màn hình hiện rỗng."
+          - Phân tích thoát lưới: Test cũ chỉ thử bộ lọc từ trang 1 (`page=1`), thiếu kỹ thuật *Tương tác trạng thái chéo (Filter × Pagination)*.
+          - Cải tiến: Đưa mẫu test "Đứng ở page > 1 rồi đổi filter/search" vào checklist chuẩn cho MỌI màn hình danh sách có phân trang!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Câu trả lời thiếu chiều sâu là *"em thêm 1 test case đúng bằng case khách hàng báo lỗi"*. Nhà tuyển dụng muốn nghe bạn phân loại xem **lỗ hổng nằm ở khâu thiết kế nào (BVA, Decision Table, State, hay Oracle nông)** và cập nhật checklist thiết kế để không lặp lại ở tính năng khác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cập nhật ma trận truy vết khi một quy tắc bị loại bỏ mà vẫn giữ lại bằng chứng kiểm thử lịch sử như thế nào?"
+        knowledge: "Quản trị vòng đời và lưu vết lịch sử (lifecycle & auditability): đánh dấu trạng thái ngừng hiệu lực/lỗi thời (deprecated/retired) gắn với phiên bản phát hành thay vì xóa cứng lịch sử thực thi, đồng thời loại khỏi tập chạy hiện hành."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi một quy tắc nghiệp vụ bị loại bỏ, tôi **tuyệt đối không xóa cứng (hard delete) các bản ghi test case và lịch sử thực thi cũ** để không làm đứt gãy dấu vết kiểm toán (auditability) cho các bản phát hành trước; thay vào đó tôi chuyển trạng thái chúng sang **`Deprecated / Retired` gắn mốc phiên bản** và loại bỏ khỏi tập chạy hiện hành.
+
+          **2. Quy trình quản trị vòng đời trên Ma trận truy vết (RTM)**
+
+          - **Bước 1 — Đánh dấu quy tắc nguồn đã ngừng hiệu lực:** Cập nhật trên RTM trạng thái quy tắc `BR-OLD-04` thành `Retired (since Release v3.2)` kèm lý do/link ticket thay đổi.
+          - **Bước 2 — Chuyển trạng thái Test Case liên quan:** Gắn trạng thái `Deprecated / Archived (v3.2)` cho các test case chỉ phục vụ quy tắc cũ; giữ nguyên ID và lịch sử pass/fail ở các bản `v1.0–v3.1` phục vụ tra cứu/kiểm toán sau này.
+          - **Bước 3 — Loại khỏi tập chạy CI/Regression hiện hành:** Với test tự động trong Git, xóa code test cũ (vì Git vẫn lưu lịch sử commit) hoặc chuyển tag sang nhánh bảo trì nếu vẫn còn phải hỗ trợ khách hàng chạy phiên bản cũ `v3.1`.
+          - **Bước 4 — Rà soát ca hỗn hợp:** Nếu một test case E2E vừa phủ quy tắc cũ vừa phủ quy tắc còn sống, tách phần còn sống sang test case mới trước khi `Retire` ca cũ để không tạo lỗ hổng độ phủ.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Release v3.2 bãi bỏ chính sách "Phí xử lý đơn hàng nhỏ < 50k" (BR-FEE-03):
+          - Trong công cụ quản lý test / RTM: BR-FEE-03 -> `Status: Retired (v3.2)`.
+          - `TC-FEE-01..03` -> `Status: Deprecated (v3.2)` (vẫn truy xuất được bằng chứng đã chạy đạt ở v3.1 khi kiểm toán).
+          - Trong bộ chạy Regression v3.2+: loại bỏ khỏi suite chạy hàng ngày; thay bằng test xác nhận đơn `< 50k` không còn bị thu phí cũ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng để test case cũ nằm trong suite hiện hành ở trạng thái `@Disabled("TODO")` không gắn phiên bản/lý do, nhưng cũng đừng xóa sạch dữ liệu lịch sử trong hệ thống quản lý test khiến sau này không chứng minh được bản `v3.1` đã từng kiểm thử quy tắc gì trước khi phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong buổi review test case, bạn sẽ yêu cầu những bằng chứng nào để xác nhận các kỳ vọng là khách quan và kiểm chứng được?"
+        knowledge: "Tiêu chí đánh giá chất lượng kỳ vọng trong peer review test case: yêu cầu chỉ rõ nguồn tham chiếu quy tắc nghiệp vụ, giá trị/trạng thái cụ thể có thể đo lường (tránh từ mơ hồ như hoạt động bình thường), dữ liệu đầu vào tường minh và điểm quan sát xác thực."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Trong buổi peer review test case, tôi yêu cầu phần kết quả kỳ vọng phải vượt qua bài kiểm tra **"hai người thực thi khác nhau phải kết luận Pass/Fail giống hệt nhau"** — bằng cách đòi hỏi đủ bốn bằng chứng: **nguồn tham chiếu quy tắc**, **giá trị/trạng thái đo lường cụ thể**, **điểm quan sát hậu điều kiện** và **tính nhất quán với đầu vào tường minh**.
+
+          **2. Bốn bằng chứng bắt buộc khi Review Test Case**
+
+          - **1. Tham chiếu nguồn Oracle rõ ràng (`Requirement / Rule ID`):** Kỳ vọng này căn cứ vào mục nào của Acceptance Criteria, hợp đồng API hay câu trả lời đã chốt với PO (tránh tác giả tự bịa kỳ vọng).
+          - **2. Giá trị & trạng thái cụ thể, phi mơ hồ:** Từ chối ngay các câu như *"lưu thành công"*, *"hiển thị đúng"*, *"báo lỗi phù hợp"*; yêu cầu ghi rõ mã HTTP (`422`), thông điệp hoặc mã lỗi (`QUANTITY_OUT_OF_RANGE`), và con số chính xác (`total = 364.830đ`).
+          - **3. Điểm quan sát đầy đủ (Không chỉ bề mặt UI):** Phải chỉ rõ kiểm chứng ở đâu — đọc lại trang sau reload, gọi API GET xác minh, truy vấn DB hay kiểm tra hộp thư/sự kiện phát ra.
+          - **4. Đầu vào & Tiền điều kiện tái lập được:** Dữ liệu thử phải cụ thể để bất kỳ ai đọc cũng tính nhẩm hoặc kiểm chứng lại được ngay xem con số kỳ vọng có khớp với đầu vào không.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Bị từ chối khi review: "Nhập mã giảm giá hợp lệ -> Kiểm tra tổng tiền được giảm đúng và đặt hàng thành công."
+          - Đạt chuẩn khi review:
+            * Tham chiếu: BR-COUPON-02 & BR-SHIP-01.
+            * Đầu vào: Giỏ 350.000đ, mã `GIAM50K` (còn lượt, chưa hết hạn).
+            * Điểm quan sát & Kỳ vọng:
+              1) Màn checkout & `POST /orders` trả `201`: `discount=50000`, `shippingFee=0` (vì sau giảm = 300000 >= 300000), `grandTotal=300000`.
+              2) DB bảng `orders` lưu đúng `grand_total=300000`; mã `GIAM50K` chuyển `USED` (1 lần).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Peer review test case nên ưu tiên thực hiện **ngay sau khi viết Test Conditions / bảng BVA / Decision Table** (trước khi đầu tư viết chi tiết hàng loạt test script) để phát hiện sớm sai lệch hiểu nhầm yêu cầu với chi phí sửa gần bằng 0.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá hiệu quả của việc áp dụng phân lớp tương đương, kiểm thử biên, bảng quyết định và chuyển trạng thái sau một chu kỳ phát triển ra sao?"
+        knowledge: "Đo lường hiệu quả kỹ thuật thiết kế kiểm thử qua chỉ số thực chứng sau chu kỳ (tỷ lệ lỗi phát hiện trước phát hành theo từng kỹ thuật, số lỗi lọt lưới do thiếu điều kiện, tỷ lệ test thừa/trùng lặp và chi phí bảo trì bộ test) để điều chỉnh cách áp dụng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Sau một chu kỳ phát triển, tôi đánh giá hiệu quả các kỹ thuật thiết kế (EP, BVA, Decision Table, State Transition) dựa trên **tỷ lệ lỗi thực tế bắt được trước phát hành gắn với từng kỹ thuật**, **số lỗi lọt lưới do thiếu kỹ thuật tương ứng**, và **chi phí thời gian thiết kế–bảo trì** để điều chỉnh lại mức áp dụng cho chu kỳ sau.
+
+          **2. Bốn chỉ số thực chứng đánh giá hiệu quả kỹ thuật thiết kế**
+
+          - **1. Tỷ lệ phát hiện lỗi theo kỹ thuật (Defect Detection by Technique):** Thống kê các bug tìm thấy trong sprint xuất phát từ ca BVA, Decision Table, State Transition hay Error Guessing -> biết kỹ thuật nào đang đem lại ROI cao nhất cho đặc thù sản phẩm.
+          - **2. Lỗ hổng gây lỗi lọt lưới (Escaped Defects by Missing Technique):** Phân tích bug trên staging/production xem có bao nhiêu ca bị lọt vì quên BVA (`>` vs `>=`), quên ô cấm State Transition hay thiếu tổ hợp quy tắc.
+          - **3. Tỷ lệ ca trùng lặp / vô ích bị cắt bỏ (Redundancy Rate):** Nếu một kỹ thuật sinh quá nhiều ca trùng hoặc không phát hiện lỗi nào suốt nhiều sprint (như ép làm full `3-wise` cho vùng rủi ro thấp), cần thu hẹp phạm vi áp dụng.
+          - **4. Thời gian thiết kế & Bảo trì khi đổi yêu cầu:** Đánh giá xem dùng Decision Table hoặc Parameterized Test có giúp cập nhật bộ test nhanh hơn khi PO đổi chính sách hay không.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Tổng kết 2 Sprint áp dụng kỹ thuật thiết kế cho module Thanh toán & Khuyến mãi:
+          - BVA 3 giá trị: phát hiện 7 bug (lệch ngưỡng freeship, quá hạn TTL, số lượng 0/1000) với chỉ 18 ca -> ROI rất cao -> Duy trì bắt buộc.
+          - State Transition (bổ sung ô cấm API): bắt được 4 bug nghiêm trọng (duyệt đơn đã hủy, hoàn tiền đúp) -> Tiếp tục áp dụng cho mọi luồng trạng thái.
+          - Full Pairwise cho màn cài đặt hiển thị phụ: 0 bug tìm được, tốn 3 giờ bảo trì -> Giảm xuống EP đơn giản ở chu kỳ sau!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Chốt ý phỏng vấn:** Mục tiêu của các kỹ thuật thiết kế test **không phải để vẽ đủ cho đẹp tài liệu**, mà là **tối đa hóa xác suất bắt bug nghiêm trọng trên mỗi giờ công thiết kế và bảo trì**. Kỹ thuật nào không bắt được lỗi ở vùng ít rủi ro thì nên giảm nhẹ để dồn lực cho vùng rủi ro cao.
+        readmeRelated:
+          anchorList: []

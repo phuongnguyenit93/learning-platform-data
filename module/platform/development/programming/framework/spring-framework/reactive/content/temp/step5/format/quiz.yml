@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Reactive, Mono/Flux và Publisher"
+    questions:
+      - index: 0
+        question: "Trong Project Reactor, `Mono<T>` biểu diễn dạng luồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát lại cùng giá trị sau từng request từ subscriber."
+            explanation: "Sai: `Mono<T>` là chuỗi đơn trị phát tối đa một phần tử trong cả vòng đời một subscription rồi kết thúc, không phải nguồn lặp lại nhiều lần cùng một giá trị theo từng `request(1)`."
+          - id: "B"
+            answer: "Phát 0 hoặc 1 giá trị rồi kết thúc hoặc phát lỗi."
+            explanation: "Đúng: theo hợp đồng của Project Reactor, `Mono<T>` biểu diễn một `Publisher` bất đồng bộ phát tối đa một phần tử (`onNext` kèm `onComplete`), hoàn thành rỗng (`onComplete`), hoặc phát tín hiệu lỗi (`onError`)."
+          - id: "C"
+            answer: "Phát nhiều giá trị cho đến khi subscriber hủy."
+            explanation: "Sai: luồng phát từ 0 đến nhiều (hoặc vô hạn) phần tử là đặc trưng của `Flux<T>`, không phải `Mono<T>`."
+          - id: "D"
+            answer: "Phát từ hai giá trị trở lên rồi mới complete."
+            explanation: "Sai: `Mono<T>` bị giới hạn tối đa một phần tử; nếu cần phát 0, 1 hoặc nhiều giá trị trở lên phải dùng `Flux<T>`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong Project Reactor, `Flux<T>` khác `Mono<T>` chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Flux phát từ 0 tới nhiều phần tử trước khi kết thúc."
+            explanation: "Đúng: `Flux<T>` là `Publisher` đa phần tử trong Reactor, có thể phát 0, 1, N hoặc vô hạn tín hiệu `onNext` rồi kết thúc bằng `onComplete` hoặc `onError`."
+          - id: "B"
+            answer: "Flux phát đúng một phần tử và có thể trả về null."
+            explanation: "Sai: theo đặc tả Reactive Streams (rule 2.13), cả `Flux` lẫn `Mono` đều không được phát giá trị `null` qua `onNext`; và `Flux` không bị giới hạn ở đúng một phần tử."
+          - id: "C"
+            answer: "Flux chỉ phát terminal signal, không phát dữ liệu."
+            explanation: "Sai: chỉ phát tín hiệu kết thúc (`onComplete`/`onError`) không mang dữ liệu là đặc trưng của `Mono<Void>` (hoặc `Flux.empty()`), không phải bản chất chung của `Flux<T>`."
+          - id: "D"
+            answer: "Flux cần ít nhất một phần tử để hoàn thành thành công."
+            explanation: "Sai: `Flux.empty()` là một `Flux` hoàn toàn hợp lệ, kết thúc thành công với `onComplete` mà không phát phần tử nào."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong Reactive Streams, lệnh `Subscription.request(5)` thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Publisher lập tức phát tất cả phần tử đang còn."
+            explanation: "Sai: đẩy toàn bộ phần tử bất kể nhu cầu xảy ra khi `request(Long.MAX_VALUE)`; với `request(5)`, `Publisher` chỉ được phép phát tối đa 5 phần tử theo demand hiện tại."
+          - id: "B"
+            answer: "Subscriber yêu cầu bộ đệm có kích thước năm byte."
+            explanation: "Sai: tham số `n` trong `Subscription.request(long n)` đếm số lượng phần tử/sự kiện (`onNext` signals) chứ không phải kích thước tính theo byte."
+          - id: "C"
+            answer: "Publisher cấp thêm năm thread để xử lý subscription."
+            explanation: "Sai: `Subscription.request(n)` là tín hiệu backpressure điều tiết số phần tử phát từ upstream sang downstream, không yêu cầu cấp phát thread."
+          - id: "D"
+            answer: "Subscriber tăng demand thêm năm phần tử từ Publisher."
+            explanation: "Đúng: theo cơ chế pull-push backpressure của Reactive Streams, `request(5)` cộng thêm 5 vào bộ đếm demand của `Subscription`, cho phép `Publisher` gửi tối đa thêm 5 tín hiệu `onNext`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với `Flux.fromIterable(items).map(transform)`, khi nào hàm `transform` thường được gọi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi có subscription và downstream yêu cầu phần tử."
+            explanation: "Đúng: mọi chuỗi Reactor đều lười (lazy — nothing happens until you subscribe); `map(transform)` chỉ dựng đồ thị toán tử và chỉ chạy khi có `subscribe()` kèm `request(n)` kéo dữ liệu qua."
+          - id: "B"
+            answer: "Ngay khi gọi `map`, trước lúc tạo Publisher hoàn chỉnh."
+            explanation: "Sai: tại thời điểm lắp ghép (assembly time) khi gọi `.map(...)`, Reactor chỉ bọc `Flux` thành toán tử mới chứ chưa thực thi hàm biến đổi."
+          - id: "C"
+            answer: "Khi gọi `toString()` trên Flux để kiểm tra pipeline."
+            explanation: "Sai: `toString()` chỉ trả về mô tả chuỗi của đối tượng `Flux`, không kích hoạt subscription hay thực thi `transform`."
+          - id: "D"
+            answer: "Ngay khi Spring tạo bean mà không cần subscribe."
+            explanation: "Sai: khởi tạo bean chỉ lắp ghép pipeline nếu code nằm trong constructor/factory; trừ khi có caller (như WebFlux) hoặc code tự gọi `.subscribe()`, dữ liệu sẽ không chạy."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn trì hoãn thực thi hàm blocking `load()` cho tới khi subscribe, cách tạo Mono nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Mono.empty().thenReturn(load())` để hoãn load."
+            explanation: "Sai: biểu thức `load()` trong tham số của `thenReturn(load())` vẫn bị JVM đánh giá ngay lập tức (eager) tại thời điểm lắp ghép pipeline, trước khi `subscribe()`."
+          - id: "B"
+            answer: "Dùng `Mono.just(load())` để hoãn việc gọi hàm load."
+            explanation: "Sai: `Mono.just(...)` nhận một giá trị đã tính sẵn, nên `load()` sẽ chạy ngay trên thread hiện tại lúc gọi `Mono.just`, không chờ tới khi `subscribe` và cũng không chịu ảnh hưởng của `subscribeOn`."
+          - id: "C"
+            answer: "Dùng `Mono.fromCallable(this::load)` gọi hàm khi subscribe."
+            explanation: "Đúng: truyền method reference `this::load` vào `Mono.fromCallable(...)` giữ hàm ở dạng `Callable` lười; chỉ khi có subscriber đăng ký thì `load()` mới thực sự được gọi (trên scheduler đã chọn)."
+          - id: "D"
+            answer: "Dùng `Mono.justOrEmpty(load())` để hoãn tính toán."
+            explanation: "Sai: tương tự `Mono.just`, `Mono.justOrEmpty(load())` vẫn gọi `load()` ngay lập tức để lấy giá trị trước khi tạo `Mono`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với một cold Publisher gọi HTTP khi được subscribe, hai subscription độc lập thường dẫn tới gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một request được cache và chia sẻ dù không có cấu hình."
+            explanation: "Sai: Reactor không tự động cache dữ liệu của cold Publisher nếu không dùng các toán tử như `.cache()` hoặc multicast (`.publish().refCount()`)."
+          - id: "B"
+            answer: "Mỗi subscription sẽ kích hoạt nguồn HTTP riêng."
+            explanation: "Đúng: đặc trưng của cold Publisher là sinh lại toàn bộ luồng thực thi từ đầu cho từng subscriber, nên hai lần `subscribe()` độc lập sẽ gửi hai HTTP request riêng biệt."
+          - id: "C"
+            answer: "Subscription thứ hai chỉ nhận dữ liệu từ lần đầu."
+            explanation: "Sai: chỉ khi dùng `.cache()` thì subscription thứ hai mới nhận lại kết quả đã lưu từ lần đầu; cold Publisher thông thường chạy lại hoàn toàn."
+          - id: "D"
+            answer: "Hai subscriber tự tạo consumer group trên cùng nguồn."
+            explanation: "Sai: khái niệm consumer group thuộc về hệ thống messaging như Kafka, không phải hành vi mặc định của cold `Mono`/`Flux`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Muốn phát sự kiện cho nhiều subscriber theo kiểu hot source, API Reactor nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Sinks.Many` rồi expose luồng qua `asFlux()`."
+            explanation: "Đúng: `Sinks.many().multicast()...` (hoặc `replay()`) tạo một hot source cho phép đẩy sự kiện chủ động từ code (`tryEmitNext`) và phát đồng thời tới nhiều subscriber đăng ký vào `sink.asFlux()`."
+          - id: "B"
+            answer: "Dùng `Flux.defer` để cache các event đã phát trước đó."
+            explanation: "Sai: `Flux.defer` tạo một cold `Flux` mới cho mỗi subscriber tại thời điểm subscribe, không phải hot source phát sự kiện chung."
+          - id: "C"
+            answer: "Dùng `Mono.fromCallable` để broadcast event mới."
+            explanation: "Sai: `Mono.fromCallable` là cold Publisher chỉ phát tối đa một giá trị cho mỗi lần subscribe, không broadcast chuỗi sự kiện liên tục."
+          - id: "D"
+            answer: "Dùng `Flux.fromIterable` để phát event đang cập nhật."
+            explanation: "Sai: `Flux.fromIterable` duyệt qua một tập hợp có sẵn (cold source) và hoàn thành ngay khi hết phần tử."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Kết hợp Stream, Xử lý Lỗi, Resilience và Backpressure"
+    questions:
+      - index: 0
+        question: "Khi hàm `findAsync(id)` trả `Mono<Book>`, operator nào biến `Mono<String>` id thành `Mono<Book>`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `flatMap(id -> findAsync(id))` để lấy Book."
+            explanation: "Đúng: `flatMap` nhận hàm trả về `Mono<Book>`, tự động subscribe vào `Mono` con đó và làm phẳng kết quả về `Mono<Book>`."
+          - id: "B"
+            answer: "Dùng `filter(id -> findAsync(id))` để chờ Mono nội."
+            explanation: "Sai: `filter` nhận `Predicate<String>` trả về `boolean` đồng bộ chứ không nhận `Mono<Book>`; muốn lọc bất đồng bộ phải dùng `filterWhen`."
+          - id: "C"
+            answer: "Dùng `doOnNext(id -> findAsync(id))` để thay value."
+            explanation: "Sai: `doOnNext` chỉ là hook quan sát side-effect đồng bộ; nó bỏ qua `Mono<Book>` trả về (không subscribe vào đó) và giữ nguyên giá trị `String`."
+          - id: "D"
+            answer: "Dùng `map(id -> findAsync(id))` để flatten publisher."
+            explanation: "Sai: `map` chỉ biến đổi giá trị đồng bộ 1-1 nên sẽ tạo ra kiểu lồng `Mono<Mono<Book>>` thay vì làm phẳng thành `Mono<Book>`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Cần gọi nhiều nguồn bất đồng bộ theo từng ID nhưng vẫn giữ thứ tự ID, operator nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `flatMap` với concurrency cao để giữ thứ tự phát."
+            explanation: "Sai: `flatMap` chạy đồng thời nhiều inner Publisher và phát phần tử ngay khi inner nào xong trước, do đó kết quả dễ bị xáo trộn thứ tự (nếu muốn giữ thứ tự vẫn chạy song song có thể dùng `flatMapSequential`)."
+          - id: "B"
+            answer: "Dùng `merge` để bảo đảm các inner hoàn thành tuần tự."
+            explanation: "Sai: `Flux.merge` trộn các luồng song song theo thứ tự thời gian phát ra thực tế, không giữ thứ tự tuần tự của nguồn (tuần tự là `Flux.concat`)."
+          - id: "C"
+            answer: "Dùng `concatMap` để giữ thứ tự các kết quả."
+            explanation: "Đúng: `concatMap` chỉ subscribe vào inner Publisher kế tiếp sau khi inner trước đó đã hoàn thành (`onComplete`), đảm bảo thứ tự đầu ra khớp chính xác với thứ tự ID đầu vào."
+          - id: "D"
+            answer: "Dùng `switchMap` để giữ kết quả của mọi ID đầu vào."
+            explanation: "Sai: `switchMap` sẽ hủy (cancel) inner Publisher đang chạy mỗi khi upstream phát ID mới, làm mất kết quả của các ID trước đó."
+        correctAnswerId: "C"
+      - index: 2
+        question: "`Mono.zip(loadUser(), loadProfile())` thường phát giá trị khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi nguồn đầu tiên phát dữ liệu, bỏ qua nguồn còn lại."
+            explanation: "Sai: cơ chế lấy nguồn hoàn thành trước và hủy nguồn kia là của `Mono.firstWithValue` / `Mono.firstWithSignal`, không phải `Mono.zip`."
+          - id: "B"
+            answer: "Khi cả hai Mono có giá trị để ghép thành Tuple."
+            explanation: "Đúng: `Mono.zip` đăng ký song song cả hai nguồn và đợi cho tới khi cả `loadUser()` lẫn `loadProfile()` đều phát giá trị để gộp thành `Tuple2<User, Profile>`."
+          - id: "C"
+            answer: "Khi cả hai Mono đều empty và trả Tuple chứa null."
+            explanation: "Sai: Reactive Streams không cho phép phần tử `null` trong `Tuple`; nếu bất kỳ nguồn nào trong `Mono.zip` hoàn thành rỗng (`Mono.empty()`), `Mono.zip` sẽ hủy nguồn còn lại và hoàn thành rỗng."
+          - id: "D"
+            answer: "Khi một Mono phát error nhưng Mono kia có dữ liệu."
+            explanation: "Sai: nếu một trong hai nguồn phát `onError`, `Mono.zip` lập tức hủy nguồn kia và phát tín hiệu lỗi `onError` ra downstream."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn đánh dấu vị trí luồng Reactor khi điều tra lỗi mà không bật debug toàn cục, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Hooks.onOperatorDebug()` chỉ trên một operator."
+            explanation: "Sai: `Hooks.onOperatorDebug()` là hook toàn cục ghi lại stacktrace lúc lắp ghép cho mọi operator trong toàn bộ ứng dụng, gây tốn chi phí hiệu năng đáng kể."
+          - id: "B"
+            answer: "Dùng `doOnError()` để thay đổi assembly trace của nguồn."
+            explanation: "Sai: `doOnError()` chỉ thực thi callback phụ khi có lỗi đi qua, không gắn thông tin assembly trace định vị vị trí trong chuỗi Reactor."
+          - id: "C"
+            answer: "Đặt `checkpoint(\"orders\")` tại vị trí cần truy vết."
+            explanation: "Đúng: toán tử `.checkpoint('orders')` gắn một mốc đánh dấu cục bộ chi phí thấp (có thể thêm `true` nếu muốn chụp stacktrace tại điểm đó) vào chuỗi assembly để nhận diện nhanh nguồn gốc lỗi."
+          - id: "D"
+            answer: "Dùng `log()` để gắn assembly checkpoint vào lỗi downstream."
+            explanation: "Sai: `.log()` chỉ in các tín hiệu Reactive Streams (`onSubscribe`, `onNext`, `onError`,...) ra logger chứ không đính kèm assembly checkpoint vào ngoại lệ truyền xuống downstream."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi `Mono<Book>` hoàn thành rỗng, muốn gọi nguồn Mono dự phòng, operator nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `retryWhen(fallbackMono)` để tạo kết quả rỗng."
+            explanation: "Sai: `retryWhen` chỉ kích hoạt khi nguồn phát tín hiệu lỗi (`onError`), không kích hoạt khi `Mono` hoàn thành rỗng (`onComplete` không có `onNext`)."
+          - id: "B"
+            answer: "Dùng `onErrorReturn(fallbackBook)` cho Mono empty."
+            explanation: "Sai: `onErrorReturn` chỉ bắt tín hiệu lỗi `onError`, hoàn toàn không chạy nếu `Mono<Book>` hoàn thành rỗng bình thường."
+          - id: "C"
+            answer: "Dùng `doOnSuccess(fallbackMono)` để thay kết quả."
+            explanation: "Sai: `doOnSuccess` chỉ nhận `Consumer` (trả về `void`) để chạy side-effect khi `Mono` thành công (kể cả rỗng với tham số `null`), không thể thay đổi luồng thành `fallbackMono`."
+          - id: "D"
+            answer: "Dùng `switchIfEmpty(fallbackMono)` để đổi nguồn."
+            explanation: "Đúng: `switchIfEmpty(fallbackMono)` theo dõi trường hợp nguồn chính hoàn thành (`onComplete`) mà chưa phát phần tử nào, lúc đó sẽ chuyển sang subscribe `fallbackMono`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi nguồn reactive trả lỗi và cần fallback `Mono` khác, nên dùng operator nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `onErrorResume` để chuyển sang fallback Mono."
+            explanation: "Đúng: `onErrorResume(ex -> fallbackMono)` bắt tín hiệu `onError` và chuyển hướng subscription sang một `Mono` dự phòng (ví dụ đọc từ cache hoặc gọi dịch vụ thay thế)."
+          - id: "B"
+            answer: "Dùng `doOnError` để thay giá trị được phát bởi Mono."
+            explanation: "Sai: `doOnError` chỉ là side-effect hook để ghi log hoặc tăng metric khi có lỗi; lỗi vẫn tiếp tục truyền xuống downstream."
+          - id: "C"
+            answer: "Dùng `doFinally` để thay exception bằng kết quả."
+            explanation: "Sai: `doFinally` nhận `SignalType` khi kết thúc để dọn dẹp tài nguyên, không làm thay đổi hay phục hồi tín hiệu `onError`."
+          - id: "D"
+            answer: "Dùng `onErrorMap` để chuyển lỗi thành giá trị Mono."
+            explanation: "Sai: `onErrorMap` biến đổi từ ngoại lệ này sang ngoại lệ khác chứ vẫn giữ luồng ở trạng thái lỗi (`onError`), không trả về giá trị hay `Mono` dự phòng."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Muốn chuyển lỗi `SQLException` thành lỗi nghiệp vụ trong luồng reactive, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `doOnError` để thay terminal error của luồng."
+            explanation: "Sai: `doOnError` chỉ quan sát lỗi, không thay thế được đối tượng `Throwable` truyền xuống downstream."
+          - id: "B"
+            answer: "Dùng `onErrorReturn` để ném exception mới."
+            explanation: "Sai: `onErrorReturn` biến tín hiệu lỗi thành một giá trị `onNext` bình thường rồi kết thúc `onComplete`, không phát tín hiệu lỗi nghiệp vụ."
+          - id: "C"
+            answer: "Dùng `onErrorComplete` để giữ lại nguyên exception."
+            explanation: "Sai: `onErrorComplete` nuốt luôn ngoại lệ và chuyển tín hiệu kết thúc thành `onComplete` bình thường."
+          - id: "D"
+            answer: "Dùng `onErrorMap` để đổi exception mà vẫn giữ error signal."
+            explanation: "Đúng: `onErrorMap(SQLException.class, ex -> new DomainException(ex))` ánh xạ ngoại lệ kỹ thuật sang ngoại lệ nghiệp vụ và tiếp tục phát dưới dạng `onError`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Để giải phóng hoặc ghi nhận tài nguyên khi luồng complete, error hay cancel, hook nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `doOnComplete` để xử lý cả error và cancel."
+            explanation: "Sai: `doOnComplete` chỉ chạy khi luồng kết thúc thành công (`onComplete`), bỏ qua trường hợp `onError` hoặc bị hủy (`cancel`)."
+          - id: "B"
+            answer: "Dùng `doFinally` khi luồng kết thúc hoặc bị hủy."
+            explanation: "Đúng: `doFinally(signalType -> ...)` được đảm bảo gọi đúng một lần khi luồng kết thúc vì bất kỳ lý do nào (`ON_COMPLETE`, `ON_ERROR`, hoặc `CANCEL`), tương tự khối `finally`."
+          - id: "C"
+            answer: "Dùng `doOnNext` để xử lý terminal signal."
+            explanation: "Sai: `doOnNext` chỉ chạy cho từng phần tử dữ liệu `onNext`, không chạy khi kết thúc rỗng, lỗi hay hủy."
+          - id: "D"
+            answer: "Dùng `doOnSubscribe` để chạy khi luồng kết thúc."
+            explanation: "Sai: `doOnSubscribe` kích hoạt lúc bắt đầu đăng ký (`onSubscribe`), trước khi dữ liệu chạy và không chạy lúc kết thúc."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi một WebClient request không phát signal trong thời hạn cho phép, operator nào áp timeout?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `limitRate(3)` để đặt ngưỡng ba giây."
+            explanation: "Sai: `limitRate(3)` điều tiết số phần tử demand prefetch gửi lên upstream (backpressure), không liên quan đến thời gian timeout."
+          - id: "B"
+            answer: "Dùng `elapsed()` để tự hủy sau ba giây."
+            explanation: "Sai: `elapsed()` chỉ đo khoảng thời gian giữa các tín hiệu `onNext` và gói kèm giá trị `Tuple2<Long, T>`, không tự hủy luồng khi quá hạn."
+          - id: "C"
+            answer: "Dùng `timeout(Duration.ofSeconds(3))` trên Publisher."
+            explanation: "Đúng: `timeout(Duration.ofSeconds(3))` theo dõi khoảng chờ tín hiệu từ upstream; nếu quá 3 giây không có phản hồi, nó hủy subscription và phát `TimeoutException` (hoặc chuyển sang fallback `Publisher` nếu truyền tham số thứ hai)."
+          - id: "D"
+            answer: "Dùng `delaySubscription(Duration.ofSeconds(3))`."
+            explanation: "Sai: `delaySubscription` làm trì hoãn việc bắt đầu subscribe thêm 3 giây chứ không đặt giới hạn thời gian phản hồi."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Khi dùng `retryWhen(Retry.backoff(...))` cho request ghi, vấn đề nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry bảo đảm các lần ghi được rollback khi lỗi."
+            explanation: "Sai: `retryWhen` chỉ đăng ký lại nguồn Publisher; nó không có cơ chế rollback các HTTP request hoặc ghi bên ngoài đã kịp thực hiện ở lần thử trước."
+          - id: "B"
+            answer: "Retry chuyển request ghi thành transaction nguyên tử."
+            explanation: "Sai: toán tử retry của Reactor không biến một cuộc gọi mạng hay thao tác ghi độc lập thành transaction ACID."
+          - id: "C"
+            answer: "Retry chỉ chạy lại phép map, không thực thi lại nguồn ghi."
+            explanation: "Sai: retry thực hiện re-subscribe từ nguồn upstream (như `WebClient` request), do đó request ghi sẽ được gửi lại thật sự."
+          - id: "D"
+            answer: "Retry tái subscribe; thao tác ghi cần idempotency."
+            explanation: "Đúng: mỗi lần retry sẽ gọi lại `subscribe()` trên thao tác ghi (ví dụ khi timeout sau lúc server đích đã ghi xong), vì vậy endpoint/thao tác ghi phải hỗ trợ idempotency (như dùng idempotency key) và giới hạn loại lỗi nên retry."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Nếu producer nhanh hơn consumer, chọn `onBackpressureBuffer(maxSize)` có hệ quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn producer ở tầng mạng đến khi có request."
+            explanation: "Sai: `onBackpressureBuffer` là bộ đệm trong bộ nhớ giữa producer và consumer (dùng với nguồn nóng không tôn trọng demand); nó không trực tiếp điều tiết TCP flow control như demand của socket."
+          - id: "B"
+            answer: "Bỏ qua các phần tử tới khi consumer bắt đầu đọc."
+            explanation: "Sai: hành vi vứt bỏ phần tử mới khi thiếu demand là của `onBackpressureDrop()`, còn `onBackpressureBuffer(maxSize)` lưu tạm các phần tử vào hàng đợi giới hạn."
+          - id: "C"
+            answer: "Đệm có giới hạn; cần xử lý overflow nếu buffer đầy."
+            explanation: "Đúng: bộ đệm có sức chứa tối đa `maxSize` tránh tràn RAM vô hạn, nhưng nếu producer tiếp tục vượt tốc độ consumer khiến buffer đầy, luồng sẽ ném `OverflowException` (hoặc áp dụng `BufferOverflowStrategy` như DROP_OLDEST/DROP_LATEST nếu cấu hình)."
+          - id: "D"
+            answer: "Tăng demand vô hạn nhưng vẫn giữ bộ nhớ cố định."
+            explanation: "Sai: dù yêu cầu `Long.MAX_VALUE` từ nguồn upstream, khi lượng phần tử vượt `maxSize` thì không thể chứa hết trong bộ nhớ cố định nếu không tràn lỗi hoặc loại bỏ bớt phần tử."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Scheduler, Ranh giới Blocking và Reactor Context"
+    questions:
+      - index: 0
+        question: "Muốn đưa lời gọi JDBC blocking vào chuỗi Reactor, mẫu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Mono.fromCallable(this::queryJdbc).publishOn(Schedulers.boundedElastic())`."
+            explanation: "Sai: `publishOn` chỉ đổi scheduler cho các toán tử đứng phía sau nó (downstream), nên `this::queryJdbc` vẫn chạy blocking ngay trên thread gốc của người subscribe (ví dụ Netty event loop)."
+          - id: "B"
+            answer: "`Mono.fromCallable(this::queryJdbc).subscribeOn(Schedulers.boundedElastic())`."
+            explanation: "Đúng: `Mono.fromCallable` trì hoãn lời gọi `queryJdbc` tới lúc subscribe, và `subscribeOn(Schedulers.boundedElastic())` đẩy việc thực thi nguồn blocking đó sang pool thread đàn hồi dành riêng cho I/O chặn."
+          - id: "C"
+            answer: "`Mono.fromCallable(this::queryJdbc).subscribeOn(Schedulers.parallel())`."
+            explanation: "Sai: `Schedulers.parallel()` có số thread cố định bằng số nhân CPU dành cho tác vụ tính toán nhẹ/non-blocking; chạy JDBC blocking trên đó sẽ làm cạn thread xử lý của ứng dụng."
+          - id: "D"
+            answer: "`Mono.just(queryJdbc()).subscribeOn(Schedulers.boundedElastic())`."
+            explanation: "Sai: `queryJdbc()` được gọi ngay lập tức (eager) trước khi `Mono.just` và `subscribeOn` kịp có tác dụng, làm nghẽn thread hiện tại."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong Reactor, `publishOn(scheduler)` thường tác động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép các operator upstream chạy trên event loop gốc."
+            explanation: "Sai: `publishOn` không quay ngược lên thay đổi scheduler của các toán tử đứng trước nó."
+          - id: "B"
+            answer: "Chuyển xử lý downstream sang scheduler đã chọn."
+            explanation: "Đúng: `publishOn(scheduler)` đặt ranh giới luồng tại vị trí xuất hiện trong chuỗi, khiến mọi tín hiệu `onNext`/`onComplete`/`onError` và các toán tử phía sau nó (cho đến khi gặp `publishOn` khác) chạy trên `scheduler` chỉ định."
+          - id: "C"
+            answer: "Tạo cache kết quả trên scheduler cho subscriber khác."
+            explanation: "Sai: `publishOn` chỉ điều phối thread thực thi cho các toán tử downstream, không lưu cache dữ liệu."
+          - id: "D"
+            answer: "Thay scheduler nguồn bất kể vị trí được gọi trong pipeline."
+            explanation: "Sai: thay đổi thread thực thi nguồn upstream bất kể vị trí là đặc tính của `subscribeOn`, không phải `publishOn`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Reactor, `subscribeOn(scheduler)` chủ yếu ảnh hưởng phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ảnh hưởng bước subscribe và thực thi nguồn upstream."
+            explanation: "Đúng: `subscribeOn(scheduler)` chuyển toàn bộ chuỗi `subscribe` đi lên tới nguồn phát và việc phát dữ liệu từ nguồn (cùng các operator cho tới khi gặp `publishOn`) sang `scheduler` đó."
+          - id: "B"
+            answer: "Chia một subscription thành các nhánh chạy song song."
+            explanation: "Sai: `subscribeOn` chỉ chọn scheduler chạy cho subscription hiện tại; để chia nhánh xử lý song song cần `Flux.parallel()` hoặc `flatMap`."
+          - id: "C"
+            answer: "Chỉ chuyển operator downstream ngay sau `subscribeOn`."
+            explanation: "Sai: ảnh hưởng chỉ hướng xuống downstream là hành vi của `publishOn`, còn `subscribeOn` tác động ngược lên quá trình subscribe và nguồn upstream."
+          - id: "D"
+            answer: "Chuyển tín hiệu lỗi thành kết quả theo scheduler."
+            explanation: "Sai: `subscribeOn` chỉ thay đổi ngữ cảnh thread thực thi, không xử lý hay biến đổi tín hiệu lỗi."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao không nên gọi `.block()` trong handler WebFlux chạy trên Netty event loop?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khiến Mono lưu kết quả vào cache của ứng dụng."
+            explanation: "Sai: `.block()` chỉ chặn thread hiện tại để đợi kết quả đồng bộ, không liên quan đến caching."
+          - id: "B"
+            answer: "Chặn event loop có thể gây lỗi hoặc nghẽn xử lý."
+            explanation: "Đúng: Netty chỉ dùng rất ít event loop thread (thường bằng số CPU) để phục vụ hàng nghìn kết nối; chặn thread này bằng `.block()` làm tê liệt thông lượng toàn server, dễ gây deadlock hoặc bị Reactor BlockHound/non-blocking thread check ném `IllegalStateException`."
+          - id: "C"
+            answer: "Biến WebClient thành HTTP client đồng bộ lâu dài."
+            explanation: "Sai: gọi `.block()` chỉ chặn thread tại điểm gọi đó chứ không làm thay đổi cấu hình kiến trúc non-blocking của `WebClient` cho các nơi khác."
+          - id: "D"
+            answer: "Giúp WebFlux tăng số event loop để bù blocking."
+            explanation: "Sai: số lượng event loop thread của Netty là cố định và không tự mở rộng khi bạn gọi `.block()`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn gắn correlation ID cho một reactive subscription mà không dựa vào ThreadLocal, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn ID vào `Schedulers.parallel()` bằng tên thread."
+            explanation: "Sai: các worker thread trong `Schedulers.parallel()` dùng chung cho mọi request nên đổi tên thread không mang được dữ liệu riêng của từng subscription."
+          - id: "B"
+            answer: "Đặt ID trong `doOnNext` rồi suy ra Context tự có."
+            explanation: "Sai: `doOnNext` không ghi dữ liệu vào Reactor `Context`; và `Context` được truyền từ dưới lên (downstream -> upstream) tại lúc `subscribe`."
+          - id: "C"
+            answer: "Lưu ID vào biến static của controller trong mỗi request."
+            explanation: "Sai: biến `static` dùng chung toàn JVM nên các request đồng thời sẽ ghi đè lẫn nhau (race condition)."
+          - id: "D"
+            answer: "Ghi correlation ID vào Reactor Context qua `contextWrite`."
+            explanation: "Đúng: `contextWrite(Context.of('correlationId', id))` gắn cặp key-value bất biến vào Reactor `Context` gắn liền với chính `Subscriber` đó, truyền xuyên suốt qua các ranh giới `Scheduler` và operator."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong một operator cần lấy correlation ID từ Reactor Context, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc ContextView bằng `Mono.deferContextual(...)`."
+            explanation: "Đúng: `Mono.deferContextual(ctx -> ...)` (hoặc `Flux.deferContextual`, `transformDeferredContextual`) cung cấp `ContextView` gắn với subscription hiện tại tại thời điểm subscribe để đọc `ctx.getOrEmpty('correlationId')`."
+          - id: "B"
+            answer: "Khởi tạo `Mono.just(Context.of(...))` để đọc subscriber Context."
+            explanation: "Sai: `Context.of(...)` chỉ tạo một đối tượng Context mới rỗng/độc lập chứ không đọc được Context mà downstream đã truyền lên qua `contextWrite`."
+          - id: "C"
+            answer: "Lấy `Context.empty()` thay vì Context của subscription."
+            explanation: "Sai: `Context.empty()` luôn trả về một Context trống không chứa metadata nào của request."
+          - id: "D"
+            answer: "Đọc tên thread bằng `Mono.defer` để lấy Context hiện tại."
+            explanation: "Sai: `Mono.defer` truyền thống nhận `Supplier<Mono<T>>` không có tham số `ContextView`, và tên thread không chứa Reactor Context."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Tại sao ThreadLocal không đáng tin làm nguồn duy nhất của request metadata trong luồng Reactor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "WebFlux dùng ThreadLocal làm cache kết quả của request."
+            explanation: "Sai: WebFlux không dùng `ThreadLocal` làm nơi cache kết quả trả về của request."
+          - id: "B"
+            answer: "ThreadLocal được truyền qua process khác khi gọi WebClient."
+            explanation: "Sai: `ThreadLocal` nằm trong bộ nhớ cục bộ của một JVM thread, không bao giờ tự truyền qua mạng sang process khác."
+          - id: "C"
+            answer: "Reactor giữ một subscription trên cùng thread cố định."
+            explanation: "Sai: ngược lại, một subscription Reactor thường nhảy qua nhiều thread khác nhau (Netty I/O thread, `boundedElastic`, `parallel`) trong suốt vòng đời xử lý."
+          - id: "D"
+            answer: "Thread có thể đổi ở async boundary và scheduler."
+            explanation: "Đúng: khi tín hiệu đi qua `publishOn`, `subscribeOn`, callback bất đồng bộ của `WebClient` hoặc driver reactive, việc thực thi chuyển sang thread khác khiến `ThreadLocal` bị mất hoặc rò rỉ sang request khác nếu không có bridge context."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Spring WebFlux, WebClient và Kiểm thử StepVerifier"
+    questions:
+      - index: 0
+        question: "Trong Spring WebFlux, controller muốn trả danh sách sự kiện bất đồng bộ nên khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả `Mono<Flux<Event>>` rồi controller tự gọi `subscribe()`."
+            explanation: "Sai: controller không được tự gọi `subscribe()` (sẽ cắt đứt backpressure và vòng đời HTTP response), và cũng không nên lồng thừa `Mono<Flux<Event>>`."
+          - id: "B"
+            answer: "Trả `Flux<Event>` để WebFlux xử lý publisher reactive."
+            explanation: "Đúng: trả về trực tiếp `Flux<Event>` cho phép Spring WebFlux tự đăng ký (subscribe) kết nối nó vào tầng HTTP Netty với đầy đủ cơ chế non-blocking streaming và backpressure."
+          - id: "C"
+            answer: "Trả `List<Event>` sau `collectList().block()` trên event loop."
+            explanation: "Sai: gọi `.block()` trên event loop sẽ làm nghẽn luồng xử lý và phá vỡ mô hình reactive non-blocking."
+          - id: "D"
+            answer: "Trả `ResponseEntity<Thread>` và tự push từ Netty worker."
+            explanation: "Sai: `ResponseEntity<Thread>` không phải kiểu reactive publisher hợp lệ để tuần tự hóa danh sách `Event` qua WebFlux."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với Spring `WebClient`, lệnh nào đọc JSON response thành `Mono<Book>`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `exchangeToMono().block(Book.class)` trong handler."
+            explanation: "Sai: `exchangeToMono` nhận lambda `ClientResponse -> Mono<T>` chứ không có chữ ký `.block(Book.class)`, và không nên gọi `.block()` trong luồng reactive."
+          - id: "B"
+            answer: "Dùng `getForEntity(url, Book.class)` trên WebClient."
+            explanation: "Sai: `getForEntity` là phương thức đồng bộ của `RestTemplate`, không tồn tại trên `WebClient`."
+          - id: "C"
+            answer: "Dùng `retrieve().bodyToMono(Book.class)` trong pipeline."
+            explanation: "Đúng: `webClient.get().uri(...).retrieve().bodyToMono(Book.class)` là cú pháp chuẩn của `WebClient` để giải mã body phản hồi (hỗ trợ mặc định error handling cho 4xx/5xx) thành `Mono<Book>`."
+          - id: "D"
+            answer: "Dùng `retrieve().bodyToObject(Book.class)` để nhận Mono."
+            explanation: "Sai: `ResponseSpec` của `WebClient` cung cấp `bodyToMono(...)`, `bodyToFlux(...)` hoặc `toEntity(...)`, không có phương thức `bodyToObject`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong WebFlux functional endpoint, thành phần nào liên kết request predicate với handler?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `HandlerFilterFunction` thay routing cho từng URI."
+            explanation: "Sai: `HandlerFilterFunction` dùng để chặn lọc (filter) trước/sau khi chạy `HandlerFunction`, không làm nhiệm vụ khớp `RequestPredicate` để định tuyến."
+          - id: "B"
+            answer: "Dùng `WebFilter` đăng ký `HandlerFunction` theo URI."
+            explanation: "Sai: `WebFilter` áp dụng toàn cục cho mọi `ServerWebExchange` (kể cả annotated controller), không phải DSL khai báo route functional."
+          - id: "C"
+            answer: "Dùng `HandlerMapping` thay predicate khi đọc request."
+            explanation: "Sai: `RouterFunctionMapping` là lớp nội bộ implement `HandlerMapping` để chạy các `RouterFunction`, chứ người dùng không tự thay `RequestPredicate` bằng `HandlerMapping`."
+          - id: "D"
+            answer: "Dùng `RouterFunction` gắn predicate với `HandlerFunction`."
+            explanation: "Đúng: trong WebFlux.fn, `RouterFunction<ServerResponse>` (thường tạo qua `RouterFunctions.route().GET('/path', handler::handle).build()`) kiểm tra `RequestPredicate` và điều hướng request khớp tới `HandlerFunction` tương ứng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để WebFlux trả dữ liệu theo Server-Sent Events từ `Flux<Event>`, media type nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn `MediaType.APPLICATION_OCTET_STREAM_VALUE` cho response."
+            explanation: "Sai: `application/octet-stream` biểu thị luồng byte nhị phân thô, không tuân theo định dạng văn bản `data:...` của Server-Sent Events."
+          - id: "B"
+            answer: "Chọn `MediaType.APPLICATION_NDJSON_VALUE` cho response."
+            explanation: "Sai: `application/x-ndjson` (Newline Delimited JSON) dùng để stream các đối tượng JSON phân cách bằng xuống dòng, khác với giao thức SSE (`text/event-stream`)."
+          - id: "C"
+            answer: "Chọn `MediaType.TEXT_EVENT_STREAM_VALUE` cho response."
+            explanation: "Đúng: đặt `produces = MediaType.TEXT_EVENT_STREAM_VALUE` (`text/event-stream`) khiến WebFlux mã hóa từng phần tử của `Flux<Event>` thành chuẩn SSE (hỗ trợ trường `id`, `event`, `data`, `retry`) để trình duyệt/client nhận theo thời gian thực."
+          - id: "D"
+            answer: "Chọn `MediaType.APPLICATION_JSON_VALUE` cho response."
+            explanation: "Sai: với `application/json`, WebFlux thường gom các phần tử thành một mảng JSON `[...]` chứ không phát theo chuẩn Server-Sent Events."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong WebFlux, thành phần nào phù hợp áp logic cross-cutting cho toàn bộ HTTP exchange?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `WebFilter` xử lý exchange qua `WebFilterChain`."
+            explanation: "Đúng: `WebFilter` can thiệp vào mọi `ServerWebExchange` ở tầng WebFlux chung (áp dụng cho cả `@RestController` và `RouterFunction`), phù hợp cho xác thực, logging, CORS hoặc ghi Reactor `Context`."
+          - id: "B"
+            answer: "Dùng `WebExceptionHandler` với request không có lỗi."
+            explanation: "Sai: `WebExceptionHandler` chỉ được gọi khi luồng xử lý request phát sinh ngoại lệ chưa được xử lý, không chạy cho request thành công bình thường."
+          - id: "C"
+            answer: "Dùng `HandlerInterceptor` của MVC cho WebFlux handler."
+            explanation: "Sai: `HandlerInterceptor` thuộc về kiến trúc đồng bộ Servlet/Spring MVC, không tồn tại trong pipeline bất đồng bộ của Spring WebFlux."
+          - id: "D"
+            answer: "Dùng `HandlerFilterFunction` áp cho annotated controller."
+            explanation: "Sai: `HandlerFilterFunction` chỉ gắn được vào `RouterFunction` của WebFlux.fn, không áp dụng cho `@RestController` dùng annotation."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn kiểm thử `Flux` phát hai phần tử rồi complete, công cụ Reactor nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `WebClient` để gửi POST và đọc mọi Flux trong JVM."
+            explanation: "Sai: `WebClient` là HTTP client để gọi API mạng, không phải thư viện assertion để kiểm thử từng tín hiệu của `Flux` trong unit test."
+          - id: "B"
+            answer: "Dùng `Hooks.onOperatorDebug()` để đếm phần tử phát ra."
+            explanation: "Sai: `Hooks.onOperatorDebug()` là công cụ chẩn đoán stacktrace lỗi, không dùng để kiểm chứng thứ tự phần tử và tín hiệu kết thúc trong test."
+          - id: "C"
+            answer: "Dùng `StepVerifier` với `expectNext` rồi `verifyComplete`."
+            explanation: "Đúng: `StepVerifier.create(flux).expectNext(item1, item2).verifyComplete()` (từ `reactor-test`) tự động subscribe vào `Flux` và xác nhận từng bước các tín hiệu `onNext` cũng như tín hiệu kết thúc `onComplete`."
+          - id: "D"
+            answer: "Dùng `Schedulers.immediate()` để xác nhận complete signal."
+            explanation: "Sai: `Schedulers.immediate()` chỉ là một `Scheduler` chạy tác vụ trên thread hiện tại, không phải công cụ assertion kiểm thử luồng reactive."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Muốn kiểm thử luồng dùng `delayElements` mà không đợi thời gian thực, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `retryWhen` để tăng tốc virtual scheduler mặc định."
+            explanation: "Sai: `retryWhen` dùng để thử lại khi có lỗi, không thay đổi hay tua nhanh đồng hồ thời gian của `Scheduler`."
+          - id: "B"
+            answer: "Dùng `Thread.sleep` để scheduler chạy nhanh hơn thời gian thật."
+            explanation: "Sai: `Thread.sleep` chỉ chặn test thread chờ đủ thời gian thực, khiến test vừa chậm vừa dễ flaky."
+          - id: "C"
+            answer: "Dùng `publishOn(Schedulers.parallel())` để bỏ delay của luồng."
+            explanation: "Sai: `delayElements` mặc định vốn đã chạy trên `Schedulers.parallel()`; thêm `publishOn` không bỏ qua thời gian trễ."
+          - id: "D"
+            answer: "Dùng `StepVerifier.withVirtualTime` và `thenAwait` phù hợp."
+            explanation: "Đúng: `StepVerifier.withVirtualTime(() -> ...)` thay thế đồng hồ của `Schedulers` bằng `VirtualTimeScheduler`, cho phép dùng `.thenAwait(Duration)` để tua nhanh thời gian ảo tức thì và kiểm chứng các sự kiện trễ mà không tốn thời gian chờ thật."
+        correctAnswerId: "D"

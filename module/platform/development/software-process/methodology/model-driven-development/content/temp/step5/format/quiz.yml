@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng MDD, metamodel và ngôn ngữ miền (DSL)"
+    questions:
+      - index: 0
+        question: "Trong Model-Driven Development, vai trò chính của mô hình là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm tài liệu tham khảo khi nhóm tự viết toàn bộ mã"
+            explanation: "Sai: Nếu mô hình chỉ là tài liệu tham khảo tách rời và nhóm tự viết toàn bộ mã bằng tay thì đó là mô hình hóa truyền thống, dễ lệch khỏi code chứ không phải MDD."
+          - id: "B"
+            answer: "Làm bản vẽ phản ánh kiến trúc sau khi mã hoàn thành"
+            explanation: "Sai: Vẽ lại sơ đồ sau khi viết mã là reverse-engineering tài liệu, trái ngược với hướng dẫn dắt từ mô hình của MDD."
+          - id: "C"
+            answer: "Dùng làm đặc tả để kiểm chứng và sinh hiện vật"
+            explanation: "Đúng: Trong MDD, mô hình là hiện vật hạng nhất (first-class artifact) có ngữ nghĩa hình thức đủ để kiểm chứng quy tắc (validation), chuyển đổi và tự động sinh mã nguồn/cấu hình."
+          - id: "D"
+            answer: "Làm tập dữ liệu chạy thử thay cho các ca nghiệp vụ"
+            explanation: "Sai: Mô hình miền/kiến trúc biểu diễn cấu trúc và quy tắc hệ thống, không thay thế bộ dữ liệu đầu vào của các test case nghiệp vụ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Metamodel trong phát triển hướng mô hình xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu instance được nạp ở mỗi lần chạy ứng dụng"
+            explanation: "Sai: Dữ liệu runtime thuộc tầng thực thi (M0), còn metamodel định nghĩa ngữ pháp ở tầng siêu mô hình (M2)."
+          - id: "B"
+            answer: "Trình tự thao tác sinh mã của một phiên bản công cụ"
+            explanation: "Sai: Trình tự sinh mã thuộc cấu hình generator và quy trình chuyển đổi, không phải định nghĩa của metamodel."
+          - id: "C"
+            answer: "Lịch sử sửa source code sau mỗi bản phát hành"
+            explanation: "Sai: Lịch sử thay đổi mã nguồn được quản lý bởi hệ thống quản lý phiên bản (Git), không thuộc metamodel."
+          - id: "D"
+            answer: "Định nghĩa kiểu phần tử, quan hệ và các ràng buộc"
+            explanation: "Đúng: Metamodel giống như lược đồ hoặc văn phạm cho mô hình, quy định những khái niệm nào được phép xuất hiện, liên kết ra sao và các ràng buộc cấu trúc kèm theo."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi nào một mô hình được xem là tuân theo metamodel?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi các phần tử đã có đủ tệp source được biên dịch"
+            explanation: "Sai: Tính hợp lệ (conformance) của mô hình được kiểm tra đối với metamodel trước cả khi sinh và biên dịch source code."
+          - id: "B"
+            answer: "Khi cấu trúc mô hình phù hợp định nghĩa metamodel"
+            explanation: "Đúng: Một mô hình tuân theo (conforms to) metamodel khi mọi phần tử, thuộc tính, liên kết và ràng buộc tĩnh của nó đều thỏa mãn đúng kiểu và quy tắc trong metamodel."
+          - id: "C"
+            answer: "Khi tên phần tử trùng với bảng trong database đích"
+            explanation: "Sai: Mô hình miền (đặc biệt PIM) không bắt buộc trùng tên từng bảng database đích; ánh xạ tên do bước transformation quy định."
+          - id: "D"
+            answer: "Khi mô hình có thể hiển thị bằng trình chỉnh sửa UML"
+            explanation: "Sai: Hiển thị được trên trình vẽ chỉ là mặt trình bày trực quan, không bảo đảm mô hình thỏa các quy tắc ngữ nghĩa và ràng buộc của metamodel."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Mục đích của Domain-Specific Language (DSL) trong MDD là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biểu diễn mọi lĩnh vực bằng cùng một cú pháp lập trình tổng quát"
+            explanation: "Sai: Đó là đặc điểm của General-Purpose Language (như Java, C#), ngược lại với ngôn ngữ chuyên biệt theo miền của DSL."
+          - id: "B"
+            answer: "Buộc chuyên gia miền mô tả trực tiếp các lệnh triển khai SQL"
+            explanation: "Sai: DSL nhằm nâng mức trừu tượng lên khái niệm nghiệp vụ để tránh buộc chuyên gia miền viết chi tiết kỹ thuật như SQL."
+          - id: "C"
+            answer: "Lưu mọi mô hình thành source code của một framework cố định"
+            explanation: "Sai: DSL biểu diễn ý định miền độc lập với mã nguồn của một framework cụ thể; chuyển sang framework nào là việc của bước biến đổi/sinh mã."
+          - id: "D"
+            answer: "Diễn đạt quy tắc bằng những khái niệm quen thuộc của miền"
+            explanation: "Đúng: DSL cung cấp từ vựng và cấu trúc súc tích bám sát bài toán chuyên biệt (như bảo hiểm, định tuyến, chính sách giá), giúp mô hình rõ ràng và kiểm chứng được."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Abstract syntax và concrete syntax của DSL khác nhau ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một bên xác định trình tự build, bên kia thiết lập môi trường"
+            explanation: "Sai: Cả hai khái niệm đều thuộc định nghĩa ngôn ngữ DSL, không phải kịch bản build hay cấu hình môi trường."
+          - id: "B"
+            answer: "Một bên chỉ dùng khi kiểm thử, bên kia chỉ dùng khi triển khai"
+            explanation: "Sai: Cú pháp trừu tượng và cú pháp cụ thể song hành trong suốt quá trình soạn thảo, phân tích và chuyển đổi mô hình."
+          - id: "C"
+            answer: "Một bên mô tả dữ liệu runtime, bên kia là dữ liệu kiểm thử"
+            explanation: "Sai: Chúng phân tách cấu trúc khái niệm của ngôn ngữ khỏi hình thức ký hiệu bề mặt, không phân chia dữ liệu runtime và test."
+          - id: "D"
+            answer: "Một bên là cấu trúc khái niệm, bên kia là cách biểu diễn"
+            explanation: "Đúng: Abstract syntax (metamodel/AST) định nghĩa các khái niệm và quan hệ lõi, còn concrete syntax là hình thức hiển thị cho người dùng đọc/viết (văn bản, bảng biểu hoặc đồ họa)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi thử nghiệm DSL cho chính sách giá, nhóm nên hỏi chuyên gia điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cú pháp DSL đã giống hệt cấu trúc bảng SQL chưa?"
+            explanation: "Sai: DSL chính sách giá phục vụ diễn đạt quy tắc nghiệp vụ cho chuyên gia miền, không cần mô phỏng bảng SQL."
+          - id: "B"
+            answer: "Tên gọi và ví dụ có đúng cách hiểu nghiệp vụ không?"
+            explanation: "Đúng: Giá trị của DSL nằm ở ngôn ngữ chung chính xác; xác nhận thuật ngữ, cấu trúc câu và ví dụ thực tế với chuyên gia miền giúp tránh hiểu sai ngữ nghĩa ngay từ đầu."
+          - id: "C"
+            answer: "Có thể thay mọi invariant bằng phép kiểm tra UI không?"
+            explanation: "Sai: Kiểm tra phía UI không thay thế được bất biến ngữ nghĩa trong mô hình DSL trước khi sinh mã."
+          - id: "D"
+            answer: "Mỗi quy tắc đã tạo số dòng Java gần bằng nhau chưa?"
+            explanation: "Sai: Số dòng Java sinh ra không phải tiêu chí đánh giá chất lượng biểu đạt nghiệp vụ của DSL."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Chuyển đổi mô hình, PIM/PSM và sinh mã tái lập"
+    questions:
+      - index: 0
+        question: "Model-to-model transformation thường có đầu ra nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các file mã nguồn được sinh trực tiếp từ cấu trúc mô hình"
+            explanation: "Sai: Sinh ra văn bản mã nguồn hoặc file cấu hình là nhiệm vụ của model-to-text (M2T) transformation."
+          - id: "B"
+            answer: "Một mô hình đích được tạo từ mô hình nguồn theo ánh xạ"
+            explanation: "Đúng: Phép biến đổi model-to-model (M2M) nhận mô hình tuân theo metamodel nguồn (ví dụ PIM) và ánh xạ thành mô hình mới tuân theo metamodel đích (ví dụ PSM hoặc mô hình lưu trữ)."
+          - id: "C"
+            answer: "Các bản ghi kiểm thử chạy tải theo thiết kế kiến trúc"
+            explanation: "Sai: Log kết quả chạy tải thuộc kiểm thử hiệu năng hệ thống thực thi, không phải đầu ra của M2M transformation."
+          - id: "D"
+            answer: "Một báo cáo về thay đổi thủ công giữa hai lần deploy"
+            explanation: "Sai: Báo cáo thay đổi deploy thuộc quy trình phát hành, không phải đầu ra của phép biến đổi giữa hai mô hình."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Model-to-text transformation thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển đổi mô hình miền thành mô hình nền tảng khác"
+            explanation: "Sai: Chuyển từ mô hình này sang mô hình khác là chức năng của model-to-model (M2M) transformation."
+          - id: "B"
+            answer: "So sánh hai phiên bản metamodel theo quy tắc ánh xạ"
+            explanation: "Sai: So sánh metamodel là tác vụ model diff/evolution, không phải mục tiêu chính của model-to-text."
+          - id: "C"
+            answer: "Kiểm tra invariant trên một phiên bản mô hình trừu tượng"
+            explanation: "Sai: Kiểm tra invariant thuộc bước model validation trước khi sinh văn bản."
+          - id: "D"
+            answer: "Sinh mã nguồn hay file cấu hình từ phần tử mô hình"
+            explanation: "Đúng: Model-to-text (M2T) thường sử dụng các template để kết xuất mô hình thành mã Java, SQL schema, tài liệu API hoặc cấu hình triển khai."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khác biệt chính giữa PIM và PSM trong Model-Driven Architecture là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PIM mô tả runtime, PSM chỉ mô tả lịch sử commit mã"
+            explanation: "Sai: Cả PIM và PSM đều mô tả cấu trúc/hành vi của hệ thống ở các mức trừu tượng khác nhau, không phải lịch sử commit."
+          - id: "B"
+            answer: "PIM chỉ mô tả database, PSM chỉ mô tả giao diện web"
+            explanation: "Sai: Không có sự phân chia theo tầng database/web như vậy; cả database hay web đều có thể hiện ở cả mức độc lập lẫn mức gắn nền tảng."
+          - id: "C"
+            answer: "PIM ít gắn nền tảng, PSM thêm quyết định công nghệ"
+            explanation: "Đúng: Platform-Independent Model (PIM) tập trung vào nghiệp vụ và cấu trúc trừu tượng tách khỏi công nghệ, còn Platform-Specific Model (PSM) bổ sung chi tiết nền tảng đích như JPA, REST hay message queue."
+          - id: "D"
+            answer: "PIM chứa lớp đã build, PSM chứa các bộ kiểm thử UI"
+            explanation: "Sai: PIM và PSM đều là mô hình thiết kế trong kiến trúc MDA, không phải tệp nhị phân đã build hay test UI."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi chuyển mô hình miền sang mô hình lưu trữ, điều gì phải được định nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy tắc ánh xạ identity, thuộc tính và các quan hệ"
+            explanation: "Đúng: Để chuyển từ khái niệm miền sang bảng/tài liệu lưu trữ nhất quán, phép biến đổi phải quy định rõ khóa định danh, kiểu dữ liệu thuộc tính và cách biểu diễn quan hệ (1-n, n-n, nhúng hoặc khóa ngoại)."
+          - id: "B"
+            answer: "Thời gian chạy tối đa của mỗi bước tạo file nguồn"
+            explanation: "Sai: Thời gian thực thi generator không định nghĩa ngữ nghĩa ánh xạ dữ liệu giữa hai mô hình."
+          - id: "C"
+            answer: "Cách sắp đặt biểu tượng mô hình trên màn hình thiết kế"
+            explanation: "Sai: Tọa độ trình bày sơ đồ thuộc thông tin đồ họa (diagram layout), không liên quan đến ánh xạ lưu trữ."
+          - id: "D"
+            answer: "Số lượt biên dịch thử cho từng lớp được ánh xạ"
+            explanation: "Sai: Số lượt biên dịch thử không phải quy tắc ánh xạ trong phép chuyển đổi mô hình."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao cần trace giữa phần tử mô hình và artifact được sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để tất cả artifact buộc nằm trong một thư mục"
+            explanation: "Sai: Vị trí thư mục do quy ước generator quyết định; trace là liên kết logic giữa nguồn và đích."
+          - id: "B"
+            answer: "Để mã đã sinh luôn có cùng số dòng với mô hình"
+            explanation: "Sai: Một phần tử mô hình ngắn gọn thường sinh ra nhiều file hoặc hàng chục dòng mã nguồn, không thể bằng số dòng."
+          - id: "C"
+            answer: "Để xác định tác động khi phần tử mô hình thay đổi"
+            explanation: "Đúng: Traceability link giúp biết chính xác một phần tử mô hình đã sinh ra những file/đoạn mã nào (và ngược lại), phục vụ phân tích tác động, debug và cập nhật có chọn lọc."
+          - id: "D"
+            answer: "Để thay thế việc review thiết kế trước khi sinh mã"
+            explanation: "Sai: Trace hỗ trợ truy vết và kiểm tra tính đầy đủ chứ không thay thế hoạt động đánh giá thiết kế."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Cách nào giúp chạy sinh mã từ mô hình có kết quả tái lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giữ các file output cuối mà bỏ thông tin generator"
+            explanation: "Sai: Không lưu phiên bản generator và cấu hình sinh mã thì không thể tái tạo lại đúng cùng đầu ra về sau."
+          - id: "B"
+            answer: "Chọn ngẫu nhiên template khả dụng ở từng lần build"
+            explanation: "Sai: Chọn template ngẫu nhiên phá vỡ tính tất định (determinism) giữa các lần build."
+          - id: "C"
+            answer: "Cố định mô hình, generator, template và cấu hình đầu vào"
+            explanation: "Đúng: Quản lý phiên bản đầy đủ cho mô hình đầu vào, bộ chuyển đổi/generator, template và tham số cấu hình (cùng thứ tự duyệt ổn định) bảo đảm chạy lại luôn ra cùng một kết quả."
+          - id: "D"
+            answer: "Cho phép người chạy sửa input trực tiếp trước mỗi lần sinh"
+            explanation: "Sai: Chỉnh tay không kiểm soát phiên bản trước mỗi lần chạy làm kết quả sinh mã khác nhau giữa các máy."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Kiểm chứng mô hình (validation) và tổ chức mã sinh"
+    questions:
+      - index: 0
+        question: "Quy tắc `min <= max` trong mô hình cấu hình nên được xem là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một invariant về giá trị hợp lệ trong mô hình"
+            explanation: "Đúng: Ràng buộc min <= max là bất biến miền/cấu trúc (model invariant), cần được kiểm tra ngay trong bước model validation để chặn cấu hình vô lý trước khi sinh mã."
+          - id: "B"
+            answer: "Quy tắc đổi tên file của generator trước khi thực thi"
+            explanation: "Sai: Ràng buộc miền giá trị giữa hai thuộc tính min và max không liên quan tới quy tắc đặt tên tệp."
+          - id: "C"
+            answer: "Tùy chọn chuyển đổi mô hình sang một định dạng văn bản"
+            explanation: "Sai: Đây là điều kiện đúng đắn của dữ liệu mô hình chứ không phải tùy chọn định dạng đầu ra."
+          - id: "D"
+            answer: "Thuộc tính của bản vẽ biểu diễn thứ tự phần tử"
+            explanation: "Sai: min <= max là quy tắc ngữ nghĩa logic của cấu hình, không phải thuộc tính bố cục hình vẽ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi mô hình có liên kết bắt buộc nhưng thiếu đối tượng đích, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo lỗi validation trước khi thực hiện code generation"
+            explanation: "Đúng: Phát hiện và dừng sớm ở bước model validation với thông báo lỗi trỏ đúng phần tử thiếu giúp ngăn sinh ra mã lỗi biên dịch hoặc sai logic ngầm."
+          - id: "B"
+            answer: "Tự thay liên kết bằng optional để quá trình sinh tiếp tục"
+            explanation: "Sai: Tự hạ mức ràng buộc bắt buộc thành tùy chọn làm sai lệch hợp đồng nghiệp vụ và đẩy lỗi thành NullPointerException lúc chạy."
+          - id: "C"
+            answer: "Chỉ thêm cảnh báo ở mã đã sinh và vẫn bỏ qua mô hình"
+            explanation: "Sai: Bỏ qua lỗi cấu trúc trên mô hình khiến mô hình tiếp tục sai và sinh ra artifact không hoàn chỉnh."
+          - id: "D"
+            answer: "Đổi kiểu liên kết sang string mà không rà lại yêu cầu"
+            explanation: "Sai: Ép kiểu tham chiếu đối tượng thành chuỗi thô làm mất kiểm tra tham chiếu và phá vỡ metamodel."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Model validation khác với kiểm thử code đã sinh chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh tương tác runtime giữa các thành phần đã chạy"
+            explanation: "Sai: Kiểm chứng tương tác lúc chạy thực tế thuộc phạm vi kiểm thử mã đã sinh (integration/system test), không phải model validation."
+          - id: "B"
+            answer: "Đo response của ứng dụng đã build khi có tải thử nghiệm"
+            explanation: "Sai: Đo thời gian phản hồi dưới tải là kiểm thử hiệu năng trên ứng dụng đã build."
+          - id: "C"
+            answer: "Phát hiện vi phạm cấu trúc và quy tắc ngay trên mô hình"
+            explanation: "Đúng: Model validation kiểm tra tĩnh tính hợp lệ của mô hình (kiểu, cardinality, invariant, xung đột quy tắc) trước khi tốn công sinh mã hoặc chạy thử."
+          - id: "D"
+            answer: "Kiểm tra kết quả triển khai chương trình trên môi trường đích"
+            explanation: "Sai: Kiểm tra trên môi trường triển khai là bước smoke test/release verification sau khi đóng gói phần mềm."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hai quy tắc DSL mâu thuẫn về cùng một điều kiện thì nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện xung đột ngữ nghĩa khi kiểm tra mô hình"
+            explanation: "Đúng: Cần viết quy tắc validation phát hiện chồng chéo/mâu thuẫn điều kiện ngay trên mô hình DSL và báo lỗi rõ ràng để tác giả xử lý dứt điểm."
+          - id: "B"
+            answer: "Để generator ưu tiên quy tắc xuất hiện ở cuối file"
+            explanation: "Sai: Âm thầm ghi đè theo vị trí dòng trong file khiến hành vi trở nên mơ hồ và dễ tạo lỗi khó đoán khi sắp xếp lại DSL."
+          - id: "C"
+            answer: "Giữ hai quy tắc rồi chọn rule theo thứ tự nhập liệu"
+            explanation: "Sai: Để tồn tại hai quy tắc mâu thuẫn trong mô hình làm mất tính nhất quán của đặc tả."
+          - id: "D"
+            answer: "Bỏ kiểm tra mâu thuẫn và giải quyết chỉ ở mã sinh"
+            explanation: "Sai: Vá bằng tay ở mã sinh vừa dễ bị ghi đè vừa khiến mô hình DSL không còn phản ánh đúng quy tắc thực."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi mã sinh cần chứa phần mở rộng thủ công, cách tổ chức nào bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách mã tự viết khỏi phần file do generator quản lý"
+            explanation: "Đúng: Dùng các mẫu tách biệt rõ ranh giới như Generation Gap (lớp sinh làm base, lớp tự viết kế thừa), interface/adapter hoặc thư mục riêng (target/generated-sources vs src/main/java) để sinh lại an toàn."
+          - id: "B"
+            answer: "Sửa luôn phần được sinh và để lần build sau ghi đè"
+            explanation: "Sai: Để lần build sau ghi đè sẽ làm mất toàn bộ phần mở rộng thủ công đã viết."
+          - id: "C"
+            answer: "Cho phép generator xóa extension không còn trùng template"
+            explanation: "Sai: Cho phép generator tự xóa mã tùy biến thủ công gây rủi ro mất tính năng ngoài ý muốn."
+          - id: "D"
+            answer: "Đưa mọi extension vào tên file để dễ sinh lại toàn bộ"
+            explanation: "Sai: Tên file không thể chứa logic mở rộng; tách file riêng theo cơ chế hướng đối tượng mới là cách tổ chức sạch."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao chỉnh trực tiếp file generated có nguy cơ mất thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi phần mềm sinh mã đều tự làm file thành chỉ đọc"
+            explanation: "Sai: Nhiều công cụ không khóa quyền ghi file; kể cả không khóa, rủi ro thực sự đến từ việc công cụ tạo lại toàn bộ file ở lần chạy sau."
+          - id: "B"
+            answer: "Compiler sẽ bỏ qua toàn bộ câu lệnh thêm bằng tay"
+            explanation: "Sai: Compiler biên dịch toàn bộ mã hợp lệ trong file dù do máy sinh hay người viết."
+          - id: "C"
+            answer: "Generator có thể ghi đè chỉnh sửa khi chạy lại"
+            explanation: "Đúng: File sinh ra được coi là đầu ra dẫn xuất từ mô hình; mỗi khi mô hình thay đổi và generator chạy lại (đặc biệt trong clean build), mọi sửa tay trực tiếp trong file đó sẽ bị xóa sạch."
+          - id: "D"
+            answer: "Mọi sửa đổi tự động được chuyển ngược vào metamodel"
+            explanation: "Sai: Generator chuyển đổi một chiều thông thường không tự cập nhật ngược sửa đổi từ file generated vào mô hình hay metamodel."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Đồng bộ hai chiều, kiểm soát drift và đánh giá giá trị MDD"
+    questions:
+      - index: 0
+        question: "Thách thức lớn của round-trip giữa model và source là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể biểu diễn mô hình và code trong cùng Git repo"
+            explanation: "Sai: File mô hình (XML/JSON/DSL text) và mã nguồn hoàn toàn có thể lưu chung trong một Git repository."
+          - id: "B"
+            answer: "Source luôn có cùng mức trừu tượng như mô hình nghiệp vụ"
+            explanation: "Sai: Thực tế ngược lại — mã nguồn chứa rất nhiều chi tiết kỹ thuật tầng thấp không có ánh xạ 1-1 với khái niệm trừu tượng trong mô hình."
+          - id: "C"
+            answer: "Generator luôn tự hợp nhất mọi sửa đổi theo đúng ý định"
+            explanation: "Sai: Khi cả hai bên đều bị sửa phức tạp, các công cụ thường gặp xung đột ngữ nghĩa chứ không tự hợp nhất hoàn hảo."
+          - id: "D"
+            answer: "Đồng bộ hai chiều mà không mất ý nghĩa hoặc thay đổi"
+            explanation: "Đúng: Khi dịch ngược mã nguồn tùy biến về mô hình trừu tượng hơn (round-trip engineering), thông tin tinh chỉnh thủ công hoặc ngữ nghĩa cấp cao rất dễ bị thất lạc hoặc xung đột khi sinh lại."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi cả mô hình lẫn mã sinh đều được phép chỉnh, nhóm cần quyết định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lần được chỉnh mã trong mỗi sprint triển khai"
+            explanation: "Sai: Giới hạn số lần chỉnh mã không giải quyết được xung đột đồng bộ khi hai nguồn cùng thay đổi."
+          - id: "B"
+            answer: "Tên nhánh dành riêng cho người tạo diagram cuối cùng"
+            explanation: "Sai: Quy ước đặt tên nhánh không trả lời được dữ liệu nào thắng khi mô hình và mã xung đột."
+          - id: "C"
+            answer: "Định dạng ảnh ưu tiên để lưu sơ đồ vào tài liệu"
+            explanation: "Sai: Định dạng ảnh chỉ phục vụ hiển thị tài liệu tĩnh, không liên quan đến hợp nhất mô hình và mã nguồn."
+          - id: "D"
+            answer: "Xác định nguồn sự thật và cách hợp nhất hai chiều"
+            explanation: "Đúng: Nhóm phải quy định rõ phần nào lấy mô hình làm nguồn sự thật (Single Source of Truth), phần nào thuộc mã thủ công và cơ chế/vùng bảo vệ khi đồng bộ hai chiều."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Traceability giúp gì khi thêm thuộc tính mới vào mô hình nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứng minh mọi API vẫn tương thích mà không cần test"
+            explanation: "Sai: Trace chỉ liệt kê các điểm bị ảnh hưởng, vẫn cần chạy test và kiểm tra tương thích API sau khi sinh mã."
+          - id: "B"
+            answer: "Tìm các quy tắc chuyển đổi và artifact bị tác động"
+            explanation: "Đúng: Dựa vào liên kết truy vết, nhóm nhanh chóng xác định cần cập nhật template chuyển đổi nào, script migration, DTO, validator hay test nào chịu ảnh hưởng."
+          - id: "C"
+            answer: "Bảo đảm source được sinh lại mà không thay đổi dòng nào"
+            explanation: "Sai: Thêm thuộc tính mới vào mô hình chắc chắn làm các artifact tương ứng thay đổi để phản ánh thuộc tính đó."
+          - id: "D"
+            answer: "Chỉ ghi lịch sử ai sửa vị trí ký hiệu trên sơ đồ"
+            explanation: "Sai: Lịch sử thay đổi bố cục hình vẽ không hỗ trợ phân tích tác động kỹ thuật khi mở rộng mô hình."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong CI, phép kiểm nào giúp phát hiện model-code drift?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy lại unit test cũ mà không dùng phiên bản mô hình mới"
+            explanation: "Sai: Bỏ qua mô hình mới khiến CI không thể phát hiện mô hình và mã nguồn đang lệch nhau."
+          - id: "B"
+            answer: "Sinh mã từ model cố định và kiểm tra diff kết quả"
+            explanation: "Đúng: Nếu repo lưu cả mô hình lẫn mã sinh, bước CI chạy lại generator trên phiên bản mô hình hiện tại rồi so sánh diff (git diff --exit-code) sẽ phát hiện ngay việc sửa tay làm lệch mã sinh hoặc quên chạy lại sinh mã."
+          - id: "C"
+            answer: "So thời gian sửa file UML với timestamp của Java source"
+            explanation: "Sai: Timestamp file trong Git clone/checkout không phản ánh đúng lịch sử đồng bộ nội dung giữa mô hình và mã."
+          - id: "D"
+            answer: "Bỏ qua template đổi phiên bản nếu mã vẫn biên dịch"
+            explanation: "Sai: Mã vẫn biên dịch được không có nghĩa là nó khớp với mô hình và template mới nhất."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trường hợp nào thường đem lại giá trị cao khi áp dụng MDD?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có cấu trúc ổn định lặp lại và nhiều output cần sinh"
+            explanation: "Đúng: Khi bài toán có mẫu lặp lại rõ ràng (như hàng trăm entity/API/màn hình CRUD, giao thức thông điệp, luật định cấu trúc) và cần sinh nhất quán nhiều hiện vật (code, schema, doc, client SDK), chi phí xây DSL/generator được hoàn vốn nhanh."
+          - id: "B"
+            answer: "Có thay đổi ngữ nghĩa liên tục và không ai sở hữu DSL"
+            explanation: "Sai: Ngữ nghĩa biến động hỗn loạn và thiếu người duy trì metamodel/generator sẽ khiến công cụ MDD trở thành gánh nặng."
+          - id: "C"
+            answer: "Chỉ cần một cấu hình nhỏ được viết tay duy nhất"
+            explanation: "Sai: Với một cấu hình nhỏ đơn lẻ, viết tay trực tiếp nhanh và đơn giản hơn nhiều so với đầu tư chuỗi công cụ sinh mã."
+          - id: "D"
+            answer: "Không có quy tắc có thể kiểm tra hay chuyển đổi nhất quán"
+            explanation: "Sai: Nếu logic quá tùy biến không rút ra được quy luật chuyển đổi nhất quán thì tự động hóa từ mô hình hầu như không có đất dụng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi quyết định đầu tư MDD, đánh đổi nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng ký hiệu có thể đặt trên sơ đồ ở một màn hình"
+            explanation: "Sai: Giới hạn hiển thị trên màn hình chỉ là vấn đề giao diện công cụ, không phải bài toán kinh tế kỹ thuật cốt lõi."
+          - id: "B"
+            answer: "So lợi ích tự động hóa với công bảo trì generator"
+            explanation: "Đúng: Áp dụng MDD đòi hỏi chi phí thiết kế metamodel/DSL, viết và bảo trì template/generator, đào tạo nhóm và debug công cụ; chỉ nên đầu tư khi lợi ích đồng bộ và năng suất vượt rõ rệt chi phí này."
+          - id: "C"
+            answer: "Thời gian học phím tắt của công cụ chỉnh sửa mô hình"
+            explanation: "Sai: Phím tắt công cụ chỉ là chi phí làm quen nhỏ ban đầu, không quyết định hiệu quả dài hạn của MDD."
+          - id: "D"
+            answer: "Dạng tệp ảnh dùng để xuất mô hình cho tài liệu thiết kế"
+            explanation: "Sai: Định dạng ảnh xuất tài liệu không liên quan tới chi phí và lợi ích tự động hóa chuỗi sinh mã."
+        correctAnswerId: "B"

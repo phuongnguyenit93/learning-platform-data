@@ -1,0 +1,1636 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Báo cáo, Quy trình JRXML & Tách Lớp"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của JasperReports trong việc tách mẫu bố cục báo cáo khỏi dữ liệu nghiệp vụ của ứng dụng Java như thế nào?"
+        knowledge: "Nguyên lý tách biệt trình bày và nghiệp vụ (Separation of Concerns) của JasperReports: tệp mẫu khai báo bằng XML (JRXML) mô tả bố cục, phân vùng band, kiểu chữ, nhóm và công thức hiển thị độc lập với nguồn dữ liệu Java/JDBC; giúp cập nhật định dạng chứng từ mà không cần sửa logic truy vấn hoặc biên dịch lại toàn bộ ứng dụng."
+        answer: |
+          **1. Trả lời trực diện**
+          JasperReports đóng vai trò cầu nối tách biệt **lớp trình bày (mẫu JRXML)** khỏi **nguồn dữ liệu nghiệp vụ (Java/JDBC)** theo nguyên lý *Separation of Concerns*. Nhờ đó, nhóm có thể chỉnh sửa bố cục, logo hay định dạng hóa đơn trực tiếp trên mẫu báo cáo mà không phải sửa code truy vấn hay biên dịch lại toàn bộ ứng dụng Java.
+
+          **2. Cơ chế tách biệt cốt lõi**
+          - **Tầng mẫu (`*.jrxml`):** Khai báo cấu trúc trang, các vùng (`title`, `detail`, `group`), căn chỉnh tọa độ, font chữ và định dạng hiển thị qua hợp đồng `<field>` và `<parameter>`.
+          - **Tầng dữ liệu (`JRDataSource` / `Connection`):** Ứng dụng Java chịu trách nhiệm kiểm tra quyền, truy vấn, tính toán nghiệp vụ rồi truyền dữ liệu vào hợp đồng field/parameter đó.
+          - **Tính linh hoạt vận hành:** Khi thay đổi quy định mẫu biểu (như đổi vị trí chữ ký, thêm logo), chỉ cần cập nhật tệp mẫu (hoặc nạp mẫu ngoài) miễn giữ nguyên tên và kiểu của các field/parameter.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tầng Java chỉ cung cấp dữ liệu thuần và tham số, không chứa tọa độ hay mã HTML/PDF
+          Map<String, Object> params = Map.of("COMPANY_NAME", "Công ty ABC");
+          JRDataSource ds = new JRBeanCollectionDataSource(invoiceItems);
+          JasperPrint print = JasperFillManager.fillReport(compiledReport, params, ds);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Ranh giới logic:** Đừng lạm dụng biểu thức JRXML để viết logic tính thuế hay phân bổ phức tạp; việc đó làm vỡ tách lớp vì logic nghiệp vụ bị nhốt trong XML khó unit test.
+          - **Hợp đồng dữ liệu:** Tuy tách lớp, JRXML và DTO/SQL vẫn gắn kết qua tên `<field>` và kiểu dữ liệu; đổi tên trường trong DTO mà không đồng bộ JRXML sẽ gây lỗi lúc fill.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả các bước thiết kế JRXML, biên dịch mẫu, điền dữ liệu và xuất thành PDF hoặc Excel ra sao?"
+        knowledge: "Đường ống xử lý chuẩn 4 giai đoạn của JasperReports: thiết kế tệp `.jrxml` -> biên dịch thành `JasperReport` (tệp nhị phân `.jasper` qua `JasperCompileManager`) -> điền tham số và nguồn dữ liệu (`JRDataSource` hoặc `Connection`) để tạo `JasperPrint` qua `JasperFillManager` -> xuất ra định dạng đích (PDF/XLSX) bằng `JRPdfExporter` hoặc `JRXlsxExporter`."
+        answer: |
+          **1. Trả lời trực diện**
+          Đường ống kết xuất chuẩn của JasperReports gồm **4 giai đoạn tuần tự**: Thiết kế mẫu `.jrxml` $\rightarrow$ Biên dịch thành `JasperReport`/`.jasper` $\rightarrow$ Điền dữ liệu (Fill) tạo `JasperPrint` $\rightarrow$ Kết xuất (Export) ra PDF, Excel hoặc định dạng đích.
+
+          **2. Chi tiết 4 giai đoạn xử lý**
+          | Giai đoạn | Đầu vào $\rightarrow$ Đầu ra | API chính | Ý nghĩa kỹ thuật |
+          | :--- | :--- | :--- | :--- |
+          | **1. Design** | Kéo thả / XML $\rightarrow$ `.jrxml` | Jaspersoft Studio / XML | Khai báo band, field, parameter, style |
+          | **2. Compile** | `.jrxml` $\rightarrow$ `JasperReport` (`.jasper`) | `JasperCompileManager` | Kiểm tra cú pháp, biên dịch biểu thức sang bytecode |
+          | **3. Fill** | `JasperReport` + Params + Data $\rightarrow$ `JasperPrint` | `JasperFillManager` | Áp dữ liệu, tính variable, ngắt trang ảo |
+          | **4. Export** | `JasperPrint` $\rightarrow$ `.pdf` / `.xlsx` | `JRPdfExporter`, `JRXlsxExporter` | Chuyển trang trung gian thành byte định dạng cuối |
+
+          **3. Ví dụ minh họa**
+          ```java
+          JasperReport report = (JasperReport) JRLoader.loadObject(jasperStream);
+          JasperPrint print = JasperFillManager.fillReport(report, params, dataSource);
+          JRPdfExporter exporter = new JRPdfExporter();
+          exporter.setExporterInput(new SimpleExporterInput(print));
+          exporter.setExporterOutput(new SimpleOutputStreamExporterOutput(outputStream));
+          exporter.exportReport();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Điểm tách biệt `JasperPrint`:** `JasperPrint` là mô hình trang trung gian độc lập định dạng; từ một lần fill ra `JasperPrint`, bạn có thể xuất ra nhiều định dạng nếu bố cục tương thích mà không cần truy vấn DB lại.
+          - **Bẫy hiệu năng:** Tuyệt đối không chạy `compileReport(jrxml)` ở mỗi request người dùng vì bước compile rất tốn CPU và RAM.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt tệp JRXML với mẫu báo cáo đã biên dịch và xác định giai đoạn phù hợp để lưu cache mỗi loại như thế nào?"
+        knowledge: "Sự khác biệt giữa nguồn `.jrxml` (tệp XML thiết kế dễ đọc/quản lý phiên bản trong Git) và đối tượng `JasperReport` / tệp `.jasper` (bytecode/cấu trúc đã biên dịch sẵn biểu thức); lý do nên biên dịch trước lúc build hoặc cache `JasperReport` trong bộ nhớ khi khởi động ứng dụng để tránh chi phí parse XML và compile lặp lại ở mỗi yêu cầu xuất báo cáo."
+        answer: |
+          **1. Trả lời trực diện**
+          `.jrxml` là **mã nguồn XML** dễ đọc và quản lý trong Git, còn `.jasper` (hoặc đối tượng `JasperReport`) là **mẫu đã biên dịch sang cấu trúc nhị phân và bytecode biểu thức**. Trong production, ta nên biên dịch `.jrxml` thành `.jasper` ngay ở bước build (Maven/Gradle) và cache đối tượng `JasperReport` trong bộ nhớ ứng dụng.
+
+          **2. Bảng so sánh `.jrxml` vs `.jasper` / `JasperReport`**
+          | Tiêu chí | Tệp `.jrxml` (Source) | Tệp `.jasper` / `JasperReport` (Compiled) |
+          | :--- | :--- | :--- |
+          | **Định dạng** | Văn bản XML thuần | Đối tượng Java tuần tự hóa + bytecode biểu thức |
+          | **Quản lý phiên bản (Git)** | Rất tốt (diff rõ từng dòng) | Không nên commit nhị phân, sinh lại lúc build |
+          | **Chi phí mỗi request** | Tốn thời gian parse XML + gọi compiler | Gần như bằng 0 khi nạp sẵn vào cache RAM |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Cache JasperReport thread-safe trong ứng dụng (nạp từ .jasper đã build sẵn)
+          private final Map<String, JasperReport> reportCache = new ConcurrentHashMap<>();
+
+          public JasperReport getReport(String code) {
+              return reportCache.computeIfAbsent(code, key -> loadCompiledJasper(key + ".jasper"));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Khả năng tương thích phiên bản:** Tệp `.jasper` gắn chặt với phiên bản thư viện JasperReports tạo ra nó; khi nâng cấp thư viện JasperReports, bắt buộc phải biên dịch lại từ `.jrxml` để tránh `InvalidClassException`.
+          - **Không cache `JasperPrint` dùng chung:** Chỉ cache `JasperReport` (bất biến theo dữ liệu), không cache `JasperPrint` giữa các user khác quyền hoặc tham số lọc động.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế kiến trúc một chức năng xuất báo cáo để service nghiệp vụ không phải biết chi tiết các band và phần tử trình bày ra sao?"
+        knowledge: "Áp dụng mẫu thiết kế Facade/Adapter cho tầng xuất báo cáo: định nghĩa hợp đồng giao diện (ví dụ `ReportGenerator` nhận mã mẫu, tham số và DTO/tiêu chí lọc, trả về stream hoặc byte kết quả) nhằm ẩn toàn bộ API `JasperFillManager`, `JasperPrint`, cấu hình exporter và ánh xạ tệp `.jrxml`/`.jasper` khỏi domain/application service."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng mẫu **Facade / Port–Adapter**: định nghĩa một interface trừu tượng ở tầng ứng dụng (ví dụ `ReportExporter`), nhận dữ liệu nghiệp vụ thuần và trả về luồng tài liệu, qua đó giấu hoàn toàn các API nội bộ của JasperReports (`JasperFillManager`, `JasperPrint`, `JRXlsxExporter`) ở tầng hạ tầng.
+
+          **2. Cơ chế thiết kế phân tầng**
+          - **Tầng Domain / Application Service:** Chỉ kiểm tra quyền, thu thập dữ liệu DTO, dựng `ReportRequest(templateCode, format, params, data)` và gọi cổng `ReportExporter`.
+          - **Tầng Infrastructure (`JasperReportAdapter`):** Ánh xạ `templateCode` tới tệp `.jasper`, cấu hình `REPORT_LOCALE`, thiết lập virtualizer nếu cần, chạy fill và chọn đúng exporter (`PDF` hoặc `XLSX`).
+          - **Lợi ích kiểm thử:** Có thể mock `ReportExporter` trong unit test của service nghiệp vụ mà không cần khởi tạo engine PDF/font.
+
+          **3. Ví dụ minh họa**
+          ```java
+          public interface ReportExporter {
+              void export(String templateCode, ReportFormat format,
+                          Map<String, Object> params, List<?> rows, OutputStream target);
+          }
+
+          // OrderService không hề import net.sf.jasperreports.*
+          reportExporter.export("INVOICE_V2", ReportFormat.PDF, params, items, responseOut);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tránh rò rỉ kiểu Jasper ra ngoài:** Không để `ReportExporter` nhận trực tiếp `JRDataSource` hay trả về `JasperPrint`, vì như vậy tầng nghiệp vụ vẫn bị phụ thuộc vào thư viện JasperReports.
+          - **Quản lý định dạng:** Đóng gói cấu hình riêng của PDF (font, metadata) và Excel (`detectCellType`, bỏ page margin) bên trong adapter theo `ReportFormat`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định phạm vi của một mẫu báo cáo so với các lớp chịu trách nhiệm truy vấn và xử lý dữ liệu như thế nào?"
+        knowledge: "Phân định ranh giới trách nhiệm giữa tầng Java/SQL và mẫu JRXML: tầng dữ liệu/service đảm nhiệm kiểm tra quyền, truy vấn, tổng hợp nghiệp vụ phức tạp và chuẩn hóa DTO/ResultSet; mẫu báo cáo tập trung vào sắp xếp trực quan, phân nhóm hiển thị, tính tổng phụ cục bộ và định dạng đầu ra."
+        answer: |
+          **1. Trả lời trực diện**
+          Tầng **Java/SQL** chịu trách nhiệm cho mọi thứ liên quan đến bảo mật, lấy dữ liệu và quy tắc nghiệp vụ cốt lõi; còn mẫu **JRXML** chỉ nên giới hạn ở bố cục trình bày, phân nhóm hiển thị, tổng phụ cục bộ và định dạng theo locale.
+
+          **2. Phân định trách nhiệm rõ ràng**
+          | Trách nhiệm | Nơi xử lý phù hợp | Lý do |
+          | :--- | :--- | :--- |
+          | Kiểm tra quyền, lọc bảo mật theo tenant | **Java Service / SQL** | Tránh lỗ hổng IDOR và rò rỉ dữ liệu trước khi fill |
+          | Tính thuế lũy tiến, tỷ giá, công thức tài chính | **Java Service / SQL** | Viết được unit test chuẩn xác, tái sử dụng đa kênh |
+          | Phân nhóm hiển thị, tổng phụ từng nhóm/trang | **JRXML** (`<group>`, `<variable>`) | Phụ thuộc trực tiếp vào vị trí ngắt trang khi kết xuất |
+          | Định dạng số, ngày tháng, đổi màu cảnh báo | **JRXML** (`pattern`, `conditionalStyle`) | Thuần túy trình bày trực quan |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Chuẩn hóa trạng thái và số tiền ở DTO trước khi truyền vào JRXML
+          public record InvoiceRowDto(String deptName, BigDecimal netAmount, String overdueLevel) {}
+          // Trong JRXML chỉ tổng hợp $V{deptTotal} (Sum) và tô màu theo $F{overdueLevel}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Dấu hiệu sai ranh giới:** Khi thấy biểu thức trong JRXML dài 4–5 dòng toán tử ba ngôi `?:` lồng nhau hoặc gọi hàm static phức tạp, đó là dấu hiệu cần đẩy phép tính đó về Java DTO hoặc SQL.
+          - **Tránh lặp truy vấn:** Kiểm soát phạm vi lấy dữ liệu ở Java giúp dễ gom batch/index hơn so với nhồi nhiều truy vấn rải rác trong subreport.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Bố cục Trang, Band & Phần tử JRXML"
+    questions:
+      - index: 0
+        question: "Bạn thiết lập kích thước trang, lề, hướng giấy và vùng in trong JRXML để phù hợp báo cáo nhiều cột ra sao?"
+        knowledge: "Các thuộc tính cấp `<jasperReport>` trong JRXML: `pageWidth`, `pageHeight`, `orientation` (`Portrait`/`Landscape`), bốn lề (`leftMargin`, `rightMargin`, `topMargin`, `bottomMargin`) và `columnWidth` (diện tích khả dụng thực tế bằng `pageWidth - leftMargin - rightMargin`); cách chọn khổ giấy A4/Letter xoay ngang (`Landscape`) khi bảng nhiều cột để bảo toàn kích thước chữ dễ đọc."
+        answer: |
+          **1. Trả lời trực diện**
+          Các thông số kích thước được cấu hình ngay trên thẻ gốc `<jasperReport>` bằng đơn vị **point** (`1 inch = 72 pt`). Với báo cáo bảng nhiều cột, ta chuyển `orientation="Landscape"`, đảo chiều `pageWidth` và `pageHeight` (ví dụ A4 ngang là `842 x 595 pt`), đồng thời tính chính xác `columnWidth = pageWidth - leftMargin - rightMargin`.
+
+          **2. Công thức và thông số chuẩn A4**
+          - **A4 Dọc (`Portrait`):** `pageWidth="595"`, `pageHeight="842"`. Với lề trái/phải `20 pt`, vùng in `columnWidth = 595 - 20 - 20 = 555 pt`.
+          - **A4 Ngang (`Landscape`):** `pageWidth="842"`, `pageHeight="595"`, `orientation="Landscape"`. Với lề trái/phải `20 pt`, vùng in mở rộng lên `columnWidth = 802 pt`.
+          - **Nguyên tắc giữ chữ dễ đọc:** Không cố ép 12–15 cột vào trang Portrait bằng cách hạ cỡ chữ xuống `6pt`; chuyển sang Landscape hoặc gộp cột phụ xuống dòng con.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <jasperReport name="MonthlyLedger"
+                        pageWidth="842" pageHeight="595" orientation="Landscape"
+                        leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20"
+                        columnWidth="802">
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lỗi biên dịch kinh điển:** Đặt `pageWidth="842"` nhưng quên cập nhật `columnWidth` (vẫn để `555`), hoặc đặt phần tử có `x + width > columnWidth` sẽ khiến JasperReports báo lỗi `Element reaches outside band width`.
+          - **In ấn vật lý vs PDF:** Giữ `leftMargin/rightMargin >= 15–20 pt` để máy in văn phòng không cắt mất viền bảng khi người dùng in từ PDF.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt title, page header, column header, detail, summary và footer khi sắp xếp nội dung báo cáo như thế nào?"
+        knowledge: "Vòng đời xuất hiện của các band trong JasperReports: `title` chỉ in một lần ở đầu báo cáo, `pageHeader`/`pageFooter` lặp ở đầu/cuối mỗi trang, `columnHeader`/`columnFooter` bao quanh khối cột, `detail` lặp lại cho từng bản ghi dữ liệu, `lastPageFooter` thay footer ở trang cuối và `summary` in một lần ở cuối báo cáo (thường chứa tổng toàn cục)."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi band trong JRXML có tần suất và vị trí hiển thị riêng theo vòng đời kết xuất trang: `title` và `summary` chỉ xuất hiện **một lần** cho toàn báo cáo, `pageHeader`/`pageFooter` và `columnHeader` **lặp lại theo trang**, còn `detail` lặp lại theo **từng bản ghi dữ liệu**.
+
+          **2. Bảng phân biệt các band chính**
+          | Band | Tần suất hiển thị | Nội dung thường đặt |
+          | :--- | :--- | :--- |
+          | **`title`** | 1 lần duy nhất ở trang đầu | Logo công ty, tên báo cáo, khoảng ngày lọc |
+          | **`pageHeader` / `pageFooter`** | Mọi trang (trừ khi cấu hình ẩn) | Tiêu đề rút gọn, số trang, ngày giờ xuất |
+          | **`columnHeader` / `columnFooter`** | Đầu/cuối mỗi cột (thường là mỗi trang) | Tiêu đề các cột của bảng dữ liệu |
+          | **`detail`** | Lặp cho mỗi dòng trong `JRDataSource` | Dữ liệu từng bản ghi chi tiết |
+          | **`summary`** | 1 lần duy nhất sau dòng detail cuối | Tổng cộng toàn báo cáo, chữ ký, biểu đồ tổng kết |
+          | **`lastPageFooter`** | Thay `pageFooter` ở trang cuối cùng | Ghi chú pháp lý chỉ nằm ở chân trang cuối |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <title><band height="50">...</band></title>      <!-- Chỉ trang 1 -->
+          <columnHeader><band height="24">...</band></columnHeader> <!-- Đầu bảng mỗi trang -->
+          <detail><band height="20">...</band></detail>     <!-- Từng dòng dữ liệu -->
+          <summary><band height="60">...</band></summary>   <!-- Tổng kết cuối báo cáo -->
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý trang cuối với `summary`:** Mặc định `summary` không kéo theo `pageHeader`/`pageFooter` nếu bị đẩy sang trang riêng, trừ khi bật `isSummaryWithPageHeaderAndFooter="true"` trên `<jasperReport>`.
+          - **Lỗi đặt tổng vào `pageFooter`:** Đặt tổng toàn báo cáo vào `pageFooter` sẽ làm nó lặp lại ở mọi trang thay vì chỉ xuất hiện ở `summary` cuối báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quyết định đặt nhãn trường, số trang và thời gian phát hành vào band nào để các trang có cách trình bày nhất quán ra sao?"
+        knowledge: "Vị trí chuẩn cho siêu dữ liệu báo cáo: tiêu đề chính và bộ lọc đầu vào đặt ở `title` (hoặc `pageHeader` nếu cần lặp), nhãn tiêu đề cột bảng đặt ở `columnHeader` (hoặc group header), còn số trang (`$V{PAGE_NUMBER}` kết hợp `evaluationTime` là `Now` và `Report` để tạo dạng `Trang X / Y`) cùng thời điểm in đặt ở `pageFooter`."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bố cục nhất quán xuyên suốt các trang, đặt **tiêu đề chính & bộ lọc** vào `title`, **nhãn tiêu đề cột bảng** vào `columnHeader` (hoặc `groupHeader`), còn **số trang và thời gian phát hành** vào `pageFooter`.
+
+          **2. Cơ chế bố trí chuẩn cho siêu dữ liệu**
+          - **Nhãn cột (`columnHeader`):** Luôn lặp lại tự động đầu mỗi trang mới để người đọc ở trang 10 vẫn biết cột số liệu đang xem là gì.
+          - **Thời gian phát hành (`pageFooter`):** Dùng `new java.util.Date()` hoặc biến hệ thống với `evaluationTime="Report"` (hoặc truyền tham số `PRINTED_AT` từ Java để mọi trang dùng cùng một mốc thời gian).
+          - **Số trang `Trang X / Y` (`pageFooter`):** Dùng **hai** `<textField>` cùng đọc `$V{PAGE_NUMBER}`: ô X đặt `evaluationTime="Now"` (số trang hiện tại), ô Y đặt `evaluationTime="Report"` (tổng số trang toàn báo cáo).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <textField evaluationTime="Now">
+            <textFieldExpression><![CDATA["Trang " + $V{PAGE_NUMBER}]]></textFieldExpression>
+          </textField>
+          <textField evaluationTime="Report">
+            <textFieldExpression><![CDATA[" / " + $V{PAGE_NUMBER}]]></textFieldExpression>
+          </textField>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy gộp chung 1 biểu thức:** Nếu viết `"Trang " + $V{PAGE_NUMBER} + " / " + $V{PAGE_NUMBER}` trong **một** `<textField>` duy nhất, cả hai số sẽ ra giống hệt nhau (ví dụ `5 / 5` ở mọi trang nếu đặt `Report`, hoặc `1 / 1`, `2 / 2` nếu đặt `Now`).
+          - **Xuất Excel:** Khi xuất `.xlsx`, thường cần loại bỏ `pageFooter` chứa số trang bằng thuộc tính `exclude.origin` để không cắt ngang bảng tính.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế một trang báo cáo không có dữ liệu để hiển thị thông báo phù hợp thay vì tạo tệp trắng như thế nào?"
+        knowledge: "Cơ chế xử lý nguồn dữ liệu rỗng qua thuộc tính `whenNoDataType` trên thẻ `<jasperReport>` (`NoPages`, `BlankPage`, `AllSectionsNoDetail`, `NoDataSection`): sử dụng `NoDataSection` kết hợp band `<noData>` chứa thông báo rõ ràng hoặc `AllSectionsNoDetail` để vẫn giữ tiêu đề báo cáo, thời gian xuất và bộ lọc đã chọn."
+        answer: |
+          **1. Trả lời trực diện**
+          Mặc định `whenNoDataType` là `NoPages`, khiến JasperReports sinh ra tệp rỗng (0 trang) khi datasource không có bản ghi nào. Để hiển thị thông báo thân thiện, ta cấu hình `whenNoDataType="NoDataSection"` (kèm band `<noData>`) hoặc `AllSectionsNoDetail`.
+
+          **2. So sánh các giá trị `whenNoDataType`**
+          | Giá trị `whenNoDataType` | Hành vi khi không có bản ghi | Trường hợp nên dùng |
+          | :--- | :--- | :--- |
+          | `NoPages` *(mặc định)* | Không sinh trang nào (PDF trống 0 trang) | Không nên dùng cho báo cáo xuất cho người dùng |
+          | `NoDataSection` | Chỉ in duy nhất nội dung trong band `<noData>` | Muốn hiện thông báo rõ *"Không có dữ liệu phù hợp bộ lọc"* |
+          | `AllSectionsNoDetail` | In bình thường `title`, `pageHeader`, `summary`, bỏ `detail` | Cần giữ khung chứng từ, thông tin đơn vị & số liệu `0` ở summary |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <jasperReport name="SalesReport" whenNoDataType="NoDataSection">
+            ...
+            <noData>
+              <band height="80">
+                <staticText>
+                  <reportElement x="0" y="20" width="555" height="30"/>
+                  <text><![CDATA[Không tìm thấy giao dịch nào trong khoảng thời gian đã chọn.]]></text>
+                </staticText>
+              </band>
+            </noData>
+          </jasperReport>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lỗi hay gặp:** Đặt `whenNoDataType="NoDataSection"` nhưng lại quên khai báo thẻ `<noData>` bên trong JRXML, kết quả vẫn ra tệp trắng không nội dung.
+          - **Lưu ý bảo mật/ngữ cảnh:** Trong `<noData>`, nên in kèm khoảng ngày hoặc mã đơn vị đã lọc (từ `$P{...}`) để người dùng tự kiểm chứng mình không chọn nhầm bộ lọc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tính chiều rộng các cột và vị trí phần tử để tránh lấn sang vùng lề khi in hoặc chuyển định dạng ra sao?"
+        knowledge: "Hệ tọa độ tuyệt đối (`x`, `y`, `width`, `height` tính bằng point/pixel với `1 inch = 72 pt`) trong mỗi band JRXML: tổng `x + width` của mọi phần tử không được vượt quá `columnWidth`; giữ căn lề mép các phần tử liền kề khít nhau theo lưới cột để tránh cắt chữ khi in PDF và tránh phát sinh cột thừa khi xuất Excel."
+        answer: |
+          **1. Trả lời trực diện**
+          JasperReports sử dụng hệ tọa độ tuyệt đối theo **point** (`1 inch = 72 pt`), do đó mọi phần tử trong band phải thỏa mãn bất biến **`x + width <= columnWidth`** và **`y + height <= bandHeight`**, đồng thời mép trái/phải giữa các band phải thẳng hàng theo lưới cột.
+
+          **2. Quy tắc thiết kế lưới tọa độ chuẩn**
+          - **Không tràn lề:** Cộng dồn chiều rộng các cột sao cho tổng chính xác bằng `columnWidth` (ví dụ 4 cột `100 + 200 + 150 + 105 = 555 pt`).
+          - **Nối tiếp khít nhau (Snap to Grid):** Phần tử kế tiếp đặt `x_next = x_prev + width_prev` (ví dụ cột 1 `x=0, w=100` $\rightarrow$ cột 2 `x=100, w=200`), tránh chừa khe hở `1–2 pt` hoặc chồng lấn `1 pt`.
+          - **Đồng bộ giữa các band:** `columnHeader`, `detail` và `groupFooter` dùng cùng tọa độ `x` và `width` cho mỗi cột.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- columnWidth = 555: Cột 1 (0..120), Cột 2 (120..400), Cột 3 (400..555) -->
+          <staticText><reportElement x="0"   y="0" width="120" height="20"/>...</staticText>
+          <staticText><reportElement x="120" y="0" width="280" height="20"/>...</staticText>
+          <staticText><reportElement x="400" y="0" width="155" height="20"/>...</staticText>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tác hại lên Excel:** Chỉ cần tiêu đề cột lệch `x = 121` thay vì `120` so với ô dữ liệu bên dưới, Excel exporter sẽ sinh thêm một cột rác rộng `1 pt` và gộp ô (`merged cells`) hàng loạt.
+          - **Khoảng đệm chữ:** Thay vì tạo khoảng trống bằng cách đẩy `x` lệch khỏi lưới, hãy giữ nguyên lưới khít và dùng `leftPadding`/`rightPadding` bên trong `<box>`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý một trường mô tả dài để chiều cao phần tử có thể mở rộng mà không chồng lên các trường bên dưới như thế nào?"
+        knowledge: "Cơ chế giãn dòng động của `<textField>` trong JRXML: bật `textAdjust='StretchHeight'` (hoặc `isStretchWithOverflow='true'` ở bản cũ) để ô tự mở rộng chiều cao theo nội dung, kết hợp `positionType='Float'` cho các phần tử nằm ngay bên dưới để tự động đẩy xuống theo, và `stretchType` phù hợp nếu cần khung viền/cột cùng hàng giãn đều chiều cao."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ô mô tả dài tự giãn mà không đè lên phần tử bên dưới, ta bật **`textAdjust="StretchHeight"`** (hoặc `isStretchWithOverflow="true"` ở bản cũ) trên ô đó, đồng thời đặt **`positionType="Float"`** cho các phần tử nằm phía dưới nó và cấu hình **`stretchType`** cho các ô cùng hàng cần giãn đều khung viền.
+
+          **2. Cơ chế phối hợp 3 thuộc tính giãn dòng**
+          - **`textAdjust="StretchHeight"`:** Cho phép `<textField>` tự tăng chiều cao khi văn bản vượt quá `height` khai báo ban đầu (tránh cắt cụt chữ).
+          - **`positionType="Float"`:** Mặc định phần tử dùng `FixRelativeToTop` (giữ nguyên tọa độ `y` cố định nên sẽ bị ô phía trên đè lên khi ô trên giãn). Đổi sang `Float` giúp phần tử bên dưới tự động trượt xuống theo độ giãn của phần tử phía trên.
+          - **`stretchType="ElementGroupHeight"`** (hoặc `ContainerHeight` / `RelativeToTallestObject`): Giúp các ô cột bên cạnh trong cùng một dòng bảng kéo dài khung viền bằng đúng chiều cao của ô mô tả dài nhất.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <textField textAdjust="StretchHeight">
+            <reportElement x="0" y="0" width="400" height="20" stretchType="ElementGroupHeight"/>
+            <textFieldExpression><![CDATA[$F{description}]]></textFieldExpression>
+          </textField>
+          <!-- Phần tử nằm ngay dưới ô mô tả bắt buộc dùng Float -->
+          <textField>
+            <reportElement x="0" y="22" width="400" height="18" positionType="Float"/>
+            <textFieldExpression><![CDATA[$F{note}]]></textFieldExpression>
+          </textField>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý với `textAdjust="StretchHeight"` cho bảng:** Nếu quên đặt `stretchType` trên các cột bên cạnh (như cột Số lượng, Thành tiền), cột mô tả giãn 3 dòng nhưng khung viền cột Thành tiền vẫn cao 1 dòng, tạo khoảng trống lệch rất xấu.
+          - **Hỗ trợ cắt từ không dấu cách:** Với chuỗi dài không có khoảng trắng (như URL hoặc mã hash), cần kiểm tra thuộc tính `net.sf.jasperreports.text.truncate.at.char` hoặc giới hạn ngắt chữ để tránh tràn ngang.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát điều kiện hiển thị của phần tử trong JRXML để các cột hoặc nhãn chỉ xuất hiện khi dữ liệu phù hợp như thế nào?"
+        knowledge: "Sử dụng `<printWhenExpression>` (trả về `Boolean`) trên band hoặc từng phần tử kết hợp thuộc tính `isRemoveLineWhenBlank='true'` để thu hồi khoảng trắng khi phần tử bị ẩn; lưu ý giới hạn của việc ẩn phần tử ở bố cục tĩnh (các cột bên cạnh không tự dồn ngang nếu không thiết kế cấu trúc phù hợp)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng **`<printWhenExpression>`** (trả về `Boolean`) gắn trên `<band>` hoặc `<reportElement>` để ẩn/hiện theo dữ liệu, kết hợp **`isRemoveLineWhenBlank="true"`** nhằm thu hồi khoảng trống theo chiều dọc khi phần tử đó bị ẩn.
+
+          **2. Cơ chế và giới hạn của ẩn/hiện có điều kiện**
+          - **Theo chiều dọc (Band / Dòng nhãn):** Khi phần tử có `isRemoveLineWhenBlank="true"` không được in (do biểu thức trả về `false` hoặc giá trị rỗng với `isBlankWhenNull="true"`), các phần tử phía dưới có `positionType="Float"` sẽ tự kéo lên lấp chỗ trống.
+          - **Theo chiều ngang (Cột bảng):** Trong bố cục JRXML tĩnh thông thường, nếu ẩn một cột ở giữa bằng `printWhenExpression`, cột đó chỉ biến mất tại chỗ chứ **các cột bên phải không tự dịch sang trái** — để ẩn cột linh hoạt không chừa lỗ hổng, cần dùng `<jr:table>` (Dynamic Table Component) hoặc bố trí cột ẩn ở mép ngoài.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <textField isBlankWhenNull="true">
+            <reportElement x="0" y="25" width="300" height="18"
+                           positionType="Float" isRemoveLineWhenBlank="true">
+              <printWhenExpression><![CDATA[$F{discountAmount} != null && $F{discountAmount}.signum() > 0]]></printWhenExpression>
+            </reportElement>
+            <textFieldExpression><![CDATA["Giảm giá: " + $F{discountAmount}]]></textFieldExpression>
+          </textField>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `isRemoveLineWhenBlank`:** Thuộc tính này chỉ thu gọn dòng khi **không có phần tử nào khác cùng nằm trên dải chiều ngang (`y`) đó** bị in ra; nếu bên cạnh có đường kẻ hoặc nhãn tĩnh khác trên cùng dòng `y`, khoảng trắng vẫn giữ nguyên.
+          - **An toàn kiểu `Boolean`:** Viết biểu thức trả về `Boolean.TRUE`/`Boolean.FALSE` rõ ràng và kiểm tra `null` trước khi gọi phương thức để tránh `NullPointerException` lúc fill.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Nguồn Dữ liệu JDBC, Parameter & Field"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt field, parameter và variable trong JasperReports qua nguồn giá trị và vòng đời tính toán ra sao?"
+        knowledge: "Ba loại biến cốt lõi trong JRXML: `<parameter>` (`$P{...}`) nhận đầu vào tĩnh từ bên ngoài trước khi fill (tham số lọc, tiêu đề, subreport, `REPORT_LOCALE`); `<field>` (`$F{...}`) ánh xạ tới từng cột/thuộc tính của bản ghi hiện tại từ `JRDataSource`/`ResultSet`; `<variable>` (`$V{...}`) giữ kết quả biểu thức tính toán tích lũy theo vòng đời từng dòng, từng nhóm hoặc toàn báo cáo."
+        answer: |
+          **1. Trả lời trực diện**
+          `Parameter` (`$P{}`) nhận giá trị **đầu vào cố định từ bên ngoài** trước khi fill, `Field` (`$F{}`) ánh xạ **dữ liệu thay đổi theo từng bản ghi**, còn `Variable` (`$V{}`) dùng để **tính toán và tích lũy** giá trị theo dòng, nhóm hoặc toàn báo cáo.
+
+          **2. Bảng so sánh nguồn giá trị & vòng đời**
+          | Thành phần | Cú pháp | Nguồn giá trị | Vòng đời thay đổi |
+          | :--- | :--- | :--- | :--- |
+          | **Parameter** | `$P{...}` | Truyền từ `Map<String, Object>` khi gọi `fillReport` | Cố định suốt phiên fill (hoặc khởi tạo từ default expression) |
+          | **Field** | `$F{...}` | Ánh xạ cột `ResultSet` hoặc thuộc tính JavaBean | Đổi giá trị mỗi khi engine đọc sang bản ghi `detail` kế tiếp |
+          | **Variable** | `$V{...}` | Biểu thức tính toán (`Sum`, `Count`, `Average`...) | Tính lại từng dòng và đặt lại theo `resetType` (`Group`, `Page`, `Report`) |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <parameter name="TAX_RATE" class="java.math.BigDecimal"/>
+          <field name="amount" class="java.math.BigDecimal"/>
+          <variable name="TOTAL_TAX" class="java.math.BigDecimal" calculation="Sum">
+            <variableExpression><![CDATA[$F{amount}.multiply($P{TAX_RATE})]]></variableExpression>
+          </variable>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Thứ tự khai báo phụ thuộc:** Một `<variable>` tham chiếu tới `<variable>` khác hoặc `<parameter>` tham chiếu nhau nên khai báo theo đúng thứ tự trên dưới trong JRXML để tránh giá trị bị chậm 1 nhịp hoặc `null`.
+          - **Built-in Parameters & Variables:** JasperReports có sẵn `$P{REPORT_LOCALE}`, `$P{REPORT_CONNECTION}`, `$V{PAGE_NUMBER}`, `$V{REPORT_COUNT}` — tránh đặt tên biến trùng các tên hệ thống này.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế parameter nhận khoảng ngày, mã đơn vị và ngôn ngữ để cùng một JRXML phục vụ nhiều nhu cầu báo cáo như thế nào?"
+        knowledge: "Thiết kế hợp đồng `<parameter>` chuẩn hóa cho một mẫu đa dụng: khai báo tham số nghiệp vụ (`fromDate`, `toDate`, `unitId`) kết hợp với các tham số hệ thống có sẵn của JasperReports như `REPORT_LOCALE` và `REPORT_RESOURCE_BUNDLE` (`$R{...}`) để đa ngôn ngữ hóa nhãn tiêu đề ngay trên cùng một tệp JRXML."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta định nghĩa một bộ `<parameter>` chuẩn cho bộ lọc nghiệp vụ (`FROM_DATE`, `TO_DATE`, `UNIT_ID`) kết hợp với các tham số hệ thống **`REPORT_LOCALE`** và **`REPORT_RESOURCE_BUNDLE`** để tự động chuyển đổi nhãn đa ngôn ngữ (`$R{...}`) và định dạng số/ngày mà không phải nhân bản nhiều tệp JRXML.
+
+          **2. Cơ chế thiết kế hợp đồng tham số**
+          - **Tham số lọc nghiệp vụ:** Dùng kiểu dữ liệu chuẩn xác (`LocalDate` hoặc `java.util.Date`, `String`/`List<String>` cho `UNIT_ID`) và hỗ trợ lọc tùy chọn (ví dụ `UNIT_ID == null` nghĩa là lấy toàn hệ thống).
+          - **Đa ngôn ngữ qua ResourceBundle (`$R{key}`):** Thay toàn bộ `<staticText>` cứng bằng `<textField>` đọc `$R{report.title}` kèm truyền `REPORT_LOCALE` (`vi_VN` hoặc `en_US`) và `REPORT_RESOURCE_BUNDLE` lúc fill.
+          - **Định dạng theo Locale:** Số tiền và ngày tháng trong `<textField>` tự động đổi dấu `.` / `,` theo `REPORT_LOCALE`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          Map<String, Object> params = new HashMap<>();
+          params.put("FROM_DATE", java.sql.Date.valueOf(fromDate));
+          params.put("TO_DATE", java.sql.Date.valueOf(toDate));
+          params.put("UNIT_ID", unitId); // null = tất cả đơn vị
+          params.put(JRParameter.REPORT_LOCALE, Locale.forLanguageTag(langTag));
+          params.put(JRParameter.REPORT_RESOURCE_BUNDLE, ResourceBundle.getBundle("i18n/report", locale));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Rủi ro thiếu khóa dịch:** Nếu thiếu key trong `messages_vi.properties`, `$R{...}` có thể gây `MissingResourceException`; nên có tệp fallback mặc định hoặc test kiểm tra đủ key cho mọi locale hỗ trợ.
+          - **Độ rộng nhãn khi đổi ngôn ngữ:** Nhãn tiếng Đức hoặc tiếng Việt thường dài hơn tiếng Anh ~20–30%, nên cần chừa dư `width` hoặc bật `textAdjust="StretchHeight"` cho tiêu đề động.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm soát kiểu dữ liệu và giá trị mặc định của parameter để tránh lỗi biểu thức lúc fill report như thế nào?"
+        knowledge: "Khai báo thuộc tính `class` chính xác cho `<parameter>` (ví dụ `java.time.LocalDate`, `java.math.BigDecimal`, `java.util.List`) và cung cấp `<defaultValueExpression>` an toàn nhằm tránh `NullPointerException` hoặc lỗi ép kiểu `ClassCastException` khi kiểm thử độc lập hoặc khi tham số tùy chọn không được truyền từ ứng dụng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải khai báo thuộc tính `class` của `<parameter>` khớp tuyệt đối với kiểu đối tượng Java truyền vào, đồng thời cung cấp `<defaultValueExpression>` an toàn để không phát sinh `NullPointerException` hay `ClassCastException` khi tham số bị thiếu hoặc khi xem trước (preview) mẫu độc lập.
+
+          **2. Cơ chế phòng lỗi kiểu và giá trị `null`**
+          - **Khớp kiểu chính xác:** Nếu JRXML khai báo `class="java.math.BigDecimal"`, tầng Java không được đưa vào `Double` hay `String` (sẽ nổ `ClassCastException` khi gọi `.add()` hoặc định dạng).
+          - **Giá trị mặc định an toàn:** Với tham số không bắt buộc (`SHOW_DETAIL`, `DISCOUNT_RATE`), đặt `<defaultValueExpression>` hợp lý (như `Boolean.FALSE`, `BigDecimal.ZERO`).
+          - **Kiểm tra null trong biểu thức:** Với tham số có thể truyền `null` chủ đích (ví dụ bỏ trống ô lọc `UNIT_ID`), mọi biểu thức dùng nó phải viết phòng vệ `$P{UNIT_ID} != null ? ... : "Tất cả"`.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <parameter name="MIN_AMOUNT" class="java.math.BigDecimal">
+            <defaultValueExpression><![CDATA[java.math.BigDecimal.ZERO]]></defaultValueExpression>
+          </parameter>
+          <parameter name="REPORT_SUBTITLE" class="java.lang.String">
+            <defaultValueExpression><![CDATA["Báo cáo tổng hợp"]]></defaultValueExpression>
+          </parameter>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `defaultValueExpression` khi truyền `null` tường minh:** Trong JasperReports, nếu ứng dụng Java gọi `params.put("MIN_AMOUNT", null)` (key có tồn tại với value `null`), engine có thể lấy giá trị `null` đó thay cho `defaultValueExpression` (chỉ áp dụng khi key không có trong Map)! Vì vậy ở Java chỉ nên `put` khi khác `null` hoặc phòng vệ `null` trong biểu thức.
+          - **Kiểu ngày `java.time.LocalDate` vs `java.util.Date`:** Dùng `java.util.Date`/`Timestamp` nếu muốn `pattern` định dạng ngày truyền thống của Jasper hoạt động trơn tru ở mọi phiên bản cũ; hoặc dùng `DateTimeFormatter` rõ ràng với `LocalDate`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đưa dữ liệu từ JDBC ResultSet vào JasperReports và lựa chọn cách quản lý Connection qua vòng đời kết xuất ra sao?"
+        knowledge: "Hai cách cấp dữ liệu JDBC cho `JasperFillManager.fillReport(...)`: truyền trực tiếp `java.sql.Connection` khi JRXML chứa `<queryString>` (và bọc bằng `JRResultSetDataSource` nếu ứng dụng tự chạy `PreparedStatement`), đồng thời đảm bảo tầng gọi sở hữu và đóng `Connection`/`ResultSet` đúng cách trong `try-with-resources` sau khi bước fill hoàn tất (hoặc quản lý transaction chỉ đọc)."
+        answer: |
+          **1. Trả lời trực diện**
+          Có hai cách đưa dữ liệu JDBC vào JasperReports: truyền trực tiếp `Connection` để engine tự chạy `<queryString>` trong JRXML, hoặc ứng dụng tự chạy `PreparedStatement` rồi bọc `ResultSet` vào `JRResultSetDataSource`. Trong cả hai trường hợp, **tầng gọi Java phải giữ quyền sở hữu và đóng `Connection`/`ResultSet` trong `try-with-resources` sau khi `fillReport` kết thúc**.
+
+          **2. So sánh hai cách cấp dữ liệu JDBC**
+          | Cách thực hiện | Luồng hoạt động | Quản lý tài nguyên |
+          | :--- | :--- | :--- |
+          | **Truyền `Connection`** | `JasperFillManager.fillReport(report, params, conn)` | Engine tự tạo & đóng `Statement`/`ResultSet` nội bộ, nhưng **không đóng `Connection`** |
+          | **Dùng `JRResultSetDataSource`** | App mở `PreparedStatement`, lấy `ResultSet`, bọc `new JRResultSetDataSource(rs)` | App kiểm soát toàn bộ `Connection`, `PreparedStatement`, `ResultSet` trong `try-with-resources` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          try (Connection conn = dataSource.getConnection()) {
+              conn.setReadOnly(true);
+              JasperPrint print = JasperFillManager.fillReport(report, params, conn);
+              exportToPdf(print, outputStream);
+          } // Connection được trả về pool ngay sau khi fill xong (hoặc sau export)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Rò rỉ kết nối (Connection Leak):** JasperReports không đóng `Connection` truyền vào; nếu gọi `dataSource.getConnection()` mà không bọc `try-with-resources`, pool kết nối DB sẽ cạn kiệt nhanh chóng.
+          - **Đóng quá sớm trước `fillReport`:** Không đóng `Connection`/`ResultSet` trước khi `fillReport` chạy xong (đặc biệt khi dùng async hoặc trả `JRResultSetDataSource` ra ngoài scope `try`), và nên tách đóng `Connection` ngay sau bước `fill` để không giữ kết nối DB trong suốt quá trình xuất file chậm.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn query tích hợp trong JRXML hay truy vấn sẵn từ service rồi đưa qua JRDataSource dựa trên những tiêu chí nào?"
+        knowledge: "So sánh hai mô hình cấp dữ liệu: SQL nhúng trong `<queryString>` (đơn giản cho báo cáo AD-hoc/BI truyền thống, JasperReports tự stream `ResultSet`) so với truy vấn từ Java service rồi truyền qua `JRBeanCollectionDataSource` hoặc `JRDataSource` tùy biến (dễ kiểm thử đơn vị, tái sử dụng domain logic/ORM/bảo mật tầng ứng dụng và ghép nhiều nguồn dữ liệu)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **SQL nhúng trong JRXML (`<queryString>`)** khi báo cáo thuần túy tổng hợp dữ liệu lớn trực tiếp từ DB để tận dụng cơ chế stream `ResultSet` ít tốn RAM; ngược lại, chọn **truy vấn từ Java Service rồi truyền `JRDataSource`** khi cần tái sử dụng logic nghiệp vụ, kiểm soát quyền phức tạp, ghép nhiều nguồn dữ liệu hoặc dễ unit test.
+
+          **2. Bảng so sánh hai mô hình**
+          | Tiêu chí | `<queryString>` trong JRXML | Service truy vấn $\rightarrow$ `JRDataSource` |
+          | :--- | :--- | :--- |
+          | **Tách lớp & Kiểm thử** | Khó unit test vì gắn chặt schema SQL vào XML | Rất dễ unit test bằng DTO giả lập (`JRBeanCollectionDataSource`) |
+          | **Logic nghiệp vụ & Bảo mật** | Khó gọi lại service kiểm quyền / tính toán Java | Tái sử dụng trọn vẹn Repository, JPA/MyBatis, service phân quyền |
+          | **Bộ nhớ với dữ liệu rất lớn** | Tốt (tự stream từng dòng từ JDBC `ResultSet`) | Dễ tốn RAM nếu nạp cả `List<DTO>` lớn (cần phân trang/stream `JRDataSource` tùy biến) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Mô hình 2: Service xử lý quyền & nghiệp vụ, rồi chuyển List DTO qua JRBeanCollectionDataSource
+          List<PayrollSummaryDto> rows = payrollService.buildReportData(tenantId, month);
+          JRDataSource ds = new JRBeanCollectionDataSource(rows);
+          JasperPrint print = JasperFillManager.fillReport(report, params, ds);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy hiệu năng với `JRBeanCollectionDataSource`:** Nếu báo cáo có 500.000 dòng mà nạp hết vào `ArrayList<DTO>` thì sẽ gây `OutOfMemoryError` trước khi Jasper kịp fill; khi đó cần dùng `<queryString>` có `fetchSize` hoặc viết custom `JRDataSource` đọc theo lô phân trang (keyset pagination).
+          - **Ghép nhiều nguồn (SQL + REST API):** Chỉ mô hình Service/Java mới ghép được dữ liệu từ DB và microservice khác trước khi đưa vào báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tránh nối trực tiếp giá trị người dùng vào SQL khi tạo báo cáo có bộ lọc động bằng cách thiết kế parameter ra sao?"
+        knowledge: "Phân biệt cú pháp `$P{param}` (biên dịch thành JDBC bind parameter `?` trong `PreparedStatement`, an toàn trước SQL injection) với `$P!{param}` (nội suy chuỗi thô vào SQL); với bộ lọc động hoặc mệnh đề `IN`, ưu tiên dùng `$X{IN, column, paramCollection}` / `$X{GREATER, ...}` hoặc whitelist nghiêm ngặt ở tầng Java thay vì nối chuỗi `$P!{}` từ đầu vào người dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chống SQL Injection khi tạo bộ lọc động trong JRXML, ta dùng **`$P{param}`** (biên dịch thành JDBC bind parameter `?`) và các macro **`$X{IN, column, param}`** thay vì **`$P!{param}`** (vốn nối chuỗi thô trực tiếp vào câu SQL).
+
+          **2. Phân biệt `$P{}` vs `$P!{}` vs `$X{}`**
+          - **`$P{param}`:** Chuyển thành tham số bind `?` của `PreparedStatement`, an toàn tuyệt đối trước SQL Injection nhưng chỉ dùng cho giá trị đơn (như `WHERE dept_id = $P{DEPT_ID}`).
+          - **`$X{IN, col, listParam}` / `$X{GREATER, col, val}`:** Cú pháp chuẩn của JasperReports tự sinh điều kiện `IN (?, ?, ?)` an toàn cho tập hợp, đồng thời tự động bỏ qua thành `0 = 0` nếu `listParam` bị `null` hoặc rỗng!
+          - **`$P!{rawSql}`:** Chèn nguyên văn chuỗi vào SQL trước khi prepare — cực kỳ nguy hiểm nếu nhận từ người dùng; chỉ được phép dùng cho mệnh đề cấu trúc (như `ORDER BY`) sau khi đã **whitelist cứng** ở tầng Java.
+
+          **3. Ví dụ minh họa**
+          ```sql
+          SELECT id, code, amount, created_at
+          FROM invoices
+          WHERE ($P{UNIT_ID} IS NULL OR unit_id = $P{UNIT_ID})
+            AND $X{IN, status, STATUS_LIST}
+            AND $X{GREATER, created_at, FROM_DATE}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy bảo mật kinh điển:** Rất nhiều ứng viên viết `WHERE status IN ($P!{STATUS_CSV})` để truyền chuỗi `"PAID,PENDING"` từ giao diện — đây là lỗ hổng SQL Injection trực tiếp; luôn phải thay bằng `Collection<String>` kết hợp `$X{IN, status, STATUS_LIST}`.
+          - **Sắp xếp động (`ORDER BY`):** JDBC bind `?` không áp dụng cho tên cột nên nếu cho chọn cột sort, tầng Java phải ánh xạ qua `Map<String, String>` allowlist trước khi truyền vào `$P!{SORT_CLAUSE}`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý trường hợp tên cột, alias hoặc kiểu dữ liệu JDBC không khớp với định nghĩa field trong JRXML như thế nào?"
+        knowledge: "Cơ chế ánh xạ `<field name='...' class='...'>` theo tên cột/alias từ `ResultSetMetaData` (hoặc JavaBean getter với `JRBeanCollectionDataSource`): chuẩn hóa SQL `AS alias` khớp chính xác tên field, chú ý chuyển đổi kiểu JDBC đặc thù (như `java.sql.Timestamp`/`Date`, `BigDecimal` với `Integer`/`Long`, CLOB) để tránh `JRException` lúc fill."
+        answer: |
+          **1. Trả lời trực diện**
+          JasperReports ánh xạ `<field>` dựa trên **tên cột/alias của `ResultSetMetaData`** (hoặc tên property JavaBean) và **kiểu `class` khai báo trong JRXML**. Khi xảy ra lệch tên hoặc kiểu dữ liệu JDBC trả về khác dự kiến, ta chuẩn hóa `AS alias` trong SQL và khai báo đúng kiểu Java tương thích (như `BigDecimal`, `Timestamp`).
+
+          **2. Các nguyên nhân lệch ánh xạ phổ biến & cách xử lý**
+          - **Lệch tên cột / hoa thường:** Một số DB (như Oracle trả chữ HOA, PostgreSQL trả chữ thường) hoặc biểu thức `SUM(amount)` không có alias khiến engine báo `Unknown column name`. Giải pháp: luôn đặt `SELECT SUM(amount) AS total_amount` khớp chính xác tên `<field name="total_amount"/>`.
+          - **Lệch kiểu số nguyên / số thập phân:** Driver JDBC có thể trả `BigDecimal` cho cột `NUMBER(10,0)` hoặc `Long` cho `COUNT(*)` trong khi JRXML khai báo `java.lang.Integer` -> gây `ClassCastException` hoặc `JRException: Unable to get value for field`. Giải pháp: khai báo `<field class="java.lang.Number"/>` hoặc `java.math.BigDecimal` đồng nhất, hoặc ép kiểu rõ trong DTO/SQL.
+          - **Lệch ngày giờ & CLOB:** Cột `DATETIME`/`TIMESTAMP` nên khai báo `java.sql.Timestamp` hoặc `java.util.Date`; cột văn bản rất dài kiểu `CLOB` nên đọc sang `String` ở SQL/Service.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- SQL: SELECT dept_id AS deptId, COUNT(*) AS orderCount, COALESCE(SUM(total), 0) AS totalAmount ... -->
+          <field name="deptId" class="java.lang.String"/>
+          <field name="orderCount" class="java.lang.Long"/>
+          <field name="totalAmount" class="java.math.BigDecimal"/>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Sự khác biệt với `JRBeanCollectionDataSource`:** Khi dùng JavaBean, tên field `totalAmount` ánh xạ tới method `getTotalAmount()` (theo chuẩn JavaBeans, phân biệt hoa thường), chứ không phải tên biến private.
+          - **Kiểm chứng sớm:** Nếu dùng DTO Java làm lớp đệm trước JRXML, trình biên dịch Java và unit test sẽ bắt được ngay việc sai tên/kiểu thay vì đợi tới runtime mới nổ lỗi JDBC.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế bộ dữ liệu thử có giá trị null, số âm và chuỗi dài để phát hiện lỗi chuyển đổi dữ liệu báo cáo ra sao?"
+        knowledge: "Thiết kế dữ liệu biên (boundary/edge-case test data) cho mẫu báo cáo: bao gồm trường hợp giá trị `null` (kiểm tra `isBlankWhenNull='true'` và phép toán tránh NPE), số `0`/âm/nhiều chữ số thập phân, ký tự Unicode đặc biệt và chuỗi siêu dài (kiểm tra ngắt dòng, tràn cột và co giãn band) trước khi đưa vào vận hành."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì chỉ test với dữ liệu đẹp vài dòng ngắn, ta phải dựng bộ fixture dữ liệu biên chứa **`null`, số `0`/âm/rất lớn, chuỗi Unicode dài không dấu cách và tập dữ liệu rỗng** để kiểm chứng mọi biểu thức, định dạng và cơ chế giãn dòng của JRXML không bị crash hay vỡ bố cục.
+
+          **2. Danh mục ca biên bắt buộc trong bộ test báo cáo**
+          | Nhóm dữ liệu biên | Giá trị mẫu cần đưa vào | Lỗi thường bắt được |
+          | :--- | :--- | :--- |
+          | **Giá trị `null`** | `customerName = null`, `discount = null` | In chữ `"null"` thô (quên `isBlankWhenNull="true"`) hoặc NPE trong biểu thức `.add()` |
+          | **Số biên & thập phân** | `0`, `-1250000.50`, `999999999999.99` | Tràn độ rộng cột thành `###` hoặc mất dấu ngoặc đơn/dấu âm khi định dạng |
+          | **Chuỗi dài & Unicode** | Tên dài 250 ký tự, chuỗi không khoảng trắng, tiếng Việt `Đặng Thị Ước` | Bị cắt chữ, đè lên phần tử dưới (thiếu `Float`) hoặc mất dấu ở PDF |
+          | **Tập rỗng (0 dòng)** | `Collections.emptyList()` | Sinh PDF trắng 0 trang thay vì `<noData>` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          List<InvoiceRow> edgeCases = List.of(
+              new InvoiceRow(null, BigDecimal.ZERO, "Mô tả siêu dài ".repeat(15)),
+              new InvoiceRow("Nguyễn Văn Ước", new BigDecimal("-500000.75"), "CODE_NO_SPACE_" + "X".repeat(60))
+          );
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lỗi `"null"` trên hóa đơn thật:** Quên đặt `isBlankWhenNull="true"` trên `<textField>` là lỗi rất hay gặp khi dữ liệu thật có cột tùy chọn bị trống.
+          - **Tổng hợp nhiều bản ghi có `null`:** Phải kiểm tra xem khi toàn bộ các dòng trong một nhóm đều có `amount = null` thì ô tổng nhóm hiển thị `0` hay trống có đúng ý định nghiệp vụ không.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt dùng JDBC trực tiếp với nguồn dữ liệu đối tượng Java khi cần kiểm thử mẫu mà không kết nối database như thế nào?"
+        knowledge: "Kỹ thuật tách rời kiểm thử bố cục khỏi CSDL thật bằng `JRBeanCollectionDataSource` hoặc `JRMapCollectionDataSource` (hoặc `JREmptyDataSource` cho mẫu chỉ dùng parameter): giữ nguyên tên và kiểu `<field>` khớp với thuộc tính bean/map để chạy test fill/export nhanh trong unit test mà không phụ thuộc kết nối JDBC."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi cần kiểm thử nhanh mẫu JRXML trong unit test mà không phụ thuộc database thật, ta thay `Connection` JDBC bằng nguồn dữ liệu bộ nhớ như **`JRBeanCollectionDataSource`**, **`JRMapCollectionDataSource`** hoặc **`JREmptyDataSource`**, miễn tên và kiểu `<field>` trong JRXML khớp với tên key/property của đối tượng Java.
+
+          **2. Bảng lựa chọn nguồn dữ liệu kiểm thử không cần DB**
+          | Lớp `JRDataSource` | Cách hoạt động | Trường hợp dùng phù hợp |
+          | :--- | :--- | :--- |
+          | **`JRBeanCollectionDataSource`** | Đọc dữ liệu qua getter của `Collection<DTO>` | Kiểm thử tích hợp với DTO của ứng dụng |
+          | **`JRMapCollectionDataSource`** | Đọc dữ liệu từ `Collection<Map<String, ?>>` theo key | Test nhanh mẫu dùng `<queryString>` khi chưa có lớp DTO riêng |
+          | **`JREmptyDataSource(n)`** | Sinh `n` dòng rỗng (không có giá trị field) | Test mẫu chỉ dùng `$P{...}` hoặc kiểm tra số trang/header |
+
+          **3. Ví dụ minh họa**
+          ```java
+          List<Map<String, ?>> rows = List.of(
+              Map.of("deptId", "IT", "totalAmount", new BigDecimal("1500000")),
+              Map.of("deptId", "HR", "totalAmount", new BigDecimal("900000"))
+          );
+          JasperPrint print = JasperFillManager.fillReport(report, params, new JRMapCollectionDataSource(rows));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý khi JRXML có `<queryString>`:** Nếu JRXML vẫn chứa `<queryString>` và bạn truyền `JRMapCollectionDataSource` vào `fillReport(report, params, dataSource)`, JasperReports sẽ **bỏ qua** `<queryString>` và đọc trực tiếp từ `dataSource` — rất tiện cho unit test!
+          - **Hạn chế của test không DB:** Cách này không kiểm tra được lỗi cú pháp SQL trong `<queryString>` hay `AS alias` của câu truy vấn thật; vì vậy vẫn cần thêm ít nhất một integration test chạy trên DB thật/Testcontainers nếu mẫu giữ SQL nhúng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Nhóm Dữ liệu, Biểu thức, Variable & Định dạng Locale"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế một báo cáo tổng hợp theo phòng ban có phần nhóm, tiêu đề nhóm và tổng phụ cho từng nhóm như thế nào?"
+        knowledge: "Cấu trúc `<group name='...'>` trong JRXML: khai báo `<groupExpression>` (ví dụ `$F{departmentId}`), đặt tên phòng ban ở `<groupHeader>` và đặt các ô tổng phụ ở `<groupFooter>`; hiểu cơ chế JasperReports tự động đóng group cũ và mở group mới mỗi khi giá trị biểu thức nhóm thay đổi giữa hai bản ghi liên tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để nhóm báo cáo theo phòng ban, ta khai báo thẻ `<group>` với `<groupExpression>` trỏ tới `$F{departmentId}`, đặt tên phòng ban và tiêu đề bảng ở `<groupHeader>`, đặt các biến tổng hợp reset theo nhóm ở `<groupFooter>`.
+
+          **2. Cơ chế hoạt động của `<group>`**
+          - **Đóng/mở nhóm tuần tự:** JasperReports duyệt từng bản ghi; ngay khi `$F{departmentId}` thay đổi so với bản ghi trước đó, engine tự động in `<groupFooter>` của phòng ban cũ, reset biến nhóm rồi mở `<groupHeader>` cho phòng ban mới.
+          - **Phân tầng nhiều cấp:** Có thể lồng nhiều thẻ `<group>` (ví dụ `RegionGroup` bên ngoài `DepartmentGroup`); thứ tự khai báo trong JRXML quyết định cấp ngoài và cấp trong.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <group name="DeptGroup">
+            <groupExpression><![CDATA[$F{departmentId}]]></groupExpression>
+            <groupHeader>
+              <band height="25">
+                <textField><reportElement x="0" y="0" width="300" height="22"/>
+                  <textFieldExpression><![CDATA["Phòng ban: " + $F{departmentName}]]></textFieldExpression>
+                </textField>
+              </band>
+            </groupHeader>
+            <groupFooter>
+              <band height="22">
+                <textField><reportElement x="400" y="0" width="155" height="20"/>
+                  <textFieldExpression><![CDATA[$V{DEPT_SUBTOTAL}]]></textFieldExpression>
+                </textField>
+              </band>
+            </groupFooter>
+          </group>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy quên sắp xếp đầu vào:** `<group>` không tự gom các bản ghi rải rác lại với nhau; dữ liệu đầu vào phải được sắp xếp sẵn theo `departmentId`.
+          - **Giá trị `null` trong `groupExpression`:** Nếu `departmentId` là `null`, các bản ghi `null` liên tiếp vẫn gom vào một nhóm `null` — nên chuẩn hóa giá trị đại diện ở SQL/DTO (như `"UNASSIGNED"`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn biểu thức nhóm và thứ tự sắp xếp dữ liệu để các bản ghi thuộc cùng nhóm được trình bày liên tiếp ra sao?"
+        knowledge: "Điều kiện tiên quyết của nhóm dữ liệu trong JasperReports: engine xử lý tuần tự theo dòng (streaming) nên dữ liệu đầu vào BẮT BUỘC phải được sắp xếp (`ORDER BY` trong SQL hoặc `<sortField>` trong JRXML/Java) theo đúng khóa phân nhóm từ ngoài vào trong; nếu không, cùng một giá trị nhóm sẽ bị tách thành nhiều khối rời rạc."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì JasperReports đọc dữ liệu theo luồng tuần tự (streaming), dữ liệu đầu vào **bắt buộc phải được sắp xếp liên tiếp theo đúng thứ tự khóa phân nhóm từ ngoài vào trong** (qua `ORDER BY` ở SQL, `Comparator` ở Java hoặc `<sortField>` trong JRXML).
+
+          **2. Cơ chế và lựa chọn nơi sắp xếp**
+          - **Quy tắc khớp thứ tự:** Nếu có 2 nhóm `RegionGroup` $\rightarrow$ `DeptGroup`, dữ liệu phải sort theo `(region_id, dept_id, created_at)` đúng từ ngoài vào trong.
+          - **Phân biệt nơi sắp xếp:**
+            - `ORDER BY` trong SQL hoặc `sorted()` ở Java: **Khuyến nghị dùng** vì tận dụng index DB, không ngốn RAM ứng dụng và vẫn giữ lợi thế stream khi fill.
+            - `<sortField>` trong JRXML: Engine phải nạp toàn bộ datasource vào RAM để sort trước khi fill — chỉ dùng cho tập dữ liệu nhỏ hoặc mẫu đọc từ nguồn không sort sẵn.
+
+          **3. Ví dụ minh họa**
+          ```sql
+          -- Khóa nhóm ngoài: region_id -> khóa nhóm trong: dept_id -> thứ tự hiển thị dòng: emp_code
+          SELECT region_id, dept_id, emp_code, salary
+          FROM payroll_items
+          ORDER BY region_id ASC, dept_id ASC, emp_code ASC
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hậu quả khi sort sai thứ tự:** Nếu danh sách có thứ tự `IT -> HR -> IT`, JasperReports sẽ in ra **hai nhóm IT tách rời** ở đầu và cuối báo cáo, mỗi nhóm chỉ cộng tổng phụ cục bộ cho phần của mình!
+          - **Bẫy `<groupExpression>` theo tên dễ trùng:** Nên group theo `$F{deptId}` (mã duy nhất) thay vì `$F{deptName}` để hai phòng ban trùng tên ở hai chi nhánh không bị gộp nhầm, và nhớ `ORDER BY` theo đúng khóa `deptId` đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tính tổng tiền, số lượng và số bản ghi bằng variable để không phải lặp logic tổng hợp ở từng phần tử chi tiết như thế nào?"
+        knowledge: "Khai báo `<variable>` với `calculation` chuẩn (`Sum`, `Count`, `Average`, `Lowest`, `Highest`, `DistinctCount`) trên `<variableExpression>` nguồn (như `$F{amount}` hoặc `$F{id}`); sử dụng biến tích hợp như `GroupName_COUNT` hay `REPORT_COUNT` để đếm bản ghi mà không phải viết logic cộng dồn thủ công."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta khai báo các `<variable>` với thuộc tính `calculation` có sẵn (`Sum`, `Count`, `Average`, `DistinctCount`) trên `<variableExpression>` và tận dụng biến đếm tích hợp (`GroupName_COUNT`, `REPORT_COUNT`), nhờ đó engine tự tích lũy qua từng dòng mà không cần viết logic cộng dồn thủ công.
+
+          **2. Bảng các phép tính `<variable>` phổ biến**
+          | `calculation` | Ý nghĩa | Lưu ý đầu vào |
+          | :--- | :--- | :--- |
+          | **`Sum`** | Cộng dồn giá trị số | Tự bỏ qua giá trị `null` một cách an toàn |
+          | **`Count`** | Đếm số bản ghi có `<variableExpression>` **khác `null`** | Nếu biểu thức là `$F{id}` non-null thì đếm đủ dòng |
+          | **`DistinctCount`** | Đếm số giá trị phân biệt (duy nhất) | Tốn bộ nhớ giữ tập giá trị đã gặp nếu lượng bản ghi rất lớn |
+          | **`REPORT_COUNT` / `DeptGroup_COUNT`** | Biến hệ thống tự đếm dòng toàn báo cáo / trong nhóm | Không cần khai báo thủ công, dùng để đánh số thứ tự STT |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <variable name="DEPT_TOTAL_AMOUNT" class="java.math.BigDecimal"
+                    resetType="Group" resetGroup="DeptGroup" calculation="Sum">
+            <variableExpression><![CDATA[$F{amount}]]></variableExpression>
+            <initialValueExpression><![CDATA[java.math.BigDecimal.ZERO]]></initialValueExpression>
+          </variable>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `calculation="Count"` với `new Integer(1)`:** Rất nhiều người viết `<variableExpression>1</variableExpression>` với `calculation="Sum"` hoặc `"Count"` đều được, nhưng nếu dùng `calculation="Count"` trên `$F{discount}` có thể bị `null` ở vài dòng thì nó chỉ đếm các dòng có giảm giá chứ không phải tổng số dòng!
+          - **Dùng `BigDecimal` cho tiền tệ:** Luôn đặt `class="java.math.BigDecimal"` và `initialValueExpression` là `BigDecimal.ZERO` để tránh mất độ chính xác dấu phẩy động của `Double` và tránh hiển thị `null` khi nhóm rỗng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt các thời điểm reset và đánh giá biểu thức của variable khi muốn tính tổng theo nhóm và tổng toàn báo cáo ra sao?"
+        knowledge: "Sự phối hợp giữa `resetType`/`resetGroup` trên `<variable>` (quyết định khi nào biến đặt lại về giá trị khởi tạo: `Report`, `Page`, `Column`, `Group`, `None`) và thuộc tính `evaluationTime` trên `<textField>` (`Now`, `Report`, `Page`, `Group` kèm `evaluationGroup`) để hiển thị đúng tổng phụ ở đầu/cuối nhóm và tổng toàn cục ở tiêu đề hoặc summary."
+        answer: |
+          **1. Trả lời trực diện**
+          `resetType` trên `<variable>` quyết định **khi nào biến quay về giá trị ban đầu** (lúc tính tổng), còn `evaluationTime` trên `<textField>` quyết định **khi nào ô hiển thị đọc giá trị của biến đó** (lúc in ra trang). Phối hợp đúng hai thông số này giúp hiển thị chính xác tổng nhóm hoặc tổng toàn cục ở bất kỳ band nào.
+
+          **2. Ma trận phối hợp `resetType` và `evaluationTime`**
+          | Mục đích hiển thị | `resetType` trên `<variable>` | `evaluationTime` trên `<textField>` |
+          | :--- | :--- | :--- |
+          | **Tổng phụ ở `groupFooter`** | `resetType="Group"`, `resetGroup="DeptGroup"` | `Now` (mặc định, vì tại footer nhóm đã cộng xong) |
+          | **Tổng phụ đặt ngay đầu `groupHeader`** | `resetType="Group"`, `resetGroup="DeptGroup"` | **`Group`**, `evaluationGroup="DeptGroup"` (đợi hết nhóm mới điền ngược lên đầu) |
+          | **Tổng toàn báo cáo ở `summary`** | `resetType="Report"` | `Now` (tại summary đã đi hết dữ liệu) |
+          | **Tổng toàn báo cáo ở trang đầu (`title`)** | `resetType="Report"` | **`Report`** (đợi chạy xong toàn báo cáo mới quay lại điền) |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Hiển thị tổng của phòng ban ngay tại dòng groupHeader thay vì phải đợi tới cuối nhóm -->
+          <textField evaluationTime="Group" evaluationGroup="DeptGroup">
+            <reportElement x="400" y="0" width="155" height="20"/>
+            <textFieldExpression><![CDATA[$V{DEPT_TOTAL_AMOUNT}]]></textFieldExpression>
+          </textField>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt tổng ở `groupHeader` nhưng quên `evaluationTime="Group"`:** Với `evaluationTime="Now"` mặc định, khi in `groupHeader`, engine mới ở bản ghi đầu tiên của nhóm nên chỉ hiện giá trị của riêng dòng 1 chứ không phải tổng cả nhóm!
+          - **Tính tỷ trọng `%` của từng dòng trên tổng nhóm:** Để tính `$F{amount} / $V{DEPT_TOTAL}` trên từng dòng `detail`, `<textField>` cũng cần `evaluationTime="Auto"` (hoặc tính sẵn tổng nhóm ở SQL/Java) vì ở dòng 1 chưa biết tổng cuối nhóm.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận diện một phép tính tổng bị sai khi field có giá trị null hoặc dữ liệu đã được làm tròn trước khi tổng hợp như thế nào?"
+        knowledge: "Hai nguyên nhân phổ biến gây sai lệch số học khi tổng hợp báo cáo: giá trị `null` làm gián đoạn phép cộng nếu viết biểu thức thủ công (thay vì dùng `calculation='Sum'` của Jasper hoặc xử lý `BigDecimal` an toàn với `ZERO`), và sai số làm tròn tích lũy (rounding drift) khi cộng các giá trị đã bị làm tròn ở mức dòng thay vì giữ độ chính xác `BigDecimal` đầy đủ rồi mới làm tròn ở tổng."
+        answer: |
+          **1. Trả lời trực diện**
+          Phép tính tổng trong báo cáo thường sai lệch vì hai nguyên nhân: **giá trị `null` trong phép tính thủ công** làm biểu thức trả về `null`/NPE, và **sai số làm tròn tích lũy (rounding drift)** do cộng các số đã làm tròn sẵn từng dòng thay vì cộng số chính xác rồi mới làm tròn kết quả cuối.
+
+          **2. Phân tích hai bẫy số học thường gặp**
+          - **Ảnh hưởng của `null`:** Nếu dùng `calculation="Sum"`, JasperReports tự bỏ qua `null`. Nhưng nếu viết biểu thức thủ công như `$F{price}.add($F{tax})` trong `<variableExpression>` khi `$F{tax}` là `null`, cả biểu thức sẽ nổ `NullPointerException` hoặc biến kết quả thành `null` -> phải chuẩn hóa `($F{tax} != null ? $F{tax} : BigDecimal.ZERO)` hoặc dùng `COALESCE` ở SQL.
+          - **Sai số làm tròn tích lũy:** Ví dụ 3 dòng có VAT thực là `10.4 + 10.4 + 10.4 = 31.2` (làm tròn thành `31`). Nếu tầng dữ liệu hoặc biểu thức làm tròn từng dòng thành `10` trước rồi mới cộng `10 + 10 + 10`, tổng báo cáo chỉ còn `30` (lệch 1 đơn vị so với thực tế).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Luôn giữ BigDecimal nguyên độ chính xác trong field/variable, chỉ định dạng hiển thị bằng pattern -->
+          <textField pattern="#,##0">
+            <textFieldExpression><![CDATA[$V{TOTAL_VAT}.setScale(0, java.math.RoundingMode.HALF_UP)]]></textFieldExpression>
+          </textField>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý quy tắc kế toán:** Một số hệ thống kế toán bắt buộc tổng cột phải khớp chính xác tổng các con số hiển thị trên từng dòng (làm tròn từng dòng trên hóa đơn); vì vậy cần đối chiếu chuẩn nghiệp vụ kế toán của công ty (làm tròn trước hay sau) trước khi thiết kế biểu thức tổng.
+          - **Tuyệt đối tránh `Double`/`Float`:** Với tiền tệ, luôn dùng `BigDecimal` từ DB $\rightarrow$ Java $\rightarrow$ JRXML để tránh lỗi sai số nhị phân (`0.1 + 0.2 != 0.3`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định khi nào đặt công thức nghiệp vụ trong biểu thức JRXML và khi nào phải tính ở tầng Java hoặc SQL như thế nào?"
+        knowledge: "Tiêu chí phân bổ logic tính toán: biểu thức JRXML chỉ nên dùng cho tổng hợp trình bày đơn giản (cộng, đếm, định dạng chuỗi, điều kiện hiển thị); các quy tắc tài chính, thuế, tỷ giá, phân bổ hoặc công thức phức tạp cần kiểm thử đơn vị chặt chẽ phải tính ở tầng Java hoặc SQL để đảm bảo tính tái sử dụng và tránh nhúng logic nghiệp vụ vào XML."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chỉ đặt vào **biểu thức JRXML** các phép tính gắn với **trình bày và tổng hợp theo trang/nhóm** (cộng phụ, đếm dòng, nối chuỗi hiển thị), còn mọi **công thức nghiệp vụ cốt lõi** (tính thuế, chiết khấu bậc thang, tỷ giá) đều phải tính ở **Java hoặc SQL**.
+
+          **2. Bảng quyết định vị trí đặt công thức**
+          | Loại công thức | Đặt ở Java / SQL | Đặt ở JRXML Expression | Lý do |
+          | :--- | :--- | :--- | :--- |
+          | Thuế lũy tiến, tỷ giá, công thức lương | **Bắt buộc** | Không | Dễ viết unit test, tái sử dụng cho API/Email/UI |
+          | Tổng phụ từng nhóm (`Group Footer`), tổng trang | Không cần | **Phù hợp** | Phụ thuộc vị trí ngắt nhóm và ngắt trang của engine |
+          | Định dạng nhãn trạng thái, kiểm tra `null` hiển thị | Tùy chọn | **Phù hợp** | Thuần túy hiển thị |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // NÊN: Tính sẵn thành tiền, thuế và trạng thái ở Java DTO
+          BigDecimal tax = taxCalculator.compute(line.netAmount(), line.taxBracket());
+          // JRXML chỉ cộng tổng cột thuế theo nhóm: calculation="Sum" trên $F{tax}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Khó khăn bảo trì khi nhồi logic vào XML:** Biểu thức Java viết trong `<![CDATA[ ... ]]>` của JRXML không được IDE refactor tự động, khó debug từng bước và nếu sửa công thức ở service Java mà quên sửa trong JRXML sẽ gây lệch số giữa màn hình web và file PDF xuất ra.
+          - **Tránh tạo class helper rắc rối:** Nếu buộc phải định dạng đặc biệt trong JRXML (như đọc số tiền thành chữ tiếng Việt), viết thành hàm tĩnh thuần trong Java rồi gọi từ JRXML và viết unit test đầy đủ cho hàm đó.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý hiển thị tiền tệ, phần trăm và ngày tháng theo locale của người đọc để kết quả không bị hiểu nhầm ra sao?"
+        knowledge: "Cơ chế định dạng theo vùng ngôn ngữ trong JasperReports: truyền `REPORT_LOCALE` (như `Locale.forLanguageTag('vi-VN')` hoặc `en-US`) để `pattern` trên `<textField>` (`#,##0.00`, `0.00%`, `dd/MM/yyyy`) tự động áp dụng dấu phân tách hàng nghìn/thập phân phù hợp; tránh chuyển số/ngày thành `String` quá sớm làm mất khả năng định dạng theo locale."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải giữ nguyên kiểu dữ liệu gốc (`BigDecimal`, `Date`/`Timestamp`) trong `<field>` và kết hợp **`pattern`** trên `<textField>` cùng tham số **`REPORT_LOCALE`**, thay vì tự `format()` thành `String` trước khi đưa vào báo cáo.
+
+          **2. Cơ chế định dạng theo Locale**
+          - **`REPORT_LOCALE`:** Khi truyền `Locale.forLanguageTag("vi-VN")`, mẫu `#,##0.00` tự động xuất `1.250.000,50` (dấu chấm ngăn nghìn, dấu phẩy thập phân); khi truyền `Locale.US`, cùng mẫu đó xuất `1,250,000.50`.
+          - **Phần trăm (`0.00%`):** JasperReports tự nhân `100` và thêm ký hiệu `%` khi giá trị đầu vào là tỷ lệ thập phân (`0.155` $\rightarrow$ `15.50%`).
+          - **Ngày tháng:** Kết hợp `pattern` chuẩn (`dd/MM/yyyy` vs `MM/dd/yyyy` hoặc `DateFormat` theo locale) và `REPORT_TIME_ZONE` nếu cần quy đổi múi giờ hiển thị.
+
+          **3. Ví dụ minh họa**
+          ```java
+          params.put(JRParameter.REPORT_LOCALE, Locale.forLanguageTag("vi-VN"));
+          params.put(JRParameter.REPORT_TIME_ZONE, TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+          ```
+          ```xml
+          <textField pattern="#,##0.##">
+            <textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression>
+          </textField>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chuỗi `String` làm hỏng cả Locale lẫn Excel:** Nếu chuyển số thành `String` như `"1.250.000"` ở Java rồi đưa vào JRXML, Excel exporter sẽ coi đó là văn bản không tính `SUM()` được và người đọc quốc tế có thể hiểu nhầm thành `1.25`.
+          - **Ký hiệu tiền tệ lẫn lộn:** Không gắn cứng chữ `"$"` hay `"đ"` vào `pattern` nếu báo cáo hiển thị đa tiền tệ; hãy tách cột hoặc hiển thị kèm `$F{currencyCode}` (`VND`, `USD`) rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế một biểu thức có điều kiện để đổi màu cảnh báo theo mức độ quá hạn mà vẫn giữ logic nghiệp vụ dễ kiểm tra như thế nào?"
+        knowledge: "Sử dụng `<style>` kết hợp `<conditionalStyle>` và `<conditionExpression>` trong JRXML (thay vì nhân bản nhiều phần tử chồng lên nhau với `printWhenExpression`); tốt hơn nữa là để tầng Java tính sẵn trạng thái/mức độ cảnh báo (như `OVERDUE_HIGH`) vào field để biểu thức style chỉ kiểm tra giá trị phân loại gọn nhẹ và dễ test."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng thẻ **`<style>` chứa `<conditionalStyle>`** thay vì nhân bản nhiều `<textField>` chồng lên nhau với `printWhenExpression`, đồng thời tính sẵn mức độ quá hạn (ví dụ `OVERDUE_CRITICAL`) từ tầng Java để điều kiện tô màu trong JRXML ngắn gọn và dễ kiểm thử.
+
+          **2. So sánh cách làm chuẩn vs phản mẫu**
+          - **Phản mẫu (Nhân bản phần tử):** Tạo 3 ô giống hệt nhau nằm chồng tại cùng tọa độ `(x, y)` (1 ô chữ đen, 1 ô chữ cam, 1 ô chữ đỏ) rồi viết 3 `printWhenExpression`. Rất khó bảo trì khi cần chỉnh tọa độ hoặc cỡ chữ, và dễ phát sinh lỗi khi xuất Excel.
+          - **Cách chuẩn (`<conditionalStyle>` + DTO):** Tầng Java/SQL phân loại sẵn `$F{overdueLevel}` (`NORMAL`, `WARNING`, `CRITICAL`), rồi gắn một `<style name="OverdueStyle">` duy nhất vào ô hiển thị.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <style name="OverdueStyle" forecolor="#111827">
+            <conditionalStyle>
+              <conditionExpression><![CDATA["CRITICAL".equals($F{overdueLevel})]]></conditionExpression>
+              <style forecolor="#DC2626" isBold="true"/>
+            </conditionalStyle>
+            <conditionalStyle>
+              <conditionExpression><![CDATA["WARNING".equals($F{overdueLevel})]]></conditionExpression>
+              <style forecolor="#D97706"/>
+            </conditionalStyle>
+          </style>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Thứ tự đánh giá `<conditionalStyle>`:** Khi nhiều điều kiện cùng đúng, các thuộc tính được áp dụng tuần tự (hoặc điều kiện sau ghi đè/ưu tiên tùy thứ tự); nên viết các điều kiện loại trừ lẫn nhau (`CRITICAL`, `WARNING`) hoặc đặt mức nghiêm trọng nhất lên đúng vị trí kiểm soát.
+          - **Tô màu nền ô (`backcolor`):** Muốn `backcolor` hiển thị được trên `<textField>`, phải đặt `mode="Opaque"` trên phần tử hoặc style (mặc định là `Transparent`).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng group header và group footer để đặt tổng phụ ở vị trí dễ đối chiếu trong báo cáo dài như thế nào?"
+        knowledge: "Bố trí thông tin tổng hợp nhóm trực quan: đặt tiêu đề định danh nhóm và tên cột lặp lại ở `groupHeader` (`isReprintHeaderOnEachPage='true'`), đặt dòng tổng phụ căn thẳng hàng cột số liệu ở `groupFooter` (hoặc đặt tóm tắt ở header với `evaluationTime='Group'` khi cần xem nhanh ngay đầu nhóm)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong báo cáo dài, ta đặt **tên nhóm + tiêu đề cột lặp lại** vào `groupHeader` (với `isReprintHeaderOnEachPage="true"`), và đặt **dòng tổng phụ căn thẳng cột số liệu** vào `groupFooter` (hoặc hiện tóm tắt ngay tại `groupHeader` bằng `evaluationTime="Group"` nếu người đọc cần xem tổng trước khi xem chi tiết).
+
+          **2. Nguyên tắc bố trí dễ đối chiếu**
+          - **Thẳng hàng theo cột:** Ô tổng phụ ở `groupFooter` phải có cùng `x` và `width` với cột số liệu ở `detail` để mắt người đọc dò thẳng từ trên xuống dưới (và không tạo cột rác khi xuất Excel).
+          - **Phân biệt trực quan:** Dùng nền xám nhạt (`backcolor` + `mode="Opaque"`), in đậm (`isBold="true"`) và đường kẻ phân cách trên/dưới để tách biệt dòng tổng phụ với dòng chi tiết.
+          - **Báo cáo rất dài:** Nếu một nhóm kéo dài 10 trang, đặt thêm dòng tóm tắt đầu nhóm ở `groupHeader` với `evaluationTime="Group"` giúp lãnh đạo thấy ngay con số tổng mà không cần lật qua 10 trang.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <group name="DeptGroup" isReprintHeaderOnEachPage="true">
+            <groupExpression><![CDATA[$F{deptId}]]></groupExpression>
+            <groupHeader>...</groupHeader> <!-- Lặp lại tên phòng ban & tiêu đề cột nếu nhóm tràn sang trang mới -->
+            <groupFooter>
+              <band height="24">
+                <textField><reportElement x="0" y="0" width="400" height="22"/>
+                  <textFieldExpression><![CDATA["Cộng phòng " + $F{deptName} + " (" + $V{DeptGroup_COUNT} + " dòng):"]]></textFieldExpression>
+                </textField>
+                <textField pattern="#,##0"><reportElement x="400" y="0" width="155" height="22"/>
+                  <textFieldExpression><![CDATA[$V{DEPT_SUBTOTAL}]]></textFieldExpression>
+                </textField>
+              </band>
+            </groupFooter>
+          </group>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hiển thị nhãn nhóm ở `groupFooter`:** Tại thời điểm in `groupFooter`, engine vẫn giữ giá trị của bản ghi cuối cùng thuộc nhóm vừa đóng, nên dùng `$F{deptName}` và `$V{DeptGroup_COUNT}` hoàn toàn chính xác.
+          - **Nhóm chỉ có 1 dòng:** Với nhóm có đúng 1 bản ghi, có thể dùng `<printWhenExpression>` trên `groupFooter` (ví dụ `$V{DeptGroup_COUNT} > 1`) nếu nghiệp vụ muốn ẩn dòng tổng phụ thừa cho nhóm 1 dòng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phân trang & Subreport"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế phần đầu trang và số trang khi báo cáo gồm nhiều nhóm và phải lặp lại tiêu đề cột trên các trang kế tiếp ra sao?"
+        knowledge: "Phối hợp thuộc tính `isReprintHeaderOnEachPage='true'` trên `<group>` và đặt tiêu đề cột vào `columnHeader` hoặc `groupHeader` phù hợp để người đọc không mất ngữ cảnh khi bảng kéo dài nhiều trang; đồng thời dùng biến `PAGE_NUMBER` với hai `<textField>` khác `evaluationTime` (`Now` và `Report`) để hiển thị số trang tổng hợp chính xác."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tiêu đề nhóm và tiêu đề cột luôn lặp lại khi bảng kéo dài qua nhiều trang, ta bật **`isReprintHeaderOnEachPage="true"`** trên `<group>` (hoặc đặt tiêu đề cột ở `columnHeader`), đồng thời đặt cặp ô **`$V{PAGE_NUMBER}`** với hai giá trị `evaluationTime` khác nhau (`Now` và `Report`) ở `pageFooter`.
+
+          **2. Cơ chế hiển thị ngữ cảnh đa trang**
+          - **Tiêu đề nhóm vs Tiêu đề cột:** Nếu mỗi nhóm có một bảng riêng (hoặc tên nhóm cần hiển thị ở đầu mỗi trang tràn), đặt tiêu đề cột ngay trong `groupHeader` kèm `isReprintHeaderOnEachPage="true"`. Nếu toàn bộ báo cáo dùng chung một cấu trúc bảng, đặt tên cột ở `columnHeader` để tự lặp ở mọi trang.
+          - **Hiển thị `Trang X / Y`:** Ô X dùng `evaluationTime="Now"` (lấy số trang hiện tại ngay lúc vẽ), ô Y dùng `evaluationTime="Report"` (đợi kết xuất xong trang cuối mới điền tổng số trang).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <group name="DeptGroup" isReprintHeaderOnEachPage="true">
+            <groupExpression><![CDATA[$F{deptId}]]></groupExpression>
+            <groupHeader>
+              <band height="40"> <!-- Gồm tên phòng ban + hàng tiêu đề cột sẽ tự lặp ở trang kế tiếp --> </band>
+            </groupHeader>
+          </group>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đánh số trang riêng cho từng nhóm (`isResetPageNumber="true"`):** Nếu muốn mỗi phòng ban bắt đầu lại từ `Trang 1 / N` (ví dụ xuất hợp đồng hàng loạt), bật `isResetPageNumber="true"` trên `<group>` và dùng `evaluationTime="Group"` cho tổng số trang `N` của nhóm đó.
+          - **Tránh lặp vô ích với `minHeightToStartNewPage`:** Khi bật `isReprintHeaderOnEachPage="true"` mà cuối trang còn ít chỗ, nên đặt `minHeightToStartNewPage` để không in tiêu đề nhóm trơ trọi ở đáy trang cũ rồi lại lặp tiếp ở đầu trang mới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm soát việc một nhóm hoặc một phần chi tiết bị chia giữa hai trang gây khó đọc bằng các tùy chọn bố cục nào?"
+        knowledge: "Các thuộc tính kiểm soát ngắt trang trong JRXML: `splitType` trên `<band>` (`Stretch`, `Prevent`, `Immediate`), `isStartNewPage='true'` hoặc `minHeightToStartNewPage` trên `<group>`, và `keepTogether='true'` trên `<group>` để giữ trọn nhóm nhỏ trên cùng một trang thay vì để tiêu đề nhóm bị tách rời ở cuối trang (orphan header)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kiểm soát ngắt trang bằng **`splitType="Prevent"`** ở cấp `<band>` (giữ nguyên khối một dòng `detail` hoặc `groupFooter` không bị xé đôi), kết hợp **`minHeightToStartNewPage`** hoặc **`keepTogether="true"`** trên `<group>` để tránh tiêu đề nhóm nằm trơ trọi ở cuối trang (*orphan header*).
+
+          **2. Bảng các thuộc tính kiểm soát ngắt trang**
+          | Thuộc tính | Vị trí đặt | Tác dụng thực tế |
+          | :--- | :--- | :--- |
+          | **`splitType="Prevent"`** | `<band>` | Nếu band không vừa phần trang còn lại, đẩy toàn bộ band sang trang kế tiếp |
+          | **`splitType="Stretch"`** | `<band>` | Cho phép band bị cắt ngang qua 2 trang khi nội dung giãn dài hơn chỗ trống |
+          | **`minHeightToStartNewPage`** | `<group>` | Yêu cầu phải còn đủ tối thiểu `N pt` trống ở cuối trang mới bắt đầu nhóm, không thì nhảy trang mới |
+          | **`keepTogether="true"`** | `<group>` | Cố gắng giữ trọn cả nhóm (`header + detail + footer`) trên cùng một trang nếu vừa 1 trang |
+          | **`isStartNewPage="true"`** | `<group>` | Ép mỗi nhóm luôn bắt đầu ở một trang mới (như mỗi hóa đơn 1 trang) |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <group name="InvoiceGroup" isStartNewPage="true" minHeightToStartNewPage="120">
+            <groupExpression><![CDATA[$F{invoiceId}]]></groupExpression>
+            <groupFooter>
+              <band height="80" splitType="Prevent"> <!-- Giữ khối chữ ký không bị xé đôi giữa 2 trang --> </band>
+            </groupFooter>
+          </group>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy khoảng trắng lớn với `keepTogether="true"`:** Nếu dùng `keepTogether="true"` cho nhóm vừa lớn (chiếm ~60% trang), trang trước đó có thể bị bỏ trống gần nửa trang rất xấu; chỉ nên dùng cho nhóm nhỏ hoặc khối chữ ký/tóm tắt (`splitType="Prevent"`).
+          - **Khác biệt `splitType="Prevent"` vs `Immediate`:** `Prevent` đẩy cả band sang trang mới trước khi vẽ, còn `Immediate` vẽ tiếp ngay cả khi các phần tử bên trong chưa giãn hết.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý trường hợp một bản ghi riêng lẻ cao hơn vùng in còn trống, kể cả khi nó chứa nhiều dòng văn bản như thế nào?"
+        knowledge: "Hiểu tác động của `splitType='Prevent'` khi một band chi tiết cao hơn phần trang còn lại (đẩy cả band sang trang mới) hoặc thậm chí cao hơn cả chiều cao trang in (có thể gây lặp trang vô hạn hoặc cắt nội dung); cách cân nhắc chuyển sang `splitType='Stretch'` với trường văn bản rất dài để cho phép ngắt tự nhiên sang trang kế tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu một bản ghi cao hơn vùng trống cuối trang, `splitType="Prevent"` sẽ đẩy nó sang trang mới; nhưng nếu bản ghi chứa văn bản rất dài **vượt quá cả chiều cao khả dụng của 1 trang**, ta bắt buộc phải dùng **`splitType="Stretch"`** để nội dung tự động ngắt dòng tiếp sang trang sau thay vì bị cắt hoặc gây lỗi tràn trang.
+
+          **2. Cơ chế xử lý khi bản ghi vượt ngưỡng chiều cao**
+          - **Cao hơn chỗ trống cuối trang (nhưng `< 1 trang`):** `splitType="Prevent"` hoạt động tốt — đẩy nguyên bản ghi sang trang mới để đọc liền mạch.
+          - **Cao hơn cả chiều cao một trang:** `splitType="Prevent"` không thể nhét band vào trang mới tinh -> có nguy cơ gây vòng lặp ngắt trang hoặc cắt mất nội dung. Đổi sang `splitType="Stretch"` cho phép JasperReports vẽ phần vừa trên trang hiện tại rồi ngắt phần còn lại của `<textField>` (`textAdjust="StretchHeight"`) sang trang kế tiếp.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <detail>
+            <!-- Cho phép ngắt trang tự nhiên nếu trường mô tả/hợp đồng dài hơn 1 trang giấy -->
+            <band height="24" splitType="Stretch">
+              <textField textAdjust="StretchHeight">
+                <reportElement x="0" y="0" width="555" height="20"/>
+                <textFieldExpression><![CDATA[$F{longContractTerms}]]></textFieldExpression>
+              </textField>
+            </band>
+          </detail>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy lặp trang vô tận (Infinite Loop / `JRRuntimeException`):** Đặt `splitType="Prevent"` kết hợp `isPrintWhenDetailOverflows="true"` hoặc band/subreport cao hơn `pageHeight - topMargin - bottomMargin` là nguyên nhân phổ biến gây treo ứng dụng khi fill báo cáo!
+          - **Giữ tiêu đề cột khi text tràn trang:** Đảm bảo `columnHeader` luôn bật để phần văn bản tràn sang trang sau vẫn nằm dưới khung bảng ngay ngắn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế subreport khi một chứng từ gồm thông tin chính và nhiều danh sách con mà không tạo vòng phụ thuộc dữ liệu ra sao?"
+        knowledge: "Kiến trúc Master–Detail dùng `<subreport>` trong JasperReports: tách mẫu cha quản lý khung chứng từ và các danh sách con độc lập thành các tệp JRXML riêng đặt ở `detail` hoặc `groupFooter`/`summary` theo luồng một chiều từ cha xuống con; tránh để subreport tham chiếu ngược làm rối vòng đời stream hoặc gây đệ quy vô tận."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế theo mô hình **Master–Detail một chiều**: mẫu cha (Master) quản lý thông tin chung và điều phối thứ tự, còn mỗi danh sách con độc lập là một tệp `.jasper` subreport riêng nhận dữ liệu truyền từ cha xuống, tuyệt đối không gọi ngược lại mẫu cha hay sửa trạng thái chia sẻ của cha.
+
+          **2. Nguyên tắc kiến trúc Subreport sạch**
+          - **Luồng dữ liệu một chiều (Top-Down):** Cha chuẩn bị dữ liệu con qua `<dataSourceExpression>` hoặc tham số khóa ngoại (`$F{orderId}`), không để subreport tự truy vấn ngược hoặc phụ thuộc biến toàn cục của cha.
+          - **Đặt đúng vị trí band:** Nếu một chứng từ có nhiều danh sách con song song (ví dụ Danh sách sản phẩm + Lịch sử thanh toán), đặt các `<subreport>` nối tiếp nhau theo chiều dọc với **`positionType="Float"`** (trong `detail` hoặc `summary`) để subreport dưới tự trượt xuống theo độ dài subreport trên.
+          - **Thiết lập kích thước tối giản cho subreport:** Tệp JRXML con nên đặt `leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0"` và `pageWidth` bằng đúng `width` của khung `<subreport>` trên mẫu cha để tránh lệch lề kép.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <subreport>
+            <reportElement x="0" y="30" width="555" height="20" positionType="Float"/>
+            <dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRBeanCollectionDataSource($F{paymentHistory})]]></dataSourceExpression>
+            <subreportExpression><![CDATA[$P{SUBREPORT_ITEMS_COMPILED}]]></subreportExpression>
+          </subreport>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lỗi tràn lề do margin kép:** Quên đặt lề `= 0` trong JRXML con sẽ làm nội dung subreport bị thụt vào thêm `20–40 pt` so với bảng của mẫu cha.
+          - **Truyền `JasperReport` đã compile sẵn qua parameter:** Thay vì để `<subreportExpression>` trỏ đường dẫn file chuỗi khiến engine phải load/compile lại nhiều lần, hãy truyền đối tượng `JasperReport` đã cache từ Java qua `$P{SUBREPORT_xxx}`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn truyền parameter hoặc datasource tới subreport và quản lý dữ liệu của từng bản ghi cha như thế nào?"
+        knowledge: "Cấu hình `<subreportParameter>` (kèm `parametersMapExpression` để chuyển tiếp `REPORT_LOCALE`/cấu hình chung nếu cần) và `<dataSourceExpression>` (như `new JRBeanCollectionDataSource($F{items})` hoặc `((net.sf.jasperreports.engine.data.JRBeanCollectionDataSource)$P{REPORT_DATA_SOURCE}).cloneDataSource()` hoặc `<connectionExpression>` `$P{REPORT_CONNECTION}`), lưu ý không dùng chung một `JRDataSource` chưa reset giữa nhiều lần gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng **`<subreportParameter>`** (hoặc `<parametersMapExpression>`) để truyền tham số ngữ cảnh từ cha xuống con, và dùng **`<dataSourceExpression>`** bọc danh sách con của riêng bản ghi cha hiện tại (như `new JRBeanCollectionDataSource($F{items})`), tuyệt đối không dùng chung một instance `JRDataSource` chưa reset qua nhiều bản ghi cha.
+
+          **2. Cơ chế truyền dữ liệu an toàn từ cha xuống con**
+          - **Truyền tham số đơn lẻ:** Dùng `<subreportParameter name="ORDER_ID"><subreportParameterExpression><![CDATA[$F{id}]]></subreportParameterExpression></subreportParameter>`.
+          - **Chuyển tiếp `REPORT_LOCALE` / `REPORT_RESOURCE_BUNDLE`:** Dùng `<parametersMapExpression><![CDATA[new HashMap($P{REPORT_PARAMETERS_MAP})]]></parametersMapExpression>` (bọc `new HashMap(...)` để subreport không ghi đè làm bẩn Map tham số của cha!).
+          - **Cấp `JRDataSource` riêng cho mỗi bản ghi cha:** Mỗi lần cha qua bản ghi mới, tạo mới `new JRBeanCollectionDataSource($F{childItems})` (hoặc dùng `Connection` `$P{REPORT_CONNECTION}` nếu subreport chạy SQL theo tham số cha).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <subreport>
+            <reportElement x="0" y="0" width="555" height="25"/>
+            <parametersMapExpression><![CDATA[new java.util.HashMap($P{REPORT_PARAMETERS_MAP})]]></parametersMapExpression>
+            <subreportParameter name="PARENT_CURRENCY"><subreportParameterExpression><![CDATA[$F{currency}]]></subreportParameterExpression></subreportParameter>
+            <dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRBeanCollectionDataSource($F{lines})]]></dataSourceExpression>
+            <subreportExpression><![CDATA[$P{LINES_SUBREPORT}]]></subreportExpression>
+          </subreport>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng chung một `JRDataSource`:** `JRDataSource` là một con trỏ (cursor) có trạng thái (`next()`). Nếu truyền cùng một đối tượng `JRDataSource` từ `$P{CHILD_DS}` cho subreport ở nhiều dòng cha, từ dòng cha thứ 2 trở đi subreport sẽ trống trơn vì con trỏ đã chạy tới cuối ở dòng cha đầu tiên!
+          - **Kiểm tra `$F{lines}` bị `null`:** Nếu `$F{lines}` có thể `null`, truyền `Collections.emptyList()` khi `null` để không nổ NPE.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá chi phí một truy vấn lặp lại cho mỗi subreport và lựa chọn cách chuẩn bị dữ liệu để tránh N+1 queries ra sao?"
+        knowledge: "Nhận diện bài toán N+1 queries khi mỗi bản ghi cha kích hoạt subreport chạy một câu SQL riêng qua `REPORT_CONNECTION`; phương án tối ưu bằng cách truy vấn gộp theo lô (batch query/JOIN) ở tầng Java trước khi fill, nhóm sẵn danh sách con gắn vào từng DTO cha và truyền qua `JRBeanCollectionDataSource` cho subreport."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu mỗi subreport tự chạy một câu SQL riêng qua `$P{REPORT_CONNECTION}`, báo cáo có `1.000` bản ghi cha sẽ bắn `1 + 1.000 = 1.001` câu truy vấn (bài toán **N+1 queries**), làm chậm thời gian xuất theo cấp số nhân. Giải pháp tối ưu là **truy vấn gộp theo lô (batch/JOIN) ở tầng Java** rồi nhóm sẵn danh sách con vào DTO cha trước khi fill.
+
+          **2. So sánh chi phí N+1 Subreport SQL vs Batch DTO**
+          | Cách triển khai | Số lần round-trip DB (1.000 dòng cha) | Độ trễ mạng & tải DB |
+          | :--- | :--- | :--- |
+          | Subreport tự chạy `<queryString>` với `$P{REPORT_CONNECTION}` | **1.001 queries** (1 cha + 1.000 con) | Rất chậm (nghẽn network round-trip & connection) |
+          | Java query gộp 1–2 lần (`WHERE parent_id IN (...)` hoặc `JOIN`) rồi map vào DTO | **2 queries** cố định | Nhanh gấp hàng chục lần, dễ kiểm soát index |
+
+          **3. Ví dụ minh họa**
+          ```java
+          List<OrderDto> orders = orderRepo.findOrders(from, to);
+          List<Long> orderIds = orders.stream().map(OrderDto::id).toList();
+          // Truy vấn 1 lần toàn bộ dòng chi tiết rồi group theo orderId
+          Map<Long, List<OrderLineDto>> linesByOrder = orderLineRepo.findByOrderIdIn(orderIds)
+              .stream().collect(Collectors.groupingBy(OrderLineDto::orderId));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Giới hạn kích thước `IN (...)`:** Nếu số bản ghi cha lên tới hàng chục nghìn, chia nhỏ lô `orderIds` thành từng batch `1.000` ID (hoặc dùng `JOIN` một lần rồi nhóm bằng thuật toán stream/`JRDataSource` tùy biến) để tránh vượt giới hạn bind parameter của DB và tránh OOM.
+          - **Kiểm tra log SQL khi test:** Luôn bật log SQL/metrics trên staging khi chạy báo cáo có subreport để phát hiện sớm N+1 query ẩn bên trong XML.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quyết định dùng subreport hay thành phần bố cục khác khi cần tái sử dụng một vùng báo cáo trên nhiều mẫu như thế nào?"
+        knowledge: "So sánh `<subreport>` với `<jr:list>`/`<jr:table>` component và biến/template dùng chung: `<subreport>` phù hợp khi cần tái sử dụng phần bố cục phức tạp có cấu trúc trang/nhóm riêng ở nhiều báo cáo khác nhau, còn `<jr:table>`/`<jr:list>` gọn nhẹ hơn cho một bảng danh sách con trong cùng tệp JRXML mà không cần biên dịch và nạp nhiều tệp `.jasper` rời."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **`<subreport>`** khi vùng cần tái sử dụng là một **khối phức tạp dùng chung cho nhiều mẫu báo cáo khác nhau** (ví dụ khung tiêu đề công ty chuẩn, phụ lục nhiều nhóm); ngược lại, chọn **`<jr:table>` hoặc `<jr:list>`** khi chỉ cần vẽ danh sách con gọn nhẹ bên trong duy nhất một tệp JRXML.
+
+          **2. Bảng so sánh `<subreport>` vs `<jr:table>` / `<jr:list>`**
+          | Tiêu chí | `<subreport>` | `<jr:table>` / `<jr:list>` (`subDataset`) |
+          | :--- | :--- | :--- |
+          | **Tái sử dụng liên mẫu** | **Cao** (1 tệp `.jrxml` dùng chung cho nhiều báo cáo) | Thấp (nằm gọn trong 1 tệp JRXML) |
+          | **Độ phức tạp triển khai** | Phải quản lý, biên dịch, cache nhiều tệp `.jasper` | Chỉ cần 1 tệp `.jrxml`/`.jasper` duy nhất |
+          | **Tính năng bố cục bảng** | Đầy đủ band, nhóm đa cấp riêng | `<jr:table>` hỗ trợ ẩn cột linh hoạt không chừa lỗ hổng |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Dùng jr:list với subDataset ngay trong 1 JRXML khi danh sách con đơn giản và không dùng lại ở mẫu khác -->
+          <componentElement>
+            <reportElement x="0" y="0" width="555" height="20"/>
+            <jr:list xmlns:jr="http://jasperreports.sourceforge.net/jasperreports/components">
+              <datasetRun subDataset="ItemsDataset">
+                <dataSourceExpression><![CDATA[new JRBeanCollectionDataSource($F{items})]]></dataSourceExpression>
+              </datasetRun>
+              <jr:listContents height="20">...</jr:listContents>
+            </jr:list>
+          </componentElement>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lợi thế ít biết của `<jr:table>`:** Khi yêu cầu nghiệp vụ đòi **ẩn bớt cột động và tự dồn các cột bên phải sang trái**, `<jr:table>` có cơ chế `columnPrintWhen` xử lý tự động gọn gàng hơn hẳn bố cục tọa độ `x` tĩnh hay `<subreport>`.
+          - **Style dùng chung:** Nếu chỉ tái sử dụng màu sắc/font chữ giữa nhiều báo cáo mà không cần tái sử dụng cấu trúc dữ liệu, dùng tệp **Style Template (`.jrtx`)** sẽ nhẹ hơn `<subreport>`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Font Tiếng Việt, Xuất PDF/Excel & Phân phối File"
+    questions:
+      - index: 0
+        question: "Bạn chọn font có glyph tiếng Việt và cấu hình nhúng font để PDF không bị lỗi dấu khi mở ở thiết bị khác ra sao?"
+        knowledge: "Cơ chế JasperReports Font Extensions (`jasperreports_extension.properties` và tệp XML định nghĩa font family): chọn họ font Unicode hỗ trợ đầy đủ ký tự tiếng Việt (như DejaVu Sans, Noto Sans, Roboto, Liberation), khai báo đủ biến thể `normal`/`bold`/`italic`/`boldItalic`, đặt `pdfEncoding='Identity-H'` và `pdfEmbedded='true'` để nhúng glyph vào PDF, không phụ thuộc font cài sẵn trên hệ điều hành."
+        answer: |
+          **1. Trả lời trực diện**
+          Để PDF hiển thị đúng dấu tiếng Việt trên mọi hệ điều hành và container Linux, ta phải đóng gói **JasperReports Font Extension** (kèm tệp `.ttf` hỗ trợ đầy đủ Unicode tiếng Việt như `DejaVu Sans`, `Noto Sans`, `Roboto`), khai báo đủ 4 biến thể và đặt **`pdfEncoding="Identity-H"`** cùng **`pdfEmbedded="true"`**.
+
+          **2. Cơ chế Font Extension của JasperReports**
+          - **Vì sao lỗi dấu hay xảy ra?** Font mặc định (`SansSerif` / `Helvetica`) chỉ ánh xạ bảng mã Latin cơ bản (WinAnsi) nên các chữ như `ă, ơ, ư, đ, ế, ệ` sẽ biến mất hoàn toàn trong PDF hoặc hiển thị sai trên server Linux vốn không cài font Windows (`Times New Roman` / `Arial`).
+          - **Đóng gói Font Extension trong classpath:** Tạo tệp `jasperreports_extension.properties` trỏ tới `fonts.xml` chứa đường dẫn file `.ttf` cho cả 4 kiểu (`normal`, `bold`, `italic`, `boldItalic`), nhúng trực tiếp vào file PDF (`pdfEmbedded="true"`).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- fonts.xml trong src/main/resources/fonts/ -->
+          <fontFamily name="Noto Sans VN">
+            <normal>fonts/NotoSans-Regular.ttf</normal>
+            <bold>fonts/NotoSans-Bold.ttf</bold>
+            <italic>fonts/NotoSans-Italic.ttf</italic>
+            <boldItalic>fonts/NotoSans-BoldItalic.ttf</boldItalic>
+            <pdfEncoding>Identity-H</pdfEncoding>
+            <pdfEmbedded>true</pdfEmbedded>
+          </fontFamily>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thiếu biến thể `bold`/`italic`:** Khai báo mỗi `<normal>` mà quên `<bold>` khiến mọi tiêu đề in đậm (`isBold="true"`) bị rớt về font mặc định và **mất sạch dấu tiếng Việt ở riêng phần tiêu đề**!
+          - **Kích thước file PDF:** Khi `pdfEmbedded="true"`, JasperReports chỉ nhúng tập con (subset) các glyph thực sự dùng trong văn bản nên dung lượng tăng không đáng kể (~30–100 KB), nhưng cần chọn họ font gọn nhẹ thay vì nhúng nhiều họ font khác nhau trong cùng một báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra việc hiển thị Unicode tiếng Việt trong cả biểu thức động, tiêu đề nhóm và dữ liệu trích từ JDBC như thế nào?"
+        knowledge: "Kiểm soát toàn chuỗi mã hóa UTF-8 từ đầu đến cuối: mã hóa tệp JRXML (`encoding='UTF-8'`), mã hóa kết nối JDBC/CSDL (`utf8mb4`/Unicode), `Locale` và font extension có đủ glyph cho cả chữ thường lẫn chữ hoa in đậm; kiểm thử thực tế trên PDF kết xuất các ký tự dễ lỗi dấu như `ă`, `â`, `đ`, `ê`, `ô`, `ơ`, `ư` kèm 5 thanh điệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Lỗi mất dấu tiếng Việt có thể phát sinh ở bất kỳ mắt xích nào từ CSDL tới tệp PDF cuối; vì vậy phải kiểm soát **UTF-8 xuyên suốt 4 tầng** (DB/JDBC $\rightarrow$ JRXML source $\rightarrow$ Java compile/fill $\rightarrow$ Font Extension PDF) và test bằng bộ ký tự tiếng Việt chuẩn có cả chữ hoa, in đậm và 5 thanh điệu.
+
+          **2. Danh sách kiểm tra toàn chuỗi UTF-8**
+          - **Tầng CSDL & JDBC:** Bảng dùng UTF-8 (`utf8mb4` trên MySQL, `UTF8` trên PostgreSQL) và chuỗi kết nối JDBC bật Unicode (`characterEncoding=UTF-8`).
+          - **Tầng JRXML & Maven/Gradle build:** Đầu tệp JRXML khai báo `<?xml version="1.0" encoding="UTF-8"?>`; cấu hình trình biên dịch/lọc resource của Maven/Gradle dùng `UTF-8` để không hỏng chữ tiếng Việt viết cứng trong tiêu đề nhóm hay biểu thức động.
+          - **Tầng Font Extension:** Đảm bảo 100% `<staticText>`, `<textField>`, tiêu đề nhóm và `<style>` đều dùng chung `fontName` đã cấu hình `Identity-H` + `pdfEmbedded="true"` (không để sót phần tử dùng `SansSerif`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Chuỗi kiểm thử chuẩn bao phủ nguyên âm ghép, chữ Đ/đ, chữ HOA in đậm và 5 dấu thanh
+          String vnTest = "ĐẶNG THỊ ƯỚC - Ă Â Đ Ê Ô Ơ Ư - à á ả ã ạ ằ ắ ẳ ẵ ặ ự ử ữ ừ ứ";
+          // Kiểm chứng trích xuất text từ PDF sinh ra bằng PDFBox phải chứa nguyên văn vnTest
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy Windows vs Linux CI:** Máy dev Windows biên dịch JRXML với encoding hệ điều hành `Cp1252` làm hỏng chuỗi tiếng Việt trong `<textFieldExpression>`, hoặc máy Windows có sẵn font Arial nhưng lên Docker Linux lại lỗi dấu -> bắt buộc chạy test trên môi trường Linux/Docker tối giản.
+          - **Tổ hợp dấu Unicode (NFC vs NFD):** Dữ liệu nhập từ macOS đôi khi ở dạng NFD (dấu tách rời) khiến một số font cũ hiển thị lệch dấu; nên chuẩn hóa chuỗi đầu vào về dạng **NFC** (`Normalizer.normalize(s, Normalizer.Form.NFC)`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt việc thiết kế báo cáo cho PDF cố định theo trang với Excel cần các ô có cấu trúc dễ lọc và tính toán ra sao?"
+        knowledge: "Sự khác nhau cốt lõi về mục tiêu đầu ra: PDF hướng đến bản in phân trang cố định (cần header/footer lặp, đường kẻ trang trí, căn lề thẩm mỹ); Excel (`.xlsx` qua `JRXlsxExporter`) hướng đến dữ liệu bảng tính (cần cấu trúc cột đồng nhất, không phân tách trang giữa bảng, bỏ phần trang trí thừa và hỗ trợ auto-filter/công thức)."
+        answer: |
+          **1. Trả lời trực diện**
+          **PDF** hướng tới tài liệu **phân trang cố định để đọc và in ấn** (cần lề, header/footer lặp, chữ ký, đường kẻ thẩm mỹ), trong khi **Excel (`.xlsx`)** hướng tới **bảng dữ liệu cấu trúc phẳng** để người dùng lọc, sắp xếp và tính toán công thức (`SUM`, PivotTable).
+
+          **2. Bảng so sánh yêu cầu thiết kế PDF vs Excel**
+          | Tiêu chí thiết kế | Đầu ra PDF (`JRPdfExporter`) | Đầu ra Excel (`JRXlsxExporter`) |
+          | :--- | :--- | :--- |
+          | **Ngắt trang & Lặp tiêu đề** | Cần `pageHeader`, `pageFooter` lặp mỗi trang | Bỏ lặp `pageHeader`/`pageFooter`, đặt `ignorePagination="true"` (hoặc một sheet liên tục) |
+          | **Khung trang trí & khoảng trống** | Đẹp mắt với tiêu đề căn giữa, viền, logo | Tránh phần tử lệch lưới gây gộp ô (`merged cells`) và cột/hàng đệm trống |
+          | **Kiểu dữ liệu ô** | Chuỗi định dạng đẹp để nhìn | Giữ nguyên số/ngày chuẩn xác (`detectCellType="true"`) để `SUM`/sort |
+
+          **3. Ví dụ minh họa**
+          ```java
+          SimpleXlsxReportConfiguration xlsxConfig = new SimpleXlsxReportConfiguration();
+          xlsxConfig.setDetectCellType(true);
+          xlsxConfig.setRemoveEmptySpaceBetweenRows(true);
+          xlsxConfig.setRemoveEmptySpaceBetweenColumns(true);
+          xlsxConfig.setIgnorePageMargins(true);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng biến Excel thành ảnh chụp của PDF:** Một file Excel có tiêu đề nằm giữa trang cắt ngang bằng `merged cells`, số trang lặp lại ở mỗi 40 dòng và tiền tệ xuất thành `String` hoàn toàn vô dụng với kế toán khi cần phân tích số liệu.
+          - **Giới hạn `ignorePagination="true"`:** Chỉ bật cho luồng xuất Excel (qua `JRParameter.IS_IGNORE_PAGINATION = Boolean.TRUE` lúc fill) để cùng một dữ liệu không bị ngắt trang thành nhiều khối rời rạc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn điều chỉnh bố cục để xuất Excel không phát sinh quá nhiều ô gộp hoặc cột rỗng gây khó sử dụng như thế nào?"
+        knowledge: "Nguyên lý lưới (grid exporter) của JasperReports khi xuất Excel: mọi cạnh trái/phải/trên/dưới không thẳng hàng giữa các phần tử trong các band sẽ sinh thêm cột/hàng đệm và ô gộp (`merged cells`); khắc phục bằng cách căn thẳng tọa độ `x` và `width` giữa header, detail, footer, và dùng thuộc tính cấu hình như `net.sf.jasperreports.export.xls.remove.empty.space.between.rows`/`columns` và `ignorePageMargins`."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì `JRXlsxExporter` hoạt động như một **grid exporter** (chiếu mọi biên cạnh của tất cả phần tử lên một lưới hàng/cột chung), để tránh cột rỗng và `merged cells`, ta phải **căn thẳng tuyệt đối tọa độ `x` và `width`** giữa các band theo đúng lưới cột, đồng thời bật các thuộc tính dọn khoảng trống của Excel exporter.
+
+          **2. Cơ chế sinh ô gộp & cách khắc phục**
+          - **Nguyên nhân sinh cột thừa và ô gộp:** Nếu tiêu đề báo cáo có `width = 300` (từ `x=0` đến `300`), trong khi cột 1 là `0..120` và cột 2 là `120..350`, đường biên `x=300` sẽ cắt đôi cột 2 tạo thêm 1 cột phụ rộng `50 pt` và biến cột 2 thành ô gộp `B:C`!
+          - **Cách khắc phục trong JRXML & Exporter:**
+            1. Mọi phần tử ở `title`, `columnHeader`, `detail`, `groupFooter` phải có `x` và `width` khớp đúng biên các cột (hoặc span đúng bằng tổng chiều rộng `k` cột liên tiếp).
+            2. Bật `removeEmptySpaceBetweenRows`, `removeEmptySpaceBetweenColumns`, `ignorePageMargins` và loại bỏ `pageHeader`/`pageFooter` khi xuất Excel.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Loại bỏ hoàn toàn pageHeader và pageFooter khi xuất sang XLSX -->
+          <property name="net.sf.jasperreports.export.xls.exclude.origin.band.1" value="pageHeader"/>
+          <property name="net.sf.jasperreports.export.xls.exclude.origin.band.2" value="pageFooter"/>
+          <property name="net.sf.jasperreports.export.xls.remove.empty.space.between.rows" value="true"/>
+          <property name="net.sf.jasperreports.export.xls.remove.empty.space.between.columns" value="true"/>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chi tiết nhỏ gây lệch lưới:** Một đường kẻ `<line>` trang trí có `x = 1` hoặc `width = 554` (lệch `1 pt` so với `0` và `555`) cũng đủ làm phát sinh thêm 2 cột rỗng cực hẹp hai bên file Excel!
+          - **Logo ảnh trên đầu Excel:** Nếu logo đặt lệch cạnh cột, nên ẩn logo khi xuất Excel bằng `exclude.origin.keep.first` hoặc `<printWhenExpression>` kiểm tra format xuất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý kiểu dữ liệu số, ngày và chuỗi khi xuất Excel để người nhận vẫn có thể sắp xếp và tính toán chính xác ra sao?"
+        knowledge: "Cấu hình `SimpleXlsxReportConfiguration` với `detectCellType=true`: giữ nguyên kiểu dữ liệu gốc trong `<field>` và `<textFieldExpression>` (số `BigDecimal`/`Integer`, ngày `Date`/`LocalDate` thay vì ghép chuỗi hoặc định dạng thành `String` trong biểu thức), kết hợp `pattern` định dạng hiển thị để Excel lưu đúng giá trị số/ngày cho phép `SUM`, sắp xếp và lọc."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải giữ nguyên kiểu dữ liệu gốc (`BigDecimal`, `Integer`, `Date`) trong `<textFieldExpression>` (không ép về `String`), kết hợp cấu hình **`detectCellType = true`** trên `SimpleXlsxReportConfiguration` để Excel ghi đúng kiểu Numeric/Date cho phép `SUM`, lọc và sắp xếp.
+
+          **2. Cơ chế ánh xạ kiểu ô trong Excel**
+          - **Khi `detectCellType = false` (hoặc truyền `String`):** Mọi ô đều bị lưu thành văn bản (`Text`), hàm `=SUM()` trả về `0`, và sắp xếp theo ngày `"02/11/2026"` đứng trước `"10/01/2026"` theo thứ tự bảng chữ cái!
+          - **Khi giữ nguyên kiểu Java + `detectCellType = true`:** Giá trị số `BigDecimal` được ghi thành ô số thực thụ (`CellType.NUMERIC`) kèm format hiển thị từ `pattern` (ví dụ `#,##0`), còn `java.util.Date` được ghi thành ô ngày chuẩn của Excel.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- ĐÚNG: Biểu thức trả về BigDecimal nguyên bản, chỉ dùng pattern để hiển thị -->
+          <textField pattern="#,##0.00">
+            <textFieldExpression><![CDATA[$F{netAmount}]]></textFieldExpression>
+          </textField>
+          <!-- SAI: new DecimalFormat("#,##0").format($F{netAmount}) -> biến thành String -->
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy ghép đơn vị vào chuỗi:** Nếu viết `$F{netAmount} + " VND"` trong `<textFieldExpression>`, kiểu trả về của biểu thức lập tức biến thành `String` và mất khả năng tính toán trên Excel; hãy tách cột `Đơn vị tiền tệ` riêng hoặc dùng `pattern` chuẩn.
+          - **Số tài khoản / Mã hóa đơn nhiều chữ số bắt đầu bằng `0`:** Với mã `"0012345"` hay số CCCD, giữ nguyên kiểu `String` (và `detectCellType` vẫn an toàn hoặc ép dạng text) để Excel không tự nuốt số `0` ở đầu hay biến thành `1.23E+11`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào nên dùng một mẫu cho cả PDF và Excel và khi nào cần hai phiên bản bố cục riêng như thế nào?"
+        knowledge: "Đánh giá chi phí bảo trì so với chất lượng đầu ra: dùng chung một mẫu JRXML (kèm các `net.sf.jasperreports.export.xls.exclude.origin.*` để ẩn page header/footer khi xuất Excel) khi báo cáo chỉ là bảng đơn giản; tách hai mẫu riêng khi bản PDF có bố cục chứng từ nhiều khung/lưới phức tạp không thể căn thẳng cột cho Excel sạch sẽ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta **dùng chung một JRXML** cho báo cáo dạng bảng dữ liệu chuẩn (kèm thuộc tính ẩn `pageHeader`/`pageFooter` khi xuất Excel), và **tách thành hai mẫu riêng** khi bản PDF là chứng từ trình bày phức tạp nhiều khung lồng nhau hoặc người dùng Excel cần cấu trúc cột phẳng hoàn toàn khác biệt.
+
+          **2. Bảng tiêu chí quyết định**
+          | Tiêu chí | Dùng chung 1 JRXML | Tách 2 mẫu (PDF riêng, Excel riêng) |
+          | :--- | :--- | :--- |
+          | **Dạng báo cáo** | Bảng liệt kê chuẩn (sổ chi tiết, bảng lương) | Hóa đơn VAT, phiếu thu nhiều khung, báo cáo kèm biểu đồ cạnh bảng |
+          | **Chi phí bảo trì** | Thấp (sửa 1 mẫu dùng cho cả 2 định dạng) | Cao hơn (phải đồng bộ khi thêm cột mới) |
+          | **Chất lượng Excel** | Đủ sạch nếu căn thẳng lưới cột & bật `exclude.origin` | Tối ưu tuyệt đối (chỉ 1 dòng header + N dòng data phẳng) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Khi dùng chung 1 mẫu, tắt phân trang lúc fill nếu người dùng chọn xuất Excel
+          if (format == ReportFormat.XLSX) {
+              params.put(JRParameter.IS_IGNORE_PAGINATION, Boolean.TRUE);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Phương án thay thế cho Excel thuần dữ liệu:** Nếu người dùng chỉ muốn xuất thô 100.000 dòng dữ liệu phẳng để chạy PivotTable mà không cần bố cục phức tạp, dùng **Apache POI SXSSF** trực tiếp cho luồng Excel sẽ nhanh và nhẹ RAM hơn nhiều so với đi qua JasperReports.
+          - **Rủi ro lệch số giữa 2 mẫu:** Nếu tách 2 JRXML riêng, tuyệt đối không để công thức tính toán trong XML; mọi logic tính phải dùng chung từ một lớp Java Service/DTO để PDF và Excel luôn ra cùng con số.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế cơ chế lưu và đặt tên file kết quả để người dùng nhận đúng báo cáo và định dạng đã yêu cầu ra sao?"
+        knowledge: "Quy ước quản lý tệp xuất an toàn và nhất quán: gắn phần mở rộng và `Content-Type` MIME đúng chuẩn (`.pdf` với `application/pdf`, `.xlsx` với `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`), đặt tên tệp rõ ngữ cảnh (mã báo cáo, khoảng ngày, timestamp), làm sạch ký tự đặc biệt trong header `Content-Disposition` (RFC 5987 cho tên tiếng Việt) và phân tách thư mục lưu trữ theo người dùng/quyền hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải chuẩn hóa đồng bộ **MIME `Content-Type`**, phần mở rộng (`.pdf` / `.xlsx`), quy ước đặt tên theo ngữ cảnh (`<ReportCode>_<Scope>_<Timestamp>.<ext>`) và làm sạch header **`Content-Disposition`** theo chuẩn **RFC 5987** để trình duyệt tải đúng định dạng và không lỗi ký tự tiếng Việt.
+
+          **2. Quy tắc chuẩn hóa phản hồi và lưu trữ tệp**
+          - **MIME Type chuẩn:** `.pdf` $\rightarrow$ `application/pdf`; `.xlsx` $\rightarrow$ `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` (tránh dùng `application/octet-stream` chung chung hoặc MIME `.xls` cũ cho file `.xlsx`).
+          - **Đặt tên theo ngữ cảnh & chống Path Traversal:** Loại bỏ ký tự nguy hiểm (`/`, `\`, `..`, `\r\n` chống Header Injection) khỏi phần tên xuất phát từ tham số đầu vào (như mã đơn vị).
+          - **Lưu trữ bất đồng bộ an toàn:** Khi lưu file kết xuất trên server/S3, lưu theo UUID ngẫu nhiên (tách biệt theo `tenantId`/`userId`) thay vì dùng tên gốc dễ trùng ghi đè chéo.
+
+          **3. Ví dụ minh họa**
+          ```java
+          String safeFilename = "BaoCaoDoanhThu_" + fromDate + "_" + toDate + ".xlsx";
+          ContentDisposition disposition = ContentDisposition.attachment()
+                  .filename(safeFilename, StandardCharsets.UTF_8) // Sinh filename* UTF-8 chuẩn RFC 5987
+                  .build();
+          response.setHeader(HttpHeaders.CONTENT_DISPOSITION, disposition.toString());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy CRLF / Header Injection:** Nếu ghép trực tiếp tên tham số người dùng nhập (ví dụ `branchName`) vào chuỗi `Content-Disposition` thủ công, kẻ xấu có thể chèn `\r\n` hoặc ký tự `"` làm hỏng header HTTP — luôn dùng builder chuẩn (`ContentDisposition`) và sanitize tên file.
+          - **Đồng bộ tên file khi lưu async:** Lưu tên hiển thị thân thiện trong metadata DB và chỉ gán header `Content-Disposition` khi trả về luồng tải xuống.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý luồng xuất kết quả sang HTTP response để không nạp toàn bộ báo cáo lớn vào bộ nhớ khi không cần thiết như thế nào?"
+        knowledge: "Kỹ thuật streaming đầu ra trong Java web/Spring: cấu hình `SimpleOutputStreamExporterOutput` ghi trực tiếp vào `HttpServletResponse.getOutputStream()` (hoặc `StreamingResponseBody`) thay vì tích lũy thành mảng `byte[]` khổng lồ trong heap, kết hợp dùng tệp tạm hoặc lưu trữ đối tượng khi cần xử lý bất đồng bộ hoặc tính sẵn `Content-Length`."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì xuất ra `ByteArrayOutputStream` tạo mảng `byte[]` lớn trên heap, ta cấu hình exporter ghi **streaming trực tiếp** vào `OutputStream` của HTTP response (qua `SimpleOutputStreamExporterOutput` và `StreamingResponseBody` trong Spring), đồng thời đặt trước header trước khi bắt đầu ghi byte đầu tiên.
+
+          **2. So sánh `byte[]` trong RAM vs Streaming trực tiếp**
+          | Tiêu chí | `ByteArrayOutputStream` (`byte[]`) | Streaming (`StreamingResponseBody`) |
+          | :--- | :--- | :--- |
+          | **Áp lực Heap RAM** | Chứa toàn bộ dung lượng file kết xuất trên heap (dễ OOM khi đồng thời) | Chỉ giữ buffer nhỏ vài KB khi đẩy ra socket |
+          | **Biết trước `Content-Length`** | Có (`bytes.length`) | Không biết trước (dùng chunked transfer encoding) |
+          | **Xử lý lỗi giữa chừng** | Bắt exception trước khi trả HTTP `200` dễ dàng | Nếu đã flush byte đầu tiên sang client thì không đổi sang HTTP `500` được nữa |
+
+          **3. Ví dụ minh họa**
+          ```java
+          StreamingResponseBody body = out -> {
+              JRPdfExporter exporter = new JRPdfExporter();
+              exporter.setExporterInput(new SimpleExporterInput(jasperPrint));
+              exporter.setExporterOutput(new SimpleOutputStreamExporterOutput(out));
+              exporter.exportReport();
+          };
+          return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).body(body);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chú ý thứ tự Fill vs Export khi dùng `StreamingResponseBody`:** Bước `fillReport` (và kiểm tra quyền/dữ liệu rỗng) nên chạy xong hoặc xử lý lỗi rõ ràng; nếu file quá nặng (vài trăm MB) và client cần thanh tiến trình (`Content-Length`) hoặc tải lại nhiều lần, chuyển sang xuất ra file tạm/S3 qua job bất đồng bộ thay vì giữ kết nối HTTP mở quá lâu.
+          - **Dọn tài nguyên trong `finally`:** Nếu có dùng `JRVirtualizer`, đảm bảo gọi `virtualizer.cleanup()` sau khi `exporter.exportReport()` hoàn tất chứ không phải ngay sau `fillReport`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tối ưu Hiệu năng, Bảo mật & Kiểm thử Báo cáo"
+    questions:
+      - index: 0
+        question: "Bạn giới hạn kích thước dữ liệu, thời gian truy vấn và thời gian fill report để một yêu cầu lớn không chiếm hết tài nguyên server ra sao?"
+        knowledge: "Các cơ chế bảo vệ tài nguyên (guardrails) cho dịch vụ báo cáo: bắt buộc khoảng thời gian/bộ lọc hợp lệ, giới hạn số dòng tối đa hoặc cảnh báo trước khi xuất quá lớn, đặt query timeout trên JDBC (`Statement.setQueryTimeout`), giới hạn đồng thời qua thread pool/semaphore riêng cho tác vụ báo cáo và cấu hình cơ chế hủy fill (`AsynchronousFillHandle`)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết lập **hàng rào bảo vệ đa tầng (guardrails)**: giới hạn khoảng lọc/số dòng tối đa ngay ở tầng API, đặt `queryTimeout` trên JDBC, cô lập tác vụ báo cáo vào **thread pool / semaphore riêng**, và dùng `AsynchronousFillHandle` để hủy tiến trình fill nếu vượt thời gian cho phép.
+
+          **2. Cơ chế bảo vệ tài nguyên ở 3 tầng**
+          - **Tầng đầu vào (Validation):** Bắt buộc bộ lọc thời gian (ví dụ tối đa `90 ngày` cho xuất đồng bộ), từ chối yêu cầu không có điều kiện lọc hoặc vượt ngưỡng dòng cho phép (`LIMIT maxRows + 1`).
+          - **Tầng JDBC:** Đặt `Statement.setQueryTimeout(30)` (hoặc `spring.jpa.properties.javax.persistence.query.timeout`) để câu SQL nặng không giữ kết nối DB vô thời hạn.
+          - **Tầng Fill & Thực thi:** Dùng `Semaphore` / `ExecutorService` giới hạn số lượng báo cáo chạy đồng thời (ví dụ tối đa 4 luồng/pod) để tránh báo cáo lớn làm chết các API giao dịch chính, kết hợp `AsynchronousFillHandle.cancelFill()` khi quá hạn.
+
+          **3. Ví dụ minh họa**
+          ```java
+          AsynchronousFillHandle handle = AsynchronousFillHandle.createHandle(report, params, dataSource);
+          handle.startFill();
+          // Nếu vượt quá timeout hoặc client ngắt kết nối -> chủ động gọi handle.cancellFill()
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Client đóng tab trình duyệt nhưng server vẫn fill:** Trong web app, nếu người dùng F5 nhiều lần khi báo cáo chậm, server có thể chạy song song 5 lần cùng một báo cáo nặng — cần chặn trùng yêu cầu theo `(userId, reportHash)` hoặc dùng hàng đợi bất đồng bộ.
+          - **Đừng chỉ giới hạn bằng `LIMIT` im lặng:** Nếu cắt `LIMIT 10.000` mà không báo cho người dùng biết, kế toán sẽ tưởng tổng số liệu chỉ có vậy; phải trả lỗi yêu cầu thu hẹp bộ lọc hoặc chuyển sang xuất bất đồng bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng phân trang dữ liệu hoặc cơ chế virtualizer của JasperReports khi báo cáo có rất nhiều bản ghi như thế nào?"
+        knowledge: "Cơ chế `JRVirtualizer` (`JRFileVirtualizer`, `JRSwapFileVirtualizer`, `JRGzipVirtualizer`) truyền qua tham số `JRParameter.REPORT_VIRTUALIZER`: lưu bớt các trang `JasperPrint` đã tạo ra đĩa hoặc nén trong bộ nhớ khi vượt ngưỡng số trang tối đa (`maxSize`), tránh `OutOfMemoryError` trên báo cáo hàng nghìn trang, và nhớ gọi `cleanup()` sau khi export xong."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi báo cáo sinh ra hàng nghìn trang `JasperPrint`, ta truyền một **`JRVirtualizer`** (như `JRSwapFileVirtualizer` hoặc `JRGzipVirtualizer`) vào tham số `JRParameter.REPORT_VIRTUALIZER` để đẩy bớt các trang cũ ra đĩa hoặc nén trong RAM, rồi gọi `cleanup()` sau khi export xong.
+
+          **2. So sánh các loại `JRVirtualizer` phổ biến**
+          | Loại Virtualizer | Cơ chế lưu trang vượt ngưỡng `maxSize` | Ưu / Nhược điểm |
+          | :--- | :--- | :--- |
+          | **`JRFileVirtualizer`** | Ghi mỗi trang thành một file tạm riêng trên đĩa | Rất dễ tạo hàng nghìn file nhỏ, tốn inode/I/O |
+          | **`JRSwapFileVirtualizer`** | Ghi tất cả trang tràn vào **một tệp swap duy nhất** | **Khuyến nghị dùng** cho báo cáo cực lớn (nhanh và gọn hơn `JRFileVirtualizer`) |
+          | **`JRGzipVirtualizer`** | Nén trang ngay trên heap bằng GZIP | Không chạm đĩa, nhanh nhưng vẫn tốn một phần RAM cho dữ liệu nén |
+
+          **3. Ví dụ minh họa**
+          ```java
+          JRSwapFile swapFile = new JRSwapFile(tempDir.toString(), 4096, 100);
+          JRVirtualizer virtualizer = new JRSwapFileVirtualizer(50, swapFile, true); // Giữ tối đa 50 trang trong RAM
+          params.put(JRParameter.REPORT_VIRTUALIZER, virtualizer);
+          try {
+              JasperPrint print = JasperFillManager.fillReport(report, params, ds);
+              exportReport(print, out);
+          } finally {
+              virtualizer.cleanup(); // BẮT BUỘC gọi sau khi export xong
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy quên vị trí gọi `cleanup()`:** Nếu gọi `virtualizer.cleanup()` ngay sau `fillReport()` trước khi `exporter.exportReport()` chạy xong, exporter sẽ báo lỗi mất trang dữ liệu! Phải đặt trong `finally` bao trọn cả `fill` và `export`.
+          - **Virtualizer không giải quyết `JRBeanCollectionDataSource` khổng lồ:** Virtualizer chỉ giảm RAM cho các **trang `JasperPrint` đầu ra**, chứ không giảm RAM nếu bạn nạp sẵn `500.000` DTO vào `List` đầu vào — đầu vào vẫn phải stream bằng JDBC cursor hoặc custom paginated `JRDataSource`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích bộ nhớ sử dụng ở giai đoạn truy vấn, fill và export để xác định khâu gây áp lực heap lớn nhất ra sao?"
+        knowledge: "Khoanh vùng điểm nghẽn bộ nhớ theo từng pha: pha truy vấn giữ toàn bộ danh sách DTO trong heap thay vì stream `ResultSet`; pha fill tích lũy `JasperPrint` khi thiếu virtualizer hoặc lưu ảnh độ phân giải cao lặp lại nhiều lần; pha export giữ buffer `ByteArrayOutputStream` lớn; sử dụng profiling (heap dump, JFR, đo RSS và thời gian từng pha) để tối ưu đúng khâu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải đo thời gian và mức tăng heap/RSS tách bạch qua **3 pha (Query $\rightarrow$ Fill $\rightarrow$ Export)** kết hợp **Java Flight Recorder (JFR)** hoặc heap dump để xác định đúng điểm nghẽn: nạp cả `List<DTO>` lúc Query, tích lũy trang `JasperPrint`/ảnh lúc Fill, hay đệm `byte[]` lúc Export.
+
+          **2. Dấu hiệu nhận diện điểm nghẽn theo từng pha**
+          | Pha | Đối tượng chiếm Heap khi xem Heap Dump | Cách khắc phục đúng chỗ |
+          | :--- | :--- | :--- |
+          | **1. Query / Data** | Hàng triệu `DTO` / `HashMap` / `byte[]` từ JDBC | Bật cursor streaming (`fetchSize > 0`), phân trang hoặc chỉ chọn cột cần thiết |
+          | **2. Fill** | Hàng nghìn `JRTemplatePrintText`, `JRPrintImage` | Dùng `JRSwapFileVirtualizer`, bật `isUsingCache="true"` cho ảnh logo lặp lại |
+          | **3. Export** | `ByteArrayOutputStream` / POI `XSSFWorkbook` DOM | Stream trực tiếp ra `OutputStream`, hoặc dùng CSV/SXSSF cho Excel siêu lớn |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Tránh nạp và giải mã lại ảnh logo hàng nghìn lần trong mỗi trang báo cáo -->
+          <image isUsingCache="true">
+            <reportElement x="0" y="0" width="80" height="40"/>
+            <imageExpression><![CDATA[$P{COMPANY_LOGO_BYTES}]]></imageExpression>
+          </image>
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy ảnh logo trong `pageHeader`:** Nếu truyền `InputStream` ảnh mới ở mỗi trang hoặc quên `isUsingCache="true"`, JasperReports có thể giữ nhiều bản sao ảnh độ phân giải cao trong bộ nhớ — luôn giảm kích thước ảnh vừa đúng độ phân giải in (150–300 DPI) và dùng `isUsingCache="true"`.
+          - **Bẫy POI khi xuất `.xlsx`:** `JRXlsxExporter` giữ cấu trúc workbook trên RAM trước khi nén zip; với file > 100.000 dòng, cân nhắc CSV hoặc tắt bớt style/cell phức tạp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xem xét fetch size, index và kế hoạch truy vấn JDBC để giảm thời gian tạo báo cáo có nhiều bộ lọc như thế nào?"
+        knowledge: "Tối ưu truy vấn báo cáo trên JDBC: cấu hình `fetchSize` hợp lý (ví dụ lưu ý PostgreSQL cần `autoCommit=false` và `fetchSize > 0` để mở cursor stream thay vì tải hết vào RAM driver), phân tích `EXPLAIN ANALYZE` cho các điều kiện lọc ngày/đơn vị, thiết kế composite index phù hợp và tránh các biểu thức làm mất tác dụng của index."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tối ưu JDBC cho báo cáo nhiều bộ lọc, ta kết hợp phân tích **`EXPLAIN ANALYZE`** nhằm đặt **composite index** đúng thứ tự lọc (tránh bọc hàm lên cột như `DATE(created_at)`), đồng thời cấu hình **`fetchSize`** hợp lý (kèm `autoCommit = false` trên PostgreSQL) để stream dữ liệu từng lô thay vì tải toàn bộ vào driver.
+
+          **2. Các điểm tối ưu JDBC & SQL cốt lõi**
+          - **Composite Index & SARGable Predicate:** Với bộ lọc phổ biến `unit_id = ? AND created_at >= ? AND created_at < ?`, tạo index `(unit_id, created_at)` và tránh viết `YEAR(created_at) = 2026` làm DB phải quét toàn bảng (`Seq Scan`).
+          - **Cơ chế `fetchSize` theo từng loại DB:** Trên PostgreSQL JDBC driver, nếu `autoCommit = true` (mặc định), driver sẽ **bỏ qua `fetchSize`** và nạp 100% `ResultSet` vào RAM client trước khi trả dòng đầu tiên! Phải đặt `conn.setAutoCommit(false)` và `fetchSize = 500–1000` (hoặc thuộc tính `net.sf.jasperreports.jdbc.fetch.size`).
+          - **Read Replica:** Đẩy các báo cáo nặng sang DB Read Replica để không tranh chấp I/O và lock với giao dịch OLTP chính.
+
+          **3. Ví dụ minh họa**
+          ```java
+          conn.setAutoCommit(false); // Bắt buộc trên PostgreSQL để cursor fetchSize hoạt động
+          conn.setReadOnly(true);
+          try (PreparedStatement ps = conn.prepareStatement(sql)) {
+              ps.setFetchSize(1000);
+              try (ResultSet rs = ps.executeQuery()) {
+                  return JasperFillManager.fillReport(report, params, new JRResultSetDataSource(rs));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy tham số lọc tùy chọn `($P{UNIT} IS NULL OR unit_id = $P{UNIT})`:** Trong một số CSDL, điều kiện `OR ... IS NULL` khiến query planner sinh kế hoạch tổng quát kém tối ưu (chọn Seq Scan thay vì Index Scan); khi đó nên dựng câu điều kiện động an toàn ở Java hoặc bật `OPTION (RECOMPILE)` tùy DB.
+          - **Chỉ định cột cụ thể:** Không viết `SELECT *` trong báo cáo vì kéo theo các cột text/blob thừa gây chậm mạng và tốn RAM.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế cơ chế chạy báo cáo nặng bất đồng bộ và thông báo trạng thái hoàn tất cho người dùng ra sao?"
+        knowledge: "Mẫu xử lý tác vụ nền (Async Job pattern) cho báo cáo lớn: tiếp nhận yêu cầu trả về `jobId` (HTTP `202 Accepted`), đưa vào hàng đợi worker riêng biệt với hàng đợi request web, cập nhật trạng thái (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`), lưu tệp kết quả có TTL vào object storage và cung cấp cơ chế polling hoặc SSE/WebSocket/email thông báo tải xuống."
+        answer: |
+          **1. Trả lời trực diện**
+          Với báo cáo nặng mất hơn vài giây, ta áp dụng mô hình **Async Report Job**: API tiếp nhận yêu cầu, trả ngay **`HTTP 202 Accepted` kèm `jobId`**, đẩy tác vụ vào worker nền riêng biệt, lưu kết quả có thời hạn (TTL) lên Object Storage và thông báo hoàn tất qua polling/SSE/email để tải xuống.
+
+          **2. Luồng kiến trúc Async Report Job**
+          1. **Submit (`POST /reports/jobs`):** Kiểm tra quyền & tham số hợp lệ $\rightarrow$ tạo bản ghi `report_jobs(id, user_id, status='PENDING')` $\rightarrow$ đẩy `jobId` vào queue (RabbitMQ/Kafka/DB queue) $\rightarrow$ trả `202 Accepted`.
+          2. **Worker thực thi:** Worker chuyên dụng (cách ly khỏi web thread pool) chuyển trạng thái `RUNNING`, fill report bằng virtualizer/streaming, xuất file lên S3/MinIO, cập nhật `COMPLETED` + `file_key` + `expires_at` (ví dụ 24h).
+          3. **Thông báo & Tải về:** Client poll `GET /reports/jobs/{id}` (hoặc nhận SSE/WebSocket/Email) $\rightarrow$ khi `COMPLETED`, gọi endpoint tải về (kiểm tra đúng `user_id` sở hữu job) để stream hoặc cấp pre-signed URL ngắn hạn.
+
+          **3. Ví dụ minh họa**
+          ```json
+          // Phản hồi chuẩn của POST /api/reports/export (HTTP 202 Accepted)
+          {
+            "jobId": "rpt-88a12c",
+            "status": "PENDING",
+            "statusUrl": "/api/reports/jobs/rpt-88a12c"
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chống tạo trùng job liên tiếp:** Nếu người dùng bấm xuất 3 lần cùng một bộ lọc trong 1 phút, kiểm tra job đang `PENDING`/`RUNNING` có cùng `(userId, template, paramsHash)` để trả lại `jobId` hiện có (idempotency).
+          - **Dọn dẹp file quá hạn:** Luôn gắn Lifecycle Policy trên S3/MinIO hoặc job dọn định kỳ để xóa file báo cáo cũ sau `24–72 giờ`, tránh đầy đĩa và giảm rủi ro lưu trữ dữ liệu nhạy cảm lâu dài.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý lỗi template, lỗi query và lỗi exporter theo cách phân biệt được nguyên nhân khi trả thông báo cho người dùng như thế nào?"
+        knowledge: "Phân loại ngoại lệ theo giai đoạn vòng đời JasperReports: lỗi biên dịch/nạp mẫu (`JRException` khi parse JRXML/thiếu font), lỗi truy vấn dữ liệu (`SQLException`/timeout) và lỗi xuất định dạng (`JRException` khi ghi stream); ghi log kỹ thuật đầy đủ kèm correlation ID ở server nhưng ánh xạ sang mã lỗi và thông điệp an toàn, dễ hiểu cho người dùng cuối."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân tách xử lý ngoại lệ theo **từng giai đoạn của đường ống JasperReports** (Template/Compile $\rightarrow$ Query/Timeout $\rightarrow$ Fill $\rightarrow$ Export): log đầy đủ stack trace kèm `correlationId` nội bộ để kỹ sư chẩn đoán, còn trả về cho người dùng **mã lỗi nghiệp vụ rõ ràng và an toàn** (không lộ SQL hay stack trace).
+
+          **2. Bảng ánh xạ nguyên nhân lỗi & phản hồi chuẩn**
+          | Giai đoạn lỗi | Exception điển hình | Nguyên nhân kỹ thuật | Thông điệp an toàn cho người dùng |
+          | :--- | :--- | :--- | :--- |
+          | **Template / Compile** | `JRException` (XML/Font) | Sai biểu thức, thiếu field, thiếu font extension | `REPORT_TEMPLATE_ERROR` ("Lỗi cấu hình mẫu báo cáo, vui lòng liên hệ hỗ trợ kèm mã tra cứu") |
+          | **Query / DB** | `SQLTimeoutException`, `SQLException` | Quá thời gian truy vấn, mất kết nối DB | `REPORT_QUERY_TIMEOUT` ("Dữ liệu quá lớn hoặc quá thời gian xử lý, vui lòng thu hẹp khoảng ngày") |
+          | **Exporter / I/O** | `JRException`, `IOException` | Client ngắt kết nối sớm, đầy đĩa swap virtualizer | `REPORT_EXPORT_FAILED` (ghi log mức WARN nếu client abort socket) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          try {
+              return exportPipeline.run(request);
+          } catch (SQLTimeoutException ex) {
+              log.warn("[corr={}] Report query timed out: {}", corrId, request.code(), ex);
+              throw new ReportDomainException("REPORT_QUERY_TIMEOUT", "Vui lòng thu hẹp khoảng ngày lọc.", corrId);
+          } catch (JRException ex) {
+              log.error("[corr={}] Jasper engine failed at stage={}", corrId, stage, ex);
+              throw new ReportDomainException("REPORT_ENGINE_ERROR", "Không thể kết xuất báo cáo. Mã lỗi: " + corrId, corrId);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tất cả đều bọc trong `JRException`:** `JasperFillManager` thường bọc lỗi bên dưới vào `JRException`; cần kiểm tra `ex.getCause()` (như `SQLException`, `ClassCastException`) để phân loại chính xác nguyên nhân thay vì gom chung một thông báo mờ mịt.
+          - **Phân biệt Client Abort:** Khi người dùng đóng tab giữa lúc đang stream PDF, servlet ném `ClientAbortException` / `Broken pipe` — không nên báo động pager sự cố nghiêm trọng như lỗi sập DB.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn bảo vệ tham số và dữ liệu báo cáo chứa thông tin nhạy cảm bằng kiểm tra quyền, giới hạn truy cập và lưu trữ phù hợp ra sao?"
+        knowledge: "Kiểm soát bảo mật đa lớp cho chức năng báo cáo: xác thực quyền sở hữu dữ liệu theo tenant/đơn vị (chống IDOR trên tham số `unitId`/`reportId` ở tầng server), vô hiệu hóa truy cập tệp ngoài hoặc script nguy hiểm, tránh ghi tham số nhạy cảm vào log, áp dụng công thức/dữ liệu chống CSV/Formula Injection khi xuất Excel và đặt quyền truy cập + thời hạn xóa tự động cho tệp đã xuất."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta bảo vệ chức năng báo cáo theo nhiều lớp: **kiểm tra quyền sở hữu dữ liệu ở tầng server** (chống IDOR trên tham số `unitId`/`jobId`), **sanitization chống SQL/Formula Injection**, **che dữ liệu nhạy cảm khỏi log**, và **mã hóa + giới hạn quyền/TTL cho tệp xuất**.
+
+          **2. Các lớp kiểm soát bảo mật bắt buộc**
+          - **Chống IDOR trên tham số và tải file:** Không tin `unitId` hay `tenantId` từ client gửi lên; luôn đối chiếu với danh sách đơn vị được cấp phép trong phiên đăng nhập của user (cả khi tạo báo cáo lẫn khi tải `GET /reports/jobs/{jobId}/download`).
+          - **Chống SQL Injection & XXE:** Dùng `$P{}` / `$X{}` trong JRXML; không nhận mẫu JRXML chưa kiểm duyệt từ người dùng bên ngoài (JRXML cho phép chạy biểu thức Java nên có nguy cơ RCE nếu cho user upload tự do!).
+          - **Chống CSV/Excel Formula Injection:** Khi xuất Excel/CSV các cột chuỗi do người dùng nhập (như Tên khách hàng, Ghi chú), trung hòa chuỗi bắt đầu bằng `=`, `+`, `-`, `@` (ví dụ thêm tiền tố dấu nháy đơn hoặc ép kiểu text an toàn) để Excel không tự thực thi công thức độc hại khi kế toán mở file.
+
+          **3. Ví dụ minh họa**
+          ```java
+          if (!authService.canAccessUnit(currentUser, requestedUnitId)) {
+              throw new AccessDeniedException("User cannot export report for unit " + requestedUnitId);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy lỗ hổng RCE từ JRXML tự upload:** Nếu hệ thống cho phép quản trị viên tenant tự upload file `.jrxml`, kẻ xấu có thể nhúng `Runtime.getRuntime().exec(...)` ngay trong `<textFieldExpression>`! Cần bật **Security / Expression Sandbox** hoặc chỉ cho phép mẫu nội bộ đã qua kiểm duyệt code.
+          - **Link tải báo cáo không xác thực:** Không dùng URL tĩnh có thể đoán trước (`/exports/report-101.pdf`); phải kiểm tra quyền user tải hoặc dùng pre-signed URL hết hạn sau vài phút.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn quản lý phiên bản JRXML khi thay đổi field hoặc cấu trúc database để không làm hỏng các báo cáo đang được sử dụng như thế nào?"
+        knowledge: "Quản trị tương thích ngược giữa lược đồ dữ liệu và mẫu JRXML: lưu trữ `.jrxml` trong kiểm soát phiên bản (Git), dùng SQL view hoặc DTO hợp đồng ổn định làm lớp đệm khi đổi tên cột DB, chạy biên dịch kiểm chứng toàn bộ JRXML trong pipeline CI để phát hiện ngay thiếu field/parameter và triển khai đánh phiên bản mẫu khi cần thay đổi cấu trúc lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta lưu `.jrxml` trong **Git cùng mã nguồn ứng dụng**, tách schema DB khỏi JRXML bằng **lớp đệm SQL View hoặc Java DTO ổn định**, và tích hợp bước **biên dịch kiểm chứng toàn bộ `.jrxml` trên CI** để bắt ngay mọi lệch tên field trước khi phát hành.
+
+          **2. Cơ chế quản trị thay đổi không gãy báo cáo**
+          - **Dùng hợp đồng đệm (Contract Layer):** Nếu JRXML đọc qua SQL trực tiếp, dùng Database View hoặc SQL `AS alias` cố định thay vì `SELECT *`; nếu đọc qua Java, giữ DTO tương thích ngược trong suốt chu kỳ chuyển tiếp.
+          - **CI Compile Gate:** Cấu hình Maven/Gradle plugin (như `jasperreports-maven-plugin`) biên dịch toàn bộ `.jrxml` -> `.jasper` trong bước build CI; mọi lỗi cú pháp biểu thức hay XML hỏng sẽ fail build ngay lập tức.
+          - **Đánh phiên bản mẫu (`v1` -> `v2`):** Khi chứng từ thay đổi bố cục lớn (ví dụ hóa đơn điện tử theo thông tư mới hiệu lực từ ngày 01/01), giữ song song `invoice_v1.jrxml` (cho chứng từ cũ) và `invoice_v2.jrxml` (cho chứng từ mới).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Chọn phiên bản mẫu theo ngày phát hành chứng từ để giữ nguyên mẫu in của kỳ cũ
+          String template = invoice.issuedDate().isBefore(CUTOVER_DATE) ? "invoice_v1.jasper" : "invoice_v2.jasper";
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy lưu `.jrxml` rời trong DB hoặc thư mục ngoài không gắn version ứng dụng:** Khi nâng cấp code Java đổi tên field DTO mà mẫu `.jrxml` ngoài DB chưa cập nhật kịp sẽ gây lỗi runtime hàng loạt — nên gán rõ `schemaVersion` hoặc đóng gói mẫu theo phiên bản phát hành.
+          - **In lại chứng từ lịch sử:** Hóa đơn/phiếu chi năm cũ khi in lại phải giữ đúng bố cục và con số tại thời điểm phát hành, không nên dùng mẫu mới đè mất định dạng cũ nếu có yêu cầu kiểm toán.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xây dựng unit test cho biểu thức và biến tổng hợp để phát hiện tính sai số tiền trước khi xuất file như thế nào?"
+        knowledge: "Chiến lược kiểm thử logic tính toán của báo cáo: trích xuất logic tính toán phức tạp sang lớp Java để unit test trực tiếp, đồng thời chạy fill JRXML trong test với bộ dữ liệu giả lập chuẩn xác (gồm số lẻ, null, số âm) để kiểm tra giá trị cuối cùng trong `JasperPrint` hoặc trích xuất text/XML từ `JRXmlExporter` để đối chiếu từng con số tổng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp hai tầng kiểm thử: **unit test trực tiếp các hàm tính toán Java** (cho mọi công thức thuế/làm tròn), và **test fill mẫu `.jrxml` trong bộ nhớ** với tập dữ liệu biên rồi đối chiếu giá trị kết xuất qua `JasperPrint` hoặc `JRXmlExporter`.
+
+          **2. Quy trình kiểm thử số liệu báo cáo tự động**
+          - **Tầng 1 (Logic thuần Java):** Mọi helper tính tiền/đọc số thành chữ được tách ra khỏi JRXML để test nhanh bằng JUnit 5 với đủ ca `0`, `null`, số âm, làm tròn `HALF_UP`.
+          - **Tầng 2 (Kiểm thử tích hợp Fill JRXML):** Biên dịch/nạp `.jasper`, truyền `JRBeanCollectionDataSource` chứa 3–5 dòng mẫu (đã tính tay sẵn tổng đúng), gọi `fillReport` tạo `JasperPrint`, rồi dùng `JRXmlExporter` (hoặc duyệt `JRPrintPage`/`JRPrintText`) để khẳng định chuỗi tổng hiển thị chính xác đến từng đồng.
+
+          **3. Ví dụ minh họa**
+          ```java
+          JasperPrint print = JasperFillManager.fillReport(report, params, new JRBeanCollectionDataSource(testRows));
+          StringBuilder xmlOut = new StringBuilder();
+          JRXmlExporter exporter = new JRXmlExporter();
+          exporter.setExporterInput(new SimpleExporterInput(print));
+          exporter.setExporterOutput(new SimpleWriterExporterOutput(xmlOut));
+          exporter.exportReport();
+          assertTrue(xmlOut.toString().contains("1.500.250")); // Khẳng định đúng tổng sau làm tròn & locale
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Ưu điểm của `JRXmlExporter` trong test:** So với trích text từ PDF (vốn phụ thuộc font và PDFBox), `JRXmlExporter` xuất toàn bộ cây `JasperPrint` ra XML nhẹ và giữ nguyên vị trí, màu sắc, text từng phần tử để assert rất nhanh và ổn định.
+          - **Test với nhiều `REPORT_LOCALE`:** Chạy parameterized test với cả `vi-VN` và `en-US` để bảo đảm không có phép parse/format bị lệ thuộc vào locale mặc định của máy chạy CI (`Locale.getDefault()`).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn dùng một datasource kiểm thử ổn định để xác nhận số nhóm, tổng nhóm và thứ tự bản ghi trong báo cáo như thế nào?"
+        knowledge: "Thiết lập fixture dữ liệu xác định (deterministic `JRBeanCollectionDataSource` đã sắp xếp hoặc database test với dữ liệu cố định): fill báo cáo thành `JasperPrint` và kiểm tra số trang (`getPages().size()`), sự hiện diện/vị trí phần tử văn bản của từng tiêu đề nhóm và dòng tổng phụ theo đúng thứ tự kỳ vọng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dựng một **fixture dữ liệu tất định (deterministic)** (gồm tối thiểu 2–3 nhóm đã sắp xếp và 1 nhóm đặc biệt như chỉ có 1 dòng), fill thành `JasperPrint`, rồi duyệt các phần tử `JRPrintText` theo thứ tự xuất hiện để kiểm chứng đúng **số lần mở nhóm, thứ tự bản ghi và giá trị tổng từng nhóm**.
+
+          **2. Cơ chế kiểm chứng cấu trúc nhóm trên `JasperPrint`**
+          - **Thứ tự và số nhóm:** Duyệt `print.getPages()` $\rightarrow$ `page.getElements()` để thu thập danh sách chuỗi văn bản theo thứ tự từ trên xuống dưới, xác nhận tiêu đề `"Phòng IT"` xuất hiện đúng **1 lần** (không bị xé làm 2 nhóm rời rạc do sai thứ tự sort).
+          - **Đối chiếu tổng phụ:** Xác nhận ngay sau dòng chi tiết cuối cùng của `"Phòng IT"` là dòng tổng phụ mang đúng giá trị kỳ vọng của riêng phòng IT, và không bị dính cộng dồn từ phòng trước (kiểm tra `resetType="Group"`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          List<String> renderedTexts = print.getPages().stream()
+              .flatMap(p -> p.getElements().stream())
+              .filter(JRPrintText.class::isInstance)
+              .map(e -> ((JRPrintText) e).getFullText())
+              .toList();
+          assertEquals(1, Collections.frequency(renderedTexts, "Phòng: IT")); // Không bị tách thành 2 nhóm IT
+          assertTrue(renderedTexts.indexOf("Phòng: IT") < renderedTexts.indexOf("Cộng phòng IT: 2.400.000"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Test trường hợp nhóm bị chia qua trang:** Cố tình tạo fixture có `30–40` dòng cho nhóm 1 để ép báo cáo sang trang 2, rồi kiểm tra `print.getPages().size() >= 2` và tiêu đề cột/nhóm có lặp lại đúng ở đầu trang 2 không.
+          - **Ổn định dữ liệu thời gian:** Trong test, luôn truyền cố định tham số `PRINTED_AT` hoặc đồng hồ giả lập để kết quả `JasperPrint` không đổi theo thời gian chạy test.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn kiểm thử hồi quy PDF bằng cả nội dung văn bản và hình ảnh kết xuất nhằm phát hiện bảng bị tràn hoặc font lỗi ra sao?"
+        knowledge: "Kiểm thử hồi quy hai tầng cho đầu ra PDF: dùng thư viện đọc PDF (như Apache PDFBox) để kiểm chứng văn bản tiếng Việt có dấu trích xuất được không bị mất dấu/sai font, kết hợp render trang PDF thành ảnh (`PDFRenderer`) để so sánh trực quan hoặc kiểm tra vùng biên (bounding box) nhằm phát hiện tràn cột, chồng chữ hay vỡ ngắt trang."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp **kiểm thử hai tầng trên file PDF sinh ra**: tầng 1 trích xuất văn bản và font bằng **Apache PDFBox** để kiểm chứng chữ tiếng Việt đầy đủ dấu không bị mất glyph, tầng 2 render PDF thành ảnh bằng `PDFRenderer` để so sánh trực quan (visual regression) phát hiện chồng chữ, tràn lề hoặc vỡ ngắt trang.
+
+          **2. Hai tầng kiểm thử PDF bổ trợ nhau**
+          | Tầng kiểm thử | Công cụ gợi ý | Lỗi phát hiện được |
+          | :--- | :--- | :--- |
+          | **1. Kiểm tra Text & Font Metadata** | `PDFTextStripper` + `PDFont` (Apache PDFBox) | Mất dấu tiếng Việt (`ă, đ, ư`), chữ bị cắt cụt chuỗi, font chưa embed (`isEmbedded()`) |
+          | **2. Kiểm tra Hình ảnh (Visual Diff)** | `PDFRenderer.renderImageWithDPI(...)` | Chồng lấn chữ giữa 2 ô, đường viền bảng bị đứt, lệch cột, tràn lề phải |
+
+          **3. Ví dụ minh họa**
+          ```java
+          try (PDDocument doc = Loader.loadPDF(pdfBytes)) {
+              String text = new PDFTextStripper().getText(doc);
+              assertTrue(text.contains("Đặng Thị Ước")); // Xác minh không rớt dấu Unicode
+              BufferedImage page1 = new PDFRenderer(doc).renderImageWithDPI(0, 150);
+              assertTrue(page1.getWidth() > 0); // Đưa qua pixel-diff với ảnh chuẩn (golden image)
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chỉ dùng `PDFTextStripper`:** Có những lỗi trình bày như 2 ô chữ đè lên nhau (do thiếu `positionType="Float"`) nhưng `PDFTextStripper` vẫn đọc ra đủ cả 2 chuỗi bình thường — đó là lý do cần kiểm tra thêm tọa độ phần tử trong `JasperPrint` hoặc visual diff ảnh trang!
+          - **Tránh flakiness ở Visual Regression:** So sánh ảnh PDF giữa Windows và Linux dễ lệch vài pixel antialiasing nếu dùng font hệ điều hành khác nhau; nhờ nhúng font extension cố định và đặt dung sai pixel nhỏ (ví dụ `< 0.5%`) trên cùng image Docker CI, test sẽ cực kỳ ổn định.
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn kiểm tra đầu ra Excel bằng kiểu ô, giá trị tính toán và khả năng lọc dữ liệu thay vì chỉ xác nhận file được sinh thành công như thế nào?"
+        knowledge: "Kiểm thử xác thực cấu trúc `.xlsx` bằng Apache POI: mở workbook xuất ra để kiểm tra kiểu ô (`CellType.NUMERIC` cho số, giá trị ngày thực và `DataFormat` đúng thay vì chuỗi), xác nhận không phát sinh các hàng/cột gộp bất thường (`getNumMergedRegions()`) phá vỡ cấu trúc bảng và kiểm chứng dữ liệu thẳng hàng theo từng cột lọc."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì chỉ assert `file.length > 0`, ta dùng **Apache POI** mở lại workbook `.xlsx` kết xuất ra để kiểm tra **kiểu ô thực tế (`CellType.NUMERIC`, ngày tháng)**, số lượng **ô gộp (`getNumMergedRegions()`)** và độ thẳng hàng cột bảng nhằm bảo đảm người dùng lọc và tính `SUM` được.
+
+          **2. Bộ khẳng định (Assertions) chuẩn cho kiểm thử `.xlsx`**
+          - **Kiểu dữ liệu ô (`CellType`):** Ô tiền/số lượng phải là `CellType.NUMERIC` kèm `getNumericCellValue()` khớp số học; ô ngày là `DateUtil.isCellDateFormatted(cell) == true` (tuyệt đối không phải `CellType.STRING`).
+          - **Cấu trúc lưới sạch:** Kiểm tra `sheet.getNumMergedRegions()` bằng `0` (hoặc đúng số vùng gộp chủ đích ở phần tiêu đề trên cùng), và tiêu đề các cột nằm đúng trên **một hàng liên tiếp không có cột trống xen giữa**.
+          - **Khả năng lọc và tính toán:** Xác nhận hàng dữ liệu bắt đầu ngay dưới hàng header chuẩn và không có dòng `pageHeader`/`pageFooter` lặp chen vào giữa bảng.
+
+          **3. Ví dụ minh họa**
+          ```java
+          try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(xlsxBytes))) {
+              Sheet sheet = wb.getSheetAt(0);
+              assertEquals(0, sheet.getNumMergedRegions()); // Không phát sinh ô gộp rác trong vùng bảng
+              Cell amountCell = sheet.getRow(1).getCell(3);
+              assertEquals(CellType.NUMERIC, amountCell.getCellType());
+              assertEquals(1500250.0, amountCell.getNumericCellValue(), 0.001);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy công thức bị vô hiệu hóa:** Kiểm tra cả công thức tổng (nếu có dùng `net.sf.jasperreports.export.xls.formula`) hoặc bảo đảm người dùng tự bôi đen cột số trên Excel là thấy ngay `Sum`/`Average` ở thanh trạng thái Excel.
+          - **Kiểm tra dữ liệu bắt đầu bằng `=` hoặc `-`:** Nếu có fixture chứa chuỗi độc hại `"=CMD(...)"`, assert ô chuỗi đó đã được trung hòa hoặc ép dạng text an toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn đánh giá độ ổn định và hiệu năng của JasperReports qua thời gian xuất, kích thước file và số lỗi bố cục được người dùng phản hồi ra sao?"
+        knowledge: "Bộ chỉ số quan sát (observability & quality metrics) trong vận hành thực tế: theo dõi phân vị thời gian truy vấn/fill/export (p50/p95), tỷ lệ lỗi timeout/OOM, kích thước tệp đầu ra trung bình và bất thường (phát hiện phình font nhúng hoặc virtualizer không dọn), cùng tần suất sự cố bố cục/sai số liệu do người dùng báo cáo để liên tục tinh chỉnh mẫu và truy vấn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đánh giá chất lượng vận hành dịch vụ JasperReports qua **3 nhóm chỉ số định lượng**: **Hiệu năng theo từng pha** (`p50/p95` query–fill–export và tỷ lệ timeout/OOM), **Đặc tính đầu ra** (kích thước file, số trang, dung lượng swap), và **Chất lượng nghiệp vụ** (số lỗi bố cục/sai số liệu do người dùng phản hồi).
+
+          **2. Bảng chỉ số theo dõi vận hành (Observability Scorecard)**
+          | Nhóm chỉ số | Metric cần ghi nhận theo `templateCode` & `format` | Vấn đề phát hiện sớm |
+          | :--- | :--- | :--- |
+          | **Thời gian & Tài nguyên** | `report_query_ms`, `report_fill_ms`, `report_export_ms` (p95), `report_error_total{stage}` | Phát hiện thiếu index SQL (`query_ms` cao) hoặc N+1 subreport (`fill_ms` tăng tuyến tính) |
+          | **Kích thước tệp & Trang** | `report_output_bytes`, `report_page_count`, đĩa tạm `/tmp/jasper-swap` | Phát hiện phình ảnh/font chưa subset hoặc virtualizer rò rỉ file tạm chưa `cleanup()` |
+          | **Chất lượng bố cục/số liệu** | Số ticket lỗi tràn lề, mất dấu tiếng Việt, sai ô Excel, lệch số tổng | Đo hiệu quả thực tế của bộ regression test JRXML/PDF/XLSX |
+
+          **3. Ví dụ minh họa**
+          ```java
+          log.info("REPORT_DONE code={} format={} rows={} pages={} bytes={} queryMs={} fillMs={} exportMs={}",
+                   code, format, rowCount, print.getPages().size(), bytesWritten, queryMs, fillMs, exportMs);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng chỉ đo tổng thời gian API:** Ghi gộp một con số `totalMs = 15.000` không giúp ích khi tối ưu; tách 3 mốc `queryMs / fillMs / exportMs` mới chỉ ra được cần tối ưu SQL index hay cần tối ưu bố cục/virtualizer.
+          - **Cảnh báo bất thường trước khi sập:** Đặt alert khi kích thước file tạm virtualizer vượt ngưỡng đĩa hoặc `report_error_total{type="OOM/Timeout"}` tăng đột biến để kịp điều tra mẫu báo cáo mới phát hành.
+        readmeRelated:
+          anchorList: []

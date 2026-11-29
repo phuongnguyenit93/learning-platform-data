@@ -1,0 +1,1257 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm và nền tảng chất lượng dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn định nghĩa chất lượng dữ liệu dựa trên mục đích sử dụng và quyết định nghiệp vụ như thế nào?"
+        knowledge: "Chất lượng dữ liệu mang tính ngữ cảnh theo nguyên tắc phù hợp cho mục đích sử dụng (fitness for use): cùng một tập dữ liệu có thể đạt chuẩn cho phân tích xu hướng tổng hợp nhưng không đạt cho thanh toán hoặc tuân thủ pháp lý. Cần gắn yêu cầu chất lượng với các quyết định nghiệp vụ, mô hình downstream và hệ quả sai sót khi sử dụng dữ liệu đó."
+        answer: |
+          **Trả lời trực diện:** Chất lượng dữ liệu không phải là một chỉ số tuyệt đối hay "không có lỗi kỹ thuật", mà là mức độ **phù hợp cho mục đích sử dụng (fitness for use)** — tức dữ liệu đủ đáng tin cậy để phục vụ chính xác các quyết định nghiệp vụ, báo cáo hoặc mô hình downstream dựa vào nó.
+
+          **Cách định nghĩa theo quyết định nghiệp vụ:**
+          - **Xác định người tiêu dùng & quyết định (Data Consumers):** Dữ liệu này dùng để thanh toán hóa đơn, báo cáo thuế, huấn luyện mô hình ML, hay dashboard xu hướng?
+          - **Đánh giá hệ quả khi sai (Impact of Failure):** Sai 1% bản ghi ở bảng clickstream marketing chỉ làm lệch nhẹ biểu đồ, nhưng sai 0.1% ở bảng công nợ gây thất thoát tài chính hoặc vi phạm pháp lý.
+          - **Chuyển hóa thành tiêu chí đo cụ thể:** Từ yêu cầu nghiệp vụ dịch ngược ra ngưỡng bắt buộc của 6 chiều chất lượng (độ mới, độ đầy đủ, độ chính xác...).
+
+          **Ví dụ minh họa:**
+          - Cùng một bảng `user_events` có độ trễ 2 giờ và thiếu 3% IP:
+            - **Đạt chuẩn** cho báo cáo xu hướng lượt truy cập theo tuần (Executive BI).
+            - **Không đạt chuẩn** cho hệ thống phát hiện gian lận thời gian thực (cần độ trễ `< 5 giây` và đủ device/IP fingerprint).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm phổ biến là áp dụng cùng một chuẩn "99.99% hoàn hảo" cho mọi bảng dữ liệu, dẫn tới chi phí kiểm soát quá cao và làm nghẽn pipeline cho cả các dataset phân tích khám phá ít rủi ro.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao dữ liệu đúng định dạng vẫn có thể không đáp ứng yêu cầu chất lượng của hệ thống?"
+        knowledge: "Phân biệt kiểm tra cú pháp bề mặt (syntax/schema validity như đúng kiểu dữ liệu, regex, không null) với tính đúng đắn ngữ nghĩa và nghiệp vụ. Một bản ghi hoàn toàn đúng định dạng vẫn có thể sai thực tế (accuracy), mâu thuẫn chéo giữa các trường hoặc hệ thống (consistency), trùng lặp thực thể (uniqueness) hay đến quá muộn cho quyết định (timeliness)."
+        answer: |
+          **Trả lời trực diện:** Vì kiểm tra định dạng (schema/regex) chỉ bảo chứng **tính hợp lệ cú pháp bề mặt (Syntax Validity)**, chứ hoàn toàn không kiểm chứng được dữ liệu đó có **đúng thực tế, khớp chéo giữa các trường, không trùng lặp hay đến kịp thời** cho nghiệp vụ hay không.
+
+          **4 nhóm lỗi vượt ngoài phạm vi kiểm tra định dạng:**
+          1. **Sai sự thật thực tế (Accuracy):** Số điện thoại đúng regex 10 chữ số (`0900000000`) nhưng là số giả, hoặc giá sản phẩm `100` đúng kiểu `DECIMAL` nhưng giá thật là `100.000`.
+          2. **Mâu thuẫn ngữ nghĩa liên trường/hệ thống (Consistency):** `order_status = 'DELIVERED'` trong khi `shipped_at IS NULL`, hoặc bảng A ghi tiền VND còn bảng B ghi USD cùng một `amount`.
+          3. **Trùng lặp thực thể (Uniqueness):** Cùng một khách hàng có 2 dòng hợp lệ cú pháp với `CUS-01` và `CUS-02` do lỗi retry/đăng ký lại.
+          4. **Chậm trễ (Timeliness):** Dữ liệu giao dịch đúng 100% schema nhưng đến sau giờ chốt sổ kế toán cuối ngày.
+
+          **Ví dụ minh họa:**
+          ```json
+          // Đúng 100% JSON Schema (string, number, date hợp lệ), nhưng HỎNG về chất lượng nghiệp vụ:
+          { "orderId": "ORD-9", "status": "PAID", "amount": 5000, "currency": "USD", "paidAt": "2099-01-01T00:00:00Z" }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong phỏng vấn, khi được hỏi *"Nếu JSON Schema/Avro pass 100% thì còn lỗi gì?"*, hãy nhấn mạnh ranh giới giữa **Schema Validation** (tầng cấu trúc) và **Semantic / Cross-record Data Quality** (tầng nghiệp vụ & đối soát).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt độ đầy đủ, hợp lệ, chính xác, nhất quán, duy nhất và tính kịp thời qua ví dụ nào?"
+        knowledge: "Nắm rõ sáu chiều chất lượng dữ liệu cốt lõi: Completeness (mức độ không bị thiếu bản ghi hoặc trường bắt buộc), Validity (tuân thủ kiểu, định dạng và miền quy định), Accuracy (khớp với sự thật thực tế hoặc nguồn chuẩn), Consistency (không mâu thuẫn giữa các trường hoặc hệ thống), Uniqueness (mỗi thực thể chỉ có một đại diện hợp lệ) và Timeliness (sẵn sàng đúng hạn so với thời điểm phát sinh và nhu cầu)."
+        answer: |
+          **Trả lời trực diện:** Sáu chiều chất lượng dữ liệu cốt lõi trả lời 6 câu hỏi độc lập trên cùng một bảng dữ liệu — từ việc dữ liệu **có bị thiếu không**, **có đúng luật định dạng không**, **có đúng sự thật không**, **có mâu thuẫn nhau không**, **có bị trùng không**, cho tới **có đến kịp lúc không**.
+
+          **Bảng phân biệt 6 chiều qua cùng ví dụ bảng `orders`:**
+
+          | Chiều chất lượng | Câu hỏi kiểm tra | Ví dụ vi phạm cụ thể trên bảng `orders` |
+          | :--- | :--- | :--- |
+          | **1. Completeness (Đầy đủ)** | Có thiếu dòng hay thiếu cột bắt buộc không? | Đơn hàng thiếu `customer_id` (`NULL`), hoặc mất hẳn lô đơn từ `02:00–03:00` |
+          | **2. Validity (Hợp lệ)** | Có đúng kiểu, định dạng và miền giá trị không? | `email = "abc@"` sai regex, `quantity = -3`, hoặc `status = "UNKNOWN_X"` |
+          | **3. Accuracy (Chính xác)** | Có phản ánh đúng thực tế / nguồn chuẩn không? | Tổng tiền ghi `100.000₫` nhưng chứng từ thanh toán thực tế thu `150.000₫` |
+          | **4. Consistency (Nhất quán)** | Các cột / bảng / hệ thống có khớp nhau không? | `status = 'CANCELLED'` nhưng `paid_amount > 0` chưa hoàn; hoặc ERP ghi `PAID` còn CRM ghi `UNPAID` |
+          | **5. Uniqueness (Duy nhất)** | Mỗi thực thể có bị lặp bản ghi không? | Cùng `payment_tx_id` xuất hiện 2 dòng trong bảng `orders` do chạy lại batch |
+          | **6. Timeliness (Kịp thời)** | Dữ liệu có sẵn sàng đúng SLA nhu cầu không? | Đơn phát sinh lúc `08:00` nhưng `16:00` mới vào kho phân tích, trễ báo cáo chốt `09:00` |
+
+          **Ví dụ minh họa nhanh:**
+          - Một bản ghi có `email = "fake@test.com"` có thể đạt **Completeness** (không null) và **Validity** (đúng định dạng email), nhưng vi phạm **Accuracy** (không phải email thật của khách).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Người mới hay nhầm **Validity** với **Accuracy**: Validity chỉ cần đối chiếu với *quy tắc định nghĩa nội tại* (regex/range), còn Accuracy bắt buộc phải đối chiếu với *nguồn chân lý bên ngoài/thực tế* (System of Record hoặc chứng từ gốc).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định các trường dữ liệu quan trọng nhất cần theo dõi chất lượng dựa trên mức độ rủi ro ra sao?"
+        knowledge: "Áp dụng phân loại phần tử dữ liệu trọng yếu (Critical Data Elements - CDE) dựa trên ma trận tác động và xác suất lỗi: ưu tiên khóa liên kết, trường phục vụ tính tiền, báo cáo tài chính, quy định pháp lý, đầu vào mô hình ML hoặc cam kết khách hàng, thay vì trải đều nguồn lực kiểm tra mọi cột như nhau."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng khung phân loại **Critical Data Elements (CDE)** dựa trên **ma trận Tác động nghiệp vụ x Xác suất xảy ra lỗi**, tập trung kiểm soát chặt các trường quyết định tài chính, pháp lý, liên kết khóa và mô hình ML thay vì dàn trải mọi cột như nhau.
+
+          **4 tiêu chí nhận diện một trường là CDE ưu tiên cao:**
+          1. **Khóa định danh & liên kết (`Primary / Foreign / Business Keys`):** `order_id`, `customer_id`, `tenant_id` — sai hoặc null làm hỏng toàn bộ phép JOIN và báo cáo downstream.
+          2. **Trường tính toán tài chính & pháp lý:** `amount`, `currency`, `tax_rate`, `status`, mã số thuế — sai sót gây thất thoát tiền hoặc vi phạm tuân thủ.
+          3. **Đầu vào mô hình ML / Cơ chế tự động:** Feature quan trọng của mô hình chấm điểm tín dụng hoặc gợi ý (sai phân phối/null làm sập chất lượng dự đoán).
+          4. **Trường có tần suất thay đổi schema hoặc nhập tay cao:** Dữ liệu từ form người dùng hoặc đối tác ngoài chưa có hợp đồng chặt.
+
+          **Ví dụ minh họa (Phân bổ độ sâu kiểm soát trên bảng `orders`):**
+          - **Tier 1 (CDE - Chặn pipeline nếu vi phạm):** `order_id`, `customer_id`, `total_amount`, `currency`, `status`.
+          - **Tier 2 (Quan trọng - Cảnh báo soft threshold):** `shipping_district`, `promo_code`.
+          - **Tier 3 (Thông tin phụ - Chỉ profiling định kỳ):** `internal_note`, `user_agent`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Danh sách CDE không do kỹ sư dữ liệu tự đoán một mình — cần thống nhất và ký xác nhận cùng **Data Owner / Product / Finance** dựa trên Data Lineage (xem cột nào có nhiều bảng/báo cáo downstream phụ thuộc nhất).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đo lường tính đầy đủ, hợp lệ, chính xác và nhất quán"
+    questions:
+      - index: 0
+        question: "Khi một bảng có nhiều giá trị null, bạn xác định trường hợp nào là thiếu dữ liệu thực sự như thế nào?"
+        knowledge: "Phân biệt ba ngữ nghĩa của null trong dữ liệu: bắt buộc phải có nhưng bị mất hoặc lỗi thu thập (thiếu thực sự), không áp dụng cho phân loại bản ghi đó (ví dụ ngày hủy cho đơn chưa hủy), và chưa được cung cấp/tùy chọn. Cần đối chiếu với định nghĩa miền, điều kiện phụ thuộc giữa các cột và các giá trị giả như chuỗi rỗng hay mã mặc định."
+        answer: |
+          **Trả lời trực diện:** Tôi không coi mọi `NULL` là lỗi mà phân tách theo **ngữ nghĩa điều kiện của từng cột** thành 3 loại: **không áp dụng (Not Applicable)**, **tùy chọn hợp lệ (Optional)** và **thiếu thực sự (Missing)** — đồng thời quét cả các giá trị "null ngụy trang" như chuỗi rỗng `""`, `"N/A"`, hoặc `-1`.
+
+          **3 bước phân loại `NULL` chính xác:**
+          1. **Kiểm tra phụ thuộc trạng thái / phân loại bản ghi:** Dùng bộ lọc điều kiện (`WHERE`) xác định phạm vi áp dụng. Ví dụ: `cancelled_at IS NULL` là **đúng** với đơn `status = 'COMPLETED'`, nhưng là **thiếu thực sự** nếu `status = 'CANCELLED'`.
+          2. **Đối chiếu đặc tả miền & quy trình thu thập:** Cột `referral_code` là tùy chọn hợp lệ, nhưng `payment_method` trên đơn đã thanh toán là thiếu thực sự (lỗi pipeline/ingestion).
+          3. **Phát hiện Null ẩn (Pseudo-nulls):** Đếm thêm `TRIM(col) = ''`, `'NULL'`, `'N/A'`, `'UNKNOWN'`, `'1970-01-01'` để không tính nhầm thành "có dữ liệu".
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Đo tỷ lệ thiếu thực sự (Conditional Completeness) thay vì đếm NULL mù quáng toàn bảng
+          SELECT
+            COUNT(*) FILTER (WHERE status = 'CANCELLED') AS total_cancelled,
+            COUNT(*) FILTER (WHERE status = 'CANCELLED' AND (cancel_reason IS NULL OR TRIM(cancel_reason) = '')) AS truly_missing
+          FROM orders;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Đặt rule `NOT NULL` chung chung lên cột `shipped_at` của bảng `orders` -> báo lỗi giả 40% mỗi ngày vì các đơn `PENDING` hoặc sản phẩm số (digital goods) vốn không bao giờ có ngày giao vận!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế chỉ số completeness cho bản ghi và từng cột trong tập dữ liệu như thế nào?"
+        knowledge: "Tách rõ hai cấp đo: completeness theo cột (tỷ lệ phần trăm bản ghi có giá trị hợp lệ khác null/rỗng trên tổng bản ghi thuộc phạm vi áp dụng của cột đó) và completeness theo bản ghi hoặc tập dữ liệu (tỷ lệ bản ghi đủ toàn bộ trường bắt buộc, hoặc tỷ lệ số lượng bản ghi thu được so với nguồn phát sinh để phát hiện mất lô)."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế chỉ số completeness ở **hai cấp bổ trợ cho nhau**: **Column-level Completeness** (đo trên từng cột trong phạm vi áp dụng hợp lệ) và **Record/Dataset-level Completeness** (tỷ lệ bản ghi đủ toàn bộ CDE bắt buộc + đối soát tổng số lượng dòng so với nguồn sinh).
+
+          **Công thức đo cụ thể cho từng cấp:**
+          1. **Cấp cột (Column Completeness):**
+             `Số dòng có giá trị không NULL/không rỗng thuộc phạm vi áp dụng / Tổng số dòng thuộc phạm vi áp dụng`.
+          2. **Cấp bản ghi (Record Completeness):**
+             `Số dòng thỏa mãn đồng thời TẤT CẢ các cột CDE bắt buộc đều khác NULL/rỗng / Tổng số dòng`.
+          3. **Cấp tập dữ liệu (Dataset/Volume Completeness):**
+             So sánh `row_count(target) / row_count(source)` theo từng phân vùng thời gian/nguồn để phát hiện mất nguyên một file hoặc một khoảng giờ (vốn tỷ lệ null từng cột vẫn 0% nhưng bảng bị thiếu 30% số dòng!).
+
+          **Ví dụ minh họa:**
+          ```sql
+          SELECT
+            COUNT(*) AS total_rows,
+            ROUND(100.0 * COUNT(*) FILTER (WHERE email IS NOT NULL AND TRIM(email) <> '') / NULLIF(COUNT(*), 0), 2) AS email_col_pct,
+            ROUND(100.0 * COUNT(*) FILTER (WHERE email IS NOT NULL AND phone IS NOT NULL AND country IS NOT NULL)
+                  / NULLIF(COUNT(*), 0), 2) AS full_cde_record_pct
+          FROM customers;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chỉ đo Column Completeness, trường hợp mỗi dòng thiếu một cột khác nhau (cột A thiếu 5%, cột B thiếu 5%, không trùng dòng) sẽ làm **Record Completeness** tụt xuống 90% nhưng nhìn từng cột riêng lẻ tưởng chỉ lỗi 5%! Vì vậy luôn cần cả hai chỉ số.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra validity của một trường bằng schema, miền giá trị và quy tắc nghiệp vụ ra sao?"
+        knowledge: "Triển khai kiểm tra hợp lệ theo ba tầng tăng dần ngữ nghĩa: tầng lược đồ (kiểu dữ liệu, độ dài, nullability), tầng miền giá trị (khoảng min-max, enum hợp lệ, mẫu regex) và tầng quy tắc liên trường/nghiệp vụ (ví dụ ngày kết thúc >= ngày bắt đầu, tổng thành phần bằng tổng hóa đơn, trạng thái chuyển đổi hợp lệ)."
+        answer: |
+          **Trả lời trực diện:** Tôi tổ chức kiểm tra validity theo **3 tầng tăng dần ngữ nghĩa** — từ **Lược đồ (Schema)** -> **Miền giá trị (Domain)** -> **Quy tắc liên trường & nghiệp vụ (Cross-field / Business Rules)** — để chặn lỗi cấu trúc ngay ở biên và kiểm chứng ngữ nghĩa ở tầng xử lý.
+
+          **Chi tiết 3 tầng kiểm tra Validity:**
+          1. **Tầng Lược đồ (Schema Level):** Kiểu dữ liệu (`DECIMAL`, `DATE`, `BOOLEAN`), độ dài chuỗi, `NOT NULL` (dùng JSON Schema, Avro/Protobuf hoặc DDL constraints).
+          2. **Tầng Miền giá trị (Domain Level):** Khoảng số (`age BETWEEN 0 AND 120`, `price >= 0`), danh sách tập đóng (`currency IN ('VND','USD','SGD')`), định dạng chuẩn (`ISO-4217`, UUID, regex email/SĐT).
+          3. **Tầng Quy tắc liên trường / Nghiệp vụ (Cross-field Level):** `end_date >= start_date`, `subtotal + tax - discount = total_amount`, hoặc trạng thái chuyển đổi hợp lệ (`REFUNDED` chỉ hợp lệ khi trước đó là `PAID`).
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Kiểm tra kết hợp cả 3 tầng trên bảng invoices
+          SELECT COUNT(*) FILTER (
+              WHERE amount < 0                                      -- Domain rule
+                 OR currency NOT IN ('VND', 'USD', 'SGD')           -- Enum domain rule
+                 OR due_date < issued_date                          -- Cross-field date rule
+                 OR ABS((subtotal + tax) - amount) > 0.01           -- Cross-field arithmetic rule
+          ) AS invalid_invoices
+          FROM invoices;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh viết regex quá khắt khe làm loại nhầm dữ liệu thật hợp lệ (ví dụ regex tên người cấm dấu nháy đơn `"O'Brien"` hay dấu tiếng Việt, hoặc regex email không chấp nhận domain mới `.technology`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Để đánh giá accuracy, bạn lựa chọn nguồn đối chiếu đáng tin cậy và cách lấy mẫu như thế nào?"
+        knowledge: "Xác định nguồn chân lý tham chiếu (system of record, chứng từ gốc, dữ liệu đối tác bên thứ ba hoặc xác minh thủ công) vì accuracy không thể đo chỉ bằng cách nhìn nội tại một bảng. Khi dữ liệu lớn hoặc cần kiểm tra thủ công, áp dụng lấy mẫu phân tầng (stratified sampling) theo nhóm rủi ro để ước lượng tỷ lệ sai kèm khoảng tin cậy."
+        answer: |
+          **Trả lời trực diện:** Vì **Accuracy** phản ánh mức độ khớp với sự thật thế giới thực nên không thể tự kiểm tra bên trong một bảng đơn lẻ; tôi phải chọn **nguồn chân lý tham chiếu (System of Record / nguồn bên thứ 3)** để đối soát, và dùng **lấy mẫu phân tầng (Stratified Sampling)** theo nhóm rủi ro khi khối lượng quá lớn hoặc cần kiểm tra thủ công.
+
+          **Tiêu chí chọn nguồn đối chiếu & Chiến lược lấy mẫu:**
+          - **Chọn nguồn tham chiếu (Golden Reference):**
+            - Giao dịch tiền -> Sao kê ngân hàng / cổng thanh toán gốc (PSP settlement report).
+            - Địa chỉ / MST doanh nghiệp -> API tra cứu quốc gia / dịch vụ chuẩn hóa địa chỉ.
+            - Tồn kho kho hàng -> Biên bản kiểm kê vật lý hoặc hệ thống WMS gốc.
+          - **Lấy mẫu phân tầng (Stratified Sampling):** Chia dữ liệu thành các tầng theo rủi ro (ví dụ: 100% các giao dịch giá trị `> 50 triệu`, 5% nhóm trung bình, 1% nhóm nhỏ; hoặc chia theo từng kênh nhập liệu) để tính tỷ lệ sai ước lượng kèm khoảng tin cậy (95% CI).
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Lấy mẫu phân tầng ưu tiên kiểm tra tỷ trọng cao ở phân khúc giá trị lớn
+          (SELECT id, amount, 'HIGH_VALUE' AS stratum FROM orders WHERE amount >= 50000000 ORDER BY RANDOM() LIMIT 200)
+          UNION ALL
+          (SELECT id, amount, 'STANDARD'   AS stratum FROM orders WHERE amount <  50000000 ORDER BY RANDOM() LIMIT 100);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đối chiếu vòng (Circular Reference):** Đối soát kho Data Warehouse với chính bảng replica của cùng ứng dụng nguồn bị lỗi sẽ không phát hiện được sai lệch thực tế — nguồn đối chiếu phải độc lập với pipeline sinh dữ liệu cần kiểm tra!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận diện consistency giữa hai bảng hoặc hai hệ thống cùng lưu một thông tin bằng cách nào?"
+        knowledge: "Thiết lập kiểm tra đối soát chéo (cross-system reconciliation): chuẩn hóa khóa khớp, đơn vị đo, múi giờ và thời điểm cắt dữ liệu (cutoff time) giữa hai nguồn trước khi so sánh tổng kiểm (row count, sum) và chi tiết cấp bản ghi, phân biệt sai khác do độ trễ đồng bộ tạm thời với sai lệch logic vĩnh viễn."
+        answer: |
+          **Trả lời trực diện:** Tôi xây dựng quy trình **đối soát chéo (Cross-system Reconciliation)** gồm hai tầng — **tổng kiểm (aggregates: count, sum)** và **so khớp từng bản ghi (`FULL OUTER JOIN`)** — sau khi đã chuẩn hóa khóa khớp, đơn vị đo, múi giờ và mốc thời gian cắt dữ liệu (**cutoff time**) giữa hai nguồn.
+
+          **4 bước chuẩn trước khi kết luận "mất nhất quán":**
+          1. **Khớp mốc thời gian cắt (Cutoff Time Alignment):** So sánh cùng cửa sổ `created_at < '2026-10-02 00:00:00Z'` (quy về UTC), tránh báo sai lệch giả chỉ vì hệ thống B đồng bộ chậm 5 phút so với hệ thống A.
+          2. **Chuẩn hóa ngữ nghĩa & đơn vị:** Quy đổi về cùng đơn vị (xu vs đồng, USD vs VND) và ánh xạ trạng thái tương đương giữa 2 hệ thống.
+          3. **Đối soát tổng hợp & chi tiết:** Chạy `FULL OUTER JOIN` theo khóa nghiệp vụ để phân tách rõ 3 loại lỗi: *chỉ có ở A*, *chỉ có ở B*, và *có ở cả hai nhưng lệch giá trị*.
+          4. **Phân biệt trễ tạm thời vs lệch vĩnh viễn:** Với bản ghi mới phát sinh trong cửa sổ trễ (ví dụ `< 15 phút`), gắn nhãn chờ lần đối soát sau; chỉ báo lỗi consistency nếu lệch vượt quá ngưỡng trễ tối đa.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Tìm bản ghi thiếu hoặc lệch số tiền giữa Core Orders và Billing Ledger trước cutoff
+          SELECT COALESCE(o.order_id, b.order_id) AS order_id, o.total AS order_amt, b.billed_amt
+          FROM core_orders o
+          FULL OUTER JOIN billing_ledger b ON o.order_id = b.order_id
+          WHERE (o.created_at < '2026-10-02T00:00:00Z' OR b.created_at < '2026-10-02T00:00:00Z')
+            AND (o.order_id IS NULL OR b.order_id IS NULL OR o.total <> b.billed_amt);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Tổng bằng nhau nhưng chi tiết sai":** Chỉ so sánh `COUNT(*)` và `SUM(amount)` có thể bỏ sót trường hợp lệch chéo (thiếu đơn A `100k` nhưng dư đơn B `100k`). Tổng kiểm chỉ là bước lọc nhanh, bắt buộc phải đối soát tới cấp bản ghi cho các bảng tài chính.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tính duy nhất, kịp thời và tổng hợp chỉ số"
+    questions:
+      - index: 0
+        question: "Khi một người có nhiều bản ghi định danh khác nhau, bạn thiết kế quy tắc uniqueness và deduplication ra sao?"
+        knowledge: "Phân biệt khóa kỹ thuật (surrogate key) với khóa tự nhiên/nghiệp vụ; khi thiếu mã định danh duy nhất, áp dụng chuẩn hóa chuỗi kết hợp ghép khớp xác định (deterministic matching trên email hoặc số định danh) và ghép khớp xác suất/mờ (fuzzy matching có trọng số), kèm quy tắc chọn bản ghi chuẩn (survivorship/golden record)."
+        answer: |
+          **Trả lời trực diện:** Tôi tách bạch **khóa kỹ thuật** khỏi **khóa tự nhiên/định danh thực thể**, áp dụng quy trình **Chuẩn hóa -> Chặn cặp ứng viên (Blocking) -> Khớp xác định & khớp mờ có trọng số -> Luật chọn bản ghi chuẩn (Survivorship)** để hợp nhất thành Golden Record mà không mất dấu vết nguồn gốc.
+
+          **Quy trình thiết kế Uniqueness & Deduplication 4 bước:**
+          1. **Chuẩn hóa (Canonicalization):** Đưa email về chữ thường + bỏ khoảng trắng (và xử lý dấu `+alias` nếu cần), chuẩn hóa SĐT về E.164 (`+84...`), bỏ dấu tiếng Việt cho bước so khớp tên.
+          2. **Khớp phân tầng (Tiered Matching):**
+             - *Deterministic (Chắc chắn cao):* Trùng khớp tuyệt đối số CCCD/MST, hoặc email + SĐT đã xác thực.
+             - *Probabilistic / Fuzzy (Có trọng số):* So khớp tổ hợp Tên + Ngày sinh + Địa chỉ (Jaro-Winkler / Levenshtein) chỉ chạy trong từng block (như cùng ngày sinh hoặc 3 ký tự đầu) để tránh so sánh $O(N^2)$.
+          3. **Survivorship Rules (Chọn Golden Record):** Quyết định giữ giá trị nào khi gộp (ví dụ ưu tiên hệ thống KYC đã xác thực > CRM > web form; hoặc giữ giá trị mới nhất).
+          4. **Lưu bảng Cross-walk (`entity_id_map`):** Ánh xạ mọi `source_id` về chung một `master_customer_id` để các bảng giao dịch downstream có thể tra cứu hoặc hoàn tác nếu gộp nhầm.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Chuẩn hóa trước khi nhóm trùng (không bao giờ nhóm bằng raw string)
+          SELECT LOWER(TRIM(email)) AS norm_email, REGEXP_REPLACE(phone, '[^0-9]', '', 'g') AS norm_phone,
+                 ARRAY_AGG(customer_id ORDER BY verified DESC, updated_at DESC) AS merged_ids
+          FROM raw_customers GROUP BY 1, 2 HAVING COUNT(*) > 1;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy xóa thẳng bản ghi trùng:** Không `DELETE` mất dấu bản ghi phụ nếu chúng đã gắn với đơn hàng/hóa đơn lịch sử; luôn cập nhật khóa ngoại hoặc duy trì bảng ánh xạ `cross-walk` để bảo toàn audit trail.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt bản ghi trùng hoàn toàn với bản ghi có thể đại diện cùng một thực thể như thế nào?"
+        knowledge: "Tách biệt trùng lặp chính xác (exact duplicate - mọi cột hoặc khóa tự nhiên giống hệt nhau, thường do gửi lại sự kiện hoặc lỗi ETL) với trùng lặp thực thể (entity resolution/near-duplicate - khác vài thuộc tính do gõ sai, đổi địa chỉ, nhiều tài khoản). Xác định ngưỡng tự động gộp so với đưa vào hàng đợi duyệt thủ công tránh gộp nhầm hai người khác nhau."
+        answer: |
+          **Trả lời trực diện:** Tôi phân tách rạch ròi giữa **Exact Duplicate** (trùng y hệt khóa tự nhiên/toàn bộ cột do kỹ thuật như retry/ETL lặp -> **tự động loại bỏ lũy đẳng**) và **Entity / Near-Duplicate** (khác một vài thuộc tính do người dùng nhập lại/gõ sai -> **phân ngưỡng tự động gộp vs hàng đợi duyệt thủ công**).
+
+          **Bảng so sánh Exact Duplicate vs Near-Duplicate (Entity Resolution):**
+
+          | Tiêu chí | Exact Duplicate (Trùng chính xác) | Near-Duplicate (Trùng thực thể) |
+          | :--- | :--- | :--- |
+          | **Nguyên nhân gốc** | Retry mất ACK, chạy lại batch thiếu idempotency, lỗi `JOIN` nhân bản | Khách tạo 2 tài khoản, gõ sai chính tả tên, đổi SĐT/địa chỉ |
+          | **Đặc điểm dữ liệu** | Giống hệt `event_id` / khóa tự nhiên hoặc toàn bộ thuộc tính | Khác vài trường nhưng giống tập tín hiệu định danh (tên + SĐT/ngày sinh) |
+          | **Chiến lược xử lý** | **Auto-deduplicate 100%** (SQL `DISTINCT` / `ROW_NUMBER` / `ON CONFLICT`) | Chia **3 vùng điểm số (Score Tiers)**: thấp (giữ riêng), trung bình (duyệt tay), rất cao (auto-merge) |
+
+          **Ví dụ minh họa:**
+          - Hai dòng cùng `tx_id = 'TX-900'`, `amount = 500k` -> **Exact Duplicate** (khử trùng tự động).
+          - `"Nguyễn Văn An"` (`0901234567`, `Q1 HCM`) và `"Nguyen V. An"` (`0901234567`, `Quan 1`) -> **Near-Duplicate** (cùng SĐT đã xác thực + tên gần khớp -> điểm tin cậy cao).
+          - Hai cha con trùng họ tên và cùng địa chỉ nhà nhưng khác ngày sinh -> **Không phải trùng**, tuyệt đối không gộp nhầm!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm nguy hiểm nhất trong Entity Resolution là **False Merge** (gộp nhầm 2 người thật khác nhau thành 1 tài khoản, gây lộ dữ liệu cá nhân/tài chính giữa hai người) — chi phí tách lại hồ sơ sau khi gộp nhầm cao gấp nhiều lần chi phí giữ hàng đợi duyệt thủ công cho vùng xám.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá timeliness dựa trên thời điểm sự kiện, thời điểm nhận và thời điểm xử lý như thế nào?"
+        knowledge: "Theo dõi ba dấu thời gian tách biệt trong luồng dữ liệu: event time (lúc sự kiện thực sự phát sinh), ingestion time (lúc hệ thống nhận được) và processing/serving time (lúc dữ liệu hoàn tất xử lý sẵn sàng dùng). Đo độ trễ đầu cuối (processing - event) và độ mới (now - max(event_time) hoặc watermark) đối chiếu với kỳ vọng nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Tôi luôn tách riêng **3 dấu thời gian (`event_time`, `ingestion_time`, `serving_time`)** để vừa đo được **độ mới của bảng đích (Freshness)**, vừa bóc tách chính xác độ trễ nằm ở khâu **thu thập từ nguồn** hay khâu **xử lý trong pipeline**.
+
+          **Ý nghĩa của 3 dấu thời gian & 2 chỉ số đo cốt lõi:**
+          - **`event_time`:** Thời điểm sự kiện thực sự xảy ra ở thế giới thực/nguồn (ví dụ lúc khách bấm thanh toán).
+          - **`ingestion_time`:** Thời điểm event vào tới Kafka/landing zone (độ trễ thu thập = `ingestion_time - event_time`).
+          - **`serving_time`:** Thời điểm bảng mart/serving hoàn tất ghi và sẵn sàng phục vụ (độ trễ xử lý nội bộ = `serving_time - ingestion_time`).
+          - **End-to-End Latency:** `serving_time - event_time` (đo theo p50, p95, p99).
+          - **Data Freshness:** `NOW() - MAX(event_time)` (hoặc `NOW() - last_successful_watermark`) so với ngưỡng SLA.
+
+          **Ví dụ minh họa:**
+          ```sql
+          SELECT
+            NOW() - MAX(event_time) AS data_freshness_lag,
+            PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (serving_time - event_time))) AS e2e_p95_sec
+          FROM fact_payments WHERE serving_time >= NOW() - INTERVAL '1 hour';
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Đo Freshness bằng `NOW() - MAX(serving_time)`! Nếu pipeline vẫn chạy đều mỗi 5 phút nhưng hệ thống nguồn ngừng phát sự kiện (hoặc Kafka consumer kẹt ở đầu nguồn), `serving_time` vẫn mới hoặc lệch hoàn toàn với thực tế kinh doanh nếu không kiểm tra song song `MAX(event_time)` và `row_count`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi pipeline nhận dữ liệu đến muộn, bạn tính độ mới và độ trễ theo mốc thời gian nào?"
+        knowledge: "Phân biệt rõ độ mới của bảng đích (freshness theo thời điểm hoàn tất batch hoặc watermark gần nhất) với độ trễ phân bố của từng sự kiện đến muộn (lateness = ingestion_time - event_time, đo theo p95/p99). Xác định cửa sổ chấp nhận dữ liệu muộn (allowed lateness) để tách riêng dữ liệu trễ hợp lệ cần cập nhật lại bảng phân vùng cũ với lỗi chậm pipeline."
+        answer: |
+          **Trả lời trực diện:** Khi có dữ liệu đến muộn (late-arriving data — như thiết bị di động mất mạng gửi bù sau 2 giờ), tôi **không dùng `MAX(event_time)` đơn lẻ** để tính độ mới, mà tách rõ **Watermark / Batch Freshness** (theo dữ liệu đúng hạn) với **Event Lateness (`ingestion_time - event_time`)** phân bố theo p95/p99 và ngưỡng **Allowed Lateness**.
+
+          **Cách tách bạch hai chỉ số khi có dữ liệu muộn:**
+          1. **Độ mới bảng đích (Serving Freshness):** Đo theo `NOW() - MAX(serving_time)` của batch/stream đạt chuẩn + tiến độ **Watermark** (mốc `event_time` mà hệ thống tin đã nhận đủ phần lớn sự kiện). Nếu dựa vào `MIN(event_time)` của gói vừa tới, 1 event trễ 3 ngày sẽ làm sai lệch hoàn toàn chỉ số freshness!
+          2. **Độ trễ phân phối sự kiện (Event Lateness):** Tính `lateness = ingestion_time - event_time` cho từng bản ghi. Dùng p95/p99 và tỷ lệ `% bản ghi vượt allowed_lateness` (ví dụ `> 2 giờ`).
+          3. **Phân luồng xử lý:** Dữ liệu trễ nằm trong cửa sổ `allowed_lateness` sẽ kích hoạt cập nhật bù (restate/merge) phân vùng `event_date` cũ; dữ liệu vượt quá cửa sổ đóng sổ sẽ rẽ sang bảng điều chỉnh/cảnh báo riêng.
+
+          **Ví dụ minh họa:**
+          ```sql
+          SELECT
+            COUNT(*) FILTER (WHERE ingestion_time - event_time > INTERVAL '2 hours') * 100.0 / COUNT(*) AS late_pct,
+            MAX(serving_time) AS last_pipeline_run
+          FROM raw_events WHERE ingestion_time >= NOW() - INTERVAL '1 day';
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu báo cáo doanh thu ngày D đã chốt lúc `02:00` ngày D+1, nhưng 5% giao dịch đến muộn sau `02:00` mà pipeline lại ghi theo `ingestion_date` thay vì `event_date` (hoặc bỏ rơi bản ghi muộn không backfill), số liệu ngày D sẽ bị thiếu vĩnh viễn!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những rủi ro nào phát sinh nếu chỉ dùng một điểm chất lượng tổng hợp cho toàn bộ bảng dữ liệu?"
+        knowledge: "Điểm tổng hợp duy nhất (single composite score) dễ che khuất lỗi nghiêm trọng ở một cột trọng yếu hoặc một phân khúc nhỏ (hiện tượng trung bình hóa làm mờ rủi ro), khó quy trách nhiệm khắc phục và không thể hiện được tính chất khác nhau giữa các chiều như mất dữ liệu so với sai định dạng. Cần giữ chi tiết từng chiều theo CDE và chỉ tổng hợp ở mức điều hành có trọng số rủi ro."
+        answer: |
+          **Trả lời trực diện:** Dùng một điểm trung bình duy nhất (ví dụ *"Chất lượng bảng đạt 98.5%"*) sẽ tạo ra **ảo giác an toàn** vì hiện tượng **pha loãng trung bình (averaging mask)**: 100% lỗi ở 1 cột trọng yếu hoặc 1 phân khúc khách hàng VIP vẫn cho tổng điểm cao chót vót, đồng thời làm mất khả năng truy vết nguyên nhân và quy trách nhiệm sửa chữa.
+
+          **4 rủi ro thực tế của Single Composite Score:**
+          1. **Che khuất lỗi nghiêm trọng ở CDE:** Bảng có 20 cột, 19 cột phụ đạt 100%, riêng cột `total_amount` sai 30% -> điểm trung bình vẫn là `98.5%`!
+          2. **Che khuất lỗi theo phân khúc nhỏ (Simpson's Paradox):** Nguồn từ đối tác mới chiếm 2% lưu lượng bị lỗi 100% nhưng tổng tỷ lệ lỗi toàn bảng chỉ là `2%`, chìm dưới ngưỡng cảnh báo chung `5%`.
+          3. **Đánh đồng các chiều khác bản chất:** Không thể cộng gộp tuyến tính "thiếu 5% email" với "trễ 4 tiếng" thành một con số vô nghĩa về mặt hành động.
+          4. **Không rõ ai phải sửa (No Ownership):** Điểm 92% không cho biết đội Backend (sai định dạng), đội Ingestion (mất lô) hay đối tác (gửi trễ) phải vào xử lý.
+
+          **Ví dụ minh họa:**
+          - Thay vì báo cáo `Table Score = 98.5%`, hãy báo cáo ma trận theo CDE & Chiều:
+            - `orders.total_amount [Accuracy]: 99.99% (PASS)`
+            - `orders.customer_id [Completeness]: 70.0% (CRITICAL FAIL - nguồn iOS v3.2)`
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu ban lãnh đạo cần một chỉ số tóm tắt cấp điều hành (Executive KPI), hãy dùng nguyên tắc **"Weakest-Link / Pass-Rate trên các CDE"** (ví dụ `% số dataset/CDE đạt chuẩn SLA`) thay vì trung bình cộng giản đơn mọi cột.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Data profiling và kiểm tra chất lượng bằng SQL"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thực hiện data profiling ban đầu để thống kê null, distinct, min, max và phân phối giá trị ra sao?"
+        knowledge: "Thực hiện khảo sát cấu trúc và nội dung bảng theo từng cột (column profiling): đếm tổng dòng, số lượng và tỷ lệ null/chuỗi rỗng, số giá trị phân biệt (cardinality/uniqueness ratio), giá trị min/max/độ dài chuỗi và mẫu định dạng phổ biến, kết hợp kiểm tra phụ thuộc giữa các cột để hiểu dữ liệu thực tế trước khi viết rule."
+        answer: |
+          **Trả lời trực diện:** Trước khi viết bất kỳ rule nào, tôi chạy một lượt **Data Profiling có hệ thống** trên tập dữ liệu đại diện (hoặc phân vùng gần nhất) để đo 4 nhóm thông số cho từng cột: **độ đầy đủ (`null`/rỗng)**, **độ phân biệt (`distinct`/cardinality)**, **biên giá trị (`min`/`max`/length)** và **phụ thuộc chéo giữa các cột**.
+
+          **Các bước thực hiện Column & Cross-column Profiling:**
+          - **Độ đầy đủ:** Đếm `NULL`, chuỗi rỗng `''`, chuỗi toàn khoảng trắng `TRIM(col) = ''`.
+          - **Cardinality & Uniqueness:** Tính `COUNT(DISTINCT col)` và `distinct / non_null_count` để nhận biết cột có thể làm khóa (`~1.0`), cột enum ít giá trị, hay cột hằng số (`= 1`).
+          - **Biên giá trị & Hình dạng (Pattern):** `MIN`, `MAX`, `AVG` cho số/ngày; `MIN(LENGTH)`, `MAX(LENGTH)` và trích mẫu pattern chữ/số (`A-9999`) cho chuỗi.
+          - **Phụ thuộc hàm (Functional Dependency):** Kiểm tra xem `country_code` có quyết định `currency` không, hoặc `status` quyết định `cancelled_at IS NULL` không.
+
+          **Ví dụ minh họa:**
+          ```sql
+          SELECT
+            COUNT(*) AS total_rows,
+            COUNT(*) FILTER (WHERE email IS NULL OR TRIM(email) = '') AS blank_email,
+            COUNT(DISTINCT LOWER(TRIM(email))) AS distinct_email,
+            MIN(amount) AS min_amt, MAX(amount) AS max_amt,
+            MIN(LENGTH(phone)) AS min_phone_len, MAX(LENGTH(phone)) AS max_phone_len
+          FROM orders WHERE created_at >= CURRENT_DATE - INTERVAL '30 days';
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng profiling trên toàn bộ bảng 1 tỷ dòng không giới hạn phân vùng bằng `COUNT(DISTINCT)` nặng nề trên DB OLTP — hãy chạy trên **read-replica / Data Warehouse** hoặc phân vùng thời gian gần nhất (kết hợp mẫu ngẫu nhiên + kiểm tra biên toàn cục).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng histogram, quantile và tần suất top value để phát hiện phân phối bất thường như thế nào?"
+        knowledge: "Dùng phân vị (p5, p50, p95, p99) và biểu đồ tần suất (histogram) cho biến số để phát hiện giá trị ngoại lai, lệch trục hay co cụm tại mốc giả định; dùng bảng tần suất top-k/bottom-k cho biến phân loại để phát hiện mã lỗi ẩn, chữ hoa-thường lẫn lộn, khoảng trắng thừa hoặc một danh mục bất ngờ chiếm tỷ trọng đột biến."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng **Quantile & Histogram** cho biến số/thời gian để nhìn ra ngoại lai và các điểm co cụm giả tạo, còn với biến phân loại/chuỗi tôi dùng **bảng tần suất Top-K và Bottom-K** để phát hiện ngay giá trị rác, lỗi viết hoa-thường lẫn lộn và giá trị mặc định đội lốt dữ liệu thật.
+
+          **Cách đọc bất thường từ từng công cụ thống kê:**
+          - **Quantile (`p1, p5, p50, p95, p99`) & Histogram (cho biến số):**
+            - Phát hiện **đuôi ngoại lai** (`p99` nhảy vọt gấp 100 lần `p95`, hoặc `p1 < 0` ở cột giá tiền).
+            - Phát hiện **co cụm tại mốc giả (spike):** Ví dụ 35% người dùng có tuổi đúng bằng `0`, `18`, hoặc `1970-01-01` (do app đặt default khi user bỏ qua bước nhập).
+          - **Top-K / Bottom-K Frequency (cho biến phân loại):**
+            - *Top-K* lộ ra danh mục mặc định chiếm tỷ trọng bất thường (`"OTHER"` chiếm 60%) hoặc các biến thể trùng nghĩa (`"VN"`, `"vn"`, `"Viet Nam"`, `"Vietnam"`).
+            - *Bottom-K* (xuất hiện 1–2 lần) lộ ra lỗi gõ tay, ký tự điều khiển hoặc dữ liệu test bị lọt vào production.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Top-10 và phát hiện lẫn hoa-thường / khoảng trắng ẩn
+          SELECT country_code, COUNT(*) AS cnt, ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER(), 2) AS pct
+          FROM customers GROUP BY country_code ORDER BY cnt DESC LIMIT 10;
+
+          -- Phân vị cho số tiền đơn hàng
+          SELECT PERCENTILE_CONT(ARRAY[0.01, 0.50, 0.95, 0.99]) WITHIN GROUP (ORDER BY total_amount) FROM orders;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng `AVG()` và `STDDEV()`:** Nếu dữ liệu bị lệch nặng (skewed như doanh thu thương mại điện tử), `AVG` bị vài đơn hàng khổng lồ kéo lệch hoàn toàn — luôn dùng **median (`p50`) và `IQR`/`p95-p99`** để đánh giá phân phối thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một cột có nhiều giá trị đặc biệt như N/A hoặc UNKNOWN, bạn tìm hiểu ngữ nghĩa trước khi xử lý ra sao?"
+        knowledge: "Không mặc định quy đổi hay lọc bỏ ngay các mã đặc biệt (sentinel values như N/A, UNKNOWN, -1, 9999-12-31) vì chúng có thể mang ý nghĩa nghiệp vụ hợp lệ từ hệ thống nguồn (ví dụ khách hàng từ chối cung cấp, chưa xác định). Cần kiểm tra tài liệu nguồn, tương quan với trạng thái bản ghi và trao đổi với data owner trước khi chuẩn hóa."
+        answer: |
+          **Trả lời trực diện:** Tôi coi các giá trị đặc biệt (**sentinel values** như `"N/A"`, `"UNKNOWN"`, `-1`, `9999-12-31`) là **tín hiệu cần điều tra ngữ nghĩa chứ không vội xóa hoặc ép thành `NULL`**, vì chúng thường mã hóa một trạng thái nghiệp vụ có chủ đích từ hệ thống nguồn.
+
+          **Quy trình 4 bước xác minh ngữ nghĩa trước khi xử lý:**
+          1. **Kiểm tra tài liệu/code nguồn:** Xem hệ thống sinh ra giá trị đó khi nào (`UNKNOWN` = khách chọn "Không tiết lộ" trong form vs lỗi parser gán fallback `"UNKNOWN"`?).
+          2. **Phân tích tương quan chéo (Cross-tabulation):** Thống kê tỷ lệ `"UNKNOWN"` theo `source_system`, `app_version`, `created_date`, và `order_status` (ví dụ chỉ xuất hiện từ phiên bản app `v4.1` -> khả năng cao là bug thu thập!).
+          3. **Trao đổi với Data Owner & Người dùng downstream:** Đội BI có đang tách `"Từ chối cung cấp"` thành một nhóm riêng hay tính vào thiếu dữ liệu? Mô hình ML có cần phân biệt `"Chưa biết"` với `"Không áp dụng"` không?
+          4. **Chuẩn hóa tường minh:** Nếu giữ nguyên để phân tích, chuẩn hóa về bộ enum thống nhất (`NOT_APPLICABLE`, `USER_DECLINED`, `MISSING`) hoặc tách cờ `is_imputed`/`data_status`.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Điều tra xem "UNKNOWN" tập trung ở nguồn/kênh nào để phân biệt nghiệp vụ vs lỗi ingestion
+          SELECT source_channel, DATE_TRUNC('day', created_at) AS dt,
+                 COUNT(*) FILTER (WHERE gender = 'UNKNOWN') AS unknown_cnt,
+                 COUNT(*) AS total_cnt
+          FROM users GROUP BY 1, 2 ORDER BY unknown_cnt DESC LIMIT 20;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy khi thay `-1` hay `9999-12-31` mù quáng:** Có bảng dùng `expired_at = '9999-12-31'` mang nghĩa **"Vô thời hạn"** (hợp lệ), nếu tự ý biến thành `NULL` sẽ làm mọi truy vấn `WHERE expired_at > CURRENT_DATE` loại nhầm toàn bộ gói vĩnh viễn!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng SQL để đo tỷ lệ bản ghi vi phạm miền giá trị hoặc điều kiện ngày tháng như thế nào?"
+        knowledge: "Viết truy vấn tổng hợp có điều kiện (COUNT/SUM với CASE WHEN hoặc FILTER) trên tập bản ghi thuộc phạm vi áp dụng để tính cả số lượng tuyệt đối lẫn tỷ lệ phần trăm vi phạm (khoảng giá trị âm/vượt trần, sai thứ tự ngày bắt đầu - kết thúc, ngày ở tương lai), đồng thời xuất mẫu khóa bản ghi vi phạm phục vụ truy vết."
+        answer: |
+          **Trả lời trực diện:** Tôi viết truy vấn tổng hợp có điều kiện (**`COUNT(*) FILTER (WHERE ...)`** hoặc `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`) tính cả **số lượng tuyệt đối lẫn tỷ lệ phần trăm** trên đúng tập bản ghi thuộc phạm vi áp dụng, kèm một truy vấn xuất mẫu khóa chính vi phạm để kỹ sư điều tra ngay.
+
+          **Cấu trúc 2 truy vấn chuẩn cho mỗi rule SQL:**
+          1. **Truy vấn đo lường (Metric Query):** Chỉ tính mẫu số thuộc phạm vi áp dụng (tránh chia cho 0 bằng `NULLIF(..., 0)`), tách riêng từng loại lỗi miền giá trị (`amount < 0`) và điều kiện ngày tháng (`end_date < start_date`, `birth_date > CURRENT_DATE`).
+          2. **Truy vấn lấy mẫu lỗi (Failure Sample Query):** Xuất tối đa 20–50 khóa chính vi phạm + giá trị gây lỗi + thời gian tạo để đưa vào log cảnh báo hoặc bảng quarantine.
+
+          **Ví dụ minh họa:**
+          ```sql
+          SELECT
+            COUNT(*) AS applicable_rows,
+            COUNT(*) FILTER (WHERE discount_pct < 0 OR discount_pct > 100) AS bad_discount_cnt,
+            COUNT(*) FILTER (WHERE end_date < start_date OR start_date > CURRENT_DATE + INTERVAL '1 day') AS bad_date_cnt,
+            ROUND(100.0 * COUNT(*) FILTER (WHERE end_date < start_date) / NULLIF(COUNT(*), 0), 3) AS bad_date_pct
+          FROM promotions
+          WHERE status <> 'DRAFT';
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn chuẩn hóa múi giờ khi so sánh ngày với `CURRENT_DATE` / `NOW()` (tránh báo sai lỗi "ngày ở tương lai" khi bản ghi lưu giờ Việt Nam `+07:00` còn server chạy `UTC`!).
+          - Với bảng có `NULL`, cẩn thận ngữ nghĩa 3 giá trị của SQL (`NULL < 0` cho kết quả `UNKNOWN`, không vào nhánh `FILTER` lỗi — nếu muốn bắt luôn `NULL`, phải ghi tường minh `col IS NULL OR col < 0`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xây dựng truy vấn SQL phát hiện duplicate theo khóa nghiệp vụ và khoảng thời gian ra sao?"
+        knowledge: "Dùng GROUP BY theo khóa nghiệp vụ (có chuẩn hóa chuỗi/trường hợp null) kết hợp HAVING COUNT(*) > 1 để tìm cụm trùng; dùng hàm cửa sổ (ROW_NUMBER, COUNT OVER PARTITION BY, LAG theo mốc thời gian) để phát hiện bản ghi trùng lặp gần nhau trong một cửa sổ thời gian ngắn (double-submit) hoặc nhiều bản ghi còn hiệu lực chồng lấn khoảng thời gian."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng **`GROUP BY ... HAVING COUNT(*) > 1`** (trên khóa nghiệp vụ đã chuẩn hóa) để bắt cụm trùng chính xác, và dùng **Window Functions (`LAG`, `LEAD`, `ROW_NUMBER` với `PARTITION BY`)** để phát hiện **trùng lặp theo cửa sổ thời gian** (như double-click trong vài giây hoặc hai khoảng hiệu lực chồng lấn nhau).
+
+          **Hai mẫu SQL phát hiện trùng lặp phổ biến nhất:**
+          1. **Trùng khóa nghiệp vụ (Business Key Duplicate):** Nhóm theo tổ hợp khóa đã chuẩn hóa (`LOWER(TRIM(...))`, xử lý `COALESCE` nếu có phần tử cho phép null).
+          2. **Trùng theo cửa sổ thời gian (Near-time Double Submit & Overlapping Validity):**
+             - *Double-submit:* Cùng `(user_id, amount, merchant_id)` cách nhau `< 60 giây` (dùng `LAG(created_at) OVER (PARTITION BY ... ORDER BY created_at)`).
+             - *Chồng lấn hiệu lực (SCD Type 2 / Bảng giá):* `next_valid_from < current_valid_to` trong cùng một `product_id`.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Phát hiện giao dịch nghi double-submit trong cửa sổ 60 giây trên cùng user & số tiền
+          WITH ordered_tx AS (
+            SELECT tx_id, user_id, amount, created_at,
+                   LAG(created_at) OVER (PARTITION BY user_id, amount ORDER BY created_at) AS prev_at
+            FROM payments WHERE status = 'SUCCESS'
+          )
+          SELECT tx_id, user_id, amount, created_at, prev_at
+          FROM ordered_tx
+          WHERE prev_at IS NOT NULL AND created_at - prev_at <= INTERVAL '60 seconds';
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy SQL `GROUP BY` với `NULL`:** Trong SQL, các dòng có giá trị `NULL` ở cột nhóm được gộp chung vào một nhóm `NULL` (nên `HAVING COUNT(*) > 1` sẽ báo mọi dòng thiếu khóa là "trùng nhau"!) -> Phải lọc `WHERE business_key IS NOT NULL` trước khi kiểm tra trùng khóa.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi dữ liệu có quan hệ cha con, bạn kiểm tra referential integrity bằng SQL như thế nào?"
+        knowledge: "Sử dụng LEFT JOIN (lọc khóa bảng cha IS NULL) hoặc NOT EXISTS từ bảng con sang bảng cha trên các bản ghi có khóa ngoại khác null để phát hiện bản ghi mồ côi (orphan records). Lưu ý kiểm tra cả tính hợp lệ thời điểm (ví dụ khóa cha bị xóa mềm hoặc có hiệu lực sau thời điểm giao dịch ở bảng con)."
+        answer: |
+          **Trả lời trực diện:** Trên Data Warehouse hoặc bảng không đặt FK cứng (hoặc dữ liệu nhập từ nhiều nguồn), tôi dùng **`LEFT JOIN ... WHERE parent.id IS NULL`** hoặc **`NOT EXISTS`** (với điều kiện `child.fk IS NOT NULL`) để tìm **orphan records**, đồng thời kiểm tra cả **tính hợp lệ vòng đời / soft-delete** của bản ghi cha.
+
+          **3 mức kiểm tra Referential Integrity bằng SQL:**
+          1. **Orphan Key cơ bản:** Khóa ngoại ở bảng con khác `NULL` nhưng không tồn tại trong bảng cha.
+          2. **Soft-Delete Integrity:** Bản ghi cha có tồn tại nhưng đang ở trạng thái `is_deleted = true` trong khi bảng con vẫn ở trạng thái hoạt động (`ACTIVE`).
+          3. **Temporal Integrity:** Ngày giao dịch ở bảng con xảy ra *trước* ngày bản ghi cha được tạo/hiệu lực (`order.created_at < customer.created_at` hoặc ngoài khoảng hiệu lực SCD Type 2 của bảng dimension).
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Phát hiện dòng chi tiết đơn hàng mồ côi hoặc trỏ tới sản phẩm đã bị vô hiệu hóa trước lúc đặt
+          SELECT oi.id AS item_id, oi.order_id, oi.product_id
+          FROM order_items oi
+          LEFT JOIN products p ON oi.product_id = p.id
+          WHERE oi.product_id IS NOT NULL
+            AND (p.id IS NULL OR p.is_deleted = TRUE);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `NOT IN (SELECT id FROM parent)`:** Nếu cột `id` hoặc tập kết quả subquery có chứa dù chỉ một giá trị `NULL`, toán tử `NOT IN` trong SQL sẽ trả về **0 dòng** (tạo false positive tưởng không có bản ghi mồ côi nào)! Vì vậy luôn dùng **`NOT EXISTS`** hoặc **`LEFT JOIN ... IS NULL`**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phát hiện dữ liệu không nhất quán về đơn vị tiền tệ hoặc múi giờ bằng những quy tắc nào?"
+        knowledge: "Kiểm tra cặp thuộc tính đi kèm ngữ cảnh: bắt buộc mã tiền tệ chuẩn ISO và đối chiếu biên độ giá trị bất thường theo từng loại tiền tệ (ví dụ chênh lệch hàng nghìn lần khi trộn VND và USD hoặc đơn vị xu/đồng); với thời gian, kiểm tra sự nhất quán về định dạng offset/UTC, so sánh trình tự giữa các mốc thời gian liên quan và đối chiếu với múi giờ địa phương của thực thể."
+        answer: |
+          **Trả lời trực diện:** Vì lỗi đơn vị tiền tệ và múi giờ thường **vẫn đúng kiểu dữ liệu (số/timestamp hợp lệ)**, tôi phát hiện bằng **quy tắc ngữ cảnh cặp thuộc tính**: kiểm tra mã tiền tệ ISO + biên độ giá trị theo từng loại tiền/thị trường, và kiểm tra trình tự logic giữa các mốc thời gian đã quy về UTC.
+
+          **Bộ quy tắc phát hiện lỗi tiền tệ & múi giờ:**
+          - **Tiền tệ (Currency & Minor/Major Unit):**
+            - Bắt buộc `currency` nằm trong chuẩn ISO-4217 (`VND`, `USD`, `SGD`) và luôn đi kèm cột `amount` (không chấp nhận `amount` mồ côi thiếu `currency`).
+            - Kiểm tra dải giá trị đặc trưng theo từng `currency` / `country`: nếu một sản phẩm tại Việt Nam gắn `currency = 'VND'` nhưng `price = 12.50` (thực chất là USD hoặc thiếu số 0) hoặc ngược lại `currency = 'USD'` mà `price = 250000`, cảnh báo ngay dựa trên ngưỡng min-max riêng từng mã tiền tệ (phát hiện trộn `cents` vs `dollars`, `VND` vs `USD`).
+          - **Múi giờ (Timezone & Timestamp Ordering):**
+            - Kiểm tra trình tự nhân quả sau khi chuẩn hóa UTC: `paid_at >= created_at`, `delivered_at >= shipped_at` (nếu một bên lưu giờ địa phương `+07:00` còn bên kia lưu `UTC`, hiệu số hay lệch đúng `-7 giờ`!).
+            - So sánh `event_at` quy đổi sang múi giờ của quốc gia cửa hàng (`store_timezone`) xem giờ mở bán có rơi vào `03:00 sáng` hàng loạt một cách phi lý hay không.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Phát hiện khả năng nhầm đơn vị VND/USD hoặc cents/dollars và lệch múi giờ giữa 2 bước liên tiếp
+          SELECT id, currency, amount, created_at, paid_at
+          FROM payments
+          WHERE (currency = 'VND' AND amount > 0 AND amount < 1000)
+             OR (currency = 'USD' AND amount > 100000)
+             OR paid_at < created_at;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý kiểm tra cả **tỷ giá ngầm trong lịch sử**: nếu bảng tổng hợp cộng trực tiếp cột `amount` mà quên `GROUP BY currency` (hoặc quên nhân tỷ giá), tổng doanh thu sẽ bị cộng trộn `100 USD + 500.000 VND = 500.100` vô nghĩa — nên luôn đặt rule cấm tổng hợp tài chính thiếu bước quy đổi `currency`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ngưỡng kiểm soát và phát hiện bất thường, drift"
+    questions:
+      - index: 0
+        question: "Một tập dữ liệu có cỡ mẫu nhỏ ảnh hưởng thế nào đến cách chọn ngưỡng cảnh báo chất lượng?"
+        knowledge: "Với cỡ mẫu nhỏ, tỷ lệ phần trăm biến động rất mạnh chỉ vì vài bản ghi lỗi (ví dụ 1/5 bản ghi đã là 20%), dễ gây bão cảnh báo giả nếu chỉ đặt ngưỡng theo tỷ lệ. Cần kết hợp điều kiện cỡ mẫu tối thiểu (minimum volume gate), dùng ngưỡng theo số lượng tuyệt đối hoặc kiểm định khoảng tin cậy thống kê (như Wilson/Binomial) trước khi phát cảnh báo."
+        answer: |
+          **Trả lời trực diện:** Trên cỡ mẫu nhỏ (ví dụ bảng mới hoặc lô ban đêm chỉ có 5–10 dòng), chỉ một bản ghi lỗi đã đẩy tỷ lệ phần trăm lên 10–20% gây bão cảnh báo giả; vì vậy cần **kết hợp cổng cỡ mẫu tối thiểu (minimum volume gate)**, **ngưỡng số lượng tuyệt đối**, hoặc **khoảng tin cậy thống kê (như Wilson score)**.
+
+          **3 cách điều chỉnh ngưỡng cho cỡ mẫu nhỏ:**
+          1. **Minimum Volume Gate (`total_rows >= N_min`):** Chỉ kích hoạt rule tỷ lệ phần trăm khi lô có đủ lượng tối thiểu (ví dụ `total_rows >= 100`), hoặc gộp đánh giá theo cửa sổ trượt (rolling 24h) thay vì lô 15 phút lẻ tẻ.
+          2. **Ngưỡng kép (`AND` giữa tỷ lệ và số tuyệt đối):** Chỉ cảnh báo khi `error_rate > 2% AND error_count >= 10` (hoặc với CDE tài chính thì `error_count >= 1` bất kể cỡ mẫu).
+          3. **Khoảng tin cậy Wilson / Binomial:** Tính cận dưới (lower bound) của tỷ lệ lỗi ở độ tin cậy 95%; với `1/5` lỗi, cận dưới rất thấp nên chưa kết luận hệ thống suy thoái, khác hoàn toàn với `200/1000` (cũng 20% nhưng rất chắc chắn!).
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Tránh alert giả ở lô 02:00 sáng chỉ có 4 đơn hàng mà 1 đơn thiếu mã giới thiệu (25%)
+          SELECT batch_id, total_rows, bad_rows
+          FROM dq_batch_stats
+          WHERE (total_rows >= 100 AND bad_rows * 1.0 / total_rows > 0.02)
+             OR bad_rows >= 20;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Ngoại lệ của Volume Gate:** Đừng để `total_rows >= 100` bỏ sót lỗi **mất hoàn toàn dữ liệu** (`total_rows == 0`) — phải có một rule tách riêng kiểm tra `row_count >= min_expected_rows`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt hard constraint phải chặn xử lý với soft threshold chỉ cần cảnh báo ra sao?"
+        knowledge: "Phân định theo mức độ không thể phục hồi và rủi ro nghiệp vụ: hard constraint (như khóa chính trùng/null, hỏng schema nghiêm trọng, sai lệch số dư tài chính) buộc phải chặn pipeline hoặc cách ly để không đầu độc bảng đích; soft threshold (dao động tỷ lệ null nhẹ, độ trễ nhỏ, ngoại lai thống kê) chỉ phát cảnh báo điều tra mà vẫn cho dữ liệu đi tiếp."
+        answer: |
+          **Trả lời trực diện:** Tôi phân tách dựa trên **mức độ không thể đảo ngược (blast radius)** và **tính chất bất biến**: **Hard Constraint** áp dụng cho các lỗi cấu trúc/toàn vẹn làm hỏng báo cáo hoặc tài chính nếu lọt xuống bảng phục vụ (phải **chặn hoặc cách ly**), còn **Soft Threshold** áp dụng cho biến động thống kê/tỷ lệ nhẹ (cho đi tiếp nhưng **phát cảnh báo điều tra**).
+
+          **Bảng phân định Hard Constraint vs Soft Threshold:**
+
+          | Tiêu chí | Hard Constraint (Fail / Block / Quarantine) | Soft Threshold (Warn / Alert) |
+          | :--- | :--- | :--- |
+          | **Bản chất vi phạm** | Trùng khóa chính, khóa ngoại/CDE bị `NULL`, hỏng schema breaking, lệch số tổng tài chính | Tỷ lệ `NULL` trường phụ nhích từ 2% -> 4%, trễ nhẹ dưới ngưỡng chết, giá trị ngoại lai thống kê |
+          | **Tác động downstream** | Phá hỏng phép JOIN, sai số tiền, đầu độc mô hình/báo cáo điều hành | Ảnh hưởng nhẹ, vẫn dùng được cho phân tích xu hướng tổng thể |
+          | **Hành động pipeline** | Dừng publish (Write-Audit-Publish) hoặc rẽ bản ghi lỗi sang Quarantine/DLQ | Cho phép dữ liệu publish; gửi ticket/Slack cảnh báo data owner |
+
+          **Ví dụ minh họa:**
+          - `orders.order_id IS NULL` hoặc `SUM(debit) <> SUM(credit)` -> **Hard Constraint** (chặn không cho publish sang bảng mart).
+          - `orders.promo_code` null tăng nhẹ 3% so với tuần trước -> **Soft Threshold** (publish bình thường + cảnh báo Slack kiểm tra chiến dịch mới).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm hay gặp là đặt mọi rule đều ở mức **Hard Block**: chỉ cần một cột phụ ít quan trọng tăng null nhẹ là toàn bộ báo cáo sáng thứ Hai của công ty bị đứng im — hãy chỉ khóa cứng trên **CDE và các bất biến tài chính/schema cốt lõi**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết lập ngưỡng tỷ lệ lỗi theo lịch sử dữ liệu, chi phí sửa và SLA như thế nào?"
+        knowledge: "Kết hợp phân tích phân phối tỷ lệ lỗi trong quá khứ (chọn vùng bình thường làm baseline thay vì con số cảm tính 0% phi thực tế), đánh giá chi phí khắc phục thủ công so với thiệt hại do lỗi lọt xuống downstream, và căn chỉnh với cam kết SLA/SLO chất lượng đã thỏa thuận cùng người tiêu dùng dữ liệu."
+        answer: |
+          **Trả lời trực diện:** Tôi không đặt ngưỡng theo cảm tính (như "0% lỗi cho mọi bảng"), mà thiết lập dựa trên **3 trụ cột định lượng**: **Baseline phân phối lỗi lịch sử** (p95/p99 giai đoạn ổn định), **phân tích chi phí sửa vs thiệt hại downstream**, và **cam kết SLA/SLO** với các nhóm sử dụng dữ liệu.
+
+          **Quy trình 3 bước định cỡ ngưỡng thực tế:**
+          1. **Phân tích lịch sử (Historical Baseline):** Chạy rule ở chế độ *quan sát (shadow mode)* trong 2–4 tuần để lấy phân vị `p50`, `p95`, `p99` của tỷ lệ lỗi bình thường (ví dụ trường `address` từ form web luôn có ~1.2% nhiễu). Đặt ngưỡng cảnh báo cao hơn mức nhiễu tự nhiên (ví dụ `p99` hoặc `mean + 3*sigma`).
+          2. **Cân đối chi phí (Cost of False Positive vs False Negative):** Nếu chi phí điều tra 1 cảnh báo giả là 30 phút kỹ sư mà thiệt hại 1% lỗi nhỏ không đáng kể, đặt ngưỡng nới hơn; ngược lại với bảng đối soát thanh toán, chi phí lọt lỗi rất lớn nên ngưỡng buộc phải `0%` (0 tolerance).
+          3. **Khớp SLA của Consumer:** Đảm bảo ngưỡng chặn/cảnh báo nội bộ chặt hơn cam kết SLA bên ngoài (ví dụ SLA công bố cho đối tác là 99.5% completeness -> đặt ngưỡng cảnh báo nội bộ ở `99.7%` để có đệm thời gian xử lý).
+
+          **Ví dụ minh họa:**
+          - Shadow profiling 30 ngày cho thấy tỷ lệ `phone_invalid_pct` dao động `0.3% – 0.8%` -> Đặt Soft Alert ở `> 1.5%`, Hard Quarantine ở cấp từng bản ghi vi phạm định dạng, và Hard Block cả lô nếu `> 10%` (dấu hiệu bug parser diện rộng).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn rà soát lại ngưỡng định kỳ mỗi quý: khi hệ thống nguồn cải thiện chất lượng (tỷ lệ lỗi giảm từ 3% xuống 0.2%), cần **siết dần ngưỡng (ratcheting)** để không bỏ sót hồi quy mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi dữ liệu có tính mùa vụ, bạn xây dựng baseline phát hiện bất thường tránh cảnh báo sai ra sao?"
+        knowledge: "Không so sánh trực tiếp ngày hiện tại với ngày hôm trước khi lưu lượng biến đổi theo chu kỳ (ngày trong tuần, cuối tháng, ngày lễ, chiến dịch). Xây dựng baseline theo cùng kỳ (day-over-week, cùng kỳ tháng/năm), phân rã chuỗi thời gian (trend + seasonality + residual) hoặc dùng dải dung sai thích ứng theo cửa sổ trượt cùng chu kỳ."
+        answer: |
+          **Trả lời trực diện:** Với dữ liệu có tính mùa vụ (thứ Bảy/Chủ Nhật, giờ cao điểm trưa/tối, cuối tháng trả lương, ngày sale lớn), tôi **không so sánh ngày hôm nay với ngày hôm qua**, mà xây dựng baseline theo **cùng kỳ chu kỳ (Day-of-Week / Hour-of-Day)** hoặc **phân rã chuỗi thời gian (STL)** và đánh giá độ lệch trên phần dư (*residual*).
+
+          **3 kỹ thuật chống cảnh báo giả theo mùa vụ:**
+          1. **Same-Period Comparison (So sánh cùng thứ/giờ):** So sánh thứ Hai tuần này với trung bình/median của **4–8 ngày thứ Hai gần nhất** (tránh so Chủ Nhật với thứ Hai).
+          2. **Phân rã chuỗi thời gian (Trend + Seasonality + Residual):** Dùng mô hình STL hoặc Prophet/Moving Median theo chu kỳ tuần + tháng; chỉ phát cảnh báo khi thành phần *residual* vượt quá `±3 * MAD` (Median Absolute Deviation — bền vững với ngoại lai hơn độ lệch chuẩn).
+          3. **Calendar Events Whitelist:** Đánh dấu trước các ngày lễ, ngày Black Friday/11.11 hoặc lịch bảo trì để mở rộng dải dung sai hoặc chuyển sang kiểm tra tỷ lệ phần trăm thay vì số lượng tuyệt đối.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- So sánh số lượng đơn hôm nay với cùng ngày trong tuần của 4 tuần trước (loại trừ sai khác cuối tuần)
+          WITH dow_baseline AS (
+            SELECT AVG(row_cnt) AS avg_dow, STDDEV_SAMP(row_cnt) AS sd_dow
+            FROM daily_volume_stats
+            WHERE dt IN (CURRENT_DATE - 7, CURRENT_DATE - 14, CURRENT_DATE - 21, CURRENT_DATE - 28)
+          )
+          SELECT t.row_cnt, b.avg_dow, (t.row_cnt - b.avg_dow) / NULLIF(b.sd_dow, 0) AS z_score
+          FROM daily_volume_stats t CROSS JOIN dow_baseline b WHERE t.dt = CURRENT_DATE;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Ô nhiễm Baseline":** Nếu tuần trước có 1 ngày sập hệ thống (số lượng = 0) mà dùng `AVG()` thô không loại bỏ điểm bất thường lịch sử, trung bình baseline bị kéo tụt xuống thấp và gây nhiễu cho cả 4 tuần sau — nên ưu tiên dùng **Median + MAD** thay cho Mean + StdDev!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng so sánh theo lô trước và sau để phát hiện số lượng bản ghi sụt giảm bất ngờ như thế nào?"
+        knowledge: "Theo dõi chỉ số khối lượng (row count, tổng giá trị giao dịch theo phân vùng/nguồn) qua từng lần chạy batch và tính độ lệch tương đối hoặc Z-score/IQR so với trung bình trượt các lô cùng loại trước đó. Kết hợp kiểm tra cả hai chiều (sụt giảm đột ngột do mất kết nối nguồn và tăng vọt bất thường do lặp dữ liệu)."
+        answer: |
+          **Trả lời trực diện:** Tôi ghi nhận chỉ số khối lượng của mỗi lô (số dòng, tổng giá trị, phân bổ theo `source_id`) vào bảng lịch sử chạy, sau đó kiểm tra **cả hai chiều (sụt giảm đột ngột lẫn tăng vọt bất thường)** bằng độ lệch tương đối / Z-score so với trung bình trượt của các lô cùng chu kỳ trước đó — **cùng với bước đối soát với số lượng từ hệ thống nguồn**.
+
+          **Các lớp kiểm tra Batch Volume Anomaly:**
+          1. **Đối soát Nguồn -> Đích (Tốt nhất nếu có):** So sánh trực tiếp `batch_target_rows` với `source_manifest_rows` (hoặc Kafka partition offset delta). Lệch dù nhỏ cũng phát hiện ngay mất file hoặc rớt bản ghi.
+          2. **So sánh hai chiều với các lô trước (Historical Batch Comparison):**
+             - *Sụt giảm mạnh (`< -40%` hoặc `z < -3`):* Dấu hiệu job trích xuất đứt giữa chừng, sai bộ lọc `WHERE` ngày, hoặc API nguồn trả rỗng.
+             - *Tăng vọt mạnh (`> +100%` hoặc `z > +3`):* Dấu hiệu job chạy lặp, JOIN nhân bản bản ghi hoặc nguồn phát trùng.
+          3. **Kiểm tra ở cấp phân khúc (`GROUP BY region / source`):** Tránh trường hợp tổng bảng bình thường nhờ nguồn A tăng bù cho nguồn B đang sập về 0.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Kiểm tra sụt giảm hoặc tăng vọt > 40% so với trung vị 7 lô cùng khung giờ gần nhất
+          SELECT curr.batch_ts, curr.row_count, hist.median_cnt,
+                 ROUND((curr.row_count - hist.median_cnt) * 100.0 / NULLIF(hist.median_cnt, 0), 1) AS delta_pct
+          FROM current_batch_stat curr, median_7_same_slot_batches hist
+          WHERE ABS(curr.row_count - hist.median_cnt) * 1.0 / NULLIF(hist.median_cnt, 0) > 0.40;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ check `row_count > 0`! Một file bị cắt cụt chỉ còn 10 dòng thay vì 100.000 dòng vẫn vượt qua check `> 0` nhưng lại làm sai lệch toàn bộ báo cáo ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi phân phối một thuộc tính thay đổi đột ngột, bạn điều tra đó là lỗi pipeline hay thay đổi nghiệp vụ ra sao?"
+        knowledge: "Đo mức dịch chuyển phân phối (PSI, KL divergence, kiểm định thống kê) và phân rã theo từng nguồn đầu vào, phiên bản mã nguồn, phân khúc người dùng và thời điểm bắt đầu biến động. Đối chiếu nhật ký triển khai/schema, kiểm tra thay đổi từ hệ thống nguồn hoặc sự kiện nghiệp vụ thực tế (khuyến mãi, ra mắt tính năng) để kết luận nguyên nhân."
+        answer: |
+          **Trả lời trực diện:** Để phân biệt lỗi kỹ thuật (pipeline/ingestion) với biến động nghiệp vụ thật khi phân phối dịch chuyển (ví dụ PSI tăng vọt), tôi **khoanh vùng theo chiều cắt kỹ thuật và nghiệp vụ (Slice & Dice)**, đối chiếu **mốc thời gian triển khai code/schema** và **kiểm tra ngược về dữ liệu thô tại nguồn**.
+
+          **Quy trình 4 bước điều tra Distribution Drift:**
+          1. **Đo mức độ & Xác định mốc thời gian bùng phát:** Dùng PSI (Population Stability Index) hoặc KS-test xác định chính xác giờ/phút phân phối bắt đầu lệch.
+          2. **Phân rã theo chiều kỹ thuật vs nghiệp vụ:**
+             - *Dấu hiệu lỗi kỹ thuật:* Biến động chỉ xảy ra ở **một phiên bản app** (`app_ver = 4.2`), một Kafka topic/partition, một job ETL vừa deploy, hoặc đi kèm tăng `NULL`/giá trị default đột biến.
+             - *Dấu hiệu thay đổi nghiệp vụ thật:* Biến động xảy ra đồng đều ở mọi kênh thu thập và khớp với lịch chạy chiến dịch Flash Sale, thay đổi bảng giá hoặc ra mắt sản phẩm mới.
+          3. **Đối chiếu Changelog & Deployment Log:** Kiểm tra Git commit/PR, thay đổi schema hoặc config vừa phát hành trong vòng ±2 giờ quanh mốc bắt đầu drift.
+          4. **Truy gốc tại Source Raw:** So sánh giá trị trong bảng đích với payload thô ban đầu (landing/raw) để xác định lỗi phát sinh trong bước biến đổi ETL hay ngay từ hệ thống nguồn.
+
+          **Ví dụ minh họa:**
+          - Cột `order_amount` trung bình giảm 60% từ 10:00 sáng:
+            - Nếu kiểm tra thấy chỉ xảy ra trên dữ liệu từ `partner_A` (vừa đổi API từ VND sang nghìn đồng) -> **Lỗi pipeline/đơn vị**.
+            - Nếu xảy ra đồng đều trên Web/iOS/Android đúng lúc mở bán gói voucher 1.000đ -> **Thay đổi nghiệp vụ thật**.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sau khi xác nhận đó là thay đổi nghiệp vụ hợp lệ (ví dụ cấu trúc giá mới), phải cập nhật lại **reference baseline** của bộ giám sát drift để tránh cảnh báo kéo dài nhiều tuần sau đó.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá schema drift và biến động tỷ lệ null trong quá trình ingestion như thế nào?"
+        knowledge: "Phân loại schema drift theo khả năng tương thích (thêm cột mới tùy chọn so với xóa, đổi tên hoặc đổi kiểu cột gây gãy downstream) dựa trên data contract; đồng thời theo dõi chuỗi thời gian tỷ lệ null theo từng cột sau mỗi đợt ingestion vì việc thêm cột sai tên hoặc đổi đường dẫn JSON thường biểu hiện bằng tỷ lệ null nhảy vọt lên 100% ở một số trường."
+        answer: |
+          **Trả lời trực diện:** Tôi kết hợp kiểm soát **Schema Drift theo mức độ tương thích (Contract Compatibility)** với theo dõi **chuỗi thời gian tỷ lệ `NULL` từng cột theo từng đợt ingestion**, vì rất nhiều trường hợp đổi tên trường JSON (silent rename) không làm sập parser nhưng khiến tỷ lệ `NULL` của cột cũ nhảy vọt lên 100%.
+
+          **Phân loại Schema Drift và hành động xử lý:**
+          - **Additive / Compatible Drift (Thêm cột tùy chọn mới):** Ghi nhận vào schema registry/catalog và phát cảnh báo thông tin (cho phép luồng chính chạy nếu contract cho phép mở rộng).
+          - **Breaking Drift (Xóa cột, đổi tên cột, đổi kiểu dữ liệu như `INT -> STRING`):** Chặn ingestion ngay tại biên hoặc chuyển bản ghi lệch sang vùng cách ly (dead-letter) trước khi làm hỏng bảng đích.
+          - **Silent Drift qua Null Rate Spike:** Theo dõi `null_rate(col)` sau mỗi lô ingestion — nếu tỷ lệ `NULL` của một cột vốn `0%` bỗng nhảy lên `100%` (hoặc tăng đột biến khớp đúng thời điểm nguồn deploy), lập tức báo nghi ngờ đổi tên key JSON/đường dẫn XPath ở hệ thống nguồn.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Phát hiện Silent Schema Drift: tỷ lệ NULL tăng vọt > 20 điểm phần trăm so với trung bình 7 ngày trước
+          SELECT curr.col_name, curr.null_pct AS today_null, prev.avg_null_pct AS baseline_null
+          FROM dq_col_null_daily curr
+          JOIN dq_col_null_7d_avg prev ON curr.table_name = prev.table_name AND curr.col_name = prev.col_name
+          WHERE curr.dt = CURRENT_DATE AND (curr.null_pct - prev.avg_null_pct) > 20.0;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Schema-on-Read (JSON/Parquet/NoSQL):** Khi dùng `inferSchema` tự động hoặc JSON mapper lỏng (`ignoreUnknown = true`), việc nguồn đổi `customerTier` thành `tierLevel` hoàn toàn không ném lỗi schema — chỉ có theo dõi **Null Rate Drift từng cột** kết hợp Data Contract mới bắt được lỗi này ngay lúc ingestion!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm soát trên pipeline và xử lý bản ghi lỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bổ sung kiểm tra chất lượng ngay tại source, trong pipeline và tại điểm phục vụ dữ liệu ra sao?"
+        knowledge: "Áp dụng chiến lược phòng thủ nhiều lớp (defense in depth): kiểm tra sớm tại nguồn/biên nhập (fail-fast với schema và ràng buộc cơ bản qua data contract), kiểm tra trong pipeline biến đổi (quy tắc chéo, chuẩn hóa, chặn bản ghi lỗi bằng mô hình write-audit-publish), và kiểm tra tại điểm phục vụ (độ mới, số lượng, tổng đối soát trước khi mở cho báo cáo/ML)."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng mô hình **Phòng thủ nhiều lớp (Defense-in-Depth)** qua 3 chốt kiểm soát: **Fail-fast tại nguồn/biên nhập** (Schema & Contract), **Kiểm tra & Cách ly trong pipeline biến đổi** (Business rules & Quarantine), và **Cổng Write-Audit-Publish (WAP) tại điểm phục vụ** trước khi người dùng/ML đọc thấy dữ liệu.
+
+          **Vai trò riêng biệt của từng lớp kiểm soát:**
+
+          | Lớp kiểm soát | Kiểm tra gì? | Hành động khi vi phạm |
+          | :--- | :--- | :--- |
+          | **1. Tại Source / Biên Ingestion** | Data Contract (Schema, kiểu dữ liệu, trường bắt buộc, enum) | Từ chối sớm (HTTP 400 / Schema Registry reject) hoặc đẩy sang DLQ thô |
+          | **2. Trong Pipeline Biến đổi** | Quy tắc liên trường, chuẩn hóa đơn vị/múi giờ, khử trùng, FK | Rẽ bản ghi lỗi sang bảng Quarantine; bản ghi sạch tiếp tục đi |
+          | **3. Tại Điểm phục vụ (Serving / WAP)** | Độ mới (freshness), tổng số dòng, tổng đối soát tài chính | Ghi vào bảng staging -> **Audit PASS mới swap/publish** sang production table |
+
+          **Ví dụ minh họa (Mô hình Write-Audit-Publish - WAP):**
+          ```text
+          [Write] ghi lô ngày D vào bảng tạm / branch `staging_orders`
+             --> [Audit] chạy toàn bộ SQL DQ rules (volume, uniqueness, revenue sum)
+             --> [Publish] PASS mới hoán đổi/công bố cho bảng `prod_orders` (FAIL giữ nguyên bản cũ sạch!)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng dồn mọi kiểm tra xuống tận điểm phục vụ cuối: nếu lỗi schema/null đã có từ nguồn mà để chạy hết 2 tiếng Spark/ETL rồi mới báo fail ở cuối, bạn sẽ tốn chi phí compute lớn và phát hiện lỗi rất muộn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong pipeline batch, bạn xử lý trường hợp một phần bản ghi hợp lệ và phần còn lại sai như thế nào?"
+        knowledge: "Lựa chọn chính sách xử lý lô dựa trên tính nguyên tử của bài toán: với dữ liệu sự kiện độc lập, tách luồng để bản ghi hợp lệ đi tiếp còn bản ghi sai rẽ vào vùng cách ly miễn tỷ lệ lỗi dưới ngưỡng cho phép; với giao dịch tài chính hoặc lô đòi hỏi toàn vẹn tuyệt đối, dừng/rollback toàn bộ lô nếu vượt ngưỡng để tránh lệch số tổng."
+        answer: |
+          **Trả lời trực diện:** Tôi quyết định giữa **tách luồng cách ly từng phần (Partial Success + Quarantine)** hay **dừng toàn bộ lô (All-or-Nothing)** dựa trên **tính nguyên tử nghiệp vụ của dataset** và **tỷ lệ lỗi tối đa cho phép (circuit-breaker threshold)**.
+
+          **Ma trận lựa chọn chính sách xử lý lô lỗi một phần:**
+          1. **Dữ liệu sự kiện / hồ sơ độc lập (Clickstream, Logs, CRM leads):**
+             - Nếu `error_rate <= ngưỡng` (ví dụ `< 5%`): Tách luồng — cho 95% bản ghi hợp lệ đi tiếp vào bảng đích, rẽ 5% bản ghi lỗi vào **Quarantine** để sửa và phát lại sau.
+             - Nếu `error_rate > ngưỡng` (ví dụ `> 20%`): Kích hoạt **Circuit Breaker dừng cả lô**, vì đây thường là lỗi hệ thống (đổi schema, sai delimiter CSV) chứ không phải lỗi lẻ tẻ từng dòng.
+          2. **Dữ liệu đòi hỏi toàn vẹn lô (Bút toán kế toán, Bảng lương, Chốt sổ hóa đơn):**
+             - Bắt buộc **Atomic Rollback toàn lô** (dùng staging + WAP): thà chậm để sửa đủ cả lô còn hơn công bố báo cáo tài chính bị thiếu mất 3% giao dịch làm lệch tổng cân đối!
+
+          **Ví dụ minh họa:**
+          - File đối tác 10.000 đơn hàng có 12 đơn sai định dạng mã bưu chính (`0.12%`) -> Ghi 9.988 đơn hợp lệ, đưa 12 đơn sang `quarantine_orders` kèm thông báo đối tác.
+          - Nếu 4.000/10.000 dòng lỗi (`40%`) -> Dừng ngay job, không publish phần nào vì file nguồn bị hỏng cấu trúc.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi dùng chế độ "tách luồng để bản ghi hợp lệ đi tiếp", bắt buộc phải có **alert theo dõi tồn đọng Quarantine** — nếu không, các bản ghi bị rẽ vào Quarantine dễ bị "bỏ quên vĩnh viễn" làm báo cáo thiếu dữ liệu âm thầm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế dead-letter queue hoặc quarantine để lưu bản ghi lỗi và nguyên nhân vi phạm ra sao?"
+        knowledge: "Thiết kế cấu trúc lưu trữ vùng cách ly (DLQ/bảng quarantine) giữ nguyên payload gốc (raw payload) tránh mất dữ liệu do parse hỏng, kèm metadata chẩn đoán: mã quy tắc vi phạm, thông điệp lỗi, tên trường lỗi, mã lô/nguồn phát sinh, dấu thời gian và trạng thái xử lý (mới, đang sửa, đã phát lại, bỏ qua)."
+        answer: |
+          **Trả lời trực diện:** Một bảng Quarantine hoặc Dead-Letter Queue (DLQ) hiệu quả phải **bảo toàn nguyên vẹn `raw_payload` gốc** (trước khi parse/ép kiểu) và đính kèm **bộ metadata chẩn đoán + vòng đời xử lý** để kỹ sư có thể lọc, sửa và phát lại tự động.
+
+          **Thiết kế chuẩn các trường của bảng `dq_quarantine` / DLQ message:**
+          - **Định danh & Truy vết:** `quarantine_id` (UUID), `source_system`, `batch_id` / `kafka_topic_partition_offset`, `business_key` (nếu trích xuất được).
+          - **Dữ liệu gốc:** `raw_payload` (TEXT/JSONB/BYTEA — tuyệt đối giữ nguyên để không mất thông tin khi ép kiểu thất bại).
+          - **Metadata lỗi:** `rule_id`, `rule_version`, `failed_columns`, `error_message`, `severity`.
+          - **Vòng đời vận hành:** `status` (`OPEN`, `RETRYING`, `REPLAYED`, `IGNORED`), `retry_count`, `first_seen_at`, `resolved_at`, `resolved_by`.
+
+          **Ví dụ minh họa:**
+          ```sql
+          CREATE TABLE dq_quarantine (
+              quarantine_id UUID PRIMARY KEY,
+              source_name   VARCHAR(64) NOT NULL,
+              batch_id      VARCHAR(64) NOT NULL,
+              rule_id       VARCHAR(64) NOT NULL,
+              rule_version  VARCHAR(16) NOT NULL,
+              raw_payload   TEXT NOT NULL,
+              error_detail  TEXT NOT NULL,
+              status        VARCHAR(16) NOT NULL DEFAULT 'OPEN',
+              created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bảo mật trên DLQ/Quarantine:** Vì `raw_payload` lưu dữ liệu thô, cần áp dụng **kiểm soát truy cập (RBAC) và mã hóa/masking** tương đương hoặc chặt hơn bảng chính (tránh việc ai cũng đọc được PII hay thẻ thanh toán trong bảng quarantine), đồng thời đặt chính sách lưu trữ TTL để không phình dung lượng vô hạn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tạo quy trình sửa, phát lại và chống xử lý trùng các bản ghi bị quarantine như thế nào?"
+        knowledge: "Xây dựng vòng đời xử lý bản ghi cách ly: phân loại nguyên nhân (sửa quy tắc nếu rule quá chặt, sửa mã biến đổi nếu lỗi ETL, hoặc sửa ở nguồn), thực hiện phát lại có kiểm soát (replay) đi qua lại đúng bộ kiểm tra chất lượng, gắn định danh bản ghi/lần chạy để upsert hoặc chống trùng (idempotency) và cập nhật trạng thái đóng bản ghi trong quarantine."
+        answer: |
+          **Trả lời trực diện:** Tôi xây dựng quy trình replay khép kín qua **4 bước**: **Phân loại nguyên nhân gốc -> Sửa (tại nguồn, code ETL hoặc rule) -> Replay đi qua lại đúng cổng DQ -> Ghi lũy đẳng (Idempotent Upsert) & Đóng trạng thái Quarantine**.
+
+          **Chi tiết vòng đời xử lý & Chống trùng khi Replay:**
+          1. **Phân loại & Khắc phục đúng chỗ:**
+             - *Rule quá chặt (false positive):* Cập nhật rule lên version mới trước khi replay.
+             - *Lỗi logic ETL:* Sửa code transform và deploy trước khi replay.
+             - *Dữ liệu nguồn sai:* Yêu cầu nguồn phát lại bản ghi chuẩn (ưu tiên) hoặc áp bản vá được phê duyệt có audit log.
+          2. **Phát lại qua đúng đường ống kiểm tra (No Bypass):** Bản ghi replay **bắt buộc đi qua lại bộ DQ checks** của pipeline chính chứ không `INSERT` tắt thẳng vào bảng đích (tránh lọt lỗi mới).
+          3. **Chống xử lý trùng (Idempotency):**
+             - Gắn khóa lũy đẳng (`quarantine_id` hoặc `business_key` + `event_version`) để `MERGE/UPSERT` vào bảng đích.
+             - Chỉ chuyển trạng thái `quarantine.status = 'REPLAYED'` (hoặc kiểm tra điều kiện `WHERE status = 'OPEN'` khi lấy ra replay) trong transaction an toàn để hai người không bấm replay cùng một bản ghi hai lần.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Khóa nguyên tử chuyển trạng thái trước khi đẩy vào luồng replay để chống double-replay
+          UPDATE dq_quarantine SET status = 'REPLAYING', updated_at = NOW()
+          WHERE batch_id = ? AND status = 'OPEN' RETURNING quarantine_id, raw_payload;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý **thứ tự sự kiện khi replay (Out-of-order Replay):** Nếu một bản ghi `OrderCreated` bị kẹt trong quarantine 2 ngày trong khi `OrderCancelled` (hợp lệ) đã đi qua trước, khi replay `OrderCreated` không được phép ghi đè trạng thái mới nhất `CANCELLED` thành `CREATED` — cần kiểm tra `event_version`/`event_timestamp` trong logic `UPSERT`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi sửa dữ liệu nguồn, bạn kiểm tra ảnh hưởng đến bảng downstream và báo cáo lịch sử ra sao?"
+        knowledge: "Dùng đồ thị phụ thuộc (data lineage) xác định các bảng tổng hợp, mô hình và báo cáo lịch sử đọc từ nguồn vừa sửa; đánh giá xem cần chạy bù (backfill) phân vùng bị ảnh hưởng hay ghi nhận điều chỉnh theo kỳ hiện tại (nhất là báo cáo kế toán đã chốt sổ), kèm đối soát trước-sau và thông báo rõ cho các nhóm tiêu dùng."
+        answer: |
+          **Trả lời trực diện:** Trước khi sửa dữ liệu nguồn, tôi **truy vết Data Lineage tới toàn bộ bảng downstream và báo cáo/ML phụ thuộc**, phân biệt giữa bảng được phép **backfill phân vùng cũ** với báo cáo tài chính đã chốt sổ (chỉ được **ghi bút toán điều chỉnh ở kỳ hiện tại**), và chạy **đối soát trước-sau (Before/After Diff)** trước khi thông báo hoàn tất.
+
+          **Quy trình 4 bước kiểm soát tác động downstream:**
+          1. **Lập bản đồ ảnh hưởng qua Data Lineage:** Xác định đầy đủ bảng staging, fact/dim, materialized views, dashboard BI và tập dữ liệu huấn luyện ML tiêu thụ cột/bảng vừa sửa.
+          2. **Chọn chiến lược cập nhật lịch sử phù hợp:**
+             - *Báo cáo phân tích / ML:* Backfill lại đúng các phân vùng ngày bị ảnh hưởng theo thứ tự DAG (từ upstream xuống downstream).
+             - *Sổ sách tài chính / Pháp lý đã chốt kỳ:* **Tuyệt đối không sửa đè con số quá khứ** đã báo cáo thuế/cổ đông — phải tạo bản ghi điều chỉnh (adjustment entry) ở kỳ hiện tại.
+          3. **Chạy đối soát Before/After trên môi trường staging/shadow:** Đo mức thay đổi tổng doanh thu, số lượng bản ghi và kiểm tra lại toàn bộ DQ rules trên các bảng downstream.
+          4. **Truyền thông tới Data Consumers:** Thông báo rõ phạm vi ngày bị tác động, mức chênh lệch và thời điểm dữ liệu mới có hiệu lực.
+
+          **Ví dụ minh họa:**
+          - Sửa tỷ giá bị sai của ngày `2026-10-05` ở bảng nguồn -> Lineage chỉ ra ảnh hưởng tới `fct_orders` -> `agg_daily_revenue` -> `monthly_kpi_mart`. Chạy backfill phân vùng `2026-10-05` theo đúng thứ tự DAG và đối chiếu `SUM(revenue_vnd)` trước-sau bằng đúng khoản chênh lệch dự kiến.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên kiểm tra **downstream ngược chiều hoặc snapshot bảng SCD Type 2 / cache Redis**: nhiều khi đã backfill bảng `fact` nhưng quên xóa cache BI hoặc quên dựng lại bảng snapshot cuối ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt sửa dữ liệu tại nguồn với bổ sung logic làm sạch trong bước biến đổi như thế nào?"
+        knowledge: "Sửa tại nguồn giải quyết nguyên nhân gốc rễ để mọi hệ thống dùng chung đều hưởng lợi lâu dài nhưng phụ thuộc chu kỳ phát hành ứng dụng nguồn; làm sạch trong bước biến đổi giúp phản ứng nhanh cho dữ liệu lịch sử hoặc tích hợp đa nguồn nhưng dễ tạo nợ kỹ thuật và sai khác giữa kho phân tích với hệ thống vận hành nếu lạm dụng."
+        answer: |
+          **Trả lời trực diện:** **Sửa tại nguồn** là giải pháp triệt để giải quyết nguyên nhân gốc cho mọi hệ thống dùng chung, còn **làm sạch trong bước biến đổi (ETL/ELT)** là lớp chuẩn hóa cần thiết để hợp nhất đa nguồn và xử lý dữ liệu lịch sử hoặc vá nhanh khi hệ thống nguồn chưa kịp phát hành.
+
+          **Bảng so sánh Sửa tại nguồn vs Làm sạch trong bước biến đổi:**
+
+          | Tiêu chí | Sửa tại nguồn (Fix at Source) | Làm sạch trong biến đổi (Clean in Transform) |
+          | :--- | :--- | :--- |
+          | **Tác dụng** | Triệt tiêu tận gốc lỗi; mọi consumer (app, BI, đối tác) đều nhận dữ liệu đúng | Nhanh, độc lập lịch deploy app nguồn; xử lý được dữ liệu lịch sử quá khứ |
+          | **Giới hạn / Rủi ro** | Phụ thuộc roadmap/release team nguồn; không tự sửa dữ liệu cũ đã lưu | Tạo **nợ kỹ thuật** và nguy cơ **lệch số liệu** giữa hệ thống vận hành (OLTP) và kho phân tích (DWH) |
+          | **Khi nào ưu tiên** | Lỗi validation nhập liệu, bug phát sinh sự kiện, thiếu trường bắt buộc mới | Chuẩn hóa định dạng (SĐT, tên quốc gia) từ nhiều nguồn khác chuẩn, gộp mã cũ lịch sử |
+
+          **Ví dụ minh họa:**
+          - App mobile gửi sai định dạng ngày `DD/MM/YYYY` thay vì ISO-8601 -> Tạm thời thêm nhánh parse fallback trong pipeline để không mất đơn cũ (ngắn hạn), đồng thời tạo ticket bắt buộc team mobile sửa ở nguồn trong sprint tới và đặt lịch gỡ logic vá tạm sau khi app cũ ngừng hỗ trợ.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lạm dụng "vá trong ETL":** Nếu mọi lỗi ở nguồn đều được ETL tự động đoán và sửa ngầm (silent imputation), đội vận hành tưởng app chạy hoàn hảo còn báo cáo DWH lại hiển thị khác với màn hình admin của app gốc! Mọi quy tắc làm sạch trong ETL phải minh bạch, có gắn cờ/audit và ưu tiên đẩy sửa gốc về nguồn với lỗi nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Xây dựng rule bằng Java, tối ưu và kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng Java để viết bộ kiểm tra quality rule có thể tái sử dụng trên nhiều nguồn như thế nào?"
+        knowledge: "Thiết kế kiến trúc rule hướng đối tượng hoặc hàm thuần trong Java: trừu tượng hóa giao diện quy tắc chung (ví dụ nhận bản ghi/ngữ cảnh và trả về kết quả kiểm tra kèm mã lỗi, mức độ nghiêm trọng), tách biệt logic kiểm tra khỏi cơ chế đọc nguồn cụ thể, và cấu hình tham số rule (ngưỡng, danh sách cột bắt buộc) tách rời khỏi mã nguồn để dễ ghép nối và tái sử dụng."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế bộ kiểm tra theo kiến trúc **Rule Engine gọn nhẹ** trong Java bằng cách tách **giao diện quy tắc thuần (`QualityRule<T>`)** khỏi adapter đọc nguồn (CSV/Kafka/JDBC) và **tham số hóa rule qua cấu hình ngoài** (YAML/JSON) để ghép nối linh hoạt trên mọi nguồn dữ liệu.
+
+          **3 nguyên tắc thiết kế Quality Rule tái sử dụng bằng Java:**
+          1. **Giao diện đồng nhất & bất biến:** Mỗi rule nhận `(RecordView row, RuleContext ctx)` và trả về `RuleViolation` (chứa `ruleId`, `ruleVersion`, `field`, `severity`, `message`) mà không giữ mutable state (an toàn khi chạy song song).
+          2. **Tách Adapter đọc nguồn khỏi Logic Rule:** Dùng một `RecordView` (hoặc `Map`/`FieldAccessor`) để cùng một `NotBlankRule("email")` hoặc `RangeRule("amount", 0, 1e9)` chạy được cho cả JSON Kafka, dòng CSV lẫn `ResultSet` JDBC.
+          3. **Cấu hình hóa (Rule Registry & Composition):** Cho phép ghép nhiều rule bằng `List<QualityRule>` đọc từ file YAML có version thay vì viết cứng `if/else` rải rác trong code ETL.
+
+          **Ví dụ minh họa:**
+          ```java
+          @FunctionalInterface
+          public interface QualityRule<T> {
+              Optional<RuleViolation> validate(T record);
+          }
+
+          public static QualityRule<BigDecimal> nonNegative(String field, Severity sev) {
+              return val -> (val == null || val.signum() < 0)
+                  ? Optional.of(new RuleViolation("DQ_MIN_0", field, sev, "Gia tri am hoac null"))
+                  : Optional.empty();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cố viết lại các quy tắc tập hợp (uniqueness toàn bảng, referential integrity qua 10 triệu dòng) bằng `HashSet` trong Java memory nếu đã có SQL/Spark — hãy dùng Java rule cho stream/row-level validation và đẩy kiểm tra tập hợp lớn xuống SQL/engine phân tán.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi validation theo từng bản ghi làm pipeline chậm, bạn tối ưu chiến lược kiểm tra bằng cách nào?"
+        knowledge: "Phân tích điểm nghẽn chi phí I/O và CPU khi kiểm tra từng dòng: đẩy các kiểm tra tập hợp (null, range, uniqueness, referential) xuống tầng SQL hoặc engine phân tán hay kiểm tra theo lô (batching); trong Java, biên dịch sẵn Pattern regex, loại bỏ reflection lặp lại, dùng kiểu nguyên thủy/tránh cấp phát đối tượng thừa và chỉ kiểm tra dữ liệu thay đổi (incremental)."
+        answer: |
+          **Trả lời trực diện:** Tôi tối ưu đồng thời ở hai tầng: **Kiến trúc (đẩy kiểm tra tập hợp xuống SQL/batch và chỉ quét dữ liệu tăng trưởng/incremental)** và **Code Java (biên dịch sẵn `Pattern`, bỏ reflection, giảm cấp phát object trên đường nóng)** để đạt thông lượng cao mà không giảm độ phủ kiểm tra.
+
+          **5 đòn bẩy tối ưu hiệu năng Data Validation:**
+          1. **Pushdown xuống SQL / Vectorized Engine:** Kiểm tra `NULL`, `range`, `UNIQUE`, `FK` cho triệu dòng bằng một câu SQL tổng hợp/batch nhanh hơn gấp nhiều lần so với kéo từng dòng qua Java JDBC.
+          2. **Incremental / Partition-only Checking:** Chỉ chạy rule trên phân vùng mới (`WHERE dt = CURRENT_DATE`) hoặc watermark mới thay vì quét lại toàn bộ bảng lịch sử mỗi giờ.
+          3. **Pre-compile Regex (`Pattern.compile`):** Tuyệt đối không gọi `String.matches(regex)` bên trong vòng lặp triệu dòng (vì mỗi lần gọi đều biên dịch lại FSM regex).
+          4. **Loại bỏ Reflection & Object Allocation thừa:** Không dùng Bean Validation reflection hoặc tạo `ArrayList`/`String` mới liên tục cho hàng triệu dòng hợp lệ (trả `null`/sentinel hoặc tái sử dụng buffer khi hợp lệ).
+          5. **Batching đối chiếu ngoài:** Thay vì gọi DB/API kiểm tra từng bản ghi (N+1 lookup), gom batch 1.000 khóa ngoại để tra cứu `IN (...)` một lần.
+
+          **Ví dụ minh họa:**
+          ```java
+          // BAD: Biên dịch lại regex mỗi dòng -> chậm gấp 10-50x ở 10 triệu dòng
+          // boolean ok = email.matches("^[A-Za-z0-9+_.-]+@(.+)$");
+          // GOOD: Static pre-compiled Pattern, không cấp phát lại
+          private static final Pattern EMAIL_PATTERN = Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$");
+          boolean ok = email != null && EMAIL_PATTERN.matcher(email).matches();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý lỗi **ReDoS (Catastrophic Backtracking)** khi viết regex phức tạp kiểm tra dữ liệu bẩn do người dùng nhập — một chuỗi dài 100 ký tự sai định dạng có thể làm thread Java treo nhiều giây! Luôn kiểm tra độ dài chuỗi (`length() <= 254`) trước khi chạy regex và tránh lượng từ lồng nhau `(a+)+`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế test dữ liệu cho các giá trị biên, null, Unicode và trường hợp dữ liệu trái ngữ nghĩa ra sao?"
+        knowledge: "Xây dựng bộ ca kiểm thử đơn vị tập trung vào các bẫy dữ liệu thực tế: null so với chuỗi rỗng/toàn khoảng trắng, biên min/max và tràn số, chuẩn hóa ký tự Unicode (NFC/NFD, emoji, ký tự điều khiển, bảng mã sai), múi giờ/năm nhuận/DST, và các ca đúng kiểu nhưng sai ngữ nghĩa miền (tuổi âm, tổng tiền không khớp chi tiết)."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng `@ParameterizedTest` xây dựng bộ test phủ đủ **4 nhóm bẫy dữ liệu kinh điển** — **Null/Blank**, **Biên số & Ngày**, **Unicode/Encoding**, và **Trái ngữ nghĩa miền** — vì dữ liệu lỗi ngoài production hiếm khi là lỗi cơ bản mà thường nằm đúng ở các ca biên này.
+
+          **Checklist 4 nhóm ca kiểm thử bắt buộc cho bộ DQ Rules:**
+          1. **Null & Whitespace:** `null`, `""`, `"   "`, ký tự không ngắt dòng `\u00A0` (NBSP — chú ý `String.trim()` trong Java **không** cắt `\u00A0`, phải dùng `String.strip()`!).
+          2. **Biên số & Thời gian:** `0`, `-0.00`, `BigDecimal` thừa chữ số lẻ (`10.12345` vs scale 2), tràn `Integer.MAX_VALUE`, ngày `29/02` năm nhuận/không nhuận, giờ chuyển mùa DST và `9999-12-31`.
+          3. **Unicode & Chuẩn hóa chuỗi:** Chuỗi tiếng Việt dạng dựng sẵn **NFC** vs tổ hợp **NFD** (nhìn giống hệt nhưng `equals()` trả `false` nếu chưa `Normalizer.normalize(..., Form.NFC)`!), emoji 4-byte UTF-8 (`🌟` dài 2 `char` Java!), BOM `\uFEFF` ở đầu file CSV.
+          4. **Đúng kiểu nhưng trái ngữ nghĩa:** `age = 250`, `discount > subtotal`, `shipped_at < ordered_at`, email `test@localhost`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Bẫy Java trim() vs strip() và NFC vs NFD Unicode khi so khớp/khử trùng
+          String nfc = "Hòa";
+          String nfd = Normalizer.normalize(nfc, Normalizer.Form.NFD);
+          assertThat(nfc.equals(nfd)).isFalse(); // Phải chuẩn hóa NFC trước khi kiểm tra trùng hoặc regex!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý với **CSV BOM (`\uFEFF`)**: Rất nhiều file xuất từ Excel Windows gắn ký tự BOM vô hình ngay trước tên cột đầu tiên (`\uFEFForder_id`), làm parser không tìm thấy cột `order_id` — luôn đưa file có BOM vào bộ test của parser!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra tính idempotent của pipeline để một batch chạy lại không tạo bản ghi trùng như thế nào?"
+        knowledge: "Thiết kế kiểm thử chạy lặp (repeatability test): chạy cùng một lô đầu vào (kể cả khi dừng giữa chừng và chạy lại) tối thiểu hai lần liên tiếp rồi xác minh số lượng bản ghi, khóa chính và giá trị tổng hợp ở bảng đích giữ nguyên không đổi. Đảm bảo cơ chế ghi hỗ trợ xóa-ghi lại theo phân vùng, MERGE/UPSERT theo khóa tự nhiên hoặc bảng theo dõi lô đã xử lý."
+        answer: |
+          **Trả lời trực diện:** Tôi thực hiện **Repeatability & Crash-Recovery Test**: chạy cùng một lô dữ liệu **ít nhất 2 lần liên tiếp** (và thêm 1 ca **giả lập ngắt giữa chừng rồi chạy lại**) trên DB thật, sau đó khẳng định **số dòng, khóa chính và tổng giá trị tài chính** ở bảng đích giống hệt nhau giữa lần 1 và lần 2.
+
+          **3 cơ chế cài đặt & kiểm chứng Idempotency cho pipeline:**
+          1. **Partition Overwrite (Delete-Insert theo phân vùng):** Với batch ngày `dt`, xóa/thay thế nguyên phân vùng `dt` trong một transaction nguyên tử (hoặc WAP swap) trước khi công bố.
+          2. **Deterministic MERGE / UPSERT:** Dùng `INSERT ... ON CONFLICT (natural_key) DO UPDATE` kèm so sánh phiên bản/checksum để bỏ qua nếu dữ liệu không đổi.
+          3. **Idempotency Log (`processed_batches`):** Lưu `batch_id + checksum` trong cùng transaction ghi dữ liệu để chặn chạy trùng.
+
+          **Ví dụ minh họa:**
+          ```java
+          pipeline.runBatch("BATCH-2026-10-01", sampleRecords);
+          long countAfterRun1 = jdbc.queryForObject("SELECT COUNT(*) FROM fact_orders", Long.class);
+          BigDecimal sumAfterRun1 = jdbc.queryForObject("SELECT SUM(amount) FROM fact_orders", BigDecimal.class);
+
+          pipeline.runBatch("BATCH-2026-10-01", sampleRecords); // Chạy lại đúng batch đó
+          assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fact_orders", Long.class)).isEqualTo(countAfterRun1);
+          assertThat(jdbc.queryForObject("SELECT SUM(amount) FROM fact_orders", BigDecimal.class)).isEqualByComparingTo(sumAfterRun1);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Idempotent về số dòng nhưng KHÔNG idempotent về lịch sử":** Nếu bảng có cột `updated_at = NOW()` hoặc sinh `UUID` mới mỗi lần `MERGE`, việc chạy lại batch không tạo dòng trùng nhưng vẫn ghi đè timestamp làm kích hoạt CDC/downstream sync lại toàn bộ bảng! Chỉ cập nhật khi payload thực sự thay đổi (`WHERE target.row_hash <> EXCLUDED.row_hash`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi tích hợp dữ liệu từ hai hệ thống, bạn định nghĩa khóa khớp và quy tắc giải quyết xung đột ra sao?"
+        knowledge: "Xác định khóa khớp ổn định (cross-walk ID hoặc tập thuộc tính chuẩn hóa bất biến) xử lý trường hợp ánh xạ 1-n hoặc thiếu khóa ở một bên; đồng thời thiết lập quy tắc giải quyết xung đột (survivorship rules) theo mức độ tin cậy của từng hệ thống nguồn (source precedence), độ mới dấu thời gian tin cậy hoặc mức độ đầy đủ của trường."
+        answer: |
+          **Trả lời trực diện:** Tôi xây dựng bộ quy tắc tích hợp gồm hai phần tường minh: **Chiến lược Khóa khớp ổn định (Match Key & Cross-walk Table)** để xử lý trường hợp 1-n/thiếu khóa, và **Luật Survivorship ở cấp từng trường (Field-level Conflict Resolution)** để chọn giá trị đáng tin cậy nhất khi hai nguồn khác nhau.
+
+          **Thiết kế Khóa khớp & Survivorship Rules:**
+          - **Khóa khớp ổn định (Ưu tiên từ mạnh tới yếu):**
+            1. *Cross-walk / Master ID:* Bảng ánh xạ `(source_system, source_id) -> master_id` (xử lý được cả ánh xạ `1-n` khi 1 khách hàng có 2 tài khoản ở CRM).
+            2. *Khóa tự nhiên bất biến đã chuẩn hóa:* Số CCCD/MST, hoặc `(LOWER(TRIM(email)), country)` khi không có mã chung.
+            - *Tránh dùng khóa dễ thay đổi* (như họ tên, địa chỉ) làm khóa khớp cứng duy nhất.
+          - **Survivorship Rules (Cấp từng trường — không lấy nguyên 1 bản ghi thắng mọi cột):**
+            - *Theo độ tin cậy nguồn (Source Precedence):* `legal_name`, `tax_id` lấy từ hệ thống KYC; `shipping_address` lấy từ Order App; `support_tier` lấy từ CRM.
+            - *Theo độ mới thời gian tin cậy (`source_updated_at`):* Lấy giá trị mới hơn nếu hai nguồn có độ tin cậy ngang nhau.
+            - *Theo độ đầy đủ:* Không cho giá trị `NULL`/rỗng từ nguồn mới hơn ghi đè lên giá trị hợp lệ đã có!
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Luật survivorship cấp trường: giữ legal_name từ KYC, còn phone ưu tiên bản ghi non-null mới nhất
+          SELECT COALESCE(kyc.legal_name, crm.legal_name) AS master_name,
+                 CASE WHEN crm.phone IS NOT NULL AND (kyc.phone IS NULL OR crm.updated_at > kyc.updated_at)
+                      THEN crm.phone ELSE kyc.phone END AS master_phone
+          FROM kyc_customers kyc LEFT JOIN crm_customers crm ON kyc.master_id = crm.master_id;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Null Overwrite":** Dùng `MAX()` hoặc lấy toàn bộ cột từ hệ thống mới cập nhật gần nhất rất hay vô tình ghi đè `phone = NULL` (do app mới cho phép bỏ trống) lên số điện thoại hợp lệ có từ hệ thống cũ. Luôn tách survivorship theo từng trường và chặn ghi đè `NULL`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quản lý version của bộ quality rule khi business thay đổi điều kiện hợp lệ như thế nào?"
+        knowledge: "Quản lý quy tắc chất lượng theo phiên bản (rules-as-code trong Git với SemVer và ngày hiệu lực): gắn version rule vào kết quả kiểm tra và dữ liệu quarantine để biết dữ liệu lịch sử đã được đánh giá theo tiêu chuẩn nào, tránh áp ngược quy tắc mới làm báo lỗi oan dữ liệu cũ nếu nghiệp vụ chỉ thay đổi từ một mốc thời gian mới."
+        answer: |
+          **Trả lời trực diện:** Tôi quản lý bộ quy tắc theo mô hình **Rules-as-Code trong Git gắn với SemVer và ngày hiệu lực (`effective_from`)**, đồng thời lưu kèm `(rule_id, rule_version)` vào mọi kết quả kiểm tra và bảng quarantine để tránh áp ngược luật mới làm hỏng hoặc báo lỗi oan dữ liệu lịch sử.
+
+          **3 cơ chế quản trị phiên bản Quality Rule:**
+          1. **Rules-as-Code + SemVer:** Mọi thay đổi ngưỡng hay logic rule đều phải qua Pull Request, code review với Data Owner, có unit test kèm theo và tăng version (`v1.2.0` -> `v2.0.0` nếu siết chặt điều kiện).
+          2. **Hiệu lực theo mốc thời gian (`effective_from` / `effective_to`):** Nếu luật thuế VAT đổi từ `10%` sang `8%` kể từ `2026-07-01`, rule v2 chỉ áp dụng cho hóa đơn có `issued_date >= '2026-07-01'`; khi backfill dữ liệu tháng 5 vẫn dùng rule v1 (`10%`).
+          3. **Gắn dấu vết `rule_version` vào Audit & Quarantine:** Giúp truy vết chính xác dữ liệu quá khứ từng đạt chuẩn theo phiên bản luật nào và dễ lọc các bản ghi bị quarantine do rule cũ quá chặt để replay khi nâng cấp rule.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          # File: rules/vat_rate_rule.yml
+          ruleId: DQ_VAT_VALID_RANGE
+          versions:
+            - version: "1.0.0"
+              effectiveTo: "2026-06-30"
+              allowedRates: [0.00, 0.05, 0.10]
+            - version: "2.0.0"
+              effectiveFrom: "2026-07-01"
+              allowedRates: [0.00, 0.05, 0.08, 0.10]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Sửa trực tiếp câu SQL rule trên công cụ BI/scheduler mà không lưu lịch sử phiên bản — khi kiểm toán hỏi *"Tại sao tháng trước báo cáo đạt 100% mà tháng này chạy lại tụt xuống 85%?"*, đội ngũ không thể giải thích được do không phân tách được dữ liệu lỗi thật với thay đổi tiêu chuẩn đo.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Giám sát, cảnh báo và quản trị SLA chất lượng"
+    questions:
+      - index: 0
+        question: "Những chỉ số data freshness, error rate, drift và quarantine count nào bạn đưa vào dashboard giám sát?"
+        knowledge: "Tổ chức dashboard theo tầng phân cấp: chỉ số sức khỏe vận hành (độ mới so với SLA, độ trễ pipeline, khối lượng bản ghi theo lô), chỉ số vi phạm quy tắc (tỷ lệ lỗi theo từng chiều và CDE, số lượng và tồn đọng trong quarantine), và chỉ số cảnh báo sớm (biến động phân phối drift, thay đổi schema) kèm khả năng lọc theo nguồn và thời gian."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế dashboard giám sát theo **3 tầng từ tổng quan vận hành đến cảnh báo sớm** — tập trung vào **Freshness & Volume**, **Error Rate theo CDE & Quarantine Backlog**, và **Schema/Distribution Drift** — cho phép lọc nhanh theo nguồn dữ liệu và dataset trọng yếu.
+
+          **Cấu trúc 3 tầng chỉ số trên Dashboard Data Quality:**
+
+          | Tầng Dashboard | Chỉ số cốt lõi | Câu hỏi trả lời được ngay |
+          | :--- | :--- | :--- |
+          | **1. Sức khỏe vận hành & SLA** | `Freshness lag (NOW - max(event_time))`, `SLA attainment %`, `Batch row count vs baseline` | Dữ liệu có kịp giờ báo cáo sáng không? Có bị mất lô hay trùng lô không? |
+          | **2. Tỷ lệ lỗi & Quarantine** | `Error rate % theo CDE & chiều (Completeness/Validity/Uniqueness)`, `Quarantine count & tuổi tồn đọng (backlog age)` | Cột trọng yếu nào đang hỏng, từ nguồn nào, và có bao nhiêu bản ghi đang kẹt chưa xử lý? |
+          | **3. Cảnh báo sớm (Drift)** | `Null rate trend`, `PSI / Quantile p50-p99 shift`, `Schema drift events` | Có dấu hiệu âm thầm đổi schema hay lệch phân phối trước khi người dùng khiếu nại không? |
+
+          **Ví dụ minh họa:**
+          - Thay vì chỉ hiện một biểu đồ `Total DQ Errors = 420`, dashboard tách rõ: `orders.customer_id [Completeness]: 0.0% lỗi` vs `orders.promo_code [Validity]: 420 lỗi (98% từ kênh Partner-B)`, kèm tuổi tồn đọng lâu nhất trong `dq_quarantine` (`oldest_open_age = 36h`).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên chỉ số **Quarantine Backlog Age** (tuổi của bản ghi lỗi chưa được giải quyết lâu nhất): chỉ đếm số lượng bản ghi mới vào mỗi ngày sẽ không thấy được tình trạng 50 bản ghi lỗi nghiêm trọng bị bỏ mặc hàng tuần trong quarantine!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cảnh báo thế nào để chỉ kích hoạt khi vấn đề chất lượng có tác động thực tế tới người dùng?"
+        knowledge: "Chống mỏi cảnh báo (alert fatigue) bằng cách gắn cảnh báo với triệu chứng ảnh hưởng đến SLO/người tiêu dùng dữ liệu (như vi phạm độ mới trước giờ báo cáo, tỷ lệ lỗi vượt ngưỡng tác động bảng phục vụ, dừng hoàn toàn luồng CDE) thay vì mọi biến động nhỏ; phân cấp độ ưu tiên, gom nhóm lỗi cùng nguyên nhân gốc và kèm liên kết truy vết nhanh."
+        answer: |
+          **Trả lời trực diện:** Để tránh **bão cảnh báo (alert fatigue)** khiến đội kỹ sư bỏ qua tin nhắn, tôi **gắn cảnh báo với triệu chứng tác động tới người tiêu dùng/SLO** (chỉ page trực chiến khi ảnh hưởng bảng phục vụ hoặc CDE trước mốc SLA), phân cấp rõ **P1/P2/Info**, và **gom nhóm lỗi theo nguyên nhân gốc**.
+
+          **4 nguyên tắc thiết kế cảnh báo chống Alert Fatigue:**
+          1. **Symptom-based & Consumer-aligned:** Cảnh báo khi *"Bảng `fct_revenue` trễ quá `07:30` trước giờ họp 08:00"* hoặc *"Sai lệch đối soát > 0.1%"*, không page giữa đêm cho một bảng staging tạm tự retry sau 5 phút.
+          2. **Phân cấp kênh thông báo theo mức độ nghiêm trọng:**
+             - *Page/On-call (PagerDuty):* Hard block trên bảng Tier-1 CDE, trễ SLA serving, mất toàn bộ luồng.
+             - *Slack/Ticket ban ngày:* Soft threshold, drift nhẹ, quarantine backlog tăng từ từ.
+          3. **Deduplication & Root-cause Grouping:** Nếu một lỗi upstream làm 15 bảng downstream cùng fail check độ mới, chỉ gửi **1 cảnh báo gốc tại bảng upstream** (dựa trên DAG/lineage) thay vì 16 tin nhắn liên tiếp.
+          4. **Actionable Payload:** Mỗi alert phải kèm sẵn `dataset`, `rule_id`, `% lỗi`, `mẫu bản ghi lỗi` và đường link thẳng tới **Runbook** + dashboard.
+
+          **Ví dụ minh họa:**
+          - Đặt cửa sổ xác nhận (hysteresis): thay vì nổ alert ngay khi `latency > 5m` trong 1 phút, yêu cầu vi phạm duy trì 2 chu kỳ liên tiếp (hoặc tỷ lệ lỗi vượt ngưỡng trên cỡ mẫu tối thiểu `>= 100` dòng).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một alert không có **người chịu trách nhiệm (owner)** và không có **hành động cụ thể trong Runbook** là một alert thừa — nếu sau 2 tuần đội vận hành luôn nhấn "Ignore", phải sửa ngưỡng hoặc hạ xuống log thông thường ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một quy tắc chất lượng báo sai liên tục, bạn xác minh và điều chỉnh mà vẫn bảo đảm kiểm soát ra sao?"
+        knowledge: "Rà soát nguyên nhân dương tính giả (ngữ nghĩa nghiệp vụ đổi, dữ liệu hợp lệ mới phát sinh, ngưỡng tĩnh không theo mùa vụ hoặc lỗi viết rule), đối chiếu dữ liệu mẫu với data owner để xác nhận. Điều chỉnh ngưỡng hoặc quy tắc qua quy trình review thay đổi có ghi dấu vết thay vì tắt hẳn rule, hoặc tạm hạ mức từ chặn sang cảnh báo có thời hạn khắc phục."
+        answer: |
+          **Trả lời trực diện:** Khi một rule báo động giả (false positive) liên tục, tôi **tuyệt đối không xóa hay tắt âm thầm rule**, mà **trích mẫu dữ liệu bị gắn cờ đối chiếu với Data Owner**, xác định nguyên nhân (nghiệp vụ đổi, mùa vụ hay bug SQL của rule), rồi cập nhật phiên bản rule qua PR review — hoặc tạm hạ cấp sang **Warn-only có gắn hạn xử lý (TTL)**.
+
+          **Quy trình 4 bước xử lý Rule báo sai có kiểm soát:**
+          1. **Điều tra & Xác nhận với Data Owner:** Lấy 20 bản ghi mẫu bị đánh lỗi. Kiểm tra xem đó thực sự là dữ liệu hợp lệ mới (ví dụ hỗ trợ thêm mã tiền tệ `JPY` hay mở bán gói `0đ`) hay đúng là lỗi nguồn mà trước giờ không ai để ý.
+          2. **Phân loại hướng sửa rule:**
+             - *Lỗi logic viết rule:* Sửa điều kiện `WHERE` (ví dụ thiếu `status <> 'CANCELLED'`) kèm test hồi quy cho ca biên đó.
+             - *Ngưỡng quá chặt / thiếu mùa vụ:* Chuyển sang ngưỡng dựa trên cùng kỳ tuần hoặc thêm minimum volume gate.
+             - *Nghiệp vụ thay đổi hợp lệ:* Nâng version rule (`v2`) kèm ngày hiệu lực.
+          3. **Hạ cấp có thời hạn nếu cần thời gian sửa dài:** Tạm chuyển `severity: BLOCK -> WARN` có gắn ticket Jira và ngày hết hạn tự động nhắc lại (ví dụ 7 ngày), không để trạng thái tắt vô thời hạn.
+          4. **Audit Trail:** Mọi thay đổi rule phải qua Git PR có chữ ký duyệt của Data Owner.
+
+          **Ví dụ minh họa:**
+          - Rule `amount > 0` báo fail 500 dòng mỗi ngày vì marketing ra mắt chiến dịch tặng voucher `0đ` -> Xác nhận với Product Owner -> Cập nhật rule lên `v2`: `(amount > 0) OR (amount = 0 AND order_type = 'PROMO_GIFT')`, giữ nguyên kiểm soát chặt `amount = 0` với đơn thương mại thường!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tâm lý "Cry Wolf" (Chú bé chăn cừu):** Để một rule báo sai kéo dài vài tuần nguy hiểm hơn bạn nghĩ — nó khiến kỹ sư mất niềm tin vào toàn bộ hệ thống DQ và dễ bỏ qua luôn cảnh báo thật khi sự cố xảy ra.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ghi lại owner, nguồn gốc, công thức tính và ngưỡng chấp nhận cho một chỉ số chất lượng như thế nào?"
+        knowledge: "Xây dựng danh mục siêu dữ liệu chất lượng (data quality catalog / metric specification): chuẩn hóa mỗi chỉ số gồm định nghĩa nghiệp vụ, công thức SQL/logic chính xác (bao gồm tập mẫu số áp dụng), nguồn dữ liệu đầu vào, chu kỳ đo, ngưỡng cảnh báo và chặn, data owner chịu trách nhiệm phê duyệt và quy trình xử lý (runbook) khi vi phạm."
+        answer: |
+          **Trả lời trực diện:** Tôi chuẩn hóa mỗi chỉ số chất lượng thành một **Metric Specification dạng code (YAML/Data Catalog)** đặt cạnh mã nguồn pipeline, ghi rõ **Business & Technical Owner**, **công thức SQL chính xác (tử số/mẫu số)**, **nguồn dữ liệu**, **ngưỡng Warn/Block** và **Runbook xử lý**.
+
+          **Bộ thuộc tính bắt buộc trong một DQ Metric Spec:**
+          - **Định danh & Trách nhiệm:** `metric_id`, `version`, `business_owner` (người duyệt ngữ nghĩa), `technical_owner` (người trực pipeline), `slack_channel`.
+          - **Nguồn & Phạm vi:** `target_table`, `cde_column`, `upstream_sources`, `evaluation_schedule` (ví dụ mỗi batch hoặc hằng giờ).
+          - **Định nghĩa toán học:** `numerator_sql`, `denominator_sql` (nêu rõ tập loại trừ như `WHERE status <> 'TEST'`), `dimension` (`Completeness`/`Timeliness`...).
+          - **Ngưỡng & Hành động:** `warn_threshold`, `block_threshold`, `min_volume_gate`, `runbook_url`.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          # File: dq-catalog/orders_completeness.yml
+          metricId: DQ_ORDERS_CUSTOMER_COMPLETENESS
+          businessOwner: finance-ops-lead@company.com
+          technicalOwner: data-platform-oncall@company.com
+          dataset: dwh.fact_orders
+          formula: "COUNT(*) FILTER (WHERE customer_id IS NOT NULL) / NULLIF(COUNT(*) FILTER (WHERE channel <> 'GUEST_POS'), 0)"
+          thresholds: { warnBelowPct: 99.8, blockBelowPct: 99.0, minVolume: 100 }
+          runbook: "https://wiki.company.com/runbooks/dq-orders-completeness"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Tách `businessOwner` và `technicalOwner`:** Kỹ sư dữ liệu (`technicalOwner`) chịu trách nhiệm pipeline chạy đúng và alert kịp thời, nhưng **Business/Data Owner** mới là người quyết định ngưỡng chấp nhận và định nghĩa thế nào là dữ liệu đúng theo nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế SLA hoặc SLO về độ mới và độ đầy đủ cho một dataset được nhiều nhóm sử dụng ra sao?"
+        knowledge: "Thỏa thuận mức dịch vụ dựa trên nhu cầu khắt khe nhất hợp lý của các nhóm tiêu dùng (hoặc chia tầng sản phẩm dữ liệu), định nghĩa rõ chỉ số đo SLI (thời điểm sẵn sàng mỗi ngày, tỷ lệ đầy đủ tối thiểu trên CDE), mục tiêu SLO có sai số cho phép, khoảng thời gian loại trừ bảo trì, kèm cơ chế công bố trạng thái dữ liệu khi không đạt cam kết."
+        answer: |
+          **Trả lời trực diện:** Khi một dataset phục vụ nhiều nhóm tiêu dùng khác nhau, tôi thu thập yêu cầu từ mọi consumer để thiết kế **SLI/SLO theo nhu cầu khắt khe nhất hợp lý** (hoặc **chia tầng Gold/Silver Data Product** nếu chi phí quá chênh lệch), quy định rõ **cách đo, cửa sổ miễn trừ bảo trì** và **cơ chế công bố trạng thái khi trễ SLA**.
+
+          **5 thành phần cốt lõi của một Dataset SLA/SLO:**
+          1. **Chỉ số đo cụ thể (SLI):**
+             - *Freshness SLI:* Thời điểm bảng hoàn tất publish dữ liệu ngày `D-1` (hoặc độ trễ streaming p99).
+             - *Completeness SLI:* `%` bản ghi đủ CDE bắt buộc và `%` đối soát khối lượng khớp nguồn.
+          2. **Mục tiêu & Ngân sách lỗi (SLO & Error Budget):** Ví dụ *"Sẵn sàng trước 07:00 sáng 99.5% số ngày trong quý (cho phép tối đa ~1 ngày trễ nhẹ/năm), completeness CDE >= 99.9%"*.
+          3. **Phân tầng nếu nhu cầu trái ngược:** Nếu đội Fraud cần độ mới `< 1 phút` còn đội Finance cần độ chính xác đối soát `100%` (chấp nhận đợi `06:00` sáng), không ép chung 1 bảng — tách tầng *Real-time Operational Stream* và *Reconciled Daily Mart*.
+          4. **Cửa sổ bảo trì & Phụ thuộc ngoài:** Quy định rõ khoảng bảo trì định kỳ hoặc trường hợp đối tác nguồn gửi trễ.
+          5. **Cơ chế công bố trạng thái (Data Status Banner):** Khi vi phạm SLO, tự động gắn cờ `status = DEGRADED` trên Data Catalog / BI header để người dùng không ra quyết định sai trên dữ liệu chưa hoàn chỉnh.
+
+          **Ví dụ minh họa:**
+          - `dwh.fact_orders_daily`:
+            - `Freshness SLO`: Publish trước `06:30 UTC+7` trong `99%` số ngày/tháng.
+            - `Completeness SLO`: `>= 99.95%` trên `order_id, total_amount, customer_id` và sai lệch đối soát `< 0.01%`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cam kết SLA `100%` cho độ mới nếu nguồn upstream của bạn chỉ cam kết `99.5%` — **SLA của bảng downstream không thể mạnh hơn SLA của nguồn dữ liệu phụ thuộc** trừ khi có cơ chế dự phòng độc lập!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Xử lý sự cố, truy vết lineage và đánh giá cải thiện"
+    questions:
+      - index: 0
+        question: "Khi kiểm tra chất lượng phát hiện lỗi ở production, bạn phân loại mức độ ảnh hưởng và ưu tiên xử lý thế nào?"
+        knowledge: "Phân loại sự cố (severity triage) dựa trên phạm vi bảng và người dùng bị tác động (tài chính, pháp lý, mô hình production so với báo cáo nội bộ), mức độ lan truyền sang downstream và tính chất có thể tự phục hồi hay không. Ưu tiên trước hết là ngăn lỗi tiếp tục lan rộng (cô lập hoặc tạm dừng phục vụ nếu cần), sau đó điều tra nguyên nhân gốc và lên kế hoạch sửa dữ liệu."
+        answer: |
+          **Trả lời trực diện:** Khi DQ gate phát hiện lỗi ở production, tôi xử lý theo thứ tự **"Cầm máu trước -> Phân loại mức độ ảnh hưởng (Severity Triage) -> Truy tìm nguyên nhân gốc -> Sửa & Chạy bù"**, ưu tiên ngăn dữ liệu lỗi lan truyền sang báo cáo tài chính, hệ thống vận hành và mô hình ML.
+
+          **Ma trận phân loại mức độ ưu tiên (Severity Triage):**
+
+          | Mức độ | Phạm vi tác động | Hành động ưu tiên tức thời |
+          | :--- | :--- | :--- |
+          | **SEV-1 (Nghiêm trọng)** | Sai lệch số liệu tài chính/pháp lý, hỏng model ML production, lộ/sai dữ liệu gửi khách hàng | **Cầm máu ngay:** Dừng job downstream / giữ snapshot cũ sạch (WAP), bật banner `DEGRADED`, triệu tập owner nguồn |
+          | **SEV-2 (Cao)** | Báo cáo BI nội bộ bị thiếu/trễ SLA sáng, sai phân loại một phân khúc lớn | Cô lập bản ghi/phân vùng lỗi vào Quarantine, thông báo nhóm tiêu dùng tạm dùng mốc ngày trước |
+          | **SEV-3 (Thấp/Trung bình)** | Lỗi cột phụ ít dùng, ngoại lai nhẹ, dữ liệu lịch sử không ảnh hưởng quyết định tức thời | Ghi nhận ticket xử lý trong sprint, không dừng pipeline chính |
+
+          **Ví dụ minh họa:**
+          - Lúc `05:30`, DQ phát hiện bảng `fct_settlements` bị nhân đôi doanh thu do lỗi join -> Ngay lập tức **dừng task publish sang `mart_finance`**, gửi thông báo kênh `#data-incidents` để kế toán chưa lấy số liệu, giữ lại snapshot hôm qua trong khi điều tra và chạy backfill.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm hay gặp khi gặp sự cố SEV-1 là **lao vào sửa nóng dữ liệu trực tiếp trên bảng đích** trước khi chặn đường ống nguồn: vừa sửa xong thì 15 phút sau job chạy định kỳ lại ghi đè dữ liệu lỗi mới lên! Luôn dừng/cô lập luồng ghi lỗi trước khi sửa dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ truy vết lineage để xác định bước biến đổi đầu tiên làm sai lệch dữ liệu như thế nào?"
+        knowledge: "Sử dụng đồ thị dòng chảy dữ liệu (data lineage mức bảng và mức cột) kết hợp tìm kiếm nhị phân ngược dòng từ bảng đích về nguồn: kiểm tra bảng trung gian tại các điểm nối (staging, intermediate, mart) cùng phiên bản mã và tham số chạy để cô lập chính xác công đoạn đầu tiên xuất hiện sai lệch."
+        answer: |
+          **Trả lời trực diện:** Tôi dùng **đồ thị Data Lineage (mức bảng và mức cột)** kết hợp chiến lược **tìm kiếm nhị phân ngược dòng (Binary Search Upstream)** trên một khóa bản ghi lỗi cụ thể, kiểm tra tại các điểm trung gian (`mart -> intermediate -> staging -> raw/landing`) để chỉ ra chính xác bước biến đổi đầu tiên phát sinh sai lệch.
+
+          **Quy trình 4 bước truy vết Lineage khi xảy ra sai lệch:**
+          1. **Lấy 1–3 mẫu khóa đại diện (`sample_keys`):** Trích `order_id` hoặc `batch_id` bị sai ở bảng đích cùng giá trị sai cụ thể.
+          2. **Dò đồ thị Column-level Lineage:** Lần ngược danh sách các model/job chạm vào cột bị lỗi (ví dụ `mart_revenue.net_amount` <- `int_orders.amount` <- `stg_orders.raw_amount` <- `raw_kafka_orders`).
+          3. **Kiểm tra nhị phân tại điểm giữa (Midpoint Check):** Kiểm tra giá trị của chính `sample_keys` tại tầng `intermediate`:
+             - Nếu `intermediate` **đã sai** -> đi ngược tiếp lên `staging` và `raw`.
+             - Nếu `intermediate` **vẫn đúng** -> lỗi chắc chắn nằm ở bước SQL/Spark từ `intermediate -> mart`.
+          4. **Đối chiếu phiên bản code & tham số chạy:** Xem cột `dbt_run_id` / `git_sha` / `batch_id` tại điểm chuyển từ đúng sang sai để tìm đúng PR hoặc config vừa thay đổi.
+
+          **Ví dụ minh họa:**
+          ```text
+          raw_orders (amount = 100.000)   [ĐÚNG]
+            --> stg_orders (amount = 100.000)   [ĐÚNG]
+            --> int_orders_joined (amount = 200.000)  <-- ĐIỂM PHÁT SINH LỖI ĐẦU TIÊN (JOIN 1-N với bảng khuyến mãi!)
+            --> mart_daily_revenue (sai gấp đôi)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để truy vết nhanh trong thực tế, mọi bảng trung gian nên có cột kỹ thuật **`_ingested_at`, `_batch_id` và `_source_file`**. Thiếu metadata nguồn gốc khiến việc lần ngược hàng triệu dòng trở nên cực kỳ chậm chạp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác nhận dữ liệu đã phục hồi đúng sau khi sửa lỗi và chạy bù một pipeline ra sao?"
+        knowledge: "Thực hiện bộ kiểm tra xác nhận sau khắc phục (post-backfill verification): chạy lại toàn bộ quality rules trên phân vùng đã chạy bù, đối soát số lượng bản ghi và tổng kiểm tài chính/nghiệp vụ với nguồn gốc, kiểm tra không phát sinh trùng lặp do chạy lại, và xác nhận các bảng downstream phụ thuộc đã được cập nhật đồng bộ."
+        answer: |
+          **Trả lời trực diện:** Sau khi chạy bù (backfill), tôi không chỉ nhìn trạng thái job báo `SUCCESS` màu xanh, mà thực hiện **4 bước Post-Backfill Verification**: chạy lại toàn bộ **DQ rules trên phân vùng đã bù**, **đối soát số tổng với nguồn gốc**, **kiểm tra chống trùng lặp**, và **xác nhận đồng bộ toàn bộ bảng downstream**.
+
+          **Checklist 4 bước xác nhận phục hồi sau Backfill:**
+          1. **Re-run DQ Suite trên phạm vi đã bù:** Chạy lại tất cả rule completeness, validity, uniqueness, consistency trên đúng dải ngày/phân vùng vừa sửa.
+          2. **Đối soát Source-to-Target (Count & Sum):** So sánh `COUNT(*)` và `SUM(key_metrics)` với hệ thống nguồn (và với bản snapshot trước khi lỗi nếu chỉ sửa 1 phần dữ liệu) để chắc chắn phần dữ liệu đúng cũ không bị mất.
+          3. **Kiểm tra tác dụng phụ Idempotency:** Xác minh chạy backfill không tạo ra bản ghi trùng (`HAVING COUNT(*) > 1`) và các bản ghi liên quan trong `dq_quarantine` đã được đánh dấu `REPLAYED`.
+          4. **Xác nhận Downstream & Cache:** Kiểm tra các bảng `agg_*`, `mart_*`, search index và BI cache phụ thuộc đã được làm mới (refresh) theo đúng DAG chưa.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Đối soát nhanh phân vùng ngày chạy bù 2026-10-05 giữa Raw Source và Mart Target
+          SELECT 'raw' AS layer, COUNT(*) AS rows, SUM(amount) AS total FROM raw_orders WHERE order_date = '2026-10-05'
+          UNION ALL
+          SELECT 'mart' AS layer, COUNT(*) AS rows, SUM(amount) AS total FROM mart_orders WHERE order_date = '2026-10-05';
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quên downstream incremental:** Nhiều đội chạy backfill xong bảng `staging`/`fact` ngày `D-3`, nhưng các bảng tổng hợp chạy theo chế độ `incremental` (`WHERE updated_at > yesterday`) hoặc `WHERE order_date = CURRENT_DATE - 1` không tự động tính lại ngày `D-3`, dẫn đến bảng chi tiết đúng nhưng báo cáo tháng vẫn sai!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn chỉ số nào để chứng minh chương trình cải thiện chất lượng dữ liệu có hiệu quả sau nhiều sprint?"
+        knowledge: "Đo kết quả chương trình qua các chỉ số đầu ra và tác động thay vì chỉ đếm số rule đã viết: xu hướng giảm số sự cố chất lượng lọt tới người dùng (escaped defects), thời gian phát hiện và khắc phục trung bình (MTTD/MTTR), tỷ lệ đạt SLA độ mới và đầy đủ của các dataset trọng yếu, và giảm thời gian kỹ sư hoặc analyst phải xử lý thủ công dữ liệu bẩn."
+        answer: |
+          **Trả lời trực diện:** Tôi đánh giá hiệu quả chương trình Data Quality bằng **chỉ số kết quả & tác động kinh doanh (Outcome Metrics)** thay vì chỉ số hình thức (Output Metrics như "đã viết thêm bao nhiêu rule"): tập trung vào **Escaped Defects**, **MTTD/MTTR**, **Tier-1 SLA Attainment** và **giờ công xử lý dữ liệu bẩn giảm đi**.
+
+          **4 chỉ số chứng minh ROI của Data Quality qua nhiều sprint:**
+          1. **Escaped Data Incidents (Sự cố lọt tới người dùng):** Số lần đội BI/Finance/ML báo lỗi dữ liệu trên production giảm dần (tỷ lệ lỗi được DQ gate chặn sớm ở staging tăng lên).
+          2. **MTTD & MTTR (Mean Time to Detect / Resolve):** Thời gian từ lúc dữ liệu sai phát sinh tới lúc hệ thống phát hiện (MTTD) và thời gian chạy bù xong (MTTR) rút ngắn từ nhiều ngày xuống vài phút/giờ.
+          3. **SLA / SLO Attainment trên CDE & Tier-1 Datasets:** Tỷ lệ ngày đạt chuẩn độ mới & độ đầy đủ tăng ổn định (ví dụ từ `94%` -> `99.6%`).
+          4. **Chi phí vận hành & Độ tin cậy cảnh báo:** Giảm số giờ kỹ sư trực chiến/analyst phải dọn tay dữ liệu bẩn mỗi sprint, kèm tỷ lệ False Positive Alert giảm xuống `< 5%`.
+
+          **Ví dụ minh họa:**
+          - Báo cáo sau 4 sprint: *"Số lượng sự cố lệch số liệu báo cáo Finance giảm từ 6 vụ/tháng xuống 0 vụ; MTTD giảm từ 36 giờ (đợi kế toán phát hiện) xuống 8 phút (WAP gate tự chặn); và giảm 18 giờ/tuần xử lý thủ công dữ liệu trùng."*
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh lấy **"Số lượng DQ rules đã viết"** làm KPI thành công chính: viết 500 rule dư thừa gây bão cảnh báo giả chỉ làm tăng gánh nặng vận hành chứ không cải thiện chất lượng thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu một bảng có mọi trường đúng schema nhưng tổng doanh thu sai, bạn sẽ xây dựng chuỗi kiểm tra để tìm nguyên nhân như thế nào?"
+        knowledge: "Khoanh vùng nguyên nhân lỗi ngữ nghĩa ngoài schema theo chuỗi loại trừ: kiểm tra tính đầy đủ và kịp thời (mất lô hoặc dữ liệu đến muộn), kiểm tra trùng lặp do join nhân bản hoặc chạy lại batch, kiểm tra bộ lọc trạng thái nghiệp vụ (đơn hủy/hoàn tiền), kiểm tra quy đổi đơn vị tiền tệ/thuế/tỷ giá và đối chiếu từng phân đoạn thời gian hoặc nguồn với hệ thống gốc."
+        answer: |
+          **Trả lời trực diện:** Khi mọi trường đều hợp lệ về schema nhưng `SUM(revenue)` sai, tôi tiến hành **chuỗi kiểm tra loại trừ có thứ tự** từ mức thô đến tinh: **Thiếu/Trễ lô (Completeness/Timeliness) -> Nhân bản dòng (Duplicates/Fan-out Join) -> Bộ lọc trạng thái nghiệp vụ -> Đơn vị/Tỷ giá/Thuế -> Đối soát phân mảnh theo nguồn/ngày**.
+
+          **Chuỗi 5 bước kiểm tra loại trừ (Systematic Root-Cause Checklist):**
+          1. **Kiểm tra Số lượng & Độ mới (Mất dữ liệu hay trễ?):** So sánh `COUNT(*)` theo ngày/giờ/nguồn với hệ thống gốc -> xác định tổng doanh thu sai là do *thiếu dòng* hay *số dòng đủ nhưng giá trị sai*.
+          2. **Kiểm tra Nhân bản (Fan-out Join / Batch trùng):** Kiểm tra `COUNT(*) vs COUNT(DISTINCT order_id)`. Rất nhiều lỗi tăng doanh thu gấp 2–3 lần đến từ `JOIN` bảng `orders` (1) với `payments` hoặc `promotions` (N) trước khi `SUM(order.total_amount)`!
+          3. **Kiểm tra Ngữ nghĩa Trạng thái & Dấu (Sign & Status Filter):** Đơn `CANCELLED`, `REFUNDED`, `TEST_ORDER` có bị cộng nhầm vào doanh thu không? Khoản hoàn tiền lưu số dương hay số âm?
+          4. **Kiểm tra Đơn vị tiền tệ, Tỷ giá & Quy tắc Thuế/Chiết khấu:** Có cộng lẫn `VND` và `USD`, nhân sai `cents -> dollars`, hoặc nhầm giữa `gross_revenue` (trước thuế/voucher) và `net_revenue` (sau thuế/voucher) không?
+          5. **Chia để trị (Slice by Source / Date / Product Type):** Đối soát theo từng ngày và từng nguồn (`GROUP BY source, dt`) để khoanh vùng đúng lát cắt bắt đầu lệch với hệ thống gốc.
+
+          **Ví dụ minh họa:**
+          ```sql
+          -- Bước kiểm tra nhanh: phát hiện trùng order_id (fan-out) và cộng lẫn trạng thái / tiền tệ
+          SELECT
+            COUNT(*) AS total_rows,
+            COUNT(DISTINCT order_id) AS distinct_orders,
+            COUNT(*) FILTER (WHERE status IN ('CANCELLED', 'REFUNDED', 'TEST')) AS non_revenue_rows,
+            COUNT(DISTINCT currency) AS distinct_currencies
+          FROM mart_revenue WHERE dt = '2026-10-05';
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong phỏng vấn thực chiến, **Fan-out Join (1-N join làm nhân bản giá trị bảng cha trước khi `SUM`)** và **nhầm định nghĩa Gross vs Net / thiếu lọc đơn hủy** là 2 nguyên nhân hàng đầu khiến tổng doanh thu sai dù schema xanh 100% — hãy nêu chúng ngay từ đầu câu trả lời!
+        readmeRelated:
+          anchorList: []

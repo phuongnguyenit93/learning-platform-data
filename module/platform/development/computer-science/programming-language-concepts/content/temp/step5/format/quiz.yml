@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng ngôn ngữ và phạm vi biến"
+    questions:
+      - index: 0
+        question: "Phân biệt cú pháp và ngữ nghĩa của ngôn ngữ lập trình như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cú pháp quy định kết quả, ngữ nghĩa quy định dấu câu"
+            explanation: "Sai vì vai trò bị đảo ngược và thu hẹp: dấu câu thuộc quy tắc cú pháp, còn kết quả thực thi thuộc phần ngữ nghĩa."
+          - id: "B"
+            answer: "Cú pháp mô tả bộ nhớ, ngữ nghĩa xác định token"
+            explanation: "Sai vì chia tách token là bước phân tích từ vựng gắn với cú pháp, còn mô hình bộ nhớ liên quan đến ngữ nghĩa vận hành của ngôn ngữ."
+          - id: "C"
+            answer: "Cú pháp là cấu trúc, ngữ nghĩa là hành vi"
+            explanation: "Đúng vì cú pháp quy định cách viết câu lệnh và biểu thức hợp lệ về mặt hình thức, còn ngữ nghĩa xác định ý nghĩa và hành vi khi chương trình thực thi."
+          - id: "D"
+            answer: "Cú pháp đo hiệu năng, ngữ nghĩa đo độ dài lệnh"
+            explanation: "Sai vì cú pháp và ngữ nghĩa là đặc tả hình thức và ý nghĩa của chương trình, không phải các chỉ số đo hiệu năng hay độ dài mã lệnh."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Lợi ích đặc trưng của kiểm tra kiểu tĩnh là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện một số lỗi kiểu trước khi thực thi"
+            explanation: "Đúng vì trình kiểm tra kiểu tĩnh phân tích mã nguồn ở thời điểm biên dịch để bắt các lỗi không khớp kiểu trước khi chương trình chạy."
+          - id: "B"
+            answer: "Đảm bảo chương trình không có lỗi nghiệp vụ"
+            explanation: "Sai vì hệ kiểu tĩnh chỉ chứng minh tính nhất quán về kiểu theo quy tắc được mã hóa, không tự phát hiện sai sót logic nghiệp vụ."
+          - id: "C"
+            answer: "Luôn loại bỏ hoàn toàn việc kiểm tra lúc chạy"
+            explanation: "Sai vì nhiều kiểm tra như chỉ số mảng ngoài biên, chia cho 0 hoặc ép kiểu động vẫn có thể phải thực hiện lúc chạy."
+          - id: "D"
+            answer: "Tự suy diễn tất cả giao thức mạng khi biên dịch"
+            explanation: "Sai vì kiểm tra kiểu tĩnh kiểm chứng ràng buộc kiểu trong mã nguồn chứ không suy diễn hay xác minh toàn bộ giao thức mạng bên ngoài."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong lexical scoping, một biến tự do trong hàm thường được tìm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phạm vi của hàm đã gọi nó gần nhất"
+            explanation: "Sai vì tra cứu theo hàm gọi gần nhất trên call stack là đặc trưng của dynamic scoping, không phải lexical scoping."
+          - id: "B"
+            answer: "Phạm vi của luồng đang thực thi hàm"
+            explanation: "Sai vì lexical scoping dựa trên cấu trúc lồng nhau của mã nguồn, không phụ thuộc vào luồng thực thi cụ thể nào đang chạy hàm."
+          - id: "C"
+            answer: "Phạm vi của đối tượng cấp phát gần đây"
+            explanation: "Sai vì thứ tự cấp phát đối tượng trên heap không quyết định việc gắn kết tên biến tự do trong lexical scoping."
+          - id: "D"
+            answer: "Phạm vi tại chỗ khai báo hàm trong mã"
+            explanation: "Đúng vì lexical scoping (static scoping) giải quyết biến tự do dựa vào các khối bao quanh nơi hàm được định nghĩa trong mã nguồn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Dynamic scoping khác lexical scoping chủ yếu tại điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tra cứu biến dựa vào chuỗi lời gọi hiện hành"
+            explanation: "Đúng vì dynamic scoping tìm biến bằng cách lần ngược các khung gọi trên call stack tại thời điểm chạy thay vì vị trí định nghĩa trong mã."
+          - id: "B"
+            answer: "Tra cứu biến dựa vào vị trí khai báo trong mã"
+            explanation: "Sai vì tra cứu theo cấu trúc lồng khối tại vị trí khai báo là cơ chế của lexical scoping."
+          - id: "C"
+            answer: "Tra cứu biến dựa vào địa chỉ vật lý trong heap"
+            explanation: "Sai vì cả dynamic scoping lẫn lexical scoping đều phân giải theo tên định danh và phạm vi, không dựa vào địa chỉ vật lý của heap."
+          - id: "D"
+            answer: "Tra cứu biến dựa vào thứ tự khai báo kiểu dữ liệu"
+            explanation: "Sai vì thứ tự khai báo kiểu dữ liệu không quyết định cách gắn kết tên biến trong quy tắc phạm vi động hay tĩnh."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một closure thường mang theo những thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thân hàm và trạng thái của mọi thread"
+            explanation: "Sai vì closure chỉ giữ các biến tự do thuộc phạm vi bao quanh nơi nó được tạo chứ không chụp trạng thái của toàn bộ thread."
+          - id: "B"
+            answer: "Thân hàm cùng môi trường biến được giữ lại"
+            explanation: "Đúng vì closure kết hợp phần mã thực thi của hàm với môi trường tham chiếu tới các biến tự do từ phạm vi lexical bên ngoài ngay cả khi phạm vi đó đã thoát."
+          - id: "C"
+            answer: "Thân hàm và danh sách mọi module đã nạp"
+            explanation: "Sai vì danh sách module toàn cục thuộc môi trường chương trình nói chung chứ không phải thành phần định nghĩa nên một closure."
+          - id: "D"
+            answer: "Thân hàm và vùng nhớ toàn bộ tiến trình"
+            explanation: "Sai vì closure chỉ bắt giữ các biến liên quan trong phạm vi bao quanh, không đóng gói toàn bộ không gian nhớ của tiến trình."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi khai báo biến x trong khối con trùng tên x của khối ngoài, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến ngoài tự chuyển thành giá trị hằng"
+            explanation: "Sai vì khai báo trùng tên ở khối trong không làm thay đổi tính bất biến hay khả năng gán lại của biến ở khối ngoài."
+          - id: "B"
+            answer: "Biến ngoài bị xóa khỏi bộ nhớ ngay lập tức"
+            explanation: "Sai vì biến ngoài vẫn tồn tại với vòng đời của nó và lại truy cập được bình thường sau khi thoát khỏi khối con."
+          - id: "C"
+            answer: "Biến trong che tên biến ngoài tại khối đó"
+            explanation: "Đúng vì đây là hiện tượng variable shadowing: trong phạm vi khối con, tên x tham chiếu tới biến cục bộ mới và tạm che biến x cùng tên ở khối ngoài."
+          - id: "D"
+            answer: "Biến trong tự dùng chung địa chỉ với biến ngoài"
+            explanation: "Sai vì biến khai báo mới trong khối con là một gắn kết riêng biệt, không trỏ chung vùng nhớ với biến ngoài."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Truyền tham số và bộ nhớ runtime"
+    questions:
+      - index: 0
+        question: "Với Java, truyền một tham chiếu đối tượng làm tham số có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tham số trỏ trực tiếp tới biến của caller"
+            explanation: "Sai vì Java không dùng pass-by-reference theo nghĩa trỏ tới ô biến gốc của caller để hàm có thể gán lại biến đó."
+          - id: "B"
+            answer: "Giá trị tham chiếu được sao chép cho hàm"
+            explanation: "Đúng vì Java luôn truyền theo giá trị (pass-by-value): giá trị của tham chiếu (con trỏ tới đối tượng) được sao chép vào tham số hình thức của hàm."
+          - id: "C"
+            answer: "Một đối tượng mới được sao chép sâu vào hàm"
+            explanation: "Sai vì Java không tự động sao chép sâu (deep copy) đối tượng khi truyền tham số; bản sao tham chiếu vẫn trỏ tới cùng một đối tượng trên heap."
+          - id: "D"
+            answer: "Biến caller luôn đổi khi gán lại tham số"
+            explanation: "Sai vì gán lại tham số bên trong hàm chỉ thay đổi bản sao cục bộ của tham chiếu, không làm biến bên caller trỏ sang đối tượng khác."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Hai biến cùng tham chiếu một đối tượng mutable có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai biến luôn được cấp phát hai heap riêng"
+            explanation: "Sai vì cả hai biến giữ hai tham chiếu trỏ tới cùng một thực thể trên heap chứ không tạo bản thể riêng biệt."
+          - id: "B"
+            answer: "Mọi thay đổi trên đối tượng đều bị bỏ qua"
+            explanation: "Sai vì đối tượng có trạng thái thay đổi được (mutable) sẽ lưu lại các chỉnh sửa trạng thái bình thường."
+          - id: "C"
+            answer: "Trình biên dịch luôn tách các đối tượng ra"
+            explanation: "Sai vì trình biên dịch không tự tách một đối tượng bị alias thành nhiều đối tượng riêng khi nó có thể bị thay đổi qua nhiều đường tham chiếu."
+          - id: "D"
+            answer: "Sửa đối tượng qua một biến ảnh hưởng biến kia"
+            explanation: "Đúng vì hiện tượng aliasing làm mọi thao tác thay đổi trạng thái nội tại qua một biến đều hiển thị trực tiếp khi đọc qua biến còn lại."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong mô hình runtime phổ biến, call stack thường chứa dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khung gọi chứa địa chỉ trả về và biến cục bộ"
+            explanation: "Đúng vì mỗi lời gọi hàm đẩy một stack frame lên call stack để lưu địa chỉ quay về, tham số, biến cục bộ và trạng thái lưu tạm của lời gọi đó."
+          - id: "B"
+            answer: "Mọi đối tượng còn sống qua nhiều lời gọi hàm"
+            explanation: "Sai vì dữ liệu sống vượt quá vòng đời một lời gọi hàm thường được cấp phát trên heap chứ không nằm cố định trên call stack."
+          - id: "C"
+            answer: "Toàn bộ mã nguồn của chương trình và thư viện"
+            explanation: "Sai vì mã thực thi đã biên dịch được nạp ở phân vùng mã riêng, còn mã nguồn gốc không lưu trên call stack khi chạy."
+          - id: "D"
+            answer: "Tất cả dữ liệu đã ghi lên hệ thống tệp vật lý"
+            explanation: "Sai vì dữ liệu trên ổ đĩa được quản lý bởi hệ điều hành và hệ thống tệp, không thuộc call stack của tiến trình."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Garbage collector dựa trên reachability có thể thu gom khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng vẫn còn được root tham chiếu tới"
+            explanation: "Sai vì miễn là còn truy cập được từ GC root thì đối tượng vẫn đang sống (live) và tuyệt đối không được thu gom."
+          - id: "B"
+            answer: "Đối tượng không còn đường tới từ các GC root"
+            explanation: "Đúng vì trong tracing GC, một đối tượng trở thành rác có thể thu hồi ngay khi không còn chuỗi tham chiếu nào nối từ tập GC root tới nó, kể cả khi tự tham chiếu vòng lẫn nhau."
+          - id: "C"
+            answer: "Đối tượng có nhiều tham chiếu từ các object khác"
+            explanation: "Sai vì ngay cả khi một cụm đối tượng tham chiếu lẫn nhau nhiều lần nhưng bị cô lập hoàn toàn khỏi GC root thì chúng vẫn bị thu gom; ngược lại nếu nối được tới root thì không thể thu."
+          - id: "D"
+            answer: "Đối tượng vừa được truyền qua tham số của hàm"
+            explanation: "Sai vì trong lúc hàm đang chạy, tham số trên stack frame chính là một GC root giữ cho đối tượng còn khả năng tiếp cận."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Hệ kiểu, đa hình và khớp mẫu"
+    questions:
+      - index: 0
+        question: "Suy luận kiểu trong ngôn ngữ có hệ kiểu tĩnh thường có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu chỉ được gán lần đầu khi chương trình chạy"
+            explanation: "Sai vì gán kiểu khi chạy là đặc trưng của hệ kiểu động, không phải suy luận kiểu tĩnh lúc biên dịch."
+          - id: "B"
+            answer: "Mọi biến đều nhận kiểu động và thay đổi tùy ý"
+            explanation: "Sai vì biến được suy luận kiểu vẫn có một kiểu tĩnh cố định sau khi biên dịch chứ không đổi kiểu tự do lúc chạy."
+          - id: "C"
+            answer: "Compiler xác định kiểu từ biểu thức và ràng buộc"
+            explanation: "Đúng vì type inference cho phép bỏ bớt chú thích kiểu tường minh trong khi trình biên dịch vẫn suy ra và kiểm tra đầy đủ kiểu tĩnh từ ngữ cảnh sử dụng."
+          - id: "D"
+            answer: "Compiler bỏ qua kiểm tra kiểu cho các biến suy ra"
+            explanation: "Sai vì trình biên dịch vẫn thực thi kiểm tra kiểu nghiêm ngặt đối với các kiểu vừa suy luận được."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Parametric polymorphism cho phép điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hàm tự chọn các nhánh theo lớp runtime của đối số"
+            explanation: "Sai vì phân phối phương thức dựa vào lớp cụ thể lúc chạy là subtype polymorphism (dynamic dispatch), không phải parametric polymorphism."
+          - id: "B"
+            answer: "Một cài đặt dùng với nhiều kiểu qua tham số kiểu"
+            explanation: "Đúng vì parametric polymorphism (generics) cho phép viết một hàm hoặc kiểu dữ liệu tổng quát theo tham số kiểu T mà vẫn bảo đảm an toàn kiểu tĩnh."
+          - id: "C"
+            answer: "Hàm tự đổi tên kiểu theo chuỗi đầu vào khi chạy"
+            explanation: "Sai vì tham số kiểu được tham số hóa ở mức hệ kiểu chứ không đổi tên kiểu theo dữ liệu chuỗi lúc chạy."
+          - id: "D"
+            answer: "Mỗi kiểu luôn cần một bản sao mã thủ công riêng"
+            explanation: "Sai vì mục tiêu chính của parametric polymorphism là tránh viết lặp lại cùng một logic cho từng kiểu dữ liệu cụ thể."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Thay thế một subtype cho base type an toàn đòi hỏi điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Subtype luôn có nhiều trường dữ liệu hơn base"
+            explanation: "Sai vì số lượng trường dữ liệu nhiều hơn không bảo đảm hành vi tương thích nếu subtype phá vỡ hợp đồng của base type."
+          - id: "B"
+            answer: "Subtype được phép đổi mọi hậu điều kiện của base"
+            explanation: "Sai vì nếu subtype làm yếu hậu điều kiện hoặc siết chặt tiền điều kiện so với base type thì mã gọi qua base type sẽ bị hỏng giả định."
+          - id: "C"
+            answer: "Subtype chỉ dùng phương thức private của chính nó"
+            explanation: "Sai vì phương thức private không định nghĩa giao diện thay thế công khai khi dùng subtype dưới dạng base type."
+          - id: "D"
+            answer: "Subtype giữ các cam kết hành vi mà base yêu cầu"
+            explanation: "Đúng vì theo nguyên lý thay thế Liskov, subtype phải bảo toàn bất biến, tiền điều kiện và hậu điều kiện mà mã sử dụng base type kỳ vọng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Kiểu tổng (sum type) như Either<Error,Value> biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị thuộc một trong các nhánh được khai báo"
+            explanation: "Đúng vì kiểu tổng (tagged union / discriminated union) biểu diễn tập giá trị rời rạc mà tại một thời điểm biến chỉ mang đúng một biến thể, hoặc Error hoặc Value."
+          - id: "B"
+            answer: "Giá trị luôn giữ đồng thời cả hai nhánh dữ liệu"
+            explanation: "Sai vì chứa đồng thời các thành phần dữ liệu là đặc trưng của kiểu tích (product type như struct hay tuple), không phải sum type."
+          - id: "C"
+            answer: "Giá trị chỉ có thể tạo bằng phép cộng số nguyên"
+            explanation: "Sai vì tên gọi sum type bắt nguồn từ số lượng khả năng bằng tổng kích thước các nhánh trong đại số kiểu, không liên quan phép cộng số học."
+          - id: "D"
+            answer: "Giá trị luôn phải chứa một danh sách các kiểu"
+            explanation: "Sai vì giá trị của sum type chỉ thuộc đúng một trường hợp cụ thể tại mỗi thời điểm, không phải một tập hợp danh sách kiểu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Kiểm tra exhaustive pattern matching với enum giúp phát hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trình tự khớp mẫu chạy theo thời gian tuyến tính"
+            explanation: "Sai vì kiểm tra tính đầy đủ (exhaustiveness) nhằm xác minh phủ hết các trường hợp của kiểu dữ liệu chứ không phân tích độ phức tạp thời gian."
+          - id: "B"
+            answer: "Mọi mẫu có thể được chạy trên nhiều thread đồng thời"
+            explanation: "Sai vì khớp mẫu đầy đủ là tính chất kiểm tra tĩnh ở trình biên dịch, không biến các nhánh match thành thực thi song song đa luồng."
+          - id: "C"
+            answer: "Bộ nhớ dành cho mọi biến thể được cấp phát bằng nhau"
+            explanation: "Sai vì việc bố trí kích thước bộ nhớ các biến thể thuộc phần biểu diễn kiểu dữ liệu, không phải mục đích của kiểm tra exhaustive."
+          - id: "D"
+            answer: "Một hoặc nhiều biến thể chưa được xử lý trong match"
+            explanation: "Đúng vì trình biên dịch đối chiếu tập biến thể của enum với các nhánh match và báo lỗi ngay lúc biên dịch nếu có biến thể bị bỏ sót."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Lập trình hàm và biểu diễn lỗi"
+    questions:
+      - index: 0
+        question: "Referential transparency của biểu thức thuần có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay biểu thức bằng tên biến mà không cần kiểu dữ liệu"
+            explanation: "Sai vì referential transparency nói về khả năng thay thế biểu thức bằng kết quả giá trị của nó chứ không liên quan đến việc bỏ qua kiểu dữ liệu."
+          - id: "B"
+            answer: "Thay biểu thức bằng mã bytecode nhưng vẫn giữ cú pháp"
+            explanation: "Sai vì chuyển sang bytecode là vấn đề biểu diễn mã thực thi của trình biên dịch, không phải tính chất ngữ nghĩa của biểu thức thuần."
+          - id: "C"
+            answer: "Có thể thay biểu thức bằng giá trị mà giữ hành vi"
+            explanation: "Đúng vì biểu thức thuần không có tác dụng phụ và chỉ phụ thuộc đầu vào, nên thay biểu thức bằng giá trị kết quả tại mọi chỗ xuất hiện không làm thay đổi hành vi chương trình."
+          - id: "D"
+            answer: "Thay biểu thức bằng lời gọi I/O nhưng kết quả vẫn cố định"
+            explanation: "Sai vì lời gọi I/O tạo ra tác dụng phụ và phụ thuộc trạng thái bên ngoài nên thường phá vỡ tính referential transparency."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Call-by-need khác eager evaluation ở điểm cơ bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá đối số trước cả khi gọi hàm"
+            explanation: "Sai vì đánh giá đối số trước khi đi vào thân hàm là cơ chế của eager evaluation (call-by-value), không phải call-by-need."
+          - id: "B"
+            answer: "Chỉ tính khi cần và ghi nhớ kết quả tính"
+            explanation: "Đúng vì call-by-need (lazy evaluation với memoization) trì hoãn việc tính biểu thức tới khi giá trị thực sự được dùng và lưu kết quả để không phải tính lại ở các lần dùng sau."
+          - id: "C"
+            answer: "Tính lại đối số ở mỗi lần dùng trong hàm"
+            explanation: "Sai vì tính lại đối số ở mỗi lần tham chiếu là cơ chế call-by-name, còn call-by-need chỉ tính tối đa một lần rồi dùng lại kết quả."
+          - id: "D"
+            answer: "Luôn tính mọi nhánh điều kiện trước khi chọn"
+            explanation: "Sai vì cả eager lẫn lazy trong câu lệnh điều kiện thông thường đều không ép tính sẵn toàn bộ các nhánh không được chọn."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Hàm bậc cao được nhận diện bằng đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận hàm làm tham số hoặc trả về một hàm"
+            explanation: "Đúng vì higher-order function xem hàm như giá trị hạng nhất, có thể truyền một hàm khác vào làm đối số hoặc tạo và trả về một hàm mới."
+          - id: "B"
+            answer: "Chạy nhanh hơn hàm thường do bỏ qua bước gọi stack"
+            explanation: "Sai vì hàm bậc cao là khái niệm trừu tượng hóa hành vi, không mặc nhiên bỏ qua call stack hay chạy nhanh hơn hàm thông thường."
+          - id: "C"
+            answer: "Gắn riêng với ngôn ngữ có hệ kiểu động lúc chạy"
+            explanation: "Sai vì hàm bậc cao phổ biến trong nhiều ngôn ngữ kiểu tĩnh như Haskell, Rust, Scala hay Java với lambda và functional interface."
+          - id: "D"
+            answer: "Yêu cầu khai báo lớp cha trước khi định nghĩa hàm"
+            explanation: "Sai vì hàm bậc cao không đòi hỏi phân cấp kế thừa lớp cha; đó là đặc trưng của thiết kế hướng đối tượng cổ điển."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trả Result<Value,Error> thay vì ném exception thể hiện hướng xử lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lỗi bắt buộc bị bỏ qua ở phần gọi hàm"
+            explanation: "Sai vì ngược lại, trả về Result buộc caller kiểm tra hoặc giải gói giá trị kết quả mới lấy được Value, giúp lỗi khó bị bỏ quên âm thầm."
+          - id: "B"
+            answer: "Lỗi tự động được sửa bằng runtime của ngôn ngữ"
+            explanation: "Sai vì Result chỉ mô hình hóa khả năng thất bại trong kiểu trả về; logic xử lý hay khôi phục lỗi vẫn do lập trình viên viết."
+          - id: "C"
+            answer: "Thành công hoặc lỗi được biểu diễn bằng giá trị"
+            explanation: "Đúng vì thay cho luồng nhảy phi cục bộ của exception, hàm trả về một giá trị kiểu tổng tường minh biểu thị nhánh thành công Value hoặc nhánh lỗi Error."
+          - id: "D"
+            answer: "Trạng thái lỗi được chuyển thành log toàn cục"
+            explanation: "Sai vì kiểu Result giữ thông tin lỗi cục bộ ngay trong giá trị trả về của hàm chứ không đẩy ra bộ ghi log toàn cục."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Đồng thời, siêu lập trình, DSL và VM"
+    questions:
+      - index: 0
+        question: "Hai thread ghi đọc cùng một biến chia sẻ mà thiếu đồng bộ có thể gặp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Data race cho kết quả phụ thuộc lịch thực thi"
+            explanation: "Đúng vì truy cập đồng thời không đồng bộ vào cùng vùng nhớ trong đó có ít nhất một thao tác ghi sẽ gây data race, khiến kết quả không xác định theo thứ tự lập lịch."
+          - id: "B"
+            answer: "Dead code khiến compiler tự xóa mọi truy cập"
+            explanation: "Sai vì dead code là đoạn mã không bao giờ chạy tới, khác với việc hai thread tranh chấp dữ liệu chia sẻ."
+          - id: "C"
+            answer: "Memory leak xảy ra ở mọi lần đọc dữ liệu"
+            explanation: "Sai vì thiếu đồng bộ gây sai lệch dữ liệu hoặc hành vi bất định chứ không tự động tạo memory leak ở mỗi lần đọc."
+          - id: "D"
+            answer: "Stack overflow ngay khi tạo thread thứ hai"
+            explanation: "Sai vì stack overflow xảy ra khi dùng cạn bộ nhớ ngăn xếp như đệ quy quá sâu, không phải hệ quả trực tiếp của đọc ghi không đồng bộ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong mô hình async/await phổ biến, await trên tác vụ chưa hoàn tất làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn toàn bộ tiến trình đến khi tác vụ kết thúc"
+            explanation: "Sai vì cơ chế async/await nhường quyền điều khiển để luồng hoặc event loop tiếp tục xử lý việc khác thay vì khóa chết tiến trình."
+          - id: "B"
+            answer: "Gọi lại toàn bộ chương trình từ điểm vào ban đầu"
+            explanation: "Sai vì await chỉ lưu phần tiếp tục (continuation) của tác vụ hiện tại và nối lại từ đúng điểm chờ khi có kết quả."
+          - id: "C"
+            answer: "Sao chép toàn bộ heap của thread đang thực thi"
+            explanation: "Sai vì mô hình async/await dựa trên máy trạng thái hoặc continuation gọn nhẹ chứ không nhân bản toàn bộ heap."
+          - id: "D"
+            answer: "Tạm dừng tác vụ để chờ kết quả bất đồng bộ"
+            explanation: "Đúng vì khi biểu thức được await chưa xong, tác vụ hiện tại tạm treo (suspend) để trả luồng điều khiển và chỉ chạy tiếp khi tác vụ chờ hoàn tất."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Hygienic macro chủ yếu giải quyết vấn đề gì khi mở rộng mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tránh tạo thêm bytecode so với hàm thông thường"
+            explanation: "Sai vì macro mở rộng mã tại chỗ trước khi biên dịch nên thường làm tăng kích thước mã sinh ra chứ không nhằm giảm bytecode."
+          - id: "B"
+            answer: "Tránh bắt nhầm biến do xung đột tên khi mở rộng"
+            explanation: "Đúng vì hygienic macro tách biệt phạm vi định danh do macro sinh ra với phạm vi tại nơi gọi, ngăn lỗi variable capture ngoài ý muốn."
+          - id: "C"
+            answer: "Tránh nạp thêm thư viện trong bước liên kết build"
+            explanation: "Sai vì tính vệ sinh tên biến trong macro không thay thế hay loại bỏ việc liên kết thư viện phụ thuộc của dự án."
+          - id: "D"
+            answer: "Tránh kiểm tra kiểu cho mọi biểu thức được tạo ra"
+            explanation: "Sai vì mã sau khi macro mở rộng vẫn đi qua bước kiểm tra cú pháp và kiểm tra kiểu bình thường của trình biên dịch."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Điểm khác biệt điển hình giữa internal DSL và external DSL là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Internal DSL luôn được chạy nhanh hơn external DSL"
+            explanation: "Sai vì tốc độ thực thi phụ thuộc cách biên dịch hay thông dịch phía sau chứ internal DSL không mặc định nhanh hơn external DSL."
+          - id: "B"
+            answer: "Internal DSL bắt buộc có parser ngữ pháp hoàn toàn riêng"
+            explanation: "Sai vì xây dựng lexer và parser riêng từ đầu là đặc trưng của external DSL, không phải internal DSL."
+          - id: "C"
+            answer: "Internal DSL tận dụng cú pháp của ngôn ngữ chủ"
+            explanation: "Đúng vì internal DSL được nhúng trực tiếp bằng các cấu trúc hợp lệ của ngôn ngữ lập trình chủ (như fluent API, builder, operator), kế thừa sẵn trình biên dịch và công cụ của ngôn ngữ đó."
+          - id: "D"
+            answer: "Internal DSL không thể mô tả quy tắc nghiệp vụ"
+            explanation: "Sai vì cả internal DSL lẫn external DSL đều được thiết kế để diễn đạt trực quan quy tắc nghiệp vụ trong một miền bài toán cụ thể."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Đối với ngôn ngữ biên dịch sang bytecode rồi chạy trên VM, nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "VM chỉ đọc mã nguồn mà không nạp bytecode"
+            explanation: "Sai vì trình biên dịch đã chuyển mã nguồn thành bytecode từ trước để VM nạp và thực thi định dạng trung gian này."
+          - id: "B"
+            answer: "Bytecode luôn là mã máy cho duy nhất một CPU"
+            explanation: "Sai vì bytecode là tập lệnh trung gian độc lập nền tảng dành cho máy ảo, giúp chạy trên nhiều kiến trúc CPU khác nhau có cài đặt VM."
+          - id: "C"
+            answer: "Biên dịch bytecode loại bỏ mọi bước thực thi runtime"
+            explanation: "Sai vì chương trình bytecode vẫn cần môi trường runtime của VM để cấp phát bộ nhớ, quản lý rác, thông dịch hoặc biên dịch JIT khi chạy."
+          - id: "D"
+            answer: "VM thực thi bytecode bằng thông dịch hoặc JIT"
+            explanation: "Đúng vì máy ảo nạp bytecode rồi hoặc thông dịch từng chỉ thị, hoặc biên dịch nóng (JIT) các đoạn mã chạy nhiều sang mã máy bản địa để tăng tốc."
+        correctAnswerId: "D"

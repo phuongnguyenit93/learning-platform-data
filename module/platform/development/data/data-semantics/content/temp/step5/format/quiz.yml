@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Ngữ cảnh, thuật ngữ và định danh nghiệp vụ"
+    questions:
+      - index: 0
+        question: "Hai hệ thống cùng lưu `status` dạng string nhưng hiểu `DONE` khác nhau. Lỗi nào xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sai khác ngữ nghĩa dù kiểu dữ liệu hai bên giống nhau"
+            explanation: "Đúng: Hai hệ thống giống nhau về tên trường và kiểu kỹ thuật (string) nhưng gắn ý nghĩa nghiệp vụ khác nhau cho cùng giá trị DONE, đây là xung đột ngữ nghĩa dữ liệu (semantic mismatch)."
+          - id: "B"
+            answer: "Sai kiểu JSON vì một hệ thống không nhận giá trị string"
+            explanation: "Sai: Giá trị DONE vẫn hợp lệ về mặt cú pháp JSON kiểu string ở cả hai hệ thống."
+          - id: "C"
+            answer: "Sai định dạng file vì trường có tên giống nhau"
+            explanation: "Sai: Định dạng file và tên trường vẫn khớp nhau hoàn toàn; vấn đề nằm ở cách diễn giải giá trị."
+          - id: "D"
+            answer: "Sai tính duy nhất vì nhiều trạng thái trùng ký tự"
+            explanation: "Sai: Một trạng thái có giá trị DONE ở hai hệ thống khác nhau không phải lỗi trùng khóa duy nhất."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong business glossary, một thuật ngữ dữ liệu nên được mô tả bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên cột kỹ thuật và độ dài tối đa của kiểu dữ liệu"
+            explanation: "Sai: Tên cột và độ dài kiểu dữ liệu chỉ là metadata kỹ thuật, không giải thích ý nghĩa nghiệp vụ cho người dùng."
+          - id: "B"
+            answer: "Tên file xuất báo cáo cùng lịch chạy của job batch"
+            explanation: "Sai: Tên file báo cáo và lịch chạy job chỉ phản ánh vận hành kỹ thuật, không định nghĩa khái niệm nghiệp vụ."
+          - id: "C"
+            answer: "Định nghĩa, ví dụ, ngữ cảnh và người sở hữu"
+            explanation: "Đúng: Từ điển thuật ngữ nghiệp vụ (business glossary) cần nêu định nghĩa chuẩn, ví dụ minh họa, ngữ cảnh áp dụng và data owner chịu trách nhiệm để các nhóm hiểu thống nhất."
+          - id: "D"
+            answer: "Nơi đặt database và số kết nối hiện đang mở"
+            explanation: "Sai: Vị trí đặt database và số kết nối là thông tin hạ tầng vận hành, không mô tả ngữ nghĩa thuật ngữ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Hai nhóm báo cáo dùng trường `revenue` nhưng ra số khác. Cần làm rõ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trường có kiểu `decimal` hay `double` trong Java"
+            explanation: "Sai: Kiểu decimal hay double chỉ gây sai số làm tròn nhỏ khi tính tiền, không giải thích sự sai lệch định nghĩa nghiệp vụ lớn giữa các báo cáo."
+          - id: "B"
+            answer: "Cột có tạo index tại hệ thống nguồn hay chưa"
+            explanation: "Sai: Index giúp tăng tốc truy vấn chứ không làm thay đổi giá trị tính toán của trường revenue."
+          - id: "C"
+            answer: "Doanh thu trước hay sau giảm trừ và theo kỳ nào"
+            explanation: "Đúng: Cần làm rõ công thức nghiệp vụ của revenue như tính gộp trước hay sau chiết khấu/thuế/hoàn trả (gross vs net) và phạm vi kỳ kế toán áp dụng."
+          - id: "D"
+            answer: "Bảng báo cáo có được phân vùng theo tháng không"
+            explanation: "Sai: Phân vùng bảng theo tháng là kỹ thuật lưu trữ vật lý, không làm thay đổi định nghĩa con số doanh thu."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi cùng khái niệm có tên `client` và `customer`, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo hai mã nghiệp vụ khác nhau cho mỗi tên đang dùng"
+            explanation: "Sai: Tạo hai mã nghiệp vụ tách biệt cho cùng một khái niệm sẽ nhân đôi thực thể và làm gãy tích hợp dữ liệu."
+          - id: "B"
+            answer: "Chỉ đổi mọi tên cột thành chuỗi ngắn trong database"
+            explanation: "Sai: Rút gọn tên cột kỹ thuật trong database không giải quyết được việc các bên hiểu khác nhau về khái niệm."
+          - id: "C"
+            answer: "Giữ hai định nghĩa đối lập để không phải đổi schema"
+            explanation: "Sai: Giữ hai định nghĩa đối lập cho cùng một khái niệm khiến dữ liệu liên hệ thống mâu thuẫn."
+          - id: "D"
+            answer: "Thống nhất thuật ngữ chuẩn và ánh xạ tên khác"
+            explanation: "Đúng: Cần chọn một thuật ngữ chuẩn (canonical term) trong glossary và lập bảng ánh xạ các tên đồng nghĩa (synonym) như client/customer về cùng khái niệm đó."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao mã định danh khách hàng thường tốt hơn tên hiển thị để join?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên luôn duy nhất nếu đã được chuẩn hóa kiểu Unicode"
+            explanation: "Sai: Ngay cả khi chuẩn hóa Unicode, nhiều khách hàng khác nhau vẫn có thể trùng tên hiển thị."
+          - id: "B"
+            answer: "Mã có quy tắc ổn định, còn tên có thể đổi hoặc trùng"
+            explanation: "Đúng: Mã định danh (ID) được cấp phát ổn định và duy nhất trong phạm vi định nghĩa, còn tên hiển thị dễ bị trùng lặp hoặc thay đổi theo thời gian."
+          - id: "C"
+            answer: "Mã định danh tự mang đủ ý nghĩa mọi trường nghiệp vụ"
+            explanation: "Sai: Mã định danh (nhất là surrogate key) thường không chứa toàn bộ thông tin nghiệp vụ, và điều đó giúp nó ổn định hơn."
+          - id: "D"
+            answer: "Tên hiển thị luôn được cập nhật đồng thời giữa hệ thống"
+            explanation: "Sai: Tên hiển thị có thể bị sửa ở một hệ thống mà không đồng bộ tức thời sang hệ thống khác, khiến phép join theo tên bị gãy."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong dữ liệu đa tenant, mã `customerId` chỉ duy nhất từng tenant. Khóa nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng `customerId` mà bỏ mọi thông tin tenant"
+            explanation: "Sai: Chỉ dùng customerId khi gộp dữ liệu nhiều tenant sẽ gây đụng độ khóa giữa các khách hàng thuộc các tenant khác nhau."
+          - id: "B"
+            answer: "Kết hợp `tenantId` và `customerId` khi định danh"
+            explanation: "Đúng: Khi customerId chỉ có tính duy nhất cục bộ theo từng tenant, định danh toàn cục bắt buộc phải là khóa tổ hợp (tenantId, customerId)."
+          - id: "C"
+            answer: "Chỉ dùng tên khách hàng làm khóa toàn bộ hệ thống"
+            explanation: "Sai: Tên khách hàng không duy nhất giữa các khách hàng và cũng không gắn ranh giới tenant."
+          - id: "D"
+            answer: "Dùng ngày cập nhật thay cho định danh khách hàng"
+            explanation: "Sai: Ngày cập nhật hoàn toàn có thể trùng nhau giữa nhiều bản ghi và thay đổi theo thời gian, không thể làm khóa định danh."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Hai API dùng mã trạng thái khác nhau cho cùng nghiệp vụ. Cách tích hợp nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép mọi mã nguồn thành chuỗi viết hoa rồi so thẳng"
+            explanation: "Sai: Đổi chữ hoa/thường chỉ giải quyết sai khác kiểu chữ, không ánh xạ được hai bộ mã có ký hiệu hoàn toàn khác nhau."
+          - id: "B"
+            answer: "Giữ nguyên mọi mã và coi những ký tự giống là đồng nghĩa"
+            explanation: "Sai: Hai hệ thống có thể dùng mã giống nhau nhưng mang nghĩa khác nhau, hoặc mã khác nhau cho cùng nghĩa, nên không thể gộp trực tiếp theo ký tự."
+          - id: "C"
+            answer: "Đổi kiểu dữ liệu mã thành số nhưng giữ nguyên nhãn"
+            explanation: "Sai: Đổi kiểu dữ liệu sang số mà không quy đổi ngữ nghĩa vẫn giữ nguyên sự sai lệch giữa hai hệ thống."
+          - id: "D"
+            answer: "Tạo bảng ánh xạ từ mã nguồn sang nghĩa chuẩn đích"
+            explanation: "Đúng: Cần xây dựng bảng ánh xạ ngữ nghĩa tường minh (semantic mapping table) từ tập mã nguồn sang bộ mã chuẩn ở hệ thống đích và kiểm tra các trường hợp chưa ánh xạ."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Đơn vị đo, thời gian và quy ước giá trị thiếu"
+    questions:
+      - index: 0
+        question: "Nguồn A đo khối lượng bằng kg, nguồn B dùng lb. Cần làm gì trước khi so sánh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuẩn hóa đơn vị và chuyển đổi bằng hệ số tương ứng"
+            explanation: "Đúng: Cần gắn rõ đơn vị đo và quy đổi về cùng một đơn vị chuẩn (chẳng hạn đổi lb sang kg theo hệ số chuẩn 1 lb = 0.45359237 kg) trước khi so sánh hay tổng hợp."
+          - id: "B"
+            answer: "Chỉ ép cả hai trường về cùng kiểu số thập phân"
+            explanation: "Sai: Ép cùng kiểu số thập phân chỉ đồng nhất kiểu kỹ thuật, con số vẫn lệch hơn 2.2 lần vì khác đơn vị đo."
+          - id: "C"
+            answer: "Chỉ làm tròn hai giá trị về cùng số chữ số"
+            explanation: "Sai: Làm tròn số chữ số không khắc phục được sai khác tỷ lệ giữa kilôgam và pound."
+          - id: "D"
+            answer: "Giữ nguyên số đo vì tên trường ở hai nguồn giống nhau"
+            explanation: "Sai: Trùng tên trường không đồng nghĩa trùng đơn vị đo; cộng hoặc so sánh trực tiếp sẽ tạo ra kết quả sai nghiêm trọng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Để so sánh hai khoản tiền ở hai loại tiền tệ, quy tắc nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã tiền, thời điểm tỷ giá và quy tắc quy đổi rõ ràng"
+            explanation: "Đúng: Muốn quy đổi tiền tệ chính xác và tái lập được, cần đặc tả rõ mã tiền tệ (ISO 4217), mốc thời gian áp dụng tỷ giá (như ngày giao dịch hay cuối kỳ) và nguồn/quy tắc quy đổi."
+          - id: "B"
+            answer: "Số chữ số sau dấu phẩy của hai nguồn dữ liệu"
+            explanation: "Sai: Số chữ số sau dấu phẩy chỉ là quy định hiển thị/làm tròn, không cho biết tỷ lệ chuyển đổi giữa hai đồng tiền."
+          - id: "C"
+            answer: "Tên cột nguồn và tên cột đích trong file mapping"
+            explanation: "Sai: Tên cột mapping chỉ phục vụ ánh xạ cấu trúc trường, không chứa ngữ nghĩa tiền tệ và tỷ giá."
+          - id: "D"
+            answer: "Định dạng dấu phân cách hàng nghìn của chuỗi JSON"
+            explanation: "Sai: Dấu phân cách hàng nghìn thuộc định dạng hiển thị chuỗi, không thay thế quy tắc quy đổi tiền tệ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một mốc `2026-03-01 09:00` không kèm múi giờ có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gây nhầm lẫn giữa kiểu chuỗi và kiểu boolean"
+            explanation: "Sai: Thiếu múi giờ không làm chuỗi bị nhầm thành kiểu boolean."
+          - id: "B"
+            answer: "Thiếu múi giờ khiến thời điểm tuyệt đối mơ hồ"
+            explanation: "Đúng: Nếu không biết múi giờ (ví dụ UTC, +07:00 hay giờ địa phương chuyển đổi DST), cùng một chuỗi ngày giờ có thể ứng với những thời điểm vật lý khác nhau hoàn toàn."
+          - id: "C"
+            answer: "Không thể lưu vào bất kỳ cột timestamp của database"
+            explanation: "Sai: Các hệ quản trị cơ sở dữ liệu vẫn có thể lưu giá trị vào cột TIMESTAMP WITHOUT TIME ZONE, nên rủi ro nằm ở ngữ nghĩa thời điểm chứ không phải không lưu được."
+          - id: "D"
+            answer: "Hai chuỗi cùng độ dài không thể so sánh với nhau"
+            explanation: "Sai: Chuỗi ngày giờ định dạng ISO vẫn so sánh từ điển được, nhưng kết quả so sánh sẽ sai lệch nếu hai bản ghi đến từ hai múi giờ khác nhau."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong data contract, `null` có thể bị hiểu sai nếu thiếu đặc tả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy ước mọi giá trị null tự động đổi thành số 0"
+            explanation: "Sai: Tự động đổi mọi null thành 0 sẽ trộn lẫn giá trị thiếu với giá trị thật bằng 0 (ví dụ số dư 0 hoặc nhiệt độ 0)."
+          - id: "B"
+            answer: "Quy định các field phải sắp xếp theo thứ tự chữ cái"
+            explanation: "Sai: Thứ tự bảng chữ cái của các field không giải thích ý nghĩa của giá trị null."
+          - id: "C"
+            answer: "Cấu hình schema chặn giá trị string dài quá giới hạn"
+            explanation: "Sai: Giới hạn độ dài chuỗi chỉ kiểm tra cú pháp văn bản, không làm rõ ngữ nghĩa khi giá trị bị khuyết."
+          - id: "D"
+            answer: "Phân biệt chưa biết, không áp dụng và cố ý bỏ trống"
+            explanation: "Đúng: Data contract cần quy ước rõ null biểu thị chưa biết (unknown), không áp dụng cho trường hợp này (not applicable) hay người dùng/nguồn cố ý bỏ trống."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao cần phân biệt property vắng mặt và property có giá trị `null`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chúng luôn được mọi consumer hiểu tương đương nhau"
+            explanation: "Sai: Trong nhiều giao thức (như JSON Patch/MERGE), bỏ qua key có nghĩa là giữ nguyên giá trị cũ, còn gửi null có nghĩa là xóa hoặc đặt lại thành rỗng."
+          - id: "B"
+            answer: "Chúng có thể mang hai thông điệp nghiệp vụ khác nhau"
+            explanation: "Đúng: Tùy ngữ cảnh API/sự kiện, property vắng mặt có thể hiểu là không thay đổi hoặc không gửi thông tin, trong khi property mang giá trị null lại mang chủ đích xóa hoặc khẳng định không có giá trị."
+          - id: "C"
+            answer: "Chúng khác nhau duy nhất ở thứ tự key khi serialize"
+            explanation: "Sai: Sự khác biệt cốt lõi nằm ở ý nghĩa cập nhật và ngữ nghĩa thiếu dữ liệu, không phải thứ tự key."
+          - id: "D"
+            answer: "Chúng chỉ ảnh hưởng số lượng index của bảng dữ liệu"
+            explanation: "Sai: Việc có hay không có key trong payload ảnh hưởng trực tiếp tới logic xử lý của consumer, không chỉ là số lượng index."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi số dư bằng `0` là hợp lệ, quy ước missing value nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng số 0 làm mã cho mọi giá trị không được quan sát"
+            explanation: "Sai: Dùng 0 làm sentinel cho giá trị thiếu sẽ khiến hệ thống không phân biệt được tài khoản thực sự có số dư 0 với tài khoản chưa thu thập được số dư."
+          - id: "B"
+            answer: "Giữ số 0 hợp lệ và mã hóa thiếu dữ liệu riêng"
+            explanation: "Đúng: Cần bảo toàn 0 cho giá trị hợp lệ thực sự và tách riêng cách biểu diễn giá trị thiếu (như dùng null kèm cờ trạng thái hoặc mã thiếu dữ liệu riêng ngoài miền hợp lệ)."
+          - id: "C"
+            answer: "Đổi mọi số 0 thành chuỗi trống để tránh hiểu nhầm"
+            explanation: "Sai: Đổi số 0 thành chuỗi trống làm sai lệch kiểu dữ liệu số và vẫn làm mất giá trị số dư hợp lệ bằng 0."
+          - id: "D"
+            answer: "Loại mọi bản ghi số dư bằng 0 khỏi bảng dữ liệu"
+            explanation: "Sai: Loại bỏ các bản ghi có số dư 0 sẽ làm mất dữ liệu hợp lệ và sai lệch các phép thống kê đếm hoặc trung bình."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Miền giá trị, quy đổi và ngữ nghĩa thực thể"
+    questions:
+      - index: 0
+        question: "Một enum `status` có mã `CLOSED` không còn dùng. Cần đặc tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nghĩa mã cũ, mã thay thế và chính sách tương thích"
+            explanation: "Đúng: Khi ngừng dùng (deprecate) một giá trị enum, cần ghi rõ nghĩa lịch sử của mã cũ, mã thay thế tương ứng và chính sách tương thích cho dữ liệu lịch sử/consumer cũ."
+          - id: "B"
+            answer: "Độ dài chuỗi lớn nhất của các mã trạng thái hiện có"
+            explanation: "Sai: Độ dài chuỗi tối đa chỉ phục vụ cấp phát kiểu lưu trữ, không giúp consumer xử lý mã CLOSED cũ."
+          - id: "C"
+            answer: "Thứ tự các mã enum khi hiển thị lên giao diện người dùng"
+            explanation: "Sai: Thứ tự hiển thị trên UI không giải quyết cách chuyển đổi và tương thích ngữ nghĩa của mã đã ngừng."
+          - id: "D"
+            answer: "Kiểu bộ nhớ dùng để lưu trường mã tại thời điểm chạy"
+            explanation: "Sai: Kiểu bộ nhớ lúc chạy không mô tả vòng đời và ý nghĩa thay thế của giá trị enum."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi ánh xạ `shipment_status` từ nguồn sang đích, yêu cầu nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các mã nguồn và đích giữ tương đương nghĩa trạng thái"
+            explanation: "Đúng: Phép ánh xạ phải bảo toàn sự tương đương về trạng thái nghiệp vụ (ví dụ đúng nghĩa đã giao, đang vận chuyển hay hủy), không dựa vào hình thức ký tự."
+          - id: "B"
+            answer: "Các mã chữ nguồn chỉ cần có cùng độ dài với mã đích"
+            explanation: "Sai: Độ dài chuỗi bằng nhau hoàn toàn không bảo đảm hai mã mang cùng ý nghĩa trạng thái giao hàng."
+          - id: "C"
+            answer: "Các mã nguồn chỉ cần được chuyển sang chữ in hoa"
+            explanation: "Sai: Chuyển sang chữ in hoa chỉ chuẩn hóa định dạng chữ viết, không ánh xạ được các mã có ngữ nghĩa hoặc tên gọi khác nhau."
+          - id: "D"
+            answer: "Các mã đích phải được sắp xếp theo thứ tự bảng chữ cái"
+            explanation: "Sai: Thứ tự bảng chữ cái của tập mã đích không liên quan đến tính đúng đắn của phép ánh xạ trạng thái."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Hai nhóm gọi người dùng `active` nhưng một bên tính 7 ngày, bên kia 30 ngày. Cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên trường về một mã snake_case thống nhất ở hai nơi"
+            explanation: "Sai: Đổi tên về snake_case chỉ thống nhất quy ước đặt tên kỹ thuật, không giải quyết độ lệch giữa cửa sổ 7 ngày và 30 ngày."
+          - id: "B"
+            answer: "Ép cả hai giá trị sang cùng một kiểu boolean trong bảng"
+            explanation: "Sai: Cả hai bên đều có thể đang dùng kiểu boolean (true/false), vấn đề nằm ở điều kiện để được tính là true."
+          - id: "C"
+            answer: "Thống nhất tiêu chí active và cửa sổ thời gian"
+            explanation: "Đúng: Cần định nghĩa thống nhất tiêu chí thế nào là hành động active và cửa sổ thời gian (7 ngày hay 30 ngày), hoặc đặt hai tên chỉ số tách biệt rõ ràng (như WAU và MAU)."
+          - id: "D"
+            answer: "Đồng bộ lịch chạy batch giữa hai hệ thống nguồn dữ liệu"
+            explanation: "Sai: Đồng bộ giờ chạy batch không khắc phục sự chênh lệch khi hai công thức dùng cửa sổ thời gian khác nhau."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nguồn A mã hóa tỷ lệ `0.15`, nguồn B ghi `15` cho 15%. Cần đặc tả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ chính xác dấu phẩy động của trường tỷ lệ nguồn"
+            explanation: "Sai: Độ chính xác dấu phẩy động không chỉ ra giá trị đang biểu diễn ở thang đo [0, 1] hay thang đo [0, 100]."
+          - id: "B"
+            answer: "Thứ tự các trường khi xuất sang định dạng tệp CSV"
+            explanation: "Sai: Thứ tự cột trong tệp CSV không mô tả quy ước biểu diễn phần trăm."
+          - id: "C"
+            answer: "Số lượng bản ghi tối đa được gửi trong một batch"
+            explanation: "Sai: Kích thước batch là thông số vận chuyển dữ liệu, không liên quan đến thang đo tỷ lệ."
+          - id: "D"
+            answer: "Đơn vị tỷ lệ và cách biểu diễn phần trăm trong dữ liệu"
+            explanation: "Đúng: Cần đặc tả rõ đơn vị và quy ước biểu diễn (tỷ lệ thập phân 0.15 so với điểm phần trăm 15) để pipeline quy đổi nhất quán, tránh sai lệch gấp 100 lần."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Phân biệt `event_time` và `ingestion_time` nhằm tránh nhầm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời điểm Java biên dịch với thời điểm API khởi động"
+            explanation: "Sai: Thời điểm biên dịch và khởi động ứng dụng không phải hai khái niệm thời gian dữ liệu sự kiện."
+          - id: "B"
+            answer: "Thời điểm tạo index với thời điểm tái tổ chức bảng"
+            explanation: "Sai: Thời điểm tạo hay bảo trì index thuộc quản trị cơ sở dữ liệu, không phải ngữ nghĩa dòng sự kiện."
+          - id: "C"
+            answer: "Thời điểm phát sinh nghiệp vụ với thời điểm nhận dữ liệu"
+            explanation: "Đúng: event_time là lúc hành động nghiệp vụ thực sự xảy ra ở nguồn, còn ingestion_time là lúc hệ thống đích nhận được bản ghi; nhầm lẫn sẽ làm sai báo cáo theo ngày khi có dữ liệu đến trễ."
+          - id: "D"
+            answer: "Thời điểm mở socket với thời điểm đóng kết nối"
+            explanation: "Sai: Thời điểm đóng mở kết nối mạng là sự kiện tầng vận chuyển, khác với mốc nghiệp vụ và mốc thu nhận dữ liệu."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Nếu `accountId` và `customerId` đều là UUID, có thể coi là một định danh không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, nếu chuỗi UUID đều dùng cùng số lượng ký tự"
+            explanation: "Sai: Cùng độ dài chuỗi UUID chuẩn không có nghĩa chúng định danh cùng một thực thể nghiệp vụ."
+          - id: "B"
+            answer: "Có, nếu hai giá trị cùng được lưu bằng kiểu string"
+            explanation: "Sai: Kiểu lưu trữ string chỉ là biểu diễn kỹ thuật, không hợp nhất được hai miền định danh khác nhau."
+          - id: "C"
+            answer: "Không, vì UUID không thể truyền ổn định qua định dạng JSON"
+            explanation: "Sai: UUID truyền tốt qua JSON dưới dạng chuỗi; vấn đề ở đây là ngữ nghĩa thực thể chứ không phải khả năng truyền tải."
+          - id: "D"
+            answer: "Không, vì hai UUID có thể trỏ tới hai loại thực thể"
+            explanation: "Đúng: Không thể coi là một vì account và customer là hai loại thực thể khác nhau (một khách hàng có thể có nhiều tài khoản hoặc tách miền ID riêng), dù cùng dùng định dạng UUID."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Đặc tả, kiểm chứng và quản trị ngữ nghĩa"
+    questions:
+      - index: 0
+        question: "Khi một số liệu có nhiều nguồn, metadata nào giúp hiểu số liệu đáng tin hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi nguồn gốc, biến đổi và chủ sở hữu định nghĩa"
+            explanation: "Đúng: Thông tin nguồn gốc dữ liệu (lineage), quy tắc biến đổi/tổng hợp và chủ sở hữu định nghĩa (owner) giúp người dùng kiểm chứng độ tin cậy và hiểu đúng phạm vi của số liệu."
+          - id: "B"
+            answer: "Cấu hình số thread của job dùng để tổng hợp dữ liệu"
+            explanation: "Sai: Số thread xử lý của job là thông số hiệu năng thực thi, không chứng minh được ý nghĩa hay nguồn gốc số liệu."
+          - id: "C"
+            answer: "Phiên bản IDE người lập trình dùng khi tạo cấu trúc bảng"
+            explanation: "Sai: Phiên bản IDE của lập trình viên không liên quan đến ngữ nghĩa và độ tin cậy dữ liệu."
+          - id: "D"
+            answer: "Tên máy chạy dịch vụ và dung lượng RAM đang cấp phát"
+            explanation: "Sai: Tên máy chủ và dung lượng RAM thuộc thông số hạ tầng, không giúp giải thích nguồn gốc hay công thức tính số liệu."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao cần ghi rõ granularity của trường `quantity` khi trao đổi dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy định mọi số lượng phải làm tròn lên số nguyên"
+            explanation: "Sai: Granularity (độ hạt dữ liệu) nói về mức độ chi tiết của bản ghi, không phải quy tắc làm tròn số nguyên."
+          - id: "B"
+            answer: "Phân biệt số lượng theo dòng hàng hay toàn đơn hàng"
+            explanation: "Đúng: Cần chỉ rõ quantity là số lượng trên từng dòng sản phẩm (line item) hay tổng số lượng trên cả đơn hàng để tránh cộng lặp hoặc tính sai tổng khi join/tổng hợp."
+          - id: "C"
+            answer: "Yêu cầu mọi trường quantity mang giá trị số dương"
+            explanation: "Sai: Ràng buộc số dương thuộc kiểm tra miền giá trị (value domain), không phải mô tả độ hạt (granularity)."
+          - id: "D"
+            answer: "Bắt buộc cột được sắp xếp tăng dần trước khi xuất"
+            explanation: "Sai: Thứ tự sắp xếp cột không liên quan đến mức độ chi tiết ngữ nghĩa của bản ghi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một trường `deleted=true` có thể mang nhiều nghĩa. Contract cần làm rõ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu boolean và tên class lưu giữ trường deleted"
+            explanation: "Sai: Kiểu boolean và tên class chỉ cho biết cấu trúc mã, không giải thích hệ quả nghiệp vụ khi deleted=true."
+          - id: "B"
+            answer: "Thời điểm chạy lệnh xóa index trong hệ quản trị"
+            explanation: "Sai: Thời điểm xóa index là thao tác bảo trì vật lý của DB, không phải ý nghĩa trạng thái bản ghi."
+          - id: "C"
+            answer: "Xóa mềm, xóa vật lý hay chỉ ẩn khỏi nghiệp vụ"
+            explanation: "Đúng: Contract cần làm rõ deleted=true là xóa mềm (soft delete vẫn giữ lịch sử), đánh dấu chờ xóa vật lý hay chỉ là ẩn khỏi quy trình nghiệp vụ hiện hành."
+          - id: "D"
+            answer: "Định dạng chữ hoa của tên field trong response API"
+            explanation: "Sai: Quy ước viết hoa tên field trong JSON thuộc chuẩn đặt tên cú pháp, không làm rõ ý nghĩa cờ deleted."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu vẫn giữ tên và kiểu field nhưng đổi nghĩa nghiệp vụ, rủi ro nào lớn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer tự động phát hiện định nghĩa mới qua tên cột"
+            explanation: "Sai: Consumer chỉ đọc dữ liệu theo logic đã lập trình chứ không thể tự suy diễn định nghĩa nghiệp vụ mới chỉ từ tên cột cũ."
+          - id: "B"
+            answer: "Compiler sẽ báo lỗi kiểu dữ liệu ở mọi chỗ sử dụng"
+            explanation: "Sai: Vì tên trường và kiểu kỹ thuật không đổi nên trình biên dịch hoàn toàn không phát hiện ra thay đổi ngữ nghĩa."
+          - id: "C"
+            answer: "Consumer xử lý sai dù schema vẫn kiểm tra hợp lệ"
+            explanation: "Đúng: Đây là lỗi im lặng nguy hiểm (silent semantic break): mọi kiểm tra schema/kiểu dữ liệu vẫn vượt qua bình thường, nhưng consumer tiếp tục tính toán và ra quyết định sai."
+          - id: "D"
+            answer: "Serializer sẽ luôn từ chối trường có nghĩa khác trước"
+            explanation: "Sai: Serializer chỉ kiểm tra cấu trúc và kiểu dữ liệu khi tuần tự hóa, không thể nhận biết ý nghĩa nghiệp vụ bên trong đã bị thay đổi."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Để quản trị thay đổi ngữ nghĩa giữa các nhóm, bước nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cập nhật chú thích cục bộ bên trong một phương thức"
+            explanation: "Sai: Ghi chú cục bộ trong mã nguồn của một phương thức không được các nhóm consumer khác nhìn thấy hoặc ràng buộc."
+          - id: "B"
+            answer: "Đổi tên bảng ở nguồn mà bỏ qua các consumer đích"
+            explanation: "Sai: Tự ý đổi ở nguồn mà không thông báo và phối hợp với consumer sẽ gây hỏng các hệ thống phụ thuộc."
+          - id: "C"
+            answer: "Thay đổi lịch chạy job mà không công bố định nghĩa"
+            explanation: "Sai: Đổi lịch chạy job mà không công bố định nghĩa không quản trị được sự thay đổi ngữ nghĩa dữ liệu."
+          - id: "D"
+            answer: "Review định nghĩa, version contract và test ánh xạ"
+            explanation: "Đúng: Cần rà soát định nghĩa nghiệp vụ liên nhóm, đánh phiên bản data contract rõ ràng cho các thay đổi có tác động và viết bộ test kiểm chứng ánh xạ trước khi phát hành."
+        correctAnswerId: "D"

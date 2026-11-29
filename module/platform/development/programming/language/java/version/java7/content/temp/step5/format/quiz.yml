@@ -1,0 +1,1234 @@
+quiz:
+  - groupID: 1
+    groupName: "Quản lý tài nguyên và ngoại lệ (try-with-resources, multi-catch)"
+    questions:
+      - index: 0
+        question: "Một đối tượng được quản lý tự động bởi try-with-resources cần đáp ứng hợp đồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Triển khai Serializable để JVM đóng resource sau khi ghi."
+            explanation: "Sai vì `Serializable` chỉ phục vụ tuần tự hóa đối tượng thành luồng byte, không định nghĩa phương thức `close()` cho `try-with-resources`."
+          - id: B
+            answer: "Triển khai Runnable để close được chạy bằng worker riêng."
+            explanation: "Sai vì `Runnable` định nghĩa hàm `run()` để thực thi tác vụ trên thread, còn `try-with-resources` đóng tài nguyên đồng bộ bằng `close()`."
+          - id: C
+            answer: "Triển khai Cloneable để tự sao lưu resource khi thoát khối."
+            explanation: "Sai vì `Cloneable` là marker interface cho phép `Object.clone()`, không liên quan đến quản lý vòng đời tài nguyên."
+          - id: D
+            answer: "Triển khai AutoCloseable để close được gọi khi thoát khối."
+            explanation: "Đúng vì đặc tả Java yêu cầu biến tài nguyên khai báo trong `try (...)` phải có kiểu triển khai `java.lang.AutoCloseable` (hoặc subinterface `java.io.Closeable`) để compiler tự sinh lệnh gọi `close()`."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Khi khai báo hai tài nguyên trong một try-with-resources, thứ tự đóng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng tài nguyên khai báo đầu trước, tài nguyên sau sau."
+            explanation: "Sai vì nếu đóng tài nguyên ngoài trước (ví dụ `FileOutputStream`) thì tài nguyên bọc phía trên (như `BufferedWriter`) có thể không flush được dữ liệu còn đệm."
+          - id: B
+            answer: "Đóng tài nguyên có thời gian mở lâu hơn ở bước cuối."
+            explanation: "Sai vì thứ tự đóng được xác định tĩnh theo thứ tự khai báo trong ngoặc `try (...)`, không đo thời gian mở thực tế."
+          - id: C
+            answer: "Đóng tài nguyên được tham chiếu trong catch ở bước cuối."
+            explanation: "Sai vì khối `catch` chạy **sau khi** tất cả tài nguyên đã được đóng, và thứ tự đóng không phụ thuộc nội dung khối `catch`."
+          - id: D
+            answer: "Đóng tài nguyên khai báo sau trước, tài nguyên đầu sau."
+            explanation: "Đúng vì `try-with-resources` đóng tài nguyên theo thứ tự ngược lại với thứ tự khởi tạo (LIFO), bảo đảm lớp bọc ngoài flush và đóng xong trước khi luồng gốc bên dưới đóng."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Thân try và close cùng ném exception trong try-with-resources; exception nào là chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi của close chính; lỗi trong try trở thành suppressed."
+            explanation: "Sai vì nếu giữ lỗi `close()` làm chính thì nguyên nhân gốc rễ bên trong thân `try` bị che khuất (đó chính là nhược điểm của `try-finally` cũ)."
+          - id: B
+            answer: "Lỗi của thân try chính; lỗi close được lưu suppressed."
+            explanation: "Đúng vì `try-with-resources` giữ lại ngoại lệ phát sinh trong thân `try` làm ngoại lệ chính được ném ra, còn các ngoại lệ phát sinh khi đóng tài nguyên được gắn kèm qua `addSuppressed(...)`."
+          - id: C
+            answer: "Lỗi xảy ra đầu tiên luôn được đổi thành IOException."
+            explanation: "Sai vì kiểu ngoại lệ gốc bên trong thân `try` được giữ nguyên, không bị bọc hay chuyển đổi thành `IOException`."
+          - id: D
+            answer: "Cả hai lỗi được hợp nhất thành một RuntimeException mới."
+            explanation: "Sai vì không có cơ chế gộp hai ngoại lệ thành `RuntimeException`; ngoại lệ từ `close()` được đính kèm vào danh sách suppressed của ngoại lệ chính."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Nếu thân try hoàn tất bình thường nhưng resource.close ném exception, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi từ close bị bỏ qua vì thân try đã chạy thành công."
+            explanation: "Sai vì lỗi trong `close()` có thể báo hiệu mất dữ liệu khi flush hoặc hỏng tài nguyên, nên không bị nuốt âm thầm."
+          - id: B
+            answer: "Lỗi từ close thành suppressed của một exception rỗng."
+            explanation: "Sai vì khi thân `try` không ném ngoại lệ nào, không có ngoại lệ chính khác để đính kèm suppressed."
+          - id: C
+            answer: "Lỗi từ close có thể lan ra và cần được xử lý theo hợp đồng."
+            explanation: "Đúng vì nếu không có ngoại lệ từ thân `try`, ngoại lệ từ `close()` trở thành ngoại lệ chính thoát ra khỏi khối `try` (trừ khi được bắt bởi `catch` hoặc khai báo `throws`)."
+          - id: D
+            answer: "JVM sẽ tự thử gọi close lại cho đến lúc thành công."
+            explanation: "Sai vì JVM chỉ gọi `close()` đúng một lần cho mỗi tài nguyên hợp lệ đã khởi tạo, không có cơ chế retry tự động."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Muốn kiểm tra lỗi khi đóng tài nguyên sau lỗi chính, API nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc getSuppressed() trên exception chính vừa bắt."
+            explanation: "Đúng vì `Throwable.getSuppressed()` (bổ sung từ Java 7) trả về mảng `Throwable[]` chứa toàn bộ các ngoại lệ bị nén khi đóng các tài nguyên trong `try-with-resources`."
+          - id: B
+            answer: "Đọc getCause() vì mọi lỗi close thành cause trực tiếp."
+            explanation: "Sai vì `getCause()` dùng cho exception chaining (nguyên nhân dẫn đến ngoại lệ chính), còn lỗi xảy ra song song lúc đóng tài nguyên được lưu ở `suppressed`."
+          - id: C
+            answer: "Đọc getStackTrace() vì mọi lỗi close có stack riêng."
+            explanation: "Sai vì `getStackTrace()` chỉ trả về ngăn xếp lời gọi của bản thân ngoại lệ chính, không chứa các ngoại lệ từ `close()`."
+          - id: D
+            answer: "Đọc getLocalizedMessage() để lấy tất cả lỗi close."
+            explanation: "Sai vì `getLocalizedMessage()` chỉ trả về thông báo văn bản của một ngoại lệ đơn lẻ."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Trong try-with-resources có khối finally, trình tự thông thường nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resource đóng trước, sau đó mới chạy khối finally."
+            explanation: "Đúng vì theo đặc tả JLS, mọi `catch` và `finally` gắn với câu lệnh `try-with-resources` đều chỉ thực thi **sau khi** tất cả tài nguyên khai báo trong `try (...)` đã được đóng."
+          - id: B
+            answer: "Khối finally chạy xong thì resource mới được đóng."
+            explanation: "Sai vì ngược với thứ tự của JLS; ở thời điểm vào `finally` (hoặc `catch`), tài nguyên đã ở trạng thái đóng rồi."
+          - id: C
+            answer: "Khối finally chỉ chạy khi AutoCloseable.close thất bại."
+            explanation: "Sai vì `finally` luôn chạy bất kể `close()` thành công hay ném ngoại lệ."
+          - id: D
+            answer: "Resource không được đóng khi finally có lệnh return."
+            explanation: "Sai vì tài nguyên được đóng ngay khi hoàn tất phần thân `try`, trước cả khi lệnh `return` trong `finally` chạy."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Một AutoCloseable.close khai báo checked exception; tác động khi dùng try-with-resources?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Javac bỏ qua mọi checked exception do compiler tự gọi."
+            explanation: "Sai vì compiler vẫn kiểm tra quy tắc checked exception cho lời gọi ngầm `resource.close()` tương tự như lời gọi tường minh."
+          - id: B
+            answer: "Phải xử lý hoặc khai báo checked exception từ close."
+            explanation: "Đúng vì `AutoCloseable.close()` khai báo `throws Exception` (hoặc lớp con tự định nghĩa hẹp hơn), nên nơi dùng `try-with-resources` phải `catch` hoặc khai báo `throws` tương ứng."
+          - id: C
+            answer: "Lỗi checked của close luôn chuyển thành IllegalStateException."
+            explanation: "Sai vì `try-with-resources` không tự động bọc checked exception thành `IllegalStateException`."
+          - id: D
+            answer: "AutoCloseable.close chỉ được phép ném unchecked exception."
+            explanation: "Sai vì chính chữ ký của `java.lang.AutoCloseable.close()` là `void close() throws Exception`, cho phép ném checked exception."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Trong multi-catch, cú pháp nào gom các exception không có quan hệ cha-con?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng dấu | để nối các kiểu exception cần bắt chung."
+            explanation: "Đúng vì từ Java 7 có thể viết `catch (IOException | SQLException ex)` dùng dấu `|` ngăn cách các kiểu ngoại lệ rời nhau chia sẻ cùng một khối xử lý."
+          - id: B
+            answer: "Dùng dấu phẩy , để liệt kê nhiều exception trong catch."
+            explanation: "Sai cú pháp vì Java không dùng dấu phẩy để liệt kê nhiều kiểu ngoại lệ trong `catch`."
+          - id: C
+            answer: "Viết nhiều catch cùng một thân nhưng dùng chung một nhãn."
+            explanation: "Sai cú pháp vì Java không hỗ trợ nhãn chia sẻ thân giữa nhiều khối `catch` tách rời."
+          - id: D
+            answer: "Dùng dấu & để tạo kiểu giao của các exception cần bắt."
+            explanation: "Sai vì dấu `&` là intersection type dùng trong ràng buộc generic (`<T extends A & B>`), không phải cú pháp multi-catch."
+        correctAnswerId: A
+
+      - index: 8
+        question: "Vì sao multi-catch không cho phép gán giá trị mới cho biến exception?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến exception tự động trở thành field static của Logger."
+            explanation: "Sai vì biến trong `catch` vẫn là biến cục bộ của khối `catch`, không liên quan gì đến `Logger`."
+          - id: B
+            answer: "Mọi biến trong mọi khối catch đều bị cấm gán giá trị."
+            explanation: "Sai vì trong `catch (Exception e)` đơn lẻ thông thường (không phải multi-catch), biến `e` không bắt buộc `final` và vẫn gán lại được (dù không khuyến khích)."
+          - id: C
+            answer: "Biến multi-catch được coi là implicitly final trong catch."
+            explanation: "Đúng vì kiểu tĩnh của biến multi-catch là hợp (union) của nhiều kiểu ngoại lệ khác nhau nên compiler quy định biến này ngầm định là `final`, không thể gán lại."
+          - id: D
+            answer: "Throwable không có constructor nên không được gán mới."
+            explanation: "Sai vì `Throwable` có đầy đủ constructor và biến ngoại lệ vẫn có thể trỏ tới đối tượng khác nếu không bị `final`."
+        correctAnswerId: C
+
+      - index: 9
+        question: "Khi bắt IOException và FileNotFoundException trong cùng multi-catch, javac xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Javac chấp nhận và ưu tiên kiểu con ở nhánh đầu."
+            explanation: "Sai vì quy tắc của multi-catch cấm các kiểu ngoại lệ có quan hệ kế thừa (subclass/superclass) xuất hiện chung."
+          - id: B
+            answer: "Javac chấp nhận nếu kiểu con được ghi trước kiểu cha."
+            explanation: "Sai vì ghi kiểu con trước kiểu cha chỉ áp dụng cho nhiều khối `catch` riêng biệt nối tiếp nhau, còn trong cùng một `catch (A | B e)` thì mọi thứ tự đều bị cấm."
+          - id: C
+            answer: "Javac tự loại IOException mà không đưa cảnh báo nào."
+            explanation: "Sai vì trình biên dịch báo lỗi biên dịch (compile-time error) chứ không tự động cắt bỏ một nhánh kiểu."
+          - id: D
+            answer: "Javac từ chối vì hai kiểu có quan hệ kế thừa."
+            explanation: "Đúng vì `FileNotFoundException` kế thừa `IOException` nên chỉ cần viết `catch (IOException e)`, đưa cả hai vào multi-catch là dư thừa và gây lỗi biên dịch."
+        correctAnswerId: D
+
+  - groupID: 2
+    groupName: "Cải tiến cú pháp ngôn ngữ và StandardCharsets"
+    questions:
+      - index: 0
+        question: "Diamond operator trong lệnh tạo collection giúp ích điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xác định kiểu phần tử bằng reflection ở runtime."
+            explanation: "Sai vì Java generics dùng type erasure lúc biên dịch; diamond operator `<>` suy luận kiểu hoàn toàn ở compile-time chứ không dùng reflection lúc chạy."
+          - id: B
+            answer: "Bỏ kiểm tra generic và cho phép tạo raw collection."
+            explanation: "Sai hoàn toàn ngược với tác dụng: `new ArrayList<>()` vẫn giữ nguyên type-safety, khác hoàn toàn với raw type `new ArrayList()`."
+          - id: C
+            answer: "Cho phép truyền collection sang mọi kiểu không cần cast."
+            explanation: "Sai vì collection tạo bằng `<>` vẫn bị ràng buộc chặt theo tham số kiểu đã suy luận, không ép sang kiểu generic khác."
+          - id: D
+            answer: "Suy luận tham số generic từ ngữ cảnh khởi tạo."
+            explanation: "Đúng vì diamond operator `<>` cho phép bỏ lặp lại các đối số kiểu dài dòng ở phía `new ClassName<>()` khi compiler suy luận được từ kiểu biến đích hoặc chữ ký lời gọi."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Khi dùng diamond operator với biến có kiểu List<String>, nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Diamond tạo raw List để thêm Integer tùy ý vào list."
+            explanation: "Sai vì `List<String> list = new ArrayList<>();` suy luận ra `ArrayList<String>`, mọi lệnh `list.add(123)` bị compiler từ chối ngay."
+          - id: B
+            answer: "Generic vẫn được compiler kiểm tra khi biên dịch."
+            explanation: "Đúng vì `<>` chỉ rút gọn cú pháp khai báo ở phía phải, toàn bộ kiểm tra kiểu generic tĩnh của `javac` vẫn giữ nguyên 100%."
+          - id: C
+            answer: "Kiểu phần tử chỉ xác định sau lần add đầu tiên vào list."
+            explanation: "Sai vì kiểu phần tử được xác định ngay tại dòng khởi tạo dựa trên kiểu khai báo `List<String>`."
+          - id: D
+            answer: "Compiler tạo một class riêng cho mỗi kiểu String."
+            explanation: "Sai vì Java thực hiện generics bằng type erasure nên chỉ có một lớp `ArrayList` duy nhất trong bytecode."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Lệnh switch dùng String được giới thiệu từ Java 7 so sánh nhánh bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So tham chiếu String với case theo toán tử ==."
+            explanation: "Sai vì các chuỗi đọc tại runtime (từ file, HTTP, `new String`) có nội dung giống nhau nhưng khác tham chiếu, nên Java phải so sánh nội dung chứ không dùng `==`."
+          - id: B
+            answer: "Sắp các case theo hashCode không theo nội dung."
+            explanation: "Sai ở vế sau: compiler thực tế dùng `hashCode()` ở bước `lookupswitch` đầu tiên để tăng tốc, nhưng luôn kiểm tra lại bằng `String.equals()` để tránh va chạm hashCode."
+          - id: C
+            answer: "So nội dung String với các nhãn case tương ứng."
+            explanation: "Đúng vì ngữ nghĩa của `switch` trên `String` tương đương so sánh bằng `String.equals(...)` (phân biệt chữ hoa/thường và dùng `hashCode()` + `equals()` bên dưới)."
+          - id: D
+            answer: "Xem case là biểu thức regex thay cho literal."
+            explanation: "Sai vì nhãn `case` trong `switch` trên `String` phải là hằng số chuỗi compile-time (constant expression) và so khớp chính xác từng ký tự, không phải regex."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Switch trên biến String nhận giá trị null sẽ có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đi vào default bất kể đã có các case khác."
+            explanation: "Sai vì trước khi nhảy nhánh `switch` gọi `hashCode()` / kiểm tra selector khác `null` nên sẽ ném ngoại lệ thay vì vào `default` (trừ cú pháp `case null` mới từ Java 21)."
+          - id: B
+            answer: "Xem null như chuỗi rỗng để khớp nhãn case đầu."
+            explanation: "Sai vì Java không bao giờ chuyển đổi `null` thành chuỗi rỗng `\"\"`."
+          - id: C
+            answer: "Ném NullPointerException khi đọc selector của switch."
+            explanation: "Đúng vì theo đặc tả `switch` truyền thống trên `String` (từ Java 7), nếu biểu thức selector đánh giá ra `null` thì JVM ném `NullPointerException` ngay lập tức (nên cần kiểm tra `null` trước, hoặc dùng `case null` trong pattern switch ở Java 21+)."
+          - id: D
+            answer: "Bỏ qua switch và chạy tiếp sau dấu đóng khối."
+            explanation: "Sai vì khi selector là `null`, khối `switch` không bị bỏ qua mà ném `NullPointerException` (nếu thiếu nhánh `default` nhưng selector khác `null` mới bỏ qua)."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Cách dùng dấu gạch dưới trong numeric literal nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt giữa chữ số, không đặt sát dấu chấm thập phân."
+            explanation: "Đúng vì dấu `_` chỉ được phép đặt giữa hai chữ số (ví dụ `1_000_000`, `0xFF_EC_DE_5E`, `3.14_15F`), không được đặt ở đầu/cuối số, sát `.` thập phân hay sát tiền tố/hậu tố `0x`, `0b`, `L`, `F`."
+          - id: B
+            answer: "Đặt ngay sau tiền tố 0x trước ký tự hex đầu tiên."
+            explanation: "Sai vì đặt `_` ngay sau `0x` (như `0x_52`) vi phạm quy tắc chỉ được đặt giữa hai chữ số."
+          - id: C
+            answer: "Đặt ngay cuối literal số nguyên trước dấu chấm phẩy."
+            explanation: "Sai vì đặt `_` ở cuối số (như `100_;`) không nằm giữa hai chữ số nên gây lỗi biên dịch."
+          - id: D
+            answer: "Đặt trực tiếp trước hậu tố L trong literal long."
+            explanation: "Sai vì đặt `_` sát hậu tố `L` (như `999_L`) không hợp lệ theo JLS."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Khi cần dùng UTF-8 mà không phụ thuộc tên charset do người dùng nhập, nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa tên charset rỗng để JVM tự suy luận UTF-8."
+            explanation: "Sai vì truyền chuỗi rỗng vào `Charset.forName(\"\")` hoặc `getBytes(\"\")` sẽ ném `IllegalCharsetNameException` / `UnsupportedEncodingException`."
+          - id: B
+            answer: "Dùng StandardCharsets.UTF_8 được cung cấp trong JDK."
+            explanation: "Đúng vì `java.nio.charset.StandardCharsets.UTF_8` là hằng số `Charset` chuẩn có mặt ở mọi JDK từ Java 7+, không gõ sai tên chuỗi và không phải bắt `UnsupportedEncodingException`."
+          - id: C
+            answer: "Dùng Charset.defaultCharset vì luôn là UTF-8 mọi máy."
+            explanation: "Sai vì mặc dù từ Java 18 (JEP 400) `Charset.defaultCharset()` chuyển sang UTF-8, trên các JDK cũ hơn (8/11/17) nó phụ thuộc cấu hình hệ điều hành/locale; truyền tường minh `StandardCharsets.UTF_8` luôn an toàn nhất."
+          - id: D
+            answer: "Dùng số thứ tự mã UTF-8 trong bảng charset của JVM."
+            explanation: "Sai vì API `Charset` của Java không tra cứu bảng mã theo số thứ tự nguyên."
+        correctAnswerId: B
+
+  - groupID: 3
+    groupName: "NIO.2: Path, Files và duyệt cây thư mục"
+    questions:
+      - index: 0
+        question: "Đối tượng Path của NIO.2 biểu diễn điều gì khi vừa được tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một file đã được mở và giữ file descriptor đến khi close."
+            explanation: "Sai vì `java.nio.file.Path` chỉ là biểu diễn tên đường dẫn thuần túy, không mở file và không nắm giữ file descriptor hệ điều hành."
+          - id: B
+            answer: "Nội dung tệp đã được JVM tải hoàn chỉnh vào bộ nhớ."
+            explanation: "Sai vì tạo `Path` không thực hiện thao tác I/O đọc tệp lên RAM."
+          - id: C
+            answer: "Một tên file đã được chuẩn hóa qua filesystem thực tế."
+            explanation: "Sai vì `Path` giữ cấu trúc chuỗi đường dẫn theo cú pháp khi khởi tạo (chưa chạy `normalize()` hay `toRealPath()` đối chiếu filesystem)."
+          - id: D
+            answer: "Đường dẫn tới tài nguyên, chưa khẳng định file tồn tại."
+            explanation: "Đúng vì `Path` chỉ đại diện cho một vị trí có thể có trên hệ thống tệp (tương tự `java.io.File`), chưa kiểm tra tệp/thư mục đó có tồn tại hay không."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Trong Java 7, API nào tạo Path từ một chuỗi đường dẫn thông dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng Path.of, một factory đã có sẵn ngay từ Java 7."
+            explanation: "Sai về mốc phiên bản vì `Path.of(...)` chỉ mới được bổ sung từ **Java 11** (từ Java 11 trở lên ưu tiên dùng `Path.of`, còn ở Java 7 là `Paths.get`)."
+          - id: B
+            answer: "Dùng Files.createFile để lấy Path dù chưa muốn tạo file."
+            explanation: "Sai vì `Files.createFile(path)` thực sự tạo một tệp rỗng mới trên đĩa (và ném lỗi nếu đã tồn tại), còn tham số đầu vào của nó vốn đã phải là `Path`."
+          - id: C
+            answer: "Dùng Paths.get với chuỗi đường dẫn và thành phần cần thiết."
+            explanation: "Đúng vì trong Java 7, `java.nio.file.Paths.get(first, more...)` là factory chuẩn để tạo `Path` (còn trên Java 11+ có thể dùng `Path.of(...)` ngắn gọn hơn)."
+          - id: D
+            answer: "Dùng FileChannel.open để lấy Path trực tiếp từ channel."
+            explanation: "Sai vì `FileChannel.open(path, options...)` nhận một `Path` để mở kênh I/O chứ không trả về `Path`."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Path.resolve nhận đối số là đường dẫn tuyệt đối; kết quả thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn ghép nguyên hai đường dẫn thành một path mới."
+            explanation: "Sai vì `p.resolve(other)` chỉ nối nối tiếp khi `other` là đường dẫn tương đối; nếu `other` đã là đường dẫn tuyệt đối thì không ghép nối."
+          - id: B
+            answer: "Trả đường dẫn đối số thay vì nối sau đường dẫn gốc."
+            explanation: "Đúng vì theo hợp đồng của `Path.resolve(Path other)`, nếu `other.isAbsolute()` là `true` thì phương thức trả về trực tiếp chính `other` (lưu ý quan trọng để tránh path traversal nếu không kiểm tra `other`)."
+          - id: C
+            answer: "Ném IOException trước khi kiểm tra file có tồn tại."
+            explanation: "Sai vì `Path.resolve` là phép biến đổi đường dẫn thuần túy trong bộ nhớ, không truy cập đĩa và không ném `IOException`."
+          - id: D
+            answer: "Bỏ phần root của đối số rồi nối vào path ban đầu."
+            explanation: "Sai vì `resolve` giữ nguyên đường dẫn tuyệt đối của đối số chứ không cắt bỏ root."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Path.normalize thực hiện dạng chuẩn hóa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rút gọn các thành phần . và .. theo cú pháp đường dẫn."
+            explanation: "Đúng vì `Path.normalize()` loại bỏ các đoạn thừa `.` và rút gọn cặp `dir/..` thuần túy dựa trên cấu trúc tên đường dẫn."
+          - id: B
+            answer: "Truy cập file system để xác nhận mọi thành phần tồn tại."
+            explanation: "Sai vì `normalize()` chỉ xử lý cú pháp chuỗi đường dẫn trong bộ nhớ, hoàn toàn không chạm tới hệ thống tệp."
+          - id: C
+            answer: "Luôn giải quyết symlink về nơi tệp đích thực sự nằm."
+            explanation: "Sai vì `normalize()` không đọc symbolic link trên đĩa (thậm chí có thể biến đổi sai nghĩa nếu đi qua symlink `..`); muốn phân giải symlink phải dùng `toRealPath()`."
+          - id: D
+            answer: "Chuyển mọi path tương đối thành đường dẫn tuyệt đối."
+            explanation: "Sai vì chuyển thành đường dẫn tuyệt đối là nhiệm vụ của `toAbsolutePath()`, còn `normalize()` giữ nguyên tính tương đối nếu đầu vào là path tương đối."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Để tìm đường dẫn thực sau khi xử lý symbolic link, cần cân nhắc API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Path.normalize vì thao tác này luôn đọc symlink."
+            explanation: "Sai vì `normalize()` chỉ rút gọn cú pháp `.` và `..` trong bộ nhớ, không truy vấn filesystem để đọc symlink."
+          - id: B
+            answer: "Path.getFileName vì chỉ tên cuối thể hiện đích thực."
+            explanation: "Sai vì `getFileName()` chỉ trả về thành phần tên cuối cùng của đường dẫn mà không mở hay phân giải symlink."
+          - id: C
+            answer: "Path.toRealPath với chính sách link phù hợp."
+            explanation: "Đúng vì `path.toRealPath(LinkOption...)` truy vấn trực tiếp hệ thống tệp để chuẩn hóa thành đường dẫn tuyệt đối thực sự, phân giải toàn bộ symbolic link và kiểm tra đường dẫn có tồn tại."
+          - id: D
+            answer: "Path.resolveSibling vì luôn trả ra đường dẫn canonical."
+            explanation: "Sai vì `resolveSibling` chỉ tạo path mới cùng thư mục cha với đường dẫn hiện tại."
+        correctAnswerId: C
+
+      - index: 5
+        question: "Files.exists kiểm tra symbolic link theo chế độ mặc định nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra sự tồn tại của file link, bỏ qua đích."
+            explanation: "Sai vì hành vi mặc định của `Files.exists(path)` là đi theo symbolic link tới file đích; muốn chỉ kiểm tra bản thân symlink phải truyền `LinkOption.NOFOLLOW_LINKS`."
+          - id: B
+            answer: "Luôn thử mở file nội dung trước khi có kết quả."
+            explanation: "Sai vì `Files.exists` chỉ đọc metadata thuộc tính tệp từ hệ điều hành chứ không mở luồng đọc nội dung tệp."
+          - id: C
+            answer: "Theo liên kết tới đích nếu không chọn NOFOLLOW_LINKS."
+            explanation: "Đúng vì mặc định khi không truyền `LinkOption.NOFOLLOW_LINKS`, `Files.exists` đi theo symbolic link nên một broken symlink (đích không tồn tại) sẽ trả về `false`."
+          - id: D
+            answer: "Luôn từ chối mọi symbolic link bằng SecurityException."
+            explanation: "Sai vì `Files.exists` hỗ trợ kiểm tra symbolic link bình thường, không ném `SecurityException` chỉ vì gặp symlink."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Files.copy gặp target đã tồn tại và không có tùy chọn thay thế; hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Âm thầm ghi đè nội dung của file target hiện tại."
+            explanation: "Sai vì để tránh mất dữ liệu ngoài ý muốn, `Files.copy` mặc định **không** ghi đè tệp đích đang tồn tại nếu thiếu `StandardCopyOption.REPLACE_EXISTING`."
+          - id: B
+            answer: "Có thể ném FileAlreadyExistsException cho đường đích."
+            explanation: "Đúng vì khi tệp đích đã tồn tại mà không truyền `StandardCopyOption.REPLACE_EXISTING`, `Files.copy` ném `FileAlreadyExistsException`."
+          - id: C
+            answer: "Luôn đổi tên đích để tránh xung đột dữ liệu cũ."
+            explanation: "Sai vì API tiêu chuẩn của JDK không tự động đổi tên tệp đích (như thêm hậu tố `(1)`)."
+          - id: D
+            answer: "Luôn nối tiếp các byte nguồn vào cuối file target."
+            explanation: "Sai vì `Files.copy` thực hiện sao chép thay thế chứ không ghi nối tiếp (append)."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Khi yêu cầu Files.move với ATOMIC_MOVE nhưng file system không hỗ trợ, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Báo AtomicMoveNotSupportedException thay vì bảo đảm atomic."
+            explanation: "Đúng vì `StandardCopyOption.ATOMIC_MOVE` yêu cầu di chuyển nguyên tử ở tầng hệ thống tệp; nếu filesystem không hỗ trợ (ví dụ move qua hai phân vùng/ổ đĩa khác nhau), phương thức ném `AtomicMoveNotSupportedException`."
+          - id: B
+            answer: "Chuyển thành copy rồi xóa nhưng vẫn cam kết atomic hoàn toàn."
+            explanation: "Sai vì thao tác copy-rồi-xóa không còn tính chất nguyên tử (atomic) nên `Files.move` phải báo lỗi thay vì giả vờ đảm bảo atomic."
+          - id: C
+            answer: "Thực hiện move trong một transaction JVM duy nhất."
+            explanation: "Sai vì JVM không có transaction manager tự động bao bọc mọi thao tác filesystem khác phân vùng."
+          - id: D
+            answer: "Bỏ qua ATOMIC_MOVE và luôn ghi đè target khi thành công."
+            explanation: "Sai vì API không âm thầm bỏ qua tùy chọn `ATOMIC_MOVE` mà ném ngoại lệ thông báo không hỗ trợ."
+        correctAnswerId: A
+
+      - index: 8
+        question: "Files.deleteIfExists khác Files.delete chủ yếu ở điểm nào khi file vắng mặt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai đều trả về boolean nhưng giá trị mặc định khác nhau."
+            explanation: "Sai vì `Files.delete(Path)` có kiểu trả về là `void` chứ không trả `boolean`."
+          - id: B
+            answer: "deleteIfExists chỉ dùng với folder, còn delete chỉ dùng file."
+            explanation: "Sai vì cả hai phương thức đều xóa được cả tệp lẫn thư mục rỗng."
+          - id: C
+            answer: "deleteIfExists luôn tạo file rỗng trước khi xóa để kiểm tra."
+            explanation: "Sai vì `deleteIfExists` không bao giờ tạo tệp trước khi xóa."
+          - id: D
+            answer: "deleteIfExists trả false, còn delete có thể báo không tìm thấy."
+            explanation: "Đúng vì khi tệp không tồn tại, `Files.deleteIfExists(path)` trả về `false` gọn gàng, còn `Files.delete(path)` ném `NoSuchFileException`."
+        correctAnswerId: D
+
+      - index: 9
+        question: "Ứng dụng đọc cả file log nhiều GB bằng Files.readAllBytes; rủi ro chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần cấp phát bộ nhớ cho toàn bộ nội dung file được đọc."
+            explanation: "Đúng vì `Files.readAllBytes(path)` nạp trọn vẹn nội dung tệp vào một mảng `byte[]` trên heap (thậm chí giới hạn kích thước mảng `Integer.MAX_VALUE`), dễ gây `OutOfMemoryError` với tệp nhiều GB."
+          - id: B
+            answer: "Dữ liệu sẽ được stream từng lô mà không giữ trong heap."
+            explanation: "Sai vì `readAllBytes` đọc toàn bộ tệp vào một `byte[]`; muốn đọc theo luồng từng phần phải dùng `Files.newInputStream` hoặc `Files.newBufferedReader`."
+          - id: C
+            answer: "API chỉ trả metadata của file nên không tốn nhiều RAM."
+            explanation: "Sai vì `readAllBytes` trả về toàn bộ byte dữ liệu thực tế của tệp chứ không phải metadata."
+          - id: D
+            answer: "JVM tự xoay file mỗi khi readAllBytes đạt ngưỡng lớn."
+            explanation: "Sai vì JDK không có cơ chế tự xoay vòng (rotate) file khi đọc."
+        correctAnswerId: A
+
+      - index: 10
+        question: "Vì sao cần đóng DirectoryStream khi dùng Files.newDirectoryStream?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì cần giải phóng tài nguyên liên quan việc duyệt thư mục."
+            explanation: "Đúng vì `DirectoryStream` triển khai `Closeable` (và `Iterable`) và nắm giữ directory handle/tài nguyên hệ điều hành trong quá trình duyệt; phải dùng trong `try-with-resources` để tránh rò rỉ file descriptor."
+          - id: B
+            answer: "Vì chỉ sau close mới bắt đầu xuất các tên file đã đọc."
+            explanation: "Sai vì `DirectoryStream` trả phần tử lười ngay trong quá trình lặp `Iterator`, trước khi gọi `close()`."
+          - id: C
+            answer: "Vì DirectoryStream bắt buộc ghi kết quả vào một file đệm."
+            explanation: "Sai vì `DirectoryStream` chỉ đọc danh sách mục trong thư mục, không tạo file đệm nào."
+          - id: D
+            answer: "Vì JVM cần xóa mọi file con đã duyệt trước khi thoát."
+            explanation: "Sai vì `DirectoryStream` chỉ duyệt đọc tên các đường dẫn trong thư mục, không xóa tệp."
+        correctAnswerId: A
+
+      - index: 11
+        question: "Files.walkFileTree thường phù hợp nhất khi cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đọc duy nhất một file rồi trả về String được mã hóa."
+            explanation: "Sai vì đọc một file đơn dùng `Files.newBufferedReader` hoặc `Files.readString` (Java 11+), không dùng `walkFileTree`."
+          - id: B
+            answer: "Duyệt cây thư mục với callback và xử lý lỗi ở từng nhánh."
+            explanation: "Đúng vì `Files.walkFileTree` nhận một `FileVisitor` cung cấp 4 callback (`preVisitDirectory`, `visitFile`, `visitFileFailed`, `postVisitDirectory`), rất mạnh khi cần xóa cây thư mục đệ quy, cắt tỉa nhánh (`SKIP_SUBTREE`) hoặc xử lý riêng lỗi quyền truy cập từng thư mục."
+          - id: C
+            answer: "Sắp tất cả file theo thời gian cập nhật từ mới đến cũ."
+            explanation: "Sai vì `walkFileTree` duyệt cây theo thứ tự hệ thống tệp chứ không tự động sắp xếp toàn cục theo timestamp."
+          - id: D
+            answer: "Sao chép cây tệp nguyên tử qua nhiều file system khác nhau."
+            explanation: "Sai vì các hệ điều hành không hỗ trợ sao chép nguyên tử toàn bộ cây thư mục qua nhiều filesystem."
+        correctAnswerId: B
+
+      - index: 12
+        question: "Nếu không bật FOLLOW_LINKS, Files.walkFileTree xử lý symbolic link thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn đi theo mọi symlink mà không thể thay đổi cấu hình."
+            explanation: "Sai vì mặc định `Files.walkFileTree(start, visitor)` không đi theo symbolic link để tránh vòng lặp vô hạn (infinite cycle) hoặc thoát khỏi thư mục gốc ngoài ý muốn."
+          - id: B
+            answer: "Bỏ qua hoàn toàn symlink và không báo với visitor."
+            explanation: "Sai vì bản thân mục symbolic link vẫn được báo qua `visitFile(...)` như một thực thể, chỉ là nếu nó trỏ tới thư mục thì `walkFileTree` không đi sâu vào thư mục đích đó."
+          - id: C
+            answer: "Luôn tự phát hiện chu kỳ link rồi thay bằng file rỗng."
+            explanation: "Sai vì không có việc tạo hay thay bằng tệp rỗng (khi bật `FOLLOW_LINKS` mới cần kiểm tra `FileSystemLoopException` trong `visitFileFailed`)."
+          - id: D
+            answer: "Mặc định không đi theo symlink tới cây thư mục đích."
+            explanation: "Đúng vì nếu không truyền `EnumSet.of(FileVisitOption.FOLLOW_LINKS)`, `walkFileTree` không mở rộng duyệt vào bên trong các thư mục được trỏ tới bởi symbolic link."
+        correctAnswerId: D
+
+      - index: 13
+        question: "Files.createDirectories khác Files.createDirectory ở hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ có createDirectories tạo file nội dung trong thư mục."
+            explanation: "Sai vì cả hai phương thức chỉ tạo thư mục chứ không tạo tệp tin bên trong."
+          - id: B
+            answer: "createDirectory luôn tạo các thư mục cha trước khi tạo đích."
+            explanation: "Sai vì `Files.createDirectory` yêu cầu thư mục cha phải tồn tại sẵn, nếu thiếu sẽ ném `NoSuchFileException`."
+          - id: C
+            answer: "createDirectories tự xóa thư mục cũ để tạo lại từ đầu."
+            explanation: "Sai vì nếu thư mục đích đã tồn tại (là thư mục), `createDirectories` không xóa và cũng không ném lỗi (idempotent)."
+          - id: D
+            answer: "Có thể tạo cả thư mục cha còn thiếu trên đường dẫn."
+            explanation: "Đúng vì `Files.createDirectories` tự động tạo lần lượt toàn bộ các thư mục cha còn thiếu tương tự `mkdir -p` và không lỗi nếu thư mục đích đã tồn tại."
+        correctAnswerId: D
+
+      - index: 14
+        question: "NIO.2 hỗ trợ lấy metadata cơ bản của tệp bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xem tên file qua Path.getFileName rồi suy ra size."
+            explanation: "Sai vì tên tệp không chứa thông tin kích thước hay thời gian tạo/sửa."
+          - id: B
+            answer: "Dùng Files.readAllBytes để đọc size và thời gian tạo file."
+            explanation: "Sai vì đọc toàn bộ nội dung file vào RAM không lấy được timestamp và cực kỳ lãng phí."
+          - id: C
+            answer: "Đọc BasicFileAttributes qua Files.readAttributes."
+            explanation: "Đúng vì `Files.readAttributes(path, BasicFileAttributes.class)` đọc gộp một lần các metadata cơ bản (`size()`, `creationTime()`, `lastModifiedTime()`, `isDirectory()`, `isSymbolicLink()`), hiệu quả hơn nhiều lần gọi từng hàm riêng lẻ."
+          - id: D
+            answer: "Suy ra BasicFileAttributes từ thông tin FileStore."
+            explanation: "Sai vì `FileStore` mô tả thông tin ổ đĩa/phân vùng (như dung lượng trống), không lưu thuộc tính của từng tệp riêng lẻ."
+        correctAnswerId: C
+
+      - index: 15
+        question: "Khi gọi Path.relativize cho hai Path, điều kiện nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ path ở đích mới cần tồn tại trước khi tương đối hóa."
+            explanation: "Sai vì `Path.relativize` là phép toán trên cú pháp đường dẫn, không kiểm tra sự tồn tại của tệp trên đĩa."
+          - id: B
+            answer: "Các path phải tương thích về root và kiểu tuyệt đối/tương đối."
+            explanation: "Đúng vì hai `Path` bắt buộc phải cùng có root component hoặc cùng không có (cùng là tuyệt đối hoặc cùng là tương đối, và cùng root trên Windows như `C:\\` vs `D:\\`), nếu không `relativize` ném `IllegalArgumentException`."
+          - id: C
+            answer: "Path nguồn phải là symbolic link trỏ tới path đích."
+            explanation: "Sai vì `relativize` tính đường dẫn tương đối giữa hai `Path` bất kỳ cùng kiểu, không liên quan đến symbolic link."
+          - id: D
+            answer: "Hai path phải có phần tên cuối giống nhau để nhận kết quả."
+            explanation: "Sai vì hai đường dẫn trỏ tới hai tệp hoàn toàn khác tên vẫn tính đường dẫn tương đối từ cái này sang cái kia bình thường."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "NIO.2: I/O stream, Metadata, WatchService và Async Channel"
+    questions:
+      - index: 0
+        question: "Khi đọc tệp văn bản rất lớn bằng Files.readAllLines, điểm nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phương thức luôn trả một Stream lazy không giữ nội dung."
+            explanation: "Sai vì đó là hành vi của `Files.lines(path)` (Java 8+), còn `Files.readAllLines(path)` đọc toàn bộ các dòng vào bộ nhớ rồi mới trả về `List<String>`."
+          - id: B
+            answer: "Danh sách kết quả lưu các dòng đã đọc vào heap."
+            explanation: "Đúng vì `Files.readAllLines` nạp toàn bộ nội dung tệp thành một `List<String>` trên Java heap nên có thể gây `OutOfMemoryError` với tệp dung lượng lớn; nên dùng `Files.newBufferedReader` hoặc `Files.lines`."
+          - id: C
+            answer: "Dữ liệu được đọc qua mmap và tự hủy ngay sau từng dòng."
+            explanation: "Sai vì `readAllLines` dùng `BufferedReader` đọc tuần tự và giữ toàn bộ chuỗi kết quả trong `List`."
+          - id: D
+            answer: "Kết quả chỉ có số lượng dòng chứ không có nội dung file."
+            explanation: "Sai vì `List<String>` trả về chứa đầy đủ nội dung văn bản của từng dòng trong tệp."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Trong Java 7, Files.newBufferedReader nhận thông tin nào để giải mã tệp đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một FileStore mô tả dung lượng còn trống của ổ đĩa."
+            explanation: "Sai vì `FileStore` phản ánh thông tin lưu trữ của phân vùng/thiết bị chứ không xác định bảng mã ký tự của tệp."
+          - id: B
+            answer: "Một PathMatcher xác định mẫu tên các tệp cần đọc."
+            explanation: "Sai vì `PathMatcher` dùng để lọc khớp tên đường dẫn theo glob/regex, không dùng cho `newBufferedReader`."
+          - id: C
+            answer: "Một Charset xác định cách giải mã byte thành ký tự."
+            explanation: "Đúng vì `Files.newBufferedReader(path, charset)` nhận đối tượng `Charset` (như `StandardCharsets.UTF_8`, mặc định cũng là UTF-8 ở các JDK mới từ Java 8+ bản overload 1 tham số) để giải mã byte nhất quán mọi hệ điều hành."
+          - id: D
+            answer: "Một WatchService theo dõi thay đổi khi file được mở."
+            explanation: "Sai vì `WatchService` là dịch vụ theo dõi sự kiện thư mục, không phải tham số của `newBufferedReader`."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Files.newBufferedWriter với tùy chọn TRUNCATE_EXISTING mang ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nối byte mới vào cuối file mà không làm mất byte cũ."
+            explanation: "Sai vì nối thêm vào cuối tệp là chức năng của `StandardOpenOption.APPEND`."
+          - id: B
+            answer: "Chỉ thay thế metadata nhưng giữ nguyên toàn bộ nội dung."
+            explanation: "Sai vì `TRUNCATE_EXISTING` cắt độ dài nội dung tệp về 0 byte ngay khi mở tệp để ghi."
+          - id: C
+            answer: "Tạo file mới bằng tên phụ rồi tự đổi tên khi đóng."
+            explanation: "Sai vì JDK không có `OpenOption` tự ghi tệp tạm rồi đổi tên khi đóng; việc atomic replace phải tự cài đặt bằng tệp tạm + `Files.move`."
+          - id: D
+            answer: "Xóa nội dung file đang có khi mở theo chế độ ghi."
+            explanation: "Đúng vì `StandardOpenOption.TRUNCATE_EXISTING` cắt cụt toàn bộ dữ liệu cũ của tệp về 0 byte ngay thời điểm mở ghi (mặc định khi gọi `newBufferedWriter(path)` không tham số options đã gồm `CREATE`, `TRUNCATE_EXISTING`, `WRITE`)."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Nếu muốn tạo file mới và thất bại khi target đã tồn tại, nên xét OpenOption nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CREATE cho phép ghi đè ngay cả khi file đã hiện hữu."
+            explanation: "Sai vì `StandardOpenOption.CREATE` mở tệp sẵn có nếu nó đã tồn tại chứ không báo lỗi."
+          - id: B
+            answer: "CREATE_NEW kiểm tra và tạo mới theo hợp đồng filesystem."
+            explanation: "Đúng vì `StandardOpenOption.CREATE_NEW` tạo tệp mới một cách nguyên tử và ném `FileAlreadyExistsException` nếu đường dẫn đích đã tồn tại (tránh race condition TOCTOU khi tự check `Files.exists` trước khi tạo)."
+          - id: C
+            answer: "APPEND chỉ tạo file nếu chưa từng xuất hiện trong thư mục."
+            explanation: "Sai vì `APPEND` dùng để ghi nối vào cuối tệp đang có (thường kết hợp với `CREATE`), không tự ngăn việc mở tệp đã tồn tại."
+          - id: D
+            answer: "TRUNCATE_EXISTING từ chối mở nếu file đang tồn tại."
+            explanation: "Sai vì `TRUNCATE_EXISTING` ngược lại mở tệp đã tồn tại và xóa trắng nội dung cũ."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Khi Files.copy nhận InputStream làm nguồn, ai chịu trách nhiệm đóng stream?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Files.copy luôn đóng mọi InputStream nhận vào ngay khi trở về."
+            explanation: "Sai vì theo hợp đồng Javadoc của `Files.copy(InputStream in, Path target, CopyOption...)`, phương thức đọc cho tới EOF nhưng **không** tự đóng `InputStream` truyền vào."
+          - id: B
+            answer: "Bên sở hữu stream phải quản lý close, có thể dùng try-with-resources."
+            explanation: "Đúng vì caller tạo ra `InputStream` phải tự đóng stream bằng `try-with-resources` để tránh rò rỉ tài nguyên sau khi `Files.copy` hoàn tất hoặc ném lỗi."
+          - id: C
+            answer: "JVM chỉ đóng stream khi Path đích được garbage collect."
+            explanation: "Sai vì `Path` chỉ là tên đường dẫn thuần túy, không liên quan đến vòng đời của `InputStream`."
+          - id: D
+            answer: "FileStore tự đóng input khi metadata file được cập nhật."
+            explanation: "Sai vì `FileStore` chỉ biểu diễn phân vùng lưu trữ và không quản lý stream I/O."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Muốn đọc metadata của symbolic link thay vì file đích qua Files.readAttributes, nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng StandardCopyOption.REPLACE_EXISTING trên path nguồn."
+            explanation: "Sai vì `StandardCopyOption` chỉ dùng cho `Files.copy`/`Files.move`, không phải `LinkOption` của `readAttributes`."
+          - id: B
+            answer: "Dùng WatchEvent.Kind.ENTRY_MODIFY trong lời gọi đọc."
+            explanation: "Sai vì `WatchEvent.Kind` là loại sự kiện của `WatchService`, không truyền được vào `Files.readAttributes`."
+          - id: C
+            answer: "Chuyển mọi path thành absolute trước khi truy cập tệp."
+            explanation: "Sai vì chuyển sang absolute path không ngăn `readAttributes` đi theo symbolic link."
+          - id: D
+            answer: "Truyền LinkOption.NOFOLLOW_LINKS khi đọc attribute."
+            explanation: "Đúng vì truyền `LinkOption.NOFOLLOW_LINKS` buộc `Files.readAttributes` đọc metadata của chính bản thân symbolic link (`isSymbolicLink() == true`) thay vì đi theo tới tệp đích."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Khi đặt quyền POSIX cho tệp qua Files.setPosixFilePermissions, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Filesystem provider phải hỗ trợ thuộc tính POSIX tương ứng."
+            explanation: "Đúng vì trên Windows (NTFS dùng ACL/DosFileAttributes), gọi `setPosixFilePermissions` hoặc đọc `PosixFileAttributes` sẽ ném `UnsupportedOperationException` do filesystem không hỗ trợ POSIX view."
+          - id: B
+            answer: "Mọi hệ điều hành hỗ trợ cùng quy tắc owner/group mặc định."
+            explanation: "Sai vì mô hình quyền Windows ACL khác hoàn toàn mô hình `rwx` owner/group/others của POSIX trên Linux/macOS."
+          - id: C
+            answer: "API đổi owner theo tên tài khoản trong đường dẫn file."
+            explanation: "Sai vì `setPosixFilePermissions` chỉ nhận `Set<PosixFilePermission>` để chỉnh bit quyền đọc/ghi/thực thi chứ không đổi owner theo đường dẫn."
+          - id: D
+            answer: "Quyền được lưu trong nội dung file, không thuộc metadata."
+            explanation: "Sai vì quyền truy cập là metadata do hệ thống tệp lưu giữ (inode/ACL), tách biệt khỏi nội dung byte của tệp."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Ứng dụng muốn ước lượng dung lượng còn có thể sử dụng trên filesystem; nên đọc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Path.getNameCount vì số thành phần tương ứng dung lượng."
+            explanation: "Sai vì `getNameCount()` chỉ đếm số phân đoạn tên thư mục/tệp trong đường dẫn."
+          - id: B
+            answer: "Files.readAllBytes của đường dẫn root trên ổ đĩa."
+            explanation: "Sai vì không thể `readAllBytes` một thư mục gốc và thao tác đó không liên quan đến dung lượng trống ổ đĩa."
+          - id: C
+            answer: "FileStore.getUsableSpace của filesystem chứa dữ liệu."
+            explanation: "Đúng vì `Files.getFileStore(path).getUsableSpace()` trả về số byte còn khả dụng thực tế cho JVM trên phân vùng chứa `path` (có tính đến quota/quyền user, khác `getUnallocatedSpace()`)."
+          - id: D
+            answer: "FileTime.toMillis của lần thay đổi metadata cuối cùng."
+            explanation: "Sai vì `FileTime` là dấu thời gian sửa đổi/tạo tệp chứ không phải dung lượng lưu trữ."
+        correctAnswerId: C
+
+      - index: 8
+        question: "WatchService của NIO.2 được đăng ký theo đối tượng nào để theo dõi tệp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký một chuỗi nội dung được ghi vào file cần xem."
+            explanation: "Sai vì `WatchService` chỉ gắn với đối tượng `Watchable` (như `Path` thư mục), không đăng ký theo nội dung."
+          - id: B
+            answer: "Đăng ký một FileChannel với vị trí byte bắt đầu theo dõi."
+            explanation: "Sai vì `FileChannel` không triển khai `Watchable` và không đăng ký vào `WatchService`."
+          - id: C
+            answer: "Đăng ký một thư mục với loại sự kiện quan tâm."
+            explanation: "Đúng vì gọi `dirPath.register(watchService, ENTRY_CREATE, ENTRY_MODIFY, ENTRY_DELETE)` trên đối tượng `Path` đại diện cho **thư mục** để nhận các sự kiện thay đổi bên trong thư mục đó."
+          - id: D
+            answer: "Đăng ký từng file riêng thay vì thư mục chứa file."
+            explanation: "Sai vì chuẩn NIO.2 `WatchService` chỉ hỗ trợ đăng ký theo thư mục (gọi `register` trên đường dẫn tệp thường sẽ ném `NotDirectoryException`)."
+        correctAnswerId: C
+
+      - index: 9
+        question: "Vì sao WatchService không mặc định thay thế trình quét toàn bộ cây thư mục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "WatchService không hỗ trợ bất cứ loại sự kiện xóa tệp nào."
+            explanation: "Sai vì `WatchService` có đầy đủ `StandardWatchEventKinds.ENTRY_DELETE` cho sự kiện xóa."
+          - id: B
+            answer: "WatchService bắt buộc đọc toàn bộ file sau mỗi lần sửa đổi."
+            explanation: "Sai vì `WatchService` chỉ phát thông báo sự kiện tên tệp tương đối thay đổi, không tự đọc nội dung tệp."
+          - id: C
+            answer: "Sự kiện tạo tệp luôn có đầy đủ các byte của tệp vừa tạo."
+            explanation: "Sai vì `WatchEvent` chỉ mang loại sự kiện và `Path` tương đối, hoàn toàn không đính kèm nội dung byte của tệp."
+          - id: D
+            answer: "Đăng ký một thư mục không mặc nhiên theo dõi mọi thư mục con."
+            explanation: "Đúng vì `path.register(...)` chỉ theo dõi trực tiếp các mục cấp 1 trong thư mục đó; muốn theo dõi cả cây thư mục phải duyệt đăng ký từng thư mục con (kể cả thư mục con mới tạo) và tự xử lý `OVERFLOW`."
+        correctAnswerId: D
+
+      - index: 10
+        question: "WatchKey báo sự kiện OVERFLOW trong WatchService; việc này gợi ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ENTRY_DELETE sẽ tự biến thành ENTRY_CREATE cho file cũ."
+            explanation: "Sai vì sự kiện `OVERFLOW` không hoán đổi ngữ nghĩa giữa tạo và xóa tệp."
+          - id: B
+            answer: "Một số thay đổi có thể bị mất, cần đồng bộ lại trạng thái thư mục."
+            explanation: "Đúng vì khi sự kiện hệ điều hành xảy ra quá nhanh vượt bộ đệm nội bộ của `WatchService`, `OVERFLOW` báo hiệu đã có sự kiện bị rơi mất nên ứng dụng phải quét lại thư mục để đồng bộ."
+          - id: C
+            answer: "WatchService tự phát lại chính xác mọi sự kiện bị bỏ sót."
+            explanation: "Sai vì một khi đã tràn bộ đệm dẫn tới `OVERFLOW`, các sự kiện bị rớt sẽ không được phát lại tự động."
+          - id: D
+            answer: "Tài nguyên cần mở lại bằng CREATE_NEW trước khi xử lý."
+            explanation: "Sai vì `CREATE_NEW` là tùy chọn tạo tệp mới chứ không liên quan đến xử lý sự kiện `WatchService`."
+        correctAnswerId: B
+
+      - index: 11
+        question: "Sau khi lấy danh sách event từ WatchKey, điều gì giúp tiếp tục nhận theo dõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi cancel để đăng ký lại toàn bộ thư mục đã theo dõi."
+            explanation: "Sai vì `key.cancel()` hủy vĩnh viễn việc theo dõi `WatchKey` đó."
+          - id: B
+            answer: "Gọi close trên WatchKey nhưng giữ WatchService nguyên."
+            explanation: "Sai vì `WatchKey` không có phương thức `close()`, chỉ `WatchService` mới có `close()`."
+          - id: C
+            answer: "Gọi normalize trên Path của WatchKey để tái tạo event."
+            explanation: "Sai vì `normalize()` chỉ chuẩn hóa chuỗi đường dẫn, không liên quan đến trạng thái hàng đợi sự kiện của `WatchKey`."
+          - id: D
+            answer: "Gọi reset để WatchKey có thể nhận thông báo về sau."
+            explanation: "Đúng vì sau khi xử lý xong `key.pollEvents()`, phải gọi `boolean valid = key.reset()` để đưa `WatchKey` trở lại trạng thái `READY` (nếu trả `false` nghĩa là thư mục không còn hợp lệ/đã bị xóa)."
+        correctAnswerId: D
+
+      - index: 12
+        question: "Khi nhận ENTRY_CREATE rồi đọc file ngay, ứng dụng cần chú ý rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Producer có thể còn đang ghi dở tệp mới tạo."
+            explanation: "Đúng vì hệ điều hành phát `ENTRY_CREATE` ngay khi entry tệp vừa được tạo trong thư mục, trước khi tiến trình ghi hoàn tất nội dung và đóng tệp; đọc ngay dễ thấy tệp rỗng, dữ liệu dở dang hoặc bị khóa chia sẻ (nên dùng cơ chế ghi tệp tạm rồi `atomic move` sang thư mục theo dõi)."
+          - id: B
+            answer: "ENTRY_CREATE bảo đảm file đã được đóng ở mọi tiến trình."
+            explanation: "Sai vì `ENTRY_CREATE` chỉ báo sự kiện tạo tệp chứ không đồng bộ việc tiến trình ghi đã flush và close xong chưa."
+          - id: C
+            answer: "WatchService chuyển file thành read-only trước khi báo."
+            explanation: "Sai vì `WatchService` chỉ quan sát sự kiện hệ thống tệp, không thay đổi quyền hay khóa tệp."
+          - id: D
+            answer: "JVM tự chờ tới khi CRC của file hoàn tất rồi mới báo."
+            explanation: "Sai vì hệ thống tệp và `WatchService` không có cơ chế kiểm tra CRC hay chờ tiến trình khác ghi xong."
+        correctAnswerId: A
+
+      - index: 13
+        question: "FileVisitor trả SKIP_SUBTREE trong preVisitDirectory; hiệu ứng nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ duyệt các mục con của thư mục hiện tại."
+            explanation: "Đúng vì trả `FileVisitResult.SKIP_SUBTREE` từ `preVisitDirectory` bỏ qua toàn bộ tệp và thư mục con bên trong thư mục đó (cũng bỏ qua `postVisitDirectory` của thư mục đó) rồi tiếp tục các nhánh ngang cấp."
+          - id: B
+            answer: "Kết thúc toàn bộ lượt walk kể cả các nhánh khác."
+            explanation: "Sai vì dừng toàn bộ quá trình duyệt cây là tác dụng của `FileVisitResult.TERMINATE`."
+          - id: C
+            answer: "Đọc file trong thư mục nhưng bỏ mọi thư mục ngang cấp."
+            explanation: "Sai vì bỏ qua các mục ngang cấp còn lại thuộc thư mục cha là tác dụng của `FileVisitResult.SKIP_SIBLINGS`."
+          - id: D
+            answer: "Khởi động lại walk từ thư mục gốc cho nhánh hiện tại."
+            explanation: "Sai vì `FileVisitor` không hỗ trợ kết quả khởi động lại quá trình duyệt."
+        correctAnswerId: A
+
+      - index: 14
+        question: "FileVisitor trả TERMINATE trong quá trình walkFileTree; ý nghĩa nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ bỏ file hiện tại và tiếp tục các file kế tiếp."
+            explanation: "Sai vì tiếp tục phần còn lại là hành vi của `FileVisitResult.CONTINUE`."
+          - id: B
+            answer: "Duyệt lại thư mục cha rồi mới dừng khi hết callback."
+            explanation: "Sai vì `TERMINATE` dừng ngay lập tức quá trình duyệt cây mà không quay lại duyệt thư mục cha."
+          - id: C
+            answer: "Dừng việc duyệt cây ngay, không đi tiếp các mục khác."
+            explanation: "Đúng vì `FileVisitResult.TERMINATE` kết thúc ngay lời gọi `Files.walkFileTree` (rất hữu ích khi đã tìm thấy tệp mục tiêu hoặc cần hủy sớm)."
+          - id: D
+            answer: "Chỉ ngừng theo symbolic link nhưng giữ walk bình thường."
+            explanation: "Sai vì `TERMINATE` dừng toàn bộ lượt duyệt cây thư mục chứ không phải cấu hình xử lý symlink."
+        correctAnswerId: C
+
+      - index: 15
+        question: "AsynchronousFileChannel.read cho phép theo dõi kết quả đọc theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận Future hoặc cung cấp CompletionHandler theo API."
+            explanation: "Đúng vì `AsynchronousFileChannel` cung cấp hai overload cho `read(ByteBuffer dst, long position, ...)`: dạng trả về `Future<Integer>` để chờ/kiểm tra kết quả, hoặc dạng nhận `CompletionHandler<Integer, A>` gọi callback `completed`/`failed` khi I/O xong."
+          - id: B
+            answer: "Nhận DirectoryStream và lấy event từ WatchService."
+            explanation: "Sai vì `DirectoryStream` và `WatchService` dùng để duyệt/theo dõi thư mục chứ không đọc nội dung tệp bất đồng bộ."
+          - id: C
+            answer: "Nhận PathMatcher và gọi matches trên tên tệp sau đọc."
+            explanation: "Sai vì `PathMatcher` chỉ khớp tên đường dẫn, không liên quan đến `AsynchronousFileChannel`."
+          - id: D
+            answer: "Nhận Formatter rồi chuyển byte thành LogRecord đầu ra."
+            explanation: "Sai vì `Formatter` và `LogRecord` thuộc gói `java.util.logging`, hoàn toàn không liên quan đến I/O bất đồng bộ."
+        correctAnswerId: A
+
+  - groupID: 5
+    groupName: "Fork/Join Framework (RecursiveTask, Work Stealing, ManagedBlocker)"
+    questions:
+      - index: 0
+        question: "Khi cần viết tác vụ Fork/Join trả về giá trị, nên kế thừa lớp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RecursiveAction vì compute có thể trả về kiểu generic."
+            explanation: "Sai vì `RecursiveAction` có phương thức `protected abstract void compute()` không trả về giá trị, chỉ dùng cho tác vụ thuần hành động."
+          - id: B
+            answer: "RecursiveTask<V> vì compute trả về giá trị kiểu V."
+            explanation: "Đúng vì `RecursiveTask<V>` kế thừa `ForkJoinTask<V>` và định nghĩa `protected abstract V compute()`, trả về kết quả kiểu `V` cho caller hoặc task cha qua `join()`."
+          - id: C
+            answer: "ForkJoinWorkerThread vì lớp này cung cấp hàm compute."
+            explanation: "Sai vì `ForkJoinWorkerThread` biểu diễn luồng công nhân của pool chứ không phải tác vụ để viết logic `compute()`."
+          - id: D
+            answer: "ForkJoinPool vì pool trực tiếp định nghĩa hàm compute."
+            explanation: "Sai vì `ForkJoinPool` là bộ lập lịch/thực thi (`ExecutorService`) chạy các `ForkJoinTask`, không định nghĩa hàm `compute()`."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Trong một RecursiveTask, gọi fork rồi join thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lên lịch task con, sau đó chờ và nhận kết quả của nó."
+            explanation: "Đúng vì `left.fork()` đẩy tác vụ con vào work-stealing deque để thực thi bất đồng bộ (lưu ý tối ưu chuẩn là gọi `left.fork()`, tính trực tiếp `right.compute()` trên thread hiện tại rồi mới gọi `left.join()` để lấy kết quả)."
+          - id: B
+            answer: "Chạy task con trên thread mới bắt buộc, không có chờ đợi."
+            explanation: "Sai vì `fork()` đẩy vào hàng đợi worker hiện có (không tạo platform thread mới) và `join()` thực hiện chờ/hỗ trợ hoàn thành rồi trả kết quả."
+          - id: C
+            answer: "Hủy task con sau khi tính kết quả của task cha."
+            explanation: "Sai vì `join()` dùng để thu nhận kết quả hoàn tất của task con chứ không hủy tác vụ (hủy là `cancel(...)`)."
+          - id: D
+            answer: "Chỉ đăng ký task con vào một barrier giữa các worker."
+            explanation: "Sai vì `fork()`/`join()` là cơ chế chia để trị theo mô hình đồ thị DAG tác vụ chứ không phải barrier."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Work stealing trong ForkJoinPool hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi task được giao cố định cho một worker đến lúc hoàn tất."
+            explanation: "Sai vì nếu khóa cứng vào một worker thì những worker rảnh khác không thể giúp xử lý khi khối lượng nhánh đệ quy bị lệch."
+          - id: B
+            answer: "Mỗi task luôn có một platform thread riêng không được tái dùng."
+            explanation: "Sai vì `ForkJoinPool` tái sử dụng một tập worker thread cố định (thường tương ứng số CPU core) xử lý hàng triệu task nhỏ."
+          - id: C
+            answer: "Worker có thể lấy việc ở queue khác khi thiếu việc riêng."
+            explanation: "Đúng vì mỗi worker có một `deque` riêng (lấy từ đầu cho chính mình theo LIFO), và khi rảnh sẽ đi \"trộm\" (steal) tác vụ lớn ở đuôi deque của worker khác theo FIFO để cân bằng tải CPU."
+          - id: D
+            answer: "Các phép tính tự khóa dữ liệu chung để tránh race condition."
+            explanation: "Sai vì work stealing là thuật toán điều phối hàng đợi tác vụ, hoàn toàn không tự khóa dữ liệu chia sẻ của ứng dụng."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Ngưỡng chia nhỏ task quá thấp khi dùng Fork/Join dễ gây tác động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm chi phí điều phối vì không còn tác vụ nào được fork."
+            explanation: "Sai vì ngưỡng quá thấp (ví dụ chia xuống từng 1 phần tử) lại tạo ra số lượng task được fork cực lớn."
+          - id: B
+            answer: "Tăng chi phí tạo và phối hợp rất nhiều task nhỏ."
+            explanation: "Đúng vì chi phí cấp phát object task, đẩy vào deque, đồng bộ và `join()` sẽ lấn át thời gian tính toán thực tế nếu mỗi leaf task quá nhỏ (cần chọn threshold đủ lớn qua benchmark)."
+          - id: C
+            answer: "Bảo đảm mọi nhánh chạy cùng lúc với số lượng CPU tùy ý."
+            explanation: "Sai vì số lượng tác vụ chạy song song thực sự vẫn bị giới hạn bởi số nhân CPU vật lý và mức parallelism của pool."
+          - id: D
+            answer: "Ngăn tất cả worker thực hiện work stealing khi rảnh."
+            explanation: "Sai vì ngưỡng thấp không ngăn cơ chế work stealing mà khiến worker bận rộn với chi phí điều phối quá mức."
+        correctAnswerId: B
+
+      - index: 4
+        question: "ForkJoinPool thực hiện nhiều tác vụ I/O chặn lâu; vấn đề nào cần đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Worker có thể bị giữ khi chờ, làm giảm khả năng xử lý task."
+            explanation: "Đúng vì `ForkJoinPool` (như `commonPool()` dùng chung cho parallel streams và `CompletableFuture` mặc định) được thiết kế cho tác vụ CPU-bound với số worker xấp xỉ số lõi CPU; chặn I/O lâu làm cạn worker thread và làm đình trệ các tác vụ khác (nên tách sang virtual thread ở Java 21+ hoặc `Executor` riêng cho I/O)."
+          - id: B
+            answer: "Mọi I/O chặn luôn tự chuyển thành non-blocking dưới JVM."
+            explanation: "Sai vì các lời gọi blocking I/O truyền thống trên platform thread vẫn chặn nhân hệ điều hành và giữ chặt worker của `ForkJoinPool`."
+          - id: C
+            answer: "Pool buộc tạo một worker mới cho mọi lời gọi đọc file."
+            explanation: "Sai vì `ForkJoinPool` không tự động mở rộng thread mới cho blocking I/O thông thường nếu không có `ManagedBlocker`."
+          - id: D
+            answer: "ForkJoinTask tự dùng CompletableFuture cho toàn bộ I/O."
+            explanation: "Sai vì ngược lại `CompletableFuture` mặc định mới dùng `ForkJoinPool.commonPool()` để thực thi các hàm callback bất đồng bộ."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Khi một ForkJoinTask bắt buộc dùng blocking operation, API nào có thể hỗ trợ pool điều phối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ForkJoinPool.managedBlock phối hợp với ManagedBlocker."
+            explanation: "Đúng vì bọc thao tác chờ (như lock/phụ thuộc đồng bộ) trong `ForkJoinPool.ManagedBlocker` và gọi `ForkJoinPool.managedBlock(...)` báo hiệu cho pool biết có thể tạo thêm worker bù tạm thời nhằm duy trì mức parallelism."
+          - id: B
+            answer: "ForkJoinPool.getStealCount tự tạo worker bù khi bị chặn."
+            explanation: "Sai vì `getStealCount()` chỉ là phương thức thống kê số lần work-stealing để giám sát."
+          - id: C
+            answer: "ThreadLocalRandom.current tạo thêm worker khi bị chặn."
+            explanation: "Sai vì `ThreadLocalRandom` dùng để sinh số ngẫu nhiên theo luồng, không liên quan đến điều phối worker pool."
+          - id: D
+            answer: "Phaser.forceTermination mở rộng queue chờ của pool."
+            explanation: "Sai vì `Phaser.forceTermination()` ép kết thúc trạng thái của một `Phaser` chứ không mở rộng worker trong `ForkJoinPool`."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Hai RecursiveTask đồng thời cộng vào một biến số nguyên chung; rủi ro chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các giá trị luôn được cộng nguyên tử vì task dùng Fork/Join."
+            explanation: "Sai vì phép toán `sum += val` vẫn là thao tác read-modify-write không nguyên tử kể cả khi chạy trong `RecursiveTask`."
+          - id: B
+            answer: "Biến chung tự thành volatile khi được capture trong task."
+            explanation: "Sai vì việc chia sẻ tham chiếu/field trong `ForkJoinTask` không biến nó thành `volatile` hay thread-safe (thậm chí `volatile` cũng không làm `+=` trở thành nguyên tử)."
+          - id: C
+            answer: "Race condition có thể làm mất cập nhật giữa các nhánh."
+            explanation: "Đúng vì các nhánh con có thể chạy trên nhiều worker thread khác nhau; dùng biến dùng chung có thể gây mất giá trị cập nhật (lost update), nên thiết kế thuần hàm để mỗi `RecursiveTask<V>` trả kết quả riêng rồi gộp lại ở task cha sau `join()`."
+          - id: D
+            answer: "Lệnh join tự hoàn tác các phép cộng bị trùng trước đó."
+            explanation: "Sai vì `join()` chỉ tạo happens-before và trả về giá trị kết quả của task, không có cơ chế rollback."
+        correctAnswerId: C
+
+      - index: 7
+        question: "Khi gọi ForkJoinPool.invoke với một ForkJoinTask phù hợp, tác động nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pool chỉ đưa task vào queue rồi trả về Future ngay."
+            explanation: "Sai vì đó là hành vi của `submit(...)` hoặc `execute(...)` (bất đồng bộ), không phải `invoke(...)`."
+          - id: B
+            answer: "Pool lập tức hủy task nếu không có worker đang rảnh."
+            explanation: "Sai vì `invoke(...)` đưa tác vụ vào hàng đợi thực thi cho tới khi hoàn thành chứ không hủy khi bận."
+          - id: C
+            answer: "Pool chỉ đăng ký task vào Phaser của các worker."
+            explanation: "Sai vì `ForkJoinPool.invoke` thực thi trực tiếp `ForkJoinTask`, không liên quan tới `Phaser`."
+          - id: D
+            answer: "Pool thực thi task và trả kết quả sau khi hoàn thành."
+            explanation: "Đúng vì `pool.invoke(task)` thực thi tác vụ gốc theo kiểu đồng bộ (chờ tới khi xong và ném ngoại lệ chưa kiểm tra nếu task lỗi) rồi trả thẳng kết quả kiểu `T`."
+        correctAnswerId: D
+
+  - groupID: 6
+    groupName: "Tiện ích đồng thời (Phaser, ThreadLocalRandom, Concurrent Queues) và Objects"
+    questions:
+      - index: 0
+        question: "Khi cần đồng bộ nhiều vòng xử lý với số bên tham gia thay đổi, loại công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phaser hỗ trợ đăng ký và hủy đăng ký các party qua phase."
+            explanation: "Đúng vì `Phaser` kết hợp linh hoạt đặc điểm của `CyclicBarrier` và `CountDownLatch`, cho phép chạy nhiều pha (phase) liên tiếp và tăng/giảm động số party qua `register()`, `bulkRegister()`, `arriveAndDeregister()`."
+          - id: B
+            answer: "CountDownLatch tự tăng số party mới trong mỗi vòng."
+            explanation: "Sai vì `CountDownLatch` chỉ dùng một lần duy nhất (không reset được) và bộ đếm chỉ giảm dần chứ không tăng động theo vòng."
+          - id: C
+            answer: "CyclicBarrier cho phép đổi số bên tham gia bất kỳ lúc nào."
+            explanation: "Sai vì `CyclicBarrier` cố định số lượng party ngay từ constructor, không hỗ trợ đăng ký thêm hay rút bớt party động."
+          - id: D
+            answer: "Semaphore mặc định chờ mọi bên đến cuối mỗi vòng."
+            explanation: "Sai vì `Semaphore` chỉ cấp phát/thu hồi số lượng giấy phép (permits) giới hạn truy cập đồng thời chứ không phải rào đồng bộ nhiều vòng."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Trong Phaser, arriveAndAwaitAdvance thể hiện hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ một party vĩnh viễn và trả về ngay không cần chờ."
+            explanation: "Sai vì đó là hành vi của `arriveAndDeregister()`, không phải `arriveAndAwaitAdvance()`."
+          - id: B
+            answer: "Tăng số party tham gia trước khi báo hoàn thành phase."
+            explanation: "Sai vì đăng ký thêm party là nhiệm vụ của `register()`, còn `arriveAndAwaitAdvance()` báo hoàn thành cho party đã đăng ký."
+          - id: C
+            answer: "Hủy tất cả party còn lại mà không đổi phase hiện hành."
+            explanation: "Sai vì hủy toàn bộ phaser là `forceTermination()`, không phải `arriveAndAwaitAdvance()`."
+          - id: D
+            answer: "Báo đã đến phase hiện tại rồi chờ phase chuyển tiếp."
+            explanation: "Đúng vì `arriveAndAwaitAdvance()` đánh dấu party hiện tại đã xong pha hiện hành và chặn chờ cho tới khi tất cả party khác cùng tới điểm hẹn để chuyển sang phase kế tiếp."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Nếu một worker kết thúc vĩnh viễn và không tham gia các phase sau, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "arriveAndAwaitAdvance rồi giữ party đang đăng ký mãi."
+            explanation: "Sai vì nếu giữ đăng ký mà worker đã thoát hẳn thì các phase sau sẽ bị kẹt chờ vô thời hạn."
+          - id: B
+            answer: "register để thêm một party thay cho worker vừa rời."
+            explanation: "Sai vì gọi `register()` làm tăng số party cần đợi, gây kẹt thêm cho các pha kế tiếp."
+          - id: C
+            answer: "getPhase để tự động hủy đăng ký khỏi Phaser hiện tại."
+            explanation: "Sai vì `getPhase()` chỉ là getter đọc số thứ tự pha hiện tại, không thay đổi trạng thái party."
+          - id: D
+            answer: "arriveAndDeregister để giảm số party ở các phase sau."
+            explanation: "Đúng vì `arriveAndDeregister()` báo đã đến điểm đồng bộ của pha hiện tại và rút đăng ký luôn party này (giảm `registeredParties`), không chặn chờ chuyển pha và giúp các pha sau không bị treo."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Với ThreadLocalRandom, cách lấy generator cho thread đang chạy là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "new ThreadLocalRandom() tạo generator mới công khai mỗi lần."
+            explanation: "Sai vì constructor của `ThreadLocalRandom` là `private` nên không thể gọi `new ThreadLocalRandom()` từ bên ngoài."
+          - id: B
+            answer: "Random.getInstance() tải generator qua ServiceLoader."
+            explanation: "Sai vì `java.util.Random` không có phương thức tĩnh `getInstance()` như vậy."
+          - id: C
+            answer: "ThreadLocalRandom.current() trả instance dành cho thread."
+            explanation: "Đúng vì `ThreadLocalRandom.current()` trả về instance gắn riêng với thread hiện hành (giảm tranh chấp `AtomicLong` CAS so với dùng chung một `java.util.Random` đa luồng)."
+          - id: D
+            answer: "ForkJoinPool.commonPool() cung cấp generator theo worker."
+            explanation: "Sai vì `ForkJoinPool` không phải API cung cấp bộ sinh số ngẫu nhiên."
+        correctAnswerId: C
+
+      - index: 4
+        question: "ThreadLocalRandom.current().nextInt(bound) chọn phạm vi giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ 0 đến bound bao gồm cả giá trị bound."
+            explanation: "Sai vì cận trên `bound` là exclusive (không bao gồm `bound`), tránh lỗi tràn chỉ số mảng như `arr[nextInt(arr.length)]`."
+          - id: B
+            answer: "Từ 0 đến bound-1 nếu bound dương."
+            explanation: "Đúng vì theo hợp đồng của `Random`/`ThreadLocalRandom`, `nextInt(bound)` trả về số ngẫu nhiên phân phối đều trong khoảng nửa mở `[0, bound)` khi `bound > 0` (ném `IllegalArgumentException` nếu `bound <= 0`)."
+          - id: C
+            answer: "Từ 1 đến bound nếu bound dương."
+            explanation: "Sai vì giá trị nhỏ nhất có thể trả về là `0` chứ không phải `1` (muốn `[1, bound]` phải viết `nextInt(1, bound + 1)`)."
+          - id: D
+            answer: "Từ -bound đến bound-1 với mọi bound."
+            explanation: "Sai vì `nextInt(bound)` chỉ sinh giá trị không âm và yêu cầu `bound > 0`."
+        correctAnswerId: B
+
+      - index: 5
+        question: "LinkedTransferQueue.transfer khác thao tác thêm không chờ thông thường ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn chỉ đưa phần tử vào queue rồi trả về tức thì."
+            explanation: "Sai vì đó là hành vi của `offer(e)` hoặc `put(e)` trên hàng đợi không giới hạn (unbounded), không đợi consumer nhận."
+          - id: B
+            answer: "Có thể đợi tới khi consumer nhận phần tử được chuyển."
+            explanation: "Đúng vì `transfer(e)` thực hiện trao tay (rendezvous): nếu có consumer đang đợi sẽ giao trực tiếp, nếu chưa có thì đưa vào queue và chặn thread producer cho đến khi có consumer lấy phần tử đó."
+          - id: C
+            answer: "Luôn xóa phần tử cũ nhất trước khi thêm phần tử mới."
+            explanation: "Sai vì `LinkedTransferQueue` là hàng đợi không giới hạn FIFO, không tự vứt bỏ phần tử cũ."
+          - id: D
+            answer: "Tự phát bản sao dữ liệu đến tất cả consumer đăng ký."
+            explanation: "Sai vì đây là mô hình queue điểm-tới-điểm (mỗi phần tử chỉ giao cho một consumer), không phải pub-sub broadcast."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Ứng dụng cần deque nhiều thread cùng thêm và lấy ở hai đầu; lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ArrayDeque bảo đảm thread safety cho mọi lời gọi không cần khóa."
+            explanation: "Sai vì `ArrayDeque` không thread-safe, truy cập đồng thời từ nhiều thread gây hỏng trạng thái hoặc `ConcurrentModificationException`."
+          - id: B
+            answer: "LinkedList tự bảo vệ mọi phương thức bằng CAS mặc định."
+            explanation: "Sai vì `LinkedList` hoàn toàn không đồng bộ và không dùng CAS cho đa luồng."
+          - id: C
+            answer: "ConcurrentLinkedDeque hỗ trợ thao tác đồng thời ở cả hai đầu."
+            explanation: "Đúng vì `ConcurrentLinkedDeque` (bổ sung ở Java 7) là lock-free concurrent deque cho phép nhiều thread thêm/lấy ở cả hai đầu an toàn (cần lưu ý `size()` có độ phức tạp O(n))."
+          - id: D
+            answer: "PriorityQueue duy trì hai đầu FIFO mà không cần đồng bộ."
+            explanation: "Sai vì `PriorityQueue` dùng binary heap theo thứ tự ưu tiên (không phải deque hai đầu) và không thread-safe."
+        correctAnswerId: C
+
+      - index: 7
+        question: "Objects.requireNonNull giúp kiểm soát đầu vào theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự thay thế null bằng object mặc định của kiểu generic."
+            explanation: "Sai vì để cung cấp giá trị thay thế khi `null` cần dùng `Objects.requireNonNullElse(obj, defaultObj)` (Java 9+), không phải `requireNonNull`."
+          - id: B
+            answer: "Chuyển mọi tham chiếu null thành Optional.empty khi gọi."
+            explanation: "Sai vì chuyển thành `Optional` là nhiệm vụ của `Optional.ofNullable(obj)` (Java 8+)."
+          - id: C
+            answer: "Chỉ ghi cảnh báo ra log và tiếp tục trả về một null."
+            explanation: "Sai vì `requireNonNull` thực hiện fail-fast bằng cách ném ngoại lệ ngay chứ không ghi log rồi cho qua `null`."
+          - id: D
+            answer: "Ném NullPointerException sớm khi đối số truyền vào null."
+            explanation: "Đúng vì `Objects.requireNonNull(obj, message)` kiểm tra bất biến tại ranh giới hàm/constructor, ném ngay `NullPointerException` kèm thông điệp rõ ràng trước khi `null` đi sâu gây lỗi khó truy vết."
+        correctAnswerId: D

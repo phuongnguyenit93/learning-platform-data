@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan DTO, Mapping thủ công và MapStruct cơ bản"
+    questions:
+      - index: 0
+        question: "Vì sao API Java nên trả Response DTO thay vì đưa JPA Entity trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên mọi field entity để client tự quyết định truy cập"
+            explanation: "Sai vì phơi bày toàn bộ thuộc tính entity dễ làm lộ trường nhạy cảm hoặc nội bộ và buộc chặt cấu trúc API vào lược đồ bảng dữ liệu."
+          - id: "B"
+            answer: "Kiểm soát field công khai và tách API khỏi mô hình lưu trữ"
+            explanation: "Đúng vì Response DTO chỉ chứa các trường phù hợp với hợp đồng API, giúp đổi cấu trúc entity hay cơ sở dữ liệu mà không phá vỡ client."
+          - id: "C"
+            answer: "Bỏ bước phân quyền do DTO không còn tham chiếu entity"
+            explanation: "Sai vì DTO chỉ là cấu trúc dữ liệu truyền tải, không thay thế được cơ chế xác thực và kiểm tra quyền truy cập ở tầng nghiệp vụ."
+          - id: "D"
+            answer: "Tự động ngăn mọi truy vấn N+1 khi serial hóa response"
+            explanation: "Sai vì nếu vẫn đọc các quan hệ lazy từ entity trong quá trình map sang DTO mà không tối ưu truy vấn thì lỗi N+1 vẫn xảy ra bình thường."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi viết mapper thủ công, lợi ích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự phát sinh implementation qua annotation processor"
+            explanation: "Sai vì tự sinh mã nguồn ở bước biên dịch nhờ annotation processor là đặc trưng của MapStruct, không phải của mapper viết tay."
+          - id: "B"
+            answer: "Tự cập nhật mapping mỗi khi entity đổi tên field"
+            explanation: "Sai vì mapper viết tay đòi hỏi lập trình viên tự sửa lại code ánh xạ (dù trình biên dịch sẽ báo lỗi nếu getter/setter cũ bị đổi tên)."
+          - id: "C"
+            answer: "Kiểm soát tường minh từng phép gán và chuyển đổi giá trị"
+            explanation: "Đúng vì khi viết tay bằng mã Java thuần, mọi quy tắc biến đổi, kiểm tra null và xử lý trường phức tạp đều hiện rõ, dễ đọc và dễ gỡ lỗi."
+          - id: "D"
+            answer: "Tự động hỗ trợ mọi kiểu dữ liệu không cần logic thêm"
+            explanation: "Sai vì mapper thủ công buộc phải viết rõ logic chuyển đổi cho từng cặp kiểu dữ liệu khác nhau chứ không tự ánh xạ ngầm."
+        correctAnswerId: "C"
+      - index: 2
+        question: "MapStruct tạo implementation cho mapper Java chủ yếu khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi ứng dụng xử lý request đầu tiên ở runtime"
+            explanation: "Sai vì MapStruct không đợi tới lúc ứng dụng chạy để sinh lớp cài đặt mà tạo sẵn mã nguồn ngay trong quá trình biên dịch."
+          - id: "B"
+            answer: "Khi biên dịch thông qua Java annotation processor"
+            explanation: "Đúng vì MapStruct hoạt động như một annotation processor tại compile-time, sinh ra lớp Java cài đặt các lời gọi getter/setter trực tiếp và báo lỗi cấu hình ngay khi build."
+          - id: "C"
+            answer: "Khi reflection quét mọi object mỗi lần mapping"
+            explanation: "Sai vì tránh chi phí reflection lúc chạy chính là ưu thế hiệu năng của MapStruct so với các thư viện ánh xạ dựa vào reflection."
+          - id: "D"
+            answer: "Khi hệ thống ORM gọi flush tại cuối transaction"
+            explanation: "Sai vì quá trình sinh code của MapStruct gắn với trình biên dịch javac, hoàn toàn độc lập với vòng đời transaction hay flush của ORM."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn inject mapper MapStruct bằng Spring, khai báo thông dụng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: '@Mapper(componentModel = "spring") trên interface mapper'
+            explanation: "Đúng vì thiết lập componentModel là spring khiến MapStruct gắn annotation @Component lên lớp sinh ra để Spring IoC quản lý và inject như một bean."
+          - id: "B"
+            answer: '@Mapper(componentModel = "default") trên entity'
+            explanation: "Sai vì componentModel mặc định tạo factory Mappers.getMapper(...) chứ không tạo Spring bean, và @Mapper phải đặt trên interface/abstract class mapper chứ không đặt trên entity."
+          - id: "C"
+            answer: '@Mapping(componentModel = "spring") trên field DTO'
+            explanation: "Sai vì @Mapping dùng để cấu hình ánh xạ từng thuộc tính trên phương thức mapper, không có thuộc tính componentModel và không đặt trên field DTO."
+          - id: "D"
+            answer: '@BeanMapping(componentModel = "spring") trên service'
+            explanation: "Sai vì @BeanMapping cấu hình hành vi ánh xạ cấp phương thức (như nullValuePropertyMappingStrategy) trên phương thức mapper, không dùng trên lớp service."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi tên field nguồn và đích khác nhau trong MapStruct, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@Mapper với source và target tương ứng"
+            explanation: "Sai vì @Mapper chỉ đánh dấu interface/lớp mapper ở mức kiểu, không khai báo cặp đường dẫn source và target cho từng thuộc tính."
+          - id: "B"
+            answer: "@BeanMapping với source và target tương ứng"
+            explanation: "Sai vì @BeanMapping thiết lập chiến lược cho cả đối tượng trong một phương thức ánh xạ chứ không ghép tên từng thuộc tính nguồn-đích."
+          - id: "C"
+            answer: "@Mapping với source và target tương ứng"
+            explanation: "Đúng vì annotation @Mapping(source = ..., target = ...) trên phương thức mapper chỉ định rõ thuộc tính nguồn nào ánh xạ sang thuộc tính đích nào khi tên khác nhau."
+          - id: "D"
+            answer: "@Context với source và target tương ứng"
+            explanation: "Sai vì @Context dùng để truyền ngữ cảnh phụ trợ (như tracker chống chu trình hoặc service) vào phương thức ánh xạ chứ không ghép tên field."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi lấy field lồng nhau trong MapStruct, cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng source như tên lớp rồi reflection mọi field"
+            explanation: "Sai vì MapStruct phân giải biểu thức đường dẫn thuộc tính tĩnh lúc biên dịch thay vì quét reflection toàn lớp."
+          - id: "B"
+            answer: "Dùng target là tên database table của quan hệ"
+            explanation: "Sai vì target của @Mapping phải là tên thuộc tính trên đối tượng Java đích, không phải tên bảng trong cơ sở dữ liệu."
+          - id: "C"
+            answer: "Dùng source dạng đường dẫn như customer.address.city"
+            explanation: "Đúng vì MapStruct hỗ trợ dot-notation trong tham số source (và cả target) để truy cập sâu vào các thuộc tính lồng nhau và tự kiểm tra null trung gian khi sinh mã."
+          - id: "D"
+            answer: "Dùng target là khóa JSON Pointer khi đọc entity"
+            explanation: "Sai vì MapStruct ánh xạ qua cây thuộc tính Java bằng dấu chấm chứ không dùng cú pháp JSON Pointer hay đọc qua JSON."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Collection, cập nhật từng phần và xử lý Null"
+    questions:
+      - index: 0
+        question: "Với List<Entity> sang List<DTO>, MapStruct thường làm gì nếu có mapper phần tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh vòng lặp và gọi ánh xạ cho từng phần tử"
+            explanation: "Đúng vì khi tìm thấy phương thức ánh xạ phần tử từ Entity sang DTO trong cùng mapper hoặc mapper dùng chung, MapStruct tự sinh vòng lặp tạo List mới và map từng phần tử."
+          - id: "B"
+            answer: "Trả về List gốc bằng cách đổi kiểu generic"
+            explanation: "Sai vì Entity và DTO là hai kiểu khác nhau nên ép kiểu generic trực tiếp sẽ gây lỗi kiểu hoặc ClassCastException ở runtime."
+          - id: "C"
+            answer: "Serialize List thành JSON rồi parse từng phần tử"
+            explanation: "Sai vì MapStruct sinh mã gọi trực tiếp các phương thức ánh xạ Java mà không qua bước tuần tự hóa JSON trung gian."
+          - id: "D"
+            answer: "Cập nhật trực tiếp List nguồn để cùng trỏ tới DTO"
+            explanation: "Sai vì List nguồn mang kiểu tham số Entity nên không thể chứa các phần tử kiểu DTO trừ trường hợp quan hệ kế thừa đặc biệt."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong MapStruct, cách cập nhật entity đã có thay vì tạo entity mới là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận entity đích qua tham số gắn @MappingTarget"
+            explanation: "Đúng vì annotation @MappingTarget đánh dấu tham số là đối tượng đích đã được khởi tạo sẵn để MapStruct ghi cập nhật trực tiếp các thuộc tính lên chính thực thể đó."
+          - id: "B"
+            answer: "Truyền entity đích vào tham số gắn @Context"
+            explanation: "Sai vì @Context dùng để truyền dữ liệu ngữ cảnh bổ trợ vào các hook hoặc helper method, không phải đích nhận các giá trị mapping."
+          - id: "C"
+            answer: "Đánh dấu entity đích bằng annotation @Target"
+            explanation: "Sai vì @Target là meta-annotation chuẩn của Java (`java.lang.annotation.Target`), không phải annotation cập nhật đối tượng của MapStruct."
+          - id: "D"
+            answer: "Khai báo mapper chỉ có tham số DTO đầu vào"
+            explanation: "Sai vì phương thức chỉ có tham số DTO đầu vào và trả về Entity sẽ khiến MapStruct khởi tạo một đối tượng Entity mới."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi patch chỉ sửa field đã gửi, làm gì với field không xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự gán null cho tất cả field không gửi trong request"
+            explanation: "Sai vì ghi đè thành null sẽ vô tình xóa mất dữ liệu hiện có của những trường mà client không hề muốn chỉnh sửa."
+          - id: "B"
+            answer: "Tự gán giá trị mặc định của Java cho field không gửi"
+            explanation: "Sai vì thay bằng 0, false hay null mặc định làm sai lệch trạng thái cũ của thực thể trong thao tác cập nhật từng phần."
+          - id: "C"
+            answer: "Tự copy từ entity khác có cùng loại và cùng phiên bản"
+            explanation: "Sai vì giá trị cần giữ phải là trạng thái hiện tại của chính entity mục tiêu đang được cập nhật, không lấy từ một entity khác."
+          - id: "D"
+            answer: "Giữ nguyên giá trị cũ theo hợp đồng update từng phần"
+            explanation: "Đúng vì ngữ nghĩa của PATCH (partial update) là chỉ áp dụng thay đổi lên các trường có mặt trong yêu cầu và bảo toàn mọi trường còn lại."
+        correctAnswerId: "D"
+      - index: 3
+        question: "MapStruct thường xử lý null source property trong update bằng gì để bỏ qua?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình NullValueCheckStrategy.ALWAYS để bỏ qua mọi null"
+            explanation: "Sai vì NullValueCheckStrategy.ALWAYS chỉ bật kiểm tra null trước khi gọi setter/converter nhằm tránh NPE, còn mặc định vẫn có thể gán null tùy chiến lược property mapping."
+          - id: "B"
+            answer: "Cấu hình NullValuePropertyMappingStrategy.IGNORE"
+            explanation: "Đúng vì NullValuePropertyMappingStrategy.IGNORE (trên @Mapper, @BeanMapping hoặc @Mapping) bảo MapStruct bỏ qua không gọi setter đích khi thuộc tính nguồn mang giá trị null."
+          - id: "C"
+            answer: "Cấu hình CollectionMappingStrategy.ADDER_PREFERRED để bỏ qua"
+            explanation: "Sai vì CollectionMappingStrategy điều khiển việc dùng setter hay phương thức add(...) khi ánh xạ collection, không phải chiến lược bỏ qua null."
+          - id: "D"
+            answer: "Cấu hình ReportingPolicy.WARN để giữ toàn bộ giá trị đích"
+            explanation: "Sai vì ReportingPolicy chỉ quy định mức độ cảnh báo/lỗi lúc biên dịch khi có thuộc tính chưa được ánh xạ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao PATCH cần phân biệt field vắng mặt với field gửi null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để luôn coi null là không được phép cập nhật"
+            explanation: "Sai vì nhiều nghiệp vụ PATCH cần cho phép xóa giá trị một trường tùy chọn bằng cách gửi tường minh giá trị null."
+          - id: "B"
+            answer: "Để luôn thay null thành chuỗi rỗng trên mọi field"
+            explanation: "Sai vì null và chuỗi rỗng mang ý nghĩa dữ liệu khác nhau và không áp dụng được cho kiểu số, ngày tháng hay đối tượng."
+          - id: "C"
+            answer: "Để mặc định ghi đè cả những field không truyền"
+            explanation: "Sai vì hành vi ghi đè toàn bộ thuộc tính kể cả phần không gửi là đặc trưng của PUT thay thế toàn phần, trái ngược với PATCH."
+          - id: "D"
+            answer: "Để phân biệt giữ nguyên và chủ động xóa giá trị"
+            explanation: "Đúng vì trong PATCH, không gửi key nghĩa là giữ nguyên giá trị hiện tại, còn gửi `key: null` nghĩa là yêu cầu xóa (clear) giá trị trường đó."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi DTO dùng int nguyên thủy nhưng API có thể gửi null, rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không thể dùng JSON để truyền giá trị int bằng 0"
+            explanation: "Sai vì JSON hoàn toàn truyền được số 0 cho kiểu `int`; vấn đề nằm ở việc phân biệt trường hợp thiếu/null với giá trị 0."
+          - id: "B"
+            answer: "Không biểu diễn được null và dễ lẫn với giá trị 0"
+            explanation: "Đúng vì kiểu nguyên thủy `int` trong Java không chứa được `null` mà mặc định nhận `0`, khiến parser có thể lỗi khi gặp `null` hoặc đánh đồng thiếu trường với số `0`."
+          - id: "C"
+            answer: "Không thể biên dịch DTO có field kiểu int trong Java"
+            explanation: "Sai vì Java cho phép khai báo trường kiểu `int` trong DTO bình thường; lỗi chỉ phát sinh về mặt ngữ nghĩa dữ liệu hoặc khi deserialize `null`."
+          - id: "D"
+            answer: "Không thể lưu field int vào database có cột số nguyên"
+            explanation: "Sai vì kiểu `int` ánh xạ trực tiếp sang cột số nguyên `NOT NULL` trong cơ sở dữ liệu."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Bảo mật mapping, quan hệ JPA và tùy biến MapStruct"
+    questions:
+      - index: 0
+        question: "Để ngăn mass assignment khi nhận request DTO, cách nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Copy toàn bộ field trùng tên từ request DTO sang entity"
+            explanation: "Sai vì sao chép tự động theo tên mở cửa cho kẻ tấn công chèn thêm các trường nhạy cảm như role, status hay balance vào payload."
+          - id: "B"
+            answer: "Mở quyền để client truyền cả vai trò và khóa chính"
+            explanation: "Sai vì để client tự truyền vai trò hay khóa chính là lỗ hổng leo thang đặc quyền và ghi đè bản ghi trái phép."
+          - id: "C"
+            answer: "Chỉ whitelist các field được phép ánh xạ vào domain"
+            explanation: "Đúng vì định nghĩa Request DTO chỉ gồm các trường được phép nhận và ánh xạ tường minh theo danh sách trắng giúp chặn triệt để việc ghi đè các trường nội bộ trên entity."
+          - id: "D"
+            answer: "Để thư viện mapping tự suy đoán quyền ghi từ tên field"
+            explanation: "Sai vì thư viện mapping chỉ khớp tên và kiểu thuộc tính chứ không có ngữ cảnh bảo mật để tự biết trường nào được phép sửa."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi ánh xạ graph hai chiều Entity A↔B, cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chu trình tham chiếu khiến MapStruct báo lỗi lúc biên dịch"
+            explanation: "Sai vì MapStruct vẫn biên dịch lời gọi qua lại giữa hai phương thức ánh xạ A và B trừ khi bạn xử lý chống lặp tường minh, dẫn tới lỗi khi chạy."
+          - id: "B"
+            answer: "Chu trình tham chiếu tự động được bỏ qua bởi máy ảo Java"
+            explanation: "Sai vì JVM không tự ngắt lời gọi đệ quy vô hạn qua các tham chiếu vòng mà sẽ ném StackOverflowError khi đầy ngăn xếp."
+          - id: "C"
+            answer: "Chu trình tham chiếu bị ORM tự động xóa trước khi ánh xạ"
+            explanation: "Sai vì ORM giữ liên kết hai chiều trong mô hình đối tượng đang quản lý để phản ánh quan hệ, không tự cắt bỏ trước khi map."
+          - id: "D"
+            answer: "Chu trình tham chiếu có thể gây đệ quy vô hạn"
+            explanation: "Đúng vì map A kéo theo map B rồi B lại quay ngược map A liên tục dẫn tới StackOverflowError nếu không dùng @Context tracking chu trình hoặc cắt chiều ngược lại bằng ignore."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với quan hệ JPA lazy, map DTO có thể gây vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "N+1 query hoặc truy cập dữ liệu ngoài phiên làm việc"
+            explanation: "Đúng vì mapper gọi getter trên association lazy trong vòng lặp sẽ kích hoạt thêm nhiều câu SELECT (N+1), hoặc gây LazyInitializationException nếu EntityManager/Session đã đóng."
+          - id: "B"
+            answer: "Tự tạo transaction mới cho mỗi field primitive"
+            explanation: "Sai vì các trường primitive được nạp sẵn trên entity chứ không kích hoạt truy vấn hay tạo transaction mới."
+          - id: "C"
+            answer: "Tự thay đổi khóa chính của entity ở mọi lần ánh xạ"
+            explanation: "Sai vì đọc dữ liệu qua getter để ánh xạ sang DTO không làm thay đổi khóa chính của entity."
+          - id: "D"
+            answer: "Tự làm mất tất cả index của bảng cơ sở dữ liệu"
+            explanation: "Sai vì thao tác ánh xạ ở tầng ứng dụng không thay đổi DDL hay xóa index trong cơ sở dữ liệu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu DTO chỉ cần vài field quan hệ, cách giảm N+1 thích hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết kế fetch plan hoặc projection theo dữ liệu cần dùng"
+            explanation: "Đúng vì dùng JOIN FETCH / `@EntityGraph` nạp gọn các quan hệ cần thiết trong một truy vấn hoặc dùng DTO projection trực tiếp từ query sẽ loại bỏ hoàn toàn truy vấn N+1."
+          - id: "B"
+            answer: "Chuyển toàn bộ quan hệ của mọi entity sang chế độ EAGER"
+            explanation: "Sai vì đặt EAGER toàn cục khiến mọi màn hình đều tải thừa lượng lớn dữ liệu không cần thiết và làm xấu hiệu năng tổng thể."
+          - id: "C"
+            answer: "Đóng persistence context trước khi gọi hàm ánh xạ DTO"
+            explanation: "Sai vì đóng phiên trước khi truy cập quan hệ lazy chưa tải chỉ gây lỗi LazyInitializationException chứ không giải quyết nhu cầu lấy dữ liệu."
+          - id: "D"
+            answer: "Gọi phương thức ánh xạ hai lần để tận dụng cache lần đầu"
+            explanation: "Sai vì lần ánh xạ đầu tiên đã kích hoạt toàn bộ N+1 truy vấn rồi, gọi lần hai không giảm được số truy vấn của lần đầu."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi cần sửa kết quả mapping sau bước tạo object, MapStruct hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng phương thức @BeforeEach trên interface mapper"
+            explanation: "Sai vì `@BeforeEach` là annotation lifecycle của JUnit 5 cho unit test, không phải hook của MapStruct."
+          - id: "B"
+            answer: "Dùng phương thức @PrePersist trên class DTO đích"
+            explanation: "Sai vì `@PrePersist` là callback lifecycle của JPA cho entity trước khi insert vào DB, không chạy trên DTO khi mapping."
+          - id: "C"
+            answer: "Dùng phương thức @Transactional trên field nguồn"
+            explanation: "Sai vì `@Transactional` của Spring quản lý ranh giới giao dịch ở tầng service/method, không gắn lên field nguồn để hậu xử lý mapping."
+          - id: "D"
+            answer: "Dùng phương thức @AfterMapping với chữ ký phù hợp"
+            explanation: "Đúng vì MapStruct tự động gọi các phương thức gắn `@AfterMapping` nhận `@MappingTarget` ở cuối phương thức ánh xạ để tính toán bổ sung hoặc chuẩn hóa kết quả."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi có nhiều converter String→Enum, MapStruct chọn converter cụ thể bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng @Named và qualifiedByName để chọn phương thức"
+            explanation: "Đúng vì khi tồn tại nhiều phương thức cùng chữ ký đầu vào/đầu ra, gắn `@Named` trên converter và tham chiếu bằng `qualifiedByName` trong `@Mapping` giúp MapStruct giải quyết nhập nhằng chính xác."
+          - id: "B"
+            answer: "Dùng @Primary trên từng property của đối tượng DTO"
+            explanation: "Sai vì `@Primary` là annotation ưu tiên bean của Spring và không dùng để phân biệt converter trên thuộc tính DTO trong MapStruct."
+          - id: "C"
+            answer: "Dùng @Order trên danh sách toàn bộ field trong entity"
+            explanation: "Sai vì `@Order` của Spring sắp xếp thứ tự bean/component chứ không chọn phương thức chuyển đổi kiểu trong MapStruct."
+          - id: "D"
+            answer: "Dùng @Autowired trên từng tham số của phương thức"
+            explanation: "Sai vì `@Autowired` phục vụ dependency injection của Spring, không phải cơ chế chỉ định qualifier cho converter của MapStruct."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "ModelMapper, chuyển đổi kiểu và hợp đồng dữ liệu"
+    questions:
+      - index: 0
+        question: "ModelMapper khác MapStruct điển hình ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa trên quy ước và cấu hình mapping tại runtime"
+            explanation: "Đúng vì ModelMapper dùng reflection và cơ chế đối sánh quy ước tên thuộc tính (MatchingStrategy) lúc chạy thay vì sinh mã nguồn trước."
+          - id: "B"
+            answer: "Phát sinh mã nguồn Java thông qua annotation processor"
+            explanation: "Sai vì sinh mã nguồn lúc biên dịch qua annotation processor là cơ chế cốt lõi của MapStruct, không phải ModelMapper."
+          - id: "C"
+            answer: "Tạo sẵn câu lệnh SQL để truy vấn toàn bộ quan hệ entity"
+            explanation: "Sai vì ModelMapper là thư viện ánh xạ object-to-object trong bộ nhớ, không sinh câu lệnh SQL như ORM hay query builder."
+          - id: "D"
+            answer: "Yêu cầu định nghĩa interface mapper với componentModel"
+            explanation: "Sai vì khai báo `@Mapper(componentModel = ...)` trên interface là cú pháp đặc thù của MapStruct."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi ModelMapper đoán sai tên field, nên điều chỉnh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng mức logging để tự đổi tên field lúc runtime"
+            explanation: "Sai vì logging chỉ giúp quan sát log chứ không làm thay đổi hay sửa quy tắc ghép tên thuộc tính của ModelMapper."
+          - id: "B"
+            answer: "Khai báo TypeMap với quy tắc ánh xạ tường minh"
+            explanation: "Đúng vì tạo `TypeMap<S, D>` và cấu hình `addMappings` chỉ rõ getter nguồn sang setter đích (hoặc skip) giúp loại bỏ sự đoán mò theo quy ước dễ nhầm lẫn."
+          - id: "C"
+            answer: "Thêm constructor mặc định vào mọi entity để đổi tên"
+            explanation: "Sai vì constructor mặc định chỉ giúp khởi tạo đối tượng chứ không điều chỉnh cách ModelMapper ghép tên các thuộc tính khác nhau."
+          - id: "D"
+            answer: "Ép tất cả property sang public để bỏ kiểm tra tên"
+            explanation: "Sai vì thay đổi phạm vi truy cập thành public không khắc phục việc tên thuộc tính nguồn và đích bị ghép nhầm."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi source có mã enum mới mà DTO chưa hỗ trợ, cần xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép giá trị enum mới thành phần tử đầu tiên bất kỳ"
+            explanation: "Sai vì gán bừa sang giá trị enum đầu tiên làm sai lệch hoàn toàn ý nghĩa dữ liệu nghiệp vụ."
+          - id: "B"
+            answer: "Luôn chuyển mọi enum mới sang null mà không cảnh báo"
+            explanation: "Sai vì âm thầm biến giá trị hợp lệ từ nguồn thành null dễ che giấu lỗi lệch phiên bản hợp đồng và gây lỗi về sau."
+          - id: "C"
+            answer: "Giữ nguyên ordinal vì thứ tự enum không bao giờ đổi"
+            explanation: "Sai vì phụ thuộc vào `ordinal` rất mong manh: chỉ cần chèn thêm một hằng số enum ở giữa là toàn bộ mã số bị lệch."
+          - id: "D"
+            answer: "Đặt chính sách chuyển đổi và báo lỗi hoặc fallback rõ"
+            explanation: "Đúng vì hợp đồng ánh xạ cần quy định minh bạch giữa fail-fast bằng ngoại lệ hoặc chuyển sang một giá trị dự phòng tường minh như `UNKNOWN` có ghi nhận giám sát."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi chuyển BigDecimal sang chuỗi trong DTO, quy tắc nào nên xác định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào locale của host để client tự suy đoán số"
+            explanation: "Sai vì locale của máy chủ có thể đổi giữa các môi trường (dấu phẩy `,` hay dấu chấm `.`), khiến client parse sai số tiền hoặc số lượng."
+          - id: "B"
+            answer: "Đổi BigDecimal sang float để giảm dung lượng trước"
+            explanation: "Sai vì `float` dùng dấu phẩy động nhị phân gây sai số làm tròn, phá hỏng độ chính xác thập phân mà `BigDecimal` đang bảo vệ."
+          - id: "C"
+            answer: "Loại bỏ mọi chữ số thập phân để response dễ parse"
+            explanation: "Sai vì cắt bỏ phần thập phân làm mất giá trị tiền tệ hoặc tỷ lệ thực tế."
+          - id: "D"
+            answer: "Định dạng, dấu thập phân và locale theo hợp đồng API"
+            explanation: "Đúng vì cần cố định số chữ số thập phân (scale), ký tự phân tách thập phân chuẩn (thường là dấu chấm không phân cách hàng nghìn) và locale cố định theo đặc tả API."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với collection nullable, mapper cần xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp chung danh sách null với danh sách rỗng làm một"
+            explanation: "Sai vì trong nhiều hợp đồng API (đặc biệt là PATCH hay báo cáo), `null` mang nghĩa chưa cung cấp/không áp dụng còn `[]` mang nghĩa danh sách không có phần tử."
+          - id: "B"
+            answer: "Tự động xóa mọi phần tử null mà không ghi trong đặc tả"
+            explanation: "Sai vì tự ý lọc bỏ phần tử ngầm có thể làm lệch dữ liệu hoặc che giấu lỗi đầu vào trái với kỳ vọng của bên gọi."
+          - id: "C"
+            answer: "Quy tắc null, list rỗng và phần tử null theo hợp đồng"
+            explanation: "Đúng vì cần thống nhất rõ collection nguồn `null` sẽ trả về `null` hay list rỗng, và xử lý phần tử `null` bên trong ra sao để tránh NPE hoặc sai lệch hợp đồng."
+          - id: "D"
+            answer: "Khởi tạo danh sách mutable bất kể kiểu đích bất biến"
+            explanation: "Sai vì trả về collection mutable khi DTO đích yêu cầu bất biến có thể làm phá vỡ tính đóng gói của DTO."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi DTO bất biến không có setter, chiến lược mapping nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa trực tiếp field private bằng reflection không giới hạn"
+            explanation: "Sai vì can thiệp reflection vào field private/final dễ bị chặn bởi module system của Java mới và phá vỡ tính bất biến an toàn."
+          - id: "B"
+            answer: "Ghi đè giá trị field final sau khi khởi tạo object đích"
+            explanation: "Sai vì gán lại field `final` sau khởi tạo vi phạm mô hình bộ nhớ Java và có thể bị JVM tối ưu hóa bỏ qua."
+          - id: "C"
+            answer: "Chuyển đổi DTO thành entity mutable để bổ sung setter"
+            explanation: "Sai vì từ bỏ tính bất biến chỉ để chiều theo mapper làm mất an toàn luồng và khả năng bảo toàn trạng thái của DTO hoặc Java Record."
+          - id: "D"
+            answer: "Sử dụng constructor hoặc builder được mapper hỗ trợ"
+            explanation: "Đúng vì các mapper hiện đại như MapStruct tự động phát hiện và gọi constructor đầy đủ tham số (hoặc Java Record / Builder pattern) để khởi tạo DTO bất biến sạch sẽ."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Kiểm thử chuyển đổi, JPA Identity và kiểm soát build"
+    questions:
+      - index: 0
+        question: "Kiểm thử mapper chứa dữ liệu nhạy cảm nên xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các field private đều được copy sang response để so sánh"
+            explanation: "Sai vì Response DTO không được phép chứa các trường bí mật như mật khẩu băm hay khóa nội bộ chỉ để phục vụ so sánh trong test."
+          - id: "B"
+            answer: "Các field chỉ đọc được mapping trở lại entity khi update"
+            explanation: "Sai vì cho phép ghi ngược trường chỉ đọc từ DTO vào entity khi cập nhật sẽ tạo ra lỗ hổng sửa đổi dữ liệu trái phép."
+          - id: "C"
+            answer: "Các field không cho phép không xuất hiện ở DTO phản hồi"
+            explanation: "Đúng vì unit test bảo mật cho mapper cần kiểm chứng các thuộc tính nhạy cảm hoặc chỉ nội bộ thực sự bị loại trừ khỏi Response DTO và bị bỏ qua ở chiều ghi vào entity."
+          - id: "D"
+            answer: "Các field quyền hạn luôn được client thay đổi qua DTO"
+            explanation: "Sai vì quyền hạn là trường nhạy cảm phải do hệ thống quản trị kiểm soát, không cho phép client tự ý thay đổi qua payload cập nhật."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi cập nhật Entity đã quản lý bởi JPA, vì sao cần giữ identity?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để MapStruct luôn tự phát sinh id mới cho entity đã tồn tại"
+            explanation: "Sai vì đổi sang id mới sẽ biến thao tác cập nhật bản ghi cũ thành tạo mới hoặc gây lỗi xung đột khóa trong JPA."
+          - id: "B"
+            answer: "Tránh mất quan hệ và trạng thái theo dõi của persistence context"
+            explanation: "Đúng vì persistence context nhận diện entity đang quản lý (managed) qua đối tượng và định danh hiện tại; cập nhật trực tiếp lên thực thể đó giúp JPA dirty checking phát hiện đúng phần thay đổi và giữ nguyên các quan hệ."
+          - id: "C"
+            answer: "Để mọi thay đổi đều bỏ qua dirty checking của JPA"
+            explanation: "Sai vì mục đích giữ nguyên thực thể được quản lý chính là tận dụng cơ chế dirty checking của JPA để tự đồng bộ cột thay đổi xuống DB."
+          - id: "D"
+            answer: "Để DTO có thể giữ phiên làm việc JDBC sau mapping"
+            explanation: "Sai vì DTO là đối tượng dữ liệu thuần túy độc lập với tầng lưu trữ, không nắm giữ kết nối hay phiên JDBC."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi đổi ZonedDateTime sang Instant cho DTO, điều gì phải được bảo toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cùng chuỗi giờ địa phương dù offset đã bị thay đổi"
+            explanation: "Sai vì giữ nguyên con số giờ địa phương khi đổi sang UTC/Instant mà bỏ qua offset sẽ làm dịch chuyển sai lệch thời điểm thực tế."
+          - id: "B"
+            answer: "Cùng thời điểm thực tế, không chỉ cùng giờ hiển thị"
+            explanation: "Đúng vì `Instant` biểu diễn một mốc thời gian tuyệt đối trên trục UTC; chuyển từ `ZonedDateTime` sang `Instant` (qua `toInstant()`) phải bảo toàn chính xác mốc thời gian toàn cầu đó."
+          - id: "C"
+            answer: "Cùng tên múi giờ ban đầu dù phải đổi sang UTC"
+            explanation: "Sai vì kiểu `Instant` không lưu thông tin tên múi giờ (`ZoneId`) mà chỉ biểu diễn số giây/nanosecond tính từ epoch UTC."
+          - id: "D"
+            answer: "Cùng định dạng văn bản của object nguồn khi serialize"
+            explanation: "Sai vì bảo toàn bản chất thời điểm chính xác quan trọng hơn giữ nguyên chuỗi hiển thị kèm múi giờ cũ vốn thuộc kiểu khác."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Để build thất bại khi có field DTO chưa map, MapStruct cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt componentModel thành ReportingPolicy.ERROR"
+            explanation: "Sai vì `componentModel` nhận chuỗi tên mô hình DI như spring hoặc cdi chứ không nhận `ReportingPolicy`."
+          - id: "B"
+            answer: "Đặt nullValueCheckStrategy thành ReportingPolicy.ERROR"
+            explanation: "Sai vì `nullValueCheckStrategy` nhận giá trị của enum `NullValueCheckStrategy` (ON_IMPLICIT_CONVERSION hoặc ALWAYS), không liên quan đến trường chưa map."
+          - id: "C"
+            answer: "Đặt unmappedTargetPolicy thành ReportingPolicy.ERROR"
+            explanation: "Đúng vì mặc định `unmappedTargetPolicy` là `WARN`; chuyển sang `ReportingPolicy.ERROR` buộc quá trình biên dịch thất bại ngay nếu có thuộc tính đích nào chưa được ánh xạ hoặc chưa `@Mapping(..., ignore = true)` tường minh."
+          - id: "D"
+            answer: "Đặt injectionStrategy thành ReportingPolicy.ERROR"
+            explanation: "Sai vì `injectionStrategy` nhận giá trị `InjectionStrategy.FIELD` hoặc `CONSTRUCTOR` để chọn cách inject mapper phụ thuộc."
+        correctAnswerId: "C"

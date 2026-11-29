@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Spring Test, Context và phạm vi kiểm thử tích hợp"
+    questions:
+      - index: 0
+        question: "Một test gọi HTTP vào controller rồi kiểm tra database nhằm xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cú pháp annotation controller được khai báo đúng"
+            explanation: "Sai. Kiểm tra annotation đơn lẻ không cần đi qua toàn bộ đường dẫn HTTP đến database; bài test tích hợp xác minh chuỗi xử lý thực tế xuyên suốt nhiều tầng."
+          - id: "B"
+            answer: "Chỉ thứ tự lời gọi trong một mock service nội bộ"
+            explanation: "Sai. Dùng mock service để kiểm tra thứ tự gọi hàm thuộc về unit test cô lập, không chạm tới database thật."
+          - id: "C"
+            answer: "Luồng HTTP, service và DB được kiểm chứng cùng nhau"
+            explanation: "Đúng. Bài kiểm thử tích hợp xác nhận sự phối hợp thực tế giữa ánh xạ HTTP, validation, nghiệp vụ ở service, transaction và truy vấn ghi đọc trên database."
+          - id: "D"
+            answer: "Luôn chứng minh ứng dụng chịu tải cao khi nhiều user"
+            explanation: "Sai. Kiểm chứng khả năng chịu tải đồng thời là mục tiêu của kiểm thử hiệu năng, không phải một ca kiểm thử tích hợp chức năng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn kiểm thử nhiều bean Spring phối hợp trong ngữ cảnh ứng dụng, chọn hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra JSON schema tĩnh mà không khởi tạo bean"
+            explanation: "Sai. Kiểm tra JSON schema tĩnh không khởi tạo Spring ApplicationContext nên không kiểm chứng được cơ chế tiêm phụ thuộc và phối hợp giữa các bean."
+          - id: "B"
+            answer: "Nạp nhiều bean thật bằng @SpringBootTest"
+            explanation: "Đúng. @SpringBootTest khởi tạo ApplicationContext với các bean thật, cấu hình và auto-configuration phối hợp với nhau trong ngữ cảnh ứng dụng."
+          - id: "C"
+            answer: "Mở connection JDBC rời và bỏ qua cấu hình Spring"
+            explanation: "Sai. Mở JDBC rời bỏ qua toàn bộ IoC container, proxy transaction, connection pool và cấu hình Spring của ứng dụng."
+          - id: "D"
+            answer: "Tạo controller bằng new và tự thay mọi service"
+            explanation: "Sai. Tự khởi tạo controller bằng từ khóa new chỉ là unit test thuần Java, bỏ qua serialization, filter, AOP và tiêm bean của Spring."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Spring TestContext tái sử dụng application context, test cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi bean đều được tạo mới sau từng lời gọi assertion"
+            explanation: "Sai. Theo mặc định các bean singleton trong ApplicationContext được tái sử dụng xuyên suốt các bài test dùng chung context, không tạo lại sau mỗi assertion."
+          - id: "B"
+            answer: "Tất cả transaction của HTTP server đều tự rollback"
+            explanation: "Sai. Khi gọi HTTP vào server chạy trên thread khác hoặc môi trường tách biệt, transaction của server không tự rollback như test cục bộ."
+          - id: "C"
+            answer: "Tất cả mock mặc định chỉ có thể dùng trong một test"
+            explanation: "Sai. Nếu dùng chung bean hoặc cache trong một context được tái sử dụng, trạng thái dữ liệu nội bộ vẫn có thể tồn đọng nếu không làm sạch."
+          - id: "D"
+            answer: "State dùng chung có thể rò giữa những bài test"
+            explanation: "Đúng. Vì Spring TestContext lưu cache ApplicationContext để tăng tốc, dữ liệu trong bộ nhớ, cache hoặc bảng DB không được dọn sạch có thể ảnh hưởng sang bài test kế tiếp."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để chỉ kiểm tra binding, validation và phản hồi HTTP của MVC, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sử dụng @WebMvcTest cho phần MVC và cô lập service"
+            explanation: "Đúng. @WebMvcTest chỉ nạp tầng web gồm controller, filter, Jackson, validator và MockMvc, cho phép cô lập service để chạy nhanh và đúng trọng tâm."
+          - id: "B"
+            answer: "Dùng @DataJpaTest để kiểm tra định tuyến HTTP"
+            explanation: "Sai. @DataJpaTest là slice chuyên cho tầng JPA/Repository và database, không nạp các controller web hay định tuyến HTTP."
+          - id: "C"
+            answer: "Chỉ dùng Mockito trên repository thay vì MVC context"
+            explanation: "Sai. Mock repository không tự kiểm chứng được cơ chế định tuyến URL, chuyển đổi JSON, validation hay xử lý ngoại lệ của Spring MVC."
+          - id: "D"
+            answer: "Chạy toàn bộ broker thật trong mọi bài controller test"
+            explanation: "Sai. Khởi động broker thật cho mọi bài test tầng web làm bộ test chậm và sai phạm vi khi chỉ cần kiểm tra lớp MVC."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Database, Schema và Transaction với Testcontainers"
+    questions:
+      - index: 0
+        question: "Testcontainers hỗ trợ bài tích hợp với PostgreSQL bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo mock repository để bỏ qua mọi ràng buộc SQL"
+            explanation: "Sai. Testcontainers không tạo mock repository; nó chạy một instance PostgreSQL thật trong container."
+          - id: "B"
+            answer: "Thay mọi truy vấn SQL bằng dữ liệu giả trong List"
+            explanation: "Sai. Lưu dữ liệu giả trong List là fake trong bộ nhớ, không kiểm tra được cú pháp SQL, kiểu dữ liệu PostgreSQL hay ràng buộc khóa ngoại."
+          - id: "C"
+            answer: "Đọc dữ liệu trực tiếp từ database production chung"
+            explanation: "Sai. Kết nối vào database production gây rủi ro dữ liệu và thiếu cô lập hoàn toàn giữa các lần chạy test."
+          - id: "D"
+            answer: "Chạy DB container tạm theo cấu hình của bài test"
+            explanation: "Đúng. Testcontainers khởi chạy container PostgreSQL sạch đúng phiên bản mục tiêu trong vòng đời test, giúp kiểm tra SQL, constraint và transaction giống môi trường thật."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn phát hiện sai khác schema giữa CI và ứng dụng thật, nên chuẩn bị DB thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp migration rồi kiểm tra SQL với schema thật"
+            explanation: "Đúng. Chạy cùng bộ script migration (như Flyway hoặc Liquibase) trên engine database thật giúp phát hiện lỗi cột, kiểu dữ liệu, index và constraint trước khi phát hành."
+          - id: "B"
+            answer: "Dùng một H2 schema tùy ý thay database mục tiêu"
+            explanation: "Sai. H2 có cú pháp SQL, kiểu dữ liệu và hành vi khóa khác với database đích, dễ bỏ lọt lỗi khi chạy thực tế."
+          - id: "C"
+            answer: "Bỏ kiểm thử index và constraint của schema chính"
+            explanation: "Sai. Bỏ qua ràng buộc duy nhất hoặc khóa ngoại khiến test không bắt được lỗi vi phạm tính toàn vẹn dữ liệu."
+          - id: "D"
+            answer: "Để DB tự tạo bảng từ dữ liệu mẫu ngẫu nhiên"
+            explanation: "Sai. Tự suy diễn bảng từ dữ liệu mẫu không đảm bảo khớp cấu trúc migration chính thức của ứng dụng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tại sao @Transactional ở test không bảo đảm rollback dữ liệu từ HTTP request thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các bảng quan hệ không có khả năng rollback"
+            explanation: "Sai. Các cơ sở dữ liệu quan hệ chuẩn như PostgreSQL hỗ trợ đầy đủ transaction và rollback."
+          - id: "B"
+            answer: "Annotation này luôn commit mọi thay đổi sau test"
+            explanation: "Sai. Mặc định @Transactional trên phương thức test của Spring Test sẽ rollback transaction của chính thread test đó khi kết thúc."
+          - id: "C"
+            answer: "Request có thể dùng thread và transaction khác"
+            explanation: "Đúng. Khi bài test gọi HTTP thật tới server chạy ở thread riêng, luồng xử lý request mở transaction độc lập và commit trước khi quay về phương thức test."
+          - id: "D"
+            answer: "Spring tự vô hiệu mọi transaction trong servlet"
+            explanation: "Sai. Spring vẫn quản lý transaction bình thường trong luồng xử lý request, chỉ là transaction đó tách biệt với transaction của phương thức test."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Service cập nhật hai bảng trong cùng transaction rồi ném RuntimeException, test cần xác minh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ log exception mà không quan tâm trạng thái DB"
+            explanation: "Sai. Chỉ nhìn log ngoại lệ không chứng minh transaction thực sự đã hoàn tác bản ghi ở bảng thứ nhất."
+          - id: "B"
+            answer: "Request luôn nhận HTTP 200 nếu đã ghi bảng đầu"
+            explanation: "Sai. Khi có RuntimeException làm vỡ transaction, lời gọi phải thất bại chứ không thể trả về 200 thành công."
+          - id: "C"
+            answer: "Các cập nhật được rollback khi transaction thất bại"
+            explanation: "Đúng. Kiểm tra lại cả hai bảng trong DB sau ngoại lệ để chắc chắn không có bản ghi dở dang nào bị commit một phần."
+          - id: "D"
+            answer: "Cả hai cập nhật vẫn lưu vì lệnh SQL đã chạy"
+            explanation: "Sai. Trong một transaction ACID, các câu lệnh SQL trước đó bị hủy bỏ hoàn toàn khi transaction rollback do RuntimeException."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Giao tiếp Broker và dịch vụ HTTP bên ngoài"
+    questions:
+      - index: 0
+        question: "Bài test broker nhận sự kiện bất đồng bộ nên đợi kết quả theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngủ cố định vài giây rồi coi consumer đã thành công"
+            explanation: "Sai. Ngủ cố định vừa không kiểm chứng kết quả thực tế vừa làm chậm suite khi xong sớm và dễ flaky khi CI chậm."
+          - id: "B"
+            answer: "Chờ side effect xuất hiện trong thời hạn xác định"
+            explanation: "Đúng. Dùng cơ chế thăm dò có timeout (như Awaitility) đợi cho đến khi bản ghi DB, trạng thái hoặc kết quả xử lý xuất hiện trong ngưỡng thời gian hợp lý."
+          - id: "C"
+            answer: "Chỉ xác nhận producer gọi send mà không có lỗi"
+            explanation: "Sai. Producer gọi send thành công chưa chứng minh consumer đã nhận, giải mã đúng payload và xử lý xong nghiệp vụ."
+          - id: "D"
+            answer: "Dừng consumer trước khi gửi để dữ liệu ổn định"
+            explanation: "Sai. Nếu dừng consumer thì sự kiện không được xử lý, bài test không còn kiểm chứng được luồng tích hợp giữa producer và consumer."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi broker có thể giao cùng message nhiều lần, tích hợp consumer cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý trùng không gây thêm tác dụng nghiệp vụ sai"
+            explanation: "Đúng. Với cơ chế giao nhận ít nhất một lần, bài test cần gửi lặp lại cùng message và khẳng định consumer xử lý idempotent, không tạo bản ghi hay cập nhật trùng lặp."
+          - id: "B"
+            answer: "Producer luôn gửi đúng một lần trong vòng đời hệ thống"
+            explanation: "Sai. Do mạng hoặc retry khi mất xác nhận, thực tế hệ phân tán vẫn có thể phát sinh bản sao message tới consumer."
+          - id: "C"
+            answer: "Mọi message phải dùng một kết nối JDBC duy nhất"
+            explanation: "Sai. Dùng một kết nối JDBC duy nhất không giải quyết bài toán trùng lặp thông điệp ở tầng nghiệp vụ và còn gây nghẽn đồng thời."
+          - id: "D"
+            answer: "Broker luôn rollback dữ liệu DB khi consumer xử lý lỗi"
+            explanation: "Sai. Broker nhắn tin và database nghiệp vụ không tự động nằm trong cùng một transaction nên broker không tự rollback bảng DB."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Dịch vụ ngoài không ổn định, bài integration test lặp lại ở CI nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ kiểm tra trạng thái lỗi vì phản hồi có thể thay đổi"
+            explanation: "Sai. Bỏ kiểm tra lỗi sẽ đánh mất khả năng bảo vệ các luồng xử lý ngoại lệ quan trọng."
+          - id: "B"
+            answer: "Luôn gọi endpoint production và tự động bỏ qua mọi lỗi"
+            explanation: "Sai. Gọi trực tiếp endpoint production trên CI gây rủi ro dữ liệu và phụ thuộc mạng ngoài; tự bỏ qua lỗi khiến test vô dụng."
+          - id: "C"
+            answer: "Thay toàn bộ lời gọi HTTP bằng đối tượng null tĩnh"
+            explanation: "Sai. Trả về null tĩnh bỏ qua hoàn toàn tầng HTTP client, serialization JSON, header và mã trạng thái phản hồi."
+          - id: "D"
+            answer: "Dùng stub theo contract, kiểm tra API thật riêng"
+            explanation: "Đúng. Dùng HTTP stub (như WireMock) bám sát contract giúp bộ test CI chạy nhanh, lặp lại ổn định, còn việc đối chiếu API thật hoặc sandbox được tách thành bài kiểm tra riêng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Muốn kiểm tra đường lỗi khi client HTTP bên ngoài timeout, cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển toàn bộ lỗi mạng thành phản hồi 200 mặc định"
+            explanation: "Sai. Che giấu lỗi timeout thành phản hồi 200 làm sai lệch hành vi ứng dụng và che lấp sự cố kết nối."
+          - id: "B"
+            answer: "Bỏ cấu hình timeout để bài test không bao giờ fail"
+            explanation: "Sai. Bỏ cấu hình timeout khiến client thực tế có thể treo vô hạn khi dịch vụ ngoài không phản hồi."
+          - id: "C"
+            answer: "Điều khiển stub gây timeout và kiểm tra xử lý lỗi"
+            explanation: "Đúng. Cấu hình stub trì hoãn phản hồi vượt quá ngưỡng read timeout của HTTP client để xác minh logic retry, fallback hoặc trả mã lỗi phù hợp."
+          - id: "D"
+            answer: "Chỉ kiểm tra code client có phương thức gọi GET"
+            explanation: "Sai. Kiểm tra sự tồn tại của phương thức GET không chứng minh cấu hình timeout hoạt động đúng khi xảy ra độ trễ mạng."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Dữ liệu thử, cô lập CI và chẩn đoán lỗi tích hợp"
+    questions:
+      - index: 0
+        question: "Nhiều bài test tạo tài khoản trùng email và phụ thuộc thứ tự chạy, nên sửa thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy các lớp theo thứ tự tên để tránh va chạm"
+            explanation: "Sai. Phụ thuộc vào thứ tự tên lớp làm bộ test mong manh, không thể chạy đơn lẻ từng test hoặc chạy song song."
+          - id: "B"
+            answer: "Cấp fixture riêng và cleanup sau mỗi ca"
+            explanation: "Đúng. Sinh dữ liệu định danh duy nhất cho từng ca test và dọn sạch sau khi chạy bảo đảm mỗi bài test hoàn toàn độc lập dù chạy theo bất kỳ thứ tự nào."
+          - id: "C"
+            answer: "Tắt unique constraint trong schema dành cho CI"
+            explanation: "Sai. Xóa unique constraint làm schema CI sai lệch với production và bỏ lọt các lỗi trùng lặp dữ liệu thật."
+          - id: "D"
+            answer: "Cho mọi test dùng tài khoản mặc định của production"
+            explanation: "Sai. Dùng chung tài khoản cố định vẫn gây xung đột trạng thái và không nên gắn dữ liệu test với production."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Hai CI job integration test chạy song song, môi trường nào giúp tránh xung đột?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một database staging chung không reset dữ liệu"
+            explanation: "Sai. Hai job chạy song song trên cùng database staging sẽ ghi đè dữ liệu, xung đột khóa duy nhất và làm kết quả sai lệch lẫn nhau."
+          - id: "B"
+            answer: "Cho job thứ hai bỏ qua các câu test bị fail"
+            explanation: "Sai. Bỏ qua test bị fail sẽ làm lọt lỗi thật vào nhánh chính."
+          - id: "C"
+            answer: "Cả hai job chia sẻ schema và xóa bảng tùy ý"
+            explanation: "Sai. Một job xóa bảng đang được job kia sử dụng sẽ làm hỏng toàn bộ loạt test đang chạy song song."
+          - id: "D"
+            answer: "Mỗi job có DB và broker cô lập với vòng đời riêng"
+            explanation: "Đúng. Mỗi job CI khởi tạo DB và broker riêng (ví dụ qua Testcontainers hoặc namespace tách biệt) để hai luồng chạy song song không bao giờ chạm dữ liệu của nhau."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Controller trả 201 khi tạo đơn hàng; assertion nào xác nhận tích hợp sâu hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc lại đơn hàng và kiểm tra trường đã được lưu"
+            explanation: "Đúng. Truy vấn lại bản ghi đơn hàng qua API GET hoặc repository/DB giúp xác nhận dữ liệu thực sự đã được ánh xạ đúng, lưu bền vững và đúng trạng thái."
+          - id: "B"
+            answer: "Xác minh mock repository đã được gọi đúng số lần"
+            explanation: "Sai. Dùng mock repository không kiểm chứng được câu lệnh SQL, mapping JPA hay ràng buộc bảng thật trong database."
+          - id: "C"
+            answer: "Chỉ xác nhận status response rồi kết thúc bài test"
+            explanation: "Sai. Mã HTTP 201 chưa đảm bảo mọi trường chi tiết hoặc dòng sản phẩm của đơn hàng đã được lưu chính xác trong DB."
+          - id: "D"
+            answer: "Đếm số method công khai trong lớp controller"
+            explanation: "Sai. Số method của lớp controller hoàn toàn không liên quan đến kết quả thực thi tích hợp tạo đơn hàng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một ca tích hợp fail ngẫu nhiên ở ranh giới API và broker; bằng chứng nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ nhìn tên test và số lần build trên CI"
+            explanation: "Sai. Tên test và số thứ tự build không cung cấp dữ liệu kỹ thuật để biết thông điệp có tới broker hay bị lỗi ở bước nào."
+          - id: "B"
+            answer: "Đối chiếu request, trace và trạng thái broker"
+            explanation: "Đúng. Kết hợp payload request/response, log hoặc trace gắn correlation ID và trạng thái queue/topic/offset của broker giúp lần ra đúng điểm nghẽn hoặc race condition."
+          - id: "C"
+            answer: "Chỉ nâng số lần retry để build chuyển xanh"
+            explanation: "Sai. Tăng retry chỉ che tạm triệu chứng flaky test, không giải quyết nguyên nhân gốc tại ranh giới bất đồng bộ."
+          - id: "D"
+            answer: "Bỏ qua lỗi nếu unit test của service vẫn pass"
+            explanation: "Sai. Unit test pass không phát hiện được lỗi cấu hình tuần tự hóa, timeout mạng hoặc sai lệch topic giữa các dịch vụ."
+        correctAnswerId: "B"

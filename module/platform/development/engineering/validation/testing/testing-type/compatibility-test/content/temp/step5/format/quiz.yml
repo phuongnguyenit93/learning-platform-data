@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Ma trận hỗ trợ, JDK và Hệ điều hành"
+    questions:
+      - index: 0
+        question: "Sản phẩm hỗ trợ nhiều JDK, OS và trình duyệt; nên chọn ma trận kiểm thử thế nào khi thời gian hạn chế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử mọi tổ hợp có cùng mức ưu tiên như nhau"
+            explanation: "Sai. Dàn đều nguồn lực cho mọi tổ hợp khi thời gian hạn chế gây lãng phí trên các cấu hình ít người dùng và có thể bỏ sót cấu hình trọng yếu."
+          - id: "B"
+            answer: "Chỉ dùng máy mới nhất của nhóm phát triển"
+            explanation: "Sai. Máy mới nhất của nhóm phát triển không đại diện cho các hệ điều hành, JDK hay trình duyệt thực tế mà khách hàng đang chạy."
+          - id: "C"
+            answer: "Chỉ kiểm thử môi trường có tốc độ chạy cao"
+            explanation: "Sai. Chọn môi trường chỉ vì chạy nhanh dễ bỏ qua những cấu hình chậm hơn hoặc môi trường mục tiêu nơi lỗi tương thích thường phát sinh."
+          - id: "D"
+            answer: "Ưu tiên tổ hợp theo người dùng và mức rủi ro"
+            explanation: "Đúng. Ma trận kiểm thử theo rủi ro kết hợp lượng người dùng thực tế và mức độ rủi ro giúp tối ưu độ phủ trong thời gian giới hạn."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Ứng dụng build trên JDK 21 nhưng chạy trên JDK 17; điều kiện nào quyết định khả năng tải class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên tệp JAR giống nhau trên hai môi trường"
+            explanation: "Sai. Tên tệp JAR không quyết định khả năng nạp class của JVM; JVM kiểm tra class file version và các lớp/phương thức được tham chiếu."
+          - id: "B"
+            answer: "Mã bytecode và API cần tương thích JDK 17"
+            explanation: "Đúng. JVM 17 chỉ tải được bytecode biên dịch ở target <= JDK 17 (class file version <= 61) và không tham chiếu API mới chỉ có ở JDK 21."
+          - id: "C"
+            answer: "Số lượng dependency nhỏ hơn số module Java"
+            explanation: "Sai. Số lượng dependency so với số module Java không liên quan đến khả năng tương thích bytecode hay liên kết API giữa JDK 21 và JDK 17."
+          - id: "D"
+            answer: "Package ứng dụng không chứa các lớp abstract"
+            explanation: "Sai. Class abstract vẫn hợp lệ trên mọi phiên bản JDK; nguyên nhân lỗi nạp class thường là UnsupportedClassVersionError hoặc NoSuchMethodError."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Ứng dụng chạy trên Windows nhưng lỗi tìm tệp khi chuyển sang Linux; nguyên nhân nào đáng kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khác biệt phân biệt hoa thường của tên tệp"
+            explanation: "Đúng. Hệ thống tệp mặc định trên Windows không phân biệt hoa thường, trong khi Linux phân biệt chặt chẽ (case-sensitive), nên sai khác chữ hoa/thường gây lỗi FileNotFound."
+          - id: "B"
+            answer: "Java tự thay đổi định dạng Unicode của tên lớp"
+            explanation: "Sai. JVM không tự biến đổi tên lớp thành định dạng Unicode khác nhau giữa Windows và Linux."
+          - id: "C"
+            answer: "Linux chỉ cho phép đường dẫn dùng chữ số"
+            explanation: "Sai. Đường dẫn trên Linux hỗ trợ đầy đủ ký tự hợp lệ chứ không giới hạn chỉ dùng chữ số."
+          - id: "D"
+            answer: "Windows luôn chuyển mọi tên tệp thành chữ hoa"
+            explanation: "Sai. Windows giữ nguyên tên tệp khi lưu (case-preserving) dù so khớp không phân biệt hoa thường, không chuyển toàn bộ tên tệp sang chữ hoa."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một báo cáo xuất ngày ở UTC+7 nhưng sai trên máy UTC-5; test tương thích nên tập trung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng thread được cấp cho trình duyệt"
+            explanation: "Sai. Số lượng thread của trình duyệt không làm lệch ngày tháng giữa hai múi giờ UTC+7 và UTC-5."
+          - id: "B"
+            answer: "Cách chuyển timezone và hiển thị thời gian"
+            explanation: "Đúng. Lỗi lệch ngày theo múi giờ xuất phát từ việc lưu/truyền timestamp thiếu timezone hoặc quy đổi sang múi giờ địa phương khi render báo cáo."
+          - id: "C"
+            answer: "Độ lớn bộ nhớ heap của tiến trình Java"
+            explanation: "Sai. Dung lượng heap của tiến trình Java ảnh hưởng tới bộ nhớ chứ không làm thay đổi logic quy đổi ngày giờ."
+          - id: "D"
+            answer: "Thứ tự các trường của đối tượng JSON đầu ra"
+            explanation: "Sai. Thứ tự các trường trong JSON không làm thay đổi giá trị thời gian hay kết quả tính múi giờ."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Trình duyệt, Thiết bị di động và Cache Frontend"
+    questions:
+      - index: 0
+        question: "Giao diện dùng một Web API chỉ hỗ trợ ở vài phiên bản trình duyệt; cách phát hiện sớm vấn đề là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm thử trình duyệt đang dùng ở máy dev"
+            explanation: "Sai. Chỉ test trên trình duyệt của máy dev không phát hiện được API bị thiếu hoặc khác hành vi trên các trình duyệt/phiên bản mục tiêu khác."
+          - id: "B"
+            answer: "Coi mọi trình duyệt đều hỗ trợ Web API giống nhau"
+            explanation: "Sai. Mỗi engine và phiên bản trình duyệt hỗ trợ các Web API ở thời điểm khác nhau; giả định giống nhau sẽ gây lỗi runtime ở người dùng."
+          - id: "C"
+            answer: "Kiểm tra bảng hỗ trợ và thử tính năng liên quan"
+            explanation: "Đúng. Tra cứu bảng hỗ trợ (như Can I Use / MDN) kết hợp chạy thử tính năng dùng Web API đó trên các trình duyệt mục tiêu giúp phát hiện sớm lỗ hổng tương thích."
+          - id: "D"
+            answer: "Tăng timeout cho mọi test giao diện trên CI"
+            explanation: "Sai. Tăng timeout không làm một Web API không được hỗ trợ xuất hiện hay hoạt động trên trình duyệt cũ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với trình duyệt cũ chưa hỗ trợ API cần thiết, polyfill dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi cấu trúc bảng dữ liệu phía database"
+            explanation: "Sai. Polyfill chạy ở phía trình duyệt bằng JavaScript, không can thiệp vào cấu trúc bảng dữ liệu trong database backend."
+          - id: "B"
+            answer: "Tự nâng phiên bản trình duyệt của người dùng"
+            explanation: "Sai. Polyfill không thể và không có quyền tự nâng cấp phiên bản trình duyệt trên máy người dùng."
+          - id: "C"
+            answer: "Bắt buộc frontend chạy lại trong JDK của server"
+            explanation: "Sai. Frontend chạy trên JavaScript engine của trình duyệt chứ không thực thi trong JDK phía server."
+          - id: "D"
+            answer: "Cung cấp phần chức năng API còn thiếu"
+            explanation: "Đúng. Polyfill là đoạn mã bổ sung triển khai API còn thiếu trên trình duyệt cũ theo chuẩn, giúp ứng dụng hoạt động đồng nhất hơn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao kiểm thử trên màn hình rộng chưa đủ để khẳng định tương thích thiết bị di động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết bị di động luôn có tốc độ mạng bằng Wi-Fi"
+            explanation: "Sai. Thiết bị di động thường chạy trên mạng di động không ổn định hoặc băng thông thấp hơn Wi-Fi, dễ lộ lỗi timeout và tải tài nguyên."
+          - id: "B"
+            answer: "Mọi điện thoại đều dùng cùng engine trình duyệt"
+            explanation: "Sai. Thiết bị di động dùng nhiều engine và phiên bản khác nhau (như WebKit trên iOS và Blink/Chromium trên Android)."
+          - id: "C"
+            answer: "Viewport, tương tác chạm và bộ nhớ có thể khác"
+            explanation: "Đúng. Ngoài kích thước viewport, thiết bị di động khác biệt về sự kiện cảm ứng (touch/hover), bàn phím ảo, giới hạn RAM/CPU và engine trình duyệt."
+          - id: "D"
+            answer: "Trình duyệt di động không xử lý được CSS"
+            explanation: "Sai. Trình duyệt di động xử lý CSS đầy đủ, dù có thể khác về hỗ trợ thuộc tính mới, viewport động hoặc render font."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Sau deploy frontend, một trình duyệt vẫn chạy JavaScript cũ; yếu tố nào nên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chiến lược cache và version của tài nguyên tĩnh"
+            explanation: "Đúng. Trình duyệt hoặc CDN có thể giữ bản JS cũ nếu thiếu cache-busting (hash tên file) hoặc header Cache-Control/ETag không phù hợp sau deploy."
+          - id: "B"
+            answer: "Chỉ số bytecode mà compiler Java phát sinh"
+            explanation: "Sai. Bytecode Java thuộc tầng backend JVM, không quyết định tệp JavaScript nào được trình duyệt tải và thực thi."
+          - id: "C"
+            answer: "Quy tắc commit trong repository của backend"
+            explanation: "Sai. Quy tắc commit trong Git backend không ảnh hưởng tới cơ chế lưu cache tài nguyên tĩnh của trình duyệt."
+          - id: "D"
+            answer: "Số lượng request do người dùng tạo mỗi giờ"
+            explanation: "Sai. Tần suất request của người dùng không giải thích vì sao trình duyệt dùng bản JS cũ thay vì tải bundle mới."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Tương thích Hợp đồng API, Dependency và Dữ liệu"
+    questions:
+      - index: 0
+        question: "Backend thêm một field JSON tùy chọn vào response; khi nào client cũ thường vẫn tương thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client cũ yêu cầu mọi field đều phải biết trước"
+            explanation: "Sai. Nếu client cũ bật strict deserialization và báo lỗi khi gặp field lạ, việc thêm field tùy chọn mới vào response sẽ làm client bị gãy."
+          - id: "B"
+            answer: "Client cũ bỏ qua field lạ theo hợp đồng đã có"
+            explanation: "Đúng. Thêm field tùy chọn là thay đổi tương thích ngược (backward-compatible) khi client cũ được thiết kế bỏ qua các field chưa biết (tolerant reader)."
+          - id: "C"
+            answer: "Backend đổi kiểu các field cũ sang kiểu khác"
+            explanation: "Sai. Đổi kiểu dữ liệu của các field cũ là breaking change vì logic parse và xử lý phía client cũ sẽ thất bại."
+          - id: "D"
+            answer: "Backend xóa các field bắt buộc khỏi response"
+            explanation: "Sai. Xóa các field bắt buộc khỏi response phá vỡ hợp đồng hiện tại và làm client cũ thiếu dữ liệu khi đọc."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Thay tên field response từ amount sang totalAmount mà không hỗ trợ tên cũ có nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm hoàn toàn nhu cầu cập nhật phía client"
+            explanation: "Sai. Xóa tên field cũ đột ngột ép client phải cập nhật gấp hoặc bị lỗi, chứ không giảm nhu cầu cập nhật."
+          - id: "B"
+            answer: "Tự giữ tương thích nếu dữ liệu vẫn là số"
+            explanation: "Sai. Dù cùng kiểu số, client vẫn đọc theo tên khóa JSON; đổi từ amount sang totalAmount khiến client nhận null/undefined hoặc lỗi parse."
+          - id: "C"
+            answer: "Khiến client cũ xử lý nhanh hơn sau lần gọi"
+            explanation: "Sai. Đổi tên khóa không giúp client cũ chạy nhanh hơn mà trực tiếp làm thiếu dữ liệu trường amount."
+          - id: "D"
+            answer: "Phá vỡ client đang phụ thuộc field amount"
+            explanation: "Đúng. Đổi tên field mà không giữ alias cũ hoặc chu kỳ deprecation sẽ phá vỡ mọi client đang đọc trường amount."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Thư viện mới dùng API chỉ có từ JDK 21 nhưng sản phẩm hỗ trợ JDK 17; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm thử đường chạy trên JDK thấp nhất hỗ trợ"
+            explanation: "Đúng. Cần chạy kiểm thử thực tế trên JDK 17 (phiên bản thấp nhất trong ma trận hỗ trợ) để phát hiện sớm lỗi thiếu lớp/phương thức của JDK 21 ở runtime."
+          - id: "B"
+            answer: "Chỉ chạy unit test bằng JDK mới nhất của nhóm"
+            explanation: "Sai. Chạy unit test chỉ trên JDK mới nhất sẽ che giấu việc thư viện gọi API chỉ tồn tại từ JDK 21."
+          - id: "C"
+            answer: "Giữ phiên bản thư viện dù JDK 17 không tải được"
+            explanation: "Sai. Giữ thư viện không tải được trên JDK 17 khiến ứng dụng gặp LinkageError hoặc NoSuchMethodError khi triển khai cho môi trường mục tiêu."
+          - id: "D"
+            answer: "Xem kết quả compile trên JDK 21 là đủ điều kiện"
+            explanation: "Sai. Compile thành công trên JDK 21 không chứng minh bytecode và API phụ thuộc chạy được trên JDK 17."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Thêm cột NOT NULL không có DEFAULT vào bảng đang được writer phiên bản cũ sử dụng có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Writer cũ tự sinh trường bắt buộc một cách an toàn"
+            explanation: "Sai. Writer phiên bản cũ không biết cột mới nên không thể tự điền giá trị cho cột NOT NULL chưa có."
+          - id: "B"
+            answer: "Reader cũ lập tức ngừng đọc mọi bảng không liên quan"
+            explanation: "Sai. Các bảng không liên quan không bị ngừng đọc; lỗi xảy ra trực tiếp ở lệnh ghi vào bảng vừa thêm ràng buộc."
+          - id: "C"
+            answer: "Hệ quản trị tự lược bỏ cột mới trong mọi lệnh INSERT"
+            explanation: "Sai. Hệ quản trị CSDL không tự bỏ qua ràng buộc NOT NULL khi INSERT thiếu cột không có DEFAULT mà sẽ từ chối giao dịch."
+          - id: "D"
+            answer: "Lệnh INSERT cũ có thể lỗi do thiếu giá trị cột mới"
+            explanation: "Đúng. Trong giai đoạn rolling deploy hoặc nhiều phiên bản cùng chạy, INSERT từ writer cũ không truyền cột mới sẽ vi phạm NOT NULL do thiếu giá trị mặc định."
+        correctAnswerId: "D"
+      - index: 4
+        question: "File CSV dùng dấu phẩy để phân tách nhưng môi trường khác dùng dấu phẩy thập phân; nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cách viết hoa tên tệp trước khi xuất báo cáo"
+            explanation: "Sai. Viết hoa hay thường tên tệp CSV không liên quan đến xung đột giữa dấu phân tách cột và dấu thập phân."
+          - id: "B"
+            answer: "Chỉ số lượng dòng comment trong chương trình"
+            explanation: "Sai. Số dòng comment trong mã nguồn không ảnh hưởng tới cú pháp phân tích file CSV."
+          - id: "C"
+            answer: "Định dạng số, locale và quy tắc quote/delimiter"
+            explanation: "Đúng. Khi dấu phẩy vừa là delimiter vừa có thể xuất hiện trong số thập phân theo locale, cần kiểm tra định dạng số theo locale, dấu ngăn cách và quy tắc bọc chuỗi (quote)."
+          - id: "D"
+            answer: "Độ lớn màn hình hiển thị khi mở ứng dụng"
+            explanation: "Sai. Kích thước màn hình hiển thị không quyết định cách parser tách cột và hiểu số thập phân trong CSV."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao cùng một API endpoint cần thử qua cả client phiên bản cũ và mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai phiên bản client luôn gửi cùng body từng byte"
+            explanation: "Sai. Client cũ và client mới thường gửi/nhận payload khác nhau (field mới, giá trị enum mới hoặc header phiên bản)."
+          - id: "B"
+            answer: "Hai phiên bản có thể có kỳ vọng field khác nhau"
+            explanation: "Đúng. Trong thực tế triển khai song song, nhiều phiên bản client có kỳ vọng schema và field khác nhau nên endpoint cần vượt qua test tương thích cho cả hai."
+          - id: "C"
+            answer: "Client mới luôn tự động sửa payload của client cũ"
+            explanation: "Sai. Client mới không tự chỉnh sửa request/response của client cũ; chính provider phải đảm bảo tương thích hoặc định tuyến theo version."
+          - id: "D"
+            answer: "Provider có thể bỏ mọi cấu hình phiên bản khi test"
+            explanation: "Sai. Bỏ cấu hình phiên bản khi test dễ che mất lỗi đàm phán phiên bản hoặc thay đổi hành vi theo header/path version."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Chiến lược Ma trận, Tự động hóa CI và Giao diện đa thiết bị"
+    questions:
+      - index: 0
+        question: "Trước khi bỏ hỗ trợ một phiên bản trình duyệt ít dùng, dữ liệu nào giúp quyết định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng file CSS trong ứng dụng hiện tại"
+            explanation: "Sai. Số lượng file CSS không phản ánh tác động thực tế tới người dùng nếu ngừng hỗ trợ một phiên bản trình duyệt."
+          - id: "B"
+            answer: "Số lượng developer thích dùng trình duyệt mới"
+            explanation: "Sai. Sở thích trình duyệt của developer không đại diện cho tập người dùng sản phẩm và các hợp đồng hỗ trợ."
+          - id: "C"
+            answer: "Lượng sử dụng, mức rủi ro và cam kết hỗ trợ"
+            explanation: "Đúng. Quyết định ngưng hỗ trợ cần dựa trên số liệu truy cập thực tế (analytics), rủi ro bảo mật/bảo trì và cam kết SLA/hợp đồng với khách hàng."
+          - id: "D"
+            answer: "Tên engine có nhiều chữ cái nhất trong danh sách"
+            explanation: "Sai. Tên engine trình duyệt không phải tiêu chí kỹ thuật hay kinh doanh để quyết định vòng đời hỗ trợ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong ma trận gồm 20 cấu hình hỗ trợ, cách nào duy trì phản hồi nhanh trên mỗi pull request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy smoke test thiết yếu theo cấu hình ưu tiên"
+            explanation: "Đúng. Chạy bộ smoke test nhanh trên các cấu hình ưu tiên cao cho mỗi PR để giữ feedback ngắn, kết hợp chạy đầy đủ 20 cấu hình theo lịch (nightly) hoặc trước release."
+          - id: "B"
+            answer: "Chạy thử tải toàn bộ môi trường trong mọi commit"
+            explanation: "Sai. Chạy toàn bộ test và thử tải trên mọi cấu hình cho từng commit sẽ làm pipeline CI chậm nghẽn và tốn tài nguyên."
+          - id: "C"
+            answer: "Chỉ kiểm tra mã nguồn mà không chạy test thực tế"
+            explanation: "Sai. Chỉ rà soát mã nguồn mà không chạy test không phát hiện được lỗi tương thích thực tế khi thực thi."
+          - id: "D"
+            answer: "Bỏ luôn các cấu hình cũ khỏi kế hoạch kiểm thử"
+            explanation: "Sai. Bỏ hẳn cấu hình cũ khỏi kế hoạch kiểm thử làm mất kiểm soát chất lượng cho nhóm người dùng vẫn đang chạy cấu hình đó."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi cần kiểm tra lỗi render khác nhau giữa các trình duyệt, yếu tố nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên repository chứa mã nguồn của giao diện"
+            explanation: "Sai. Tên repository Git không tác động tới cách trình duyệt phân tích DOM hay dựng giao diện."
+          - id: "B"
+            answer: "Số lượng bảng SQL trong tầng lưu trữ backend"
+            explanation: "Sai. Số lượng bảng SQL ở backend không quyết định sai khác hiển thị giao diện giữa các trình duyệt."
+          - id: "C"
+            answer: "Phiên bản hệ thống build của lớp domain"
+            explanation: "Sai. Phiên bản công cụ build lớp domain không làm thay đổi cách trình duyệt render HTML/CSS."
+          - id: "D"
+            answer: "Khác biệt engine dựng layout và xử lý CSS"
+            explanation: "Đúng. Các engine dựng layout (Blink, WebKit, Gecko) khác nhau về chuẩn hỗ trợ CSS, tính toán kích thước, font và hành vi mặc định nên dễ gây lệch hiển thị."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một lỗi chỉ xuất hiện với phiên bản dependency cụ thể; báo cáo tương thích cần ghi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phiên bản thư viện, runtime và cấu hình tái hiện"
+            explanation: "Đúng. Báo cáo lỗi tương thích cần ghi đủ phiên bản thư viện/dependency, phiên bản runtime (JDK/OS/trình duyệt) và cấu hình tối thiểu để tái hiện chính xác."
+          - id: "B"
+            answer: "Ảnh chụp màn hình giao diện mà không kèm môi trường"
+            explanation: "Sai. Chỉ gửi ảnh chụp màn hình thiếu thông tin phiên bản và môi trường khiến người sửa không biết tái hiện trên cấu hình nào."
+          - id: "C"
+            answer: "Tên người phát hiện cùng thời điểm gửi báo cáo lỗi"
+            explanation: "Sai. Tên người báo lỗi và thời điểm gửi không đủ để xác định tổ hợp dependency và runtime gây ra sự cố."
+          - id: "D"
+            answer: "Tổng số ca kiểm thử đã chạy trong bản phát hành"
+            explanation: "Sai. Tổng số test đã chạy không cho biết điều kiện môi trường cụ thể làm lỗi tái xuất hiện."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Giao diện hoạt động ở chế độ dọc nhưng lỗi ở chế độ ngang; cần đưa yếu tố gì vào kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cách database cấp khóa chính cho mọi bảng"
+            explanation: "Sai. Cách cấp khóa chính trong database thuộc tầng lưu trữ, không liên quan đến bố cục màn hình dọc/ngang."
+          - id: "B"
+            answer: "Tư thế xoay màn hình và kích thước viewport"
+            explanation: "Đúng. Xoay màn hình thay đổi tỷ lệ khung hình, breakpoint CSS và chiều cao khả dụng của viewport, nên cần đưa orientation và kích thước viewport vào bộ test."
+          - id: "C"
+            answer: "Tên file triển khai backend của phiên bản mới"
+            explanation: "Sai. Tên file triển khai backend không ảnh hưởng tới việc bố cục frontend bị vỡ khi xoay ngang."
+          - id: "D"
+            answer: "Các phiên bản compiler dùng để tạo bytecode"
+            explanation: "Sai. Phiên bản compiler tạo bytecode backend không tác động đến responsive layout trên thiết bị."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Phần mềm hỗ trợ điều khiển bằng bàn phím trên desktop; khi kiểm tra trên tablet, nên xác minh thêm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hành vi tương tác chạm và điều hướng tương ứng"
+            explanation: "Đúng. Trên tablet, ngoài phím tắt, cần kiểm thử thao tác chạm (tap, swipe, long-press), vùng chạm đủ lớn và điều hướng không phụ thuộc trạng thái hover chuột."
+          - id: "B"
+            answer: "Mọi thao tác chạm phải chuyển thành phím Enter"
+            explanation: "Sai. Thiết kế cảm ứng không ép mọi thao tác chạm ánh xạ thành phím Enter mà phải hỗ trợ cử chỉ và luồng điều khiển chạm tự nhiên."
+          - id: "C"
+            answer: "Chỉ cần nhập liệu bằng bàn phím vật lý gắn ngoài"
+            explanation: "Sai. Chỉ kiểm tra với bàn phím gắn ngoài sẽ bỏ sót kịch bản sử dụng phổ biến nhất trên tablet là màn hình cảm ứng."
+          - id: "D"
+            answer: "Tất cả thiết bị phải có cùng độ phân giải màn hình"
+            explanation: "Sai. Các mẫu tablet có nhiều độ phân giải và tỷ lệ màn hình khác nhau; không thể giả định cùng một độ phân giải."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Phụ thuộc bắc cầu, Phát hành API, Thiết bị thật và Release Gate"
+    questions:
+      - index: 0
+        question: "Nâng một thư viện làm thay đổi phiên bản phụ thuộc bắc cầu có thể gây lỗi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi tệp dữ liệu JSON tự đổi sang định dạng XML"
+            explanation: "Sai. Thay đổi phiên bản phụ thuộc bắc cầu không tự động chuyển đổi định dạng dữ liệu JSON sang XML."
+          - id: "B"
+            answer: "JDK tự hạ bytecode xuống phiên bản cũ hơn"
+            explanation: "Sai. JDK không tự hạ cấp bytecode của dependency khi chạy; nếu không tương thích, JVM sẽ báo lỗi nạp lớp."
+          - id: "C"
+            answer: "Không khớp API hoặc liên kết lớp lúc chạy"
+            explanation: "Đúng. Xung đột hoặc nâng cấp ngoài ý muốn ở transitive dependency có thể đổi chữ ký hàm, xóa lớp/phương thức, dẫn tới NoSuchMethodError hoặc NoClassDefFoundError lúc chạy."
+          - id: "D"
+            answer: "Mọi cấu hình hỗ trợ tự được cập nhật đồng loạt"
+            explanation: "Sai. Việc đổi một phụ thuộc bắc cầu không tự cập nhật các cấu hình trong ma trận hỗ trợ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với phiên bản API mới dự định phát hành, chiến lược nào giảm nguy cơ phá vỡ tích hợp cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa ngay endpoint cũ mà không chạy kiểm thử"
+            explanation: "Sai. Xóa ngay endpoint cũ không kiểm thử sẽ làm gián đoạn toàn bộ client đang tích hợp phiên bản hiện hành."
+          - id: "B"
+            answer: "Chỉ chạy thử với consumer nội bộ mới nhất"
+            explanation: "Sai. Chỉ thử với consumer nội bộ mới nhất dễ bỏ sót các consumer bên ngoài hoặc phiên bản cũ vẫn đang chạy."
+          - id: "C"
+            answer: "Thay kiểu dữ liệu cũ mà không thông báo trước"
+            explanation: "Sai. Thay đổi kiểu dữ liệu cũ đột ngột không thông báo phá vỡ hợp đồng API và gây lỗi deserialize phía client."
+          - id: "D"
+            answer: "Kiểm tra client cũ và duy trì lộ trình chuyển đổi"
+            explanation: "Đúng. Chạy kiểm thử tương thích với client cũ, giữ hỗ trợ song song theo phiên bản và có lộ trình deprecation rõ ràng giúp chuyển đổi an toàn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Test một ứng dụng trên máy ảo nhưng lỗi chỉ xảy ra trên thiết bị thật; nhận định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Môi trường ảo luôn chứng minh đủ mọi phần cứng"
+            explanation: "Sai. Máy ảo và trình giả lập không mô phỏng chính xác toàn bộ phần cứng, driver GPU, cảm biến, bộ nhớ và tùy biến OS của thiết bị thật."
+          - id: "B"
+            answer: "Cần bổ sung test thiết bị thật cho rủi ro đặc thù"
+            explanation: "Đúng. Với các rủi ro đặc thù (hiệu năng, render GPU, tương tác phần cứng, biến thể ROM nhà sản xuất), cần bổ sung kiểm thử trên thiết bị thật bên cạnh giả lập."
+          - id: "C"
+            answer: "Chỉ cần tăng độ phân giải giả lập để loại mọi lỗi"
+            explanation: "Sai. Tăng độ phân giải giả lập chỉ đổi số điểm ảnh hiển thị, không tái tạo được khác biệt driver phần cứng hay bộ nhớ trên thiết bị vật lý."
+          - id: "D"
+            answer: "Có thể bỏ lỗi vì kết quả trên máy ảo là chuẩn"
+            explanation: "Sai. Bỏ qua lỗi chỉ xảy ra trên thiết bị thật sẽ đẩy sự cố trực tiếp tới người dùng cuối."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Phát hành hỗ trợ nhiều hệ điều hành; release gate tương thích nên dựa vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng commit của mỗi nhóm ở sprint hiện tại"
+            explanation: "Sai. Số lượng commit trong sprint không phản ánh mức độ tương thích hay chất lượng chạy thực tế trên các hệ điều hành."
+          - id: "B"
+            answer: "Kết quả chạy compile trên máy phát triển chính"
+            explanation: "Sai. Compile thành công trên máy dev chỉ chứng minh hợp lệ trên một môi trường duy nhất, chưa kiểm tra OS mục tiêu khác."
+          - id: "C"
+            answer: "Kết quả test theo ma trận hỗ trợ và ngoại lệ rõ ràng"
+            explanation: "Đúng. Release gate tương thích cần dựa trên kết quả pass các bài test theo ma trận OS đã cam kết, kèm quy trình ghi nhận và phê duyệt ngoại lệ (waiver) minh bạch nếu có."
+          - id: "D"
+            answer: "Số lượng bài kiểm thử viết thêm trong tuần cuối"
+            explanation: "Sai. Số lượng test viết thêm vào tuần cuối không thay thế việc đáp ứng độ phủ và kết quả pass trên toàn ma trận hỗ trợ."
+        correctAnswerId: "C"

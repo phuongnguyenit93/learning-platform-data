@@ -1,0 +1,1747 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phạm vi kiểm thử, HTTP method và tham số đường dẫn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định phạm vi kiểm thử HTTP từ request đến response cho một API Java trước khi chọn công cụ như thế nào?"
+        knowledge: "Mô hình hóa bề mặt giao tiếp HTTP trước khi chọn công cụ: xác định rõ các chiều cần kiểm chứng gồm định tuyến URI, method, tham số/header, xác thực/phân quyền, tuần tự hóa body, mã trạng thái, cấu trúc phản hồi và tác dụng phụ dữ liệu; đồng thời phân tách phần kiểm chứng trong tầng web (in-process) với phần cần qua mạng/HTTPS thật."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi chọn công cụ, tôi mô hình hóa toàn bộ bề mặt hợp đồng HTTP theo hai chiều: **Request Surface** (URI routing, HTTP method, query/path parameter, header, authentication/authorization, payload schema) và **Response & Side-effect Surface** (status code, response header, body JSON/lỗi, thay đổi trạng thái DB/event). Từ đó tôi phân tầng xem phần nào chỉ cần kiểm chứng logic web in-process (controller, validation, Jackson, security filter) và phần nào bắt buộc phải chạy qua stack mạng/TLS/container thật.
+
+          **2. Cách phân tách phạm vi theo các chiều kiểm thử**
+          - **Lớp hợp đồng web (In-process phù hợp):** Ánh xạ route, path/query binding, Bean Validation (`@Valid`), exception handler (`@RestControllerAdvice`), content negotiation và phân quyền sơ bộ ở tầng MVC/WebFlux.
+          - **Lớp tích hợp hệ thống & truyền tải (Live HTTP phù hợp):** Chuỗi filter/reverse proxy đầy đủ, quản lý connection pool, TLS/HTTPS redirect, CORS thật từ browser/client, kích thước payload lớn, timeout và tính nhất quán với cơ sở dữ liệu thật.
+          - **Bảng ánh xạ chiều kiểm thử và tiêu chí xác nhận:**
+
+          | Chiều giao tiếp HTTP | Điểm cần kiểm chứng chính | Môi trường khuyến nghị |
+          | --- | --- | --- |
+          | Routing & Method | Đúng endpoint, trả `405` khi sai method | In-process (`MockMvc`/`WebTestClient`) |
+          | Input & Validation | Query/path/header/body hợp lệ & biên `400`/`422` | In-process + Contract test |
+          | AuthN / AuthZ | Thiếu token `401`, sai quyền/IDOR `403`/`404` | Security slice + Integration (`RANDOM_PORT`) |
+          | Response & Side-effect | Status `2xx`, header `Location`/`ETag`, bản ghi DB | Live HTTP (`REST Assured` + Testcontainers) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Endpoint: POST /api/v1/orders
+          1. Request: Authorization Bearer, Content-Type: application/json, Idempotency-Key
+          2. Web Slice (MockMvc): thiếu @NotNull item -> 400; sai role -> 403
+          3. Live HTTP (REST Assured + SpringBootTest RANDOM_PORT):
+             - Hợp lệ -> 201 Created + Location: /api/v1/orders/{id}
+             - Kiểm tra DB có bản ghi order và outbox event tương ứng
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Sai lầm hay gặp:** Chọn công cụ trước (ví dụ viết toàn bộ bằng REST Assured hoặc chỉ dùng MockMvc) rồi mới nghĩ tới phạm vi, dẫn đến bộ test hoặc quá chậm/dễ flaky trên CI, hoặc lọt lỗi khi ra môi trường có Nginx/HTTPS thật.
+          - **Kinh nghiệm:** Luôn tách rõ test hành vi nhánh lỗi nhẹ (fast feedback bằng slice) và test luồng nghiệp vụ đầu-cuối qua HTTP thật (ít hơn nhưng bao phủ filter, serialization và persistence).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt ý nghĩa và tình huống sử dụng GET, POST, PUT, PATCH và DELETE trong thiết kế test case ra sao?"
+        knowledge: "Ngữ nghĩa chuẩn của HTTP Methods theo RFC 9110: GET đọc tài nguyên (an toàn, không đổi trạng thái, không dựa vào body); POST tạo tài nguyên hoặc kích hoạt xử lý không lũy đẳng; PUT thay thế toàn bộ biểu diễn tài nguyên theo URI đích; PATCH cập nhật một phần; DELETE gỡ bỏ tài nguyên; dùng đúng kỳ vọng cho cả trường hợp gọi sai method (405 Method Not Allowed)."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo RFC 9110, mỗi HTTP method mang một cam kết ngữ nghĩa riêng về cách tác động lên tài nguyên: `GET` chỉ đọc (an toàn, không đổi trạng thái), `POST` tạo mới hoặc kích hoạt xử lý, `PUT` thay thế trọn vẹn tài nguyên tại URI xác định, `PATCH` cập nhật từng phần và `DELETE` gỡ bỏ tài nguyên. Khi thiết kế test case, ngoài kiểm tra luồng đúng method, tôi luôn bổ sung negative case gọi sai method để xác nhận API trả `405 Method Not Allowed` kèm header `Allow`.
+
+          **2. Bảng đối chiếu ngữ nghĩa & chiến lược test case**
+
+          | Method | Tác động tài nguyên | Request Body | Kỳ vọng test case chính |
+          | --- | --- | --- | --- |
+          | `GET` | Đọc biểu diễn hiện tại | Không dựa vào body | `200 OK`, không phát sinh side-effect trên DB |
+          | `POST` | Tạo tài nguyên con hoặc action | Có (payload tạo mới) | `201 Created` + `Location` (hoặc `202 Accepted`) |
+          | `PUT` | Thay thế toàn bộ tài nguyên | Bắt buộc đủ biểu diễn | Ghi đè trường thiếu về mặc định/null hoặc báo lỗi thiếu trường |
+          | `PATCH` | Sửa đổi cục bộ (JSON Merge/Patch) | Chỉ trường cần đổi | Trường không gửi trong payload phải giữ nguyên giá trị cũ |
+          | `DELETE` | Xóa hoặc đánh dấu xóa | Thường không có | `204`/`200`; gọi `GET` lại ngay sau đó nhận `404` |
+
+          **3. Ví dụ minh họa**
+          ```http
+          # Test PATCH chỉ sửa email, giữ nguyên fullName
+          PATCH /api/v1/users/42 HTTP/1.1
+          Content-Type: application/merge-patch+json
+
+          {"email": "new.mail@example.com"}
+
+          # Test gọi sai method lên endpoint chỉ cho phép GET/PATCH
+          DELETE /api/v1/users/42/profile HTTP/1.1
+          # Kỳ vọng: 405 Method Not Allowed, Allow: GET, PATCH
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy PUT vs PATCH:** Nhiều API đặt endpoint `PUT /users/{id}` nhưng lại code kiểu cập nhật từng phần như `PATCH`. Test case chuẩn cho `PUT` phải kiểm chứng tính thay thế toàn bộ (gửi thiếu trường tùy chọn thì trường cũ bị xóa/reset, không giữ lén giá trị cũ).
+          - **Bẫy GET có body:** Một số client hoặc proxy/CDN sẽ tự động loại bỏ body trên request `GET`. Vì vậy không thiết kế hoặc viết test kỳ vọng server đọc filter phức tạp từ `GET` body mà dùng query params hoặc `POST /search`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm chứng đặc tính an toàn và idempotent của một HTTP method bằng nhiều lần gọi lặp lại như thế nào?"
+        knowledge: "Khái niệm Safe và Idempotent trong thiết kế test lặp: Safe (GET/HEAD/OPTIONS) không tạo thay đổi trạng thái observable trên server; Idempotent (PUT/DELETE/GET) cho phép gọi N lần liên tiếp với cùng đầu vào mà trạng thái cuối cùng của tài nguyên giữ nguyên như sau lần gọi đầu (dù status lần sau có thể khác, ví dụ DELETE trả 200/204 rồi 404 hoặc 204)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Safe** (`GET`, `HEAD`, `OPTIONS`) nghĩa là gọi lặp lại không tạo ra thay đổi trạng thái quan sát được trên tài nguyên, còn **Idempotent** (`GET`, `PUT`, `DELETE`, hoặc `POST` có `Idempotency-Key`) nghĩa là gọi 1 lần hay `N` lần liên tiếp với cùng đầu vào đều đưa trạng thái cuối cùng của server về cùng một kết quả. Để kiểm chứng trong test, tôi không chỉ dựa vào status code trả về mà phải đọc lại trạng thái tài nguyên (và bảng phụ như audit/counter/stock) giữa các lần gọi lặp.
+
+          **2. Cách thiết kế kịch bản kiểm chứng lặp (N-call verification)**
+          - **Kiểm chứng Safe (`GET`):** Ghi nhận snapshot trạng thái trước khi gọi -> gọi `GET` 3–5 lần liên tiếp -> đối chiếu lại snapshot response và dữ liệu liên quan (số lượt xem không làm thay đổi trạng thái nghiệp vụ của tài nguyên, không tạo bản ghi giao dịch).
+          - **Kiểm chứng Idempotent (`PUT`/`DELETE`):**
+            1. Gọi `PUT` cùng payload 2 lần liên tiếp -> xác nhận lần 1 và lần 2 cho `200 OK`, dữ liệu tài nguyên y hệt và không tạo bản sao thứ 2 trong danh sách.
+            2. Gọi `DELETE` lần 1 (`200`/`204`), gọi `DELETE` lần 2 -> **lưu ý**: theo RFC 9110, idempotency là ở **trạng thái server** chứ không bắt buộc status code phải giống hệt nhau; lần 2 trả `204` hay `404` đều đúng miễn không trả `500` và không làm sai lệch dữ liệu khác.
+          - **Kiểm chứng Non-idempotent (`POST`):** Gọi `POST` 2 lần không kèm khóa chống trùng phải tạo ra 2 tài nguyên có `id` khác nhau (hoặc khi dùng `Idempotency-Key` thì lần 2 phải trả lại kết quả cũ mà không trừ tiền/tạo đơn lần 2).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // REST Assured kiểm chứng PUT idempotent với trạng thái tài nguyên
+          given().contentType(JSON).body(updatePayload).put("/orders/101").then().statusCode(200);
+          String afterFirst = get("/orders/101").asString();
+
+          given().contentType(JSON).body(updatePayload).put("/orders/101").then().statusCode(200);
+          String afterSecond = get("/orders/101").asString();
+
+          assertEquals(afterFirst, afterSecond); // Trạng thái tài nguyên và số lượng order không đổi
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển:** Nhiều ứng viên trả lời sai rằng *"Idempotent nghĩa là response status của mọi lần gọi phải giống hệt nhau"*. Thực tế với `DELETE`, lần 1 xóa xong trả `200`/`204`, lần 2 tài nguyên không còn nên trả `404` vẫn hoàn toàn đạt chuẩn idempotent vì trạng thái hệ thống sau lần 1 và lần 2 đều là "tài nguyên không tồn tại".
+          - **Tình huống thực tế:** `PUT` vô tình cộng dồn (`balance = balance + amount`) hoặc `version` tự tăng vô cớ dù nội dung không đổi có thể phá vỡ hành vi retry an toàn ở gateway/client.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế kiểm thử cho đường dẫn có path parameter, query parameter và ký tự cần URL encoding ra sao?"
+        knowledge: "Quy tắc mã hóa URL (Percent-Encoding RFC 3986) và phân giải tham số: phân biệt ký tự dành riêng trong path segment với query string (+ vs %20 cho dấu cách, &, =, #, /, ký tự Unicode tiếng Việt); kiểm tra giải mã đúng ở phía server mà không bị double-decode hay hiểu nhầm thành phân tách đường dẫn."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo RFC 3986, các ký tự đặc biệt trong **path segment** và **query string** có quy tắc percent-encoding khác nhau, điển hình là dấu cách (`%20` trong path vs `+` hoặc `%20` trong `application/x-www-form-urlencoded` query) và các ký tự phân tách (`/`, `?`, `&`, `=`, `#`). Tôi thiết kế test bằng cách truyền các giá trị chứa khoảng trắng, dấu `+`, `&`, `%`, `/` và chuỗi Unicode tiếng Việt có dấu để chắc chắn tầng web/proxy giải mã đúng một lần duy nhất (`single-decode`) và không nhầm lẫn ranh giới route.
+
+          **2. Các nhóm test case URL Encoding trọng tâm**
+          - **Dấu cách & dấu cộng (` ` vs `+`):** Trong query `?q=a+b`, server phải hiểu là `"a b"`; nếu muốn truyền dấu cộng thật thì phải encode thành `%2B` (`?q=C%2B%2B` -> `"C++"`). Ngược lại trong path `/items/a+b`, `+` phải giữ nguyên là `+`, còn khoảng trắng phải là `%20`.
+          - **Ký tự phân tách cấu trúc (`&`, `=`, `#`, `/`):** Tham số `?redirect=https://a.test?x=1&y=2` nếu không encode `&` thành `%26` sẽ làm hỏng parsing query; fragment `#` nếu không encode `%23` sẽ bị HTTP client cắt bỏ trước khi gửi lên server.
+          - **Path traversal & Double-decoding:** Gửi `%2F`, `%252F` hoặc `..%2F` trong path variable để kiểm tra server không giải mã 2 lần gây lỗi 404 sai hoặc lộ lỗ hổng vượt thư mục.
+          - **Unicode UTF-8:** Truyền tiếng Việt có dấu (ví dụ `"Cà phê sữa"`) qua path/query để kiểm tra encoding đồng nhất UTF-8 từ HTTP client tới controller.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // REST Assured tự động URL-encode theo mặc định; kiểm chứng dữ liệu giữ nguyên dấu +, &, tiếng Việt
+          given()
+              .pathParam("code", "SKU+01/A")
+              .queryParam("keyword", "Cà phê & Trà + Đá")
+          .when()
+              .get("/api/v1/products/{code}")
+          .then()
+              .statusCode(200)
+              .body("code", equalTo("SKU+01/A"))
+              .body("keywordEcho", equalTo("Cà phê & Trà + Đá"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy công cụ test:** `REST Assured` mặc định bật `urlEncodingEnabled(true)`. Nếu bạn truyền chuỗi **đã encode sẵn** (như `C%2B%2B`) vào `queryParam` mà không tắt cờ này (`urlEncodingEnabled(false)`), client sẽ encode lần 2 thành `C%252B%252B`, khiến server nhận sai dữ liệu.
+          - **Rủi ro Proxy/Spring Security:** Apache/Nginx hoặc `StrictHttpFirewall` của Spring Security thường chặn sẵn `%2F` (encoded slash) trong path với lỗi `400`/`500` trước khi tới controller; cần test trên môi trường có proxy thật nếu nghiệp vụ cho phép mã chứa `/`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh API xử lý tham số truy vấn trùng, thiếu, thừa hoặc sai định dạng theo hợp đồng như thế nào?"
+        knowledge: "Kiểm thử biên và hợp đồng Query Parameter: kiểm tra tham số bắt buộc bị thiếu, tham số tùy chọn dùng giá trị mặc định, tham số lặp nhiều lần (?tag=a&tag=b hay comma-separated), tham số lạ không khai báo (bỏ qua hay từ chối theo quy ước strictness) và sai kiểu/miền giá trị (chuỗi vào trường số, ngày sai chuẩn ISO-8601)."
+        answer: |
+          **1. Trả lời trực diện**
+          Query parameter rất dễ phát sinh lỗi ngầm do mặc định đều là chuỗi (`String`) trên URL trước khi framework bind sang kiểu Java. Tôi xây dựng bộ test phủ đủ 5 nhóm tình huống hợp đồng: **thiếu tham số bắt buộc**, **thiếu tham số tùy chọn (kiểm tra default)**, **tham số lặp khóa**, **tham số lạ không khai báo** và **sai kiểu/định dạng dữ liệu**.
+
+          **2. Bộ ma trận kiểm thử Query Parameter**
+          - **Thiếu / rỗng tham số bắt buộc:** Gọi `?page=` (rỗng) và gọi bỏ hẳn `page` -> đều phải trả `400 Bad Request` kèm tên field lỗi rõ ràng, không rơi vào `NullPointerException` (`500`).
+          - **Tham số tùy chọn & giá trị mặc định:** Không truyền `size` hoặc `sort` -> kiểm chứng API áp dụng đúng mặc định theo tài liệu OpenAPI (ví dụ `size=20`, `sort=createdAt,desc`).
+          - **Tham số lặp nhiều lần (Multi-value):** Gửi `?status=PAID&status=SHIPPED` và biến thể phân tách dấu phẩy `?status=PAID,SHIPPED` để kiểm tra cách framework (`List<Status>`) gom giá trị; nếu tham số đơn trị (single-value) như `limit` bị gửi trùng `?limit=10&limit=99`, phải xác minh hành vi nhất quán (từ chối `400` hoặc lấy rõ phần tử nào) tránh HTTP Parameter Pollution.
+          - **Tham số thừa / không xác định (`?foo=bar`):** Kiểm chứng đúng chính sách hợp đồng: bỏ qua an toàn hay từ chối chặt (`400`) nếu endpoint cấu hình strict validation.
+          - **Sai kiểu & miền giá trị:** Truyền `size=abc`, `size=-1`, `from=2025-13-45` (sai ISO-8601) hoặc `from > to` -> phải trả `400`/`422` thay vì lỗi ép kiểu thô từ server.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {"size=abc", "size=0", "size=-5", "from=2026-99-99"})
+          void shouldReturn400WhenQueryParamInvalid(String invalidQuery) {
+              given()
+                  .when().get("/api/v1/orders?" + invalidQuery)
+                  .then().statusCode(400)
+                  .body("code", equalTo("INVALID_PARAMETER"));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy HTTP Parameter Pollution (HPP):** Nếu tầng proxy/gateway chỉ kiểm tra phần tử `status` đầu tiên nhưng Spring controller lại đọc phần tử cuối hoặc nối chuỗi khi gửi `?role=USER&role=ADMIN`, kẻ tấn công có thể vượt qua filter kiểm quyền. Test lặp khóa giúp chặn sớm lỗi này.
+          - **Bẫy ngày giờ & múi giờ:** Ngày trong query theo chuẩn ISO-8601 như `2026-05-01T10:00:00+07:00` chứa dấu `+`; nếu test nối chuỗi URL thô mà không encode `%2B`, dấu `+` sẽ biến thành khoảng trắng gây lỗi `400` giả trong test.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Kiểm chứng HTTP status code và ngữ nghĩa phản hồi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn status code mong đợi cho thao tác tạo, cập nhật và xóa tài nguyên dựa trên hành vi thực tế ra sao?"
+        knowledge: "Ánh xạ hành vi thực thi sang HTTP Status Code chuẩn: tạo đồng bộ thường trả 201 Created (hoặc 200 nếu upsert không tạo mới), xử lý bất đồng bộ trả 202 Accepted; cập nhật trả 200 OK kèm biểu diễn mới hoặc 204 No Content nếu không trả body; xóa trả 204 No Content hoặc 200 OK kèm tóm tắt kết quả."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi không áp cứng một mã cố định cho mọi thao tác CRUD mà ánh xạ theo **hành vi thực thi thực tế** của endpoint (đồng bộ hay bất đồng bộ, có tạo mới tài nguyên hay upsert, có trả biểu diễn body về hay không). Khi viết assertion trong test, tôi gắn chặt kỳ vọng status code với cả ngữ nghĩa header và body đi kèm.
+
+          **2. Quy tắc ánh xạ hành vi sang status code 2xx**
+
+          | Thao tác nghiệp vụ | Trường hợp hành vi | Status code chuẩn | Kiểm chứng đi kèm |
+          | --- | --- | --- | --- |
+          | Tạo mới (`POST`/`PUT`) | Tạo đồng bộ tài nguyên mới | `201 Created` | Header `Location` trỏ về URI mới |
+          | Upsert (`PUT`) | Cập nhật tài nguyên đã tồn tại | `200 OK` hoặc `204` | Không nhân đôi bản ghi |
+          | Xử lý nền (`POST`) | Đẩy job vào queue/bất đồng bộ | `202 Accepted` | Có `Location`/`jobId` để poll |
+          | Cập nhật (`PUT`/`PATCH`) | Trả bản ghi sau sửa / Không trả body | `200 OK` / `204 No Content` | `204` phải rỗng body hoàn toàn |
+          | Xóa (`DELETE`) | Xóa ngay không trả chi tiết / Có tóm tắt | `204 No Content` / `200 OK` | Gọi `GET` sau đó trả `404` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tạo đơn hàng đồng bộ -> 201 + Location
+          String location = given().contentType(JSON).body(orderReq)
+              .post("/api/v1/orders")
+              .then().statusCode(201)
+              .header("Location", matchesPattern(".*/api/v1/orders/[0-9a-f-]+$"))
+              .extract().header("Location");
+
+          // Xóa đơn hàng không trả nội dung -> 204 và body rỗng
+          delete(location).then().statusCode(204).body(emptyOrNullString());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy 200 OK cho mọi thứ:** Nhiều API trả `200 OK` kèm `{"success": false, "error": "..."}` ngay cả khi tạo thất bại hoặc thiếu dữ liệu. Thiết kế test phải kiểm chứng API phân tách rõ `2xx` cho thành công và `4xx/5xx` cho thất bại thay vì lạm dụng `200`.
+          - **Bẫy 204 có body:** Theo RFC 9110, `204 No Content` tuyệt đối không được mang message body; nếu backend trả `204` nhưng vẫn viết JSON `{"deleted": true}`, proxy hoặc HTTP client có thể treo hoặc lỗi parse.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra sự khác nhau giữa phản hồi 200, 201, 202 và 204 trong một luồng nghiệp vụ như thế nào?"
+        knowledge: "Ngữ nghĩa từng mã 2xx và điều kiện kèm theo: 200 OK xác nhận xử lý đồng bộ hoàn tất kèm nội dung phản hồi; 201 Created khẳng định tài nguyên mới đã được tạo kèm header Location; 202 Accepted chỉ mới tiếp nhận yêu cầu đưa vào hàng đợi kèm URL/ID theo dõi trạng thái; 204 No Content bắt buộc không chứa response body."
+        answer: |
+          **1. Trả lời trực diện**
+          Bốn mã `200`, `201`, `202`, `204` khác nhau ở **thời điểm hoàn tất xử lý** và **sự tồn tại của tài nguyên/body kết quả**: `200` và `204` xác nhận hành động đồng bộ đã xong (có hoặc không có body), `201` khẳng định một tài nguyên mới đã được sinh ra, còn `202` chỉ báo hiệu yêu cầu hợp lệ đã được tiếp nhận để xử lý bất đồng bộ. Trong một luồng nghiệp vụ (ví dụ xuất báo cáo hoặc đặt hàng), tôi kiểm chứng từng chặng theo đúng chuỗi chuyển tiếp giữa các mã này.
+
+          **2. Phân biệt trong quy trình kiểm thử End-to-End**
+          - **`201 Created` (Khởi tạo tài nguyên):** Kiểm tra tài nguyên đã truy vấn được ngay lập tức qua `GET Location`; không chấp nhận trả `201` nếu thực chất job chưa ghi xong vào DB.
+          - **`202 Accepted` (Tiếp nhận hàng đợi):** Không khẳng định dữ liệu đích đã hoàn tất ngay sau response; thay vào đó kiểm tra body/header có trạng thái `PENDING`, `Location` kiểm tra tiến độ (hoặc `Retry-After`), và poll đến khi endpoint trạng thái báo hoàn thành.
+          - **`200 OK` (Xử lý xong có dữ liệu):** Xác minh phản hồi chứa payload kết quả cuối cùng hoặc bản ghi sau khi cập nhật.
+          - **`204 No Content` (Xử lý xong không có body):** Khẳng định `Content-Length` vắng mặt hoặc bằng 0 và body hoàn toàn rỗng, đồng thời kiểm tra tác dụng phụ bằng lời gọi `GET` xác nhận.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Luồng nghiệp vụ Xuất Báo Cáo (Export Report):
+          1. POST /reports/export        -> 202 Accepted + Location: /jobs/j-99 (job chưa xong)
+          2. GET  /jobs/j-99 (lần đầu)   -> 200 OK {"status": "RUNNING"}
+          3. GET  /jobs/j-99 (sau đó)    -> 200 OK {"status": "SUCCEEDED", "resultUrl": "/reports/r-99"}
+          4. DELETE /reports/r-99        -> 204 No Content (body rỗng, file bị xóa)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy test flaky với 202:** Nếu developer trả `202 Accepted` nhưng test gọi ngay `GET /reports/r-99` kỳ vọng `200 OK` không qua polling, test sẽ pass ngẫu nhiên trên máy nhanh và fail trên CI. Test cho `202` bắt buộc phải tách rõ bước "kiểm tra tiếp nhận" và bước "chờ hoàn tất có timeout".
+          - **Phân biệt `201` và `200`:** Một thao tác kích hoạt RPC/tính toán không sinh ra tài nguyên định danh được (như `POST /cart/calculate`) nên trả `200 OK`, không gượng ép trả `201 Created`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác minh header Location trong phản hồi tạo tài nguyên dẫn đến tài nguyên vừa được tạo đúng như thế nào?"
+        knowledge: "Kiểm thử liên kết tài nguyên theo HATEOAS/REST: kiểm tra sự hiện diện và định dạng URI hợp lệ của header Location khi nhận 201 Created, sau đó thực hiện ngay một lệnh GET tới chính URL trong Location đó để xác nhận truy xuất được đúng tài nguyên vừa tạo với dữ liệu khớp nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Không chỉ dừng lại ở việc kiểm tra header `Location` khác rỗng (`notNullValue()`), tôi viết test theo bước **round-trip**: trích xuất chính xác giá trị `Location` từ phản hồi `201 Created`, xác thực định dạng URI hợp lệ (absolute hoặc relative đúng gốc API), rồi thực hiện ngay một request `GET` trực tiếp tới URI đó để chắc chắn lấy lại đúng tài nguyên vừa tạo.
+
+          **2. Các bước kiểm chứng Location chuẩn xác**
+          - **Bước 1 – Kiểm tra sự hiện diện & cấu trúc URI:** Đảm bảo header `Location` tồn tại, parse được qua `URI.create(...)`, không chứa khoảng trắng chưa encode hoặc `null`/`undefined` trong path (ví dụ `/orders/null`).
+          - **Bước 2 – Kiểm tra nhất quán behind proxy (nếu chạy qua gateway):** Xác minh scheme (`https`) và host/prefix (`/api/v1/...`) trong `Location` có thể truy cập được từ phía client chứ không trỏ nhầm tới địa chỉ nội bộ như `http://127.0.0.1:8080/...`.
+          - **Bước 3 – Gọi `GET` trực tiếp vào `Location`:** Gửi `GET` kèm token hợp lệ tới `locationUri`, kiểm tra nhận `200 OK` và từng trường dữ liệu trả về khớp với payload đã gửi khi `POST` (cộng với `id` khớp đoạn cuối của `Location`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          String location = given()
+              .contentType(ContentType.JSON)
+              .body(Map.of("sku", "BOOK-01", "qty", 2))
+          .when()
+              .post("/api/v1/orders")
+          .then()
+              .statusCode(201)
+              .header("Location", not(blankOrNullString()))
+              .extract().header("Location");
+
+          // Gọi thẳng vào Location không tự ghép thêm base path
+          given().when().get(location)
+              .then().statusCode(200)
+              .body("sku", equalTo("BOOK-01"))
+              .body("qty", equalTo(2));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy URL nội bộ khi sau Reverse Proxy:** Trong test `MockMvc` in-process, `Location` thường hiện `http://localhost/orders/1`, nhưng khi deploy sau Nginx/Ingress không cấu hình `ForwardHeadersFilter`/`X-Forwarded-*`, `Location` trả về `http://internal-pod:8080/...` làm client gọi tiếp bị timeout.
+          - **Bẫy `202` vs `201`:** Với `202 Accepted`, `Location` phải trỏ tới **status/job endpoint** (như `/jobs/{id}`), không trỏ tới tài nguyên chưa tồn tại khiến lệnh `GET` ngay sau đó bị `404`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt lỗi đầu vào không hợp lệ, chưa xác thực, không đủ quyền và không tìm thấy tài nguyên qua status code như thế nào?"
+        knowledge: "Phân định rõ lớp lỗi 4xx theo thứ tự kiểm tra của pipeline xử lý HTTP: 401 Unauthorized khi thiếu/hỏng danh tính xác thực; 403 Forbidden khi đã xác thực nhưng không có quyền thực hiện hành động; 400/422 khi dữ liệu request sai cấu trúc/nghiệp vụ; 404 Not Found khi định danh tài nguyên đích không tồn tại."
+        answer: |
+          **1. Trả lời trực diện**
+          Bốn nhóm lỗi này phản ánh **đúng thứ tự các tầng gác cổng** trong pipeline xử lý HTTP: xác định danh tính (`401`) -> kiểm tra quyền (`403`) -> phân tích & kiểm định dữ liệu đầu vào (`400`/`422`) -> tra cứu sự tồn tại tài nguyên (`404`). Khi viết test case, tôi kiểm thử cả từng kịch bản đơn lẻ lẫn **tình huống giao thoa** (ví dụ vừa gửi payload sai vừa thiếu token) để bảo đảm filter bảo mật chặn trước khi chạm vào tầng validation hay DB.
+
+          **2. Bảng phân định bốn lớp lỗi 4xx**
+
+          | Tình huống lỗi | Status Code | Tầng xử lý nên chặn | Mục tiêu kiểm chứng trong test |
+          | --- | --- | --- | --- |
+          | Chưa xác thực / token hết hạn / sai chữ ký | `401 Unauthorized` | Authentication Filter | Có `WWW-Authenticate`, không chạy nghiệp vụ |
+          | Đã xác thực hợp lệ nhưng sai role/không sở hữu | `403 Forbidden` | Authorization / Access Control | Không tiết lộ hoặc sửa đổi dữ liệu tài nguyên |
+          | Thiếu trường, sai JSON, vi phạm ràng buộc | `400` / `422` | Deserializer / `@Valid` / Domain | Chỉ rõ field/rule lỗi, chưa tạo bản ghi |
+          | URI đúng cú pháp nhưng ID không tồn tại | `404 Not Found` | Controller / Service lookup | Áp dụng cả khi đã qua AuthN & AuthZ |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tổ hợp giao thoa: Payload sai CÙNG LÚC thiếu token -> phải trả 401 trước 400
+          given()
+              .contentType(ContentType.JSON)
+              .body("{bad_json")
+          .when()
+              .post("/api/v1/admin/users")
+          .then()
+              .statusCode(401);
+
+          // Đã có token USER (hợp lệ), gọi endpoint ADMIN với ID không có -> phải trả 403 trước 404
+          given().auth().oauth2(userToken)
+              .when().delete("/api/v1/admin/users/999999")
+              .then().statusCode(403);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt sai thứ tự (Oracle Leak):** Nếu endpoint tra DB tìm ID trước rồi mới check quyền, kẻ tấn công sẽ biết ID nào tồn tại (`403`) và ID nào không tồn tại (`404`). Quy tắc đúng là check quyền mức chức năng/endpoint trước, còn ở mức đối tượng thì cân nhắc ẩn thành `404`.
+          - **Nhầm lẫn `401` vs `403`:** `401` là "chưa biết bạn là ai" (đổi token đúng có thể qua), `403` là "biết bạn là ai nhưng bạn bị cấm" (gửi lại cùng credential vẫn bị từ chối).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra phản hồi 400, 404, 409 và 422 theo quy ước lỗi đã được API công bố ra sao?"
+        knowledge: "Phân biệt ngữ nghĩa lỗi chi tiết theo hợp đồng API: 400 Bad Request cho lỗi cú pháp/schema JSON hoặc thiếu trường bắt buộc; 422 Unprocessable Content cho JSON hợp lệ cú pháp nhưng vi phạm quy tắc nghiệp vụ; 404 cho tài nguyên vắng mặt; 409 Conflict cho xung đột trạng thái/khóa duy nhất/optimistic locking; kèm cấu trúc error body nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì chỉ assert chung chung `statusCode(isOneOf(400, 422))`, tôi đối chiếu đúng **Error Catalog / OpenAPI** của dự án để kiểm tra hai lớp: (1) mã status khớp chính xác loại lỗi (`400` cú pháp/kiểu dữ liệu, `422` quy tắc nghiệp vụ/trường hợp lệ cú pháp, `404` không thấy tài nguyên, `409` xung đột trạng thái hoặc trùng khóa), và (2) cấu trúc error body nhất quán (như `code`, `message`, `errors[]`).
+
+          **2. Phân tách ranh giới test case 400 - 404 - 409 - 422**
+          - **`400 Bad Request`:** JSON gãy cú pháp, sai kiểu (`"qty": "abc"`), sai enum không hợp lệ, thiếu trường bắt buộc ở tầng DTO/OpenAPI schema.
+          - **`422 Unprocessable Content`:** JSON đúng schema, kiểu dữ liệu đúng, nhưng vô nghĩa theo nghiệp vụ (ví dụ `endDate < startDate`, số tiền chuyển `0` hoặc vượt hạn mức quy định). *(Lưu ý: nếu quy ước của API gom validation nghiệp vụ vào `400`, test bám chặt quy ước đã công bố)*.
+          - **`404 Not Found`:** Định danh UUID/ID hợp lệ nhưng không có trong DB hoặc đã bị soft-delete.
+          - **`409 Conflict`:** Trùng email/mã SKU duy nhất khi tạo mới, chuyển trạng thái sai máy trạng thái (hủy đơn hàng đã `SHIPPED`), hoặc xung đột phiên bản (`OptimisticLockException` / `If-Match` cũ).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Test 409 Conflict khi cố tình hủy đơn đã giao hàng
+          given().auth().oauth2(token)
+          .when()
+              .post("/api/v1/orders/{id}/cancel", shippedOrderId)
+          .then()
+              .statusCode(409)
+              .contentType(containsString("json"))
+              .body("errorCode", equalTo("ORDER_ALREADY_SHIPPED"))
+              .body("detail", not(blankOrNullString()));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy sai mã do Exception Handler mặc định:** Nếu ứng dụng không bắt `DataIntegrityViolationException` (unique key) hay `ObjectOptimisticLockingFailureException`, Spring sẽ trả `500 Internal Server Error` thay vì `409 Conflict`. Bộ test tích hợp bắt buộc phải có ca kích hoạt trùng khóa và xung đột đồng thời.
+          - **Nhất quán envelope lỗi:** Phải kiểm tra `400` do Jackson parse lỗi và `400` do `@Valid` trả cùng một JSON schema lỗi (không để Jackson trả HTML/default Spring error còn `@Valid` trả custom DTO).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác minh status 401 và header xác thực liên quan khi request thiếu hoặc dùng thông tin xác thực sai như thế nào?"
+        knowledge: "Tuân thủ chuẩn xác thực HTTP (RFC 9110 / RFC 6750): kiểm tra API trả đúng 401 Unauthorized khi thiếu credential, token hết hạn, chữ ký sai hoặc bị thu hồi; kiểm chứng sự có mặt của header WWW-Authenticate (ví dụ Bearer realm=..., error=... nếu áp dụng) và bảo đảm không cấp cookie/session hay rò rỉ chi tiết mật mã."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thiếu credential hoặc credential không hợp lệ, tôi không chỉ kiểm tra status `401 Unauthorized` cho riêng trường hợp "không gửi header `Authorization`", mà phải tách thành đủ ma trận các trường hợp lỗi xác thực (thiếu, sai định dạng scheme, hết hạn, sai chữ ký, sai `iss`/`aud`, token bị revoke), đồng thời kiểm tra header `WWW-Authenticate` theo RFC 9110 / RFC 6750 và bảo đảm phản hồi không rò rỉ chi tiết mật mã hay cấp cookie phiên ngoài ý muốn.
+
+          **2. Ma trận kiểm chứng phản hồi 401**
+          - **Các biến thể đầu vào cần test:**
+            - Không có header `Authorization` hoặc giá trị rỗng.
+            - Sai scheme (gửi `Basic ...` vào endpoint chỉ nhận `Bearer ...`).
+            - JWT hết hạn (`exp` ở quá khứ), chữ ký bị sửa 1 byte, sai thuật toán (`alg: none`), sai `issuer`/`audience`.
+            - Token đã đăng xuất / thu hồi (nếu hệ thống hỗ trợ revocation list).
+          - **Các khẳng định trên Response:**
+            - Status code bắt buộc là `401` (không bị redirect `302` tới trang `/login` HTML nếu là REST API!).
+            - Kiểm tra header `WWW-Authenticate` chứa scheme đúng (ví dụ `Bearer` và thông số `error="invalid_token"` theo RFC 6750 nếu hệ thống áp dụng).
+            - Không chứa `Set-Cookie` tạo session mới, và error body không in stack trace hay khóa bí mật/chuỗi JWT thô.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {"", "Basic dXNlcjpwYXNz", "Bearer invalid.jwt.token"})
+          void shouldReturn401WithWwwAuthenticate(String authHeader) {
+              var spec = given();
+              if (!authHeader.isEmpty()) spec.header("Authorization", authHeader);
+
+              spec.when().get("/api/v1/me")
+                  .then()
+                  .statusCode(401)
+                  .header("WWW-Authenticate", startsWith("Bearer"))
+                  .header("Set-Cookie", nullValue());
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy redirect `302` ngầm trong Spring Security:** Nếu cấu hình formLogin lẫn vào API chain, request thiếu token có thể nhận `302 Found` chuyển sang `/login` thay vì `401`, khiến frontend SPA hoặc mobile app bị kẹt. Test cần dùng chế độ không tự follow redirect (`redirects().follow(false)`) để bắt lỗi này ngay lập tức.
+          - **Rò rỉ thông tin qua thông điệp `401`:** Tránh trả message quá chi tiết cho client ngoài như `"Signature expected X but got Y"` hay `"User email not found"`; thông điệp an toàn chỉ nên báo `"Invalid or expired token"`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế kiểm thử 403 để bảo đảm người dùng đã xác thực vẫn không truy cập tài nguyên vượt quyền ra sao?"
+        knowledge: "Kiểm thử Authorization ở cả mức chức năng (Function-Level) và mức đối tượng (Object-Level): dùng token hợp lệ của người dùng vai trò thấp gọi endpoint quản trị hoặc tác động lên tài nguyên thuộc tenant/user khác; xác nhận nhận 403 Forbidden và đọc lại dữ liệu để chắc chắn không có thay đổi ngầm nào xảy ra."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chắc chắn kiểm soát phân quyền hoạt động đúng sau khi xác thực thành công, tôi kiểm thử `403 Forbidden` ở cả hai lớp: **Function-Level Authorization** (user thường gọi endpoint của admin/moderator hoặc sai scope OAuth2) và **Object/Tenant-Level Authorization** (user A cố tình đọc hoặc sửa tài nguyên thuộc sở hữu của user B/tenant khác). Sau mỗi request bị chặn `403`, tôi luôn kiểm chứng thêm rằng dữ liệu đích vẫn nguyên vẹn.
+
+          **2. Thiết kế kịch bản kiểm thử 403 toàn diện**
+          - **Phân quyền theo vai trò / scope (RBAC / PBAC):** Dùng token của `ROLE_USER` (hoặc token chỉ có scope `orders:read`) gọi tới các thao tác nhạy cảm (`POST /admin/refund`, `DELETE /orders/{id}`, `PATCH /users/{id}/role`).
+          - **Phân quyền theo đối tượng / tenant (ABAC / Multi-tenant):** Tạo tài nguyên `T` thuộc `Tenant A`, lấy token hợp lệ của người dùng có cùng vai trò nhưng thuộc `Tenant B`, thử toàn bộ thao tác `GET`/`PUT`/`PATCH`/`DELETE` và cả các endpoint con như `/orders/{T}/export`.
+          - **Xác minh không có tác dụng phụ ngầm (Side-effect check):** Sau khi nhận `403` cho một lệnh `PUT`/`DELETE`, dùng token của chủ sở hữu hợp pháp gọi `GET` để khẳng định tài nguyên không hề bị chỉnh sửa trước khi ném exception (ví dụ lỗi check quyền muộn sau khi đã save DB).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // User B cố xóa đơn hàng thuộc về User A -> phải bị chặn 403 và đơn hàng còn nguyên
+          given().auth().oauth2(userBToken)
+              .when().delete("/api/v1/orders/{id}", orderOwnedByUserA)
+              .then().statusCode(403);
+
+          // Kiểm chứng lại bằng token chủ sở hữu User A
+          given().auth().oauth2(userAToken)
+              .when().get("/api/v1/orders/{id}", orderOwnedByUserA)
+              .then().statusCode(200)
+              .body("status", equalTo("ACTIVE"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy check quyền muộn sau khi mutate:** Nếu `@PostAuthorize` kiểm tra quyền sở hữu **sau khi** method service đã chạy câu `UPDATE`/`DELETE` xuống DB nhưng không rollback đúng (hoặc side-effect đã bắn Kafka event), response vẫn là `403` nhưng dữ liệu thực tế đã hỏng. Bước `GET` xác nhận lại sau `403` giúp phát hiện ngay lỗi này.
+          - **Quên các HTTP method phụ & sub-resource:** Nhiều API bảo vệ rất kỹ `GET /orders/{id}` nhưng lại bỏ quên `GET /orders/{id}/invoice.pdf` hoặc `PATCH /orders/{id}/note`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá tình huống API cố ý che giấu sự tồn tại tài nguyên bằng mã 404 nhằm tránh lộ thông tin như thế nào?"
+        knowledge: "Nguyên tắc bảo mật chống dò quét tài nguyên (Anti-Enumeration): khi API trả 404 thay cho 403 đối với tài nguyên riêng tư không thuộc sở hữu người gọi nhằm tránh lộ sự tồn tại của ID, test cần kiểm chứng phản hồi 404 giống hệt nhau cả về status, body và thời gian xử lý tương đồng với ID không tồn tại thật."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc trả `404 Not Found` thay cho `403 Forbidden` khi một người dùng cố truy cập tài nguyên riêng tư không thuộc quyền sở hữu là chủ ý thiết kế **Anti-Enumeration** (chống dò quét sự tồn tại của ID, theo OWASP). Khi đánh giá và viết test cho cơ chế này, tôi không coi `404` là sai chuẩn REST mà kiểm chứng **tính không phân biệt được (indistinguishability)** giữa hai trường hợp: *ID có thật nhưng của người khác* và *ID hoàn toàn không tồn tại*.
+
+          **2. Tiêu chí kiểm chứng Anti-Enumeration với 404**
+          - **Đồng nhất Status & Headers:** Cả hai request (`ID của user B` và `ID ngẫu nhiên không tồn tại`) đều phải trả `404 Not Found` và cùng bộ headers phản hồi.
+          - **Đồng nhất Response Body:** Cấu trúc JSON, `errorCode` và `message` phải giống hệt nhau (ví dụ đều là `"Resource not found"`), không được lộ dòng chữ kiểu `"Order exists but belongs to another user"` hoặc mã lỗi nội bộ khác nhau.
+          - **Tránh lộ qua Timing Side-channel thô:** Đảm bảo không có sự chênh lệch thời gian bất thường rõ rệt (ví dụ trường hợp có ID thật lại chạy thêm tác vụ nặng/gửi cảnh báo đồng bộ làm response chậm hơn hàng trăm ms).
+          - **Phân biệt rõ với endpoint không có quyền chức năng:** Nếu endpoint là `/admin/reports/{id}` mà user thường hoàn toàn không có quyền vào chức năng admin, nên trả `403` ngay ở filter thay vì che bằng `404` gây hiểu nhầm bug routing.
+
+          **3. Ví dụ minh họa**
+          ```java
+          Response nonExistent = given().auth().oauth2(userBToken)
+              .get("/api/v1/documents/{id}", UUID.randomUUID());
+          Response ownedByA = given().auth().oauth2(userBToken)
+              .get("/api/v1/documents/{id}", docOwnedByUserA);
+
+          assertEquals(404, nonExistent.statusCode());
+          assertEquals(404, ownedByA.statusCode());
+          assertEquals(nonExistent.jsonPath().getString("errorCode"),
+                       ownedByA.jsonPath().getString("errorCode"));
+          assertEquals(nonExistent.jsonPath().getString("message"),
+                       ownedByA.jsonPath().getString("message"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu QA chỉ đọc máy móc bảng mã RFC rồi báo bug *"tài nguyên có tồn tại sao trả 404 mà không trả 403"*, sẽ gây xung đột với team Security. Câu trả lời chuẩn là: nếu hợp đồng bảo mật chọn ẩn sự tồn tại tài nguyên nhạy cảm (như hồ sơ y tế, hóa đơn, tài liệu riêng tư) bằng `404`, tiêu chí đạt là **phản hồi phải giống hệt nhau** với ID không tồn tại.
+          - **Bẫy lộ ở tầng Log/Audit vs HTTP Response:** Có thể ghi audit event `ACCESS_DENIED` ở server log nội bộ để đội SOC theo dõi, nhưng tuyệt đối không để chi tiết đó lọt ra response body hoặc header trả về client.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Công cụ kiểm thử HTTP: curl, Postman, REST Assured, MockMvc và WebTestClient"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng curl để tái hiện chính xác method, URL, header và body của một request gây lỗi như thế nào?"
+        knowledge: "Kỹ thuật tái hiện request chuẩn xác bằng curl: chỉ định tường minh -X (method), -H cho các header như Content-Type/Authorization, --data-raw hoặc -d @file.json tránh shell diễn giải sai ký tự đặc biệt, --url-query hoặc trích dẫn URL chứa &/?, và kiểm tra kết nối qua proxy/TLS nếu cần tái lập môi trường."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tái hiện chính xác một request gây lỗi bằng `curl` mà không bị shell làm biến dạng dữ liệu, tôi luôn **bọc URL trong dấu nháy đơn**, chỉ định tường minh method (`-X`), từng header (`-H`), truyền JSON qua `--data-raw` (hoặc `--data-binary @payload.json` nếu có xuống dòng/ký tự nhị phân), và thêm tham số proxy/TLS khớp với môi trường sự cố.
+
+          **2. Nguyên tắc tránh sai lệch khi tái hiện bằng curl**
+          - **Bảo toàn URL & query string:** Luôn đặt URL trong dấu nháy đơn `'...'` để bash/zsh không hiểu `&` là chạy nền, hoặc dùng `--get --data-urlencode "q=a&b"` để `curl` tự encode query đúng chuẩn.
+          - **Truyền body chính xác:** Dùng `--data-raw '...'` (tránh `curl` hiểu nhầm ký tự `@` mở đầu là đọc file) hoặc `-d @payload.json` / `--data-binary @payload.json` khi payload lớn hay cần giữ nguyên byte UTF-8/CRLF.
+          - **Tái lập header & môi trường mạng:** Chỉ định `-H "Content-Type: application/json"`, tắt hoặc đổi `User-Agent`/header mặc định nếu nghi ngờ WAF/gateway chặn; dùng `-x http://proxy:port` hoặc `--resolve host:443:ip` để trỏ đúng node/LB đang lỗi.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          curl -X POST 'https://api.example.com/v1/orders?dryRun=true&tag=a%26b' \
+            -H 'Authorization: Bearer $TOKEN' \
+            -H 'Content-Type: application/json' \
+            -H 'X-Request-Id: debug-001' \
+            --data-raw '{"sku":"ITEM@01","qty":2,"note":"Giao giờ hành chính"}'
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy biến shell trong nháy đơn vs nháy kép:** Trong dấu nháy đơn `'...'`, biến `$TOKEN` sẽ **không** được mở rộng (gửi nguyên chữ `$TOKEN`). Với header chứa biến môi trường trên bash/zsh, cần dùng nháy kép `"-H" "Authorization: Bearer $TOKEN"`; trên Windows PowerShell tránh nhầm lẫn alias `curl` (trỏ tới `Invoke-WebRequest`) mà phải gọi `curl.exe`.
+          - **Bẫy `-X POST` kèm redirect `-L`:** Khi chỉ định cứng `-X POST` cùng `-L`, `curl` sẽ giữ nguyên `POST` khi đi theo `302`/`303` thay vì đổi thành `GET` như trình duyệt; chỉ dùng `-X` khi thực sự cần ghi đè method.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng tùy chọn hiển thị header và thời gian phản hồi của curl để điều tra lỗi HTTP ra sao?"
+        knowledge: "Chẩn đoán sự cố HTTP bằng cờ quan sát của curl: dùng -v (verbose) hoặc --trace-ascii để xem bắt tay TLS, request/response headers đầy đủ, -i để in status + header kèm body, -L theo dõi chuỗi redirect và -w (write-out với time_namelookup, time_connect, time_appconnect, time_starttransfer, time_total) để tách điểm nghẽn mạng hay server."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi điều tra sự cố HTTP, tôi kết hợp các cờ quan sát theo mức chi tiết: `-i` để nhanh chóng thấy status + response header + body, `-v` (hoặc `--trace-ascii`) để soi quá trình DNS, TLS handshake và cặp request/response header gửi đi thật sự, `-L` để lần chuỗi redirect và `-w` (`--write-out`) để đo tách biệt từng pha thời gian mạng với thời gian xử lý của server.
+
+          **2. Bộ cờ chẩn đoán và ý nghĩa phân tích**
+          - **Soi giao thức & header (`-i`, `-v`, `--trace-ascii`):** `-v` hiển thị rõ IP kết nối tới, chứng chỉ TLS SNI/ALPN, dòng `>` (request gửi đi) và `<` (response nhận về). Dùng `--trace-ascii -` khi cần kiểm tra byte thô hoặc phần thân bị cắt/encoding sai.
+          - **Theo dõi redirect (`-L` hoặc không `-L`):** Mặc định `curl` dừng ở `301/302`; dùng `-vL` giúp thấy từng hop redirect có chuyển nhầm sang `http://` hay mất header `Authorization` giữa các domain hay không.
+          - **Phân rã độ trễ bằng `-w`:**
+            - `time_namelookup`: phân giải DNS chậm -> lỗi resolver/CoreDNS.
+            - `time_connect - time_namelookup`: bắt tay TCP lâu -> nghẽn mạng, firewall drop gói.
+            - `time_appconnect - time_connect`: bắt tay TLS chậm -> chứng chỉ nặng/OCSP/cipher.
+            - `time_starttransfer - time_pretransfer` (TTFB): server/DB xử lý chậm -> nút thắt nằm ở backend chứ không phải mạng.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          curl -sS -o /dev/null -D - 'https://api.example.com/v1/reports' \
+            -w '\ndns=%{time_namelookup}s tcp=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s total=%{time_total}s status=%{http_code}\n'
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `-i` vs `-v` khi debug tự động:** `-i` đưa headers vào chung `stdout` với body (dễ làm hỏng `jq` nếu pipe trực tiếp); nên dùng `-D response_headers.txt` hoặc `-o /dev/null -D -` kết hợp `-w` để xuất riêng header và timing cleanly.
+          - **An toàn log:** Khi chạy `curl -v` trên CI hoặc chia sẻ màn hình, luôn nhớ `curl` sẽ in nguyên văn `Authorization: Bearer ...` ở dòng `>`; cần che token trước khi dán vào ticket lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức collection Postman theo môi trường và biến cấu hình để tránh gắn cứng URL hoặc token như thế nào?"
+        knowledge: "Phân tầng biến cấu hình trong Postman (Scope Hierarchy: Global, Collection, Environment, Local Data): tách baseUrl, thông tin xác thực và ID động khỏi request URL/body; dùng Pre-request Script để tự động làm mới token/biến phiên và phân biệt Initial Value (chia sẻ qua Git/team) với Current Value (bí mật cục bộ không đẩy lên repo)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi tổ chức collection Postman theo **thứ bậc phạm vi biến (Scope Hierarchy)** — tách cấu hình cố định của bộ API (như đường dẫn tương đối, `apiVersion`) vào Collection Variable, còn tham số đổi theo môi trường (`baseUrl`, `authUrl`, `clientId`) vào từng Environment (`local`, `staging`, `uat`), kết hợp `Pre-request Script` để tự động xin/làm mới token và luôn giữ bí mật ở `Current Value` thay vì `Initial Value`.
+
+          **2. Kiến trúc phân tầng biến & tự động hóa phiên làm việc**
+          - **Phân cấp Scope (ưu tiên từ rộng -> hẹp):** `Global` < `Collection` (hằng số bộ API) < `Environment` (`{{baseUrl}}`, `{{tokenEndpoint}}`) < `Data` (file CSV/JSON trong Runner) < `Local` (`pm.variables.set`, chỉ sống trong vòng chạy hiện tại).
+          - **Tách `Initial Value` vs `Current Value`:** `Initial Value` bị sync lên cloud/export JSON chia sẻ với team và commit Git -> **chỉ điền placeholder rỗng hoặc giá trị không nhạy cảm**; `clientSecret`, `password`, `accessToken` thực tế chỉ lưu ở `Current Value` (hoặc truyền qua CLI `--env-var` trên Newman/CI).
+          - **Pre-request Script & Token Caching:** Ở cấp Collection, viết script kiểm tra `tokenExpiresAt`; nếu sắp hết hạn thì dùng `pm.sendRequest` gọi endpoint OAuth lấy token mới, lưu vào biến môi trường, giúp mọi request con kế thừa `Authorization: Bearer {{accessToken}}` mà không cần copy-paste thủ công.
+
+          **3. Ví dụ minh họa**
+          ```javascript
+          // Collection-level Pre-request Script tự làm mới token khi hết hạn
+          const expiresAt = Number(pm.environment.get("tokenExpiresAt") || 0);
+          if (!pm.environment.get("accessToken") || Date.now() >= expiresAt - 10000) {
+              pm.sendRequest({
+                  url: `${pm.environment.get("authBaseUrl")}/oauth/token`,
+                  method: "POST",
+                  header: { "Content-Type": "application/x-www-form-urlencoded" },
+                  body: { mode: "urlencoded", urlencoded: [
+                      { key: "grant_type", value: "client_credentials" },
+                      { key: "client_id", value: pm.environment.get("clientId") },
+                      { key: "client_secret", value: pm.environment.get("clientSecret") }
+                  ]}
+              }, (err, res) => {
+                  const json = res.json();
+                  pm.environment.set("accessToken", json.access_token);
+                  pm.environment.set("tokenExpiresAt", Date.now() + json.expires_in * 1000);
+              });
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy lộ secret khi export Collection/Environment:** Rất nhiều đội vô tình bấm điền secret vào cả cột `Initial Value` rồi export commit vào repo Git. Quy chuẩn bắt buộc là tách file template `.postman_environment.json` không chứa secret và nạp secret thật qua biến môi trường CI (`newman run ... --env-var "clientSecret=$CI_SECRET"`).
+          - **Bẫy ghi đè Scope:** Nếu vừa có biến `baseUrl` ở Global vừa có ở Environment, Environment thắng; nhưng nếu Pre-request lỡ gọi `pm.globals.set` thay vì `pm.environment.set`, chuyển môi trường sang `staging` vẫn có thể đọc nhầm token của `dev`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tạo assertion trên status, header và JSON body trong Postman để chạy lặp lại các kịch bản kiểm thử ra sao?"
+        knowledge: "Viết Test Script kiểm chứng tự động trong Postman (pm.test, pm.expect trên Chai assertion) và chạy hàng loạt qua Collection Runner/Newman: xác nhận pm.response.to.have.status(...), kiểm tra header (Content-Type, Location), parse JSON kiểm tra kiểu/giá trị/độ dài mảng, lưu biến trung gian cho request kế tiếp và kiểm tra cấu trúc schema."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong tab **Tests (Post-response)** của Postman, tôi dùng cặp API `pm.test(...)` và `pm.expect(...)` (nền tảng Chai BDD) để kiểm chứng đồng thời status code, header, cấu trúc JSON schema và giá trị nghiệp vụ; sau đó trích xuất các ID động lưu vào biến môi trường/collection để nối chuỗi luồng `POST -> GET -> PATCH -> DELETE` chạy lặp lại ổn định qua Collection Runner hoặc CLI `newman`.
+
+          **2. Cấu trúc bộ Assertion để chạy lặp lại (Repeatable Flow)**
+          - **Assertion tầng giao thức:** Xác nhận `pm.response.to.have.status(201)`, thời gian phản hồi dưới ngưỡng SLA (`pm.expect(pm.response.responseTime).to.be.below(500)`), và `pm.response.to.have.header("Content-Type")` khớp JSON.
+          - **Assertion nội dung & Schema JSON:** Parse `const body = pm.response.json()`, kiểm tra kiểu dữ liệu (`be.an("array")`, `be.a("string")`), kiểm tra từng phần tử hoặc validate toàn bộ qua `tv4`/`Ajv` được tích hợp sẵn trong Postman.
+          - **Chống lặp dữ liệu & Dọn dẹp:** Sinh giá trị duy nhất bằng biến động như `{{$guid}}` hoặc `Date.now()` ở request tạo mới, lưu `createdOrderId` cho các bước sau và luôn đặt bước `DELETE` ở cuối folder (kể cả dùng `pm.execution.setNextRequest` điều hướng hợp lý) để mỗi vòng lặp đều sạch.
+
+          **3. Ví dụ minh họa**
+          ```javascript
+          pm.test("Trả về 201 Created kèm Location và JSON hợp lệ", function () {
+              pm.response.to.have.status(201);
+              pm.response.to.have.header("Location");
+              pm.expect(pm.response.headers.get("Content-Type")).to.include("application/json");
+
+              const data = pm.response.json();
+              pm.expect(data.id).to.be.a("string").and.not.be.empty;
+              pm.expect(data.items).to.be.an("array").with.lengthOf(2);
+              pm.expect(data.totalAmount).to.equal(150000);
+
+              pm.collectionVariables.set("orderId", data.id);
+          });
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `JSON` parse khi API trả lỗi `502` HTML:** Nếu test gọi thẳng `const data = pm.response.json()` ở ngoài `pm.test` trước khi check status, khi gateway trả trang HTML `502 Bad Gateway`, script văng `JSONError` làm gãy cả luồng dọn dẹp phía sau. Luôn đặt kiểm tra status/header trước hoặc bọc trong từng `pm.test`.
+          - **Chạy trên CI với Newman:** Nhớ truyền `--bail` (nếu muốn dừng sớm khi smoke test fail) và `-r junit,cli` để xuất báo cáo XML chuẩn cho Jenkins/GitHub Actions đọc được kết quả từng `pm.test`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định khi nào dùng REST Assured để kiểm thử HTTP ở mức tích hợp ứng dụng Java như thế nào?"
+        knowledge: "Vai trò và điểm mạnh của REST Assured trong hệ sinh thái Java: phù hợp viết API integration/black-box test bằng DSL kiểu BDD (given/when/then) gắn thẳng vào JUnit/TestNG và CI Maven/Gradle, chạy trên servlet container thật (@SpringBootTest với RANDOM_PORT) để kiểm chứng trọn vẹn bộ lọc, Jackson serialization, validation và DB."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi chọn **REST Assured** khi cần viết **API Integration Test / End-to-End HTTP Test thuần Java** chạy trực tiếp qua cổng mạng thật (thường ghép với `@SpringBootTest(webEnvironment = RANDOM_PORT)` và Testcontainers), tận dụng DSL `given().when().then()` dễ đọc gắn vào JUnit 5 trên Maven/Gradle để kiểm chứng trọn vẹn chuỗi filter bảo mật, serialization/deserialization thật và tương tác database thật.
+
+          **2. Khi nào nên dùng REST Assured và khi nào không**
+          - **Nên dùng REST Assured khi:**
+            - Cần test dịch vụ như một **hộp đen HTTP thật** (qua Tomcat/Netty, socket TCP, cookie, redirect, CORS, gzip, multipart).
+            - Muốn quản lý toàn bộ test suite bằng ngôn ngữ Java chung với production code (tái sử dụng DTO, builder, custom Hamcrest/AssertJ matcher, Testcontainers, WireMock) và chạy tự động bằng `mvn verify`.
+            - Cần kiểm chứng các tính năng khó giả lập ở mức slice như `SecurityFilterChain`, servlet filter thứ tự, exception handler toàn cục, hoặc chuyển hướng HTTP.
+          - **Không nên dùng REST Assured khi:**
+            - Chỉ cần kiểm chứng hàng chục tổ hợp validation nhỏ của một controller (`MockMvc` với `@WebMvcTest` chạy nhanh gấp 5–10 lần).
+            - Test luồng reactive WebFlux thuần túy dùng streaming `Flux`/SSE (`WebTestClient` hỗ trợ trực tiếp `StepVerifier`/reactive tiện hơn).
+
+          **3. Ví dụ minh họa**
+          ```java
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class OrderApiIT {
+              @LocalServerPort int port;
+
+              @Test
+              void createOrder_persistsAndReturnsLocation() {
+                  given().port(port).contentType(ContentType.JSON)
+                      .body(new CreateOrderReq("SKU-1", 3))
+                  .when().post("/api/v1/orders")
+                  .then().statusCode(201)
+                      .header("Location", containsString("/api/v1/orders/"));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy biến static `RestAssured.port` khi chạy test song song:** Nếu gán `RestAssured.port = port` ở `@BeforeEach`, hai class test chạy parallel trong JUnit 5 sẽ ghi đè port của nhau gây lỗi kết nối sai server. Thực tế nên truyền `new RequestSpecBuilder().setPort(port).build()` thành biến cục bộ cho mỗi test hoặc mỗi instance.
+          - **Chi phí tốc độ:** Mỗi context `@SpringBootTest` khởi động lâu; cần gom chung cấu hình Spring test để tái sử dụng ApplicationContext cache và giữ số lượng test qua mạng vừa đủ cho các kịch bản tích hợp trọng yếu.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cấu hình REST Assured để gửi request có query, path, header, cookie và JSON body đúng yêu cầu ra sao?"
+        knowledge: "Cơ chế cấu hình request của REST Assured: tách dùng chung RequestSpecification (baseUri, port, contentType, filter log/auth), sử dụng đúng phương thức pathParam, queryParam, header, cookie, body (POJO hoặc JSON string), kiểm soát URL encoding khi cần và trích xuất phản hồi qua JsonPath/GPath hoặc extract().as(...)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để code test REST Assured sạch và không lặp cấu hình, tôi đóng gói phần dùng chung (`baseUri`, `port`, `contentType`, filter log khi lỗi) vào một **`RequestSpecification`** qua `RequestSpecBuilder`, rồi tại từng test case sử dụng tách bạch `pathParam`, `queryParam`, `header`, `cookie` và `body` (POJO hoặc `String`), đồng thời trích xuất kết quả qua `JsonPath` hoặc `extract().as(...)`.
+
+          **2. Quy tắc sử dụng đúng các thành phần Request trong REST Assured**
+          - **Tách `RequestSpecification` chuẩn:** Dùng `RequestSpecBuilder` cài sẵn `setBaseUri`, `setPort`, `setContentType(ContentType.JSON)`, và `enableLoggingOfRequestAndResponseIfValidationFails()`. Tránh để test phụ thuộc trạng thái global tĩnh.
+          - **Phân biệt `pathParam` vs `queryParam`:** Không tự nối chuỗi `"/orders/" + id + "?status=" + s` bằng tay vì dễ lỗi encoding; dùng `.pathParam("id", id)` ứng với `/{id}` và `.queryParam("status", "PAID")` (với tham số lặp thì truyền collection `.queryParam("tag", List.of("a", "b"))`).
+          - **Header, Cookie & Body:** Dùng `.header("X-Idempotency-Key", key)`, `.cookie("session_id", sid)` hoặc `Cookie.Builder` khi cần kiểm soát thuộc tính gửi kèm; với `.body(dto)`, REST Assured tự dùng Jackson/Gson trên classpath để serialize, còn khi test payload lỗi cú pháp hoặc thiếu trường kiểu raw thì truyền JSON `String` trực tiếp.
+          - **Kiểm soát encoding:** Tắt `urlEncodingEnabled(false)` chỉ ở đúng request mà bạn cố tình gửi chuỗi percent-encoded thủ công.
+
+          **3. Ví dụ minh họa**
+          ```java
+          RequestSpecification baseSpec = new RequestSpecBuilder()
+              .setBaseUri("http://localhost")
+              .setPort(port)
+              .setContentType(ContentType.JSON)
+              .setAccept(ContentType.JSON)
+              .build();
+
+          OrderDto created = given().spec(baseSpec)
+              .pathParam("tenantId", "t-01")
+              .queryParam("includeItems", true)
+              .header("X-Request-Id", "req-123")
+              .cookie("pref_currency", "VND")
+              .body(Map.of("sku", "BOOK-9", "qty", 1))
+          .when()
+              .post("/api/v1/tenants/{tenantId}/orders")
+          .then()
+              .statusCode(201)
+              .extract().as(OrderDto.class);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy cấu hình Jackson lệch giữa App và REST Assured:** REST Assured dùng `ObjectMapper` riêng của nó để serialize `.body(pojo)`. Nếu ứng dụng Spring cấu hình riêng `JavaTimeModule` hay `SNAKE_CASE` mà REST Assured không đồng bộ `ObjectMapperConfig`, test có thể serialize `LocalDate` ra format sai dẫn đến pass/fail giả.
+          - **Bẫy `param()` vs `queryParam()`:** Hàm `.param()` của REST Assured tự chuyển thành query param với `GET` nhưng lại biến thành form param (`application/x-www-form-urlencoded`) với `POST`. Nếu muốn gửi query parameter cho request `POST`, bắt buộc phải gọi tường minh `.queryParam(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ dùng MockMvc để kiểm thử lớp web Spring MVC và xác định những phần của hệ thống không được kiểm chứng trong test này như thế nào?"
+        knowledge: "Phạm vi và giới hạn của MockMvc: chạy trên DispatcherServlet giả lập trong bộ nhớ (nhanh, dùng được với @WebMvcTest slice + @MockitoBean), kiểm chứng được routing, mapping tham số, @Valid, exception handler và JSON serialization; nhưng không qua socket mạng thật, Tomcat/Netty server, TLS, CORS proxy hay toàn bộ tầng DB nếu đang mock service."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi dùng **`MockMvc`** (thường kết hợp `@WebMvcTest` và `@MockitoBean`) để kiểm thử nhanh và cô lập tầng **Spring MVC Controller**: routing URI, binding path/query/header, `@Valid` DTO validation, Jackson serialization/deserialization, `@RestControllerAdvice` và các Spring Security filter nếu nạp context bảo mật. Ngược lại, tôi luôn ý thức rõ rằng `MockMvc` chạy **giả lập in-memory trên `DispatcherServlet`** nên hoàn toàn không kiểm chứng được socket mạng thật, embedded container (Tomcat/Undertow), TLS/HTTPS, giới hạn kích thước HTTP của proxy hay persistence DB thật (khi service đang bị mock).
+
+          **2. Bảng ranh giới "Kiểm chứng được vs Không kiểm chứng được" ở MockMvc**
+
+          | Được kiểm chứng bởi `MockMvc` | KHÔNG được kiểm chứng bởi `MockMvc` |
+          | --- | --- |
+          | `@RequestMapping`, path/query/body binding | Kết nối TCP thật, timeout, connection pool |
+          | Bean Validation (`@Valid`) & `@ControllerAdvice` | Cấu hình Tomcat (`max-http-header-size`, multipart disk limit thật) |
+          | Jackson `ObjectMapper`, `Content-Type`/`Accept` negotiation | Bắt tay TLS/HTTPS, chứng chỉ, HTTP->HTTPS redirect ở LB/Nginx |
+          | Spring Security filter chain (khi bật `@WebMvcTest` đủ security config) | Chính sách CORS của gateway, `X-Forwarded-*` ở reverse proxy |
+          | Status, headers, JSONPath/body từ controller | Logic transaction, SQL constraint, locking của tầng Service/DB thật (nếu mock) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          @WebMvcTest(OrderController.class)
+          class OrderControllerTest {
+              @Autowired MockMvc mockMvc;
+              @MockitoBean OrderService orderService;
+
+              @Test
+              void shouldReturn400WhenQtyIsZero() throws Exception {
+                  mockMvc.perform(post("/api/v1/orders")
+                          .contentType(MediaType.APPLICATION_JSON)
+                          .content("{\"sku\":\"A1\",\"qty\":0}"))
+                      .andExpect(status().isBadRequest())
+                      .andExpect(jsonPath("$.errors[0].field").value("qty"));
+                  verifyNoInteractions(orderService);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy tự tin thái quá vào MockMvc:** Một API pass 100% `MockMvc` vẫn có thể chết ở production vì lỗi `max-swallow-size`/upload file lớn trên Tomcat, lỗi `ServerWebExchange` khác encoding trên Nginx, hoặc lỗi `DataIntegrityViolationException` (`500` thay vì `409`) do tầng service bị `@MockitoBean` che mất.
+          - **Lưu ý `@WebMvcTest` với Security:** Nếu chỉ gắn `@WebMvcTest` mà không import `SecurityConfig` (khi security tách class riêng hoặc tùy biến custom filter), Spring Boot mặc định áp cấu hình security cơ bản có thể làm hành vi `401/403` khác với lúc chạy app thật.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lựa chọn WebTestClient khi cần kiểm thử endpoint WebFlux hoặc gọi một dịch vụ đang chạy như thế nào?"
+        knowledge: "Hai chế độ vận hành của WebTestClient trong Spring: gắn trực tiếp (bound to controller/router/ApplicationContext) để test nhanh không cần server cho cả WebFlux reactive lẫn Servlet; hoặc gắn tới bindToServer().baseUrl(...) để gửi HTTP thật qua mạng, đặc biệt hữu ích khi kiểm thử streaming (SSE/NDJSON), backpressure và non-blocking I/O."
+        answer: |
+          **1. Trả lời trực diện**
+          **`WebTestClient`** là lựa chọn ưu tiên của tôi khi kiểm thử dịch vụ **Spring WebFlux (Reactive)** — kể cả ở chế độ in-memory không cần mở port lẫn chế độ gọi qua mạng thật tới server đang chạy (`bindToServer().baseUrl(...)`), đặc biệt mạnh khi kiểm chứng dữ liệu dạng luồng (`Flux`, SSE, NDJSON) kết hợp `StepVerifier` hoặc khi muốn dùng một API assertion fluent thống nhất cho cả WebFlux và Servlet (`@AutoConfigureWebTestClient`).
+
+          **2. Hai chế độ vận hành và kịch bản áp dụng**
+          - **Chế độ In-Memory (Mock server exchange — không mở socket):**
+            - `WebTestClient.bindToController(...)` hoặc `bindToRouterFunction(...)` cho unit/slice test cực nhanh với `@WebFluxTest`.
+            - `WebTestClient.bindToApplicationContext(ctx)` (hoặc tự inject với `@SpringBootTest(webEnvironment = MOCK)`) để chạy qua toàn bộ `WebFilter`, codec reactive và handler mà không tốn chi phí mạng.
+          - **Chế độ Live Server (Real HTTP qua Reactor Netty):**
+            - `WebTestClient.bindToServer().baseUrl("http://localhost:" + port)` (hoặc tự động tiêm khi dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)`): gửi HTTP request thật qua mạng, kiểm chứng được Netty HTTP codec, timeout, streaming `text/event-stream` (`returnResult(ServerSentEvent.class)` + `StepVerifier`) và backpressure thực tế.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Kiểm thử SSE streaming qua WebTestClient kết hợp StepVerifier
+          Flux<ServerSentEvent<String>> stream = webTestClient.get()
+              .uri("/api/v1/notifications/stream")
+              .accept(MediaType.TEXT_EVENT_STREAM)
+              .exchange()
+              .expectStatus().isOk()
+              .returnResult(new ParameterizedTypeReference<ServerSentEvent<String>>() {})
+              .getResponseBody();
+
+          StepVerifier.create(stream.take(2))
+              .expectNextMatches(evt -> "ORDER_PAID".equals(evt.event()))
+              .expectNextCount(1)
+              .verifyComplete();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy timeout mặc định của `WebTestClient`:** Mặc định timeout chờ phản hồi của `WebTestClient` khá ngắn (khoảng 5 giây); khi debug bằng breakpoint hoặc chạy endpoint streaming/CI tải cao, cần cấu hình `.mutate().responseTimeout(Duration.ofSeconds(30)).build()` để tránh false-failure.
+          - **Khác biệt giữa `expectBody()` và `returnResult()`:** Với payload hữu hạn thông thường dùng `expectBody().jsonPath(...)`; chỉ dùng `returnResult()` kết hợp `StepVerifier` khi test stream vô hạn (`Flux`) và nhớ `.take(n)` hoặc hủy subscription để không treo test mãi mãi.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ so sánh kiểm thử bằng MockMvc, WebTestClient và HTTP client thật theo mức độ tin cậy và tốc độ phản hồi ra sao?"
+        knowledge: "Đánh đổi giữa tốc độ cô lập và độ trung thực End-to-End: MockMvc siêu nhanh cho Web MVC slice nhưng bỏ qua tầng mạng/container; WebTestClient linh hoạt cả in-memory lẫn live server và hỗ trợ reactive; HTTP client thật (REST Assured, TestRestTemplate, RestClient) chậm hơn nhưng kiểm chứng được trọn vẹn filter chain, cổng TCP, serialization và tích hợp thật."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba lựa chọn này nằm trên phổ đánh đổi giữa **tốc độ phản hồi/tính cô lập** và **độ trung thực End-to-End**: `MockMvc` nhanh nhất cho web slice Spring MVC nhưng bỏ qua hoàn toàn servlet container & mạng; `WebTestClient` linh hoạt cả hai thế giới (in-memory lẫn live server) và là chuẩn cho reactive; còn HTTP client thật (`REST Assured`, `RestClient`, `TestRestTemplate`) chậm hơn và khởi động container nặng hơn nhưng cho độ tin cậy cao nhất vì đi qua đầy đủ stack mạng, filter và serialization thật.
+
+          **2. Bảng so sánh theo tốc độ, phạm vi và độ tin cậy**
+
+          | Tiêu chí | `MockMvc` | `WebTestClient` (In-Memory / Live) | Live HTTP Client (`REST Assured` / `RestClient`) |
+          | --- | --- | --- | --- |
+          | Kiến trúc hỗ trợ | Spring MVC (Servlet) | WebFlux & Spring MVC | Bất kỳ HTTP service nào (black-box) |
+          | Tốc độ thực thi | Rất nhanh (in-memory) | Nhanh (in-memory) / Trung bình (live) | Chậm hơn (mở port thật, HTTP round-trip) |
+          | Kiểm chứng container & TCP/TLS | Không (`DispatcherServlet` giả lập) | Không (mock) / Có (`bindToServer`) | Có (Tomcat/Netty, socket, proxy, TLS) |
+          | Kiểm chứng streaming SSE/Reactive | Hạn chế (`asyncDispatch`) | Rất mạnh (`StepVerifier`) | Cơ bản |
+          | Vị trí hợp lý trong Test Pyramid | Số lượng nhiều (Controller/Validation slice) | Slice WebFlux hoặc Integration chung | Số lượng vừa đủ (Happy path, Security, E2E contract) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chiến lược phân bổ trong một service Spring Boot chuẩn:
+          - ~70% Web Slice Tests (MockMvc + @WebMvcTest):
+            Bao phủ mọi nhánh @Valid, mapping tham số, edge-case lỗi 400/422 -> chạy < 2 giây.
+          - ~30% HTTP Integration Tests (REST Assured / WebTestClient.bindToServer + Testcontainers):
+            Bao phủ AuthN/AuthZ qua Filter thật, Jackson/DB thật, header Location/ETag, lỗi 409/415/5xx.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy lật ngược kim tự tháp kiểm thử:** Viết 100% test bằng `REST Assured` dựng `@SpringBootTest` + Docker cho từng rule validation nhỏ (như test 20 trường bắt buộc) sẽ làm pipeline CI kéo dài 15–20 phút.
+          - **Bẫy chỉ dựa vào `MockMvc`:** Thiếu hoàn toàn lớp live HTTP test khiến các lỗi hạ tầng web (như sai cấu hình `spring.servlet.multipart`, mất header qua reverse proxy, sai `RestClient` timeout) lọt thẳng lên production.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Hợp đồng dữ liệu, Content Negotiation và kiểm chứng JSON/Lỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác minh Content-Type và Accept để phát hiện sai sót trong content negotiation như thế nào?"
+        knowledge: "Cơ chế Content Negotiation qua header HTTP: Content-Type khai báo định dạng của request/response payload (kèm charset như application/json;charset=UTF-8), còn Accept biểu thị định dạng client mong muốn nhận; kiểm tra server phân giải đúng trình chuyển đổi (MessageConverter), trả đúng Content-Type khớp body thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi phân tách rõ vai trò hai header trong test: `Content-Type` xác định định dạng của phần thân đang được gửi đi (request lẫn response), còn `Accept` thể hiện danh sách định dạng ưu tiên (kèm trọng số `q`) mà client muốn nhận về. Trong test case, tôi luôn kiểm chứng `Content-Type` phản hồi **khớp với `Accept` hợp lệ** và **khớp thật sự với cấu trúc byte body** (kể cả charset UTF-8 cho tiếng Việt), không để xảy ra cảnh trả body JSON nhưng gắn header `text/plain`.
+
+          **2. Các kịch bản kiểm chứng Content Negotiation**
+          - **Đàm phán `Accept` đơn và đa định dạng (q-factor):** Gửi `Accept: application/xml, application/json;q=0.9` lên endpoint đa định dạng hoặc JSON-only -> kiểm tra server chọn đúng media type ưu tiên cao nhất mà server hỗ trợ và trả `Content-Type` tương ứng.
+          - **Kiểm tra charset & tiếng Việt:** Với request và response chứa ký tự Unicode (`"Nguyễn Văn A"`), xác nhận không bị mất dấu/lỗi encoding (`mojibake`) khi gửi `application/json` (hoặc `application/json;charset=UTF-8`).
+          - **Phát hiện sai lệch Header vs Body:** Nếu server báo `Content-Type: application/json`, thử parse bằng JSON parser thật (hoặc `application/problem+json` cho lỗi theo RFC 9457) để chắc chắn server không trả văn bản thuần hay HTML.
+
+          **3. Ví dụ minh họa**
+          ```java
+          given()
+              .contentType(ContentType.JSON)
+              .header("Accept", "application/problem+json, application/json;q=0.8")
+              .body("{\"name\":\"Áo dài Việt Nam\"}")
+          .when()
+              .post("/api/v1/products")
+          .then()
+              .statusCode(201)
+              .contentType(startsWith("application/json"))
+              .body("name", equalTo("Áo dài Việt Nam"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy header `Accept: */*` mặc định của công cụ test:** `curl`, `Postman` và `REST Assured` mặc định gửi `Accept: */*`, làm che giấu lỗi server cấu hình thiếu `produces` hoặc sai `HttpMessageConverter` khi trình duyệt/gateway gửi `Accept: application/json` cụ thể. Test nên truyền tường minh `Accept` đúng như client thật.
+          - **Bẫy kiểm tra `equals("application/json")` cứng nhắc:** Nhiều server trả `application/json;charset=UTF-8`; dùng `startsWith("application/json")` hoặc `ContentType.JSON.matches(...)` thay cho so sánh chuỗi tuyệt đối (trừ khi hợp đồng cấm kèm charset).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm chứng cách API phản hồi khi nhận Content-Type không được hỗ trợ hoặc không thể trả định dạng client yêu cầu ra sao?"
+        knowledge: "Ngữ nghĩa lỗi Content Negotiation chuẩn RFC 9110: gửi body đúng/sai định dạng kèm Content-Type không hỗ trợ (ví dụ text/plain vào endpoint chỉ nhận JSON) phải nhận 415 Unsupported Media Type; gửi header Accept không đáp ứng được (ví dụ application/xml khi chỉ hỗ trợ JSON) phải nhận 406 Not Acceptable thay vì 500."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo RFC 9110, hai lỗi Content Negotiation phải trả về đúng hai mã tách biệt: **`415 Unsupported Media Type`** khi **request `Content-Type`** không nằm trong danh sách endpoint tiêu thụ (`consumes`), và **`406 Not Acceptable`** khi server không thể tạo **response đúng định dạng trong header `Accept`** (`produces`). Tôi viết các negative test gửi lệch cả hai chiều này để đảm bảo API từ chối chuẩn xác thay vì rơi vào lỗi `500` hoặc cố ép serialize sai định dạng.
+
+          **2. Kịch bản kiểm thử negative Content Negotiation**
+          - **Test `415 Unsupported Media Type`:**
+            - Gửi JSON hợp lệ nhưng cố tình gắn `Content-Type: text/plain` hoặc `application/xml` vào endpoint `POST/PUT` chỉ nhận `application/json`.
+            - Bỏ trống hoàn toàn header `Content-Type` khi gửi `POST` có body -> kiểm tra server trả `415` thay vì cố đoán định dạng.
+          - **Test `406 Not Acceptable`:**
+            - Gửi `GET` với `Accept: application/xml` hoặc `text/csv` tới endpoint chỉ trả `application/json` -> kiểm tra trả `406` (nếu server không hỗ trợ fallback mặc định).
+          - **Xác minh nhất quán error body:** Lưu ý với `406`, client vốn không nhận dạng được định dạng mặc định, nên bảo đảm không ném exception `500`; với `415`, body lỗi (nếu có) vẫn phải sạch, không rò rỉ stack trace của Spring `HttpMediaTypeNotSupportedException`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Gửi XML hoặc text/plain vào endpoint chỉ consumes application/json -> 415
+          given().contentType("text/plain")
+              .body("{\"sku\":\"A1\",\"qty\":1}")
+          .when().post("/api/v1/orders")
+          .then().statusCode(415);
+
+          // Yêu cầu Accept: application/xml trên endpoint chỉ produces application/json -> 406
+          given().accept("application/xml")
+          .when().get("/api/v1/orders/101")
+          .then().statusCode(406);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `consumes`/`produces` bị bỏ quên trên Controller:** Nếu không khai báo hoặc custom `Filter` đọc `InputStream` trước MVC, `HttpMessageConverter` có thể văng exception lạ hoặc `400` thay vì `415`. Ngoài ra khi test `REST Assured`, gọi `.contentType("text/plain")` sẽ không kèm charset bất ngờ nếu cấu hình `EncoderConfig` cho phép, giúp test đúng tình huống `415`.
+          - **Lưu ý thực tế với `406` trong Spring:** Nếu error body `406` lại dùng Jackson serialize thành JSON trong khi `Accept` đang là `application/xml`, Jackson converter có thể thất bại lần 2 nếu exception handler không bỏ body hoặc trả response thuần rỗng. Test thực tế bắt buộc phải kiểm tra case này!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra body JSON theo kiểu dữ liệu, trường bắt buộc, trường tùy chọn và cấu trúc lồng nhau như thế nào?"
+        knowledge: "Kiểm thử cấu trúc hợp đồng JSON (JSON Schema / Structural Assertions): xác minh đúng kiểu dữ liệu (tránh số thành chuỗi '100' hoặc boolean thành 'true'), sự hiện diện của mọi trường bắt buộc, kiểm tra đường dẫn lồng nhau/phần tử mảng, định dạng chuẩn (ISO-8601 date, UUID) và áp dụng JSON Schema validation tự động theo OpenAPI."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm chứng JSON body không bị sai lệch âm thầm giữa backend và client, tôi kết hợp hai tầng kiểm thử: **JSON Schema Validation** (tự động đối chiếu toàn bộ response với schema trong tài liệu OpenAPI về `required`, `type`, `format`, `enum`, `nested object/array`) và **Functional/Path Assertion** (kiểm tra đích danh giá trị nghiệp vụ ở các đường dẫn lồng nhau bằng `JsonPath`).
+
+          **2. Các chiều kiểm chứng cấu trúc JSON cần phủ**
+          - **Đúng kiểu nguyên thủy (Type Strictness):** Xác minh số tiền/số lượng là kiểu `number` (không biến thành chuỗi `"150000"` làm JS cộng chuỗi sai), cờ trạng thái là `boolean` (`true`, không phải `"true"` hay `1`), danh sách là `array`.
+          - **Trường bắt buộc vs Tùy chọn:** Mọi trường `required` trong OpenAPI phải tồn tại và có kiểu đúng; trường `optional` khi có giá trị phải đúng định dạng chuẩn (`uuid`, `date-time` ISO-8601 có múi giờ `Z`/`+07:00`).
+          - **Cấu trúc lồng nhau & phần tử mảng:** Kiểm tra sâu vào object con (`customer.address.city`) và mọi phần tử mảng (`items[*].sku`, `items.size()`) thay vì chỉ kiểm tra phần tử đầu `items[0]`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Kết hợp JSON Schema validation và JsonPath lồng nhau trong REST Assured
+          given().when().get("/api/v1/orders/101")
+          .then()
+              .statusCode(200)
+              .body(matchesJsonSchemaInClasspath("schemas/order-response.json"))
+              .body("id", matchesPattern("^[0-9a-f-]{36}$"))
+              .body("totalAmount", instanceOf(Number.class))
+              .body("customer.tier", anyOf(equalTo("GOLD"), equalTo("SILVER")))
+              .body("items.sku", hasItems("SKU-1", "SKU-2"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy số nguyên vs số thực trong `JsonPath`:** Trong REST Assured (Groovy GPath) hoặc `MockMvc`, số `100` là `Integer`, nhưng nếu giá trị vượt `Integer.MAX_VALUE` sẽ thành `Long`, hoặc `100.0` thành `Float`/`BigDecimal`. Nếu dùng `equalTo(100L)` cho `100` (Integer) test sẽ fail kiểu dữ liệu; nên cấu hình `JsonConfig.jsonConfig().numberReturnType(BIG_DECIMAL)` hoặc dùng `Number` matcher/schema.
+          - **Bẫy chuỗi ngày giờ:** Nếu backend không đăng ký `JavaTimeModule` hoặc tắt `WRITE_DATES_AS_TIMESTAMPS`, Jackson có thể serialize `Instant`/`LocalDateTime` thành mảng `[2026, 11, 29, ...]` hoặc epoch số thay vì chuỗi ISO-8601; JSON Schema (`"format": "date-time"`) bắt lỗi này ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định so khớp toàn bộ JSON hay chỉ kiểm tra những trường thuộc hợp đồng để tránh test mong manh ra sao?"
+        knowledge: "Nguyên tắc Tolerant Reader và thiết kế Assertion chống giòn (Flexible vs Strict JSON Matching): so khớp chính xác toàn bộ chuỗi JSON dễ vỡ khi thêm trường mới tương thích ngược hoặc thay đổi thứ tự/ID/timestamp động; nên ưu tiên kiểm tra các trường thuộc hợp đồng, bỏ qua trường phát sinh ngẫu nhiên và chỉ bật strict match (no extra fields) khi kiểm tra rò rỉ dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc **Tolerant Reader**, phần lớn test chức năng và hợp đồng **chỉ nên khẳng định đúng những trường nằm trong phạm vi hợp đồng và kiểm chứng hành vi nghiệp vụ**, bỏ qua giá trị động (`id`, `createdAt`, `traceId`) hoặc trường bổ sung tương thích ngược để test không bị gãy vô ích (brittle test). Tôi chỉ chuyển sang **strict match (cấm trường thừa / `additionalProperties: false`)** khi cần kiểm chứng tính ổn định schema đóng hoặc chống rò rỉ trường nhạy cảm nội bộ (như `passwordHash`).
+
+          **2. Tiêu chí lựa chọn Flexible Match vs Strict Match**
+
+          | Chế độ Assertion | Khi nào nên áp dụng | Lợi ích & Rủi ro |
+          | --- | --- | --- |
+          | **Contract / Lenient Match** (`JSONAssert(..., false)`, `JsonPath`, Schema mở) | Integration test, kiểm thử tiến hóa API tương thích ngược | Cho phép backend thêm field mới không gây vỡ test hàng loạt; không phụ thuộc thứ tự key |
+          | **Strict Match** (`JSONAssert(..., true)`, `additionalProperties: false`) | Endpoint bảo mật/PII, payload cần kiểm soát chặt không để lộ trường Entity thô | Phát hiện ngay lập tức nếu dev vô tình trả thẳng JPA Entity kèm field ẩn (`deleted`, `internalNote`) |
+          | **Exact String Compare** (`body(equalTo("..."))`) | Hầu như tránh dùng cho JSON (chỉ dùng cho plain text/binary hash) | Cực kỳ mong manh: đổi khoảng trắng hoặc thứ tự key trong Map là fail |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // So khớp linh hoạt: giữ hợp đồng cốt lõi, bỏ qua field mở rộng, nhưng kiểm tra định dạng ID động
+          String actualJson = given().get("/api/v1/users/42").then().statusCode(200).extract().asString();
+
+          // JSONassert lenient: không fail nếu server thêm trường mới tương thích ngược, nhưng check giá trị cố định
+          JSONAssert.assertEquals("{\"id\": 42, \"role\": \"MEMBER\"}", actualJson, JSONCompareMode.LENIENT);
+
+          // Vẫn bổ sung assertion cấm rò rỉ trường nhạy cảm
+          assertThat(JsonPath.from(actualJson).getMap("$")).doesNotContainKeys("passwordHash", "secretSalt");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy snapshot testing mù quáng:** Chụp nguyên chuỗi JSON (golden snapshot) có trường `updatedAt` hay mảng không đảm bảo thứ tự dẫn đến test fail ngẫu nhiên trên CI. Nếu dùng snapshot/JSONAssert cho trường động, bắt buộc dùng regex/placeholder customization hoặc sắp xếp mảng trước khi so.
+          - **Cân bằng với rò rỉ dữ liệu:** Dùng lenient match quá mức có thể bỏ sót việc developer sửa DTO thành Entity làm lộ thêm cột DB nhạy cảm; giải pháp chuẩn là kết hợp lenient match cho nghiệp vụ + test bảo mật kiểm tra blacklist/allowlist field trên response DTO.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt giá trị null, thuộc tính vắng mặt và collection rỗng khi kiểm chứng response JSON ra sao?"
+        knowledge: "Ngữ nghĩa phân biệt ba trạng thái trong JSON (missing vs null vs []): thuộc tính vắng mặt khác với khóa tồn tại mang giá trị null (đặc biệt trong hợp đồng PATCH hoặc cấu hình Jackson Include.NON_NULL), còn danh sách không có phần tử nên trả mảng rỗng [] thay vì null; cần dùng matcher phân biệt hasKey/not(hasKey) và empty()."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong JSON, `{"discount": null}`, `{}` (vắng mặt khóa `discount`) và `{"items": []}` mang ba ngữ nghĩa hợp đồng hoàn toàn khác nhau, đặc biệt trong `PATCH` (xóa giá trị vs giữ nguyên không đổi) và serialization qua Jackson (`Include.NON_NULL` vs `ALWAYS`). Tôi dùng bộ matcher phân biệt rõ khóa tồn tại mang `null` (`hasEntry("k", null)`), khóa không tồn tại (`not(hasKey("k"))`) và mảng rỗng (`empty()` chứ không chấp nhận `null`).
+
+          **2. Phân biệt ba trạng thái và cách viết Assertion chính xác**
+          - **Thuộc tính vắng mặt (Missing key):** Test khẳng định key **không tồn tại** trong JSON object (`body("$", not(hasKey("deletedAt")))`) khi API quy ước ẩn field null (`@JsonInclude(NON_NULL)`) hoặc ẩn field nội bộ với role thường.
+          - **Thuộc tính tồn tại nhưng mang giá trị `null`:** Test khẳng định key **có mặt** và giá trị là `null` (`body("$", hasKey("note"))` kết hợp `body("note", nullValue())`) khi hợp đồng yêu cầu cấu trúc trường cố định hoặc trong payload `PATCH` cố ý xóa giá trị `note`.
+          - **Collection rỗng `[]` thay cho `null`:** Với trường dạng danh sách (`items`, `errors`, `roles`), luôn kiểm chứng trả mảng rỗng `[]` (`body("items", allOf(notNullValue(), empty()))`) để frontend gọi `.map()`/`.length` không bị `TypeError`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Phân biệt rạch ròi missing vs explicit null vs empty array
+          given().when().get("/api/v1/orders/101")
+          .then()
+              .statusCode(200)
+              // 1. Key phải tồn tại và là mảng rỗng [] (không phải null)
+              .body("$", hasKey("discounts"))
+              .body("discounts", allOf(notNullValue(), empty()))
+              // 2. Key bắt buộc tồn tại với giá trị null (vd: chưa hủy)
+              .body("$", hasKey("cancelledAt"))
+              .body("cancelledAt", nullValue())
+              // 3. Key nhạy cảm/chỉ dành cho admin phải vắng mặt hoàn toàn
+              .body("$", not(hasKey("internalCost")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kinh điển của `jsonPath("$.x").value(nullValue())`:** Trong cả REST Assured lẫn MockMvc, nếu viết `body("cancelledAt", nullValue())`, biểu thức vẫn **PASS ngay cả khi key `cancelledAt` không hề tồn tại trong JSON**! Nếu muốn khẳng định API thực sự có trả key đó với giá trị `null`, bắt buộc phải kèm `body("$", hasKey("cancelledAt"))` (hoặc kiểm tra `jsonPath("$.cancelledAt").exists()` / không dùng `doesNotExist()` nhầm lẫn).
+          - **Cẩn thận khi nâng cấp cấu hình Jackson toàn cục:** Thay đổi `spring.jackson.default-property-inclusion=non_null` đột ngột làm mọi trường `null` biến mất khỏi response; chỉ bộ test phân biệt `hasKey` vs `not(hasKey)` mới phát hiện ra phá vỡ hợp đồng (breaking change) này.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác minh cơ chế phân trang, sắp xếp và lọc trả dữ liệu đúng mà không bỏ sót hoặc lặp bản ghi ra sao?"
+        knowledge: "Kiểm thử chức năng truy vấn danh sách qua HTTP: chuẩn bị tập dữ liệu có khóa trùng và khóa khác nhau, gọi tuần tự từng trang với page/size/sort hoặc cursor; hợp nhất kết quả các trang để kiểm tra đủ tổng số phần tử, không trùng ID giữa ranh giới trang, metadata (totalElements, totalPages, nextCursor) chính xác và bộ lọc kết hợp đúng."
+        answer: |
+          **1. Trả lời trực diện**
+          Lỗi phân trang thường ẩn ở ranh giới giữa các trang (trùng hoặc sót bản ghi khi cột sắp xếp có giá trị trùng nhau). Tôi kiểm thử bằng cách **tạo tập dữ liệu kiểm soát sẵn** (có phần tử trùng khóa sort chính, nhiều trạng thái, kích thước không chia hết cho `pageSize`), gọi duyệt qua **toàn bộ các trang từ đầu tới cuối**, gom toàn bộ ID trả về để xác minh tổng số duy nhất khớp `totalElements`, không trùng lặp, đúng thứ tự sắp xếp và khớp điều kiện lọc kết hợp.
+
+          **2. Checklist kiểm chứng Phân trang, Sắp xếp và Lọc**
+          - **Kiểm tra hợp nhất qua tất cả các trang (Full Pagination Sweep):** Với tập `N = 11` bản ghi và `size = 4`, gọi trang `0, 1, 2` (hoặc đi theo `nextCursor` đến hết) -> gộp danh sách ID thu được phải có đúng `11` phần tử phân biệt (`Set.size() == 11`), trang cuối có `3` phần tử, và gọi trang vượt giới hạn (`page=3`) trả mảng rỗng `[]` thay vì lỗi.
+          - **Kiểm tra Tie-breaker cho Sắp xếp (Sort Stability):** Tạo nhiều bản ghi có **cùng giá trị ở cột sort chính** (ví dụ cùng `createdAt` hoặc cùng `price = 100`) -> xác minh SQL có thêm cột phụ ổn định (`ORDER BY created_at DESC, id ASC`) để trang 1 và trang 2 không bị nhảy bản ghi trùng nhau.
+          - **Kiểm tra Lọc kết hợp & Biên:** Lọc nhiều điều kiện đồng thời (`?status=PAID&minTotal=100&keyword=trà`), kiểm tra cả trường hợp không có bản ghi nào khớp trả `200 OK` với `content: [], totalElements: 0` (không trả `404`), và cột sort không hợp lệ bị chặn `400` tránh lỗi/SQL injection.
+
+          **3. Ví dụ minh họa**
+          ```java
+          List<String> allIds = new ArrayList<>();
+          int page = 0, totalPages;
+          do {
+              Response res = given().queryParam("status", "ACTIVE")
+                  .queryParam("sort", "price,asc")
+                  .queryParam("page", page).queryParam("size", 4)
+                  .get("/api/v1/products").then().statusCode(200).extract().response();
+
+              allIds.addAll(res.jsonPath().getList("content.id", String.class));
+              totalPages = res.jsonPath().getInt("totalPages");
+              page++;
+          } while (page < totalPages);
+
+          assertEquals(11, allIds.size());
+          assertEquals(11, Set.copyOf(allIds).size()); // Đảm bảo 0 trùng lặp, 0 bỏ sót giữa các trang
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dữ liệu seed quá ít hoặc giá trị sort độc nhất:** Nếu chỉ test với 3 bản ghi hoặc `size = 20`, vòng lặp phân trang chỉ có 1 trang nên không bao giờ bắt được lỗi lệch `OFFSET`/`LIMIT` hay mất tie-breaker. Luôn dùng `size` nhỏ (ví dụ `size=3` hoặc `4`) trên ít nhất `2 * size + 1` bản ghi có khóa sort trùng nhau.
+          - **Lỗi `totalElements` sai khi `JOIN FETCH` / `GROUP BY`:** Trong JPA/SQL, lọc trên quan hệ `@OneToMany` có thể làm `COUNT(*)` lệch với số phần tử thực tế; bước đếm tổng bản ghi thu được qua các trang so với `totalElements` sẽ tóm ngay lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra hành vi của API với nội dung request rỗng, JSON sai cú pháp và giá trị biên như thế nào?"
+        knowledge: "Kiểm thử tính bền vững bộ phân tích cú pháp và biên đầu vào (Malformed Payload & Boundary Testing): gửi body rỗng (Content-Length: 0), {} rỗng, JSON gãy ngoặc/thiếu dấu phẩy, sai kiểu JSON, kích thước chuỗi/mảng vượt giới hạn và số biên/âm; xác nhận API trả 400/422 nhất quán thay vì 500 Internal Server Error."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm chứng khả năng chịu lỗi của parser và tầng validation, tôi tách riêng một nhóm negative test gửi các **payload biến dạng và giá trị biên khắc nghiệt** (body hoàn toàn rỗng, `{}` rỗng, JSON gãy cú pháp, sai kiểu dữ liệu, số âm/tràn biên `Long`/`BigDecimal`, chuỗi vượt độ dài tối đa hoặc có null-byte) và khẳng định API phải từ chối nhất quán bằng `400`/`422` theo cấu trúc lỗi chuẩn, tuyệt đối không văng `500 Internal Server Error`.
+
+          **2. Danh mục payload lỗi & giá trị biên cần kiểm thử**
+          - **Body rỗng vs Object rỗng:**
+            - `POST` không gửi body (`Content-Length: 0` cùng `Content-Type: application/json`) -> phải trả `400` rõ ràng (`HttpMessageNotReadableException` được xử lý đẹp), không văng `500`.
+            - Gửi `{}` hoặc `[]` (sai root JSON type khi endpoint chờ object) -> trả `400` liệt kê các trường bắt buộc bị thiếu.
+          - **JSON hỏng cấu trúc & sai kiểu:** Thiếu dấu `}`, thừa dấu phẩy cuối `[1, 2,]`, truyền chuỗi `"abc"` vào trường `Integer qty`, truyền `{"qty": 1.5}` vào trường số nguyên hoặc enum không nằm trong danh sách hợp lệ.
+          - **Biên giá trị & kích thước:**
+            - Số `0`, `-1`, `Integer.MAX_VALUE + 1`, `BigDecimal` quá nhiều chữ số thập phân (`100.123456789`), `NaN`/`Infinity`.
+            - Chuỗi rỗng `""`, toàn khoảng trắng `"   "`, vượt `@Size(max=255)` (test tại đúng `255` pass và `256` fail), mảng vượt giới hạn tối đa (`1000` phần tử) hoặc chứa phần tử `null` bên trong mảng (`["A", null]`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {
+              "",                   // Body rỗng
+              "{",                  // JSON gãy cú pháp
+              "[]",                 // Sai kiểu root (Array thay vì Object)
+              "{\"sku\":\"A\",\"qty\":\"ten\"}", // Sai kiểu trường số
+              "{\"sku\":\"A\",\"qty\":-1}"       // Giá trị biên âm
+          })
+          void shouldRejectMalformedOrBoundaryPayloadWith400(String rawBody) {
+              given().contentType(ContentType.JSON).body(rawBody)
+              .when().post("/api/v1/orders")
+              .then()
+                  .statusCode(400)
+                  .body("errorCode", not(blankOrNullString()))
+                  .body(not(containsString("Exception")));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng POJO làm mất khả năng test sai kiểu:** Nếu test chỉ truyền DTO Java (`new OrderReq(...)`), trình biên dịch Java sẽ chặn sẵn việc truyền chuỗi vào trường `int` hay thiếu ngoặc JSON. Để test được parser (`400`), test case bắt buộc phải truyền **raw JSON string**.
+          - **Bẫy khoảng trắng & phần tử `null` trong List:** Nhiều API kiểm tra `@NotNull List<String> tags` nhưng quên `@NotBlank` trên từng phần tử (`List<@NotBlank String>`), khiến đầu vào `["  "]` hoặc `[null]` lọt qua controller rồi gây `NullPointerException` (`500`) ở tầng service.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm chứng thông báo lỗi có mã máy đọc được và đủ thông tin cho client nhưng không lộ dữ liệu nội bộ ra sao?"
+        knowledge: "Kiểm thử hợp đồng lỗi chuẩn hóa (ví dụ RFC 9457 Problem Details): kiểm tra phản hồi lỗi có errorCode/type ổn định để client xử lý rẽ nhánh, thông điệp/field error rõ ràng cho người dùng, traceId đối soát log; đồng thời khẳng định không rò rỉ stack trace, tên lớp Java, câu SQL hay đường dẫn hệ thống tệp."
+        answer: |
+          **1. Trả lời trực diện**
+          Một phản hồi lỗi đạt chuẩn phải đáp ứng đồng thời hai mục tiêu đối nghịch: **hữu ích cho client & vận hành** (tuân thủ schema thống nhất như RFC 9457 Problem Details gồm `type`/`errorCode` cố định để code client rẽ nhánh, `detail`, `errors[]` theo field, `traceId` đối soát log) và **an toàn bảo mật** (không bao giờ lộ chi tiết triển khai nội bộ ra bên ngoài). Tôi kiểm chứng cả hai chiều này bằng assertion tự động trên mọi kịch bản `4xx` và giả lập `5xx`.
+
+          **2. Hai lớp kiểm chứng trên Error Response**
+          - **Lớp hợp đồng chức năng (Machine-readable & Actionable):**
+            - Kiểm tra `Content-Type` (`application/problem+json` hoặc `application/json`) và các trường chuẩn: `status`, `errorCode`/`type` (mã định danh ổn định không đổi theo ngôn ngữ hiển thị), `detail`/`message` dễ hiểu và `traceId`/`correlationId` khác rỗng.
+            - Với lỗi validation đa trường, kiểm tra danh sách `errors[]` chỉ rõ từng `field` bị sai và lý do tương ứng.
+          - **Lớp bảo mật chống rò rỉ thông tin (Information Disclosure Check):**
+            - Quét toàn bộ response body trên cả lỗi `400`, `401`, `404`, `409`, `415`, `500` để chắc chắn **không xuất hiện** dấu hiệu nội bộ: `java.lang.`, `org.springframework.`, `Exception:`, `at com.company.`, câu lệnh `SELECT`/`INSERT`, tên bảng/cột DB, chuỗi kết nối hay đường dẫn file `/app/...`, `C:\...`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          Response res = given().contentType(ContentType.JSON)
+              .body("{\"sku\":\"\",\"qty\":-5}")
+              .post("/api/v1/orders")
+              .then()
+              .statusCode(400)
+              .body("errorCode", equalTo("VALIDATION_FAILED"))
+              .body("traceId", not(blankOrNullString()))
+              .body("errors.field", hasItems("sku", "qty"))
+              .extract().response();
+
+          String raw = res.asString();
+          assertThat(raw).doesNotContain("Exception", "org.springframework", "java.lang", "SQL", "at com.");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy cấu hình dev lộ lên production (`include-stacktrace: always`):** Khi chạy test bằng profile test mặc định, Spring Boot có thể bật `server.error.include-stacktrace=always` hoặc `include-message=always` để dev dễ debug, nhưng nếu vô tình mang cấu hình đó ra production sẽ làm lộ toàn bộ kiến trúc hệ thống. Test kiểm chứng chống rò rỉ phải chạy với cấu hình error handler giống production.
+          - **Bẫy phụ thuộc chuỗi `message` thay vì `errorCode`:** Nếu frontend phải `if (err.message.includes("tồn kho"))`, chỉ cần sửa câu chữ tiếng Việt/tiếng Anh là app hỏng. Test hợp đồng phải khóa chặt kiểm tra trường `errorCode` ổn định.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Xác thực, phân quyền, bảo mật Cookie, CORS và HTTPS"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng phép thử xác thực với bearer token hoặc cookie phiên mà không đưa thông tin bí mật vào mã kiểm thử như thế nào?"
+        knowledge: "Quản lý thông tin xác thực an toàn trong test tự động (Secrets Management in Tests): tuyệt đối không hardcode mật khẩu/API key/signing secret thật vào mã nguồn Git; nạp thông tin qua biến môi trường/CI secret, sinh token thử nghiệm động trong quá trình test (test-only auth endpoint/Keycloak test container/JWT ký bằng khóa test cục bộ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi tuân thủ nguyên tắc **không bao giờ lưu mật khẩu, API key, JWT thật hay private key production/staging trong mã nguồn Git**. Tùy cấp độ test, tôi chia hai chiến lược: với test tích hợp cục bộ, tôi sinh token/cookie **động ngay trong runtime** (dùng cặp khóa test tạm hoặc Keycloak Testcontainer/Mock OAuth2 Server, hoặc Spring Security `jwt()`/`SecurityMockMvcRequestPostProcessors` ở slice test); còn khi test gọi môi trường staging trên CI, tôi nạp credential từ **CI Secrets / biến môi trường** lúc chạy.
+
+          **2. Các mô hình quản lý xác thực an toàn theo cấp độ test**
+          - **Web Slice (`MockMvc` / `WebTestClient`):** Dùng `jwt().authorities(...)` hoặc `@WithMockUser` cho luồng thông thường, và tự ký JWT bằng khóa RSA/HMAC sinh ngẫu nhiên trong `@TestConfiguration` khi cần test filter `JwtDecoder` thật.
+          - **Integration Test (`Testcontainers` + Live HTTP):** Khởi chạy container IdP (như Keycloak hoặc MockOAuth2Server) trong bộ test, hoặc dùng `JWKSet`/signing key chỉ tồn tại trong bộ nhớ lúc test để sinh token có đủ `sub`, `roles`, `exp` (cả token hợp lệ lẫn token cố tình hết hạn).
+          - **Environment / Smoke Test trên CI:** Lấy `TEST_CLIENT_ID` và `TEST_CLIENT_SECRET` từ GitHub Actions Secrets / Vault qua biến môi trường để gọi endpoint `/oauth/token` xin token ngắn hạn ngay đầu suite, sau đó tiêm vào header/cookie trong bộ nhớ và bật log redaction.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Integration test tự sinh JWT ngắn hạn bằng khóa HMAC tạo ngẫu nhiên trong bộ nhớ (không hardcode secret thật)
+          String testToken = Jwts.builder()
+              .subject("user-101")
+              .claim("scope", "orders:write")
+              .expiration(Date.from(Instant.now().plusSeconds(300)))
+              .signWith(inMemoryTestKey)
+              .compact();
+
+          given().auth().oauth2(testToken)
+              .get("/api/v1/orders")
+              .then().statusCode(200);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dán JWT staging dài hạn vào file test:** Ngay cả token của môi trường `dev`/`staging` cũng có thể bị secret scanner (như Gitleaks/GitHub Secret Scanning) chặn commit hoặc dùng để leo thang nếu hệ thống chia sẻ hạ tầng. Nếu phải lưu mẫu JWT để test parser, hãy tạo chuỗi ký bằng secret giả chỉ dùng trong test với bình luận rõ ràng.
+          - **Bẫy cookie phiên dùng lại giữa các test:** Nếu login một lần lấy cookie gắn cứng vào biến static rồi dùng cho mọi test, chỉ cần một test gọi `/logout` là toàn bộ các test sau đó hỏng dây chuyền.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế ma trận kiểm thử phân quyền theo vai trò, tài nguyên và hành động để phát hiện lỗi kiểm soát truy cập ra sao?"
+        knowledge: "Kiểm thử kiểm soát truy cập dựa trên ma trận (Role x Resource x HTTP Method Matrix): liệt kê mọi vai trò (kể cả ẩn danh/chưa xác thực) đối chiếu với từng endpoint và hành động (xem, tạo, sửa, xóa, duyệt); tự động hóa bộ test tham số hóa (parameterized test) kiểm chứng cả trường hợp được phép (2xx) và bị chặn (401/403)."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì viết rời rạc vài test cho vai trò `ADMIN` rồi bỏ quên các vai trò khác, tôi lập **ma trận kiểm soát truy cập 3 chiều (`Role/Scope x Endpoint x HTTP Method`)**, bao gồm cả trạng thái **chưa đăng nhập (Anonymous)**, và chuyển trực tiếp ma trận đó thành **Parameterized Test** trong JUnit 5 để tự động kiểm chứng cả chiều cho phép (`2xx`) lẫn chiều bị từ chối (`401`/`403`) cho mọi ô trong bảng.
+
+          **2. Cách xây dựng và tự động hóa ma trận phân quyền**
+          - **Liệt kê đầy đủ chủ thể:** `ANONYMOUS` (không token), `VIEWER` (chỉ đọc), `STAFF` (tạo/sửa nghiệp vụ), `MANAGER` (duyệt), `ADMIN` (xóa/cấu hình hệ thống), cùng trường hợp token thiếu `scope` cụ thể.
+          - **Liệt kê đầy đủ tài nguyên & phương thức:** Bao gồm cả **sub-resource** và **hành động chuyển trạng thái** (`POST /orders/{id}/approve`, `GET /orders/{id}/audit-logs`, `DELETE /orders/{id}`) — đây là nơi hay lọt quyền nhất.
+          - **Kiểm chứng chéo hai chiều:** Mỗi cặp `(Role, Method + URI)` phải khẳng định rõ mã kỳ vọng: `ANONYMOUS` -> `401`; Role không đủ quyền -> `403` (kèm kiểm tra dữ liệu không đổi); Role hợp lệ -> `2xx`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ParameterizedTest(name = "{0} gọi {1} {2} -> kỳ vọng HTTP {3}")
+          @CsvSource({
+              "ANONYMOUS, GET,    /api/v1/reports,         401",
+              "STAFF,     GET,    /api/v1/reports,         200",
+              "STAFF,     POST,   /api/v1/reports/approve, 403",
+              "MANAGER,   POST,   /api/v1/reports/approve, 200",
+              "MANAGER,   DELETE, /api/v1/reports/1,       403",
+              "ADMIN,     DELETE, /api/v1/reports/1,       204"
+          })
+          void verifyAccessMatrix(String role, String method, String path, int expectedStatus) {
+              RequestSpecification req = "ANONYMOUS".equals(role) ? given() : given().auth().oauth2(tokenFor(role));
+              req.when().request(method, path).then().statusCode(expectedStatus);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy cấu hình URL Pattern mặc định mở (`anyRequest().permitAll()`):** Chỉ cần một developer thêm endpoint mới `/api/v1/internal/metrics` mà quên bổ sung rule trong `SecurityFilterChain`, toàn bộ thế giới bên ngoài có thể gọi tự do. Dùng quy tắc **Deny-by-default (`anyRequest().authenticated()`)** kết hợp ma trận test tự động rà soát mọi route mới thêm là hàng rào an toàn nhất.
+          - **Bẫy HTTP Method Override / Trailing Slash:** Cần kiểm tra thêm liệu `/api/v1/admin/` (có dấu `/` cuối) hay header `X-HTTP-Method-Override` có lách qua rule phân quyền URL dựa trên regex cũ hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra trường hợp người dùng tự thay ID trên URL để truy cập tài nguyên của người khác như thế nào?"
+        knowledge: "Kiểm thử lỗ hổng BOLA / IDOR (Broken Object Level Authorization): tạo hai tài khoản A và B ở cùng vai trò nhưng sở hữu tài nguyên độc lập; dùng token của A gọi GET/PUT/PATCH/DELETE với ID tài nguyên của B (cả trong path, query lẫn JSON body) để xác minh API từ chối (403 hoặc 404) và không sửa đổi dữ liệu của B."
+        answer: |
+          **1. Trả lời trực diện**
+          Đây là lỗ hổng **BOLA / IDOR (Broken Object Level Authorization)** đứng đầu bảng xếp hạng OWASP API Security Top 10. Để phát hiện, tôi không chỉ test hai vai trò khác nhau (USER vs ADMIN), mà bắt buộc tạo **hai tài khoản A và B có cùng một vai trò ngang hàng**, mỗi bên sở hữu tập dữ liệu riêng, rồi dùng token hợp lệ của A thay ID của B vào **mọi vị trí có thể truyền định danh** (path variable, query param, JSON body, multipart form) trên tất cả thao tác đọc/sửa/xóa.
+
+          **2. Kịch bản kiểm thử BOLA/IDOR nhiều bề mặt**
+          - **Thay ID trên Path & Sub-resource:** Token của A gọi `GET /orders/{orderOfB}`, `GET /orders/{orderOfB}/items`, `PUT /orders/{orderOfB}`, `DELETE /orders/{orderOfB}`.
+          - **Thay ID trong Query Parameter & Filter:** Token của A gọi `GET /invoices?accountId={accountOfB}` hoặc `GET /orders?ownerId={userB}` để bắt lỗi controller tin tưởng `ownerId` do client tự truyền lên thay vì lấy từ `SecurityContext`.
+          - **Thay ID lồng trong JSON Body (Mass Assignment / Nested Reference):** Token của A tạo đơn hàng mới `POST /orders` nhưng truyền `"customerId": "{userB}"` hoặc `"shippingAddressId": "{addressOfB}"` trong payload JSON.
+          - **Kiểm chứng hậu điều kiện:** Khẳng định API trả `403` hoặc `404` (nếu áp dụng Anti-Enumeration) VÀ đọc lại tài nguyên bằng token của B để chắc chắn dữ liệu của B không bị thay đổi.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tài khoản A và B đều là ROLE_CUSTOMER hợp lệ
+          String addressOfB = createAddressFor(tokenB, "123 Lê Lợi");
+
+          // A cố gắn addressId của B vào đơn hàng của A qua JSON body (IDOR trong payload)
+          given().auth().oauth2(tokenA)
+              .contentType(ContentType.JSON)
+              .body(Map.of("sku", "PHONE-1", "qty", 1, "shippingAddressId", addressOfB))
+          .when()
+              .post("/api/v1/orders")
+          .then()
+              .statusCode(anyOf(is(403), is(404)));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy ID kiểu UUID làm lầm tưởng đã an toàn:** Nhiều team nghĩ đổi ID từ số tăng dần (`1, 2, 3`) sang UUIDv4 là hết IDOR. Thực tế UUID chỉ làm khó đoán chứ không thay thế Authorization check — nếu UUID lộ qua link chia sẻ/log/email, BOLA vẫn xảy ra bình thường. Bộ test phải luôn thử với chính UUID thật của user B.
+          - **Bẫy trong thao tác Bulk / Batch:** Nhiều API bảo vệ tốt `GET /orders/{id}` nhưng lại để hở `POST /orders/batch-export` nhận `{"ids": [orderA, orderB]}` không lọc quyền sở hữu từng phần tử.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm chứng cookie có thuộc tính Secure, HttpOnly và SameSite phù hợp với ngữ cảnh ứng dụng ra sao?"
+        knowledge: "Kiểm tra cờ bảo mật trên header Set-Cookie (RFC 6265bis): xác minh HttpOnly được bật cho cookie phiên để chặn JavaScript (document.cookie) đọc trộm; Secure bắt buộc gửi qua HTTPS; và SameSite (Strict, Lax, hoặc None; Secure cho cross-site) khớp đúng kiến trúc triển khai nhằm giảm nguy cơ XSS/CSRF."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi kiểm thử endpoint sinh hoặc làm mới cookie (như `/auth/login`, `/auth/refresh`), tôi kiểm tra trực tiếp từng thuộc tính trong **raw header `Set-Cookie`** thay vì chỉ kiểm tra sự tồn tại của tên/giá trị cookie, nhằm bảo đảm cờ **`HttpOnly`**, **`Secure`** và **`SameSite`** (cùng `Path`/`Max-Age`) khớp chính xác với mức độ nhạy cảm và mô hình triển khai của ứng dụng.
+
+          **2. Tiêu chí kiểm chứng từng thuộc tính Cookie theo ngữ cảnh**
+          - **`HttpOnly`:** Bắt buộc phải có trên cookie mang thông tin xác thực/phiên (`SESSIONID`, `refresh_token`) để chặn mã JavaScript (`document.cookie`) đánh cắp khi chẳng may dính XSS. Ngược lại, cookie cố ý cho frontend SPA đọc (như `XSRF-TOKEN` trong mô hình Double Submit Cookie) thì không được bật `HttpOnly`.
+          - **`Secure`:** Bắt buộc có ở môi trường HTTPS/production để trình duyệt không bao giờ gửi cookie qua kênh HTTP rõ. Nếu `SameSite=None` (dùng cho nhúng iframe hoặc cross-site API trên khác domain), chuẩn trình duyệt hiện đại **bắt buộc phải đi kèm `Secure`**, nếu thiếu sẽ bị từ chối.
+          - **`SameSite`:**
+            - `Strict` cho cookie thao tác cực kỳ nhạy cảm (quản trị/thanh toán) không cần giữ phiên khi bấm link từ site ngoài.
+            - `Lax` làm mặc định an toàn cho web app thông thường (cho phép giữ phiên khi điều hướng `GET` top-level từ bên ngoài nhưng chặn `POST` cross-site).
+            - `None; Secure` chỉ dùng khi frontend SPA và backend API thực sự chạy khác site (`eTLD+1`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          List<String> setCookies = given()
+              .contentType(ContentType.JSON)
+              .body("{\"username\":\"alice\",\"password\":\"secret\"}")
+          .when()
+              .post("/api/v1/auth/login")
+          .then()
+              .statusCode(200)
+              .extract().headers().getValues("Set-Cookie");
+
+          String sessionCookie = setCookies.stream()
+              .filter(c -> c.startsWith("SESSIONID="))
+              .findFirst().orElseThrow();
+
+          assertThat(sessionCookie).contains("HttpOnly", "Secure", "SameSite=Lax", "Path=/");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy kiểm tra bằng `response.getCookie("SESSIONID")`:** Trong REST Assured hay MockMvc, gọi `.cookie("SESSIONID")` chỉ lấy ra phần giá trị cookie mà bỏ qua các thuộc tính `HttpOnly`/`SameSite`. Phải parse `headers.getValues("Set-Cookie")` hoặc đối tượng `Cookie` chi tiết (`getDetailedCookie(...)`) mới xác minh được cờ bảo mật.
+          - **Bẫy môi trường HTTP cục bộ:** Nếu test trên `http://localhost` ở profile dev mà backend tắt cờ `Secure`, cần kiểm chứng profile production/staging (hoặc qua cờ cấu hình `server.servlet.session.cookie.secure=true`) để chắc chắn không quên bật khi deploy.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế kiểm thử cho cơ chế chống CSRF khi API sử dụng cookie làm thông tin xác thực như thế nào?"
+        knowledge: "Kiểm thử phòng vệ CSRF trên API dùng Cookie Session: kiểm chứng mọi endpoint thay đổi trạng thái (POST/PUT/PATCH/DELETE) khi gửi kèm cookie phiên hợp lệ nhưng thiếu hoặc sai X-CSRF-TOKEN (hoặc sai Origin/Referer) phải bị từ chối (403), trong khi request hợp lệ có đủ token khớp vẫn thành công."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu API xác thực bằng **cookie phiên được trình duyệt tự động đính kèm**, cơ chế chống CSRF bắt buộc phải được kiểm chứng song song hai chiều trên mọi method thay đổi trạng thái (`POST`, `PUT`, `PATCH`, `DELETE`): request có cookie phiên hợp lệ nhưng **thiếu/sai CSRF token** (hoặc giả mạo `Origin`) phải bị chặn bằng **`403 Forbidden`** và không làm đổi dữ liệu; còn request mang đủ cặp Cookie + CSRF token khớp nhau phải thành công.
+
+          **2. Bộ kịch bản kiểm thử phòng vệ CSRF**
+          - **Cấp phát & Đồng bộ CSRF Token:** Kiểm tra endpoint cấp token (hoặc phản hồi login/GET đầu tiên) trả `XSRF-TOKEN` đúng định dạng, không dùng chung một chuỗi tĩnh cho mọi phiên.
+          - **Thiếu hoặc sai CSRF Token trên method ghi (`POST`/`PUT`/`PATCH`/`DELETE`):**
+            - Gửi kèm cookie phiên hợp lệ nhưng **bỏ trống header `X-CSRF-TOKEN`** -> phải trả `403`.
+            - Gửi `X-CSRF-TOKEN` của người dùng/phiên khác, hoặc chuỗi ngẫu nhiên sai giá trị -> phải trả `403`.
+          - **Kiểm tra Origin / Referer (Defense-in-Depth):** Giả lập gửi request từ site độc hại (`Origin: https://evil.example`) kèm cookie phiên hợp lệ để xác nhận server từ chối.
+          - **Lỗ hổng phương thức `GET` làm thay đổi trạng thái:** Kiểm tra không có endpoint `GET` nào thực hiện hành động ghi (như `GET /api/orders/1/delete`), vì phương thức `GET` thường được miễn kiểm tra CSRF token.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // 1. Lấy session cookie và CSRF token hợp lệ
+          Response init = given().auth().preemptive().basic("alice", "pass")
+              .get("/api/v1/csrf").then().statusCode(200).extract().response();
+          String sessionCookie = init.getCookie("JSESSIONID");
+          String csrfToken = init.getCookie("XSRF-TOKEN");
+
+          // 2. Có session cookie nhưng THIẾU header X-XSRF-TOKEN -> phải bị chặn 403
+          given().cookie("JSESSIONID", sessionCookie).contentType(ContentType.JSON)
+              .body("{\"amount\":100}")
+              .post("/api/v1/transfers").then().statusCode(403);
+
+          // 3. Đủ session cookie + XSRF-TOKEN cookie + header khớp -> 201 thành công
+          given().cookie("JSESSIONID", sessionCookie).cookie("XSRF-TOKEN", csrfToken)
+              .header("X-XSRF-TOKEN", csrfToken).contentType(ContentType.JSON)
+              .body("{\"amount\":100}")
+              .post("/api/v1/transfers").then().statusCode(201);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `csrf().disable()` vô tội vạ:** Nhiều dự án dùng Cookie + Session hoặc Refresh Token lưu trong HttpOnly Cookie nhưng vẫn copy cấu hình `.csrf(AbstractHttpConfigurer::disable)` dành cho stateless `Authorization: Bearer`. Khi dùng Cookie cho bất kỳ endpoint nào, bỏ CSRF là lỗ hổng nghiêm trọng (trừ khi đã phân tích kỹ `SameSite` và kiểm tra custom header + `Origin`).
+          - **Bẫy bỏ quên `Content-Type: text/plain` hoặc form:** Kẻ tấn công từ form HTML cross-site không gửi được `application/json` nhưng có thể gửi `application/x-www-form-urlencoded`; test phải xác nhận CSRF filter chạy **trước** khi kiểm tra body hay `Content-Type`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác minh phản hồi CORS và preflight OPTIONS có cho phép đúng origin, method và header dự kiến ra sao?"
+        knowledge: "Cơ chế CORS và kiểm thử Preflight (Fetch Standard): gửi request OPTIONS kèm Origin, Access-Control-Request-Method và Access-Control-Request-Headers; kiểm tra phản hồi chỉ cấp Access-Control-Allow-Origin cho đúng domain tin cậy (không phản chiếu mù quáng mọi Origin cùng Access-Control-Allow-Credentials: true), đúng method/header được phép và từ chối origin lạ."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì CORS là chính sách do **trình duyệt thực thi dựa trên header phản hồi từ server** (công cụ như `curl` hay `REST Assured` sẽ không tự chặn), nên trong bài test HTTP tôi phải chủ động đóng vai trình duyệt: gửi cả **Preflight `OPTIONS`** lẫn **Actual Request (`GET`/`POST`/`DELETE`)** kèm header `Origin`, rồi kiểm chứng chặt chẽ các header `Access-Control-Allow-*` cho cả hai trường hợp: **origin được phép** và **origin độc hại**.
+
+          **2. Checklist kiểm chứng CORS Preflight & Actual Response**
+          - **Preflight Request (`OPTIONS`) với Origin hợp lệ:** Gửi kèm `Origin: https://app.example.com`, `Access-Control-Request-Method: PUT`, `Access-Control-Request-Headers: Authorization, Content-Type`.
+            - Phải trả `200`/`204` (không bị Spring Security chặn `401` trước khi vào CORS filter!).
+            - `Access-Control-Allow-Origin` trả chính xác `https://app.example.com` (không dùng `*` nếu có credentials) và có `Vary: Origin` để CDN/proxy không cache nhầm.
+            - `Access-Control-Allow-Methods` và `Access-Control-Allow-Headers` liệt kê đúng phạm vi cho phép, cùng `Access-Control-Max-Age` hợp lý.
+          - **Negative Tests chống cấu hình sai nguy hiểm:**
+            - Gửi `Origin: https://evil.com` hoặc `Origin: https://app.example.com.evil.com` hoặc `Origin: null` -> **không được** trả `Access-Control-Allow-Origin` phản chiếu lại origin lạ đó (đặc biệt tối kỵ cặp `Allow-Origin: <reflected>` + `Allow-Credentials: true`!).
+            - Gửi `Access-Control-Request-Method: DELETE` lên endpoint chỉ cho phép `GET` -> phải bị từ chối CORS (`403` hoặc không cấp allow method).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // 1. Preflight hợp lệ từ frontend tin cậy (không cần token ở bước OPTIONS)
+          given()
+              .header("Origin", "https://app.example.com")
+              .header("Access-Control-Request-Method", "POST")
+              .header("Access-Control-Request-Headers", "Authorization, Content-Type")
+          .when().options("/api/v1/orders")
+          .then()
+              .statusCode(anyOf(is(200), is(204)))
+              .header("Access-Control-Allow-Origin", "https://app.example.com")
+              .header("Access-Control-Allow-Credentials", "true")
+              .header("Vary", containsString("Origin"));
+
+          // 2. Origin lạ không được phép phản chiếu Allow-Origin
+          given().header("Origin", "https://attacker.evil")
+              .header("Access-Control-Request-Method", "GET")
+          .when().options("/api/v1/orders")
+          .then()
+              .header("Access-Control-Allow-Origin", nullValue());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy Spring Security chặn `OPTIONS` với `401`:** Trình duyệt gửi preflight `OPTIONS` **không mang theo `Authorization` header hay Cookie**. Nếu filter xác thực chạy trước `CorsFilter`, preflight chết ở `401` khiến toàn bộ frontend gọi API thất bại dù `curl` vẫn chạy bình thường.
+          - **Bẫy phản hồi lỗi `4xx`/`5xx` thiếu header CORS:** Nhiều gateway/exception handler gắn CORS header chỉ cho response `2xx`, làm khi API trả `400` hay `401`, trình duyệt báo lỗi `CORS blocked` che mất thông báo lỗi thật mà frontend cần đọc. Cần test CORS trên cả response `4xx`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra kết nối HTTPS, xác thực chứng chỉ và hành vi chuyển hướng HTTP sang HTTPS như thế nào?"
+        knowledge: "Kiểm thử bảo mật tầng truyền tải (TLS & HTTPS Enforcement): không tắt kiểm tra chứng chỉ SSL trong test môi trường thật/staging; xác minh chuỗi chứng chỉ hợp lệ, không hết hạn, hostname khớp SAN; kiểm tra cổng HTTP trả redirect 301/308 sang HTTPS (hoặc chặn hẳn với API) và header Strict-Transport-Security (HSTS) được thiết lập đúng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử bảo mật tầng truyền tải thực sự có hiệu lực, nguyên tắc đầu tiên là **tuyệt đối không dùng `.relaxedHTTPSValidation()` (REST Assured) hay `-k/--insecure` (curl)** trên môi trường staging/production. Tôi kiểm chứng đồng thời ba khía cạnh: tính hợp lệ của chuỗi chứng chỉ & phiên bản TLS trên cổng `443`, hành vi xử lý kết nối thường trên cổng `80` (redirect `301`/`308` hoặc từ chối kết nối với API thuần), và sự hiện diện đúng chuẩn của header **`Strict-Transport-Security` (HSTS)**.
+
+          **2. Các hạng mục kiểm chứng TLS và HTTPS Enforcement**
+          - **Xác thực chứng chỉ & giao thức TLS:** Kết nối bằng HTTP client mặc định truststore chuẩn (hoặc custom CA nội bộ nếu test staging private) để xác nhận: full-chain chứng chỉ đầy đủ (không thiếu intermediate CA), chưa hết hạn, `Subject Alternative Name (SAN)` khớp hostname, và server từ chối TLS 1.0/1.1 cũ yếu (chỉ cho TLS 1.2/1.3).
+          - **Chuyển hướng HTTP -> HTTPS (tắt auto-follow redirect khi test):** Gọi `http://api.example.com/...` với `redirects().follow(false)`:
+            - Nếu là cổng web hỗ trợ redirect: xác nhận trả **`308 Permanent Redirect`** (hoặc `301`) trỏ sang `https://...` giữ nguyên path/query — tránh `302`/`301` làm biến đổi `POST` thành `GET` mất dữ liệu, hoặc với API nội bộ/nhạy cảm thì kiểm tra cổng HTTP bị **đóng/từ chối hẳn** để tránh client lỡ gửi token dạng clear-text trước khi bị redirect!
+          - **Kiểm tra header HSTS trên phản hồi HTTPS:** Xác nhận `Strict-Transport-Security: max-age=31536000; includeSubDomains` chỉ được gửi qua kết nối HTTPS thật.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # 1. Kiểm tra TLS 1.2+ và chuỗi chứng chỉ hợp lệ (KHÔNG dùng -k)
+          curl -sS --tlsv1.2 -I https://staging-api.example.com/health | grep -i strict-transport-security
+
+          # 2. Kiểm tra cổng HTTP có từ chối hoặc redirect 308 sang HTTPS hay không (không theo dõi redirect)
+          curl -i --max-redirs 0 http://staging-api.example.com/api/v1/orders
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy bật `.relaxedHTTPSValidation()` quên gỡ:** Rất nhiều team thêm `RestAssured.useRelaxedHTTPSValidation()` để test nhanh với self-signed cert rồi dùng chung cấu hình đó cho smoke test staging/prod, dẫn tới bỏ sót lỗi chứng chỉ hết hạn hoặc thiếu intermediate cert khiến ứng dụng mobile/Java client ngoài chết hàng loạt.
+          - **Bẫy an toàn với API Client gửi Authorization qua HTTP:** Trình duyệt hoặc `curl` có thể mang `Authorization: Bearer ...` ở lần gọi `http://` đầu tiên trước khi nhận `301/308`! Vì vậy với REST API thuần, thực hành tốt hơn là đóng hẳn cổng 80 (hoặc từ chối/thu hồi token nếu phát hiện gọi qua plain HTTP) thay vì tự động redirect âm thầm.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác minh API không để lộ token, dữ liệu cá nhân hoặc thông tin nhạy cảm trong response header và body như thế nào?"
+        knowledge: "Kiểm thử chống rò rỉ dữ liệu nhạy cảm qua HTTP (Sensitive Data Exposure Checks): rà soát tự động toàn bộ response body và headers để bảo đảm không trả về mật khẩu, secret key, full số thẻ/CCCD không che, phiên bản server chi tiết (Server/X-Powered-By), và kiểm tra Cache-Control: no-store cho dữ liệu nhạy cảm cũng như không đặt token trên URL query."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn rò rỉ thông tin nhạy cảm (Sensitive Data Exposure), tôi không chỉ kiểm tra các trường hợp đúng theo happy-path mà bổ sung **bộ assertion rà soát tự động trên cả response body, response header và URL redirect**: bảo đảm không trả về bí mật hệ thống hoặc PII chưa che mờ, loại bỏ header tiết lộ phiên bản hạ tầng, tắt bộ nhớ đệm trình duyệt/proxy cho dữ liệu nhạy cảm bằng `Cache-Control: no-store`, và cấm truyền token/secret qua URL query string.
+
+          **2. Checklist kiểm thử chống rò rỉ dữ liệu trên tầng HTTP**
+          - **Response Body (PII & Secrets):**
+            - Các trường như `password`, `passwordHash`, `salt`, `secretKey`, `internalNotes` tuyệt đối không xuất hiện trong JSON trả về (kể cả trên endpoint `/users/{id}`, `/orders/{id}` có nhúng object `user` lồng bên trong!).
+            - Dữ liệu nhạy cảm cần hiển thị phải được **mask đúng quy chuẩn**: số thẻ (`**** **** **** 4242`), CCCD/SĐT/email theo chính sách dự án.
+          - **Response Headers:**
+            - Không để lộ dấu vết công nghệ chi tiết qua header như `X-Powered-By: Express/PHP`, `Server: Apache/2.4.51 (Ubuntu)` hay `X-AspNet-Version`.
+            - Endpoint chứa dữ liệu cá nhân/tài chính/token bắt buộc có `Cache-Control: no-store` (hoặc `no-cache, no-store, must-revalidate`) và `Pragma: no-cache` để máy trạm dùng chung hoặc CDN/proxy không lưu lại bản sao.
+          - **URL & Redirect Location:** Xác nhận không có `access_token`, `apiKey`, `sessionId` xuất hiện trên URL hoặc header `Location` sau chuyển hướng (vì URL bị lưu lại trong browser history, proxy log, `Referer`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          Response res = given().auth().oauth2(token)
+              .when().get("/api/v1/me/profile")
+              .then()
+                  .statusCode(200)
+                  .header("Cache-Control", containsString("no-store"))
+                  .header("X-Powered-By", nullValue())
+                  .extract().response();
+
+          String body = res.asString();
+          assertThat(body).doesNotContain("passwordHash", "clientSecret", "privateKey");
+          assertThat(res.jsonPath().getString("cardNumber")).matches("^\\*{12}\\d{4}$");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy lộ dữ liệu qua đối tượng lồng nhau (`nested DTO`):** API `GET /users/me` có thể đã lọc sạch `passwordHash`, nhưng endpoint khác như `GET /orders/101` lại trả nguyên Entity `order.createdBy` khiến `passwordHash`, `failedLoginAttempts`, `email` cá nhân của người tạo đơn bị phơi bày ra ngoài. Test chống rò rỉ nên chạy dạng cross-cutting filter trên mọi response quan trọng.
+          - **Bẫy đặt `apiKey`/`token` trong query string:** Dù kết nối dùng HTTPS, URL query vẫn hiện nguyên văn trong access log của Nginx/CDN/Load Balancer; test hợp đồng auth phải xác nhận API từ chối (hoặc không chấp nhận) secret qua query param (ngoại trừ signed URL có thời hạn rất ngắn được thiết kế riêng).
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Cache, xử lý đồng thời, độ tin cậy mạng, bất đồng bộ và tệp lớn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kiểm thử cho ETag hoặc Last-Modified để xác nhận xử lý request có điều kiện như thế nào?"
+        knowledge: "Cơ chế Conditional GET theo RFC 9110: gọi GET lần đầu lấy giá trị ETag (hoặc Last-Modified), sau đó gọi lại kèm header If-None-Match (hoặc If-Modified-Since); xác minh trả 304 Not Modified với body rỗng khi dữ liệu chưa đổi, và trả 200 OK kèm ETag mới + dữ liệu mới ngay sau khi tài nguyên bị cập nhật."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử Conditional GET theo RFC 9110, tôi thiết kế kịch bản 3 bước xoay quanh chu kỳ thay đổi của tài nguyên: **(1)** `GET` lần đầu để lấy `ETag` (hoặc `Last-Modified`), **(2)** `GET` lại kèm `If-None-Match` (hoặc `If-Modified-Since`) khi dữ liệu chưa đổi để xác nhận nhận `304 Not Modified` kèm body rỗng, và **(3)** cập nhật tài nguyên (`PUT`/`PATCH`) rồi gọi lại với `ETag` cũ để khẳng định server trả `200 OK` cùng `ETag` mới và dữ liệu mới.
+
+          **2. Các điểm kiểm chứng chi tiết cho ETag / Last-Modified**
+          - **Định dạng hợp lệ của Validator:** `ETag` phải được bọc trong dấu ngoặc kép theo chuẩn RFC 9110 (ví dụ `"v1-abc"` hoặc Weak ETag `W/"v1-abc"`), tránh trả chuỗi trần không có dấu ngoặc kép khiến proxy/client bỏ qua.
+          - **Phản hồi `304 Not Modified` đúng chuẩn:** Body bắt buộc phải **hoàn toàn rỗng** (tiết kiệm băng thông), vẫn giữ các header liên quan đến cache (`ETag`, `Cache-Control`, `Vary`), không được tự tăng counter hay ghi DB ngoài ý muốn.
+          - **Xử lý sau khi tài nguyên biến đổi:** Ngay sau khi cập nhật dữ liệu (hoặc thay đổi biểu diễn như nén gzip nếu strong ETag), gửi lại `If-None-Match` mang giá trị cũ phải nhận `200 OK` với `ETag` mới khác giá trị cũ.
+          - **Ưu tiên giữa `If-None-Match` và `If-Modified-Since`:** Khi request gửi cả hai, theo RFC 9110 `ETag`/`If-None-Match` phải được ưu tiên đánh giá (không để `Last-Modified` độ phân giải từng giây làm lọt thay đổi xảy ra trong cùng 1 giây!).
+
+          **3. Ví dụ minh họa**
+          ```java
+          String etag = given().get("/api/v1/catalog/items/10")
+              .then().statusCode(200)
+              .header("ETag", matchesPattern("^(W/)?\".+\"$"))
+              .extract().header("ETag");
+
+          // Chưa thay đổi -> 304 Not Modified và body rỗng
+          given().header("If-None-Match", etag)
+              .when().get("/api/v1/catalog/items/10")
+              .then().statusCode(304).body(emptyOrNullString());
+
+          // Cập nhật xong -> gửi ETag cũ phải trả 200 + ETag mới
+          given().contentType(ContentType.JSON).body("{\"price\":250}")
+              .patch("/api/v1/catalog/items/10").then().statusCode(200);
+
+          given().header("If-None-Match", etag)
+              .when().get("/api/v1/catalog/items/10")
+              .then().statusCode(200).header("ETag", not(equalTo(etag)));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `Last-Modified` mất cập nhật trong 1 giây:** Độ phân giải HTTP date của `Last-Modified` chỉ tính đến **giây** (`Wed, 21 Oct 2026 07:28:00 GMT`). Nếu một giao dịch `GET` và `PATCH` diễn ra cách nhau 200ms trong cùng 1 giây, test chỉ dùng `Last-Modified` rất dễ bị stale cache `304` sai; đó là lý do nên ưu tiên `ETag` (dựa trên version DB hoặc hash nội dung).
+          - **Bẫy chỉ bật `ShallowEtagHeaderFilter` mà tưởng tiết kiệm DB:** Cần hiểu `ShallowEtagHeaderFilter` vẫn chạy toàn bộ controller + query DB rồi mới băm response byte để trả `304` (chỉ tiết kiệm băng thông mạng, không giảm tải DB), khác với ETag cấp entity/version chặn sớm từ tầng service.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm chứng Cache-Control và hành vi trả 304 để tránh đọc nội dung đã thay đổi từ cache cũ ra sao?"
+        knowledge: "Kiểm thử chỉ thị Cache-Control và tính mới dữ liệu: xác minh endpoint nhạy cảm hoặc thay đổi theo user dùng no-store/private, dữ liệu tĩnh dùng max-age kèm must-revalidate/ETag; kiểm tra sau thao tác ghi (POST/PUT/DELETE) hoặc đổi quyền truy cập, phản hồi mới không trả 304 sai lệch hay bị proxy cache phục vụ dữ liệu cũ của user khác."
+        answer: |
+          **1. Trả lời trực diện**
+          Rủi ro lớn nhất của HTTP caching là **stale data** (đọc dữ liệu cũ sau khi ghi) và **cross-user cache poisoning** (CDN/proxy trả dữ liệu riêng tư của user A cho user B). Tôi kiểm chứng bằng cách phân loại endpoint theo mức độ chia sẻ/biến động để đối chiếu chính xác các chỉ thị `Cache-Control` + `Vary`, sau đó chạy kịch bản thay đổi dữ liệu / đổi quyền / đổi user ngay lập tức để chắc chắn cache được vô hiệu hóa đúng lúc.
+
+          **2. Chiến lược kiểm thử chỉ thị Cache-Control theo loại dữ liệu**
+          - **Dữ liệu nhạy cảm / tài chính / thông tin phiên:** Phải có `Cache-Control: no-store` (tuyệt đối không cho cả browser lẫn shared proxy lưu bản sao).
+          - **Dữ liệu cá nhân hóa có thể cache cục bộ:** Bắt buộc là `private` (không được là `public`), hoặc nếu cần tái xác thực ngay khi thay đổi thì phải dùng `no-cache, must-revalidate` kết hợp `ETag` + `Vary: Authorization` (tránh shared proxy trả cache của user A cho user B).
+          - **Dữ liệu công khai ít đổi:** Dùng `public, max-age=...` kèm `ETag`; kiểm chứng thêm qua kịch bản thay đổi quyền hoặc xóa tài nguyên -> request kế tiếp kèm `If-None-Match` cũ **không được trả `304`**, mà phải phản ánh trạng thái mới (`403`/`404`/`200` dữ liệu mới).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Kịch bản kiểm chứng sau khi thu hồi quyền/sửa dữ liệu không được trả 304 sai từ ETag cũ
+          String etag = given().auth().oauth2(userAToken)
+              .get("/api/v1/documents/77").then().statusCode(200)
+              .header("Cache-Control", containsString("private"))
+              .header("Vary", containsString("Authorization"))
+              .extract().header("ETag");
+
+          // Sau khi user B (hoặc admin) cập nhật/gỡ quyền truy cập của user A
+          revokeAccessOfUserA("77");
+
+          given().auth().oauth2(userAToken).header("If-None-Match", etag)
+              .when().get("/api/v1/documents/77")
+              .then().statusCode(anyOf(is(403), is(404))); // Tuyệt đối không được trả 304!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy hiểu nhầm `Cache-Control: no-cache`:** `no-cache` **không có nghĩa là "không lưu cache"** mà nghĩa là *"có thể lưu vào cache nhưng bắt buộc phải hỏi lại origin server (`If-None-Match` -> `304`) trước khi dùng"*. Muốn cấm lưu hoàn toàn trên đĩa/RAM trình duyệt & proxy phải kiểm tra sự có mặt của **`no-store`**.
+          - **Bẫy quên header `Vary: Authorization` hoặc `Vary: Accept-Encoding`:** Nếu endpoint trả JSON khác nhau tùy ngôn ngữ (`Accept-Language`) hoặc người dùng (`Authorization`) mà thiếu `Vary`, reverse proxy/CDN đặt trước API có thể phục vụ nhầm bản cache của user khác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra cập nhật đồng thời bằng If-Match hoặc phiên bản tài nguyên để phát hiện ghi đè dữ liệu như thế nào?"
+        knowledge: "Kiểm thử Optimistic Locking qua HTTP (ETag + If-Match): hai client cùng đọc tài nguyên nhận về ETag v1; client 1 cập nhật thành công với If-Match: v1 nhận về ETag v2; client 2 gửi cập nhật kèm If-Match: v1 cũ phải bị chặn bằng 412 Precondition Failed (hoặc 409) và dữ liệu của client 1 không bị ghi đè mất."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phát hiện lỗi **Lost Update (ghi đè mất dữ liệu của người sửa trước)**, tôi viết test mô phỏng hai client đọc cùng một phiên bản tài nguyên (`ETag: "1"` hoặc `version: 1`) tại thời điểm `T0`, sau đó cho cả hai cập nhật tuần tự (và thêm bài test chạy song song thực sự bằng `ExecutorService`/`CountDownLatch`): client đầu tiên thành công và nâng lên `ETag: "2"`, còn client thứ hai dùng điều kiện cũ (`If-Match: "1"` hoặc `version: 1`) bắt buộc phải bị từ chối với **`412 Precondition Failed`** (hoặc `409 Conflict` theo hợp đồng).
+
+          **2. Hai kịch bản kiểm thử Optimistic Locking qua HTTP**
+          - **Kịch bản tuần tự (Deterministic Lost-Update Test):**
+            1. Client 1 và Client 2 cùng `GET /orders/10` -> cả hai nhận `ETag: "1"`.
+            2. Client 1 gửi `PUT /orders/10` kèm `If-Match: "1"` đổi trạng thái/số lượng -> nhận `200 OK` và `ETag: "2"`.
+            3. Client 2 gửi `PUT /orders/10` kèm `If-Match: "1"` cũ -> phải nhận **`412 Precondition Failed`** (nếu thiếu `If-Match` trên endpoint bắt buộc, cần trả `428 Precondition Required` hoặc `400`).
+            4. Gọi `GET /orders/10` xác nhận thay đổi của Client 1 vẫn còn nguyên, không bị Client 2 đè mất.
+          - **Kịch bản tranh chấp đồng thời thật (Concurrent Race Test):** Dùng `CyclicBarrier`/`CountDownLatch` thả đồng thời `N` luồng cùng gửi `If-Match: "1"` vào thời khắc giống nhau để kiểm tra DB/JPA `@Version` thật sự đảm bảo chỉ duy nhất **1 luồng thắng** (`200`), tất cả `N-1` luồng còn lại đều nhận `412`/`409` chứ không lọt `500`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          String v1 = given().get("/api/v1/configs/pricing").then().statusCode(200).extract().header("ETag");
+
+          // Client 1 cập nhật hợp lệ -> nâng lên v2
+          String v2 = given().header("If-Match", v1).contentType(ContentType.JSON)
+              .body("{\"discountPercent\":10}")
+              .put("/api/v1/configs/pricing").then().statusCode(200)
+              .header("ETag", not(equalTo(v1)))
+              .extract().header("ETag");
+
+          // Client 2 cầm v1 cũ cố ghi đè -> bị chặn 412 Precondition Failed
+          given().header("If-Match", v1).contentType(ContentType.JSON)
+              .body("{\"discountPercent\":50}")
+              .put("/api/v1/configs/pricing").then().statusCode(412);
+
+          // Dữ liệu vẫn giữ giá trị của Client 1
+          given().get("/api/v1/configs/pricing").then().body("discountPercent", equalTo(10));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy so sánh ETag quên dấu ngoặc kép hoặc gửi `If-Match: *`:** `If-Match: 1` không dấu ngoặc kép có thể bị parser từ chối hoặc hiểu sai; luôn dùng đúng giá trị `ETag` server trả về (có `"..."`), và viết thêm test cho trường hợp truyền giá trị sai cú pháp hay thiếu `If-Match`.
+          - **Bẫy chạy trong `@WebMvcTest` / Mock DB:** Optimistic Locking phụ thuộc cơ chế kiểm tra `version` ở tầng persistence thật (`UPDATE ... WHERE id=? AND version=?`). Nếu dùng `@MockitoBean` cho repository thì test sẽ **không bao giờ** phát hiện lỗi thiếu `@Version` hay nuốt `ObjectOptimisticLockingFailureException` thành `500`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm chứng hành vi 429, Retry-After và giới hạn tốc độ khi gửi nhiều request trong khoảng ngắn ra sao?"
+        knowledge: "Kiểm thử Rate Limiting và Throttling: gửi chùm request vượt ngưỡng cấu hình theo cửa sổ thời gian (fixed/sliding window hoặc token bucket) để xác nhận request trong hạn mức thành công, request vượt ngưỡng nhận 429 Too Many Requests kèm header Retry-After (và X-RateLimit-* nếu có), và sau khi chờ hết thời gian hồi phục thì request hợp lệ lại chạy bình thường."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử Rate Limiting ổn định mà không làm test chạy quá chậm hoặc flaky, tôi tách cấu hình ngưỡng giới hạn riêng cho profile test (ví dụ `5 requests / 2 seconds`) rồi gửi một chùm request liên tiếp để kiểm chứng đủ 3 pha: **(1)** trong hạn mức trả `200` kèm header quota giảm dần, **(2)** vượt ngưỡng trả **`429 Too Many Requests`** kèm header **`Retry-After`** hợp lệ, và **(3)** sau khi hết cửa sổ hồi phục (hoặc tiến đồng hồ giả lập) thì request mới lại thành công bình thường.
+
+          **2. Checklist kiểm chứng Rate Limiting & Throttling**
+          - **Kiểm tra phân vùng định danh (Key Isolation):** Xác minh hạn mức đếm tách biệt theo `userId`/`API key` (hoặc IP) chứ không để User A bắn tràn làm User B cũng bị khóa oan `429`.
+          - **Kiểm tra các header phản hồi chuẩn:**
+            - Khi trong hạn mức: `X-RateLimit-Limit`, `X-RateLimit-Remaining` giảm đúng từng bước (`4 -> 3 -> ... -> 0`).
+            - Khi vượt ngưỡng: Status `429 Too Many Requests` và header `Retry-After` là số nguyên giây dương (hoặc HTTP-date hợp lệ), không tạo giao dịch hay trừ tài nguyên bên dưới (từ chối ngay ở gateway/filter).
+          - **Kiểm tra hồi phục sau `Retry-After`:** Chờ đúng khoảng `Retry-After` (hoặc điều chỉnh mock clock) rồi gọi lại để khẳng định bộ đếm được reset/nạp lại token thành công.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Giả sử profile test cấu hình limit = 3 req / 2s theo API Key
+          for (int i = 0; i < 3; i++) {
+              given().header("X-Api-Key", "client-a").get("/api/v1/search?q=java").then().statusCode(200);
+          }
+
+          // Request thứ 4 vượt ngưỡng -> 429 kèm Retry-After > 0
+          int retryAfter = Integer.parseInt(
+              given().header("X-Api-Key", "client-a").get("/api/v1/search?q=java")
+                  .then().statusCode(429)
+                  .header("Retry-After", matchesPattern("^\\d+$"))
+                  .extract().header("Retry-After")
+          );
+          assertTrue(retryAfter >= 1);
+
+          // Client khác không bị ảnh hưởng chéo
+          given().header("X-Api-Key", "client-b").get("/api/v1/search?q=java").then().statusCode(200);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy giữ nguyên ngưỡng production (ví dụ 1000 req/phút) trong test tích hợp:** Gửi 1001 request thật trên CI tốn nhiều giây, dễ nghẽn connection pool và hay flaky khi qua ranh giới giây của fixed-window. Cách chuẩn là tham số hóa giới hạn theo cấu hình test nhỏ (hoặc inject `Clock`/Redis testcontainer riêng cho mỗi test).
+          - **Bẫy giả mạo IP qua header `X-Forwarded-For`:** Nếu bộ đếm rate limit tin tưởng mù quáng vào `X-Forwarded-For` do client gửi thẳng lên mà không giới hạn trusted proxy, kẻ tấn công chỉ cần đổi header mỗi request là vượt rào hoàn toàn. Nên có một test case kiểm chứng việc đổi `X-Forwarded-For` giả không bypass được limit.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế phép thử timeout, mất kết nối hoặc lỗi 5xx mà không khiến test phụ thuộc vào dịch vụ bên ngoài như thế nào?"
+        knowledge: "Mô phỏng sự cố mạng và phụ thuộc ngoài cô lập (HTTP Fault Injection / WireMock): dựng mock server cục bộ (WireMock/MockWebServer) trong test để giả lập phản hồi chậm vượt quá read timeout, ngắt kết nối đột ngột (connection reset/incomplete chunk), trả lỗi 502/503/504; kiểm tra client/API xử lý fallback, đóng kết nối và trả mã lỗi sạch."
+        answer: |
+          **1. Trả lời trực diện**
+          Để test độ bền bỉ của HTTP client và API trước các sự cố mạng mà hoàn toàn không phụ thuộc internet hay dịch vụ đối tác thật, tôi dựng một **HTTP Mock Server cục bộ trong tiến trình test (`WireMock` hoặc OkHttp `MockWebServer`)** chạy trên `localhost` và chủ động tiêm lỗi (Fault Injection): trễ phản hồi vượt ngưỡng read timeout, đóng TCP socket đột ngột (`CONNECTION_RESET_BY_PEER`), trả payload rác/cắt cụt chunk và các mã `502`/`503`/`504`.
+
+          **2. Các mẫu tiêm lỗi (Fault Injection) bắt buộc cần kiểm chứng**
+          - **Read / Response Timeout (`withFixedDelay`):** Cấu hình client timeout ngắn trong test (ví dụ `500ms`) và cho WireMock delay `1500ms` -> xác nhận client không bị treo thread vô hạn, tự hủy request đúng hạn, nhả kết nối về pool và dịch vụ của mình trả về `504 Gateway Timeout` / `503` (hoặc kích hoạt fallback) sạch sẽ.
+          - **Ngắt kết nối giữa chừng (`Fault.CONNECTION_RESET_BY_PEER` / `RANDOM_DATA_THEN_CLOSE`):** Kiểm tra parser không bị kẹt stream hoặc crash `500` thiếu kiểm soát khi đối tác chết giữa lúc truyền chunked response.
+          - **Upstream `500`/`502`/`503` (kể cả body không phải JSON như HTML của Nginx):** Xác nhận lớp tích hợp ánh xạ lỗi đối tác thành mã lỗi thống nhất của hệ thống mình, không ném nguyên exception hay HTML của đối tác ra ngoài cho người dùng.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // WireMock giả lập đối tác thanh toán phản hồi chậm hơn timeout (500ms) của hệ thống
+          wireMock.stubFor(post(urlEqualTo("/partner/pay"))
+              .willReturn(aResponse().withFixedDelay(1500).withStatus(200)));
+
+          given().contentType(ContentType.JSON).body("{\"orderId\":\"O-1\"}")
+              .when().post("/api/v1/payments")
+              .then()
+                  .statusCode(504)
+                  .body("errorCode", equalTo("UPSTREAM_TIMEOUT"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy giữ timeout thật 30–60 giây trong test:** Nếu không ghi đè property `client.read-timeout=500ms` trong profile test, mỗi test case timeout sẽ làm CI chờ 1 phút! Ghi đè timeout nhỏ ở cấu hình test giúp suite chạy xong trong tích tắc mà vẫn kiểm chứng đúng cơ chế ngắt kết nối.
+          - **Bẫy dùng Mockito mock ở mức Java method thay vì WireMock:** Nếu bạn chỉ `@MockitoBean` `PaymentGatewayClient` rồi `when(...).thenThrow(new SocketTimeoutException())`, bạn **không hề kiểm chứng được** cấu hình timeout thật của `RestClient`/`WebClient`/connection pool (vốn rất hay quên đặt timeout mặc định bằng vô cực!).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra chính sách retry của HTTP client để tránh gửi trùng thao tác làm thay đổi trạng thái như thế nào?"
+        knowledge: "Nguyên tắc an toàn Retry trong HTTP Client: cấu hình mock server đếm số lần nhận request và trả lỗi tạm thời (503/timeout); xác minh client chỉ tự động retry cho method an toàn/lũy đẳng hoặc request có Idempotency-Key, tôn trọng giới hạn số lần thử + backoff, và tuyệt đối không retry mù quáng POST tạo giao dịch/thanh toán khi chưa rõ server đã xử lý hay chưa."
+        answer: |
+          **1. Trả lời trực diện**
+          Cấu hình retry sai trên HTTP client còn nguy hiểm hơn không retry vì có thể gây **tạo trùng đơn hàng, trừ tiền 2 lần hoặc tạo bão retry (retry storm)**. Tôi dùng **WireMock Scenarios** (để mock trả lỗi tạm thời ở những lần gọi đầu rồi thành công ở lần cuối) kết hợp **`wireMock.verify(N, ...)`** đếm chính xác số request thực tế bắn ra, nhằm kiểm chứng rằng client chỉ retry trong giới hạn cho phép đối với method an toàn/lũy đẳng (hoặc `POST` có `Idempotency-Key`), tuyệt đối không retry mù quáng với `POST` không lũy đẳng hoặc lỗi `4xx`.
+
+          **2. Bộ kịch bản kiểm chứng chính sách Retry an toàn**
+          - **Retry hợp lệ với lỗi tạm thời (`503`, `429`, `ConnectException`) trên `GET`/`PUT`:** Lần 1 & 2 trả `503`, lần 3 trả `200` -> kiểm tra client nhận được kết quả `200`, `verify(3, getRequestedFor(...))`, và kiểm chứng có độ trễ giữa các lần thử (backoff, không bắn dồn dập 0ms).
+          - **Không retry khi lỗi nghiệp vụ/client (`400`, `401`, `403`, `404`, `422`):** Trả `400` ở lần đầu -> `verify(1, ...)` (dừng ngay ở 1 lần, không cố thử lại vô ích).
+          - **Chặn retry mù quáng cho `POST` thay đổi trạng thái (đặc biệt khi Read Timeout):** Khi `POST /charges` bị **Read Timeout** (server đối tác có thể ĐÃ nhận và trừ tiền rồi nhưng response về chậm!), test phải xác nhận client **không tự động gửi lại `POST`** (chỉ có đúng `1` request tới WireMock) trừ phi request mang cùng một `Idempotency-Key` cố định qua tất cả các lần thử lại.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // POST thanh toán bị read timeout: tuyệt đối không tự retry gây trừ tiền 2 lần (hoặc phải giữ nguyên Idempotency-Key)
+          wireMock.stubFor(post(urlEqualTo("/bank/charge"))
+              .willReturn(aResponse().withFixedDelay(1000).withStatus(200)));
+
+          assertThrows(UpstreamTimeoutException.class, () -> bankClient.charge("ord-99", 500_000));
+
+          // Đảm bảo chỉ có ĐÚNG 1 HTTP request được gửi đi (không retry mù quáng POST khi read timeout)
+          wireMock.verify(1, postRequestedFor(urlEqualTo("/bank/charge")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy Apache HttpClient / Spring Retry mặc định:** Một số cấu hình retry cũ tự động retry cả `IOException` cho mọi request nếu không cấu hình predicate theo HTTP method hoặc tách `connectTimeout` (an toàn hơn vì chưa chạm server) với `readTimeout` (không an toàn với `POST` không idempotent).
+          - **Bẫy kiểm tra `Idempotency-Key` đổi mới mỗi lần retry:** Nếu code sinh `UUID.randomUUID()` **bên trong** hàm được `@Retryable` bọc ngoài, mỗi lần retry lại mang một `Idempotency-Key` mới, làm mất hoàn toàn tác dụng chống trùng! Test `wireMock.verify` phải khẳng định mọi lần retry giữ **cùng một giá trị** `Idempotency-Key`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm chứng quy trình xử lý bất đồng bộ khi API trả 202 và cung cấp cơ chế theo dõi trạng thái công việc ra sao?"
+        knowledge: "Kiểm thử mẫu Async Request-Reply qua HTTP: kiểm tra lệnh khởi tạo trả ngay 202 Accepted kèm Location (hoặc job ID) và Retry-After gợi ý; dùng cơ chế polling có giới hạn thời gian tới endpoint trạng thái để kiểm chứng chuyển đổi PENDING -> RUNNING -> SUCCEEDED/FAILED và truy xuất kết quả cuối hoặc chi tiết lỗi khi job thất bại."
+        answer: |
+          **1. Trả lời trực diện**
+          Với API bất đồng bộ theo mẫu **Async Request-Reply**, tôi kiểm chứng theo 3 chặng thay vì một lệnh gọi đơn: **(1)** xác nhận request khởi tạo trả về ngay **`202 Accepted`** kèm đường dẫn theo dõi (`Location` hoặc `statusUrl`) và gợi ý `Retry-After`; **(2)** dùng vòng lặp polling có **timeout tổng tối đa** (như **Awaitility**, tuyệt đối không dùng `Thread.sleep` cứng) để theo dõi chuyển đổi trạng thái công việc; và **(3)** kiểm chứng kết quả cuối cùng ở cả nhánh **thành công (`SUCCEEDED`)** lẫn nhánh **thất bại nền (`FAILED`)**.
+
+          **2. Checklist kiểm chứng Async HTTP Workflow**
+          - **Chặng 1 – Khởi tạo nhanh (`202 Accepted`):** Thời gian phản hồi phải nhỏ (không đợi job xử lý xong mới trả), status `202`, body chứa `jobId`, `status: "PENDING"` (hoặc `ACCEPTED`), header `Location` trỏ thẳng tới endpoint trạng thái (như `/api/v1/jobs/{jobId}`), và `Retry-After` hợp lý nếu có.
+          - **Chặng 2 – Theo dõi tiến trình (Polling với Awaitility):** Poll định kỳ tới `Location` cho tới khi `status` đạt trạng thái kết thúc (`SUCCEEDED` hoặc `FAILED`) trong giới hạn timeout (ví dụ 10 giây); kiểm tra phân quyền trên `Location` (User B không xem lén được job của User A!).
+          - **Chặng 3 – Thu hồi kết quả & Nhánh lỗi:** Khi `SUCCEEDED`, gọi link `resultUrl` (hoặc tải file báo cáo) để xác minh dữ liệu khớp yêu cầu ban đầu; khi cố tình đưa dữ liệu kích hoạt lỗi nền, xác nhận job chuyển sang `FAILED` kèm `errorCode`/`errorDetail` rõ ràng thay vì kẹt mãi ở `RUNNING`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          String statusUrl = given().auth().oauth2(token)
+              .contentType(ContentType.JSON).body("{\"month\":\"2026-10\"}")
+              .post("/api/v1/reports/export")
+              .then().statusCode(202)
+              .header("Location", not(blankOrNullString()))
+              .extract().header("Location");
+
+          // Poll an toàn bằng Awaitility thay cho Thread.sleep cứng
+          String resultUrl = Awaitility.await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))
+              .until(() -> given().auth().oauth2(token).get(statusUrl).then().statusCode(200).extract().response(),
+                  res -> "SUCCEEDED".equals(res.jsonPath().getString("status")))
+              .jsonPath().getString("resultUrl");
+
+          given().auth().oauth2(token).get(resultUrl).then().statusCode(200);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng `Thread.sleep(3000)`:** Ngủ cứng vừa làm chậm mọi lần chạy test bình thường, vừa vẫn có thể fail ngẫu nhiên nếu runner CI chạy chậm mất 3.5 giây. Luôn dùng polling loop có điều kiện thoát sớm và timeout trần (`Awaitility`).
+          - **Bẫy bỏ quên dọn dẹp / job kẹt vĩnh viễn:** Cần kiểm tra xem khi tác vụ nền ném exception không mong muốn, hệ thống có cập nhật trạng thái job sang `FAILED` hay bỏ mặc job treo ở `RUNNING` mãi mãi làm client poll vô tận.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý cách kiểm thử upload/download khi body là tệp lớn, dữ liệu nhị phân hoặc luồng nhiều phần như thế nào?"
+        knowledge: "Kiểm thử truyền tải dữ liệu nhị phân và multipart/form-data: kiểm tra header Content-Disposition, Content-Type theo loại tệp, giới hạn kích thước tối đa (413 Content Too Large), kiểm tra toàn vẹn nội dung tải lên/tải xuống bằng hash (SHA-256) và kiểm tra streaming/Range request (206 Partial Content) mà không nạp toàn bộ tệp lớn vào RAM gây OOM."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi kiểm thử upload/download tệp nhị phân hoặc `multipart/form-data`, tôi không đọc toàn bộ byte vào `String` hay mảng `byte[]` lớn trong test, mà dùng **stream (`InputStream` / file tạm)** kết hợp đối chiếu **checksum SHA-256** để khẳng định toàn vẹn từng bit dữ liệu; đồng thời kiểm tra chặt các header `Content-Type`, `Content-Disposition`, giới hạn kích thước (`413 Content Too Large`), từ chối loại tệp giả mạo và hỗ trợ **`Range` / `206 Partial Content`** nếu endpoint cho phép tải từng phần.
+
+          **2. Các hạng mục kiểm thử Upload, Download & Streaming**
+          - **Upload `multipart/form-data`:**
+            - Gửi đồng thời phần tệp (`multiPart("file", file, "application/pdf")`) và phần metadata JSON (`multiPart("meta", json, "application/json")`).
+            - Kiểm tra vượt ngưỡng kích thước cho phép -> trả **`413 Content Too Large`** (không trả `500` hoặc lỗi treo kết nối).
+            - Kiểm tra bảo mật file upload: gửi tệp `.exe` hoặc script đổi đuôi thành `.png` (sai magic bytes) để xác nhận server từ chối `400`/`415`, và kiểm tra tên file chứa `../../evil.sh` không gây Path Traversal.
+          - **Download & Toàn vẹn dữ liệu:**
+            - Khẳng định header `Content-Disposition: attachment; filename="..."` (hoặc `inline`), `Content-Type` chuẩn MIME type, `Content-Length` khớp kích thước thực.
+            - Đọc response qua `.asInputStream()` tính dần `MessageDigest.getInstance("SHA-256")` so khớp tuyệt đối với file đã upload (phát hiện hỏng UTF-8 conversion hoặc cắt mất byte).
+          - **Tệp rất lớn & `Range` Request (Streaming):** Đặt giới hạn heap JVM vừa phải khi chạy test, gửi header `Range: bytes=0-1023` để kiểm chứng server trả **`206 Partial Content`**, `Content-Range: bytes 0-1023/...` và đọc stream mượt không nạp hết tệp vào RAM.
+
+          **3. Ví dụ minh họa**
+          ```java
+          byte[] expectedHash = sha256(samplePdfFile);
+
+          String fileId = given().multiPart("file", samplePdfFile, "application/pdf")
+              .multiPart("category", "INVOICE")
+              .post("/api/v1/files")
+              .then().statusCode(201).extract().jsonPath().getString("id");
+
+          try (InputStream in = given().get("/api/v1/files/{id}", fileId)
+                  .then().statusCode(200)
+                  .header("Content-Disposition", containsString("attachment"))
+                  .contentType("application/pdf")
+                  .extract().asInputStream()) {
+              assertArrayEquals(expectedHash, sha256(in));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `.asString()` hoặc `.asByteArray()` cho tệp lớn trong test:** Dùng `.asString()` trên dữ liệu nhị phân (PDF/ZIP/PNG) làm hỏng byte theo bảng mã ký tự dẫn đến hash sai, còn dùng `byte[]` cho file vài trăm MB làm chính test suite bị `OutOfMemoryError` trên CI container ít RAM. Luôn dùng `InputStream` để stream cả khi tính hash lẫn khi upload file lớn giả lập.
+          - **Bẫy giới hạn multipart khác nhau giữa Tomcat và Nginx:** Cần nhớ `spring.servlet.multipart.max-file-size` chặn ở mức servlet còn `client_max_body_size` chặn trước ở Nginx/Gateway với `413`; nên test cả ở mức integration app lẫn smoke test qua gateway nếu hệ thống có upload file lớn.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 7
+    groupName: "Quản lý dữ liệu kiểm thử, chẩn đoán lỗi và tích hợp CI"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo dữ liệu và dọn dẹp tài nguyên sau test HTTP sao cho các lần chạy song song không tác động lẫn nhau ra sao?"
+        knowledge: "Cô lập dữ liệu cho bộ test HTTP chạy song song: tránh dùng chung tài khoản/tài nguyên cố định; mỗi test tự sinh định danh duy nhất (UUID/prefix theo test run), dùng cơ chế dọn dẹp chắc chắn ở teardown (try/finally, @AfterEach) kể cả khi assertion thất bại, hoặc chạy trên tenant/schema tách biệt để các luồng song song không giẫm chân lên nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Với test HTTP chạy qua cổng mạng thật, `@Transactional` rollback trên class test **không có tác dụng** vì request HTTP đi vào luồng/transaction riêng của server. Để các test chạy song song tuyệt đối không giẫm chân lên nhau, tôi áp dụng nguyên tắc **cô lập dữ liệu tự cấp phát (Self-Contained Isolation)**: mỗi test tự tạo dữ liệu riêng với định danh duy nhất (`UUID`/prefix theo test run), khẳng định dựa trên đúng tập dữ liệu mình tạo (tránh giả định DB trống), và dọn dẹp chắc chắn trong `@AfterEach` / `try-finally`.
+
+          **2. Các kỹ thuật cô lập và dọn dẹp dữ liệu khi chạy song song**
+          - **Định danh & Tenant riêng cho từng test:** Sinh email/SKU/tên tài nguyên dạng `test-<uuid>@example.test` hoặc tạo riêng một `tenantId`/`userId` theo từng test case để dù hai class chạy đồng thời trên JUnit parallel vẫn không đụng khóa duy nhất (`409 Conflict`) hay đếm nhầm kết quả phân trang của nhau.
+          - **Dọn dẹp đảm bảo ở Teardown (`try/finally` hoặc `@AfterEach`):** Lưu danh sách ID/URI đã tạo vào biến cục bộ của method test (hoặc `List<String> createdResources` cấp instance `PER_METHOD`) để xóa sạch kể cả khi assertion giữa đường bị fail.
+          - **Tránh dọn bằng `DELETE FROM ...` toàn bảng:** Lệnh truncate toàn bảng ở `@BeforeEach` sẽ xóa sạch dữ liệu của luồng test khác đang chạy song song! Nếu cần xóa sạch tuyệt đối, chỉ dùng trên **schema/container PostgreSQL tách riêng** cho mỗi worker hoặc chỉ xóa bản ghi khớp prefix của chính test đó.
+
+          **3. Ví dụ minh họa**
+          ```java
+          class OrderParallelIT {
+              private final List<String> createdOrderUrls = new ArrayList<>();
+
+              @AfterEach
+              void cleanup() {
+                  for (String url : createdOrderUrls) {
+                      given().auth().oauth2(adminToken).delete(url); // Chạy kể cả khi test fail
+                  }
+              }
+
+              @Test
+              void searchOrders_isolatedByUniquePrefix() {
+                  String tag = "run-" + UUID.randomUUID();
+                  String loc = createOrderWithTag(tag);
+                  createdOrderUrls.add(loc);
+
+                  given().queryParam("tag", tag).get("/api/v1/orders")
+                      .then().statusCode(200).body("content.size()", equalTo(1));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy phỏng vấn kinh điển về `@Transactional` trên API test:** Rất nhiều ứng viên trả lời *"gắn `@Transactional` lên `@SpringBootTest` để tự rollback sau mỗi test"*. Điều này chỉ đúng với `MockMvc` in-memory; còn với `RANDOM_PORT` + `REST Assured`/`WebTestClient.bindToServer`, thread xử lý HTTP request chạy trên connection DB khác và **commit thật** ngay trong request, nên `@Transactional` ở test method hoàn toàn vô hiệu (thậm chí làm dữ liệu tạo ở setup chưa commit nên server HTTP không nhìn thấy!).
+          - **Bẫy test khẳng định số lượng tuyệt đối toàn hệ thống:** Viết `body("totalElements", equalTo(1))` trên endpoint `GET /orders` không có bộ lọc rất dễ vỡ khi test khác chạy song song; luôn lọc theo `tenantId`/`tag` riêng của test hiện tại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định log và bằng chứng cần lưu khi phép thử HTTP thất bại mà vẫn che giấu token và cookie nhạy cảm như thế nào?"
+        knowledge: "Cơ chế ghi nhận bằng chứng lỗi an toàn (Safe Failure Diagnostics & Log Masking): chỉ bật in chi tiết request/response khi test thất bại (ví dụ enableLoggingOfRequestAndResponseIfValidationFails trong REST Assured) kèm traceId/correlation header; đồng thời cấu hình filter che mờ (redact) các header Authorization, Cookie, Set-Cookie và trường mật khẩu trước khi xuất log CI."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một bài test HTTP thất bại trên CI, người sửa lỗi cần đủ ngữ cảnh (**HTTP method, URI, status, các header kỹ thuật, request/response body, `traceId`/`X-Request-Id` để đối chiếu server log**) nhưng tuyệt đối không được để lọt `Authorization`, `Cookie`, `Set-Cookie`, `API Key` hay trường mật khẩu ra console CI công khai. Tôi giải quyết bằng cách **chỉ bật log tự động khi assertion thất bại** (`Log on Validation Failure`) kết hợp **`LogConfig.blacklistHeaders(...)` / custom Masking Filter** cho mọi dữ liệu nhạy cảm.
+
+          **2. Nguyên tắc thu thập bằng chứng an toàn (Safe Diagnostics)**
+          - **Chỉ log khi lỗi (On-Failure Logging):** Tắt `.log().all()` thường trực (gây nhiễu hàng chục nghìn dòng log trên CI); thay vào đó dùng `enableLoggingOfRequestAndResponseIfValidationFails()` trong REST Assured hoặc lưu artifact báo cáo JUnit/Allure/Newman chỉ cho case fail.
+          - **Gắn `X-Request-Id` / `traceparent` cho mọi request test:** Tự động tiêm `X-Request-Id: test-<uuid>` qua `RequestSpecBuilder` filter để từ log thất bại trên CI tra cứu ra chính xác stack trace bên container ứng dụng.
+          - **Che mờ dữ liệu bí mật (Header & Body Redaction):** Cấu hình danh sách đen `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-CSRF-TOKEN` (in thành `[BLACKLISTED]`/`***`) và viết filter che các key JSON như `password`, `clientSecret`, `refreshToken` trước khi ghi log hoặc đính kèm Allure attachment.
+
+          **3. Ví dụ minh họa**
+          ```java
+          RestAssuredConfig safeLogConfig = RestAssuredConfig.config()
+              .logConfig(LogConfig.logConfig()
+                  .enableLoggingOfRequestAndResponseIfValidationFails()
+                  .blacklistHeaders(Set.of("Authorization", "Cookie", "Set-Cookie", "X-Api-Key")));
+
+          RequestSpecification spec = new RequestSpecBuilder()
+              .setConfig(safeLogConfig)
+              .addHeader("X-Request-Id", "ci-test-" + UUID.randomUUID())
+              .build();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy in log nhạy cảm ở `ResponseLoggingFilter` tự viết hoặc Newman mặc định:** Nhiều developer tắt `LogConfig` ở REST Assured nhưng lại viết `try/catch` in `response.asString()` hoặc chạy `newman -r cli` in nguyên `Authorization: Bearer ...` ra GitHub Actions log công khai. Phải thống nhất cơ chế mask ở cả framework test lẫn server log.
+          - **Bẫy lưu body nhị phân khổng lồ vào log lỗi:** Khi test download PDF/video dài vài MB bị sai header, bật log toàn bộ response sẽ in hàng triệu ký tự rác làm treo runner CI; cần giới hạn độ dài body tối đa hoặc bỏ qua log body cho `application/octet-stream`/`pdf`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức test HTTP trong CI để cấu hình môi trường, seed dữ liệu và điều kiện sẵn sàng của dịch vụ có thể tái lập ra sao?"
+        knowledge: "Tích hợp HTTP Test ổn định vào CI/CD: tách cấu hình môi trường ra biến/profile CI, dùng Testcontainers hoặc Docker Compose dựng phụ thuộc đồng nhất, thực hiện kiểm tra cổng sức khỏe (/actuator/health/readiness) thay cho sleep cứng trước khi chạy suite, seed dữ liệu nền tất định và xuất báo cáo chuẩn (JUnit XML/Allure/Newman report)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bộ test HTTP chạy ổn định và tái lập được 100% giữa máy local và CI/CD, tôi đóng gói toàn bộ phụ thuộc hạ tầng (Database, Redis, Kafka, IdP mock) qua **Testcontainers hoặc Docker Compose cố định phiên bản**, tách cấu hình endpoint/bí mật ra biến môi trường CI, dùng **Readiness Probe polling** (thay cho `sleep` cứng) đợi dịch vụ thực sự sẵn sàng trước khi bắn request đầu tiên, nạp dữ liệu nền tất định qua migration (Flyway/Liquibase) + seed script, và thu thập JUnit XML + container logs khi fail.
+
+          **2. Kiến trúc pipeline CI chuẩn cho HTTP Test**
+          - **Môi trường tái lập (Hermetic Dependencies):** Khóa tag version cụ thể cho mọi image (`postgres:16-alpine`, `wiremock/wiremock:3.x`) qua `@ServiceConnection` / Testcontainers hoặc Compose healthcheck để không bị phụ thuộc dịch vụ staging dùng chung đang chập chờn.
+          - **Kiểm tra sẵn sàng (Readiness Gate thay cho `sleep 15`):** Dùng vòng chờ poll `/actuator/health/readiness` (hoặc wait strategy HTTP của Testcontainers) xác nhận cả ứng dụng lẫn kết nối DB/migration đã xong trước khi chạy bất kỳ HTTP test nào.
+          - **Seed dữ liệu nền tất định (Deterministic Seed):** Phân biệt rõ **dữ liệu danh mục nền bất biến** (seed qua Flyway/script test chạy 1 lần lúc khởi động) với **dữ liệu giao dịch động** (mỗi test tự tạo và tự dọn).
+          - **Artifact chẩn đoán:** Luôn cấu hình CI `if: failure()` upload báo cáo JUnit XML/Allure, kết quả Newman HTML và tail log container ứng dụng để debug ngay mà không cần SSH vào runner.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # Trích đoạn workflow CI chờ readiness bằng poll thay cho sleep cứng trước khi chạy Newman/REST Assured
+          - name: Wait for API readiness
+            run: |
+              for i in $(seq 1 30); do
+                if curl -sf http://localhost:8080/actuator/health/readiness | grep -q '"status":"UP"'; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              exit 1
+          - name: Run API Integration Suite
+            run: mvn verify -Papi-tests -Dapi.baseUrl=http://localhost:8080
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng `sleep 10` cứng trong CI:** Khi CI runner đang bận CPU, ứng dụng Java + Flyway mất 12 giây để khởi động -> suite chết hàng loạt bằng `Connection refused`; còn khi khởi động mất 3 giây thì lãng phí 7 giây mỗi build. Polling `/actuator/health/readiness` (không chỉ port TCP mở!) giải quyết triệt để cả hai vấn đề.
+          - **Bẫy đụng port cố định `8080` khi chạy song song nhiều job trên cùng agent:** Luôn ưu tiên `WebEnvironment.RANDOM_PORT` trong Spring Boot Test hoặc cổng ánh xạ động của Testcontainers thay vì khóa cứng cổng `8080`/`5432`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ điều tra tình huống API vượt qua MockMvc test nhưng thất bại khi gọi HTTPS thật do reverse proxy, header hoặc cấu hình mạng như thế nào?"
+        knowledge: "Khoảng cách giữa MockMvc in-process và môi trường HTTPS/Reverse Proxy thật: kiểm tra các thành phần nằm ngoài DispatcherServlet như chấm dứt TLS và kích thước header/body ở Nginx/Ingress, chuyển tiếp header X-Forwarded-* (tạo sai URL redirect/Location), chuẩn hóa đường dẫn/URL encoding của proxy, cấu hình CORS ở gateway và timeout kết nối."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi API pass `MockMvc` nhưng lỗi qua HTTPS thật, nguyên nhân nằm ở **khoảng cách giữa `DispatcherServlet` giả lập và chuỗi hạ tầng mạng thực tế** (TLS Termination, Reverse Proxy/Nginx/Ingress, Servlet Container, DNS/LB). Tôi điều tra bằng cách **bóc từng lớp từ ngoài vào trong**: đối chiếu request/response tại client (`curl -v` qua domain HTTPS) với request mà backend thực sự nhận được sau proxy (`curl` trực tiếp tới pod/port nội bộ hoặc bật log header `Forwarded`/`X-Forwarded-*`), qua đó cô lập nhanh điểm khác biệt.
+
+          **2. Năm nhóm nguyên nhân phổ biến & cách kiểm tra từng lớp**
+          - **Chấm dứt TLS & `X-Forwarded-*` (tạo sai `Location`/redirect `http://`):** Nginx chấm dứt HTTPS rồi gọi vào backend qua HTTP nội bộ; nếu thiếu `X-Forwarded-Proto`/`X-Forwarded-Host` hoặc app chưa bật `server.forward-headers-strategy=framework`, backend sinh header `Location` hay link HATEOAS thành `http://` hoặc lộ port nội bộ.
+          - **Chuẩn hóa URL & Percent-encoding của Proxy:** Nginx/Apache/CloudFront có thể tự giải mã hoặc nén hai dấu gạch chéo `//`, chặn ký tự `%2F`/`%00`, hoặc gọt prefix `/api` không khớp với `context-path` của Spring MVC.
+          - **Giới hạn kích thước & Timeout ở Gateway/Container:** Proxy có giới hạn riêng (`client_max_body_size`, `large_client_header_buffers` cho JWT quá dài gây `400`/`431`/`413`, `proxy_read_timeout` 60s gây `504` dù app xử lý 65s thành công).
+          - **Xung đột Header CORS / Security / Strip Header:** Gateway có thể gắn đè hoặc nhân đôi header `Access-Control-Allow-Origin` (hai giá trị làm trình duyệt chặn!), hoặc strip `Authorization`/custom header có dấu gạch dưới `_` (`underscores_in_headers`).
+          - **Kiểm chứng chéo:** Chạy `curl -v` gọi **thẳng vào container/app port nội bộ** (bỏ qua Nginx) rồi so sánh với `curl -v` gọi **qua HTTPS domain của Nginx**; nếu gọi thẳng pass mà qua Nginx fail thì lỗi 100% ở cấu hình proxy/TLS/LB.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Bước 1: Gọi trực tiếp vào app nội bộ để loại trừ lỗi code Spring
+          curl -i -H 'Host: api.example.com' -H 'X-Forwarded-Proto: https' \
+            http://127.0.0.1:8080/api/v1/orders -X POST -d '{"sku":"A1"}'
+
+          # Bước 2: Gọi qua HTTPS Nginx thật và so sánh header Location, CORS, status, TLS
+          curl -v https://api.example.com/api/v1/orders -X POST -d '{"sku":"A1"}'
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy header có dấu gạch dưới (`_`):** Nginx mặc định âm thầm **xóa bỏ** mọi HTTP header chứa dấu `_` (như `X_API_KEY`) nếu không bật `underscores_in_headers on;`. `MockMvc` vẫn truyền qua bình thường nên cực kỳ khó phát hiện nếu không có test chạy qua proxy thật.
+          - **Bẫy tin cậy `X-Forwarded-*` thiếu an toàn:** Nếu bật `forward-headers-strategy` mà không giới hạn IP proxy tin cậy ở tầng hạ tầng, client ngoài có thể tự giả mạo `X-Forwarded-For`/`X-Forwarded-Host` để làm hỏng link reset mật khẩu hoặc lách giới hạn IP.
+        readmeRelated:
+          anchorList: []

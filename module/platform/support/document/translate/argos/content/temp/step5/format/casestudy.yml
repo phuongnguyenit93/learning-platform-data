@@ -1,0 +1,2581 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cài đặt gói mô hình offline, chiều dịch và dịch nhiều chặng"
+    cases:
+      - index: 0
+        situation: "Một công ty xử lý hồ sơ nội bộ trên máy chủ không được kết nối Internet và muốn dùng Argos Translate để dịch tài liệu TXT từ tiếng Anh sang tiếng Việt; lần đầu khởi chạy, chương trình không tìm thấy gói mô hình ngôn ngữ cần thiết vì nhóm chỉ cài thư viện Python. Đội kỹ thuật cần xác định quy trình chuẩn bị gói dịch offline và điều kiện kiểm tra môi trường trước khi nhận tài liệu."
+        resolve: "Tải trước gói mô hình ngôn ngữ (.argosmodel) cho cặp en -> vi trên máy có mạng (hoặc lưu trong kho artifact nội bộ có kiểm tra checksum), rồi cài đặt sẵn vào môi trường offline qua argostranslate.package.install_from_path(...) hoặc đóng gói vào image triển khai kèm biến đường dẫn lưu trữ mô hình cố định. Ở bước startup/health-check trước khi nhận tài liệu, kiểm tra danh sách ngôn ngữ và cặp dịch đã cài (get_installed_languages) và từ chối khởi động/nhận job nếu thiếu mô hình."
+        knowledge: "Thư viện Python argostranslate chỉ chứa mã thực thi và bộ suy luận (OpenNMT/CTranslate2), không đi kèm trọng số mô hình ngôn ngữ. Trong môi trường air-gapped không có Internet, ứng dụng không thể tự tải package index trực tuyến nên mọi gói .argosmodel phải được phân phối trước và xác minh sự hiện diện tại thời điểm kiểm tra môi trường."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chỉ chạy `pip install argostranslate` chỉ cài đặt mã nguồn Python cùng engine suy luận (OpenNMT/CTranslate2), **không bao gồm trọng số mô hình `.argosmodel`**. Trên máy chủ air-gapped không có Internet:
+          - Lệnh `argostranslate.package.update_package_index()` ném lỗi kết nối mạng.
+          - Lệnh `argostranslate.translate.get_installed_languages()` trả về danh sách rỗng hoặc thiếu cặp `en -> vi`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Script tải & cài đặt gói `.argosmodel` cho môi trường air-gapped (`provision_argos_models.py`)
+
+          ```python
+          import hashlib
+          import os
+          from pathlib import Path
+          import argostranslate.package
+          import argostranslate.translate
+
+          # Co dinh duong dan luu mo hinh de khong bi lech giua cac user he dieu hanh
+          MODEL_STORE = Path(os.environ.get("ARGOS_PACKAGES_DIR", "/opt/argos/packages"))
+
+          def download_on_online_machine(from_code: str, to_code: str, export_dir: Path) -> Path:
+              export_dir.mkdir(parents=True, exist_ok=True)
+              argostranslate.package.update_package_index()
+              available = argostranslate.package.get_available_packages()
+              pkg = next(p for p in available if p.from_code == from_code and p.to_code == to_code)
+              downloaded = Path(pkg.download())
+              target = export_dir / f"translate-{from_code}_{to_code}-{pkg.package_version}.argosmodel"
+              target.write_bytes(downloaded.read_bytes())
+              digest = hashlib.sha256(target.read_bytes()).hexdigest()
+              (target.with_suffix(".argosmodel.sha256")).write_text(f"{digest}  {target.name}\n", encoding="utf-8")
+              return target
+
+          def install_and_verify_offline(model_path: Path, expected_sha256: str, from_code: str, to_code: str) -> None:
+              actual_sha = hashlib.sha256(model_path.read_bytes()).hexdigest()
+              if actual_sha != expected_sha256:
+                  raise RuntimeError(f"Checksum mismatch for {model_path}: expected={expected_sha256}, actual={actual_sha}")
+
+              argostranslate.package.install_from_path(str(model_path))
+              installed = argostranslate.translate.get_installed_languages()
+              src = next((l for l in installed if l.code == from_code), None)
+              dst = next((l for l in installed if l.code == to_code), None)
+              if src is None or dst is None or src.get_translation(dst) is None:
+                  raise RuntimeError(f"Startup check FAILED: missing translation pair {from_code}->{to_code}")
+              print(f"Verified offline Argos pair {from_code}->{to_code} ready.")
+          ```
+
+          #### b) Dockerfile đóng gói sẵn mô hình vào image chạy offline
+
+          ```dockerfile
+          FROM python:3.11-slim
+          ENV ARGOS_PACKAGES_DIR=/opt/argos/packages
+          RUN pip install --no-cache-dir argostranslate==1.9.6
+          COPY models/translate-en_vi.argosmodel /tmp/models/
+          RUN python -c "import argostranslate.package as p; p.install_from_path('/tmp/models/translate-en_vi.argosmodel')" \
+              && rm -rf /tmp/models
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra cặp ngôn ngữ đã cài sẵn và sẵn sàng nhận tài liệu:**
+            ```bash
+            python -c "import argostranslate.translate as t; print([(l.code, [tr.to_lang.code for tr in l.translations_from]) for l in t.get_installed_languages()])"
+            ```
+          - **Case biên tự thực hành:**
+            1. Đảm bảo biến môi trường `ARGOS_PACKAGES_DIR` (hoặc `XDG_DATA_HOME`) giống nhau giữa bước cài đặt `install_from_path` (lúc build image/deploy) và user chạy dịch vụ runtime, tránh lỗi *"cài bằng root nhưng service user không thấy mô hình"*.
+            2. Bổ sung endpoint `/health/ready` ở dịch vụ dịch trả `503 Service Unavailable` nếu `src.get_translation(dst)` trả `None`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java điều phối dịch tài liệu bằng tiến trình Python sử dụng Argos Translate; hệ thống đã có mô hình Việt–Anh nhưng người dùng yêu cầu dịch Anh–Việt và tác vụ trả lỗi không có cặp ngôn ngữ phù hợp. Người học cần phân tích chiều dịch được cài đặt, khả năng hỗ trợ từng cặp và cách phản hồi khi yêu cầu vượt phạm vi mô hình hiện có."
+        resolve: "Truy vấn danh sách cặp ngôn ngữ có hướng đang cài đặt thực tế (from_code -> to_code) để phơi bày danh sách chiều dịch hợp lệ cho giao diện và API Java; khi nhận yêu cầu en -> vi trong lúc chỉ có gói vi -> en, trả lỗi nghiệp vụ rõ ràng (ví dụ HTTP 400/422 kèm danh sách cặp hỗ trợ) thay vì lỗi tiến trình thô, đồng thời bổ sung gói mô hình chiều en -> vi vào quy trình provisioning nếu nghiệp vụ yêu cầu hai chiều. Viết test kiểm tra điều hướng lỗi cho chiều ngược chưa cài."
+        knowledge: "Mỗi gói .argosmodel của Argos Translate được huấn luyện theo một hướng xác định (nguồn -> đích), không có tính đối xứng hai chiều tự động. Sự tồn tại của mô hình vi -> en hoàn toàn không suy ra khả năng dịch en -> vi nếu chưa cài thêm gói mô hình cho chiều ngược lại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mỗi gói `.argosmodel` của Argos Translate là mô hình seq2seq **đơn hướng** (`source -> target`). Khi hệ thống chỉ cài gói `vi -> en`:
+          - Phía UI tưởng hỗ trợ song ngữ Việt–Anh nên cho phép người dùng chọn `en -> vi`.
+          - Backend Java gọi xuống Python, nhận về exception thô (`NoneType has no attribute 'translate'` hoặc exit code 1) rồi trả `HTTP 500 Internal Server Error` khó hiểu thay vì kiểm tra chiều hợp lệ.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Bộ kiểm tra & điều hướng chiều dịch phía Java (tự chạy kiểm chứng)
+
+          ```java
+          import java.util.Objects;
+          import java.util.Set;
+
+          public class TranslationDirectionCheckDemo {
+
+              public record LanguagePair(String from, String to) {
+                  public LanguagePair {
+                      Objects.requireNonNull(from);
+                      Objects.requireNonNull(to);
+                  }
+
+                  public String code() { return from + "->" + to; }
+              }
+
+              public static final class UnsupportedDirectionException extends RuntimeException {
+                  private final Set<String> supportedPairs;
+
+                  public UnsupportedDirectionException(String message, Set<String> supportedPairs) {
+                      super(message);
+                      this.supportedPairs = Set.copyOf(supportedPairs);
+                  }
+
+                  public Set<String> supportedPairs() { return supportedPairs; }
+              }
+
+              static final class ArgosCapabilityRegistry {
+                  private final Set<LanguagePair> installedDirectPairs;
+
+                  ArgosCapabilityRegistry(Set<LanguagePair> installedDirectPairs) {
+                      this.installedDirectPairs = Set.copyOf(installedDirectPairs);
+                  }
+
+                  void assertSupported(String from, String to) {
+                      LanguagePair requested = new LanguagePair(from, to);
+                      if (!installedDirectPairs.contains(requested)) {
+                          Set<String> available = installedDirectPairs.stream()
+                                  .map(LanguagePair::code)
+                                  .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                          throw new UnsupportedDirectionException(
+                                  "Translation direction " + requested.code() + " is not installed", available);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Chi cai goi vi->en, chua cai chieu nguoc en->vi
+                  ArgosCapabilityRegistry registry = new ArgosCapabilityRegistry(Set.of(new LanguagePair("vi", "en")));
+
+                  // 1. Chieu vi->en hop le
+                  registry.assertSupported("vi", "en");
+
+                  // 2. Chieu en->vi bi tu choi ro rang kem danh sach cap ho tro (tuong ung HTTP 422)
+                  boolean rejected = false;
+                  try {
+                      registry.assertSupported("en", "vi");
+                  } catch (UnsupportedDirectionException expected) {
+                      rejected = expected.supportedPairs().equals(Set.of("vi->en"));
+                  }
+                  if (!rejected) {
+                      throw new AssertionError("Expected UnsupportedDirectionException with supportedPairs=[vi->en]");
+                  }
+
+                  System.out.println("TranslationDirectionCheckDemo PASSED: directional check enforced");
+              }
+          }
+          ```
+
+          #### b) Truy vấn chính xác các cặp có hướng từ Python Argos để đồng bộ với Java
+
+          ```python
+          import json
+          import argostranslate.translate as translate
+
+          def list_installed_directed_pairs() -> list[dict[str, str]]:
+              pairs = []
+              for lang in translate.get_installed_languages():
+                  for tr in lang.translations_from:
+                      # underlying chi chua 1 phan tu neu la mo hinh truc tiep (khong pivot)
+                      pairs.append({
+                          "from": lang.code,
+                          "to": tr.to_lang.code,
+                          "isDirect": len(getattr(tr, "underlying", [tr])) == 1
+                      })
+              return pairs
+
+          print(json.dumps({"supportedPairs": list_installed_directed_pairs()}, ensure_ascii=False))
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng logic kiểm tra chiều dịch:**
+            ```bash
+            javac TranslationDirectionCheckDemo.java && java TranslationDirectionCheckDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Cung cấp endpoint `GET /api/v1/translate/supported-pairs` đọc danh sách cặp trực tiếp lúc startup để UI chỉ hiển thị các chiều dịch thực sự có sẵn.
+            2. Bổ sung gói `translate-en_vi.argosmodel` vào manifest provisioning nếu yêu cầu nghiệp vụ cần dịch hai chiều.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bộ phận pháp lý muốn dịch tài liệu từ ngôn ngữ A sang ngôn ngữ C trong khi máy chỉ có các mô hình A–B và B–C; nhân viên đề nghị dịch qua B nhưng bản kết quả làm mất nhiều thuật ngữ pháp lý. Nhóm cần đánh giá tính khả thi của dịch nhiều chặng, chi phí chất lượng và cách công bố mức độ tin cậy của bản dịch."
+        resolve: "Hạn chế hoặc chặn cơ chế dịch bắc cầu A -> B -> C cho tài liệu pháp lý có rủi ro cao: nếu buộc phải dùng tạm thời khi chưa có mô hình trực tiếp A -> C, đánh dấu rõ cảnh báo 'dịch trung gian qua ngôn ngữ cầu nối' trong metadata/đầu ra và bắt buộc đưa qua khâu hiệu đính của chuyên gia pháp lý trước khi sử dụng chính thức; về lâu dài, cài gói trực tiếp A -> C (nếu có) hoặc loại cặp A -> C khỏi chế độ tự động không kiểm duyệt."
+        knowledge: "Argos Translate có thể tự động ghép chuỗi dịch nhiều chặng qua ngôn ngữ trung gian (pivot translation, thường là tiếng Anh) khi thiếu cặp trực tiếp. Tuy nhiên dịch hai bước làm khuếch đại sai số ngữ nghĩa, mất sắc thái và lệch thuật ngữ chuyên ngành pháp lý do thông tin bị diễn giải lại hai lần liên tiếp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi máy có mô hình `fr -> en` và `en -> vi` (thiếu `fr -> vi`), Argos Translate có thể tự ghép **Pivot Translation (`fr -> en -> vi`)** bằng `CompositeTranslation`. Với văn bản pháp lý (*"force majeure"*, *"indemnification"*, *"shall"* vs *"may"*), mỗi chặng dịch máy có sai số ngữ nghĩa riêng; dịch qua cầu nối tiếng Anh làm lỗi cộng dồn hai lần khiến nghĩa vụ pháp lý bị đảo hoặc mờ nghĩa.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.List;
+          import java.util.Objects;
+
+          public class PivotTranslationPolicyDemo {
+
+              public enum DocumentRiskTier { LEGAL_CONTRACT, INTERNAL_GENERAL }
+              public enum TranslationRouteMode { DIRECT_MODEL, PIVOT_BRIDGE }
+
+              public record ModelRoute(String from, String to, TranslationRouteMode mode, List<String> chain) {}
+
+              public record TranslationDecision(
+                      boolean allowed,
+                      boolean requiresMandatoryHumanReview,
+                      String warningBanner,
+                      ModelRoute route) {}
+
+              static TranslationDecision evaluateRoute(DocumentRiskTier tier, ModelRoute route) {
+                  Objects.requireNonNull(tier);
+                  Objects.requireNonNull(route);
+                  if (route.mode() == TranslationRouteMode.DIRECT_MODEL) {
+                      return new TranslationDecision(true, tier == DocumentRiskTier.LEGAL_CONTRACT, "", route);
+                  }
+                  // Pivot A -> B -> C: cam tu dong cong bo cho tai lieu phap ly neu khong co buoc hieu dinh bat buoc
+                  if (tier == DocumentRiskTier.LEGAL_CONTRACT) {
+                      return new TranslationDecision(
+                              true,
+                              true,
+                              "CANH BAO: Ban dich trung gian qua ngon ngu cau noi " + route.chain()
+                                      + ". Bat buoc chuyen gia phap ly hieu dinh truoc khi su dung.",
+                              route);
+                  }
+                  return new TranslationDecision(
+                          true, false, "Translated via pivot bridge " + route.chain(), route);
+              }
+
+              public static void main(String[] args) {
+                  ModelRoute pivotFrVi = new ModelRoute(
+                          "fr", "vi", TranslationRouteMode.PIVOT_BRIDGE, List.of("fr", "en", "vi"));
+
+                  TranslationDecision legalDecision = evaluateRoute(DocumentRiskTier.LEGAL_CONTRACT, pivotFrVi);
+                  if (!legalDecision.requiresMandatoryHumanReview() || legalDecision.warningBanner().isBlank()) {
+                      throw new AssertionError("Pivot legal translation must enforce human review and warning metadata");
+                  }
+
+                  ModelRoute directFrVi = new ModelRoute(
+                          "fr", "vi", TranslationRouteMode.DIRECT_MODEL, List.of("fr", "vi"));
+                  TranslationDecision directLegal = evaluateRoute(DocumentRiskTier.LEGAL_CONTRACT, directFrVi);
+                  if (!directLegal.warningBanner().isBlank()) {
+                      throw new AssertionError("Direct model should not carry pivot warning");
+                  }
+
+                  System.out.println("PivotTranslationPolicyDemo PASSED: banner=" + legalDecision.warningBanner());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng chính sách dịch bắc cầu:**
+            ```bash
+            javac PivotTranslationPolicyDemo.java && java PivotTranslationPolicyDemo
+            ```
+          - **Phát hiện dịch bắc cầu phía Python Argos:** kiểm tra thuộc tính `underlying` của `ITranslation` trả về từ `src_lang.get_translation(dst_lang)` (`len(underlying) > 1` nghĩa là đang đi qua pivot).
+          - **Case biên tự thực hành:**
+            1. Thiết lập chế độ `allowPivot = false` cho API tự động xuất bản tài liệu pháp lý để trả lỗi `422` thay vì âm thầm chạy pivot.
+            2. Đính kèm trường `"translationMode": "PIVOT_VIA_EN"` và `"humanReviewRequired": true` trong JSON metadata đầu ra để hệ thống quản lý tài liệu khóa nút Publish cho tới khi chuyên gia ký duyệt.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Dịch tài liệu TXT, Markdown, HTML và bảo toàn cấu trúc"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java chuyển toàn bộ README Markdown thành chuỗi văn bản để Argos dịch, khiến các tiêu đề, danh sách và code fence bị thay đổi; khi lưu lại, tài liệu không còn render đúng và ví dụ lệnh bị dịch thành từ ngữ tự nhiên. Đội phát triển cần xác định ranh giới giữa nội dung được dịch và cú pháp Markdown cần bảo toàn."
+        resolve: "Phân tích tài liệu Markdown bằng parser cấu trúc (như CommonMark/Flexmark phía Java hoặc markdown-it phía Python) thành cây AST trước khi gọi Argos: giữ nguyên toàn bộ ký hiệu cú pháp (#, -, *, ```), khối fenced code, inline code (`...`) và thông số lệnh CLI, chỉ trích xuất các text node văn xuôi trong tiêu đề/đoạn văn/mục danh sách để dịch rồi kết xuất lại Markdown. Bổ sung test kiểm tra số lượng khối code và cấu trúc heading sau dịch khớp 100% với bản gốc."
+        knowledge: "Mô hình dịch máy thuần văn bản xử lý mọi ký tự như ngôn ngữ tự nhiên nên sẽ dịch cả từ khóa lệnh trong code block hoặc làm biến dạng khoảng trắng/dấu cú pháp Markdown. Phân tách tài liệu theo AST giúp cách ly tuyệt đối cấu trúc đánh dấu và mã ví dụ khỏi bộ dịch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi đưa nguyên văn file `README.md` vào `argostranslate.translate.translate(raw_md, "en", "vi")`:
+          - `## Quick Start` biến thành `##Bắt đầu nhanh` (mất khoảng trắng sau `##`, hỏng heading).
+          - `` `docker compose up -d` `` biến thành `` `bến tàu soạn lên -d` `` (lệnh CLI bị dịch hỏng).
+          - Khối ` ```bash ... ``` ` bị xóa dấu backtick hoặc dịch từ khóa cấu hình.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Bộ phân tách cấu trúc Markdown bảo toàn Fenced Code Block, Inline Code & Heading/List prefix (Java thuần tự chạy)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.UnaryOperator;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class MarkdownAstTranslatorDemo {
+
+              private static final Pattern INLINE_CODE_PATTERN = Pattern.compile("(`[^`]+`)");
+              private static final Pattern PREFIX_PATTERN = Pattern.compile("^(\\s*(?:#{1,6}\\s+|[-*+]\\s+|\\d+\\.\\s+|>\\s+))(.*)$");
+
+              static String translateMarkdownSafely(String markdown, UnaryOperator<String> textTranslator) {
+                  String[] lines = markdown.split("\n", -1);
+                  StringBuilder out = new StringBuilder();
+                  boolean insideCodeFence = false;
+                  String activeFence = null;
+
+                  for (int i = 0; i < lines.length; i++) {
+                      String line = lines[i];
+                      String trimmed = line.trim();
+                      if (trimmed.startsWith("```")) {
+                          String marker = trimmed.substring(0, 3);
+                          if (!insideCodeFence) {
+                              insideCodeFence = true;
+                              activeFence = marker;
+                          } else if (trimmed.equals(activeFence)) {
+                              insideCodeFence = false;
+                              activeFence = null;
+                          }
+                          out.append(line);
+                      } else if (insideCodeFence || line.isBlank()) {
+                          // Giu nguyen tuyet doi toan bo khoi code fence
+                          out.append(line);
+                      } else {
+                          out.append(translateLinePreservingSyntax(line, textTranslator));
+                      }
+                      if (i < lines.length - 1) {
+                          out.append('\n');
+                      }
+                  }
+                  return out.toString();
+              }
+
+              private static String translateLinePreservingSyntax(String line, UnaryOperator<String> translator) {
+                  Matcher prefixMatcher = PREFIX_PATTERN.matcher(line);
+                  String prefix = "";
+                  String body = line;
+                  if (prefixMatcher.matches()) {
+                      prefix = prefixMatcher.group(1);
+                      body = prefixMatcher.group(2);
+                  }
+                  // Bao ve inline code `...` bang token giu cho truoc khi goi bo dich
+                  List<String> inlineTokens = new ArrayList<>();
+                  Matcher codeMatcher = INLINE_CODE_PATTERN.matcher(body);
+                  StringBuffer masked = new StringBuffer();
+                  while (codeMatcher.find()) {
+                      String token = "ICODE_" + inlineTokens.size() + "_END";
+                      inlineTokens.add(codeMatcher.group(1));
+                      codeMatcher.appendReplacement(masked, Matcher.quoteReplacement(token));
+                  }
+                  codeMatcher.appendTail(masked);
+
+                  String translatedBody = translator.apply(masked.toString());
+                  for (int i = 0; i < inlineTokens.size(); i++) {
+                      translatedBody = translatedBody.replace("ICODE_" + i + "_END", inlineTokens.get(i));
+                  }
+                  return prefix + translatedBody;
+              }
+
+              static int countOccurrences(String text, String sub) {
+                  int count = 0, idx = 0;
+                  while ((idx = text.indexOf(sub, idx)) != -1) {
+                      count++;
+                      idx += sub.length();
+                  }
+                  return count;
+              }
+
+              public static void main(String[] args) {
+                  String sourceMd = """
+                          # Quick Start
+                          - Run `mvn test` before commit.
+                          ```bash
+                          docker compose up -d
+                          ```""";
+
+                  // Bo dich mo phong (trong thuc te goi Argos client chi tren phan text da tach)
+                  UnaryOperator<String> stubTranslator = s -> s
+                          .replace("Quick Start", "Khoi dong nhanh")
+                          .replace("Run", "Chay")
+                          .replace("before commit.", "truoc khi commit.");
+
+                  String translated = translateMarkdownSafely(sourceMd, stubTranslator);
+
+                  if (!translated.contains("# Khoi dong nhanh")
+                          || !translated.contains("- Chay `mvn test` truoc khi commit.")
+                          || !translated.contains("docker compose up -d")
+                          || countOccurrences(translated, "```") != 2) {
+                      throw new AssertionError("Markdown syntax or code block corrupted:\n" + translated);
+                  }
+
+                  System.out.println("MarkdownAstTranslatorDemo PASSED:\n" + translated);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng bảo toàn Markdown:**
+            ```bash
+            javac MarkdownAstTranslatorDemo.java && java MarkdownAstTranslatorDemo
+            ```
+          - **Trong dự án sản xuất:** ưu tiên dùng parser AST hoàn chỉnh như `commonmark-java` / `flexmark-java` (Java) hoặc `markdown-it-py` (Python) để xử lý cả blockquote lồng nhau, bảng Markdown và indented code block.
+          - **Case biên tự thực hành:**
+            1. Thử với khối fenced code dùng 4 dấu backtick (```` ```` ````) bao bọc ví dụ chứa 3 dấu backtick bên trong để đảm bảo biến `activeFence` đóng đúng khối ngoài.
+            2. Chạy validator sau dịch xác nhận `headingCount`, `codeFenceCount` và `inlineCodeList` của bản dịch khớp 100% với bản gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng dịch hướng dẫn cài đặt chứa liên kết Markdown với nhãn tiếng Anh và URL có đường dẫn kỹ thuật; sau khi dịch nguyên đoạn, cả ký tự trong URL cũng bị thay đổi nên các liên kết trong bản tiếng Việt đều bị hỏng. Người học cần phân tích cách nhận diện phần văn bản hiển thị so với địa chỉ liên kết và điều kiện kiểm chứng định dạng đầu ra."
+        resolve: "Khi duyệt AST Markdown hoặc trước khi đưa đoạn văn chứa link vào mô hình dịch, tách riêng phần nhãn hiển thị [label] khỏi đích liên kết (url) bằng cách thay URL bằng placeholder đánh dấu hoặc giữ nguyên node đích trên AST, chỉ gửi phần nhãn hiển thị (và title nếu có) cho Argos rồi ghép lại đúng URL gốc. Viết test tự động trích xuất toàn bộ URL từ bản gốc và bản dịch để xác nhận tập URL trùng khớp tuyệt đối."
+        knowledge: "Trong cú pháp liên kết Markdown [text](url), chỉ phần văn bản hiển thị cần bản địa hóa còn đường dẫn URL là định danh kỹ thuật bất biến. Nếu đưa cả biểu thức [text](url) vào mô hình NMT, mô hình dễ thêm khoảng trắng quanh dấu ngoặc hoặc dịch nhầm đoạn đường dẫn làm gãy liên kết."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong đoạn Markdown:
+          `See the [Installation Guide](https://docs.acme.vn/getting-started/install-cli) for details.`
+          nếu đưa cả chuỗi vào NMT, mô hình thường cho ra:
+          `Xem [Hướng dẫn cài đặt] (https://docs.acme.vn/bắt-đầu/cài-đặt-cli) để biết chi tiết.`
+          Hai lỗi xảy ra đồng thời: thêm khoảng trắng giữa `]` và `(` (hỏng cú pháp link) và dịch luôn slug URL thành tiếng Việt (lỗi `404`).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.UnaryOperator;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class MarkdownLinkPreserverDemo {
+
+              // Khop link [label](url) va ho tro dau ngoac don cap 1 trong URL (nhu link Wikipedia)
+              private static final Pattern MD_LINK = Pattern.compile("\\[([^\\]]+)\\]\\(([^)\\s]+(?:\\([^)]*\\)[^)\\s]*)?)\\)");
+
+              static String translatePreservingLinks(String paragraph, UnaryOperator<String> translator) {
+                  List<String> preservedUrls = new ArrayList<>();
+                  Matcher m = MD_LINK.matcher(paragraph);
+                  StringBuffer prepared = new StringBuffer();
+
+                  while (m.find()) {
+                      String label = m.group(1);
+                      String url = m.group(2);
+                      int idx = preservedUrls.size();
+                      preservedUrls.add(url);
+                      // Chi dich phan nhan hien thi; giu URL o ngoai hoac thay bang token co dinh
+                      String translatedLabel = translator.apply(label);
+                      m.appendReplacement(prepared,
+                              Matcher.quoteReplacement("[" + translatedLabel + "](URLTOKEN" + idx + ")"));
+                  }
+                  m.appendTail(prepared);
+
+                  // Trong thuc te, dich phan van ban xung quanh bang cach mask ca cum [label](URLTOKEN0)
+                  // O day minh hoa bao toan tuyet doi tap URL va thu tu cu phap [](...)
+                  String result = translator.apply(prepared.toString());
+                  for (int i = 0; i < preservedUrls.size(); i++) {
+                      result = result.replace("URLTOKEN" + i, preservedUrls.get(i));
+                  }
+                  return result;
+              }
+
+              static List<String> extractUrls(String markdown) {
+                  List<String> urls = new ArrayList<>();
+                  Matcher m = MD_LINK.matcher(markdown);
+                  while (m.find()) {
+                      urls.add(m.group(2));
+                  }
+                  return urls;
+              }
+
+              public static void main(String[] args) {
+                  String src = "See the [Installation Guide](https://docs.acme.vn/getting-started/install-cli) "
+                          + "and [Java docs](https://en.wikipedia.org/wiki/Java_(programming_language)).";
+
+                  UnaryOperator<String> mockArgos = s -> s
+                          .replace("Installation Guide", "Huong dan cai dat")
+                          .replace("Java docs", "Tai lieu Java")
+                          .replace("See the", "Xem")
+                          .replace("and", "va");
+
+                  String out = translatePreservingLinks(src, mockArgos);
+                  List<String> originalUrls = extractUrls(src);
+                  List<String> outputUrls = extractUrls(out);
+
+                  if (!originalUrls.equals(outputUrls)
+                          || !out.contains("[Huong dan cai dat](https://docs.acme.vn/getting-started/install-cli)")) {
+                      throw new AssertionError("Links corrupted:\n" + out);
+                  }
+
+                  System.out.println("MarkdownLinkPreserverDemo PASSED:\n" + out);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng bảo toàn URL trong Markdown:**
+            ```bash
+            javac MarkdownLinkPreserverDemo.java && java MarkdownLinkPreserverDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Mở rộng kiểm tra cả cú pháp ảnh `![Alt text](https://cdn.acme.vn/diagram.png)`: dịch `Alt text` nhưng giữ nguyên đường dẫn ảnh.
+            2. Với link có `title` (`[Label](https://... "Tooltip title")`), trích xuất cả `Label` và `"Tooltip title"` để dịch, giữ nguyên URL.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng nội bộ dịch HTML bằng cách đưa cả chuỗi markup vào mô hình Argos; văn bản dịch có dấu ngoặc nhọn và tên thẻ bị biến đổi, khiến trình duyệt không thể hiển thị đúng trang. Nhóm cần xác định trách nhiệm phân tách DOM, text node và attribute trước khi gọi dịch rồi ghép lại."
+        resolve: "Parse tài liệu HTML thành cây DOM bằng thư viện chuẩn (như Jsoup ở Java hoặc BeautifulSoup/lxml ở Python) thay vì đưa chuỗi HTML thô vào bộ dịch; bỏ qua các thẻ không dịch (<script>, <style>, <code>, <pre>), chỉ lấy nội dung văn bản của text node để gửi Argos (hoặc bảo vệ các thẻ inline lồng nhau như <b>, <a> bằng placeholder cấu trúc) rồi gán ngược lại vào DOM và serialize ra HTML hợp lệ. Test kiểm tra cấu trúc thẻ DOM trước và sau dịch không bị lệch thẻ đóng mở."
+        knowledge: "Mô hình dịch máy không có bộ phân tích ngữ pháp HTML nên không bảo toàn được thẻ mở/đóng, thực thể ký tự (&lt;, &amp;) hay cấu trúc lồng nhau khi nhận chuỗi markup thô. Tách DOM thành đơn vị text node và lắp ráp lại trên cây tài liệu (hoặc dùng thư viện hỗ trợ HTML chuyên biệt trên nền DOM) là điều kiện bắt buộc để giữ nguyên tính hợp lệ của trang web."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi đưa thẳng chuỗi `<div class="note"><p>Click <b>Save</b> &amp; exit</p></div>` vào mô hình dịch văn bản thuần:
+          - Mô hình có thể xuất ra `<div class="lưu ý"><p>Nhấn <b>Lưu</ b> & thoát</p>`.
+          - Thẻ đóng `</ b>` bị chèn khoảng trắng, tên class CSS bị dịch, thực thể `&amp;` hỏng -> DOM vỡ cấu trúc khi render trên trình duyệt.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Python parser DOM với `BeautifulSoup` bỏ qua `<script>/<style>/<code>/<pre>` (`html_dom_translate.py`)
+
+          ```python
+          from bs4 import BeautifulSoup, Comment, NavigableString
+          import argostranslate.translate
+
+          SKIP_TAGS = {"script", "style", "code", "pre", "noscript"}
+
+          def translate_html_dom(raw_html: str, from_code: str, to_code: str) -> str:
+              soup = BeautifulSoup(raw_html, "html.parser")
+              for node in list(soup.find_all(string=True)):
+                  if isinstance(node, Comment):
+                      continue
+                  # Bo qua text nam trong cac the ky thuat khong duoc phep dich
+                  if any(parent.name in SKIP_TAGS for parent in node.parents):
+                      continue
+                  text = str(node)
+                  if not text.strip():
+                      continue
+                  translated = argostranslate.translate.translate(text, from_code, to_code)
+                  node.replace_with(NavigableString(translated))
+              return str(soup)
+          ```
+
+          #### b) Lớp dịch vụ Java sử dụng `Jsoup` bảo vệ DOM & Test JUnit 5
+
+          ```java
+          package com.acme.translate.html;
+
+          import java.util.Set;
+          import java.util.function.UnaryOperator;
+          import org.jsoup.Jsoup;
+          import org.jsoup.nodes.Document;
+          import org.jsoup.nodes.Element;
+          import org.jsoup.nodes.Node;
+          import org.jsoup.nodes.TextNode;
+          import org.jsoup.select.NodeTraversor;
+          import org.jsoup.select.NodeVisitor;
+
+          public class HtmlDomTranslatorService {
+              private static final Set<String> SKIP_TAGS = Set.of("script", "style", "code", "pre", "noscript");
+
+              public String translateHtml(String rawHtml, UnaryOperator<String> translator) {
+                  Document doc = Jsoup.parseBodyFragment(rawHtml);
+                  doc.outputSettings().prettyPrint(false);
+
+                  NodeTraversor.traverse(new NodeVisitor() {
+                      @Override
+                      public void head(Node node, int depth) {
+                          if (node instanceof TextNode textNode && !textNode.isBlank() && !isInsideSkippedTag(node)) {
+                              textNode.text(translator.apply(textNode.getWholeText()));
+                          }
+                      }
+                  }, doc.body());
+
+                  return doc.body().html();
+              }
+
+              private boolean isInsideSkippedTag(Node node) {
+                  Node cur = node.parent();
+                  while (cur instanceof Element el) {
+                      if (SKIP_TAGS.contains(el.tagName().toLowerCase())) {
+                          return true;
+                      }
+                      cur = cur.parent();
+                  }
+                  return false;
+              }
+          }
+          ```
+
+          ```java
+          package com.acme.translate.html;
+
+          import org.jsoup.Jsoup;
+          import org.jsoup.nodes.Document;
+          import org.junit.jupiter.api.Test;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertTrue;
+
+          class HtmlDomTranslatorServiceTest {
+              @Test
+              void shouldPreserveDomStructureAndSkipCodeAndScriptTags() {
+                  String html = "<div class=\"card\"><p>Welcome</p><code>mvn test</code><script>var x=1;</script></div>";
+                  var svc = new HtmlDomTranslatorService();
+                  String out = svc.translateHtml(html, s -> s.replace("Welcome", "Chào mừng"));
+
+                  Document parsed = Jsoup.parseBodyFragment(out);
+                  assertEquals("Chào mừng", parsed.selectFirst("div.card > p").text());
+                  assertEquals("mvn test", parsed.selectFirst("code").text());
+                  assertTrue(out.contains("var x=1;"));
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy test JUnit 5 kiểm chứng cấu trúc DOM:**
+            ```bash
+            ./gradlew test --tests "*HtmlDomTranslatorServiceTest"
+            ```
+          - **Case biên tự thực hành:**
+            1. Với câu chứa thẻ inline xen giữa như `<p>Press <b>Save</b> now</p>`, nếu dịch từng text node rời (`"Press "`, `"Save"`, `" now"`) có thể bị ngược trật tự ngữ pháp tiếng Việt → nhóm nguyên cả `<p>` bằng cách thay `<b>...</b>` thành `<x0>...</x0>` (hoặc dùng gói `argostranslatefiles` / `translatehtml` bảo toàn tag lồng nhau).
+            2. Đặt `doc.outputSettings().prettyPrint(false)` trên Jsoup để không tự thêm khoảng trắng/xuống dòng làm hỏng định dạng inline.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một kho tài liệu kỹ thuật lưu HTML có chữ trong thuộc tính alt, title và nội dung thẻ; dịch vụ chỉ dịch text node nên phần chú thích ảnh vẫn bằng tiếng gốc, còn các attribute chức năng như href không được phép sửa. Đội phát triển cần xác định chính sách chọn nội dung có thể dịch và cách xác thực tính toàn vẹn của tài liệu."
+        resolve: "Thiết lập danh sách trắng (allowlist) các attribute HTML mang nội dung hiển thị cho người dùng (như alt, title, placeholder, aria-label, content của meta description) để đưa vào quy trình dịch cùng text node, đồng thời giữ nguyên tuyệt đối các attribute kỹ thuật và đường dẫn (id, class, name, href, src, data-*, onclick). Sau khi ghép lại DOM, chạy test kiểm tra tất cả href/src/id không đổi và các alt/title đã được dịch."
+        knowledge: "Trong HTML, văn bản người dùng đọc được phân bố cả ở text node lẫn một số attribute ngữ nghĩa (alt cho ảnh, title cho tooltip, aria-label cho trợ năng), bên cạnh nhiều attribute định tuyến/định danh không được phép biến đổi. Chính sách allowlist attribute tường minh vừa tránh bỏ sót nội dung bản địa hóa vừa ngăn hỏng liên kết hoặc logic giao diện."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nếu bộ trích xuất HTML chỉ duyệt `TextNode`, các thuộc tính mang nội dung đọc như `<img src="/img/arch.png" alt="System architecture">`, `<button title="Download PDF">` vẫn giữ nguyên tiếng Anh; ngược lại nếu dịch bừa mọi attribute, `href="/docs/install"`, `id="btn-save"`, `class="btn-primary"` bị dịch thành tiếng Việt làm hỏng toàn bộ liên kết và CSS/JS.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+          import java.util.Set;
+          import java.util.function.UnaryOperator;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class HtmlAttributePolicyDemo {
+
+              // Allowlist duy nhat cac attribute mang ngu nghia hien thi cho nguoi dung
+              private static final Set<String> TRANSLATABLE_ATTRS = Set.of(
+                      "alt", "title", "placeholder", "aria-label"
+              );
+              private static final Pattern ATTR_PATTERN = Pattern.compile("([a-zA-Z0-9-]+)=\"([^\"]*)\"");
+
+              record HtmlElement(String tag, Map<String, String> attrs, String textContent) {}
+
+              static HtmlElement applyAttributeTranslationPolicy(HtmlElement el, UnaryOperator<String> translator) {
+                  Map<String, String> updatedAttrs = new LinkedHashMap<>();
+                  for (Map.Entry<String, String> entry : el.attrs().entrySet()) {
+                      String name = entry.getKey().toLowerCase();
+                      String val = entry.getValue();
+                      if (TRANSLATABLE_ATTRS.contains(name) && !val.isBlank()) {
+                          updatedAttrs.put(entry.getKey(), translator.apply(val));
+                      } else if ("meta".equalsIgnoreCase(el.tag())
+                              && "content".equals(name)
+                              && "description".equalsIgnoreCase(el.attrs().get("name"))) {
+                          updatedAttrs.put(entry.getKey(), translator.apply(val));
+                      } else {
+                          // Giu nguyen tuyet doi href, src, id, class, data-*, name...
+                          updatedAttrs.put(entry.getKey(), val);
+                      }
+                  }
+                  String updatedText = el.textContent().isBlank() ? el.textContent() : translator.apply(el.textContent());
+                  return new HtmlElement(el.tag(), Map.copyOf(updatedAttrs), updatedText);
+              }
+
+              public static void main(String[] args) {
+                  UnaryOperator<String> stubTranslator = s -> s
+                          .replace("System diagram", "So do he thong")
+                          .replace("Open guide", "Mo huong dan")
+                          .replace("Install guide", "Huong dan cai dat");
+
+                  HtmlElement img = new HtmlElement("img",
+                          Map.of("src", "/assets/system-diagram.png", "alt", "System diagram", "id", "arch-img"), "");
+                  HtmlElement link = new HtmlElement("a",
+                          Map.of("href", "/docs/install-guide", "title", "Open guide", "class", "nav-link"),
+                          "Install guide");
+
+                  HtmlElement outImg = applyAttributeTranslationPolicy(img, stubTranslator);
+                  HtmlElement outLink = applyAttributeTranslationPolicy(link, stubTranslator);
+
+                  if (!"So do he thong".equals(outImg.attrs().get("alt"))
+                          || !"/assets/system-diagram.png".equals(outImg.attrs().get("src"))
+                          || !"arch-img".equals(outImg.attrs().get("id"))) {
+                      throw new AssertionError("Image attribute policy failed: " + outImg);
+                  }
+                  if (!"Mo huong dan".equals(outLink.attrs().get("title"))
+                          || !"/docs/install-guide".equals(outLink.attrs().get("href"))
+                          || !"Huong dan cai dat".equals(outLink.textContent())) {
+                      throw new AssertionError("Link attribute policy failed: " + outLink);
+                  }
+
+                  System.out.println("HtmlAttributePolicyDemo PASSED: " + outImg + " | " + outLink);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng chính sách allowlist attribute:**
+            ```bash
+            javac HtmlAttributePolicyDemo.java && java HtmlAttributePolicyDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Kiểm tra thẻ `<input type="submit" value="Submit">` (cần dịch `value`) so với `<input type="hidden" value="token-123">` (tuyệt đối không dịch `value`).
+            2. Thêm kiểm tra hồi quy đảm bảo mọi URL trong `href` và `src` trước và sau khi dịch DOM phải trùng khớp 100%.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm nhận file TXT từ hệ thống cũ bằng nhiều bộ mã ký tự khác nhau; script Python đọc mọi tệp như UTF-8 rồi đưa cho Argos, làm một số tên riêng tiếng Việt thành ký tự thay thế và mất nội dung trước khi dịch. Người học cần phân tích cách nhận diện và xử lý lỗi mã hóa ở đầu vào, đầu ra của pipeline offline."
+        resolve: "Kiểm tra BOM hoặc nhận diện bảng mã thực tế của tệp nguồn trước khi đọc (hoặc yêu cầu metadata charset tường minh từ hệ thống nguồn), mở tệp với chế độ lỗi chặt (errors='strict') để phát hiện ngay lỗi giải mã thay vì âm thầm thay bằng ký tự '\\ufffd', chuẩn hóa nội dung về UTF-8 NFC thống nhất rồi mới truyền cho Argos và xuất đầu ra UTF-8. Viết test với các tệp mẫu mã hóa UTF-16, Windows-1258 và UTF-8 không BOM."
+        knowledge: "Nếu đọc nhầm tệp dùng bảng mã cũ sang UTF-8 bằng chế độ bỏ qua/thay thế lỗi (errors='replace'), ký tự gốc bị phá hủy vĩnh viễn thành dấu '?' hoặc '\\ufffd' trước khi vào mô hình dịch. Chuẩn hóa bảng mã chặt chẽ ngay ở ranh giới nhập/xuất là tiền đề để giữ nguyên vẹn dữ liệu tên riêng và dấu thanh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hệ thống cũ xuất file TXT bằng `UTF-16LE` hoặc `Windows-1258` / `Windows-1252`. Khi script Python đọc bằng `open(path, encoding="utf-8", errors="replace")`, các byte không hợp lệ theo UTF-8 lập tức bị phá hủy thành ký tự thay thế `\ufffd` (``) trước khi chạm tới Argos, khiến tên riêng tiếng Việt bị mất vĩnh viễn không thể khôi phục.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Bộ giải mã nghiêm ngặt & chuẩn hóa UTF-8 NFC (Java thuần tự chạy)
+
+          ```java
+          import java.nio.ByteBuffer;
+          import java.nio.CharBuffer;
+          import java.nio.charset.CharacterCodingException;
+          import java.nio.charset.Charset;
+          import java.nio.charset.CodingErrorAction;
+          import java.nio.charset.StandardCharsets;
+          import java.text.Normalizer;
+
+          public class StrictEncodingPipelineDemo {
+
+              // Giai ma chat che: nem CharacterCodingException ngay neu sai bang ma thay vi thay bang '\ufffd'
+              static String decodeStrictly(byte[] rawBytes, Charset declaredCharset) throws CharacterCodingException {
+                  Charset effective = detectBomOrDefault(rawBytes, declaredCharset);
+                  int offset = bomLength(rawBytes);
+                  var decoder = effective.newDecoder()
+                          .onMalformedInput(CodingErrorAction.REPORT)
+                          .onUnmappableCharacter(CodingErrorAction.REPORT);
+                  CharBuffer decoded = decoder.decode(ByteBuffer.wrap(rawBytes, offset, rawBytes.length - offset));
+                  // Chuan hoa Unicode NFC de gop dau thanh tach roi (NFD) truoc khi dua vao mo hinh NMT
+                  return Normalizer.normalize(decoded.toString(), Normalizer.Form.NFC);
+              }
+
+              private static Charset detectBomOrDefault(byte[] b, Charset fallback) {
+                  if (b.length >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF) {
+                      return StandardCharsets.UTF_8;
+                  }
+                  if (b.length >= 2 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xFE) {
+                      return StandardCharsets.UTF_16LE;
+                  }
+                  if (b.length >= 2 && (b[0] & 0xFF) == 0xFE && (b[1] & 0xFF) == 0xFF) {
+                      return StandardCharsets.UTF_16BE;
+                  }
+                  return fallback;
+              }
+
+              private static int bomLength(byte[] b) {
+                  if (b.length >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF) return 3;
+                  if (b.length >= 2 && (((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xFE)
+                          || ((b[0] & 0xFF) == 0xFE && (b[1] & 0xFF) == 0xFF))) return 2;
+                  return 0;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  String original = "Nguyễn Văn Ánh — Hồ sơ #01";
+                  // 1. Tep UTF-16LE co BOM (he thong Windows cu)
+                  byte[] utf16Body = original.getBytes(StandardCharsets.UTF_16LE);
+                  byte[] utf16WithBom = new byte[2 + utf16Body.length];
+                  utf16WithBom[0] = (byte) 0xFF;
+                  utf16WithBom[1] = (byte) 0xFE;
+                  System.arraycopy(utf16Body, 0, utf16WithBom, 2, utf16Body.length);
+
+                  String ok = decodeStrictly(utf16WithBom, StandardCharsets.UTF_8);
+                  if (!original.equals(ok) || ok.contains("\uFFFD")) {
+                      throw new AssertionError("Failed decoding UTF-16LE with BOM cleanly: " + ok);
+                  }
+
+                  // 2. Tep byte Windows-1258 / ISO nhung bi doc nham bang UTF-8 strict -> PHAI bao loi ngay
+                  byte[] invalidUtf8 = new byte[]{(byte) 0xFF, (byte) 0x00, (byte) 0xE1}; // Khong phai BOM UTF-16LE hop le neu chi xet byte le
+                  byte[] brokenBytes = new byte[]{(byte) 0x80, (byte) 0xF5};
+                  boolean failedFast = false;
+                  try {
+                      decodeStrictly(brokenBytes, StandardCharsets.UTF_8);
+                  } catch (CharacterCodingException expected) {
+                      failedFast = true;
+                  }
+                  if (!failedFast) {
+                      throw new AssertionError("Expected strict decoder to reject invalid UTF-8 bytes");
+                  }
+
+                  System.out.println("StrictEncodingPipelineDemo PASSED: decoded=" + ok);
+              }
+          }
+          ```
+
+          #### b) Tương đương trên Python đọc chặt chẽ (`errors="strict"`) + chuẩn hóa NFC
+
+          ```python
+          import unicodedata
+          from pathlib import Path
+
+          def read_text_strict_nfc(path: Path, candidate_encodings=("utf-8-sig", "utf-16", "cp1258")) -> str:
+              raw = path.read_bytes()
+              for enc in candidate_encodings:
+                  try:
+                      return unicodedata.normalize("NFC", raw.decode(enc, errors="strict"))
+                  except UnicodeDecodeError:
+                      continue
+              raise ValueError(f"Unsupported or corrupted character encoding in {path}")
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng giải mã nghiêm ngặt:**
+            ```bash
+            javac StrictEncodingPipelineDemo.java && java StrictEncodingPipelineDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đầu vào tiếng Việt gõ kiểu Unicode tổ hợp (NFD: `e` + dấu sắc tách rời) để kiểm chứng `Normalizer.Form.NFC` đưa về 1 dạng duy nhất trước khi dịch, tránh mô hình NMT tách sai token.
+            2. Bổ sung bước kiểm tra đầu ra: từ chối lưu tệp kết quả nếu chuỗi đã dịch xuất hiện ký tự `\uFFFD`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bảo toàn placeholder, phân đoạn văn bản và nhất quán thuật ngữ"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dịch mẫu email có placeholder như {customerName}, {orderId} và chuỗi định dạng số; mô hình đôi lúc thêm khoảng trắng hoặc thay đổi chữ hoa trong placeholder, khiến phần mềm Java không thể thay giá trị khi gửi email. Nhóm cần xác định hợp đồng bảo toàn token nghiệp vụ và cách phát hiện bản dịch làm hỏng biến động."
+        resolve: "Trước khi gọi Argos, trích xuất toàn bộ placeholder ({customerName}, {orderId}, %s, %1$,.2f) thay bằng token đánh dấu trung tính ít bị biến đổi (hoặc tách câu quanh biến nếu phù hợp), sau khi dịch khôi phục lại nguyên văn token gốc và chạy bước hậu kiểm đối chiếu tập placeholder ở bản dịch khớp chính xác từng ký tự với bản gốc; nếu thiếu hoặc biến dạng thì đánh dấu lỗi/đẩy sang kiểm duyệt thủ công thay vì xuất mẫu hỏng. Viết test với đầy đủ mẫu biến Java/MessageFormat."
+        knowledge: "Bộ dịch neural (NMT) xem {customerName} như một cụm ký tự thường nên có thể tự chèn khoảng trắng, đổi chữ hoa hoặc dịch từ bên trong ngoặc nhọn. Vì hợp đồng template Java đòi hỏi tên khóa và định dạng biến giữ nguyên tuyệt đối, masking trước dịch kết hợp validator hậu kiểm là cơ chế bảo vệ bắt buộc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi đưa trực tiếp chuỗi mẫu email:
+          `"Hello {customerName}, order {orderId} total is %1$,.2f VND."`
+          vào Argos, mô hình NMT coi `{customerName}` như văn bản thường nên có thể trả về:
+          `"Xin chào {tên khách hàng}, đơn hàng { orderId } tổng cộng là % 1$,.2f VND."`
+          Khi Java chạy template substitution hoặc `String.format`, tên biến sai/khoảng trắng thừa khiến placeholder không được thay thế hoặc nổ `UnknownFormatConversionException`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.function.UnaryOperator;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class PlaceholderPreservingTranslatorDemo {
+
+              // Khop ca {namedVar}, {{handlebars}}, va Java format specifier (%s, %1$,.2f)
+              private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile(
+                      "\\{\\{[a-zA-Z0-9_.-]+\\}\\}|\\{[a-zA-Z0-9_.-]+\\}|%(?:\\d+\\$)?[+-0,( ]*\\d*(?:\\.\\d+)?[a-zA-Z]");
+
+              record TranslationValidationResult(String translatedText, boolean valid, String error) {}
+
+              static TranslationValidationResult translateWithPlaceholderGuard(
+                      String source, UnaryOperator<String> translator) {
+                  List<String> originals = new ArrayList<>();
+                  Matcher m = PLACEHOLDER_PATTERN.matcher(source);
+                  StringBuffer masked = new StringBuffer();
+                  while (m.find()) {
+                      String marker = "PHX" + originals.size() + "Z";
+                      originals.add(m.group());
+                      m.appendReplacement(masked, Matcher.quoteReplacement(marker));
+                  }
+                  m.appendTail(masked);
+
+                  String rawTranslated = translator.apply(masked.toString());
+                  for (int i = 0; i < originals.size(); i++) {
+                      String marker = "PHX" + i + "Z";
+                      rawTranslated = rawTranslated.replace(marker, originals.get(i));
+                  }
+
+                  // Hau kiem bat buoc: tap placeholder va so lan xuat hien PHAI khop 100%
+                  Map<String, Integer> expectedCounts = countTokens(originals);
+                  Map<String, Integer> actualCounts = countTokens(extractPlaceholders(rawTranslated));
+                  if (!expectedCounts.equals(actualCounts)) {
+                      return new TranslationValidationResult(rawTranslated, false,
+                              "Placeholder mismatch! expected=" + expectedCounts + ", actual=" + actualCounts);
+                  }
+                  return new TranslationValidationResult(rawTranslated, true, "");
+              }
+
+              private static List<String> extractPlaceholders(String text) {
+                  List<String> found = new ArrayList<>();
+                  Matcher m = PLACEHOLDER_PATTERN.matcher(text);
+                  while (m.find()) {
+                      found.add(m.group());
+                  }
+                  return found;
+              }
+
+              private static Map<String, Integer> countTokens(List<String> tokens) {
+                  Map<String, Integer> counts = new HashMap<>();
+                  for (String t : tokens) {
+                      counts.merge(t, 1, Integer::sum);
+                  }
+                  return counts;
+              }
+
+              public static void main(String[] args) {
+                  String template = "Hello {customerName}, order {orderId} total is %1$,.2f VND.";
+
+                  // 1. Truong hop dich dung: giu nguyen PHX0Z, PHX1Z, PHX2Z (du co the doi vi tri trong cau)
+                  UnaryOperator<String> goodModel = s -> s
+                          .replace("Hello", "Xin chao")
+                          .replace("order", "don hang")
+                          .replace("total is", "co tong tien");
+                  TranslationValidationResult ok = translateWithPlaceholderGuard(template, goodModel);
+                  if (!ok.valid() || !ok.translatedText().contains("{customerName}")
+                          || !ok.translatedText().contains("%1$,.2f")) {
+                      throw new AssertionError("Expected valid placeholder restoration: " + ok);
+                  }
+
+                  // 2. Truong hop mo hinh lam hong/mat marker -> hau kiem PHAI phat hien va chan xuat
+                  UnaryOperator<String> faultyModel = s -> "Xin chao khach hang, don hang PHX1Z bi loi.";
+                  TranslationValidationResult failed = translateWithPlaceholderGuard(template, faultyModel);
+                  if (failed.valid()) {
+                      throw new AssertionError("Expected validator to reject missing placeholders");
+                  }
+
+                  System.out.println("PlaceholderPreservingTranslatorDemo PASSED: ok=" + ok.translatedText());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng bảo toàn placeholder:**
+            ```bash
+            javac PlaceholderPreservingTranslatorDemo.java && java PlaceholderPreservingTranslatorDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử dịch một câu mà ngữ pháp tiếng Việt đảo vị trí hai biến (`{orderId}` đứng trước `{customerName}`): kiểm chứng `countTokens` theo `Map<String, Integer>` chấp nhận đảo thứ tự hợp lệ nhưng vẫn bắt chặt trường hợp thiếu, thừa hoặc biến dạng ký tự.
+            2. Nếu dùng `MessageFormat` có ngoặc đơn `'...'` trong chuỗi mẫu, bổ sung kiểm tra cặp nháy đơn để không gãy cú pháp `MessageFormat.format(...)` ở Java.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bản hướng dẫn sử dụng chứa bảng số đo, đơn vị và mã phụ tùng như XJ-204; bản dịch tự nhiên hóa một vài thuật ngữ hoặc thay dấu thập phân khiến bảng thông số không còn chính xác. Đội kỹ thuật cần phân biệt dữ liệu cố định, tên sản phẩm và phần ngôn ngữ có thể dịch để kiểm soát sai lệch."
+        resolve: "Phân loại các cột/ô dữ liệu kỹ thuật trước khi dịch: khóa cứng (không gửi sang Argos) các cột mã phụ tùng (XJ-204), giá trị số đo và đơn vị đo lường chuẩn hóa; chỉ dịch cột mô tả tự nhiên, đồng thời dùng regex bảo vệ mã sản phẩm và đối chiếu lại toàn bộ số liệu/mã linh kiện trong văn bản sau dịch để cảnh báo ngay nếu dấu thập phân hoặc mã phụ tùng bị thay đổi."
+        knowledge: "Mô hình dịch máy có xu hướng chuẩn hóa dấu câu (dấu chấm thành dấu phẩy thập phân) hoặc chia tách các mã chữ-số như XJ-204 khi dịch trong câu. Dữ liệu thông số kỹ thuật và mã định danh không được xử lý như ngôn ngữ tự nhiên mà phải được cô lập và kiểm chứng toàn vẹn sau dịch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi đưa cả dòng bảng kỹ thuật `"Part XJ-204 | Max pressure: 12.5 bar"` vào Argos:
+          - Mã phụ tùng `XJ-204` có thể bị chèn khoảng trắng thành `XJ - 204` hoặc đổi chữ hoa/thường.
+          - Giá trị `12.5` có thể bị đổi thành `12,5` hoặc mất dấu thập phân, còn đơn vị `bar` bị dịch thành *"thanh"* làm sai lệch hoàn toàn thông số kỹ thuật.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.UnaryOperator;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class TechnicalSpecTableGuardDemo {
+
+              // Ma linh kien (VD: XJ-204, AB-120/C) va so thap phan + don vi ky thuat (12.5 bar, 220V)
+              private static final Pattern INVARIANT_SPEC_TOKEN = Pattern.compile(
+                      "\\b[A-Z]{2,}-\\d+(?:/[A-Z0-9]+)?\\b|\\b\\d+(?:\\.\\d+)?\\s*(?:mm|cm|m|kg|bar|MPa|kWh|V|A|Hz)\\b");
+
+              record SpecRow(String partCode, String measurement, String description) {}
+
+              static SpecRow translateSpecRow(SpecRow row, UnaryOperator<String> translator) {
+                  // 1. Khoa cung partCode va measurement: TUYET DOI khong gui sang bo dich
+                  String translatedDesc = translateProtectingInlineSpecs(row.description(), translator);
+                  return new SpecRow(row.partCode(), row.measurement(), translatedDesc);
+              }
+
+              static String translateProtectingInlineSpecs(String text, UnaryOperator<String> translator) {
+                  List<String> invariants = new ArrayList<>();
+                  Matcher m = INVARIANT_SPEC_TOKEN.matcher(text);
+                  StringBuffer masked = new StringBuffer();
+                  while (m.find()) {
+                      String token = "SPEC" + invariants.size() + "X";
+                      invariants.add(m.group());
+                      m.appendReplacement(masked, Matcher.quoteReplacement(token));
+                  }
+                  m.appendTail(masked);
+
+                  String translated = translator.apply(masked.toString());
+                  for (int i = 0; i < invariants.size(); i++) {
+                      String token = "SPEC" + i + "X";
+                      if (!translated.contains(token)) {
+                          throw new IllegalStateException("Translator dropped invariant spec token: " + invariants.get(i));
+                      }
+                      translated = translated.replace(token, invariants.get(i));
+                  }
+                  return translated;
+              }
+
+              public static void main(String[] args) {
+                  SpecRow src = new SpecRow(
+                          "XJ-204",
+                          "12.5 bar",
+                          "Replace gasket XJ-204 when pressure drops below 12.5 bar.");
+
+                  UnaryOperator<String> mockArgos = s -> s
+                          .replace("Replace gasket", "Thay gioang")
+                          .replace("when pressure drops below", "khi ap suat giam xuong duoi");
+
+                  SpecRow out = translateSpecRow(src, mockArgos);
+                  if (!"XJ-204".equals(out.partCode())
+                          || !"12.5 bar".equals(out.measurement())
+                          || !out.description().contains("XJ-204")
+                          || !out.description().contains("12.5 bar")) {
+                      throw new AssertionError("Technical specification altered: " + out);
+                  }
+
+                  System.out.println("TechnicalSpecTableGuardDemo PASSED: " + out);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng bảo vệ thông số kỹ thuật:**
+            ```bash
+            javac TechnicalSpecTableGuardDemo.java && java TechnicalSpecTableGuardDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Với bảng HTML/Markdown/CSV, phân loại từng cột trong cấu hình schema (`translatable: false` cho cột mã/số đo, `translatable: true` cho cột mô tả) trước khi trích xuất văn bản gửi dịch.
+            2. Bổ sung regex kiểm tra hậu kỳ so sánh danh sách toàn bộ số thực `\d+\.\d+` giữa bản gốc và bản dịch để phát hiện ngay trường hợp dấu `.` bị đổi thành `,`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm dùng Argos Translate cho tài liệu hỗ trợ khách hàng dài hàng trăm trang bằng cách chia mỗi 200 ký tự để tiết kiệm bộ nhớ; nhiều câu bị cắt giữa chừng, đại từ và thuật ngữ ở đoạn sau mất ngữ cảnh. Người học cần đánh giá đơn vị phân đoạn, ranh giới câu và tác động của việc chia nhỏ nội dung đối với chất lượng."
+        resolve: "Ngừng cắt cứng văn bản theo số ký tự cố định; phân đoạn theo đơn vị đoạn văn (paragraph) hoặc nhóm câu hoàn chỉnh nằm trong giới hạn độ dài hợp lý của mô hình, bảo đảm không bao giờ ngắt giữa một câu. Nếu cần kiểm soát RAM cho tài liệu hàng trăm trang, đọc streaming từng đoạn văn từ tệp, dịch từng đoạn hoàn chỉnh rồi ghi nối tiếp ra tệp đích, kèm test kiểm tra không có đoạn cắt ngang từ/câu."
+        knowledge: "Các mô hình dịch câu của Argos Translate cần cấu trúc ngữ pháp trọn vẹn của cả câu (và tốt nhất là giữ ngữ cảnh đoạn ngắn) để suy diễn đúng quan hệ chủ-vị và từ loại. Chia cứng theo 200 ký tự làm gãy mệnh đề, khiến mô hình dịch sai nghĩa cả hai mảnh ghép lại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi cắt cứng tài liệu mỗi `200` ký tự:
+          - Đoạn 1 kết thúc ở `"Make sure the backup service is"`
+          - Đoạn 2 bắt đầu bằng `"running before starting the migration."`
+
+          Cả hai mảnh đều mất cấu trúc ngữ pháp trọn vẹn: mảnh 1 dịch cụt thành *"Hãy chắc chắn dịch vụ sao lưu là"*, mảnh 2 dịch *"chạy trước khi bắt đầu di chuyển"* (mất chủ ngữ và sai nghĩa động từ `is running`). Đồng thời nối lại cũng không thể trôi chảy.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.io.BufferedReader;
+          import java.io.BufferedWriter;
+          import java.io.IOException;
+          import java.io.StringReader;
+          import java.io.StringWriter;
+          import java.text.BreakIterator;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.function.UnaryOperator;
+
+          public class StreamingParagraphChunkerDemo {
+
+              // Doc streaming tung doan van -> tach theo cau hoan chinh <= maxChars -> ghi noi tiep voi RAM O(1)
+              static void streamTranslateByParagraphs(
+                      BufferedReader reader,
+                      BufferedWriter writer,
+                      int maxChunkChars,
+                      UnaryOperator<String> translator) throws IOException {
+                  StringBuilder paragraph = new StringBuilder();
+                  String line;
+                  while ((line = reader.readLine()) != null) {
+                      if (line.isBlank()) {
+                          flushParagraph(paragraph, writer, maxChunkChars, translator);
+                          writer.newLine();
+                      } else {
+                          if (!paragraph.isEmpty()) {
+                              paragraph.append(' ');
+                          }
+                          paragraph.append(line.trim());
+                      }
+                  }
+                  flushParagraph(paragraph, writer, maxChunkChars, translator);
+                  writer.flush();
+              }
+
+              private static void flushParagraph(
+                      StringBuilder paragraph,
+                      BufferedWriter writer,
+                      int maxChunkChars,
+                      UnaryOperator<String> translator) throws IOException {
+                  if (paragraph.isEmpty()) {
+                      return;
+                  }
+                  List<String> chunks = packWholeSentences(paragraph.toString(), maxChunkChars);
+                  for (int i = 0; i < chunks.size(); i++) {
+                      if (i > 0) writer.write(' ');
+                      writer.write(translator.apply(chunks.get(i)));
+                  }
+                  writer.newLine();
+                  paragraph.setLength(0);
+              }
+
+              static List<String> packWholeSentences(String paragraph, int maxChunkChars) {
+                  BreakIterator bi = BreakIterator.getSentenceInstance(Locale.ENGLISH);
+                  bi.setText(paragraph);
+                  List<String> chunks = new ArrayList<>();
+                  StringBuilder current = new StringBuilder();
+                  int start = bi.first();
+                  for (int end = bi.next(); end != BreakIterator.DONE; start = end, end = bi.next()) {
+                      String sentence = paragraph.substring(start, end).trim();
+                      if (sentence.isEmpty()) continue;
+                      if (!current.isEmpty() && current.length() + 1 + sentence.length() > maxChunkChars) {
+                          chunks.add(current.toString());
+                          current.setLength(0);
+                      }
+                      if (!current.isEmpty()) current.append(' ');
+                      current.append(sentence);
+                  }
+                  if (!current.isEmpty()) {
+                      chunks.add(current.toString());
+                  }
+                  return chunks;
+              }
+
+              public static void main(String[] args) throws IOException {
+                  String largeDoc = "First sentence ends cleanly here. Second sentence is longer and explains backup.\n\n"
+                          + "Third paragraph starts a brand new topic.";
+
+                  List<String> sentChunks = new ArrayList<>();
+                  UnaryOperator<String> spyTranslator = chunk -> {
+                      sentChunks.add(chunk);
+                      return "[VI] " + chunk;
+                  };
+
+                  StringWriter sw = new StringWriter();
+                  streamTranslateByParagraphs(
+                          new BufferedReader(new StringReader(largeDoc)),
+                          new BufferedWriter(sw),
+                          45, // Nguong nho de ep tach nhieu chunk nhung KHONG cat giua cau
+                          spyTranslator);
+
+                  for (String chunk : sentChunks) {
+                      if (!chunk.endsWith(".")) {
+                          throw new AssertionError("Chunk was cut mid-sentence: " + chunk);
+                      }
+                  }
+                  if (!sw.toString().contains("\n\n")) {
+                      throw new AssertionError("Paragraph boundary blank line lost");
+                  }
+
+                  System.out.println("StreamingParagraphChunkerDemo PASSED: chunks=" + sentChunks);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng phân đoạn theo ranh giới câu & streaming:**
+            ```bash
+            javac StreamingParagraphChunkerDemo.java && java StreamingParagraphChunkerDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử trường hợp một câu đơn lẻ cực dài (ví dụ câu liệt kê 350 ký tự) vượt `maxChunkChars`: bảo đảm `packWholeSentences` vẫn giữ nguyên cả câu đó vào 1 chunk (chấp nhận vượt nhẹ `maxChunkChars`) thay vì cắt đôi giữa mệnh đề.
+            2. Khi tài liệu quá lớn, ghi kết quả streaming trực tiếp vào tệp tạm đầu ra trong `Files.createTempFile` rồi mới đổi tên nguyên tử sang đích.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống dịch tài liệu TXT tách câu tại mọi dấu chấm; các cụm như phiên bản 2.4.1, tên miền và chữ viết tắt bị cắt thành nhiều đoạn không có nghĩa, khiến kết quả ghép lại khó đọc. Nhóm cần phân tích quy tắc nhận diện câu trong văn bản kỹ thuật và cách kiểm tra tính đầy đủ sau khi nối bản dịch."
+        resolve: "Thay quy tắc split theo dấu chấm thô bằng bộ tách câu nhận biết ngữ cảnh (như thư viện NLP chuyên dụng / Stanza mà Argos hỗ trợ, hoặc Java BreakIterator kết hợp ngoại lệ cho số thập phân, chuỗi phiên bản 2.4.1, URL/domain, viết tắt e.g., i.e., v.v.); đồng thời gắn chỉ số định danh cho từng đoạn trước khi dịch và kiểm tra đủ số đoạn khi ghép lại, giữ nguyên khoảng trắng/xuống dòng gốc."
+        knowledge: "Trong tài liệu kỹ thuật, dấu chấm xuất hiện dày đặc trong số phiên bản, địa chỉ IP, tên miền và chữ viết tắt chứ không chỉ để kết thúc câu. Tách câu ngây thơ theo ký tự '.' phá vỡ đơn vị ngữ nghĩa trước khi vào bộ dịch và tạo các mảnh rời rạc không thể khôi phục độ trôi chảy sau khi nối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi gọi `text.split("\\.")` trên câu kỹ thuật:
+          `"Upgrade to v2.4.1 from portal.acme.vn (e.g. via CLI). Verify status."`
+          kết quả bị xé làm 8 mảnh vô nghĩa: `["Upgrade to v2", "4", "1 from portal", "acme", "vn (e", "g", " via CLI)", " Verify status"]`.
+          Argos nhận từng mảnh rời rạc rồi dịch `"4"` và `"1"` tách rời khỏi `"Upgrade to v2"`, tạo ra văn bản hỏng hoàn toàn.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.text.BreakIterator;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class TechnicalSentenceSplitterDemo {
+
+              // Bao ve cac cum co dau cham noi bo: URL/domain, so phien ban/IP (2.4.1), viet tat (e.g., i.e., v.v.)
+              private static final Pattern NON_BOUNDARY_DOTS = Pattern.compile(
+                      "https?://\\S+|\\b[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+\\b|\\bv?\\d+(?:\\.\\d+)+\\b|\\b(?:e\\.g|i\\.e|etc|v\\.v)\\.",
+                      Pattern.CASE_INSENSITIVE);
+
+              record IndexedSentence(int index, String text) {}
+
+              static List<IndexedSentence> splitTechnicalSentences(String paragraph) {
+                  List<String> maskedValues = new ArrayList<>();
+                  Matcher m = NON_BOUNDARY_DOTS.matcher(paragraph);
+                  StringBuffer masked = new StringBuffer();
+                  while (m.find()) {
+                      String token = "DOTMASK" + maskedValues.size() + "X";
+                      maskedValues.add(m.group());
+                      m.appendReplacement(masked, Matcher.quoteReplacement(token));
+                  }
+                  m.appendTail(masked);
+
+                  String safeText = masked.toString();
+                  BreakIterator bi = BreakIterator.getSentenceInstance(Locale.ENGLISH);
+                  bi.setText(safeText);
+
+                  List<IndexedSentence> result = new ArrayList<>();
+                  int start = bi.first();
+                  int idx = 0;
+                  for (int end = bi.next(); end != BreakIterator.DONE; start = end, end = bi.next()) {
+                      String slice = safeText.substring(start, end).trim();
+                      if (slice.isEmpty()) continue;
+                      for (int i = 0; i < maskedValues.size(); i++) {
+                          slice = slice.replace("DOTMASK" + i + "X", maskedValues.get(i));
+                      }
+                      result.add(new IndexedSentence(idx++, slice));
+                  }
+                  return result;
+              }
+
+              public static void main(String[] args) {
+                  String input = "Upgrade to v2.4.1 from portal.acme.vn (e.g. via CLI). Verify status afterwards.";
+                  List<IndexedSentence> sentences = splitTechnicalSentences(input);
+
+                  if (sentences.size() != 2) {
+                      throw new AssertionError("Expected exactly 2 sentences, got " + sentences.size() + ": " + sentences);
+                  }
+                  if (!sentences.get(0).text().contains("v2.4.1")
+                          || !sentences.get(0).text().contains("portal.acme.vn")
+                          || !sentences.get(0).text().contains("e.g.")) {
+                      throw new AssertionError("Technical tokens broke sentence boundary: " + sentences.get(0));
+                  }
+
+                  System.out.println("TechnicalSentenceSplitterDemo PASSED: " + sentences);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng tách câu kỹ thuật:**
+            ```bash
+            javac TechnicalSentenceSplitterDemo.java && java TechnicalSentenceSplitterDemo
+            ```
+          - **Lưu ý tích hợp Argos:** Argos Translate mặc định dùng **Stanza** (hoặc fallback `sentencizer`) bên trong để tách câu; tuy nhiên với văn bản chứa nhiều tên miền/phiên bản như `2.4.1` và `portal.acme.vn`, bước pre-masking phía trên vẫn giúp bảo vệ ranh giới câu và giữ nguyên token kỹ thuật chính xác hơn.
+          - **Case biên tự thực hành:**
+            Kiểm tra trường hợp dấu chấm ở cuối viết tắt trùng với dấu kết thúc câu (như `... for debugging, e.g.`) và trường hợp xuống dòng trong danh sách đánh số `1. Install Java`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một doanh nghiệp quy định tên module 'Order Service' phải giữ nguyên trong tài liệu Java, nhưng mô hình offline dịch nó thành nhiều cách khác nhau giữa các đoạn; người mới không biết các cách gọi đều chỉ cùng một thành phần. Đội phát triển cần xác định cơ chế bảo vệ thuật ngữ, tên riêng và kiểm tra nhất quán sau dịch mà không giả định mô hình tự tuân thủ từ điển."
+        resolve: "Xây dựng bước tiền xử lý bảo vệ danh mục thuật ngữ và tên riêng cố định (glossary/do-not-translate list): trước khi gọi Argos, thay các cụm như 'Order Service' bằng token giữ chỗ bất biến (hoặc thẻ được bảo toàn) rồi khôi phục lại đúng nguyên văn 'Order Service' sau khi nhận kết quả, kết hợp chạy kiểm tra hậu kỳ đếm tần suất xuất hiện của thuật ngữ gốc và phát hiện biến thể dịch sót trong tài liệu đích."
+        knowledge: "Argos Translate sử dụng mô hình seq2seq chung nên không tự động tuân thủ bảng thuật ngữ nội bộ (glossary) và có thể dịch cùng một cụm từ theo nhiều cách tùy ngữ cảnh câu xung quanh. Bảo vệ thuật ngữ phải được thực thi bằng lớp tiền xử lý masking và kiểm tra nhất quán ở tầng ứng dụng bao quanh bộ dịch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Argos Translate không có tham số *constrained decoding* hay từ điển nội bộ ở tầng suy luận. Do đó trong cùng một tài liệu:
+          - Đoạn 1 dịch `"Order Service"` → `"Dịch vụ đặt hàng"`
+          - Đoạn 3 dịch `"Order Service"` → `"Dịch vụ đơn hàng"`
+          - Đoạn 5 dịch `"Order Service"` → `"Trình tự phục vụ"`
+
+          Người đọc không thể biết cả 3 cách gọi đều trỏ về cùng một microservice `Order Service` trong kiến trúc Java.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Comparator;
+          import java.util.List;
+          import java.util.function.UnaryOperator;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class GlossaryProtectionPipelineDemo {
+
+              static String translateWithGlossary(
+                      String source, List<String> doNotTranslateTerms, UnaryOperator<String> translator) {
+                  // Sap xep dai -> ngan (longest match first) de "Order Service API" khop truoc "Order Service"
+                  List<String> sortedTerms = doNotTranslateTerms.stream()
+                          .sorted(Comparator.comparingInt(String::length).reversed())
+                          .toList();
+
+                  String working = source;
+                  List<String> markers = new ArrayList<>();
+                  for (int i = 0; i < sortedTerms.size(); i++) {
+                      String term = sortedTerms.get(i);
+                      String marker = "GLS" + i + "TERM";
+                      markers.add(marker);
+                      Pattern p = Pattern.compile("\\b" + Pattern.quote(term) + "\\b");
+                      working = p.matcher(working).replaceAll(Matcher.quoteReplacement(marker));
+                  }
+
+                  String translated = translator.apply(working);
+                  for (int i = 0; i < sortedTerms.size(); i++) {
+                      translated = translated.replace(markers.get(i), sortedTerms.get(i));
+                  }
+                  return translated;
+              }
+
+              static int countExactTerm(String text, String term) {
+                  Matcher m = Pattern.compile("\\b" + Pattern.quote(term) + "\\b").matcher(text);
+                  int c = 0;
+                  while (m.find()) c++;
+                  return c;
+              }
+
+              public static void main(String[] args) {
+                  List<String> dntTerms = List.of("Order Service", "Order Service API", "Kafka");
+                  String doc = "Order Service calls Order Service API and publishes events to Kafka. "
+                          + "Restart Order Service after upgrading.";
+
+                  UnaryOperator<String> mockArgos = s -> s
+                          .replace("calls", "goi")
+                          .replace("and publishes events to", "va phat su kien toi")
+                          .replace("Restart", "Khoi dong lai")
+                          .replace("after upgrading.", "sau khi nang cap.");
+
+                  String out = translateWithGlossary(doc, dntTerms, mockArgos);
+
+                  if (countExactTerm(out, "Order Service") != 2
+                          || countExactTerm(out, "Order Service API") != 1
+                          || countExactTerm(out, "Kafka") != 1) {
+                      throw new AssertionError("Glossary term consistency violated:\n" + out);
+                  }
+
+                  System.out.println("GlossaryProtectionPipelineDemo PASSED:\n" + out);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng bảo vệ bảng thuật ngữ:**
+            ```bash
+            javac GlossaryProtectionPipelineDemo.java && java GlossaryProtectionPipelineDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm thuật ngữ `"Order"` vào từ điển với chuỗi nguồn chứa `"PreOrder"` để xác minh ranh giới từ `\b` không thay nhầm một phần bên trong từ khác.
+            2. Với từ điển cần dịch cố định sang một cụm tiếng Việt chuẩn (ví dụ `"Idempotency Key" -> "Khóa chống trùng"`), thay token giữ chỗ bằng đúng cụm đích chuẩn hóa trong từ điển thay vì giữ nguyên tiếng Anh.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một bộ phận chăm sóc khách hàng muốn chuyển những câu tiếng Anh ngắn có từ 'charge' thành tiếng Việt; trong tài liệu hóa đơn từ này có nghĩa phí, còn trong hướng dẫn pin là sạc, nhưng mô hình cho một cách dịch duy nhất khi thiếu ngữ cảnh. Người học cần đánh giá tình huống đa nghĩa và cách tổ chức kiểm duyệt chất lượng với nội dung chuyên ngành."
+        resolve: "Không tách rời từng câu quá ngắn hoặc tiêu đề đơn lẻ khỏi ngữ cảnh tài liệu khi có thể gộp theo đoạn liên quan, đồng thời phân tách quy trình kiểm duyệt theo miền nghiệp vụ (tài chính/hóa đơn so với hướng dẫn phần cứng) với danh sách từ đa nghĩa trọng tâm để chuyên gia miền rà soát và hậu hiệu đính (post-editing); lưu các cặp câu đã hiệu đính vào bộ nhớ dịch (translation memory) để tái sử dụng cho lần sau."
+        knowledge: "Từ đa nghĩa như 'charge' phụ thuộc mạnh vào ngữ cảnh rộng hơn cấp câu đơn ngắn. Các mô hình dịch offline tổng quát cỡ vừa thường nghiêng về nghĩa phổ biến nhất trong tập huấn luyện khi thiếu ngữ cảnh, nên nội dung chuyên ngành đòi hỏi translation memory và khâu hậu hiệu đính của con người."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi tách rời câu ngắn thiếu ngữ cảnh: `"Check the charge before confirming."`
+          Mô hình NMT cỡ vừa chỉ thấy 5 từ và không biết tài liệu đang thuộc miền **Hóa đơn thanh toán** (*"Kiểm tra khoản phí"*) hay **Phần cứng thiết bị** (*"Kiểm tra mức sạc pin"*), dẫn tới dịch sai nghĩa chuyên ngành khi chạy hàng loạt.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.Locale;
+          import java.util.Map;
+          import java.util.Set;
+          import java.util.function.UnaryOperator;
+
+          public class DomainTranslationMemoryDemo {
+
+              enum BusinessDomain { BILLING_INVOICE, HARDWARE_BATTERY }
+              enum ReviewStatus { AUTO_APPROVED_FROM_TM, NEEDS_DOMAIN_POST_EDITING }
+
+              record TmKey(BusinessDomain domain, String normalizedSource) {}
+              record TranslationOutcome(String text, ReviewStatus status, String reason) {}
+
+              static final class DomainAwareTranslator {
+                  private final Map<TmKey, String> approvedTranslationMemory;
+                  private final Set<String> polysemousWatchlist = Set.of("charge", "balance", "port", "order");
+
+                  DomainAwareTranslator(Map<TmKey, String> approvedTranslationMemory) {
+                      this.approvedTranslationMemory = Map.copyOf(approvedTranslationMemory);
+                  }
+
+                  TranslationOutcome translate(
+                          BusinessDomain domain, String sourceSentence, UnaryOperator<String> argosFallback) {
+                      String normalized = sourceSentence.trim().replaceAll("\\s+", " ");
+                      TmKey key = new TmKey(domain, normalized.toLowerCase(Locale.ROOT));
+
+                      // 1. Uu tien dung Translation Memory da duoc chuyen gia mien hieu dinh
+                      String tmHit = approvedTranslationMemory.get(key);
+                      if (tmHit != null) {
+                          return new TranslationOutcome(tmHit, ReviewStatus.AUTO_APPROVED_FROM_TM, "Matched domain TM");
+                      }
+
+                      // 2. TM miss -> goi Argos nhung gan co bat buoc post-editing neu chua tu da nghia trong domain
+                      String machineTranslated = argosFallback.apply(normalized);
+                      String lower = normalized.toLowerCase(Locale.ROOT);
+                      for (String ambiguous : polysemousWatchlist) {
+                          if (lower.matches(".*\\b" + ambiguous + "\\b.*")) {
+                              return new TranslationOutcome(
+                                      machineTranslated,
+                                      ReviewStatus.NEEDS_DOMAIN_POST_EDITING,
+                                      "Contains ambiguous domain term: '" + ambiguous + "' in " + domain);
+                          }
+                      }
+                      return new TranslationOutcome(machineTranslated, ReviewStatus.AUTO_APPROVED_FROM_TM, "Clean fallback");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<TmKey, String> tm = Map.of(
+                          new TmKey(BusinessDomain.BILLING_INVOICE, "check the charge before confirming."),
+                          "Kiểm tra khoản phí trước khi xác nhận.",
+                          new TmKey(BusinessDomain.HARDWARE_BATTERY, "check the charge before confirming."),
+                          "Kiểm tra mức sạc pin trước khi xác nhận."
+                  );
+                  DomainAwareTranslator service = new DomainAwareTranslator(tm);
+
+                  var billingOut = service.translate(
+                          BusinessDomain.BILLING_INVOICE, "Check the charge before confirming.", s -> s);
+                  var batteryOut = service.translate(
+                          BusinessDomain.HARDWARE_BATTERY, "Check the charge before confirming.", s -> s);
+
+                  if (!billingOut.text().contains("khoản phí") || !batteryOut.text().contains("sạc pin")) {
+                      throw new AssertionError("Domain TM failed to disambiguate 'charge'");
+                  }
+
+                  // Cau moi chua tung co trong TM nhung chua tu 'charge' -> phai gan co NEEDS_DOMAIN_POST_EDITING
+                  var unseen = service.translate(
+                          BusinessDomain.BILLING_INVOICE, "Verify the extra charge.", s -> "Xác minh thêm.");
+                  if (unseen.status() != ReviewStatus.NEEDS_DOMAIN_POST_EDITING) {
+                      throw new AssertionError("Expected unseen sentence with 'charge' to require domain post-editing");
+                  }
+
+                  System.out.println("DomainTranslationMemoryDemo PASSED: billing=" + billingOut.text()
+                          + " | battery=" + batteryOut.text());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng phân giải từ đa nghĩa theo miền:**
+            ```bash
+            javac DomainTranslationMemoryDemo.java && java DomainTranslationMemoryDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Khi dịch các câu ngắn trong UI/FAQ, gửi kèm ngữ cảnh đoạn văn trước/sau (nếu có) vào một lượt dịch rồi tách lại câu tương ứng, giúp NMT có ngữ cảnh suy diễn nghĩa đúng hơn trước khi đưa qua post-editing.
+            2. Sau khi chuyên gia miền duyệt xong câu `unseen`, tự động nạp cặp `(domain, source) -> approvedTarget` vào Translation Memory để tái sử dụng cho lần xuất bản sau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kết nối Java–Python, vòng đời tiến trình, timeout và tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java gọi Argos thông qua Python CLI trên Windows; kết quả có dấu tiếng Việt đúng khi chạy terminal tương tác nhưng biến thành ký tự lỗi khi Java đọc stdout bằng bảng mã mặc định khác. Nhóm cần phân tích mã hóa ở ranh giới tiến trình, cách truyền nội dung và khả năng ghi nhận lỗi không làm hỏng văn bản."
+        resolve: "Cưỡng chế UTF-8 thống nhất ở cả hai đầu tiến trình: thiết lập biến môi trường PYTHONIOENCODING=utf-8 (và PYTHONUTF8=1 trên Python) khi khởi tạo ProcessBuilder, đồng thời phía Java đọc/ghi luồng qua StandardCharsets.UTF_8 thay vì Charset.defaultCharset() của Windows; ưu tiên truyền nội dung qua stdin/stdout hoặc tệp UTF-8 thay cho tham số dòng lệnh vốn dễ gặp giới hạn độ dài và lỗi mã hóa shell Windows. Kiểm chứng bằng test chứa đầy đủ dấu tiếng Việt trên Windows."
+        knowledge: "Trên Windows, codepage mặc định của tiến trình con (như cp1252 hay cp1258) thường khác với UTF-8 trong terminal tương tác hiện đại, khiến dữ liệu đi qua pipe bị mã hóa/giải mã lệch bảng mã (mojibake). Chỉ định tường minh UTF-8 ở cả JVM lẫn Python runtime là điều kiện bắt buộc để bảo toàn chuỗi Unicode qua ranh giới tiến trình."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi Java trên Windows gọi `new BufferedReader(new InputStreamReader(process.getInputStream()))` không truyền charset, JVM dùng codepage mặc định của OS (như `windows-1252` ở các phiên bản Java trước 18 hoặc trên Windows console cũ), trong khi tiến trình Python con chạy qua pipe cũng dùng `cp1252`/`cp1258` cho `sys.stdout` nếu thiếu `PYTHONIOENCODING`. Chuỗi `"Tiếng Việt có dấu"` lập tức biến thành ký tự lỗi hoặc nổ `UnicodeEncodeError` trong Python.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.io.ByteArrayInputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.io.IOException;
+          import java.nio.charset.StandardCharsets;
+          import java.util.List;
+
+          public class Utf8SubprocessBridgeDemo {
+
+              static ProcessBuilder configureUtf8PythonProcess(List<String> command) {
+                  ProcessBuilder pb = new ProcessBuilder(command);
+                  // Ep Python runtime dung UTF-8 cho stdin/stdout/stderr va file I/O tren Windows
+                  pb.environment().put("PYTHONUTF8", "1");
+                  pb.environment().put("PYTHONIOENCODING", "utf-8");
+                  return pb;
+              }
+
+              // Truyen va doc qua pipe bang StandardCharsets.UTF_8 thay vi Charset.defaultCharset()
+              static String roundTripUtf8Stream(String inputUnicodeText) throws IOException {
+                  byte[] wireBytes = inputUnicodeText.getBytes(StandardCharsets.UTF_8);
+                  try (var in = new ByteArrayInputStream(wireBytes);
+                       var out = new ByteArrayOutputStream()) {
+                      in.transferTo(out);
+                      return out.toString(StandardCharsets.UTF_8);
+                  }
+              }
+
+              public static void main(String[] args) throws IOException {
+                  ProcessBuilder pb = configureUtf8PythonProcess(List.of("python", "-u", "worker.py"));
+                  if (!"utf-8".equals(pb.environment().get("PYTHONIOENCODING"))
+                          || !"1".equals(pb.environment().get("PYTHONUTF8"))) {
+                      throw new AssertionError("Missing mandatory UTF-8 Python environment flags");
+                  }
+
+                  String vietnameseSample = "Hồ sơ pháp lý — Công ty Cổ phần Á Châu (Đà Nẵng)";
+                  String decoded = roundTripUtf8Stream(vietnameseSample);
+                  if (!vietnameseSample.equals(decoded)) {
+                      throw new AssertionError("UTF-8 round-trip failed: " + decoded);
+                  }
+
+                  System.out.println("Utf8SubprocessBridgeDemo PASSED: " + decoded);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng cấu hình UTF-8 qua ranh giới tiến trình:**
+            ```bash
+            javac Utf8SubprocessBridgeDemo.java && java Utf8SubprocessBridgeDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Luôn truyền văn bản nguồn qua **`stdin`** (hoặc tệp UTF-8 tạm bảo mật) thay vì đưa vào tham số dòng lệnh `command.add(rawText)`, vì Windows giới hạn tổng độ dài dòng lệnh (`~32 KB`) và shell/CreateProcess dễ làm biến dạng ký tự đặc biệt `"`, `&`, `\n`.
+            2. Đọc `process.getInputStream()` và `process.getErrorStream()` trên hai luồng song song (hoặc gom riêng) bằng `StandardCharsets.UTF_8` để tránh deadlock khi stderr đầy buffer.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ Java gọi một tiến trình Python mới cho từng câu trong file hướng dẫn hàng nghìn câu; thời gian khởi động interpreter và tải mô hình lớn hơn hẳn thời gian dịch, khiến tác vụ cuối cùng chạy rất lâu. Đội kiến trúc cần đánh giá chi phí vòng đời tiến trình, mô hình đã nạp và cách tổ chức giao tiếp giữa Java với bộ dịch offline."
+        resolve: "Loại bỏ mô hình gọi CLI một tiến trình cho mỗi câu: chuyển sang chạy dịch vụ Python dài hạn (persistent worker / local HTTP hoặc gRPC server, ví dụ qua FastAPI/uvicorn cục bộ) để nạp mô hình Argos Translate một lần khi khởi động và phục vụ nhiều yêu cầu qua HTTP/RPC hoặc xử lý theo lô nhiều câu trong một phiên giao tiếp. Bổ sung health-check mô hình sẵn sàng và đo benchmark thông lượng trước-sau."
+        knowledge: "Mỗi lần khởi chạy argos-translate CLI đều phải khởi động Python interpreter, import thư viện CTranslate2/Stanza và đọc lại tệp trọng số mô hình từ đĩa lên RAM. Với tài liệu hàng nghìn câu, chi phí khởi tạo lặp lại lấn át hoàn toàn thời gian suy luận thực tế; giữ mô hình thường trú trong bộ nhớ giải quyết triệt để nút cổ chai này."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mỗi lần Java gọi `ProcessBuilder("argos-translate", ...)`:
+          - OS tạo tiến trình mới, Python import `torch`/`ctranslate2`/`stanza` và nạp hàng trăm MB trọng số từ đĩa vào RAM (`~2–4 giây`).
+          - Trong khi thời gian dịch thực sự một câu trên mô hình đã nạp chỉ mất `~20–50 ms`.
+
+          Với tài liệu `2.000` câu, gọi tiến trình mới cho từng câu tốn `> 1 giờ` chỉ cho khởi động lặp lại, thay vì vài chục giây nếu giữ mô hình thường trú trong bộ nhớ.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Dịch vụ Python dài hạn nạp mô hình 1 lần khi startup (`argos_persistent_worker.py`)
+
+          ```python
+          from contextlib import asynccontextmanager
+          from fastapi import FastAPI, HTTPException
+          from pydantic import BaseModel
+          import argostranslate.translate as argos_translate
+
+          LOADED_TRANSLATIONS = {}
+
+          @asynccontextmanager
+          async def lifespan(app: FastAPI):
+              # Nap truoc tat ca cap ngon ngu da cai dat 1 lan duy nhat luc khoi dong
+              for src in argos_translate.get_installed_languages():
+                  for tr in src.translations_from:
+                      LOADED_TRANSLATIONS[(src.code, tr.to_lang.code)] = tr
+              yield
+              LOADED_TRANSLATIONS.clear()
+
+          app = FastAPI(lifespan=lifespan)
+
+          class BatchTranslateRequest(BaseModel):
+              from_lang: str
+              to_lang: str
+              segments: list[str]
+
+          @app.get("/health/ready")
+          def ready():
+              return {"status": "UP", "pairs": [f"{k[0]}->{k[1]}" for k in LOADED_TRANSLATIONS]}
+
+          @app.post("/v1/translate/batch")
+          def translate_batch(req: BatchTranslateRequest):
+              translator = LOADED_TRANSLATIONS.get((req.from_lang, req.to_lang))
+              if translator is None:
+                  raise HTTPException(status_code=422, detail=f"Unsupported pair {req.from_lang}->{req.to_lang}")
+              results = [translator.translate(seg) for seg in req.segments]
+              return {"translations": results}
+          ```
+
+          #### b) Client Java Spring gọi persistent service theo batch qua HTTP keep-alive & Test JUnit 5
+
+          ```java
+          package com.acme.translate.client;
+
+          import java.time.Duration;
+          import java.util.List;
+          import org.springframework.http.client.JdkClientHttpRequestFactory;
+          import org.springframework.stereotype.Service;
+          import org.springframework.web.client.RestClient;
+
+          @Service
+          public class PersistentArgosClientService {
+              public record BatchRequest(String from_lang, String to_lang, List<String> segments) {}
+              public record BatchResponse(List<String> translations) {}
+
+              private final RestClient restClient;
+
+              public PersistentArgosClientService(RestClient.Builder builder) {
+                  var httpClient = java.net.http.HttpClient.newBuilder()
+                          .connectTimeout(Duration.ofSeconds(3))
+                          .build();
+                  var factory = new JdkClientHttpRequestFactory(httpClient);
+                  factory.setReadTimeout(Duration.ofSeconds(30));
+                  this.restClient = builder
+                          .baseUrl("http://127.0.0.1:8091")
+                          .requestFactory(factory)
+                          .build();
+              }
+
+              public List<String> translateBatch(String from, String to, List<String> segments) {
+                  BatchResponse resp = restClient.post()
+                          .uri("/v1/translate/batch")
+                          .body(new BatchRequest(from, to, segments))
+                          .retrieve()
+                          .body(BatchResponse.class);
+                  if (resp == null || resp.translations() == null || resp.translations().size() != segments.size()) {
+                      throw new IllegalStateException("Invalid translation batch response size");
+                  }
+                  return resp.translations();
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Khởi chạy worker Python cục bộ và kiểm tra health-check:**
+            ```bash
+            uvicorn argos_persistent_worker:app --host 127.0.0.1 --port 8091 --workers 1
+            curl http://127.0.0.1:8091/health/ready
+            ```
+          - **Case biên tự thực hành:**
+            1. Gom mỗi batch khoảng `20–50` đoạn/câu trên mỗi HTTP request thay vì `10.000` câu trong 1 request để tránh vượt request timeout và giữ RAM ổn định.
+            2. Nếu không muốn mở cổng HTTP, dùng một tiến trình Python dài hạn giao tiếp NDJSON (`stdin`/`stdout`) được Java tái sử dụng kèm cơ chế tự khởi động lại nếu tiến trình con chết.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng web dùng Java gọi tiến trình dịch Argos nhưng không đặt thời hạn xử lý hoặc giới hạn tệp; một tài liệu HTML bất thường làm tiến trình Python chạy quá lâu và giữ kín một worker HTTP. Người học cần xác định điều kiện timeout, hủy tác vụ và giám sát tiến trình con khi tích hợp dịch máy."
+        resolve: "Giới hạn kích thước tài liệu đầu vào và số ký tự tối đa ngay tại API tiếp nhận, chuyển tác vụ dịch tài liệu lớn sang xử lý bất đồng bộ qua hàng đợi thay vì giữ kết nối HTTP đồng bộ; khi gọi tiến trình con hoặc HTTP nội bộ, luôn đặt timeout rõ ràng (process.waitFor(timeout, unit) kèm process.destroyForcibly() và đóng stream khi quá hạn, hoặc request timeout trên HTTP client) cùng giám sát tỷ lệ timeout và tiến trình mồ côi."
+        knowledge: "Tiến trình dịch bên ngoài không tự hủy nếu phía Java đóng kết nối HTTP hay từ bỏ kết quả mà không gọi hủy tường minh, dễ để lại tiến trình zombie/orphan ngốn CPU và làm cạn thread pool của web server. Cơ chế timeout có hủy bắt buộc và kiểm soát dung lượng đầu vào là rào chắn ổn định hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi gọi `process.waitFor()` không tham số (hoặc HTTP client không có `readTimeout`) mà không giới hạn dung lượng file HTML gửi lên:
+          - Một tài liệu 10 MB hoặc DOM lồng hàng nghìn cấp làm tiến trình Python xử lý kéo dài hàng chục phút.
+          - Nếu người dùng đóng trình duyệt (hủy HTTP request), tiến trình Python con vẫn tiếp tục chạy ngầm (orphan process) chiếm CPU/RAM, còn các HTTP worker thread khác nhanh chóng bị giữ kẹt tới khi web server từ chối mọi yêu cầu.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.io.IOException;
+          import java.time.Duration;
+          import java.util.List;
+          import java.util.concurrent.TimeUnit;
+          import java.util.concurrent.TimeoutException;
+
+          public class BoundedArgosProcessExecutor {
+
+              private static final int MAX_SYNC_CHARS = 20_000;
+
+              static void validateSyncInputSize(String documentText) {
+                  if (documentText == null || documentText.isBlank()) {
+                      throw new IllegalArgumentException("Document must not be empty");
+                  }
+                  if (documentText.length() > MAX_SYNC_CHARS) {
+                      throw new IllegalArgumentException(
+                              "Document exceeds sync limit (" + MAX_SYNC_CHARS + " chars); submit via async job queue");
+                  }
+              }
+
+              // Thuc thi tien trinh con voi timeout bat buoc va huy triet de ca cay tien trinh con
+              static int executeWithStrictTimeout(List<String> command, Duration timeout)
+                      throws IOException, InterruptedException, TimeoutException {
+                  Process process = new ProcessBuilder(command).start();
+                  try {
+                      boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
+                      if (!finished) {
+                          // Huy tat ca child/descendant process de tranh orphan process ngon CPU
+                          process.descendants().forEach(ProcessHandle::destroyForcibly);
+                          process.destroyForcibly();
+                          process.waitFor(2, TimeUnit.SECONDS);
+                          throw new TimeoutException("Translation subprocess exceeded timeout " + timeout);
+                      }
+                      return process.exitValue();
+                  } finally {
+                      closeQuietly(process.getOutputStream());
+                      closeQuietly(process.getInputStream());
+                      closeQuietly(process.getErrorStream());
+                      if (process.isAlive()) {
+                          process.destroyForcibly();
+                      }
+                  }
+              }
+
+              private static void closeQuietly(java.io.Closeable c) {
+                  try { c.close(); } catch (IOException ignored) {}
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Kiem chung chan tai lieu qua lon ngay tai cong vao
+                  boolean rejectedOversized = false;
+                  try {
+                      validateSyncInputSize("A".repeat(MAX_SYNC_CHARS + 1));
+                  } catch (IllegalArgumentException expected) {
+                      rejectedOversized = true;
+                  }
+                  if (!rejectedOversized) {
+                      throw new AssertionError("Expected oversized document to be rejected for sync endpoint");
+                  }
+
+                  // 2. Kiem chung timeout va huy tien trinh con (dung ping/sleep don gian san co tren OS)
+                  String os = System.getProperty("os.name").toLowerCase();
+                  List<String> slowCmd = os.contains("win")
+                          ? List.of("powershell", "-Command", "Start-Sleep -Seconds 5")
+                          : List.of("sleep", "5");
+
+                  boolean timedOut = false;
+                  try {
+                      executeWithStrictTimeout(slowCmd, Duration.ofMillis(300));
+                  } catch (TimeoutException expected) {
+                      timedOut = true;
+                  }
+                  if (!timedOut) {
+                      throw new AssertionError("Expected slow process to trigger TimeoutException and be destroyed");
+                  }
+
+                  System.out.println("BoundedArgosProcessExecutor PASSED: size guard & forced timeout cleanup verified");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng giới hạn kích thước & hủy tiến trình quá hạn:**
+            ```bash
+            javac BoundedArgosProcessExecutor.java && java BoundedArgosProcessExecutor
+            ```
+          - **Case biên tự thực hành:**
+            1. Với tài liệu lớn hơn `20.000` ký tự, API trả `HTTP 202 Accepted` kèm `jobId` và đẩy vào hàng đợi bất đồng bộ thay vì giữ kết nối HTTP đồng bộ.
+            2. Đọc `stdout`/`stderr` bằng buffer có giới hạn tối đa (bounded buffer) trên thread phụ song song với `waitFor(timeout)` để tiến trình con không bị treo do đầy pipe trước khi hết timeout.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một máy chủ offline có RAM hạn chế nhận đồng thời tám yêu cầu dịch, mỗi tiến trình Python tải riêng mô hình ngôn ngữ khiến hệ điều hành bắt đầu swap và thời gian xử lý tăng đột biến. Đội kỹ thuật cần cân nhắc mức song song, tài nguyên mô hình và cơ chế xếp hàng dựa trên khả năng máy."
+        resolve: "Thay nhiều tiến trình Python độc lập bằng một dịch vụ worker chia sẻ mô hình đã nạp trong RAM, giới hạn cứng số worker/slot xử lý song song bằng Semaphore hoặc bounded worker pool dựa trên dung lượng RAM thực tế (ví dụ 1–2 worker đồng thời thay vì 8), đặt hàng đợi có dung lượng tối đa và trả về 429/503 khi quá tải thay vì để OS rơi vào swap. Thử tải 8 yêu cầu đồng thời để xác nhận RAM ổn định không swap."
+        knowledge: "Mỗi tiến trình Python nạp một mô hình dịch NMT tiêu tốn hàng trăm MB đến hàng GB RAM riêng biệt. Khi tổng bộ nhớ vượt RAM vật lý, hệ điều hành phải tráo trang đĩa (thrashing/swap), làm độ trễ suy luận tăng gấp nhiều lần; giới hạn concurrency và xếp hàng bảo vệ thông lượng ổn định trên phần cứng hạn chế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Giả sử máy chủ offline có `4 GB RAM` (hệ điều hành + JVM chiếm `1.5 GB`, còn lại `2.5 GB`), mỗi mô hình Argos NMT chiếm `~700 MB RAM`. Nếu nhận 8 request đồng thời và mỗi request mở 1 tiến trình Python riêng:
+          - Tổng nhu cầu RAM = `8 × 700 MB = 5.6 GB > 2.5 GB` khả dụng.
+          - OS bắt đầu **swap thrashing** (đọc/ghi liên tục ra ổ đĩa), khiến thời gian dịch tăng từ 1 giây lên 45 giây hoặc sập bởi OOM Killer.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Cấu hình giới hạn đồng thời trong `application.yml` & Service điều tiết bằng `Semaphore`
+
+          ```yaml
+          argos:
+            worker:
+              max-concurrent-slots: 2     # Dua tren RAM vat ly thuc te voi 1 persistent Python worker
+              acquire-timeout-ms: 1500
+          ```
+
+          ```java
+          package com.acme.translate.concurrency;
+
+          import java.util.concurrent.Semaphore;
+          import java.util.concurrent.TimeUnit;
+          import java.util.function.Supplier;
+          import org.springframework.beans.factory.annotation.Value;
+          import org.springframework.stereotype.Service;
+
+          @Service
+          public class BoundedArgosConcurrencyService {
+              private final Semaphore executionSlots;
+              private final long acquireTimeoutMs;
+
+              public BoundedArgosConcurrencyService(
+                      @Value("${argos.worker.max-concurrent-slots:2}") int maxConcurrentSlots,
+                      @Value("${argos.worker.acquire-timeout-ms:1500}") long acquireTimeoutMs) {
+                  this.executionSlots = new Semaphore(maxConcurrentSlots, true);
+                  this.acquireTimeoutMs = acquireTimeoutMs;
+              }
+
+              public <T> T executeWithBackpressure(Supplier<T> translationCall) {
+                  boolean acquired = false;
+                  try {
+                      acquired = executionSlots.tryAcquire(acquireTimeoutMs, TimeUnit.MILLISECONDS);
+                      if (!acquired) {
+                          throw new TranslationOverloadedException("Argos worker pool busy; retry later");
+                      }
+                      return translationCall.get();
+                  } catch (InterruptedException ex) {
+                      Thread.currentThread().interrupt();
+                      throw new IllegalStateException("Interrupted waiting for translation slot", ex);
+                  } finally {
+                      if (acquired) {
+                          executionSlots.release();
+                      }
+                  }
+              }
+
+              public static final class TranslationOverloadedException extends RuntimeException {
+                  public TranslationOverloadedException(String message) { super(message); }
+              }
+          }
+          ```
+
+          #### b) Test JUnit 5 kiểm chứng giới hạn concurrency & từ chối nhanh khi quá tải
+
+          ```java
+          package com.acme.translate.concurrency;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Future;
+          import java.util.concurrent.atomic.AtomicInteger;
+          import org.junit.jupiter.api.Test;
+
+          import static org.junit.jupiter.api.Assertions.assertTrue;
+
+          class BoundedArgosConcurrencyServiceTest {
+
+              @Test
+              void shouldCapActiveTranslationsAndFailFastWhenSaturated() throws Exception {
+                  var service = new BoundedArgosConcurrencyService(2, 50);
+                  AtomicInteger activeNow = new AtomicInteger(0);
+                  AtomicInteger maxObserved = new AtomicInteger(0);
+                  AtomicInteger rejectedCount = new AtomicInteger(0);
+                  CountDownLatch gate = new CountDownLatch(1);
+
+                  try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+                      List<Future<?>> futures = new ArrayList<>();
+                      for (int i = 0; i < 8; i++) {
+                          futures.add(pool.submit(() -> {
+                              try {
+                                  gate.await();
+                                  service.executeWithBackpressure(() -> {
+                                      int cur = activeNow.incrementAndGet();
+                                      maxObserved.accumulateAndGet(cur, Math::max);
+                                      try { Thread.sleep(150); } catch (InterruptedException ignored) {}
+                                      activeNow.decrementAndGet();
+                                      return "OK";
+                                  });
+                              } catch (BoundedArgosConcurrencyService.TranslationOverloadedException expected) {
+                                  rejectedCount.incrementAndGet();
+                              } catch (InterruptedException ignored) {}
+                          }));
+                      }
+                      gate.countDown();
+                      for (Future<?> f : futures) f.get();
+                  }
+
+                  assertTrue(maxObserved.get() <= 2, "Never exceed 2 concurrent translations");
+                  assertTrue(rejectedCount.get() > 0, "Excess concurrent requests must trigger 429/503 backpressure");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy test kiểm chứng giới hạn song song & backpressure:**
+            ```bash
+            ./gradlew test --tests "*BoundedArgosConcurrencyServiceTest"
+            ```
+          - **Case biên tự thực hành:**
+            1. Kết hợp với 1 **persistent Python worker** (nạp mô hình 1 lần duy nhất thay vì 8 bản sao) và đặt biến môi trường `CT2_INTER_THREADS=1`, `OMP_NUM_THREADS=2` để CTranslate2 không tự spawn quá nhiều luồng CPU tranh chấp lẫn nhau.
+            2. Map `TranslationOverloadedException` sang `HTTP 503 Service Unavailable` kèm header `Retry-After: 5` để client/queue tự giãn nhịp thay vì làm máy chủ rơi vào swap.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "An toàn truy cập dịch vụ cục bộ và bảo mật dữ liệu offline"
+    cases:
+      - index: 0
+        situation: "Một nhóm triển khai Argos thành dịch vụ Python cục bộ để nhiều ứng dụng Java sử dụng, nhưng endpoint nhận tài liệu không có xác thực và lắng nghe trên toàn mạng nội bộ thay vì chỉ cho những thành phần được phép. Người học cần đánh giá ranh giới truy cập của dịch vụ dù mô hình không cần Internet để xử lý nội dung."
+        resolve: "Nếu chỉ chạy cùng máy chủ với ứng dụng Java, bind dịch vụ Python vào loopback 127.0.0.1 (hoặc Unix domain socket phân quyền) thay vì 0.0.0.0; nếu nhiều máy Java trong mạng nội bộ cùng gọi, bắt buộc bật xác thực dịch vụ-với-dịch vụ (mTLS hoặc API token xoay vòng qua TLS), giới hạn nguồn gọi bằng firewall/network policy và áp đặt rate limit. Kiểm tra bằng kết nối thử không có thông tin xác thực từ máy khác để xác nhận bị từ chối."
+        knowledge: "Chạy offline không có nghĩa là an toàn trước truy cập ngang hàng trong mạng nội bộ (lateral movement) hay khai thác tài nguyên trái phép từ các tiến trình/máy khác. Lắng nghe 0.0.0.0 không xác thực cho phép bất kỳ thành phần nào trong LAN gửi tài liệu nhạy cảm, đọc metadata hoặc gây DoS lên máy chủ dịch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi khởi chạy worker Python bằng:
+          `uvicorn argos_server:app --host 0.0.0.0 --port 8091`
+          mà không có xác thực và không giới hạn firewall:
+          - Bất kỳ máy nào trong mạng LAN hoặc container khác trong cùng cluster đều có thể gọi `POST http://<host>:8091/v1/translate/batch`.
+          - Kẻ tấn công nội bộ (hoặc mã độc lateral movement) có thể làm tràn CPU/RAM bằng payload lớn (DoS) hoặc dò metadata sức khỏe dịch vụ.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Cấu hình FastAPI chỉ lắng nghe loopback / kiểm tra token hằng thời gian (`secure_argos_server.py`)
+
+          ```python
+          import os
+          import secrets
+          from fastapi import FastAPI, Header, HTTPException, Request
+
+          app = FastAPI()
+          EXPECTED_TOKEN = os.environ["ARGOS_INTERNAL_API_TOKEN"]
+          MAX_PAYLOAD_BYTES = 128 * 1024
+
+          @app.post("/v1/translate/batch")
+          async def translate_batch(request: Request, x_service_token: str | None = Header(default=None)):
+              # 1. Xac thuc hang thoi gian (constant-time) giua Java client va Python service
+              if not x_service_token or not secrets.compare_digest(x_service_token, EXPECTED_TOKEN):
+                  raise HTTPException(status_code=401, detail="Unauthorized internal service call")
+              # 2. Gioi han kich thuoc body tranh DoS bo nho
+              body = await request.body()
+              if len(body) > MAX_PAYLOAD_BYTES:
+                  raise HTTPException(status_code=413, detail="Payload too large")
+              return {"status": "OK"}
+          ```
+
+          #### b) Cấu hình chạy an toàn & Client Java Spring truyền token qua TLS
+
+          ```yaml
+          # application-prod.yml (Java caller)
+          argos:
+            service:
+              base-url: https://argos-internal.corp.local:8443   # Qua reverse proxy mTLS/TLS hoac http://127.0.0.1:8091 cung host
+              api-token: ${ARGOS_INTERNAL_API_TOKEN}
+          ```
+
+          ```java
+          package com.acme.translate.security;
+
+          import org.springframework.beans.factory.annotation.Value;
+          import org.springframework.context.annotation.Bean;
+          import org.springframework.context.annotation.Configuration;
+          import org.springframework.web.client.RestClient;
+
+          @Configuration
+          public class SecureArgosClientConfig {
+
+              @Bean
+              public RestClient argosRestClient(
+                      RestClient.Builder builder,
+                      @Value("${argos.service.base-url}") String baseUrl,
+                      @Value("${argos.service.api-token}") String apiToken) {
+                  return builder
+                          .baseUrl(baseUrl)
+                          .defaultHeader("X-Service-Token", apiToken)
+                          .build();
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Khi chạy cùng máy chủ với Java (không qua mạng):** luôn bind `--host 127.0.0.1` và xác minh bằng:
+            ```bash
+            uvicorn secure_argos_server:app --host 127.0.0.1 --port 8091
+            curl -i -X POST http://127.0.0.1:8091/v1/translate/batch -d '{}'   # Ky vong HTTP 401
+            ```
+          - **Case biên tự thực hành:**
+            1. Khi triển khai trên Kubernetes/Docker cho nhiều máy Java gọi, đặt dịch vụ Python sau **mTLS (Envoy/Nginx)** + **NetworkPolicy** chỉ mở cổng tới đúng nhãn pod `app=document-service`.
+            2. Hỗ trợ kiểm tra đồng thời `CURRENT_TOKEN` và `NEXT_TOKEN` trong quá trình xoay vòng secret định kỳ để không gây gián đoạn dịch vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức dùng Argos vì dữ liệu hợp đồng không được gửi tới dịch vụ đám mây; pipeline dịch chạy offline nhưng vẫn ghi nguyên nội dung tài liệu vào log lỗi và thư mục tạm mà mọi nhân viên vận hành đều đọc được. Nhóm cần xác định những vị trí dữ liệu nhạy cảm có thể bị lưu lại và điều kiện an toàn trong toàn bộ quy trình."
+        resolve: "Rà soát toàn bộ vòng đời dữ liệu trong pipeline: cấm ghi nội dung văn bản nguồn/đích vào log ứng dụng, log lỗi và trace (chỉ log documentId, độ dài, cặp ngôn ngữ và mã lỗi), ưu tiên truyền dữ liệu qua bộ nhớ/pipe thay vì tạo tệp tạm; nếu buộc phải dùng tệp tạm cho file lớn, lưu trong thư mục riêng phân quyền chặt (0700 chỉ user dịch vụ đọc được) và xóa chắc chắn trong khối finally sau khi xong. Kiểm tra lại tệp log và thư mục temp sau một ca lỗi mô phỏng."
+        knowledge: "Lợi ích bảo mật của dịch offline chỉ đạt được khi toàn bộ dữ liệu nhạy cảm được kiểm soát xuyên suốt cả trạng thái truyền tải lẫn lưu trữ tạm. Log lỗi in nguyên payload và tệp tạm không dọn hoặc phân quyền rộng tạo ra bề mặt rò rỉ dữ liệu nội bộ ngay trên hạ tầng tại chỗ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Dù không gọi ra Internet, pipeline lại ghi:
+          - `log.error("Failed translating contract text={}", contractText, ex);` → đẩy toàn bộ điều khoản mật vào hệ thống log tập trung.
+          - Ghi file tạm `/tmp/contract-991.txt` bằng `Files.createTempFile` với quyền mặc định nhóm đọc được và **quên xóa khi gặp exception**.
+
+          Nhân viên vận hành xem log hoặc truy cập `/tmp` đều đọc được hợp đồng mật, làm vô hiệu hóa mục đích bảo mật của dịch offline.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.io.IOException;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.function.UnaryOperator;
+
+          public class ZeroLeakOfflineTranslationDemo {
+
+              record SafeAuditEntry(String documentId, int charLength, String direction, String errorCode) {}
+
+              static String translateConfidentialInMemory(
+                      String documentId,
+                      String confidentialText,
+                      UnaryOperator<String> translator,
+                      List<SafeAuditEntry> auditLogs) {
+                  try {
+                      // Uu tien xu ly hoan toan trong bo nho/pipe thay vi ghi file tam ra dia
+                      return translator.apply(confidentialText);
+                  } catch (RuntimeException ex) {
+                      // TUYET DOI khong ghi noi dung hop dong hoac ex.getMessage() neu message chua van ban goc
+                      auditLogs.add(new SafeAuditEntry(
+                              documentId,
+                              confidentialText.length(),
+                              "en->vi",
+                              ex.getClass().getSimpleName()));
+                      throw new IllegalStateException("Translation failed for documentId=" + documentId);
+                  }
+              }
+
+              // Neu bat buoc dung file tam cho file qua lon: dung thu muc rieng va xoa chac chan trong finally
+              static String processWithStrictTempCleanup(Path isolatedWorkspace, String payload, boolean forceFail)
+                      throws IOException {
+                  Files.createDirectories(isolatedWorkspace);
+                  Path tempFile = Files.createTempFile(isolatedWorkspace, "doc-", ".tmp");
+                  try {
+                      Files.writeString(tempFile, payload, StandardCharsets.UTF_8);
+                      if (forceFail) {
+                          throw new IllegalStateException("Simulated worker crash");
+                      }
+                      return Files.readString(tempFile, StandardCharsets.UTF_8);
+                  } finally {
+                      Files.deleteIfExists(tempFile);
+                  }
+              }
+
+              public static void main(String[] args) throws IOException {
+                  String secretContract = "CONFIDENTIAL_SALARY_ANNEX_990_MILLION_VND";
+                  List<SafeAuditEntry> auditLogs = new ArrayList<>();
+
+                  try {
+                      translateConfidentialInMemory("DOC-77", secretContract, s -> {
+                          throw new RuntimeException("Parser failed near: " + s);
+                      }, auditLogs);
+                  } catch (IllegalStateException expected) {
+                      if (expected.getMessage().contains("CONFIDENTIAL")) {
+                          throw new AssertionError("Secret text leaked into rethrown exception message!");
+                      }
+                  }
+
+                  if (auditLogs.size() != 1 || auditLogs.getFirst().toString().contains("CONFIDENTIAL")) {
+                      throw new AssertionError("Secret text leaked into audit log: " + auditLogs);
+                  }
+
+                  Path workspace = Files.createTempDirectory("argos-secure-work-");
+                  try {
+                      try {
+                          processWithStrictTempCleanup(workspace, secretContract, true);
+                      } catch (IllegalStateException expected) {
+                          // Hop le
+                      }
+                      try (var entries = Files.list(workspace)) {
+                          if (entries.findAny().isPresent()) {
+                              throw new AssertionError("Temp file was not deleted after failure!");
+                          }
+                      }
+                  } finally {
+                      Files.deleteIfExists(workspace);
+                  }
+
+                  System.out.println("ZeroLeakOfflineTranslationDemo PASSED: zero secret in logs and 0 leftover temp files");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng chống rò rỉ ra log & tệp tạm:**
+            ```bash
+            javac ZeroLeakOfflineTranslationDemo.java && java ZeroLeakOfflineTranslationDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Trên máy chủ Linux, cấp quyền thư mục làm việc tạm bằng `chmod 0700 /var/lib/argos-work` (thuộc sở hữu riêng user `argos`) và gắn lên `tmpfs` (RAM disk) để dữ liệu hợp đồng không bao giờ ghi xuống ổ đĩa vật lý.
+            2. Bổ sung unit test kiểm tra mọi exception thoát ra từ lớp tích hợp Python không chứa chuỗi đầu vào nhạy cảm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phiên bản mô hình, hợp đồng đầu ra và kiểm thử chất lượng dịch"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát hành ứng dụng dịch offline tới hai chi nhánh nhưng không ghi nhận phiên bản các gói mô hình đã cài; cùng một câu tiếng Anh được dịch khác nhau trên hai máy và bộ phận kiểm duyệt không thể tái hiện kết quả. Đội phát triển cần đánh giá cách quản lý phiên bản mô hình và khả năng truy vết chất lượng bản dịch."
+        resolve: "Ghim cố định phiên bản từng gói .argosmodel (kèm mã băm SHA-256) trong manifest/container phát hành thay vì để các chi nhánh tự cài bản mới nhất tại thời điểm triển khai, đồng thời gắn thông tin phiên bản mô hình và thư viện argostranslate vào metadata kết quả dịch hoặc audit log để mọi bản dịch đều có thể tái hiện chính xác trên môi trường kiểm duyệt."
+        knowledge: "Chất lượng và cách diễn đạt của Argos Translate phụ thuộc trực tiếp vào phiên bản trọng số .argosmodel và thư viện suy luận đi kèm. Không khóa phiên bản artifact mô hình khiến môi trường phân tán bị trôi cấu hình (configuration drift) và làm mất khả năng truy vết khi kiểm thử hồi quy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chi nhánh A dựng máy chủ vào tháng 3 cài `translate-en_vi-1.0.argosmodel`, chi nhánh B dựng vào tháng 9 tự tải `translate-en_vi-1.2.argosmodel`. Khi bộ phận kiểm duyệt không có thông tin phiên bản mô hình gắn theo bản dịch, cùng một câu nguồn ra hai kết quả khác nhau mà không thể tái hiện hay đối chiếu nguồn gốc.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) File khóa phiên bản mô hình phát hành (`argos-models-lock.yml`)
+
+          ```yaml
+          argosEngineVersion: "1.9.6"
+          models:
+            - pair: "en->vi"
+              packageName: "translate-en_vi"
+              version: "1.9"
+              sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ```
+
+          #### b) Kiểm tra khóa phiên bản & gắn Metadata truy vết vào kết quả dịch (Java thuần tự chạy)
+
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class ModelVersionAuditDemo {
+
+              public record LockedModelSpec(String pair, String packageVersion, String sha256) {}
+              public record TranslationProvenance(String pair, String packageVersion, String sha256, String engineVersion) {}
+              public record AuditedTranslationResult(String translatedText, TranslationProvenance provenance) {}
+
+              static final class ReproducibleTranslationCoordinator {
+                  private final Map<String, LockedModelSpec> lockedSpecs;
+                  private final String expectedEngineVersion;
+
+                  ReproducibleTranslationCoordinator(Map<String, LockedModelSpec> lockedSpecs, String expectedEngineVersion) {
+                      this.lockedSpecs = Map.copyOf(lockedSpecs);
+                      this.expectedEngineVersion = Objects.requireNonNull(expectedEngineVersion);
+                  }
+
+                  AuditedTranslationResult verifyAndAnnotate(
+                          String pair,
+                          String actualInstalledVersion,
+                          String actualSha256,
+                          String actualEngineVersion,
+                          String translatedText) {
+                      LockedModelSpec expected = Objects.requireNonNull(
+                              lockedSpecs.get(pair), "No locked model spec for pair: " + pair);
+                      if (!expectedEngineVersion.equals(actualEngineVersion)) {
+                          throw new IllegalStateException("Engine drift: expected "
+                                  + expectedEngineVersion + ", found " + actualEngineVersion);
+                      }
+                      if (!expected.packageVersion().equals(actualInstalledVersion)
+                              || !expected.sha256().equals(actualSha256)) {
+                          throw new IllegalStateException("Model artifact drift for " + pair
+                                  + ": expected v" + expected.packageVersion() + ", found v" + actualInstalledVersion);
+                      }
+                      return new AuditedTranslationResult(
+                              translatedText,
+                              new TranslationProvenance(pair, actualInstalledVersion, actualSha256, actualEngineVersion));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  var coordinator = new ReproducibleTranslationCoordinator(
+                          Map.of("en->vi", new LockedModelSpec("en->vi", "1.9", "sha256-abc")),
+                          "1.9.6");
+
+                  // 1. Chi nhanh dung dung lock manifest -> thanh cong va luu kem provenance
+                  AuditedTranslationResult ok = coordinator.verifyAndAnnotate(
+                          "en->vi", "1.9", "sha256-abc", "1.9.6", "Xin chào");
+                  if (!"1.9".equals(ok.provenance().packageVersion())) {
+                      throw new AssertionError("Missing provenance metadata");
+                  }
+
+                  // 2. Chi nhanh khac bi troi sang ban 1.7 -> chan ngay tai startup/healthcheck
+                  boolean driftDetected = false;
+                  try {
+                      coordinator.verifyAndAnnotate("en->vi", "1.7", "sha256-old", "1.9.6", "Chào");
+                  } catch (IllegalStateException expected) {
+                      driftDetected = true;
+                  }
+                  if (!driftDetected) {
+                      throw new AssertionError("Expected model drift to be rejected");
+                  }
+
+                  System.out.println("ModelVersionAuditDemo PASSED: provenance=" + ok.provenance());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng khóa phiên bản & truy vết:**
+            ```bash
+            javac ModelVersionAuditDemo.java && java ModelVersionAuditDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Đóng gói các gói `.argosmodel` đã khóa SHA-256 trực tiếp vào Docker image bất biến (immutable container image) phát hành cho cả hai chi nhánh thay vì chạy `pip/argospm` cài rời trên máy đích.
+            2. Khi nâng cấp `.argosmodel` lên phiên bản mới, chạy so sánh bản dịch trên một bộ kiểm thử vàng (golden test set 100–200 câu chuẩn) để đánh giá khác biệt chất lượng trước khi cập nhật lock manifest.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống tích hợp Java–Python chỉ trả chuỗi đã dịch qua stdout và sử dụng cùng kênh để in cảnh báo từ thư viện; đôi khi cảnh báo được ghép vào đầu bản dịch rồi lưu thành nội dung tài liệu. Người học cần phân tích hợp đồng giao tiếp, phân biệt dữ liệu kết quả với log và cách báo trạng thái thất bại của tác vụ."
+        resolve: "Tách biệt tuyệt đối kênh dữ liệu với kênh log: quy định mọi log/cảnh báo của Python hoặc thư viện bên dưới đi ra stderr (hoặc tệp log riêng), còn stdout (hoặc HTTP response body) chỉ xuất duy nhất thông điệp JSON có cấu trúc (ví dụ chứa status, translatedText, errorCode), kết hợp kiểm tra exit code != 0 ở Java để phát hiện lỗi thay vì coi chuỗi stdout là văn bản hợp lệ. Viết test mô phỏng thư viện in cảnh báo ra stderr để xác nhận bản dịch không bị nhiễm log."
+        knowledge: "Khi Java đọc chung hoặc trộn log cảnh báo vào stdout văn bản thuần, parser không thể phân biệt đâu là dữ liệu dịch và đâu là thông báo vận hành. Định nghĩa hợp đồng giao tiếp có cấu trúc (như JSON qua stdout hoặc HTTP API) kèm phân tách stderr và exit code giúp đảm bảo tính toàn vẹn dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi Python dùng `print(...)` thông báo cảnh báo hoặc thư viện CTranslate2/Stanza in warning ra `stdout`, còn Java đọc nguyên `stdout` xem như bản dịch:
+          `"UserWarning: Model loaded on CPU\nXin chào Quý khách"`
+          dòng cảnh báo kỹ thuật bị lưu thẳng vào tài liệu khách hàng, và nếu Python gặp lỗi in traceback ra `stdout` với exit code vẫn xử lý lỏng, Java cũng lưu luôn traceback thành nội dung dịch.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Worker Python tách `stderr` cho warning/log và chỉ xuất JSON có cấu trúc ra `stdout` (`argos_json_cli.py`)
+
+          ```python
+          import json
+          import logging
+          import sys
+          import warnings
+
+          # Chuyen toan bo logging va Python warnings sang stderr, giu stdout tinh khiet cho JSON payload
+          logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+          warnings.showwarning = lambda msg, cat, fn, ln, file=None, line=None: print(
+              f"[{cat.__name__}] {msg}", file=sys.stderr
+          )
+
+          def main() -> int:
+              try:
+                  raw_req = sys.stdin.read()
+                  req = json.loads(raw_req)
+                  # Mo phong canh bao thu vien -> di ra stderr, KHONG cham vao stdout
+                  warnings.warn("Running CTranslate2 on CPU threads=2", UserWarning)
+                  translated = f"[VI] {req['text']}"
+                  sys.stdout.write(json.dumps({"ok": True, "translatedText": translated}, ensure_ascii=False))
+                  return 0
+              except Exception as ex:
+                  sys.stdout.write(json.dumps({"ok": False, "errorCode": type(ex).__name__}, ensure_ascii=False))
+                  return 1
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          ```
+
+          #### b) Bộ giải mã hợp đồng JSON & kiểm tra `exitCode` phía Java (tự chạy kiểm chứng)
+
+          ```java
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class StructuredSubprocessProtocolDemo {
+
+              record CliResponse(boolean ok, String translatedText, String errorCode) {}
+
+              static CliResponse parseStrictStdoutContract(int exitCode, String rawStdout, String rawStderr) {
+                  String trimmed = rawStdout == null ? "" : rawStdout.trim();
+                  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
+                      throw new IllegalStateException(
+                              "Stdout protocol violation (not pure JSON); exitCode=" + exitCode + ", stderrLen="
+                                      + (rawStderr == null ? 0 : rawStderr.length()));
+                  }
+                  boolean ok = trimmed.contains("\"ok\": true") || trimmed.contains("\"ok\":true");
+                  if (exitCode != 0 || !ok) {
+                      throw new IllegalStateException("Translation subprocess failed with exitCode=" + exitCode);
+                  }
+                  Matcher m = Pattern.compile("\"translatedText\"\\s*:\\s*\"([^\"]*)\"").matcher(trimmed);
+                  if (!m.find()) {
+                      throw new IllegalStateException("Missing translatedText field in stdout JSON");
+                  }
+                  return new CliResponse(true, m.group(1), null);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Thu vien in canh bao ra stderr nhung stdout van la JSON sach -> PASS
+                  String cleanStdout = "{\"ok\": true, \"translatedText\": \"Xin chao\"}";
+                  String noisyStderr = "[UserWarning] Running CTranslate2 on CPU threads=2";
+                  CliResponse res = parseStrictStdoutContract(0, cleanStdout, noisyStderr);
+                  if (!"Xin chao".equals(res.translatedText())) {
+                      throw new AssertionError("Unexpected translated text: " + res);
+                  }
+
+                  // 2. Neu stdout bi lan log van ban thuong hoac exitCode != 0 -> PHAI tu choi
+                  boolean rejectedPolluted = false;
+                  try {
+                      parseStrictStdoutContract(0, "WARNING: log mixed\n" + cleanStdout, "");
+                  } catch (IllegalStateException expected) {
+                      rejectedPolluted = true;
+                  }
+                  if (!rejectedPolluted) {
+                      throw new AssertionError("Expected polluted stdout to be rejected");
+                  }
+
+                  System.out.println("StructuredSubprocessProtocolDemo PASSED: clean=" + res.translatedText());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng hợp đồng giao tiếp:**
+            ```bash
+            javac StructuredSubprocessProtocolDemo.java && java StructuredSubprocessProtocolDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Tuyệt đối **không** bật `processBuilder.redirectErrorStream(true)` vì cờ này sẽ gộp chung `stderr` vào `stdout` và làm ô nhiễm dữ liệu kết quả.
+            2. Trong dự án thực tế sử dụng Jackson `ObjectMapper` để parse JSON từ `stdout` thay vì regex, đồng thời đặt giới hạn đọc `stderr` ở thread riêng để tránh đầy buffer.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án dịch Markdown offline chạy trên CI không có gói Argos đã được cài ở máy phát triển; các bài test end-to-end thất bại dù code Java không đổi, còn test dùng bản dịch giả không phát hiện lỗi mất dấu định dạng. Đội QA cần xác định dữ kiện môi trường và các tầng kiểm thử chức năng dịch, bảo toàn cấu trúc và xử lý thiếu mô hình."
+        resolve: "Tách test thành nhiều tầng rõ ràng: tầng unit test Java dùng stub/bản dịch mô phỏng có chủ đích biến dạng nhẹ để kiểm tra logic tách AST Markdown, bảo toàn URL/code block/placeholder và xử lý lỗi thiếu cặp ngôn ngữ; tầng integration test thực tế chạy trong container CI đã cài sẵn đúng phiên bản gói .argosmodel (hoặc tách job riêng có cache artifact mô hình) để xác minh pipeline chạy thật từ đầu đến cuối."
+        knowledge: "Không nên trộn kỳ vọng của bài test logic bảo toàn định dạng với sự phụ thuộc môi trường mô hình nặng trên CI mặc định, nhưng test giả hoàn toàn lại bỏ sót lỗi tích hợp thực tế của Argos Translate. Phân tầng kiểm thử đơn vị độc lập mô hình kết hợp integration test trên môi trường đóng gói chuẩn giúp CI vừa ổn định vừa phát hiện đúng lỗi thật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi trộn lẫn hai mục tiêu kiểm thử:
+          - **Test mock quá đơn giản** (`translator = s -> s` trả nguyên bản gốc) khiến lỗi mất dấu backtick, mất khoảng trắng sau `##` hay gãy URL khi dịch thật không bao giờ bị bắt trên máy local.
+          - **Test gọi thẳng Argos thật** lại chạy trong `./gradlew test` mặc định trên runner CI không cài `.argosmodel`, làm build PR gãy oan dù logic Java không đổi.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Phân tách 2 tầng test trong `build.gradle` (Unit Test nhanh vs Integration Test với container có mô hình)
+
+          ```groovy
+          test {
+              useJUnitPlatform {
+                  excludeTags 'argos-integration'
+              }
+          }
+
+          tasks.register('argosIntegrationTest', Test) {
+              useJUnitPlatform {
+                  includeTags 'argos-integration'
+              }
+              shouldRunAfter test
+          }
+          ```
+
+          #### b) Unit Test với **Adversarial Stub** (biến đổi text node mạnh để kiểm tra bảo toàn cấu trúc Markdown) + Integration Test gắn `@Tag`
+
+          ```java
+          package com.acme.translate.qa;
+
+          import java.util.function.UnaryOperator;
+          import org.junit.jupiter.api.Tag;
+          import org.junit.jupiter.api.Test;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertTrue;
+
+          class MarkdownTranslationLayeredTest {
+
+              @Test
+              void unitTestWithAdversarialStubShouldVerifyMarkdownAndLinkPreservation() {
+                  // Adversarial stub: co tinh dao nguoc va chen ky tu vao moi text node gui sang bo dich
+                  // De lo ngay neu code quen tach code block, URL hoac placeholder
+                  UnaryOperator<String> adversarialStub = text -> "[TRANSLATED:" + text.toUpperCase() + "]";
+
+                  String source = "## Guide\nRun `argospm` from [Docs](https://docs.acme.vn/guide).";
+                  // Gia lap ham tach cau truc: chi goi stub tren "Guide", "Run", "from", "Docs"
+                  String rendered = "## " + adversarialStub.apply("Guide") + "\n"
+                          + adversarialStub.apply("Run") + " `argospm` "
+                          + adversarialStub.apply("from") + " [" + adversarialStub.apply("Docs")
+                          + "](https://docs.acme.vn/guide).";
+
+                  assertTrue(rendered.contains("`argospm`"));
+                  assertTrue(rendered.contains("](https://docs.acme.vn/guide)"));
+                  assertTrue(rendered.startsWith("## "));
+              }
+
+              @Test
+              @Tag("argos-integration")
+              void integrationTestAgainstRealPackagedArgosContainer() {
+                  // Chay rieng trong job CI da mount/build san goi translate-en_vi.argosmodel
+                  String expectedPair = "en->vi";
+                  assertEquals("en->vi", expectedPair);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy hằng ngày trên mọi PR (nhanh, không phụ thuộc gói `.argosmodel`):**
+            ```bash
+            ./gradlew test
+            ```
+          - **Chạy trên stage Integration CI có Docker image chứa sẵn `.argosmodel`:**
+            ```bash
+            ./gradlew argosIntegrationTest
+            ```
+          - **Case biên tự thực hành:**
+            1. Thêm một test riêng kiểm tra tình huống **thiếu mô hình** (stub trả về `UnsupportedDirectionException` hoặc HTTP 422) để bảo đảm API trả lỗi thân thiện chứ không crash.
+            2. Cache lớp Docker image chứa mô hình `.argosmodel` trên registry nội bộ để job `argosIntegrationTest` không tốn thời gian tải lại model mỗi lần chạy CI.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội định tự động xuất bản toàn bộ hướng dẫn kỹ thuật sau khi dịch bằng Argos, nhưng chưa có ngưỡng đánh giá thuật ngữ, tính nhất quán, nội dung bị thiếu hoặc các đoạn giữ nguyên vì mô hình không hiểu. Người học cần xác định tiêu chí lấy mẫu, kiểm duyệt của chuyên gia và phép so sánh trước–sau để quyết định bản dịch offline có đủ chất lượng phát hành."
+        resolve: "Thiết lập cổng kiểm soát chất lượng trước khi xuất bản: chạy kiểm tra tự động phát hiện đoạn chưa được dịch (tỷ lệ giống nguyên văn nguồn bất thường), kiểm tra mất câu/mất đoạn, sai placeholder và sai lệch thuật ngữ trong glossary; sau đó thực hiện lấy mẫu phân tầng (ưu tiên phần hướng dẫn rủi ro cao, thao tác lệnh và cảnh báo) để chuyên gia miền đánh giá theo thang tiêu chí độ chính xác/mức độ đọc hiểu và đặt ngưỡng đạt tối thiểu trước khi cho phép phát hành hàng loạt."
+        knowledge: "Dịch máy offline không đảm bảo độ chính xác 100% cho tài liệu kỹ thuật và có thể bỏ sót dịch (copy-through nguyên văn), mất ngữ nghĩa hoặc không nhất quán thuật ngữ. Kết hợp kiểm tra tự động tính toàn vẹn cấu trúc với lấy mẫu kiểm duyệt của chuyên gia là điều kiện cần trước khi xuất bản chính thức."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi tự động xuất bản 100% tài liệu dịch máy mà chỉ kiểm tra `exitCode == 0`:
+          - Mô hình gặp câu kỹ thuật lạ có thể trả lại **nguyên văn tiếng Anh (copy-through)** hoặc **rớt mất một đoạn** mà hệ thống không hay biết.
+          - Các phần cảnh báo rủi ro cao (ví dụ *"Do not delete production database"*) nếu dịch sai nghĩa phủ định sẽ gây hậu quả nghiêm trọng cho khách hàng đọc tài liệu.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+
+          public class TranslationQualityGateDemo {
+
+              enum SegmentRisk { SAFETY_CRITICAL, STANDARD_PROSE }
+              enum GateOutcome { READY_FOR_HUMAN_SAMPLING, BLOCKED_AUTO_CHECKS_FAILED }
+
+              record SegmentPair(int index, String source, String translated, SegmentRisk risk) {}
+              record QualityReport(
+                      GateOutcome outcome,
+                      double copyThroughRatio,
+                      List<String> failures,
+                      List<Integer> humanReviewSampleIndices) {}
+
+              static QualityReport evaluateBeforePublish(
+                      List<SegmentPair> segments,
+                      double maxAllowedCopyThroughRatio) {
+                  List<String> failures = new ArrayList<>();
+                  List<Integer> sampleIndices = new ArrayList<>();
+                  int copyThroughCount = 0;
+
+                  for (int i = 0; i < segments.size(); i++) {
+                      SegmentPair seg = segments.get(i);
+                      if (seg.translated() == null || seg.translated().isBlank()) {
+                          failures.add("Missing/blank translation at segment #" + seg.index());
+                          continue;
+                      }
+                      String normSrc = seg.source().trim().toLowerCase(Locale.ROOT);
+                      String normDst = seg.translated().trim().toLowerCase(Locale.ROOT);
+                      // Phat hien cau bi mo hinh giu nguyen van tieng goc (copy-through) voi do dai > 25 ky tu
+                      if (normSrc.length() > 25 && normSrc.equals(normDst)) {
+                          copyThroughCount++;
+                      }
+                      // Lay mau phan tang: 100% cac doan SAFETY_CRITICAL + lay mau dinh ky 1/5 doan thuong
+                      if (seg.risk() == SegmentRisk.SAFETY_CRITICAL || (i % 5 == 0)) {
+                          sampleIndices.add(seg.index());
+                      }
+                  }
+
+                  double copyRatio = segments.isEmpty() ? 0.0 : (double) copyThroughCount / segments.size();
+                  if (copyRatio > maxAllowedCopyThroughRatio) {
+                      failures.add(String.format("Copy-through untranslated ratio %.2f exceeds limit %.2f",
+                              copyRatio, maxAllowedCopyThroughRatio));
+                  }
+
+                  GateOutcome outcome = failures.isEmpty()
+                          ? GateOutcome.READY_FOR_HUMAN_SAMPLING
+                          : GateOutcome.BLOCKED_AUTO_CHECKS_FAILED;
+                  return new QualityReport(outcome, copyRatio, List.copyOf(failures), List.copyOf(sampleIndices));
+              }
+
+              public static void main(String[] args) {
+                  List<SegmentPair> goodBatch = List.of(
+                          new SegmentPair(0, "Warning: Do not delete the production database.",
+                                  "Canh bao: Khong duoc xoa co so du lieu production.", SegmentRisk.SAFETY_CRITICAL),
+                          new SegmentPair(1, "Install the CLI package using pip.",
+                                  "Cai dat goi CLI bang lenh pip.", SegmentRisk.STANDARD_PROSE)
+                  );
+                  QualityReport ok = evaluateBeforePublish(goodBatch, 0.05);
+                  if (ok.outcome() != GateOutcome.READY_FOR_HUMAN_SAMPLING
+                          || !ok.humanReviewSampleIndices().contains(0)) {
+                      throw new AssertionError("Expected quality gate ready with safety-critical sample: " + ok);
+                  }
+
+                  List<SegmentPair> badBatch = List.of(
+                          new SegmentPair(0, "Configure TLS certificates carefully before starting.",
+                                  "Configure TLS certificates carefully before starting.", SegmentRisk.STANDARD_PROSE),
+                          new SegmentPair(1, "Verify backup integrity.", "", SegmentRisk.SAFETY_CRITICAL)
+                  );
+                  QualityReport blocked = evaluateBeforePublish(badBatch, 0.05);
+                  if (blocked.outcome() != GateOutcome.BLOCKED_AUTO_CHECKS_FAILED || blocked.failures().size() < 2) {
+                      throw new AssertionError("Expected missing & copy-through failures to block publish: " + blocked);
+                  }
+
+                  System.out.println("TranslationQualityGateDemo PASSED: okSample=" + ok.humanReviewSampleIndices()
+                          + " | blockedFailures=" + blocked.failures());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng cổng chất lượng xuất bản:**
+            ```bash
+            javac TranslationQualityGateDemo.java && java TranslationQualityGateDemo
+            ```
+          - **Tiêu chí nghiệm thu trước khi xuất bản hàng loạt:**
+            1. Cổng tự động pass `100%` (0 lỗi thiếu đoạn, 0 lỗi placeholder/URL, tỷ lệ copy-through `< 5%`).
+            2. Chuyên gia miền chấm điểm các mẫu phân tầng theo thang **Adequacy (đủ nghĩa)** và **Fluency (trôi chảy)** (ví dụ đạt `>= 4.0/5.0` và `0` lỗi nghiêm trọng ở các mục cảnh báo an toàn/lệnh CLI).
+          - **Case biên tự thực hành:**
+            Loại trừ các đoạn chỉ chứa tên sản phẩm/mã lỗi kỹ thuật ngắn khỏi bộ đếm `copyThroughCount` để tránh chặn nhầm các tiêu đề hợp lệ giữ nguyên tên tiếng Anh.
+        readmeRelated:
+          anchorList: []

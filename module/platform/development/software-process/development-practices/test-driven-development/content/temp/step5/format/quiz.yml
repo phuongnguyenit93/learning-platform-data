@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Chu trình Red–Green–Refactor và Nguyên tắc viết Test"
+    questions:
+      - index: 0
+        question: "Bước Red trong TDD nhằm xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test mới thất bại vì hành vi còn thiếu"
+            explanation: "Đúng. Bước Red chứng minh bài test mới có thể thất bại đúng với lý do hành vi kỳ vọng chưa được cài đặt, tránh tình huống test luôn xanh giả tạo."
+          - id: "B"
+            answer: "Mã hiện tại biên dịch nhanh hơn bản trước"
+            explanation: "Sai. Bước Red kiểm chứng hành vi mới đang thiếu qua bài test thất bại, không đo tốc độ biên dịch."
+          - id: "C"
+            answer: "Tất cả test cũ đều đã được loại bỏ"
+            explanation: "Sai. Các test cũ vẫn phải được giữ lại và chạy qua bình thường; chỉ có test mới cho yêu cầu mới bị đỏ."
+          - id: "D"
+            answer: "Bộ test tự động chưa có kết nối CI"
+            explanation: "Sai. Lỗi kết nối CI là sự cố hạ tầng chứ không phải tín hiệu Red hợp lệ của chu trình TDD."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi test Red thất bại do lỗi cấu hình môi trường, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển ngay sang viết code tính năng mới"
+            explanation: "Sai. Nếu chưa xác nhận test thất bại đúng vì thiếu hành vi nghiệp vụ mà đã viết code tính năng, vòng Red không còn giá trị kiểm chứng."
+          - id: "B"
+            answer: "Bỏ assertion rồi ghi nhận giai đoạn Red"
+            explanation: "Sai. Bỏ assertion làm bài test mất khả năng kiểm tra đúng sai và đánh lừa chu trình TDD."
+          - id: "C"
+            answer: "Sửa môi trường để lỗi do hành vi thiếu"
+            explanation: "Đúng. Phải khắc phục lỗi môi trường/cấu hình trước để đảm bảo bài test thất bại đúng tại assertion của hành vi chưa có."
+          - id: "D"
+            answer: "Xóa test vì thất bại không liên quan code"
+            explanation: "Sai. Test có thể hoàn toàn đúng về mặt nghiệp vụ; nguyên nhân là môi trường chạy chưa chuẩn chứ không phải lỗi do bài test."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong Green, cách triển khai được ưu tiên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xây sẵn framework cho mọi nhu cầu tương lai"
+            explanation: "Sai. Xây sẵn framework cho nhu cầu suy đoán vi phạm YAGNI và làm chậm vòng phản hồi."
+          - id: "B"
+            answer: "Tối ưu mọi đường chạy trước khi test xanh"
+            explanation: "Sai. Tối ưu sớm trước khi có bài test xanh dễ gây phức tạp không cần thiết và làm trệch trọng tâm khỏi yêu cầu hiện tại."
+          - id: "C"
+            answer: "Viết đủ mã để bài test hiện tại qua"
+            explanation: "Đúng. Ở bước Green, chỉ viết lượng mã tối thiểu đủ rõ và đơn giản nhất để test vừa viết chuyển sang xanh, rồi mới dọn dẹp ở bước Refactor."
+          - id: "D"
+            answer: "Đổi toàn bộ kiến trúc ngay khi test đỏ"
+            explanation: "Sai. Thay đổi toàn bộ kiến trúc ngay khi test đỏ làm bước đi quá lớn và dễ mất kiểm soát trước khi có lưới test xanh bảo vệ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Refactor trong vòng TDD nên thực hiện khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi test mới đỏ do sai hành vi còn thiếu"
+            explanation: "Sai. Refactor khi test đang đỏ khiến không phân biệt được lỗi do thay đổi cấu trúc hay do tính năng chưa xong."
+          - id: "B"
+            answer: "Khi các test đang xanh và đáng tin cậy"
+            explanation: "Đúng. Chỉ refactor khi toàn bộ test liên quan đang xanh để bộ test làm lưới an toàn xác nhận cấu trúc thay đổi không làm gãy hành vi."
+          - id: "C"
+            answer: "Chỉ sau khi phát hành lên môi trường thật"
+            explanation: "Sai. Trì hoãn refactor đến sau khi phát hành khiến nợ kỹ thuật tích tụ ngay trong lúc phát triển."
+          - id: "D"
+            answer: "Trước khi viết bất kỳ test mới nào"
+            explanation: "Sai. Trước khi có test bảo vệ thì việc sửa cấu trúc mã không có cơ chế xác minh tự động giữ nguyên hành vi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Lợi ích của vòng Red–Green–Refactor ngắn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm yêu cầu phải hiểu hợp đồng nghiệp vụ"
+            explanation: "Sai. TDD đòi hỏi hiểu rõ hợp đồng nghiệp vụ ngay từ bước viết test Red chứ không giảm yêu cầu này."
+          - id: "B"
+            answer: "Cho phép bỏ qua test hồi quy hiện tại"
+            explanation: "Sai. TDD dựa trên việc chạy liên tục cả test hồi quy hiện có để bảo đảm thay đổi mới không phá vỡ phần cũ."
+          - id: "C"
+            answer: "Bảo đảm tính năng tự tối ưu về latency"
+            explanation: "Sai. Vòng lặp ngắn cải thiện thiết kế và độ tin cậy, không tự động tối ưu latency lúc chạy."
+          - id: "D"
+            answer: "Phát hiện sai lệch gần nơi vừa thay đổi"
+            explanation: "Đúng. Bước lặp nhỏ giữ phạm vi thay đổi hẹp, giúp phát hiện ngay sai lệch gần vị trí vừa chỉnh sửa và giảm thời gian debug."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi một test mới đã xanh trước khi viết code, điều gì cần xem lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công cụ build có đang dùng phiên bản mới không"
+            explanation: "Sai. Phiên bản công cụ build hiếm khi là lý do khiến một test mới cho tính năng chưa làm lại chạy qua."
+          - id: "B"
+            answer: "Test có thực sự kiểm tra hành vi còn thiếu không"
+            explanation: "Đúng. Test mới phải đỏ trước khi cài đặt hành vi mới; nếu nó đã xanh ngay, cần kiểm tra lại assertion, điều kiện test hoặc xem hành vi đó thực chất đã tồn tại chưa."
+          - id: "C"
+            answer: "Tất cả dependency có được khai báo trong pom không"
+            explanation: "Sai. Thiếu dependency trong pom thường gây lỗi biên dịch hoặc không chạy được test, không làm test mới tự xanh."
+          - id: "D"
+            answer: "Số lượng test trước đó có đang quá nhiều không"
+            explanation: "Sai. Số lượng test cũ nhiều không làm test mới tự pass nếu assertion mới kiểm tra đúng phần còn thiếu."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Test tốt trong TDD nên tập trung vào yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự chi tiết từng câu lệnh Java nội bộ"
+            explanation: "Sai. Kiểm tra từng câu lệnh nội bộ làm test gắn chặt vào cài đặt cụ thể và vỡ hàng loạt khi refactor."
+          - id: "B"
+            answer: "Hành vi quan sát được của đơn vị cần test"
+            explanation: "Đúng. Test nên kiểm chứng hành vi quan sát được qua giao diện công khai (đầu vào, đầu ra, thay đổi trạng thái hoặc tương tác hợp đồng) để vẫn bền vững khi refactor nội bộ."
+          - id: "C"
+            answer: "Tên biến riêng được khai báo trong method"
+            explanation: "Sai. Tên biến cục bộ là chi tiết cài đặt bên trong, không thuộc hành vi mà caller hay test cần biết."
+          - id: "D"
+            answer: "Số branch được compiler tạo trong bytecode"
+            explanation: "Sai. Số lượng branch trong bytecode phụ thuộc vào cách biên dịch và cài đặt nội bộ chứ không phải hợp đồng nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Vì sao không nên viết nhiều production code ở bước Green?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm JVM không cho phép khởi tạo object mới"
+            explanation: "Sai. Viết nhiều mã không ngăn JVM khởi tạo object; vấn đề nằm ở phạm vi kiểm soát và thiết kế."
+          - id: "B"
+            answer: "Buộc test dùng chung tất cả dữ liệu đầu vào"
+            explanation: "Sai. Độ dài mã ở bước Green không ép các test phải dùng chung dữ liệu đầu vào."
+          - id: "C"
+            answer: "Làm mọi refactor kế tiếp phải bỏ inheritance"
+            explanation: "Sai. Việc viết quá nhiều code ở Green không bắt buộc phải bỏ kế thừa khi refactor."
+          - id: "D"
+            answer: "Dễ vượt phạm vi hành vi được test bảo vệ"
+            explanation: "Đúng. Viết thừa tính năng chưa được test yêu cầu sẽ tạo ra nhánh mã không có test bảo vệ, làm tăng độ phức tạp và dễ sót lỗi."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "JUnit, Cấu trúc AAA, Refactor và Tính độc lập của Test"
+    questions:
+      - index: 0
+        question: "Một tên test có giá trị nên thể hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số dòng code mà class production sẽ chứa"
+            explanation: "Sai. Số dòng mã của lớp production có thể thay đổi sau refactor và không mô tả hành vi cần kiểm chứng."
+          - id: "B"
+            answer: "Tên tác giả và thời điểm viết method đó"
+            explanation: "Sai. Thông tin tác giả và thời điểm thuộc về lịch sử Git, không giải thích ý nghĩa ca kiểm thử."
+          - id: "C"
+            answer: "Điều kiện và kết quả mong đợi rõ ràng"
+            explanation: "Đúng. Tên test rõ ràng mô tả kịch bản/điều kiện đầu vào và kết quả mong đợi, giúp đọc kết quả lỗi hiểu ngay quy tắc nghiệp vụ nào bị vi phạm."
+          - id: "D"
+            answer: "Tên framework dùng để khởi tạo test runner"
+            explanation: "Sai. Tên framework runner (như JUnit) không mang lại thông tin về nghiệp vụ mà test đang kiểm tra."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong JUnit Jupiter, @Test thường biểu thị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một điểm ghi dữ liệu vào database thật"
+            explanation: "Sai. @Test chỉ đánh dấu phương thức kiểm thử cho JUnit engine phát hiện và chạy, không mặc định ghi dữ liệu vào DB thật."
+          - id: "B"
+            answer: "Method được thực thi như một test"
+            explanation: "Đúng. Trong JUnit 5 (Jupiter), annotation org.junit.jupiter.api.Test đánh dấu một phương thức là ca kiểm thử để test runner thực thi."
+          - id: "C"
+            answer: "Một class tự động thay thế dependency"
+            explanation: "Sai. @Test không phải annotation tạo mock hoặc thay thế dependency tự động."
+          - id: "D"
+            answer: "Một bước kết thúc transaction Spring"
+            explanation: "Sai. Quản lý transaction trong test thuộc về framework như Spring Test (@Transactional), không phải ý nghĩa của @Test."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi kiểm tra exception mong đợi trong JUnit, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "assertThrows với kiểu lỗi được kỳ vọng"
+            explanation: "Đúng. Assertions.assertThrows(ExpectedException.class, () -> ...) thực thi đoạn mã, xác nhận đúng kiểu ngoại lệ được ném và trả về instance exception để kiểm tra thêm thông điệp nếu cần."
+          - id: "B"
+            answer: "assertEquals so sánh hai stack trace thô"
+            explanation: "Sai. So sánh chuỗi stack trace thô rất dễ gãy vì chứa số dòng và cấu trúc call stack thay đổi liên tục."
+          - id: "C"
+            answer: "assertTrue chỉ kiểm tra object không null"
+            explanation: "Sai. assertTrue kiểm tra biểu thức boolean, không trực tiếp bắt và xác nhận kiểu ngoại lệ ném ra."
+          - id: "D"
+            answer: "assertTimeout chỉ kiểm tra kiểu lỗi trả về"
+            explanation: "Sai. assertTimeout dùng để kiểm tra giới hạn thời gian thực thi của đoạn mã, không kiểm tra kiểu lỗi nghiệp vụ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi nào @ParameterizedTest hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi trường hợp cần hệ thống hoàn toàn khác"
+            explanation: "Sai. Nếu mỗi kịch bản đòi hỏi cấu trúc hệ thống và luồng thiết lập hoàn toàn khác nhau, tách thành các @Test riêng sẽ rõ ràng hơn."
+          - id: "B"
+            answer: "Chỉ cần kiểm tra thứ tự gọi các mock"
+            explanation: "Sai. Kiểm tra thứ tự gọi mock là việc của công cụ mock (như Mockito InOrder), không phải lý do chính dùng @ParameterizedTest."
+          - id: "C"
+            answer: "Một quy tắc cần thử nhiều bộ dữ liệu"
+            explanation: "Đúng. @ParameterizedTest giúp chạy cùng một logic kiểm thử và assertion với nhiều bộ dữ liệu đầu vào/kỳ vọng (như các giá trị biên), tránh lặp lại mã test."
+          - id: "D"
+            answer: "Cần chạy cùng test mà không có assertion"
+            explanation: "Sai. Mọi test (kể cả @ParameterizedTest) đều cần assertion rõ ràng để xác minh hành vi."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Arrange–Act–Assert tổ chức một test thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh, triển khai rồi khởi tạo dữ liệu"
+            explanation: "Sai. Thứ tự đó bị đảo ngược; không thể xác minh kết quả trước khi chuẩn bị và thực thi hành động."
+          - id: "B"
+            answer: "Viết mã sản phẩm, deploy rồi chạy test"
+            explanation: "Sai. Arrange–Act–Assert là cấu trúc bên trong một test case chứ không phải quy trình deploy sản phẩm."
+          - id: "C"
+            answer: "Mock toàn bộ, bỏ hành động và log lỗi"
+            explanation: "Sai. Nếu bỏ hành động (Act) thì không có đối tượng nào được thực thi để kiểm chứng."
+          - id: "D"
+            answer: "Chuẩn bị, thực thi, rồi xác minh kết quả"
+            explanation: "Đúng. Arrange thiết lập dữ liệu và trạng thái đầu vào, Act gọi hành vi cần kiểm tra, và Assert xác minh kết quả hoặc tác dụng phụ mong đợi."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Bước Refactor trong TDD có mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bổ sung quy tắc mới khi không có test"
+            explanation: "Sai. Nếu thêm quy tắc nghiệp vụ mới khi không có test trước là vi phạm chu trình Red–Green–Refactor."
+          - id: "B"
+            answer: "Thay đầu ra kỳ vọng cho dễ chạy test"
+            explanation: "Sai. Không được tùy tiện thay đổi kết quả kỳ vọng trong test chỉ để thuận tiện chạy; hợp đồng nghiệp vụ phải được giữ nguyên."
+          - id: "C"
+            answer: "Xóa các assertion trước khi gộp code"
+            explanation: "Sai. Xóa assertion làm mất tác dụng bảo vệ của bộ test."
+          - id: "D"
+            answer: "Làm mã rõ hơn mà giữ nguyên hành vi"
+            explanation: "Đúng. Refactor cải thiện cấu trúc, loại bỏ trùng lặp và làm rõ ý định của cả production code lẫn test code trong khi giữ nguyên toàn bộ hành vi quan sát được."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Vì sao nên chạy toàn bộ test liên quan sau Refactor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo tốc độ biên dịch của mọi module"
+            explanation: "Sai. Mục đích chính của chạy lại test sau refactor là kiểm tra tính đúng đắn hành vi chứ không phải đo tốc độ biên dịch."
+          - id: "B"
+            answer: "Xác minh số lượng commit được giữ nguyên"
+            explanation: "Sai. Số lượng commit trong Git không liên quan tới kết quả chạy bộ test."
+          - id: "C"
+            answer: "Phát hiện regression ngoài test vừa viết"
+            explanation: "Đúng. Thay đổi cấu trúc ở một chỗ có thể gây tác dụng phụ ngoài dự kiến cho các ca khác, nên chạy toàn bộ test liên quan giúp phát hiện regression ngay lập tức."
+          - id: "D"
+            answer: "Bảo đảm source code không dùng annotation"
+            explanation: "Sai. Bộ test kiểm chứng hành vi chương trình chứ không cấm sử dụng annotation trong mã nguồn."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Unit test độc lập cần kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các test dùng chung object mutable thay đổi"
+            explanation: "Sai. Dùng chung đối tượng mutable khiến test chạy trước làm biến đổi trạng thái của test chạy sau, gây lỗi flaky phụ thuộc thứ tự."
+          - id: "B"
+            answer: "Dữ liệu riêng và không phụ thuộc test khác"
+            explanation: "Đúng. Mỗi unit test cần tự khởi tạo dữ liệu và trạng thái riêng (isolation) để chạy độc lập theo bất kỳ thứ tự nào mà vẫn cho kết quả nhất quán."
+          - id: "C"
+            answer: "Thứ tự chạy cố định giữa mọi test class"
+            explanation: "Sai. Không nên phụ thuộc vào thứ tự chạy cố định giữa các test class vì nhiều runner chạy song song hoặc xáo trộn thứ tự."
+          - id: "D"
+            answer: "Chỉ những ca đã pass ở lần trước mới chạy"
+            explanation: "Sai. Mọi ca test trong bộ unit test đều cần chạy độc lập để phát hiện hồi quy, không bỏ qua các ca từng thất bại hay chỉ chạy chọn lọc."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Test Double, Cô lập phụ thuộc và Kiểm thử Biên"
+    questions:
+      - index: 0
+        question: "Khi logic phụ thuộc đồng hồ hệ thống, nên cải thiện thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiêm nguồn thời gian có thể kiểm soát"
+            explanation: "Đúng. Tiêm abstraction thời gian (như java.time.Clock trong Java) cho phép dùng Clock.fixed(...) trong test để kiểm soát mốc thời gian chính xác và xác định."
+          - id: "B"
+            answer: "Thêm Thread.sleep trước mỗi lời gọi xử lý"
+            explanation: "Sai. Dùng Thread.sleep làm bộ test chậm chạp và vẫn dễ lỗi ngẫu nhiên theo lịch CPU."
+          - id: "C"
+            answer: "Đọc trực tiếp thời gian trong mọi assertion"
+            explanation: "Sai. Đọc trực tiếp đồng hồ hệ thống trong assertion khiến giá trị thay đổi theo từng mili-giây lúc chạy, gây sai số hoặc flaky."
+          - id: "D"
+            answer: "Chuyển tất cả test thành integration test"
+            explanation: "Sai. Chuyển sang integration test không giải quyết được bài toán phụ thuộc thời gian thực khó kiểm soát."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một test double thường giúp giải quyết vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cô lập phụ thuộc khó kiểm soát"
+            explanation: "Đúng. Test double (stub, fake, mock, spy, dummy) thay thế các phụ thuộc chậm, bất định hoặc bên ngoài (như mạng, đồng hồ, DB, cổng thanh toán) để unit test nhanh và cô lập."
+          - id: "B"
+            answer: "Thay thế hoàn toàn hợp đồng nghiệp vụ"
+            explanation: "Sai. Test double vẫn phải tuân thủ đúng hợp đồng interface của phụ thuộc chứ không thay thế hợp đồng nghiệp vụ thật."
+          - id: "C"
+            answer: "Giảm yêu cầu kiểm thử mọi trường hợp biên"
+            explanation: "Sai. Khi cô lập được phụ thuộc bằng test double, việc kiểm thử các trường hợp biên lại càng dễ dàng và cần thực hiện đầy đủ hơn."
+          - id: "D"
+            answer: "Bảo đảm dữ liệu production không thay đổi"
+            explanation: "Sai. Test double phục vụ môi trường kiểm thử tự động, không tác động hay bảo vệ dữ liệu trên môi trường production."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi nào stub phù hợp hơn mock xác minh tương tác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần kiểm tra chính xác số lần gửi thông báo"
+            explanation: "Sai. Kiểm tra chính xác số lần gửi thông báo là kiểm thử tương tác (behavior verification), phù hợp với mock hoặc spy."
+          - id: "B"
+            answer: "Cần điều khiển dữ liệu trả về của phụ thuộc"
+            explanation: "Đúng. Khi bài test chỉ cần phụ thuộc trả về một dữ liệu hoặc ngoại lệ định sẵn để đơn vị đang test tính toán kết quả đầu ra (state verification), stub đơn giản và ít dễ vỡ hơn mock."
+          - id: "C"
+            answer: "Cần xác nhận thứ tự giao tiếp nhiều đối tượng"
+            explanation: "Sai. Xác nhận thứ tự giao tiếp giữa nhiều đối tượng cần đến mock có verify tương tác."
+          - id: "D"
+            answer: "Cần phát hiện thiếu lời gọi có tác dụng phụ"
+            explanation: "Sai. Phát hiện thiếu lời gọi có tác dụng phụ là bài toán xác minh tương tác bằng mock/spy."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi nào nên dùng verify với Mockito?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi mọi lệnh gọi private đều phải được đếm"
+            explanation: "Sai. Mockito không dùng để đếm lời gọi các method private; bám vào chi tiết nội bộ như vậy làm test rất dễ gãy."
+          - id: "B"
+            answer: "Khi chỉ cần so sánh giá trị trả về thuần túy"
+            explanation: "Sai. Nếu hành vi chỉ trả về giá trị thuần túy không có tác dụng phụ quan trọng, chỉ cần assert giá trị trả về thay vì verify."
+          - id: "C"
+            answer: "Khi muốn thay thế mọi assertion trên kết quả"
+            explanation: "Sai. Không nên thay mọi assertion kết quả bằng verify, vì nếu chỉ kiểm tra lời gọi mà bỏ qua kết quả thì dễ bỏ sót lỗi tính toán."
+          - id: "D"
+            answer: "Khi tương tác là hợp đồng quan trọng"
+            explanation: "Đúng. Chỉ nên dùng verify khi chính tương tác ra bên ngoài (như gửi email, ghi audit log, phát event) là một phần hợp đồng quan trọng cần bảo đảm."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Test dễ vỡ khi refactor thường có dấu hiệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bám quá sát chi tiết thực thi"
+            explanation: "Đúng. Test kiểm chứng hoặc mock quá sâu các chi tiết cài đặt nội bộ (như tên hàm helper, số lần gọi nội bộ) sẽ thất bại liên tục dù hành vi công khai không đổi."
+          - id: "B"
+            answer: "Xác minh kết quả qua API công khai"
+            explanation: "Sai. Xác minh qua API công khai giúp test bền vững trước các thay đổi cấu trúc bên trong."
+          - id: "C"
+            answer: "Tạo dữ liệu thử độc lập cho từng ca"
+            explanation: "Sai. Tạo dữ liệu độc lập cho từng ca giúp test ổn định và không bị ảnh hưởng chéo, hoàn toàn không làm test dễ vỡ."
+          - id: "D"
+            answer: "Nêu rõ quy tắc nghiệp vụ bằng tên test"
+            explanation: "Sai. Đặt tên test rõ quy tắc nghiệp vụ giúp dễ bảo trì test hơn khi đọc hiểu."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với giới hạn tuổi từ 18 trở lên, bộ test biên cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ trường hợp đủ 30 tuổi trở lên"
+            explanation: "Sai. Chỉ test tuổi từ 30 trở lên bỏ sót hoàn toàn ranh giới chuyển trạng thái ngay tại mốc 18."
+          - id: "B"
+            answer: "Ba giá trị ngẫu nhiên trên 18 tuổi"
+            explanation: "Sai. Chọn giá trị ngẫu nhiên trên 18 không kiểm tra được ngưỡng ranh giới hợp lệ (18) và không hợp lệ (17)."
+          - id: "C"
+            answer: "Một trường hợp nhận giá trị null"
+            explanation: "Sai. Kiểm tra null là một ca ngoại lệ riêng nhưng chưa đủ để xác minh phép so sánh ngưỡng >= 18."
+          - id: "D"
+            answer: "Trường hợp 17, 18 và 19 tuổi"
+            explanation: "Đúng. Phân tích giá trị biên (boundary value analysis) với điều kiện >= 18 cần kiểm tra ngay dưới biên (17), đúng tại biên (18) và ngay trên biên (19)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để kiểm tra đầu vào rỗng, test nên diễn đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cách vòng lặp Java được compiler tối ưu"
+            explanation: "Sai. Cách compiler tối ưu vòng lặp nằm ngoài phạm vi kiểm chứng hành vi nghiệp vụ của unit test."
+          - id: "B"
+            answer: "Hành vi mong đợi khi không có dữ liệu"
+            explanation: "Đúng. Test cần nêu rõ hợp đồng xử lý của hệ thống khi tập dữ liệu hoặc chuỗi đầu vào rỗng (ví dụ trả về danh sách rỗng, 0 hoặc ném lỗi hợp lệ theo đặc tả)."
+          - id: "C"
+            answer: "Số lần constructor được tạo trong một phút"
+            explanation: "Sai. Số lần tạo constructor trong một phút là chỉ số hiệu năng/khởi tạo không liên quan tới hợp đồng đầu vào rỗng."
+          - id: "D"
+            answer: "Tên biến nhận chuỗi tại tầng controller"
+            explanation: "Sai. Tên biến ở controller là chi tiết cài đặt mã nguồn, không phải hành vi quan sát được khi nhận đầu vào rỗng."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Trong TDD, test lỗi ban đầu phải đáng tin vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nếu quá nhanh sẽ không ghi đủ log lỗi"
+            explanation: "Sai. Độ nhanh của test không ảnh hưởng tới mức độ tin cậy của bước Red hay lượng log."
+          - id: "B"
+            answer: "Nếu quá ít mock thì không chạy trong CI"
+            explanation: "Sai. Số lượng mock ít hay nhiều không quyết định khả năng chạy trên CI."
+          - id: "C"
+            answer: "Phải thất bại vì hành vi đang thiếu"
+            explanation: "Đúng. Nếu test thất bại vì lý do sai (như NullPointerException do setup thiếu hay lỗi cấu hình), bạn không thể chắc nó thực sự kiểm tra đúng hành vi đang thiếu."
+          - id: "D"
+            answer: "Nếu tên ngắn thì JUnit sẽ tự bỏ qua"
+            explanation: "Sai. JUnit thực thi mọi test dựa trên annotation và cấu hình runner chứ không bỏ qua dựa trên độ dài tên hàm."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Thiết kế dẫn hướng bởi Test và Tách lớp phụ thuộc"
+    questions:
+      - index: 0
+        question: "Khi dependency gửi email cần được cô lập, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn gửi mail thật qua hệ thống production"
+            explanation: "Sai. Gửi mail thật qua hệ thống production trong unit test làm chậm test, gửi thư rác cho người dùng và phụ thuộc mạng."
+          - id: "B"
+            answer: "Tiêm gateway giả trong unit test của use case"
+            explanation: "Đúng. Định nghĩa cổng gửi email (interface gateway) và tiêm bản giả (fake/stub/mock) khi unit test use case để kiểm chứng nhanh và an toàn."
+          - id: "C"
+            answer: "Đưa lệnh gửi email vào method private"
+            explanation: "Sai. Đưa lệnh gọi hạ tầng thật vào method private vẫn khiến code gắn chặt vào thư viện gửi mail và không thể cô lập trong test."
+          - id: "D"
+            answer: "Bỏ mọi kiểm chứng về việc gửi thông báo"
+            explanation: "Sai. Bỏ hoàn toàn kiểm chứng gửi thông báo có thể làm sót lỗi không gửi email khi nghiệp vụ yêu cầu."
+        correctAnswerId: "B"
+      - index: 1
+        question: "TDD khuyến khích đơn giản hóa thiết kế bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để test mới dẫn tới thay đổi nhỏ cần thiết"
+            explanation: "Đúng. Mỗi test mới đại diện cho một yêu cầu thực tế cụ thể, dẫn dắt thiết kế tiến hóa từng bước nhỏ vừa đủ dùng thay vì phức tạp hóa sớm."
+          - id: "B"
+            answer: "Dự đoán sẵn mọi lớp trừu tượng tương lai"
+            explanation: "Sai. Dự đoán và dựng sẵn mọi lớp trừu tượng cho tương lai dễ dẫn đến thiết kế thừa thãi (over-engineering)."
+          - id: "C"
+            answer: "Thiết kế toàn bộ interface trước ca kiểm thử"
+            explanation: "Sai. Trong TDD, hợp đồng/interface được hình thành và tinh chỉnh từ góc nhìn người gọi ngay khi viết test, không thiết kế cứng nhắc toàn bộ trước khi thử."
+          - id: "D"
+            answer: "Viết tất cả tính năng rồi thêm test về sau"
+            explanation: "Sai. Viết hết tính năng rồi mới viết test sau là mô hình test-after, không phải TDD."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi code trùng lặp xuất hiện sau vài vòng Green, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Refactor phần chung sau khi test xanh"
+            explanation: "Đúng. Khi cả test cũ và mới đều đang xanh, bước Refactor là thời điểm an toàn để trích xuất phần logic trùng lặp thành hàm hoặc thành phần dùng chung."
+          - id: "B"
+            answer: "Bỏ một test vì đã trùng câu lệnh"
+            explanation: "Sai. Nếu các test kiểm tra những kịch bản hoặc nhánh quy tắc khác nhau thì không được xóa test chỉ vì thấy câu lệnh giống nhau."
+          - id: "C"
+            answer: "Thêm logic mới vào test để code ngắn"
+            explanation: "Sai. Đẩy logic nghiệp vụ vào trong mã test làm sai lệch trách nhiệm giữa production code và test code."
+          - id: "D"
+            answer: "Đợi đến khi mọi tính năng đã phát hành"
+            explanation: "Sai. Đợi phát hành xong mới dọn trùng lặp sẽ khiến code trùng lan rộng và khó gộp về sau."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong TDD, tiêu chí để dừng bước Green là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi đường chạy đã được tối ưu tối đa"
+            explanation: "Sai. Tối ưu hiệu năng cực đoan trong bước Green dễ phá vỡ tính đơn giản và làm chậm nhịp phát triển."
+          - id: "B"
+            answer: "Đã thêm đủ số dòng theo kế hoạch"
+            explanation: "Sai. Chất lượng bước Green đo bằng việc pass bài test hiện tại chứ không đo bằng chỉ tiêu số dòng code."
+          - id: "C"
+            answer: "Kiến trúc đã sẵn sàng cho năm năm tới"
+            explanation: "Sai. Không cố gắng thiết kế cho viễn cảnh năm năm tới ở bước Green; chỉ giải quyết đúng yêu cầu đang được kiểm thử."
+          - id: "D"
+            answer: "Test mới xanh với giải pháp đủ dùng"
+            explanation: "Đúng. Dừng bước Green ngay khi test mới (cùng toàn bộ test cũ) chuyển sang xanh bằng giải pháp đơn giản, đủ dùng để chuyển sang Refactor."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một test được xây trên dữ liệu random không kiểm soát có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm phát hiện mọi lỗi trong hệ thống"
+            explanation: "Sai. Dữ liệu ngẫu nhiên không tự động bảo đảm bao phủ mọi nhánh hay phát hiện hết mọi lỗi biên."
+          - id: "B"
+            answer: "Tự tăng mutation score ở mọi lần chạy"
+            explanation: "Sai. Random không kiểm soát không tự làm tăng mutation score qua từng lần chạy."
+          - id: "C"
+            answer: "Giúp assertion độc lập với các input"
+            explanation: "Sai. Nếu assertion phụ thuộc vào các giá trị random ngẫu nhiên mà không có seed cố định, test vẫn chịu ảnh hưởng trực tiếp của dữ liệu sinh ra."
+          - id: "D"
+            answer: "Thất bại khó tái hiện giữa các lần chạy"
+            explanation: "Đúng. Khi ca kiểm thử thất bại với dữ liệu ngẫu nhiên không có seed cố định hoặc không ghi lại input, lập trình viên rất khó tái hiện lỗi để sửa."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi test phụ thuộc database thật chạy chậm, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách unit test khỏi integration test cần DB"
+            explanation: "Đúng. Phân tách rõ unit test thuần (dùng test double/in-memory logic, chạy cực nhanh cho phản hồi tức thì) và integration test chạy với DB thật (ví dụ qua Testcontainers) ở lớp ranh giới."
+          - id: "B"
+            answer: "Thay mọi test bằng chạy thủ công trên UI"
+            explanation: "Sai. Kiểm thử thủ công trên UI chậm, tốn công và không thay thế được lưới hồi quy tự động."
+          - id: "C"
+            answer: "Bỏ transaction khỏi mọi phương thức Java"
+            explanation: "Sai. Bỏ transaction khỏi mã ứng dụng chỉ để test nhanh sẽ phá vỡ tính toàn vẹn dữ liệu thực tế."
+          - id: "D"
+            answer: "Xóa dữ liệu test sau khi deploy production"
+            explanation: "Sai. Xóa dữ liệu test sau khi deploy production không giải quyết tốc độ chạy của bộ test trong quá trình phát triển và thậm chí rủi ro đụng dữ liệu thật."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một class khó khởi tạo trong unit test có thể báo hiệu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần tăng số trường static để dùng chung"
+            explanation: "Sai. Tăng biến static dùng chung càng khiến trạng thái khó kiểm soát và làm các test ảnh hưởng lẫn nhau."
+          - id: "B"
+            answer: "Cần chuyển mọi method sang private"
+            explanation: "Sai. Chuyển mọi method sang private không giúp khởi tạo đối tượng dễ hơn mà còn che khuất hành vi cần kiểm thử."
+          - id: "C"
+            answer: "Dependency hoặc trách nhiệm bị kết dính quá chặt"
+            explanation: "Đúng. Nếu khởi tạo một class trong test đòi hỏi dựng hàng loạt phụ thuộc nặng hoặc phức tạp, đó là tín hiệu thiết kế đang có quá nhiều trách nhiệm hoặc coupling quá chặt."
+          - id: "D"
+            answer: "Cần thêm trực tiếp kết nối HTTP trong constructor"
+            explanation: "Sai. Mở kết nối HTTP ngay trong constructor là nguyên nhân làm class nặng và khó test đơn vị, không phải giải pháp."
+        correctAnswerId: "C"
+      - index: 7
+        question: "TDD và kiểm thử viết sau code khác nhau chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "TDD chỉ chạy với một framework cố định"
+            explanation: "Sai. TDD là phương pháp phát triển có thể áp dụng với nhiều ngôn ngữ và nhiều framework test khác nhau."
+          - id: "B"
+            answer: "Test viết sau code luôn chạy nhanh hơn"
+            explanation: "Sai. Tốc độ chạy test phụ thuộc vào phạm vi cô lập và thiết kế code chứ không tự động nhanh hơn khi viết sau."
+          - id: "C"
+            answer: "Test dẫn hướng quyết định thiết kế từ đầu"
+            explanation: "Đúng. Trong TDD, việc viết test trước buộc lập trình viên suy nghĩ từ góc độ người sử dụng API (caller), qua đó dẫn hướng thiết kế mô-đun và dễ kiểm thử ngay từ đầu."
+          - id: "D"
+            answer: "TDD không cho phép sửa mã đã chạy xanh"
+            explanation: "Sai. TDD khuyến khích sửa và cải tiến mã đã chạy xanh liên tục ở bước Refactor."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Chất lượng Assertion, Bảo vệ Refactor và Đánh giá hiệu quả"
+    questions:
+      - index: 0
+        question: "Khi assertion chỉ kiểm tra object khác null, nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động xác minh đúng mọi quy tắc nghiệp vụ"
+            explanation: "Sai. Khác null không hề kiểm chứng giá trị các trường dữ liệu hay logic tính toán nghiệp vụ bên trong."
+          - id: "B"
+            answer: "Bỏ lọt kết quả sai nhưng object vẫn tồn tại"
+            explanation: "Đúng. Một hàm tính sai công thức hoặc trả dữ liệu rác nhưng vẫn trả về object không null sẽ vượt qua assertion lỏng lẻo đó."
+          - id: "C"
+            answer: "Giảm tốc độ build của toàn bộ ứng dụng"
+            explanation: "Sai. Kiểm tra khác null rất nhẹ nên không làm giảm tốc độ build."
+          - id: "D"
+            answer: "Cấm việc sử dụng Mockito trong unit test"
+            explanation: "Sai. Kiểu assertion dùng trong JUnit không cấm sử dụng Mockito."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một test báo xanh nhưng không có assertion hữu ích nên xử lý sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu test thành integration test"
+            explanation: "Sai. Đổi nhãn thành integration test không làm bài test có khả năng kiểm chứng đúng sai."
+          - id: "B"
+            answer: "Bổ sung kiểm chứng hành vi cụ thể"
+            explanation: "Đúng. Một test chỉ chạy qua mà không kiểm tra điều kiện đầu ra hoặc trạng thái (assertion-free test) tạo cảm giác an toàn giả; cần bổ sung assertion xác minh hành vi cụ thể."
+          - id: "C"
+            answer: "Tăng timeout để giữ trạng thái xanh"
+            explanation: "Sai. Tăng timeout không bổ sung giá trị kiểm chứng nào cho một bài test thiếu assertion."
+          - id: "D"
+            answer: "Giữ nguyên vì test đã chạy không lỗi"
+            explanation: "Sai. Chỉ vì test không ném exception không có nghĩa logic nghiệp vụ đang chạy đúng; giữ nguyên sẽ che giấu bug."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Để tránh test phụ thuộc thứ tự chạy, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiết lập trạng thái mới trước mỗi trường hợp"
+            explanation: "Đúng. Khởi tạo mới đối tượng và trạng thái sạch trước mỗi test case (ví dụ trong phương thức @BeforeEach hoặc ngay trong bước Arrange của từng test) để đảm bảo tính cô lập."
+          - id: "B"
+            answer: "Chia sẻ một biến static mutable giữa mọi test"
+            explanation: "Sai. Chia sẻ biến static mutable là nguyên nhân hàng đầu gây rò rỉ trạng thái và khiến kết quả test thay đổi theo thứ tự chạy."
+          - id: "C"
+            answer: "Cho phép test A tạo dữ liệu cho test B"
+            explanation: "Sai. Nếu test B phụ thuộc dữ liệu do test A tạo ra, chỉ cần chạy riêng test B hoặc đổi thứ tự là test B sẽ hỏng."
+          - id: "D"
+            answer: "Chạy tất cả test trong một thread cố định"
+            explanation: "Sai. Chạy trên một thread cố định không ngăn được việc test trước làm bẩn trạng thái dùng chung của test sau."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trường hợp nào nên ưu tiên test cho ngoại lệ nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một helper chỉ nối hai chuỗi hằng"
+            explanation: "Sai. Nối hai chuỗi hằng đơn giản hiếm khi phát sinh ngoại lệ nghiệp vụ quan trọng cần ưu tiên."
+          - id: "B"
+            answer: "Một getter thuần trả về field bất biến"
+            explanation: "Sai. Getter thuần trả về một trường bất biến không chứa quy tắc kiểm tra điều kiện domain có thể phát sinh ngoại lệ."
+          - id: "C"
+            answer: "Một lệnh vi phạm điều kiện domain quan trọng"
+            explanation: "Đúng. Các lệnh có nguy cơ vi phạm quy tắc miền quan trọng (như rút quá số dư, đặt hàng khi hết tồn kho, trạng thái chuyển đổi không hợp lệ) cần test rõ ngoại lệ được ném ra."
+          - id: "D"
+            answer: "Một class chỉ khai báo tên package"
+            explanation: "Sai. Khai báo tên package không phải hành vi thực thi có thể phát sinh ngoại lệ nghiệp vụ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi refactor từ if/switch sang Strategy, nên bảo vệ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên class và số lượng method private cũ"
+            explanation: "Sai. Tên class nội bộ và số lượng method private chắc chắn thay đổi khi tách các nhánh thành các lớp Strategy."
+          - id: "B"
+            answer: "Thứ tự các dòng lệnh trong mỗi nhánh"
+            explanation: "Sai. Thứ tự các dòng lệnh chi tiết bên trong từng nhánh sẽ thay đổi theo cấu trúc Strategy mới."
+          - id: "C"
+            answer: "Hành vi cho từng loại đầu vào đã hỗ trợ"
+            explanation: "Đúng. Bộ test cần bảo vệ hành vi quan sát được cho từng loại đầu vào/chiến lược đã hỗ trợ để bảo đảm cấu trúc Strategy mới cho kết quả giống hệt if/switch cũ."
+          - id: "D"
+            answer: "Cấu trúc import của những class bị tách"
+            explanation: "Sai. Cấu trúc import thay đổi theo việc tổ chức file/class mới, không phải thứ cần bảo vệ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Mutation testing bổ sung cho TDD bằng khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra test có phát hiện sai lệch nhỏ không"
+            explanation: "Đúng. Mutation testing (như PITest trong Java) chủ động tạo các biến thể lỗi nhỏ (mutants) trong production code để đo xem bộ test hiện tại có thực sự phát hiện được sai lệch hay không."
+          - id: "B"
+            answer: "Thay thế quá trình viết test trước code"
+            explanation: "Sai. Mutation testing là công cụ đánh giá chất lượng bộ test sau khi đã có test và code, không thay thế quy trình viết test trước."
+          - id: "C"
+            answer: "Bảo đảm code luôn nhanh hơn khi build"
+            explanation: "Sai. Chạy mutation testing tốn thêm thời gian phân tích nhiều biến thể mã, không giúp build nhanh hơn."
+          - id: "D"
+            answer: "Tự sinh các yêu cầu nghiệp vụ mới"
+            explanation: "Sai. Mutation testing biến đổi toán tử/điều kiện mã nguồn để kiểm tra độ nhạy của test, không tự sinh yêu cầu nghiệp vụ mới."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi quy tắc chưa rõ để viết test Red, cách phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chọn đầu ra dễ cài đặt nhất"
+            explanation: "Sai. Tự đoán và chọn đầu ra dễ cài đặt dễ tạo ra phần mềm làm sai yêu cầu thực tế của người dùng."
+          - id: "B"
+            answer: "Bỏ test và viết toàn bộ chức năng"
+            explanation: "Sai. Bỏ viết test và cài đặt bừa toàn bộ chức năng khi chưa rõ quy tắc sẽ làm lãng phí công sức và tạo nhiều mã sai."
+          - id: "C"
+            answer: "Chỉ dựa trên tên method trong interface"
+            explanation: "Sai. Tên method trong interface không thể thay thế cho các ràng buộc biên và trường hợp ngoại lệ của nghiệp vụ."
+          - id: "D"
+            answer: "Xin ví dụ cụ thể từ người hiểu nghiệp vụ"
+            explanation: "Đúng. Cần trao đổi với Product Owner/BA hoặc người hiểu nghiệp vụ để lấy các ví dụ cụ thể (Specification by Example), sau đó chuyển trực tiếp ví dụ đó thành test Red."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Thước đo nào phản ánh TDD hiệu quả hơn số lượng test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số dòng annotation @Test trong dự án"
+            explanation: "Sai. Đếm số lượng @Test không phản ánh chất lượng thiết kế hay mức độ tin cậy khi bảo trì mã."
+          - id: "B"
+            answer: "Số lần IDE tự động tạo test class"
+            explanation: "Sai. Số lần IDE tạo file test chỉ là thao tác công cụ, không đo được giá trị kỹ thuật."
+          - id: "C"
+            answer: "Tổng số mock trong mỗi test method"
+            explanation: "Sai. Quá nhiều mock trong một test thậm chí thường là dấu hiệu thiết kế có coupling cao hoặc test dễ vỡ."
+          - id: "D"
+            answer: "Phản hồi nhanh và thay đổi mã an toàn"
+            explanation: "Đúng. Hiệu quả thật của TDD thể hiện qua vòng phản hồi nhanh giúp phát hiện lỗi sớm và sự tự tin khi thay đổi, refactor mã mà không gây regression."
+        correctAnswerId: "D"

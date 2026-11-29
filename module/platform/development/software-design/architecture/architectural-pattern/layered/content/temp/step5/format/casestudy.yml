@@ -1,0 +1,2818 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phân chia trách nhiệm giữa các tầng và điều phối nghiệp vụ"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java quản lý bán hàng đặt cả kiểm tra số lượng tồn kho, tính chiết khấu và ghi cơ sở dữ liệu trong controller HTTP; khi thêm kênh xử lý đơn qua batch, nhóm phải chép lại logic của controller. Đội kỹ thuật cần phân tích cách phân chia trách nhiệm giữa tầng trình bày, tầng nghiệp vụ và tầng truy cập dữ liệu."
+        resolve: "Rút toàn bộ quy tắc kiểm tra tồn kho, tính chiết khấu và điều phối lưu đơn ra khỏi controller HTTP để đưa vào tầng Business/Service độc lập với giao thức web. Giữ controller chỉ làm nhiệm vụ giải mã HTTP request, kiểm tra định dạng đầu vào và ánh xạ kết quả trả về; khi đó cả web controller lẫn job batch đều gọi chung một service nghiệp vụ và một repository dữ liệu."
+        knowledge: "Tầng trình bày (Presentation Layer) chịu trách nhiệm giao tiếp với kênh bên ngoài (HTTP, CLI, Batch), còn tầng nghiệp vụ (Business/Service Layer) sở hữu quy tắc xử lý cốt lõi và tầng dữ liệu (Persistence Layer) chỉ lo lưu trữ/truy vấn. Tách đúng trách nhiệm giúp tái sử dụng logic nghiệp vụ qua nhiều điểm vào mà không sao chép mã."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi đặt logic kiểm tra tồn kho, tính chiết khấu và lưu trữ trực tiếp trong controller HTTP (`BadSalesController`), tầng trình bày đang gánh trách nhiệm của cả ba tầng.
+          - **Nguyên nhân gốc rễ:** Logic nghiệp vụ bị trói chặt vào giao thức web (kiểu tham số HTTP, luồng điều khiển của endpoint).
+          - **Hệ quả thực tế:** Khi thêm kênh xử lý đơn qua Batch, lập trình viên buộc phải copy-paste logic tính chiết khấu/kiểm tra tồn kho. Nếu web nâng chiết khấu VIP lên `15%` mà batch vẫn giữ mức cũ `10%`, cùng một khách hàng đặt qua hai kênh sẽ bị tính sai tiền (`850.000` vs `900.000`).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class LayeredResponsibilityDemo {
+
+              // ===== SHARED DATA MODELS =====
+              record OrderRequest(String sku, int qty, boolean vip) {}
+              record Order(String id, String sku, int qty, long totalVnd) {}
+
+              interface StockRepo {
+                  int getAvailable(String sku);
+                  void deduct(String sku, int qty);
+              }
+
+              interface OrderRepo {
+                  void save(Order order);
+                  List<Order> findAll();
+              }
+
+              // ===== BEFORE: Controller om ca nghiep vu & truy cap du lieu, Batch phai copy-paste =====
+              static class BadSalesController {
+                  private final StockRepo stockRepo;
+                  private final OrderRepo orderRepo;
+
+                  BadSalesController(StockRepo stockRepo, OrderRepo orderRepo) {
+                      this.stockRepo = stockRepo;
+                      this.orderRepo = orderRepo;
+                  }
+
+                  public String handleHttpPost(String sku, int qty, boolean vip) {
+                      if (qty <= 0) return "HTTP 400: Invalid qty";
+                      if (stockRepo.getAvailable(sku) < qty) return "HTTP 409: Out of stock";
+                      long subtotal = qty * 500_000L;
+                      long discount = vip ? (subtotal * 15) / 100 : 0; // Sua VIP 15% o day...
+                      stockRepo.deduct(sku, qty);
+                      orderRepo.save(new Order("HTTP-1", sku, qty, subtotal - discount));
+                      return "HTTP 201: total=" + (subtotal - discount);
+                  }
+              }
+
+              static class BadBatchImporter {
+                  private final StockRepo stockRepo;
+                  private final OrderRepo orderRepo;
+
+                  BadBatchImporter(StockRepo stockRepo, OrderRepo orderRepo) {
+                      this.stockRepo = stockRepo;
+                      this.orderRepo = orderRepo;
+                  }
+
+                  public Order importRow(String sku, int qty, boolean vip) {
+                      if (stockRepo.getAvailable(sku) < qty) throw new IllegalStateException("Out of stock");
+                      long subtotal = qty * 500_000L;
+                      long discount = vip ? (subtotal * 10) / 100 : 0; // ...nhung Batch quen cap nhat, van 10%!
+                      stockRepo.deduct(sku, qty);
+                      Order o = new Order("BATCH-1", sku, qty, subtotal - discount);
+                      orderRepo.save(o);
+                      return o;
+                  }
+              }
+
+              // ===== AFTER: Tach dung 3 tang (Presentation -> Business Service -> Persistence) =====
+              static class OrderApplicationService {
+                  private final StockRepo stockRepo;
+                  private final OrderRepo orderRepo;
+
+                  OrderApplicationService(StockRepo stockRepo, OrderRepo orderRepo) {
+                      this.stockRepo = stockRepo;
+                      this.orderRepo = orderRepo;
+                  }
+
+                  public Order placeOrder(String channelPrefix, OrderRequest req) {
+                      if (req.qty() <= 0) throw new IllegalArgumentException("So luong phai > 0");
+                      if (stockRepo.getAvailable(req.sku()) < req.qty()) {
+                          throw new IllegalStateException("Khong du ton kho cho " + req.sku());
+                      }
+                      long subtotal = req.qty() * 500_000L;
+                      long discount = req.vip() ? (subtotal * 15) / 100 : 0; // Mot nguon su that duy nhat
+                      stockRepo.deduct(req.sku(), req.qty());
+                      Order order = new Order(channelPrefix + "-" + (orderRepo.findAll().size() + 1),
+                              req.sku(), req.qty(), subtotal - discount);
+                      orderRepo.save(order);
+                      return order;
+                  }
+              }
+
+              static class GoodSalesController {
+                  private final OrderApplicationService service;
+                  GoodSalesController(OrderApplicationService service) { this.service = service; }
+
+                  public String postOrder(String sku, int qty, boolean vip) {
+                      try {
+                          Order saved = service.placeOrder("HTTP", new OrderRequest(sku, qty, vip));
+                          return "HTTP 201: total=" + saved.totalVnd();
+                      } catch (IllegalArgumentException e) {
+                          return "HTTP 400: " + e.getMessage();
+                      } catch (IllegalStateException e) {
+                          return "HTTP 409: " + e.getMessage();
+                      }
+                  }
+              }
+
+              static class GoodBatchImporter {
+                  private final OrderApplicationService service;
+                  GoodBatchImporter(OrderApplicationService service) { this.service = service; }
+
+                  public Order importLine(String sku, int qty, boolean vip) {
+                      return service.placeOrder("BATCH", new OrderRequest(sku, qty, vip));
+                  }
+              }
+
+              static class InMemoryStockRepo implements StockRepo {
+                  private final Map<String, Integer> stock = new HashMap<>(Map.of("SKU-A", 20));
+                  public int getAvailable(String sku) { return stock.getOrDefault(sku, 0); }
+                  public void deduct(String sku, int qty) { stock.put(sku, getAvailable(sku) - qty); }
+              }
+
+              static class InMemoryOrderRepo implements OrderRepo {
+                  private final List<Order> orders = new ArrayList<>();
+                  public void save(Order order) { orders.add(order); }
+                  public List<Order> findAll() { return List.copyOf(orders); }
+              }
+
+              public static void main(String[] args) {
+                  // Kiem chung Before: Web va Batch lech gia VIP
+                  BadSalesController badCtrl = new BadSalesController(new InMemoryStockRepo(), new InMemoryOrderRepo());
+                  BadBatchImporter badBatch = new BadBatchImporter(new InMemoryStockRepo(), new InMemoryOrderRepo());
+                  String httpRes = badCtrl.handleHttpPost("SKU-A", 2, true);
+                  Order batchRes = badBatch.importRow("SKU-A", 2, true);
+                  if (httpRes.contains(String.valueOf(batchRes.totalVnd()))) {
+                      throw new AssertionError("Ky vong Before bi lech gia nhung lai khop!");
+                  }
+
+                  // Kiem chung After: Ca Web va Batch dung chung 1 Service -> ket qua khop 100%
+                  OrderApplicationService service = new OrderApplicationService(new InMemoryStockRepo(), new InMemoryOrderRepo());
+                  GoodSalesController goodCtrl = new GoodSalesController(service);
+                  GoodBatchImporter goodBatch = new GoodBatchImporter(service);
+
+                  String goodHttp = goodCtrl.postOrder("SKU-A", 2, true);
+                  Order goodBatchOrder = goodBatch.importLine("SKU-A", 2, true);
+                  if (!goodHttp.equals("HTTP 201: total=850000") || goodBatchOrder.totalVnd() != 850_000L) {
+                      throw new AssertionError("Sai tong tien sau khi tach Service: " + goodHttp + " / " + goodBatchOrder);
+                  }
+                  if (!goodCtrl.postOrder("SKU-A", 50, false).startsWith("HTTP 409")) {
+                      throw new AssertionError("Can tra HTTP 409 khi het ton kho");
+                  }
+                  System.out.println("PASS LayeredResponsibilityDemo: Web=" + goodHttp + ", Batch=" + goodBatchOrder.totalVnd());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `LayeredResponsibilityDemo.java`, biên dịch và chạy trực tiếp bằng JDK:
+            ```bash
+            javac LayeredResponsibilityDemo.java && java LayeredResponsibilityDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm adapter thứ 3 `CliOrderCommand` gọi cùng `OrderApplicationService` và kiểm tra cả 3 kênh đều từ chối khi `qty <= 0` hoặc khi tồn kho vừa hết ở đơn ngay trước đó.
+            2. Thử tách logic tính chiết khấu thành interface `DiscountPolicy` truyền vào `OrderApplicationService` để unit test riêng không cần mock `StockRepo` hay `OrderRepo`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án Spring Boot có lớp repository tự tính mức giảm giá theo hạng khách hàng trước khi ghi đơn, khiến quy tắc nghiệp vụ thay đổi theo từng loại database được dùng trong kiểm thử. Người học cần xác định tầng nên sở hữu quyết định giảm giá và hệ quả khi tầng dữ liệu đảm nhiệm quy tắc kinh doanh."
+        resolve: "Di chuyển toàn bộ logic tính mức giảm giá theo hạng khách hàng từ repository (hoặc stored procedure/trigger) lên tầng Business/Service hoặc thực thể Domain, để repository thuần túy làm nhiệm vụ lưu và đọc trạng thái đơn hàng. Khi đó quy tắc giảm giá có thể kiểm thử đơn vị bằng Java thuần và cho kết quả nhất quán bất kể loại cơ sở dữ liệu bên dưới."
+        knowledge: "Đẩy logic nghiệp vụ xuống tầng truy cập dữ liệu làm phân mảnh quy tắc kinh doanh giữa mã Java và chi tiết lưu trữ, khiến ứng dụng khó kiểm thử cô lập và phụ thuộc vào hành vi riêng của từng engine database."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi lớp Repository tự quyết định mức giảm giá theo hạng khách hàng (ví dụ lồng trong SQL/stored procedure hoặc nhánh phụ thuộc loại engine database), quy tắc kinh doanh bị trộn lẫn với chi tiết lưu trữ.
+          - **Nguyên nhân gốc rễ:** Tầng Persistence không chỉ lưu/đọc dữ liệu mà tự xử lý quy tắc nghiệp vụ, nên hành vi làm tròn hoặc công thức ưu đãi có thể khác nhau giữa `H2` (chạy test) và `PostgreSQL` (chạy thật).
+          - **Hệ quả thực tế:** Unit test dùng database giả lập chạy xanh nhưng lên production tính sai mức giảm giá cho khách hạng `GOLD`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.*;
+
+          public class PricingLayerOwnershipDemo {
+
+              enum Tier { STANDARD, GOLD }
+              enum DbEngine { H2_TEST, POSTGRES_PROD }
+              record SavedOrder(String id, Tier tier, BigDecimal finalAmount) {}
+
+              // ===== BEFORE: Repository tu tinh giam gia tuy thuoc loai database =====
+              static class BadDiscountRepository {
+                  private final DbEngine engine;
+                  private final List<SavedOrder> store = new ArrayList<>();
+
+                  BadDiscountRepository(DbEngine engine) { this.engine = engine; }
+
+                  public SavedOrder saveOrder(String id, Tier tier, BigDecimal rawAmount) {
+                      // Loi thiet ke: logic giam gia nam trong Persistence va thay doi theo DbEngine!
+                      BigDecimal rate = (tier == Tier.GOLD) ? new BigDecimal("0.15") : BigDecimal.ZERO;
+                      BigDecimal discount = rawAmount.multiply(rate);
+                      if (engine == DbEngine.H2_TEST) {
+                          discount = discount.setScale(0, RoundingMode.DOWN); // Test cat bo phan le
+                      } else {
+                          discount = discount.setScale(0, RoundingMode.HALF_UP); // Prod lam tron len
+                      }
+                      SavedOrder saved = new SavedOrder(id, tier, rawAmount.subtract(discount));
+                      store.add(saved);
+                      return saved;
+                  }
+              }
+
+              // ===== AFTER: Service so huu quy tac giam gia thuan Java; Repository chi luu/doc =====
+              interface PureOrderRepository {
+                  void save(SavedOrder order);
+                  Optional<SavedOrder> findById(String id);
+              }
+
+              static class EngineAgnosticRepository implements PureOrderRepository {
+                  private final DbEngine engine;
+                  private final Map<String, SavedOrder> table = new HashMap<>();
+
+                  EngineAgnosticRepository(DbEngine engine) { this.engine = engine; }
+                  public DbEngine getEngine() { return engine; }
+                  public void save(SavedOrder order) { table.put(order.id(), order); }
+                  public Optional<SavedOrder> findById(String id) { return Optional.ofNullable(table.get(id)); }
+              }
+
+              static class OrderPricingService {
+                  private final PureOrderRepository repository;
+
+                  OrderPricingService(PureOrderRepository repository) { this.repository = repository; }
+
+                  public SavedOrder createOrder(String id, Tier tier, BigDecimal rawAmount) {
+                      BigDecimal finalPrice = calculateDiscountedTotal(tier, rawAmount);
+                      SavedOrder entity = new SavedOrder(id, tier, finalPrice);
+                      repository.save(entity);
+                      return entity;
+                  }
+
+                  // Quy tac nghiep vu thuan tuy, test duoc ma khong can DB
+                  public BigDecimal calculateDiscountedTotal(Tier tier, BigDecimal rawAmount) {
+                      BigDecimal rate = (tier == Tier.GOLD) ? new BigDecimal("0.15") : BigDecimal.ZERO;
+                      BigDecimal discount = rawAmount.multiply(rate).setScale(0, RoundingMode.HALF_UP);
+                      return rawAmount.subtract(discount);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BigDecimal price = new BigDecimal("1003"); // 15% = 150.45 -> DOWN=150, HALF_UP=150; voi 1005 -> 15% = 150.75 -> DOWN=150, HALF_UP=151
+                  BigDecimal edgePrice = new BigDecimal("1005");
+
+                  // Before: cung input nhung H2 va Postgres tra ket qua khac nhau!
+                  SavedOrder h2Bad = new BadDiscountRepository(DbEngine.H2_TEST).saveOrder("O1", Tier.GOLD, edgePrice);
+                  SavedOrder pgBad = new BadDiscountRepository(DbEngine.POSTGRES_PROD).saveOrder("O1", Tier.GOLD, edgePrice);
+                  if (h2Bad.finalAmount().compareTo(pgBad.finalAmount()) == 0) {
+                      throw new AssertionError("Ky vong Before bi lech giua H2 va Postgres!");
+                  }
+
+                  // After: Service giu quy tac giam gia -> moi DB engine cho ket qua y het
+                  SavedOrder h2Good = new OrderPricingService(new EngineAgnosticRepository(DbEngine.H2_TEST))
+                          .createOrder("O1", Tier.GOLD, edgePrice);
+                  SavedOrder pgGood = new OrderPricingService(new EngineAgnosticRepository(DbEngine.POSTGRES_PROD))
+                          .createOrder("O1", Tier.GOLD, edgePrice);
+                  if (h2Good.finalAmount().compareTo(new BigDecimal("854")) != 0
+                          || h2Good.finalAmount().compareTo(pgGood.finalAmount()) != 0) {
+                      throw new AssertionError("Ket qua khong nhat quan: H2=" + h2Good + ", PG=" + pgGood);
+                  }
+                  System.out.println("PASS PricingLayerOwnershipDemo: Before lệch H2=" + h2Bad.finalAmount()
+                          + " vs PG=" + pgBad.finalAmount() + " | After đồng nhất=" + h2Good.finalAmount());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `PricingLayerOwnershipDemo.java`, biên dịch và chạy:
+            ```bash
+            javac PricingLayerOwnershipDemo.java && java PricingLayerOwnershipDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Gọi trực tiếp `service.calculateDiscountedTotal(Tier.GOLD, new BigDecimal("1005"))` bằng truyền `repository = null` (hoặc fake tối giản) để chứng minh logic nghiệp vụ test độc lập hoàn toàn với DB.
+            2. Thử bổ sung hạng `PLATINUM` giảm `20%` và kiểm tra chỉ phải sửa duy nhất tầng Service/Domain mà không chạm vào bất kỳ lớp Repository nào.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng đặt lịch có controller gọi thẳng repository để tạo cuộc hẹn mà không qua service; khi kiểm thử trùng lịch, hai request đồng thời vượt qua kiểm tra và ghi hai cuộc hẹn vào cùng một khung giờ. Nhóm cần đánh giá ranh giới giao dịch và nơi phối hợp kiểm tra, ghi dữ liệu trong kiến trúc phân tầng."
+        resolve: "Đưa quy trình kiểm tra trùng lịch và ghi cuộc hẹn vào một phương thức duy nhất của tầng Service được đánh dấu @Transactional với cơ chế bảo vệ đồng thời phù hợp (như khóa bi quan SELECT ... FOR UPDATE trên khung giờ/bác sĩ hoặc ràng buộc UNIQUE constraint ở database kết hợp bắt lỗi xung đột), và cấm controller gọi trực tiếp repository để bỏ qua tầng nghiệp vụ."
+        knowledge: "Tầng Service là nơi định nghĩa đơn vị công việc nguyên tử (Unit of Work) và ranh giới giao dịch nghiệp vụ. Controller không thể bảo vệ bất biến đồng thời khi tự ghép nối nhiều lệnh gọi repository rời rạc ngoài transaction."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi Controller gọi trực tiếp nhiều phương thức Repository (`existsSlot` rồi `save`) mà không qua ranh giới `@Transactional` và khóa đồng thời tại Service, xảy ra lỗi **Race Condition (Check-Then-Act)** kinh điển.
+          - **Nguyên nhân gốc rễ:** Tầng Controller không phải là nơi quản lý Unit of Work. Hai request đồng thời cùng đọc thấy khung giờ `10:00` còn trống, rồi cả hai đều gọi `save`, dẫn tới ghi đè/trùng hai lịch hẹn cho cùng bác sĩ.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.locks.ReentrantLock;
+
+          public class TransactionBoundaryBookingDemo {
+
+              record Appointment(String id, String doctorId, String slot, String patient) {}
+
+              static class AppointmentRepo {
+                  private final List<Appointment> rows = Collections.synchronizedList(new ArrayList<>());
+
+                  public boolean exists(String doctorId, String slot) {
+                      return rows.stream().anyMatch(a -> a.doctorId().equals(doctorId) && a.slot().equals(slot));
+                  }
+
+                  public void save(Appointment a) { rows.add(a); }
+
+                  public List<Appointment> findByDoctorAndSlot(String doctorId, String slot) {
+                      return rows.stream().filter(a -> a.doctorId().equals(doctorId) && a.slot().equals(slot)).toList();
+                  }
+              }
+
+              // ===== BEFORE: Controller goi thang Repository khong transaction & khong khoa =====
+              static class UnsafeAppointmentController {
+                  private final AppointmentRepo repo;
+                  UnsafeAppointmentController(AppointmentRepo repo) { this.repo = repo; }
+
+                  public String book(String doctorId, String slot, String patient, CountDownLatch overlapGate) {
+                      if (repo.exists(doctorId, slot)) return "CONFLICT";
+                      try { overlapGate.await(1, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+                      repo.save(new Appointment(UUID.randomUUID().toString(), doctorId, slot, patient));
+                      return "OK";
+                  }
+              }
+
+              // ===== AFTER: Service giu ranh gioi @Transactional + khoa bi quan (per doctor+slot) + check trung =====
+              static class SlotConflictException extends RuntimeException {
+                  SlotConflictException(String msg) { super(msg); }
+              }
+
+              static class SafeAppointmentService {
+                  private final AppointmentRepo repo;
+                  private final ConcurrentHashMap<String, ReentrantLock> slotLocks = new ConcurrentHashMap<>();
+
+                  SafeAppointmentService(AppointmentRepo repo) { this.repo = repo; }
+
+                  // Mo phong @Transactional + SELECT ... FOR UPDATE / UNIQUE constraint tren (doctorId, slot)
+                  public Appointment bookAtomically(String doctorId, String slot, String patient) {
+                      ReentrantLock lock = slotLocks.computeIfAbsent(doctorId + "|" + slot, k -> new ReentrantLock());
+                      lock.lock();
+                      try {
+                          if (repo.exists(doctorId, slot)) {
+                              throw new SlotConflictException("Khung gio da co nguoi dat: " + doctorId + " @ " + slot);
+                          }
+                          Appointment appt = new Appointment(UUID.randomUUID().toString(), doctorId, slot, patient);
+                          repo.save(appt);
+                          return appt;
+                      } finally {
+                          lock.unlock();
+                      }
+                  }
+              }
+
+              static class SafeAppointmentController {
+                  private final SafeAppointmentService service;
+                  SafeAppointmentController(SafeAppointmentService service) { this.service = service; }
+
+                  public String postBook(String doctorId, String slot, String patient) {
+                      try {
+                          service.bookAtomically(doctorId, slot, patient);
+                          return "HTTP 201 CREATED";
+                      } catch (SlotConflictException e) {
+                          return "HTTP 409 CONFLICT";
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+
+                  // Before: 2 request dong thoi deu vuot qua kiem tra va ghi 2 lich trung khung gio
+                  AppointmentRepo unsafeRepo = new AppointmentRepo();
+                  UnsafeAppointmentController unsafeCtrl = new UnsafeAppointmentController(unsafeRepo);
+                  CountDownLatch twoArrived = new CountDownLatch(2);
+                  Future<String> u1 = pool.submit(() -> { twoArrived.countDown(); return unsafeCtrl.book("DR-1", "10:00", "An", twoArrived); });
+                  Future<String> u2 = pool.submit(() -> { twoArrived.countDown(); return unsafeCtrl.book("DR-1", "10:00", "Binh", twoArrived); });
+                  u1.get(); u2.get();
+                  int unsafeCount = unsafeRepo.findByDoctorAndSlot("DR-1", "10:00").size();
+                  if (unsafeCount != 2) {
+                      throw new AssertionError("Ky vong Before bi trung 2 lich nhung lai la " + unsafeCount);
+                  }
+
+                  // After: Service bao ve giao dich nguyen tu -> chi 1 nguoi dat thanh cong, nguoi kia nhan 409
+                  AppointmentRepo safeRepo = new AppointmentRepo();
+                  SafeAppointmentController safeCtrl = new SafeAppointmentController(new SafeAppointmentService(safeRepo));
+                  CountDownLatch startTogether = new CountDownLatch(1);
+                  Future<String> s1 = pool.submit(() -> { startTogether.await(); return safeCtrl.postBook("DR-1", "10:00", "An"); });
+                  Future<String> s2 = pool.submit(() -> { startTogether.await(); return safeCtrl.postBook("DR-1", "10:00", "Binh"); });
+                  startTogether.countDown();
+                  List<String> results = List.of(s1.get(), s2.get());
+                  pool.shutdown();
+
+                  int safeCount = safeRepo.findByDoctorAndSlot("DR-1", "10:00").size();
+                  if (safeCount != 1 || !results.contains("HTTP 201 CREATED") || !results.contains("HTTP 409 CONFLICT")) {
+                      throw new AssertionError("Before/After sai bat bien: count=" + safeCount + ", results=" + results);
+                  }
+                  System.out.println("PASS TransactionBoundaryBookingDemo: Before count=" + unsafeCount
+                          + " | After count=" + safeCount + ", responses=" + results);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `TransactionBoundaryBookingDemo.java`, biên dịch và chạy:
+            ```bash
+            javac TransactionBoundaryBookingDemo.java && java TransactionBoundaryBookingDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đặt hai khung giờ khác nhau (`10:00` và `11:00`) cho cùng bác sĩ `DR-1` để thấy khóa theo cặp `(doctorId, slot)` vẫn cho phép xử lý song song bình thường.
+            2. Trong hệ thống thật nhiều instance JVM, khóa bộ nhớ `ReentrantLock` không đủ — cần thay bằng `SELECT ... FOR UPDATE` trong `@Transactional` hoặc `UNIQUE(doctor_id, slot)` ở DB kết hợp bắt `DataIntegrityViolationException`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một trang quản trị muốn hiển thị tổng doanh thu theo tháng; controller đang tự mở kết nối JDBC và tính tổng, trong khi service báo cáo cũng cung cấp kết quả khác do quy tắc hủy đơn được áp dụng không giống nhau. Người học cần xác định nơi đặt quy tắc thống kê và cách bảo đảm nhiều giao diện dùng chung cùng hành vi."
+        resolve: "Loại bỏ hoàn toàn code mở JDBC trực tiếp trong controller quản trị; chuyển truy vấn thống kê và định nghĩa tiêu chí lọc đơn hợp lệ/đơn hủy về một phương thức dùng chung trong tầng Service báo cáo (kết hợp truy vấn tổng hợp tại repository). Tất cả các giao diện quản trị và xuất báo cáo đều phải gọi qua cùng hợp đồng service này để bảo đảm một nguồn sự thật duy nhất."
+        knowledge: "Cho phép tầng trình bày đi xuyên qua tầng nghiệp vụ xuống thẳng kết nối database phá vỡ tính đóng gói kiến trúc phân tầng (layered isolation), tạo ra nhiều phiên bản lệch nhau cho cùng một chỉ số nghiệp vụ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi Controller trang quản trị tự mở kết nối dữ liệu và tự lọc đơn hàng bằng câu truy vấn riêng, nó đã "xuyên thủng tầng" (layer bypass), bỏ qua định nghĩa chuẩn về **doanh thu hợp lệ** nằm trong tầng Service.
+          - **Nguyên nhân gốc rễ:** Quy tắc "đơn trạng thái `CANCELLED` không được tính vào doanh thu" chỉ nằm trong `MonthlyReportService`, không nằm trong `AdminJdbcController`.
+          - **Hệ quả thực tế:** Trang quản trị báo doanh thu `1.500.000`, còn báo cáo kế toán xuất ra `1.000.000`, gây mất niềm tin vào số liệu hệ thống.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class SingleSourceReportDemo {
+
+              enum Status { PAID, COMPLETED, CANCELLED }
+              record OrderRow(String id, int month, Status status, long amount) {}
+
+              static class FakeJdbcDatabase {
+                  private final List<OrderRow> rows = List.of(
+                          new OrderRow("O1", 11, Status.PAID, 600_000),
+                          new OrderRow("O2", 11, Status.COMPLETED, 400_000),
+                          new OrderRow("O3", 11, Status.CANCELLED, 500_000) // Don huy phai bi loai tru!
+                  );
+
+                  public List<OrderRow> rawSelectByMonth(int month) {
+                      return rows.stream().filter(r -> r.month() == month).toList();
+                  }
+
+                  public long sumAmountByMonthAndStatuses(int month, Set<Status> validStatuses) {
+                      return rows.stream()
+                              .filter(r -> r.month() == month && validStatuses.contains(r.status()))
+                              .mapToLong(OrderRow::amount)
+                              .sum();
+                  }
+              }
+
+              // ===== BEFORE: Controller tu mo JDBC va quen loc don CANCELLED =====
+              static class BadAdminDashboardController {
+                  private final FakeJdbcDatabase rawJdbc;
+                  BadAdminDashboardController(FakeJdbcDatabase rawJdbc) { this.rawJdbc = rawJdbc; }
+
+                  public long showMonthlyRevenue(int month) {
+                      // Quen dieu kien status != CANCELLED -> ra 1_500_000!
+                      return rawJdbc.rawSelectByMonth(month).stream().mapToLong(OrderRow::amount).sum();
+                  }
+              }
+
+              // ===== AFTER: Repository cung cap truy van tong hop theo tham so; Service giu quy tac loc =====
+              static class ReportRepository {
+                  private final FakeJdbcDatabase db;
+                  ReportRepository(FakeJdbcDatabase db) { this.db = db; }
+
+                  public long sumRevenue(int month, Set<Status> includedStatuses) {
+                      return db.sumAmountByMonthAndStatuses(month, includedStatuses);
+                  }
+              }
+
+              static class MonthlyReportService {
+                  private static final Set<Status> REVENUE_ELIGIBLE = Set.of(Status.PAID, Status.COMPLETED);
+                  private final ReportRepository repo;
+
+                  MonthlyReportService(ReportRepository repo) { this.repo = repo; }
+
+                  public long getMonthlyRevenue(int month) {
+                      if (month < 1 || month > 12) throw new IllegalArgumentException("Thang khong hop le: " + month);
+                      return repo.sumRevenue(month, REVENUE_ELIGIBLE);
+                  }
+              }
+
+              static class CleanAdminDashboardController {
+                  private final MonthlyReportService reportService;
+                  CleanAdminDashboardController(MonthlyReportService reportService) { this.reportService = reportService; }
+
+                  public String renderSummary(int month) {
+                      return "Thang " + month + ": " + reportService.getMonthlyRevenue(month) + " VND";
+                  }
+              }
+
+              static class AccountingExportJob {
+                  private final MonthlyReportService reportService;
+                  AccountingExportJob(MonthlyReportService reportService) { this.reportService = reportService; }
+
+                  public long exportCsvRevenue(int month) {
+                      return reportService.getMonthlyRevenue(month);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  FakeJdbcDatabase db = new FakeJdbcDatabase();
+                  ReportRepository repo = new ReportRepository(db);
+                  MonthlyReportService service = new MonthlyReportService(repo);
+
+                  // Before: Controller tinh lech so voi Service
+                  long badAdminTotal = new BadAdminDashboardController(db).showMonthlyRevenue(11);
+                  long serviceTotal = service.getMonthlyRevenue(11);
+                  if (badAdminTotal == serviceTotal) {
+                      throw new AssertionError("Ky vong Before lech so lieu nhung lai bang nhau!");
+                  }
+
+                  // After: Ca Admin Controller va Accounting Job goi chung 1 Service -> 1 nguon su that
+                  CleanAdminDashboardController admin = new CleanAdminDashboardController(service);
+                  AccountingExportJob exporter = new AccountingExportJob(service);
+                  String adminText = admin.renderSummary(11);
+                  long exported = exporter.exportCsvRevenue(11);
+
+                  if (!adminText.contains("1000000") || exported != 1_000_000L) {
+                      throw new AssertionError("So lieu sau tai cau truc khong khop: " + adminText + " / " + exported);
+                  }
+                  System.out.println("PASS SingleSourceReportDemo: Before admin=" + badAdminTotal
+                          + " vs service=" + serviceTotal + " | After unified=" + exported);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `SingleSourceReportDemo.java`, biên dịch và chạy:
+            ```bash
+            javac SingleSourceReportDemo.java && java SingleSourceReportDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử bổ sung trạng thái `REFUNDED` và kiểm chứng rằng không cần sửa Controller hay Export Job, cả hai màn hình vẫn tự động loại trừ đơn hoàn tiền.
+            2. Thử truyền `month = 13` vào `CleanAdminDashboardController` để kiểm chứng tầng Service chặn tham số bất hợp lệ đồng nhất cho mọi caller.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống đặt vé dùng tầng service gọi nhiều repository, nhưng thao tác giữ ghế và trừ số vé còn lại được quản lý bằng hai transaction khác nhau, dẫn đến dữ liệu không nhất quán khi bước thứ hai thất bại. Đội kiến trúc cần làm rõ phạm vi điều phối nghiệp vụ và đơn vị công việc cần được bảo vệ nguyên tử."
+        resolve: "Đặt ranh giới @Transactional ở phương thức điều phối cấp use-case trong tầng Application/Service bao trọn cả bước giữ ghế lẫn trừ số vé còn lại (khi dùng chung một database), đảm bảo toàn bộ thay đổi cùng commit hoặc cùng rollback khi có lỗi. Nếu hai thao tác nằm trên hai database hoặc service tách biệt, áp dụng cơ chế bù trừ (Saga) tại tầng điều phối để hủy giữ ghế khi bước trừ vé thất bại."
+        knowledge: "Một use-case nghiệp vụ thường chạm tới nhiều repository; do đó ranh giới transaction (ACID Unit of Work) phải đặt tại lớp điều phối use-case trong tầng Service chứ không đặt rời rạc bên trong từng phương thức repository đơn lẻ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi giữ ghế (`holdSeat`) và trừ số lượng vé còn lại (`decrementTicketQuota`) chạy trong hai transaction riêng lẻ, lỗi ở bước thứ hai không thể rollback bước thứ nhất.
+          - **Nguyên nhân gốc rễ:** Ranh giới transaction bị đặt quá nhỏ ở từng phương thức repository thay vì bao trùm toàn bộ use-case nghiệp vụ tại tầng Application/Service.
+          - **Hệ quả thực tế:** Nếu số vé còn lại bằng `0`, `decrementTicketQuota` ném lỗi, nhưng ghế vẫn bị kẹt trạng thái `HELD` vĩnh viễn không bán cho ai được nữa.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class AtomicUseCaseTransactionDemo {
+
+              // Mo phong kho luu tru co ho tro rollback Unit of Work
+              static class BookingDatabase {
+                  final Map<String, String> seats = new HashMap<>(Map.of("A1", "FREE"));
+                  int remainingTickets;
+
+                  BookingDatabase(int remainingTickets) { this.remainingTickets = remainingTickets; }
+
+                  Map<String, String> snapshotSeats() { return new HashMap<>(seats); }
+                  void restoreSeats(Map<String, String> prevSeats, int prevQuota) {
+                      seats.clear();
+                      seats.putAll(prevSeats);
+                      remainingTickets = prevQuota;
+                  }
+              }
+
+              static class SeatRepo {
+                  private final BookingDatabase db;
+                  SeatRepo(BookingDatabase db) { this.db = db; }
+                  void holdSeat(String seatId) {
+                      if (!"FREE".equals(db.seats.get(seatId))) throw new IllegalStateException("Ghe da bi giu");
+                      db.seats.put(seatId, "HELD");
+                  }
+              }
+
+              static class QuotaRepo {
+                  private final BookingDatabase db;
+                  QuotaRepo(BookingDatabase db) { this.db = db; }
+                  void decrementOne() {
+                      if (db.remainingTickets <= 0) throw new IllegalStateException("Het han muc ve!");
+                      db.remainingTickets--;
+                  }
+              }
+
+              // ===== BEFORE: Hai thao tac nam o 2 transaction tach biet =====
+              static class BrokenTicketService {
+                  private final SeatRepo seatRepo;
+                  private final QuotaRepo quotaRepo;
+                  BrokenTicketService(SeatRepo seatRepo, QuotaRepo quotaRepo) {
+                      this.seatRepo = seatRepo;
+                      this.quotaRepo = quotaRepo;
+                  }
+
+                  public void reserveSeat(String seatId) {
+                      holdInTx1(seatId);      // Commit ngay tai day!
+                      decrementInTx2();       // Fail o day -> khong rollback duoc Tx1!
+                  }
+
+                  private void holdInTx1(String seatId) { seatRepo.holdSeat(seatId); }
+                  private void decrementInTx2() { quotaRepo.decrementOne(); }
+              }
+
+              // ===== AFTER: Ranh gioi @Transactional bao tron ca 2 repository o tang Service =====
+              static class InMemoryTxManager {
+                  private final BookingDatabase db;
+                  InMemoryTxManager(BookingDatabase db) { this.db = db; }
+
+                  public void executeInTransaction(Runnable work) {
+                      Map<String, String> seatBackup = db.snapshotSeats();
+                      int quotaBackup = db.remainingTickets;
+                      try {
+                          work.run(); // Commit neu thanh cong ca 2 buoc
+                      } catch (RuntimeException ex) {
+                          db.restoreSeats(seatBackup, quotaBackup); // Rollback toan bo!
+                          throw ex;
+                      }
+                  }
+              }
+
+              static class AtomicTicketService {
+                  private final InMemoryTxManager txManager;
+                  private final SeatRepo seatRepo;
+                  private final QuotaRepo quotaRepo;
+
+                  AtomicTicketService(InMemoryTxManager txManager, SeatRepo seatRepo, QuotaRepo quotaRepo) {
+                      this.txManager = txManager;
+                      this.seatRepo = seatRepo;
+                      this.quotaRepo = quotaRepo;
+                  }
+
+                  public void reserveSeat(String seatId) {
+                      txManager.executeInTransaction(() -> {
+                          seatRepo.holdSeat(seatId);
+                          quotaRepo.decrementOne();
+                      });
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: han muc ve = 0 -> holdSeat van bi commit, ghe A1 ket o trang thai HELD!
+                  BookingDatabase badDb = new BookingDatabase(0);
+                  BrokenTicketService badService = new BrokenTicketService(new SeatRepo(badDb), new QuotaRepo(badDb));
+                  try { badService.reserveSeat("A1"); } catch (IllegalStateException ignored) {}
+                  if (!"HELD".equals(badDb.seats.get("A1"))) {
+                      throw new AssertionError("Ky vong Before lam ket ghe A1=HELD");
+                  }
+
+                  // After: khi buoc tru ve fail, transaction rollback giu nguyen ghe A1=FREE
+                  BookingDatabase goodDb = new BookingDatabase(0);
+                  AtomicTicketService goodService = new AtomicTicketService(
+                          new InMemoryTxManager(goodDb), new SeatRepo(goodDb), new QuotaRepo(goodDb));
+                  try {
+                      goodService.reserveSeat("A1");
+                      throw new AssertionError("Phai nem loi het han muc ve");
+                  } catch (IllegalStateException expected) {
+                      if (!"FREE".equals(goodDb.seats.get("A1")) || goodDb.remainingTickets != 0) {
+                          throw new AssertionError("Rollback that bai! seat=" + goodDb.seats.get("A1"));
+                      }
+                  }
+
+                  // Happy path: con 1 ve -> ca ghe HELD va quota giam ve 0 cung commit
+                  BookingDatabase happyDb = new BookingDatabase(1);
+                  new AtomicTicketService(new InMemoryTxManager(happyDb), new SeatRepo(happyDb), new QuotaRepo(happyDb))
+                          .reserveSeat("A1");
+                  if (!"HELD".equals(happyDb.seats.get("A1")) || happyDb.remainingTickets != 0) {
+                      throw new AssertionError("Happy path sai trang thai");
+                  }
+                  System.out.println("PASS AtomicUseCaseTransactionDemo: Before stuck=" + badDb.seats.get("A1")
+                          + " | After on failure rolled back to=" + goodDb.seats.get("A1"));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `AtomicUseCaseTransactionDemo.java`, biên dịch và chạy:
+            ```bash
+            javac AtomicUseCaseTransactionDemo.java && java AtomicUseCaseTransactionDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đảo thứ tự gọi `quotaRepo.decrementOne()` trước `seatRepo.holdSeat("A1")` rồi truyền ghế đã `HELD` sẵn, kiểm chứng `remainingTickets` vẫn được rollback không bị mất oan 1 vé.
+            2. Nếu `Seat` và `Quota` nằm trên hai database riêng biệt, hãy viết thêm một khối `try { decrementQuota(); } catch (Exception e) { releaseSeat(seatId); }` minh họa cơ chế bù trừ (Saga) tại tầng điều phối.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một tác vụ batch xuất hóa đơn gọi trực tiếp repository và bỏ qua quy tắc làm tròn trong service mà web controller vẫn sử dụng; khách hàng nhận hai số tiền khác nhau cho cùng một hóa đơn. Nhóm cần đánh giá khả năng tái sử dụng tầng nghiệp vụ khi có nhiều kiểu điểm vào hệ thống."
+        resolve: "Thiết kế tầng Service làm cổng vào nghiệp vụ duy nhất cho mọi adapter đầu vào (Web Controller, Batch Job, Message Consumer): tái cấu trúc tác vụ batch để gọi dịch vụ tính toán và xuất hóa đơn trong tầng Business/Service thay vì truy cập thẳng repository. Bảo đảm mọi quy tắc làm tròn và thuế nằm gọn trong lớp miền/dịch vụ dùng chung."
+        knowledge: "Kiến trúc phân tầng chuẩn xem REST API, Batch Runner hay CLI đều chỉ là các adapter ở tầng trình bày/đầu vào cùng hội tụ vào một tầng nghiệp vụ thống nhất. Đi tắt từ batch xuống tầng dữ liệu tạo ra lỗ hổng đồng bộ quy tắc tính toán."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi web controller gọi `InvoiceService` (có tính VAT + làm tròn tiền theo bậc `100` VND) nhưng batch job xuất hóa đơn lại đi tắt xuống `InvoiceRepository`, hệ thống tồn tại hai đường thực thi khác nhau cho cùng một hành động xuất hóa đơn.
+          - **Nguyên nhân gốc rễ:** Batch job không được coi là một **adapter đầu vào** ngang hàng với REST Controller để đi qua cổng vào chung của tầng Service.
+          - **Hệ quả thực tế:** Cùng đơn hàng `99.900` VND sau VAT `8%` (`107.892`), khách đặt trên web nhận hóa đơn `107.900`, còn hóa đơn do batch xuất đêm lại ghi `107.892`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.*;
+
+          public class MultiEntryPointServiceReuseDemo {
+
+              record Invoice(String orderId, BigDecimal finalPayableVnd) {}
+
+              static class InvoiceRepository {
+                  private final Map<String, Invoice> db = new LinkedHashMap<>();
+                  public void save(Invoice inv) { db.put(inv.orderId(), inv); }
+                  public Optional<Invoice> find(String orderId) { return Optional.ofNullable(db.get(orderId)); }
+              }
+
+              static class InvoiceService {
+                  private final InvoiceRepository repo;
+                  InvoiceService(InvoiceRepository repo) { this.repo = repo; }
+
+                  public Invoice issueInvoice(String orderId, BigDecimal netAmount) {
+                      BigDecimal withVat = netAmount.multiply(new BigDecimal("1.08"));
+                      // Quy tac nghiep vu: lam tron den hang tram VND gan nhat (HALF_UP)
+                      BigDecimal roundedHundreds = withVat
+                              .divide(new BigDecimal("100"), 0, RoundingMode.HALF_UP)
+                              .multiply(new BigDecimal("100"));
+                      Invoice inv = new Invoice(orderId, roundedHundreds);
+                      repo.save(inv);
+                      return inv;
+                  }
+              }
+
+              // ===== BEFORE: Web dung InvoiceService, Batch di tat xuong Repository =====
+              static class WebInvoiceController {
+                  private final InvoiceService service;
+                  WebInvoiceController(InvoiceService service) { this.service = service; }
+                  public Invoice postIssue(String orderId, BigDecimal net) { return service.issueInvoice(orderId, net); }
+              }
+
+              static class BadNightlyBatch {
+                  private final InvoiceRepository repo;
+                  BadNightlyBatch(InvoiceRepository repo) { this.repo = repo; }
+
+                  public Invoice runForOrder(String orderId, BigDecimal net) {
+                      // Bo qua quy tac lam tron hang tram cua InvoiceService!
+                      BigDecimal withVat = net.multiply(new BigDecimal("1.08")).setScale(0, RoundingMode.DOWN);
+                      Invoice inv = new Invoice(orderId, withVat);
+                      repo.save(inv);
+                      return inv;
+                  }
+              }
+
+              // ===== AFTER: Batch va Web deu la Adapter goi qua cung InvoiceService =====
+              static class GoodNightlyBatch {
+                  private final InvoiceService service;
+                  GoodNightlyBatch(InvoiceService service) { this.service = service; }
+
+                  public Invoice runForOrder(String orderId, BigDecimal net) {
+                      return service.issueInvoice(orderId, net);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  InvoiceRepository repo = new InvoiceRepository();
+                  InvoiceService service = new InvoiceService(repo);
+                  BigDecimal net = new BigDecimal("99900"); // * 1.08 = 107892.00 -> Service lam tron thanh 107900
+
+                  // Before: Web ra 107900, Batch ra 107892 -> lech so tien hoa don!
+                  Invoice webInv = new WebInvoiceController(service).postIssue("ORD-WEB", net);
+                  Invoice badBatchInv = new BadNightlyBatch(repo).runForOrder("ORD-BATCH-BAD", net);
+                  if (webInv.finalPayableVnd().compareTo(badBatchInv.finalPayableVnd()) == 0) {
+                      throw new AssertionError("Ky vong Before bi lech so tien giua Web va Batch!");
+                  }
+
+                  // After: GoodNightlyBatch dung chung InvoiceService -> dong nhat 107900
+                  Invoice goodBatchInv = new GoodNightlyBatch(service).runForOrder("ORD-BATCH-GOOD", net);
+                  if (webInv.finalPayableVnd().compareTo(goodBatchInv.finalPayableVnd()) != 0
+                          || goodBatchInv.finalPayableVnd().compareTo(new BigDecimal("107900")) != 0) {
+                      throw new AssertionError("Hoa don Web va Batch khong khop: " + webInv + " vs " + goodBatchInv);
+                  }
+                  System.out.println("PASS MultiEntryPointServiceReuseDemo: Web=" + webInv.finalPayableVnd()
+                          + ", BadBatch=" + badBatchInv.finalPayableVnd()
+                          + ", GoodBatch=" + goodBatchInv.finalPayableVnd());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `MultiEntryPointServiceReuseDemo.java`, biên dịch và chạy:
+            ```bash
+            javac MultiEntryPointServiceReuseDemo.java && java MultiEntryPointServiceReuseDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm một adapter `KafkaOrderConsumer` cũng gọi `service.issueInvoice(...)` và dùng ArchUnit trong dự án thật để chặn mọi class ở package `*.batch..` import trực tiếp `*.repository..`.
+            2. Thử với giá trị biên `net = 1000` (1080 -> làm tròn thành `1100`) và `net = 1018.5` để kiểm tra hành vi `HALF_UP` nhất quán ở cả Web lẫn Batch.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng Java trả về danh sách 10.000 đơn hàng; tầng service tải đầy đủ entity rồi controller tự lọc và phân trang, dẫn đến chiếm nhiều bộ nhớ và trả sai số trang khi dữ liệu thay đổi. Đội kỹ thuật cần xác định trách nhiệm của mỗi tầng trong yêu cầu truy vấn, phân trang và xây dựng phản hồi."
+        resolve: "Đẩy điều kiện lọc, sắp xếp tất định và phân trang (Pageable/LIMIT-OFFSET hoặc keyset pagination) xuống tầng Persistence/Repository thực thi trực tiếp tại database; tầng Service nhận tham số truy vấn đã hợp lệ, trả về đối tượng Page chứa tập con dữ liệu và tổng số phần tử; tầng Controller chỉ ánh xạ kết quả trang này sang DTO phản hồi HTTP."
+        knowledge: "Tải toàn bộ dữ liệu lên bộ nhớ JVM rồi lọc ở tầng trên gây lãng phí băng thông, bộ nhớ (OOM) và mất nhất quán phân trang. Mỗi tầng có vai trò rõ ràng: Persistence tối ưu rút gọn tập dữ liệu ở kho lưu trữ, Service điều phối tiêu chí nghiệp vụ, Controller định dạng đầu ra."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi tầng Service gọi `findAll()` tải toàn bộ 10.000 đơn hàng lên heap JVM rồi để tầng Controller tự lọc và cắt trang bằng `subList`, kiến trúc bị đặt sai trách nhiệm ở cả ba tầng.
+          - **Nguyên nhân gốc rễ:** Việc rút gọn dữ liệu (filter, deterministic sort, pagination) không được đẩy xuống tầng Persistence nơi dữ liệu đang nằm.
+          - **Hệ quả thực tế:** Tốn bộ nhớ JVM (`OutOfMemoryError` khi bảng phình to) và khi có đơn mới chèn vào lúc người dùng chuyển trang (nếu thiếu sắp xếp tất định hoặc phân trang từ nguồn), trang 2 có thể lặp lại bản ghi đã xuất hiện ở trang 1 hoặc trả sai `totalPages`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class LayeredPaginationDemo {
+
+              record Order(long id, String status, long total) {}
+              record PageResult<T>(List<T> items, int page, int size, long totalElements) {}
+              record OrderSummaryDto(long id, long total) {}
+
+              // ===== BEFORE: Persistence tra het 10.000 ban ghi; Controller tu loc & cat subList =====
+              static class BadOrderRepo {
+                  private final List<Order> db;
+                  BadOrderRepo(List<Order> db) { this.db = db; }
+                  public List<Order> findAll() { return new ArrayList<>(db); } // Tai het len RAM!
+              }
+
+              static class BadOrderController {
+                  private final BadOrderRepo repo;
+                  BadOrderController(BadOrderRepo repo) { this.repo = repo; }
+
+                  public List<Order> listPaidOrders(int page, int size) {
+                      List<Order> all = repo.findAll(); // Lo phat sinh OOM voi 10.000+ dong
+                      List<Order> filtered = all.stream().filter(o -> "PAID".equals(o.status())).toList();
+                      int from = Math.min(page * size, filtered.size());
+                      int to = Math.min(from + size, filtered.size());
+                      return filtered.subList(from, to); // Khong sort tat dinh -> lech trang khi DB bien dong
+                  }
+              }
+
+              // ===== AFTER: Persistence loc + sort tat dinh + cat trang; Service giu hop dong Page; Controller map DTO =====
+              static class CleanOrderRepo {
+                  private final List<Order> db;
+                  CleanOrderRepo(List<Order> db) { this.db = db; }
+
+                  public PageResult<Order> findPaidPage(int page, int size) {
+                      // Mo phong SQL: WHERE status = 'PAID' ORDER BY id DESC LIMIT size OFFSET page*size
+                      List<Order> matched = db.stream()
+                              .filter(o -> "PAID".equals(o.status()))
+                              .sorted(Comparator.comparingLong(Order::id).reversed())
+                              .toList();
+                      int from = Math.min(page * size, matched.size());
+                      int to = Math.min(from + size, matched.size());
+                      return new PageResult<>(matched.subList(from, to), page, size, matched.size());
+                  }
+              }
+
+              static class OrderQueryService {
+                  private final CleanOrderRepo repo;
+                  OrderQueryService(CleanOrderRepo repo) { this.repo = repo; }
+
+                  public PageResult<Order> getPaidOrders(int page, int size) {
+                      if (page < 0 || size <= 0 || size > 100) {
+                          throw new IllegalArgumentException("Tham so phan trang khong hop le");
+                      }
+                      return repo.findPaidPage(page, size);
+                  }
+              }
+
+              static class CleanOrderController {
+                  private final OrderQueryService service;
+                  CleanOrderController(OrderQueryService service) { this.service = service; }
+
+                  public PageResult<OrderSummaryDto> getOrders(int page, int size) {
+                      PageResult<Order> p = service.getPaidOrders(page, size);
+                      List<OrderSummaryDto> dtos = p.items().stream()
+                              .map(o -> new OrderSummaryDto(o.id(), o.total()))
+                              .toList();
+                      return new PageResult<>(dtos, p.page(), p.size(), p.totalElements());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<Order> rows = new ArrayList<>();
+                  for (long i = 1; i <= 10_000; i++) {
+                      rows.add(new Order(i, (i % 2 == 0) ? "PAID" : "CANCELLED", i * 1000));
+                  }
+
+                  CleanOrderController goodCtrl = new CleanOrderController(new OrderQueryService(new CleanOrderRepo(rows)));
+                  PageResult<OrderSummaryDto> page0 = goodCtrl.getOrders(0, 3);
+                  PageResult<OrderSummaryDto> page1 = goodCtrl.getOrders(1, 3);
+
+                  if (page0.items().size() != 3 || page0.totalElements() != 5000) {
+                      throw new AssertionError("Sai so phan tu tra ve: " + page0);
+                  }
+                  // Sort id DESC: page0=[10000, 9998, 9996], page1=[9994, 9992, 9990]
+                  if (page0.items().get(0).id() != 10_000 || page1.items().get(0).id() != 9994) {
+                      throw new AssertionError("Thu tu sort khong tat dinh: p0=" + page0.items() + ", p1=" + page1.items());
+                  }
+                  System.out.println("PASS LayeredPaginationDemo: totalPaid=" + page0.totalElements()
+                          + ", page0FirstId=" + page0.items().get(0).id() + ", page1FirstId=" + page1.items().get(0).id());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `LayeredPaginationDemo.java`, biên dịch và chạy:
+            ```bash
+            javac LayeredPaginationDemo.java && java LayeredPaginationDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền `size = 500` hoặc `page = -1` vào `CleanOrderController.getOrders(...)` để kiểm chứng tầng Service chặn kích thước trang quá lớn trước khi chạm vào database.
+            2. Thử chuyển sang **Keyset/Cursor Pagination** (`WHERE status = 'PAID' AND id < :lastSeenId ORDER BY id DESC LIMIT :size`) khi có dữ liệu chèn mới liên tục để tránh trùng dòng giữa trang 0 và trang 1.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ranh giới phụ thuộc và hợp đồng dữ liệu liên tầng"
+    cases:
+      - index: 0
+        situation: "Một module báo cáo nhập trực tiếp lớp REST controller của module khách hàng để lấy danh sách khách đã mua hàng, khiến khi thay đổi giao thức HTTP nội bộ nhiều lớp báo cáo ngừng biên dịch. Đội kiến trúc cần phân tích các phụ thuộc giữa tầng và cách cung cấp chức năng mà không làm tầng nghiệp vụ phụ thuộc vào trình bày."
+        resolve: "Cấm các module hoặc tầng khác gọi trực tiếp vào lớp REST controller; tách giao diện dịch vụ nghiệp vụ công khai (ví dụ CustomerQueryService hoặc Facade trong tầng Service) để module báo cáo phụ thuộc vào hợp đồng Java thuần túy (hoặc API nội bộ ổn định) thay vì lớp trình bày HTTP. Bổ sung kiểm tra ArchUnit trong CI để chặn mọi import từ gói controller vào các module khác."
+        knowledge: "Phụ thuộc chỉ được phép đi theo chiều từ tầng trên xuống tầng dưới hoặc giữa các tầng dịch vụ qua giao diện công khai ổn định. Gọi chéo vào lớp Presentation khiến chi tiết giao thức HTTP/Servlet rò rỉ làm gãy các module tiêu thụ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi module báo cáo import trực tiếp lớp REST Controller của module khách hàng (`BadCustomerRestController`) để gọi hàm lấy danh sách khách hàng, nó đã vi phạm quy tắc phụ thuộc giữa tầng và giao diện công khai.
+          - **Nguyên nhân gốc rễ:** Lớp Controller thuộc tầng trình bày (Presentation) — vốn được thiết kế để xử lý đường dẫn HTTP, status code và cấu trúc JSON.
+          - **Hệ quả thực tế:** Khi đội khách hàng nâng cấp hợp đồng HTTP (đổi kiểu trả về từ `List<String>` sang `HttpApiEnvelope<String>` hoặc thêm tham số header), module báo cáo lập tức hỏng dù dữ liệu khách hàng thực chất không đổi.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CrossModuleBoundaryDemo {
+
+              record CustomerSummary(String id, String name, String tier) {}
+              record HttpResponse<T>(int status, T body) {}
+
+              // ===== BEFORE: ReportModule goi thang vao CustomerRestController =====
+              static class BadCustomerRestController {
+                  // Khi doi tu List<String> sang HttpResponse<List<String>>, caller noi bo vo ngay!
+                  public HttpResponse<List<String>> getBuyingCustomersEndpoint(String authHeader) {
+                      if (authHeader == null) return new HttpResponse<>(401, List.of());
+                      return new HttpResponse<>(200, List.of("An", "Binh"));
+                  }
+              }
+
+              static class BadReportGenerator {
+                  private final BadCustomerRestController badCtrl;
+                  BadReportGenerator(BadCustomerRestController badCtrl) { this.badCtrl = badCtrl; }
+
+                  public int countBuyingCustomers() {
+                      // Bi buoc phai truyen authHeader gia & boc HTTP envelope chi de goi trong cung JVM!
+                      HttpResponse<List<String>> res = badCtrl.getBuyingCustomersEndpoint("INTERNAL-DUMMY");
+                      return res.body().size();
+                  }
+              }
+
+              // ===== AFTER: Tach interface Service thuan Java lam hop dong giua cac module =====
+              interface CustomerQueryService {
+                  List<CustomerSummary> findBuyingCustomers();
+              }
+
+              static class CustomerQueryServiceImpl implements CustomerQueryService {
+                  public List<CustomerSummary> findBuyingCustomers() {
+                      return List.of(
+                              new CustomerSummary("C1", "An", "VIP"),
+                              new CustomerSummary("C2", "Binh", "STD")
+                      );
+                  }
+              }
+
+              // Tang Presentation (REST) goi CustomerQueryService; co the doi format HTTP tuy y ma khong anh huong Report
+              static class GoodCustomerRestController {
+                  private final CustomerQueryService queryService;
+                  GoodCustomerRestController(CustomerQueryService queryService) { this.queryService = queryService; }
+
+                  public HttpResponse<List<String>> getCustomersV2(String authHeader) {
+                      if (authHeader == null) return new HttpResponse<>(401, List.of());
+                      List<String> names = queryService.findBuyingCustomers().stream().map(CustomerSummary::name).toList();
+                      return new HttpResponse<>(200, names);
+                  }
+              }
+
+              // ReportModule chi phu thuoc hop dong CustomerQueryService on dinh
+              static class GoodReportGenerator {
+                  private final CustomerQueryService customerQuery;
+                  GoodReportGenerator(CustomerQueryService customerQuery) { this.customerQuery = customerQuery; }
+
+                  public int countBuyingCustomers() {
+                      return customerQuery.findBuyingCustomers().size();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CustomerQueryService queryService = new CustomerQueryServiceImpl();
+                  GoodCustomerRestController restCtrl = new GoodCustomerRestController(queryService);
+                  GoodReportGenerator report = new GoodReportGenerator(queryService);
+
+                  HttpResponse<List<String>> httpRes = restCtrl.getCustomersV2("Bearer token");
+                  int reportCount = report.countBuyingCustomers();
+
+                  if (httpRes.status() != 200 || reportCount != 2) {
+                      throw new AssertionError("Sai ket qua sau khi tach hop dong Service");
+                  }
+                  System.out.println("PASS CrossModuleBoundaryDemo: HTTP status=" + httpRes.status()
+                          + ", Report count=" + reportCount);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `CrossModuleBoundaryDemo.java`, biên dịch và chạy:
+            ```bash
+            javac CrossModuleBoundaryDemo.java && java CrossModuleBoundaryDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thay đổi kiểu trả về của `GoodCustomerRestController.getCustomersV2(...)` sang JSON string hoặc thêm phân trang HTTP và quan sát `GoodReportGenerator` vẫn biên dịch và chạy xanh mà không cần sửa dòng nào.
+            2. Trong dự án Maven/Gradle thật, thêm rule ArchUnit: `noClasses().that().resideInAPackage("..report..").should().dependOnClassesThat().resideInAPackage("..customer.controller..")`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API khách hàng trả trực tiếp JPA entity từ controller; sau khi thêm quan hệ tài khoản nội bộ, JSON phản hồi bắt đầu chứa trường không dành cho người dùng và tải chậm do lazy loading. Nhóm cần xác định hợp đồng dữ liệu của tầng trình bày và lý do cần kiểm soát đối tượng đi qua ranh giới tầng."
+        resolve: "Ánh xạ JPA entity sang các đối tượng DTO phản hồi riêng biệt tại ranh giới tầng Service/Controller (hoặc dùng projection truy vấn thẳng DTO ở tầng Persistence cho màn hình đọc), chỉ phơi bày đúng các trường thuộc hợp đồng API công khai. Không bật open-in-view để tránh truy vấn lazy loading ngoài ý muốn ở tầng serialization JSON."
+        knowledge: "JPA entity gắn chặt với mô hình bảng cơ sở dữ liệu và vòng đời Hibernate proxy (lazy loading, tham chiếu vòng). Dùng thẳng entity làm hợp đồng API vừa gây rò rỉ dữ liệu nhạy cảm, vừa tạo lỗi N+1 hoặc LazyInitializationException khi cấu trúc bảng thay đổi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trả thẳng JPA Entity (`CustomerEntity`) ra khỏi REST Controller làm rò rỉ mô hình lưu trữ nội bộ ra ngoài hợp đồng API công khai.
+          - **Nguyên nhân gốc rễ:** Entity thường chứa các trường nội bộ (`internalRiskNote`, `passwordHash`) và các quan hệ `@OneToMany(fetch = LAZY)` được bọc bởi Hibernate Proxy.
+          - **Hệ quả thực tế:** Khi bộ tuần tự hóa JSON đọc các getter của Entity ngoài ranh giới transaction (khi tắt `open-in-view`), hệ thống ném `LazyInitializationException`; còn nếu bật `open-in-view`, nó kích hoạt truy vấn N+1 gây chậm API và lộ cả cột nhạy cảm.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class EntityDtoBoundaryDemo {
+
+              static class LazyInitializationException extends RuntimeException {
+                  LazyInitializationException(String msg) { super(msg); }
+              }
+
+              // Mo phong JPA Entity co field nhay cam & lazy collection proxy chi song trong session DB
+              static class CustomerEntity {
+                  final String id;
+                  final String fullName;
+                  final String internalCreditRiskNote; // KHONG duoc lo ra API!
+                  private boolean sessionOpen = true;
+                  private final List<String> bankAccounts = List.of("ACC-999-SECRET");
+
+                  CustomerEntity(String id, String fullName, String internalCreditRiskNote) {
+                      this.id = id;
+                      this.fullName = fullName;
+                      this.internalCreditRiskNote = internalCreditRiskNote;
+                  }
+
+                  void closePersistenceSession() { this.sessionOpen = false; }
+
+                  public List<String> getBankAccountsLazy() {
+                      if (!sessionOpen) {
+                          throw new LazyInitializationException("Hibernate Session da dong khi JSON serializer doc lazyAccounts!");
+                      }
+                      return bankAccounts;
+                  }
+              }
+
+              // ===== BEFORE: Controller tra thang Entity -> lo truong noi bo hoac no LazyInitializationException =====
+              static class BadCustomerController {
+                  public String serializeEntityOutsideTx(CustomerEntity entity) {
+                      // Gia lap sau khi Service tra ve, Session da dong -> Serializer goi getter gay loi!
+                      return "{id:" + entity.id + ", note:" + entity.internalCreditRiskNote
+                              + ", accounts:" + entity.getBankAccountsLazy() + "}";
+                  }
+              }
+
+              // ===== AFTER: Dung DTO phan hoi rieng; map ngay trong Service khi Session dang mo =====
+              record CustomerPublicDto(String id, String fullName, int accountCount) {}
+
+              static class CustomerFacadeService {
+                  public CustomerPublicDto getCustomerProfile(CustomerEntity loadedInTx) {
+                      // Doc du lieu can thiet ngay trong Transaction va dong goi DTO thuan
+                      int count = loadedInTx.getBankAccountsLazy().size();
+                      CustomerPublicDto dto = new CustomerPublicDto(loadedInTx.id, loadedInTx.fullName, count);
+                      loadedInTx.closePersistenceSession(); // Mo phong ket thuc @Transactional
+                      return dto;
+                  }
+              }
+
+              static class GoodCustomerController {
+                  private final CustomerFacadeService service;
+                  GoodCustomerController(CustomerFacadeService service) { this.service = service; }
+
+                  public String getProfileJson(CustomerEntity dbRow) {
+                      CustomerPublicDto dto = service.getCustomerProfile(dbRow);
+                      return String.format("{\"id\":\"%s\",\"fullName\":\"%s\",\"accountCount\":%d}",
+                              dto.id(), dto.fullName(), dto.accountCount());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Entity ra khoi session bi LazyInitializationException
+                  CustomerEntity badEntity = new CustomerEntity("C1", "Nguyen An", "INTERNAL_HIGH_RISK");
+                  badEntity.closePersistenceSession();
+                  boolean leakedOrFailed = false;
+                  try {
+                      new BadCustomerController().serializeEntityOutsideTx(badEntity);
+                  } catch (LazyInitializationException expected) {
+                      leakedOrFailed = true;
+                  }
+                  if (!leakedOrFailed) throw new AssertionError("Ky vong Before bi LazyInitializationException!");
+
+                  // After: Tra DTO sach se, khong lo internalCreditRiskNote va khong cham lazy proxy ngoai TX
+                  CustomerEntity freshEntity = new CustomerEntity("C1", "Nguyen An", "INTERNAL_HIGH_RISK");
+                  String json = new GoodCustomerController(new CustomerFacadeService()).getProfileJson(freshEntity);
+                  if (json.contains("INTERNAL_HIGH_RISK") || json.contains("ACC-999-SECRET") || !json.contains("\"accountCount\":1")) {
+                      throw new AssertionError("DTO bi ro ri hoac sai du lieu: " + json);
+                  }
+                  System.out.println("PASS EntityDtoBoundaryDemo: Safe JSON=" + json);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `EntityDtoBoundaryDemo.java`, biên dịch và chạy:
+            ```bash
+            javac EntityDtoBoundaryDemo.java && java EntityDtoBoundaryDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử bổ sung thêm một projection query ở tầng Repository (`findCustomerSummaryDto`) để không cần tải cả danh sách `bankAccounts` từ DB nếu API chỉ hiển thị tên và hạng thành viên.
+            2. Kiểm tra cấu hình `spring.jpa.open-in-view=false` trong project Spring Boot thật để phát hiện sớm mọi lỗi lazy loading ngay ở môi trường phát triển.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm đổi tên cột database của bảng hóa đơn; lớp service và controller cùng dùng tên cột trong điều kiện lọc nên hàng loạt endpoint phải sửa theo migration. Đội phát triển cần đánh giá mức độ rò rỉ chi tiết tầng lưu trữ lên các tầng phía trên và phạm vi giao diện giữa các tầng."
+        resolve: "Định nghĩa tiêu chí lọc ở tầng trình bày và tầng nghiệp vụ bằng tên thuộc tính miền hoặc enum an toàn (ví dụ InvoiceSortField.ISSUE_DATE), sau đó chỉ ánh xạ sang tên cột vật lý của database bên trong tầng Persistence/Repository. Nhờ đó, khi migration đổi tên cột trong database, chỉ cần cập nhật bảng ánh xạ tại tầng dữ liệu mà giữ nguyên hợp đồng service và API."
+        knowledge: "Truyền thẳng tên cột vật lý hoặc biểu thức SQL từ tầng trên xuống là hiện tượng rò rỉ trừu tượng (leaky abstraction). Ranh giới tầng truy cập dữ liệu phải che giấu lược đồ vật lý để bảo vệ các tầng phía trên khỏi biến động schema."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi tầng Controller và tầng Service nhận hoặc truyền tên cột SQL vật lý (ví dụ `"inv_dt"`) làm tham số sắp xếp/lọc, chi tiết thiết kế bảng cơ sở dữ liệu đã rò rỉ xuyên qua hai tầng phía trên (**Leaky Abstraction**).
+          - **Nguyên nhân gốc rễ:** Không có lớp từ vựng miền (Domain sort enum/field) ngăn cách giữa hợp đồng API và tên cột vật lý của schema DB.
+          - **Hệ quả thực tế:** Khi migration đổi cột `"inv_dt"` thành `"issued_at"`, toàn bộ query từ Controller gửi xuống bị database từ chối (`Unknown column 'inv_dt'`), buộc phải sửa hàng loạt endpoint.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class SchemaLeakProtectionDemo {
+
+              record InvoiceRow(String id, Map<String, Comparable<?>> columns) {}
+
+              static class SchemaDatabase {
+                  // Sau migration, cot "inv_dt" da doi thanh "issued_at"!
+                  private final List<InvoiceRow> rows = List.of(
+                          new InvoiceRow("INV-2", Map.of("issued_at", "2026-02-10", "total_amt", 300)),
+                          new InvoiceRow("INV-1", Map.of("issued_at", "2026-01-05", "total_amt", 100))
+                  );
+
+                  @SuppressWarnings("unchecked")
+                  public List<InvoiceRow> selectOrderByPhysicalColumn(String physicalColumn) {
+                      for (InvoiceRow r : rows) {
+                          if (!r.columns().containsKey(physicalColumn)) {
+                              throw new IllegalArgumentException("SQL Error: Unknown column '" + physicalColumn + "'");
+                          }
+                      }
+                      return rows.stream()
+                              .sorted(Comparator.comparing(r -> (Comparable<Object>) r.columns().get(physicalColumn)))
+                              .toList();
+                  }
+              }
+
+              // ===== BEFORE: Controller & Service truyen thang ten cot vat ly "inv_dt" =====
+              static class BadInvoiceController {
+                  private final SchemaDatabase db;
+                  BadInvoiceController(SchemaDatabase db) { this.db = db; }
+
+                  public List<String> listSorted(String rawDbColumnFromQueryParam) {
+                      return db.selectOrderByPhysicalColumn(rawDbColumnFromQueryParam)
+                              .stream().map(InvoiceRow::id).toList();
+                  }
+              }
+
+              // ===== AFTER: Controller & Service dung Enum mien on dinh; chi Repository map sang ten cot vat ly =====
+              enum InvoiceSortField { ISSUE_DATE, TOTAL_AMOUNT }
+
+              static class CleanInvoiceRepository {
+                  private final SchemaDatabase db;
+                  // Bang anh xa nam duy nhat tai tang Persistence!
+                  private static final Map<InvoiceSortField, String> COLUMN_MAP = Map.of(
+                          InvoiceSortField.ISSUE_DATE, "issued_at",
+                          InvoiceSortField.TOTAL_AMOUNT, "total_amt"
+                  );
+
+                  CleanInvoiceRepository(SchemaDatabase db) { this.db = db; }
+
+                  public List<String> findIdsSortedBy(InvoiceSortField sortField) {
+                      String physicalCol = COLUMN_MAP.get(sortField);
+                      return db.selectOrderByPhysicalColumn(physicalCol).stream().map(InvoiceRow::id).toList();
+                  }
+              }
+
+              static class CleanInvoiceService {
+                  private final CleanInvoiceRepository repo;
+                  CleanInvoiceService(CleanInvoiceRepository repo) { this.repo = repo; }
+                  public List<String> getInvoices(InvoiceSortField field) { return repo.findIdsSortedBy(field); }
+              }
+
+              static class CleanInvoiceController {
+                  private final CleanInvoiceService service;
+                  CleanInvoiceController(CleanInvoiceService service) { this.service = service; }
+
+                  public List<String> getEndpoint(String apiSortKey) {
+                      InvoiceSortField field = switch (apiSortKey) {
+                          case "issueDate" -> InvoiceSortField.ISSUE_DATE;
+                          case "totalAmount" -> InvoiceSortField.TOTAL_AMOUNT;
+                          default -> throw new IllegalArgumentException("Tham so sort khong ho tro: " + apiSortKey);
+                      };
+                      return service.getInvoices(field);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  SchemaDatabase db = new SchemaDatabase();
+
+                  // Before: client/controller dung ten cot cu "inv_dt" -> no loi sau migration!
+                  boolean brokenAfterMigration = false;
+                  try {
+                      new BadInvoiceController(db).listSorted("inv_dt");
+                  } catch (IllegalArgumentException expected) {
+                      brokenAfterMigration = true;
+                  }
+                  if (!brokenAfterMigration) throw new AssertionError("Ky vong Before vo khi doi ten cot DB!");
+
+                  // After: Hop dong API van la "issueDate", Service van la ISSUE_DATE -> chay on dinh sau migration
+                  CleanInvoiceController ctrl = new CleanInvoiceController(
+                          new CleanInvoiceService(new CleanInvoiceRepository(db)));
+                  List<String> ids = ctrl.getEndpoint("issueDate");
+                  if (!ids.equals(List.of("INV-1", "INV-2"))) {
+                      throw new AssertionError("Sai thu tu sap xep: " + ids);
+                  }
+                  System.out.println("PASS SchemaLeakProtectionDemo: Sorted safely across schema migration=" + ids);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `SchemaLeakProtectionDemo.java`, biên dịch và chạy:
+            ```bash
+            javac SchemaLeakProtectionDemo.java && java SchemaLeakProtectionDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền chuỗi tấn công SQL injection như `"issued_at; DROP TABLE invoice"` vào `CleanInvoiceController.getEndpoint(...)` để thấy tầng biên chặn ngay bằng whitelist enum trước khi đụng vào DB.
+            2. Thử đổi `"total_amt"` thành `"grand_total_vnd"` ở cả `SchemaDatabase` và `COLUMN_MAP` trong `CleanInvoiceRepository` để kiểm chứng `CleanInvoiceService` và `CleanInvoiceController` không phải sửa bất kỳ dòng nào.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng thương mại điện tử có service gọi trực tiếp lớp giao diện để hiển thị hộp thoại xác nhận khi hết hàng; khi chuyển sang chạy không có giao diện trong CI, service phát sinh lỗi. Nhóm cần xác định chiều phụ thuộc giữa tầng nghiệp vụ và tầng trình bày cùng cách biểu diễn kết quả để giao diện tự quyết định thông báo."
+        resolve: "Loại bỏ hoàn toàn tham chiếu đến thành phần UI khỏi tầng Service; để service trả về đối tượng kết quả có cấu trúc hoặc ngoại lệ miền rõ ràng (ví dụ OutOfStockResult kèm danh sách sản phẩm thiếu và phương án thay thế). Tầng giao diện (desktop UI, web hoặc API controller) nhận kết quả này và tự quyết định cách hiển thị hộp thoại xác nhận hay trả mã HTTP phù hợp."
+        knowledge: "Quy tắc phụ thuộc một chiều (top-down dependency rule) trong kiến trúc phân tầng yêu cầu tầng dưới không bao giờ được biết hay phụ thuộc ngược lên tầng trình bày phía trên. Service chỉ mô tả sự thật nghiệp vụ; tầng trình bày quyết định cách tương tác với người dùng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi tầng Service gọi trực tiếp lớp UI (`DesktopDialog.confirm(...)`) để hỏi xác nhận người dùng lúc hết hàng, quy tắc phụ thuộc một chiều từ trên xuống bị đảo ngược.
+          - **Nguyên nhân gốc rễ:** Tầng nghiệp vụ (tầng dưới) phụ thuộc trực tiếp vào chi tiết trình bày (tầng trên), khiến nó không thể chạy trong môi trường không có giao diện (CI, REST API, Batch).
+          - **Hệ quả thực tế:** Khi chạy kiểm thử trong pipeline CI headless, luồng nghiệp vụ ném lỗi `HeadlessException` ngay tại dòng hiển thị hộp thoại.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class TopDownUiIndependenceDemo {
+
+              static class HeadlessException extends RuntimeException {
+                  HeadlessException(String msg) { super(msg); }
+              }
+
+              // Mo phong thanh phan UI chi co o may tram Desktop, chet trong moi truong CI headless
+              static class DesktopConfirmDialog {
+                  static boolean headlessMode = true;
+                  static boolean showConfirm(String msg) {
+                      if (headlessMode) throw new HeadlessException("Khong the mo hop thoai UI trong CI headless: " + msg);
+                      return true;
+                  }
+              }
+
+              // ===== BEFORE: Service goi nguoc len UI =====
+              static class BadCheckoutService {
+                  public String checkout(int requestedQty, int availableQty) {
+                      if (requestedQty > availableQty) {
+                          boolean buyPartial = DesktopConfirmDialog.showConfirm("Chi con " + availableQty + ", mua tiep?");
+                          return buyPartial ? "ORDERED_PARTIAL" : "CANCELLED";
+                      }
+                      return "ORDERED_FULL";
+                  }
+              }
+
+              // ===== AFTER: Service tra ket qua mien co cau truc; moi kenh UI/API tu quyet dinh hien thi =====
+              sealed interface CheckoutOutcome permits CheckoutSuccess, PartialStockConfirmationRequired {}
+              record CheckoutSuccess(String orderId, int qty) implements CheckoutOutcome {}
+              record PartialStockConfirmationRequired(String sku, int requested, int available) implements CheckoutOutcome {}
+
+              static class CleanCheckoutService {
+                  public CheckoutOutcome attemptCheckout(String sku, int requestedQty, int availableQty, boolean acceptPartial) {
+                      if (requestedQty <= availableQty) {
+                          return new CheckoutSuccess("ORD-1", requestedQty);
+                      }
+                      if (acceptPartial && availableQty > 0) {
+                          return new CheckoutSuccess("ORD-1", availableQty);
+                      }
+                      return new PartialStockConfirmationRequired(sku, requestedQty, availableQty);
+                  }
+              }
+
+              static class RestCheckoutController {
+                  private final CleanCheckoutService service;
+                  RestCheckoutController(CleanCheckoutService service) { this.service = service; }
+
+                  public String postCheckout(String sku, int req, int avail, boolean acceptPartial) {
+                      CheckoutOutcome outcome = service.attemptCheckout(sku, req, avail, acceptPartial);
+                      if (outcome instanceof CheckoutSuccess ok) {
+                          return "HTTP 200: ordered=" + ok.qty();
+                      }
+                      PartialStockConfirmationRequired needConfirm = (PartialStockConfirmationRequired) outcome;
+                      return "HTTP 409: CONFIRM_PARTIAL available=" + needConfirm.available();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: chay trong CI (headlessMode = true) -> Service nem HeadlessException
+                  boolean failedHeadless = false;
+                  try {
+                      new BadCheckoutService().checkout(5, 2);
+                  } catch (HeadlessException expected) {
+                      failedHeadless = true;
+                  }
+                  if (!failedHeadless) throw new AssertionError("Ky vong Before chet vi goi UI trong CI!");
+
+                  // After: Service hoan toan doc lap UI, chay tot trong CI va REST API
+                  RestCheckoutController api = new RestCheckoutController(new CleanCheckoutService());
+                  String step1 = api.postCheckout("SKU-1", 5, 2, false);
+                  String step2 = api.postCheckout("SKU-1", 5, 2, true);
+                  if (!step1.equals("HTTP 409: CONFIRM_PARTIAL available=2") || !step2.equals("HTTP 200: ordered=2")) {
+                      throw new AssertionError("Sai luong xac nhan het hang: " + step1 + " -> " + step2);
+                  }
+                  System.out.println("PASS TopDownUiIndependenceDemo: Step1=" + step1 + " | Step2=" + step2);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `TopDownUiIndependenceDemo.java`, biên dịch và chạy:
+            ```bash
+            javac TopDownUiIndependenceDemo.java && java TopDownUiIndependenceDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm trường hợp `availableQty == 0` để xem Service trả về một biến thể `OutOfStockFailure` rõ ràng thay vì gợi ý mua phần còn lại.
+            2. Thử viết thêm `CliCheckoutPrompt` đọc kết quả `PartialStockConfirmationRequired` để in ra câu hỏi `y/n` trên terminal mà không chạm vào `CleanCheckoutService`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội phát triển tách controller, service và repository thành ba package nhưng service vẫn import trực tiếp ServletRequest để đọc cookie và repository trả về ResponseEntity; các phép thử đơn vị không chạy được ngoài web server. Nhóm cần đánh giá ranh giới phụ thuộc thực tế thay vì chỉ dựa vào cách đặt tên package."
+        resolve: "Rà soát và làm sạch import giữa các package: controller đọc cookie/header từ ServletRequest rồi trích xuất dữ liệu thuần túy (như sessionToken) truyền xuống service; service xử lý nghiệp vụ trả về mô hình miền/DTO nội bộ; controller mới đóng gói thành ResponseEntity; repository chỉ trả entity/domain object. Thiết lập quy tắc ArchUnit trong build để kiểm tra tự động đồ thị phụ thuộc package thực tế."
+        knowledge: "Phân tầng chỉ nằm ở tên thư mục/package mà không kiểm soát chiều import thực tế là phân tầng hình thức (cosmetic layering). Khi kiểu dữ liệu của framework web (HttpServletRequest, ResponseEntity) xâm nhập vào tầng nghiệp vụ và dữ liệu, khả năng kiểm thử độc lập và thay đổi giao thức sẽ biến mất."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Việc chia package `controller`, `service`, `repository` nhưng để Service import `HttpServletRequest` (để đọc cookie) và Repository trả về `ResponseEntity` chỉ là **phân tầng hình thức (cosmetic layering)**.
+          - **Nguyên nhân gốc rễ:** Các kiểu dữ liệu của tầng web xâm nhập thẳng vào chữ ký phương thức của tầng nghiệp vụ và tầng lưu trữ, khiến đồ thị phụ thuộc thực tế bị trộn chéo.
+          - **Hệ quả thực tế:** Không thể unit test Service hoặc Repository bằng Java thuần nếu không dựng Servlet container hoặc giả lập hàng loạt đối tượng HTTP nặng nề.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CleanLayerImportsDemo {
+
+              // Mo phong kieu cua Web Framework (le ra CHI duoc phep dung o package Presentation)
+              record WebServletRequest(Map<String, String> cookies) {}
+              record WebResponseEntity<T>(int status, T body) {}
+
+              record ProfileData(String userId, String displayName) {}
+
+              // ===== BEFORE: Phan tang hinh thuc - Service & Repository import Web classes =====
+              static class BadProfileRepo {
+                  public WebResponseEntity<ProfileData> findProfile(String userId) {
+                      return new WebResponseEntity<>(200, new ProfileData(userId, "Nguyen An")); // Sai tang!
+                  }
+              }
+
+              static class BadProfileService {
+                  private final BadProfileRepo repo;
+                  BadProfileService(BadProfileRepo repo) { this.repo = repo; }
+
+                  public WebResponseEntity<ProfileData> loadCurrentProfile(WebServletRequest req) {
+                      String sid = req.cookies().get("SESSION_ID");
+                      if (sid == null) return new WebResponseEntity<>(401, null);
+                      return repo.findProfile("U-" + sid);
+                  }
+              }
+
+              // ===== AFTER: Controller trich xuat String thuan; Service/Repo hoan toan sach kieu Web =====
+              interface CleanProfileRepo {
+                  Optional<ProfileData> findByUserId(String userId);
+              }
+
+              static class InMemoryProfileRepo implements CleanProfileRepo {
+                  public Optional<ProfileData> findByUserId(String userId) {
+                      return "U-S123".equals(userId)
+                              ? Optional.of(new ProfileData(userId, "Nguyen An"))
+                              : Optional.empty();
+                  }
+              }
+
+              static class CleanProfileService {
+                  private final CleanProfileRepo repo;
+                  CleanProfileService(CleanProfileRepo repo) { this.repo = repo; }
+
+                  public Optional<ProfileData> getProfileBySession(String sessionId) {
+                      if (sessionId == null || sessionId.isBlank()) {
+                          throw new IllegalArgumentException("Thieu session token");
+                      }
+                      return repo.findByUserId("U-" + sessionId);
+                  }
+              }
+
+              static class CleanProfileController {
+                  private final CleanProfileService service;
+                  CleanProfileController(CleanProfileService service) { this.service = service; }
+
+                  public WebResponseEntity<ProfileData> getMe(WebServletRequest req) {
+                      String sessionId = req.cookies().get("SESSION_ID"); // Boc tach HTTP tai bien Presentation
+                      if (sessionId == null) return new WebResponseEntity<>(401, null);
+                      return service.getProfileBySession(sessionId)
+                              .map(p -> new WebResponseEntity<>(200, p))
+                              .orElseGet(() -> new WebResponseEntity<>(404, null));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Test tang Service bang Java thuan: KHONG can tao WebServletRequest hay WebResponseEntity!
+                  CleanProfileService service = new CleanProfileService(new InMemoryProfileRepo());
+                  ProfileData pureResult = service.getProfileBySession("S123").orElseThrow();
+                  if (!"Nguyen An".equals(pureResult.displayName())) {
+                      throw new AssertionError("Sai ket qua tu Service thuan");
+                  }
+
+                  // Controller boc ket qua Service thanh WebResponseEntity o tang ngoai cung
+                  CleanProfileController controller = new CleanProfileController(service);
+                  WebResponseEntity<ProfileData> ok = controller.getMe(new WebServletRequest(Map.of("SESSION_ID", "S123")));
+                  WebResponseEntity<ProfileData> unauth = controller.getMe(new WebServletRequest(Map.of()));
+                  if (ok.status() != 200 || unauth.status() != 401) {
+                      throw new AssertionError("Sai HTTP mapping: ok=" + ok + ", unauth=" + unauth);
+                  }
+                  System.out.println("PASS CleanLayerImportsDemo: PureService=" + pureResult.displayName()
+                          + ", HTTP OK=" + ok.status() + ", Unauth=" + unauth.status());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `CleanLayerImportsDemo.java`, biên dịch và chạy:
+            ```bash
+            javac CleanLayerImportsDemo.java && java CleanLayerImportsDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm luật ArchUnit trong CI để chặn mọi import tới `jakarta.servlet..` và `org.springframework.http.ResponseEntity` từ các package `..service..` và `..repository..`.
+            2. Thử truyền `sessionId = "   "` vào `CleanProfileService.getProfileBySession(...)` để kiểm chứng quy tắc miền vẫn được bảo vệ ngay cả khi gọi từ CLI không đi qua `WebServletRequest`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống xử lý kho đang dùng ORM và có yêu cầu thay cơ sở dữ liệu; hàng chục service hiện viết câu SQL tùy biến và tự xử lý ResultSet, khiến thay đổi driver ảnh hưởng cả nghiệp vụ. Người học cần đánh giá hợp đồng giữa tầng truy cập dữ liệu và tầng dịch vụ để giảm phụ thuộc vào kỹ thuật lưu trữ."
+        resolve: "Đóng gói toàn bộ câu truy vấn SQL, xử lý ResultSet và chi tiết driver/ORM vào bên trong các lớp cài đặt của tầng Persistence, đồng thời định nghĩa hợp đồng giao diện Repository sử dụng kiểu dữ liệu miền thuần túy do tầng Service yêu cầu (Dependency Inversion). Khi cần thay đổi công nghệ lưu trữ, chỉ viết lại lớp cài đặt repository mà không đụng tới mã service."
+        knowledge: "Khi tầng nghiệp vụ thao tác trực tiếp với JDBC ResultSet hay cú pháp SQL đặc thù, ranh giới giữa tầng nghiệp vụ và tầng lưu trữ bị xóa nhòa. Áp dụng giao diện Repository làm ranh giới trừu tượng hóa giúp cô lập biến động công nghệ database."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi hàng chục Service tự viết chuỗi SQL và đọc trực tiếp `ResultSet` theo tên cột/kiểu driver cụ thể, tầng nghiệp vụ đã bị hàn cứng vào kỹ thuật cơ sở dữ liệu bên dưới.
+          - **Nguyên nhân gốc rễ:** Không có giao diện `Repository` làm ranh giới trừu tượng hóa (Dependency Inversion) để giấu chi tiết truy vấn SQL hoặc ORM ra sau hợp đồng kiểu miền.
+          - **Hệ quả thực tế:** Khi dự án cần chuyển sang công nghệ lưu trữ khác (hoặc đổi cách phân bảng/driver), toàn bộ mã nghiệp vụ phải sửa hàng loạt và rất dễ phát sinh lỗi runtime ở các cột map tay.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class RepositoryAbstractionDemo {
+
+              record StockItem(String sku, int qty) {}
+
+              // Mo phong 2 cong nghe luu tru hoan toan khac nhau
+              static class LegacyJdbcDriver {
+                  Map<String, String> queryRowAsSqlResultSet(String sqlParam) {
+                      return "SKU-1".equals(sqlParam) ? Map.of("col_sku", "SKU-1", "col_qty", "12") : Map.of();
+                  }
+              }
+
+              static class NewDocumentStoreClient {
+                  Map<String, Integer> fetchDoc(String key) {
+                      return "SKU-1".equals(key) ? Map.of("availableCount", 12) : Map.of();
+                  }
+              }
+
+              // ===== BEFORE: Service tu viet SQL & doc ResultSet map thu cong =====
+              static class BadWarehouseService {
+                  private final LegacyJdbcDriver jdbc;
+                  BadWarehouseService(LegacyJdbcDriver jdbc) { this.jdbc = jdbc; }
+
+                  public boolean hasEnoughStock(String sku, int need) {
+                      // Doi DB sang NewDocumentStoreClient la class Service nay chet cung!
+                      Map<String, String> rs = jdbc.queryRowAsSqlResultSet(sku);
+                      if (rs.isEmpty()) return false;
+                      return Integer.parseInt(rs.get("col_qty")) >= need;
+                  }
+              }
+
+              // ===== AFTER: Service phu thuoc interface InventoryRepository (Dependency Inversion) =====
+              interface InventoryRepository {
+                  Optional<StockItem> findBySku(String sku);
+              }
+
+              static class SqlInventoryRepository implements InventoryRepository {
+                  private final LegacyJdbcDriver jdbc;
+                  SqlInventoryRepository(LegacyJdbcDriver jdbc) { this.jdbc = jdbc; }
+
+                  public Optional<StockItem> findBySku(String sku) {
+                      Map<String, String> rs = jdbc.queryRowAsSqlResultSet(sku);
+                      if (rs.isEmpty()) return Optional.empty();
+                      return Optional.of(new StockItem(rs.get("col_sku"), Integer.parseInt(rs.get("col_qty"))));
+                  }
+              }
+
+              static class DocumentInventoryRepository implements InventoryRepository {
+                  private final NewDocumentStoreClient client;
+                  DocumentInventoryRepository(NewDocumentStoreClient client) { this.client = client; }
+
+                  public Optional<StockItem> findBySku(String sku) {
+                      Map<String, Integer> doc = client.fetchDoc(sku);
+                      if (doc.isEmpty()) return Optional.empty();
+                      return Optional.of(new StockItem(sku, doc.get("availableCount")));
+                  }
+              }
+
+              static class CleanWarehouseService {
+                  private final InventoryRepository repo; // Chi biet interface thuan mien!
+                  CleanWarehouseService(InventoryRepository repo) { this.repo = repo; }
+
+                  public boolean canFulfill(String sku, int need) {
+                      return repo.findBySku(sku).map(item -> item.qty() >= need).orElse(false);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Hoan doi tu SQL sang DocumentStore ma khong sua 1 dong nao trong CleanWarehouseService!
+                  CleanWarehouseService withSql = new CleanWarehouseService(new SqlInventoryRepository(new LegacyJdbcDriver()));
+                  CleanWarehouseService withDoc = new CleanWarehouseService(new DocumentInventoryRepository(new NewDocumentStoreClient()));
+
+                  if (!withSql.canFulfill("SKU-1", 10) || !withDoc.canFulfill("SKU-1", 10)
+                          || withDoc.canFulfill("SKU-1", 20)) {
+                      throw new AssertionError("Hanh vi khong dong nhat khi thay backend luu tru!");
+                  }
+                  System.out.println("PASS RepositoryAbstractionDemo: Swapped SQL -> DocumentStore cleanly.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `RepositoryAbstractionDemo.java`, biên dịch và chạy:
+            ```bash
+            javac RepositoryAbstractionDemo.java && java RepositoryAbstractionDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử viết một `InMemoryInventoryRepository` dùng `HashMap` chỉ trong 5 dòng để chạy unit test `CleanWarehouseService` không cần cả SQL lẫn DocumentStore.
+            2. Thử mô phỏng lỗi kết nối ở `DocumentInventoryRepository` và dịch ngoại lệ driver thành `InventoryStorageException` ngay tại ranh giới tầng Persistence.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dự án phát triển thêm API v2 với cấu trúc JSON mới, nhưng tầng service đang nhận và trả trực tiếp DTO của API v1; việc đổi tên trường response buộc nhiều quy tắc nghiệp vụ phải cập nhật. Người học cần đánh giá hợp đồng dữ liệu giữa tầng trình bày và tầng nghiệp vụ khi các giao diện tiến hóa độc lập."
+        resolve: "Tách riêng DTO của tầng trình bày (ApiV1Request/Response, ApiV2Request/Response) khỏi mô hình đầu vào/đầu ra nội bộ của tầng Service (Command/Query/Domain Result). Mỗi phiên bản controller chịu trách nhiệm chuyển đổi qua lại giữa cấu trúc JSON riêng của mình và hợp đồng ổn định của tầng nghiệp vụ, giúp API v1 và v2 tiến hóa độc lập."
+        knowledge: "Dùng chung một bộ DTO cho mọi phiên bản API và tầng nghiệp vụ khiến thay đổi ở lớp trình bày lan truyền trực tiếp vào lõi nghiệp vụ. Tách mô hình biên (boundary mapping) bảo vệ tính ổn định của tầng nghiệp vụ trước sự thay đổi của các kênh giao tiếp."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi tầng Service nhận và trả trực tiếp DTO của API v1 (`CustomerV1Dto`), hợp đồng bên ngoài đã trở thành mô hình nội bộ của ứng dụng.
+          - **Nguyên nhân gốc rễ:** Thiếu lớp chuyển đổi mô hình tại biên giới (Boundary Mapping) giữa DTO của từng phiên bản API và Command/Domain Result của tầng Service.
+          - **Hệ quả thực tế:** Khi API v2 tách `fullName` thành `firstName` + `lastName` và đổi tên `phone` thành `contactNumber`, hoặc làm gãy API v1 hoặc buộc Service phải gánh nhiều nhánh `if (v1)` / `if (v2)` hỗn độn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          public class ApiVersionBoundaryDemo {
+
+              // ===== BEFORE: Service nhan/tra thang DTO cua API v1 =====
+              record CustomerV1Dto(String fullName, String phone) {}
+
+              static class BadCustomerService {
+                  public CustomerV1Dto register(CustomerV1Dto v1Dto) {
+                      // Neu API v2 doi fullName -> firstName/lastName, Service nay phai sua chu ky & logic!
+                      return new CustomerV1Dto(v1Dto.fullName().trim(), v1Dto.phone().trim());
+                  }
+              }
+
+              // ===== AFTER: Service dung Command/View on dinh; Controller V1 va V2 tu map rieng =====
+              record RegisterCustomerCommand(String firstName, String lastName, String phoneNumber) {}
+              record CustomerView(String firstName, String lastName, String phoneNumber) {}
+
+              static class CleanCustomerService {
+                  public CustomerView register(RegisterCustomerCommand cmd) {
+                      if (cmd.phoneNumber() == null || cmd.phoneNumber().isBlank()) {
+                          throw new IllegalArgumentException("So dien thoai khong duoc rong");
+                      }
+                      return new CustomerView(cmd.firstName().trim(), cmd.lastName().trim(), cmd.phoneNumber().trim());
+                  }
+              }
+
+              // API v1 van giu hop dong cu (fullName, phone)
+              record V1Response(String fullName, String phone) {}
+              static class CustomerV1Controller {
+                  private final CleanCustomerService service;
+                  CustomerV1Controller(CleanCustomerService service) { this.service = service; }
+
+                  public V1Response post(CustomerV1Dto req) {
+                      String[] parts = req.fullName().trim().split("\\s+", 2);
+                      String first = parts[0];
+                      String last = parts.length > 1 ? parts[1] : "";
+                      CustomerView view = service.register(new RegisterCustomerCommand(first, last, req.phone()));
+                      return new V1Response((view.firstName() + " " + view.lastName()).trim(), view.phoneNumber());
+                  }
+              }
+
+              // API v2 tien hoa cau truc moi (firstName, lastName, contactNumber) ma khong cham vao Service
+              record V2Request(String firstName, String lastName, String contactNumber) {}
+              record V2Response(String givenName, String familyName, String contactNumber) {}
+              static class CustomerV2Controller {
+                  private final CleanCustomerService service;
+                  CustomerV2Controller(CleanCustomerService service) { this.service = service; }
+
+                  public V2Response post(V2Request req) {
+                      CustomerView view = service.register(
+                              new RegisterCustomerCommand(req.firstName(), req.lastName(), req.contactNumber()));
+                      return new V2Response(view.firstName(), view.lastName(), view.phoneNumber());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CleanCustomerService service = new CleanCustomerService();
+                  V1Response v1 = new CustomerV1Controller(service).post(new CustomerV1Dto("Nguyen Van An", "0901234567"));
+                  V2Response v2 = new CustomerV2Controller(service).post(new V2Request("Nguyen", "Van An", "0901234567"));
+
+                  if (!"Nguyen Van An".equals(v1.fullName()) || !"Van An".equals(v2.familyName())
+                          || !v1.phone().equals(v2.contactNumber())) {
+                      throw new AssertionError("Mapping V1/V2 khong nhat quan: v1=" + v1 + ", v2=" + v2);
+                  }
+                  System.out.println("PASS ApiVersionBoundaryDemo: V1=" + v1 + " | V2=" + v2);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ApiVersionBoundaryDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ApiVersionBoundaryDemo.java && java ApiVersionBoundaryDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền tên chỉ có 1 từ (`"An"`) vào `CustomerV1Controller.post(...)` để kiểm tra mapping an toàn không bị `ArrayIndexOutOfBoundsException`.
+            2. Thử thêm chuẩn hóa số điện thoại (ví dụ đổi đầu `0` thành `+84`) vào duy nhất `CleanCustomerService.register(...)` và quan sát cả V1 lẫn V2 đều tự hưởng quy tắc mới đồng bộ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Xác thực, xử lý lỗi, bảo mật, cache và ngữ cảnh xuyên tầng"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java có phương thức tạo hóa đơn trải qua controller, application service và repository, nhưng mỗi tầng đều chuyển đổi dữ liệu và kiểm tra cùng một quy tắc số tiền dương, dẫn đến thông báo lỗi khác nhau. Người học cần làm rõ ranh giới của xác thực đầu vào so với bất biến nghiệp vụ trong từng tầng."
+        resolve: "Phân tách rõ vai trò xác thực theo tầng: tầng Presentation kiểm tra định dạng cú pháp và kiểu dữ liệu đầu vào (null, định dạng JSON, kiểu số qua Bean Validation); tầng Business/Domain thực thi các quy tắc và bất biến nghiệp vụ thực chất (số tiền dương hợp lệ, trạng thái tài khoản, hạn mức) với một nguồn thông báo lỗi thống nhất; tầng Persistence chỉ giữ ràng buộc toàn vẹn bảng (CHECK/FK) làm chốt chặn cuối."
+        knowledge: "Xác thực đầu vào (input format validation) thuộc biên giới giao tiếp ngoài cùng, còn bất biến nghiệp vụ (business invariants) thuộc tầng Business/Domain. Lặp lại cùng một quy tắc ở cả ba tầng tạo ra mã trùng lặp và thông điệp lỗi mâu thuẫn."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi cả ba tầng Controller, Service và Repository đều tự kiểm tra "số tiền hợp lệ" bằng mã lặp lại và ngưỡng khác nhau, hệ thống rơi vào tình trạng phân mảnh quy tắc xác thực.
+          - **Nguyên nhân gốc rễ:** Không phân biệt giữa **xác thực cú pháp/định dạng đầu vào** (thuộc ranh giới Presentation) và **bất biến nghiệp vụ** (thuộc Business/Domain), dẫn tới thông báo lỗi mâu thuẫn (`"amount > 0"` ở Controller, `">= 1000"` ở Service, `"khong duoc am"` ở DB).
+          - **Hệ quả thực tế:** Người dùng nhận lỗi khác nhau tùy điểm gọi (HTTP vs Batch), gây khó bảo trì khi thay đổi mức tối thiểu của hóa đơn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class ValidationBoundaryDemo {
+
+              // ===== BEFORE: Ca 3 tang lap lai validation voi nguong & thong bao lech nhau =====
+              static class BadController {
+                  public String submit(String rawAmount) {
+                      BigDecimal amt = new BigDecimal(rawAmount);
+                      if (amt.compareTo(BigDecimal.ZERO) <= 0) return "ERR_CTRL: So tien phai > 0";
+                      return new BadService().process(amt);
+                  }
+              }
+
+              static class BadService {
+                  public String process(BigDecimal amt) {
+                      if (amt.compareTo(new BigDecimal("1000")) < 0) return "ERR_SVC: Toi thieu 1000";
+                      return new BadRepo().insert(amt);
+                  }
+              }
+
+              static class BadRepo {
+                  public String insert(BigDecimal amt) {
+                      if (amt.compareTo(BigDecimal.ZERO) < 0) return "ERR_DB: Am khong hop le";
+                      return "OK:" + amt;
+                  }
+              }
+
+              // ===== AFTER: Moi tang dung dung vai tro (Syntax -> Domain Invariant -> Storage Guard) =====
+              static class DomainInvariantException extends RuntimeException {
+                  DomainInvariantException(String msg) { super(msg); }
+              }
+
+              record Money(BigDecimal amountVnd) {
+                  static final BigDecimal MIN_INVOICE = new BigDecimal("1000");
+
+                  Money {
+                      if (amountVnd == null || amountVnd.compareTo(MIN_INVOICE) < 0) {
+                          throw new DomainInvariantException("So tien hoa don toi thieu la 1000 VND");
+                      }
+                  }
+              }
+
+              static class CleanInvoiceRepo {
+                  public void save(Money money) {
+                      // Chot chan cuoi (mo phong CHECK constraint DB > 0)
+                      if (money.amountVnd().signum() <= 0) {
+                          throw new IllegalStateException("DB CHECK constraint violation");
+                      }
+                  }
+              }
+
+              static class CleanInvoiceService {
+                  private final CleanInvoiceRepo repo;
+                  CleanInvoiceService(CleanInvoiceRepo repo) { this.repo = repo; }
+
+                  public String createInvoice(BigDecimal rawAmount) {
+                      Money validMoney = new Money(rawAmount); // Mot nguon bat bien nghiep vu duy nhat!
+                      repo.save(validMoney);
+                      return "CREATED:" + validMoney.amountVnd();
+                  }
+              }
+
+              static class CleanInvoiceController {
+                  private final CleanInvoiceService service;
+                  CleanInvoiceController(CleanInvoiceService service) { this.service = service; }
+
+                  public String post(String rawAmountText) {
+                      // Tang Presentation CHI kiem tra cu phap / null / parse kieu
+                      if (rawAmountText == null || rawAmountText.isBlank()) {
+                          return "HTTP 400: Thieu truong amount";
+                      }
+                      final BigDecimal parsed;
+                      try {
+                          parsed = new BigDecimal(rawAmountText.trim());
+                      } catch (NumberFormatException e) {
+                          return "HTTP 400: Dinh dang so khong hop le";
+                      }
+                      try {
+                          return "HTTP 201: " + service.createInvoice(parsed);
+                      } catch (DomainInvariantException e) {
+                          return "HTTP 422: " + e.getMessage();
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CleanInvoiceService service = new CleanInvoiceService(new CleanInvoiceRepo());
+                  CleanInvoiceController controller = new CleanInvoiceController(service);
+
+                  String syntaxErr = controller.post("abc");
+                  String domainErr = controller.post("500");
+                  String ok = controller.post("15000");
+
+                  if (!syntaxErr.startsWith("HTTP 400") || !domainErr.startsWith("HTTP 422") || !ok.equals("HTTP 201: CREATED:15000")) {
+                      throw new AssertionError("Sai ranh gioi validation: " + List.of(syntaxErr, domainErr, ok));
+                  }
+
+                  // Goi truc tiep Service (tu Batch/CLI) cung nhan dung thong bao bat bien tu Money!
+                  boolean sameDomainRule = false;
+                  try {
+                      service.createInvoice(new BigDecimal("500"));
+                  } catch (DomainInvariantException e) {
+                      sameDomainRule = e.getMessage().contains("1000 VND");
+                  }
+                  if (!sameDomainRule) throw new AssertionError("Service thieu bao ve bat bien!");
+                  System.out.println("PASS ValidationBoundaryDemo: Syntax=" + syntaxErr + " | Domain=" + domainErr + " | OK=" + ok);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ValidationBoundaryDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ValidationBoundaryDemo.java && java ValidationBoundaryDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền chuỗi rỗng `"   "` và số âm `"-100"` để kiểm chứng lỗi cú pháp bị chặn tại `HTTP 400`, còn vi phạm nghiệp vụ trả thống nhất `HTTP 422`.
+            2. Thử đổi `MIN_INVOICE` lên `5000` ở duy nhất lớp `Money` và xác nhận không phải sửa Controller hay Repository.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng quản lý nhà hàng có tầng controller bắt mọi ngoại lệ của repository rồi trả HTTP 500, kể cả lỗi trùng mã đơn hàng đã được dự kiến trong nghiệp vụ. Người học cần phân tích cách truyền và chuyển đổi lỗi giữa các tầng để giữ ý nghĩa nghiệp vụ mà vẫn cung cấp phản hồi phù hợp cho người dùng."
+        resolve: "Thực hiện chuyển đổi ngoại lệ theo ranh giới tầng (exception translation): tầng Persistence chuyển lỗi kỹ thuật database (như SQLIntegrityConstraintViolationException) thành lỗi dữ liệu/domain rõ nghĩa (DuplicateOrderException) hoặc để tầng Service kiểm tra và ném ngoại lệ nghiệp vụ tường minh; tầng Presentation dùng Global Exception Handler (@RestControllerAdvice) ánh xạ ngoại lệ nghiệp vụ sang HTTP 409/400 và chỉ trả HTTP 500 cho lỗi hệ thống không lường trước."
+        knowledge: "Ném nguyên ngoại lệ tầng dưới (SQLException) lên tầng trình bày làm rò rỉ chi tiết cài đặt, còn gộp mọi lỗi thành HTTP 500 đánh mất ngữ nghĩa để client xử lý. Mỗi ranh giới tầng nên dịch lỗi kỹ thuật sang ngôn ngữ phù hợp với tầng gọi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi tầng Controller bắt mọi ngoại lệ từ tầng Persistence rồi trả về `HTTP 500 Internal Server Error`, các lỗi nghiệp vụ dự kiến (như trùng mã đơn hàng) bị biến thành lỗi hệ thống.
+          - **Nguyên nhân gốc rễ:** Thiếu cơ chế **Exception Translation** tại ranh giới tầng Persistence -> Service -> Presentation: tầng dưới để lọt ngoại lệ kỹ thuật (`SqlIntegrityConstraintViolationException`), còn tầng trên không phân loại lỗi miền với lỗi hạ tầng.
+          - **Hệ quả thực tế:** Client nhận `500` nên không biết phải đổi mã đơn mà tưởng server sập, đồng thời cảnh báo pager on-call bị kích hoạt nhầm.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ExceptionTranslationLayerDemo {
+
+              static class SqlConstraintException extends RuntimeException {
+                  final String constraintName;
+                  SqlConstraintException(String constraintName, String msg) { super(msg); this.constraintName = constraintName; }
+              }
+
+              // ===== BEFORE: Controller bat Exception chung chung -> loi nghiep vu thanh HTTP 500 =====
+              static class BadRestaurantController {
+                  private final Set<String> orderCodes = new HashSet<>(Set.of("ORD-100"));
+
+                  public String createOrder(String code) {
+                      try {
+                          if (!orderCodes.add(code)) {
+                              throw new SqlConstraintException("uq_order_code", "Duplicate entry 'ORD-100'");
+                          }
+                          return "HTTP 201";
+                      } catch (Exception e) {
+                          return "HTTP 500: Internal error (" + e.getMessage() + ")"; // Lo chi tiet SQL & sai ma HTTP!
+                      }
+                  }
+              }
+
+              // ===== AFTER: Dich ngoai le theo tung ranh gioi tang =====
+              static class DuplicateOrderException extends RuntimeException {
+                  DuplicateOrderException(String code) { super("Ma don hang da ton tai: " + code); }
+              }
+
+              static class CleanOrderRepository {
+                  private final Set<String> orderCodes = new HashSet<>(Set.of("ORD-100"));
+
+                  public void insert(String code) {
+                      try {
+                          if (!orderCodes.add(code)) {
+                              throw new SqlConstraintException("uq_order_code", "Duplicate key");
+                          }
+                      } catch (SqlConstraintException sqlEx) {
+                          if ("uq_order_code".equals(sqlEx.constraintName)) {
+                              throw new DuplicateOrderException(code); // Dich loi DB -> loi nghiep vu sach se
+                          }
+                          throw sqlEx; // Loi ha tang khong luong truoc van de noi len
+                      }
+                  }
+              }
+
+              static class CleanOrderService {
+                  private final CleanOrderRepository repo;
+                  CleanOrderService(CleanOrderRepository repo) { this.repo = repo; }
+                  public void placeOrder(String code) {
+                      if ("CRASH_DB".equals(code)) throw new RuntimeException("DB connection pool timeout");
+                      repo.insert(code);
+                  }
+              }
+
+              // Mo phong @RestControllerAdvice anh xa ngoai le sang HTTP status phu hop
+              static class CleanRestaurantController {
+                  private final CleanOrderService service;
+                  CleanRestaurantController(CleanOrderService service) { this.service = service; }
+
+                  public String postOrder(String code) {
+                      try {
+                          service.placeOrder(code);
+                          return "HTTP 201 CREATED";
+                      } catch (DuplicateOrderException ex) {
+                          return "HTTP 409 CONFLICT: " + ex.getMessage();
+                      } catch (RuntimeException unexpected) {
+                          return "HTTP 500 INTERNAL_SERVER_ERROR: Loi he thong, vui long thu lai sau";
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: trung ma don tra 500 va lo thong bao SQL
+                  String badRes = new BadRestaurantController().createOrder("ORD-100");
+                  if (!badRes.startsWith("HTTP 500")) throw new AssertionError("Ky vong Before tra 500!");
+
+                  // After: trung ma don -> 409; loi DB bat ngo -> 500 an toan; don moi -> 201
+                  CleanRestaurantController ctrl = new CleanRestaurantController(
+                          new CleanOrderService(new CleanOrderRepository()));
+                  String dupRes = ctrl.postOrder("ORD-100");
+                  String crashRes = ctrl.postOrder("CRASH_DB");
+                  String okRes = ctrl.postOrder("ORD-101");
+
+                  if (!dupRes.startsWith("HTTP 409") || !crashRes.startsWith("HTTP 500") || !okRes.startsWith("HTTP 201")) {
+                      throw new AssertionError("Mapping HTTP status sai: " + List.of(dupRes, crashRes, okRes));
+                  }
+                  System.out.println("PASS ExceptionTranslationLayerDemo: dup=" + dupRes + " | crash=" + crashRes + " | ok=" + okRes);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ExceptionTranslationLayerDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ExceptionTranslationLayerDemo.java && java ExceptionTranslationLayerDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm một ràng buộc khác như `fk_table_id` trong `CleanOrderRepository` dịch sang `InvalidTableReferenceException` và ánh xạ thành `HTTP 400 BAD_REQUEST` ở `CleanRestaurantController`.
+            2. Trong hệ thống thật dùng Spring Boot, tách khối `try/catch` khỏi từng controller bằng `@RestControllerAdvice` + `@ExceptionHandler(DuplicateOrderException.class)` trả về chuẩn `ProblemDetail` (RFC 7807).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng chăm sóc sức khỏe có hai endpoint web và mobile cùng gọi service lấy lịch sử khám; endpoint mobile bỏ qua kiểm tra quyền vì tầng trình bày mới chưa sao chép đoạn mã kiểm tra trong web controller. Nhóm cần xác định các quy tắc an toàn phải được áp dụng thống nhất và trách nhiệm của từng tầng."
+        resolve: "Tách bạch xác thực danh tính (Authentication - nhận diện token/phiên tại tầng Presentation/Security Filter) khỏi kiểm tra phân quyền nghiệp vụ theo dữ liệu (Authorization theo hồ sơ/bệnh nhân tại tầng Service/Domain, ví dụ kiểm tra quyền truy cập hồ sơ bệnh án bên trong Application Service hoặc Policy). Nhờ đó cả web, mobile lẫn mọi điểm vào tương lai đều đi qua cùng một chốt kiểm soát quyền."
+        knowledge: "Phân quyền mức nghiệp vụ (object-level authorization) đặt ở controller dễ bị bỏ quên khi thêm kênh giao tiếp mới. Bảo vệ dữ liệu nhạy cảm ngay tại ranh giới tầng Service (defense in depth) bảo đảm tính nhất quán bảo mật bất kể điểm vào."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Đặt kiểm tra phân quyền dữ liệu (Object-Level Authorization: bệnh nhân chỉ xem hồ sơ của chính mình) trong Web Controller là sai vị trí ranh giới bảo mật.
+          - **Nguyên nhân gốc rễ:** Khi thêm điểm vào mới (Mobile Controller, GraphQL hay Batch), lập trình viên rất dễ quên sao chép đoạn kiểm tra quyền từ Web Controller.
+          - **Hệ quả thực tế:** Tạo ra lỗ hổng **BOLA/IDOR** nghiêm trọng: tài khoản `patient-1` gọi endpoint mobile có thể đọc toàn bộ lịch sử khám bệnh của `patient-2`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class AuthorizationInServiceLayerDemo {
+
+              record CallerContext(String userId, String role) {}
+              record MedicalRecord(String patientId, String diagnosis) {}
+
+              static class AccessDeniedException extends RuntimeException {
+                  AccessDeniedException(String msg) { super(msg); }
+              }
+
+              static class MedicalRecordRepo {
+                  private final Map<String, MedicalRecord> db = Map.of(
+                          "P1", new MedicalRecord("P1", "Sot virus nhe"),
+                          "P2", new MedicalRecord("P2", "Ho so mat cua P2")
+                  );
+                  public Optional<MedicalRecord> findByPatientId(String patientId) {
+                      return Optional.ofNullable(db.get(patientId));
+                  }
+              }
+
+              // ===== BEFORE: WebController tu check quyen, MobileController quen check -> lo ho so! =====
+              static class UnprotectedRecordService {
+                  private final MedicalRecordRepo repo;
+                  UnprotectedRecordService(MedicalRecordRepo repo) { this.repo = repo; }
+                  public MedicalRecord getHistory(String patientId) { return repo.findByPatientId(patientId).orElseThrow(); }
+              }
+
+              static class BadMobileController {
+                  private final UnprotectedRecordService service;
+                  BadMobileController(UnprotectedRecordService service) { this.service = service; }
+
+                  public String getHistory(CallerContext caller, String patientId) {
+                      // Quen copy check quyen tu WebController! P1 doc trom duoc P2!
+                      return "200 OK: " + service.getHistory(patientId).diagnosis();
+                  }
+              }
+
+              // ===== AFTER: Presentation chi Authentication; Authorization nam tai Service =====
+              static class ProtectedMedicalRecordService {
+                  private final MedicalRecordRepo repo;
+                  ProtectedMedicalRecordService(MedicalRecordRepo repo) { this.repo = repo; }
+
+                  public MedicalRecord getMedicalHistory(CallerContext caller, String targetPatientId) {
+                      if (caller == null || caller.userId() == null) {
+                          throw new AccessDeniedException("Chua xac thuc danh tinh");
+                      }
+                      boolean isOwner = caller.userId().equals(targetPatientId);
+                      boolean isDoctor = "DOCTOR".equals(caller.role());
+                      if (!isOwner && !isDoctor) {
+                          throw new AccessDeniedException("User " + caller.userId()
+                                  + " khong co quyen truy cap ho so " + targetPatientId);
+                      }
+                      return repo.findByPatientId(targetPatientId).orElseThrow();
+                  }
+              }
+
+              static class GoodWebController {
+                  private final ProtectedMedicalRecordService service;
+                  GoodWebController(ProtectedMedicalRecordService service) { this.service = service; }
+                  public String handle(CallerContext caller, String patientId) {
+                      try {
+                          return "WEB 200: " + service.getMedicalHistory(caller, patientId).diagnosis();
+                      } catch (AccessDeniedException e) {
+                          return "WEB 403: " + e.getMessage();
+                      }
+                  }
+              }
+
+              static class GoodMobileController {
+                  private final ProtectedMedicalRecordService service;
+                  GoodMobileController(ProtectedMedicalRecordService service) { this.service = service; }
+                  public String handle(CallerContext caller, String patientId) {
+                      try {
+                          return "MOBILE 200: " + service.getMedicalHistory(caller, patientId).diagnosis();
+                      } catch (AccessDeniedException e) {
+                          return "MOBILE 403: " + e.getMessage();
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  MedicalRecordRepo repo = new MedicalRecordRepo();
+                  CallerContext p1 = new CallerContext("P1", "PATIENT");
+                  CallerContext doc = new CallerContext("DR-9", "DOCTOR");
+
+                  // Before: P1 doc trom ho so P2 thanh cong qua Mobile!
+                  String leaked = new BadMobileController(new UnprotectedRecordService(repo)).getHistory(p1, "P2");
+                  if (!leaked.contains("Ho so mat cua P2")) throw new AssertionError("Ky vong Before bi lo ho so P2!");
+
+                  // After: Service chan P1 doc P2 o ca Web lan Mobile, van cho P1 doc P1 va Doctor doc P2
+                  ProtectedMedicalRecordService safeSvc = new ProtectedMedicalRecordService(repo);
+                  GoodWebController web = new GoodWebController(safeSvc);
+                  GoodMobileController mobile = new GoodMobileController(safeSvc);
+
+                  String p1ReadP2Web = web.handle(p1, "P2");
+                  String p1ReadP2Mob = mobile.handle(p1, "P2");
+                  String p1ReadSelf = mobile.handle(p1, "P1");
+                  String docReadP2 = web.handle(doc, "P2");
+
+                  if (!p1ReadP2Web.startsWith("WEB 403") || !p1ReadP2Mob.startsWith("MOBILE 403")
+                          || !p1ReadSelf.startsWith("MOBILE 200") || !docReadP2.startsWith("WEB 200")) {
+                      throw new AssertionError("Kiem soat quyen tai Service that bai!");
+                  }
+                  System.out.println("PASS AuthorizationInServiceLayerDemo: " + p1ReadP2Mob + " | self=" + p1ReadSelf);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `AuthorizationInServiceLayerDemo.java`, biên dịch và chạy:
+            ```bash
+            javac AuthorizationInServiceLayerDemo.java && java AuthorizationInServiceLayerDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền `caller = null` để xác nhận Service vẫn tự bảo vệ ngay cả khi tầng Authentication ở ngoài bị cấu hình sót.
+            2. Thử bổ sung quy tắc "bác sĩ chỉ xem được bệnh nhân thuộc khoa mình phụ trách" vào `ProtectedMedicalRecordService` và kiểm chứng cả Web lẫn Mobile tự động áp dụng quy tắc mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm thêm tầng cache giữa service và repository để giảm số truy vấn sản phẩm, nhưng giá tồn kho cũ vẫn được dùng khi xác nhận đơn đặt hàng mới. Đội phát triển cần phân tích vị trí đặt cache, quy tắc làm mới và sự khác nhau giữa dữ liệu phục vụ hiển thị với dữ liệu cần nhất quán."
+        resolve: "Phân loại rõ hai luồng đọc: giữ cache ở đường truy vấn hiển thị danh mục sản phẩm (chịu được độ trễ ngắn và có cơ chế vô hiệu hóa cache khi cập nhật giá/tồn kho), còn trong luồng nghiệp vụ xác nhận đặt hàng tại tầng Service thì đọc trực tiếp từ nguồn chân lý trong database (bypass cache) bên trong transaction để bảo toàn tính nhất quán mạnh cho giá bán và tồn kho."
+        knowledge: "Caching là cơ chế tối ưu đọc đánh đổi độ mới dữ liệu (staleness). Không thể dùng dữ liệu hiển thị có độ trễ từ cache làm cơ sở cho giao dịch thay đổi trạng thái quan trọng cần tính nhất quán tức thời."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi đặt một lớp Cache dùng chung ngay phía trên Repository cho cả luồng đọc hiển thị danh mục lẫn luồng ghi/xác nhận đơn hàng, dữ liệu có độ trễ (`stale data`) sẽ xâm nhập vào giao dịch tài chính.
+          - **Nguyên nhân gốc rễ:** Không phân tách giữa **đọc hiển thị chấp nhận nhất quán cuối cùng** (eventual consistency cho trang danh sách sản phẩm) và **đọc nguồn chân lý bắt buộc nhất quán mạnh** (authoritative read trong transaction đặt hàng).
+          - **Hệ quả thực tế:** Khi giá sản phẩm tăng từ `100.000` lên `150.000` hoặc tồn kho vừa giảm về `0`, luồng đặt hàng vẫn lấy dữ liệu cũ từ cache, dẫn tới bán lỗ hoặc bán âm kho.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CacheBypassConsistentWriteDemo {
+
+              record ProductSnapshot(String sku, long priceVnd, int stock) {}
+
+              static class AuthoritativeProductDb {
+                  private final Map<String, ProductSnapshot> table = new HashMap<>(
+                          Map.of("SKU-1", new ProductSnapshot("SKU-1", 100_000, 1)));
+
+                  public ProductSnapshot loadFresh(String sku) { return table.get(sku); }
+
+                  public void adminUpdatePriceAndStock(String sku, long newPrice, int newStock) {
+                      table.put(sku, new ProductSnapshot(sku, newPrice, newStock));
+                  }
+
+                  public void deductStock(String sku, int qty) {
+                      ProductSnapshot cur = table.get(sku);
+                      if (cur.stock() < qty) throw new IllegalStateException("Het hang trong DB!");
+                      table.put(sku, new ProductSnapshot(sku, cur.priceVnd(), cur.stock() - qty));
+                  }
+              }
+
+              static class ProductReadCache {
+                  private final AuthoritativeProductDb db;
+                  private final Map<String, ProductSnapshot> cache = new HashMap<>();
+
+                  ProductReadCache(AuthoritativeProductDb db) { this.db = db; }
+
+                  public ProductSnapshot getPossiblyStale(String sku) {
+                      return cache.computeIfAbsent(sku, db::loadFresh); // Gia lap cache chua kip het TTL/invalidate
+                  }
+
+                  public void invalidate(String sku) { cache.remove(sku); }
+              }
+
+              // ===== BEFORE: Luong dat hang doc qua Cache =====
+              static class BadOrderService {
+                  private final ProductReadCache cache;
+                  BadOrderService(ProductReadCache cache) { this.cache = cache; }
+
+                  public long confirmOrderUsingCache(String sku, int qty) {
+                      ProductSnapshot cached = cache.getPossiblyStale(sku); // Doc gia cu 100k du DB da doi 150k!
+                      if (cached.stock() < qty) throw new IllegalStateException("Het hang");
+                      return cached.priceVnd() * qty;
+                  }
+              }
+
+              // ===== AFTER: Hien thi dung Cache; Dat hang bypass Cache doc DB goc & invalidate sau khi ghi =====
+              static class CatalogDisplayService {
+                  private final ProductReadCache cache;
+                  CatalogDisplayService(ProductReadCache cache) { this.cache = cache; }
+                  public ProductSnapshot getProductCard(String sku) { return cache.getPossiblyStale(sku); }
+              }
+
+              static class ConsistentOrderService {
+                  private final AuthoritativeProductDb db;
+                  private final ProductReadCache cache;
+
+                  ConsistentOrderService(AuthoritativeProductDb db, ProductReadCache cache) {
+                      this.db = db;
+                      this.cache = cache;
+                  }
+
+                  public long confirmOrder(String sku, int qty) {
+                      ProductSnapshot fresh = db.loadFresh(sku); // Bypass cache! Doc nguon chan ly trong TX
+                      db.deductStock(sku, qty);
+                      cache.invalidate(sku); // Vo hieu hoa cache sau khi trang thai thay doi
+                      return fresh.priceVnd() * qty;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AuthoritativeProductDb db = new AuthoritativeProductDb();
+                  ProductReadCache cache = new ProductReadCache(db);
+
+                  // 1. Warm-up cache luc gia 100k, ton kho = 1
+                  new CatalogDisplayService(cache).getProductCard("SKU-1");
+                  // 2. Admin tang gia len 150k (cache tam thoi chua het TTL)
+                  db.adminUpdatePriceAndStock("SKU-1", 150_000, 1);
+
+                  // Before: BadOrderService tinh gia cu 100k -> that thoat doanh thu!
+                  long badTotal = new BadOrderService(cache).confirmOrderUsingCache("SKU-1", 1);
+                  if (badTotal != 100_000) throw new AssertionError("Ky vong Before doc nham gia cache!");
+
+                  // After: ConsistentOrderService bypass cache -> thu dung 150k va giam ton kho ve 0
+                  ConsistentOrderService goodOrder = new ConsistentOrderService(db, cache);
+                  long goodTotal = goodOrder.confirmOrder("SKU-1", 1);
+                  if (goodTotal != 150_000) throw new AssertionError("Phai thu theo gia moi 150000, nhan=" + goodTotal);
+
+                  // Sau khi tru kho ve 0, cache da duoc invalidate nen trang hien thi thay ngay stock=0
+                  ProductSnapshot afterDisplay = new CatalogDisplayService(cache).getProductCard("SKU-1");
+                  if (afterDisplay.stock() != 0) throw new AssertionError("Cache chua duoc invalidate sau khi dat hang!");
+                  System.out.println("PASS CacheBypassConsistentWriteDemo: StaleBefore=" + badTotal
+                          + " | AuthoritativeAfter=" + goodTotal + " | CacheRefreshedStock=" + afterDisplay.stock());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `CacheBypassConsistentWriteDemo.java`, biên dịch và chạy:
+            ```bash
+            javac CacheBypassConsistentWriteDemo.java && java CacheBypassConsistentWriteDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đặt thêm 1 đơn thứ hai ngay sau khi `goodOrder.confirmOrder(...)` đã trừ hết kho để kiểm chứng đơn thứ hai thất bại bằng `IllegalStateException("Het hang trong DB!")`.
+            2. Thử truyền `expectedPrice` từ màn hình giỏ hàng vào `confirmOrder(sku, qty, expectedPrice)`: nếu giá trong cache mà khách thấy (`100.000`) khác giá DB lúc checkout (`150.000`), Service từ chối và báo giá vừa thay đổi để khách xác nhận lại.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ xử lý thanh toán cần ghi log truy vết qua controller, service và repository; mỗi tầng tự tạo mã request khác nhau khiến không thể nối các sự kiện của cùng giao dịch khi điều tra lỗi. Nhóm cần xác định cách truyền ngữ cảnh chung qua ranh giới các tầng mà không làm quy tắc nghiệp vụ phụ thuộc vào hạ tầng ghi log."
+        resolve: "Khởi tạo hoặc tiếp nhận correlationId/traceId duy nhất một lần tại lớp biên ngoài cùng (Servlet Filter/Interceptor ở tầng Presentation) và đưa vào ngữ cảnh luồng qua MDC (Mapped Diagnostic Context) hoặc OpenTelemetry Context thay vì truyền tham số traceId vào chữ ký hàm của mọi service và repository. Dọn sạch MDC ở khối finally khi request kết thúc."
+        knowledge: "Logging và distributed tracing là mối quan tâm cắt ngang (cross-cutting concern). Sử dụng interceptor biên kết hợp MDC/Context propagation giúp xâu chuỗi log xuyên suốt các tầng mà không làm ô nhiễm hợp đồng nghiệp vụ của tầng Service và Persistence."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi mỗi tầng Controller, Service và Repository tự sinh một chuỗi `requestId` riêng để ghi log, các sự kiện thuộc cùng một giao dịch thanh toán bị phân mảnh rời rạc.
+          - **Nguyên nhân gốc rễ:** Logging/Tracing là mối quan tâm cắt ngang (**cross-cutting concern**). Nếu không truyền qua ngữ cảnh luồng (như `MDC`/`ThreadLocal` từ lớp lọc biên), hoặc phải truyền `traceId` thủ công làm bẩn chữ ký mọi hàm nghiệp vụ, hoặc mỗi tầng tự sinh ID riêng làm đứt dấu vết.
+          - **Hệ quả thực tế:** Khi xảy ra lỗi trừ tiền ở Repository, đội vận hành không thể lọc theo 1 `correlationId` để xem request HTTP gốc nào từ Controller đã kích hoạt lỗi đó.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CorrelationContextLayerDemo {
+
+              // Mo phong SLF4J MDC (Mapped Diagnostic Context) gan voi Thread hien tai
+              static class TraceMdc {
+                  private static final ThreadLocal<String> CORRELATION_ID = new ThreadLocal<>();
+                  static void set(String id) { CORRELATION_ID.set(id); }
+                  static String get() { return CORRELATION_ID.get(); }
+                  static void clear() { CORRELATION_ID.remove(); }
+              }
+
+              static class AuditLogger {
+                  final List<String> logs = new ArrayList<>();
+                  void info(String layer, String msg) {
+                      logs.add("[" + TraceMdc.get() + "] [" + layer + "] " + msg);
+                  }
+              }
+
+              // ===== BEFORE: Moi tang tu tao ma request rieng =====
+              static class BadPaymentController {
+                  private final List<String> logs;
+                  BadPaymentController(List<String> logs) { this.logs = logs; }
+                  public void pay() {
+                      logs.add("[CTRL-" + UUID.randomUUID() + "] Nhan yeu cau thanh toan");
+                      logs.add("[SVC-" + UUID.randomUUID() + "] Kiem tra so du");
+                      logs.add("[REPO-" + UUID.randomUUID() + "] Ghi giao dich DB");
+                  }
+              }
+
+              // ===== AFTER: Filter bien dat correlationId vao TraceMdc; Service/Repo sach chu ky ham =====
+              static class CleanPaymentRepository {
+                  private final AuditLogger logger;
+                  CleanPaymentRepository(AuditLogger logger) { this.logger = logger; }
+                  public void savePayment(String orderId) {
+                      logger.info("REPO", "Insert payment for " + orderId);
+                  }
+              }
+
+              static class CleanPaymentService {
+                  private final CleanPaymentRepository repo;
+                  private final AuditLogger logger;
+                  CleanPaymentService(CleanPaymentRepository repo, AuditLogger logger) {
+                      this.repo = repo;
+                      this.logger = logger;
+                  }
+                  // Chu ky ham nghiep vu hoan toan KHONG chua tham so traceId!
+                  public void processPayment(String orderId, long amount) {
+                      logger.info("SERVICE", "Validate amount=" + amount + " for " + orderId);
+                      repo.savePayment(orderId);
+                  }
+              }
+
+              static class CleanPaymentController {
+                  private final CleanPaymentService service;
+                  private final AuditLogger logger;
+                  CleanPaymentController(CleanPaymentService service, AuditLogger logger) {
+                      this.service = service;
+                      this.logger = logger;
+                  }
+                  public void postPay(String orderId, long amount) {
+                      logger.info("CONTROLLER", "POST /payments orderId=" + orderId);
+                      service.processPayment(orderId, amount);
+                  }
+              }
+
+              static class EdgeCorrelationFilter {
+                  public void doFilter(String incomingHeaderTraceId, Runnable next) {
+                      String cid = (incomingHeaderTraceId != null && !incomingHeaderTraceId.isBlank())
+                              ? incomingHeaderTraceId
+                              : "CID-" + UUID.randomUUID();
+                      TraceMdc.set(cid);
+                      try {
+                          next.run();
+                      } finally {
+                          TraceMdc.clear(); // Bat buoc don sach de tranh ro ri khi thread pool tai su dung thread!
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: 3 dong log co 3 ID khac nhau -> khong the grep theo 1 ma!
+                  List<String> badLogs = new ArrayList<>();
+                  new BadPaymentController(badLogs).pay();
+
+                  // After: ca 3 tang dung chung dung 1 correlationId "TRACE-999" ma Service/Repo khong doi chu ky
+                  AuditLogger logger = new AuditLogger();
+                  CleanPaymentController ctrl = new CleanPaymentController(
+                          new CleanPaymentService(new CleanPaymentRepository(logger), logger), logger);
+                  new EdgeCorrelationFilter().doFilter("TRACE-999", () -> ctrl.postPay("ORD-1", 250_000));
+
+                  if (logger.logs.size() != 3 || !logger.logs.stream().allMatch(line -> line.startsWith("[TRACE-999]"))) {
+                      throw new AssertionError("Log cac tang khong chung correlationId: " + logger.logs);
+                  }
+                  if (TraceMdc.get() != null) {
+                      throw new AssertionError("Chua clear ThreadLocal MDC trong finally!");
+                  }
+                  System.out.println("PASS CorrelationContextLayerDemo: " + logger.logs);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `CorrelationContextLayerDemo.java`, biên dịch và chạy:
+            ```bash
+            javac CorrelationContextLayerDemo.java && java CorrelationContextLayerDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử ném một `RuntimeException` bên trong `CleanPaymentRepository.savePayment(...)` và kiểm chứng `TraceMdc.get()` vẫn bằng `null` sau khi filter kết thúc nhờ khối `finally`.
+            2. Nếu Service đẩy tác vụ sang luồng bất đồng bộ (`ExecutorService`), hãy minh họa việc chụp lại `String captured = TraceMdc.get()` rồi đặt lại vào `TraceMdc` ở luồng con trước khi chạy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tính gắn kết nội bộ, kiểm thử theo tầng và đánh giá độ sâu phân tầng"
+    cases:
+      - index: 0
+        situation: "Một hệ thống quản lý thư viện đưa mọi truy vấn vào một lớp service duy nhất với hơn 3.000 dòng, kết hợp mượn trả, tính phí phạt và xuất báo cáo; khi sửa phí phạt, chức năng tìm sách cũng bị ảnh hưởng. Người học cần phân tích cách chia trách nhiệm trong tầng nghiệp vụ để giữ tính gắn kết và dễ kiểm thử."
+        resolve: "Chia nhỏ lớp God Service 3.000 dòng theo từng khả năng nghiệp vụ gắn kết cao (high cohesion) như LoanService, FineCalculationService, BookCatalogQueryService và ReportService, đồng thời tách logic tính phí phạt thuần túy sang các lớp miền/chính sách riêng biệt dễ kiểm thử đơn vị. Giữ mỗi service chỉ có một nhóm lý do thay đổi và tập phụ thuộc nhỏ gọn."
+        knowledge: "Tập trung toàn bộ logic của ứng dụng vào một lớp service khổng lồ vi phạm nguyên tắc đơn trách nhiệm (SRP) bên trong tầng nghiệp vụ, tạo ra độ kết dính cao (tight coupling) và tăng nguy cơ lỗi hồi quy chéo khi bảo trì."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Gom toàn bộ mượn trả sách, tính phí phạt trễ hạn và tìm kiếm danh mục vào một lớp `LibraryGodService` 3.000 dòng làm tính gắn kết nội bộ (Cohesion) rơi xuống rất thấp.
+          - **Nguyên nhân gốc rễ:** Một lớp Service duy nhất phải chịu trách nhiệm cho nhiều tác nhân thay đổi khác nhau (Thủ thư, Kế toán phạt, Độc giả tìm sách) và chia sẻ chung các biến trạng thái hoặc helper tùy tiện.
+          - **Hệ quả thực tế:** Khi đổi công thức tính phí phạt trong helper dùng chung hoặc sửa bộ nhớ cache của lớp khổng lồ này, chức năng tìm sách hoàn toàn không liên quan cũng bị lỗi theo.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class HighCohesionServiceSplitDemo {
+
+              record Book(String isbn, String title, boolean available) {}
+
+              // ===== BEFORE: God Service tron lan muon tra, tinh phat va tim sach =====
+              static class BadLibraryGodService {
+                  private final Map<String, Book> catalog = new HashMap<>(Map.of("ISBN-1", new Book("ISBN-1", "Clean Code", true)));
+                  // Trang thai dung chung bat on: sua logic phat lam hong luong tim kiem!
+                  private int sharedMultiplier = 1;
+
+                  public long calculateFine(int lateDays) {
+                      sharedMultiplier = 0; // Loi vo tinh tac dong trang thai dung chung trong God class!
+                      return lateDays * 5_000L;
+                  }
+
+                  public List<Book> searchBooks(String keyword) {
+                      if (sharedMultiplier == 0) return List.of(); // Bug cheo khong ngo toi!
+                      return catalog.values().stream().filter(b -> b.title().contains(keyword)).toList();
+                  }
+              }
+
+              // ===== AFTER: Chia nho theo kha nang nghiep vu gan ket cao (High Cohesion) =====
+              interface BookRepository {
+                  List<Book> findByTitleContaining(String keyword);
+              }
+
+              static class InMemoryBookRepo implements BookRepository {
+                  private final List<Book> books = List.of(new Book("ISBN-1", "Clean Code", true));
+                  public List<Book> findByTitleContaining(String keyword) {
+                      return books.stream().filter(b -> b.title().contains(keyword)).toList();
+                  }
+              }
+
+              // Service 1: Chi tinh phi phat, khong phu thuoc DB tim sach
+              static class FineCalculationService {
+                  private static final long DAILY_FINE_VND = 5_000L;
+                  public long computeFineVnd(int overdueDays) {
+                      if (overdueDays <= 0) return 0L;
+                      return overdueDays * DAILY_FINE_VND;
+                  }
+              }
+
+              // Service 2: Chi tim kiem danh muc, co lap hoan toan khoi FineCalculationService
+              static class BookCatalogQueryService {
+                  private final BookRepository bookRepo;
+                  BookCatalogQueryService(BookRepository bookRepo) { this.bookRepo = bookRepo; }
+                  public List<Book> searchByTitle(String keyword) {
+                      if (keyword == null || keyword.isBlank()) return List.of();
+                      return bookRepo.findByTitleContaining(keyword.trim());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: goi tinh phat xong -> tim sach hong luon du khong lien quan!
+                  BadLibraryGodService god = new BadLibraryGodService();
+                  god.calculateFine(3);
+                  if (!god.searchBooks("Clean").isEmpty()) {
+                      throw new AssertionError("Ky vong Before bi bug cheo tu God class!");
+                  }
+
+                  // After: moi service gan ket cao va co lap hoan toan
+                  FineCalculationService fineService = new FineCalculationService();
+                  BookCatalogQueryService catalogService = new BookCatalogQueryService(new InMemoryBookRepo());
+
+                  long fine = fineService.computeFineVnd(3);
+                  List<Book> found = catalogService.searchByTitle("Clean");
+                  if (fine != 15_000L || found.size() != 1) {
+                      throw new AssertionError("Ket qua sau khi tach service sai: fine=" + fine + ", found=" + found);
+                  }
+                  System.out.println("PASS HighCohesionServiceSplitDemo: Fine=" + fine + ", Found=" + found.get(0).title());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `HighCohesionServiceSplitDemo.java`, biên dịch và chạy:
+            ```bash
+            javac HighCohesionServiceSplitDemo.java && java HighCohesionServiceSplitDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm `LoanCirculationService` chuyên lo mượn/trả sách và cần biết độc giả có bị nợ phí phạt quá hạn không — hãy cho `LoanCirculationService` điều phối qua interface của `FinePolicy` thay vì gộp chung lại thành một class.
+            2. Kiểm tra kích thước danh sách tham số constructor của từng service: nếu một service cần > 5–6 repository/client, đó là tín hiệu rõ ràng nó đang gánh quá nhiều trách nhiệm và cần tách nhỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án Java có tầng trình bày gọi service A, service A gọi service B và service B lại gọi ngược A để hoàn thiện dữ liệu, tạo vòng phụ thuộc khiến việc khởi động ứng dụng thất bại. Người học cần xác định trách nhiệm bị chồng lấn và hướng điều phối để loại bỏ phụ thuộc vòng giữa các thành phần."
+        resolve: "Phá vỡ vòng phụ thuộc giữa A và B bằng một trong các cách: rút phần logic/dữ liệu chung mà cả hai cùng cần sang một thành phần bậc thấp hơn C (A -> C, B -> C); hoặc tạo một lớp điều phối tầng trên (Facade/Application UseCase Service) gọi tuần tự A và B thay vì để các service ngang hàng gọi vòng lẫn nhau; hoặc chuyển liên lạc phản hồi sang sự kiện miền bất đồng bộ."
+        knowledge: "Phụ thuộc vòng (circular dependency) giữa các service cùng tầng là dấu hiệu phân chia trách nhiệm bị chồng lấn và thiếu phân cấp rõ ràng giữa điều phối quy trình (orchestration) với dịch vụ lõi (core domain service)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi `OrderService` cần `InvoiceService` còn `InvoiceService` lại gọi ngược `OrderService` qua constructor hoặc field injection, hai service ngang hàng đã tạo thành vòng phụ thuộc (**Circular Dependency**).
+          - **Nguyên nhân gốc rễ:** Chức năng lõi đọc dữ liệu đơn hàng bị trộn vào lớp điều phối quy trình đặt hàng/xuất hóa đơn trong cùng một tầng.
+          - **Hệ quả thực tế:** IoC container (hoặc quá trình lắp ghép constructor bằng Java thuần) thất bại ngay lúc khởi động với `BeanCurrentlyInCreationException` hoặc `StackOverflowError`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class BreakCircularServiceDemo {
+
+              record OrderRecord(String id, long amount) {}
+
+              // ===== BEFORE: OrderService <-> InvoiceService goi vong lan nhau =====
+              static class BadOrderService {
+                  private final BadInvoiceService invoiceService;
+                  BadOrderService(BadInvoiceService invoiceService) { this.invoiceService = invoiceService; }
+              }
+
+              static class BadInvoiceService {
+                  private final BadOrderService orderService;
+                  BadInvoiceService(BadOrderService orderService) { this.orderService = orderService; }
+              }
+
+              // ===== AFTER: Rut du lieu chung xuong tang thap (OrderDataAccess) & dat Facade dieu phoi tang tren =====
+              static class OrderDataRepository {
+                  private final Map<String, OrderRecord> store = new HashMap<>();
+                  public void save(OrderRecord r) { store.put(r.id(), r); }
+                  public OrderRecord getRequired(String id) {
+                      OrderRecord r = store.get(id);
+                      if (r == null) throw new IllegalArgumentException("Khong tim thay don: " + id);
+                      return r;
+                  }
+              }
+
+              // Dich vu loi 1: Chi lo tao/luu don, khong phu thuoc InvoiceService
+              static class CoreOrderService {
+                  private final OrderDataRepository repo;
+                  CoreOrderService(OrderDataRepository repo) { this.repo = repo; }
+
+                  public OrderRecord createOrder(String id, long amount) {
+                      OrderRecord rec = new OrderRecord(id, amount);
+                      repo.save(rec);
+                      return rec;
+                  }
+              }
+
+              // Dich vu loi 2: Doc truc tiep tu OrderDataRepository (tang duoi), khong goi nguoc CoreOrderService!
+              static class CoreInvoiceService {
+                  private final OrderDataRepository orderRepo;
+                  CoreInvoiceService(OrderDataRepository orderRepo) { this.orderRepo = orderRepo; }
+
+                  public String issueInvoiceForOrder(String orderId) {
+                      OrderRecord order = orderRepo.getRequired(orderId);
+                      return "INVOICE[" + order.id() + ":" + order.amount() + "]";
+                  }
+              }
+
+              // Lop dieu phoi tang tren (Application Facade): goi tuan tu CoreOrderService -> CoreInvoiceService
+              static class OrderCheckoutFacade {
+                  private final CoreOrderService orderService;
+                  private final CoreInvoiceService invoiceService;
+
+                  OrderCheckoutFacade(CoreOrderService orderService, CoreInvoiceService invoiceService) {
+                      this.orderService = orderService;
+                      this.invoiceService = invoiceService;
+                  }
+
+                  public String placeOrderAndInvoice(String orderId, long amount) {
+                      orderService.createOrder(orderId, amount);
+                      return invoiceService.issueInvoiceForOrder(orderId);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: khong the khoi tao BadOrderService va BadInvoiceService bang constructor injection
+                  // vi BadOrderService can BadInvoiceService truoc va nguoc lai (khong ton tai thu tu hop le)!
+
+                  // After: Do thi phu thuoc la DAG mot chieu sach se
+                  OrderDataRepository repo = new OrderDataRepository();
+                  CoreOrderService orderSvc = new CoreOrderService(repo);
+                  CoreInvoiceService invoiceSvc = new CoreInvoiceService(repo);
+                  OrderCheckoutFacade facade = new OrderCheckoutFacade(orderSvc, invoiceSvc);
+
+                  String invoice = facade.placeOrderAndInvoice("ORD-9", 300_000L);
+                  if (!"INVOICE[ORD-9:300000]".equals(invoice)) {
+                      throw new AssertionError("Sai ket qua dieu phoi Facade: " + invoice);
+                  }
+                  System.out.println("PASS BreakCircularServiceDemo: Acyclic Facade output=" + invoice);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `BreakCircularServiceDemo.java`, biên dịch và chạy:
+            ```bash
+            javac BreakCircularServiceDemo.java && java BreakCircularServiceDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Nếu một quy trình dài cần `CoreOrderService` thông báo cho `NotificationService` và đồng thời cập nhật thống kê không cần kết quả ngay, hãy thử phát một domain event qua giao diện `EventBus` thay vì để hai service gọi trực tiếp hai chiều.
+            2. Trong Spring Boot (`2.6+` mặc định cấm circular references), giữ `spring.main.allow-circular-references=false` để chặn sớm mọi vòng phụ thuộc ngay lúc boot.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm triển khai tính năng tạo tài khoản và để controller khởi tạo đối tượng service bằng new, service lại khởi tạo repository cụ thể nên không thể thay dependency khi kiểm thử. Người học cần đánh giá điểm lắp ghép các tầng và mức độ phụ thuộc vào implementation cụ thể."
+        resolve: "Áp dụng Dependency Injection qua constructor và lập trình hướng giao diện (Dependency Inversion): controller nhận Service qua constructor, service nhận giao diện Repository qua constructor, còn việc khởi tạo và lắp ghép các triển khai cụ thể được đẩy hoàn toàn ra lớp ngoài cùng (Composition Root / Spring IoC container). Khi test tầng nào, chỉ cần truyền test double hoặc bản thật cho tầng dưới qua constructor."
+        knowledge: "Khi tầng trên tự dùng từ khóa new khởi tạo tầng dưới cụ thể, các tầng bị gắn chặt lúc biên dịch (compile-time coupling) vào triển khai thật. Đẩy việc lắp ghép ra Composition Root là điều kiện kỹ thuật để kiểm thử cô lập từng tầng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi `Controller` tự dùng từ khóa `new AccountServiceImpl()` và `Service` tự dùng `new JdbcAccountRepository()` bên trong lớp của mình, các tầng bị khóa cứng với nhau lúc biên dịch (**Hardwired Instantiation**).
+          - **Nguyên nhân gốc rễ:** Lớp gọi vừa giữ trách nhiệm điều khiển luồng, vừa tự quyết định việc khởi tạo implementation cụ thể của tầng dưới.
+          - **Hệ quả thực tế:** Khi chạy unit test cho `AccountController` hay `AccountService`, bạn không thể thay thế bằng bản giả lập trong bộ nhớ (`InMemoryAccountRepository`) mà buộc phải nối vào database thật.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CompositionRootLayerDemo {
+
+              interface AccountRepo {
+                  boolean existsByEmail(String email);
+                  void save(String email);
+              }
+
+              static class RealJdbcAccountRepo implements AccountRepo {
+                  public boolean existsByEmail(String email) {
+                      throw new IllegalStateException("Khong the goi JDBC DB that trong unit test!");
+                  }
+                  public void save(String email) {
+                      throw new IllegalStateException("Khong the ghi JDBC DB that trong unit test!");
+                  }
+              }
+
+              // ===== BEFORE: Tu dung new ben trong Controller/Service -> khong the chen Test Double =====
+              static class BadAccountService {
+                  private final AccountRepo repo = new RealJdbcAccountRepo(); // Khoa cung DB that!
+                  public boolean register(String email) {
+                      if (repo.existsByEmail(email)) return false;
+                      repo.save(email);
+                      return true;
+                  }
+              }
+
+              // ===== AFTER: Constructor Injection + Dependency Inversion; lap ghep tai Composition Root =====
+              static class CleanAccountService {
+                  private final AccountRepo repo;
+                  CleanAccountService(AccountRepo repo) { this.repo = Objects.requireNonNull(repo); }
+
+                  public boolean register(String email) {
+                      if (email == null || !email.contains("@")) throw new IllegalArgumentException("Email sai");
+                      if (repo.existsByEmail(email)) return false;
+                      repo.save(email);
+                      return true;
+                  }
+              }
+
+              static class CleanAccountController {
+                  private final CleanAccountService service;
+                  CleanAccountController(CleanAccountService service) { this.service = Objects.requireNonNull(service); }
+
+                  public String postCreate(String email) {
+                      return service.register(email) ? "HTTP 201 CREATED" : "HTTP 409 ALREADY_EXISTS";
+                  }
+              }
+
+              // Test Double trong bo nho de kiem thu tang Service/Controller nhanh trong vai micro-giay
+              static class InMemoryAccountRepo implements AccountRepo {
+                  private final Set<String> emails = new HashSet<>();
+                  public boolean existsByEmail(String email) { return emails.contains(email); }
+                  public void save(String email) { emails.add(email); }
+              }
+
+              // Composition Root cho Production (chỉ tạo object graph tại điểm ngoài cùng)
+              static CleanAccountController wireForProduction() {
+                  return new CleanAccountController(new CleanAccountService(new RealJdbcAccountRepo()));
+              }
+
+              public static void main(String[] args) {
+                  // Before: khong test duoc Clean logic vi new RealJdbcAccountRepo() nem loi ngay
+                  boolean failedHardwired = false;
+                  try {
+                      new BadAccountService().register("an@example.com");
+                  } catch (IllegalStateException expected) {
+                      failedHardwired = true;
+                  }
+                  if (!failedHardwired) throw new AssertionError("Ky vong Before bi dinh vao JDBC that!");
+
+                  // After: Composition Root cho Test lap InMemoryAccountRepo qua constructor
+                  CleanAccountController testCtrl = new CleanAccountController(
+                          new CleanAccountService(new InMemoryAccountRepo()));
+
+                  String first = testCtrl.postCreate("an@example.com");
+                  String dup = testCtrl.postCreate("an@example.com");
+                  if (!"HTTP 201 CREATED".equals(first) || !"HTTP 409 ALREADY_EXISTS".equals(dup)) {
+                      throw new AssertionError("Sai ket qua test co lap: " + first + " / " + dup);
+                  }
+                  System.out.println("PASS CompositionRootLayerDemo: first=" + first + ", dup=" + dup);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `CompositionRootLayerDemo.java`, biên dịch và chạy:
+            ```bash
+            javac CompositionRootLayerDemo.java && java CompositionRootLayerDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền `null` vào constructor của `CleanAccountService` hoặc `CleanAccountController` để xác nhận fail-fast ngay lúc khởi tạo thay vì `NullPointerException` ngầm khi phục vụ request.
+            2. Thử bổ sung thêm một `AuditLogger` interface vào constructor `CleanAccountService` để viết một fake logger trong unit test ghi nhận đúng sự kiện tạo tài khoản mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống quản lý đơn hàng cần test quy tắc hủy đơn sau khi đã giao; bộ test hiện chỉ khởi chạy HTTP và database thật, rất chậm và khó tạo đủ trạng thái ngoại lệ. Nhóm cần phân tích phạm vi kiểm thử phù hợp cho từng tầng và cách cô lập dữ liệu ngoài tầng cần kiểm chứng."
+        resolve: "Áp dụng chiến lược kiểm thử phân tầng: kiểm chứng quy tắc nghiệp vụ hủy đơn sau giao (và toàn bộ trạng thái biên) bằng unit test nhanh trên tầng Service/Domain có stub repository trong bộ nhớ; kiểm tra mapping JSON/validation/HTTP status bằng test tầng Presentation (@WebMvcTest); và chỉ giữ một số ít bài kiểm thử tích hợp xuyên tầng với database thật (Testcontainers) để xác nhận nối dây và SQL/transaction."
+        knowledge: "Kiểm thử mọi nhánh nghiệp vụ thông qua toàn bộ ngăn xếp HTTP + database thật (ice-cream cone anti-pattern) khiến bộ test chậm và khó bảo trì. Kiến trúc phân tầng sạch cho phép đẩy phần lớn ca test logic xuống tầng nghiệp vụ cô lập theo mô hình Kim tự tháp kiểm thử."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi toàn bộ nhánh nghiệp vụ (như hủy đơn hàng sau khi đã giao) chỉ được kiểm thử thông qua bộ E2E khởi chạy HTTP server và database thật, nhóm đang rơi vào phản mẫu **Ice-Cream Cone**.
+          - **Nguyên nhân gốc rễ:** Quy tắc chuyển trạng thái nghiệp vụ không được tách khỏi hạ tầng để unit test cô lập, buộc mọi case biên phải trả chi phí khởi động web + DB.
+          - **Hệ quả thực tế:** Bộ test chạy cực chậm, rất khó dựng đủ các trạng thái hiếm gặp (đơn đang giao, hoàn tiền một phần, hết hạn hủy) và dễ bị flaky theo môi trường mạng/DB.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class LayeredTestPyramidDemo {
+
+              enum OrderStatus { CREATED, PAID, SHIPPED, CANCELLED }
+              record Order(String id, OrderStatus status) {}
+
+              interface OrderRepository {
+                  Optional<Order> findById(String id);
+                  void save(Order order);
+              }
+
+              static class CannotCancelShippedOrderException extends RuntimeException {
+                  CannotCancelShippedOrderException(String id) { super("Don da giao/dang giao khong the huy: " + id); }
+              }
+
+              // ===== TANG NGHIEP VU SACH: Chua tron quy tac trang thai huy don, khong dinh HTTP/SQL =====
+              static class OrderCancellationService {
+                  private final OrderRepository repo;
+                  OrderCancellationService(OrderRepository repo) { this.repo = repo; }
+
+                  public Order cancelOrder(String orderId) {
+                      Order current = repo.findById(orderId)
+                              .orElseThrow(() -> new IllegalArgumentException("Khong tim thay don: " + orderId));
+                      if (current.status() == OrderStatus.SHIPPED) {
+                          throw new CannotCancelShippedOrderException(orderId);
+                      }
+                      if (current.status() == OrderStatus.CANCELLED) {
+                          return current; // Idempotent khi da huy truoc do
+                      }
+                      Order updated = new Order(current.id(), OrderStatus.CANCELLED);
+                      repo.save(updated);
+                      return updated;
+                  }
+              }
+
+              // ===== BEFORE: Ep moi case nghiep vu phai boot full stack gia lap cham chap =====
+              static class SlowFullStackTestHarness {
+                  static long simulateBootHttpAndDb(Runnable work) {
+                      long start = System.nanoTime();
+                      try { Thread.sleep(40); } catch (InterruptedException ignored) {} // Chi phi boot ha tang
+                      work.run();
+                      return (System.nanoTime() - start) / 1_000_000;
+                  }
+              }
+
+              // ===== AFTER: Kim tu thap kiem thu - hang loat unit test co lap + it bai integration smoke =====
+              static class FakeOrderRepo implements OrderRepository {
+                  final Map<String, Order> store = new HashMap<>();
+                  public Optional<Order> findById(String id) { return Optional.ofNullable(store.get(id)); }
+                  public void save(Order order) { store.put(order.id(), order); }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Unit test co lap tang Service (day kim tu thap): chay nhanh moi nhanh bien
+                  FakeOrderRepo fakeRepo = new FakeOrderRepo();
+                  fakeRepo.save(new Order("O-PAID", OrderStatus.PAID));
+                  fakeRepo.save(new Order("O-SHIPPED", OrderStatus.SHIPPED));
+                  fakeRepo.save(new Order("O-CANCELLED", OrderStatus.CANCELLED));
+
+                  OrderCancellationService service = new OrderCancellationService(fakeRepo);
+
+                  long t0 = System.nanoTime();
+                  Order cancelled = service.cancelOrder("O-PAID");
+                  if (cancelled.status() != OrderStatus.CANCELLED) throw new AssertionError("Phai huy duoc don PAID");
+
+                  boolean rejectedShipped = false;
+                  try {
+                      service.cancelOrder("O-SHIPPED");
+                  } catch (CannotCancelShippedOrderException expected) {
+                      rejectedShipped = true;
+                  }
+                  if (!rejectedShipped) throw new AssertionError("Phai chan huy don SHIPPED");
+
+                  Order idempotent = service.cancelOrder("O-CANCELLED");
+                  if (idempotent.status() != OrderStatus.CANCELLED) throw new AssertionError("Huy lap lai phai idempotent");
+                  long unitMicros = (System.nanoTime() - t0) / 1_000;
+
+                  // 2. Giu 1 smoke check qua tang tich hop (dinh kim tu thap) de xac nhan noi day HTTP/DB
+                  long slowMs = SlowFullStackTestHarness.simulateBootHttpAndDb(() -> {
+                      if (fakeRepo.findById("O-PAID").orElseThrow().status() != OrderStatus.CANCELLED) {
+                          throw new AssertionError("Smoke integration fail");
+                      }
+                  });
+
+                  System.out.println("PASS LayeredTestPyramidDemo: UnitTests=" + unitMicros + "us vs FullStackSmoke=" + slowMs + "ms");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `LayeredTestPyramidDemo.java`, biên dịch và chạy:
+            ```bash
+            javac LayeredTestPyramidDemo.java && java LayeredTestPyramidDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử bổ sung thêm trạng thái `PACKING` (chỉ cho phép hủy khi có cờ `adminOverride = true`) và viết thêm 2 unit test cho nhánh đó ngay trong `main` mà không cần chạm vào lớp HTTP hay Database.
+            2. Tách riêng lớp test cho tầng Presentation (kiểm tra mapping `CannotCancelShippedOrderException` -> HTTP `409`) khỏi test tầng Persistence (kiểm tra câu query `UPDATE` thực tế với DB container).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng Java ban đầu nhỏ đã bổ sung nhiều tầng chuyển tiếp mà mỗi tầng chỉ gọi thẳng tầng tiếp theo; việc xử lý một request đơn giản đi qua bảy lớp mà không bổ sung quy tắc hay bảo vệ dữ liệu. Đội kiến trúc cần đánh giá lợi ích của phân tầng so với chi phí phức tạp và tiêu chí xác định ranh giới tầng có ý nghĩa."
+        resolve: "Loại bỏ các tầng trung gian chỉ làm nhiệm vụ chuyển tiếp rỗng (pass-through layers như Manager -> Facade -> Service -> Delegate -> DAO không thêm logic, transaction hay chuyển đổi mô hình), thu gọn về 3-4 tầng thực chất có ranh giới trách nhiệm rõ ràng (Presentation, Application/Business, Persistence). Đối với các luồng CRUD đọc thuần túy không có logic phức tạp, cho phép tầng truy vấn đọc gọn trực tiếp từ Query Service sang kho dữ liệu."
+        knowledge: "Hiện tượng Lasagna Architecture (quá nhiều tầng chuyển tiếp thừa) làm tăng mã khuôn mẫu (boilerplate), giảm hiệu năng đọc hiểu và kéo dài chi phí bảo trì. Một tầng chỉ xứng đáng tồn tại khi nó thực sự đóng gói một trách nhiệm khác biệt (giao thức, điều phối/transaction, quy tắc miền hoặc trừu tượng hóa lưu trữ)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Việc tạo 6–7 tầng chuyển tiếp mà tầng nào cũng chỉ ủy quyền 1-1 (`Controller -> Facade -> Manager -> Service -> Delegate -> DAO`) mà không bổ sung quy tắc nghiệp vụ, ranh giới transaction hay chuyển đổi mô hình gọi là **Lasagna Architecture**.
+          - **Nguyên nhân gốc rễ:** Áp dụng phân tầng một cách máy móc theo công thức thay vì dựa trên ranh giới trách nhiệm thực sự.
+          - **Hệ quả thực tế:** Khi đọc hoặc sửa một trường dữ liệu đơn giản phải mở 7 file giống hệt nhau, tăng boilerplate, giảm hiệu năng đọc hiểu và che lấp phần logic quan trọng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class TrimLasagnaLayersDemo {
+
+              record ProductView(String sku, String name, long price) {}
+
+              static class ProductDao {
+                  private final Map<String, ProductView> db = Map.of("SKU-1", new ProductView("SKU-1", "Ban phim", 1_200_000));
+                  public Optional<ProductView> find(String sku) { return Optional.ofNullable(db.get(sku)); }
+              }
+
+              // ===== BEFORE: Lasagna Architecture - 5 lop trung gian chuyen tiep rong 1-1 =====
+              static class BadDelegate {
+                  private final ProductDao dao;
+                  BadDelegate(ProductDao dao) { this.dao = dao; }
+                  Optional<ProductView> find(String sku) { return dao.find(sku); } // Khong them logic nao!
+              }
+              static class BadService {
+                  private final BadDelegate delegate;
+                  BadService(BadDelegate delegate) { this.delegate = delegate; }
+                  Optional<ProductView> find(String sku) { return delegate.find(sku); } // Chuyen tiep rong!
+              }
+              static class BadManager {
+                  private final BadService service;
+                  BadManager(BadService service) { this.service = service; }
+                  Optional<ProductView> find(String sku) { return service.find(sku); } // Chuyen tiep rong!
+              }
+              static class BadFacade {
+                  private final BadManager manager;
+                  BadFacade(BadManager manager) { this.manager = manager; }
+                  Optional<ProductView> find(String sku) { return manager.find(sku); } // Chuyen tiep rong!
+              }
+              static class BadProductController {
+                  private final BadFacade facade;
+                  BadProductController(BadFacade facade) { this.facade = facade; }
+                  public String get(String sku) {
+                      return facade.find(sku).map(p -> "200:" + p.name()).orElse("404");
+                  }
+              }
+
+              // ===== AFTER: Thu gon ve cac tang co gia tri thuc chat (Presentation -> QueryService -> Repo) =====
+              // Voi doc du lieu thuan tuy (CQRS nhe / Read Path), Controller -> ProductQueryRepo/Service gon nhe, bo tang rong!
+              static class ProductCatalogQueryService {
+                  private final ProductDao repo;
+                  ProductCatalogQueryService(ProductDao repo) { this.repo = repo; }
+
+                  public Optional<ProductView> findBySku(String sku) {
+                      if (sku == null || sku.isBlank()) throw new IllegalArgumentException("SKU khong hop le");
+                      return repo.find(sku.trim());
+                  }
+              }
+
+              static class CleanProductController {
+                  private final ProductCatalogQueryService queryService;
+                  CleanProductController(ProductCatalogQueryService queryService) { this.queryService = queryService; }
+
+                  public String get(String sku) {
+                      return queryService.findBySku(sku).map(p -> "200:" + p.name()).orElse("404");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ProductDao dao = new ProductDao();
+                  BadProductController lasagna = new BadProductController(
+                          new BadFacade(new BadManager(new BadService(new BadDelegate(dao)))));
+                  CleanProductController clean = new CleanProductController(new ProductCatalogQueryService(dao));
+
+                  String r1 = lasagna.get("SKU-1");
+                  String r2 = clean.get("SKU-1");
+                  if (!r1.equals(r2) || !"200:Ban phim".equals(r2)) {
+                      throw new AssertionError("Ket qua khong khop: " + r1 + " vs " + r2);
+                  }
+                  System.out.println("PASS TrimLasagnaLayersDemo: Removed 4 empty pass-through layers, output=" + r2);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `TrimLasagnaLayersDemo.java`, biên dịch và chạy:
+            ```bash
+            javac TrimLasagnaLayersDemo.java && java TrimLasagnaLayersDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Tự đặt câu hỏi kiểm chứng cho mọi lớp trung gian trong dự án của bạn: *"Lớp này có sở hữu transaction, kiểm tra bất biến nghiệp vụ, chuyển đổi mô hình tầng hay trừu tượng hóa công nghệ lưu trữ không?"* — nếu tất cả câu trả lời là "Không", hãy gộp/xóa lớp chuyển tiếp rỗng đó.
+            2. Giữ tách biệt ranh giới đầy đủ (Controller -> Application Service -> Domain -> Repository) cho các luồng ghi/nghiệp vụ phức tạp, trong khi cho phép luồng đọc danh mục đơn giản đi qua đường Query gọn gàng hơn.
+        readmeRelated:
+          anchorList: []

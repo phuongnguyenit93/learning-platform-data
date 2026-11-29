@@ -1,0 +1,1744 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tiếp nhận nhu cầu, làm rõ yêu cầu, phạm vi và tiêu chí nghiệm thu"
+    cases:
+      - index: 0
+        situation: "Trong dự án xây cổng đăng ký khám bệnh, bộ phận kinh doanh chuyển yêu cầu qua các đoạn chat rời rạc; hai nhóm phát triển hiểu khác nhau về thời điểm xác nhận lịch và không có đầu mối chốt nhu cầu."
+        resolve: "Thiết lập một kênh tiếp nhận yêu cầu tập trung (như backlog hoặc tài liệu đặc tả có phiên bản) và chỉ định một đầu mối nghiệp vụ duy nhất (Product Owner hoặc BA phụ trách) có quyền chốt nhu cầu trước khi giao cho hai nhóm phát triển. Tạm dừng phần gây hiểu khác biệt để tổ chức phiên làm rõ ngắn và ghi nhận bằng văn bản quy tắc thời điểm xác nhận lịch."
+        knowledge: "Giai đoạn tiếp nhận và phân tích yêu cầu (Requirements Elicitation & Analysis) đòi hỏi một nguồn chân lý duy nhất (Single Source of Truth) và quyền sở hữu quyết định rõ ràng. Trao đổi phi cấu trúc qua chat tạo ra sự mơ hồ và phân kỳ hiểu biết giữa các nhóm thực thi song song."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu nguồn chân lý duy nhất (SSOT) và thiếu người chịu trách nhiệm phê duyệt yêu cầu cuối cùng (Accountable). Kênh chat rời rạc khiến thông tin bị phân mảnh theo thời gian và ngữ cảnh cuộc trò chuyện.
+          - **Phản ví dụ gây sự cố:**
+            - Tin nhắn 1 (10:05): *"Cho bệnh nhân đặt lịch xong là xác nhận luôn nhé"* -> **Nhóm Mobile** hiểu trạng thái chuyển thẳng sang `CONFIRMED` ngay khi nhấn nút đặt lịch.
+            - Tin nhắn 2 (14:20 ở nhóm chat khác): *"Nhớ chờ tổng đài/bác sĩ duyệt ca rồi mới báo xác nhận"* -> **Nhóm Web/Backend** triển khai trạng thái trung gian `PENDING_APPROVAL` và giữ chỗ tạm 15 phút.
+            - **Hệ quả:** Cùng một API đặt lịch nhưng giao diện Mobile hiển thị "Đã đặt thành công" trong khi Backend lại tự hủy giữ chỗ sau 15 phút nếu chưa có thao tác duyệt.
+
+          ### 2. Hiện vật thực hành: Biểu mẫu Intake SSOT & Bảng chốt quy tắc xác nhận lịch
+          Áp dụng ngay mẫu hồ sơ yêu cầu tập trung (lưu tại Jira/Linear/Confluence có đánh số phiên bản) và tạm dừng luồng đặt lịch đang lệch cho đến khi PO/BA ký chốt bảng quy tắc sau:
+
+          ```yaml
+          # intake-ticket: REQ-BOOK-014 (Single Source of Truth)
+          requirement_id: REQ-BOOK-014
+          version: "1.2-approved"
+          business_owner_accountable: "BA/PO - Nguyen Van A (duy nhất chốt nghiệp vụ)"
+          affected_teams: ["team-mobile", "team-web-backend"]
+          intake_channel: "Product Backlog (không nhận spec qua chat trực tiếp)"
+          clarification_session:
+            duration_minutes: 30
+            participants: ["PO/BA", "Tech Lead Mobile", "Tech Lead Backend", "QA"]
+          business_rule_confirmed:
+            confirmation_trigger: "Chỉ chuyển CONFIRMED sau khi phòng khám xác nhận ca hoặc thanh toán phí giữ chỗ thành công"
+            initial_status: "PENDING_CONFIRMATION"
+            hold_ttl_minutes: 15
+            auto_expire_action: "Giải phóng slot và gửi thông báo lý do hết hạn giữ chỗ"
+          ```
+
+          | Hạng mục đối chiếu | Hiểu sai (Nhóm Mobile) | Hiểu sai (Nhóm Backend) | Quy tắc chốt chính thức (SSOT v1.2) |
+          | :--- | :--- | :--- | :--- |
+          | Trạng thái ngay khi bấm Đặt | `CONFIRMED` | `PENDING_APPROVAL` | `PENDING_CONFIRMATION` |
+          | Thời hạn giữ slot tạm | Không giới hạn | 15 phút | 15 phút (hiển thị đếm ngược trên cả Mobile & Web) |
+          | Điều kiện chuyển `CONFIRMED` | Gửi request thành công | Nhân viên duyệt | Nhân viên phòng khám xác nhận **hoặc** thanh toán xong |
+          | Kênh cập nhật thay đổi | Nhắn lại qua chat | Hỏi miệng trong standup | Comment vào `REQ-BOOK-014` và tăng `version` |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Gate Check):**
+            1. 100% ticket của cả `team-mobile` và `team-web-backend` liên kết tới cùng `REQ-BOOK-014` phiên bản `1.2-approved`.
+            2. Chạy thử kiểm thử chéo trên staging: tạo đơn đặt lịch -> kiểm tra DB và phản hồi API đều trả `PENDING_CONFIRMATION` trên cả Mobile và Web; sau 15 phút không xác nhận -> slot tự động mở lại.
+            3. Kiểm tra lịch sử ticket trong 1 sprint: mọi yêu cầu gửi qua chat đều phải được trả lời bằng liên kết ticket đã duyệt thay vì triển khai trực tiếp.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Bộ phận kinh doanh nhắn tin khẩn cấp lúc 17:30 yêu cầu đổi thời gian giữ chỗ từ 15 phút xuống 5 phút cho chiến dịch ngày mai. Hãy mô phỏng quy trình tạo Change Request gắn `REQ-BOOK-014 v1.3` trước khi dev sửa code.
+            - *Biên 2:* Bệnh nhân đặt lịch lúc 11:50 cho ca khám 12:00 (ít hơn 15 phút TTL). Hãy bổ sung quy tắc xử lý `hold_ttl_minutes = min(15, thời_gian_còn_lại_trước_ca_khám)` vào bảng SSOT.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng bán hàng nhận yêu cầu cho phép hoàn tiền trong bảy ngày, nhưng tài liệu không xác định ngày tính từ lúc thanh toán hay lúc giao hàng; bộ phận kiểm thử và lập trình chuẩn bị các kịch bản trái ngược."
+        resolve: "Bổ sung quy trình rà soát tính đầy đủ và rõ ràng (Three Amigos) giữa BA, lập trình và kiểm thử trước khi bắt đầu code: xác định chính xác mốc bắt đầu tính 7 ngày, múi giờ, ngày làm việc hay ngày lịch, và trường hợp giao từng phần. Cập nhật ngay tiêu chí nghiệm thu vào ticket để Dev và QA căn cứ trên cùng một kịch bản."
+        knowledge: "Yêu cầu nghiệp vụ chỉ đạt trạng thái sẵn sàng thực thi (Definition of Ready) khi được kiểm chứng không còn điểm mơ hồ về mốc thời gian, điều kiện biên và ngoại lệ. Sự tham gia sớm của kiểm thử giúp phát hiện mâu thuẫn trước khi tốn chi phí lập trình và viết test sai."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Yêu cầu đạt trạng thái "mơ hồ thời gian và sự kiện gốc" (ambiguous anchor event) nhưng vẫn vượt qua khâu lập kế hoạch để đưa vào lập trình và viết test song song.
+          - **Phản ví dụ gây xung đột Dev vs QA:**
+            - Đơn hàng `#ORD-901` thanh toán ngày `01/11` lúc `10:00 (UTC+7)`, giao hàng thành công ngày `05/11` lúc `14:00 (UTC+7)`. Khách bấm yêu cầu hoàn tiền ngày `09/11` lúc `09:00 (UTC+7)`.
+            - **Dev** tính 7 ngày từ lúc thanh toán (`01/11 + 7 = 08/11`) -> hệ thống **TỪ CHỐI** hoàn tiền.
+            - **QA** tính 7 ngày từ lúc giao hàng (`05/11 + 7 = 12/11`) -> test case kỳ vọng **CHO PHÉP** hoàn tiền -> test FAIL hàng loạt và phải viết lại logic lẫn bộ kiểm thử.
+
+          ### 2. Hiện vật thực hành: Biên bản Three Amigos & Tiêu chí nghiệm thu Gherkin
+          Tổ chức buổi **Three Amigos (BA + Dev + QA, 20 phút)** trước sprint để chốt bảng quy tắc thời gian và cập nhật bộ kịch bản Gherkin vào ticket:
+
+          | Tham số nghiệp vụ | Giá trị chốt chính thức | Ghi chú kỹ thuật |
+          | :--- | :--- | :--- |
+          | Mốc bắt đầu (`T0`) | Thời điểm trạng thái chuyển `DELIVERED` (giao thành công) | Lưu timestamp UTC trong DB |
+          | Loại ngày & múi giờ | **7 ngày lịch** (168 giờ) hoặc hết `23:59:59` ngày thứ 7 theo `Asia/Ho_Chi_Minh (UTC+7)` | Chọn rõ: hết `23:59:59` ngày `T0 + 7 ngày lịch` |
+          | Đơn giao từng phần (split shipment) | Tính `T0` riêng cho từng kiện hàng đã giao | Cho phép hoàn tiền theo từng item thuộc kiện đó |
+          | Đơn chưa giao (`PAID`, chưa `DELIVERED`) | Hủy đơn toàn phần, không áp dụng cửa sổ 7 ngày | Luồng hủy trước giao tách riêng |
+
+          ```gherkin
+          Feature: Chính sách hoàn tiền trong 7 ngày sau khi giao hàng
+
+            Background:
+              Given múi giờ áp dụng là "Asia/Ho_Chi_Minh" (UTC+7)
+              And đơn hàng có sản phẩm đủ điều kiện hoàn tiền
+
+            Scenario: Hoàn tiền hợp lệ ở sát biên cuối ngày thứ 7
+              Given đơn hàng được giao thành công vào "2026-11-05T14:00:00+07:00"
+              When khách hàng gửi yêu cầu hoàn tiền vào "2026-11-12T23:59:59+07:00"
+              Then hệ thống chấp nhận yêu cầu hoàn tiền với trạng thái "REFUND_REQUESTED"
+
+            Scenario: Từ chối hoàn tiền khi quá hạn 1 giây sau ngày thứ 7
+              Given đơn hàng được giao thành công vào "2026-11-05T14:00:00+07:00"
+              When khách hàng gửi yêu cầu hoàn tiền vào "2026-11-13T00:00:00+07:00"
+              Then hệ thống từ chối với mã lỗi "REFUND_WINDOW_EXPIRED"
+
+            Scenario: Đơn hàng giao làm 2 đợt tính mốc riêng theo từng kiện
+              Given kiện A giao vào "2026-11-01T10:00:00+07:00" và kiện B giao vào "2026-11-06T10:00:00+07:00"
+              When khách hàng yêu cầu hoàn tiền cả 2 kiện vào "2026-11-10T10:00:00+07:00"
+              Then hệ thống từ chối kiện A với mã "REFUND_WINDOW_EXPIRED"
+              And hệ thống chấp nhận yêu cầu hoàn tiền cho kiện B
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (DoR & Test Alignment):**
+            1. Ticket chỉ được chuyển sang trạng thái `Ready for Dev` khi cả 3 chữ ký (BA, Dev, QA) xác nhận đủ 4 tham số ở bảng trên.
+            2. Bộ test tự động (Cucumber/JUnit) chạy xanh cả 3 scenario mốc `23:59:59`, `00:00:00` và giao từng phần trước khi merge PR.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khách mua hàng ở múi giờ `UTC+7` nhưng đang đi công tác ở `UTC+9` khi bấm nút hoàn tiền. Hãy bổ sung vào bảng Three Amigos quy tắc: dùng múi giờ của đơn vị bán/kho hay múi giờ thiết bị khách hàng?
+            - *Biên 2:* Kiện hàng bị đánh dấu `DELIVERED` nhầm bởi shipper lúc `10:00`, đến `16:00` mới sửa lại trạng thái rồi giao lại ngày hôm sau. Hãy xác định trường dữ liệu `effective_delivered_at` chống gian lận/sai lệch mốc `T0`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống quản lý nhân sự có ba nhóm liên quan đều xem yêu cầu của mình là ưu tiên cao nhất; người quản lý dự án đã khởi động thiết kế trước khi thống nhất phạm vi phiên bản đầu."
+        resolve: "Tạm dừng thiết kế chi tiết cho các yêu cầu chưa chốt và tổ chức buổi rà soát phạm vi với đại diện cả ba nhóm liên quan cùng người bảo trợ dự án để xếp hạng ưu tiên (như MoSCoW hoặc ma trận giá trị–chi phí). Chốt đường cơ sở phạm vi (scope baseline) cho phiên bản đầu tiên và đưa các yêu cầu còn lại vào backlog các đợt kế tiếp."
+        knowledge: "Quản lý phạm vi và các bên liên quan (Stakeholder & Scope Management) yêu cầu cân bằng xung đột ưu tiên trước khi đầu tư thiết kế và lập trình. Bắt đầu thiết kế khi phạm vi còn mở gây phình phạm vi (scope creep) và lãng phí công sức sửa đi sửa lại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Người quản lý dự án (PM) tránh xung đột ưu tiên giữa các bên liên quan bằng cách nhận hết vào pha thiết kế thay vì thiết lập cơ chế phân định ưu tiên có người bảo trợ (Sponsor) làm trọng tài.
+          - **Phản ví dụ gây lãng phí:**
+            - Nhóm **C&B** yêu cầu tính lương tự động, **HRBP** yêu cầu đánh giá KPI 360 độ, **Tuyển dụng** yêu cầu cổng phỏng vấn ứng viên — cả ba đều gắn nhãn `P0/Urgent`.
+            - Đội thiết kế lập ERD cho cả 3 phân hệ trong 3 tuần; khi ước lượng lại vượt 2.5 lần ngân sách quý 1, phải cắt bỏ phân hệ KPI và Tuyển dụng -> 60% bản thiết kế cơ sở dữ liệu và API vừa làm bị bỏ xó hoặc phải tách bảng lại.
+
+          ### 2. Hiện vật thực hành: Ma trận MoSCoW & Scope Baseline v1.0
+          Dừng thiết kế chi tiết phần chưa chốt và tổ chức phiên Scope Alignment (60 phút) có mặt đại diện 3 nhóm + Sponsor để ký **Scope Baseline v1.0**:
+
+          | Mã hạng mục | Nhóm yêu cầu | Giá trị kinh doanh (1-5) | Độ phức tạp/Chi phí (1-5) | Ràng buộc pháp lý / Phụ thuộc | Xếp hạng MoSCoW (v1.0) | Đợt phát hành |
+          | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
+          | `HRM-01` | Hồ sơ nhân viên & Chấm công | 5 | 2 | Nền tảng bắt buộc cho mọi phân hệ | **Must Have** | v1.0 (Tuần 1-6) |
+          | `HRM-02` | Tính lương & Xuất bảng thuế | 5 | 3 | Hạn chốt kỳ lương & luật lao động | **Must Have** | v1.0 (Tuần 1-6) |
+          | `HRM-03` | Cổng phỏng vấn ứng viên | 4 | 3 | Có thể chạy song song trên công cụ cũ | **Should Have** | v1.1 (Quý sau) |
+          | `HRM-04` | Đánh giá KPI 360 độ | 3 | 4 | Chưa chuẩn hóa khung năng lực | **Could Have** | v2.0 |
+          | `HRM-05` | Chatbot hỏi đáp phúc lợi AI | 2 | 4 | Chưa cần cho vận hành lõi | **Won't Have (this release)** | Backlog mở rộng |
+
+          ```markdown
+          ## SCOPE BASELINE SIGN-OFF — HRM v1.0
+          - **Tổng dung lượng thiết kế/kỹ thuật khả dụng (Capacity v1.0):** 100% cho nhóm `Must Have` (tối đa 20% đệm rủi ro).
+          - **Nguyên tắc kiểm soát thay đổi:** Mọi yêu cầu mới muốn đưa vào v1.0 bắt buộc phải hoán đổi (trade-off) bằng cách đẩy một hạng mục `Must Have` khác hoặc được Sponsor duyệt tăng ngân sách/thời hạn.
+          - **Phê duyệt:** Sponsor [Ký tên], Đại diện C&B [Ký tên], Đại diện HRBP [Ký tên], Đại diện Tuyển dụng [Ký tên].
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Scope Gate):**
+            1. Mọi sơ đồ thiết kế (ERD, API contract) chỉ được tạo cho các hạng mục có trạng thái `Must Have` trong bảng Scope Baseline v1.0.
+            2. Tỷ trọng nỗ lực dành cho `Must Have` >= 60% và nhóm `Won't Have` trong v1.0 bằng 0%.
+            3. Tài liệu `SCOPE_BASELINE_v1.0.md` có đủ chữ ký xác nhận của 3 bên liên quan và Sponsor trước buổi Kick-off Thiết kế chi tiết.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Sau 2 tuần thiết kế v1.0, nhóm Tuyển dụng phát hiện công cụ cũ ngừng hoạt động đột xuất và đề nghị đưa `HRM-03` lên v1.0. Hãy dùng quy tắc trade-off trong Scope Baseline để lập 2 phương án trình Sponsor.
+            - *Biên 2:* Khi thiết kế `HRM-01`, kiến trúc sư nhận ra cấu trúc phòng ban trong `HRM-01` ảnh hưởng đến quyền xem đánh giá trong `HRM-04` tương lai. Hãy xác định ranh giới thiết kế tối thiểu (extensibility hook) mà không làm phình phạm vi v1.0.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm phát triển bắt đầu lập trình tính năng cấp quyền theo bản mô tả chưa được duyệt; tới lúc review, phòng pháp chế bổ sung điều kiện lưu vết khiến thiết kế dữ liệu phải thay đổi."
+        resolve: "Áp dụng cổng kiểm soát sẵn sàng (Definition of Ready / Spec Sign-off) cho các tính năng liên quan đến tuân thủ, bảo mật và pháp chế: chỉ đưa vào triển khai khi các bên bắt buộc như phòng pháp chế đã rà soát và phê duyệt luồng dữ liệu. Trong lúc chờ duyệt, chỉ dựng prototype hoặc phân tích kỹ thuật ở nhánh thử nghiệm nếu cần giảm rủi ro."
+        knowledge: "Thay đổi ở giai đoạn muộn trên mô hình dữ liệu và phân quyền có chi phí sửa chữa cao gấp nhiều lần so với giai đoạn phân tích. Quy trình phát triển cần đưa các bên kiểm soát tuân thủ vào vòng rà soát sớm trước khi đóng băng thiết kế dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu cổng kiểm soát tuân thủ (Compliance Gate) trong Definition of Ready (DoR) đối với các tính năng nhạy cảm (phân quyền, dữ liệu cá nhân, tài chính). Nhóm kỹ thuật biến bản nháp chưa phê duyệt thành mã sản phẩm chính thức.
+          - **Phản ví dụ gây tái thiết kế tốn kém:**
+            - Bản nháp chỉ lưu bảng `user_roles(user_id, role_id)` với thao tác `DELETE`/`UPDATE` ghi đè trực tiếp.
+            - Đến buổi review cuối sprint, phòng pháp chế yêu cầu: *"Phải truy vết được ai cấp quyền, thời điểm cấp, lý do/số phiếu yêu cầu, và giữ nguyên lịch sử khi thu hồi quyền trong tối thiểu 5 năm"*.
+            - **Hệ quả:** Toàn bộ migration DB, repository ghi đè thành append-only audit log (`permission_audit_logs`), API truyền thêm `reason_code` và UI nhập lý do đều phải viết lại và migrate dữ liệu thử nghiệm.
+
+          ### 2. Hiện vật thực hành: Compliance DoR Checklist & Bảng phân vùng Spike
+          Áp dụng cổng kiểm soát bắt buộc cho mọi ticket gắn nhãn `domain:authz` hoặc `compliance:required`:
+
+          ```yaml
+          # compliance-dor-gate.yml (Kiểm tra trước khi chuyển từ Backlog -> In Progress)
+          ticket_tag: ["domain:authz", "compliance:required"]
+          mandatory_signoffs:
+            - role: "Product Owner"
+              scope: "Logic phân quyền & vai trò người dùng"
+              status: "APPROVED"
+            - role: "Legal / Compliance"
+              scope: "Thời gian lưu vết, trường dữ liệu bắt buộc, chính sách ẩn danh PII"
+              status: "APPROVED" # BẮT BUỘC trước khi code nhánh main/release
+            - role: "Security Lead"
+              scope: "Nguyên tắc đặc quyền tối thiểu (Least Privilege) & chống leo thang quyền"
+              status: "APPROVED"
+          allowed_work_while_pending:
+            mode: "timeboxed-spike"
+            max_days: 2
+            branch_prefix: "spike/"
+            merge_to_main_allowed: false
+          ```
+
+          | Trạng thái duyệt Pháp chế | Hành động được phép | Hành động bị cấm | Sản phẩm đầu ra |
+          | :--- | :--- | :--- | :--- |
+          | `PENDING_LEGAL_REVIEW` | Dựng Spike ở nhánh `spike/*` (tối đa 2 ngày) để đo hiệu năng/thử UI | Tạo migration DB chính thức, merge vào `main` | Báo cáo tính khả thi & câu hỏi làm rõ gửi Pháp chế |
+          | `LEGAL_APPROVED` | Khóa thiết kế dữ liệu (`permission_audit_logs`), viết code & test chính thức | Tự ý bỏ trường lưu vết (`actor_id`, `ticket_ref`, `created_at`) | Migration script + API + Audit test xanh |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (CI/Workflow Gate):**
+            1. Cấu hình rule trên Jira/Git (hoặc PR template): ticket có nhãn `compliance:required` không thể kéo sang `In Progress` nếu thiếu liên kết biên bản duyệt của Legal và Security.
+            2. Kiểm tra PR mẫu: mọi nhánh `spike/*` bị chặn nút Merge vào `main` bằng branch protection rule.
+            3. Kiểm thử tích hợp xác nhận khi thu hồi quyền (`REVOKE`), bản ghi cũ trong `permission_audit_logs` không bị xóa/sửa mà sinh thêm bản ghi mới kèm `actor_id`, `approved_ticket_id` và `timestamp`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Phòng pháp chế mất 5 ngày mới phản hồi trong khi sprint chỉ dài 10 ngày. Hãy thiết kế lịch đưa ticket tuân thủ vào vòng rà soát sớm trước ít nhất 1 sprint (`Sprint N-1 Refinement`) để không làm nghẽn `Sprint N`.
+            - *Biên 2:* Người dùng yêu cầu xóa toàn bộ dữ liệu cá nhân theo quyền được lãng quên, nhưng log phân quyền phải giữ 5 năm. Hãy đề xuất thiết kế ẩn danh hóa (`pseudonymization`) cho `actor_id` trong đặc tả trước khi duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong dự án tích hợp vận chuyển, đối tác chỉ cung cấp ví dụ phản hồi thành công mà không mô tả các trường hợp từ chối; đội backend không biết dữ liệu nào cần được xác minh trước khi gửi."
+        resolve: "Yêu cầu đối tác cung cấp hợp đồng giao diện đầy đủ (API specification gồm schema, danh sách mã lỗi, điều kiện ràng buộc từng trường, giới hạn tốc độ và chính sách retry) kèm môi trường sandbox để kiểm thử tình huống từ chối. Trong thời gian chờ, lập bảng giả định rõ ràng và cơ chế xử lý lỗi mặc định an toàn để không nuốt lỗi từ đối tác."
+        knowledge: "Hợp đồng tích hợp ngoài trong giai đoạn phân tích–thiết kế không thể chỉ mô tả luồng thành công (happy path) mà phải bao phủ đầy đủ mã lỗi, tiền điều kiện đầu vào và ngữ nghĩa từ chối. Làm rõ các trường hợp biên ngay từ khâu đặc tả giúp tránh lỗi vận hành khó xử lý sau khi kết nối thật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chấp nhận tài liệu tích hợp chỉ có "happy path example" thay vì hợp đồng giao diện (Interface Contract) đầy đủ gồm ràng buộc trường dữ liệu, bảng mã lỗi và cơ chế xử lý ngoại lệ.
+          - **Phản ví dụ gây lỗi vận hành:**
+            - Đối tác chỉ gửi 1 JSON mẫu `200 OK` với `weight: 1.5`, `phone: "0901234567"`.
+            - Khi đưa ra thực tế, đơn hàng có `cod_amount: 55000000` (vượt hạn mức thu hộ) hoặc `receiver_address` dài 260 ký tự -> đối tác trả `422 Unprocessable Entity` với `{"err_code": "COD_LIMIT_EXCEEDED"}`.
+            - Backend không khai báo validation trước khi gọi và chỉ viết `try/catch` nuốt ngoại lệ hoặc trả chung `500 Internal Server Error`, khiến đơn hàng kẹt ở trạng thái `CREATING_SHIPMENT` mà nhân viên kho không biết nguyên nhân để sửa địa chỉ hay tách đơn.
+
+          ### 2. Hiện vật thực hành: Hợp đồng tích hợp & Ma trận xử lý lỗi từ chối
+          Gửi yêu cầu chuẩn hóa hợp đồng API cho đối tác và áp dụng ngay bảng validation + xử lý lỗi mặc định an toàn (fail-safe):
+
+          ```yaml
+          # shipping-partner-contract-checklist.yml
+          endpoint: "POST /v1/shipments"
+          pre_send_validation_rules:
+            receiver_phone: "^(0|\\+84)[0-9]{9}$"
+            receiver_address_max_len: 200
+            weight_kg: { min: 0.05, max: 30.0 }
+            cod_amount_vnd: { min: 0, max: 20000000 }
+          rate_limit:
+            max_rps: 20
+            burst: 40
+          idempotency_header: "X-Idempotency-Key" # Bắt buộc để retry an toàn không tạo trùng vận đơn
+          ```
+
+          | Mã HTTP / Mã lỗi đối tác | Ý nghĩa nghiệp vụ | Tiền điều kiện chặn ở Backend trước khi gọi | Hành động xử lý an toàn (Không nuốt lỗi) | Retry? |
+          | :--- | :--- | :--- | :--- | :---: |
+          | `400` / `INVALID_ADDRESS` | Địa chỉ sai định dạng / quá 200 ký tự | Validate độ dài & mã phường/xã trước | Đánh dấu đơn `SHIPMENT_VALIDATION_FAILED`, báo rõ trường lỗi cho người dùng sửa | Không |
+          | `422` / `COD_LIMIT_EXCEEDED` | Tiền thu hộ vượt ngưỡng đối tác | Chặn ngay nếu `cod_amount > 20.000.000` | Chuyển trạng thái `MANUAL_REVIEW`, gợi ý tách vận đơn | Không |
+          | `429` / `RATE_LIMIT` | Vượt 20 req/s | Giới hạn tốc độ hàng đợi gửi ra | Đưa vào hàng đợi retry với exponential backoff + jitter | Có (tối đa 3 lần) |
+          | `5xx` hoặc Timeout > 5s | Lỗi tạm thời phía đối tác | Thiết lập timeout 5s + circuit breaker | Giữ trạng thái `SHIPMENT_RETRYING` kèm `X-Idempotency-Key`; quá 3 lần chuyển `SHIPMENT_PENDING_ALERT` & cảnh báo Ops | Có |
+          | Lỗi lạ chưa có trong tài liệu | Chưa định nghĩa trong contract | Log đầy đủ `request_id`, `raw_status`, `body_sanitized` | **Không đánh dấu thành công**, chuyển `UNCLASSIFIED_PARTNER_ERROR` & cảnh báo ngay | Không |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Sandbox & Contract Test):**
+            1. Chạy bộ kiểm thử tích hợp trên Sandbox của đối tác (hoặc mock server mô phỏng đủ 5 hàng trong bảng trên): 100% trường hợp từ chối trả về đúng trạng thái nghiệp vụ nội bộ và không bị nuốt lỗi thành `200 OK` hay kẹt vô hạn.
+            2. Kiểm tra log: mọi lỗi chưa phân loại đều lưu đủ `partner_error_code` và `idempotency_key`, không làm rò rỉ token xác thực.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Đối tác trả về HTTP `200 OK` nhưng trong payload JSON lại có `"success": false, "errorCode": "AREA_NOT_SUPPORTED"`. Hãy bổ sung quy tắc kiểm tra tầng ứng dụng vào bảng ma trận trên.
+            - *Biên 2:* Mạng bị đứt đúng lúc đối tác đã tạo vận đơn nhưng phản hồi bị timeout ở Backend. Hãy giải thích vai trò của `X-Idempotency-Key` để retry không tạo ra 2 mã vận đơn cho 1 đơn hàng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một sản phẩm học tập có user story ngắn gọn nhưng thiếu tiêu chí nghiệm thu cho học viên quá hạn; tester chỉ kiểm tra hành vi phổ biến và bỏ sót nhánh khóa nội dung."
+        resolve: "Bổ sung tiêu chí nghiệm thu dạng kịch bản cụ thể (Given-When-Then) cho mọi user story, bắt buộc bao gồm cả nhánh ngoại lệ, trạng thái hết hạn và quyền bị thu hồi. Thiết lập bước đối chiếu test case với người sở hữu sản phẩm trước khi đóng hạng mục để tránh bỏ sót nhánh biên."
+        knowledge: "User story ngắn gọn chỉ là lời nhắc cho cuộc hội thoại làm rõ yêu cầu, chưa đủ để đảm bảo chất lượng nếu thiếu Acceptance Criteria chi tiết. Tiêu chí nghiệm thu đóng vai trò cầu nối chung cho lập trình, kiểm thử và nghiệm thu đầu ra."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn "thẻ User Story ngắn gọn" (Card) với toàn bộ đặc tả nghiệp vụ; bỏ qua bước hội thoại (Conversation) và xác nhận tiêu chí nghiệm thu cho trạng thái ngoại lệ/hết hạn (Confirmation).
+          - **Phản ví dụ gây lọt lỗi (escaped defect):**
+            - User story gốc chỉ viết: *"Là học viên, tôi muốn mở khóa khóa học đã mua để xem video bài giảng."*
+            - QA chỉ viết 2 test case happy path (đăng nhập -> mở video thành công).
+            - **Lỗi lọt ra sản xuất:** Học viên mua gói 30 ngày, đến ngày thứ 31 gói chuyển `EXPIRED` nhưng API phát video chỉ kiểm tra `enrollment.exists()` mà không kiểm tra `expires_at > now()`, khiến người dùng hết hạn vẫn xem miễn phí toàn bộ nội dung trả phí.
+
+          ### 2. Hiện vật thực hành: User Story kèm Acceptance Criteria đầy đủ nhánh biên
+          Nâng cấp mẫu User Story bắt buộc có phần `Acceptance Criteria (Happy + Negative + Boundary)` và bảng đối chiếu QA–PO trước khi đóng ticket:
+
+          ```gherkin
+          # Story: LMS-204 — Kiểm soát quyền truy cập bài giảng theo thời hạn gói học
+          Feature: Truy cập nội dung khóa học theo trạng thái ghi danh
+
+            Scenario: Học viên còn hạn truy cập thành công (Happy Path)
+              Given học viên có gói ghi danh trạng thái "ACTIVE" và thời hạn đến "2026-12-01T23:59:59Z"
+              When học viên gọi mở bài giảng lúc "2026-12-01T23:59:59Z"
+              Then hệ thống cấp quyền phát video và trả mã "200 OK"
+
+            Scenario: Học viên quá hạn bị khóa nội dung (Expired Boundary)
+              Given học viên có gói ghi danh hết hạn vào "2026-12-01T23:59:59Z"
+              When học viên mở bài giảng lúc "2026-12-02T00:00:00Z"
+              Then hệ thống khóa nội dung trả phí và trả mã "403 ACCESS_EXPIRED"
+              And giao diện hiển thị nút "Gia hạn gói học" thay cho trình phát video
+
+            Scenario: Học viên bị thu hồi quyền do hoàn tiền hoặc vi phạm (Revoked)
+              Given học viên có gói ghi danh chuyển sang trạng thái "REVOKED" trước thời hạn
+              When học viên truy cập bài giảng bất kỳ (kể cả qua link trực tiếp hoặc token cũ)
+              Then hệ thống từ chối truy cập với mã "403 ACCESS_REVOKED"
+          ```
+
+          | Mã AC | Nhánh kịch bản | Test Case ID của QA | Kết quả đối chiếu cùng PO | Trạng thái |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `AC-01` | Còn hạn tại mốc biên `<= expires_at` | `TC-204-01` | PO xác nhận đúng giờ kết thúc | PASS |
+          | `AC-02` | Quá hạn 1 giây (`> expires_at`) | `TC-204-02` | PO xác nhận hiện màn hình gia hạn | PASS |
+          | `AC-03` | Bị thu hồi quyền (`REVOKED`) + link trực tiếp | `TC-204-03` | PO bổ sung kiểm tra cache/token cũ | PASS |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Definition of Done cho Story):**
+            1. 100% User Story trong sprint phải có tối thiểu 1 kịch bản cho mỗi loại: Happy Path, Negative/Revoked, và Boundary/Expired trước khi được kéo vào sprint.
+            2. Trước khi chuyển ticket sang `Done`, QA và PO thực hiện 10 phút **Story Sign-off**: rà soát bảng ánh xạ `AC-01..AC-03` với `TC-204-01..03` trên môi trường staging.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Học viên mở sẵn tab video lúc `23:55` (còn hạn) và bấm chuyển sang bài tiếp theo lúc `00:05` (đã quá hạn). Hãy viết thêm Scenario Gherkin thứ 4 cho trường hợp hết hạn giữa phiên học.
+            - *Biên 2:* Học viên đã hết hạn bị khóa, sau đó thanh toán gia hạn gói thành công. Hãy bổ sung điều kiện mở lại quyền (`RE-ACTIVATED`) và làm mới cache quyền truy cập ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Nhóm thiết kế trang thanh toán chú trọng giao diện nhưng không ghi nhận yêu cầu thời gian phản hồi và số giao dịch đồng thời; khi gần bàn giao, thử nghiệm tải phát hiện hệ thống không đạt kỳ vọng của khách."
+        resolve: "Đưa yêu cầu phi chức năng (NFR: độ trễ mục tiêu, thông lượng TPS, mức chịu tải đồng thời, độ sẵn sàng) vào danh sách kiểm tra bắt buộc ngay từ khâu tiếp nhận nhu cầu và thiết kế kiến trúc. Thực hiện kiểm thử tải sớm theo từng mốc phát triển trên môi trường tương đương thay vì dồn tới sát ngày bàn giao."
+        knowledge: "Yêu cầu phi chức năng (Non-Functional Requirements) quyết định trực tiếp kiến trúc hạ tầng, cơ sở dữ liệu và cách xử lý đồng thời. Bỏ qua NFR ở giai đoạn đầu buộc hệ thống phải tái thiết kế tốn kém khi gần phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chỉ thu thập yêu cầu chức năng ("trang thanh toán hiển thị đúng nút, tính đúng tiền") mà bỏ qua Yêu cầu Phi chức năng (NFR) ngay ở pha Tiếp nhận & Kiến trúc, đồng thời dồn kiểm thử hiệu năng về cuối dự án.
+          - **Phản ví dụ gây sập tải sát ngày bàn giao:**
+            - Khách hàng kỳ vọng chịu được **150 TPS** (giao dịch/giây) với độ trễ **P95 <= 800 ms** trong khung giờ cao điểm.
+            - Do không có NFR từ đầu, kiến trúc đặt đồng bộ nhiều truy vấn khóa hàng (`SELECT ... FOR UPDATE`), gọi tuần tự cổng thanh toán + gửi email đồng bộ trong cùng HTTP request và để connection pool mặc định `10`.
+            - Khi chạy load test sát ngày bàn giao ở mức **150 concurrent users**, độ trễ P95 vọt lên **6.4 giây** và tỷ lệ lỗi timeout đạt **28%**, buộc phải thiết kế lại bất đồng bộ bằng hàng đợi ở phút chót.
+
+          ### 2. Hiện vật thực hành: Bảng NFR Spec & Kịch bản kiểm thử tải sớm theo mốc
+          Bổ sung bảng NFR vào tài liệu kiến trúc ngay tuần đầu tiên và tích hợp kiểm thử tải định kỳ ở mỗi mốc (Milestone 1 -> Milestone 3):
+
+          | Chỉ số NFR (Trang thanh toán) | Mục tiêu cam kết (SLA) | Ngân sách phân bổ nội bộ | Cách kiểm chứng |
+          | :--- | :--- | :--- | :--- |
+          | Thông lượng tối thiểu (`TPS`) | >= 150 giao dịch/giây | API Checkout xử lý non-blocking | Load test 15 phút duy trì 150 TPS |
+          | Độ trễ `P95` (không tính cổng ngoài) | <= 300 ms | DB <= 80 ms, Logic <= 120 ms, Network <= 100 ms | Ngưỡng `thresholds` tự động trên CI/Staging |
+          | Độ trễ `P95` đầu-cuối (End-to-End) | <= 1.200 ms | Bao gồm gọi Payment Gateway (timeout 800 ms) | Test với mock gateway trễ mô phỏng 500 ms |
+          | Tỷ lệ lỗi dưới tải mục tiêu | < 0.5% | Không rớt kết nối, không deadlock DB | Báo cáo k6/JMeter lưu theo build |
+
+          ```javascript
+          // checkout-load-gate.js (k6 script chạy sớm từ Sprint 2 trên môi trường staging)
+          import http from 'k6/http';
+          import { check } from 'k6';
+
+          export const options = {
+            stages: [
+              { duration: '2m', target: 50 },   // tăng tải làm nóng
+              { duration: '5m', target: 150 },  // giữ mức mục tiêu 150 VUs/TPS
+              { duration: '1m', target: 0 },
+            ],
+            thresholds: {
+              http_req_duration: ['p(95)<1200', 'p(99)<2000'],
+              http_req_failed: ['rate<0.005'],
+            },
+          };
+
+          export default function () {
+            const res = http.post('https://staging.example.com/api/v1/checkout', JSON.stringify({
+              orderId: `ORD-${__VU}-${__ITER}`,
+              amount: 250000,
+            }), { headers: { 'Content-Type': 'application/json' } });
+            check(res, { 'status is 200 or 202': (r) => r.status === 200 || r.status === 202 });
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Milestone Performance Gate):**
+            1. Chạy lệnh `k6 run checkout-load-gate.js` sau mỗi milestone tính năng lõi trên môi trường staging tương đương cấu hình sản xuất (có giới hạn CPU/RAM và connection pool thật).
+            2. Mọi threshold (`p(95)<1200`, `rate<0.005`) phải trả mã thoát `0` mới được công nhận hoàn tất milestone; nếu không đạt phải tối ưu ngay trong sprint đó.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong sự kiện flash sale, lưu lượng tăng đột biến gấp 3 lần (450 TPS) trong 3 phút. Hãy thiết kế ngưỡng `graceful degradation` (hàng đợi chờ hoặc rate limit có thông báo thân thiện) thay vì để sập toàn bộ DB.
+            - *Biên 2:* Cổng thanh toán bên thứ ba đột ngột chậm từ 300 ms lên 5 giây. Hãy thêm cấu hình timeout và bulkhead/circuit breaker vào bảng ngân sách NFR để trang thanh toán không làm cạn kiệt worker thread của toàn hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong dự án lưu trữ hồ sơ, yêu cầu mã hóa tài liệu được xác nhận bằng lời nói nhưng không gắn với thiết kế hay test; người phụ trách nghiệm thu không tìm được bằng chứng chức năng đã được kiểm chứng."
+        resolve: "Thiết lập ma trận truy vết (Requirements Traceability) tối thiểu từ yêu cầu trọng yếu (nhất là bảo mật và mã hóa) sang tài liệu thiết kế kỹ thuật và bộ kiểm thử hoặc bằng chứng kiểm chứng tương ứng. Chuyển mọi thỏa thuận miệng thành đầu mục chính thức trong công cụ quản lý yêu cầu kèm tiêu chí xác nhận cụ thể."
+        knowledge: "Truy vết yêu cầu (Requirements Traceability) bảo đảm mọi cam kết với khách hàng đều được chuyển hóa thành sản phẩm thiết kế và bằng chứng kiểm thử kiểm chứng được. Yêu cầu không được ghi nhận và gắn với tiêu chí kiểm thử sẽ không có cơ sở để nghiệm thu khách quan."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thỏa thuận yêu cầu bảo mật trọng yếu bằng lời nói (tribal knowledge) mà không lập hồ sơ yêu cầu chính thức và không nối chuỗi truy vết sang Thiết kế -> Mã nguồn -> Kiểm thử -> Bằng chứng nghiệm thu.
+          - **Phản ví dụ gây bế tắc nghiệm thu:**
+            - Trong cuộc họp khởi động, giám đốc sản phẩm nói: *"Tài liệu khách hàng tải lên phải được mã hóa an toàn"* nhưng không ghi vào backlog.
+            - Nhóm dev bật mã hóa ổ đĩa mặc định của cloud (encryption at rest ở tầng hạ tầng) trong khi khách hàng lại kỳ vọng mã hóa từng tệp bằng khóa riêng theo từng doanh nghiệp (envelope encryption / AES-256-GCM) trước khi lưu lên object storage.
+            - Đến ngày nghiệm thu UAT, người kiểm toán hỏi bằng chứng *"Tệp lưu trên S3/MinIO đã được mã hóa chưa và test nào chứng minh khóa không lộ?"* -> cả đội không xuất trình được thiết kế lẫn test case nào.
+
+          ### 2. Hiện vật thực hành: Ma trận Truy vết Yêu cầu (RTM) & Gói Bằng chứng Nghiệm thu
+          Chuyển ngay thỏa thuận miệng thành yêu cầu chính thức `REQ-SEC-001` và duy trì Ma trận Truy vết (RTM) tối thiểu cho nhóm yêu cầu trọng yếu:
+
+          | Requirement ID | Mô tả yêu cầu chuẩn hóa (Signed-off) | Tài liệu Thiết kế / ADR | Hạng mục Triển khai (PR/Module) | Test Case / Kiểm thử tự động | Bằng chứng Nghiệm thu (Evidence Artifact) | Trạng thái |
+          | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+          | `REQ-SEC-001` | Mã hóa nội dung tệp bằng `AES-256-GCM` trước khi ghi xuống Object Storage; khóa dữ liệu (DEK) được bọc bởi KMS | `ADR-004: Envelope Encryption` | `PR #142` (`FileCryptoService`) | `TC-SEC-01`: Tải tệp gốc -> đọc raw object từ storage phải là ciphertext, không chứa plaintext | File log CI `test-sec-01.xml` + ảnh chụp hex dump raw object trên staging | **VERIFIED** |
+          | `REQ-SEC-002` | Không ghi khóa giải mã hoặc nội dung tệp thô vào application log | `ADR-004 mục 3.2` | `PR #145` (`LogSanitizer`) | `TC-SEC-02`: Quét log sau khi upload/download 100 tệp, không khớp pattern khóa/PII | Kết quả chạy script kiểm tra log `verify_log_redaction` | **VERIFIED** |
+
+          ```markdown
+          ## MẪU GÓI BẰNG CHỨNG NGHIỆM THU (UAT EVIDENCE PACKAGE) — REQ-SEC-001
+          - **Người yêu cầu xác nhận:** Security/Compliance Lead & Đại diện Khách hàng
+          - **Phiên bản bản dựng kiểm chứng:** `release/v1.4.0 (commit 8f3a21c)`
+          - **Kịch bản xác minh trực tiếp (Live Verification):**
+            1. Upload tệp `hop-dong-mau.pdf` chứa chuỗi nhận diện `"CONTRACT_SECRET_2026"` qua API `POST /api/documents`.
+            2. Truy cập trực tiếp storage bucket kiểm tra đối tượng raw: xác nhận kích thước có header mã hóa và lệnh tìm chuỗi `"CONTRACT_SECRET_2026"` trả về `0 kết quả`.
+            3. Tải lại qua `GET /api/documents/{id}` với người dùng hợp lệ: xác nhận mã SHA-256 tệp tải về khớp 100% tệp gốc.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Audit & UAT Readiness):**
+            1. 100% yêu cầu trọng yếu (bảo mật, tuân thủ, tài chính) trong RTM không được có ô trống ở các cột `Thiết kế`, `Test Case` và `Bằng chứng Nghiệm thu`.
+            2. Buổi ký biên bản UAT chỉ diễn ra khi gói Evidence Package của các yêu cầu `REQ-SEC-*` đều ở trạng thái `VERIFIED` trên đúng tag bản dựng dự kiến bàn giao.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Hệ thống đã có 50.000 tệp cũ chưa mã hóa trước khi áp dụng `REQ-SEC-001`. Hãy bổ sung thêm dòng `REQ-SEC-003` vào RTM cho kế hoạch mã hóa hồi tố (backfill) và cách đối soát không mất dữ liệu.
+            - *Biên 2:* Sau 1 năm phải xoay vòng khóa chính (Key Rotation) trên KMS. Hãy thêm test case chứng minh các tệp cũ mã hóa bằng khóa v1 vẫn giải mã được sau khi kích hoạt khóa v2.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế, phân công vai trò, tích hợp và chọn quy trình theo quy mô"
+    cases:
+      - index: 0
+        situation: "Đội thiết kế một hệ thống đặt phòng nhưng không mời nhân viên lễ tân tham gia rà soát luồng nhận phòng; bản demo đầu tiên không hỗ trợ thao tác xử lý khách đến sớm."
+        resolve: "Mời đại diện người dùng vận hành trực tiếp (nhân viên lễ tân) tham gia từ bước mô phỏng luồng nghiệp vụ (wireframe/prototype walkthrough) và kiểm thử chấp nhận người dùng (UAT) cho các tình huống thực tế ngoài luồng chuẩn như nhận phòng sớm hoặc đổi phòng gấp. Bổ sung bước rà soát hiện trường vào quy trình phân tích."
+        knowledge: "Người phê duyệt hợp đồng thường nắm quy định tổng quát, trong khi người dùng cuối trực tiếp vận hành mới nắm rõ các ngoại lệ thực tế hằng ngày. Đưa đại diện vận hành vào sớm giúp phát hiện lỗ hổng luồng công việc ngay trên bản mẫu chi phí thấp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chỉ lấy yêu cầu từ quản lý/chủ đầu tư (người phê duyệt hợp đồng) mà bỏ qua người dùng vận hành trực tiếp (end-user ở quầy lễ tân) trong pha thiết kế luồng nghiệp vụ.
+          - **Phản ví dụ tại quầy lễ tân:**
+            - Quản lý mô tả luồng chuẩn: *"Khách nhận phòng lúc 14:00, hệ thống chỉ mở nút Check-in từ 14:00 trở đi."*
+            - Thực tế tại quầy lúc 11:30: Khách VIP đến sớm, phòng `302` đã dọn sạch từ 10:30 và sẵn sàng giao. Bản demo khóa cứng nút `Check-in` theo đồng hồ `14:00`, không có thao tác `Early Check-in` hoặc phụ thu/miễn phí theo quyền trưởng ca -> lễ tân buộc phải ghi sổ tay bên ngoài rồi 14:00 mới nhập lại vào phần mềm.
+
+          ### 2. Hiện vật thực hành: Biên bản Walkthrough Hiện trường & Checklist Ngoại lệ Lễ tân
+          Bổ sung buổi **Operational Walkthrough (45 phút)** trên prototype trước khi code và dùng bảng kịch bản hiện trường sau làm tiêu chí thiết kế + UAT:
+
+          | Mã kịch bản | Tình huống thực tế tại quầy | Hành vi thiết kế cũ (Thiếu vận hành) | Hành vi cập nhật sau Walkthrough với Lễ tân | Vai trò phê duyệt ngoại lệ |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `OPS-CI-01` | Khách đến sớm hơn `14:00` khi phòng đã `CLEAN_READY` | Khóa nút Check-in trước 14:00 | Cho phép `Early Check-in`, tính phí tự động theo bảng giá hoặc cho phép chọn `Miễn phí (VIP/Khuyến mãi)` kèm lý do | Lễ tân (có log) / Trưởng ca (nếu miễn phí) |
+          | `OPS-CI-02` | Khách đến sớm nhưng phòng đặt trước chưa dọn xong | Không hỗ trợ nhận dạng | Cho phép `Pre-Check-in` (quét CCCD, gửi hành lý) & đổi sang phòng tương đương đang trống (`Room Reassign`) | Lễ tân |
+          | `OPS-CI-03` | Khách đang ở báo phòng hỏng điều hòa lúc 21:00 | Phải Check-out rồi tạo booking mới | Hỗ trợ thao tác `Room Swap` giữ nguyên mã booking, cọc và hóa đơn dịch vụ đã phát sinh | Lễ tân |
+
+          ```markdown
+          ## CHECKLIST BƯỚC RÀ SOÁT THIẾT KẾ CÙNG NGƯỜI VẬN HÀNH (DESIGN STAGE GATE)
+          - [ ] Đã mời tối thiểu 01 đại diện vận hành trực tiếp (Lễ tân/Thu ngân/Kho) tham gia Prototype Walkthrough.
+          - [ ] Đã quan sát ít nhất 01 ca làm việc thực tế (hoặc thu thập danh sách 10 tình huống xử lý ngoại lệ gần nhất).
+          - [ ] Mọi màn hình nghiệp vụ chính đều có trạng thái xử lý ngoại lệ và cơ chế ghi log khi vượt luồng chuẩn.
+          - [ ] Đã có lịch UAT do chính nhân viên lễ tân thao tác trước ngày Go-live tối thiểu 1 tuần.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Design & UAT Gate):**
+            1. Biên bản ký duyệt prototype bắt buộc có chữ ký của đại diện bộ phận vận hành (Lễ tân trưởng) bên cạnh PO/Quản lý.
+            2. Trong buổi UAT, nhân viên lễ tân tự thực hiện trọn vẹn 3 kịch bản `OPS-CI-01..03` trên dữ liệu thử nghiệm mà không cần ghi chú ra giấy ngoài hệ thống.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khách đặt 2 phòng liền kề cho gia đình, đến nơi 1 phòng chưa dọn xong nhưng phòng kia đã sẵn sàng. Hãy bổ sung luồng `Partial Group Check-in` vào bảng trên.
+            - *Biên 2:* Khách đến lúc `01:00 sáng` sau đêm nhận phòng theo lịch (Late Check-in qua nửa đêm). Hãy kiểm tra xem hệ thống có đánh dấu nhầm là `No-Show` và hủy phòng trước khi khách tới không.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm nhận sơ đồ kiến trúc từ nhà thầu ngoài nhưng thiếu quyết định về quyền sở hữu dữ liệu giữa các service; khi phát triển đồng thời, hai nhóm tạo bảng khách hàng với cấu trúc khác nhau."
+        resolve: "Bổ sung bước xác định quyền sở hữu dữ liệu và ranh giới hợp đồng (Data Ownership & Interface Contract) trong tài liệu thiết kế kiến trúc trước khi chia việc cho các nhóm. Phân công rõ service nào làm chủ thực thể khách hàng và các service khác chỉ đọc qua API hoặc sự kiện chuẩn hóa."
+        knowledge: "Sơ đồ kiến trúc khối chỉ mô tả thành phần mà thiếu quy định quyền sở hữu dữ liệu và hợp đồng giao tiếp sẽ dẫn đến xung đột thiết kế khi triển khai song song. Một sản phẩm bàn giao thiết kế tốt phải làm rõ cả ranh giới trách nhiệm lẫn giao thức phối hợp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhận bàn giao kiến trúc dừng ở mức sơ đồ hộp-mũi tên (box-and-arrow diagram) mà thiếu kiến trúc dữ liệu (Data Ownership) và hợp đồng giao tiếp giữa các service (Interface Contract).
+          - **Phản ví dụ xung đột lược đồ:**
+            - **Nhóm Booking** tạo bảng `customers(id BIGINT, full_name VARCHAR, phone VARCHAR, tier ENUM('SILVER','GOLD'))` trong `booking_db`.
+            - **Nhóm Billing** tự tạo bảng `clients(client_uuid UUID, tax_code VARCHAR, mobile VARCHAR, company_name VARCHAR)` trong `billing_db`.
+            - **Hệ quả:** Khi xuất hóa đơn cho một đơn đặt chỗ, không có khóa định danh thống nhất (`BIGINT` vs `UUID`), số điện thoại lệch nhau khi khách cập nhật ở một nơi, và không thể hợp nhất báo cáo doanh thu theo khách hàng.
+
+          ### 2. Hiện vật thực hành: Data Ownership Matrix & Hợp đồng Đồng bộ Khách hàng
+          Thiết lập **Bảng Quyền sở hữu Dữ liệu (System of Record)** và hợp đồng giao tiếp trước khi tiếp tục phát triển song song:
+
+          | Thực thể nghiệp vụ | Service làm chủ (Single Source of Truth) | Quyền ghi (Create/Update/Delete) | Các service tiêu thụ (Consumers) | Cơ chế truy cập & Lưu trữ cục bộ cho phép |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `Customer` (Hồ sơ, định danh `customer_id` UUIDv7, SĐT, email) | `customer-service` | Chỉ `customer-service` | `booking-service`, `billing-service` | Chỉ lưu `customer_id` làm tham chiếu; cache đọc qua `GET /v1/customers/{id}` hoặc lắng nghe event `customer.updated.v1` |
+          | `Booking` (Mã đặt chỗ, trạng thái giữ chỗ) | `booking-service` | Chỉ `booking-service` | `billing-service`, `notification-service` | Đọc qua API hoặc sự kiện `booking.confirmed.v1` |
+          | `Invoice` (Mã số thuế, hóa đơn thanh toán) | `billing-service` | Chỉ `billing-service` | `booking-service` | Truy vấn trạng thái hóa đơn qua `GET /v1/invoices?bookingId=...` |
+
+          ```json
+          // Event Contract: customer.updated.v1 (AsyncAPI / Schema Registry)
+          {
+            "eventType": "customer.updated.v1",
+            "schemaVersion": "1.0.0",
+            "ownerService": "customer-service",
+            "payload": {
+              "customerId": "01937a12-4c9b-7000-8000-000000000101",
+              "fullName": "Tran Minh Tuan",
+              "phoneE164": "+84901234567",
+              "taxCode": "0312345678",
+              "updatedAt": "2026-11-29T10:15:00Z",
+              "version": 4
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Architecture & DB Review Gate):**
+            1. Rà soát toàn bộ script migration SQL của `booking_db` và `billing_db`: xóa bỏ bảng bản sao `customers`/`clients` tự quản lý, chỉ giữ cột `customer_id UUID` (hoặc bảng read-model chỉ đọc có trường `source_version` đồng bộ từ `customer.updated.v1`).
+            2. Kiểm tra hợp đồng sự kiện bằng schema validation: mọi consumer bỏ qua hoặc cập nhật an toàn theo `version` (tránh ghi đè dữ liệu cũ khi event đến trễ).
+          - **Case biên tự thực hành:**
+            - *Biên 1:* `customer-service` tạm thời không phản hồi trong 30 giây đúng lúc `billing-service` cần xuất hóa đơn cho khách vừa tạo. Hãy quyết định xem `billing-service` nên duy trì read-model cục bộ (eventual consistency) hay trả lỗi tạm thời.
+            - *Biên 2:* Khách hàng đổi tên công ty và mã số thuế trên `customer-service`, nhưng các hóa đơn *đã xuất từ tháng trước* phải giữ nguyên thông tin pháp lý tại thời điểm xuất. Hãy chỉ rõ trường nào được tham chiếu động và trường nào phải snapshot vào `billing-service`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong ứng dụng tài chính, tài liệu thiết kế thống nhất dùng một đơn vị tiền tệ nhưng code lại cho phép nhập nhiều đơn vị; kiểm thử phát hiện hai cách diễn giải khi quy đổi sang báo cáo tháng."
+        resolve: "Rà soát đồng bộ giữa thiết kế và hiện thực ngay tại bước review thiết kế kỹ thuật và code review; chốt lại quyết định nghiệp vụ chính thức (chỉ một tiền tệ hay hỗ trợ đa tiền tệ có tỷ giá chuẩn) rồi cập nhật nhất quán cả tài liệu thiết kế, mã nguồn và test quy đổi báo cáo. Không để lập trình viên tự mở rộng hành vi ngoài phạm vi thiết kế đã duyệt."
+        knowledge: "Độ lệch giữa sản phẩm thiết kế và mã triển khai (design-implementation drift) ở lĩnh vực tài chính gây sai lệch số liệu nghiêm trọng. Quy trình cần cơ chế đối chiếu đặc tả với code review và kiểm thử nghiệm thu theo đúng hợp đồng thiết kế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xảy ra độ lệch giữa thiết kế và hiện thực (Design-Implementation Drift) do lập trình viên tự ý thêm tính năng đa tiền tệ ("làm sẵn cho tương lai") mà không qua review thiết kế và không có quy tắc kế toán đi kèm.
+          - **Phản ví dụ gây lệch số liệu báo cáo tháng:**
+            - Giao dịch `#TX-501` ngày `15/11` trị giá `100 USD` (tỷ giá ngày 15/11 là `25.000 VND/USD`).
+            - Module **Kế toán đơn lẻ** tính theo tỷ giá tại thời điểm giao dịch = `2.500.000 VND`.
+            - Module **Báo cáo tháng** lại nhóm tổng theo `USD` rồi nhân với tỷ giá cuối tháng `30/11` là `25.400 VND/USD` = `2.540.000 VND`.
+            - **Hệ quả:** Báo cáo tổng hợp lệch `40.000 VND` so với tổng sổ chi tiết cho chỉ một giao dịch.
+
+          ### 2. Hiện vật thực hành: Bảng Chốt Quyết định Tiền tệ & PR Review Gate
+          Dừng triển khai tính năng báo cáo, tổ chức đối chiếu Tài chính – Kiến trúc – QA để chốt 1 trong 2 phương án chính thức và đồng bộ toàn bộ hiện vật:
+
+          | Hạng mục đối chiếu | Hiện trạng lệch (Drift) | Phương án chốt A: Đơn tiền tệ (Đúng Spec v1) | Phương án chốt B: Đa tiền tệ (Nếu PO duyệt nâng phạm vi) |
+          | :--- | :--- | :--- | :--- |
+          | Trường `currency` ở API & DB | Cho nhập `VND`, `USD`, `EUR` tự do | Khóa cứng `currency = 'VND'`, từ chối `400` nếu khác `VND` | Lưu cặp `(original_amount, original_currency, fx_rate_applied, base_amount_vnd)` tại thời điểm phát sinh |
+          | Công thức Báo cáo tháng | Nơi dùng tỷ giá ngày GD, nơi dùng cuối tháng | Cộng trực tiếp `SUM(amount_vnd)` | Cộng `SUM(base_amount_vnd)` theo `fx_rate_applied` đã khóa ở mỗi giao dịch + quy tắc làm tròn `HALF_EVEN` |
+          | Tài liệu Thiết kế & Test | Thiết kế ghi 1 tiền tệ, code làm nhiều | Xóa code đa tiền tệ dư thừa; viết negative test chặn ngoại tệ | Cập nhật ADR + Spec + thêm bộ test đối soát 0 sai số |
+
+          ```markdown
+          ## CODE REVIEW CHECKLIST BẮT BUỘC CHO MODULE TÀI CHÍNH
+          - [ ] **No Silent Scope Expansion:** Mọi trường/enum mới (`currency`, `rounding_mode`) trong code/DB phải khớp 100% với mục "Data Contract" trong tài liệu thiết kế đã duyệt.
+          - [ ] **Deterministic Accounting:** Mọi phép quy đổi tiền tệ phải ghi rõ nguồn tỷ giá, thời điểm chốt tỷ giá và chế độ làm tròn trong ADR trước khi merge.
+          - [ ] **Reconciliation Test:** Tổng hợp báo cáo tháng phải khớp chính xác với tổng sổ chi tiết từng giao dịch (sai số = 0).
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Design-Code Alignment):**
+            1. Nếu chọn Phương án A: gửi request tạo giao dịch với `currency: "USD"` phải trả về HTTP `400 INVALID_CURRENCY`; rà soát DB không còn cột hoặc bản ghi ngoại tệ trôi nổi.
+            2. Nếu chọn Phương án B: chạy test đối soát 1.000 giao dịch đa tiền tệ qua 30 ngày có biến động tỷ giá, xác nhận `SUM(report_monthly) == SUM(ledger_entries.base_amount_vnd)`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong DB thử nghiệm đã lỡ phát sinh 50 giao dịch `USD` trước khi phát hiện lệch thiết kế. Hãy viết bước làm sạch/chuyển đổi dữ liệu (data cleanup checklist) nếu nhóm quyết định quay về Phương án A.
+            - *Biên 2:* Khi hoàn tiền một giao dịch `100 USD` ở tháng sau với tỷ giá mới, hệ thống ghi nhận theo tỷ giá gốc hay tỷ giá ngày hoàn tiền? Hãy bổ sung quy tắc này vào đặc tả trước khi code.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm triển khai backend, frontend và database trên ba nhánh lâu ngày không tích hợp; đến tuần bàn giao, hợp đồng API và schema dữ liệu của các nhánh không còn tương thích."
+        resolve: "Chuyển sang quy trình tích hợp liên tục (Continuous Integration) theo chu kỳ ngắn: chốt hợp đồng API (như OpenAPI) và kịch bản di chuyển lược đồ DB (migration scripts) sớm trước khi code sâu, sử dụng nhánh ngắn ngày, mock server theo hợp đồng và kiểm thử tích hợp hằng ngày hoặc mỗi pull request."
+        knowledge: "Trì hoãn tích hợp giữa các tầng (Big Bang integration) tích tụ sai lệch ngầm và dồn toàn bộ rủi ro xung đột vào cuối chu kỳ bàn giao. Tích hợp sớm và thường xuyên phát hiện lỗi lệch hợp đồng ngay khi phạm vi sửa chữa còn nhỏ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Làm việc theo mô hình nhánh sống dài ngày phân tách theo tầng kỹ thuật (`feature/db`, `feature/be`, `feature/fe`) và trì hoãn tích hợp đến cuối kỳ (Big Bang Integration).
+          - **Phản ví dụ gây vỡ tích hợp tuần bàn giao:**
+            - Tuần 1: DB đặt tên cột `full_name`, FE giả định API trả `name` (1 chuỗi), BE trả `{ "firstName": ..., "lastName": ... }` và đổi route từ `/api/users` sang `/api/v1/accounts`.
+            - Do 3 tuần liền không ghép nhánh nào với nhau, đến tuần 4 khi hợp nhất, 14 màn hình FE bị trắng trang và toàn bộ truy vấn ORM của BE văng lỗi `Unknown column 'first_name'`.
+
+          ### 2. Hiện vật thực hành: Quy trình Contract-First & Cấu hình CI Tích hợp Liên tục
+          Áp dụng mô hình **Vertical Slice + Short-lived Branches (tối đa 1-2 ngày)** gắn với hợp đồng OpenAPI làm nguồn chuẩn chung:
+
+          | Ngày / Nhịp | Hoạt động tích hợp bắt buộc | Hiện vật dùng chung | Cổng kiểm soát (Gate) |
+          | :--- | :--- | :--- | :--- |
+          | Ngày 1 (Trước khi code sâu) | Chốt OpenAPI spec + Migration SQL v1 | `openapi/service.yaml` + `V001__init.sql` | Cả BE, FE, QA duyệt chung PR hợp đồng |
+          | Ngày 1-3 (Code song song) | FE chạy với Mock Server sinh từ `openapi/service.yaml`; BE chạy test với DB container từ `V001__init.sql` | Prism/WireMock từ OpenAPI | Không ai được tự đổi tên trường ngoài PR hợp đồng |
+          | Hằng ngày / Mỗi PR | Merge nhánh ngắn về `main` sau khi CI chạy xanh contract + integration test | Pipeline CI tự động | Chặn merge nếu lệch OpenAPI hoặc migration lỗi |
+
+          ```yaml
+          # .github/workflows/ci-contract-integration.yml
+          name: Continuous Integration & Contract Check
+          on:
+            pull_request:
+              branches: [main]
+          jobs:
+            verify-integration:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Lint OpenAPI Contract (chống lệch/phá vỡ hợp đồng)
+                  run: npx @redocly/cli lint openapi/service.yaml
+                - name: Run DB Migration & Backend Integration Tests
+                  run: ./gradlew test --tests "*IntegrationTest"
+                - name: Generate Typed Client & Verify Frontend Build against Contract
+                  run: npm run gen:api-client && npm run typecheck && npm run test:e2e-smoke
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (CI & Integration Health):**
+            1. Tuổi thọ trung bình của mọi nhánh tính năng (`branch age`) <= 2 ngày làm việc; không tồn tại nhánh tách riêng theo tầng `db-only` hoặc `fe-only` kéo dài quá 1 sprint.
+            2. Chạy thử một thay đổi phá vỡ hợp đồng (ví dụ đổi tên trường `phone` -> `mobile` trong BE mà không sửa `openapi/service.yaml`): pipeline CI phải báo `FAIL` ngay tại bước typecheck/integration test của PR đó.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Backend cần đổi tên một cột DB đang chạy trên staging mà không làm sập phiên bản FE hiện tại. Hãy thiết kế quy trình **Expand-and-Contract** gồm 2 bước migration (thêm cột mới + ghi kép -> chuyển FE/BE -> xóa cột cũ).
+            - *Biên 2:* Khi hợp đồng OpenAPI thay đổi gấp giữa sprint, làm sao thông báo và tái sinh type client cho FE tự động ngay khi PR hợp đồng được merge?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một trưởng nhóm giao công việc kiểm thử giao diện cho developer vì không có người QA trong sprint; trong kế hoạch không rõ ai chịu trách nhiệm xác nhận tiêu chí nghiệm thu sau khi code được merge."
+        resolve: "Xác định rõ vai trò chịu trách nhiệm (ma trận RACI) cho bước kiểm chứng và chấp nhận đầu ra ngay trong kế hoạch sprint: lập trình viên chịu trách nhiệm viết test và kiểm tra chéo (peer testing) trên môi trường staging, còn Product Owner hoặc người đại diện nghiệp vụ chịu trách nhiệm xác nhận tiêu chí nghiệm thu trước khi đóng hạng mục."
+        knowledge: "Thiếu vai trò QA chuyên trách không có nghĩa bỏ qua trách nhiệm kiểm soát chất lượng, mà cần phân công lại rõ ràng quyền thực thi và quyền ký xác nhận độc lập. Tránh để cùng một người vừa viết mã vừa tự duyệt nghiệm thu mà không có bước rà soát chéo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa "thiếu nhân sự QA chuyên trách" với "bỏ trống bước xác nhận độc lập"; giao việc kiểm thử nhưng không phân định rõ người thực thi kiểm tra chéo và người chịu trách nhiệm nghiệm thu đầu ra (Accountable).
+          - **Phản ví dụ gây lọt lỗi khi tự viết tự duyệt:**
+            - Dev A code form thanh toán trên màn hình Desktop 1440px, tự click thử 1 lần ở local rồi tự kéo ticket sang `Done` sau khi merge.
+            - Không có ai kiểm tra chéo trên màn hình Mobile 375px và không có PO xác nhận tiêu chí nghiệm thu -> khi khách hàng mở trên điện thoại, nút "Xác nhận thanh toán" bị che khuất bởi thanh footer cố định.
+
+          ### 2. Hiện vật thực hành: Ma trận RACI Sprint & Quy trình Peer-Test + PO Sign-off
+          Thiết lập ngay bảng phân công RACI trong Sprint Planning và quy tắc chuyển trạng thái ticket:
+
+          | Hoạt động kiểm soát chất lượng | Dev A (Tác giả code) | Dev B (Peer Reviewer) | Product Owner (PO) | Quy tắc bắt buộc |
+          | :--- | :---: | :---: | :---: | :--- |
+          | Viết Unit/Component Test & tự kiểm trên local | **R / A** | I | I | Đính kèm ảnh/video test lên PR |
+          | Kiểm tra chéo (Peer UI Testing) trên Staging | I | **R** | I | **Cấm** Dev A tự test thay Dev B |
+          | Đối chiếu toàn bộ Acceptance Criteria & ký đóng ticket | I | C | **A / R** | Chỉ PO (hoặc đại diện nghiệp vụ) mới được kéo sang `Done` |
+
+          ```markdown
+          ## CHECKLIST CHUYỂN TICKET SANG "READY FOR PO ACCEPTANCE"
+          1. **Peer Test (Dev B thực hiện trên Staging, không phải máy tác giả):**
+             - [ ] Kiểm tra đủ viewport: Desktop (1280px+) và Mobile (375px).
+             - [ ] Kiểm tra tối thiểu 1 luồng thành công + 2 luồng lỗi (validation, mất mạng/API 500).
+             - [ ] Ghi chú tên trình duyệt, phiên bản build và đính kèm ảnh chụp màn hình vào ticket.
+          2. **Business Acceptance (PO thực hiện trong vòng 24h):**
+             - [ ] Xác nhận từng dòng Acceptance Criteria đạt yêu cầu nghiệp vụ -> Comment `"PO Accepted"` và chuyển trạng thái `Done`.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Workflow Audit):**
+            1. Kiểm tra cấu hình Jira/GitHub: người bấm chuyển ticket từ `In Review` sang `In Acceptance` phải khác tài khoản người viết code chính (`Assignee`).
+            2. Kiểm tra lịch sử cuối sprint: 100% ticket ở cột `Done` phải có đủ 2 dấu vết: comment kết quả Peer Test của Dev B và comment `"PO Accepted"` của PO.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Sprint đó PO đi công tác 3 ngày cuối sprint không kịp nghiệm thu toàn bộ ticket. Hãy thiết kế cơ chế ủy quyền tạm thời (Delegate Sign-off cho BA/PM đại diện) để tránh dồn nghẽn phát hành.
+            - *Biên 2:* Nhóm chỉ có 2 lập trình viên và cả hai cùng pair-programming trên cùng một tính năng lớn. Hãy bổ sung bước kiểm thử bằng checklist mù (blind exploratory checklist theo AC) để tránh thiên kiến xác nhận.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Ứng dụng quản lý kho có bảng phân công nhiệm vụ chi tiết nhưng không ghi người chịu trách nhiệm phê duyệt thiết kế; thay đổi cách trừ tồn kho được đưa vào release mà các bên nghiệp vụ chưa thống nhất."
+        resolve: "Tách biệt rõ người thực hiện (Responsible) và người phê duyệt cuối cùng (Accountable) cho các thay đổi ảnh hưởng logic nghiệp vụ cốt lõi như trừ tồn kho. Bổ sung cổng xác nhận thiết kế nghiệp vụ (Business Sign-off) bắt buộc trước khi ghép vào nhánh phát hành."
+        knowledge: "Bảng phân công công việc theo đầu việc mà thiếu vai trò phê duyệt (Accountable trong RACI) dễ dẫn tới các thay đổi nhạy cảm lọt ra sản phẩm mà chưa có đồng thuận nghiệp vụ. Quy trình bàn giao cần chốt rõ ai có quyền phê duyệt thiết kế và phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bảng phân công chỉ ghi người làm (Responsible) mà thiếu người chịu trách nhiệm phê duyệt cuối cùng (Accountable - quy tắc *"mỗi đầu việc chỉ có đúng 1 chữ A"*), dẫn tới thay đổi nghiệp vụ lõi lọt thẳng vào bản phát hành.
+          - **Phản ví dụ gây sai lệch tồn kho nghiêm trọng:**
+            - Quy trình cũ của kho: **Giữ chỗ tồn kho ngay khi khách đặt đơn (`Reserve on Order`)** để tránh bán quá số lượng.
+            - Một kỹ sư tự ý sửa trong release mới sang **Trừ tồn kho khi xuất vận đơn (`Deduct on Shipment`)** vì thấy giảm khóa DB, mà không có chữ ký của Trưởng vận hành kho và Kế toán.
+            - **Hệ quả:** Trong đợt khuyến mãi, 50 khách đặt thành công cho sản phẩm chỉ còn 10 cái trong kho -> 40 đơn phải xin lỗi hủy và đền bù khách hàng.
+
+          ### 2. Hiện vật thực hành: Ma trận RACI có cột Accountable & Business Sign-off Gate
+          Cập nhật bảng phân công thêm cột **Accountable (A)** bắt buộc và thiết lập cổng chặn phát hành cho các thay đổi thuộc miền nghiệp vụ cốt lõi:
+
+          | Đầu việc / Thay đổi | Kỹ sư phát triển | Tech Lead | Quản lý Kho (Nghiệp vụ) | Product Owner | Cổng kiểm soát bắt buộc |
+          | :--- | :---: | :---: | :---: | :---: | :--- |
+          | Thiết kế & sửa quy tắc trừ/giữ tồn kho | R | C | C (Thẩm định vận hành) | **A** (Phê duyệt duy nhất) | Business Sign-off trước khi code |
+          | Thiết kế chỉ mục DB / tối ưu truy vấn không đổi logic | R | **A** | I | I | Tech Lead Sign-off trên PR |
+          | Đưa bản dựng chứa thay đổi tồn kho vào Release | C | R | C | **A** (Go/No-Go nghiệp vụ) | Kiểm tra chữ ký trên Change Ticket |
+
+          ```yaml
+          # business-signoff-rule.yml (Áp dụng cho CODEOWNERS / Release Gate)
+          critical_business_paths:
+            - "src/main/**/inventory/deduction/**"
+            - "src/main/**/stock/reservation/**"
+          required_before_merge_to_release:
+            design_change_record: "DCR-INV-xxx (trình bày Before vs After + tác động kế toán/bán quá tồn)"
+            accountable_approver: "@product-owner"
+            consulted_approvers: ["@warehouse-ops-lead", "@tech-lead"]
+            status: "SIGNED_OFF"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Release & Codeowners Gate):**
+            1. Cấu hình `CODEOWNERS` và branch protection cho thư mục `inventory/deduction/**`: mọi PR chạm vào logic trừ tồn kho bị chặn merge nếu chưa có phê duyệt của Tech Lead và liên kết tới `DCR` đã được PO ký.
+            2. Kiểm thử kiểm chứng quy tắc đang chọn: chạy kịch bản đặt 2 đơn đồng thời cho sản phẩm có `stock = 1`, xác nhận chỉ 1 đơn thành công và đơn thứ 2 nhận lỗi `OUT_OF_STOCK`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi áp dụng giữ tồn kho lúc đặt đơn (`Reserve on Order`), khách chọn thanh toán chuyển khoản nhưng không trả tiền sau 30 phút. Hãy bổ sung quy tắc tự động nhả giữ chỗ (`Release Reservation`) vào bảng RACI và DCR.
+            - *Biên 2:* Có 2 bên nghiệp vụ tranh cãi (Marketing muốn cho đặt trước cả khi hết hàng; Kho muốn chặn cứng khi `stock = 0`). Hãy chỉ rõ vai trò **Accountable** duy nhất (PO) giải quyết xung đột này thay vì để dev tự chọn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong một dự án nhỏ chỉ có ba kỹ sư, nhóm sao chép nguyên quy trình phê duyệt nhiều cấp của dự án ngân hàng; thời gian chờ ký tài liệu dài hơn thời gian triển khai tính năng."
+        resolve: "Tinh gọn quy trình (process tailoring) cho phù hợp quy mô 3 người và mức độ rủi ro thực tế: thay phê duyệt nhiều cấp bằng review code ngang hàng nhanh, checklist nghiệm thu ngắn gọn trên PR và phiên chốt phạm vi trực tiếp với người quyết định sản phẩm. Chỉ giữ quy trình kiểm soát nặng cho các hạng mục có rủi ro tuân thủ hoặc dữ liệu cao."
+        knowledge: "Quy trình phát triển phần mềm không có khuôn mẫu chung cho mọi quy mô (no one-size-fits-all); áp dụng quy trình nặng nề của tổ chức lớn cho nhóm nhỏ gây lãng phí thời gian chờ đợi và làm mất tính linh hoạt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Sao chép máy móc quy trình nặng tính quan liêu (heavyweight governance) của dự án rủi ro cao/quy mô lớn sang nhóm 3 người có rủi ro trung bình-thấp, làm chi phí điều phối vượt quá giá trị tạo ra.
+          - **Phản ví dụ đo bằng số liệu Lead Time:**
+            - Một tính năng nhỏ (thêm bộ lọc tìm kiếm theo ngày) mất **4 giờ** để code và viết test.
+            - Nhưng nhóm phải đi qua **5 cổng ký duyệt** (Hội đồng Kiến trúc tuần họp 1 lần, Trưởng bộ phận Bảo mật, Quản lý dự án, Ban Change Advisory Board, Đội phát hành riêng) -> tổng thời gian chờ đợi (Wait Time) lên tới **6 ngày (48 giờ làm việc)**. Hiệu suất dòng chảy (Flow Efficiency) = `4 / (4 + 48) = 7.7%`.
+
+          ### 2. Hiện vật thực hành: Bảng Process Tailoring cho Nhóm 3 Kỹ sư (Risk-Based)
+          Áp dụng ma trận cắt giảm quy trình phân tầng theo mức độ rủi ro (giữ tốc độ cho việc thường, chỉ giữ cổng chặt cho việc rủi ro cao):
+
+          | Bước quy trình | Quy trình ngân hàng cũ (Quá tải) | Quy trình tinh gọn cho nhóm 3 kỹ sư (Rủi ro thường) | Ngoại lệ giữ kiểm soát chặt (Rủi ro cao: Thanh toán/Auth/DB Drop) |
+          | :--- | :--- | :--- | :--- |
+          | Chốt yêu cầu | Văn bản Word 15 trang + 3 chữ ký | Ticket 10 dòng + 3-5 gạch đầu dòng AC; PO duyệt comment trực tiếp | Phải có bảng tác động dữ liệu & Security check ngắn |
+          | Thiết kế kỹ thuật | Họp Hội đồng Kiến trúc chờ 1 tuần | Thảo luận bảng trắng 15 phút + ghi chú ngắn `ADR-mini` trong PR | Bắt buộc 2/3 kỹ sư review kỹ thiết kế trước khi code |
+          | Kiểm duyệt mã nguồn | 2 cấp Manager + Team riêng | **1 Peer Review ngang hàng** (SLA < 4 giờ) + CI test xanh | **2 Peer Reviews** + bắt buộc chạy test trên staging |
+          | Phát hành | Nộp phiếu CAB trước 5 ngày | Auto-deploy staging -> kiểm tra 5 phút -> bấm nút deploy prod | Có kế hoạch rollback & cửa sổ phát hành báo trước PO |
+
+          ```markdown
+          ## LIGHTWEIGHT PR TEMPLATE (NHÓM 3 KỸ SƯ)
+          - **Link Ticket & AC:** #123
+          - **Mức rủi ro:** [ ] Thường (1 Peer Review)  |  [ ] Cao - Chạm DB schema/Auth/Tiền (2 Reviews + Rollback note)
+          - **Tự kiểm chứng đã chạy:** [ ] Unit/Integration test PASS  [ ] Đã test tay luồng chính + luồng lỗi trên local/staging
+          - **Người nghiệm thu nhanh (PO):** @po-handle (nếu có thay đổi UI/nghiệp vụ)
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Flow Efficiency Check):**
+            1. Đo lại `Cycle Time` trung bình của các ticket thường qua 2 tuần áp dụng quy trình tinh gọn: mục tiêu giảm thời gian chờ phê duyệt xuống **< 4 giờ** và nâng Flow Efficiency từ ~8% lên **> 50%**.
+            2. Đảm bảo không có lỗi nghiêm trọng phát sinh do bỏ qua kiểm thử tự động (tỷ lệ lỗi lọt sau phát hành không tăng so với giai đoạn trước).
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong dự án nhỏ 3 người bất ngờ có 1 hạng mục phải tích hợp hóa đơn điện tử có ràng buộc thuế pháp lý. Hãy chỉ ra cách kích hoạt nhánh "Ngoại lệ giữ kiểm soát chặt" trong bảng trên mà không áp lại lên toàn bộ các ticket khác.
+            - *Biên 2:* 1 trong 3 kỹ sư nghỉ phép 1 tuần, chỉ còn 2 người (1 Frontend, 1 Backend). Hãy điều chỉnh quy tắc `Peer Review` để không bị tắc nghẽn merge nhưng vẫn giữ được cặp mắt thứ hai kiểm tra logic/AC.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ngược lại, dự án xử lý dữ liệu bảo hiểm có hàng chục người và yêu cầu kiểm toán nhưng chỉ trao đổi qua chat; khi có lỗi sản xuất, không xác định được ai duyệt thay đổi và bản đặc tả nào đang áp dụng."
+        resolve: "Nâng cấp kỷ luật quy trình tương xứng với quy mô hàng chục người và yêu cầu kiểm toán bảo hiểm: mọi thay đổi yêu cầu hoặc thiết kế đều phải đi qua ticket có mã định danh, lưu phiên bản đặc tả gắn với tag phát hành, và ghi nhận nhật ký phê duyệt chính thức trên hệ thống thay cho chat tự do."
+        knowledge: "Khi quy mô đội ngũ tăng và sản phẩm chịu ràng buộc kiểm toán pháp lý, quy trình phi chính thức dựa vào trí nhớ và chat sẽ sụp đổ về truy vết và trách nhiệm giải trình. Mức độ hình thức của quy trình phải tỷ lệ thuận với rủi ro nghiệp vụ và số lượng người phối hợp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng cách làm việc tự phát của nhóm nhỏ ("chat-driven development") vào dự án hàng chục người thuộc miền chịu kiểm toán (bảo hiểm), làm mất hoàn toàn chuỗi truy vết (Audit Trail) và trách nhiệm giải trình (Accountability).
+          - **Phản ví dụ khi có sự cố kiểm toán:**
+            - Sự cố sản xuất: Hệ thống tính sai mức chi trả bồi thường bảo hiểm 12% cho nhóm hợp đồng mới từ ngày `10/11`.
+            - Thanh tra nội bộ yêu cầu trong 2 giờ xuất trình: *(1) Phiên bản quy tắc tính bồi thường đang chạy trên bản prod `v2.8.4` là bản nào? (2) Ai phê duyệt sửa công thức từ 10% lên 12%? (3) Đã test trước khi lên prod chưa?*
+            - **Thực tế:** Lịch sử chat đã trôi mất sau 30 ngày, commit chỉ ghi `"fix logic"`, không gắn mã yêu cầu, không lưu tag đặc tả -> tổ chức không giải trình được với cơ quan kiểm toán.
+
+          ### 2. Hiện vật thực hành: Chuỗi Truy vết Audit-Ready & Release Manifest
+          Thiết lập kỷ luật truy vết bắt buộc khép kín `Requirement Spec (Versioned) -> Ticket ID -> Signed PR -> Immutable Release Tag`:
+
+          | Thành phần truy vết | Quy tắc bắt buộc | Công cụ lưu trữ bất biến (Không sửa xóa) | Ví dụ định danh chuẩn |
+          | :--- | :--- | :--- | :--- |
+          | Đặc tả nghiệp vụ | Có số phiên bản & lịch sử sửa đổi | Confluence / Git Docs (`docs/specs/*.md`) | `SPEC-CLAIM-042 v3.1` |
+          | Phiếu thay đổi | Ghi rõ người yêu cầu & người duyệt nghiệp vụ | Jira Workflow có Audit Log | `INS-1842` (Approved by PO + Compliance) |
+          | Mã nguồn & Review | Commit/PR bắt buộc chứa `[INS-xxxx]`; cấm push thẳng `main`; bắt buộc 2 approver | GitHub/GitLab Branch Protection | `PR #891` (`[INS-1842] Update claim formula`) |
+          | Bản phát hành | Sinh tự động `release-manifest.yml` gắn với Git Tag và SHA-256 artifact | CI/CD Artifact Registry | `tag: v2.8.4` |
+
+          ```yaml
+          # release-manifest.yml (Sinh tự động khi cắt bản phát hành v2.8.4)
+          release_tag: "v2.8.4"
+          released_at_utc: "2026-11-10T02:00:00Z"
+          release_manager_approver: "ops-lead@company.com"
+          changes_included:
+            - ticket_id: "INS-1842"
+              spec_ref: "SPEC-CLAIM-042@v3.1"
+              business_approver: "po-insurance@company.com"
+              compliance_approver: "legal-audit@company.com"
+              pull_request: "#891"
+              git_commit: "a94c10f2e8"
+              ci_test_report_sha256: "e3b0c44298fc1c149afbf4c8996fb924..."
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Audit Drill - Thời gian truy xuất < 5 phút):**
+            1. Chạy kiểm thử giả lập thanh tra (Audit Drill): chọn ngẫu nhiên 1 bản phát hành `v2.8.4` và 1 thay đổi bất kỳ trong đó; trong vòng 5 phút phải truy xuất đủ 4 thông tin từ `release-manifest.yml`: `spec_ref`, `business_approver`, `pull_request`, và `ci_test_report_sha256`.
+            2. Bật commit-msg hook / CI check từ chối mọi PR không có mã ticket `[INS-xxxx]` hoặc thiếu liên kết tới `spec_ref`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Hệ thống gặp sự cố nghiêm trọng lúc 02:00 sáng cần hotfix gấp khi `business_approver` không thể đăng nhập ngay. Hãy thiết kế quy trình **Break-glass Emergency Hotfix** (cho phép deploy với 2 kỹ sư trực + mở ticket truy cập khẩn + bắt buộc hoàn tất ký duyệt hậu kiểm trong 24 giờ).
+            - *Biên 2:* Khi cần quay lui (rollback) từ `v2.8.4` về `v2.8.3`, làm sao cập nhật bản ghi vận hành để kiểm toán biết tại thời điểm `14:00` đặc tả `v3.0` đang hiệu lực chứ không phải `v3.1`?
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một nhóm đặt mục tiêu bàn giao chức năng báo cáo trong hai tháng, nhưng kế hoạch chỉ chứa danh sách màn hình mà không có mốc thiết kế, tích hợp, kiểm thử hay chuẩn bị môi trường khách hàng."
+        resolve: "Lập lại kế hoạch theo đầy đủ các pha vòng đời bàn giao (End-to-End Delivery Plan): bổ sung các cột mốc thiết kế kiến trúc/dữ liệu, chuẩn bị dữ liệu kiểm thử, tích hợp nguồn báo cáo, kiểm thử hiệu năng/UAT, chuẩn bị hạ tầng khách hàng và vùng đệm xử lý lỗi sau tích hợp. Căn cứ các mốc này để thương lượng lại tiến độ thực tế nếu cần."
+        knowledge: "Kế hoạch dự án chỉ liệt kê đầu mục màn hình thường đánh giá thấp đáng kể khối lượng công việc kỹ thuật chìm (thiết kế, tích hợp, kiểm thử, hạ tầng triển khai). Lập kế hoạch theo dòng giá trị hoàn chỉnh đến môi trường thật giúp lộ rõ nút thắt cổ chai sớm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lập kế hoạch theo "bề nổi giao diện" (UI-driven planning) mà bỏ qua phần chìm của tảng băng trong vòng đời phần mềm (thiết kế mô hình dữ liệu báo cáo, ETL/tích hợp nguồn, dữ liệu test quy mô lớn, UAT và chuẩn bị môi trường khách hàng).
+          - **Phản ví dụ gây vỡ tiến độ 2 tháng (8 tuần):**
+            - Kế hoạch cũ chia 8 tuần chỉ để làm 8 màn hình báo cáo (1 tuần/màn hình).
+            - Thực tế đến Tuần 6 mới phát hiện: (1) thiếu quyền truy cập kho dữ liệu nguồn của khách hàng (mất 10 ngày xin cấp quyền firewall), (2) truy vấn tổng hợp 12 tháng chạy mất 95 giây gây timeout web server, (3) máy chủ khách hàng chưa cài dịch vụ xuất PDF -> trễ hạn ít nhất 4 tuần.
+
+          ### 2. Hiện vật thực hành: Kế hoạch Bàn giao End-to-End 8 Tuần (Full Lifecycle Plan)
+          Chuyển đổi danh sách màn hình thành lộ trình theo đầy đủ các pha vòng đời có cột mốc kiểm chứng (Exit Criteria):
+
+          | Giai đoạn (Mốc thời gian) | Hoạt động vòng đời bắt buộc (Không chỉ UI) | Sản phẩm bàn giao nội bộ / Khách hàng | Tiêu chí qua cổng (Exit Criteria) |
+          | :--- | :--- | :--- | :--- |
+          | **Tuần 1** | Tiếp nhận công thức báo cáo + Kiểm tra quyền/hạ tầng nguồn dữ liệu khách hàng | Spec công thức 8 báo cáo + Ticket mở kết nối DB/API nguồn | Kết nối được nguồn dữ liệu thử nghiệm; chốt định nghĩa số liệu |
+          | **Tuần 2** | Thiết kế mô hình dữ liệu báo cáo (view/materialized view) + Tạo bộ dữ liệu test quy mô lớn | Tài liệu thiết kế dữ liệu + Script seed 500.000 bản ghi mẫu | Thiết kế được duyệt; có sẵn môi trường staging + data mẫu |
+          | **Tuần 3–5** | Triển khai Backend query + Tích hợp nguồn dữ liệu + UI 8 màn hình theo từng lát cắt dọc (vertical slice) | 3 bản build tăng dần (mỗi tuần nghiệm thu 2–3 báo cáo chạy đầu-cuối) | Dữ liệu hiển thị khớp 100% với đối soát SQL gốc |
+          | **Tuần 6** | Kiểm thử hiệu năng (Load/Query tuning) + Kiểm thử xuất tệp lớn (Excel/PDF) | Báo cáo benchmark thời gian phản hồi + tối ưu index/cache | Thời gian tải báo cáo P95 < 3 giây trên 500.000 dòng |
+          | **Tuần 7** | Chuẩn bị hạ tầng sản xuất phía khách hàng + Chạy UAT với dữ liệu thật của khách | Production Readiness Checklist + Biên bản UAT có chữ ký khách | Môi trường khách hàng xanh; 0 lỗi blocker/critical còn mở |
+          | **Tuần 8** | Vùng đệm sửa lỗi sau UAT (Stabilization Buffer) + Phát hành + Chuyển giao vận hành | Release Notes + Runbook vận hành + Biên bản bàn giao | Hệ thống chạy ổn định trên production, hoàn tất nghiệm thu |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Schedule Realism Check):**
+            1. Rà soát lại năng lực thực tế sau khi thêm các pha Tuần 1, 2, 6, 7, 8: nếu 8 màn hình chỉ còn 3 tuần code thuần (Tuần 3–5) không đủ tải, dùng bảng này làm căn cứ minh bạch để **thương lượng với khách hàng cắt bớt 2–3 báo cáo ít ưu tiên sang đợt 2** hoặc gia hạn thêm 2 tuần.
+            2. Đạt mốc kết nối hạ tầng khách hàng từ **Tuần 1**; nếu sang Tuần 2 vẫn chưa có quyền truy cập nguồn, kích hoạt cảnh báo rủi ro chậm tiến độ ngay.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khách hàng chỉ cấp quyền truy cập dữ liệu mẫu vào Tuần 4 thay vì Tuần 1. Hãy đánh dấu trên bảng kế hoạch trên các tác động dây chuyền và phương án giảm thiểu bằng dữ liệu tổng hợp giả lập (synthetic data) theo đúng schema.
+            - *Biên 2:* Báo cáo xuất file Excel 200.000 dòng gây tràn bộ nhớ (OOM) trong Tuần 6. Nhờ có vùng đệm Tuần 6–8, hãy đề xuất phương án chuyển sang xuất bất đồng bộ (async export job + link tải).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý thay đổi, kiểm soát rủi ro và bảo đảm chất lượng kiểm thử"
+    cases:
+      - index: 0
+        situation: "Khách hàng yêu cầu thay đổi quy tắc tính phí sau khi đã hoàn thành thiết kế; nhóm lập trình sửa ngay nhưng không thông báo tác động đến hợp đồng API và bộ kiểm thử hồi quy."
+        resolve: "Áp dụng quy trình kiểm soát thay đổi (Change Control): mọi yêu cầu sửa sau khi chốt thiết kế phải được đánh giá tác động toàn diện (API contract, dữ liệu, bộ test hồi quy, thời gian bàn giao) và cập nhật đồng thời đặc tả cùng test trước khi hợp nhất mã. Thông báo công khai thay đổi tới các nhóm tiêu thụ API liên quan."
+        knowledge: "Sửa mã trực tiếp bỏ qua đánh giá tác động (impact analysis) biến một thay đổi nhỏ thành chuỗi lỗi dây chuyền ở giao diện tích hợp và kiểm thử. Quản lý thay đổi không phải là cấm thay đổi mà là bảo đảm mọi bên bị ảnh hưởng đều nắm rõ và cập nhật đồng bộ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bỏ qua quy trình kiểm soát thay đổi (Change Control) sau khi đã đóng băng thiết kế (Design Baseline); sửa thẳng vào mã nguồn mà không phân tích tác động (Impact Analysis) lên hợp đồng API, dữ liệu và kiểm thử hồi quy.
+          - **Phản ví dụ gây lỗi dây chuyền:**
+            - Thiết kế gốc: phí cố định `15.000 VND`, API trả `{"fee": 15000}`.
+            - Khách yêu cầu đổi sang phí bậc thang theo trọng lượng + phụ phí vùng xa. Dev sửa công thức trong code và đổi payload thành `{"baseFee": 15000, "remoteFee": 10000}` mà không báo ai.
+            - **Hệ quả:** App Mobile đọc trường `fee` nhận giá trị `null` (hiển thị `0 VND` cho khách), còn bộ test hồi quy cũ vẫn kiểm tra `fee == 15000` nên đỏ hàng loạt ngay trước ngày kiểm thử chấp nhận.
+
+          ### 2. Hiện vật thực hành: Phiếu Yêu cầu Thay đổi & Đánh giá Tác động (`CR-FEE-012`)
+          Áp dụng mẫu Change Request bắt buộc trước khi sửa bất kỳ dòng code nào liên quan đến thiết kế đã chốt:
+
+          ```yaml
+          # change-request: CR-FEE-012
+          title: "Chuyển quy tắc tính phí từ cố định sang bậc thang + phụ phí vùng xa"
+          requested_by: "Customer / Product Owner"
+          baseline_affected: ["SPEC-FEE-v1.0", "openapi/checkout.yaml@v1.2"]
+          impact_analysis:
+            api_contract: "Breaking nếu xóa trường `fee`; chọn phương án giữ `fee` (= tổng phí) và bổ sung `feeBreakdown: {baseFee, remoteFee}`"
+            database_schema: "Cần thêm cột `fee_breakdown_json` vào bảng `orders`"
+            regression_tests: "Cập nhật 12 test cũ + thêm 6 test bậc thang & vùng xa"
+            downstream_consumers: ["team-mobile", "team-web", "billing-reporting"]
+            schedule_impact_days: 2.5
+          approvals:
+            po_approved: true
+            tech_lead_approved: true
+            consumers_notified_at: "2026-11-29T09:00:00Z"
+          ```
+
+          | Bước trong luồng Change Control | Người thực hiện | Điều kiện chuyển bước |
+          | :--- | :--- | :--- |
+          | 1. Lập `CR` & phân tích tác động 4 chiều (API, DB, Test, Lịch) | Tech Lead + BA | Không có ô tác động nào bỏ trống |
+          | 2. Duyệt đánh đổi lịch/phạm vi & thông báo các nhóm dùng API | PO + Tech Lead | Các consumer xác nhận lịch nhận hợp đồng mới |
+          | 3. Cập nhật đồng bộ Spec + OpenAPI + Regression Tests + Code | Dev + QA | Tất cả nằm chung trong PR hoặc gắn cùng mã `CR-FEE-012` |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Change Control Gate):**
+            1. Mọi PR sửa quy tắc sau thiết kế phải tham chiếu mã `CR-*` đã được duyệt; nếu chạm file hợp đồng API (`openapi/*.yaml`), bắt buộc có tag review của các nhóm consumer (`@team-mobile`, `@team-web`).
+            2. Chạy bộ kiểm thử hồi quy hợp đồng và nghiệp vụ: xác nhận cả trường tương thích ngược `fee` lẫn cấu trúc chi tiết `feeBreakdown` đều khớp `fee == baseFee + remoteFee`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nhóm Mobile chưa kịp phát hành bản cập nhật đọc `feeBreakdown` đúng ngày Backend lên production. Hãy chứng minh cách giữ trường `fee` (non-breaking change) giúp Mobile cũ không bị vỡ trong giai đoạn chuyển tiếp.
+            - *Biên 2:* Khách hàng muốn quy tắc phí mới chỉ có hiệu lực từ `00:00` ngày đầu tháng sau, còn các đơn nháp tạo trước thời điểm đó vẫn giữ giá cũ. Hãy bổ sung cơ chế `effective_from` / `pricing_version` vào `CR-FEE-012`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án phần mềm logistics, một thay đổi nhỏ ở cách đặt tên trạng thái được xem là không ảnh hưởng; tài liệu hướng dẫn, sự kiện gửi đối tác và báo cáo BI đều dùng tên cũ."
+        resolve: "Xây dựng danh mục tài sản phụ thuộc (dependency checklist) khi đánh giá thay đổi mô hình dữ liệu: kiểm tra tác động lên tài liệu người dùng, sự kiện gửi đối tác, kho dữ liệu/BI và quy tắc tương thích ngược. Với tên trạng thái đã chia sẻ ra ngoài, giữ mã nội bộ ổn định hoặc áp dụng bước chuyển tiếp hỗ trợ song song hai phiên bản tên trước khi ngừng tên cũ."
+        knowledge: "Trong hệ thống tích hợp đa kênh, không có thay đổi nào ở hợp đồng dữ liệu công khai (như tên trạng thái) thực sự nhỏ nếu thiếu phân tích tác động xuôi dòng (downstream impact). Tài liệu, sự kiện đối tác và báo cáo phân tích đều là thành phần của hệ sinh thái sản phẩm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đánh giá tác động cục bộ theo góc nhìn mã nguồn nội bộ ("chỉ đổi 1 chuỗi enum") mà bỏ qua toàn bộ hệ sinh thái xuôi dòng (Downstream Ecosystem) dùng chung hợp đồng dữ liệu đó.
+          - **Phản ví dụ gây đứt gãy đa kênh:**
+            - Nhóm đổi mã trạng thái vận đơn từ `"DELIVERING"` sang `"IN_TRANSIT"` ngay trong DB và event JSON vì thấy tiếng Anh tự nhiên hơn.
+            - **Hệ quả đồng loạt:** (1) Webhook gửi sang đối tác vận tải bị từ chối vì enum phía đối tác chỉ nhận `"DELIVERING"`; (2) Pipeline ETL của đội BI lọc `WHERE status = 'DELIVERING'` trả về **0 đơn đang giao** trên dashboard ban giám đốc; (3) Tài liệu hướng dẫn khách hàng vẫn mô tả mã cũ gây khiếu nại.
+
+          ### 2. Hiện vật thực hành: Downstream Dependency Checklist & Kế hoạch Chuyển tiếp 3 Pha
+          Bắt buộc điền bảng tài sản phụ thuộc trước khi sửa bất kỳ `enum`/mã trạng thái công khai nào, và tách biệt **Mã ổn định hệ thống (`status_code`)** với **Nhãn hiển thị (`display_label`)**:
+
+          | Nhóm tài sản xuôi dòng | Có bị ảnh hưởng? | Tác động cụ thể nếu đổi `"DELIVERING"` -> `"IN_TRANSIT"` | Biện pháp xử lý an toàn |
+          | :--- | :---: | :--- | :--- |
+          | Event / Webhook đối tác | Có | Đối tác không parse được payload | Giữ `status_code` cũ ở v1, hoặc phát hành webhook `v2` song song |
+          | Kho dữ liệu / Báo cáo BI | Có | Dashboard sai số liệu, gãy truy vấn lịch sử | Cập nhật view ánh xạ cả 2 mã trước khi đổi |
+          | Tài liệu API & Hướng dẫn sử dụng | Có | Sai lệch hướng dẫn vận hành & tích hợp | Cập nhật changelog + bảng ánh xạ trạng thái |
+          | Giao diện người dùng (UI) | Có (nếu đổi nhãn) | Chỉ cần đổi nhãn hiển thị tiếng Việt/Anh | Dùng bảng i18n ánh xạ `DELIVERING` -> `"Đang trung chuyển"` mà **không đổi mã DB** |
+
+          ```yaml
+          # migration-deprecation-plan.yml (Nếu bắt buộc phải đổi mã kỹ thuật)
+          status_transition_plan:
+            phase_1_dual_support:
+              duration: "30 ngày"
+              action: "Webhook gửi cả `status: DELIVERING` (deprecated) và `statusV2: IN_TRANSIT`; BI view map `IN ('DELIVERING', 'IN_TRANSIT')`"
+            phase_2_partner_migration:
+              action: "Gửi thông báo sunset date trước 30 ngày; theo dõi metric % đối tác đã đọc `statusV2`"
+            phase_3_sunset:
+              condition: "100% đối tác đã chuyển sang v2 & BI pipeline đã cập nhật"
+              action: "Ngừng gửi trường cũ ở webhook v1"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Downstream Compatibility Check):**
+            1. Trước khi merge thay đổi enum trạng thái: tất cả 4 dòng trong Dependency Checklist đều phải có tick xác nhận từ chủ sở hữu tương ứng (Partner Integration, BI/Data, Technical Writer).
+            2. Chạy test kiểm chứng trên staging: truy vấn báo cáo BI cho tập dữ liệu hỗn hợp (500 bản ghi cũ `"DELIVERING"` + 500 bản ghi mới `"IN_TRANSIT"`) phải trả về đúng tổng `1.000` đơn.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nếu mục đích của khách hàng thực chất chỉ là muốn đổi chữ hiển thị trên màn hình cho nhân viên dễ hiểu, tại sao chỉ nên sửa tầng **i18n/display label** thay vì đụng vào `status_code` trong DB và Event?
+            - *Biên 2:* Đến ngày hết hạn 30 ngày ở Pha 2 nhưng vẫn còn 1 đối tác lớn chưa kịp nâng cấp sang `statusV2`. Hãy đề xuất chính sách gia hạn theo từng `partner_id` (per-tenant feature flag) để không làm gián đoạn đối tác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sản phẩm thương mại điện tử nhận yêu cầu bổ sung ví điện tử ngay trước release; không có đánh giá ảnh hưởng đến bảo mật, tích hợp thanh toán, lịch kiểm thử và cam kết bàn giao."
+        resolve: "Thực hiện đánh giá tác động khẩn cấp (Change Impact Assessment) trước khi nhận vào phạm vi phát hành hiện tại: lượng hóa rủi ro bảo mật, thời gian tích hợp ví mới, khối lượng test hồi quy thanh toán và phương án lùi ngày phát hành hoặc tách thành bản phát hành kế tiếp. Đưa kết quả phân tích cho người ra quyết định kinh doanh để chọn giữ chất lượng bản phát hành hiện tại hay điều chỉnh mốc ngày."
+        knowledge: "Đưa tính năng có rủi ro cao (thanh toán, bảo mật) vào sát ngày phát hành mà không đánh giá lại lịch kiểm thử và tích hợp sẽ phá vỡ độ tin cậy của toàn bộ đợt ra mắt. Quy trình quản lý thay đổi giúp làm rõ đánh đổi giữa phạm vi, thời gian và chất lượng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chấp nhận yêu cầu chèn phạm vi phút chót (last-minute scope injection) cho miền rủi ro cực cao (thanh toán/tiền tệ) theo cảm tính, che giấu đánh đổi giữa Phạm vi – Thời gian – Chất lượng.
+          - **Phản ví dụ gây sập đợt phát hành:**
+            - Bản `v2.0` dự kiến ra mắt sau **3 ngày** (đã đóng băng tính năng và chạy xong 90% UAT). Kinh doanh yêu cầu nhét thêm ví điện tử mới vào đúng ngày ra mắt.
+            - Nếu nhận liều mà giữ nguyên ngày phát hành: không đủ thời gian kiểm tra chữ ký webhook HMAC, không test được kịch bản callback trễ/trùng lặp -> ngày ra mắt khách hàng bị trừ tiền trong ví nhưng đơn hàng vẫn báo chưa thanh toán, làm mất uy tín toàn bộ bản `v2.0`.
+
+          ### 2. Hiện vật thực hành: Đánh giá Tác động Khẩn cấp & Ma trận Đánh đổi Phát hành
+          Trong vòng 2 giờ kể từ khi nhận yêu cầu, Tech Lead + QA Lead + Security lập bảng đánh giá định lượng trình người ra quyết định kinh doanh (Sponsor/PO):
+
+          | Hạng mục tác động (Bổ sung Ví điện tử) | Ước lượng công sức tối thiểu | Rủi ro nếu cắt bớt để kịp ngày cũ |
+          | :--- | :---: | :--- |
+          | Tích hợp API tạo giao dịch & đối soát trạng thái ví | 3 ngày | Giao dịch treo không đối soát được |
+          | Bảo mật (Xác thực chữ ký webhook HMAC, chống replay, lưu token) | 2 ngày | Lỗ hổng giả mạo thanh toán thành công |
+          | Kiểm thử tích hợp + 35 kịch bản hồi quy giỏ hàng/hoàn tiền | 3 ngày | Vỡ luồng thanh toán thẻ/COD hiện có |
+          | **Tổng thời gian tăng thêm tối thiểu (bao gồm buffer)** | **8 ngày làm việc** | **Không khả thi trong 3 ngày còn lại** |
+
+          | Phương án trình Người ra quyết định | Phạm vi `v2.0` | Ngày phát hành `v2.0` | Chất lượng & Rủi ro | Khuyến nghị |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Phương án 1 (Tách Release)** | Giữ nguyên `v2.0` (không có ví mới); ví mới vào `v2.1` | **Giữ nguyên** (sau 3 ngày) | Thấp, giữ nguyên kết quả UAT đã test | **Khuyến nghị số 1** |
+          | **Phương án 2 (Dời lịch)** | Đưa ví mới vào `v2.0` | **Lùi +8 ngày làm việc** | Trung bình–Thấp (đủ thời gian security & regression test) | Chọn nếu ví mới là điều kiện sống còn của chiến dịch |
+          | **Phương án 3 (Nhồi ép)** | Nhồi ví mới + giữ ngày cũ | Giữ nguyên | **Cực cao** (bỏ qua security audit & regression test) | **Từ chối (No-Go)** |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Release Change Decision Gate):**
+            1. Người ra quyết định kinh doanh phải ký chọn rõ ràng **Phương án 1** hoặc **Phương án 2** trên phiếu `Emergency-CR`; nghiêm cấm nhận thêm code thanh toán khi không điều chỉnh phạm vi hoặc lịch trình.
+            2. Nếu chọn Phương án 1: tách nhánh `feature/ewallet-v2.1` độc lập hoàn toàn khỏi nhánh `release/v2.0`, xác nhận 0 commit của ví mới lọt vào `v2.0`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Kinh doanh chọn Phương án 2 (lùi 8 ngày), nhưng nhà cung cấp ví chỉ mở sandbox chập chờn và chưa cấp khóa thật để test bảo mật. Hãy xác định điều kiện `Go/No-Go` để không lùi lịch vô tận.
+            - *Biên 2:* Nếu áp dụng Feature Flag để gộp code ví mới vào `v2.0` nhưng **tắt mặc định** cho người dùng cuối, cần kiểm soát những rủi ro gì (ví dụ: không sửa chung bảng thanh toán lõi gây ảnh hưởng luồng cũ)?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội dự án có danh sách rủi ro nhưng chỉ cập nhật khi bắt đầu công việc; nhà cung cấp API thông báo ngừng hỗ trợ phiên bản cũ mà nhóm vẫn triển khai dựa trên giả định ban đầu."
+        resolve: "Biến quản lý rủi ro thành hoạt động định kỳ xuyên suốt vòng đời dự án (rà soát hằng tuần hoặc mỗi sprint): chỉ định người theo dõi các phụ thuộc bên ngoài (API đối tác, thư viện nền), thiết lập cảnh báo thông báo ngừng hỗ trợ (deprecation) và kích hoạt ngay kế hoạch ứng phó chuyển sang phiên bản API mới trước khi đầu tư thêm công sức vào bản cũ."
+        knowledge: "Danh sách rủi ro lập một lần lúc khởi tạo rồi bỏ quên không mang lại giá trị bảo vệ nào khi bối cảnh kỹ thuật thay đổi. Quản trị rủi ro liên tục giúp phát hiện các giả định ban đầu đã lỗi thời để điều chỉnh kế hoạch kịp thời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Coi bảng quản lý rủi ro (Risk Register) là tài liệu thủ tục làm một lần lúc khởi động dự án ("write-only artifact") thay vì quy trình giám sát liên tục xuyên suốt vòng đời phát triển.
+          - **Phản ví dụ gây lãng phí công sức trên nền tảng sắp khai tử:**
+            - Tháng 1 (Kick-off): Ghi rủi ro *"API Đối tác v1 có thể thay đổi"*, không gán người theo dõi.
+            - Tháng 2: Đối tác gửi email thông báo ngừng hỗ trợ `API v1` vào cuối Tháng 4 (`Sunset Date`). Không ai kiểm tra danh sách rủi ro hay kênh thông báo kỹ thuật của đối tác.
+            - Tháng 3: Đội dev vẫn tốn 3 tuần viết xong toàn bộ adapter cho `API v1` dựa trên giả định tháng 1 -> sát ngày bàn giao mới phát hiện `API v1` sắp bị tắt, phải bỏ toàn bộ công sức viết lại sang `API v2`.
+
+          ### 2. Hiện vật thực hành: Sổ theo dõi Rủi ro Sống & Lịch Rà soát Phụ thuộc Ngoài
+          Chuyển Risk Register thành bảng theo dõi sống (Living Risk Register) gắn lịch rà soát cố định 15 phút mỗi Sprint Planning/Weekly Sync:
+
+          | Risk ID | Mô tả rủi ro & Giả định hiện tại | Chủ sở hữu (Risk Owner) | Tín hiệu kích hoạt (Trigger) | Thời hạn kiểm tra định kỳ | Kế hoạch ứng phó khi Trigger xảy ra | Trạng thái |
+          | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+          | `RSK-EXT-01` | Phụ thuộc `Partner API v1` (giả định còn hỗ trợ tối thiểu 12 tháng) | Backend Tech Lead | Nhận email deprecation hoặc header `Deprecation: true` / `Sunset` từ API đối tác | Thứ Hai hằng tuần + check changelog đối tác | **Dừng ngay** việc mở rộng tính năng trên `v1`; tạo spike 2 ngày đánh giá `v2` & lập kế hoạch chuyển đổi | **TRIGGERED -> MIGRATING** |
+          | `RSK-EXT-02` | Chứng chỉ/SDK thanh toán hết hạn bản hỗ trợ | DevOps / Security | Cảnh báo lịch trước 60 ngày | Mỗi Sprint Review | Lên lịch nâng cấp SDK trong sprint kế tiếp | Monitoring |
+
+          ```yaml
+          # external-dependencies.yml (Theo dõi tập trung trong repo dự án)
+          dependencies:
+            - name: "shipping-partner-api"
+              current_version: "v1"
+              owner: "backend-lead@company.com"
+              changelog_url: "https://partner.example.com/developers/changelog"
+              sunset_check_cadence: "weekly"
+              automated_header_alert:
+                watch_http_headers: ["Deprecation", "Sunset", "X-API-Warn"]
+                notify_channel: "#alerts-architecture"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Continuous Risk Governance):**
+            1. Lịch sử chỉnh sửa Risk Register phải thể hiện cập nhật đều đặn theo từng sprint (có ngày `last_reviewed_at` <= 14 ngày).
+            2. Nếu đối tác trả về header `Deprecation` hoặc `Sunset` trên staging, hệ thống log/cảnh báo phải đẩy thông báo về kênh kỹ thuật ngay trong ngày thay vì im lặng.
+            3. Khi `RSK-EXT-01` chuyển trạng thái `TRIGGERED`, 100% backlog item mới liên quan đến đối tác phải chuyển hướng sang `API v2` trước khi viết thêm code mới cho `v1`.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nhà cung cấp rút ngắn thời hạn khai tử `API v1` chỉ còn 3 tuần trong khi hệ thống của bạn đang giữa chu kỳ phát hành. Hãy thiết kế chiến lược **Adapter Pattern (Anti-Corruption Layer)** để cô lập phần thay đổi `v1 -> v2` mà không làm xáo trộn logic nghiệp vụ bên trong.
+            - *Biên 2:* Khi người giữ `Risk Owner` nghỉ việc hoặc chuyển dự án, làm sao quy trình bàn giao đảm bảo kênh email thông báo từ đối tác không bị rơi vào hòm thư cá nhân đã khóa? (Gợi ý: dùng mailing list nhóm `integrations-alerts@...`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Nhóm triển khai chức năng đăng ký tài khoản trước khi có môi trường test phù hợp; khi tester bắt đầu, phần lớn lỗi là do cấu hình và dữ liệu môi trường thay vì hành vi sản phẩm."
+        resolve: "Đưa việc chuẩn bị môi trường kiểm thử chuẩn hóa và bộ dữ liệu mẫu (Environment & Test Data Readiness) thành tiêu chí tiên quyết trước hoặc song song với giai đoạn phát triển, ưu tiên tự động hóa cấu hình qua Infrastructure as Code và script seed dữ liệu. Tách phân loại lỗi môi trường khỏi lỗi sản phẩm để không làm nhiễu tín hiệu chất lượng."
+        knowledge: "Môi trường kiểm thử không ổn định và thiếu dữ liệu mẫu làm lãng phí thời gian phân tích lỗi giả (false positives) và che lấp lỗi thực tế của phần mềm. Hạ tầng kiểm thử là sản phẩm bàn giao nội bộ thiết yếu trong luồng công việc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xem việc dựng môi trường kiểm thử và dữ liệu mẫu là việc phụ làm sau khi code xong; không tách bạch lỗi cấu hình hạ tầng với lỗi logic phần mềm.
+          - **Phản ví dụ gây nhiễu tín hiệu chất lượng:**
+            - Dev bàn giao tính năng đăng ký tài khoản lên staging để QA test.
+            - Trong 15 bug QA ghi nhận ngày đầu tiên: 6 bug *"Không gửi được email OTP"* (do thiếu biến `SMTP_HOST` trên staging), 4 bug *"Lỗi 500 khi chọn tỉnh/thành"* (do chưa seed bảng danh mục địa chính), 2 bug *"Đăng ký xong bị đẩy sang domain cũ"* (do sai biến `APP_BASE_URL`).
+            - **Hệ quả:** QA mất 2 ngày điều tra lỗi giả, còn 3 lỗi logic bảo mật thực sự (như không khóa tài khoản sau 5 lần nhập sai OTP) lại bị chìm nghỉm trong bảng bug.
+
+          ### 2. Hiện vật thực hành: Cổng Sẵn sàng Môi trường & Script Kiểm tra Trước Khi Giao QA
+          Đưa hạ tầng và dữ liệu test thành **hạng mục bàn giao nội bộ bắt buộc (Environment Readiness Gate)** ngay từ đầu sprint:
+
+          ```bash
+          #!/usr/bin/env bash
+          # scripts/verify-staging-readiness.sh (Chạy tự động sau mỗi lần deploy staging trước khi giao QA)
+          set -euo pipefail
+
+          echo "[1/4] Checking required environment variables..."
+          for var in APP_BASE_URL SMTP_HOST SMTP_PORT REDIS_URL OTP_TTL_SECONDS; do
+            if [ -z "${!var:-}" ]; then
+              echo "FAIL: Missing required env var $var" && exit 1
+            fi
+          done
+
+          echo "[2/4] Seeding idempotent reference & test data..."
+          psql "$DATABASE_URL" -f db/seeds/01_provinces.sql
+          psql "$DATABASE_URL" -f db/seeds/02_qa_test_accounts.sql
+
+          echo "[3/4] Checking health & downstream test dependencies..."
+          curl -sf "$APP_BASE_URL/health/ready" | grep -q '"status":"UP"'
+
+          echo "[4/4] Staging environment is READY for QA."
+          ```
+
+          | Nhãn phân loại Triage | Định nghĩa | Người xử lý | Có tính vào tỷ lệ Defect của sản phẩm? |
+          | :--- | :--- | :--- | :---: |
+          | `env:config-data` | Thiếu biến môi trường, sai endpoint sandbox, thiếu seed data, hết dung lượng disk | DevOps / Backend Owner | **Không** (tính vào chỉ số Environment Stability) |
+          | `bug:product` | Sai logic nghiệp vụ, sai validation, sai giao diện so với AC | Feature Developer | **Có** (tính vào Defect Density / Quality Metric) |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (QA Handoff Gate):**
+            1. Ticket không được kéo sang cột `Ready for QA` nếu pipeline deploy staging chưa chạy xanh `verify-staging-readiness.sh`.
+            2. Đo lại sau 1 sprint: tỷ lệ lỗi gắn nhãn `env:config-data` trong tổng số ticket QA báo cáo phải giảm xuống **< 5%**.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Hai QA cùng kiểm thử trên một môi trường staging; QA1 sửa trạng thái tài khoản mẫu `qa_user_01` khiến kịch bản của QA2 bị lỗi giả. Hãy thiết kế cơ chế tạo dữ liệu test cô lập theo từng phiên chạy (ví dụ tạo email động `qa+${run_id}@test.local` hoặc script reset data nhanh).
+            - *Biên 2:* Môi trường staging cần giả lập gửi email OTP nhưng không được gửi email thật ra ngoài internet. Hãy bổ sung Mailpit/MailHog vào cấu hình IaC (`docker-compose.staging.yml`) và bước kiểm tra API đọc OTP tự động trong checklist.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng ngân hàng có unit test xanh nhưng chưa từng chạy end-to-end từ đăng nhập tới xác nhận chuyển khoản; buổi nghiệm thu gặp lỗi liên kết giữa hai dịch vụ độc lập."
+        resolve: "Bổ sung tầng kiểm thử tích hợp hợp đồng (Contract Testing) và kiểm thử đầu-cuối (E2E smoke suite) cho các luồng nghiệp vụ trọng yếu xuyên dịch vụ vào cổng kiểm soát trước khi nghiệm thu. Quy định bản dựng sẵn sàng demo hoặc nghiệm thu phải vượt qua ít nhất một lượt chạy đầy đủ luồng chính trên môi trường giống thật."
+        knowledge: "Unit test xanh chỉ xác nhận từng thành phần hoạt động đúng theo giả định cô lập của nó, không chứng minh được các dịch vụ ghép nối đúng hợp đồng khi chạy cùng nhau. Quy trình kiểm thử cần kết hợp nhiều cấp độ từ đơn vị đến tích hợp và đầu-cuối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Phụ thuộc hoàn toàn vào Unit Test cô lập (nơi mọi dịch vụ khác đều bị mock theo giả định của tác giả) mà thiếu tầng **Contract Test** và **E2E Smoke Test** xuyên dịch vụ trước khi nghiệm thu.
+          - **Phản ví dụ gây sập ngay trong buổi nghiệm thu:**
+            - `auth-service` phát hành JWT chứa claim `"uid": "USR-1001"` (unit test của `auth-service` mock và kiểm tra `"uid"` -> **XANH**).
+            - `transfer-service` kỳ vọng đọc claim `"sub"` và bắt buộc header `"X-Device-Id"` (unit test của `transfer-service` tự tạo mock token có `"sub"` -> **XANH**).
+            - **Kết quả buổi demo:** Khách hàng đăng nhập thành công, nhập số tiền chuyển khoản, bấm xác nhận -> `transfer-service` trả `401 Unauthorized` vì không đọc được định danh người dùng từ token thật của `auth-service`.
+
+          ### 2. Hiện vật thực hành: Cổng Kiểm thử Đa tầng (Contract + E2E Smoke Gate)
+          Thiết lập tiêu chí **Demo/UAT Readiness Gate** bắt buộc chạy tự động trước mọi buổi demo hoặc nghiệm thu:
+
+          | Tầng kiểm thử | Phạm vi chứng minh | Công cụ / Cách chạy | Chặn Merge / Chặn Nghiệm thu? |
+          | :--- | :--- | :--- | :--- |
+          | **Unit Test** | Logic nội bộ từng service (mock bên ngoài) | JUnit/Mockito mỗi commit | Chặn Merge PR |
+          | **Contract Test** | Khớp cấu trúc JWT, header, request/response giữa `auth-service` và `transfer-service` | Pact / Spring Cloud Contract / OpenAPI schema check | Chặn Merge PR |
+          | **E2E Smoke Suite** | Chạy thật xuyên dịch vụ trên Staging: `Login -> Balance -> Transfer -> OTP Confirm -> Ledger` | Playwright / REST Assured E2E job | **Bắt buộc XANH trong 24h trước Demo/UAT** |
+
+          ```gherkin
+          # e2e-smoke/bank-transfer-smoke.feature (Chạy bắt buộc trước Demo/Nghiệm thu)
+          Feature: Luồng chuyển khoản nội bộ đầu-cuối xuyên Auth và Transfer Service
+
+            Scenario: Người dùng đăng nhập và chuyển khoản thành công tới tài khoản đích
+              Given người dùng "demo_sender" có số dư khả dụng 10.000.000 VND
+              When người dùng đăng nhập qua "auth-service" nhận access token thật
+              And người dùng khởi tạo lệnh chuyển 500.000 VND tới "demo_receiver" kèm OTP hợp lệ
+              Then "transfer-service" trả về mã "200 OK" với trạng thái "COMPLETED"
+              And số dư của "demo_sender" giảm còn 9.500.000 VND và "demo_receiver" tăng thêm 500.000 VND
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Demo Readiness Checklist):**
+            1. Pipeline `e2e-smoke` chạy xanh trên đúng tag phiên bản dựng cho buổi nghiệm thu (không chấp nhận "đã test riêng từng service").
+            2. Hợp đồng giao tiếp giữa `auth-service` và `transfer-service` có test kiểm chứng tự động cấu trúc JWT (`sub`, `uid`, `exp`) để mọi thay đổi làm lệch claim bị chặn ngay tại CI.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* `auth-service` cấp token hợp lệ, nhưng ở bước xác nhận OTP cuối cùng thì `transfer-service` gọi `notification/otp-service` bị timeout 10 giây. Hãy bổ sung kịch bản kiểm chứng trạng thái đơn chuyển khoản (không được trừ tiền khi xác nhận OTP thất bại/timeout).
+            - *Biên 2:* Khách hàng đăng nhập lúc `10:00`, điền form chuyển khoản chậm đến `10:16` khi access token vừa hết hạn (TTL 15 phút). Hãy thêm case này vào bộ E2E để kiểm chứng luồng refresh token hoặc báo hết phiên an toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong hệ thống đặt vé, bug được ghi 'không đặt được ghế' mà thiếu dữ liệu, bước tái hiện và phiên bản phần mềm; developer không biết lỗi thuộc thiết kế, code hay môi trường."
+        resolve: "Chuẩn hóa mẫu báo cáo lỗi (Bug Report Template) bắt buộc có: phiên bản và môi trường phát sinh, dữ liệu đầu vào cụ thể, các bước tái hiện từng bước, kết quả thực tế so với kết quả mong đợi (trích chiếu tiêu chí nghiệm thu) và log hoặc ảnh chụp lỗi kèm theo. Yêu cầu làm rõ ngay tại bước phân loại lỗi (bug triage) trước khi giao xử lý."
+        knowledge: "Luồng quản lý lỗi hiệu quả phụ thuộc vào chất lượng thông tin đầu vào khi ghi nhận sự cố. Báo cáo lỗi thiếu ngữ cảnh tái hiện làm kéo dài thời gian điều tra và làm mờ ranh giới giữa lỗi lập trình, sai đặc tả và lỗi cấu hình."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Cho phép tạo bug report tự do không có trường thông tin bắt buộc và thiếu bước sàng lọc đầu vào (Bug Triage) trước khi gán cho lập trình viên.
+          - **Phản ví dụ gây vòng lặp hỏi–đáp lãng phí:**
+            - Bug gốc: Tiêu đề *"Không đặt được ghế"*, mô tả trống, không ảnh, không phiên bản.
+            - Dev mở trên local với suất chiếu 19:00 đặt ghế `A1` -> chạy bình thường, đóng ticket `"Cannot Reproduce"`.
+            - 2 ngày sau QA mở lại nói vẫn lỗi; trao đổi qua lại 6 lượt mới phát hiện lỗi chỉ xảy ra trên **staging bản `v1.8.2`**, khi đặt **ghế đôi `H5-H6`** của rạp `CGV-03` ở **trạng thái suất chiếu còn 5 phút trước giờ chiếu** (code chặn đặt vé online trước giờ chiếu 15 phút theo spec cũ, trong khi QA test theo spec mới 5 phút).
+
+          ### 2. Hiện vật thực hành: Mẫu Bug Report Bắt buộc & Ma trận Bug Triage
+          Cài đặt mẫu Issue Form bắt buộc điền đủ 6 trường (không đủ -> chuyển `Needs-Info` tại bước triage trong 15 phút):
+
+          ```yaml
+          # .github/ISSUE_TEMPLATE/bug_report.yml (Hoặc cấu hình Jira Required Fields)
+          name: "Bug Report (Chuẩn hóa)"
+          fields:
+            - id: env_version
+              label: "1. Môi trường & Phiên bản (Build/Commit)"
+              placeholder: "Staging - v1.8.2 (commit 4f9a12c) | Chrome 130"
+              required: true
+            - id: test_data
+              label: "2. Dữ liệu đầu vào cụ thể"
+              placeholder: "Rạp: CGV-03 | Suất: 20:00 | Ghế: H5-H6 (ghế đôi) | User: qa_02"
+              required: true
+            - id: steps
+              label: "3. Các bước tái hiện (Step-by-step)"
+              placeholder: "1. Đăng nhập... 2. Chọn suất trước giờ chiếu 10 phút... 3. Bấm giữ ghế H5-H6"
+              required: true
+            - id: expected_vs_actual
+              label: "4. Kết quả mong đợi (trích mã AC) vs Thực tế"
+              placeholder: "Mong đợi (AC-04): Cho phép đặt trước 5 phút | Thực tế: Báo lỗi 400 CUTOFF_TIME"
+              required: true
+            - id: evidence
+              label: "5. Bằng chứng (Request ID / Console Log / HAR / Video)"
+              required: true
+          ```
+
+          | Câu hỏi sàng lọc tại Bug Triage | Nếu CÓ -> Phân loại | Hướng xử lý |
+          | :--- | :--- | :--- |
+          | Thiếu phiên bản, dữ liệu hoặc bước tái hiện? | `Status: Needs-Info` | Trả lại người báo bổ sung, chưa gán Dev |
+          | Cấu hình môi trường/seed data sai (Staging khác Production config)? | `Type: Env/Config` | Giao DevOps/QA Lead chỉnh cấu hình |
+          | Hệ thống chạy đúng theo thiết kế cũ nhưng AC mới đổi? | `Type: Spec Clarification` | Giao PO/BA xác nhận AC trước khi Dev sửa |
+          | Đã có AC rõ ràng nhưng hành vi thực tế sai lệch? | `Type: Product Defect` | Gán Dev sửa kèm test tái hiện lỗi |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Bug Lifecycle SLA):**
+            1. 100% bug chuyển sang trạng thái `Ready for Fix` phải có đủ 5 mục trong mẫu trên (kèm `request_id` hoặc log lỗi).
+            2. Thời gian trung bình Dev tái hiện được lỗi trên local/staging sau khi nhận ticket < 15 phút; tỷ lệ ticket bị trả về `"Cannot Reproduce"` giảm xuống dưới 5%.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Lỗi đặt ghế chỉ xảy ra chập chờn khi 2 người dùng bấm chọn cùng một ghế tại cùng thời điểm (race condition). Hãy bổ sung trường thông tin đặc biệt (timestamp đến mili-giây, 2 `request_id` song song) để báo cáo đủ dữ kiện cho lỗi đồng thời.
+            - *Biên 2:* Khách hàng cuối báo lỗi qua tổng đài mà không biết số phiên bản hay mở DevTools lấy log. Hãy thiết kế cơ chế gắn mã `Correlation-ID` hiển thị gọn trên thông báo lỗi UI và endpoint `/version` để hỗ trợ viên ghi nhận nhanh.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Đội QA kiểm tra chức năng tạo đơn theo checklist, nhưng sau khi nhóm backend sửa thuật toán chiết khấu không có vòng hồi quy; giao diện vẫn chạy đúng trong khi số tiền bị tính sai."
+        resolve: "Thiết lập bộ kiểm thử hồi quy tự động cho các quy tắc tính toán lõi (như chiết khấu, thuế, tổng tiền) chạy tự động trên mỗi thay đổi mã backend, đồng thời yêu cầu mọi thay đổi logic nghiệp vụ phải kích hoạt kiểm thử hồi quy liên quan chứ không chỉ dựa vào checklist giao diện thủ công."
+        knowledge: "Kiểm tra bề mặt giao diện không phát hiện được sai lệch logic tính toán bên dưới nếu thiếu kiểm thử hồi quy theo miền nghiệp vụ. Đánh giá phạm vi tác động của thay đổi quyết định phạm vi các bài kiểm thử hồi quy cần chạy lại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dựa vào checklist kiểm thử giao diện thủ công ("form bấm Đặt hàng thành công, chuyển sang trang Cảm ơn") mà thiếu kiểm thử hồi quy tự động cho các quy tắc tính toán tài chính lõi (chiết khấu, thuế, tổng thanh toán).
+          - **Phản ví dụ gây thất thoát tiền âm thầm:**
+            - Đơn hàng trị giá `1.000.000 VND`, mã giảm giá `10%` (`100.000 VND`), VAT `10%`.
+            - Backend sửa thuật toán chiết khấu từ *trừ chiết khấu trước thuế* (`(1.000.000 - 100.000) * 1.1 = 990.000`) sang *tính thuế trước rồi trừ chiết khấu* (`1.000.000 * 1.1 - 100.000 = 1.000.000`), hoặc làm tròn sai ở bậc sản phẩm.
+            - QA bấm UI thấy tạo đơn vẫn ra mã đơn thành công (`200 OK`) nên đánh dấu PASS checklist -> hệ thống thu sai `10.000 VND` trên hàng nghìn đơn hàng trước khi kế toán phát hiện cuối tháng.
+
+          ### 2. Hiện vật thực hành: Ma trận Kích hoạt Hồi quy & Bộ Đặc tả Hồi quy Chiết khấu
+          Gắn trực tiếp đường dẫn mã nguồn miền nghiệp vụ lõi với bộ kiểm thử hồi quy tự động bắt buộc chạy trên CI:
+
+          ```yaml
+          # regression-impact-map.yml (Cấu hình CI/PR Review Rule)
+          impact_rules:
+            - watched_paths:
+                - "src/main/**/pricing/**"
+                - "src/main/**/discount/**"
+                - "src/main/**/tax/**"
+              required_test_suites:
+                - "PricingRegressionTest"
+                - "OrderTotalContractTest"
+              require_qa_regression_signoff: true
+              block_merge_if_failed: true
+          ```
+
+          ```gherkin
+          # tests/regression/pricing_calculation.feature (Chạy tự động trên mỗi PR chạm pricing/**)
+          Feature: Kiểm thử hồi quy quy tắc tính chiết khấu, thuế và tổng tiền
+
+            Scenario Outline: Tính tổng tiền chính xác theo thứ tự chiết khấu trước thuế
+              Given giỏ hàng có tổng tiền hàng <subtotal> VND
+              And áp dụng mã giảm giá <discount_desc> tương ứng <discount_amount> VND
+              And thuế suất VAT là <vat_rate>%
+              When hệ thống tính tổng thanh toán đơn hàng
+              Then tổng tiền sau giảm giá phải bằng <taxable_amount> VND
+              And tiền thuế VAT phải bằng <vat_amount> VND
+              And tổng thanh toán cuối cùng phải bằng <final_total> VND
+
+              Examples:
+                | subtotal | discount_desc   | discount_amount | vat_rate | taxable_amount | vat_amount | final_total |
+                | 1000000  | GIAM10_PHANTRAM | 100000          | 10       | 900000         | 90000      | 990000      |
+                | 500000   | VOUCHER_50K     | 50000           | 8        | 450000         | 36000      | 486000      |
+                | 200000   | VOUCHER_250K    | 200000          | 10       | 0              | 0          | 0           |
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Regression Gate):**
+            1. Chạy thử chỉnh 1 dòng công thức thuế/chiết khấu trong thư mục `pricing/**`: pipeline CI phải tự động chạy `PricingRegressionTest` và **chặn merge** ngay nếu bất kỳ dòng `Examples` nào sai số dù chỉ 1 đồng.
+            2. Bổ sung vào checklist UI của QA bước kiểm tra bắt buộc: đối chiếu con số cụ thể `subtotal - discount + vat == final_total` thay vì chỉ kiểm tra trạng thái tạo đơn thành công.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Đơn hàng có 3 mặt hàng với 2 mức VAT khác nhau (5% và 10%) cùng áp dụng 1 voucher giảm chung `100.000 VND`. Hãy bổ sung quy tắc phân bổ (proration) chiết khấu vào bảng `Examples` để tránh sai lệch tổng thuế.
+            - *Biên 2:* Khách mua đơn `500.000 VND` (được áp dụng mã giảm `100.000` cho đơn từ `500.000`), sau đó hủy/hoàn 1 món trị giá `200.000`. Hãy viết thêm Scenario hồi quy cho quy tắc tính lại số tiền hoàn trả.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Ứng dụng phân phối hàng được giới thiệu với khách bằng bản demo sử dụng dữ liệu giả; khách kỳ vọng nhập được tệp thực tế nhưng quy trình nghiệm thu chưa có trường hợp dữ liệu lớn và dòng lỗi."
+        resolve: "Thống nhất tiêu chí nghiệm thu thực tế với khách hàng bằng cách đưa bộ dữ liệu đại diện gần giống sản xuất (bao gồm tệp dung lượng lớn, ký tự đặc biệt, dòng thiếu cột và lỗi định dạng) vào danh sách kiểm thử UAT bắt buộc trước khi ký bàn giao. Tránh dùng riêng dữ liệu giả sạch đẹp để kết luận hệ thống sẵn sàng."
+        knowledge: "Khoảng cách giữa dữ liệu demo lý tưởng và dữ liệu thực tế (data edge cases, volume) là nguyên nhân phổ biến khiến hệ thống thất bại ngay sau bàn giao. Quy trình nghiệm thu phải phản ánh đúng điều kiện tải và độ bẩn của dữ liệu thật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nghiệm thu trên dữ liệu "phòng thí nghiệm" sạch đẹp (10 dòng ASCII không lỗi, dung lượng 2 KB) mà không đưa khối lượng dữ liệu thực tế (volume) và độ bẩn dữ liệu (data dirtiness) vào tiêu chí UAT.
+          - **Phản ví dụ thất bại ngay ngày đầu vận hành:**
+            - Buổi demo dùng tệp `demo_10_orders.csv` chạy xong trong 0.2 giây.
+            - Ngày vận hành đầu tiên, nhân viên kho tải tệp thật từ Excel gồm **35.000 dòng (18 MB)** có: UTF-8 BOM, tên đường tiếng Việt chứa dấu phẩy trong ngoặc kép `"12 Nguyễn Trãi, Q.1"`, dòng 14.020 thiếu cột `phone`, và 12 mã SKU trùng lặp.
+            - **Hệ quả:** Hệ thống tràn RAM (`OutOfMemoryError` vì đọc toàn bộ tệp vào bộ nhớ đồng thời), ngắt giữa chừng ở dòng 14.020 khiến 14.019 dòng đầu đã lọt vào DB còn phần sau mất trắng mà không có file báo cáo lỗi.
+
+          ### 2. Hiện vật thực hành: Bộ Dữ liệu UAT Thực tế & Tiêu chí Nghiệm thu Import
+          Yêu cầu khách hàng cung cấp mẫu ẩn danh từ dữ liệu thật và chuẩn hóa bộ UAT Data Suite gồm 5 kịch bản bắt buộc trước khi ký biên bản nghiệm thu:
+
+          | Mã kịch bản UAT | Cấu hình tệp kiểm thử đại diện thực tế | Kết quả kỳ vọng bắt buộc để PASS UAT | Ngưỡng hiệu năng / An toàn |
+          | :--- | :--- | :--- | :--- |
+          | `UAT-IMP-01` | Tệp lớn: `50.000 dòng` (~25 MB) dữ liệu hợp lệ | Nhập đủ 50.000 bản ghi bằng xử lý luồng (streaming/batch) | Thời gian <= 45 giây; RAM đỉnh ổn định, không timeout HTTP |
+          | `UAT-IMP-02` | Ký tự đặc biệt: UTF-8 BOM từ Excel, tiếng Việt có dấu, dấu `,` và `"` trong ô | Parse đúng 100% tên hàng & địa chỉ, không vỡ cột | 0 ký tự lỗi font (`?` / mojibake) |
+          | `UAT-IMP-03` | Dữ liệu bẩn hỗn hợp: 95% dòng đúng + 5% dòng thiếu cột bắt buộc / sai định dạng ngày / số lượng âm | Từ chối riêng 5% dòng lỗi theo quy tắc đã chốt; xuất tệp `error_report.csv` ghi rõ `số dòng + lý do lỗi` | **Không treo tiến trình**, không nuốt lỗi im lặng |
+          | `UAT-IMP-04` | Tệp có dòng trùng khóa nghiệp vụ (duplicate `order_code`) trong cùng tệp hoặc trùng với DB | Phát hiện và báo lỗi trùng lặp nhất quán (bỏ qua/cập nhật theo rule đã duyệt) | Tính toàn vẹn idempotent (tải lại cùng tệp không nhân đôi đơn) |
+          | `UAT-IMP-05` | Tệp sai định dạng hoàn toàn (file `.xlsx` đổi đuôi `.csv` hoặc thiếu cột header bắt buộc) | Chặn ngay ở bước kiểm tra header (< 1 giây) với thông báo lỗi thân thiện | 0 bản ghi rác lọt vào DB |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (UAT Data Sign-off):**
+            1. Thống nhất bằng văn bản với khách hàng trước buổi UAT về **chính sách xử lý lỗi từng phần (Partial Import + Error Report)** hay **All-or-Nothing (Rollback toàn tệp)**.
+            2. Chạy trọn bộ `UAT-IMP-01..05` trên staging và đính kèm kết quả đối soát số dòng (`Total = Success + Failed`) vào biên bản nghiệm thu chính thức.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khách hàng chọn chế độ **All-or-Nothing** cho tệp 50.000 dòng, và dòng thứ 49.999 bị lỗi định dạng. Hãy thiết kế quy trình 2 pha (Pha 1: Validate toàn bộ tệp trước -> Pha 2: Chỉ ghi DB khi 0 lỗi) để tránh rollback giao dịch DB khổng lồ gây khóa bảng.
+            - *Biên 2:* Mạng phía người dùng bị đứt ngay sau khi bấm Upload tệp 25 MB, khiến người dùng bấm Upload lại lần 2. Hãy đề xuất cơ chế kiểm tra hash tệp / `import_job_id` để không xử lý trùng 2 lần.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bàn giao sản phẩm, triển khai phát hành và quản trị bảo trì"
+    cases:
+      - index: 0
+        situation: "Nhóm bàn giao bản build cho khách hàng mà không có ghi chú phiên bản hoặc danh sách thay đổi; khi người dùng báo lỗi, bộ phận hỗ trợ không xác định được phiên bản đang cài đặt."
+        resolve: "Áp dụng đánh số phiên bản nhất quán (Semantic Versioning hoặc Build ID gắn commit hash hiển thị trong mục thông tin hệ thống và health endpoint), kèm tài liệu ghi chú phát hành (Release Notes) cho mỗi lần bàn giao. Tự động hóa bước gắn thẻ phiên bản và sinh changelog trong pipeline phát hành."
+        knowledge: "Quản lý cấu hình và phát hành (Configuration & Release Management) đòi hỏi khả năng nhận diện chính xác phiên bản phần mềm đang chạy ở môi trường khách hàng. Thiếu dấu vết phiên bản khiến việc tái hiện và khoanh vùng lỗi bảo trì trở nên mò mẫm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bàn giao tệp đóng gói rời rạc (`app.jar` / `dist.zip`) không có định danh phiên bản (SemVer + Git commit hash) và không xuất Release Notes tự động.
+          - **Phản ví dụ gây bế tắc khi hỗ trợ:**
+            - Nhóm gửi file build ngày 05/11 và file sửa lỗi ngày 12/11 đều đặt tên `portal-release.zip`.
+            - Ngày 18/11 khách hàng báo lỗi màn hình xuất hóa đơn; bộ phận hỗ trợ không biết môi trường khách đang chạy bản ngày 05/11 hay 12/11, và bản 12/11 đã chứa commit sửa lỗi hóa đơn hay chưa -> mất 1 ngày chỉ để so sánh kích thước file và thử đoán lỗi.
+
+          ### 2. Hiện vật thực hành: Chuẩn Định danh Phiên bản & Mẫu Release Notes Tự động
+          Nhúng thông tin build vào ứng dụng ngay lúc đóng gói CI và xuất kèm `RELEASE_NOTES` cho mọi đợt bàn giao:
+
+          ```yaml
+          # release-metadata-config.yml (Tự động nhúng bởi CI khi tạo Git Tag v2.4.1)
+          versioning_scheme: "SemVer (MAJOR.MINOR.PATCH) + Git SHA"
+          build_artifact_name: "customer-portal-v2.4.1+g9c12f4a.tar.gz"
+          exposed_endpoints:
+            ui_footer: "Phiên bản v2.4.1 (9c12f4a)"
+            api_health: "GET /actuator/info -> { version: '2.4.1', commit: '9c12f4a', builtAt: '2026-11-12T08:30:00Z' }"
+          ```
+
+          ```markdown
+          # RELEASE NOTES — v2.4.1 (Ngày phát hành: 2026-11-12)
+          - **Artifact SHA-256:** `8a4d2f...e19c` | **Git Tag:** `v2.4.1` (`commit 9c12f4a`)
+          - **Tính năng mới (Features):**
+            - `[PORTAL-210]` Hỗ trợ lọc hóa đơn theo mã số thuế.
+          - **Sửa lỗi (Bug Fixes):**
+            - `[PORTAL-218]` Sửa lỗi tính sai làm tròn thuế VAT 8% trên đơn lẻ.
+          - **Thay đổi cấu hình / DB Migration:**
+            - Yêu cầu chạy migration `V20261112__add_tax_index.sql` trước khi khởi động app.
+          - **Phiên bản tương thích / Lưu ý nâng cấp:** Tương thích ngược với DB v2.4.0.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Release Packaging Gate):**
+            1. Gọi `GET /actuator/info` (hoặc `/version`) trên môi trường sau khi cài đặt: phải trả về chính xác `"version": "2.4.1"` và `"commit": "9c12f4a"` khớp với Git Tag vừa bàn giao.
+            2. Pipeline phát hành tự động từ chối xuất gói bàn giao nếu thiếu file `RELEASE_NOTES_vX.Y.Z.md` hoặc tệp build không có mã phiên bản trong tên tệp.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khách hàng vận hành 2 cụm độc lập (Miền Bắc và Miền Nam), kỹ thuật viên quên nâng cấp cụm Miền Nam. Hãy giải thích cách bộ phận hỗ trợ dùng `/version` kiểm tra chéo trong 10 giây để phát hiện lệch phiên bản.
+            - *Biên 2:* Cần xuất bản hotfix gấp trong khi nhánh chính đã có tính năng dở dang cho `v2.5.0`. Hãy mô tả cách tạo nhánh sửa lỗi từ tag `v2.4.1` để ra mắt `v2.4.2` sạch sẽ, không lẫn code `v2.5.0`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một dự án SaaS, buổi bàn giao chỉ gồm source code và tài khoản quản trị; đội vận hành thiếu hướng dẫn triển khai, backup, giám sát và liên hệ khi có sự cố."
+        resolve: "Xác định danh mục sản phẩm bàn giao đầy đủ (Handover Checklist) bao gồm cả gói vận hành: tài liệu kiến trúc triển khai, hướng dẫn cấu hình biến môi trường, quy trình sao lưu và khôi phục (backup/restore drill), bộ chỉ số/cảnh báo giám sát (runbook xử lý sự cố) và ma trận liên hệ hỗ trợ cấp 2/3. Chỉ xác nhận hoàn tất bàn giao khi đội vận hành chạy thử quy trình triển khai và khôi phục thành công."
+        knowledge: "Sản phẩm bàn giao của quy trình phần mềm không chỉ là mã nguồn chạy được mà còn bao gồm tài liệu vận hành và năng lực duy trì hệ thống trong sản xuất. Bàn giao thiếu runbook khiến đội vận hành bị động khi sự cố xảy ra."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Định nghĩa sai sản phẩm bàn giao ("chỉ cần giao source code + tài khoản admin là xong"), bỏ qua tài liệu vận hành và chuyển giao năng lực duy trì hệ thống (Operational Handover).
+          - **Phản ví dụ gây tê liệt khi có sự cố đêm khuya:**
+            - 2 tuần sau bàn giao, ổ đĩa DB bị đầy và dịch vụ thanh toán ngừng phản hồi lúc 02:00 sáng.
+            - Đội vận hành (Ops) mở thư mục bàn giao chỉ thấy repo code mà không biết: (1) dịch vụ chạy bằng Docker Compose hay systemd trên node nào, (2) file backup DB nằm ở bucket nào và giải mã ra sao, (3) ngưỡng cảnh báo bình thường là gì, (4) gọi điện cho ai ở đội phát triển -> thời gian gián đoạn (MTTR) kéo dài **6 giờ** thay vì 20 phút.
+
+          ### 2. Hiện vật thực hành: Operational Handover Checklist & Runbook Khôi phục/Escalation
+          Biên bản bàn giao chỉ hợp lệ khi đính kèm đủ 5 gói hiện vật vận hành và có kết quả diễn tập thực tế:
+
+          | Nhóm hiện vật bàn giao | Nội dung tối thiểu bắt buộc | Điều kiện nghiệm thu bàn giao |
+          | :--- | :--- | :--- |
+          | 1. Triển khai & Cấu hình | Sơ đồ hạ tầng, danh sách biến môi trường (`.env.example`), hướng dẫn deploy/rollback | Đội Ops tự deploy lại được hệ thống lên môi trường sạch |
+          | 2. Backup & Restore | Lịch backup tự động, vị trí lưu trữ, kịch bản khôi phục dữ liệu (RPO/RTO mục tiêu) | **Diễn tập Restore Drill thành công** trên staging |
+          | 3. Giám sát & Cảnh báo | Dashboard CPU/RAM/Latency/Error Rate + ngưỡng Alert + Runbook xử lý từng cảnh báo | Ops xác nhận nhận được test alert trên Slack/PagerDuty |
+          | 4. Bảo mật & Bí mật | Quy trình xoay vòng API key, chứng chỉ SSL, danh sách tài khoản hệ thống | Đã đổi mật khẩu/key mặc định khỏi nhóm phát triển cũ |
+          | 5. Ma trận Hỗ trợ (Escalation) | Liên hệ L1 (Ops trực), L2 (Backend/Infra), L3 (Kiến trúc sư) kèm SLA phản hồi | Kiểm tra số điện thoại/kênh trực hoạt động |
+
+          ```markdown
+          ## MẪU RUNBOOK KHẨN CẤP & ESCALATION — SAAS PLATFORM
+          - **T+0m (Alert bắn: `ErrorRate > 5%` hoặc `DB Disk > 85%`):** L1 Ops kiểm tra `/health`, log container 50 dòng cuối và dashboard tài nguyên.
+          - **T+10m (Chưa tự khôi phục):** L1 thực hiện lệnh chuẩn hóa (mở rộng disk / khởi động lại worker / chuyển traffic node dự phòng).
+          - **T+15m (Sự cố P1 còn tiếp diễn):** Kích hoạt Escalation sang L2 On-call (`+84-xxx` / `#incident-warroom`), đính kèm `correlation_id` và ảnh dashboard.
+          - **T+30m (Nghi ngờ hỏng dữ liệu):** L2/DBA thực hiện quy trình Restore từ snapshot gần nhất (`RPO <= 15 phút`, `RTO <= 45 phút`).
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Handover Acceptance Drill):**
+            1. Đội Ops (không có dev gõ lệnh hộ) tự thực hiện một vòng **Deploy + Backup + Restore** trên môi trường mô phỏng và đo thời gian khôi phục đạt ngưỡng `RTO <= 45 phút`.
+            2. Biên bản bàn giao chỉ ký `Accepted` khi 5/5 dòng trong bảng Handover Checklist được đội Ops tích xác nhận độc lập.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* File backup DB hàng đêm vẫn báo thành công suốt 3 tháng, nhưng khi diễn tập Restore Drill mới phát hiện file backup bị rỗng (0 byte) do sai biến mật khẩu dump. Hãy bổ sung bước **Automated Restore Verification** hằng tuần vào Runbook.
+            - *Biên 2:* Sau bàn giao 1 tháng, kỹ sư chủ chốt ở mức L3 nghỉ việc. Hãy thiết kế quy tắc cập nhật Ma trận Escalation định kỳ mỗi quý để không chứa thông tin liên hệ chết.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng quản lý lớp học chạy ổn trên staging nhưng cấu hình môi trường production khác về email và timezone; không ai được giao xác nhận điều kiện sẵn sàng trước khi mở cho người dùng."
+        resolve: "Thiết lập danh sách kiểm tra sẵn sàng phát hành (Production Readiness Checklist) và chỉ định người chịu trách nhiệm xác minh cấu hình môi trường thực tế (email SMTP, múi giờ chuẩn, chứng chỉ, kết nối bên thứ ba) kèm kiểm thử khói (smoke test) an toàn ngay sau khi triển khai trước khi mở lưu lượng người dùng."
+        knowledge: "Sự khác biệt cấu hình giữa staging và production (environment parity gap) là rủi ro phổ biến tại bước bàn giao. Cần chuẩn hóa kiểm tra cấu hình và phân công rõ người ký duyệt sẵn sàng vận hành (Go/No-Go)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu kiểm soát tương đồng môi trường (Environment Parity) và thiếu cổng Go/No-Go có người chịu trách nhiệm xác minh cấu hình trước khi mở lưu lượng thật.
+          - **Phản ví dụ gây lỗi ngay giờ đầu ra mắt:**
+            - Staging dùng `TZ=Asia/Ho_Chi_Minh` và `SMTP_HOST=smtp.mailtrap.io` (sandbox).
+            - Production server mới khởi tạo để mặc định `TZ=UTC` và quên khai báo `SMTP_PASS` sản xuất.
+            - **Hệ quả:** Học viên đăng ký lớp lúc `08:00 sáng` nhận lịch học bị lệch thành `01:00 sáng`, đồng thời không nhận được email kích hoạt tài khoản -> tổng đài quá tải ngay buổi sáng đầu tiên.
+
+          ### 2. Hiện vật thực hành: Production Readiness & Parity Checklist (Go/No-Go)
+          Áp dụng bảng kiểm tra bắt buộc hoàn tất **trước khi mở DNS/Load Balancer cho người dùng cuối**:
+
+          | Hạng mục kiểm tra cấu hình | Giá trị chuẩn kỳ vọng (Production) | Cách kiểm chứng trực tiếp | Người chịu trách nhiệm xác minh | Kết quả |
+          | :--- | :--- | :--- | :--- | :---: |
+          | Múi giờ hệ thống & App (`TZ`) | `UTC` lưu DB + `Asia/Ho_Chi_Minh` hiển thị/lịch hẹn | Kiểm tra biến `TZ` container + gọi API tạo lịch mẫu đối chiếu giờ | Backend Lead | PASS |
+          | Dịch vụ gửi Email (`SMTP`) | Domain đã xác thực SPF/DKIM + credential thật | Gửi 1 email smoke test tới hộp thư kiểm thử nội bộ (`ops-check@...`) | DevOps | PASS |
+          | Chứng chỉ SSL & Domain | Chứng chỉ hợp lệ >= 30 ngày, redirect HTTP -> HTTPS | `curl -I https://app.example.com` trả `200 OK` | DevOps | PASS |
+          | Kết nối bên thứ ba & Webhook | URL callback trỏ về `prod`, không trỏ `staging` | Kiểm tra env var & log healthcheck | Release Manager | PASS |
+
+          ```bash
+          # scripts/prod-smoke-check.sh (Chạy ở chế độ bảo trì trước khi mở traffic người dùng)
+          set -euo pipefail
+          curl -sf "https://prod.classroom.example.com/health" | grep -q '"timezone":"Asia/Ho_Chi_Minh"'
+          curl -sf -X POST "https://prod.classroom.example.com/internal/smoke/email" \
+            -H "Authorization: Bearer $SMOKE_TOKEN" \
+            -d '{"to":"ops-smoke-check@classroom.example.com"}'
+          echo "Production Smoke Check PASSED — Ready to open public traffic."
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Go/No-Go Gate):**
+            1. Release Manager chỉ bấm mở lưu lượng người dùng khi 100% hàng trong bảng Production Readiness có chữ ký xác minh và script `prod-smoke-check.sh` trả về mã thoát `0`.
+            2. Đưa cấu hình môi trường vào Infrastructure as Code (Terraform/Helm/Docker Compose template dùng chung giữa staging và production, chỉ tách giá trị bí mật).
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi chạy smoke test tạo lớp học và gửi email trên production trước giờ mở cửa, làm sao tránh tạo dữ liệu rác hoặc gửi nhầm thông báo tới danh sách học viên thật? (Dùng tài khoản đánh dấu `is_smoke_test=true` và xóa sạch/ẩn khỏi báo cáo sau kiểm thử).
+            - *Biên 2:* Máy chủ DB cài `TZ=UTC` nhưng cron job gửi nhắc lịch học lúc `07:00 sáng` lại chạy theo giờ hệ điều hành. Hãy chỉ ra cách kiểm thử riêng các tác vụ định kỳ (Scheduled Jobs) trên production parity checklist.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Đội phát hành tính năng mới cho toàn bộ khách hàng ngay trong ngày nghiệm thu; khi phát sinh lỗi dữ liệu, kế hoạch chưa có phương án quay lui hay người quyết định dừng triển khai."
+        resolve: "Xây dựng kế hoạch phát hành theo từng bước có kiểm soát: chuẩn bị sẵn kịch bản quay lui (rollback plan cho cả mã ứng dụng và thay đổi dữ liệu hoặc feature flag), triển khai thử nghiệm cho nhóm nhỏ trước (canary hoặc phased rollout), và chỉ định rõ người điều phối có thẩm quyền quyết định dừng hoặc quay lui khi vượt ngưỡng lỗi."
+        knowledge: "Quản trị rủi ro phát hành (Release Risk Management) đòi hỏi luôn có đường lùi an toàn và cơ chế giảm bán kính ảnh hưởng trước khi mở rộng toàn bộ người dùng. Triển khai tất tay không có rollback khiến lỗi nhỏ nhanh chóng biến thành sự cố toàn hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Phát hành kiểu "tất tay" (Big Bang 100% traffic) ngay khi vừa nghiệm thu mà thiếu chiến lược giảm bán kính ảnh hưởng (Canary/Phased Rollout), thiếu kế hoạch quay lui dữ liệu/ứng dụng và thiếu người có thẩm quyền ra lệnh dừng (Stop-the-Line Authority).
+          - **Phản ví dụ gây sự cố toàn hệ thống:**
+            - Ngay ngày nghiệm thu, đội phát hành bật tính năng đồng bộ giỏ hàng mới cho 100% khách hàng (50.000 người dùng/ngày).
+            - Sau 15 phút, một kịch bản dữ liệu cũ làm ghi đè sai số lượng sản phẩm trong DB -> hàng nghìn đơn bị sai giá/số lượng.
+            - Không có Feature Flag để tắt nhanh, script DB đã `ALTER` cột không có bản `down` migration, và các kỹ sư tranh cãi suốt 40 phút xem nên "cố vá nóng" hay "quay lui" vì không ai giữ quyền quyết định cuối.
+
+          ### 2. Hiện vật thực hành: Kế hoạch Phased Rollout & Rollback Runbook
+          Áp dụng lịch phát hành phân tầng kèm ngưỡng tự động dừng/quay lui và chỉ định rõ **Release Commander**:
+
+          | Mốc thời gian | Tỷ lệ mở lưu lượng (Rollout) | Chỉ số theo dõi (Observability) | Ngưỡng kích hoạt Dừng / Quay lui (Rollback Trigger) | Người quyết định |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **T-30m** | 0% (Chuẩn bị) | Snapshot DB trước phát hành + kiểm tra `flag=OFF` | Snapshot thất bại -> **Hủy phát hành** | Release Commander |
+          | **T+0m** | **5%** (Nhóm nội bộ / Canary) | Error rate 5xx, P95 latency, log bất thường dữ liệu | `5xx > 1%` hoặc phát hiện 1 bản ghi sai dữ liệu | Release Commander |
+          | **T+30m** | **25%** (Mở rộng đợt 1) | Tỷ lệ hoàn tất luồng chính, DB lock/CPU | `5xx > 0.5%` hoặc P95 tăng > 50% trong 5 phút | Release Commander |
+          | **T+2h** | **100%** (Toàn bộ người dùng) | Theo dõi liên tục 24h | Bất kỳ lỗi dữ liệu P1 nào -> **Tắt Feature Flag ngay (< 1 phút)** | Release Commander |
+
+          ```yaml
+          # release-rollback-plan.yml
+          release_commander: "Tech Lead / Ops Lead (duy nhất quyền ra lệnh Rollback hoặc Proceed)"
+          blast_radius_control:
+            feature_flag_key: "enable_new_cart_sync_v2"
+            kill_switch_sla_seconds: 60
+          rollback_steps:
+            step_1_traffic: "Tắt feature flag `enable_new_cart_sync_v2 = false` (không cần redeploy)"
+            step_2_app: "Nếu lỗi nằm ngoài flag -> `kubectl rollout undo deployment/cart-service`"
+            step_3_data: "Chỉ dùng forward-compatible DB migration (cấm DROP cột cũ trong cùng bản phát hành)"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Pre-Release Rollback Drill):**
+            1. Trên môi trường staging trước ngày phát hành, thực hiện diễn tập bật `enable_new_cart_sync_v2 = true`, bơm request giả lập lỗi, và đo thời gian tắt flag / quay lui về bản cũ bảo đảm hoàn tất **dưới 2 phút**.
+            2. Rà soát mọi script migration trong bản phát hành: xác nhận bản code cũ vẫn chạy bình thường với schema DB mới (tương thích ngược).
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Ở mốc `25%` người dùng, phát hiện có 15 bản ghi dữ liệu đã bị tính sai trước khi tắt Feature Flag ở phút thứ 10. Hãy bổ sung bước **Data Remediation (vá/hoàn tác dữ liệu bị ảnh hưởng)** vào sau `step_3_data`.
+            - *Biên 2:* Khách hàng yêu cầu tính năng mới phải mở cho 100% đại lý VIP vào 09:00 sáng họp báo. Làm sao vẫn giữ Phased Rollout an toàn trước giờ họp báo? (Bật Canary cho nhóm kiểm thử/nội bộ từ tối hôm trước `T-12h`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong hệ thống ngân hàng, bước chuyển đổi dữ liệu cũ sang schema mới được coi là nhiệm vụ kỹ thuật riêng; kế hoạch phát hành không tính thời gian đối soát và xử lý dữ liệu lỗi."
+        resolve: "Đưa chuyển đổi dữ liệu (data migration), chạy thử nghiệm trên bản sao dữ liệu thật (dry-run), đối soát tính toàn vẹn số liệu trước–sau (reconciliation) và xử lý bản ghi bẩn thành các cột mốc chính thức trong kế hoạch phát hành. Dự trù thời gian cho bước kiểm tra đối chiếu trước khi xác nhận chuyển đổi thành công."
+        knowledge: "Chuyển đổi dữ liệu là thành phần rủi ro cao gắn liền với luồng bàn giao hệ thống chứ không phải công việc kỹ thuật phụ tách rời. Thiếu bước đối soát và xử lý dữ liệu ngoại lệ sẽ làm hỏng tính toàn vẹn nghiệp vụ sau phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tách rời Data Migration khỏi kế hoạch phát hành tổng thể, ngộ nhận rằng chạy xong câu lệnh SQL là chuyển đổi thành công mà bỏ qua diễn tập (Dry-run), đối soát số liệu (Reconciliation) và xử lý dữ liệu bẩn (Dirty Data).
+          - **Phản ví dụ gây sai lệch tài chính sau chuyển đổi:**
+            - Ngân hàng lên lịch bảo trì 2 giờ (`00:00–02:00`) để chuyển 2 triệu tài khoản từ hệ thống cũ sang schema mới.
+            - Khi chạy thật lúc `00:30`: gặp 4.200 bản ghi cũ có trường `tax_id = NULL` hoặc định dạng ngày sinh `00/00/1980` bị schema mới từ chối (`NOT NULL` constraint) -> script dừng đột ngột lúc `01:40`, không đủ thời gian xử lý lẫn quay lui, phải kéo dài thời gian ngừng hệ thống đến `09:00` sáng hôm sau.
+
+          ### 2. Hiện vật thực hành: Kế hoạch Migration & Bộ Lệnh Đối soát Tài chính
+          Đưa Data Migration & Reconciliation thành chuỗi cột mốc chính thức trong cửa sổ phát hành (có thời gian dự phòng):
+
+          | Mốc trong Kế hoạch Phát hành | Hoạt động bắt buộc | Tiêu chí đạt (Gate) |
+          | :--- | :--- | :--- |
+          | **T-7 ngày (Dry-Run)** | Chạy thử toàn bộ ETL/Migration trên **bản sao ẩn danh dữ liệu thật** | Đo tổng thời gian chạy (VD: 35 phút) + xuất danh sách bản ghi bẩn để nghiệp vụ làm sạch trước |
+          | **T+0m (Pre-Check & Freeze)** | Khóa ghi hệ thống cũ, chụp snapshot & ghi nhận số liệu gốc (`Control Totals`) | Tổng số tài khoản + tổng số dư gốc đã lưu biên bản |
+          | **T+40m (Execute Migration)** | Chạy script chuyển đổi idempotent; bản ghi dị biệt đẩy vào bảng `migration_quarantine` để xử lý sau nếu không chặn vận hành | 0 lỗi sập tiến trình |
+          | **T+60m (Reconciliation)** | Chạy script đối soát số lượng & tổng số dư trước–sau; nghiệp vụ kiểm tra ngẫu nhiên 20 hồ sơ | **Chênh lệch tổng số dư = 0.00 VND** |
+          | **T+90m (Buffer / Go-NoGo)** | Vùng đệm xử lý ngoại lệ hoặc kích hoạt quay lui nếu sai lệch > 0 | Ký xác nhận Go-Live hoặc Rollback trước hạn bảo trì |
+
+          ```sql
+          -- reconciliation-check.sql (Chạy bắt buộc trước khi mở hệ thống sau migration)
+          SELECT
+            (SELECT COUNT(*) FROM legacy_accounts) AS legacy_count,
+            (SELECT COUNT(*) FROM new_accounts) + (SELECT COUNT(*) FROM migration_quarantine) AS new_plus_quarantine_count,
+            (SELECT COALESCE(SUM(balance_vnd), 0) FROM legacy_accounts) AS legacy_total_balance,
+            (SELECT COALESCE(SUM(balance_vnd), 0) FROM new_accounts) AS new_total_balance,
+            (SELECT COALESCE(SUM(balance_vnd), 0) FROM legacy_accounts)
+              - (SELECT COALESCE(SUM(balance_vnd), 0) FROM new_accounts) AS balance_delta;
+          -- Điều kiện PASS: legacy_count = new_plus_quarantine_count AND balance_delta = 0
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Migration Sign-off):**
+            1. Không được phép ấn định ngày Go-Live khi chưa hoàn tất ít nhất **01 lần Dry-run thành công** trên bản sao dữ liệu sản xuất (cùng dung lượng, không dùng dữ liệu mẫu nhỏ).
+            2. Kết quả chạy `reconciliation-check.sql` sau migration thật phải đạt `balance_delta = 0` và có chữ ký xác nhận của cả Trưởng nhóm Kỹ thuật lẫn Kế toán/Vận hành ngân hàng.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi chạy Dry-run T-7 ngày phát hiện 4.200 bản ghi thiếu `tax_id`. Hãy xây dựng quy trình phối hợp với bộ phận vận hành: gửi file 4.200 bản ghi để làm sạch trước ngày Go-Live hay gán giá trị tạm `PENDING_KYC` ở schema mới?
+            - *Biên 2:* Thời gian Dry-run mất 3.5 giờ trong khi cửa sổ bảo trì tối đa ngân hàng cho phép chỉ là 2 giờ. Hãy đề xuất phương án chia nhỏ chuyển đổi (như Dual-write / CDC sync trước dữ liệu lịch sử, đến giờ G chỉ đồng bộ phần chênh lệch delta).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm hỗ trợ nhận hàng trăm phản ánh sau khi ra mắt sản phẩm, nhưng không phân biệt sự cố nghiêm trọng, lỗi thông thường và đề xuất cải tiến; backlog phát triển mới bị gián đoạn liên tục."
+        resolve: "Thiết lập quy trình phân loại đầu vào sau phát hành (Triage Workflow) với SLA rõ ràng: phân tách sự cố nghiêm trọng (P1/P2 cần xử lý khẩn cấp), lỗi thông thường (đưa vào hàng đợi sửa lỗi theo mức ưu tiên), và đề xuất cải tiến (chuyển về backlog sản phẩm để Product Owner đánh giá). Chỉ định vai trò xoay vòng xử lý sự cố (support rotation) để bảo vệ nhịp phát triển tính năng."
+        knowledge: "Giai đoạn vận hành và bảo trì cần phân biệt rõ giữa xử lý sự cố (incident), sửa lỗi phần mềm (defect) và mở rộng sản phẩm (enhancement). Trộn tất cả phản hồi vào cùng một luồng sẽ làm vỡ kế hoạch phát triển và suy giảm hiệu suất đội ngũ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đổ chung 3 luồng công việc hoàn toàn khác bản chất (Incident vận hành, Bug phần mềm thường, Yêu cầu cải tiến) vào một kênh tiếp nhận phẳng không có phân loại và không có cơ chế cách ly (shield) cho đội phát triển tính năng.
+          - **Phản ví dụ gây vỡ Sprint:**
+            - Sau ra mắt, 120 phản ánh đổ về mỗi tuần: có 2 lỗi không thanh toán được (`P1`), 38 lỗi hiển thị lệch dòng (`Bug`), và 80 góp ý *"nên thêm xuất Excel / đổi màu nút"* (`Enhancement`).
+            - Vì mọi phản ánh đều được chuyển thẳng vào chat nhóm Dev với nhãn "Khách hàng vừa báo", cả 6 lập trình viên bỏ dở sprint để trả lời hỗ trợ -> mục tiêu sprint bị trễ 3 tuần liên tiếp.
+
+          ### 2. Hiện vật thực hành: Ma trận Phân loại Triage & Mô hình Support Rotation
+          Thiết lập cổng **Daily Triage (15 phút)** và tách luồng xử lý bằng bảng SLA chuẩn hóa:
+
+          | Loại đầu vào | Tiêu chí nhận diện | Mức SLA phản hồi / xử lý | Luồng đi tiếp & Người quyết định | Có ngắt ngang Sprint hiện tại? |
+          | :--- | :--- | :--- | :--- | :---: |
+          | `P1 - Incident Nghiêm trọng` | Sập hệ thống, mất dữ liệu, lỗi thanh toán/đăng nhập diện rộng không có cách lách | Phản hồi <= 15 phút; Khắc phục <= 4 giờ | **Support Rotation (On-call)** xử lý ngay; lập Post-mortem | **Có** (chỉ ngắt người trực rotation) |
+          | `P2 - Incident / Bug Cao` | Tính năng phụ hỏng, có workaround tạm nhưng ảnh hưởng nhiều người | Phản hồi <= 2 giờ; Vá trong 1-2 ngày | Giao cho kỹ sư đang giữ **Support Rotation** | Không ngắt toàn đội |
+          | `P3/P4 - Lỗi thông thường` | Lỗi giao diện nhẹ, case biên ít gặp | Đưa vào Bug Queue, xử lý trong Sprint kế tiếp | PO & Tech Lead xếp ưu tiên (dùng quỹ 20% sửa bug) | **Không** |
+          | `Enhancement - Cải tiến` | Hành vi hiện tại đúng spec nhưng khách muốn thêm/đổi tính năng mới | Phản hồi ghi nhận <= 2 ngày | Chuyển **Product Backlog** cho PO đánh giá ROI | **Không bao giờ** |
+
+          ```yaml
+          # sprint-capacity-protection.yml
+          support_rotation_policy:
+            rotation_cadence: "1 tuần / 1 kỹ sư (xoay vòng trong đội 6 người)"
+            reserved_maintenance_buffer: "20% sprint capacity"
+            rule_for_feature_devs: "Không nhận ticket hỗ trợ trực tiếp từ chat; mọi phản ánh phải qua cổng Triage"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Post-Launch Flow Health):**
+            1. Đo trong 2 tuần sau khi áp dụng: 100% ticket hỗ trợ được gắn đủ nhãn loại (`incident`, `defect`, `enhancement`); `enhancement` bị chặn không cho vào sprint đang chạy.
+            2. Chỉ số **Sprint Goal Completion** của các kỹ sư làm tính năng mới phục hồi lên >= 80% do không bị gián đoạn chéo.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một khách hàng lớn liên tục gắn mức `P1 Khẩn cấp` cho các đề xuất cải tiến giao diện để ép đội dev làm ngay. Hãy đưa ra quy tắc hạ cấp (downgrade) khách quan dựa trên tiêu chí kỹ thuật trong bảng trên.
+            - *Biên 2:* Tuần đó xảy ra 2 sự cố `P1` lớn khiến kỹ sư trực Support Rotation quá tải không xử lý kịp. Hãy bổ sung cơ chế **Overflow Escalation** (mượn thêm 1 người từ capacity dự phòng 20%, nhưng vẫn giữ nguyên nguyên tắc không kéo cả đội).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một ứng dụng doanh nghiệp đã đưa vào sử dụng nhưng hợp đồng dự án không làm rõ ai phụ trách sửa lỗi bảo hành và ai duyệt yêu cầu cải tiến; các ticket bị chuyển qua lại giữa nhà cung cấp và khách hàng."
+        resolve: "Chuẩn hóa ranh giới bảo hành và bảo trì ngay từ tài liệu bàn giao hoặc phụ lục vận hành: định nghĩa tiêu chí phân biệt lỗi thuộc phạm vi đặc tả đã nghiệm thu (bảo hành) với yêu cầu mới hoặc thay đổi hành vi (bảo trì nâng cấp), quy trình phân xử nhanh khi có tranh chấp và người có thẩm quyền phê duyệt ở cả hai phía."
+        knowledge: "Quy trình bảo trì vận hành bền vững đòi hỏi hợp đồng trách nhiệm và tiêu chí phân loại phạm vi minh bạch giữa nhà cung cấp và khách hàng. Ranh giới mập mờ tạo độ trễ giải quyết sự cố do đùn đẩy trách nhiệm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu định nghĩa ranh giới hợp đồng và tiêu chí kỹ thuật phân biệt **Bảo hành (Warranty/Defect Fix)** với **Bảo trì nâng cấp (Enhancement/Change Request)**; thiếu cơ chế phân xử nhanh khi phát sinh vùng xám.
+          - **Phản ví dụ gây "đá bóng trách nhiệm" (ping-pong tickets):**
+            - Khách hàng mở ticket: *"Xuất báo cáo thuế bị thiếu cột Mã giao dịch ngân hàng, đề nghị sửa trong bảo hành."*
+            - Nhà cung cấp trả lời: *"Trong đặc tả nghiệm thu v1.0 không có cột này, đây là yêu cầu mới cần báo giá bổ sung"* rồi đẩy ticket về khách hàng.
+            - Khách hàng không đồng ý, đẩy ngược lại -> ticket nằm im **19 ngày** không ai sửa vì thiếu bộ tiêu chí đối chiếu và người có thẩm quyền chốt quyết định.
+
+          ### 2. Hiện vật thực hành: Ma trận Phân định Bảo hành vs Bảo trì & Quy trình Phân xử 24h
+          Ký kết phụ lục vận hành đính kèm biên bản bàn giao gồm bảng tiêu chí phân định và luồng phân xử nhanh:
+
+          | Tiêu chí đối chiếu | Thuộc phạm vi **Bảo hành (Warranty)** | Thuộc phạm vi **Bảo trì / Nâng cấp (CR)** |
+          | :--- | :--- | :--- |
+          | Tham chiếu đặc tả đã nghiệm thu (`Baseline Spec v1.0`) | Hệ thống chạy **sai lệch** so với đặc tả hoặc tiêu chí nghiệm thu đã ký | Hệ thống chạy đúng đặc tả cũ nhưng khách hàng muốn **thêm/sửa hành vi** |
+          | Nguyên nhân sự cố | Lỗi mã nguồn, lỗi truy vấn, lỗi bảo mật do đội phát triển tạo ra | Thay đổi luật nhà nước, thay đổi API đối tác ngoài, nhu cầu nghiệp vụ mới |
+          | Chi phí & Phê duyệt | Nhà cung cấp xử lý miễn phí theo SLA bảo hành | Lập báo giá/trừ quỹ giờ bảo trì; cần **PO/Sponsor Khách hàng** duyệt |
+          | Người chịu trách nhiệm xử lý chính | Delivery Lead Nhà cung cấp | Account Manager + PO Khách hàng chốt CR |
+
+          ```markdown
+          ## QUY TRÌNH PHÂN XỬ NHANH TRANH CHẤP PHẠM VI (24H DISPUTE SLA)
+          1. **Nguyên tắc ưu tiên vận hành (Fix-First for Critical):** Nếu ticket là sự cố nghiêm trọng làm gián đoạn nghiệp vụ chính, nhà cung cấp **khắc phục tạm thời ngay** để hệ thống chạy trước, việc đối chiếu chi phí giải quyết sau.
+          2. **Đối chiếu bằng chứng (Trong 24 giờ):** Hai đầu mối duy nhất (**Delivery Manager Nhà cung cấp** + **Product Owner Khách hàng**) họp 15 phút đối chiếu trực tiếp với `Baseline Spec v1.0` & `UAT Sign-off`.
+          3. **Quy tắc vùng xám (Grey Area):** Nếu tài liệu v1.0 viết chung chung chưa rõ, hai bên áp dụng quỹ giờ thay đổi nhỏ linh hoạt (ví dụ 10 giờ/tháng trong gói bảo trì) thay vì treo ticket.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Ticket Flow Audit):**
+            1. Kiểm tra lịch sử các ticket hỗ trợ trong tháng: số lần chuyển qua lại (`ping-pong count`) giữa 2 bên <= 1; không có ticket nào nằm ở trạng thái chờ phân loại phạm vi quá **24 giờ làm việc**.
+            2. Mọi ticket phân loại `CR/Bảo trì nâng cấp` đều gắn tham chiếu mục cụ thể trong `Baseline Spec v1.0` chứng minh nằm ngoài phạm vi gốc.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Sau ngày nghiệm thu 2 tháng, trình duyệt Chrome nâng cấp bảo mật khiến một tính năng xuất PDF cũ bị lỗi không tải được. Hãy xếp loại trường hợp này vào **Bảo hành** hay **Bảo trì thích nghi (Adaptive Maintenance)** dựa trên hợp đồng chuẩn.
+            - *Biên 2:* Khách hàng phát hiện một lỗi nhỏ đã tồn tại từ lúc UAT nhưng không ai để ý lúc ký nghiệm thu, nay hết hạn bảo hành 3 tháng mới báo. Hãy bổ sung điều khoản xử lý lỗi tồn đọng hậu bảo hành vào phụ lục vận hành.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong đợt bảo trì hệ thống đặt lịch, đội sửa lỗi tính ngày hết hạn mà không cập nhật tài liệu nghiệp vụ; người kiểm thử dùng đặc tả cũ và báo lỗi cho hành vi thực tế vừa được phê duyệt."
+        resolve: "Bắt buộc cập nhật tài liệu đặc tả và quy tắc nghiệp vụ (hoặc living documentation gắn với bộ kiểm thử) như một phần của Definition of Done cho mọi hạng mục bảo trì thay đổi hành vi đã duyệt. Thiết lập quy chiếu trực tiếp từ ticket phê duyệt thay đổi tới bộ đặc tả để QA luôn kiểm tra theo phiên bản quy tắc mới nhất."
+        knowledge: "Bảo trì không chỉ là sửa mã nguồn mà còn phải duy trì tính đồng bộ của tài liệu và bộ kiểm thử đặc tả (synchronizing artifacts). Đặc tả lỗi thời làm mất nguồn tham chiếu chuẩn và gây lãng phí thời gian kiểm thử sai lệch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xem tài liệu đặc tả nghiệp vụ là sản phẩm chỉ viết một lần lúc xây dựng ban đầu; khi bảo trì thay đổi hành vi nghiệp vụ, đội chỉ sửa code mà không cập nhật đồng bộ tài liệu và test spec (Synchronizing Artifacts).
+          - **Phản ví dụ gây báo lỗi ngược (False Bug Report):**
+            - Đặc tả cũ `SPEC-EXPIRY v1.0` ghi: *"Lịch hẹn hết hạn sau 24 giờ tính theo giờ hành chính."*
+            - Trong đợt bảo trì, PO duyệt qua ticket `MAINT-412` đổi thành *"hết hạn sau 48 giờ liên tục kể cả cuối tuần"*. Dev sửa code và giao QA kiểm thử hồi quy bản phát hành kế tiếp.
+            - QA mở lại file `SPEC-EXPIRY v1.0` để đối chiếu -> test thấy lịch 30 giờ vẫn còn hiệu lực nên báo lỗi `Bug: Quá 24h chưa hết hạn` -> mất 1 ngày tranh cãi và mở ticket thừa.
+
+          ### 2. Hiện vật thực hành: Definition of Done Bảo trì & Living Documentation
+          Đưa quy tắc đồng bộ hóa tài liệu vào **Definition of Done (DoD)** bắt buộc cho mọi ticket bảo trì làm thay đổi hành vi nghiệp vụ, đồng thời chuyển đặc tả quy tắc cốt lõi sang lưu cùng repo (Living Docs):
+
+          ```markdown
+          ## DEFINITION OF DONE — HẠNG MỤC BẢO TRÌ THAY ĐỔI HÀNH VI
+          Một ticket bảo trì (`MAINT-*`) chỉ được chuyển sang `Done` khi đủ cả 4 điều kiện:
+          - [ ] **Code & Unit/Regression Test:** Đã cập nhật và chạy xanh theo quy tắc mới.
+          - [ ] **Spec Sync (Bắt buộc):** Đã cập nhật tài liệu đặc tả nghiệp vụ (`docs/specs/SPEC-EXPIRY.md`) với `version` mới và lịch sử thay đổi trỏ tới mã ticket `MAINT-*`.
+          - [ ] **QA Test Case Sync:** Đã gắn thẻ `Deprecated` cho test case cũ và cập nhật bộ test hồi quy theo phiên bản spec mới.
+          - [ ] **Single Reference Link:** Ticket `MAINT-*` có liên kết trực tiếp tới commit/trang spec đã cập nhật.
+          ```
+
+          ```markdown
+          <!-- docs/specs/SPEC-EXPIRY.md (Living Spec đặt cạnh code & test) -->
+          # Quy tắc Tính Ngày Hết Hạn Đặt Lịch
+          - **Phiên bản hiệu lực:** `v1.1` (Cập nhật từ `MAINT-412`, PO duyệt: 2026-11-20)
+          - **Quy tắc hiện hành:** Hết hạn sau **48 giờ liên tục** (tính cả Thứ 7, Chủ Nhật) kể từ `created_at`.
+          - **Lịch sử thay đổi:**
+            - `v1.1` (`MAINT-412`): Đổi từ 24h hành chính -> 48h liên tục.
+            - `v1.0` (Initial): Hết hạn sau 24h giờ hành chính.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Artifact Sync Gate):**
+            1. Khi review PR cho ticket bảo trì thay đổi quy tắc nghiệp vụ: kiểm tra diff PR phải có thay đổi đồng thời ở cả `src/**`, `tests/**` và `docs/specs/*.md` (hoặc link bản spec mới được duyệt).
+            2. QA chỉ kiểm thử dựa trên đường dẫn chuẩn duy nhất `docs/specs/` (gắn với nhánh/tag đang test), loại bỏ hoàn toàn các bản PDF/Word đặc tả tải về máy cá nhân từ đầu dự án.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi phải phát hành **Hotfix khẩn cấp** lúc nửa đêm mà chưa kịp viết lại toàn bộ tài liệu chi tiết, làm sao vẫn không đánh mất tính đồng bộ? (Áp dụng cơ chế ghi tối thiểu 3 dòng `Spec Delta` ngay trong PR hotfix và mở ticket phụ `Doc-Sync` SLA 24h sau sự cố).
+            - *Biên 2:* Công ty hiện có 2 nơi lưu đặc tả song song (Confluence và file Markdown trong Git) dẫn tới một nơi cập nhật còn nơi kia lỗi thời. Hãy chỉ định 1 nơi duy nhất làm **Master**, nơi còn lại chỉ đặt liên kết dẫn về Master.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đo lường tiến độ, truy vết quyết định và cải tiến quy trình theo bối cảnh"
+    cases:
+      - index: 0
+        situation: "Nhóm dự án đo tiến độ bằng số lượng task đóng mỗi tuần; các task nhỏ được hoàn thành nhanh trong khi luồng thanh toán quan trọng chưa có bản chạy có thể nghiệm thu."
+        resolve: "Thay đổi thước đo tiến độ từ số lượng đầu việc hoàn thành (output/activity metrics) sang các hạng mục giá trị chạy được đầu-cuối (working increment hoặc vertical slice có thể nghiệm thu), theo dõi tỷ lệ hoàn thành mục tiêu luồng nghiệp vụ chính và thời gian chu kỳ từ lúc bắt đầu đến khi sẵn sàng nghiệm thu."
+        knowledge: "Đo lường tiến độ theo số lượng task nhỏ dễ tạo ảo giác tiến triển (watermelon status) khi những phần tích hợp phức tạp bị dồn lại phía sau. Phần mềm chạy được qua kiểm chứng nghiệm thu mới là thước đo tiến độ tin cậy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đo tiến độ bằng chỉ số hoạt động (Output/Activity Metrics — đếm số task nhỏ đóng được) thay vì giá trị chuyển giao đầu-cuối (Outcome/Working Increment), tạo ra trạng thái **"Dưa hấu" (Watermelon Status: ngoài xanh nhưng trong đỏ)**.
+          - **Phản ví dụ ảo giác tiến độ 80%:**
+            - Tổng backlog có 50 task: 40 task nhỏ (dựng khung UI tĩnh, viết entity CRUD, cấu hình logger, tạo trang giới thiệu) đóng xong trong 3 tuần đầu -> báo cáo tiến độ **80% Xanh**.
+            - 10 task còn lại là tích hợp cổng thanh toán, xử lý webhook bất đồng bộ, đối soát giao dịch và test E2E. Đến tuần cuối mới ghép lại -> toàn bộ luồng thanh toán **0% chạy được để nghiệm thu**.
+
+          ### 2. Hiện vật thực hành: Bảng Đo Tiến độ Theo Vertical Slice (Working Increment)
+          Thay biểu đồ đếm task bằng bảng theo dõi tiến độ theo **Lát cắt dọc chạy được đầu-cuối (E2E Demoable Slice)**:
+
+          | Luồng nghiệp vụ giá trị (Vertical Slice) | Tiêu chí "Xong thật" (Working Increment) | Cách đo cũ (Đếm task) | Cách đo mới (Theo lát cắt nghiệm thu) | Trạng thái thực tế |
+          | :--- | :--- | :---: | :--- | :---: |
+          | `VS-01`: Xem giỏ hàng & chọn địa chỉ | Chạy từ UI -> API -> DB trên staging, PO bấm được | 12/12 task (100%) | Đã demo & PO ký nghiệm thu trên staging | **DONE (100%)** |
+          | `VS-02`: Thanh toán QR nội địa đầu-cuối | Tạo đơn -> quét QR sandbox -> nhận webhook -> cập nhật `PAID` + xuất biên lai | 8/10 task (80% - mới xong UI & DB) | Chưa nhận được webhook thành công trên staging | **IN PROGRESS (0% nghiệm thu)** |
+          | `VS-03`: Hoàn tiền & Hủy đơn | Hủy đơn -> gọi API hoàn tiền -> cộng lại tồn kho | 5/8 task (62%) | Chưa có bản chạy đầu-cuối | **NOT DEMOABLE** |
+
+          ```markdown
+          ## QUY TẮC BÁO CÁO TIẾN ĐỘ SPRINT REVIEW
+          - **Chỉ số chính:** `Accepted Vertical Slices` (Số luồng giá trị chạy trọn vẹn đầu-cuối được PO xác nhận trên staging) + `Slice Cycle Time`.
+          - **Cấm báo cáo % hoàn thành dựa trên số sub-task nội bộ** (`FE xong 90%`, `BE xong 85%`) nếu các phần chưa tích hợp và chưa chạy được luồng chính.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Increment Verification):**
+            1. Trong buổi Sprint Review cuối mỗi chu kỳ, chỉ tính là hoàn thành đối với các lát cắt `VS-*` mà PO tự thao tác chạy thông suốt từ đầu đến cuối trên staging (không demo slide hay mock cục bộ).
+            2. Nếu `VS-02` bị tắc ở bước tích hợp webhook suốt 2 tuần không chuyển sang `DONE`, bảng đo mới phải lập tức báo **ĐỎ** ngay từ tuần 2 để cả đội tập trung gỡ nút thắt thay vì chờ đến cuối dự án.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Luồng thanh toán quá lớn (hỗ trợ cả QR, Thẻ quốc tế, Trả góp, Ví điện tử) không thể xong trọn vẹn trong 1 sprint 2 tuần. Hãy chia dọc thành các lát cắt nhỏ hơn (`VS-02a`: Thanh toán QR nội địa đầu-cuối xong trong Sprint 1 -> `VS-02b`: Thẻ quốc tế ở Sprint 2) thay vì chia ngang theo tầng FE/BE.
+            - *Biên 2:* Đội có 1 task nghiên cứu hạ tầng (Tech Enabler) không có màn hình UI cho PO bấm thử. Hãy xác định tiêu chí nghiệm thu chạy được cho Tech Enabler (ví dụ: pipeline deploy staging tự động hoặc load test đạt ngưỡng) để không rơi lại vào thói quen báo cáo cảm tính.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Đội phát triển báo cáo tỉ lệ test PASS rất cao nhưng không ghi các yêu cầu chưa có test; ban điều hành hiểu sai rằng phần mềm đã sẵn sàng dù nhiều quy tắc ngoại lệ chưa được kiểm chứng."
+        resolve: "Báo cáo chất lượng phải đi kèm ma trận độ bao phủ yêu cầu (Requirements Coverage) bên cạnh tỷ lệ test PASS: nêu rõ bao nhiêu phần trăm quy tắc nghiệp vụ và kịch bản ngoại lệ đã có test case thiết kế và đã được chạy trên bản dựng mới nhất, đồng thời liệt kê công khai các vùng chưa kiểm chứng và rủi ro còn lại."
+        knowledge: "Tỷ lệ kiểm thử đạt (test pass rate) trên một tập kịch bản chưa đầy đủ không thể hiện mức độ sẵn sàng phát hành của phần mềm. Báo cáo trung thực phải phản ánh cả phần đã kiểm chứng lẫn khoảng trống phạm vi chưa được kiểm tra."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Báo cáo chỉ số cục bộ gây hiểu lầm (`Pass Rate = Passed / Executed Tests`) mà che giấu mẫu số quan trọng nhất là **Tổng số yêu cầu và kịch bản ngoại lệ cần kiểm chứng (Requirements & Edge-Case Coverage)**.
+          - **Phản ví dụ con số đẹp nhưng sản phẩm chưa sẵn sàng:**
+            - Dự án có **40 quy tắc nghiệp vụ** (20 luồng chính + 20 quy tắc ngoại lệ/hoàn tiền/khóa quyền).
+            - QA mới kịp viết và chạy test cho 20 luồng chính (tổng 50 test case), trong đó 49 PASS, 1 FAIL nhẹ -> báo cáo gửi sếp: **"Tỷ lệ Test PASS: 98% (49/50) — Sẵn sàng ra mắt!"**
+            - **Sự thật bị che khuất:** 20 quy tắc ngoại lệ (50% phạm vi nghiệp vụ rủi ro cao) **chưa có 1 test case nào**, thực chất độ bao phủ yêu cầu mới đạt **50%** -> nếu phát hành ngay, lỗi ngoại lệ sẽ bùng phát trên production.
+
+          ### 2. Hiện vật thực hành: Báo cáo Chất lượng Trung thực (Pass Rate + Coverage Matrix)
+          Chuẩn hóa mẫu báo cáo gửi Ban điều hành bắt buộc hiển thị **song hành** cả Tỷ lệ Pass và Độ bao phủ Yêu cầu/Ngoại lệ:
+
+          | Nhóm yêu cầu nghiệp vụ | Tổng số quy tắc (`Total`) | Đã có Test & Đã chạy (`Covered`) | Độ bao phủ (`Coverage %`) | Tỷ lệ PASS trên phần đã chạy | Vùng chưa kiểm chứng & Rủi ro còn lại |
+          | :--- | :---: | :---: | :---: | :---: | :--- |
+          | Luồng chính (Happy Path) | 20 | 20 | **100%** | 98% (49/50) | 1 lỗi UI nhẹ ở màn hình xác nhận |
+          | Quy tắc ngoại lệ & Biên (Hết hạn, hoàn tiền, hủy, trùng lặp) | 20 | 4 | **20%** | 100% (8/8) | **CHƯA TEST 16 quy tắc** (hoàn tiền một phần, timeout cổng thanh toán, khóa tài khoản) -> **BLOCKER RELEASE** |
+          | Yêu cầu phi chức năng (Tải cao, Bảo mật) | 5 | 2 | **40%** | 100% (2/2) | Chưa chạy Load Test 150 TPS & Pentest phân quyền |
+          | **TỔNG HỢP PHÁT HÀNH** | **45** | **26** | **57.8%** | **98.3%** | **KHÔNG ĐẠT NGƯỠNG GO-LIVE (Cần Coverage >= 100% nhóm Critical)** |
+
+          ```yaml
+          # release-quality-gate.yml
+          release_readiness_criteria:
+            min_test_pass_rate_percent: 98.0
+            min_critical_requirements_coverage_percent: 100.0
+            min_edge_case_coverage_percent: 95.0
+            skipped_or_disabled_tests_allowed: 0
+            mandatory_untested_risk_disclosure: true
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Executive Quality Gate):**
+            1. Mọi báo cáo QA gửi lên quản lý/ban điều hành đều phải đi kèm công thức 2 vế: `Pass Rate` **VÀ** `Requirements Coverage` (không được chỉ gửi một con số % Pass).
+            2. Hệ thống phát hành chỉ chuyển sang `Go-Live Ready` khi tất cả 4 chỉ số trong `release-quality-gate.yml` cùng đạt chuẩn (`Coverage nhóm Critical & Ngoại lệ = 100%`).
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Một số lập trình viên gắn `@Disabled` / `test.skip` vào 12 test case đang lỗi để pipeline CI báo xanh `100% PASS`. Hãy giải thích cách kiểm tra `skipped_or_disabled_tests_allowed: 0` phát hiện và chặn hành vi làm đẹp số liệu này.
+            - *Biên 2:* PO vừa bổ sung 3 quy tắc ngoại lệ mới 2 ngày trước khi phát hành nhưng chưa kịp cập nhật vào bảng `Total`. Làm sao quy trình truy vết từ Ticket -> Ma trận Coverage tự động tăng mẫu số `Total` từ 45 lên 48 để không bị ảo giác 100%?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong dự án liên phòng ban, người phụ trách nghiệp vụ đổi liên tục nhưng quyết định thay đổi phạm vi không được lưu; nhóm triển khai lặp lại tranh luận đã chốt ở các vòng họp trước."
+        resolve: "Lưu trữ mọi quyết định chốt phạm vi và thay đổi nghiệp vụ dưới dạng nhật ký quyết định (Decision Log / ADR) ghi rõ ngày tháng, bối cảnh, các phương án đã cân nhắc, người phê duyệt và lý do chọn, đặt ở nơi mọi phòng ban mới tham gia đều tra cứu được. Khi nhân sự phụ trách thay đổi, dùng nhật ký này làm tài liệu bàn giao chuẩn."
+        knowledge: "Truy vết quyết định (Decision Traceability) giúp tổ chức giữ tri thức thể chế khi nhân sự luân chuyển trong các dự án dài hoặc liên phòng ban. Không lưu lại lý do quyết định khiến đội ngũ mất thời gian lặp lại tranh luận cũ và dễ đảo ngược quyết định đúng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tri thức quyết định chỉ nằm trong trí nhớ của cá nhân tham dự họp (Tribal Knowledge) mà thiếu kho lưu trữ bất biến kèm **bối cảnh + lý do từ chối các phương án khác**.
+          - **Phản ví dụ gây vòng lặp tranh luận vô tận:**
+            - Tháng 1: Đại diện phòng Tài chính (Chị A) cùng Dev chốt **không cho sửa hóa đơn đã phát hành, mà phải xuất hóa đơn điều chỉnh** vì ràng buộc thông tư thuế.
+            - Tháng 3: Anh B thay Chị A tiếp quản dự án. Không có Decision Log, Anh B hỏi *"Sao không cho bấm Sửa trực tiếp hóa đơn cho tiện?"* -> 3 phòng ban họp lại 2 tiếng tranh luận lại từ đầu, thậm chí suýt sửa code vi phạm luật thuế nếu Tech Lead không nhớ mang máng cuộc họp tháng 1.
+
+          ### 2. Hiện vật thực hành: Nhật ký Quyết định (Decision Log / ADR-SDR) & Quy tắc Bàn giao
+          Duy trì bảng tổng hợp `DECISION_LOG.md` đặt tại trang chủ không gian dự án dùng chung cho mọi phòng ban, kèm chi tiết từng quyết định theo mẫu sau:
+
+          | Decision ID | Ngày chốt | Chủ đề quyết định | Người phê duyệt (Accountable) | Trạng thái | Tóm tắt quyết định & Lý do cốt lõi |
+          | :--- | :--- | :--- | :--- | :---: | :--- |
+          | `DEC-014` | 2026-09-15 | Hóa đơn đã phát hành không được sửa trực tiếp | Trưởng phòng Tài chính + Legal | `ACCEPTED` | Bắt buộc xuất hóa đơn điều chỉnh theo quy định thuế; giữ toàn vẹn sổ kế toán |
+          | `DEC-019` | 2026-10-22 | Tạm hoãn tích hợp SAP sang Pha 2 | Sponsor + PO Liên phòng ban | `ACCEPTED` | Giữ tiến độ Go-live Pha 1; Pha 1 xuất file CSV chuẩn SAP |
+
+          ```markdown
+          ## MẪU BẢN GHI QUYẾT ĐỊNH — DEC-014
+          - **Trạng thái:** `ACCEPTED` | **Ngày:** 2026-09-15 | **Thay thế cho:** (Không có)
+          - **Người tham gia & Phê duyệt:** Chị A (Tài chính - Approver), Anh C (Pháp chế), Tech Lead
+          - **Bối cảnh (Context):** Vận hành muốn sửa nhanh sai sót trên hóa đơn đã xuất cho khách doanh nghiệp.
+          - **Các phương án đã cân nhắc:**
+            1. *Cho phép Admin sửa trực tiếp bản ghi hóa đơn:* Bị loại — vi phạm quy định lưu vết thuế điện tử và làm lệch đối soát với cổng cơ quan thuế.
+            2. *Khóa bất biến + Tạo hóa đơn điều chỉnh/thay thế:* **ĐƯỢC CHỌN** — đúng pháp lý, truy vết được lịch sử điều chỉnh.
+          - **Hệ quả chấp nhận (Consequences):** Tăng thêm 1 màn hình lập biên bản điều chỉnh (4 man-days).
+          - **Điều kiện xem xét lại (Revisit Criteria):** Chỉ mở lại tranh luận nếu Thông tư thuế thay đổi hoặc có dữ liệu nghiệp vụ mới chưa được xét ở mục trên.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Governance & Onboarding Check):**
+            1. Mọi nhân sự mới tiếp nhận vai trò đại diện phòng ban bắt buộc đọc `DECISION_LOG.md` trong buổi bàn giao 30 phút trước khi tham gia cuộc họp chốt phạm vi đầu tiên.
+            2. Trong mọi cuộc họp dự án, nếu có đề xuất lật lại quyết định cũ (`DEC-*`): chủ tọa kiểm tra xem có **dữ kiện mới** nào không nằm trong mục `Context` không; nếu không có -> giữ nguyên quyết định cũ trong 2 phút, không họp tranh luận lại.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Khi có sự thay đổi luật thực sự làm mục `Context` của `DEC-014` hết hiệu lực, quy trình xử lý chuẩn không phải là **xóa hoặc sửa đè `DEC-014`**, mà là tạo `DEC-032` có trạng thái `Supersedes DEC-014` và đổi trạng thái `DEC-014` thành `SUPERSEDED`. Hãy giải thích vì sao cần giữ lịch sử bất biến này.
+            - *Biên 2:* Trong một cuộc họp 4 phòng ban kéo dài 1 giờ với 3 quyết định chốt nhanh qua lời nói, ai chịu trách nhiệm ghi `DEC-*` và gửi xác nhận trong vòng 24h? (Gợi ý: giao cố định cho BA/PM trong biên bản họp cuối buổi).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một sản phẩm khởi nghiệp thay đổi yêu cầu hằng tuần theo phản hồi khách hàng; nhóm giữ kế hoạch chi tiết cố định từ đầu quý và ngày càng dành nhiều thời gian cập nhật bảng kế hoạch hơn thử nghiệm tính năng."
+        resolve: "Điều chỉnh quy trình từ lập kế hoạch chi tiết cố định dài hạn sang quy trình lặp ngắn (Iterative / Agile với chu kỳ 1–2 tuần): chỉ giữ lộ trình định hướng tổng quát theo mục tiêu quý, còn chi tiết công việc chỉ lập cho chu kỳ gần nhất và ưu tiên kiểm chứng giả thuyết sản phẩm nhanh với người dùng thật."
+        knowledge: "Quy trình phát triển phải tương thích với mức độ bất định của yêu cầu (requirement volatility): khi nhu cầu thay đổi hằng tuần, lập kế hoạch chi tiết quá xa gây lãng phí công sức bảo trì kế hoạch thay vì học hỏi từ phản hồi thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng kế hoạch dự đoán chi tiết dài hạn (Predictive/Waterfall Gantt 12 tuần) vào môi trường có độ bất định yêu cầu cực cao (Product Discovery / Startup thay đổi hằng tuần), dẫn tới lãng phí quản trị (Planning Waste).
+          - **Phản ví dụ lãng phí công sức bảo trì kế hoạch:**
+            - Đầu quý, nhóm lập bảng Gantt chi tiết **90 ngày** chia nhỏ từng màn hình và task cho 6 người.
+            - Tuần 2: Phỏng vấn 10 khách hàng thấy luồng đặt lịch phức tạp không ai dùng -> đổi hướng sang luồng đặt nhanh 1 bước.
+            - PM mất **6 giờ mỗi tuần** sửa lại toàn bộ dependency, ước lượng ngày và biểu đồ Gantt cho 10 tuần còn lại, trong khi tuần 3 khách hàng lại phản hồi đổi tiếp -> bảng kế hoạch luôn lỗi thời ngay sau khi vừa sửa xong.
+
+          ### 2. Hiện vật thực hành: Khung Rolling-Wave Planning 2 Tầng & Thẻ Giả thuyết Sản phẩm
+          Chuyển sang lập kế hoạch kiểu sóng cuốn (Rolling-Wave Planning): **Cố định mục tiêu kinh doanh theo quý — Chỉ lập chi tiết công việc theo chu kỳ 1-2 tuần**:
+
+          | Tầm nhìn kế hoạch | Độ chi tiết cho phép | Tần suất cập nhật | Mục tiêu sử dụng |
+          | :--- | :--- | :--- | :--- |
+          | **Tầng Quý (12 tuần)** | Chỉ ghi **3 Mục tiêu/Kết quả (Outcomes)** (VD: *"Đạt 200 đơn lặp lại/tuần"*), không liệt kê task kỹ thuật chi tiết | Mỗi tháng / Khi pivot lớn | Định hướng chung cho ban điều hành & nhà đầu tư |
+          | **Tầng Chu kỳ ngắn (Sprint 1-2 tuần)** | Lập task chi tiết + AC cho **duy nhất tuần/sprint hiện tại** | Cố định trong 1-2 tuần để dev tập trung code & ship | Thực thi, giao bản chạy thật & đo phản hồi người dùng |
+          | **Backlog tương lai (> 2 tuần)** | Chỉ giữ 1 dòng ý tưởng/giả thuyết thô, chưa phân rã task | Sắp xếp lại cuối mỗi tuần dựa trên số liệu thực tế | Chuẩn bị đầu vào cho Sprint kế tiếp |
+
+          ```markdown
+          ## MẪU THẺ THỬ NGHIỆM GIẢ THUYẾT (THAY CHO TASK PLAN DÀI HẠN)
+          - **Giả thuyết (Hypothesis):** Rút gọn form đăng ký từ 5 bước xuống 1 bước nhập SĐT sẽ tăng tỷ lệ hoàn tất từ 22% lên >= 40%.
+          - **Phạm vi thử nghiệm 1 tuần (Timebox):** Chỉ làm cho luồng Mobile Web (không cần làm Admin Config phức tạp).
+          - **Chỉ số quyết định (Success Metric sau 7 ngày đo trên người dùng thật):**
+            - Nếu Completion Rate >= 38% -> Giữ lại và hoàn thiện luồng chính ở tuần sau.
+            - Nếu < 30% -> Loại bỏ code thử nghiệm, chuyển sang giả thuyết khác (0 lãng phí lập kế hoạch 10 tuần).
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Agility & Planning Overhead Check):**
+            1. Đo lại thời gian đội ngũ dành cho việc cập nhật tài liệu kế hoạch dài hạn: giảm từ > 6 giờ/tuần xuống **< 45 phút/tuần** (chỉ làm buổi Sprint Planning 1-2 tuần và rà soát Backlog).
+            2. Đảm bảo mỗi chu kỳ 1-2 tuần đều xuất bản được ít nhất 1 bản tăng trưởng chạy thật đến tay nhóm người dùng thử nghiệm để thu thập số liệu thay vì chỉ xem bảng kế hoạch.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Nhà đầu tư hoặc khách hàng doanh nghiệp vẫn đòi xem lộ trình 3 tháng trước khi ký hợp đồng. Hãy dùng **Now / Next / Later Outcome Roadmap** để trình bày định hướng 3 tháng mà không tự trói tay bằng ngày giờ từng task nhỏ.
+            - *Biên 2:* Khách hàng thay đổi ý ngay *giữa tuần* khi sprint 1 tuần đang chạy dở. Hãy đặt quy tắc bảo vệ chu kỳ ngắn: trừ sự cố khẩn cấp, mọi thay đổi mới vào hàng đợi cho đầu tuần kế tiếp (chờ tối đa 3-4 ngày) để tránh gián đoạn liên tục.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dự án xử lý hồ sơ pháp lý cần bằng chứng phê duyệt và truy vết phiên bản; việc giảm bớt tài liệu để giao hàng nhanh khiến nhóm không chứng minh được ai chấp thuận thay đổi ở thời điểm phát hành."
+        resolve: "Xác định mức tài liệu tối thiểu bắt buộc (Lightweight Compliance) cho bối cảnh pháp lý: tự động hóa dấu vết phê duyệt ngay trên công cụ quản lý mã và quy trình phát hành (PR approval bắt buộc từ người có thẩm quyền, liên kết ticket thay đổi, tag phiên bản phát hành và nhật ký kiểm toán không sửa được) thay vì soạn văn bản rườm rà nhưng vẫn đủ bằng chứng kiểm toán."
+        knowledge: "Cắt giảm quy trình để tăng tốc không đồng nghĩa với xóa bỏ truy vết trong môi trường có ràng buộc pháp lý. Cách tiếp cận đúng là nhúng cơ chế lưu dấu phê duyệt và truy vết phiên bản trực tiếp vào công cụ phát triển và phát hành tự động."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hiểu nhầm tinh gọn quy trình (Agile/Lightweight) là xóa bỏ toàn bộ dấu vết phê duyệt và truy vết phiên bản, thay vì chuyển đổi từ "tài liệu giấy/Word thủ công nặng nề" sang **"tuân thủ nhúng tự động trong công cụ (Compliance-as-Code)"**.
+          - **Phản ví dụ trượt kiểm toán pháp lý:**
+            - Để tăng tốc, nhóm tắt quy tắc PR review, cho phép merge trực tiếp vào nhánh chính và deploy thủ công bằng tay lên server mà không gắn tag hay liên kết ticket.
+            - 6 tháng sau, thanh tra pháp lý yêu cầu chứng minh ai đã phê duyệt thay đổi quy tắc lưu trữ hồ sơ bản án ở bản phát hành `2026.08.15`. Nhóm chỉ có vài tin nhắn Slack rời rạc không đủ giá trị pháp lý -> bị đánh lỗi kiểm soát nội bộ nghiêm trọng.
+
+          ### 2. Hiện vật thực hành: Cấu hình Lightweight Compliance (Compliance-as-Code)
+          Không cần viết hồ sơ Word dài dòng, thay thế bằng quy trình tự động thu thập đủ 4 bằng chứng kiểm toán bất biến ngay trên Git + CI/CD + Issue Tracker:
+
+          ```yaml
+          # .github/compliance-policy.yml (Áp dụng qua Branch Protection + CI Audit Gate)
+          branch_protection_main:
+            require_pull_request: true
+            dismiss_stale_reviews: true
+            required_approving_review_count: 2
+            require_code_owner_approval: true # Codeowners gồm Tech Lead + Legal/Compliance Owner cho thư mục nhạy cảm
+            disallow_author_self_merge: true
+
+          ci_compliance_checks:
+            - check: "ticket_link_check"
+              rule: "Tiêu đề PR phải chứa mã ticket [LEGAL-xxx] có trạng thái Approved trên Jira"
+            - check: "immutable_release_evidence"
+              rule: "Mỗi Git Tag phát hành tự động xuất file audit-evidence-<tag>.json lưu trên WORM storage (chỉ đọc)"
+          ```
+
+          | Bằng chứng kiểm toán yêu cầu | Cách làm nặng nề cũ (Bị nhóm bỏ) | Cách làm Lightweight Compliance (Tự động, < 2 phút/PR) |
+          | :--- | :--- | :--- |
+          | Ai yêu cầu & duyệt thay đổi nghiệp vụ? | Soạn Word 10 trang xin ký tay | Ticket `[LEGAL-xxx]` trên Jira (ghi lịch sử chuyển trạng thái `Approved by Legal`) |
+          | Ai kiểm tra và duyệt mã nguồn? | In biên bản review code | GitHub PR Approval log (bất biến, tách người viết != người duyệt) |
+          | Bản nào đang chạy lúc phát hành? | Điền Excel thủ công | Git Tag ký số + Artifact SHA-256 + Release log tự sinh từ CI |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Automated Audit Readiness):**
+            1. Thử tạo một PR sửa logic hồ sơ pháp lý mà thiếu mã `[LEGAL-xxx]` hoặc chưa có chữ ký từ `CODEOWNERS` pháp chế: pipeline CI và GitHub phải khóa nút Merge.
+            2. Chạy kiểm thử xuất gói kiểm toán cho một đợt phát hành bất kỳ: trong dưới **2 phút**, xuất được file `audit-evidence-<tag>.json` liệt kê đủ từng commit -> ticket -> người duyệt nghiệp vụ -> người duyệt kỹ thuật -> kết quả test CI.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Thanh tra viên bên ngoài không có tài khoản GitHub/Jira nội bộ để vào xem trực tiếp. Hãy thiết kế bước trong pipeline CI tự động tổng hợp bảng `audit-evidence-<tag>.pdf/.csv` ký hash đính kèm vào hồ sơ phát hành.
+            - *Biên 2:* Người đại diện Pháp chế nằm trong `CODEOWNERS` đi nghỉ phép 1 tuần. Hãy cấu hình danh sách dự phòng tối thiểu 2 người trong nhóm `@legal-approvers` để không làm tắc nghẽn giao hàng mà vẫn giữ đúng thẩm quyền phê duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Nhóm vừa kết thúc một dự án dài với nhiều lỗi tích hợp ở giai đoạn cuối; buổi tổng kết chỉ nêu số giờ làm thêm mà không ghi nguyên nhân, hành động cải tiến hay ai theo dõi hiệu quả ở dự án tiếp theo."
+        resolve: "Cấu trúc lại buổi tổng kết (Retrospective / Post-mortem) theo hướng không đổ lỗi và hướng hành động: phân tích nguyên nhân gốc rễ (5 Whys) của lỗi tích hợp muộn, chốt tối đa 2–3 hành động cải tiến quy trình cụ thể, gán người phụ trách theo dõi (owner) cùng chỉ số kiểm chứng hiệu quả ở chu kỳ đầu của dự án tiếp theo."
+        knowledge: "Cải tiến quy trình liên tục (Continuous Process Improvement) chỉ tạo ra thay đổi thực chất khi bài học kinh nghiệm chuyển hóa thành hành động cụ thể có người chịu trách nhiệm và được kiểm tra lại việc thực thi ở chu kỳ sau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Buổi tổng kết (Retrospective) chỉ dừng ở mức "kể khổ/liệt kê triệu chứng" (*"dự án làm thêm 320 giờ OT"*) mà không phân tích nguyên nhân hệ thống (Systemic Root Cause) và không chuyển hóa thành hành động cải tiến có người chịu trách nhiệm theo dõi (Actionable Ownership).
+          - **Phản ví dụ lặp lại sai lầm qua nhiều dự án:**
+            - Dự án A: Tuần cuối làm thêm 320 giờ OT vì lỗi tích hợp API-DB. Tổng kết ghi: *"Lần sau cố gắng test sớm hơn và phối hợp tốt hơn"* — không ghi ai làm, làm gì cụ thể, và không có bước kiểm tra.
+            - Dự án B (3 tháng sau): Cũng chính đội ngũ đó lại giữ nhánh riêng 4 tuần không tích hợp -> cuối dự án tiếp tục làm thêm 280 giờ OT vì đúng lỗi cũ.
+
+          ### 2. Hiện vật thực hành: Biên bản Blameless Post-Mortem (5 Whys) & Kế hoạch Hành động Cải tiến
+          Tổ chức buổi Retrospective (60 phút) theo nguyên tắc **Không đổ lỗi cá nhân (Blameless)** và chốt đúng **2-3 Action Items SMART** đưa thẳng vào backlog khởi động dự án sau:
+
+          ```markdown
+          ## PHÂN TÍCH NGUYÊN NHÂN GỐC RỄ (5 WHYS) — LỖI TÍCH HỢP MUỘN DỰ ÁN A
+          - **Triệu chứng:** Phát sinh 42 lỗi lệch hợp đồng API/DB ở tuần cuối, tốn 320 giờ OT khắc phục.
+          - **Why 1:** Tại sao cuối dự án mới phát hiện 42 lỗi lệch? -> Vì tuần cuối mới ghép code nhánh Backend, Frontend và DB với nhau.
+          - **Why 2:** Tại sao lại chờ đến tuần cuối mới ghép? -> Vì các nhóm phát triển trên 3 nhánh riêng suốt 5 tuần không merge vào nhánh chính.
+          - **Why 3:** Tại sao không merge sớm hằng ngày? -> Vì đầu dự án không chốt OpenAPI contract và không có CI chạy kiểm thử tích hợp tự động cho từng PR.
+          - **Nguyên nhân gốc rễ (Quy trình):** Thiếu hợp đồng giao diện sớm (Contract-First) và thiếu cổng tích hợp liên tục theo chu kỳ ngắn.
+          ```
+
+          | ID | Hành động cải tiến quy trình cụ thể (Tối đa 3 mục) | Chủ sở hữu (Owner) | Mốc áp dụng | Chỉ số kiểm chứng hiệu quả ở dự án tiếp theo |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `ACT-01` | Bắt buộc chốt OpenAPI + DB schema ở Tuần 1 của mọi dự án mới trước khi mở nhánh tính năng | Tech Lead | Tuần 1 Dự án B | 100% endpoint lõi có file `openapi.yaml` được duyệt trước Sprint 1 |
+          | `ACT-02` | Thiết lập CI pipeline chạy contract/integration test mỗi PR & giới hạn tuổi nhánh <= 2 ngày | DevOps + Backend Lead | Tuần 1 Dự án B | Tuổi nhánh trung bình <= 2 ngày; 0 nhánh sống > 5 ngày |
+          | `ACT-03` | Thêm buổi kiểm tra tích hợp đầu-cuối cuối mỗi Sprint 2 tuần (không chờ cuối dự án) | QA Lead + PM | Cuối mỗi Sprint Dự án B | Số lỗi tích hợp phát sinh ở tuần bàn giao giảm >= 70% |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng (Improvement Follow-through):**
+            1. Đưa `ACT-01..03` thành các ticket chính thức trong **Sprint 0 / Tuần 1** của Dự án B (không để nằm chết trong file biên bản họp cũ).
+            2. Cuối Sprint 1 của Dự án B, PM/Tech Lead dành 10 phút kiểm tra lại 3 chỉ số ở cột cuối: nếu tuổi nhánh vẫn > 5 ngày hoặc chưa có `openapi.yaml`, bật cảnh báo đỏ ngay ở tuần 2 thay vì chờ đến cuối dự án.
+          - **Case biên tự thực hành:**
+            - *Biên 1:* Trong buổi tổng kết, thành viên ngại nói thật nguyên nhân vì sợ bị đánh giá KPI cuối năm. Hãy áp dụng **Prime Directive của Retrospective** và tách rõ dữ liệu đánh giá hệ thống quy trình khỏi đánh giá cá nhân.
+            - *Biên 2:* Hành động `ACT-02` cần 3 ngày để dựng CI container nhưng PM Dự án B muốn cắt đi để "code tính năng cho kịp tiến độ". Hãy dùng dữ liệu `320 giờ OT` của Dự án A để tính ROI chứng minh 3 ngày đầu tư giúp tiết kiệm hàng trăm giờ sửa lỗi cuối kỳ.
+        readmeRelated:
+          anchorList: []

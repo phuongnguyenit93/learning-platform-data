@@ -1,0 +1,1540 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Chuẩn bị môi trường, dữ liệu, cô lập và đồng bộ thời gian"
+    cases:
+      - index: 0
+        situation: "Một nhóm kiểm thử ứng dụng Java chuẩn bị chạy regression trên staging nhưng môi trường này dùng phiên bản schema mới hơn ứng dụng đang kiểm tra; các test tạo đơn hàng lỗi hàng loạt dù luồng nghiệp vụ không đổi. Nhóm cần xác định bằng chứng về phiên bản ứng dụng, schema, cấu hình và cách kiểm tra tính sẵn sàng của môi trường trước đợt chạy."
+        resolve: "Trước khi khởi chạy regression, cần chặn pipeline bằng cổng kiểm tra sẵn sàng môi trường (environment readiness gate): thu thập và đối chiếu mã commit/version build của ứng dụng Java với lịch sử migration trên database (như bảng flyway_schema_history hoặc DATABASECHANGELOG của Liquibase) cùng tệp cấu hình môi trường (application-*.yml, biến môi trường). Nếu schema đi trước mã nguồn đang kiểm tra, phải khôi phục staging về snapshot schema tương thích hoặc triển khai bản build khớp với migration trước khi chạy lại; đồng thời lưu metadata bộ ba (app version, schema version, config checksum) vào báo cáo đợt test để tách biệt lỗi lệch môi trường với lỗi nghiệp vụ."
+        knowledge: "Tính tái lập của kiểm thử phụ thuộc vào sự tương thích đồng bộ giữa mã nguồn ứng dụng, lược đồ dữ liệu và cấu hình triển khai. Khi schema database tiến trước ứng dụng (forward-incompatible schema drift như thêm cột NOT NULL hoặc đổi tên cột/bảng), các truy vấn ORM/SQL sẽ lỗi hàng loạt dù logic không đổi. Do đó, kiểm tra điều kiện tiên quyết (pre-flight check) và lưu dấu vết phiên bản môi trường (environment provenance) là nguyên tắc bắt buộc trước khi thực thi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Môi trường staging đã chạy trước script migration schema (ví dụ `V14__require_tax_code_not_null.sql` thêm cột `tax_code NOT NULL` vào bảng `orders`), trong khi artifact ứng dụng Java đang test vẫn ở commit cũ (`V13`) chưa gán giá trị `tax_code` khi `INSERT`.
+          - **Phản ví dụ gây lỗi dây chuyền:**
+            ```sql
+            -- Schema trên staging (V14) đi trước ứng dụng (V13):
+            ALTER TABLE orders ADD COLUMN tax_code VARCHAR(32) NOT NULL;
+            -- Ứng dụng bản cũ gửi câu lệnh: INSERT INTO orders(id, customer_id, total) VALUES (...);
+            -- Kết quả: ERROR: null value in column "tax_code" violates not-null constraint
+            ```
+            Nếu pipeline không kiểm tra tương thích trước khi chạy, hàng trăm test tạo đơn hàng cùng đỏ hàng loạt và bị hiểu nhầm là lỗi nghiệp vụ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Environment Readiness Gate + Provenance Script)
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # Cấu hình kỳ vọng cho bản build đang kiểm thử
+          EXPECTED_APP_COMMIT="${GITHUB_SHA:?Thiếu GITHUB_SHA}"
+          MAX_SUPPORTED_SCHEMA_VERSION="${EXPECTED_SCHEMA_VERSION:?Thiếu EXPECTED_SCHEMA_VERSION}"
+          ACTUATOR_URL="${STAGING_URL:-https://staging.internal}/actuator/info"
+
+          # 1. Thu thập bằng chứng phiên bản ứng dụng & cấu hình đang chạy trên staging
+          APP_INFO_JSON="$(curl -fsS "$ACTUATOR_URL")"
+          LIVE_COMMIT="$(echo "$APP_INFO_JSON" | jq -r '.git.commit.id')"
+          LIVE_PROFILE="$(echo "$APP_INFO_JSON" | jq -r '.activeProfiles | join(",")')"
+
+          # 2. Truy vấn bằng chứng phiên bản schema thực tế từ Flyway
+          LIVE_SCHEMA_VERSION="$(psql "$STAGING_DB_URL" -tAc \
+            "SELECT version FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1;")"
+
+          # 3. Lưu hồ sơ provenance đính kèm vào báo cáo đợt chạy
+          cat <<EOF > environment-provenance.json
+          {
+            "expectedCommit": "$EXPECTED_APP_COMMIT",
+            "liveAppCommit": "$LIVE_COMMIT",
+            "liveSchemaVersion": "$LIVE_SCHEMA_VERSION",
+            "expectedMaxSchemaVersion": "$MAX_SUPPORTED_SCHEMA_VERSION",
+            "activeProfiles": "$LIVE_PROFILE",
+            "checkedAtUtc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+
+          # 4. Cổng chặn (Pre-flight Gate): fail-fast nếu schema đi trước bản build
+          if [[ "$LIVE_COMMIT" != "$EXPECTED_APP_COMMIT" ]] || \
+             [[ "$(printf '%s\n%s\n' "$MAX_SUPPORTED_SCHEMA_VERSION" "$LIVE_SCHEMA_VERSION" | sort -V | tail -n1)" != "$MAX_SUPPORTED_SCHEMA_VERSION" ]]; then
+            echo "GATE FAILED: Môi trường staging không khớp phiên bản ứng dụng hoặc schema tiến trước."
+            cat environment-provenance.json
+            exit 1
+          fi
+          echo "GATE PASSED: Môi trường staging sẵn sàng cho regression."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy thử pre-flight check trước khi kích hoạt Maven Failsafe trên CI:
+            ```bash
+            EXPECTED_SCHEMA_VERSION=13 GITHUB_SHA=abc1234 ./scripts/env-readiness-gate.sh && ./mvnw verify -Dgroups=regression
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Thử với trường hợp bảng `flyway_schema_history` có dòng mới nhất mang `success = false` (migration lỗi dở dang) → gate phải chặn ngay thay vì lấy dòng thành công trước đó.
+            2. Thử khi DB schema khớp (`V13`) nhưng biến môi trường `FEATURE_TAX_V2=true` bị bật sai lệch profile → bổ sung checksum file cấu hình đã chuẩn hóa vào `environment-provenance.json`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ test tích hợp Spring Boot yêu cầu dữ liệu khách hàng, sản phẩm và kho theo thứ tự nhất định; sau khi một nhóm thay fixture, nhiều test chạy riêng lẻ vẫn qua nhưng chạy cùng suite lại thất bại do trạng thái dữ liệu còn sót. Người học cần đánh giá cách chuẩn bị dữ liệu và bảo đảm phép kiểm thử không phụ thuộc vào thứ tự thực thi."
+        resolve: "Loại bỏ phụ thuộc thứ tự bằng cách để từng test hoặc lớp test tự chuẩn bị dữ liệu tối thiểu cần thiết với định danh duy nhất (UUID/sequence riêng) và hoàn tác hoặc xóa sạch sau khi chạy (@Transactional rollback khi luồng test dùng chung transaction, hoặc dọn bảng/reset fixture qua TestExecutionListener nếu API commit giao dịch riêng). Trong Spring Boot có chia sẻ ApplicationContext, cần tách dữ liệu tham chiếu bất biến khỏi dữ liệu giao dịch thay đổi theo ca test, đồng thời bật chế độ chạy ngẫu nhiên thứ tự test trong CI để phát hiện sớm trạng thái rò rỉ giữa các test."
+        knowledge: "Nguyên lý cô lập ca kiểm thử (test isolation) đòi hỏi kết quả của mỗi test phải bất biến dù chạy đơn lẻ hay chạy theo bất kỳ thứ tự nào trong suite. Hiện tượng ô nhiễm trạng thái (test pollution) xảy ra khi shared mutable fixture bị sửa đổi mà không được khôi phục, hoặc khi thao tác ghi dữ liệu diễn ra ngoài ranh giới rollback của test runner (chẳng hạn qua HTTP call thực tế hoặc thread bất đồng bộ)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Các test dùng chung một dữ liệu fixture cố định (`customer_id = 1`, `sku = "LAPTOP-01"`, `stock = 5`) và không hoàn tác trạng thái sau khi gọi API/service thực hiện commit giao dịch thật.
+          - **Phản ví dụ phụ thuộc thứ tự:**
+            - Test A (`reserveAllStock`) mua hết 5 sản phẩm của `"LAPTOP-01"` (làm tồn kho còn `0`) rồi kết thúc.
+            - Khi chạy riêng, Test B (`placeOrderSuccess`) đọc tồn kho `5` và pass; khi chạy sau Test A trong cùng suite, Test B đọc tồn kho `0` và fail `OutOfStockException`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Isolated Fixture + Auto Reset Listener + Random Order Config)
+          **`DatabaseCleanupExtension.java` (JUnit 5 Extension dọn sạch trạng thái giao dịch trước mỗi test khi dùng HTTP/commit thật):**
+          ```java
+          package com.example.order;
+
+          import org.junit.jupiter.api.extension.BeforeEachCallback;
+          import org.junit.jupiter.api.extension.ExtensionContext;
+          import org.springframework.jdbc.core.JdbcTemplate;
+          import org.springframework.test.context.junit.jupiter.SpringExtension;
+
+          public class DatabaseCleanupExtension implements BeforeEachCallback {
+              @Override
+              public void beforeEach(ExtensionContext context) {
+                  JdbcTemplate jdbc = SpringExtension.getApplicationContext(context).getBean(JdbcTemplate.class);
+                  // Chỉ dọn bảng dữ liệu nghiệp vụ động; giữ nguyên bảng danh mục tham chiếu bất biến
+                  jdbc.execute("TRUNCATE TABLE order_items, orders, inventory, customers RESTART IDENTITY CASCADE");
+              }
+          }
+          ```
+          **`OrderFlowIT.java` (mỗi test tự tạo fixture tối thiểu bằng UUID, không phụ thuộc test trước):**
+          ```java
+          package com.example.order;
+
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.client.TestRestTemplate;
+          import java.util.UUID;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          @ExtendWith(DatabaseCleanupExtension.class)
+          class OrderFlowIT {
+              @Autowired TestRestTemplate rest;
+              @Autowired FixtureHelper fixtures;
+
+              @Test
+              void shouldReserveStockIndependently() {
+                  String sku = "SKU-" + UUID.randomUUID();
+                  UUID customerId = fixtures.createCustomer();
+                  fixtures.seedInventory(sku, 5);
+
+                  var resp = rest.postForEntity("/api/orders",
+                          new CreateOrderRequest(customerId, sku, 2), OrderResponse.class);
+
+                  assertThat(resp.getStatusCode().is2xxSuccessful()).isTrue();
+                  assertThat(fixtures.remainingStock(sku)).isEqualTo(3);
+              }
+          }
+          ```
+          **Cấu hình `junit-platform.properties` phát hiện sớm test phụ thuộc thứ tự trong CI:**
+          ```properties
+          junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random
+          junit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy lặp theo thứ tự ngẫu nhiên với seed cố định để kiểm chứng không còn nhiễm trạng thái:
+            ```bash
+            ./mvnw verify -Djunit.jupiter.execution.order.random.seed=424242
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Thử giữ lại Cache ứng dụng (`Spring Cache` / `Redis` in-memory) sau khi vừa truncate DB → phát hiện ngay rằng ngoài DB, cache tầng ứng dụng cũng phải được `cacheManager.getCacheNames().forEach(...)` xóa sạch trong `beforeEach`.
+            2. Thử tắt `TRUNCATE` ở một test dùng `@Transactional` nhưng gọi qua `TestRestTemplate` → quan sát ngay lỗi không nhìn thấy dữ liệu chưa commit.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một pipeline CI chạy song song 20 nhóm test dùng chung một cơ sở dữ liệu kiểm thử; vài test cùng xóa đơn hàng mẫu, gây lỗi không ổn định chỉ xảy ra trong giờ nhiều pull request. Đội QA cần xác định tài nguyên chia sẻ, phạm vi cô lập và cách tái tạo lần chạy thất bại."
+        resolve: "Xác định cơ sở dữ liệu dùng chung và bộ bản ghi đơn hàng mẫu tĩnh là tài nguyên tranh chấp (shared mutable state). Cần nâng phạm vi cô lập dữ liệu tương ứng với mức độ song song: cấp database hoặc schema riêng cho mỗi worker/shard CI (ví dụ container tạm qua Testcontainers hoặc schema gắn worker_id), hoặc bắt buộc mỗi test thao tác trên dữ liệu gắn khóa phân tách theo phiên chạy (runId/tenantId sinh động) thay vì xóa bản ghi dùng chung. Để tái tạo lần chạy lỗi khi điều tra, cần lưu nhật ký song song gồm shard ID, danh sách và mốc thời gian các test chạy chồng lấn trên cùng DB cùng log SQL/deadlock."
+        knowledge: "Chạy song song rút ngắn thời gian CI nhưng làm lộ race condition và xung đột khóa dữ liệu khi nhiều luồng thực thi chia sẻ cùng trạng thái biến đổi được. Ranh giới cô lập (isolation boundary) phải khớp với đơn vị thực thi đồng thời: nếu có 20 luồng song song thì dữ liệu thay đổi cũng phải tách thành 20 không gian độc lập. Khả năng tái lập lỗi đồng thời phụ thuộc vào việc ghi nhận được bức tranh các tác vụ chạy giao nhau tại thời điểm sự cố."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Tài nguyên chia sẻ gây tranh chấp:** 20 shard CI dùng chung một database instance và cùng sửa/xóa tập bản ghi cố định (`DELETE FROM orders WHERE code LIKE 'SAMPLE-%'`).
+          - **Phản ví dụ xung đột đồng thời:**
+            - Shard 3 vừa `INSERT` đơn `'SAMPLE-01'` để kiểm tra tính thuế.
+            - Đúng lúc đó Shard 11 chạy bước setup `DELETE FROM orders WHERE code = 'SAMPLE-01'`.
+            - Shard 3 thực hiện `SELECT` ngay sau đó nhận kết quả rỗng hoặc gặp deadlock PostgreSQL (`ERROR: deadlock detected`). Lỗi chỉ tái hiện khi nhiều PR chạy chồng lấn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Cô lập Schema theo CI Worker + Telemetry tái tạo lỗi song song)
+          **Script chuẩn bị schema cô lập 1-1 cho từng worker CI (`ci/prepare-worker-schema.sh`):**
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          WORKER_ID="${CI_NODE_INDEX:-1}_${CI_JOB_ID:-local}"
+          SCHEMA_NAME="test_worker_${WORKER_ID}"
+          export PGOPTIONS="-c search_path=${SCHEMA_NAME},public"
+
+          # 1. Tạo không gian schema riêng cho từng shard trên Postgres
+          psql "$SHARED_DB_ADMIN_URL" -v ON_ERROR_STOP=1 <<SQL
+          DROP SCHEMA IF EXISTS ${SCHEMA_NAME} CASCADE;
+          CREATE SCHEMA ${SCHEMA_NAME};
+          SQL
+
+          # 2. Ghi telemetry song song để tái tạo đúng bối cảnh nếu có lỗi đồng thời
+          echo "{\"workerId\":\"${WORKER_ID}\",\"schema\":\"${SCHEMA_NAME}\",\"startUtc\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" >> "ci-overlap-${CI_JOB_ID:-local}.jsonl"
+
+          # 3. Chạy Flyway migration và suite chỉ trong schema của worker này
+          ./mvnw verify \
+            -Dspring.flyway.schemas="${SCHEMA_NAME}" \
+            -Dspring.datasource.hikari.schema="${SCHEMA_NAME}"
+
+          # 4. Thu hồi schema sau khi chạy xong
+          psql "$SHARED_DB_ADMIN_URL" -c "DROP SCHEMA IF EXISTS ${SCHEMA_NAME} CASCADE;"
+          ```
+          **Truy vấn PostgreSQL thu thập bằng chứng deadlock/chồng lấn khi điều tra lỗi song song:**
+          ```sql
+          SELECT now() AS captured_at, pid, usename, application_name, state, wait_event_type, left(query, 120) AS query_snippet
+          FROM pg_stat_activity
+          WHERE datname = current_database() AND state <> 'idle';
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm chứng cô lập cục bộ bằng cách chạy đồng thời 2 worker giả lập trên cùng PostgreSQL:
+            ```bash
+            CI_NODE_INDEX=1 CI_JOB_ID=900 ./ci/prepare-worker-schema.sh & \
+            CI_NODE_INDEX=2 CI_JOB_ID=900 ./ci/prepare-worker-schema.sh & wait
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Thử một câu query trong code Java viết cứng tiền tố `public.orders` thay vì dựa vào `search_path` → bắt được ngay lỗi xuyên ranh giới cô lập giữa các schema.
+            2. Thử kịch bản container DB cạn connection pool (`max_connections = 100`) khi 20 worker x 10 connection HikariCP chạy đồng thời → cần giảm `maximum-pool-size` xuống `4` cho profile test CI.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống bán vé có test kiểm tra giao dịch hết hạn sau đúng 60 giây; trên runner chậm test thất bại dù logic hết hạn đúng khi kiểm thử thủ công. Nhóm cần xác định ảnh hưởng của thời gian thực, scheduler và việc đồng bộ đồng hồ đến khả năng lặp lại kết quả."
+        resolve: "Loại bỏ phụ thuộc vào đồng hồ thời gian thực (Instant.now(), System.currentTimeMillis()) và chờ cứng 60 giây bằng cách đưa java.time.Clock làm dependency có thể thay thế trong mã ứng dụng, cho phép test kiểm soát và tua nhanh mốc thời gian giả lập tức thì. Với test tích hợp cần kiểm tra cả cơ chế scheduler, hãy tách logic nghiệp vụ hết hạn khỏi lịch quét nền, gọi trực tiếp hàm xử lý hết hạn theo yêu cầu trong test thay vì đợi chu kỳ cron, đồng thời đồng bộ NTP/mốc thời gian giữa app và DB khi chạy các bài test nhạy cảm về độ trễ."
+        knowledge: "Các bài test bám vào thời gian thực (wall-clock time) và lệnh sleep cố định rất dễ mất ổn định vì tốc độ CPU, tạm dừng GC và tải của CI runner luôn biến động. Tiêm nguồn thời gian trừu tượng (Clock injection) biến yếu tố không tất định thành đầu vào kiểm soát được, vừa rút ngắn thời gian chạy suite từ hàng phút xuống mili-giây vừa đảm bảo kết quả nhất quán trên mọi máy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Mã nghiệp vụ gọi trực tiếp `Instant.now()`, còn bài test dùng `Thread.sleep(60_000)` chờ đồng hồ thật + chờ scheduler quét theo chu kỳ cố định. Trên CI runner chậm (GC pause hoặc CPU bị chia sẻ), thời điểm scheduler thức dậy hoặc chênh lệch giữa lúc ghi DB và kiểm tra không khớp cửa sổ kỳ vọng, đồng thời kéo dài suite một cách vô ích.
+          - **Phản ví dụ dễ hỏng:**
+            - Ticket tạo tại `t = 0.00s`, test `sleep(60_000)` nhưng thực tế job quét chạy mỗi 10s nên tới `t = 68s` mới quét, hoặc ngược lại app đọc giờ local trong khi DB `NOW()` chậm 1.5s khiến job chưa đánh dấu hết hạn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java thuần chạy độc lập với `Clock` injection & Scheduler tách rời)
+          Lưu file thành `TicketExpiryDemo.java` và chạy trực tiếp để kiểm chứng tức thì trong dưới 1 giây:
+          ```java
+          import java.time.*;
+          import java.util.*;
+
+          public class TicketExpiryDemo {
+              enum Status { RESERVED, EXPIRED, PAID }
+
+              static final class TicketOrder {
+                  final String id;
+                  final Instant expiresAt;
+                  Status status = Status.RESERVED;
+                  TicketOrder(String id, Instant expiresAt) {
+                      this.id = id;
+                      this.expiresAt = expiresAt;
+                  }
+              }
+
+              // Đồng hồ có thể tua nhanh trong test, thay cho Instant.now() cứng
+              static final class MutableClock extends Clock {
+                  private Instant current;
+                  private final ZoneId zone;
+                  MutableClock(Instant initial, ZoneId zone) { this.current = initial; this.zone = zone; }
+                  void advanceSeconds(long seconds) { this.current = this.current.plusSeconds(seconds); }
+                  @Override public ZoneId getZone() { return zone; }
+                  @Override public Clock withZone(ZoneId zone) { return new MutableClock(current, zone); }
+                  @Override public Instant instant() { return current; }
+              }
+
+              // Tách logic nghiệp vụ khỏi @Scheduled để gọi trực tiếp trong test
+              static final class TicketExpiryService {
+                  private final Clock clock;
+                  private final Map<String, TicketOrder> store = new HashMap<>();
+                  TicketExpiryService(Clock clock) { this.clock = clock; }
+
+                  TicketOrder reserve(String id, Duration ttl) {
+                      TicketOrder order = new TicketOrder(id, Instant.now(clock).plus(ttl));
+                      store.put(id, order);
+                      return order;
+                  }
+
+                  int expireDueOrders() {
+                      Instant now = Instant.now(clock);
+                      int count = 0;
+                      for (TicketOrder o : store.values()) {
+                          if (o.status == Status.RESERVED && !now.isBefore(o.expiresAt)) {
+                              o.status = Status.EXPIRED;
+                              count++;
+                          }
+                      }
+                      return count;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  MutableClock clock = new MutableClock(Instant.parse("2026-05-01T10:00:00Z"), ZoneOffset.UTC);
+                  TicketExpiryService service = new TicketExpiryService(clock);
+
+                  TicketOrder o = service.reserve("TK-100", Duration.ofSeconds(60));
+                  clock.advanceSeconds(59);
+                  if (service.expireDueOrders() != 0 || o.status != Status.RESERVED) {
+                      throw new AssertionError("Sai: đơn chưa đủ 60s không được hết hạn!");
+                  }
+
+                  clock.advanceSeconds(1); // Đúng mốc 60 giây tức thì, không cần Thread.sleep
+                  if (service.expireDueOrders() != 1 || o.status != Status.EXPIRED) {
+                      throw new AssertionError("Sai: đơn tại mốc đúng 60s phải chuyển EXPIRED!");
+                  }
+                  System.out.println("PASS: Đã kiểm chứng hết hạn đúng 60s tức thì bằng MutableClock.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac TicketExpiryDemo.java && java TicketExpiryDemo
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Đơn được thanh toán (`Status.PAID`) ở giây thứ 59, sau đó tua tiếp 10 giây → `expireDueOrders()` không được ghi đè sang `EXPIRED`.
+            2. Với câu SQL đối chiếu thời gian trong DB thật, truyền mốc `Instant.now(clock)` làm tham số `:now` từ Java thay vì viết `WHERE expires_at <= NOW()` trong SQL, giúp app và DB dùng cùng một đồng hồ test.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng quản lý lịch hẹn chạy kiểm thử lúc gần nửa đêm trên hai runner ở múi giờ khác nhau; các kỳ vọng về ngày hiện tại lệch một ngày, khiến chỉ một môi trường báo lỗi. Người học cần xác định dữ liệu thời gian, timezone và cấu hình vùng địa lý phải được ghi cùng lần chạy."
+        resolve: "Cố định cấu hình múi giờ và vùng địa lý trong môi trường kiểm thử tự động (ví dụ thiết lập TZ=UTC hoặc -Duser.timezone=UTC và locale xác định trong cấu hình build/container), đồng thời rà soát logic chuyển đổi lịch hẹn để chỉ định rõ ZoneId nghiệp vụ thay vì ngầm dùng múi giờ mặc định của hệ điều hành. Ở mỗi lần chạy CI, cần tự động ghi kèm metadata thời gian gồm: mốc thời gian UTC bắt đầu/kết thúc, giá trị TimeZone mặc định của JVM, Locale mặc định, múi giờ session database và biến môi trường TZ để tái hiện chính xác lỗi ranh giới ngày."
+        knowledge: "Phép tính theo ngày lịch (calendar date) dễ sai lệch tại ranh giới nửa đêm và thời điểm đổi giờ mùa hè (DST) nếu ứng dụng hoặc bộ test phụ thuộc ngầm vào múi giờ cục bộ của máy chủ chạy test. Cố định ngữ cảnh thời gian cho ca kiểm thử và lưu đủ bộ ba (timestamp UTC, timezone, locale) trong hồ sơ chạy giúp loại bỏ sai khác môi trường theo vị trí địa lý của runner."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Logic tính "ngày hẹn hôm nay" gọi `LocalDate.now()` (ngầm dùng `ZoneId.systemDefault()`). Lúc `17:30 UTC`, runner A đặt ở `UTC` tính ra ngày `2026-05-10`, trong khi runner B đặt ở `Asia/Ho_Chi_Minh` (`UTC+7`, tức `00:30` sáng hôm sau) lại tính ra `2026-05-11` → hai runner cho kết quả trái ngược.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java thuần chứng minh lỗi lệch ngày + Cấu hình CI khóa ngữ cảnh)
+          Lưu file thành `AppointmentTimezoneDemo.java` để tái hiện lỗi và xác minh cách sửa:
+          ```java
+          import java.time.*;
+          import java.util.Locale;
+
+          public class AppointmentTimezoneDemo {
+              // SAI: phụ thuộc múi giờ mặc định của runner hiện tại
+              static LocalDate buggyBookingDate(Clock utcClock) {
+                  return LocalDate.ofInstant(utcClock.instant(), ZoneId.systemDefault());
+              }
+
+              // ĐÚNG: chỉ định tường minh ZoneId nghiệp vụ của phòng khám/lịch hẹn
+              static LocalDate safeBookingDate(Clock utcClock, ZoneId businessZone) {
+                  return LocalDate.ofInstant(utcClock.instant(), businessZone);
+              }
+
+              static String runtimeTimeProvenance() {
+                  return String.format(Locale.ROOT,
+                      "utcNow=%s | jvmTimeZone=%s | defaultLocale=%s | envTZ=%s",
+                      Instant.now(), ZoneId.systemDefault(), Locale.getDefault(), System.getenv("TZ"));
+              }
+
+              public static void main(String[] args) {
+                  Clock nearMidnightUtc = Clock.fixed(Instant.parse("2026-05-10T17:30:00Z"), ZoneOffset.UTC);
+                  ZoneId hcmZone = ZoneId.of("Asia/Ho_Chi_Minh");
+
+                  LocalDate dateOnUtc = safeBookingDate(nearMidnightUtc, ZoneOffset.UTC);
+                  LocalDate dateOnHcm = safeBookingDate(nearMidnightUtc, hcmZone);
+
+                  if (!dateOnUtc.equals(LocalDate.of(2026, 5, 10)) ||
+                      !dateOnHcm.equals(LocalDate.of(2026, 5, 11))) {
+                      throw new AssertionError("Sai chuyển đổi ngày theo múi giờ nghiệp vụ!");
+                  }
+                  System.out.println("PASS: Ngày UTC=" + dateOnUtc + ", Ngày HCM=" + dateOnHcm);
+                  System.out.println("Provenance: " + runtimeTimeProvenance());
+              }
+          }
+          ```
+          **Cấu hình cố định trong `pom.xml` (Maven Surefire) để mọi runner chạy cùng ngữ cảnh:**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <argLine>-Duser.timezone=UTC -Duser.language=en -Duser.country=US</argLine>
+              <environmentVariables>
+                <TZ>UTC</TZ>
+                <LC_ALL>C.UTF-8</LC_ALL>
+              </environmentVariables>
+            </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy thử mô phỏng hai runner ở hai múi giờ khác nhau ngay trên cùng một máy:
+            ```bash
+            javac AppointmentTimezoneDemo.java
+            java -Duser.timezone=UTC AppointmentTimezoneDemo
+            java -Duser.timezone=Asia/Ho_Chi_Minh AppointmentTimezoneDemo
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Thử mốc chuyển giờ mùa hè (DST transition) tại `America/New_York` (ngày có 23 giờ hoặc 25 giờ) để chắc chắn phép cộng lịch hẹn cộng `24 hours` vs `1 day` cho đúng kỳ vọng nghiệp vụ.
+            2. Khi chạy với PostgreSQL container, kiểm tra `SHOW TIMEZONE;` trong JDBC connection bằng `spring.jpa.properties.hibernate.jdbc.time_zone=UTC`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thực thi ổn định, phụ thuộc ngoài và an toàn dữ liệu kiểm thử"
+    cases:
+      - index: 0
+        situation: "Một bộ test API gọi trực tiếp dịch vụ vận chuyển của đối tác để lấy báo giá; sau khi đối tác áp dụng giới hạn request, CI thất bại theo từng đợt và lỗi bị hiểu nhầm thành bug của dịch vụ Java. Nhóm cần phân tích mức độ kiểm soát phụ thuộc bên ngoài và bằng chứng phân biệt lỗi ứng dụng với lỗi hạ tầng."
+        resolve: "Tách luồng kiểm thử trên CI thường xuyên khỏi hệ thống đối tác bằng cách dùng stub/mock server cục bộ (như WireMock) để kiểm chứng logic gọi API, ánh xạ dữ liệu và cách dịch vụ Java xử lý các mã lỗi 429/5xx một cách hoàn toàn kiểm soát; chỉ duy trì một tập smoke/contract test nhỏ gọi sandbox đối tác theo lịch định kỳ hoặc có điều tiết tần suất. Khi sự cố xảy ra, cần lưu bằng chứng ở ranh giới tích hợp gồm HTTP status code, header Retry-After/X-RateLimit-*, thời gian phản hồi và correlation ID gửi sang đối tác để phân tách rành mạch lỗi hạn mức ngoài với lỗi logic ứng dụng."
+        knowledge: "Dịch vụ bên thứ ba nằm ngoài quyền kiểm soát về tính sẵn sàng, dữ liệu và giới hạn lưu lượng (rate limit) của đội phát triển, nên không phù hợp để làm điểm phụ thuộc trực tiếp cho bộ test chạy theo từng commit. Cô lập ranh giới tích hợp bằng test double kết hợp lưu vết HTTP request/response đầy đủ giúp vừa duy trì độ tin cậy CI vừa cung cấp bằng chứng khách quan khi triage lỗi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Mọi commit trên PR đều gọi thẳng sang HTTP API thật của hãng vận chuyển bên thứ ba. Khi 5–10 PR chạy song song, tổng lưu lượng vượt ngưỡng rate limit của đối tác → đối tác trả `429 Too Many Requests`.
+          - **Phản ví dụ hiểu nhầm nguyên nhân:** Dịch vụ Java chỉ ghi log chung `"Quote failed with error"` mà không lưu HTTP status, `Retry-After` hay `X-Correlation-Id`, khiến team tưởng logic tính cước Java bị regression.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (WireMock Contract Test + Boundary Evidence Interceptor + Tách Smoke Sandbox)
+          **`ShippingGatewayIntegrationTest.java` (kiểm chứng cả luồng bình thường lẫn xử lý `429` bằng WireMock, lưu trọn bằng chứng ranh giới):**
+          ```java
+          package com.example.shipping;
+
+          import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.RegisterExtension;
+          import static com.github.tomakehurst.wiremock.client.WireMock.*;
+          import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          class ShippingGatewayIntegrationTest {
+              @RegisterExtension
+              static WireMockExtension partnerMock = WireMockExtension.newInstance()
+                  .options(wireMockConfig().dynamicPort())
+                  .build();
+
+              @Test
+              void shouldCaptureRateLimitEvidenceWithoutBlamingAppLogic() {
+                  partnerMock.stubFor(post(urlEqualTo("/v1/quotes"))
+                      .willReturn(aResponse()
+                          .withStatus(429)
+                          .withHeader("Retry-After", "30")
+                          .withHeader("X-RateLimit-Remaining", "0")
+                          .withHeader("X-Partner-Request-Id", "prt-99182")
+                          .withBody("{\"error\":\"rate_limit_exceeded\"}")));
+
+                  ShippingClient client = new ShippingClient(partnerMock.baseUrl());
+
+                  assertThatThrownBy(() -> client.fetchQuote("HCM", 1500, "corr-abc-01"))
+                      .isInstanceOf(PartnerRateLimitException.class)
+                      .satisfies(ex -> {
+                          PartnerRateLimitException rateEx = (PartnerRateLimitException) ex;
+                          assertThat(rateEx.statusCode()).isEqualTo(429);
+                          assertThat(rateEx.retryAfterSeconds()).isEqualTo(30);
+                          assertThat(rateEx.partnerRequestId()).isEqualTo("prt-99182");
+                      });
+              }
+          }
+          ```
+          **Phân tách trên CI (`.github/workflows/ci.yml`) — PR dùng WireMock, Nightly mới gọi Sandbox có kiểm soát:**
+          ```yaml
+          jobs:
+            pr-verify:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./mvnw verify -DexcludedGroups=partner-sandbox
+            nightly-partner-smoke:
+              if: github.event_name == 'schedule'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./mvnw verify -Dgroups=partner-sandbox -Dit.test=PartnerSandboxContractIT
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy riêng nhóm test mock ở local/PR không cần Internet hay key đối tác:
+            ```bash
+            ./mvnw verify -DexcludedGroups=partner-sandbox -Dtest=ShippingGatewayIntegrationTest
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Đối tác trả `429` nhưng **không** có header `Retry-After` (hoặc trả chuỗi ngày RFC-1123 thay vì số giây) → kiểm chứng parser fallback về exponential backoff mặc định.
+            2. Đối tác trả `200 OK` kèm JSON hợp lệ nhưng thiếu trường bắt buộc → kiểm chứng lỗi được phân loại rõ là `CONTRACT_MISMATCH` thay vì `RATE_LIMIT`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm bảo trì 3.000 bài test Java thấy thời gian chạy CI tăng từ 15 lên 70 phút, nhưng chưa có thống kê test nào chiếm thời gian và test nào thực sự cần truy cập database. Đội phát triển cần xác định dữ liệu đo thời gian suite và cách đánh giá hiệu quả các phân nhóm kiểm thử."
+        resolve: "Trích xuất dữ liệu đo thời lượng chi tiết từ báo cáo JUnit XML/Maven/Gradle (thời gian chạy từng test method, thời gian khởi tạo Spring ApplicationContext, số lần dựng lại context) và gắn nhãn phân loại rõ ràng (@Tag('unit'), @Tag('integration'), có dùng DB/Testcontainers hay không). Dựa trên phân tích top test chậm và chi phí dựng hạ tầng, tái cấu trúc để chia sẻ context chung cho các integration test cùng cấu hình, hạ cấp các test logic thuần không cần DB xuống unit test chạy nhanh, và phân tầng pipeline (fast feedback trên PR, suite nặng chạy song song theo shard)."
+        knowledge: "Tối ưu thời gian thực thi suite phải dựa trên dữ liệu đo lường (telemetry-driven) thay vì cắt bớt kiểm thử một cách cảm tính. Trong dự án Java/Spring, nút thắt phổ biến đến từ việc khởi tạo lại ApplicationContext nhiều lần hoặc dùng integration test nặng cho logic nghiệp vụ thuần túy. Đo lường theo phân nhóm giúp cân bằng lại Test Pyramid và kiểm soát chi phí phản hồi CI."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Pipeline chạy tuần tự toàn bộ 3.000 test mà không phân tách Unit Test vs Integration Test và không đo chi phí khởi tạo `ApplicationContext`. Nhiều class test tính thuế, validation thuần lại gắn `@SpringBootTest` + `@MockBean` làm Spring dựng lại context mới hàng chục lần (mỗi lần mất 10–30 giây + bật lại container DB).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Script thống kê JUnit XML Telemetry + Quy chuẩn `@Tag` & Spring Context Cache)
+          **`scripts/analyze_test_telemetry.py` (đọc toàn bộ `TEST-*.xml` để tìm top class chậm nhất và chi phí phân nhóm):**
+          ```python
+          import glob, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          reports = []
+          for path in glob.glob("**/target/*-reports/TEST-*.xml", recursive=True):
+              root = ET.parse(path).getroot()
+              suite_name = root.attrib.get("name", Path(path).name)
+              suite_time = float(root.attrib.get("time", "0"))
+              tests = int(root.attrib.get("tests", "0"))
+              slowest_case = max(
+                  ((float(tc.attrib.get("time", "0")), tc.attrib.get("name", ""))
+                   for tc in root.findall("testcase")),
+                  default=(0.0, "")
+              )
+              reports.append((suite_time, tests, suite_name, slowest_case))
+
+          reports.sort(reverse=True)
+          total_time = sum(r[0] for r in reports)
+          total_tests = sum(r[1] for r in reports)
+          print(f"TOTAL: {total_tests} tests in {total_time:.1f}s across {len(reports)} suites")
+          print("\nTOP 15 SLOWEST SUITES:")
+          for t, n, name, (ct, cname) in reports[:15]:
+              print(f"  {t:7.2f}s | {n:3d} tests | {name} | slowest_case={cname} ({ct:.2f}s)")
+          ```
+          **Phân nhóm rõ ràng bằng JUnit `@Tag` và theo dõi số lần Spring khởi tạo context (`pom.xml` + `application-test.yml`):**
+          ```yaml
+          # application-test.yml: bật thống kê Spring Context Cache để phát hiện class làm văng cache
+          logging:
+            level:
+              org.springframework.test.context.cache: DEBUG
+          ```
+          ```bash
+          # Chạy nhanh tầng Unit trong vài chục giây trên PR trước khi bật shard Integration
+          ./mvnw test -Dgroups="unit"
+          ./mvnw verify -Dgroups="integration" -DforkCount=4
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy script phân tích trên thư mục báo cáo thực tế sau build:
+            ```bash
+            python3 scripts/analyze_test_telemetry.py > target/test-timing-report.txt
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Đếm số dòng `"Spring TestContext Cache Statistics"` hoặc `"Started .* in .* seconds"` trong log CI: nếu một suite 80 class integration có tới 35 lần `Started ... Application` → kiểm tra các class dùng `@DirtiesContext`, `@MockBean` khác nhau hoặc `@DynamicPropertySource` không nằm ở lớp cha chung.
+            2. Chuyển 10 bài test logic tính chiết khấu từ `@SpringBootTest` sang JUnit thuần không Spring rồi chạy lại script đo thời gian để kiểm chứng mức giảm cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một test bất đồng bộ phát sự kiện cập nhật tồn kho rồi chờ đúng 100 ms trước khi kiểm tra kết quả; ở máy lập trình viên luôn qua, còn runner CI đôi khi cần hơn 500 ms. Người học cần phân tích điều kiện hoàn tất nghiệp vụ, timeout và cách thu thập bằng chứng về hàng đợi khi kiểm thử thất bại."
+        resolve: "Thay thế lệnh chờ cứng Thread.sleep(100) bằng cơ chế chờ theo điều kiện hoàn tất nghiệp vụ (polling/await như Awaitility) kiểm tra định kỳ trạng thái mong đợi (ví dụ tồn kho đã cập nhật hoặc trạng thái message là PROCESSED) với ngưỡng timeout phù hợp tải CI (ví dụ 5-10 giây). Khi quá thời gian chờ thất bại, listener thu thập bằng chứng phải tự động chụp lại trạng thái hàng đợi/broker (số message tồn đọng, consumer lag, dead-letter queue), log consumer lọc theo eventId/correlationId và thread dump để phân biệt lỗi xử lý với độ trễ hàng đợi."
+        knowledge: "Hệ thống hướng sự kiện hoạt động theo mô hình nhất quán cuối cùng (eventual consistency), nên thời gian hoàn tất thay đổi theo tải hệ thống và lịch lập lịch của runner. Chờ theo điều kiện kết thúc nghiệp vụ thay cho sleep cố định giúp test vừa nhanh ở điều kiện bình thường vừa bền vững khi CI bận, còn bằng chứng trạng thái broker là chìa khóa xác định điểm nghẽn khi timeout xảy ra."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Hệ thống xử lý bất đồng bộ qua message broker chỉ bảo đảm **eventual consistency**. Lệnh `Thread.sleep(100)` giả định consumer luôn nhận, giải mã và commit DB trong tối đa 100 ms; trên CI runner đang chạy tải cao, thời gian consumer rebalance hoặc disk flush lên tới 500–800 ms gây fail ngẫu nhiên.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java thuần mô phỏng Async Worker + Polling `awaitUntil` + Queue Diagnostics Snapshot)
+          Lưu file thành `AsyncInventoryAwaitDemo.java` để chạy kiểm chứng cơ chế polling và thu thập bằng chứng broker khi lỗi:
+          ```java
+          import java.time.*;
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.function.BooleanSupplier;
+
+          public class AsyncInventoryAwaitDemo {
+              static final class BrokerState {
+                  final BlockingQueue<String> mainQueue = new LinkedBlockingQueue<>();
+                  final List<String> dlq = Collections.synchronizedList(new ArrayList<>());
+                  final Map<String, Integer> dbStock = new ConcurrentHashMap<>();
+                  final List<String> consumerLogs = Collections.synchronizedList(new ArrayList<>());
+
+                  String snapshotDiagnostics(String eventId) {
+                      return String.format(
+                          "QueueDepth=%d | DLQ=%s | Stock=%s | ConsumerLogs=%s",
+                          mainQueue.size(), dlq, dbStock,
+                          consumerLogs.stream().filter(l -> l.contains(eventId)).toList()
+                      );
+                  }
+              }
+
+              static void awaitCondition(Duration timeout, Duration pollInterval,
+                                         BooleanSupplier condition, String failureContext) throws InterruptedException {
+                  Instant deadline = Instant.now().plus(timeout);
+                  while (Instant.now().isBefore(deadline)) {
+                      if (condition.getAsBoolean()) return;
+                      Thread.sleep(pollInterval.toMillis());
+                  }
+                  throw new AssertionError("Timeout sau " + timeout.toMillis() + "ms. Bang chung: " + failureContext);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  BrokerState broker = new BrokerState();
+                  broker.dbStock.put("SKU-1", 10);
+                  String eventId = "evt-" + UUID.randomUUID();
+                  broker.mainQueue.add(eventId + ":SKU-1:-2");
+
+                  // Giả lập CI chậm mất 350ms mới xử lý xong
+                  ExecutorService worker = Executors.newSingleThreadExecutor();
+                  worker.submit(() -> {
+                      try {
+                          Thread.sleep(350);
+                          String msg = broker.mainQueue.poll();
+                          broker.consumerLogs.add("Processed " + msg);
+                          broker.dbStock.computeIfPresent("SKU-1", (k, v) -> v - 2);
+                      } catch (InterruptedException ignored) {}
+                  });
+
+                  // ĐÚNG: Polling có timeout đủ rộng + chụp bằng chứng queue nếu timeout
+                  try {
+                      awaitCondition(Duration.ofSeconds(3), Duration.ofMillis(50),
+                          () -> Integer.valueOf(8).equals(broker.dbStock.get("SKU-1")),
+                          broker.snapshotDiagnostics(eventId));
+                      System.out.println("PASS: Tồn kho cập nhật còn 8 dù worker chậm 350ms.");
+                  } finally {
+                      worker.shutdownNow();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac AsyncInventoryAwaitDemo.java && java AsyncInventoryAwaitDemo
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Sửa worker để đẩy message vào `broker.dlq` thay vì cập nhật `dbStock` (hoặc tăng delay lên 4.000 ms) → quan sát `AssertionError` in ngay `QueueDepth`, `DLQ` và `ConsumerLogs` để tách lỗi logic consumer với lỗi nghẽn hàng đợi.
+            2. Trong dự án Spring/JUnit thật, thay `awaitCondition` bằng `Awaitility.await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))` kết hợp `ConditionEvaluationLogger` và hàm thu thập lag Kafka/RabbitMQ vào report.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi giao diện quản trị đổi cấu trúc HTML để hỗ trợ accessibility, nhiều test UI tự động không tìm được nút lưu vì locator dựa vào vị trí phần tử; hành vi người dùng vẫn hoạt động đúng. Nhóm cần đánh giá độ bền của locator và trách nhiệm cập nhật test khi cấu trúc trình bày thay đổi."
+        resolve: "Chuyển chiến lược định vị phần tử khỏi XPath/CSS bám vào thứ tự thẻ DOM (như div[3]/button[1]) sang các thuộc tính bền vững gắn với ngữ nghĩa truy cập và kiểm thử như role/aria-label/accessible name hoặc thuộc tính data-testid chuyên biệt. Thiết lập quy ước đồng sở hữu (shared ownership): khi lập trình viên frontend thay đổi cấu trúc HTML hoặc thuộc tính tương tác của màn hình quản trị, người thực hiện thay đổi có trách nhiệm cập nhật locator/Page Object tương ứng và kiểm tra qua UI test trước khi merge."
+        knowledge: "Độ bền của kiểm thử giao diện (locator resilience) phụ thuộc vào mức độ tách rời giữa bài test với chi tiết bố cục trình bày. Sử dụng semantic locator chuẩn accessibility hoặc test-id tạo ra hợp đồng ổn định cho phép tái cấu trúc giao diện mà không làm gãy test hàng loạt, đồng thời đặt trách nhiệm bảo trì test gắn liền với PR làm thay đổi UI."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Bài test bám vào vị trí cấu trúc DOM (`//div[@id='form']/div[3]/button[1]`) hoặc tên class CSS trình bày (`button.btn-primary.mt-2`). Khi frontend bọc thêm thẻ `<fieldset>` / `<div>` để hỗ trợ screen reader (`role`, `aria-labelledby`), mọi locator theo index DOM đều gãy hàng loạt dù nút Lưu vẫn hiển thị và hoạt động đúng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Refactor Page Object từ Positional XPath sang Semantic Accessibility Locator + Quy ước PR)
+          **HTML màn hình quản trị sau khi cải tiến Accessibility:**
+          ```html
+          <section aria-labelledby="order-settings-title">
+            <h2 id="order-settings-title">Cấu hình đơn hàng</h2>
+            <div class="a11y-wrapper">
+              <button type="submit" data-testid="save-order-settings" aria-label="Lưu cấu hình đơn hàng">
+                Lưu thay đổi
+              </button>
+            </div>
+          </section>
+          ```
+          **`OrderSettingsPage.java` (Selenium 4 / Playwright pattern dùng locator bền vững, miễn nhiễm với thay đổi thẻ bọc DOM):**
+          ```java
+          package com.example.ui.pages;
+
+          import org.openqa.selenium.By;
+          import org.openqa.selenium.WebDriver;
+
+          public class OrderSettingsPage {
+              // TRÁNH (dễ gãy): By.xpath("//section/div[2]/div[1]/button[1]")
+              // ĐÚNG: ưu tiên accessible name/aria-label hoặc hợp đồng test-id ổn định
+              private static final By SAVE_BUTTON =
+                  By.cssSelector("button[data-testid='save-order-settings'], button[aria-label='Lưu cấu hình đơn hàng']");
+
+              private final WebDriver driver;
+
+              public OrderSettingsPage(WebDriver driver) {
+                  this.driver = driver;
+              }
+
+              public void saveChanges() {
+                  driver.findElement(SAVE_BUTTON).click();
+              }
+          }
+          ```
+          **Quy ước kiểm soát thay đổi giao diện trong `.github/PULL_REQUEST_TEMPLATE.md`:**
+          ```markdown
+          ### Checklist thay đổi UI / Accessibility
+          - [ ] Giữ nguyên các `data-testid` và `aria-label` đang được UI test sử dụng, hoặc đã cập nhật đồng bộ Page Object tương ứng trong cùng PR này.
+          - [ ] Đã chạy lại bộ `@Tag("ui-smoke")` trên bản build UI mới trước khi yêu cầu review.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy kiểm thử nhanh kiểm tra hợp đồng locator không còn XPath theo chỉ số thẻ (`[1]`, `[2]`):
+            ```bash
+            grep -rnE "By\.xpath\(.*\[[0-9]+\]" src/test/java/ || echo "PASS: Không còn positional XPath dễ gãy."
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Đổi ngôn ngữ giao diện từ tiếng Việt sang tiếng Anh: nếu locator chỉ dựa vào text hiển thị `"Lưu thay đổi"` sẽ gãy khi bật đa ngôn ngữ; lúc đó `data-testid="save-order-settings"` đóng vai trò hợp đồng ổn định không phụ thuộc ngôn ngữ, còn accessibility test riêng kiểm tra sự tồn tại của `aria-label`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đợt chạy kiểm thử end-to-end dùng tài khoản khách hàng thật được sao chép từ production; log và ảnh chụp màn hình trong CI chứa địa chỉ và số điện thoại cá nhân. Nhóm cần xác định cách chuẩn bị dữ liệu kiểm thử an toàn và ranh giới thu thập, chia sẻ bằng chứng lỗi."
+        resolve: "Chấm dứt việc sao chép trực tiếp dữ liệu định danh cá nhân (PII) từ production sang môi trường kiểm thử; thay bằng dữ liệu tổng hợp (synthetic data) hoặc chạy pipeline ẩn danh hóa/giả lập (masking/anonymization) ngay trước khi nạp dữ liệu vào môi trường E2E, đồng thời xóa sạch các artifact CI cũ đang chứa dữ liệu thật. Cấu hình bộ lọc che thông tin nhạy cảm (redaction) cho log và hạn chế chụp toàn màn hình/payload chứa thông tin cá nhân, kết hợp phân quyền truy cập artifact lỗi theo nhóm dự án thay vì chia sẻ công khai."
+        knowledge: "Dữ liệu kiểm thử phải tuân thủ nguyên tắc bảo mật và quyền riêng tư (privacy by design): môi trường thử nghiệm và hệ thống CI thường có phạm vi truy cập rộng hơn production rất nhiều. Kết hợp dữ liệu giả lập bảo toàn cấu trúc nghiệp vụ với kiểm soát ẩn thông tin nhạy cảm trong log/screenshot giúp tái hiện lỗi an toàn mà không gây rò rỉ dữ liệu khách hàng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Quy trình dựng dữ liệu E2E thực hiện `pg_dump` trực tiếp từ bản sao production mà không tẩy/giả lập dữ liệu PII (họ tên, số điện thoại, địa chỉ, email thật). Sau đó test runner xuất full HTTP body, console log và screenshot công khai lên CI artifact cho mọi thành viên hoặc link chia sẻ nội bộ đọc được.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java thuần Redactor + SQL Anonymization Script)
+          **`TestDataSanitizer.java` (chạy được ngay để kiểm chứng sinh dữ liệu tổng hợp & che PII trước khi ghi log/artifact):**
+          ```java
+          import java.util.regex.Pattern;
+
+          public class TestDataSanitizer {
+              private static final Pattern PHONE_PATTERN = Pattern.compile("(\\+?84|0)(3|5|7|8|9)[0-9]{8}");
+              private static final Pattern EMAIL_PATTERN = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
+
+              public static String redactPii(String rawEvidence) {
+                  String masked = PHONE_PATTERN.matcher(rawEvidence).replaceAll("***PHONE_REDACTED***");
+                  return EMAIL_PATTERN.matcher(masked).replaceAll("***EMAIL_REDACTED***");
+              }
+
+              public static void main(String[] args) {
+                  String rawLog = "POST /checkout payload={\"phone\":\"0912345678\",\"email\":\"khachhang@real.vn\",\"address\":\"12 Le Loi\"}";
+                  String safeLog = redactPii(rawLog);
+                  if (safeLog.contains("0912345678") || safeLog.contains("khachhang@real.vn")) {
+                      throw new AssertionError("Lọt PII vào artifact log!");
+                  }
+                  System.out.println("PASS Safe Log: " + safeLog);
+              }
+          }
+          ```
+          **SQL ẩn danh hóa bắt buộc nếu phải nạp mẫu cấu trúc tương tự production (`scripts/anonymize-e2e-seed.sql`):**
+          ```sql
+          UPDATE customers
+          SET full_name = 'Test User ' || id,
+              email = 'e2e_user_' || id || '@test.invalid',
+              phone = '0900' || lpad((id % 1000000)::text, 6, '0'),
+              street_address = 'Masked Test Street #' || id;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy kiểm chứng lớp che PII và xóa sạch các CI artifact cũ đã rò rỉ trên kho lưu trữ CI:
+            ```bash
+            javac TestDataSanitizer.java && java TestDataSanitizer
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Thử với số điện thoại có dấu cách hoặc dấu gạch ngang (`0912-345-678`) hay chuỗi JSON thoát ký tự (`\u0040`) để mở rộng regex redaction.
+            2. Với ảnh chụp màn hình lỗi E2E, chỉ chụp vùng phần tử lỗi (`element.getScreenshotAs(...)`) hoặc ẩn/làm mờ input PII bằng CSS inject trước khi chụp, và đặt quyền tải artifact CI ở mức `restricted to project maintainers/QA`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý defect, phạm vi hồi quy và xử lý flaky test"
+    cases:
+      - index: 0
+        situation: "Một bug chỉ xuất hiện trên máy kiểm thử khi người dùng quay lại trang thanh toán sau khi phiên đăng nhập hết hạn; báo cáo defect hiện chỉ ghi 'thanh toán lỗi' và một ảnh chụp chung. Đội QA cần xác định các bước tái hiện, dữ liệu, phiên bản và bằng chứng kỹ thuật cần bổ sung để lập trình viên điều tra được."
+        resolve: "Chuẩn hóa báo cáo defect trước khi chuyển xử lý: ghi từng bước thao tác cụ thể theo trình tự (kèm điều kiện tiên quyết là thời điểm hết hạn phiên và cách quay lại trang thanh toán), dữ liệu đơn hàng/tài khoản test, mã build/commit và phiên bản trình duyệt/môi trường. Bổ sung bộ bằng chứng kỹ thuật gồm file HAR hoặc chi tiết HTTP request/response (mã 401/403/500, cookie/token gửi kèm), console log trình duyệt, log backend theo requestId/traceId tại thời điểm lỗi và đoạn video ngắn minh họa thao tác quay lại."
+        knowledge: "Một báo cáo defect khả thi (actionable defect report) phải giúp lập trình viên tái hiện hoặc khoanh vùng điểm lỗi mà không phải đoán trạng thái hệ thống. Với lỗi phụ thuộc vòng đời phiên (session state), mô tả chung chung không đủ tái tạo; sự kết hợp giữa ngữ cảnh phiên bản, trình tự bước tái hiện và dấu vết đầu-cuối (network HAR đến server trace) là cơ sở rút ngắn thời gian chẩn đoán."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc của báo cáo kém chất lượng:** Ticket chỉ ghi `"thanh toán lỗi"` kèm ảnh màn hình không chứa URL, mã lỗi HTTP hay thông tin build. Vì lỗi phụ thuộc **trạng thái vòng đời phiên (expired session)** kết hợp thao tác trình duyệt **Back/Return**, lập trình viên thử đăng nhập bình thường và thanh toán ngay sẽ thấy mọi thứ chạy tốt ("Works on my machine") rồi trả lại ticket (`Cannot Reproduce`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Actionable Defect Report Template + Lệnh trích xuất bằng chứng HAR/Trace)
+          **Mẫu báo cáo chuẩn hóa (`BUG-412-checkout-expired-session.md`):**
+          ```yaml
+          defectId: BUG-412
+          title: "[Checkout] Nút Thanh toán trả HTTP 500 thay vì redirect Login khi quay lại trang sau lúc session hết hạn"
+          environment:
+            envName: qa-staging-02
+            appCommit: "9f3a21c"
+            buildTag: "v2.14.0-rc3"
+            browser: "Chrome 124.0.6367 / Windows 11"
+            sessionTtlConfig: "15m (test account TTL overridden to 60s)"
+          preconditions:
+            - "Tài khoản test: qa_buyer_07@test.invalid (không PII)"
+            - "Giỏ hàng chứa SKU=BOOK-101, qty=1, orderDraftId=ord-7781"
+          reproductionSteps:
+            - "1. Đăng nhập với qa_buyer_07, mở /checkout?orderId=ord-7781."
+            - "2. Chờ > 65 giây để access_token/JSESSIONID hết hạn (hoặc xóa session trên Redis test)."
+            - "3. Nhấn sang /cart rồi bấm nút Back trình duyệt quay lại /checkout (từ BFCache/memory cache)."
+            - "4. Nhấn nút 'Xác nhận thanh toán' -> gọi POST /api/v1/payments."
+          actualResult: "UI hiện toast 'Có lỗi xảy ra', API POST /api/v1/payments trả HTTP 500 (NullPointerException tại SecurityContextHolder)."
+          expectedResult: "API trả HTTP 401 Unauthorized với errorCode=SESSION_EXPIRED và UI điều hướng về /login?returnUrl=/checkout."
+          evidenceAttached:
+            harFile: "attachments/bug-412-checkout.har (đã mask Authorization header)"
+            traceId: "4bf92f3577b34da6a3ce929d0e0e4736"
+            browserConsoleLog: "attachments/bug-412-console.log"
+            screenRecording: "attachments/bug-412-back-nav.webm"
+          ```
+          **Lệnh truy xuất log backend chính xác theo `X-Trace-Id` trong thời gian xảy ra lỗi:**
+          ```bash
+          # Lọc chuỗi stack trace đầy đủ khớp với phiên tái hiện trên máy kiểm thử
+          kubectl logs -n qa-staging deploy/payment-service --since=30m | grep "4bf92f3577b34da6a3ce929d0e0e4736" -A 25
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Dùng chính chuỗi tái hiện ở trên viết thành test tự động hồi quy trước khi sửa lỗi (mock phiên hết hạn + `POST /api/v1/payments` không còn session → assert trả về `401` thay vì `500`).
+          - **Case biên cần kiểm thử thêm:**
+            1. Người dùng mở 2 tab cùng trang `/checkout`, đăng xuất ở Tab 1 rồi bấm thanh toán ở Tab 2.
+            2. Đảm bảo file `.har` đã xóa/mask token nhạy cảm trước khi đính kèm lên Jira/GitHub Issue.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong cùng đợt kiểm thử, ba tester tạo ba defect cho một lỗi tính thuế giống nhau nhưng khác sản phẩm đầu vào; đội phát triển đóng nhầm hai báo cáo và bỏ sót một biến thể nghiệp vụ. Người học cần đánh giá cách nhận diện defect trùng, phạm vi ảnh hưởng và mối liên hệ giữa các lần tái hiện."
+        resolve: "Khi phát hiện nhiều báo cáo cùng triệu chứng tính thuế, không đóng vội theo cảm tính mà phải đối chiếu ở tầng nguyên nhân gốc (cùng hàm tính thuế, stack trace hoặc quy tắc cấu hình) và liệt kê đầy đủ các biến thể sản phẩm bị ảnh hưởng. Nếu xác định cùng một lỗi gốc, giữ một defect đại diện làm ticket chính, gắn liên kết tham chiếu (duplicates/relates to) tới hai ticket kia và bắt buộc gộp cả ba bộ dữ liệu sản phẩm đầu vào vào phần tiêu chí nghiệm thu của ticket chính; chỉ đóng hoàn toàn sau khi kiểm chứng bản vá vượt qua toàn bộ các biến thể đã liên kết."
+        knowledge: "Phân loại defect trùng lặp (deduplication) nhằm gom đầu mối sửa code nhưng tuyệt đối không được làm mất phạm vi ảnh hưởng nghiệp vụ. Một lỗi ở phần mềm có thể biểu hiện qua nhiều tổ hợp dữ liệu đầu vào khác nhau; giữ liên kết và hợp nhất các kịch bản tái hiện đảm bảo việc sửa lỗi (fix verification) và bổ sung test hồi quy không bỏ sót trường hợp biên."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Nhóm dev thấy cả 3 bug cùng lỗi tính sai thuế ở `TaxCalculator.compute(...)` nên đóng 2 ticket kia với trạng thái `Duplicate - Won't Fix` mà không chép bộ dữ liệu đầu vào sang ticket chính.
+          - **Phản ví dụ sót biến thể:**
+            - Ticket 1 (được giữ lại): Sản phẩm thường có VAT 10% (lỗi làm tròn `RoundingMode.HALF_DOWN`).
+            - Ticket 2 (bị đóng): Sản phẩm miễn thuế 0% nhưng kèm phụ phí đóng gói chịu thuế 8% (lỗi áp nhầm 0% cho cả phụ phí).
+            - Ticket 3 (bị đóng): Sản phẩm nhập khẩu có thuế tiêu thụ đặc biệt + VAT tính chồng (lỗi công thức base thuế).
+            Dev chỉ sửa lỗi làm tròn của Ticket 1 nên QA verify Ticket 1 pass và đóng cả 3 → 2 biến thể sau lọt thẳng lên production!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Ma trận liên kết Defect trùng + Java Test hợp nhất toàn bộ biến thể)
+          **Bảng hợp nhất Defect (Parent Ticket `BUG-501`):**
+          ```yaml
+          primaryDefect: BUG-501
+          linkedDuplicates: [BUG-502, BUG-503]
+          rootComponent: "com.example.tax.TaxCalculator#calculateTotalTax"
+          mergedAcceptanceVariants:
+            - sourceTicket: BUG-501
+              variant: "STANDARD_VAT_10_ROUNDING"
+              input: "unitPrice=19999, qty=3, vatRate=0.10, packagingFee=0, exciseRate=0"
+              expectedTax: 6000
+            - sourceTicket: BUG-502
+              variant: "EXEMPT_ITEM_WITH_TAXABLE_PACKAGING"
+              input: "unitPrice=100000, qty=1, vatRate=0.00, packagingFee=10000(vat=0.08), exciseRate=0"
+              expectedTax: 800
+            - sourceTicket: BUG-503
+              variant: "IMPORTED_EXCISE_COMPOUND_VAT"
+              input: "unitPrice=100000, qty=1, vatRate=0.10, packagingFee=0, exciseRate=0.20"
+              expectedTax: 32000 # Excise=20000; VAT=10%*(100000+20000)=12000 -> Total=32000
+          ```
+          **`TaxDeduplicationRegressionDemo.java` (Java thuần chạy kiểm chứng đủ cả 3 biến thể trước khi đóng nhóm ticket):**
+          ```java
+          import java.math.*;
+          import java.util.*;
+
+          public class TaxDeduplicationRegressionDemo {
+              record TaxInput(String ticketRef, long itemAmount, BigDecimal itemVat,
+                              long packagingFee, BigDecimal packagingVat, BigDecimal exciseRate) {}
+
+              static long computeTax(TaxInput in) {
+                  BigDecimal base = BigDecimal.valueOf(in.itemAmount());
+                  BigDecimal excise = base.multiply(in.exciseRate());
+                  BigDecimal itemVatAmount = base.add(excise).multiply(in.itemVat());
+                  BigDecimal packVatAmount = BigDecimal.valueOf(in.packagingFee()).multiply(in.packagingVat());
+                  return excise.add(itemVatAmount).add(packVatAmount)
+                      .setScale(0, RoundingMode.HALF_UP)
+                      .longValueExact();
+              }
+
+              public static void main(String[] args) {
+                  Map<TaxInput, Long> consolidatedCases = new LinkedHashMap<>();
+                  consolidatedCases.put(new TaxInput("BUG-501", 59997, new BigDecimal("0.10"), 0, BigDecimal.ZERO, BigDecimal.ZERO), 6000L);
+                  consolidatedCases.put(new TaxInput("BUG-502", 100000, BigDecimal.ZERO, 10000, new BigDecimal("0.08"), BigDecimal.ZERO), 800L);
+                  consolidatedCases.put(new TaxInput("BUG-503", 100000, new BigDecimal("0.10"), 0, BigDecimal.ZERO, new BigDecimal("0.20")), 32000L);
+
+                  for (var entry : consolidatedCases.entrySet()) {
+                      long actual = computeTax(entry.getKey());
+                      if (actual != entry.getValue()) {
+                          throw new AssertionError("Fail biến thể " + entry.getKey().ticketRef()
+                              + ": expected=" + entry.getValue() + ", actual=" + actual);
+                      }
+                  }
+                  System.out.println("PASS: Cả 3 biến thể BUG-501/502/503 đều đã được nghiệm thu.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy kiểm chứng hợp nhất cả 3 biến thể:
+            ```bash
+            javac TaxDeduplicationRegressionDemo.java && java TaxDeduplicationRegressionDemo
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Sản phẩm kết hợp vừa có `packagingFee > 0` vừa có `exciseRate > 0` để chắc chắn thuế tiêu thụ đặc biệt không tính nhầm lên phí đóng gói.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lỗi hiển thị sai dấu phân cách tiền tệ chỉ ảnh hưởng một ngôn ngữ, còn lỗi làm mất đơn hàng hiếm khi xảy ra; cả hai cùng được đặt mức ưu tiên cao nhất trong hệ thống defect. Nhóm cần phân biệt mức nghiêm trọng, mức ưu tiên xử lý và bằng chứng về tác động để quyết định thứ tự sửa."
+        resolve: "Tách riêng trường Severity (mức độ nghiêm trọng của hậu quả hệ thống/nghiệp vụ) và Priority (thứ tự ưu tiên sửa theo kế hoạch) kèm tiêu chí định lượng trong quy trình triage: đánh giá tổn thất tài chính/dữ liệu, tần suất gặp phải, tỷ lệ người dùng bị ảnh hưởng và việc có giải pháp tạm thời (workaround) hay không. Lỗi mất đơn hàng dù hiếm gặp nhưng Severity ở mức nghiêm trọng nhất (mất dữ liệu giao dịch, không thể tự phục hồi) phải được giữ Priority cao nhất để sửa và thêm cơ chế bảo vệ trước khi phát hành; lỗi dấu phân cách tiền tệ ở một ngôn ngữ cần kèm bằng chứng xem có gây hiểu nhầm giá trị thanh toán thực tế hay chỉ thuần thẩm mỹ để xếp ưu tiên phù hợp sau lỗi mất dữ liệu."
+        knowledge: "Severity đo lường mức độ tổn hại kỹ thuật hoặc nghiệp vụ khi lỗi xảy ra, còn Priority phản ánh mức độ khẩn cấp trong lịch trình khắc phục. Gắn mọi defect ở mức ưu tiên cao nhất làm mất tác dụng điều phối của backlog; phân tích rủi ro dựa trên tác động thực tế và bằng chứng định lượng giúp đội ngũ tập trung nguồn lực vào lỗi uy hiếp tính toàn vẹn hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Hệ thống quản lý defect gộp chung hoặc đánh đồng cảm tính khiến cả lỗi hiển thị lẫn lỗi mất dữ liệu giao dịch đều gắn `P0/Blocker`. Khi mọi thứ đều là ưu tiên cao nhất, đội phát triển không biết sửa lỗi nào trước để bảo vệ đợt release sắp tới.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Ma trận Triage Severity vs Priority + Bảng quyết định có bằng chứng định lượng)
+          **Quy chuẩn Triage Defect (`docs/qa/defect-triage-matrix.md`):**
+          | Defect | Bằng chứng tác động thực tế | Severity (Hậu quả kỹ thuật/nghiệp vụ) | Priority (Thứ tự sửa) | Điều kiện Release |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Lỗi mất đơn hàng (hiếm gặp)** | Đứt transaction giữa lúc thanh toán và ghi bảng `orders`; khách bị trừ tiền nhưng mất dữ liệu đơn, **không có workaround** | **S1 - Critical** (Mất toàn vẹn dữ liệu & tài chính) | **P1 - Immediate** (Sửa trước mọi việc khác) | **Block Release** tới khi có bản vá + idempotency guard + log đối soát |
+          | **Lỗi dấu phân cách tiền tệ (1 locale `vi-VN`)** | Backend tính và thu đúng `100000 VND`; UI format nhầm `100,000 ₫` thay vì `100.000 ₫` | **S3 - Minor** (Thẩm mỹ, nếu không gây hiểu nhầm thành `100 ₫`) | **P2 - Normal** (Sửa sau S1/S2 hoặc hotfix nhẹ nếu thị trường chính) | **Không block release** nếu chỉ lệch dấu hiển thị; **nâng lên S1/P1** nếu bằng chứng cho thấy người dùng tưởng giá giảm 1000 lần và hủy/đặt nhầm |
+
+          **Checklist thu thập bằng chứng bắt buộc khi Triage trên Jira/Linear:**
+          ```yaml
+          triageChecklist:
+            financialOrDataLoss: true/false      # Có làm mất dữ liệu hay sai số tiền thật?
+            workaroundAvailable: true/false      # Có cách khắc phục tạm thời không?
+            affectedUserShare: "<percentage>"    # Tỷ lệ user/locale/browser bị ảnh hưởng
+            reproductionRate: "<rate>"           # 100% hay intermittent 1/500
+            releaseBlockerDecision: "BLOCK | ALLOW_WITH_KNOWN_ISSUE"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Áp dụng ma trận triage trên dữ liệu bug thực tế của sprint hiện tại: kiểm tra query các ticket đang gắn `Priority = Highest` mà `Severity <= S3`:
+            ```bash
+            # Kiểm tra giả lập bằng JQL trên Jira CLI hoặc REST API
+            jira issue list -q 'project = APP AND priority = Highest AND "Severity" in (S3, S4)'
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Lỗi dấu phân cách tiền tệ khiến **cổng thanh toán hoặc file xuất hóa đơn kế toán** đọc chuỗi `"100.000"` thành `100` (sai số tiền giao dịch thật 1.000 lần) → lập tức đánh giá lại Severity từ `S3` lên `S1 - Critical`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bản vá ở module thanh toán thay cách tính phí vận chuyển; nhóm chỉ chạy lại test của class được sửa, trong khi module khuyến mãi phụ thuộc vào tổng tiền sau phí và bị lỗi sau release. Người học cần xác định phạm vi regression dựa trên luồng phụ thuộc và mức rủi ro của thay đổi."
+        resolve: "Xác định phạm vi kiểm thử hồi quy theo đồ thị phụ thuộc và rủi ro nghiệp vụ (impact-based regression) thay vì chỉ chạy unit test cục bộ của class đã sửa: truy vết toàn bộ module và luồng đầu cuối tiêu thụ giá trị phí vận chuyển hoặc tổng đơn hàng (như áp mã giảm giá theo ngưỡng đơn, hóa đơn, báo cáo doanh thu). Với thay đổi tác động trực tiếp tới dòng tiền, bắt buộc chạy lại bộ integration test và E2E của các luồng phụ thuộc xuôi dòng cùng bộ test hợp đồng giữa module thanh toán và khuyến mãi trước khi phát hành."
+        knowledge: "Bài test đơn vị của một class chỉ xác nhận logic nội bộ class đó phù hợp với giả định mới, không kiểm chứng được liệu các module tiêu thụ (downstream consumers) có chịu được thay đổi đó hay không. Phân tích tác động (Impact Analysis) kết hợp kiểm thử dựa trên rủi ro (Risk-Based Testing) yêu cầu phạm vi hồi quy phải bao phủ trọn vẹn các ranh giới tích hợp của dữ liệu bị thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Thay đổi ở `payment-service` đổi quy tắc tính `shippingFee` (hoặc thứ tự cộng phí trước/sau chiết khấu), nhưng người sửa chỉ chạy `-Dtest=ShippingFeeCalculatorTest`.
+          - **Phản ví dụ đứt gãy xuôi dòng:** Module `promotion` áp mã `FREESHIP_OVER_500K` dựa trên `order.totalAfterShipping()`. Khi phí ship thay đổi làm ngưỡng tổng tiền thay đổi ranh giới, unit test trong `payment` pass 100% nhưng luồng áp mã khuyến mãi thất bại trên production.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Impact-Based Regression Selection + Cross-Module Integration Test)
+          **Bảng ma trận chọn phạm vi hồi quy theo thay đổi (`scripts/impact-regression-map.yml`):**
+          ```yaml
+          changeTargets:
+            - pathPrefix: "payment-module/src/main/java/com/example/payment/shipping/"
+              riskLevel: HIGH_FINANCIAL
+              downstreamConsumers:
+                - promotion-module
+                - invoice-module
+                - checkout-e2e
+              requiredTestCommands:
+                - "./mvnw test -pl payment-module,promotion-module,invoice-module -am"
+                - "./mvnw verify -Dgroups=checkout-integration"
+          ```
+          **`ShippingPromotionContractDemo.java` (Java thuần minh họa test hợp đồng liên module giữa `Payment` và `Promotion`):**
+          ```java
+          public class ShippingPromotionContractDemo {
+              record QuoteBreakdown(long subtotal, long shippingFee) {
+                  long grandTotal() { return subtotal + shippingFee; }
+              }
+
+              // Downstream Promotion tiêu thụ grandTotal hoặc subtotal tùy hợp đồng
+              static long applyVoucher(QuoteBreakdown quote) {
+                  // Hợp đồng đúng phải kiểm tra subtotal hàng hóa (>= 500_000), không gộp shippingFee
+                  return quote.subtotal() >= 500_000 ? 50_000 : 0;
+              }
+
+              public static void main(String[] args) {
+                  // Trước bản vá: subtotal=480_000 + ship=30_000 = 510_000
+                  // Sau bản vá: subtotal=480_000 + ship=15_000 = 495_000 -> Nếu Promotion đọc nhầm grandTotal sẽ đổi kết quả!
+                  QuoteBreakdown afterPatch = new QuoteBreakdown(480_000, 15_000);
+                  if (applyVoucher(afterPatch) != 0) {
+                      throw new AssertionError("Promotion đọc nhầm tổng sau phí ship!");
+                  }
+                  System.out.println("PASS: Hợp đồng giữa Payment (Shipping) và Promotion nhất quán.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm chứng bài test hợp đồng và chạy toàn bộ module phụ thuộc xuôi dòng trong dự án multi-module Maven (`-amd` = also-make-dependents):
+            ```bash
+            javac ShippingPromotionContractDemo.java && java ShippingPromotionContractDemo
+            ./mvnw verify -pl payment-module -amd
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Chỉnh `applyVoucher` dùng `quote.grandTotal()` thay vì `quote.subtotal()` → chứng minh test liên module bắt được ngay lỗi gãy hợp đồng mà unit test nội bộ `payment-module` không hề hay biết.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một test tìm kiếm sản phẩm thường thất bại ở khoảng 1 trong 30 lần chạy và cả nhóm quen bấm rerun cho qua; sau ba tháng test vẫn không có người chịu trách nhiệm và lỗi tìm kiếm thực cũng không được phát hiện kịp thời. Nhóm cần đánh giá cách theo dõi flaky test, mức độ tin cậy của quality gate và điều kiện kết thúc xử lý."
+        resolve: "Chấm dứt cơ chế rerun thủ công không kiểm soát bằng hệ thống theo dõi flaky test có định danh và trách nhiệm rõ ràng: tự động ghi nhận tỷ lệ fail/rerun theo từng test ID trong CI, mở ticket xử lý gắn chủ sở hữu (owner) và thời hạn khắc phục (SLA). Trong thời gian điều tra nguyên nhân gốc (như đồng bộ chỉ mục tìm kiếm hoặc race condition dữ liệu), cách ly có thời hạn (quarantine) test đó khỏi cổng chặn PR để khôi phục độ tin cậy của quality gate nhưng vẫn chạy ở luồng giám sát riêng kèm biện pháp kiểm tra thay thế cho tính năng tìm kiếm. Chỉ đóng ticket khi nguyên nhân gốc đã được sửa và test vượt qua đợt chạy lặp cường độ cao (stress run nhiều lần liên tiếp) không lỗi."
+        knowledge: "Thói quen rerun cho qua tạo ra hiện tượng mệt mỏi cảnh báo (alarm fatigue), làm suy giảm niềm tin vào tín hiệu đỏ của CI khiến cả đội dễ bỏ qua lỗi thật. Quản trị flaky test bền vững cần chu trình khép kín: đo lường phát hiện - gắn trách nhiệm sở hữu - cách ly có kiểm soát để bảo vệ quality gate - xử lý dứt điểm nguyên nhân gốc và xác minh qua chạy lặp lại."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc của quy trình:** Bấm nút "Re-run failed jobs" biến tín hiệu đỏ của quality gate thành nhiễu nền. Đội phát triển mất niềm tin ("chắc lại flaky"), bỏ qua luôn cả lúc lỗi logic tìm kiếm thật xảy ra; còn test flaky không có owner và không có SLA sửa lỗi tồn tại kéo dài hàng quý.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Quy trình Quarantine có SLA + Script phát hiện Flaky từ lịch sử JUnit XML + Stress Verification)
+          **`scripts/detect_flaky_runs.py` (tính tỷ lệ fail trên nhiều lần chạy CI và xuất cảnh báo cần mở ticket/quarantine):**
+          ```python
+          import collections, glob, xml.etree.ElementTree as ET
+
+          stats = collections.defaultdict(lambda: [0, 0])  # [total, failed]
+          for path in glob.glob("ci-history/**/TEST-*.xml", recursive=True):
+              root = ET.parse(path).getroot()
+              for tc in root.findall("testcase"):
+                  test_id = f"{tc.attrib.get('classname')}#{tc.attrib.get('name')}"
+                  stats[test_id][0] += 1
+                  if tc.find("failure") is not None or tc.find("error") is not None:
+                      stats[test_id][1] += 1
+
+          print("FLAKY CANDIDATES (0% < fail_rate < 100%):")
+          for test_id, (total, failed) in sorted(stats.items()):
+              if 0 < failed < total:
+                  print(f"  {test_id}: {failed}/{total} failed ({failed * 100.0 / total:.1f}%) -> OPEN OWNER TICKET")
+          ```
+          **Quy chuẩn gắn nhãn cách ly có thời hạn & điều kiện đóng ticket (`ProductSearchQuarantineTest.java`):**
+          ```java
+          // Bước 1: Cách ly khỏi PR blocking gate nhưng KHÔNG xóa, chạy ở nightly monitor job với SLA 7 ngày
+          @Tag("quarantine") // PR chạy -DexcludedGroups=quarantine; Nightly chạy -Dgroups=quarantine
+          // @JiraTicket("SEARCH-819") @Owner("team-catalog-search") @QuarantinedUntil("2026-05-15")
+          class ProductSearchIT {
+              // Bước 2: Sau khi sửa nguyên nhân gốc (chờ Elasticsearch/index refresh xong trước khi query),
+              // phải gỡ @Tag("quarantine") và chứng minh vượt qua 50 lần chạy liên tiếp không lỗi.
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm chứng sau khi sửa nguyên nhân gốc bằng lệnh chạy lặp cường độ cao (vượt ngưỡng 1/30 lần fail cũ bằng ít nhất 50–100 lần chạy):
+            ```bash
+            ./mvnw verify -Dit.test=ProductSearchIT -Dsurefire.rerunFailingTestsCount=0 -Drepeat=100
+            # Hoặc trong JUnit 5 dùng tạm @RepeatedTest(50) trên nhánh kiểm chứng trước khi gỡ @Tag("quarantine")
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Thiết lập rule CI tự động báo lỗi nếu một test mang `@Tag("quarantine")` quá hạn `QuarantinedUntil` (ví dụ quá 14 ngày chưa sửa) để ngăn biến "cách ly tạm" thành "xóa test vĩnh viễn".
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo trì test suite, hợp đồng mock và ma trận triển khai"
+    cases:
+      - index: 0
+        situation: "Một dự án có hàng trăm test cùng kiểm tra thông báo lỗi bằng cách khớp nguyên văn toàn bộ thông điệp; khi nhóm đổi cách diễn đạt cho người dùng, phần lớn suite thất bại dù hợp đồng nghiệp vụ không đổi. Người học cần đánh giá mức chi tiết của assertion và chi phí bảo trì test theo những thay đổi được phép."
+        resolve: "Điều chỉnh mức chi tiết của assertion để bám sát hợp đồng kỹ thuật và nghiệp vụ thay vì câu chữ hiển thị: trong các test API/service, chỉ khẳng định HTTP status, mã lỗi chuẩn hóa (errorCode), tên trường lỗi hoặc từ khóa định danh bất biến thay vì so khớp nguyên văn toàn bộ câu thông báo. Nếu cần kiểm tra nội dung thông điệp đa ngôn ngữ hoặc câu chữ UX, tách thành một bộ test chuyên trách trên file resource/message key để mọi thay đổi diễn đạt hợp lệ không kéo theo chi phí sửa hàng trăm bài test chức năng."
+        knowledge: "Bài kiểm thử quá nhạy cảm với thay đổi hợp lệ (brittle tests) thường bắt nguồn từ lỗi đặc tả thừa (overspecification) trong assertion. Thiết kế assertion dựa trên các bất biến của hợp đồng (contract invariants) giữ chi phí bảo trì ở mức thấp và cho phép cải tiến trải nghiệm người dùng mà không tạo cảnh báo giả."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Overspecification):** Hàng trăm bài test nghiệp vụ assert nguyên văn chuỗi giao diện người dùng (ví dụ `assertEquals("Số dư khả dụng của quý khách hiện không đủ để thanh toán đơn hàng", resp.message())`).
+          - **Hậu quả bảo trì:** Khi UX writer rút gọn câu thông báo thành `"Số dư không đủ để hoàn tất giao dịch"`, 200 test chức năng cùng fail dù HTTP `422`, `errorCode = INSUFFICIENT_BALANCE` và logic từ chối thanh toán không hề hỏng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java thuần minh họa Assert theo Contract Invariants + Tách kiểm tra I18n Resource)
+          Lưu file thành `ContractInvariantAssertionDemo.java` và chạy kiểm chứng:
+          ```java
+          import java.util.*;
+
+          public class ContractInvariantAssertionDemo {
+              record ErrorPayload(int httpStatus, String errorCode, String field, String userMessage) {}
+
+              // Test chức năng chỉ assert bất biến hợp đồng (status, errorCode, field)
+              static void assertBusinessContract(ErrorPayload actual, int expectedStatus, String expectedCode, String expectedField) {
+                  if (actual.httpStatus() != expectedStatus
+                          || !expectedCode.equals(actual.errorCode())
+                          || !expectedField.equals(actual.field())) {
+                      throw new AssertionError("Vi phạm hợp đồng lỗi: " + actual);
+                  }
+                  if (actual.userMessage() == null || actual.userMessage().isBlank()) {
+                      throw new AssertionError("Thông điệp hiển thị không được rỗng!");
+                  }
+              }
+
+              // Bộ kiểm tra chuyên trách riêng cho file messages.properties (khớp key & placeholder)
+              static void assertMessageTemplatesValid(Map<String, String> messages) {
+                  String template = messages.get("err.insufficient_balance");
+                  if (template == null || !template.contains("{amount}")) {
+                      throw new AssertionError("Thiếu placeholder {amount} trong message template!");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ErrorPayload afterUxCopyChange = new ErrorPayload(
+                      422, "INSUFFICIENT_BALANCE", "walletAmount",
+                      "Ví của bạn cần tối thiểu 50.000đ để thanh toán." // Câu chữ UX đã đổi
+                  );
+                  assertBusinessContract(afterUxCopyChange, 422, "INSUFFICIENT_BALANCE", "walletAmount");
+                  assertMessageTemplatesValid(Map.of("err.insufficient_balance", "Ví cần tối thiểu {amount} để thanh toán."));
+                  System.out.println("PASS: Assertion bất biến hợp đồng miễn nhiễm với thay đổi câu chữ UX hợp lệ.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac ContractInvariantAssertionDemo.java && java ContractInvariantAssertionDemo
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Thử trường hợp dev sửa nhầm làm mất hẳn `userMessage` (chuỗi rỗng `""`) hoặc làm mất placeholder `{amount}` trong file ngôn ngữ → cả hai lớp kiểm tra trên đều bắt được mà không cần gán cứng nguyên văn từng chữ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ test tích hợp sử dụng mock của API thanh toán với hợp đồng từ sáu tháng trước; đối tác đã thêm một trường bắt buộc và đổi trạng thái trả về, khiến hệ thống chỉ lỗi khi triển khai thật. Nhóm cần đánh giá lịch cập nhật test double và cách phát hiện thay đổi hợp đồng qua các môi trường."
+        resolve: "Thiết lập cơ chế đồng bộ vòng đời giữa test double và hợp đồng thật: lưu đặc tả API (OpenAPI/JSON Schema hoặc file contract Pact) làm nguồn chuẩn chung để sinh và kiểm chứng cấu trúc mock trong test tích hợp, thay vì duy trì stub viết tay tách rời. Đồng thời cấu hình job định kỳ chạy contract/smoke verification với môi trường sandbox của đối tác hoặc kiểm tra diff schema khi đối tác thông báo phiên bản mới nhằm phát hiện sớm trường bắt buộc hoặc trạng thái trả về thay đổi trước khi đưa lên production."
+        knowledge: "Test double chỉ phản ánh đúng thực tế tại thời điểm tạo ra nếu không có cơ chế đồng bộ định kỳ; hiện tượng sai lệch hợp đồng mock (mock drift) tạo ra tín hiệu xanh giả tạo trên CI nhưng gây lỗi nghiêm trọng khi tích hợp thật. Quản lý kiểm thử tích hợp hiện đại đòi hỏi gắn test double với hợp đồng xác thực chéo (contract testing) giữa các môi trường."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Mock Drift):** File JSON stub trong `src/test/resources/wiremock/payment-success.json` được viết tay cách đây 6 tháng trả `"status": "SUCCESS"`. Trong khi đó đối tác thanh toán nâng cấp API bắt buộc request thêm trường `"merchantOrderRef"` và đổi response thành `"status": "CAPTURED"`.
+          - **Hệ quả:** Toàn bộ test tích hợp dùng stub cũ tiếp tục xanh 100% trên CI, nhưng vừa deploy lên staging/production thì mọi giao dịch đều bị đối tác từ chối hoặc app parse sai trạng thái.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Contract Drift Detector bằng Python đối chiếu Stub vs OpenAPI + Job kiểm tra Sandbox định kỳ)
+          **`scripts/check_mock_drift.py` (kiểm chứng payload WireMock stub luôn khớp với OpenAPI Schema chính thức trong repo):**
+          ```python
+          import json, yaml, sys
+
+          with open("contracts/payment-partner-openapi.yml", encoding="utf-8") as f:
+              spec = yaml.safe_load(f)
+          with open("src/test/resources/wiremock/charge-200.json", encoding="utf-8") as f:
+              mock_entry = json.load(f)
+
+          # Đối chiếu trường bắt buộc ở request và enum trạng thái ở response trong OpenAPI
+          req_schema = spec["components"]["schemas"]["ChargeRequest"]
+          expected_req_fields = set(req_schema.get("required", []))
+          mock_req_body = json.loads(mock_entry["request"]["bodyPatterns"][0]["equalToJson"])
+          missing_req = expected_req_fields - set(mock_req_body.keys())
+
+          allowed_statuses = set(spec["components"]["schemas"]["ChargeResponse"]["properties"]["status"]["enum"])
+          mock_resp_status = json.loads(mock_entry["response"]["body"])["status"]
+
+          errors = []
+          if missing_req:
+              errors.append(f"Mock request thiếu trường bắt buộc theo OpenAPI: {sorted(missing_req)}")
+          if mock_resp_status not in allowed_statuses:
+              errors.append(f"Mock response status '{mock_resp_status}' không còn hợp lệ trong {sorted(allowed_statuses)}")
+
+          if errors:
+              print("\n".join(errors))
+              sys.exit(1)
+          print("PASS: WireMock stub đồng bộ với đặc tả hợp đồng hiện tại.")
+          ```
+          **Job CI hàng tuần phát hiện sớm thay đổi từ Sandbox thật của đối tác (`.github/workflows/partner-contract-sync.yml`):**
+          ```yaml
+          on:
+            schedule:
+              - cron: "0 2 * * 1" # 02:00 UTC mỗi thứ Hai
+          jobs:
+            verify-sandbox-contract:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./mvnw verify -Dgroups=partner-contract-smoke
+                - run: python3 scripts/check_mock_drift.py
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy script kiểm tra độ khớp giữa OpenAPI spec mới và tập file WireMock mỗi khi PR cập nhật spec:
+            ```bash
+            python3 scripts/check_mock_drift.py
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Đối tác thêm giá trị enum mới hoặc đổi tên trường lồng sâu (`data.settlementState` thay cho `status`) → mở rộng script dùng thư viện `jsonschema.validate(...)` trực tiếp lên toàn bộ request/response mẫu trong WireMock mappings.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một phiên bản Java mới được triển khai dần trên staging trong khi test chạy qua load balancer; cùng một test API khi qua node cũ thì thành công, qua node mới thì lỗi do khác biệt cấu hình. Người học cần xác định cách ghi lại node đích, version và điều kiện test cho phép phân tích kết quả trong giai đoạn rollout."
+        resolve: "Yêu cầu các node staging gắn thông tin định danh vào trace log hoặc response header nội bộ (như X-App-Version, X-Node-Id, config profile) để test runner ghi lại chính xác mỗi request lỗi đã được xử lý bởi phiên bản và instance nào. Trong giai đoạn triển khai dần (rolling/canary rollout), tách rõ điều kiện kiểm thử: ghi nhận trạng thái cấu hình của cụm node vào báo cáo đợt chạy và sử dụng cơ chế định tuyến có kiểm soát (như routing header hoặc endpoint riêng cho phiên bản mới) để kiểm chứng nhất quán toàn bộ luồng trên node mới trước khi hoàn tất chuyển lưu lượng."
+        knowledge: "Trong quá trình rollout pha trộn nhiều phiên bản sau load balancer, tính không tất định của kết quả test thường phản ánh việc request rơi vào các node có version hoặc cấu hình khác nhau. Bổ sung khả năng quan sát tầng hạ tầng (node/version provenance) vào dữ liệu test là điều kiện tiên quyết để phân tích chính xác lỗi hồi quy hay sai lệch cấu hình triển khai."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Trong giai đoạn rolling update trên staging, Load Balancer chia 50% lưu lượng vào Node A (`v2.4.0`, cấu hình cũ) và 50% vào Node B (`v2.5.0`, thiếu biến môi trường `TAX_ENGINE_URL`).
+          - **Phản ví dụ gây nhiễu triage:** Bài test gọi qua DNS chung của staging lần 1 rơi vào Node A → Pass; lần 2 rơi vào Node B → HTTP 500. Do response không ghi `X-Node-Id`/`X-App-Version` và test runner không định tuyến cố định theo phiên bản cần test, báo cáo chỉ hiện "test lúc pass lúc fail".
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Provenance Recorder + Header định tuyến Canary trên Load Balancer)
+          **`RolloutProvenanceProbeDemo.java` (mô phỏng ghi nhận node/version vào bằng chứng lỗi và dùng header định tuyến riêng khi test bản rollout):**
+          ```java
+          import java.util.*;
+
+          public class RolloutProvenanceProbeDemo {
+              record HttpExchange(int status, Map<String, String> headers, String body) {}
+
+              static String formatFailureEvidence(String endpoint, Map<String, String> reqHeaders, HttpExchange resp) {
+                  return String.format(
+                      "FAIL endpoint=%s | status=%d | targetNode=%s | appVersion=%s | configHash=%s | routingHeader=%s",
+                      endpoint,
+                      resp.status(),
+                      resp.headers().getOrDefault("X-Node-Id", "UNKNOWN"),
+                      resp.headers().getOrDefault("X-App-Version", "UNKNOWN"),
+                      resp.headers().getOrDefault("X-Config-Hash", "UNKNOWN"),
+                      reqHeaders.getOrDefault("X-Canary-Version", "none-mixed-lb")
+                  );
+              }
+
+              public static void main(String[] args) {
+                  Map<String, String> reqHeaders = Map.of("X-Canary-Version", "v2.5.0-rc1");
+                  HttpExchange failedOnNewNode = new HttpExchange(
+                      500,
+                      Map.of("X-Node-Id", "staging-pod-7f9b", "X-App-Version", "v2.5.0-rc1", "X-Config-Hash", "cfg-err-99"),
+                      "Missing TAX_ENGINE_URL"
+                  );
+
+                  String evidence = formatFailureEvidence("POST /api/orders", reqHeaders, failedOnNewNode);
+                  if (!evidence.contains("staging-pod-7f9b") || !evidence.contains("v2.5.0-rc1")) {
+                      throw new AssertionError("Thiếu provenance của node đích trong log lỗi!");
+                  }
+                  System.out.println("PASS Evidence Captured:\n" + evidence);
+              }
+          }
+          ```
+          **Cấu hình định tuyến có kiểm soát trên Ingress/Nginx staging để test nhắm đúng node mới trong lúc rollout:**
+          ```nginx
+          map $http_x_canary_version $target_upstream {
+              default        "staging_mixed_pool";
+              "v2.5.0-rc1"   "staging_canary_v2_5_pool";
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy demo ghi provenance và kiểm thử header định tuyến qua `curl`:
+            ```bash
+            javac RolloutProvenanceProbeDemo.java && java RolloutProvenanceProbeDemo
+            curl -i -H "X-Canary-Version: v2.5.0-rc1" https://staging.internal/actuator/info
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Kiểm tra trường hợp một luồng test gồm 3 request nối tiếp (tạo đơn → thanh toán → kiểm tra đơn) rơi sang 2 phiên bản khác nhau nếu chưa gắn `X-Canary-Version` hoặc kiểm chứng kịch bản **mixed-version backward compatibility** khi hệ thống thực tế đang rollout zero-downtime.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một suite kiểm thử web chạy tốt trên Chrome nhưng thỉnh thoảng thất bại ở Firefox do khác biệt thời điểm hiển thị dialog tải tệp; nhóm dự kiến xóa Firefox khỏi ma trận kiểm thử vì khó tái hiện. Đội QA cần đánh giá mức độ phủ trình duyệt, dữ liệu chứng minh tính tương thích và nguồn gây thất bại."
+        resolve: "Không cắt bỏ Firefox khỏi ma trận kiểm thử chỉ vì kịch bản tự động hóa gặp khó khăn nếu dữ liệu truy cập thực tế (analytics) hoặc cam kết hỗ trợ khách hàng vẫn bao gồm trình duyệt này. Về nguyên nhân kỹ thuật, loại bỏ sự phụ thuộc vào hộp thoại tải tệp native vốn có timing khác nhau giữa các engine bằng cách cấu hình Firefox profile tự động tải xuống thư mục chỉ định không bật dialog, sau đó xác minh file thực tế trên đĩa và header tải file HTTP; kết hợp thu thập log console/HAR riêng trên Firefox để phân biệt lỗi do công cụ test với lỗi tương thích của ứng dụng web."
+        knowledge: "Quyết định thu hẹp ma trận tương thích (browser/device matrix) phải dựa trên bằng chứng về mức độ sử dụng và rủi ro nghiệp vụ chứ không dựa trên độ khó bảo trì của test script. Tương tác với hộp thoại hệ điều hành nằm ngoài tiêu chuẩn DOM nên dễ lệch hành vi giữa các trình duyệt; kiểm chứng ở tầng cấu hình trình duyệt và tệp kết quả giúp duy trì độ phủ tương thích một cách ổn định."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Test UI bấm nút xuất báo cáo rồi cố gắng chờ hoặc thao tác với **hộp thoại Download gốc của hệ điều hành/Firefox** (`Save File` / `Open with`). Hành vi hiển thị và timing dialog này nằm ngoài chuẩn DOM và khác hẳn Chrome (tự tải xuống thư mục mặc định), gây fail ngẫu nhiên trên Firefox.
+          - **Sai lầm quản trị ma trận:** Quyết định xóa Firefox khỏi ma trận chỉ vì "test hay lỗi" trong khi telemetry người dùng thật vẫn có ~14% truy cập từ Firefox là bỏ rơi rủi ro tương thích thật của khách hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Cấu hình Firefox Profile tự động tải không Dialog + Chờ tệp hoàn tất trong Java/Selenium)
+          **`FirefoxDownloadTestConfig.java` (tắt dialog tải xuống bằng `FirefoxOptions` và xác minh tệp thật trên `@TempDir`):**
+          ```java
+          package com.example.ui;
+
+          import org.openqa.selenium.firefox.FirefoxOptions;
+          import org.openqa.selenium.firefox.FirefoxProfile;
+          import java.nio.file.*;
+          import java.time.*;
+
+          public class FirefoxDownloadTestConfig {
+              public static FirefoxOptions createDeterministicOptions(Path downloadDir) {
+                  FirefoxProfile profile = new FirefoxProfile();
+                  profile.setPreference("browser.download.folderList", 2); // 2 = thư mục tùy chỉnh
+                  profile.setPreference("browser.download.dir", downloadDir.toAbsolutePath().toString());
+                  profile.setPreference("browser.download.useDownloadDir", true);
+                  profile.setPreference("browser.helperApps.neverAsk.saveToDisk",
+                      "text/csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+                  profile.setPreference("pdfjs.disabled", true); // Không mở PDF viewer thay vì tải về
+
+                  FirefoxOptions options = new FirefoxOptions();
+                  options.addArguments("-headless");
+                  options.setProfile(profile);
+                  return options;
+              }
+
+              public static Path awaitDownloadedFile(Path downloadDir, String prefix, Duration timeout) throws Exception {
+                  Instant deadline = Instant.now().plus(timeout);
+                  while (Instant.now().isBefore(deadline)) {
+                      try (var stream = Files.list(downloadDir)) {
+                          var match = stream
+                              .filter(p -> p.getFileName().toString().startsWith(prefix))
+                              .filter(p -> !p.getFileName().toString().endsWith(".part")) // Chờ tải xong hẳn
+                              .findFirst();
+                          if (match.isPresent() && Files.size(match.get()) > 0) return match.get();
+                      }
+                      Thread.sleep(200);
+                  }
+                  throw new AssertionError("Không thấy tệp tải xuống hoàn chỉnh trong " + downloadDir);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy lặp riêng nhóm tải file trên Firefox 20 lần trong CI trước khi kết luận độ ổn định:
+            ```bash
+            ./mvnw verify -Dbrowser=firefox -Dit.test=ExportReportBrowserIT -Drepeat=20
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Thử với MIME type khác (`application/octet-stream`) hoặc trình duyệt trả header `Content-Disposition: inline` trên Firefox → kiểm tra xem server có thiếu `attachment` khiến Firefox mở tab mới thay vì tải xuống hay không (đây chính là lỗi tương thích thật của ứng dụng!).
+            2. Chỉ xem xét giảm tần suất chạy Firefox từ PR sang Nightly nếu có số liệu analytics chứng minh tỷ lệ người dùng thực tế dưới ngưỡng rủi ro được phê duyệt.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Báo cáo CI/CD, bảo mật bằng chứng, dọn dẹp và truy vết phát hành"
+    cases:
+      - index: 0
+        situation: "Một test suite được chia thành nhiều shard để giảm thời gian CI; một shard đôi khi không gửi kết quả JUnit XML sau khi runner hết dung lượng, nhưng pipeline tổng hợp vẫn đánh dấu xanh vì các shard khác đều qua. Nhóm cần làm rõ tiêu chí một đợt chạy đầy đủ và cách phát hiện phần kết quả bị thiếu."
+        resolve: "Thiết lập cổng kiểm tra tính toàn vẹn của đợt chạy (run completeness gate) ở bước tổng hợp báo cáo CI: bắt buộc bước aggregate đối chiếu đủ số shard dự kiến (expected shard count/IDs) và xác minh mỗi shard đều sinh tệp JUnit XML hợp lệ có số lượng test thực thi lớn hơn 0, đồng thời không cho phép bỏ qua exit code lỗi của bất kỳ shard nào. Song song đó, giám sát và dọn dẹp dung lượng đĩa trên runner trước khi chạy để ngăn tình trạng không ghi được file kết quả báo cáo."
+        knowledge: "Trong hệ thống thực thi phân tán theo shard, sự vắng mặt của báo cáo lỗi không đồng nghĩa với kiểm thử thành công. Một đợt chạy chỉ được coi là đạt chuẩn khi đáp ứng đồng thời cả tiêu chí chất lượng (không có test fail ngoài dự kiến) lẫn tiêu chí đầy đủ (tất cả phân mảnh đã chạy và nộp bằng chứng hợp lệ), tránh lỗi im lặng (silent drop) tạo trạng thái xanh giả."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc (Silent Drop):** Job tổng hợp kết quả chỉ quét tất cả file XML hiện có trong thư mục `artifacts/**/*.xml` và tính `failures == 0 && errors == 0`. Khi Shard 3 hết dung lượng đĩa nên không ghi được JUnit XML (hoặc crash trước khi upload artifact), bước tổng hợp chỉ thấy báo cáo xanh của Shard 1, 2, 4 và kết luận cả đợt chạy đạt 100%!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Run Completeness Gate bằng Python kiểm tra đủ Shard + Số test > 0)
+          **`scripts/verify_shard_completeness.py` (chặn tuyệt đối báo cáo xanh giả khi thiếu shard hoặc shard rỗng):**
+          ```python
+          import os, sys, glob, xml.etree.ElementTree as ET
+
+          expected_shards = int(os.environ.get("EXPECTED_SHARDS", "4"))
+          artifact_root = sys.argv[1] if len(sys.argv) > 1 else "downloaded-artifacts"
+
+          missing_shards, empty_shards, failed_tests = [], [], 0
+          for idx in range(1, expected_shards + 1):
+              xml_files = glob.glob(f"{artifact_root}/shard-{idx}/**/TEST-*.xml", recursive=True)
+              if not xml_files:
+                  missing_shards.append(f"shard-{idx}")
+                  continue
+              shard_tests = 0
+              for xf in xml_files:
+                  try:
+                      root = ET.parse(xf).getroot()
+                  except ET.ParseError:
+                      missing_shards.append(f"shard-{idx} (corrupt XML: {xf})")
+                      continue
+                  shard_tests += int(root.attrib.get("tests", "0"))
+                  failed_tests += int(root.attrib.get("failures", "0")) + int(root.attrib.get("errors", "0"))
+              if shard_tests == 0:
+                  empty_shards.append(f"shard-{idx}")
+
+          if missing_shards or empty_shards or failed_tests > 0:
+              print(f"COMPLETENESS GATE FAILED -> missing={missing_shards}, empty={empty_shards}, failed={failed_tests}")
+              sys.exit(1)
+          print(f"PASS: Đủ {expected_shards}/{expected_shards} shard hợp lệ và 0 test lỗi.")
+          ```
+          **Kiểm tra dung lượng đĩa tối thiểu trước khi chạy shard trên CI:**
+          ```bash
+          df -Pk . | awk 'NR==2 && $4 < 5242880 {print "Runner thiếu < 5GB trống, hủy trước khi chạy shard!"; exit 1}'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm chứng cục bộ với 4 thư mục giả lập `shard-1`..`shard-4` trong đó xóa `shard-3` hoặc đặt XML rỗng `<testsuite tests="0"/>`:
+            ```bash
+            EXPECTED_SHARDS=4 python3 scripts/verify_shard_completeness.py ./downloaded-artifacts
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Runner hết đĩa đúng lúc đang ghi nửa file XML → `ET.ParseError` bị bắt và đánh fail thay vì bị bỏ qua.
+            2. Một shard cấu hình filter sai làm chạy `tests="0"` → bị `empty_shards` chặn lại ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một báo cáo kiểm thử hồi quy ghi 98% test pass nhưng 2% còn lại bị skipped do môi trường thiếu quyền truy cập dịch vụ chữ ký số; ban quản lý muốn dùng tỷ lệ 98% làm căn cứ phát hành. Người học cần phân tích cách phân biệt pass, fail, skipped và not run khi đánh giá rủi ro còn tồn tại."
+        resolve: "Phản hồi bằng báo cáo phân rã rõ bốn nhóm trạng thái (Passed, Failed, Skipped, Not Run) và nêu đích danh 2% ca bị skipped thuộc vùng rủi ro chữ ký số chưa hề được kiểm chứng, không cho phép gộp vào chỉ số đạt chuẩn phát hành. Để ra quyết định phát hành dựa trên bằng chứng, cần cấp quyền/tài khoản sandbox hợp lệ cho môi trường test để thực thi nốt 2% còn lại; nếu bất khả kháng về hạ tầng trước giờ release, phải lập hồ sơ chấp nhận rủi ro (risk sign-off) nêu rõ luồng chữ ký số chưa kiểm thử tự động và biện pháp kiểm tra thay thế."
+        knowledge: "Mỗi trạng thái trong báo cáo kiểm thử mang ý nghĩa rủi ro khác nhau: Passed xác nhận hành vi đạt kỳ vọng, Failed chứng minh có khiếm khuyết, còn Skipped và Not Run đại diện cho vùng mù không có bằng chứng (untested risk). Đánh giá sẵn sàng phát hành dựa trên phần trăm pass thô có thể bỏ lọt lỗi nghiêm trọng nằm ngay trong phần nhỏ bị bỏ qua."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Báo cáo tổng hợp chỉ trưng một con số `"98% Pass"`, che khuất việc 2% còn lại thuộc trạng thái **`Skipped` (vùng mù chưa được kiểm chứng)** tập trung toàn bộ vào một tính năng trọng yếu là **dịch vụ chữ ký số**.
+          - **Sai lầm quản trị rủi ro:** Dù 98% các module khác pass, chỉ cần API chữ ký số vừa thay đổi chứng thư hoặc quyền hạn là tính năng ký hợp đồng sẽ chết 100% sau phát hành. Không bao giờ được đánh đồng `Not Failed` với `Verified Passed`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java Parser phân rã 4 trạng thái + Mẫu hồ sơ Release Risk Sign-Off)
+          **`ReleaseReportBreakdownDemo.java` (tính 4 trạng thái tách biệt và chặn duyệt tự động nếu vùng critical bị Skipped):**
+          ```java
+          import java.util.*;
+
+          public class ReleaseReportBreakdownDemo {
+              enum Outcome { PASSED, FAILED, SKIPPED, NOT_RUN }
+              record CaseResult(String domain, String name, Outcome outcome, String reason) {}
+
+              static void evaluateReleaseGate(List<CaseResult> results, Set<String> criticalDomains) {
+                  Map<Outcome, Long> counts = new EnumMap<>(Outcome.class);
+                  for (Outcome o : Outcome.values()) counts.put(o, 0L);
+                  List<CaseResult> criticalBlindSpots = new ArrayList<>();
+
+                  for (CaseResult r : results) {
+                      counts.merge(r.outcome(), 1L, Long::sum);
+                      if ((r.outcome() == Outcome.SKIPPED || r.outcome() == Outcome.NOT_RUN)
+                              && criticalDomains.contains(r.domain())) {
+                          criticalBlindSpots.add(r);
+                      }
+                  }
+                  System.out.println("Breakdown: " + counts);
+                  if (counts.get(Outcome.FAILED) > 0 || !criticalBlindSpots.isEmpty()) {
+                      throw new IllegalStateException("BLOCK RELEASE - Vùng mù rủi ro cao chưa chạy: " + criticalBlindSpots);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<CaseResult> sample = List.of(
+                      new CaseResult("orders", "createOrder", Outcome.PASSED, ""),
+                      new CaseResult("digital-signature", "signContract", Outcome.SKIPPED, "Missing HSM sandbox permission")
+                  );
+                  try {
+                      evaluateReleaseGate(sample, Set.of("digital-signature", "payment"));
+                      throw new AssertionError("Lẽ ra phải chặn phát hành khi domain trọng yếu bị SKIPPED!");
+                  } catch (IllegalStateException expected) {
+                      System.out.println("PASS Gate blocked correctly: " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+          **Mẫu hồ sơ minh bạch trạng thái cho ban quản lý (`release-readiness-summary.yml`):**
+          ```yaml
+          summaryCounts: { totalPlanned: 500, passed: 490, failed: 0, skipped: 10, notRun: 0 }
+          executedPassRate: "490/490 (100% of executed)"
+          plannedCoverageRate: "490/500 (98% overall)"
+          untestedRiskZones:
+            - domain: "digital-signature"
+              skippedCount: 10
+              reason: "Staging runner thiếu quyền kết nối dịch vụ chữ ký số"
+              remediationRequired: "Cấp credential sandbox để chạy bù trước release, hoặc ký Risk Sign-off kèm kiểm thử thủ công trên UAT."
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy kiểm chứng logic chặn vùng mù:
+            ```bash
+            javac ReleaseReportBreakdownDemo.java && java ReleaseReportBreakdownDemo
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Trường hợp 50 test thậm chí không được JUnit nạp vào suite vì sai annotation/filter (`Not Run` = chênh lệch giữa danh mục kịch bản dự kiến 500 và tổng `tests` trong XML chỉ có 450) → so sánh tổng số test dự kiến với tổng đã báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống CI giữ lại toàn bộ trace, video và response body của test lỗi trong 90 ngày; một số artifact chứa token đăng nhập được tạo cho môi trường kiểm thử và được chia sẻ rộng qua đường dẫn job. Đội kỹ thuật cần đánh giá chính sách lưu bằng chứng và bảo vệ thông tin nhạy cảm trong quá trình triage."
+        resolve: "Áp dụng kiểm soát bảo mật theo hai tầng đối với artifact điều tra lỗi: trước khi xuất artifact ở bước test runner, bật bộ lọc che dữ liệu nhạy cảm (redaction/masking) cho header Authorization, Cookie, JWT token và mật khẩu trong trace, HAR và log; tại lớp lưu trữ CI, rút ngắn thời hạn lưu các artifact debug nặng (ví dụ 7-14 ngày thay vì 90 ngày, chỉ giữ báo cáo tổng hợp lâu dài) và giới hạn quyền xem/tải artifact theo vai trò thành viên dự án thay vì đường dẫn công khai."
+        knowledge: "Bằng chứng kiểm thử chi tiết (trace, response body, video) rất hữu ích cho việc triage nhanh nhưng cũng là kênh rò rỉ thông tin xác thực phổ biến nếu thiếu quy trình vệ sinh dữ liệu. Quản trị bằng chứng an toàn phải cân bằng giữa khả năng truy vết sự cố với nguyên tắc tối thiểu hóa lưu trữ dữ liệu nhạy cảm và kiểm soát truy cập theo đặc quyền tối thiểu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Pipeline lưu nguyên trạng file HAR/trace/log HTTP và video trong 90 ngày kèm URL tải công khai hoặc mở rộng cho toàn tổ chức. Dù là tài khoản môi trường kiểm thử, token đăng nhập (JWT/Session Cookie/API Key) có thể dùng để truy cập trái phép vào staging chung hoặc lọt sang hệ thống tích hợp khác dùng chung secret.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Script vệ sinh Trace/HAR trước khi Upload + Chính sách CI Retention & Access Control)
+          **`scripts/sanitize_artifacts.py` (tẩy `Authorization`, `Cookie`, JWT và `access_token` trong toàn bộ log/JSON/HAR trước bước upload CI):**
+          ```python
+          import glob, re
+
+          PATTERNS = [
+              (re.compile(r'(?i)(authorization|cookie|set-cookie|x-api-key)"?\s*[:=]\s*"?([^\s",;]+(?:\s+[^\s",;]+)?)'), r'\1: "***REDACTED***"'),
+              (re.compile(r'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'), '***JWT_REDACTED***'),
+              (re.compile(r'(?i)"(access_token|refresh_token|password)"\s*:\s*"[^"]+"'), r'"\1":"***REDACTED***"'),
+          ]
+
+          for path in glob.glob("target/test-evidence/**/*.{log,json,har,txt}", recursive=True):
+              with open(path, encoding="utf-8", errors="ignore") as f:
+                  content = f.read()
+              for pattern, repl in PATTERNS:
+                  content = pattern.sub(repl, content)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(content)
+          print("Artifact sanitization completed.")
+          ```
+          **Cấu hình phân tầng thời hạn lưu trữ & quyền truy cập trong `.gitlab-ci.yml` / CI Workflow:**
+          ```yaml
+          test-evidence-reports:
+            artifacts:
+              when: always
+              expire_in: 90 days        # Chỉ giữ JUnit XML & metadata nhẹ để theo dõi xu hướng lâu dài
+              paths: [target/failsafe-reports/TEST-*.xml]
+          debug-traces-and-videos:
+            artifacts:
+              when: on_failure
+              access: developer         # Không cho tải công khai; chỉ thành viên dự án có quyền
+              expire_in: 7 days         # Rút ngắn tối đa thời gian tồn tại của video/trace thô
+              paths: [target/test-evidence/]
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Kiểm chứng bằng cách chèn một JWT test mẫu vào `target/test-evidence/sample.har`, chạy sanitizer rồi grep lại để chắc chắn không còn chuỗi `eyJ`:
+            ```bash
+            python3 scripts/sanitize_artifacts.py && (! grep -rn "eyJ" target/test-evidence/)
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Video quay màn hình E2E vô tình quay thấy ô nhập mật khẩu không che (`type="text"`) hoặc token in ra trên trang debug → cần tắt hiển thị secret trên UI test hoặc không bật quay video với test đăng nhập đặc quyền, chỉ quay lại log API đã sanitize.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một test chạy migration database tạo bảng tạm nhưng không dọn dẹp khi assertion thất bại; các lần chạy sau trên cùng runner báo 'bảng đã tồn tại' và che khuất lỗi ban đầu. Nhóm cần xác định vòng đời tài nguyên kiểm thử và quy trình khôi phục môi trường về trạng thái biết trước."
+        resolve: "Đưa logic dọn dẹp tài nguyên database vào khối đảm bảo luôn thực thi kể cả khi assertion thất bại (try/finally hoặc @AfterEach/@AfterAll), kết hợp dùng schema/container cô lập cho từng lần chạy hoặc đặt tên bảng tạm gắn định danh phiên chạy. Đồng thời thiết kế bước khởi tạo có tính idempotent (như kiểm tra và dọn bảng dư từ lần chạy hỏng trước hoặc reset database về snapshot chuẩn ở đầu job) để runner luôn bắt đầu từ một trạng thái sạch biết trước, không bị lỗi dây chuyền che khuất nguyên nhân gốc."
+        knowledge: "Vòng đời tài nguyên kiểm thử (setup - execute - assert - teardown) đòi hỏi bước giải phóng tài nguyên phải độc lập với kết quả pass hay fail của assertion. Nếu bỏ qua teardown hoặc thiếu cơ chế tự khôi phục về trạng thái nền (known clean state) ở đầu đợt chạy, một thất bại đơn lẻ sẽ gây ô nhiễm dây chuyền (cascading failure) làm sai lệch chẩn đoán ở các lần chạy tiếp theo."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Bài test gọi `CREATE TABLE tmp_migration_check ...` ở đầu hàm `@Test` và đặt `DROP TABLE tmp_migration_check` ở **dòng cuối cùng** của hàm `@Test`.
+          - **Phản ví dụ lỗi dây chuyền (Cascading Failure):** Ở lần chạy 1, câu `assertEquals(...)` ở giữa hàm thất bại và ném `AssertionError` → dòng `DROP TABLE` bị bỏ qua. Kể từ lần chạy 2 trở đi trên cùng runner/DB, test chết ngay ở bước `CREATE TABLE tmp_migration_check` với lỗi `"relation tmp_migration_check already exists"`, che khuất hoàn toàn lỗi logic migration ban đầu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Java thuần minh họa vòng đời `Idempotent Setup -> Try/Finally Teardown` chống nhiễm lỗi dây chuyền)
+          Lưu file thành `TempTableLifecycleDemo.java` và chạy kiểm chứng:
+          ```java
+          import java.util.*;
+
+          public class TempTableLifecycleDemo {
+              static final class FakeDatabase {
+                  final Set<String> tables = new HashSet<>();
+                  void execute(String op, String tableName) {
+                      if ("CREATE".equals(op)) {
+                          if (!tables.add(tableName)) {
+                              throw new IllegalStateException("ERROR: table already exists: " + tableName);
+                          }
+                      } else if ("DROP_IF_EXISTS".equals(op)) {
+                          tables.remove(tableName);
+                      }
+                  }
+              }
+
+              // ĐÚNG: Setup idempotent ở đầu + Teardown trong try-finally (tương ứng @BeforeEach/@AfterEach)
+              static void runMigrationCheckSafely(FakeDatabase db, boolean forceAssertionFailure) {
+                  String tempTable = "tmp_mig_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+                  db.execute("DROP_IF_EXISTS", tempTable); // Khôi phục trạng thái sạch biết trước
+                  db.execute("CREATE", tempTable);
+                  try {
+                      if (forceAssertionFailure) {
+                          throw new AssertionError("Lỗi kiểm tra cột dữ liệu migration gốc!");
+                      }
+                  } finally {
+                      db.execute("DROP_IF_EXISTS", tempTable); // Luôn dọn dù assertion fail
+                  }
+              }
+
+              public static void main(String[] args) {
+                  FakeDatabase runnerDb = new FakeDatabase();
+                  // Mô phỏng rác còn sót từ một job bị crash đột ngột trước đó
+                  runnerDb.tables.add("tmp_mig_legacy");
+
+                  try {
+                      runMigrationCheckSafely(runnerDb, true);
+                  } catch (AssertionError expectedOriginalBug) {
+                      // Kỳ vọng lần 1 báo đúng lỗi assertion gốc chứ không lỗi dây chuyền
+                  }
+
+                  // Lần chạy 2 KHÔNG bị lỗi "table already exists" che khuất
+                  runMigrationCheckSafely(runnerDb, false);
+                  if (runnerDb.tables.stream().anyMatch(t -> !t.equals("tmp_mig_legacy"))) {
+                      throw new AssertionError("Còn sót bảng tạm sau finally!");
+                  }
+                  System.out.println("PASS: Lần chạy sau vẫn sạch sẽ dù lần chạy trước fail assertion.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Biên dịch và chạy kiểm chứng kịch bản fail rồi chạy lại ngay:
+            ```bash
+            javac TempTableLifecycleDemo.java && java TempTableLifecycleDemo
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Runner bị `SIGKILL` (`kill -9`) khiến cả khối `finally` lẫn `@AfterEach` không kịp chạy → kết hợp đặt script reset toàn bộ bảng/schema rác đầu pipeline CI hoặc chạy mỗi đợt kiểm thử trong **container Testcontainers mới hoàn toàn**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trước đợt phát hành lớn, nhóm chỉ lưu ảnh chụp dashboard hiển thị tất cả kiểm thử xanh mà không ghi commit, dữ liệu seed, cấu hình hay version của bộ test; khi khách hàng báo hồi quy, không ai tái tạo được đúng đợt kiểm thử đã duyệt. Người học cần xác định hồ sơ thực thi cần lưu để liên kết bản phát hành, bằng chứng và các defect liên quan."
+        resolve: "Thay ảnh chụp dashboard rời rạc bằng một hồ sơ thực thi phát hành (Release Execution Record) bất biến gắn trực tiếp với tag/phiên bản phát hành: lưu mã commit của cả ứng dụng và bộ test, checksum build artifact, phiên bản dữ liệu seed và cấu hình môi trường thực thi, tệp báo cáo kết quả chi tiết (JUnit/Allure XML, danh sách ca pass/fail/skip kèm log) và danh mục liên kết tới các defect đã sửa hoặc được chấp nhận rủi ro trước khi phê duyệt release."
+        knowledge: "Khả năng truy vết phát hành (release traceability) yêu cầu nối liền bản build bàn giao với đúng tập bằng chứng kiểm thử và trạng thái defect tại thời điểm ra quyết định duyệt phát hành. Một ảnh chụp trạng thái xanh thiếu siêu dữ liệu ngữ cảnh (provenance) không thể phục vụ kiểm toán chất lượng hay tái dựng đúng hoàn cảnh kiểm thử khi có sự cố ngoài thực tế."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc:** Bằng chứng duyệt phát hành chỉ là một file ảnh `.png` chụp màn hình dashboard "100% Green". Khi khách hàng báo lỗi hồi quy 2 tuần sau, nhóm không thể trả lời: bài test nào đã thực sự chạy trên phiên bản `v3.8.0`, dùng bộ test của nhánh nào, image DB/dữ liệu seed phiên bản nào, và liệu bài test cho tính năng lỗi lúc đó có bị skip hay chưa từng tồn tại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Script tạo Hồ sơ Thực thi Phát hành bất biến `release-execution-record.json`)
+          **`scripts/generate_release_record.py` (tổng hợp tự động chữ ký build, commit, cấu hình, kết quả test và trạng thái defect trước khi gắn tag release):**
+          ```python
+          import glob, hashlib, json, os, xml.etree.ElementTree as ET
+          from datetime import datetime, timezone
+
+          def sha256_file(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          passed = failed = skipped = 0
+          for xf in glob.glob("target/*-reports/TEST-*.xml"):
+              r = ET.parse(xf).getroot()
+              tests = int(r.attrib.get("tests", "0"))
+              sk = int(r.attrib.get("skipped", "0"))
+              fl = int(r.attrib.get("failures", "0")) + int(r.attrib.get("errors", "0"))
+              skipped += sk
+              failed += fl
+              passed += (tests - sk - fl)
+
+          record = {
+              "releaseTag": os.environ.get("RELEASE_TAG", "v3.8.0"),
+              "appGitCommit": os.environ.get("APP_COMMIT_SHA", "unknown"),
+              "testSuiteGitCommit": os.environ.get("TEST_COMMIT_SHA", "unknown"),
+              "artifactSha256": sha256_file("target/order-service.jar") if os.path.exists("target/order-service.jar") else "N/A",
+              "environment": {
+                  "profile": os.environ.get("SPRING_PROFILES_ACTIVE", "staging-regression"),
+                  "seedDatasetVersion": os.environ.get("SEED_VERSION", "seed-2026.05.01"),
+                  "schemaMigrationVersion": os.environ.get("SCHEMA_VERSION", "V42"),
+                  "timezone": "UTC"
+              },
+              "testExecutionSummary": {"passed": passed, "failed": failed, "skipped": skipped},
+              "defectTraceability": {
+                  "fixedDefectsIncluded": ["BUG-412", "BUG-501"],
+                  "acceptedKnownIssues": []
+              },
+              "generatedAtUtc": datetime.now(timezone.utc).isoformat()
+          }
+          with open("release-execution-record.json", "w", encoding="utf-8") as out:
+              json.dump(record, out, indent=2, ensure_ascii=False)
+          print("Generated immutable release-execution-record.json")
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - Chạy tạo hồ sơ và ký/lưu kèm vào GitHub Release hoặc kho artifact bất biến (S3 Object Lock / Artifactory) ngay trong job release:
+            ```bash
+            RELEASE_TAG=v3.8.0 APP_COMMIT_SHA=$(git rev-parse HEAD) TEST_COMMIT_SHA=$(git rev-parse HEAD) \
+              python3 scripts/generate_release_record.py && cat release-execution-record.json
+            ```
+          - **Case biên cần kiểm thử thêm:**
+            1. Thử trường hợp repo test tự động nằm ở **repository tách biệt** với repo ứng dụng → bắt buộc ghi cả hai cặp `appGitCommit` và `testSuiteGitCommit`, đồng thời kiểm tra cổng release không cho xuất hồ sơ nếu `failed > 0` hoặc chưa khai báo `acceptedKnownIssues` cho các ca `skipped`.
+        readmeRelated:
+          anchorList: []

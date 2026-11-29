@@ -1,0 +1,1530 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Triển khai PMD/CPD, đánh giá độ phức tạp và đồng bộ phiên bản ruleset"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển dịch vụ thanh toán Java có hơn 40.000 dòng mã, tỷ lệ lỗi production tăng nhưng chưa từng chạy phân tích tĩnh; trưởng nhóm muốn dùng PMD trong hai sprint đầu mà không khiến hàng nghìn cảnh báo cũ làm nghẽn công việc. Họ cần xác định phạm vi kiểm tra và tiêu chí ưu tiên cảnh báo trên các module có rủi ro khác nhau."
+        resolve: "Áp dụng chiến lược triển khai theo giai đoạn: ở hai sprint đầu chỉ bật nhóm quy tắc lỗi thực thi và đa luồng (`errorprone`, `multithreading`, một phần `bestpractices` mức priority 1–2) thay vì toàn bộ quy tắc style/design, và ưu tiên áp dụng gate nghiêm ngặt trên module xử lý thanh toán lõi cùng các file thay đổi trong PR (incremental/diff scan). Đồng thời xuất báo cáo baseline cho toàn bộ 40.000 dòng mã để xếp hạng nợ kỹ thuật theo rủi ro nghiệp vụ và lên lịch xử lý dần."
+        knowledge: "PMD phân loại quy tắc theo category (`errorprone`, `multithreading`, `bestpractices`, `codestyle`, `design`, `performance`, `security`, `documentation`) và mức ưu tiên (`priority` 1–5). Bật toàn bộ ruleset ngay trên codebase chưa có tiền lệ phân tích tĩnh sẽ tạo quá tải cảnh báo (alert fatigue), khiến lỗi nghiêm trọng bị chìm giữa hàng nghìn cảnh báo hình thức."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bật toàn bộ các category PMD (`codestyle`, `design`, `documentation`, `bestpractices`, `errorprone`, `multithreading`) ở chế độ chặn merge ngay trên `40.000` dòng mã chưa từng quét phân tích tĩnh.
+          - **Phản ví dụ vận hành:** Trên codebase thanh toán cũ, chạy toàn bộ ruleset sinh ra khoảng `4.500` cảnh báo (90% là đặt tên biến ngắn, thiếu `final`, độ dài hàm ở code cũ), che lấp hoàn toàn `18` lỗi thực sự nguy hiểm như `DoubleCheckedLocking`, `EmptyCatchBlock` hay `CloseResource` trong module trừ tiền. Cả đội mất sạch động lực và buộc phải tắt PMD.
+
+          ### 2. Hiện vật thực hành: Ruleset Phân tầng Giai đoạn 1 (`ruleset-phase1.xml`) & Cấu hình Maven Gate Theo Rủi ro
+          Chỉ kích hoạt `errorprone` và `multithreading` (mức `priority <= 2`) trong 2 Sprint đầu, kết hợp chạy strict gate cho `payment-core`:
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <ruleset name="Payment-Phase1-Ruleset"
+                   xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+            <description>Giai đoạn 1 (2 Sprint đầu): Tập trung lỗi runtime &amp; concurrency, ưu tiên cao (1-2)</description>
+
+            <rule ref="category/java/errorprone.xml">
+              <!-- Tạm hoãn các rule nhiễu cao khi mới áp dụng; giữ CloseResource, EmptyCatchBlock, NullAssignment... -->
+              <exclude name="DataflowAnomalyAnalysis"/>
+              <exclude name="AvoidLiteralsInIfCondition"/>
+            </rule>
+            <rule ref="category/java/multithreading.xml"/>
+            <rule ref="category/java/bestpractices.xml/CheckResultSet"/>
+            <rule ref="category/java/bestpractices.xml/PreserveStackTrace"/>
+          </ruleset>
+          ```
+
+          ```xml
+          <!-- pom.xml: chặn cứng ở priority <= 2 cho module payment-core; xuất baseline cho phần còn lại -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-pmd-plugin</artifactId>
+            <version>3.24.0</version>
+            <configuration>
+              <rulesets>
+                <ruleset>${project.basedir}/../config/pmd/ruleset-phase1.xml</ruleset>
+              </rulesets>
+              <minimumPriority>2</minimumPriority>
+              <failOnViolation>true</failOnViolation>
+              <printFailingErrors>true</printFailingErrors>
+              <linkXRef>false</linkXRef>
+            </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng theo giai đoạn:**
+            - Xuất báo cáo baseline toàn bộ 40.000 dòng mã (không chặn build): `mvn pmd:pmd -DfailOnViolation=false` rồi tổng hợp số cảnh báo theo module từ `target/pmd.xml`.
+            - Chạy cổng chặn nghiêm ngặt cho module thanh toán lõi: `mvn pmd:check -pl payment-core -DminimumPriority=2`
+          - **Case biên tự thử:**
+            1. *Mở rộng sang Sprint 3–4 sau khi đã xử lý xong nhóm Priority 1–2:* Hạ `<minimumPriority>` xuống `3` và bổ sung dần các rule `bestpractices.xml/UnusedLocalVariable`, `performance.xml/InefficientStringBuffering`.
+            2. *Module `payment-core` có 15 lỗi cũ mức Priority 2 chưa kịp sửa trong ngày đầu:* Xuất baseline 15 lỗi đó bằng `violationSuppressXPath` tạm thời có ngày hết hạn để chặn tuyệt đối mọi lỗi Priority 1–2 mới phát sinh từ các PR mới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án Spring Boot, một phương thức xét duyệt khoản vay chứa nhiều nhánh điều kiện theo điểm tín dụng, vùng và hạn mức; PMD liên tục báo độ phức tạp cao trong khi nhóm nghiệp vụ cần giữ nguyên quy tắc và khả năng kiểm toán. Người học cần phân tích tác động của cảnh báo tới độ đúng, độ dễ kiểm thử và chi phí thay đổi."
+        resolve: "Kiểm tra đồng thời chỉ số `CyclomaticComplexity` và `CognitiveComplexity` trong PMD để xác định nhánh điều kiện nào làm hàm khó đọc và khó kiểm thử nhất, sau đó giữ nguyên nguyên vẹn bảng quy tắc nghiệp vụ nhưng tách cấu trúc hàm thành các bước/chính sách nhỏ có tên rõ nghĩa (Specification/Rule pattern hoặc bảng quyết định) kèm unit test cho từng điều kiện. Nếu một hàm điều phối vẫn cần vượt ngưỡng nhẹ để giữ luồng kiểm toán tập trung, ghi nhận ngưỡng hợp lý trên cấu hình hoặc suppress cục bộ kèm lý do thay vì bỏ hoàn toàn quy tắc độ phức tạp."
+        knowledge: "Độ phức tạp Cyclomatic đo số đường thực thi độc lập tối thiểu cần kiểm thử (ảnh hưởng trực tiếp đến số test case nhánh), còn độ phức tạp Cognitive phản ánh tải nhận thức khi đọc code lồng nhau. Refactor một phương thức phức tạp thành các hàm/rule nhỏ có tên tường minh không làm mất quy tắc nghiệp vụ mà giúp tách biệt ca kiểm thử, tăng khả năng truy vết kiểm toán và giảm rủi ro sửa sai nhánh cũ khi thêm chính sách mới."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Gộp toàn bộ quy tắc xét duyệt (điểm tín dụng, vùng rủi ro, tỷ lệ nợ/thu nhập, hạn mức tối đa) vào một phương thức duy nhất có nhiều tầng `if/else` lồng nhau -> vừa đẩy **`CyclomaticComplexity > 12`** (cần tối thiểu 12 test nhánh chỉ cho 1 hàm), vừa đẩy **`CognitiveComplexity > 20`** (khó đọc hiểu và đối chiếu kiểm toán).
+          - **Phản ví dụ vận hành:** Khi bộ phận Rủi ro yêu cầu đổi ngưỡng hạn mức cho `REGION_B` từ `300 triệu` lên `400 triệu`, lập trình viên sửa nhầm ở nhánh `if` tầng 3 dùng chung cho cả `REGION_A`, làm sai quy tắc duyệt khoản vay của vùng khác mà test cũ không phát hiện hết.
+
+          ### 2. Hiện vật thực hành: Ruleset Độ phức tạp PMD + Tái cấu trúc Bảng Quy tắc Kiểm toán được (`LoanApprovalEvaluator`)
+          Giữ nguyên mọi quy tắc nghiệp vụ & tăng khả năng kiểm toán bằng cách tách từng điều kiện thành hàm/chính sách có tên tường minh dưới `ruleset.xml` kiểm soát cả `CyclomaticComplexity` và `CognitiveComplexity`:
+
+          ```xml
+          <!-- Trích đoạn ruleset.xml -->
+          <rule ref="category/java/design.xml/CyclomaticComplexity">
+            <properties>
+              <property name="methodReportLevel" value="10"/>
+            </properties>
+          </rule>
+          <rule ref="category/java/design.xml/CognitiveComplexity">
+            <properties>
+              <property name="reportLevel" value="12"/>
+            </properties>
+          </rule>
+          ```
+
+          ```java
+          import java.util.List;
+
+          public class LoanApprovalEvaluator {
+              public record LoanRequest(int creditScore, String region, long amountVnd, int debtRatioPct) {}
+              public record Decision(boolean approved, String auditReason) {}
+
+              @FunctionalInterface
+              public interface PolicyRule {
+                  String checkRejection(LoanRequest request); // Trả về null nếu đạt, mã lý do nếu từ chối
+              }
+
+              // Mỗi quy tắc tách độc lập, dễ đối chiếu kiểm toán 1-1 với văn bản chính sách
+              private final List<PolicyRule> orderedRules = List.of(
+                      req -> req.creditScore() < 600 ? "REJECT_LOW_CREDIT_SCORE" : null,
+                      req -> req.debtRatioPct() > 50 ? "REJECT_HIGH_DEBT_RATIO" : null,
+                      this::checkRegionalCap
+              );
+
+              public Decision evaluate(LoanRequest request) {
+                  for (PolicyRule rule : orderedRules) {
+                      String rejection = rule.checkRejection(request);
+                      if (rejection != null) {
+                          return new Decision(false, rejection);
+                      }
+                  }
+                  return new Decision(true, "APPROVED_ALL_CHECKS");
+              }
+
+              private String checkRegionalCap(LoanRequest req) {
+                  long maxCap = "REGION_A".equals(req.region()) ? 500_000_000L : 300_000_000L;
+                  return req.amountVnd() > maxCap ? "REJECT_EXCEED_REGION_CAP:" + req.region() : null;
+              }
+
+              public static void main(String[] args) {
+                  LoanApprovalEvaluator evaluator = new LoanApprovalEvaluator();
+                  Decision ok = evaluator.evaluate(new LoanRequest(700, "REGION_A", 450_000_000L, 30));
+                  Decision failCap = evaluator.evaluate(new LoanRequest(700, "REGION_B", 350_000_000L, 30));
+                  if (!ok.approved() || failCap.approved()) {
+                      throw new AssertionError("Loan rule evaluation mismatch");
+                  }
+                  System.out.println("Loan rules verified cleanly: " + ok.auditReason() + " / " + failCap.auditReason());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Biên dịch và chạy kiểm tra logic: `javac LoanApprovalEvaluator.java && java LoanApprovalEvaluator`
+            - Chạy PMD (`mvn pmd:check`): xác nhận mọi phương thức trong `LoanApprovalEvaluator` đều có `CyclomaticComplexity <= 3` và `CognitiveComplexity <= 3`, đồng thời giữ nguyên 100% logic và mã lý do kiểm toán `auditReason`.
+          - **Case biên tự thử:**
+            1. *Thử thêm quy tắc ưu đãi riêng cho khách VIP (`creditScore >= 750` tăng hạn mức thêm 20%):* Chỉ thêm 1 hàm quy tắc nhỏ hoặc cập nhật `checkRegionalCap` mà không tăng độ lồng nhau của các quy tắc khác.
+            2. *Hàm điều phối `evaluate` bắt buộc chứa 12 bước tuần tự không lồng nhau:* Nếu `CyclomaticComplexity` hơi cao nhưng `CognitiveComplexity` rất thấp (`<= 6`), cân nhắc dùng `@SuppressWarnings("PMD.CyclomaticComplexity")` kèm lý do kiểm toán thay vì xóa bỏ rule cho toàn dự án.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một monorepo có ba dịch vụ Java chia sẻ nhiều đoạn xử lý xác thực giống nhau; CPD phát hiện trùng lặp giữa các dịch vụ, nhưng mỗi dịch vụ có lịch phát hành và yêu cầu bảo mật riêng. Nhóm phải đánh giá trường hợp nào là trùng lặp đáng xử lý và trường hợp nào cần giữ độc lập."
+        resolve: "Phân loại các đoạn mã mà CPD (Copy/Paste Detector) chỉ ra thành hai nhóm: logic thuần kỹ thuật ổn định (như parse/validate chữ ký token, chuẩn hóa header) và logic gắn với chính sách bảo mật hoặc vòng đời riêng của từng dịch vụ (như phân quyền, quy tắc khóa tài khoản). Trích xuất nhóm đầu tiên thành thư viện dùng chung có quản lý phiên bản ngữ nghĩa (SemVer) để các dịch vụ nâng cấp theo lịch riêng, còn nhóm thứ hai chủ động giữ độc lập hoặc cấu hình CPD kiểm tra nội bộ từng dịch vụ để tránh ghép nối vòng đời phát hành."
+        knowledge: "CPD phát hiện trùng lặp dựa trên chuỗi token (cú pháp/từ vựng) nên không phân biệt được trùng lặp do sao chép kỹ thuật (accidental duplication) với trùng lặp ngẫu nhiên do hai bounded context tình cờ có luồng tương tự nhưng tiến hóa khác nhau. Gom mọi đoạn giống nhau vào một module dùng chung quá sớm sẽ tạo coupling giữa các microservice có lịch phát hành và ranh giới bảo mật độc lập."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chạy CPD toàn monorepo ở gốc rồi gom cứng mọi đoạn code giống token giữa 3 microservice vào một thư viện `common-auth` dùng chung mà **không phân biệt trùng lặp kỹ thuật ổn định với trùng lặp ngẫu nhiên giữa các Bounded Context**.
+          - **Phản ví dụ vận hành:** Dịch vụ A (Cổng thanh toán) và Dịch vụ B (Portal nội bộ) tình cờ đều có đoạn kiểm tra khóa tài khoản sau `N` lần sai mật khẩu. Nếu gom quy tắc chính sách đó vào `common-auth`, khi Dịch vụ A đổi ngưỡng khóa từ 5 xuống 3 lần và cần phát hành gấp, nó có nguy cơ kéo theo thay đổi ngoài ý muốn cho Dịch vụ B vốn có lịch phát hành và chính sách bảo mật khác.
+
+          ### 2. Hiện vật thực hành: Cấu hình CPD Tách Theo Dịch vụ (`pom.xml`) + Mô hình Tách Kỹ thuật vs Chính sách
+          Cấu hình `cpd-check` chạy độc lập trong phạm vi từng service (`aggregate = false`), chỉ trích xuất phần thuần kỹ thuật ổn định sang thư viện SemVer dùng chung:
+
+          ```xml
+          <!-- parent/pom.xml: chạy CPD trong từng service riêng biệt, KHÔNG ép gom chéo giữa 3 bounded contexts -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-pmd-plugin</artifactId>
+            <version>3.24.0</version>
+            <configuration>
+              <minimumTokens>75</minimumTokens>
+              <aggregate>false</aggregate> <!-- Giữ ranh giới từng microservice -->
+              <ignoreIdentifiers>true</ignoreIdentifiers>
+              <ignoreLiterals>true</ignoreLiterals>
+            </configuration>
+            <executions>
+              <execution>
+                <phase>verify</phase>
+                <goals><goal>cpd-check</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ```java
+          // Tách rõ: (1) Thư viện kỹ thuật thuần SemVer dùng chung vs (2) Chính sách nghiệp vụ giữ độc lập theo service
+          public class AuthDuplicationDecision {
+              // Nhóm 1 (NÊN trích xuất sang shared-crypto-lib v1.x): Thuần kỹ thuật, ổn định, không chứa chính sách nghiệp vụ
+              public static String extractBearerToken(String authorizationHeader) {
+                  if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
+                      return null;
+                  }
+                  String token = authorizationHeader.substring(7).trim();
+                  return token.isEmpty() ? null : token;
+              }
+
+              // Nhóm 2 (GIỮ ĐỘC LẬP ở từng service dù token tương tự): Chính sách bảo mật tiến hóa theo từng dịch vụ
+              public static boolean shouldLockPaymentAccount(int failedAttempts) {
+                  return failedAttempts >= 3; // Payment strict policy (khác ngưỡng 5-10 của service khác)
+              }
+
+              public static void main(String[] args) {
+                  if (!"abc".equals(extractBearerToken("Bearer abc")) || !shouldLockPaymentAccount(3)) {
+                      throw new AssertionError("Auth boundary verification failed");
+                  }
+                  System.out.println("Verified shared technical helper vs isolated domain security policy.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Kiểm tra mã Java mẫu: `javac AuthDuplicationDecision.java && java AuthDuplicationDecision`
+            - Chạy CPD độc lập trên từng dịch vụ: `mvn pmd:cpd-check` (với `<aggregate>false</aggregate>` để bắt copy-paste nội bộ trong mỗi service nhưng không ép 3 service gắn chặt chung 1 module chính sách).
+          - **Case biên tự thử:**
+            1. *Thư viện `shared-crypto-lib` nâng cấp từ `1.0.0` lên `2.0.0`:* Nhờ quản lý bằng SemVer độc lập, Dịch vụ A nâng cấp lên `2.0.0` trước trong khi Dịch vụ B vẫn an toàn ở `1.x` theo lịch phát hành riêng.
+            2. *Chạy job báo cáo tham khảo CPD đa repo/monorepo (`aggregate=true`, `failOnViolation=false`) mỗi tuần:* Dùng chỉ để *phát hiện cơ hội trích xuất thư viện thuần kỹ thuật*, tuyệt đối không biến kết quả `aggregate=true` thành gate tự động ép gộp code.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi nâng PMD lên phiên bản mới, pipeline Maven của hệ thống quản lý kho bắt đầu thất bại vì tên một số quy tắc và cấu hình ruleset không còn tương thích; máy lập trình viên vẫn chạy qua với bản PMD cũ trong bộ nhớ đệm. Nhóm cần xác định nguyên nhân sai lệch kết quả giữa môi trường cục bộ và CI."
+        resolve: "Ghim cố định phiên bản `maven-pmd-plugin` và phiên bản engine `net.sourceforge.pmd:pmd-java` trong `<pluginManagement>` của `pom.xml` gốc (kèm Maven Wrapper `./mvnw`), đồng thời kiểm tra lại tệp `ruleset.xml` với ghi chú phát hành (migration guide) của phiên bản PMD mới (ví dụ chuyển đổi từ PMD 6 sang PMD 7 nơi nhiều rule bị đổi tên/loại bỏ). Chạy `mvn -U` hoặc xóa cache plugin cục bộ để đồng bộ hoàn toàn công cụ và ruleset giữa máy lập trình viên với CI."
+        knowledge: "PMD có thể thay đổi đường dẫn category, đổi tên rule hoặc loại bỏ thuộc tính cấu hình giữa các phiên bản lớn (như PMD 6 -> 7), và `maven-pmd-plugin` tách biệt phiên bản plugin với phiên bản thư viện PMD lõi nếu được ghi đè dependency. Khi phiên bản plugin/engine không được khóa rõ trong build descriptor hoặc máy cá nhân còn dùng cache cũ, bản build cục bộ và CI sẽ thực thi hai tập quy tắc khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu ghim phiên bản `maven-pmd-plugin` và `net.sourceforge.pmd:pmd-java` trong `<pluginManagement>` (khiến máy local dùng cache cũ còn CI tải bản mới hoặc bị lệch phiên bản engine), đồng thời giữ nguyên cấu hình `ruleset.xml` của **PMD 6** khi nâng lên **PMD 7** (nơi nhiều rule bị đổi tên/loại bỏ như `DataflowAnomalyAnalysis` hoặc đổi tên thuộc tính).
+          - **Phản ví dụ vận hành:** Trên CI mới, PMD 7 ném lỗi cấu hình `Cannot resolve rule/ruleset reference 'category/java/errorprone.xml/DataflowAnomalyAnalysis'` hoặc `BeanMembersShouldSerialize`, làm gãy pipeline; trong khi lập trình viên chạy `mvn pmd:check` trên máy cá nhân lại xanh vì local vẫn dùng Maven/plugin cũ trong `~/.m2/repository`.
+
+          ### 2. Hiện vật thực hành: Khóa Phiên bản Trong `<pluginManagement>` (`pom.xml`) + Migrate `ruleset.xml` Lên PMD 7
+          Khóa cứng đồng bộ phiên bản Maven, plugin và engine PMD qua `./mvnw` + `pom.xml`, đồng thời cập nhật `ruleset.xml` tương thích PMD 7:
+
+          ```xml
+          <!-- pom.xml: khóa cứng phiên bản maven-pmd-plugin và engine pmd-java -->
+          <build>
+            <pluginManagement>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-pmd-plugin</artifactId>
+                  <version>3.24.0</version>
+                  <dependencies>
+                    <dependency>
+                      <groupId>net.sourceforge.pmd</groupId>
+                      <artifactId>pmd-java</artifactId>
+                      <version>7.3.0</version>
+                    </dependency>
+                  </dependencies>
+                  <configuration>
+                    <rulesets>
+                      <ruleset>${maven.multiModuleProjectDirectory}/config/pmd/ruleset.xml</ruleset>
+                    </rulesets>
+                    <targetJdk>21</targetJdk>
+                    <encoding>UTF-8</encoding>
+                  </configuration>
+                </plugin>
+              </plugins>
+            </pluginManagement>
+          </build>
+          ```
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!-- AFTER (Tương thích PMD 7.x): loại bỏ rule đã xóa và đổi sang tên mới -->
+          <!-- BEFORE (PMD 6 ruleset — bị lỗi trên PMD 7):
+          <rule ref="category/java/errorprone.xml/DataflowAnomalyAnalysis"/>
+          <rule ref="category/java/errorprone.xml/BeanMembersShouldSerialize"/>
+          -->
+          <ruleset name="Warehouse-PMD7"
+                   xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+            <description>Migrated from PMD 6 to PMD 7</description>
+            <rule ref="category/java/bestpractices.xml/UnusedAssignment"/>
+            <rule ref="category/java/errorprone.xml/NonSerializableClass"/>
+          </ruleset>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng đồng bộ Local <-> CI:**
+            - Chạy Maven Wrapper ép làm mới plugin snapshot/metadata: `./mvnw -U clean pmd:check`
+            - Xác minh phiên bản engine thực tế chạy ở cả 2 máy: `./mvnw pmd:check -X | grep "pmd-java"` (phải in ra đúng `7.3.0`).
+          - **Case biên tự thử:**
+            1. *Custom XPath rule cũ dùng cú pháp XPath 1.0 hoặc tên AST node cũ của PMD 6 (như `ClassOrInterfaceDeclaration` đổi trong PMD 7 sang `ClassDeclaration`/`InterfaceDeclaration`):* Chạy kiểm tra ruleset bằng PMD Designer của PMD 7 và cập nhật XPath theo tên nút AST mới.
+            2. *Lập trình viên dùng IDE PMD plugin bản cũ hơn Maven:* Cập nhật plugin IDE hoặc dựa vào `./mvnw pmd:check` làm nguồn chân lý trước khi push.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phạm vi mã nguồn, đa module Gradle, nợ kỹ thuật và thẩm định ngữ cảnh"
+    cases:
+      - index: 0
+        situation: "Đội phát triển một ứng dụng ngân hàng muốn áp dụng ruleset nghiêm ngặt cho mã nghiệp vụ, nhưng thư mục mã được sinh từ OpenAPI tạo hàng trăm cảnh báo về tên lớp, kích thước phương thức và biến không dùng. Họ cần phân định vùng mã cần kiểm soát chất lượng và vùng mã tự động sinh trong báo cáo PMD."
+        resolve: "Cấu hình plugin PMD (qua `<excludeRoots>`/`<excludes>` trong Maven hoặc `sourceSets`/`exclude` trong Gradle, hoặc `<exclude-pattern>` trong `ruleset.xml`) để loại trừ thư mục chứa mã sinh từ OpenAPI (như `target/generated-sources/openapi`) khỏi bộ lọc ruleset nghiệp vụ chặt. Nếu vẫn cần kiểm tra cơ bản trên mã sinh (ví dụ phát hiện lỗi nghiêm trọng hoặc lỗ hổng), tách một tác vụ/ruleset tối giản riêng thay vì để cảnh báo style từ code sinh che lấp chất lượng mã viết tay."
+        knowledge: "Theo mặc định, các plugin build có thể đưa cả thư mục `generated-sources` vào nguồn quét hoặc cấu hình quét toàn bộ cây mã nguồn, khiến PMD chấm điểm định dạng và thiết kế trên mã do generator tạo ra. Mã sinh tự động không nên được sửa tay; việc tách biệt vùng mã viết tay và vùng mã sinh giúp báo cáo chất lượng phản ánh đúng kỷ luật kỹ thuật của đội ngũ phát triển."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** `maven-pmd-plugin` (hoặc cấu hình `sourceSets` của Gradle) quét toàn bộ danh sách thư mục biên dịch bao gồm `target/generated-sources/openapi` với cùng một `ruleset.xml` chặt chẽ vốn dành cho mã nghiệp vụ viết tay.
+          - **Phản ví dụ vận hành:** Các lớp DTO và API stub do OpenAPI Generator sinh ra thường có phương thức `equals`/`toString` dài, biến tạm sinh tự động, tên kiểu khớp với OpenAPI schema — tạo ra hơn 400 cảnh báo `ExcessiveParameterList`, `UnusedLocalVariable`, `ClassNamingConventions`. Đội không thể sửa tay code sinh (vì build lại sẽ bị ghi đè) nên dễ bỏ qua luôn cảnh báo thật ở mã nghiệp vụ ngân hàng.
+
+          ### 2. Hiện vật thực hành: Loại trừ `generated-sources/openapi` trong Maven (`pom.xml`) & `ruleset.xml`
+          Tách rạch ròi mã sinh tự động bằng `<excludeRoots>` của plugin và `<exclude-pattern>` trong `ruleset.xml`:
+
+          ```xml
+          <!-- pom.xml: loại trừ thư mục nguồn sinh tự động khỏi phạm vi quét chính -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-pmd-plugin</artifactId>
+            <version>3.24.0</version>
+            <configuration>
+              <rulesets>
+                <ruleset>${project.basedir}/config/pmd/bank-business-ruleset.xml</ruleset>
+              </rulesets>
+              <excludeRoots>
+                <excludeRoot>${project.build.directory}/generated-sources/openapi</excludeRoot>
+              </excludeRoots>
+              <failOnViolation>true</failOnViolation>
+            </configuration>
+          </plugin>
+          ```
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!-- config/pmd/bank-business-ruleset.xml: lớp bảo vệ kép theo đường dẫn -->
+          <ruleset name="Bank-Business-Ruleset"
+                   xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+            <description>Ruleset nghiêm ngặt cho mã nghiệp vụ ngân hàng viết tay</description>
+
+            <exclude-pattern>.*/(target|build)/generated(-sources)?/openapi/.*</exclude-pattern>
+
+            <rule ref="category/java/bestpractices.xml"/>
+            <rule ref="category/java/design.xml"/>
+            <rule ref="category/java/errorprone.xml"/>
+          </ruleset>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Sinh mã OpenAPI rồi chạy PMD: `mvn generate-sources pmd:check`
+            - Mở `target/pmd.xml` kiểm tra `0` thẻ `<file>` nào trỏ tới `target/generated-sources/openapi`, trong khi mã viết tay trong `src/main/java` vẫn bị kiểm tra 100% bởi `bank-business-ruleset.xml`.
+          - **Case biên tự thử:**
+            1. *OpenAPI Generator được cấu hình xuất thẳng vào `src/main/java/com/bank/generated`:* Dùng `<excludes><exclude>com/bank/generated/**/*.java</exclude></excludes>` hoặc di dời ngay đầu ra generator về `target/generated-sources/openapi` để ranh giới sạch hoàn toàn.
+            2. *Cần kiểm tra lỗi bảo mật cơ bản trên code sinh từ template tùy biến:* Tạo một `<execution id="pmd-generated-security">` riêng chỉ chạy `category/java/security.xml` mà không chạy `design`/`codestyle`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án Gradle có nhiều subproject chỉ chạy PMD ở module lõi; lỗi tiềm ẩn trong module tích hợp đối tác vẫn đi vào bản phát hành dù trang dashboard báo kiểm tra thành công. Nhóm cần rà soát phạm vi task, nguồn mã và điều kiện thất bại của build."
+        resolve: "Áp dụng plugin `pmd` nhất quán cho toàn bộ subproject qua convention plugin (`buildSrc` hoặc `subprojects` trong Gradle), cấu hình rõ `sourceSets` cần quét (bao gồm `main` và tùy chọn `test`), đặt `ignoreFailures = false` và gắn task `pmdMain` vào task `check` trên CI. Kiểm tra lại cấu hình pipeline để chắc chắn lệnh chạy là `./gradlew check` ở root project thay vì chỉ gọi task của module lõi."
+        knowledge: "Trong Gradle đa module, plugin `pmd` chỉ kích hoạt và tạo task (`pmdMain`, `pmdTest`) trên những subproject được khai báo áp dụng plugin; đồng thời nếu đặt `ignoreFailures = true`, build vẫn trả về mã thành công dù báo cáo chứa vi phạm. Khi pipeline hoặc dashboard chỉ tổng hợp kết quả từ một module hoặc bỏ qua bước fail gate, lỗi ở các module tích hợp ngoại vi sẽ lọt qua quy trình kiểm soát."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Ba lỗ hổng thường gặp trong Gradle multi-project: (1) Chỉ khai báo `id 'pmd'` trong `core/build.gradle` mà quên `partner-integration/build.gradle`, (2) Đặt `ignoreFailures = true` làm build xanh dù có lỗi, và (3) CI chỉ chạy `:core:pmdMain` thay vì `./gradlew check` ở root project.
+          - **Phản ví dụ vận hành:** Module `partner-integration` chứa `EmptyCatchBlock` và `CloseResource` (rò rỉ HTTP connection khi gọi đối tác). Dashboard CI chỉ đọc báo cáo của `:core:pmdMain` và hiện màu xanh `BUILD SUCCESSFUL`, để lọt lỗi rò rỉ kết nối ra môi trường thật.
+
+          ### 2. Hiện vật thực hành: Convention Plugin Gradle Áp dụng Toàn Monorepo (`buildSrc`) + CI Gate
+          Dùng Convention Plugin trong `buildSrc` để mọi subproject Java tự động kế thừa cấu hình PMD chuẩn và bị fail build ngay nếu có vi phạm:
+
+          ```groovy
+          // buildSrc/src/main/groovy/company.java-pmd-conventions.gradle
+          plugins {
+              id 'java'
+              id 'pmd'
+          }
+
+          pmd {
+              toolVersion = '7.3.0'
+              consoleOutput = true
+              ignoreFailures = false // Bắt buộc fail build khi có vi phạm
+              ruleSetFiles = files("${rootDir}/config/pmd/ruleset.xml")
+              ruleSets = [] // Tắt default ruleset cũ của Gradle để chỉ dùng ruleset tập trung
+          }
+
+          tasks.withType(Pmd).configureEach {
+              reports {
+                  xml.required = true
+                  html.required = true
+              }
+          }
+          ```
+
+          ```groovy
+          // partner-integration/build.gradle (và core/build.gradle đều áp dụng cùng 1 dòng)
+          plugins {
+              id 'company.java-pmd-conventions'
+          }
+          ```
+
+          ```yaml
+          # Trích đoạn CI workflow: chạy check trên TẤT CẢ subprojects từ thư mục root
+          steps:
+            - name: Run PMD and tests across all modules
+              run: ./gradlew check --continue
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Liệt kê tất cả task PMD được tạo trên mọi subproject: `./gradlew tasks --all | grep pmd` -> phải thấy đủ `:core:pmdMain`, `:core:pmdTest`, `:partner-integration:pmdMain`, `:partner-integration:pmdTest`.
+            - Thử cố tình đặt 1 lỗi `CloseResource` vào `partner-integration` rồi chạy `./gradlew check` -> xác nhận build fail rõ ràng ngay tại `:partner-integration:pmdMain`.
+          - **Case biên tự thử:**
+            1. *Subproject tích hợp quá nhiều lỗi cũ cần tách độ chặt với `pmdTest`:* Dùng `tasks.named('pmdTest') { ruleSetFiles = files("${rootDir}/config/pmd/ruleset-test.xml") }` thay vì tắt `pmdTest` hoàn toàn.
+            2. *Lưu ý `ruleSets = []` trong Gradle:* Nếu quên đặt `ruleSets = []` khi dùng `ruleSetFiles`, Gradle sẽ chạy **cộng dồn** cả ruleset mặc định của Gradle lẫn file XML của bạn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Khi thêm quy tắc PMD về đặt tên và độ dài lớp cho dự án Java lâu năm, số cảnh báo vượt 15.000, bao gồm nhiều tệp không đổi suốt nhiều năm. Các reviewer muốn chỉ chặn vấn đề mới trên pull request mà vẫn theo dõi xu hướng nợ kỹ thuật hiện hữu."
+        resolve: "Thiết lập cơ chế kiểm tra gia tăng (differential/PR-only analysis) trên CI bằng cách chạy PMD và chỉ fail build với các vi phạm nằm trên dòng/tệp thay đổi trong PR (qua công cụ review integration như Reviewdog, Danger, GitHub SARIF hoặc script đối chiếu với baseline XML/SARIF). Song song, giữ một job chạy toàn bộ codebase định kỳ để xuất biểu đồ tổng số cảnh báo cũ, theo dõi tiến độ giảm dần nợ kỹ thuật theo từng quý."
+        knowledge: "Phân tích tĩnh trên hệ thống lâu năm đòi hỏi tách bạch kiểm soát luồng thay đổi (chặn hồi quy mới trên diff PR) và quản trị tồn đọng (nợ kỹ thuật ở các tệp ổn định không chạm tới). Gắn cổng chặn cứng lên toàn bộ 15.000 cảnh báo cũ sẽ làm tê liệt quá trình merge, trong khi phân tích theo baseline/diff giữ được tiêu chuẩn mới cho mã vừa viết."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng cổng chặn toàn repo (`failOnViolation=true`) ngay khi bật rule phong cách/thiết kế (`TooManyMethods`, `ClassNamingConventions`, `ExcessiveClassLength`) lên dự án legacy đang có `15.000` vi phạm tồn đọng.
+          - **Phản ví dụ vận hành:** Một PR chỉ sửa 5 dòng sửa lỗi tính thuế trong `TaxCalculator.java` bị chặn merge vì `TaxCalculator.java` và 400 file khác có sẵn 15.000 cảnh báo từ 5 năm trước — làm tê liệt toàn bộ hoạt động phát triển.
+
+          ### 2. Hiện vật thực hành: Pipeline Hai Nhịp (PR Diff Gate bằng Reviewdog + Nightly Baseline Trend)
+          Chỉ bình luận và chặn PR trên đúng các dòng thay đổi trong `git diff`, đồng thời chạy job định kỳ đếm tổng cảnh báo cũ theo tuần:
+
+          ```yaml
+          # .github/workflows/pmd-differential.yml
+          name: PMD Quality Gate
+          on:
+            pull_request:
+            schedule:
+              - cron: '0 2 * * 1' # 02:00 sáng thứ Hai hàng tuần theo dõi nợ kỹ thuật toàn repo
+
+          jobs:
+            pr-diff-gate:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '21' }
+                - name: Run PMD (do not fail globally yet; export XML)
+                  run: mvn -B pmd:pmd -Dpmd.failOnViolation=false -Dpmd.format=xml
+                - uses: reviewdog/action-setup@v1
+                - name: Annotate and fail ONLY on PR diff violations
+                  env:
+                    REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  run: |
+                    reviewdog -f=pmd \
+                      -name="pmd" \
+                      -reporter=github-pr-review \
+                      -filter-mode=diff_context \
+                      -fail-on-error < target/pmd.xml
+
+            weekly-debt-trend:
+              if: github.event_name == 'schedule'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: mvn -B pmd:pmd -Dpmd.failOnViolation=false
+                - name: Count total legacy violations for trend tracking
+                  run: |
+                    TOTAL=$(grep -c '<violation ' target/pmd.xml || true)
+                    echo "Weekly PMD legacy violation count: $TOTAL"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trên máy cá nhân trước khi mở PR:**
+            - `mvn pmd:pmd -Dpmd.failOnViolation=false`
+            - `reviewdog -f=pmd -diff="git diff origin/main" -reporter=local -fail-on-error < target/pmd.xml` -> xác nhận chỉ hiện lỗi ở dòng mới thêm/sửa trong nhánh hiện tại, hoàn toàn không hiện 15.000 lỗi cũ ở các dòng chưa chạm.
+          - **Case biên tự thử:**
+            1. *Thay đổi ở dòng 10 làm một hàm cũ ở dòng 12–150 vượt thêm ngưỡng `NPathComplexity`:* Vì dòng khai báo phương thức (nơi PMD gắn vị trí vi phạm độ phức tạp) có thể nằm ngoài vùng context diff 3 dòng, cân nhắc bật `-filter-mode=file` riêng cho nhóm rule thiết kế/độ phức tạp mức Priority 1–2.
+            2. *Cấu trúc đa module Maven (`module-a/target/pmd.xml`, `module-b/target/pmd.xml`):* Gộp hoặc pipe toàn bộ `**/target/pmd.xml` vào `reviewdog` (hoặc xuất SARIF tổng hợp) để không sót submodule nào.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong hệ thống xử lý đơn hàng, PMD đánh dấu khối catch rỗng là code smell, nhưng nhà phát triển nói ngoại lệ đã được ghi nhận bởi framework ở tầng cao hơn. Người học cần đánh giá liệu đây là cảnh báo sai theo ngữ cảnh hay một trường hợp mất dấu lỗi vận hành."
+        resolve: "Kiểm tra luồng thực thi thực tế quanh khối `catch` đó: nếu khối `catch` bắt ngoại lệ rồi nuốt lặng (không rethrow và không log), tầng framework bên trên sẽ hoàn toàn không nhận được ngoại lệ để ghi nhận, nghĩa là đây là lỗi mất dấu vận hành thực sự cần sửa (ném lại, bọc thành domain exception hoặc ghi log đầy đủ). Chỉ trong trường hợp hiếm ngoại lệ thực sự được bỏ qua có chủ đích (như đóng tài nguyên dự phòng hoặc parse tùy chọn), mới giữ lại kèm comment giải thích rõ và đặt tên biến `ignored` hoặc dùng cấu hình `allowCommentedBlocks` của `EmptyCatchBlock`."
+        knowledge: "Quy tắc `EmptyCatchBlock` của PMD cảnh báo vì việc bắt và không xử lý ngoại lệ khiến chương trình tiếp tục chạy trong trạng thái bất nhất mà không để lại dấu vết trên log hay hệ thống giám sát. Để phân biệt cảnh báo sai (false positive) với lỗi thật, kỹ sư phải truy vết xem ngoại lệ có thực sự lan truyền tới interceptor/handler tầng trên hay đã bị triệt tiêu hoàn toàn trong khối `catch`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lập trình viên hiểu nhầm rằng Spring `@ControllerAdvice` / Global Exception Handler sẽ tự động ghi nhận ngoại lệ dù bên dưới đã viết `catch (Exception e) {}`. Thực tế, khối `catch` rỗng đã **nuốt trọn ngoại lệ (swallow exception)** nên tầng framework phía trên không bao giờ nhận được gì!
+          - **Phản ví dụ vận hành:** Trong `OrderCancellationHandler`, hàm lưu lịch sử hủy đơn ném `SQLException` hoặc `IllegalStateException`. Khối `catch` rỗng nuốt mất lỗi và hàm trả về bình thường -> controller trả HTTP `200 OK`, hệ thống giám sát ghi `0` lỗi, trong khi dữ liệu đơn hàng bị mất đồng bộ hoàn toàn.
+
+          ### 2. Hiện vật thực hành: Cấu hình `EmptyCatchBlock` + Mã Java Chứng minh Mất dấu Lỗi vs Sửa đúng
+          Giữ nguyên rule `EmptyCatchBlock` (chỉ cho phép ngoại lệ có chủ đích khi có comment giải thích rõ ràng hoặc biến tên `ignored`):
+
+          ```xml
+          <!-- Trích đoạn ruleset.xml -->
+          <rule ref="category/java/errorprone.xml/EmptyCatchBlock">
+            <properties>
+              <property name="allowCommentedBlocks" value="true"/>
+              <property name="allowExceptionNameRegex" value="^(ignored|expected)$"/>
+            </properties>
+          </rule>
+          ```
+
+          ```java
+          public class OrderExceptionTraceDemo {
+              public static class OrderDomainException extends RuntimeException {
+                  public OrderDomainException(String message, Throwable cause) { super(message, cause); }
+              }
+
+              // BEFORE (Lỗi mất dấu vận hành: framework tầng trên KHÔNG BAO GIỜ thấy ngoại lệ!)
+              public static boolean cancelSwallowingError(boolean dbFails) {
+                  try {
+                      if (dbFails) {
+                          throw new IllegalStateException("DB timeout during cancel");
+                      }
+                      return true;
+                  } catch (IllegalStateException e) {
+                      // Sai lầm: không log, không rethrow -> tầng trên tưởng hủy đơn thành công!
+                  }
+                  return true;
+              }
+
+              // AFTER (Bọc ngoại lệ giữ nguyên cause để tầng framework/handler bắt & log đúng)
+              public static void cancelPropagatingError(boolean dbFails) {
+                  try {
+                      if (dbFails) {
+                          throw new IllegalStateException("DB timeout during cancel");
+                      }
+                  } catch (IllegalStateException e) {
+                      throw new OrderDomainException("Failed to cancel order", e);
+                  }
+              }
+
+              // Trường hợp hiếm thực sự bỏ qua có chủ đích (parse tham số tùy chọn): đặt tên 'ignored' + giải thích rõ
+              public static int parseOptionalLimit(String raw) {
+                  try {
+                      return Integer.parseInt(raw);
+                  } catch (NumberFormatException ignored) {
+                      // An toàn bỏ qua vì giá trị mặc định 20 được dùng khi client truyền chuỗi không phải số
+                      return 20;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  boolean swallowedResult = cancelSwallowingError(true);
+                  if (!swallowedResult) {
+                      throw new AssertionError("Expected swallow bug demo");
+                  }
+                  try {
+                      cancelPropagatingError(true);
+                      throw new AssertionError("Expected OrderDomainException to propagate");
+                  } catch (OrderDomainException expected) {
+                      if (parseOptionalLimit("abc") != 20) {
+                          throw new AssertionError("Fallback limit mismatch");
+                      }
+                  }
+                  System.out.println("Verified EmptyCatchBlock diagnosis and proper propagation.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Chạy Java mẫu chứng minh hành vi: `javac OrderExceptionTraceDemo.java && java OrderExceptionTraceDemo`
+            - Chạy `mvn pmd:check`: xác nhận `cancelSwallowingError` bị `EmptyCatchBlock` đánh dấu lỗi, trong khi `cancelPropagatingError` và `parseOptionalLimit` (dùng tên `ignored` + comment) đều đạt `0` cảnh báo.
+          - **Case biên tự thử:**
+            1. *Thử đặt `allowCommentedBlocks="false"` và viết `catch (Exception e) { /* TODO */ }`:* Kiểm chứng rằng đặt `false` sẽ buộc lập trình viên phải hoặc xử lý/log/rethrow thật, hoặc dùng chuẩn tên biến `ignored` rõ ràng thay vì comment lười biếng.
+            2. *Khi rethrow thành `OrderDomainException(msg, e)`:* Đảm bảo luôn truyền `e` làm `cause` để không vi phạm thêm rule `PreserveStackTrace` của PMD.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tùy biến quy tắc, ngưỡng CPD trên test, artifact CI và giới hạn ngôn ngữ"
+    cases:
+      - index: 0
+        situation: "Một công ty thương mại điện tử áp dụng quy tắc tùy biến để cấm gọi trực tiếp lớp truy cập dữ liệu từ controller; PMD báo cả lớp adapter ngoại lệ được kiến trúc phê duyệt. Nhóm cần làm rõ phạm vi và ý nghĩa của quy tắc theo từng package mà không làm suy yếu kiểm soát kiến trúc."
+        resolve: "Tinh chỉnh quy tắc PMD tùy biến (XPath/Java rule hoặc `violationSuppressXPath` trên `<rule>`) để chỉ áp dụng cho package chứa controller thực thụ (ví dụ khớp package `..controller..`) và loại trừ đích danh lớp adapter đã được kiến trúc phê duyệt theo tên lớp đầy đủ hoặc annotation đánh dấu ngoại lệ, thay vì tắt quy tắc cho toàn module. Kèm chú thích lý do phê duyệt ngay trong cấu hình ruleset và cân nhắc kết hợp ArchUnit nếu cần kiểm tra chéo đa tệp ở mức bytecode."
+        knowledge: "PMD phân tích dựa trên AST (Abstract Syntax Tree) của từng tệp nguồn đơn lẻ, rất mạnh với mẫu cú pháp cục bộ nhưng có giới hạn khi suy luận kiểu hoặc ranh giới kiến trúc phức tạp qua nhiều module. Khi dùng PMD để kiểm tra quy ước package, cần giới hạn phạm vi áp dụng (include/exclude hoặc `violationSuppressXPath`) thật hẹp để ngoại lệ được phê duyệt không mở cửa cho các controller khác vi phạm."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Quy tắc PMD XPath tùy biến viết biểu thức quá rộng (áp dụng cho cả package `..web..` hoặc mọi class có hậu tố `*Controller*`/`*Adapter*`), không giới hạn phạm vi package `..controller..` và không loại trừ đích danh lớp adapter ngoại lệ đã được hội đồng kiến trúc phê duyệt.
+          - **Phản ví dụ vận hành:** Khi bị báo lỗi sai trên `LegacyWebhookControllerAdapter`, lập trình viên xóa luôn rule tùy biến khỏi `ruleset.xml` để build xanh -> mở toang cửa cho 15 controller khác gọi thẳng `OrderRepository` / `JdbcTemplate`, bỏ qua tầng `@Service` nghiệp vụ.
+
+          ### 2. Hiện vật thực hành: Custom XPath Rule Phạm vi Hẹp (PMD 7) + Ngoại lệ Đích danh & ArchUnit Bổ trợ
+          Khoanh vùng chính xác vào `PackageDeclaration` chứa `.controller` và chỉ miễn trừ đúng lớp mang `@ApprovedDataAccessException` (hoặc tên đầy đủ cụ thể):
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!-- config/pmd/architecture-rules.xml (PMD 7 XPath 3.1) -->
+          <ruleset name="Ecom-Architecture-Rules"
+                   xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+            <description>Chặn Controller gọi thẳng Repository/DAO, chỉ miễn trừ adapter đã duyệt</description>
+
+            <rule name="NoDirectRepositoryInController"
+                  language="java"
+                  message="Controller không được gọi trực tiếp Repository/DAO; phải đi qua tầng Service (ngoại lệ phải qua ADR)."
+                  class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+              <priority>2</priority>
+              <properties>
+                <property name="xpath">
+                  <value><![CDATA[
+                    //CompilationUnit[
+                      PackageDeclaration[matches(@PackageName, '\.controller(\.|$)')]
+                      and not(ClassDeclaration[
+                        @SimpleName = 'LegacyWebhookControllerAdapter'
+                        or Modifiers/Annotation[@SimpleName = 'ApprovedDataAccessException']
+                      ])
+                    ]//FieldDeclaration/ClassType[ends-with(@SimpleName, 'Repository') or ends-with(@SimpleName, 'Dao')]
+                  ]]></value>
+                </property>
+              </properties>
+            </rule>
+          </ruleset>
+          ```
+
+          ```text
+          // Bổ sung ArchUnit Test (JUnit 5) để kiểm tra cả lời gọi gián tiếp hoặc bytecode xuyên module:
+          // ArchRule controllerRule = noClasses()
+          //     .that().resideInAPackage("..controller..")
+          //     .and().doNotHaveSimpleName("LegacyWebhookControllerAdapter")
+          //     .should().dependOnClassesThat().resideInAPackage("..repository..");
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Chạy PMD trên module web: `mvn pmd:check -pl ecom-web` -> `LegacyWebhookControllerAdapter` đạt `0` lỗi, trong khi bất kỳ `*Controller.java` nào khác trong `..controller..` khai báo `OrderRepository` lập tức bị chặn.
+            - Khóa thay đổi annotation `@ApprovedDataAccessException` và file `architecture-rules.xml` qua `CODEOWNERS` của Architecture team.
+          - **Case biên tự thử:**
+            1. *Controller không khai báo field Repository mà nhận `OrderRepository` qua tham số method hoặc dùng `var repo = ...`:* Mở rộng XPath kiểm tra cả `FormalParameter/ClassType` hoặc chuyển phần kiểm tra phụ thuộc liên tệp sang **ArchUnit**.
+            2. *Đổi tên `LegacyWebhookControllerAdapter` sau refactor:* Dùng kiểm tra định kỳ hoặc annotation `@ApprovedDataAccessException(adr = "ADR-019")` để không bị sót kiểm soát khi đổi tên class.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án xử lý hóa đơn, CPD báo trùng lặp ở 50 bộ test có cùng cấu trúc thiết lập dữ liệu, trong khi các test mô tả trường hợp kinh doanh độc lập. Trưởng nhóm yêu cầu phân tích rủi ro khi thay đổi ngưỡng số token và loại trừ tệp test khỏi quét trùng lặp."
+        resolve: "Giữ ngưỡng `minimumTokens` của CPD đủ chặt cho `src/main/java` (không nới lỏng đại trà trên toàn dự án làm bỏ sót mã lặp nghiệp vụ), đồng thời cấu hình chạy CPD riêng cho `src/test/java` với ngưỡng token cao hơn hoặc loại trừ phần test sau khi chuẩn hóa builder/fixture dùng chung (`InvoiceTestDataBuilder`). Đánh giá kỹ trước khi loại trừ hoàn toàn test: nếu test copy-paste cả phần assertion phức tạp, vẫn cần giữ kiểm tra ở ngưỡng hợp lý để tránh test sai đồng loạt khi logic đổi."
+        knowledge: "Trong kiểm thử đơn vị, cấu trúc Arrange-Act-Assert và việc tạo dữ liệu đầu vào thường lặp lại tự nhiên để giữ mỗi test độc lập và dễ đọc (DAMP — Descriptive And Meaningful Phrases), khác với mã sản phẩm ưu tiên DRY. Nếu nâng `minimumTokens` chung cho cả main và test để dập cảnh báo ở test, CPD sẽ bỏ lọt các đoạn trùng lặp nguy hiểm trong logic nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Quét `src/main/java` và `src/test/java` bằng chung một cấu hình CPD (`minimumTokens = 50`), rồi khi thấy 50 file test bị báo lặp ở phần khởi tạo dữ liệu hóa đơn (`Arrange`), nhóm định tăng `minimumTokens` lên `200` trên toàn dự án hoặc tắt hẳn `cpd-check`.
+          - **Phản ví dụ vận hành:** Nếu nâng `minimumTokens` lên `200` chung cho cả `main`, một đoạn logic tính thuế VAT dài `120` token bị copy-paste sang 3 service sẽ thoát khỏi CPD hoàn toàn. Ngược lại, nếu ép 50 bộ test dùng chung một hàm setup khổng lồ giấu hết mọi tham số, file test trở nên khó đọc (vi phạm nguyên tắc **DAMP** trong testing).
+
+          ### 2. Hiện vật thực hành: Tách Ngưỡng CPD (`main` vs `test` trong `pom.xml`) + `InvoiceTestDataBuilder` (DAMP)
+          Khóa chặt `minimumTokens = 65` cho `src/main/java` (`includeTests=false`), chạy riêng cấu hình ngưỡng cao hơn (`130`) cho test, và gom boilerplate khởi tạo vào Builder ngắn gọn:
+
+          ```xml
+          <!-- pom.xml: tách 2 execution CPD riêng cho production code và test code -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-pmd-plugin</artifactId>
+            <version>3.24.0</version>
+            <executions>
+              <execution>
+                <id>cpd-main-strict</id>
+                <phase>verify</phase>
+                <goals><goal>cpd-check</goal></goals>
+                <configuration>
+                  <includeTests>false</includeTests>
+                  <minimumTokens>65</minimumTokens>
+                  <failOnViolation>true</failOnViolation>
+                </configuration>
+              </execution>
+              <execution>
+                <id>cpd-test-lenient</id>
+                <phase>verify</phase>
+                <goals><goal>cpd-check</goal></goals>
+                <configuration>
+                  <includeTests>true</includeTests>
+                  <minimumTokens>140</minimumTokens> <!-- Chỉ bắt copy-paste cả khối test/assertion khổng lồ -->
+                  <failOnViolation>true</failOnViolation>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ```java
+          // Test Builder giữ nguyên tính dễ đọc DAMP (chỉ nêu trường liên quan từng kịch bản), loại bỏ lặp 20 dòng setup
+          public class InvoiceTestDataBuilder {
+              public record Invoice(String id, String customerTier, long subtotalVnd, boolean taxExempt) {}
+
+              private String id = "INV-DEFAULT";
+              private String customerTier = "STANDARD";
+              private long subtotalVnd = 1_000_000L;
+              private boolean taxExempt = false;
+
+              public static InvoiceTestDataBuilder anInvoice() { return new InvoiceTestDataBuilder(); }
+              public InvoiceTestDataBuilder withTier(String tier) { this.customerTier = tier; return this; }
+              public InvoiceTestDataBuilder withSubtotal(long amount) { this.subtotalVnd = amount; return this; }
+              public InvoiceTestDataBuilder taxExempt() { this.taxExempt = true; return this; }
+              public Invoice build() { return new Invoice(id, customerTier, subtotalVnd, taxExempt); }
+
+              public static void main(String[] args) {
+                  Invoice vip = anInvoice().withTier("VIP").withSubtotal(5_000_000L).build();
+                  Invoice exempt = anInvoice().taxExempt().build();
+                  if (!"VIP".equals(vip.customerTier()) || !exempt.taxExempt()) {
+                      throw new AssertionError("Test data builder failed");
+                  }
+                  System.out.println("InvoiceTestDataBuilder verified cleanly.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Biên dịch chạy mẫu builder: `javac InvoiceTestDataBuilder.java && java InvoiceTestDataBuilder`
+            - Chạy Maven 2 execution: `mvn verify` -> xác nhận `cpd-main-strict` vẫn bắt mọi đoạn lặp `>= 65` token trong `src/main/java`, còn `src/test/java` dùng Builder vừa sạch vừa vượt `cpd-test-lenient`.
+          - **Case biên tự thử:**
+            1. *Một developer copy nguyên 150 dòng test + custom assertion phức tạp giữa 2 class test:* `cpd-test-lenient` (`140` tokens) vẫn bắt được để tránh lỗi nhân bản assertion sai.
+            2. *Dự án Gradle:* Tạo 2 task `cpdMain` và `cpdTest` tách thư mục `source` riêng với `minimumTokenCount` khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm chuyển từ chạy PMD thủ công sang tích hợp Maven trong CI; lệnh chạy trực tiếp tạo báo cáo XML đầy đủ nhưng pipeline lại không xuất cảnh báo lên giao diện pull request. Người học cần truy vết quá trình sinh, lưu và công bố artifact phân tích."
+        resolve: "Kiểm tra cấu hình `maven-pmd-plugin` để xác nhận định dạng xuất (`<format>xml</format>` hoặc `sarif`) và đường dẫn đầu ra (`target/pmd.xml`), bảo đảm step CI vẫn chạy bước xuất/upload báo cáo kể cả khi `pmd:check` làm fail step trước đó (dùng `if: always()` hoặc `failOnViolation=false` rồi đánh giá gate ở bước publish). Kiểm tra thêm mapping đường dẫn file trong báo cáo (tuyệt đối vs tương đối từ root repo) để plugin PR/SARIF khớp được đúng dòng code."
+        knowledge: "Tích hợp phân tích tĩnh vào giao diện PR gồm ba giai đoạn tách biệt: sinh báo cáo đúng định dạng máy đọc (XML/SARIF), lưu giữ/truyền artifact giữa các bước dù bước kiểm tra trả về mã lỗi, và ánh xạ đường dẫn tệp trong báo cáo sang đường dẫn tương đối của repository. Đứt gãy ở bất kỳ khâu nào (như step upload bị bỏ qua khi build fail hoặc lệch thư mục gốc) đều khiến cảnh báo không hiển thị trên PR."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đứt gãy ở chuỗi 3 bước **Sinh artifact -> Truyền khi fail -> Ánh xạ đường dẫn tương đối**:
+            1. `mvn pmd:check` fail làm runner CI dừng ngay trước step upload/annotate PR (thiếu `if: always()`).
+            2. Hoặc `maven-pmd-plugin` xuất HTML (`<format>html</format>`) thay vì `xml`/`sarif`, hoặc path trong báo cáo là đường dẫn tuyệt đối `/home/runner/work/repo/...` không khớp đường dẫn tương đối của PR diff.
+          - **Phản ví dụ vận hành:** PR hiển thị dấu X đỏ ở step *Run Maven*, lập trình viên phải bấm vào log dài 3.000 dòng để tìm xem PMD báo lỗi ở file nào, trong khi tab *Files changed* / *Security* hoàn toàn trống trơn.
+
+          ### 2. Hiện vật thực hành: Cấu hình Xuất `sarif`/`xml` (`pom.xml`) + Workflow CI `if: always()` Upload Lên PR
+          Cấu hình Maven sinh báo cáo máy đọc (`sarif`/`xml`) và dùng `if: always()` (hoặc đánh giá fail ở chính bước publish) trên GitHub Actions:
+
+          ```xml
+          <!-- pom.xml: xuất định dạng SARIF (hoặc xml) ổn định với đường dẫn chuẩn -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-pmd-plugin</artifactId>
+            <version>3.24.0</version>
+            <configuration>
+              <format>sarif</format> <!-- Sinh target/pmd.sarif (hoặc dùng xml -> target/pmd.xml cho Reviewdog) -->
+              <failOnViolation>false</failOnViolation> <!-- Để bước upload/diff gate quyết định fail PR -->
+              <linkXRef>false</linkXRef>
+            </configuration>
+          </plugin>
+          ```
+
+          ```yaml
+          # .github/workflows/pmd-pr-report.yml
+          name: PMD PR Report
+          on: [pull_request]
+          permissions:
+            contents: read
+            security-events: write
+            pull-requests: write
+
+          jobs:
+            pmd:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '21' }
+                - name: Generate PMD SARIF report
+                  run: mvn -B pmd:pmd
+                - name: Upload SARIF to GitHub Code Scanning / PR Checks
+                  if: always() && hashFiles('**/target/pmd.sarif') != ''
+                  uses: github/codeql-action/upload-sarif@v3
+                  with:
+                    sarif_file: target/pmd.sarif
+                    category: pmd-java
+                - name: Enforce PMD gate
+                  if: always()
+                  run: mvn -B pmd:check -Dpmd.failOnViolation=true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng chuỗi sinh & ánh xạ artifact:**
+            - Chạy cục bộ: `mvn pmd:pmd -Dpmd.format=sarif` rồi kiểm tra file `target/pmd.sarif` có tồn tại, dung lượng `> 0` và trường `uri` trỏ đúng đường dẫn tương đối tính từ root repo (ví dụ `src/main/java/...`).
+            - Thử cố ý tạo 1 lỗi PMD trên nhánh PR -> xác nhận vừa thấy annotation trực tiếp trên dòng code ở PR, vừa bị step *Enforce PMD gate* chặn merge.
+          - **Case biên tự thử:**
+            1. *Repo nằm trong thư mục con hoặc chạy `mvn` bên trong subfolder `backend/`:* Chỉnh `working-directory` và tiền tố đường dẫn SARIF/Reviewdog (`-strip-prefix` hoặc `checkout` đúng gốc) nếu không PR sẽ không gắn được comment vào đúng file.
+            2. *Pipeline chạy trên Jenkins thay GitHub Actions:* Bọc `mvn pmd:check` trong khối `try / finally` của `Jenkinsfile` để `recordIssues(tools: [pmdParser(pattern: '**/target/pmd.xml')])` luôn chạy kể cả khi `mvn` trả exit code khác `0`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án nền tảng dùng cả Java và Kotlin; báo cáo PMD cho thấy ít cảnh báo sau khi nhóm chuyển phần lớn logic sang Kotlin, khiến quản lý hiểu nhầm chất lượng toàn hệ thống đã tăng. Nhóm cần đánh giá giới hạn phạm vi ngôn ngữ và cách diễn giải số liệu so sánh qua các kỳ."
+        resolve: "Rà soát danh sách ngôn ngữ mà bộ ruleset PMD đang phân tích (mặc định `pmd-java` chỉ quét `.java`, không quét `.kt`), giải thích rõ cho quản lý rằng mức giảm cảnh báo phản ánh sự dịch chuyển khối lượng mã nguồn sang Kotlin chứ không phải cải thiện chất lượng toàn hệ thống. Bổ sung công cụ phân tích tĩnh dành cho Kotlin (như `detekt` hoặc `ktlint`) vào cùng pipeline và chuẩn hóa chỉ số báo cáo theo mật độ cảnh báo trên nghìn dòng mã (LOC) của từng ngôn ngữ qua các kỳ."
+        knowledge: "Mỗi module ngôn ngữ của PMD phân tích AST theo ngữ pháp riêng (như `pmd-java` chỉ xử lý tệp Java và không có bộ quy tắc tương đương cho Kotlin). Khi tỷ trọng ngôn ngữ trong codebase thay đổi, so sánh tổng số cảnh báo thô giữa các kỳ mà không gắn với phạm vi ngôn ngữ và số dòng mã được quét sẽ tạo ra ngộ nhận đo lường (measurement bias)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Module `pmd-java` của PMD **chỉ phân tích cú pháp `.java`**, bỏ qua hoàn toàn tệp `.kt` (Kotlin). Khi báo cáo chất lượng chỉ đếm tổng số cảnh báo PMD thô mà không theo dõi tỷ trọng LOC theo từng ngôn ngữ, việc dịch chuyển code từ Java sang Kotlin tạo ra **ảo giác giảm lỗi (Measurement Bias)**.
+          - **Phản ví dụ vận hành:** Quý 1 codebase có `50.000` LOC Java (250 cảnh báo PMD). Quý 2 nhóm viết lại và chuyển `30.000` LOC sang Kotlin, chỉ còn `20.000` LOC Java (100 cảnh báo PMD). Mật độ lỗi trên Java giữ nguyên (`5 cảnh báo / 1.000 LOC`), còn `30.000` LOC Kotlin không hề được kiểm tra — nhưng báo cáo quản lý lại ghi *"Chất lượng hệ thống cải thiện 60%!"*.
+
+          ### 2. Hiện vật thực hành: Pipeline Đa Ngôn ngữ (`PMD` cho Java + `Detekt` cho Kotlin) & Báo cáo Chuẩn hóa Theo LOC
+          Kích hoạt đồng thời `pmd` (Java) và `detekt` (Kotlin) trong `build.gradle` và tính mật độ cảnh báo riêng từng ngôn ngữ:
+
+          ```groovy
+          // build.gradle: phủ phân tích tĩnh cho cả Java và Kotlin
+          plugins {
+              id 'java'
+              id 'org.jetbrains.kotlin.jvm' version '1.9.24'
+              id 'pmd'
+              id 'io.gitlab.arturbosch.detekt' version '1.23.6'
+          }
+
+          pmd {
+              toolVersion = '7.3.0'
+              ruleSetFiles = files("${rootDir}/config/pmd/ruleset.xml")
+              ruleSets = []
+          }
+
+          detekt {
+              config.setFrom(files("${rootDir}/config/detekt/detekt.yml"))
+              buildUponDefaultConfig = true
+          }
+
+          tasks.named('check') {
+              dependsOn('pmdMain', 'detekt')
+          }
+          ```
+
+          ```bash
+          # Script CI báo cáo tách theo ngôn ngữ và chuẩn hóa mật độ trên 1.000 LOC (tránh ảo giác giảm lỗi)
+          JAVA_LOC=$(find src/main/java -name '*.java' -exec cat {} + 2>/dev/null | wc -l)
+          KT_LOC=$(find src/main/kotlin -name '*.kt' -exec cat {} + 2>/dev/null | wc -l)
+          PMD_ALERTS=$(grep -c '<violation ' build/reports/pmd/main.xml 2>/dev/null || echo 0)
+          DETEKT_ALERTS=$(grep -c '<error ' build/reports/detekt/detekt.xml 2>/dev/null || echo 0)
+
+          echo "Java:   LOC=$JAVA_LOC, PMD_Alerts=$PMD_ALERTS"
+          echo "Kotlin: LOC=$KT_LOC, Detekt_Alerts=$DETEKT_ALERTS"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Chạy kiểm tra đầy đủ cho cả hai ngôn ngữ: `./gradlew check` (xác nhận cả `pmdMain` lẫn `detekt` cùng thực thi).
+            - Trên dashboard quản lý, luôn vẽ **2 đường riêng biệt**: `PMD Alerts / 1k Java LOC` và `Detekt Alerts / 1k Kotlin LOC` thay vì tổng số cảnh báo gộp.
+          - **Case biên tự thử:**
+            1. *Thư mục `src/main/kotlin` lẫn cả file `.java` (hybrid package):* Xác minh Gradle `sourceSets.main.java` vẫn quét đủ các file `.java` nằm trong nhánh hỗn hợp.
+            2. *Sử dụng CPD trên mã Kotlin:* Lưu ý CPD có hỗ trợ tokenizer cho Kotlin (`--language kotlin`) nhưng cần khai báo dependency `pmd-kotlin` và bật `<language>kotlin</language>` riêng nếu muốn dò copy-paste trong mã Kotlin.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tái cấu trúc mã lặp, quản trị ruleset và đánh đổi tương thích API"
+    cases:
+      - index: 0
+        situation: "Một service xử lý giao dịch có nhiều đoạn khởi tạo đối tượng lặp lại; CPD đề xuất gom thành hàm chung, nhưng dữ liệu cá nhân của hai luồng đang chịu chính sách lưu trữ khác nhau. Người học cần làm rõ yếu tố nghiệp vụ và quyền riêng tư trước khi chấp nhận kết quả phát hiện mã lặp."
+        resolve: "Đối chiếu hai đoạn mã khởi tạo với đặc tả bảo vệ dữ liệu và chính sách lưu trữ PII (như thời hạn lưu, mã hóa, ẩn danh hóa hoặc trường được phép ghi nhận) của từng luồng trước khi hợp nhất. Chỉ tái cấu trúc phần khung dựng đối tượng thuần kỹ thuật (builder/mapper chung không chứa quyết định lưu trữ) và tách tham số hóa hoặc giữ riêng bước xử lý/lưu dữ liệu cá nhân ở mỗi luồng, ghi chú quyết định để không vô tình làm rò rỉ PII giữa hai chính sách."
+        knowledge: "CPD chỉ nhận diện sự giống nhau về mặt cú pháp (syntactic duplication) chứ không hiểu ngữ nghĩa miền hay ràng buộc tuân thủ (compliance/privacy). Gom chung hai đoạn mã có cùng cấu trúc khởi tạo nhưng khác chính sách lưu trữ PII có thể khiến thay đổi ở luồng này vô tình lưu dư hoặc phơi bày dữ liệu nhạy cảm ở luồng kia."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tin mù quáng vào kết quả phát hiện trùng lặp cú pháp của CPD để gộp hai khối khởi tạo `TransactionRecord` có cấu trúc token giống nhau nhưng thuộc hai luồng có **chính sách lưu trữ và ẩn danh dữ liệu cá nhân (PII retention/masking policy)** khác nhau.
+          - **Phản ví dụ vận hành:** Luồng *Đối soát nội bộ (7 ngày)* được phép lưu số thẻ đã token hóa + tên khách, trong khi luồng *Phân tích hành vi (1 năm)* bắt buộc xóa/hash toàn bộ PII (`customerName = null`, `maskedCard = null`). Nếu gom cả hai vào một hàm `buildCommonRecord(tx)` dùng chung, sau này một lập trình viên thêm trường `tx.email` vào `buildCommonRecord` để phục vụ luồng 7 ngày sẽ vô tình làm rò rỉ PII sang kho phân tích 1 năm.
+
+          ### 2. Hiện vật thực hành: Tách Khung Kỹ thuật Thuần (`CoreHeaderBuilder`) vs Chính sách PII Riêng Từng Luồng
+          Chỉ trích xuất phần dựng header kỹ thuật bất biến; giữ tách biệt chính sách PII ở mỗi luồng (có thể gắn marker `// CPD-OFF` ... `// CPD-ON` có chú thích lý do tuân thủ nếu CPD vẫn cảnh báo phần chính sách):
+
+          ```java
+          public class PiiSafeTransactionFactory {
+              public record RawTransaction(String txId, long amountVnd, String customerEmail, String cardLast4) {}
+              public record StoredRecord(String txId, long amountVnd, String piiEmail, String retentionTier) {}
+
+              // 1. Khung kỹ thuật chung (an toàn để tái cấu trúc DRY — không quyết định lưu PII)
+              private static String normalizeTxId(String txId) {
+                  if (txId == null || txId.isBlank()) {
+                      throw new IllegalArgumentException("txId is required");
+                  }
+                  return txId.trim().toUpperCase();
+              }
+
+              // 2. Luồng đối soát ngắn hạn: được phép lưu PII phục vụ tra soát
+              public static StoredRecord createShortTermReconcileRecord(RawTransaction raw) {
+                  return new StoredRecord(normalizeTxId(raw.txId()), raw.amountVnd(), raw.customerEmail(), "7D_PII");
+              }
+
+              // 3. Luồng phân tích dài hạn: tuyệt đối KHÔNG lưu PII (giữ tách riêng khỏi luồng 7D_PII)
+              public static StoredRecord createLongTermAnalyticsRecord(RawTransaction raw) {
+                  // Chính sách Privacy-by-Design: bỏ trống piiEmail dù cấu trúc khởi tạo giống createShortTermReconcileRecord
+                  return new StoredRecord(normalizeTxId(raw.txId()), raw.amountVnd(), null, "365D_ANON");
+              }
+
+              public static void main(String[] args) {
+                  RawTransaction raw = new RawTransaction(" tx-10 ", 500_000L, "alice@example.com", "1234");
+                  StoredRecord shortRec = createShortTermReconcileRecord(raw);
+                  StoredRecord longRec = createLongTermAnalyticsRecord(raw);
+                  if (shortRec.piiEmail() == null || longRec.piiEmail() != null) {
+                      throw new AssertionError("PII policy isolation violated!");
+                  }
+                  System.out.println("Verified PII-safe separation: " + shortRec.retentionTier() + " vs " + longRec.retentionTier());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Chạy Java mẫu kiểm chứng bất biến PII: `javac PiiSafeTransactionFactory.java && java PiiSafeTransactionFactory`
+            - Khi dùng `// CPD-OFF` / `// CPD-ON` (nếu cấu hình `<ignoreAnnotations>` hoặc `cpd-skip` được bật), luôn kèm ghi chú số chính sách bảo mật (ví dụ `// CPD-OFF: Privacy policy SEC-PII-04 prohibits merging 7D_PII with 365D_ANON`).
+          - **Case biên tự thử:**
+            1. *Thử thêm trường `nationalId` vào `RawTransaction`:* Nhờ tách biệt hai hàm factory, `createLongTermAnalyticsRecord` không tự động thừa hưởng việc ghi thêm trường PII mới.
+            2. *Thay đổi thuật toán chuẩn hóa `txId` cho cả hai luồng:* Nhờ đã trích xuất `normalizeTxId` làm helper thuần kỹ thuật, chỉ cần sửa 1 nơi duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ruleset nội bộ kế thừa các nhóm quy tắc PMD mặc định và tự loại trừ vài quy tắc hiệu năng; sau khi cập nhật dependency, CI xuất hiện cảnh báo mới không được nhóm chất lượng phê duyệt. Nhóm cần kiểm tra nguồn gốc quy tắc, phiên bản và khả năng tái lập tập quy tắc đã thống nhất."
+        resolve: "Kiểm tra các thẻ `<rule ref=\"category/java/...xml\"/>` trong tệp `ruleset.xml` nội bộ: việc tham chiếu cả category mặc định khiến mọi quy tắc mới được PMD bổ sung ở phiên bản nâng cấp tự động có hiệu lực. Chuyển sang quản trị ruleset nội bộ bằng cách ghim phiên bản PMD rõ ràng, liệt kê tường minh các rule được phê duyệt (hoặc chạy diff giữa ruleset mới và cũ trước khi nâng phiên bản PMD trong PR riêng có đội chất lượng duyệt)."
+        knowledge: "Tham chiếu toàn bộ một category trong `ruleset.xml` mang tính mở: khi nâng cấp thư viện PMD, các rule mới thêm vào category đó sẽ tự động được kích hoạt trừ khi bị `<exclude>` tường minh. Để bảo đảm tính tái lập của cổng kiểm soát CI, mọi thay đổi phiên bản PMD cần đi kèm bước rà soát delta quy tắc mới trước khi áp dụng cho toàn bộ repo."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tệp `ruleset.xml` dùng tham chiếu mở nguyên cả category (`<rule ref="category/java/performance.xml"/>`), nên khi nâng cấp phiên bản PMD (ví dụ từ `7.0.0` lên `7.3.0`), mọi rule mới mà cộng đồng PMD thêm vào category `performance.xml` **tự động bật lên trên CI** dù chưa được đội chất lượng nội bộ thẩm định.
+          - **Phản ví dụ vận hành:** Sau một PR nâng cấp nhẹ dependency PMD, CI đột ngột fail trên hàng chục file cũ với các rule hiệu năng mới chưa từng thống nhất trong nhóm, làm nghẽn toàn bộ PR tính năng trong ngày.
+
+          ### 2. Hiện vật thực hành: Chuyển từ Tham chiếu Mở sang Ruleset Khóa Tường minh (Allowlist) + Kiểm tra Delta Khi Nâng PMD
+          Thay vì import cả file category XML rồi chỉ `<exclude>` vài rule, liệt kê tường minh danh sách rule đã được duyệt (hoặc rà soát diff rule trước khi nâng version PMD):
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!-- AFTER (Tái lập 100%: chỉ kích hoạt đúng các rule đã được nhóm chất lượng phê duyệt) -->
+          <!-- BEFORE (Mở hoàn toàn: tự động kéo mọi rule mới của phiên bản PMD tương lai):
+          <rule ref="category/java/performance.xml">
+            <exclude name="AvoidInstantiatingObjectsInLoops"/>
+          </rule>
+          -->
+          <ruleset name="Approved-Explicit-Ruleset"
+                   xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+            <description>Pinned explicit ruleset for deterministic CI gates (PMD 7.3.0)</description>
+
+            <rule ref="category/java/performance.xml/AppendCharacterWithChar"/>
+            <rule ref="category/java/performance.xml/InefficientEmptyStringCheck"/>
+            <rule ref="category/java/performance.xml/StringInstantiation"/>
+            <rule ref="category/java/performance.xml/UseStringBufferForStringAppends"/>
+          </ruleset>
+          ```
+
+          ```bash
+          # Quy trình bắt buộc khi nâng cấp phiên bản PMD trong PR riêng:
+          # So sánh danh sách rule hiệu lực giữa bản PMD cũ và mới trước khi merge
+          ./mvnw pmd:pmd -Dpmd.failOnViolation=false
+          # Lọc danh sách các rule mới xuất hiện để đội chất lượng duyệt và thêm tường minh vào ruleset.xml nếu phù hợp
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tính tái lập:**
+            - Kiểm tra `ruleset.xml` không chứa `<rule ref="category/java/...xml"/>` trỏ nguyên file mà thiếu kế hoạch kiểm soát phiên bản (dùng grep check trong CI cho thư mục `config/pmd/`).
+            - Chạy thử nâng cấp `pmd-java` trong nhánh thử nghiệm: xác nhận số cảnh báo **không tự tăng bất ngờ** do rule mới âm thầm chui vào category.
+          - **Case biên tự thử:**
+            1. *Nhóm vẫn muốn nhận gợi ý các rule mới khi nâng PMD mà không bị fail CI:* Giữ `ruleset-explicit.xml` ở cổng chặn `failOnViolation=true`, và chạy thêm một job thông tin (`failOnViolation=false`) dùng full category mỗi quý để chọn lọc rule hay đưa vào allowlist.
+            2. *Một rule được liệt kê tường minh bị deprecated ở bản PMD mới:* PMD in cảnh báo deprecation rõ ràng lúc khởi tạo, giúp đội thay thế có kiểm soát trong chính PR nâng version.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ở một thư viện công cộng, PMD yêu cầu giảm số tham số trong các API lâu đời; thay đổi chữ ký phương thức có thể làm hỏng tương thích với hàng trăm ứng dụng khách. Đội phát triển cần cân nhắc mức ưu tiên của code smell so với hợp đồng API đang được sử dụng."
+        resolve: "Không phá vỡ chữ ký phương thức public đang được hàng trăm ứng dụng khách phụ thuộc chỉ để thỏa mãn quy tắc `ExcessiveParameterList` ở bản phát hành minor/patch. Thay vào đó, suppress cảnh báo trên API cũ kèm ghi chú lộ trình, giới thiệu phương thức quá tải hoặc Parameter Object/Builder mới, đánh dấu `@Deprecated` trên API cũ và chỉ loại bỏ chữ ký cũ ở phiên bản major tiếp theo theo chính sách SemVer."
+        knowledge: "Code smell là dấu hiệu cải thiện thiết kế nội bộ, không phải lỗi thực thi; khi áp dụng trên public API của thư viện dùng chung, việc sửa trực tiếp chữ ký sẽ tạo breaking change (mất tương thích nhị phân và mã nguồn) gây chi phí nâng cấp rất lớn cho consumer. Nguyên tắc quản trị thư viện ưu tiên giữ ổn định hợp đồng công khai và tiến hóa qua cơ chế deprecation có lộ trình."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt một quy tắc thiết kế mức `Design` (`ExcessiveParameterList` — cảnh báo khi hàm có `> 10` tham số) cao hơn **hợp đồng tương thích ngược SemVer của thư viện công khai**.
+          - **Phản ví dụ vận hành:** Để làm xanh cảnh báo PMD `ExcessiveParameterList` trong bản phát hành nhỏ `v2.4.1`, tác giả sửa thẳng chữ ký `public Receipt issue(String a, String b, ..., int n)` thành `public Receipt issue(IssueRequest req)`. Kết quả: hàng trăm ứng dụng khách nâng cấp bản vá `2.4.1` bị lỗi biên dịch (`compilation error`) và lỗi liên kết nhị phân (`NoSuchMethodError`).
+
+          ### 2. Hiện vật thực hành: Tiến hóa API Không Phá vỡ Hợp đồng (`@Deprecated` + Parameter Object + `@SuppressWarnings`)
+          Giữ nguyên chữ ký cũ ở bản `2.x` (ủy quyền sang API mới dùng `IssueRequest`), gắn `@SuppressWarnings("PMD.ExcessiveParameterList")` hẹp kèm mốc xóa ở `3.0.0`:
+
+          ```java
+          public class PublicBillingSdk {
+              // Parameter Object mới chuẩn thiết kế (tránh ExcessiveParameterList ở mọi API mới)
+              public record IssueRequest(
+                      String merchantId,
+                      String orderId,
+                      long amountVnd,
+                      String currency,
+                      String customerEmail,
+                      boolean sendReceipt) {}
+
+              public String issueReceipt(IssueRequest request) {
+                  return request.merchantId() + ":" + request.orderId() + ":" + request.amountVnd();
+              }
+
+              /**
+               * @deprecated Dùng {@link #issueReceipt(IssueRequest)} thay thế. Sẽ gỡ bỏ ở v3.0.0.
+               */
+              @Deprecated(since = "2.5.0", forRemoval = true)
+              @SuppressWarnings("PMD.ExcessiveParameterList") // Public API SemVer compatibility until v3.0.0 (DEBT-310)
+              public String issueReceipt(
+                      String merchantId,
+                      String orderId,
+                      long amountVnd,
+                      String currency,
+                      String customerEmail,
+                      boolean sendReceipt,
+                      String extraTag1,
+                      String extraTag2,
+                      String extraTag3,
+                      String extraTag4,
+                      String extraTag5) {
+                  return issueReceipt(new IssueRequest(
+                          merchantId, orderId, amountVnd, currency, customerEmail, sendReceipt));
+              }
+
+              public static void main(String[] args) {
+                  PublicBillingSdk sdk = new PublicBillingSdk();
+                  String v1 = sdk.issueReceipt("M1", "O1", 100L, "VND", "a@b.c", true, "", "", "", "", "");
+                  String v2 = sdk.issueReceipt(new IssueRequest("M1", "O1", 100L, "VND", "a@b.c", true));
+                  if (!v1.equals(v2)) {
+                      throw new AssertionError("Backward compatibility broken!");
+                  }
+                  System.out.println("Verified SemVer-safe evolution: " + v2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Biên dịch và đối chiếu hai chữ ký trả kết quả đồng nhất: `javac PublicBillingSdk.java && java PublicBillingSdk`
+            - Chạy PMD (`mvn pmd:check`): xác nhận chữ ký mới dùng `IssueRequest` sạch 100%, chữ ký `@Deprecated` cũ không làm fail build, đồng thời mọi hàm mới khác thêm `11` tham số không có `@SuppressWarnings` vẫn bị chặn ngay.
+          - **Case biên tự thử:**
+            1. *Thử thêm công cụ kiểm tra tương thích nhị phân (Revapi / Japicmp) vào Maven `verify`:* Xác nhận không có breaking change nào lọt vào các bản `2.x`.
+            2. *Đến kỳ phát hành `v3.0.0` (Major):* Lọc toàn bộ `@Deprecated(forRemoval = true)` + `@SuppressWarnings("PMD.ExcessiveParameterList")` để xóa sạch cả hàm cũ lẫn suppression.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng xử lý dữ liệu hàng đêm có phương thức dài nhưng được sinh ra từ công cụ mô hình hóa đã kiểm định; PMD yêu cầu chia nhỏ phương thức và reviewer lo sửa tay sẽ bị ghi đè ở lần sinh tiếp theo. Nhóm cần lựa chọn cách triage cảnh báo và bảo đảm việc ngoại lệ có lý do truy vết được."
+        resolve: "Xác nhận tệp đó thực sự do công cụ mô hình hóa sinh ra và mọi chỉnh sửa thủ công đều vô nghĩa vì sẽ bị ghi đè ở lần build/generate kế tiếp. Cấu hình loại trừ đúng tệp/gói sinh tự động trong `ruleset.xml` (hoặc dùng annotation/marker `@Generated` kết hợp quy tắc loại trừ `violationSuppressXPath` / `suppressMarker` của PMD) thay vì sửa tay, đồng thời lưu lý do miễn trừ, tên công cụ sinh và liên kết tới bộ kiểm định của công cụ đó trong tài liệu/config repo."
+        knowledge: "Với mã sinh tự động từ mô hình đã kiểm định, nguồn chân lý (source of truth) nằm ở mô hình đầu vào và bộ sinh mã, không nằm ở mã Java sinh ra. Triage cảnh báo PMD đúng cách là đánh giá ở gốc (cấu hình generator nếu cần) hoặc loại trừ có truy vết bằng marker chuẩn hóa thay vì chỉnh sửa thủ công rồi bị ghi đè."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng quy tắc thiết kế viết tay (`ExcessiveMethodLength` / `NPathComplexity`) lên tệp Java sinh ra từ mô hình ETL đã kiểm định (nằm trong nguồn mã lưu ở repo) mà không có cơ chế nhận diện `@Generated` hay `<exclude-pattern>`.
+          - **Phản ví dụ vận hành:** Một lập trình viên mới nghe theo cảnh báo PMD và chia nhỏ phương thức trong tệp sinh ra; PR merge xong, tuần sau khi cập nhật mô hình nghiệp vụ và chạy lại công cụ sinh mã, toàn bộ chỉnh sửa tay bị ghi đè sạch (mất công vô ích và có nguy cơ lệch với bộ kiểm định của mô hình).
+
+          ### 2. Hiện vật thực hành: Loại trừ Truy vết Theo `@Generated` Annotation (`ruleset.xml`) & Mẫu Tệp Có Dấu Truy vết
+          Cấu hình `violationSuppressXPath` hoặc `<suppressMarker>` kết hợp annotation `@Generated` ghi rõ tên công cụ sinh và mã kiểm định:
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!-- config/pmd/ruleset.xml -->
+          <ruleset name="Nightly-Batch-Ruleset"
+                   xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+            <description>Miễn trừ có truy vết cho mã sinh từ công cụ ETL đã kiểm định</description>
+
+            <rule ref="category/java/design.xml/CognitiveComplexity">
+              <properties>
+                <!-- Chỉ miễn trừ lớp có gắn @Generated từ bộ sinh mã đã kiểm định -->
+                <property name="violationSuppressXPath"
+                          value="//ClassDeclaration[Modifiers/Annotation[@SimpleName='Generated']]"/>
+              </properties>
+            </rule>
+          </ruleset>
+          ```
+
+          ```java
+          import javax.annotation.processing.Generated;
+
+          // Nguồn chân lý: models/nightly_reconcile.etl (Kiểm định: ETL-VAL-2026-02). KHÔNG SỬA TAY.
+          @Generated(
+              value = "com.company.etl.ValidatedBatchGenerator",
+              date = "2026-04-15",
+              comments = "Approved exemption PMD-GEN-01; modify models/nightly_reconcile.etl instead"
+          )
+          public class GeneratedNightlyReconcileJob {
+              public int executeBatchStep(int count) {
+                  return count * 2;
+              }
+
+              public static void main(String[] args) {
+                  GeneratedNightlyReconcileJob job = new GeneratedNightlyReconcileJob();
+                  if (job.executeBatchStep(5) != 10) {
+                      throw new AssertionError("Generated job smoke check failed");
+                  }
+                  System.out.println("Verified generated class annotation & smoke check.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Kiểm tra biên dịch file mẫu dùng `javax.annotation.processing.Generated` (có sẵn trong JDK 9+): `javac GeneratedNightlyReconcileJob.java && java GeneratedNightlyReconcileJob`
+            - Chạy `mvn pmd:check`: xác nhận các lớp gắn `@Generated("com.company.etl.ValidatedBatchGenerator")` được miễn `CognitiveComplexity`, trong khi mọi lớp batch viết tay không có `@Generated` vẫn bị kiểm soát chặt.
+          - **Case biên tự thử:**
+            1. *Lập trình viên tự ý gắn `@Generated` giả lên một class viết tay để trốn PMD:* Khóa chặt XPath kiểm tra đúng giá trị `value = 'com.company.etl.ValidatedBatchGenerator'` (hoặc kiểm tra qua header file + `CODEOWNERS` / CI check rằng file `@Generated` khớp hash từ bộ sinh).
+            2. *Công cụ sinh mã xuất file bị lỗi cú pháp hoặc lỗ hổng thật:* Giữ các rule `errorprone` / `security` chạy trên cả file `@Generated` và báo lỗi về nhóm duy trì bộ sinh mã (không sửa tay vào file đích).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chi phí tái cấu trúc legacy, quality gate, môi trường chạy và kiểm chứng rule tự viết"
+    cases:
+      - index: 0
+        situation: "Nhóm bảo trì một hệ thống legacy sử dụng lớp tiện ích có nhiều phương thức static; PMD cảnh báo thiết kế lớp kém, nhưng nhiều plugin bên ngoài gọi trực tiếp các phương thức này. Người học cần phân tích chi phí tái cấu trúc, phạm vi thay đổi và khả năng kiểm chứng hồi quy."
+        resolve: "Đánh giá chi phí và rủi ro trước khi chuyển lớp static thành bean/instance vì việc đó phá vỡ hợp đồng gọi của plugin bên ngoài (vốn nằm ngoài phạm vi biên dịch của repo chính). Áp dụng phương án ít rủi ro: giữ lớp static cũ làm facade tương thích (có `@Deprecated` nếu định chuyển đổi dài hạn), cô lập phần logic mới vào các service có thể mock/test độc lập để ủy quyền từ hàm static cũ, và suppress quy tắc thiết kế liên quan kèm hợp đồng kiểm thử hồi quy cho plugin."
+        knowledge: "Trong hệ thống legacy mở rộng qua plugin bên thứ ba, chi phí tái cấu trúc không chỉ nằm ở số dòng code trong repo mà còn ở rủi ro gãy tương thích nhị phân với các caller không kiểm soát được. Khi không có đủ test bao phủ plugin và chưa thể nâng cấp đồng bộ toàn bộ hệ sinh thái, giảm thiểu nợ kỹ thuật qua lớp bọc tương thích an toàn hơn so với refactor phá hủy chữ ký."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xử lý cảnh báo thiết kế của PMD (`ExcessivePublicCount`, `TooManyMethods`, `GodClass`, `UseUtilityClass`) trên một lớp legacy bằng cách **đập bỏ trực tiếp các phương thức `public static`** sang instance `@Service` bean mà không đánh giá các **plugin bên thứ ba nằm ngoài repository chính**.
+          - **Phản ví dụ vận hành:** File `LegacyPricingUtils.java` có 25 hàm `public static` đang được 12 file `.jar` plugin của đối tác gọi trực tiếp lúc runtime. Khi đội chuyển thành `@Service` non-static, toàn bộ repo chính biên dịch xanh, nhưng lên môi trường thật toàn bộ 12 plugin văng `NoSuchMethodError` / `IncompatibleClassChangeError`.
+
+          ### 2. Hiện vật thực hành: Facade Tương thích Static + Tách Service Test được (`LegacyPricingFacade`)
+          Giữ nguyên chữ ký `public static` làm lớp bọc mỏng ủy quyền sang `PricingEngine` có thể tiêm/test độc lập, chỉ suppress cảnh báo thiết kế đúng trên lớp facade cũ:
+
+          ```java
+          public class LegacyPricingFacadeDemo {
+              // 1. Service mới thuần OOP: dễ unit test, dễ thay thế và không có static coupling
+              public static class PricingEngine {
+                  public long computeDiscounted(long amount, int percent) {
+                      if (amount < 0 || percent < 0 || percent > 100) {
+                          throw new IllegalArgumentException("Invalid pricing input");
+                      }
+                      return amount * (100 - percent) / 100;
+                  }
+              }
+
+              // 2. Facade static cũ cho các plugin bên ngoài: giữ nguyên chữ ký nhị phân, ủy quyền về PricingEngine
+              @SuppressWarnings("PMD.UseUtilityClass") // Legacy plugin ABI compatibility facade (PLUG-204)
+              public static class LegacyPricingUtils {
+                  private static final PricingEngine ENGINE = new PricingEngine();
+
+                  @Deprecated(since = "4.2.0")
+                  public static long calcDiscount(long amount, int percent) {
+                      return ENGINE.computeDiscounted(amount, percent);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  long fromPlugin = LegacyPricingUtils.calcDiscount(200_000L, 15);
+                  long fromEngine = new PricingEngine().computeDiscounted(200_000L, 15);
+                  if (fromPlugin != 170_000L || fromPlugin != fromEngine) {
+                      throw new AssertionError("Plugin compatibility broken!");
+                  }
+                  System.out.println("Verified legacy static facade + testable PricingEngine: " + fromPlugin);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Biên dịch và chạy đối chứng facade vs engine: `javac LegacyPricingFacadeDemo.java && java LegacyPricingFacadeDemo`
+            - Chạy bộ kiểm thử hợp đồng plugin (Plugin Compatibility Test Suite) gọi thẳng qua chữ ký static cũ + chạy `mvn pmd:check` để xác nhận phần `PricingEngine` mới hoàn toàn sạch code smell.
+          - **Case biên tự thử:**
+            1. *Hàm static cũ tự đọc biến toàn cục tĩnh (`static Connection`) bên trong:* Dùng `ThreadLocal` hoặc khởi tạo mặc định an toàn trong `LegacyPricingUtils` cho luồng plugin cũ, trong khi mã nội bộ mới tiêm `PricingEngine` qua constructor.
+            2. *Chuẩn bị xóa `LegacyPricingUtils` ở phiên bản major kế tiếp:* Phát thông báo deprecation ít nhất `1–2` chu kỳ phát hành cho các đối tác viết plugin trước khi gỡ facade.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pull request sửa lỗi khẩn cấp trong xử lý tồn kho bị chặn do PMD phát hiện các vi phạm có sẵn ở tệp được chạm tới, dù bản vá chỉ thay đổi một phép so sánh. Nhóm cần đánh giá chính sách quality gate để giữ an toàn phát hành và trách nhiệm xử lý nợ kỹ thuật."
+        resolve: "Cho phép luồng hotfix áp dụng chính sách gate theo phạm vi diff (chỉ chặn lỗi nghiêm trọng hoặc cảnh báo phát sinh trên các dòng code mới/sửa của PR) thay vì ép sửa toàn bộ nợ kỹ thuật cũ trong tệp tồn kho ngay giữa sự cố. Sau khi bản vá khẩn cấp được phát hành an toàn, tự động mở ticket nợ kỹ thuật gắn với tệp đó để xử lý có kiểm thử đầy đủ trong sprint kế tiếp."
+        knowledge: "Áp dụng quy tắc Boy Scout một cách cứng nhắc ở cấp độ toàn tệp trong tình huống hotfix làm tăng phạm vi thay đổi (blast radius), kéo dài thời gian khôi phục sự cố (MTTR) và dễ đưa thêm lỗi hồi quy vào bản vá khẩn cấp. Quality gate linh hoạt cần phân tách rõ vi phạm trên dòng thay đổi (new code) và nợ kỹ thuật tồn đọng (legacy code)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Áp dụng cổng PMD ở cấp độ **toàn tệp (file-level / `-filter-mode=file`)** cho nhánh `hotfix/*`, buộc lập trình viên phải refactor toàn bộ 20 cảnh báo cũ trong `InventoryService.java` dù bản vá khẩn cấp chỉ sửa đúng 1 dấu `>=` thành `>`.
+          - **Phản ví dụ vận hành:** Đang có sự cố mất đồng bộ tồn kho gây thất thoát đơn hàng lúc cao điểm. Để qua CI PMD, dev vội vàng tách 3 hàm dài và đổi kiểu biến trong `InventoryService.java` (vốn thiếu unit test) -> bản hotfix vừa mất thêm 2 giờ mới merge được, vừa sinh ra 1 lỗi hồi quy mới.
+
+          ### 2. Hiện vật thực hành: Workflow Gate Phân biệt `hotfix/*` (Diff-Line Only) vs Nhánh Thường + Auto Debt Ticket
+          Cấu hình GitHub Actions chặn chặt theo dòng thay đổi (`diff_context`) cho `hotfix/*` và không giữ nợ cũ làm tin mất an toàn:
+
+          ```yaml
+          # .github/workflows/pmd-gate-policy.yml
+          name: PMD Quality Gate (Standard vs Hotfix)
+          on:
+            pull_request:
+              branches: [main, release/*]
+
+          jobs:
+            pmd-diff-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '21' }
+                - name: Run PMD XML report
+                  run: mvn -B pmd:pmd -Dpmd.failOnViolation=false -Dpmd.format=xml
+                - uses: reviewdog/action-setup@v1
+                - name: Check changed lines only (protects hotfix blast radius)
+                  env:
+                    REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  run: |
+                    # Luôn kiểm tra gắt trên dòng vừa sửa (added/diff_context); không ép refactor nợ cũ khi hotfix
+                    MODE=$( [[ "${{ github.head_ref }}" == hotfix/* ]] && echo "added" || echo "diff_context" )
+                    echo "Running PMD reviewdog with filter-mode=$MODE"
+                    reviewdog -f=pmd -name="pmd" -reporter=github-pr-review \
+                      -filter-mode="$MODE" -fail-on-error < target/pmd.xml
+                - name: Report pre-existing file debt for follow-up ticket
+                  if: startsWith(github.head_ref, 'hotfix/')
+                  run: |
+                    echo "Hotfix touched legacy violations -> schedule follow-up tech-debt ticket for touched files."
+                    git diff --name-only origin/${{ github.base_ref }}...HEAD
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Mô phỏng nhánh `hotfix/inv-fix` sửa đúng 1 dòng (`if (stock >= qty)`): chạy `reviewdog -f=pmd -diff="git diff origin/main" -filter-mode=added -reporter=local -fail-on-error < target/pmd.xml` -> xác nhận exit code `0` nếu dòng sửa sạch lỗi, nhưng vẫn fail ngay nếu chính dòng vừa vá có `EmptyCatchBlock` hoặc `UnusedLocalVariable` mới!
+          - **Case biên tự thử:**
+            1. *Bản sửa 1 dòng trên nhánh `hotfix/*` lại tạo thêm lỗ hổng bảo mật hoặc `NullAssignment`:* Nhờ `-filter-mode=added` vẫn chạy trên dòng vừa thêm/sửa, lỗi mới trong hotfix vẫn bị chặn tức thì.
+            2. *Lập trình viên cố tình đặt tên nhánh thường là `hotfix/feature-x` để né quy chuẩn:* Khóa quyền tạo nhánh `hotfix/*` hoặc yêu cầu nhãn `incident-approved` do Incident Commander / Tech Lead gắn trước khi áp dụng chế độ hotfix.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai pipeline chạy PMD trên cùng commit cho kết quả khác nhau: CI Linux báo nhiều cảnh báo hơn máy Windows của lập trình viên, nhất là đường dẫn loại trừ và tệp mã sinh. Nhóm cần tìm nguyên nhân do phân biệt hoa thường, cấu hình nguồn và môi trường chạy."
+        resolve: "Kiểm tra toàn bộ pattern loại trừ (`<exclude-pattern>`, Ant glob trong plugin Maven/Gradle) để chuẩn hóa dấu phân cách đường dẫn thành `/` và đúng chính tả chữ hoa/thường vì hệ thống tệp Linux phân biệt hoa thường còn Windows thì không. Đồng thời đồng bộ nguồn mã quét (`sourceDirectories` / thư mục `generated-sources`), encoding (`UTF-8`), phiên bản JDK/PMD và cấu hình `auxclasspath` để môi trường Windows và CI Linux phân tích trên cùng tập tệp và đường dẫn chuẩn hóa."
+        knowledge: "Hệ thống tệp Windows không phân biệt chữ hoa/thường (case-insensitive) và dùng `\\` làm dấu phân cách, trong khi Linux phân biệt hoa/thường (case-sensitive) và dùng `/`. Nếu pattern loại trừ hoặc đường dẫn thư mục mã sinh viết sai hoa thường hoặc phụ thuộc dấu phân cách nền tảng, Windows vẫn khớp loại trừ còn Linux sẽ quét cả những tệp đó và tạo thêm nhiều cảnh báo."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khác biệt giữa hệ thống tệp Windows (**không phân biệt hoa/thường, dùng `\`**) và Linux (**phân biệt hoa/thường nghiêm ngặt, dùng `/`**), kết hợp lệch `encoding` hoặc `auxclasspath` giữa máy dev và CI container.
+          - **Phản ví dụ vận hành:** File `ruleset.xml` cấu hình `<exclude-pattern>.*/Generated/.*\.java</exclude-pattern>` (chữ `G` hoa) hoặc `<exclude>**/Generated/**</exclude>` trong khi tên thư mục thật trong Git là `src/main/java/com/app/generated/` (chữ `g` thường). Trên Windows, máy dev khớp được và loại trừ sạch; lên CI Linux không khớp hoa/thường nên PMD quét toàn bộ thư mục `generated` và báo hàng trăm lỗi mới.
+
+          ### 2. Hiện vật thực hành: Chuẩn hóa Cross-Platform `ruleset.xml` & `pom.xml` + Lệnh Kiểm chứng Linux Container
+          Chuẩn hóa dấu `/` (hoặc `[\\/]`), viết đúng hoa/thường theo `git ls-files`, khóa `UTF-8` và kiểm chứng ngay trên container Linux:
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!-- AFTER (Khớp đồng nhất cả Windows lẫn Linux CI): chuẩn hóa dấu phân cách và đúng hoa/thường -->
+          <!-- BEFORE (Gãy trên Linux: sai chữ hoa 'Generated' và cứng dấu '\\'): <exclude-pattern>.*\\Generated\\.*</exclude-pattern> -->
+          <ruleset name="CrossPlatform-PMD"
+                   xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+            <description>Cross-platform exclude patterns (Windows + Linux CI)</description>
+
+            <exclude-pattern>.*/(target|build)/generated(-sources)?/.*</exclude-pattern>
+            <exclude-pattern>.*/src/main/java/com/app/generated/.*</exclude-pattern>
+
+            <rule ref="category/java/errorprone.xml"/>
+          </ruleset>
+          ```
+
+          ```xml
+          <!-- pom.xml: khóa đồng bộ encoding, targetJdk và compile auxclasspath -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-pmd-plugin</artifactId>
+            <version>3.24.0</version>
+            <configuration>
+              <encoding>UTF-8</encoding>
+              <targetJdk>21</targetJdk>
+              <includeTests>false</includeTests>
+              <typeResolution>true</typeResolution>
+            </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng đối xứng Windows <-> Linux:**
+            - Kiểm tra tên chính xác theo Git index trên Windows: `git ls-files "*generated*"`
+            - Chạy kiểm chứng PMD trong môi trường Linux giống hệt CI ngay tại máy Windows:
+              `docker run --rm -v "${PWD}:/work" -w /work maven:3.9-eclipse-temurin-21 ./mvnw clean test-compile pmd:check`
+          - **Case biên tự thử:**
+            1. *Thư mục trên Git bị lệch hoa/thường lịch sử:* Chạy `mvn clean` trước `pmd:check` để đảm bảo cả `auxclasspath` được biên dịch đầy đủ thay vì đọc `.class` cũ còn sót lại trên máy cá nhân.
+            2. *CI Linux chạy `pmd:check` không chạy `compile` trước:* Luôn chạy `test-compile pmd:check` (hoặc gắn vào phase `verify`) để PMD Type Resolution có đủ bytecode `.class` giống lúc dev chạy sau khi đã build IDE.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm phát triển thư viện bảo mật muốn thêm quy tắc PMD tự viết để phát hiện một mẫu gọi API bị cấm; thử nghiệm ban đầu đánh dấu nhầm lời gọi trong test giả lập và bỏ sót trường hợp dùng tên lớp đầy đủ. Họ cần thiết kế bộ ví dụ xác minh độ phủ và mức cảnh báo sai của quy tắc."
+        resolve: "Xây dựng bộ test quy tắc PMD chuẩn (sử dụng `PMD RuleTest` / `SimpleAggregatorTst` với XML test data) bao gồm đầy đủ cả ca dương tính (gọi qua import thường, import wildcard, gọi bằng FQCN như `com.example.UnsafeApi.call()`, static import, gọi qua biểu thức trung gian) và ca âm tính (lớp cùng tên ở package khác, hàm mock/test trong `src/test` khi loại trừ test hoặc sử dụng `typeIs(...)` bằng Type Resolution thay vì so khớp chuỗi tên đơn). Chạy kiểm thử tự động bộ test này trong CI mỗi khi chỉnh sửa rule tự viết."
+        knowledge: "Viết rule PMD chỉ dựa trên so khớp tên định danh ở mức AST thuần dễ gặp hai lỗi kinh điển: bỏ sót lời gọi dùng tên đầy đủ (FQCN) hoặc static import (false negative) và báo nhầm các hàm trùng tên khác lớp (false positive). Khai thác Type Resolution (`pmd:typeIs` trong XPath hoặc kiểm tra `JavaType` ở Java rule) kết hợp bộ test dương/âm tính có hệ thống bảo đảm độ chính xác trước khi triển khai rule ra toàn tổ chức."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Viết rule XPath kiểm tra chuỗi tên thuần túy (`//MethodCall[@MethodName='digest' and PrimaryExpression/AmbiguousName/@Image='UnsafeCrypto']`), dẫn đến **bỏ sót (False Negative)** khi caller viết FQCN `com.sec.UnsafeCrypto.digest()` hoặc `import static`, và **báo nhầm (False Positive)** khi một class khác hoặc mock trong test cũng có tên `UnsafeCrypto` hay hàm tên `digest`.
+          - **Phản ví dụ vận hành:** Nhóm ban đầu test thấy chạy qua trên 1 ví dụ đơn giản nên phát hành rule toàn công ty; kết quả làm fail 30 bộ unit test dùng class mock cùng tên, trong khi một dev viết `com.sec.UnsafeCrypto.digest(pwd)` lại lọt qua hoàn toàn.
+
+          ### 2. Hiện vật thực hành: Rule XPath Dùng `pmd:typeIs()` (Type Resolution) + Bộ `RuleTest` Dương/Âm Tính
+          Dùng hàm `pmd:typeIs(...)` trên receiver của `MethodCall` (kết hợp loại trừ `src/test`) và kiểm thử tự động bằng bộ ca dương/âm tính chuẩn PMD:
+
+          ```xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!-- config/pmd/security-custom-rule.xml (PMD 7 XPath với Type Resolution) -->
+          <ruleset name="Security-API-Rules"
+                   xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.net/ruleset_2_0_0.xsd">
+            <description>Chặn mọi lời gọi tới com.sec.UnsafeCrypto (kể cả FQCN &amp; static import) bằng Type Resolution</description>
+
+            <exclude-pattern>.*/src/test/.*</exclude-pattern>
+
+            <rule name="ForbidUnsafeCryptoApi"
+                  language="java"
+                  message="Không được gọi com.sec.UnsafeCrypto; hãy dùng ApprovedModernCrypto."
+                  class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+              <priority>1</priority>
+              <properties>
+                <property name="xpath">
+                  <value><![CDATA[
+                    //MethodCall[
+                      pmd:typeIs('com.sec.UnsafeCrypto')
+                      or *[1][pmd:typeIs('com.sec.UnsafeCrypto')]
+                    ]
+                  ]]></value>
+                </property>
+              </properties>
+            </rule>
+          </ruleset>
+          ```
+
+          ```xml
+          <!-- src/test/resources/com/sec/pmd/xml/ForbidUnsafeCryptoApi.xml (PMD RuleTest Data) -->
+          <test-data xmlns="http://pmd.sourceforge.net/rule-tests"
+                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                     xsi:schemaLocation="http://pmd.sourceforge.net/rule-tests https://pmd.sourceforge.net/rule-tests_1_0_0.xsd">
+            <test-code>
+              <description>Positive: Bắt cả import thường, static import và FQCN</description>
+              <expected-problems>2</expected-problems>
+              <code><![CDATA[
+                import com.sec.UnsafeCrypto;
+                class Demo {
+                    void run(byte[] data) {
+                        UnsafeCrypto.digest(data);          // Expected #1
+                        com.sec.UnsafeCrypto.digest(data);  // Expected #2 (FQCN)
+                    }
+                }
+              ]]></code>
+            </test-code>
+            <test-code>
+              <description>Negative: Lớp cùng tên khác package không bị báo nhầm</description>
+              <expected-problems>0</expected-problems>
+              <code><![CDATA[
+                import com.other.UnsafeCrypto;
+                class SafeDemo {
+                    void run(byte[] data) {
+                        UnsafeCrypto.digest(data);
+                    }
+                }
+              ]]></code>
+            </test-code>
+          </test-data>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Chạy JUnit test kế thừa `SimpleAggregatorTst` (từ `net.sourceforge.pmd:pmd-test`) trong CI: `mvn test -Dtest=SecurityRulesTest` -> đảm bảo mọi ca dương tính (`import`, `import *`, `static import`, `FQCN`, gọi qua biến trung gian) đều bắt đủ số `expected-problems`, và mọi ca âm tính đạt `0`.
+          - **Case biên tự thử:**
+            1. *Bỏ qua bước biên dịch `auxclasspath` khi chạy rule dùng `pmd:typeIs`:* Nếu `com.sec.UnsafeCrypto` là thư viện `.jar` ngoài mà không có trên `auxclasspath`, `pmd:typeIs` không phân giải được kiểu — cần truyền đủ classpath biên dịch (`<typeResolution>true</typeResolution>` + chạy sau `compile`).
+            2. *Lời gọi qua lớp con kế thừa `UnsafeCrypto` hoặc lambda method reference `UnsafeCrypto::digest`:* Bổ sung kiểm tra node `MethodReference` trong biểu thức XPath và thêm ca test thứ 3 vào XML `<test-data>`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Hiệu năng CI quy mô lớn, quản trị suppress, đo lường KPI và quy trình review"
+    cases:
+      - index: 0
+        situation: "Trong dự án có 200 module Maven, chạy PMD và CPD ở mỗi lần commit làm thời gian CI tăng gấp đôi, khiến lập trình viên thường bỏ qua kiểm tra. Nhóm cần phân tích lựa chọn phạm vi, lịch chạy và ngưỡng chất lượng cho commit, pull request và bản phát hành."
+        resolve: "Phân tầng chiến lược kiểm tra trên 200 module: ở commit/push nhánh cá nhân chỉ chạy build nhanh hoặc PMD trên các module bị ảnh hưởng bởi thay đổi (`mvn -pl <changed-modules> -amd pmd:check`); ở Pull Request chạy PMD trên tập module tác động (kèm gate chặt với cảnh báo mới ưu tiên cao và phân tích song song `-T 1C` với build cache); còn quét toàn bộ 200 module bằng PMD đầy đủ và CPD đa module chạy theo lịch định kỳ hàng đêm (nightly) hoặc ở pipeline phát hành."
+        knowledge: "Chạy phân tích toàn repo và CPD (vốn cần đọc toàn bộ token trên nhiều module) ở mọi commit tạo nút thắt phản hồi (slow feedback loop), dẫn đến tâm lý lách hoặc tắt kiểm tra. Thiết kế phân tầng theo chu kỳ phản hồi (commit -> PR -> nightly/release) tối ưu hóa giữa tốc độ phát triển hàng ngày và độ phủ kiểm soát toàn hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Chạy `mvn verify` (gồm PMD full + CPD cross-module trên tất cả `200` module) ở mọi lần push nhánh cá nhân thay vì phân tầng phạm vi kiểm tra theo chu kỳ phản hồi.
+          - **Phản ví dụ vận hành:** Một PR chỉ sửa 2 file trong module `shipping-api` phải đợi runner CI quét toàn bộ 200 module và đối chiếu CPD hàng triệu token trong `18 phút` thay vì `2 phút`, khiến lập trình viên tắt check trên máy cá nhân và tích tụ commit lớn.
+
+          ### 2. Hiện vật thực hành: Chiến lược CI 3 Tầng (`Changed-Modules PR` + `-T 1C` + `Nightly Full CPD`)
+          Tách nhịp kiểm tra trên 200 module Maven bằng danh sách module thay đổi (`-pl ... -amd`), chạy song song (`-T 1C`) và đẩy quét CPD toàn cục sang Nightly/Release:
+
+          ```yaml
+          # .github/workflows/monorepo-pmd-tiered.yml
+          name: Tiered PMD & CPD (200 Modules)
+          on:
+            pull_request:
+            schedule:
+              - cron: '0 1 * * *' # 01:00 sáng hàng ngày chạy toàn bộ 200 modules + cross-module CPD
+
+          jobs:
+            pr-affected-modules:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '21', cache: maven }
+                - name: Detect changed Maven modules
+                  id: changed
+                  run: |
+                    MODS=$(git diff --name-only origin/${{ github.base_ref }}...HEAD \
+                      | xargs -I{} dirname {} | sort -u \
+                      | while read d; do while [ "$d" != "." ]; do [ -f "$d/pom.xml" ] && echo "$d" && break; d=$(dirname "$d"); done; done \
+                      | sort -u | paste -sd, -)
+                    echo "modules=$MODS" >> $GITHUB_OUTPUT
+                - name: Run PMD on affected modules and dependents (-T 1C)
+                  if: steps.changed.outputs.modules != ''
+                  run: |
+                    ./mvnw -B -T 1C -pl "${{ steps.changed.outputs.modules }}" -amd \
+                      test-compile pmd:check -Dpmd.minimumPriority=2
+
+            nightly-full-scan:
+              if: github.event_name == 'schedule'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '21', cache: maven }
+                - name: Full 200-module PMD and cross-module CPD
+                  run: ./mvnw -B -T 1C verify pmd:pmd pmd:cpd-check -Dpmd.aggregate=true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng hiệu năng & độ phủ:**
+            - Đo thời gian chạy PR chỉ sửa 1 module bằng `./mvnw -T 1C -pl shipping-api -amd pmd:check` so với `./mvnw verify` toàn repo; mục tiêu phản hồi PR giảm xuống `< 3–4 phút`.
+            - Xác minh `nightly-full-scan` vẫn chạy đủ `pmd:cpd-check -Dpmd.aggregate=true` trên 200 module để không bỏ sót trùng lặp liên module.
+          - **Case biên tự thử:**
+            1. *PR sửa file gốc `pom.xml` hoặc `config/pmd/ruleset.xml`:* Nếu `git diff` chạm `pom.xml` gốc hoặc thư mục `config/pmd/`, fallback chạy kiểm tra toàn bộ module thay vì lọc module.
+            2. *Bật Maven Build Cache (`maven-build-cache-extension`) hoặc Develocity:* Tái sử dụng kết quả biên dịch/PMD của các module không đổi để rút ngắn cả thời gian chạy ở PR lẫn Nightly.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm quy định mọi cảnh báo PMD mức ưu tiên cao đều phải được sửa trước khi merge, nhưng quy tắc về khai báo biến cục bộ gây tranh luận vì mã dùng pattern framework ít phổ biến. Người học cần xác định cách ghi nhận quyết định suppress để có thể kiểm toán thay vì loại bỏ quy tắc toàn cục."
+        resolve: "Giữ nguyên quy tắc ở cấp độ ruleset chung và dùng cơ chế suppress cục bộ đúng phạm vi hẹp nhất (`@SuppressWarnings(\"PMD.RuleName\")` trên đúng phương thức/lớp hoặc comment `// NOPMD - <lý do>`) kèm quy ước bắt buộc ghi rõ lý do kỹ thuật, tên pattern framework và mã ticket/quyết định review. Bật cảnh báo hoặc kiểm tra CI đối với `NOPMD` không có giải thích để mọi ngoại lệ đều có thể truy vết và kiểm toán định kỳ."
+        knowledge: "Tắt một quy tắc ưu tiên cao trên toàn bộ ruleset chỉ vì một ngoại lệ cá biệt của framework sẽ làm mất lớp bảo vệ cho hàng nghìn dòng mã nghiệp vụ khác. Cơ chế suppress cục bộ (`@SuppressWarnings` với tiền tố `PMD.` hoặc `NOPMD` có lý do tường minh) khoanh vùng chính xác ngoại lệ vào mã nguồn, cho phép rà soát lại dễ dàng khi framework thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đứng trước một ngoại lệ hiếm do pattern của framework, lập trình viên đề xuất xóa hẳn rule ra khỏi `ruleset.xml` (mất bảo vệ toàn repo) hoặc chèn `// NOPMD` / `@SuppressWarnings("PMD")` trơ trọi không ghi lý do.
+          - **Phản ví dụ vận hành:** Khi một người chèn `// NOPMD` không giải thích ở dòng 85 để qua gate, 6 tháng sau không ai biết ngoại lệ đó dùng cho rule nào hay còn hợp lệ khi framework đã nâng cấp không — đồng thời các dev khác cũng bắt chước chèn `// NOPMD` để né các lỗi thật.
+
+          ### 2. Hiện vật thực hành: Suppress Phạm vi Hẹp Có Lý do Kiểm toán + Gate CI Chặn `NOPMD` Trống
+          Giữ nguyên rule trong `ruleset.xml`, chỉ miễn trừ bằng `@SuppressWarnings("PMD.<RuleName>")` hoặc `// NOPMD - [Rule][Ticket][Reason]` và kiểm tra tự động trong CI:
+
+          ```java
+          public class FrameworkLocalVarPatternSample {
+              // Tốt nhất: dùng @SuppressWarnings("PMD.RuleName") đích danh ở phạm vi hẹp nhất kèm ticket & lý do
+              @SuppressWarnings("PMD.AvoidReassigningLoopVariables") // Pattern cursor framework X bắt buộc điều chỉnh index (TICKET-812)
+              public int processBatchCursor(int count) {
+                  int processed = 0;
+                  for (int i = 0; i < count; i++) {
+                      processed++;
+                      // Giả lập pattern framework yêu cầu skip phần tử tiếp theo
+                      if (i == 1 && count > 2) {
+                          i++;
+                      }
+                  }
+                  return processed;
+              }
+
+              // Hoặc dùng // NOPMD trên đúng 1 dòng với quy ước bắt buộc nêu [Rule] + lý do + ticket
+              public String formatTag(String raw) {
+                  String out = raw.trim(); // NOPMD - PMD.LocalVariableCouldBeFinal: framework bytecode weaver injects reassignment (FW-99)
+                  return out;
+              }
+
+              public static void main(String[] args) {
+                  var sample = new FrameworkLocalVarPatternSample();
+                  if (sample.processBatchCursor(4) != 3 || !"ok".equals(sample.formatTag(" ok "))) {
+                      throw new AssertionError("Sample behavior mismatch");
+                  }
+                  System.out.println("Verified auditable PMD suppression pattern.");
+              }
+          }
+          ```
+
+          ```bash
+          # CI Gate: Chặn mọi NOPMD hoặc @SuppressWarnings("PMD...") không có lý do giải thích & mã ticket
+          # 1) Bắt NOPMD trơ trọi không có mô tả sau dấu '-'
+          if git grep -nE '//\s*NOPMD\s*$' -- 'src/'; then
+            echo "ERROR: Bare '// NOPMD' without justification and ticket ID is forbidden!"
+            exit 1
+          fi
+          # 2) Bắt @SuppressWarnings("PMD") chung chung (không chỉ rõ tên rule sau dấu chấm)
+          if git grep -nE '@SuppressWarnings\("PMD"\)' -- 'src/'; then
+            echo "ERROR: Specify exact rule name like @SuppressWarnings(\"PMD.RuleName\")!"
+            exit 1
+          fi
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Biên dịch mẫu Java: `javac FrameworkLocalVarPatternSample.java && java FrameworkLocalVarPatternSample`
+            - Chạy script CI kiểm tra ở trên: thử thêm 1 dòng `int x = 1; // NOPMD` -> CI lập tức fail và yêu cầu ghi rõ tên rule + lý do + ticket ID.
+          - **Case biên tự thử:**
+            1. *Thử đổi `<suppressMarker>` mặc định trong `ruleset.xml`:* Có thể dùng `<suppress-xpath>` hoặc `suppressMarker` riêng nếu muốn yêu cầu từ khóa đặc thù, nhưng giữ `NOPMD` kèm CI lint check vẫn là cách chuẩn và dễ dùng nhất trong IDE.
+            2. *Kiểm toán định kỳ hàng quý:* Chạy `git grep -n "PMD\." src/` và `git grep -n "NOPMD" src/` để rà soát và gỡ bỏ các suppression của framework đã nâng cấp xong.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống báo cáo đưa số cảnh báo PMD tổng cộng vào KPI quý; tháng này số cảnh báo giảm 40% sau khi nhóm xóa một module không còn sử dụng, dù mật độ vấn đề trong các module còn lại không đổi. Nhóm cần đánh giá sai lệch của chỉ số và các cách so sánh chất lượng có ý nghĩa theo thời gian."
+        resolve: "Ngừng dùng tổng số cảnh báo thô làm KPI đánh giá chất lượng và thay bằng các chỉ số chuẩn hóa theo quy mô như mật độ cảnh báo (số cảnh báo/1.000 LOC trên mã sản phẩm đang hoạt động), phân tách theo mức ưu tiên/loại lỗi (`errorprone` vs `codestyle`), và tỷ lệ mã mới trong PR sạch cảnh báo. Khi xóa hoặc thêm module lớn, chú thích sự kiện thay đổi phạm vi (baseline reset) để so sánh công bằng trên phần mã còn lại qua các kỳ."
+        knowledge: "Số lượng cảnh báo tuyệt đối phụ thuộc tuyến tính vào kích thước codebase (LOC) nên dễ bị bóp méo khi xóa mã chết, tách repo hoặc sinh thêm mã mới (Goodhart's Law nếu gắn với KPI thưởng phạt). Chỉ số mật độ lỗi trên quy mô mã và xu hướng chất lượng trên mã mới mới phản ánh trung thực hiệu quả cải tiến kỹ thuật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng **tổng số cảnh báo PMD tuyệt đối** (`total_violations`) làm KPI quý mà không chuẩn hóa theo quy mô mã nguồn (**LOC**) và không ghi nhận sự kiện thay đổi phạm vi (*scope change / module removal*).
+          - **Phản ví dụ vận hành:** Codebase có 5 module (tổng `100.000` LOC, `1.000` cảnh báo -> mật độ `10/1k LOC`). Nhóm xóa module cũ `legacy-reports` (`40.000` LOC, `400` cảnh báo). Tổng cảnh báo giảm `40%` xuống `600`, KPI quý được chấm *"Xuất sắc"*, nhưng mật độ lỗi trên `60.000` LOC đang chạy thực tế vẫn y nguyên `10/1k LOC`.
+
+          ### 2. Hiện vật thực hành: Script Tính Mật độ Chuẩn hóa (`Alerts / 1k LOC`) Phân tầng Category + Baseline Scope Audit
+          Thay thế KPI thô bằng báo cáo mật độ tách theo category (`errorprone`/`multithreading` vs `codestyle`) và đối chiếu trên tập module đang hoạt động:
+
+          ```python
+          # scripts/pmd_normalized_metrics.py — Tính mật độ cảnh báo theo quy mô thực tế
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+
+          def compute_metrics(pmd_xml_path: str, active_java_loc: int) -> dict:
+              tree = ET.parse(pmd_xml_path)
+              root = tree.getroot()
+              ns = {"p": "http://pmd.sourceforge.net/report/2.0.0"}
+              by_priority = Counter()
+              by_ruleset = Counter()
+
+              for v in root.findall(".//p:violation", ns):
+                  by_priority[v.attrib.get("priority", "5")] += 1
+                  by_ruleset[v.attrib.get("ruleset", "unknown")] += 1
+
+              total = sum(by_priority.values())
+              kloc = max(active_java_loc / 1000.0, 0.001)
+              return {
+                  "active_java_loc": active_java_loc,
+                  "total_violations": total,
+                  "density_per_1k_loc": round(total / kloc, 2),
+                  "high_prio_1_2_per_1k_loc": round((by_priority["1"] + by_priority["2"]) / kloc, 2),
+                  "by_ruleset": dict(by_ruleset),
+              }
+          ```
+
+          ```text
+          Bảng KPI chuẩn hóa thay thế (So sánh công bằng giữa Quý 1 và Quý 2):
+          | Chỉ số                                  | Q1 (Trước xóa module) | Q2 (Sau xóa legacy) | Đánh giá thật |
+          | Tổng cảnh báo thô (Không dùng làm KPI)    | 1,000 (100k LOC)      | 600 (60k LOC)       | Giảm do thu hẹp phạm vi |
+          | Mật độ chung (Alerts / 1k LOC)            | 10.0                  | 10.0                | Không đổi! |
+          | Mật độ ErrorProne+Multithreading / 1k LOC | 1.8                   | 1.8                 | Cần tập trung sửa lỗi P1-2 |
+          | Tỷ lệ PR mới sạch 100% lỗi mới (New Code) | 72%                   | 94%                 | Tiến bộ thực chất trên mã mới |
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            - Xuất báo cáo XML PMD (`mvn pmd:pmd`) và chạy script tính mật độ kèm tổng LOC Java đang hoạt động (`find */src/main/java -name '*.java' | xargs wc -l`) ở mỗi kỳ phát hành.
+            - Khi có sự kiện xóa/tách module lớn, ghi dấu mốc `BASELINE_RESET` trên dashboard để so sánh đúng phần *same-store modules* (các module cùng tồn tại ở cả hai kỳ).
+          - **Case biên tự thử:**
+            1. *Nhóm sinh thêm 20.000 dòng mã DTO/getter đơn giản sạch lỗi để "pha loãng" mật độ cảnh báo trên toàn repo:* Theo dõi riêng chỉ số **PR New-Code Clean Rate** và đếm theo **số hàm/lớp nghiệp vụ** ngoài vùng DTO để chống pha loãng chỉ số.
+            2. *Thay đổi `ruleset.xml` thêm 10 rule style mới giữa quý:* Ghi dấu `RULESET_VERSION_CHANGE` vì mật độ tăng là do siết chuẩn chứ không phải code tệ đi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án đa nhóm đưa kết quả PMD và CPD vào quy trình review, nhưng cảnh báo bị gửi đồng thời tới người viết mã, người quản lý kỹ thuật và nhóm an ninh mà không có quy tắc phân loại. Trước đợt phát hành lớn, họ cần làm rõ luồng tiếp nhận, mức nghiêm trọng và quyền chấp nhận ngoại lệ."
+        resolve: "Xây dựng ma trận định tuyến và phân quyền rõ ràng theo loại và mức độ cảnh báo: cảnh báo thông thường (`codestyle`, `bestpractices`, `CPD`) gửi trực tiếp cho tác giả PR và reviewer xử lý trong chu kỳ review thường ngày; nhóm an ninh chỉ nhận các rule thuộc category `security` hoặc quy tắc tự viết liên quan lỗ hổng nghiêm trọng; còn quản lý kỹ thuật chỉ theo dõi chỉ số tổng hợp và phê duyệt ngoại lệ lớn (như miễn trừ quy tắc ưu tiên cao hoặc trì hoãn xử lý trước mốc phát hành)."
+        knowledge: "Hiệu quả của công cụ phân tích tĩnh phụ thuộc vào quy trình phân loại (triage) và phân quyền sở hữu rõ ràng. Khi mọi cảnh báo ở mọi mức độ đều phát tán tới tất cả các bên liên quan, nhiễu thông tin làm chậm quá trình phê duyệt phát hành và làm mờ trách nhiệm giữa chất lượng mã thường nhật với rủi ro bảo mật cần chặn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Gửi mọi cảnh báo PMD/CPD ở tất cả các mức độ từ `codestyle` đến `security` tới chung một kênh cho cả Dev, Engineering Manager và Security Team mà **không có Ma trận Định tuyến Triage và Phân quyền Phê duyệt Ngoại lệ (Waiver Authority)**.
+          - **Phản ví dụ vận hành:** Trước ngày phát hành lớn, nhóm Security bị ngập trong 120 cảnh báo `CPD` và `UnusedImports` không liên quan đến bảo mật nên phản hồi chậm `2 ngày`, làm lỡ lịch kiểm tra thực sự một cảnh báo `HardcodedCryptoKey` quan trọng bị chìm ở giữa.
+
+          ### 2. Hiện vật thực hành: Ma trận Định tuyến Triage & Phân quyền Chấp nhận Ngoại lệ (RACI + CI Routing)
+          Tách luồng tiếp nhận cảnh báo theo `category` và `priority`, chỉ gửi đúng đối tượng có thẩm quyền xử lý:
+
+          | Category & Mức ưu tiên PMD/CPD | Nơi nhận thông báo | Người chịu trách nhiệm xử lý | Thẩm quyền chấp nhận ngoại lệ (Waiver) | Tác động Release Gate |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `security` / Custom Security Rule (`P1–P2`) | PR Comment + Security Triage Channel (`#appsec-alerts`) | Tác giả PR + AppSec Engineer | **AppSec Lead + Release Owner** (có hạn vá SLA) | **CHẶN cứng** phát hành trừ khi có waiver ký duyệt |
+          | `errorprone`, `multithreading` (`P1–P2`) | PR Comment inline | Tác giả PR + Peer Reviewer | **Tech Lead / Principal Engineer** | **CHẶN PR** trên mã mới |
+          | `bestpractices`, `design`, `CPD` (`P3`) | PR Comment inline | Tác giả PR + Peer Reviewer | **Peer Reviewer** (ghi lý do cục bộ) | Cảnh báo / Yêu cầu sửa trước khi merge theo chuẩn đội |
+          | `codestyle`, nợ cũ toàn cục | Dashboard tổng hợp tuần | Engineering Manager / Tech Lead | Quản lý theo xu hướng quý | Không spam cá nhân trong PR khẩn |
+
+          ```yaml
+          # Trích đoạn cấu hình định tuyến SARIF theo category trong CI
+          # Tách xuất báo cáo riêng để chỉ category 'security' mới bắn tới webhook của nhóm AppSec
+          pmd_routing_policy:
+            security_ruleset: "config/pmd/security-rules.xml"   # -> Upload SARIF category=pmd-security & notify #appsec-alerts
+            quality_ruleset:  "config/pmd/quality-rules.xml"    # -> Inline PR reviewdog cho tác giả & reviewer
+            cpd_report:       "target/cpd.xml"                  # -> Inline PR reviewdog (không gửi sang Security)
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng quy trình trước phát hành:**
+            - Tạo thử 1 PR chứa 1 lỗi `codestyle`/`CPD` và 1 lỗi thuộc `security-rules.xml` -> xác nhận lỗi `codestyle`/`CPD` chỉ hiện trên PR cho tác giả/reviewer, còn kênh `#appsec-alerts` **chỉ nhận đúng 1 cảnh báo `security`**.
+            - Kiểm tra mọi waiver/suppression cho `P1–P2` trong PR phát hành đều có chữ ký đúng vai trò trong `CODEOWNERS` tương ứng.
+          - **Case biên tự thử:**
+            1. *Một lỗi thuộc `errorprone` (ví dụ `EmptyCatchBlock` tại hàm kiểm tra chữ ký JWT) thực chất lại mang rủi ro bảo mật:* Đưa các quy tắc trọng yếu liên quan xác thực/ủy quyền vào danh sách theo dõi của `security-rules.xml` hoặc đánh dấu file trong `**/security/**` bằng `CODEOWNERS` thuộc AppSec.
+            2. *AppSec không kịp phản hồi waiver sát giờ release:* Quy định SLA triage khẩn (ví dụ `<= 2 giờ` cho release blocker) và danh sách AppSec on-call dự phòng thay vì để Dev tự ý bỏ qua cảnh báo bảo mật.
+        readmeRelated:
+          anchorList: []

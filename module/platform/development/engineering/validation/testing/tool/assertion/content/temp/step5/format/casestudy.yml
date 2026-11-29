@@ -1,0 +1,1704 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểm chứng giá trị nghiệp vụ thay cho kiểm tra hình thức"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java tính tổng tiền đơn hàng đã có test JUnit chỉ kiểm tra kết quả không null; sau khi thêm phí vận chuyển, một lỗi nhân đôi phí vẫn khiến test xanh. Nhóm cần đánh giá assertion hiện tại có thực sự chứng minh hành vi tính tiền và chọn những giá trị kỳ vọng đủ sức phát hiện sai lệch nghiệp vụ."
+        resolve: "Thay thế assertion kiểm tra tồn tại chung chung (assertNotNull) bằng khẳng định giá trị tổng tiền cụ thể bằng tổng tiền hàng cộng đúng một lần phí vận chuyển và chiết khấu liên quan (dùng assertEquals của JUnit hoặc assertThat(total).isEqualByComparingTo(...) của AssertJ), kèm ca kiểm thử trường hợp miễn phí vận chuyển khi đạt ngưỡng. Áp dụng cho mọi phép tính nghiệp vụ để mọi sai lệch công thức đều làm test thất bại."
+        knowledge: "Assertion yếu (weak assertion) như kiểm tra khác null hoặc dương chỉ xác minh hàm có trả về đối tượng chứ không kiểm chứng tính đúng đắn của quy tắc tính toán. Một assertion đủ mạnh phải phân biệt được kết quả đúng với các lỗi sai phổ biến như tính thiếu hoặc nhân đôi chi phí."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Assertion cũ chỉ dùng `assertNotNull(total)` (hoặc `isPositive()`), chỉ chứng minh phương thức có trả về một `BigDecimal` khác `null` mà không kiểm tra quy tắc cộng dồn tiền hàng, phí vận chuyển và chiết khấu.
+          - **Phản ví dụ làm test xanh giả (False Positive):** Giả sử đơn hàng có `subtotal = 200_000`, `discount = 20_000`, `shippingFee = 30_000` (chưa đạt ngưỡng miễn phí ship `500_000`). Nếu code bị bug cộng phí vận chuyển hai lần:
+            `200_000 - 20_000 + 30_000 + 30_000 = 240_000` (sai lệch `+30_000` so với giá trị đúng `210_000`), hàm `assertNotNull(240_000)` vẫn **PASS** hoàn toàn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class OrderPricingAssertionTest {
+
+              record OrderRequest(BigDecimal subtotal, BigDecimal discount, BigDecimal shippingFee) {}
+
+              static class OrderPricingService {
+                  private static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("500000");
+
+                  BigDecimal calculateTotal(OrderRequest req) {
+                      BigDecimal netItems = req.subtotal().subtract(req.discount());
+                      BigDecimal appliedShipping = netItems.compareTo(FREE_SHIPPING_THRESHOLD) >= 0
+                              ? BigDecimal.ZERO
+                              : req.shippingFee();
+                      // Nếu có bug nhân đôi: .add(appliedShipping).add(appliedShipping) -> test mạnh sẽ bắt ngay
+                      return netItems.add(appliedShipping);
+                  }
+              }
+
+              private final OrderPricingService service = new OrderPricingService();
+
+              @Test
+              void shouldAddShippingFeeExactlyOnceBelowThreshold() {
+                  var request = new OrderRequest(
+                          new BigDecimal("200000"),
+                          new BigDecimal("20000"),
+                          new BigDecimal("30000")
+                  );
+
+                  BigDecimal total = service.calculateTotal(request);
+
+                  assertThat(total)
+                          .as("Tổng tiền = (200.000 - 20.000) + 1 lần phí ship 30.000")
+                          .isEqualByComparingTo("210000");
+                  assertEquals(0, new BigDecimal("210000").compareTo(total));
+              }
+
+              @Test
+              void shouldWaiveShippingFeeWhenNetSubtotalReachesThreshold() {
+                  var request = new OrderRequest(
+                          new BigDecimal("520000"),
+                          new BigDecimal("20000"),
+                          new BigDecimal("30000")
+                  );
+
+                  BigDecimal total = service.calculateTotal(request);
+
+                  assertThat(total)
+                          .as("Tiền hàng sau giảm giá đạt 500.000 phải được miễn phí vận chuyển")
+                          .isEqualByComparingTo("500000");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=OrderPricingAssertionTest
+            ```
+          - **Thử nghiệm phá lỗi có chủ đích (Mutation check):** Sửa tạm `return netItems.add(appliedShipping);` thành `return netItems.add(appliedShipping).add(appliedShipping);` và chạy lại; `isEqualByComparingTo("210000")` sẽ fail ngay với thông báo `actual: 240000`.
+          - **Case biên tự thử:** Thêm trường hợp `discount > subtotal` (mã giảm giá vượt tiền hàng) để kiểm tra tổng tiền hàng không bị âm trước khi cộng phí ship (`max(0, subtotal - discount) + shipping`).
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Kiểm chứng ngoại lệ và phạm vi phát sinh lỗi"
+    cases:
+      - index: 0
+        situation: "Một API đăng ký tài khoản phải từ chối email đã tồn tại bằng ngoại lệ nghiệp vụ; test chỉ xác nhận có bất kỳ Exception nào được ném nên vẫn qua khi repository mất kết nối. Người học cần đánh giá cách khẳng định loại ngoại lệ, nội dung và nguyên nhân mà không phụ thuộc vào chi tiết triển khai không liên quan."
+        resolve: "Thu hẹp kiểu ngoại lệ kỳ vọng từ Exception.class xuống đúng ngoại lệ nghiệp vụ (ví dụ DuplicateEmailException.class) bằng assertThrows của JUnit hoặc assertThatExceptionOfType(...)/assertThatThrownBy(...) của AssertJ, đồng thời kiểm tra thêm mã lỗi nghiệp vụ hoặc đoạn thông điệp cốt lõi (hasMessageContaining hoặc getter mã lỗi) thay vì khớp nguyên văn toàn bộ câu chữ dễ đổi. Áp dụng nhằm phân biệt lỗi nghiệp vụ mong đợi với lỗi hạ tầng ngoài ý muốn."
+        knowledge: "Bắt lớp ngoại lệ cha quá rộng như Exception hoặc RuntimeException gây ra dương tính giả vì mọi lỗi kỹ thuật (mất kết nối DB, NullPointerException) đều khiến test xanh. Assertion ngoại lệ cần kiểm chứng chính xác lớp ngoại lệ nghiệp vụ và dấu hiệu lỗi ổn định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Assertion dùng `assertThrows(Exception.class, ...)` hoặc `assertThatThrownBy(...).isInstanceOf(RuntimeException.class)` quá rộng, coi mọi lỗi kỹ thuật (mất kết nối DB, `NullPointerException`, timeout) ngang hàng với lỗi nghiệp vụ từ chối email trùng.
+          - **Phản ví dụ làm test xanh giả:** Khi DB giả bị mất kết nối và ném `IllegalStateException("DB connection lost")` trước cả bước kiểm tra trùng email, `assertThrows(Exception.class, ...)` vẫn bắt được và báo **PASS** dù nghiệp vụ chống trùng email chưa từng chạy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.util.Set;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+
+          class RegistrationExceptionAssertionTest {
+
+              static class DuplicateEmailException extends RuntimeException {
+                  private final String errorCode;
+                  DuplicateEmailException(String errorCode, String message) {
+                      super(message);
+                      this.errorCode = errorCode;
+                  }
+                  String getErrorCode() { return errorCode; }
+              }
+
+              interface AccountRepository {
+                  boolean existsByEmail(String email);
+              }
+
+              static class RegistrationService {
+                  private final AccountRepository repo;
+                  RegistrationService(AccountRepository repo) { this.repo = repo; }
+
+                  void register(String email) {
+                      if (repo.existsByEmail(email)) {
+                          throw new DuplicateEmailException(
+                                  "AUTH_DUPLICATE_EMAIL",
+                                  "Email already registered: " + email
+                          );
+                      }
+                  }
+              }
+
+              @Test
+              void shouldRejectDuplicateEmailWithExactBusinessExceptionAndCode() {
+                  Set<String> existingEmails = Set.of("user@example.com");
+                  var service = new RegistrationService(existingEmails::contains);
+
+                  // AssertJ: thu hẹp đúng lớp DuplicateEmailException + kiểm tra trường ổn định & message cốt lõi
+                  assertThatExceptionOfType(DuplicateEmailException.class)
+                          .isThrownBy(() -> service.register("user@example.com"))
+                          .satisfies(ex -> assertThat(ex.getErrorCode()).isEqualTo("AUTH_DUPLICATE_EMAIL"))
+                          .withMessageContaining("user@example.com")
+                          .withNoCause();
+
+                  // JUnit 5 tương đương khi muốn giữ đối tượng ngoại lệ để assert tiếp
+                  DuplicateEmailException thrown = assertThrows(
+                          DuplicateEmailException.class,
+                          () -> service.register("user@example.com")
+                  );
+                  assertThat(thrown.getErrorCode()).isEqualTo("AUTH_DUPLICATE_EMAIL");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=RegistrationExceptionAssertionTest
+            ```
+          - **Kiểm chứng phản ví dụ mất kết nối:** Thay `existingEmails::contains` bằng lambda ném `new IllegalStateException("DB down")` — bài test thu hẹp xuống `DuplicateEmailException.class` sẽ fail ngay thay vì xanh giả.
+          - **Case biên tự thử:** Thử ném ngoại lệ bọc nguyên nhân gốc (`withCauseInstanceOf(...)`) cho trường hợp lỗi tích hợp và tránh assert nguyên văn cả câu tiếng Việt/Anh vốn hay thay đổi bởi đội UX copy.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong hệ thống chuyển tiền, test JUnit gọi phương thức chuyển khoản bên ngoài phạm vi kiểm tra ngoại lệ rồi xác nhận một câu lệnh tiếp theo ném lỗi; test báo thành công dù lỗi thực tế đến từ bước ghi log. Nhóm cần xác định đúng thao tác thuộc phạm vi assertion và điểm quan sát biểu hiện thất bại."
+        resolve: "Đưa duy nhất lời gọi phương thức chuyển khoản mục tiêu vào bên trong lambda của assertThrows hoặc assertThatThrownBy, tách toàn bộ phần chuẩn bị dữ liệu và các câu lệnh ghi log/xác minh phụ trợ ra ngoài phạm vi lambda đó. Đồng thời kiểm tra đúng loại ngoại lệ chuyển khoản và xác minh trạng thái số dư không đổi để bảo đảm lỗi phát sinh đúng từ hành vi chuyển tiền."
+        knowledge: "Nguyên tắc phạm vi hẹp của assertion ngoại lệ yêu cầu lambda chỉ bao bọc đúng một thao tác dự kiến ném lỗi (single-statement Act). Gộp nhiều lời gọi vào cùng khối kiểm tra khiến test không phân biệt được lỗi đến từ bước thiết lập, hàm mục tiêu hay bước hậu xử lý."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Test đặt lời gọi `transfer(...)` ở ngoài (hoặc nhồi chung với bước chuẩn bị / ghi log audit bên trong cùng một lambda), khiến nếu `transfer(...)` chạy trót lọt sai quy tắc nhưng bước `auditLog.record(...)` lại ném ngoại lệ thì assertion vẫn tưởng `transfer(...)` đã từ chối giao dịch!
+          - **Phản ví dụ sai phạm vi:**
+            ```java
+            // SAI: nhồi nhiều thao tác vào chung lambda -> auditLog lỗi cũng làm test pass giả
+            assertThrows(IllegalStateException.class, () -> {
+                service.transfer("ACC-1", "ACC-2", 500_000);
+                auditLog.recordLastFailure(); // giả sử dòng này mới là chỗ ném lỗi
+            });
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import java.util.HashMap;
+          import java.util.Map;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          class TransferExceptionScopeTest {
+
+              static class InsufficientBalanceException extends RuntimeException {
+                  InsufficientBalanceException(String message) { super(message); }
+              }
+
+              static class Ledger {
+                  private final Map<String, BigDecimal> balances = new HashMap<>();
+                  void setBalance(String acc, BigDecimal amount) { balances.put(acc, amount); }
+                  BigDecimal balanceOf(String acc) { return balances.getOrDefault(acc, BigDecimal.ZERO); }
+
+                  void transfer(String from, String to, BigDecimal amount) {
+                      if (balanceOf(from).compareTo(amount) < 0) {
+                          throw new InsufficientBalanceException("Insufficient balance in " + from);
+                      }
+                      balances.put(from, balanceOf(from).subtract(amount));
+                      balances.put(to, balanceOf(to).add(amount));
+                  }
+              }
+
+              static class AuditLogger {
+                  void recordAttempt(String msg) {
+                      throw new IllegalStateException("Audit sink unavailable");
+                  }
+              }
+
+              @Test
+              void shouldScopeExceptionAssertionStrictlyToTransferCall() {
+                  // Arrange: tách toàn bộ thiết lập ra ngoài lambda
+                  var ledger = new Ledger();
+                  ledger.setBalance("ACC-1", new BigDecimal("100000"));
+                  ledger.setBalance("ACC-2", new BigDecimal("50000"));
+                  var transferAmount = new BigDecimal("500000");
+
+                  // Act & Assert: lambda CHỈ bọc đúng 1 câu lệnh transfer mục tiêu
+                  assertThatThrownBy(() -> ledger.transfer("ACC-1", "ACC-2", transferAmount))
+                          .isInstanceOf(InsufficientBalanceException.class)
+                          .hasMessageContaining("ACC-1");
+
+                  // Post-condition: xác minh trạng thái số dư không bị thay đổi khi ném lỗi
+                  assertThat(ledger.balanceOf("ACC-1")).isEqualByComparingTo("100000");
+                  assertThat(ledger.balanceOf("ACC-2")).isEqualByComparingTo("50000");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=TransferExceptionScopeTest
+            ```
+          - **Xác nhận phân tách lỗi:** Vì `AuditLogger` không nằm trong `assertThatThrownBy(() -> ...)`, mọi lỗi từ hạ tầng ghi log không thể làm xanh giả kịch bản kiểm tra thiếu số dư.
+          - **Case biên tự thử:** Tách riêng ca kiểm thử khi `amount <= 0` (`IllegalArgumentException`) và xác nhận nếu `transfer` trừ tiền xong mới ném lỗi ở bước cộng thì assertion post-condition trên `ACC-1` sẽ phát hiện ngay mất toàn vẹn.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "So sánh đối tượng theo giá trị và phạm vi thuộc tính"
+    cases:
+      - index: 0
+        situation: "Một endpoint tạo đơn hàng trả về OrderDto có địa chỉ giao hàng, danh sách mặt hàng và tổng tiền; test chỉ so sánh hai đối tượng theo định danh tham chiếu khiến hai DTO chứa cùng dữ liệu bị coi là khác nhau. Đội phát triển cần lựa chọn cách so sánh theo giá trị và phạm vi những trường thuộc hợp đồng trả về."
+        resolve: "Sử dụng phép so sánh đệ quy theo từng trường của AssertJ (usingRecursiveComparison()) khi OrderDto chưa cài đặt equals theo giá trị hoặc không muốn phụ thuộc vào equals trong test, để đối chiếu địa chỉ giao hàng, danh sách mặt hàng và tổng tiền; hoặc cài đặt Java record/value object có equals theo giá trị nếu thuộc hợp đồng chuẩn. Giới hạn phép so sánh vào các trường thuộc hợp đồng trả về của endpoint."
+        knowledge: "Mặc định Object.equals so sánh theo tham chiếu bộ nhớ nếu lớp không ghi đè, làm hai đối tượng chứa dữ liệu giống hệt nhau bị coi là khác biệt. So sánh đệ quy theo cấu trúc trường (recursive field comparison) tách biệt việc kiểm chứng dữ liệu trả về khỏi cài đặt equals."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi `OrderDto` hoặc `AddressDto` là class thông thường chưa override `equals`/`hashCode` (ví dụ DTO sinh từ OpenAPI/protobuf hoặc POJO cũ), `assertThat(actual).isEqualTo(expected)` của AssertJ hay `assertEquals` của JUnit sẽ rơi về `Object.equals`, tức là so sánh địa chỉ bộ nhớ (`actual == expected`).
+          - **Phản ví dụ thất bại giả (False Negative):**
+            ```java
+            OrderDto actual   = new OrderDto(new Address("12 Le Loi", "HCM"), List.of(new Item("SKU-1", 2)), new BigDecimal("250000"));
+            OrderDto expected = new OrderDto(new Address("12 Le Loi", "HCM"), List.of(new Item("SKU-1", 2)), new BigDecimal("250000"));
+            // FAIL dù dữ liệu y hệt: OrderDto@4a22f9 != OrderDto@7c30a5
+            assertEquals(expected, actual);
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import java.util.List;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrderDtoValueComparisonTest {
+
+              // POJO chưa override equals() cố ý để minh họa bài toán thực tế
+              static class Address {
+                  final String street;
+                  final String city;
+                  Address(String street, String city) { this.street = street; this.city = city; }
+              }
+
+              static class OrderItem {
+                  final String sku;
+                  final int quantity;
+                  OrderItem(String sku, int quantity) { this.sku = sku; this.quantity = quantity; }
+              }
+
+              static class OrderDto {
+                  final Address shippingAddress;
+                  final List<OrderItem> items;
+                  final BigDecimal totalAmount;
+                  final String internalTraceTag; // trường nội bộ không thuộc hợp đồng API
+
+                  OrderDto(Address shippingAddress, List<OrderItem> items, BigDecimal totalAmount, String internalTraceTag) {
+                      this.shippingAddress = shippingAddress;
+                      this.items = items;
+                      this.totalAmount = totalAmount;
+                      this.internalTraceTag = internalTraceTag;
+                  }
+              }
+
+              @Test
+              void shouldCompareContractFieldsByValueRecursivelyWithoutDependingOnEquals() {
+                  OrderDto actual = new OrderDto(
+                          new Address("12 Le Loi", "HCM"),
+                          List.of(new OrderItem("SKU-1", 2)),
+                          new BigDecimal("250000.00"),
+                          "trace-abc"
+                  );
+
+                  OrderDto expected = new OrderDto(
+                          new Address("12 Le Loi", "HCM"),
+                          List.of(new OrderItem("SKU-1", 2)),
+                          new BigDecimal("250000"),
+                          "trace-xyz"
+                  );
+
+                  assertThat(actual)
+                          .usingRecursiveComparison()
+                          .comparingOnlyFields("shippingAddress", "items", "totalAmount")
+                          .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                          .isEqualTo(expected);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=OrderDtoValueComparisonTest
+            ```
+          - **Lợi ích thực tế:** Với `usingRecursiveComparison()` + `comparingOnlyFields(...)`, ta vừa đối chiếu sâu vào từng trường lồng nhau (`Address`, `OrderItem`) vừa chỉ khóa đúng các trường thuộc hợp đồng trả về, không buộc DTO phải gánh `equals()` giả tạo chỉ phục vụ test (hoặc chuyển sang Java `record` nếu hợp đồng chuẩn cần value semantics).
+          - **Case biên tự thử:** Đổi `quantity` trong `actual` từ `2` thành `3` rồi chạy lại để xem thông báo diff của AssertJ chỉ thẳng vào `field/property 'items[0].quantity'`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một test AssertJ so sánh đệ quy toàn bộ CustomerDto với object kỳ vọng, nhưng trường thời gian tạo do máy chủ phát sinh và ID được cấp khi lưu khiến test thất bại ở mọi lần chạy khác nhau. Người học cần đánh giá những thuộc tính phải ổn định, những thuộc tính cần kiểm tra theo ràng buộc và giới hạn của phép so sánh toàn đối tượng."
+        resolve: "Dùng usingRecursiveComparison().ignoringFields(\"id\", \"createdAt\") của AssertJ để so sánh chính xác các trường dữ liệu nghiệp vụ ổn định của CustomerDto, rồi bổ sung assertion riêng kiểm tra ràng buộc cho các trường động (id khác null/hợp lệ và createdAt nằm trong cửa sổ thời gian thực thi hoặc khớp với Clock cố định). Áp dụng khi DTO kết hợp cả trường tất định và siêu dữ liệu do máy chủ sinh."
+        knowledge: "Bỏ qua hoàn toàn các trường sinh động sẽ để lọt lỗi hệ thống quên cấp ID hoặc ghi sai thời điểm. Giải pháp chuẩn là tách kiểm tra đẳng thức cho các trường ổn định khỏi kiểm tra ràng buộc bất biến cho các trường không tất định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi `CustomerDto` trộn lẫn dữ liệu nghiệp vụ tất định (`fullName`, `email`, `tier`) với siêu dữ liệu máy chủ sinh lúc lưu (`id` dạng UUID/sequence và `createdAt` lấy từ đồng hồ hiện tại), phép so sánh đệ quy toàn đối tượng cố khớp y hệt `id` và `createdAt` với một giá trị đoán trước nên luôn thất bại ở lần chạy mới.
+          - **Bẫy ngược lại khi sửa ẩu:** Nếu chỉ viết `.ignoringFields("id", "createdAt")` mà không có assertion bù cho hai trường đó, bug hệ thống lưu `id = null` hoặc `createdAt = 1970-01-01` sẽ lọt qua hoàn toàn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.time.Instant;
+          import java.util.UUID;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class CustomerDtoDynamicFieldsAssertionTest {
+
+              record CustomerDto(UUID id, String fullName, String email, String tier, Instant createdAt) {}
+
+              static class CustomerService {
+                  CustomerDto createCustomer(String fullName, String email) {
+                      return new CustomerDto(UUID.randomUUID(), fullName, email, "STANDARD", Instant.now());
+                  }
+              }
+
+              @Test
+              void shouldVerifyStaticFieldsByValueAndDynamicFieldsByInvariants() {
+                  var service = new CustomerService();
+                  Instant beforeCall = Instant.now();
+
+                  CustomerDto actual = service.createCustomer("Nguyen Van A", "a@example.com");
+
+                  Instant afterCall = Instant.now();
+                  CustomerDto expectedTemplate = new CustomerDto(null, "Nguyen Van A", "a@example.com", "STANDARD", null);
+
+                  // 1. So sánh đẳng thức các trường nghiệp vụ ổn định
+                  assertThat(actual)
+                          .usingRecursiveComparison()
+                          .ignoringFields("id", "createdAt")
+                          .isEqualTo(expectedTemplate);
+
+                  // 2. Kiểm tra ràng buộc (invariants) cho các trường động do server sinh
+                  assertThat(actual.id())
+                          .as("ID khách hàng phải được sinh tự động và khác null")
+                          .isNotNull();
+                  assertThat(actual.createdAt())
+                          .as("createdAt phải nằm trong cửa sổ thời gian thực thi lệnh")
+                          .isBetween(beforeCall, afterCall);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=CustomerDtoDynamicFieldsAssertionTest
+            ```
+          - **Phát hiện lỗi gãy hợp đồng:** Nếu `createCustomer` quên gán `id` (`null`) hoặc gán nhầm múi giờ lệch nhiều giờ cho `createdAt`, lớp assertion ràng buộc ở bước 2 sẽ chặn lại ngay với thông điệp rõ ràng.
+          - **Case biên tự thử:** Thử tiêm `Clock` vào `CustomerService` (đơn vị kiểm thử) để vừa kiểm tra được chính xác từng mili-giây của `createdAt` khi cần tất định, vừa giữ ràng buộc `isNotNull()` cho UUID.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Kiểm chứng collection: thứ tự, tính duy nhất và số lượng"
+    cases:
+      - index: 0
+        situation: "Một API trả danh sách giao dịch theo thời gian mới nhất trước; test AssertJ chỉ kiểm tra collection chứa đủ ba giao dịch nhưng sau refactor thứ tự bị đảo và giao diện hiển thị sai. Nhóm cần xác định khi nào thứ tự là một phần hợp đồng và cách assertion phân biệt đủ phần tử với đúng thứ tự."
+        resolve: "Khi thứ tự sắp xếp là yêu cầu nghiệp vụ (mới nhất trước), thay containsExactlyInAnyOrder hoặc contains bằng containsExactly(...) của AssertJ (hoặc kiểm tra thêm isSortedAccordingTo(...) nếu dữ liệu động) để khẳng định danh sách vừa đủ phần tử vừa đúng thứ tự kỳ vọng. Chỉ dùng containsExactlyInAnyOrder khi hợp đồng API không cam kết thứ tự."
+        knowledge: "AssertJ phân biệt rõ assertion cho collection có thứ tự (containsExactly) và không ràng buộc thứ tự (containsExactlyInAnyOrder). Dùng assertion bỏ qua thứ tự cho kết quả có yêu cầu sắp xếp sẽ bỏ sót lỗi đảo trật tự sau tái cấu trúc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** API có hợp đồng sắp xếp rõ ràng ("giao dịch mới nhất đứng trước" — descending by `createdAt`), nhưng test lại dùng `containsExactlyInAnyOrder(...)` (bỏ qua thứ tự) hoặc `contains(...)` (không kiểm tra đủ phần tử và thứ tự toàn danh sách).
+          - **Phản ví dụ bỏ sót lỗi sau refactor:** Khi truy vấn SQL/Stream bị sửa nhầm từ `Comparator.comparing(...).reversed()` sang tăng dần (`[tx1, tx2, tx3]` thay vì `[tx3, tx2, tx1]`), `containsExactlyInAnyOrder("tx1", "tx2", "tx3")` vẫn **PASS** và đẩy danh sách ngược lên UI.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.time.Instant;
+          import java.util.Comparator;
+          import java.util.List;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class TransactionOrderingAssertionTest {
+
+              record Transaction(String id, Instant createdAt) {}
+
+              static class TransactionService {
+                  List<Transaction> listNewestFirst(List<Transaction> source) {
+                      return source.stream()
+                              .sorted(Comparator.comparing(Transaction::createdAt).reversed())
+                              .toList();
+                  }
+              }
+
+              @Test
+              void shouldPreserveNewestFirstOrderInContract() {
+                  var tx1 = new Transaction("TX-1", Instant.parse("2026-11-01T10:00:00Z"));
+                  var tx2 = new Transaction("TX-2", Instant.parse("2026-11-01T10:05:00Z"));
+                  var tx3 = new Transaction("TX-3", Instant.parse("2026-11-01T10:10:00Z"));
+                  var service = new TransactionService();
+
+                  List<Transaction> result = service.listNewestFirst(List.of(tx1, tx2, tx3));
+
+                  // Khẳng định đồng thời đủ 3 phần tử, không thừa thiếu và ĐÚNG thứ tự mới nhất trước
+                  assertThat(result)
+                          .extracting(Transaction::id)
+                          .containsExactly("TX-3", "TX-2", "TX-1");
+
+                  // Bổ sung cho tập dữ liệu động: khẳng định bất biến sắp xếp giảm dần theo thời gian
+                  assertThat(result)
+                          .isSortedAccordingTo(Comparator.comparing(Transaction::createdAt).reversed());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=TransactionOrderingAssertionTest
+            ```
+          - **Phản ví dụ trực tiếp:** Bỏ `.reversed()` trong `TransactionService`; `containsExactly("TX-3", "TX-2", "TX-1")` sẽ fail ngay với thông báo lệch ngay tại chỉ mục 0 (`actual: ["TX-1", "TX-2", "TX-3"]`).
+          - **Case biên tự thử:** Thử trường hợp hai giao dịch có cùng `createdAt` và định nghĩa tie-breaker ổn định (ví dụ theo `id` giảm dần) rồi kiểm chứng bằng `containsExactly`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một bộ lọc chống gian lận trả về tập mã giao dịch duy nhất; sau cập nhật logic, cùng mã xuất hiện hai lần nhưng test chỉ kiểm tra collection có chứa mã mong đợi. Nhóm cần xác định assertion nào thể hiện đúng yêu cầu không trùng lặp và số lượng kết quả được phép."
+        resolve: "Thay contains(...) bằng containsExactlyInAnyOrder(...) (hoặc containsExactly(...) nếu có thứ tự) cho tập kết quả xác định, hoặc kết hợp doesNotHaveDuplicates() cùng hasSize(...) và kiểm tra phần tử mong đợi cho tập kết quả động để khẳng định không thiếu, không thừa và không trùng lặp mã giao dịch. Áp dụng cho mọi API trả về tập định danh duy nhất."
+        knowledge: "Phương thức contains chỉ kiểm tra sự tồn tại của tập con, không giới hạn kích thước tập kết quả và không phát hiện phần tử bị lặp lại hoặc phần tử dư thừa. Assertion cho collection duy nhất cần ràng buộc đồng thời tính đầy đủ, số lượng và tính không trùng lặp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** `assertThat(flaggedIds).contains("TX-9", "TX-12")` chỉ kiểm tra xem `"TX-9"` và `"TX-12"` có *tồn tại ít nhất một lần* hay không, hoàn toàn bỏ qua phần tử trùng lặp và phần tử thừa nằm ngoài kỳ vọng.
+          - **Phản ví dụ làm test xanh giả:** Khi bộ lọc trùng khớp hai rule gian lận cùng lúc và trả về `["TX-9", "TX-9", "TX-12", "TX-99"]`, `contains("TX-9", "TX-12")` vẫn **PASS** dù danh sách bị trùng `"TX-9"` và lọt thêm mã sạch `"TX-99"`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.util.List;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class FraudFilterUniquenessAssertionTest {
+
+              record RuleHit(String txId, String ruleCode) {}
+
+              static class FraudFilter {
+                  List<String> extractFlaggedTransactionIds(List<RuleHit> hits) {
+                      // Sửa lỗi: dùng distinct() để bảo đảm mỗi mã giao dịch chỉ xuất hiện tối đa 1 lần
+                      return hits.stream()
+                              .map(RuleHit::txId)
+                              .distinct()
+                              .toList();
+                  }
+              }
+
+              @Test
+              void shouldReturnExactUniqueTransactionIdsWithoutDuplicatesOrExtras() {
+                  var filter = new FraudFilter();
+                  var hits = List.of(
+                          new RuleHit("TX-9", "HIGH_AMOUNT"),
+                          new RuleHit("TX-9", "FOREIGN_IP"),
+                          new RuleHit("TX-12", "VELOCITY_LIMIT")
+                  );
+
+                  List<String> actual = filter.extractFlaggedTransactionIds(hits);
+
+                  // 1. Với tập kết quả biết trước (không phụ thuộc thứ tự): đủ phần tử, đúng số lượng, không trùng lặp
+                  assertThat(actual).containsExactlyInAnyOrder("TX-9", "TX-12");
+
+                  // 2. Bổ sung tường minh cho tập kết quả động cần bảo vệ bất biến duy nhất & kích thước
+                  assertThat(actual)
+                          .doesNotHaveDuplicates()
+                          .hasSize(2)
+                          .contains("TX-9", "TX-12");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=FraudFilterUniquenessAssertionTest
+            ```
+          - **Phản ví dụ trực tiếp:** Xóa `.distinct()` trong `extractFlaggedTransactionIds`; cả `containsExactlyInAnyOrder("TX-9", "TX-12")` (kỳ vọng 2 phần tử nhưng thực tế có 3) lẫn `doesNotHaveDuplicates()` đều sẽ báo lỗi chính xác phần tử `"TX-9"` bị lặp.
+          - **Case biên tự thử:** Đổi kiểu trả về thành `Set<String>` nếu hợp đồng API bản chất không có thứ tự, hoặc kiểm thử thêm danh sách rỗng `List.of()` trả về `isEmpty()`.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Kiểm chứng số thực dấu phẩy động và BigDecimal"
+    cases:
+      - index: 0
+        situation: "Trong báo cáo doanh thu, hàm tính phần trăm trả về double và hai môi trường JDK tạo chênh lệch rất nhỏ do phép toán dấu phẩy động; test dùng so sánh bằng tuyệt đối bị đỏ dù sai số nằm trong mức chấp nhận. Người học cần phân tích dung sai hợp lý, quy mô giá trị và nguy cơ nới dung sai đến mức che giấu lỗi."
+        resolve: "Dùng so sánh xấp xỉ có dung sai tường minh (assertEquals(expected, actual, delta) trong JUnit hoặc assertThat(actual).isCloseTo(expected, within(1e-6)) / withinPercentage(...) trong AssertJ) với ngưỡng sai số đủ nhỏ tương ứng với độ chính xác nghiệp vụ báo cáo, tránh nới dung sai quá lớn làm che lấp lỗi công thức. Với các phép tính tài chính cần chính xác tuyệt đối, chuyển sang dùng BigDecimal thay vì double."
+        knowledge: "Số thực dấu phẩy động (IEEE 754) có sai số biểu diễn nhị phân và có thể khác nhau ở bit cuối giữa các nền tảng hoặc thứ tự tính toán. Dung sai kiểm thử phải bám sát quy mô giá trị và độ chính xác yêu cầu để vừa tránh lỗi giả vừa không bỏ lọt sai lệch nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Kiểu `double` tuân theo chuẩn nhị phân IEEE 754 nên nhiều phân số thập phân (như `0.1`, `1/3`) không thể biểu diễn chính xác tuyệt đối, và tối ưu JIT/FMA giữa các phiên bản JDK hoặc CPU khác nhau có thể tạo sai khác ở chữ số thập phân thứ 15–16 (khoảng `1e-15`).
+          - **Phản ví dụ thất bại giả vs Bẫy nới dung sai:**
+            - `assertEquals(33.333333333333336, ratio)` không truyền `delta` dễ đỏ khi lệch `1.4e-14`.
+            - Ngược lại, nếu nới bừa `within(1.0)` cho tỷ lệ phần trăm thì một lỗi công thức tính sai hẳn `0.8%` doanh thu vẫn lọt qua!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.within;
+          import static org.assertj.core.api.Assertions.withinPercentage;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class FloatingPointToleranceAssertionTest {
+
+              static class RevenueReportService {
+                  double calculateGrowthPercent(double previous, double current) {
+                      return ((current - previous) / previous) * 100.0;
+                  }
+              }
+
+              @Test
+              void shouldCompareDoubleWithinTightBusinessTolerance() {
+                  var service = new RevenueReportService();
+
+                  double growth = service.calculateGrowthPercent(300_000.0, 400_000.0); // ~33.33333333333333
+
+                  // Dung sai tuyệt đối rất nhỏ (1e-6) đủ hấp thụ sai số IEEE 754 nhưng vẫn bắt sai lệch công thức nhỏ
+                  assertThat(growth).isCloseTo(33.333333, within(1e-6));
+
+                  // Hoặc dung sai tương đối theo quy mô giá trị (0.001%) với JUnit tương đương
+                  assertThat(growth).isCloseTo(100.0 / 3.0, withinPercentage(0.001));
+                  assertEquals(33.333333, growth, 1e-6);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=FloatingPointToleranceAssertionTest
+            ```
+          - **Kiểm tra ngưỡng che lỗi:** Thử sửa mẫu công thức trong `calculateGrowthPercent` thành chia cho `current` thay vì `previous`; mức chênh lệch ~`8.33` vượt xa `within(1e-6)` nên test phát hiện ngay.
+          - **Case biên tự thử:** Thử ví dụ cộng tài chính `0.1 + 0.2 == 0.3` bằng `double` rồi viết hàm tương ứng dùng `BigDecimal("0.1").add(new BigDecimal("0.2"))` để thấy ranh giới khi nào phải bỏ hẳn `double`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một service ngân hàng dùng BigDecimal tính tiền lãi và có hai giá trị biểu diễn cùng số tiền với số chữ số thập phân khác nhau; test khẳng định bằng phép so sánh xét cả scale khiến báo lỗi ở dữ liệu hợp lệ. Nhóm cần xác định hợp đồng cần bằng nhau về giá trị hay cả biểu diễn và tác động tới kiểm thử làm tròn tiền."
+        resolve: "Xác định rõ hợp đồng của API: nếu chỉ yêu cầu bằng nhau về giá trị toán học (ví dụ 100.5 và 100.50 là như nhau), dùng isEqualByComparingTo(...) của AssertJ (so sánh theo compareTo) thay cho isEqualTo(...) (vốn gọi equals và xét cả scale); nếu hợp đồng tiền tệ bắt buộc làm tròn chuẩn 2 chữ số thập phân, kết hợp kiểm tra giá trị bằng isEqualByComparingTo và kiểm tra thêm hasScale(2) tách biệt. Áp dụng cho mọi logic tính lãi, thuế và làm tròn tiền tệ."
+        knowledge: "Trong Java, BigDecimal.equals yêu cầu cả giá trị lẫn scale giống nhau, còn BigDecimal.compareTo chỉ so sánh giá trị số học. Phân tách assertion giá trị số học với assertion kiểm tra scale giúp tránh lỗi giả ở dữ liệu hợp lệ mà vẫn bảo vệ được quy tắc làm tròn khi cần."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Trong Java, `BigDecimal.equals` (được `assertEquals` và AssertJ `isEqualTo` gọi) so sánh cả **giá trị unscaled** lẫn **`scale`**. Vì vậy `new BigDecimal("100.5").equals(new BigDecimal("100.50"))` trả về `false` dù về mặt số học hoàn toàn bằng nhau.
+          - **Phản ví dụ dễ vỡ:** Khi phép nhân `1000 * 0.105` tạo `105.000` (hoặc DB trả `105.0`), test viết `assertThat(interest).isEqualTo(new BigDecimal("105.00"))` bị **FAIL** giả dù số tiền lãi hoàn toàn hợp lệ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class BigDecimalAssertionTest {
+
+              static class InterestCalculator {
+                  // Hợp đồng 1: Chỉ cam kết giá trị số học chính xác (chưa chuẩn hóa scale hiển thị)
+                  BigDecimal calculateRawInterest(BigDecimal principal, BigDecimal rate) {
+                      return principal.multiply(rate);
+                  }
+
+                  // Hợp đồng 2: Tiền tệ thanh toán bắt buộc làm tròn HALF_EVEN về đúng 2 chữ số thập phân
+                  BigDecimal calculateSettlementInterest(BigDecimal principal, BigDecimal rate) {
+                      return principal.multiply(rate).setScale(2, RoundingMode.HALF_EVEN);
+                  }
+              }
+
+              @Test
+              void shouldCompareNumericValueSeparatelyFromScaleRequirement() {
+                  var calc = new InterestCalculator();
+
+                  BigDecimal raw = calc.calculateRawInterest(new BigDecimal("1000"), new BigDecimal("0.105"));
+                  // raw có giá trị 105.000 (scale=3) -> Dùng isEqualByComparingTo để bỏ qua khác biệt scale
+                  assertThat(raw)
+                          .as("So sánh giá trị số học độc lập với scale")
+                          .isEqualByComparingTo("105.00");
+
+                  BigDecimal settled = calc.calculateSettlementInterest(new BigDecimal("1000.00"), new BigDecimal("0.105"));
+                  // Khi hợp đồng yêu cầu làm tròn chuẩn 2 chữ số thập phân: tách riêng kiểm tra giá trị và hasScaleOf(2)
+                  assertThat(settled)
+                          .isEqualByComparingTo("105.00")
+                          .hasScaleOf(2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=BigDecimalAssertionTest
+            ```
+          - **Lưu ý phiên bản AssertJ:** Trong AssertJ 3.x (`AbstractBigDecimalAssert`), phương thức kiểm tra độ chính xác thập phân tường minh là `.hasScaleOf(2)` (hoặc `.scale().isEqualTo(2)`), tách bạch khỏi `.isEqualByComparingTo(...)`.
+          - **Case biên tự thử:** Kiểm tra kịch bản làm tròn Banker's Rounding (`HALF_EVEN`) với giá trị rơi đúng giữa `10.005` (`-> 10.00`) và `10.015` (`-> 10.02`).
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Kiểm chứng thời điểm, múi giờ và quan hệ thời gian"
+    cases:
+      - index: 0
+        situation: "Một API lập lịch lưu thời điểm dưới dạng Instant, nhưng test so sánh trực tiếp chuỗi thời gian theo múi giờ máy chạy CI nên chỉ thất bại ở runner nước ngoài. Nhóm cần đánh giá lựa chọn mốc thời gian kỳ vọng và cách xác nhận cùng một thời điểm trên các múi giờ khác nhau."
+        resolve: "Loại bỏ việc định dạng hoặc phân tích chuỗi thời gian dựa theo múi giờ mặc định của hệ điều hành (ZoneId.systemDefault()); so sánh trực tiếp ở mức Instant (hoặc quy về OffsetDateTime/Instant thống nhất múi giờ UTC) và tiêm Clock cố định (Clock.fixed) trong unit/integration test để dữ liệu kỳ vọng không phụ thuộc vị trí runner CI. Áp dụng cho mọi bài kiểm thử lịch hẹn, hạn mức và dấu thời gian."
+        knowledge: "Instant biểu diễn một điểm thời gian tuyệt đối trên trục UTC, còn chuỗi ngày giờ địa phương phụ thuộc múi giờ máy chạy JVM. Cố định Clock và kiểm chứng bằng Instant hoặc múi giờ tường minh bảo đảm test cho kết quả giống nhau trên mọi runner."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Test định dạng hoặc parse thời gian bằng `LocalDateTime.ofInstant(actual, ZoneId.systemDefault())` rồi so sánh chuỗi với giờ địa phương Việt Nam (`+07:00`). Trên laptop developer (+07) test pass, nhưng khi lên GitHub Actions runner chạy múi giờ `UTC` (+00), chuỗi chênh nhau 7 tiếng và test đỏ hàng loạt.
+          - **Phản ví dụ phụ thuộc múi giờ máy:**
+            ```java
+            // SAI: phụ thuộc TimeZone của máy chạy CI
+            String formatted = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                    .withZone(ZoneId.systemDefault())
+                    .format(scheduledAt);
+            assertThat(formatted).isEqualTo("2026-11-29 17:00"); // FAIL ở runner UTC vì ra 10:00!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.OffsetDateTime;
+          import java.time.ZoneId;
+          import java.time.ZoneOffset;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class InstantTimezoneAssertionTest {
+
+              static class SchedulerService {
+                  private final Clock clock;
+                  SchedulerService(Clock clock) { this.clock = clock; }
+
+                  Instant scheduleInHours(int hours) {
+                      return Instant.now(clock).plusSeconds(hours * 3600L);
+                  }
+              }
+
+              @Test
+              void shouldVerifyExactInstantAndCrossTimezoneEquivalenceDeterministically() {
+                  // Cố định Clock tại 10:00:00Z, độc lập hoàn toàn với ZoneId.systemDefault() của runner CI
+                  Clock fixedUtcClock = Clock.fixed(Instant.parse("2026-11-29T10:00:00Z"), ZoneOffset.UTC);
+                  var service = new SchedulerService(fixedUtcClock);
+
+                  Instant scheduledAt = service.scheduleInHours(2);
+
+                  // 1. So sánh trực tiếp ở mức Instant (mốc tuyệt đối UTC)
+                  assertThat(scheduledAt).isEqualTo(Instant.parse("2026-11-29T12:00:00Z"));
+
+                  // 2. Khi cần đối chiếu biểu diễn ở các múi giờ khác nhau, chỉ định ZoneId/ZoneOffset tường minh
+                  OffsetDateTime inHoChiMinh = scheduledAt.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toOffsetDateTime();
+                  OffsetDateTime inTokyo     = scheduledAt.atZone(ZoneId.of("Asia/Tokyo")).toOffsetDateTime();
+
+                  assertThat(inHoChiMinh.toInstant()).isEqualTo(inTokyo.toInstant());
+                  assertThat(inHoChiMinh).isEqualTo(OffsetDateTime.parse("2026-11-29T19:00:00+07:00"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử (giả lập runner ở múi giờ khác):**
+            ```bash
+            mvn test -Dtest=InstantTimezoneAssertionTest -DargLine="-Duser.timezone=UTC"
+            mvn test -Dtest=InstantTimezoneAssertionTest -DargLine="-Duser.timezone=America/New_York"
+            ```
+          - **Kiểm chứng tính bất biến múi giờ:** Test phải xanh tuyệt đối trên mọi giá trị `-Duser.timezone` khác nhau vì không chỗ nào dùng `ZoneId.systemDefault()`.
+          - **Case biên tự thử:** Thử chuyển đổi `Instant` qua ngày chuyển giờ mùa hè (DST) ở múi giờ `America/New_York` để phân biệt `plusSeconds(86400)` với `ZonedDateTime.plusDays(1)`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong ứng dụng đặt vé, thời gian hết hạn vé phải muộn hơn lúc tạo ít nhất mười phút; test JUnit chốt một giờ cụ thể và thường thất bại khi chạy sát nửa đêm. Người học cần xác định quan hệ thời gian cần kiểm tra, nguồn đồng hồ và mức dung sai phù hợp với nghiệp vụ."
+        resolve: "Tiêm Clock giả lập có thể điều khiển để cố định mốc tạo vé (bao gồm cả ca test chạy lúc 23:55 chuyển sang 00:05 ngày hôm sau) và khẳng định expiresAt khớp đúng createdAt.plusMinutes(10); trường hợp test tích hợp phải dùng đồng hồ thật, kiểm tra quan hệ thời gian tương đối isAfterOrEqualTo(createdAt.plusMinutes(10)) và khoảng Duration nằm trong giới hạn hợp lý thay cho chuỗi giờ cứng. Áp dụng cho mọi quy tắc thời hạn tương đối."
+        knowledge: "Chốt cứng mốc giờ địa phương trong ngày dễ gãy khi chạy qua ranh giới nửa đêm (midnight boundary). Kiểm thử quan hệ thời gian bằng khoảng thời gian (Duration) kết hợp Clock kiểm soát được giúp loại bỏ hoàn toàn sự phụ thuộc vào thời điểm chạy thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Test vừa phụ thuộc đồng hồ thật (`LocalTime.now()`), vừa ghép chuỗi ngày cố định hôm nay hoặc so sánh phần giờ (`LocalTime`) mà bỏ qua phần ngày. Khi job CI chạy lúc `23:55`, thời điểm hết hạn rơi sang `00:05` hôm sau — lúc đó so sánh giờ địa phương `00:05 > 23:55` trả về `false` hoặc ngày bị lệch!
+          - **Phản ví dụ ranh giới nửa đêm (Midnight boundary bug):**
+            `created = 2026-11-29T23:55:00Z`, `expires = 2026-11-30T00:05:00Z`: nếu chỉ lấy `.toLocalTime().isAfter(...)` thì `00:05` nhỏ hơn `23:55`, khiến test đỏ đúng lúc qua nửa đêm!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.time.Clock;
+          import java.time.Duration;
+          import java.time.Instant;
+          import java.time.ZoneOffset;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class TicketExpiryRelativeTimeTest {
+
+              record Ticket(String code, Instant createdAt, Instant expiresAt) {}
+
+              static class TicketService {
+                  private final Clock clock;
+                  TicketService(Clock clock) { this.clock = clock; }
+
+                  Ticket issueTicket(String code) {
+                      Instant now = Instant.now(clock);
+                      return new Ticket(code, now, now.plus(Duration.ofMinutes(10)));
+                  }
+              }
+
+              @Test
+              void shouldCalculateExpiryAcrossMidnightBoundaryWithFixedClock() {
+                  // Chủ động test đúng ranh giới 23:55 qua 00:05 ngày hôm sau
+                  Clock midnightClock = Clock.fixed(Instant.parse("2026-11-29T23:55:00Z"), ZoneOffset.UTC);
+                  var service = new TicketService(midnightClock);
+
+                  Ticket ticket = service.issueTicket("TKT-MIDNIGHT");
+
+                  assertThat(ticket.expiresAt()).isEqualTo(Instant.parse("2026-11-30T00:05:00Z"));
+                  assertThat(Duration.between(ticket.createdAt(), ticket.expiresAt()))
+                          .isEqualTo(Duration.ofMinutes(10));
+              }
+
+              @Test
+              void shouldVerifyRelativeTimeContractWhenUsingSystemClock() {
+                  // Khi chạy integration với đồng hồ hệ thống: khẳng định quan hệ tương đối + dung sai thực tế
+                  var service = new TicketService(Clock.systemUTC());
+                  Ticket ticket = service.issueTicket("TKT-LIVE");
+
+                  assertThat(ticket.expiresAt())
+                          .isAfterOrEqualTo(ticket.createdAt().plus(Duration.ofMinutes(10)));
+                  assertThat(Duration.between(ticket.createdAt(), ticket.expiresAt()))
+                          .isBetween(Duration.ofMinutes(10), Duration.ofMinutes(10).plusSeconds(2));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=TicketExpiryRelativeTimeTest
+            ```
+          - **Kiểm tra hai tầng bảo vệ:** Unit test với `Clock.fixed` chứng minh toán học ranh giới `23:55 -> 00:05`, còn integration test dùng quan hệ `Duration.between` + `isAfterOrEqualTo` miễn nhiễm hoàn toàn với độ trễ thực thi hay thời điểm nửa đêm.
+          - **Case biên tự thử:** Kiểm tra ranh giới cuối tháng / năm nhuận (`2024-02-28T23:55:00Z` hoặc `2026-12-31T23:55:00Z`) với `Clock.fixed`.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Kiểm chứng kết quả, thời hạn và độ trễ bất đồng bộ"
+    cases:
+      - index: 0
+        situation: "Một CompletableFuture cập nhật trạng thái đơn hàng trả về trước khi callback ghi vào cơ sở dữ liệu hoàn tất; test chỉ xác nhận future không null nên bỏ sót lần cập nhật thất bại. Nhóm cần xác định thời điểm công việc được coi là hoàn thành và đối tượng kết quả hoặc lỗi phải được assertion bao phủ."
+        resolve: "Đợi CompletableFuture hoàn tất toàn bộ chuỗi xử lý bằng future.get(timeout, unit) hoặc assertion chuyên dụng của AssertJ (assertThat(future).succeedsWithin(Duration) / failsWithin(...)), sau đó kiểm tra cả giá trị trả về hoặc ngoại lệ của future lẫn trạng thái cuối cùng đã lưu trong cơ sở dữ liệu. Áp dụng cho mọi tác vụ bất đồng bộ có callback nối tiếp thay đổi trạng thái."
+        knowledge: "Tham chiếu CompletableFuture tồn tại ngay khi khởi tạo bất chấp tác vụ nền chưa chạy xong hoặc sẽ ném lỗi ở bước sau. Kiểm thử kết quả bất đồng bộ bắt buộc phải chờ điểm hoàn tất (completion point) có timeout và xác minh hậu điều kiện của toàn chuỗi callback."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Phương thức bất đồng bộ trả về đối tượng `CompletableFuture<Void>` (hoặc `CompletableFuture<OrderStatus>`) *ngay lập tức* khi vừa submit vào executor, trước khi `.thenAcceptAsync(...)` kịp chạy bước cập nhật DB. Vì vậy `assertNotNull(future)` chỉ chứng minh ta có một cái "hộp hứa kết quả", hoàn toàn không đợi callback chạy xong hay bắt được ngoại lệ bên trong callback.
+          - **Phản ví dụ bỏ sót lỗi cập nhật DB:**
+            ```java
+            CompletableFuture<String> future = orderService.markPaidAsync("ORD-101");
+            assertNotNull(future); // PASS tức thì dù 20ms sau DB writer ném RuntimeException("Lock timeout")!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.time.Duration;
+          import java.util.Map;
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.concurrent.ExecutionException;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class CompletableFutureCompletionAssertionTest {
+
+              static class OrderAsyncService {
+                  private final Map<String, String> db = new ConcurrentHashMap<>();
+
+                  CompletableFuture<String> updateStatusAsync(String orderId, String newStatus, boolean failDbWrite) {
+                      return CompletableFuture.supplyAsync(() -> {
+                          sleepQuietly(40);
+                          if (failDbWrite) {
+                              throw new IllegalStateException("DB write failed for " + orderId);
+                          }
+                          db.put(orderId, newStatus);
+                          return newStatus;
+                      });
+                  }
+
+                  String findStatus(String orderId) {
+                      return db.getOrDefault(orderId, "PENDING");
+                  }
+
+                  private static void sleepQuietly(long ms) {
+                      try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                  }
+              }
+
+              @Test
+              void shouldWaitForFutureCompletionAndVerifyPersistedState() {
+                  var service = new OrderAsyncService();
+
+                  CompletableFuture<String> future = service.updateStatusAsync("ORD-101", "PAID", false);
+
+                  // Chờ chuỗi callback hoàn tất trong thời hạn và khẳng định giá trị trả về
+                  assertThat(future)
+                          .succeedsWithin(Duration.ofSeconds(2))
+                          .isEqualTo("PAID");
+
+                  // Khẳng định hậu điều kiện đã ghi vào storage sau điểm hoàn tất
+                  assertThat(service.findStatus("ORD-101")).isEqualTo("PAID");
+              }
+
+              @Test
+              void shouldSurfaceAsyncFailureAndPreservePreviousState() {
+                  var service = new OrderAsyncService();
+
+                  CompletableFuture<String> failedFuture = service.updateStatusAsync("ORD-102", "PAID", true);
+
+                  assertThat(failedFuture)
+                          .failsWithin(Duration.ofSeconds(2))
+                          .withThrowableOfType(ExecutionException.class)
+                          .withCauseInstanceOf(IllegalStateException.class)
+                          .withMessageContaining("ORD-102");
+
+                  assertThat(service.findStatus("ORD-102")).isEqualTo("PENDING");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=CompletableFutureCompletionAssertionTest
+            ```
+          - **Lưu ý bẫy chain lồng nhau:** Luôn trả về `CompletableFuture` đại diện cho bước *cuối cùng* trong pipeline (dùng `thenCompose` / `thenAccept` trả ra ngoài, không "fire-and-forget" tách nhánh bên trong khiến `succeedsWithin` kết thúc sớm trước bước ghi DB).
+          - **Case biên tự thử:** Đổi `sleepQuietly(40)` thành `sleepQuietly(2500)` để xem `succeedsWithin(Duration.ofSeconds(2))` báo lỗi timeout rõ ràng thay vì treo test.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một service xử lý bất đồng bộ có giới hạn phản hồi hai giây; test chỉ chờ kết quả vô thời hạn và bị treo trên CI khi callback không bao giờ chạy. Đội phát triển cần đánh giá cách assertion phản ánh thời hạn nghiệp vụ và cung cấp bằng chứng chẩn đoán khi thời gian chờ vượt ngưỡng."
+        resolve: "Sử dụng assertion có ràng buộc thời gian khớp với SLA hai giây (như assertTimeoutPreemptively(Duration.ofSeconds(2), ...) của JUnit, succeedsWithin(Duration.ofSeconds(2)) của AssertJ, hoặc Awaitility atMost(Duration.ofSeconds(2))), kết hợp mô tả bối cảnh (.as(...)) ghi rõ mã yêu cầu và trạng thái quan sát được cuối cùng để khi quá hạn test thất bại ngay lập tức kèm dấu vết chẩn đoán thay vì treo job CI."
+        knowledge: "Chờ vô thời hạn khiến một lỗi mất callback trở thành sự cố treo toàn bộ pipeline CI mà không cho thông tin nguyên nhân. Ràng buộc timeout theo SLA ngay trong assertion vừa thực thi yêu cầu hiệu năng vừa cung cấp báo cáo lỗi kịp thời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Test dùng `future.get()` không tham số timeout hoặc `CountDownLatch.await()` không thời hạn. Khi worker pool bị deadlock hoặc callback không bao giờ được kích hoạt, job CI đứng im cho tới khi chạm giới hạn 60 phút của runner rồi bị giết ngang mà không in ra một dòng trạng thái nghiệp vụ nào.
+          - **Phản ví dụ gây treo pipeline:**
+            ```java
+            // SAI: chờ vô hạn nếu event bị mất -> treo toàn bộ build trên CI
+            String result = asyncGateway.process("REQ-77").get();
+            assertThat(result).isEqualTo("DONE");
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.time.Duration;
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.atomic.AtomicReference;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+
+          class AsyncDeadlineAssertionTest {
+
+              static class AsyncProcessingService {
+                  CompletableFuture<String> processWithinSla(String requestId, AtomicReference<String> lastStage) {
+                      lastStage.set("QUEUED");
+                      return CompletableFuture.supplyAsync(() -> {
+                          lastStage.set("VALIDATING");
+                          try { Thread.sleep(60); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                          lastStage.set("COMPLETED");
+                          return "DONE:" + requestId;
+                      });
+                  }
+              }
+
+              @Test
+              void shouldEnforceTwoSecondSlaAndAttachDiagnosticContext() {
+                  var service = new AsyncProcessingService();
+                  var lastStage = new AtomicReference<>("INIT");
+                  String requestId = "REQ-2026-01";
+
+                  CompletableFuture<String> future = service.processWithinSla(requestId, lastStage);
+
+                  // 1. AssertJ: chặn cứng SLA 2 giây và gắn .as(...) nêu rõ requestId + stage cuối cùng quan sát được
+                  assertThat(future)
+                          .as("Xử lý bất đồng bộ cho %s phải hoàn tất trong 2s (trạng thái gần nhất=%s)", requestId, lastStage)
+                          .succeedsWithin(Duration.ofSeconds(2))
+                          .isEqualTo("DONE:" + requestId);
+
+                  // 2. JUnit 5: cắt luồng chờ ngay tại 2s bằng assertTimeoutPreemptively nếu hàm đồng bộ bị block
+                  String syncResult = assertTimeoutPreemptively(
+                          Duration.ofSeconds(2),
+                          () -> service.processWithinSla(requestId, lastStage).join(),
+                          () -> "Vượt SLA 2s cho " + requestId + ", kẹt ở stage=" + lastStage.get()
+                  );
+                  assertThat(syncResult).isEqualTo("DONE:" + requestId);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=AsyncDeadlineAssertionTest
+            ```
+          - **Kiểm tra chẩn đoán khi quá hạn:** Đổi `new CompletableFuture<>()` (một future không bao giờ hoàn tất với `lastStage = "WAITING_CALLBACK"`); test sẽ dừng đúng sau 2 giây và in nguyên mã `REQ-2026-01` cùng `trạng thái gần nhất=WAITING_CALLBACK`.
+          - **Case biên tự thử:** Kiểm tra `assertTimeoutPreemptively` khi bên trong thực thi code blocking có `Thread.interrupt()` (chú ý giải phóng tài nguyên/executor sau test).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một hệ thống gửi thông báo qua hàng đợi có độ trễ biến động, nhưng test dùng Thread.sleep cố định 100 ms rồi khẳng định đã có thông báo; trên máy phát triển xanh còn CI thường thất bại. Người học cần xác định điều kiện cuối cùng cần quan sát, khoảng chờ hợp lý và cách phân biệt lỗi ứng dụng với chậm xử lý."
+        resolve: "Thay Thread.sleep(100) bằng cơ chế chờ thăm dò theo điều kiện (như Awaitility await().atMost(...).pollInterval(...).untilAsserted(...)) quan sát trực tiếp điều kiện cuối là thông báo đã được tạo với đúng nội dung và người nhận. Chọn ngưỡng atMost phù hợp giới hạn chịu tải trên CI để vừa không chết oan khi chậm nhẹ, vừa thất bại rõ ràng khi quá hạn hoặc nội dung sai."
+        knowledge: "Chờ cố định bằng Thread.sleep vừa làm lãng phí thời gian khi tác vụ hoàn thành sớm, vừa gây flaky test khi độ trễ CI vượt 100 ms. Thăm dò có điều kiện kết thúc ngay khi đạt trạng thái mong muốn và tách bạch giữa độ trễ chấp nhận được với lỗi chức năng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** `Thread.sleep(100)` đóng cứng giả định phần cứng: nếu hàng đợi xử lý mất 15 ms, test vẫn ngồi ngủ phí 85 ms; nhưng trên CI runner tải nặng xử lý mất 140 ms, test kiểm tra ở mốc 100 ms nên fail ngẫu nhiên (**flaky test**).
+          - **Phản ví dụ gây flaky giữa Local và CI:**
+            ```java
+            notificationQueue.publish("user@example.com", "ORDER_CONFIRMED");
+            Thread.sleep(100); // Local xong ở 25ms -> XANH; CI xong ở 180ms -> ĐỎ!
+            assertThat(inbox.findByRecipient("user@example.com")).hasSize(1);
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ + Awaitility)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.time.Duration;
+          import java.util.List;
+          import java.util.concurrent.CopyOnWriteArrayList;
+          import java.util.concurrent.Executors;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.awaitility.Awaitility.await;
+
+          class QueueNotificationAwaitilityTest {
+
+              record Notification(String recipient, String template) {}
+
+              static class NotificationWorker {
+                  private final List<Notification> sent = new CopyOnWriteArrayList<>();
+
+                  void enqueueAsync(String recipient, String template, long simulatedDelayMs) {
+                      var executor = Executors.newSingleThreadExecutor();
+                      executor.submit(() -> {
+                          try {
+                              Thread.sleep(simulatedDelayMs);
+                              sent.add(new Notification(recipient, template));
+                          } catch (InterruptedException e) {
+                              Thread.currentThread().interrupt();
+                          }
+                      });
+                      executor.shutdown();
+                  }
+
+                  List<Notification> findByRecipient(String recipient) {
+                      return sent.stream().filter(n -> n.recipient().equals(recipient)).toList();
+                  }
+              }
+
+              @Test
+              void shouldPollConditionUntilNotificationArrivesInsteadOfFixedSleep() {
+                  var worker = new NotificationWorker();
+
+                  // Giả lập môi trường CI chậm (180ms > 100ms cũ) nhưng vẫn trong ngưỡng hợp lý
+                  worker.enqueueAsync("user@example.com", "ORDER_CONFIRMED", 180);
+
+                  await("Chờ thông báo ORDER_CONFIRMED tới user@example.com")
+                          .atMost(Duration.ofSeconds(3))
+                          .pollInterval(Duration.ofMillis(30))
+                          .untilAsserted(() ->
+                                  assertThat(worker.findByRecipient("user@example.com"))
+                                          .singleElement()
+                                          .extracting(Notification::template)
+                                          .isEqualTo("ORDER_CONFIRMED")
+                          );
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=QueueNotificationAwaitilityTest
+            ```
+          - **Phân biệt chậm hợp lệ vs lỗi chức năng:** Nếu hàng đợi xong ở 180 ms, `await` kết thúc ngay ở ~180–210 ms; nếu nội dung gửi sai (`"CANCELLED"` thay vì `"ORDER_CONFIRMED"`) hoặc hàng đợi treo > 3 s, Awaitility in chính xác lỗi assertion cuối cùng của `untilAsserted` giúp thấy rõ nguyên nhân.
+          - **Case biên tự thử:** Kiểm tra trường hợp **không được gửi thông báo** (`during(Duration.ofMillis(300)).atMost(Duration.ofMillis(600))` hoặc assert ở trạng thái ổn định với `pollDelay`) để tránh pass giả ở thời điểm ms=0 trước khi worker kịp chạy.
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Chẩn đoán lỗi, thu thập nhiều thất bại và ngữ cảnh thông báo"
+    cases:
+      - index: 0
+        situation: "Một test quy trình hoàn tiền gồm tám assertion nối tiếp; assertion đầu tiên thất bại làm nhóm không thấy thêm ba sai lệch độc lập trong phí, trạng thái và lịch sử giao dịch. Nhóm cần đánh giá khi nào thu thập nhiều thất bại trong cùng một test giúp chẩn đoán và khi nào nên tách thành các tình huống riêng."
+        resolve: "Khi tám assertion kiểm tra các thuộc tính độc lập của cùng một kết quả hoàn tiền (phí, trạng thái đơn, lịch sử giao dịch), nhóm chúng bằng assertAll(...) của JUnit hoặc SoftAssertions.assertSoftly(...) của AssertJ để thu thập toàn bộ sai lệch trong một lần chạy; ngược lại, tách thành nhiều @Test riêng nếu chúng đại diện cho các kịch bản đầu vào khác nhau hoặc assertion sau không còn ý nghĩa khi bước trước thất bại."
+        knowledge: "Assertion tuần tự mặc định dừng ngay tại lỗi đầu tiên (fail-fast), che mất các lỗi đi kèm trên cùng đối tượng kết quả. Soft assertions / assertAll tăng tốc độ chẩn đoán cho một kết quả đa thuộc tính nhưng không nên lạm dụng để gộp nhiều hành vi độc lập vào một test."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi đặt 8 dòng `assertThat(...)` nối tiếp cho các thuộc tính độc lập của cùng một kết quả hoàn tiền (`status`, `refundAmount`, `feeReversed`, `ledgerEntryCount`, ...), cơ chế **fail-fast** dừng test ngay tại dòng 1. Kỹ sư phải sửa lần 1, chạy lại mới thấy lỗi dòng 3, sửa tiếp mới thấy lỗi dòng 6 — mất nhiều vòng chờ CI.
+          - **Ranh giới không nên lạm dụng `assertAll`/`assertSoftly`:**
+            - **Nên gộp:** nhiều thuộc tính độc lập của *cùng một hành động / kết quả trả về*.
+            - **Phải tách thành `@Test` riêng:** các kịch bản đầu vào khác nhau (hoàn toàn phần vs hoàn một phần vs quá hạn) hoặc điều kiện tiên quyết (`assertThat(result).isNotNull()` nếu null thì mọi kiểm tra trường con phía sau chỉ gây NPE nhiễu!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.assertj.core.api.SoftAssertions;
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import java.util.List;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.junit.jupiter.api.Assertions.assertAll;
+
+          class RefundMultiAssertionDiagnosticTest {
+
+              record RefundResult(String status, BigDecimal refundedAmount, BigDecimal feeReversed, List<String> auditEvents) {}
+
+              static class RefundService {
+                  RefundResult processFullRefund(String orderId, BigDecimal amount, BigDecimal fee) {
+                      return new RefundResult(
+                              "REFUNDED",
+                              amount,
+                              fee,
+                              List.of("REFUND_REQUESTED", "FUNDS_RETURNED")
+                      );
+                  }
+              }
+
+              @Test
+              void shouldReportAllIndependentFieldMismatchesOfSingleRefundResultTogether() {
+                  var service = new RefundService();
+                  RefundResult result = service.processFullRefund("ORD-55", new BigDecimal("500000"), new BigDecimal("15000"));
+
+                  // Tiền điều kiện bắt buộc: fail-fast nếu null để tránh NPE làm loãng soft assertions
+                  assertThat(result).isNotNull();
+
+                  // AssertJ SoftAssertions: thu thập mọi sai lệch trên các thuộc tính độc lập của cùng 1 kết quả
+                  SoftAssertions.assertSoftly(softly -> {
+                      softly.assertThat(result.status()).as("trạng thái đơn").isEqualTo("REFUNDED");
+                      softly.assertThat(result.refundedAmount()).as("tiền hoàn").isEqualByComparingTo("500000");
+                      softly.assertThat(result.feeReversed()).as("phí hoàn").isEqualByComparingTo("15000");
+                      softly.assertThat(result.auditEvents()).as("lịch sử sự kiện")
+                              .containsExactly("REFUND_REQUESTED", "FUNDS_RETURNED");
+                  });
+
+                  // JUnit 5 tương đương bằng assertAll
+                  assertAll("Kiểm tra đầy đủ kết quả hoàn tiền ORD-55",
+                          () -> assertThat(result.status()).isEqualTo("REFUNDED"),
+                          () -> assertThat(result.refundedAmount()).isEqualByComparingTo("500000"),
+                          () -> assertThat(result.feeReversed()).isEqualByComparingTo("15000")
+                  );
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=RefundMultiAssertionDiagnosticTest
+            ```
+          - **Kiểm tra khả năng chẩn đoán đa lỗi:** Tạm đổi `processFullRefund` trả `"PENDING"`, `BigDecimal.ZERO` cho phí và bỏ `"FUNDS_RETURNED"` khỏi list; một lần chạy duy nhất sẽ liệt kê đủ cả 3 lỗi trong phần `Multiple Failures (3 failures)`.
+          - **Case biên tự thử:** Tách kịch bản "hoàn tiền một phần" sang một `@Test` độc lập khác thay vì nhồi cả 2 kịch bản vào cùng một `assertSoftly`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một bộ test AssertJ dùng nhiều assertion dài với thông báo mặc định; khi một thuộc tính sai, log CI chỉ hiển thị hai object JSON hàng nghìn ký tự và không rõ hóa đơn nào bị lỗi. Đội kỹ thuật cần xác định cách đặt bối cảnh trong thông báo, trích xuất thuộc tính và duy trì assertion dễ đọc."
+        resolve: "Chuyển từ so sánh chuỗi JSON nguyên khối sang trích xuất thuộc tính mục tiêu qua extracting(...) hoặc kiểm tra theo nhóm thuộc tính bằng satisfies(...) của AssertJ, đồng thời gắn mô tả ngữ cảnh chứa khóa nghiệp vụ bằng .as(\"Kiểm tra hóa đơn %s\", invoiceId) trước khi assert. Có thể đóng gói assertion lặp lại thành custom assertion hoặc helper rõ nghĩa để giữ code ngắn gọn và log lỗi chỉ thẳng điểm sai."
+        knowledge: "Khả năng chẩn đoán của test đòi hỏi log thất bại phải nêu rõ thực thể nào bị lỗi, thuộc tính nào sai và giá trị kỳ vọng/thực tế là gì. Trích xuất thuộc tính kết hợp mô tả ngữ cảnh .as(...) giúp vừa tăng tính dễ đọc của mã kiểm thử vừa giảm thời gian đọc log CI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Test dùng `assertThat(actualJson).isEqualTo(expectedJson)` cho danh sách hóa đơn lớn mà không gắn `.as(...)`. Khi 1 dòng tiền thuế của hóa đơn `INV-092` sai `10 đồng`, log CI đổ ra 2 khối JSON 3.000 ký tự khiến lập trình viên mất 5 phút đối chiếu mắt mới tìm ra hóa đơn nào bị lệch.
+          - **Quy tắc đặt `.as(...)` trong AssertJ:** Bắt buộc gọi `.as(...)` **TRƯỚC** lời gọi assertion (`.isEqualTo`, `.satisfies`, `.containsExactly`), vì gọi sau assertion thì khi assertion trước đã ném `AssertionError`, `.as(...)` phía sau không bao giờ được thực thi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import java.util.List;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.tuple;
+
+          class DiagnosticContextAndExtractingTest {
+
+              record Invoice(String invoiceId, String customerId, BigDecimal taxAmount, String status, String rawPayload) {}
+
+              static void assertInvoiceFinancials(Invoice actual, String expectedStatus, String expectedTax) {
+                  assertThat(actual)
+                          .as("Kiểm tra hóa đơn %s (customer=%s)", actual.invoiceId(), actual.customerId())
+                          .satisfies(inv -> {
+                              assertThat(inv.status()).as("status của %s", inv.invoiceId()).isEqualTo(expectedStatus);
+                              assertThat(inv.taxAmount()).as("thuế của %s", inv.invoiceId()).isEqualByComparingTo(expectedTax);
+                          });
+              }
+
+              @Test
+              void shouldExtractRelevantFieldsAndProvideActionableFailureContext() {
+                  var invoices = List.of(
+                          new Invoice("INV-091", "CUST-1", new BigDecimal("10000"), "ISSUED", "{...3KB JSON...}"),
+                          new Invoice("INV-092", "CUST-2", new BigDecimal("25000"), "ISSUED", "{...3KB JSON...}")
+                  );
+
+                  // 1. Trích xuất đúng thuộc tính cần thiết thay vì so sánh cả chuỗi rawPayload hàng nghìn ký tự
+                  assertThat(invoices)
+                          .as("Danh sách tóm tắt hóa đơn đợt xuất tháng 11")
+                          .extracting(Invoice::invoiceId, Invoice::status)
+                          .containsExactly(
+                                  tuple("INV-091", "ISSUED"),
+                                  tuple("INV-092", "ISSUED")
+                          );
+
+                  // 2. Dùng helper ngữ nghĩa gắn sẵn khóa nghiệp vụ invoiceId để chỉ điểm ngay nếu sai
+                  invoices.forEach(inv -> {
+                      String expectedTax = inv.invoiceId().equals("INV-091") ? "10000" : "25000";
+                      assertInvoiceFinancials(inv, "ISSUED", expectedTax);
+                  });
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=DiagnosticContextAndExtractingTest
+            ```
+          - **Kiểm chứng log lỗi gọn sạch:** Thử sửa `expectedTax` của `INV-092` thành `"24000"`; thông báo lỗi trên console sẽ ghi ngay `[thuế của INV-092] expected: 24000 but was: 25000` thay vì đổ ra khối `rawPayload` khổng lồ.
+          - **Case biên tự thử:** Mở rộng helper `assertInvoiceFinancials` thành một `AbstractAssert` custom class (ví dụ `InvoiceAssert`) nếu có từ 5 test trở lên dùng chung cùng bộ quy tắc hóa đơn.
+        readmeRelated: {anchorList: []}
+  - groupID: 9
+    groupName: "Kiểm chứng đầy đủ kết quả trả về và trạng thái cập nhật"
+    cases:
+      - index: 0
+        situation: "Một test kiểm tra danh sách khách hàng sau phân trang chỉ khẳng định kích thước bằng 20; khi API trả 20 bản ghi trùng từ trang trước, test vẫn qua. Người học cần xác định các thuộc tính ngoài kích thước cần thể hiện trong assertion để bảo vệ hành vi phân trang."
+        resolve: "Ngoài hasSize(20), bổ sung assertion kiểm tra danh sách ID ở trang hiện tại khớp đúng các bản ghi dự kiến theo thứ tự sắp xếp (extracting(Customer::id).containsExactly(...)), không chứa bất kỳ ID nào của trang trước (doesNotContainAnyElementsOf(previousPageIds)), và xác minh thêm các trường metadata phân trang (page, size, totalElements, totalPages). Áp dụng cho mọi API phân trang offset hoặc cursor."
+        knowledge: "Kiểm tra số lượng phần tử (hasSize) chỉ xác nhận độ dài trang, không phát hiện lỗi tính sai offset hoặc lặp bản ghi giữa các trang. Assertion phân trang đầy đủ phải bảo vệ định danh phần tử, thứ tự, tính tách biệt giữa các trang và thông tin tổng số trang."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Assertion cũ chỉ dừng ở `assertThat(page2.items()).hasSize(20)`. Nếu công thức tính `offset` trong SQL/repository bị gõ nhầm (`offset = 0` thay vì `page * size`), trang 2 vẫn trả đúng 20 phần tử giống hệt trang 1 và test vẫn **PASS**.
+          - **Những mảnh hợp đồng bị bỏ ngỏ khi chỉ kiểm tra kích thước:**
+            1. Đúng định danh và đúng thứ tự phần tử của trang hiện tại.
+            2. Không giao cắt/trùng lặp phần tử với trang trước (`doesNotContainAnyElementsOf`).
+            3. Metadata phân trang (`page`, `size`, `totalElements`, `totalPages`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.util.Comparator;
+          import java.util.List;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class PaginationContractAssertionTest {
+
+              record Customer(String id, String name) {}
+              record PageResponse<T>(List<T> content, int page, int size, long totalElements, int totalPages) {}
+
+              static class CustomerDirectory {
+                  private final List<Customer> store;
+                  CustomerDirectory(List<Customer> store) { this.store = store; }
+
+                  PageResponse<Customer> findPage(int page, int size) {
+                      List<Customer> sorted = store.stream().sorted(Comparator.comparing(Customer::id)).toList();
+                      int from = Math.min(page * size, sorted.size());
+                      int to = Math.min(from + size, sorted.size());
+                      int totalPages = (int) Math.ceil((double) sorted.size() / size);
+                      return new PageResponse<>(sorted.subList(from, to), page, size, sorted.size(), totalPages);
+                  }
+              }
+
+              @Test
+              void shouldVerifyPageIdentifiersOrderDisjointnessAndMetadata() {
+                  // Tạo 45 khách hàng từ CUST-01 .. CUST-45, size = 20
+                  List<Customer> dataset = java.util.stream.IntStream.rangeClosed(1, 45)
+                          .mapToObj(i -> new Customer(String.format("CUST-%02d", i), "Customer " + i))
+                          .toList();
+                  var directory = new CustomerDirectory(dataset);
+
+                  PageResponse<Customer> page0 = directory.findPage(0, 20);
+                  PageResponse<Customer> page1 = directory.findPage(1, 20);
+
+                  List<String> page0Ids = page0.content().stream().map(Customer::id).toList();
+                  List<String> expectedPage1Ids = java.util.stream.IntStream.rangeClosed(21, 40)
+                          .mapToObj(i -> String.format("CUST-%02d", i))
+                          .toList();
+
+                  // 1. Bảo vệ kích thước, thứ tự và chính xác từng ID ở trang hiện tại
+                  assertThat(page1.content())
+                          .hasSize(20)
+                          .extracting(Customer::id)
+                          .containsExactlyElementsOf(expectedPage1Ids)
+                          .doesNotContainAnyElementsOf(page0Ids);
+
+                  // 2. Bảo vệ metadata phân trang
+                  assertThat(page1)
+                          .extracting(PageResponse::page, PageResponse::size, PageResponse::totalElements, PageResponse::totalPages)
+                          .containsExactly(1, 20, 45L, 3);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=PaginationContractAssertionTest
+            ```
+          - **Phát hiện lỗi tính sai offset:** Thử sửa `int from = 0;` trong `findPage`; cả `doesNotContainAnyElementsOf(page0Ids)` lẫn `containsExactlyElementsOf(expectedPage1Ids)` sẽ fail ngay dù `hasSize(20)` vẫn thỏa mãn.
+          - **Case biên tự thử:** Kiểm tra trang cuối cùng (`page = 2`, chỉ có 5 phần tử `CUST-41 .. CUST-45`) và trang vượt quá giới hạn (`page = 3`, danh sách rỗng nhưng `totalElements = 45`).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một hàm tra cứu trả về Optional.empty khi mã sản phẩm không tồn tại; test gọi trực tiếp lấy giá trị rồi so sánh, khiến báo lỗi NoSuchElementException khó phân biệt với sai điều kiện tìm kiếm. Nhóm cần đánh giá cách thể hiện rõ kỳ vọng có hoặc không có kết quả trước khi kiểm tra dữ liệu bên trong."
+        resolve: "Không gọi Optional.get() trực tiếp trong test; sử dụng assertion chuyên biệt cho Optional của AssertJ: assertThat(result).isEmpty() cho trường hợp không tìm thấy, và assertThat(result).isPresent().get().satisfies(...) hoặc hasValueSatisfying(...) cho trường hợp phải có sản phẩm trước khi kiểm tra các thuộc tính bên trong. Áp dụng cho mọi phương thức trả về Optional."
+        knowledge: "Gọi .get() trực tiếp trên Optional rỗng ném NoSuchElementException như một lỗi thực thi bất ngờ thay vì một AssertionError diễn đạt rõ sai lệch kỳ vọng. Assertion dành riêng cho Optional làm rõ tiền đề tồn tại trước khi kiểm tra giá trị bên trong."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Test gọi thẳng `Product found = catalog.findBySku("SKU-1").get();` trước khi assert. Nếu hàm tra cứu trả về `Optional.empty()`, lời gọi `.get()` văng `NoSuchElementException: No value present` ngay giữa phần chuẩn bị/biến cục bộ — dễ bị nhầm với bug thực thi runtime thay vì một `AssertionError` mô tả rõ ràng *"kỳ vọng có sản phẩm nhưng thực tế Optional rỗng"*.
+          - **Phản ví dụ khó chẩn đoán:**
+            ```java
+            // SAI: báo NoSuchElementException thay vì AssertionError giải thích kỳ vọng
+            Product product = catalog.findBySku("SKU-404").orElseThrow();
+            assertThat(product.price()).isEqualByComparingTo("150000");
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import java.util.Map;
+          import java.util.Optional;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OptionalCatalogAssertionTest {
+
+              record Product(String sku, String name, BigDecimal price) {}
+
+              static class ProductCatalog {
+                  private final Map<String, Product> items = Map.of(
+                          "SKU-100", new Product("SKU-100", "Mechanical Keyboard", new BigDecimal("1200000"))
+                  );
+
+                  Optional<Product> findBySku(String sku) {
+                      return Optional.ofNullable(items.get(sku));
+                  }
+              }
+
+              @Test
+              void shouldAssertEmptyAndPresentExplicitlyWithoutRawOptionalGet() {
+                  var catalog = new ProductCatalog();
+
+                  // 1. Ca không tồn tại: diễn đạt rõ kỳ vọng Optional phải rỗng
+                  assertThat(catalog.findBySku("SKU-UNKNOWN"))
+                          .as("Không được tìm thấy sản phẩm cho mã không tồn tại")
+                          .isEmpty();
+
+                  // 2. Ca phải có dữ liệu: xác nhận isPresent() trước rồi mới kiểm tra giá trị bên trong
+                  assertThat(catalog.findBySku("SKU-100"))
+                          .as("Tra cứu SKU-100")
+                          .hasValueSatisfying(product -> {
+                              assertThat(product.name()).isEqualTo("Mechanical Keyboard");
+                              assertThat(product.price()).isEqualByComparingTo("1200000");
+                          });
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=OptionalCatalogAssertionTest
+            ```
+          - **So sánh thông báo lỗi:** Thử truy vấn `"SKU-999"` bằng `hasValueSatisfying(...)`; AssertJ báo `Expecting Optional to contain a value but it was empty.` (một `AssertionError` tường minh) thay vì `NoSuchElementException`.
+          - **Case biên tự thử:** Thử truyền chuỗi `null` hoặc chuỗi rỗng `""` vào `findBySku` để bảo đảm hợp đồng trả về `Optional.empty()` thay vì ném `NullPointerException` (chú ý `Map.of` không cho `get(null)` — đó là cơ hội phát hiện bug thực tế!).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một endpoint cập nhật hồ sơ chỉ được sửa số điện thoại; test xác nhận trường mới đã thay đổi nhưng bỏ qua việc hệ thống vô tình xóa email và quyền truy cập. Người học cần xác định cách assertion kiểm chứng cả những trường phải thay đổi và những trường bắt buộc giữ nguyên."
+        resolve: "Kiểm tra đồng thời cả trường thay đổi lẫn các trường bất biến: chụp trạng thái hồ sơ ban đầu, tạo bản kỳ vọng giữ nguyên toàn bộ thuộc tính cũ và chỉ cập nhật số điện thoại rồi dùng usingRecursiveComparison() của AssertJ đối chiếu, hoặc assert rõ số điện thoại mang giá trị mới đồng thời email và quyền truy cập vẫn bằng giá trị trước cập nhật. Áp dụng cho mọi API cập nhật từng phần."
+        knowledge: "Kiểm chứng cập nhật dữ liệu đầy đủ phải xác minh cả thay đổi mong muốn lẫn tính không tác dụng phụ lên các trường không liên quan (frame invariant). Chỉ kiểm tra trường vừa sửa dễ bỏ sót lỗi ghi đè null hoặc mất quyền truy cập khi lưu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi API `PATCH /profile/phone` dùng mapper ghi đè toàn bộ entity từ request chỉ chứa `phone` (nên các trường không truyền vào bị gán `null` hoặc `Set.of()`), test chỉ viết `assertThat(updated.phone()).isEqualTo("0909123456")` sẽ **PASS** ngay trong khi `email` và `roles` của người dùng đã bị xóa sạch trong DB!
+          - **Thiếu sót cốt lõi:** Thiếu kiểm tra **Frame Invariant** — tức là mọi trường không nằm trong phạm vi cập nhật bắt buộc phải giữ nguyên giá trị ban đầu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.Set;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class PartialUpdateFrameInvariantTest {
+
+              record UserProfile(String userId, String phone, String email, Set<String> roles) {
+                  UserProfile withPhone(String newPhone) {
+                      return new UserProfile(userId, newPhone, email, roles);
+                  }
+              }
+
+              static class ProfileService {
+                  private final Map<String, UserProfile> store = new HashMap<>();
+                  void save(UserProfile profile) { store.put(profile.userId(), profile); }
+
+                  UserProfile updatePhone(String userId, String newPhone) {
+                      UserProfile current = store.get(userId);
+                      // Nếu có bug ghi đè null: new UserProfile(userId, newPhone, null, Set.of()) -> test bắt ngay
+                      UserProfile updated = current.withPhone(newPhone);
+                      store.put(userId, updated);
+                      return updated;
+                  }
+              }
+
+              @Test
+              void shouldUpdateOnlyPhoneAndPreserveEmailAndRoles() {
+                  var service = new ProfileService();
+                  var initial = new UserProfile("U-1", "0901000111", "alice@example.com", Set.of("USER", "BILLING_ADMIN"));
+                  service.save(initial);
+
+                  UserProfile actual = service.updatePhone("U-1", "0909888777");
+
+                  // Tạo bản kỳ vọng giữ nguyên toàn bộ trường bất biến từ initial và chỉ đổi phone
+                  UserProfile expected = new UserProfile("U-1", "0909888777", initial.email(), initial.roles());
+
+                  assertThat(actual)
+                          .as("Cập nhật số điện thoại không được làm mất email hay quyền truy cập")
+                          .usingRecursiveComparison()
+                          .isEqualTo(expected);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=PartialUpdateFrameInvariantTest
+            ```
+          - **Thử nghiệm phá lỗi:** Đổi dòng tạo `updated` thành `new UserProfile(userId, newPhone, null, Set.of())`; `usingRecursiveComparison().isEqualTo(expected)` sẽ báo chính xác hai trường bị ghi đè mất: `email` (`null` vs `"alice@example.com"`) và `roles` (`[]` vs `["USER", "BILLING_ADMIN"]`).
+          - **Case biên tự thử:** Mở rộng với trường `updatedAt` thay đổi tự động khi cập nhật từng phần — kết hợp `ignoringFields("updatedAt")` với kiểm tra `updatedAt` tiến về sau `initialUpdatedAt`.
+        readmeRelated: {anchorList: []}
+  - groupID: 10
+    groupName: "Tránh assertion mong manh và lỗi bỏ sót hành vi"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng gửi thông báo trả danh sách lỗi xác thực cho nhiều trường; test ghép danh sách thành chuỗi rồi so sánh nguyên văn, nên mỗi lần thứ tự kiểm tra thay đổi là test đỏ dù tập lỗi không đổi. Nhóm cần xác định thứ tự có phải yêu cầu nghiệp vụ và cách kiểm tra nội dung thông báo tránh mong manh."
+        resolve: "Xác nhận với nghiệp vụ rằng tập lỗi xác thực không cam kết thứ tự cố định, rồi bỏ cách nối chuỗi nguyên văn để chuyển sang khẳng định trên collection các đối tượng lỗi bằng containsExactlyInAnyOrder(...) hoặc extracting(Error::field, Error::code).containsExactlyInAnyOrder(...). Kiểm tra mã lỗi cấu trúc thay cho câu chữ nối ghép giúp test bền vững trước thay đổi thứ tự duyệt hoặc chỉnh sửa văn phong."
+        knowledge: "Assertion mong manh phát sinh khi test áp đặt ràng buộc chặt hơn hợp đồng nghiệp vụ (như ép thứ tự cố định hoặc định dạng chuỗi nối cho một tập hợp lỗi không có thứ tự). Khẳng định đúng cấp độ cấu trúc dữ liệu giảm lỗi giả khi bảo trì mã."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Nghiệp vụ validation chỉ yêu cầu trả về *đủ tập lỗi của các trường không hợp lệ*, không cam kết thứ tự kiểm tra. Tuy nhiên test lại nối chuỗi hoặc viết `containsExactly(...)` cứng thứ tự, khiến chỉ cần đổi thứ tự hai câu `if` trong validator (hoặc sửa dấu chấm phẩy trong câu chữ) là test vỡ hàng loạt.
+          - **Phản ví dụ assertion mong manh:**
+            ```java
+            // SAI: ép thứ tự cố định và câu chữ ghép chuỗi dễ vỡ khi refactor validator
+            assertThat(validator.validateFormatted(req))
+                    .isEqualTo("channel: INVALID_CHANNEL; recipient: BLANK_RECIPIENT");
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.util.ArrayList;
+          import java.util.List;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.tuple;
+
+          class ValidationErrorsResilientAssertionTest {
+
+              record ValidationError(String field, String code, String humanMessage) {}
+              record NotificationCommand(String recipient, String channel) {}
+
+              static class NotificationValidator {
+                  List<ValidationError> validate(NotificationCommand cmd) {
+                      List<ValidationError> errors = new ArrayList<>();
+                      // Thứ tự các khối if có thể thay đổi sau refactor mà không đổi nghĩa nghiệp vụ
+                      if (cmd.channel() == null || !cmd.channel().equals("EMAIL")) {
+                          errors.add(new ValidationError("channel", "INVALID_CHANNEL", "Kênh gửi không hợp lệ"));
+                      }
+                      if (cmd.recipient() == null || cmd.recipient().isBlank()) {
+                          errors.add(new ValidationError("recipient", "REQUIRED_FIELD", "Người nhận bắt buộc"));
+                      }
+                      return errors;
+                  }
+              }
+
+              @Test
+              void shouldVerifyStructuredErrorPairsIgnoringOrderAndCopyWording() {
+                  var validator = new NotificationValidator();
+                  var invalidCmd = new NotificationCommand(" ", "SMS");
+
+                  List<ValidationError> errors = validator.validate(invalidCmd);
+
+                  // Khẳng định tập cặp (field, code) đầy đủ nhưng không phụ thuộc thứ tự duyệt hay wording câu chữ
+                  assertThat(errors)
+                          .extracting(ValidationError::field, ValidationError::code)
+                          .containsExactlyInAnyOrder(
+                                  tuple("recipient", "REQUIRED_FIELD"),
+                                  tuple("channel", "INVALID_CHANNEL")
+                          );
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=ValidationErrorsResilientAssertionTest
+            ```
+          - **Kiểm chứng độ bền khi refactor:** Đảo vị trí hai khối `if` trong `validate(...)` và đổi nội dung tiếng Việt trong `humanMessage`; test vẫn xanh vì hợp đồng `(field, code)` không đổi, nhưng sẽ fail ngay nếu thiếu 1 lỗi hoặc thêm nhầm lỗi thứ 3.
+          - **Case biên tự thử:** Thêm trường hợp hợp lệ `new NotificationCommand("a@b.com", "EMAIL")` và kiểm tra `assertThat(errors).isEmpty()`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một test dùng AssertJ so sánh hai đối tượng entity có quan hệ lồng nhau theo mọi trường; thay đổi lazy loading của ORM khiến test ném ngoại lệ ở thuộc tính không liên quan đến hành vi cần kiểm chứng. Nhóm cần đánh giá phạm vi object graph trong assertion và dữ liệu nên được biểu diễn tại ranh giới test."
+        resolve: "Tránh truyền thẳng entity ORM chứa proxy lazy loading vào phép so sánh toàn đồ thị trong assertion; chuyển sang kiểm tra ở ranh giới DTO đầu ra của nghiệp vụ hoặc dùng comparingOnlyFields(...) / extracting(...) của AssertJ chỉ nhắm vào các trường thuộc hợp đồng của bài kiểm thử hiện tại. Khi cần kiểm chứng liên kết quan hệ ở tầng lưu trữ, truy vấn rõ trường liên kết thay vì duyệt cả cây entity."
+        knowledge: "So sánh toàn bộ đồ thị entity ghép chặt bộ test vào chiến lược nạp dữ liệu (lazy/eager loading) của ORM. Giới hạn phạm vi assertion đúng tại ranh giới hợp đồng hành vi giúp test miễn nhiễm với các thay đổi tối ưu truy vấn bên dưới."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** `usingRecursiveComparison()` không giới hạn trường sẽ đi đệ quy qua mọi field của ORM entity, chạm thẳng vào các collection/association đang được cấu hình `FetchType.LAZY`. Khi phiên làm việc Hibernate/JPA đã đóng (hoặc lazy proxy chưa khởi tạo), phép so sánh chạm vào thuộc tính quan hệ không liên quan và nổ `LazyInitializationException`!
+          - **Vấn đề ghép chặt kiến trúc:** Hành vi cần test chỉ nằm ở trạng thái/tổng tiền hóa đơn, nhưng assertion lại buộc tầng persistence phải `EAGER` load cả đồ thị `customer -> organization -> auditLogs`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import java.util.List;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrmLazyGraphBoundaryAssertionTest {
+
+              static class LazyInitializationException extends RuntimeException {
+                  LazyInitializationException(String msg) { super(msg); }
+              }
+
+              // Mô phỏng ORM entity có quan hệ lazy nổ exception nếu duyệt ngoài session
+              static class InvoiceEntity {
+                  final String id;
+                  final String status;
+                  final BigDecimal total;
+                  private final boolean sessionOpen;
+
+                  InvoiceEntity(String id, String status, BigDecimal total, boolean sessionOpen) {
+                      this.id = id;
+                      this.status = status;
+                      this.total = total;
+                      this.sessionOpen = sessionOpen;
+                  }
+
+                  List<String> getAuditHistoryLazy() {
+                      if (!sessionOpen) {
+                          throw new LazyInitializationException("No session when accessing auditHistory");
+                      }
+                      return List.of("CREATED");
+                  }
+              }
+
+              // Ranh giới DTO phẳng đại diện hợp đồng của hành vi đóng hóa đơn
+              record InvoiceSummaryDto(String id, String status, BigDecimal total) {
+                  static InvoiceSummaryDto from(InvoiceEntity e) {
+                      return new InvoiceSummaryDto(e.id, e.status, e.total);
+                  }
+              }
+
+              @Test
+              void shouldScopeAssertionsToContractBoundaryInsteadOfFullOrmGraph() {
+                  InvoiceEntity closedSessionEntity = new InvoiceEntity("INV-1", "PAID", new BigDecimal("99000"), false);
+
+                  // Cách 1 (Khuyến nghị): Kiểm tra tại ranh giới DTO đầu ra, tách khỏi proxy ORM
+                  InvoiceSummaryDto dto = InvoiceSummaryDto.from(closedSessionEntity);
+                  assertThat(dto)
+                          .usingRecursiveComparison()
+                          .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                          .isEqualTo(new InvoiceSummaryDto("INV-1", "PAID", new BigDecimal("99000.00")));
+
+                  // Cách 2: Khi thao tác trực tiếp trên object có field lazy, giới hạn comparingOnlyFields hoặc returns
+                  assertThat(closedSessionEntity)
+                          .usingRecursiveComparison()
+                          .comparingOnlyFields("id", "status")
+                          .isEqualTo(new InvoiceEntity("INV-1", "PAID", new BigDecimal("99000"), true));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=OrmLazyGraphBoundaryAssertionTest
+            ```
+          - **Quan sát ranh giới nguy hiểm:** Nếu gọi `closedSessionEntity.getAuditHistoryLazy()` (tức tương đương AssertJ tự gọi getter mọi field không loại trừ), test văng `LazyInitializationException`; giới hạn qua DTO ranh giới hoặc `comparingOnlyFields(...)` loại bỏ hoàn toàn sự phụ thuộc vào chiến lược fetch của ORM.
+          - **Case biên tự thử:** Trong integration test thực với Spring Data JPA, tách riêng query test kiểm chứng khóa ngoại `findAuditIdsByInvoiceId("INV-1")` thay vì ép fetch toàn đồ thị entity.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một ứng dụng quản lý tài khoản phải không tạo bản ghi khi nhập sai mã xác thực; test chỉ khẳng định API trả mã lỗi và không kiểm tra dữ liệu đã được ghi. Người học cần xác định hành vi không xảy ra cần quan sát ở trạng thái hệ thống và cách assertion bảo vệ ràng buộc toàn vẹn."
+        resolve: "Sau bước khẳng định API trả mã lỗi từ chối (4xx), bổ sung assertion kiểm chứng trạng thái hệ thống không bị thay đổi: kiểm tra repository không tồn tại tài khoản mới (assertThat(accountRepo.findByEmail(email)).isEmpty()), số lượng bản ghi không đổi và không có sự kiện phụ nào (như gửi email kích hoạt) được phát ra. Áp dụng cho mọi kịch bản lỗi validation hoặc rollback giao dịch."
+        knowledge: "Phản hồi mã lỗi trên API không bảo đảm hệ thống chưa ghi dở dữ liệu trước khi ném ngoại lệ (ví dụ lỗi thiếu rollback giao dịch). Assertion kiểm chứng trạng thái âm tính (negative post-condition) bảo vệ tính toàn vẹn dữ liệu khi thao tác thất bại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Khi luồng đăng ký lưu tài khoản xuống DB trước rồi mới gọi bước kiểm tra mã OTP (hoặc quên annotation `@Transactional` rollback trên checked exception), nếu mã OTP sai, API vẫn trả HTTP `400` / ném ngoại lệ từ chối — nhưng bản ghi tài khoản mồ côi đã kịp nằm lại trong DB! Test chỉ kiểm tra mã lỗi trả về sẽ hoàn toàn mù trước bug mất toàn vẹn dữ liệu này.
+          - **Thiếu sót cốt lõi:** Bỏ quên **Negative Post-Condition Assertions** (kiểm chứng điều kiện *không được phép xảy ra* sau lỗi: không tăng số dòng DB, không có email mới trong repository, không phát event kích hoạt).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Optional;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          class NegativePostConditionAssertionTest {
+
+              static class InvalidOtpException extends RuntimeException {
+                  InvalidOtpException(String msg) { super(msg); }
+              }
+
+              static class AccountRepository {
+                  private final Map<String, String> accounts = new HashMap<>();
+                  void save(String email, String name) { accounts.put(email, name); }
+                  Optional<String> findByEmail(String email) { return Optional.ofNullable(accounts.get(email)); }
+                  long count() { return accounts.size(); }
+              }
+
+              static class AccountCreationService {
+                  private final AccountRepository repo;
+                  private final List<String> publishedEvents;
+
+                  AccountCreationService(AccountRepository repo, List<String> publishedEvents) {
+                      this.repo = repo;
+                      this.publishedEvents = publishedEvents;
+                  }
+
+                  void registerWithOtp(String email, String name, String otp) {
+                      // Phải validate trước (hoặc rollback giao dịch hoàn chỉnh) trước khi ghi state / phát event
+                      if (!"123456".equals(otp)) {
+                          throw new InvalidOtpException("Invalid OTP code");
+                      }
+                      repo.save(email, name);
+                      publishedEvents.add("ACCOUNT_CREATED:" + email);
+                  }
+              }
+
+              @Test
+              void shouldNeitherPersistAccountNorEmitSideEffectsWhenOtpIsInvalid() {
+                  var repo = new AccountRepository();
+                  repo.save("existing@example.com", "Existing User");
+                  List<String> events = new ArrayList<>();
+                  var service = new AccountCreationService(repo, events);
+
+                  long initialCount = repo.count();
+
+                  // 1. Khẳng định từ chối đúng ngoại lệ
+                  assertThatThrownBy(() -> service.registerWithOtp("new@example.com", "New User", "000000"))
+                          .isInstanceOf(InvalidOtpException.class);
+
+                  // 2. Negative post-conditions: bảo vệ tính toàn vẹn dữ liệu & không phát sinh tác dụng phụ
+                  assertThat(repo.findByEmail("new@example.com"))
+                          .as("Không được tạo bản ghi mới khi OTP sai")
+                          .isEmpty();
+                  assertThat(repo.count())
+                          .as("Tổng số tài khoản trong DB phải giữ nguyên")
+                          .isEqualTo(initialCount);
+                  assertThat(events)
+                          .as("Không được phát sự kiện kích hoạt khi đăng ký thất bại")
+                          .isEmpty();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=NegativePostConditionAssertionTest
+            ```
+          - **Tái hiện lỗi ghi dở:** Đưa dòng `repo.save(email, name);` lên trước `if (!"123456".equals(otp))`; dù `assertThatThrownBy` vẫn PASS, các assertion âm tính phía sau sẽ fail ngay và chỉ ra tài khoản `"new@example.com"` đã bị ghi lọt xuống DB.
+          - **Case biên tự thử:** Kiểm tra trường hợp tái đăng ký đúng email `"existing@example.com"` với OTP sai để bảo đảm tài khoản hiện có cũng không bị ghi đè hay xóa nhầm.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một test cho hàm xác minh chữ ký số đặt trong khối bắt ngoại lệ rồi chỉ gọi fail khi catch đúng loại lỗi mong đợi; khi phương thức không ném gì, test vẫn xanh vì không có assertion sau lời gọi. Nhóm cần nhận diện đường thực thi thiếu kiểm chứng và mô tả kết quả mong đợi một cách không mơ hồ."
+        resolve: "Xóa bỏ mẫu try-catch thủ công dễ tạo nhánh chạy không có assertion; dùng cơ chế khai báo tường minh của JUnit/AssertJ tùy theo kịch bản: nếu chữ ký sai phải ném lỗi thì dùng assertThrows(...) / assertThatThrownBy(...), còn nếu chữ ký hợp lệ không được ném lỗi và phải trả về true thì dùng assertDoesNotThrow(...) kết hợp assertTrue(isValid). Áp dụng nhằm loại bỏ mọi nhánh thực thi im lặng."
+        knowledge: "Khối try-catch tự viết trong test dễ dẫn đến lỗi silent pass (xanh giả) khi ngoại lệ không xảy ra hoặc kiểm tra đặt nhầm nhánh. Các API assertion ngoại lệ chuẩn bảo đảm bài test chỉ xanh khi đúng điều kiện mong đợi thực sự xảy ra."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Viết `try { verify(sig); } catch (InvalidSignatureException e) { fail(...); }` hoặc ngược lại `try { verify(badSig); fail("Expected exception"); } catch (InvalidSignatureException e) {}` rất dễ trượt qua một nhánh không có assertion (hoặc viết nhầm `fail()` vào khối `catch` khiến test lặng lẽ pass khi hàm trả về bình thường mà không hề kiểm chứng giá trị trả về hay loại ngoại lệ!).
+          - **Phản ví dụ nhánh im lặng (Silent Pass Bug):**
+            ```java
+            // SAI: Khi hàm xác minh chữ ký SAI nhưng lại trả về true không ném lỗi, test vẫn XANH!
+            try {
+                verifier.verifyOrThrow("tampered-payload", "bad-sig");
+            } catch (InvalidSignatureException e) {
+                fail("Should not happen or wrong branch"); // đặt nhầm -> không ném lỗi = PASS im lặng!
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+          import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+
+          class DeclarativeExceptionBranchTest {
+
+              static class InvalidSignatureException extends RuntimeException {
+                  InvalidSignatureException(String msg) { super(msg); }
+              }
+
+              static class SignatureVerifier {
+                  boolean verify(String payload, String signature) {
+                      if (!("sig:" + payload).equals(signature)) {
+                          throw new InvalidSignatureException("Signature mismatch for payload");
+                      }
+                      return true;
+                  }
+              }
+
+              private final SignatureVerifier verifier = new SignatureVerifier();
+
+              @Test
+              void shouldExplicitlyFailIfTamperedSignatureDoesNotThrow() {
+                  // Khai báo dứt khoát: BẮT BUỘC phải ném InvalidSignatureException; nếu chạy êm -> FAIL ngay
+                  assertThatThrownBy(() -> verifier.verify("order=100", "wrong-sig"))
+                          .isInstanceOf(InvalidSignatureException.class)
+                          .hasMessageContaining("Signature mismatch");
+              }
+
+              @Test
+              void shouldExplicitlyVerifyValidSignatureDoesNotThrowAndReturnsTrue() {
+                  // Khai báo dứt khoát: KHÔNG được ném ngoại lệ VÀ kết quả trả về phải là true
+                  boolean valid = assertDoesNotThrow(() -> verifier.verify("order=100", "sig:order=100"));
+                  assertThat(valid).isTrue();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=DeclarativeExceptionBranchTest
+            ```
+          - **Kiểm chứng triệt tiêu Silent Pass:** Sửa `verify(...)` thành `return true;` (bỏ kiểm tra chữ ký); `shouldExplicitlyFailIfTamperedSignatureDoesNotThrow` sẽ fail ngay với thông báo `Expecting code to raise a throwable.` — không còn nhánh thực thi im lặng nào lọt qua được.
+          - **Case biên tự thử:** Thử với `signature == null` để đảm bảo không vô tình ném `NullPointerException` thay vì `InvalidSignatureException`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một nhóm đang chuyển bộ test JUnit sang AssertJ; các bài test cũ lạm dụng so sánh chuỗi toString của cả object, khiến refactor cấu trúc hiển thị làm hàng trăm test vỡ dù dữ liệu nghiệp vụ không đổi. Người học cần xác định ranh giới kiểm tra giá trị, tính dễ đọc và khả năng bảo trì assertion về lâu dài."
+        resolve: "Loại bỏ assertion dựa trên chuỗi toString() của đối tượng miền nghiệp vụ; trong quá trình di trú sang AssertJ, chuyển sang returns(...), extracting(...), satisfies(...) hoặc usingRecursiveComparison().comparingOnlyFields(...) để kiểm tra trực tiếp từng thuộc tính nghiệp vụ có kiểu dữ liệu rõ ràng. Chỉ giữ khẳng định chuỗi khi đầu ra bản chất là định dạng văn bản thuộc yêu cầu người dùng."
+        knowledge: "Phương thức toString() phục vụ gỡ lỗi chứ không phải hợp đồng dữ liệu ổn định; dựa vào toString() làm test mong manh trước mọi chỉnh sửa hiển thị. Assertion theo thuộc tính kiểu tĩnh của AssertJ vừa dễ đọc vừa giúp tái cấu trúc mã nguồn an toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Test dùng `assertEquals("Order[id=O1, amount=100.00, status=NEW]", order.toString())`. `toString()` sinh ra để ghi log gỡ lỗi (IDE generate hoặc Lombok `@ToString`), không phải hợp đồng dữ liệu ổn định. Chỉ cần thêm 1 trường mới, đổi tên lớp thành `record` hay đổi dấu `[` thành `{` là hàng trăm test đồng loạt đỏ dù logic nghiệp vụ không hề thay đổi.
+          - **Ranh giới áp dụng:** Chỉ dùng so sánh chuỗi khi hàm thực sự tạo ra văn bản đầu ra thuộc hợp đồng người dùng (ví dụ biên lai CSV, mẫu email); với đối tượng miền, luôn assert trên các thuộc tính có kiểu tĩnh (`String`, `BigDecimal`, `enum`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (JUnit 5 + AssertJ)
+          ```java
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.from;
+
+          class DomainPropertyOverToStringTest {
+
+              enum OrderStatus { NEW, CONFIRMED }
+
+              static class Order {
+                  private final String id;
+                  private final BigDecimal amount;
+                  private final OrderStatus status;
+
+                  Order(String id, BigDecimal amount, OrderStatus status) {
+                      this.id = id;
+                      this.amount = amount;
+                      this.status = status;
+                  }
+
+                  String getId() { return id; }
+                  BigDecimal getAmount() { return amount; }
+                  OrderStatus getStatus() { return status; }
+
+                  @Override
+                  public String toString() {
+                      // Định dạng gỡ lỗi có thể đổi tự do khi thêm field mới hay đổi style log
+                      return "Order{id='" + id + "', amount=" + amount + ", status=" + status + "}";
+                  }
+              }
+
+              @Test
+              void shouldAssertTypedDomainPropertiesInsteadOfFragileToString() {
+                  var order = new Order("ORD-1", new BigDecimal("100.00"), OrderStatus.CONFIRMED);
+
+                  // Tách khỏi toString(): dùng returns(..., from(...)) và satisfies(...) an toàn khi refactor
+                  assertThat(order)
+                          .returns("ORD-1", from(Order::getId))
+                          .returns(OrderStatus.CONFIRMED, from(Order::getStatus))
+                          .satisfies(o -> assertThat(o.getAmount()).isEqualByComparingTo("100"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Biên dịch & Chạy kiểm thử:**
+            ```bash
+            mvn test -Dtest=DomainPropertyOverToStringTest
+            ```
+          - **Kiểm chứng an toàn refactor:** Đổi định dạng trong `toString()` (hoặc chuyển class thành Java `record` và giữ tên getter); bài test kiểm chứng qua thuộc tính kiểu tĩnh hoàn toàn không bị vỡ, đồng thời vẫn bắt ngay sai lệch ở `id`, `status` hoặc `amount` (và còn hỗ trợ IDE Rename/Find Usages).
+          - **Case biên tự thử:** Thử viết lại assertion trên tập `List<Order>` dùng `extracting(Order::getId, Order::getStatus)` kết hợp `tuple(...)` khi di trú một bộ test danh sách từ `toString()`.
+        readmeRelated: {anchorList: []}

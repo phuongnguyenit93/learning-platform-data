@@ -1,0 +1,1171 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Hệ sinh thái Sản phẩm Thông báo Kakao"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt mục đích của Kakao Login, Talk Message, Share, Channel và Alimtalk trước khi chọn giải pháp thông báo cho ứng dụng như thế nào?"
+        knowledge: "Phân định ranh giới từng sản phẩm Kakao: Kakao Login (OAuth 2.0 xác thực và xin scope người dùng), Talk Message (gửi tin nhân danh người dùng đã cấp quyền `talk_message` cho bản thân hoặc bạn bè theo giới hạn chính sách), Share (người dùng chủ động chia sẻ nội dung qua SDK), Channel (kênh chính thức doanh nghiệp–người dùng) và Alimtalk (tin thông báo nghiệp vụ theo template duyệt trước qua nhà cung cấp trung gian tới số điện thoại)."
+        answer: |
+          **Trả lời trực diện:** Năm sản phẩm này phục vụ các vai trò tách biệt từ **xác thực người dùng**, **tương tác cá nhân do user kích hoạt**, tới **kênh thông báo doanh nghiệp (B2C)**; chọn đúng ngay từ đầu tránh vi phạm chính sách Kakao và tránh tắc quy trình duyệt quyền.
+
+          ### Bảng phân biệt 5 sản phẩm trong hệ sinh thái Kakao
+          | Sản phẩm | Mục đích cốt lõi | Tác nhân kích hoạt & Định danh | Điều kiện chính |
+          | --- | --- | --- | --- |
+          | **Kakao Login** | Xác thực OAuth 2.0 & lấy hồ sơ/đồng ý scope | Người dùng đăng nhập | Cấu hình App + `redirect_uri` + scope |
+          | **Talk Message** | Gửi tin *nhân danh chính người dùng* cho bản thân hoặc bạn bè | OAuth `access_token` của user | Scope `talk_message` (+ `friends`), duyệt quyền nghiêm ngặt |
+          | **Kakao Share** | Người dùng bấm nút chia sẻ nội dung lên phòng chat | Người dùng thao tác ở Client SDK | Phải do user chủ động kích hoạt ở client |
+          | **Kakao Channel** | Trang/kênh chính thức của doanh nghiệp trên KakaoTalk | Thương hiệu doanh nghiệp | Đăng ký Business Channel làm nền tảng Biz Message |
+          | **Alimtalk** | Thông báo giao dịch tự động từ hệ thống tới SĐT | Backend qua Nhà cung cấp trung gian (Authorized Dealer) | Gắn Channel + Template đã duyệt, không quảng cáo |
+
+          ### Ví dụ minh họa
+          - Muốn cho khách hàng đăng nhập nhanh bằng tài khoản Kakao → **Kakao Login**.
+          - Muốn khách bấm nút "Giới thiệu sản phẩm cho bạn bè" → **Kakao Share**.
+          - Muốn backend tự gửi OTP, xác nhận đơn hàng tới SĐT khách hàng → **Alimtalk** (gắn **Kakao Channel**).
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy kinh điển:** Nhiều đội nhầm lẫn xin quyền **Talk Message** để backend gửi thông báo xác nhận đơn hàng hàng loạt cho khách — điều này bị Kakao từ chối kiểm duyệt và bị giới hạn đối tượng/token người dùng; thông báo B2C tự động phải đi qua **Alimtalk**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nghiệp vụ yêu cầu gửi thông báo tự động đến khách hàng, bạn sẽ xác định sản phẩm Kakao nào thực sự cho phép luồng gửi đó ra sao?"
+        knowledge: "Phân biệt mô hình gửi system-to-user (A2P) với user-initiated: Talk Message bị ràng buộc chặt bởi OAuth token người dùng và giới hạn ngữ cảnh/đối tượng, không dùng làm kênh phát thông báo hệ thống đại trà; thông báo giao dịch tự động từ backend tới khách hàng theo số điện thoại thuộc phạm vi Alimtalk (Kakao Biz Message) gắn Kakao Channel và template được duyệt."
+        answer: |
+          **Trả lời trực diện:** Đối với luồng **system-to-user (A2P)** tự động gửi thông báo nghiệp vụ (như OTP, trạng thái đơn hàng, nhắc lịch hẹn) từ backend tới khách hàng, sản phẩm hợp lệ và được thiết kế cho mục đích này là **Alimtalk** (thuộc Kakao Biz Message gắn Kakao Channel và template đã phê duyệt), **không phải** Talk Message hay Share.
+
+          ### Tiêu chí xác định sản phẩm phù hợp cho luồng gửi tự động
+          - **Xác định danh tính người gửi & người nhận:** Nếu hệ thống gửi dưới danh nghĩa *doanh nghiệp* tới *số điện thoại* khách hàng (kể cả khách chưa từng đăng nhập Kakao Login vào app), chỉ **Alimtalk** đáp ứng được.
+          - **Kiểm tra tính chất nội dung:**
+            - Tin giao dịch / thông tin phát sinh trực tiếp từ hành động của khách (xác nhận đơn, biên lai, mã xác thực) → **Alimtalk** (không cần kết bạn Channel trước).
+            - Tin quảng cáo / khuyến mãi tiếp thị → thuộc nhóm **Friendtalk** (yêu cầu người dùng đã thêm Kakao Channel và tuân thủ khung giờ chống spam).
+          - **Loại trừ Talk Message cho A2P:** Talk Message đòi hỏi OAuth `access_token` còn hạn của từng cá nhân và chỉ phù hợp kịch bản cá nhân tự nhắc mình hoặc gửi cho bạn bè đã cùng cấp quyền.
+
+          ### Ví dụ minh họa
+          Một sàn TMĐT cần báo *"Đơn hàng #9021 đã giao thành công"* qua KakaoTalk: backend phát sự kiện tới Adapter gọi nhà cung cấp **Alimtalk** với `senderKey` của Kakao Channel sàn, `templateCode` đã duyệt và số điện thoại người nhận (kèm fallback SMS nếu số chưa cài KakaoTalk).
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Điều kiện tiên quyết khi ước lượng thời gian triển khai:** Tích hợp Alimtalk cần đăng ký Business Channel, ký hợp đồng với **Authorized Messaging Provider** và chờ **duyệt template** — không thể chỉ tạo app trên Kakao Developers rồi gọi API ngay trong ngày như test Kakao Login.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt một hành động chia sẻ do người dùng chủ động thực hiện với một thông báo hệ thống gửi tự động như thế nào?"
+        knowledge: "Khác biệt về tác nhân kích hoạt, cơ chế kiểm soát và tuân thủ chính sách: hành động chia sẻ (Kakao Talk Share) xảy ra ở client khi người dùng bấm nút và tự chọn người nhận, không thể chạy nền tự động; còn thông báo hệ thống phát sinh từ sự kiện backend, có kiểm toán, kiểm soát tốc độ và chịu quy định chống spam/phê duyệt template."
+        answer: |
+          **Trả lời trực diện:** **Chia sẻ (Kakao Talk Share)** là hành động **do người dùng chủ động kích hoạt tại client** (tự bấm nút và tự chọn phòng chat nhận), còn **thông báo hệ thống (Alimtalk / Biz Message)** là sự kiện **chạy nền từ backend** tới người nhận xác định trước, chịu kiểm soát template, hạn mức tốc độ, chi phí và nhật ký kiểm toán.
+
+          ### Bảng so sánh User-Initiated Share vs System Notification
+          | Tiêu chí | Chia sẻ chủ động (Kakao Share) | Thông báo hệ thống (Alimtalk) |
+          | --- | --- | --- |
+          | **Nơi kích hoạt** | Client (Mobile SDK / Web JS SDK) ngay khi user bấm nút | Backend worker khi có sự kiện nghiệp vụ (đặt đơn, OTP) |
+          | **Quyền chọn người nhận** | Chính người dùng chọn bạn bè/nhóm chat trong KakaoTalk | Hệ thống định tuyến qua SĐT từ dữ liệu giao dịch |
+          | **Khả năng tự động hóa & Retry** | Không (nếu user đóng hộp thoại thì hủy luôn) | Có hàng đợi, idempotency key, retry, callback trạng thái và fallback SMS |
+          | **Kiểm soát nội dung & Chi phí** | Template Share trên console hoặc tham số truyền từ app; thường miễn phí | Phải duyệt trước nội dung template giao dịch; tính phí theo từng tin gửi |
+
+          ### Ví dụ minh họa
+          - Nút *"Chia sẻ mã giới thiệu cho bạn bè"* trên màn hình app → gọi Kakao Share SDK ngay trên sự kiện `onClick`.
+          - Sự kiện *"Thanh toán thành công"* sau webhook ngân hàng lúc 02:00 sáng → backend gửi qua Alimtalk không phụ thuộc app đang mở.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy vi phạm chính sách:** Tuyệt đối không tìm cách tự động hóa UI hoặc dùng Talk Message để giả lập phát tin hàng loạt thay cho kênh doanh nghiệp — Kakao sẽ khóa ứng dụng hoặc thu hồi quyền API ngay khi phát hiện lưu lượng bất thường.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kakao Login, Phân quyền và Quản lý Token"
+    questions:
+      - index: 0
+        question: "Khi thiết kế đăng nhập bằng Kakao Login, bạn sẽ xác định các quyền truy cập tối thiểu mà ứng dụng cần yêu cầu ra sao?"
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (least privilege) với OAuth 2.0 scope trên Kakao Developers (ví dụ `profile_nickname`, `account_email`, `talk_message`, `friends`): chỉ yêu cầu scope thực sự phục vụ tính năng hiện hữu, phân biệt mục bắt buộc và tùy chọn (Dynamic Consent) để giảm tỷ lệ người dùng từ chối và đáp ứng thẩm định quyền của Kakao."
+        answer: |
+          **Trả lời trực diện:** Ta áp dụng nguyên tắc **đặc quyền tối thiểu (Least Privilege)** kết hợp **phân tách đồng thuận bắt buộc và tùy chọn**: chỉ xin các OAuth 2.0 scope thực sự cần ngay cho bước tạo tài khoản (như `profile_nickname`, `account_email` nếu cần), và dời các quyền nhạy cảm (như `talk_message`, `friends`) sang **cấp quyền bổ sung (Dynamic Consent)** khi người dùng kích hoạt tính năng liên quan.
+
+          ### Cách xác định và phân loại Scope trên Kakao Developers
+          - **Quyền cốt lõi cho đăng nhập (Required):** Chỉ bao gồm định danh cơ bản (`openid` hoặc user ID nội bộ từ Kakao) và trường tối thiểu phục vụ nhận diện tài khoản; không xin giới tính, ngày sinh, số điện thoại nếu nghiệp vụ không dùng ngay.
+          - **Quyền tùy chọn / bổ sung theo ngữ cảnh (Optional / Incremental):** Đặt ở trạng thái tùy chọn trên màn hình đồng thuận hoặc chỉ gọi xin thêm `scope=talk_message` tại thời điểm người dùng bật tùy chọn *"Nhận nhắc nhở qua KakaoTalk"*.
+          - **Tuân thủ quy trình kiểm duyệt của Kakao:** Một số scope nhạy cảm (email bắt buộc, số điện thoại, `friends`, `talk_message`) đòi hỏi ứng dụng phải chứng minh mục đích sử dụng hợp pháp trong quá trình xét duyệt (App Review).
+
+          ### Ví dụ minh họa
+          Thay vì gửi ngay lúc đăng nhập:
+          `scope=profile_nickname,account_email,phone_number,friends,talk_message` (dễ làm người dùng bỏ qua màn hình đồng ý), chỉ gửi `scope=profile_nickname` lúc đăng nhập; khi user vào Cài đặt bật thông báo cá nhân mới điều hướng xin thêm `scope=talk_message`.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không bao giờ tin rằng người dùng đã cấp đủ mọi scope bạn yêu cầu:** Kakao cho phép người dùng bỏ tích các mục tùy chọn trên màn hình OAuth consent — backend bắt buộc phải đọc lại danh sách trường/scope thực tế trả về từ token hoặc endpoint `/v2/user/me`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức luồng cấp quyền và nhận token sau Kakao Login để không làm lộ thông tin xác thực trên client như thế nào?"
+        knowledge: "Luồng OAuth 2.0 Authorization Code (kèm `client_secret` và/hoặc PKCE): trình duyệt/app chỉ nhận `authorization_code` tạm thời qua `redirect_uri`, còn bước trao đổi code lấy `access_token`/`refresh_token` và gọi API nhạy cảm phải thực hiện ở backend server-to-server để không phơi bày `client_secret` hay `REST API key` đặc quyền trên client."
+        answer: |
+          **Trả lời trực diện:** Ta dùng chuẩn **OAuth 2.0 Authorization Code Flow** trong đó **client chỉ giữ vai trò chuyển hướng và nhận `authorization_code` dùng một lần**, còn toàn bộ bước **trao đổi code lấy `access_token`/`refresh_token`** (kèm `client_secret` và/hoặc PKCE `code_verifier`) và **lưu trữ token** phải thực hiện hoàn toàn ở **backend server-to-server**.
+
+          ### Phân chia trách nhiệm Client vs Backend
+          1. **Bước 1 (Client):** Điều hướng người dùng tới màn hình ủy quyền Kakao (`/oauth/authorize`) với `client_id` (REST API key công khai), `redirect_uri`, `response_type=code`, `state` (và `code_challenge` nếu dùng PKCE).
+          2. **Bước 2 (Callback về Backend hoặc Client chuyển tiếp code):** Nhận `code` ngắn hạn; không bao giờ đặt `client_secret` hoặc `Admin Key` trong mã nguồn JavaScript/Android/iOS.
+          3. **Bước 3 (Backend Server-to-Server):** Backend gọi `POST /oauth/token` truyền `code`, `client_id`, `client_secret`, `redirect_uri`, nhận về `access_token` & `refresh_token`, mã hóa lưu ở server và chỉ trả về session cookie/JWT riêng của ứng dụng cho client.
+
+          ### Ví dụ minh họa
+          ```text
+          Browser/App ──(1. /oauth/authorize + state)──▶ Kakao Auth Server
+          Browser/App ◀──(2. redirect_uri?code=XYZ&state=...)── Kakao Auth Server
+          Browser/App ──(3. gửi code + state)──▶ App Backend ──(4. POST /oauth/token + client_secret)──▶ Kakao
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lộ `Admin Key` / `client_secret`:** Tuyệt đối không đưa Kakao `Admin Key` (vốn có quyền quản trị toàn app không cần user token) hay `client_secret` vào file `.apk`, bundle React/Vue hay log trình duyệt; nếu ứng dụng chỉ là SPA/mobile không có backend trung gian thì bắt buộc bật PKCE và không dùng các API đòi secret đặc quyền.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra và ràng buộc callback đăng nhập để ngăn nhầm phiên hoặc xử lý phản hồi không hợp lệ ra sao?"
+        knowledge: "Bảo vệ OAuth callback endpoint: sinh và xác minh tham số `state` ngẫu nhiên gắn chặt với phiên người dùng để chống CSRF/nhầm phiên, kiểm tra khớp `redirect_uri` đã đăng ký trong white-list, xử lý trường hợp phản hồi chứa `error`/`error_description` (người dùng hủy đồng ý) và bảo đảm `authorization_code` chỉ dùng một lần."
+        answer: |
+          **Trả lời trực diện:** Tại endpoint callback của Kakao Login, ta bắt buộc phải **xác minh tham số `state` ngẫu nhiên gắn với phiên/thiết bị gốc** để chống CSRF và nhầm phiên, **xử lý tường minh nhánh `error` khi người dùng từ chối**, và đảm bảo `redirect_uri` khớp chính xác whitelist cùng nguyên tắc **`authorization_code` chỉ tiêu thụ một lần**.
+
+          ### Các lớp kiểm tra bảo vệ OAuth Callback
+          - **1. Chống CSRF & Trộn phiên bằng `state`:** Trước khi redirect sang Kakao, backend sinh chuỗi ngẫu nhiên mật mã (`SecureRandom`, tối thiểu 128-bit) lưu vào session/Redis ngắn hạn (kèm ràng buộc người dùng/browser cookie), và **xóa ngay sau khi đối chiếu** tại callback (`MessageDigest.isEqual` chống timing attack). Nếu `state` thiếu, hết hạn hoặc không khớp → từ chối ngay (`400/403`).
+          - **2. Xử lý nhánh lỗi chuẩn OAuth (`error` / `error_description`):** Nếu người dùng bấm *"Hủy"* trên màn hình Kakao, callback nhận `?error=access_denied...` thay vì `code` → hiển thị thông báo thân thiện và quay về trang đăng nhập, không ném `NullPointerException` vì thiếu `code`.
+          - **3. Khớp chặt `redirect_uri` & Chống dùng lại `code`:** Luôn gửi `redirect_uri` cố định theo cấu hình backend ở cả hai bước authorize và exchange token, chỉ cho phép URL nằm trong whitelist của Kakao Developers.
+
+          ### Ví dụ minh họa
+          ```java
+          if (error != null) {
+              return redirectToLoginWithNotice("user_cancelled");
+          }
+          String expectedState = sessionStore.consumeState(sessionId); // Đọc và xóa 1 lần
+          if (expectedState == null || !expectedState.equals(receivedState)) {
+              throw new InvalidOAuthStateException("CSRF or expired login state");
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tấn công Login CSRF (Force Login):** Nếu bỏ qua kiểm tra `state`, kẻ tấn công có thể dùng link callback chứa `code` tài khoản của mình dụ nạn nhân bấm vào — khiến trình duyệt nạn nhân bị gắn nhầm vào tài khoản Kakao của kẻ tấn công và mọi dữ liệu nạn nhân nhập sau đó bị ghi vào tài khoản kẻ tấn công!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi người dùng không đồng ý một quyền truy cập tùy chọn, bạn sẽ giới hạn tính năng mà vẫn giữ trải nghiệm hợp lý như thế nào?"
+        knowledge: "Xử lý đồng thuận từng phần (granular/optional consent) trong Kakao Login: kiểm tra danh sách scope thực sự được cấp trong token/user-info thay vì giả định đủ mọi quyền; cho phép đăng nhập hoàn tất với các tính năng cốt lõi và chỉ gợi ý cấp bổ sung (incremental authorization) khi người dùng kích hoạt tính năng phụ thuộc quyền đó."
+        answer: |
+          **Trả lời trực diện:** Hệ thống phải hỗ trợ **hạ cấp tính năng duyên dáng (Graceful Degradation)**: kiểm tra chính xác tập `scope` thực sự được cấp sau khi lấy token (hoặc kiểm tra trường dữ liệu trả về khác `null`), vẫn cho phép người dùng hoàn tất đăng nhập vào các chức năng cốt lõi, và chỉ hiển thị **yêu cầu cấp quyền bổ sung (Incremental Authorization)** đúng lúc họ bấm dùng tính năng cần quyền đó.
+
+          ### Quy trình xử lý đồng thuận từng phần (Partial Consent)
+          1. **Kiểm tra scope thực cấp thay vì giả định:** Gọi endpoint kiểm tra scope hoặc đọc trường `scope` từ phản hồi token; lưu trạng thái quyền hiện có của user (ví dụ `hasEmailConsent=false`, `hasTalkMessageConsent=false`).
+          2. **Không chặn luồng chính:** Nếu thiếu `account_email` (tùy chọn), vẫn tạo phiên đăng nhập thành công và dùng luồng bổ sung email trong app nếu cần, thay vì báo lỗi *"Đăng nhập thất bại"* khó hiểu.
+          3. **Khóa đúng tính năng phụ thuộc & Xin quyền lại đúng ngữ cảnh:** Nếu thiếu `talk_message`, ẩn/tắt công tắc nhận tin qua Talk Message và hiển thị nút *"Kết nối KakaoTalk để nhận nhắc lịch"* kích hoạt lại luồng OAuth xin riêng scope thiếu.
+
+          ### Ví dụ minh họa
+          Một ứng dụng đặt lịch khám cho phép người dùng bỏ tích quyền `talk_message` lúc đăng nhập lần đầu. Khi họ đặt lịch xong và bấm *"Nhận nhắc lịch qua KakaoTalk"*, app kiểm tra `hasScope("talk_message") == false` → mở popup giải thích lợi ích rồi chuyển sang màn hình đồng thuận bổ sung của Kakao.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy gán chuỗi `"unknown"` hoặc `""` vào cột email khi user từ chối cấp email:** Dữ liệu giả này dễ gây trùng `UNIQUE(email)` hoặc làm backend cố gửi email tới địa chỉ rác — phải lưu `null` rõ ràng và đánh dấu trạng thái `emailVerified = false`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt access token và refresh token về thời hạn, phạm vi sử dụng và nguy cơ bị lộ như thế nào?"
+        knowledge: "Vai trò hai loại token trong Kakao Login: `access_token` có thời hạn ngắn, dùng trực tiếp trong header `Authorization: Bearer` khi gọi API tài nguyên; `refresh_token` có thời hạn dài hơn nhiều và chỉ dùng tại endpoint cấp lại token, nên nếu lộ `refresh_token` kẻ tấn công có thể duy trì truy cập kéo dài."
+        answer: |
+          **Trả lời trực diện:** Trong Kakao OAuth 2.0, **`access_token`** là vé truy cập ngắn hạn (vài giờ) dùng trực tiếp để gọi các API tài nguyên của user, còn **`refresh_token`** là khóa cấp lại dài hạn (hàng tuần/tháng) chỉ gửi tới endpoint làm mới token — vì vậy lộ `refresh_token` nguy hiểm hơn nhiều do cho phép duy trì quyền chiếm đoạt kéo dài.
+
+          ### Bảng so sánh Access Token vs Refresh Token trong Kakao
+          | Tiêu chí | `access_token` | `refresh_token` |
+          | --- | --- | --- |
+          | **Thời hạn sống (TTL)** | Ngắn (thường tính bằng giờ) | Dài (tính bằng tuần/tháng; gần hết hạn mới được cấp lại token mới) |
+          | **Nơi gửi & Phạm vi dùng** | Gửi kèm header `Authorization: Bearer` tới API tài nguyên (`/v2/user/me`, Talk Message) | **Chỉ** gửi tới endpoint `/oauth/token` (`grant_type=refresh_token`) ở server |
+          | **Mức độ rủi ro khi bị lộ** | Kẻ tấn công dùng được cho tới khi `access_token` hết hạn hoặc bị thu hồi | Kẻ tấn công liên tục tự xin `access_token` mới để duy trì phiên lâu dài |
+          | **Chiến lược bảo vệ** | Lưu server/memory ngắn hạn, không ghi log | Mã hóa mạnh khi lưu DB, tuyệt đối không đẩy ra client/trình duyệt |
+
+          ### Ví dụ minh họa
+          ```http
+          # Access token dùng gọi API tài nguyên:
+          GET https://kapi.kakao.com/v2/user/me
+          Authorization: Bearer {ACCESS_TOKEN}
+
+          # Refresh token chỉ dùng giữa Backend và máy chủ OAuth để lấy access_token mới:
+          POST https://kauth.kakao.com/oauth/token  (grant_type=refresh_token&refresh_token=...)
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý đặc thù của Kakao khi làm mới token:** Kakao chỉ cấp lại `refresh_token` mới trong phản hồi nếu `refresh_token` hiện tại còn dưới ngưỡng thời hạn (ví dụ còn dưới 1 tháng), còn không phản hồi chỉ chứa `access_token` mới! Code backend phải kiểm tra `if (resp.refreshToken() != null)` trước khi ghi đè vào DB, nếu không sẽ vô tình ghi đè `null` làm mất luôn `refresh_token` đang còn hạn!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi access token hết hạn, bạn sẽ thiết kế quá trình làm mới hoặc yêu cầu người dùng xác thực lại dựa trên trạng thái thực tế ra sao?"
+        knowledge: "Cơ chế làm mới token theo ngưỡng thời gian hết hạn hoặc phản hồi `401`: dùng `refresh_token` gọi endpoint làm mới có khóa đồng bộ (tránh nhiều request song song cùng xoay vòng một token gây xung đột), cập nhật cả `refresh_token` mới nếu được cấp lại, và chỉ buộc người dùng đăng nhập lại khi `refresh_token` hết hạn hoặc bị thu hồi."
+        answer: |
+          **Trả lời trực diện:** Backend theo dõi `expiresAt` để chủ động làm mới `access_token` trước khi hết hạn (proactive refresh) hoặc xử lý phản hồi `401` (reactive refresh) dưới một **khóa đồng bộ theo `userId`** để tránh nhiều luồng cùng refresh gây xung đột; nếu `refresh_token` cũng hết hạn hoặc bị thu hồi, ta đánh dấu phiên hết hiệu lực và yêu cầu người dùng đăng nhập lại.
+
+          ### Quy trình làm mới Token an toàn (Thread-Safe Token Refresh)
+          1. **Kiểm tra ngưỡng sắp hết hạn (Leeway):** Nếu `now + 60s >= accessTokenExpiresAt` (hoặc nhận `401 Unauthorized` từ Kakao API), kích hoạt luồng refresh.
+          2. **Khóa đồng bộ theo `userId` (Distributed Lock / Single-Flight):** Nếu 5 worker/request cùng chạy song song cho một user, chỉ **1 luồng** được gọi `/oauth/token`; 4 luồng còn lại chờ và đọc `access_token` mới vừa lưu (tránh race condition khi token rotation làm mất hiệu lực `refresh_token` vừa dùng).
+          3. **Cập nhật có điều kiện:** Lưu `access_token` + `expiresAt` mới; **chỉ cập nhật `refresh_token` nếu phản hồi trả về `refresh_token` khác null**.
+          4. **Fallback xác thực lại:** Nếu bước refresh trả lỗi hết hạn/thu hồi (ví dụ `invalid_grant`), xóa token cũ, đánh dấu `REAUTH_REQUIRED` và chuyển thông báo sang kênh dự phòng (hoặc nhắc user đăng nhập lại khi mở app).
+
+          ### Ví dụ minh họa
+          ```java
+          String validToken = tokenLock.executeWithLock(userId, () -> {
+              UserKakaoToken current = repo.findByUserId(userId);
+              if (current.expiresAt().isAfter(Instant.now().plusSeconds(60))) {
+                  return decrypt(current.accessToken()); // Đã có thread khác refresh xong trước đó
+              }
+              return callKakaoRefreshAndSave(current);
+          });
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy vòng lặp retry vô hạn khi token bị user thu hồi:** Nếu nhận `401`, chỉ cho phép refresh & retry **tối đa 1 lần**; nếu vẫn lỗi hoặc refresh thất bại thì ngắt ngay và cập nhật trạng thái cần đăng nhập lại, tránh spam API `/oauth/token`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý tình huống người dùng thu hồi quyền hoặc ngắt liên kết ứng dụng để không tiếp tục dùng token cũ như thế nào?"
+        knowledge: "Xử lý ngắt liên kết (unlink callback / webhook từ Kakao nếu cấu hình hoặc lỗi `401`/token invalid từ API): xóa/vô hiệu hóa ngay cặp `access_token` và `refresh_token` lưu cục bộ, cập nhật trạng thái liên kết tài khoản người dùng và ngừng mọi tác vụ gửi tin nền gắn với user đó."
+        answer: |
+          **Trả lời trực diện:** Khi người dùng ngắt liên kết (*Unlink*) từ cài đặt ứng dụng trong KakaoTalk hoặc thu hồi quyền, ta xử lý theo hai đường đồng bộ: **nhận Unlink Callback (webhook) từ Kakao để thu hồi ngay lập tức**, và **bắt lỗi token không hợp lệ (`401` / mã lỗi token invalid) ở lúc gọi API** để vô hiệu hóa cặp token, cập nhật trạng thái tài khoản và dừng mọi tác vụ gửi tin nền.
+
+          ### Quy trình xử lý Unlink & Thu hồi quyền
+          - **Đường chủ động — Kakao Unlink Webhook Callback:**
+            - Đăng ký URL nhận sự kiện ngắt liên kết trên Kakao Developers, xác thực nguồn gọi theo cấu hình (ví dụ `Authorization: KakaoAK <AdminKey>` hoặc header xác thực được cấu hình).
+            - Ngay khi nhận `user_id` bị unlink: thu hồi/xóa sạch `access_token` & `refresh_token` trong DB, đổi trạng thái `kakaoLinked = false`, hủy các lịch nhắc việc/tác vụ gửi Talk Message đang chờ của user đó và trả HTTP `200 OK`.
+          - **Đường phòng vệ bị động — Khi gọi API gặp lỗi thu hồi:**
+            - Nếu webhook từng bị lỡ hoặc người dùng chỉ bỏ bớt 1 scope (như `talk_message`), API trả lỗi `401` / `403` (insufficient scope). Hệ thống lập tức đánh dấu token/scope tương ứng không còn hợp lệ, **không retry**, và chuyển sang kênh thông báo thay thế nếu cần.
+
+          ### Ví dụ minh họa
+          Một job nhắc lịch gửi Talk Message cho 1.000 user mỗi sáng: trước khi gọi API sẽ lọc `WHERE kakao_linked = true AND talk_message_granted = true`; nếu một user vừa unlink trên điện thoại 5 phút trước qua webhook, bản ghi đó đã bị tắt trạng thái nên job không bao giờ gọi token chết.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý bảo mật dữ liệu sau Unlink:** Theo chính sách bảo vệ người dùng của nền tảng, sau khi nhận sự kiện Unlink, ứng dụng không được tiếp tục dùng thông tin hồ sơ Kakao cũ để tự ý liên lạc lại dưới danh nghĩa Kakao Login — phải dọn sạch token và dữ liệu liên kết theo chính sách lưu trữ.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ lưu trữ và xoay vòng token trên máy chủ bằng biện pháp nào để tránh rò rỉ qua log và cấu hình?"
+        knowledge: "Bảo vệ bí mật token phía backend: mã hóa `access_token`/`refresh_token` khi lưu DB (encryption at rest), che/redact header `Authorization` và payload token trong HTTP client log/APM, hạn chế quyền truy cập kho lưu trữ và cập nhật token mới ngay khi thực hiện refresh rotation."
+        answer: |
+          **Trả lời trực diện:** Để token Kakao không bị lộ từ bên trong hạ tầng, ta áp dụng phòng vệ theo 3 lớp: **mã hóa token trước khi lưu DB (encryption at rest)**, **che/lọc (redact) header `Authorization` và JSON body token khỏi mọi HTTP log/APM/exception**, và **tách kho lưu trữ token với quyền truy cập tối thiểu kèm cập nhật nguyên tử khi xoay vòng**.
+
+          ### Biện pháp bảo vệ Token ở Backend
+          - **1. Mã hóa khi lưu trữ (Encryption at Rest):** Mã hóa `access_token` và `refresh_token` ở tầng ứng dụng (ví dụ AES-GCM với khóa lấy từ KMS/Vault) trước khi lưu vào cột DB, để ngay cả bản backup DB hay quyền read-only của lập trình viên cũng không đọc được token sống.
+          - **2. Làm sạch Log & Trace (Log Redaction):** Cấu hình HTTP client interceptor (`RestClient`/`WebClient`) và serializer không in raw body của `/oauth/token` và luôn thay `Authorization: Bearer ***` trong debug log, `RestClientException` hay hệ thống APM/Sentry.
+          - **3. Quản lý vòng đời xoay vòng (Rotation & Invalidation):** Khi gọi refresh nhận được token mới, ghi đè ngay bản ghi cũ trong transaction (không lưu lịch sử token cũ dạng text rõ) và đặt TTL tự dọn khi token hết hạn dài ngày.
+
+          ### Ví dụ minh họa
+          ```java
+          // Trong HTTP logging filter (Spring WebClient / RestClient):
+          String safeHeader = headerName.equalsIgnoreCase("Authorization") ? "Bearer [REDACTED]" : headerValue;
+          // Trong DB: chỉ lưu cột access_token_enc (AES-GCM), không dùng @ToString mặc định của Lombok lên DTO chứa token!
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lộ token qua `toString()` hoặc lỗi `RestTemplate` / `WebClient`:** Nếu dùng `@Data` / `@ToString` của Lombok trên lớp `KakaoTokenResponse`, chỉ một dòng `log.debug("Token resp: {}", resp)` hay log lỗi deserialize sẽ in thẳng cả `access_token` và `refresh_token` ra Elasticsearch! Luôn gắn `@ToString.Exclude` cho các trường bí mật.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi ứng dụng dùng nhiều môi trường, bạn sẽ quản lý thông tin ứng dụng và cấu hình chuyển hướng đăng nhập tách biệt như thế nào?"
+        knowledge: "Cô lập cấu hình theo môi trường (dev/staging/prod): tách riêng app credentials trên Kakao Developers (hoặc danh sách `redirect_uri` chặt chẽ cho từng môi trường, không trộn URL local/staging vào cấu hình production), nạp `REST API key`, `client_secret`, `admin_key` và callback URL từ cấu hình ngoại vi/secrets manager."
+        answer: |
+          **Trả lời trực diện:** Ta **tách biệt hoàn toàn Kakao App giữa các môi trường (`dev`, `staging`, `prod`)** trên Kakao Developers Console (mỗi môi trường có `client_id`, `client_secret`, `admin_key`, `senderKey` và danh sách `redirect_uri` riêng), đồng thời nạp toàn bộ thông tin bí mật từ **Secrets Manager / biến môi trường ngoại vi** chứ không commit vào mã nguồn.
+
+          ### Nguyên tắc cô lập cấu hình đa môi trường
+          - **Tách App riêng trên Kakao Developers:** Tạo riêng App `MyService-Dev`, `MyService-Staging`, `MyService-Prod`:
+            - Tránh việc thử nghiệm xóa/unlink user hoặc spam vượt quota ở `staging` ảnh hưởng trực tiếp tới hạn mức hoặc danh sách user thật của `prod`.
+            - Trong `MyService-Prod`, danh sách `Web Domain` và `Redirect URI` **tuyệt đối không** chứa `http://localhost:8080` hay domain `*.staging.*` (tránh kẻ tấn công lợi dụng redirect mở về local/staging).
+          - **Tách cấu hình ngoại vi theo Spring Profile / Secrets Manager:** Đặt khóa cấu trúc chung trong `application.yml`, còn giá trị thật (`KAKAO_CLIENT_SECRET`, `KAKAO_ADMIN_KEY`, `ALIMTALK_SENDER_KEY`) tiêm lúc chạy từ AWS Secrets Manager / Vault / K8s Secret.
+
+          ### Ví dụ minh họa
+          ```yaml
+          # application.yml (không chứa secret cứng)
+          kakao:
+            oauth:
+              client-id: ${KAKAO_CLIENT_ID}
+              client-secret: ${KAKAO_CLIENT_SECRET}
+              redirect-uri: ${APP_BASE_URL}/oauth/kakao/callback
+            alimtalk:
+              sender-key: ${KAKAO_ALIMTALK_SENDER_KEY}
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý "App Key khác nhau sinh ra Kakao User ID giống hay khác?":** Trên Kakao, `user_id` gắn với từng App ID riêng biệt trên Kakao Developers (trừ khi dùng cơ chế nhóm Business Group đồng bộ CI/DI). Do đó nếu tách App giữa staging và prod là hoàn toàn đúng chuẩn, nhưng không được lấy `kakaoUserId` từ môi trường staging đem chép sang DB production!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp Talk Message và Thiết kế Thông điệp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những điều kiện cấp quyền và giới hạn của Talk Message trước khi xây dựng chức năng gửi tin từ ứng dụng ra sao?"
+        knowledge: "Ràng buộc sản phẩm Kakao Talk Message API: kiểm tra yêu cầu duyệt quyền trên Kakao Developers (`talk_message`, và `friends` nếu gửi cho bạn bè), giới hạn đối tượng nhận (chỉ bản thân hoặc bạn bè cùng liên kết ứng dụng đủ điều kiện), hạn mức gọi API theo ngày/ứng dụng và quy tắc chống spam."
+        answer: |
+          **Trả lời trực diện:** Trước khi thiết kế tính năng dùng **Talk Message API**, ta phải kiểm tra 4 điều kiện bắt buộc trên Kakao Developers: **phê duyệt quyền `talk_message` (và `friends` nếu gửi bạn bè)**, **ràng buộc đối tượng nhận hợp lệ**, **hạn mức gọi API theo ngày/tháng**, và **chính sách chống spam** của Kakao.
+
+          ### Các điều kiện cấp quyền & giới hạn cần kiểm chứng trước
+          - **Phê duyệt quyền trên Kakao Developers:**
+            - Gửi cho chính mình (*Send to Me*): cần scope `talk_message` và ứng dụng phải đáp ứng điều kiện sử dụng (hoặc qua bước xét duyệt của Kakao khi phát hành rộng rãi).
+            - Gửi cho bạn bè (*Send to Friends*): bắt buộc xin thêm scope `friends`, ứng dụng phải qua App Review chứng minh mục đích hợp lệ, và **cả người gửi lẫn người nhận đều phải đã đăng nhập liên kết cùng ứng dụng** + đồng ý nhận tin (cùng không ẩn danh sách bạn bè).
+          - **Giới hạn đối tượng & Hạn mức (Quota):** Có giới hạn số lượng tin nhắn mỗi ngày/ứng dụng và số người nhận tối đa trong một lần gọi API gửi bạn bè; vượt hạn mức sẽ bị trả lỗi quota hoặc hạn chế quyền API.
+          - **Yêu cầu Business / Review:** Gửi tin cho bạn bè ở môi trường production đòi hỏi xác minh nghiệp vụ rõ ràng (chống lạm dụng gửi tin rác cá nhân).
+
+          ### Ví dụ minh họa
+          Khi kiểm tra khả năng gửi Talk Message trong môi trường phát triển: nếu chỉ có 2 tài khoản Team Member đăng ký trên Kakao Developers thì test thành công, nhưng khi đưa cho người dùng thật bên ngoài mà app chưa qua review scope `talk_message`/`friends` → API trả `403 Forbidden` (insufficient permission)!
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy test chỉ với tài khoản developer rồi tưởng production sẽ chạy:** Trên Kakao Developers, các tài khoản thuộc Team Member của App mặc định được phép test một số API trước khi duyệt, nhưng người dùng đại trà thì **không** — luôn rà soát trạng thái App Review cho từng scope trước ngày golive.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt khả năng gửi thông điệp của Talk Message theo ngữ cảnh người dùng với kênh thông báo doanh nghiệp như thế nào?"
+        knowledge: "Sự khác biệt ngữ cảnh gửi tin: Talk Message sử dụng OAuth `access_token` của từng cá nhân để gửi tin trong phạm vi tài khoản đó (phù hợp nhắc việc cá nhân/chia sẻ trong nhóm người dùng đã đăng nhập); ngược lại kênh doanh nghiệp (Alimtalk/Channel) dùng danh tính thương hiệu doanh nghiệp đã xác minh, không phụ thuộc token đăng nhập của người nhận."
+        answer: |
+          **Trả lời trực diện:** **Talk Message** hoạt động theo ngữ cảnh **cá nhân người dùng (User-Scoped OAuth)** — gửi tin nhân danh chính người dùng đó bằng `access_token` của họ; còn **kênh doanh nghiệp (Alimtalk / Kakao Channel)** hoạt động theo ngữ cảnh **thương hiệu tổ chức (Business-Scoped)** — gửi tin chính thức từ doanh nghiệp tới số điện thoại khách hàng mà không cần token cá nhân của họ.
+
+          ### Bảng so sánh Talk Message vs Kênh Thông báo Doanh nghiệp
+          | Tiêu chí | Talk Message (User Context) | Kênh Doanh nghiệp (Alimtalk / Channel) |
+          | --- | --- | --- |
+          | **Danh tính hiển thị người gửi** | Chính tài khoản cá nhân / hành động gửi qua app của user | Tên & huy hiệu xác minh của **Kakao Channel doanh nghiệp** |
+          | **Cơ chế xác thực gửi** | OAuth `access_token` của từng user | `senderKey` + API key/HMAC với nhà cung cấp trung gian |
+          | **Điều kiện ở phía người nhận** | Phải là bản thân user (Send to Me) hoặc bạn bè đã liên kết app | Chỉ cần số điện thoại gắn tài khoản KakaoTalk (không cần Kakao Login vào app) |
+          | **Tình huống sử dụng đúng** | Nhắc lịch cá nhân (Send to Me), mời bạn bè cùng chơi game/sự kiện | OTP, xác nhận đơn hàng, hóa đơn, trạng thái giao vận, CSKH |
+
+          ### Ví dụ minh họa
+          Một app ghi chú dùng *"Send to Me"* (`talk_message`) để người dùng tự lưu ghi chú vào khung *"My Chatroom"* trên KakaoTalk của chính họ → đúng ngữ cảnh Talk Message. Ngược lại, một ngân hàng báo biến động số dư cho khách hàng → bắt buộc dùng Alimtalk qua Kakao Channel doanh nghiệp.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Điểm rủi ro vận hành của Talk Message:** Vì phụ thuộc OAuth token cá nhân, chỉ cần người dùng đổi mật khẩu, không mở app lâu làm hết hạn `refresh_token`, hoặc bỏ tích scope là kênh gửi bị đứt ngay; không phù hợp cho các thông báo giao dịch SLA cao.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một tài khoản không đủ điều kiện sử dụng một tính năng Talk Message, bạn sẽ thiết kế hành vi thay thế ra sao?"
+        knowledge: "Thiết kế fallback theo trạng thái quyền và liên kết: phát hiện sớm trường hợp thiếu scope `talk_message`, người nhận không phải bạn bè đủ điều kiện hoặc app chưa qua kiểm duyệt quyền, từ đó không retry vô ích mà chuyển sang kênh thay thế hợp lệ (thông báo trong ứng dụng, email, Alimtalk hoặc hiển thị hướng dẫn cấp quyền)."
+        answer: |
+          **Trả lời trực diện:** Khi tài khoản không đủ điều kiện dùng Talk Message (thiếu scope `talk_message`/`friends`, người nhận chưa liên kết app, hoặc token bị thu hồi), hệ thống phải **nhận diện ngay lỗi không thể tự phục hồi (non-retryable)**, **không retry vô ích**, và **chuyển sang kênh thay thế phù hợp** (Alimtalk/SMS/Email/In-App) hoặc hiển thị lời nhắc cấp quyền lại trên UI.
+
+          ### Chiến lược thiết kế Fallback theo từng nguyên nhân
+          - **Thiếu scope `talk_message` hoặc token bị thu hồi (`401`/`403`):** Đánh dấu trạng thái quyền của user là không khả dụng; nếu là tin hệ thống quan trọng → route sang **Alimtalk / Email / Push Notification**; trên giao diện app hiện nút *"Cấp lại quyền nhận tin KakaoTalk"* nếu user chủ động bấm dùng tính năng.
+          - **Người nhận không nằm trong danh sách bạn bè đủ điều kiện (`friends`):** Nếu user muốn mời hoặc gửi nội dung cho bạn bè chưa dùng app → chuyển ngay luồng trên client sang **Kakao Share SDK** (mở hộp thoại để user tự chọn bất kỳ ai trong danh bạ KakaoTalk của họ).
+          - **Hết hạn mức (Quota) hoặc tính năng bị tạm khóa:** Xếp hàng ưu tiên hoặc hạ cấp sang In-App Notification / Email kèm log cảnh báo vận hành.
+
+          ### Ví dụ minh họa
+          Trong tính năng *"Gửi thẻ quà tặng cho bạn"*: app thử lấy danh sách bạn bè đủ điều kiện; nếu danh sách rỗng hoặc user chưa cấp scope `friends`, UI không báo lỗi trắng mà chuyển mượt sang nút *"Chia sẻ trực tiếp qua KakaoTalk"* sử dụng **Kakao Share** để user chọn người nhận bất kỳ.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt retry cho lỗi `403 Insufficient Scope`:** Lỗi thiếu quyền không bao giờ tự khỏi sau 5 giây; nếu đẩy vào hàng đợi retry, worker sẽ spam API Kakao hàng nghìn lần vô ích và lãng phí tài nguyên.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế nội dung tin nhắn KakaoTalk theo loại thông điệp và các giới hạn mà sản phẩm đang sử dụng hỗ trợ như thế nào?"
+        knowledge: "Cấu trúc template message của Talk Message (`text`, `feed`, `list`, `location`, `commerce`, hoặc custom template trên Kakao Developers): tuân thủ giới hạn độ dài văn bản, số lượng nút bấm/mục tối đa, kích thước/tỷ lệ ảnh hợp lệ và truyền tham số JSON đúng schema."
+        answer: |
+          **Trả lời trực diện:** Nội dung gửi qua Talk Message phải tuân thủ chặt **loại template chuẩn của Kakao (`text`, `feed`, `list`, `location`, `commerce`, hoặc `custom template`)**, kiểm tra trước tại backend mọi **giới hạn độ dài chuỗi, số lượng nút/item, kích thước/tỷ lệ ảnh** và tuần tự hóa JSON đúng schema trước khi gọi API.
+
+          ### Các nhóm ràng buộc cấu trúc của Talk Message Template
+          - **Chọn đúng loại Template theo mục đích:**
+            - `text`: Thông báo ngắn thuần chữ + tối đa 1–2 nút liên kết (ràng buộc số ký tự tối đa).
+            - `feed`: Ảnh đại diện + tiêu đề + mô tả + thông tin xã hội + nút hành động.
+            - `list`: Danh sách các mục tóm tắt (giới hạn số mục tối thiểu/tối đa nghiêm ngặt, ví dụ 2–3 hoặc 3–5 item tùy cấu hình).
+            - `commerce` / `location`: Chuyên biệt cho giá sản phẩm/chiết khấu hoặc tọa độ địa điểm.
+          - **Ràng buộc dữ liệu trước khi gọi API (Pre-flight Validation):**
+            - Cắt gọn có chủ đích (*truncate* kèm `...`) các trường văn bản mô tả nếu vượt giới hạn ký tự cho phép.
+            - Đảm bảo URL ảnh là HTTPS công khai hợp lệ, đúng định dạng (JPG/PNG), dung lượng và tỷ lệ khung hình theo tài liệu Kakao.
+            - Kiểm tra số lượng phần tử trong `contents` của `list` không ít hơn ngưỡng tối thiểu (nếu chỉ có 1 item phải chuyển sang template `feed` hoặc `text`).
+
+          ### Ví dụ minh họa
+          ```java
+          // Tách lớp TemplateBuilder kiểm tra ràng buộc trước khi serialize JSON
+          String safeDesc = truncateWithEllipsis(rawDesc, MAX_TEXT_LEN);
+          if (items.size() < 2) {
+              return buildFeedMessage(items.get(0), safeDesc); // Tránh lỗi schema khi List < 2 item
+          }
+          return buildListMessage(items.subList(0, Math.min(items.size(), MAX_LIST_ITEMS)));
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Dùng Custom Template trên Kakao Developers khi cần linh hoạt giao diện:** Thay vì hardcode cấu trúc JSON `template_object` phức tạp trong Java, có thể dựng sẵn bố cục trên Kakao Developers Console rồi gọi API gửi theo `template_id` + `template_args` — giúp thay đổi câu chữ tĩnh nhanh hơn mà không cần sửa code deploy lại.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát đường dẫn và tham số trong nội dung tin nhắn để người nhận được điều hướng đúng và an toàn ra sao?"
+        knowledge: "Bảo mật và tính đúng của link điều hướng trong tin KakaoTalk: sử dụng domain đã đăng ký hợp lệ trên Kakao Developers (Web domain/URL scheme), tránh truyền dữ liệu nhạy cảm hay open-redirect trong query param, mã hóa URL đúng chuẩn và kiểm tra đích điều hướng cả web lẫn mobile deep link."
+        answer: |
+          **Trả lời trực diện:** Mọi đường dẫn gắn trong nút bấm hoặc liên kết của tin nhắn KakaoTalk đều phải đi qua lớp kiểm soát URL thống nhất: **chỉ dùng domain/URL scheme đã đăng ký hợp lệ trên Kakao Developers**, **chỉ truyền mã tham chiếu không nhạy cảm (opaque ID)** thay vì PII/token, **URL-encode đúng chuẩn**, và cấu hình rõ đích **Web vs Mobile Deep Link**.
+
+          ### 4 nguyên tắc kiểm soát URL điều hướng trong tin nhắn
+          1. **Khớp Domain Whitelist trên Kakao Developers:** Kakao tự động từ chối hoặc chuyển về domain gốc nếu URL truyền trong nút bấm không khớp chính xác danh sách Web Domain / Mobile URL scheme đã đăng ký trên Console (bao gồm cả scheme `https://` và subdomain).
+          2. **Không truyền bí mật hay PII trên Query String:** Không gắn `?phone=090...`, `?token=...` hay dữ liệu riêng tư lên link vì URL thường được lưu trong lịch sử chat, proxy log và dễ bị chụp màn hình/chuyển tiếp; chỉ dùng mã đơn/token ngẫu nhiên ngắn hạn xác thực qua phiên đăng nhập (`?ref=ord_98a1f`).
+          3. **Chống Open Redirect & Sai Encoding:** Khi nối tham số động vào đường dẫn (ví dụ `redirectUrl` hoặc tên tìm kiếm), phải chuẩn hóa bằng `UriComponentsBuilder` (UTF-8 encoding) và kiểm tra allowlist đường dẫn nội bộ.
+          4. **Tách biệt đích Web và App (`web_url`, `mobile_web_url`, `android_execution_params`, `ios_execution_params`):** Đảm bảo người dùng bấm trên PC mở đúng trang web responsive, bấm trên điện thoại mở đúng màn hình trong app (hoặc fallback sang mobile web nếu chưa cài app).
+
+          ### Ví dụ minh họa
+          ```java
+          String targetPath = UriComponentsBuilder.fromPath("/orders/{orderRef}")
+              .queryParam("utm_source", "kakao_notice")
+              .buildAndExpand(opaqueOrderRef) // Dùng opaque ref thay vì numeric ID đoán được hay SĐT
+              .encode(StandardCharsets.UTF_8)
+              .toUriString();
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Link bị cắt hoặc rơi về trang chủ khi đổi domain staging/prod:** Nếu quên đăng ký domain mới trên **Kakao Developers → Platform → Web** (hoặc gửi nhầm link `http://` trong khi cấu hình chỉ nhận `https://`), Kakao có thể báo lỗi hoặc ép mở trang chủ mặc định thay vì trang chi tiết đơn hàng!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kakao Share và Kakao Channel"
+    questions:
+      - index: 0
+        question: "Khi dùng tính năng Share, bạn sẽ quyết định dữ liệu nào được người dùng tự chọn chia sẻ mà không truyền lộ thông tin riêng tư ra sao?"
+        knowledge: "Kiểm soát dữ liệu hiển thị công khai khi chia sẻ qua Kakao Share: tách biệt ID nội dung công khai/token chia sẻ an toàn khỏi dữ liệu PII, token phiên đăng nhập hay URL nội bộ không được phép lộ; mọi nội dung đưa vào template Share (tiêu đề, mô tả, link) phải phù hợp ngữ cảnh người khác có thể xem."
+        answer: |
+          **Trả lời trực diện:** Vì mọi nội dung đưa vào **Kakao Share** sẽ xuất hiện trong phòng chat của bên thứ ba (và có thể bị chuyển tiếp cho nhiều người khác), ta áp dụng nguyên tắc **Public-by-Default**: chỉ đưa vào template Share các **thông tin công khai không nhạy cảm** và **mã tham chiếu chia sẻ công khai (`shareToken`/`publicId`)**, tuyệt đối tách biệt khỏi PII, token phiên hay URL quản trị nội bộ.
+
+          ### Tiêu chí phân loại dữ liệu cho phép đưa vào Kakao Share
+          - **Được phép chia sẻ:** Tiêu đề sản phẩm/bài viết công khai, ảnh thumbnail công khai, mô tả tóm tắt trung tính, mã giới thiệu công khai hoặc `publicShareId` có quyền truy cập kiểm soát ở backend.
+          - **Tuyệt đối loại bỏ khỏi payload Share:**
+            - Tên đầy đủ, số điện thoại, địa chỉ nhà, số tiền hóa đơn cá nhân (ví dụ không hiển thị *"Nguyễn Văn A vừa thanh toán 25.000.000đ tại..."* trừ khi user tự chọn chia sẻ nội dung đó một cách tường minh).
+            - JWT/session token, `access_token`, hoặc đường dẫn chứa tham số riêng tư.
+          - **Kiểm soát quyền truy cập ở trang đích:** Khi người nhận bấm link Share mở ứng dụng, backend phải kiểm tra quyền xem theo người nhận hiện tại (hoặc chỉ trả khung xem trước công khai), không mặc định hiển thị toàn bộ thông tin tài khoản của người gửi!
+
+          ### Ví dụ minh họa
+          Khi chia sẻ lịch hẹn hoặc giỏ hàng: không nhét danh sách món hàng/địa chỉ vào query string hay mô tả Share; backend sinh một `shareCode` ngẫu nhiên (có TTL và phạm vi chỉ đọc phần công khai) để đưa vào nút Share `https://app.example.com/s/k9x2m`.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lộ thông tin qua Open Graph / Metadata fallback:** Khi dùng chia sẻ dạng link web hoặc khi KakaoTalk crawl URL để tạo thẻ xem trước, nếu trang web chưa đăng nhập vẫn render PII trong thẻ `<meta property="og:title">` thì thông tin riêng tư vẫn bị lộ ngay trong bong bóng chat!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác minh luồng Share được kích hoạt từ thao tác của người dùng thay vì ngầm dùng để gửi thông báo hàng loạt như thế nào?"
+        knowledge: "Nguyên tắc thiết kế tương tác của Kakao Talk Share SDK: chỉ gọi API mở hộp thoại chọn người nhận trực tiếp trong sự kiện thao tác người dùng (click/tap), không tự động kích hoạt vòng lặp gửi hay giả lập hành vi chia sẻ, và tôn trọng lựa chọn hủy của người dùng."
+        answer: |
+          **Trả lời trực diện:** Kakao Share được thiết kế là **tương tác do người dùng chủ động khởi phát** (*User-Initiated Sharing*), nên ta chỉ gọi Share SDK **trực tiếp trong handler sự kiện bấm nút (`onClick`/`onTap`)** của người dùng, không gọi tự động lúc tải trang hay trong vòng lặp nền, đồng thời tôn trọng khi người dùng hủy bỏ việc chọn người nhận.
+
+          ### Biện pháp kỹ thuật & kiểm thử xác minh luồng Share hợp lệ
+          - **Gắn chặt với User Gesture:** Chỉ kích hoạt `Kakao.Share.sendDefault(...)` / `ShareClient.instance.shareDefault(...)` trong callback click trực tiếp của nút *"Chia sẻ"* (trên trình duyệt di động, việc gọi ngoài user gesture còn bị chặn popup/deep link tự động!).
+          - **Không giả lập gửi ngầm hoặc ép buộc đổi thưởng khi chưa có bằng chứng:** Không gán cờ "chia sẻ thành công" chỉ vì hàm mở hộp thoại vừa chạy xong (user có thể bấm mở KakaoTalk rồi bấm Đóng không gửi ai cả); nếu có cơ chế thưởng giới thiệu, phải xác minh qua hành động thực tế của người được mời (như đăng ký/nhập mã thành công) chứ không đếm lượt bấm nút Share.
+          - **Kiểm tra trong Code Review & UI Test:** Rà soát không cho phép gọi Share SDK trong `useEffect`/`onResume`/timer, và chặn click đúp (debounce) tránh mở nhiều hộp thoại chồng nhau.
+
+          ### Ví dụ minh họa
+          ```javascript
+          // Đúng chuẩn: chỉ gọi trực tiếp trong sự kiện click của user kèm chống bấm đúp
+          shareButton.addEventListener('click', () => {
+              Kakao.Share.sendCustom({ templateId: 12345, templateArgs: { itemId: publicItemId } });
+          });
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Điểm hay bị hỏi xoáy:** *"Tại sao Kakao Share không trả về chính xác user đã gửi cho ai trong phòng chat nào?"* — Vì bảo vệ quyền riêng tư của người nhận trên KakaoTalk, SDK chỉ mở picker để user tự chọn và gửi trong app KakaoTalk chứ không trả danh sách bạn bè hay nội dung chat về cho app bên thứ ba (trừ cơ chế webhook nâng cao nếu đăng ký riêng).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử giao diện và hành vi chia sẻ khi thiết bị chưa cài KakaoTalk hoặc môi trường không hỗ trợ tính năng như thế nào?"
+        knowledge: "Kiểm thử tương thích đa môi trường cho Kakao Share: kiểm tra fallback sang giao diện web chia sẻ hoặc thông báo hướng dẫn cài đặt/sao chép liên kết khi thiếu ứng dụng KakaoTalk trên thiết bị, xử lý chặn popup trên trình duyệt di động/webview và xác minh thẻ template hiển thị đúng trên cả iOS, Android và desktop."
+        answer: |
+          **Trả lời trực diện:** Vì Kakao Share phụ thuộc vào ứng dụng KakaoTalk hoặc trình duyệt hỗ trợ URL scheme, ta phải lập **ma trận kiểm thử đa môi trường** bao gồm kịch bản **thiết bị chưa cài KakaoTalk**, **in-app WebView chặn custom scheme**, và **hiển thị thẻ template trên iOS / Android / Desktop**, đảm bảo luôn có đường dự phòng mượt mà (Web Sharer hoặc Copy Link).
+
+          ### Ma trận kiểm thử tương thích & Fallback cho Kakao Share
+          | Kịch bản môi trường | Rủi ro thường gặp | Hành vi đúng & Cách kiểm thử |
+          | --- | --- | --- |
+          | **Mobile chưa cài KakaoTalk** | Bấm nút bị treo, mở URL scheme lỗi `ERR_UNKNOWN_URL_SCHEME` | Kiểm tra `ShareClient.instance.isKakaoTalkSharingAvailable(context)`; nếu `false` thì fallback sang `WebSharerClient` mở Custom Tabs/Safari hoặc cung cấp nút *"Sao chép liên kết"*. |
+          | **Chạy bên trong In-App WebView** (Facebook, Instagram, Zalo) | WebView chặn mở app ngoài (`kakaotalk://`) hoặc chặn `window.open` | Test thực tế trên WebView phổ biến; bắt ngoại lệ/timeout mở scheme và hiện phương án copy link kèm hướng dẫn mở bằng trình duyệt ngoài. |
+          | **Desktop Browser** | Không có app KakaoTalk hoặc chưa cài bản PC | Kiểm tra chuyển hướng sang giao diện Web Share đăng nhập QR/tài khoản hoặc nút Copy Link. |
+          | **Hiển thị thẻ (Visual Check)** | Ảnh bị cắt méo, mất chữ tiêu đề dài, sai link nút bấm | Test thực tế trên iOS, Android và KakaoTalk PC xem thẻ render có bị cắt chữ hay gãy deep link không. |
+
+          ### Ví dụ minh họa
+          ```kotlin
+          // Trên Android SDK: luôn kiểm tra isKakaoTalkSharingAvailable trước khi gọi shareDefault
+          if (ShareClient.instance.isKakaoTalkSharingAvailable(context)) {
+              ShareClient.instance.shareDefault(context, template) { result, error -> /* mở intent */ }
+          } else {
+              val sharerUrl = WebSharerClient.instance.makeDefaultUrl(template)
+              openInCustomTabsOrShowCopyLink(sharerUrl)
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ test trên máy lập trình viên (luôn cài sẵn KakaoTalk):** Hầu hết lỗi gãy tính năng Share của người dùng quốc tế hoặc khách mới chỉ lộ ra khi test trên thiết bị sạch **không cài KakaoTalk** hoặc chạy bên trong WebView của ứng dụng khác!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định vai trò của Kakao Channel trong việc thiết lập quan hệ tương tác giữa doanh nghiệp và người dùng ra sao?"
+        knowledge: "Vai trò trung tâm của Kakao Talk Channel đối với thương hiệu doanh nghiệp: là định danh chính thức đại diện doanh nghiệp trên KakaoTalk, nơi người dùng có thể thêm bạn (add channel) để nhận tin, truy cập thông tin dịch vụ/CSKH và làm điều kiện tiên quyết để đăng ký gửi Kakao Biz Message (Alimtalk/Friendtalk)."
+        answer: |
+          **Trả lời trực diện:** **Kakao Talk Channel** đóng vai trò là **"mặt tiền" và định danh thương hiệu chính thức của doanh nghiệp** trên KakaoTalk: nó xác thực danh tính người gửi (huy hiệu chính thức), làm điểm chạm CSKH/Chatbot hai chiều, và là **điều kiện tiên quyết bắt buộc** để đăng ký phát hành **Alimtalk / Friendtalk**.
+
+          ### 3 vai trò trụ cột của Kakao Channel
+          1. **Định danh & Tin cậy thương hiệu (Brand Identity):** Mọi tin nhắn Alimtalk/Friendtalk gửi tới khách hàng đều hiển thị tên, logo và dấu xác minh doanh nghiệp của Kakao Channel thay vì số điện thoại lạ — giúp người dùng phân biệt thông báo chính chủ với tin nhắn giả mạo (phishing).
+          2. **Nền tảng kết nối & Đồng ý nhận tin (Relationship & Opt-in):** Người dùng có thể chủ động *Add Channel* (kết bạn kênh) để nhận các thông báo tiếp thị hợp lệ (Friendtalk) hoặc truy cập nhanh menu dịch vụ, giờ mở cửa và chat tư vấn 1:1.
+          3. **Đơn vị quản trị cho Kakao Biz Message:** Trong hệ thống nhà cung cấp Alimtalk, mọi `templateCode` và `senderKey` (profile key) đều được cấp và gắn trực tiếp vào từng Kakao Business Channel cụ thể.
+
+          ### Ví dụ minh họa
+          Một hệ thống bán lẻ đa thương hiệu có 2 nhãn hàng (`Brand A` và `Brand B`): phải đăng ký 2 Kakao Business Channel riêng để mỗi nhãn hàng có `senderKey`, logo và bộ template hóa đơn riêng hiển thị đúng tên thương hiệu khi khách nhận tin Alimtalk.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Điều kiện nâng cấp lên Business Channel:** Channel thường mới tạo chưa gửi được Alimtalk; doanh nghiệp phải hoàn tất bước xác minh **Business Channel** (hồ sơ đăng ký kinh doanh hợp lệ) rồi mới liên kết được với nhà cung cấp Alimtalk để cấp `senderKey`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi tích hợp thông tin liên quan đến Channel, bạn sẽ kiểm tra quyền truy cập và trạng thái quan hệ với người dùng bằng cách nào?"
+        knowledge: "Kiểm tra điều kiện API liên quan tới Channel (như kiểm tra trạng thái người dùng đã thêm/chặn Channel trên Kakao API): xác minh ứng dụng có liên kết đúng Business Channel, có đủ quyền kiểm duyệt để truy vấn trạng thái quan hệ và đồng bộ kết quả thay vì lưu trạng thái cũ vĩnh viễn."
+        answer: |
+          **Trả lời trực diện:** Để biết người dùng đã thêm (*Added*) hay chặn (*Blocked*) Kakao Channel (phục vụ cá nhân hóa UX hoặc xác định điều kiện gửi tin kênh), ta phải xác minh **App đã liên kết đúng Business Channel trên Kakao Developers**, có **quyền truy vấn trạng thái Channel (`plusfriends` scope/API)**, và **đồng bộ trạng thái động** (qua API/webhook + cache ngắn hạn) chứ không lưu cứng vĩnh viễn trạng thái cũ.
+
+          ### Quy trình kiểm tra quyền và đồng bộ trạng thái Channel
+          - **1. Kiểm tra liên kết App – Channel & Quyền API:** Trên Kakao Developers, App phải gắn đúng Channel ID thuộc cùng tài khoản doanh nghiệp và được cấp quyền truy cập API kiểm tra quan hệ Channel.
+          - **2. Truy vấn trạng thái quan hệ thực tế:** Gọi endpoint kiểm tra quan hệ Channel (trả về trạng thái như `ADDED`, `NONE`, hoặc `BLOCKED`) bằng `access_token` của user (hoặc kiểm tra qua callback/event nếu được cấu hình).
+          - **3. Chính sách đồng bộ & Cache có TTL ngắn:** Không tin tuyệt đối vào cờ `channelAdded = true` lưu trong DB từ 6 tháng trước vì người dùng có thể bấm *Block Channel* bất cứ lúc nào trên điện thoại; kết hợp kiểm tra lại theo TTL hợp lý và lắng nghe sự kiện/mã lỗi chặn kênh khi gửi tin.
+
+          ### Ví dụ minh họa
+          Trước khi hiển thị ưu đãi *"Tặng voucher cho khách hàng theo dõi Kênh Kakao"* hoặc quyết định gửi Friendtalk: backend gọi API kiểm tra trạng thái quan hệ Channel của user; nếu thấy trạng thái `NONE`, hiển thị nút *"Thêm Kakao Channel"* qua Channel SDK rồi làm mới trạng thái sau khi user hoàn tất.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Phân biệt Alimtalk và Friendtalk với trạng thái Add Channel:** Alimtalk (tin giao dịch) vẫn gửi được ngay cả khi người dùng **chưa** Add Channel (nhưng nếu user đã *Block* Channel thì tin có thể không giao được và nhà cung cấp trả mã lỗi chặn kênh); còn Friendtalk (tin quảng cáo) thì **bắt buộc** user đã Add Channel.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt quản lý kênh liên lạc của doanh nghiệp với quyền gửi tin cá nhân qua Kakao Login như thế nào?"
+        knowledge: "Tách bạch hai mô hình quản trị và xác thực: quản lý Kakao Channel/Biz Message gắn với tài khoản doanh nghiệp, sender key/profile của tổ chức và phạm vi đồng ý kênh; còn quyền gửi tin qua Kakao Login gắn với OAuth token và phạm vi đồng ý riêng lẻ của từng tài khoản cá nhân."
+        answer: |
+          **Trả lời trực diện:** Đây là **hai mô hình hoàn toàn tách biệt về chủ thể quản trị, cơ chế xác thực và vòng đời quyền**: **Kakao Channel / Biz Message** là tài sản cấp **tổ chức** (dùng `senderKey` + khóa API nhà cung cấp + quản lý Channel doanh nghiệp), còn **quyền gửi tin qua Kakao Login** là ủy quyền cấp **cá nhân** (dùng OAuth `access_token`/`refresh_token` của từng user).
+
+          ### Bảng so sánh 2 mô hình quản trị và xác thực
+          | Khía cạnh | Quản lý Kênh Doanh nghiệp (Channel / Biz Message) | Quyền gửi tin Cá nhân (Kakao Login / Talk Message) |
+          | --- | --- | --- |
+          | **Chủ thể sở hữu** | Doanh nghiệp / Tổ chức (Business Account) | Từng cá nhân người dùng cuối |
+          | **Khóa xác thực** | `senderKey` + API key/HMAC của nhà cung cấp Alimtalk | OAuth 2.0 `access_token` / `refresh_token` của user |
+          | **Cơ sở đồng ý (Consent)** | Quan hệ giao dịch (với Alimtalk) hoặc Add Channel + opt-in quảng cáo (với Friendtalk) | Màn hình OAuth Consent cấp scope `talk_message` |
+          | **Khi user Unlink App** | Không ảnh hưởng tới quyền gửi tin giao dịch Alimtalk tới SĐT khách hàng | Thu hồi ngay `access_token`, mất hoàn toàn quyền gọi Talk Message |
+
+          ### Ví dụ minh họa
+          Một khách hàng đăng ký mua hàng bằng Email/SĐT (chưa từng bấm *Kakao Login*) vẫn nhận được thông báo giao hàng qua **Kakao Channel (Alimtalk)** bình thường; ngược lại một khách đã *Kakao Login* nhưng bấm *Unlink App* vẫn có thể nhận tin giao dịch Alimtalk nếu không chặn Channel.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thiết kế dữ liệu người dùng:** Trong DB, **tách riêng** bảng `user_kakao_oauth_tokens` (gắn vòng đời Kakao Login) khỏi bảng/cấu hình `notification_preferences` & số điện thoại nhận Alimtalk, tránh việc user ngắt liên kết đăng nhập lại vô tình tắt luôn thông báo OTP/đơn hàng quan trọng!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Alimtalk, Nhà cung cấp Trung gian và Quản lý Template"
+    questions:
+      - index: 0
+        question: "Khi một thông báo bắt buộc phải đến người dùng không đăng nhập Kakao, bạn sẽ đánh giá khả năng phù hợp của Alimtalk ra sao?"
+        knowledge: "Cơ chế định tuyến của Alimtalk: gửi dựa trên số điện thoại người nhận gắn với Kakao Channel doanh nghiệp mà không đòi hỏi người dùng từng thực hiện Kakao Login vào ứng dụng; tuy nhiên vẫn cần đánh giá trường hợp người nhận chưa cài KakaoTalk, chặn Channel hoặc số điện thoại quốc tế để bật kênh dự phòng (SMS/LMS)."
+        answer: |
+          **Trả lời trực diện:** **Alimtalk hoàn toàn phù hợp** khi người dùng chưa từng đăng nhập Kakao Login vào ứng dụng, vì nó **định tuyến theo số điện thoại** gắn với Kakao Channel doanh nghiệp; tuy nhiên để đảm bảo tỷ lệ giao tin bắt buộc đạt ~100%, ta phải đánh giá các ca không giao được qua Kakao (chưa cài KakaoTalk, SĐT quốc tế, đã chặn Channel) và cấu hình **kênh dự phòng (SMS/LMS fallback)** hoặc email/push.
+
+          ### Đánh giá mức độ phù hợp & Ca biên của Alimtalk
+          - **Điểm mạnh:** Không phụ thuộc OAuth `access_token` của người nhận; chỉ cần người dùng sở hữu SĐT đã liên kết tài khoản KakaoTalk và nội dung là thông báo giao dịch hợp lệ.
+          - **Các trường hợp Alimtalk không thể giao:**
+            1. Số điện thoại chưa đăng ký KakaoTalk (người dùng nước ngoài hoặc không dùng KakaoTalk).
+            2. Người nhận đã bấm *Block/Chặn* Kakao Channel của doanh nghiệp.
+            3. Số điện thoại sai định dạng/thuê bao không hợp lệ.
+          - **Cơ chế Fallback SMS/LMS (Alternative Delivery):** Hầu hết nhà cung cấp Alimtalk hỗ trợ tự động chuyển sang SMS/LMS khi giao Alimtalk thất bại (hoặc hệ thống chủ động gửi sang kênh SMS/Email khi nhận callback lỗi).
+
+          ### Ví dụ minh họa
+          Một khách đặt phòng bằng số điện thoại vãng lai (không đăng nhập Kakao): hệ thống gửi mã xác nhận qua Alimtalk; nếu callback từ nhà cung cấp trả lỗi `"Không phải người dùng KakaoTalk"` hoặc `"User blocked channel"`, fallback tự động chuyển tiếp sang SMS/LMS (hoặc Email) để khách vẫn nhận được mã đặt phòng.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chi phí khi bật SMS/LMS Fallback tự động:** Cước SMS/LMS (đặc biệt tin dài LMS hoặc SMS quốc tế) đắt hơn Alimtalk rất nhiều lần! Nếu nội dung thông báo dài hoặc gửi cho tệp khách hàng quốc tế ít dùng KakaoTalk, bật fallback mù quáng có thể làm chi phí tăng vọt đột biến — cần phân loại chỉ bật fallback SMS cho tin tối quan trọng (OTP, biến động số dư, xác nhận thanh toán).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của nhà cung cấp trung gian được ủy quyền khi tích hợp Alimtalk cho thông báo doanh nghiệp như thế nào?"
+        knowledge: "Mô hình kết nối Alimtalk qua Authorized Dealer / Messaging Aggregator: Kakao không mở REST API công khai trực tiếp cho mọi doanh nghiệp tự gọi gửi Alimtalk mà ủy quyền qua đối tác trung gian (chịu trách nhiệm kết nối hạ tầng Kakao Biz Message, quản lý sender key, tiếp nhận gửi tin, trả callback kết quả, định tuyến fallback SMS và đối soát cước phí)."
+        answer: |
+          **Trả lời trực diện:** Khác với Kakao Login có REST API công khai trên `kapi.kakao.com`, Kakao **không mở API gửi Alimtalk trực tiếp cho từng doanh nghiệp tự gọi**, mà ủy quyền qua hệ thống **Nhà cung cấp trung gian chính thức (Authorized Dealer / Messaging Aggregator)** làm cầu nối kỹ thuật, vận hành, định tuyến SMS fallback và đối soát cước phí với hạ tầng Kakao Biz Message.
+
+          ### 5 vai trò cốt lõi của Nhà cung cấp Trung gian (Authorized Dealer)
+          1. **Cổng kết nối & Xác thực hạ tầng Kakao Biz Message:** Doanh nghiệp gọi REST API của nhà cung cấp (bằng API key/HMAC + `senderKey`), nhà cung cấp chuyển tiếp qua đường kết nối chuyên dụng tới máy chủ Kakao.
+          2. **Quản lý Profile & Vòng đời duyệt Template:** Tiếp nhận hồ sơ Kakao Business Channel, cấp `senderKey`, hỗ trợ gửi kiểm duyệt template nội dung với Kakao.
+          3. **Báo cáo trạng thái & Callback bất đồng bộ:** Tổng hợp kết quả giao tin (thành công, lý do từ chối) để trả về webhook/polling cho hệ thống doanh nghiệp.
+          4. **Chuyển hướng dự phòng SMS/LMS (Alternative Routing):** Khi gửi Alimtalk không thành công (chưa cài Kakao, chặn kênh), nhà cung cấp tích hợp sẵn luồng chuyển sang mạng viễn thông SMS/LMS.
+          5. **Thanh toán & Đối soát cước phí:** Gom sản lượng Alimtalk + SMS để xuất hóa đơn hợp đồng doanh nghiệp.
+
+          ### Ví dụ minh họa
+          ```text
+          App Backend ──(API Key + senderKey + templateCode)──▶ Authorized Dealer (Provider A)
+                                                                      ├──▶ Kakao Biz Message Server
+                                                                      └──▶ Telco SMS Gateway (nếu fallback)
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thiết kế chống Vendor Lock-in:** Mỗi Authorized Dealer (như NHN Cloud, Solapi, LGCNS, Infobank...) có định dạng JSON request, cơ chế ký webhook và bộ mã lỗi hoàn toàn khác nhau! Phải tách giao diện `AlimtalkProviderPort` trong Java để có thể chuyển hoặc dự phòng giữa Provider A và Provider B mà không sửa code nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt luồng Alimtalk qua nhà cung cấp với REST API dành cho Talk Message để tránh dùng nhầm cơ chế xác thực ra sao?"
+        knowledge: "Phân biệt hai luồng API và xác thực: Talk Message gọi trực tiếp Kakao Developers API bằng OAuth `access_token` của người dùng; còn Alimtalk gọi endpoint của nhà cung cấp trung gian được ủy quyền bằng API key/token/HMAC và `senderKey` (profile key) của doanh nghiệp."
+        answer: |
+          **Trả lời trực diện:** Hai luồng này khác nhau hoàn toàn từ **endpoint đích**, **loại khóa xác thực** cho tới **định danh người nhận**: **Talk Message** gọi thẳng tới Kakao Developers (`kapi.kakao.com`) dùng **OAuth `access_token` của cá nhân**, còn **Alimtalk** gọi tới endpoint của **nhà cung cấp trung gian** dùng **API key/HMAC và `senderKey` của doanh nghiệp** kèm số điện thoại.
+
+          ### Bảng so sánh cơ chế xác thực & cấu hình hai luồng
+          | Tiêu chí | Talk Message (Kakao Developers API) | Alimtalk (Qua Nhà cung cấp Trung gian) |
+          | --- | --- | --- |
+          | **Endpoint gọi** | Trực tiếp `https://kapi.kakao.com/...` | Endpoint riêng của Authorized Dealer |
+          | **Cơ chế xác thực** | Header `Authorization: Bearer <user_access_token>` (OAuth 2.0) | API Key / AppSecret / chữ ký HMAC của doanh nghiệp + `senderKey` |
+          | **Định danh người nhận** | Ngữ cảnh token hiện tại (Self) hoặc `receiver_uuids` (Friends) | Số điện thoại người nhận (`recipientNo` / `to`) |
+          | **Nguồn quản lý** | Kakao Developers Console | Cổng quản trị nhà cung cấp + Kakao Channel |
+
+          ### Ví dụ minh họa
+          Một lỗi phổ biến khi mới tích hợp là lấy `REST API Key` hoặc `Admin Key` trên Kakao Developers đem gọi vào endpoint gửi Alimtalk của nhà cung cấp (hoặc cố dùng `senderKey` gọi lên `kapi.kakao.com`) — hai bộ khóa này thuộc hai hệ thống xác thực khác nhau hoàn toàn.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tách riêng cấu hình & HTTP Client Bean:** Trong Spring Boot, nên tạo hai cấu hình tách biệt (`kakao.oauth.*` cho `KakaoTalkClient` vs `kakao.alimtalk.provider.*` cho `AlimtalkProviderClient`) để không bao giờ trộn nhầm interceptor gắn `Bearer userToken` sang request gửi Alimtalk!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi xây dựng nội dung Alimtalk, bạn sẽ quản lý template và trạng thái phê duyệt trước khi gửi như thế nào?"
+        knowledge: "Vòng đời kiểm duyệt template Alimtalk (`REQUESTED`, `INSPECTING`, `APPROVED`, `REJECTED`): mọi nội dung thông báo phải khớp chính xác mẫu đã được Kakao/nhà cung cấp phê duyệt; hệ thống backend cần quản lý `templateCode` và trạng thái hiệu lực để chặn gửi bằng template chưa duyệt hoặc bị từ chối."
+        answer: |
+          **Trả lời trực diện:** Alimtalk áp dụng cơ chế **kiểm duyệt trước nghiêm ngặt (Pre-Approval)**: mọi tin nhắn gửi đi phải khớp từng ký tự tĩnh với mẫu đã được Kakao phê duyệt; do đó backend phải lưu danh mục **`templateCode` kèm trạng thái phê duyệt (`REQUESTED`, `INSPECTING`, `APPROVED`, `REJECTED`, `DORMANT`)** và chỉ cho phép gửi khi trạng thái là `APPROVED`.
+
+          ### Quản lý vòng đời Template Alimtalk trong hệ thống
+          1. **Quản trị trạng thái rõ ràng:** Đồng bộ trạng thái template từ API quản trị của nhà cung cấp (hoặc quy trình deploy config) vào bảng `alimtalk_templates`:
+             - `REQUESTED` / `INSPECTING`: Đang chờ Kakao duyệt (thường mất 1–3 ngày làm việc) → **không cho phép** kích hoạt trên production.
+             - `APPROVED` (và chưa bị tạm dừng `PAUSED`/`DORMANT`): Hợp lệ để gửi.
+             - `REJECTED`: Lưu lý do từ chối (ví dụ chứa từ ngữ mang tính quảng cáo, thiếu căn cứ giao dịch, biến quá chung chung) để đội nội dung sửa lại.
+          2. **Kiểm tra pre-flight trước khi gọi API ngoài:** Trước khi worker đẩy request tới nhà cung cấp, kiểm tra nội bộ xem `templateCode` có đang `ACTIVE & APPROVED` không để fail-fast (hoặc chuyển fallback) thay vì gửi hàng loạt request để rồi bị nhà cung cấp từ chối từng tin.
+          3. **Khớp nguyên văn phần văn bản tĩnh:** Nếu mẫu đăng ký là `"Đơn hàng #{orderId} đã xác nhận"`, khi gửi đi phần chữ ngoài biến không được tự ý thêm/bớt dù chỉ một dấu chấm hay khoảng trắng.
+
+          ### Ví dụ minh họa
+          Trong pipeline phát hành tính năng mới có dùng tin nhắn Alimtalk: đặt quy tắc **Template Readiness Gate** — chỉ cho phép bật feature flag tính năng trên production sau khi `templateCode` tương ứng đã chuyển sang `APPROVED` và chạy test gửi thử thành công tới số QA nội bộ.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy triển khai gấp quên thời gian duyệt template:** Template Alimtalk là yếu tố bên ngoài phụ thuộc đội kiểm duyệt của Kakao; không được gộp bước viết/duyệt template vào phút cuối trước ngày release vì một lần `REJECTED` sẽ làm trễ cả lịch phát hành tính năng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định dữ liệu thay thế trong template Alimtalk để tránh trường bắt buộc bị trống hoặc sai thứ tự ra sao?"
+        knowledge: "Kỹ thuật ràng buộc biến template (ví dụ biến `#{variableName}` theo quy ước Alimtalk): ánh xạ theo tên biến tường minh trong cấu trúc DTO thay vì ghép chuỗi tự do theo vị trí, kiểm tra bắt buộc non-null/kiểu dữ liệu/độ dài và ký tự đặc biệt trước khi gửi vì nội dung lệch khỏi mẫu đã duyệt sẽ bị từ chối."
+        answer: |
+          **Trả lời trực diện:** Để không bao giờ gửi tin bị trống biến hay sai định dạng làm nhà cung cấp từ chối, ta sử dụng **ánh xạ biến tường minh theo tên (`Map<String, String>` hoặc DTO gắn schema từng `templateCode`)** thay vì truyền mảng tham số theo vị trí, kết hợp **validator kiểm tra non-blank, độ dài tối đa và thay thế ký tự cấm** trước khi render nội dung gửi.
+
+          ### Quy trình ràng buộc biến Template an toàn
+          - **1. Ánh xạ theo tên biến `#{variableName}` rõ ràng:** Mỗi `templateCode` trong mã nguồn Java đi kèm một record/validator định nghĩa chính xác tập khóa bắt buộc (ví dụ `Set.of("customerName", "orderNo", "amount")`).
+          - **2. Fail-fast Validation trước khi gửi:**
+            - Mọi biến bắt buộc phải khác `null` và không rỗng (hoặc có fallback hợp lệ theo chính sách nghiệp vụ, tuyệt đối không để lọt chuỗi `"null"` hay nguyên chuỗi `"#{orderNo}"` chưa thay thế!).
+            - Kiểm tra giới hạn độ dài từng biến (vượt giới hạn tổng ký tự Alimtalk, thường 1.000 ký tự, sẽ bị từ chối).
+            - Kiểm tra danh sách biến thừa/thiếu so với metadata mẫu để bắt sớm khi nâng cấp template.
+          - **3. Xử lý ký tự đặc biệt & xuống dòng:** Đảm bảo không làm lệch cấu trúc dòng cố định của mẫu đã duyệt (tránh dữ liệu người dùng nhập chứa quá nhiều `\n` hoặc chuỗi giống cú pháp `#{...}`).
+
+          ### Ví dụ minh họa
+          ```java
+          // Định nghĩa hợp đồng chặt chẽ cho từng template thay vì nhận Map tự do từ nghiệp vụ
+          public record OrderConfirmedTemplate(String customerName, String orderNo, String totalAmount) {
+              public Map<String, String> toTemplateVariables() {
+                  if (isBlank(customerName) || isBlank(orderNo) || isBlank(totalAmount)) {
+                      throw new InvalidTemplateDataException("ORDER_CONFIRMED_V1", "Missing required variable");
+                  }
+                  return Map.of("customerName", sanitize(customerName), "orderNo", orderNo, "totalAmount", totalAmount);
+              }
+          }
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý quy định chống lách nội dung của Kakao:** Không được thiết kế một template kiểu `"Thông báo: #{content}"` để nhét mọi nội dung tự do vào 1 biến — Kakao sẽ **từ chối duyệt** ngay lập tức vì coi đó là hình thức lách kiểm duyệt template.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nghiệp vụ muốn thay đổi nội dung template đã được phê duyệt, bạn sẽ đánh giá quy trình cập nhật và các phiên bản đang sử dụng như thế nào?"
+        knowledge: "Quản trị phiên bản template khi thay đổi nội dung: template đã duyệt không thể tự ý sửa nội dung gửi ngay mà phải đăng ký/duyệt lại hoặc tạo mã template mới (`v1`, `v2`); cần duy trì tương thích song song cho các thông điệp còn nằm trong hàng đợi khi chuyển đổi để tránh gián đoạn."
+        answer: |
+          **Trả lời trực diện:** Vì một template Alimtalk đã duyệt **không thể tự ý sửa nội dung rồi gửi ngay** (sửa mẫu đang dùng có thể khiến hệ thống từ chối toàn bộ tin trong lúc chờ duyệt lại hoặc làm lệch biến đang nằm trong hàng đợi), ta phải áp dụng chiến lược **Versioning Template (tạo `templateCode` mới `v2` song song với `v1`)** và thực hiện chuyển đổi hai pha không gián đoạn.
+
+          ### Quy trình cập nhật Template theo phiên bản an toàn (Zero-Downtime Template Rollout)
+          1. **Tạo mã Template mới (`ORDER_CONFIRMED_V2`) thay vì sửa đè `V1` đang chạy:** Đăng ký và chờ Kakao phê duyệt `V2` trong khi `V1` vẫn tiếp tục phục vụ lưu lượng production bình thường.
+          2. **Kiểm tra dữ liệu đang nằm trong hàng đợi (In-flight Messages):** Các message đã đẩy vào queue/retry từ trước khi deploy code mới vẫn mang payload biến theo schema `V1`; do đó worker gửi tin phải đọc `templateCode` gắn trên từng message hoặc giữ bộ renderer cho `V1` chạy song song cho tới khi hàng đợi cũ cạn sạch.
+          3. **Chuyển đổi cấu hình động (Cutover):** Sau khi `V2` đạt trạng thái `APPROVED` và đã test xác minh trên staging/canary, đổi cấu hình phát sự kiện mới sang `V2`.
+          4. **Ngừng `V1` an toàn:** Chờ hết cửa sổ retry của `V1` (ví dụ 24 giờ) và xác nhận không còn message `V1` pending mới đánh dấu `V1` ngừng sử dụng.
+
+          ### Ví dụ minh họa
+          Nếu `ORDER_CONFIRMED_V1` dùng biến `#{orderId}` và nghiệp vụ muốn thêm `#{deliveryDate}`: tạo `ORDER_CONFIRMED_V2`, duyệt xong → deploy worker hỗ trợ cả V1 và V2 → bật cấu hình cho producer dùng V2 → đợi các job retry V1 chạy hết rồi mới đóng V1.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy sửa trực tiếp nội dung của `templateCode` đang hoạt động:** Trên nhiều cổng nhà cung cấp, khi bạn sửa và gửi duyệt lại một template đang `APPROVED`, trạng thái nó lập tức chuyển về `INSPECTING` (hoặc lệch text giữa bản mới và code cũ đang deploy), gây gián đoạn toàn bộ luồng gửi tin thật trong nhiều ngày!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt tin thông báo phục vụ giao dịch với nội dung quảng cáo và xác định điều kiện được phép gửi như thế nào?"
+        knowledge: "Quy định phân loại nội dung Kakao Biz Message: Alimtalk chỉ dành cho tin thông báo mang tính thông tin/giao dịch trực tiếp phát sinh từ hành động hoặc trạng thái của khách hàng (OTP, xác nhận đơn, vận chuyển) và không yêu cầu kết bạn Channel nhưng bị kiểm duyệt chặt không chèn quảng cáo; nội dung tiếp thị thuộc nhóm Friendtalk/quảng cáo và đòi hỏi đồng ý nhận tin tiếp thị (opt-in/add channel, khung giờ gửi)."
+        answer: |
+          **Trả lời trực diện:** Trong hệ sinh thái Kakao Biz Message, **tin giao dịch/thông tin (Alimtalk)** phải phát sinh trực tiếp từ hành động hoặc hợp đồng của người dùng và **tuyệt đối không chứa nội dung tiếp thị** (nên được gửi mà không cần Add Channel); ngược lại, mọi nội dung **quảng cáo/khuyến mãi** đều phải đi qua **Friendtalk** kèm điều kiện bắt buộc về **Add Channel, opt-in tiếp thị, gắn nhãn `(광고)` và giới hạn khung giờ gửi**.
+
+          ### Bảng so sánh Tin Giao dịch (Alimtalk) vs Tin Quảng cáo (Friendtalk)
+          | Tiêu chí | Tin Giao dịch / Thông tin (Alimtalk) | Tin Quảng cáo / Tiếp thị (Friendtalk) |
+          | --- | --- | --- |
+          | **Ví dụ nội dung** | OTP, xác nhận thanh toán, mã vận đơn, nhắc lịch hẹn đã đặt | Giảm giá Black Friday, giới thiệu sản phẩm mới, tặng voucher kích cầu |
+          | **Yêu cầu kết bạn Channel** | **Không** bắt buộc (nhưng bị chặn nếu user đã Block) | **Bắt buộc** user đã Add Channel & đồng ý nhận tin quảng cáo |
+          | **Kiểm duyệt Template** | Bắt buộc duyệt trước từng chữ, cấm chèn câu kêu gọi mua thêm/quảng cáo | Linh hoạt hơn (có hỗ trợ ảnh/nút tự do), nhưng phải tuân thủ quy định gắn nhãn quảng cáo & hướng dẫn từ chối nhận tin |
+          | **Giới hạn khung giờ gửi** | Gửi 24/7 theo thời điểm phát sinh giao dịch | Bị hạn chế gửi vào ban đêm (thường cấm từ 20:50/21:00 đến 08:00 giờ địa phương nếu không có đồng ý đặc biệt) |
+
+          ### Ví dụ minh họa
+          Một template Alimtalk viết: *"Đơn hàng #123 đã giao. Xem thêm bộ sưu tập giảm giá 50% cuối tuần tại đây!"* → bị Kakao từ chối (`REJECTED`) vì trộn thông báo giao dịch với nội dung quảng cáo. Cần bỏ vế khuyến mãi ra khỏi Alimtalk, chỉ giữ thông tin đơn hàng thuần túy.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý quy định pháp lý Hàn Quốc (Information and Communications Network Act):** Vi phạm gửi tin quảng cáo qua Alimtalk hoặc gửi Friendtalk vào ban đêm mà không có opt-in/gắn nhãn đúng chuẩn không chỉ bị Kakao khóa Channel mà còn đối mặt rủi ro bị xử phạt hành chính rất nặng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra điều kiện sử dụng của từng sản phẩm Kakao và từng nhà cung cấp theo tài khoản, quyền và chính sách hiện hành ra sao?"
+        knowledge: "Checklist kiểm chứng tuân thủ trước tích hợp và vận hành: xác minh loại tài khoản doanh nghiệp/Business Channel, trạng thái phê duyệt quyền trên Kakao Developers, hợp đồng và tài liệu đặc tả riêng của nhà cung cấp Alimtalk (giới hạn trường, mã lỗi, cơ chế fallback, SLA, chính sách dữ liệu) theo bản phát hành hiện hành."
+        answer: |
+          **Trả lời trực diện:** Vì chính sách API, điều kiện duyệt quyền và đặc tả kỹ thuật của Kakao lẫn từng nhà cung cấp Alimtalk thay đổi theo từng giai đoạn, trước khi thiết kế hay nâng cấp kết nối ta phải thực hiện **Checklist kiểm chứng đa lớp** bao gồm: **tư cách tài khoản doanh nghiệp**, **trạng thái phê duyệt trên Kakao Developers**, **đặc tả kỹ thuật của nhà cung cấp**, và **yêu cầu tuân thủ dữ liệu**.
+
+          ### Checklist 4 nhóm điều kiện cần kiểm tra trước khi tích hợp
+          1. **Tài khoản & Kênh (Account & Channel Readiness):**
+             - Đã xác minh Biz App trên Kakao Developers và nâng cấp thành công **Kakao Business Channel**?
+             - Đã ký hợp đồng và nhận đầy đủ `senderKey`, API credentials cho cả môi trường sandbox và production từ Authorized Dealer chưa?
+          2. **Quyền & Giới hạn API (Scopes & Quotas):**
+             - Kiểm tra những scope nào (`account_email`, `phone_number`, `talk_message`, `friends`, `plusfriends`) yêu cầu xét duyệt trước, hạn mức gọi API/ngày và giới hạn độ dài/định dạng từng loại message.
+          3. **Đặc tả riêng của Nhà cung cấp Alimtalk:**
+             - Xác nhận cơ chế xác thực (OAuth/HMAC/API Key), định dạng webhook callback & IP allowlist, bảng mã lỗi giao tin vs lỗi từ chối template, cơ chế kích hoạt SMS/LMS fallback và SLA xử lý hàng đợi.
+          4. **Chính sách nội dung & Dữ liệu (Compliance):**
+             - Rà soát chính sách lưu giữ/xóa PII sau Unlink, khung giờ cấm gửi tin tiếp thị và yêu cầu bảo mật truyền tải (TLS, encryption).
+
+          ### Ví dụ minh họa
+          Trước khi ký cam kết go-live tính năng thông báo mới cho khách hàng: Tech Lead chạy qua checklist 4 bước trên trong giai đoạn Discovery (Sprint 0) — nhờ vậy phát hiện sớm việc Business Channel chưa xác minh xong giấy phép kinh doanh mất 5 ngày làm việc, tránh bị kẹt sát ngày release.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không dựa vào bài blog cũ từ 3–4 năm trước:** Kakao thường xuyên cập nhật chính sách quyền (`plusfriends`, `friends`, `talk_message`, OpenID Connect) và cách tính cước/quy định template; luôn đối chiếu trực tiếp tài liệu hiện hành của Kakao Developers và tài liệu API phiên bản mới nhất của nhà cung cấp được chọn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiến trúc Tích hợp Java/Spring, Callback và Chống gửi trùng"
+    questions:
+      - index: 0
+        question: "Khi thiết kế lớp tích hợp Kakao trong Java hoặc Spring, bạn sẽ tách logic nghiệp vụ khỏi endpoint và định dạng dữ liệu nhà cung cấp như thế nào?"
+        knowledge: "Áp dụng mô hình Port/Adapter (Strategy theo kênh/nhà cung cấp): tầng nghiệp vụ chỉ phát sự kiện hoặc gọi `NotificationPort` với dữ liệu miền và `templateKey`; từng Adapter (Talk Message Adapter, Alimtalk Provider A/B Adapter) chịu trách nhiệm ánh xạ schema JSON, header xác thực, endpoint và mã lỗi riêng của nhà cung cấp."
+        answer: |
+          **Trả lời trực diện:** Ta áp dụng **mô hình Port/Adapter (Hexagonal + Strategy)** trong Spring: dịch vụ nghiệp vụ chỉ làm việc với cổng miền **`NotificationPort`** và các mô hình dữ liệu chuẩn hóa (`NotificationCommand`, `templateKey`), còn toàn bộ URL endpoint, header xác thực, payload JSON đặc thù và bảng mã lỗi của Talk Message hay từng nhà cung cấp Alimtalk được đóng gói riêng trong các **Adapter** ở tầng hạ tầng.
+
+          ### Kiến trúc phân tách 3 lớp trong Java/Spring
+          1. **Tầng Nghiệp vụ (Application/Domain):** Phát sự kiện (hoặc ghi vào bảng Outbox trong cùng DB transaction) mang `businessEventId`, `templateKey` trừu tượng (ví dụ `ORDER_PAID`) và `Map<String, String> variables`. Không import bất kỳ DTO JSON nào của nhà cung cấp.
+          2. **Tầng Port & Router (`KakaoNotificationPort`):** Chọn Adapter dựa trên kênh (Talk Message vs Alimtalk) hoặc nhà cung cấp đang active (Provider A vs Provider B), đồng thời thực thi rate limit và deduplication.
+          3. **Tầng Infrastructure Adapters (`TalkMessageAdapter`, `AlimtalkProviderAAdapter`, `AlimtalkProviderBAdapter`):** Ánh xạ `templateKey` → `templateCode` cụ thể của nhà cung cấp, dựng payload JSON, ký HMAC/Bearer token, gọi `RestClient`/`WebClient` có timeout rõ ràng và chuẩn hóa lỗi về `DeliveryResult`.
+
+          ### Ví dụ minh họa
+          ```java
+          public interface KakaoSenderPort {
+              ChannelType channel();
+              DeliveryAttemptResult send(NotificationDispatchCommand cmd);
+          }
+          // Nghiệp vụ gọi chung qua NotificationDispatcher; khi đổi từ Provider A sang Provider B
+          // chỉ cần cấu hình bean adapter mới, 0 dòng code nghiệp vụ bị sửa!
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy gắn trực tiếp `templateCode` của Provider A vào code nghiệp vụ:** Nếu chuyển sang Provider B có quy tắc đặt mã hoặc tên biến khác, toàn bộ service nghiệp vụ phải sửa theo; hãy ánh xạ `templateKey` nội bộ → `(providerTemplateCode, senderKey)` ngay ở tầng cấu hình/Adapter.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lưu mã liên kết giữa yêu cầu nghiệp vụ, yêu cầu gửi đến nhà cung cấp và trạng thái phản hồi để truy vết như thế nào?"
+        knowledge: "Thiết kế mô hình dữ liệu tương quan (correlation tracking): lưu `notificationId` nội bộ, `businessEventId`/`idempotencyKey`, `providerMessageId` (mã giao dịch nhà cung cấp trả về khi tiếp nhận), `templateCode`, mã trạng thái và mốc thời gian cập nhật nhằm đối soát xuyên suốt từ sự kiện gốc tới callback cuối."
+        answer: |
+          **Trả lời trực diện:** Ta thiết kế mô hình dữ liệu tương quan hai bảng (hoặc mở rộng 1–N `notification_requests` và `notification_attempts`) lưu đủ bộ ba định danh: **`notificationId` nội bộ**, **`idempotencyKey` gắn với sự kiện nghiệp vụ**, và **`providerMessageId` do nhà cung cấp trả về**, kèm `providerName`, `templateCode`, mã lỗi và các mốc thời gian gửi/nhận callback.
+
+          ### Cấu trúc các khóa truy vết cốt lõi (Correlation Model)
+          - **`notification_id` (UUID nội bộ):** Khóa chính của yêu cầu gửi thông báo trong hệ thống.
+          - **`idempotency_key` (`UNIQUE`):** Khóa nghiệp vụ (ví dụ `ORDER_PAID:ORD-1001:ALIMTALK`), ngăn tạo trùng yêu cầu từ cùng sự kiện.
+          - **`client_request_id` (gửi sang nhà cung cấp) & `provider_message_id` (nhà cung cấp trả về):** Cầu nối hai chiều giữa mỗi lần gọi HTTP (`attempt`) với callback webhook hoặc API polling đối soát của nhà cung cấp.
+          - **`template_code` & `channel_used` (`ALIMTALK` / `SMS_FALLBACK`):** Phục vụ cả truy vết sự cố lẫn đối soát hóa đơn cuối tháng.
+
+          ### Ví dụ minh họa
+          ```text
+          notification_requests (notification_id, idempotency_key [UNIQUE], status, template_code)
+             └── 1..N ──▶ delivery_attempts (attempt_id, provider_name, client_request_id, provider_message_id, http_status, provider_error_code, callback_received_at)
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lý do nên tách `delivery_attempts` (1–N) khỏi `notification_requests`:** Nếu một tin nhắn timeout ở Provider A rồi failover sang Provider B (hoặc retry), ta vẫn giữ nguyên đầy đủ lịch sử `provider_message_id` của từng lần thử để đối soát nếu nhà cung cấp tính phí hoặc callback về trễ!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi API tiếp nhận yêu cầu nhưng chưa xác nhận tin đã đến người nhận, bạn sẽ mô hình hóa trạng thái thông báo ra sao?"
+        knowledge: "Máy trạng thái bất đồng bộ của thông báo (Notification State Machine): tách rõ `PENDING`/`QUEUED` (chưa gửi) -> `ACCEPTED`/`SUBMITTED` (nhà cung cấp đã nhận yêu cầu, chưa đồng nghĩa đã giao) -> `DELIVERED`/`FAILED`/`FALLBACK_SENT` (kết quả cuối từ callback hoặc polling đối soát)."
+        answer: |
+          **Trả lời trực diện:** Vì gửi Alimtalk là **quy trình bất đồng bộ hai pha** (API trả HTTP `200 OK` chỉ có nghĩa nhà cung cấp đã *tiếp nhận* vào hàng đợi chứ **chưa** khẳng định KakaoTalk đã giao tới máy khách), ta phải mô hình hóa máy trạng thái (State Machine) phân tách rạch ròi giữa trạng thái tiếp nhận và kết quả giao tin cuối cùng: `QUEUED` → `SUBMITTED` (hoặc `ACCEPTED`) → `DELIVERED` / `FAILED` / `FALLBACK_SENT`.
+
+          ### Các trạng thái chuẩn trong Notification State Machine
+          - **`QUEUED` / `PENDING`:** Yêu cầu đã lưu DB/hàng đợi nội bộ, chưa gọi API nhà cung cấp.
+          - **`DISPATCHING`:** Worker đang giữ khóa xử lý gọi HTTP (trạng thái trung gian phát hiện timeout treo).
+          - **`ACCEPTED` / `SUBMITTED`:** Nhà cung cấp đã nhận hợp lệ và cấp `providerMessageId`, **đang chờ kết quả giao thực tế** từ KakaoTalk.
+          - **Các trạng thái kết thúc (Terminal States):**
+            - `DELIVERED`: Callback/polling xác nhận đã giao thành công qua Alimtalk.
+            - `FALLBACK_SENT` / `FALLBACK_DELIVERED`: Alimtalk thất bại và đã chuyển giao thành công qua SMS/LMS.
+            - `FAILED`: Thất bại vĩnh viễn (hết retry hoặc lỗi dữ liệu/bị chặn không có fallback).
+
+          ### Ví dụ minh họa
+          ```text
+          QUEUED ──▶ DISPATCHING ──(HTTP 200 + msgId)──▶ ACCEPTED ──(Webhook OK)──▶ DELIVERED
+                                                            │
+                                                            └──(Webhook Fail / Fallback)──▶ FALLBACK_SENT / FAILED
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy coi HTTP `200` từ API gửi là "Đã gửi thành công tới khách hàng":** Rất nhiều lỗi như *user chưa cài KakaoTalk*, *user đã chặn Channel*, hoặc *lỗi từ phía máy chủ Kakao* chỉ được báo qua **callback bất đồng bộ** sau 1–5 giây. Nếu đánh dấu `DELIVERED` ngay lúc nhận HTTP 200 sẽ báo sai KPI tỷ lệ giao tin và bỏ qua bước fallback!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cơ chế nhận callback trạng thái từ nhà cung cấp khi tính năng đó được hỗ trợ và xác thực nguồn callback như thế nào?"
+        knowledge: "Bảo mật và xử lý webhook/callback trạng thái giao tin: xác thực nguồn gửi bằng chữ ký HMAC/secret token hoặc mTLS/IP allowlist theo tài liệu nhà cung cấp, kiểm tra `providerMessageId` tồn tại hợp lệ, xử lý nhanh (đẩy vào hàng đợi nội bộ hoặc cập nhật DB gọn) và trả HTTP 2xx đúng hạn để tránh nhà cung cấp retry."
+        answer: |
+          **Trả lời trực diện:** Webhook nhận callback trạng thái phải đảm bảo hai tiêu chí sống còn: **xác thực chặt chẽ nguồn gửi** (bằng chữ ký HMAC trên raw payload/timestamp, secret header hoặc IP allowlist/mTLS theo đặc tả nhà cung cấp) để chống giả mạo trạng thái, và **xử lý cực nhanh (ACK HTTP `2xx` dưới vài trăm ms)** bằng cách cập nhật gọn hoặc đẩy vào hàng đợi nội bộ để tránh nhà cung cấp timeout và retry ồ ạt.
+
+          ### 4 bước thiết kế Webhook Receiver an toàn & chịu tải
+          1. **Xác thực nguồn Callback:** Kiểm tra chữ ký `X-Signature` (HMAC-SHA256 trên raw request body + timestamp bằng `MessageDigest.isEqual` constant-time), đối chiếu timestamp chống replay attack (nếu nhà cung cấp hỗ trợ), hoặc kiểm tra IP allowlist / mTLS ở tầng API Gateway.
+          2. **Kiểm tra hợp lệ dữ liệu tham chiếu:** Xác minh `providerMessageId` (hoặc `clientRequestId`) tồn tại trong `delivery_attempts`; nếu không khớp thì log cảnh báo và trả HTTP `200`/`404` phù hợp tránh bị retry vô tận với dữ liệu rác.
+          3. **Tách xử lý nặng khỏi luồng HTTP Webhook:** Trong controller webhook, chỉ validate + ghi DB/đẩy event vào queue nội bộ rồi **trả `200 OK` ngay**; các tác vụ chậm (như kích hoạt gửi SMS fallback hoặc cập nhật hệ thống CRM ngoài) để worker nền xử lý.
+          4. **Phân biệt lỗi tạm thời vs vĩnh viễn khi trả mã HTTP:** Chỉ trả `5xx` cho nhà cung cấp khi DB/queue nội bộ thực sự sập (muốn nhà cung cấp retry sau); nếu payload sai format vĩnh viễn trả `400` để dừng retry.
+
+          ### Ví dụ minh họa
+          ```java
+          if (!hmacVerifier.isValid(rawBody, signatureHeader, timestampHeader)) {
+              return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+          }
+          callbackQueue.publish(parseCallbackEvent(rawBody)); // Xử lý async < 20ms
+          return ResponseEntity.ok().build();
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy xác thực chữ ký HMAC sau khi parse lại JSON thành DTO rồi serialize lại:** Thứ tự key JSON hoặc khoảng trắng thay đổi sẽ làm chữ ký HMAC sai lệch hoàn toàn! Luôn đọc và kiểm tra HMAC trên **raw request body bytes** nguyên thủy trước khi parse JSON.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi callback gửi về nhiều lần hoặc sai thứ tự, bạn sẽ bảo đảm cập nhật trạng thái không bị lặp hay hồi lùi như thế nào?"
+        knowledge: "Xử lý webhook idempotent và chống hồi lùi trạng thái (out-of-order protection): định nghĩa thứ bậc chuyển trạng thái đơn điệu (không cho `ACCEPTED` ghi đè `DELIVERED` hoặc `FAILED` cuối cùng), cập nhật có điều kiện ở tầng DB (optimistic locking hoặc `WHERE status IN (...)`) và lưu log sự kiện webhook đã xử lý."
+        answer: |
+          **Trả lời trực diện:** Vì webhook qua mạng luôn có thể bị gửi lặp (*at-least-once*) hoặc đến sai thứ tự (*out-of-order*, ví dụ callback `SUBMITTED` tới sau callback `DELIVERED`), ta phải thiết kế cập nhật trạng thái mang tính **đơn điệu (Monotonic State Transition)** và **idempotent ở tầng cơ sở dữ liệu** bằng câu lệnh `UPDATE ... WHERE` có điều kiện trạng thái hợp lệ (hoặc optimistic lock) kèm bảng chống trùng sự kiện webhook.
+
+          ### Cơ chế chống lặp & chống hồi lùi trạng thái
+          1. **Định nghĩa thứ bậc đơn điệu (Không cho phép đi lùi):**
+             - `QUEUED (1)` → `DISPATCHING (2)` → `ACCEPTED (3)` → `DELIVERED / FAILED / FALLBACK_SENT (4 — Terminal)`.
+             - Một khi bản ghi đã ở trạng thái kết thúc (bậc `4`), mọi callback có bậc thấp hơn (`ACCEPTED`) đều bị bỏ qua an toàn (*no-op*).
+          2. **Cập nhật nguyên tử có điều kiện tại DB (Atomic Conditional Update):** Thay vì `findById` → sửa trong RAM → `save()` (dễ race condition khi 2 callback trùng đến cùng miligiây), dùng `UPDATE notification_requests SET status = :newStatus WHERE provider_message_id = :msgId AND status IN (:allowedPreviousStatuses)`.
+          3. **Ghi nhận lịch sử sự kiện webhook (`callback_event_id`):** Nếu nhà cung cấp cấp `eventId`, lưu vào bảng `webhook_events (event_id UNIQUE)` để bỏ qua ngay bản sao trùng lặp và không kích hoạt nhầm hành động phụ (như gửi bù fallback 2 lần!).
+
+          ### Ví dụ minh họa
+          ```sql
+          UPDATE notification_requests
+          SET status = 'DELIVERED', delivered_at = :ts
+          WHERE provider_message_id = :msgId
+            AND status IN ('DISPATCHING', 'ACCEPTED');
+          -- Nếu callback 'ACCEPTED' đến muộn sau khi đã 'DELIVERED', câu lệnh cập nhật 0 dòng (an toàn tuyệt đối!)
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy kích hoạt SMS fallback hai lần khi nhà cung cấp gửi duplicate callback `FAILED`:** Chỉ cho phép tiến trình chuyển từ `ACCEPTED -> FALLBACK_TRIGGERED` **nếu câu lệnh `UPDATE ... WHERE status = 'ACCEPTED'` trả về `rowsAffected == 1`** — luồng duplicate thứ 2 nhận `rowsAffected == 0` sẽ dừng ngay lập tức!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế khóa chống gửi trùng cho cùng một sự kiện nghiệp vụ khi có nhiều worker xử lý thông báo ra sao?"
+        knowledge: "Cơ chế deduplication phân tán dựa trên `idempotencyKey` gắn với sự kiện nghiệp vụ (ví dụ `orderId + eventType + channel + recipient`): dùng ràng buộc `UNIQUE` trong cơ sở dữ liệu kết hợp Outbox pattern hoặc khóa phân tán có thời hạn trước khi gọi API ngoài, bảo đảm nhiều worker không đồng thời gửi cùng một thông báo."
+        answer: |
+          **Trả lời trực diện:** Để đảm bảo nhiều worker chạy song song (hoặc message broker giao lại sự kiện 2 lần) không gửi trùng một thông báo cho khách, ta kết hợp **khóa nghiệp vụ tất định `idempotencyKey`** gắn ràng buộc **`UNIQUE` trong cơ sở dữ liệu** (kết hợp Transactional Outbox) với cơ chế **chiếm quyền xử lý nguyên tử (`claim` trạng thái)** trước khi gọi API ngoài.
+
+          ### Quy trình chống gửi trùng nhiều tầng cho Multi-Worker
+          1. **Tạo `idempotencyKey` tất định từ ngữ cảnh nghiệp vụ (không dùng `UUID.randomUUID()`):** Ví dụ `sha256(tenantId + ":" + eventType + ":" + businessEntityId + ":" + channel)` (như `ORDER_CONFIRMED:ORD-8821:ALIMTALK`), ngoại trừ các tin cho phép gửi lại chủ động (như bấm *"Gửi lại OTP"* lần 2 sẽ gắn thêm `attemptNo` hoặc `otpRequestId`).
+          2. **Chặn trùng lúc tiếp nhận (DB `UNIQUE` Constraint):** Insert bản ghi vào `notification_requests` với `UNIQUE(idempotency_key)` (`ON CONFLICT DO NOTHING`); nếu trùng thì bỏ qua ngay.
+          3. **Chiếm quyền gửi nguyên tử giữa nhiều Worker:** Khi worker lấy việc từ hàng đợi, chỉ worker nào thực hiện thành công `UPDATE notification_requests SET status = 'DISPATCHING', locked_by = :workerId WHERE id = :id AND status = 'QUEUED'` (hoặc dùng `SELECT ... FOR UPDATE SKIP LOCKED` / khóa phân tán ngắn hạn) mới được phép gọi HTTP sang nhà cung cấp.
+
+          ### Ví dụ minh họa
+          ```java
+          // Bước 1: Tạo khóa tất định theo sự kiện nghiệp vụ
+          String idempotencyKey = String.format("%s:%s:%s", event.type(), event.orderId(), "ALIMTALK");
+          // Bước 2: Insert IGNORE / UNIQUE constraint -> chỉ duy nhất 1 bản ghi tồn tại cho sự kiện này
+          // Bước 3: Worker claim (status: QUEUED -> DISPATCHING) trước khi gọi HTTP provider
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt `idempotencyKey` chỉ trong Redis TTL ngắn (ví dụ 5 phút) mà không có DB UNIQUE:** Nếu một sự kiện bị trễ hoặc replay từ Dead Letter Queue sau 2 giờ, khóa Redis đã hết hạn và khách hàng vẫn bị gửi trùng tin lần thứ hai! DB `UNIQUE` (kèm retention hợp lý) mới bảo vệ bền vững.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi gọi API gửi tin bị timeout, bạn sẽ xác minh trạng thái cũ hoặc đối soát trước khi retry để giảm nguy cơ người dùng nhận hai tin như thế nào?"
+        knowledge: "Xử lý timeout không rõ kết quả (ambiguous timeout): không mù quáng retry ngay lệnh gửi mới nếu nhà cung cấp không hỗ trợ `idempotencyKey` trên API gửi; ưu tiên gọi API truy vấn trạng thái theo mã yêu cầu/giao dịch hoặc chờ callback trong một cửa sổ thời gian trước khi quyết định gửi lại hoặc chuyển trạng thái cần đối soát."
+        answer: |
+          **Trả lời trực diện:** Lỗi `ReadTimeoutException` là **trạng thái nhập nhằng (ambiguous outcome)**: có thể request đã tới nhà cung cấp và tin đang trên đường gửi tới khách hàng, chỉ là phản hồi HTTP về chậm; do đó **tuyệt đối không retry mù quáng** nếu API nhà cung cấp không hỗ trợ `idempotencyKey`, mà phải chuyển sang trạng thái chờ đối soát để **truy vấn API trạng thái (hoặc chờ callback)** trước khi quyết định gửi lại.
+
+          ### Quy trình xử lý Read Timeout an toàn chống gửi kép
+          1. **Phân biệt `ConnectTimeout` vs `ReadTimeout`:**
+             - *ConnectTimeout* (không kết nối được TCP tới nhà cung cấp): request **chưa hề** rời khỏi máy chủ để vào hệ thống xử lý → có thể retry (hoặc failover) an toàn hơn.
+             - *ReadTimeout / SocketTimeout* (đã gửi body đi nhưng quá hạn chờ phản hồi): **có khả năng cao nhà cung cấp đã nhận và đang gửi tin cho khách!**
+          2. **Tận dụng `clientRequestId` / `Idempotency-Key` nếu nhà cung cấp hỗ trợ:** Truyền mã duy nhất trong request gửi đầu tiên; nếu nhà cung cấp đảm bảo khử trùng phía server theo mã đó thì retry cùng mã là an toàn.
+          3. **Nếu nhà cung cấp KHÔNG đảm bảo idempotency khi gửi:**
+             - Đưa bản ghi sang trạng thái `AMBIGUOUS_TIMEOUT` (không retry gửi mới ngay).
+             - Chạy tác vụ đối soát (sau 5–15 giây): gọi **API truy vấn kết quả theo `clientRequestId`** hoặc kiểm tra xem **callback đã về chưa**.
+             - Chỉ cho phép gửi lại (hoặc báo lỗi) khi xác nhận chắc chắn nhà cung cấp *chưa từng tiếp nhận* `clientRequestId` đó (hoặc quá ngưỡng an toàn đối với tin không nhạy cảm lặp như OTP mới yêu cầu user bấm gửi lại).
+
+          ### Ví dụ minh họa
+          ```text
+          Gửi Alimtalk (clientRequestId="REQ-99") ──▶ ReadTimeout!
+             └── KHÔNG gửi lại ngay ──▶ Chờ 10s & kiểm tra Callback / GET /messages?clientRequestId=REQ-99
+                   ├── Tìm thấy msgId (ACCEPTED/DELIVERED) ──▶ Cập nhật DB, KHÔNG gửi lại!
+                   └── Không tìm thấy (404 Not Found)     ──▶ An toàn tạo attempt mới hoặc failover!
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cẩn thận khi đặt Read Timeout quá ngắn:** Nếu đặt HTTP read timeout 500ms cho một nhà cung cấp thường phản hồi 800ms lúc cao điểm, chính hệ thống của bạn sẽ tự tạo ra hàng loạt `AMBIGUOUS_TIMEOUT` giả và nguy cơ gửi lặp! Luôn đo p99 latency của nhà cung cấp để đặt timeout hợp lý (ví dụ 3–5 giây) cho luồng worker nền.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Xử lý Lỗi, Giới hạn Tốc độ, Hàng đợi và Dự phòng Kênh"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt lỗi xác thực, lỗi quyền truy cập, lỗi template và lỗi giới hạn tốc độ để chọn hành động xử lý phù hợp ra sao?"
+        knowledge: "Phân loại lỗi để định tuyến xử lý: lỗi tạm thời (rate limit `429`, `5xx`, mạng chập chờn -> retry với backoff); lỗi cấu hình/xác thực/quyền (token hết hạn -> refresh; sai API key, thiếu quyền scope/Channel -> dừng retry và cảnh báo vận hành); lỗi dữ liệu/template (sai biến, template chưa duyệt -> đánh dấu thất bại vĩnh viễn hoặc kích hoạt fallback)."
+        answer: |
+          **Trả lời trực diện:** Trong tích hợp Kakao và nhà cung cấp Alimtalk, mọi mã lỗi từ HTTP và payload phản hồi đều phải được Adapter ánh xạ về **4 nhóm lỗi chuẩn hóa** để quyết định chính xác **Retry**, **Refresh Token**, **Fallback kênh khác** hay **Dừng hẳn và cảnh báo vận hành** — tuyệt đối không dùng một chính sách retry chung cho mọi lỗi.
+
+          ### Bảng phân loại lỗi & Hành động xử lý chuẩn
+          | Nhóm lỗi | Dấu hiệu điển hình | Có Retry? | Hành động phù hợp |
+          | --- | --- | --- | --- |
+          | **1. Lỗi tạm thời / Rate Limit** | HTTP `429`, `502`/`503`/`504`, `ConnectTimeout` | **Có** (Backoff + Jitter) | Tạm hoãn đẩy lại hàng đợi theo `Retry-After` / exponential backoff (hoặc failover provider). |
+          | **2. Lỗi xác thực (`401`)** | `access_token` hết hạn (Talk Message); sai HMAC/API key (Alimtalk) | Chỉ **1 lần** nếu là refresh OAuth | Nếu do OAuth token hết hạn → refresh & thử lại 1 lần; nếu do sai API key hệ thống → **Dừng retry**, báo alert P0 vận hành. |
+          | **3. Lỗi thiếu quyền / User hủy (`403`)** | Thiếu scope `talk_message`, user unlink, user block Channel | **Không** | Vô hiệu hóa quyền/kênh đó với user, **chuyển kênh thay thế** (Alimtalk/Email/In-App) nếu tin quan trọng. |
+          | **4. Lỗi Template / Dữ liệu (`400`)** | Sai biến `#{...}`, template chưa `APPROVED`, SĐT sai định dạng | **Không** | Đánh dấu `FAILED` (lưu DLQ để sửa bug render); kích hoạt fallback SMS/Email nếu chỉ do thiếu điều kiện Kakao. |
+
+          ### Ví dụ minh họa
+          Khi nhà cung cấp Alimtalk trả về mã lỗi *"Template not approved"* trên 100% request của `ORDER_V2`: nếu worker nhận diện đây là `PERMANENT_TEMPLATE_ERROR` và dừng retry ngay + bắn alert cho team, hệ thống tránh được việc dội hàng chục nghìn retry vô ích vào queue và kịp thời xử lý/bật fallback.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý đặc thù của một số nhà cung cấp Alimtalk:** Nhiều API nhà cung cấp trả HTTP **`200 OK`** cho gói tin HTTP nhưng bên trong JSON body lại chứa `"resultCode": "4001", "message": "Invalid template"`! Adapter bắt buộc phải đọc cả mã lỗi nghiệp vụ trong JSON body chứ không chỉ dựa vào HTTP status code.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức hàng đợi và cơ chế retry có giới hạn để không làm quá tải dịch vụ Kakao hoặc nhà cung cấp Alimtalk như thế nào?"
+        knowledge: "Kiến trúc hàng đợi bất đồng bộ (queue + worker + DLQ): tách luồng nghiệp vụ khỏi thời gian phản hồi nhà cung cấp, áp dụng exponential backoff kèm jitter cho hàng đợi retry, giới hạn số lần thử tối đa và đẩy các bản tin quá hạn/lỗi vĩnh viễn sang Dead Letter Queue để kiểm tra mà không nghẽn tin mới."
+        answer: |
+          **Trả lời trực diện:** Ta tách luồng gọi API Kakao/Alimtalk khỏi luồng nghiệp vụ bằng **hàng đợi bất đồng bộ (Queue + Worker Pool + Retry Topic/Delay + DLQ)**, áp dụng **Exponential Backoff kèm Jitter** có **số lần thử tối đa và TTL** (như OTP hết hạn sau 3 phút thì không retry nữa!), giúp bảo vệ cả hệ thống nội bộ lẫn nhà cung cấp khỏi bão retry (*retry storm*).
+
+          ### Thiết kế hàng đợi & Retry an toàn
+          - **1. Tách bất đồng bộ khỏi giao dịch chính (Outbox → Queue):** Giao dịch đặt đơn commit DB cùng bản ghi thông báo (`QUEUED`), sau đó worker mới đọc và gọi HTTP sang Kakao/Alimtalk — nhờ vậy dù nhà cung cấp chậm 5 giây, API đặt hàng của người dùng vẫn phản hồi nhanh.
+          - **2. Exponential Backoff + Full Jitter:** Khi gặp `429`/`5xx`, thời gian chờ tăng lũy thừa (ví dụ `2s → 4s → 8s → 16s`) cộng thêm ngẫu nhiên (*jitter*) để hàng nghìn tin lỗi cùng lúc không đồng loạt đập lại vào nhà cung cấp ở cùng một giây.
+          - **3. Giới hạn `maxAttempts` & `validUntil` (TTL):** Tin OTP chỉ có nghĩa trong 3 phút; quá 3 phút phải hủy/đẩy DLQ thay vì gửi OTP hết hạn lúc nửa tiếng sau.
+          - **4. Dead Letter Queue (DLQ) riêng biệt:** Tin lỗi vĩnh viễn hoặc vượt `maxAttempts` chuyển sang DLQ để vận hành kiểm tra, sửa dữ liệu và replay có kiểm soát mà không làm tắc nghẽn tin mới ở hàng đợi chính.
+
+          ### Ví dụ minh họa
+          ```text
+          Main Queue ──▶ Worker (Concurrency bounded)
+                            ├── Thành công / Permanent Error ──▶ Done / DLQ
+                            └── 429 or 5xx (attempt < 5 && now < expiresAt)
+                                  └──▶ Delay/Retry Queue (2^attempt * 1s + jitter)
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Retry tại chỗ bằng `Thread.sleep()` trong Kafka/RabbitMQ consumer":** Giữ consumer thread ngủ chờ 30 giây để retry làm tắc toàn bộ partition và dễ gây consumer rebalance! Hãy đẩy sang **retry queue có độ trễ** (delayed exchange / Kafka retry topics) để nhả worker ra phục vụ các tin khác ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi có nhiều loại thông báo cùng dùng một hạn mức gửi, bạn sẽ ưu tiên các sự kiện quan trọng theo quy tắc nghiệp vụ nào?"
+        knowledge: "Phân lớp ưu tiên (Priority Queue / Traffic Shaping) khi chia sẻ quota: tách hàng đợi hoặc trọng số tiêu thụ theo mức độ khẩn cấp (ví dụ `OTP`/cảnh báo bảo mật ưu tiên cao nhất -> xác nhận giao dịch -> thông báo cập nhật thông thường), bảo đảm chiến dịch gửi số lượng lớn không làm nghẽn tin OTP."
+        answer: |
+          **Trả lời trực diện:** Nếu đổ chung mọi loại tin vào một hàng đợi FIFO dùng chung một hạn mức RPS của nhà cung cấp, một đợt gửi 100.000 tin thông báo hàng loạt sẽ làm **tin OTP đăng nhập bị kẹt chờ 20 phút (Head-of-Line Blocking)**; giải pháp là **phân tách làn ưu tiên (Priority Queues / Traffic Shaping)** và **dành riêng hạn mức dự trữ (Quota Reservation)** cho nhóm tin khẩn cấp.
+
+          ### Mô hình phân lớp ưu tiên thông báo (3 làn)
+          | Mức ưu tiên | Loại sự kiện | Yêu cầu độ trễ & Cách cấp phát |
+          | --- | --- | --- |
+          | **P0 — Critical (Thời gian thực)** | OTP xác thực, cảnh báo đăng nhập lạ / khóa tài khoản | Làn queue & worker riêng; **được ưu tiên tiêu thụ quota trước**, luôn chừa sẵn ít nhất 20–30% RPS dự trữ. |
+          | **P1 — Transactional** | Xác nhận thanh toán, đặt đơn thành công, vé điện tử | Làn ưu tiên cao; tiêu thụ phần quota còn lại sau P0. |
+          | **P2 — Bulk / Informational** | Nhắc lịch chung, thông báo bảo trì định kỳ, tổng kết tháng | Làn nền riêng với tốc độ xả giới hạn (*rate-capped*, ví dụ tối đa 40% RPS) và tự động tạm dừng khi hàng đợi P0/P1 tăng cao. |
+
+          ### Ví dụ minh họa
+          Tổng hạn mức nhà cung cấp là `100 RPS`: cấu hình bộ điều phối sao cho `Bulk Worker` chỉ được phép lấy tối đa `40 tokens/s`, còn `60 tokens/s` luôn mở sẵn cho `OTP` và `Transactional` (thậm chí tạm ngắt hẳn `Bulk` nếu độ sâu queue OTP > 50 tin).
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý tránh "Đói tài nguyên (Starvation)" ở hàng đợi thấp:** Nếu có biến động nhỏ ở P1, cần quy tắc Weighted Fair Queuing (ví dụ tỉ lệ trọng số `6 : 3 : 1`) khi hệ thống đang ổn định để các thông báo P2 vẫn tiến triển dần thay vì kẹt vô thời hạn (ngoại trừ tình huống quá tải khẩn cấp).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cơ chế giới hạn tốc độ theo ứng dụng, nhà cung cấp và người nhận để tránh hành vi gửi quá mức ra sao?"
+        knowledge: "Rate limiting đa tầng (Token Bucket / Sliding Window): giới hạn RPS tổng ở mức ứng dụng/tài khoản nhà cung cấp để không vượt quota API, kết hợp giới hạn tần suất theo từng người nhận và loại sự kiện (per-recipient cooldown) để chặn lỗi lặp vòng từ hệ thống nguồn gây spam khách hàng."
+        answer: |
+          **Trả lời trực diện:** Ta thiết kế **Rate Limiting đa tầng (Multi-tier Token Bucket / Sliding Window)** theo 2 trục độc lập: **trục bảo vệ hạ tầng đối tác** (giới hạn tổng RPS ở mức App / tài khoản Provider) và **trục bảo vệ trải nghiệm người nhận** (giới hạn tần suất tối đa cho cùng một SĐT/User trong một cửa sổ thời gian để chặn lỗi vòng lặp spam khách hàng).
+
+          ### Thiết kế 3 tầng Rate Limiting
+          1. **Tầng 1 — Theo Tài khoản Nhà cung cấp / Kakao App (Global Quota):** Dùng Token Bucket phân tán (Redis + Lua script hoặc Bucket4j) đặt trần dưới ngưỡng hợp đồng (ví dụ hợp đồng cho `100 RPS` thì đặt trần `85 RPS`) để tránh bị `429 Too Many Requests` khi nhiều pod worker chạy song song.
+          2. **Tầng 2 — Theo Người nhận × Loại thông báo (Per-Recipient Cooldown):** Giới hạn ví dụ tối đa `3 tin OTP / 5 phút / SĐT`, hoặc tối đa `1 tin nhắc giỏ hàng / 24 giờ / User` nhằm ngăn cả tấn công *SMS/Alimtalk Bombing* lẫn bug lặp vô tận từ service nguồn.
+          3. **Tầng 3 — Tự điều chỉnh phản hồi ngược (Adaptive Backpressure):** Khi nhận `429` từ Kakao/nhà cung cấp, tạm hạ tốc độ token bucket xuống (AIMD — giảm một nửa, tăng tuyến tính lại) thay vì tiếp tục đâm đầu vào giới hạn.
+
+          ### Ví dụ minh họa
+          ```text
+          Sự kiện gửi tới SĐT 010-xxxx-1234:
+            ├── Check 1 (Per-Recipient Cooldown): Đã nhận >= 3 OTP trong 5 phút? -> Chặn & báo lỗi TooManyRequests
+            └── Check 2 (Provider Global Bucket): Lấy 1 token từ bucket 85 RPS -> Hết token thì re-queue delay 200ms
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt rate limit trên RAM cục bộ của từng pod (`RateLimiter` Guava/Resilience4j in-memory):** Nếu có 10 pod Kubernetes chạy song song mà mỗi pod đặt `80 RPS` cục bộ, tổng tải đẩy sang nhà cung cấp sẽ thành `800 RPS`! Với hệ thống đa instance, Global Rate Limiter bắt buộc phải đồng bộ qua **Redis** hoặc chia đều hạn mức tĩnh theo số lượng worker cố định.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một nhà cung cấp Alimtalk gặp sự cố, bạn sẽ đánh giá chuyển kênh dự phòng và nghĩa vụ thông báo cho người dùng như thế nào?"
+        knowledge: "Chiến lược failover đa nhà cung cấp / đa kênh: theo dõi sức khỏe kết nối (circuit breaker) để tự động chuyển sang nhà cung cấp Alimtalk dự phòng hoặc kênh SMS/email/in-app đối với tin quan trọng, bảo toàn `idempotencyKey` tránh gửi kép khi nhà cung cấp cũ hồi phục, và thông báo rõ kênh thay thế/độ trễ nếu tin cốt lõi như OTP bị ảnh hưởng."
+        answer: |
+          **Trả lời trực diện:** Ta áp dụng mô hình **Circuit Breaker kết hợp Multi-Provider / Multi-Channel Failover**: khi tỷ lệ lỗi `5xx`/timeout của Nhà cung cấp A vượt ngưỡng, Circuit Breaker tự mở để chuyển các tin quan trọng sang **Nhà cung cấp Alimtalk dự phòng (Provider B)** hoặc **kênh thay thế (SMS/Email/In-App)**, đồng thời giữ nguyên **`idempotencyKey`** (tránh gửi lặp khi Provider A hồi phục) và thông báo rõ kênh thay thế cho người dùng với các luồng tương tác như OTP.
+
+          ### Chiến lược Failover & Giao tiếp với người dùng
+          - **1. Phát hiện sự cố bằng Circuit Breaker + Health Window:** Theo dõi tỷ lệ lỗi kết nối/`5xx` và độ trễ callback trong cửa sổ trượt (ví dụ > 30% lỗi trong 1 phút → mở circuit chuyển sang Provider B đã đồng bộ sẵn `senderKey` và `templateCode`).
+          - **2. Phân tầng chuyển kênh (Channel Fallback Policy):**
+            - *OTP / Cảnh báo bảo mật:* Bắt buộc chuyển ngay sang **Provider B → SMS dự phòng → Email OTP**, đồng thời hiển thị rõ trên UI màn hình nhập mã (*"Mã OTP đã được gửi qua SMS/Email do kênh KakaoTalk tạm gián đoạn"*).
+            - *Tin thông báo cập nhật đơn hàng:* Chuyển sang Provider B hoặc Email/Push Notification; với tin không khẩn có thể giữ trong queue chờ Provider hồi phục trong TTL hợp lý.
+          - **3. Chống gửi kép khi khôi phục (No Double Send):** Đánh dấu trạng thái chuyển giao theo cùng `notification_id` và hủy/không gửi lại qua Provider A đối với các tin đã chuyển thành công sang Provider B hoặc SMS.
+
+          ### Ví dụ minh họa
+          Một hệ thống thương mại điện tử đăng ký cùng một `Kakao Channel` với cả Provider A (chính, giá rẻ hơn) và Provider B (dự phòng): khi Provider A bảo trì đột xuất, router chuyển hướng tự động sang Provider B với bộ template đã duyệt tương ứng, đảm bảo 0% gián đoạn OTP.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý đồng bộ Template giữa 2 nhà cung cấp:** Một số nhà cung cấp dùng chung mã template Kakao nếu liên kết cùng `senderKey`, nhưng một số khác lại cấp `templateCode` nội bộ khác nhau; luôn lưu bảng ánh xạ `(templateKey, providerName) -> providerTemplateCode` và kiểm thử sẵn định kỳ (canary health check) trên Provider B để chắc chắn nó không bị hết hạn key đúng lúc cần failover!
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Bảo mật Dữ liệu, Kiểm thử, Giám sát và Quản trị Chi phí"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn cách xử lý thông tin người nhận để đáp ứng mục đích gửi và giảm thu thập dữ liệu cá nhân không cần thiết ra sao?"
+        knowledge: "Nguyên tắc tối thiểu hóa dữ liệu (data minimization) theo kênh: chỉ lưu và truyền định danh tối thiểu mà kênh yêu cầu (số điện thoại cho Alimtalk, `userId`/`uuid` ứng dụng cho Kakao Login/Talk Message), tách bảng lưu PII khỏi bảng nhật ký gửi tin và áp dụng chính sách ẩn danh/xóa theo vòng đời lưu trữ."
+        answer: |
+          **Trả lời trực diện:** Theo nguyên tắc **Data Minimization (Tối thiểu hóa dữ liệu cá nhân)**, ta chỉ thu thập, truyền tải và lưu trữ **đúng loại định danh tối thiểu mà từng kênh Kakao cần** (`kakaoUserId`/`uuid` cho Talk Message, SĐT cho Alimtalk), đồng thời **tách rời PII khỏi bảng nhật ký/audit gửi tin** và áp dụng lịch tự động ẩn danh hoặc xóa theo TTL nghiệp vụ.
+
+          ### Áp dụng Data Minimization cho từng kênh Kakao
+          - **Truyền tối thiểu theo kênh:**
+            - *Kakao Login / Talk Message:* Chỉ lưu `appUserId`, `kakaoProviderId` (theo App) và token mã hóa; không xin và không lưu ngày sinh, giới tính hay email nếu nghiệp vụ không dùng.
+            - *Alimtalk:* Chỉ truyền đúng SĐT và các biến cần thiết cho template tới nhà cung cấp; không gửi kèm thông tin thừa như địa chỉ nhà hay số CCCD nếu mẫu tin không yêu cầu.
+          - **Tách PII khỏi Nhật ký vận hành (Audit Log Separation):** Bảng `notification_requests` chỉ nên giữ `userId` tham chiếu hoặc SĐT đã hash/mã hóa + `maskedPhone` (`010-****-5678`) phục vụ tra cứu vận hành, thay vì lưu nguyên văn SĐT và nội dung OTP rõ ở mọi bảng log/analytics.
+          - **Chính sách lưu giữ (Retention & Erasure):** Tự động xóa hoặc ẩn danh hóa nội dung biến tin nhắn sau 30–90 ngày (chỉ giữ metadata thống kê sản lượng/chi phí), và xóa liên kết ngay khi user Unlink hoặc yêu cầu xóa tài khoản.
+
+          ### Ví dụ minh họa
+          Sau khi tin OTP đã giao xong quá 24 giờ, job dọn dữ liệu tự động xóa/che trường `variables_json` chứa mã OTP (`{"code":"482910"}` → `{"code":"******"}`) trong DB lịch sử thông báo, chỉ giữ lại `templateCode`, `status=DELIVERED`, `cost` và timestamp.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tuân thủ PIPA / GDPR:** Khi lưu nhật ký đối soát hóa đơn với nhà cung cấp trong nhiều năm (phục vụ kế toán), **chỉ giữ `providerMessageId`, `templateCode`, `status` và `sentAt`** — hoàn toàn không cần giữ nguyên văn SĐT hay nội dung tin nhắn khách hàng để phục vụ đối soát tài chính!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ bảo vệ số điện thoại, định danh Kakao và nội dung tin nhắn khỏi bị lộ qua hàng đợi, log hoặc màn hình vận hành như thế nào?"
+        knowledge: "Bảo vệ dữ liệu nhạy cảm trên đường vận hành: che (masking) số điện thoại và nội dung nhạy cảm (như mã OTP) trong log ứng dụng và bảng điều khiển vận hành, không đưa nguyên văn OTP/bí mật vào metric/trace, mã hóa thông điệp trong hàng đợi/DB và phân quyền RBAC cho thao tác tra cứu lịch sử gửi."
+        answer: |
+          **Trả lời trực diện:** Để dữ liệu nhạy cảm (SĐT, token Kakao, nội dung OTP/đơn hàng) không rò rỉ ra hệ thống quan sát hay hàng đợi, ta áp dụng phòng vệ đồng bộ trên 4 điểm tiếp xúc: **che lọc (masking/redaction) tại Log & Trace**, **mã hóa payload ở DB/Queue**, **tuyệt đối không đưa PII vào Metrics**, và **phân quyền RBAC + audit cho màn hình tra cứu vận hành**.
+
+          ### 4 lớp bảo vệ dữ liệu trên đường vận hành
+          1. **Log & Exception Redaction:** Tạo tiện ích `MaskingUtils` cho SĐT (`090****123`) và không bao giờ log toàn bộ JSON body request/response khi gửi OTP hoặc đổi OAuth token; cấu hình serializer/Logback pattern lọc tự động các khóa `access_token`, `otp`, `phone`.
+          2. **Hàng đợi (Kafka/RabbitMQ/SQS) & DB:** Bật mã hóa khi truyền (`TLS`) và lưu trữ (encryption at rest); với thông tin cực nhạy (OTP), chỉ đẩy `notificationId` qua queue để worker đọc payload đã mã hóa từ DB, hoặc mã hóa trực tiếp phần nhạy cảm trong message queue.
+          3. **Metrics & Tracing:** Cấm gắn SĐT, `kakaoUserId` hay nội dung tin nhắn vào tag của Prometheus metric hay span tag OpenTelemetry.
+          4. **Màn hình Admin/Support (RBAC & Audit):** Giao diện tra cứu lịch sử gửi mặc định chỉ hiển thị `010-****-5678` và nội dung đã che biến nhạy cảm; chỉ vai trò được cấp phép (có ghi nhận audit log ai đã bấm xem) mới được đối chiếu khi giải quyết khiếu nại.
+
+          ### Ví dụ minh họa
+          ```java
+          // Logging an toàn trong AlimtalkAdapter:
+          log.info("Dispatched Alimtalk template={}, recipient={}, notificationId={}, providerMsgId={}",
+              cmd.templateKey(), MaskingUtils.maskPhone(cmd.phone()), cmd.notificationId(), resp.messageId());
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lộ thông tin qua DLQ (Dead Letter Queue) hoặc Sentry:** Khi JSON serialize/deserialize lỗi hoặc HTTP `400` trả về body lỗi kèm nguyên payload đã gửi, thư viện HTTP mặc định hay nhét cả request body (chứa SĐT + OTP) vào thông điệp Exception rồi bắn lên Sentry/Slack! Phải chặn log raw body lỗi ở tầng HTTP client interceptor.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng kiểm thử tích hợp cho các tình huống token hết hạn, thiếu quyền và template bị từ chối mà không gửi tin thật ra sao?"
+        knowledge: "Kiểm thử tích hợp cô lập bằng mock HTTP server (WireMock/MockWebServer) hoặc sandbox của nhà cung cấp: mô phỏng phản hồi lỗi `401` token hết hạn (kiểm chứng tự refresh), thiếu scope `403`, từ chối template/thiếu biến và `429` rate limit để kiểm tra đầy đủ luồng xử lý lỗi mà không phát sinh tin nhắn thật hay chi phí."
+        answer: |
+          **Trả lời trực diện:** Để kiểm thử trọn vẹn các luồng lỗi thực tế (token hết hạn, thiếu quyền, từ chối template, rate limit) mà **không gửi tin nhắn thật, không tốn cước và chạy nhanh trong CI**, ta dựng **Mock HTTP Server (WireMock / OkHttp MockWebServer)** mô phỏng chính xác hợp đồng HTTP + JSON lỗi của Kakao OAuth/Talk Message và nhà cung cấp Alimtalk, kết hợp dùng số test/sandbox chỉ khi kiểm thử thủ công đầu-cuối.
+
+          ### Bộ kịch bản kiểm thử tích hợp với WireMock / MockWebServer
+          1. **Token hết hạn → Tự Refresh → Gửi lại thành công:** Lần gọi 1 trả `401 Unauthorized` (Kakao invalid/expired token) → stub endpoint `/oauth/token` trả `access_token` mới → lần gọi 2 trả `200 OK`; assert DB đã cập nhật token mới và chỉ refresh đúng 1 lần.
+          2. **Thiếu scope / Unlink (`403`):** Trả `403` (insufficient scope) → assert worker **không** retry, đánh dấu quyền vô hiệu và chuyển fallback hợp lệ.
+          3. **Từ chối template Alimtalk (HTTP `200` kèm error code trong JSON body):** Mô phỏng nhà cung cấp trả `"code": "TEMPLATE_NOT_APPROVED"` → assert không retry và ghi nhận trạng thái `FAILED`.
+          4. **Rate Limit (`429` + `Retry-After`) & `503`:** Assert backoff/retry đúng số lần giới hạn rồi đẩy DLQ nếu vẫn lỗi.
+
+          ### Ví dụ minh họa
+          ```java
+          // WireMock stub kiểm chứng luồng 401 -> Refresh -> Retry thành công trong JUnit 5
+          wireMock.stubFor(post("/v2/api/talk/memo/default/send").inScenario("TokenExpired")
+              .whenScenarioStateIs(STARTED).willReturn(unauthorized()).willSetStateTo("Refreshed"));
+          wireMock.stubFor(post("/oauth/token").willReturn(okJson("{\"access_token\":\"new_tk\",\"expires_in\":21599}")));
+          wireMock.stubFor(post("/v2/api/talk/memo/default/send").inScenario("TokenExpired")
+              .whenScenarioStateIs("Refreshed").willReturn(okJson("{\"result_code\":0}")));
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Giữ hợp đồng Mock đồng bộ với thực tế:** Khi nhà cung cấp nâng cấp API hoặc đổi mã lỗi JSON, phải cập nhật các JSON fixture trong WireMock theo tài liệu thật (hoặc chạy 1 smoke test định kỳ trên sandbox nhà cung cấp với số điện thoại test nội bộ) để tránh trường hợp mock pass mãi nhưng production trả JSON format khác!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm thử một luồng gửi tin có retry và duplicate callback để chứng minh tính idempotent ở mức ứng dụng như thế nào?"
+        knowledge: "Kịch bản kiểm thử idempotency đầu-cuối: phát cùng một sự kiện nghiệp vụ từ nhiều luồng đồng thời, giả lập timeout lần gọi đầu kèm truy vấn trạng thái/retry, và gửi lặp lại cùng một callback hoặc callback sai thứ tự để khẳng định chỉ có đúng một yêu cầu gửi hợp lệ được tạo và trạng thái cuối không bị hồi lùi."
+        answer: |
+          **Trả lời trực diện:** Để chứng minh bằng bằng chứng thực thi rằng hệ thống **không gửi đúp tin** và **không hỏng trạng thái** dưới tải đồng thời, ta viết bộ kiểm thử tích hợp (với DB thật qua Testcontainers + WireMock) phủ 3 kịch bản khắc nghiệt: **race condition nhiều worker cùng sự kiện**, **timeout kèm đối soát**, và **duplicate / out-of-order callback**.
+
+          ### 3 kịch bản kiểm thử Idempotency bắt buộc
+          1. **Đồng thời nhiều luồng cho cùng 1 sự kiện nghiệp vụ:** Dùng `ExecutorService` + `CountDownLatch` bắn cùng `OrderPaidEvent(orderId=100)` từ 10 thread cùng lúc → assert bảng `notification_requests` chỉ có **1 dòng** và WireMock `verify(1, postRequestedFor(...))` nhận đúng **1 request HTTP** gửi sang nhà cung cấp.
+          2. **Giả lập ReadTimeout lần đầu + Truy vấn trạng thái đối soát:** Cấu hình WireMock lần gọi gửi đầu tiên trễ vượt read timeout (`withFixedDelay`) nhưng stub endpoint truy vấn trạng thái trả về `ACCEPTED` → assert worker **không** gửi lần thứ 2 mà cập nhật đúng `providerMessageId`.
+          3. **Duplicate & Out-of-order Webhook Callback:**
+             - Gửi callback `DELIVERED` 2 lần liên tiếp → assert `200 OK` cả 2 lần, không tạo thêm fallback hay audit lỗi.
+             - Sau khi đã `DELIVERED`, gửi thêm callback `ACCEPTED` hoặc `FAILED` đến trễ → assert trạng thái trong DB **vẫn giữ nguyên `DELIVERED`** (không bị hồi lùi).
+
+          ### Ví dụ minh họa
+          ```java
+          // Khẳng định với WireMock & DB sau khi chạy 10 luồng song song cùng 1 idempotencyKey:
+          assertEquals(1, notificationRepo.countByOrderId("ORD-100"));
+          wireMock.verify(1, postRequestedFor(urlEqualTo("/alimtalk/v1/messages")));
+          ```
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bắt buộc chạy test idempotency trên DB thật (như PostgreSQL Testcontainers) thay vì H2/Mock Repo:** Hành vi khóa hàng (`UNIQUE` constraint conflict, `SELECT ... FOR UPDATE SKIP LOCKED`, atomic `UPDATE ... WHERE`) của H2 hay mock trong bộ nhớ có thể khác hoàn toàn DB production; chỉ test trên DB thật mới phát hiện được lỗi deadlock hoặc race condition.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ theo dõi những chỉ số nào về độ trễ, lỗi quyền, tỷ lệ gửi thành công, callback và giới hạn tốc độ để phát hiện bất thường?"
+        knowledge: "Bộ chỉ số giám sát vận hành thông báo Kakao: độ trễ gọi API và thời gian từ khi tạo sự kiện đến khi giao xong (E2E latency), tỷ lệ thành công theo kênh/nhà cung cấp/template, tỷ lệ lỗi xác thực/thiếu quyền/từ chối template, tỷ lệ mất hoặc trễ callback, số lượng `429` và độ sâu hàng đợi/DLQ."
+        answer: |
+          **Trả lời trực diện:** Vì luồng gửi tin phụ thuộc đối tác ngoài và xử lý bất đồng bộ, chỉ theo dõi HTTP `200` là chưa đủ; ta cần giám sát đầy đủ **5 nhóm chỉ số vận hành** gắn nhãn theo `channel`, `provider`, `template_key` để phát hiện sớm mọi nghẽn mạng, đứt callback, lỗi quyền hay bão rate limit.
+
+          ### Bảng 5 nhóm chỉ số giám sát (Observability Signals)
+          | Nhóm chỉ số | Metric cụ thể cần đo | Bất thường giúp phát hiện sớm |
+          | --- | --- | --- |
+          | **1. Độ trễ (Latency)** | API call latency (`p95/p99`); **E2E Delivery Latency** (`deliveredAt - eventCreatedAt`) | Nhà cung cấp chậm, hàng đợi bị dồn ứ (đặc biệt với OTP cần < 5–10s). |
+          | **2. Tỷ lệ giao thành công** | `DELIVERED / TOTAL` và tỷ lệ `FALLBACK_SENT` theo từng `templateKey` & `provider` | Sụt giảm giao tin ở một template mới hoặc một nhà cung cấp đang lỗi ngầm. |
+          | **3. Phân loại lỗi chi tiết** | Tỷ lệ `401` (refresh fail), `403` (thiếu scope/block), lỗi template, `5xx` | Token/API key sắp hỏng, template bị tạm dừng đột ngột, hay tăng tỷ lệ user chặn Channel. |
+          | **4. Sức khỏe Callback** | Tỷ lệ bản ghi mắc kẹt ở `ACCEPTED` quá 5–15 phút không nhận được callback; lỗi chữ ký webhook | Webhook bị firewall/SSL chặn hoặc nhà cung cấp trễ callback. |
+          | **5. Rate Limit & Hàng đợi** | Số lượng `429` bị trả về, độ sâu Queue theo độ ưu tiên (P0/P1/P2), số tin vào **DLQ** | Thiếu quota giờ cao điểm hoặc có bug spam làm tràn hàng đợi. |
+
+          ### Ví dụ minh họa (Alerting Rule thực tế)
+          Đặt cảnh báo tự động:
+          - `P0 OTP E2E latency p95 > 10s` trong 3 phút → báo động ngay lập tức để kiểm tra nghẽn queue hoặc chuyển failover.
+          - `Tỷ lệ stuck ở trạng thái ACCEPTED > 5%` sau 10 phút → kiểm tra kết nối webhook callback hoặc chạy job polling đối soát bù.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng chỉ đo `HTTP 200` của bước gửi:** Nếu webhook callback bị lỗi cấu hình SSL khiến 100% callback rớt ở Gateway, metric gọi gửi đi vẫn xanh 100% trong khi hệ thống mù hoàn toàn trạng thái giao tin thật và không kích hoạt được SMS fallback!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi chi phí gửi Alimtalk tăng đột ngột, bạn sẽ phân tích theo loại thông báo, nhà cung cấp và lượng gửi lặp như thế nào?"
+        knowledge: "Phân tích bất thường chi phí (FinOps cho thông báo): bóc tách sản lượng gửi theo `templateCode`/sự kiện nghiệp vụ, nhà cung cấp và tỷ lệ chuyển sang kênh fallback SMS/LMS đắt hơn; kiểm tra đột biến retry do timeout, lỗi vòng lặp ở dịch vụ phát sự kiện hoặc chiến dịch gửi nhầm đối tượng."
+        answer: |
+          **Trả lời trực diện:** Khi hóa đơn Alimtalk/SMS tăng vọt bất thường, ta thực hiện phân tích **FinOps theo 3 chiều bóc tách**: **theo loại thông báo (`templateCode`/sự kiện nguồn)** để tìm xem sự kiện nào phát sinh tăng, **theo tỷ lệ chuyển kênh đắt tiền (SMS/LMS fallback)**, và **theo tỷ lệ gửi lặp/retry bất thường** trên từng người nhận.
+
+          ### Quy trình 4 bước truy tìm nguyên nhân tăng chi phí đột biến
+          1. **Bóc tách theo `templateCode` & Dịch vụ phát sự kiện:** Xếp hạng top 5 template chiếm sản lượng tăng mạnh nhất so với baseline tuần trước — phát hiện nhanh trường hợp một chiến dịch marketing gửi nhầm hoặc một batch job chạy lặp lịch.
+          2. **Kiểm tra tỷ lệ SMS/LMS Fallback theo nhà cung cấp:** Vì 1 tin **LMS** (tin nhắn dài > 90 bytes khi Alimtalk thất bại) có thể đắt gấp **3–5 lần** Alimtalk! Kiểm tra xem có phải một sự cố tạm thời làm tỷ lệ fallback SMS/LMS nhảy từ 3% lên 45% hay không, hoặc có template vượt độ dài SMS bị nâng thành LMS không.
+          3. **Kiểm tra lượng gửi lặp (Duplicate / Retry / Abuse):**
+             - Thống kê `COUNT(*)` nhóm theo `(recipient, templateCode)` trong 1 giờ để phát hiện bug vòng lặp gửi lại, timeout gây gửi kép, hoặc kẻ xấu tấn công *OTP Bombing* vào các số điện thoại lạ.
+          4. **Đối soát hóa đơn nhà cung cấp với `delivery_attempts` nội bộ:** So sánh số lượng tin tính cước trên báo cáo nhà cung cấp với số bản ghi `ACCEPTED/DELIVERED/FALLBACK_SENT` trong DB theo ngày để phát hiện chênh lệch cấu hình.
+
+          ### Ví dụ minh họa
+          Tháng 11 hóa đơn tăng gấp 3 lần: bóc tách phát hiện không phải lượng đơn hàng tăng, mà do (1) một cron job nhắc lịch bị lỗi không đánh dấu `notified = true` nên gửi lặp 12 lần cho cùng user (chưa gắn `idempotencyKey` theo ngày), và (2) một mẫu tin mới dài quá chuẩn SMS khiến toàn bộ ca fallback sang LMS đắt đỏ.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Thiết lập Budget Alert & Anomaly Cap sớm:** Đặt cảnh báo tự động khi sản lượng gửi tin/giờ vượt 150% trung bình cùng khung giờ tuần trước và khóa `per-recipient rate limit` để cắt ngay chi phí nếu xảy ra bug vòng lặp hoặc bị spam OTP.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế quy trình rà soát quyền truy cập, template, chi phí và thay đổi chính sách trước khi nâng cấp kết nối Kakao như thế nào?"
+        knowledge: "Quy trình quản trị thay đổi trước khi nâng cấp tích hợp Kakao/nhà cung cấp: kiểm tra thông báo thay đổi API/scope/chính sách từ Kakao Developers và reseller, đối chiếu tương thích toàn bộ template đang chạy, thử nghiệm trên môi trường staging với tài khoản test, ước tính tác động chi phí/quota và chuẩn bị phương án rollback nhanh."
+        answer: |
+          **Trả lời trực diện:** Trước khi nâng cấp phiên bản API Kakao, đổi SDK hoặc chuyển đổi nhà cung cấp Alimtalk, ta phải thực hiện **quy trình Change Readiness Review 4 trục**: **rà soát chính sách & quyền (Scopes/Auth)**, **kiểm thử tương thích toàn bộ Template đang chạy**, **ước tính tác động chi phí/quota & fallback**, và **diễn tập Staging + Rollback/Adapter Switch**.
+
+          ### Checklist 4 trục rà soát trước khi nâng cấp kết nối Kakao
+          1. **Rà soát chính sách & quyền truy cập (API & Policy Diff):**
+             - Đọc thông báo deprecation từ Kakao Developers và Authorized Dealer (thay đổi endpoint, phiên bản OAuth/OIDC, thay đổi định dạng `uuid` hay yêu cầu duyệt lại scope/Business Channel).
+             - Xác nhận danh sách `redirect_uri`, IP allowlist (cả chiều gọi đi lẫn webhook chiều về) và hiệu lực secret/certificate.
+          2. **Kiểm chứng toàn bộ Template & Mapping biến:**
+             - Đối chiếu từng `templateCode` đang hoạt động (kiểm tra trạng thái `APPROVED`, tên biến `#{...}`, nút bấm/URL domain, độ dài fallback SMS/LMS) xem nhà cung cấp/API mới có thay đổi quy tắc validate hay không.
+          3. **Đánh giá Chi phí, Quota & SLA:**
+             - So sánh đơn giá Alimtalk và SMS/LMS fallback ở cấu hình mới, hạn mức RPS, cơ chế trả callback và độ trễ xử lý để điều chỉnh rate limiter trước khi chuyển tải.
+          4. **Thử nghiệm Staging & Chuẩn bị Rollback/Dual-Adapter:**
+             - Chạy kiểm thử toàn bộ luồng thật trên app staging/sandbox (bao gồm Login, Refresh, Unlink, Gửi Alimtalk, Nhận Callback, Fallback).
+             - Giữ Adapter cũ song song sau feature flag / router cấu hình để chuyển ngược về trong vài giây nếu tỷ lệ lỗi hoặc chi phí bất thường khi Canary.
+
+          ### Ví dụ minh họa
+          Khi chuyển đổi nhà cung cấp Alimtalk từ Provider A sang Provider B: chạy kiểm thử đối chiếu 100% template trên sandbox Provider B → triển khai chế độ cấu hình động chuyển trước `5%` lưu lượng non-critical (sau đó sang OTP) → theo dõi `delivery_rate`, `callback_rate`, và `fallback_sms_ratio` trong 48 giờ trước khi chuyển 100%.
+
+          ### Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý bẫy thay đổi "cơ chế mặc định" khi đổi nhà cung cấp:** Provider A có thể mặc định *tắt* SMS fallback trừ khi bật cờ, còn Provider B lại mặc định *tự bật* fallback sang LMS nếu không truyền cờ tắt — bỏ sót chi tiết này khi nâng cấp sẽ gây sốc hóa đơn ngay trong tuần đầu tiên!
+        readmeRelated:
+          anchorList: []

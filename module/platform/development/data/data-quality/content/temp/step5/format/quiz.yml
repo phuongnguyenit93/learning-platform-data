@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Sáu chiều chất lượng dữ liệu"
+    questions:
+      - index: 0
+        question: "Một đơn hàng thiếu trường `customer_id` bắt buộc làm giảm chiều chất lượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ hợp lệ vì giá trị nằm ngoài miền đã khai báo"
+            explanation: "Sai vì độ hợp lệ (validity) kiểm tra giá trị đã có có tuân thủ kiểu, định dạng hay miền giá trị khai báo hay không, còn đây là trường bắt buộc bị thiếu hẳn."
+          - id: B
+            answer: "Độ duy nhất vì có nhiều bản ghi chung một khóa"
+            explanation: "Sai vì độ duy nhất (uniqueness) đo lường việc bản ghi hay khóa định danh có bị lặp lại trái phép hay không, không liên quan đến thiếu giá trị."
+          - id: C
+            answer: "Tính kịp thời vì đơn hàng được gửi sau thời hạn"
+            explanation: "Sai vì tính kịp thời (timeliness) đánh giá độ trễ dữ liệu so với thời điểm phát sinh hoặc SLA, không phải việc thiếu thuộc tính bắt buộc."
+          - id: D
+            answer: "Độ đầy đủ vì thông tin bắt buộc chưa được cung cấp"
+            explanation: "Đúng vì độ đầy đủ (completeness) đo tỷ lệ các trường hoặc bản ghi bắt buộc có giá trị hiện diện; thiếu customer_id trực tiếp làm giảm completeness."
+        correctAnswerId: D
+      - index: 1
+        question: "Trường `age = 180` có kiểu số đúng nhưng vượt miền 0–120. Vấn đề chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ hợp lệ do giá trị nằm ngoài miền nghiệp vụ"
+            explanation: "Đúng vì độ hợp lệ (validity) kiểm tra cả kiểu dữ liệu lẫn ràng buộc miền nghiệp vụ; dù 180 là số nguyên hợp cú pháp, nó nằm ngoài miền tuổi hợp lệ 0–120."
+          - id: B
+            answer: "Độ đầy đủ do trường tuổi vắng mặt trong JSON"
+            explanation: "Sai vì trường tuổi vẫn có giá trị (180) chứ không bị null hay vắng mặt trong bản ghi."
+          - id: C
+            answer: "Độ duy nhất do nhiều người có cùng giá trị tuổi"
+            explanation: "Sai vì nhiều người trùng số tuổi là hiện tượng tự nhiên của dữ liệu, không phải vi phạm độ duy nhất."
+          - id: D
+            answer: "Tính kịp thời do bản ghi tuổi đến quá trễ"
+            explanation: "Sai vì vấn đề ở đây là giá trị vô lý về miền nghiệp vụ, không phải độ trễ thời gian cập nhật bản ghi."
+        correctAnswerId: A
+      - index: 2
+        question: "Địa chỉ giao hàng đúng định dạng nhưng khác địa chỉ thực tế vi phạm chiều nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ đầy đủ vì địa chỉ không có dấu phân cách"
+            explanation: "Sai vì địa chỉ vẫn hiện diện đầy đủ và đúng cú pháp định dạng chứ không bị thiếu thông tin hay thiếu dấu phân cách."
+          - id: B
+            answer: "Độ chính xác vì giá trị khác sự thật đối chiếu"
+            explanation: "Đúng vì độ chính xác (accuracy) phản ánh mức độ khớp giữa dữ liệu lưu trữ với thực tế hoặc nguồn chuẩn đáng tin cậy (ground truth), vượt lên trên việc chỉ đúng định dạng."
+          - id: C
+            answer: "Độ duy nhất vì địa chỉ xuất hiện ở nhiều đơn"
+            explanation: "Sai vì nhiều đơn hàng cùng giao về một địa chỉ thật là điều bình thường (ví dụ cùng khách hàng hoặc văn phòng), không vi phạm độ duy nhất."
+          - id: D
+            answer: "Tính kịp thời vì đơn hàng cập nhật không đều"
+            explanation: "Sai vì sai lệch so với địa chỉ thực tế là lỗi đúng sai của nội dung, không phải lỗi độ trễ thời gian."
+        correctAnswerId: B
+      - index: 3
+        question: "Trạng thái đơn ở CRM là `PAID`, còn hệ thống kho là `NEW`. Vấn đề nổi bật là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính duy nhất vì mỗi hệ thống có một mã đơn"
+            explanation: "Sai vì mỗi hệ thống đều định danh đúng một mã đơn, không phải lỗi trùng lặp nhiều bản ghi cùng khóa."
+          - id: B
+            answer: "Độ đầy đủ vì hệ thống kho không có trường trạng thái"
+            explanation: "Sai vì cả CRM lẫn hệ thống kho đều có giá trị trạng thái (PAID và NEW), không bị thiếu trường."
+          - id: C
+            answer: "Tính nhất quán vì trạng thái hai nguồn lệch nhau"
+            explanation: "Đúng vì tính nhất quán (consistency) đòi hỏi dữ liệu biểu diễn cùng một thực thể nghiệp vụ phải thống nhất và không mâu thuẫn giữa các hệ thống hay bảng khác nhau."
+          - id: D
+            answer: "Độ chính xác của kiểu dữ liệu trong JSON bị sai"
+            explanation: "Sai vì cả PAID và NEW đều là chuỗi ký tự hợp kiểu dữ liệu JSON, vấn đề nằm ở sự xung đột trạng thái giữa hai hệ thống."
+        correctAnswerId: C
+      - index: 4
+        question: "Hai bản ghi khách hàng có cùng mã định danh nghiệp vụ nên kiểm tra chiều nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ duy nhất theo khóa định danh nghiệp vụ"
+            explanation: "Đúng vì độ duy nhất (uniqueness) kiểm soát việc một thực thể nghiệp vụ (như khách hàng theo mã định danh) chỉ xuất hiện đúng một bản ghi hợp lệ, tránh trùng lặp gây sai lệch báo cáo và xử lý."
+          - id: B
+            answer: "Độ hợp lệ của email theo biểu thức chính quy"
+            explanation: "Sai vì kiểm tra định dạng email bằng regex thuộc chiều hợp lệ (validity), không giải quyết việc trùng mã định danh khách hàng."
+          - id: C
+            answer: "Tính kịp thời của lần đồng bộ gần nhất"
+            explanation: "Sai vì tính kịp thời đo độ tươi mới của dữ liệu, không phát hiện bản ghi trùng lặp khóa."
+          - id: D
+            answer: "Độ đầy đủ của các trường tùy chọn trong hồ sơ"
+            explanation: "Sai vì kiểm tra trường tùy chọn không giúp phát hiện xung đột trùng lặp khóa định danh."
+        correctAnswerId: A
+      - index: 5
+        question: "Bản ghi giá cập nhật sau 3 giờ dù SLA yêu cầu 5 phút. Cần đo chiều nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ hợp lệ của giá theo kiểu số thập phân"
+            explanation: "Sai vì bản ghi giá vẫn có kiểu số thập phân hợp lệ, vấn đề nằm ở độ trễ cập nhật vượt quá 5 phút."
+          - id: B
+            answer: "Tính kịp thời so với ngưỡng SLA đã đặt"
+            explanation: "Đúng vì tính kịp thời (timeliness) đo khoảng thời gian từ lúc sự kiện thay đổi giá xảy ra tới khi dữ liệu sẵn sàng cho hệ thống sử dụng, đối chiếu trực tiếp với ngưỡng SLA 5 phút."
+          - id: C
+            answer: "Độ duy nhất của mã mặt hàng trong catalog"
+            explanation: "Sai vì mã mặt hàng không bị nhân bản trùng lặp trong tình huống trễ cập nhật này."
+          - id: D
+            answer: "Độ đầy đủ của các trường bắt buộc trong giá"
+            explanation: "Sai vì thông tin giá vẫn có mặt đầy đủ, chỉ đến muộn so với cam kết thời gian."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Data profiling và kiểm tra bằng SQL"
+    questions:
+      - index: 0
+        question: "Khi profiling một cột, tập thống kê nào thường hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số index đang được tạo trên bảng dữ liệu"
+            explanation: "Sai vì tổng số index phản ánh thiết kế tối ưu truy vấn của DB chứ không mô tả phân bố hay chất lượng dữ liệu bên trong cột."
+          - id: B
+            answer: "Số lượt gọi API tới server trong ngày hôm đó"
+            explanation: "Sai vì số lượt gọi API phản ánh lưu lượng hệ thống ứng dụng, không phải chỉ số profiling nội dung cột."
+          - id: C
+            answer: "Thời gian biên dịch dự án khi thay đổi schema"
+            explanation: "Sai vì thời gian biên dịch mã nguồn khi đổi schema không cung cấp thông tin về độ đầy đủ hay phân bố giá trị dữ liệu."
+          - id: D
+            answer: "Tỷ lệ null, số giá trị phân biệt và phân bố giá trị"
+            explanation: "Đúng vì tỷ lệ null (completeness), cardinality (số giá trị phân biệt) và phân bố giá trị (min, max, top-k, percentile) cho bức tranh toàn diện để phát hiện dữ liệu thiếu, trùng hay ngoại lai."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong SQL, biểu thức nào đếm giá trị `NULL` của cột `email`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`COUNT(email)` trên toàn bộ tập bản ghi đang xét"
+            explanation: "Sai vì trong SQL, COUNT(email) bỏ qua các giá trị NULL và chỉ đếm những dòng mà email IS NOT NULL."
+          - id: B
+            answer: "`COUNT(*) - COUNT(email)` trên tập bản ghi xét"
+            explanation: "Đúng vì COUNT(*) đếm toàn bộ số dòng kể cả NULL, còn COUNT(email) chỉ đếm các dòng khác NULL, nên hiệu COUNT(*) - COUNT(email) trả về chính xác số dòng có email là NULL."
+          - id: C
+            answer: "`COUNT(DISTINCT email)` trên toàn bộ tập xét"
+            explanation: "Sai vì COUNT(DISTINCT email) chỉ đếm số lượng giá trị email khác nhau (và cũng bỏ qua NULL), không đếm số lượng NULL."
+          - id: D
+            answer: "`SUM(email)` trên toàn bộ tập bản ghi đang xét"
+            explanation: "Sai vì SUM(email) chỉ áp dụng cho cột số để tính tổng giá trị, không dùng được trên cột chuỗi email hay để đếm NULL."
+        correctAnswerId: B
+      - index: 2
+        question: "Để phát hiện khóa nghiệp vụ trùng trong SQL, mẫu truy vấn nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ORDER BY business_key LIMIT 1` trên bảng"
+            explanation: "Sai vì ORDER BY business_key LIMIT 1 chỉ trả về đúng một bản ghi đầu tiên theo thứ tự sắp xếp, không tìm được các khóa xuất hiện từ 2 lần trở lên."
+          - id: B
+            answer: "`SELECT DISTINCT business_key` rồi ghi đè"
+            explanation: "Sai vì SELECT DISTINCT chỉ gom các giá trị duy nhất và làm ẩn đi thông tin khóa nào đang bị lặp nhiều lần."
+          - id: C
+            answer: "`WHERE business_key IS NOT NULL` trên bảng"
+            explanation: "Sai vì lọc IS NOT NULL chỉ loại bỏ dòng thiếu khóa chứ không nhóm hay đếm số lần xuất hiện của từng khóa."
+          - id: D
+            answer: "Dùng `GROUP BY ... HAVING COUNT(*) > 1`"
+            explanation: "Đúng vì nhóm theo business_key bằng GROUP BY kết hợp HAVING COUNT(*) > 1 sẽ lọc ra đúng các khóa xuất hiện từ 2 bản ghi trở lên."
+        correctAnswerId: D
+      - index: 3
+        question: "Để tìm bản ghi con có khóa ngoại không tồn tại ở bảng cha, dùng SQL nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`INNER JOIN` bảng cha rồi chỉ lấy khóa khớp"
+            explanation: "Sai vì INNER JOIN chỉ giữ lại những bản ghi con tìm được bản ghi cha khớp, tức là bỏ sót chính các bản ghi mồ côi (orphan records) cần tìm."
+          - id: B
+            answer: "`ORDER BY` khóa ngoại rồi tìm dòng đầu tiên"
+            explanation: "Sai vì sắp xếp và lấy dòng đầu không hề đối chiếu tham chiếu giữa bảng con và bảng cha."
+          - id: C
+            answer: "Dùng `LEFT JOIN` và lọc cha có khóa null"
+            explanation: "Đúng vì LEFT JOIN từ bảng con sang bảng cha giữ mọi bản ghi con; những dòng có khóa chính ở bảng cha bị NULL (khi khóa ngoại bảng con khác null) chính là bản ghi mồ côi mất toàn vẹn tham chiếu."
+          - id: D
+            answer: "`GROUP BY` bảng con rồi lấy tổng số bản ghi"
+            explanation: "Sai vì chỉ GROUP BY trên bảng con không đối chiếu được sự tồn tại của khóa ở bảng cha."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Thiết lập quy tắc chất lượng và đo lường chỉ số"
+    questions:
+      - index: 0
+        question: "Khi miền nghiệp vụ xem chuỗi trắng như dữ liệu thiếu, rule completeness nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm SQL NULL và mặc định chấp nhận chuỗi trắng"
+            explanation: "Sai vì nếu chỉ kiểm tra IS NULL mà chấp nhận chuỗi rỗng hoặc toàn khoảng trắng, dữ liệu vô nghĩa sẽ lọt qua rule completeness."
+          - id: B
+            answer: "Đếm lỗi JSON parse khi có dấu cách ở cuối"
+            explanation: "Sai vì dấu cách ở cuối chuỗi JSON vẫn hợp lệ về cú pháp JSON và không liên quan đến việc chuẩn hóa rule kiểm tra giá trị thiếu."
+          - id: C
+            answer: "Đếm cả chuỗi trắng lẫn giá trị null là thiếu"
+            explanation: "Đúng vì cần chuẩn hóa (như TRIM(col) = '' hoặc col IS NULL) để tính cả giá trị NULL, chuỗi rỗng và chuỗi chỉ chứa khoảng trắng vào nhóm dữ liệu thiếu."
+          - id: D
+            answer: "Đếm bản ghi có cùng mã khóa xuất hiện lại"
+            explanation: "Sai vì đếm mã khóa lặp lại thuộc quy tắc kiểm tra độ duy nhất (uniqueness), không phải completeness."
+        correctAnswerId: C
+      - index: 1
+        question: "Một đơn hàng có `endDate` trước `startDate` dù cả hai đúng định dạng. Cần rule gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra regex ngày tháng độc lập từng field"
+            explanation: "Sai vì regex trên từng field riêng lẻ chỉ kiểm tra được cú pháp ngày tháng, không phát hiện mâu thuẫn logic giữa hai cột."
+          - id: B
+            answer: "Kiểm tra quan hệ thứ tự giữa hai field ngày"
+            explanation: "Đúng vì đây là lỗi nhất quán chéo trường (cross-field consistency/validity), cần quy tắc so sánh quan hệ thứ tự endDate >= startDate."
+          - id: C
+            answer: "Kiểm tra mỗi field có mặt trong dữ liệu JSON"
+            explanation: "Sai vì cả startDate và endDate đều đã có mặt trong JSON, nên kiểm tra sự hiện diện không bắt được lỗi logic thời gian."
+          - id: D
+            answer: "Kiểm tra số ký tự của trường thời gian"
+            explanation: "Sai vì độ dài chuỗi ngày tháng đã hợp lệ về định dạng, không phát hiện được endDate nhỏ hơn startDate."
+        correctAnswerId: B
+      - index: 2
+        question: "Để giới hạn trường `status` chỉ nhận `NEW`, `PAID`, `CANCELLED`, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng danh sách giá trị hợp lệ cho status"
+            explanation: "Đúng vì áp dụng quy tắc miền giá trị rời rạc (allowed values/enum list hoặc bảng tham chiếu) sẽ chặn ngay mọi trạng thái ngoài NEW, PAID, CANCELLED ở tầng kiểm tra."
+          - id: B
+            answer: "Ép mọi giá trị về kiểu dữ liệu string"
+            explanation: "Sai vì kiểu string chấp nhận mọi chuỗi ký tự bất kỳ, không giới hạn tập giá trị hợp lệ của status."
+          - id: C
+            answer: "Bỏ qua khoảng trắng trước và sau chuỗi"
+            explanation: "Sai vì cắt khoảng trắng hai đầu giúp chuẩn hóa dữ liệu đầu vào nhưng không ngăn được một giá trị lạ như UNKNOWN."
+          - id: D
+            answer: "Ghi log khi hệ thống gặp trạng thái lạ"
+            explanation: "Sai vì chỉ ghi log mà không chặn hay gắn cờ lỗi sẽ khiến trạng thái sai lọt vào luồng xử lý nghiệp vụ."
+        correctAnswerId: A
+      - index: 3
+        question: "Hai nguồn cùng có trường `amount` nhưng dùng VND và USD. Trước khi so cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi kiểu dữ liệu của trường sang chuỗi văn bản"
+            explanation: "Sai vì chuyển số thành chuỗi văn bản làm mất ý nghĩa định lượng và không thể so sánh giá trị tiền tệ chính xác."
+          - id: B
+            answer: "Lấy trung bình hai giá trị để tránh sai lệch"
+            explanation: "Sai vì cộng lấy trung bình hai số khác đơn vị tiền tệ (VND và USD) là sai về mặt toán học và tài chính."
+          - id: C
+            answer: "Chuẩn hóa đơn vị tiền trước khi đối chiếu"
+            explanation: "Đúng vì phải quy đổi cả hai nguồn về cùng một đơn vị tiền tệ chuẩn theo tỷ giá tham chiếu (kèm quy tắc làm tròn) trước khi đối chiếu tính nhất quán."
+          - id: D
+            answer: "Giữ nguyên và so sánh trực tiếp giá trị số"
+            explanation: "Sai vì so sánh trực tiếp số thô giữa VND và USD sẽ gây sai lệch hàng chục nghìn lần dù giá trị thực tế tương đương."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn đo độ trễ dữ liệu sự kiện, nên so sánh mốc thời gian nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời điểm sự kiện phát sinh và lúc hệ thống nhận được"
+            explanation: "Đúng vì độ trễ đầu-cuối (event latency) được đo bằng hiệu giữa thời điểm hệ thống tiếp nhận hoặc xử lý xong (ingestion_time) và thời điểm sự kiện thực sự phát sinh (event_time)."
+          - id: B
+            answer: "Thời điểm JVM build và lúc container bắt đầu chạy"
+            explanation: "Sai vì thời điểm build JVM và khởi động container chỉ đo thời gian triển khai ứng dụng, không đo độ trễ truyền dữ liệu sự kiện."
+          - id: C
+            answer: "Thời điểm tạo bảng và lúc index được tái xây dựng"
+            explanation: "Sai vì thời điểm tạo bảng và tái xây dựng index phản ánh lịch sử DDL hoặc bảo trì DB, không liên quan đến độ trễ từng sự kiện."
+          - id: D
+            answer: "Thời điểm tạo query và lúc lệnh SQL được parse"
+            explanation: "Sai vì thời gian tạo và parse SQL chỉ đo chi phí biên dịch truy vấn trong DB engine."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Phát hiện bất thường và kiểm soát schema drift"
+    questions:
+      - index: 0
+        question: "Phương pháp nào phù hợp để phát hiện outlier số khi phân bố dữ liệu lệch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng IQR hoặc percentile và xem xét ngoại lệ nghiệp vụ"
+            explanation: "Đúng vì dữ liệu lệch (skewed) làm trung bình và độ lệch chuẩn bị kéo lệch mạnh; dùng thống kê phi tham số như IQR hoặc percentile (P99) ít nhạy với cực trị hơn, sau đó đối chiếu ngữ cảnh nghiệp vụ để tránh xóa nhầm ngoại lệ hợp lệ."
+          - id: B
+            answer: "Dùng trung bình cộng rồi bỏ mọi giá trị lớn hơn"
+            explanation: "Sai vì trung bình cộng rất nhạy với giá trị cực lớn trong phân bố lệch và tự ý xóa mọi giá trị lớn hơn trung bình sẽ loại bỏ cả dữ liệu hợp lệ."
+          - id: C
+            answer: "Kiểm tra tên cột có trùng với catalog hay không"
+            explanation: "Sai vì đối chiếu tên cột với catalog là kiểm tra metadata hoặc schema, không phát hiện được giá trị số bất thường."
+          - id: D
+            answer: "So số bản ghi của mỗi file với kích thước byte"
+            explanation: "Sai vì so sánh số dòng với kích thước byte của file chỉ ước lượng dung lượng trung bình mỗi dòng, không tìm ra outlier của phân bố số."
+        correctAnswerId: A
+      - index: 1
+        question: "Để phát hiện lưu lượng dữ liệu bất thường có tính chu kỳ tuần, nên so ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So với đúng một giờ ngẫu nhiên của tháng trước"
+            explanation: "Sai vì chọn ngẫu nhiên một giờ của tháng trước không phản ánh đúng mẫu biến động theo thứ trong tuần và khung giờ trong ngày (seasonality)."
+          - id: B
+            answer: "So với số build thành công của cùng nhóm phát triển"
+            explanation: "Sai vì số lần build thành công là chỉ số quy trình phát triển phần mềm, không liên quan đến baseline lưu lượng dữ liệu nghiệp vụ."
+          - id: C
+            answer: "So với baseline cùng ngày trong tuần và khung giờ"
+            explanation: "Đúng vì dữ liệu có tính chu kỳ tuần (cuối tuần khác ngày thường, giờ cao điểm khác ban đêm) cần so sánh với baseline lịch sử của cùng thứ trong tuần và cùng khung giờ."
+          - id: D
+            answer: "So với số lượng class Java thay đổi trong bản mới"
+            explanation: "Sai vì số class Java thay đổi chỉ phản ánh quy mô commit mã nguồn chứ không phải baseline lưu lượng dữ liệu."
+        correctAnswerId: C
+      - index: 2
+        question: "Kiểm soát schema drift trong pipeline thường nên thực hiện thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So thời gian chạy job với phiên chạy nhanh nhất"
+            explanation: "Sai vì thời gian chạy job chỉ phản ánh hiệu năng thực thi, không phát hiện được việc thêm, xóa hoặc đổi kiểu cột trong dữ liệu nguồn."
+          - id: B
+            answer: "Đối chiếu schema mới với data contract hiện hành"
+            explanation: "Đúng vì đối chiếu cấu trúc thực tế của dữ liệu đầu vào (tên cột, kiểu dữ liệu, tính nullable, phiên bản) với data contract đã thống nhất giúp phát hiện sớm schema drift trước khi làm hỏng tầng đích."
+          - id: C
+            answer: "So tổng dung lượng lưu trữ giữa hai hệ thống"
+            explanation: "Sai vì tổng dung lượng lưu trữ không cho biết cấu trúc trường dữ liệu có bị thay đổi hay không."
+          - id: D
+            answer: "So số lượng log phát sinh khi deploy dịch vụ"
+            explanation: "Sai vì số lượng log lúc deploy không phản ánh sự biến đổi cấu trúc payload dữ liệu giữa các batch."
+        correctAnswerId: B
+      - index: 3
+        question: "Đối với cảnh báo anomaly nhưng có khuyến mãi lớn, bước nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xóa mọi bản ghi khác phân phối dữ liệu hôm trước"
+            explanation: "Sai vì tự động xóa dữ liệu chỉ vì khác phân phối ngày hôm trước có thể làm mất toàn bộ đơn hàng thật phát sinh từ chiến dịch khuyến mãi."
+          - id: B
+            answer: "Tắt vĩnh viễn toàn bộ rule giám sát về độ lệch"
+            explanation: "Sai vì tắt vĩnh viễn rule giám sát sẽ khiến hệ thống mất khả năng phát hiện các sự cố dữ liệu thực sự về sau."
+          - id: C
+            answer: "Mặc định coi tất cả dữ liệu bất thường là giả"
+            explanation: "Sai vì mặc định coi mọi biến động là dữ liệu giả sẽ bỏ sót sự kiện kinh doanh có thật hoặc làm lệch báo cáo."
+          - id: D
+            answer: "Xem ngữ cảnh khuyến mãi trước khi gắn cờ lỗi"
+            explanation: "Đúng vì hệ thống phát hiện bất thường cần kết hợp ngữ cảnh nghiệp vụ (lịch khuyến mãi, mùa vụ) để phân biệt biến động hợp lệ với lỗi dữ liệu thực sự trước khi gắn cờ hay chặn pipeline."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Xử lý bản ghi lỗi, kiểm soát bằng Java và giám sát pipeline"
+    questions:
+      - index: 0
+        question: "Đặt quality gate cho field thanh toán quan trọng, cách đánh giá nào tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi nhận số dòng xử lý và bỏ qua chất lượng giá trị"
+            explanation: "Sai vì số lượng dòng khớp không đảm bảo giá trị thanh toán bên trong hợp lệ (ví dụ số tiền âm, null hoặc sai tiền tệ)."
+          - id: B
+            answer: "Cho mọi bản ghi đi qua nếu batch đã hoàn thành đủ số dòng"
+            explanation: "Sai vì chỉ kiểm tra đủ số dòng rồi cho qua toàn bộ sẽ đẩy dữ liệu thanh toán lỗi xuống hệ thống kế toán hoặc đối soát."
+          - id: C
+            answer: "Chỉ kiểm tra kiểu dữ liệu vào ngày cuối mỗi tháng"
+            explanation: "Sai vì kiểm tra vào cuối tháng quá trễ; dữ liệu thanh toán sai đã gây hậu quả vận hành và rất khó truy vết sửa chữa."
+          - id: D
+            answer: "Dùng ngưỡng lỗi phù hợp rủi ro và chặn khi vượt ngưỡng"
+            explanation: "Đúng vì quality gate cần thiết lập ngưỡng chấp nhận lỗi chặt chẽ theo mức độ rủi ro tài chính (ví dụ ngưỡng 0% hoặc rất thấp cho trường thanh toán) và tự động chặn phát hành khi vượt ngưỡng."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi phát hiện bản ghi sai quy tắc, quy trình quarantine nên lưu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu tên bảng đích rồi xóa bản ghi không hợp lệ"
+            explanation: "Sai vì xóa mất bản ghi lỗi khiến đội kỹ thuật và nghiệp vụ không còn dữ liệu gốc để điều tra nguyên nhân hoặc khôi phục lại."
+          - id: B
+            answer: "Lưu tổng số lỗi mà không lưu định danh bản ghi"
+            explanation: "Sai vì chỉ lưu tổng số lượng lỗi mà không có mã bản ghi và payload khiến việc truy vết bản ghi nào bị lỗi trở nên bất khả thi."
+          - id: C
+            answer: "Dữ liệu lỗi, lý do lỗi và dấu vết nguồn để xử lý lại"
+            explanation: "Đúng vì bảng cách ly (quarantine hoặc dead-letter) phải giữ nguyên bản ghi gốc, mã quy tắc vi phạm, thông báo lỗi và metadata truy vết nguồn (batch ID, timestamp, offset) để sửa và chạy lại."
+          - id: D
+            answer: "Gửi thông báo nhưng vẫn phát hành dữ liệu lỗi"
+            explanation: "Sai vì vừa báo lỗi vừa phát hành dữ liệu hỏng ra bảng đích làm ô nhiễm toàn bộ báo cáo và hệ thống tiêu thụ phía sau."
+        correctAnswerId: C
+      - index: 2
+        question: "Với lỗi mạng tạm thời khác lỗi schema cố định, pipeline nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry hữu hạn lỗi mạng; cách ly lỗi schema"
+            explanation: "Đúng vì lỗi mạng tạm thời có thể tự khỏi khi thử lại có giới hạn (exponential backoff), còn lỗi schema cố định thử lại cũng vẫn thất bại nên cần đẩy sang quarantine hoặc DLQ để không làm kẹt pipeline."
+          - id: B
+            answer: "Retry vô hạn cho mọi lỗi schema cho tới khi hết hạn"
+            explanation: "Sai vì retry vô hạn một lỗi schema cố định sẽ làm pipeline kẹt mãi ở bản ghi đó (blocking) và lãng phí tài nguyên."
+          - id: C
+            answer: "Coi mọi lỗi mạng là dữ liệu hỏng cần loại vĩnh viễn"
+            explanation: "Sai vì loại bỏ vĩnh viễn bản ghi chỉ vì lỗi kết nối mạng tạm thời sẽ gây mất mát dữ liệu hợp lệ."
+          - id: D
+            answer: "Chuyển mọi lỗi sang trạng thái thành công để khỏi dừng"
+            explanation: "Sai vì nuốt lỗi và đánh dấu thành công sẽ che giấu sự cố và gây thất thoát dữ liệu âm thầm."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong Java, `Validator.validate(bean)` của Jakarta Validation giúp làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự sửa mọi trường lỗi rồi cập nhật bản ghi trong DB"
+            explanation: "Sai vì Validator.validate(bean) chỉ kiểm tra và báo cáo vi phạm chứ không tự động biến đổi dữ liệu hay ghi đè vào cơ sở dữ liệu."
+          - id: B
+            answer: "Trả về các vi phạm constraint đã khai báo trên bean"
+            explanation: "Đúng vì Validator.validate(bean) đánh giá các constraint annotation (như @NotNull, @Min, @Size, @Pattern hoặc custom constraint) trên đối tượng và trả về Set các ConstraintViolation mô tả chi tiết từng trường vi phạm."
+          - id: C
+            answer: "Kiểm tra tính chính xác với mọi nguồn dữ liệu bên ngoài"
+            explanation: "Sai vì Jakarta Validation chỉ kiểm tra các ràng buộc khai báo trên bean trong bộ nhớ ứng dụng, không tự động đối chiếu tính chính xác với các hệ thống dữ liệu bên ngoài."
+          - id: D
+            answer: "Tự loại bản ghi trùng trước khi commit một transaction"
+            explanation: "Sai vì khử trùng lặp bản ghi trước khi commit thuộc về logic xử lý DB hoặc transaction, không phải chức năng của Validator.validate(bean)."
+        correctAnswerId: B
+      - index: 4
+        question: "Để giám sát chất lượng qua nhiều lần chạy pipeline, nên theo dõi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số thư viện được tải khi chạy tác vụ ETL"
+            explanation: "Sai vì danh sách thư viện được nạp không phản ánh tình trạng đầy đủ, hợp lệ hay độ trễ của dữ liệu chạy qua pipeline."
+          - id: B
+            answer: "Tên người tạo migration ở phiên bản gần nhất"
+            explanation: "Sai vì tên người tạo migration là thông tin lịch sử thay đổi schema, không dùng để theo dõi chất lượng dữ liệu theo từng lần chạy."
+          - id: C
+            answer: "Dung lượng log khi job thành công hoàn toàn"
+            explanation: "Sai vì dung lượng file log lúc job thành công không đo lường được các chiều chất lượng dữ liệu nghiệp vụ."
+          - id: D
+            answer: "Theo dõi tỷ lệ null, trùng, lỗi và trễ theo batch"
+            explanation: "Đúng vì theo dõi xu hướng các chỉ số chất lượng theo từng batch (tỷ lệ null, tỷ lệ trùng lặp, tỷ lệ vi phạm quy tắc và độ trễ SLA) giúp phát hiện sớm sự suy giảm chất lượng trước khi bùng phát sự cố."
+        correctAnswerId: D

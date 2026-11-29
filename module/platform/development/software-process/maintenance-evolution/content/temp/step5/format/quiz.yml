@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân loại bảo trì, xử lý sự cố và phân tích tác động"
+    questions:
+      - index: 0
+        question: "Trường hợp nào là bảo trì sửa lỗi (corrective maintenance)?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nâng cấp hệ điều hành của máy chủ"
+            explanation: "Sai; nâng cấp hệ điều hành là thay đổi môi trường vận hành bên ngoài, thuộc bảo trì thích ứng (adaptive)."
+          - id: B
+            answer: "Tách module để giảm rủi ro tương lai"
+            explanation: "Sai; tái cấu trúc chủ động nhằm giảm nguy cơ phát sinh lỗi sau này thuộc bảo trì phòng ngừa (preventive)."
+          - id: C
+            answer: "Sửa lỗi tính sai tiền trong hóa đơn"
+            explanation: "Đúng; bảo trì sửa lỗi (corrective) nhằm khắc phục khiếm khuyết khiến phần mềm hoạt động sai so với đặc tả sau khi phát hành."
+          - id: D
+            answer: "Tối ưu giao diện theo phản hồi mới"
+            explanation: "Sai; cải thiện trải nghiệm hoặc hiệu năng trên tính năng đang chạy đúng thuộc bảo trì hoàn thiện (perfective)."
+        correctAnswerId: C
+      - index: 1
+        question: "Tình huống nào thể hiện bảo trì thích ứng (adaptive)?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm kiểm thử để ngăn lỗi lặp về sau"
+            explanation: "Sai; bổ sung kiểm thử để tăng độ an toàn trước thay đổi tương lai thuộc bảo trì phòng ngừa (preventive)."
+          - id: B
+            answer: "Sửa lỗi xử lý số lượng âm khi thanh toán"
+            explanation: "Sai; khắc phục sai sót logic nghiệp vụ hiện có là bảo trì sửa lỗi (corrective)."
+          - id: C
+            answer: "Điều chỉnh ứng dụng cho API bên ngoài mới"
+            explanation: "Đúng; bảo trì thích ứng (adaptive) điều chỉnh hệ thống để tiếp tục tương thích khi môi trường, hệ điều hành, luật định hoặc đối tác tích hợp thay đổi."
+          - id: D
+            answer: "Rút ngắn thời gian tìm kiếm của người dùng"
+            explanation: "Sai; nâng cao hiệu năng xử lý hoặc chất lượng dịch vụ hiện có thuộc bảo trì hoàn thiện (perfective)."
+        correctAnswerId: C
+      - index: 2
+        question: "Bảo trì hoàn thiện (perfective) tập trung vào việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thích ứng khi nền tảng lưu trữ thay đổi"
+            explanation: "Sai; thích nghi với sự thay đổi của nền tảng hạ tầng thuộc bảo trì thích ứng (adaptive)."
+          - id: B
+            answer: "Khắc phục lỗi tính toán đã được xác nhận"
+            explanation: "Sai; xử lý sai sót chức năng đang chạy sai là bảo trì sửa lỗi (corrective)."
+          - id: C
+            answer: "Phòng lỗi tương lai bằng nâng cấp kiểm thử"
+            explanation: "Sai; tăng khả năng bảo trì và phòng ngừa rủi ro tiềm ẩn là bảo trì phòng ngừa (preventive)."
+          - id: D
+            answer: "Tối ưu hiệu quả hay trải nghiệm hiện có"
+            explanation: "Đúng; bảo trì hoàn thiện (perfective) nâng cao hiệu năng, tính tiện dụng hoặc bổ sung cải tiến chức năng sau khi sản phẩm đã vận hành."
+        correctAnswerId: D
+      - index: 3
+        question: "Bảo trì phòng ngừa (preventive) thường bao gồm hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xử lý cấu trúc rủi ro trước khi xảy ra lỗi"
+            explanation: "Đúng; bảo trì phòng ngừa chủ động cải thiện độ rõ của mã, giảm nợ kỹ thuật và củng cố an toàn trước khi sự cố xảy ra."
+          - id: B
+            answer: "Khắc phục lỗi khiến sản phẩm ngừng hoạt động"
+            explanation: "Sai; xử lý sự cố đã xảy ra là bảo trì sửa lỗi (corrective)."
+          - id: C
+            answer: "Chỉnh chức năng theo thay đổi trong luật mới"
+            explanation: "Sai; cập nhật phần mềm theo quy định pháp lý hoặc môi trường ngoài thay đổi là bảo trì thích ứng (adaptive)."
+          - id: D
+            answer: "Mở rộng chức năng theo yêu cầu người dùng"
+            explanation: "Sai; bổ sung giá trị tính năng mới cho người dùng thường xếp vào bảo trì hoàn thiện (perfective)."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi người dùng báo lỗi khó tái hiện, nên bắt đầu từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ thư viện của chức năng đó"
+            explanation: "Sai; thay thư viện khi chưa biết nguyên nhân gốc dễ tạo thêm lỗi mới mà không giải quyết được vấn đề."
+          - id: B
+            answer: "Thu thập các bước tái hiện và bối cảnh gây lỗi"
+            explanation: "Đúng; ghi nhận dữ liệu đầu vào, phiên bản, log, thời điểm và trình tự thao tác giúp thu hẹp phạm vi và tái hiện lỗi ổn định trước khi sửa."
+          - id: C
+            answer: "Tách service liên quan trước khi kiểm tra"
+            explanation: "Sai; tách kiến trúc khi chưa chẩn đoán nguyên nhân làm tăng độ phức tạp và che khuất dấu vết lỗi."
+          - id: D
+            answer: "Đóng ticket để chờ báo cáo mới chi tiết"
+            explanation: "Sai; đóng ticket ngay không giải quyết sự cố người dùng gặp phải; cần chủ động hỏi thêm bối cảnh hoặc kiểm tra telemetry."
+        correctAnswerId: B
+      - index: 5
+        question: "Để phân loại mức khẩn cấp của một lỗi production, yếu tố nào chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngôn ngữ lập trình của vùng mã gặp lỗi"
+            explanation: "Sai; ngôn ngữ cài đặt không quyết định tác động kinh doanh hay mức độ ảnh hưởng đến người dùng."
+          - id: B
+            answer: "Người phụ trách viết bản phát hành đầu"
+            explanation: "Sai; tác giả ban đầu không liên quan đến mức độ nghiêm trọng của sự cố đang diễn ra."
+          - id: C
+            answer: "Số năm tồn tại của thành phần liên quan"
+            explanation: "Sai; tuổi đời mã nguồn chỉ phản ánh lịch sử, không đo lường thiệt hại hiện tại trên production."
+          - id: D
+            answer: "Mức độ ảnh hưởng và khả năng khôi phục"
+            explanation: "Đúng; đánh giá số lượng người dùng bị ảnh hưởng, luồng nghiệp vụ trọng yếu bị gián đoạn và việc có giải pháp tạm thời (workaround) hay không quyết định độ ưu tiên."
+        correctAnswerId: D
+      - index: 6
+        question: "Phân tích tác động trước khi sửa một module cần xem xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phụ thuộc và tác động có thể lan rộng"
+            explanation: "Đúng; rà soát caller, dữ liệu dùng chung, hợp đồng API, job nền và cấu hình phụ thuộc giúp lường trước hiệu ứng gợn sóng trước khi chỉnh sửa."
+          - id: B
+            answer: "Số dòng mã trong các tệp tài liệu"
+            explanation: "Sai; kích thước tệp tài liệu không phản ánh phạm vi ảnh hưởng kỹ thuật giữa các thành phần phần mềm."
+          - id: C
+            answer: "Thứ tự sử dụng các framework trong nhóm"
+            explanation: "Sai; lịch sử chọn framework không cho biết module nào sẽ bị ảnh hưởng bởi bản sửa hiện tại."
+          - id: D
+            answer: "Số cuộc họp chuẩn bị cho lần phát hành"
+            explanation: "Sai; số lượng cuộc họp là chỉ số hành chính, không đánh giá được rủi ro phụ thuộc kỹ thuật."
+        correctAnswerId: A
+      - index: 7
+        question: "Công cụ nào giúp nhận diện module có nguy cơ chịu tác động gián tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảng chấm công của các nhóm liên quan"
+            explanation: "Sai; dữ liệu chấm công không chứa thông tin cấu trúc gọi hàm hay phụ thuộc dữ liệu trong mã nguồn."
+          - id: B
+            answer: "Đồ thị phụ thuộc và lịch sử thay đổi"
+            explanation: "Đúng; dependency graph chỉ ra chuỗi phụ thuộc bắc cầu còn lịch sử commit (change coupling) cho thấy các file thường xuyên phải sửa cùng nhau."
+          - id: C
+            answer: "Biểu đồ màu sắc giao diện người dùng"
+            explanation: "Sai; bảng màu thiết kế UI không thể hiện mối liên kết logic giữa các module nghiệp vụ và dữ liệu."
+          - id: D
+            answer: "Lịch công bố tính năng của phòng sản phẩm"
+            explanation: "Sai; lộ trình sản phẩm không thay thế được việc phân tích phụ thuộc kỹ thuật trong hệ thống."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Kiểm thử hồi quy, refactoring, nợ kỹ thuật và dependency"
+    questions:
+      - index: 0
+        question: "Vì sao cần kiểm thử hồi quy sau sửa lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để giảm số yêu cầu đầu vào chưa phân tích"
+            explanation: "Sai; kiểm thử hồi quy chạy sau khi sửa mã để xác minh hành vi, không dùng để tinh giản yêu cầu đầu vào."
+          - id: B
+            answer: "Để thay thế khâu kiểm soát cấu hình"
+            explanation: "Sai; quản lý cấu hình và phiên bản là quy trình riêng, kiểm thử hồi quy không thay thế được."
+          - id: C
+            answer: "Để phát hiện chức năng cũ bị thay đổi"
+            explanation: "Đúng; bản sửa một chỗ có thể vô tình làm hỏng hành vi đúng sẵn có ở nơi khác (regression), nên cần bộ test hồi quy kiểm chứng lại."
+          - id: D
+            answer: "Để xác nhận bản sửa đã được ghi commit"
+            explanation: "Sai; kiểm tra lịch sử Git xác nhận commit, còn kiểm thử hồi quy xác minh tính đúng đắn hành vi hệ thống."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi lỗi chỉ xuất hiện ở dữ liệu cũ, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên biến trong phần xử lý dữ liệu"
+            explanation: "Sai; đổi tên biến không xử lý các trường thiếu hoặc định dạng lịch sử trong bản ghi cũ."
+          - id: B
+            answer: "Chạy lại ca kiểm thử với dữ liệu mặc định"
+            explanation: "Sai; dữ liệu mẫu mặc định thường sạch theo chuẩn mới nên không kích hoạt lại nhánh lỗi của dữ liệu cũ."
+          - id: C
+            answer: "Chỉ kiểm tra các bản ghi mới được tạo"
+            explanation: "Sai; bỏ qua dữ liệu cũ sẽ khiến lỗi tiếp tục tái diễn khi người dùng mở lại hồ sơ lịch sử."
+          - id: D
+            answer: "Thêm ca kiểm thử từ dữ liệu tái hiện"
+            explanation: "Đúng; mô phỏng đúng hình thái dữ liệu cũ bị lỗi vào bộ test tự động giúp xác nhận bản vá xử lý được trường hợp lịch sử và ngăn tái phát."
+        correctAnswerId: D
+      - index: 2
+        question: "Characterization test giúp refactor mã cũ bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi nhận hành vi đang có trước khi sửa"
+            explanation: "Đúng; characterization test khóa chặt hành vi thực tế hiện tại của mã legacy (kể cả những nhánh phức tạp chưa có tài liệu) làm lưới an toàn khi tái cấu trúc."
+          - id: B
+            answer: "Giảm ngay độ phức tạp của hệ thống cũ"
+            explanation: "Sai; bản thân bài test chỉ quan sát và cố định hành vi chứ chưa làm giảm độ phức tạp của code cho tới khi bạn tiến hành refactor."
+          - id: C
+            answer: "Thay thế kiểm thử tích hợp trong production"
+            explanation: "Sai; characterization test được viết trong môi trường dev/test trước khi sửa mã, không thay thế kiểm tra vận hành."
+          - id: D
+            answer: "Xác nhận mọi hành vi cũ đều đúng nghiệp vụ"
+            explanation: "Sai; nó chỉ mô tả hệ thống đang làm gì trên thực tế chứ không khẳng định hành vi cũ hoàn toàn không có bug."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong refactoring, mục tiêu nào cần được giữ ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ cấu trúc lớp và package hiện tại"
+            explanation: "Sai; refactoring thường chủ động thay đổi cấu trúc nội bộ như tách lớp, đổi tên hoặc sắp xếp lại package để dễ đọc và bảo trì hơn."
+          - id: B
+            answer: "Hành vi quan sát được của phần mềm hiện tại"
+            explanation: "Đúng; định nghĩa cốt lõi của refactoring là cải thiện cấu trúc bên trong mã nguồn mà không làm thay đổi hành vi bên ngoài."
+          - id: C
+            answer: "Thứ tự các commit trong nhánh phát triển"
+            explanation: "Sai; quá trình sửa đổi tạo thêm commit mới, điều cần bảo toàn là hành vi phần mềm chứ không phải lịch sử commit."
+          - id: D
+            answer: "Mức sử dụng CPU tại từng thời điểm"
+            explanation: "Sai; tối ưu tài nguyên là mục tiêu của performance tuning; refactoring giữ đúng hành vi chức năng trước khi xét tối ưu vi mô."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi một phương thức quá dài, kỹ thuật nào phù hợp để bắt đầu cải tiến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Extract Method theo nhóm trách nhiệm rõ"
+            explanation: "Đúng; tách từng đoạn xử lý có mục đích rõ ràng thành các phương thức con đặt tên tường minh là bước refactor an toàn, ít rủi ro và dễ kiểm chứng nhất."
+          - id: B
+            answer: "Thay hệ quản trị cơ sở dữ liệu hiện tại"
+            explanation: "Sai; đổi CSDL không cải thiện cấu trúc một phương thức dài và gây rủi ro lớn không cần thiết."
+          - id: C
+            answer: "Tăng số tham số cho mọi phương thức"
+            explanation: "Sai; tăng danh sách tham số làm chữ ký hàm cồng kềnh và khó dùng hơn."
+          - id: D
+            answer: "Di chuyển toàn bộ dịch vụ sang mạng khác"
+            explanation: "Sai; hạ tầng mạng không liên quan đến độ dài và độ dễ đọc của mã nguồn trong một hàm."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi xử lý nợ kỹ thuật, nhóm nên dựa trên bằng chứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng tên lớp kết thúc bằng Service"
+            explanation: "Sai; quy ước đặt tên lớp không phản ánh vùng mã đó có đang gây cản trở hay phát sinh lỗi hay không."
+          - id: B
+            answer: "Tuổi của tệp mã tính theo ngày tạo"
+            explanation: "Sai; một module cũ nhưng ổn định và ít khi phải đụng tới không cần ưu tiên xử lý nợ kỹ thuật bằng vùng mã nóng."
+          - id: C
+            answer: "Mức độ phổ biến của framework được dùng"
+            explanation: "Sai; xu hướng phổ biến bên ngoài không đo lường chi phí bảo trì thực tế trong dự án."
+          - id: D
+            answer: "Tần suất thay đổi, lỗi và chi phí sửa"
+            explanation: "Đúng; kết hợp dữ liệu hotspot (tần suất sửa đổi cao) với mật độ lỗi và thời gian phát triển bị đội lên giúp ưu tiên trả nợ kỹ thuật đúng chỗ mang lại lợi ích cao nhất."
+        correctAnswerId: D
+      - index: 6
+        question: "Một khoản nợ kỹ thuật cần ưu tiên trả khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi tệp mã có nhiều dòng comment cũ"
+            explanation: "Sai; comment thừa chỉ là vấn đề nhỏ về trình bày, không phải tín hiệu ưu tiên cao so với tác động lỗi và tốc độ giao hàng."
+          - id: B
+            answer: "Khi thư viện mới vừa xuất hiện trên mạng"
+            explanation: "Sai; chạy theo công nghệ mới khi hệ thống hiện tại đang ổn định tạo chi phí không cần thiết."
+          - id: C
+            answer: "Khi nhóm muốn đổi tên dự án sản phẩm"
+            explanation: "Sai; đổi tên thương hiệu hoặc dự án không phải lý do kỹ thuật đòi hỏi ưu tiên trả nợ."
+          - id: D
+            answer: "Khi làm tăng lỗi và làm chậm thay đổi"
+            explanation: "Đúng; khi khoản nợ trực tiếp tạo ra hồi quy lặp lại hoặc khiến mỗi tính năng mới trên vùng mã đó tốn nhiều công sức và rủi ro thì lãi suất nợ đã vượt chi phí trả."
+        correctAnswerId: D
+      - index: 7
+        question: "Trước khi nâng cấp dependency, điều nào cần được đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Màu sắc của báo cáo phân tích tĩnh"
+            explanation: "Sai; hình thức hiển thị báo cáo không phản ánh tác động tương thích của phiên bản thư viện mới."
+          - id: B
+            answer: "Số lượng tài liệu đào tạo của nhóm"
+            explanation: "Sai; số lượng tài liệu nội bộ không quyết định rủi ro nâng cấp thư viện phụ thuộc."
+          - id: C
+            answer: "Tương thích API, bảo mật và mức rủi ro"
+            explanation: "Đúng; cần kiểm tra release notes, breaking changes của API, bản vá CVE bảo mật, xung đột transitive dependency và phạm vi kiểm thử cần thiết."
+          - id: D
+            answer: "Thời gian phát biểu tại buổi review"
+            explanation: "Sai; thời lượng trao đổi không phải tiêu chí kỹ thuật để đánh giá mức an toàn khi nâng cấp dependency."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Phát hành an toàn, mở rộng schema và hiện đại hóa hệ thống"
+    questions:
+      - index: 0
+        question: "Nếu bản vá bảo mật cần phát hành gấp, cần giữ bước kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ việc xác nhận phạm vi ảnh hưởng"
+            explanation: "Sai; bỏ qua phân tích phạm vi ảnh hưởng dễ làm bản vá khẩn cấp gây gián đoạn luồng nghiệp vụ quan trọng khác."
+          - id: B
+            answer: "Kiểm thử trọng yếu và khả năng rollback"
+            explanation: "Đúng; ngay cả khi cần vá nhanh vẫn phải kiểm chứng bản vá sửa đúng lỗ hổng, không phá luồng chính và luôn có phương án quay lui tức thì nếu phát sinh sự cố."
+          - id: C
+            answer: "Viết lại toàn bộ kiến trúc trước khi sửa"
+            explanation: "Sai; tái kiến trúc diện rộng làm trì hoãn bản vá bảo mật và nhân lên rủi ro lỗi."
+          - id: D
+            answer: "Dồn mọi nâng cấp phụ thuộc vào cùng bản"
+            explanation: "Sai; gộp nhiều nâng cấp không liên quan vào bản vá khẩn cấp làm tăng bán kính nổ (blast radius) và khó khoanh vùng nguyên nhân nếu lỗi."
+        correctAnswerId: B
+      - index: 1
+        question: "Một bản hotfix an toàn nên giới hạn thay đổi như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ thư viện của hệ thống"
+            explanation: "Sai; nâng cấp hàng loạt thư viện trong hotfix tạo vô số biến số ngoài tầm kiểm soát."
+          - id: B
+            answer: "Kết hợp cùng cải tiến giao diện mới nhất"
+            explanation: "Sai; đưa thay đổi UI chưa qua chu trình kiểm thử đầy đủ vào hotfix làm tăng nguy cơ phát sinh lỗi mới."
+          - id: C
+            answer: "Sửa tối thiểu vùng lỗi có bằng chứng"
+            explanation: "Đúng; thu hẹp phạm vi thay đổi chỉ quanh nguyên nhân đã xác minh giúp review nhanh, kiểm thử tập trung và dễ rollback nếu cần."
+          - id: D
+            answer: "Gộp thêm refactor lớn đang dở dang"
+            explanation: "Sai; trộn lẫn refactor lớn vào hotfix làm mất tính cô lập của bản vá khẩn."
+        correctAnswerId: C
+      - index: 2
+        question: "Canary release giúp giảm rủi ro bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ hai database khác schema vĩnh viễn"
+            explanation: "Sai; canary chỉ điều phối lưu lượng giữa phiên bản ứng dụng cũ và mới, không duy trì hai schema phân mảnh vĩnh viễn."
+          - id: B
+            answer: "Tắt giám sát ở các instance cũ"
+            explanation: "Sai; cần giữ giám sát ở cả nhóm cũ (baseline) và nhóm canary mới để so sánh tỷ lệ lỗi và độ trễ."
+          - id: C
+            answer: "Mở dần lưu lượng và theo dõi tín hiệu"
+            explanation: "Đúng; chuyển một tỷ lệ nhỏ traffic (ví dụ 1–5%) sang bản mới để theo dõi metric sức khỏe trước khi mở rộng toàn bộ hoặc rollback kịp thời."
+          - id: D
+            answer: "Đổi toàn bộ cấu hình trước khi đo tải"
+            explanation: "Sai; đổi đồng loạt mọi cấu hình cho toàn bộ hệ thống làm mất cơ chế cô lập rủi ro từng bước của canary."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi một bản phát hành gây tăng lỗi, hành động chuẩn bị nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt báo động để tránh ảnh hưởng đội"
+            explanation: "Sai; tắt cảnh báo chỉ che mắt đội vận hành trong khi người dùng vẫn đang gặp lỗi trên production."
+          - id: B
+            answer: "Tiếp tục triển khai để lấy đủ tính năng"
+            explanation: "Sai; đẩy tiếp bản đang làm tăng lỗi sẽ mở rộng thiệt hại ra toàn bộ tập người dùng."
+          - id: C
+            answer: "Chuyển mọi yêu cầu sang phiên bản sau"
+            explanation: "Sai; chưa có phiên bản sau sẵn sàng ngay lập tức để khắc phục sự cố đang diễn ra."
+          - id: D
+            answer: "Rollback theo tiêu chí đã thống nhất"
+            explanation: "Đúng; có sẵn ngưỡng kích hoạt và quy trình rollback đã kiểm thử giúp khôi phục trạng thái ổn định nhanh nhất trước khi điều tra nguyên nhân."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao nên dùng quy trình expand-contract khi đổi schema?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép phiên bản cũ và mới cùng hoạt động"
+            explanation: "Đúng; thêm cột/bảng mới và ghi song song ở pha expand giúp code cũ lẫn code mới chạy đồng thời không downtime, rồi mới dọn phần cũ ở pha contract."
+          - id: B
+            answer: "Bảo đảm thay đổi schema không tốn tài nguyên"
+            explanation: "Sai; expand-contract thực tế có thêm bước đồng bộ dữ liệu nên tốn thêm thao tác để đổi lấy tính an toàn không gián đoạn."
+          - id: C
+            answer: "Cho phép bỏ qua mọi migration dữ liệu"
+            explanation: "Sai; quá trình chuyển đổi vẫn phải thực hiện backfill dữ liệu sang cấu trúc mới trước khi thu hẹp schema cũ."
+          - id: D
+            answer: "Giảm số bước kiểm thử của ứng dụng mới"
+            explanation: "Sai; vẫn cần kiểm thử đầy đủ cả hai pha tương thích tiến/lùi của ứng dụng với schema."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi migrate dữ liệu, bằng chứng nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên người đề xuất thay đổi migration"
+            explanation: "Sai; thông tin hành chính về người đề xuất không chứng minh dữ liệu sau chuyển đổi là toàn vẹn."
+          - id: B
+            answer: "Số dòng script được chạy trong phiên"
+            explanation: "Sai; script chạy hết số dòng vẫn có thể sai logic ánh xạ hoặc làm mất/lệch giá trị nghiệp vụ."
+          - id: C
+            answer: "Đối soát dữ liệu sau khi chuyển đổi"
+            explanation: "Đúng; đối chiếu số lượng bản ghi, tổng kiểm (checksum/tổng tiền) và mẫu dữ liệu giữa nguồn và đích chứng minh migration không làm sai lệch hay thất thoát dữ liệu."
+          - id: D
+            answer: "Tổng số ngày phát triển của module cũ"
+            explanation: "Sai; thời gian xây dựng module cũ không liên quan đến độ chính xác của đợt chuyển đổi dữ liệu."
+        correctAnswerId: C
+      - index: 6
+        question: "Strangler Fig Pattern hỗ trợ hiện đại hóa như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên luồng cũ và chỉ đổi UI"
+            explanation: "Sai; Strangler Fig thay thế cả phần xử lý nghiệp vụ và dữ liệu bên dưới theo từng phần chứ không chỉ bọc lại giao diện."
+          - id: B
+            answer: "Thay dần chức năng cũ qua ranh giới"
+            explanation: "Đúng; đặt lớp định tuyến/proxy ở biên để chuyển dần từng tính năng từ hệ thống cũ sang hệ thống mới, giảm rủi ro so với viết lại một lần."
+          - id: C
+            answer: "Chuyển toàn bộ hệ thống trong một lần"
+            explanation: "Sai; thay thế toàn bộ một lần là chiến lược Big Bang, trái ngược hoàn toàn với cách tiếp cận từng phần của Strangler Fig."
+          - id: D
+            answer: "Tự động thay mọi thư viện lỗi thời"
+            explanation: "Sai; đây là mẫu kiến trúc chuyển dịch chức năng theo từng lát cắt chứ không phải công cụ nâng cấp thư viện tự động."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi chưa thể tách một phần hệ thống cũ, kỹ thuật nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp thêm logic vào lớp cũ đang quá lớn"
+            explanation: "Sai; tiếp tục nhồi logic mới vào lớp cũ càng làm tăng độ phức tạp và khiến việc tách sau này khó hơn."
+          - id: B
+            answer: "Dùng abstraction để thay dần triển khai"
+            explanation: "Đúng; tạo ranh giới giao diện/seam (Branch by Abstraction) giúp cô lập phụ thuộc, viết test và chuyển đổi từng cài đặt mới ở phía sau mà hệ thống vẫn chạy liên tục."
+          - id: C
+            answer: "Loại bỏ kiểm thử để rút ngắn thời gian"
+            explanation: "Sai; bỏ kiểm thử trên hệ thống cũ làm tăng nguy cơ lỗi âm thầm khi chỉnh sửa."
+          - id: D
+            answer: "Đổi các tên bảng nhưng giữ toàn bộ API"
+            explanation: "Sai; đổi tên bảng DB trực tiếp không tạo ranh giới trừu tượng để hoán đổi dần logic xử lý."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Tương thích API, feature flag, giám sát và kiểm chứng sau sửa"
+    questions:
+      - index: 0
+        question: "Khi API phải hỗ trợ client cũ, thay đổi nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc client nâng cấp không có thời gian chờ"
+            explanation: "Sai; nhiều client (đặc biệt app mobile hoặc đối tác ngoài) không thể nâng cấp tức thì nên cắt đột ngột sẽ gây sập tích hợp."
+          - id: B
+            answer: "Đổi tên mọi trường response trong một bản"
+            explanation: "Sai; đổi tên trường đang dùng là breaking change khiến client cũ không đọc được dữ liệu."
+          - id: C
+            answer: "Xóa endpoint cũ ngay sau phát hành"
+            explanation: "Sai; xóa endpoint cũ khi client chưa chuyển đổi xong sẽ dẫn tới lỗi 404 hàng loạt."
+          - id: D
+            answer: "Giữ tương thích trong giai đoạn chuyển"
+            explanation: "Đúng; duy trì hợp đồng cũ (hoặc mở phiên bản mới song song kèm thông báo deprecated) cho phép client nâng cấp theo lộ trình an toàn."
+        correctAnswerId: D
+      - index: 1
+        question: "Feature flag hỗ trợ thay đổi an toàn bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tách triển khai khỏi lúc bật tính năng"
+            explanation: "Đúng; mã mới được deploy ở trạng thái tắt rồi bật dần cho từng nhóm nhỏ, và có thể tắt ngay lập tức (kill switch) nếu phát sinh lỗi mà không cần deploy lại."
+          - id: B
+            answer: "Tạo thêm môi trường riêng cho mỗi người dùng"
+            explanation: "Sai; feature flag điều khiển luồng thực thi bằng cấu hình ngay trong cùng môi trường triển khai chứ không dựng môi trường riêng cho từng người."
+          - id: C
+            answer: "Thay thế mọi phép kiểm thử hành vi mới"
+            explanation: "Sai; mã đằng sau feature flag vẫn phải được kiểm thử đầy đủ cả trạng thái bật lẫn trạng thái tắt."
+          - id: D
+            answer: "Bảo đảm hệ thống không cần cơ chế rollback"
+            explanation: "Sai; feature flag giúp tắt nhanh luồng tính năng nhưng không thay thế hoàn toàn nhu cầu rollback bản phát hành hoặc migration hạ tầng."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi thêm telemetry sau sự cố, nên ưu tiên tín hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tỷ lệ lỗi, độ trễ và phạm vi bị ảnh hưởng"
+            explanation: "Đúng; các tín hiệu vàng (golden signals) gắn ngữ cảnh định danh giúp phát hiện nhanh bất thường, đo mức độ lan rộng và định vị thành phần gặp sự cố."
+          - id: B
+            answer: "Độ dài của mô tả ticket liên quan"
+            explanation: "Sai; độ dài văn bản trên hệ thống quản lý công việc không phản ánh sức khỏe vận hành của ứng dụng."
+          - id: C
+            answer: "Lịch họp của đội phụ trách ứng dụng"
+            explanation: "Sai; lịch họp không phải dữ liệu telemetry kỹ thuật để quan sát hệ thống đang chạy."
+          - id: D
+            answer: "Số lượng tệp được sửa trong mỗi commit"
+            explanation: "Sai; số tệp trong commit là chỉ số mã nguồn lúc phát triển, không cho thấy hành vi lỗi hay độ trễ trên production."
+        correctAnswerId: A
+      - index: 3
+        question: "Một lỗi tái diễn sau khi sửa cho thấy cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng email trao đổi giữa các bên"
+            explanation: "Sai; số lượng trao đổi qua email không giải thích lý do kỹ thuật khiến lỗi quay trở lại."
+          - id: B
+            answer: "Nguyên nhân gốc và test hồi quy"
+            explanation: "Đúng; lỗi tái diễn thường do bản vá trước chỉ xử lý triệu chứng bề mặt hoặc thiếu ca kiểm thử tự động khóa chặt tình huống lỗi đó trong CI."
+          - id: C
+            answer: "Phong cách đặt tên của tác giả bản vá"
+            explanation: "Sai; quy ước đặt tên không phải nguyên nhân khiến lỗi chức năng tái phát sau phát hành."
+          - id: D
+            answer: "Mức độ phổ biến của công cụ CI dùng"
+            explanation: "Sai; công cụ CI chỉ thực thi kịch bản kiểm thử do nhóm viết, độ phổ biến của công cụ không quyết định chất lượng bản sửa."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi sửa lỗi trong module có phụ thuộc chéo, cần điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm số lập trình viên tham gia dự án"
+            explanation: "Sai; cắt giảm nhân sự không giải quyết sự phụ thuộc chặt giữa các module trong mã nguồn."
+          - id: B
+            answer: "Giữ nguyên mọi ca kiểm thử dù đã lỗi thời"
+            explanation: "Sai; test lỗi thời gây nhiễu tín hiệu hoặc phản ánh sai yêu cầu hiện tại của các module tích hợp."
+          - id: C
+            answer: "Đổi framework trước khi kiểm tra tương tác"
+            explanation: "Sai; đổi framework trước khi vá lỗi làm phình phạm vi thay đổi và che lấp vấn đề tích hợp hiện có."
+          - id: D
+            answer: "Thử nghiệm hồi quy tại các điểm tích hợp"
+            explanation: "Đúng; kiểm thử tại ranh giới giao tiếp (integration/contract tests) bảo đảm thay đổi ở module này không phá vỡ giả định của module phụ thuộc."
+        correctAnswerId: D
+      - index: 5
+        question: "Thay đổi cấu hình giữa các môi trường có thể gây rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giao diện phải viết lại theo nền tảng"
+            explanation: "Sai; sai khác cấu hình vận hành (như timeout, feature flag, connection pool) không bắt buộc viết lại giao diện."
+          - id: B
+            answer: "Hành vi khác biệt và lỗi khó tái hiện"
+            explanation: "Đúng; lệch cấu hình (configuration drift) giữa staging và production khiến lỗi chỉ xảy ra ở môi trường thật và rất khó tái hiện dưới máy dev."
+          - id: C
+            answer: "Mọi kiểm thử đơn vị đều trở nên vô dụng"
+            explanation: "Sai; unit test vẫn kiểm chứng đúng logic thuần túy bên trong hàm, chỉ không bao phủ phần cấu hình môi trường ngoài."
+          - id: D
+            answer: "Mã nguồn tự động mất tính tương thích"
+            explanation: "Sai; mã nguồn đã biên dịch không tự thay đổi, vấn đề phát sinh từ tham số vận hành khác nhau giữa các môi trường."
+        correctAnswerId: B
+      - index: 6
+        question: "Trước khi ngừng API cũ, nhóm cần chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng giới hạn tốc độ gọi mọi endpoint"
+            explanation: "Sai; nới rate limit không giúp di chuyển các client đang gọi endpoint sắp tắt."
+          - id: B
+            answer: "Hủy toàn bộ hợp đồng được dùng ở service"
+            explanation: "Sai; xóa hợp đồng đột ngột làm mất kiểm soát tương thích với những dịch vụ còn đang tích hợp."
+          - id: C
+            answer: "Thống kê client và lộ trình ngừng"
+            explanation: "Đúng; đo lưu lượng để xác định ai còn gọi API cũ, thông báo deprecation kèm ngày ngừng hỗ trợ và hỗ trợ chuyển sang bản mới trước khi tắt hẳn."
+          - id: D
+            answer: "Chuyển toàn bộ dữ liệu sang định dạng JSON"
+            explanation: "Sai; định dạng tuần tự hóa không thay thế được kế hoạch thông báo và chuyển đổi consumer."
+        correctAnswerId: C
+      - index: 7
+        question: "Sau refactor, phép kiểm chứng nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo số phút hoàn thành code review"
+            explanation: "Sai; thời gian review không kiểm chứng phần mềm có giữ nguyên hành vi đúng sau khi tái cấu trúc hay không."
+          - id: B
+            answer: "So sánh hành vi và kiểm thử hồi quy"
+            explanation: "Đúng; chạy bộ kiểm thử tự động và đối chiếu đầu ra bảo đảm cấu trúc mã sạch hơn nhưng hành vi nghiệp vụ hoàn toàn không bị sai lệch."
+          - id: C
+            answer: "So sánh số lượng tệp trước và sau sửa"
+            explanation: "Sai; số lượng file tăng hay giảm không chứng minh mã sau refactor chạy đúng."
+          - id: D
+            answer: "Thống kê số dòng được rút gọn"
+            explanation: "Sai; rút gọn số dòng không phản ánh tính đúng đắn hành vi và đôi khi còn làm giảm độ rõ của mã."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Quản trị rủi ro, hậu kiểm sự cố và đánh giá tiến bộ"
+    questions:
+      - index: 0
+        question: "Khi nợ kỹ thuật tăng do deadline, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nợ ngoài hệ thống theo dõi công việc"
+            explanation: "Sai; không ghi nhận công khai khiến khoản nợ bị lãng quên cho tới khi gây sự cố lớn hoặc làm đình trệ tiến độ."
+          - id: B
+            answer: "Xóa toàn bộ backlog để tập trung mã mới"
+            explanation: "Sai; xóa backlog làm mất dấu các hạng mục sản phẩm và kỹ thuật cần hoàn thiện."
+          - id: C
+            answer: "Dừng mọi thay đổi cho đến khi hết nợ"
+            explanation: "Sai; đóng băng hoàn toàn việc phát triển tính năng thường không khả thi về mặt kinh doanh; cần cân bằng trả nợ dần theo ưu tiên."
+          - id: D
+            answer: "Ghi nhận rủi ro và lên kế hoạch xử lý"
+            explanation: "Đúng; minh bạch hóa khoản nợ kỹ thuật trong backlog, đánh dấu tác động và phân bổ ngân sách sprint hợp lý để xử lý có kiểm soát."
+        correctAnswerId: D
+      - index: 1
+        question: "Một sự cố sau phát hành nên có hoạt động học hỏi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm nguyên nhân và biện pháp phòng lỗi"
+            explanation: "Đúng; thực hiện postmortem không đổ lỗi (blameless postmortem) để phân tích chuỗi nguyên nhân gốc và tạo hành động cụ thể về test, cảnh báo hoặc quy trình."
+          - id: B
+            answer: "Chuyển toàn bộ trách nhiệm cho người trực"
+            explanation: "Sai; quy trách nhiệm cá nhân tạo tâm lý giấu lỗi và bỏ qua các lỗ hổng hệ thống như thiếu test hoặc thiếu cơ chế bảo vệ."
+          - id: C
+            answer: "Xóa bằng chứng lỗi sau khi khắc phục"
+            explanation: "Sai; xóa log và dữ liệu sự cố làm mất tư liệu phục vụ phân tích gốc và ngăn ngừa lặp lại."
+          - id: D
+            answer: "Tăng số cuộc họp mà không có hành động"
+            explanation: "Sai; họp rút kinh nghiệm chỉ có giá trị khi chuyển thành các hạng mục cải tiến có người phụ trách và thời hạn rõ."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi phiên bản cũ và mới chạy song song, cần kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tương thích hợp đồng và dữ liệu chuyển tiếp"
+            explanation: "Đúng; khi rolling update, canary hoặc A/B chạy đồng thời hai phiên bản, cả hai phải đọc/ghi an toàn trên cùng schema DB, cache và message broker."
+          - id: B
+            answer: "Chỉ tốc độ biên dịch trên máy lập trình viên"
+            explanation: "Sai; tốc độ biên dịch cục bộ không ảnh hưởng đến xung đột dữ liệu hay hợp đồng khi hai phiên bản chạy song song trên production."
+          - id: C
+            answer: "Số lượng bình luận trong mỗi pull request"
+            explanation: "Sai; số bình luận PR không bảo đảm khả năng tương thích ngược giữa hai phiên bản runtime."
+          - id: D
+            answer: "Thứ tự các nhãn lỗi trong hệ quản lý"
+            explanation: "Sai; nhãn phân loại ticket không giải quyết vấn đề tương thích dữ liệu và API khi hai bản cùng phục vụ."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi chuyển từ monolith sang kiến trúc mới, nên chọn bước nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt toàn bộ dịch vụ trước khi thiết kế"
+            explanation: "Sai; ngừng hệ thống đang vận hành gây gián đoạn dịch vụ không cần thiết khi chưa có phương án chuyển đổi."
+          - id: B
+            answer: "Chuyển các module không có kiểm thử trước"
+            explanation: "Sai; di chuyển module thiếu kiểm thử trước dễ mất kiểm soát hành vi khi tách ranh giới."
+          - id: C
+            answer: "Khoanh vùng và kiểm chứng hành vi cũ"
+            explanation: "Đúng; xác định ranh giới miền rõ ràng (bounded context), khóa hành vi hiện hữu bằng kiểm thử và đo phụ thuộc trước khi tách từng phần."
+          - id: D
+            answer: "Đổi database cùng lúc với mọi endpoint"
+            explanation: "Sai; thay đổi đồng thời cả cơ sở dữ liệu lẫn toàn bộ endpoint trong một lần tạo rủi ro sự cố diện rộng rất khó rollback."
+        correctAnswerId: C
+      - index: 4
+        question: "Điều gì giúp xác định cải tiến hiệu năng đã có tác dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm lượng thư viện thêm sau tối ưu"
+            explanation: "Sai; số lượng thư viện dùng thêm không chứng minh độ trễ giảm hay thông lượng tăng."
+          - id: B
+            answer: "Quan sát số dòng mã giảm sau refactor"
+            explanation: "Sai; mã ngắn hơn không đồng nghĩa thuật toán hay truy vấn chạy nhanh hơn."
+          - id: C
+            answer: "Đo số lần pipeline chạy trong ngày"
+            explanation: "Sai; tần suất chạy CI không đo lường hiệu năng xử lý của ứng dụng."
+          - id: D
+            answer: "So sánh cùng điều kiện thử nghiệm"
+            explanation: "Đúng; đo benchmark trước và sau tối ưu trên cùng cấu hình phần cứng, tập dữ liệu và kịch bản tải mới cho thấy cải thiện thực sự và đáng tin cậy."
+        correctAnswerId: D
+      - index: 5
+        question: "Một runbook bảo trì hữu ích nên chứa thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách sản phẩm cạnh tranh trên thị trường"
+            explanation: "Sai; thông tin đối thủ cạnh tranh thuộc tài liệu kinh doanh, không giúp xử lý sự cố kỹ thuật."
+          - id: B
+            answer: "Lịch sử các cuộc họp đội kiến trúc gần đây"
+            explanation: "Sai; biên bản họp dài dòng làm chậm thao tác phản ứng nhanh khi trực sự cố."
+          - id: C
+            answer: "Triệu chứng, xác minh và cách khôi phục"
+            explanation: "Đúng; runbook thực chiến cung cấp dấu hiệu nhận biết, lệnh/dashboard kiểm tra nguyên nhân và từng bước xử lý hoặc rollback rõ ràng."
+          - id: D
+            answer: "Tổng số khóa học đã hoàn thành của nhóm"
+            explanation: "Sai; thống kê đào tạo không hỗ trợ chẩn đoán hay khôi phục hệ thống đang gặp lỗi."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi bảo trì hệ thống lâu năm, đâu là tiêu chí ưu tiên thay thế thành phần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rủi ro vận hành cùng chi phí thay đổi hiện tại"
+            explanation: "Đúng; ưu tiên thay thế các thành phần thường xuyên gây sự cố, mất hỗ trợ bảo mật hoặc tiêu tốn nhiều công sức mỗi khi nghiệp vụ cần chỉnh sửa."
+          - id: B
+            answer: "Số thư viện mới phát hành trong tháng này"
+            explanation: "Sai; tần suất ra mắt thư viện mới bên ngoài không phải lý do thay thế thành phần đang hoạt động ổn định."
+          - id: C
+            answer: "Số thành viên chưa biết tên module đang chạy"
+            explanation: "Sai; thiếu tài liệu giới thiệu có thể khắc phục bằng chia sẻ tri thức, chưa đủ căn cứ để viết lại thành phần."
+          - id: D
+            answer: "Mức độ mới mẻ của ngôn ngữ lập trình"
+            explanation: "Sai; viết lại chỉ vì công nghệ cũ không còn hợp thời thường gây lãng phí lớn nếu thành phần đó ổn định và ít thay đổi."
+        correctAnswerId: A
+      - index: 7
+        question: "Sau nhiều đợt bảo trì, chỉ số nào phản ánh tiến bộ thực chất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng số lớp mới được tạo trong quý"
+            explanation: "Sai; số lượng lớp tăng lên không đồng nghĩa hệ thống ổn định hay dễ bảo trì hơn."
+          - id: B
+            answer: "Lỗi tái diễn và thời gian phục hồi"
+            explanation: "Đúng; giảm tỷ lệ lỗi hồi quy/tái diễn (change failure rate) và rút ngắn thời gian khôi phục sự cố (MTTR) phản ánh sức khỏe và chất lượng bảo trì thực tế."
+          - id: C
+            answer: "Số ngày dùng một trình quản lý mã"
+            explanation: "Sai; thời gian sử dụng công cụ quản lý mã nguồn không đo chất lượng phần mềm sau bảo trì."
+          - id: D
+            answer: "Số lượng commit phát sinh mỗi tuần"
+            explanation: "Sai; số lượng commit cao có thể chỉ do chia nhỏ chỉnh sửa hoặc liên tục vá lỗi khẩn cấp, không chứng minh chất lượng tiến bộ."
+        correctAnswerId: B

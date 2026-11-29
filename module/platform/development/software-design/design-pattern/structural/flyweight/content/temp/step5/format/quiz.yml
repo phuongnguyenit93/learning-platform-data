@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Bản chất Flyweight, Intrinsic và Extrinsic State"
+    questions:
+      - index: 0
+        question: "Flyweight phù hợp khi có hàng triệu biểu tượng dùng chung cùng một kiểu hiển thị vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi biểu tượng sẽ giữ riêng bản sao mọi thuộc tính"
+            explanation: "Sai. Nếu mỗi biểu tượng đều sao chép toàn bộ thuộc tính nặng như hình ảnh, font hay màu sắc thì bộ nhớ sẽ phình to theo số lượng biểu tượng, đi ngược mục đích Flyweight."
+          - id: B
+            answer: "Chia sẻ cấu hình và dữ liệu hiển thị bất biến"
+            explanation: "Đúng. Flyweight gom phần dữ liệu giống nhau và bất biến (intrinsic state) vào một số ít đối tượng dùng chung, giúp tiết kiệm đáng kể bộ nhớ RAM."
+          - id: C
+            answer: "Mọi biểu tượng phải có một thread cập nhật độc lập"
+            explanation: "Sai. Cấp phát một thread riêng cho hàng triệu biểu tượng sẽ làm cạn kiệt tài nguyên hệ thống chứ không giúp tối ưu bộ nhớ."
+          - id: D
+            answer: "Mỗi biểu tượng tự mở kết nối tới kho lưu trữ"
+            explanation: "Sai. Mở hàng triệu kết nối riêng lẻ vừa tốn tài nguyên vừa không liên quan đến cơ chế chia sẻ trạng thái của Flyweight."
+        correctAnswerId: B
+      - index: 1
+        question: "Intrinsic state trong Flyweight nên có tính chất nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn được đọc từ database mỗi lần render"
+            explanation: "Sai. Đọc lại từ CSDL ở mỗi lần render gây nghẽn I/O và phủ nhận lợi ích giữ dữ liệu dùng chung trong bộ nhớ của Flyweight."
+          - id: B
+            answer: "Ổn định và có thể chia sẻ giữa nhiều đối tượng"
+            explanation: "Đúng. Intrinsic state là phần dữ liệu độc lập ngữ cảnh, không đổi giữa các đối tượng cùng loại nên có thể lưu bên trong Flyweight để chia sẻ an toàn."
+          - id: C
+            answer: "Luôn chứa vị trí cùng thời gian của từng phần tử"
+            explanation: "Sai. Vị trí hay thời điểm riêng của từng phần tử phụ thuộc ngữ cảnh sử dụng nên thuộc về extrinsic state, không đưa vào intrinsic state."
+          - id: D
+            answer: "Được sửa theo vị trí riêng của từng instance"
+            explanation: "Sai. Nếu bị sửa theo từng instance thì mọi đối tượng khác đang dùng chung Flyweight sẽ bị ghi đè dữ liệu."
+        correctAnswerId: B
+      - index: 2
+        question: "Tọa độ riêng của mỗi biểu tượng khi vẽ thường thuộc nhóm dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Extrinsic state được truyền theo từng lần vẽ"
+            explanation: "Đúng. Tọa độ x, y thay đổi theo từng biểu tượng trên màn hình nên là extrinsic state, được phía client lưu hoặc tính rồi truyền vào phương thức của Flyweight."
+          - id: B
+            answer: "Biến global mutable trong toàn bộ màn hình"
+            explanation: "Sai. Dùng biến toàn cục có thể thay đổi sẽ gây xung đột dữ liệu giữa các biểu tượng và mất an toàn khi chạy đa luồng."
+          - id: C
+            answer: "Intrinsic state được lưu trong object dùng chung"
+            explanation: "Sai. Nếu lưu tọa độ riêng vào đối tượng dùng chung thì các biểu tượng không thể chia sẻ cùng một Flyweight nữa."
+          - id: D
+            answer: "Khóa factory bắt buộc trùng ID của đối tượng"
+            explanation: "Sai. Nếu khóa tra cứu của factory chứa ID riêng của từng đối tượng thì mỗi lần gọi sẽ tạo một instance khác nhau, mất tác dụng chia sẻ."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi dùng Flyweight để vẽ, trạng thái vị trí của từng phần tử nên nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong shared object bị sửa trước mỗi lần render"
+            explanation: "Sai. Sửa đổi trạng thái ngay trên đối tượng chia sẻ tạo ra race condition và làm hỏng dữ liệu của các phần tử khác đang tham chiếu cùng đối tượng."
+          - id: B
+            answer: "Trong một biến static của lớp Flyweight chung"
+            explanation: "Sai. Biến static dùng chung cho cả lớp nên không thể đại diện cho tọa độ riêng của hàng triệu phần tử độc lập."
+          - id: C
+            answer: "Trong dữ liệu client hoặc tham số của lệnh vẽ"
+            explanation: "Đúng. Extrinsic state như tọa độ hoặc kích thước riêng nên được lưu ở đối tượng ngữ cảnh phía client và truyền vào phương thức render/draw của Flyweight."
+          - id: D
+            answer: "Trong khóa cache chứa mọi vị trí xuất hiện"
+            explanation: "Sai. Đưa tọa độ vào khóa cache khiến mỗi vị trí tạo một entry cache riêng, làm bộ nhớ cache phình to thay vì tiết kiệm."
+        correctAnswerId: C
+      - index: 4
+        question: "Trường hợp nào Flyweight ít mang lại lợi ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều ký tự cùng tham chiếu một định dạng chữ"
+            explanation: "Sai. Đây là ví dụ kinh điển rất hiệu quả cho Flyweight vì hàng vạn ký tự trong văn bản chỉ dùng lại vài chục cấu hình font/glyph."
+          - id: B
+            answer: "Rất nhiều node dùng chung kiểu nét vẽ bất biến"
+            explanation: "Sai. Khi số lượng node lớn và kiểu nét vẽ lặp lại nhiều, Flyweight giúp giảm mạnh dung lượng bộ nhớ."
+          - id: C
+            answer: "Có ít object, intrinsic state cũng hiếm khi trùng"
+            explanation: "Đúng. Khi số lượng đối tượng nhỏ hoặc trạng thái hiếm khi lặp lại, tỷ lệ tái sử dụng thấp không bù đắp được độ phức tạp và chi phí quản lý cache."
+          - id: D
+            answer: "Rất nhiều đối tượng chia sẻ cấu hình biểu tượng"
+            explanation: "Sai. Số lượng đối tượng lớn và cấu hình biểu tượng lặp lại chính là điều kiện lý tưởng để Flyweight phát huy tác dụng."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Flyweight Factory, khóa tra cứu và so sánh mẫu"
+    questions:
+      - index: 0
+        question: "Flyweight factory thường dùng khóa để thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo object mới cho mọi lời gọi kể cả cùng khóa"
+            explanation: "Sai. Nếu luôn tạo mới dù cùng khóa thì factory không thực hiện việc chia sẻ đối tượng của Flyweight."
+          - id: B
+            answer: "Tự chọn vị trí của từng đối tượng trên màn hình"
+            explanation: "Sai. Việc bố trí tọa độ thuộc về ngữ cảnh hoặc logic trình bày của client, không phải trách nhiệm của Flyweight factory."
+          - id: C
+            answer: "Tra cứu object chia sẻ và tạo mới khi chưa có"
+            explanation: "Đúng. Flyweight factory duy trì một kho lưu trữ (cache/map) theo khóa intrinsic; nếu đã tồn tại thì trả về tham chiếu cũ, chưa có thì mới khởi tạo và lưu lại."
+          - id: D
+            answer: "Lưu trạng thái thao tác của từng client riêng"
+            explanation: "Sai. Trạng thái riêng của từng client là extrinsic state, không được quản lý bởi Flyweight factory."
+        correctAnswerId: C
+      - index: 1
+        question: "Để tái sử dụng Flyweight cho hai loại biểu tượng khác màu, khóa cache nên biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ID của mỗi request khi gọi tới phương thức render"
+            explanation: "Sai. Request ID luôn thay đổi giữa các lần gọi nên làm cache miss hoàn toàn và không tái sử dụng được biểu tượng."
+          - id: B
+            answer: "Tên thread đang xử lý lệnh vẽ của client"
+            explanation: "Sai. Tên thread phản ánh ngữ cảnh thực thi chứ không phản ánh đặc trưng hiển thị của biểu tượng."
+          - id: C
+            answer: "Vị trí x/y của từng instance được vẽ lên canvas"
+            explanation: "Sai. Vị trí x/y là extrinsic state; đưa vào khóa sẽ làm hai biểu tượng cùng loại ở khác chỗ không thể dùng chung Flyweight."
+          - id: D
+            answer: "Các thuộc tính intrinsic của kiểu biểu tượng"
+            explanation: "Đúng. Khóa cache phải được cấu thành từ tập các thuộc tính intrinsic (như loại hình, màu sắc, texture) để phân biệt đúng các Flyweight dùng chung."
+        correctAnswerId: D
+      - index: 2
+        question: "Chi phí hiệu năng nào cần cân nhắc khi áp dụng Flyweight?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chi phí tra cứu cache và truyền extrinsic state"
+            explanation: "Đúng. Flyweight đánh đổi bộ nhớ lấy thời gian tính toán: mỗi thao tác phải tra cứu/hàm băm khóa trong factory và tính hoặc truyền extrinsic state từ ngoài vào."
+          - id: B
+            answer: "Mỗi lần gọi sẽ sao chép toàn bộ object dùng chung"
+            explanation: "Sai. Flyweight trả về tham chiếu tới cùng một đối tượng trong cache chứ không sao chép toàn bộ đối tượng ở mỗi lần gọi."
+          - id: C
+            answer: "Không còn phát sinh chi phí cấp phát đối tượng"
+            explanation: "Sai. Hệ thống vẫn tốn cấp phát cho các Flyweight đầu tiên, cho khóa tra cứu nếu tạo mới và cho dữ liệu extrinsic phía client."
+          - id: D
+            answer: "Mọi instance buộc dùng một thread riêng khi chạy"
+            explanation: "Sai. Flyweight là mẫu cấu trúc chia sẻ bộ nhớ, hoàn toàn không yêu cầu cấp thread riêng cho mỗi instance."
+        correctAnswerId: A
+      - index: 3
+        question: "Để kiểm tra factory tái sử dụng đúng Flyweight, assertion nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai khóa khác nhau buộc trỏ đến cùng object"
+            explanation: "Sai. Hai khóa intrinsic khác nhau phải trả về hai đối tượng Flyweight phân biệt, nếu trỏ cùng object là lỗi va chạm khóa hoặc thiết kế sai."
+          - id: B
+            answer: "Cùng intrinsic key trả cùng object đã tồn tại"
+            explanation: "Đúng. Trong Java, kiểm tra tham chiếu bằng assertSame với hai lần gọi cùng khóa intrinsic xác minh trực tiếp factory đang trả về đúng một instance dùng chung."
+          - id: C
+            answer: "Hai tọa độ khác nhau phải làm đổi intrinsic key"
+            explanation: "Sai. Tọa độ là extrinsic state nên không được làm thay đổi intrinsic key của Flyweight."
+          - id: D
+            answer: "Mỗi lần gọi với cùng khóa tạo một instance mới"
+            explanation: "Sai. Tạo instance mới mỗi lần gọi đồng nghĩa factory không hề tái sử dụng Flyweight."
+        correctAnswerId: B
+      - index: 4
+        question: "Flyweight khác object pool ở mục đích cơ bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa toàn bộ đối tượng khi không còn request hoạt động"
+            explanation: "Sai. Cả Flyweight cache lẫn Object Pool đều thường giữ lại đối tượng lâu hơn một request thay vì xóa ngay lập tức."
+          - id: B
+            answer: "Chia sẻ state chung thay vì tái sử dụng tài nguyên"
+            explanation: "Đúng. Flyweight cho phép nhiều client đọc và chia sẻ đồng thời cùng một đối tượng bất biến để giảm RAM, còn Object Pool cho mượn độc quyền tài nguyên đắt đỏ như kết nối DB rồi trả lại."
+          - id: C
+            answer: "Giữ sẵn connection để trả về sau khi dùng xong"
+            explanation: "Sai. Cơ chế mượn và trả lại connection dùng xong là đặc trưng của Object Pool, không phải Flyweight."
+          - id: D
+            answer: "Cấp riêng một đối tượng cho mỗi client đồng thời"
+            explanation: "Sai. Cấp phát độc quyền tại một thời điểm là hành vi của Object Pool, trong khi Flyweight cho phép chia sẻ đồng thời."
+        correctAnswerId: B
+      - index: 5
+        question: "Khác biệt quan trọng giữa Flyweight và Singleton là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều instance Flyweight theo khóa intrinsic"
+            explanation: "Đúng. Singleton bảo đảm chỉ có một instance duy nhất cho một lớp, còn Flyweight quản lý nhiều instance đại diện cho từng giá trị khóa intrinsic khác nhau."
+          - id: B
+            answer: "Flyweight luôn bắt buộc chỉ có đúng một instance"
+            explanation: "Sai. Nếu chỉ có đúng một instance duy nhất toàn cục thì đó là Singleton; Flyweight thường có cả một tập các đối tượng theo từng loại."
+          - id: C
+            answer: "Singleton tự chia sẻ theo hàng trăm khóa intrinsic"
+            explanation: "Sai. Singleton không ánh xạ theo khóa để tạo nhiều thực thể khác nhau."
+          - id: D
+            answer: "Cả hai đều bắt buộc lưu vị trí riêng của client"
+            explanation: "Sai. Flyweight loại bỏ trạng thái riêng của client (extrinsic state) khỏi đối tượng dùng chung, còn Singleton cũng không bắt buộc lưu vị trí client."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Tính bất biến, đồng thời và quản lý bộ nhớ cache"
+    questions:
+      - index: 0
+        question: "Vì sao intrinsic state bất biến giúp Flyweight an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn client vô tình thay đổi dữ liệu dùng chung"
+            explanation: "Đúng. Khi các trường intrinsic là final và không có setter, không client nào làm sai lệch trạng thái mà hàng loạt đối tượng khác đang dùng chung, đồng thời an toàn khi đọc đa luồng."
+          - id: B
+            answer: "Buộc mọi client phải chạy trong cùng một thread"
+            explanation: "Sai. Tính bất biến giúp các thread đọc cùng Flyweight song song mà không cần khóa, chứ không ép chạy đơn luồng."
+          - id: C
+            answer: "Cho phép object tự thay đổi theo từng thread"
+            explanation: "Sai. Bất biến nghĩa là trạng thái không thay đổi sau khi khởi tạo, trái ngược với việc tự biến đổi theo thread."
+          - id: D
+            answer: "Bảo đảm factory không bao giờ dùng đến bộ nhớ"
+            explanation: "Sai. Factory vẫn phải cấp phát bộ nhớ cho map và các instance Flyweight đã tạo."
+        correctAnswerId: A
+      - index: 1
+        question: "Nếu một client sửa field màu trên Flyweight đang được nhiều nơi dùng, hệ quả nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Factory tự tạo bản sao khác cho mỗi client"
+            explanation: "Sai. Flyweight thông thường không tự thực hiện copy-on-write khi một trường bị gán trực tiếp."
+          - id: B
+            answer: "Tất cả object tự rollback về màu gốc"
+            explanation: "Sai. Ngôn ngữ Java không có cơ chế tự động hoàn tác giá trị field khi bị sửa."
+          - id: C
+            answer: "Extrinsic state của mọi client được xóa ngay"
+            explanation: "Sai. Sửa field trên Flyweight làm hỏng dữ liệu intrinsic chia sẻ, không liên quan đến việc xóa extrinsic state bên phía client."
+          - id: D
+            answer: "Nhiều đối tượng khác vô tình đổi màu theo"
+            explanation: "Đúng. Vì nhiều ngữ cảnh đang trỏ tới cùng một địa chỉ vùng nhớ Flyweight, thay đổi trạng thái bên trong nó sẽ ảnh hưởng dây chuyền tới mọi nơi dùng chung."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi nhiều thread đồng thời xin cùng khóa chưa có trong factory, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt cache để không còn bất kỳ trạng thái nào"
+            explanation: "Sai. Tắt cache làm mất hoàn toàn cơ chế dùng chung của Flyweight."
+          - id: B
+            answer: "Cấm mọi object dùng chung trong ứng dụng đa luồng"
+            explanation: "Sai. Đối tượng bất biến hoàn toàn có thể chia sẻ an toàn trong môi trường đa luồng nếu được khởi tạo và công bố đúng cách."
+          - id: C
+            answer: "Tạo và công bố một shared object an toàn luồng"
+            explanation: "Đúng. Cần đồng bộ thao tác kiểm tra và chèn vào cache (safe publication) để tránh tạo trùng nhiều bản hoặc để thread khác thấy đối tượng khởi tạo dở dang."
+          - id: D
+            answer: "Để mỗi thread ghi trực tiếp vào HashMap chung"
+            explanation: "Sai. Ghi đồng thời vào HashMap không đồng bộ có thể gây race condition, mất dữ liệu hoặc lỗi cấu trúc nội bộ của bảng băm."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong Java, công cụ nào hỗ trợ cache factory cập nhật đồng thời theo khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ThreadLocal tạo một Flyweight cho mỗi lần gọi"
+            explanation: "Sai. ThreadLocal cô lập dữ liệu theo từng thread nên không chia sẻ Flyweight dùng chung giữa các thread với nhau."
+          - id: B
+            answer: "HashMap không đồng bộ với put từ mọi thread"
+            explanation: "Sai. HashMap không phải thread-safe; nhiều thread gọi put đồng thời có thể gây hỏng dữ liệu hoặc ngoại lệ không mong muốn."
+          - id: C
+            answer: "ArrayList chứa object không cần kiểm tra khóa"
+            explanation: "Sai. ArrayList không tra cứu theo khóa O(1) và cũng không đảm bảo an toàn khi ghi đồng thời."
+          - id: D
+            answer: "Dùng ConcurrentHashMap cùng computeIfAbsent"
+            explanation: "Đúng. ConcurrentHashMap với computeIfAbsent thực hiện tra cứu và khởi tạo nguyên tử theo từng khóa, đảm bảo chỉ một Flyweight được tạo và công bố an toàn."
+        correctAnswerId: D
+      - index: 4
+        question: "Nếu factory giữ mãi các khóa duy nhất từ input người dùng, rủi ro nào tăng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Flyweight tự dọn mọi entry khi không còn truy cập"
+            explanation: "Sai. Một Map thông thường giữ tham chiếu mạnh (strong reference) nên bộ thu gom rác (GC) không thể tự thu hồi các entry không còn dùng."
+          - id: B
+            answer: "Mọi object được JVM gộp dù khóa khác nhau"
+            explanation: "Sai. JVM không tự động gộp các đối tượng có khóa và thuộc tính khác nhau trong map của ứng dụng."
+          - id: C
+            answer: "Những khóa mới không thể được tạo trong Java"
+            explanation: "Sai. Ứng dụng vẫn tạo được khóa mới cho tới khi hết bộ nhớ heap."
+          - id: D
+            answer: "Cache phình lớn và giữ tham chiếu lâu dài"
+            explanation: "Đúng. Khi khóa sinh ra không giới hạn từ input tùy ý mà không có cơ chế eviction hoặc weak reference, cache sẽ rò rỉ bộ nhớ dần và có thể gây OutOfMemoryError."
+        correctAnswerId: D

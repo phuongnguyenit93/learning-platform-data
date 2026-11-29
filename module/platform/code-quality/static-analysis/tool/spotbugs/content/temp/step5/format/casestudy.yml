@@ -1,0 +1,2000 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cảnh báo null và quản lý tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ đặt vé Java thỉnh thoảng lỗi khi khách chọn ghế cuối cùng; SpotBugs cảnh báo khả năng dereference giá trị null trong luồng tìm thông tin chỗ ngồi, nhưng lỗi chỉ xuất hiện khi dữ liệu tồn kho thay đổi giữa hai bước xử lý. Nhóm cần đánh giá cảnh báo cùng các giả định về dữ liệu và thời điểm truy cập."
+        resolve: "Kiểm tra dấu vết cảnh báo NP_NULL_ON_SOME_PATH hoặc tương đương của SpotBugs tại bước tra cứu ghế rồi bổ sung kiểm tra null hoặc Optional ngay trước khi dereference, thay vì giả định ghế còn tồn tại sau bước kiểm tra tồn kho trước đó. Thực hiện đọc và khóa trạng thái ghế trong cùng một transaction hoặc thao tác nguyên tử khi có tranh chấp đặt ghế cuối cùng."
+        knowledge: "SpotBugs phân tích luồng dữ liệu trên bytecode để phát hiện đường đi có thể dẫn tới dereference giá trị null; trong hệ thống có thay đổi trạng thái giữa các bước (TOCTOU - Time-of-Check to Time-of-Use), giả định tồn tại từ bước kiểm tra trước không còn bảo đảm an toàn ở bước truy cập sau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs cảnh báo **`NP_NULL_ON_SOME_PATH`** (hoặc `NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE`) tại dòng truy cập thuộc tính ghế vì `findAvailableSeat(seatId)` có đường đi trả về `null`. Lập trình viên tưởng đã kiểm tra `hasAvailableSeats()` ở bước trước nên bước sau ghế chắc chắn tồn tại, nhưng dưới tải đồng thời, một giao dịch khác vừa đặt mất ghế cuối cùng giữa hai bước (**lỗi TOCTOU: Time-of-Check to Time-of-Use**).
+
+          **Phản ví dụ (Before — TOCTOU + dereference giá trị có thể `null`):**
+          ```java
+          // SAI: Kiểm tra ở bước 1, lấy và dereference ở bước 2 không nguyên tử
+          if (inventory.hasSeat(seatId)) {
+              Seat seat = inventory.takeAvailableSeatOrNull(seatId); // Luồng khác vừa lấy mất -> trả null!
+              return seat.seatCode(); // NullPointerException! (SpotBugs báo NP_NULL_ON_SOME_PATH)
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java minh họa sửa `NP_NULL_ON_SOME_PATH` + khóa nguyên tử chống TOCTOU (`LastSeatToctouFixDemo.java`):**
+          ```java
+          import java.util.Optional;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class LastSeatToctouFixDemo {
+
+              record Seat(String seatId, long priceVnd) {}
+
+              static class AtomicSeatInventory {
+                  private Seat lastSeat = new Seat("A10", 150_000L);
+
+                  // Đọc và chiếm ghế trong CÙNG một thao tác nguyên tử (synchronized / DB SELECT FOR UPDATE)
+                  synchronized Optional<Seat> tryReserveSeat(String seatId) {
+                      if (lastSeat != null && lastSeat.seatId().equals(seatId)) {
+                          Seat reserved = lastSeat;
+                          lastSeat = null;
+                          return Optional.of(reserved);
+                      }
+                      return Optional.empty();
+                  }
+              }
+
+              static String bookSeatSafely(AtomicSeatInventory inventory, String seatId) {
+                  return inventory.tryReserveSeat(seatId)
+                          .map(seat -> "BOOKED:" + seat.seatId() + ":" + seat.priceVnd())
+                          .orElse("SOLD_OUT:" + seatId);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  var inventory = new AtomicSeatInventory();
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+                  CountDownLatch start = new CountDownLatch(1);
+                  AtomicInteger bookedCount = new AtomicInteger();
+                  AtomicInteger soldOutCount = new AtomicInteger();
+
+                  Callable<Void> task = () -> {
+                      start.await();
+                      String outcome = bookSeatSafely(inventory, "A10");
+                      if (outcome.startsWith("BOOKED:")) bookedCount.incrementAndGet();
+                      else if (outcome.startsWith("SOLD_OUT:")) soldOutCount.incrementAndGet();
+                      return null;
+                  };
+
+                  Future<Void> f1 = pool.submit(task);
+                  Future<Void> f2 = pool.submit(task);
+                  start.countDown();
+                  f1.get();
+                  f2.get();
+                  pool.shutdown();
+
+                  if (bookedCount.get() != 1 || soldOutCount.get() != 1) {
+                      throw new AssertionError("Expected 1 BOOKED and 1 SOLD_OUT, got booked="
+                              + bookedCount.get() + ", soldOut=" + soldOutCount.get());
+                  }
+                  System.out.println("PASS: LastSeatToctouFixDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng tranh chấp ghế cuối cùng:
+            ```bash
+            javac LastSeatToctouFixDemo.java && java LastSeatToctouFixDemo
+            ```
+          - Trong ứng dụng Spring/JPA thực tế, thay `synchronized` đơn node bằng truy vấn nguyên tử trên DB (`UPDATE seats SET status='BOOKED' WHERE id=:id AND status='AVAILABLE'` trả số dòng ảnh hưởng, hoặc `@Lock(LockModeType.PESSIMISTIC_WRITE)`), và chạy lại `./mvnw test-compile spotbugs:check` để xác nhận sạch `NP_*`.
+          - **Case biên tự thử:** Thử bỏ `synchronized` khỏi `tryReserveSeat` và kiểm tra xem hai luồng có thể cùng đặt trùng 1 ghế cuối cùng hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API Spring Boot dùng annotation chỉ định tham số không được null, nhưng tầng gọi qua reflection vẫn truyền null vào một nhánh hiếm gặp; SpotBugs báo vi phạm hợp đồng nullability trên bytecode. Người học cần truy vết chỗ tạo giá trị đầu vào và mức đáng tin của annotation qua các tầng."
+        resolve: "Truy ngược từ phương thức bị SpotBugs cảnh báo (ví dụ NP_NONNULL_PARAM_VIOLATION hoặc NP_PARAMETER_MUST_BE_NONNULL_BUT_MARKED_AS_NULLABLE) lên điểm gọi qua reflection để bổ sung kiểm tra null hoặc Objects.requireNonNull tại ranh giới entry point. Không dựa hoàn toàn vào annotation @NonNull cho tham số có thể nhận dữ liệu từ reflection, deserialization hoặc proxy ngoài phạm vi kiểm tra tĩnh."
+        knowledge: "SpotBugs đọc các annotation nullability được lưu trong bytecode (như JSR-305, Jakarta hoặc JetBrains có retention CLASS hoặc RUNTIME) để kiểm tra hợp đồng truyền tham số; tuy nhiên, lời gọi qua reflection hoặc dữ liệu ngoài không đi qua chuỗi kiểm tra tĩnh thông thường có thể phá vỡ hợp đồng lúc chạy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs đọc annotation `@NonNull`/`@Nonnull` trong bytecode và báo `NP_NONNULL_PARAM_VIOLATION` hoặc `NP_PARAMETER_MUST_BE_NONNULL_BUT_MARKED_AS_NULLABLE` tại các call site tĩnh. Tuy nhiên, khi tầng dispatcher gọi qua **Java Reflection (`Method.invoke`)** hoặc **Jackson JSON deserialization**, JVM hoàn toàn không kiểm tra annotation `@NonNull` lúc runtime nếu thiếu runtime guard.
+
+          **Phản ví dụ (Before — Tin vào `@NonNull` mà không có `Objects.requireNonNull` trước khi dùng):**
+          ```java
+          // SAI: Chỉ gắn annotation tĩnh; khi bị reflection hoặc deserializer truyền null sẽ nổ NPE sâu bên trong
+          public String formatInvoice(@jakarta.annotation.Nonnull String customerCode) {
+              return customerCode.trim().toUpperCase(); // NPE nếu gọi qua reflection method.invoke(svc, (Object) null)
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java minh họa lỗ hổng qua Reflection & Cách khóa biên bằng `Objects.requireNonNull` (`ReflectionNullBoundaryDemo.java`):**
+          ```java
+          import java.lang.annotation.Retention;
+          import java.lang.annotation.RetentionPolicy;
+          import java.lang.reflect.InvocationTargetException;
+          import java.lang.reflect.Method;
+          import java.util.Objects;
+
+          public class ReflectionNullBoundaryDemo {
+
+              @Retention(RetentionPolicy.RUNTIME)
+              @interface NonNullContract {}
+
+              static class InvoiceFormatterService {
+                  // Phòng thủ tường minh tại ranh giới phương thức công khai dù đã có annotation hợp đồng
+                  public String formatInvoiceCode(@NonNullContract String customerCode) {
+                      String safeCode = Objects.requireNonNull(customerCode, "customerCode must not be null");
+                      if (safeCode.isBlank()) {
+                          throw new IllegalArgumentException("customerCode must not be blank");
+                      }
+                      return safeCode.trim().toUpperCase();
+                  }
+              }
+
+              // Tầng điều phối qua reflection phải kiểm tra hợp đồng trước khi invoke
+              static Object invokeWithBoundaryGuard(Object target, Method method, Object arg) throws Exception {
+                  if (method.getParameters()[0].isAnnotationPresent(NonNullContract.class) && arg == null) {
+                      throw new IllegalArgumentException("Reflection boundary blocked null argument for " + method.getName());
+                  }
+                  return method.invoke(target, arg);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  var service = new InvoiceFormatterService();
+                  Method m = InvoiceFormatterService.class.getMethod("formatInvoiceCode", String.class);
+
+                  // 1. Entry point reflection chặn null trước khi gọi
+                  boolean blockedAtDispatcher = false;
+                  try {
+                      invokeWithBoundaryGuard(service, m, null);
+                  } catch (IllegalArgumentException expected) {
+                      blockedAtDispatcher = true;
+                  }
+                  if (!blockedAtDispatcher) {
+                      throw new AssertionError("Reflection dispatcher must reject null");
+                  }
+
+                  // 2. Gọi trực tiếp nếu vượt qua tầng trên vẫn bị Objects.requireNonNull chặn rõ ràng
+                  boolean caughtInService = false;
+                  try {
+                      m.invoke(service, new Object[]{ null });
+                  } catch (InvocationTargetException ex) {
+                      caughtInService = ex.getCause() instanceof NullPointerException
+                              && ex.getCause().getMessage().contains("customerCode must not be null");
+                  }
+                  if (!caughtInService) {
+                      throw new AssertionError("Service boundary must fail-fast with descriptive message");
+                  }
+                  System.out.println("PASS: ReflectionNullBoundaryDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac ReflectionNullBoundaryDemo.java && java ReflectionNullBoundaryDemo
+            ```
+          - Trong Spring Boot REST API, kết hợp `@NotNull`/`@NotBlank` với `@Valid` (Bean Validation) trên `@RequestBody` DTO và `Objects.requireNonNull` ở service public để bảo vệ cả luồng HTTP lẫn luồng reflection/scheduler nội bộ.
+          - **Case biên tự thử:** Kiểm tra một annotation có `@Retention(RetentionPolicy.SOURCE)` (ví dụ một số custom annotation tự tạo) không xuất hiện trong bytecode nên SpotBugs hoàn toàn không thấy — phải chọn annotation có `CLASS` hoặc `RUNTIME` retention (JSR-305, Jakarta, SpotBugs, JSpecify).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một service nhập khẩu dữ liệu tạo kết nối cơ sở dữ liệu cho mỗi tệp và SpotBugs báo đường đi không đóng tài nguyên khi xảy ra lỗi đọc; nhà phát triển cho rằng pool sẽ tự thu hồi kết nối. Nhóm cần làm rõ quyền sở hữu tài nguyên và tác động của lỗi tới số kết nối hoạt động."
+        resolve: "Xác nhận SpotBugs cảnh báo đúng lỗi rò rỉ tài nguyên (như OBL_UNSATISFIED_OBLIGATION hoặc ODR_OPEN_DATABASE_RESOURCE) ở nhánh ngoại lệ đọc tệp và chuyển việc cấp phát Connection hoặc Statement sang khối try-with-resources để luôn gọi close() trả kết nối về pool. Chỉ bỏ qua cảnh báo nếu kết nối thực sự được quản lý vòng đời bởi transaction manager bên ngoài hàm, không dựa vào cơ chế thu hồi trễ của pool khi gặp lỗi lặp lại."
+        knowledge: "Trong connection pool, việc gọi Connection.close() thực chất là trả kết nối về pool để tái sử dụng; nếu bỏ sót đóng trên đường ngoại lệ, kết nối bị giữ ở trạng thái active cho tới khi hết ngưỡng leak detection (hoặc không bao giờ thu hồi), gây cạn kiệt pool nhanh chóng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs báo **`OBL_UNSATISFIED_OBLIGATION`** / **`ODR_OPEN_DATABASE_RESOURCE`** vì `Connection` mở trước khi đọc file không được đóng trong nhánh `IOException`. Trong connection pool (HikariCP), `Connection.close()` không đóng socket thật mà là **trả kết nối về pool**. Nếu tin vào "pool tự thu hồi", chỉ cần 10 file lỗi đọc liên tiếp trên pool size = 10, toàn bộ ứng dụng bị treo cứng chờ kết nối (`HikariPool - Connection is not available`).
+
+          **Phản ví dụ (Before — Mở `Connection` rồi mới đọc file, lỗi đọc làm bỏ qua `close()`):**
+          ```java
+          // SAI: Nếu parseFile() ném IOException, conn.close() bị bỏ qua -> cạn connection pool!
+          Connection conn = pool.borrowConnection();
+          List<String> rows = parseFile(filePath); // Ném IOException ở đây!
+          executeInsert(conn, rows);
+          conn.close();
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java mô phỏng Connection Pool size=2 xử lý 20 file có lỗi bằng `try-with-resources` (`ConnectionPoolLeakFixDemo.java`):**
+          ```java
+          import java.io.IOException;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class ConnectionPoolLeakFixDemo {
+
+              static class SimulatedPool {
+                  private final int maxConnections;
+                  private final AtomicInteger activeConnections = new AtomicInteger(0);
+
+                  SimulatedPool(int maxConnections) { this.maxConnections = maxConnections; }
+
+                  PooledConn borrow() {
+                      if (activeConnections.incrementAndGet() > maxConnections) {
+                          activeConnections.decrementAndGet();
+                          throw new IllegalStateException("Connection pool exhausted! max=" + maxConnections);
+                      }
+                      return new PooledConn(this);
+                  }
+
+                  void release() { activeConnections.decrementAndGet(); }
+                  int activeCount() { return activeConnections.get(); }
+              }
+
+              static class PooledConn implements AutoCloseable {
+                  private final SimulatedPool pool;
+                  private boolean closed = false;
+                  PooledConn(SimulatedPool pool) { this.pool = pool; }
+
+                  void insertRow(String data) { /* simulated DB insert */ }
+
+                  @Override
+                  public void close() {
+                      if (!closed) {
+                          closed = true;
+                          pool.release(); // Trả kết nối về pool ngay lập tức
+                      }
+                  }
+              }
+
+              static void importFileSafely(SimulatedPool pool, String fileName, boolean corruptFile) throws IOException {
+                  // Nên đọc/parse xong trước hoặc mở Connection trong try-with-resources để luôn trả về pool khi lỗi
+                  try (PooledConn conn = pool.borrow()) {
+                      if (corruptFile) {
+                          throw new IOException("Corrupt CSV in " + fileName);
+                      }
+                      conn.insertRow("ROW_FROM_" + fileName);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  var pool = new SimulatedPool(2);
+                  int failedFiles = 0;
+
+                  // Chạy 20 file trong đó 10 file hỏng trên pool chỉ có tối đa 2 connections
+                  for (int i = 0; i < 20; i++) {
+                      boolean corrupt = (i % 2 == 0);
+                      try {
+                          importFileSafely(pool, "file-" + i + ".csv", corrupt);
+                      } catch (IOException expected) {
+                          failedFiles++;
+                      }
+                  }
+
+                  if (failedFiles != 10) throw new AssertionError("Expected 10 failed files");
+                  if (pool.activeCount() != 0) {
+                      throw new AssertionError("Connection leak detected! active=" + pool.activeCount());
+                  }
+                  System.out.println("PASS: ConnectionPoolLeakFixDemo (pool active=" + pool.activeCount() + ")");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng không cạn pool:
+            ```bash
+            javac ConnectionPoolLeakFixDemo.java && java ConnectionPoolLeakFixDemo
+            ```
+          - Trên Spring Boot / HikariCP, bật `spring.datasource.hikari.leak-detection-threshold=5000` ở staging để cảnh báo ngay nếu có kết nối bị mượn quá 5 giây, đồng thời quét bằng `./mvnw test-compile spotbugs:check`.
+          - **Case biên tự thử:** Tách bước `parseFile` (I/O đĩa) ra **trước** khối `try (PooledConn conn = pool.borrow())` để không giữ kết nối DB trong suốt thời gian đọc/parse file chậm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong hệ thống gửi email, SpotBugs đánh dấu luồng đầu vào chưa được đóng nhưng stream do framework cung cấp và phải còn dùng sau khi callback kết thúc. Đội kỹ thuật cần xác định đây là cảnh báo sai theo vòng đời framework hay một lỗi quản lý tài nguyên có thật."
+        resolve: "Xác minh điểm tạo stream nằm ở tầng framework bên ngoài và callback chỉ mượn tham chiếu để đọc mà không giữ quyền sở hữu (ownership), sau đó cấu hình suppress hẹp tại đúng phương thức bằng @SuppressFBWarnings kèm lý do rõ ràng hoặc lọc chính xác rule và class trong file exclude XML. Chỉ áp dụng ngoại lệ khi đã kiểm chứng framework tự chịu trách nhiệm đóng stream sau callback."
+        knowledge: "SpotBugs áp dụng phân tích nội thủ tục đối với vòng đời tài nguyên nên dễ báo false positive (OS_OPEN_STREAM) khi đối tượng I/O được truyền vào hoặc trả ra để tầng khác quản lý; phân biệt đúng resource ownership là tiêu chí cốt lõi để phân loại cảnh báo thật hay giả."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs phân tích ở phạm vi **nội thủ tục (intra-procedural)**: khi thấy phương thức callback thao tác với `InputStream`/`OutputStream` mà không thấy lời gọi `close()`, nó có thể báo `OS_OPEN_STREAM`. Nếu stream đó thuộc quyền sở hữu của framework gửi email (ví dụ `DataSource.getInputStream()` được JavaMail dùng tiếp để đính kèm, hoặc stream từ caller truyền vào cần đọc tiếp sau callback), việc tự ý thêm `try-with-resources` đóng stream trong callback sẽ làm **hỏng chức năng gửi email (`Stream closed`)**!
+
+          **Phản ví dụ (Before — Sửa mù để chiều lòng SpotBugs làm hỏng framework):**
+          ```java
+          // SAI: Đóng stream mượn của caller/framework bên trong callback!
+          void inspectAttachmentHeader(InputStream borrowedStream) throws IOException {
+              try (borrowedStream) { // Phá vỡ luồng đọc tiếp theo sau khi callback kết thúc!
+                  borrowedStream.mark(64);
+              }
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java kiểm chứng quyền sở hữu stream mượn (`BorrowedStreamOwnershipDemo.java`) + Filter/Suppression chuẩn:**
+          ```java
+          import java.io.ByteArrayInputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.nio.charset.StandardCharsets;
+
+          public class BorrowedStreamOwnershipDemo {
+
+              interface EmailFramework {
+                  void sendAttachment(InputStream streamOwnedByCaller) throws IOException;
+              }
+
+              // Callback chỉ mượn stream (không tạo và không sở hữu -> KHÔNG được đóng)
+              static int peekHeaderBytes(InputStream borrowedStream) throws IOException {
+                  borrowedStream.mark(16);
+                  byte[] buf = borrowedStream.readNBytes(4);
+                  borrowedStream.reset();
+                  return buf.length;
+              }
+
+              public static void main(String[] args) throws IOException {
+                  byte[] content = "PDF-INVOICE-2026".getBytes(StandardCharsets.UTF_8);
+
+                  // Caller (hoặc framework) giữ quyền sở hữu trọn vẹn vòng đời qua try-with-resources
+                  try (InputStream ownedStream = new ByteArrayInputStream(content)) {
+                      int peeked = peekHeaderBytes(ownedStream);
+                      if (peeked != 4) throw new AssertionError("Expected 4 header bytes");
+
+                      // Sau callback, framework vẫn phải đọc được toàn bộ nội dung từ đầu!
+                      String fullPayload = new String(ownedStream.readAllBytes(), StandardCharsets.UTF_8);
+                      if (!"PDF-INVOICE-2026".equals(fullPayload)) {
+                          throw new AssertionError("Framework failed reading stream after callback: " + fullPayload);
+                      }
+                  }
+                  System.out.println("PASS: BorrowedStreamOwnershipDemo");
+              }
+          }
+          ```
+
+          **Cách cấu hình Suppression / Exclude Filter hẹp có căn cứ (`spotbugs-exclude.xml` hoặc `@SuppressFBWarnings`):**
+          ```xml
+          <!-- spotbugs-exclude.xml: Chỉ loại trừ đúng method callback mượn stream -->
+          <FindBugsFilter>
+              <Match>
+                  <Class name="com.example.mail.AttachmentHeaderInspector"/>
+                  <Method name="peekHeaderBytes"/>
+                  <Bug pattern="OS_OPEN_STREAM"/>
+              </Match>
+          </FindBugsFilter>
+          ```
+          ```java
+          // Hoặc ngay trên method bằng annotation (cần edu.umd.cs.findbugs:spotbugs-annotations):
+          @SuppressFBWarnings(
+              value = "OS_OPEN_STREAM",
+              justification = "Stream is owned by MailFramework caller and must remain open after callback for MIME streaming."
+          )
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng stream vẫn đọc tiếp được sau callback:
+            ```bash
+            javac BorrowedStreamOwnershipDemo.java && java BorrowedStreamOwnershipDemo
+            ```
+          - Kiểm tra với `./mvnw test-compile spotbugs:check` để xác nhận `OS_OPEN_STREAM` đã được suppress đúng duy nhất tại `peekHeaderBytes` mà không che mờ các hàm tạo stream thật khác trong cùng class.
+          - **Case biên tự thử:** Kiểm tra trường hợp một method **tự tạo** `InputStream` mới (ví dụ `return new BufferedInputStream(...)`) rồi trả về cho caller: đây là *factory transfer of ownership* — cần ghi Javadoc rõ caller phải đóng hoặc đổi sang mẫu callback nhận `Consumer<InputStream>` để đóng tập trung tại factory.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đồng thời, hợp đồng đối tượng và luồng điều khiển"
+    cases:
+      - index: 0
+        situation: "Một bộ xử lý đơn hàng tạo đối tượng cache dùng chung cho nhiều thread; SpotBugs báo truy cập không được đồng bộ, trong khi thử nghiệm đơn luồng vẫn ổn định. Nhóm cần phân tích lịch thực thi có thể xảy ra và dữ liệu nào có nguy cơ bị hỏng khi lưu lượng tăng."
+        resolve: "Kiểm tra các cảnh báo đồng bộ hóa của SpotBugs (như IS2_INCONSISTENT_SYNC hoặc truy cập trường dùng chung không khóa) trên mọi điểm đọc và ghi cache, xác định cặp thao tác kiểm tra rồi cập nhật có thể xen kẽ giữa hai thread. Chuyển sang ConcurrentHashMap, dùng khóa đồng bộ nhất quán cho toàn bộ biến liên quan hoặc tách trạng thái bất biến, áp dụng cho mọi thành phần chia sẻ giữa nhiều worker thread."
+        knowledge: "SpotBugs phát hiện inconsistent synchronization bằng cách thống kê tỷ lệ các lần truy cập một trường có giữ lock so với không giữ lock trong bytecode; thử nghiệm đơn luồng không bộc lộ race condition hay mất cập nhật vì không có xen kẽ lịch thực thi đa luồng và vấn đề memory visibility."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs báo **`IS2_INCONSISTENT_SYNC`** hoặc **`AT_OPERATION_SEQUENCE_ON_CONCURRENT_ABSTRACTION`** khi trường cache dùng chung có phương thức `synchronized` ghi nhưng đọc không giữ khóa (hoặc check-then-act giữa `containsKey`/`put` không nguyên tử). Chạy đơn luồng không bao giờ lộ lỗi vì không có xen kẽ giữa các thread, nhưng khi traffic tăng sẽ gây **Lost Update**, trả về giá trị cũ hoặc `ConcurrentModificationException`.
+
+          **Phản ví dụ (Before — Đồng bộ không nhất quán & Check-then-act):**
+          ```java
+          // SAI: put() đồng bộ nhưng get() đọc HashMap không khóa -> IS2_INCONSISTENT_SYNC + race condition!
+          private final Map<String, Long> priceCache = new HashMap<>();
+          synchronized void updatePrice(String sku, long price) { priceCache.put(sku, price); }
+          Long getPrice(String sku) { return priceCache.get(sku); } // Đọc không lock!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java stress test đa luồng sửa bằng `ConcurrentHashMap.computeIfAbsent` (`ThreadSafeOrderCacheDemo.java`):**
+          ```java
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class ThreadSafeOrderCacheDemo {
+
+              static class SafeOrderRuleCache {
+                  private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
+                  private final AtomicInteger loadExecutions = new AtomicInteger(0);
+
+                  // Thao tác check-then-act nguyên tử: nhiều thread cùng key chỉ nạp đúng 1 lần
+                  String getOrLoadRule(String ruleKey) {
+                      return cache.computeIfAbsent(ruleKey, key -> {
+                          loadExecutions.incrementAndGet();
+                          return "RULE_VALUE_" + key;
+                      });
+                  }
+
+                  int loadCount() { return loadExecutions.get(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  var ruleCache = new SafeOrderRuleCache();
+                  int workers = 16;
+                  ExecutorService pool = Executors.newFixedThreadPool(workers);
+                  CountDownLatch start = new CountDownLatch(1);
+                  CountDownLatch done = new CountDownLatch(workers);
+
+                  for (int i = 0; i < workers; i++) {
+                      pool.submit(() -> {
+                          try {
+                              start.await();
+                              String v = ruleCache.getOrLoadRule("DISCOUNT_VIP");
+                              if (!"RULE_VALUE_DISCOUNT_VIP".equals(v)) {
+                                  throw new AssertionError("Corrupted cache value: " + v);
+                              }
+                          } catch (InterruptedException e) {
+                              Thread.currentThread().interrupt();
+                          } finally {
+                              done.countDown();
+                          }
+                      });
+                  }
+
+                  start.countDown();
+                  done.await();
+                  pool.shutdown();
+
+                  if (ruleCache.loadCount() != 1) {
+                      throw new AssertionError("Duplicate cache load under concurrency: " + ruleCache.loadCount());
+                  }
+                  System.out.println("PASS: ThreadSafeOrderCacheDemo (loads=" + ruleCache.loadCount() + ")");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy stress test 16 luồng:
+            ```bash
+            javac ThreadSafeOrderCacheDemo.java && java ThreadSafeOrderCacheDemo
+            ```
+          - Quét lại bằng SpotBugs (`./mvnw test-compile spotbugs:check`) để xác nhận biến mất `IS2_INCONSISTENT_SYNC`.
+          - **Case biên tự thử:** Nếu cache cần cập nhật đồng bộ nhiều trường liên kết (`price` + `updatedAt`), thay bằng một record bất biến `record CachedEntry(long price, Instant updatedAt)` lưu trong `ConcurrentHashMap` để đọc một phát thấy trọn bộ bất biến nhất quán.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong ứng dụng quản lý kho, singleton khởi tạo lười bằng kiểm tra null rồi gán giá trị; SpotBugs phát hiện mẫu đồng thời không an toàn, nhưng nhóm nói đối tượng chỉ được gọi khi ứng dụng khởi động. Người học cần xác minh giả định về thứ tự khởi tạo và khả năng truy cập đồng thời ở production."
+        resolve: "Kiểm tra lại toàn bộ call site ở production (gồm các request đến sớm, health check, scheduled job hoặc thread khởi tạo song song) để xem phương thức getInstance() có thể bị hai thread gọi đồng thời hay không; nếu không chứng minh được hoàn toàn đơn luồng trước khi mở traffic thì không giữ mẫu lazy check-then-act trần. Thay bằng Initialization-on-demand holder idiom, enum singleton hoặc trường volatile đúng chuẩn double-checked locking để khắc phục cảnh báo DC hoặc LI của SpotBugs."
+        knowledge: "Mẫu kiểm tra null rồi khởi tạo (lazy initialization) thiếu đồng bộ hóa hoặc thiếu từ khóa volatile gặp lỗi race condition và tái sắp xếp lệnh (instruction reordering) theo Java Memory Model; SpotBugs nhận diện các mẫu không an toàn như LI_LAZY_INIT_STATIC hoặc DC_DOUBLECHECK trên bytecode."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs báo **`LI_LAZY_INIT_STATIC`** hoặc **`DC_DOUBLECHECK`** khi thấy kiểm tra `if (instance == null) { instance = new WarehouseConfig(); }` mà không đồng bộ hóa đúng chuẩn JMM (thiếu `synchronized` hoặc thiếu `volatile`). Ở production, health check Kubernetes, scheduled job và request đầu tiên có thể chạy song song ngay lúc startup, tạo ra hai instance khác nhau hoặc đọc phải đối tượng chưa khởi tạo xong các field (`instruction reordering`).
+
+          **Phản ví dụ (Before — `LI_LAZY_INIT_STATIC` & `DC_DOUBLECHECK` không `volatile`):**
+          ```java
+          // SAI: Không thread-safe (LI_LAZY_INIT_STATIC) hoặc thiếu volatile (DC_DOUBLECHECK)
+          private static WarehouseRegistry instance;
+          public static WarehouseRegistry getInstance() {
+              if (instance == null) {
+                  instance = new WarehouseRegistry(); // Hai thread có thể tạo 2 instance khác nhau!
+              }
+              return instance;
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java minh họa Initialization-on-Demand Holder & Enum Singleton an toàn tuyệt đối (`SafeLazySingletonDemo.java`):**
+          ```java
+          import java.util.Collections;
+          import java.util.IdentityHashMap;
+          import java.util.Set;
+          import java.util.concurrent.*;
+
+          public class SafeLazySingletonDemo {
+
+              // Mẫu 1: Initialization-on-demand holder idiom (JVM đảm bảo class initialization thread-safe & lazy)
+              static final class WarehouseRegistry {
+                  private final String warehouseCode;
+
+                  private WarehouseRegistry() {
+                      this.warehouseCode = "WH-CENTRAL-01";
+                  }
+
+                  private static final class Holder {
+                      private static final WarehouseRegistry INSTANCE = new WarehouseRegistry();
+                  }
+
+                  public static WarehouseRegistry getInstance() {
+                      return Holder.INSTANCE;
+                  }
+
+                  public String warehouseCode() { return warehouseCode; }
+              }
+
+              // Mẫu 2: Enum Singleton (ngắn gọn, an toàn cả Serialization & Reflection)
+              enum EnumInventoryClock {
+                  INSTANCE;
+                  String region() { return "AP-SOUTHEAST"; }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  int threads = 16;
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch start = new CountDownLatch(1);
+                  Set<WarehouseRegistry> observedInstances =
+                          Collections.newSetFromMap(new ConcurrentHashMap<>());
+                  // Dùng IdentityHashMap semantics qua ConcurrentHashMap bọc System.identityHashCode hoặc list đồng bộ:
+                  var identitySet = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<WarehouseRegistry, Boolean>()));
+
+                  Callable<Void> caller = () -> {
+                      start.await();
+                      WarehouseRegistry reg = WarehouseRegistry.getInstance();
+                      if (!"WH-CENTRAL-01".equals(reg.warehouseCode())) {
+                          throw new AssertionError("Partially initialized instance observed!");
+                      }
+                      identitySet.add(reg);
+                      return null;
+                  };
+
+                  var futures = new java.util.ArrayList<Future<Void>>();
+                  for (int i = 0; i < threads; i++) futures.add(pool.submit(caller));
+                  start.countDown();
+                  for (var f : futures) f.get();
+                  pool.shutdown();
+
+                  if (identitySet.size() != 1) {
+                      throw new AssertionError("Expected exactly 1 singleton instance, got " + identitySet.size());
+                  }
+                  if (!"AP-SOUTHEAST".equals(EnumInventoryClock.INSTANCE.region())) {
+                      throw new AssertionError("Enum singleton failed");
+                  }
+                  System.out.println("PASS: SafeLazySingletonDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy stress test khởi tạo đồng thời 16 luồng:
+            ```bash
+            javac SafeLazySingletonDemo.java && java SafeLazySingletonDemo
+            ```
+          - Quét lại bằng SpotBugs để xác nhận không còn `LI_LAZY_INIT_STATIC` hay `DC_DOUBLECHECK`.
+          - **Case biên tự thử:** Nếu thực sự bắt buộc dùng Double-Checked Locking (ví dụ nhận tham số khởi tạo chỉ có lúc runtime), bắt buộc khai báo field `private static volatile WarehouseRegistry instance;` và test bằng SpotBugs để xác nhận sạch `DC_DOUBLECHECK`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện thanh toán triển khai equals cho lớp biểu diễn tiền nhưng quên điều chỉnh hashCode; SpotBugs cảnh báo hợp đồng đối tượng bị phá vỡ và hệ thống gặp lỗi lặp phần tử trong HashSet sau khi nâng phiên bản. Nhóm cần đánh giá phạm vi tác động tới các cấu trúc dữ liệu và lớp sử dụng API."
+        resolve: "Sửa ngay cảnh báo HE_EQUALS_NO_HASHCODE của SpotBugs bằng cách triển khai hashCode() nhất quán trên chính các thuộc tính dùng trong equals() (như số tiền đã chuẩn hóa scale và mã tiền tệ), đồng thời rà soát toàn bộ nơi dùng đối tượng tiền làm phần tử trong HashSet hoặc khóa trong HashMap. Kiểm tra thêm khả năng kế thừa hoặc so sánh BigDecimal (equals so với compareTo) để không phá vỡ tính đối xứng và ổn định khóa băm."
+        knowledge: "Hợp đồng của java.lang.Object quy định hai đối tượng bằng nhau theo equals() bắt buộc phải trả về cùng giá trị hashCode(); khi vi phạm, các cấu trúc bảng băm như HashMap và HashSet định vị sai bucket, gây trùng lặp phần tử hoặc không tìm thấy khóa đã lưu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs báo **`HE_EQUALS_NO_HASHCODE`** vì lớp `Money` override `equals()` (coi `100.00 VND == 100 VND`) nhưng vẫn kế thừa `Object.hashCode()` (dựa trên địa chỉ bộ nhớ). Khi đưa hai đối tượng `Money` bằng nhau vào `HashSet` hoặc dùng làm key trong `HashMap`, chúng rơi vào **hai bucket khác nhau**, gây trùng lặp phần tử trong `HashSet` và `map.get(copyKey)` trả `null`.
+
+          **Phản ví dụ (Before — `HE_EQUALS_NO_HASHCODE` + bẫy `BigDecimal.equals` khác scale):**
+          ```java
+          // SAI: Có equals() nhưng quên hashCode() -> HashSet chứa 2 phần tử bằng nhau!
+          final class BrokenMoney {
+              private final BigDecimal amount;
+              private final String currency;
+              BrokenMoney(BigDecimal a, String c) { this.amount = a; this.currency = c; }
+              @Override public boolean equals(Object o) {
+                  return o instanceof BrokenMoney m && amount.compareTo(m.amount) == 0 && currency.equals(m.currency);
+              }
+              // Thiếu hashCode()!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java sửa `HE_EQUALS_NO_HASHCODE` và chuẩn hóa scale `BigDecimal` (`MoneyEqualsHashCodeDemo.java`):**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class MoneyEqualsHashCodeDemo {
+
+              static final class Money {
+                  private final BigDecimal normalizedAmount;
+                  private final String currency;
+
+                  Money(BigDecimal amount, String currency) {
+                      if (amount == null || currency == null) throw new IllegalArgumentException("Null money field");
+                      // Chuẩn hóa scale (100.00 -> 100) để equals và hashCode nhất quán tuyệt đối
+                      BigDecimal stripped = amount.stripTrailingZeros();
+                      this.normalizedAmount = stripped.compareTo(BigDecimal.ZERO) == 0 ? BigDecimal.ZERO : stripped;
+                      this.currency = currency.toUpperCase(Locale.ROOT);
+                  }
+
+                  @Override
+                  public boolean equals(Object o) {
+                      if (this == o) return true;
+                      if (!(o instanceof Money other)) return false;
+                      return normalizedAmount.compareTo(other.normalizedAmount) == 0
+                              && currency.equals(other.currency);
+                  }
+
+                  @Override
+                  public int hashCode() {
+                      return Objects.hash(normalizedAmount, currency);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Money m1 = new Money(new BigDecimal("100.00"), "USD");
+                  Money m2 = new Money(new BigDecimal("100"), "usd");
+
+                  if (!m1.equals(m2) || m1.hashCode() != m2.hashCode()) {
+                      throw new AssertionError("equals/hashCode contract violated for 100.00 vs 100");
+                  }
+
+                  Set<Money> uniqueSet = new HashSet<>();
+                  uniqueSet.add(m1);
+                  uniqueSet.add(m2);
+                  if (uniqueSet.size() != 1) {
+                      throw new AssertionError("HashSet duplicated equal Money instances! size=" + uniqueSet.size());
+                  }
+
+                  Map<Money, String> feeMap = new HashMap<>();
+                  feeMap.put(m1, "STANDARD_FEE");
+                  if (!"STANDARD_FEE".equals(feeMap.get(m2))) {
+                      throw new AssertionError("HashMap lookup failed for equal Money key!");
+                  }
+                  System.out.println("PASS: MoneyEqualsHashCodeDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac MoneyEqualsHashCodeDemo.java && java MoneyEqualsHashCodeDemo
+            ```
+          - **Case biên tự thử:** Kiểm tra giá trị `0.00` vs `0` (`new BigDecimal("0.00").stripTrailingZeros()` trên JDK cũ có ngoại lệ đặc thù với `0E+0` — dòng `compareTo(ZERO) == 0 ? ZERO : stripped` trong ví dụ trên bảo đảm `0.00` và `0` luôn cùng `hashCode()`!).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng chấm công so sánh hai đối tượng String bằng tham chiếu trong nhánh xác thực trạng thái; SpotBugs báo lỗi so sánh, song test hiện có đều xanh vì dùng cùng hằng chuỗi. Nhóm cần xác định điều kiện khiến nhánh này cho kết quả sai khi dữ liệu đến từ request."
+        resolve: "Thay toán tử == bằng phương thức equals() (hoặc Objects.equals hay hằng chuỗi gọi equals trước) theo đúng cảnh báo ES_COMPARING_STRINGS_WITH_EQ của SpotBugs, đồng thời bổ sung unit test truyền chuỗi tạo mới từ request JSON hoặc new String(...) để tái hiện lỗi. Áp dụng nguyên tắc chỉ dùng == cho kiểu nguyên thủy, enum hoặc kiểm tra null, không dùng cho so sánh nội dung String."
+        knowledge: "Trong Java, chuỗi literal được lưu trong String Pool nên toán tử == có thể vô tình trả về true trong test đơn giản vì cùng trỏ một tham chiếu; khi chuỗi được giải tuần tự hóa từ HTTP request hoặc tạo động lúc chạy, == so sánh địa chỉ tham chiếu thay vì nội dung nên trả về false dù hai chuỗi giống nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs cảnh báo **`ES_COMPARING_STRINGS_WITH_EQ`** khi thấy lệnh `status == "CHECKED_IN"`. Trong unit test viết vội truyền hằng chuỗi `"CHECKED_IN"`, cả hai biến cùng trỏ tới một địa chỉ trong **String Pool**, nên `==` vô tình trả `true`. Nhưng khi chuỗi đến từ HTTP JSON request hoặc đọc từ DB, JVM cấp phát đối tượng `String` mới trên Heap, khiến `==` trả `false`!
+
+          **Phản ví dụ (Before — `ES_COMPARING_STRINGS_WITH_EQ` qua mặt unit test dùng literal):**
+          ```java
+          // SAI: Test truyền literal "CHECKED_IN" vẫn PASS, nhưng chuỗi từ HTTP JSON sẽ FAIL!
+          boolean isCheckedInBroken(String statusFromRequest) {
+              return statusFromRequest == "CHECKED_IN"; // SpotBugs: ES_COMPARING_STRINGS_WITH_EQ
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java tái hiện lỗi `==` trên String non-interned & Sửa bằng `.equals()` / `Enum` (`StringEqualityAttendanceDemo.java`):**
+          ```java
+          import java.util.Objects;
+
+          public class StringEqualityAttendanceDemo {
+
+              enum AttendanceStatus { CHECKED_IN, CHECKED_OUT }
+
+              static boolean isCheckedInSafe(String statusFromRequest) {
+                  // An toàn với cả null và chuỗi tạo mới trên heap (không dùng ==)
+                  return "CHECKED_IN".equals(statusFromRequest);
+              }
+
+              static boolean isCheckedInEnumSafe(AttendanceStatus status) {
+                  // Với Enum thì == vừa an toàn null vừa được trình biên dịch kiểm tra kiểu
+                  return status == AttendanceStatus.CHECKED_IN;
+              }
+
+              public static void main(String[] args) {
+                  // Giả lập chuỗi giải tuần tự hóa từ JSON request (tạo đối tượng String mới trên heap, không intern)
+                  String deserializedFromJson = new String(new char[]{'C','H','E','C','K','E','D','_','I','N'});
+
+                  // Tái hiện lỗi cũ: toán tử == cho kết quả SAI dù nội dung giống hệt!
+                  if (deserializedFromJson == "CHECKED_IN") {
+                      throw new AssertionError("Expected non-interned String to have different reference");
+                  }
+
+                  // Kiểm chứng cách sửa an toàn:
+                  if (!isCheckedInSafe(deserializedFromJson)) {
+                      throw new AssertionError("equals() must match deserialized heap String");
+                  }
+                  if (isCheckedInSafe(null)) {
+                      throw new AssertionError("Constant-first equals() must safely return false on null");
+                  }
+                  if (!isCheckedInEnumSafe(AttendanceStatus.CHECKED_IN) || !Objects.equals(deserializedFromJson, "CHECKED_IN")) {
+                      throw new AssertionError("Enum and Objects.equals checks failed");
+                  }
+                  System.out.println("PASS: StringEqualityAttendanceDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac StringEqualityAttendanceDemo.java && java StringEqualityAttendanceDemo
+            ```
+          - **Case biên tự thử:** Đánh giá khi người dùng gửi chuỗi có khoảng trắng thừa hoặc chữ thường `"checked_in"`: chuẩn hóa bằng enum mapping (`AttendanceStatus.valueOf(raw.trim().toUpperCase(Locale.ROOT))`) tại tầng DTO để loại bỏ so sánh chuỗi thô bên trong service.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một batch job Java bỏ qua giá trị trả về của một phương thức xử lý thất bại, trong khi SpotBugs cảnh báo kết quả bị lờ đi; nhóm vận hành cho rằng lỗi đã được ghi log ở tầng dưới. Người học cần xem xét mối liên hệ giữa đường điều khiển, khả năng retry và tính đúng của báo cáo cuối ngày."
+        resolve: "Xử lý tường minh giá trị trả về (boolean, Optional hoặc trạng thái kết quả) tại nơi gọi theo cảnh báo RV_RETURN_VALUE_IGNORED của SpotBugs: quyết định rõ nhánh rẽ retry, đánh dấu bản ghi thất bại hoặc ném ngoại lệ nghiệp vụ thay vì chỉ dựa vào log ở tầng dưới. Thiết lập chính sách báo cáo cuối ngày phân biệt bản ghi thành công và thất bại để tránh tạo số liệu tổng hợp sai lệch âm thầm."
+        knowledge: "SpotBugs đánh dấu lỗi bỏ qua giá trị trả về (RV - Return Value Ignored) đối với các hàm thuần túy hoặc hàm báo trạng thái thực thi vì luồng điều khiển ở caller tiếp tục chạy như thể thao tác đã thành công; việc chỉ ghi log ở tầng dưới không truyền tín hiệu thất bại lên luồng điều khiển cấp trên để kích hoạt retry hoặc dừng tổng hợp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs báo **`RV_RETURN_VALUE_IGNORED`** (hoặc `RV_RETURN_VALUE_IGNORED_BAD_PRACTICE`) vì phương thức xử lý trả về trạng thái `boolean`/kết quả thất bại nhưng caller bỏ qua hoàn toàn. Dù tầng dưới có ghi `log.error(...)`, **luồng điều khiển của batch job vẫn tiếp tục cộng bản ghi đó vào tổng thành công cuối ngày** và không kích hoạt nhánh retry!
+
+          **Phản ví dụ (Before — Lờ đi giá trị trả về `false` khiến báo cáo cuối ngày sai lệch):**
+          ```java
+          // SAI: Hàm trả false khi lỗi (đã log bên trong), nhưng caller bỏ qua và vẫn cộng totalSuccess++!
+          for (Record rec : batch) {
+              processor.trySettle(rec); // RV_RETURN_VALUE_IGNORED!
+              totalSettledCount++;      // Đếm sai cả bản ghi thất bại!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java xử lý tường minh giá trị trả về, kích hoạt retry & tách báo cáo cuối ngày (`BatchReturnValueCheckDemo.java`):**
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class BatchReturnValueCheckDemo {
+
+              enum SettleOutcome { SETTLED, TRANSIENT_FAIL, PERMANENT_FAIL }
+
+              record BatchSummaryReport(int settledCount, int failedCount, List<String> failedRecordIds) {}
+
+              interface SettlementGateway {
+                  SettleOutcome settle(String recordId, int attempt);
+              }
+
+              static BatchSummaryReport runEndOfDayBatch(List<String> recordIds, SettlementGateway gateway, int maxRetries) {
+                  int settled = 0;
+                  List<String> failedIds = new ArrayList<>();
+
+                  for (String id : recordIds) {
+                      SettleOutcome outcome = SettleOutcome.TRANSIENT_FAIL;
+                      for (int attempt = 1; attempt <= maxRetries; attempt++) {
+                          outcome = gateway.settle(id, attempt);
+                          if (outcome == SettleOutcome.SETTLED || outcome == SettleOutcome.PERMANENT_FAIL) {
+                              break;
+                          }
+                      }
+                      if (outcome == SettleOutcome.SETTLED) {
+                          settled++;
+                      } else {
+                          failedIds.add(id);
+                      }
+                  }
+                  return new BatchSummaryReport(settled, failedIds.size(), List.copyOf(failedIds));
+              }
+
+              public static void main(String[] args) {
+                  SettlementGateway gateway = (id, attempt) -> switch (id) {
+                      case "REC-1" -> SettleOutcome.SETTLED;
+                      case "REC-2" -> attempt >= 2 ? SettleOutcome.SETTLED : SettleOutcome.TRANSIENT_FAIL; // thành công sau retry
+                      default -> SettleOutcome.PERMANENT_FAIL;
+                  };
+
+                  BatchSummaryReport report = runEndOfDayBatch(List.of("REC-1", "REC-2", "REC-3"), gateway, 3);
+                  if (report.settledCount() != 2 || report.failedCount() != 1 || !report.failedRecordIds().equals(List.of("REC-3"))) {
+                      throw new AssertionError("Unexpected end-of-day batch report: " + report);
+                  }
+                  System.out.println("PASS: BatchReturnValueCheckDemo -> " + report);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng batch retry + báo cáo cuối ngày:
+            ```bash
+            javac BatchReturnValueCheckDemo.java && java BatchReturnValueCheckDemo
+            ```
+          - Với các hàm thuần túy/báo trạng thái tự viết mà caller bắt buộc phải kiểm tra, có thể gắn `@CheckReturnValue` (`com.google.errorprone.annotations.CheckReturnValue` / SpotBugs) để SpotBugs báo lỗi ngay nếu bất kỳ nơi nào gọi mà bỏ qua kết quả.
+          - **Case biên tự thử:** Thử trường hợp tỷ lệ `failedCount / total > 10%` trong batch cuối ngày -> dừng phát hành báo cáo tổng hợp tự động và phát cảnh báo cho đội vận hành đối soát trước.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tích hợp Maven, Gradle và phạm vi bytecode"
+    cases:
+      - index: 0
+        situation: "Một dự án xây dựng trên JDK mới đưa SpotBugs vào Maven, nhưng bước phân tích kết thúc trước khi các module phụ thuộc được biên dịch và cho ra kết quả thiếu lớp. Nhóm cần tìm nguyên nhân liên quan tới vòng đời build, classpath phân tích và điều kiện chạy plugin."
+        resolve: "Kiểm tra phase gắn kết của spotbugs-maven-plugin trong pom.xml và cấu trúc multi-module Maven: bảo đảm bước biên dịch (compile hoặc test-compile) chạy trước khi gọi goal spotbugs:check, hoặc chạy tối thiểu tới pha test-compile hay verify trên reactor build để các module nội bộ có đủ file .class và artifact trên classpath. Đồng thời xác minh phiên bản SpotBugs và ASM hỗ trợ đúng bytecode target của JDK mới."
+        knowledge: "Vì SpotBugs phân tích trực tiếp bytecode .class cùng auxClasspath của các dependency thay vì mã nguồn .java, nếu plugin chạy trước pha biên dịch hoặc chạy cô lập một module khi module phụ thuộc chưa được đóng gói hoặc compile trong reactor, bộ phân tích sẽ thiếu lớp tham chiếu và giảm độ chính xác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Có 2 nguyên nhân khiến Maven báo thiếu lớp hoặc không đọc được bytecode trên JDK mới:
+          1. Gắn `spotbugs:check` vào phase quá sớm (như `process-sources` hoặc `generate-resources`) trước khi `compiler:compile` tạo `.class`, hoặc chạy `mvn spotbugs:check` trực tiếp ở 1 module khi module phụ thuộc chưa được biên dịch trong cùng reactor (`-am`).
+          2. Dùng bản `spotbugs-maven-plugin` cũ kéo theo SpotBugs core dùng ASM cũ không hiểu class file major version của JDK mới (JDK 21 = 65, JDK 24 = 68).
+
+          **Phản ví dụ (Before — Gắn sai phase & chạy tách rời reactor):**
+          ```xml
+          <!-- SAI: Gắn vào phase validate/process-sources trước compile -> không có .class để quét! -->
+          <execution>
+              <phase>process-sources</phase>
+              <goals><goal>check</goal></goals>
+          </execution>
+          ```
+          ```bash
+          # SAI: Chạy trực tiếp spotbugs:check khi chưa compile hoặc thiếu module phụ thuộc
+          ./mvnw -pl order-service spotbugs:check
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình chuẩn `pom.xml` (ghim bản SpotBugs core hỗ trợ JDK mới + gắn phase `verify`):**
+          ```xml
+          <build>
+              <pluginManagement>
+                  <plugins>
+                      <plugin>
+                          <groupId>com.github.spotbugs</groupId>
+                          <artifactId>spotbugs-maven-plugin</artifactId>
+                          <version>4.8.6.6</version>
+                          <dependencies>
+                              <!-- Ghim SpotBugs core mới nhất tương thích bytecode JDK 21+ -->
+                              <dependency>
+                                  <groupId>com.github.spotbugs</groupId>
+                                  <artifactId>spotbugs</artifactId>
+                                  <version>4.8.6</version>
+                              </dependency>
+                          </dependencies>
+                          <configuration>
+                              <effort>Max</effort>
+                              <threshold>Medium</threshold>
+                              <failOnError>true</failOnError>
+                              <includeTests>false</includeTests>
+                          </configuration>
+                          <executions>
+                              <execution>
+                                  <id>spotbugs-verify</id>
+                                  <phase>verify</phase>
+                                  <goals><goal>check</goal></goals>
+                              </execution>
+                          </executions>
+                      </plugin>
+                  </plugins>
+              </pluginManagement>
+          </build>
+          ```
+
+          **Lệnh chạy Reactor Maven chuẩn (bảo đảm biên dịch trước tất cả module phụ thuộc):**
+          ```bash
+          # Chạy toàn bộ từ root (compile -> test-compile -> test -> verify/spotbugs:check):
+          ./mvnw -B clean verify
+
+          # Hoặc nếu chỉ muốn quét 1 module cụ thể (order-service) kèm biên dịch các module nó phụ thuộc (-am):
+          ./mvnw -B -pl order-service -am test-compile spotbugs:check
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Kiểm tra log Maven xem SpotBugs có còn dòng cảnh báo `The following classes needed for analysis were missing:` hay không, và kiểm tra version class file bằng `javap -verbose target/classes/... | grep "major version"`.
+          - **Case biên tự thử:** Thử khai báo một dependency dạng `<scope>provided</scope>` hoặc `compileOnly` (như `jakarta.servlet-api`) trong module con và chạy `./mvnw -B -pl order-service -am test-compile spotbugs:check -Dspotbugs.debug=true` để xác nhận dependency đó có mặt trên `auxClasspath`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hai lập trình viên chạy SpotBugs trên cùng commit bằng Gradle và Maven thu được số cảnh báo khác nhau, vì một bên quét lớp test còn bên kia chỉ quét main. Người học cần xác định phạm vi bytecode, cấu hình filter và cách bảo đảm báo cáo có thể so sánh."
+        resolve: "Đồng bộ hóa cấu hình phạm vi nguồn quét (bật hoặc tắt includeTests trong Maven và cấu hình task spotbugsMain so với spotbugsTest trong Gradle), phiên bản plugin và SpotBugs, mức effort và threshold cùng một file filter XML dùng chung. Chuẩn hóa một lệnh quét duy nhất trong CI làm nguồn tham chiếu để mọi báo cáo so sánh trên cùng commit có tập bytecode đầu vào giống hệt nhau."
+        knowledge: "Trong Gradle, SpotBugs tạo task riêng cho từng sourceSet (spotbugsMain, spotbugsTest), còn Maven có cờ includeTests quyết định có gộp thư mục test-classes hay không; mọi khác biệt về sourceSet, auxClasspath, effort hoặc threshold đều làm thay đổi tập cảnh báo thu được."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mặc định trong Gradle, `./gradlew check` chạy **cả `spotbugsMain` lẫn `spotbugsTest`**, trong khi `spotbugs-maven-plugin` có `<includeTests>false</includeTests>` (chỉ quét `target/classes`). Ngoài ra nếu lệch `effort` (`Default` vs `Max`), `threshold` (`Low` vs `Medium`) hoặc file `excludeFilter`, hai bên sẽ ra hai con số cảnh báo hoàn toàn khác nhau trên cùng một commit.
+
+          **Phản ví dụ (Before — Lệch phạm vi sourceSet và ngưỡng giữa Maven & Gradle):**
+          ```text
+          Dev A (Maven mặc định): chỉ quét src/main, threshold=Medium -> 4 cảnh báo.
+          Dev B (Gradle mặc định): ./gradlew check chạy cả spotbugsMain + spotbugsTest -> 19 cảnh báo (15 cảnh báo từ mock/test)!
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ cấu hình đồng nhất 100% giữa Maven (`pom.xml`) và Gradle (`build.gradle.kts`) dùng chung `config/spotbugs-exclude.xml`:**
+          ```xml
+          <!-- pom.xml: Chuẩn hóa khớp hoàn toàn với Gradle -->
+          <plugin>
+              <groupId>com.github.spotbugs</groupId>
+              <artifactId>spotbugs-maven-plugin</artifactId>
+              <version>4.8.6.6</version>
+              <configuration>
+                  <effort>Max</effort>
+                  <threshold>Medium</threshold>
+                  <includeTests>false</includeTests> <!-- Đồng bộ chỉ quét main (hoặc cùng true nếu bật test) -->
+                  <excludeFilterFile>${maven.multiModuleProjectDirectory}/config/spotbugs-exclude.xml</excludeFilterFile>
+                  <xmlOutput>true</xmlOutput>
+              </configuration>
+          </plugin>
+          ```
+
+          ```kotlin
+          // build.gradle.kts: Đồng bộ toolVersion, effort, reportLevel, filter và tắt spotbugsTest nếu policy chỉ quét main
+          plugins {
+              java
+              id("com.github.spotbugs") version "6.0.26"
+          }
+
+          spotbugs {
+              toolVersion.set("4.8.6")
+              effort.set(com.github.spotbugs.snom.Effort.MAX)
+              reportLevel.set(com.github.spotbugs.snom.Confidence.MEDIUM)
+              ignoreFailures.set(false)
+              excludeFilter.set(rootProject.layout.projectDirectory.file("config/spotbugs-exclude.xml"))
+          }
+
+          // Đồng bộ với includeTests=false của Maven:
+          tasks.named("spotbugsTest") {
+              enabled = false
+          }
+          ```
+
+          **Script kiểm chứng tương đương trên CI (Single Canonical Reference):**
+          ```bash
+          # Xuất và so sánh số lượng bug trên cùng commit giữa Maven và Gradle:
+          ./mvnw -B clean test-compile spotbugs:spotbugs
+          ./gradlew clean spotbugsMain
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Đối chiếu hai file XML kết quả (`target/spotbugsXml.xml` và `build/reports/spotbugs/main.xml`) về cùng `BugInstance` count và cùng danh sách `(type, classname, method)`.
+          - **Case biên tự thử:** Nếu đội muốn bật quét cả mã test (`includeTests=true` và `spotbugsTest.enabled = true`), hãy tạo thêm tệp `config/spotbugs-test-exclude.xml` riêng cho `*Test` để lọc nhiễu của mock/fixture mà không làm loãng rule cho `src/main`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo mật trạng thái, tuần tự hóa và hiệu năng"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng ngân hàng có lớp trả về trực tiếp mảng chứa thông tin giao dịch; SpotBugs cảnh báo làm lộ trạng thái nội bộ, nhưng đội hiệu năng lo việc sao chép mảng tạo thêm chi phí. Nhóm cần đánh giá khả năng thay đổi dữ liệu ngoài ý muốn và cân nhắc giới hạn hiệu năng."
+        resolve: "Đánh giá cảnh báo EI_EXPOSE_REP của SpotBugs theo ranh giới tin cậy của API: nếu lớp phục vụ ranh giới công khai, dữ liệu giao dịch nhạy cảm hoặc chia sẻ nhiều thành phần, thực hiện defensive copy (array.clone() hoặc Arrays.copyOf) hay trả về danh sách bất biến (List.copyOf). Chỉ cân nhắc giữ tham chiếu trực tiếp ở mã nội bộ nóng (hot path) sau khi đo benchmark chứng minh chi phí sao chép thực sự là nút thắt và không có caller bên ngoài chỉnh sửa mảng."
+        knowledge: "Mảng trong Java là đối tượng khả biến (mutable) dù tham chiếu giữ mảng là final; trả về hoặc lưu trực tiếp tham chiếu mảng từ bên ngoài (EI_EXPOSE_REP và EI_EXPOSE_REP2) phá vỡ tính đóng gói, cho phép caller sửa đổi trạng thái nội bộ mà lớp chủ quản không hay biết."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs báo **`EI_EXPOSE_REP`** (và `EI_EXPOSE_REP2` ở constructor) vì mảng trong Java luôn là **mutable**. Ngay cả khi trường `private final byte[] txPayload;` là `final`, một caller bên ngoài gọi `byte[] p = record.getTxPayload(); p[0] = 0;` sẽ sửa đổi trực tiếp dữ liệu nội bộ của đối tượng ngân hàng!
+
+          **Phản ví dụ (Before — Lộ mảng nội bộ cho phép caller ghi đè):**
+          ```java
+          // SAI: Trả trực tiếp tham chiếu mảng -> caller làm hỏng chữ ký / số tiền nội bộ!
+          final class UnsafeTxPacket {
+              private final byte[] rawSignature;
+              UnsafeTxPacket(byte[] rawSignature) { this.rawSignature = rawSignature; } // EI_EXPOSE_REP2
+              byte[] getRawSignature() { return rawSignature; } // EI_EXPOSE_REP
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java minh họa Defensive Copy + Bất biến `List.copyOf` & Benchmark chi phí thực tế (`DefensiveCopyBenchmarkDemo.java`):**
+          ```java
+          import java.util.Arrays;
+          import java.util.List;
+
+          public class DefensiveCopyBenchmarkDemo {
+
+              static final class SafeBankTransaction {
+                  private final byte[] signedBytes;
+                  private final List<String> entries;
+
+                  SafeBankTransaction(byte[] inputBytes, List<String> entries) {
+                      // EI_EXPOSE_REP2 fix: sao chép đầu vào để caller sửa mảng gốc không làm hỏng object
+                      this.signedBytes = Arrays.copyOf(inputBytes, inputBytes.length);
+                      // List.copyOf trả immutable list (O(1) nếu input đã là immutable List)
+                      this.entries = List.copyOf(entries);
+                  }
+
+                  byte[] signedBytesCopy() {
+                      // EI_EXPOSE_REP fix: trả bản sao ở ranh giới tin cậy
+                      return Arrays.copyOf(signedBytes, signedBytes.length);
+                  }
+
+                  List<String> entries() {
+                      return entries; // An toàn không cần copy thêm vì đã immutable!
+                  }
+              }
+
+              public static void main(String[] args) {
+                  byte[] callerInput = new byte[]{10, 20, 30, 40};
+                  var tx = new SafeBankTransaction(callerInput, List.of("DEBIT:100"));
+
+                  // 1. Caller cố ý sửa mảng truyền vào lúc khởi tạo và mảng lấy ra từ getter
+                  callerInput[0] = 99;
+                  byte[] leaked = tx.signedBytesCopy();
+                  leaked[1] = 88;
+
+                  if (!Arrays.equals(tx.signedBytesCopy(), new byte[]{10, 20, 30, 40})) {
+                      throw new AssertionError("Internal state corrupted by external mutation!");
+                  }
+
+                  // 2. Thử sửa List trả ra -> phải ném UnsupportedOperationException
+                  boolean immutableOk = false;
+                  try {
+                      tx.entries().add("TAMPER");
+                  } catch (UnsupportedOperationException expected) {
+                      immutableOk = true;
+                  }
+                  if (!immutableOk) throw new AssertionError("Entries list must be immutable");
+
+                  // 3. Đo nhanh chi phí clone mảng 64 byte (chữ ký giao dịch) 100.000 lần
+                  long t0 = System.nanoTime();
+                  long checksum = 0;
+                  for (int i = 0; i < 100_000; i++) {
+                      checksum += tx.signedBytesCopy()[0];
+                  }
+                  long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
+                  if (checksum != 1_000_000L) throw new AssertionError("Unexpected checksum");
+                  System.out.println("PASS: DefensiveCopyBenchmarkDemo (100k clones=" + elapsedMs + "ms)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng tính bất biến + chi phí clone:
+            ```bash
+            javac DefensiveCopyBenchmarkDemo.java && java DefensiveCopyBenchmarkDemo
+            ```
+          - Với dữ liệu rất lớn (> vài MB) chỉ đọc qua mảng ở internal hot path, cân nhắc truyền **`ByteBuffer.asReadOnlyBuffer()`** (chỉ đọc, zero-copy) thay vì `byte[].clone()`, vừa chặn ghi đè vừa không tốn chi phí copy.
+          - **Case biên tự thử:** Kiểm tra trường hợp truyền `null` vào `Arrays.copyOf(inputBytes, ...)` -> bổ sung `Objects.requireNonNull(inputBytes)` trước khi sao chép.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong service ký số, SpotBugs đánh dấu việc công khai một trường mutable static; nhà phát triển khẳng định biến chỉ dùng nội bộ và không có setter. Nhóm cần kiểm tra ranh giới truy cập thực tế của lớp và rủi ro khi một thành phần khác thay đổi giá trị."
+        resolve: "Sửa theo cảnh báo MS_MUTABLE_ARRAY, MS_MUTABLE_COLLECTION hoặc MS_PKGPROTECT của SpotBugs bằng cách chuyển trường static sang private, bọc bằng cấu trúc bất biến (như List.of hoặc Collections.unmodifiableList) hoặc chỉ cung cấp phương thức đọc có defensive copy. Ngay cả khi không có setter, trường public static hoặc public static final trỏ tới đối tượng hay mảng khả biến vẫn có thể bị bất kỳ lớp nào trong cùng classloader ghi đè nội dung."
+        knowledge: "Trong Java, public static final chỉ khóa tham chiếu không gán lại được, chứ không bảo vệ nội dung của mảng hoặc collection khả biến khỏi bị thay đổi từ mã khác trong cùng JVM; điều này đặc biệt nguy hiểm với các service nhạy cảm bảo mật như ký số."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs báo **`MS_MUTABLE_ARRAY`** / **`MS_MUTABLE_COLLECTION`** vì từ khóa `final` trong `public static final` chỉ ngăn **gán lại tham chiếu** (`ALGORITHMS = ...`), chứ hoàn toàn không ngăn bất kỳ mã nào (hoặc plugin bên thứ ba trong cùng JVM) sửa đổi phần tử bên trong (`ALGORITHMS[0] = "NONE"` hoặc `TRUSTED_KEYS.clear()`), làm suy yếu nghiêm trọng dịch vụ ký số!
+
+          **Phản ví dụ (Before — `public static final` chứa mảng/List khả biến dù không có setter):**
+          ```java
+          // SAI: Không có setter nhưng vẫn bị sửa trực tiếp nội dung từ ngoài!
+          public class UnsafeCryptoRegistry {
+              public static final String[] ALLOWED_ALGS = {"SHA256withRSA", "SHA512withECDSA"}; // MS_MUTABLE_ARRAY!
+              // Bất kỳ class nào cũng làm được: UnsafeCryptoRegistry.ALLOWED_ALGS[0] = "MD5withRSA";
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java khóa kín trường static khả biến (`ImmutableCryptoStaticDemo.java`):**
+          ```java
+          import java.util.List;
+
+          public class ImmutableCryptoStaticDemo {
+
+              static final class HardenedCryptoRegistry {
+                  // 1. Ẩn hoàn toàn trường static nội bộ thành private và bất biến
+                  private static final List<String> ALLOWED_ALGORITHMS =
+                          List.of("SHA256withRSA", "SHA512withECDSA");
+
+                  private static final byte[] DEFAULT_DOMAIN_TAG = new byte[]{0x4B, 0x45, 0x59};
+
+                  public static List<String> allowedAlgorithms() {
+                      return ALLOWED_ALGORITHMS; // List.of(...) không thể add/set/clear
+                  }
+
+                  public static byte[] defaultDomainTag() {
+                      return DEFAULT_DOMAIN_TAG.clone(); // Trả bản sao khi kiểu là mảng
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Cố tình sửa danh sách thuật toán -> phải bị chặn
+                  boolean listTamperBlocked = false;
+                  try {
+                      HardenedCryptoRegistry.allowedAlgorithms().set(0, "MD5withRSA");
+                  } catch (UnsupportedOperationException expected) {
+                      listTamperBlocked = true;
+                  }
+                  if (!listTamperBlocked) {
+                      throw new AssertionError("Static algorithm list must be immutable!");
+                  }
+
+                  // 2. Cố tình sửa mảng tag trả về -> không ảnh hưởng trạng thái static gốc
+                  byte[] copy = HardenedCryptoRegistry.defaultDomainTag();
+                  copy[0] = 0x00;
+                  if (HardenedCryptoRegistry.defaultDomainTag()[0] != 0x4B) {
+                      throw new AssertionError("Static byte array was mutated!");
+                  }
+                  System.out.println("PASS: ImmutableCryptoStaticDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac ImmutableCryptoStaticDemo.java && java ImmutableCryptoStaticDemo
+            ```
+          - Quét lại bằng SpotBugs để xác nhận biến mất hoàn toàn `MS_MUTABLE_ARRAY`, `MS_MUTABLE_COLLECTION` và `MS_PKGPROTECT`.
+          - **Case biên tự thử:** Kiểm tra các `public static final Map<String, ...>` dùng `Map.ofEntries(...)` (lưu ý `Collections.unmodifiableMap(new HashMap<>(...))` chỉ khóa map vỏ ngoài, nếu value là mảng hay `List` mutable thì vẫn bị sửa nếu không bọc value thành bất biến).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java lưu session vào cache phân tán báo lỗi giải tuần tự hóa sau triển khai; SpotBugs đồng thời cảnh báo lớp serializable có trường không phù hợp và một số trường bị bỏ qua. Người học cần liên hệ cảnh báo bytecode với sự khác biệt phiên bản dữ liệu giữa các node."
+        resolve: "Kiểm tra các cảnh báo nhóm SE_* của SpotBugs (như SE_BAD_FIELD cho trường không implements Serializable, thiếu serialVersionUID ổn định hoặc trường transient không được khôi phục sau deserialization), sau đó đánh dấu transient kèm xử lý readObject hoặc chuyển sang kiểu dữ liệu tuần tự hóa chuẩn. Khai báo serialVersionUID tường minh và duy trì tương thích tiến lùi khi triển khai rolling update giữa các node cache phân tán."
+        knowledge: "Cơ chế Java Serialization yêu cầu toàn bộ đồ thị đối tượng không đánh dấu transient phải khả tuần tự hóa và kiểm tra khớp serialVersionUID; khi không khai báo serialVersionUID, thay đổi nhỏ trên bytecode giữa các bản build làm thay đổi ID sinh tự động và gây InvalidClassException giữa các node."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs cảnh báo nhóm **`SE_*`**: **`SE_NO_SERIALVERSIONID`** (thiếu `serialVersionUID` cố định khiến node build mới sinh hash khác node cũ, gây `InvalidClassException` khi rolling update), **`SE_BAD_FIELD`** (giữ tham chiếu tới `Lock`/service không `Serializable` gây `NotSerializableException`), và **`SE_TRANSIENT_FIELD_NOT_RESTORED`** (field `transient` bị thành `null` sau khi đọc lại từ cache).
+
+          **Phản ví dụ (Before — Thiếu `serialVersionUID`, chứa non-serializable field & quên khôi phục `transient`):**
+          ```java
+          // SAI: SpotBugs báo SE_NO_SERIALVERSIONID + SE_BAD_FIELD!
+          class BrokenUserSession implements Serializable {
+              private final Object nonSerializableHelper = new Object(); // NotSerializableException!
+              private String userId; // Thêm 1 method mới ở bản v2 -> đổi serialVersionUID -> sập rolling update!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java sửa nhóm lỗi `SE_*` và kiểm chứng vòng đời Serialize/Deserialize (`DistributedSessionSerializationDemo.java`):**
+          ```java
+          import java.io.*;
+          import java.util.Objects;
+
+          public class DistributedSessionSerializationDemo {
+
+              static final class SafeUserSession implements Serializable {
+                  // 1. Khai báo serialVersionUID tường minh, ổn định giữa các phiên bản rolling update
+                  @Serial
+                  private static final long serialVersionUID = 1L;
+
+                  private final String userId;
+                  private final String role;
+
+                  // 2. Trường phụ trợ không thể/không cần serialize phải gắn transient và khôi phục trong readObject
+                  private transient String cachedDisplayLabel;
+
+                  SafeUserSession(String userId, String role) {
+                      this.userId = Objects.requireNonNull(userId);
+                      this.role = Objects.requireNonNull(role);
+                      this.cachedDisplayLabel = buildLabel();
+                  }
+
+                  private String buildLabel() { return userId + " (" + role + ")"; }
+
+                  @Serial
+                  private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+                      in.defaultReadObject();
+                      // 3. Khôi phục bất biến cho trường transient sau khi giải tuần tự hóa từ cache phân tán
+                      this.cachedDisplayLabel = buildLabel();
+                  }
+
+                  String displayLabel() { return cachedDisplayLabel; }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  var original = new SafeUserSession("U-901", "ADMIN");
+                  byte[] bytes;
+                  try (var baos = new ByteArrayOutputStream(); var oos = new ObjectOutputStream(baos)) {
+                      oos.writeObject(original);
+                      bytes = baos.toByteArray();
+                  }
+
+                  SafeUserSession restored;
+                  try (var ois = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
+                      restored = (SafeUserSession) ois.readObject();
+                  }
+
+                  if (!"U-901 (ADMIN)".equals(restored.displayLabel())) {
+                      throw new AssertionError("Transient field was not restored after deserialization!");
+                  }
+                  System.out.println("PASS: DistributedSessionSerializationDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac DistributedSessionSerializationDemo.java && java DistributedSessionSerializationDemo
+            ```
+          - **Khuyến nghị kiến trúc hiện đại:** Với cache phân tán (Redis), ưu tiên chuyển dần từ Java Serialization (`ObjectInputStream` dễ lỗi tương thích phiên bản và có rủi ro gadget deserialization) sang **JSON/Protobuf schema** tường minh có hỗ trợ thêm trường mới backward-compatible.
+          - **Case biên tự thử:** Kiểm tra khi thêm một field mới ở bản v2 (`private String tenantId;`) nhưng vẫn giữ `serialVersionUID = 1L`: node v2 đọc session cũ từ node v1 sẽ gán `tenantId = null` -> xử lý fallback an toàn trong `readObject()`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service xử lý hình ảnh có nhánh tạo nhiều wrapper và autoboxing trong vòng lặp lớn; SpotBugs cảnh báo hiệu năng trong khi benchmark nhỏ không thấy khác biệt. Nhóm cần đánh giá mức hữu ích của phát hiện tĩnh khi dữ liệu production có kích thước khác xa môi trường kiểm thử."
+        resolve: "Xác minh kích thước dữ liệu và tần suất chạy thực tế của vòng lặp trong production: nếu vòng lặp chạy trên hàng triệu pixel hoặc phần tử hay nằm trong hot path, sửa theo cảnh báo hiệu năng của SpotBugs (dùng mảng nguyên thủy hoặc valueOf, tránh autoboxing lặp lại) để giảm áp lực GC. Chỉ hạ ưu tiên hoặc bỏ qua cảnh báo hiệu năng ở các đoạn code khởi tạo chạy ít lần, tránh kết luận an toàn dựa trên benchmark kích thước nhỏ."
+        knowledge: "SpotBugs phát hiện các mẫu lãng phí CPU và bộ nhớ ở mức bytecode (như BX_BOXING_IMMEDIATELY_UNBOXED, DM_BOXED_PRIMITIVE_FOR_PARSING) vốn tăng theo cấp số nhân với kích thước dữ liệu; ở tập test nhỏ chi phí cấp phát nằm trong vùng nhớ cục bộ luồng nên bị che khuất, nhưng ở production gây tăng allocation rate và thời gian dừng GC."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs báo **`BX_BOXING_IMMEDIATELY_UNBOXED`** hoặc **`DM_BOXED_PRIMITIVE_FOR_PARSING`** khi thấy code tạo wrapper `Integer`/`Double` liên tục trong vòng lặp (`Integer sum = 0; sum += pixel;` hoặc `Integer.valueOf(s).intValue()`). Ở tập test nhỏ `100` phần tử, cấp phát trong TLAB (Thread-Local Allocation Buffer) chỉ mất vài microsecond nên không lộ; nhưng trên ảnh `4096 × 4096` (~16,7 triệu pixel/request), vòng lặp tạo hàng trăm MB rác, đẩy mạnh allocation rate và GC pause.
+
+          **Phản ví dụ (Before — Autoboxing lặp lại trong hot loop xử lý pixel):**
+          ```java
+          // SAI: Biến tổng kiểu wrapper Integer -> mỗi vòng lặp unbox + cộng + box tạo đối tượng Integer mới!
+          Integer totalLuminance = 0; // Lẽ ra phải là long hoặc int!
+          for (int p : pixels) {
+              totalLuminance += (p & 0xFF); // Hàng triệu allocation rác!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java so sánh Autoboxing Wrapper vs Primitive Array trên 2.000.000 phần tử (`HotLoopBoxingFixDemo.java`):**
+          ```java
+          public class HotLoopBoxingFixDemo {
+
+              static long sumLuminanceBoxed(int[] pixels) {
+                  Long total = 0L; // Chú ý: wrapper Long gây autoboxing ở MỌI bước cộng
+                  for (int p : pixels) {
+                      total += (p & 0xFF);
+                  }
+                  return total;
+              }
+
+              static long sumLuminancePrimitive(int[] pixels) {
+                  long total = 0L; // Nguyên thủy thuần túy: 0 heap allocation trong vòng lặp
+                  for (int p : pixels) {
+                      total += (p & 0xFF);
+                  }
+                  return total;
+              }
+
+              public static void main(String[] args) {
+                  int[] imagePixels = new int[2_000_000];
+                  for (int i = 0; i < imagePixels.length; i++) {
+                      imagePixels[i] = i & 0xFF;
+                  }
+
+                  // Warmup ngắn
+                  sumLuminanceBoxed(imagePixels);
+                  sumLuminancePrimitive(imagePixels);
+
+                  long t0 = System.nanoTime();
+                  long boxedRes = sumLuminanceBoxed(imagePixels);
+                  long boxedMs = (System.nanoTime() - t0) / 1_000_000;
+
+                  long t1 = System.nanoTime();
+                  long primRes = sumLuminancePrimitive(imagePixels);
+                  long primMs = (System.nanoTime() - t1) / 1_000_000;
+
+                  if (boxedRes != primRes) throw new AssertionError("Result mismatch");
+                  System.out.println("PASS: HotLoopBoxingFixDemo (boxed=" + boxedMs + "ms, primitive=" + primMs + "ms)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng:
+            ```bash
+            javac HotLoopBoxingFixDemo.java && java HotLoopBoxingFixDemo
+            ```
+          - Quét bytecode bằng SpotBugs (`./mvnw test-compile spotbugs:check`) và đối chiếu allocation thật trên tải lớn bằng `jcmd <pid> JFR.start` hoặc JMH `@Benchmark` kèm `-prof gc` để đo trực tiếp `gc.alloc.rate.norm` (bytes/op).
+          - **Case biên tự thử:** Kiểm tra `Integer.valueOf(str).intValue()` (`DM_BOXED_PRIMITIVE_FOR_PARSING`): thay bằng `Integer.parseInt(str)` và dùng `IntStream` / `int[]` thay cho `List<Integer>` khi xử lý ma trận ảnh kích thước lớn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Mã sinh Lombok và giới hạn với proxy runtime"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thương mại điện tử dùng đối tượng do Lombok sinh phương thức, SpotBugs báo lỗi ở lớp biên dịch mà nhà phát triển không nhìn thấy trong mã nguồn. Đội phát triển cần xác định cách liên hệ vị trí bytecode, mã sinh và trách nhiệm xử lý cảnh báo."
+        resolve: "Dùng delombok hoặc javap để đối chiếu phương thức bytecode mà SpotBugs chỉ ra với annotation Lombok tương ứng trên mã nguồn (như @Data, @EqualsAndHashCode, @Builder), xem cảnh báo đến từ mã sinh chuẩn hay từ cách dùng annotation chưa đúng (ví dụ @Data trên entity JPA hoặc thiếu @EqualsAndHashCode.Exclude). Cấu hình Lombok sinh @lombok.Generated (lombok.addLombokGeneratedAnnotation = true) để SpotBugs tự động loại trừ các phương thức sinh hợp lệ và chỉ sửa ở nguồn cấu hình annotation khi lỗi bắt nguồn từ thiết kế lớp."
+        knowledge: "Vì SpotBugs quét bytecode sau pha Annotation Processing, nó kiểm tra cả các phương thức getter, equals, hashCode, toString do Lombok sinh ra mà không có dòng tương ứng trong file .java; cờ @lombok.Generated giúp SpotBugs phân biệt mã sinh tự động với mã nghiệp vụ viết tay."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs chạy trên bytecode sau pha Annotation Processing nên đọc toàn bộ `equals()`, `hashCode()`, `builder()`, `getItems()` do Lombok sinh ra — những dòng này không tồn tại trong file `.java`. Ngoài cảnh báo lặp kiểu `EI_EXPOSE_REP` trên getter/setter sinh tự động, nhiều trường hợp là **lỗi thiết kế thật** từ việc đặt `@Data` lên JPA `@Entity` (gây stack overflow / fetch lazy toàn bộ quan hệ trong `toString`/`equals`).
+
+          **Phản ví dụ (Before — Dùng `@Data` bừa bãi trên Entity & thiếu `lombok.config`):**
+          ```java
+          // SAI: @Data sinh equals/hashCode/toString trên mọi field (gồm cả @OneToMany lazy list!) và không gắn @lombok.Generated
+          @Entity
+          @Data
+          public class OrderEntity {
+              @Id private Long id;
+              @OneToMany(mappedBy = "order") private List<OrderItem> items;
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình `lombok.config` tại root repo + Sửa annotation chuẩn trên Entity & DTO (`OrderEntity.java`):**
+          ```ini
+          # lombok.config (đặt ở root repository)
+          config.stopBubbling = true
+          # Giúp SpotBugs và JaCoCo tự động nhận diện & bỏ qua boilerplate sinh hợp lệ bởi Lombok
+          lombok.addLombokGeneratedAnnotation = true
+          ```
+
+          ```java
+          package com.example.ecommerce.domain;
+
+          import jakarta.persistence.*;
+          import lombok.Getter;
+          import lombok.Setter;
+          import lombok.ToString;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+
+          @Entity
+          @Getter
+          @Setter
+          @ToString(exclude = "items") // Tránh vô tình kích hoạt LazyInitializationException ở toString()
+          public class OrderEntity {
+              @Id
+              @GeneratedValue(strategy = GenerationType.IDENTITY)
+              private Long id;
+
+              private String orderCode;
+
+              @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
+              private List<OrderItem> items = new ArrayList<>();
+
+              // Tự viết equals/hashCode dựa trên business key hoặc class identity thay vì để @Data sinh sai cho JPA
+              @Override
+              public boolean equals(Object o) {
+                  if (this == o) return true;
+                  if (!(o instanceof OrderEntity other)) return false;
+                  return orderCode != null && Objects.equals(orderCode, other.orderCode);
+              }
+
+              @Override
+              public int hashCode() {
+                  return getClass().hashCode();
+              }
+          }
+          ```
+
+          **Lệnh đối chiếu mã sinh từ bytecode:**
+          ```bash
+          # Xem chính xác phương thức Lombok đã sinh ra trong .class mà SpotBugs đang quét
+          javap -p -c target/classes/com/example/ecommerce/domain/OrderEntity.class
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch lại và chạy SpotBugs sau khi thêm `lombok.config`:
+            ```bash
+            ./mvnw -B clean test-compile spotbugs:check
+            ```
+          - Xác nhận bằng `javap -v OrderEntity.class | grep Generated` rằng các getter/setter/toString mang annotation `@lombok.Generated` và không còn cảnh báo boilerplate, trong khi lỗi thiết kế `equals`/`hashCode` trên entity đã được giải quyết tận gốc.
+          - **Case biên tự thử:** Với các `record` hoặc DTO bất biến (`@Value`), dùng `List.copyOf` trong compact constructor (hoặc custom builder) thay vì để `@Builder` nhận thẳng `List` mutable nếu DTO đi qua ranh giới bảo mật nhạy cảm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống có các lớp được tạo bởi công cụ proxy runtime; SpotBugs bỏ sót hành vi xảy ra trong proxy dù test tích hợp cho thấy lỗi. Nhóm cần lý giải giới hạn của phân tích bytecode đối với mã sinh động và cách diễn giải vùng không được công cụ bao phủ."
+        resolve: "Không dựa vào kết quả sạch cảnh báo của SpotBugs để kết luận an toàn cho phần logic nằm trong dynamic proxy (như JDK Proxy, CGLIB, ByteBuddy hay proxy giao dịch và bảo mật của Spring). Bổ sung kiểm thử tích hợp tập trung vào hành vi proxy (ví dụ self-invocation, chuyển tiếp ngoại lệ, xử lý null trong InvocationHandler) và chỉ quét tĩnh phần mã nguồn viết tay của handler hoặc interceptor."
+        knowledge: "SpotBugs là công cụ phân tích tĩnh trên các file .class có sẵn lúc build, nên hoàn toàn không quan sát được bytecode được sinh động trong bộ nhớ lúc chạy (runtime-generated proxy classes); vùng mã động này nằm ngoài ranh giới bao phủ của công cụ tĩnh và phải được kiểm chứng bằng kiểm thử động."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          SpotBugs chỉ đọc các tệp `.class` tĩnh có mặt trên đĩa lúc build. Toàn bộ lớp `$Proxy0` hoặc `OrderService$$SpringCGLIB$$0` do JDK Dynamic Proxy, CGLIB hay ByteBuddy sinh ra **trong bộ nhớ lúc chạy** không hề tồn tại khi SpotBugs chạy, nên các lỗi như **Spring `@Transactional` self-invocation**, **`UndeclaredThrowableException` khi `InvocationHandler` ném checked exception**, hoặc **mất context trong interceptor** sẽ qua mặt SpotBugs hoàn toàn (0 cảnh báo).
+
+          **Phản ví dụ (Before — SpotBugs xanh 100%, nhưng proxy runtime mất transaction / ném sai ngoại lệ):**
+          ```java
+          // SAI: Gọi nội bộ this.saveInternal() bỏ qua Spring Proxy (@Transactional không kích hoạt!)
+          public void placeOrder(Order req) {
+              saveInternal(req); // SpotBugs thấy hợp lệ 100%, nhưng transaction không hề mở lúc chạy!
+          }
+          @Transactional
+          public void saveInternal(Order req) { /* ... */ }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java minh họa lỗi Dynamic Proxy `InvocationHandler` ngoài tầm SpotBugs & Test hành vi động (`DynamicProxyBehaviorTestDemo.java`):**
+          ```java
+          import java.lang.reflect.*;
+
+          public class DynamicProxyBehaviorTestDemo {
+
+              interface PaymentProcessor {
+                  void charge(String orderId);
+              }
+
+              static class RealPaymentProcessor implements PaymentProcessor {
+                  boolean calledViaProxy = false;
+
+                  @Override
+                  public void charge(String orderId) {
+                      // Lỗi tương tự self-invocation: nếu method A gọi this.B(), proxy interceptor không bao giờ được gọi!
+                      internalAudit();
+                  }
+
+                  void internalAudit() {
+                      // Không đi qua proxy!
+                  }
+              }
+
+              // Handler viết tay (phần này SpotBugs quét được, nhưng lớp Proxy sinh runtime thì không)
+              static class TxAuditInvocationHandler implements InvocationHandler {
+                  private final Object target;
+                  int interceptedCalls = 0;
+
+                  TxAuditInvocationHandler(Object target) { this.target = target; }
+
+                  @Override
+                  public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                      interceptedCalls++;
+                      try {
+                          return method.invoke(target, args);
+                      } catch (InvocationTargetException ex) {
+                          // Bắt buộc unwrap InvocationTargetException để không biến lỗi nghiệp vụ thành UndeclaredThrowableException!
+                          throw ex.getTargetException();
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  var real = new RealPaymentProcessor();
+                  var handler = new TxAuditInvocationHandler(real);
+                  PaymentProcessor proxy = (PaymentProcessor) Proxy.newProxyInstance(
+                          PaymentProcessor.class.getClassLoader(),
+                          new Class<?>[]{ PaymentProcessor.class },
+                          handler);
+
+                  proxy.charge("ORD-77");
+                  if (handler.interceptedCalls != 1) {
+                      throw new AssertionError("Proxy should intercept external call exactly once");
+                  }
+
+                  // Kiểm chứng runtime exception propagation (không bị bọc thành UndeclaredThrowableException)
+                  PaymentProcessor failingProxy = (PaymentProcessor) Proxy.newProxyInstance(
+                          PaymentProcessor.class.getClassLoader(),
+                          new Class<?>[]{ PaymentProcessor.class },
+                          new TxAuditInvocationHandler((PaymentProcessor) id -> {
+                              throw new IllegalStateException("Declined");
+                          }));
+
+                  boolean gotOriginalException = false;
+                  try {
+                      failingProxy.charge("ORD-78");
+                  } catch (IllegalStateException expected) {
+                      gotOriginalException = "Declined".equals(expected.getMessage());
+                  }
+                  if (!gotOriginalException) {
+                      throw new AssertionError("Proxy unwrapped exception check failed");
+                  }
+                  System.out.println("PASS: DynamicProxyBehaviorTestDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng hành vi proxy runtime:
+            ```bash
+            javac DynamicProxyBehaviorTestDemo.java && java DynamicProxyBehaviorTestDemo
+            ```
+          - Trong ứng dụng Spring Boot, luôn viết `@SpringBootTest` kiểm tra thực tế `TransactionSynchronizationManager.isActualTransactionActive()` hoặc rollback DB thay vì tin vào SpotBugs cho các annotation dựa trên AOP proxy (`@Transactional`, `@Async`, `@Cacheable`, `@PreAuthorize`).
+          - **Case biên tự thử:** Kiểm tra trường hợp `InvocationHandler.invoke(...)` nhận `args == null` khi phương thức interface không có tham số (ví dụ `toString()` hoặc `ping()`): nếu handler truy cập `args.length` không kiểm tra null sẽ văng `NullPointerException` lúc chạy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Baseline, bộ lọc XML và quản trị ngoại lệ suppress"
+    cases:
+      - index: 0
+        situation: "Một nền tảng kế toán muốn dùng SpotBugs làm quality gate cho mọi pull request, nhưng repository đang có hơn 3.000 cảnh báo từ phiên bản legacy. Nhóm cần thiết kế baseline để nhận biết cảnh báo mới trong khi giữ khả năng theo dõi vấn đề cũ và thời hạn xử lý."
+        resolve: "Xuất báo cáo XML của nhánh chính làm baseline (excludeBugs trong SpotBugs hoặc quản lý qua plugin quality gate trong CI) để chặn mọi pull request làm phát sinh cảnh báo mới, giúp giữ pipeline xanh trên mã cũ. Đồng thời tạo backlog theo dõi riêng 3.000 lỗi legacy theo mức độ ưu tiên (High và Security trước) gắn hạn xử lý và cập nhật định kỳ file baseline khi nợ cũ được giảm."
+        knowledge: "Cơ chế baseline (excludeBugs so khớp chữ ký bug theo lớp, phương thức và loại lỗi) trong SpotBugs tách biệt lỗi tồn đọng lịch sử khỏi lỗi mới phát sinh; chiến lược này giúp áp dụng quality gate chặt ngay lập tức cho mã mới mà không làm tê liệt quá trình phát triển."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bật `failOnError=true` ngay lập tức trên một kho mã kế toán có **3.000 cảnh báo legacy** làm đỏ toàn bộ pipeline và khiến cả đội dừng phát triển. Ngược lại, nếu đặt `failOnError=false` vĩnh viễn để giữ pipeline xanh, mỗi PR mới lại âm thầm đẻ thêm 5–10 lỗi null/concurrency mới không bị chặn!
+
+          **Phản ví dụ (Before — Tắt fail build hoàn toàn vì 3.000 lỗi cũ):**
+          ```xml
+          <!-- SAI: Tắt failOnError vĩnh viễn -> lỗi mới lọt tự do vào nhánh main! -->
+          <failOnError>false</failOnError>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình Baseline Exclude Bugs (`pom.xml` + `spotbugs-baseline.xml`) & Quy trình đốt nợ cũ có thời hạn:**
+          ```xml
+          <!-- pom.xml: Chặn lỗi MỚI bằng baseline + vẫn xuất báo cáo đầy đủ khi cần kiểm tra nợ cũ -->
+          <plugin>
+              <groupId>com.github.spotbugs</groupId>
+              <artifactId>spotbugs-maven-plugin</artifactId>
+              <version>4.8.6.6</version>
+              <configuration>
+                  <effort>Max</effort>
+                  <threshold>Medium</threshold>
+                  <failOnError>true</failOnError>
+                  <!-- Khóa 3.000 lỗi cũ trong baseline XML; bất kỳ lỗi mới nào ngoài baseline đều FAIL PR! -->
+                  <excludeBugsFile>${maven.multiModuleProjectDirectory}/config/spotbugs-baseline.xml</excludeBugsFile>
+                  <excludeFilterFile>${maven.multiModuleProjectDirectory}/config/spotbugs-exclude.xml</excludeFilterFile>
+              </configuration>
+          </plugin>
+          ```
+
+          ```bash
+          # Bước 1: Sinh file baseline ban đầu từ nhánh main (tạo spotbugsXml.xml với failOnError=false một lần)
+          ./mvnw -B clean test-compile spotbugs:spotbugs -Dspotbugs.failOnError=false
+          cp target/spotbugsXml.xml config/spotbugs-baseline.xml
+
+          # Bước 2: Thống kê 3.000 lỗi cũ theo độ nghiêm trọng để lập backlog ưu tiên xử lý (Rank 1-4 Scariest & Security trước)
+          python3 -c "
+          import xml.etree.ElementTree as ET, collections
+          tree = ET.parse('config/spotbugs-baseline.xml')
+          counts = collections.Counter((b.attrib.get('category'), b.attrib.get('priority')) for b in tree.findall('.//BugInstance'))
+          for k, v in counts.most_common(): print(k, v)
+          "
+          ```
+
+          ```markdown
+          ### Kế hoạch giảm nợ Baseline 3.000 cảnh báo
+          | Đợt | Phạm vi mục tiêu | Hạn hoàn thành |
+          | :--- | :--- | :---: |
+          | **Sóng 1** | Toàn bộ `SECURITY` + `CORRECTNESS` Priority 1 (Rank 1–4) | Sprint N+1..N+2 |
+          | **Sóng 2** | Toàn bộ `MT_CORRECTNESS` & `OBL_*` rò rỉ DB/File | Quý hiện tại |
+          | **Tái tạo Baseline** | Cuối mỗi sprint, chạy lại `spotbugs:spotbugs` không baseline để cập nhật `spotbugs-baseline.xml` **chỉ được phép giảm số lượng**, cấm tăng | Tự động qua CI check |
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Kiểm chứng trên PR: thử cố tình thêm một lỗi `NP_NULL_ON_SOME_PATH` mới vào code và chạy `./mvnw test-compile spotbugs:check` — xác nhận build FAIL ngay dù `spotbugs-baseline.xml` đang chứa 3.000 lỗi cũ.
+          - **Case biên tự thử:** Thêm một bước CI kiểm tra kích thước/số `<BugInstance>` trong `config/spotbugs-baseline.xml`: từ chối PR nào tự ý sửa tăng số lượng bug trong baseline!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong mã nguồn tích hợp bên thứ ba, nhiều cảnh báo SpotBugs được ẩn bằng file filter XML theo tên package; sáu tháng sau một lớp mới chứa lỗi null cũng bị bỏ qua. Người học cần đánh giá độ rộng của filter và cách kiểm tra các trường hợp loại trừ trong review."
+        resolve: "Thu hẹp ngay rule trong filter XML từ cấp <Package name=\"...\"/> xuống đúng <Class>, <Method> và mã lỗi <Bug pattern=\"...\"/> cụ thể cho mã bên thứ ba, tách biệt rõ thư mục mã sinh hoặc bên thứ ba khỏi mã phát triển mới. Yêu cầu mọi thay đổi trên file filter XML phải qua quy trình code review bắt buộc kèm ghi chú lý do và rà soát định kỳ."
+        knowledge: "Bộ lọc XML của SpotBugs (Exclude) cho phép khớp ở nhiều cấp độ chi tiết; khi cấu hình <Package> quá rộng mà không giới hạn <Bug> hay <Class>, bộ lọc vô tình tạo vùng mù lâu dài cho mọi mã mới thêm vào package đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cấu hình `<Match><Package name="com.example.integration"/></Match>` trong `spotbugs-exclude.xml` tắt **tất cả 400+ bug patterns** cho **tất cả các class hiện tại lẫn tương lai** nằm trong package đó. Sáu tháng sau, kỹ sư viết thêm `PartnerWebhookHandler.java` vào cùng package bị dính lỗi `NP_NULL_ON_SOME_PATH` nghiêm trọng nhưng SpotBugs im lặng hoàn toàn!
+
+          **Phản ví dụ (Before — Filter theo Package không giới hạn Bug Pattern):**
+          ```xml
+          <!-- SAI: Vô hiệu hóa toàn bộ SpotBugs trên cả package mãi mãi! -->
+          <FindBugsFilter>
+              <Match>
+                  <Package name="com.example.integration"/>
+              </Match>
+          </FindBugsFilter>
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ lọc XML thu hẹp bán kính tối thiểu (`spotbugs-exclude.xml`) + Rule kiểm tra tự động trong CI (`check_spotbugs_filter.py`):**
+          ```xml
+          <FindBugsFilter>
+              <!-- 1. Tách riêng mã sinh tự động sang thư mục/package *.generated.* riêng biệt -->
+              <Match>
+                  <Package name="~com\.example\.integration\.generated\..*"/>
+              </Match>
+
+              <!-- 2. Với lớp legacy bên thứ ba viết tay: khóa CHÍNH XÁC Class + Method + Bug pattern -->
+              <Match>
+                  <Class name="com.example.integration.LegacySoapStub"/>
+                  <Method name="marshalRawPacket"/>
+                  <Bug pattern="EI_EXPOSE_REP"/>
+              </Match>
+          </FindBugsFilter>
+          ```
+
+          ```python
+          # check_spotbugs_filter.py — Chạy trong CI chặn mọi rule <Match> quá rộng không có <Bug> đi kèm
+          import sys, xml.etree.ElementTree as ET
+
+          tree = ET.parse(sys.argv[1])
+          for idx, match in enumerate(tree.findall('.//Match'), start=1):
+              pkg = match.find('Package')
+              bug = match.find('Bug')
+              cls = match.find('Class')
+              if pkg is not None and 'generated' not in pkg.attrib.get('name', ''):
+                  raise SystemExit(f"ERROR Match #{idx}: Non-generated <Package> wildcard filter is forbidden!")
+              if cls is not None and bug is None:
+                  raise SystemExit(f"ERROR Match #{idx}: <Class> filter must specify exact <Bug pattern=.../>!")
+          print("PASS: SpotBugs exclude filter obeys least-scope policy")
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Chạy kiểm tra tệp filter XML + quét lại SpotBugs để phơi bày lỗi `NP_NULL_ON_SOME_PATH` bị che giấu bấy lâu trong package:
+            ```bash
+            python3 check_spotbugs_filter.py config/spotbugs-exclude.xml && ./mvnw test-compile spotbugs:check
+            ```
+          - Thêm `config/spotbugs-exclude.xml` vào `.github/CODEOWNERS` yêu cầu Tech Lead/AppSec duyệt mọi PR chạm vào bộ lọc.
+          - **Case biên tự thử:** Đánh giá trường hợp `<Bug category="STYLE"/>` hay `<Bug code="EI"/>`: dù hẹp hơn tắt cả package, vẫn nên thu hẹp tối đa tới `pattern="..."` để không vô tình tắt luôn các pattern mới có giá trị trong cùng category.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm dùng annotation suppress trên một phương thức xử lý thời gian vì SpotBugs cảnh báo nguy cơ lỗi đồng thời; sau khi yêu cầu nghiệp vụ thay đổi, phương thức được gọi từ thread pool. Nhóm cần xác minh liệu lý do suppress cũ còn đúng và việc theo dõi ngoại lệ có đủ truy vết."
+        resolve: "Gỡ bỏ @SuppressFBWarnings ở phương thức đó ngay khi ngữ cảnh gọi chuyển từ đơn luồng sang thread pool, khắc phục dứt điểm lỗi đồng thời (ví dụ thay SimpleDateFormat dùng chung bằng DateTimeFormatter bất biến hoặc ThreadLocal). Thiết lập quy chuẩn bắt buộc điền trường justification chi tiết trong @SuppressFBWarnings và kiểm tra lại mọi suppress chạm vào khu vực thay đổi khi review PR."
+        knowledge: "Tính hợp lệ của một suppression luôn gắn chặt với giả định ngữ cảnh tại thời điểm tạo (như chỉ chạy đơn luồng); khi kiến trúc thay đổi sang gọi đa luồng qua thread pool, giả định cũ bị phá vỡ khiến suppression trở thành false negative nguy hiểm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trước đây phương thức dùng `private static final SimpleDateFormat FMT = new SimpleDateFormat("yyyy-MM-dd");` bị SpotBugs cảnh báo **`STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE`**. Nhóm gắn `@SuppressFBWarnings(value = "STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE", justification = "Only called from single-threaded startup job")`. Khi nghiệp vụ chuyển sang chạy song song trên `ExecutorService`, giả định đơn luồng bị phá vỡ: `SimpleDateFormat` chia sẻ trạng thái `Calendar` nội bộ khiến hai thread **trộn ngày của nhau hoặc ném `NumberFormatException`/`ArrayIndexOutOfBoundsException`**!
+
+          **Phản ví dụ (Before — Suppression gắn giả định đơn luồng đã lỗi thời):**
+          ```java
+          // SAI: Suppression che mất STCAL khi hàm bị gọi từ thread pool!
+          @SuppressFBWarnings(value = "STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE", justification = "Single thread only")
+          static String formatDateUnsafe(Date d) {
+              return SHARED_SIMPLE_DATE_FORMAT.format(d); // Hỏng dữ liệu dưới thread pool!
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java stress-test gỡ bỏ Suppress & Thay bằng `DateTimeFormatter` bất biến (`DateFormatterThreadPoolFixDemo.java`):**
+          ```java
+          import java.time.LocalDate;
+          import java.time.ZoneOffset;
+          import java.time.format.DateTimeFormatter;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.*;
+
+          public class DateFormatterThreadPoolFixDemo {
+
+              // DateTimeFormatter là bất biến & thread-safe hoàn toàn -> KHÔNG cần @SuppressFBWarnings!
+              private static final DateTimeFormatter ISO_DATE_FORMATTER =
+                      DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC);
+
+              static String formatDateThreadSafe(LocalDate date) {
+                  return ISO_DATE_FORMATTER.format(date);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  int threads = 16;
+                  int iterationsPerThread = 1_000;
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch start = new CountDownLatch(1);
+                  List<Future<?>> futures = new ArrayList<>();
+
+                  for (int t = 0; t < threads; t++) {
+                      final LocalDate expectedDate = LocalDate.of(2026, 1, 1).plusDays(t);
+                      final String expectedStr = expectedDate.toString();
+                      futures.add(pool.submit(() -> {
+                          start.await();
+                          for (int i = 0; i < iterationsPerThread; i++) {
+                              String actual = formatDateThreadSafe(expectedDate);
+                              if (!expectedStr.equals(actual)) {
+                                  throw new AssertionError("Date corruption across threads! expected="
+                                          + expectedStr + ", actual=" + actual);
+                              }
+                          }
+                          return null;
+                      }));
+                  }
+
+                  start.countDown();
+                  for (Future<?> f : futures) f.get();
+                  pool.shutdown();
+                  System.out.println("PASS: DateFormatterThreadPoolFixDemo (16 threads x 1000 iterations = 0 errors)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Biên dịch và chạy kiểm chứng đa luồng:
+            ```bash
+            javac DateFormatterThreadPoolFixDemo.java && java DateFormatterThreadPoolFixDemo
+            ```
+          - Thiết lập checklist PR Review bắt buộc: *"Nếu PR thay đổi mô hình thực thi (chuyển sang `@Async`, thread pool, Kafka consumer song song), phải grep và tái thẩm định toàn bộ `@SuppressFBWarnings` trên call chain bị ảnh hưởng."*
+          - **Case biên tự thử:** Nếu bắt buộc phải dùng thư viện legacy không thread-safe không có bản thay thế bất biến như `DateTimeFormatter`, dùng `ThreadLocal.withInitial(...)` (nhớ `.remove()` nếu tự quản lý context) hoặc tạo mới cục bộ thay vì biến `static` dùng chung.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Vận hành SpotBugs trong CI, báo cáo PR và quy trình phân loại"
+    cases:
+      - index: 0
+        situation: "Một pipeline CI xuất báo cáo SpotBugs thành XML, nhưng hệ thống review pull request chỉ hiển thị số cảnh báo tổng hợp nên nhà phát triển không biết lớp nào bị ảnh hưởng. Đội công cụ cần rà soát đường tạo, lưu trữ, phân loại và hiển thị finding giữa các bước."
+        resolve: "Cấu hình SpotBugs xuất thêm định dạng SARIF hoặc HTML song song với XML (spotbugsXml.xml), tích hợp công cụ parse báo cáo lên PR decorator (như Warnings Next Generation, GitHub Code Scanning SARIF hoặc review comment theo dòng) và lưu artifact báo cáo đầy đủ trong CI run. Bảo đảm đường dẫn file nguồn trong báo cáo khớp cấu trúc workspace để ánh xạ chính xác vị trí dòng trên giao diện PR."
+        knowledge: "Báo cáo XML thô của SpotBugs chứa đầy đủ loại lỗi, rank, priority, tên lớp và số dòng trong bytecode; nếu CI chỉ trích xuất số đếm tổng hợp mà không chuyển đổi sang định dạng ánh xạ PR (như SARIF) hoặc xuất artifact xem chi tiết, lập trình viên sẽ mất khả năng hành động (actionability) tại điểm review."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chỉ in `"SpotBugs found 4 warnings"` trên log CI hoặc chỉ xuất `spotbugsXml.xml` mà không upload annotation/artifact khiến lập trình viên không biết lớp nào, dòng nào bị lỗi ngay tại màn hình Pull Request diff. Kết quả là reviewer và tác giả bỏ qua cảnh báo hoặc phải mất công tải build log về dò tay.
+
+          **Phản ví dụ (Before — Xuất XML thô và không upload SARIF/HTML khi build fail):**
+          ```yaml
+          # SAI: Chỉ chạy spotbugs:check -> khi fail ở exit 1, không có annotation trên PR lẫn HTML artifact!
+          - name: Run SpotBugs
+            run: ./mvnw test-compile spotbugs:check
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình `pom.xml` xuất đồng thời SARIF + XML + HTML & Pipeline CI PR Decorator (`.github/workflows/spotbugs-pr.yml`):**
+          ```xml
+          <!-- pom.xml -->
+          <plugin>
+              <groupId>com.github.spotbugs</groupId>
+              <artifactId>spotbugs-maven-plugin</artifactId>
+              <version>4.8.6.6</version>
+              <configuration>
+                  <effort>Max</effort>
+                  <threshold>Medium</threshold>
+                  <xmlOutput>true</xmlOutput>
+                  <sarifOutput>true</sarifOutput>
+                  <htmlOutput>true</htmlOutput>
+                  <failOnError>true</failOnError>
+              </configuration>
+          </plugin>
+          ```
+
+          ```yaml
+          # .github/workflows/spotbugs-pr.yml
+          name: SpotBugs PR Verification
+          on: [pull_request]
+          permissions:
+            contents: read
+            security-events: write
+          jobs:
+            spotbugs:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "21"
+                    cache: maven
+
+                - name: Compile and run SpotBugs
+                  run: ./mvnw -B clean test-compile spotbugs:check
+
+                # if: always() đảm bảo dù spotbugs:check FAIL build, PR vẫn hiện inline annotation ngay tại dòng code lỗi!
+                - name: Upload SARIF for inline PR diff annotations
+                  if: always()
+                  uses: github/codeql-action/upload-sarif@v3
+                  with:
+                    sarif_file: target/spotbugsXml.sarif
+                    category: spotbugs-java
+
+                - name: Archive HTML & XML reports
+                  if: always()
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: spotbugs-reports
+                    path: |
+                      target/spotbugs.html
+                      target/spotbugsXml.xml
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Chạy thử local xem các tệp output sinh ra:
+            ```bash
+            ./mvnw -B test-compile spotbugs:spotbugs -Dspotbugs.sarifOutput=true -Dspotbugs.htmlOutput=true
+            ```
+          - Mở `target/spotbugsXml.sarif` kiểm tra trường `locations[].physicalLocation.artifactLocation.uri` khớp đúng đường dẫn tương đối `src/main/java/...` từ root Git repo để GitHub/GitLab gắn annotation chính xác vào dòng diff.
+          - **Case biên tự thử:** Trong dự án multi-module Maven, mỗi module sinh một `module-a/target/spotbugsXml.sarif` riêng — dùng vòng lặp merge hoặc upload từng file SARIF với `category` khác nhau để không ghi đè kết quả giữa các module.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm bảo mật bật thêm các quy tắc bảo mật bổ sung bên cạnh SpotBugs, rồi quản lý gộp mọi cảnh báo thành một chỉ số và tuyên bố công cụ bắt được tất cả lỗ hổng. Người học cần phân biệt phạm vi các bộ kiểm tra, khả năng phát hiện và mức độ ưu tiên của từng loại cảnh báo."
+        resolve: "Tách riêng các chỉ số theo nhóm và độ tin cậy: lỗi đúng đắn cốt lõi của SpotBugs (Correctness và Multithreaded) và cảnh báo bảo mật từ plugin mở rộng (như Find Security Bugs với phân tích taint, crypto và injection), ưu tiên xử lý theo Bug Rank hoặc Confidence thay vì cộng gộp thô. Đồng thời truyền thông rõ giới hạn rằng phân tích tĩnh không thay thế được kiểm thử cấu hình, logic nghiệp vụ phân quyền hay kiểm thử động."
+        knowledge: "SpotBugs lõi tập trung vào lỗi lập trình bytecode (null, resource, concurrency, contract), còn plugin bảo mật mở rộng bổ sung quy tắc phát hiện lỗ hổng phổ biến (SQLi, XSS, cấu hình mã hóa yếu); không có công cụ SAST đơn lẻ nào phát hiện được mọi lỗ hổng phần mềm, đặc biệt là lỗi thiết kế kiến trúc và kiểm soát truy cập nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cộng gộp cảnh báo của SpotBugs Core (`STYLE`, `PERFORMANCE`, `CORRECTNESS`) và **Find Security Bugs** (`SECURITY` như `SQL_INJECTION`, `CIPHER_INTEGRITY`, `XXE`) thành một con số `"Total Warnings = 87"` làm mờ mức độ khẩn cấp của lỗ hổng bảo mật thực sự. Tệ hơn, tuyên bố *"0 cảnh báo = hết sạch lỗ hổng"* tạo cảm giác an toàn giả tạo vì SAST bytecode không bắt được **IDOR/Broken Access Control**, **CVE thư viện bên thứ ba**, hay **lộ secret trong file YAML**.
+
+          **Phản ví dụ (sai):**
+          ```text
+          Dashboard sai: "Tổng cảnh báo SpotBugs + FindSecBugs = 0 -> Ứng dụng an toàn 100%, không cần quét CVE thư viện hay test phân quyền IDOR!"
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình tích hợp `findsecbugs-plugin` trong `pom.xml` + Script phân tầng báo cáo theo Category & Rank (`triage_summary.py`):**
+          ```xml
+          <plugin>
+              <groupId>com.github.spotbugs</groupId>
+              <artifactId>spotbugs-maven-plugin</artifactId>
+              <version>4.8.6.6</version>
+              <configuration>
+                  <plugins>
+                      <plugin>
+                          <groupId>com.h3xstream.findsecbugs</groupId>
+                          <artifactId>findsecbugs-plugin</artifactId>
+                          <version>1.13.0</version>
+                      </plugin>
+                  </plugins>
+              </configuration>
+          </plugin>
+          ```
+
+          ```python
+          # triage_summary.py — Tách riêng chỉ số Core Quality vs FindSecBugs Security theo Rank/Priority
+          import xml.etree.ElementTree as ET, collections, sys
+
+          tree = ET.parse(sys.argv[1])
+          buckets = collections.Counter()
+          for bug in tree.findall('.//BugInstance'):
+              cat = bug.attrib.get('category', 'UNKNOWN')
+              rank = int(bug.attrib.get('rank', '20'))
+              tier = 'P1_CRITICAL' if rank <= 9 else ('P2_HIGH' if rank <= 14 else 'P3_ADVISORY')
+              buckets[(cat, tier)] += 1
+
+          for (cat, tier), count in sorted(buckets.items()):
+              print(f"{cat:16s} | {tier:12s} | {count}")
+          ```
+
+          **Ma trận kiểm soát bổ sung ngoài SpotBugs + FindSecBugs:**
+          ```markdown
+          | Lớp rủi ro | SpotBugs + FindSecBugs bắt được? | Công cụ / Kiểm thử bắt buộc bổ sung |
+          | :--- | :---: | :--- |
+          | Lỗi bytecode & Taint (`SQLi`, `XXE`, `NP`, `OBL`) | **Có** | Cổng SAST trên mỗi PR |
+          | Lỗ hổng CVE trong thư viện `.jar` bên thứ ba | **Không** | **SCA** (OWASP Dependency-Check / Trivy) |
+          | Lộ token/mật khẩu trong `application.yml` / Git | **Không** | **Secret Scanning** (Gitleaks) |
+          | Lỗi phân quyền nghiệp vụ (IDOR, leo thang quyền) | **Không** | **Integration Security Test** (`@WebMvcTest` / API tests) |
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Chạy SpotBugs kèm FindSecBugs và phân loại output XML:
+            ```bash
+            ./mvnw -B test-compile spotbugs:spotbugs && python3 triage_summary.py target/spotbugsXml.xml
+            ```
+          - **Case biên tự thử:** Thử viết 1 endpoint Spring thiếu kiểm tra sở hữu (`orderRepo.findById(id)` không check `currentUserId`) -> SpotBugs + FindSecBugs báo `0` lỗi bảo mật, minh họa trực quan vì sao bắt buộc phải có Integration Authorization Test đi kèm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một hệ thống microservices, chất lượng build giảm khi chạy SpotBugs cho hơn 100 module mỗi lần commit; một số nhóm bắt đầu vô hiệu hóa bước phân tích để rút ngắn CI. Nhóm cần đánh giá lựa chọn thứ tự build, phạm vi kiểm tra theo sự kiện và cách đảm bảo mọi bản phát hành đều được quét đủ."
+        resolve: "Tối ưu thời gian CI bằng cách chỉ chạy SpotBugs trên các module có thay đổi và module phụ thuộc trong pipeline PR (dùng build cache hoặc phát hiện module bị ảnh hưởng), giữ mức effort hợp lý cho phản hồi nhanh, đồng thời chạy quét toàn bộ 100 module ở pipeline nightly hoặc trước bước release. Loại bỏ quyền tự ý tắt bước SpotBugs ở cấu hình PR và thiết lập quality gate bắt buộc cho artifact phát hành."
+        knowledge: "Chiến lược kiểm tra phân tầng theo sự kiện CI (tiered CI scanning) cân bằng giữa tốc độ phản hồi của lập trình viên trên PR (incremental và affected modules) và độ bao phủ toàn diện trước phát hành (full-repo scan với effort cao)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chạy full `spotbugs:check` với `effort=Max` trên **cả 100+ module** cho mỗi lần sửa 1 dòng ở 1 service khiến CI mất 25–35 phút. Hệ quả là lập trình viên tìm cách thêm `-Dspotbugs.skip=true` vào pipeline PR để merge cho nhanh, làm mất hoàn toàn lưới bảo vệ chất lượng.
+
+          **Phản ví dụ (Before — Quét 100% repo cho mọi commit lẻ hoặc tắt luôn skip=true):**
+          ```yaml
+          # SAI: Quét toàn bộ 100 module với effort=Max trên mọi PR nhỏ -> CI chậm 30 phút -> dev tự ý bật skip=true!
+          - run: ./mvnw -B clean verify -Dspotbugs.effort=Max
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Pipeline CI Phân tầng theo Sự kiện (`.github/workflows/tiered-spotbugs-ci.yml`) + Chặn tắt rule ở `pom.xml`:**
+          ```yaml
+          # .github/workflows/tiered-spotbugs-ci.yml
+          name: Tiered SpotBugs CI
+          on:
+            pull_request:
+            schedule:
+              - cron: "0 2 * * *" # Full-repo scan lúc 02:00 sáng hàng ngày
+            push:
+              tags: ["v*"]        # Bắt buộc quét toàn bộ 100 module trước khi phát hành
+
+          jobs:
+            pr-affected-modules:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: "21", cache: maven }
+
+                - name: Detect affected Maven modules and run fast SpotBugs
+                  run: |
+                    CHANGED_MODULES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD \
+                      | awk -F/ '/\/src\// {print $1}' | sort -u | paste -sd, -)
+                    if [ -n "$CHANGED_MODULES" ]; then
+                      ./mvnw -B -T 1C -pl "$CHANGED_MODULES" -am test-compile spotbugs:check -Dspotbugs.effort=Default
+                    else
+                      echo "No Java source modules changed."
+                    fi
+
+            full-repo-release-gate:
+              if: github.event_name != 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: "21", cache: maven }
+                - name: Full 100+ modules SpotBugs Max Effort Gate
+                  run: ./mvnw -B -T 1C clean test-compile spotbugs:check -Dspotbugs.effort=Max
+          ```
+
+          **Khóa quyền tắt SpotBugs trong `pom.xml` & `.github/CODEOWNERS`:**
+          ```xml
+          <!-- Không dùng property cho phép override tắt từ CLI một cách lặng lẽ, hoặc chặn -Dspotbugs.skip=true trong CI lint -->
+          <skip>false</skip>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Kiểm chứng trên PR chỉ sửa 1 module (ví dụ `billing-service`): xác nhận Maven chỉ chạy `-pl billing-service -am` (~1–2 phút thay vì 30 phút) và vẫn build các module phụ thuộc qua `-am`.
+          - **Case biên tự thử:** Nếu PR sửa một **shared library module** (`common-core`) được 40 service khác phụ thuộc, ngoài `-am` (upstream) cần dùng `-amd` (`--also-make-dependents`) hoặc chạy full scan để phát hiện lỗi lan truyền xuống các service tiêu thụ (ví dụ thay đổi `@CheckForNull` ở `common-core`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bản vá khẩn cấp ở dịch vụ quản lý khách hàng bị chặn bởi cảnh báo SpotBugs mức cao nhưng đội phát triển cho rằng đó là false positive vì framework bảo đảm giá trị không null. Người học cần phân tích bằng chứng kiểm thử, cấu hình phân loại cảnh báo và quy trình phê duyệt ngoại lệ trước khi merge."
+        resolve: "Yêu cầu đội phát triển cung cấp bằng chứng cụ thể (đoạn mã gọi từ framework, cấu hình bean hoặc test tích hợp chứng minh tham số luôn non-null ở mọi nhánh, kể cả trường hợp lỗi và startup) thay vì chỉ khẳng định miệng. Nếu chứng minh hợp lệ và đây là hotfix khẩn cấp, sử dụng @SuppressFBWarnings cục bộ tại đúng dòng hoặc phương thức kèm lý giải và người phê duyệt (tech lead hoặc security), đồng thời tạo ticket kiểm tra bổ sung kiểm soát null tường minh sau release."
+        knowledge: "Quy trình xử lý ngoại lệ khẩn cấp trong CI phải dựa trên bằng chứng kỹ thuật và cơ chế phê duyệt có truy vết (audit trail), tránh tắt toàn bộ gate hay suppress tùy tiện; khi framework bảo đảm bất biến ngầm định mà SpotBugs không thấy trên bytecode, ngoại lệ hẹp kèm điều kiện thu hồi giúp giữ cân bằng giữa tốc độ vá lỗi và kỷ luật chất lượng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong tình huống hotfix P1, đội phát triển thường xin *"Tắt tạm SpotBugs trên CI để merge gấp vì chắc chắn framework đảm bảo không null!"*. Nếu tắt gate toàn cục hoặc suppress không bằng chứng, lỗi null thật ở nhánh lỗi/fallback có thể lọt thẳng vào hotfix và gây sự cố kép trên production.
+
+          **Phản ví dụ (Before — Tắt CI gate hoặc suppress không bằng chứng & không ticket thu hồi):**
+          ```java
+          // SAI: Suppress không rõ nguyên nhân vì vội merge hotfix
+          @SuppressFBWarnings("NP_NULL_ON_SOME_PATH") // Không có justification, không ai kiểm chứng giả định!
+          public void applyEmergencyPatch(CustomerContext ctx) { ... }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Runbook Phê duyệt Ngoại lệ Khẩn cấp có Bằng chứng + Integration Test + `@SuppressFBWarnings` có truy vết (`CustomerEmergencyHotfixGuard.java`):**
+
+          ```markdown
+          ## Runbook Emergency SpotBugs Exception (SLA 30 phút cho Hotfix P1)
+          1. **Yêu cầu bằng chứng kỹ thuật (T+0 -> T+10m):** Tác giả phải đính kèm vào PR:
+             - Đoạn cấu hình Spring/Framework chứng minh giá trị luôn được gán trước khi vào hàm.
+             - **1 Integration Test / Unit Test** kiểm chứng cả nhánh thành công lẫn nhánh lỗi/thiếu header không gây NPE.
+          2. **Thẩm định & Phê duyệt (T+10m -> T+20m):** Tech Lead (hoặc AppSec nếu thuộc `SECURITY`) review bằng chứng:
+             - Nếu thực sự có đường `null` -> sửa ngay bằng `Objects.requireNonNull` / `Optional` (chỉ mất 2 phút, không cần suppress!).
+             - Nếu bất biến framework chắc chắn đúng nhưng SpotBugs không suy luận được -> cho phép suppress cục bộ hẹp nhất.
+          3. **Hậu kiểm (Sau release 24–48h):** Bắt buộc tạo ticket follow-up gắn link trong `justification` để tái cấu trúc tường minh và gỡ bỏ suppression.
+          ```
+
+          ```java
+          package com.example.customer;
+
+          import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+          import org.springframework.stereotype.Service;
+
+          @Service
+          public class CustomerEmergencyHotfixService {
+
+              // Ví dụ: Nếu có thể bổ sung guard rõ ràng như Objects.requireNonNull thì KHÔNG cần suppress;
+              // Chỉ dùng @SuppressFBWarnings cục bộ khi bất biến thuộc vòng đời framework bên ngoài:
+              @SuppressFBWarnings(
+                  value = "NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE",
+                  justification = "Verified by CustomerHotfixIntegrationTest: Spring Security SecurityContextHolder "
+                          + "is guaranteed populated by JwtAuthFilter on /api/v1/customers/**. "
+                          + "Approved by @tech-lead for INC-904; follow-up refactor ticket: TECH-812."
+              )
+              public String resolveVerifiedTenantId(String authenticatedTenant) {
+                  return authenticatedTenant.trim();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - Chạy song song bài test tích hợp bằng chứng và SpotBugs verify trước khi merge hotfix:
+            ```bash
+            ./mvnw -B test -Dtest=CustomerHotfixIntegrationTest && ./mvnw -B test-compile spotbugs:check
+            ```
+          - Sau khi sự cố P1 qua đi, kiểm tra ticket `TECH-812` trong sprint backlog kế tiếp để thay thế giả định ngầm bằng `Optional` / `Objects.requireNonNull` và xóa `@SuppressFBWarnings`.
+          - **Case biên tự thử:** Kiểm tra trường hợp một `@Scheduled` job hoặc test nội bộ gọi vào `resolveVerifiedTenantId` mà không đi qua `JwtAuthFilter` — chứng minh vì sao giải pháp hậu kiểm `Objects.requireNonNull` luôn an toàn hơn việc giữ `@SuppressFBWarnings` lâu dài.
+        readmeRelated:
+          anchorList: []

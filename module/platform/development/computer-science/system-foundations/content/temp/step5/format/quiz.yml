@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Biểu diễn dữ liệu, logic số và kiến trúc CPU"
+    questions:
+      - index: 0
+        question: "Giá trị lớn nhất biểu diễn bằng số nguyên không dấu 8 bit là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "127, vì bit đầu dùng làm bit dấu của số"
+            explanation: "Sai vì 127 (2^7 - 1) là giá trị lớn nhất của số nguyên có dấu 8 bit khi bit cao nhất làm bit dấu, không phải số không dấu."
+          - id: B
+            answer: "255, vì có tổng cộng 2^8 giá trị khác nhau"
+            explanation: "Đúng vì 8 bit có 2^8 = 256 trạng thái từ 0 đến 2^8 - 1, nên giá trị nguyên không dấu lớn nhất là 255 (11111111 ở hệ nhị phân)."
+          - id: C
+            answer: "256, vì số trạng thái của 8 bit là 2^8"
+            explanation: "Sai vì 256 là tổng số giá trị phân biệt biểu diễn được (tính cả số 0), nên giá trị lớn nhất phải là 256 - 1 = 255."
+          - id: D
+            answer: "128, vì nửa số trạng thái dành cho số âm"
+            explanation: "Sai vì số nguyên không dấu không dành nửa dải biểu diễn cho số âm."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong biểu diễn bù hai 8 bit, chuỗi nào thể hiện giá trị -1?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "10000000, với bit dấu được đặt lên một"
+            explanation: "Sai vì trong bù hai 8 bit, 10000000 biểu diễn giá trị nhỏ nhất là -128 (-2^7), không phải -1."
+          - id: B
+            answer: "00000001, với một bit thấp nhất được đặt"
+            explanation: "Sai vì 00000001 biểu diễn giá trị dương +1."
+          - id: C
+            answer: "11111110, với bit thấp nhất ở trạng thái 0"
+            explanation: "Sai vì trong bù hai 8 bit, 11111110 biểu diễn giá trị -2."
+          - id: D
+            answer: "11111111, với cả tám bit đều bằng một"
+            explanation: "Đúng vì trong bù hai 8 bit, bit trọng số cao nhất mang trọng số -128 nên tổng (-128) + 64 + 32 + 16 + 8 + 4 + 2 + 1 = -1 (đảo bit của 00000001 rồi cộng 1)."
+        correctAnswerId: D
+      - index: 2
+        question: "Kiểu little-endian lưu số nguyên nhiều byte như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Byte có trọng số lớn nhất ở địa chỉ thấp"
+            explanation: "Sai vì đặt byte có trọng số lớn nhất (MSB) ở địa chỉ bộ nhớ thấp nhất là quy ước big-endian, ngược lại với little-endian."
+          - id: B
+            answer: "Bit có trọng số lớn nhất ở địa chỉ thấp"
+            explanation: "Sai vì thứ tự endianness quy định cách sắp xếp các byte trong bộ nhớ theo địa chỉ byte, không đảo thứ tự từng bit ở cấp địa chỉ bộ nhớ."
+          - id: C
+            answer: "Byte có trọng số nhỏ nhất ở địa chỉ thấp"
+            explanation: "Đúng vì little-endian lưu byte có trọng số nhỏ nhất (LSB) ở địa chỉ thấp nhất và các byte trọng số cao hơn ở các địa chỉ tăng dần tiếp theo."
+          - id: D
+            answer: "Bit có trọng số nhỏ nhất ở địa chỉ cao"
+            explanation: "Sai vì endianness xác định vị trí lưu theo đơn vị byte chứ không đánh địa chỉ riêng cho từng bit."
+        correctAnswerId: C
+      - index: 3
+        question: "Cổng logic AND với hai đầu vào A và B xuất ra 1 khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ khi có ít nhất một đầu vào bằng 1"
+            explanation: "Sai vì đầu ra bằng 1 khi có ít nhất một đầu vào bằng 1 là bảng chân trị của cổng OR, không phải AND."
+          - id: B
+            answer: "Chỉ khi cả hai đầu vào đều có giá trị 1"
+            explanation: "Đúng vì phép hội logic AND chỉ cho kết quả 1 khi cả A = 1 và B = 1; chỉ cần một đầu vào bằng 0 thì đầu ra là 0."
+          - id: C
+            answer: "Chỉ khi hai đầu vào mang giá trị khác nhau"
+            explanation: "Sai vì đầu ra bằng 1 khi hai đầu vào khác nhau (0-1 hoặc 1-0) là đặc trưng của cổng XOR."
+          - id: D
+            answer: "Chỉ khi cả hai đầu vào đều có giá trị 0"
+            explanation: "Sai vì đầu ra bằng 1 khi cả hai đầu vào bằng 0 là đặc trưng của cổng NOR."
+        correctAnswerId: B
+      - index: 4
+        question: "Pipeline CPU chủ yếu tăng throughput bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chồng lấp các giai đoạn của nhiều lệnh CPU"
+            explanation: "Đúng vì pipeline chia quá trình thực thi lệnh thành nhiều tầng (Fetch, Decode, Execute, Memory, Writeback) để các lệnh nối tiếp chạy gối đầu đồng thời, tăng số lệnh hoàn tất mỗi đơn vị thời gian."
+          - id: B
+            answer: "Chạy toàn bộ một lệnh trong đúng một chu kỳ"
+            explanation: "Sai vì pipeline không rút ngắn độ trễ hoàn thành của một lệnh đơn lẻ xuống một chu kỳ; mỗi lệnh vẫn đi qua đủ các tầng pipeline."
+          - id: C
+            answer: "Bỏ qua mọi hazard giữa các lệnh liên tiếp"
+            explanation: "Sai vì pipeline vẫn phải phát hiện và xử lý các data hazard, control hazard và structural hazard (bằng forwarding, stall hoặc dự đoán nhánh) để đảm bảo kết quả đúng."
+          - id: D
+            answer: "Loại bỏ hoàn toàn thời gian truy cập bộ nhớ"
+            explanation: "Sai vì truy cập bộ nhớ vẫn tốn thời gian và có thể gây stall khi xảy ra cache miss."
+        correctAnswerId: A
+      - index: 5
+        question: "Với số lệnh, CPI và tần số CPU đã biết, công thức thời gian CPU gần đúng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời gian = số lệnh × tần số × CPI"
+            explanation: "Sai vì nhân với tần số làm sai thứ nguyên (tần số càng cao thì thời gian thực thi phải càng giảm chứ không tăng lên)."
+          - id: B
+            answer: "Thời gian = số lệnh / (CPI × tần số)"
+            explanation: "Sai vì tổng số chu kỳ bằng số lệnh nhân CPI, sau đó mới chia cho tần số xung nhịp để ra thời gian."
+          - id: C
+            answer: "Thời gian = CPI / (số lệnh × tần số)"
+            explanation: "Sai vì công thức này đảo ngược vị trí số lệnh xuống mẫu số, không cho ra thời gian thực thi đúng."
+          - id: D
+            answer: "Thời gian = số lệnh × CPI / tần số"
+            explanation: "Đúng vì Thời gian CPU = (Số lệnh * CPI) * Chu kỳ xung nhịp = (Số lệnh * CPI) / Tần số CPU."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Hệ thống bộ nhớ, biên dịch và liên kết"
+    questions:
+      - index: 0
+        question: "Truy cập tuần tự các phần tử gần nhau trong mảng khai thác đặc tính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tính cục bộ không gian của bộ nhớ đệm"
+            explanation: "Đúng vì CPU nạp bộ nhớ vào cache theo từng cache line liên tiếp (thường 64 byte); khi truy cập một phần tử mảng, các phần tử kế cận nằm cùng cache line đã có sẵn nhờ tính cục bộ không gian (spatial locality)."
+          - id: B
+            answer: "Tính cô lập địa chỉ giữa các tiến trình"
+            explanation: "Sai vì cô lập địa chỉ giữa các tiến trình là cơ chế bảo vệ của bộ nhớ ảo, không giúp tăng tốc truy cập mảng tuần tự."
+          - id: C
+            answer: "Tính nhất quán giao dịch của hệ thống tệp"
+            explanation: "Sai vì tính nhất quán giao dịch thuộc về hệ thống tệp hoặc cơ sở dữ liệu trên lưu trữ thứ cấp, không phải cơ chế cache CPU."
+          - id: D
+            answer: "Tính phân hoạch của vùng nhớ ảo giữa máy"
+            explanation: "Sai vì phân hoạch bộ nhớ ảo giữa các máy không liên quan đến việc đọc tuần tự phần tử kề nhau trong một mảng."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong bộ nhớ ảo có phân trang, bảng trang đảm nhiệm vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ địa chỉ tệp sang tên tiến trình đang chạy"
+            explanation: "Sai vì bảng trang quản lý ánh xạ địa chỉ bộ nhớ ảo của tiến trình chứ không ánh xạ địa chỉ tệp sang tên tiến trình."
+          - id: B
+            answer: "Ánh xạ mã lệnh sang thanh ghi bên trong ALU"
+            explanation: "Sai vì mã lệnh và thanh ghi thuộc đường dẫn giải mã lệnh của CPU, không phải nhiệm vụ của page table."
+          - id: C
+            answer: "Ánh xạ trang ảo với frame vật lý và quyền truy cập"
+            explanation: "Đúng vì mỗi mục trong bảng trang (PTE) lưu số hiệu frame vật lý tương ứng với trang ảo cùng các bit trạng thái và quyền (read/write/execute, valid/present) để MMU dịch địa chỉ và kiểm tra bảo vệ."
+          - id: D
+            answer: "Ánh xạ cổng mạng sang địa chỉ tiến trình"
+            explanation: "Sai vì ánh xạ cổng mạng sang tiến trình do ngăn xếp mạng của hệ điều hành quản lý bằng bảng socket, không liên quan đến bảng trang."
+        correctAnswerId: C
+      - index: 2
+        question: "TLB trong hệ thống quản lý bộ nhớ thường lưu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản sao toàn bộ dữ liệu nằm trong L1 cache"
+            explanation: "Sai vì L1 cache lưu dữ liệu và lệnh, còn TLB (Translation Lookaside Buffer) là bộ đệm riêng trong MMU chuyên lưu bản dịch địa chỉ."
+          - id: B
+            answer: "Danh sách process đã chờ CPU quá thời hạn"
+            explanation: "Sai vì danh sách tiến trình chờ CPU thuộc hàng đợi lập lịch của kernel, không nằm trong phần cứng TLB."
+          - id: C
+            answer: "Bản ghi giao dịch ghi xuống thiết bị lưu trữ"
+            explanation: "Sai vì ghi log giao dịch xuống đĩa là cơ chế của journaling filesystem hoặc database, không phải TLB."
+          - id: D
+            answer: "Bản dịch địa chỉ trang ảo sang frame vật lý"
+            explanation: "Đúng vì TLB là bộ nhớ đệm phần cứng lưu các cặp ánh xạ trang ảo sang frame vật lý vừa dùng gần đây, giúp tránh phải tra cứu nhiều tầng bảng trang trong RAM ở mỗi lần truy cập."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong cơ chế demand paging, page fault có thể phát sinh khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CPU truy cập một byte đang ở thanh ghi"
+            explanation: "Sai vì dữ liệu đã nằm trong thanh ghi CPU thì không cần truy cập bộ nhớ ảo hay bảng trang."
+          - id: B
+            answer: "Trang hợp lệ cần truy cập hiện chưa ở RAM"
+            explanation: "Đúng vì trong demand paging, các trang chỉ được nạp vào RAM khi cần; khi CPU truy cập địa chỉ ảo hợp lệ có bit present bằng 0 trong bảng trang, phần cứng phát sinh ngắt page fault để hệ điều hành nạp trang từ đĩa vào RAM."
+          - id: C
+            answer: "Cache hit trả dữ liệu từ L1 ngay tức thì"
+            explanation: "Sai vì cache hit trên L1 tức là dữ liệu đã được ánh xạ và có sẵn trong bộ nhớ đệm, không gây page fault."
+          - id: D
+            answer: "Trình liên kết xử lý xong các symbol ngoài"
+            explanation: "Sai vì giải quyết symbol ngoài bởi linker diễn ra trước khi chạy (hoặc lúc nạp), không phải điều kiện gây page fault khi truy cập bộ nhớ."
+        correctAnswerId: B
+      - index: 4
+        question: "Linker thường thực hiện nhiệm vụ nào trong quá trình build chương trình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích biểu thức nguồn để tạo token đầu tiên"
+            explanation: "Sai vì tách mã nguồn thành token là công việc của bộ phân tích từ vựng (lexer) ở đầu trình biên dịch."
+          - id: B
+            answer: "Điều phối các luồng khi chương trình đang thực thi"
+            explanation: "Sai vì lập lịch và điều phối luồng lúc chạy là vai trò của hệ điều hành hoặc runtime, không phải linker."
+          - id: C
+            answer: "Ghép object file và giải quyết tham chiếu symbol"
+            explanation: "Đúng vì linker kết hợp các object file và thư viện lại, phân giải các symbol tham chiếu chéo (hàm, biến toàn cục) và ấn định bố cục địa chỉ cho tệp thực thi hoặc thư viện đích."
+          - id: D
+            answer: "Theo dõi page fault trong không gian địa chỉ ảo"
+            explanation: "Sai vì theo dõi page fault khi chương trình chạy thuộc trách nhiệm của MMU và hệ điều hành, không thuộc bước liên kết tĩnh."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Hệ điều hành, tiến trình, luồng và đồng bộ"
+    questions:
+      - index: 0
+        question: "System call giúp chương trình ở user mode làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự thực thi lệnh đặc quyền từ user mode"
+            explanation: "Sai vì CPU không cho phép mã user mode thực thi trực tiếp lệnh đặc quyền (privileged instructions); nếu cố tình sẽ gây lỗi bảo vệ phần cứng."
+          - id: B
+            answer: "Yêu cầu kernel thực hiện một dịch vụ hệ thống"
+            explanation: "Đúng vì system call là giao diện chuyển ngữ cảnh có kiểm soát (qua lệnh trap hoặc syscall) để chương trình user mode nhờ kernel ở kernel mode thực hiện các thao tác nhạy cảm như đọc file, cấp phát bộ nhớ hay tạo tiến trình."
+          - id: C
+            answer: "Bỏ qua lớp bảo vệ truy cập thiết bị ngoại vi"
+            explanation: "Sai vì system call không bỏ qua mà chính là cửa ngõ để kernel kiểm tra quyền trước khi thao tác thiết bị ngoại vi."
+          - id: D
+            answer: "Thay đổi trực tiếp bảng trang của mọi tiến trình"
+            explanation: "Sai vì thay đổi bảng trang do kernel kiểm soát chặt chẽ để đảm bảo cô lập bộ nhớ, chương trình user mode không thể tự sửa trực tiếp bảng trang của tiến trình khác."
+        correctAnswerId: B
+      - index: 1
+        question: "Cơ chế cách ly tiến trình thường dựa vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không gian địa chỉ ảo và quyền truy cập riêng"
+            explanation: "Đúng vì mỗi tiến trình có không gian địa chỉ ảo riêng do MMU ánh xạ qua bảng trang độc lập và chạy ở user mode với quyền riêng, nên không thể tự ý đọc ghi vùng nhớ của tiến trình khác."
+          - id: B
+            answer: "Vùng heap vật lý dùng chung cho mọi process"
+            explanation: "Sai vì heap của mỗi tiến trình nằm trong không gian địa chỉ ảo riêng biệt, không dùng chung tự do giữa mọi process."
+          - id: C
+            answer: "Call stack thống nhất cho mọi tiến trình"
+            explanation: "Sai vì mỗi tiến trình và mỗi luồng có call stack riêng nằm trong không gian địa chỉ của tiến trình đó."
+          - id: D
+            answer: "Bộ thanh ghi cố định cho mọi ứng dụng"
+            explanation: "Sai vì khi chuyển ngữ cảnh (context switch), hệ điều hành lưu và khôi phục trạng thái thanh ghi riêng cho từng tiến trình hoặc luồng."
+        correctAnswerId: A
+      - index: 2
+        question: "Hai thread trong cùng tiến trình thường chia sẻ và tách biệt tài nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia sẻ call stack; mỗi thread có heap riêng"
+            explanation: "Sai vì ngược lại hoàn toàn: các thread trong cùng một tiến trình chia sẻ vùng heap chứ không chia sẻ call stack."
+          - id: B
+            answer: "Chia sẻ thanh ghi CPU; mỗi thread có process riêng"
+            explanation: "Sai vì các thread chạy trong cùng một tiến trình (không có process riêng cho từng thread) và mỗi thread cần bộ giá trị thanh ghi/PC riêng khi lập lịch."
+          - id: C
+            answer: "Chia sẻ địa chỉ ảo; mỗi thread có file system riêng"
+            explanation: "Sai vì các thread trong cùng tiến trình chia sẻ không gian địa chỉ ảo và cả bảng mô tả tệp đang mở, không mỗi thread một hệ thống tệp riêng."
+          - id: D
+            answer: "Chia sẻ heap; mỗi thread có call stack riêng"
+            explanation: "Đúng vì các thread cùng tiến trình dùng chung không gian địa chỉ (code, dữ liệu toàn cục, heap và file descriptors) nhưng mỗi thread phải có call stack và tập thanh ghi riêng để theo dõi luồng thực thi độc lập."
+        correctAnswerId: D
+      - index: 3
+        question: "Hai thread cập nhật biến đếm chung mà không đồng bộ có thể gây ra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lost update do thao tác đọc và ghi xen kẽ"
+            explanation: "Đúng vì phép tăng biến đếm gồm 3 bước read-modify-write không nguyên tử; nếu hai thread đọc cùng giá trị cũ rồi ghi đè kết quả lên nhau sẽ xảy ra race condition dẫn đến mất cập nhật (lost update)."
+          - id: B
+            answer: "TLB miss vì heap của mỗi thread tách biệt"
+            explanation: "Sai vì hai thread cùng tiến trình chia sẻ chung vùng heap và không gian địa chỉ ảo, không phát sinh TLB miss do tách biệt heap."
+          - id: C
+            answer: "Page fault bắt buộc ở mỗi phép cộng một đơn vị"
+            explanation: "Sai vì phép cộng số nguyên trên biến đã nằm trong RAM hoặc cache không bắt buộc gây page fault ở mỗi lần cộng."
+          - id: D
+            answer: "Deadlock bắt buộc kể cả khi không dùng khóa"
+            explanation: "Sai vì deadlock chỉ có thể xảy ra khi các luồng chờ giữ tài nguyên hoặc khóa lẫn nhau; không dùng khóa sẽ gây race condition chứ không gây deadlock."
+        correctAnswerId: A
+      - index: 4
+        question: "Mutex phù hợp nhất khi cần đảm bảo điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số lượng thread chạy đồng thời tối đa"
+            explanation: "Sai vì mutex buộc các thread tranh chấp phải xếp hàng chờ nhau, tức là giảm chứ không tăng số thread chạy song song qua vùng dữ liệu dùng chung."
+          - id: B
+            answer: "Ghi mọi thao tác đồng bộ xuống hệ thống tệp"
+            explanation: "Sai vì mutex là cơ chế đồng bộ bộ nhớ trong tiến trình (hoặc liên tiến trình), không dùng để ghi thao tác xuống hệ thống tệp."
+          - id: C
+            answer: "Chỉ một thread được vào vùng tới hạn một lúc"
+            explanation: "Đúng vì mutex (mutual exclusion) đảm bảo tính loại trừ lẫn nhau: tại một thời điểm chỉ tối đa một thread sở hữu khóa được phép thực thi bên trong vùng tới hạn."
+          - id: D
+            answer: "Mỗi thread luôn lấy nhiều khóa theo thứ tự tùy ý"
+            explanation: "Sai vì lấy nhiều khóa theo thứ tự tùy ý là nguyên nhân dễ dẫn tới deadlock, không phải mục tiêu của mutex."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong các điều kiện gây deadlock, hold-and-wait nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread chờ CPU mà không nắm tài nguyên nào"
+            explanation: "Sai vì một thread chỉ chờ CPU mà không nắm tài nguyên khóa nào là trạng thái ready/runnable thông thường, không phải hold-and-wait."
+          - id: B
+            answer: "Thread chỉ nắm khóa sau khi mọi khóa được giải phóng"
+            explanation: "Sai vì mô tả này không phản ánh tình trạng vừa giữ khóa cũ vừa yêu cầu thêm khóa mới."
+          - id: C
+            answer: "Thread giữ tài nguyên và chờ thêm tài nguyên khác"
+            explanation: "Đúng vì hold-and-wait (giữ và chờ) là một trong 4 điều kiện Coffman gây deadlock: một tiến trình hoặc thread đang nắm giữ ít nhất một tài nguyên và tiếp tục chờ để được cấp thêm tài nguyên đang bị bên khác giữ."
+          - id: D
+            answer: "Thread giải phóng toàn bộ khóa trước khi bắt đầu chờ"
+            explanation: "Sai vì giải phóng hết tài nguyên trước khi xin tài nguyên mới chính là cách phá vỡ điều kiện hold-and-wait để phòng tránh deadlock."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Lưu trữ, mạng, ảo hóa, container và hệ phân tán"
+    questions:
+      - index: 0
+        question: "Journaling filesystem thường cải thiện khả năng phục hồi bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi log thay đổi cấu trúc trước khi áp dụng chúng"
+            explanation: "Đúng vì trước khi cập nhật cấu trúc metadata lên vị trí chính trên đĩa, hệ thống tệp ghi nhật ký thay đổi vào journal; nếu sập nguồn giữa chừng, khi khởi động lại có thể replay hoặc rollback dựa trên journal để tránh hỏng cấu trúc filesystem."
+          - id: B
+            answer: "Lưu vĩnh viễn mọi block dữ liệu vào bộ nhớ RAM"
+            explanation: "Sai vì RAM là bộ nhớ bay hơi (volatile), dữ liệu lưu chỉ trong RAM sẽ mất hết khi mất điện."
+          - id: C
+            answer: "Tự sao lưu toàn bộ file sang máy chủ ở xa liên tục"
+            explanation: "Sai vì sao lưu sang máy chủ từ xa là cơ chế replication hoặc backup mạng, không phải định nghĩa của journaling filesystem cục bộ."
+          - id: D
+            answer: "Loại bỏ hoàn toàn khả năng mất dữ liệu khi mất điện"
+            explanation: "Sai vì journaling bảo vệ tính nhất quán cấu trúc hệ thống tệp và giảm thời gian fsck, nhưng vẫn có thể mất dữ liệu chưa kịp flush hoặc nếu tắt journal dữ liệu."
+        correctAnswerId: A
+      - index: 1
+        question: "Khác biệt phổ biến của TCP so với UDP là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TCP truyền datagram không duy trì trạng thái"
+            explanation: "Sai vì truyền datagram không duy trì trạng thái kết nối (connectionless) là đặc điểm của UDP, còn TCP hướng kết nối (connection-oriented)."
+          - id: B
+            answer: "TCP không kiểm soát thứ tự byte nhận ở phía đích"
+            explanation: "Sai vì TCP sử dụng số thứ tự (sequence number) và ACK để sắp xếp lại dữ liệu đúng thứ tự byte tại phía nhận."
+          - id: C
+            answer: "TCP chỉ dùng để phân giải tên miền sang địa chỉ"
+            explanation: "Sai vì phân giải tên miền sang địa chỉ IP là chức năng của DNS ở tầng ứng dụng, không phải vai trò của TCP."
+          - id: D
+            answer: "TCP cung cấp luồng byte tin cậy và có thứ tự"
+            explanation: "Đúng vì TCP thiết lập kết nối và sử dụng sequence number, ACK, kiểm soát luồng và truyền lại gói mất để cung cấp kênh truyền byte stream tin cậy và đúng thứ tự."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi cần gửi gói thời gian thực và tự xử lý mất gói, UDP có đặc điểm phù hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truyền datagram mà không cần thiết lập kết nối"
+            explanation: "Đúng vì UDP gửi các gói datagram độc lập không cần bắt tay thiết lập kết nối, không chờ truyền lại gói mất nên giảm thiểu độ trễ và jitter cho ứng dụng thời gian thực như voice, video hoặc game."
+          - id: B
+            answer: "Truyền byte stream tin cậy được giao thức đảm bảo"
+            explanation: "Sai vì truyền byte stream tin cậy do giao thức đảm bảo là đặc tính của TCP, thường gây trễ đầu hàng (head-of-line blocking) khi mất gói."
+          - id: C
+            answer: "Tự phát lại mọi gói và xác nhận theo thứ tự"
+            explanation: "Sai vì UDP không tự động phát lại gói mất hay sắp xếp thứ tự bằng ACK như TCP."
+          - id: D
+            answer: "Tự cung cấp phân vùng địa chỉ ảo cho ứng dụng"
+            explanation: "Sai vì phân vùng địa chỉ ảo là nhiệm vụ quản lý bộ nhớ của hệ điều hành và MMU, không phải chức năng giao thức vận chuyển UDP."
+        correctAnswerId: A
+      - index: 3
+        question: "DNS thường cung cấp chức năng nào trong ngăn xếp mạng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã hóa nội dung ứng dụng theo giao thức TLS"
+            explanation: "Sai vì mã hóa kênh truyền ở tầng vận chuyển hoặc ứng dụng là nhiệm vụ của giao thức TLS, không phải DNS tiêu chuẩn."
+          - id: B
+            answer: "Phân giải tên miền thành bản ghi địa chỉ mạng"
+            explanation: "Đúng vì DNS (Domain Name System) ánh xạ tên miền dễ đọc (như example.com) sang các bản ghi địa chỉ IP (A/AAAA) hoặc thông tin định tuyến như MX, CNAME, SRV."
+          - id: C
+            answer: "Đảm bảo luồng byte đến đúng thứ tự như TCP"
+            explanation: "Sai vì đảm bảo luồng byte đến đúng thứ tự là chức năng của giao thức TCP ở tầng vận chuyển."
+          - id: D
+            answer: "Đặt lịch CPU cho socket kết nối đến máy chủ"
+            explanation: "Sai vì lập lịch CPU cho kết nối socket thuộc về kernel hệ điều hành, không thuộc hệ thống phân giải tên miền DNS."
+        correctAnswerId: B
+      - index: 4
+        question: "Hypervisor có vai trò nào trong công nghệ ảo hóa máy tính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biên dịch mã nguồn máy khách thành HTML"
+            explanation: "Sai vì hypervisor quản lý hạ tầng máy ảo ở mức phần cứng hoặc hệ điều hành chứ không biên dịch mã nguồn thành HTML."
+          - id: B
+            answer: "Gửi mọi gói mạng qua một cổng DNS duy nhất"
+            explanation: "Sai vì định tuyến gói mạng qua cổng DNS không phải chức năng của hypervisor."
+          - id: C
+            answer: "Quản lý tài nguyên ảo cấp cho các máy khách"
+            explanation: "Đúng vì hypervisor (Virtual Machine Monitor) trừu tượng hóa phần cứng vật lý (CPU, RAM, đĩa, mạng) để tạo, lập lịch và cách ly nhiều máy ảo (VM) chạy hệ điều hành khách độc lập trên cùng máy chủ."
+          - id: D
+            answer: "Thay mọi hệ điều hành khách bằng một process"
+            explanation: "Sai vì mỗi máy ảo dưới sự quản lý của hypervisor chạy nguyên một hệ điều hành khách với kernel riêng, chứ không thay thế bằng một process thông thường."
+        correctAnswerId: C
+      - index: 5
+        question: "Namespace và cgroups trong Linux hỗ trợ container theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Namespace tăng xung CPU; cgroups thay thế kernel"
+            explanation: "Sai vì namespace không ép xung CPU và cgroups không thay thế nhân Linux; các container vẫn dùng chung nhân Linux của máy chủ."
+          - id: B
+            answer: "Namespace ghi log I/O; cgroups quyết định DNS"
+            explanation: "Sai vì namespace không phải cơ chế ghi log I/O và cgroups không quyết định phân giải tên miền DNS."
+          - id: C
+            answer: "Namespace tạo máy ảo; cgroups biên dịch bytecode"
+            explanation: "Sai vì container dùng nhân Linux chung chứ không tạo máy ảo có kernel riêng, và cgroups không biên dịch bytecode."
+          - id: D
+            answer: "Namespace cô lập góc nhìn; cgroups giới hạn tài nguyên"
+            explanation: "Đúng vì Linux namespaces cô lập tầm nhìn tài nguyên hệ thống (PID, mạng, mount, user, UTS) cho tiến trình container, còn cgroups (control groups) giới hạn và đo đếm mức tiêu thụ CPU, RAM, I/O của nhóm tiến trình đó."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi client gửi lại yêu cầu sau timeout, idempotency giúp hệ phân tán ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một request phải trả về đúng byte ở mọi lần gọi"
+            explanation: "Sai vì idempotency tập trung vào trạng thái kết quả cuối cùng của hệ thống (không tạo hiệu ứng phụ lặp lại), không bắt buộc từng byte phản hồi ở mọi lần gọi phải y hệt nhau."
+          - id: B
+            answer: "Lặp cùng thao tác không tạo thêm tác dụng ngoài"
+            explanation: "Đúng vì một thao tác lũy đẳng (idempotent) đảm bảo rằng khi client retry cùng một yêu cầu (nhận diện qua idempotency key), hiệu ứng lên trạng thái hệ thống tương đương như chỉ thực hiện một lần duy nhất."
+          - id: C
+            answer: "Mọi request chỉ được phép thực hiện đúng một lần"
+            explanation: "Sai vì trong mạng không tin cậy, client có thể gửi lại request nhiều lần sau timeout; idempotency chính là để cho phép gọi lặp lại một cách an toàn."
+          - id: D
+            answer: "Mỗi lần retry đều tạo thêm một giao dịch độc lập"
+            explanation: "Sai vì tạo thêm giao dịch độc lập ở mỗi lần retry là hành vi không idempotent (như trừ tiền hai lần), chính là lỗi mà idempotency cần ngăn chặn."
+        correctAnswerId: B

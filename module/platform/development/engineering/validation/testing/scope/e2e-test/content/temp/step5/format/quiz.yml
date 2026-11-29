@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế Kịch bản và Kiểm chứng Đầu cuối"
+    questions:
+      - index: 0
+        question: "Một bài E2E cho hành trình đặt hàng nên kiểm chứng phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Logic tính tiền tách rời trong một hàm Java đơn lẻ"
+            explanation: "Sai. Việc kiểm tra logic tính tiền trong một hàm Java đơn lẻ là phạm vi của unit test, không bao phủ luồng tích hợp thực tế qua giao diện, API và cơ sở dữ liệu."
+          - id: "B"
+            answer: "Hành trình qua UI, API và dữ liệu"
+            explanation: "Đúng. Kiểm thử E2E xác minh toàn bộ hành trình nghiệp vụ xuyên suốt từ giao diện người dùng qua các lời gọi API, dịch vụ xử lý đến trạng thái dữ liệu được lưu trữ."
+          - id: "C"
+            answer: "Cấu trúc JSON mẫu được đặc tả API công bố"
+            explanation: "Sai. Đối chiếu cấu trúc JSON theo đặc tả chỉ kiểm tra hợp đồng API hoặc schema tĩnh, chưa kiểm chứng thao tác người dùng và luồng dữ liệu thực tế cuối cùng."
+          - id: "D"
+            answer: "Cách trình duyệt hiển thị màu sắc của một nút"
+            explanation: "Sai. Kiểm tra màu sắc hiển thị thuộc về kiểm thử giao diện hoặc visual testing đơn lẻ, không xác nhận được nghiệp vụ đặt hàng có thực hiện thành công hay không."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sau khi người dùng thanh toán thành công, assertion E2E nào mạnh nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ xác nhận nút Thanh toán không bị ẩn"
+            explanation: "Sai. Trạng thái hiển thị của nút Thanh toán không chứng minh giao dịch đã được xử lý hay dữ liệu đơn hàng đã chuyển sang trạng thái hoàn tất."
+          - id: "B"
+            answer: "Chỉ xác nhận HTTP trả về status thành công"
+            explanation: "Sai. Mã phản hồi HTTP thành công chỉ cho biết request đã được tiếp nhận hoặc xử lý ở tầng API, chưa đảm bảo bản ghi đơn hàng và trạng thái nghiệp vụ được lưu đúng."
+          - id: "C"
+            answer: "Đơn hàng có trạng thái và bản ghi phù hợp"
+            explanation: "Đúng. Xác minh trạng thái đơn hàng và bản ghi dữ liệu tương ứng chứng minh toàn bộ chuỗi xử lý thanh toán từ UI đến backend và lưu trữ đã khớp nghiệp vụ."
+          - id: "D"
+            answer: "Đếm số lần framework gọi hàm trong frontend"
+            explanation: "Sai. Đếm số lần gọi hàm nội bộ gắn chặt với chi tiết cài đặt frontend và dễ vỡ khi tái cấu trúc, đồng thời không phản ánh kết quả nghiệp vụ đầu cuối."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Bài E2E hiển thị thông báo thành công nhưng đơn hàng không được lưu; nên bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ assertion màu sắc của thông báo trên UI"
+            explanation: "Sai. Màu sắc thông báo chỉ là biểu hiện bề mặt trên giao diện, nên vẫn có thể pass giả ngay cả khi backend không ghi nhận đơn hàng."
+          - id: "B"
+            answer: "Chỉ kiểm tra địa chỉ URL có đổi sau submit"
+            explanation: "Sai. URL thay đổi sau khi gửi biểu mẫu chỉ phản ánh việc điều hướng ở phía client hoặc router, không bảo đảm dữ liệu đơn hàng đã tồn tại ở tầng lưu trữ."
+          - id: "C"
+            answer: "Đọc lại đơn hàng qua API hoặc database"
+            explanation: "Đúng. Truy vấn lại đơn hàng qua API hoặc database giúp đối chiếu trạng thái lưu trữ thực tế phía sau, phát hiện kịp thời trường hợp UI báo thành công nhưng dữ liệu chưa được ghi."
+          - id: "D"
+            answer: "Bỏ kiểm tra vì thông báo UI đã cho biết thành công"
+            explanation: "Sai. Chỉ tin vào thông báo trên UI sẽ bỏ lọt lỗi mất dữ liệu hoặc xử lý bất đồng bộ thất bại ở dịch vụ phía sau."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với mục tiêu E2E xuyên suốt hệ thống, dùng mock toàn bộ backend gây hạn chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm bài test phụ thuộc trạng thái database thật"
+            explanation: "Sai. Khi mock toàn bộ backend, bài test không chạm tới database thật nên không phát sinh sự phụ thuộc vào trạng thái của database thật."
+          - id: "B"
+            answer: "Không kiểm tra được nhiều nhánh UI phức tạp"
+            explanation: "Sai. Ngược lại, mock backend thường giúp dễ giả lập nhiều nhánh giao diện hoặc lỗi phản hồi, nhưng lại không chứng minh được khả năng phối hợp với hệ thống thật."
+          - id: "C"
+            answer: "Không chạy được các thao tác click trên trình duyệt"
+            explanation: "Sai. Trình duyệt và công cụ tự động hóa vẫn thực hiện thao tác click bình thường dù dữ liệu trả về đến từ mock backend."
+          - id: "D"
+            answer: "Bỏ sót lỗi tích hợp giữa UI và dịch vụ thật"
+            explanation: "Đúng. Mock toàn bộ backend loại bỏ luồng giao tiếp với dịch vụ và dữ liệu thật, khiến bài test không phát hiện được sai lệch hợp đồng API, phân quyền hay lỗi lưu trữ thực tế."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Môi trường, Dữ liệu Test và Cô lập"
+    questions:
+      - index: 0
+        question: "Bài E2E thất bại do dữ liệu khách hàng từ lần chạy trước, cách phòng tránh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi tạo và dọn dữ liệu riêng cho mỗi bài"
+            explanation: "Đúng. Cấp phát và dọn dẹp dữ liệu riêng cho từng bài test giúp cô lập trạng thái giữa các lần chạy, tránh xung đột bản ghi khách hàng cũ còn sót lại."
+          - id: "B"
+            answer: "Cho mọi bài dùng chung một tài khoản cố định"
+            explanation: "Sai. Dùng chung một tài khoản cố định làm các bài test dễ ghi đè trạng thái, giỏ hàng hoặc giới hạn dữ liệu của nhau."
+          - id: "C"
+            answer: "Tăng số lượt retry dù dữ liệu vẫn trùng"
+            explanation: "Sai. Chạy lại khi dữ liệu vẫn trùng lặp không giải quyết nguyên nhân gốc rễ, thậm chí làm lỗi xung đột tiếp tục lặp lại."
+          - id: "D"
+            answer: "Chạy test theo thứ tự tên tệp để ổn định"
+            explanation: "Sai. Phụ thuộc vào thứ tự chạy theo tên tệp khiến bộ test mong manh, không thể chạy song song hoặc chạy đơn lẻ từng kịch bản một cách độc lập."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi test E2E tạo dữ liệu nhưng bước cuối fail, cách dọn dữ liệu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dọn dữ liệu khi tất cả assertion đều pass"
+            explanation: "Sai. Nếu chỉ dọn khi test pass, mỗi lần test fail ở bước cuối sẽ để lại dữ liệu rác gây hỏng các lần chạy sau."
+          - id: "B"
+            answer: "Chờ người chạy thủ công xóa dữ liệu sau CI"
+            explanation: "Sai. Dọn thủ công làm gián đoạn quy trình tự động hóa trên CI và dễ bỏ sót dữ liệu tồn đọng khi nhiều pipeline chạy liên tục."
+          - id: "C"
+            answer: "Đặt cleanup ở cơ chế chạy dù test thất bại"
+            explanation: "Đúng. Đặt tác vụ dọn dữ liệu trong hook teardown hoặc khối finally bảo đảm dữ liệu tạo ra luôn được thu hồi kể cả khi assertion giữa chừng bị fail."
+          - id: "D"
+            answer: "Tái sử dụng dữ liệu còn lại ở lần chạy tiếp"
+            explanation: "Sai. Tái sử dụng dữ liệu dở dang từ một lần chạy thất bại khiến trạng thái đầu vào không xác định và dễ làm lần chạy kế tiếp sai lệch."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi nhiều job CI chạy E2E song song, làm sao tránh xung đột dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng chung mã đơn hàng để dễ đối chiếu log"
+            explanation: "Sai. Dùng chung một mã đơn hàng giữa các job song song sẽ gây tranh chấp khóa duy nhất, ghi đè trạng thái hoặc đọc nhầm dữ liệu của job khác."
+          - id: "B"
+            answer: "Cho job nhanh nhất được ưu tiên thao tác ghi"
+            explanation: "Sai. Ưu tiên job nhanh nhất không ngăn được race condition khi nhiều job cùng tác động vào một tập dữ liệu dùng chung."
+          - id: "C"
+            answer: "Tạo dữ liệu riêng cho mỗi job và lần chạy"
+            explanation: "Đúng. Gắn định danh riêng theo từng job và lần chạy giúp dữ liệu của mỗi luồng hoàn toàn tách biệt, cho phép chạy song song an toàn."
+          - id: "D"
+            answer: "Bật cache trình duyệt chung để giảm thời gian"
+            explanation: "Sai. Chia sẻ cache trình duyệt giữa các job có thể làm lẫn phiên đăng nhập và trạng thái cục bộ, làm tăng nguy cơ xung đột thay vì cô lập."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một hệ thống thanh toán gọi dịch vụ ngoài khó kiểm soát, môi trường E2E nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng dữ liệu thẻ thật cho mọi lần chạy CI"
+            explanation: "Sai. Dùng thẻ thật trên CI vừa tiềm ẩn rủi ro bảo mật và phát sinh giao dịch thật, vừa phụ thuộc vào hạ tầng bên ngoài không ổn định."
+          - id: "B"
+            answer: "Tắt bước thanh toán và chỉ kiểm tra giỏ hàng"
+            explanation: "Sai. Bỏ qua bước thanh toán khiến kịch bản mất đi phần nghiệp vụ trọng yếu và không còn kiểm chứng đầy đủ hành trình đặt hàng."
+          - id: "C"
+            answer: "Chấp nhận lỗi ngẫu nhiên từ dịch vụ bên thứ ba"
+            explanation: "Sai. Chấp nhận lỗi ngẫu nhiên từ dịch vụ ngoài sẽ làm pipeline CI mất tin cậy và khiến đội ngũ bỏ qua các cảnh báo fail thật."
+          - id: "D"
+            answer: "Dùng sandbox với các kịch bản ổn định"
+            explanation: "Đúng. Môi trường sandbox của cổng thanh toán hoặc điểm tích hợp được kiểm soát cho phép mô phỏng ổn định các trạng thái thành công, thất bại mà không tạo giao dịch thật."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Selenium, Playwright Java và Bảo trì Test"
+    questions:
+      - index: 0
+        question: "Khi kiểm thử giao diện thay đổi vị trí phần tử, locator nào thường bền hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Locator theo vai trò và tên hiển thị ổn định"
+            explanation: "Đúng. Locator dựa trên vai trò ngữ nghĩa và nhãn hiển thị ổn định ít bị ảnh hưởng khi bố cục hoặc cấu trúc lồng ghép thay đổi."
+          - id: "B"
+            answer: "Locator theo thứ tự phần tử thứ ba trong DOM"
+            explanation: "Sai. Chọn phần tử theo vị trí thứ tự trong DOM rất dễ gãy ngay khi giao diện thêm, bớt hoặc đổi vị trí một thành phần lân cận."
+          - id: "C"
+            answer: "Locator theo CSS class sinh động sau mỗi build"
+            explanation: "Sai. CSS class được sinh động theo từng bản build thường đổi tên liên tục, khiến locator không còn khớp ở lần triển khai tiếp theo."
+          - id: "D"
+            answer: "Locator theo tọa độ chuột đã ghi trong video"
+            explanation: "Sai. Tọa độ chuột phụ thuộc vào kích thước màn hình, độ phân giải và vị trí render, nên rất dễ bấm nhầm khi giao diện dịch chuyển."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Selenium, cách nào phù hợp để chờ một nút có thể tương tác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngủ một khoảng cố định sau mọi thao tác"
+            explanation: "Sai. Chờ cố định làm bộ test chậm không cần thiết khi nút sẵn sàng sớm, nhưng vẫn dễ fail nếu hệ thống phản hồi chậm hơn thời gian ngủ."
+          - id: "B"
+            answer: "Chờ đến khi toàn bộ test suite kết thúc"
+            explanation: "Sai. Chờ đến khi toàn bộ suite kết thúc không hợp lý vì bài test cần tương tác với nút ngay trong bước thực thi hiện tại."
+          - id: "C"
+            answer: "Chạy lại thao tác liên tục không có giới hạn"
+            explanation: "Sai. Vòng lặp thử lại không giới hạn có thể gây treo vô hạn khi nút không bao giờ xuất hiện hoặc không thể nhấn."
+          - id: "D"
+            answer: "Dùng explicit wait cho nút tương tác được"
+            explanation: "Đúng. Explicit wait (như WebDriverWait kết hợp điều kiện kiểm tra phần tử sẵn sàng click) giúp Selenium thăm dò có giới hạn thời gian và tiếp tục ngay khi nút tương tác được."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi dùng Playwright Java kiểm thử bảng kết quả cập nhật, cách chờ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào assertion có cơ chế đợi trạng thái"
+            explanation: "Đúng. Assertion tự động chờ của Playwright Java sẽ liên tục kiểm tra lại trạng thái của bảng cho đến khi dữ liệu khớp kỳ vọng hoặc hết timeout."
+          - id: "B"
+            answer: "Dùng Thread.sleep giống nhau cho mọi bảng"
+            explanation: "Sai. Thread.sleep cứng làm lãng phí thời gian chờ và không thích ứng được khi tốc độ cập nhật dữ liệu của từng bảng thay đổi."
+          - id: "C"
+            answer: "Tải lại trang liên tục sau mỗi lần nhấn nút"
+            explanation: "Sai. Tải lại trang liên tục có thể làm mất trạng thái đang xử lý trên giao diện và không phản ánh đúng hành vi cập nhật động của người dùng."
+          - id: "D"
+            answer: "Chỉ kiểm tra kết quả ngay sau click đầu tiên"
+            explanation: "Sai. Đọc bảng ngay lập tức sau click thường gặp race condition vì yêu cầu API và quá trình render lại bảng chưa kịp hoàn tất."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Page Object trong E2E thường giúp ích gì cho việc bảo trì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi test thành kiểm thử hiệu năng tự động"
+            explanation: "Sai. Page Object là mẫu thiết kế tổ chức mã kiểm thử giao diện, không có chức năng chuyển đổi kịch bản thành bài đo hiệu năng hay chịu tải."
+          - id: "B"
+            answer: "Cắt mọi kết nối thật tới dịch vụ phía sau"
+            explanation: "Sai. Page Object chỉ đóng gói cách tương tác với màn hình, không làm thay đổi hay ngắt kết nối tới backend phía sau."
+          - id: "C"
+            answer: "Bảo đảm không còn lỗi DOM sau mỗi lần cập nhật"
+            explanation: "Sai. Page Object không ngăn được lỗi DOM hay thay đổi giao diện phát sinh, mà chỉ giúp cô lập nơi cần sửa khi UI thay đổi."
+          - id: "D"
+            answer: "Gom locator và thao tác của màn hình có nghĩa"
+            explanation: "Đúng. Gom locator và hành động nghiệp vụ theo từng màn hình giúp tái sử dụng mã và chỉ cần cập nhật tại một điểm khi giao diện thay đổi."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Giảm Flaky Test và Tích hợp CI/CD"
+    questions:
+      - index: 0
+        question: "E2E lúc pass lúc fail vì nội dung tải bất đồng bộ, bước đầu nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm timeout mọi bước xuống một giá trị nhỏ"
+            explanation: "Sai. Giảm timeout quá nhỏ khiến bài test càng dễ hết thời gian chờ khi dữ liệu bất đồng bộ tải chậm hơn bình thường."
+          - id: "B"
+            answer: "Cơ chế đồng bộ với điều kiện sẵn sàng thực tế"
+            explanation: "Đúng. Kiểm tra điểm đồng bộ bảo đảm bài test đợi đúng điều kiện phần tử hiển thị, dữ liệu tải xong hoặc request hoàn tất trước khi thao tác tiếp."
+          - id: "C"
+            answer: "Tắt mọi assertion cho phần giao diện tải chậm"
+            explanation: "Sai. Tắt assertion làm mất mục đích kiểm chứng tính đúng đắn của phần giao diện bất đồng bộ và che giấu lỗi thật."
+          - id: "D"
+            answer: "Giữ trạng thái trình duyệt giữa nhiều bài test"
+            explanation: "Sai. Giữ nguyên trạng thái trình duyệt giữa các bài dễ phát sinh nhiễm chéo dữ liệu và phiên làm việc, làm bài test càng thiếu ổn định hơn."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi một bài E2E fail ngẫu nhiên, việc retry pass nên được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần điều tra nguyên nhân thiếu ổn định"
+            explanation: "Đúng. Retry giúp giảm nhiễu tạm thời trên CI, nhưng việc fail rồi pass lại là dấu hiệu của race condition, lỗi đồng bộ hoặc môi trường cần được điều tra xử lý."
+          - id: "B"
+            answer: "Là bằng chứng bài test hoàn toàn chính xác"
+            explanation: "Sai. Một bài test lúc fail lúc pass trên cùng mã nguồn cho thấy tính bất định, không thể coi là tín hiệu ổn định và chính xác hoàn toàn."
+          - id: "C"
+            answer: "Là lý do bỏ log từ lần fail đầu tiên"
+            explanation: "Sai. Log và artifact từ lần chạy fail đầu tiên chính là manh mối quan trọng nhất để tái hiện và sửa nguyên nhân flaky."
+          - id: "D"
+            answer: "Là cách thay thế việc xác định điểm đồng bộ"
+            explanation: "Sai. Retry không thể thay thế cơ chế chờ và đồng bộ đúng, vì lỗi chậm đồng bộ sẽ tiếp tục làm tăng thời gian chạy và rủi ro fail hàng loạt."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi bài E2E trên CI thất bại nhưng khó tái hiện, bằng chứng nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tổng số bước đã chạy trong suite"
+            explanation: "Sai. Tổng số bước không cho biết bài test dừng ở thao tác nào, giao diện hiển thị ra sao hay API nào đã trả về lỗi."
+          - id: "B"
+            answer: "Screenshot, trace và log theo lần chạy"
+            explanation: "Đúng. Ảnh chụp màn hình tại thời điểm lỗi, trace tương tác và log theo lần chạy giúp tái dựng bối cảnh chính xác khi không thể tái hiện trên máy cá nhân."
+          - id: "C"
+            answer: "Tên nhánh Git mà không có thông tin lỗi"
+            explanation: "Sai. Tên nhánh Git chỉ xác định ngữ cảnh mã nguồn, không chứa thông tin trạng thái UI, request mạng hay stack trace lúc lỗi xảy ra."
+          - id: "D"
+            answer: "Chỉ thời gian hoàn thành bài test thành công"
+            explanation: "Sai. Thời lượng của các lần pass không giải thích được trạng thái DOM, dữ liệu hay ngoại lệ phát sinh ở lần chạy bị thất bại."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một bộ E2E quá chậm trên mỗi pull request, cách phân tầng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ tất cả E2E để chỉ chạy kiểm thử đơn vị"
+            explanation: "Sai. Bỏ hoàn toàn E2E khiến nhóm mất lớp bảo vệ tích hợp đầu cuối trước khi gộp mã nguồn vào nhánh chính."
+          - id: "B"
+            answer: "Chạy smoke trên PR, full suite theo lịch"
+            explanation: "Đúng. Chạy tập smoke các luồng cốt lõi trên mỗi PR giữ phản hồi nhanh cho lập trình viên, còn toàn bộ suite chạy định kỳ hoặc trước phát hành để phủ rộng hơn."
+          - id: "C"
+            answer: "Buộc mọi PR chạy full suite ở mọi hệ điều hành"
+            explanation: "Sai. Chạy toàn bộ suite trên mọi hệ điều hành cho từng PR sẽ kéo dài thời gian chờ merge và tiêu tốn tài nguyên CI quá mức."
+          - id: "D"
+            answer: "Chạy một luồng duy nhất nhưng bỏ qua kết quả"
+            explanation: "Sai. Bỏ qua kết quả kiểm thử làm việc chạy E2E trở nên vô nghĩa vì lỗi hồi quy vẫn lọt qua mà không chặn được PR."
+        correctAnswerId: "B"

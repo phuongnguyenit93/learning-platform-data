@@ -1,0 +1,892 @@
+quiz:
+  - groupID: 1
+    groupName: "Document Mapping và Converter"
+    questions:
+      - index: 0
+        question: "@Document trong Spring Data Couchbase có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu entity được map thành document Couchbase"
+            explanation: "Đúng vì `@Document` đánh dấu một lớp Java là persistent entity được ánh xạ sang JSON document trong Couchbase (và hỗ trợ cấu hình expiry mặc định)."
+          - id: B
+            answer: "Chỉ định collection đích cho mọi repository method"
+            explanation: "Sai vì việc chỉ định collection đích thuộc về annotation `@Collection` (kết hợp `@Scope`), không phải `@Document`."
+          - id: C
+            answer: "Bật optimistic locking dù entity không có version"
+            explanation: "Sai vì optimistic locking dựa vào CAS yêu cầu entity có thuộc tính gắn `@Version`, không tự bật chỉ nhờ `@Document`."
+          - id: D
+            answer: "Đặt expiry bắt buộc cho mọi document khi lưu"
+            explanation: "Sai vì `@Document` mặc định có expiry bằng 0 (không hết hạn) nếu bạn không cấu hình thêm thông số `expiry` hoặc `@Expiry`."
+        correctAnswerId: A
+      - index: 1
+        question: "Annotation @Id trên entity Couchbase thường xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên field được dùng làm secondary index mặc định"
+            explanation: "Sai vì `@Id` không tự tạo hoặc chọn secondary index trên Query Service."
+          - id: B
+            answer: "Mã CAS được dùng trong mỗi lần cập nhật document"
+            explanation: "Sai vì giá trị CAS cho optimistic locking được ánh xạ qua annotation `@Version`, không phải `@Id`."
+          - id: C
+            answer: "Tên scope cần chọn khi repository khởi tạo"
+            explanation: "Sai vì tên scope được cấu hình qua `@Scope` hoặc `MappingCouchbaseConverter`, không phải `@Id`."
+          - id: D
+            answer: "Document key dùng đọc và ghi bản ghi qua KV"
+            explanation: "Đúng vì `@Id` đánh dấu trường đại diện cho document key duy nhất dùng cho các thao tác Key-Value trực tiếp trong collection."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi property Java cần tên trường JSON khác, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Id để đổi tên các thuộc tính JSON trên entity"
+            explanation: "Sai vì `@Id` đánh dấu document key chứ không dùng để đổi tên các thuộc tính JSON thông thường trong thân document."
+          - id: B
+            answer: "@Version để đăng ký alias của field trong index"
+            explanation: "Sai vì `@Version` lưu giá trị CAS phục vụ kiểm tra xung đột cập nhật, không đặt tên trường JSON."
+          - id: C
+            answer: "@Field để ánh xạ sang tên trường trong document"
+            explanation: "Đúng vì `@Field(\"ten_json\")` cho phép property Java (ví dụ camelCase) ánh xạ sang tên key JSON mong muốn (ví dụ snake_case) khi serialize/deserialize."
+          - id: D
+            answer: "@Expiry để chọn tên field khi tạo SQL++ query"
+            explanation: "Sai vì `@Expiry` dùng để cấu hình thời gian sống (TTL) của document, không đổi tên trường khi truy vấn SQL++."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi entity chứa object con được hỗ trợ mapping, kết quả lưu phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object con tự động thành document ở collection khác"
+            explanation: "Sai vì Spring Data Couchbase theo mô hình document nhúng, không tự tách object lồng nhau sang collection khác như ORM quan hệ."
+          - id: B
+            answer: "Object con được lưu làm metadata CAS của entity"
+            explanation: "Sai vì CAS là một số nguyên 64-bit metadata do server sinh ra, không chứa dữ liệu thuộc tính của object con."
+          - id: C
+            answer: "Object con được biểu diễn dạng JSON lồng nhau"
+            explanation: "Đúng vì các object con và collection lồng nhau trong entity được chuyển thành nested JSON object hoặc JSON array ngay trong cùng một document."
+          - id: D
+            answer: "Object con được tách thành các field cấp bucket"
+            explanation: "Sai vì bucket là đơn vị lưu trữ chứa scope và collection, không có khái niệm trường dữ liệu cấp bucket."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao metadata kiểu có thể hữu ích khi ánh xạ entity đa hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp converter chọn đúng kiểu Java khi đọc dữ liệu"
+            explanation: "Đúng vì trường metadata kiểu (như `_class`) cho phép `MappingCouchbaseConverter` xác định chính xác lớp con cần khởi tạo khi đọc từ collection dùng chung."
+          - id: B
+            answer: "Cho phép @Id tự chọn bucket theo tên class con"
+            explanation: "Sai vì `@Id` chỉ xác định document key, còn metadata kiểu không điều khiển việc định tuyến sang bucket khác."
+          - id: C
+            answer: "Buộc SQL++ dùng index của từng kiểu Java khi query"
+            explanation: "Sai vì Query Service chọn index dựa trên câu lệnh SQL++ và điều kiện WHERE (như lọc theo `_class`), không tự động nhờ metadata ánh xạ trên Java."
+          - id: D
+            answer: "Tạo collection mới cho mỗi lớp kế thừa khi save"
+            explanation: "Sai vì lưu entity đa hình cùng metadata kiểu vẫn lưu trong collection đã cấu hình chứ không tự động tạo collection mới."
+        correctAnswerId: A
+      - index: 5
+        question: "Nếu một kiểu giá trị chưa được chuyển đổi đúng qua mapper, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt CAS bằng không để SDK bỏ qua chuyển đổi field"
+            explanation: "Sai vì đặt CAS bằng 0 chỉ bỏ qua kiểm tra phiên bản CAS khi ghi, không liên quan đến quá trình chuyển đổi kiểu dữ liệu."
+          - id: B
+            answer: "Tạo primary index trước khi serialize property Java"
+            explanation: "Sai vì primary index phục vụ truy vấn SQL++, không ảnh hưởng đến cách `MappingCouchbaseConverter` chuyển đổi kiểu Java sang JSON."
+          - id: C
+            answer: "Chỉ tăng expiry để JSON lưu được kiểu dữ liệu mới"
+            explanation: "Sai vì expiry chỉ kiểm soát thời điểm document hết hạn, không thêm khả năng serialize cho kiểu Java tùy chỉnh."
+          - id: D
+            answer: "Đăng ký converter tùy chỉnh cho chiều đọc và ghi"
+            explanation: "Đúng vì bổ sung `Converter<Source, Target>` vào `CouchbaseCustomConversions` giúp Spring Data biết cách chuyển đổi chính xác giữa kiểu Java và biểu diễn lưu trữ."
+        correctAnswerId: D
+
+  - groupID: 2
+    groupName: "Repository, SQL++ Query và CouchbaseTemplate"
+    questions:
+      - index: 0
+        question: "CouchbaseRepository giúp triển khai thao tác nào thuận tiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo bucket mới khi lần đầu gọi save trên entity"
+            explanation: "Sai vì `CouchbaseRepository` thao tác dữ liệu trên bucket/scope/collection đã được tạo sẵn, không tự cấp phát bucket mới lúc chạy."
+          - id: B
+            answer: "Phát hành transaction nhiều cluster qua một method"
+            explanation: "Sai vì Couchbase transactions chỉ hoạt động trong phạm vi một cluster, không chạy transaction phân tán đa cluster qua một hàm repository."
+          - id: C
+            answer: "Quản lý index tự động cho mọi câu SQL++ tùy biến"
+            explanation: "Sai vì các câu SQL++ tùy biến vẫn đòi hỏi quản trị viên hoặc script migration tạo sẵn index phù hợp trên cluster."
+          - id: D
+            answer: "CRUD và khai báo query theo interface repository"
+            explanation: "Đúng vì `CouchbaseRepository` kế thừa mô hình Spring Data Repository, cung cấp sẵn các hàm CRUD và hỗ trợ derived query hoặc `@Query` bằng SQL++."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi đã biết document ID, repository.findById thường tận dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc theo document key qua dịch vụ key-value"
+            explanation: "Đúng vì tra cứu theo `@Id` đi thẳng qua Data Service (KV get) với độ trễ rất thấp và không phải qua tầng Query Service hay secondary index."
+          - id: B
+            answer: "Dò document bằng primary index của Query Service"
+            explanation: "Sai vì quét qua Query Service và primary index tốn chi phí hơn nhiều so với đọc KV trực tiếp theo document key."
+          - id: C
+            answer: "Lấy tất cả document rồi lọc ID ở client Java"
+            explanation: "Sai vì không hệ thống dữ liệu nào tải toàn bộ collection về client chỉ để tìm một document theo ID."
+          - id: D
+            answer: "Tạo secondary index mới theo ID trước khi đọc"
+            explanation: "Sai vì thao tác `findById` không tạo secondary index mới và cũng không cần secondary index."
+        correctAnswerId: A
+      - index: 2
+        question: "Derived query tìm theo trường status thay vì ID thường cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy vấn SQL++ với index phù hợp điều kiện status"
+            explanation: "Đúng vì khi lọc theo thuộc tính bên trong JSON chứ không phải document key, Spring Data sinh câu truy vấn SQL++ và Query Service cần index phù hợp (như secondary index trên `status`)."
+          - id: B
+            answer: "KV get trực tiếp dù status không nằm trong key"
+            explanation: "Sai vì dịch vụ Key-Value chỉ tra cứu theo khóa chính (document key), không thể lọc theo trường dữ liệu bên trong JSON."
+          - id: C
+            answer: "Tra CAS token rồi lọc trạng thái trong Java SDK"
+            explanation: "Sai vì CAS token là định danh phiên bản nội bộ của document, không chứa giá trị của các trường nghiệp vụ như `status`."
+          - id: D
+            answer: "Index trên trường expiry thay cho điều kiện status"
+            explanation: "Sai vì index trên `expiry` không hỗ trợ tìm kiếm nhanh các bản ghi khớp điều kiện `WHERE status = ...`."
+        correctAnswerId: A
+      - index: 3
+        question: "Để viết SQL++ cho một repository method, nên dùng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Field trên method để chọn biểu thức WHERE tùy ý"
+            explanation: "Sai vì `@Field` dùng trên thuộc tính entity để ánh xạ tên trường JSON, không gắn trên method repository."
+          - id: B
+            answer: "@Query khai báo SQL++ và tham số cần truy vấn"
+            explanation: "Đúng vì `@Query(\"SELECT ... WHERE ...\")` trên method của `CouchbaseRepository` cho phép chỉ định trực tiếp câu lệnh SQL++ cùng tham số bind."
+          - id: C
+            answer: "@Id trên repository method để tạo SELECT mặc định"
+            explanation: "Sai vì `@Id` đánh dấu khóa chính trên lớp entity chứ không dùng để khai báo truy vấn trên method repository."
+          - id: D
+            answer: "@Version trên method để chọn tên secondary index"
+            explanation: "Sai vì `@Version` dùng trên trường entity cho CAS optimistic locking, không dùng trên method."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao nên bind tham số thay vì nối input vào chuỗi SQL++?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc SQL++ chạy qua dịch vụ KV thay Query Service"
+            explanation: "Sai vì câu lệnh SQL++ vẫn được thực thi bởi Query Service chứ không tự chuyển thành KV lookup nhờ bind tham số."
+          - id: B
+            answer: "Tạo covering index cho mọi giá trị input khác nhau"
+            explanation: "Sai vì covering index phải được định nghĩa bằng lệnh `CREATE INDEX`, không tự sinh ra từ cách bind tham số."
+          - id: C
+            answer: "Tách giá trị khỏi cú pháp và giảm rủi ro injection"
+            explanation: "Đúng vì tham số hóa (parameter binding) tách biệt dữ liệu người dùng khỏi cấu trúc câu lệnh SQL++, ngăn ngừa SQL++ injection và giúp tái sử dụng query plan."
+          - id: D
+            answer: "Đảm bảo transaction được tự mở cho từng câu SQL++"
+            explanation: "Sai vì bind tham số không tự động tạo transaction bao quanh câu lệnh SQL++."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi cần nhiều thao tác đọc ghi linh hoạt ngoài query method, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CouchbaseRepository vì template chỉ hỗ trợ read"
+            explanation: "Sai vì `CouchbaseTemplate` hỗ trợ đầy đủ thao tác ghi như `insertById`, `upsertById`, `replaceById`, `removeById` ngoài các thao tác đọc và truy vấn."
+          - id: B
+            answer: "Một primary index để thay toàn bộ logic thao tác"
+            explanation: "Sai vì primary index chỉ hỗ trợ quét chỉ mục cho SQL++, không cung cấp API lập trình để đọc ghi linh hoạt."
+          - id: C
+            answer: "Chỉ SDK transaction callback để làm CRUD đơn giản"
+            explanation: "Sai vì bọc mọi thao tác CRUD đơn lẻ vào transaction callback gây dư thừa chi phí và phức tạp không cần thiết."
+          - id: D
+            answer: "CouchbaseTemplate cho thao tác dữ liệu tùy biến"
+            explanation: "Đúng vì `CouchbaseTemplate` (cùng fluent API `findById`, `findByQuery`, `upsertById`, `replaceById`) cho phép kiểm soát chi tiết scope, collection, expiry, durability và scan consistency."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi chọn repository và CouchbaseTemplate, nhận định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Template chỉ mapping entity, không có thao tác ghi"
+            explanation: "Sai vì `CouchbaseTemplate` cung cấp đầy đủ cả API đọc và ghi dữ liệu vào Couchbase chứ không chỉ làm nhiệm vụ mapping."
+          - id: B
+            answer: "Repository không dùng được query lọc theo field"
+            explanation: "Sai vì `CouchbaseRepository` hỗ trợ cả derived query methods và `@Query` để lọc theo các trường JSON."
+          - id: C
+            answer: "Template phải quét primary index khi get theo ID"
+            explanation: "Sai vì `couchbaseTemplate.findById(...)` vẫn thực hiện KV get trực tiếp theo ID tương tự repository."
+          - id: D
+            answer: "Repository tiện CRUD; template cho thao tác tùy biến"
+            explanation: "Đúng vì repository giảm mã lặp cho các CRUD và truy vấn chuẩn, còn `CouchbaseTemplate` phù hợp khi cần ghép truy vấn động hoặc tinh chỉnh tham số vận hành."
+        correctAnswerId: D
+
+  - groupID: 3
+    groupName: "Thiết kế Chỉ mục (Index) và Phân trang SQL++"
+    questions:
+      - index: 0
+        question: "Vì sao primary index dễ là nút thắt với SQL++ production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không thể truy vấn collection khi có primary index"
+            explanation: "Sai vì primary index vẫn cho phép chạy truy vấn SQL++, thậm chí thường được tạo ở môi trường dev để chạy thử mọi câu truy vấn."
+          - id: B
+            answer: "Có thể dẫn đến quét nhiều entry không liên quan"
+            explanation: "Đúng vì primary index chỉ chứa danh sách toàn bộ document key nên truy vấn dựa trên nó phải quét rộng và fetch toàn bộ document để lọc điều kiện, gây tải lớn cho Index và Data Service."
+          - id: C
+            answer: "Bắt buộc mọi getById chờ cập nhật chỉ mục trước"
+            explanation: "Sai vì thao tác KV `getById` đọc trực tiếp từ bộ nhớ/lưu trữ của Data Service và không phụ thuộc vào primary index."
+          - id: D
+            answer: "Chỉ sử dụng được khi document key là kiểu số"
+            explanation: "Sai vì primary index lập chỉ mục cho mọi document key dạng chuỗi trong keyspace bất kể định dạng."
+        correctAnswerId: B
+      - index: 1
+        question: "Secondary index trên status phù hợp nhất với tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy document đã biết ID bằng KV lookup trực tiếp"
+            explanation: "Sai vì KV lookup theo ID không sử dụng secondary index."
+          - id: B
+            answer: "Kiểm tra CAS khi save đồng thời lên một document"
+            explanation: "Sai vì kiểm tra CAS diễn ra tại tầng KV khi ghi theo document key, không qua secondary index."
+          - id: C
+            answer: "Tìm document bằng SQL++ lọc theo field status"
+            explanation: "Đúng vì secondary index (GSI) trên trường `status` giúp Query Service định vị nhanh tập document thỏa điều kiện `status = ...` mà không phải quét toàn bộ collection."
+          - id: D
+            answer: "Gia hạn TTL cho các document theo giá trị status"
+            explanation: "Sai vì gia hạn TTL là thao tác ghi hoặc touch trên từng document chứ không phải chức năng của secondary index."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi thiết kế composite index, yếu tố nào thường quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự các field Java trong entity source code"
+            explanation: "Sai vì thứ tự khai báo biến trong lớp Java không ảnh hưởng đến hiệu quả của index trên Couchbase."
+          - id: B
+            answer: "Tên bean repository được tạo lúc Spring khởi động"
+            explanation: "Sai vì tên bean Spring trong IoC container không liên quan đến cấu trúc B-tree hay chỉ mục của Query Service."
+          - id: C
+            answer: "Thứ tự document được ghi trong collection theo TTL"
+            explanation: "Sai vì index sắp xếp khóa theo định nghĩa các trường trong lệnh `CREATE INDEX`, không phụ thuộc thứ tự ghi hay TTL."
+          - id: D
+            answer: "Thứ tự field so với predicate và sort của query"
+            explanation: "Đúng vì theo nguyên tắc tiền tố trái sang phải của composite index, đặt các trường lọc bằng (`=`) trước rồi tới phạm vi (`>`, `<`) và `ORDER BY` giúp tận dụng tối đa chỉ mục."
+        correctAnswerId: D
+      - index: 3
+        question: "Lợi ích chính của covering index là gì khi chạy SQL++?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm mutation đã replicate tới mọi data node"
+            explanation: "Sai vì covering index phục vụ đọc tối ưu ở tầng truy vấn, không kiểm soát cơ chế replication durability của mutation."
+          - id: B
+            answer: "Trả field từ index mà không cần fetch document"
+            explanation: "Đúng vì khi mọi trường trong `SELECT` và `WHERE` đều nằm trong index, Query Service bỏ qua bước `FETCH` sang Data Service, giảm đáng kể độ trễ và I/O."
+          - id: C
+            answer: "Chuyển SQL++ query thành KV lookup theo ID"
+            explanation: "Sai vì covering index vẫn thực thi trên Query Service và Index Service chứ không biến câu SQL++ thành thao tác KV get."
+          - id: D
+            answer: "Tự ngăn xung đột CAS khi cập nhật document"
+            explanation: "Sai vì covering index chỉ phục vụ truy vấn đọc và không ngăn ngừa hay giải quyết xung đột CAS khi ghi."
+        correctAnswerId: B
+      - index: 4
+        question: "Muốn xem index được chọn và bước FETCH của SQL++, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "EXPLAIN để kiểm tra execution plan của truy vấn"
+            explanation: "Đúng vì `EXPLAIN SELECT ...` hiển thị kế hoạch thực thi gồm `IndexScan` (tên index được chọn), có bước `Fetch` hay không (covering) và các bước `Filter`/`Order`."
+          - id: B
+            answer: "@Version để ghi thông tin Query Service vào entity"
+            explanation: "Sai vì `@Version` lưu giá trị CAS phục vụ optimistic locking chứ không ghi log hay kế hoạch thực thi truy vấn."
+          - id: C
+            answer: "CAS để xem các field đã được index cập nhật chưa"
+            explanation: "Sai vì CAS chỉ phản ánh phiên bản của document ở KV, không cho biết trạng thái index hay execution plan."
+          - id: D
+            answer: "TTL để xuất kế hoạch SELECT kèm thời hạn lưu"
+            explanation: "Sai vì TTL là thời gian sống của dữ liệu, không có tác dụng phân tích execution plan."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi phân trang dữ liệu thường xuyên thay đổi, vì sao cần ORDER BY ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số bản sao được dùng để đọc dữ liệu SQL++"
+            explanation: "Sai vì mệnh đề `ORDER BY` không thay đổi số lượng bản sao phục vụ đọc của bucket hoặc index."
+          - id: B
+            answer: "Giữ CAS của các document cùng một giá trị để sort"
+            explanation: "Sai vì mỗi document và mỗi lần cập nhật có CAS khác nhau, không phải cơ chế giữ nguyên CAS để sắp xếp."
+          - id: C
+            answer: "Buộc Query Service đọc toàn bộ document theo key"
+            explanation: "Sai vì `ORDER BY` ổn định (thường kèm tie-breaker như `META().id`) vẫn có thể tận dụng thứ tự từ index chứ không buộc quét toàn bộ theo key."
+          - id: D
+            answer: "Giảm trùng, sót khi thứ tự trả về có thể biến đổi"
+            explanation: "Đúng vì nếu không có `ORDER BY` xác định (deterministic, thêm trường duy nhất làm tie-breaker), dữ liệu thêm/sửa giữa các trang dễ làm cùng bản ghi xuất hiện lặp hoặc bị bỏ qua."
+        correctAnswerId: D
+      - index: 6
+        question: "Với truy vấn LIMIT/OFFSET có OFFSET rất lớn, rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SDK buộc tăng TTL của document mỗi khi qua trang"
+            explanation: "Sai vì thao tác đọc phân trang bằng SQL++ không làm thay đổi hay tăng TTL của các document."
+          - id: B
+            answer: "CAS tự thay đổi khi bỏ qua một hàng trong kết quả"
+            explanation: "Sai vì thao tác đọc `SELECT` không làm thay đổi giá trị CAS của document."
+          - id: C
+            answer: "Phải bỏ qua nhiều hàng nên query tốn thêm tài nguyên"
+            explanation: "Đúng vì Query Service vẫn phải quét và đếm qua hàng loạt mục từ đầu tới vị trí `OFFSET` trước khi lấy `LIMIT` bản ghi, nên keyset/cursor pagination thường hiệu quả hơn khi trang sâu."
+          - id: D
+            answer: "Query Service tự chuyển OFFSET thành thao tác KV get"
+            explanation: "Sai vì Query Service không thể biến mệnh đề `OFFSET` thành KV lookup trực tiếp."
+        correctAnswerId: C
+
+  - groupID: 4
+    groupName: "Bucket, Scope, Collection và Document Key"
+    questions:
+      - index: 0
+        question: "Trong Couchbase, bucket có vị trí nào trong cấu trúc dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp chứa các scope và collection dùng lưu document"
+            explanation: "Đúng vì hệ thống phân cấp lưu trữ của Couchbase đi từ Bucket -> Scope -> Collection -> Document, và chính sách bộ nhớ/replication được cấu hình ở cấp Bucket."
+          - id: B
+            answer: "Một trường JSON bắt buộc có trên mọi entity Couchbase"
+            explanation: "Sai vì tên bucket là tầng chứa logic ở cấp hạ tầng dữ liệu, không phải trường JSON bắt buộc bên trong nội dung document."
+          - id: C
+            answer: "Một index chuyên dụng dùng để sắp xếp SQL++ query"
+            explanation: "Sai vì bucket là đơn vị lưu trữ dữ liệu gốc, không phải một loại index."
+          - id: D
+            answer: "Một đơn vị transaction được tạo theo mỗi repository call"
+            explanation: "Sai vì bucket không phải là đơn vị transaction."
+        correctAnswerId: A
+      - index: 1
+        question: "Scope trong Couchbase được dùng để tổ chức như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhóm nhiều bucket khác cluster vào một keyspace"
+            explanation: "Sai vì một scope nằm bên trong một bucket cụ thể chứ không gom nhiều bucket từ các cluster khác nhau."
+          - id: B
+            answer: "Định nghĩa CAS dùng chung cho toàn bộ document"
+            explanation: "Sai vì mỗi document có giá trị CAS riêng biệt gắn với phiên bản của nó."
+          - id: C
+            answer: "Đặt expiry chung cho tất cả bucket không liên quan"
+            explanation: "Sai vì scope không dùng để thiết lập expiry chéo giữa các bucket độc lập."
+          - id: D
+            answer: "Nhóm nhiều collection liên quan trong cùng bucket"
+            explanation: "Đúng vì scope là không gian tên logic bên trong một bucket giúp gom các collection thuộc cùng một microservice, domain hoặc tenant."
+        correctAnswerId: D
+      - index: 2
+        question: "Collection trong Couchbase chủ yếu chứa loại đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một danh sách repository bean của từng entity Java"
+            explanation: "Sai vì repository bean là đối tượng Java trong Spring ApplicationContext, không lưu bên trong Couchbase collection."
+          - id: B
+            answer: "Các transaction log dùng để commit nhiều bucket"
+            explanation: "Sai vì collection là nơi chứa dữ liệu tài liệu nghiệp vụ của ứng dụng chứ không chỉ dành cho transaction log đa bucket."
+          - id: C
+            answer: "Các document thuộc một scope và bucket xác định"
+            explanation: "Đúng vì collection nằm trong một scope thuộc một bucket và là nơi trực tiếp lưu trữ các document (tương tự khái niệm bảng trong RDBMS)."
+          - id: D
+            answer: "Một bộ index không phụ thuộc document trong bucket"
+            explanation: "Sai vì index được định nghĩa trên collection để phục vụ truy vấn các document trong collection đó."
+        correctAnswerId: C
+      - index: 3
+        question: "Để map entity vào scope và collection riêng, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn @Version bằng đường dẫn bucket.scope.collection"
+            explanation: "Sai vì `@Version` đánh dấu trường số nguyên/long lưu CAS, không nhận đường dẫn scope/collection."
+          - id: B
+            answer: "Đặt @Id thành tên collection trước khi gọi save"
+            explanation: "Sai vì `@Id` chứa document key của từng bản ghi chứ không phải tên collection."
+          - id: C
+            answer: "Gắn @Field lên entity class thay vì property Java"
+            explanation: "Sai vì `@Field` dùng để ánh xạ tên thuộc tính JSON trên field của entity, không dùng để chọn scope hay collection."
+          - id: D
+            answer: "Dùng @Scope và @Collection theo cấu hình mapping"
+            explanation: "Đúng vì Spring Data Couchbase cung cấp `@Scope(\"...\")` và `@Collection(\"...\")` trên entity (hoặc cấu hình động qua template/repository) để định tuyến đúng keyspace."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi truy vấn SQL++ trên collection khác default, điều gì cần đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CAS của các document phải trùng ở nhiều collection"
+            explanation: "Sai vì mỗi document có CAS riêng và không có yêu cầu CAS phải trùng nhau giữa các collection."
+          - id: B
+            answer: "Keyspace hoặc query context trỏ đúng collection"
+            explanation: "Đúng vì câu SQL++ phải dùng đường dẫn đầy đủ `bucket.scope.collection` hoặc thiết lập `queryContext` ở mức `bucket.scope` thì Query Service mới đọc đúng collection và dùng đúng index của collection đó."
+          - id: C
+            answer: "TTL của scope phải được tắt trước khi chạy SELECT"
+            explanation: "Sai vì không cần và không có yêu cầu tắt TTL để thực hiện truy vấn SQL++."
+          - id: D
+            answer: "@Id của entity phải trùng tên của collection đích"
+            explanation: "Sai vì `@Id` là khóa định danh của từng document, không cần trùng tên collection."
+        correctAnswerId: B
+      - index: 5
+        question: "Một chiến lược thiết kế document key cho nhiều tenant nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key bằng CAS vì CAS không đổi giữa các mutation"
+            explanation: "Sai vì CAS thay đổi mỗi lần document bị chỉnh sửa nên không bao giờ dùng làm document key ổn định."
+          - id: B
+            answer: "Key ổn định và phân biệt tenant, loại bản ghi"
+            explanation: "Đúng vì khóa có cấu trúc như `<tenantId>:<entityType>:<id>` vừa dễ đọc, dễ phân tách quyền/dữ liệu theo tenant vừa tránh va chạm key giữa các tenant hoặc loại entity."
+          - id: C
+            answer: "Một key chung cho mọi tenant trong cùng collection"
+            explanation: "Sai vì dùng chung một key trong cùng collection khiến các tenant ghi đè dữ liệu lên nhau."
+          - id: D
+            answer: "Chỉ dùng timestamp đến giây làm khóa duy nhất"
+            explanation: "Sai vì hai yêu cầu từ các tenant khác nhau trong cùng một giây sẽ tạo ra khóa trùng nhau và gây ghi đè."
+        correctAnswerId: B
+      - index: 6
+        question: "Nếu hai entity sử dụng cùng document ID trong một collection, hệ quả nào có thể gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SDK tự thêm hậu tố để lưu hai document khác nhau"
+            explanation: "Sai vì Couchbase SDK sử dụng nguyên giá trị key do ứng dụng cung cấp và không tự thêm hậu tố để tách bản ghi."
+          - id: B
+            answer: "Couchbase tự chuyển entity thứ hai sang scope mới"
+            explanation: "Sai vì Couchbase không tự động di chuyển document sang scope khác khi bị trùng ID."
+          - id: C
+            answer: "Cùng nhắm một document, dễ ghi đè hoặc xung đột"
+            explanation: "Đúng vì document key là duy nhất trong phạm vi một collection; hai entity dùng chung ID sẽ trỏ tới cùng một bản ghi, dẫn đến upsert ghi đè hoặc lỗi tồn tại/CAS conflict."
+          - id: D
+            answer: "Repository ghép cả hai thành hai record độc lập"
+            explanation: "Sai vì một key trong một collection chỉ tương ứng tối đa một document duy nhất tại một thời điểm."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "TTL, CAS và Optimistic Locking"
+    questions:
+      - index: 0
+        question: "TTL thường phù hợp với loại dữ liệu Couchbase nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu tạm thời cần tự hết hạn theo chính sách"
+            explanation: "Đúng vì Time-To-Live (TTL/expiry) lý tưởng cho session, OTP, cache tạm thời hoặc token ngắn hạn để Couchbase tự động vô hiệu hóa và thu hồi dung lượng."
+          - id: B
+            answer: "Dữ liệu cần tạo covering index cho mọi query"
+            explanation: "Sai vì nhu cầu dùng covering index liên quan đến tối ưu truy vấn SQL++, không quyết định việc dữ liệu có nên tự hết hạn hay không."
+          - id: C
+            answer: "Dữ liệu chỉ cập nhật bằng CAS và giữ lâu dài"
+            explanation: "Sai vì dữ liệu nghiệp vụ cần lưu giữ lâu dài không nên gắn TTL để tránh bị xóa tự động ngoài ý muốn."
+          - id: D
+            answer: "Dữ liệu cần bảo đảm read consistency mạnh"
+            explanation: "Sai vì TTL kiểm soát vòng đời hết hạn của document, không tạo ra mức độ nhất quán đọc mạnh hơn."
+        correctAnswerId: A
+      - index: 1
+        question: "Annotation @Expiry trong Spring Data Couchbase liên quan đến gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn index mặc định cho repository query theo ID"
+            explanation: "Sai vì truy vấn theo ID dùng dịch vụ KV và không liên quan đến annotation `@Expiry`."
+          - id: B
+            answer: "Thiết lập thời hạn tồn tại của document được lưu"
+            explanation: "Đúng vì `@Expiry` trên thuộc tính hoặc cấu hình trên `@Document` giúp chỉ định thời lượng sống (TTL) mà Spring Data truyền xuống Couchbase khi lưu document."
+          - id: C
+            answer: "Đánh dấu field cần so sánh CAS khi cập nhật"
+            explanation: "Sai vì kiểm tra CAS khi cập nhật sử dụng annotation `@Version` chứ không phải `@Expiry`."
+          - id: D
+            answer: "Chỉ định tên bucket truy xuất trong SQL++ query"
+            explanation: "Sai vì `@Expiry` không chỉ định tên bucket hay keyspace trong truy vấn SQL++."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi document đã hết hạn TTL, thao tác đọc hợp lệ thường thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "KV đọc được bản ghi nhưng SQL++ mặc định không đọc"
+            explanation: "Sai vì ngay cả khi trình dọn nền chưa xóa vật lý khỏi đĩa, KV lookup vẫn kiểm tra thời hạn và trả về DocumentNotFound ngay khi quá TTL."
+          - id: B
+            answer: "Không còn trả document như dữ liệu đang có hiệu lực"
+            explanation: "Đúng vì một khi vượt quá thời hạn expiry, Couchbase coi document đã hết hạn và các thao tác đọc thông thường (KV hay SQL++) không trả về bản ghi đó nữa."
+          - id: C
+            answer: "Document được phục hồi tự động từ bản sao gần nhất"
+            explanation: "Sai vì việc hết hạn TTL được đồng bộ sang các bản sao, không phục hồi ngược lại từ replica."
+          - id: D
+            answer: "Document vẫn trả nội dung nhưng metadata TTL bị xóa"
+            explanation: "Sai vì hết hạn TTL khiến document bị vô hiệu hóa hoàn toàn, không còn trả về nội dung cũ."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi update document đang có TTL, điều gì cần chủ động xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra thao tác ghi giữ hay đặt lại expiry"
+            explanation: "Đúng vì các thao tác replace/upsert hoặc SQL++ UPDATE mặc định có thể reset expiry về 0 (mất TTL) nếu không bật tùy chọn `preserveExpiry` hoặc truyền lại giá trị expiry."
+          - id: B
+            answer: "Mọi update đều giữ nguyên TTL bất kể loại API"
+            explanation: "Sai vì nhiều API ghi theo mặc định ghi đè expiry bằng 0 trừ khi chỉ định rõ giữ nguyên expiry."
+          - id: C
+            answer: "Mọi update sẽ xóa TTL theo mặc định ở mọi phiên bản"
+            explanation: "Sai vì ứng dụng hoàn toàn có thể cấu hình giữ nguyên expiry (`preserveExpiry`) hoặc gán lại TTL mới tùy theo API và phiên bản Couchbase."
+          - id: D
+            answer: "CAS token tự quyết định số giây TTL còn lại"
+            explanation: "Sai vì CAS là số phiên bản dùng chống ghi đè đồng thời, không lưu hay quyết định số giây TTL."
+        correctAnswerId: A
+      - index: 4
+        question: "CAS của Couchbase chủ yếu giúp xử lý vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo mọi SQL++ index đã cập nhật sau khi ghi"
+            explanation: "Sai vì CAS không liên quan đến tiến độ đồng bộ của chỉ mục SQL++ (điều đó thuộc scan consistency)."
+          - id: B
+            answer: "Phát hiện ghi đè dựa trên phiên bản document cũ"
+            explanation: "Đúng vì Compare-And-Swap (CAS) so sánh token phiên bản của document khi ghi với phiên bản hiện tại trên server để ngăn lỗi lost update khi nhiều client cập nhật đồng thời."
+          - id: C
+            answer: "Phân quyền đọc dữ liệu tại từng scope, collection"
+            explanation: "Sai vì phân quyền thuộc hệ thống RBAC của Couchbase, không dùng CAS."
+          - id: D
+            answer: "Phân trang truy vấn bằng thứ tự key tăng dần"
+            explanation: "Sai vì CAS là giá trị phiên bản thay đổi theo mutation, không dùng để phân trang theo key."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi Spring Data Couchbase entity dùng @Version, cơ chế nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cơ chế tự nâng phiên bản schema của bucket đã chọn"
+            explanation: "Sai vì Couchbase lưu JSON linh hoạt và `@Version` không nâng cấp schema cho bucket."
+          - id: B
+            answer: "Optimistic locking dựa trên giá trị CAS của document"
+            explanation: "Đúng vì Spring Data Couchbase ánh xạ giá trị CAS của document vào trường `@Version` (kiểu `long`/`Long`) để tự động kiểm tra và ném `OptimisticLockingFailureException` nếu bị xung đột."
+          - id: C
+            answer: "Định nghĩa secondary index ưu tiên cho truy vấn entity"
+            explanation: "Sai vì `@Version` không khai báo hay ưu tiên secondary index nào."
+          - id: D
+            answer: "Cơ chế expiry tự động sau một số lần cập nhật field"
+            explanation: "Sai vì `@Version` phục vụ kiểm soát đồng thời chứ không kích hoạt hết hạn document theo số lần sửa."
+        correctAnswerId: B
+      - index: 6
+        question: "Hai client đọc cùng một document rồi ghi với CAS cũ, tình huống nào xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai ghi thành công và tự merge khác biệt field"
+            explanation: "Sai vì Couchbase không tự hợp nhất (merge) các thay đổi ở cấp độ trường khi dùng replace kèm CAS."
+          - id: B
+            answer: "Couchbase tự tăng transaction ID của lần ghi sau"
+            explanation: "Sai vì thao tác ghi với CAS cũ bị từ chối ở tầng KV chứ server không tự đổi transaction ID để cho qua."
+          - id: C
+            answer: "Lần ghi sau có thể bị conflict vì CAS không khớp"
+            explanation: "Đúng vì lần ghi đầu tiên thành công sẽ làm CAS trên server đổi sang giá trị mới, nên lần ghi thứ hai gửi CAS cũ lên sẽ nhận lỗi CAS mismatch / optimistic locking conflict."
+          - id: D
+            answer: "Query Service chuyển lần ghi thứ hai thành INSERT"
+            explanation: "Sai vì kiểm tra CAS diễn ra ở KV Service và không tự động biến đổi lệnh cập nhật thành `INSERT`."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi bị optimistic-lock conflict, hướng xử lý nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry lại cùng CAS cũ liên tục đến khi ghi thành công"
+            explanation: "Sai vì gửi lại cùng giá trị CAS cũ đã lỗi sẽ tiếp tục thất bại mãi mãi."
+          - id: B
+            answer: "Đọc lại document mới, merge hoặc retry có giới hạn"
+            explanation: "Đúng vì cần đọc lại trạng thái và CAS mới nhất của document, áp dụng lại thay đổi nghiệp vụ hợp lệ rồi thử ghi lại với số lần retry tối đa và backoff."
+          - id: C
+            answer: "Bỏ kiểm tra CAS rồi ghi đè để loại trạng thái lỗi"
+            explanation: "Sai vì bỏ kiểm tra CAS sẽ gây mất dữ liệu cập nhật của client trước đó (lost update)."
+          - id: D
+            answer: "Tăng index replica để CAS cũ trở thành hợp lệ"
+            explanation: "Sai vì số lượng index replica hoàn toàn không ảnh hưởng đến tính hợp lệ của CAS ở KV Service."
+        correctAnswerId: B
+
+  - groupID: 6
+    groupName: "Giao dịch, Nhất quán và Durability"
+    questions:
+      - index: 0
+        question: "Khi nghiệp vụ cần cập nhật nhiều document như một đơn vị ACID, nên xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng tính năng transaction Couchbase khi phù hợp"
+            explanation: "Đúng vì Couchbase Distributed ACID Transactions (tích hợp trong SDK và `@Transactional` với `CouchbaseTransactionManager`) đảm bảo nhiều mutation trên nhiều document cùng commit hoặc rollback nguyên tử."
+          - id: B
+            answer: "Dùng chung một CAS token để khóa mọi document"
+            explanation: "Sai vì mỗi document có một CAS riêng biệt và CAS chỉ bảo vệ từng thao tác đơn lẻ trên một document, không tạo thành giao dịch nhiều document."
+          - id: C
+            answer: "Tạo primary index cho nhóm document cần cập nhật"
+            explanation: "Sai vì primary index chỉ phục vụ quét SQL++, không cung cấp cơ chế ACID cho nhiều document."
+          - id: D
+            answer: "Dùng TTL bằng không thay transaction nhiều document"
+            explanation: "Sai vì đặt TTL bằng 0 chỉ giữ document không tự hết hạn, hoàn toàn không liên quan đến tính nguyên tử ACID."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao transaction Couchbase không tự bao gồm HTTP call ra hệ thống ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi HTTP client mặc định tham gia commit KV transaction"
+            explanation: "Sai vì HTTP client thông thường không hỗ trợ giao thức commit phân tán với Couchbase transaction coordinator."
+          - id: B
+            answer: "CAS token tự hoàn tác request bên ngoài khi rollback"
+            explanation: "Sai vì CAS chỉ nằm trong Couchbase Data Service và không thể đảo ngược hiệu ứng của một HTTP request đã gửi ra ngoài."
+          - id: C
+            answer: "Query Service ghi lại response để compensation tự động"
+            explanation: "Sai vì Query Service không lưu log HTTP ngoài để tự sinh tác vụ bù trừ (compensation)."
+          - id: D
+            answer: "Transaction DB không rollback được side effect HTTP"
+            explanation: "Đúng vì ranh giới ACID của transaction Couchbase chỉ quản lý các document trong cluster Couchbase; lời gọi HTTP bên ngoài cần cơ chế bù trừ, saga hoặc outbox."
+        correctAnswerId: D
+      - index: 2
+        question: "Nếu logic transaction có thể được thực thi lại sau conflict, cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo order ID mới mỗi lần callback được thực thi lại"
+            explanation: "Sai vì tạo order ID mới ở mỗi lần thử lại khiến việc truy vết và kiểm soát trùng lặp bị phá vỡ."
+          - id: B
+            answer: "Gửi payment request một lần ở từng attempt transaction"
+            explanation: "Sai vì nếu transaction retry 3 lần do conflict, payment request bên ngoài sẽ bị gửi 3 lần và gây trừ tiền trùng."
+          - id: C
+            answer: "Bỏ business validation khi conflict để giảm lỗi retry"
+            explanation: "Sai vì bỏ qua bước kiểm tra nghiệp vụ khi chạy lại có thể làm dữ liệu lưu xuống vi phạm ràng buộc hợp lệ."
+          - id: D
+            answer: "Tránh side effect không idempotent khi retry callback"
+            explanation: "Đúng vì transaction lambda có thể chạy lại nhiều lần khi xung đột, nên bên trong callback chỉ nên thực hiện đọc/ghi Couchbase hoặc các thao tác thuần túy/idempotent."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao SQL++ có thể chưa thấy một KV mutation vừa thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "KV mutation chỉ tồn tại sau khi tạo primary index"
+            explanation: "Sai vì dữ liệu đã ghi thành công tại KV Service tồn tại ngay lập tức trong bộ nhớ Data node mà không cần primary index."
+          - id: B
+            answer: "SQL++ mặc định đọc snapshot của lần backup trước"
+            explanation: "Sai vì SQL++ truy vấn dữ liệu live trên cluster thông qua Index Service và Data Service, không đọc từ bản backup."
+          - id: C
+            answer: "Index SQL++ cập nhật không đồng bộ sau KV ghi"
+            explanation: "Đúng vì luồng DCP truyền thay đổi từ Data Service sang Index Service diễn ra bất đồng bộ (eventual), nên với scan consistency mặc định (`NOT_BOUNDED`), index có thể trễ một khoảng ngắn."
+          - id: D
+            answer: "Couchbase chỉ query document đã có CAS bằng không"
+            explanation: "Sai vì mọi document tồn tại đều có CAS khác 0 và không có điều kiện lọc CAS bằng 0 khi chạy SQL++."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi cần SQL++ đợi các index bắt kịp mutation hiện có, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Scan consistency REQUEST_PLUS với chi phí chờ phù hợp"
+            explanation: "Đúng vì `QueryScanConsistency.REQUEST_PLUS` buộc Index Service đồng bộ tới timestamp mutation mới nhất trước khi quét, đảm bảo đọc thấy dữ liệu mới ghi nhưng đánh đổi bằng độ trễ chờ."
+          - id: B
+            answer: "Tắt secondary index để mỗi SELECT đọc KV trực tiếp"
+            explanation: "Sai vì tắt secondary index khiến câu SELECT không chạy được hoặc phải phụ thuộc vào primary index chậm chạp."
+          - id: C
+            answer: "Dùng CAS của document làm giá trị tham số OFFSET"
+            explanation: "Sai vì CAS không liên quan đến tham số phân trang `OFFSET` hay độ mới của index."
+          - id: D
+            answer: "Đặt expiry về zero cho toàn bộ document được query"
+            explanation: "Sai vì thay đổi expiry không làm thay đổi cơ chế đồng bộ bất đồng bộ giữa Data Service và Index Service."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi đã biết document ID và muốn tránh độ trễ cập nhật index, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng SQL++ qua primary index rồi lọc ID trong Java"
+            explanation: "Sai vì cách này vừa chậm do quét primary index vừa vẫn chịu độ trễ cập nhật của Index Service."
+          - id: B
+            answer: "Đọc bằng KV theo ID thay cho SQL++ lọc theo field"
+            explanation: "Đúng vì KV lookup đọc trực tiếp từ active vBucket trên Data Service, cho độ nhất quán đọc ngay lập tức (read-your-own-writes) mà không cần chờ cập nhật index."
+          - id: C
+            answer: "Tạo composite index riêng cho mỗi document key mới"
+            explanation: "Sai vì không thể và không cần tạo index cho từng document key."
+          - id: D
+            answer: "Dùng SQL++ có OFFSET bằng không để bỏ qua index"
+            explanation: "Sai vì `OFFSET 0` không khiến câu SQL++ bỏ qua Index Service."
+        correctAnswerId: B
+      - index: 6
+        question: "Durability level của một thao tác ghi Couchbase nói về điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mức xác nhận ghi tới replica hoặc vùng lưu trữ"
+            explanation: "Đúng vì `DurabilityLevel` (như `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, `PERSIST_TO_MAJORITY`) quy định thao tác ghi phải được sao chép vào RAM replica và/hoặc ghi xuống đĩa trước khi trả về thành công."
+          - id: B
+            answer: "Mức đồng bộ cập nhật secondary index của SQL++"
+            explanation: "Sai vì độ mới của secondary index khi đọc được điều khiển bởi `QueryScanConsistency`, không phải `DurabilityLevel`."
+          - id: C
+            answer: "Số lần retry của optimistic locking khi conflict"
+            explanation: "Sai vì số lần retry khi xung đột CAS do logic phía ứng dụng quyết định, không phải tham số durability của Couchbase."
+          - id: D
+            answer: "Thứ tự ưu tiên Query Service và KV Service"
+            explanation: "Sai vì durability level áp dụng cho độ bền của thao tác mutation trên các Data node, không xếp thứ tự ưu tiên giữa các service."
+        correctAnswerId: A
+
+  - groupID: 7
+    groupName: "Reactive API, Kiểm thử và Vận hành"
+    questions:
+      - index: 0
+        question: "ReactiveCouchbaseRepository thường dùng Mono cho kiểu kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luồng nhiều document luôn được trả qua một subscription"
+            explanation: "Sai vì luồng phát từ 0 đến N phần tử trong Project Reactor được biểu diễn bằng `Flux<T>`, không phải `Mono<T>`."
+          - id: B
+            answer: "Danh sách entity đã lấy xong bằng blocking JDBC"
+            explanation: "Sai vì Couchbase không dùng JDBC và `ReactiveCouchbaseRepository` hoạt động theo mô hình bất đồng bộ non-blocking trên Netty/Reactor."
+          - id: C
+            answer: "Kết quả không quá một entity theo cách bất đồng bộ"
+            explanation: "Đúng vì `Mono<T>` đại diện cho nguồn phát bất đồng bộ chứa 0 hoặc 1 phần tử (như `findById`, `save`, `count` trả về `Mono<Long>`)."
+          - id: D
+            answer: "Đối tượng transaction chứa tất cả entity trong scope"
+            explanation: "Sai vì `Mono` là Reactive Streams publisher cho kết quả thao tác chứ không phải container giao dịch chứa toàn bộ scope."
+        correctAnswerId: C
+      - index: 1
+        question: "Với truy vấn reactive trả về nhiều document, kiểu kết quả phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mono chỉ có một document và bỏ các bản ghi còn lại"
+            explanation: "Sai vì `Mono` chỉ phát tối đa 1 phần tử nên không phù hợp để stream nhiều bản ghi kết quả."
+          - id: B
+            answer: "Optional chờ Query Service bằng một lời gọi blocking"
+            explanation: "Sai vì `Optional` là kiểu đồng bộ cho tối đa 1 giá trị, không phù hợp với truy vấn reactive trả nhiều phần tử."
+          - id: C
+            answer: "Flux phát nhiều phần tử theo luồng bất đồng bộ"
+            explanation: "Đúng vì `Flux<T>` trong Project Reactor hỗ trợ phát từ 0 đến N document bất đồng bộ kèm cơ chế backpressure."
+          - id: D
+            answer: "List tạo sẵn và trả đồng bộ qua Repository<T,ID>"
+            explanation: "Sai vì trả về `List<T>` là mô hình blocking đồng bộ, làm mất lợi thế non-blocking của reactive pipeline."
+        correctAnswerId: C
+      - index: 2
+        question: "Vì sao tránh block() trong pipeline WebFlux gọi Couchbase reactive?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không chiếm event-loop thread chờ I/O hoàn tất"
+            explanation: "Đúng vì gọi `.block()` trên event-loop thread của Netty làm nghẽn toàn bộ luồng xử lý request đồng thời (thậm chí gây `IllegalStateException` trên thread non-blocking của Reactor)."
+          - id: B
+            answer: "Block khiến CAS tự reset cho mọi document được đọc"
+            explanation: "Sai vì `.block()` là thao tác chờ đồng bộ phía client Java, không tác động tới giá trị CAS trên Couchbase server."
+          - id: C
+            answer: "Block tự mở transaction mới mỗi lần subscribe lại"
+            explanation: "Sai vì `.block()` chỉ subscribe và khóa thread hiện tại chờ tín hiệu hoàn tất chứ không tự mở transaction."
+          - id: D
+            answer: "Block làm SDK chuyển query sang KV dù cần SQL++"
+            explanation: "Sai vì cách gọi `.block()` không thay đổi việc câu lệnh chạy qua Query Service hay KV Service."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi Couchbase có dấu hiệu quá tải, hướng vận hành nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi retry không giới hạn để tận dụng hết connection"
+            explanation: "Sai vì retry không giới hạn khi cluster đang quá tải sẽ tạo bão request (retry storm) làm sập hệ thống nhanh hơn."
+          - id: B
+            answer: "Tăng timeout vô hạn để tránh lỗi trả về client"
+            explanation: "Sai vì timeout vô hạn làm kẹt toàn bộ thread/connection chờ đợi, khiến lỗi lan rộng sang các dịch vụ khác."
+          - id: C
+            answer: "Bỏ giới hạn số query đồng thời để tăng throughput"
+            explanation: "Sai vì đẩy không giới hạn query đồng thời vào một cluster đang quá tải chỉ làm tăng hàng đợi và độ trễ."
+          - id: D
+            answer: "Giới hạn concurrent calls, timeout và retry có backoff"
+            explanation: "Đúng vì kết hợp bulkhead/giới hạn đồng thời, timeout hợp lý và retry giới hạn có backoff giúp bảo vệ cluster hồi phục và tránh sụp đổ dây chuyền."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi kiểm thử repository query theo field, cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mock mỗi getById là đủ cho mọi repository query khác"
+            explanation: "Sai vì mock `getById` không kiểm chứng được cú pháp SQL++, ánh xạ field JSON hay sự tồn tại của secondary index."
+          - id: B
+            answer: "SQL++ và index thực sự chạy đúng với dữ liệu kiểm thử"
+            explanation: "Đúng vì chạy integration test (như dùng Testcontainers Couchbase) giúp xác nhận câu lệnh SQL++, tên scope/collection, index cần thiết và dữ liệu trả về hoạt động chính xác."
+          - id: C
+            answer: "Chỉ kiểm tra bean repository được khởi tạo không lỗi"
+            explanation: "Sai vì bean khởi tạo thành công chưa chứng minh được index tồn tại hay câu SQL++ thực thi đúng trên dữ liệu thực."
+          - id: D
+            answer: "Chỉ đo thời gian build JAR thay cho thời gian SQL++"
+            explanation: "Sai vì thời gian build JAR không phản ánh tính đúng đắn hay hiệu năng của truy vấn SQL++ lúc chạy."
+        correctAnswerId: B
+      - index: 5
+        question: "Để vận hành kết nối Couchbase an toàn, nên áp dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng quyền administrator cho mọi ứng dụng để tránh 403"
+            explanation: "Sai vì cấp quyền quản trị toàn cluster cho ứng dụng nghiệp vụ vi phạm nguyên tắc least privilege và làm tăng rủi ro bảo mật."
+          - id: B
+            answer: "Ghi credential và query input vào log INFO khi lỗi"
+            explanation: "Sai vì ghi mật khẩu và dữ liệu đầu vào nhạy cảm ra log tạo nguy cơ rò rỉ thông tin nghiêm trọng."
+          - id: C
+            answer: "Quyền tối thiểu theo bucket/scope và quan sát lỗi, latency"
+            explanation: "Đúng vì giới hạn RBAC theo đúng bucket/scope/collection mà service cần kết hợp giám sát độ trễ KV/SQL++, tỉ lệ lỗi và timeout giúp vận hành an toàn và dễ chẩn đoán."
+          - id: D
+            answer: "Gắn document key chứa thông tin cá nhân làm metric tag"
+            explanation: "Sai vì đưa document key hoặc PII vào nhãn metric vừa gây bùng nổ cardinality vừa làm rò rỉ dữ liệu cá nhân."
+        correctAnswerId: C

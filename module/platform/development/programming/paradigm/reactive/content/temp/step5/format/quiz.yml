@@ -1,0 +1,880 @@
+quiz:
+- groupID: 1
+  groupName: Reactive Streams, tín hiệu và nguồn Cold/Hot
+  questions:
+  - index: 0
+    question: Mục tiêu của mô hình reactive khi xử lý luồng sự kiện là gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Buộc mọi tác vụ chạy tuần tự trên một thread cố định
+      explanation: 'Sai. Chạy tuần tự mọi tác vụ trên một thread cố định sẽ tạo nút thắt cổ chai khi gặp I/O hoặc lưu lượng cao, trái với khả năng co giãn bất đồng bộ của mô hình reactive.'
+    - id: B
+      answer: Xử lý tín hiệu sự kiện bằng pipeline bất đồng bộ
+      explanation: 'Đúng. Lập trình reactive xây dựng các đường ống xử lý tín hiệu bất đồng bộ, hướng sự kiện (event-driven) và có kiểm soát backpressure để tận dụng tài nguyên hiệu quả.'
+    - id: C
+      answer: Biến mọi phép đọc I/O thành thao tác đồng bộ chặn luồng
+      explanation: 'Sai. Chặn luồng khi đọc I/O lãng phí thread trong lúc chờ dữ liệu; mô hình reactive ưu tiên I/O bất đồng bộ không chặn (non-blocking).'
+    - id: D
+      answer: Hoãn mọi phép tính cho tới khi chương trình kết thúc
+      explanation: 'Sai. Dòng sự kiện được xử lý liên tục khi tín hiệu tới chứ không dồn lại chờ đến lúc kết thúc chương trình.'
+    correctAnswerId: B
+  - index: 1
+    question: Trong Reactive Streams, giao diện `Publisher<T>` cung cấp thao tác cốt lõi nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Cho `Subscriber` đăng ký nhận các tín hiệu từ nguồn
+      explanation: 'Đúng. Giao diện `Publisher<T>` định nghĩa duy nhất phương thức `subscribe(Subscriber<? super T> s)` để cho phép Subscriber đăng ký nhận chuỗi tín hiệu từ nguồn.'
+    - id: B
+      answer: Trả ngay một danh sách chứa mọi giá trị đã phát
+      explanation: 'Sai. Publisher đại diện cho luồng phát tín hiệu bất đồng bộ tiềm năng (có thể vô hạn), không trả về ngay một List chứa sẵn toàn bộ giá trị.'
+    - id: C
+      answer: Chỉ cho phép đọc dữ liệu sau khi stream hoàn tất
+      explanation: 'Sai. Dữ liệu được đẩy tới Subscriber qua `onNext` ngay trong khi stream đang hoạt động, không phải đợi stream hoàn tất mới đọc.'
+    - id: D
+      answer: Tự chọn số thread thực thi mọi tác vụ trong pipeline
+      explanation: 'Sai. `Publisher<T>` chỉ định nghĩa hợp đồng đăng ký; việc chọn thread thực thi thuộc về cấu hình Scheduler hoặc cơ chế nội tại của implementation cụ thể.'
+    correctAnswerId: A
+  - index: 2
+    question: Trong hợp đồng Reactive Streams, `onSubscribe` cung cấp cho subscriber thứ gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Một `Iterator` tự đọc hết dữ liệu không cần demand
+      explanation: 'Sai. Reactive Streams hoạt động theo cơ chế đẩy có điều tiết (push-pull hybrid) qua `Subscription`, không truyền `Iterator` kéo trực tiếp bỏ qua demand.'
+    - id: B
+      answer: Một `Scheduler` để chỉ định thread xử lý tín hiệu
+      explanation: 'Sai. `onSubscribe` nhận tham số `Subscription`, không nhận `Scheduler` của thư viện cụ thể.'
+    - id: C
+      answer: '`Subscription` để điều khiển demand và hủy'
+      explanation: 'Đúng. Khi đăng ký thành công, Publisher gọi `Subscriber.onSubscribe(Subscription)` để trao đối tượng `Subscription`, giúp Subscriber gọi `request(n)` báo nhu cầu hoặc `cancel()` để hủy.'
+    - id: D
+      answer: Một `CompletableFuture` chứa toàn bộ kết quả cuối
+      explanation: 'Sai. `CompletableFuture` đại diện cho một kết quả đơn lẻ, còn hợp đồng Reactive Streams dùng `Subscription` để điều tiết luồng nhiều phần tử.'
+    correctAnswerId: C
+  - index: 3
+    question: Ý nghĩa của `Subscription.request(n)` với `n > 0` là gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Buộc producer phát đúng `n` phần tử ngay lập tức
+      explanation: 'Sai. `request(n)` thông báo sức chứa tối đa hiện tại chứ không ép Publisher phải phát ngay đủ `n` phần tử tức thì nếu nguồn chưa có sẵn dữ liệu.'
+    - id: B
+      answer: Yêu cầu chạy đồng thời đúng `n` worker cho subscriber
+      explanation: 'Sai. Tham số `n` là số lượng phần tử dữ liệu yêu cầu (demand), không phải số lượng worker thread.'
+    - id: C
+      answer: Thông báo nhu cầu nhận thêm tối đa `n` phần tử
+      explanation: 'Đúng. Theo đặc tả Reactive Streams, `request(n)` cộng thêm `n` vào tổng demand hiện có, cho phép Publisher gửi tối đa số tín hiệu `onNext` tương ứng.'
+    - id: D
+      answer: Đặt giới hạn cố định cho mọi đăng ký trong tương lai
+      explanation: 'Sai. Demand gắn với từng `Subscription` riêng lẻ và có thể được cộng dồn qua nhiều lần gọi `request(...)`, không áp dụng chung cho các lần đăng ký khác.'
+    correctAnswerId: C
+  - index: 4
+    question: Theo Reactive Streams, yêu cầu `request(0)` nên dẫn đến điều gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Đặt demand về không và xóa dữ liệu đã nhận trước đó
+      explanation: 'Sai. `request(0)` không làm mất hay xóa dữ liệu đã nhận trước đó; nó vi phạm quy tắc `n <= 0` của đặc tả.'
+    - id: B
+      answer: Hoàn thành bình thường mà không gửi thêm dữ liệu nào
+      explanation: 'Sai. Một yêu cầu demand không hợp lệ (`n <= 0`) không dẫn tới hoàn thành bình thường.'
+    - id: C
+      answer: Tạm dừng vô thời hạn nhưng không phát tín hiệu lỗi
+      explanation: 'Sai. Đặc tả Reactive Streams quy định rõ ràng phải báo lỗi với `n <= 0` thay vì im lặng tạm dừng.'
+    - id: D
+      answer: Phát tín hiệu lỗi do số phần tử yêu cầu không hợp lệ
+      explanation: 'Đúng. Quy tắc 3.9 của Reactive Streams yêu cầu nếu `request(n)` nhận `n <= 0` thì phải phát tín hiệu `onError` kèm `IllegalArgumentException`.'
+    correctAnswerId: D
+  - index: 5
+    question: Khi chưa có đủ demand, `Publisher` tuân thủ Reactive Streams phải làm gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Tự gửi dữ liệu rồi để subscriber bỏ phần vượt giới hạn
+      explanation: 'Sai. Phát vượt demand rồi đẩy phần xử lý loại bỏ cho Subscriber là vi phạm hợp đồng backpressure của Reactive Streams.'
+    - id: B
+      answer: Chuyển mọi tín hiệu `onNext` thành `onComplete` sớm
+      explanation: 'Sai. Thiếu demand không có nghĩa là stream đã kết thúc; Publisher không được tự ý biến `onNext` thành `onComplete` sớm.'
+    - id: C
+      answer: Không gửi số tín hiệu `onNext` vượt quá tổng demand
+      explanation: 'Đúng. Quy tắc 1.1 của đặc tả bắt buộc tổng số tín hiệu `onNext` gửi cho Subscriber không bao giờ được vượt quá tổng lượng demand mà Subscriber đã yêu cầu qua `Subscription.request`.'
+    - id: D
+      answer: Buộc subscriber tăng demand bằng một thread phụ mới
+      explanation: 'Sai. Publisher không thể tự ý tăng demand thay cho Subscriber hoặc ép Subscriber gọi `request` trên thread khác.'
+    correctAnswerId: C
+  - index: 6
+    question: Sau `onComplete`, một Publisher hợp lệ có thể phát tiếp tín hiệu nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Không phát thêm `onNext` hay tín hiệu kết thúc khác
+      explanation: 'Đúng. `onComplete` là tín hiệu kết thúc (terminal signal); theo đặc tả Reactive Streams, sau `onComplete` hoặc `onError`, Publisher không được phát thêm bất kỳ `onNext`, `onError` hay `onComplete` nào nữa.'
+    - id: B
+      answer: Phát `onError` để xác nhận lần hoàn thành trước đó
+      explanation: 'Sai. Không được phép phát `onError` sau khi đã phát `onComplete`, vì mỗi Subscription chỉ có tối đa một tín hiệu kết thúc.'
+    - id: C
+      answer: Phát thêm một `onSubscribe` trên cùng subscription
+      explanation: 'Sai. `onSubscribe` chỉ được gọi một lần duy nhất cho một `Subscriber` trước các tín hiệu khác, không gọi lại sau `onComplete`.'
+    - id: D
+      answer: Tiếp tục `onNext` nếu subscriber còn demand chưa dùng
+      explanation: 'Sai. Ngay cả khi còn demand chưa dùng, khi stream đã phát `onComplete` thì hoàn toàn không thể phát thêm `onNext`.'
+    correctAnswerId: A
+  - index: 7
+    question: Khi subscriber gọi `Subscription.cancel()`, tác dụng mong muốn là gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Đảm bảo xóa sạch mọi tác dụng phụ đã xảy ra trước đó
+      explanation: 'Sai. `cancel()` chỉ yêu cầu dừng phát tín hiệu tiếp theo và giải phóng tài nguyên, không thể hoàn tác các tác dụng phụ đã thực thi trước đó.'
+    - id: B
+      answer: Phát `onComplete` ngay cho mọi subscriber khác của nguồn
+      explanation: 'Sai. Hủy một `Subscription` chỉ ảnh hưởng đến đăng ký của chính Subscriber đó, không tự động kết thúc luồng của các Subscriber khác.'
+    - id: C
+      answer: Yêu cầu ngừng phát; tín hiệu đang đua vẫn có thể tới
+      explanation: 'Đúng. `cancel()` báo hiệu cho Publisher ngừng gửi tín hiệu càng sớm càng tốt và dọn dẹp tài nguyên; tuy nhiên do bất đồng bộ hoặc race condition, một vài tín hiệu đang trên đường truyền (in-flight) vẫn có thể đến nơi.'
+    - id: D
+      answer: Đặt demand về vô hạn để xả toàn bộ phần tử còn lại
+      explanation: 'Sai. Đặt demand về vô hạn (`Long.MAX_VALUE`) là yêu cầu xả toàn bộ dữ liệu không giới hạn, ngược hoàn toàn với hành động hủy.'
+    correctAnswerId: C
+  - index: 8
+    question: Nếu Publisher phát `onError`, hợp đồng tín hiệu yêu cầu điều gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Tự đăng ký lại Subscriber và tiếp tục luồng ban đầu
+      explanation: 'Sai. Publisher không tự động đăng ký lại Subscriber sau `onError`; nếu muốn thử lại phải dùng toán tử như `retry` bọc bên ngoài.'
+    - id: B
+      answer: Xem đó là tín hiệu kết thúc, không phát `onComplete` sau
+      explanation: 'Đúng. `onError` là một tín hiệu kết thúc (terminal signal), do đó Subscription kết thúc ngay lập tức và Publisher không được phát thêm `onComplete` hay `onNext` phía sau.'
+    - id: C
+      answer: Phát `onComplete` ngay sau lỗi để xác nhận đã xử lý
+      explanation: 'Sai. `onError` và `onComplete` là hai tín hiệu kết thúc loại trừ lẫn nhau; không bao giờ phát cả hai trên cùng một Subscription.'
+    - id: D
+      answer: Đổi lỗi thành một phần tử thông thường ở lần `onNext` kế
+      explanation: 'Sai. Lỗi được truyền qua kênh tín hiệu riêng `onError(Throwable)`, không biến thành dữ liệu thông thường trong `onNext` trừ khi có toán tử xử lý lỗi chuyển đổi.'
+    correctAnswerId: B
+  - index: 9
+    question: Trong Reactive Streams, `Processor<T,R>` kết hợp vai trò nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Vừa là `Publisher<T>`, vừa là `ExecutorService`
+      explanation: 'Sai. `Processor<T,R>` kế thừa từ `Subscriber<T>` và `Publisher<R>`, không kế thừa `ExecutorService`.'
+    - id: B
+      answer: Vừa là `Subscription`, vừa là `Scheduler` của JVM
+      explanation: 'Sai. `Processor` là thành phần trung gian truyền và biến đổi tín hiệu, không phải `Subscription` hay `Scheduler`.'
+    - id: C
+      answer: Vừa là `Subscriber<T>`, vừa là `Publisher<R>`
+      explanation: 'Đúng. `Processor<T,R>` mở rộng đồng thời cả `Subscriber<T>` và `Publisher<R>`, đóng vai trò một giai đoạn xử lý trung gian nhận đầu vào kiểu `T` và phát đầu ra kiểu `R` tuân thủ cả hai hợp đồng.'
+    - id: D
+      answer: Vừa là `Subscriber<R>`, vừa là `ThreadFactory`
+      explanation: 'Sai. Khai báo chuẩn của `Processor<T,R>` là `Subscriber<T>` ở đầu vào và `Publisher<R>` ở đầu ra, không liên quan `ThreadFactory`.'
+    correctAnswerId: C
+  - index: 10
+    question: Đặc điểm của một nguồn cold trong lập trình reactive là gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Mọi subscriber đều bắt buộc nhận đúng một nguồn phát chung
+      explanation: 'Sai. Chia sẻ một nguồn phát duy nhất đang chạy sẵn cho mọi Subscriber là đặc điểm của nguồn hot, không phải cold.'
+    - id: B
+      answer: Nguồn tự chạy trước lúc tồn tại subscriber đầu tiên
+      explanation: 'Sai. Nguồn cold ở trạng thái thụ động cho tới khi có Subscriber gọi `subscribe()`, không tự chạy trước đó.'
+    - id: C
+      answer: Mỗi subscription có thể kích hoạt việc tạo dữ liệu riêng
+      explanation: 'Đúng. Với nguồn cold, dữ liệu chỉ được tạo ra khi có Subscriber đăng ký và mỗi subscription mới thường khởi chạy lại quá trình tạo dữ liệu độc lập cho riêng mình.'
+    - id: D
+      answer: Subscriber mới chỉ có thể nhận dữ liệu sau cùng đã phát
+      explanation: 'Sai. Khi subscribe vào nguồn cold, Subscriber mới thường nhận được chuỗi dữ liệu từ đầu chứ không chỉ phần cuối đang phát dở.'
+    correctAnswerId: C
+  - index: 11
+    question: Nguồn hot khác nguồn cold ở điểm nào thường gặp?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Mọi subscriber đều nhận đầy đủ dữ liệu lịch sử của nguồn
+      explanation: 'Sai. Nguồn hot (như sự kiện chuột, giá chứng khoán trực tiếp) thường chỉ phát các sự kiện xảy ra sau thời điểm Subscriber tham gia, không mặc định phát lại toàn bộ lịch sử.'
+    - id: B
+      answer: Nguồn có thể phát độc lập với thời điểm subscriber tham gia
+      explanation: 'Đúng. Nguồn hot có thể phát sinh dữ liệu độc lập bất kể có Subscriber nào đang lắng nghe hay chưa, nên Subscriber đến sau có thể bỏ lỡ các tín hiệu trước đó.'
+    - id: C
+      answer: Nguồn chỉ phát sau khi subscriber gọi `block()` để nhận
+      explanation: 'Sai. Nguồn reactive không yêu cầu gọi `block()` để phát dữ liệu; `block()` chỉ là hàm chặn lấy kết quả đồng bộ.'
+    - id: D
+      answer: Mỗi lần subscribe luôn chạy lại toàn bộ phép tính từ đầu
+      explanation: 'Sai. Chạy lại phép tính từ đầu cho mỗi lần subscribe là hành vi đặc trưng của nguồn cold.'
+    correctAnswerId: B
+- groupID: 2
+  groupName: Mono, Flux và các toán tử biến đổi, kết hợp
+  questions:
+  - index: 0
+    question: Trong Project Reactor, `Mono<T>` biểu diễn số phần tử kết quả nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Có thể hoàn tất với không hoặc một giá trị kiểu `T`
+      explanation: 'Đúng. `Mono<T>` là một `Publisher` đặc biệt chỉ phát tối đa một phần tử: hoàn tất với 0 giá trị (`onComplete` ngay) hoặc 1 giá trị (`onNext` rồi `onComplete`), hoặc kết thúc bằng `onError`.'
+    - id: B
+      answer: Bắt buộc phát đúng một giá trị rồi mới được hoàn tất
+      explanation: 'Sai. `Mono<T>` có thể hoàn tất rỗng (`Mono.empty()`) mà không cần phát giá trị nào.'
+    - id: C
+      answer: Bắt buộc phát từ hai giá trị trở lên trước khi hoàn tất
+      explanation: 'Sai. Nếu cần phát từ hai giá trị trở lên, phải dùng `Flux<T>` thay cho `Mono<T>`.'
+    - id: D
+      answer: Có thể phát vô hạn giá trị khác nhau qua cùng subscription
+      explanation: 'Sai. Phát vô hạn giá trị là vai trò của `Flux<T>`, không phải `Mono<T>`.'
+    correctAnswerId: A
+  - index: 1
+    question: Trong Project Reactor, `Flux<T>` thường được dùng cho trường hợp nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Luồng có thể phát không, một hoặc nhiều phần tử kiểu `T`
+      explanation: 'Đúng. `Flux<T>` biểu diễn một luồng phản ứng phát từ 0 đến N (có thể vô hạn) phần tử kiểu `T`, kết thúc bằng `onComplete` hoặc `onError`.'
+    - id: B
+      answer: Chỉ đại diện cho một tín hiệu lỗi mà không có phần tử dữ liệu
+      explanation: 'Sai. `Flux<T>` dùng để phát chuỗi phần tử dữ liệu bất đồng bộ; tín hiệu lỗi chỉ là một trong các trạng thái kết thúc có thể xảy ra.'
+    - id: C
+      answer: Chỉ tạo nguồn đồng bộ từ mảng, không hỗ trợ sự kiện bất đồng bộ
+      explanation: 'Sai. `Flux` hỗ trợ mạnh mẽ các nguồn sự kiện bất đồng bộ, stream dữ liệu vô hạn và kết hợp nhiều nguồn, không chỉ đọc mảng đồng bộ.'
+    - id: D
+      answer: Chỉ một kết quả duy nhất được cung cấp theo dạng blocking
+      explanation: 'Sai. Một kết quả đơn lẻ là mục đích của `Mono<T>`, và `Flux` được thiết kế cho xử lý non-blocking chứ không phải dạng blocking.'
+    correctAnswerId: A
+  - index: 2
+    question: Trong `Mono.just(compute())`, khi nào `compute()` được thực thi?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Chỉ khi một terminal operator hoàn tất và trả về giá trị
+      explanation: 'Sai. `compute()` là đối số truyền cho `Mono.just(...)` nên được Java tính giá trị trước khi phương thức `just` được gọi, không đợi đến lúc terminal operator hoàn tất.'
+    - id: B
+      answer: Chỉ sau khi subscriber gọi `request(1)` lần đầu tiên
+      explanation: 'Sai. Giá trị đã được tính xong ngay ở thời điểm lắp ráp pipeline (assembly time), trước khi có bất kỳ `subscribe` hay `request(1)` nào.'
+    - id: C
+      answer: Khi đánh giá lời gọi `Mono.just(...)`, trước subscription
+      explanation: 'Đúng. Trong Java, biểu thức đối số của lời gọi phương thức `Mono.just(compute())` được đánh giá ngay (eager) tại assembly time trước cả khi có Subscriber đăng ký.'
+    - id: D
+      answer: Mỗi lần có subscriber mới đăng ký vào Mono hiện có
+      explanation: 'Sai. Vì giá trị đã được cố định trong đối tượng `Mono` ngay khi `just` chạy, các Subscriber sau sẽ nhận lại đúng giá trị đã tính sẵn đó mà không gọi lại `compute()`.'
+    correctAnswerId: C
+  - index: 3
+    question: Khi dùng `Mono.defer(() -> createMono())`, điều gì được trì hoãn?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Việc gọi supplier để tạo Mono tới lúc có subscription
+      explanation: 'Đúng. `Mono.defer` trì hoãn việc gọi lambda `Supplier` tạo `Mono` cho tới thời điểm `subscribe()`, giúp mỗi Subscriber mới nhận được một `Mono` mới đánh giá lười (lazy).'
+    - id: B
+      answer: Việc đóng scheduler cho đến khi toàn bộ ứng dụng dừng
+      explanation: 'Sai. `defer` chỉ trì hoãn việc khởi tạo Publisher nguồn, không liên quan đến vòng đời tắt Scheduler.'
+    - id: C
+      answer: Việc kiểm tra lỗi biên dịch của supplier tới lúc runtime
+      explanation: 'Sai. Kiểu trả về và tính hợp lệ cú pháp của lambda vẫn được trình biên dịch Java kiểm tra tại compile time.'
+    - id: D
+      answer: Việc gửi `onSubscribe` đến sau khi mọi dữ liệu được phát
+      explanation: 'Sai. Khi có Subscriber đăng ký, `onSubscribe` vẫn được phát trước dữ liệu theo đúng hợp đồng Reactive Streams.'
+    correctAnswerId: A
+  - index: 4
+    question: Toán tử `map(f)` trên `Flux<T>` thực hiện vai trò nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Biến đổi từng phần tử thành một giá trị qua hàm `f`
+      explanation: 'Đúng. `map(f)` áp dụng hàm đồng bộ `f` từ `T -> R` lên từng phần tử `onNext` đi qua và phát phần tử đã chuyển đổi xuống downstream.'
+    - id: B
+      answer: Đổi tín hiệu hoàn tất thành một lỗi để retry pipeline
+      explanation: 'Sai. `map` biến đổi dữ liệu bình thường, không chuyển tín hiệu hoàn tất thành lỗi để kích hoạt retry.'
+    - id: C
+      answer: Ghép các Publisher con đồng thời thành một luồng mới
+      explanation: 'Sai. Ghép các Publisher con bất đồng bộ làm phẳng thành một luồng là chức năng của `flatMap`, không phải `map`.'
+    - id: D
+      answer: Lọc các phần tử dựa trên kết quả boolean của hàm `f`
+      explanation: 'Sai. Lọc phần tử dựa trên predicate boolean là vai trò của `filter`, còn `map` biến đổi giá trị theo tỷ lệ 1-1.'
+    correctAnswerId: A
+  - index: 5
+    question: Khi dùng `flatMap(f)` với các Publisher con bất đồng bộ, điều gì đúng?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Bảo đảm mỗi Publisher con hoàn thành theo thứ tự nguồn
+      explanation: 'Sai. `flatMap` đăng ký đồng thời các Publisher con (tối đa theo concurrency) nên phần tử từ nguồn con hoàn thành nhanh hơn có thể phát xuống trước, không giữ thứ tự nguồn.'
+    - id: B
+      answer: Chỉ nhận phần tử cuối của mỗi Publisher con được tạo
+      explanation: 'Sai. `flatMap` phát tất cả các phần tử do từng Publisher con sinh ra chứ không chỉ lấy phần tử cuối cùng.'
+    - id: C
+      answer: Buộc mọi Publisher con chạy trên cùng một thread gọi
+      explanation: 'Sai. Mỗi Publisher con vẫn có thể chạy trên Scheduler riêng của nó chứ không bị ép chạy trên thread gọi.'
+    - id: D
+      answer: Có thể ghép đồng thời và thay đổi thứ tự giá trị nhận
+      explanation: 'Đúng. `flatMap` chủ động đăng ký song song nhiều Publisher con và trộn (merge) các tín hiệu `onNext` ngay khi chúng tới, do đó thứ tự đầu ra có thể xen kẽ khác với thứ tự phần tử nguồn.'
+    correctAnswerId: D
+  - index: 6
+    question: Điểm khác của `concatMap(f)` so với `flatMap(f)` thường là gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Giữ duy nhất luồng con mới nhất và hủy luồng trước
+      explanation: 'Sai. Giữ luồng con mới nhất và hủy luồng trước là hành vi của `switchMap`, không phải `concatMap`.'
+    - id: B
+      answer: Bỏ qua mọi lỗi từ luồng con và tự động tiếp tục
+      explanation: 'Sai. Theo mặc định, lỗi từ một luồng con vẫn truyền xuống làm lỗi pipeline (trừ khi dùng biến thể delayError hoặc xử lý lỗi riêng).'
+    - id: C
+      answer: Xử lý luồng con lần lượt, duy trì thứ tự nguồn
+      explanation: 'Đúng. `concatMap` đợi Publisher con hiện tại phát `onComplete` rồi mới đăng ký Publisher con tiếp theo, nhờ vậy bảo toàn nghiêm ngặt thứ tự của nguồn đầu vào.'
+    - id: D
+      answer: Chạy mọi luồng con đồng thời rồi sắp xếp kết quả
+      explanation: 'Sai. `concatMap` xử lý tuần tự từng Publisher con một chứ không chạy đồng thời tất cả rồi sắp xếp lại.'
+    correctAnswerId: C
+  - index: 7
+    question: '`switchMap(f)` xử lý các Publisher con thế nào khi nguồn phát giá trị mới?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Chỉ chọn Publisher con đầu và bỏ mọi giá trị nguồn sau
+      explanation: 'Sai. `switchMap` không bỏ qua các giá trị nguồn về sau; ngược lại, nó luôn chuyển sang phục vụ giá trị mới nhất.'
+    - id: B
+      answer: Chờ tất cả Publisher con cũ hoàn tất rồi mới tạo mới
+      explanation: 'Sai. Đợi toàn bộ Publisher con cũ hoàn tất rồi mới tạo mới là hành vi của `concatMap`, còn `switchMap` hủy ngay Publisher cũ.'
+    - id: C
+      answer: Gộp mọi Publisher con đã tạo để phát hết từng giá trị
+      explanation: 'Sai. Gộp mọi Publisher con để phát hết các giá trị là hành vi của `flatMap`.'
+    - id: D
+      answer: Chuyển sang Publisher mới và hủy Publisher con trước
+      explanation: 'Đúng. Mỗi khi nguồn phát phần tử mới, `switchMap` hủy (`cancel()`) Publisher con đang chạy trước đó (nếu chưa xong) và chuyển ngay sang đăng ký Publisher con mới.'
+    correctAnswerId: D
+  - index: 8
+    question: Với `Flux.filter(predicate)`, phần tử nào được phát xuống downstream?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Phần tử có kết quả `predicate` là `true`
+      explanation: 'Đúng. `filter` kiểm tra từng phần tử bằng `predicate`; chỉ phần tử trả về `true` mới được truyền xuống downstream, còn các phần tử `false` bị loại bỏ và bù demand về upstream.'
+    - id: B
+      answer: Mọi phần tử được ánh xạ sang kiểu `Boolean`
+      explanation: 'Sai. `filter` giữ nguyên kiểu dữ liệu gốc của các phần tử thỏa điều kiện chứ không ánh xạ sang `Boolean`.'
+    - id: C
+      answer: Chỉ phần tử xuất hiện cuối trong toàn bộ luồng
+      explanation: 'Sai. Lấy phần tử cuối cùng là vai trò của `last()`, không phải `filter`.'
+    - id: D
+      answer: Phần tử có kết quả `predicate` là `false`
+      explanation: 'Sai. Các phần tử cho kết quả `false` bị bỏ qua chứ không được phát xuống downstream.'
+    correctAnswerId: A
+  - index: 9
+    question: '`Flux.take(3)` trên nguồn có nhiều phần tử thường có tác dụng nào?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Chờ ba subscriber cùng đăng ký rồi bắt đầu phát
+      explanation: 'Sai. `take(3)` giới hạn số lượng phần tử phát ra cho một subscription, không phải đợi 3 subscriber cùng đăng ký.'
+    - id: B
+      answer: Lấy ba phần tử đầu rồi hủy đăng ký upstream
+      explanation: 'Đúng. `take(3)` nhận tối đa 3 phần tử đầu tiên rồi phát `onComplete` xuống downstream và gọi `cancel()` lên upstream để ngừng nhận thêm dữ liệu.'
+    - id: C
+      answer: Chỉ phát các phần tử có giá trị số lớn hơn ba
+      explanation: 'Sai. Tham số `3` là số lượng phần tử tối đa cần lấy, không phải ngưỡng so sánh giá trị số học của phần tử.'
+    - id: D
+      answer: Luôn lấy ba phần tử cuối sau khi nguồn hoàn tất
+      explanation: 'Sai. Lấy 3 phần tử cuối cùng của nguồn là chức năng của `takeLast(3)`, khác với `take(3)`.'
+    correctAnswerId: B
+  - index: 10
+    question: Với `Flux.distinct()`, lưu ý tài nguyên nào cần quan tâm?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Phải lưu dấu khóa đã gặp nên có thể tăng bộ nhớ
+      explanation: 'Đúng. Để nhận biết phần tử đã từng xuất hiện hay chưa, `distinct()` mặc định lưu tập các khóa đã gặp trong bộ nhớ; trên Flux dài hoặc vô hạn, bộ nhớ này có thể tăng không giới hạn dẫn tới OOM.'
+    - id: B
+      answer: Luôn giữ toàn bộ phần tử gốc trên ổ đĩa tạm
+      explanation: 'Sai. `distinct()` giữ tập khóa theo dõi trong bộ nhớ heap (như `HashSet`), không tự ghi ra ổ đĩa tạm.'
+    - id: C
+      answer: Luôn cấp một thread mới cho từng phần tử trùng
+      explanation: 'Sai. `distinct()` không tạo thread mới cho mỗi phần tử bị trùng lặp.'
+    - id: D
+      answer: Chỉ hoạt động sau khi đã chuyển Flux thành Mono
+      explanation: 'Sai. `distinct()` là toán tử lọc trùng chuyên dùng trên `Flux`, không yêu cầu chuyển thành `Mono` trước.'
+    correctAnswerId: A
+  - index: 11
+    question: '`flux.collectList()` chuyển pipeline thành kết quả kiểu nào?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Mono phát số lượng phần tử đã nhận từ nguồn
+      explanation: 'Sai. Toán tử đếm số lượng phần tử là `count()`, còn `collectList()` gom các phần tử vào một `List`.'
+    - id: B
+      answer: Flux phát một phần tử sau mỗi lần gọi `request`
+      explanation: 'Sai. `collectList()` đợi nguồn phát `onComplete` mới phát một `List` duy nhất qua `Mono`, không phát từng phần tử qua `Flux`.'
+    - id: C
+      answer: Flux phát từng `List` gồm đúng một phần tử
+      explanation: 'Sai. Kiểu trả về của `collectList()` là `Mono<List<T>>` chứa toàn bộ phần tử đã thu thập, không phải `Flux<List<T>>`.'
+    - id: D
+      answer: Mono phát một `List` chứa các phần tử đã gom
+      explanation: 'Đúng. `collectList()` thu gom mọi phần tử `onNext` của `Flux<T>` cho tới khi hoàn tất và phát toàn bộ danh sách đó như một giá trị duy nhất trong `Mono<List<T>>`.'
+    correctAnswerId: D
+  - index: 12
+    question: '`Flux.zip(a,b)` kết hợp hai Flux dựa trên nguyên tắc nào?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Phát ngay từng phần tử của nguồn nào tới trước
+      explanation: 'Sai. Phát ngay phần tử của nguồn nào tới trước mà không ghép cặp là hành vi của `merge`, không phải `zip`.'
+    - id: B
+      answer: Ghép phần tử tương ứng theo thứ tự từ hai nguồn
+      explanation: 'Đúng. `zip` đợi cả hai nguồn cùng có phần tử kế tiếp theo đúng thứ tự vị trí (phần tử 1 của `a` với phần tử 1 của `b`, v.v.) để ghép cặp thành một phần tử đầu ra.'
+    - id: C
+      answer: Chỉ giữ phần tử mới nhất khi một nguồn phát thêm
+      explanation: 'Sai. Chỉ giữ phần tử mới nhất của mỗi nguồn là cơ chế của `combineLatest`, còn `zip` ghép đôi theo cặp 1-1.'
+    - id: D
+      answer: Nối hết phần tử của nguồn a rồi mới tới nguồn b
+      explanation: 'Sai. Nối toàn bộ nguồn `a` rồi mới tới nguồn `b` là hành vi của `concat`, không phải `zip`.'
+    correctAnswerId: B
+  - index: 13
+    question: Với `combineLatest(a,b)`, khi nào có thể tạo giá trị kết hợp đầu tiên?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Chỉ khi cả hai nguồn đều đã phát `onComplete`
+      explanation: 'Sai. `combineLatest` phát giá trị ngay trong quá trình hai nguồn đang chạy mà không cần chờ cả hai nguồn phát `onComplete`.'
+    - id: B
+      answer: Chỉ sau khi một nguồn phát tín hiệu lỗi đầu tiên
+      explanation: 'Sai. Tín hiệu lỗi sẽ kết thúc luồng với `onError` thay vì tạo giá trị kết hợp.'
+    - id: C
+      answer: Khi một nguồn vừa phát giá trị đầu tiên của nó
+      explanation: 'Sai. Nếu chỉ mới một nguồn phát còn nguồn kia chưa có giá trị nào thì vẫn chưa đủ hai giá trị để chạy hàm kết hợp.'
+    - id: D
+      answer: Khi cả hai nguồn đã phát ít nhất một giá trị
+      explanation: 'Đúng. `combineLatest` cần ít nhất một giá trị từ mỗi nguồn tham gia; sau mốc đó, mỗi khi bất kỳ nguồn nào phát phần tử mới, nó kết hợp với phần tử mới nhất hiện có của các nguồn còn lại.'
+    correctAnswerId: D
+  - index: 14
+    question: Với `Flux.merge(a,b)`, kết quả từ các nguồn bất đồng bộ có thứ tự thế nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Luôn sắp các phần tử theo thứ tự tăng dần của giá trị
+      explanation: 'Sai. `merge` không thực hiện sắp xếp phần tử theo giá trị tăng dần (việc đó thuộc về `mergeComparing` nếu có).'
+    - id: B
+      answer: Luôn lấy hết phần tử của a trước khi nhận phần tử b
+      explanation: 'Sai. Lấy hết `a` trước rồi mới sang `b` là đặc điểm của `Flux.concat`, không phải `Flux.merge`.'
+    - id: C
+      answer: Thứ tự giữa hai nguồn phụ thuộc thời điểm tín hiệu tới
+      explanation: 'Đúng. `merge` đăng ký đồng thời vào các nguồn và chuyển tiếp ngay từng tín hiệu xuống downstream theo đúng thời điểm thực tế chúng được phát ra.'
+    - id: D
+      answer: Luôn xen kẽ chính xác một phần tử a rồi một phần tử b
+      explanation: 'Sai. Nếu một nguồn phát nhanh hơn nguồn kia, các phần tử có thể tới liên tiếp từ nguồn nhanh chứ không bắt buộc xen kẽ đều 1-1.'
+    correctAnswerId: C
+  - index: 15
+    question: Đặc điểm của `Flux.concat(a,b)` khi hai nguồn thành công là gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Subscribe đồng thời hai nguồn và trộn theo thời gian tới
+      explanation: 'Sai. Subscribe đồng thời và trộn theo thời gian tới là hành vi của `Flux.merge`.'
+    - id: B
+      answer: Chỉ giữ phần tử cuối cùng của nguồn a rồi chuyển sang b
+      explanation: 'Sai. `Flux.concat` phát đầy đủ toàn bộ các phần tử của nguồn `a` rồi mới tiếp tục phát nguồn `b`, không bỏ phần tử trước đó.'
+    - id: C
+      answer: Phát hết nguồn a trước khi subscribe và phát nguồn b
+      explanation: 'Đúng. `concat` bảo toàn thứ tự tuần tự nghiêm ngặt: chỉ sau khi nguồn `a` phát `onComplete`, toán tử mới đăng ký (`subscribe`) vào nguồn `b` và phát tiếp dữ liệu của `b`.'
+    - id: D
+      answer: Chọn nguồn có dữ liệu đến trước, bỏ nguồn còn lại
+      explanation: 'Sai. Chọn nguồn có dữ liệu đến trước và hủy nguồn còn lại là hành vi của `Flux.firstWithValue` / `firstWithSignal`, không phải `concat`.'
+    correctAnswerId: C
+- groupID: 3
+  groupName: Xử lý lỗi, hook quan sát và Reactor Context
+  questions:
+  - index: 0
+    question: Khi upstream phát lỗi, `onErrorReturn(value)` thực hiện điều gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Phát giá trị thay thế rồi kết thúc bình thường
+      explanation: 'Đúng. `onErrorReturn(value)` bắt tín hiệu `onError` từ upstream, phát ra giá trị dự phòng tĩnh `value` qua `onNext` rồi kết thúc luồng bình thường bằng `onComplete`.'
+    - id: B
+      answer: Chuyển lỗi thành một exception mới và tiếp tục
+      explanation: 'Sai. Chuyển lỗi thành một exception khác rồi tiếp tục phát `onError` là hành vi của `onErrorMap`, không phải `onErrorReturn`.'
+    - id: C
+      answer: Chạy lại subscription upstream cho tới khi thành công
+      explanation: 'Sai. Thử đăng ký lại upstream khi lỗi xảy ra là nhiệm vụ của `retry`.'
+    - id: D
+      answer: Gửi lỗi nguyên gốc tới downstream rồi phát value
+      explanation: 'Sai. Khi đã xử lý lỗi bằng `onErrorReturn`, lỗi gốc được thay thế hoàn toàn chứ không còn truyền tiếp `onError` xuống downstream.'
+    correctAnswerId: A
+  - index: 1
+    question: '`onErrorResume(f)` khác `onErrorReturn` ở khả năng nào?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Chỉ thay lỗi bằng một giá trị đã cố định tại assembly
+      explanation: 'Sai. Trả một giá trị cố định tính sẵn tại assembly time là giới hạn của `onErrorReturn`, không phải `onErrorResume`.'
+    - id: B
+      answer: Chuyển sang một Publisher dự phòng được chọn từ lỗi
+      explanation: 'Đúng. `onErrorResume(f)` nhận một hàm ánh xạ lỗi sang một `Publisher` dự phòng (ví dụ gọi cache, dịch vụ thay thế hoặc phát nhiều giá trị) một cách linh hoạt và lười khi lỗi xảy ra.'
+    - id: C
+      answer: Chỉ ghi log lỗi rồi chuyển tiếp cùng tín hiệu lỗi cũ
+      explanation: 'Sai. Chỉ ghi log rồi chuyển tiếp nguyên lỗi cũ là hành vi của `doOnError`, không phải `onErrorResume`.'
+    - id: D
+      answer: Luôn đăng ký lại Publisher nguồn sau mỗi lần lỗi
+      explanation: 'Sai. `onErrorResume` chuyển hướng sang Publisher dự phòng do hàm `f` trả về chứ không tự động lặp lại việc đăng ký chính Publisher nguồn cũ như `retry`.'
+    correctAnswerId: B
+  - index: 2
+    question: '`onErrorMap(f)` dùng để làm gì trong Reactor?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Phát giá trị mặc định rồi chuyển sang luồng bình thường
+      explanation: 'Sai. Phát giá trị mặc định rồi hoàn tất bình thường là chức năng của `onErrorReturn`.'
+    - id: B
+      answer: Ánh xạ lỗi thành exception khác và vẫn kết thúc lỗi
+      explanation: 'Đúng. `onErrorMap(f)` biến đổi exception gốc thành một exception khác (chẳng hạn bọc lỗi kỹ thuật thành lỗi miền nghiệp vụ) và tiếp tục kết thúc pipeline bằng tín hiệu `onError`.'
+    - id: C
+      answer: Bỏ lỗi khỏi pipeline mà không phát terminal signal
+      explanation: 'Sai. `onErrorMap` không nuốt lỗi hay bỏ qua terminal signal; downstream vẫn nhận được tín hiệu `onError` với exception mới.'
+    - id: D
+      answer: Khôi phục Flux bằng Publisher thay thế rồi hoàn tất
+      explanation: 'Sai. Khôi phục luồng bằng một Publisher thay thế là chức năng của `onErrorResume`.'
+    correctAnswerId: B
+  - index: 3
+    question: Với `retry(2)`, cần chú ý điều gì khi upstream có side effect?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Tự hoàn tác mọi side effect trước mỗi lần thử lại
+      explanation: 'Sai. Reactor không có cơ chế rollback tự động để hoàn tác các side effect (như ghi DB hay gọi API thay đổi dữ liệu) đã xảy ra ở lần chạy trước khi retry.'
+    - id: B
+      answer: Chỉ gọi lại handler xử lý lỗi mà không chạy upstream
+      explanation: 'Sai. `retry(2)` thực hiện đăng ký lại (`subscribe`) toàn bộ chuỗi upstream từ đầu khi gặp `onError`, chứ không chỉ gọi lại handler lỗi.'
+    - id: C
+      answer: Thay lỗi bằng đúng hai phần tử kết quả mặc định
+      explanation: 'Sai. `retry(2)` không tự phát hai giá trị mặc định thay cho lỗi.'
+    - id: D
+      answer: Có thể subscribe lại tối đa hai lần nên tác vụ bị lặp
+      explanation: 'Đúng. `retry(2)` sẽ thực hiện subscribe lại upstream tối đa 2 lần bổ sung khi gặp lỗi, nên các thao tác có tác dụng phụ không idempotent trong upstream có thể bị thực thi lặp lại.'
+    correctAnswerId: D
+  - index: 4
+    question: '`doOnNext(action)` thường phục vụ mục đích nào?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Bắt và chuyển mọi `onError` thành `onComplete`
+      explanation: 'Sai. `doOnNext` chỉ là hook quan sát tín hiệu dữ liệu đi qua, không bắt hay chuyển đổi `onError` thành `onComplete`.'
+    - id: B
+      answer: Quan sát hay tạo side effect mà không đổi giá trị phát
+      explanation: 'Đúng. `doOnNext` thực thi một `Consumer` cho mục đích quan sát hoặc tác dụng phụ nhẹ (như ghi log, đếm metric) mỗi khi có `onNext`, và truyền nguyên vẹn phần tử gốc xuống downstream.'
+    - id: C
+      answer: Tạo một subscription mới mỗi lần phần tử được phát
+      explanation: 'Sai. `doOnNext` gắn vào luồng hiện có, không tạo một subscription mới cho mỗi phần tử.'
+    - id: D
+      answer: Ánh xạ trực tiếp mỗi phần tử thành giá trị trả về action
+      explanation: 'Sai. Ánh xạ từng phần tử thành giá trị mới là vai trò của `map`, còn lambda trong `doOnNext` có kiểu trả về `void`.'
+    correctAnswerId: B
+  - index: 5
+    question: Reactor `Context` phù hợp để mang thông tin nào?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Dữ liệu chỉ được truy cập trước lúc gọi `subscribe()`
+      explanation: 'Sai. `Context` được truyền từ downstream lên upstream tại thời điểm `subscribe()` để các toán tử đọc trong quá trình thực thi pipeline, không dùng để truy cập trước khi đăng ký.'
+    - id: B
+      answer: Metadata theo subscriber, không lệ thuộc thread cố định
+      explanation: 'Đúng. `Context` là cấu trúc bất biến gắn liền với từng `Subscription`, giúp truyền metadata (như traceId, thông tin xác thực) xuyên suốt các toán tử dù pipeline chuyển đổi qua nhiều thread khác nhau.'
+    - id: C
+      answer: Biến global mutable dùng chung cho tất cả subscription
+      explanation: 'Sai. `Context` được cô lập theo từng `Subscription` và mang tính bất biến (immutable), không phải biến toàn cục mutable dùng chung giữa các lượt chạy.'
+    - id: D
+      answer: Tham chiếu `ThreadLocal` được tự động lưu lên database
+      explanation: 'Sai. `Context` ra đời để thay thế hạn chế của `ThreadLocal` khi chuyển thread bất đồng bộ, không tự động lưu `ThreadLocal` lên database.'
+    correctAnswerId: B
+- groupID: 4
+  groupName: Scheduler, ranh giới blocking và kiểm soát Backpressure
+  questions:
+  - index: 0
+    question: '`subscribeOn(scheduler)` chủ yếu đặt ranh giới thực thi ở đâu?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Chỉ đổi thread cho các toán tử nằm sau `subscribeOn`
+      explanation: 'Sai. Đổi thread cho các toán tử nằm phía sau (downstream) là tác dụng của `publishOn`, không phải `subscribeOn`.'
+    - id: B
+      answer: Chỉ định một worker cho từng tín hiệu `onComplete`
+      explanation: 'Sai. `subscribeOn` điều phối thread ngay từ quá trình đăng ký và phát nguồn ban đầu chứ không chỉ chạy riêng cho tín hiệu `onComplete`.'
+    - id: C
+      answer: Điều phối quá trình đăng ký và đoạn nguồn upstream
+      explanation: 'Đúng. `subscribeOn` chuyển việc thực thi lời gọi `subscribe()` và toàn bộ chuỗi toán tử upstream (cho tới khi gặp một `publishOn` hoặc `subscribeOn` gần nguồn hơn) sang Scheduler được chỉ định.'
+    - id: D
+      answer: Ép mọi tác vụ trong ứng dụng dùng một thread duy nhất
+      explanation: 'Sai. `subscribeOn` chỉ áp dụng cho pipeline gắn toán tử đó, không ép toàn bộ ứng dụng chạy trên một thread duy nhất.'
+    correctAnswerId: C
+  - index: 1
+    question: '`publishOn(scheduler)` chủ yếu ảnh hưởng phạm vi nào trong pipeline?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Tự thay nguồn cold thành nguồn hot nhiều subscriber
+      explanation: 'Sai. `publishOn` chỉ thay đổi ngữ cảnh luồng thực thi tín hiệu, không biến đổi tính chất nguồn cold thành hot.'
+    - id: B
+      answer: Buộc mọi upstream operator thực thi trên scheduler mới
+      explanation: 'Sai. `publishOn` không thay đổi Scheduler của các toán tử nằm phía trên (upstream) nó.'
+    - id: C
+      answer: Chỉ tác động tới bước tạo Publisher trước khi subscribe
+      explanation: 'Sai. `publishOn` tác động tới luồng chạy các tín hiệu `onNext`/`onError`/`onComplete` khi truyền xuống các toán tử phía sau sau khi đã subscribe.'
+    - id: D
+      answer: Chuyển xử lý tín hiệu downstream sang Scheduler chỉ định
+      explanation: 'Đúng. Kể từ vị trí đặt `publishOn(scheduler)`, mọi toán tử nằm phía sau (downstream) cho tới khi gặp `publishOn` tiếp theo sẽ nhận và xử lý tín hiệu trên Scheduler đó.'
+    correctAnswerId: D
+  - index: 2
+    question: Khi cần tích hợp API blocking cũ vào Reactor, scheduler nào phù hợp nhất?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Dùng `parallel` vì luôn cấp vô hạn thread riêng mới
+      explanation: 'Sai. `Schedulers.parallel()` có số thread cố định bằng số nhân CPU, chuyên dùng cho tác vụ CPU-bound ngắn; nếu chạy tác vụ blocking trên đó sẽ nhanh chóng làm cạn kiệt pool và nghẽn toàn hệ thống.'
+    - id: B
+      answer: Dùng `immediate` vì mặc định tách tác vụ khỏi caller
+      explanation: 'Sai. `Schedulers.immediate()` thực thi ngay trên thread hiện tại của caller chứ không tách sang pool riêng.'
+    - id: C
+      answer: Dùng `single` vì có thể chặn không giới hạn an toàn
+      explanation: 'Sai. `Schedulers.single()` chỉ dùng một thread duy nhất tái sử dụng chung, nếu bị chặn sẽ làm treo mọi tác vụ khác dùng `single`.'
+    - id: D
+      answer: Dùng `boundedElastic` để chạy API blocking
+      explanation: 'Đúng. `Schedulers.boundedElastic()` được thiết kế riêng cho các lời gọi blocking I/O (như JDBC hay legacy HTTP client), có khả năng mở rộng pool thread có giới hạn trần để bảo vệ event-loop.'
+    correctAnswerId: D
+  - index: 3
+    question: Trong `parallel().runOn(Schedulers.parallel())`, `runOn` có vai trò gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Chỉ định scheduler thực thi công việc trên các rail
+      explanation: 'Đúng. Sau khi `parallel()` chia luồng thành các rail song song, `runOn(scheduler)` gán Scheduler thực thi để mỗi rail thực sự được chạy song song trên các thread riêng biệt.'
+    - id: B
+      answer: Bảo đảm mọi kết quả có cùng thứ tự với nguồn đầu
+      explanation: 'Sai. Thực thi song song trên nhiều rail không bảo đảm thứ tự đầu ra giữ nguyên như nguồn ban đầu (cần `sequential()` và cơ chế sắp xếp riêng nếu cần thứ tự).'
+    - id: C
+      answer: Loại bỏ hoàn toàn việc gửi yêu cầu backpressure
+      explanation: 'Sai. `ParallelFlux` và `runOn` vẫn tuân thủ đầy đủ cơ chế yêu cầu demand và backpressure trên từng rail.'
+    - id: D
+      answer: Biến mỗi rail thành nguồn cold không cần subscriber
+      explanation: 'Sai. `runOn` chỉ cấu hình luồng thực thi cho `ParallelFlux`, không biến rail thành nguồn chạy tự động không cần subscriber.'
+    correctAnswerId: A
+  - index: 4
+    question: Vì sao cần tránh gọi `block()` trên thread non-blocking của Reactor?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Thao tác chặn tự tăng demand của mọi subscription khác
+      explanation: 'Sai. Gọi `block()` làm dừng thread hiện tại để chờ kết quả chứ không tăng demand cho các subscription khác.'
+    - id: B
+      answer: Thao tác chặn sẽ tự chuyển thành một lần subscribeAsync
+      explanation: 'Sai. `block()` thực hiện chờ đồng bộ (CountDownLatch) trên thread hiện tại, không chuyển thành `subscribeAsync`.'
+    - id: C
+      answer: Thao tác chặn có thể bị Reactor từ chối bằng lỗi
+      explanation: 'Đúng. Chặn một thread thuộc event-loop hoặc `Schedulers.parallel()` sẽ làm tê liệt khả năng xử lý các tác vụ non-blocking khác; Reactor còn đánh dấu các thread này bằng `NonBlocking` và chủ động ném `IllegalStateException` nếu phát hiện gọi `block()`.'
+    - id: D
+      answer: Thao tác chặn luôn chạy xong ngay mà không dùng thread
+      explanation: 'Sai. `block()` chiếm giữ chính thread đang gọi cho tới khi Publisher hoàn thành, dễ dẫn tới tắc nghẽn hoặc deadlock.'
+    correctAnswerId: C
+  - index: 5
+    question: '`mono.timeout(Duration.ofSeconds(2))` mặc định phản ứng thế nào khi quá hạn?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Phát lỗi timeout nếu chưa có tín hiệu đúng hạn
+      explanation: 'Đúng. Nếu quá thời gian quy định mà `Mono` chưa phát ra giá trị hay tín hiệu kết thúc, `timeout` mặc định hủy upstream và phát `onError` với `TimeoutException` (trừ khi truyền thêm fallback Publisher).'
+    - id: B
+      answer: Phát `null` rồi hoàn thành vì không có phần tử
+      explanation: 'Sai. Theo hợp đồng Reactive Streams, không được phát giá trị `null` qua `onNext`; `timeout` mặc định phát lỗi chứ không hoàn tất rỗng.'
+    - id: C
+      answer: Đăng ký lại nguồn vô hạn lần cho tới khi thành công
+      explanation: 'Sai. `timeout` không tự động retry vô hạn lần khi hết thời gian chờ.'
+    - id: D
+      answer: Tạm dừng timer và giữ subscription cho tới khi phát
+      explanation: 'Sai. Khi quá hạn, `timeout` hủy subscription upstream ngay thay vì giữ lại chờ vô thời hạn.'
+    correctAnswerId: A
+  - index: 6
+    question: '`onBackpressureBuffer()` cần thận trọng với rủi ro nào?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Chỉ chạy khi nguồn đã phát tín hiệu `onComplete`
+      explanation: 'Sai. `onBackpressureBuffer()` hoạt động liên tục trong quá trình nhận phần tử `onNext` từ upstream trước khi downstream kịp yêu cầu.'
+    - id: B
+      answer: Đệm phần tử khi downstream chậm có thể tăng bộ nhớ
+      explanation: 'Đúng. Khi upstream phát nhanh hơn tốc độ tiêu thụ của downstream, bộ đệm không giới hạn của `onBackpressureBuffer()` sẽ tích tụ phần tử trong RAM và có thể gây `OutOfMemoryError` nếu không đặt giới hạn dung lượng.'
+    - id: C
+      answer: Tự loại mọi phần tử thừa mà không dùng bộ nhớ đệm
+      explanation: 'Sai. Toán tử loại bỏ phần tử thừa không đệm là `onBackpressureDrop()` hoặc `onBackpressureLatest()`, còn `onBackpressureBuffer()` giữ lại phần tử trong bộ đệm.'
+    - id: D
+      answer: Luôn giảm số request upstream xuống đúng bằng một
+      explanation: 'Sai. `onBackpressureBuffer()` yêu cầu demand không giới hạn (`Long.MAX_VALUE`) từ upstream để gom vào buffer chứ không giảm về 1.'
+    correctAnswerId: B
+  - index: 7
+    question: '`onBackpressureDrop()` thường áp dụng chiến lược nào?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Tạm dừng vô hạn mọi request cho đến khi có demand
+      explanation: 'Sai. Tạm dừng vô hạn không phải chiến lược của `onBackpressureDrop()`, và bản thân toán tử này kéo dữ liệu từ upstream rồi chủ động xử lý phần dư.'
+    - id: B
+      answer: Tự lưu mọi phần tử bị chậm vào bộ nhớ không giới hạn
+      explanation: 'Sai. Lưu vào bộ nhớ không giới hạn là rủi ro của `onBackpressureBuffer()`, không phải `onBackpressureDrop()`.'
+    - id: C
+      answer: Gửi mọi phần tử bất kể demand và bỏ qua hợp đồng
+      explanation: 'Sai. `onBackpressureDrop()` vẫn tuân thủ hợp đồng Reactive Streams đối với downstream: nó chỉ đẩy xuống tối đa bằng demand của downstream, phần dư sẽ bị loại bỏ.'
+    - id: D
+      answer: Bỏ phần tử chưa thể chuyển vì thiếu demand downstream
+      explanation: 'Đúng. Khi downstream chưa có đủ demand để nhận ngay, `onBackpressureDrop()` sẽ bỏ qua các phần tử mới đến từ upstream (và có thể gọi callback ghi nhận phần tử bị rơi) để tránh tràn bộ nhớ.'
+    correctAnswerId: D
+  - index: 8
+    question: '`limitRate(10)` của Reactor chủ yếu dùng để điều chỉnh điều gì?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Chỉ cho tối đa mười subscriber cùng chạy trong JVM
+      explanation: 'Sai. `limitRate` kiểm soát số lượng phần tử yêu cầu trên mỗi subscription chứ không giới hạn số subscriber trong JVM.'
+    - id: B
+      answer: Chặn các phần tử thứ mười một dù nguồn còn demand
+      explanation: 'Sai. `limitRate(10)` không cắt bỏ hay chặn vĩnh viễn phần tử thứ 11; sau khi tiêu thụ một tỷ lệ phần tử (mặc định 75%), nó sẽ gửi tiếp `request` để lấy lô mới từ upstream.'
+    - id: C
+      answer: Giới hạn chính xác mười phần tử mỗi giây thời gian thực
+      explanation: 'Sai. `limitRate` giới hạn theo số lượng phần tử (demand batching) dựa trên tín hiệu sẵn sàng, không phải giới hạn tốc độ theo thời gian thực (rate-per-second).'
+    - id: D
+      answer: Điều tiết demand gửi về upstream theo những đợt
+      explanation: 'Đúng. `limitRate(n)` chia nhỏ nhu cầu lớn từ downstream thành các đợt `request(n)` vừa phải gửi lên upstream (và tự động nạp thêm khi đạt ngưỡng 75%), giúp tránh upstream tạo quá nhiều dữ liệu cùng lúc.'
+    correctAnswerId: D
+- groupID: 5
+  groupName: Kiểm thử pipeline, quản lý tài nguyên và hiệu năng
+  questions:
+  - index: 0
+    question: Trong kiểm thử `StepVerifier.create(publisher)`, có thể xác nhận điều gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Kích thước heap chính xác sau khi publisher hoàn tất
+      explanation: 'Sai. `StepVerifier` kiểm tra luồng tín hiệu Reactive Streams, không phải công cụ đo kích thước heap JVM.'
+    - id: B
+      answer: Thứ tự tín hiệu phát và tín hiệu kết thúc dự kiến
+      explanation: 'Đúng. `StepVerifier` đóng vai trò một Subscriber kiểm thử cho phép khai báo kỳ vọng từng tín hiệu `onNext`, kiểm soát `request(n)`/`cancel()`, và xác minh tín hiệu kết thúc (`onComplete` hoặc `onError`).'
+    - id: C
+      answer: Số thread tối đa được hệ điều hành cấp cho Reactor
+      explanation: 'Sai. `StepVerifier` không đo số thread tối đa được hệ điều hành cấp cho ứng dụng.'
+    - id: D
+      answer: Toàn bộ lịch thực thi của JVM qua nhiều process
+      explanation: 'Sai. `StepVerifier` chạy kiểm thử đơn vị trong phạm vi các Publisher của tiến trình test hiện tại chứ không thu thập lịch thực thi đa process.'
+    correctAnswerId: B
+  - index: 1
+    question: Vì sao `StepVerifier.withVirtualTime(...)` hữu ích khi kiểm thử `delayElements`?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Buộc tất cả tín hiệu `onNext` xuất hiện trong một giây
+      explanation: 'Sai. `withVirtualTime` không ép thời gian thực thành một giây mà cho phép tua nhanh đồng hồ ảo tới bất kỳ khoảng thời gian nào.'
+    - id: B
+      answer: Tự suy luận kết quả của pipeline mà không cần assert
+      explanation: 'Sai. Vẫn phải viết đầy đủ các bước kỳ vọng (`expectNext`, `expectComplete`, v.v.) sau khi tua thời gian ảo.'
+    - id: C
+      answer: Tự biến mọi Publisher hot thành Publisher cold vĩnh viễn
+      explanation: 'Sai. `VirtualTimeScheduler` chỉ thay thế cơ chế đo thời gian của toán tử dựa trên thời gian, không biến mọi Publisher hot thành Publisher cold vĩnh viễn.'
+    - id: D
+      answer: Điều khiển đồng hồ giả để không cần chờ thời gian thật
+      explanation: 'Đúng. Bằng cách thay bằng `VirtualTimeScheduler`, ta có thể dùng `thenAwait(Duration)` để tua nhanh thời gian giả lập, giúp các test có độ trễ lớn (nhiều giây, nhiều giờ) chạy xong tức thì và tất định.'
+    correctAnswerId: D
+  - index: 2
+    question: '`TestPublisher` của Reactor Test thường dùng trong tình huống nào?'
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Thay toàn bộ scheduler bằng một ExecutorService thật
+      explanation: 'Sai. `TestPublisher` là một nguồn phát giả lập tín hiệu kiểm thử, không thay thế Scheduler hay `ExecutorService`.'
+    - id: B
+      answer: Tự tạo một server HTTP thật cho pipeline cần kiểm thử
+      explanation: 'Sai. `TestPublisher` không dựng HTTP server mà phát trực tiếp tín hiệu Reactive Streams trong bộ nhớ.'
+    - id: C
+      answer: Tự tối ưu pipeline giống bộ biên dịch của JVM
+      explanation: 'Sai. `TestPublisher` là tiện ích unit test, không liên quan đến tối ưu mã máy của JIT compiler.'
+    - id: D
+      answer: Chủ động phát tín hiệu để kiểm thử hành vi subscriber
+      explanation: 'Đúng. `TestPublisher` cho phép lập trình viên chủ động phát `next`, `complete`, `error` (kể cả cấu hình chế độ không tuân thủ chuẩn để test khả năng phòng vệ) nhằm kiểm chứng phản ứng của Subscriber hoặc toán tử.'
+    correctAnswerId: D
+  - index: 3
+    question: Khi Reactor pipeline dùng tài nguyên cần cleanup bất đồng bộ, `usingWhen` giúp gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Ép tài nguyên chỉ được đóng trên thread tạo nguồn
+      explanation: 'Sai. `usingWhen` không ép đóng tài nguyên trên thread tạo nguồn; nó chạy cleanup thông qua các `Publisher` bất đồng bộ phù hợp với ngữ cảnh phản ứng.'
+    - id: B
+      answer: Gắn xử lý resource và dọn dẹp theo tín hiệu kết thúc
+      explanation: 'Đúng. `usingWhen` quản lý vòng đời tài nguyên bất đồng bộ: tạo tài nguyên qua Publisher nguồn, sinh luồng xử lý chính, rồi kích hoạt các hàm dọn dẹp trả về `Publisher` tương ứng với từng trạng thái kết thúc (`complete`, `error`, `cancel`).'
+    - id: C
+      answer: Chỉ tạo resource sau khi pipeline đã phát onComplete
+      explanation: 'Sai. Tài nguyên được cấp phát trước khi sử dụng để sinh luồng xử lý chính, còn các hook cleanup mới chạy khi luồng kết thúc hoặc bị hủy.'
+    - id: D
+      answer: Tự lưu mọi resource còn sống vào bộ nhớ đệm toàn cục
+      explanation: 'Sai. `usingWhen` bảo đảm tài nguyên được giải phóng đúng lúc khi kết thúc vòng đời subscription, không lưu giữ vào bộ nhớ đệm toàn cục.'
+    correctAnswerId: B
+  - index: 4
+    question: Khi đo hiệu năng pipeline reactive, kết quả throughput cao có bảo đảm gì?
+    readmeRelated:
+      anchorList: []
+    answers:
+    - id: A
+      answer: Không tự bảo đảm latency tốt nếu downstream bị quá tải
+      explanation: 'Đúng. Throughput cao chỉ cho biết số tác vụ xong mỗi giây lớn (nhiều khi nhờ batching hoặc concurrency cao), nhưng nếu downstream quá tải, bộ đệm đầy hoặc hàng đợi chờ dài thì latency (đặc biệt p99) vẫn có thể rất cao.'
+    - id: B
+      answer: Luôn chứng minh mọi toán tử đều chạy non-blocking
+      explanation: 'Sai. Pipeline vẫn có thể đạt throughput cao nhờ thread pool lớn ngay cả khi bên trong vẫn còn lời gọi blocking ẩn.'
+    - id: C
+      answer: Luôn chứng minh không còn race condition giữa các thread
+      explanation: 'Sai. Số liệu throughput cao không chứng minh mã nguồn không có race condition hay lỗi đồng bộ ngầm.'
+    - id: D
+      answer: Luôn chứng minh hệ thống không cần giới hạn demand
+      explanation: 'Sai. Hệ thống reactive vẫn luôn cần giới hạn demand và backpressure để tránh tràn bộ nhớ khi gặp đột biến tải.'
+    correctAnswerId: A

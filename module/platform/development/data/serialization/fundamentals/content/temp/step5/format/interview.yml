@@ -1,0 +1,1327 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nguyên lý Serialization, biểu diễn bit/byte và ánh xạ kiểu dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của serialization và deserialization khi trao đổi dữ liệu giữa các tiến trình hoặc lưu trữ lâu dài như thế nào?"
+        knowledge: "Serialization chuyển cấu trúc dữ liệu hoặc đối tượng trong bộ nhớ (vốn gắn với con trỏ và bố cục RAM của một tiến trình) thành chuỗi byte tuần tự độc lập để truyền qua mạng hoặc lưu xuống đĩa; deserialization thực hiện chiều ngược lại để dựng lại cấu trúc có thể xử lý trong tiến trình đích, đóng vai trò cầu nối qua ranh giới tiến trình, ngôn ngữ và thời gian."
+        answer: |
+          **Trả lời trực diện:**
+          **Serialization** biến đối tượng trong bộ nhớ (vốn phụ thuộc địa chỉ RAM của tiến trình hiện tại) thành một chuỗi byte tuần tự để truyền qua mạng hoặc lưu xuống đĩa; **Deserialization** dựng lại đối tượng tương đương ở tiến trình đích (hoặc ở thời điểm sau), giúp dữ liệu vượt qua ranh giới **không gian (mạng/ngôn ngữ)** và **thời gian (lưu trữ)**.
+
+          **Cơ chế & Vai trò cốt lõi:**
+          - **Vượt ranh giới tiến trình/máy:** Socket mạng hay file chỉ hiểu luồng byte tuần tự, không hiểu con trỏ bộ nhớ của tiến trình gửi.
+          - **Vượt ranh giới ngôn ngữ/kiến trúc:** Cho phép service viết bằng Java trao đổi dữ liệu với Go, Python hay trình duyệt JavaScript.
+          - **Lưu trữ bền vững:** Lưu trạng thái vào DB, Redis cache hoặc event log Kafka để đọc lại sau khi khởi động lại hoặc nâng cấp phiên bản.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Object trong JVM RAM -> Chuỗi byte UTF-8 JSON trên dây -> Object mới ở service nhận
+          byte[] wireBytes = objectMapper.writeValueAsBytes(new OrderDto("ORD-1", 150_000));
+          OrderDto restored = objectMapper.readValue(wireBytes, OrderDto.class);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Đừng đánh đồng serialization với `toString()` hay chỉ là JSON — serialization là một hợp đồng ánh xạ kiểu dữ liệu (type mapping) và lược đồ hai chiều phải bảo toàn tính đúng đắn ở cả chiều đọc lẫn ghi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt biểu diễn dữ liệu trong bộ nhớ với biểu diễn dữ liệu trên đường truyền bằng những ví dụ nào?"
+        knowledge: "Trong bộ nhớ RAM, đối tượng có con trỏ địa chỉ ảo, khoảng đệm căn chỉnh CPU, phần đầu đối tượng JVM và thứ tự byte phụ thuộc máy chủ; trên đường truyền hoặc lưu trữ không thể dùng địa chỉ con trỏ trực tiếp mà phải làm phẳng (flatten) hoặc gán định danh tham chiếu, chuẩn hóa thứ tự byte, bảng mã ký tự và khung độ dài để máy khác giải mã chính xác."
+        answer: |
+          **Trả lời trực diện:**
+          Biểu diễn **trong bộ nhớ (in-memory)** gắn chặt với con trỏ địa chỉ ảo, alignment padding và bố cục của JVM/CPU hiện tại; còn biểu diễn **trên đường truyền (on-the-wire)** phải loại bỏ con trỏ vật lý, làm phẳng hoặc thay bằng handle/ID, và chuẩn hóa byte order, encoding cùng ranh giới bản tin.
+
+          **Bảng so sánh In-Memory vs On-the-Wire:**
+          | Yếu tố | Trong bộ nhớ RAM (In-Memory) | Trên đường truyền / đĩa (On-the-Wire) |
+          |---|---|---|
+          | **Tham chiếu con trỏ** | Địa chỉ ảo (`0x7f8a...`) trỏ tới vùng heap khác | Không hợp lệ ở máy khác; phải nhúng thẳng (flatten) hoặc dùng handle/ID |
+          | **Padding & Header** | Có object header JVM, alignment padding (4/8 byte) | Đóng gói gọn (varint/tag/UTF-8) và có framing độ dài để tách gói |
+          | **Byte Order & Encoding** | Phụ thuộc CPU (thường little-endian) và `char[]`/compact string | Bắt buộc quy ước chung (big-endian/network order, UTF-8) |
+
+          **Ví dụ minh họa:**
+          ```text
+          RAM: Order@0x1040 -> field customer = 0x2080 (con trỏ tới Customer@0x2080)
+          Wire (JSON): {"id":1,"customer":{"id":9,"name":"Lan"}}   # Đã làm phẳng bỏ địa chỉ 0x2080
+          Wire (Binary): [len=42][tag1:1][tag2:"Lan"]               # Có length-prefix & tag cố định
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đồ thị tham chiếu:** Khi 2 object cùng trỏ tới 1 `Address`, JSON mặc định sẽ nhân bản `Address` thành 2 bản sao trên đường truyền (làm mất tính chia sẻ tham chiếu), hoặc lặp vô tận nếu có vòng tham chiếu `A -> B -> A`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thiết kế định dạng trao đổi dữ liệu, bạn sẽ xác định những yêu cầu nào về tính đúng, tính di động và hiệu năng?"
+        knowledge: "Đánh giá theo ba trụ cột: tính đúng (bảo toàn kiểu dữ liệu, độ chính xác số, phân biệt null với vắng mặt, hỗ trợ round-trip), tính di động (độc lập hệ điều hành, kiến trúc CPU, ngôn ngữ lập trình và múi giờ/bảng mã) và hiệu năng (kích thước payload, tốc độ parse/serialize, mức tiêu thụ bộ nhớ/CPU và khả năng tiến hóa schema)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi thiết kế định dạng trao đổi dữ liệu, cần chốt yêu cầu trên **3 trụ cột**: **Tính đúng (Correctness)** để không mất ngữ nghĩa, **Tính di động (Portability)** để đa nền tảng hiểu giống nhau, và **Hiệu năng & Tiến hóa (Performance & Evolution)** để chịu tải và nâng cấp không gián đoạn.
+
+          **Chi tiết 3 nhóm tiêu chí đánh giá:**
+          - **Tính đúng:** Bảo toàn kiểu dữ liệu (số nguyên 64-bit, `BigDecimal` tiền tệ, ngày giờ có múi giờ), phân biệt `null` vs vắng mặt vs `""`, và vượt qua kiểm thử round-trip.
+          - **Tính di động:** Độc lập CPU endianness, hệ điều hành (`\n` vs `\r\n`), ngôn ngữ (Java `long` sang JS `Number` 53-bit), và chuẩn hóa UTF-8.
+          - **Hiệu năng & Tiến hóa:** Kích thước payload trên mạng, chi phí CPU/GC allocation khi parse, hỗ trợ streaming file lớn và cơ chế thêm/bỏ trường tương thích phiên bản.
+
+          **Ví dụ minh họa:**
+          ```json
+          // Thiết kế đạt cả 3 trụ cột cho thanh toán đa nền tảng:
+          { "txId": "9007199254740993", "amount": "150000.50", "occurredAt": "2026-11-29T12:00:00Z" }
+          // Dùng string cho int64 vượt 2^53 và decimal tránh sai số float trên JS/Python
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Trade-off kinh điển:** Không có định dạng hoàn hảo nhất — JSON ưu tiên tính di động & dễ debug, còn Protobuf/Avro ưu tiên kích thước nhỏ, tốc độ cao và schema chặt chẽ. Phải hỏi rõ ngữ cảnh (public Web API vs internal gRPC high-throughput) trước khi chọn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích mối liên hệ giữa bit, byte, ký tự Unicode và encoding trong việc ghi một chuỗi ra tệp như thế nào?"
+        knowledge: "Phân tầng từ ký tự đến vật lý: chuỗi là dãy điểm mã Unicode (code points), bộ mã hóa ký tự (như UTF-8 hoặc UTF-16) ánh xạ từng điểm mã thành một hoặc nhiều byte (8 bit). Khi ghi ra tệp hoặc mạng, mọi ký tự cuối cùng đều là chuỗi byte nên bắt buộc thống nhất chuẩn encoding (thường là UTF-8) ở cả bên ghi và bên đọc để tránh lỗi giải mã sai ký tự."
+        answer: |
+          **Trả lời trực diện:**
+          **Unicode** gán cho mỗi ký tự một con số trừu tượng gọi là **code point** (ví dụ `U+1F600` cho emoji, `U+0041` cho `'A'`), còn **Character Encoding (như UTF-8)** là quy tắc biến từng code point đó thành chuỗi **byte (mỗi byte 8 bit)** để ghi xuống tệp hoặc truyền qua mạng.
+
+          **Chuỗi chuyển đổi từ ký tự đến bit vật lý:**
+          1. **String (Java):** Lưu chuỗi dưới dạng mảng code unit UTF-16 (`byte[]` nội bộ Latin1 hoặc UTF-16 từ Java 9+).
+          2. **Unicode Code Point:** Mỗi ký tự có một mã số duy nhất (`U+0000` đến `U+10FFFF`); chú ý emoji nằm ngoài BMP cần 2 `char` (`surrogate pair`).
+          3. **Encoding (UTF-8):** Mã hóa độ dài biến thiên (ASCII = 1 byte, tiếng Việt có dấu = 2–3 byte, emoji = 4 byte).
+
+          **Ví dụ minh họa:**
+          ```java
+          String s = "Việt 😀";
+          byte[] utf8 = s.getBytes(StandardCharsets.UTF_8); // Luôn chỉ định UTF-8 tường minh!
+          // Nếu máy ghi dùng UTF-8 mà máy đọc dùng Windows-1252 -> ra lỗi "Viá»‡t" (mojibake)
+          String broken = new String(utf8, StandardCharsets.ISO_8859_1);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `String.length()` vs số ký tự thực / số byte:** `"😀".length()` trong Java trả về **`2`** (vì 2 `char` UTF-16), `codePointCount` trả về **`1`**, còn `getBytes(UTF_8).length` là **`4` byte**! Giới hạn cột `VARCHAR(n)` theo byte vs ký tự hay bị lỗi ở đúng điểm này.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra việc hai hệ thống sử dụng thứ tự byte khác nhau có làm sai giá trị số nhị phân ra sao?"
+        knowledge: "Hiểu sự khác biệt giữa big-endian (byte trọng số cao ở địa chỉ đầu, chuẩn network byte order) và little-endian (byte trọng số thấp ở địa chỉ đầu, phổ biến trên x86/ARM). Khi trao đổi số nguyên đa byte hoặc số thực nhị phân thô, phải quy định tường minh thứ tự byte chuẩn trong đặc tả giao thức (như ByteBuffer.order(ByteOrder.BIG_ENDIAN)) và kiểm thử với dữ liệu đa byte bất đối xứng."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu bên gửi ghi số nhị phân đa byte theo **Big-Endian** (byte cao trước) còn bên nhận đọc theo **Little-Endian** (byte thấp trước) mà giao thức không chốt chung một chuẩn, cùng chuỗi byte `0x00 0x01` sẽ bị đảo ngược giá trị từ `1` thành `256`.
+
+          **Cơ chế & Cách kiểm tra:**
+          - **Big-Endian (Network Byte Order):** Byte có trọng số lớn nhất (MSB) nằm ở offset `0` (mặc định của `java.nio.ByteBuffer` và `DataOutputStream`).
+          - **Little-Endian:** Byte có trọng số nhỏ nhất (LSB) nằm ở offset `0` (phổ biến trên CPU x86/ARM và định dạng Protobuf fixed32/64).
+          - **Cách kiểm tra:** Dùng **số đa byte bất đối xứng** (các byte khác nhau như `0x12345678`, **tránh** `0x01010101` hoặc `0`), ghi ra `ByteBuffer` với `ByteOrder` chỉ định và kiểm chứng từng byte đầu ra.
+
+          **Ví dụ minh họa:**
+          ```java
+          byte[] bytes = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(0x12345678).array();
+          // bytes = [0x12, 0x34, 0x56, 0x78]
+          // Nếu đọc nhầm bằng LITTLE_ENDIAN -> ra 0x78563412 (2018915346 thay vì 305419896)!
+          int wrong = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy với UTF-8:** UTF-8 là luồng byte đơn tuần tự theo quy ước bit đầu byte, nên **không** bị ảnh hưởng bởi endianness; ngược lại **UTF-16** (2 byte mỗi code unit) lại phụ thuộc endianness (`UTF-16BE` vs `UTF-16LE`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định cách biểu diễn số nguyên có dấu và số thực để dữ liệu được đọc lại nhất quán như thế nào?"
+        knowledge: "Với số nguyên có dấu, thống nhất độ rộng bit (32/64 bit) và chuẩn bù hai (two's complement) hoặc mã hóa varint/ZigZag; với số thực, dùng chuẩn IEEE 754 hoặc chuyển sang số thập phân chính xác (chuỗi/BigDecimal hoặc số nguyên quy đổi đơn vị nhỏ nhất) cho tiền tệ, đồng thời quy định cách xử lý NaN và Infinity vốn không được hỗ trợ trong JSON chuẩn."
+        answer: |
+          **Trả lời trực diện:**
+          Với **số nguyên có dấu**, cần chốt độ rộng bit (`int32`/`int64`) cùng chuẩn **bù hai (two's complement)** hoặc **ZigZag + Varint** (để số âm nhỏ không bị phình thành 10 byte trong varint); với **số thực**, dùng **IEEE 754** cho đo lường khoa học nhưng bắt buộc dùng **chuỗi thập phân / `BigDecimal` / minor unit nguyên** cho tiền tệ.
+
+          **Quy tắc chuẩn hóa biểu diễn số:**
+          - **Số nguyên có dấu:** Chuẩn bù hai 32/64-bit thống nhất trên mọi kiến trúc hiện đại; với varint trong Protobuf, dùng `sint32`/`sint64` (ZigZag ánh xạ `-1 -> 1, 1 -> 2, -2 -> 3`) để tiết kiệm byte cho số âm.
+          - **Số thực IEEE 754 (`float`/`double`):** Lưu ý chuẩn RFC 8259 của JSON **không cho phép** `NaN`, `Infinity`, `-Infinity` -> phải quyết định từ chối, chuyển `null` hoặc mã hóa riêng.
+          - **Tiền tệ & độ chính xác tuyệt đối:** `0.1 + 0.2 = 0.30000000000000004` ở IEEE 754 -> biểu diễn bằng `BigDecimal` dạng chuỗi `"19.99"` hoặc số nguyên minor units (`1999` cents).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đếm số byte khác biệt với số âm -1:
+          // int32 varint thường: 10 bytes (vì bù hai toàn bit 1 mở rộng lên 64-bit)
+          // sint32 ZigZag (-1 -> 1): chỉ 1 byte!
+          int zigzag = (n << 1) ^ (n >> 31);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `-0.0` và `NaN`:** Trong IEEE 754, `-0.0` khác `+0.0` về bit nhưng bằng nhau khi so sánh `==`; còn `NaN != NaN` có thể làm hỏng kiểm thử round-trip `equals()` hoặc gây lỗi `JsonGenerationException` khi xuất JSON chuẩn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi một giá trị số vượt quá phạm vi kiểu đích, bạn sẽ lựa chọn chính sách chuyển đổi và báo lỗi ra sao?"
+        knowledge: "Nhận diện rủi ro tràn số hoặc mất độ chính xác âm thầm (ví dụ số nguyên 64-bit vượt qua giới hạn 53-bit an toàn của số IEEE 754 trong JSON/JavaScript, hoặc ép kiểu thu hẹp long sang int). Áp dụng nguyên tắc fail-fast kiểm tra biên và từ chối hoặc báo lỗi tường minh thay vì cắt cụt bit âm thầm, hoặc dùng kiểu biểu diễn chuỗi/BigInteger khi cần độ chính xác tùy ý."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng nguyên tắc **fail-fast**: khi giá trị số vượt quá phạm vi kiểu đích (ví dụ số `long` vào `int`, hoặc số thập phân vào số nguyên), bộ deserialize phải **từ chối và báo lỗi rõ ràng (`400 Bad Request` / `ArithmeticException`)** chứ tuyệt đối không cắt cụt bit hay ép kiểu làm tròn âm thầm.
+
+          **Các tình huống tràn số và mất độ chính xác phổ biến:**
+          - **Cắt cụt thu hẹp (Narrowing overflow):** `long` (`3_000_000_000L`) ép thẳng `(int)` biến thành số âm `-1294967296` nếu không dùng `Math.toIntExact(...)` hoặc parser fail-fast.
+          - **Bẫy 53-bit trong JSON/JavaScript:** JavaScript chỉ biểu diễn chính xác số nguyên tới `Number.MAX_SAFE_INTEGER` ($2^{53} - 1 = 9007199254740991$). Một Snowflake ID 64-bit (`long` ở Java) gửi dạng JSON number sẽ bị trình duyệt tự làm tròn sai chữ số cuối!
+          - **Cấu hình Jackson:** Chặn ép kiểu thập phân sang nguyên bằng `DeserializationFeature.ACCEPT_FLOAT_AS_INT = false` và kiểm tra biên miền.
+
+          **Ví dụ minh họa:**
+          ```java
+          // An toàn fail-fast khi đọc số lớn & kiểm tra biên
+          ObjectMapper mapper = JsonMapper.builder()
+              .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT) // Từ chối "12.9" vào trường int!
+              .build();
+          // Với ID 64-bit gửi cho web/JS: dùng @JsonFormat(shape = JsonFormat.Shape.STRING)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy âm thầm mất dữ liệu:** Một số thư viện mặc định ép `12.99` vào field `int` bằng cách chặt bỏ phần lẻ thành `12`! Luôn kiểm tra cấu hình `CoercionConfig` / `ACCEPT_FLOAT_AS_INT` trong các API tài chính.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt giá trị null, trường không tồn tại và chuỗi rỗng trong một tài liệu dữ liệu như thế nào?"
+        knowledge: "Tách ba trạng thái ngữ nghĩa khác nhau: chuỗi rỗng là giá trị hợp lệ có độ dài 0; null thể hiện giá trị rỗng có chủ đích (thường dùng khi xóa thuộc tính trong cập nhật từng phần); trường không tồn tại (absent/omitted) thể hiện không cung cấp hoặc không áp dụng. Khi ánh xạ sang Java POJO, kiểu cơ bản chỉ có hai trạng thái nên cần wrapper đặc biệt nếu hợp đồng yêu cầu phân biệt."
+        answer: |
+          **Trả lời trực diện:**
+          Ba trạng thái mang **ba ngữ nghĩa hoàn toàn khác nhau**: **chuỗi rỗng (`""`)** là một giá trị chuỗi hợp lệ độ dài `0`; **`null`** biểu thị "không có giá trị / chủ đích xóa"; còn **vắng mặt (absent/omitted)** biểu thị "không gửi / giữ nguyên hoặc không áp dụng".
+
+          **Bảng phân biệt 3 trạng thái trong tài liệu dữ liệu & PATCH API:**
+          | Trạng thái trong JSON | Ngữ nghĩa nghiệp vụ (Ví dụ trường `nickname` khi `PATCH`) | Kiểu Java `String` thường nhận được |
+          |---|---|---|
+          | `{"nickname": ""}` | Đặt giá trị là chuỗi rỗng `""` | `""` |
+          | `{"nickname": null}` | Chủ đích **xóa** nickname về `NULL` | `null` |
+          | `{}` (không có key `nickname`) | **Không đụng tới** nickname hiện tại trong DB | `null` (bị trùng với `null` ở trên!) |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dùng wrapper ba trạng thái (JsonNullable hoặc Optional + @JsonSetter) để không bị lẫn null vs vắng mặt
+          public class UpdateUserDto {
+              private JsonNullable<String> nickname = JsonNullable.undefined();
+              // {} -> isPresent() == false | {"nickname": null} -> isPresent() == true, get() == null
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy ở định dạng không có `null` tường minh:** Trong **CSV**, ô trống `,,` không phân biệt được giữa `""` và `null` nếu không có quy ước escape riêng; còn trong **Protobuf (proto3)**, trường scalar mặc định không phân biệt `0`/`""` với vắng mặt trừ khi khai báo từ khóa `optional` (kiểm tra bằng `hasField()`).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quyết định một thuộc tính nên bắt buộc hay tùy chọn trong schema theo nguyên tắc nào?"
+        knowledge: "Cân bằng giữa tính chặt chẽ dữ liệu và khả năng tiến hóa phiên bản: chỉ đánh dấu bắt buộc (required) cho trường cốt lõi không thể xử lý thiếu được ở thời điểm tạo hợp đồng ban đầu; ưu tiên tùy chọn (optional kèm giá trị mặc định rõ ràng) cho trường mở rộng sau này để giữ tương thích ngược và tương thích xuôi giữa các phiên bản client và server."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ đánh dấu **bắt buộc (`required`)** cho những trường bất biến cốt lõi mà thiếu nó thì bản tin vô nghĩa ngay từ phiên bản 1.0 (như `eventId`, `orderId`); mọi trường mở rộng về sau nên để **tùy chọn (`optional` kèm giá trị mặc định rõ ràng)** để bảo vệ khả năng tiến hóa schema.
+
+          **Nguyên tắc thiết kế Required vs Optional:**
+          - **Khi nào chọn `required`:** Trường định danh, khóa chính/ngoại bắt buộc, hoặc trường tối thiểu để nghiệp vụ có thể chạy đúng (ví dụ `amount` và `currency` trong lệnh thanh toán).
+          - **Khi nào chọn `optional`:** Trường bổ sung trong v2+, siêu dữ liệu tùy chọn, cờ tính năng — vì thêm một trường `required` mới vào schema đang chạy sẽ lập tức làm gãy toàn bộ producer/client cũ chưa gửi trường đó!
+          - **Quản lý khi bỏ trường cũ:** Không bao giờ xóa thẳng một trường đang `required`; phải hạ nó xuống `optional` trước qua một pha chuyển tiếp.
+
+          **Ví dụ minh họa:**
+          ```json
+          // JSON Schema v1.0 -> v1.1: trường mới `loyaltyTier` là optional (không đưa vào mảng "required")
+          {
+            "required": ["orderId", "totalCents", "currency"],
+            "properties": {
+              "orderId": { "type": "string" },
+              "loyaltyTier": { "type": "string", "default": "STANDARD" }
+            }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bài học từ Protobuf:** Vì nhận ra việc đổi `required` rất dễ phá vỡ tương thích ngược/xuôi vĩnh viễn, **Protobuf 3** đã loại bỏ hoàn toàn từ khóa `required` — khuyến khích mọi trường ở wire format là optional và chuyển việc kiểm tra bắt buộc về tầng validation ứng dụng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế định dạng dữ liệu và JSON"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn JSON, XML, CSV, YAML hoặc định dạng nhị phân dựa trên mục đích sử dụng và đánh đổi nào?"
+        knowledge: "Đối chiếu đặc trưng từng họ định dạng: JSON phổ biến cho API web nhờ cân bằng dễ đọc và cấu trúc lồng nhau; XML phù hợp tài liệu có namespace và schema XSD chặt chẽ; CSV tối ưu cho dữ liệu bảng phẳng khối lượng lớn; YAML thân thiện con người cho tệp cấu hình (nhưng parser phức tạp); định dạng nhị phân (Protobuf, Avro) ưu tiên kích thước nhỏ, tốc độ cao và hợp đồng kiểu chặt cho giao tiếp nội bộ hoặc streaming."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn định dạng dựa trên **tính chất dữ liệu (phẳng hay lồng nhau)**, **đối tượng tiêu thụ (con người, trình duyệt hay microservice nội bộ)**, và **yêu cầu hợp đồng/hiệu năng**; không có định dạng nào tốt nhất cho mọi bối cảnh.
+
+          **Bảng so sánh 5 họ định dạng phổ biến:**
+          | Định dạng | Cấu trúc | Kích thước & Tốc độ | Điểm mạnh chính | Rủi ro / Nhược điểm |
+          |---|---|---|---|---|
+          | **JSON** | Cây lồng nhau | Trung bình | Phổ biến nhất cho Web/REST API, dễ debug | Thiếu type ngày/decimal/binary gốc; lặp tên key |
+          | **XML** | Cây + Attribute | Lớn, parse chậm | Có Namespace, XSD validation, XSLT, chữ ký XMLDSig | Cồng kềnh, rủi ro bảo mật XXE nếu cấu hình sai |
+          | **CSV** | Bảng phẳng 2D | Rất nhỏ | Tương thích Excel/BI, stream hàng triệu dòng cực nhanh | Không hỗ trợ lồng nhau, không có kiểu dữ liệu/null chuẩn |
+          | **YAML** | Cây + Alias | Trung bình, parse chậm | Có comment, thụt lề dễ đọc cho file config (K8s/Spring) | Suy diễn kiểu ngầm định dễ nhầm, nhạy cảm khoảng trắng |
+          | **Binary (Protobuf/Avro)** | Schema nhị phân | Nhỏ nhất, nhanh nhất | Hợp đồng schema chặt, ít tốn băng thông & CPU (gRPC/Kafka) | Không đọc bằng mắt thường nếu thiếu schema/công cụ |
+
+          **Ví dụ minh họa:**
+          ```text
+          Public REST API        -> JSON (+ OpenAPI/JSON Schema)
+          Internal gRPC / Kafka  -> Protobuf hoặc Avro (+ Schema Registry)
+          Export 1M rows báo cáo -> CSV (streaming RFC 4180)
+          Config triển khai      -> YAML (chủ động quote chuỗi & tắt constructor tùy ý)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng YAML cho API truyền tải dữ liệu:** YAML quá phức tạp và có nguy cơ DoS/type coercion nên chỉ dùng cho file cấu hình do kỹ sư kiểm soát, không dùng làm wire format nhận input công khai.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích sự khác nhau giữa cấu trúc đối tượng, mảng và kiểu dữ liệu nguyên thủy trong JSON như thế nào?"
+        knowledge: "Theo RFC 8259, JSON có bốn kiểu nguyên thủy (string, number, boolean, null) và hai cấu trúc phức hợp: object (tập cặp khóa-giá trị không bảo đảm thứ tự về mặt ngữ nghĩa) và array (danh sách có thứ tự các phần tử). Cần hiểu sự thiếu vắng kiểu ngày giờ, nhị phân thuần (phải mã hóa Base64) và số nguyên so với số thập phân tách biệt trong đặc tả JSON gốc."
+        answer: |
+          **Trả lời trực diện:**
+          Theo chuẩn **RFC 8259**, JSON chỉ có **4 kiểu nguyên thủy** (`string`, `number`, `boolean`, `null`) và **2 cấu trúc phức hợp**: **`object`** (tập cặp key-value **không** cam kết thứ tự về mặt ngữ nghĩa) và **`array`** (danh sách tuần tự **có thứ tự**).
+
+          **Phân tích đặc điểm và khoảng trống kiểu của JSON:**
+          - **`object` `{...}`:** Khóa bắt buộc là `string` nằm trong ngoặc kép `"`; ngữ nghĩa tương đương `Map` nên hai JSON khác thứ tự key vẫn tương đương nhau.
+          - **`array` `[...]`:** Giữ nguyên thứ tự phần tử và cho phép trộn nhiều kiểu (nhưng API chuẩn hóa nên giữ đồng nhất một kiểu phần tử).
+          - **4 kiểu nguyên thủy:** Không phân biệt `int` / `long` / `double` / `BigDecimal` (tất cả đều là `number`), không có kiểu `date/timestamp` hay `byte[]` thuần (phải biểu diễn qua chuỗi ISO-8601 và Base64).
+
+          **Ví dụ minh họa:**
+          ```json
+          {
+            "orderId": "ORD-1",
+            "tags": ["vip", "express"],
+            "paid": true,
+            "note": null,
+            "payloadBytesBase64": "AQIDBA=="
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy comment và trailing comma:** JSON chuẩn (RFC 8259) **không** hỗ trợ comment (`//`, `/* */`), **không** hỗ trợ dấu phẩy thừa cuối mảng/object và **không** cho phép ngoặc đơn `'...'`. Một số parser bật lenient mode có thể gây lệch chuẩn khi chuyển sang hệ thống khác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý trường hợp một văn bản JSON có tên thuộc tính trùng lặp để tránh kết quả đọc khác nhau giữa thư viện ra sao?"
+        knowledge: "RFC 8259 khuyến nghị tên khóa trong một JSON object nên duy nhất nhưng không cấm tuyệt đối, khiến các parser khác nhau xử lý không đồng nhất (ghi đè lấy giá trị cuối, giữ giá trị đầu, hoặc báo lỗi). Ở hệ thống nhạy cảm bảo mật và tài chính, cần bật chế độ nghiêm ngặt từ chối khóa trùng (như FAIL_ON_READING_DUP_TREE_KEY trong Jackson) để tránh sai lệch giữa tầng xác thực và tầng xử lý."
+        answer: |
+          **Trả lời trực diện:**
+          Do RFC 8259 không cấm tuyệt đối khóa trùng trong một JSON object, các thư viện xử lý khác nhau (lấy khóa đầu, lấy khóa cuối, hoặc giữ danh sách), tạo ra **lỗ hổng lệch pha giữa Gateway/WAF kiểm tra bảo mật và Backend xử lý**. Giải pháp an toàn nhất là bật cờ **từ chối ngay khóa trùng (strict duplicate detection)**.
+
+          **Rủi ro và cơ chế xử lý:**
+          - **Tấn công HTTP/JSON Parser Differential:** Ví dụ payload `{"role": "user", "role": "admin"}` -> tầng kiểm tra quyền đọc key đầu (`"user"` -> cho qua), nhưng tầng xử lý Jackson phía sau ghi đè lấy key cuối (`"admin"` -> leo thang đặc quyền!).
+          - **Cách chặn trong Java (Jackson):** Bật `StreamReadFeature.STRICT_DUPLICATE_DETECTION` trên `JsonFactory` / `ObjectMapper` (và `DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY` khi đọc sang `JsonNode`) để ném ngoại lệ `JsonParseException` ngay khi gặp key trùng.
+
+          **Ví dụ minh họa:**
+          ```java
+          ObjectMapper strictMapper = JsonMapper.builder()
+              .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+              .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+              .build();
+          // Đọc {"amount": 100, "amount": 999999} -> ném JsonParseException: Duplicate field 'amount'
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy mặc định của Jackson:** Mặc định Jackson **tắt** `STRICT_DUPLICATE_DETECTION` vì lý do hiệu năng (tốn thêm chút bộ nhớ theo dõi tên key trên mỗi tầng object) và lặng lẽ **ghi đè lấy giá trị cuối cùng**. Với API tài chính/bảo mật, nên chủ động bật cờ này.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế quy tắc biểu diễn ngày giờ và múi giờ để các hệ thống không hiểu sai cùng một thời điểm như thế nào?"
+        knowledge: "Phân biệt thời điểm tuyệt đối (Instant - dùng chuẩn ISO-8601/RFC 3339 kèm offset hoặc Z ở UTC, hoặc epoch millis/nanos khi dùng số), ngày/giờ cục bộ không múi giờ (LocalDate/LocalDateTime) và thời điểm gắn tên múi giờ IANA (ZonedDateTime cho lịch hẹn tương lai tránh lệch khi đổi quy tắc DST). Tránh định dạng mơ hồ như MM/dd/yyyy hay chuỗi thiếu offset."
+        answer: |
+          **Trả lời trực diện:**
+          Phân biệt rạch ròi bản chất nghiệp vụ trước khi chọn định dạng: với **mốc sự kiện đã/đang xảy ra**, luôn dùng thời điểm tuyệt đối chuẩn **ISO-8601 / RFC 3339 ở UTC (`Z` hoặc offset `+07:00`)**; với **ngày sinh/ngày hóa đơn**, dùng `LocalDate`; còn với **lịch hẹn tương lai phụ thuộc giờ địa phương (DST)**, lưu kèm **IANA Timezone ID** (như `Asia/Ho_Chi_Minh`, `America/New_York`).
+
+          **Bảng quy chuẩn biểu diễn Ngày giờ:**
+          | Loại nghiệp vụ | Kiểu Java | Chuỗi trao đổi chuẩn | Tránh |
+          |---|---|---|---|
+          | Mốc thời gian tuyệt đối (`createdAt`, `expiresAt`) | `Instant` | `"2026-11-29T12:00:00Z"` (hoặc epoch millis) | `"2026-11-29 12:00:00"` thiếu offset! |
+          | Ngày lịch không giờ (`birthDate`, `dueDate`) | `LocalDate` | `"2026-11-29"` | `"11/29/2026"` hoặc `"29/11/2026"` |
+          | Lịch hẹn tương lai theo giờ địa phương | `LocalDateTime` + `ZoneId` | `{"localTime":"2027-06-01T09:00","zone":"America/New_York"}` | Chỉ lưu UTC cố định vì chính phủ có thể đổi quy tắc DST! |
+
+          **Ví dụ minh họa:**
+          ```java
+          ObjectMapper mapper = JsonMapper.builder()
+              .addModule(new JavaTimeModule())
+              .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS) // Xuất ISO-8601 thay vì mảng [2026,11,29...]
+              .build();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy mặc định của Jackson với `JavaTimeModule`:** Nếu quên tắt `WRITE_DATES_AS_TIMESTAMPS`, Jackson xuất `Instant`/`LocalDate` thành số thực hoặc mảng số `[2026, 11, 29]` rất khó đọc và dễ lỗi ở client khác ngôn ngữ.
+          - **Bẫy offset cố định cho tương lai:** Offset `+02:00` khác với IANA Zone `Europe/Berlin` vì mùa hè/đông có chuyển đổi giờ DST.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát tính chính xác của số thập phân khi một hệ thống sinh JSON và hệ khác đọc vào như thế nào?"
+        knowledge: "Số trong JSON (JSON number) dễ bị parser phía nhận (đặc biệt trình duyệt/JavaScript hoặc cấu hình mặc định đọc sang double) chuyển thành số thực dấu phẩy động nhị phân gây sai số làm tròn tiền tệ. Để bảo toàn độ chính xác tuyệt đối, có thể truyền giá trị thập phân dưới dạng chuỗi chuẩn hóa, dùng đơn vị nguyên nhỏ nhất (minor units như xu) hoặc cấu hình parser đọc thẳng sang BigDecimal."
+        answer: |
+          **Trả lời trực diện:**
+          JSON không có kiểu `decimal` riêng nên khi đọc JSON number bằng `double`/`float` (hoặc `JSON.parse()` trên JavaScript), số thập phân bị đổi sang dấu phẩy động nhị phân gây sai số. Để bảo toàn độ chính xác tuyệt đối (đặc biệt cho tiền tệ), ta dùng **chuỗi thập phân chuẩn hóa (`"19.99"`)**, **đơn vị nguyên nhỏ nhất (`1999` cents + currency)**, hoặc ép parser đọc thẳng thành **`BigDecimal`**.
+
+          **So sánh 3 phương pháp bảo toàn số thập phân:**
+          - **1. Chuỗi thập phân (`"amount": "1234.5678"`):** Giữ nguyên từng chữ số qua mọi ngôn ngữ (JS, Python, Java); dễ đọc và tương thích tỷ giá có số lẻ thay đổi.
+          - **2. Minor units số nguyên (`"amountMinor": 123456, "currency": "USD"`):** Tính toán cộng trừ bằng `long` cực nhanh, không dấu phẩy động; nhưng cần bảng quy ước scale từng loại tiền (USD = 2, VND/JPY = 0, BHD = 3).
+          - **3. JSON Number + Cấu hình parser `BigDecimal`:** Ví dụ Jackson bật `DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS` — an toàn giữa hai backend Java, nhưng **vẫn mất độ chính xác** nếu đi qua trình duyệt JS trước khi tới backend!
+
+          **Ví dụ minh họa:**
+          ```java
+          ObjectMapper moneyMapper = JsonMapper.builder()
+              .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+              .enable(JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN) // Tránh xuất 1E+7 ký hiệu khoa học
+              .build();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `BigDecimal.toString()` xuất ký hiệu khoa học:** Nếu không bật `WRITE_BIGDECIMAL_AS_PLAIN`, giá trị `10000000.00` có thể được ghi thành `1E+7` khi strip trailing zeros, gây lỗi regex validation ở phía đối tác!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi ánh xạ object có nhiều tham chiếu chung hoặc tham chiếu vòng, bạn sẽ quyết định cách biểu diễn dữ liệu ra sao?"
+        knowledge: "Các định dạng văn bản phổ biến như JSON/XML mặc định biểu diễn cấu trúc cây (tree) chứ không hỗ trợ tự nhiên đồ thị có chu trình (cycle) hay tham chiếu chia sẻ (shared reference). Cần chọn giải pháp rõ ràng: phá vỡ vòng tham chiếu bằng DTO phẳng, bỏ qua nhánh ngược (@JsonIgnore/@JsonBackReference), hoặc dùng định danh đối tượng (@JsonIdentityInfo hay bảng thực thể chuẩn hóa) để tránh lỗi StackOverflowError."
+        answer: |
+          **Trả lời trực diện:**
+          JSON và XML là định dạng **cấu trúc cây (tree)** nên không hỗ trợ tự nhiên đồ thị có vòng tham chiếu hay tham chiếu chia sẻ. Giải pháp tốt nhất cho API là **chuyển sang DTO phẳng hoặc cắt nhánh ngược**, còn khi bắt buộc giữ đồ thị chia sẻ thì dùng **bảng định danh tham chiếu (`@JsonIdentityInfo` / normalized IDs)**.
+
+          **Các phương pháp xử lý đồ thị đối tượng (Object Graph):**
+          - **1. DTO chuyên biệt theo chiều đọc (Khuyến nghị nhất):** Ví dụ `OrderDto` chứa `List<OrderItemDto>` và `customerId` (hoặc `CustomerSummaryDto` không chứa `orders`), phá vỡ hoàn toàn chu trình `Order <-> OrderItem` và `Customer <-> Order`.
+          - **2. Annotation cắt nhánh ngược trong Jackson:** Cặp `@JsonManagedReference` (chiều cha -> con) và `@JsonBackReference` (chiều con -> cha bị bỏ qua khi serialize), hoặc `@JsonIgnore`.
+          - **3. Identity Reference (`@JsonIdentityInfo`):** Lần đầu ghi đủ object kèm `"@id": 1`, lần sau gặp lại cùng tham chiếu chỉ ghi số `1` — giữ được đồ thị chia sẻ nhưng làm JSON khó đọc cho client ngoài Java.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Cách an toàn cho API: DTO một chiều thay vì serialize trực tiếp JPA Entity hai chiều
+          public record OrderResponse(Long id, String customerName, List<OrderItemResponse> items) {}
+
+          // Hoặc khi cần giữ tham chiếu chia sẻ trong nội bộ Jackson:
+          @JsonIdentityInfo(generator = ObjectIdGenerators.PropertyGenerator.class, property = "id")
+          public class Node { public Long id; public List<Node> neighbors; }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy serialize trực tiếp JPA Entity:** Lỗi phổ biến nhất ở phỏng vấn là trả thẳng `@Entity Order` hai chiều ra REST Controller -> Jackson gọi `order.getItems().get(0).getOrder()...` dẫn đến **`Infinite recursion (StackOverflowError)`** hoặc **`LazyInitializationException`**! Luôn map sang DTO trước khi serialize.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế Schema và tương thích phiên bản"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích ưu điểm của việc tách schema trao đổi khỏi mô hình đối tượng nội bộ như thế nào?"
+        knowledge: "Tách biệt mô hình hợp đồng bên ngoài (DTO/Schema) khỏi Domain Entity nội bộ giúp tái cấu trúc lớp Java, đổi tên trường hay tách bảng cơ sở dữ liệu mà không vô tình phá vỡ API cho đối tác, đồng thời ngăn rò rỉ các thuộc tính nội bộ nhạy cảm (mass assignment hoặc lộ dữ liệu thừa) và giữ hợp đồng ổn định qua các phiên bản."
+        answer: |
+          **Trả lời trực diện:**
+          Tách biệt **Schema trao đổi bên ngoài (DTO/Contract)** khỏi **Mô hình đối tượng nội bộ (Domain/Entity)** giúp bạn tự do refactor code, đổi cấu trúc bảng DB mà không làm gãy API của đối tác, đồng thời chặn đứng lỗ hổng rò rỉ dữ liệu và Mass Assignment.
+
+          **Ba lợi ích cốt lõi của việc tách Schema:**
+          - **Độc lập tiến hóa (Decoupling):** Đổi tên field `userName` -> `fullName` hoặc tách bảng `users` + `user_profiles` trong nội bộ nhưng vẫn map về đúng trường JSON cũ cho client.
+          - **Bảo mật dữ liệu (Least Privilege):** Entity nội bộ thường có `passwordHash`, `internalRiskScore`, `deletedAt` — tách sang DTO đầu vào/đầu ra riêng (Request DTO vs Response DTO) ngăn chặn Mass Assignment (client tự gửi `"role": "ADMIN"`).
+          - **Tối ưu hiệu năng & vòng tham chiếu:** DTO chỉ chứa đúng trường cần cho ca sử dụng đó, loại bỏ lazy proxy và vòng tham chiếu của ORM.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tách rõ Request DTO (chỉ nhận trường cho phép) & Response DTO (không lộ passwordHash)
+          public record RegisterUserRequest(@NotBlank String email, @Size(min=8) String password) {}
+          public record UserProfileResponse(UUID id, String email, Instant createdAt) {}
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Trade-off chi phí mapping:** Tách DTO làm tăng số lớp boilerplate và bước chuyển đổi (có thể giảm nhẹ bằng Java `record` + MapStruct). Nhưng với bất kỳ API/event công khai nào tồn tại lâu dài, chi phí bảo trì nếu gắn chặt vào Entity nội bộ sẽ lớn gấp nhiều lần.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định cách đặt tên trường dữ liệu để cân bằng tính rõ nghĩa và khả năng tương thích lâu dài ra sao?"
+        knowledge: "Đặt tên trường thống nhất theo quy ước (camelCase hoặc snake_case), dùng thuật ngữ miền ổn định thay vì thuật ngữ cài đặt, tránh tên mơ hồ dễ đụng từ khóa hoặc đổi nghĩa theo thời gian (ví dụ đính kèm đơn vị như timeoutMs, amountCents), và không tái sử dụng tên trường cũ cho một ý nghĩa mới."
+        answer: |
+          **Trả lời trực diện:**
+          Đặt tên trường phải theo **một quy ước nhất quán (thường `camelCase` cho JSON hoặc `snake_case` cho cả JSON/Protobuf)**, dùng thuật ngữ nghiệp vụ rõ nghĩa (kèm đơn vị đo nếu là số), và tuân thủ nguyên tắc **không bao giờ tái sử dụng tên trường cũ cho một ý nghĩa khác**.
+
+          **Các nguyên tắc đặt tên cho tương thích lâu dài:**
+          - **Nhất quán quy ước & Đính kèm đơn vị:** Dùng `timeoutMs` / `durationSeconds` / `totalCents` thay vì `timeout` hay `amount` (tránh nhầm giây vs mili-giây hoặc USD vs cents).
+          - **Gắn ngữ nghĩa miền, tránh chi tiết cài đặt:** Dùng `customerId` thay vì `fkCustTblId` hay `mysqlRowId`.
+          - **Tránh từ khóa & tên chung chung:** Tránh `type`, `class`, `data` không rõ ngữ cảnh; với cờ boolean, phân biệt rõ `isActive` vs `status` (enum dễ mở rộng hơn boolean nếu sau này có trạng thái thứ 3 như `SUSPENDED`).
+
+          **Ví dụ minh họa:**
+          ```json
+          // Tốt: rõ đơn vị, rõ trạng thái mở rộng được, nhất quán camelCase
+          {
+            "requestTimeoutMs": 3000,
+            "accountStatus": "ACTIVE",
+            "subtotalMinorUnits": 150000,
+            "currencyCode": "VND"
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy boolean sớm:** Đặt trường `"isPaid": true` ở v1.0 rất dễ bế tắc ở v2.0 khi có thêm `REFUNDED`, `PARTIALLY_PAID`! Nên dùng `paymentStatus: "PAID"` ngay từ đầu cho trạng thái có khả năng mở rộng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá rủi ro khi thêm một trường mới vào schema mà người đọc cũ không biết xử lý như thế nào?"
+        knowledge: "Đánh giá tác động dựa trên chế độ giải mã của bên đọc cũ: nếu bên đọc bật chế độ nghiêm ngặt (fail on unknown properties) hoặc kiểm tra theo JSON Schema đóng (additionalProperties: false), việc thêm trường mới sẽ gây lỗi deserialization hàng loạt; ngoài ra nếu trường mới mang ngữ nghĩa thay đổi cách hiểu các trường cũ, bên đọc cũ bỏ qua nó có thể xử lý sai nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Thêm một trường mới tưởng là an toàn nhưng vẫn có thể làm gãy hệ thống cũ ở **hai điểm**: (1) **lỗi kỹ thuật** nếu bên đọc cũ bật chế độ từ chối trường lạ (`FAIL_ON_UNKNOWN_PROPERTIES = true` / `additionalProperties: false`), và (2) **lỗi ngữ nghĩa ngầm** nếu trường mới làm thay đổi ý nghĩa của các trường cũ mà bên đọc cũ bỏ qua nó!
+
+          **Phân tích 2 loại rủi ro khi thêm trường mới:**
+          - **Rủi ro Cú pháp/Parser:** Các client cũ cấu hình strict reader (Jackson mặc định trước khi tắt `FAIL_ON_UNKNOWN_PROPERTIES`, hay JSON Schema đóng `additionalProperties: false`) sẽ văng `UnrecognizedPropertyException` ngay khi gặp trường mới.
+          - **Rủi ro Ngữ nghĩa (Semantic Trap):** Ví dụ v1 có `amount: 100`. Sang v2 thêm `discountAmount: 20` và đổi `amount` thành `grossAmount` hoặc ý nghĩa trước chiết khấu — bên đọc v1 bỏ qua `discountAmount` sẽ tính sai tiền thanh toán!
+
+          **Ví dụ minh họa:**
+          ```json
+          // Nếu v1 chỉ biết `totalAmount` (số tiền thực thu), khi v2 thêm `discountApplied`:
+          // Phải GIỮ NGUYÊN ý nghĩa cũ của `totalAmount` = thực thu, KHÔNG đổi nó thành giá trước giảm!
+          { "totalAmount": 80, "originalAmount": 100, "discountApplied": 20 }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Quy tắc vàng trong Protobuf & Event-driven:** Cả trường hợp "thêm trường mới" chỉ thực sự forward-compatible khi bên đọc cũ cài đặt **Tolerant Reader** (bỏ qua trường lạ) **VÀ** trường mới mang tính bổ sung thuần túy (additive), không làm biến đổi ý nghĩa các trường hiện có.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn chính sách xử lý trường không nhận diện được khi deserialization dựa trên mức độ nghiêm ngặt của hợp đồng nào?"
+        knowledge: "Cân nhắc giữa hai chính sách: bỏ qua trường lạ (tolerant reader - FAIL_ON_UNKNOWN_PROPERTIES=false) phù hợp cho client hoặc hệ thống sự kiện cần tương thích xuôi khi nhà cung cấp mở rộng trường mới; từ chối trường lạ (strict validation) phù hợp cho API nhận lệnh ghi từ client để phát hiện sớm lỗi gõ sai tên trường hoặc payload sai phiên bản."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn chính sách theo **vai trò của bên đọc và hướng kiểm soát**: áp dụng **Tolerant Reader (bỏ qua trường lạ)** cho client/event consumer để bảo đảm tương thích xuôi khi provider thêm trường mới; áp dụng **Strict Mode (từ chối trường lạ)** cho Server API nhận lệnh ghi (command) để phát hiện sớm lỗi gõ nhầm tên trường từ client.
+
+          **So sánh 2 chính sách xử lý trường không nhận diện:**
+          | Chính sách | Cấu hình Jackson / Schema | Phù hợp cho | Rủi ro nếu dùng sai chỗ |
+          |---|---|---|---|
+          | **Tolerant Reader (Ignore Unknown)** | `FAIL_ON_UNKNOWN_PROPERTIES = false` (`additionalProperties: true`) | Frontend/Mobile client, Event Consumer, Webhook receiver | Nếu dùng trên `PATCH/POST` Server API, client gõ nhầm `"amout": 500` sẽ bị bỏ qua âm thầm! |
+          | **Strict Validation (Fail on Unknown)** | `FAIL_ON_UNKNOWN_PROPERTIES = true` (`additionalProperties: false`) | Server Command API (`POST /orders`), Config loader | Nếu dùng ở Client/Consumer, mọi lần Provider thêm trường mới đều làm sập hệ thống đọc! |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Client đọc phản hồi từ đối tác -> Tolerant Reader
+          ObjectMapper partnerClientMapper = JsonMapper.builder()
+              .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+
+          // Server nhận lệnh tạo cấu hình -> Strict để bắt ngay typo của caller
+          ObjectMapper adminCommandMapper = JsonMapper.builder()
+              .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Mặc định của Spring Boot vs Jackson thuần:** `ObjectMapper` thuần của Jackson mặc định bật `FAIL_ON_UNKNOWN_PROPERTIES = true`, nhưng **Spring Boot Auto-Configuration** mặc định **tắt** (`false`) để ưu tiên Tolerant Reader. Hãy chủ động cấu hình rõ theo từng ngữ cảnh thay vì phó mặc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô tả một chiến lược phát triển schema để ứng dụng cũ và mới cùng trao đổi dữ liệu như thế nào?"
+        knowledge: "Áp dụng mô hình tiến hóa tương thích đa bước (expand-and-contract) kết hợp tolerant reader: mọi thay đổi đều ưu tiên bổ sung trường tùy chọn có giá trị mặc định thay vì sửa đổi phá vỡ tại chỗ; triển khai bộ đọc mới trước khi bật bộ ghi mới (hoặc ngược lại tùy chiều tương thích trong schema registry) để bảo đảm không có giai đoạn nào thông điệp bị từ chối."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng chiến lược **Expand-and-Contract** kết hợp **Tolerant Reader** và **thứ tự triển khai an toàn (deployment ordering)**: mọi thay đổi đều thực hiện theo nhiều bước tăng dần (chỉ mở rộng trường tùy chọn trước, không sửa phá vỡ tại chỗ) để phiên bản cũ và mới cùng tồn tại song song không gián đoạn.
+
+          **Quy trình tiến hóa an toàn khi rolling upgrade:**
+          - **Bước 1 (Expand — Mở rộng):** Thêm trường mới dưới dạng `optional` với giá trị mặc định; triển khai bản đọc mới (đọc được cả format cũ lẫn mới) **trước** khi bật bản ghi mới (nếu chọn backward compatibility).
+          - **Bước 2 (Migrate / Dual-write):** Bật bộ ghi mới phát song song cấu trúc mới và giữ trường cũ cho client cũ.
+          - **Bước 3 (Contract — Thu gọn):** Theo dõi metric đến khi lưu lượng đọc/ghi cũ về `0`, sau đó mới xóa trường cũ ở bản phát hành kế tiếp.
+
+          **Ví dụ minh họa:**
+          ```text
+          Rolling Deploy (v1 -> v2):
+          1. Deploy Reader v2 (đọc được cả v1 và v2) -> v1 vẫn ghi bình thường
+          2. Deploy Writer v2 (bắt đầu ghi v2, vẫn giữ fallback/trường cũ nếu cần forward compatibility)
+          3. Khi tất cả node ở v2 -> dọn bỏ code tương thích v1 ở v3
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy Message Queue / Kafka:** Khác với HTTP API (nâng cấp server xong là xong), trên Kafka các **event cũ v1 vẫn nằm trong topic nhiều ngày/tuần** — vì vậy consumer mới bắt buộc phải đọc được lịch sử v1 (backward) và trong lúc rolling deploy các consumer cũ phải không chết khi thấy event v2 (forward)!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích sự khác nhau giữa tương thích ngược và tương thích xuôi qua một lần thay đổi cấu trúc thông điệp ra sao?"
+        knowledge: "Phân định rõ hai chiều: tương thích ngược (backward compatibility) là mã đọc phiên bản mới đọc được dữ liệu do phiên bản cũ ghi ra (ví dụ thêm trường tùy chọn mới); tương thích xuôi (forward compatibility) là mã đọc phiên bản cũ đọc được dữ liệu do phiên bản mới ghi ra (ví dụ bỏ qua trường mới thêm hoặc giữ trường cũ khi ngừng dùng). Khi làm cả hai (full compatibility), phải dùng phép biến đổi giữ an toàn cho cả hai phía."
+        answer: |
+          **Trả lời trực diện:**
+          **Tương thích ngược (Backward)** nghĩa là **Reader mới đọc được dữ liệu do Writer cũ tạo ra**; còn **Tương thích xuôi (Forward)** nghĩa là **Reader cũ vẫn đọc được dữ liệu do Writer mới tạo ra**. Đạt được **cả hai** gọi là **Full Compatibility**.
+
+          **Bảng đối chiếu hai chiều tương thích qua các thay đổi Schema:**
+          | Thay đổi trên Schema v2 | Backward (Reader v2 đọc v1)? | Forward (Reader v1 đọc v2)? |
+          |---|---|---|
+          | Thêm trường **tùy chọn (có default)** | **Có** (Reader v2 dùng giá trị default) | **Có** (Reader v1 bỏ qua trường mới) |
+          | Thêm trường **bắt buộc (no default)** | **Không** (Dữ liệu v1 thiếu trường này) | **Có** (nếu Reader v1 ignore unknown) |
+          | Xóa trường **tùy chọn** | **Có** (Reader v2 không cần nữa) | **Có** (Reader v1 tự dùng default) |
+          | Xóa trường **bắt buộc** của v1 | **Có** | **Không** (Reader v1 nổ thiếu trường!) |
+
+          **Ví dụ minh họa:**
+          ```protobuf
+          // Protobuf v1 -> v2 đạt Full Compatibility:
+          message Order {
+            string order_id = 1;
+            int64 amount = 2;
+            string note = 3; // Thêm trường mới optional ở v2 -> cả Reader v1 lẫn Reader v2 đều sống khỏe
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy hay bị nhầm chiều:** Rất nhiều ứng viên nhớ ngược Backward với Forward! Hãy nhớ mẹo: **Backward = nhìn về quá khứ** (code mới đọc dữ liệu quá khứ); **Forward = nhìn tới tương lai** (code cũ đọc được dữ liệu tương lai).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi cần đổi tên hoặc bỏ một trường cũ, bạn sẽ lập kế hoạch chuyển đổi qua nhiều phiên bản như thế nào?"
+        knowledge: "Thực hiện chuyển đổi theo pha không làm gãy hệ thống: Pha 1 thêm trường mới và ghi song song cả trường cũ lẫn trường mới (dual-write), bộ đọc ưu tiên đọc trường mới và fallback sang trường cũ; Pha 2 thông báo ngừng hỗ trợ và theo dõi lưu lượng còn dùng trường cũ; Pha 3 chỉ ngừng ghi và xóa trường cũ khi toàn bộ bên tiêu thụ đã nâng cấp."
+        answer: |
+          **Trả lời trực diện:**
+          Đổi tên hay xóa trường cũ là **breaking change**, không được làm một phát ăn ngay; phải chia thành **3 pha Expand -> Migrate -> Contract** (ghi song song cả tên cũ lẫn tên mới, đọc ưu tiên mới kèm fallback cũ, chỉ xóa tên cũ khi metric xác nhận 0% lưu lượng sử dụng).
+
+          **Kế hoạch 3 pha an toàn (Ví dụ đổi `userName` -> `fullName`):**
+          - **Pha 1 (Expand — Dual-Write & Fallback Read):**
+            - Bộ ghi xuất ra **cả hai** `"userName": "Lan", "fullName": "Lan"`.
+            - Bộ đọc ưu tiên đọc `fullName`, nếu `null`/thiếu thì fallback sang `userName` (`@JsonAlias("userName")`).
+          - **Pha 2 (Deprecate & Observe):**
+            - Đánh dấu `@Deprecated` trên `userName` trong OpenAPI/Schema, gửi thông báo sunset và gắn metric đếm số đối tác/service còn gửi hoặc đọc `userName`.
+          - **Pha 3 (Contract — Sunset):**
+            - Khi lưu lượng dùng `userName` bằng `0` suốt cửa sổ theo dõi, ngừng ghi `userName` và xóa khỏi schema (hoặc nâng major version `/v2/`).
+
+          **Ví dụ minh họa:**
+          ```java
+          public record CustomerDto(
+              @JsonAlias("userName") String fullName, // Đọc được cả JSON cũ dùng "userName" lẫn mới "fullName"
+              @Deprecated String userName             // Dual-write tạm thời cho các client chưa nâng cấp
+          ) {}
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy tái sử dụng tag/tên cũ trong Protobuf:** Nếu xóa trường `string user_name = 2;` trong `.proto`, **tuyệt đối không** gán số `2` cho trường mới! Phải khai báo `reserved 2; reserved "user_name";` để ngăn trùng tag vĩnh viễn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quyết định sử dụng schema tường minh hay suy ra schema từ dữ liệu trong từng tình huống ra sao?"
+        knowledge: "Schema tường minh (JSON Schema, Protobuf .proto, Avro, XSD) bắt buộc khi nhiều đội ngũ giao tiếp qua ranh giới dịch vụ, cần sinh mã, kiểm tra tương thích tự động trong CI/CD và tài liệu hóa hợp đồng; suy ra schema từ dữ liệu (schema inference) chỉ phù hợp khi khám phá dữ liệu ban đầu hoặc xử lý nguồn bán cấu trúc ít ràng buộc vì dễ sai kiểu khi mẫu dữ liệu đầu thiếu trường hợp biên."
+        answer: |
+          **Trả lời trực diện:**
+          Dùng **Schema tường minh (Schema-First)** cho mọi hợp đồng giao tiếp giữa các dịch vụ/đội ngũ để kiểm tra tương thích tự động trong CI và sinh code an toàn kiểu; chỉ dùng **Suy ra schema từ dữ liệu (Schema Inference)** cho giai đoạn khám phá dữ liệu phân tích (data lake/ETL ad-hoc) nơi nguồn dữ liệu chưa chuẩn hóa.
+
+          **Bảng so sánh Explicit Schema vs Schema Inference:**
+          | Tiêu chí | Schema tường minh (`.proto`, Avro, JSON Schema, XSD) | Suy ra từ dữ liệu (Schema Inference) |
+          |---|---|---|
+          | **Độ chính xác kiểu** | Tuyệt đối (`int64` vs `decimal` vs `enum`) | Dễ đoán sai (100 dòng đầu toàn số nguyên `"10"` -> đoán `int`, dòng 101 gặp `"10.5"` hoặc `"N/A"` -> gãy!) |
+          | **Kiểm soát tương thích CI** | Chạy `buf breaking` / Schema Registry gate tự động trước merge | Không có hợp đồng chính thức để kiểm tra phá vỡ |
+          | **Chi phí ban đầu** | Tốn công thiết kế, review và quản lý version schema | Nhanh lúc dựng prototype hoặc đọc CSV/JSON ad-hoc |
+
+          **Ví dụ minh họa:**
+          ```text
+          Inference sai trên 3 dòng JSON đầu tiên:
+          {"zip": "10000"} -> Một số tool ETL đoán chuỗi; nhưng nếu {"zip": 10000} rồi dòng sau {"zip": "00501"}
+          -> Mất số 0 đầu hoặc lỗi kiểu khi ghi vào bảng Parquet/DB!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy suy diễn trên `null`:** Nếu 1.000 dòng mẫu đầu tiên có một cột toàn là `null` hoặc vắng mặt, bộ suy diễn schema không biết kiểu dữ liệu thật của cột đó — trong pipeline dữ liệu sản xuất luôn phải chốt bằng **Schema Registry** hoặc **Explicit Schema**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "XML, CSV và YAML trong trao đổi và cấu hình dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả vai trò của namespace, attribute và element khi ánh xạ mô hình dữ liệu sang XML như thế nào?"
+        knowledge: "XML tách biệt ngữ nghĩa qua namespace (URI định danh tránh xung đột tên thẻ khi ghép nhiều lược đồ), element (thích hợp cho dữ liệu có cấu trúc lồng nhau, lặp lại, nhiều văn bản hoặc cần mở rộng) và attribute (gọn cho siêu dữ liệu đơn trị của thẻ như id, type nhưng không hỗ trợ lặp hay thứ tự). Lưu ý tính nhất quán thứ tự phần tử và xử lý khoảng trắng trong XML."
+        answer: |
+          **Trả lời trực diện:**
+          Trong XML: **Namespace** đóng vai trò phân biệt phạm vi tên thẻ bằng URI để tránh xung đột khi gộp nhiều lược đồ; **Element** dùng cho dữ liệu nghiệp vụ có cấu trúc lồng nhau, lặp lại hoặc dễ mở rộng; còn **Attribute** chỉ dùng cho siêu dữ liệu đơn trị ngắn gọn gắn lên thẻ (như `id`, `currency`, `version`).
+
+          **Bảng so sánh Element vs Attribute trong thiết kế XML:**
+          | Tiêu chí | XML Element (`<item>...</item>`) | XML Attribute (`currency="VND"`) |
+          |---|---|---|
+          | **Cấu trúc & Lặp** | Hỗ trợ lồng nhau nhiều cấp, lặp lại nhiều phần tử, giữ thứ tự | Chỉ chứa 1 giá trị đơn, **không** lặp được, không bảo đảm thứ tự |
+          | **Khả năng mở rộng** | Dễ tách thêm thẻ con ở phiên bản sau | Khó mở rộng khi giá trị đơn cần chia nhỏ thêm |
+          | **Khoảng trắng & Chuẩn hóa** | Bảo toàn xuống dòng/khoảng trắng tốt hơn | Parser chuẩn hóa khoảng trắng/xuống dòng bên trong attribute |
+
+          **Ví dụ minh họa:**
+          ```xml
+          <ord:Order xmlns:ord="https://example.com/ns/order" id="ORD-1" schemaVersion="1.0">
+              <ord:Amount currency="VND">150000</ord:Amount>
+              <ord:Items>
+                  <ord:Item sku="SKU-A" qty="2"/>
+              </ord:Items>
+          </ord:Order>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy XSD `<xs:sequence>`:** Trong XSD, thẻ `<xs:sequence>` bắt buộc thứ tự element xuất hiện phải khớp 100%, nếu client đổi thứ tự 2 thẻ con sẽ bị từ chối validation — khác hẳn JSON object vốn không quy định thứ tự key.
+          - **Bẫy Namespace-aware Parser:** Khi đọc XML có namespace bằng DOM/SAX, phải bật `setNamespaceAware(true)` trên factory để tránh tìm nhầm thẻ `ord:Order` với `Order`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra rủi ro thực thể ngoài trong XML và cách giới hạn khả năng truy cập tài nguyên của parser ra sao?"
+        knowledge: "Nhận diện lỗ hổng XXE (XML External Entity) và tấn công Billion Laughs (khai triển thực thể lồng nhau gây tràn bộ nhớ DoS). Khi parse XML từ nguồn không tin cậy, phải cấu hình tắt hoàn toàn DOCTYPE/DTD (disallow-doctype-decl), tắt external-general-entities và external-parameter-entities trên DocumentBuilderFactory, SAXParserFactory hoặc XMLInputFactory trước khi đọc dữ liệu."
+        answer: |
+          **Trả lời trực diện:**
+          XML hỗ trợ khai báo `DOCTYPE` và thực thể ngoài (**XXE — XML External Entity**), cho phép kẻ tấn công đọc tệp hệ thống (`/etc/passwd`), thực hiện SSRF sang mạng nội bộ, hoặc gây cạn kiệt RAM bằng **Billion Laughs** (thực thể lồng nhau theo cấp số nhân). Biện pháp chuẩn là **tắt hoàn toàn DOCTYPE/DTD** và bật xử lý an toàn trên mọi XML parser trước khi parse.
+
+          **Các cấu hình bảo mật bắt buộc cho Java XML Parser:**
+          - **Tắt DTD/DOCTYPE hoàn toàn:** `http://apache.org/xml/features/disallow-doctype-decl = true` (chặn ngay cả XXE lẫn Billion Laughs).
+          - **Tắt thực thể ngoài & XInclude:** Tắt `external-general-entities`, `external-parameter-entities`, `load-external-dtd`, và bật `XMLConstants.FEATURE_SECURE_PROCESSING`.
+          - **Trên `XMLInputFactory` (StAX) / Jackson `XmlMapper`:** Đặt `SUPPORT_DTD = false` và `IS_SUPPORTING_EXTERNAL_ENTITIES = false`.
+
+          **Ví dụ minh họa:**
+          ```java
+          DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+          dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+          dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+          dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+          dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+          dbf.setXIncludeAware(false);
+          dbf.setExpandEntityReferences(false);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy quên tắt trên từng factory:** Các lỗ hổng XXE thường xuất hiện ở những nơi ít ngờ tới như upload file **SVG, DOCX, XLSX** (vì bản chất bên trong đều là XML!) chứ không chỉ API `application/xml`. Luôn dùng factory helper an toàn dùng chung cho toàn dự án.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế cách đọc CSV chứa dấu phân tách trong chuỗi, dấu ngoặc kép và ký tự xuống dòng như thế nào?"
+        knowledge: "Không bao giờ dùng String.split để đọc CSV vì sẽ gãy ngay khi dữ liệu chứa dấu phẩy trong ngoặc kép, dấu ngoặc kép thoát đôi hoặc ký tự xuống dòng bên trong một ô. Cần dùng parser tuân thủ RFC 4180 (máy trạng thái xử lý trường có trích dẫn và chưa trích dẫn), cấu hình đúng dấu phân tách, ký tự quote, escape và bảng mã (lưu ý BOM UTF-8)."
+        answer: |
+          **Trả lời trực diện:**
+          Tuyệt đối **không dùng `line.split(",")` hay `BufferedReader.readLine()`** vì sẽ vỡ ngay khi một ô dữ liệu chứa dấu phẩy (`"Quận 1, TP.HCM"`), dấu ngoặc kép thoát đôi (`""`) hoặc ký tự xuống dòng bên trong ngoặc kép. Bắt buộc phải dùng **CSV parser tuân thủ RFC 4180** hoạt động theo máy trạng thái ký tự trên luồng `Reader`.
+
+          **Cơ chế & Các điểm cần cấu hình ở CSV Parser:**
+          - **Máy trạng thái trích dẫn (Quoted State Machine):** Theo dõi trạng thái *đang ở trong ngoặc kép* hay *ngoài ngoặc kép* — chỉ coi `,` và `\n` là dấu phân tách ô/dòng khi đang **ở ngoài** ngoặc kép; cặp `""` bên trong ngoặc kép được giải mã thành một dấu `"` đơn.
+          - **Xử lý BOM UTF-8 (`\uFEFF`):** Tệp CSV xuất từ Excel thường gắn 3 byte BOM `EF BB BF` ở đầu file; nếu không cắt BOM (bằng `BOMInputStream` hoặc config parser), tên cột đầu tiên sẽ bị dính ký tự ẩn `\uFEFFid` và lệch map!
+          - **Streaming theo dòng:** Dùng thư viện chuẩn như Apache Commons CSV hoặc Jackson CSV streaming (`MappingIterator`) để không nạp toàn bộ file lên RAM.
+
+          **Ví dụ minh họa:**
+          ```java
+          CSVFormat format = CSVFormat.RFC4180.builder()
+              .setHeader().setSkipHeaderRecord(true).build();
+          // Đọc chuẩn dòng: 101,"Quận 1, ""Trung tâm""\nTPHCM",50000
+          try (CSVParser parser = format.parse(new InputStreamReader(bomCleanedStream, StandardCharsets.UTF_8))) {
+              for (CSVRecord rec : parser) { String addr = rec.get("address"); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy delimiter khác nhau theo vùng miền:** Excel ở một số nước châu Âu/Việt Nam xuất CSV dùng dấu chấm phẩy `;` thay vì `,` (do dấu `,` làm dấu thập phân). Cần chốt rõ hợp đồng định dạng (RFC 4180 UTF-8 dấu `,`) hoặc hỗ trợ cấu hình delimiter rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt trường hợp CSV có header, thiếu cột hoặc thay đổi thứ tự cột khi đọc dữ liệu như thế nào?"
+        knowledge: "Nếu CSV có dòng tiêu đề (header), ưu tiên ánh xạ cột theo tên header thay vì chỉ số vị trí cứng để chịu được việc đổi thứ tự cột hoặc thêm cột mới; kiểm tra rõ sự hiện diện của các cột bắt buộc ở dòng đầu, và thiết lập chính sách phát hiện/xử lý từng dòng có số cột ít hoặc nhiều hơn header thay vì âm thầm lệch cột."
+        answer: |
+          **Trả lời trực diện:**
+          Khi CSV có dòng header, luôn **ánh xạ cột theo tên header (`rec.get("email")`)** thay vì chỉ số cột cứng (`rec.get(2)`), xác thực đủ các cột bắt buộc ngay tại dòng đầu tiên, và xử lý lỗi tường minh đối với các dòng có số ô khác với số cột header.
+
+          **Chiến lược xử lý 3 tình huống cấu trúc CSV:**
+          - **1. Đổi thứ tự cột hoặc thêm cột mới:** Đọc bằng `Map<String, Integer> headerMap` (`setHeader().setSkipHeaderRecord(true)`) giúp không gãy khi đối tác đảo cột `phone` và `email` hoặc chèn thêm cột phụ ở cuối.
+          - **2. Thiếu cột bắt buộc ở Header:** Kiểm tra `parser.getHeaderMap().keySet().containsAll(REQUIRED_COLUMNS)` trước khi đọc bất kỳ dòng dữ liệu nào -> fail-fast toàn file kèm báo tên cột thiếu.
+          - **3. Dòng dữ liệu thiếu/dư ô (`rec.size() != headerSize`):** Bật chế độ kiểm tra số cột (`isConsistent()`), ghi nhận số dòng bị lỗi (`rec.getRecordNumber()`) vào báo cáo lỗi nhập liệu thay vì để `ArrayIndexOutOfBoundsException` hoặc gán nhầm cột!
+
+          **Ví dụ minh họa:**
+          ```java
+          Set<String> required = Set.of("sku", "price", "currency");
+          if (!parser.getHeaderMap().keySet().containsAll(required)) {
+              throw new IllegalArgumentException("Missing required CSV headers");
+          }
+          for (CSVRecord rec : parser) {
+              if (!rec.isConsistent()) { /* Ghi nhận dòng lỗi rec.getRecordNumber() */ }
+              String sku = rec.get("sku"); // Đọc theo tên, an toàn trước đảo thứ tự cột
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy header trùng tên hoặc khoảng trắng thừa:** Tên cột `"sku "` có khoảng trắng hoặc 2 cột cùng tên `"note"` sẽ làm `headerMap` ghi đè nhau. Cấu hình `.setTrim(true)` và `.setDuplicateHeaderMode(DuplicateHeaderMode.DISALLOW)` để chặn ngay từ đầu file.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phòng ngừa nguy cơ công thức được thực thi ngoài ý muốn khi xuất CSV để mở bằng phần mềm bảng tính ra sao?"
+        knowledge: "Nhận diện lỗ hổng CSV Injection (Formula Injection): khi ô dữ liệu bắt đầu bằng các ký tự kích hoạt công thức (=, +, -, @, tab, CR), phần mềm bảng tính (Excel, Google Sheets) có thể thực thi hàm hoặc lệnh hệ thống khi người dùng mở tệp. Khi xuất CSV phục vụ người dùng mở bảng tính, cần trung hòa tiền tố nguy hiểm (ví dụ thêm dấu nháy đơn dẫn đầu hoặc từ chối ký tự đầu không hợp lệ) tùy theo hợp đồng tiêu thụ."
+        answer: |
+          **Trả lời trực diện:**
+          Lỗ hổng **CSV Injection (Formula Injection)** xảy ra khi người dùng nhập chuỗi bắt đầu bằng `=`, `+`, `-`, `@`, `\t` hoặc `\r` (như `=HYPERLINK(...)` hay `=cmd|'/C calc'!A0`); khi nhân viên mở tệp CSV xuất ra bằng Excel/Google Sheets, phần mềm bảng tính sẽ thực thi công thức đó. Biện pháp phòng ngừa là **trung hòa các ô bắt đầu bằng ký tự công thức** trước khi ghi file xuất báo cáo.
+
+          **Cơ chế phòng ngừa theo đúng ngữ cảnh tiêu thụ:**
+          - **Xuất báo cáo cho người dùng mở Excel/Sheets:** Kiểm tra ô kiểu chuỗi (sau khi cắt khoảng trắng đầu hoặc kiểm tra ký tự đầu); nếu bắt đầu bằng `=`, `+`, `-`, `@`, `\t`, `\r`, chèn tiền tố dấu nháy đơn **`'`** (ví dụ `'=SUM(...)`) — Excel hiểu đó là văn bản thuần chứ không thực thi công thức!
+          - **Lưu ý số âm hợp lệ:** Phân biệt số thực âm hợp lệ (chỉ toàn chữ số sau `-`, như `"-1500.50"`) với công thức chứa hàm/toán tử (như `"-2+3+cmd|..."`).
+          - **Với CSV trao đổi máy-với-máy (ETL):** Không tự ý thêm `'` vào dữ liệu gốc vì làm biến đổi giá trị round-trip; thay vào đó xuất hoặc chặn ở tầng nhập liệu.
+
+          **Ví dụ minh họa:**
+          ```java
+          static String sanitizeCsvCellForSpreadsheet(String value) {
+              if (value == null || value.isEmpty()) return "";
+              char first = value.charAt(0);
+              if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+                  return "'" + value; // Trung hòa công thức, ép Excel coi là plain text
+              }
+              return value;
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đặt ngoặc kép `"=..."` không giải quyết được:** Nhiều người tưởng bọc `"=1+1"` trong ngoặc kép của CSV là an toàn — nhưng Excel bỏ ngoặc kép khi parse CSV và **vẫn thực thi công thức `=1+1`**! Phải thêm dấu `'` (hoặc tab/space theo chuẩn hóa) bên trong chuỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá ưu điểm và rủi ro của YAML khi dùng cho cấu hình, nhất là alias và kiểu dữ liệu suy diễn, như thế nào?"
+        knowledge: "YAML dễ đọc cho con người nhờ thụt lề, comment và hỗ trợ neo/bí danh (anchor/alias) tái sử dụng khối cấu hình, nhưng tồn tại rủi ro lớn: suy diễn kiểu ngầm định (ví dụ chuỗi chữ viết tắt vùng, off, số có số 0 đầu hoặc chuỗi phiên bản 1.10 bị hiểu nhầm thành boolean/octal/float nếu thiếu ngoặc kép), lỗi nhạy cảm thụt lề và nguy cơ DoS từ alias bomb hay deserialization gadget nếu dùng YAML loader cho phép khởi tạo lớp tùy ý (phải dùng SafeConstructor)."
+        answer: |
+          **Trả lời trực diện:**
+          YAML rất thuận tiện cho tệp cấu hình nhờ hỗ trợ comment, cấu trúc thụt lề dễ đọc và `&anchor`/`*alias` tái sử dụng khối cấu hình; nhưng đi kèm **3 rủi ro lớn**: **suy diễn kiểu ngầm định** (Norway problem, octal, version float), **tấn công DoS qua Alias Bomb (Billion Laughs phiên bản YAML)**, và **lỗ hổng RCE** nếu dùng parser cho phép khởi tạo class Java tùy ý.
+
+          **Ba bẫy điển hình của YAML và cách phòng tránh:**
+          - **1. Suy diễn kiểu ngầm định (Implicit Typing):**
+            - `country: NO` (Na Uy trong YAML 1.1 bị hiểu thành `false`!), `port: 0800` / `octal: 012` (thành `10`), `version: 1.10` (thành số `1.1` mất số 0 cuối!).
+            - **Cách tránh:** Luôn bọc ngoặc kép `"NO"`, `"1.10"`, `"012"` cho mọi giá trị vốn là chuỗi.
+          - **2. Alias Bomb (DoS):** Lạm dụng `&a` và `*a` lồng nhau 9 tầng khiến 1KB YAML bung ra hàng GB trên RAM khi parse -> giới hạn `LoaderOptions.setMaxAliasesForCollections(...)` (mặc định giới hạn ở SnakeYAML 2.0+).
+          - **3. Arbitrary Deserialization (RCE):** Thẻ `!!javax.script.ScriptEngineManager` trên `new Yaml()` cũ có thể thực thi code -> bắt buộc dùng `SafeConstructor` / Jackson `YAMLMapper` không bật polymorphic typing.
+
+          **Ví dụ minh họa:**
+          ```java
+          LoaderOptions options = new LoaderOptions();
+          options.setMaxAliasesForCollections(50);          // Chống Alias Bomb DoS
+          options.setAllowRecursiveKeys(false);
+          Yaml safeYaml = new Yaml(new SafeConstructor(options)); // Cấm !!com.evil.Gadget RCE
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Khác biệt YAML 1.1 vs 1.2:** SnakeYAML dùng chuẩn YAML 1.1 (nên `yes/no/on/off` vẫn có thể thành `boolean`), trong khi YAML 1.2 chỉ coi `true/false` là boolean. Luôn kiểm tra bằng config schema validation ngay lúc app khởi động.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Định dạng nhị phân, nén, mã hóa và toàn vẹn dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh kích thước, khả năng tự mô tả và chi phí giải mã giữa định dạng văn bản và định dạng nhị phân ra sao?"
+        knowledge: "Định dạng văn bản (JSON, XML) tự mô tả nhờ mang kèm tên trường, dễ đọc và gỡ lỗi trực tiếp nhưng tốn băng thông lặp lại tên khóa và tốn CPU parse chuỗi số hay xử lý ký tự thoát. Định dạng nhị phân (Protobuf, Avro) thay tên trường bằng thẻ số hoặc dựa vào schema ngoài giúp payload nhỏ gọn và giải mã nhanh (ít cấp phát chuỗi), nhưng không thể đọc trực tiếp bằng mắt thường nếu thiếu schema."
+        answer: |
+          **Trả lời trực diện:**
+          Định dạng văn bản (JSON/XML) mang tính **tự mô tả (self-describing)** nên dễ đọc và debug trực tiếp nhưng lãng phí băng thông lặp lại tên khóa và tốn CPU chuyển đổi số/chuỗi; định dạng nhị phân (Protobuf/Avro) loại bỏ tên trường nhờ **field tag hoặc schema ngoài**, giúp kích thước nhỏ và giải mã nhanh hơn gấp nhiều lần nhưng đòi hỏi phải có schema mới đọc hiểu được byte.
+
+          **Bảng so sánh Định dạng Văn bản vs Định dạng Nhị phân:**
+          | Tiêu chí | Văn bản (JSON / XML) | Nhị phân có Schema (Protobuf / Avro) |
+          |---|---|---|
+          | **Kích thước payload** | Lớn (lặp tên field ở mọi bản ghi, số biểu diễn bằng ASCII) | Nhỏ (dùng tag số 1–2 byte hoặc không mang tên field ở Avro, varint) |
+          | **Khả năng tự mô tả** | Cao (nhìn chuỗi JSON biết ngay tên trường) | Thấp (cần `.proto` / Avro schema để biết field #1 là gì) |
+          | **Chi phí CPU / RAM decode** | Cao (quét ký tự, unescape UTF-8, parse decimal ASCII, tạo nhiều `String`) | Thấp (đọc offset độ dài trực tiếp, ít cấp phát bộ nhớ tạm) |
+
+          **Ví dụ minh họa:**
+          ```text
+          JSON (37 bytes):    {"orderId":1001,"status":"PAID"}
+          Protobuf (~9 bytes): [0x08 0xE9 0x07] [0x12 0x04 'P' 'A' 'I' 'D']
+          # Trường `orderId` chỉ là tag=1 (1 byte) + varint 1001 (2 byte), bỏ hoàn toàn tên khóa!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy JSON + Gzip vs Protobuf:** Nén Gzip giúp JSON nhỏ gần bằng Protobuf trên đường truyền mạng, **nhưng** không giảm được chi phí CPU và GC khi parse chuỗi văn bản ở hai đầu — trong các hệ thống throughput cao (gRPC/Kafka), nhị phân vẫn vượt trội về độ trễ CPU.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dữ liệu phải truyền qua mạng với băng thông hạn chế, bạn sẽ cân nhắc nén và chi phí CPU theo tiêu chí nào?"
+        knowledge: "Đánh giá tỷ lệ nén (compression ratio) so với độ trễ CPU nén và giải nén trên cả hai đầu: dữ liệu văn bản lặp khóa (JSON/XML) nén rất tốt với gzip/zstd/snappy, còn dữ liệu đã nén sẵn (ảnh, video) hoặc payload quá nhỏ nén lại có thể làm tăng kích thước và lãng phí CPU. Chú ý nguy cơ nén kết hợp mã hóa gây rò rỉ thông tin (CRIME/BREACH) và giới hạn dung lượng giải nén chống zip bomb."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ bật nén khi **tiết kiệm thời gian truyền mạng lớn hơn tổng chi phí CPU nén + giải nén** (thường với payload văn bản/lặp cấu trúc từ vài KB trở lên), chọn thuật toán phù hợp (`zstd`/`lz4`/`snappy` cho low-latency, `gzip` cho HTTP tương thích rộng), và luôn đặt giới hạn kích thước giải nén tối đa để chống **Zip Bomb**.
+
+          **Các tiêu chí cân nhắc khi nén dữ liệu:**
+          - **Bản chất & Kích thước payload:** JSON/CSV lặp từ khóa nén giảm được 60–85% dung lượng; ngược lại, file JPEG/PDF/ZIP hoặc gói tin < 200 byte nếu nén thêm header sẽ **phình to hơn** và tốn CPU vô ích.
+          - **Độ trễ CPU vs Băng thông:** Nén mức cao (`gzip -9`) ngốn CPU mạnh — với Kafka/microservice nội bộ, ưu tiên `lz4` / `snappy` / `zstd` level thấp để tối ưu tổng thời gian end-to-end.
+          - **An toàn đầu vào & Bảo mật:** Chặn **Zip Bomb** (file 10KB giải nén thành 10GB gây OOM) bằng cách đọc luồng đếm tổng byte giải nén thực tế; và không nén chung secret với dữ liệu người dùng điều khiển trên kênh mã hóa (tấn công **CRIME/BREACH**).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đọc stream giải nén có giới hạn trần 10MB để chặn Zip Bomb trước khi deserialize
+          try (InputStream bounded = BoundedInputStream.builder()
+                  .setInputStream(new GZIPInputStream(rawStream)).setMaxCount(10 * 1024 * 1024L).get()) {
+              return mapper.readValue(bounded, ReportDto.class);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đặt `Content-Encoding: gzip` nhưng quên ngưỡng tối thiểu:** Trên Spring Boot (`server.compression.min-response-size=2KB`), luôn giữ ngưỡng tối thiểu để các phản hồi API nhỏ (`{"ok":true}`) không bị ép nén lãng phí CPU.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích tại sao mã hóa bảo mật, nén và serialization là các bước có trách nhiệm khác nhau như thế nào?"
+        knowledge: "Phân tách ba lớp xử lý độc lập và thứ tự đúng: Serialization chuyển cấu trúc logic thành chuỗi byte; Nén (Compression) giảm dư thừa thống kê trên chuỗi byte đó; Mã hóa (Encryption) biến đổi byte thành bản mã có tính ngẫu nhiên cao nhằm bảo mật. Phải luôn nén trước khi mã hóa vì dữ liệu đã mã hóa có entropy cao nên không nén được hiệu quả và việc nén dữ liệu mật kết hợp dữ liệu kiểm soát gây rò rỉ độ dài."
+        answer: |
+          **Trả lời trực diện:**
+          Ba bước có **trách nhiệm hoàn toàn tách biệt** và phải thực hiện theo đúng thứ tự chuẩn **`Serialize -> Compress -> Encrypt`** (lúc đọc thì ngược lại: **`Decrypt -> Decompress -> Deserialize`**): Serialization lo cấu trúc kiểu, Compression lo giảm kích thước, còn Encryption lo tính bí mật & xác thực.
+
+          **Vì sao phải đúng thứ tự `Serialize -> Compress -> Encrypt`?**
+          | Bước | Trách nhiệm | Hệ quả nếu đảo thứ tự |
+          |---|---|---|
+          | **1. Serialize** | Object RAM -> Chuỗi byte có cấu trúc | Không thể nén hoặc mã hóa đối tượng có con trỏ RAM nếu chưa serialize |
+          | **2. Compress** | Loại bỏ mẫu lặp thống kê trong chuỗi byte | Nếu chạy **sau** Encrypt: bản mã có entropy gần ngẫu nhiên nên **không nén được** (thậm chí phình to) |
+          | **3. Encrypt (AEAD)** | Bảo mật & chống sửa đổi bản mã | Luôn phải **Decrypt & verify tag trước** khi giải nén/deserialize nguồn không tin cậy |
+
+          **Ví dụ minh họa:**
+          ```text
+          Gửi:  OrderDto -> [Serialize UTF-8 JSON] -> [GZIP Compress] -> [AES-GCM Encrypt + AuthTag] -> Wire
+          Nhận: Wire     -> [AES-GCM Verify & Decrypt] -> [Bounded Gunzip] -> [JSON Deserialize] -> OrderDto
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy bảo mật CRIME/BREACH:** Nếu trong cùng một gói vừa có **bí mật (session token/CSRF)** vừa có **chuỗi do kẻ tấn công kiểm soát** rồi đem nén trước khi mã hóa, kẻ tấn công có thể đoán từng ký tự bí mật dựa vào độ dài gói tin sau nén! Với HTTP chứa secret động, tắt nén cho phần dữ liệu nhạy cảm đó.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cơ chế kiểm tra tính toàn vẹn của thông điệp khi lưu hoặc truyền dữ liệu qua môi trường không tin cậy ra sao?"
+        knowledge: "Phân biệt kiểm tra lỗi truyền tải ngẫu nhiên (CRC32/checksum) với bảo vệ toàn vẹn và xác thực trước kẻ tấn công chủ động trên môi trường không tin cậy: dùng mã xác thực thông điệp HMAC, chữ ký số bất đối xứng hoặc mã hóa xác thực AEAD (như AES-GCM), luôn xác minh thẻ xác thực trước khi đưa payload vào bộ deserialize và dùng hàm so sánh hằng thời gian (constant-time)."
+        answer: |
+          **Trả lời trực diện:**
+          Checksum thường (`CRC32`, `MD5`, `SHA-256` không khóa) chỉ phát hiện **lỗi bit ngẫu nhiên** chứ **không chống được kẻ tấn công sửa cả dữ liệu lẫn checksum**. Qua môi trường không tin cậy, phải dùng **HMAC (khóa bí mật chia sẻ), Chữ ký số (Ed25519/RSA) hoặc AEAD (AES-GCM)**, và **luôn kiểm tra chữ ký/MAC theo constant-time trước khi deserialize**.
+
+          **So sánh Checksum vs Bảo vệ Toàn vẹn Mật mã (Cryptographic Integrity):**
+          - **CRC32 / SHA-256 trần:** Kẻ tấn công sửa payload rồi tự tính lại SHA-256 mới -> vô hiệu trước tấn công chủ động.
+          - **HMAC-SHA256 / AES-GCM (AEAD):** Gắn thẻ xác thực phụ thuộc khóa bí mật `K`. Không có `K` thì không thể giả mạo payload hay thẻ xác thực.
+          - **Thứ tự bắt buộc:** Verify HMAC/Tag bằng `MessageDigest.isEqual(...)` (hằng thời gian, chống timing attack) **trước** bước `deserialize()` để kẻ tấn công không thể khai thác parser (XXE, gadget, OOM) bằng payload giả mạo.
+
+          **Ví dụ minh họa:**
+          ```java
+          byte[] expectedMac = hmacSha256(secretKey, rawPayloadBytes);
+          if (!MessageDigest.isEqual(expectedMac, receivedMac)) { // Constant-time comparison!
+              throw new SecurityException("Payload integrity verification failed");
+          }
+          // Chỉ deserialize SAU KHI xác thực toàn vẹn thành công
+          OrderEvent event = mapper.readValue(rawPayloadBytes, OrderEvent.class);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy ký trên đối tượng Java thay vì raw wire bytes:** Nếu ký/HMAC trên chuỗi JSON đã parse rồi serialize lại, sự thay đổi thứ tự key hay khoảng trắng sẽ làm sai chữ ký! Luôn tính và xác minh HMAC/chữ ký trên **chính mảng byte thô nhận từ đường truyền** (hoặc dùng JCS canonicalization).
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đọc luồng, an toàn đầu vào và xử lý lỗi deserialization"
+    questions:
+      - index: 0
+        question: "Khi dữ liệu có kích thước lớn, bạn sẽ lựa chọn deserialization toàn bộ hay đọc luồng từng phần dựa trên yếu tố nào?"
+        knowledge: "So sánh mô hình cây/đối tượng toàn bộ (DOM/Data Binding - nạp toàn bộ tài liệu vào RAM, tiện truy cập ngẫu nhiên nhưng dễ gây OOM với tệp lớn) với mô hình đọc luồng (Streaming API như Jackson JsonParser, StAX - xử lý tuần tự từng token hoặc bản ghi giữ bộ nhớ O(1)). Quyết định dựa trên dung lượng tối đa so với heap khả dụng, nhu cầu xử lý sớm từng phần tử và độ phức tạp phụ thuộc chéo giữa các phần tử."
+        answer: |
+          **Trả lời trực diện:**
+          Dùng **Deserialization toàn bộ (Data Binding / Tree Model)** cho payload nhỏ/trung bình cần truy cập ngẫu nhiên nhiều trường hoặc kiểm chứng toàn khối; chuyển sang **Đọc luồng từng phần (Streaming API: Jackson `JsonParser`, StAX)** khi tệp/mảng lớn có nguy cơ tràn Heap, cần giữ bộ nhớ ở mức $O(1)$ hoặc xử lý ngay từng bản ghi.
+
+          **Bảng so sánh Tree/Data Binding vs Streaming Deserialization:**
+          | Tiêu chí | Toàn bộ (DOM / Data Binding) | Đọc luồng (Streaming `JsonParser` / StAX) |
+          |---|---|---|
+          | **Bộ nhớ RAM** | Tỷ lệ thuận dung lượng tệp ($O(N)$ — dễ OOM với file hàng trăm MB) | Hằng số ($O(1)$ hoặc theo từng item đang đọc) |
+          | **Tiện lợi khi code** | Rất cao (ánh xạ thẳng sang POJO/record) | Phức tạp hơn (quét token `START_OBJECT`, `FIELD_NAME`, có thể kết hợp hybrid) |
+          | **Xử lý phụ thuộc chéo** | Dễ kiểm tra trường cuối với trường đầu | Khó nếu cuối file có metadata/checksum ảnh hưởng phần tử đầu |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Hybrid Streaming + Data Binding: đọc luồng mảng JSON 500MB từng object một với RAM O(1)
+          try (JsonParser p = mapper.createParser(inputStream)) {
+              if (p.nextToken() == JsonToken.START_ARRAY) {
+                  while (p.nextToken() == JsonToken.START_OBJECT) {
+                      OrderItem item = mapper.readValue(p, OrderItem.class); // Chỉ giữ 1 item trong RAM
+                      process(item);
+                  }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy validation toàn bộ file:** Khi xử lý streaming, bạn đã ghi 10.000 dòng đầu vào DB thì dòng thứ 10.001 mới lỗi cú pháp! Nếu nghiệp vụ đòi hỏi all-or-nothing, cần dùng staging/batch hoặc kiểm tra toàn vẹn trước khi áp dụng chính thức.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định giới hạn về kích thước tài liệu, độ sâu lồng nhau và số lượng phần tử để ngăn cạn kiệt tài nguyên như thế nào?"
+        knowledge: "Thiết lập hàng rào phòng vệ ở biên đầu vào (parser limits) trước khi cấp phát bộ nhớ lớn: giới hạn tổng số byte payload, độ sâu lồng nhau tối đa (StreamReadConstraints.maxNestingDepth tránh StackOverflowError), độ dài tối đa của chuỗi và số, số lượng phần tử tối đa trong mảng/collection và tỷ lệ hay kích thước bung nén tối đa để chống DoS cạn kiệt heap hoặc CPU."
+        answer: |
+          **Trả lời trực diện:**
+          Phải chặn tấn công cạn kiệt tài nguyên (DoS) **ngay ở tầng biên parser trước khi cấp phát đối tượng lớn**, bằng cách đặt giới hạn cứng cho **kích thước payload thô**, **độ sâu lồng nhau (`maxNestingDepth`)**, **độ dài chuỗi/số** và **số phần tử tối đa của mảng/collection**.
+
+          **Các ngưỡng giới hạn cần thiết lập ở biên đầu vào:**
+          - **Tổng kích thước payload (`Content-Length` / `BoundedInputStream`):** Chặn gói tin phình lớn trước khi đọc vào RAM (ví dụ `max-http-request-size = 1MB` cho JSON API).
+          - **Độ sâu lồng nhau (`maxNestingDepth`):** Ngăn payload `[[[[...10000 tầng...]]]]` gây `StackOverflowError` khi parser đệ quy (Jackson 2.15+ cung cấp `StreamReadConstraints`).
+          - **Độ dài chuỗi, độ dài số & số phần tử:** Chặn số có 1 triệu chữ số gây treo CPU khi chuyển sang `BigInteger`/`BigDecimal` (`O(N^2)`), và giới hạn kích thước `List`/`Map` qua Bean Validation (`@Size(max = 500)`).
+
+          **Ví dụ minh họa:**
+          ```java
+          StreamReadConstraints constraints = StreamReadConstraints.builder()
+              .maxNestingDepth(100)        // Ngăn JSON lồng sâu gây StackOverflowError
+              .maxStringLength(1_000_000)  // Giới hạn chuỗi tối đa 1M ký tự
+              .maxNumberLength(100)        // Chặn số khổng lồ làm treo BigDecimal/BigInteger parse
+              .build();
+          JsonFactory factory = JsonFactory.builder().streamReadConstraints(constraints).build();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kiểm tra bằng `@Size(max = 500)` sau khi deserialize:** Nếu kẻ tấn công gửi mảng JSON 50 triệu phần tử, Jackson sẽ **ngốn hết RAM tạo List 50 triệu phần tử trước** rồi `@Size` mới kịp chạy! Phải giới hạn tổng byte request ngay ở Web/Gateway/Parser trước khi parse xong toàn bộ collection.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lỗi cú pháp dữ liệu với lỗi kiểm tra hợp lệ nghiệp vụ sau deserialization bằng cách nào?"
+        knowledge: "Tách rõ hai pha kiểm tra: pha deserialization kiểm tra cú pháp định dạng (JSON/XML hợp lệ) và khớp kiểu cấu trúc schema cơ bản (trả 400 Bad Request cho payload sai định dạng); pha validation nghiệp vụ (Bean Validation, ràng buộc phạm vi, quan hệ giữa các trường và quy tắc miền) chạy trên đối tượng đã deserialize để gom toàn bộ vi phạm logic và phản hồi rõ ràng theo từng trường."
+        answer: |
+          **Trả lời trực diện:**
+          Tách quy trình nhận dữ liệu thành **hai pha rõ ràng**: **Pha 1 (Deserialization/Parsing)** bắt lỗi cú pháp và kiểu dữ liệu thô (`HttpMessageNotReadableException` -> trả `400 Bad Request` ngay); **Pha 2 (Domain/Bean Validation)** chạy sau khi đã có đối tượng Java để gom đầy đủ tất cả vi phạm nghiệp vụ (`MethodArgumentNotValidException` / `422` hoặc `400` kèm danh sách lỗi theo từng trường).
+
+          **Bảng phân biệt Pha Deserialization vs Pha Validation Nghiệp vụ:**
+          | Tiêu chí | Pha 1: Lỗi cú pháp / Deserialize | Pha 2: Lỗi hợp lệ nghiệp vụ (Validation) |
+          |---|---|---|
+          | **Ví dụ lỗi** | Thiếu dấu `}`, truyền `"abc"` vào field `int`, enum không tồn tại | `quantity = -5`, `endDate < startDate`, `email` sai định dạng |
+          | **Cách phát hiện** | Parser (Jackson/XML/Protobuf) dừng ngay tại token lỗi | `@Valid` / Validator duyệt toàn bộ object và gom **tất cả** lỗi cùng lúc |
+          | **Phản hồi cho Client** | `400 Bad Request` (`MALFORMED_PAYLOAD` / `INVALID_FIELD_TYPE`) | `400` hoặc `422` kèm mảng `fieldErrors: [{field, code, message}]` |
+
+          **Ví dụ minh họa:**
+          ```java
+          @RestControllerAdvice
+          class ApiErrorAdvice {
+              @ExceptionHandler(HttpMessageNotReadableException.class) // Pha 1: Cú pháp/Kiểu
+              ProblemDetail handleParseError(HttpMessageNotReadableException ex) { ... }
+
+              @ExceptionHandler(MethodArgumentNotValidException.class) // Pha 2: Nghiệp vụ/Bean Validation
+              ProblemDetail handleValidation(MethodArgumentNotValidException ex) { ... }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đặt logic nghiệp vụ nặng bên trong constructor/JsonDeserializer:** Không nên gọi DB hay ném đủ loại lỗi miền phức tạp bên trong constructor/custom deserializer vì làm mất khả năng gom nhiều lỗi validation cùng lúc và khó tái sử dụng DTO ở các ngữ cảnh khác nhau. Hãy giữ deserialize thuần túy về cấu trúc/kiểu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi đầu vào chứa kiểu dữ liệu không đúng với schema, bạn sẽ thiết kế báo lỗi cung cấp đủ vị trí và ngữ cảnh ra sao?"
+        knowledge: "Khai thác thông tin đường dẫn JSON/XML path (ví dụ items[2].quantity) và tọa độ dòng/cột từ ngoại lệ parser (như JsonMappingException.getPath(), getLocation()), ánh xạ về mã lỗi chuẩn hóa cho client biết trường nào sai kiểu mong đợi mà không làm lộ stack trace, tên lớp Java nội bộ hay giá trị nhạy cảm ra ngoài."
+        answer: |
+          **Trả lời trực diện:**
+          Khi đầu vào sai kiểu dữ liệu (ví dụ `items[2].quantity = "ten"`), hãy trích xuất **đường dẫn trường (`JsonMappingException.getPath()`)** và **tọa độ dòng/cột (`getLocation()`)** để trả về thông báo định vị chính xác `items[2].quantity`, đồng thời **ẩn hoàn toàn tên class Java nội bộ, stack trace và giá trị nhạy cảm**.
+
+          **Cơ chế định vị lỗi an toàn từ Jackson Exception:**
+          - **`InvalidFormatException` (lớp con của `MismatchedInputException`):** Cung cấp `.getPath()` (tạo thành chuỗi chuẩn `items[2].quantity`) và `.getTargetType()` (ánh xạ sang tên kiểu thân thiện như `integer`, `ISO-8601 date` thay vì `java.lang.Integer`).
+          - **`JsonParseException`:** Cung cấp `.getLocation().getLineNr()` và `.getColumnNr()` khi JSON vỡ cú pháp.
+          - **Lọc bảo mật thông báo:** Không trả nguyên văn `ex.getMessage()` của Jackson vì nó thường chứa tên package/class đầy đủ (`Cannot deserialize value of type com.company.internal.SecretEnum from String...`).
+
+          **Ví dụ minh họa:**
+          ```java
+          String path = ex.getPath().stream()
+              .map(ref -> ref.getFieldName() != null ? ref.getFieldName() : "[" + ref.getIndex() + "]")
+              .collect(Collectors.joining(".")).replace(".[", "[");
+          // Trả về cho client: { "field": "items[2].quantity", "expected": "integer", "line": 4, "column": 21 }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy lộ danh sách Enum hợp lệ nhạy cảm:** Mặc định `InvalidFormatException` in ra toàn bộ giá trị enum nội bộ hoặc tên class Java. Luôn tự định dạng thông báo lỗi sạch theo hợp đồng OpenAPI thay vì đẩy thẳng `ex.getOriginalMessage()` ra response.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định dữ liệu nào cần loại bỏ hoặc che giấu trước khi serialization để tránh rò rỉ thông tin nhạy cảm như thế nào?"
+        knowledge: "Áp dụng nguyên tắc chỉ xuất tối thiểu (allowlist qua DTO chuyên biệt cho từng ngữ cảnh thay vì serialize thẳng Entity), phân loại trường nhạy cảm (mật khẩu, token, khóa bí mật, PII) để loại trừ hoàn toàn (@JsonIgnore) hoặc che giấu trước khi ghi ra API response, sự kiện log hay bản lưu vết, tránh lộ dữ liệu ngoài ý muốn khi thư viện tự động serialize toàn bộ getter."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng nguyên tắc **Allowlist qua DTO đầu ra chuyên biệt** (chỉ khai báo đúng những trường cần xuất cho từng API/event) kết hợp gắn nhãn phân loại dữ liệu nhạy cảm (`@JsonIgnore` cho secret/password, masking cho PII như số thẻ/CCCD), thay vì dùng chiến lược blacklist dễ sót khi thêm trường mới vào Entity.
+
+          **Ba lớp phòng vệ chống rò rỉ dữ liệu khi Serialize:**
+          1. **Allowlist DTO (Quan trọng nhất):** Không bao giờ serialize thẳng Entity/Domain model ra API hoặc audit log; một trường mới thêm vào Entity như `passwordResetToken` sẽ tự động lọt ra ngoài nếu dựa vào cơ chế quét getter mặc định.
+          2. **Tách biệt ngữ cảnh API vs Log vs Audit:** Token/mật khẩu phải loại bỏ tuyệt đối (`@JsonIgnore` hoặc không có getter); PII (SĐT, số thẻ, email) có thể cần trả ở API cho chủ sở hữu nhưng **bắt buộc che giấu** (`411111******1111`) khi serialize ra log hoặc sự kiện phân tích.
+          3. **Phân quyền theo đối tượng nhận:** Không trả cùng một `UserProfileDto` chứa `salary`, `ssn` cho cả admin lẫn endpoint xem công khai.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dùng DTO allowlist + masking ngay tại lớp trình diễn/log
+          public record PaymentLogEvent(String txId, String maskedCard) {
+              public static PaymentLogEvent from(Payment p) {
+                  return new PaymentLogEvent(p.getTxId(), maskLast4(p.getCardNumber())); // Chỉ giữ 4 số cuối
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `@JsonIgnore` hai chiều:** Nếu bạn gắn `@JsonIgnore` trên `UserDto.password`, Jackson sẽ bỏ qua nó ở **cả** chiều trả về lẫn chiều nhận đăng ký (`POST /register`)! Với Request/Response, tách riêng DTO hoặc dùng `@JsonProperty(access = Access.WRITE_ONLY)` rõ ràng hơn hẳn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Java Serialization, vòng đời lớp và bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cơ chế Java Serialization lưu đồ thị đối tượng và xử lý tham chiếu chia sẻ ra sao?"
+        knowledge: "ObjectOutputStream duyệt đệ quy toàn bộ đồ thị đối tượng xuất phát từ gốc, ghi siêu dữ liệu mô tả lớp (class descriptor) và giá trị trường (kể cả private). Mỗi đối tượng đã ghi được gán một handle định danh trong bảng tra phiên; khi gặp lại cùng một tham chiếu (shared reference hoặc tham chiếu vòng), luồng chỉ ghi con trỏ handle thay vì nhân bản dữ liệu, giúp bảo toàn cấu trúc đồ thị khi đọc lại."
+        answer: |
+          **Trả lời trực diện:**
+          `ObjectOutputStream` thực hiện duyệt đệ quy đồ thị đối tượng từ gốc, ghi **class descriptor** cùng toàn bộ giá trị trường (kể cả `private`) và duy trì một **bảng tra cứu handle theo phiên (wire handle table)** để khi gặp lại cùng tham chiếu (shared reference hoặc cycle), nó chỉ ghi con trỏ handle thay vì nhân bản dữ liệu.
+
+          **Cơ chế hoạt động từng bước:**
+          - **Lần đầu gặp đối tượng `obj`:** Ghi `ObjectStreamClass` descriptor (tên lớp, `serialVersionUID`, danh sách field) rồi gán một `handle` tăng dần (`0x7e0000`, `0x7e0001`...) vào bảng tra trong `ObjectOutputStream` trước khi tiếp tục duyệt các field con.
+          - **Gặp lại cùng tham chiếu `==`:** Nhờ đã gán `handle` trước khi duyệt đệ quy con, nếu gặp lại `obj` (tham chiếu chia sẻ hoặc vòng `A -> B -> A`), luồng chỉ ghi thẻ `TC_REFERENCE` + `handle` -> không bị lặp vô hạn và bên `ObjectInputStream` dựng lại đúng **1 instance chia sẻ (`a.x == b.x`)**.
+
+          **Ví dụ minh họa:**
+          ```java
+          Node a = new Node("A"), b = new Node("B");
+          a.next = b; b.next = a; // Đồ thị vòng: ObjectOutputStream ghi handle của A, B -> không StackOverflow!
+          out.writeObject(a);
+          Node restored = (Node) in.readObject(); // restored.next.next == restored (true!)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy giữ tham chiếu làm rò rỉ bộ nhớ & stale state:** Nếu dùng một `ObjectOutputStream` dài hạn gửi nhiều object qua socket, bảng handle giữ **tham chiếu mạnh (strong reference)** tới mọi object đã gửi và **không ghi giá trị mới** nếu bạn sửa field của cùng object đó rồi gọi `writeObject(obj)` lại! Phải gọi `out.reset()` (hoặc `writeUnshared`) định kỳ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt vai trò của Serializable, transient và serialVersionUID trong vòng đời dữ liệu Java như thế nào?"
+        knowledge: "Serializable là marker interface cho phép JVM tuần tự hóa đối tượng; từ khóa transient đánh dấu trường không được ghi vào luồng byte (như tài nguyên hệ thống, mật khẩu, dữ liệu tính lại được - khi đọc về mang giá trị mặc định 0 hoặc null); serialVersionUID là định danh phiên bản cấu trúc lớp được khai báo tường minh để tránh JVM tính hash tự động vốn thay đổi ngay cả khi thêm phương thức nhỏ, gây InvalidClassException."
+        answer: |
+          **Trả lời trực diện:**
+          **`Serializable`** là marker interface cấp phép cho JVM tuần tự hóa đối tượng; **`transient`** loại trừ các trường không muốn/không thể ghi vào luồng byte (tự về `null`/`0` khi đọc lại); còn **`serialVersionUID`** là mã định danh phiên bản lớp cố định giúp tương thích đọc lại dữ liệu cũ khi mã nguồn thay đổi nhỏ.
+
+          **Vai trò từng thành phần trong vòng đời đối tượng:**
+          | Khái niệm | Vai trò chính | Hệ quả nếu thiếu / dùng sai |
+          |---|---|---|
+          | `Serializable` | Cấp phép cho `ObjectOutputStream` xử lý class (không có method nào) | Ném `NotSerializableException` lúc ghi (kể cả khi chỉ 1 field con không `Serializable`) |
+          | `transient` | Bỏ qua field chứa resource (`Socket`, `Thread`), bí mật, cache tính lại được | Gây `NotSerializableException` cho resource hoặc lộ bí mật ra đĩa/mạng |
+          | `serialVersionUID` | Khóa định danh phiên bản cấu trúc lớp (`private static final long`) | Thiếu -> JVM tự băm tên field/method/compiler; thêm 1 method mới cũng nổ `InvalidClassException` |
+
+          **Ví dụ minh họa:**
+          ```java
+          public class SessionData implements Serializable {
+              private static final long serialVersionUID = 1L;
+              private String userId;
+              private transient char[] rawSecret; // Không ghi xuống byte; sau deserialize mang giá trị null
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy trường `static`:** Trường `static` thuộc về class chứ không thuộc instance nên **mặc định không được Java Serialization ghi lại** (giống `transient` về mặt không lưu theo object).
+          - **Bẫy `readObject` với `transient`:** Khi deserialize bằng cơ chế mặc định, các trường `transient` nhận `null`/`0`/`false` (không chạy lại biểu thức gán giá trị khởi tạo trên field!), nên nếu cần khôi phục cache/lock transient phải khởi tạo lại trong `readObject()`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thay đổi cấu trúc một lớp Serializable, bạn sẽ đánh giá khả năng đọc dữ liệu cũ dựa trên những điều kiện nào?"
+        knowledge: "Dựa vào đặc tả Java Object Serialization: thay đổi tương thích (thêm trường mới - đọc từ dữ liệu cũ sẽ nhận giá trị mặc định, bỏ trường cũ - bị bỏ qua, đổi mức truy cập private/public) vẫn đọc được nếu giữ nguyên serialVersionUID; thay đổi không tương thích (đổi kiểu dữ liệu trường, đổi cấu trúc phân cấp lớp cha không tương thích, đổi loại collection hoặc đổi serialVersionUID) sẽ gây thất bại khi deserialize."
+        answer: |
+          **Trả lời trực diện:**
+          Theo đặc tả Java Object Serialization, lớp mới vẫn đọc được dữ liệu cũ nếu **giữ nguyên `serialVersionUID`** và chỉ thực hiện các thay đổi tương thích (như **thêm trường mới**, **bỏ trường cũ**, đổi access modifier); ngược lại, **đổi kiểu dữ liệu field**, **đổi lớp cha không hợp lệ** hoặc **đổi `serialVersionUID`** đều gây `InvalidClassException` / `ClassCastException`.
+
+          **Bảng phân loại thay đổi Tương thích vs Phá vỡ trên lớp `Serializable`:**
+          | Thay đổi trên lớp mới (cùng `serialVersionUID`) | Đọc được dữ liệu cũ? | Hành vi lúc `readObject()` |
+          |---|---|---|
+          | Thêm field mới (`String note;`) | **Có** | Field mới nhận giá trị mặc định (`null`/`0`/`false`) |
+          | Xóa field cũ | **Có** | Giá trị cũ trong luồng byte bị lặng lẽ bỏ qua |
+          | Đổi `private` <-> `public`, `transient` | **Có** (chú ý biến thành `transient` thì giá trị cũ bị bỏ qua) | Không ảnh hưởng stream wire format nếu giữ tên & kiểu |
+          | Đổi kiểu field (`int` -> `long`, `List` -> `Set`) | **Không** | Ném `InvalidClassException: incompatible types for field` |
+          | Đổi `serialVersionUID` hoặc chèn lớp cha `Serializable` thiếu no-arg | **Không** | Ném `InvalidClassException` |
+
+          **Ví dụ minh họa:**
+          ```java
+          // v1 -> v2 tương thích: giữ serialVersionUID = 1L, thêm trường optional `region`
+          public class OrderV2 implements Serializable {
+              private static final long serialVersionUID = 1L;
+              private String orderId;
+              private String region; // Đọc dữ liệu v1 -> region == null (cần xử lý mặc định trong readObject)
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy lớp cha không `Serializable`:** Nếu lớp `Child implements Serializable` kế thừa từ `Parent` không `Serializable`, `Parent` **bắt buộc phải có constructor không tham số accessible** (được JVM gọi khi deserialize `Child` để khởi tạo các field của `Parent`). Nếu sửa `Parent` bỏ no-arg constructor -> `InvalidClassException`!
+          - **Lưu ý với `record`:** Java `record` sử dụng cơ chế deserialize gọi canonical constructor (chỉ cần đúng tên/kiểu component, không gặp lỗ hổng bỏ qua constructor như class thường).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao deserialize dữ liệu Java không đáng tin cậy có thể gây nguy cơ bảo mật nghiêm trọng như thế nào?"
+        knowledge: "ObjectInputStream tự động khởi tạo lớp dựa trên tên lớp ghi ngay trong luồng byte đầu vào và thực thi các phương thức vòng đời (readObject, readResolve, finalize) trước khi ứng dụng kịp kiểm tra kiểu đích. Kẻ tấn công lợi dụng chuỗi các lớp hợp lệ có sẵn trên classpath (gadget chains) để kích hoạt thực thi mã từ xa (RCE) hoặc tấn công DoS ngay trong quá trình giải mã."
+        answer: |
+          **Trả lời trực diện:**
+          `ObjectInputStream.readObject()` đọc tên lớp trực tiếp từ luồng byte đầu vào, khởi tạo lớp đó và thực thi hook `readObject()` / `hashCode()` / `readResolve()` **trước cả khi code ứng dụng kịp ép kiểu `(MyDto) ois.readObject()`**. Kẻ tấn công xâu chuỗi các lớp vô hại sẵn có trên classpath thành **Gadget Chain** để đạt **Remote Code Execution (RCE)** hoặc **DoS** ngay trong lúc giải mã.
+
+          **Cơ chế tấn công Deserialization Gadget Chain:**
+          1. **Khởi tạo mù trước ép kiểu:** Nếu luồng byte ghi tên lớp `java.util.HashMap` chứa `BadAttributeValueExpException` hoặc gadget từ thư viện (Commons Collections, Spring, JDK), `readObject()` dựng và chạy toàn bộ chuỗi callback bên trong trước khi trả về cho câu lệnh ép kiểu của bạn.
+          2. **Tấn công DoS không cần thư viện ngoài:** Chỉ cần `HashSet` lồng sâu 100 tầng (`HashSet` chứa `HashSet`) buộc `HashMap.readObject()` tính `hashCode()` theo cấp số mũ $2^{100}$ -> treo cứng 100% CPU suốt hàng thế kỷ!
+
+          **Ví dụ minh họa:**
+          ```java
+          // NGUY HIỂM: ép kiểu (Order) xảy ra QUÁ MUỘN, sau khi gadget bên trong readObject() đã chạy!
+          Object obj = new ObjectInputStream(untrustedInputStream).readObject();
+          Order order = (Order) obj; // Dòng này chưa kịp chạy thì lệnh RCE hoặc DoS đã thực thi xong!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "ứng dụng tôi không viết `readObject()` tùy biến nên an toàn":** Sai! Mọi thư viện trên **toàn bộ classpath** (kể cả JDK, Jackson cũ, Apache Commons, Tomcat) có class `Serializable` đều có thể bị gọi làm gadget trung gian, miễn là luồng byte trỏ tới tên class đó! Do đó tuyệt đối không deserialize dữ liệu không tin cậy.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định khi nào không nên sử dụng Java native Serialization cho dữ liệu qua biên tin cậy ra sao?"
+        knowledge: "Tránh hoàn toàn Java native Serialization cho dữ liệu nhận từ mạng, client, message queue công khai hoặc lưu trữ dài hạn giữa các phiên bản ứng dụng do rủi ro bảo mật RCE, gắn chặt với ngôn ngữ Java và classpath, đồng thời khó kiểm soát tiến hóa schema. Nếu bắt buộc phải đọc luồng cũ ở biên tin cậy, phải cấu hình chặt ObjectInputFilter (allowlist lớp được phép và giới hạn độ sâu/số tham chiếu) hoặc thay bằng JSON/Protobuf."
+        answer: |
+          **Trả lời trực diện:**
+          **Không bao giờ dùng Java native Serialization** cho dữ liệu đi qua **biên không tin cậy** (HTTP request, cookie, message broker công khai, Redis nhận input ngoài) hoặc **lưu trữ lâu dài giữa các phiên bản**, vì rủi ro RCE/DoS, gắn chặt vào classpath Java và rất khó tiến hóa schema. Thay bằng JSON/Protobuf (hoặc chỉ giữ lại khi có `ObjectInputFilter` allowlist chặt chẽ cho dữ liệu legacy).
+
+          **Khi nào cấm tuyệt đối vs Khi nào buộc phải gia cố:**
+          - **Cấm dùng:** Giao tiếp giữa các microservice, API client-server, dữ liệu lưu lâu dài (event store, DB BLOB), môi trường đa ngôn ngữ.
+          - **Gia cố bắt buộc nếu kế thừa hệ thống legacy không thể bỏ ngay:**
+            1. Ký HMAC/AEAD trên luồng byte ở ranh giới tin cậy (không tin bất kỳ byte nào chưa xác thực).
+            2. Gắn **`ObjectInputFilter`** (JEP 290, từ Java 9+) theo nguyên tắc **Allowlist** (chỉ cho phép đúng các class DTO cần thiết, chặn mọi class khác bằng `Status.REJECTED`) kèm giới hạn `maxdepth`, `maxarray`, `maxrefs`, `maxbytes`.
+
+          **Ví dụ minh họa:**
+          ```java
+          ObjectInputStream ois = new ObjectInputStream(stream);
+          // Allowlist chặt chẽ: chỉ cho phép com.example.dto.OrderSnap và java.lang.String/Number, chặn phần còn lại (`!*`)
+          ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter(
+              "maxdepth=10;maxarray=100;maxrefs=500;com.example.dto.OrderSnap;java.lang.*;!*"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng Blacklist trong `ObjectInputFilter`:** Chặn vài class nổi tiếng như `org.apache.commons.collections.*` là vô ích vì kẻ tấn công luôn tìm ra gadget chain mới trên classpath; **chỉ Allowlist (`...;!*`)** mới đạt chuẩn phòng thủ thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng các hook tùy biến của Java Serialization trong phạm vi nào và kiểm soát bất biến đối tượng như thế nào?"
+        knowledge: "Nắm vai trò các hook (writeObject/readObject tùy biến định dạng và kiểm tra bất biến sau defaultReadObject(), writeReplace/readResolve dùng mẫu Serialization Proxy để kiểm soát khởi tạo qua constructor chuẩn và bảo toàn singleton). Vì readObject bỏ qua constructor bình thường của lớp, luôn phải kiểm tra lại toàn bộ bất biến và sao chép phòng vệ (defensive copy) cho các trường tham chiếu bên trong readObject."
+        answer: |
+          **Trả lời trực diện:**
+          Các hook như `writeObject`/`readObject` (tùy biến đọc ghi) và `writeReplace`/`readResolve` (**Serialization Proxy pattern**, bảo toàn Singleton) chỉ nên dùng để **bảo vệ bất biến đối tượng** khi bắt buộc phải duy trì lớp `Serializable`, vì cơ chế mặc định của `ObjectInputStream` **bỏ qua hoàn toàn constructor bình thường**.
+
+          **Vai trò 4 hook tùy biến & Cách bảo toàn bất biến:**
+          - **`readObject(ObjectInputStream in)`:** Luôn gọi `in.defaultReadObject()`, sau đó **sao chép phòng vệ (`new Date(...)`, `List.copyOf(...)`)** các trường mutable và **kiểm tra lại toàn bộ bất biến** (ném `InvalidObjectException` nếu sai) — ngăn kẻ tấn công sửa byte sau luồng để chèn `start > end` hoặc chia sẻ tham chiếu `Date` ngoài.
+          - **`writeReplace()` + `readResolve()` (Serialization Proxy):** Được Joshua Bloch (*Effective Java*) khuyến nghị mạnh nhất: `writeReplace()` thay thế đối tượng bằng một lớp `Proxy` nhỏ bất biến; khi đọc lại, `Proxy.readResolve()` gọi **constructor/factory chính thức** của lớp gốc (và giữ nguyên 1 instance cho Singleton).
+
+          **Ví dụ minh họa:**
+          ```java
+          private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+              in.defaultReadObject();
+              this.items = List.copyOf(this.items); // Defensive copy chống sửa mảng byte trỏ chung reference
+              if (this.amount < 0) throw new InvalidObjectException("amount must be >= 0");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy Singleton truyền thống bị nhân bản:** Một lớp `Singleton implements Serializable` không có `readResolve()` (hoặc `enum`) sẽ tạo ra **instance thứ hai** mỗi lần `ois.readObject()`! Dùng **`enum Singleton { INSTANCE; }`** là cách sạch nhất để JVM bảo đảm an toàn serialization tuyệt đối.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử Round-Trip, tương thích và vận hành thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế kiểm thử round-trip để phát hiện giá trị nào bị mất hoặc biến đổi không mong muốn sau hai chiều chuyển đổi ra sao?"
+        knowledge: "Thiết kế kiểm thử khứ hồi (serialize -> deserialize -> so sánh bằng ngữ nghĩa với đối tượng gốc) trên cả dữ liệu thực lẫn sinh ngẫu nhiên theo thuộc tính (property-based testing). Kiểm tra đặc biệt các trường hợp hay sai lệch qua hai chiều: mất phần nano hoặc múi giờ của thời gian, mất độ chính xác số thập phân hoặc long lớn, đổi thứ tự tập hợp, gộp mất phân biệt null và vắng mặt, hoặc làm tròn số thực."
+        answer: |
+          **Trả lời trực diện:**
+          Kiểm thử round-trip xác minh bất biến **`deserialize(serialize(x)) == x`** (bằng ngữ nghĩa) trên cả dữ liệu thực tế lẫn dữ liệu sinh ngẫu nhiên (property-based testing), tập trung soi các điểm dễ mất thông tin như độ phân giải nano/múi giờ, độ chính xác số lớn/thập phân, `BigDecimal` scale và phân biệt `null` vs rỗng.
+
+          **Những sai lệch âm thầm mà Round-Trip Test bắt được:**
+          - **Mất độ phân giải & Múi giờ:** `Instant` mất phần nanoseconds (vì định dạng chỉ ghi millis), hoặc `ZonedDateTime` bị Jackson tự chuẩn hóa về UTC (làm `equals()` theo zone thất bại!).
+          - **Sai lệch `BigDecimal`:** `new BigDecimal("10.50")` sau round-trip bị cắt số `0` cuối thành `10.5` (`BigDecimal.equals` trả về `false` vì khác `scale`, dù `compareTo == 0`).
+          - **Collection & `null`:** `List` rỗng biến thành `null`, hoặc `Map<Integer, String>` bị đổi key thành `String` nếu không định rõ `TypeReference`.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void roundTripShouldPreserveAllDomainFieldsAndPrecision() throws Exception {
+              OrderEvent original = new OrderEvent(Long.MAX_VALUE - 1, new BigDecimal("1250.50"), Instant.parse("2026-11-29T10:15:30.123456Z"));
+              byte[] bytes = mapper.writeValueAsBytes(original);
+              OrderEvent restored = mapper.readValue(bytes, OrderEvent.class);
+
+              assertThat(restored).usingRecursiveComparison()
+                  .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                  .isEqualTo(original);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng `assertEquals(expected, actual)` đơn thuần với `ZonedDateTime` / `BigDecimal`:** `ZonedDateTime.equals()` kiểm tra cả `ZoneId` nên `"2026-11-29T17:00+07:00"` và `"2026-11-29T10:00Z"` bị xem là **khác nhau** dù là cùng một thời điểm (`isEqual`)! Cần định nghĩa rõ hợp đồng so sánh ngữ nghĩa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra các trường hợp biên gồm ký tự đặc biệt, số lớn, null và collection rỗng khi thử nghiệm bộ serializer như thế nào?"
+        knowledge: "Xây dựng bộ kiểm thử biên có hệ thống: chuỗi rỗng, toàn khoảng trắng, ký tự điều khiển, emoji/Unicode đa byte (surrogate pairs) và dấu thoát; số âm, 0, -0.0, biên Long.MAX_VALUE và BigDecimal hàng chục chữ số; thuộc tính null, collection rỗng so với collection null, và đồ thị lồng sâu hoặc tên trường đặc biệt."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì chỉ test với vài chữ cái ASCII và số nhỏ (`"abc"`, `100`), hãy xây dựng một **bộ test case biên có hệ thống** phủ đủ 4 trục dễ gãy nhất của mọi serializer: **Chuỗi & Unicode**, **Số cực lớn/đặc biệt**, **`null` vs Rỗng**, và **Cấu trúc lồng sâu / tên trường đặc biệt**.
+
+          **Checklist 4 nhóm Edge Case bắt buộc:**
+          - **1. Chuỗi & Unicode:** `""` (rỗng), `"   "` (toàn khoảng trắng), tiếng Việt tổ hợp vs dựng sẵn, emoji 4-byte (`"👨‍👩‍👧‍👦"`), ký tự điều khiển (`\n`, `\t`, `\u0000`), dấu `"`, `\` và XML `<![CDATA[...]]>`.
+          - **2. Số biên:** `0`, `-0.0`, `Long.MIN_VALUE`, `Long.MAX_VALUE` (vượt 53-bit JSON/JS!), `BigDecimal("999999999999999999.123456789")`.
+          - **3. Null & Collection rỗng:** Phân biệt `tags = null` vs `tags = List.of()`, `Map` rỗng `{}`, và `Optional.empty()` vs `null`.
+          - **4. Cấu trúc:** Cây lồng 20–50 cấp, tên key chứa dấu `.`, `$`, khoảng trắng hoặc ký tự Unicode.
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {"", "  ", "Tiếng Việt 😀", "line1\n\"quoted\"\\slash", "\u0001ctrl"})
+          void shouldRoundTripBoundaryStringsWithoutCorruption(String edgeText) throws Exception {
+              var dto = new PayloadDto(edgeText, Long.MAX_VALUE, List.of());
+              var restored = mapper.readValue(mapper.writeValueAsBytes(dto), PayloadDto.class);
+              assertThat(restored).isEqualTo(dto);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `null` biến thành `[]` hoặc ngược lại:** Một số thư viện (như Protobuf mặc định hoặc cấu hình `SerializationFeature`/custom serializer) biến `List.of()` thành `null` khi đọc lại. Test biên rỗng vs `null` giúp xác minh đúng hợp đồng ngay từ đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt việc hai dữ liệu có cùng ý nghĩa với việc chúng có cùng thứ tự byte được serialized ra sao?"
+        knowledge: "Hai đối tượng tương đương về ngữ nghĩa có thể tạo ra chuỗi byte khác nhau khi serialize (non-canonical serialization) do thứ tự khóa trong Map/JSON object, khoảng trắng/thụt lề, thứ tự phần tử Set hoặc biểu diễn số/ngày tương đương (1.0 so với 1.00, +00:00 so với Z). Khi cần ký số, băm cache hay so khớp byte trực tiếp, phải áp dụng chuẩn hóa chính tắc (canonical serialization như JCS/RFC 8785) thay vì so sánh chuỗi thô."
+        answer: |
+          **Trả lời trực diện:**
+          **Tương đương ngữ nghĩa (Semantic Equivalence)** không đồng nghĩa với **giống hệt từng byte (Byte-for-Byte Equality)**, vì cùng một dữ liệu logic có thể tạo ra các chuỗi byte khác nhau do thứ tự khóa trong `Map`/`JSON object`, khoảng trắng, thứ tự `Set`, hay dạng biểu diễn số/thời gian (`1.0` vs `1.00`, `+00:00` vs `Z`).
+
+          **Các nguyên nhân gây Non-Canonical Serialization:**
+          - **Thứ tự khóa & Phần tử `Set`:** `HashMap` / `HashSet` không bảo đảm thứ tự duyệt qua các lần chạy JVM khác nhau -> JSON đầu ra đổi thứ tự key.
+          - **Định dạng trình bày:** Pretty-print vs compact, `\u0041` vs `A`, số `1e2` vs `100`, `1.50` vs `1.5`.
+          - **Ảnh hưởng thực tế:** Test dùng `assertEquals(expectedJsonString, actualJsonString)` bị fail oan; tệ hơn, **chữ ký số / HMAC / cache key SHA-256** tính trên chuỗi JSON chưa chuẩn hóa sẽ bị sai lệch giữa các service!
+
+          **Ví dụ minh họa:**
+          ```java
+          // Hai chuỗi JSON khác nhau từng byte nhưng tương đương ngữ nghĩa:
+          String json1 = "{\"b\":1.0,\"a\":2}";
+          String json2 = "{ \"a\": 2, \"b\": 1.00 }";
+          // Không dùng String.equals -> dùng JsonNode tree compare hoặc JSONAssert (so sánh ngữ nghĩa)
+          assertThat(mapper.readTree(json1)).isEqualTo(mapper.readTree(json2));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Giải pháp cho Ký số & Cache Key:** Khi bắt buộc phải có đầu ra byte xác định duy nhất (deterministic bytes), áp dụng chuẩn **JSON Canonicalization Scheme (JCS — RFC 8785)** (sắp xếp key theo UTF-16 code unit, bỏ whitespace, chuẩn hóa số) hoặc **ký trực tiếp trên mảng byte gốc** trước khi parse.
+          - Ngay cả trong **Protobuf**, chuẩn chính thức cũng cảnh báo serialization **không** hoàn toàn deterministic tuyệt đối (ví dụ `map<>` fields, thứ tự unknown fields).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ triển khai kiểm thử tương thích giữa phiên bản bộ đọc cũ và bộ ghi mới theo ma trận nào?"
+        knowledge: "Thiết lập kho dữ liệu mẫu (golden fixtures) lưu payload thật được sinh từ từng phiên bản đã phát hành (v1, v2, ..., vN) và chạy ma trận kiểm thử chéo trong CI: bộ đọc hiện tại đọc toàn bộ payload lịch sử (kiểm tra tương thích ngược) và bộ đọc cũ hoặc bộ kiểm tra tương thích schema kiểm chứng payload do bộ ghi mới tạo (kiểm tra tương thích xuôi)."
+        answer: |
+          **Trả lời trực diện:**
+          Thiết lập **ma trận kiểm thử chéo đa phiên bản (Compatibility Matrix)** dựa trên kho **Golden Fixtures** (lưu nguyên bản payload thật đã phát hành từ `v1`, `v2`, ..., `vN`) kết hợp kiểm tra tương thích schema tự động trong CI cho cả hai chiều: **Reader mới đọc mọi fixture cũ (Backward)** và **Schema/Reader cũ kiểm chứng payload mới (Forward)**.
+
+          **Cấu trúc ma trận kiểm thử tương thích trong CI:**
+          | Chiều kiểm thử | Đầu vào (Writer) | Bên kiểm tra (Reader / Gate) | Mục tiêu |
+          |---|---|---|---|
+          | **Backward Test** | Golden fixtures `v1`, `v2`, `v(N-1)` trong Git | Code Reader hiện tại (PR mới) | Bảo đảm nâng cấp service không gãy khi đọc message/DB cũ |
+          | **Forward Test** | Output do Code Writer hiện tại vừa serialize | Schema Registry (`BACKWARD`/`FULL` check) hoặc JAR/Reader phiên bản trước | Bảo đảm node cũ đang chạy trong lúc rolling deploy không crash |
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {"/golden/order-v1.json", "/golden/order-v2.json"})
+          void currentReaderMustDecodeAllHistoricalGoldenPayloads(String fixture) throws Exception {
+              byte[] legacyWireBytes = getClass().getResourceAsStream(fixture).readAllBytes();
+              OrderDto dto = currentMapper.readValue(legacyWireBytes, OrderDto.class);
+              assertThat(dto.orderId()).isNotBlank();
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng lại code hiện tại để sinh fixture test cho chính mình:** Nếu bạn test bằng `deserialize(serialize(dto))` trên cùng một phiên bản code hiện tại, bạn chỉ test được **round-trip nội bộ**, hoàn toàn không phát hiện được lỗi mất tương thích với dữ liệu sinh từ bản phát hành tháng trước! Luôn đóng băng file golden fixture lịch sử trong Git.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một hệ thống nhận thông điệp lỗi định dạng trong môi trường sản xuất, bạn sẽ cách ly, ghi nhận và xử lý thông điệp đó ra sao?"
+        knowledge: "Áp dụng mẫu Dead Letter Queue (DLQ / poison pill handling): không để một bản tin lỗi định dạng gây lặp retry vô tận làm tắc nghẽn consumer; chuyển nguyên vẹn byte hoặc payload gốc kèm metadata lỗi (phiên bản, topic, vị trí lỗi parse, che giấu dữ liệu nhạy cảm nếu ghi log) sang vùng cách ly, phát cảnh báo vận hành và cung cấp quy trình phân tích, sửa và phát lại an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Thông điệp lỗi định dạng (**Poison Pill**) không thể tự sửa bằng cách retry — nếu retry vô hạn sẽ làm nghẽn toàn bộ partition/queue. Chuẩn vận hành là **cách ly ngay vào Dead Letter Queue (DLQ)** giữ nguyên **raw bytes gốc + metadata lỗi**, phát cảnh báo vận hành (alert) và chuẩn hóa quy trình phân tích/sửa/replay an toàn.
+
+          **Quy trình 4 bước xử lý Poison Pill trong Production:**
+          1. **Phát hiện & Không Retry vô ích:** Phân loại `DeserializationException` / `JsonParseException` là **non-retryable**, chuyển thẳng sang DLQ ngay ở lần đầu (hoặc qua `ErrorHandlingDeserializer` của Spring Kafka).
+          2. **Lưu trữ nguyên vẹn & Giàu ngữ cảnh:** Ghi raw bytes gốc vào DLQ kèm header: `originalTopic`, `partition`, `offset`, `exceptionClass`, `parseLocation`, `schemaVersion` và `correlationId`.
+          3. **Bảo mật Log & Cảnh báo:** Chỉ log metadata lỗi + mask PII/secret (tránh dump toàn bộ raw payload chứa số thẻ/token ra log tập trung), đồng thời bắn metric + alert khi DLQ rate > 0.
+          4. **Replay có kiểm soát:** Sau khi sửa bug ở consumer hoặc viết script vá dữ liệu, phát lại (replay) từng lô từ DLQ thông qua consumer lũy đẳng (idempotent).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Spring Kafka: tách lỗi deserialize ngay tại Deserializer thay vì làm sập listener container loop
+          props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ErrorHandlingDeserializer.class);
+          props.put(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS, JsonDeserializer.class);
+          // Kết hợp DeadLetterPublishingRecoverer đẩy raw bytes + header lỗi sang <topic>.DLT
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy vòng lặp tắc nghẽn Kafka Partition:** Nếu consumer gặp lỗi JSON parse mà chỉ ném exception ra container không có `ErrorHandlingDeserializer` + `DeadLetterPublishingRecoverer`, Kafka consumer sẽ seek lại đúng offset đó và **treo cứng mãi mãi** tại 1 message hỏng duy nhất!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lập kế hoạch thay đổi định dạng dữ liệu của một API đang được nhiều đối tác sử dụng để giảm rủi ro gián đoạn như thế nào?"
+        knowledge: "Áp dụng chiến lược quản trị thay đổi API có kỷ luật: đánh giá tác động đối tác, ưu tiên mở rộng tương thích ngược; nếu bắt buộc thay đổi phá vỡ, triển khai phiên bản mới song song (versioned endpoint/media type/schema), công bố tài liệu và lịch trình ngừng hỗ trợ rõ ràng, theo dõi lưu lượng còn dùng phiên bản cũ và chỉ gỡ bỏ bản cũ sau khi mọi đối tác đã di trú hoàn tất."
+        answer: |
+          **Trả lời trực diện:**
+          Ưu tiên hàng đầu là **tiến hóa tương thích ngược** trên phiên bản hiện tại để đối tác không phải sửa code; khi bắt buộc phải có thay đổi phá vỡ (breaking change), hãy vận hành **hai phiên bản song song (versioning qua URL `/v2/` hoặc Media Type)** theo lộ trình **Announce -> Dual-run & Telemetry -> Deprecation -> Sunset**.
+
+          **Kế hoạch 5 bước triển khai an toàn cho API nhiều đối tác:**
+          1. **Đánh giá & Tránh phá vỡ nếu có thể:** Kiểm tra liệu có thể thêm trường mới optional / `@JsonAlias` thay vì đổi kiểu hay xóa trường cũ không.
+          2. **Chạy song song phiên bản mới (Parallel Versioning):** Mở `/v2/...` (hoặc `Accept: application/vnd.company.v2+json`), giữ `/v1/...` hoạt động ổn định với tầng adapter chuyển đổi nội bộ về cùng core service.
+          3. **Công bố tài liệu & Changelog + Lịch Sunset:** Phát hành OpenAPI spec, migration guide và thông báo rõ ngày ngừng hỗ trợ (`Sunset` / `Deprecation` HTTP headers).
+          4. **Theo dõi Telemetry theo từng Partner:** Gắn metric/dashboard theo dõi chính xác `partnerId` nào vẫn còn gọi `/v1/` để chủ động liên hệ hỗ trợ di trú.
+          5. **Ngừng hỗ trợ có kiểm soát (Controlled Sunset):** Chỉ tắt `/v1/` (hoặc thử nghiệm "brownout" ngắn có báo trước) sau khi lưu lượng hợp lệ trên v1 đã về `0`.
+
+          **Ví dụ minh họa:**
+          ```http
+          HTTP/1.1 200 OK
+          Deprecation: true
+          Sunset: Wed, 30 Jun 2027 23:59:59 GMT
+          Link: <https://docs.example.com/migrations/v1-to-v2>; rel="deprecation"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy nhân bản business logic giữa `v1` và `v2`:** Không copy-paste toàn bộ Service layer cho v2; chỉ giữ hai bộ DTO + Adapter mỏng ở biên Controller để ánh xạ v1/v2 vào **chung một Core Service**, giúp bảo trì dễ dàng trong suốt giai đoạn chạy song song.
+        readmeRelated:
+          anchorList: []

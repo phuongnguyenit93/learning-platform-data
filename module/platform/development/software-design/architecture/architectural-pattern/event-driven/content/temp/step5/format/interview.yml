@@ -1,0 +1,1311 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Kiến trúc Hướng Sự kiện và Thiết kế Sự kiện"
+    questions:
+      - index: 0
+        question: "Bạn xác định những bài toán nào phù hợp với kiến trúc hướng sự kiện hơn giao tiếp yêu cầu–phản hồi đồng bộ?"
+        knowledge: "Phân tích đặc tính bài toán phù hợp Event-Driven Architecture (EDA): tác vụ có nhiều bên quan tâm phản ứng độc lập (fan-out), chuỗi xử lý dài hoặc độ trễ cao không cần kết quả ngay, lưu lượng tăng đột biến cần buffer làm mượt (load leveling) và yêu cầu giảm ghép nối thời gian (temporal decoupling); ngược lại giao tiếp đồng bộ phù hợp khi client cần câu trả lời tức thì và nhất quán mạnh."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiến trúc hướng sự kiện (**EDA**) phù hợp nhất khi có **nhiều bên cùng phản ứng độc lập (fan-out)**, **chuỗi xử lý dài không cần kết quả ngay**, **lưu lượng tăng đột biến cần san tải** hoặc cần **tách rời sự sẵn sàng theo thời gian**; ngược lại giao tiếp đồng bộ phù hợp khi cần câu trả lời tức thì và nhất quán mạnh.
+
+          **2. Bảng đối chiếu tiêu chí lựa chọn**
+          | Tiêu chí | Chọn Event-Driven (EDA) | Chọn Request–Response đồng bộ |
+          | :--- | :--- | :--- |
+          | **Số bên nhận tác động** | 1 sự kiện kích hoạt $N$ dịch vụ độc lập (Fan-out) | 1:1 điểm tới điểm |
+          | **Yêu cầu độ trễ phản hồi** | Cho phép xử lý nền, chấp nhận nhất quán cuối | Bắt buộc có kết quả ngay để render UI / rẽ nhánh |
+          | **Đột biến lưu lượng** | Cần broker làm đệm san phẳng tải đỉnh | Tải ổn định hoặc cần backpressure trực tiếp `429` |
+          | **Ghép nối thời gian** | Producer vẫn chạy khi consumer đang bảo trì | Cả hai bên phải cùng sống đồng thời |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Đặt hàng thành công:
+          - Đồng bộ: POST /orders -> kiểm tra & giữ tồn kho ngay để báo khách "Còn hàng".
+          - EDA: Phát sự kiện OrderPlaced -> EmailService, LoyaltyService, SearchIndexer, FraudAnalytics
+            cùng đăng ký nghe và chạy độc lập theo tốc độ riêng.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Event-Driven cho mọi thứ":** Nếu dùng EDA cho truy vấn đơn giản kiểu *kiểm tra mật khẩu đăng nhập* hay *lấy chi tiết sản phẩm*, bạn sẽ tự tăng độ phức tạp (broker, latency nhảy bước, khó debug) mà không thu được lợi ích gì.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò producer, broker và consumer trong một luồng xử lý nghiệp vụ như thế nào?"
+        knowledge: "Hiểu tách biệt trách nhiệm trong mô hình Publish-Subscribe: Producer chỉ phát sự thật nghiệp vụ đã xảy ra mà không biết ai sẽ nhận; Broker lưu trữ đệm, định tuyến, nhân bản và đảm bảo giao nhận bền vững; Consumer chủ động đăng ký nhận, xử lý độc lập theo tốc độ riêng và tự chịu trách nhiệm lỗi cục bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong EDA, **Producer** chỉ công bố sự việc nghiệp vụ đã xảy ra mà không biết ai tiêu thụ, **Broker** làm trung gian lưu đệm bền vững và định tuyến bản sao, còn **Consumer** chủ động đăng ký nhận, tự quyết định tốc độ xử lý và tự chịu trách nhiệm khắc phục lỗi cục bộ.
+
+          **2. Phân tách trách nhiệm từng vai trò**
+          - **Producer (Nhà phát):**
+            - Ghi nhận sự việc xảy ra tại domain của mình và phát thông điệp (thường qua Transactional Outbox).
+            - **Không** gọi tên consumer, **không** biết có bao nhiêu consumer, và **không** chờ consumer xử lý xong.
+          - **Message Broker (Kafka, RabbitMQ, Pulsar):**
+            - Lưu trữ thông điệp bền vững (disk/log), định tuyến theo topic/routing key, nhân bản cho nhiều subscription và theo dõi trạng thái xác nhận (offset/ACK).
+          - **Consumer (Bên tiêu thụ):**
+            - Đăng ký lắng nghe topic phù hợp, xử lý theo năng lực riêng (pull/prefetch), đảm bảo **idempotency** và tự quản lý retry/DLQ khi gặp lỗi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          [OrderService (Producer)] --OrderPlaced--> [Kafka Topic (Broker)]
+             |--> [InventoryGroup (Consumer 1)]: trừ kho thực xuất
+             '--> [NotifyGroup    (Consumer 2)]: gửi email xác nhận (nếu Notify sập, Order & Inventory vẫn chạy!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Producer kiểm soát Consumer qua Event":** Nếu Producer nhét các cờ chỉ đạo như `shouldSendSms = true, targetEmailTemplate = "V2"` vào event, bạn đang làm **Event-Driven giả dạng RPC** và phá vỡ tính tách rời vai trò.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định ranh giới trách nhiệm của các dịch vụ để sự kiện không làm lộ chi tiết nội bộ ra sao?"
+        knowledge: "Áp dụng nguyên tắc Bounded Context Encapsulation (DDD): sự kiện phát ra ngoài chỉ phản ánh hợp đồng công khai và chuyển trạng thái nghiệp vụ ở mức domain, tránh phơi bày cấu trúc bảng cơ sở dữ liệu nội bộ, cờ trạng thái kỹ thuật riêng hoặc khóa ngoại cục bộ khiến consumer bị ghép chặt vào cài đặt bên trong."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc **đóng gói Bounded Context (DDD)**, sự kiện công khai ra broker chỉ được mô tả **chuyển trạng thái nghiệp vụ ở mức ngôn ngữ miền**, tuyệt đối không bê nguyên cấu trúc bảng DB nội bộ, cờ kỹ thuật riêng hay chi tiết cài đặt ra làm hợp đồng chung.
+
+          **2. Cách giữ ranh giới sạch khi thiết kế Event**
+          - **Tách DTO sự kiện công khai khỏi Entity DB:** Không gắn công cụ CDC (Debezium) đẩy thẳng từng dòng thay đổi bảng nội bộ (`users_table_row_updated`) ra toàn công ty làm integration event — hãy map sang sự kiện miền tường minh.
+          - **Loại bỏ chi tiết cài đặt nội bộ:** Không đưa tên cột tạm, mã trạng thái nội bộ kiểu `status_flag = 3`, hay khóa chính tự tăng nội bộ không có ý nghĩa ngoài ranh giới service.
+          - **Dùng định danh miền ổn định:** Dùng mã nghiệp vụ/UUID công khai (`orderId`, `customerId`) và giá trị enum rõ nghĩa (`CANCELLED_BY_CUSTOMER`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // TRÁNH (Lộ schema nội bộ DB):
+          { "table": "ord_hdr", "op": "UPDATE", "st_cd": 4, "legacy_sync_flag": "N" }
+
+          // NÊN (Hợp đồng nghiệp vụ sạch):
+          { "eventType": "OrderCancelled", "orderId": "ORD-88", "reason": "OUT_OF_STOCK" }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy CDC Raw Events:** CDC đọc trực tiếp từ DB rất tuyệt cho **Transactional Outbox** (đọc từ bảng `outbox` thiết kế riêng) hoặc đồng bộ nội bộ cùng một team; nhưng nếu để team khác tiêu thụ trực tiếp sự kiện CDC của bảng nghiệp vụ gốc, mọi đợt refactor bảng DB của bạn sẽ làm sập các team khác!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Một domain event khác integration event ở phạm vi sử dụng và mức độ ổn định hợp đồng như thế nào?"
+        knowledge: "Phân biệt Domain Event (lưu hành nội bộ trong cùng một Bounded Context/dịch vụ để kích hoạt hiệu ứng phụ hoặc cập nhật cùng ranh giới, dễ tiến hóa nhanh) với Integration Event (đi qua message broker tới các dịch vụ khác, mang lược đồ công khai ổn định, có quản lý phiên bản và chính sách tương thích ngược chặt chẽ)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Domain Event** lưu hành nội bộ bên trong một dịch vụ/Bounded Context nên thay đổi linh hoạt nhanh chóng, còn **Integration Event** đi qua broker sang các dịch vụ khác nên đóng vai trò **hợp đồng công khai (public API contract)** đòi hỏi độ ổn định cao và kiểm soát tương thích ngược nghiêm ngặt.
+
+          **2. Bảng so sánh Domain Event vs Integration Event**
+          | Tiêu chí | Domain Event | Integration Event |
+          | :--- | :--- | :--- |
+          | **Phạm vi lưu hành** | Nội bộ cùng 1 Bounded Context / tiến trình | Xuyên ranh giới sang các microservice / team khác qua broker |
+          | **Mục đích** | Tách logic nội bộ, ghi nhận thay đổi aggregate | Đồng bộ trạng thái và kích hoạt phản ứng liên dịch vụ |
+          | **Độ ổn định hợp đồng** | Linh hoạt, đổi thoải mái theo refactor code nội bộ | **Rất cao** — cần Schema Registry, versioning, deprecation |
+          | **Dữ liệu chứa bên trong** | Có thể mang trực tiếp value object/chi tiết nội bộ miền | Chỉ chứa trường tối thiểu thuộc hợp đồng công khai đã duyệt |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Trong OrderService:
+          1. Aggregate phát Domain Event nội bộ: OrderLinePriceRecalculated (chỉ handler nội bộ dùng).
+          2. Khi chốt đơn xong, OrderService chuyển hóa thành Integration Event công khai:
+             OrderPlacedV1 { orderId, customerId, totalAmountVnd } -> đẩy vào Outbox sang Kafka cho Billing & Shipping.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng chung một class cho cả hai:** Nếu đem nguyên Domain Event nội bộ đẩy thẳng ra Kafka, bạn vừa làm phình lưu lượng với những thay đổi nhỏ không ai ngoài service cần, vừa tự khóa tay không refactor được mô hình miền nội bộ vì sợ vỡ consumer ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt thông điệp command yêu cầu hành động với event thông báo sự việc đã xảy ra ra sao?"
+        knowledge: "Phân biệt hai loại thông điệp theo chủ đích và hướng phụ thuộc: Command mang tính mệnh lệnh hướng tới một người nhận cụ thể để yêu cầu thực hiện hành động (có thể bị từ chối), còn Event là sự thật bất biến đã xảy ra trong quá khứ được phát cho bất kỳ consumer nào quan tâm mà producer không áp đặt consumer phải làm gì."
+        answer: |
+          **1. Trả lời trực diện**
+          **Command** là mệnh lệnh gửi tới **một dịch vụ đích cụ thể** yêu cầu thực hiện một hành động (và có thể bị từ chối), còn **Event** là thông báo về **một sự thật đã xảy ra trong quá khứ**, phát rộng cho bất kỳ bên nào quan tâm mà producer không áp đặt hành vi tiếp theo.
+
+          **2. Bảng phân biệt Command vs Event**
+          | Tiêu chí | Command (Mệnh lệnh) | Event (Sự kiện) |
+          | :--- | :--- | :--- |
+          | **Cách đặt tên** | Động từ nguyên mẫu: `ReserveInventory`, `ChargeCard` | Thì quá khứ: `InventoryReserved`, `PaymentFailed` |
+          | **Số lượng bên nhận** | Thường **1:1** (chỉ định rõ dịch vụ chịu trách nhiệm) | **1:N** (Pub/Sub, 0 hoặc nhiều subscriber tự phản ứng) |
+          | **Khả năng từ chối** | **Có** (vi phạm nghiệp vụ -> trả lỗi/failure event) | **Không** (chỉ là sự thật đã xảy ra, consumer chọn bỏ qua hoặc phản ứng) |
+          | **Chiều phụ thuộc** | Người gửi biết và phụ thuộc hợp đồng của người nhận | Producer độc lập hoàn toàn với các consumer |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Orchestrator gửi Command -> PaymentService: "CapturePaymentCommand(orderId=O1, amount=500k)"
+            (PaymentService có quyền từ chối nếu thẻ hết hạn).
+          - PaymentService phát Event -> Broker: "PaymentCapturedEvent(orderId=O1, txId=TX9)"
+            (Notification, Accounting, Loyalty tự nghe và hành động độc lập).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Event ngụy trang Command":** Đặt tên event là `SendInvoiceEmailEvent` thực chất là đang ra lệnh cho EmailService làm gì đó — nếu sau này cần thêm SMS hoặc kiểm toán, tên và ngữ nghĩa sự kiện bị sai lệch hẳn. Hãy đặt tên là sự thật đã xảy ra (`InvoiceIssued`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đặt tên sự kiện theo sự thật nghiệp vụ và mô tả thời điểm xảy ra như thế nào?"
+        knowledge: "Áp dụng quy ước đặt tên theo thì quá khứ gắn với ngôn ngữ miền (như `OrderPlaced`, `PaymentCaptured`, `InventoryReserved`): diễn đạt rõ sự việc nghiệp vụ đã hoàn tất thay vì tên kỹ thuật chung chung (`OrderUpdated` hay `SendEmailCommand`), giúp mọi dịch vụ hiểu đúng ngữ cảnh phát sinh sự kiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Tên sự kiện phải dùng **thì quá khứ kết hợp ngôn ngữ nghiệp vụ (Ubiquitous Language)** như `OrderPlaced`, `PaymentCaptured` thay cho các tên CRUD chung chung kiểu `OrderUpdated`, đồng thời đính kèm dấu thời gian `occurredAt` (UTC) mô tả chính xác thời điểm sự việc phát sinh.
+
+          **2. Quy tắc đặt tên Event chuẩn**
+          - **Cấu trúc `<Aggregate/Subject><PastParticipleVerb>`:** Ví dụ `OrderPlaced`, `ShipmentDispatched`, `SubscriptionRenewed`, `AccountSuspended`.
+          - **Tránh sự kiện CRUD mơ hồ (`EntityChanged` / `OrderUpdated`):** Một sự kiện `OrderUpdated` không nói lên là khách vừa đổi địa chỉ, vừa thanh toán xong hay vừa hủy đơn -> buộc mọi consumer phải tự đoán bằng cách so sánh từng trường!
+          - **Mô tả chính xác thời điểm (`occurredAt`):** Luôn ghi timestamp UTC ISO-8601 tại thời điểm sự kiện nghiệp vụ thực sự xảy ra ở producer (khác với `publishedAt` khi outbox relay đẩy lên broker hay `processedAt` ở consumer).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Xấu:   OrderUpdated { orderId: "O1", status: "CANCELLED" }  (Không rõ hủy khi nào, vì sao!)
+          Chuẩn: OrderCancelledBeforeShipment {
+                   orderId: "O1",
+                   reason: "CUSTOMER_REQUEST",
+                   occurredAt: "2026-11-29T12:30:05.123Z"
+                 }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Thống nhất từ điển sự kiện liên đội:** Không để đội A gọi là `UserRegistered`, đội B gọi là `AccountCreated` cho cùng một hành động — cần rà soát qua buổi *Event Storming* giữa các đội để giữ đúng một ngôn ngữ miền chung.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những trường metadata nào như event ID, thời gian, phiên bản và correlation ID cần xuất hiện trong event envelope?"
+        knowledge: "Vận dụng mẫu Event Envelope (tách phần đầu metadata khỏi payload nghiệp vụ, tương tự chuẩn CloudEvents): bao gồm `eventId` duy nhất (hỗ trợ idempotency), `eventType` và `schemaVersion`, `occurredAt` (UTC ISO-8601), `source`, `aggregateId` và `correlationId`/`causationId` để truy vết toàn bộ chuỗi nhân quả bất đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Mẫu **Event Envelope** (tương tự chuẩn **CloudEvents**) tách phần metadata vận hành khỏi payload nghiệp vụ, bắt buộc gồm: `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `source`, `aggregateId`, `aggregateVersion` và bộ đôi `correlationId` / `causationId`.
+
+          **2. Vai trò từng trường Metadata cốt lõi**
+          - **`eventId` (UUID/ULID):** Định danh duy nhất toàn cục cho bản thể sự kiện -> nền tảng cho **Idempotent Consumer** khử trùng lặp.
+          - **`eventType` & `schemaVersion`:** Cho consumer định tuyến đúng handler và xử lý tương thích phiên bản payload (`v1`, `v2`).
+          - **`occurredAt` (UTC ISO-8601):** Thời điểm phát sinh nghiệp vụ phục vụ báo cáo theo *event time*.
+          - **`source`:** Dịch vụ/hệ thống gốc sinh ra sự kiện.
+          - **`aggregateId` & `aggregateVersion`:** Khóa phân vùng giữ thứ tự và phiên bản lạc quan chống ghi đè ngược thứ tự.
+          - **`correlationId` & `causationId`:** `correlationId` gắn suốt cả hành trình người dùng; `causationId` trỏ tới `eventId`/`commandId` trực tiếp sinh ra sự kiện này (dựng cây nhân quả).
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          {
+            "eventId": "01JDX9K2...",
+            "eventType": "com.shop.order.placed",
+            "schemaVersion": "1.0",
+            "source": "order-service",
+            "aggregateId": "ORD-505",
+            "aggregateVersion": 2,
+            "occurredAt": "2026-11-29T12:00:00Z",
+            "correlationId": "CORR-991",
+            "causationId": "CMD-880",
+            "data": { "customerId": "C-12", "totalVnd": 450000 }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Phân biệt `correlationId` và `causationId`:** Nhiều người gộp làm một, nhưng khi 1 request gốc sinh ra chuỗi 5 sự kiện phân nhánh, `correlationId` giống nhau cho cả 5 để gom nhóm toàn hành trình, còn `causationId` chỉ ra chính xác *sự kiện nào kích hoạt sự kiện nào* (giúp debug vòng lặp vô tận!).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định payload sự kiện nên chứa dữ liệu cần thiết hay chỉ định danh đối tượng dựa trên yếu tố nào?"
+        knowledge: "Cân nhắc đánh đổi giữa Event-Carried State Transfer (ECST — nhúng đủ snapshot thuộc tính để consumer tự xử lý không cần gọi ngược lại producer, giảm ghép nối runtime nhưng tăng kích thước payload và độ trễ đồng bộ) với Thin/Notification Event (chỉ chứa ID buộc consumer callback lấy dữ liệu mới nhất, giảm rò rỉ dữ liệu nhưng tăng phụ thuộc đồng bộ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta lựa chọn giữa **Fat Event (Event-Carried State Transfer — ECST)** chứa sẵn dữ liệu snapshot với **Thin Event (Notification Event)** chỉ chứa ID dựa trên **tính bảo mật/nhạy cảm của dữ liệu, tần suất thay đổi tức thời và yêu cầu tách rời sẵn sàng runtime**.
+
+          **2. Bảng so sánh đánh đổi ECST vs Thin Event**
+          | Tiêu chí | ECST (Fat Event — Nhúng dữ liệu) | Thin Event (Chỉ chứa ID / Link) |
+          | :--- | :--- | :--- |
+          | **Độc lập lúc chạy (Runtime coupling)** | **Cao** — consumer tự xử lý không cần gọi API ngược về producer | **Thấp** — consumer phải callback API producer (tạo bão gọi ngược!) |
+          | **Độ tươi dữ liệu (Freshness)** | Snapshot tại thời điểm phát sự kiện (có thể cũ nếu vừa sửa sau đó) | Luôn lấy dữ liệu **mới nhất** tại thời điểm đọc |
+          | **Bảo mật & Kích thước** | Payload lớn, dễ rò rỉ PII tới mọi consumer nếu fan-out rộng | Gọn nhẹ, kiểm soát phân quyền chặt tại API callback |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - ECST: OrderPlaced { orderId, totalVnd, currency, loyaltyTier }
+            -> LoyaltyService cộng điểm ngay từ event mà không cần gọi HTTP về OrderService khi cao điểm!
+          - Thin Event: MedicalRecordUpdated { recordId }
+            -> Chỉ dịch vụ có quyền & mTLS mới gọi lại API lấy chi tiết bệnh án, tránh rải PII lên broker.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Thin Event gây Thundering Herd lúc cao điểm":** Nếu 10 consumer cùng nhận sự kiện Thin Event và đồng loạt gọi `GET /orders/{id}` ngược về `OrderService`, bạn vô tình biến kiến trúc bất đồng bộ thành bão RPC đồng bộ đánh sập producer! Do đó thực tế hay dùng **Selective ECST** (nhúng đủ trường phi nhạy cảm cần thiết).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ mô tả hợp đồng event để nhiều consumer hiểu cùng một ý nghĩa nghiệp vụ ra sao?"
+        knowledge: "Sử dụng AsyncAPI hoặc Schema Registry (Avro/Protobuf/JSON Schema) kết hợp tài liệu ngữ nghĩa nghiệp vụ: định nghĩa rõ kiểu dữ liệu, đơn vị đo, múi giờ, trường bắt buộc/tùy chọn, ý nghĩa từng giá trị trạng thái và hợp đồng tương thích tiến hóa để tránh mỗi consumer diễn giải một kiểu."
+        answer: |
+          **1. Trả lời trực diện**
+          Để mọi consumer hiểu thống nhất cùng một ý nghĩa, hợp đồng sự kiện cần kết hợp **lược đồ kỹ thuật có kiểm duyệt** (Schema Registry với Avro/Protobuf/JSON Schema hoặc **AsyncAPI**) cùng **đặc tả ngữ nghĩa rõ ràng** về đơn vị, múi giờ, ràng buộc null và ý nghĩa từng trạng thái.
+
+          **2. Thành phần của một Event Contract chuẩn**
+          1. **Cấu trúc kỹ thuật (Schema Registry):** Quy định rõ kiểu dữ liệu, trường `required` vs `optional`, và chế độ kiểm tra tương thích (`BACKWARD` / `FULL_TRANSITIVE`) tự động trên CI.
+          2. **Ngữ nghĩa không mơ hồ:** Ghi rõ đơn vị tiền tệ/độ dài (`amountMinorUnits` là đồng hay xu, `weightGrams` là gram), múi giờ (`UTC`), ý nghĩa chính xác của mỗi mã enum.
+          3. **Thông tin vận hành (AsyncAPI):** Chỉ rõ tên topic, partition key (`orderId`), cam kết giao nhận (*at-least-once*), và liên kết đội sở hữu (owner).
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # Tránh mơ hồ kiểu "amount: 100.5" hay "duration: 30"
+          # Đặc tả tường minh trong schema/AsyncAPI:
+          amountMinor: { type: integer, format: int64, description: "Số tiền tính bằng đơn vị nhỏ nhất (VND hoặc cents)" }
+          currency:    { type: string, pattern: "^[A-Z]{3}$", description: "Mã tiền tệ ISO-4217" }
+          timeoutSec:  { type: integer, description: "Thời hạn giữ chỗ tính bằng giây (UTC)" }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Schema cú pháp chưa đủ — phải khóa cả ngữ nghĩa:** Hai trường cùng kiểu `string` nhưng `status = "CANCELLED"` có thể được đội Kho hiểu là *"trả hàng về kệ"* còn đội Giao vận hiểu là *"khách hủy giữa đường cần thu hồi"* — cần đặt tên và mô tả trạng thái đủ hẹp và chính xác.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi event được gửi tới nhiều dịch vụ, bạn thiết kế quyền truy cập và giới hạn dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Áp dụng nguyên tắc Tối thiểu hóa Dữ liệu & Phân quyền Topic (Data Minimization & ACL): loại bỏ dữ liệu nhạy cảm/PII không cần thiết khỏi event broadcast chung, tách luồng dữ liệu nhạy cảm sang topic riêng có kiểm soát truy cập chặt, hoặc dùng cơ chế mã hóa theo trường/chỉ gửi tham chiếu để consumer được cấp quyền mới truy xuất chi tiết."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng nguyên tắc **Tối thiểu hóa dữ liệu (Data Minimization)** và **Phân quyền theo Topic (Broker ACL)**: không phát PII/dữ liệu nhạy cảm lên topic broadcast chung; tách dữ liệu nhạy cảm sang kênh riêng được kiểm soát chặt, dùng **mã hóa cấp trường (field-level encryption)** hoặc chỉ gửi tham chiếu token hóa.
+
+          **2. Bốn kỹ thuật bảo vệ dữ liệu nhạy cảm trong EDA**
+          1. **Data Minimization:** Chỉ đưa vào event những thuộc tính thực sự cần cho đa số consumer (ví dụ gửi `customerId`, bỏ `cccd`, `phone`, `homeAddress`).
+          2. **Tách Topic theo mức độ nhạy cảm & ACL:** Topic chung `order.placed` chỉ chứa thông tin đơn; thông tin thanh toán/PII đi qua topic hạn chế có SASL/mTLS ACL cấp riêng cho dịch vụ được phép.
+          3. **Claim-Check / Reference Pattern:** Gửi token tham chiếu hoặc ID trong event -> chỉ consumer có quyền mới gọi sang kho bảo mật lấy chi tiết.
+          4. **Field-level Encryption / Tokenization:** Mã hóa riêng trường nhạy cảm bằng khóa mà chỉ các consumer được ủy quyền mới có quyền giải mã từ KMS.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Topic công khai "user.signed_up":
+            { "userId": "U-10", "plan": "PRO", "occurredAt": "..." }  (Không chứa email/SĐT!)
+          Topic bảo mật "user.pii_notifications" (chỉ NotificationService có ACL đọc):
+            { "userId": "U-10", "encryptedEmail": "..." }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Log Retention trên Broker":** Kafka thường lưu dữ liệu nhiều ngày/tuần (hoặc vĩnh viễn với compacted topic) — nếu lỡ phát thông tin mật khẩu, số thẻ hay CCCD vào event, dữ liệu đó nằm lại trên đĩa broker suốt thời gian lưu giữ và rất khó xóa sạch từng bản ghi lẻ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình Pub/Sub, Topic và Partition"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt queue theo mô hình cạnh tranh xử lý với topic pub/sub theo mô hình phát tán sự kiện ra sao?"
+        knowledge: "Phân biệt hai mô hình giao nhận: Point-to-Point Queue (Competing Consumers) chia mỗi thông điệp cho duy nhất một worker trong nhóm xử lý nhằm tăng năng lực tiêu thụ; Publish-Subscribe Topic nhân bản sự kiện tới mọi subscriber độc lập để nhiều dịch vụ khác nhau cùng phản ứng với cùng một sự kiện."
+        answer: |
+          **1. Trả lời trực diện**
+          **Point-to-Point Queue (Competing Consumers)** giao mỗi thông điệp cho **duy nhất một worker** nhận để chia tải song song, còn **Publish-Subscribe Topic** nhân bản mỗi sự kiện tới **tất cả subscriber độc lập** để nhiều dịch vụ khác nhau cùng phản ứng với một sự việc.
+
+          **2. Bảng so sánh hai mô hình giao nhận**
+          | Tiêu chí | Queue (Competing Consumers) | Topic (Publish–Subscribe) |
+          | :--- | :--- | :--- |
+          | **Số lần xử lý mỗi tin** | **Đúng 1 worker** trong nhóm nhận tin | **Mỗi subscriber** nhận một bản sao độc lập |
+          | **Mục tiêu chính** | Chia tải công việc (work distribution / scale worker) | Phát tán sự kiện (fan-out) cho nhiều nghiệp vụ khác nhau |
+          | **Loại thông điệp thường dùng** | Thường là **Command / Job** (xuất PDF, gửi 1 email) | Thường là **Event** (`OrderPlaced`, `PaymentCaptured`) |
+          | **Khi thêm instance mới** | Tăng thông lượng chia tải, không nhân bản nghiệp vụ | Thêm một *subscriber mới* -> thêm một nghiệp vụ phản ứng mới |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Queue "pdf-export-jobs": 3 worker cùng kéo -> Job#1 chỉ vào duy nhất Worker-2 (không tạo 3 file PDF!).
+          - Topic "order.placed": 2 subscriber độc lập (Billing & Analytics) -> cả 2 đều nhận được Event#1.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Kết hợp cả hai trong Kafka/Service Bus:** Thực tế mỗi **Consumer Group** trên một Topic hoạt động như một subscriber (Pub/Sub giữa các group khác nhau), còn các instance **bên trong cùng một Consumer Group** hoạt động theo kiểu **Competing Consumers** chia nhau partition để mở rộng tải!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn ranh giới topic theo loại sự kiện, nguồn phát hay nhóm consumer bằng tiêu chí nào?"
+        knowledge: "Đánh giá chiến lược tổ chức Topic (Topic-per-Entity/Aggregate vs Topic-per-Event-Type): gom các sự kiện của cùng một vòng đời thực thể vào một topic giúp bảo toàn thứ tự tương đối theo `aggregateId` dễ dàng hơn, còn tách theo loại sự kiện/bảo mật phù hợp khi quyền truy cập, tần suất hoặc chính sách lưu giữ khác biệt lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn ranh giới topic dựa trên **yêu cầu giữ thứ tự theo vòng đời thực thể**, **phân quyền bảo mật (ACL)**, **chính sách lưu giữ (retention)** và **tính đồng nhất của schema**: gom theo thực thể khi cần thứ tự chặt chẽ, tách theo loại sự kiện khi quyền truy cập hoặc lưu lượng khác biệt lớn.
+
+          **2. Hai chiến lược phổ biến và Tiêu chí chọn**
+          - **Topic-per-Entity / Aggregate (ví dụ `orders.events` chứa `OrderPlaced`, `OrderPaid`, `OrderCancelled`):**
+            - *Ưu điểm:* Dễ giữ thứ tự tuyệt đối cho mọi sự kiện của cùng một `orderId` trên cùng một partition.
+            - *Nhược điểm:* Consumer chỉ quan tâm `OrderCancelled` vẫn phải đọc qua rồi lọc bỏ hàng triệu `OrderPlaced` (trừ khi broker hỗ trợ server-side filtering), và hợp đồng chứa nhiều schema trên một topic.
+          - **Topic-per-Event-Type (ví dụ `orders.placed`, `orders.cancelled`):**
+            - *Ưu điểm:* Mỗi topic 1 schema sạch sẽ, dễ đặt ACL, retention và scale riêng theo tần suất từng sự kiện.
+            - *Nhược điểm:* Mất đảm bảo thứ tự tự nhiên giữa `OrderPlaced` và `OrderCancelled` vì nằm trên 2 topic khác nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Nếu thứ tự "Created -> Updated -> Cancelled" của đơn hàng là sống còn -> chọn 1 topic "order.lifecycle" (partitionKey = orderId).
+          - Nếu "UserClickStream" (100k/s, giữ 3 ngày) và "PaymentSettled" (500/s, giữ 7 năm, bảo mật cao) -> BẮT BUỘC tách 2 topic riêng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Không bao giờ chia topic theo tên Consumer (như `events-for-billing`):** Producer không nên biết hay tạo topic riêng cho từng consumer mới — điều đó phá vỡ nguyên tắc tách rời của Pub/Sub.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một sự kiện cần được xử lý độc lập bởi nhiều nhóm, bạn thiết kế subscription và consumer group như thế nào?"
+        knowledge: "Sử dụng cơ chế Consumer Group / Subscription tách biệt theo từng Bounded Context nghiệp vụ: mỗi dịch vụ/nhóm chức năng dùng một `consumerGroup` (hoặc subscription) riêng trên cùng topic để nhận đủ bản sao sự kiện độc lập, trong khi nhiều instance cùng một dịch vụ chia sẻ chung một `consumerGroup` để cân bằng tải."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi dịch vụ/nhóm nghiệp vụ độc lập phải dùng một **`consumerGroup` (hoặc Subscription) riêng biệt** trên cùng topic để nhận đầy đủ bản sao sự kiện và theo dõi tiến độ (offset) riêng, còn nhiều pod/instance **cùng một dịch vụ** sẽ dùng **chung một `consumerGroup`** để chia tải song song.
+
+          **2. Nguyên tắc thiết kế Subscription & Consumer Group**
+          - **Cô lập lỗi và tiến độ (Offset Isolation):** Khi `LoyaltyService` chết 1 giờ, offset của `loyalty-group` dừng lại nhưng `shipping-group` vẫn đọc bình thường không bị ảnh hưởng.
+          - **Đặt tên rõ ràng theo dịch vụ sở hữu:** Ví dụ `billing-service.order-events`, `analytics-service.order-events` để dễ giám sát consumer lag theo từng đội.
+          - **Scale ngang trong cùng dịch vụ:** Triển khai $K$ pod của `billing-service` cùng `group.id = billing-service` (với số pod $\le$ số partition của topic) để chia đều các partition.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Topic "order.events" (6 partitions):
+          - Group "shipping-svc" (3 pods): mỗi pod gánh 2 partitions -> nhận đủ 100% sự kiện.
+          - Group "loyalty-svc"  (2 pods): mỗi pod gánh 3 partitions -> nhận đủ 100% sự kiện độc lập.
+          (SAI LẦM: Nếu cả shipping và loyalty cùng đặt group.id = "shared-group" -> mỗi đơn chỉ chạy hoặc giao hàng hoặc cộng điểm!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng chung `group.id` khi copy-paste config:** Đây là lỗi rất phổ biến khi nhân bản boilerplate code giữa hai microservice — hai dịch vụ vô tình cướp tin của nhau trong cùng một group, khiến mỗi dịch vụ chỉ nhận được ~50% số sự kiện!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá việc chia partition theo aggregate ID ảnh hưởng đến thứ tự và thông lượng ra sao?"
+        knowledge: "Hiểu đánh đổi giữa Ordering và Parallelism khi chọn Partition Key: gán `aggregateId` làm partition key đảm bảo mọi sự kiện của cùng thực thể đi vào cùng một partition và được xử lý tuần tự, nhưng số partition giới hạn mức song song tối đa và khóa nóng (hot key) có thể gây lệch tải giữa các partition."
+        answer: |
+          **1. Trả lời trực diện**
+          Chia partition theo **`aggregateId`** bảo đảm toàn bộ sự kiện của cùng một thực thể vào chung một partition để giữ thứ tự tuyệt đối, nhưng đánh đổi bằng việc **giới hạn mức song song tối đa theo số partition** và dễ gặp **lệch tải (partition skew)** nếu có một vài `aggregateId` phát sinh quá nhiều sự kiện (**hot key**).
+
+          **2. Hai mặt tác động lên Thứ tự và Thông lượng**
+          - **Tác động lên Thứ tự:** Vì một partition chỉ do một consumer thread đọc tuần tự tại một thời điểm, mọi sự kiện cùng `aggregateId` giữ đúng thứ tự FIFO từ producer tới consumer (trong điều kiện producer dùng acks chuẩn và không đẩy nhảy cóc qua DLQ).
+          - **Tác động lên Thông lượng:**
+            1. *Trần song song:* Nếu topic có 6 partitions, tăng lên 10 consumer pod cũng chỉ có 6 pod làm việc (4 pod ngồi chơi!).
+            2. *Hot Key Skew:* Nếu chọn `tenantId` làm key và 1 doanh nghiệp lớn chiếm 70% lưu lượng, riêng 1 partition đó quá tải (lag tăng cao) trong khi 5 partition kia nhàn rỗi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Chọn partitionKey = merchantId (có 1 mega-merchant chiếm 60% đơn): Partition #3 nghẽn lag 500k tin.
+          - Đổi sang partitionKey = orderId (cardinality cực cao): Tải chia đều cả 12 partitions,
+            và mọi chuyển trạng thái của từng đơn hàng vẫn giữ đúng thứ tự 100%.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Tăng số partition trong Kafka":** Khi tăng số partition của một topic đang chạy từ 6 lên 12, hàm băm `hash(aggregateId) % N` thay đổi — trong giai đoạn chuyển tiếp, sự kiện mới của cùng một `aggregateId` có thể nhảy sang partition mới và bị consumer xử lý trước sự kiện cũ còn nằm ở partition cũ!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong điều kiện có nhiều partition, bạn bảo đảm thứ tự tương đối cần thiết cho cùng một thực thể như thế nào?"
+        knowledge: "Kết hợp định tuyến đồng nhất (hash cùng một entity key vào một partition cố định) với quy tắc mỗi partition tại một thời điểm chỉ gán cho một consumer thread trong cùng group, và bổ sung kiểm tra `aggregateVersion` ở phía consumer để xử lý an toàn trường hợp sự kiện vẫn bị lệch thứ tự khi replay hoặc rebalance."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bảo đảm thứ tự cho cùng một thực thể trên topic nhiều partition, ta cần đồng thời giữ **3 lớp bảo vệ**: định tuyến cố định theo `entityId` (partition key), xử lý tuần tự **1 thread/partition** ở consumer (không chia đa luồng mù quáng), và kiểm tra **`aggregateVersion`** ở đích để phòng khi replay hoặc lỗi lệch thứ tự.
+
+          **2. Ba lớp bảo vệ thứ tự từ Producer tới Consumer**
+          1. **Ở Producer:** Luôn truyền cùng `partitionKey = entityId` (và bật idempotent producer / giới hạn `max.in.flight.requests` an toàn) để không đảo thứ tự khi gửi lại gói tin.
+          2. **Ở Consumer Processing:** Một partition chỉ gán cho 1 consumer trong group; nếu muốn tăng tốc bằng worker pool nội bộ bên trong một consumer instance, phải **shard nội bộ theo `entityId`** (`hash(entityId) % workers`) thay vì ném bừa vào thread pool chung!
+          3. **Ở Lớp lưu trữ đích (Version Guard):** Gắn `version` tăng dần trên mỗi sự kiện và dùng điều kiện cập nhật `WHERE version < :incomingVersion` (hoặc `version == current + 1`) để chặn tuyệt đối sự kiện cũ ghi đè.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Consumer tăng tốc đa luồng nhưng vẫn giữ thứ tự theo orderId:
+          int workerSlot = Math.abs(event.orderId().hashCode()) % workerExecutors.length;
+          workerExecutors[workerSlot].submit(() -> handleInOrder(event));
+          // Bảo vệ thêm ở DB: UPDATE orders SET status=?, version=? WHERE id=? AND version < ?
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thường gặp nhất trong thực tế:** Nhiều lập trình viên dùng đúng `partitionKey` ở Kafka, nhưng trong code Consumer lại đẩy message vào một `ExecutorService` đa luồng chung rồi commit offset sớm — kết quả là `OrderPaid` chạy xong trước `OrderCreated` ngay trên cùng một máy!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Giao hàng, Xử lý Trùng lặp, Retry và Dead-Letter Queue"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt các bảo đảm giao hàng at-most-once, at-least-once và exactly-once trong bối cảnh nghiệp vụ ra sao?"
+        knowledge: "Nắm ba mức Delivery Semantics: At-most-once (không retry sau gửi/nhận, chấp nhận mất thông điệp nhưng không trùng — phù hợp metric/log ít quan trọng); At-least-once (retry đến khi được xác nhận, không mất nhưng có thể giao trùng — tiêu chuẩn cho hầu hết nghiệp vụ kèm idempotent consumer); Exactly-once (chỉ khả thi cục bộ trong phạm vi broker/store hỗ trợ giao dịch khép kín, khó giữ qua hiệu ứng phụ bên ngoài)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong bối cảnh nghiệp vụ, **At-most-once** ưu tiên tốc độ và chấp nhận mất tin cho dữ liệu ít quan trọng; **At-least-once** không làm mất tin nhưng có thể giao lặp (tiêu chuẩn cho hầu hết nghiệp vụ khi đi kèm Idempotent Consumer); còn **Exactly-once** thực chất chỉ đạt được khép kín bên trong phạm vi broker hoặc ở mức hiệu ứng xử lý đầu-cuối (*effectively-once*).
+
+          **2. Bảng đối chiếu 3 mức giao hàng**
+          | Mức bảo đảm | Khả năng mất tin | Khả năng trùng lặp | Phù hợp nghiệp vụ nào |
+          | :--- | :--- | :--- | :--- |
+          | **At-most-once** | Có thể mất | Không trùng | Telemetry clickstream, log giám sát không trọng yếu |
+          | **At-least-once** | Không mất | Có thể giao trùng | Đơn hàng, thanh toán, tồn kho (bắt buộc kèm Idempotency) |
+          | **Exactly-once (nội bộ)** | Không mất | Không trùng trong phạm vi khép kín | Stream processing `Kafka -> Kafka` dùng transactional API |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Gửi log đếm lượt xem trang: dùng At-most-once (rớt 0.1% không ảnh hưởng quyết định kinh doanh).
+          - Phát sự kiện PaymentCaptured: dùng At-least-once + Outbox + Idempotent Consumer để chắc chắn
+            không bao giờ mất tiền giao dịch và cũng không cộng tiền 2 lần.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Bật Exactly-once trên Kafka là hết lo trùng lặp khi gọi API thanh toán":** Tính năng EOS của broker không bao trùm tác dụng phụ ra hệ thống ngoài (email, HTTP gateway, DB ngoài) — consumer vẫn phải có cơ chế idempotency riêng!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao một consumer vẫn cần xử lý trùng lặp ngay cả khi broker hỗ trợ các cơ chế giao hàng nâng cao?"
+        knowledge: "Hiểu giới hạn End-to-End của cơ chế Broker: ngay cả khi broker có deduplication hay giao dịch nội bộ, trùng lặp vẫn xảy ra ở hai đầu — producer có thể phát lại do timeout khi chờ ack, hoặc consumer xử lý xong side effect/DB nhưng crash trước khi commit offset hoặc gọi dịch vụ ngoài không hỗ trợ giao dịch phân tán."
+        answer: |
+          **1. Trả lời trực diện**
+          Consumer vẫn bắt buộc phải xử lý trùng lặp (**idempotent**) vì bảo đảm của broker chỉ nằm ở giữa đường truyền, còn trùng lặp vẫn phát sinh ở **hai đầu mút (end-to-end)**: producer phát lại khi timeout và consumer crash ngay sau khi commit DB/gọi API ngoài nhưng trước khi kịp ACK về broker.
+
+          **2. Ba nguồn sinh trùng lặp ngoài tầm kiểm soát của Broker**
+          1. **Ở phía Producer:** Producer đẩy tin qua mạng tới Outbox/HTTP gateway -> timeout -> gửi lại với một ID mới hoặc ngoài cửa sổ deduplication của broker.
+          2. **Ở phía Consumer (Crash trước ACK):** Consumer đọc tin, lưu thành công vào DB nghiệp vụ hoặc gọi API đối tác, rồi mất điện trước khi gửi `ACK`/commit offset -> broker giao lại bản tin đó cho instance khác.
+          3. **Ở bước Replay / Re-drive:** Đội vận hành chủ động phát lại sự kiện từ quá khứ hoặc từ DLQ để sửa lỗi projection.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. Broker giao event E-42 tới Consumer.
+          2. Consumer gọi EmailApi.send(...) thành công và INSERT bảng invoices thành công.
+          3. Consumer bị OOM kill ngay trước lệnh consumer.commitSync().
+          -> Consumer mới nhận lại E-42: broker hoàn toàn không biết EmailApi & invoices đã chạy!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Nguyên lý End-to-End (Saltzer–Reed–Clark):** Độ tin cậy ở tầng giữa không thay thế được kiểm tra đúng đắn ở hai đầu ứng dụng; do đó **Idempotent Consumer** là yêu cầu mặc định cho mọi hệ thống EDA sản xuất.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế khóa idempotency và nơi lưu dấu xử lý để một sự kiện không gây tác dụng phụ hai lần như thế nào?"
+        knowledge: "Áp dụng mẫu Idempotent Consumer (Inbox Pattern / Processed Events Table): sử dụng `eventId` (hoặc cặp `consumerGroup + eventId` / khóa nghiệp vụ duy nhất) làm khóa chính trong bảng `processed_events` được ghi trong cùng local transaction với cập nhật dữ liệu nghiệp vụ, giúp kiểm tra trùng lặp nguyên tử trước khi áp dụng thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đặt **khóa idempotency** là `eventId` (hoặc `(consumer_group, event_id)` khi nhiều group dùng chung DB) làm khóa chính trong bảng **`processed_events` (Inbox table)** nằm trong **cùng database transaction** với dữ liệu nghiệp vụ để kiểm tra và chặn trùng lặp nguyên tử.
+
+          **2. Cách chọn Khóa và Nơi lưu dấu chuẩn**
+          - **Chọn khóa:**
+            - Ưu tiên `eventId` ổn định từ Event Envelope (nếu producer đảm bảo phát lại cùng `eventId` từ Outbox).
+            - Kèm lớp bảo vệ thứ hai theo khóa nghiệp vụ: ví dụ `UNIQUE(order_id, event_type)` hoặc `UNIQUE(payment_tx_id)` phòng trường hợp producer sinh 2 `eventId` khác nhau cho cùng một thao tác.
+          - **Nơi lưu dấu:** Lưu ngay trong **cùng database ACID** với bảng nghiệp vụ (tuyệt đối không tách ra một cache Redis rời nếu dữ liệu nghiệp vụ nằm ở Postgres/MySQL).
+          - **Dọn dẹp:** Lưu kèm `processed_at` để purge định kỳ các bản ghi quá 7–30 ngày (tùy retention tối đa của broker/replay).
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          BEGIN;
+            INSERT INTO processed_events(consumer_group, event_id)
+            VALUES ('billing-svc', '01JDX9K2...') ON CONFLICT DO NOTHING;
+            -- Nếu rows_affected == 0 -> Đã xử lý trước đó -> COMMIT & ACK ngay, không trừ/cộng tiền nữa!
+            UPDATE accounts SET balance = balance - 100000 WHERE id = 'A-1';
+          COMMIT;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "SELECT kiểm tra trước rồi mới UPDATE":** Nếu chỉ chạy `SELECT * FROM processed_events WHERE id=?` rồi mới xử lý mà thiếu `UNIQUE` constraint + `INSERT` nguyên tử, hai luồng chạy song song cùng thấy `not found` và vẫn tạo tác dụng phụ 2 lần!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định thời điểm ack message để tránh mất dữ liệu hoặc xử lý trùng ngoài ý muốn ra sao?"
+        knowledge: "Áp dụng nguyên tắc Manual Ack sau khi lưu bền vững (At-least-once Commit Discipline): tuyệt đối không auto-commit trước khi xử lý xong; chỉ gửi `ACK` hoặc commit offset sau khi kết quả nghiệp vụ và dấu idempotency đã được commit thành công xuống storage, chấp nhận xác suất trùng nhỏ khi crash ngay trước lúc ack hơn là mất hẳn sự kiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta luôn tắt `auto-commit` và chỉ thực hiện **Manual ACK / Commit Offset sau khi kết quả nghiệp vụ cùng dấu idempotency đã commit bền vững xuống đĩa/DB**, chấp nhận một cửa sổ trùng lặp nhỏ khi crash trước lúc ACK (sẽ được idempotency chặn) thay vì để mất dữ liệu vĩnh viễn.
+
+          **2. Kỷ luật thời điểm ACK theo các tình huống**
+          1. **Thành công:** `DB Commit (Nghiệp vụ + Inbox)` $\rightarrow$ `Manual ACK / Commit Offset`.
+          2. **Lỗi tạm thời (DB timeout, 503):** **Không** gửi ACK thành công; đẩy sang Retry/Delay Queue (hoặc NACK theo chính sách backoff) rồi mới ACK ở queue gốc.
+          3. **Lỗi dữ liệu vĩnh viễn (Poison Pill):** Đẩy vào Dead-Letter Queue (DLQ) thành công $\rightarrow$ mới ACK bản tin gốc để giải phóng partition không bị tắc.
+          4. **Tuyệt đối không ACK trước khi đẩy vào worker pool bất đồng bộ:** Nếu nhận tin xong ném vào `ExecutorService` rồi ACK ngay lập tức, khi pod tắt giữa chừng toàn bộ tin trong RAM pool sẽ mất sạch!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sai: [Nhận tin] -> [Đẩy vào thread pool] -> [ACK ngay]  (Crash = MẤT TIN!)
+          Đúng: [Nhận tin] -> [Chạy nghiệp vụ + Inbox DB Commit] -> [Manual ACK]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Tối ưu hiệu năng khi lưu batch:** Không cần commit offset từng tin một gây chậm broker nếu lưu batch — có thể xử lý theo lô (micro-batch 50–100 tin), commit DB cả lô rồi commit offset cuối lô đó; hoặc lưu ngay `offset` hiện tại vào chính bảng DB nghiệp vụ để đồng bộ tuyệt đối!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi xử lý event thất bại do lỗi mạng tạm thời, bạn lựa chọn retry, backoff và giới hạn số lần ra sao?"
+        knowledge: "Thiết kế chính sách Retry phân tầng: dùng Exponential Backoff kèm Jitter (ngẫu nhiên hóa độ trễ) để tránh bão retry (thundering herd) khi dịch vụ đích phục hồi, giới hạn `maxRetries` rõ ràng, và dùng retry topic không chặn (non-blocking delayed retry) thay vì sleep giữ chết thread partition làm tắc toàn bộ consumer."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp lỗi mạng tạm thời, ta áp dụng **Bounded Retry với Exponential Backoff + Jitter** (giới hạn số lần tối đa) và ưu tiên dùng **Non-blocking Retry Topics** (chuyển tin sang hàng đợi trễ `retry-5s`, `retry-30s`) thay vì `Thread.sleep()` giữ chết consumer partition.
+
+          **2. Cơ chế thiết kế Retry trong Consumer**
+          - **Backoff + Jitter + Cap:** Tăng dần thời gian chờ ($5s \rightarrow 15s \rightarrow 60s$) cộng thêm nhiễu ngẫu nhiên (jitter) để tránh hàng nghìn consumer cùng thức dậy đánh sập dịch vụ đích vừa hồi phục.
+          - **Non-blocking Retry Topics (trong Kafka/RabbitMQ):**
+            - Nếu chỉ `sleep(60s)` ngay trong consumer thread của Kafka, toàn bộ hàng chục nghìn sự kiện phía sau trên partition đó bị tắc nghẽn và có nguy cơ quá `max.poll.interval.ms` khiến Kafka kick consumer ra và rebalance liên tục!
+            - Thay vào đó, đẩy tin lỗi sang topic trễ (`orders.retry.10s -> orders.retry.60s`) và đi tiếp; vượt ngưỡng `maxRetries` thì đẩy sang `orders.dlq`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Topic chính: orders.placed
+            |-- Lỗi 503 lần 1 -> đẩy orders.placed.retry-10s (ACK topic chính ngay!)
+            |-- Lỗi 503 lần 2 -> đẩy orders.placed.retry-60s
+            '-- Lỗi lần 3     -> đẩy orders.placed.dlq + cảnh báo Ops
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đánh đổi của Non-blocking Retry Topic:** Đẩy tin lỗi sang retry topic có thể làm các sự kiện đến sau của **cùng `aggregateId`** đi vượt lên trước sự kiện bị lỗi — nếu bài toán đòi hỏi thứ tự nghiêm ngặt cho từng `aggregateId`, phải cân nhắc giữ hàng đợi chờ cục bộ theo key hoặc kiểm tra `aggregateVersion` ở đích.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt lỗi nghiệp vụ không thể phục hồi với lỗi hạ tầng có thể thử lại bằng cách nào?"
+        knowledge: "Phân loại Transient vs Non-Transient (Poison Pill) Errors: lỗi hạ tầng tạm thời (timeout mạng, DB deadlock, HTTP 503) có thể phục hồi khi retry; còn lỗi cấu trúc/nghiệp vụ cố định (sai JSON schema, thiếu trường bắt buộc, vi phạm bất biến nghiệp vụ, HTTP 400) có thử lại vô ích và phải chuyển thẳng sang DLQ để tránh nghẽn luồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân biệt bằng **bản chất nguyên nhân gốc**: **lỗi hạ tầng tạm thời (transient)** liên quan đến mạng/tài nguyên có khả năng tự hết sau vài giây nên đáng retry, còn **lỗi cấu trúc hoặc quy tắc nghiệp vụ cố định (non-transient / poison pill)** cho dù thử lại 1.000 lần với cùng payload vẫn cho ra đúng lỗi đó nên phải đẩy thẳng sang DLQ.
+
+          **2. Bảng phân loại và cách xử lý tương ứng**
+          | Nhóm lỗi | Ví dụ cụ thể | Hành động chuẩn |
+          | :--- | :--- | :--- |
+          | **Lỗi hạ tầng tạm thời (Retryable)** | `SocketTimeoutException`, DB deadlock, Connection pool full, HTTP `429 / 502 / 503 / 504` | Retry với Exponential Backoff + Jitter; kết hợp Circuit Breaker nếu kéo dài |
+          | **Lỗi vĩnh viễn / Poison Pill (Non-Retryable)** | `JsonParseException`, thiếu trường bắt buộc, kiểu dữ liệu sai, HTTP `400 / 422`, vi phạm bất biến (`amount < 0`) | **Không retry** -> đẩy thẳng sang **DLQ** kèm lý do và cảnh báo ngay |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try {
+              processEvent(msg);
+          } catch (SchemaValidationException | BusinessRuleViolationException permanent) {
+              dlqPublisher.send(msg, permanent); // Đi thẳng DLQ, không tốn 1 lần retry nào!
+              ack(msg);
+          } catch (TransientInfraException temporary) {
+              retryOrDlq(msg, temporary);        // Backoff retry cho tới maxAttempts
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy để mặc định mọi `Exception` đều retry:** Một tin nhắn bị lỗi `NullPointerException` hoặc sai định dạng JSON nếu bị retry 10 lần với backoff sẽ làm lãng phí tài nguyên, nghẽn hàng đợi và trì hoãn việc phát hiện bug thực sự trên DLQ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tổ chức dead-letter queue và thông tin nguyên nhân để có thể kiểm tra sự kiện lỗi như thế nào?"
+        knowledge: "Thiết kế Dead-Letter Queue (DLQ) phục vụ vận hành và khắc phục: giữ nguyên payload gốc và metadata của message, đính kèm thông tin chẩn đoán vào header/wrapper (exception class, thông điệp lỗi, số lần retry, timestamp, topic/partition/offset gốc, tên consumer group), kèm công cụ cảnh báo, kiểm tra và re-drive có chọn lọc sau khi vá lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Một **Dead-Letter Queue (DLQ)** hữu dụng phải **giữ nguyên vẹn payload gốc** để có thể phát lại (re-drive), đồng thời đính kèm **đầy đủ ngữ cảnh chẩn đoán lỗi vào header/envelope**, đi kèm cơ chế cảnh báo và quy trình replay có chọn lọc.
+
+          **2. Bộ thông tin chẩn đoán bắt buộc trong DLQ**
+          - **Nguồn gốc bản tin:** `originalTopic`, `originalPartition`, `originalOffset`, `consumerGroup`, `eventId`, `correlationId`.
+          - **Chi tiết lỗi:** `exceptionClass`, `errorMessage`, `stackTraceSummary` (rút gọn), `failedAt` (UTC).
+          - **Lịch sử thử lại:** `retryCount` đã chạy, bước xử lý gặp lỗi (`failedStep`).
+          - **Payload gốc nguyên vẹn:** Không sửa đổi hoặc làm mất trường của payload ban đầu để sau khi vá bug consumer có thể bơm lại nguyên trạng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // Header bổ sung khi đẩy sang topic "orders.placed.dlq":
+          {
+            "x-original-topic": "orders.placed",
+            "x-original-partition-offset": "3:194022",
+            "x-consumer-group": "billing-svc",
+            "x-error-class": "DeserializationException",
+            "x-error-reason": "Missing required field 'currency'",
+            "x-retry-count": 3,
+            "x-correlation-id": "CORR-771"
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Quy trình Re-drive an toàn:** Khi đưa tin từ DLQ quay lại topic chính (hoặc topic riêng cho consumer đã vá lỗi), không đẩy toàn bộ một triệu tin ào ạt cùng lúc (dễ gây bão tải) mà re-drive theo lô kiểm soát và đảm bảo các consumer khác trong Pub/Sub **không** xử lý lại nhầm các tin vốn chỉ lỗi ở riêng `billing-svc`!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi muốn phát lại các sự kiện đã xử lý, bạn bảo vệ side effect như gửi email hoặc thanh toán ra sao?"
+        knowledge: "Áp dụng nguyên tắc Idempotent Side Effects & Replay Modes: mọi tích hợp ngoài (cổng thanh toán, gửi email, webhook) phải gắn `idempotencyKey` cố định theo `eventId`/mã giao dịch và lưu trạng thái đã thực thi ở mức nghiệp vụ, hoặc tách chế độ `replay/rebuild projection` chỉ cập nhật read-model mà tắt bộ kích hoạt thông báo ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phát lại (replay) sự kiện mà không bắn trùng email hay trừ tiền lần hai, ta kết hợp **hai lớp bảo vệ**: mọi tác động phụ ra ngoài phải gắn **`idempotencyKey` cố định theo `eventId`** ở lớp tích hợp, và khi dựng lại read-model/projection thì dùng **chế độ replay cô lập (tách riêng consumer group đọc lại dữ liệu mà không kích hoạt side-effect ngoài)**.
+
+          **2. Hai cơ chế bảo vệ Side Effect khi Replay**
+          1. **Idempotent External Calls:** Gắn `idempotencyKey = eventId + ":" + action` khi gọi Stripe/VNPay/Email provider; đồng thời lưu bảng `dispatched_side_effects` cục bộ trước/sau khi gọi để bỏ qua nếu sự kiện đã thực thi rồi.
+          2. **Tách Read-Model Replay khỏi Process Manager / Notification:**
+             - Khi chỉ cần sửa bug và dựng lại bảng báo cáo/tìm kiếm (`Projection Rebuild`), chạy một worker đọc lại từ đầu topic vào bảng projection mới (`projection_v2`) với **tác vụ gửi email/thanh toán hoàn toàn tắt**, rồi tráo đổi view/bảng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kịch bản: Cần replay 100.000 sự kiện OrderPlaced để dựng lại Search Index mới:
+          - Sai: Replay đẩy lại vào topic chung mà EmailConsumer đang nghe -> gửi 100.000 email cũ cho khách!
+          - Đúng: Tạo consumer group mới "search-indexer-v2" (auto.offset.reset = earliest)
+                  chỉ đọc lại topic gốc cho riêng Search Index -> 0 email thừa được gửi!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Replay sự kiện quá cũ đã hết hạn nghiệp vụ":** Với thông báo OTP hoặc giữ chỗ flash sale, ngay cả khi chưa từng gửi trước đó, nếu phát lại sau 2 ngày thì gửi ra cũng vô nghĩa/gây hiểu nhầm — cần kiểm tra ngưỡng thời hiệu (`occurredAt` so với hiện tại) trước khi kích hoạt side effect ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn thiết kế checkpoint hoặc offset cho consumer để tiếp tục xử lý sau khi khởi động lại như thế nào?"
+        knowledge: "Quản lý vị trí đọc (Offset/Checkpoint) gắn với trạng thái xử lý: cấu hình `auto.offset.reset` có chủ đích, commit offset đồng bộ hoặc theo batch có kiểm soát (thậm chí lưu offset vào chính DB nghiệp vụ cùng transaction xử lý để đạt nhất quán cục bộ), và xử lý an toàn sự kiện `onPartitionsRevoked` khi consumer group rebalance."
+        answer: |
+          **1. Trả lời trực diện**
+          Checkpoint/offset của consumer chỉ được lưu **sau khi xử lý bền vững xong** và phải xử lý sạch sẽ sự kiện **rebalance (`onPartitionsRevoked`)** để khi pod khởi động lại hoặc chuyển partition sang node khác, hệ thống tiếp tục chính xác từ vị trí an toàn mà không sót hay hỏng dữ liệu.
+
+          **2. Hai mô hình lưu Checkpoint / Offset**
+          - **Commit Offset về Broker (phổ biến):** Tắt auto-commit; sau khi xử lý xong tin (hoặc micro-batch) xuống DB, gọi `commitSync()` (hoặc `commitAsync()` kèm `commitSync()` trong `onPartitionsRevoked`). Đặt `auto.offset.reset = earliest` cho nghiệp vụ không được mất tin (tránh `latest` làm nhảy cóc sự kiện khi group mới khởi tạo).
+          - **Lưu Offset vào chính DB nghiệp vụ (Transactional Offset Storage):** Ghi `last_offset` theo `(topic, partition)` trong **cùng ACID transaction** với bản ghi nghiệp vụ; khi khởi động lại hoặc rebalance (`onPartitionsAssigned`), consumer đọc offset từ DB và `seek()` tới `last_offset + 1` -> đạt hiệu ứng xử lý đúng một lần cục bộ hoàn hảo!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Transactional Offset trên Postgres:
+          BEGIN;
+            UPDATE inventory SET qty = qty - 1 WHERE sku = 'A';
+            INSERT INTO consumer_offsets(topic_part, offset_val) VALUES ('orders-0', 5120)
+            ON CONFLICT (topic_part) DO UPDATE SET offset_val = 5120;
+          COMMIT;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `max.poll.interval.ms` khi xử lý chậm:** Nếu consumer xử lý một batch quá lâu vượt `max.poll.interval.ms`, broker tưởng consumer chết và kích hoạt rebalance thu hồi partition -> consumer cũ xử lý xong cố commit offset sẽ bị lỗi `CommitFailedException` và toàn bộ batch bị giao lại cho consumer mới! Phải giảm `max.poll.records` hoặc tối ưu tốc độ xử lý.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Transactional Outbox và Đảm bảo Phát sự kiện"
+    questions:
+      - index: 0
+        question: "Nếu database commit thành công nhưng tiến trình chết trước khi publish, hệ thống có thể khôi phục thông báo bằng cách nào?"
+        knowledge: "Nhận diện bài toán Dual-Write Failure giữa DB cục bộ và Message Broker (không thể dùng 2PC hiệu quả trên quy mô lớn): giải quyết bằng cách ghi ý định phát sự kiện vào bộ lưu trữ bền vững cục bộ (bảng Outbox) trong cùng ACID transaction với trạng thái nghiệp vụ, để một tiến trình relay tách rời đọc lại và phát cho đến khi thành công."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu việc gửi thông báo chỉ nằm trên RAM và chạy sau `COMMIT`, khi tiến trình chết ngay lúc đó thì thông báo bị mất vĩnh viễn; để khôi phục chắc chắn, hệ thống phải ghi **ý định phát sự kiện vào bảng Outbox bền vững trong cùng transaction DB** với dữ liệu nghiệp vụ, rồi dùng tiến trình **Outbox Relay** độc lập đọc lại và phát cho tới khi thành công.
+
+          **2. Cơ chế phục hồi sau crash**
+          - **Tại sao không sửa bằng "gửi trước, commit sau" hay "2PC":** Gửi broker trước rồi commit DB thì nếu DB rollback, consumer nhận sự kiện ma; còn dùng 2PC xuyên DB và Kafka vừa chậm vừa khó vận hành và nhiều broker không hỗ trợ.
+          - **Cách phục hồi bằng Outbox:**
+            1. Trạng thái nghiệp vụ và bản ghi `outbox` cùng nằm trên **một ACID transaction** của DB -> không bao giờ có đơn hàng đã commit mà thiếu bản ghi `outbox`.
+            2. Khi ứng dụng chết và khởi động lại (hoặc relay độc lập quét tiếp), bản ghi `outbox` chưa phát vẫn nằm an toàn trên đĩa DB -> relay tự động phát bù ngay lập tức.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. App mở TX: INSERT orders(...) + INSERT outbox(id='E1', status='PENDING') -> COMMIT xong -> App CRASH!
+          2. 5 giây sau App/Debezium Relay chạy lại -> thấy E1 vẫn PENDING trong outbox/WAL -> phát E1 lên Kafka!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Dự phòng khi mất hoàn toànOutbox không kịp dùng:** Nếu một hệ thống legacy đã lỡ chạy kiểu Dual-Write và thỉnh thoảng mất event, giải pháp vá tạm thời là chạy một **Reconciliation Batch Job** định kỳ so sánh trạng thái DB với log sự kiện đã phát để phát bù các bản ghi bị sót, nhưng về kiến trúc chuẩn vẫn phải chuyển sang Transactional Outbox.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả cách transactional outbox liên kết việc ghi dữ liệu nghiệp vụ với ghi bản ghi sự kiện trong cùng transaction ra sao?"
+        knowledge: "Hiểu cơ chế cốt lõi của Transactional Outbox Pattern: trong một DB local transaction duy nhất, ứng dụng vừa ghi/cập nhật bảng nghiệp vụ vừa chèn bản ghi sự kiện (payload, eventType, aggregateId, correlationId, timestamp) vào bảng `outbox`; nhờ tính nguyên tử ACID, hoặc cả hai cùng lưu hoặc cả hai cùng rollback, loại bỏ trạng thái nửa vời."
+        answer: |
+          **1. Trả lời trực diện**
+          **Transactional Outbox** liên kết thao tác lưu nghiệp vụ và phát sự kiện bằng cách ghi bản ghi sự kiện vào một bảng **`outbox`** nằm trong **cùng cơ sở dữ liệu và cùng một local ACID transaction** với bảng nghiệp vụ, đảm bảo tính nguyên tử "cả hai cùng lưu hoặc cả hai cùng rollback".
+
+          **2. Cấu trúc bảng Outbox và Luồng thực thi**
+          - **Schema bảng `outbox` điển hình:**
+            - `id` (UUID/ULID — dùng làm `eventId` chống trùng lặp ở consumer)
+            - `aggregate_type`, `aggregate_id` (dùng làm partition key khi relay lên Kafka)
+            - `event_type`, `payload` (JSON/Avro bytes), `headers` (`traceparent`, `correlationId`)
+            - `created_at`, `published_at` (hoặc trạng thái `PENDING`/`SENT`).
+          - **Luồng 2 bước:**
+            1. *Write path (Đồng bộ trong Request):* `BEGIN -> UPDATE/INSERT nghiệp vụ -> INSERT INTO outbox -> COMMIT`. Không chạm mạng tới broker!
+            2. *Relay path (Bất đồng bộ nền):* Tiến trình Relay tách biệt đọc từ `outbox` (hoặc WAL/CDC), đẩy lên broker với key = `aggregate_id` và `eventId = outbox.id`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          BEGIN;
+            UPDATE orders SET status = 'CONFIRMED' WHERE id = 'ORD-10';
+            INSERT INTO outbox(id, aggregate_id, event_type, payload)
+            VALUES ('evt-10', 'ORD-10', 'OrderConfirmed', '{"orderId":"ORD-10"}');
+          COMMIT;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt bảng Outbox ở một Database khác:** Nếu bảng nghiệp vụ nằm ở Postgres A còn bảng Outbox nằm ở Postgres B hay MongoDB, bạn lại rơi đúng vào bài toán **Dual Write** giữa 2 DB! Bảng `outbox` **bắt buộc phải nằm cùng một instance DB** với dữ liệu nghiệp vụ để dùng chung local transaction.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn polling outbox hay cơ chế lấy thay đổi từ log dữ liệu dựa trên độ trễ và vận hành như thế nào?"
+        knowledge: "So sánh hai cơ chế Relay cho Outbox: Polling Publisher (job định kỳ `SELECT ...` bảng outbox đơn giản, dễ triển khai, không thêm hạ tầng nhưng có độ trễ theo chu kỳ poll và tạo tải đọc lên DB); Transaction Log Tailing / CDC (như Debezium đọc WAL/binlog cho độ trễ thấp gần thời gian thực và giảm tải query DB, nhưng đòi hỏi vận hành hạ tầng Kafka Connect/CDC phức tạp hơn)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **Polling Publisher** khi hệ thống mới/tải vừa phải và ưu tiên vận hành đơn giản (không cần dựng hạ tầng CDC), còn chọn **Transaction Log Tailing / CDC** (như Debezium) khi cần độ trễ phát sự kiện thấp gần thời gian thực (vài chục ms) và tránh tạo tải `SELECT` liên tục lên database chính.
+
+          **2. Bảng so sánh Polling vs CDC Log Tailing**
+          | Tiêu chí | Polling Publisher (`SELECT` định kỳ) | Log Tailing / CDC (Debezium đọc WAL/Binlog) |
+          | :--- | :--- | :--- |
+          | **Độ trễ phát sự kiện** | Theo chu kỳ poll (thường 200ms – vài giây) | Rất thấp (~10–100ms, gần thời gian thực) |
+          | **Áp lực lên DB chính** | Tăng query `SELECT`/`UPDATE` định kỳ (cần index tốt) | Rất thấp (chỉ đọc luồng replication log tuần tự) |
+          | **Độ phức tạp vận hành** | **Thấp** (chạy ngay trong app hoặc cron worker nhỏ) | **Cao** (vận hành Kafka Connect, quản lý slot WAL, schema) |
+          | **Bảo toàn thứ tự** | Dễ bị lệch nếu chạy nhiều poller song song không khóa | Rất tốt (đọc tuần tự từ một dòng transaction log) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Startup / Dịch vụ 50 req/s: Dùng Polling Outbox mỗi 500ms với `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 100`.
+          - Sàn giao dịch 10.000 req/s, SLA < 100ms: Dùng Debezium Outbox Event Router đọc WAL đẩy thẳng Kafka.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hai bẫy vận hành quan trọng:**
+            1. Với *Polling nhiều replica*: bắt buộc dùng `FOR UPDATE SKIP LOCKED` (hoặc leader election) để 2 replica không bốc trùng nhau rồi đảo thứ tự gửi.
+            2. Với *CDC Postgres (WAL)*: nếu connector Debezium chết lâu mà không giám sát, replication slot giữ lại WAL có thể làm **đầy 100% đĩa DB chính** và đánh sập Postgres!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi outbox publisher gửi lại một sự kiện do không nhận được xác nhận, consumer sẽ xử lý an toàn ra sao?"
+        knowledge: "Nhận thức Outbox Relay luôn đảm bảo ngữ nghĩa At-least-once: nếu publisher gửi thành công tới broker nhưng crash trước khi đánh dấu đã gửi trong DB, lần chạy sau sẽ publish lại đúng `eventId` đó; consumer bắt buộc triển khai Idempotent Consumer (deduplication theo `eventId`) để bỏ qua bản lặp an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Outbox Relay chỉ đảm bảo ngữ nghĩa **at-least-once** (có thể gửi trùng nếu crash ngay trước lúc đánh dấu đã phát trong DB), phía consumer **bắt buộc phải triển khai Idempotent Consumer** dựa trên `eventId` cố định của bản ghi outbox để bỏ qua bản trùng lặp một cách an toàn.
+
+          **2. Cơ chế phối hợp giữa Outbox Publisher và Consumer**
+          1. **Ở Publisher:** Giữ nguyên **`id` (`eventId`) cố định** từ lúc chèn vào bảng `outbox` (không sinh UUID mới mỗi lần relay thử gửi lại!). Bật `enable.idempotence=true` ở Kafka Producer để hạn chế trùng ngay từ broker.
+          2. **Ở Consumer:** Lấy `eventId` từ header/envelope của bản tin và chèn vào bảng `processed_events` trong cùng transaction với dữ liệu nghiệp vụ -> bản gửi lại lần 2 bị chặn ngay bởi `UNIQUE` constraint và nhận `ACK` êm đẹp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. Relay đọc outbox(id='evt-555') -> gửi lên Kafka thành công -> mất điện trước khi UPDATE published_at!
+          2. Relay khởi động lại -> gửi lại đúng outbox(id='evt-555') lần thứ 2.
+          3. Consumer thấy processed_events đã có 'evt-555' -> bỏ qua cập nhật số dư, trả ACK -> An toàn 100%!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy sinh `eventId` trong lúc Relay đọc DB:** Nếu bảng `outbox` không lưu sẵn `event_id` mà để code Relay gọi `UUID.randomUUID()` mỗi lần gửi lên broker, thì 2 lần gửi lại sẽ mang 2 ID khác nhau và đánh lừa hoàn toàn lớp khử trùng lặp của Consumer!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế lưu trữ và dọn dẹp outbox để không mất khả năng truy vết nhưng cũng không tăng dữ liệu vô hạn như thế nào?"
+        knowledge: "Tối ưu vòng đời dữ liệu bảng Outbox: dùng đánh dấu `published_at` / trạng thái hoặc xóa ngay sau khi CDC đọc (nếu dùng log tailing thì chỉ cần insert rồi delete ngay để WAL vẫn ghi nhận sự kiện mà bảng luôn nhỏ), kết hợp chính sách partition theo ngày hoặc batch archive/purge bản ghi cũ đã xuất bản sang kho audit lạnh để tránh phình index và table bloat."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bảng `outbox` luôn gọn nhẹ (tránh table bloat làm chậm truy vấn) mà vẫn giữ được dấu vết kiểm toán, ta cần **tách rời kho đệm truyền tải nóng khỏi kho lưu trữ audit lạnh**, kết hợp chiến lược **xóa/archive theo lô** hoặc **partition theo ngày**.
+
+          **2. Ba chiến lược tối ưu vòng đời Outbox**
+          1. **Với CDC (Debezium):** Trong cùng transaction nghiệp vụ có thể `INSERT` vào `outbox` rồi `DELETE` ngay (vì WAL vẫn ghi lại lệnh `INSERT` cho CDC đọc!), giữ kích thước bảng `outbox` luôn bằng `0` dòng!
+          2. **Với Polling Publisher:** Đánh dấu `published_at` khi gửi xong (dùng partial index `WHERE published_at IS NULL` để poller chỉ quét các dòng chưa gửi), sau đó chạy job dọn dẹp theo batch định kỳ (ví dụ xóa các dòng đã phát quá 3–7 ngày) hoặc **partition bảng theo ngày (`DROP PARTITION`)** để xóa tức thì không gây dead-tuple bloat.
+          3. **Giữ truy vết dài hạn:** Nếu cần lưu vết kiểm toán lâu dài, đẩy bản sao sự kiện từ chính **Broker/Kafka** sang S3/Data Lake (Kafka sink) hoặc bảng archive tách biệt khỏi DB giao dịch nóng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Partial Index giúp Poller luôn đọc O(pending) kể cả khi bảng còn giữ lịch sử 7 ngày:
+          CREATE INDEX idx_outbox_pending ON outbox (created_at) WHERE published_at IS NULL;
+          -- Xóa theo lô nhỏ tránh khóa bảng lâu:
+          DELETE FROM outbox WHERE id IN (
+            SELECT id FROM outbox WHERE published_at < NOW() - INTERVAL '7 days' LIMIT 5000
+          );
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy giữ bảng Outbox làm Event Store vĩnh viễn trên DB giao dịch:** Sau vài tháng đạt hàng trăm triệu dòng, bảng `outbox` phình to khiến index chậm, autovacuum quá tải và kéo chậm cả giao dịch đặt hàng chính — `outbox` chỉ là **hộp thư đi tạm thời**, không phải kho lưu trữ lịch sử vĩnh viễn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Nhất quán Cuối cùng, Thứ tự và Tiến hóa Hợp đồng"
+    questions:
+      - index: 0
+        question: "Khi producer và consumer có độ trễ xử lý khác nhau, bạn xác định mức eventual consistency chấp nhận được ra sao?"
+        knowledge: "Đánh giá Consistency SLA (Staleness Window) theo yêu cầu nghiệp vụ: xác định ngưỡng trễ tối đa chấp nhận được (mili-giây, giây hay phút) cho từng read-model hoặc luồng thông báo, thiết kế cơ chế đọc nhất quán cục bộ cho chính người vừa thao tác (Read-Your-Own-Writes) và đặt cảnh báo SLA nếu consumer lag vượt ngưỡng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta định lượng mức **eventual consistency** chấp nhận được thông qua **Consistency SLA (Staleness Window)** cho từng bài toán nghiệp vụ cụ thể — xác định độ trễ tối đa cho phép tính bằng mili-giây, giây hay phút — đồng thời bảo vệ trải nghiệm **Read-Your-Own-Writes** và đặt cảnh báo khi consumer lag vượt SLA.
+
+          **2. Cách xác định và Kiểm soát Staleness Window**
+          - **Phân tầng SLA theo tính chất luồng:**
+            - *Phản hồi ngay sau thao tác (Read-Your-Own-Writes):* Gần như 0ms bằng cách đọc từ nguồn ghi hoặc đợi projection bắt kịp `aggregateVersion` vừa tạo.
+            - *Tìm kiếm / Dashboard kinh doanh:* Thường chấp nhận lag `500ms – 5s`.
+            - *Báo cáo phân tích tổng hợp / BI:* Chấp nhận vài phút hoặc theo giờ.
+          - **Đo lường đầu-cuối:** Đo hiệu số `projection_updated_at - event.occurredAt` thay vì chỉ nhìn tốc độ xử lý riêng từng consumer.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - SLA cho "Cập nhật tồn kho hiển thị trên trang sản phẩm": p99 lag <= 2 giây -> cảnh báo khi lag > 5 giây.
+          - SLA cho "Khách hàng vừa đổi địa chỉ giao hàng": Read-Your-Own-Writes (0s lag cho chính khách đó
+            bằng version token hoặc đọc từ Order Service thay vì Search Index!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Eventual consistency nghĩa là muốn trễ bao lâu cũng được":** Một kiến trúc sư không thể trả lời chung chung *"rồi nó sẽ nhất quán"*; khi thiết kế hoặc phỏng vấn luôn phải lượng hóa **ngưỡng độ trễ tối đa chấp nhận được ($p95/p99$ staleness budget)** và hành động xử lý nếu vượt ngưỡng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế giao diện hiển thị trạng thái đang xử lý khi nghiệp vụ chưa hoàn tất trên các consumer như thế nào?"
+        knowledge: "Áp dụng mẫu UX cho hệ thống bất đồng bộ (Pending/Processing State Pattern): trả về HTTP `202 Accepted` kèm mã theo dõi ngay sau khi ghi nhận lệnh, hiển thị rõ trạng thái trung gian trên UI ('Đang xử lý thanh toán...') và cập nhật tiến độ qua polling/WebSocket/SSE hoặc lạc quan có đối soát thay vì giả định thao tác đã xong ngay lập tức."
+        answer: |
+          **1. Trả lời trực diện**
+          Với quy trình bất đồng bộ, backend phải trả về **`202 Accepted`** kèm mã theo dõi và trạng thái trung gian (`PENDING`/`PROCESSING`), còn giao diện UI hiển thị rõ tiến trình đang xử lý và cập nhật kết quả cuối qua **polling có chu kỳ, SSE hoặc WebSocket** thay vì báo "Thành công" giả tạo.
+
+          **2. Ba mẫu thiết kế UX cho hệ bất đồng bộ**
+          1. **Explicit Pending State (`202 Accepted` + Status Endpoint):** Ngay khi tiếp nhận lệnh hợp lệ vào Outbox/Queue, trả `202` kèm `orderId`/`jobId`; UI hiện *"Đơn hàng đang được xác nhận thanh toán..."*.
+          2. **Cơ chế cập nhật tiến độ:** Dùng **Server-Sent Events (SSE) / WebSocket** đẩy trạng thái khi hoàn tất, hoặc **short-polling** có backoff (`GET /orders/{id}/status`) và fallback thông báo qua email/push nếu tác vụ kéo dài.
+          3. **Optimistic UI (chỉ cho tác vụ ít rủi ro):** Hiển thị ngay hiệu ứng mượt mà (như thả tim, bình luận nháp) nhưng vẫn giữ dấu hiệu đồng bộ và có khả năng hoàn tác/báo lỗi nếu bước nền thất bại.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. Client: POST /orders -> Server trả 202 Accepted { orderId: "O-99", status: "PAYMENT_PROCESSING" }.
+          2. UI: Hiện spinner "Đang xác nhận giao dịch..." và mở SSE /orders/O-99/events.
+          3. Consumer xong Saga -> Server đẩy "CONFIRMED" (hoặc "FAILED_REFUNDED") lên UI tức thì!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng Optimistic UI cho giao dịch tiền tệ hoặc giữ vé:** Tuyệt đối không hiển thị *"Đặt vé thành công!"* khi bước thanh toán/giữ chỗ bất đồng bộ chưa commit xong — nếu sau đó vé hết hoặc thẻ lỗi, khách hàng sẽ mất niềm tin nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Event time và processing time khác nhau ra sao khi xây dựng báo cáo từ luồng sự kiện?"
+        knowledge: "Phân biệt Event Time (thời điểm sự việc thực sự phát sinh tại nguồn, ghi trong metadata) với Processing Time (thời điểm consumer nhận và xử lý sự kiện): khi có trễ mạng, retry hoặc replay lịch sử, báo cáo/cửa sổ thời gian (windowing) phải tổng hợp theo Event Time kèm cơ chế watermark/xử lý sự kiện đến muộn (late arrival) để số liệu không bị sai lệch theo thời điểm chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          **Event Time** là thời điểm sự việc thực sự xảy ra ở nguồn phát (`occurredAt`), còn **Processing Time** là thời điểm consumer nhận và xử lý thông điệp; mọi báo cáo nghiệp vụ theo khung giờ/ngày bắt buộc phải nhóm theo **Event Time** để kết quả không bị bóp méo khi mạng trễ, retry hay replay.
+
+          **2. Bảng phân biệt Event Time vs Processing Time**
+          | Tiêu chí | Event Time (`occurredAt`) | Processing Time (Đồng hồ Consumer) |
+          | :--- | :--- | :--- |
+          | **Ý nghĩa** | Thời điểm nghiệp vụ thực sự phát sinh | Thời điểm máy consumer đọc được tin nhắn |
+          | **Tính tái lập (Determinism)** | **Cao** — replay lại lịch sử vẫn ra đúng cùng báo cáo | **Thấp** — replay lúc khác cho ra số liệu nhảy sang ngày khác! |
+          | **Xử lý sự kiện đến muộn** | Cần **Watermark** & cửa sổ cho phép trễ (allowed lateness) | Không có khái niệm đến muộn, cứ tới lúc nào tính vào lúc đó |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Đơn hàng phát sinh lúc 23:59:50 ngày 31/12 (Event Time).
+          Do broker lag 30 giây, Consumer xử lý lúc 00:00:20 ngày 01/01 (Processing Time).
+          - Nhóm theo Processing Time: Doanh thu 31/12 bị mất đơn này, nhảy sang năm sau!
+          - Nhóm theo Event Time: Cộng chính xác vào doanh thu ngày 31/12 (dù cần cập nhật lại tổng kết ngày).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Xử lý Late Arrivals (Dữ liệu đến muộn sau khi đã đóng cửa sổ):** Với dữ liệu tài chính/kế toán, dùng *Event Time* kèm cơ chế **allowed lateness** hoặc phát hành bản ghi **điều chỉnh (re-aggregation / amendment)** khi có sự kiện muộn từ thiết bị offline gửi về.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một event cũ đến sau event mới, bạn sẽ cập nhật projection mà không ghi đè sai trạng thái như thế nào?"
+        knowledge: "Áp dụng cơ chế Optimistic Version Guard khi cập nhật Projection/Read-Model: lưu `lastProcessedVersion` (hoặc `sequenceNumber` đơn điệu theo `aggregateId`) trên bản ghi projection và chỉ thực hiện `UPDATE ... WHERE version < :incomingVersion`; nếu nhận sự kiện cũ hơn thì bỏ qua hoặc giữ trạng thái mới hơn (Last-Write-Wins theo logical version thay vì đồng hồ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta bảo vệ projection bằng **Optimistic Version Guard**: gắn `aggregateVersion` (hoặc `sequenceNumber` tăng đơn điệu theo thực thể) vào mọi event, lưu `last_version` trên bảng projection và chỉ cập nhật khi **`incoming_version > last_version`**, loại bỏ triệt để việc sự kiện cũ đến muộn ghi đè trạng thái mới.
+
+          **2. Cơ chế chống ghi đè ngược thứ tự trên Read-Model**
+          - **Từ phía Producer:** Mỗi lần aggregate thay đổi trạng thái, tăng `version` lên `+1` một cách nguyên tử trong DB nguồn và gắn `aggregateVersion` vào event envelope.
+          - **Từ phía Projection Updater:** Thực hiện câu lệnh cập nhật có điều kiện (`UPSERT ... WHERE projection.last_version < EXCLUDED.last_version`):
+            - Nếu event mới (`v=5`) đã vào trước -> `last_version = 5`.
+            - Khi event cũ (`v=3`) đến muộn (do retry/DLQ/khác topic) -> điều kiện `5 < 3` sai -> **0 dòng bị sửa**, bỏ qua an toàn và `ACK`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          INSERT INTO order_summary_view(order_id, status, last_version)
+          VALUES ('ORD-1', 'CANCELLED', 5)
+          ON CONFLICT (order_id) DO UPDATE
+            SET status = EXCLUDED.status, last_version = EXCLUDED.last_version
+            WHERE order_summary_view.last_version < EXCLUDED.last_version;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy dùng `occurredAt` (timestamp) thay cho `aggregateVersion`:** Đồng hồ hai máy producer có thể lệch NTP hoặc 2 sự kiện xảy ra trong cùng 1 mili-giây — luôn dùng **số phiên bản logic (`version` nguyên tăng dần)** cho cùng một thực thể thay vì so sánh timestamp vật lý!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phát hiện và xử lý sự kiện thiếu hoặc sai thứ tự dựa trên phiên bản aggregate như thế nào?"
+        knowledge: "Kiểm tra tính liên tục của chuỗi phiên bản (`expectedVersion = currentVersion + 1`): nếu `incomingVersion <= currentVersion` là trùng/cũ; nếu `incomingVersion > currentVersion + 1` là phát hiện mất hoặc đến sớm hơn thứ tự (gap) — tùy bài toán có thể tạm hoãn/nack về retry có độ trễ chờ sự kiện thiếu, hoặc truy vấn snapshot đồng bộ trạng thái từ nguồn."
+        answer: |
+          **1. Trả lời trực diện**
+          Dựa trên `currentVersion` đã lưu của thực thể, consumer kiểm tra **tính liên tục `expectedVersion = currentVersion + 1`**: nếu `incomingVersion <= currentVersion` thì bỏ qua (trùng/cũ), còn nếu **`incomingVersion > currentVersion + 1`** nghĩa là đang bị **thiếu hoặc nhảy cóc thứ tự (version gap)**.
+
+          **2. Ba trường hợp và Cách xử lý Gap chuẩn**
+          - **`incomingVersion == currentVersion + 1`:** Đúng thứ tự -> xử lý và nâng `currentVersion`.
+          - **`incomingVersion <= currentVersion`:** Sự kiện trùng hoặc đến muộn -> bỏ qua an toàn (idempotent).
+          - **`incomingVersion > currentVersion + 1` (Gap detected):**
+            1. *Cách 1 (Chờ ngắn có giới hạn):* Đẩy sang retry queue trễ vài giây với hy vọng sự kiện bị thiếu (`currentVersion + 1`) đang trên đường tới.
+            2. *Cách 2 (Re-sync Snapshot từ nguồn):* Nếu sau ngưỡng chờ vẫn thiếu (do mất vĩnh viễn hoặc quá hạn), gọi API/yêu cầu lấy **Snapshot trạng thái mới nhất** của `aggregateId` từ producer để đồng bộ lại toàn bộ và đặt lại `currentVersion`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Projection của ORD-10 đang ở version = 2.
+          Nhận được event v = 4 (thiếu v = 3!):
+          - Bước 1: Chưa áp dụng v = 4 vội -> đẩy v = 4 vào delay-retry 5s để chờ v = 3 tới.
+          - Bước 2: Nếu v = 3 tới -> lên v = 3, sau đó v = 4 quay lại vừa khớp (3 + 1 == 4)!
+          - Bước 3: Nếu vẫn mất v = 3 -> gọi GET /orders/ORD-10/snapshot để khôi phục nhất quán.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý phân biệt loại Projection:** Nếu là projection **chỉ ghi đè trạng thái cuối** (Event-Carried State Transfer chứa full snapshot mới nhất của đơn hàng), có thể áp dụng ngay `v=4` miễn `v > currentVersion`; nhưng nếu là projection **cộng dồn delta** (như cộng/trừ từng dòng bút toán), **bắt buộc** phải chờ đủ `v=3` hoặc kéo lại snapshot để không bị hụt delta!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi thêm trường mới vào event payload, bạn duy trì tương thích với consumer đang dùng phiên bản cũ ra sao?"
+        knowledge: "Tuân thủ quy tắc Forward & Backward Compatible Schema Evolution: chỉ thêm trường mới ở dạng tùy chọn (optional/nullable hoặc có giá trị mặc định), giữ nguyên tên và kiểu các trường cũ, và cấu hình deserializer phía consumer bỏ qua các trường lạ (`FAIL_ON_UNKNOWN_PROPERTIES = false`) để consumer cũ đọc sự kiện mới không lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thêm trường mới vào event payload mà consumer cũ không bị lỗi, ta phải tuân thủ quy tắc **tương thích tiến hóa (Backward & Forward Compatibility)**: trường mới luôn là **tùy chọn (optional/có default)**, giữ nguyên tên/kiểu trường cũ, và consumer cấu hình **bỏ qua các trường lạ chưa biết** (Tolerant Reader).
+
+          **2. Quy tắc vàng khi mở rộng Event Schema**
+          - **Ở phía Producer:**
+            - Chỉ **thêm** trường mới ở dạng `optional` / `nullable` / có `default` (trong Avro/Protobuf/JSON Schema).
+            - **Tuyệt đối không** xóa trường đang dùng, **không** đổi tên hoặc đổi kiểu dữ liệu trường cũ (ví dụ `int` sang `string`), và **không** tái sử dụng tag/field number cũ trong Protobuf.
+          - **Ở phía Consumer:**
+            - Áp dụng **Tolerant Reader**: trong Jackson cấu hình `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES = false` để consumer cũ lờ đi trường mới an toàn.
+          - **Tự động hóa trên CI:** Bật chế độ kiểm tra tương thích trên Schema Registry (`FULL` hoặc `BACKWARD` + `FORWARD`) để chặn PR phá vỡ hợp đồng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // v1 cũ: { "orderId": "O1", "totalVnd": 100000 }
+          // v1.1 mở rộng an toàn:
+          { "orderId": "O1", "totalVnd": 100000, "couponCode": "SALE10" }
+          // Consumer cũ (ignoreUnknown=true) vẫn đọc được orderId & totalVnd bình thường!
+          // Consumer mới đọc couponCode dạng Optional (fallback null nếu nhận tin v1 cũ còn sót trong queue).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thêm giá trị mới vào `Enum`:** Khi Producer thêm một giá trị mới vào enum (ví dụ `PaymentMethod.CRYPTO`), các Consumer dùng enum cứng của Java nếu deserialize không có nhánh `UNKNOWN_DEFAULT` sẽ văng `InvalidFormatException` toàn bộ luồng! Cần cấu hình `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` hoặc dùng kiểu chuỗi kèm fallback.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý thay đổi tên hoặc ý nghĩa của một sự kiện để không phá vỡ hợp đồng đang được nhiều dịch vụ sử dụng như thế nào?"
+        knowledge: "Áp dụng chiến lược Upcasting / Dual-Publishing & Deprecation theo giai đoạn: tuyệt đối không đổi ngầm ngữ nghĩa trường hoặc tên sự kiện tại chỗ; cần tạo phiên bản sự kiện mới (`v2` hoặc event type mới), phát song song cả bản cũ và mới (hoặc chuyển đổi ở broker/upcaster) trong giai đoạn chuyển tiếp cho đến khi toàn bộ consumer nâng cấp xong."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ sửa đổi trực tiếp tên hoặc ý nghĩa ngữ nghĩa của sự kiện cũ tại chỗ; khi bắt buộc phải thay đổi phá vỡ cấu trúc (breaking change), ta áp dụng chiến lược **Versioning + Dual-Publishing (hoặc Upcasting)** theo lộ trình **Expand–Migrate–Contract** có thời hạn ngừng hỗ trợ (deprecation window) rõ ràng.
+
+          **2. Quy trình chuyển đổi Breaking Change an toàn**
+          1. **Tạo phiên bản sự kiện mới (Expand):** Đặt `eventType` hoặc `schemaVersion` mới (ví dụ `OrderPlaced.v2` hoặc topic mới), giữ nguyên hợp đồng `v1` cũ.
+          2. **Phát song song hoặc Upcast:**
+             - *Dual-Publishing:* Producer phát cả `v1` và `v2` trong thời gian chuyển tiếp (lưu ý đảm bảo consumer đã nâng cấp chỉ subscribe 1 bản để không xử lý đúp).
+             - *Upcaster (cho Event Sourcing/replay):* Viết hàm chuyển đổi tự động biến sự kiện `v1` cũ trong log thành cấu trúc `v2` trước khi đưa vào handler mới.
+          3. **Theo dõi & Ngừng bản cũ (Contract):** Dựa vào metric consumer group kiểm chứng không còn dịch vụ nào đọc `v1`, thông báo deprecation trước hạn rồi mới tắt phát `v1`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Đổi ý nghĩa trường "amount" từ trước thuế sang sau thuế (Breaking Semantic Change!):
+          - Bước 1: Tạo "OrderPlaced.v2" (có amountBeforeTax và amountAfterTax rõ ràng); giữ nguyên "OrderPlaced.v1".
+          - Bước 2: Các đội nâng cấp dần sang nghe "OrderPlaced.v2" theo lịch trình 4 tuần.
+          - Bước 3: Khi 0 consumer còn đọc "OrderPlaced.v1" -> ngừng phát v1.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Tái sử dụng tên trường cũ cho ý nghĩa mới":** Ví dụ đổi đơn vị `price` từ `VND` sang `USD` hoặc đổi `amount` từ *net* sang *gross* mà giữ nguyên tên trường — đây là lỗi cực nguy hiểm vì schema validator kỹ thuật (`int -> int`) **không** phát hiện ra, khiến các consumer tính sai tiền âm thầm!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Saga, Phối hợp Đa dịch vụ và Chống Quá tải"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt phối hợp Saga theo choreography và orchestration theo số lượng bước và mức độ kiểm soát ra sao?"
+        knowledge: "So sánh hai mẫu phối hợp giao dịch phân tán Saga: Choreography (các dịch vụ tự phản ứng sự kiện qua lại không có bộ điều phối trung tâm — gọn nhẹ cho luồng 2-3 bước ít thay đổi nhưng khó theo dõi tổng thể và dễ rối vòng phụ thuộc khi phình to); Orchestration (có Saga Orchestrator giữ trạng thái và phát command theo trình tự — rõ luồng, dễ xử lý rẽ nhánh/bù trừ phức tạp nhưng thêm thành phần trung tâm)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Choreography** (phi tập trung theo sự kiện) phù hợp cho quy trình ngắn **2–3 bước ít thay đổi** vì tách rời cao, còn **Orchestration** (điều phối tập trung bằng state machine) vượt trội cho quy trình **nhiều bước ($\ge 4$ bước), hay thay đổi hoặc có nhánh lỗi/bù trừ phức tạp** nhờ khả năng kiểm soát và quan sát rõ ràng.
+
+          **2. Bảng so sánh Choreography vs Orchestration**
+          | Tiêu chí | Choreography (Biên đạo sự kiện) | Orchestration (Nhạc trưởng điều phối) |
+          | :--- | :--- | :--- |
+          | **Số bước phù hợp** | Ít bước (2–3 dịch vụ), luồng tuyến tính đơn giản | Nhiều bước ($\ge 4$ dịch vụ), có rẽ nhánh, timeout hoặc vòng lặp |
+          | **Mức độ kiểm soát luồng** | Phân tán — không có nơi nào nhìn thấy toàn bộ quy trình | **Tập trung** — toàn bộ trình tự & bù trừ nằm ở 1 state machine |
+          | **Rủi ro phụ thuộc** | Dễ thành *"event spaghetti"* / vòng lặp vô tận khi mở rộng | Tránh được phụ thuộc chéo giữa các dịch vụ con; nhưng Orchestrator cần HA (tránh SPOF) |
+          | **Quan sát tiến độ & Deadline** | Khó biết khi nào cả chuỗi kết thúc hoặc bị treo ở đâu | Dễ theo dõi trạng thái tổng thể và áp đặt Saga-wide deadline |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Choreography: UserRegistered -> EmailService gửi mail chào mừng & ProfileService tạo hồ sơ mặc định (2 bước).
+          - Orchestration: Quy trình vay vốn 8 bước (KYC -> CIC -> Thẩm định -> Giải ngân -> Hợp đồng)
+            cần SagaOrchestrator kiểm soát thứ tự, timeout và bù trừ ngược chặt chẽ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Orchestration là phản mẫu của Microservices":** Nhiều người sợ Orchestrator vì nghĩ quay lại monolith — thực tế Orchestrator chỉ giữ *logic điều phối trạng thái tiến trình*, không ôm logic nghiệp vụ của từng dịch vụ con, và bản thân nó cũng phải lưu trạng thái bền vững + chạy stateless scale ngang nhiều replica.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một quy trình đặt hàng liên quan đến thanh toán và tồn kho có thể dùng các sự kiện và hành động bù trừ như thế nào?"
+        knowledge: "Thiết kế các bước thuận (Forward Transactions) và giao dịch bù trừ ngữ nghĩa (Compensating Transactions): ví dụ tạo đơn ở trạng thái `PENDING` -> giữ tồn kho (`InventoryReserved`) -> thu tiền (`PaymentSucceeded`) -> xác nhận đơn; nếu thu tiền thất bại (`PaymentFailed`), phát sự kiện/lệnh bù trừ nhả lại tồn kho đã giữ (`ReleaseInventory`) và chuyển đơn sang `CANCELLED` (vì không thể rollback vật lý ACID qua nhiều DB)."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì không thể dùng chung một transaction ACID qua nhiều database, quy trình đặt hàng dùng **trạng thái trung gian (`PENDING` — semantic lock)** kết hợp chuỗi **giao dịch tiến** (giữ kho $\rightarrow$ thu tiền) và phát sự kiện/lệnh **bù trừ ngữ nghĩa** (nhả lại tồn kho đã giữ) nếu bước thu tiền thất bại.
+
+          **2. Luồng sự kiện Thuận và Bù trừ**
+          - **Bước 1 (Khởi tạo Semantic Lock):** `OrderService` tạo đơn ở trạng thái `PENDING` (chưa báo `CONFIRMED` cho khách) và phát `OrderCreated` / gửi lệnh giữ kho.
+          - **Bước 2 (Giữ tồn kho):** `InventoryService` giữ số lượng tạm (có kèm TTL dự phòng) -> phát `InventoryReserved` (hoặc `InventoryReservationFailed` -> `OrderService` chuyển thẳng sang `CANCELLED`).
+          - **Bước 3 (Thanh toán):** `PaymentService` trừ tiền với `idempotencyKey = orderId`:
+            - *Nếu thành công (`PaymentSucceeded`):* `OrderService` chốt đơn `CONFIRMED` và `InventoryService` xác nhận xuất kho chính thức.
+            - *Nếu thất bại (`PaymentFailed`):* Kích hoạt bước bù trừ `ReleaseInventory` để `InventoryService` trả lại tồn kho khả dụng, rồi `OrderService` chuyển đơn sang `CANCELLED`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Happy Path: Order(PENDING) -> InventoryReserved -> PaymentSucceeded -> Order(CONFIRMED)
+          Fail Path:  Order(PENDING) -> InventoryReserved -> PaymentFailed
+                      -> Compensate: ReleaseInventory (idempotent!) -> Order(CANCELLED)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt bước Thu tiền trước hoặc quên Semantic Lock:** Nếu đánh dấu đơn `CONFIRMED` ngay khi giữ kho xong (trước lúc thanh toán xong), khách sẽ thấy trạng thái sai; và mọi lệnh `ReleaseInventory` phải **idempotent** phòng trường hợp thông điệp bù trừ bị giao 2 lần.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một bước Saga thất bại sau nhiều bước đã thành công, bạn xác định thứ tự và điều kiện bù trừ ra sao?"
+        knowledge: "Phân loại các giao dịch trong Saga thành Compensatable (trước điểm không thể quay đầu, phải có hành động hoàn tác ngược thứ tự bước đã thành công), Pivot Transaction (điểm quyết định thành/bại của toàn Saga) và Retryable (sau điểm Pivot, bắt buộc retry cho tới khi thành công chứ không bù trừ), đồng thời đảm bảo mọi bước bù trừ phải idempotent và có cơ chế chống thất bại."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi bước thứ $k$ thất bại, ta thực thi các **giao dịch bù trừ theo đúng thứ tự ngược lại** ($C_{k-1} \rightarrow \dots \rightarrow C_1$), với điều kiện các bước đã chạy nằm **trước điểm chốt (Pivot Transaction)** và điều kiện thực tế của tài nguyên vẫn còn cho phép hoàn tác.
+
+          **2. Phân loại 3 nhóm bước để xếp thứ tự và điều kiện bù trừ**
+          1. **Compensatable Transactions (Đặt đầu chuỗi):** Các bước có thể hoàn tác ngữ nghĩa (giữ chỗ kho, tạm khóa hạn mức điểm). Nếu thất bại ở bước sau, bù trừ theo thứ tự ngược để hoàn tác các phụ thuộc đúng trình tự.
+          2. **Pivot Transaction (Điểm không thể quay đầu):** Bước quyết định thành/bại của toàn Saga (như xuất vé máy bay không hoàn tiền hoặc chốt thanh toán cuối). Trước pivot thất bại -> bù trừ ngược toàn bộ; **vượt qua pivot thành công -> Saga không quay đầu nữa**.
+          3. **Retryable Transactions (Đặt sau Pivot):** Các bước chắc chắn phải thành công bằng retry bền bỉ (gửi hóa đơn, gửi email xác nhận, ghi kế toán cuối), **không** kích hoạt bù trừ ngược lại pivot.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Thứ tự an toàn: [T1: Giữ xe] -> [T2: Giữ khách sạn] -> [T3: Xuất vé máy bay (PIVOT)] -> [T4: Gửi Email (Retryable)]
+          - Nếu T2 lỗi: Chạy C1 (Hủy xe) theo thứ tự ngược.
+          - Nếu T4 (gửi mail) lỗi sau T3: Tuyệt đối KHÔNG hủy vé, chỉ retry T4 qua hàng đợi cho đến khi gửi được!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Điều kiện tiên quyết (Guard Condition) & Lỗi khi đang bù trừ:** Trước khi bù trừ (như hoàn vé), phải kiểm tra tài nguyên chưa bị tiêu thụ ở thế giới thực (vé chưa quét QR qua cổng); và nếu chính bước bù trừ gặp lỗi mạng, phải retry có backoff rồi đẩy DLQ/Ops đối soát chứ **không được bỏ qua âm thầm**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tránh vòng phản hồi vô tận khi hai consumer liên tục phát sự kiện kích hoạt lẫn nhau bằng cách nào?"
+        knowledge: "Phòng chống Event Storm / Infinite Feedback Loop: vẽ đồ thị nhân quả giữa các event/consumer để phát hiện chu trình kín (A phát E1 -> B phát E2 -> A lại phát E1), tách biệt sự kiện thay đổi trạng thái gốc khỏi sự kiện đồng bộ phụ, kiểm tra điều kiện thay đổi thực sự (state diff guard) trước khi phát sự kiện mới và dùng `causationId`/hop-count để chặn vòng lặp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn vòng lặp phản hồi vô tận (**ping-pong / infinite event loop**) giữa hai consumer, ta phải **loại bỏ chu trình nhân quả trên sơ đồ sự kiện**, chỉ phát sự kiện khi có **thay đổi trạng thái thực sự (state-diff guard)**, gắn **ngữ cảnh nguồn (`originSource` / `causationId` / `hopCount`)** và tách rõ sự kiện gốc với sự kiện đồng bộ.
+
+          **2. Bốn biện pháp phòng chống Infinite Feedback Loop**
+          1. **State-Diff Guard (Kiểm tra có thay đổi thật không):** Consumer chỉ cập nhật DB và phát sự kiện tiếp theo nếu giá trị mới thực sự khác giá trị đang lưu; nếu đã giống nhau -> dừng im lặng!
+          2. **Origin / Echo Suppression:** Gắn trường `originService` hoặc `syncSource` vào metadata; khi Service A nhận sự kiện do chính quá trình đồng bộ của mình tạo ra (echo back từ Service B), bỏ qua không phát lại nữa.
+          3. **Phân biệt Event Gốc vs Event Đồng bộ (hoặc dùng Orchestrator):** Không dùng chung một sự kiện chung chung kiểu `CustomerUpdated` cho cả hai chiều đồng bộ; vẽ đồ thị DAG để bảo đảm không có chu trình.
+          4. **Hop-Count / TTL Circuit Breaker:** Gắn biến đếm `hopCount` tăng +1 qua mỗi bước bất đồng bộ; nếu vượt ngưỡng (ví dụ `hopCount > 10`) -> ngắt ngay và đẩy cảnh báo sang DLQ!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Lỗi đồng bộ hai chiều CRM <-> Billing:
+          - CRM sửa SĐT -> phát ContactUpdated -> Billing cập nhật và lại phát AccountUpdated -> CRM nhận và lại phát ContactUpdated!
+          - Khắc phục: CRM kiểm tra (incoming.phone.equals(current.phone)) -> KHÔNG phát lại;
+            đồng thời chặn nếu header origin == "CRM" hoặc hopCount > 5.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hậu quả cực nặng của vòng lặp sự kiện:** Khác với vòng lặp `while(true)` trên 1 CPU dễ thấy qua 100% CPU, vòng lặp qua Kafka/RabbitMQ tự khuếch đại qua đĩa và mạng với chi phí tiền cloud tăng vọt và làm nghẽn toàn cụm chỉ trong vài phút nếu thiếu **hopCount guard** và cảnh báo tốc độ phát bất thường!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một sự kiện được fan-out tới hàng chục consumer, bạn đánh giá tác động thay đổi hợp đồng lên toàn hệ thống ra sao?"
+        knowledge: "Quản trị Blast Radius của sự kiện Fan-Out cao: lưu sổ đăng ký consumer/schema (Schema Registry + Contract Broker), kiểm tra khả năng tương thích ngược tự động với toàn bộ hợp đồng consumer đã đăng ký trước khi merge thay đổi producer, và tránh biến một sự kiện tổng quát thành kênh gánh quá nhiều nhu cầu đặc thù của hàng chục consumer."
+        answer: |
+          **1. Trả lời trực diện**
+          Một sự kiện fan-out tới hàng chục consumer có **bán kính ảnh hưởng (blast radius)** rất lớn như một Public API; ta phải kiểm soát thay đổi qua **Schema Registry tương thích ngược**, **Consumer-Driven Contract Testing** với danh sách toàn bộ subscriber đã đăng ký, và giữ sự kiện gọn nhẹ không chiều theo mọi yêu cầu lặt vặt của từng consumer.
+
+          **2. Quy trình đánh giá và quản trị tác động Fan-Out lớn**
+          1. **Khả năng nhìn thấy người tiêu thụ (Consumer Registry):** Không để consumer nghe "chui" không khai báo — mọi consumer group cần đăng ký hợp đồng tiêu thụ (Pact Broker / Event Catalog) để producer biết chính xác có 20 đội nào đang đọc sự kiện này.
+          2. **Kiểm tra tương thích tự động trên CI:** Chạy `can-i-deploy` / compatibility check trên Schema Registry: mọi thay đổi breaking đều bị chặn ngay khi merge nếu còn bất kỳ consumer nào chưa hỗ trợ.
+          3. **Giữ hợp đồng thuần khiết (Không phình to vì 20 consumer):** Tránh nhồi thêm 20 trường đặc thù chỉ phục vụ riêng cho 1–2 consumer vào sự kiện fan-out chung (gây nặng mạng và khó tiến hóa cho 18 consumer còn lại).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sự kiện "OrderPlaced" có 18 consumer (Kho, Kế toán, Thuế, BI, Loyalty, Fraud...):
+          - Đội Order muốn đổi tên trường "totalPrice" -> "grossAmount".
+          - Contract Broker báo 14/18 consumer đang phụ thuộc cứng vào "totalPrice" -> CHẶN PR!
+          - Giải pháp: Giữ "totalPrice" song song "grossAmount" theo Expand-Contract, hoặc phát bản v2 riêng.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Tách nhỏ hay Gộp chung sự kiện fan-out":** Khi một sự kiện như `OrderChanged` bị 20 consumer kéo theo 20 hướng khác nhau, đó là dấu hiệu sự kiện quá tổng quát — nên tách thành các sự kiện nghiệp vụ cụ thể hơn (`OrderPlaced`, `OrderAddressUpdated`, `OrderCancelled`) để giảm nhiễu và giảm phạm vi ảnh hưởng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế giới hạn đồng thời và backpressure để consumer không bị ngập bởi lưu lượng tăng đột biến như thế nào?"
+        knowledge: "Áp dụng cơ chế kiểm soát lưu lượng theo mô hình Pull-based Consumption và Bounded Concurrency: consumer chủ động kéo batch kích thước giới hạn (`max.poll.records`/prefetch count) phù hợp năng lực xử lý, giới hạn worker pool/connection pool, giữ nhịp heartbeat tách khỏi thời gian xử lý nặng và tận dụng broker làm vùng đệm lưu trữ khi traffic tăng vọt."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tận dụng mô hình **Pull-based Consumption** để consumer chỉ kéo lượng tin vừa đúng sức xử lý (`prefetch count` / `max.poll.records`), kết hợp **hàng đợi nội bộ có giới hạn (bounded buffer)** và **giới hạn concurrency (semaphore/worker pool)** để tận dụng broker làm bộ đệm hấp thụ đợt tăng tải mà không làm consumer sập vì OOM.
+
+          **2. Cơ chế thiết lập Backpressure ở Consumer**
+          1. **Giới hạn lượng kéo về (Pull & Prefetch Limit):**
+             - Trên Kafka: chỉnh `max.poll.records` (ví dụ 50–100 thay vì 500 mặc định nếu mỗi tin xử lý nặng).
+             - Trên RabbitMQ: đặt `basic.qos(prefetchCount)` vừa đủ để consumer không bị broker đẩy dồn hàng chục nghìn tin vào RAM.
+          2. **Tách nhịp Heartbeat khỏi xử lý nặng & Pause/Resume:** Nếu worker pool nội bộ đầy, gọi `consumer.pause(partitions)` tạm ngưng kéo tin mới (trong khi vẫn `poll()` nhẹ giữ heartbeat không bị kick khỏi group), và `resume()` khi pool rảnh lại.
+          3. **Auto-scaling theo Lag:** Kết hợp KEDA/autoscaler tăng số pod consumer (tối đa bằng số partition) khi lag tăng cao.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Đột biến 50.000 tin/giây đổ vào Broker:
+          - Broker giữ toàn bộ 50.000 tin an toàn trên đĩa (load leveling).
+          - Mỗi pod Consumer chỉ đặt prefetch=20, workerPool=10, DB pool=10 -> RAM và CPU pod ổn định ở 70%,
+            xử lý đều đặn không chết pod hay rớt rebalance!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy đặt `prefetch = 0` (không giới hạn) trong RabbitMQ:** Mặc định một số thư viện kéo không giới hạn message về bộ nhớ RAM của consumer -> khi traffic tăng vọt hoặc consumer chậm lại chút đỉnh, JVM dính ngay `OutOfMemoryError`!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi broker không sẵn sàng, bạn lựa chọn cách tiếp nhận yêu cầu và phục hồi việc phát sự kiện như thế nào?"
+        knowledge: "Tận dụng Transactional Outbox làm vùng đệm chịu lỗi cục bộ khi Broker gián đoạn: producer vẫn ghi giao dịch nghiệp vụ và bản ghi outbox vào DB cục bộ bình thường (không làm sập API đồng bộ nếu nghiệp vụ cho phép trì hoãn phát event), trong khi outbox publisher tạm dừng/backoff và tự động xả bù hàng tồn ngay khi kết nối broker phục hồi (kèm cảnh báo dung lượng hàng đợi)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi message broker gián đoạn, nếu dùng **Transactional Outbox**, dịch vụ producer **vẫn tiếp tục nhận request và commit bình thường vào DB cục bộ** (chứa luôn sự kiện cần phát trong bảng `outbox`), rồi tạm hoãn gửi qua mạng với backoff để **tự động xả bù** ngay khi broker sống lại.
+
+          **2. Chiến lược ứng phó khi Broker gián đoạn**
+          1. **Đường tiếp nhận (API Producer):** Hoàn toàn độc lập với trạng thái sống/chết của broker — chỉ ghi giao dịch + `outbox` vào DB cục bộ nên không làm sập luồng đặt hàng/thanh toán đồng bộ.
+          2. **Outbox Publisher (Chịu lỗi có kiểm soát):** Khi gửi broker lỗi, chuyển sang chế độ Exponential Backoff + Circuit Breaker (tránh spam log và nghẽn CPU), không xóa bản ghi `outbox`.
+          3. **Giám sát và Phục hồi khi Broker quay lại:**
+             - Theo dõi số lượng `outbox_pending` và dung lượng đĩa DB; bật cảnh báo nếu broker chết quá ngưỡng SLA.
+             - Khi broker hồi phục, **rate-limit nhẹ tốc độ xả bù** (throttling) để tránh dội một cơn sóng thần hàng triệu tin cũ làm sập ngay cả broker lẫn downstream consumer!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kafka cluster bảo trì mất kết nối 10 phút:
+          - OrderService vẫn nhận 100% đơn hàng mới (ghi orders + outbox vào Postgres).
+          - Outbox Relay báo lỗi kết nối và lùi backoff; không 1 sự kiện nào bị mất.
+          - Phút thứ 11 Kafka lên lại -> Relay xả bù dần 500 tin/giây cho tới khi outbox_pending về 0!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Phân biệt trường hợp *không* được phép trì hoãn:** Nếu luồng nghiệp vụ bắt buộc phải có kết quả phản hồi tức thì từ một dịch vụ khác qua broker trong < 2 giây (ví dụ RPC qua queue để xác thực giao dịch trực tiếp), khi broker sập bắt buộc phải fail-fast trả `503` thay vì nhận bừa vào Outbox rồi để khách chờ vô vọng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quan sát, Kiểm thử, Tuân thủ và Đánh đổi Kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đo consumer lag, tỷ lệ retry, dead-letter count và thời gian hoàn tất nghiệp vụ để phát hiện sự cố ra sao?"
+        knowledge: "Thiết lập hệ thống Telemetry chuyên biệt cho EDA (4 nhóm chỉ số vàng): Consumer Lag (độ trễ giữa offset mới nhất và offset đã commit — báo hiệu nghẽn/chết consumer), Retry Rate (dấu hiệu suy giảm dịch vụ phụ thuộc), DLQ Count & Growth Rate (cảnh báo lỗi dữ liệu/nghiệp vụ cần can thiệp người) và End-to-End Business Latency (đo thời gian thực tế hoàn tất cả chuỗi bất đồng bộ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để quan sát sức khỏe hệ thống hướng sự kiện, ta theo dõi 4 chỉ số cốt lõi: **Consumer Lag** (phát hiện nghẽn hoặc consumer chết), **Retry Rate** (dấu hiệu downstream suy yếu), **DLQ Count/Rate** (lỗi dữ liệu/nghiệp vụ không tự phục hồi) và **End-to-End Business Latency** (đo thời gian thực tế từ lúc phát sinh tới lúc hoàn tất chuỗi).
+
+          **2. Ý nghĩa và Ngưỡng cảnh báo từng chỉ số**
+          - **Consumer Lag (theo từng `topic` + `consumerGroup`):** Đo cả *số lượng tin trễ* lẫn *thời gian trễ* (`now - oldest_uncommitted_event.occurredAt`). Cảnh báo khi lag tăng liên tục (positive slope) vượt ngưỡng SLA.
+          - **Retry Rate:** Tỷ lệ tin đi vào nhánh retry tăng vọt báo hiệu DB/API phụ thuộc đang chậm hoặc sập trước cả khi lag bùng nổ.
+          - **DLQ Count & Growth Rate:** Bất kỳ tin nào rơi vào DLQ của luồng trọng yếu (thanh toán, đơn hàng) đều phải kích hoạt alert ngay để điều tra và re-drive.
+          - **End-to-End Business Latency (`p95/p99`):** Tính bằng `final_step_finished_at - root_event.occurredAt` để biết khách hàng thực sự chờ bao lâu.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sự cố: PaymentWorker gặp lỗi cổng thanh toán từ 14:00:
+          - 14:01: Retry Rate tăng từ 0.1% lên 45% -> cảnh báo sớm cấp 1!
+          - 14:03: Sau 3 lần retry, DLQ Growth Rate > 0 -> cảnh báo cấp 2.
+          - 14:05: Consumer Lag nhóm payment-group tăng dốc từ 0 lên 15.000 -> tự động chuyển hướng hoặc mở rộng.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy chỉ nhìn số `offset lag` mà quên thời gian:** `lag = 5.000` tin với một topic log 100.000 tin/giây chỉ là `50ms` (bình thường), nhưng `lag = 500` tin với một topic xử lý đơn vay 10 tin/giây là đã trễ `50 giây`! Vì vậy **time-lag** quan trọng hơn message-count lag thuần túy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng correlation ID và distributed tracing để tái dựng một hành trình xử lý bất đồng bộ qua nhiều dịch vụ như thế nào?"
+        knowledge: "Vận dụng Trace Context Propagation qua Message Headers (chuẩn W3C `traceparent`, `correlationId`, `causationId`): producer tiêm ngữ cảnh trace vào header của mọi bản ghi outbox và message trước khi đẩy lên broker; mỗi consumer trích xuất ngữ cảnh đó để mở child span mới, kết nối xuyên suốt đồ thị nhân quả bất đồng bộ trên một trace duy nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta nhúng bộ ba định danh **`traceparent` (W3C Trace Context), `correlationId` và `causationId`** vào **metadata/header của bảng Outbox và Message Broker**, để mỗi consumer khi nhận tin đều trích xuất ngữ cảnh cha và mở một child span mới, ghép nối thành một cây nhân quả xuyên suốt.
+
+          **2. Quy trình tái dựng hành trình bất đồng bộ**
+          1. **Ở Producer:** Khi lưu bản ghi vào bảng `outbox`, lưu kèm cột `trace_headers` chụp từ span hiện tại (`traceparent`, `correlationId`).
+          2. **Ở Outbox Relay -> Broker:** Chép nguyên `trace_headers` từ `outbox` lên Kafka/RabbitMQ message headers (không tạo trace mới đứt đoạn!).
+          3. **Ở Consumer:** Interceptor đọc `traceparent` từ message header -> mở **consumer span** (hoặc **span link** nếu xử lý batch) có `parentSpanId` trỏ về producer, gắn `correlationId` vào MDC structured logs rồi đẩy tiếp khi consumer này phát sự kiện kế tiếp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          TraceID = T-888 | CorrelationID = CORR-888:
+          Span 1 (OrderAPI):        phát OrderPlaced     [eventId=E1, causationId=CMD-1]
+            -> Span 2 (Inventory):  nhận E1 -> phát E2   [eventId=E2, causationId=E1]
+            -> Span 3 (Payment):    nhận E2 -> LỖI 504!  [eventId=E3, causationId=E2]
+          -> Mở Trace T-888 là thấy ngay toàn bộ đồ thị E1 -> E2 -> E3 bị gãy tại Payment!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Dùng `batch` consumer làm mất liên kết từng tin":** Khi consumer đọc 100 message một lúc từ 100 user khác nhau, không thể gộp chung 100 tin vào một `parentSpan` duy nhất — chuẩn OpenTelemetry dùng **Span Links** nối span xử lý batch tới từng `traceparent` của từng message trong lô.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng contract test giữa producer và consumer để phát hiện sự kiện thay đổi không tương thích ra sao?"
+        knowledge: "Áp dụng Message Contract Testing (như Pact Message hoặc Spring Cloud Contract Messaging) kết hợp kiểm tra tương thích Schema Registry: phía Producer chạy test xác minh hàm phát sự kiện sinh payload khớp hợp đồng/schema đã thỏa thuận; phía Consumer nạp message mẫu từ hợp đồng vào message handler thật để xác minh deserialize và xử lý đúng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp **Schema Registry compatibility checks** (kiểm tra cấu trúc trên CI) với **Message Contract Testing** (như Pact Message hoặc Spring Cloud Contract) kiểm thử bất đồng bộ hai phía không cần dựng broker thật: consumer định nghĩa kỳ vọng trên event mẫu, còn producer tự kiểm chứng event mình phát ra luôn thỏa mãn mọi hợp đồng đó.
+
+          **2. Cơ chế Contract Test 2 chiều trong EDA**
+          - **Phía Consumer Test:** Consumer đăng ký hợp đồng (Pact file) mô tả những trường tối thiểu mình cần trong `OrderPlaced` -> test chạy trực tiếp hàm deserialize + message handler của consumer trên JSON mẫu từ hợp đồng đó.
+          - **Phía Producer Verification (trên CI của Producer):** Trước khi merge code mới ở Producer, CI tải toàn bộ hợp đồng của các Consumer từ Pact Broker -> gọi chính hàm tạo/serialize event của Producer -> xác nhận payload sinh ra khớp **100%** kỳ vọng của mọi Consumer!
+          - **Kết hợp Schema Registry:** Ngăn lập trình viên sửa nhầm kiểu dữ liệu hoặc xóa trường bắt buộc ngay từ bước build.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Consumer (LoyaltyService) đăng ký hợp đồng: "OrderPlaced phải có orderId (String) & totalVnd (long > 0)".
+          Producer (OrderService) đổi "totalVnd" thành "totalCents":
+          -> Chạy CI của OrderService: Producer Contract Test FAIL ngay lập tức trước khi deploy,
+             không cần chạy staging end-to-end với Kafka!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Contract Test bổ sung chứ không thay thế hoàn toàn Integration Test:** Contract test kiểm chứng *định dạng hợp đồng* cực nhanh, nhưng vẫn cần một số ít bài test tích hợp (như Testcontainers) để kiểm tra cấu hình serializer, topic routing và header propagation thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử transactional outbox và consumer trong tình huống crash ở từng thời điểm của quá trình commit như thế nào?"
+        knowledge: "Áp dụng Failure Injection Testing tại các điểm gãy tới hạn của Outbox & Consumer: mô phỏng rollback transaction DB (đảm bảo không có event mồ côi), ngắt kết nối broker ngay khi publisher gửi xong nhưng chưa đánh dấu DB (xác minh relay gửi lại và consumer khử trùng lặp thành công), và ngắt consumer trước lúc ack offset."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm chứng độ tin cậy thực sự của Outbox và Consumer, ta thiết lập bộ **Failure Injection Tests** (tiêm lỗi giả lập crash/ngắt kết nối) vào đúng các khe hở thời gian tới hạn quanh thời điểm commit DB, đánh dấu outbox và ack offset.
+
+          **2. Bốn điểm tiêm lỗi bắt buộc phải test**
+          1. **Crash / Rollback bên trong DB transaction (Producer):** Ném ngoại lệ sau `INSERT outbox` nhưng trước `COMMIT` -> xác minh cả bảng nghiệp vụ lẫn bảng `outbox` đều trống (không có sự kiện ma).
+          2. **Crash ngay sau khi Outbox Relay gửi broker, trước khi đánh dấu `published_at`:** Relay gửi lần 1 lên Kafka rồi bị giết -> chạy lại Relay gửi lần 2 cùng `eventId` -> xác minh Consumer nhận 2 lần nhưng nghiệp vụ chỉ thực thi **đúng 1 lần**.
+          3. **Crash ở Consumer sau khi commit DB + Inbox, trước khi commit offset:** Chạy lại Consumer -> xác minh nhận lại tin từ offset cũ, đụng Inbox `UNIQUE` và không tạo tác dụng phụ lặp.
+          4. **Crash giữa chừng ở Consumer trước lúc commit DB:** Xác minh offset chưa commit -> khởi động lại Consumer kéo lại đúng tin đó và xử lý thành công (không mất dữ liệu).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Test điểm gãy #2 (Relay gửi xong rồi crash trước khi markSent):
+          outboxRelay.setFailAfterBrokerSend(true);
+          assertThrows(SimulatedCrash.class, () -> outboxRelay.runOnce());
+          outboxRelay.setFailAfterBrokerSend(false);
+          outboxRelay.runOnce(); // Gửi lại cùng eventId lần 2!
+          consumer.consumeAll();
+          assertEquals(1, walletRepository.creditCountFor("ORD-1")); // Bất biến đúng 1 lần!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng chỉ test "Happy Path" với Testcontainers:** Nhiều bộ test tích hợp chỉ gửi 1 event thành công và `assertEventually` thấy dữ liệu — nếu không tiêm lỗi ở 4 điểm gãy trên, lỗi mất `eventId` cố định khi replay hay lỗi `auto-commit` sớm sẽ lọt thẳng ra production!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định chính sách lưu giữ, phát lại và xóa sự kiện có dữ liệu cá nhân theo yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Giải quyết mâu thuẫn giữa Event Log bất biến với quyền xóa dữ liệu cá nhân (GDPR Right to be Forgotten): áp dụng mẫu Crypto-Shredding (mã hóa PII trong payload bằng khóa riêng của từng người dùng và xóa khóa khi có yêu cầu xóa dữ liệu), tách PII ra kho tham chiếu riêng thay vì nhúng trực tiếp vào log sự kiện dài hạn, và đặt Retention TTL phù hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để giải quyết mâu thuẫn giữa **event log bất biến (append-only)** với quy định bảo mật/xóa dữ liệu cá nhân (**GDPR Right to be Forgotten**), ta dùng **Crypto-Shredding** (mã hóa PII bằng khóa riêng theo từng người dùng và xóa khóa khi cần xóa dữ liệu), hoặc **tách PII ra kho tham chiếu riêng** kết hợp đặt **Retention TTL** hợp lý.
+
+          **2. Ba kỹ thuật tuân thủ quyền riêng tư trên Event Log**
+          1. **Crypto-Shredding (Mã hóa hủy khóa):**
+             - Mỗi `userId` có một khóa mã hóa riêng lưu trong Key Store bảo mật.
+             - Mọi trường PII (`email`, `fullName`, `address`) trong event được mã hóa bằng khóa của user đó trước khi đẩy vào Kafka/Event Store.
+             - Khi user yêu cầu "xóa toàn bộ dữ liệu cá nhân": chỉ cần **xóa khóa mã hóa của `userId` đó** -> toàn bộ dữ liệu PII trong mọi log/backup bất biến lập tức trở thành chuỗi byte vô nghĩa không thể giải mã!
+          2. **PII Reference Separation (Claim-Check):** Chỉ lưu `userId` trong event log; mọi PII nằm ở một `UserVault` có thể `DELETE` trực tiếp; khi replay sự kiện sau khi user đã bị xóa, worker bỏ qua hoặc dùng tên ẩn danh `"Deleted User"`.
+          3. **Retention Policy theo tầng:** Topic vận hành chỉ giữ 7–30 ngày thay vì giữ vô hạn nếu không thực sự làm Event Sourcing dài hạn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Event lưu trong log dài hạn:
+            { "eventId": "E-1", "userId": "U-42", "piiCipher": "AES_GCM(key_U42, 'An, 0909...')", "total": 200000 }
+          Khi U-42 yêu cầu xóa dữ liệu theo GDPR:
+            -> Xóa key_U42 trong Key Vault!
+            -> Các chỉ số doanh thu ("total": 200000) và lịch sử đơn vẫn phân tích được, còn PII biến mất vĩnh viễn!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý với Backup & Read Models:** Crypto-Shredding bảo vệ cực tốt cả event log lẫn các bản sao lưu lạnh trên S3 (không phải mở từng file backup ra sửa); tuy nhiên cần đảm bảo các **Read Model / Search Index** cũng nhận sự kiện `UserErased` để xóa/ẩn danh bản sao PII đã giải mã ở tầng đọc!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi chuyển từ tích hợp đồng bộ sang kiến trúc hướng sự kiện, bạn sẽ di chuyển từng luồng và đối soát kết quả ra sao?"
+        knowledge: "Áp dụng lộ trình Di trú Từng bước (Strangler Fig + Shadow/Parallel Verification): chọn luồng ít phụ thuộc nhất (như thông báo/báo cáo), phát sự kiện song song với luồng đồng bộ cũ ở chế độ shadow để đối soát tính đầy đủ, độ trễ và kết quả dữ liệu (reconciliation) trước khi cắt hoàn toàn lời gọi đồng bộ cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta di trú tăng dần theo mẫu **Strangler Fig kết hợp Shadow Verification**: ưu tiên tách các luồng phụ ít rủi ro trước (như gửi thông báo, đồng bộ báo cáo), chạy **song song (dual/shadow mode)** luồng sự kiện mới với luồng đồng bộ cũ để **đối soát tự động 100% kết quả** trước khi gỡ bỏ lời gọi đồng bộ cũ.
+
+          **2. Lộ trình Di trú 4 bước an toàn**
+          1. **Chọn đúng luồng khởi điểm:** Bắt đầu từ tác vụ hậu xử lý không nằm trên critical path UX (email, analytics, webhook) trước khi đụng tới luồng cốt lõi như thanh toán/tồn kho.
+          2. **Phát sự kiện qua Outbox (Dual-Run / Shadow Mode):** Producer vẫn gọi API đồng bộ cũ như bình thường, đồng thời bắt đầu ghi Outbox và phát event cho consumer mới chạy thử vào **bảng/trạng thái shadow** (chưa gửi mail thật hay ghi đè dữ liệu chính).
+          3. **Đối soát (Reconciliation):** Chạy job tự động so sánh kết quả giữa luồng cũ và luồng EDA mới về **độ đầy đủ (0 bản ghi sót)**, **độ chính xác giá trị** và **độ trễ p99**.
+          4. **Cutover & Dọn dẹp:** Khi tỷ lệ khớp đạt 100% ổn định, chuyển dần traffic sang consumer mới (bằng feature flag), giữ khả năng rollback nhanh rồi mới xóa code gọi đồng bộ cũ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Chuyển tích hợp Order -> Loyalty từ HTTP sync sang Kafka:
+          - Tuần 1-2: Order vẫn gọi HTTP Loyalty + phát OrderPaidEvent; LoyaltyConsumer mới ghi vào bảng shadow_points.
+          - Tuần 3:   Job đối soát xác nhận 100% giao dịch khớp giữa points và shadow_points (p99 lag < 800ms).
+          - Tuần 4:   Bật flag cắt lời gọi HTTP sync ở Order; LoyaltyConsumer chính thức cộng điểm!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Big-Bang Rewrite":** Cắt đồng loạt toàn bộ lời gọi đồng bộ sang Kafka trong một đợt phát hành lớn rất dễ mất dữ liệu hoặc vỡ trải nghiệm người dùng khi có bug ở consumer mới — luôn giữ **feature flag** để lùi về đường đồng bộ cũ nếu cần.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá có nên dùng kiến trúc hướng sự kiện cho một luồng đơn giản dựa trên chi phí broker, debugging và độ trễ nhất quán như thế nào?"
+        knowledge: "Thực hành Evolutionary Architecture & Pragmatic Trade-off Analysis: cân nhắc tổng chi phí sở hữu (vận hành broker, outbox, schema registry, xử lý trùng/DLQ, độ phức tạp debug phân tán và UX eventual consistency); nếu luồng chỉ có 1-2 dịch vụ gọi đồng bộ đơn giản cần kết quả tức thì và ít thay đổi, giữ giao tiếp trực tiếp sẽ đơn giản và tin cậy hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Với một luồng nghiệp vụ đơn giản chỉ gồm 1–2 dịch vụ gọi trực tiếp, cần kết quả tức thì và ít thay đổi, **không nên ép dùng kiến trúc hướng sự kiện**, vì chi phí vận hành hạ tầng (broker, outbox, schema registry, DLQ), độ phức tạp debug bất đồng bộ và UX eventual consistency sẽ vượt xa lợi ích mang lại.
+
+          **2. Tổng chi phí sở hữu (TCO) cần cân nhắc trước khi chọn EDA**
+          - **Chi phí hạ tầng & mã nguồn bổ sung:** Phải dựng và trực vận hành Message Broker HA, Transactional Outbox + CDC/Poller, bảng Inbox chống trùng ở mọi consumer, DLQ + công cụ replay và Schema Registry.
+          - **Chi phí nhận thức & gỡ lỗi (Debugging Complexity):** Luồng chạy bị bẻ gãy qua nhiều tiến trình bất đồng bộ — không còn stack trace liền mạch nếu thiếu distributed tracing; thứ tự sự kiện và race condition khó tái hiện hơn gọi HTTP/RPC trực tiếp.
+          - **Chi phí trải nghiệm người dùng (UX):** Giao diện phải thiết kế trạng thái chờ `Pending`, polling/SSE và xử lý các ca trễ nhất quán cuối cùng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Nên giữ Đồng bộ đơn giản: Dịch vụ Auth gọi UserProfile lấy quyền đăng nhập (1:1, cần ngay <20ms,
+            không có fan-out). Thêm Kafka vào đây chỉ làm chậm và phức tạp vô ích!
+          - Nên dùng EDA: Sau khi thanh toán xong cần kích hoạt 5 hệ thống độc lập (Kho, Hóa đơn, Email,
+            Điểm thưởng, Phân tích dữ liệu) với tốc độ xử lý khác nhau.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Nguyên tắc thực dụng (Pragmatic Architecture):** Kiến trúc tốt là kiến trúc **đơn giản nhất giải quyết đúng bài toán**. Ngay cả trong một Modular Monolith, bạn vẫn có thể dùng **In-process Domain Events** (hoặc bảng Outbox nhẹ) trước khi phải gánh chi phí của cụm Kafka/RabbitMQ phân tán đầy đủ.
+        readmeRelated:
+          anchorList: []

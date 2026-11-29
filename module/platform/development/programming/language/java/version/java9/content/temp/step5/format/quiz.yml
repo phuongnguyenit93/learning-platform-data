@@ -1,0 +1,1171 @@
+quiz:
+  - groupID: 1
+    groupName: "Hệ thống module JPMS, module-info.java, module path và jdeps"
+    questions:
+      - index: 0
+        question: "Trong ứng dụng Java có module rõ ràng, file nào khai báo tên module và các chỉ thị phụ thuộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "module-info.java khai báo tên module, requires và exports."
+            explanation: "Đúng: Tệp `module-info.java` đặt ở thư mục gốc mã nguồn của module để khai báo tên module, các phụ thuộc (`requires`), gói công khai (`exports`), quyền phản xạ (`opens`) và dịch vụ (`uses`/`provides`)."
+          - id: "B"
+            answer: "MANIFEST.MF mô tả mọi package export và module cần đọc khi compile."
+            explanation: "Sai: `MANIFEST.MF` chỉ có thể khai báo `Automatic-Module-Name` cho JAR chưa có descriptor, không thay thế được các chỉ thị `requires`/`exports`/`opens` của explicit module."
+          - id: "C"
+            answer: "package-info.java mô tả module path và các module được phép nạp."
+            explanation: "Sai: `package-info.java` chỉ dùng để viết Javadoc và gắn annotation ở cấp độ package chứ không định nghĩa module JPMS."
+          - id: "D"
+            answer: "settings.xml chỉ định module cần đọc cùng tất cả package mở."
+            explanation: "Sai: `settings.xml` là tệp cấu hình của công cụ build Maven, không phải module descriptor của ngôn ngữ Java."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong module-info.java, chỉ thị requires module khác chủ yếu mang ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mở tất cả package riêng tư của module phụ thuộc cho reflection."
+            explanation: "Sai: `requires` chỉ thiết lập quan hệ đọc (readability) ở cả compile-time và runtime chứ không mở quyền deep reflection vào các package nội bộ."
+          - id: "B"
+            answer: "Gộp toàn bộ class của module phụ thuộc vào JAR đang được build."
+            explanation: "Sai: `requires` khai báo phụ thuộc tới một module khác trên module path chứ không nhúng mã bytecode của module đó vào JAR hiện tại."
+          - id: "C"
+            answer: "Chỉ định module phụ thuộc phải chạy trong một JVM độc lập."
+            explanation: "Sai: Tất cả các module trong đồ thị phụ thuộc được nạp và liên kết trong cùng một tiến trình JVM."
+          - id: "D"
+            answer: "Khai báo module cần đọc để truy cập API được export thích hợp."
+            explanation: "Đúng: `requires <tên_module>` cho biết module hiện tại phụ thuộc và được phép đọc các kiểu `public` nằm trong những package đã được module đích `exports`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Lệnh exports một package từ named module cho phép điều gì với module đọc nó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng reflection vào mọi private field của type trong package đó."
+            explanation: "Sai: `exports` chỉ cấp quyền truy cập cho các thành phần `public` (và `protected` với lớp con); muốn deep reflection vào thành phần `private` phải dùng `opens`."
+          - id: "B"
+            answer: "Tự động dùng mọi package không export của cùng module cung cấp."
+            explanation: "Sai: Mỗi chỉ thị `exports` chỉ mở đúng một package được chỉ định (không đệ quy cho subpackage hay các package khác trong cùng module)."
+          - id: "C"
+            answer: "Cho phép import các public type thuộc package được export."
+            explanation: "Đúng: Khi package được `exports`, mọi module có `requires` module chứa nó đều có thể biên dịch và sử dụng trực tiếp các class/interface `public` trong package đó."
+          - id: "D"
+            answer: "Truy cập tất cả class của package dù chúng không public."
+            explanation: "Sai: Các lớp package-private vẫn hoàn toàn bị che giấu đối với những module bên ngoài kể cả khi package đã được `exports`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Chỉ thị opens package trong module-info.java nhắm tới nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi module biên dịch import private type trực tiếp."
+            explanation: "Sai: `opens` không cho phép `import` hay truy cập kiểu lúc biên dịch (nếu chưa `exports` thì thậm chí `public` type cũng không compile-import được từ ngoài)."
+          - id: "B"
+            answer: "Biến tất cả method trong package thành public ở runtime."
+            explanation: "Sai: Modifier thực sự trong bytecode vẫn giữ nguyên; framework chỉ được phép gọi `setAccessible(true)` qua Reflection/VarHandles ở runtime."
+          - id: "C"
+            answer: "Yêu cầu các class trong package chỉ được tải từ classpath."
+            explanation: "Sai: `opens` là chỉ thị của named module trên module path, không đẩy class xuống classpath."
+          - id: "D"
+            answer: "Cho phép deep reflection ở runtime vào package được mở."
+            explanation: "Đúng: `opens <package>` cấp quyền cho các thư viện/framework (như DI, ORM, JSON serializer) truy cập reflection vào cả thành viên không `public` trong package đó ở runtime."
+        correctAnswerId: "D"
+      - index: 4
+        question: "requires transitive được dùng khi module A muốn gì đối với module đọc A?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho module đọc A đọc thêm module dependency được A truyền tiếp."
+            explanation: "Đúng: Khi chữ ký API công khai của A trả về hoặc nhận kiểu từ module B, A dùng `requires transitive B;` để mọi module đọc A tự động có quyền đọc B mà không cần khai báo lại."
+          - id: "B"
+            answer: "Bắt mọi module phụ thuộc A phải export tất cả package nội bộ."
+            explanation: "Sai: `requires transitive` chỉ lan truyền quyền đọc (implied readability) chứ không ép buộc các module khác phải export package của riêng chúng."
+          - id: "C"
+            answer: "Tự đóng gói bytecode của dependency vào runtime image của A."
+            explanation: "Sai: `requires transitive` là quan hệ liên kết trong module descriptor, không tự tạo artifact đóng gói runtime image."
+          - id: "D"
+            answer: "Bảo đảm dependency được nạp trên classpath thay vì module path."
+            explanation: "Sai: Named module không thể `requires` trực tiếp các lớp trên unnamed module/classpath; cả hai đều nằm trong hệ thống module."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Chỉ thị exports api.pkg to partner.mod mang ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cho phép các class trong cùng package gọi public API."
+            explanation: "Sai: Các lớp trong cùng package luôn nhìn thấy nhau mà không cần `exports`; từ khóa `to` dùng để giới hạn danh sách module bên ngoài được phép đọc."
+          - id: "B"
+            answer: "Chỉ export package đó cho các named module được nêu rõ."
+            explanation: "Đúng: Đây là qualified export: chỉ những module đích được liệt kê sau `to` (như `partner.mod`) mới được phép truy cập các `public` type trong `api.pkg`."
+          - id: "C"
+            answer: "Chỉ cấp quyền reflection tới private field của package đó."
+            explanation: "Sai: `exports ... to ...` vẫn là quyền truy cập API công khai lúc biên dịch và chạy; muốn mở reflection có giới hạn phải dùng `opens ... to ...`."
+          - id: "D"
+            answer: "Chỉ định package phải được đóng trong một module JDK chuẩn."
+            explanation: "Sai: Qualified export áp dụng cho bất kỳ named module nào trong ứng dụng hoặc thư viện, không riêng module JDK."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi consumer dùng ServiceLoader, chỉ thị uses trong module-info giúp làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký implementation của dịch vụ vào classpath của consumer."
+            explanation: "Sai: `uses` nằm ở phía module tiêu thụ dịch vụ để xin nạp qua `ServiceLoader`, không phải để đăng ký implementation."
+          - id: "B"
+            answer: "Export toàn bộ package chứa interface tới mọi module ngoài."
+            explanation: "Sai: `uses` không làm thay đổi trạng thái `exports` của bất kỳ package nào."
+          - id: "C"
+            answer: "Bắt consumer tạo một implementation bằng constructor phản chiếu."
+            explanation: "Sai: Consumer gọi `ServiceLoader.load(...)` chứ không tự khởi tạo implementation cụ thể bằng reflection thủ công."
+          - id: "D"
+            answer: "Khai báo module có nhu cầu sử dụng một giao diện dịch vụ."
+            explanation: "Đúng: `uses <ServiceInterface>` cho hệ thống module JPMS và `jlink` biết module này tra cứu service qua `ServiceLoader`, để bộ phân giải kết nối các module có `provides` tương ứng."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Một module cung cấp implementation cho ServiceLoader khai báo thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng requires transitive tới implementation của tất cả dịch vụ."
+            explanation: "Sai: `requires transitive` dùng để truyền tiếp quyền đọc module, không khai báo service provider cho `ServiceLoader`."
+          - id: "B"
+            answer: "Dùng opens module-info.java to ConsumerModule trong descriptor."
+            explanation: "Sai: Cú pháp `opens` chỉ nhận tên package chứ không nhận `module-info.java` và không thay thế cơ chế đăng ký service."
+          - id: "C"
+            answer: "Dùng exports implementation.pkg to java.base trong descriptor."
+            explanation: "Sai: Không cần `exports` package chứa lớp implementation ra ngoài nếu chỉ cung cấp qua `ServiceLoader`; JPMS tự cấp quyền khởi tạo cho `ServiceLoader` qua `provides`."
+          - id: "D"
+            answer: "Dùng provides ServiceType with ImplementationType trong descriptor."
+            explanation: "Đúng: `provides <ServiceType> with <ImplementationType>` công bố cài đặt dịch vụ chính thức trong `module-info.java` mà không cần `META-INF/services` và không cần export package chứa implementation."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Với class nằm trên classpath truyền thống, mô tả JPMS nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi JAR trên classpath tự trở thành một explicit named module."
+            explanation: "Sai: Explicit named module bắt buộc phải nằm trên module path và có `module-info.class`."
+          - id: "B"
+            answer: "Mọi package trên classpath mặc định được ẩn khỏi unnamed module."
+            explanation: "Sai: Unnamed module đọc được tất cả các module gốc mặc định và tự export mọi package của nó để giữ tương thích ngược với code classpath truyền thống."
+          - id: "C"
+            answer: "Class được đưa vào unnamed module của class loader tương ứng."
+            explanation: "Đúng: Toàn bộ các lớp/JAR nạp từ `--class-path` thuộc về unnamed module gắn với `ClassLoader` đó, giúp ứng dụng cũ tiếp tục chạy bình thường trên JDK mới."
+          - id: "D"
+            answer: "module-info.java của JDK tự thêm requires cho mọi classpath JAR."
+            explanation: "Sai: Các module JDK không phụ thuộc vào JAR ứng dụng trên classpath; ngược lại, named module thông thường cũng không đọc được unnamed module."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Đặt JAR thường không có module-info lên module path tạo ra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó bắt buộc trở thành unnamed module dù nằm trên module path."
+            explanation: "Sai: Unnamed module chỉ dành cho các lớp nạp từ classpath; JAR trên module path dù thiếu `module-info.class` vẫn có tên module."
+          - id: "B"
+            answer: "JAR có thể được xem là automatic module khi nằm trên module path."
+            explanation: "Đúng: JVM biến JAR đó thành automatic module với tên lấy từ thuộc tính `Automatic-Module-Name` trong `MANIFEST.MF` (hoặc suy ra từ tên file JAR), export toàn bộ package và đọc được các module khác."
+          - id: "C"
+            answer: "Nó tự chuyển bytecode thành explicit module descriptor khi build."
+            explanation: "Sai: Automatic module là cơ chế xử lý ở runtime/compile-time trên module path chứ không tự ghi thêm tệp `module-info.class` vào JAR."
+          - id: "D"
+            answer: "Nó bị Java launcher từ chối chỉ vì thiếu module-info.java."
+            explanation: "Sai: Automatic module được thiết kế chính để hỗ trợ lộ trình chuyển đổi dần lên JPMS khi thư viện bên thứ ba chưa có `module-info.java`."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Hai named module chứa cùng một package trong đồ thị module gây rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM tự trộn package và chọn class ở JAR có version cao hơn."
+            explanation: "Sai: JPMS không cho phép gộp package từ hai named module khác nhau (cấm split package) dù phiên bản class khác nhau."
+          - id: "B"
+            answer: "Split package có thể làm cấu hình JPMS không resolve hợp lệ."
+            explanation: "Đúng: Theo nguyên tắc tin cậy cấu hình của JPMS, mỗi package chỉ được thuộc về duy nhất một module trong cùng module layer; split package giữa hai module sẽ gây lỗi khởi động hoặc biên dịch."
+          - id: "C"
+            answer: "Module nào khai báo trước sẽ tự động export cả hai tập class."
+            explanation: "Sai: Trình phân giải module sẽ báo lỗi xung đột split package thay vì âm thầm chọn một module để export cả hai."
+          - id: "D"
+            answer: "Package được JVM gắn thành unnamed module để tránh xung đột."
+            explanation: "Sai: Các lớp trong named module không bị đẩy sang unnamed module để né split package."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Khi chạy ứng dụng dạng named module, tùy chọn nào chỉ định nơi tìm module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "--module-path khai báo các đường dẫn chứa module khi launch."
+            explanation: "Đúng: Tùy chọn `--module-path` (hoặc `-p`) chỉ định thư mục hoặc các tệp JAR/JMOD module để JVM phân giải đồ thị module cùng với `-m <module>/<main-class>`."
+          - id: "B"
+            answer: "--class-path tự biến mọi JAR vào explicit module của ứng dụng."
+            explanation: "Sai: Các JAR nằm trên `--class-path` luôn rơi vào unnamed module, không bao giờ trở thành explicit module."
+          - id: "C"
+            answer: "--source-path bắt runtime đọc module dependency từ source Java."
+            explanation: "Sai: `--source-path` là tùy chọn của trình biên dịch `javac` và `javadoc` để tìm tệp nguồn `.java`, không dùng để nạp module lúc chạy."
+          - id: "D"
+            answer: "--upgrade-path luôn thay thế module-info của tất cả thư viện."
+            explanation: "Sai: `--upgrade-module-path` chỉ dùng để thay thế các upgradeable module của JDK, không phải cờ khai báo đường dẫn module ứng dụng thông thường."
+        correctAnswerId: "A"
+      - index: 12
+        question: "requires static trong JPMS thể hiện loại phụ thuộc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phụ thuộc chỉ cần ở runtime, compiler không cần nhìn thấy API."
+            explanation: "Sai: Mô tả này ngược với `requires static`; lúc biên dịch bắt buộc phải có module này trên module path."
+          - id: "B"
+            answer: "Phụ thuộc được phép gọi private API mà không cần opens package."
+            explanation: "Sai: `requires static` là khai báo phụ thuộc tùy chọn (optional dependency), không hề cấp quyền phá vỡ đóng gói."
+          - id: "C"
+            answer: "Cần lúc biên dịch, nhưng module đó có thể vắng mặt lúc chạy."
+            explanation: "Đúng: `requires static` dùng cho các phụ thuộc tùy chọn (như annotation compile-time hoặc tích hợp thư viện tùy chọn): bắt buộc có khi compile, nhưng lúc runtime có thể có hoặc không."
+          - id: "D"
+            answer: "Phụ thuộc luôn được đóng vào custom runtime khi chạy jlink."
+            explanation: "Sai: Vì là phụ thuộc tùy chọn ở runtime, `jlink` không bắt buộc đưa module được `requires static` vào image nếu không được yêu cầu thêm."
+        correctAnswerId: "C"
+      - index: 13
+        question: "Một thư viện có public API cần được import bình thường và reflection vào private member; cấu hình nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ requires trong consumer là đủ để truy cập mọi private member."
+            explanation: "Sai: `requires` ở phía consumer không tự mở quyền deep reflection của module cung cấp."
+          - id: "B"
+            answer: "Chỉ opens package là đủ để compile import mọi public type."
+            explanation: "Sai: `opens` chỉ cho phép reflection lúc runtime chứ không cấp quyền truy cập lúc biên dịch nếu thiếu `exports`."
+          - id: "C"
+            answer: "Kết hợp exports cho import và opens cho deep reflection."
+            explanation: "Đúng: Trong `module-info.java`, cần khai báo cả `exports <pkg>` (cho truy cập kiểu `public` lúc compile/run) lẫn `opens <pkg>` (cho deep reflection vào thành phần không `public` lúc runtime)."
+          - id: "D"
+            answer: "Chỉ thêm library vào classpath sẽ sửa descriptor named module."
+            explanation: "Sai: Đưa vào classpath khiến thư viện nằm trong unnamed module chứ không chỉnh sửa descriptor của named module."
+        correctAnswerId: "C"
+      - index: 14
+        question: "Vì sao một named module không thể mặc định import mọi type từ module khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần đọc được module và package tương ứng phải được export."
+            explanation: "Đúng: JPMS kiểm soát truy cập theo hai điều kiện đồng thời: module nguồn phải đọc được module đích (`requires`) và package chứa type đó phải được module đích `exports`."
+          - id: "B"
+            answer: "Một named module bắt buộc nạp mọi package qua ServiceLoader."
+            explanation: "Sai: `ServiceLoader` chỉ dùng cho cơ chế mở rộng dịch vụ lỏng lẻo; hầu hết API thông thường được dùng trực tiếp qua `requires` và `exports`."
+          - id: "C"
+            answer: "JPMS chỉ cho phép public type nằm trong java.base được import."
+            explanation: "Sai: Có thể import public type từ bất kỳ module nào miễn là khai báo `requires` và module kia `exports` package tương ứng."
+          - id: "D"
+            answer: "Mọi method của module khác đều phải gọi bằng reflection."
+            explanation: "Sai: Khi đã `requires` và `exports` hợp lệ, các lời gọi phương thức `public` được biên dịch và gọi trực tiếp bình thường."
+        correctAnswerId: "A"
+      - index: 15
+        question: "Khi jdeps phân tích phụ thuộc bytecode, giới hạn nào cần ghi nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "jdeps tự chạy toàn bộ test nên tìm được mọi dependency động."
+            explanation: "Sai: `jdeps` là công cụ phân tích tĩnh (static analysis) trên bytecode các tệp `.class`/JAR chứ không thực thi ứng dụng hay test."
+          - id: "B"
+            answer: "Không tự tìm đủ các dependency chỉ được tải bằng reflection."
+            explanation: "Đúng: Vì chỉ quét tham chiếu tĩnh trong constant pool/bytecode, `jdeps` có thể bỏ sót các lớp/module chỉ nạp động lúc chạy qua `Class.forName`, `ServiceLoader` hoặc tên lớp đọc từ cấu hình."
+          - id: "C"
+            answer: "jdeps tự tải các ServiceLoader provider lúc phân tích mã."
+            explanation: "Sai: `jdeps` không khởi chạy `ServiceLoader` để phát hiện toàn bộ các provider đóng gói động bên ngoài danh sách tham chiếu tĩnh."
+          - id: "D"
+            answer: "jdeps thay thế được kiểm thử runtime của tất cả plugin."
+            explanation: "Sai: Sau khi dùng `jdeps` để ước lượng danh sách module, vẫn phải chạy kiểm thử tích hợp/runtime thực tế trên image tạo ra."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Đóng gói runtime gọn với jlink và jdeps --print-module-deps"
+    questions:
+      - index: 0
+        question: "jlink dùng để tạo loại artifact nào từ các module đã chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Uber JAR chứa tất cả class ứng dụng đã được làm phẳng."
+            explanation: "Sai: Uber/fat JAR gom class vào một tệp `.jar` và vẫn cần JRE/JDK bên ngoài để chạy, không phải sản phẩm của `jlink`."
+          - id: "B"
+            answer: "Tệp bytecode duy nhất không cần thư viện native của JVM."
+            explanation: "Sai: `jlink` tạo thư mục runtime image hoàn chỉnh bao gồm cả JVM/native libraries tối giản cho các module đã chọn."
+          - id: "C"
+            answer: "File cài đặt hệ điều hành có giao diện đồ họa tùy chọn."
+            explanation: "Sai: Công cụ đóng gói trình cài đặt OS (.msi, .deb, .dmg) là `jpackage`, còn `jlink` tạo custom runtime image."
+          - id: "D"
+            answer: "Runtime image gồm các module Java cần chạy ứng dụng."
+            explanation: "Đúng: `jlink` liên kết đúng tập module JDK (và module ứng dụng nếu có) cần thiết để tạo một Java runtime image gọn nhẹ, khép kín."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi phân phối runtime image do jlink tạo ra, điểm tương thích nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Image luôn chạy được trên mọi OS nếu bytecode hợp lệ."
+            explanation: "Sai: Runtime image chứa các tệp thực thi `java` và thư viện động native (`.dll`, `.so`, `.dylib`) của JVM nên không thể chạy chéo hệ điều hành/kiến trúc CPU."
+          - id: "B"
+            answer: "Image bắt buộc có compiler javac để chạy ứng dụng."
+            explanation: "Sai: Để chạy ứng dụng Java đã biên dịch không cần module `jdk.compiler` (`javac`), và người ta thường loại bỏ nó để giảm kích thước image."
+          - id: "C"
+            answer: "Image chỉ chứa module của ứng dụng, không có module JDK."
+            explanation: "Sai: Ngược lại, mọi runtime image tối thiểu đều phải bao gồm các module JDK cần thiết (bắt đầu từ `java.base`)."
+          - id: "D"
+            answer: "Image thường gắn với hệ điều hành và kiến trúc đích."
+            explanation: "Đúng: Vì đóng gói kèm JVM và thư viện native tương ứng, `jlink` phải tạo image khớp với OS và kiến trúc CPU (ví dụ Linux x64, Linux arm64, Windows x64) nơi triển khai."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Điều gì cần lưu ý khi muốn đưa automatic module vào image của jlink?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "jlink từ chối liên kết trực tiếp JAR thuộc loại automatic module."
+            explanation: "Đúng: `jlink` yêu cầu các module liên kết phải là explicit module (có `module-info.class`) để bảo đảm đồ thị phụ thuộc đóng kín; muốn đóng gói ứng dụng dùng thư viện classpath/automatic module, ta thường tạo runtime image chỉ gồm các module JDK cần thiết rồi chạy JAR qua `-cp`."
+          - id: "B"
+            answer: "jlink tự sinh module-info đầy đủ và liên kết không cần kiểm tra."
+            explanation: "Sai: `jlink` không tự động sinh `module-info.class` cho các automatic module để nhúng vào image."
+          - id: "C"
+            answer: "Automatic module được đưa vào image bất kể tùy chọn --add-modules."
+            explanation: "Sai: Nếu truyền automatic module vào `jlink --add-modules`, công cụ sẽ báo lỗi từ chối liên kết."
+          - id: "D"
+            answer: "Chỉ cần đổi đuôi JAR thành JMOD là module đã explicit."
+            explanation: "Sai: Đổi phần mở rộng tên tệp không tạo ra tệp `module-info.class` hợp lệ hay định dạng JMOD chuẩn."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong jlink, tùy chọn --add-modules dùng để chỉ định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các package cần cho phép reflection từ mọi module ở runtime."
+            explanation: "Sai: Cờ cho phép deep reflection ở runtime là `--add-opens` của lệnh `java`, không phải `--add-modules` của `jlink`."
+          - id: "B"
+            answer: "Các thư mục chứa file nguồn dùng để javac biên dịch lại."
+            explanation: "Sai: `jlink` làm việc với các module đã biên dịch (JMOD/modular JAR), không biên dịch mã nguồn Java."
+          - id: "C"
+            answer: "Module gốc cần đưa vào image cùng dependency cần thiết."
+            explanation: "Đúng: `--add-modules` liệt kê các root module (ví dụ `java.base,java.sql,app.core`); `jlink` sẽ phân giải và đưa cả chúng lẫn toàn bộ các module phụ thuộc bắc cầu vào image."
+          - id: "D"
+            answer: "Các ServiceLoader provider phải được chạy lúc tạo image."
+            explanation: "Sai: Service binding trong `jlink` được điều khiển bởi `--bind-services` (nếu muốn tự động kéo các provider), không thực thi code provider lúc build."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Tùy chọn --launcher của jlink đáp ứng mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo module-info.java cho JAR vẫn nằm trên classpath."
+            explanation: "Sai: Công cụ sinh khung `module-info.java` cho JAR cũ là `jdeps --generate-module-info`, không phải `jlink --launcher`."
+          - id: "B"
+            answer: "Tạo bản sao portable của launcher cho mọi hệ điều hành."
+            explanation: "Sai: Script/tệp khởi chạy do `--launcher` tạo ra phù hợp với hệ điều hành đích của runtime image đó (shell script trên Linux/macOS hoặc `.bat` trên Windows)."
+          - id: "C"
+            answer: "Sinh lệnh chạy main class của module trong image."
+            explanation: "Đúng: `--launcher <tên_lệnh>=<module>/<mainClass>` tạo sẵn script khởi chạy trong thư mục `bin/` của runtime image để chạy thẳng ứng dụng mà không phải gõ lại `java -m ...`."
+          - id: "D"
+            answer: "Tạo bản ghi dependency động trong lần đầu ứng dụng chạy."
+            explanation: "Sai: `--launcher` chỉ là wrapper script gọi `java` với module chính đã chỉ định, không theo dõi dependency động."
+        correctAnswerId: "C"
+      - index: 5
+        question: "jdeps với --print-module-deps hỗ trợ công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liệt kê dependency module để cân nhắc cấu hình jlink."
+            explanation: "Đúng: `jdeps --print-module-deps` xuất ra danh sách các module JDK phân tách bằng dấu phẩy mà ứng dụng/JAR phụ thuộc tĩnh, rất tiện truyền vào `jlink --add-modules` (kèm rà soát thêm các module nạp động)."
+          - id: "B"
+            answer: "Chạy reflection test rồi xác nhận toàn bộ service binding."
+            explanation: "Sai: `jdeps` là công cụ phân tích tĩnh, không chạy test reflection hay kiểm chứng binding runtime."
+          - id: "C"
+            answer: "Tự chuyển classpath JAR thành named module có descriptor."
+            explanation: "Sai: `--print-module-deps` chỉ in tên các module phụ thuộc ra stdout chứ không chỉnh sửa JAR."
+          - id: "D"
+            answer: "Thay thế việc biên dịch lại mã nguồn khi nâng phiên bản."
+            explanation: "Sai: `jdeps` phân tích phụ thuộc bytecode có sẵn chứ không biên dịch hay nâng cấp mã nguồn."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "JShell, Multi-Release JAR, private interface method và ProcessHandle"
+    questions:
+      - index: 0
+        question: "JShell hỗ trợ hoạt động phát triển nào thuận tiện nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng gói các module Java thành image runtime nhỏ theo yêu cầu."
+            explanation: "Sai: Đóng gói runtime image là nhiệm vụ của `jlink`, không phải JShell."
+          - id: "B"
+            answer: "Thử snippet Java qua phiên tương tác không cần class main."
+            explanation: "Đúng: JShell là công cụ REPL (Read-Eval-Print Loop) đi kèm từ JDK 9, cho phép gõ và đánh giá ngay các biểu thức, câu lệnh, hàm hay lớp thử nghiệm mà không cần tạo boilerplate `class` và `main`."
+          - id: "C"
+            answer: "Tự đổi runtime JDK để phù hợp bytecode của mọi project."
+            explanation: "Sai: JShell chạy trên chính JDK đang cài đặt chứa nó, không tự chuyển đổi phiên bản JDK khác."
+          - id: "D"
+            answer: "Kiểm thử tải tự động với cùng ngữ cảnh của production service."
+            explanation: "Sai: JShell là môi trường tương tác thử nghiệm nhanh cho lập trình viên, không phải công cụ load testing cho production."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong JShell, lệnh /vars giúp người dùng quan sát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách tất cả biến môi trường của tiến trình JVM chủ."
+            explanation: "Sai: Biến môi trường hệ điều hành đọc qua `System.getenv()`, còn `/vars` chỉ liệt kê các biến JShell."
+          - id: "B"
+            answer: "Xem biến được khai báo trong phiên JShell hiện tại."
+            explanation: "Đúng: Lệnh `/vars` hiển thị tên, kiểu dữ liệu và giá trị hiện tại của các biến đã khai báo hoặc biến tạm (`$1`, `$2`...) trong phiên làm việc JShell."
+          - id: "C"
+            answer: "Các field private của mọi class nằm trên module path."
+            explanation: "Sai: `/vars` không quét hay phơi bày các `private` field của mọi lớp trên module path."
+          - id: "D"
+            answer: "Danh sách file thuộc tính mà chương trình tự động đọc."
+            explanation: "Sai: Lệnh `/vars` chỉ quản lý biến trong phiên REPL chứ không liệt kê tệp cấu hình."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong JShell, lệnh /reset có tác dụng nào lên session?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi toàn bộ snippet hiện tại thành JAR chạy độc lập."
+            explanation: "Sai: JShell không có lệnh đóng gói session thành tệp JAR thực thi."
+          - id: "B"
+            answer: "Đổi mọi biến đã nhập về null nhưng giữ method và import."
+            explanation: "Sai: `/reset` xóa sạch toàn bộ trạng thái định nghĩa trong session (biến, phương thức, lớp, import về lại mặc định) chứ không giữ lại method."
+          - id: "C"
+            answer: "Xóa trạng thái snippet để bắt đầu lại phiên JShell."
+            explanation: "Đúng: `/reset` đặt lại toàn bộ trạng thái thực thi và mọi snippet đã nhập trong phiên JShell hiện tại về trạng thái sạch ban đầu."
+          - id: "D"
+            answer: "Xóa cache module của hệ điều hành rồi khởi động JVM."
+            explanation: "Sai: Lệnh này chỉ tác động bên trong phiên JShell đang mở, không chạm vào cấu hình module của hệ điều hành."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Lệnh /save trong JShell được dùng cho nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu một runtime image tùy biến giống công cụ jlink."
+            explanation: "Sai: `/save` xuất mã nguồn/snippet văn bản ra tệp, không tạo runtime image nhị phân."
+          - id: "B"
+            answer: "Tạo file class đã ký số và cài vào module path."
+            explanation: "Sai: JShell không biên dịch xuất file `.class` đã ký số ra module path qua `/save`."
+          - id: "C"
+            answer: "Lưu heap dump của JVM khi đoạn snippet gặp exception."
+            explanation: "Sai: Heap dump được xuất bằng `jcmd` hoặc `jmap`, không phải lệnh `/save` của JShell."
+          - id: "D"
+            answer: "Lưu các snippet của phiên vào file để tái sử dụng."
+            explanation: "Đúng: Lệnh `/save <tên_tệp>` (hoặc `/save -all`, `/save -history`) lưu các câu lệnh/snippet trong phiên JShell ra tệp văn bản để sau này nạp lại bằng `/open`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Muốn JShell thử một API trong JAR bên ngoài, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt JAR vào thư mục chứa file javac.exe là đủ."
+            explanation: "Sai: Thư mục `bin` của JDK chứa công cụ thực thi, không tự động nạp các tệp JAR đặt thêm vào classpath của JShell."
+          - id: "B"
+            answer: "Cung cấp dependency trên classpath cho phiên JShell."
+            explanation: "Đúng: Có thể khởi chạy `jshell --class-path path/to/lib.jar` (hoặc dùng `/env -class-path ...` ngay trong phiên) để `import` và thử nghiệm API từ thư viện bên ngoài."
+          - id: "C"
+            answer: "Chỉ gọi /reset để JShell tự tìm dependency trên mạng."
+            explanation: "Sai: JShell không tự động tải dependency từ Maven Central hay mạng khi gọi `/reset`."
+          - id: "D"
+            answer: "Tạo một Package-private class để thay toàn bộ JAR."
+            explanation: "Sai: Việc tự tạo lớp giả không giúp thử nghiệm API thực tế nằm trong tệp JAR thư viện ngoài."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Vì sao không nên dùng JShell session thay thế bộ kiểm thử hồi quy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JShell chỉ hỗ trợ cú pháp Java 9 mà không chạy được code mới."
+            explanation: "Sai: JShell cập nhật theo từng phiên bản JDK (hỗ trợ đầy đủ cú pháp của JDK hiện tại đang chạy), nhưng bản chất nó là công cụ thử nghiệm thủ công."
+          - id: "B"
+            answer: "Mọi snippet bắt buộc chạy dưới Java compiler của môi trường CI."
+            explanation: "Sai: Không có quy định bắt buộc snippet JShell phải chạy qua CI; vấn đề là JShell thiếu cấu trúc assertion và tự động hóa của test suite."
+          - id: "C"
+            answer: "JShell luôn ghi lại đầy đủ input và assertion trong JAR test."
+            explanation: "Sai: JShell không tự tạo tệp JAR test có assertion tự động."
+          - id: "D"
+            answer: "Snippet trong JShell không thay được kiểm thử hồi quy ứng dụng."
+            explanation: "Đúng: Phiên JShell chỉ phù hợp để thăm dò và thử nghiệm nhanh cục bộ; nó không cung cấp bộ kiểm thử tự động có assertion, mock, báo cáo pass/fail lặp lại ổn định trong CI như JUnit."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để kích hoạt khả năng multi-release JAR, manifest cần metadata nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo Multi-Release: true trong manifest của JAR."
+            explanation: "Đúng: Theo JEP 238, `META-INF/MANIFEST.MF` phải có thuộc tính `Multi-Release: true` thì JVM và các công cụ JDK mới kích hoạt cơ chế tìm class theo phiên bản trong `META-INF/versions/`."
+          - id: "B"
+            answer: "Khai báo Automatic-Module-Name: true cho mọi class versioned."
+            explanation: "Sai: `Automatic-Module-Name` nhận tên module hợp lệ (ví dụ `com.example.lib`) chứ không phải giá trị boolean kích hoạt Multi-Release JAR."
+          - id: "C"
+            answer: "Khai báo Class-Path: 9 để runtime tự thay bytecode gốc."
+            explanation: "Sai: `Class-Path` trong manifest dùng để trỏ tới các tệp JAR phụ thuộc khác chứ không bật tính năng đa phiên bản."
+          - id: "D"
+            answer: "Khai báo Sealed: false rồi JVM tự chọn mọi version class."
+            explanation: "Sai: `Sealed` trong manifest dùng để khóa gói (package sealing), không liên quan đến Multi-Release JAR."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Trong multi-release JAR, lớp dành riêng cho Java 9 thường đặt ở vị trí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bên dưới META-INF/versions/9 theo tên package tương ứng."
+            explanation: "Đúng: Trong Multi-Release JAR, các class biên dịch riêng cho Java 9 trở lên được đặt dưới `META-INF/versions/9/<tên/package/Class>.class`."
+          - id: "B"
+            answer: "Bên dưới META-INF/services/9 và nạp qua ServiceLoader."
+            explanation: "Sai: `META-INF/services/` là thư mục chứa tệp cấu hình tên lớp cung cấp dịch vụ cho `ServiceLoader`, không phải nơi lưu class đa phiên bản."
+          - id: "C"
+            answer: "Bên dưới module-info.java/versions/9 rồi tự biên dịch."
+            explanation: "Sai: `module-info.java` là tệp nguồn chứ không phải thư mục trong JAR, và JVM không tự biên dịch tệp nguồn khi nạp JAR."
+          - id: "D"
+            answer: "Bên dưới root/9/classes và nạp bằng extension classloader."
+            explanation: "Sai: Extension mechanism cũ đã bị loại bỏ ở Java 9 và đường dẫn chuẩn là `META-INF/versions/<N>/`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Private method trong Java interface từ Java 9 chủ yếu giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho implementer gọi private method như public API mặc định."
+            explanation: "Sai: Đã là `private` trong interface thì cả lớp cài đặt (implementer) lẫn caller bên ngoài đều không gọi được trực tiếp."
+          - id: "B"
+            answer: "Thay thế mọi method abstract bằng instance method của Object."
+            explanation: "Sai: Private method chỉ là hàm phụ trợ nội bộ trong interface, không thay thế các phương thức trừu tượng hay phương thức của `Object`."
+          - id: "C"
+            answer: "Tái dùng logic riêng của interface giữa default và static method."
+            explanation: "Đúng: Từ Java 9, interface hỗ trợ `private` (và `private static`) method để tách và tái sử dụng mã dùng chung giữa các `default` method hoặc `static` method mà không làm lộ ra API công khai."
+          - id: "D"
+            answer: "Biến interface thành class chứa instance field mutable."
+            explanation: "Sai: Interface trong Java vẫn chỉ cho phép hằng số `public static final`, không thể chứa instance field trạng thái mutable."
+        correctAnswerId: "C"
+      - index: 9
+        question: "API nào từ Java 9 giúp lấy handle của tiến trình Java hiện tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Runtime.getRuntime().handle() lấy ProcessHandle khi cần."
+            explanation: "Sai: `java.lang.Runtime` không có phương thức `handle()`."
+          - id: "B"
+            answer: "ProcessHandle.current() lấy handle tiến trình hiện tại."
+            explanation: "Đúng: Giao diện `java.lang.ProcessHandle` (thêm ở Java 9) cung cấp phương thức tĩnh `ProcessHandle.current()` trả về handle của tiến trình JVM đang chạy (lấy `pid()`, `info()`, `children()`, ...)."
+          - id: "C"
+            answer: "ProcessBuilder.current() trả ProcessHandle của JVM đang chạy."
+            explanation: "Sai: `ProcessBuilder` dùng để cấu hình và khởi chạy tiến trình con mới, không có phương thức `current()`."
+          - id: "D"
+            answer: "Thread.currentThread().toHandle() trả handle của tiến trình."
+            explanation: "Sai: `Thread` không có phương thức `toHandle()` để chuyển thành `ProcessHandle`."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Collection factory bất biến: List.of, Set.of và Map.of"
+    questions:
+      - index: 0
+        question: "Lời gọi List.of tạo collection có hợp đồng thay đổi phần tử thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép set nhưng từ chối add và remove với mọi kiểu phần tử."
+            explanation: "Sai: Các collection trả về từ `List.of(...)` là unmodifiable hoàn toàn; cả `set`, `add`, `remove`, `replaceAll`, `sort` đều ném `UnsupportedOperationException`."
+          - id: "B"
+            answer: "Cho phép add nếu kích thước mới vẫn dưới giới hạn mặc định."
+            explanation: "Sai: `List.of` tạo danh sách kích thước cố định không thể chỉnh sửa, không cho phép `add` bất kể số lượng phần tử."
+          - id: "C"
+            answer: "Cho phép sửa list sau khi chuyển sang Iterator từ nguồn."
+            explanation: "Sai: Gọi `iterator.remove()` hoặc `listIterator.set(...)` trên `List.of` cũng ném `UnsupportedOperationException`."
+          - id: "D"
+            answer: "Không hỗ trợ thao tác thêm, xóa hay thay phần tử qua List."
+            explanation: "Đúng: `List.of(...)` trả về một `List` bất biến về cấu trúc (unmodifiable): mọi thao tác biến đổi phần tử (`add`, `remove`, `set`, `clear`...) đều ném `UnsupportedOperationException`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Điều gì xảy ra khi truyền một phần tử null vào List.of?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo list hợp lệ rồi bỏ phần tử null khi bắt đầu duyệt."
+            explanation: "Sai: `List.of` từ chối phần tử `null` ngay tại thời điểm khởi tạo (fail-fast), không âm thầm loại bỏ sau đó."
+          - id: "B"
+            answer: "Ném NullPointerException khi tạo list với phần tử null."
+            explanation: "Đúng: Các factory bất biến từ Java 9 (`List.of`, `Set.of`, `Map.of`, `Map.ofEntries`) đều không cho phép `null` (phần tử, khóa hay giá trị) và ném `NullPointerException` ngay khi gọi."
+          - id: "C"
+            answer: "Thay null bằng Optional.empty trước khi trả về danh sách."
+            explanation: "Sai: Factory không bao giờ tự thay đổi kiểu hoặc giá trị phần tử sang `Optional.empty()`."
+          - id: "D"
+            answer: "Trả một list chỉ chứa phần tử null và không thể sửa."
+            explanation: "Sai: `Arrays.asList((Object) null)` chấp nhận `null`, nhưng `List.of` thì hoàn toàn cấm `null`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Set.of nhận các phần tử trùng nhau theo equals sẽ xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ bản đầu và bỏ các phần tử trùng một cách im lặng."
+            explanation: "Sai: Khác với `new HashSet<>(Arrays.asList(...))` vốn âm thầm bỏ qua phần tử trùng, `Set.of` coi đây là lỗi dữ liệu đầu vào của người gọi."
+          - id: "B"
+            answer: "Giữ bản cuối và ghi đè các phần tử có cùng hashCode."
+            explanation: "Sai: `Set.of` không ghi đè im lặng mà báo lỗi ngay lúc tạo."
+          - id: "C"
+            answer: "Ném IllegalArgumentException trong lúc tạo tập hợp."
+            explanation: "Đúng: Theo đặc tả của `Set.of(...)`, nếu có hai đối số truyền vào bằng nhau theo `equals`, phương thức ném `IllegalArgumentException` (duplicate element)."
+          - id: "D"
+            answer: "Chuyển thành List để bảo toàn tất cả phần tử lặp."
+            explanation: "Sai: Kiểu trả về của `Set.of` luôn là `Set`, không tự đổi sang `List`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Map.of nhận hai entry có cùng key theo equals; kết quả nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ value cuối với cùng key như thao tác Map.put."
+            explanation: "Sai: `Map.of` và `Map.ofEntries` không ghi đè âm thầm như `HashMap.put`; chúng từ chối khóa trùng ngay khi khởi tạo."
+          - id: "B"
+            answer: "Giữ value đầu và loại entry sau khi khởi tạo."
+            explanation: "Sai: Không có hành vi giữ entry đầu và bỏ qua entry trùng phía sau."
+          - id: "C"
+            answer: "Tạo hai entry khác nhau nếu giá trị value không trùng."
+            explanation: "Sai: Một `Map` không thể chứa hai ánh xạ cho cùng một key theo `equals`."
+          - id: "D"
+            answer: "Ném IllegalArgumentException vì key được đưa vào trùng."
+            explanation: "Đúng: Cả `Map.of(...)` lẫn `Map.ofEntries(...)` đều ném `IllegalArgumentException` ngay lúc khởi tạo nếu phát hiện khóa bị trùng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi dùng List.of với các phần tử khác nhau, đặc tính thứ tự nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List tự sắp xếp phần tử theo thứ tự tự nhiên nếu có."
+            explanation: "Sai: `List` giữ thứ tự vị trí theo chỉ số (positional order), không tự sắp xếp lại giá trị."
+          - id: "B"
+            answer: "List phát lại thứ tự tùy theo hashCode của phần tử."
+            explanation: "Sai: Chỉ `Set.of` và `Map.of` mới có thứ tự duyệt ngẫu nhiên hóa, còn `List.of` luôn giữ đúng thứ tự đối số."
+          - id: "C"
+            answer: "List bỏ thứ tự khi Iterator được dùng để duyệt."
+            explanation: "Sai: `Iterator` của `List.of` luôn duyệt tuần tự từ chỉ số 0 đến `size() - 1`."
+          - id: "D"
+            answer: "List giữ thứ tự phần tử theo thứ tự đối số truyền vào."
+            explanation: "Đúng: `List.of(e1, e2, ...)` bảo toàn đúng thứ tự vị trí của các phần tử theo thứ tự đối số được truyền vào."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Tại sao không nên dựa vào thứ tự duyệt của Set.of?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự lặp không được API bảo đảm ổn định."
+            explanation: "Đúng: Đặc tả `Set.of` (và `Map.of`) nêu rõ thứ tự duyệt không được bảo đảm và thậm chí được cố ý đảo ngẫu nhiên theo mỗi lần chạy JVM để tránh code phụ thuộc ngầm vào thứ tự."
+          - id: "B"
+            answer: "Set.of cam kết thứ tự chèn giống LinkedHashSet."
+            explanation: "Sai: `Set.of` hoàn toàn không cam kết thứ tự chèn như `LinkedHashSet` (nếu cần thứ tự chèn bất biến có thể dùng `Collections.unmodifiableSet(new LinkedHashSet<>(...))`)."
+          - id: "C"
+            answer: "Set.of luôn sắp xếp theo Comparable của phần tử."
+            explanation: "Sai: `Set.of` không phải `SortedSet` và không yêu cầu phần tử triển khai `Comparable`."
+          - id: "D"
+            answer: "Set.of cam kết thứ tự tăng dần của hashCode."
+            explanation: "Sai: Thứ tự lưu trữ bảng băm nội bộ còn bị trộn bởi salt ngẫu nhiên mỗi lượt khởi chạy JVM chứ không tăng dần theo `hashCode`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Cần tạo immutable-map factory với số entry nhiều hơn overload Map.of; nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Map.ofEntries nhận các Map.entry để tạo map nhiều cặp."
+            explanation: "Đúng: `Map.of` chỉ có overload tối đa 10 cặp key-value; khi có nhiều hơn, ta dùng `Map.ofEntries(Map.entry(k1, v1), ...)` nhận varargs với số lượng cặp không giới hạn."
+          - id: "B"
+            answer: "Map.of cho phép truyền vô hạn key-value qua varargs."
+            explanation: "Sai: `Map.of` chỉ cung cấp các overload từ 0 đến 10 cặp key-value do vấn đề an toàn kiểu của cặp xen kẽ."
+          - id: "C"
+            answer: "Map.putAll tạo map không thể sửa từ mọi nguồn đầu vào."
+            explanation: "Sai: `putAll` là phương thức instance để chép dữ liệu vào một `Map` có thể sửa đổi (mutable), không phải factory tạo immutable map."
+          - id: "D"
+            answer: "Collections.singletonMap nhận danh sách entry tùy ý."
+            explanation: "Sai: `Collections.singletonMap(k, v)` chỉ tạo một map bất biến chứa đúng duy nhất 1 cặp khóa-giá trị."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Vì sao List.of chứa một object mutable không tạo bất biến sâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Factory tự chuyển object mutable thành bản sao immutable."
+            explanation: "Sai: `List.of` chỉ lưu tham chiếu tới các đối tượng được truyền vào mà không biến đổi kiểu hay nội dung của chúng."
+          - id: "B"
+            answer: "Tất cả field của object bị chuyển final khi đưa vào list."
+            explanation: "Sai: Java không thể thay đổi modifier `final` của các field trên một đối tượng lúc chạy."
+          - id: "C"
+            answer: "Tham chiếu phần tử giữ nguyên nên trạng thái object vẫn có thể đổi."
+            explanation: "Đúng: `List.of` chỉ bảo đảm tính bất biến nông (shallow immutability) của cấu trúc danh sách; nếu phần tử là đối tượng mutable (như `StringBuilder` hoặc `List` khác), trạng thái bên trong nó vẫn có thể bị thay đổi."
+          - id: "D"
+            answer: "JVM tạo deep copy cho từng phần tử và đóng băng trạng thái."
+            explanation: "Sai: JVM không thực hiện deep clone hay đóng băng trạng thái nội tại của các phần tử khi gọi `List.of`."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Mở rộng Stream và Optional API từ Java 9"
+    questions:
+      - index: 0
+        question: "Với Stream đã có encounter order, takeWhile(predicate) thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc tất cả phần tử thỏa điều kiện, kể cả sau phần tử không đạt."
+            explanation: "Sai: Hành vi giữ mọi phần tử thỏa điều kiện trên toàn bộ luồng là của `filter`, không phải `takeWhile`."
+          - id: "B"
+            answer: "Lấy hậu tố bắt đầu từ phần tử đầu tiên không thỏa điều kiện."
+            explanation: "Sai: Lấy phần còn lại từ phần tử đầu tiên không thỏa điều kiện là hành vi của `dropWhile`, ngược lại với `takeWhile`."
+          - id: "C"
+            answer: "Lấy tối đa một phần tử thỏa predicate rồi kết thúc Stream."
+            explanation: "Sai: `takeWhile` tiếp tục lấy cho tới khi gặp phần tử đầu tiên làm predicate trả về `false`, có thể nhiều hơn một phần tử."
+          - id: "D"
+            answer: "Lấy prefix liên tục cho đến phần tử đầu không thỏa predicate."
+            explanation: "Đúng: Trên Stream có thứ tự, `takeWhile(predicate)` phát các phần tử từ đầu luồng khi `predicate` còn đúng và dừng hẳn ngay tại phần tử đầu tiên không thỏa điều kiện."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với Stream có thứ tự, dropWhile(predicate) xử lý phần đầu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại mọi phần tử thỏa điều kiện dù xuất hiện sau phần tử sai."
+            explanation: "Sai: Loại tất cả phần tử thỏa điều kiện trên toàn luồng là `filter(predicate.negate())`; `dropWhile` chỉ bỏ phần đầu liên tiếp."
+          - id: "B"
+            answer: "Chỉ giữ prefix thỏa điều kiện rồi loại những phần tử sau."
+            explanation: "Sai: Giữ prefix thỏa điều kiện rồi dừng là hành vi của `takeWhile`."
+          - id: "C"
+            answer: "Bỏ prefix liên tục đang thỏa điều kiện rồi giữ phần còn lại."
+            explanation: "Đúng: Trên Stream có thứ tự, `dropWhile(predicate)` bỏ qua các phần tử liên tiếp từ đầu còn thỏa `predicate`, rồi giữ lại toàn bộ các phần tử từ vị trí đầu tiên không thỏa trở đi."
+          - id: "D"
+            answer: "Sắp phần tử không thỏa lên trước rồi mới tạo Stream kết quả."
+            explanation: "Sai: `dropWhile` không sắp xếp lại phần tử mà giữ nguyên thứ tự gốc của phần hậu tố còn lại."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Stream.ofNullable(x) cho kết quả nào khi x là null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo Stream có đúng một phần tử mang giá trị null."
+            explanation: "Sai: Tạo Stream chứa 1 phần tử `null` là hành vi của `Stream.of(x)` (với 1 phần tử kiểu tham chiếu), dễ gây NPE về sau; `ofNullable` được sinh ra để tránh điều này."
+          - id: "B"
+            answer: "Tạo một Stream rỗng không chứa phần tử nào."
+            explanation: "Đúng: `Stream.ofNullable(x)` trả về `Stream.empty()` nếu `x == null`, và `Stream.of(x)` (1 phần tử) nếu `x != null`, rất tiện khi dùng trong `flatMap`."
+          - id: "C"
+            answer: "Ném IllegalArgumentException vì Stream cấm mọi null."
+            explanation: "Sai: Stream không ném `IllegalArgumentException` ở `ofNullable(null)` mà trả về luồng rỗng một cách an toàn."
+          - id: "D"
+            answer: "Chuyển null thành Optional.empty làm phần tử Stream."
+            explanation: "Sai: `Stream.ofNullable(T)` trả về `Stream<T>`, không phải `Stream<Optional<T>>`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Phiên bản Stream.iterate(seed, hasNext, next) có ích trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chạy mọi bước trên thread riêng bằng ForkJoinPool."
+            explanation: "Sai: `Stream.iterate` sinh luồng tuần tự theo trạng thái trước đó, không tự chạy từng bước trên các thread riêng của `ForkJoinPool`."
+          - id: "B"
+            answer: "Sinh Stream với điều kiện dừng được kiểm tra theo bước."
+            explanation: "Đúng: Overload 3 tham số `Stream.iterate(seed, hasNext, next)` hoạt động tương tự vòng lặp `for (T i = seed; hasNext.test(i); i = next.apply(i))`, giúp kết thúc luồng sạch sẽ mà không cần `.limit()` hay `.takeWhile()`."
+          - id: "C"
+            answer: "Tự dừng ngay khi tập dữ liệu đầu vào gặp giá trị null."
+            explanation: "Sai: Nó chỉ dừng khi `hasNext.test(current)` trả về `false`."
+          - id: "D"
+            answer: "Chỉ cho phép tạo một phần tử từ seed rồi kết thúc."
+            explanation: "Sai: Số lượng phần tử sinh ra phụ thuộc hoàn toàn vào vị từ `hasNext`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Optional.ifPresentOrElse nhận hai nhánh để xử lý trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có giá trị chạy Runnable, rỗng chạy Consumer."
+            explanation: "Sai: Thứ tự tham số bị đảo ngược; khi có giá trị mới có đối số để truyền cho `Consumer`, còn khi rỗng không có giá trị nên dùng `Runnable`."
+          - id: "B"
+            answer: "Luôn chạy cả hai callback nhưng trả về kết quả khác."
+            explanation: "Sai: `ifPresentOrElse` có kiểu trả về `void` và chỉ thực thi đúng một trong hai nhánh tùy trạng thái hiện diện giá trị."
+          - id: "C"
+            answer: "Có giá trị chạy Consumer, rỗng chạy Runnable."
+            explanation: "Đúng: `ifPresentOrElse(Consumer<? super T> action, Runnable emptyAction)` gọi `action.accept(value)` nếu `Optional` có giá trị, ngược lại gọi `emptyAction.run()`."
+          - id: "D"
+            answer: "Có giá trị trả Optional mới, rỗng ném exception."
+            explanation: "Sai: `ifPresentOrElse` không trả về `Optional` và không tự ném exception khi rỗng (ném exception khi rỗng là nhiệm vụ của `orElseThrow`)."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Optional.or(supplier) hoạt động thế nào khi Optional hiện tại rỗng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi supplier để trả về một Optional khác khi rỗng."
+            explanation: "Đúng: `or(Supplier<? extends Optional<? extends T>> supplier)` giữ nguyên `Optional` hiện tại nếu có giá trị, và chỉ gọi `supplier.get()` để lấy `Optional` dự phòng khi rỗng (lazy fallback)."
+          - id: "B"
+            answer: "Gọi supplier trả giá trị T rồi bọc thành Optional."
+            explanation: "Sai: `Supplier` truyền vào `Optional.or(...)` phải trả về trực tiếp một `Optional<? extends T>` chứ không phải giá trị trần `T`."
+          - id: "C"
+            answer: "Luôn gọi supplier trước dù Optional đang có giá trị."
+            explanation: "Sai: `Optional.or` đánh giá lười (lazy): nếu `Optional` đang có giá trị thì `supplier` không bị gọi."
+          - id: "D"
+            answer: "Gọi supplier để ném exception và kết thúc xử lý."
+            explanation: "Sai: Gọi `Supplier<Throwable>` để ném lỗi khi rỗng là hành vi của `orElseThrow(...)`, không phải `or(...)`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Optional.stream() chuyển một Optional có giá trị thành gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stream chứa một phần tử, còn Optional rỗng thành Stream rỗng."
+            explanation: "Đúng: `Optional.stream()` trả về `Stream` gồm 1 phần tử nếu có giá trị hoặc `Stream.empty()` nếu rỗng, cực kỳ hữu ích khi dùng `streamOfOptionals.flatMap(Optional::stream)`."
+          - id: "B"
+            answer: "Stream chỉ gồm Optional wrapper, không lấy giá trị bên trong."
+            explanation: "Sai: Kiểu trả về của `opt.stream()` là `Stream<T>` chứa trực tiếp giá trị bên trong chứ không phải `Stream<Optional<T>>`."
+          - id: "C"
+            answer: "Stream luôn tạo hai phần tử cho nhánh hiện tại và dự phòng."
+            explanation: "Sai: Một `Optional` chỉ chứa tối đa một giá trị, nên `stream()` trả về luồng có 0 hoặc 1 phần tử."
+          - id: "D"
+            answer: "Stream bỏ giá trị và chỉ giữ boolean thể hiện isPresent."
+            explanation: "Sai: `stream()` giữ lại chính phần tử kiểu `T` nếu tồn tại, không chuyển sang `Boolean`."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Dùng takeWhile trên unordered Stream có rủi ro ngữ nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc giữ đúng thứ tự phần tử trong dữ liệu nguồn ban đầu."
+            explanation: "Sai: Stream không có encounter order (như tạo từ `HashSet` hoặc sau `.unordered()`) vốn không có khái niệm thứ tự đầu-cuối cố định để giữ."
+          - id: "B"
+            answer: "Không có prefix encounter order để dựa vào kết quả dừng."
+            explanation: "Đúng: Khi Stream không có thứ tự (unordered), bất kỳ tập con phần tử nào thỏa predicate (kể cả rỗng hoặc khác nhau giữa các lần chạy song song) đều hợp lệ theo đặc tả, dẫn tới kết quả không tất định."
+          - id: "C"
+            answer: "Luôn hoạt động giống filter khi không có encounter order."
+            explanation: "Sai: `takeWhile` vẫn có thể dừng sớm ngay khi gặp phần tử đầu không thỏa điều kiện theo thứ tự xử lý ngẫu nhiên, nên không bảo đảm trả về đủ mọi phần tử thỏa như `filter`."
+          - id: "D"
+            answer: "Tự gắn timestamp cho phần tử để khôi phục thứ tự xử lý."
+            explanation: "Sai: Java Stream không gắn timestamp cho phần tử để khôi phục thứ tự."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Flow Reactive Streams, SubmissionPublisher, ProcessHandle.info và StackWalker"
+    questions:
+      - index: 0
+        question: "Trong Java 9 Flow API, Publisher đóng vai trò nào với Subscriber?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu kết quả cuối cùng khi Subscriber đã hoàn tất mọi callback."
+            explanation: "Sai: `Flow.Publisher<T>` là bên phát hành (producer) gửi các phần tử và tín hiệu tới `Subscriber`, không phải nơi lưu kết quả sau cùng."
+          - id: "B"
+            answer: "Chủ động gọi request(n) thay cho Subscriber ở mỗi vòng xử lý."
+            explanation: "Sai: Chính `Subscriber` mới là bên gọi `subscription.request(n)` để báo mức nhu cầu (backpressure) cho `Publisher`."
+          - id: "C"
+            answer: "Đảm bảo lưu bền mọi sự kiện đã phát xuống ổ đĩa hệ thống."
+            explanation: "Sai: Giao diện `Flow.Publisher` chỉ định nghĩa hợp đồng truyền luồng sự kiện trong bộ nhớ/luồng xử lý, không quy định lưu bền xuống đĩa."
+          - id: "D"
+            answer: "Cung cấp luồng phần tử và các tín hiệu theo một subscription."
+            explanation: "Đúng: Khi `Subscriber` đăng ký qua `subscribe(Subscriber)`, `Publisher` tạo `Subscription` và phát các phần tử (`onNext`) cùng tín hiệu kết thúc (`onComplete`/`onError`) theo đúng nhu cầu đã yêu cầu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi nhận onSubscribe từ Publisher, Subscriber nên làm gì để nhận dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi onNext trên Publisher để lấy phần tử đầu tiên đang chờ."
+            explanation: "Sai: `onNext` là callback của `Subscriber` do `Publisher` gọi tới; `Publisher` không có phương thức `onNext` để kéo dữ liệu."
+          - id: "B"
+            answer: "Đóng Subscription ngay để kích hoạt mọi phần tử trong queue."
+            explanation: "Sai: Hủy (`cancel()`) `Subscription` sẽ chấm dứt việc nhận phần tử thay vì kích hoạt nhận dữ liệu."
+          - id: "C"
+            answer: "Gọi onComplete trước để Publisher bắt đầu gửi các dữ liệu."
+            explanation: "Sai: `onComplete` là tín hiệu kết thúc do `Publisher` báo cho `Subscriber` khi hết dữ liệu."
+          - id: "D"
+            answer: "Giữ Subscription và yêu cầu nhu cầu bằng request(n) hợp lệ."
+            explanation: "Đúng: Trong `onSubscribe(Flow.Subscription s)`, `Subscriber` lưu lại tham chiếu `s` và gọi `s.request(n)` với `n > 0` để báo số lượng phần tử sẵn sàng xử lý."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Flow.Subscription.request(n) biểu thị điều gì khi n dương?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt số lượng worker thread mà Publisher bắt buộc tạo ra."
+            explanation: "Sai: `n` là số lượng phần tử dữ liệu (demand), không phải số lượng thread trong pool."
+          - id: "B"
+            answer: "Thông báo số phần tử tối đa muốn nhận thêm qua subscription."
+            explanation: "Đúng: Gọi `request(n)` (với `n > 0`) cộng dồn thêm `n` vào tổng nhu cầu chưa đáp ứng (demand), cho phép `Publisher` gửi tối đa chừng đó phần tử qua `onNext`."
+          - id: "C"
+            answer: "Giới hạn tổng phần tử từng xuất bản trong toàn bộ JVM."
+            explanation: "Sai: Nhu cầu `request(n)` chỉ áp dụng riêng cho `Subscription` hiện tại giữa cặp `Publisher`–`Subscriber` đó."
+          - id: "D"
+            answer: "Đặt timeout cho từng lần gọi phương thức onNext."
+            explanation: "Sai: `request(n)` không phải giá trị thời gian chờ hay timeout."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Subscriber gọi request(0) cho Flow.Subscription; cách xử lý theo hợp đồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đó là yêu cầu không hợp lệ, dẫn đến tín hiệu onError."
+            explanation: "Đúng: Theo đặc tả Reactive Streams / `Flow` (Rule 3.9), gọi `request(n)` với `n <= 0` là vi phạm hợp đồng và phải dẫn tới tín hiệu `onError(IllegalArgumentException)` (khi chưa hủy)."
+          - id: "B"
+            answer: "Được hiểu như yêu cầu vô hạn cho mọi phần tử tiếp theo."
+            explanation: "Sai: Yêu cầu không giới hạn trong Flow được biểu diễn bằng `Long.MAX_VALUE`, không phải `0`."
+          - id: "C"
+            answer: "Hệ thống chuyển giá trị 0 thành request(1) mặc định."
+            explanation: "Sai: `Publisher` không được phép tự sửa `0` thành `1`."
+          - id: "D"
+            answer: "Được xem như cancel nhưng phát onComplete thay onError."
+            explanation: "Sai: Số yêu cầu `<= 0` báo lỗi qua `onError`, không phát `onComplete`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Tại sao một Publisher cần tôn trọng demand của Subscriber?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để đảm bảo mọi callback được chạy trên chính main thread."
+            explanation: "Sai: Demand kiểm soát lưu lượng phần tử (backpressure), không quy định thread thực thi callback."
+          - id: "B"
+            answer: "Để buộc Subscriber nhận một lần toàn bộ phần tử đang chờ."
+            explanation: "Sai: Ngược lại, cơ chế demand giúp `Subscriber` chỉ nhận từng phần vừa sức xử lý thay vì bị dồn ồ ạt."
+          - id: "C"
+            answer: "Không phát onNext vượt quá demand Subscriber đã yêu cầu."
+            explanation: "Đúng: Tôn trọng demand bảo đảm `Publisher` không đẩy quá số phần tử mà `Subscriber` có thể xử lý (non-blocking backpressure), tránh tràn bộ đệm hay `OutOfMemoryError`."
+          - id: "D"
+            answer: "Để JVM tự giảm kích thước object khi payload quá lớn."
+            explanation: "Sai: Cơ chế demand điều tiết số lượng phần tử phát ra chứ không nén hay thu nhỏ đối tượng payload."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Ý nghĩa của Subscription.cancel trong Flow là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc thu hồi mọi event đã được xử lý bởi các Subscriber khác."
+            explanation: "Sai: `cancel()` chỉ ảnh hưởng tới chính `Subscription` hiện tại và không thu hồi dữ liệu đã xử lý ở các subscriber khác."
+          - id: "B"
+            answer: "Phát onComplete cho mọi subscription đang hoạt động của Publisher."
+            explanation: "Sai: Hủy một subscription không phát `onComplete` sang các subscription khác."
+          - id: "C"
+            answer: "Đề nghị ngừng subscription, không hoàn tác side effect đã xảy ra."
+            explanation: "Đúng: `Subscription.cancel()` yêu cầu `Publisher` ngừng gửi thêm tín hiệu và giải phóng tài nguyên cho subscription đó, nhưng các sự kiện đã phát và side effect đã chạy trước đó không thể hoàn tác."
+          - id: "D"
+            answer: "Xóa toàn bộ cache và hàng đợi JVM ở thời điểm hủy."
+            explanation: "Sai: `cancel()` chỉ kết thúc đăng ký của subscriber hiện tại chứ không xóa cache toàn cục của JVM."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Sau khi Subscriber nhận onError, hành vi nào không phù hợp hợp đồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiếp tục gửi onNext cho cùng subscription đã kết thúc."
+            explanation: "Đúng: `onError` (cũng như `onComplete`) là tín hiệu kết thúc (terminal signal); sau khi đã phát `onError`, `Publisher` tuyệt đối không được gọi thêm `onNext`, `onError` hay `onComplete` nào nữa."
+          - id: "B"
+            answer: "Giải phóng các tài nguyên dành riêng cho subscription."
+            explanation: "Sai: Giải phóng tài nguyên sau khi kết thúc bằng `onError` là hành vi dọn dẹp chuẩn và hợp lệ."
+          - id: "C"
+            answer: "Ghi nhận lỗi để phục vụ việc kiểm tra và giám sát."
+            explanation: "Sai: Ghi log hoặc đo metric lỗi trong `onError` là cách xử lý hoàn toàn hợp lệ."
+          - id: "D"
+            answer: "Dừng gửi các yêu cầu demand mới cho subscription lỗi."
+            explanation: "Sai: Ngừng gọi `request(n)` sau khi subscription đã kết thúc vì lỗi là hành vi đúng đắn."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Trong Flow, onComplete được dùng để thông báo sự kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Subscriber vừa yêu cầu thêm một phần tử bằng request(1)."
+            explanation: "Sai: Yêu cầu thêm phần tử được gửi từ `Subscriber` qua `Subscription.request(1)`, không phải `onComplete`."
+          - id: "B"
+            answer: "Luồng kết thúc bình thường và không còn onNext tiếp theo."
+            explanation: "Đúng: `onComplete()` báo hiệu cho `Subscriber` biết `Publisher` đã phát hết toàn bộ dữ liệu một cách thành công và sẽ không còn tín hiệu nào nữa."
+          - id: "C"
+            answer: "Publisher phát hiện exception và cần thông báo nguyên nhân."
+            explanation: "Sai: Khi có lỗi ngoại lệ, `Publisher` phải báo qua `onError(Throwable)` chứ không phải `onComplete()`."
+          - id: "D"
+            answer: "Một event đang chờ được Subscriber nhận thành công."
+            explanation: "Sai: Mỗi phần tử dữ liệu được chuyển qua `onNext(T)`, còn `onComplete()` chỉ gọi một lần duy nhất khi kết thúc toàn bộ luồng."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Flow.Processor kết hợp hai vai trò nào trong một thành phần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vừa là Executor để chạy task vừa là Future chứa kết quả."
+            explanation: "Sai: `Flow.Processor<T, R>` thuộc mô hình Reactive Streams trong `java.util.concurrent.Flow`, không kế thừa `Executor` hay `Future`."
+          - id: "B"
+            answer: "Nhận đầu vào như Subscriber và phát ra như Publisher."
+            explanation: "Đúng: Khai báo chuẩn `interface Processor<T, R> extends Subscriber<T>, Publisher<R>` kết hợp cả hai vai trò để đóng vai bước biến đổi trung gian trong chuỗi phản ứng."
+          - id: "C"
+            answer: "Vừa là Subscription đầu vào vừa là Thread tạo sự kiện."
+            explanation: "Sai: `Processor` không kế thừa `Subscription` hay `Thread`."
+          - id: "D"
+            answer: "Vừa là Comparator của event vừa là Consumer của lỗi."
+            explanation: "Sai: `Processor` không phải `Comparator` mà là cầu nối `Subscriber` + `Publisher`."
+        correctAnswerId: "B"
+      - index: 9
+        question: "SubmissionPublisher hỗ trợ mô hình giao sự kiện nào trong JDK?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cung cấp cơ sở dữ liệu bền vững cho mọi event đã ghi."
+            explanation: "Sai: `SubmissionPublisher` hoạt động hoàn toàn trên bộ đệm trong RAM, không có cơ sở dữ liệu lưu trữ bền vững."
+          - id: "B"
+            answer: "Tự chuyển Flow.Publisher thành HTTP server không cấu hình."
+            explanation: "Sai: `SubmissionPublisher` là một cài đặt `Flow.Publisher` trong bộ nhớ, không liên quan đến máy chủ HTTP."
+          - id: "C"
+            answer: "Bảo đảm toàn bộ callback đồng bộ trên thread gọi submit."
+            explanation: "Sai: Theo thiết kế, `SubmissionPublisher` đẩy việc phân phối tới `Subscriber` chạy bất đồng bộ trên `Executor` (mặc định `ForkJoinPool.commonPool()`)."
+          - id: "D"
+            answer: "Phát dữ liệu bất đồng bộ cho Subscriber qua Executor."
+            explanation: "Đúng: `SubmissionPublisher<T>` là lớp cài đặt sẵn `Flow.Publisher` của JDK, sử dụng `Executor` và hàng đợi đệm riêng cho từng `Subscriber` để phát phần tử bất đồng bộ và tôn trọng backpressure."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi Subscriber xử lý chậm và buffer đầy, SubmissionPublisher.submit có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự bỏ toàn bộ event mà không thể báo lại số lượng bị bỏ."
+            explanation: "Sai: Chính sách có thể bỏ (drop) thuộc về `offer(...)`, còn `submit(...)` sẽ chặn chờ (block) khi buffer của subscriber đầy."
+          - id: "B"
+            answer: "Tự mở rộng buffer không giới hạn khi subscriber bị chậm."
+            explanation: "Sai: Mỗi `SubmissionPublisher` có `maxBufferCapacity` hữu hạn để kiểm soát bộ nhớ."
+          - id: "C"
+            answer: "Chờ có dung lượng đệm trước khi tiếp tục việc submit."
+            explanation: "Đúng: Theo Javadoc của `SubmissionPublisher.submit(T)`, nếu hàng đợi nội bộ dành cho bất kỳ subscriber nào đang đầy, luồng gọi `submit` sẽ bị chặn chờ tới khi có chỗ trống (hoặc subscriber hủy)."
+          - id: "D"
+            answer: "Luôn trả về ngay vì kích thước queue mặc định vô hạn."
+            explanation: "Sai: Kích thước đệm mặc định là `Flow.defaultBufferSize()` (256), không phải vô hạn."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Cách dùng SubmissionPublisher.offer với drop handler cần cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chính sách mất event khi không thể nhận vào buffer đúng hạn."
+            explanation: "Đúng: Vì `offer` là non-blocking (hoặc chờ theo timeout), phần tử sẽ bị loại bỏ (drop) cho những subscriber có buffer đầy và gọi `onDrop`; ứng dụng phải chấp nhận hoặc xử lý rõ chính sách mất/fallback sự kiện."
+          - id: "B"
+            answer: "Mọi offer đều tương đương submit và không bao giờ drop."
+            explanation: "Sai: Khác biệt chính giữa `offer` và `submit` chính là `offer` không chặn vô hạn mà sẽ drop phần tử khi buffer đầy."
+          - id: "C"
+            answer: "Handler chỉ được chạy khi subscriber gọi onComplete."
+            explanation: "Sai: `onDrop` callback được thực thi ngay trong lời gọi `offer` khi phát hiện subscriber chưa nhận được phần tử vào buffer."
+          - id: "D"
+            answer: "Mỗi event bị drop sẽ luôn được gửi lại nhờ Flow API."
+            explanation: "Sai: `Flow` không tự động gửi lại event đã bị drop trừ khi chính hàm `onDrop` trả về `true` để thử lại đúng một lần (với overload phù hợp) hoặc ứng dụng tự xử lý."
+        correctAnswerId: "A"
+      - index: 12
+        question: "Khi gọi SubmissionPublisher.close, mục đích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hủy ngay tất cả Subscription và hoàn tác event đã xử lý."
+            explanation: "Sai: `close()` không hoàn tác sự kiện đã gửi và cho phép các phần tử đã submit trước đó được chuyển tiếp bình thường trước khi kết thúc."
+          - id: "B"
+            answer: "Báo hoàn tất xuất bản sau các phần tử còn chờ theo hợp đồng."
+            explanation: "Đúng: `SubmissionPublisher.close()` ngừng nhận phần tử mới và sau khi phát hết các phần tử đã được đưa vào đệm sẽ phát tín hiệu `onComplete` tới các subscriber hiện tại."
+          - id: "C"
+            answer: "Đóng Executor được truyền vào dù còn các công việc khác."
+            explanation: "Sai: `SubmissionPublisher.close()` không gọi `shutdown()` lên `Executor` bên ngoài mà người dùng đã truyền vào."
+          - id: "D"
+            answer: "Tự ghi nội dung buffer thành một file bền vững rồi thoát."
+            explanation: "Sai: `close()` không ghi tệp xuống đĩa và không kết thúc tiến trình JVM."
+        correctAnswerId: "B"
+      - index: 13
+        question: "Flow API có tự cung cấp một hệ thống message broker phân tán không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không, đây là các giao diện phối hợp luồng trong ứng dụng."
+            explanation: "Đúng: `java.util.concurrent.Flow` chỉ định nghĩa tập giao diện chuẩn hóa hợp đồng Reactive Streams với backpressure trong nội bộ tiến trình JVM (in-process), không phải message broker phân tán qua mạng."
+          - id: "B"
+            answer: "Có, mọi Publisher luôn ghi ra cluster broker sẵn trong JDK."
+            explanation: "Sai: JDK không tích hợp sẵn cluster message broker phân tán nào trong `Flow`."
+          - id: "C"
+            answer: "Có, mọi Subscription mặc định dùng một hàng đợi bền vững."
+            explanation: "Sai: Hàng đợi của `Subscription` (nếu có như trong `SubmissionPublisher`) chỉ nằm trong bộ nhớ RAM và mất khi tiến trình dừng."
+          - id: "D"
+            answer: "Không, vì Flow chỉ cho phép Subscriber thuộc cùng thread."
+            explanation: "Sai: `Flow` hoàn toàn cho phép xử lý bất đồng bộ đa luồng giữa `Publisher` và `Subscriber` (lý do không phải broker phân tán là vì nó chỉ là giao diện/cơ chế trong 1 JVM)."
+        correctAnswerId: "A"
+      - index: 14
+        question: "Khi dùng ProcessHandle.info(), kỳ vọng nào phù hợp với metadata của process?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi field đều phải tồn tại và được JVM điền đầy đủ."
+            explanation: "Sai: Tùy quyền hạn của tiến trình hiện tại và hệ điều hành, nhiều trường như `command()`, `arguments()`, `user()` có thể rỗng (`Optional.empty()`)."
+          - id: "B"
+            answer: "Giá trị PID và command luôn giống nhau giữa mọi OS."
+            explanation: "Sai: Mỗi hệ điều hành cấp PID và định dạng đường dẫn lệnh thực thi theo cách riêng."
+          - id: "C"
+            answer: "Một số thông tin như command hoặc start time có thể vắng mặt."
+            explanation: "Đúng: Các phương thức trên `ProcessHandle.Info` đều trả về `Optional` (như `command()`, `startInstant()`, `totalCpuDuration()`) vì hệ điều hành hoặc quyền bảo mật có thể không cung cấp đủ thông tin."
+          - id: "D"
+            answer: "Thông tin trả về chỉ gồm stream dữ liệu stdout của process."
+            explanation: "Sai: `ProcessHandle.Info` cung cấp metadata tiến trình (lệnh, tham số, người dùng, thời gian CPU/khởi chạy), không chứa luồng dữ liệu stdout."
+        correctAnswerId: "C"
+      - index: 15
+        question: "Java 9 API nào hỗ trợ duyệt StackFrame bằng Stream trong callback?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thread.getStackTrace luôn trả về Stream<StackFrame> trực tiếp."
+            explanation: "Sai: `Thread.getStackTrace()` trả về mảng `StackTraceElement[]` và phải chụp toàn bộ stack một cách tốn kém."
+          - id: "B"
+            answer: "Throwable.getStackTrace tự cung cấp Stream trong mọi JDK."
+            explanation: "Sai: `Throwable.getStackTrace()` cũng chỉ trả về mảng `StackTraceElement[]` chứ không trả về `Stream<StackFrame>`."
+          - id: "C"
+            answer: "Thread.getAllStackTraces trả Stream<StackFrame> hiện hành."
+            explanation: "Sai: `Thread.getAllStackTraces()` trả về `Map<Thread, StackTraceElement[]>`, không dùng cơ chế duyệt lười theo `Stream`."
+          - id: "D"
+            answer: "StackWalker.walk cho phép duyệt stack frame theo callback."
+            explanation: "Đúng: `StackWalker.getInstance(...).walk(Function<Stream<StackFrame>, T>)` cho phép duyệt lười (lazy) các `StackFrame` qua `Stream` và dừng sớm (ví dụ `.limit(...)` hoặc `.findFirst()`) mà không cần tạo toàn bộ mảng stack trace."
+        correctAnswerId: "D"

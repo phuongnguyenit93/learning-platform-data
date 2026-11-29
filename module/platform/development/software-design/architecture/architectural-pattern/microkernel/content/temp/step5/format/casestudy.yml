@@ -1,0 +1,1597 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế extension point, hợp đồng công khai, phát hiện và cô lập classloader"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java xử lý tài liệu có lõi chịu trách nhiệm quản lý phiên xử lý và lưu kết quả, còn mỗi định dạng PDF, XML và CSV được bổ sung bằng plugin riêng; khi thêm định dạng mới, nhóm vẫn phải sửa nhiều nhánh if trong lõi. Đội kiến trúc cần xác định extension point nào giúp plugin cung cấp chức năng mà không làm lõi thay đổi theo từng định dạng."
+        resolve: "Tách một SPI công khai (ví dụ `DocumentParser` / `FormatProcessor`) với hai phương thức `supports(FormatMetadata)` (hoặc khai báo `formatId`/MIME type trong metadata) và `parse(DocumentInput, ParseContext) -> ParseResult`. Lõi chỉ giữ `FormatRegistry` nạp các implementation qua SPI và tra cứu theo định dạng thay cho chuỗi `if/else`, nhờ đó bổ sung định dạng mới chỉ cần thêm JAR/module plugin mới; áp dụng khi luồng phiên xử lý và lưu kết quả của lõi dùng chung được một mô hình dữ liệu chuẩn hóa."
+        knowledge: "Trong kiến trúc Microkernel, Extension Point là giao diện trừu tượng do lõi sở hữu nhằm đảo ngược phụ thuộc (Dependency Inversion): lõi phụ thuộc vào hợp đồng trừu tượng, còn plugin triển khai hợp đồng đó để tuân thủ Open-Closed Principle. Registry đóng vai trò điều phối (dispatch) theo năng lực khai báo thay vì rẽ nhánh cứng (hard-coded type switching) trong lõi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trong thiết kế lỗi (*hard-coded type switching*), lõi `DocumentCore` tự kiểm tra `if ("PDF".equals(ext)) ... else if ("XML".equals(ext)) ...` trực tiếp bên trong quy trình xử lý phiên. Mỗi khi thêm định dạng mới như `YAML` hoặc `DOCX`, đội lõi buộc phải mở lại mã lõi, sửa nhánh rẽ, thêm import plugin mới và build lại toàn bộ ứng dụng — vi phạm trực diện **OCP** và phá vỡ lợi ích của **Microkernel**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class MicrokernelExtensionPointDemo {
+              // === BEFORE: Lõi tự rẽ nhánh cứng theo định dạng ===
+              static class LegacyDocumentCore {
+                  String process(String format, String content) {
+                      if ("PDF".equals(format)) return "LEGACY_PDF:" + content;
+                      if ("XML".equals(format)) return "LEGACY_XML:" + content;
+                      throw new IllegalArgumentException("Unsupported: " + format);
+                  }
+              }
+
+              // === AFTER: Extension Point (SPI) + Registry trong Lõi ===
+              public record DocumentInput(String mimeType, String payload) {}
+              public record ParseResult(String normalizedText, String provider) {}
+
+              public interface DocumentParser {
+                  boolean supports(String mimeType);
+                  ParseResult parse(DocumentInput input);
+              }
+
+              static class FormatRegistry {
+                  private final List<DocumentParser> parsers = new ArrayList<>();
+                  void register(DocumentParser parser) { parsers.add(Objects.requireNonNull(parser)); }
+                  DocumentParser resolve(String mimeType) {
+                      return parsers.stream()
+                              .filter(p -> p.supports(mimeType))
+                              .findFirst()
+                              .orElseThrow(() -> new IllegalArgumentException("No plugin for " + mimeType));
+                  }
+              }
+
+              static class DocumentKernel {
+                  private final FormatRegistry registry;
+                  DocumentKernel(FormatRegistry registry) { this.registry = registry; }
+                  String runSession(DocumentInput input) {
+                      ParseResult result = registry.resolve(input.mimeType()).parse(input);
+                      return "SAVED[" + result.provider() + "]:" + result.normalizedText();
+                  }
+              }
+
+              // Plugin mới cắm vào ngoài lõi mà không sửa 1 dòng nào của DocumentKernel
+              static class CsvParserPlugin implements DocumentParser {
+                  public boolean supports(String mimeType) { return "text/csv".equals(mimeType); }
+                  public ParseResult parse(DocumentInput in) { return new ParseResult(in.payload().trim(), "CSV-Plugin"); }
+              }
+
+              public static void main(String[] args) {
+                  FormatRegistry registry = new FormatRegistry();
+                  registry.register(new CsvParserPlugin());
+                  DocumentKernel kernel = new DocumentKernel(registry);
+
+                  String saved = kernel.runSession(new DocumentInput("text/csv", " a,b,c "));
+                  if (!"SAVED[CSV-Plugin]:a,b,c".equals(saved)) throw new AssertionError(saved);
+                  System.out.println("PASS Extension Point: " + saved);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac MicrokernelExtensionPointDemo.java && java MicrokernelExtensionPointDemo`
+          - Case biên tự thử: Thêm một `YamlParserPlugin` mới implement `DocumentParser`, đăng ký vào `FormatRegistry` và thử gọi với định dạng chưa đăng ký (`application/octet-stream`) để kiểm tra lõi báo lỗi rõ ràng mà không sửa mã lõi.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một phần mềm quản lý cửa hàng cho phép cài plugin tính khuyến mãi từ đối tác, nhưng các plugin đang gọi trực tiếp các lớp nội bộ và truy cập cấu trúc bảng database của lõi. Khi nâng cấp phiên bản lõi, nhiều plugin ngừng hoạt động; người học cần đánh giá phạm vi hợp đồng công khai giữa microkernel và phần mở rộng."
+        resolve: "Thu hẹp ranh giới tích hợp thành một module API/SPI công khai tách biệt (`promotion-api`), chỉ chứa DTO bất biến, enum, sự kiện và interface dịch vụ cần thiết (như `CartSnapshot`, `PromotionQueryService`), đồng thời chặn truy cập lớp nội bộ bằng Java Platform Module System (`exports` có chọn lọc) hoặc tách package `internal` và thu hồi quyền truy cập DB trực tiếp để plugin chỉ đọc dữ liệu qua port do lõi cung cấp. Cách này áp dụng bắt buộc khi mở rộng cho bên thứ ba nhằm cho phép lõi refactor schema DB và cài đặt nội bộ mà không làm vỡ plugin."
+        knowledge: "Hợp đồng công khai (Published API/SPI) là bề mặt duy nhất lõi cam kết ổn định giữa các phiên bản; mọi lớp cài đặt nội bộ và schema lưu trữ phải bị đóng gói kín (information hiding). Nếu plugin phụ thuộc trực tiếp vào bảng DB hoặc lớp nội bộ của lõi, chúng tạo ra khớp nối chặt (tight coupling), triệt tiêu khả năng tiến hóa độc lập của microkernel."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi plugin tự truy vấn trực tiếp bảng `core_orders_v1` hoặc ép kiểu/gọi vào lớp nội bộ `InternalCartEntity`, schema lưu trữ và chi tiết triển khai của lõi bị biến thành **API công khai bất đắc dĩ**. Chỉ cần lõi tách cột `discount_cents` hoặc đổi cấu trúc bảng sang `core_orders_v2` khi nâng cấp, toàn bộ plugin đối tác lập tức hỏng vì **thiếu ranh giới hợp đồng công khai (Published SPI Boundary)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PublishedApiBoundaryDemo {
+              // === BEFORE: Plugin đọc thẳng bảng nội bộ của lõi -> vỡ khi lõi đổi tên cột ===
+              static class CoreInternalTableV2 {
+                  // Đổi từ "total_amount" sang "subtotal_cents" làm plugin dùng Map/SQL cũ gãy ngay
+                  final Map<String, Long> columns = Map.of("subtotal_cents", 200_00L);
+              }
+
+              // === AFTER: Published API tách biệt (DTO bất biến + Port công khai) ===
+              public record CartItemSnapshot(String sku, int quantity, long unitPriceCents) {}
+              public record CartSnapshot(String cartId, String tier, List<CartItemSnapshot> items) {
+                  public long subtotalCents() {
+                      return items.stream().mapToLong(i -> i.unitPriceCents() * i.quantity()).sum();
+                  }
+              }
+
+              public interface PromotionRuleSpi {
+                  long computeDiscountCents(CartSnapshot snapshot);
+              }
+
+              // Lõi tự quản lý schema V2 nội bộ và chuyển đổi sang CartSnapshot ổn định cho plugin
+              static class StoreCoreV2 {
+                  private final CoreInternalTableV2 internalDb = new CoreInternalTableV2();
+                  long applyPartnerPromo(PromotionRuleSpi plugin) {
+                      long cents = internalDb.columns.get("subtotal_cents");
+                      CartSnapshot snapshot = new CartSnapshot("C-1", "GOLD",
+                              List.of(new CartItemSnapshot("SKU-1", 1, cents)));
+                      return plugin.computeDiscountCents(snapshot);
+                  }
+              }
+
+              static class PartnerTenPercentPlugin implements PromotionRuleSpi {
+                  public long computeDiscountCents(CartSnapshot s) {
+                      return "GOLD".equals(s.tier()) ? s.subtotalCents() / 10 : 0;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  StoreCoreV2 core = new StoreCoreV2();
+                  long discount = core.applyPartnerPromo(new PartnerTenPercentPlugin());
+                  if (discount != 20_00L) throw new AssertionError("Expected 2000, got " + discount);
+                  System.out.println("PASS Published API Boundary: discount=" + discount);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PublishedApiBoundaryDemo.java && java PublishedApiBoundaryDemo`
+          - Case biên tự thử: Thử đổi cấu trúc lưu trữ bên trong `CoreInternalTableV2` (ví dụ tách thành nhiều dòng item) mà vẫn dựng ra cùng `CartSnapshot` — xác nhận `PartnerTenPercentPlugin` vẫn trả đúng `2000` mà không cần sửa hay biên dịch lại.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một công cụ phân tích mã Java nạp plugin kiểm tra quy tắc mới qua ServiceLoader, nhưng sau khi đóng gói thành JAR chạy độc lập, plugin không xuất hiện trong danh sách dù lớp đã nằm trong classpath. Nhóm cần xác định đường phát hiện plugin, metadata đăng ký và cách quan sát kết quả nạp ở môi trường đóng gói."
+        resolve: "Kiểm tra và sửa đường dẫn tệp khai báo `META-INF/services/<ten-day-du-interface-SPI>` (hoặc khai báo `provides ... with ...` trong `module-info.java`), đồng thời cấu hình plugin đóng gói fat/uber-JAR dùng transformer gộp (như `ServicesResourceTransformer` của Maven Shade hoặc `mergeServiceFiles()` của Shadow) để không ghi đè tệp service trùng tên giữa các JAR. Bổ sung log chẩn đoán liệt kê các provider đã phát hiện và bắt `ServiceConfigurationError` kèm nguyên nhân lớp/classloader khi duyệt `ServiceLoader.load(...)`, áp dụng khi đóng gói phân phối hợp nhất hoặc chạy qua launcher riêng."
+        knowledge: "`java.util.ServiceLoader` phát hiện implementation dựa trên tệp metadata tĩnh trong `META-INF/services/` hoặc chỉ thị `provides` của JPMS chứ không quét toàn bộ bytecode trên classpath. Khi gộp nhiều JAR thành một fat JAR mà không merge metadata, tệp `META-INF/services` bị ghi đè khiến provider biến mất dù `.class` vẫn tồn tại."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          `java.util.ServiceLoader` **không quét toàn bộ classpath** để tìm các lớp `implements RuleSpi`; nó chỉ đọc tệp đăng ký tĩnh `META-INF/services/<FQN>`. Khi đóng gói fat-JAR mà thiếu bước gộp tài nguyên (`ServicesResourceTransformer` / `mergeServiceFiles()`), tệp từ JAR plugin A bị JAR B **ghi đè**, khiến class `.class` vẫn có trong JAR nhưng `ServiceLoader` trả về danh sách thiếu hoặc rỗng, đồng thời lỗi thiếu class hoặc sai tên bị nuốt mất nếu không bọc `ServiceConfigurationError`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.io.IOException;
+          import java.net.*;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.*;
+          import java.util.*;
+
+          public class ServiceLoaderPackagingDiagnosticsDemo {
+              public interface LintRule { String id(); }
+              public static class NullCheckRule implements LintRule { public String id() { return "RULE_NULL"; } }
+              public static class UnusedImportRule implements LintRule { public String id() { return "RULE_IMPORT"; } }
+
+              // Mô phỏng hợp nhất metadata META-INF/services/<SPI> như Shade/Shadow plugin thực hiện
+              static Path buildMergedServicesDir(List<String> providerClassNames) throws IOException {
+                  Path dir = Files.createTempDirectory("spi-pack-");
+                  Path serviceFile = dir.resolve("META-INF/services/" + LintRule.class.getName());
+                  Files.createDirectories(serviceFile.getParent());
+                  Files.write(serviceFile, providerClassNames, StandardCharsets.UTF_8);
+                  return dir;
+              }
+
+              static List<LintRule> loadWithDiagnostics(ClassLoader cl) {
+                  List<LintRule> loaded = new ArrayList<>();
+                  ServiceLoader<LintRule> loader = ServiceLoader.load(LintRule.class, cl);
+                  Iterator<ServiceLoader.Provider<LintRule>> it = loader.stream().iterator();
+                  while (it.hasNext()) {
+                      try {
+                          LintRule rule = it.next().get();
+                          loaded.add(rule);
+                          System.out.println("Loaded provider: " + rule.id() + " via " + cl);
+                      } catch (ServiceConfigurationError err) {
+                          System.err.println("Provider config error: " + err.getMessage());
+                      }
+                  }
+                  return loaded;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // BEFORE: Ghi đè chỉ còn 1 dòng -> mất NullCheckRule dù class có trong classpath
+                  Path overwrittenDir = buildMergedServicesDir(List.of(UnusedImportRule.class.getName()));
+                  try (URLClassLoader cl1 = new URLClassLoader(new URL[]{overwrittenDir.toUri().toURL()})) {
+                      if (loadWithDiagnostics(cl1).size() != 1) throw new AssertionError("Expected missing provider");
+                  }
+
+                  // AFTER: Merge đầy đủ 2 dòng trong META-INF/services + chẩn đoán ServiceConfigurationError
+                  Path mergedDir = buildMergedServicesDir(List.of(NullCheckRule.class.getName(), UnusedImportRule.class.getName()));
+                  try (URLClassLoader cl2 = new URLClassLoader(new URL[]{mergedDir.toUri().toURL()})) {
+                      List<LintRule> rules = loadWithDiagnostics(cl2);
+                      if (rules.size() != 2) throw new AssertionError("Expected 2 rules, got " + rules.size());
+                  }
+                  System.out.println("PASS ServiceLoader Metadata Merge & Diagnostics");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac ServiceLoaderPackagingDiagnosticsDemo.java && java ServiceLoaderPackagingDiagnosticsDemo`
+          - Case biên tự thử: Thêm một tên class giả không tồn tại (`com.fake.MissingRule`) vào danh sách provider để quan sát `loadWithDiagnostics` bắt `ServiceConfigurationError` và báo rõ nguyên nhân mà không làm sập các provider hợp lệ còn lại.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Hai plugin cùng dùng thư viện JSON nhưng yêu cầu các phiên bản không tương thích; khi cài plugin thứ hai, plugin thứ nhất phát sinh NoSuchMethodError dù mã nguồn không đổi. Đội phát triển cần phân tích cơ chế class loading, phạm vi phụ thuộc và ranh giới cô lập giữa các phần mở rộng."
+        resolve: "Cấp cho mỗi plugin một `URLClassLoader` (hoặc module layer) riêng dùng chiến lược parent-last (child-first) cho các gói thư viện riêng của plugin, nhưng vẫn ủy quyền parent-first đối với JDK và gói API/SPI dùng chung của lõi để các kiểu dữ liệu hợp đồng đồng nhất về định danh lớp. Chỉ chia sẻ những thư viện xuất hiện trực tiếp trong chữ ký hợp đồng lõi–plugin và đóng gói riêng phần phụ thuộc nội bộ theo từng plugin; áp dụng khi plugin mang theo thư viện bên thứ ba có khả năng xung đột phiên bản."
+        knowledge: "Trong JVM, một lớp được định danh duy nhất bởi cặp `(tên đầy đủ, ClassLoader nạp lớp đó)` và cơ chế ủy quyền cha mặc định (parent-first) khiến phiên bản thư viện nạp trước che khuất phiên bản còn lại, dẫn đến `NoSuchMethodError` khi chữ ký bytecode lệch phiên bản biên dịch. Cô lập classloader theo từng plugin (plugin-per-classloader) ngăn xung đột phụ thuộc nội bộ nhưng đòi hỏi mọi kiểu trao đổi qua hợp đồng phải do classloader chung của lõi nạp để tránh `ClassCastException`."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Dưới cơ chế ủy quyền mặc định **parent-first** trên một classpath dùng chung, nếu cả lõi hoặc Plugin B nạp `json-lib v1` trước, khi Plugin A gọi `JsonMapper.parseV2(...)` vốn chỉ có ở `json-lib v2`, JVM vẫn trả về lớp của `v1` và nổ **`NoSuchMethodError`**. Ngược lại, nếu tự ý cô lập toàn bộ không chừa gói SPI chung, cùng một interface `PluginSpi` nạp bởi hai `ClassLoader` sẽ bị JVM coi là khác nhau và ném **`ClassCastException`**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.net.*;
+          import java.util.*;
+
+          public class PluginClassLoaderIsolationDemo {
+              // Gói hợp đồng SPI nằm ở ClassLoader cha (lõi)
+              public interface PluginContract { String execute(String raw); }
+
+              // ClassLoader theo plugin: Parent-first cho JDK & SPI lõi, Child-first cho thư viện riêng của plugin
+              static class ChildFirstPluginClassLoader extends URLClassLoader {
+                  private final Set<String> sharedPrefixes;
+                  private final Map<String, Class<?>> pluginPrivateClasses = new HashMap<>();
+
+                  ChildFirstPluginClassLoader(URL[] urls, ClassLoader parent, Set<String> sharedPrefixes) {
+                      super(urls, parent);
+                      this.sharedPrefixes = sharedPrefixes;
+                  }
+
+                  void registerSimulatedLib(String name, Class<?> impl) { pluginPrivateClasses.put(name, impl); }
+
+                  @Override
+                  protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                      if (name.startsWith("java.") || sharedPrefixes.stream().anyMatch(name::startsWith)) {
+                          return super.loadClass(name, resolve); // Parent-first để chung danh tính SPI/JDK
+                      }
+                      Class<?> privateCls = pluginPrivateClasses.get(name);
+                      if (privateCls != null) return privateCls; // Child-first cho lib nội bộ từng plugin
+                      return super.loadClass(name, resolve);
+                  }
+              }
+
+              public static class JsonLibV1 { public static String stringifyV1(String s) { return "{v1:" + s + "}"; } }
+              public static class JsonLibV2 { public static String stringifyV2(String s) { return "{v2:" + s + "}"; } }
+
+              public static void main(String[] args) throws Exception {
+                  Set<String> sharedSpi = Set.of(PluginContract.class.getName());
+                  ClassLoader coreCl = PluginClassLoaderIsolationDemo.class.getClassLoader();
+
+                  try (var pluginACl = new ChildFirstPluginClassLoader(new URL[0], coreCl, sharedSpi);
+                       var pluginBCl = new ChildFirstPluginClassLoader(new URL[0], coreCl, sharedSpi)) {
+                      pluginACl.registerSimulatedLib("org.json.Mapper", JsonLibV1.class);
+                      pluginBCl.registerSimulatedLib("org.json.Mapper", JsonLibV2.class);
+
+                      // Hai plugin dùng cùng tên logic "org.json.Mapper" nhưng tải phiên bản độc lập nhau
+                      Class<?> mA = pluginACl.loadClass("org.json.Mapper");
+                      Class<?> mB = pluginBCl.loadClass("org.json.Mapper");
+                      if (mA == mB) throw new AssertionError("Libraries should be isolated per plugin!");
+
+                      // Còn hợp đồng SPI dùng chung vẫn đồng nhất danh tính từ ClassLoader lõi
+                      if (pluginACl.loadClass(PluginContract.class.getName()) != PluginContract.class) {
+                          throw new AssertionError("SPI identity mismatch!");
+                      }
+                      System.out.println("PASS ClassLoader Isolation: mA=" + mA.getSimpleName() + ", mB=" + mB.getSimpleName());
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginClassLoaderIsolationDemo.java && java PluginClassLoaderIsolationDemo`
+          - Case biên tự thử: Thử bỏ `PluginContract` ra khỏi `sharedPrefixes` và nạp hai bản riêng để thấy `ClassCastException` khi lõi ép kiểu thể hiện từ `ClassLoader` khác, qua đó hiểu rõ tại sao chỉ có **thư viện nội bộ** mới đi child-first còn **SPI lõi** bắt buộc đi parent-first.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Vòng đời plugin, giải phóng tài nguyên, ranh giới tin cậy và xác minh nguồn gốc"
+    cases:
+      - index: 0
+        situation: "Một nền tảng thiết kế báo cáo cho phép người dùng tải plugin trình bày biểu đồ trong lúc hệ thống đang chạy; một phiên báo cáo giữ tham chiếu đến plugin cũ khi plugin bị thay nóng, gây lỗi giữa quá trình xuất. Người học cần xác định vòng đời plugin và điều kiện an toàn khi thay thế phiên bản đang được sử dụng."
+        resolve: "Thiết kế máy trạng thái vòng đời rõ ràng (`INSTALLED -> RESOLVED -> ACTIVE -> DRAINING -> STOPPED -> UNINSTALLED`) kết hợp bộ đếm tham chiếu (in-flight lease/reference counting) theo từng phiên xuất báo cáo. Khi có lệnh thay nóng, lõi ngừng cấp phiên mới cho bản cũ, chuyển bản cũ sang `DRAINING` để chờ các phiên đang chạy hoàn tất (hoặc hết grace period), đồng thời kích hoạt bản mới song song theo định danh `(pluginId, version)` trước khi đóng `ClassLoader` bản cũ; áp dụng khi hệ thống hỗ trợ hot-swap mà tác vụ kéo dài nhiều bước."
+        knowledge: "Thay nóng plugin không an toàn khi trạng thái hoặc lớp đang được luồng nghiệp vụ giữ tham chiếu, vì hủy giữa chừng gây lỗi giao dịch và giữ tham chiếu sang `ClassLoader` cũ gây rò rỉ Metaspace. Cơ chế drain (rút tải có kiểm soát) tách thời điểm ngừng nhận yêu cầu mới khỏi thời điểm giải phóng tài nguyên và gỡ nạp lớp."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi hot-swap cắt nguồn hoặc đóng `ClassLoader` của plugin v1 ngay lập tức trong lúc một phiên xuất báo cáo dài đang giữ tham chiếu tới v1, luồng báo cáo đó bị đứt tài nguyên giữa chừng (`IllegalStateException` / `NoClassDefFoundError`), hoặc ngược lại giữ rò rỉ vĩnh viễn không gỡ được bản cũ. Phải tách rạch ròi pha **`DRAINING`** (ngừng nhận mới, chờ phiên cũ hoàn tất) trước khi **`STOPPED` / gỡ nạp**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class PluginHotSwapDrainDemo {
+              enum State { ACTIVE, DRAINING, STOPPED }
+
+              interface ChartPlugin { String render(String data); }
+
+              static class ManagedPluginVersion {
+                  final String version;
+                  final ChartPlugin impl;
+                  volatile State state = State.ACTIVE;
+                  final AtomicInteger inFlight = new AtomicInteger(0);
+
+                  ManagedPluginVersion(String version, ChartPlugin impl) {
+                      this.version = version; this.impl = impl;
+                  }
+                  Lease acquireIfActive() {
+                      if (state != State.ACTIVE) return null;
+                      inFlight.incrementAndGet();
+                      if (state != State.ACTIVE) { inFlight.decrementAndGet(); return null; } // Double-check
+                      return new Lease(this);
+                  }
+                  synchronized void markDrainingAndWait() {
+                      this.state = State.DRAINING;
+                      while (inFlight.get() > 0) {
+                          try { wait(10); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+                      }
+                      this.state = State.STOPPED;
+                  }
+                  synchronized void releaseOne() {
+                      if (inFlight.decrementAndGet() == 0) notifyAll();
+                  }
+              }
+
+              static class Lease implements AutoCloseable {
+                  private final ManagedPluginVersion owner;
+                  Lease(ManagedPluginVersion owner) { this.owner = owner; }
+                  String render(String d) { return owner.impl.render(d) + "@" + owner.version; }
+                  public void close() { owner.releaseOne(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  ManagedPluginVersion v1 = new ManagedPluginVersion("v1", d -> "Chart(" + d + ")");
+                  ManagedPluginVersion v2 = new ManagedPluginVersion("v2", d -> "ChartV2(" + d + ")");
+
+                  Lease runningReport = v1.acquireIfActive(); // Phiên cũ đang giữ lease v1
+                  Thread drainThread = new Thread(v1::markDrainingAndWait);
+                  drainThread.start();
+                  Thread.sleep(30);
+
+                  // Trong lúc v1 đang DRAINING: không cấp thêm lease mới cho v1, phiên mới sang v2
+                  if (v1.acquireIfActive() != null) throw new AssertionError("Draining v1 must reject new leases");
+                  if (v1.state != State.DRAINING) throw new AssertionError("v1 must wait for in-flight report!");
+
+                  try (runningReport; Lease l2 = v2.acquireIfActive()) {
+                      if (!"Chart(Q1)@v1".equals(runningReport.render("Q1"))) throw new AssertionError();
+                      if (!"ChartV2(Q2)@v2".equals(l2.render("Q2"))) throw new AssertionError();
+                  }
+                  drainThread.join(1000);
+                  if (v1.state != State.STOPPED) throw new AssertionError("v1 must stop only after lease released");
+                  System.out.println("PASS HotSwap Drain: v1 stopped cleanly after active session finished");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginHotSwapDrainDemo.java && java PluginHotSwapDrainDemo`
+          - Case biên tự thử: Thêm một `graceTimeoutMs` vào `markDrainingAndWait()` để kiểm thử kịch bản phiên báo cáo cũ bị treo quá lâu — hệ thống vẫn thu hồi cưỡng bức theo timeout kèm log cảnh báo thay vì treo vô hạn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một plugin xuất dữ liệu đăng ký thread nền để gửi báo cáo định kỳ nhưng không dừng thread sau khi quản trị viên vô hiệu hóa plugin; nhiều lần bật tắt khiến CPU và bộ nhớ tăng dần. Nhóm cần xác định trách nhiệm khởi tạo, dừng, giải phóng tài nguyên và cách kiểm tra vòng đời plugin."
+        resolve: "Bắt buộc plugin tạo và quản lý tác vụ nền thông qua `PluginContext` / `ScheduledExecutor` do lõi cấp phát (hoặc triển khai `start(context)` / `stop()` với hủy `Future`, đóng pool/stream và chờ `awaitTermination` có timeout), tuyệt đối không tự tạo unmanaged `Thread` trôi nổi. Bổ sung kiểm thử vòng đời lặp chu kỳ bật–tắt nhiều lần để xác nhận số thread hoạt động, file descriptor và tham chiếu `ClassLoader` cũ đã được thu hồi hoàn toàn; áp dụng cho mọi plugin có I/O, timer hoặc tác vụ nền."
+        knowledge: "Thread nền chưa dừng là GC root trực tiếp giữ sống cả đối tượng plugin lẫn `ClassLoader` và toàn bộ các lớp nó đã nạp, gây rò rỉ bộ nhớ và rò rỉ luồng (thread/Metaspace leak). Nguyên lý quản lý vòng đời trong microkernel quy định lõi nắm quyền kiểm soát tài nguyên hệ thống thông qua hook khởi tạo/dừng đối xứng và kiểm soát được mọi tài nguyên gắn với plugin."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Plugin tự tạo `new Thread(() -> while(true) ...).start()` bên ngoài kiểm soát của lõi và bỏ quên khi bị vô hiệu hóa (`disable`). Mỗi lần quản trị viên bật rồi tắt plugin, một `Thread` sống mới tiếp tục chạy vĩnh viễn — biến thành **GC root giữ kẹt toàn bộ `Plugin` instance + `ClassLoader`** dẫn tới tăng CPU và rò rỉ bộ nhớ dần theo thời gian.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class PluginLifecycleResourceCleanupDemo {
+              // Lõi cấp phát PluginContext quản lý toàn bộ ScheduledFuture của từng plugin
+              static class PluginContext {
+                  private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+                      Thread t = new Thread(r, "plugin-worker"); t.setDaemon(true); return t;
+                  });
+                  private final List<ScheduledFuture<?>> tasks = new ArrayList<>();
+
+                  void scheduleAtFixedRate(Runnable task, long periodMs) {
+                      tasks.add(scheduler.scheduleAtFixedRate(task, 0, periodMs, TimeUnit.MILLISECONDS));
+                  }
+                  void disposeAll() {
+                      tasks.forEach(f -> f.cancel(true));
+                      tasks.clear();
+                      scheduler.shutdownNow();
+                      try { scheduler.awaitTermination(500, TimeUnit.MILLISECONDS); }
+                      catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                  }
+                  boolean isAllTerminated() { return scheduler.isTerminated(); }
+              }
+
+              interface ManagedPlugin {
+                  void start(PluginContext ctx);
+                  void stop();
+              }
+
+              static class ExportPlugin implements ManagedPlugin {
+                  private PluginContext ctx;
+                  public void start(PluginContext ctx) {
+                      this.ctx = ctx;
+                      ctx.scheduleAtFixedRate(() -> { /* periodic export */ }, 50);
+                  }
+                  public void stop() { if (ctx != null) ctx.disposeAll(); }
+              }
+
+              public static void main(String[] args) {
+                  for (int cycle = 0; cycle < 5; cycle++) {
+                      PluginContext ctx = new PluginContext();
+                      ExportPlugin plugin = new ExportPlugin();
+                      plugin.start(ctx);
+                      plugin.stop();
+                      if (!ctx.isAllTerminated()) {
+                          throw new AssertionError("Thread leak detected at cycle " + cycle);
+                      }
+                  }
+                  System.out.println("PASS Lifecycle Resource Cleanup across 5 enable/disable cycles");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginLifecycleResourceCleanupDemo.java && java PluginLifecycleResourceCleanupDemo`
+          - Case biên tự thử: Thử bỏ `ctx.disposeAll()` trong `stop()` (mô phỏng bug quên dừng thread) và quan sát kiểm tra `isAllTerminated()` ném `AssertionError` ngay ở vòng lặp đầu tiên.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một ứng dụng nghiệp vụ dùng plugin thanh toán do nhà cung cấp bên ngoài phát triển; plugin đọc các biến môi trường chứa khóa truy cập mà các chức năng thanh toán không cần. Đội kiến trúc cần đánh giá ranh giới tin cậy và quyền được cấp cho plugin trước khi cho phép chạy trong cùng tiến trình."
+        resolve: "Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege): chỉ truyền cho plugin một `PluginConfig`/`SecretProvider` chứa đúng tham số thanh toán được cấp phép, không cho dùng chung biến môi trường chứa bí mật của lõi hoặc của plugin khác. Khi plugin không đủ độ tin cậy để chạy chung tiến trình JVM (vì `System.getenv()`, reflection hoặc JNI có thể vượt rào trong tiến trình sau khi `SecurityManager` bị loại bỏ ở các bản Java mới), chuyển plugin sang chạy tiến trình riêng/container hoặc sandbox cấp OS với user và biến môi trường tách biệt; áp dụng bắt buộc với plugin bên thứ ba xử lý dữ liệu nhạy cảm."
+        knowledge: "Mọi mã chạy trong cùng tiến trình hệ điều hành mặc định chia sẻ không gian bộ nhớ, biến môi trường và quyền OS của tiến trình chủ, đặc biệt khi JVM hiện đại đã ngừng dùng `SecurityManager`. Ranh giới tin cậy (trust boundary) chỉ thực sự có hiệu lực khi được thực thi ở cấp tiến trình/hệ điều hành hoặc thông qua môi trường thực thi cô lập, kết hợp cấp quyền cấu hình tối thiểu thay vì để lộ môi trường toàn cục."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nếu nạp plugin thanh toán bên thứ ba vào chung tiến trình lõi rồi để plugin tự đọc `System.getenv()`, plugin đó có thể đọc toàn bộ biến môi trường nhạy cảm của lõi (`DB_ROOT_PASSWORD`, `MASTER_SIGNING_KEY`). Trong JVM hiện đại (sau khi `SecurityManager` bị loại bỏ), mọi mã cùng tiến trình đều có quyền OS như nhau — do đó vừa phải **thu hẹp dữ liệu cấu hình cấp phát (Least Privilege)**, vừa phải nhận thức rõ **với plugin không đáng tin cậy phải cô lập ở mức tiến trình/OS sandbox**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PluginLeastPrivilegeTrustBoundaryDemo {
+              // Biến môi trường tiến trình lõi chứa cả secret không thuộc phạm vi plugin
+              static final Map<String, String> PROCESS_ENV = Map.of(
+                      "CORE_DB_PASSWORD", "super-secret-db",
+                      "PAY_API_KEY", "pay-partner-123",
+                      "PAY_MERCHANT_ID", "M-999"
+              );
+
+              // === AFTER: Cổng cấu hình theo nguyên tắc Đặc quyền tối thiểu (Scoped Allowlist) ===
+              public interface ScopedConfigView {
+                  Optional<String> get(String key);
+              }
+
+              static ScopedConfigView createScopedView(Map<String, String> fullEnv, Set<String> allowKeys) {
+                  Map<String, String> filtered = new HashMap<>();
+                  for (String k : allowKeys) {
+                      if (fullEnv.containsKey(k)) filtered.put(k, fullEnv.get(k));
+                  }
+                  Map<String, String> immutable = Collections.unmodifiableMap(filtered);
+                  return key -> Optional.ofNullable(immutable.get(key));
+              }
+
+              static class PaymentPlugin {
+                  String executeCharge(ScopedConfigView config) {
+                      if (config.get("CORE_DB_PASSWORD").isPresent()) {
+                          throw new SecurityException("Plugin must NOT see core secrets!");
+                      }
+                      String key = config.get("PAY_API_KEY").orElseThrow();
+                      return "CHARGED_WITH:" + key;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ScopedConfigView paymentScope = createScopedView(PROCESS_ENV, Set.of("PAY_API_KEY", "PAY_MERCHANT_ID"));
+                  String res = new PaymentPlugin().executeCharge(paymentScope);
+                  if (!"CHARGED_WITH:pay-partner-123".equals(res)) throw new AssertionError(res);
+
+                  // Chứng minh biến nhạy cảm của lõi đã bị lọc khỏi scope cấp cho plugin
+                  if (paymentScope.get("CORE_DB_PASSWORD").isPresent()) {
+                      throw new AssertionError("Trust boundary leak!");
+                  }
+                  System.out.println("PASS Least Privilege ScopedConfig: " + res);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginLeastPrivilegeTrustBoundaryDemo.java && java PluginLeastPrivilegeTrustBoundaryDemo`
+          - Case biên tự thử: Lưu ý mở rộng cho kiến trúc production — dù `ScopedConfigView` lọc sạch biến truyền qua API, mã Java không tin cậy chạy cùng JVM vẫn gọi trực tiếp `System.getenv("CORE_DB_PASSWORD")` được; do đó với mã đối tác không qua kiểm duyệt nguồn, hãy chạy plugin qua out-of-process worker (`ProcessBuilder` / container với env rỗng chỉ truyền biến được phép).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một marketplace phân phối plugin theo file JAR từ nhiều nhà phát hành; một gói cập nhật không rõ nguồn gốc mang cùng tên plugin đã cài và được hệ thống tự động tải khi khởi động. Người học cần xác định thông tin nhận dạng, xác minh nguồn gốc và chính sách chấp nhận bản cập nhật plugin."
+        resolve: "Định danh plugin bằng cặp khóa không thể giả mạo gồm `pluginId` gắn với không gian tên/khóa công khai của nhà phát hành (publisher key fingerprint) chứ không dùng tên hiển thị hay tên file JAR, đồng thời yêu cầu ký số gói plugin (ví dụ chữ ký JAR hoặc chữ ký hàm băm bằng khóa riêng nhà phát hành) và kiểm tra chuỗi chứng chỉ trước khi nạp. Chỉ tự động chấp nhận bản cập nhật khi chữ ký hợp lệ, khớp đúng nhà phát hành đang cài đặt và có số phiên bản tăng hợp lệ (chống hạ cấp/rollback attack), nếu không thì từ chối nạp và ghi cảnh báo kiểm toán; áp dụng cho mọi hệ thống phân phối plugin từ nhiều nguồn."
+        knowledge: "Tên plugin hoặc tên tệp JAR chỉ là nhãn dễ trùng và dễ giả mạo; xác thực nguồn gốc và tính toàn vẹn đòi hỏi định danh mật mã (cryptographic identity) gắn với chữ ký số và chính sách tin cậy nhà phát hành (trust store / key pinning). Chấp nhận tự động bản cập nhật mà không xác minh nguồn gốc tạo ra lỗ hổng thay thế mã độc trực tiếp vào lõi ứng dụng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nếu cơ chế cập nhật chỉ đối chiếu `pluginName` hoặc tên file `billing-plugin.jar`, kẻ tấn công chỉ cần phân phối một file giả mạo cùng tên với số phiên bản cao hơn (`9.9.9`) để chiếm quyền chạy mã tùy ý trong lõi. Bản cập nhật chỉ được chấp nhận khi thỏa mãn đồng thời **3 điều kiện mật mã & chính sách**: **(1) chữ ký số hợp lệ**, **(2) khóa công khai khớp đúng nhà phát hành đã pin (`key pinning`)**, và **(3) phiên bản tăng đơn điệu (chống rollback/downgrade)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.security.*;
+
+          public class PluginSignatureUpdatePolicyDemo {
+              record PluginPackage(String pluginId, String publisherKeyFingerprint, int version, byte[] payload, byte[] signature) {}
+
+              static String fingerprint(PublicKey pk) throws Exception {
+                  byte[] hash = MessageDigest.getInstance("SHA-256").digest(pk.getEncoded());
+                  return java.util.Base64.getEncoder().encodeToString(hash);
+              }
+
+              static byte[] sign(byte[] data, PrivateKey sk) throws Exception {
+                  Signature sig = Signature.getInstance("SHA256withRSA");
+                  sig.initSign(sk); sig.update(data); return sig.sign();
+              }
+
+              static boolean verifyUpdate(PluginPackage current, PluginPackage candidate, PublicKey trustedPublisherKey) throws Exception {
+                  if (!current.pluginId().equals(candidate.pluginId())) return false;
+                  if (!current.publisherKeyFingerprint().equals(fingerprint(trustedPublisherKey))) return false; // Key pinning
+                  if (!current.publisherKeyFingerprint().equals(candidate.publisherKeyFingerprint())) return false;
+                  if (candidate.version() <= current.version()) return false; // Anti-rollback / downgrade
+
+                  Signature sig = Signature.getInstance("SHA256withRSA");
+                  sig.initVerify(trustedPublisherKey);
+                  sig.update((candidate.pluginId() + ":" + candidate.version() + ":").getBytes(StandardCharsets.UTF_8));
+                  sig.update(candidate.payload());
+                  return sig.verify(candidate.signature());
+              }
+
+              public static void main(String[] args) throws Exception {
+                  KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+                  kpg.initialize(2048);
+                  KeyPair realPublisher = kpg.generateKeyPair();
+                  KeyPair attacker = kpg.generateKeyPair();
+                  String realFp = fingerprint(realPublisher.getPublic());
+
+                  PluginPackage installed = new PluginPackage("com.acme.pay", realFp, 2, "v2".getBytes(), new byte[0]);
+
+                  // Phản ví dụ 1: Kẻ tấn công giả mạo cùng pluginId nhưng ký bằng khóa khác -> TỪ CHỐI
+                  byte[] badPayload = "evil-v99".getBytes(StandardCharsets.UTF_8);
+                  byte[] badSig = sign(("com.acme.pay:99:evil-v99").getBytes(StandardCharsets.UTF_8), attacker.getPrivate());
+                  PluginPackage spoofed = new PluginPackage("com.acme.pay", fingerprint(attacker.getPublic()), 99, badPayload, badSig);
+                  if (verifyUpdate(installed, spoofed, realPublisher.getPublic())) throw new AssertionError("Spoofed update accepted!");
+
+                  // Bản cập nhật hợp lệ v3 ký bởi đúng nhà phát hành -> CHẤP NHẬN
+                  byte[] goodPayload = "v3-code".getBytes(StandardCharsets.UTF_8);
+                  byte[] goodSig = sign(("com.acme.pay:3:v3-code").getBytes(StandardCharsets.UTF_8), realPublisher.getPrivate());
+                  PluginPackage valid = new PluginPackage("com.acme.pay", realFp, 3, goodPayload, goodSig);
+                  if (!verifyUpdate(installed, valid, realPublisher.getPublic())) throw new AssertionError("Valid update rejected!");
+
+                  System.out.println("PASS Cryptographic Identity & Anti-Rollback Verification");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginSignatureUpdatePolicyDemo.java && java PluginSignatureUpdatePolicyDemo`
+          - Case biên tự thử: Thử gửi lại gói hợp lệ nhưng có `version = 1` (hạ cấp về bản cũ chứa lỗ hổng bảo mật) hoặc sửa 1 byte trong `payload` của gói v3 để kiểm tra policy từ chối cả tấn công downgrade lẫn sửa đổi nội dung.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Tiến hóa hợp đồng, cô lập lỗi, điều phối thực thi và giới hạn timeout"
+    cases:
+      - index: 0
+        situation: "Một hệ thống giáo dục có plugin tính điểm cho từng bộ môn; phiên bản lõi mới thêm trường bắt buộc vào kết quả chấm điểm khiến các plugin cũ báo lỗi khi triển khai, dù chúng vẫn dùng đúng API cũ. Nhóm cần xác định cách tiến hóa hợp đồng plugin và mức hỗ trợ tương thích ngược giữa các phiên bản."
+        resolve: "Giữ tương thích ngược ở tầng hợp đồng công khai bằng cách bổ sung trường mới dưới dạng tùy chọn (có giá trị mặc định hợp lý ở lõi hoặc phương thức `default` trên interface) hoặc phát hành phiên bản SPI mới (`GradingResultV2` / `GradingProviderV2`) song song với bộ chuyển đổi (adapter) từ V1 sang V2 trong giai đoạn chuyển tiếp. Gắn Semantic Versioning (`major.minor.patch`) và khoảng `supportedApiVersion` trong manifest plugin để lõi kiểm tra trước khi kích hoạt, chỉ nâng `major` kèm lộ trình deprecated rõ ràng khi buộc phải thay đổi phá vỡ; áp dụng khi hệ sinh thái có nhiều plugin nâng cấp lệch nhịp với lõi."
+        knowledge: "Tiến hóa hợp đồng (Contract Evolution) trong Microkernel đòi hỏi tách tiến độ phát hành lõi khỏi tiến độ cập nhật plugin: thêm yêu cầu bắt buộc vào kiểu dữ liệu hoặc interface hiện hữu là thay đổi phá vỡ tính tương thích nhị phân/hành vi (breaking change). Semantic Versioning kết hợp kỹ thuật mở rộng cộng thêm (additive evolution) và adapter phiên bản giúp duy trì backward compatibility có kiểm soát."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi lõi thêm trực tiếp tham số/trường bắt buộc mới (ví dụ `rubricVersion` và hàm abstract `gradeWithRubric(...)`) vào đúng `GradingSpi` cũ mà không có phương thức mặc định hay cầu nối phiên bản, toàn bộ các JAR plugin V1 đã biên dịch trước đó gặp **`AbstractMethodError` / `NoSuchMethodError`** hoặc từ chối tải khi nâng cấp lõi.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class SpiBackwardCompatibleEvolutionDemo {
+              public record SemVer(int major, int minor, int patch) {
+                  boolean isCompatibleWith(SemVer requiredMin, int maxMajorExclusive) {
+                      return major >= requiredMin.major && major < maxMajorExclusive
+                              && (major > requiredMin.major || minor >= requiredMin.minor);
+                  }
+              }
+
+              // === Hợp đồng tiến hóa cộng thêm (V1 giữ nguyên + V2 bổ sung trường tùy chọn/adapter) ===
+              public interface GradingSpiV1 {
+                  double calculateScore(int rawPoints);
+              }
+
+              public record GradingResultV2(double score, String rubricTag) {}
+
+              public interface GradingSpiV2 {
+                  GradingResultV2 grade(int rawPoints, String contextRubric);
+              }
+
+              // Adapter của lõi giúp plugin V1 cũ tiếp tục chạy bình thường trên lõi V2
+              static GradingSpiV2 adaptV1(GradingSpiV1 v1) {
+                  return (raw, rubric) -> new GradingResultV2(v1.calculateScore(raw), "LEGACY_DEFAULT_RUBRIC");
+              }
+
+              public static void main(String[] args) {
+                  SemVer coreSpiVersion = new SemVer(1, 4, 0);
+                  // Kiểm tra tương thích SemVer: plugin yêu cầu [1.2.0, 2.0.0)
+                  if (!coreSpiVersion.isCompatibleWith(new SemVer(1, 2, 0), 2)) {
+                      throw new AssertionError("Expected SemVer compatible!");
+                  }
+
+                  // Plugin cũ V1 vẫn chạy mượt qua Adapter khi lõi nâng lên V2
+                  GradingSpiV1 legacyMathPlugin = pts -> pts * 1.1;
+                  GradingSpiV2 adapted = adaptV1(legacyMathPlugin);
+                  GradingResultV2 res = adapted.grade(80, "2026-RUBRIC");
+                  if (Math.abs(res.score() - 88.0) > 1e-6 || !"LEGACY_DEFAULT_RUBRIC".equals(res.rubricTag())) {
+                      throw new AssertionError(res);
+                  }
+                  System.out.println("PASS Contract Evolution V1->V2 Adapter: " + res);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac SpiBackwardCompatibleEvolutionDemo.java && java SpiBackwardCompatibleEvolutionDemo`
+          - Case biên tự thử: Thử nâng `coreSpiVersion` lên `new SemVer(2, 0, 0)` (breaking change major mới) và xác minh `isCompatibleWith(new SemVer(1, 2, 0), 2)` trả về `false` để từ chối plugin V1 một cách an toàn trước khi nạp lớp.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một phần mềm theo dõi thiết bị có plugin nhận dữ liệu cảm biến; một plugin gặp lỗi runtime trong quá trình xử lý và làm sập toàn bộ ứng dụng dù các plugin khác vẫn hoạt động bình thường. Đội phát triển cần phân tích ranh giới cô lập lỗi và cách lõi nhận biết trạng thái sức khỏe của từng phần mở rộng."
+        resolve: "Bọc mọi điểm gọi vào plugin tại lớp điều phối của lõi bằng khối bắt lỗi (`Throwable` đối với lỗi nghiệp vụ/runtime thông thường, giữ xử lý riêng cho `Error` nghiêm trọng như `OutOfMemoryError` ở cấp tiến trình), cô lập luồng/hàng đợi xử lý theo từng plugin theo mẫu Bulkhead và gắn Circuit Breaker để tự động chuyển plugin lỗi liên tiếp sang trạng thái `DEGRADED`/`FAILED`. Đồng thời cung cấp cơ chế health check định kỳ ghi nhận tỷ lệ lỗi, thời điểm lỗi gần nhất và lý do cô lập để hệ thống tiếp tục phục vụ các cảm biến khác; áp dụng khi plugin xử lý dữ liệu thời gian thực dễ gặp dữ liệu hỏng hoặc lỗi ngoại lệ."
+        knowledge: "Trong cùng một JVM, ngoại lệ chưa được bắt (uncaught exception) trên luồng dùng chung hoặc trạng thái chia sẻ bị hỏng từ một plugin có thể lan truyền làm sập toàn bộ lõi (cascading failure). Cô lập lỗi (fault isolation) kết hợp ranh giới bắt lỗi tại điểm gọi, phân tách tài nguyên thực thi (Bulkhead) và theo dõi sức khỏe giúp khoanh vùng sự cố ở mức từng plugin thay vì làm mất khả dụng toàn hệ thống."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi vòng lặp thu thập cảm biến gọi trực tiếp `for (SensorPlugin p : plugins) p.onData(frame);` mà không có hàng rào bắt lỗi và bộ đếm sức khỏe riêng, chỉ cần một plugin ném `IllegalArgumentException` hay `NullPointerException`, cả luồng điều phối chết theo, khiến **tất cả các cảm biến khỏe mạnh phía sau ngừng được xử lý**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PluginFaultIsolationCircuitBreakerDemo {
+              interface SensorPlugin {
+                  String id();
+                  String onData(String frame);
+              }
+
+              enum Health { HEALTHY, ISOLATED }
+
+              static class PluginSupervisor {
+                  private final SensorPlugin plugin;
+                  private int consecutiveFailures = 0;
+                  private Health health = Health.HEALTHY;
+                  private String lastError = "";
+
+                  PluginSupervisor(SensorPlugin plugin) { this.plugin = plugin; }
+
+                  Optional<String> safeInvoke(String frame) {
+                      if (health == Health.ISOLATED) return Optional.empty();
+                      try {
+                          String out = plugin.onData(frame);
+                          consecutiveFailures = 0;
+                          return Optional.of(out);
+                      } catch (RuntimeException | LinkageError ex) {
+                          consecutiveFailures++;
+                          lastError = ex.getMessage();
+                          if (consecutiveFailures >= 2) health = Health.ISOLATED; // Ngắt mạch plugin lỗi liên tiếp
+                          return Optional.empty();
+                      }
+                  }
+                  Health health() { return health; }
+                  String lastError() { return lastError; }
+              }
+
+              public static void main(String[] args) {
+                  SensorPlugin brokenPlugin = new SensorPlugin() {
+                      public String id() { return "temp-v1"; }
+                      public String onData(String f) { throw new IllegalStateException("Corrupted frame"); }
+                  };
+                  SensorPlugin healthyPlugin = new SensorPlugin() {
+                      public String id() { return "pressure-v1"; }
+                      public String onData(String f) { return "OK:" + f; }
+                  };
+
+                  var sBroken = new PluginSupervisor(brokenPlugin);
+                  var sHealthy = new PluginSupervisor(healthyPlugin);
+
+                  // Lặp 3 khung dữ liệu: brokenPlugin bị cách ly sau 2 lỗi, healthyPlugin vẫn chạy 100% bình thường
+                  for (int i = 0; i < 3; i++) {
+                      sBroken.safeInvoke("F" + i);
+                      String ok = sHealthy.safeInvoke("F" + i).orElseThrow();
+                      if (!ok.equals("OK:F" + i)) throw new AssertionError(ok);
+                  }
+                  if (sBroken.health() != Health.ISOLATED) throw new AssertionError("Broken plugin should be isolated!");
+                  if (sHealthy.health() != Health.HEALTHY) throw new AssertionError("Healthy plugin affected!");
+                  System.out.println("PASS Fault Isolation: broken=" + sBroken.health() + " (" + sBroken.lastError() + "), healthy=" + sHealthy.health());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginFaultIsolationCircuitBreakerDemo.java && java PluginFaultIsolationCircuitBreakerDemo`
+          - Case biên tự thử: Bổ sung cơ chế `HALF_OPEN` sau một khoảng thời gian cooldown để kiểm tra plugin tự phục hồi (`HEALTHY`) khi frame hợp lệ trở lại, nhưng không chặn `OutOfMemoryError` nếu lỗi cấp tiến trình xảy ra.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một ứng dụng phân tích tài chính cho phép nhiều plugin bổ sung quy tắc tính phí, nhưng khi hai plugin cùng nhận một giao dịch, cả hai đều tự áp dụng phụ phí khiến tổng tiền bị nhân đôi. Người học cần làm rõ quy tắc chọn plugin, thứ tự thực thi và trách nhiệm quyết định kết quả cuối trong lõi."
+        resolve: "Không để plugin tự ý ghi đè trực tiếp số dư giao dịch; thay vào đó, thiết kế hợp đồng theo dạng hàm thuần trả về đề xuất/dòng phí (`FeeAssessment`) kèm metadata điều kiện áp dụng (`feeType`, `priority`, `exclusivity`). Lõi đóng vai trò bộ điều phối (arbitrator) quy định rõ chiến lược chọn (single-match ưu tiên cao nhất hay pipeline cộng dồn theo `order`), loại trừ trùng nhóm phí và tự tổng hợp để đưa ra quyết định tính tiền cuối cùng; áp dụng khi nhiều plugin có thể khớp cùng một sự kiện nghiệp vụ."
+        knowledge: "Khi nhiều extension cùng kích hoạt trên một ngữ cảnh, việc để từng plugin tự thực hiện tác dụng phụ (side effect) gây ra xung đột trạng thái và tính toán trùng lặp. Nguyên tắc phân định trách nhiệm trong microkernel yêu cầu plugin chỉ cung cấp đề xuất/tính toán cục bộ, còn lõi giữ quyền điều phối thứ tự thực thi, giải quyết xung đột (conflict resolution) và chốt bất biến nghiệp vụ cuối cùng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi lõi truyền `MutableTransaction` cho từng plugin rồi để plugin **tự cộng thẳng phí vào `tx.amount += fee`**, hai plugin cùng khớp một giao dịch quốc tế sẽ **nhân đôi phụ phí không kiểm soát** và phụ thuộc hoàn toàn vào thứ tự chạy ngẫu nhiên. Plugin chỉ nên **trả về đề xuất phí bất biến**, còn **lõi giữ quyền trọng tài (Arbitrator)** lọc trùng nhóm độc quyền, sắp xếp thứ tự và chốt tổng tiền.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CoreArbitrationFeePipelineDemo {
+              public record TxSnapshot(String txId, long baseCents, boolean international) {}
+              public record FeeProposal(String pluginId, String feeGroup, int priority, boolean exclusiveInGroup, long feeCents) {}
+
+              public interface FeeRulePlugin {
+                  Optional<FeeProposal> evaluate(TxSnapshot tx);
+              }
+
+              // Trọng tài của Lõi: giải quyết xung đột theo feeGroup + priority và giữ bất biến tổng tiền
+              static long calculateFinalTotalCents(TxSnapshot tx, List<FeeRulePlugin> plugins) {
+                  List<FeeProposal> proposals = new ArrayList<>();
+                  for (FeeRulePlugin p : plugins) p.evaluate(tx).ifPresent(proposals::add);
+
+                  // Sắp theo priority cao trước (số nhỏ ưu tiên cao)
+                  proposals.sort(Comparator.comparingInt(FeeProposal::priority));
+
+                  Set<String> settledExclusiveGroups = new HashSet<>();
+                  long totalFee = 0;
+                  for (FeeProposal prop : proposals) {
+                      if (prop.exclusiveInGroup() && !settledExclusiveGroups.add(prop.feeGroup())) {
+                          continue; // Đã có plugin ưu tiên cao hơn chốt nhóm phí độc quyền này -> bỏ qua bản trùng
+                      }
+                      totalFee += Math.max(0, prop.feeCents()); // Bất biến: không âm
+                  }
+                  return tx.baseCents() + totalFee;
+              }
+
+              public static void main(String[] args) {
+                  FeeRulePlugin standardFx = tx -> tx.international()
+                          ? Optional.of(new FeeProposal("std-fx", "FX_SURCHARGE", 10, true, 500)) : Optional.empty();
+                  FeeRulePlugin vipFx = tx -> tx.international()
+                          ? Optional.of(new FeeProposal("vip-fx", "FX_SURCHARGE", 1, true, 200)) : Optional.empty();
+                  FeeRulePlugin auditFee = tx -> Optional.of(new FeeProposal("audit", "AUDIT", 5, false, 50));
+
+                  // Dù truyền ngược thứ tự trong list, Lõi vẫn chọn vip-fx (priority 1) thay vì tính cả 500 + 200!
+                  long total = calculateFinalTotalCents(new TxSnapshot("T-1", 10_000, true), List.of(standardFx, vipFx, auditFee));
+                  if (total != 10_250) throw new AssertionError("Expected 10250 (no double FX charge), got " + total);
+                  System.out.println("PASS Core Arbitration: finalTotalCents=" + total);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac CoreArbitrationFeePipelineDemo.java && java CoreArbitrationFeePipelineDemo`
+          - Case biên tự thử: Thử đảo thứ tự danh sách `List.of(vipFx, auditFee, standardFx)` hoặc thêm một plugin đề xuất phí âm (`-9999`) để xác minh kết quả tổng tiền vẫn tất định tuyệt đối (`10250`) và không bị phá vỡ bất biến.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một hệ thống thương mại điện tử có plugin gợi ý sản phẩm làm chậm trang checkout hơn năm giây khi dịch vụ đề xuất bên ngoài timeout; lõi vẫn chờ kết quả dù gợi ý chỉ là chức năng phụ. Nhóm cần đánh giá hợp đồng về thời hạn xử lý, giới hạn ảnh hưởng và hành vi của lõi khi plugin không phản hồi."
+        resolve: "Đặt ngân sách thời gian (timeout/deadline) chặt chẽ cho mọi lời gọi plugin phụ ngay trong hợp đồng thực thi (ví dụ truyền `Deadline`/`CancellationToken` vào ngữ cảnh và chạy trên executor riêng có giới hạn thời gian ở lõi). Khi quá hạn hoặc circuit breaker mở, lõi hủy/bỏ qua kết quả chờ, trả về danh sách gợi ý rỗng hoặc dữ liệu dự phòng từ cache (graceful degradation) để luồng checkout hoàn tất đúng SLA; áp dụng cho mọi extension point không nằm trên đường găng (non-critical path) có gọi mạng hoặc I/O ngoài."
+        knowledge: "Hợp đồng plugin không chỉ gồm chữ ký hàm mà còn gồm hợp đồng phi chức năng như thời hạn phản hồi (latency SLA) và ngữ nghĩa hủy bỏ (cancellation). Phân loại extension point thành thiết yếu (critical) và tùy chọn (best-effort) cho phép lõi áp dụng timeout, bulkhead và fallback nhằm ngăn tác vụ phụ kéo sập thông lượng của luồng nghiệp vụ chính."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Lõi thực hiện lời gọi **đồng bộ không giới hạn thời gian** tới một **extension point tùy chọn (best-effort)**: khi dịch vụ gợi ý sản phẩm bên ngoài treo 5 giây, toàn bộ luồng checkout chính bị kẹt 5 giây theo, làm rớt tỷ lệ chuyển đổi đơn hàng và làm cạn kiệt HTTP worker pool của lõi. Lõi phải cấp **Bulkhead Executor + Timeout cứng + Fallback tức thì**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class NonCriticalPluginTimeoutFallbackDemo {
+              interface RecommendationPlugin {
+                  List<String> recommend(String userId) throws InterruptedException;
+              }
+
+              static List<String> fetchWithBudget(RecommendationPlugin plugin, String userId,
+                                                  long timeoutMs, ExecutorService bulkheadPool) {
+                  Future<List<String>> future = bulkheadPool.submit(() -> plugin.recommend(userId));
+                  try {
+                      return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+                  } catch (TimeoutException te) {
+                      future.cancel(true); // Báo hủy tác vụ nền đang treo
+                      return List.of("POPULAR-FALLBACK-1"); // Graceful degradation
+                  } catch (Exception ex) {
+                      return List.of();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ExecutorService bulkhead = Executors.newFixedThreadPool(2);
+                  try {
+                      RecommendationPlugin slowPlugin = u -> { Thread.sleep(2000); return List.of("SLOW-ITEM"); };
+                      long startNs = System.nanoTime();
+                      List<String> recs = fetchWithBudget(slowPlugin, "U-1", 100, bulkhead);
+                      long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+
+                      if (!List.of("POPULAR-FALLBACK-1").equals(recs)) throw new AssertionError(recs);
+                      if (elapsedMs >= 1000) throw new AssertionError("Checkout waited too long: " + elapsedMs + "ms");
+                      System.out.println("PASS Timeout Fallback in " + elapsedMs + "ms -> " + recs);
+                  } finally {
+                      bulkhead.shutdownNow();
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac NonCriticalPluginTimeoutFallbackDemo.java && java NonCriticalPluginTimeoutFallbackDemo`
+          - Case biên tự thử: Thử nạp một plugin chạy nhanh (10ms) và một plugin ném `RuntimeException` để kiểm tra lõi nhận dữ liệu thật khi kịp SLA, trả rỗng khi lỗi, và luôn giữ độ trễ checkout dưới ngưỡng `timeoutMs`.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Bảo vệ dữ liệu lõi, cung cấp dịch vụ công khai, di trú dữ liệu và nạp theo nhu cầu"
+    cases:
+      - index: 0
+        situation: "Một bộ công cụ IDE dùng plugin của nhóm thứ ba để mở rộng menu; plugin chỉ có quyền thêm lệnh nhưng lại thay đổi trạng thái tài liệu đang mở khi khởi tạo. Đội kiến trúc cần xác định extension point cho giao diện, các quyền hạn cần giới hạn và cách bảo vệ dữ liệu của lõi khỏi thay đổi ngoài dự kiến."
+        resolve: "Tách extension point đăng ký giao diện (`MenuContributionProvider` chỉ trả về khai báo tĩnh gồm `id`, `label`, `icon`, `whenCondition`) khỏi extension point thực thi lệnh (`CommandHandler` chỉ chạy khi người dùng kích hoạt hành động). Trong giai đoạn khởi tạo hoặc truy vấn trạng thái, chỉ truyền bản sao chỉ đọc (`ReadOnlyDocumentView`) và chỉ cấp `DocumentMutationHandle` khi lệnh được người dùng gọi kèm khai báo capability ghi phù hợp; áp dụng cho IDE hoặc ứng dụng tương tác có nhiều điểm mở rộng UI và mô hình tài liệu lõi."
+        knowledge: "Nguyên tắc phân tách truy vấn–lệnh (Command–Query Separation) và giao diện thu hẹp (Interface Segregation) giúp giới hạn khả năng tác động của plugin đúng với vai trò của từng extension point. Đưa tham chiếu đối tượng khả biến (mutable domain object) của lõi cho plugin trong lúc đăng ký khiến plugin có thể tạo tác dụng phụ ngoài ý muốn và phá vỡ tính toàn vẹn dữ liệu."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi lõi đưa trực tiếp đối tượng `MutableDocument` cho plugin ngay trong pha đăng ký menu (`contributeMenus(MutableDocument doc)`), một plugin độc hại hoặc viết ẩu có thể gọi `doc.clear()` hoặc sửa nội dung file đang mở **ngay lúc dựng giao diện**, vi phạm **Command–Query Separation** và **Least Privilege**. Phải tách rạch ròi **khai báo UI chỉ đọc** khỏi **hợp đồng thực thi lệnh có kiểm soát quyền**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class IdeMenuVsCommandBoundaryDemo {
+              // Giao diện chỉ đọc (Read-only view) dùng cho pha hiển thị/kiểm tra điều kiện menu
+              public interface ReadOnlyDocumentView {
+                  String title();
+                  String contentPreview();
+              }
+
+              // Quyền ghi tách biệt hoàn toàn, chỉ cấp khi Command được người dùng bấm chạy & có capability WRITE
+              public interface DocumentMutationHandle {
+                  void appendText(String text);
+              }
+
+              public record MenuDescriptor(String commandId, String label) {}
+
+              public interface MenuContributionProvider {
+                  List<MenuDescriptor> contributeMenus(ReadOnlyDocumentView docView); // Không có method mutate!
+              }
+
+              public interface CommandHandler {
+                  boolean requiresWriteCapability();
+                  void execute(ReadOnlyDocumentView view, Optional<DocumentMutationHandle> writer);
+              }
+
+              static class IdeCore {
+                  private String title = "Spec.md";
+                  private final StringBuilder content = new StringBuilder("Hello");
+
+                  ReadOnlyDocumentView readView() {
+                      String snap = content.toString();
+                      return new ReadOnlyDocumentView() {
+                          public String title() { return title; }
+                          public String contentPreview() { return snap; }
+                      };
+                  }
+
+                  List<MenuDescriptor> buildMenus(MenuContributionProvider provider) {
+                      return provider.contributeMenus(readView()); // An toàn tuyệt đối: không có handle ghi nào bị lộ
+                  }
+
+                  void invokeCommand(CommandHandler handler, Set<String> grantedCaps) {
+                      Optional<DocumentMutationHandle> writer = Optional.empty();
+                      if (handler.requiresWriteCapability()) {
+                          if (!grantedCaps.contains("DOC_WRITE")) throw new SecurityException("Missing DOC_WRITE capability");
+                          writer = Optional.of(content::append);
+                      }
+                      handler.execute(readView(), writer);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  IdeCore core = new IdeCore();
+                  List<MenuDescriptor> menus = core.buildMenus(v -> List.of(new MenuDescriptor("fmt", "Format " + v.title())));
+                  if (menus.size() != 1 || !"Hello".equals(core.readView().contentPreview())) throw new AssertionError();
+
+                  CommandHandler insertStamp = new CommandHandler() {
+                      public boolean requiresWriteCapability() { return true; }
+                      public void execute(ReadOnlyDocumentView v, Optional<DocumentMutationHandle> w) {
+                          w.orElseThrow().appendText("!");
+                      }
+                  };
+                  core.invokeCommand(insertStamp, Set.of("DOC_WRITE"));
+                  if (!"Hello!".equals(core.readView().contentPreview())) throw new AssertionError();
+                  System.out.println("PASS CQS + Capability Boundary: doc=" + core.readView().contentPreview());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac IdeMenuVsCommandBoundaryDemo.java && java IdeMenuVsCommandBoundaryDemo`
+          - Case biên tự thử: Gọi `core.invokeCommand(insertStamp, Set.of())` (không cấp quyền `DOC_WRITE`) để kiểm chứng lõi từ chối thay đổi trạng thái bằng `SecurityException`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng quản lý hợp đồng mở rộng bằng plugin kiểm tra chữ ký số; nhóm phát triển plugin phải tạo instance của lớp database nội bộ để lấy hồ sơ, khiến test plugin không chạy nếu thiếu hệ thống thật. Người học cần đánh giá cách cung cấp dịch vụ lõi cho plugin qua hợp đồng công khai và khả năng kiểm thử độc lập."
+        resolve: "Định nghĩa interface dịch vụ công khai trong module SPI (như `ContractDocumentPort` với `findById(id)`), rồi lõi tiêm (inject) implementation thật vào plugin khi chạy qua `PluginContext` hoặc constructor. Trong bộ kiểm thử của plugin, nhóm phát triển có thể thay thế port này bằng stub/fake in-memory thông qua SDK testkit do lõi cung cấp mà không cần khởi tạo lớp DB nội bộ hay DB thật; áp dụng cho mọi plugin cần truy xuất tài nguyên do lõi nắm giữ."
+        knowledge: "Tiêm phụ thuộc dựa trên trừu tượng công khai (Dependency Injection qua Port/SPI) đảo ngược quyền kiểm soát khởi tạo tài nguyên: plugin không tự đi tìm hay khởi tạo hạ tầng lõi. Nhờ ranh giới này, plugin đạt được khả năng kiểm thử độc lập (isolated unit/contract testing) với giả lập nhẹ thay vì phụ thuộc môi trường tích hợp đầy đủ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi plugin tự gọi `new InternalPostgresContractDao()` để lấy hồ sơ, plugin bị khóa chặt vào driver DB thật, cấu hình kết nối nội bộ và schema vật lý của lõi — vừa vi phạm **DIP**, vừa khiến tác giả plugin **không thể viết unit test chạy độc lập** nếu không dựng cả cơ sở dữ liệu sản phẩm.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PluginPortInjectionTestabilityDemo {
+              // === SPI công khai do Lõi cung cấp cho Plugin ===
+              public record ContractRecord(String id, String signerId, String signatureHash) {}
+              public interface ContractQueryPort {
+                  Optional<ContractRecord> findById(String contractId);
+              }
+              public interface PluginContext {
+                  ContractQueryPort contracts();
+              }
+
+              // === Plugin hoàn toàn thuần túy: nhận dịch vụ lõi qua Port chứ không tự new DB nội bộ ===
+              static class DigitalSignatureVerifierPlugin {
+                  private final ContractQueryPort contractPort;
+                  DigitalSignatureVerifierPlugin(PluginContext ctx) {
+                      this.contractPort = Objects.requireNonNull(ctx.contracts());
+                  }
+                  boolean verify(String contractId, String expectedHash) {
+                      return contractPort.findById(contractId)
+                              .map(rec -> rec.signatureHash().equals(expectedHash))
+                              .orElse(false);
+                  }
+              }
+
+              // === Testkit Fake In-Memory giúp đội plugin test trong vài mili-giây không cần DB thật ===
+              public static void main(String[] args) {
+                  Map<String, ContractRecord> fakeStore = Map.of("HD-01", new ContractRecord("HD-01", "U-9", "SHA-ABC"));
+                  PluginContext testContext = () -> id -> Optional.ofNullable(fakeStore.get(id));
+
+                  var plugin = new DigitalSignatureVerifierPlugin(testContext);
+                  if (!plugin.verify("HD-01", "SHA-ABC")) throw new AssertionError("Valid signature failed");
+                  if (plugin.verify("HD-01", "TAMPERED")) throw new AssertionError("Tampered signature passed");
+                  if (plugin.verify("MISSING", "SHA-ABC")) throw new AssertionError("Missing contract passed");
+                  System.out.println("PASS Plugin Port DI & Isolated Testing");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginPortInjectionTestabilityDemo.java && java PluginPortInjectionTestabilityDemo`
+          - Case biên tự thử: Thử tạo thêm một `FailingContractPort` trong test ném lỗi hạ tầng để kiểm chứng hành vi plugin khi port đọc dữ liệu gặp sự cố mất kết nối.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nền tảng có plugin xuất báo cáo cần lưu cấu hình riêng theo người dùng; phiên bản mới của plugin đổi cấu trúc cấu hình nhưng không chuyển dữ liệu cũ, khiến những báo cáo đã lưu không còn mở được. Nhóm cần phân tích trách nhiệm quản lý dữ liệu plugin và điều kiện nâng cấp, quay về phiên bản trước."
+        resolve: "Cấp cho plugin không gian lưu trữ cấu hình theo từng phạm vi (`pluginId`, `userId`) thông qua API lưu trữ của lõi, đồng thời bắt buộc mọi bản ghi cấu hình gắn `schemaVersion`. Khi nâng cấp, lõi hỗ trợ hook/pipeline di trú tuần tự (`ConfigMigrator` từ v1 sang v2) kèm cơ chế sao lưu snapshot trước nâng cấp để có thể rollback an toàn (hoặc giữ khả năng đọc v1 ở bản mới) nếu nâng cấp thất bại; áp dụng cho các plugin có lưu trạng thái cấu hình bền vững theo người dùng."
+        knowledge: "Dữ liệu cấu hình tồn tại lâu hơn vòng đời một phiên bản mã plugin; thay đổi cấu trúc lưu trữ mà thiếu versioning và migration tạo ra sự đứt gãy tương thích dữ liệu (schema drift). Quy trình nâng cấp và hạ cấp an toàn (safe upgrade/rollback) đòi hỏi dữ liệu mang số hiệu schema, di trú tiến có kiểm chứng và bản sao dự phòng trước khi biến đổi cấu trúc."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi plugin v2 đổi tên hoặc tách trường cấu hình (ví dụ thay `pageLayout="LANDSCAPE"` ở v1 thành `orientation` + `paperSize="A4"` ở v2) mà không gắn `schemaVersion` và không có `Migrator` hay bản sao lưu, dữ liệu cũ đã lưu của người dùng trở nên vô nghĩa hoặc ném lỗi parse khi mở lại. Nếu upgrade lỗi giữa chừng mà chưa backup thì cũng mất đường rollback về v1.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PluginConfigMigrationRollbackDemo {
+              record StoredConfig(int schemaVersion, Map<String, String> data) {}
+
+              static class ScopedConfigStore {
+                  private final Map<String, StoredConfig> live = new HashMap<>();
+                  private final Map<String, StoredConfig> backups = new HashMap<>();
+
+                  String key(String pluginId, String userId) { return pluginId + "::" + userId; }
+                  void save(String pluginId, String userId, StoredConfig cfg) { live.put(key(pluginId, userId), cfg); }
+                  StoredConfig load(String pluginId, String userId) { return live.get(key(pluginId, userId)); }
+                  void backup(String pluginId, String userId) { backups.put(key(pluginId, userId), load(pluginId, userId)); }
+                  void rollback(String pluginId, String userId) {
+                      StoredConfig snap = backups.get(key(pluginId, userId));
+                      if (snap != null) live.put(key(pluginId, userId), snap);
+                  }
+              }
+
+              static StoredConfig migrateV1ToV2(StoredConfig v1) {
+                  if (v1.schemaVersion() != 1) return v1;
+                  String layout = v1.data().get("pageLayout");
+                  if (layout == null) throw new IllegalStateException("Corrupt v1 config: missing pageLayout");
+                  return new StoredConfig(2, Map.of("orientation", layout, "paperSize", "A4"));
+              }
+
+              public static void main(String[] args) {
+                  ScopedConfigStore store = new ScopedConfigStore();
+                  store.save("report-export", "user-42", new StoredConfig(1, Map.of("pageLayout", "LANDSCAPE")));
+
+                  // Backup trước khi di trú từ v1 -> v2
+                  store.backup("report-export", "user-42");
+                  StoredConfig v2 = migrateV1ToV2(store.load("report-export", "user-42"));
+                  store.save("report-export", "user-42", v2);
+                  if (v2.schemaVersion() != 2 || !"A4".equals(v2.data().get("paperSize"))) throw new AssertionError(v2);
+
+                  // Giả lập nâng cấp thất bại -> rollback về snapshot v1 nguyên vẹn
+                  store.rollback("report-export", "user-42");
+                  StoredConfig restored = store.load("report-export", "user-42");
+                  if (restored.schemaVersion() != 1 || !"LANDSCAPE".equals(restored.data().get("pageLayout"))) {
+                      throw new AssertionError("Rollback failed!");
+                  }
+                  System.out.println("PASS Config Versioning, Migration & Safe Rollback");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginConfigMigrationRollbackDemo.java && java PluginConfigMigrationRollbackDemo`
+          - Case biên tự thử: Thêm bước kiểm tra bản ghi v1 bị thiếu trường bắt buộc (`Map.of()`) để chắc chắn `migrateV1ToV2` báo lỗi sớm trước khi ghi đè lên `live` và kích hoạt rollback tự động.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một sản phẩm Java có 50 plugin được đóng gói trong một thư mục; khi khởi động, lõi nạp tất cả dù người dùng chỉ bật ba plugin, làm thời gian mở ứng dụng kéo dài và nhiều thư viện không cần thiết chiếm RAM. Đội phát triển cần đánh giá thời điểm phát hiện, tải và kích hoạt plugin phù hợp với nhu cầu sử dụng."
+        resolve: "Tách ba pha thành phần: (1) Discovery chỉ đọc nhẹ tệp manifest/descriptor tĩnh (`plugin.json`/`MANIFEST.MF`) để lấy id, phiên bản, điều kiện kích hoạt và điểm mở rộng mà chưa nạp class; (2) Load tạo `ClassLoader` và giải quyết phụ thuộc chỉ cho ba plugin đang bật hoặc khi có sự kiện kích hoạt tương ứng; (3) Activate khởi tạo instance khi extension point thực sự được gọi. Áp dụng cho ứng dụng desktop, IDE hoặc nền tảng đa plugin cần thời gian khởi động nhanh và tiết kiệm bộ nhớ."
+        knowledge: "Khởi tạo háo hức (eager loading) toàn bộ class và đồ thị phụ thuộc của mọi plugin lúc khởi động gây tốn CPU, thời gian I/O và RAM/Metaspace ngay cả cho phần mở rộng không dùng tới. Tách pha phát hiện metadata tĩnh khỏi pha nạp lớp và kích hoạt theo nhu cầu (lazy discovery/activation) giúp chi phí khởi động tỉ lệ theo phần đang kích hoạt thay vì tổng số plugin cài đặt."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nạp háo hức (**Eager ClassLoading & Instantiation**) đồng loạt cả 50 plugin ngay lúc khởi động ép JVM giải nén JAR, tạo 50 `ClassLoader`, khởi tạo hàng nghìn class và chạy constructor nặng cho 47 plugin không hề được bật — khiến thời gian startup và mức tiêu thụ RAM/Metaspace tăng tuyến tính theo tổng số plugin nằm trong thư mục.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.function.Supplier;
+
+          public class LazyPluginDiscoveryActivationDemo {
+              record PluginDescriptor(String id, boolean enabled, String triggerExtensionPoint) {}
+
+              static class LazyPluginDescriptorEntry {
+                  final PluginDescriptor descriptor;
+                  private final Supplier<Object> heavyFactory; // Chỉ gọi khi load/activate thật sự
+                  private Object instance;
+
+                  LazyPluginDescriptorEntry(PluginDescriptor d, Supplier<Object> heavyFactory) {
+                      this.descriptor = d; this.heavyFactory = heavyFactory;
+                  }
+                  Object activateIfEnabled() {
+                      if (!descriptor.enabled()) throw new IllegalStateException("Plugin disabled: " + descriptor.id());
+                      if (instance == null) instance = heavyFactory.get();
+                      return instance;
+                  }
+                  boolean isInstantiated() { return instance != null; }
+              }
+
+              public static void main(String[] args) {
+                  List<LazyPluginDescriptorEntry> catalog = new ArrayList<>();
+                  for (int i = 0; i < 50; i++) {
+                      final int idx = i;
+                      boolean enabled = (i < 3); // Chỉ bật 3 trong số 50 plugin
+                      catalog.add(new LazyPluginDescriptorEntry(
+                              new PluginDescriptor("plugin-" + idx, enabled, "export.pdf"),
+                              () -> "HeavyInstance#" + idx
+                      ));
+                  }
+
+                  // Pha 1 (Startup Discovery): đọc 50 manifest xong nhưng số plugin khởi tạo = 0
+                  long instantiatedAfterDiscovery = catalog.stream().filter(LazyPluginDescriptorEntry::isInstantiated).count();
+                  if (instantiatedAfterDiscovery != 0) throw new AssertionError("Discovery must NOT load classes!");
+
+                  // Pha 2/3 (Lazy Activate): chỉ kích hoạt đúng 3 plugin được bật khi cần
+                  catalog.stream().filter(e -> e.descriptor.enabled()).forEach(LazyPluginDescriptorEntry::activateIfEnabled);
+                  long instantiatedActive = catalog.stream().filter(LazyPluginDescriptorEntry::isInstantiated).count();
+                  if (instantiatedActive != 3) throw new AssertionError("Expected 3 active plugins, got " + instantiatedActive);
+
+                  System.out.println("PASS Lazy Activation: discovered=50, activated=" + instantiatedActive);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac LazyPluginDiscoveryActivationDemo.java && java LazyPluginDiscoveryActivationDemo`
+          - Case biên tự thử: Thêm bước kích hoạt theo sự kiện (`triggerExtensionPoint`): trong 3 plugin được bật, chỉ gọi `activateIfEnabled()` khi người dùng thực sự nhấn vào tính năng khớp với `triggerExtensionPoint` để tối ưu thêm chi phí mở app.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Xung đột định danh, hình dạng kết quả hợp đồng, kiểm thử ma trận và giới hạn tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một nền tảng hỗ trợ plugin của các đối tác độc lập; hai plugin cùng đăng ký tên extension payment-handler và hệ thống chọn ngẫu nhiên một plugin theo thứ tự quét thư mục. Người học cần xác định cách định danh, phát hiện xung đột và chính sách quyết định plugin nào được sử dụng."
+        resolve: "Chuẩn hóa định danh extension theo không gian tên toàn cục (ví dụ `com.partnerA.payment-handler` hoặc cặp `(pluginId, extensionId)`) để tránh trùng tên ngẫu nhiên, đồng thời thêm bước xác thực khi đăng ký vào registry để phát hiện ngay trùng lặp định danh hoặc trùng khóa định tuyến. Khi xung đột xảy ra, thay vì phụ thuộc thứ tự quét hệ thống tệp không tất định, áp dụng chính sách rõ ràng: fail-fast không cho kích hoạt bản xung đột hoặc bắt buộc quản trị viên chọn tường minh trong cấu hình kèm ghi log cảnh báo; áp dụng cho mọi marketplace hoặc hệ thống mở rộng đa nhà cung cấp."
+        knowledge: "Thứ tự duyệt thư mục của hệ điều hành hoặc classpath là hành vi không tất định (non-deterministic), khiến việc chọn ngầm plugin trùng tên gây lỗi khó tái hiện giữa các môi trường. Định danh có phân cấp không gian tên (namespaced ID) kết hợp phát hiện xung đột tất định (deterministic conflict resolution) đảm bảo hành vi chọn extension luôn nhất quán và giải thích được."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi dùng tên ngắn `payment-handler` không có namespace và ghi đè âm thầm vào `Map` theo thứ tự `Files.list(pluginsDir)`, trên Linux bản A được chọn còn trên Windows/macOS bản B lại thắng — tạo ra **hành vi không tất định (non-deterministic)** giữa các môi trường dev, staging và production. Cần định danh theo **namespace** và **phát hiện xung đột tường minh (fail-fast hoặc chọn theo cấu hình chỉ định)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class DeterministicExtensionRegistryDemo {
+              record NamespacedExtension(String pluginId, String extensionId, String capabilityKey) {
+                  String fullId() { return pluginId + ":" + extensionId; }
+              }
+
+              static class StrictExtensionRegistry {
+                  private final Map<String, NamespacedExtension> byFullId = new LinkedHashMap<>();
+                  private final Map<String, NamespacedExtension> byCapability = new LinkedHashMap<>();
+                  private final Map<String, String> preferredFullIdByCapability;
+
+                  StrictExtensionRegistry(Map<String, String> preferredFullIdByCapability) {
+                      this.preferredFullIdByCapability = preferredFullIdByCapability;
+                  }
+
+                  void register(NamespacedExtension ext) {
+                      if (byFullId.containsKey(ext.fullId())) {
+                          throw new IllegalStateException("Duplicate extension fullId: " + ext.fullId());
+                      }
+                      byFullId.put(ext.fullId(), ext);
+
+                      NamespacedExtension existing = byCapability.get(ext.capabilityKey());
+                      if (existing == null) {
+                          byCapability.put(ext.capabilityKey(), ext);
+                          return;
+                      }
+                      // Chính sách tất định: nếu quản trị viên chưa chỉ định bản ưu tiên -> FAIL-FAST!
+                      String preferred = preferredFullIdByCapability.get(ext.capabilityKey());
+                      if (preferred == null) {
+                          throw new IllegalStateException("Conflict on capability '" + ext.capabilityKey()
+                                  + "' between " + existing.fullId() + " and " + ext.fullId());
+                      }
+                      if (preferred.equals(ext.fullId())) {
+                          byCapability.put(ext.capabilityKey(), ext);
+                      }
+                  }
+
+                  NamespacedExtension resolveCapability(String cap) { return byCapability.get(cap); }
+              }
+
+              public static void main(String[] args) {
+                  var extA = new NamespacedExtension("com.partnerA", "pay", "payment-handler");
+                  var extB = new NamespacedExtension("com.partnerB", "pay", "payment-handler");
+
+                  // Phản ví dụ: không cấu hình chọn rõ -> fail-fast thay vì chọn ngẫu nhiên theo OS
+                  StrictExtensionRegistry failFastReg = new StrictExtensionRegistry(Map.of());
+                  failFastReg.register(extA);
+                  boolean threw = false;
+                  try { failFastReg.register(extB); } catch (IllegalStateException ex) { threw = true; }
+                  if (!threw) throw new AssertionError("Conflict should fail fast!");
+
+                  // Cấu hình tường minh chọn partnerB -> tất định dù đăng ký theo bất kỳ thứ tự nào
+                  StrictExtensionRegistry configuredReg = new StrictExtensionRegistry(
+                          Map.of("payment-handler", "com.partnerB:pay"));
+                  configuredReg.register(extA);
+                  configuredReg.register(extB);
+                  if (!"com.partnerB:pay".equals(configuredReg.resolveCapability("payment-handler").fullId())) {
+                      throw new AssertionError("Wrong active extension selected!");
+                  }
+                  System.out.println("PASS Deterministic Conflict Resolution: " + configuredReg.resolveCapability("payment-handler").fullId());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac DeterministicExtensionRegistryDemo.java && java DeterministicExtensionRegistryDemo`
+          - Case biên tự thử: Thử đảo ngược thứ tự đăng ký (`extB` trước rồi mới `extA`) trên `configuredReg` và xác nhận kết quả `resolveCapability("payment-handler")` vẫn luôn chọn đúng `com.partnerB:pay`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một plugin nhập dữ liệu có thể trả về bản ghi hợp lệ, cảnh báo hoặc lỗi nghiêm trọng, nhưng hợp đồng extension chỉ cho phép trả boolean; lõi không biết bản ghi nào bị từ chối và không thể báo cáo cho người vận hành. Nhóm cần đánh giá hình dạng hợp đồng plugin để diễn đạt kết quả nghiệp vụ và lỗi đủ rõ."
+        resolve: "Thay kiểu trả về `boolean` bằng một cấu trúc kết quả có kiểu rõ ràng (ví dụ `ImportRecordResult` gồm trạng thái `VALID | WARNING | REJECTED`, mã lỗi chuẩn hóa `errorCode`, danh sách chi tiết theo từng trường `fieldIssues` và dữ liệu đã chuẩn hóa nếu hợp lệ), đồng thời tách biệt lỗi dữ liệu nghiệp vụ trả trong kết quả với ngoại lệ kỹ thuật khi plugin không thể tiếp tục chạy. Áp dụng khi extension thực hiện kiểm định hoặc xử lý lô cần truy vết chi tiết cho người vận hành."
+        knowledge: "Kiểu trả về nhị phân (`boolean`) làm mất ngữ nghĩa đa trạng thái và ngữ cảnh chẩn đoán, vi phạm khả năng quan sát nghiệp vụ tại ranh giới hợp đồng. Mô hình hóa kết quả giàu ngữ nghĩa (rich result object) phân biệt rõ kết quả thành công kèm cảnh báo, từ chối nghiệp vụ theo bản ghi và lỗi hạ tầng của plugin."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Hợp đồng `boolean validate(RawRecord r)` chỉ diễn đạt được 2 trạng thái *đúng/sai*, triệt tiêu hoàn toàn thông tin **bản ghi hợp lệ nhưng có cảnh báo (WARNING)**, **mã lỗi & tên trường bị sai** khiến lõi không thể tạo báo cáo tổng kết cho người vận hành hay phân biệt lỗi dữ liệu từng dòng với lỗi sập plugin.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class RichImportContractResultDemo {
+              enum Status { VALID, WARNING, REJECTED }
+
+              public record FieldIssue(String field, String code, String message) {}
+              public record ImportOutcome(String recordId, Status status, List<FieldIssue> issues) {
+                  static ImportOutcome valid(String id) { return new ImportOutcome(id, Status.VALID, List.of()); }
+                  static ImportOutcome warning(String id, List<FieldIssue> issues) { return new ImportOutcome(id, Status.WARNING, List.copyOf(issues)); }
+                  static ImportOutcome rejected(String id, List<FieldIssue> issues) { return new ImportOutcome(id, Status.REJECTED, List.copyOf(issues)); }
+              }
+
+              public interface RecordImportValidatorSpi {
+                  ImportOutcome validate(Map<String, String> row);
+              }
+
+              static Map<Status, Long> processBatch(List<Map<String, String>> rows, RecordImportValidatorSpi plugin) {
+                  Map<Status, Long> summary = new EnumMap<>(Status.class);
+                  for (Status s : Status.values()) summary.put(s, 0L);
+                  for (Map<String, String> row : rows) {
+                      ImportOutcome out = plugin.validate(row);
+                      summary.merge(out.status(), 1L, Long::sum);
+                      if (out.status() != Status.VALID) {
+                          System.out.println("Report [" + out.status() + "] id=" + out.recordId() + " issues=" + out.issues());
+                      }
+                  }
+                  return summary;
+              }
+
+              public static void main(String[] args) {
+                  RecordImportValidatorSpi csvPlugin = row -> {
+                      String id = row.get("id");
+                      if (row.getOrDefault("amount", "").isBlank()) {
+                          return ImportOutcome.rejected(id, List.of(new FieldIssue("amount", "REQ_AMOUNT", "Missing amount")));
+                      }
+                      if (row.getOrDefault("note", "").isBlank()) {
+                          return ImportOutcome.warning(id, List.of(new FieldIssue("note", "OPT_NOTE_EMPTY", "Fallback empty note")));
+                      }
+                      return ImportOutcome.valid(id);
+                  };
+
+                  var summary = processBatch(List.of(
+                          Map.of("id", "R1", "amount", "100", "note", "ok"),
+                          Map.of("id", "R2", "amount", "200", "note", ""),
+                          Map.of("id", "R3", "amount", "")
+                  ), csvPlugin);
+                  if (summary.get(Status.VALID) != 1 || summary.get(Status.WARNING) != 1 || summary.get(Status.REJECTED) != 1) {
+                      throw new AssertionError("Unexpected batch summary: " + summary);
+                  }
+                  System.out.println("PASS Rich Outcome Contract: " + summary);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac RichImportContractResultDemo.java && java RichImportContractResultDemo`
+          - Case biên tự thử: Mô phỏng plugin gặp lỗi kết nối DB tra cứu mã ngoại tệ (ném `RuntimeException`) để xác nhận lõi phân biệt được **lỗi hạ tầng dừng/cô lập plugin** với **`Status.REJECTED` ở mức dữ liệu từng dòng**.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nhóm Java duy trì microkernel và muốn kiểm thử một thay đổi nhỏ ở lõi, nhưng pipeline chỉ chạy test tích hợp của năm plugin do nhóm nội bộ viết, còn hàng chục plugin đối tác không được xác minh. Người học cần xây dựng phạm vi kiểm thử hợp đồng và ma trận phiên bản đủ để giảm rủi ro phát hành."
+        resolve: "Xây dựng bộ kiểm thử hợp đồng độc lập (Contract Test Kit / TCK) gắn với module SPI để xác minh mọi bất biến hành vi của hợp đồng trên cả phía lõi lẫn phía plugin đối tác (giả lập provider chuẩn và consumer chuẩn), chạy tự động trong CI cho mỗi thay đổi lõi. Kết hợp ma trận tương thích (compatibility matrix) kiểm thử lõi mới với các bản phát hành SPI đang còn hỗ trợ (`N`, `N-1`) và chạy hồi quy trên tập plugin đại diện trước khi gắn nhãn phát hành; áp dụng khi không thể sở hữu hoặc gom mã nguồn toàn bộ plugin đối tác vào cùng pipeline."
+        knowledge: "Kiểm thử tích hợp chỉ với plugin nội bộ tạo điểm mù đối với các mẫu sử dụng hợp đồng hợp lệ nhưng khác biệt từ bên thứ ba. Contract Testing (TCK) chuyển trọng tâm xác minh từ mã nguồn cụ thể sang cam kết hành vi của hợp đồng, cho phép lõi và các plugin độc lập tiến hóa song song mà vẫn kiểm soát rủi ro hồi quy qua ma trận phiên bản."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi lõi chỉ kiểm thử hồi quy với 5 plugin nội bộ (vốn có thể ngầm hiểu chung các giả định chưa ghi vào hợp đồng hoặc chưa bao phủ hết biên SPI), một sửa đổi nhỏ ở lõi (như thay đổi thứ tự gọi hook hoặc siết điều kiện đầu vào) vẫn qua xanh pipeline nội bộ nhưng làm vỡ hàng loạt plugin đối tác bên ngoài. Giải pháp là phát hành **Technology Compatibility Kit (TCK / Contract Test Suite)** chạy trên **ma trận phiên bản SPI được hỗ trợ (`N`, `N-1`)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class MicrokernelContractTckMatrixDemo {
+              // Hợp đồng SPI công khai
+              public interface FormatterPlugin {
+                  String spiVersion();
+                  String format(String input);
+              }
+
+              // Bộ TCK chuẩn gắn liền với SPI: kiểm thử cả hành vi của Core lẫn tuân thủ của Plugin
+              static void runCoreContractTck(java.util.function.Function<FormatterPlugin, String> coreRunner) {
+                  // 1. Trường hợp biên hợp lệ từ đối tác: đầu vào có khoảng trắng, ký tự Unicode
+                  FormatterPlugin partnerEdgePlugin = new FormatterPlugin() {
+                      public String spiVersion() { return "1.x"; }
+                      public String format(String in) { return "[" + in.trim() + "]"; }
+                  };
+                  String out = coreRunner.apply(partnerEdgePlugin);
+                  if (!"[vn-test]".equals(out)) throw new AssertionError("Core broke contract TCK: " + out);
+              }
+
+              static void runProviderContractTck(FormatterPlugin plugin) {
+                  // Mọi plugin đối tác muốn đạt chứng nhận tương thích đều phải vượt qua suite này
+                  if (plugin.spiVersion() == null || plugin.format(" a ") == null) {
+                      throw new AssertionError("Plugin violates non-null contract!");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Ma trận tương thích đa phiên bản SPI (1.0 và 1.1)
+                  List<String> supportedSpiSeries = List.of("1.0", "1.1");
+                  for (String ver : supportedSpiSeries) {
+                      runCoreContractTck(p -> p.format(" vn-test "));
+                      runProviderContractTck(new FormatterPlugin() {
+                          public String spiVersion() { return ver; }
+                          public String format(String in) { return in.trim(); }
+                      });
+                  }
+                  System.out.println("PASS Contract TCK across compatibility matrix " + supportedSpiSeries);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac MicrokernelContractTckMatrixDemo.java && java MicrokernelContractTckMatrixDemo`
+          - Case biên tự thử: Giả lập một thay đổi lỗi ở `coreRunner` tự động loại bỏ chuỗi `" "` trước khi truyền cho plugin hoặc sửa `runProviderContractTck` kiểm tra điều kiện ném lỗi khi input null để quan sát TCK bắt sai lệch hợp đồng ngay ở mức đơn vị.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một ứng dụng giám sát cần giới hạn số lượng bản ghi mỗi plugin được phép ghi để tránh làm đầy ổ, nhưng plugin hiện truy cập trực tiếp Files API với quyền của tiến trình lõi. Đội kiến trúc cần phân tích ranh giới tài nguyên và những giới hạn có thể thực thi khi plugin chạy cùng JVM."
+        resolve: "Thay vì để plugin ghi trực tiếp qua `java.nio.file.Files`, cung cấp `PluginStorageService` hoặc `AuditWriter` do lõi quản lý có bộ đếm hạn ngạch (quota) dung lượng/số bản ghi theo từng `pluginId` và kiểm tra trước mỗi lượt ghi; đồng thời nhận thức rõ giới hạn rằng trong cùng một JVM không còn cơ chế chặn I/O mức bytecode đáng tin cậy sau khi `SecurityManager` bị gỡ bỏ. Với plugin không tin cậy cần cưỡng chế tuyệt đối ở mức hệ điều hành, tách plugin ra tiến trình/container riêng với quota đĩa hoặc chính sách hệ thống tệp riêng; áp dụng khi plugin tạo dữ liệu lớn hoặc chạy mã đối tác."
+        knowledge: "Cùng một tiến trình JVM chia sẻ quyền hệ điều hành và hệ thống tệp; lớp API của lõi chỉ kiểm soát được hạn ngạch khi plugin đi qua cổng dịch vụ được cấp phát (capability-based API) chứ không tự ngăn được lời gọi trực tiếp tới API chuẩn nếu chung JVM. Ranh giới tài nguyên cứng (hard resource quota) đối với mã không tin cậy phải đặt ở ranh giới tiến trình, OS user hoặc container."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi plugin cùng chạy trong một JVM và tự do gọi `Files.writeString(...)`, không có bất kỳ giới hạn logic nào ngăn plugin đó xả hàng gigabyte log làm đầy đĩa của tiến trình lõi — đặc biệt từ Java 17+ khi `SecurityManager` đã bị loại bỏ/deprecated. Trong cùng JVM, **capability-based API có quota** kiểm soát được plugin hợp tác, còn **giới hạn cứng bắt buộc phải đặt ở ranh giới OS/container/process** với plugin không tin cậy.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          public class PluginStorageQuotaCapabilityDemo {
+              // Capability-based API do Lõi cấp phát (plugin không tự mở File/Path tùy ý)
+              public interface QuotaAuditWriter {
+                  void appendRecord(String record);
+              }
+
+              static class QuotaEnforcedStorageService {
+                  private final int maxRecordsPerPlugin;
+                  private final Map<String, List<String>> storage = new ConcurrentHashMap<>();
+
+                  QuotaEnforcedStorageService(int maxRecordsPerPlugin) {
+                      this.maxRecordsPerPlugin = maxRecordsPerPlugin;
+                  }
+
+                  QuotaAuditWriter writerFor(String pluginId) {
+                      return record -> {
+                          List<String> records = storage.computeIfAbsent(pluginId, k -> Collections.synchronizedList(new ArrayList<>()));
+                          synchronized (records) {
+                              if (records.size() >= maxRecordsPerPlugin) {
+                                  throw new IllegalStateException("Storage quota exceeded for plugin: " + pluginId);
+                              }
+                              records.add(record);
+                          }
+                      };
+                  }
+
+                  int countRecords(String pluginId) { return storage.getOrDefault(pluginId, List.of()).size(); }
+              }
+
+              public static void main(String[] args) {
+                  var storage = new QuotaEnforcedStorageService(2);
+                  QuotaAuditWriter writerA = storage.writerFor("plugin-A");
+                  QuotaAuditWriter writerB = storage.writerFor("plugin-B");
+
+                  writerA.appendRecord("log-1");
+                  writerA.appendRecord("log-2");
+                  boolean quotaBlocked = false;
+                  try { writerA.appendRecord("log-3"); } catch (IllegalStateException ex) { quotaBlocked = true; }
+                  if (!quotaBlocked) throw new AssertionError("Plugin A bypassed quota!");
+
+                  // Plugin B vẫn có quota độc lập không bị plugin A làm cạn kiệt
+                  writerB.appendRecord("b-1");
+                  if (storage.countRecords("plugin-B") != 1) throw new AssertionError();
+                  System.out.println("PASS Per-Plugin Quota Enforcement (plugin-A capped at 2, plugin-B unaffected)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginStorageQuotaCapabilityDemo.java && java PluginStorageQuotaCapabilityDemo`
+          - Case biên tự thử: Bổ sung giới hạn theo **tổng số byte** (`maxBytesPerPlugin`) bên cạnh `maxRecordsPerPlugin` để chặn trường hợp một plugin ghi ít bản ghi nhưng mỗi bản ghi phình to hàng chục megabyte.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Nhất quán giao dịch, quan sát vòng đời, tương thích runtime và ranh giới lõi–plugin"
+    cases:
+      - index: 0
+        situation: "Một hệ thống bán vé cho phép quản trị viên bật tắt plugin tính giá tại runtime; hai request đồng thời nhận hai phiên bản plugin khác nhau và tính ra giá khác dù cùng thời điểm xác nhận đơn. Nhóm cần xác định trạng thái cấu hình plugin nào phải nhất quán trong một giao dịch nghiệp vụ."
+        resolve: "Chụp ảnh (snapshot) bộ cấu hình kích hoạt và phiên bản plugin (`PricingPipelineSnapshot`) ngay tại thời điểm khởi tạo phiên/giao dịch đặt vé (hoặc gắn `pricingConfigVersion` vào đơn giữ chỗ), đảm bảo từ lúc báo giá đến lúc xác nhận thanh toán cùng một giao dịch luôn thực thi trên cùng tập phiên bản plugin bất biến. Khi quản trị viên bật hoặc tắt plugin, thay đổi chỉ có hiệu lực cho các giao dịch mới bắt đầu sau mốc chuyển đổi thay vì trộn lẫn giữa chừng; áp dụng cho các giao dịch nhiều bước có yêu cầu nhất quán kết quả."
+        knowledge: "Thay đổi cấu hình định tuyến plugin bất đồng bộ trong lúc giao dịch đang mở tạo ra hiện tượng đọc không lặp lại (non-repeatable read) ở tầng nghiệp vụ. Nguyên tắc nhất quán theo giao dịch (transaction-scoped configuration pinning) giữ cố định đồ thị plugin của một phiên xử lý nhằm bảo toàn tính tất định và khả năng đối soát."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi giao dịch giữ chỗ vé đọc bộ plugin `livePlugins` ở bước báo giá (lúc đó `HolidayDiscountPlugin` đang bật) và đọc lại `livePlugins` ở bước xác nhận thanh toán vài giây sau (lúc này admin vừa tắt hoặc cập nhật plugin), **cùng một đơn hàng nhận 2 kết quả giá khác nhau**, dẫn tới sai lệch đối soát thanh toán (*non-repeatable read* ở cấp pipeline plugin).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class TransactionScopedPluginPinningDemo {
+              interface PricePlugin { long adjust(long basePrice); }
+              public record PipelineSnapshot(long configVersion, List<PricePlugin> plugins) {
+                  long computePrice(long base) {
+                      long price = base;
+                      for (PricePlugin p : plugins) price = p.adjust(price);
+                      return price;
+                  }
+              }
+
+              static class TicketingCore {
+                  private final AtomicReference<PipelineSnapshot> activeSnapshot;
+                  TicketingCore(PipelineSnapshot initial) { this.activeSnapshot = new AtomicReference<>(initial); }
+
+                  // Pin snapshot vào phiên giao dịch ngay lúc mở giao dịch
+                  PipelineSnapshot beginCheckoutSession() { return activeSnapshot.get(); }
+
+                  void adminSwitchPlugins(PipelineSnapshot nextSnapshot) { activeSnapshot.set(nextSnapshot); }
+              }
+
+              public static void main(String[] args) {
+                  PipelineSnapshot v1 = new PipelineSnapshot(1L, List.of(p -> p - 20_000)); // Giảm 20k
+                  PipelineSnapshot v2 = new PipelineSnapshot(2L, List.of(p -> p));          // Admin tắt khuyến mãi
+
+                  TicketingCore core = new TicketingCore(v1);
+                  PipelineSnapshot txSnapshot = core.beginCheckoutSession();
+                  long quotedPrice = txSnapshot.computePrice(200_000);
+
+                  // Admin đổi cấu hình giữa chừng khi giao dịch txSnapshot chưa confirm xong
+                  core.adminSwitchPlugins(v2);
+
+                  // Giao dịch đang mở vẫn dùng pinned snapshot v1 nên giá xác nhận khớp 100% giá báo!
+                  long confirmedPrice = txSnapshot.computePrice(200_000);
+                  if (quotedPrice != confirmedPrice || confirmedPrice != 180_000) {
+                      throw new AssertionError("Price drift inside same transaction!");
+                  }
+
+                  // Giao dịch mới mở sau mốc chuyển đổi mới nhận cấu hình v2
+                  long newTxPrice = core.beginCheckoutSession().computePrice(200_000);
+                  if (newTxPrice != 200_000) throw new AssertionError("New transaction did not see v2!");
+                  System.out.println("PASS Transaction Pinning: tx1(v1)=" + confirmedPrice + ", tx2(v2)=" + newTxPrice);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac TransactionScopedPluginPinningDemo.java && java TransactionScopedPluginPinningDemo`
+          - Case biên tự thử: Lưu kèm `configVersion` (ví dụ `1L`) xuống bản ghi giữ chỗ để nếu hai bước là 2 HTTP request độc lập cách nhau 5 phút, bước xác nhận vẫn tra cứu lại đúng `PipelineSnapshot(version=1)` hoặc báo yêu cầu báo giá lại có chủ đích khi snapshot cũ đã hết hạn lưu giữ.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một ứng dụng điều hành nhà máy cho phép plugin báo cáo gửi log bằng API riêng; khi plugin lỗi, thông tin phiên bản và đường dẫn tải plugin không được ghi lại, khiến bộ phận vận hành không thể tái hiện sự cố. Người học cần xác định metadata, dấu vết vòng đời và cơ chế quan sát dành cho từng plugin."
+        resolve: "Chuẩn hóa cổng logging/telemetry trong `PluginContext` mà lõi cấp cho plugin (hoặc tự động gắn `MDC`/thuộc tính ngữ cảnh tại điểm lõi gọi vào plugin) để mọi log và metric tự động mang theo `pluginId`, `pluginVersion`, `sha256`/vị trí JAR nguồn và `lifecycleState`. Đồng thời phát sự kiện kiểm toán ở từng bước chuyển trạng thái vòng đời (`discovered`, `loaded`, `activated`, `failed`, `stopped`) kèm mã tương quan (correlation ID); áp dụng cho mọi hệ thống vận hành sản xuất dùng plugin rời."
+        knowledge: "Khả năng quan sát (observability) trong kiến trúc Microkernel đòi hỏi ngữ cảnh nhận diện plugin (attribution metadata) phải do lõi gắn nhất quán ở ranh giới thực thi và vòng đời, thay vì phụ thuộc vào việc từng plugin tự ghi log đúng định dạng. Có đầy đủ định danh, phiên bản và dấu vết nạp giúp truy ngược chính xác thành phần và bản build gây sự cố."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nếu plugin tự gọi `System.out.println("Error saving report")` hoặc ghi log qua logger tự tạo, thông điệp sự cố rơi vào dòng log chung của lõi mà hoàn toàn thiếu **định danh plugin (`pluginId`)**, **phiên bản (`version`)**, **đường dẫn nguồn JAR + checksum** và **mã tương quan (`correlationId`)** — khiến SRE không biết bản build plugin nào vừa gây lỗi trên máy sản xuất.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PluginTelemetryAttributionDemo {
+              public record PluginMetadata(String pluginId, String version, String jarPath, String sha256) {}
+
+              public interface PluginLogger {
+                  void info(String correlationId, String msg);
+                  void error(String correlationId, String msg, Throwable err);
+              }
+
+              static class KernelAttributedLogger implements PluginLogger {
+                  private final PluginMetadata meta;
+                  private final List<String> sink;
+                  KernelAttributedLogger(PluginMetadata meta, List<String> sink) { this.meta = meta; this.sink = sink; }
+
+                  private String prefix(String corrId, String level) {
+                      return String.format("[%s] corr=%s plugin=%s@%s jar=%s sha256=%s",
+                              level, corrId, meta.pluginId(), meta.version(), meta.jarPath(), meta.sha256());
+                  }
+                  public void info(String corrId, String msg) { sink.add(prefix(corrId, "INFO") + " msg=" + msg); }
+                  public void error(String corrId, String msg, Throwable err) {
+                      sink.add(prefix(corrId, "ERROR") + " msg=" + msg + " err=" + err.getClass().getSimpleName());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> auditLog = new ArrayList<>();
+                  var meta = new PluginMetadata("factory-shift-report", "2.3.1", "/plugins/shift-2.3.1.jar", "9f86d08");
+                  PluginLogger logger = new KernelAttributedLogger(meta, auditLog);
+
+                  logger.info("REQ-77", "Plugin activated");
+                  logger.error("REQ-77", "Export failed", new IllegalStateException("Disk read-only"));
+
+                  String errLine = auditLog.get(1);
+                  if (!errLine.contains("factory-shift-report@2.3.1") || !errLine.contains("/plugins/shift-2.3.1.jar") || !errLine.contains("9f86d08")) {
+                      throw new AssertionError("Missing attribution metadata in log: " + errLine);
+                  }
+                  System.out.println("PASS Plugin Observability Attribution:\n" + String.join("\n", auditLog));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginTelemetryAttributionDemo.java && java PluginTelemetryAttributionDemo`
+          - Case biên tự thử: Kết hợp `KernelAttributedLogger` với wrapper thực thi của lõi để dù plugin ném một `RuntimeException` không tự log gì, lõi vẫn tự bắt và ghi dòng `ERROR` đầy đủ `pluginId`, `version`, `jarPath`, `sha256` trước khi cách ly plugin.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nhà phát triển tạo plugin xử lý XML dựa trên Java 21, nhưng lõi của sản phẩm chạy Java 17; plugin được liệt kê là hợp lệ rồi thất bại khi tải class trên máy khách. Nhóm cần đánh giá khả năng tương thích runtime và việc kiểm tra điều kiện trước khi kích hoạt phần mở rộng."
+        resolve: "Bổ sung thông tin yêu cầu runtime tối thiểu (`minJavaVersion` / bytecode class file version, `requiredCoreApiVersion`, OS/arch nếu có native lib) vào metadata mô tả plugin và thực hiện kiểm tra tiền điều kiện (pre-flight compatibility check) ở pha `RESOLVE` trước khi cho phép nạp lớp hay chuyển sang trạng thái `ACTIVE`. Nếu không đạt chuẩn (như runtime Java 17 nhưng plugin biên dịch cho Java 21), đánh dấu plugin là `INCOMPATIBLE` kèm thông báo rõ phiên bản Java yêu cầu ngay lúc kiểm tra, đồng thời đặt ràng buộc biên dịch `--release 17` trong SDK phát triển plugin; áp dụng khi plugin phân phối nhị phân chạy trên nhiều môi trường máy khách."
+        knowledge: "Tệp `.class` biên dịch với target Java 21 mang major version 65 không thể được JVM 17 (tối đa version 61) nạp, dẫn đến `UnsupportedClassVersionError` tại thời điểm liên kết lớp. Tách pha kiểm tra tương thích môi trường và hợp đồng (`resolve/preflight`) trước khi nạp lớp giúp phát hiện sớm lỗi không tương thích bằng thông báo thân thiện thay vì sập giữa lúc chạy."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Ở JVM, class biên dịch cho Java 21 có bytecode major version là **65**, trong khi JVM 17 chỉ hỗ trợ tối đa **61** (`44 + javaFeatureVersion`). Nếu pha phát hiện plugin không kiểm tra metadata `minJavaVersion` và không đọc header 8 byte đầu tiên (`0xCAFEBABE`, minor/major version) của file `.class` trước khi kích hoạt, hệ thống liệt kê plugin là hợp lệ rồi chết bất ngờ với `UnsupportedClassVersionError` ngay khi người dùng bấm tính năng XML.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.nio.ByteBuffer;
+
+          public class PluginRuntimeCompatibilityPreflightDemo {
+              enum ResolveStatus { COMPATIBLE, INCOMPATIBLE }
+              record Manifest(String pluginId, int minJavaFeatureVersion, String requiredCoreApi) {}
+              record PreflightResult(ResolveStatus status, String reason) {}
+
+              // Công thức chuẩn của JVM class file format: classMajor = 44 + Java feature version (Java 17 -> 61, Java 21 -> 65)
+              static int readClassMajorVersion(byte[] classHeaderBytes) {
+                  ByteBuffer buf = ByteBuffer.wrap(classHeaderBytes);
+                  int magic = buf.getInt();
+                  if (magic != 0xCAFEBABE) throw new IllegalArgumentException("Not a valid .class file");
+                  buf.getShort(); // minor_version
+                  return Short.toUnsignedInt(buf.getShort()); // major_version
+              }
+
+              static PreflightResult preflightCheck(Manifest manifest, byte[] entryClassHeader, int hostJavaVersion) {
+                  if (manifest.minJavaFeatureVersion() > hostJavaVersion) {
+                      return new PreflightResult(ResolveStatus.INCOMPATIBLE,
+                              "Manifest requires Java " + manifest.minJavaFeatureVersion() + ", host is Java " + hostJavaVersion);
+                  }
+                  int maxAllowedMajor = 44 + hostJavaVersion;
+                  int actualMajor = readClassMajorVersion(entryClassHeader);
+                  if (actualMajor > maxAllowedMajor) {
+                      return new PreflightResult(ResolveStatus.INCOMPATIBLE,
+                              "Bytecode major " + actualMajor + " exceeds host limit " + maxAllowedMajor + " (Java " + hostJavaVersion + ")");
+                  }
+                  return new PreflightResult(ResolveStatus.COMPATIBLE, "OK");
+              }
+
+              public static void main(String[] args) {
+                  // Giả lập header 8 byte của file .class biên dịch ở Java 21 (major=65) và Java 17 (major=61)
+                  byte[] java21Header = ByteBuffer.allocate(8).putInt(0xCAFEBABE).putShort((short) 0).putShort((short) 65).array();
+                  byte[] java17Header = ByteBuffer.allocate(8).putInt(0xCAFEBABE).putShort((short) 0).putShort((short) 61).array();
+
+                  var pluginDeclaring17ButCompiled21 = new Manifest("xml-proc", 17, "1.x");
+                  PreflightResult rFail = preflightCheck(pluginDeclaring17ButCompiled21, java21Header, 17);
+                  if (rFail.status() != ResolveStatus.INCOMPATIBLE) throw new AssertionError("Should reject Java 21 bytecode on Java 17!");
+
+                  PreflightResult rOk = preflightCheck(pluginDeclaring17ButCompiled21, java17Header, 17);
+                  if (rOk.status() != ResolveStatus.COMPATIBLE) throw new AssertionError("Should accept Java 17 bytecode!");
+
+                  System.out.println("PASS Preflight Check: blocked=" + rFail.reason() + " | allowed=" + rOk.status());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PluginRuntimeCompatibilityPreflightDemo.java && java PluginRuntimeCompatibilityPreflightDemo`
+          - Case biên tự thử: Lưu ý trong thực tế sản phẩm, ngay cả khi tác giả plugin khai báo `minJavaVersion=17` trong manifest nhưng quên cờ biên dịch `--release 17`, việc đọc trực tiếp byte `major_version` từ entry `.class` trong JAR trước khi `Class.forName(...)` sẽ bắt được 100% trường hợp khai báo sai!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một công ty chuyển một ứng dụng Java nguyên khối sang microkernel để nhiều nhóm thêm chức năng độc lập, nhưng một số quy tắc thanh toán cốt lõi bị đưa vào plugin tùy chọn, khiến vô hiệu hóa plugin làm mất tính đúng của hóa đơn. Đội kiến trúc cần xác định phần trách nhiệm nào phải thuộc lõi ổn định và phần nào có thể trở thành extension point."
+        resolve: "Phân định lại ranh giới lõi–plugin theo bất biến nghiệp vụ: đưa toàn bộ quy tắc tính toán bắt buộc để đảm bảo hóa đơn hợp lệ (tính tổng tiền gốc, thuế bắt buộc, đối soát kế toán, kiểm tra toàn vẹn) quay về lõi hoặc nhóm extension bắt buộc (mandatory/built-in) không cho phép tắt khi vận hành, còn các biến thể tùy biến theo thị trường hoặc chiến dịch (giảm giá khuyến mãi, cổng thanh toán bổ sung, định dạng xuất hóa đơn) giữ ở extension point tùy chọn. Áp dụng nguyên tắc chỉ đưa ra plugin những phần biến thiên độc lập mà hệ thống vẫn bảo toàn bất biến khi vắng mặt plugin đó."
+        knowledge: "Lõi (Core System) trong kiến trúc Microkernel phải chứa phần tối thiểu nhưng tự đủ để bảo đảm tính đúng đắn và các bất biến cốt lõi của miền nghiệp vụ (domain invariants), còn plugin chỉ đảm nhiệm phần mở rộng biến thiên hoặc quy tắc chuyên biệt. Đẩy logic bắt buộc ra plugin tùy chọn khiến lõi mất khả năng tự đứng vững và phá vỡ tính toàn vẹn hệ thống khi plugin bị tắt hoặc lỗi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi đưa **thuế VAT bắt buộc** hoặc **phép cộng tổng giá trị gốc hàng hóa** ra thành plugin tùy chọn có thể `disable`, việc quản trị viên tắt plugin (hoặc plugin lỗi/chưa nạp) làm lõi xuất hóa đơn sai luật và âm/lệch sổ kế toán. Theo quy tắc phân định **Core vs Extension**: **lõi phải tự đủ để bảo toàn mọi bất biến đúng đắn khi mọi plugin tùy chọn đều tắt**, còn plugin chỉ được phép bổ sung phần **tùy biến/mở rộng có kiểm soát**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CoreInvariantVsOptionalPluginDemo {
+              public record OrderLine(long unitPriceCents, int qty) {}
+              public record Invoice(long subtotalCents, long mandatoryTaxCents, long promoDiscountCents, long finalTotalCents) {}
+
+              // Extension Point TÙY CHỌN: chỉ được đề xuất giảm giá khuyến mãi, không thay thế logic tổng/thuế cốt lõi
+              public interface OptionalPromoPlugin {
+                  long suggestDiscountCents(long subtotalCents);
+              }
+
+              // LÕI ỔN ĐỊNH: tự giữ mọi bất biến (subtotal >= 0, thuế VAT 10% bắt buộc, discount không vượt subtotal)
+              static class BillingCore {
+                  Invoice issueInvoice(List<OrderLine> lines, Optional<OptionalPromoPlugin> promoPlugin) {
+                      long subtotal = lines.stream().mapToLong(l -> l.unitPriceCents() * l.qty()).sum();
+                      long rawPromo = promoPlugin.map(p -> p.suggestDiscountCents(subtotal)).orElse(0L);
+                      long safePromo = Math.max(0L, Math.min(rawPromo, subtotal)); // Lõi bảo vệ bất biến không âm & không vượt quá subtotal
+                      long taxable = subtotal - safePromo;
+                      long mandatoryTax = Math.round(taxable * 0.10); // Thuế bắt buộc nằm cứng trong Lõi (không thể bị tắt)
+                      return new Invoice(subtotal, mandatoryTax, safePromo, taxable + mandatoryTax);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BillingCore core = new BillingCore();
+                  List<OrderLine> items = List.of(new OrderLine(100_000, 1));
+
+                  // Khi TẮT toàn bộ plugin tùy chọn -> hóa đơn vẫn hợp lệ 100% (gồm subtotal + VAT 10% bắt buộc)
+                  Invoice withoutPlugin = core.issueInvoice(items, Optional.empty());
+                  if (withoutPlugin.finalTotalCents() != 110_000) throw new AssertionError(withoutPlugin);
+
+                  // Khi BẬT plugin khuyến mãi 20% -> tổng giảm được kiểm soát và VAT vẫn tính đúng trên phần còn lại
+                  Invoice withPromo = core.issueInvoice(items, Optional.of(sub -> sub / 5));
+                  if (withPromo.finalTotalCents() != 88_000) throw new AssertionError(withPromo);
+
+                  System.out.println("PASS Core Invariant Boundary: noPlugin=" + withoutPlugin + " | withPromo=" + withPromo);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac CoreInvariantVsOptionalPluginDemo.java && java CoreInvariantVsOptionalPluginDemo`
+          - Case biên tự thử: Truyền một `OptionalPromoPlugin` lỗi trả về `discount = 500_000` (lớn hơn `subtotal = 100_000`) hoặc số âm `-10_000` để kiểm chứng `BillingCore` tự kẹp giới hạn bảo vệ bất biến hóa đơn không bị âm.
+        readmeRelated: {anchorList: []}

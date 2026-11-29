@@ -1,0 +1,924 @@
+quiz:
+  - groupID: 1
+    groupName: "Class, Object, Constructor và Tham chiếu"
+    questions:
+      - index: 0
+        question: "Trong Java, mối quan hệ giữa class và object được hiểu đúng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Class là instance riêng được tạo ra cho từng biến tham chiếu"
+            explanation: "Sai vì class là bản thiết kế (khuôn mẫu kiểu dữ liệu), còn object mới là các instance cụ thể được tạo ra từ class lúc chạy."
+          - id: B
+            answer: "Object định nghĩa bộ constructor của class tại thời gian biên dịch"
+            explanation: "Sai vì constructor được khai báo bên trong định nghĩa class tại mã nguồn, không phải do object tạo ra."
+          - id: C
+            answer: "Class mô tả kiểu; object là instance của class khi được tạo"
+            explanation: "Đúng vì class định nghĩa cấu trúc trạng thái (field) và hành vi (method) của kiểu dữ liệu, còn object là thể hiện (instance) được cấp phát trên heap theo bản thiết kế đó."
+          - id: D
+            answer: "Object là tên khác của file nguồn Java chứa nhiều class"
+            explanation: "Sai vì file nguồn `.java` chứa mã nguồn định nghĩa các class/interface, còn object là thực thể dữ liệu runtime trên bộ nhớ heap."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Khi thực thi new Customer(), điều gì thường diễn ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ một biến kiểu Customer được khai báo mà chưa tạo object"
+            explanation: "Sai vì khai báo biến chỉ là `Customer c;`, còn toán tử `new Customer()` thực sự cấp phát bộ nhớ và khởi tạo một instance trên heap."
+          - id: B
+            answer: "Class Customer được tạo lại dù trước đó đã được JVM nạp"
+            explanation: "Sai vì class `Customer` chỉ được JVM nạp và khởi tạo một lần theo `ClassLoader`; `new` tạo instance mới chứ không tạo lại định nghĩa class."
+          - id: C
+            answer: "Một bản sao của toàn bộ class file được gắn vào mỗi biến"
+            explanation: "Sai vì mỗi object chỉ lưu các instance field của riêng nó kèm header/tham chiếu tới metadata class dùng chung, không sao chép toàn bộ class file."
+          - id: D
+            answer: "Một object được cấp phát và constructor phù hợp được gọi"
+            explanation: "Đúng vì biểu thức `new Customer()` cấp phát vùng nhớ trên heap cho instance `Customer`, khởi tạo mặc định các field rồi thực thi chuỗi khởi tạo và constructor không tham số tương ứng."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Hai object cùng class đều có field instance int count; thay count của object A sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay field count của B vì cùng tham chiếu tới class"
+            explanation: "Sai vì `count` là instance field nên mỗi object được cấp phát vùng lưu trữ riêng cho `count`; chỉ `static` field mới dùng chung ở mức class."
+          - id: B
+            answer: "Đổi tất cả field static của B thành cùng giá trị count"
+            explanation: "Sai vì việc thay đổi instance field `count` trên object A không tự động gán hay làm đổi giá trị các `static` field."
+          - id: C
+            answer: "Không tự làm thay đổi count ở object B khác A"
+            explanation: "Đúng vì A và B là hai instance tách biệt trên heap, nên mỗi đối tượng giữ bản sao instance field `count` độc lập với nhau."
+          - id: D
+            answer: "Thay B ngay cả khi A và B là hai object riêng biệt"
+            explanation: "Sai vì chỉ khi hai biến tham chiếu cùng trỏ tới một object duy nhất thì thay đổi qua biến này mới thấy ở biến kia; nếu A và B là hai object riêng thì không ảnh hưởng nhau."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Field instance kiểu int không gán tường minh được khởi tạo mặc định ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận giá trị 0 khi một object mới được khởi tạo"
+            explanation: "Đúng vì theo đặc tả ngôn ngữ Java (JLS), mọi field (instance hoặc static) kiểu số nguyên như `int` nếu không gán tường minh đều nhận giá trị mặc định `0` khi cấp phát."
+          - id: B
+            answer: "Giữ trạng thái chưa xác định cho tới lần đọc đầu"
+            explanation: "Sai vì biến chưa xác định giá trị chỉ áp dụng cho local variable chưa gán, còn JVM luôn xóa/khởi tạo mặc định vùng nhớ của object field."
+          - id: C
+            answer: "Nhận giá trị null tương tự mọi field tham chiếu"
+            explanation: "Sai vì `null` chỉ là giá trị mặc định của các kiểu tham chiếu (reference type), còn `int` là kiểu nguyên thủy nên mặc định là `0`."
+          - id: D
+            answer: "Bắt buộc có initializer trong mọi khai báo field"
+            explanation: "Sai vì field không bị bắt buộc khởi tạo ngay khi khai báo (trừ `final` field bắt buộc phải được gán trước khi hoàn tất khởi tạo)."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Vì sao javac không cho đọc local variable trước khi được gán chắc chắn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Local variable luôn được mặc định gán 0 như instance field"
+            explanation: "Sai vì khác với instance/static field, local variable trong method/block không được JVM gán giá trị mặc định."
+          - id: B
+            answer: "JVM chỉ kiểm tra giá trị local sau khi gọi constructor"
+            explanation: "Sai vì quy tắc kiểm tra khởi tạo biến cục bộ được `javac` thực hiện ngay tại thời điểm biên dịch, không đợi chạy constructor."
+          - id: C
+            answer: "Trình biên dịch tự gọi setter khi local chưa có giá trị"
+            explanation: "Sai vì local variable nằm trên stack frame của method và trình biên dịch không bao giờ tự sinh lời gọi setter để gán giá trị."
+          - id: D
+            answer: "Biến cục bộ phải thỏa kiểm tra definite assignment"
+            explanation: "Đúng vì theo quy tắc Definite Assignment của JLS, `javac` phân tích mọi nhánh điều khiển và báo lỗi biên dịch nếu một local variable có thể bị đọc trước khi chắc chắn được gán."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Khi khai báo constructor của class Invoice, đặc điểm nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên có thể tùy ý miễn kiểu trả về là void hoặc Invoice"
+            explanation: "Sai vì constructor bắt buộc phải trùng tên với tên class (`Invoice`) và không được khai báo bất kỳ kiểu trả về nào, kể cả `void`."
+          - id: B
+            answer: "Tên là Invoice và không khai kiểu trả về trong khai báo"
+            explanation: "Đúng vì theo cú pháp Java, constructor phải có tên trùng khớp chính xác với tên class (`Invoice`) và không có return type (nếu thêm `void`, nó trở thành method thông thường)."
+          - id: C
+            answer: "Constructor luôn là static method để cấp phát object"
+            explanation: "Sai vì constructor không thể khai báo `static`; nó chạy trên instance mới được cấp phát (`this`) để thiết lập trạng thái ban đầu."
+          - id: D
+            answer: "Constructor cần trả về reference mới khi chạy xong thân hàm"
+            explanation: "Sai vì constructor không dùng câu lệnh `return <value>;` để trả về reference (toán tử `new` mới là thứ trả về reference của object)."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Nếu class đã khai constructor Invoice(String id) nhưng không có constructor rỗng, new Invoice() thường thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Java tự sinh constructor mặc định bất chấp constructor đã khai"
+            explanation: "Sai vì trình biên dịch chỉ tự sinh constructor mặc định không tham số khi class không khai báo bất kỳ constructor nào."
+          - id: B
+            answer: "Compiler tự truyền null vào tham số id khi gọi constructor"
+            explanation: "Sai vì Java không tự điền giá trị mặc định như `null` cho tham số constructor không được truyền."
+          - id: C
+            answer: "JVM chọn mọi constructor có một tham số String và bỏ qua id"
+            explanation: "Sai vì việc khớp chữ ký constructor được kiểm tra chặt chẽ ở bước biên dịch chứ JVM không tự bỏ qua tham số."
+          - id: D
+            answer: "Không biên dịch vì không có constructor không tham số phù hợp"
+            explanation: "Đúng vì khi class đã khai báo `Invoice(String id)`, compiler không tạo default no-arg constructor nữa nên lời gọi `new Invoice()` sẽ báo lỗi biên dịch."
+        correctAnswerId: D
+
+      - index: 7
+        question: "Trong constructor có tham số name, câu this.name = name thường mang ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán biến class name của mọi object thuộc cùng ClassLoader"
+            explanation: "Sai vì `this.name` trỏ đến instance field của riêng đối tượng đang được khởi tạo, không ảnh hưởng tới các object khác."
+          - id: B
+            answer: "Gán một local variable name khác vào static field mặc định"
+            explanation: "Sai vì `this` đại diện cho instance hiện tại; vế trái là instance field còn vế phải là tham số `name` truyền vào constructor."
+          - id: C
+            answer: "Gán tham số name cho instance field name của object hiện tại"
+            explanation: "Đúng vì tham số `name` che khuất (shadow) instance field cùng tên, nên dùng `this.name` để chỉ rõ field của đối tượng hiện tại và gán giá trị của tham số `name` vào đó."
+          - id: D
+            answer: "Đổi tên tham số name trong danh sách tham số constructor"
+            explanation: "Sai vì đây là phép gán giá trị lúc chạy, không phải đổi tên định danh của tham số."
+        correctAnswerId: C
+
+      - index: 8
+        question: "Khi constructor dùng this(args) để gọi constructor khác trong cùng class, mục đích nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi constructor cùng class để dùng chung bước khởi tạo"
+            explanation: "Đúng vì constructor chaining bằng `this(args)` (phải là câu lệnh đầu tiên trong constructor) ủy quyền sang một constructor khác cùng class để tái sử dụng logic kiểm tra và khởi tạo."
+          - id: B
+            answer: "Gọi constructor superclass theo quy tắc dispatch động"
+            explanation: "Sai vì gọi constructor của superclass dùng từ khóa `super(args)`, không phải `this(args)`, và constructor không dùng dispatch động."
+          - id: C
+            answer: "Tự tạo object thứ hai rồi trả về thay object hiện tại"
+            explanation: "Sai vì `this(args)` chạy trên chính instance đang được tạo chứ không cấp phát object thứ hai."
+          - id: D
+            answer: "Gọi method override trước khi tạo instance field"
+            explanation: "Sai vì `this(args)` gọi một constructor khác trong cùng class, không phải gọi method override."
+        correctAnswerId: A
+
+      - index: 9
+        question: "Trong constructor của subclass, super(args) thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi lại constructor hiện tại để tăng depth khởi tạo"
+            explanation: "Sai vì gọi constructor khác cùng class dùng `this(args)`, không phải `super(args)`."
+          - id: B
+            answer: "Bỏ qua mọi initializer của superclass khi tạo subclass"
+            explanation: "Sai vì `super(args)` chính là bước kích hoạt khởi tạo phần trạng thái của superclass; không thể bỏ qua constructor của superclass."
+          - id: C
+            answer: "Tạo một object superclass độc lập không liên quan subclass"
+            explanation: "Sai vì `super(args)` khởi tạo các field kế thừa từ superclass trên chính instance subclass đang tạo, không sinh object tách biệt."
+          - id: D
+            answer: "Chọn và gọi constructor của superclass với đối số phù hợp"
+            explanation: "Đúng vì `super(args)` (đặt ở dòng đầu constructor subclass) chọn đúng overload constructor của lớp cha để khởi tạo phần superclass trước khi subclass khởi tạo tiếp."
+        correctAnswerId: D
+
+      - index: 10
+        question: "Một method nhận tham số Person p rồi gán p = new Person(); biến reference tại caller thay đổi không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; mọi phép gán p trong method đổi biến tại caller"
+            explanation: "Sai vì Java luôn truyền tham số theo giá trị (pass-by-value), tức truyền bản sao của giá trị reference chứ không truyền chính biến của caller."
+          - id: B
+            answer: "Có; Java truyền địa chỉ của biến caller để gán lại"
+            explanation: "Sai vì Java không có cơ chế pass-by-reference hay con trỏ tới biến cục bộ của caller."
+          - id: C
+            answer: "Không; tham số p là một bản sao của reference"
+            explanation: "Đúng vì tham số `p` trong method là một biến cục bộ chứa bản sao của reference, nên phép gán `p = new Person()` chỉ làm thay đổi biến `p` cục bộ mà không ảnh hưởng biến ở caller."
+          - id: D
+            answer: "Không; vì constructor mới luôn trả về giá trị null"
+            explanation: "Sai vì `new Person()` tạo và trả về một reference hợp lệ khác `null`; lý do biến caller không đổi là do cơ chế pass-by-value."
+        correctAnswerId: C
+
+      - index: 11
+        question: "Method nhận List<String> xs và gọi xs.add(\"x\") có thể ảnh hưởng list của caller vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Java truyền biến xs của caller bằng cơ chế pass-by-reference"
+            explanation: "Sai vì Java truyền bản sao của giá trị reference (pass-by-value), không truyền tham chiếu tới biến của caller."
+          - id: B
+            answer: "Hai reference cùng trỏ List mutable nên thấy thay đổi"
+            explanation: "Đúng vì bản sao reference `xs` và biến ở caller cùng trỏ tới cùng một đối tượng `List` có thể thay đổi trạng thái (mutable) trên heap, nên `xs.add` làm biến đổi chính đối tượng đó."
+          - id: C
+            answer: "Mọi List trong JVM chia sẻ chung buffer tĩnh mặc định"
+            explanation: "Sai vì mỗi instance `List` có bộ nhớ dữ liệu riêng biệt trên heap."
+          - id: D
+            answer: "Gọi add luôn làm đổi reference caller sang list được sao chép"
+            explanation: "Sai vì `add` sửa trực tiếp trạng thái bên trong đối tượng `List` hiện hữu chứ không thay đổi reference của biến caller."
+        correctAnswerId: B
+
+      - index: 12
+        question: "Sau câu lệnh b = a với hai biến kiểu Node, nhận định nào đúng nếu a khác null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "b là bản sao sâu của object a do JVM tạo khi gán"
+            explanation: "Sai vì phép gán biến tham chiếu trong Java chỉ sao chép giá trị reference (địa chỉ trỏ tới object), không thực hiện deep copy object."
+          - id: B
+            answer: "b là object mới được clone mặc định ngay cả khi chưa có clone"
+            explanation: "Sai vì JVM không tự động gọi `clone()` hay tạo instance mới khi gán `b = a`."
+          - id: C
+            answer: "b chỉ nhận cùng kiểu Node nhưng không nhận reference của a"
+            explanation: "Sai vì sau `b = a`, giá trị reference đang giữ trong `a` được chép sang `b`."
+          - id: D
+            answer: "b và a cùng tham chiếu object đó, không tự sao chép object"
+            explanation: "Đúng vì phép gán `b = a` sao chép tham chiếu nên cả `a` và `b` cùng trỏ tới đúng một instance `Node` trên heap."
+        correctAnswerId: D
+
+      - index: 13
+        question: "Với hai biến tham chiếu a và b, toán tử a == b kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nội dung object bằng nhau theo equals đã override"
+            explanation: "Sai vì so sánh nội dung logic theo cài đặt của class dùng phương thức `equals(...)`, không phải toán tử `==`."
+          - id: B
+            answer: "Hai biến chứa cùng reference, hoặc cùng null"
+            explanation: "Đúng vì toán tử `==` trên biến tham chiếu so sánh reference identity (hai biến cùng trỏ tới một object duy nhất trên heap hoặc đều mang giá trị `null`)."
+          - id: C
+            answer: "Hai object có chung giá trị hashCode được tính"
+            explanation: "Sai vì hai object khác nhau hoàn toàn có thể có cùng `hashCode()` (hash collision) nhưng `a == b` vẫn trả về `false`."
+          - id: D
+            answer: "Hai object có các field primitive giống nhau"
+            explanation: "Sai vì `==` không đi vào so sánh từng field bên trong hai instance khác biệt."
+        correctAnswerId: B
+
+      - index: 14
+        question: "Khi gọi obj.method() mà obj là null, lỗi điển hình khi chạy là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ClassCastException vì method thuộc loại không phù hợp"
+            explanation: "Sai vì `ClassCastException` xảy ra khi ép kiểu runtime sang một kiểu không tương thích, không phải khi giải tham chiếu `null`."
+          - id: B
+            answer: "NullPointerException khi dereference obj đang null"
+            explanation: "Đúng vì khi gọi instance method hoặc truy cập instance field qua một biến tham chiếu có giá trị `null`, JVM ném `NullPointerException`."
+          - id: C
+            answer: "NoSuchMethodError vì class obj chưa có method đó"
+            explanation: "Sai vì `NoSuchMethodError` là lỗi liên kết nhị phân (linkage error) khi bytecode runtime thiếu phương thức đã tồn tại lúc biên dịch."
+          - id: D
+            answer: "IllegalAccessException vì quyền truy cập obj bị thiếu"
+            explanation: "Sai vì `IllegalAccessException` phát sinh khi truy cập thành viên qua reflection mà không có quyền truy cập hợp lệ."
+        correctAnswerId: B
+
+  - groupID: 2
+    groupName: "Đóng gói, Quyền truy cập, Static và Final"
+    questions:
+      - index: 0
+        question: "Một instance field private của class Account có thể được truy cập trực tiếp từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong mọi subclass Account bất kể package hoặc module"
+            explanation: "Sai vì thành viên `private` không được truy cập trực tiếp bởi các subclass (kể cả trong cùng package); muốn truy cập từ bên ngoài cần accessor hoặc quyền `protected`/package-private."
+          - id: B
+            answer: "Trong mọi class cùng package mà không cần accessor"
+            explanation: "Sai vì phạm vi cùng package là package-private (mặc định không có modifier), chặt hơn `protected` nhưng rộng hơn `private`."
+          - id: C
+            answer: "Trong mọi file source import được tên class Account"
+            explanation: "Sai vì `import` chỉ giúp viết tên ngắn của class, không vượt qua giới hạn truy cập `private`."
+          - id: D
+            answer: "Code của chính class Account, kể cả instance khác"
+            explanation: "Đúng vì trong Java, quyền truy cập `private` là ở mức class chứ không phải mức instance: mọi phương thức bên trong class `Account` (và nested class cùng top-level class) đều truy cập được field `private` của cả `this` lẫn các instance `Account` khác."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Member không có access modifier trong một class top-level có phạm vi truy cập nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Protected, dùng cho mọi subclass trên module path"
+            explanation: "Sai vì quyền `protected` phải được khai báo tường minh bằng từ khóa `protected`, không phải mặc định."
+          - id: B
+            answer: "Public, vì không khai modifier nghĩa là tự export"
+            explanation: "Sai vì member không có modifier chỉ truy cập được trong cùng package, không phải `public`."
+          - id: C
+            answer: "Package-private, dùng trong cùng package theo quy tắc Java"
+            explanation: "Đúng vì khi không ghi `public`, `protected` hay `private`, thành viên trong Java mặc định có phạm vi package-private (chỉ các lớp thuộc cùng package mới truy cập trực tiếp được)."
+          - id: D
+            answer: "Private, chỉ gọi được từ code ở cùng một instance"
+            explanation: "Sai vì `private` phải khai báo tường minh và giới hạn ở mức class."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Subclass ở package khác muốn truy cập protected field kế thừa, trường hợp nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy cập qua this hoặc reference kiểu subclass hợp lệ"
+            explanation: "Đúng vì theo JLS, khi ở ngoài package của superclass, subclass chỉ được truy cập thành viên `protected` của lớp cha thông qua `this`, `super` hoặc một biến có kiểu compile-time là chính subclass (hoặc lớp con của subclass đó)."
+          - id: B
+            answer: "Truy cập qua mọi instance superclass bất kể kiểu tham chiếu"
+            explanation: "Sai vì từ package khác, subclass không được truy cập trực tiếp `protected` field thông qua một biến có kiểu compile-time là superclass (ví dụ `Parent p = new Parent(); p.protField;` sẽ báo lỗi biên dịch)."
+          - id: C
+            answer: "Chỉ được truy cập sau khi gọi Class.forName với tên superclass"
+            explanation: "Sai vì `Class.forName` chỉ nạp lớp, không thay đổi quy tắc truy cập ngôn ngữ tại thời điểm biên dịch."
+          - id: D
+            answer: "Chỉ được truy cập nếu field cũng được khai final trong class cha"
+            explanation: "Sai vì từ khóa `final` kiểm soát khả năng gán lại giá trị chứ không mở hay đóng quyền truy cập `protected`."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Nếu getter trả thẳng List mutable nội bộ của object, rủi ro đóng gói là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Getter tự biến List thành unmodifiable collection khi trả về"
+            explanation: "Sai vì getter chỉ trả về chính reference của field; Java không tự bọc thành unmodifiable collection."
+          - id: B
+            answer: "Caller chỉ thấy bản copy của list do Java tự tạo ngầm"
+            explanation: "Sai vì Java trả về trực tiếp reference của `List` đó chứ không tự tạo bản sao khi `return`."
+          - id: C
+            answer: "Trả List đồng nghĩa field bên trong phải có modifier static"
+            explanation: "Sai vì getter hoàn toàn có thể trả về instance field `private` không phải `static`."
+          - id: D
+            answer: "Caller có thể sửa List nội bộ qua getter trả reference"
+            explanation: "Đúng vì việc trả trực tiếp reference tới collection mutable làm rò rỉ trạng thái nội bộ (representation exposure), cho phép caller gọi `add`/`remove`/`clear` làm thay đổi dữ liệu bên trong object mà bỏ qua kiểm soát bất biến của class."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Với static int total trong class Order, cách hiểu đúng nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi object Order có một static field total riêng biệt"
+            explanation: "Sai vì chỉ instance field (không có `static`) mới cấp phát riêng cho từng object."
+          - id: B
+            answer: "Một field thuộc class, dùng chung giữa các instance"
+            explanation: "Đúng vì `static` gắn `total` với bản thân class `Order` (trong ngữ cảnh `ClassLoader` nạp lớp đó), nên mọi instance của `Order` đều chia sẻ chung biến này."
+          - id: C
+            answer: "Mỗi thread tự có total tương ứng ThreadLocal mặc định"
+            explanation: "Sai vì `static` field là biến dùng chung giữa các thread, không phải `ThreadLocal`."
+          - id: D
+            answer: "Mỗi method tạo Order tự sinh một biến static mới"
+            explanation: "Sai vì biến `static` chỉ có một bản duy nhất cho class, không sinh mới mỗi lần gọi method."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Vì sao static method không thể trực tiếp dùng this trong thân method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "this chỉ được dùng trong class abstract hoặc record"
+            explanation: "Sai vì `this` dùng được trong mọi instance method và constructor của class thông thường, không riêng gì `abstract class` hay `record`."
+          - id: B
+            answer: "this bị cấm vì JVM chưa nạp static constant pool"
+            explanation: "Sai vì lý do nằm ở ngữ nghĩa hướng đối tượng của `static`, không phải do constant pool chưa được nạp."
+          - id: C
+            answer: "this chỉ hợp lệ khi static method khai public final"
+            explanation: "Sai vì dù khai `public final` hay `private`, `static` method vẫn không có tham chiếu `this`."
+          - id: D
+            answer: "this không gắn với instance hiện tại trong static method"
+            explanation: "Đúng vì `static` method thuộc về class và có thể gọi qua tên class (như `Order.reset()`) mà không cần bất kỳ object instance nào, nên không tồn tại biến ngầm định `this`."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Nếu subclass khai static method cùng signature với superclass, dispatch khi gọi thường thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đó là overriding; JVM chọn theo runtime class của object"
+            explanation: "Sai vì `static` method không tham gia đa hình động (overriding); chỉ instance method mới được dispatch theo runtime type."
+          - id: B
+            answer: "Đó là method overload; compiler chọn theo số instance field"
+            explanation: "Sai vì hai phương thức có cùng tên và cùng danh sách tham số (cùng signature) chứ không khác tham số như overloading."
+          - id: C
+            answer: "Đó là interface default method; JVM chọn theo class loader"
+            explanation: "Sai vì đây là quan hệ giữa class cha và class con với `static` method, không phải `default` method của interface."
+          - id: D
+            answer: "Đó là method hiding; chọn theo kiểu compile-time của biểu thức"
+            explanation: "Đúng vì khai báo lại `static` method cùng chữ ký ở subclass tạo ra hiện tượng method hiding: trình biên dịch liên kết tĩnh lời gọi dựa theo kiểu khai báo (compile-time type) của lớp hoặc biến tham chiếu."
+        correctAnswerId: D
+
+      - index: 7
+        question: "Khi khai báo final class Report, điều bị ngăn ở mức ngôn ngữ Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Class Report không được phép bị class khác kế thừa"
+            explanation: "Đúng vì từ khóa `final` ở khai báo class ngăn không cho bất kỳ class nào dùng `extends Report` (thường áp dụng cho class bất biến như `String` hoặc lớp tiện ích)."
+          - id: B
+            answer: "Không được tạo instance Report qua constructor public"
+            explanation: "Sai vì `final class` vẫn có thể có constructor `public` và được khởi tạo bình thường bằng `new Report()`."
+          - id: C
+            answer: "Không được đặt field mutable trong bất kỳ object Report"
+            explanation: "Sai vì `final` trên class chỉ cấm kế thừa; một `final class` vẫn có thể chứa các instance field không `final` (mutable)."
+          - id: D
+            answer: "Không được khai static method trong class Report"
+            explanation: "Sai vì `final class` vẫn được phép khai báo và sử dụng `static` method/field bình thường."
+        correctAnswerId: A
+
+      - index: 8
+        question: "Nếu instance method trong superclass được khai final, subclass được phép làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Override method nếu đánh dấu @Override ở subclass"
+            explanation: "Sai vì `final` trên method cấm tuyệt đối việc subclass ghi đè (override) phương thức đó, dù có gắn `@Override` hay không."
+          - id: B
+            answer: "Kế thừa method đó nhưng không override cùng signature"
+            explanation: "Đúng vì subclass vẫn kế thừa và gọi được `final` method của superclass (nếu quyền truy cập cho phép), nhưng trình biên dịch sẽ báo lỗi nếu subclass định nghĩa method cùng signature (override)."
+          - id: C
+            answer: "Chuyển method đó thành static để giữ nguyên signature"
+            explanation: "Sai vì subclass không thể khai báo `static` method có cùng chữ ký để che một instance method của lớp cha (kể cả khi không `final`)."
+          - id: D
+            answer: "Thay return type covariant để override method final"
+            explanation: "Sai vì covariant return type vẫn là một phép override, nên bị chặn hoàn toàn đối với method `final`."
+        correctAnswerId: B
+
+      - index: 9
+        question: "Blank final instance field được gán trong constructor thường phải đáp ứng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Được gán lại bất cứ lúc nào qua setter của object"
+            explanation: "Sai vì `final` field chỉ cho phép gán giá trị duy nhất một lần và không thể thay đổi lại trong setter."
+          - id: B
+            answer: "Phải gán đúng một lần khi constructor hoàn tất bình thường"
+            explanation: "Đúng vì blank `final` instance field (chưa gán lúc khai báo hay trong initializer block) bắt buộc phải thỏa kiểm tra definite assignment trên mọi nhánh hoàn tất bình thường của mọi constructor (trừ khi constructor gọi `this(...)` ủy quyền sang constructor khác đã gán nó)."
+          - id: C
+            answer: "Được bỏ chưa gán nếu field thuộc kiểu primitive"
+            explanation: "Sai vì dù là kiểu primitive hay reference, blank `final` field đều không dùng giá trị mặc định của JVM mà phải được gán tường minh trước khi kết thúc khởi tạo."
+          - id: D
+            answer: "Phải khởi tạo bằng null dù constructor sẽ gán lại"
+            explanation: "Sai vì nếu đã gán `= null` ngay lúc khai báo field, thì đó không còn là blank `final` và constructor sẽ bị cấm gán lại giá trị khác."
+        correctAnswerId: B
+
+      - index: 10
+        question: "Với final List<String> items trỏ đến ArrayList, điều gì vẫn có thể hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "items.add hợp lệ khi List mutable, không được gán lại items"
+            explanation: "Đúng vì `final` trên biến tham chiếu chỉ cố định bản thân reference (không thể viết `items = new ArrayList<>()`), còn trạng thái bên trong đối tượng `ArrayList` được trỏ tới vẫn thay đổi được bình thường qua `items.add(...)`."
+          - id: B
+            answer: "Không thể thay đổi phần tử nào vì final làm List immutable"
+            explanation: "Sai vì từ khóa `final` không biến nội dung của đối tượng `ArrayList` thành immutable."
+          - id: C
+            answer: "Có thể gán items sang ArrayList mới sau khi constructor chạy"
+            explanation: "Sai vì `final` cấm việc gán lại biến `items` sang một đối tượng khác sau khi đã khởi tạo xong."
+          - id: D
+            answer: "Java tự đổi ArrayList thành List.of mỗi khi dùng final"
+            explanation: "Sai vì Java không bao giờ âm thầm chuyển đổi kiểu implementation từ `ArrayList` sang `List.of` chỉ vì biến khai báo `final`."
+        correctAnswerId: A
+
+      - index: 11
+        question: "Với public static final int LIMIT = 20 là constant expression, thay đổi ở thư viện có rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client cũ có thể vẫn dùng hằng số 20 đã inline"
+            explanation: "Đúng vì theo JLS, các compile-time constant expression (kiểu primitive hoặc `String` gắn `static final`) được trình biên dịch inline thẳng giá trị `20` vào bytecode của class client; nếu chỉ thay thư viện bằng `LIMIT = 30` mà không biên dịch lại client, client vẫn chạy với giá trị `20`."
+          - id: B
+            answer: "Client luôn đọc giá trị LIMIT mới mà không cần build lại"
+            explanation: "Sai vì bytecode của client đã nhúng trực tiếp hằng số `20` (ví dụ lệnh `bipush 20`) thay vì đọc trường `LIMIT` lúc chạy."
+          - id: C
+            answer: "JVM cấm load thư viện nếu constant được đổi thành 30"
+            explanation: "Sai vì JVM vẫn nạp thư viện bình thường mà không báo lỗi tương thích nào dù hằng số đã đổi."
+          - id: D
+            answer: "Mọi tham chiếu LIMIT được chuyển thành volatile access"
+            explanation: "Sai vì `final` constant hoàn toàn không dùng cơ chế đọc `volatile` tại runtime."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "Thứ tự khởi tạo, Kế thừa và Đa hình"
+    questions:
+      - index: 0
+        question: "Khi khởi tạo subclass lần đầu làm superclass chưa được initialize, thứ tự static init thường thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Subclass initialize trước rồi mới chạy static block của superclass"
+            explanation: "Sai vì theo đặc tả khởi tạo lớp của JVM (JVMS), superclass trực tiếp phải hoàn tất quá trình khởi tạo (`<clinit>`) trước khi subclass chạy các `static` initializer của mình."
+          - id: B
+            answer: "Superclass được initialize trước subclass theo quy tắc JVM"
+            explanation: "Đúng vì khi khởi tạo subclass lần đầu tiên, JVM đảm bảo superclass được initialize (chạy các static field initializer và `static {}` block theo thứ tự từ trên xuống) trước khi chạy phần static initialization của subclass."
+          - id: C
+            answer: "Hai class static initializer luôn chạy song song ở hai thread"
+            explanation: "Sai vì JVM đồng bộ hóa việc khởi tạo lớp theo khóa nội bộ cho từng lớp và thực hiện tuần tự từ superclass xuống subclass."
+          - id: D
+            answer: "Superclass không chạy initializer nếu subclass có static method"
+            explanation: "Sai vì việc subclass có hay không có `static` method không bỏ qua quy tắc khởi tạo superclass khi lớp được kích hoạt khởi tạo."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Khi tạo object Derived extends Base, thứ tự constructor body thường thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Constructor body Derived hoàn tất trước khi Base được gọi"
+            explanation: "Sai vì câu lệnh đầu tiên của constructor `Derived` luôn gọi `super(...)` (ngầm định hoặc tường minh) trước khi chạy thân constructor `Derived`."
+          - id: B
+            answer: "Chỉ một constructor body chạy vì object có một địa chỉ"
+            explanation: "Sai vì dù chỉ có một instance trên heap, toàn bộ chuỗi constructor từ `Object` -> `Base` -> `Derived` đều thực thi lần lượt để khởi tạo đầy đủ từng tầng lớp."
+          - id: C
+            answer: "Body constructor Base chạy trước body constructor Derived"
+            explanation: "Đúng vì trong chuỗi khởi tạo đối tượng, `super(...)` chạy xong `Base` (field/initializer block và body constructor `Base`) rồi mới đến instance initializer và body constructor `Derived`."
+          - id: D
+            answer: "Hai constructor body được JVM chạy song song để tối ưu"
+            explanation: "Sai vì constructor `Derived` phụ thuộc vào trạng thái đã thiết lập bởi `Base`, nên bắt buộc thực thi tuần tự từ cha xuống con."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Trong một class, instance field initializer và instance initializer block thường chạy theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo thứ tự khai báo source trước constructor body"
+            explanation: "Đúng vì sau khi `super(...)` hoàn tất, trình biên dịch gộp các instance field initializer và instance initializer block `{ ... }` theo đúng thứ tự xuất hiện trong mã nguồn rồi mới chạy phần thân của constructor."
+          - id: B
+            answer: "Chạy tất cả initializer block trước mọi field initializer"
+            explanation: "Sai vì chúng không tách thành hai pha mà xen kẽ thực thi đúng theo thứ tự từ trên xuống trong file nguồn."
+          - id: C
+            answer: "Chạy cuối cùng sau khi constructor class đó đã return"
+            explanation: "Sai vì chúng chạy trước phần thân constructor của chính class đó (ngay sau `super(...)`), không phải sau khi constructor trả về."
+          - id: D
+            answer: "Theo thứ tự tên field sắp xếp alphabet bởi compiler"
+            explanation: "Sai vì thứ tự thực thi dựa trên vị trí khai báo vật lý trong mã nguồn, không sắp xếp theo bảng chữ cái."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Vì sao gọi method có thể override từ constructor của superclass có rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì method override luôn là static nên không có this"
+            explanation: "Sai vì method có thể override bắt buộc là instance method (không thể `static`), nên vẫn có `this`."
+          - id: B
+            answer: "Vì superclass constructor tự sao chép object subclass"
+            explanation: "Sai vì constructor không sao chép object; toàn bộ quá trình chỉ khởi tạo trên một instance duy nhất."
+          - id: C
+            answer: "Vì subclass được dispatch khi chưa khởi tạo đủ field của nó"
+            explanation: "Đúng vì lời gọi đa hình sẽ dispatch động xuống method override của subclass tại thời điểm constructor superclass đang chạy — lúc các field của subclass mới chỉ mang giá trị mặc định (`0`/`null`/`false`) và chưa chạy initializer hay constructor subclass."
+          - id: D
+            answer: "Vì Java bắt buộc gọi mọi setter trước khi vào constructor"
+            explanation: "Sai vì Java không bao giờ tự gọi setter trước constructor."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Khi gọi một instance method bị override qua biến kiểu Base trỏ tới Derived, method nào thường chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Implementation ở Base luôn chạy vì biến khai kiểu Base"
+            explanation: "Sai vì instance method không `private`/`final`/`static` sử dụng dynamic dispatch (late binding) dựa theo kiểu thực tế lúc chạy chứ không theo kiểu khai báo biến."
+          - id: B
+            answer: "Cả Base và Derived được gọi tự động theo thứ tự"
+            explanation: "Sai vì JVM chỉ gọi implementation ở `Derived`; phương thức ở `Base` chỉ chạy nếu `Derived` chủ động gọi `super...`."
+          - id: C
+            answer: "Không method nào chạy vì runtime class khác declared type"
+            explanation: "Sai vì đa hình (polymorphism) cho phép biến kiểu `Base` giữ tham chiếu `Derived` và thực thi bình thường."
+          - id: D
+            answer: "Chạy implementation Derived theo runtime type"
+            explanation: "Đúng vì với instance method đã được override, JVM tra bảng phương thức ảo (vtable) dựa trên runtime type của đối tượng thực tế (`Derived`) để gọi cài đặt của `Derived`."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Nếu Base và Derived cùng khai field int code và biến Base x trỏ Derived, x.code tham chiếu field nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Field của Derived vì field được dispatch động như method"
+            explanation: "Sai vì field trong Java không có cơ chế override hay dynamic dispatch; khai báo trùng tên ở `Derived` chỉ tạo ra field hiding."
+          - id: B
+            answer: "Cả hai field được cộng rồi trả về một giá trị mới"
+            explanation: "Sai vì mỗi field tồn tại độc lập trong vùng nhớ của đối tượng và không bao giờ tự cộng gộp."
+          - id: C
+            answer: "Field của Base vì truy cập field dùng kiểu compile-time"
+            explanation: "Đúng vì truy cập field được trình biên dịch phân giải tĩnh theo kiểu khai báo (compile-time type) của biến `x` (`Base`), nên `x.code` đọc field `code` của `Base`."
+          - id: D
+            answer: "Không hợp lệ vì field name bị trùng giữa hai class"
+            explanation: "Sai vì Java cho phép subclass khai báo field trùng tên với superclass (gọi là field hiding), dù đây thường là thiết kế dễ gây nhầm lẫn."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Khi hai method overload có cùng tên nhưng khác kiểu tham số, Java chọn overload dựa chủ yếu vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Runtime type của object nhận được sau khi JVM thực thi"
+            explanation: "Sai vì việc chọn overload (overloading resolution) xảy ra tại thời điểm biên dịch (compile-time), không phụ thuộc kiểu runtime của đối số."
+          - id: B
+            answer: "Giá trị hashCode của từng argument tại runtime"
+            explanation: "Sai vì `hashCode()` hoàn toàn không liên quan tới việc chọn chữ ký phương thức overload."
+          - id: C
+            answer: "Compiler chọn overload từ kiểu đối số tại compile time"
+            explanation: "Đúng vì `javac` thực hiện phân giải overload tĩnh (early binding) dựa trên kiểu compile-time của các biểu thức đối số và số lượng tham số tại vị trí gọi."
+          - id: D
+            answer: "Số dòng source trong phần thân method của mỗi overload"
+            explanation: "Sai vì kích thước thân hàm không ảnh hưởng gì tới quá trình phân giải overload."
+        correctAnswerId: C
+
+      - index: 7
+        question: "Nếu ghi @Override cho method không thực sự override hay implement method phù hợp, chuyện gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Annotation được bỏ qua và luôn biên dịch bình thường"
+            explanation: "Sai vì `@Override` có chính sách giữ lại ở mức source để trình biên dịch kiểm tra nghiêm ngặt; nếu không khớp method ở superclass/interface, `javac` sẽ báo lỗi."
+          - id: B
+            answer: "JVM tự sinh method adapter phù hợp khi nạp class"
+            explanation: "Sai vì JVM không thấy annotation `@Override` ở runtime (`@Retention(RetentionPolicy.SOURCE)`) và không tự sinh adapter."
+          - id: C
+            answer: "Method mặc nhiên bị chuyển thành overload của Object"
+            explanation: "Sai vì trình biên dịch không chuyển nó thành overload của `Object` mà từ chối biên dịch."
+          - id: D
+            answer: "javac báo lỗi nếu method không override đúng chữ ký"
+            explanation: "Đúng vì `@Override` là annotation kiểm tra lúc biên dịch, giúp phát hiện sớm lỗi gõ sai tên method, sai kiểu tham số hoặc vô tình tạo overload thay vì override."
+        correctAnswerId: D
+
+      - index: 8
+        question: "Một abstract class trong Java có thể được sử dụng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không được định nghĩa constructor vì abstract class chưa có object"
+            explanation: "Sai vì `abstract class` vẫn được phép (và thường cần) có constructor để khởi tạo các field chung khi subclass gọi `super(...)`."
+          - id: B
+            answer: "Abstract class có constructor nhưng không new trực tiếp"
+            explanation: "Đúng vì không thể khởi tạo trực tiếp bằng `new AbstractClass()` (trừ khi tạo anonymous subclass `new AbstractClass() {}`), nhưng constructor của nó vẫn được dùng thông qua `super(...)` từ lớp con cụ thể."
+          - id: C
+            answer: "Chỉ được khai abstract method và cấm mọi instance field"
+            explanation: "Sai vì `abstract class` hoàn toàn có thể chứa cả instance field, `static` field, constructor và các concrete method bình thường."
+          - id: D
+            answer: "Có thể new trực tiếp abstract class nếu constructor public"
+            explanation: "Sai vì tính `abstract` ở khai báo class cấm khởi tạo trực tiếp instance của chính class đó dù constructor là `public`."
+        correctAnswerId: B
+
+      - index: 9
+        question: "Khi subclass override method protected từ superclass, quyền truy cập của method override phải như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ protected hoặc nới thành public, không thu hẹp thành private"
+            explanation: "Đúng vì nguyên tắc thay thế (LSP) và JLS quy định method override không được có access modifier chặt hơn method bị ghi đè, nên từ `protected` chỉ có thể giữ nguyên `protected` hoặc mở rộng thành `public`."
+          - id: B
+            answer: "Được đổi thành private vì subclass luôn có nhiều quyền hơn"
+            explanation: "Sai vì thu hẹp thành `private` hoặc package-private sẽ vi phạm hợp đồng truy cập qua kiểu `superclass` và bị `javac` báo lỗi."
+          - id: C
+            answer: "Phải đổi thành package-private để JVM nhận method override"
+            explanation: "Sai vì package-private hẹp hơn `protected` (không truy cập được từ subclass ở package khác) nên không hợp lệ khi override `protected`."
+          - id: D
+            answer: "Bắt buộc đổi thành static để phù hợp quy tắc package"
+            explanation: "Sai vì đổi thành `static` là lỗi biên dịch khi lớp cha đã có instance method cùng chữ ký."
+        correctAnswerId: A
+
+      - index: 10
+        question: "Trong method override, gọi super.calculate() thường mang ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi lại constructor superclass và tạo object mới"
+            explanation: "Sai vì gọi constructor superclass dùng `super(...)` ở dòng đầu constructor, còn `super.calculate()` gọi phương thức thông thường trên cùng instance `this`."
+          - id: B
+            answer: "Chọn overload calculate bất kỳ theo runtime type của object"
+            explanation: "Sai vì `super.calculate()` liên kết trực tiếp tới cài đặt kế thừa từ superclass gần nhất chứ không bỏ qua cơ chế lớp cha."
+          - id: C
+            answer: "Buộc bỏ qua interface contract khi thực thi calculate"
+            explanation: "Sai vì `super.calculate()` vẫn thực thi đúng chữ ký của phương thức trong phân cấp lớp."
+          - id: D
+            answer: "Gọi method ở superclass thay cho override đang chạy"
+            explanation: "Đúng vì từ khóa `super.` bỏ qua dynamic dispatch tại lớp hiện tại để gọi thẳng phiên bản `calculate()` được định nghĩa (hoặc kế thừa) ở superclass."
+        correctAnswerId: D
+
+      - index: 11
+        question: "Nếu muốn chỉ cho phép tạo object qua static factory, class nên thiết kế constructor thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng protected constructor nhưng mọi package vẫn new được"
+            explanation: "Sai vì constructor `protected` vẫn cho phép lớp cùng package hoặc subclass gọi trực tiếp, không ép buộc mọi caller đi qua static factory."
+          - id: B
+            answer: "Dùng abstract constructor để vô hiệu lời gọi new"
+            explanation: "Sai vì Java không hỗ trợ từ khóa `abstract` cho constructor."
+          - id: C
+            answer: "Dùng private constructor, mở public static factory"
+            explanation: "Đúng vì đánh dấu constructor là `private` ngăn mọi code bên ngoài dùng `new` trực tiếp (và ngăn kế thừa ngoài class), buộc caller tạo đối tượng thông qua `public static` factory method bên trong class."
+          - id: D
+            answer: "Dùng final constructor để chặn mọi nơi khởi tạo"
+            explanation: "Sai vì Java không cho phép dùng modifier `final` trên constructor."
+        correctAnswerId: C
+
+  - groupID: 4
+    groupName: "Immutable Class, Record và Sealed Class"
+    questions:
+      - index: 0
+        question: "Với immutable class giữ List đầu vào, cách phòng tránh caller sửa trạng thái sau constructor là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu List gốc nhưng gán field final là đủ bất biến"
+            explanation: "Sai vì gán `final` chỉ ngăn đổi reference của field, còn caller vẫn giữ reference gốc tới `List` mutable và có thể thay đổi phần tử bên trong."
+          - id: B
+            answer: "Tạo defensive copy của List đầu vào khi lưu field"
+            explanation: "Đúng vì tạo bản sao bảo vệ (defensive copy, chẳng hạn `List.copyOf(input)` hoặc `Collections.unmodifiableList(new ArrayList<>(input))`) trong constructor giúp tách biệt hoàn toàn trạng thái nội bộ khỏi tham chiếu của caller."
+          - id: C
+            answer: "Lưu reference List rồi chỉ đổi tên accessor trả về"
+            explanation: "Sai vì đổi tên phương thức getter không ngăn được caller sửa đổi trực tiếp `List` qua reference ban đầu mà họ đã truyền vào."
+          - id: D
+            answer: "Đặt field volatile để ngăn caller thay đổi phần tử"
+            explanation: "Sai vì `volatile` chỉ đảm bảo tính khả kiến bộ nhớ (visibility) giữa các luồng đối với reference, không làm cho `List` trở thành bất biến."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Immutable class trả về một mảng byte[] nội bộ qua getter cần làm gì để tránh lộ trạng thái?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả defensive copy của mảng thay vì mảng gốc"
+            explanation: "Đúng vì mọi mảng trong Java (kể cả `final byte[]`) đều có các phần tử mutable (`arr[0] = ...`), nên getter phải trả về bản sao mới (như `data.clone()` hoặc `Arrays.copyOf(...)`) để caller không sửa được mảng nội bộ."
+          - id: B
+            answer: "Trả trực tiếp mảng vì khai final làm byte[] bất biến"
+            explanation: "Sai vì từ khóa `final` chỉ ngăn gán lại biến tham chiếu mảng chứ không ngăn việc ghi đè phần tử bên trong mảng `byte[]`."
+          - id: C
+            answer: "Trả cùng mảng nhưng thêm synchronized vào getter"
+            explanation: "Sai vì `synchronized` chỉ đồng bộ thời điểm gọi getter, sau khi caller nhận được reference mảng gốc thì vẫn sửa phần tử tự do bên ngoài khối đồng bộ."
+          - id: D
+            answer: "Trả mảng gốc cùng hashCode để caller không sửa"
+            explanation: "Sai vì `hashCode` không có cơ chế khóa hay bảo vệ phần tử của mảng trước phép gán từ caller."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Với record Point(int x, int y), accessor mặc định nào được tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "getX() và getY() thay cho accessor component"
+            explanation: "Sai vì quy ước đặt tên accessor của Java `record` trùng đúng tên component (`x()`, `y()`) chứ không thêm tiền tố `get` theo kiểu JavaBeans."
+          - id: B
+            answer: "x() và y() trả về các giá trị component tương ứng"
+            explanation: "Đúng vì với mỗi component trong header `record Point(int x, int y)`, compiler tự sinh phương thức accessor `public int x()` và `public int y()` cùng với các trường `private final` tương ứng."
+          - id: C
+            answer: "setX(int) và setY(int) để sửa component trực tiếp"
+            explanation: "Sai vì `record` là lớp mang dữ liệu bất biến nông (shallowly immutable), không bao giờ tự sinh setter."
+          - id: D
+            answer: "x và y là public mutable fields truy cập không cần method"
+            explanation: "Sai vì các component field do `record` tạo ra là `private final`, không phải `public` và không mutable."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Với record Point(int x, int y), equals được sinh tự động có tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ so object identity như toán tử == của reference"
+            explanation: "Sai vì `record` ghi đè `equals(Object)` của `Object` để so sánh theo giá trị các component (value-based equality), không chỉ so `==`."
+          - id: B
+            answer: "Chỉ so toString của hai object không xét component"
+            explanation: "Sai vì `equals` của `record` so sánh từng component theo kiểu dữ liệu của chúng (`==` cho primitive/float-double theo quy tắc chuẩn, `Objects.equals` cho reference), không so chuỗi `toString()`."
+          - id: C
+            answer: "So các component tương ứng theo quy tắc bằng nhau của record"
+            explanation: "Đúng vì `equals` tự sinh kiểm tra cùng kiểu `record` và so sánh lần lượt toàn bộ các component tương ứng (cùng `hashCode()` và `toString()` tương thích)."
+          - id: D
+            answer: "Chỉ so hashCode rồi kết luận hai record bằng nhau"
+            explanation: "Sai vì hai record khác giá trị vẫn có thể trùng `hashCode` do xung đột băm; `equals` bắt buộc so từng component."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Record chứa component List<String> items có bảo đảm bất biến sâu của phần tử không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; List mutable vẫn có thể bị sửa nếu không defensive copy"
+            explanation: "Đúng vì `record` chỉ tạo trường `private final List<String> items` (bất biến nông - shallow immutability); nếu truyền `ArrayList` vào mà không sao chép bảo vệ trong compact constructor thì nội dung `items` vẫn bị thay đổi được."
+          - id: B
+            answer: "Có; record tự chuyển mọi List component thành immutable list"
+            explanation: "Sai vì Java không tự bọc hay chuyển đổi `List` đầu vào thành `List.copyOf(...)` trừ khi lập trình viên tự viết trong constructor."
+          - id: C
+            answer: "Có; record chặn mọi lời gọi add của reference đã lưu"
+            explanation: "Sai vì `record` không chặn các method thay đổi trạng thái của đối tượng mutable mà component đang trỏ tới."
+          - id: D
+            answer: "Không; vì record luôn bỏ qua equals của mọi component List"
+            explanation: "Sai vì `equals` của `record` vẫn gọi `Objects.equals` trên `items`; lý do không bất biến sâu là vì `final` chỉ cố định reference chứ không đóng băng đối tượng `List`."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Compact constructor của record thường được dùng hợp lý để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm instance field mutable ngoài các component record"
+            explanation: "Sai vì Java cấm khai báo thêm instance field nào khác ngoài các component đã liệt kê trong header của `record`."
+          - id: B
+            answer: "Bỏ qua việc khởi tạo final field và để null vô hạn"
+            explanation: "Sai vì cuối compact constructor, compiler luôn tự động sinh mã gán tất cả các tham số component vào các `private final` field tương ứng."
+          - id: C
+            answer: "Kiểm tra hoặc chuẩn hóa component trước khi được gán vào field"
+            explanation: "Đúng vì compact constructor (`public Point { ... }`) không cần lặp danh sách tham số hay câu lệnh `this.x = x;`, rất gọn để validate ràng buộc (invariant) hoặc tạo defensive copy/chuẩn hóa tham số trước khi compiler tự gán vào field."
+          - id: D
+            answer: "Cho phép record kế thừa class bất kỳ ngoài java.lang.Record"
+            explanation: "Sai vì mọi `record` đều ngầm định kế thừa `java.lang.Record` và không thể dùng `extends` lớp nào khác."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Nếu record R được khai báo, ràng buộc thừa kế nào đúng với record class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Record ngầm abstract và phải được subclass implements"
+            explanation: "Sai vì `record` là lớp cụ thể (concrete) và ngầm `final`, không thể khai báo `abstract` hay làm lớp cha."
+          - id: B
+            answer: "Record ngầm final, extends java.lang.Record và không extends class tùy ý"
+            explanation: "Đúng vì theo đặc tả Java 16+, mọi `record` đều ngầm `final` (không thể bị kế thừa), ngầm mở rộng trực tiếp `java.lang.Record` nên không được `extends` class khác (nhưng vẫn được `implements` các interface)."
+          - id: C
+            answer: "Record có thể extends một record khác cùng package"
+            explanation: "Sai vì mọi `record` đều ngầm `final` nên không thể làm superclass cho `record` hoặc class khác."
+          - id: D
+            answer: "Record phải extends Object trực tiếp và không implement interface"
+            explanation: "Sai vì `record` kế thừa `java.lang.Record` (lớp con của `Object`) và hoàn toàn có thể `implements` một hoặc nhiều interface."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Một direct subclass của sealed class thường cần đáp ứng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có trong tập permitted và khai final, sealed hoặc non-sealed"
+            explanation: "Đúng vì trong hệ thống phân cấp `sealed` (Java 17+), mọi lớp kế thừa trực tiếp phải được liệt kê trong mệnh đề `permits` (hoặc cùng file nguồn nếu bỏ qua `permits`) và bắt buộc chỉ rõ một trong ba modifier: `final`, `sealed` hoặc `non-sealed`."
+          - id: B
+            answer: "Chỉ cần private constructor, không cần nằm trong permits"
+            explanation: "Sai vì nếu lớp cha có mệnh đề `permits`, trình biên dịch chỉ cho phép các lớp nằm trong danh sách `permits` kế thừa trực tiếp."
+          - id: C
+            answer: "Có thể kế thừa mà bỏ mọi modifier nếu package trùng"
+            explanation: "Sai vì lớp con trực tiếp của `sealed class` bắt buộc phải khai báo tường minh `final`, `sealed` hoặc `non-sealed` (dù cùng package hay cùng file)."
+          - id: D
+            answer: "Phải luôn khai non-sealed dù không muốn cho lớp con"
+            explanation: "Sai vì nếu không muốn cho phép kế thừa tiếp, lớp con nên khai báo `final` (hoặc `record`), không bắt buộc dùng `non-sealed`."
+        correctAnswerId: A
+
+      - index: 8
+        question: "Với sealed class trong named module, direct permitted subclass cần thỏa điều kiện vị trí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nằm trong cùng named module với sealed superclass"
+            explanation: "Đúng vì theo JLS cho `sealed` class/interface, khi lớp cha thuộc một named module JPMS thì mọi lớp/interface con trực tiếp được `permits` phải nằm trong chính named module đó (có thể khác package)."
+          - id: B
+            answer: "Nằm cùng package dù ở named module khác nhau"
+            explanation: "Sai vì trong JPMS hai named module khác nhau không được chia sẻ cùng package (split package) và cũng không được mở rộng một `sealed` type xuyên biên giới module."
+          - id: C
+            answer: "Nằm ở bất kỳ module nào có requires tới superclass"
+            explanation: "Sai vì `sealed` được thiết kế để khóa tập hợp lớp con tại thời điểm biên dịch module sở hữu, nên không cho phép module ngoài kế thừa dù có `requires`."
+          - id: D
+            answer: "Bắt buộc là nested class bên trong sealed superclass"
+            explanation: "Sai vì lớp con được phép đặt ở các file/package riêng miễn là nằm trong cùng named module (hoặc cùng package nếu ở unnamed module)."
+        correctAnswerId: A

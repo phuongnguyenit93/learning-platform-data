@@ -1,0 +1,2271 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phân ranh giới module, kiểm soát cohesion, phụ thuộc vòng và API công khai"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java bán lẻ đặt controller, service và repository của tất cả chức năng vào ba package rất lớn; khi nhóm kho thay quy tắc kiểm hàng, họ phải sửa file ở nhiều nơi và thường chạm vào mã của nhóm thanh toán. Đội kiến trúc cần đánh giá cách phân ranh giới module theo năng lực nghiệp vụ và bằng chứng về cohesion của các thành phần liên quan."
+        resolve: "Tái cấu trúc từ phân chia theo tầng kỹ thuật sang phân chia theo năng lực nghiệp vụ (package-by-feature hoặc domain module như inventory, payment, order), đặt controller, service, repository của từng miền vào cùng một module để giữ mọi thay đổi của kho nằm gọn bên trong ranh giới kho; bên trong mỗi module giữ package-private cho phần cài đặt và chỉ mở API tối thiểu cho giao tiếp liên miền. Kiểm chứng bằng lịch sử đồng thay đổi (co-change) và architecture test."
+        knowledge: "Phân chia theo tầng kỹ thuật tập hợp các lớp khác lý do thay đổi vào cùng chỗ (low domain cohesion) và làm phình phạm vi public giữa các tầng; phân chia theo chiều dọc nghiệp vụ tối đa hóa cohesion theo miền."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Chia code theo tầng kỹ thuật (`com.retail.controller.*`, `com.retail.service.*`, `com.retail.repository.*`) buộc mọi class trong cùng một tầng phải khai báo `public` để tầng trên gọi được, đồng thời gom các thành phần không liên quan nghiệp vụ (Kho hàng vs Thanh toán) vào chung một package.
+          - **Hậu quả đồng thay đổi (Low Cohesion):** Một yêu cầu đổi quy tắc kiểm kho buộc phải sửa 3 package khác nhau (`controller`, `service`, `repository`) và dễ kéo theo xung đột code hoặc gọi nhầm vào nội bộ thanh toán.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class ModularityFeatureCohesionDemo {
+
+              record ChangeCommit(String requirement, List<String> modifiedPackages) {}
+
+              // ===== BEFORE: Package-by-Layer -> 1 thay doi nghiep vu cham nhieu package ky thuat + public rong =====
+              static double calculateCoChangeSpread(List<ChangeCommit> history, String domainPrefix) {
+                  return history.stream()
+                          .mapToInt(c -> c.modifiedPackages().size())
+                          .average().orElse(0.0);
+              }
+
+              // ===== AFTER: Package-by-Feature (Domain Module) voi internal package-private =====
+              // Module Inventory: chi public API Port; chi tiet tinh ton kho an sau ranh gioi
+              public interface InventoryReservationApi {
+                  boolean reserve(String sku, int qty);
+              }
+
+              static final class InternalStockLedger { // chi noi bo Inventory dung
+                  private final Map<String, Integer> stock = new HashMap<>();
+                  void seed(String sku, int qty) { stock.put(sku, qty); }
+                  boolean deduct(String sku, int qty) {
+                      int available = stock.getOrDefault(sku, 0);
+                      if (available < qty) return false;
+                      stock.put(sku, available - qty);
+                      return true;
+                  }
+              }
+
+              static final class InventoryModule implements InventoryReservationApi {
+                  private final InternalStockLedger ledger = new InternalStockLedger();
+                  InventoryModule() { ledger.seed("SKU-1", 10); }
+
+                  @Override
+                  public boolean reserve(String sku, int qty) {
+                      if (qty <= 0) throw new IllegalArgumentException("Quantity must be positive");
+                      return ledger.deduct(sku, qty);
+                  }
+              }
+
+              // Module Payment giao tiep qua hop dong API, khong dung vao InternalStockLedger
+              static final class PaymentCheckoutModule {
+                  private final InventoryReservationApi inventoryApi;
+                  PaymentCheckoutModule(InventoryReservationApi inventoryApi) { this.inventoryApi = inventoryApi; }
+
+                  String checkout(String sku, int qty) {
+                      return inventoryApi.reserve(sku, qty) ? "PAID_AND_RESERVED" : "OUT_OF_STOCK";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Do co-change: truoc kia 1 commit Kho cham 3 package ky thuat; sau khi gom module chi 1 module
+                  List<ChangeCommit> beforeHistory = List.of(
+                          new ChangeCommit("Change stock rule", List.of("web.controller", "app.service", "db.repo")),
+                          new ChangeCommit("Add warehouse flag", List.of("web.controller", "app.service", "db.repo"))
+                  );
+                  List<ChangeCommit> afterHistory = List.of(
+                          new ChangeCommit("Change stock rule", List.of("module.inventory")),
+                          new ChangeCommit("Add warehouse flag", List.of("module.inventory"))
+                  );
+
+                  double beforeSpread = calculateCoChangeSpread(beforeHistory, "");
+                  double afterSpread = calculateCoChangeSpread(afterHistory, "");
+                  if (beforeSpread != 3.0 || afterSpread != 1.0) {
+                      throw new AssertionError("Cohesion improvement check failed");
+                  }
+
+                  // 2. Kiem chung giao tiep lien module qua API toi thieu
+                  PaymentCheckoutModule payment = new PaymentCheckoutModule(new InventoryModule());
+                  if (!"PAID_AND_RESERVED".equals(payment.checkout("SKU-1", 4))
+                          || !"OUT_OF_STOCK".equals(payment.checkout("SKU-1", 8))) {
+                      throw new AssertionError("Module collaboration failed");
+                  }
+                  System.out.println("Before avg packages/change=" + beforeSpread
+                          + " | After avg modules/change=" + afterSpread + " (High Domain Cohesion PASS)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityFeatureCohesionDemo.java && java ModularityFeatureCohesionDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một quy tắc giữ hàng an toàn (safety stock = 2) bên trong `InternalStockLedger` và xác nhận `PaymentCheckoutModule` không cần sửa bất kỳ dòng nào vì `InventoryReservationApi` giữ nguyên.
+            2. Áp dụng cấu trúc package thực tế: `com.retail.inventory` (chứa `InventoryController`, `InventoryService`, `InventoryRepository` package-private và chỉ public `InventoryFacade`) tách biệt với `com.retail.payment`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống quản lý đặt phòng chia Booking, Billing và Notification thành ba Maven module, nhưng Billing import entity và utility nội bộ của Booking để tính giá, còn Booking lại gọi service của Billing khi xác nhận. Người học cần xác định vòng phụ thuộc trong đồ thị module và hệ quả đối với khả năng build, kiểm thử và thay đổi độc lập."
+        resolve: "Loại bỏ vòng phụ thuộc giữa Booking và Billing bằng cách đóng gói entity và utility nội bộ lại, để Booking công bố hợp đồng API/DTO hoặc phát sự kiện xác nhận đặt phòng; Billing chỉ lắng nghe sự kiện hoặc gọi API công khai của Booking, hoặc tách một gói hợp đồng nhỏ độc lập cho giao ước xác nhận. Chỉ khi đồ thị Maven module không còn chu trình (DAG) thì việc build, kiểm thử và phát hành độc lập mới thực hiện được."
+        knowledge: "Vòng phụ thuộc ở cấp build module (Maven/Gradle) phá vỡ thứ tự biên dịch, ngăn kiểm thử cô lập và biến các module tách biệt về cấu trúc thành một khối dính chặt."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Đồ thị phụ thuộc có chu trình trực tiếp `Booking -> Billing` (Booking gọi `BillingService` lúc xác nhận) và `Billing -> Booking` (Billing import `BookingEntity` và `BookingPriceUtil` để tính tiền).
+          - **Hậu quả Build & Kiểm thử:** Maven/Gradle từ chối sắp xếp thứ tự biên dịch (`Cyclic dependency` error) hoặc buộc phải gộp/không thể build lẻ `mvn test -pl billing` khi `booking` đang dở dang; đồng thời mọi thay đổi utility nội bộ của `Booking` đều làm hỏng build của `Billing`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After DAG):**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class ModularityAcyclicDependencyGraphDemo {
+
+              // ===== BEFORE: Phat hien chu trinh Booking <-> Billing trong do thi module =====
+              static boolean hasCycle(Map<String, List<String>> graph) {
+                  Set<String> visiting = new HashSet<>();
+                  Set<String> visited = new HashSet<>();
+                  for (String node : graph.keySet()) {
+                      if (dfsCycle(node, graph, visiting, visited)) return true;
+                  }
+                  return false;
+              }
+
+              private static boolean dfsCycle(String node, Map<String, List<String>> graph,
+                                              Set<String> visiting, Set<String> visited) {
+                  if (visited.contains(node)) return false;
+                  if (!visiting.add(node)) return true; // Back-edge => cycle!
+                  for (String next : graph.getOrDefault(node, List.of())) {
+                      if (dfsCycle(next, graph, visiting, visited)) return true;
+                  }
+                  visiting.remove(node);
+                  visited.add(node);
+                  return false;
+              }
+
+              // ===== AFTER: Pha vong bang goi Hop dong Event/API -> Do thi thanh DAG (Directed Acyclic Graph) =====
+              // 1. Module booking-events (Contract nho doc lap, khong phu thuoc ai)
+              record BookingConfirmedEvent(String bookingId, String guestId, int nights, BigDecimal nightlyRate) {}
+
+              interface EventBus {
+                  void publish(BookingConfirmedEvent event);
+              }
+
+              // 2. Module booking: chi phu thuoc EventBus, an toan bo entity/utility noi bo
+              static class BookingModule {
+                  private final EventBus bus;
+                  BookingModule(EventBus bus) { this.bus = bus; }
+
+                  void confirm(String bookingId, String guestId, int nights, BigDecimal rate) {
+                      // An noi bo logic phong & entity; chi phat hop dong su kien sach
+                      bus.publish(new BookingConfirmedEvent(bookingId, guestId, nights, rate));
+                  }
+              }
+
+              // 3. Module billing: chi phu thuoc booking-events (khong import BookingEntity/Util)
+              static class BillingModule {
+                  final Map<String, BigDecimal> invoices = new LinkedHashMap<>();
+
+                  void onBookingConfirmed(BookingConfirmedEvent event) {
+                      BigDecimal amount = event.nightlyRate().multiply(BigDecimal.valueOf(event.nights()));
+                      invoices.put(event.bookingId(), amount);
+                  }
+              }
+
+              // 4. Module notification: cung lang nghe hop dong su kien doc lap
+              static class NotificationModule {
+                  final List<String> sent = new ArrayList<>();
+                  void onBookingConfirmed(BookingConfirmedEvent event) {
+                      sent.add("Confirmed " + event.bookingId() + " for " + event.guestId());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<String, List<String>> beforeGraph = Map.of(
+                          "booking", List.of("billing"),
+                          "billing", List.of("booking"),
+                          "notification", List.of("booking")
+                  );
+                  if (!hasCycle(beforeGraph)) {
+                      throw new AssertionError("Before graph must contain Booking <-> Billing cycle");
+                  }
+
+                  Map<String, List<String>> afterGraph = Map.of(
+                          "booking-events", List.of(),
+                          "booking", List.of("booking-events"),
+                          "billing", List.of("booking-events"),
+                          "notification", List.of("booking-events")
+                  );
+                  if (hasCycle(afterGraph)) {
+                      throw new AssertionError("After graph must be a strict DAG!");
+                  }
+
+                  BillingModule billing = new BillingModule();
+                  NotificationModule notification = new NotificationModule();
+                  EventBus bus = event -> {
+                      billing.onBookingConfirmed(event);
+                      notification.onBookingConfirmed(event);
+                  };
+
+                  new BookingModule(bus).confirm("BK-9", "GUEST-1", 3, new BigDecimal("120.00"));
+                  if (!new BigDecimal("360.00").equals(billing.invoices.get("BK-9")) || notification.sent.size() != 1) {
+                      throw new AssertionError("DAG event integration failed");
+                  }
+                  System.out.println("Before cycle=true | After cycle=false (DAG verified, invoice="
+                          + billing.invoices.get("BK-9") + ")");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityAcyclicDependencyGraphDemo.java && java ModularityAcyclicDependencyGraphDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một cạnh gián tiếp `notification -> billing` và `billing -> notification` vào `afterGraph` để kiểm chứng hàm `hasCycle` bắt được cả chu trình gián tiếp nhiều bước.
+            2. Trong Maven đa module thật, sau khi tách `booking-events`, chạy `mvn -pl billing test` để xác nhận có thể build và test riêng `billing` mà không cần sửa hoặc chạy `booking` khi chỉ đụng code tính hóa đơn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty có thư viện common Java chứa DTO, logic thuế, truy cập database, bộ gửi email và hàng trăm hàm tạp; mỗi thay đổi nhỏ trong common làm gần hết ứng dụng phải biên dịch lại. Nhóm cần phân tích liệu module chung có trách nhiệm gắn kết hay đang che giấu phụ thuộc giữa những miền nghiệp vụ khác nhau."
+        resolve: "Giải tán dần thư viện common thập cẩm: đưa logic thuế về module tài chính/hóa đơn, bộ gửi email về module thông báo, truy cập database về từng module sở hữu dữ liệu và các DTO giao tiếp về hợp đồng của module cung cấp; chỉ giữ lại tối đa các kiểu nền tảng thực sự phổ quát và ổn định cao nếu không kéo theo phụ thuộc hạ tầng. Theo dõi số lượng module phụ thuộc vào common giảm dần qua từng vòng lặp."
+        knowledge: "Thư viện common thiếu gắn kết (dumping-ground module) trở thành nút thắt cổ chai trong đồ thị phụ thuộc, khuếch đại bán kính biên dịch lại và tạo ghép cặp ẩn giữa các miền không liên quan."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Module `common-lib` đóng vai trò "bãi tập kết" (dumping-ground module), trộn lẫn `TaxCalculator` (tài chính), `SmtpEmailHelper` (thông báo), `DbConnectionUtil` (lưu trữ) và hàng loạt DTO. Kết quả là *mọi* module (`Order`, `Shipping`, `Catalog`, `Report`) đều phụ thuộc `common-lib` (Fan-in cực cao).
+          - **Hậu quả biên dịch lại:** Chỉ cần sửa một quy tắc thuế trong `common-lib`, hệ thống build phải biên dịch lại và chạy test lại cả `Shipping` và `Report` dù chúng chẳng hề tính thuế; hơn nữa `Order` vô tình kéo theo driver DB và SMTP library vào classpath qua `common-lib`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class ModularityDecomposeCommonDumpDemo {
+
+              // Tinh ban kinh anh huong (blast radius) khi 1 module thay doi: tat ca module phu thuoc xuoi vao no
+              static Set<String> computeRebuildBlastRadius(String changedModule, Map<String, List<String>> dependsOn) {
+                  Set<String> affected = new LinkedHashSet<>();
+                  affected.add(changedModule);
+                  boolean expanded;
+                  do {
+                      expanded = false;
+                      for (var entry : dependsOn.entrySet()) {
+                          String consumer = entry.getKey();
+                          if (!affected.contains(consumer)) {
+                              for (String dep : entry.getValue()) {
+                                  if (affected.contains(dep)) {
+                                      affected.add(consumer);
+                                      expanded = true;
+                                      break;
+                                  }
+                              }
+                          }
+                      }
+                  } while (expanded);
+                  return affected;
+              }
+
+              // Sau khi giai tan common: moi module so huu dung phan cua minh
+              static final class FinanceTaxPolicy {
+                  static BigDecimal vat(BigDecimal net) { return net.multiply(new BigDecimal("0.10")); }
+              }
+              static final class NotificationMailer {
+                  String formatSubject(String orderId) { return "[Order] " + orderId; }
+              }
+              // Core kernel chi giu kieu du lieu pho quat cuc on dinh (0 phu thuoc ha tang)
+              record Money(BigDecimal amount, String currency) {}
+
+              public static void main(String[] args) {
+                  // Before: Tat ca deu phu thuoc vao "common-dump"
+                  Map<String, List<String>> beforeDeps = Map.of(
+                          "common-dump", List.of(),
+                          "finance", List.of("common-dump"),
+                          "order", List.of("common-dump"),
+                          "shipping", List.of("common-dump"),
+                          "reporting", List.of("common-dump")
+                  );
+                  Set<String> beforeBlast = computeRebuildBlastRadius("common-dump", beforeDeps);
+                  if (beforeBlast.size() != 5) {
+                      throw new AssertionError("Expected all 5 modules rebuilt on common-dump change");
+                  }
+
+                  // After: Dua logic thue ve finance, email ve notification, DB ve tung module;
+                  // chi giu kernel-types sieu nho (Money) it thay doi
+                  Map<String, List<String>> afterDeps = Map.of(
+                          "kernel-types", List.of(),
+                          "finance-tax", List.of("kernel-types"),
+                          "notification", List.of(),
+                          "order", List.of("kernel-types", "finance-tax"),
+                          "shipping", List.of("kernel-types"),
+                          "reporting", List.of("kernel-types")
+                  );
+
+                  Set<String> taxChangeBlast = computeRebuildBlastRadius("finance-tax", afterDeps);
+                  Set<String> emailChangeBlast = computeRebuildBlastRadius("notification", afterDeps);
+
+                  if (!taxChangeBlast.equals(Set.of("finance-tax", "order"))) {
+                      throw new AssertionError("Tax change should NOT rebuild shipping/reporting/notification: " + taxChangeBlast);
+                  }
+                  if (!emailChangeBlast.equals(Set.of("notification"))) {
+                      throw new AssertionError("Email change should stay isolated to notification: " + emailChangeBlast);
+                  }
+
+                  Money sample = new Money(FinanceTaxPolicy.vat(new BigDecimal("200")), "USD");
+                  if (sample.amount().compareTo(new BigDecimal("20")) != 0) throw new AssertionError();
+                  System.out.println("Before common change blast=" + beforeBlast.size() + " modules"
+                          + " | After tax blast=" + taxChangeBlast + ", email blast=" + emailChangeBlast);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityDecomposeCommonDumpDemo.java && java ModularityDecomposeCommonDumpDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một module mới `audit-log` cần gửi email qua `notification`: kiểm tra `taxChangeBlast` vẫn không hề chạm tới `audit-log`.
+            2. Trên repo thật, dùng `jdeps` hoặc script phân tích `pom.xml`/`build.gradle` để lập danh sách những class nào trong `common` chỉ được gọi bởi đúng 1–2 module và di chuyển chúng về đúng chủ sở hữu trước tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ Java quản lý đơn hàng công khai trực tiếp OrderJpaEntity cho module vận chuyển; sau khi đổi cấu trúc lưu trữ và lazy loading, module vận chuyển bị lỗi dù hợp đồng giao hàng không đổi. Đội phát triển cần xác định API công khai của module và ranh giới giữa dữ liệu nghiệp vụ với chi tiết persistence."
+        resolve: "Thu hồi OrderJpaEntity vào phạm vi nội bộ của module Order; thiết kế hợp đồng API công khai cho Order chỉ trả về DTO hoặc bản chiếu dữ liệu ổn định mang đúng thông tin Shipping cần (mã đơn, địa chỉ giao, danh sách kiện hàng), thực hiện ánh xạ ở ranh giới module Order trước khi trả cho Shipping. Áp dụng cho mọi ranh giới module có lưu trữ riêng."
+        knowledge: "API công khai của module không được phơi bày mô hình persistence nội bộ; che giấu chiến lược ORM và lazy-loading sau ranh giới giúp module tự do tối ưu hóa lưu trữ mà không phá vỡ bên tiêu thụ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Module `Order` trả thẳng `OrderJpaEntity` (một class lưu trữ ORM mang cơ chế lazy proxy và gắn sát cấu trúc bảng) qua API công khai cho module `Shipping`.
+          - **Sự cố thực tế:** Khi `Order` tách bảng `order_addresses` thành quan hệ lazy hoặc đổi tên cột/collection trong `OrderJpaEntity`, `Shipping` lập tức gặp lỗi `LazyInitializationException` khi đọc `order.getShippingAddress()` ngoài transaction của `Order` hoặc gãy biên dịch dù hợp đồng giao hàng không hề đổi.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class ModularityHidePersistenceEntityDemo {
+
+              static class LazySessionClosedException extends RuntimeException {
+                  LazySessionClosedException(String msg) { super(msg); }
+              }
+
+              // ===== BEFORE: Cong khai JPA Entity kem lazy proxy qua ranh gioi module =====
+              static class LegacyOrderJpaEntity {
+                  final String orderId;
+                  private boolean sessionOpen = false;
+                  private final String shippingAddress;
+
+                  LegacyOrderJpaEntity(String orderId, String addr, boolean sessionOpen) {
+                      this.orderId = orderId;
+                      this.shippingAddress = addr;
+                      this.sessionOpen = sessionOpen;
+                  }
+
+                  String getShippingAddressLazy() {
+                      if (!sessionOpen) throw new LazySessionClosedException("Session closed outside Order module!");
+                      return shippingAddress;
+                  }
+              }
+
+              // ===== AFTER: OrderJpaEntity an noi bo; API cong khai tra DTO bat bien on dinh =====
+              public record OrderFulfillmentDto(String orderId, String destinationAddress, List<String> parcelSkus) {
+                  public OrderFulfillmentDto {
+                      parcelSkus = List.copyOf(parcelSkus);
+                  }
+              }
+
+              public interface OrderQueryApi {
+                  Optional<OrderFulfillmentDto> findForShipping(String orderId);
+              }
+
+              // Package-private / internal ben trong Order module
+              static final class InternalOrderEntity {
+                  String id;
+                  String streetLine;
+                  String city;
+                  List<String> items;
+                  InternalOrderEntity(String id, String streetLine, String city, List<String> items) {
+                      this.id = id; this.streetLine = streetLine; this.city = city; this.items = items;
+                  }
+              }
+
+              static final class OrderModuleImpl implements OrderQueryApi {
+                  private final Map<String, InternalOrderEntity> db = Map.of(
+                          "ORD-55", new InternalOrderEntity("ORD-55", "12 Le Loi", "HCMC", List.of("SKU-A", "SKU-B"))
+                  );
+
+                  @Override
+                  public Optional<OrderFulfillmentDto> findForShipping(String orderId) {
+                      InternalOrderEntity entity = db.get(orderId);
+                      if (entity == null) return Optional.empty();
+                      // Anh xa ngay tai ranh gioi Order truoc khi dong session ORM
+                      String fullAddr = entity.streetLine + ", " + entity.city;
+                      return Optional.of(new OrderFulfillmentDto(entity.id, fullAddr, entity.items));
+                  }
+              }
+
+              static class ShippingModule {
+                  private final OrderQueryApi orderApi;
+                  ShippingModule(OrderQueryApi orderApi) { this.orderApi = orderApi; }
+
+                  String createShipmentLabel(String orderId) {
+                      OrderFulfillmentDto dto = orderApi.findForShipping(orderId).orElseThrow();
+                      return "SHIP[" + dto.orderId() + "] -> " + dto.destinationAddress()
+                              + " (" + dto.parcelSkus().size() + " items)";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Shipping doc lazy field sau khi Order da dong DB session -> crash
+                  LegacyOrderJpaEntity leaked = new LegacyOrderJpaEntity("ORD-55", "12 Le Loi", false);
+                  boolean lazyFailed = false;
+                  try {
+                      leaked.getShippingAddressLazy();
+                  } catch (LazySessionClosedException ex) {
+                      lazyFailed = true;
+                  }
+                  if (!lazyFailed) throw new AssertionError("Before should demonstrate lazy leak");
+
+                  // After: Order thay doi cau truc luu tru streetLine + city thoai mai, Shipping van hoat dong on dinh
+                  ShippingModule shipping = new ShippingModule(new OrderModuleImpl());
+                  String label = shipping.createShipmentLabel("ORD-55");
+                  if (!"SHIP[ORD-55] -> 12 Le Loi, HCMC (2 items)".equals(label)) {
+                      throw new AssertionError("Unexpected label: " + label);
+                  }
+                  System.out.println("After PASS: Shipping isolated from Order storage changes -> " + label);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityHidePersistenceEntityDemo.java && java ModularityHidePersistenceEntityDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử đổi `InternalOrderEntity` thành tách riêng `streetLine` và `postalCode` bên trong `OrderModuleImpl` -> xác nhận `ShippingModule` và `OrderFulfillmentDto` không cần sửa lại vẫn chạy bình thường.
+            2. Thử cố sửa list `dto.parcelSkus().add("HACK")` từ `ShippingModule` để kiểm chứng `List.copyOf` giữ tính bất biến qua ranh giới module.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm tổ chức module báo cáo gọi các lớp package-private của module khách hàng bằng cách chuyển chúng thành public chỉ để vượt lỗi biên dịch; sau vài sprint, hơn nửa lớp nội bộ trở thành điểm kết nối không chính thức. Người học cần đánh giá mức độ công khai API và khả năng giữ các chi tiết dễ thay đổi sau ranh giới module."
+        resolve: "Khôi phục quyền package-private cho các lớp cài đặt nội bộ của module khách hàng và gom các nhu cầu truy vấn của module báo cáo vào một cổng API công khai chính thức (như query service hoặc reporting port); đồng thời thêm architecture test hoặc quy tắc JPMS chặn mọi truy cập từ ngoài vào package nội bộ. Tránh mở public tiện tay chỉ để vượt lỗi biên dịch."
+        knowledge: "Trong Java, từ khóa public trên lớp chỉ thuộc package nội bộ không bảo vệ được ranh giới module trên classpath; mở rộng API tùy tiện làm thu hẹp vùng tự do tái cấu trúc và tạo nợ kỹ thuật khó gỡ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Để vượt lỗi biên dịch nhanh trong sprint, lập trình viên đổi hàng loạt class cài đặt nội bộ của `Customer` (`CustomerScoreCalculator`, `CustomerCacheHolder`) từ package-private sang `public`, tạo ra hàng chục đường kết nối ngầm từ `Reporting` vào ruột `Customer`.
+          - **Hậu quả thực tế:** Khi `Customer` muốn đổi cấu trúc cache hay công thức nội bộ, module `Reporting` bị gãy theo. Lúc này gần như toàn bộ class của `Customer` đã bị khóa cứng thành "API không chính thức".
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class ModularityMinimizePublicApiSurfaceDemo {
+
+              // ===== AFTER: Module Customer chi mo 1 API Port cong khai; toan bo internal an sau ranh gioi =====
+              public record CustomerReportRow(String customerId, String tier, int orderCount) {}
+
+              // Hop dong cong khai duy nhat ma Reporting duoc phep goi
+              public interface CustomerReportingApi {
+                  List<CustomerReportRow> fetchActiveSummary();
+              }
+
+              // Chi tiet noi bo giu private/package-private, tu do thay doi ma Reporting khong biet
+              private static final class InternalCustomerScoringEngine {
+                  String computeTier(int orders) { return orders >= 10 ? "VIP" : "STANDARD"; }
+              }
+
+              private static final class InternalCustomerCache {
+                  final Map<String, Integer> orderCounts = Map.of("C1", 12, "C2", 3);
+              }
+
+              public static final class CustomerModuleFacade implements CustomerReportingApi {
+                  private final InternalCustomerScoringEngine scoring = new InternalCustomerScoringEngine();
+                  private final InternalCustomerCache cache = new InternalCustomerCache();
+
+                  @Override
+                  public List<CustomerReportRow> fetchActiveSummary() {
+                      List<CustomerReportRow> rows = new ArrayList<>();
+                      cache.orderCounts.forEach((id, count) ->
+                              rows.add(new CustomerReportRow(id, scoring.computeTier(count), count)));
+                      rows.sort(Comparator.comparing(CustomerReportRow::customerId));
+                      return List.copyOf(rows);
+                  }
+              }
+
+              // Kiem tra chi so API Surface Ratio (so class public / tong so class module) + quy tac truy cap
+              static void assertModuleEncapsulation(String consumerPkg, List<String> importedTargetClasses,
+                                                    Set<String> officialPublicApiClasses) {
+                  for (String cls : importedTargetClasses) {
+                      if (!officialPublicApiClasses.contains(cls)) {
+                          throw new IllegalStateException("Boundary violation by " + consumerPkg
+                                  + ": illegal dependency on internal class " + cls);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Set<String> customerPublicApi = Set.of("CustomerReportingApi", "CustomerReportRow");
+
+                  // Before: Reporting import truc tiep InternalCustomerCache & InternalCustomerScoringEngine
+                  List<String> legacyReportingImports = List.of("InternalCustomerCache", "InternalCustomerScoringEngine");
+                  boolean caughtLeak = false;
+                  try {
+                      assertModuleEncapsulation("reporting", legacyReportingImports, customerPublicApi);
+                  } catch (IllegalStateException ex) {
+                      caughtLeak = true;
+                      System.out.println("Before blocked illegal internal import: " + ex.getMessage());
+                  }
+                  if (!caughtLeak) throw new AssertionError("Architecture guard missed internal class access!");
+
+                  // After: Reporting chi import cong API chinh thuc
+                  List<String> cleanReportingImports = List.of("CustomerReportingApi", "CustomerReportRow");
+                  assertModuleEncapsulation("reporting", cleanReportingImports, customerPublicApi);
+
+                  CustomerReportingApi api = new CustomerModuleFacade();
+                  List<CustomerReportRow> rows = api.fetchActiveSummary();
+                  if (rows.size() != 2 || !"VIP".equals(rows.getFirst().tier())) {
+                      throw new AssertionError("Reporting API output invalid: " + rows);
+                  }
+                  System.out.println("After PASS: API surface kept minimal (" + customerPublicApi.size()
+                          + " types), rows=" + rows);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityMinimizePublicApiSurfaceDemo.java && java ModularityMinimizePublicApiSurfaceDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử bổ sung rule ArchUnit `classes().that().resideInAPackage("..customer.internal..").should().onlyBeAccessed().byClassesThat().resideInAPackage("..customer..")` trong CI để chặn từ gốc việc ai đó mở `public` tiện tay.
+            2. Theo dõi chỉ số *API Surface Ratio* (số public type của module / tổng số type): khi nhiều hơn nửa module là `public`, cần rà soát gom lại sau một Facade/Port.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thực thi ranh giới đóng gói và hợp đồng dịch vụ với JPMS"
+    cases:
+      - index: 0
+        situation: "Một dự án JPMS khai báo module cần thiết nhưng cố gắng truy cập class nằm trong package không được exports của module thư viện; trước đây cùng code chạy được khi tất cả JAR ở classpath. Đội kỹ thuật cần phân tích cơ chế hiển thị package của Java module system và ý nghĩa của hợp đồng API được công bố."
+        resolve: "Xem xét lại vai trò của class đang bị chặn: nếu đó là hợp đồng công khai hợp lệ, thêm exports cho package đó trong module-info.java của thư viện; nếu đó là chi tiết cài đặt nội bộ mà client vô tình phụ thuộc trước đây, chuyển client sang dùng API công khai chính thức của thư viện thay vì mở rộng exports tùy tiện. Chỉ dùng cờ mở tạm ở dòng lệnh như biện pháp chuyển tiếp ngắn hạn cho thư viện di sản."
+        knowledge: "JPMS áp đặt đóng gói mạnh (strong encapsulation) ở cả compile-time và runtime: lớp public bên trong một package không được exports chỉ mang tính công khai nội bộ trong phạm vi module đó."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Trên classpath truyền thống, mọi class `public` đều truy cập được từ bất kỳ đâu; nhưng khi chạy trên **JPMS (module path)**, `public` trong một package **không được `exports`** chỉ có ý nghĩa *public nội bộ bên trong chính module đó*.
+          - **Lỗi thực tế:** Module `com.app.client` khai báo `requires com.lib.pricing;` rồi gọi `com.lib.pricing.internal.FastTaxCache` -> trình biên dịch báo `package com.lib.pricing.internal is not visible (not exported)`. Nếu mở `exports com.lib.pricing.internal;` bừa bãi thì phá vỡ đóng gói; cách đúng là giữ `internal` đóng kín và chuyển client sang dùng `com.lib.pricing.api.PricingFacade`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Cấu hình JPMS & Java kiểm chứng ranh giới):**
+          ```text
+          // File: lib-pricing/module-info.java (Sau khi chuan hoa JPMS)
+          module com.lib.pricing {
+              exports com.lib.pricing.api; // Chi cong bo hop dong chinh thuc; package .internal an hoan toan
+          }
+
+          // File: app-client/module-info.java
+          module com.app.client {
+              requires com.lib.pricing;
+          }
+          ```
+          ```java
+          import java.util.*;
+
+          public class JpmsStrongEncapsulationBoundaryDemo {
+
+              record ModuleDescriptor(String name, Set<String> exportedPackages, Set<String> requiresModules) {}
+
+              static void verifyJpmsCompileAccess(ModuleDescriptor caller, ModuleDescriptor target,
+                                                  String targetPackage, boolean isPublicType) {
+                  if (!caller.requiresModules().contains(target.name())) {
+                      throw new IllegalStateException("Readability error: " + caller.name()
+                              + " does not require " + target.name());
+                  }
+                  if (!isPublicType) {
+                      throw new IllegalStateException("Accessibility error: target type is not public");
+                  }
+                  if (!target.exportedPackages().contains(targetPackage)) {
+                      throw new IllegalStateException("JPMS Strong Encapsulation error: package '"
+                              + targetPackage + "' is declared in module " + target.name() + " but NOT exported");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ModuleDescriptor pricingLib = new ModuleDescriptor(
+                          "com.lib.pricing",
+                          Set.of("com.lib.pricing.api"), // internal khong nam trong exports!
+                          Set.of()
+                  );
+                  ModuleDescriptor clientApp = new ModuleDescriptor(
+                          "com.app.client",
+                          Set.of(),
+                          Set.of("com.lib.pricing")
+                  );
+
+                  // Before: Client co truy cap lop public trong package internal -> JPMS chan dung
+                  boolean blockedInternal = false;
+                  try {
+                      verifyJpmsCompileAccess(clientApp, pricingLib, "com.lib.pricing.internal", true);
+                  } catch (IllegalStateException ex) {
+                      blockedInternal = true;
+                      System.out.println("Before blocked as expected: " + ex.getMessage());
+                  }
+                  if (!blockedInternal) throw new AssertionError("JPMS should block unexported internal package!");
+
+                  // After: Chuyen client sang package API cong khai da duoc exports
+                  verifyJpmsCompileAccess(clientApp, pricingLib, "com.lib.pricing.api", true);
+                  System.out.println("After PASS: com.app.client accesses com.lib.pricing.api cleanly.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng bộ kiểm tra JPMS boundary:
+            ```bash
+            javac JpmsStrongEncapsulationBoundaryDemo.java && java JpmsStrongEncapsulationBoundaryDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử với trường hợp client di sản chưa thể sửa code ngay trong giai đoạn chuyển tiếp: dùng cờ dòng lệnh JVM `--add-exports com.lib.pricing/com.lib.pricing.internal=com.app.client` và lập ticket gỡ bỏ trước release.
+            2. Thử với một module trung gian cần công bố type trả về của module khác: dùng `requires transitive` thay vì bắt mọi client khai báo thủ công nếu kiểu đó xuất hiện trên chữ ký API công khai.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Spring dùng thư viện đối tượng Java có module-info với exports cho package DTO nhưng framework cần phản chiếu để tạo object từ JSON ở package khác; khi chuyển sang module path, quá trình ánh xạ bị từ chối truy cập. Nhóm cần phân biệt quyền truy cập khi biên dịch với quyền phản chiếu lúc chạy và ranh giới cần mở cho framework."
+        resolve: "Phân biệt rõ exports (truy cập biên dịch và API public) với opens (cho phép deep reflection vào thành phần private và constructor lúc chạy): bổ sung opens cho đúng package DTO (tốt nhất là opens qualified tới module framework cần phản chiếu) trong module-info.java. Không mở toàn bộ module hay các package nội bộ không cần reflection."
+        knowledge: "Trong JPMS, exports không cấp quyền deep reflection; từ khóa opens tách biệt quyền truy cập phản chiếu lúc chạy khỏi hợp đồng API biên dịch, giúp bảo vệ tính đóng gói ngay cả khi dùng framework reflection."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Chủ module đã viết `exports com.app.order.dto;` trong `module-info.java` và nghĩ rằng Jackson/Spring đã đủ quyền ánh xạ JSON sang object. Thực chất `exports` chỉ cấp quyền **truy cập lúc biên dịch và gọi thành phần `public`**, còn `setAccessible(true)` lên field `private` hay package-private constructor lúc runtime đòi hỏi quyền **`opens`**.
+          - **Lỗi lúc chạy trên module path:** `InaccessibleObjectException: Unable to make field private java.lang.String OrderDto.code accessible: module com.app.order does not "opens com.app.order.dto" to module com.fasterxml.jackson.databind`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Cấu hình JPMS + Java chứng minh thực tế với Reflection):**
+          ```text
+          // File: app-order/module-info.java
+          module com.app.order {
+              exports com.app.order.dto;
+              // Chi mo deep reflection cho dung package DTO va uu tien qualified opens cho Jackson/Spring
+              opens com.app.order.dto to com.fasterxml.jackson.databind, spring.core;
+          }
+          ```
+          ```java
+          import java.lang.reflect.Constructor;
+          import java.lang.reflect.Field;
+          import java.util.*;
+
+          public class JpmsExportsVsOpensReflectionDemo {
+
+              static final class OrderDto {
+                  private String orderCode;
+                  private OrderDto() {} // private constructor can deep reflection
+                  String getOrderCode() { return orderCode; }
+              }
+
+              enum AccessKind { COMPILE_PUBLIC, DEEP_REFLECTION }
+
+              static void simulateJpmsCheck(Set<String> exportedPkgs, Map<String, Set<String>> qualifiedOpens,
+                                            String pkg, String callerModule, AccessKind kind) {
+                  if (kind == AccessKind.COMPILE_PUBLIC && !exportedPkgs.contains(pkg)) {
+                      throw new IllegalStateException("Package " + pkg + " is not exported");
+                  }
+                  if (kind == AccessKind.DEEP_REFLECTION) {
+                      Set<String> allowed = qualifiedOpens.getOrDefault(pkg, Set.of());
+                      if (!allowed.contains("*") && !allowed.contains(callerModule)) {
+                          throw new IllegalStateException("InaccessibleObjectException: module does not 'opens "
+                                  + pkg + "' to " + callerModule);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  Set<String> exports = Set.of("com.app.order.dto");
+                  // Before: chi exports, chua opens -> Jackson reflection bi chan
+                  Map<String, Set<String>> beforeOpens = Map.of();
+                  boolean reflectionDenied = false;
+                  try {
+                      simulateJpmsCheck(exports, beforeOpens, "com.app.order.dto",
+                              "com.fasterxml.jackson.databind", AccessKind.DEEP_REFLECTION);
+                  } catch (IllegalStateException ex) {
+                      reflectionDenied = true;
+                      System.out.println("Before blocked deep reflection: " + ex.getMessage());
+                  }
+                  if (!reflectionDenied) throw new AssertionError("Should fail without opens!");
+
+                  // After: qualified opens dung package DTO cho framework va van dong kin package internal
+                  Map<String, Set<String>> afterOpens = Map.of(
+                          "com.app.order.dto", Set.of("com.fasterxml.jackson.databind", "spring.core")
+                  );
+                  simulateJpmsCheck(exports, afterOpens, "com.app.order.dto",
+                          "com.fasterxml.jackson.databind", AccessKind.DEEP_REFLECTION);
+
+                  // Kiem chung that co che deep reflection trong cung module de tao & gan field private
+                  Constructor<OrderDto> ctor = OrderDto.class.getDeclaredConstructor();
+                  ctor.setAccessible(true);
+                  OrderDto dto = ctor.newInstance();
+                  Field f = OrderDto.class.getDeclaredField("orderCode");
+                  f.setAccessible(true);
+                  f.set(dto, "ORD-2026");
+
+                  if (!"ORD-2026".equals(dto.getOrderCode())) {
+                      throw new AssertionError("Deep reflection hydration failed");
+                  }
+                  System.out.println("After PASS: qualified opens allows framework reflection while internal stays closed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac JpmsExportsVsOpensReflectionDemo.java && java JpmsExportsVsOpensReflectionDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử kiểm tra một module lạ `untrusted.plugin` cố dùng deep reflection vào `com.app.order.dto`: với `opens ... to` (qualified opens), `untrusted.plugin` vẫn bị chặn đứng!
+            2. Nếu chuyển DTO sang Java `public record` có canonical constructor `public`, Jackson hiện đại có thể instantiate trực tiếp thông qua `exports` mà hạn chế được nhu cầu `opens` vào field `private`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sản phẩm Java có hai JAR riêng cùng định nghĩa package com.company.shared, từng hoạt động trên classpath nhưng khi chuyển sang JPMS báo xung đột split package khiến module không thể giải quyết. Người học cần đánh giá cấu trúc package và tính độc lập của các artifact trong đồ thị module mới."
+        resolve: "Loại bỏ hoàn toàn tình trạng split package bằng cách hợp nhất các lớp chung vào một module duy nhất nếu chúng cùng một trách nhiệm, hoặc đổi tên package theo tên miền sở hữu riêng của từng JAR rồi khai báo exports rạch ròi trong từng module-info.java. Thực hiện làm sạch split package trước khi đưa ứng dụng lên module path."
+        knowledge: "JPMS cấm hai named module cùng cung cấp một package (no split packages) để đảm bảo đồ thị module đơn trị, giải quyết lớp nhất quán và cho phép tối ưu đóng gói runtime image."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Hai JAR `billing-core.jar` và `shipping-core.jar` đều chứa các class nằm trong cùng một package `com.company.shared`. Trên classpath cũ, JVM tìm lần lượt theo thứ tự liệt kê JAR nên chạy qua mặt được (dễ dẫn tới shadow class nếu trùng tên); khi lên **JPMS**, hệ thống module cấm tuyệt đối **Split Package** (hai named module cung cấp cùng một package).
+          - **Lỗi khởi động JPMS:** `java.lang.module.ResolutionException: Modules billing.core and shipping.core export package com.company.shared to module app`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After phát hiện & loại bỏ Split Package):**
+          ```java
+          import java.util.*;
+
+          public class JpmsSplitPackageDetectorDemo {
+
+              record JarModule(String moduleName, Set<String> ownedPackages) {}
+
+              static Map<String, List<String>> detectSplitPackages(List<JarModule> modules) {
+                  Map<String, List<String>> pkgOwners = new LinkedHashMap<>();
+                  for (JarModule m : modules) {
+                      for (String pkg : m.ownedPackages()) {
+                          pkgOwners.computeIfAbsent(pkg, k -> new ArrayList<>()).add(m.moduleName());
+                      }
+                  }
+                  Map<String, List<String>> conflicts = new LinkedHashMap<>();
+                  pkgOwners.forEach((pkg, owners) -> {
+                      if (owners.size() > 1) conflicts.put(pkg, owners);
+                  });
+                  return conflicts;
+              }
+
+              public static void main(String[] args) {
+                  // Before: Hai module rieng cung chua package com.company.shared -> ResolutionException
+                  List<JarModule> beforeModules = List.of(
+                          new JarModule("com.company.billing", Set.of("com.company.billing.api", "com.company.shared")),
+                          new JarModule("com.company.shipping", Set.of("com.company.shipping.api", "com.company.shared"))
+                  );
+                  Map<String, List<String>> beforeConflicts = detectSplitPackages(beforeModules);
+                  if (!beforeConflicts.containsKey("com.company.shared")) {
+                      throw new AssertionError("Before must detect split package com.company.shared");
+                  }
+                  System.out.println("Before split-package detected: " + beforeConflicts);
+
+                  // After: Tach rieng ten package theo quyen so huu module hoac gom ve 1 module kernel duy nhat
+                  List<JarModule> afterModules = List.of(
+                          new JarModule("com.company.kernel", Set.of("com.company.kernel.money")),
+                          new JarModule("com.company.billing", Set.of("com.company.billing.api", "com.company.billing.internal")),
+                          new JarModule("com.company.shipping", Set.of("com.company.shipping.api", "com.company.shipping.internal"))
+                  );
+                  Map<String, List<String>> afterConflicts = detectSplitPackages(afterModules);
+                  if (!afterConflicts.isEmpty()) {
+                      throw new AssertionError("Split package conflicts remain: " + afterConflicts);
+                  }
+                  System.out.println("After PASS: 0 split packages across " + afterModules.size() + " JPMS modules.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac JpmsSplitPackageDetectorDemo.java && java JpmsSplitPackageDetectorDemo
+            ```
+          - **Case biên tự thử:**
+            1. Trong tình huống package nội bộ không exports (`internal`) nhưng cả hai module vẫn trùng tên package `com.company.util`, JPMS **vẫn cấm** split package ngay cả khi không `exports` -> đổi tên thành `com.company.billing.internal` và `com.company.shipping.internal`.
+            2. Với tệp tài nguyên hoặc thư mục test (`src/main/java` vs `src/test/java`) dùng cùng package để test package-private, trong cấu hình build test cần cờ `--patch-module` (Maven/Gradle tự xử lý khi cấu hình chuẩn).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công cụ Java lắp ghép plugin bằng ServiceLoader; sau khi chuyển các implementation sang JPMS, ứng dụng không còn tìm thấy provider dù cả interface và lớp implementation đều có trong runtime image. Đội phát triển cần phân tích hợp đồng dịch vụ giữa các module và metadata cần thiết để liên kết bên tiêu thụ với bên cung cấp."
+        resolve: "Cập nhật module-info.java cho cả hai phía của hợp đồng dịch vụ: module chứa interface hoặc bên tiêu thụ phải khai báo uses cho service interface (và exports gói chứa interface), còn module cung cấp implementation phải requires module chứa interface và khai báo provides <Interface> with <ImplClass> thay vì chỉ dựa vào META-INF/services. Kiểm tra cả hai module đều nằm trên module path."
+        knowledge: "Trong JPMS, ServiceLoader dựa vào metadata khai báo tường minh (uses và provides ... with) trong module-info.java để liên kết bên tiêu thụ với bên cung cấp mà provider không cần exports lớp cài đặt cụ thể."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Khi dùng JPMS module path, `ServiceLoader.load(PaymentPlugin.class)` không tự động quét file `META-INF/services/...` bên trong các named module nếu thiếu khai báo **`uses`** ở module tiêu thụ và **`provides ... with ...`** ở module cung cấp trong `module-info.java`. Ngoài ra nếu chạy `jlink` tạo runtime image mà quên liên kết service (`--bind-services` hoặc resolve module provider), provider cũng không được nạp vào image.
+          - **Hậu quả thực tế:** `ServiceLoader.load(Plugin.class).findFirst()` trả về `Optional.empty()` dù JAR plugin đã có mặt trên module path.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Khai báo JPMS + Java ServiceLoader & kiểm chứng liên kết):**
+          ```text
+          // 1) Module API / Consumer: plugin-host/module-info.java
+          module com.app.host {
+              exports com.app.spi;
+              uses com.app.spi.FormatterPlugin; // Bat buoc de ServiceLoader tim provider tren JPMS
+          }
+
+          // 2) Module Provider: plugin-markdown/module-info.java (KHONG can exports package impl!)
+          module com.app.plugin.markdown {
+              requires com.app.host;
+              provides com.app.spi.FormatterPlugin
+                  with com.app.plugin.markdown.internal.MarkdownFormatter;
+          }
+          ```
+          ```java
+          import java.util.*;
+
+          public class JpmsServiceLoaderContractDemo {
+
+              public interface FormatterPlugin {
+                  String name();
+                  String format(String text);
+              }
+
+              // Implementation nam trong package noi bo khong can exports ra ngoai!
+              private static final class MarkdownFormatter implements FormatterPlugin {
+                  @Override public String name() { return "markdown"; }
+                  @Override public String format(String text) { return "**" + text + "**"; }
+              }
+
+              record ServiceModuleMetadata(String moduleName, Set<String> usesSpi, Map<String, String> providesImpl) {}
+
+              static List<FormatterPlugin> resolvePluginsOnJpms(
+                      ServiceModuleMetadata consumer,
+                      List<ServiceModuleMetadata> modulePath,
+                      Map<String, FormatterPlugin> instantiator) {
+                  String spiName = FormatterPlugin.class.getName();
+                  if (!consumer.usesSpi().contains(spiName)) {
+                      return List.of(); // Thieu 'uses' -> ServiceLoader tra rong!
+                  }
+                  List<FormatterPlugin> resolved = new ArrayList<>();
+                  for (ServiceModuleMetadata mod : modulePath) {
+                      String implKey = mod.providesImpl().get(spiName);
+                      if (implKey != null) {
+                          resolved.add(instantiator.get(implKey));
+                      }
+                  }
+                  return resolved;
+              }
+
+              public static void main(String[] args) {
+                  String spi = FormatterPlugin.class.getName();
+                  ServiceModuleMetadata pluginModBefore = new ServiceModuleMetadata("plugin.md", Set.of(), Map.of());
+                  ServiceModuleMetadata hostBefore = new ServiceModuleMetadata("app.host", Set.of(), Map.of());
+                  Map<String, FormatterPlugin> registry = Map.of("MarkdownFormatter", new MarkdownFormatter());
+
+                  // Before: thieu 'uses' va 'provides ... with ...' -> tim duoc 0 plugin
+                  List<FormatterPlugin> foundBefore = resolvePluginsOnJpms(
+                          hostBefore, List.of(pluginModBefore), registry);
+                  if (!foundBefore.isEmpty()) throw new AssertionError("Before should return 0 plugins");
+
+                  // After: host khai bao 'uses', provider khai bao 'provides ... with' ma khong can exports impl
+                  ServiceModuleMetadata hostAfter = new ServiceModuleMetadata("app.host", Set.of(spi), Map.of());
+                  ServiceModuleMetadata pluginModAfter = new ServiceModuleMetadata(
+                          "plugin.md", Set.of(), Map.of(spi, "MarkdownFormatter"));
+                  List<FormatterPlugin> foundAfter = resolvePluginsOnJpms(
+                          hostAfter, List.of(pluginModAfter), registry);
+
+                  if (foundAfter.size() != 1 || !"**hello**".equals(foundAfter.getFirst().format("hello"))) {
+                      throw new AssertionError("ServiceLoader JPMS binding failed: " + foundAfter);
+                  }
+                  System.out.println("Before plugins=" + foundBefore.size()
+                          + " | After plugins=" + foundAfter.size() + " -> " + foundAfter.getFirst().format("hello"));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac JpmsServiceLoaderContractDemo.java && java JpmsServiceLoaderContractDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp `hostAfter` đã có `uses` nhưng `pluginModBefore` chỉ có file `META-INF/services` mà thiếu `provides ... with` -> kết quả vẫn rỗng nếu `pluginMod` là named module.
+            2. Khi đóng gói runtime bằng `jlink`, kiểm chứng thêm cờ `--bind-services` (hoặc `--add-modules com.app.plugin.markdown`) vì mặc định `jlink` không tự kéo các module chỉ nối qua `provides` nếu không được `requires` trực tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống Java chia nhiều thư viện dùng automatic module name suy ra từ tên JAR; bản nâng cấp đổi tên artifact khiến các module phụ thuộc không còn giải quyết được dù API class hầu như giữ nguyên. Nhóm cần xem xét tính ổn định định danh module và tác động của việc chuyển dần từ classpath sang module path."
+        resolve: "Không phụ thuộc lâu dài vào tên suy diễn từ tên tệp JAR; với thư viện nội bộ, bổ sung module-info.java tường minh càng sớm càng tốt; với thư viện chưa thể module hóa hoàn toàn ngay, ấn định thuộc tính Automatic-Module-Name cố định trong MANIFEST.MF tách rời khỏi tên file JAR phiên bản. Chỉ xem automatic module là cầu nối tạm trong lộ trình di chuyển từ classpath."
+        knowledge: "Định danh module phải ổn định và độc lập với tên tệp artifact vật lý; automatic module name suy từ tên JAR dễ gãy khi đổi tên file hoặc phiên bản và không cung cấp ranh giới đóng gói nội bộ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Một JAR chưa có `module-info.java` và cũng không khai báo `Automatic-Module-Name` trong `MANIFEST.MF`. Khi đưa lên module path, JPMS tự suy tên module từ tên file vật lý (bỏ phần phiên bản và đổi dấu gạch ngang thành dấu chấm).
+          - **Sự cố khi đổi tên artifact:** Trước đây file tên `acme-json-parser-1.2.jar` -> JPMS suy ra `requires acme.json.parser;`. Ở bản mới đổi artifactId thành `acme-json-v2-2.0.jar` -> tên module tự suy đổi thành `acme.json.v2`, làm toàn bộ module consumer đang viết `requires acme.json.parser;` gãy biên dịch (`module not found`).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Cấu hình MANIFEST & Java mô phỏng thuật toán suy diễn tên JPMS):**
+          ```text
+          // Trong pom.xml / build.gradle cho thu vien dang trong lo trinh di tru:
+          // Khai bao trong META-INF/MANIFEST.MF (doc lap hoan toan voi ten file JAR):
+          Automatic-Module-Name: com.acme.json
+          ```
+          ```java
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class JpmsStableModuleIdentityDemo {
+
+              private static final Pattern VERSION_SPLIT = Pattern.compile("-(\\d+(\\.|$))");
+
+              // Mo phong quy tac JPMS suy ten tu ten file JAR khi thieu Automatic-Module-Name & module-info
+              static String resolveModuleName(String jarFilename, String manifestAutomaticModuleName, String moduleInfoName) {
+                  if (moduleInfoName != null && !moduleInfoName.isBlank()) {
+                      return moduleInfoName; // Uu tien cao nhat: named explicit module
+                  }
+                  if (manifestAutomaticModuleName != null && !manifestAutomaticModuleName.isBlank()) {
+                      return manifestAutomaticModuleName; // Cau noi on dinh trong MANIFEST.MF
+                  }
+                  String base = jarFilename.endsWith(".jar")
+                          ? jarFilename.substring(0, jarFilename.length() - 4) : jarFilename;
+                  Matcher m = VERSION_SPLIT.matcher(base);
+                  if (m.find()) {
+                      base = base.substring(0, m.start());
+                  }
+                  return base.replace('-', '.');
+              }
+
+              public static void main(String[] args) {
+                  String consumerRequires = "com.acme.json";
+
+                  // Before: Khong co MANIFEST Automatic-Module-Name, doi ten file JAR lam vo dinh danh
+                  String derivedV1 = resolveModuleName("acme-json-1.4.0.jar", null, null);
+                  String derivedV2 = resolveModuleName("acme-json-core-2.0.0.jar", null, null);
+                  if (derivedV1.equals(derivedV2)) {
+                      throw new AssertionError("Derived automatic names should break on artifact rename");
+                  }
+                  System.out.println("Before fragile derived names: v1=" + derivedV1 + " -> v2=" + derivedV2);
+
+                  // After: Co dinh Automatic-Module-Name trong MANIFEST.MF -> tien toi module-info.java
+                  String stableV1 = resolveModuleName("acme-json-1.4.0.jar", "com.acme.json", null);
+                  String stableV2 = resolveModuleName("acme-json-core-2.0.0.jar", "com.acme.json", null);
+                  String explicitV3 = resolveModuleName("acme-json-core-3.0.0.jar", null, "com.acme.json");
+
+                  if (!consumerRequires.equals(stableV1)
+                          || !consumerRequires.equals(stableV2)
+                          || !consumerRequires.equals(explicitV3)) {
+                      throw new AssertionError("Module identity changed across releases!");
+                  }
+                  System.out.println("After PASS: stable module identity '" + stableV2
+                          + "' preserved across JAR rename & migration to module-info.java");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac JpmsStableModuleIdentityDemo.java && java JpmsStableModuleIdentityDemo
+            ```
+          - **Case biên tự thử:**
+            1. Dùng `jar --describe-module --file=your-lib.jar` để kiểm tra tên module thực tế mà JDK suy diễn hoặc đọc từ `Automatic-Module-Name`.
+            2. Đặt cùng một `Automatic-Module-Name` theo chuẩn reverse-DNS (`com.acme.json`) trùng với tên dự kiến của `module-info.java` sau này để consumer không phải sửa `requires` khi nâng cấp từ automatic module lên explicit module.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ranh giới module trong Spring, giao tiếp sự kiện, giao dịch và tiến hóa hợp đồng"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Spring Boot có module Inventory và Order nhưng component scanning quét cả package của Inventory, làm Order tự inject repository nội bộ và bỏ qua API dịch vụ công khai; thay đổi cấu trúc dữ liệu gây lỗi cho Order. Người học cần đánh giá ranh giới module thực tế khác gì với các thư mục và tên package được đặt."
+        resolve: "Thiết lập ranh giới module thực thi được trong Spring: tách rõ package API công khai với package internal (chứa repository, entity, cài đặt ở mức package-private hoặc bị kiểm soát), áp dụng kiểm thử ranh giới module như ArchUnit hay Spring Modulith trong CI để cấm Order tiêm phụ thuộc từ gói internal của Inventory. Với hệ thống lớn, tách thành Gradle/Maven sub-module độc lập để trình biên dịch chặn ngay lúc build."
+        knowledge: "Một Spring Boot application context mặc định chia sẻ chung không gian bean (flat bean namespace); nếu thiếu cơ chế thực thi ở mức biên dịch hoặc architecture test, tên package chỉ là quy ước mềm dễ bị phá vỡ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Trong Spring Boot, `@SpringBootApplication` quét toàn bộ package con và đăng ký mọi `@Repository`/`@Service` vào một **flat ApplicationContext** dùng chung. Vì `InventoryStockRepository` là bean public nằm trong `com.app.inventory.internal`, `OrderService` có thể tiêm thẳng bean đó mà không bị Spring cản trở.
+          - **Hậu quả thực tế:** `OrderService` bỏ qua kiểm tra giữ hàng (reservation invariant) trong `InventoryFacade`, cập nhật hoặc đọc thẳng bảng của Inventory -> khi Inventory đổi cấu trúc bảng hoặc tách kho logic, Order crash dây chuyền.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After + Arch-check):**
+          ```java
+          import java.util.*;
+
+          public class ModularitySpringContextBoundaryDemo {
+
+              // ===== BEFORE / GUARD CHECK: Mo phong flat bean container cho phep tiem chui .internal =====
+              record BeanDefinition(String beanName, String moduleName, String packageName, boolean exportedApi) {}
+
+              static void validateModuleWiring(String consumerModule, BeanDefinition targetBean) {
+                  if (!consumerModule.equals(targetBean.moduleName()) && !targetBean.exportedApi()) {
+                      throw new IllegalStateException("Module boundary violation: '" + consumerModule
+                              + "' cannot inject non-exported bean '" + targetBean.beanName()
+                              + "' from package '" + targetBean.packageName() + "'");
+                  }
+              }
+
+              // ===== AFTER: Inventory chi public API interface; implementation & repository giu package-private/internal =====
+              public interface InventoryModuleApi {
+                  boolean reserveStock(String sku, int quantity);
+              }
+
+              // Chi noi bo module Inventory truy cap (package-private / internal)
+              private static final class InternalInventoryRepository {
+                  final Map<String, Integer> stock = new HashMap<>(Map.of("LAPTOP", 5));
+              }
+
+              public static final class InventoryModuleService implements InventoryModuleApi {
+                  private final InternalInventoryRepository repo = new InternalInventoryRepository();
+
+                  @Override
+                  public boolean reserveStock(String sku, int quantity) {
+                      int cur = repo.stock.getOrDefault(sku, 0);
+                      if (quantity <= 0 || cur < quantity) return false;
+                      repo.stock.put(sku, cur - quantity);
+                      return true;
+                  }
+              }
+
+              static final class OrderCheckoutService {
+                  private final InventoryModuleApi inventoryApi; // Chi phu thuoc cong khai API
+                  OrderCheckoutService(InventoryModuleApi inventoryApi) { this.inventoryApi = inventoryApi; }
+
+                  boolean placeOrder(String sku, int qty) {
+                      return inventoryApi.reserveStock(sku, qty);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BeanDefinition internalRepoBean = new BeanDefinition(
+                          "inventoryStockRepository", "inventory", "com.app.inventory.internal", false);
+                  BeanDefinition publicApiBean = new BeanDefinition(
+                          "inventoryModuleApi", "inventory", "com.app.inventory.api", true);
+
+                  // Before: Order co tinh tiem internalRepoBean -> bi Spring Modulith / ArchUnit chan ngay trong CI
+                  boolean blocked = false;
+                  try {
+                      validateModuleWiring("order", internalRepoBean);
+                  } catch (IllegalStateException ex) {
+                      blocked = true;
+                      System.out.println("Before caught Spring flat-context violation: " + ex.getMessage());
+                  }
+                  if (!blocked) throw new AssertionError("Should block cross-module internal bean injection");
+
+                  // After: Order chi tiem publicApiBean
+                  validateModuleWiring("order", publicApiBean);
+                  OrderCheckoutService order = new OrderCheckoutService(new InventoryModuleService());
+                  if (!order.placeOrder("LAPTOP", 3) || order.placeOrder("LAPTOP", 3)) {
+                      throw new AssertionError("Order reservation invariant failed");
+                  }
+                  System.out.println("After PASS: Order wired exclusively to exported InventoryModuleApi.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularitySpringContextBoundaryDemo.java && java ModularitySpringContextBoundaryDemo
+            ```
+          - **Case biên tự thử:**
+            1. Trong Spring Boot thực tế, dùng **Spring Modulith (`ApplicationModules.of(App.class).verify()`)** để kiểm tra toàn bộ gói `.internal` và đặt lớp `@Service`/`@Repository` của module ở mức package-private trong cùng package cấu hình của module đó.
+            2. Thử tách `inventory-api` thành Gradle sub-module riêng chỉ chứa `InventoryModuleApi` để `order` hoàn toàn không nhìn thấy class cài đặt của `inventory` ngay lúc biên dịch.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm xây modular monolith với module Billing phát sự kiện InvoicePaid cho module Shipping, nhưng event chứa cả entity Hibernate và session persistence chỉ còn tồn tại trong transaction nguồn; listener nhận lỗi sau khi commit. Đội kiến trúc cần xác định hợp đồng trao đổi giữa module và vòng đời dữ liệu khi tương tác qua sự kiện."
+        resolve: "Chuyển payload của sự kiện liên module sang một DTO bất biến thuần túy (chỉ mang mã hóa đơn, mã đơn hàng và các trường giá trị đơn giản), tuyệt đối không nhúng Hibernate entity vào sự kiện; đồng thời chỉ xử lý sự kiện sau khi giao dịch nguồn commit thành công (như dùng listener pha after-commit hoặc mô hình outbox) để Shipping hoạt động với dữ liệu nhất quán."
+        knowledge: "Sự kiện miền liên module là hợp đồng dữ liệu bất đồng bộ độc lập với vòng đời ORM session; truyền Hibernate entity qua ranh giới sự kiện làm rò rỉ trạng thái persistence và gây lỗi lazy/detached sau commit."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** `Billing` phát sự kiện `InvoicePaidEvent` mang theo chính `InvoiceHibernateEntity` đang gắn với Hibernate Session của giao dịch nguồn, đồng thời listener bên `Shipping` chạy ở pha `AFTER_COMMIT` hoặc thread bất đồng bộ (lúc session nguồn đã đóng).
+          - **Sự cố thực tế:** Khi `Shipping` đọc `event.getInvoice().getLines()` hoặc `getCustomer().getAddress()`, hệ thống nổ `LazyInitializationException: could not initialize proxy - no Session`, hoặc nhận phải entity chưa chắc đã commit nếu phát trước khi commit xong.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.math.BigDecimal;
+          import java.time.Instant;
+          import java.util.*;
+
+          public class ModularityEventPayloadAfterCommitDemo {
+
+              static class DetachedLazyException extends RuntimeException {
+                  DetachedLazyException(String msg) { super(msg); }
+              }
+
+              // ===== BEFORE: Nhung Hibernate Entity co lazy proxy vao Event lien module =====
+              static class MutableHibernateInvoice {
+                  final String invoiceId;
+                  boolean sessionActive = true;
+                  private final String address = "99 Tran Hung Dao";
+
+                  MutableHibernateInvoice(String invoiceId) { this.invoiceId = invoiceId; }
+                  String getDeliveryAddressLazy() {
+                      if (!sessionActive) throw new DetachedLazyException("Hibernate Session already closed!");
+                      return address;
+                  }
+              }
+
+              // ===== AFTER: Event Payload la Immutable DTO thuan tuy + Phat o pha After-Commit =====
+              public record InvoicePaidEvent(
+                      String eventId,
+                      String invoiceId,
+                      String orderId,
+                      String shippingAddressSnapshot,
+                      BigDecimal paidAmount,
+                      Instant occurredAt
+              ) {}
+
+              static class TransactionBoundary {
+                  private final List<Runnable> afterCommitHooks = new ArrayList<>();
+                  private boolean committed = false;
+
+                  void onAfterCommit(Runnable hook) { afterCommitHooks.add(hook); }
+
+                  void commit() {
+                      committed = true;
+                      for (Runnable hook : afterCommitHooks) {
+                          hook.run(); // Chi phat event sang module khac SAU KHI DB da commit!
+                      }
+                  }
+                  boolean isCommitted() { return committed; }
+              }
+
+              static class ShippingListener {
+                  final List<String> dispatches = new ArrayList<>();
+                  void handle(InvoicePaidEvent event, TransactionBoundary billingTx) {
+                      if (!billingTx.isCommitted()) {
+                          throw new IllegalStateException("Shipping received uncommitted event!");
+                      }
+                      dispatches.add(event.orderId() + " -> " + event.shippingAddressSnapshot());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Billing commit xong -> dong session -> Shipping doc lazy field tu entity bi crash
+                  MutableHibernateInvoice entityEventPayload = new MutableHibernateInvoice("INV-1");
+                  entityEventPayload.sessionActive = false; // Transaction da ket thuc
+                  boolean crashed = false;
+                  try {
+                      entityEventPayload.getDeliveryAddressLazy();
+                  } catch (DetachedLazyException ex) {
+                      crashed = true;
+                      System.out.println("Before listener crashed after commit: " + ex.getMessage());
+                  }
+                  if (!crashed) throw new AssertionError("Expected DetachedLazyException");
+
+                  // After: Snapshot toan bo gia tri can thiet vao Immutable Event DTO va chi dispatch sau commit
+                  TransactionBoundary tx = new TransactionBoundary();
+                  ShippingListener shipping = new ShippingListener();
+
+                  InvoicePaidEvent cleanEvent = new InvoicePaidEvent(
+                          "EVT-100", "INV-1", "ORD-88", "99 Tran Hung Dao",
+                          new BigDecimal("450.00"), Instant.now()
+                  );
+                  tx.onAfterCommit(() -> shipping.handle(cleanEvent, tx));
+                  // Chua commit -> shipping chua duoc kich hoat
+                  if (!shipping.dispatches.isEmpty()) throw new AssertionError("Event fired before commit!");
+
+                  tx.commit();
+                  if (shipping.dispatches.size() != 1 || !shipping.dispatches.getFirst().contains("ORD-88")) {
+                      throw new AssertionError("After-commit event delivery failed");
+                  }
+                  System.out.println("After PASS: Shipping dispatched from immutable event -> " + shipping.dispatches);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityEventPayloadAfterCommitDemo.java && java ModularityEventPayloadAfterCommitDemo
+            ```
+          - **Case biên tự thử:**
+            1. Giả lập transaction nguồn bị rollback (không gọi `tx.commit()`): kiểm chứng `shipping.dispatches` vẫn rỗng hoàn toàn (không giao hàng nhầm cho hóa đơn chưa lưu).
+            2. Với yêu cầu độ tin cậy cao không được mất sự kiện nếu ứng dụng sập ngay sau commit, kết hợp ghi `InvoicePaidEvent` vào bảng Outbox trong cùng giao dịch của `Billing`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng nhiều module Java dùng chung một transaction database cho thao tác xác nhận đặt hàng và gửi thông báo, khiến module Notification lỗi thì Booking cũng bị rollback. Nhóm cần đánh giá ranh giới nhất quán nghiệp vụ và mức kết dính phát sinh khi module phải chia sẻ chi tiết giao dịch."
+        resolve: "Tách ranh giới nhất quán giao dịch theo nghiệp vụ: Booking hoàn tất và commit giao dịch đặt phòng trong ranh giới của chính nó (kèm ghi nhận sự kiện outbox nếu cần bảo đảm phát đi), sau đó Notification xử lý bất đồng bộ hoặc trong transaction độc lập sau khi Booking đã commit, có cơ chế thử lại khi gửi thông báo lỗi mà không hoàn tác đặt phòng. Chỉ gộp chung transaction khi hai cập nhật bắt buộc phải nguyên tử nghiệp vụ."
+        knowledge: "Ranh giới module tốt thường trùng với ranh giới giao dịch; gộp các tác vụ phụ không cốt lõi vào cùng ACID transaction tạo ra ghép cặp thời gian và làm giảm độ sẵn sàng của luồng chính."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Module `Booking` gọi đồng bộ `NotificationService.sendConfirmation()` **bên trong cùng một DB transaction**. Gửi email/push là tác vụ phụ thuộc hạ tầng ngoài (SMTP/Firebase) không đòi hỏi tính nguyên tử tức thời với việc giữ phòng.
+          - **Hậu quả vận hành:** Khi nhà cung cấp SMS/Email bảo trì hoặc bảng `notification_logs` gặp lỗi constraint, toàn bộ transaction của `Booking` bị **rollback** — khách thanh toán và giữ phòng hợp lệ bị hủy oan chỉ vì lỗi gửi tin nhắn!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After):**
+          ```java
+          import java.util.*;
+
+          public class ModularityTransactionBoundaryIsolationDemo {
+
+              record BookingRecord(String bookingId, String status) {}
+              record OutboxEvent(String eventId, String bookingId, boolean published) {}
+
+              static class NotificationDownException extends RuntimeException {
+                  NotificationDownException(String msg) { super(msg); }
+              }
+
+              // ===== BEFORE: Booking va Notification dung chung 1 ACID transaction =====
+              static class CoupledBookingService {
+                  final Map<String, BookingRecord> bookingDb = new LinkedHashMap<>();
+
+                  void confirmWithSharedTx(String bookingId, boolean notificationHealthy) {
+                      Map<String, BookingRecord> txBuffer = new HashMap<>(bookingDb);
+                      txBuffer.put(bookingId, new BookingRecord(bookingId, "CONFIRMED"));
+                      try {
+                          if (!notificationHealthy) {
+                              throw new NotificationDownException("SMTP timeout");
+                          }
+                          bookingDb.putAll(txBuffer); // commit
+                      } catch (RuntimeException ex) {
+                          // Rollback booking chi vi notification loi!
+                          throw ex;
+                      }
+                  }
+              }
+
+              // ===== AFTER: Booking commit doc lap (+ Outbox) -> Notification xu ly rieng va retry =====
+              static class DecoupledBookingModule {
+                  final Map<String, BookingRecord> bookingDb = new LinkedHashMap<>();
+                  final List<OutboxEvent> outboxTable = new ArrayList<>();
+
+                  void confirmBooking(String bookingId) {
+                      // 1 transaction gon nhe chi trong ranh gioi Booking (+ outbox cung DB)
+                      bookingDb.put(bookingId, new BookingRecord(bookingId, "CONFIRMED"));
+                      outboxTable.add(new OutboxEvent("EVT-" + bookingId, bookingId, false));
+                  }
+              }
+
+              static class NotificationRelayWorker {
+                  final List<String> delivered = new ArrayList<>();
+
+                  int processOutbox(List<OutboxEvent> outbox, boolean notificationHealthy) {
+                      int count = 0;
+                      for (int i = 0; i < outbox.size(); i++) {
+                          OutboxEvent evt = outbox.get(i);
+                          if (evt.published()) continue;
+                          if (!notificationHealthy) {
+                              // That bai o day chi giu published=false de retry sau, KHONG rollback Booking!
+                              return count;
+                          }
+                          delivered.add("Email sent for " + evt.bookingId());
+                          outbox.set(i, new OutboxEvent(evt.eventId(), evt.bookingId(), true));
+                          count++;
+                      }
+                      return count;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: SMTP loi -> Booking bi mat trang
+                  CoupledBookingService before = new CoupledBookingService();
+                  try {
+                      before.confirmWithSharedTx("BK-1", false);
+                  } catch (NotificationDownException ignored) {}
+                  if (!before.bookingDb.isEmpty()) {
+                      throw new AssertionError("Before should have rolled back booking on notification failure");
+                  }
+
+                  // After: SMTP dang sap -> Booking van commit thanh cong; khi SMTP hoi phuc -> relay retry gui bu!
+                  DecoupledBookingModule booking = new DecoupledBookingModule();
+                  NotificationRelayWorker relay = new NotificationRelayWorker();
+
+                  booking.confirmBooking("BK-1");
+                  int sentAttempt1 = relay.processOutbox(booking.outboxTable, false); // SMTP dang loi
+                  if (!booking.bookingDb.containsKey("BK-1") || sentAttempt1 != 0) {
+                      throw new AssertionError("Booking must stay committed even when notification fails!");
+                  }
+
+                  int sentAttempt2 = relay.processOutbox(booking.outboxTable, true); // SMTP hoi phuc -> retry
+                  if (sentAttempt2 != 1 || relay.delivered.size() != 1) {
+                      throw new AssertionError("Outbox retry failed to deliver notification");
+                  }
+                  System.out.println("Before bookings=" + before.bookingDb.size()
+                          + " | After bookings=" + booking.bookingDb.size() + ", retriedSent=" + sentAttempt2);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityTransactionBoundaryIsolationDemo.java && java ModularityTransactionBoundaryIsolationDemo
+            ```
+          - **Case biên tự thử:**
+            1. Gọi `relay.processOutbox` thêm một lần nữa sau khi `published == true` để xác minh bản ghi outbox không gửi trùng email lần thứ hai.
+            2. Xem xét ngược lại: nếu bước **giữ tiền ví (Wallet hold)** và **tạo đơn hàng** cùng bắt buộc không được lệch nhau, cân nhắc giữ chung trong ranh giới hoặc dùng Saga có bù trừ (compensating action) chứ không tự động tách bừa.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội chia một chức năng tính phí nhỏ thành năm Gradle module độc lập, nhưng mọi thay đổi đều phải cập nhật cả năm và chưa có nhu cầu sử dụng chúng riêng; thời gian cấu hình build tăng mạnh. Người học cần phân tích chi phí phân module quá nhỏ và tiêu chí gộp lại để tăng cohesion."
+        resolve: "Đánh giá tỷ lệ đồng thay đổi (co-change rate) và nhu cầu tái sử dụng độc lập: gộp năm module phân mảnh thành một hoặc tối đa hai module gắn kết cao (chỉ tách phần hợp đồng API nếu nhiều bên phụ thuộc, hoặc gộp chung thành một module tính phí duy nhất với các package nội bộ rõ ràng). Chỉ tách thành build module riêng khi có ranh giới sở hữu đội nhóm rõ ràng, nhu cầu phát hành độc lập hoặc cần cưỡng chế phụ thuộc một chiều lúc build."
+        knowledge: "Modularity quá mịn (over-modularization) phá vỡ cohesion, nhân đôi chi phí cấu hình build và tạo hiệu ứng thay đổi lan tỏa tương tự Shotgun Surgery."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Nhóm chia một năng lực tính phí duy nhất (chỉ dài vài trăm dòng) thành **5 Gradle sub-module riêng biệt** (`fee-model`, `fee-validator`, `fee-rule`, `fee-calculator`, `fee-formatter`) dù không có đội riêng sở hữu từng phần và không module ngoài nào dùng lẻ từng mảnh.
+          - **Chi phí thực tế:** Mỗi lần thêm 1 tham số phí mới (ví dụ `regionCode`), lập trình viên phải sửa `build.gradle` và 5 bộ DTO/Mapper xuyên suốt cả 5 module (Shotgun Surgery), đồng thời làm chậm thời gian cấu hình & resolve của Gradle.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java kiểm chứng Co-change & hợp nhất về 1 module gắn kết):**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class ModularityConsolidateOverFragmentedDemo {
+
+              record PrMetrics(int buildModulesTouched, int boilerplateMappingLayers) {}
+
+              // ===== AFTER: Gop 5 manh vo thanh 1 module FeePricing gan ket cao, tach package noi bo ro rang =====
+              public record FeeQuoteRequest(BigDecimal baseAmount, String regionCode, boolean express) {}
+              public record FeeQuoteResult(BigDecimal totalFee, String formattedSummary) {}
+
+              public static final class FeePricingModule {
+                  // Cac thanh phan cung ly do thay doi nam gon trong 1 module:
+                  private static void validate(FeeQuoteRequest req) {
+                      if (req.baseAmount() == null || req.baseAmount().signum() < 0) {
+                          throw new IllegalArgumentException("Base amount must be non-negative");
+                      }
+                      if (req.regionCode() == null || req.regionCode().isBlank()) {
+                          throw new IllegalArgumentException("Region code required");
+                      }
+                  }
+
+                  private static BigDecimal applyRules(FeeQuoteRequest req) {
+                      BigDecimal rate = "REMOTE".equals(req.regionCode())
+                              ? new BigDecimal("0.08") : new BigDecimal("0.05");
+                      BigDecimal fee = req.baseAmount().multiply(rate);
+                      if (req.express()) fee = fee.add(new BigDecimal("15.00"));
+                      return fee;
+                  }
+
+                  public FeeQuoteResult quote(FeeQuoteRequest req) {
+                      validate(req);
+                      BigDecimal fee = applyRules(req);
+                      return new FeeQuoteResult(fee, req.regionCode() + ": " + fee);
+                  }
+              }
+
+              // Quy tac quyet dinh Gop hay Tach build module
+              static String evaluateModuleGranularity(int coChangeRatePercent, int independentConsumers, boolean separateDeploy) {
+                  if (coChangeRatePercent >= 80 && independentConsumers <= 1 && !separateDeploy) {
+                      return "MERGE_INTO_COHESIVE_MODULE";
+                  }
+                  return "KEEP_SEPARATE_MODULE";
+              }
+
+              public static void main(String[] args) {
+                  // 5 module luon thay doi cung nhau (co-change 95%), chi phuc vu 1 luong tinh phi -> nen gop!
+                  String decision = evaluateModuleGranularity(95, 1, false);
+                  if (!"MERGE_INTO_COHESIVE_MODULE".equals(decision)) {
+                      throw new AssertionError("Should recommend merging over-fragmented modules");
+                  }
+
+                  PrMetrics beforePr = new PrMetrics(5, 4);
+                  PrMetrics afterPr = new PrMetrics(1, 0);
+                  if (afterPr.buildModulesTouched() >= beforePr.buildModulesTouched()) {
+                      throw new AssertionError("Expected reduced blast radius after consolidation");
+                  }
+
+                  FeePricingModule unified = new FeePricingModule();
+                  FeeQuoteResult res = unified.quote(new FeeQuoteRequest(new BigDecimal("1000.00"), "REMOTE", true));
+                  if (res.totalFee().compareTo(new BigDecimal("95.00")) != 0) {
+                      throw new AssertionError("Fee calculation wrong: " + res);
+                  }
+                  System.out.println("Decision=" + decision + " | Modules touched: "
+                          + beforePr.buildModulesTouched() + " -> " + afterPr.buildModulesTouched()
+                          + " | Quote=" + res.formattedSummary());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityConsolidateOverFragmentedDemo.java && java ModularityConsolidateOverFragmentedDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử truyền `baseAmount = -10` hoặc `regionCode = ""` để xác nhận phần `validate` nằm gọn trong cùng module vẫn bảo vệ bất biến đầy đủ mà không cần một Gradle module `fee-validator` riêng.
+            2. Khi nào giữ tách riêng? Thử gọi `evaluateModuleGranularity(15, 4, false)` (có 4 module khác cùng phụ thuộc hợp đồng `fee-api` ổn định, ít đổi cùng phần cài đặt) -> lúc đó giữ tách `fee-api` và `fee-impl` mới có giá trị.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng xử lý đơn hàng có module Catalog phục vụ nhiều nhóm; Catalog thường xuyên thay DTO công khai mà không thông báo, khiến các module khác bị lỗi biên dịch trên nhánh tích hợp. Đội phát triển cần xác định chính sách tiến hóa API module và quy trình kiểm chứng tương thích trước khi phát hành phiên bản mới."
+        resolve: "Thiết lập chính sách tiến hóa hợp đồng API cho Catalog: ưu tiên thay đổi tương thích ngược (chỉ thêm trường tùy chọn, không xóa hoặc đổi tên trường hay chữ ký cũ đột ngột), đánh dấu deprecated và duy trì song song phiên bản cũ trong một chu kỳ chuyển tiếp đối với thay đổi phá vỡ hợp đồng; bổ sung kiểm thử hợp đồng và chạy build toàn bộ module tiêu thụ trên CI trước khi hợp nhất."
+        knowledge: "API công khai của module là giao ước đa đội nhóm; tính ổn định và khả năng tiến hóa tương thích ngược quyết định tốc độ tích hợp liên tục mà không làm gián đoạn các module tiêu thụ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Nhóm sở hữu module `Catalog` thay đổi trực tiếp chữ ký API công khai (đổi tên trường `price` -> `unitPrice` hoặc xóa method cũ không qua chu kỳ `@Deprecated`) và chỉ chạy unit test nội bộ của `Catalog` trước khi merge.
+          - **Hậu quả tích hợp:** Các module `Order`, `Cart` và `Promotion` do các nhóm khác phụ trách lập tức lỗi biên dịch hàng loạt trên nhánh tích hợp chính.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After Expand-Contract API Evolution):**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class ModularityBackwardCompatibleApiEvolutionDemo {
+
+              // ===== AFTER: Expand-Contract tren DTO & API cong khai cua Catalog =====
+              public record ProductCatalogDto(
+                      String sku,
+                      @Deprecated BigDecimal price, // Giu lai trong chu ky chuyen tiep (deprecated)
+                      BigDecimal unitPrice,         // Truong moi bo sung tuong thich nguoc
+                      Optional<String> categoryTag  // Truong tuy chon moi
+              ) {
+                  // Constructor tuong thich nguoc cho caller cu hoac factory chuan hoa ca 2 truong
+                  public static ProductCatalogDto of(String sku, BigDecimal unitPrice, String categoryTag) {
+                      return new ProductCatalogDto(sku, unitPrice, unitPrice, Optional.ofNullable(categoryTag));
+                  }
+              }
+
+              public interface CatalogPublicApi {
+                  ProductCatalogDto findProduct(String sku);
+
+                  // API moi bo sung; giu API cu bang default/@Deprecated de khong gay build consumer
+                  @Deprecated
+                  default BigDecimal getPrice(String sku) {
+                      return findProduct(sku).unitPrice();
+                  }
+              }
+
+              static final class CatalogModuleImpl implements CatalogPublicApi {
+                  @Override
+                  public ProductCatalogDto findProduct(String sku) {
+                      return ProductCatalogDto.of(sku, new BigDecimal("199.00"), "ELECTRONICS");
+                  }
+              }
+
+              // Consumer cu chua kip nang cap van bien dich & chay dung trong chu ky chuyen tiep
+              static BigDecimal legacyCartConsumer(CatalogPublicApi catalog, String sku) {
+                  return catalog.getPrice(sku);
+              }
+
+              // Consumer moi da dung truong unitPrice & categoryTag moi
+              static String modernOrderConsumer(CatalogPublicApi catalog, String sku) {
+                  ProductCatalogDto dto = catalog.findProduct(sku);
+                  return dto.sku() + ":" + dto.unitPrice() + "[" + dto.categoryTag().orElse("NONE") + "]";
+              }
+
+              // Cong kiem tra tuong thich hop dong truoc khi merge
+              static void verifyApiCompatibility(Set<String> previousMembers, Set<String> newMembers) {
+                  for (String oldSymbol : previousMembers) {
+                      if (!newMembers.contains(oldSymbol)) {
+                          throw new IllegalStateException("Breaking API change detected! Missing public symbol: " + oldSymbol);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Set<String> v1PublicSymbols = Set.of("ProductCatalogDto.price", "CatalogPublicApi.getPrice");
+                  // Before: Xoa mat truong 'price' va method 'getPrice' dot ngot
+                  Set<String> breakingV2 = Set.of("ProductCatalogDto.unitPrice", "CatalogPublicApi.findProduct");
+                  boolean caughtBreaking = false;
+                  try {
+                      verifyApiCompatibility(v1PublicSymbols, breakingV2);
+                  } catch (IllegalStateException ex) {
+                      caughtBreaking = true;
+                      System.out.println("Before caught breaking change in CI: " + ex.getMessage());
+                  }
+                  if (!caughtBreaking) throw new AssertionError("Should detect removed public API symbols!");
+
+                  // After: Mo rong song song (expand), giu tuong thich cho ca consumer cu va moi
+                  Set<String> compatibleV2 = Set.of(
+                          "ProductCatalogDto.price", "ProductCatalogDto.unitPrice",
+                          "CatalogPublicApi.getPrice", "CatalogPublicApi.findProduct"
+                  );
+                  verifyApiCompatibility(v1PublicSymbols, compatibleV2);
+
+                  CatalogPublicApi catalog = new CatalogModuleImpl();
+                  BigDecimal legacyPrice = legacyCartConsumer(catalog, "SKU-9");
+                  String modernView = modernOrderConsumer(catalog, "SKU-9");
+                  if (legacyPrice.compareTo(new BigDecimal("199.00")) != 0 || !modernView.contains("ELECTRONICS")) {
+                      throw new AssertionError("Compatibility runtime check failed");
+                  }
+                  System.out.println("After PASS: legacyPrice=" + legacyPrice + " | modern=" + modernView);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityBackwardCompatibleApiEvolutionDemo.java && java ModularityBackwardCompatibleApiEvolutionDemo
+            ```
+          - **Case biên tự thử:**
+            1. Tích hợp công cụ kiểm tra tương thích nhị phân tự động (như `revapi` hoặc `japicmp`) vào CI của module `Catalog` để tự động fail build khi có *breaking change* ở bản minor/patch.
+            2. Chỉ xóa `price()` và `getPrice()` (pha *Contract*) ở bản **major** sau khi CI xác nhận mọi consumer trong monorepo (hoặc đối tác) đã di trú sang `unitPrice()`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đồ thị phụ thuộc build, kiểm thử kiến trúc, sở hữu dữ liệu và module trung tâm"
+    cases:
+      - index: 0
+        situation: "Một monorepo Java có nhiều module Maven phụ thuộc vào cùng library logging nhưng một module khai báo phiên bản cũ trực tiếp, còn module khác kéo phiên bản mới qua dependency bắc cầu; khi đóng gói ứng dụng xuất hiện NoSuchMethodError. Nhóm cần đánh giá đồ thị phụ thuộc build và tính tái lập của bộ thư viện mỗi module thực sự sử dụng."
+        resolve: "Quản lý tập trung phiên bản thư viện dùng chung qua một BOM (dependencyManagement trong Maven hoặc version catalog/platform trong Gradle) trên toàn monorepo để mọi module đồng nhất một phiên bản đã kiểm chứng; bật công cụ kiểm tra phụ thuộc (như enforcer dependency convergence hoặc dependency analysis) để phát hiện xung đột phiên bản bắc cầu, khai báo thiếu hoặc dư thừa ở từng module. Áp dụng bắt buộc trong mọi build đa module."
+        knowledge: "Trên JVM classpath truyền thống, toàn bộ module trong một gói triển khai dùng chung một phiên bản thư viện duy nhất tại runtime; nếu thiếu BOM và kiểm soát phụ thuộc bắc cầu, module có thể biên dịch với API khác phiên bản thực chạy."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Module `billing` khai báo trực tiếp `acme-log:1.0`, còn `order` kéo bắc cầu `acme-log:2.0` (đã đổi chữ ký hàm `logStructured()`). Trên Maven, quy tắc *nearest dependency* chọn `1.0` vào gói triển khai cuối cùng, nhưng `order` lại được biên dịch riêng với `2.0` -> lúc chạy gọi phương thức mới trên JAR `1.0` và nổ **`NoSuchMethodError`**.
+          - **Giải pháp chuẩn:** Dùng **BOM / `dependencyManagement`** tập trung + bật rule kiểm tra **Dependency Convergence** trong build tool.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Maven BOM/Enforcer & Java kiểm chứng Dependency Convergence):**
+          ```xml
+          <!-- Root pom.xml: quan ly tap trung phien ban qua BOM + Enforcer DependencyConvergence -->
+          <dependencyManagement>
+            <dependencies>
+              <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>2.0.16</version>
+              </dependency>
+            </dependencies>
+          </dependencyManagement>
+          ```
+          ```java
+          import java.util.*;
+
+          public class ModularityDependencyConvergenceBomDemo {
+
+              record DependencyEdge(String consumerModule, String library, String version, boolean transitive) {}
+
+              // ===== BEFORE: Kiem tra hoi tu phien ban tren classpath =====
+              static void verifyDependencyConvergence(List<DependencyEdge> edges, Map<String, String> bomVersions) {
+                  Map<String, Set<String>> versionsByLib = new HashMap<>();
+                  for (DependencyEdge edge : edges) {
+                      String effective = bomVersions.containsKey(edge.library())
+                              ? bomVersions.get(edge.library()) // BOM ghim 1 phien ban thong nhat
+                              : edge.version();
+                      versionsByLib.computeIfAbsent(edge.library(), k -> new LinkedHashSet<>()).add(effective);
+                  }
+                  for (var entry : versionsByLib.entrySet()) {
+                      if (entry.getValue().size() > 1) {
+                          throw new IllegalStateException("DependencyConvergence failure for '" + entry.getKey()
+                                  + "': conflicting versions " + entry.getValue()
+                                  + " -> risk of runtime NoSuchMethodError!");
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<DependencyEdge> edges = List.of(
+                          new DependencyEdge("billing", "acme-log", "1.0.0", false),
+                          new DependencyEdge("order", "acme-log", "2.0.0", true)
+                  );
+
+                  // Before: khong co BOM -> 2 phien ban 1.0.0 va 2.0.0 xung dot!
+                  boolean conflictDetected = false;
+                  try {
+                      verifyDependencyConvergence(edges, Map.of());
+                  } catch (IllegalStateException ex) {
+                      conflictDetected = true;
+                      System.out.println("Before enforcer caught conflict: " + ex.getMessage());
+                  }
+                  if (!conflictDetected) throw new AssertionError("Should catch version divergence!");
+
+                  // After: Ap dung Root BOM ep tat ca module dung chung 2.0.0 da kiem chung
+                  Map<String, String> rootBom = Map.of("acme-log", "2.0.0");
+                  verifyDependencyConvergence(edges, rootBom);
+                  System.out.println("After PASS: BOM enforces single converged version 2.0.0 across monorepo.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityDependencyConvergenceBomDemo.java && java ModularityDependencyConvergenceBomDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thêm tình huống *undeclared transitive dependency*: module `shipping` dùng thẳng class từ `jackson` mà chỉ có được nhờ `order` kéo bắc cầu; khi `order` bỏ `jackson`, `shipping` lỗi compile -> bật thêm plugin phân tích phụ thuộc (`dependency:analyze` hoặc Gradle Dependency Analysis) để bắt `shipping` khai báo tường minh.
+            2. Trong Maven thực tế chạy `mvn enforcer:enforce -Drules=dependencyConvergence` để kiểm chứng trên monorepo.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm tối ưu CI bằng cách chỉ chạy test của module vừa sửa, nhưng họ thay kiểu dữ liệu trong API của module Customer khiến hợp đồng xử lý ở các module sử dụng bị hỏng và không được kiểm tra. Người học cần xác định phạm vi kiểm thử chịu ảnh hưởng theo đồ thị phụ thuộc và giới hạn của cách chọn test dựa riêng vào file bị chỉnh."
+        resolve: "Cấu hình CI truy vấn đồ thị phụ thuộc ngược (affected downstream modules) để chạy toàn bộ test của module vừa sửa lẫn mọi module phụ thuộc trực tiếp hoặc bắc cầu vào API công khai của Customer, đặc biệt khi có thay đổi ở các gói công khai. Chỉ thu hẹp phạm vi test về nội bộ module khi phân tích chứng minh không có thay đổi ở hợp đồng API công khai."
+        knowledge: "Đồ thị phụ thuộc module xác định bán kính ảnh hưởng thực tế của một thay đổi; tối ưu CI an toàn phải dựa trên phân tích tác động xuôi theo chiều phụ thuộc thay vì chỉ nhìn vào tệp bị chỉnh sửa."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Pipeline CI lọc tập module cần chạy test chỉ dựa vào `git diff` (file thuộc thư mục nào thì chỉ chạy test thư mục đó). Khi lập trình viên đổi chữ ký hoặc kiểu dữ liệu của `CustomerDto` trong `customer-api`, mọi consumer gián tiếp (`order`, `billing`, `loyalty`) không được kiểm tra trong PR đó.
+          - **Hậu quả CI:** PR qua được CI cá nhân trong 10 giây nhưng ngay sau khi merge vào nhánh chính, toàn bộ module xuôi dòng gãy biên dịch hoặc sai hợp đồng hành vi.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java kiểm chứng Downstream Impact Graph cho CI):**
+          ```java
+          import java.util.*;
+
+          public class ModularityCiAffectedTestScopeDemo {
+
+              // ===== AFTER: Tinh tap Affected Modules dua tren do thi phu thuoc & loai thay doi =====
+              static Set<String> resolveAffectedTestModules(
+                      String modifiedModule,
+                      boolean publicApiChanged,
+                      Map<String, List<String>> dependsOn) {
+                  Set<String> toTest = new LinkedHashSet<>();
+                  toTest.add(modifiedModule);
+                  if (!publicApiChanged) {
+                      return toTest; // Chi sua internal/private -> du an toan test noi bo module
+                  }
+                  // Khi API cong khai doi -> lan truyen BFS xuoi theo chieu phu thuoc (reverse edges)
+                  Queue<String> queue = new ArrayDeque<>();
+                  queue.add(modifiedModule);
+                  while (!queue.isEmpty()) {
+                      String current = queue.poll();
+                      for (var entry : dependsOn.entrySet()) {
+                          String consumer = entry.getKey();
+                          if (entry.getValue().contains(current) && toTest.add(consumer)) {
+                              queue.add(consumer);
+                          }
+                      }
+                  }
+                  return toTest;
+              }
+
+              public static void main(String[] args) {
+                  Map<String, List<String>> deps = Map.of(
+                          "customer-api", List.of(),
+                          "order", List.of("customer-api"),
+                          "billing", List.of("order", "customer-api"),
+                          "invoice-pdf", List.of("billing"),
+                          "inventory", List.of() // Khong lien quan den customer-api
+                  );
+
+                  // Before: Naive CI chi test dung module bi sua git diff
+                  Set<String> naiveScope = Set.of("customer-api");
+                  // After khi sua API cong khai cua customer-api: phai test ca order, billing, invoice-pdf
+                  Set<String> publicChangeScope = resolveAffectedTestModules("customer-api", true, deps);
+                  Set<String> expectedAffected = Set.of("customer-api", "order", "billing", "invoice-pdf");
+                  if (!publicChangeScope.equals(expectedAffected)) {
+                      throw new AssertionError("Missing downstream affected modules: " + publicChangeScope);
+                  }
+                  if (naiveScope.contains("billing") || publicChangeScope.contains("inventory")) {
+                      throw new AssertionError("Scope computation wrong");
+                  }
+
+                  // Khi chi sua logic internal (publicApiChanged = false) -> CI van toi uu chi chay customer-api
+                  Set<String> internalChangeScope = resolveAffectedTestModules("customer-api", false, deps);
+                  if (!internalChangeScope.equals(Set.of("customer-api"))) {
+                      throw new AssertionError("Internal-only optimization broken: " + internalChangeScope);
+                  }
+                  System.out.println("Naive CI=" + naiveScope + " (missed 3!) | Graph-aware public change="
+                          + publicChangeScope + " | Internal-only=" + internalChangeScope);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityCiAffectedTestScopeDemo.java && java ModularityCiAffectedTestScopeDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp **xóa/sửa behavior bên trong hàm public** mà chữ ký không đổi: nếu hành vi hợp đồng đổi (như đổi định dạng mã khách hàng), vẫn cần coi đó là thay đổi hợp đồng để chạy consumer contract tests.
+            2. Trong Maven đa module thật, dùng lệnh `mvn test -pl customer-api -amd` (`--also-make-dependents`) để Maven tự động chạy toàn bộ các module phụ thuộc xuôi dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án Java muốn kiểm soát luật 'module Web không được truy cập trực tiếp repository của Persistence', nhưng các pull request liên tục vi phạm dù mỗi module có package rõ ràng. Đội QA cần xác định những quan hệ nào nên được kiểm tra bằng architecture test và bằng chứng để phát hiện hồi quy cấu trúc."
+        resolve: "Mã hóa các quy tắc phân tầng và ranh giới module thành architecture test tự động chạy trên CI (kiểm tra luật phụ thuộc package/lớp giữa Web và Persistence, quy tắc đặt tên và khả năng truy cập nội bộ), hoặc tách thành các build sub-module để Web không khai báo phụ thuộc biên dịch lên phần nội bộ của Persistence; chặn hợp nhất pull request khi architecture test thất bại."
+        knowledge: "Ranh giới kiến trúc không được kiểm chứng tự động sẽ bị xói mòn theo thời gian (architectural drift); architecture test và ranh giới biên dịch biến nguyên tắc thiết kế thành cổng kiểm soát khách quan."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Luật phân tầng và ranh giới module chỉ được viết trong tài liệu wiki và kiểm tra bằng mắt lúc review code. Dưới áp lực tiến độ, developer trong package `..web..` tiêm thẳng `OrderJpaRepository` từ `..persistence..` vào Controller -> review dễ bỏ sót và lâu dần tạo thành **architectural drift**.
+          - **Những quan hệ cần kiểm tra tự động:** (1) Tầng `web` chỉ gọi `application/service`, cấm chạm `persistence`; (2) `domain` không import `web` hay `persistence`; (3) Không có phụ thuộc vòng giữa các domain module; (4) Các lớp `@Repository` không bị đặt sai package ngoài `..persistence..`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Architecture Rule Engine kiểm chứng trước khi merge):**
+          ```java
+          import java.util.*;
+
+          public class ModularityArchitectureGuardTestDemo {
+
+              record ClassDependency(String sourceClass, String sourceLayer, String targetClass, String targetLayer) {}
+
+              record ArchitectureRule(String name, String forbiddenSourceLayer, String forbiddenTargetLayer) {
+                  boolean isViolatedBy(ClassDependency dep) {
+                      return dep.sourceLayer().equals(forbiddenSourceLayer)
+                              && dep.targetLayer().equals(forbiddenTargetLayer);
+                  }
+              }
+
+              static List<String> evaluateArchitectureRules(List<ClassDependency> scannedBytecodeDeps,
+                                                            List<ArchitectureRule> rules) {
+                  List<String> violations = new ArrayList<>();
+                  for (ClassDependency dep : scannedBytecodeDeps) {
+                      for (ArchitectureRule rule : rules) {
+                          if (rule.isViolatedBy(dep)) {
+                              violations.add("[" + rule.name() + "] "
+                                      + dep.sourceClass() + " -> " + dep.targetClass());
+                          }
+                      }
+                  }
+                  return violations;
+              }
+
+              public static void main(String[] args) {
+                  List<ArchitectureRule> ciRules = List.of(
+                          new ArchitectureRule("NO_WEB_TO_PERSISTENCE", "web", "persistence"),
+                          new ArchitectureRule("NO_DOMAIN_TO_WEB", "domain", "web"),
+                          new ArchitectureRule("NO_DOMAIN_TO_PERSISTENCE", "domain", "persistence")
+                  );
+
+                  // Before: Pull Request moi cho Controller goi thang OrderJpaRepository
+                  List<ClassDependency> prWithDrift = List.of(
+                          new ClassDependency("OrderController", "web", "OrderAppService", "application"),
+                          new ClassDependency("OrderController", "web", "OrderJpaRepository", "persistence"),
+                          new ClassDependency("OrderAppService", "application", "Order", "domain")
+                  );
+                  List<String> beforeViolations = evaluateArchitectureRules(prWithDrift, ciRules);
+                  if (beforeViolations.size() != 1 || !beforeViolations.getFirst().contains("OrderJpaRepository")) {
+                      throw new AssertionError("Architecture test missed Web -> Persistence violation!");
+                  }
+                  System.out.println("Before PR blocked by CI Architecture Test: " + beforeViolations);
+
+                  // After: Sua Controller chi goi OrderAppService -> Architecture Test PASS 0 vi pham
+                  List<ClassDependency> cleanPr = List.of(
+                          new ClassDependency("OrderController", "web", "OrderAppService", "application"),
+                          new ClassDependency("OrderAppService", "application", "OrderRepositoryPort", "domain"),
+                          new ClassDependency("JpaOrderRepositoryImpl", "persistence", "OrderRepositoryPort", "domain")
+                  );
+                  List<String> afterViolations = evaluateArchitectureRules(cleanPr, ciRules);
+                  if (!afterViolations.isEmpty()) {
+                      throw new AssertionError("Unexpected architecture violations: " + afterViolations);
+                  }
+                  System.out.println("After PASS: 0 architectural drift violations.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityArchitectureGuardTestDemo.java && java ModularityArchitectureGuardTestDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm trường hợp gián tiếp: `OrderMapper` trong package `web` nhận tham số là `OrderJpaEntity` thuộc `persistence` -> rule `NO_WEB_TO_PERSISTENCE` lập tức bắt được cả tham số hàm chứ không chỉ `import` field.
+            2. Trong dự án thật dùng **ArchUnit**:
+               `layeredArchitecture().consideringAllDependencies().layer("Web").definedBy("..web..").layer("Persistence").definedBy("..persistence..").whereLayer("Web").mayNotBeAccessedByAnyLayer()` và ràng buộc chiều gọi cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống đã chia thành các module chức năng nhưng module Inventory liên tục đọc trực tiếp bảng warehouse thuộc module Logistics để hiển thị tồn kho; thay schema của Logistics buộc Inventory sửa code và gây lỗi production. Nhóm cần phân tích ranh giới sở hữu dữ liệu và cách công bố dữ liệu đủ dùng qua API module."
+        resolve: "Chấm dứt truy cập trực tiếp bảng warehouse từ Inventory: tách schema hoặc quyền truy cập DB riêng cho Logistics, để Logistics cung cấp API truy vấn tồn kho ổn định hoặc phát sự kiện cập nhật tồn kho cho Inventory tự lưu bản chiếu đọc tối giản theo đúng nhu cầu hiển thị. Áp dụng ngay khi hai module bắt đầu chịu ảnh hưởng dây chuyền từ thay đổi cấu trúc bảng."
+        knowledge: "Sở hữu dữ liệu độc lập (data ownership) là nền tảng của modularity; mọi chia sẻ bảng DB trực tiếp biến chi tiết lưu trữ thành hợp đồng ngầm không kiểm soát được."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Module `Inventory` dùng câu SQL/JPA đọc thẳng bảng `logistics_warehouse_bins` vốn thuộc sở hữu nội bộ của `Logistics`. Dù code Java hai module nằm ở hai package khác nhau, chúng vẫn dính chặt qua **Shared Database Table (tích hợp ngầm qua schema)**.
+          - **Sự cố thực tế:** `Logistics` tối ưu lưu trữ bằng cách đổi cột `qty_on_hand` thành hai cột `physical_qty` và `damaged_qty` trong bảng `warehouse` -> query của `Inventory` lập tức lỗi `Unknown column 'qty_on_hand'` trên production!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After Data Ownership Boundary):**
+          ```java
+          import java.util.*;
+
+          public class ModularityDataOwnershipBoundaryDemo {
+
+              // ===== AFTER: Logistics so huu doc quyen schema noi bo; cong bo API / Read Projection on dinh =====
+              public record StockAvailabilityView(String sku, int sellableQuantity) {}
+
+              public interface LogisticsStockQueryApi {
+                  StockAvailabilityView getSellableStock(String sku);
+              }
+
+              // Schema noi bo cua Logistics co the doi tu 'qty_on_hand' sang 'physical - damaged' thoai mai
+              static final class LogisticsModule implements LogisticsStockQueryApi {
+                  // V2 internal schema: tach physical va damaged
+                  private final Map<String, int[]> warehouseTableV2 = Map.of("SKU-10", new int[]{50, 4});
+
+                  @Override
+                  public StockAvailabilityView getSellableStock(String sku) {
+                      int[] cols = warehouseTableV2.getOrDefault(sku, new int[]{0, 0});
+                      int sellable = Math.max(0, cols[0] - cols[1]);
+                      return new StockAvailabilityView(sku, sellable);
+                  }
+              }
+
+              // Inventory khong duoc phep SELECT truc tiep bang warehouse -> chi doc qua API hoac local read cache
+              static final class InventoryDisplayModule {
+                  private final LogisticsStockQueryApi logisticsApi;
+                  InventoryDisplayModule(LogisticsStockQueryApi logisticsApi) { this.logisticsApi = logisticsApi; }
+
+                  String renderBadge(String sku) {
+                      StockAvailabilityView view = logisticsApi.getSellableStock(sku);
+                      return sku + ": " + view.sellableQuantity() + " available";
+                  }
+              }
+
+              // Kiem tra DB permission / schema isolation
+              static void verifySchemaOwnership(String callerModule, String tableOwnerModule, String tableName) {
+                  if (!callerModule.equals(tableOwnerModule)) {
+                      throw new SecurityException("Data ownership violation: module '" + callerModule
+                              + "' forbidden from querying table '" + tableName + "' owned by '" + tableOwnerModule + "'");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Inventory doc truc tiep bang cua Logistics
+                  boolean blockedCrossTableRead = false;
+                  try {
+                      verifySchemaOwnership("inventory", "logistics", "logistics_warehouse_bins");
+                  } catch (SecurityException ex) {
+                      blockedCrossTableRead = true;
+                      System.out.println("Before caught shared-DB leak: " + ex.getMessage());
+                  }
+                  if (!blockedCrossTableRead) throw new AssertionError("Should forbid cross-module table query!");
+
+                  // After: Logistics doi schema noi bo (physical - damaged = 46), Inventory van hien thi dung 46
+                  InventoryDisplayModule inventory = new InventoryDisplayModule(new LogisticsModule());
+                  String badge = inventory.renderBadge("SKU-10");
+                  if (!"SKU-10: 46 available".equals(badge)) {
+                      throw new AssertionError("Inventory stock view mismatch: " + badge);
+                  }
+                  System.out.println("After PASS: Inventory reads via Logistics API -> " + badge);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityDataOwnershipBoundaryDemo.java && java ModularityDataOwnershipBoundaryDemo
+            ```
+          - **Case biên tự thử:**
+            1. Ở mức cơ sở dữ liệu thật (PostgreSQL), tách thành hai schema `logistics.*` và `inventory.*` với DB user riêng cho mỗi module để hệ quản trị CSDL từ chối ngay câu lệnh `SELECT` xuyên schema.
+            2. Nếu `Inventory` cần hiển thị trang danh sách tốc độ cao (tránh gọi đồng bộ nhiều lần sang `Logistics`), chuyển sang cho `Logistics` phát sự kiện `StockLevelChanged(sku, sellableQty)` để `Inventory` tự duy trì bảng đọc cục bộ `inventory_stock_projection`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm báo cáo đề xuất tạo một module mới chỉ chứa các interface của mọi module khác để 'tránh vòng phụ thuộc'; module này trở thành nơi tập trung mọi thay đổi và vẫn buộc các đội phối hợp liên tục. Người học cần đánh giá vai trò của abstraction, chiều phụ thuộc và dấu hiệu của một module trung tâm quá nhiều trách nhiệm."
+        resolve: "Loại bỏ module gom tất cả interface trung tâm; đặt mỗi interface ở đúng module sở hữu ngữ cảnh của nó: cổng đầu vào đặt tại module cung cấp dịch vụ, còn cổng đầu ra (theo Dependency Inversion) đặt tại chính module khách hàng định nghĩa nhu cầu cộng tác. Chỉ tách một module API nhỏ riêng biệt cho từng miền dịch vụ cụ thể khi cần phá vỡ vòng phụ thuộc hoặc giảm biên dịch lại, tuyệt đối không dồn tất cả miền vào một module trung tâm."
+        knowledge: "Áp dụng Dependency Inversion đúng nghĩa đặt abstraction gần với module sở hữu chính sách chứ không dồn mọi interface vào một module trung tâm khổng lồ gây ghép cặp tập trung và nghẽn phối hợp liên đội."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Để né lỗi vòng phụ thuộc, nhóm tạo ra một module `all-interfaces` khổng lồ gom *mọi* interface và DTO của `Order`, `Billing`, `Reporting`, `Inventory`. Mọi module đều phải phụ thuộc vào `all-interfaces`.
+          - **Hệ quả thiết kế (God Hub / Central Bottleneck):** Chỉ cần nhóm `Reporting` thêm một method vào interface báo cáo trong `all-interfaces`, cả `Order` và `Billing` lại phải kéo phiên bản mới của `all-interfaces` và chờ nhau phối hợp (coupling tập trung còn tệ hơn ban đầu).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After DIP Placement):**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class ModularityProperDipInterfacePlacementDemo {
+
+              // ===== AFTER: Dat Abstraction dung cho so huu (Outbound Port o Client; Inbound API o tung Domain) =====
+              // 1) Module Reporting tu so huu Outbound Port theo dung nhu cau doc cua minh (DIP)
+              static final class ReportingModule {
+                  public record RevenueEntry(String orderId, BigDecimal amount) {}
+
+                  // Outbound Port dat NGAY TAI Reporting (khong nam trong all-interfaces trung tam!)
+                  public interface RevenueDataSourcePort {
+                      List<RevenueEntry> loadDailyRevenue();
+                  }
+
+                  private final RevenueDataSourcePort dataSource;
+                  ReportingModule(RevenueDataSourcePort dataSource) { this.dataSource = dataSource; }
+
+                  BigDecimal totalDailyRevenue() {
+                      return dataSource.loadDailyRevenue().stream()
+                              .map(RevenueEntry::amount)
+                              .reduce(BigDecimal.ZERO, BigDecimal::add);
+                  }
+              }
+
+              // 2) Module Billing hoan toan doc lap voi Reporting (chi Adapter o ngoai cung hoac module cau noi noi lai)
+              static final class BillingModule {
+                  List<BigDecimal> paidAmounts() { return List.of(new BigDecimal("100.00"), new BigDecimal("250.50")); }
+              }
+
+              // 3) Adapter nho noi Billing -> ReportingPort ma Billing khong he biet Reporting ton tai
+              static final class BillingToReportingAdapter implements ReportingModule.RevenueDataSourcePort {
+                  private final BillingModule billing;
+                  BillingToReportingAdapter(BillingModule billing) { this.billing = billing; }
+
+                  @Override
+                  public List<ReportingModule.RevenueEntry> loadDailyRevenue() {
+                      List<ReportingModule.RevenueEntry> list = new ArrayList<>();
+                      int i = 1;
+                      for (BigDecimal amt : billing.paidAmounts()) {
+                          list.add(new ReportingModule.RevenueEntry("INV-" + i++, amt));
+                      }
+                      return list;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Kiem chung chi so Fan-in (so module khac phu thuoc vao):
+                  // Before: 'all-interfaces' bi ca 4 module phu thuoc -> fan-in = 4 (diem tu nghẽn)
+                  Map<String, Set<String>> beforeHubGraph = Map.of(
+                          "order", Set.of("all-interfaces"),
+                          "billing", Set.of("all-interfaces"),
+                          "reporting", Set.of("all-interfaces"),
+                          "shipping", Set.of("all-interfaces")
+                  );
+                  long hubFanInBefore = beforeHubGraph.values().stream()
+                          .filter(deps -> deps.contains("all-interfaces")).count();
+                  if (hubFanInBefore != 4) throw new AssertionError("Expected central hub bottleneck");
+
+                  // After: Reporting so huu Port rieng; doi Port cua Reporting chi sua Reporting + Adapter,
+                  // hoan toan KHONG cham Order, Shipping hay Billing!
+                  ReportingModule reporting = new ReportingModule(new BillingToReportingAdapter(new BillingModule()));
+                  BigDecimal total = reporting.totalDailyRevenue();
+                  if (total.compareTo(new BigDecimal("350.50")) != 0) {
+                      throw new AssertionError("Expected 350.50, got " + total);
+                  }
+                  System.out.println("Before hub fan-in=" + hubFanInBefore
+                          + " | After DIP total revenue=" + total + " (Zero central hub bottleneck)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityProperDipInterfacePlacementDemo.java && java ModularityProperDipInterfacePlacementDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử bổ sung một tham số lọc ngày (`LocalDate date`) vào `RevenueDataSourcePort.loadDailyRevenue(LocalDate date)`: quan sát chỉ `ReportingModule` và `BillingToReportingAdapter` phải sửa, trong khi `BillingModule` và mọi module khác không hề biết gì.
+            2. Khi hai đội độc lập cần dùng chung một hợp đồng Inbound ổn định của riêng `Billing` (ví dụ cả `Order` và `Reporting` đều gọi `Billing`), tách riêng một module nhỏ `billing-api` **chỉ dành riêng cho Billing**, tuyệt đối không trộn chung với API của `Shipping` hay `Order`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thực thi ranh giới nội bộ, khởi động độc lập, đo lường và tách dịch vụ"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java có package public API và package internal trong cùng module, nhưng artifact được nhiều đối tác dùng và không có kiểm tra ràng buộc truy cập; khách hàng import trực tiếp internal classes vì chúng đang public. Đội thiết kế cần xác định cách thực thi ranh giới API và rủi ro khi các chi tiết nội bộ trở thành phụ thuộc thực tế của consumer."
+        resolve: "Nếu triển khai được JPMS, chỉ exports package API công khai và ẩn package internal trong module-info.java; nếu phân phối trên classpath truyền thống, áp dụng tách riêng artifact API (chỉ chứa interface/DTO công khai) với artifact implementation, chuyển các lớp hỗ trợ nội bộ về package-private khi ở cùng gói, và kiểm tra tương thích nhị phân trước khi phát hành. Khi đối tác đã phụ thuộc vào lớp internal trên bản đã phát hành, cần lộ trình deprecation thay vì xóa đột ngột."
+        knowledge: "Trên classpath Java truyền thống, quy ước đặt tên internal không ngăn được trình biên dịch; thực thi ranh giới thực sự cho thư viện công khai đòi hỏi JPMS encapsulation hoặc tách biệt artifact API và implementation."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Chỉ đặt tên package là `com.vendor.sdk.internal`, nhưng khi phát hành một file JAR duy nhất lên classpath, tất cả các class `public` bên trong `.internal` đều hiển thị bình thường cho đối tác. Khi đối tác lỡ `import` lớp `.internal`, nó biến thành **Hyrum's Law dependency** — mọi thay đổi nội bộ của bạn đều làm vỡ ứng dụng đối tác.
+          - **Giải pháp thực thi:** Tách đôi thành `vendor-sdk-api.jar` (để đối tác compile với scope `compile`/`implementation`) và `vendor-sdk-impl.jar` (chỉ đưa vào lúc `runtime` hoặc đóng gói sau JPMS `module-info.java` không `exports` `.internal`).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Cấu hình JPMS/Gradle & Java kiểm chứng API-Impl Split + Lộ trình Deprecation):**
+          ```text
+          // Option A (JPMS): module-info.java khong exports .internal
+          module com.vendor.sdk {
+              exports com.vendor.sdk.api;
+          }
+          // Option B (Classpath): Doi tac chi khai bao implementation("com.vendor:sdk-api:2.0")
+          // va runtimeOnly("com.vendor:sdk-impl:2.0") trong build.gradle
+          ```
+          ```java
+          import java.util.*;
+
+          public class ModularityExternalLibraryBoundaryDemo {
+
+              // ===== BEFORE / TRANSITION: Doi tac da tro vao .internal tren classpath -> can lo trinh Deprecation =====
+              public interface PaymentSdkApi {
+                  String tokenizeCard(String cardNo);
+              }
+
+              // Tach artifact API va Impl (runtimeOnly): doi tac khi compile chi nhin thay API jar
+              static final class InternalTokenEncoder { // Nam o sdk-impl.jar hoac khong duoc exports trong JPMS
+                  String encode(String raw) { return "TOK_" + raw.substring(Math.max(0, raw.length() - 4)); }
+              }
+
+              public static final class PaymentSdkImpl implements PaymentSdkApi {
+                  private final InternalTokenEncoder encoder = new InternalTokenEncoder();
+                  @Override public String tokenizeCard(String cardNo) { return encoder.encode(cardNo); }
+              }
+
+              // Kiem tra compile-time classpath split: partner compile classpath chi duoc chua sdk-api
+              static void verifyPartnerCompileArtifacts(Set<String> partnerCompileClasspath,
+                                                        Set<String> internalPackages,
+                                                        List<String> partnerSourceImports) {
+                  if (partnerCompileClasspath.contains("vendor-sdk-impl.jar")) {
+                      throw new IllegalStateException("sdk-impl.jar MUST be runtimeOnly, not on partner compile classpath!");
+                  }
+                  for (String imp : partnerSourceImports) {
+                      for (String internalPkg : internalPackages) {
+                          if (imp.startsWith(internalPkg)) {
+                              throw new IllegalStateException("Compile blocked: forbidden import of internal type " + imp);
+                          }
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: partner compile tren fat JAR va import class internal
+                  boolean caughtInternalImport = false;
+                  try {
+                      verifyPartnerCompileArtifacts(
+                              Set.of("vendor-sdk-api.jar", "vendor-sdk-impl.jar"),
+                              Set.of("com.vendor.sdk.internal"),
+                              List.of("com.vendor.sdk.internal.InternalTokenEncoder")
+                      );
+                  } catch (IllegalStateException ex) {
+                      caughtInternalImport = true;
+                      System.out.println("Before caught boundary leak: " + ex.getMessage());
+                  }
+                  if (!caughtInternalImport) throw new AssertionError("Should reject impl jar on compile classpath!");
+
+                  // After: partner chi compile voi vendor-sdk-api.jar va chi import .api
+                  verifyPartnerCompileArtifacts(
+                          Set.of("vendor-sdk-api.jar"),
+                          Set.of("com.vendor.sdk.internal"),
+                          List.of("com.vendor.sdk.api.PaymentSdkApi")
+                  );
+                  PaymentSdkApi sdk = new PaymentSdkImpl();
+                  String token = sdk.tokenizeCard("4111111111111234");
+                  if (!"TOK_1234".equals(token)) throw new AssertionError("SDK runtime failed: " + token);
+                  System.out.println("After PASS: compile classpath isolated to sdk-api.jar, runtime token=" + token);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityExternalLibraryBoundaryDemo.java && java ModularityExternalLibraryBoundaryDemo
+            ```
+          - **Case biên tự thử:**
+            1. Trường hợp đối tác đang dùng phiên bản 1.x đã lỡ phụ thuộc `com.vendor.sdk.internal.LegacyHelper`: đánh dấu `@Deprecated(forRemoval = true, since = "1.5")` kèm thông báo hướng dẫn sang API mới ở bản 1.x, rồi mới ẩn hẳn hoặc xóa ở bản major 2.0.
+            2. Dùng `jdeprscan` hoặc `revapi` kiểm tra lịch sử tương thích trước khi phát hành artifact lên Maven Central/Nexus.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng dùng Spring để lắp các module chức năng lúc khởi động; module báo cáo được đánh dấu tùy chọn nhưng khi thiếu cấu hình của nó, bean từ module hóa đơn không khởi tạo được dù chức năng thanh toán không cần báo cáo. Nhóm cần phân tích phụ thuộc bắt buộc, tùy chọn và khả năng khởi động độc lập của từng nhóm chức năng."
+        resolve: "Kiểm tra lại đồ thị tiêm phụ thuộc lúc khởi động: đảm bảo module hóa đơn không tiêm bắt buộc bean thuộc module báo cáo (nếu có cộng tác tùy chọn, dùng cơ chế nạp có điều kiện hoặc giao tiếp qua sự kiện để hóa đơn chỉ phát sự kiện nghiệp vụ mà không phụ thuộc sự hiện diện của báo cáo); bổ sung integration test khởi động riêng từng module độc lập mà không nạp cấu hình module tùy chọn."
+        knowledge: "Tính tùy chọn và khả năng khởi động độc lập của module chỉ có thật khi chiều phụ thuộc hướng từ module tùy chọn vào module lõi (hoặc giao tiếp gián tiếp qua event), không để module lõi phụ thuộc cứng vào cấu hình của module mở rộng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Module lõi `Billing` khai báo tiêm phụ thuộc bắt buộc (required constructor parameter) vào một bean của module tùy chọn `Reporting` (`BillingService(ReportingExporter exporter)`). Khi triển khai phiên bản không bật `Reporting`, IoC container thất bại ngay lúc khởi động với `NoSuchBeanDefinitionException`.
+          - **Quy tắc chiều phụ thuộc đúng:** Module tùy chọn (`Reporting`) phải hướng phụ thuộc vào lõi (`Billing`), hoặc nhận thông tin qua **Event Publisher** / **Optional Extension SPI** chứ lõi tuyệt đối không đòi bean của module tùy chọn lúc boot.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After Independent Boot & Optional Plugin):**
+          ```java
+          import java.math.BigDecimal;
+          import java.util.*;
+
+          public class ModularityOptionalPluginStartupDemo {
+
+              static class NoSuchBeanException extends RuntimeException {
+                  NoSuchBeanException(String msg) { super(msg); }
+              }
+
+              // ===== BEFORE: Loi Billing tiem bat buoc Reporting bean -> sap khi tat module Reporting =====
+              static class LegacyBillingService {
+                  private final Object requiredReportingBean;
+                  LegacyBillingService(Object requiredReportingBean) {
+                      if (requiredReportingBean == null) {
+                          throw new NoSuchBeanException("NoSuchBeanDefinitionException: ReportingExporter missing!");
+                      }
+                      this.requiredReportingBean = requiredReportingBean;
+                  }
+              }
+
+              // ===== AFTER: Billing chi phu thuoc EventPublisher/List<Listener> rong mac dinh; Reporting tu dang ky khi bat =====
+              record InvoiceIssuedEvent(String invoiceId, BigDecimal amount) {}
+
+              interface BillingEventListener {
+                  void onInvoiceIssued(InvoiceIssuedEvent event);
+              }
+
+              static class CleanBillingModule {
+                  private final List<BillingEventListener> optionalListeners;
+
+                  // Co the khoi dong doc lap voi 0 listener hoac nhieu listener tuy chon!
+                  CleanBillingModule(List<BillingEventListener> optionalListeners) {
+                      this.optionalListeners = List.copyOf(optionalListeners);
+                  }
+
+                  void issueInvoice(String id, BigDecimal amount) {
+                      InvoiceIssuedEvent evt = new InvoiceIssuedEvent(id, amount);
+                      for (BillingEventListener listener : optionalListeners) {
+                          listener.onInvoiceIssued(evt);
+                      }
+                  }
+              }
+
+              // Module tuy chon Reporting huong phu thuoc vao BillingEventListener
+              static class OptionalReportingModule implements BillingEventListener {
+                  final List<String> recordedRows = new ArrayList<>();
+                  @Override
+                  public void onInvoiceIssued(InvoiceIssuedEvent event) {
+                      recordedRows.add(event.invoiceId() + ":" + event.amount());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Tat module Reporting -> Billing khoi dong that bai!
+                  boolean bootCrashed = false;
+                  try {
+                      new LegacyBillingService(null);
+                  } catch (NoSuchBeanException ex) {
+                      bootCrashed = true;
+                      System.out.println("Before boot crashed without optional module: " + ex.getMessage());
+                  }
+                  if (!bootCrashed) throw new AssertionError("Should fail when required bean is absent");
+
+                  // After 1: Khoi dong Billing DOC LAP khi KHONG nap module Reporting (mode toi gian)
+                  CleanBillingModule billingStandalone = new CleanBillingModule(List.of());
+                  billingStandalone.issueInvoice("INV-1", new BigDecimal("500.00"));
+
+                  // After 2: Khoi dong Billing + Reporting bat -> tu dong nhan su kien
+                  OptionalReportingModule reporting = new OptionalReportingModule();
+                  CleanBillingModule billingWithReport = new CleanBillingModule(List.of(reporting));
+                  billingWithReport.issueInvoice("INV-2", new BigDecimal("750.00"));
+
+                  if (reporting.recordedRows.size() != 1 || !reporting.recordedRows.getFirst().equals("INV-2:750.00")) {
+                      throw new AssertionError("Optional reporting listener failed: " + reporting.recordedRows);
+                  }
+                  System.out.println("After PASS: Billing boots standalone AND integrates seamlessly when Reporting enabled.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityOptionalPluginStartupDemo.java && java ModularityOptionalPluginStartupDemo
+            ```
+          - **Case biên tự thử:**
+            1. Viết bài test khởi động riêng từng module (`@ApplicationModuleTest(mode = STANDALONE)` trong Spring Modulith hoặc khởi tạo chỉ `@Import(BillingConfig.class)`) chạy trong CI để phát hiện ngay nếu ai đó lén thêm dependency bắt buộc sang module khác.
+            2. Thử gắn thêm module tùy chọn thứ hai `AuditModule implements BillingEventListener` mà không sửa một dòng nào trong `CleanBillingModule`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội phát triển xem số lượng module càng lớn càng chứng minh kiến trúc tốt, nhưng sau khi chia theo thư mục utils, models, helpers, interfaces và services, mỗi yêu cầu sửa đều đi qua gần như mọi module. Người học cần xác định cách đo cohesion, coupling và mức tự chủ thay đổi trước khi kết luận cấu trúc mới có hiệu quả."
+        resolve: "Không đánh giá modularity bằng số lượng module mà đo bằng độ gắn kết nội tại (tỷ lệ phần tử đồng thay đổi nằm trong một module), mức ghép cặp liên module và tỷ lệ yêu cầu nghiệp vụ hoàn thành được trong phạm vi 1 đến 2 module; tái cấu trúc bằng cách gom các thành phần thuộc cùng năng lực nghiệp vụ thành các vertical domain module thay vì chia ngang theo vai trò kỹ thuật utils, models, services."
+        knowledge: "Phân rã theo loại thành phần kỹ thuật (horizontal slicing) tối thiểu hóa cohesion và tối đa hóa coupling liên module; modularity hiệu quả phải tối ưu khả năng thay đổi cục bộ và quyền tự chủ triển khai."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Đội đo chất lượng kiến trúc bằng chỉ số ảo (*số lượng module/folder*) và cắt hệ thống **theo chiều ngang kỹ thuật** (`mod-models`, `mod-interfaces`, `mod-services`, `mod-helpers`, `mod-utils`). Mọi tính năng đều rải mảnh qua cả 5 module đó.
+          - **Hệ quả đo lường:** Tỷ lệ yêu cầu hoàn thành trong phạm vi 1 module gần như bằng **0%**, mức ghép cặp giữa các module tối đa, và thời gian phối hợp/merge conflict tăng mạnh dù hệ thống có rất nhiều module.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Metric Evaluator đo Cohesion, Coupling & Local Change Rate):**
+          ```java
+          import java.util.*;
+
+          public class ModularityCohesionCouplingMetricsDemo {
+
+              record FeatureChange(String ticketId, Set<String> modulesModified) {}
+
+              record ArchitectureReport(
+                      int moduleCount,
+                      double avgModulesPerFeature,
+                      double localChangeAutonomyPercent,
+                      int crossModuleEdges
+              ) {}
+
+              static ArchitectureReport evaluateArchitecture(
+                      int moduleCount,
+                      List<FeatureChange> changes,
+                      int crossModuleEdges) {
+                  double avg = changes.stream().mapToInt(c -> c.modulesModified().size()).average().orElse(0.0);
+                  long singleModuleChanges = changes.stream().filter(c -> c.modulesModified().size() <= 1).count();
+                  double autonomy = changes.isEmpty() ? 0.0 : (singleModuleChanges * 100.0) / changes.size();
+                  return new ArchitectureReport(moduleCount, avg, autonomy, crossModuleEdges);
+              }
+
+              public static void main(String[] args) {
+                  // Before: 5 horizontal technical modules (models, interfaces, services, helpers, utils)
+                  List<FeatureChange> horizontalHistory = List.of(
+                          new FeatureChange("FEAT-1", Set.of("models", "interfaces", "services", "utils")),
+                          new FeatureChange("FEAT-2", Set.of("models", "interfaces", "services", "helpers", "utils")),
+                          new FeatureChange("FEAT-3", Set.of("models", "services", "utils"))
+                  );
+                  ArchitectureReport before = evaluateArchitecture(5, horizontalHistory, 9);
+
+                  // After: 3 vertical domain modules (order, inventory, payment)
+                  List<FeatureChange> verticalHistory = List.of(
+                          new FeatureChange("FEAT-1", Set.of("order")),
+                          new FeatureChange("FEAT-2", Set.of("inventory")),
+                          new FeatureChange("FEAT-3", Set.of("order", "payment"))
+                  );
+                  ArchitectureReport after = evaluateArchitecture(3, verticalHistory, 2);
+
+                  // Du it module hon (3 vs 5), vertical architecture co autonomy cao hon & coupling thap hon han
+                  if (before.localChangeAutonomyPercent() != 0.0) {
+                      throw new AssertionError("Horizontal slicing expected 0% single-module autonomy");
+                  }
+                  if (after.localChangeAutonomyPercent() < 60.0
+                          || after.avgModulesPerFeature() >= before.avgModulesPerFeature()
+                          || after.crossModuleEdges() >= before.crossModuleEdges()) {
+                      throw new AssertionError("Vertical modularity metrics did not improve: " + after);
+                  }
+                  System.out.println("Before (5 horizontal modules): " + before);
+                  System.out.println("After  (3 vertical modules)  : " + after);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityCohesionCouplingMetricsDemo.java && java ModularityCohesionCouplingMetricsDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm 5 commit giả lập thay đổi quy tắc riêng của `payment` và `inventory` vào `verticalHistory` để quan sát chỉ số `localChangeAutonomyPercent` tiến dần về >80% và `avgModulesPerFeature` tiến về `1.0`.
+            2. Kết hợp thêm chỉ số **Instability / Distance from Main Sequence** nếu muốn đánh giá các module lõi ổn định (nhiều module khác phụ thuộc vào nó) không nên phụ thuộc vào chi tiết biến động.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống Java chuẩn bị tách module Shipping khỏi monolith để triển khai riêng, nhưng Shipping vẫn dùng transaction, entity và hàm tiện ích không công khai của Order; nhóm ước tính chỉ cần di chuyển thư mục nguồn sang repository mới. Đội kiến trúc cần đánh giá các phụ thuộc cần xác minh và ranh giới hợp đồng trước khi lựa chọn tách module thành dịch vụ độc lập."
+        resolve: "Chưa tách sang repository và dịch vụ riêng ngay lập tức; trước tiên thực hiện modular hóa sạch ngay trong monolith: cắt bỏ phụ thuộc vào entity và hàm nội bộ của Order, thay giao tiếp trực tiếp bằng hợp đồng API/DTO và sự kiện bất đồng bộ, tách ranh giới dữ liệu và transaction riêng cho Shipping, rồi xác minh bằng architecture test. Chỉ khi Shipping đã tự chủ dữ liệu, hợp đồng và có nhu cầu triển khai hay mở rộng riêng mới tách thành dịch vụ độc lập."
+        knowledge: "Tách một module chưa sạch ranh giới khỏi monolith chỉ chuyển sự dính chặt trong bộ nhớ thành distributed monolith tốn kém độ trễ mạng và lỗi giao dịch phân tán; ranh giới logic phải sạch trước khi tách vật lý."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Nhóm đánh giá sai chi phí tách microservice khi nghĩ chỉ cần copy thư mục `shipping/` sang repo mới. Thực tế `Shipping` vẫn đang: (1) dùng `OrderEntity` và utility nội bộ của `Order`, (2) chạy chung DB transaction với `Order`, và (3) join trực tiếp bảng `orders` trong database.
+          - **Hậu quả Distributed Monolith:** Nếu tách vật lý ngay khi ranh giới logic còn rối, hai service vẫn phải deploy đồng thời, gọi HTTP chéo liên tục (latency + failure propagation) hoặc chia sẻ chung một database gây khóa bảng và mất tự chủ hoàn toàn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After Readiness Gate & Clean In-Process Boundary):**
+          ```java
+          import java.util.*;
+
+          public class ModularityServiceExtractionReadinessDemo {
+
+              record ExtractionReadinessChecklist(
+                      boolean usesInternalOrderEntities,
+                      boolean sharesOrderDbTablesOrTx,
+                      boolean hasStableDtoAndEventContract,
+                      boolean passesModuleArchitectureTests
+              ) {
+                  List<String> blockers() {
+                      List<String> b = new ArrayList<>();
+                      if (usesInternalOrderEntities) b.add("Still imports internal Order entities/utils");
+                      if (sharesOrderDbTablesOrTx) b.add("Still shares DB tables or local ACID transaction with Order");
+                      if (!hasStableDtoAndEventContract) b.add("Missing versioned API/Event DTO contract");
+                      if (!passesModuleArchitectureTests) b.add("Fails in-monolith ArchUnit/Modulith verification");
+                      return b;
+                  }
+                  boolean readyForPhysicalSplit() { return blockers().isEmpty(); }
+              }
+
+              // Buoc 1 ngay trong Monolith: Shipping giao tiep voi Order chi qua DTO/Event & kho luu tru rieng
+              public record OrderReadyToShipEvent(String orderId, String destinationAddress) {}
+
+              static final class OrderModule {
+                  final List<OrderReadyToShipEvent> outbox = new ArrayList<>();
+                  void markPacked(String orderId, String address) {
+                      outbox.add(new OrderReadyToShipEvent(orderId, address));
+                  }
+              }
+
+              static final class ShippingModule {
+                  // Shipping tu so huu du lieu va transaction cua rieng minh
+                  final Map<String, String> shipmentTable = new LinkedHashMap<>();
+
+                  void onOrderReadyToShip(OrderReadyToShipEvent event) {
+                      shipmentTable.put(event.orderId(), "DISPATCHED_TO:" + event.destinationAddress());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Chua san sang tach service -> chan lai va don sach trong monolith truoc
+                  ExtractionReadinessChecklist before = new ExtractionReadinessChecklist(true, true, false, false);
+                  if (before.readyForPhysicalSplit() || before.blockers().size() != 4) {
+                      throw new AssertionError("Before should report 4 blockers against premature microservice split");
+                  }
+                  System.out.println("Before blocked premature split: " + before.blockers());
+
+                  // After: Don sach ranh gioi logic, du lieu & hop dong ngay trong Modular Monolith
+                  OrderModule order = new OrderModule();
+                  ShippingModule shipping = new ShippingModule();
+                  order.markPacked("ORD-300", "45 Hai Ba Trung");
+                  order.outbox.forEach(shipping::onOrderReadyToShip);
+
+                  ExtractionReadinessChecklist after = new ExtractionReadinessChecklist(false, false, true, true);
+                  if (!after.readyForPhysicalSplit()
+                          || !"DISPATCHED_TO:45 Hai Ba Trung".equals(shipping.shipmentTable.get("ORD-300"))) {
+                      throw new AssertionError("Clean modularization / readiness check failed");
+                  }
+                  System.out.println("After PASS: Ready for optional physical split=" + after.readyForPhysicalSplit()
+                          + ", shipment=" + shipping.shipmentTable);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy kiểm chứng:
+            ```bash
+            javac ModularityServiceExtractionReadinessDemo.java && java ModularityServiceExtractionReadinessDemo
+            ```
+          - **Case biên tự thử:**
+            1. Giả sử `Shipping` có sẵn hai adapter cho cổng giao tiếp (`InProcessOrderEventBus` khi chạy trong monolith và `KafkaOrderEventConsumer` khi tách service): xác nhận không có dòng logic nghiệp vụ nào của `ShippingModule` phải sửa khi chuyển từ gọi nội bộ sang deploy riêng.
+            2. Đánh giá câu hỏi cuối trước khi tách vật lý: liệu `Shipping` có thực sự cần scale độc lập, deploy theo chu kỳ riêng hay dùng công nghệ khác biệt không — nếu không, giữ dạng **Modular Monolith** tiết kiệm rất nhiều chi phí vận hành mà vẫn giữ được ranh giới sạch.
+        readmeRelated:
+          anchorList: []

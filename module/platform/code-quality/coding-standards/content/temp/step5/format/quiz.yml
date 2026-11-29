@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Đặt tên, cấu trúc nguồn và hàm"
+    questions:
+      - index: 0
+        question: "Trong Java, tên lớp biểu diễn một khoản tiền nên dùng dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh từ viết lowerCamelCase, ví dụ moneyAmount"
+            explanation: "Sai vì `lowerCamelCase` trong quy chuẩn Java dành cho biến cục bộ, tham số, field và tên phương thức, không dùng cho tên lớp."
+          - id: "B"
+            answer: "Danh từ viết UpperCamelCase, ví dụ MoneyAmount"
+            explanation: "Đúng vì theo chuẩn đặt tên Java, tên lớp (class), interface và record là danh từ hoặc cụm danh từ viết theo quy tắc `UpperCamelCase` (PascalCase)."
+          - id: "C"
+            answer: "Danh từ viết UPPER_SNAKE_CASE, ví dụ MONEY_AMOUNT"
+            explanation: "Sai vì `UPPER_SNAKE_CASE` chỉ dùng cho hằng số (`static final`) và giá trị enum, không dùng đặt tên lớp."
+          - id: "D"
+            answer: "Danh từ viết kebab-case, ví dụ money-amount"
+            explanation: "Sai vì dấu gạch ngang `-` là toán tử trừ trong Java nên `kebab-case` hoàn toàn không hợp lệ về mặt cú pháp định danh Java."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với hằng static final trong Java, kiểu định dạng tên nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "RetryLimit theo định dạng UpperCamelCase"
+            explanation: "Sai vì `UpperCamelCase` được quy ước cho tên kiểu (class, interface, enum), dễ gây nhầm lẫn nếu đặt cho hằng số."
+          - id: "B"
+            answer: "retryLimit theo định dạng lowerCamelCase"
+            explanation: "Sai vì `lowerCamelCase` thường dùng cho biến thực thể có thể thay đổi hoặc biến cục bộ, không làm nổi bật tính chất hằng số bất biến `static final`."
+          - id: "C"
+            answer: "retry-limit theo định dạng kebab-case"
+            explanation: "Sai vì Java không cho phép ký tự `-` trong tên biến hoặc tên hằng."
+          - id: "D"
+            answer: "RETRY_LIMIT theo định dạng UPPER_SNAKE_CASE"
+            explanation: "Đúng vì theo quy chuẩn Java, các hằng số thực sự (`static final` mang giá trị bất biến) dùng chữ in hoa phân tách bằng dấu gạch dưới (`UPPER_SNAKE_CASE`)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Phương thức boolean cho biết tài khoản còn hoạt động nên đặt tên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "isActive()"
+            explanation: "Đúng vì trong JavaBeans và quy chuẩn viết mã Java, phương thức truy vấn điều kiện `boolean` thường bắt đầu bằng tiền tố `is` (hoặc `has`, `can`, `should`) giúp câu điều kiện đọc tự nhiên như `if (account.isActive())`."
+          - id: "B"
+            answer: "activeStatus()"
+            explanation: "Sai vì cụm danh từ `activeStatus()` dễ khiến người đọc hiểu nhầm kết quả trả về là một đối tượng/enum trạng thái chứ không phải giá trị `boolean`."
+          - id: "C"
+            answer: "getActive()"
+            explanation: "Sai vì với kiểu `boolean` nguyên thủy trong Java, quy ước chuẩn là `isActive()` thay vì `getActive()`, giúp nhất quán với các công cụ và thư viện phản chiếu/serialize."
+          - id: "D"
+            answer: "accountActive()"
+            explanation: "Sai vì thiếu động từ/tiền tố khẳng định trạng thái và lặp lại tên thực thể `account` vốn đã nằm ở đối tượng gọi."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Ở dự án chia theo miền nghiệp vụ, package nên được tổ chức thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo framework được gọi thường xuyên nhất"
+            explanation: "Sai vì gom package theo tên framework làm trộn lẫn nhiều miền nghiệp vụ với nhau và khiến hệ thống phụ thuộc chặt vào chi tiết hạ tầng."
+          - id: "B"
+            answer: "Theo tính năng với ranh giới phụ thuộc rõ ràng"
+            explanation: "Đúng vì tổ chức package theo tính năng/miền nghiệp vụ (package-by-feature) giúp các thành phần liên quan nằm gần nhau, giảm tầm nhìn công khai và giữ ranh giới phụ thuộc giữa các module sạch sẽ."
+          - id: "C"
+            answer: "Theo hậu tố kỹ thuật của từng lớp Java"
+            explanation: "Sai vì chia thuần theo tầng kỹ thuật (như dồn hết controller, service, repository của mọi nghiệp vụ vào các package lớn) làm tăng ghép nối chéo và buộc mở rộng phạm vi truy cập `public` không cần thiết."
+          - id: "D"
+            answer: "Theo cấu hình build của từng endpoint HTTP"
+            explanation: "Sai vì cấu hình build và đường dẫn HTTP là chi tiết đóng gói và giao tiếp ngoài, không phản ánh cấu trúc miền nghiệp vụ của mã nguồn."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một method vừa validate, map dữ liệu vừa lưu DB nên cải thiện thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm comment cho từng khối và giữ nguyên"
+            explanation: "Sai vì comment chia đoạn chỉ che tạm sự phình to của hàm dài nhiều trách nhiệm, vẫn gây khó kiểm thử đơn vị và khó tái sử dụng từng bước."
+          - id: "B"
+            answer: "Chuyển cả ba bước sang constructor của lớp"
+            explanation: "Sai vì đặt logic validate phức tạp và thao tác I/O lưu cơ sở dữ liệu vào constructor là phản mẫu, làm việc khởi tạo đối tượng nặng nề và rất khó test."
+          - id: "C"
+            answer: "Tách thành hàm theo trách nhiệm có tên rõ"
+            explanation: "Đúng vì tách thành các phương thức nhỏ, đơn mục đích với tên diễn đạt rõ ý định (như `validate...`, `toEntity...`, `save...`) giúp luồng chính đọc như văn xuôi và dễ kiểm thử từng phần."
+          - id: "D"
+            answer: "Dồn ba bước vào helper dùng chung toàn app"
+            explanation: "Sai vì chuyển nguyên khối hỗn hợp sang một helper tĩnh toàn cục chỉ dời chỗ chứ không giải quyết vấn đề trộn lẫn trách nhiệm."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Thiết kế API và hợp đồng lớp"
+    questions:
+      - index: 0
+        question: "API chỉ cần các thao tác của danh sách nên nhận tham số kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ArrayList để ràng buộc cách lưu trữ phần tử"
+            explanation: "Sai vì khai báo tham số là lớp cụ thể `ArrayList` ép caller phải tạo đúng kiểu đó, dù caller đang giữ `List.of(...)` hay `Collections.unmodifiableList(...)`."
+          - id: "B"
+            answer: "LinkedList để ràng buộc chi phí truy cập"
+            explanation: "Sai vì khóa chặt vào `LinkedList` không mang lại lợi ích cho hợp đồng danh sách mà còn làm giảm tính linh hoạt của API."
+          - id: "C"
+            answer: "List để chỉ công bố hợp đồng danh sách"
+            explanation: "Đúng vì lập trình hướng interface (`java.util.List`) giúp công bố đúng hành vi danh sách theo thứ tự mà API cần, cho phép caller truyền bất kỳ cài đặt `List` phù hợp nào."
+          - id: "D"
+            answer: "Collection dù cần truy cập theo chỉ số"
+            explanation: "Sai vì `Collection` không hỗ trợ truy cập theo chỉ số (`get(index)`) hay đảm bảo thứ tự danh sách, nên không đáp ứng khi API cần thao tác của `List`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong API đọc Java, Optional nên được dùng trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm thuộc tính của các entity lưu trữ"
+            explanation: "Sai vì `Optional` không triển khai `Serializable` và được thiết kế làm kiểu bao kết quả trả về ngắn hạn chứ không làm field của entity hay DTO."
+          - id: "B"
+            answer: "Làm tham số đầu vào cho phương thức public"
+            explanation: "Sai vì dùng `Optional` làm tham số buộc caller phải gói giá trị không cần thiết và còn tạo rủi ro caller truyền `null` cho chính tham số `Optional` đó; nên dùng method overloading hoặc tham số rõ ràng."
+          - id: "C"
+            answer: "Thay thế cho collection rỗng khi không có phần tử"
+            explanation: "Sai vì với danh sách hoặc tập hợp, quy chuẩn tốt nhất là trả về collection rỗng (`List.of()`, `Collections.emptyList()`) thay vì bọc `Optional<List<T>>`."
+          - id: "D"
+            answer: "Làm kiểu trả về khi kết quả có thể vắng mặt"
+            explanation: "Đúng vì mục đích thiết kế chính của `Optional<T>` trong Java là làm kiểu trả về cho phương thức tìm kiếm/đọc đơn lẻ có thể không có giá trị, buộc caller xử lý trường hợp vắng mặt một cách tường minh thay vì nhận `null`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Class giữ danh sách có thể thay đổi nên bảo vệ trạng thái nội bộ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả tham chiếu gốc rồi yêu cầu caller không sửa"
+            explanation: "Sai vì dựa vào lời nhắc nhở bằng tài liệu không ngăn được caller vô tình gọi `add()`/`clear()` làm hỏng bất biến nội tại (invariant) của lớp."
+          - id: "B"
+            answer: "Để setter private nhưng trả nguyên mutable list"
+            explanation: "Sai vì trả trực tiếp tham chiếu tới danh sách nội bộ cho phép mã bên ngoài thay đổi phần tử bên trong mà không cần đi qua setter."
+          - id: "C"
+            answer: "Sao chép phòng vệ khi nhận và trả danh sách"
+            explanation: "Đúng vì tạo bản sao phòng vệ (defensive copy, như `List.copyOf(...)` hoặc `new ArrayList<>(...)` khi nhận và trả bản sao/bất biến) bảo đảm mã bên ngoài không thể làm biến đổi trạng thái nội bộ sau khi truyền vào hoặc lấy ra."
+          - id: "D"
+            answer: "Đặt field final là đủ dù list vẫn thay đổi"
+            explanation: "Sai vì từ khóa `final` trên tham chiếu chỉ ngăn gán lại biến sang đối tượng khác, không ngăn các thao tác thay đổi phần tử bên trong đối tượng `List` đó."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Theo hợp đồng equals/hashCode của Java, hai đối tượng bằng nhau cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn phải sinh ra cùng một giá trị hashCode"
+            explanation: "Đúng vì hợp đồng `Object.hashCode()` quy định bắt buộc: nếu `a.equals(b)` là `true` thì `a.hashCode()` phải bằng `b.hashCode()`; vi phạm quy tắc này sẽ làm sai lệch các cấu trúc băm như `HashMap` và `HashSet`."
+          - id: "B"
+            answer: "Luôn phải cùng số field đã được khai báo"
+            explanation: "Sai vì hợp đồng chỉ yêu cầu tính nhất quán giữa `equals` và `hashCode` trên cùng các thuộc tính định danh bằng nhau, không xét tổng số field khai báo."
+          - id: "C"
+            answer: "Luôn phải tạo hai hash khác để tránh va chạm"
+            explanation: "Sai vì hai đối tượng bằng nhau mà có `hashCode` khác nhau sẽ rơi vào hai bucket khác nhau trong `HashMap`/`HashSet`, khiến việc tra cứu bị thất bại."
+          - id: "D"
+            answer: "Luôn phải là đúng một instance trong bộ nhớ"
+            explanation: "Sai vì hai instance riêng biệt trong heap hoàn toàn có thể bằng nhau về mặt giá trị (`equals` trả về `true`) nếu chúng có cùng dữ liệu định danh."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Xử lý lỗi, tài liệu và kiểm thử"
+    questions:
+      - index: 0
+        question: "Khi tầng service bổ sung ngữ cảnh cho lỗi dependency, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném exception phù hợp và giữ nguyên nhân gốc"
+            explanation: "Đúng vì bọc ngoại lệ tầng thấp thành ngoại lệ nghiệp vụ/tầng service rõ nghĩa kèm thông điệp ngữ cảnh (như ID đơn hàng) và truyền `cause` gốc vào constructor giúp giữ nguyên stack trace phục vụ chẩn đoán."
+          - id: "B"
+            answer: "Trả null để mọi tầng đều tự phát hiện lỗi"
+            explanation: "Sai vì trả `null` khi gặp lỗi làm mất thông tin nguyên nhân và dễ phát sinh `NullPointerException` ở nơi gọi không liên quan."
+          - id: "C"
+            answer: "Bắt lỗi rồi bỏ qua cho luồng tiếp tục chạy"
+            explanation: "Sai vì nuốt exception (swallowing exceptions) khiến lỗi bị che giấu và dữ liệu có thể bị hỏng âm thầm ở các bước tiếp theo."
+          - id: "D"
+            answer: "Chỉ ghi log và coi lỗi đã được khắc phục"
+            explanation: "Sai vì ghi log chỉ thông báo sự cố chứ không phục hồi trạng thái; nếu không xử lý được thì vẫn phải báo lỗi lên tầng gọi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi nào nên bắt một exception thay vì truyền tiếp nó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi cần ẩn lỗi bằng một giá trị mặc định"
+            explanation: "Sai vì tùy tiện che lỗi bằng giá trị giả định sẽ làm sai lệch nghiệp vụ trừ khi hợp đồng thực sự quy định dự phòng hợp lệ."
+          - id: "B"
+            answer: "Khi có thể phục hồi hoặc bổ sung ngữ cảnh"
+            explanation: "Đúng vì chỉ nên `catch` tại nơi có đủ thông tin để thực hiện phương án phục hồi thực sự (như retry/fallback có kiểm soát), chuyển đổi sang ngoại lệ tầng trên kèm ngữ cảnh, hoặc dọn dẹp tài nguyên."
+          - id: "C"
+            answer: "Khi muốn quy lỗi thành một mã boolean chung"
+            explanation: "Sai vì ép mọi ngoại lệ về `true`/`false` làm mất nguyên nhân lỗi cụ thể, khiến caller không phân biệt được lỗi tạm thời hay lỗi dữ liệu."
+          - id: "D"
+            answer: "Khi cần đổi ngoại lệ sang IllegalArgumentException"
+            explanation: "Sai vì không phải lỗi nào (như lỗi mạng, I/O hay trạng thái) cũng mang ngữ nghĩa sai tham số đầu vào `IllegalArgumentException`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "JavaDoc của public API nên ưu tiên mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hợp đồng sử dụng, điều kiện đầu vào và lỗi"
+            explanation: "Đúng vì người gọi public API cần biết phương thức làm gì (postconditions), ràng buộc tham số/nullability (preconditions), giá trị trả về và các exception có thể ném mà không phải đọc mã cài đặt bên trong."
+          - id: "B"
+            answer: "Toàn bộ lệnh theo đúng thứ tự trong method"
+            explanation: "Sai vì lặp lại từng dòng lệnh cài đặt trong JavaDoc làm tài liệu nhanh chóng lỗi thời khi refactor và không mô tả bản chất hợp đồng API."
+          - id: "C"
+            answer: "Mỗi biến cục bộ được tạo trong implementation"
+            explanation: "Sai vì biến cục bộ là chi tiết nội bộ riêng tư, hoàn toàn vô nghĩa đối với người sử dụng API."
+          - id: "D"
+            answer: "Các bước chạy thay cho các bài kiểm thử"
+            explanation: "Sai vì tài liệu JavaDoc không thể thay thế kiểm thử tự động để xác minh tính đúng đắn của hành vi mã."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi viết unit test cho quy tắc giảm giá, tiêu chí nào có ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm chứng số lượng lệnh trong thân phương thức"
+            explanation: "Sai vì unit test kiểm tra hành vi đầu ra theo đầu vào chứ không kiểm tra số dòng hay số câu lệnh bên trong hàm."
+          - id: "B"
+            answer: "Kiểm chứng tên test khớp quy chuẩn chữ hoa"
+            explanation: "Sai vì đặt tên test rõ ràng chỉ phục vụ khả năng đọc và kiểm tra style, không xác minh được logic tính giảm giá có đúng hay không."
+          - id: "C"
+            answer: "Kiểm chứng chỉ mock chính lớp đang cần test"
+            explanation: "Sai vì mock chính đối tượng đang kiểm thử (SUT) khiến bài test không còn chạy logic thật của quy tắc giảm giá."
+          - id: "D"
+            answer: "Kiểm chứng kết quả ở ca thường và ca biên"
+            explanation: "Đúng vì xác minh hành vi trên các trường hợp thông thường lẫn giá trị biên (như ngưỡng tối thiểu, 0%, 100%, làm tròn, đầu vào không hợp lệ) giúp phát hiện sai sót logic và bảo vệ chống hồi quy."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Code review, CI và quản trị ngoại lệ"
+    questions:
+      - index: 0
+        question: "PR vừa sửa bug vừa định dạng lại hàng trăm tệp nên tổ chức thay đổi ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt hoàn toàn formatter cho nhánh sửa bug"
+            explanation: "Sai vì tắt hẳn formatter làm phần mã mới sửa có thể sai chuẩn định dạng, thay vào đó chỉ cần giữ phạm vi format trong phần hoặc PR tách riêng."
+          - id: "B"
+            answer: "Áp lại formatter cho toàn repo ở mỗi commit"
+            explanation: "Sai vì format lại toàn bộ repo trong mọi commit sửa lỗi tạo ra diff khổng lồ và làm nhiễu lịch sử git blame."
+          - id: "C"
+            answer: "Trộn hết thay đổi để giảm số commit cần đọc"
+            explanation: "Sai vì trộn hàng trăm tệp đổi khoảng trắng/xuống dòng vào cùng diff sửa bug khiến người review rất dễ bỏ sót lỗi logic."
+          - id: "D"
+            answer: "Tách thay đổi định dạng khỏi thay đổi hành vi"
+            explanation: "Đúng vì tách riêng PR hoặc commit chỉ định dạng (pure formatting) khỏi commit sửa bug giúp diff sửa hành vi gọn gàng, dễ review chính xác và dễ revert khi cần."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn quy chuẩn mã Java được kiểm tra lặp lại trên CI, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy formatter thủ công vào cuối mỗi đợt release"
+            explanation: "Sai vì chỉ chạy thủ công ở cuối đợt phát hành dễ tạo xung đột merge lớn và để lọt mã vi phạm trong suốt quá trình phát triển."
+          - id: "B"
+            answer: "Chỉ thêm checklist đặt tên vào mô tả pull request"
+            explanation: "Sai vì checklist thủ công phụ thuộc vào trí nhớ con người và không tự động thực thi nhất quán như công cụ phân tích tĩnh."
+          - id: "C"
+            answer: "Chạy rule bằng cấu hình được lưu cùng repository"
+            explanation: "Đúng vì lưu cấu hình Checkstyle/Spotless/PMD/ErrorProne trong repository và chạy tự động ở bước build trên CI bảo đảm mọi máy local và pipeline đều kiểm tra cùng một bộ quy tắc phiên bản hóa."
+          - id: "D"
+            answer: "Chặn mọi cảnh báo dù chưa có cách phân loại lỗi"
+            explanation: "Sai vì bật chặn cứng tất cả cảnh báo chưa hiệu chỉnh dễ gây nhiều dương tính giả và cản trở tiến độ đội ngũ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi áp quy chuẩn mới lên mã cũ có nhiều ngoại lệ, cách quản trị nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc định dạng toàn bộ repo trước mọi bản vá"
+            explanation: "Sai vì ép sửa toàn bộ mã cũ trước mỗi bản vá khẩn cấp gây chậm trễ, rủi ro hồi quy và nhiễu lịch sử thay đổi."
+          - id: "B"
+            answer: "Ghi rõ lý do, người phụ trách và kỳ rà soát"
+            explanation: "Đúng vì khi cần miễn trừ cục bộ (baseline hoặc suppression có kiểm soát) cho mã hiện hữu, việc ghi rõ lý do kỹ thuật, phạm vi, người chịu trách nhiệm và thời hạn rà soát giúp ngăn nợ kỹ thuật tích tụ vô thời hạn."
+          - id: "C"
+            answer: "Hoãn tất cả quy tắc đến lần viết lại hệ thống"
+            explanation: "Sai vì trì hoãn toàn bộ khiến cả mã mới viết thêm cũng tiếp tục vi phạm quy chuẩn và ngày càng khó bảo trì."
+          - id: "D"
+            answer: "Cho phép bỏ qua rule tùy ý mà không ghi nhận"
+            explanation: "Sai vì cho phép gắn `@SuppressWarnings` hoặc bỏ qua quy tắc tùy tiện mà không lý do sẽ làm quy chuẩn mất hoàn toàn hiệu lực."
+        correctAnswerId: "B"

@@ -1,0 +1,1236 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bài toán Dual Write và Nguyên lý Transactional Outbox"
+    questions:
+      - index: 0
+        question: "Khi một dịch vụ phải vừa lưu đơn hàng vừa phát sự kiện, tình huống lỗi nào khiến hai thao tác ghi độc lập trở nên không nhất quán?"
+        knowledge: "Cơ chế lỗi của mẫu Dual Write khi ghi vào hai hệ thống tách biệt (cơ sở dữ liệu và message broker) không nằm trong một giao dịch nguyên tử: lưu DB thành công nhưng gửi broker thất bại do mạng hoặc tiến trình sập gây mất sự kiện, hoặc gửi broker trước rồi rollback DB gây phát hành sự kiện ma (phantom event)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi lưu database và gửi thông điệp ra message broker là hai thao tác độc lập không nằm trong cùng một giao dịch nguyên tử (bài toán **Dual Write**), mọi sự cố mạng, timeout hoặc sập tiến trình giữa hai bước sẽ tạo ra **mất sự kiện** (DB có nhưng broker không có) hoặc **sự kiện ma** (broker có nhưng DB đã rollback).
+
+          **2. Hai kịch bản lỗi đối xứng của Dual Write:**
+
+          | Thứ tự thực hiện | Khi bước 2 lỗi / tiến trình sập | Hệ quả bất nhất quán |
+          |---|---|---|
+          | **1. Lưu DB -> 2. Gửi Broker** | DB commit xong, gửi broker timeout hoặc pod crash | **Mất sự kiện (Lost Event):** Đơn đã tạo nhưng kho/thanh toán không bao giờ biết |
+          | **1. Gửi Broker -> 2. Lưu DB** | Broker nhận tin rồi, DB vi phạm ràng buộc hoặc deadlock rollback | **Sự kiện ma (Phantom Event):** Hệ thống khác xử lý một đơn hàng không tồn tại |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          orderRepo.save(order);                 // Thành công
+          kafkaProducer.send(new OrderCreated()); // Mất mạng / OOM kill ngay trước khi gửi -> lệch dữ liệu!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngay cả khi bạn bọc `kafkaProducer.send(...)` vào cuối khối `@Transactional` trước khi commit, vẫn có thể xảy ra trường hợp `send()` thành công rồi lệnh `COMMIT` của DB thất bại (deadlock/serialization error) — tức là vẫn sinh ra sự kiện ma!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao Transactional Outbox giải quyết bài toán dual write mà không cần một giao dịch phân tán như thế nào?"
+        knowledge: "Nguyên lý hợp nhất hai thao tác ghi vào cùng một cơ sở dữ liệu quan hệ (lưu trạng thái nghiệp vụ và bản ghi outbox trong một giao dịch ACID cục bộ), sau đó tách việc gửi sang broker thành bước bất đồng bộ qua relay, loại bỏ nhu cầu giao thức two-phase commit (2PC) tốn kém và dễ nghẽn giữa DB với broker."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Transactional Outbox** giải quyết bài toán dual write bằng cách **hợp nhất cả hai thao tác ghi vào cùng một cơ sở dữ liệu** (lưu thực thể nghiệp vụ và bản ghi sự kiện vào bảng `outbox` trong **cùng một giao dịch ACID cục bộ**), rồi tách việc đẩy sang message broker thành bước bất đồng bộ qua một **Relay** (Polling hoặc CDC).
+
+          **2. Cơ chế loại bỏ giao dịch phân tán (2PC):**
+          - **Không cần 2PC/XA giữa DB và Broker:** Các message broker hiện đại (Kafka, RabbitMQ, SQS) không hỗ trợ hoặc rất kém hiệu quả với 2PC/XA; dùng một giao dịch ACID cục bộ duy nhất giúp giữ nguyên hiệu năng và độ ổn định.
+          - **All-or-Nothing tại tầng DB:** Nhờ nằm trên cùng một kết nối/transaction, hoặc cả `orders` và `outbox` cùng được lưu, hoặc cả hai cùng bị rollback.
+          - **Đảm bảo giao hàng bền bỉ (At-least-once):** Một khi DB đã commit, bản ghi trong `outbox` là bền vững trên đĩa nên Relay có thể đọc và gửi lại cho tới khi broker xác nhận (ACK).
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          BEGIN;
+          INSERT INTO orders(id, total) VALUES ('ORD-1', 250000);
+          INSERT INTO outbox_events(event_id, event_type, payload) VALUES ('uuid-1', 'OrderCreated', '{...}');
+          COMMIT; -- Cả hai cùng tồn tại hoặc cùng biến mất
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên nêu rõ đánh đổi: Transactional Outbox đổi lấy tính nhất quán đáng tin cậy nhưng chỉ bảo đảm **At-least-once delivery** và **Eventual consistency** (độ trễ nhẹ từ lúc commit tới lúc relay gửi xong), chứ không phải giao dịch tức thời hai pha.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định ranh giới giao dịch cục bộ để thay đổi nghiệp vụ và bản ghi outbox cùng commit hoặc rollback ra sao?"
+        knowledge: "Quy tắc đặt thao tác cập nhật thực thể nghiệp vụ và thao tác chèn bản ghi outbox vào chung một đơn vị công việc (Unit of Work / DB transaction trên cùng kết nối hoặc DataSource), không thực hiện lời gọi publish qua mạng bên trong giao dịch để tránh giữ khóa lâu và bảo đảm tính nguyên tử (all-or-nothing) ở tầng lưu trữ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thao tác cập nhật dữ liệu nghiệp vụ và thao tác `INSERT` vào bảng `outbox` phải chạy trên **cùng một kết nối DB / cùng một transaction cục bộ** (cấp độ Application Use Case / Unit of Work), và tuyệt đối **không thực hiện lời gọi mạng ra broker** bên trong phạm vi transaction đó.
+
+          **2. Quy tắc xác định ranh giới giao dịch chuẩn:**
+          - **Chung một DataSource & Transaction Context:** Đảm bảo repository nghiệp vụ và `OutboxRepository` tham gia cùng một transaction (ví dụ cùng `EntityManager` hoặc `JdbcTemplate` gắn với cùng `@Transactional`). Tránh dùng `REQUIRES_NEW` khi ghi outbox vì nếu giao dịch chính rollback thì outbox vẫn commit nhầm!
+          - **Không I/O mạng trong transaction:** Relay/CDC đọc outbox ở luồng/tiến trình tách biệt *sau khi* giao dịch đã commit xong, giúp connection DB giải phóng tức thì.
+          - **Tránh mở 2 kết nối DB khác nhau:** Nếu bảng `outbox` nằm trên một DB instance khác với bảng `orders`, giao dịch cục bộ mất tác dụng và bài toán dual write quay trở lại.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          @Transactional // Dùng chung 1 DB transaction cho cả 2 lệnh ghi
+          public void createOrder(CreateOrderCmd cmd) {
+              Order order = orderRepo.save(Order.create(cmd));
+              outboxRepo.insert(OutboxEvent.from(order));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu ứng dụng dùng Domain Events trong bộ nhớ (như Spring `ApplicationEventPublisher`), phải chắc chắn listener ghi bảng `outbox` chạy **đồng bộ trước khi commit** (`TransactionPhase.BEFORE_COMMIT` hoặc gọi trực tiếp trong service), chứ không phải `@Async` hay `AFTER_COMMIT` (vì lỗi ghi outbox lúc đó sẽ không rollback được đơn hàng!).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu giao dịch tạo đơn hàng thất bại sau khi chuẩn bị sự kiện, kết quả mong đợi của bảng outbox là gì và bạn sẽ kiểm chứng thế nào?"
+        knowledge: "Tính chất rollback nguyên tử của giao dịch ACID: mọi bản ghi được chèn vào bảng outbox trong cùng giao dịch lỗi phải bị hoàn tác hoàn toàn nên bảng outbox không xuất hiện sự kiện chưa commit; kiểm chứng bằng cách đối chiếu trạng thái DB sau rollback và xác nhận relay/broker không nhận được bất kỳ thông điệp nào."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nếu giao dịch tạo đơn hàng thất bại sau khi đã `INSERT` vào bảng `outbox`, cơ chế rollback của giao dịch ACID phải **xóa sạch hoàn toàn bản ghi outbox đó**, sao cho bảng `outbox` hoàn toàn trống (với giao dịch vừa rồi) và relay/broker không bao giờ nhận được thông điệp nào.
+
+          **2. Các bước kiểm chứng cụ thể:**
+          - **Kiểm tra ở mức cơ sở dữ liệu:** Trong integration test với DB thật, đếm số dòng trong bảng `orders` và `outbox_events` sau khi hàm service ném ngoại lệ (hoặc vi phạm ràng buộc DB cuối giao dịch); cả hai phải giữ nguyên số lượng như trước khi gọi.
+          - **Kiểm tra cô lập (Isolation) khi giao dịch đang chạy:** Với mức cô lập chuẩn (`READ_COMMITTED` trở lên), polling relay hoặc CDC đọc WAL/binlog **không được nhìn thấy** các bản ghi chưa commit (`dirty read` bị cấm; WAL/binlog chỉ phát thay đổi khi gặp bản ghi `COMMIT`).
+          - **Kiểm tra ở đầu broker:** Chạy đồng thời relay/CDC trong kịch bản fault-injection và khẳng định topic đích nhận `0` message cho đơn hàng bị rollback.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Test tiêm lỗi sau bước outboxRepo.insert(...):
+          assertThrows(RuntimeException.class, () -> orderService.createAndFailAfterOutbox("ORD-FAIL"));
+          assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM outbox_events WHERE aggregate_id='ORD-FAIL'", Integer.class));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một bẫy hay gặp là bảng `outbox` tạo trên MySQL dùng storage engine không hỗ trợ transaction (như `MyISAM` cũ thay vì `InnoDB`), hoặc ghi outbox qua một connection riêng ngoài transaction -> làm rollback đơn hàng nhưng dòng outbox vẫn còn tồn tại!
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế bảng và Bản ghi Outbox"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế một bản ghi outbox gồm định danh, loại sự kiện, payload và metadata theo tiêu chí nào?"
+        knowledge: "Cấu trúc chuẩn của bản ghi outbox để phục vụ cả định tuyến và truy vết: khóa chính/định danh sự kiện duy nhất (event_id), định danh và loại aggregate (aggregate_type, aggregate_id), tên sự kiện (event_type), dữ liệu sự kiện (payload), siêu dữ liệu truy vết/ngữ cảnh (headers/metadata), cùng dấu thời gian hoặc thứ tự tạo và trạng thái phát hành nếu dùng polling."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một bản ghi outbox chuẩn cần đủ thông tin để **định tuyến đúng topic/partition, khử trùng lặp ở consumer, truy vết phân tán và giải mã payload độc lập**, mà không buộc relay phải `JOIN` ngược lại các bảng nghiệp vụ.
+
+          **2. Các nhóm cột cốt lõi và vai trò:**
+          - **Định danh & Khử trùng lặp:** `event_id` (UUID/ULID duy nhất toàn cục) làm khóa chính hoặc khóa định danh gửi kèm message header để consumer deduplicate.
+          - **Định tuyến & Giữ thứ tự:** `aggregate_type` (dùng định tuyến topic như `Order` -> `orders.events`), `aggregate_id` (dùng làm partition key), `event_type` (ví dụ `OrderCreated`).
+          - **Dữ liệu & Ngữ cảnh:** `payload` (JSON/JSONB/bytes), `headers`/`metadata` (`traceparent`, `correlation_id`, `schema_version`).
+          - **Điều phối & Dọn dẹp:** `created_at` (giám sát lag, partition theo thời gian); nếu dùng polling thì thêm `status`/`published_at`/`retry_count`/`next_attempt_at`.
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          CREATE TABLE outbox_events (
+            event_id       UUID PRIMARY KEY,
+            aggregate_type VARCHAR(64) NOT NULL,
+            aggregate_id   VARCHAR(64) NOT NULL,
+            event_type     VARCHAR(64) NOT NULL,
+            payload        JSONB NOT NULL,
+            headers        JSONB NOT NULL,
+            created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+            published_at   TIMESTAMPTZ
+          );
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu dùng **CDC (Debezium)**, bạn thậm chí không cần cập nhật lại cột `published_at` sau khi gửi vì Debezium đọc trực tiếp từ transaction log — tránh được 1 lệnh `UPDATE` tốn IOPS trên mỗi sự kiện.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn định danh duy nhất cho sự kiện sao cho bên nhận có thể phát hiện thông điệp được gửi lại như thế nào?"
+        knowledge: "Yêu cầu đối với khóa khử trùng lặp (event_id): duy nhất toàn cục trên mọi phiên bản và lần sinh (như UUIDv4/UUIDv7 hoặc ULID), bất biến xuyên suốt các lần relay đọc lại hoặc broker phát lại để consumer có thể lưu vết và nhận diện bản sao trùng lặp một cách tất định."
+        answer: |
+          **1. Trả lời trực diện:**
+          `event_id` phải là một định danh **duy nhất toàn cục (globally unique)** như **UUIDv4, UUIDv7 hoặc ULID**, được **sinh ra một lần duy nhất lúc ghi vào bảng outbox** và giữ nguyên bất biến qua mọi lần relay thử lại hoặc broker phát lại.
+
+          **2. Tiêu chí lựa chọn loại ID phù hợp:**
+          - **Bất biến giữa các lần gửi lại (Immutable):** Tuyệt đối không để relay tự sinh `UUID.randomUUID()` mới mỗi lần đọc hoặc retry từ outbox; nếu làm vậy, hai bản sao của cùng một sự kiện sẽ mang hai `event_id` khác nhau và vô hiệu hóa cơ chế khử trùng lặp của consumer.
+          - **Ưu tiên UUIDv7 / ULID cho bảng outbox lớn:** Khác với UUIDv4 ngẫu nhiên hoàn toàn (dễ gây phân mảnh B-Tree index khi insert liên tục), UUIDv7/ULID có tiền tố thời gian tăng dần tự nhiên, giúp ghi append vào index cực nhanh và hỗ trợ sắp xếp sơ bộ theo thời gian tạo.
+          - **Không dùng số tự tăng `BIGINT` đơn lẻ nếu đa shard/đa nguồn:** Dễ đụng trùng ID giữa các database shard hoặc môi trường khác nhau nếu không kèm tiền tố nguồn.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // ĐÚNG: Sinh eventId một lần lúc tạo bản ghi outbox trong giao dịch nghiệp vụ
+          UUID eventId = UuidV7Generator.next(); // Cố định trong DB & header khi relay gửi lại nhiều lần
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển khi phỏng vấn: *"Nếu relay đặt `messageId = UUID.randomUUID()` lúc chuẩn bị đẩy lên Kafka thì sao?"* — Consumer sẽ xử lý trùng sự kiện mỗi khi relay retry hoặc CDC phát lại từ offset cũ!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Vì sao nội dung outbox cần đại diện cho sự kiện nghiệp vụ đã được xác nhận thay vì trạng thái chưa commit?"
+        knowledge: "Ngữ nghĩa của domain event và tính bền vững (durability) trong outbox: chỉ những sự kiện phản ánh thay đổi đã commit mới đại diện cho sự thật nghiệp vụ; đưa dữ liệu chưa xác nhận hoặc gắn logic tạo payload phụ thuộc xử lý sau giao dịch sẽ gây rò rỉ dữ liệu sai lệch nếu giao dịch thất bại hoặc đọc ở mức cô lập chưa commit."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nội dung outbox phải biểu diễn **sự kiện nghiệp vụ đã được chốt trong cùng giao dịch** vì các hệ thống hạ nguồn tin vào nó như một sự thật lịch sử đã xảy ra; nếu chứa dữ liệu chưa commit hoặc chưa hoàn tất xác thực, các dịch vụ khác sẽ phản ứng trên dữ liệu sai lệch hoặc không thể hoàn tác.
+
+          **2. Lý do cốt lõi về ngữ nghĩa và nhất quán:**
+          - **Domain Event là sự thật bất biến trong quá khứ (`OrderPaid`, `OrderCreated`):** Nó không phải là "dự định sẽ làm" mà là kết quả đã được xác nhận bởi các bất biến của aggregate trước khi commit.
+          - **Không đọc dữ liệu chưa hoàn chỉnh:** Payload phải được dựng từ trạng thái cuối cùng hợp lệ *ngay trong giao dịch* (ví dụ sau khi đã tính xong thuế, tổng tiền, mã thanh toán), không để phần tính toán quan trọng chạy sau khi ghi outbox rồi mới bổ sung.
+          - **Cô lập khỏi đọc bẩn (Dirty Read):** Chỉ sau khi giao dịch `COMMIT` hoàn tất thì WAL/CDC hay polling relay mới thấy được bản ghi đó; mọi thay đổi trước `COMMIT` nếu rollback sẽ biến mất hoàn toàn.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          order.applyDiscountAndTax();
+          orderRepo.save(order);
+          // Dựng payload từ trạng thái đã tính toán đầy đủ ngay trước COMMIT
+          outboxRepo.save(OrderCreatedEvent.from(order));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh kiểu thiết kế "fat reference" chỉ ghi mỗi `orderId` vào outbox rồi bắt relay chạy đi `SELECT` bảng `orders` sau đó để lắp payload — vì giữa lúc commit và lúc relay đọc, đơn hàng có thể đã bị sửa sang trạng thái khác, làm sai lệch nội dung sự kiện tại thời điểm phát sinh!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định lưu payload dưới dạng JSON hay các cột có cấu trúc dựa trên yêu cầu truy vấn và tiến hóa schema ra sao?"
+        knowledge: "Đánh đổi khi thiết kế cột payload trong bảng outbox: lưu JSON/JSONB hoặc byte tuần tự hóa giúp tách rời bảng outbox khỏi thay đổi chi tiết của từng loại sự kiện và dễ tiến hóa schema, trong khi tách các trường hay lọc/định tuyến (aggregate_id, event_type, occurred_at) thành cột có cấu trúc giúp lập chỉ mục và truy vấn ở relay hiệu quả hơn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng mô hình **lai (Hybrid)**: tách các trường phục vụ **định tuyến, lọc và giám sát** (`aggregate_type`, `aggregate_id`, `event_type`, `created_at`, `published_at`) thành **cột có cấu trúc** để lập chỉ mục nhanh, còn **nội dung nghiệp vụ chi tiết (`payload`)** lưu dưới dạng **JSON/JSONB (hoặc byte Avro/Protobuf)** để tách rời bảng outbox khỏi biến động của từng loại sự kiện.
+
+          **2. Bảng so sánh hai cách lưu trữ:**
+
+          | Tiêu chí | Cột có cấu trúc (Structured Columns) | Payload JSON / Bytes (JSONB / Avro) |
+          |---|---|---|
+          | **Tốc độ lọc & lập index** | Rất nhanh (`WHERE status='PENDING'`, partition key) | Chậm hơn nếu phải giải mã JSON để lọc |
+          | **Tiến hóa schema sự kiện** | Khó: thêm 1 loại event mới phải `ALTER TABLE` | Linh hoạt: thêm event mới không cần sửa DDL bảng outbox |
+          | **Relay / Debezium xử lý** | Phải biết từng cột cụ thể | Đọc nguyên khối `payload` đẩy thẳng ra broker |
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Cột cấu trúc cho định tuyến & index; payload JSONB tự do theo từng event_type
+          SELECT event_id, aggregate_id, event_type, payload FROM outbox_events WHERE published_at IS NULL;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cố nhét tất cả mọi trường như `aggregate_id` hay `published_at` vào trong chuỗi JSON `payload` rồi bắt relay parse JSON chỉ để tìm partition key hoặc lọc bản ghi chưa gửi — điều đó vừa tốn CPU vừa mất khả năng đánh index SQL.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cân nhắc việc giữ phiên bản schema sự kiện ngay trong bản ghi outbox như thế nào?"
+        knowledge: "Vai trò của trường schema_version (hoặc metadata phiên bản) gắn trực tiếp trên bản ghi outbox: cho phép tồn tại đồng thời nhiều phiên bản sự kiện trong thời gian chuyển tiếp hoặc phát lại lịch sử, giúp relay và consumer chọn bộ giải mã hoặc trình ánh xạ tương ứng thay vì đoán cấu trúc payload."
+        answer: |
+          **1. Trả lời trực diện:**
+          Gắn trực tiếp **`schema_version`** (dưới dạng cột riêng hoặc trường bắt buộc trong `headers`/`metadata`) trên từng bản ghi outbox là rất cần thiết để khi nâng cấp hệ thống hoặc phát lại dữ liệu cũ, relay và consumer biết chính xác **bộ giải mã (deserializer/upcaster)** nào cần dùng cho từng bản ghi.
+
+          **2. Lý do thực tế cần lưu `schema_version`:**
+          - **Tồn đọng trong lúc Rolling Deploy:** Trong thời gian chuyển tiếp khi node cũ và node mới cùng ghi vào bảng outbox, bảng sẽ chứa xen kẽ bản ghi `v1` và `v2`.
+          - **Phát lại lịch sử (Replay / Backfill):** Nhiều tháng sau, khi replay sự kiện cũ để dựng lại read model, consumer có thể gặp bản ghi `v1` lẫn `v3` — có `schema_version` giúp áp dụng đúng chuỗi chuyển đổi (event upcasting) mà không phải đoán cấu trúc JSON.
+          - **Tích hợp Schema Registry:** Khi dùng Avro/Protobuf, bản ghi outbox có thể lưu kèm `schema_id` hoặc `schema_version` để relay/consumer khớp schema nhất quán.
+
+          **3. Ví dụ minh họa:**
+          ```json
+          // headers trong bảng outbox:
+          { "schemaVersion": "2", "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Dù có `schema_version`, vẫn nên ưu tiên thay đổi schema **tương thích ngược (backward/forward compatible)** (chỉ thêm trường optional) để giảm số lượng upcaster phải duy trì ở consumer.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một giao dịch thay đổi nhiều aggregate, bạn sẽ xác định số lượng và thứ tự sự kiện phải ghi vào outbox ra sao?"
+        knowledge: "Quy tắc ánh xạ thay đổi nghiệp vụ sang bản ghi outbox: tách mỗi sự kiện phát sinh theo từng aggregate hoặc ngữ cảnh thay đổi rõ ràng thay vì gộp mơ hồ, đồng thời ghi nhận thứ tự phát sinh nội bộ (cột sequence/ID tăng đơn điệu hoặc timestamp kết hợp thứ tự chèn) để relay giữ đúng trình tự nhân quả khi công bố."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một giao dịch cập nhật nhiều aggregate, ta **ghi riêng từng sự kiện theo đúng aggregate chịu tác động** (mỗi thay đổi nghiệp vụ là một dòng outbox có `aggregate_type` và `aggregate_id` riêng) và gắn **cột thứ tự tăng đơn điệu (`sequence_id` / `BIGSERIAL`)** ngay lúc chèn để bảo toàn trình tự phát sinh giữa các sự kiện trong cùng giao dịch.
+
+          **2. Nguyên tắc xử lý đa sự kiện trong một transaction:**
+          - **Tách sự kiện rõ ràng theo Aggregate:** Ví dụ chuyển tiền giữa tài khoản A và B trong 1 giao dịch nên ghi 2 bản ghi outbox (`AccountDebited` cho `aggregate_id=A` và `AccountCredited` cho `aggregate_id=B`) để broker phân vùng đúng theo từng tài khoản, thay vì nhét chung một sự kiện mơ hồ khiến routing bị rối.
+          - **Không dựa vào `created_at` để xếp thứ tự nội bộ:** Nhiều câu `INSERT` trong cùng một transaction thường có **cùng giá trị `created_at` (hoặc `now()`)** giống hệt nhau; phải dùng thêm cột `seq_no` / `BIGSERIAL` tăng dần để relay sắp xếp chính xác `ORDER BY seq_no ASC`.
+          - **Quản lý tải trong 1 giao dịch:** Nếu một thao tác tác động quá nhiều đối tượng (ví dụ chốt 1000 dòng), cân nhắc phát sự kiện ở cấp lô hoặc tách giao dịch thay vì chèn hàng nghìn dòng outbox làm nghẽn transaction.
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Cùng 1 TX nhưng có seq_no tăng dần tách biệt thứ tự nhân quả:
+          -- seq_no=101: aggregate_id='ACC-A', event_type='AccountDebited'
+          -- seq_no=102: aggregate_id='ACC-B', event_type='AccountCredited'
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý chi tiết tinh tế trong PostgreSQL/MySQL: `now()` trả về thời điểm **bắt đầu transaction** chứ không đổi giữa các câu `INSERT` cùng transaction — do đó `ORDER BY created_at` sẽ bị hòa thứ tự!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Relay Polling Publisher và Cơ chế Claim"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh polling publisher và Change Data Capture theo độ trễ, chi phí cơ sở dữ liệu và độ phức tạp vận hành như thế nào?"
+        knowledge: "Đánh đổi giữa hai chiến lược đọc outbox: Polling publisher dễ triển khai bằng truy vấn SQL định kỳ nhưng tạo tải đọc liên tục lên bảng outbox và có độ trễ phụ thuộc chu kỳ quét; Change Data Capture (CDC) đọc transaction log để giảm tải truy vấn trực tiếp và đạt độ trễ thấp hơn nhưng đòi hỏi hạ tầng connector, quản lý offset và quyền truy cập log DB."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Polling Publisher** đơn giản, ít thành phần hạ tầng nên phù hợp với lưu lượng vừa, nhưng tạo tải `SELECT` định kỳ và độ trễ phụ thuộc chu kỳ quét; trong khi **CDC (Log-based)** đọc trực tiếp transaction log nên đạt độ trễ rất thấp và giảm tải truy vấn bảng, nhưng phức tạp hơn về vận hành connector, offset và quyền log DB.
+
+          **2. Bảng so sánh Polling Publisher vs CDC:**
+
+          | Tiêu chí | Polling Publisher (`SELECT ...`) | Log-based CDC (ví dụ Debezium) |
+          |---|---|---|
+          | **Độ trễ công bố** | Phụ thuộc `poll_interval` (thường 100ms–vài giây) | Gần thời gian thực (vài ms–chục ms sau commit) |
+          | **Tải lên DB** | Quét index định kỳ + `UPDATE/DELETE` sau gửi | Đọc tuần tự WAL/binlog, không quét bảng outbox |
+          | **Độ phức tạp vận hành** | Thấp: chạy ngay trong app/worker bằng SQL chuẩn | Cao hơn: Kafka Connect, replication slot, giám sát WAL |
+          | **Thứ tự commit thực tế** | Có thể lệch thứ tự nếu giao dịch commit chéo ID | Bảo toàn chính xác thứ tự ghi vào transaction log |
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Polling: cần cột trạng thái & truy vấn định kỳ
+          SELECT * FROM outbox_events WHERE published_at IS NULL ORDER BY seq_no LIMIT 100;
+          -- CDC: chỉ cần INSERT INTO outbox_events(...); Debezium tự đọc từ WAL
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng vội dựng cả cụm Kafka Connect + Debezium nếu hệ thống chỉ phát vài chục sự kiện/giây và chấp nhận độ trễ 200ms–500ms; Polling Publisher với `SKIP LOCKED` gọn hơn nhiều ở giai đoạn đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Một relay dùng polling sẽ chọn những bản ghi chưa gửi bằng điều kiện nào để không bỏ sót sự kiện?"
+        knowledge: "Điều kiện truy vấn an toàn cho polling relay: chỉ lọc trên tập bản ghi đã commit (published_at IS NULL hoặc status = PENDING) kết hợp sắp xếp theo thứ tự tăng dần ổn định; nhận biết rủi ro giao dịch commit lệch thứ tự với ID tăng tự động (gap hoặc out-of-order commit) khiến việc lọc theo mốc ID lớn nhất dễ bỏ sót giao dịch dài chưa commit kịp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Relay polling phải lọc dựa trên **trạng thái chưa gửi tường minh (`published_at IS NULL` hoặc `status = 'PENDING'`)** kết hợp sắp xếp ổn định, tuyệt đối **không** dùng chiến lược chỉ lưu một con trỏ `last_seen_id` (`WHERE id > last_seen_id`) vì giao dịch dài commit chậm sẽ tạo lỗ hổng (sequence gap) làm bỏ sót sự kiện vĩnh viễn.
+
+          **2. Phân tích rủi ro lỗ hổng ID (Out-of-order Commit):**
+          - **Tình huống gây mất sự kiện nếu dùng `id > last_seen_id`:** Giao dịch T1 lấy `id = 100` (chạy lâu 2 giây chưa commit), giao dịch T2 lấy `id = 101` và commit ngay lập tức.
+          - Nếu relay quét vào lúc này bằng `WHERE id > 99`, DB chỉ trả về dòng `101` (vì dòng `100` chưa commit nên ẩn với `READ COMMITTED`). Relay cập nhật `last_seen_id = 101`. Một giây sau T1 commit dòng `100` -> lần quét tiếp theo chạy `WHERE id > 101` và **bỏ sót dòng 100 mãi mãi**!
+          - **Giải pháp đúng:** Dùng cờ `published_at IS NULL` (hoặc `status = 'PENDING'`), đánh partial index `ON outbox_events(seq_no) WHERE published_at IS NULL`, và cập nhật `published_at` cho từng bản ghi thực sự đã gửi.
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- AN TOÀN: Lọc theo cờ chưa công bố, không bao giờ bỏ qua giao dịch commit muộn
+          SELECT event_id, aggregate_id, payload FROM outbox_events
+          WHERE published_at IS NULL AND next_attempt_at <= now()
+          ORDER BY seq_no ASC LIMIT 100;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là câu hỏi phân biệt kỹ sư có kinh nghiệm thực chiến với người chỉ đọc lý thuyết: *Sequence/ID gap do transaction commit chéo nhau* là lỗi mất sự kiện kinh điển nhất của polling relay.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi có nhiều relay polling chạy đồng thời, bạn sẽ tổ chức claim hoặc khóa bản ghi để giảm việc cùng xử lý một dòng ra sao?"
+        knowledge: "Kỹ thuật điều phối đa relay không đụng độ: dùng khóa mức dòng không chặn nhau như SELECT ... FOR UPDATE SKIP LOCKED, cơ chế cập nhật trạng thái sở hữu kèm thời hạn thuê (claimed_by, lease_until với cập nhật nguyên tử) hoặc phân vùng theo hash của aggregate_id để các worker xử lý tập bản ghi tách biệt."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để nhiều polling relay chạy song song mà không tranh chấp hay gửi trùng một bản ghi, ta có ba kỹ thuật chuẩn: **`SELECT ... FOR UPDATE SKIP LOCKED`**, **Lease Claiming (`claimed_by` + `lease_until`)**, hoặc **phân vùng worker theo `hash(aggregate_id)`**.
+
+          **2. Bảng so sánh 3 cơ chế điều phối đa relay:**
+
+          | Cơ chế | Cách hoạt động | Điểm cần lưu ý |
+          |---|---|---|
+          | **`FOR UPDATE SKIP LOCKED`** | Mỗi worker khóa một batch dòng chưa bị worker khác khóa, bỏ qua dòng đang bận | Giữ transaction DB trong lúc gửi broker (chỉ hợp khi gửi broker nhanh); có thể phá thứ tự cùng aggregate |
+          | **Lease Claiming (`claimed_by`, `lease_until`)** | Worker `UPDATE` nguyên tử đánh dấu sở hữu trong 30s -> nhả TX -> gửi broker -> đánh dấu `PUBLISHED` | Không giữ lock DB khi gọi mạng; hết `lease_until` nếu worker chết thì worker khác nhận lại |
+          | **Hash Partitioning (`hash(aggregate_id) % N`)** | Mỗi relay instance phụ trách một tập bucket riêng biệt | Vừa tránh đụng độ vừa **giữ nguyên thứ tự theo từng `aggregate_id`** |
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Kết hợp Lease + SKIP LOCKED để không giữ lock khi gọi broker:
+          WITH claimed AS (
+            SELECT event_id FROM outbox_events
+            WHERE published_at IS NULL AND (lease_until IS NULL OR lease_until < now())
+            ORDER BY seq_no LIMIT 50 FOR UPDATE SKIP LOCKED
+          )
+          UPDATE outbox_events o SET claimed_by = 'relay-1', lease_until = now() + interval '30 seconds'
+          FROM claimed c WHERE o.event_id = c.event_id RETURNING o.*;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu yêu cầu **giữ thứ tự theo `aggregate_id`**, dùng `SKIP LOCKED` thuần túy trên 2 worker có thể khiến worker 1 lấy sự kiện #1 của `ORD-A` (chậm) trong khi worker 2 lấy sự kiện #2 của `ORD-A` và gửi xong trước — lúc đó nên chọn **Hash Partitioning** hoặc **1 Leader Active Relay**!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn kích thước batch và tần suất polling để cân bằng độ trễ công bố với tải lên cơ sở dữ liệu như thế nào?"
+        knowledge: "Cân bằng tham số polling (batch_size và poll_interval): chu kỳ ngắn giảm độ trễ công bố nhưng tăng IOPS/CPU truy vấn rỗng khi ít tải (có thể dùng adaptive backoff khi rỗng), còn batch lớn tối ưu thông lượng qua ít lần round-trip DB/broker nhưng tăng độ trễ đầu-cuối và nguy cơ lặp lại nhiều bản ghi nếu relay sập giữa chừng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta điều chỉnh cặp tham số **`batch_size`** và **`poll_interval`** dựa trên SLA độ trễ và tải DB: đặt **`poll_interval` thích ứng (adaptive backoff)** khi bảng rỗng để tiết kiệm truy vấn thừa, và chọn **`batch_size` vừa phải** (thường 50–500 dòng) để tối ưu thông lượng mà không phình cửa sổ phát trùng nếu relay sập.
+
+          **2. Cơ chế cân bằng động (Adaptive Polling):**
+          - **Khi có tồn đọng (`rows.size() == batch_size`):** Không ngủ chờ hết `poll_interval`, lặp lại ngay lập tức (0ms delay) để xả nhanh backlog và giữ độ trễ thấp khi tải cao.
+          - **Khi bảng rỗng (`rows.isEmpty()`):** Tăng dần thời gian nghỉ theo backoff có giới hạn trần (ví dụ `50ms -> 100ms -> 250ms -> max 1000ms`) để tránh dội truy vấn vô ích vào DB lúc đêm vắng.
+          - **Giới hạn `batch_size` hợp lý:** Batch quá nhỏ (1–5) tốn quá nhiều round-trip DB/broker; batch quá lớn (10.000) làm tăng độ trễ xử lý một lô, dễ hết `lease_until` và làm phát lại cả lô lớn nếu crash ở cuối lô.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          int fetched = relayBatch(100); // batch_size = 100
+          sleepMs = (fetched == 100) ? 0 : (fetched > 0 ? 50 : Math.min(1000, Math.max(50, sleepMs * 2)));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu hệ thống vừa đòi độ trễ dưới 50ms ổn định vừa không muốn relay gõ `SELECT` liên tục vào DB lúc rảnh, có thể kết hợp **PostgreSQL `LISTEN/NOTIFY`** (đánh thức relay ngay sau commit) làm tín hiệu phụ kèm polling dự phòng mỗi vài giây, hoặc chuyển sang **CDC (Debezium)**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu relay bị dừng ngay sau khi gửi thông điệp nhưng trước khi đánh dấu đã gửi, hệ thống nên phục hồi theo cơ chế nào?"
+        knowledge: "Bản chất giao hàng ít nhất một lần (at-least-once delivery) của outbox relay: khi tiến trình sập trong cửa sổ giữa bước nhận ACK từ broker và bước cập nhật cờ đã gửi trong DB, relay khởi động lại sẽ thấy bản ghi vẫn ở trạng thái chưa gửi và công bố lại, đòi hỏi consumer phải xử lý trùng lặp an toàn (idempotent)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Nếu relay sập trong khoảng thời gian giữa lúc **broker đã ACK thông điệp** và lúc **cập nhật `published_at` vào DB**, hệ thống phục hồi theo ngữ nghĩa **at-least-once delivery**: khi khởi động lại (hoặc hết `lease_until`), relay thấy bản ghi vẫn chưa đánh dấu và gửi lại, còn phía consumer dùng **`event_id` để khử trùng lặp**.
+
+          **2. Quy trình phục hồi an toàn sau crash:**
+          - **Không bao giờ đánh dấu `published_at` TRƯỚC khi broker ACK:** Nếu làm ngược (đánh dấu DB trước rồi mới gửi broker), crash ở giữa sẽ làm **mất sự kiện vĩnh viễn** vì relay mới không còn thấy dòng chưa gửi.
+          - **Chấp nhận cửa sổ trùng lặp nhỏ khi gửi xong rồi mới cập nhật DB:** Sau khi relay hồi phục (hoặc `lease_until` hết hạn), bản ghi chưa có `published_at` được quét lại và đẩy ra broker với **cùng `event_id` ban đầu**.
+          - **Thu nhỏ bán kính trùng lặp:** Cập nhật `published_at` theo từng lô nhỏ hoặc từng sự kiện ngay sau ACK; phía Kafka Producer có thể bật `enable.idempotence=true` (chống trùng do retry mạng của producer) kết hợp **Transactional Inbox** ở consumer.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          [Relay] Send to Broker (event_id=E1) -> Broker ACK -> [CRASH trước UPDATE!]
+          [Relay Restart] Thấy E1 vẫn published_at IS NULL -> Gửi lại E1 -> UPDATE published_at -> Consumer dedup E1!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Câu hỏi kinh điển: *"Làm sao đạt Exactly-Once tuyệt đối từ DB ra Kafka?"* — Thực tế **không có phép màu cross-system 2PC miễn phí**; chuẩn kiến trúc phân tán là **At-Least-Once Publisher + Idempotent Consumer = Effectively-Once Processing**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chống xử lý trùng (Idempotency) và Thứ tự sự kiện"
+    questions:
+      - index: 0
+        question: "Vì sao Transactional Outbox không tự bảo đảm người tiêu thụ chỉ nhận đúng một bản sao của sự kiện?"
+        knowledge: "Giới hạn của bảo đảm nguyên tử cục bộ: Transactional Outbox chỉ đảm bảo sự kiện được ghi nguyên tử vào DB và relay đọc lại cho đến khi xác nhận xong (at-least-once); lỗi mạng, timeout xác nhận từ broker, relay khởi động lại trước khi cập nhật dấu mốc hoặc broker rebalance đều có thể khiến cùng một sự kiện được giao nhiều lần."
+        answer: |
+          **1. Trả lời trực diện:**
+          Transactional Outbox chỉ đảm bảo **nguyên tử tại DB nguồn** và giao hàng theo ngữ nghĩa **at-least-once**; quá trình truyền qua mạng từ Relay -> Broker -> Consumer luôn tồn tại các điểm gãy sau xác nhận khiến cùng một sự kiện có thể được gửi lại nhiều lần.
+
+          **2. Các điểm phát sinh bản sao trùng lặp trên đường đi:**
+          - **Relay -> Broker:** Relay gửi xong nhưng mất gói ACK từ broker rồi retry, hoặc broker ACK xong nhưng relay sập trước khi ghi `published_at` / lưu CDC offset.
+          - **Broker -> Consumer:** Consumer xử lý xong thông điệp nhưng crash trước khi commit offset (hoặc Kafka consumer group bị rebalance do xử lý quá `max.poll.interval.ms`), khiến broker giao lại thông điệp cho consumer mới.
+          - **Vận hành Replay / Snapshot:** Khởi động lại CDC từ checkpoint cũ hoặc phát lại sự kiện từ outbox để sửa lỗi.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          DB Commit -> Relay gửi E1 -> Broker ACK -> [Relay sập] -> Relay mới gửi lại E1
+          -> Consumer xử lý E1 -> [Crash trước commit offset] -> Broker giao lại E1 lần 3!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngay cả khi bật `enable.idempotence=true` trên Kafka Producer, nó chỉ chống trùng trong phiên làm việc của một producer instance khi retry mạng; nó **không** chống được việc relay crash khởi động lại hay consumer rebalance đọc lại offset cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế consumer idempotent để tránh ghi đè hoặc cộng trùng dữ liệu khi broker phát lại thông điệp ra sao?"
+        knowledge: "Các mẫu thiết kế consumer lũy đẳng (idempotent): lưu bảng/bộ nhớ các event_id đã xử lý (inbox/deduplication table), thiết kế phép cập nhật tự nhiên có tính lũy đẳng (gán trạng thái tuyệt đối kèm kiểm tra phiên bản thay vì cộng dồn tương đối) hoặc dùng khóa duy nhất ở tầng dữ liệu để từ chối tác động lặp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để consumer miễn nhiễm với thông điệp trùng, ta dùng ba kỹ thuật bổ trợ lẫn nhau: **bảng khử trùng lặp `processed_events` theo `event_id` (Transactional Inbox)**, **biến đổi phép toán cộng dồn tương đối thành gán trạng thái tuyệt đối kèm `version`**, và **ràng buộc `UNIQUE` ở tầng dữ liệu đích**.
+
+          **2. So sánh các kỹ thuật thiết kế Consumer Idempotent:**
+
+          | Kỹ thuật | Phù hợp khi nào | Ví dụ áp dụng |
+          |---|---|---|
+          | **Bảng `processed_events(event_id PK)`** | Mọi loại nghiệp vụ (đặc biệt phép cộng tiền, trừ kho không tự lũy đẳng) | Chèn `event_id` cùng TX với `UPDATE balance = balance + 100` |
+          | **Phép cập nhật lũy đẳng tự nhiên** | Cập nhật trạng thái hoặc đồng bộ snapshot (Read Model) | `UPDATE orders SET status='PAID', version=2 WHERE id=? AND version < 2` |
+          | **Business Unique Key** | Tạo bản ghi mới từ sự kiện (tạo hóa đơn, tạo vận đơn) | `UNIQUE(order_id)` trên bảng `invoices` chặn tạo 2 hóa đơn |
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Thay vì cộng mù quáng: SET points = points + 50 (chạy 2 lần sẽ thành +100!)
+          -- Dùng Inbox Table + TX: chỉ cộng 50 nếu INSERT INTO processed_events(event_id) thành công
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng lưu cache `processedEventIds` chỉ bằng `HashSet` trong RAM hoặc Redis rời không đồng bộ transaction với DB nghiệp vụ — nếu Redis hết TTL hoặc mất điện thì consumer vẫn cộng tiền trùng!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đặt việc ghi nhận ID sự kiện đã xử lý trong cùng giao dịch với cập nhật nghiệp vụ phía consumer như thế nào?"
+        knowledge: "Mẫu Transactional Inbox / Deduplication Table phía consumer: chèn event_id vào bảng processed_events (có ràng buộc khóa chính hoặc UNIQUE) và cập nhật bảng nghiệp vụ trong cùng một giao dịch ACID cục bộ; nếu vi phạm khóa trùng xảy ra thì hoàn tác hoặc bỏ qua sớm mà không thực thi lại tác động nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta đặt lệnh **`INSERT INTO processed_events(event_id, ...)`** (với `event_id` là `PRIMARY KEY`) và các lệnh **`UPDATE/INSERT` bảng nghiệp vụ** trong **cùng một giao dịch ACID cục bộ** phía consumer, ưu tiên chạy lệnh `INSERT` kiểm tra trùng ở đầu giao dịch (hoặc dùng `ON CONFLICT DO NOTHING` lấy số dòng ảnh hưởng).
+
+          **2. Trình tự xử lý chuẩn trong Consumer Transaction:**
+          - **Bước 1:** Mở DB transaction phía consumer.
+          - **Bước 2:** Chạy `INSERT INTO processed_events(event_id, payload_hash, processed_at) VALUES (?, ?, now()) ON CONFLICT (event_id) DO NOTHING`.
+          - **Bước 3:** Nếu `rowsInserted == 0` -> sự kiện đã được xử lý trước đó -> `COMMIT` / bỏ qua ngay và trả ACK cho broker.
+          - **Bước 4:** Nếu `rowsInserted == 1` -> thực thi cập nhật nghiệp vụ (như cộng điểm, trừ tồn kho) và `COMMIT` cả hai cùng lúc. Nếu cập nhật nghiệp vụ lỗi -> `ROLLBACK` cả `processed_events` để broker có thể retry lại đúng sự kiện đó.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          @Transactional
+          public void onMessage(OrderPaidEvent evt) {
+              int inserted = jdbc.update(
+                  "INSERT INTO processed_events(event_id) VALUES (?) ON CONFLICT DO NOTHING", evt.eventId());
+              if (inserted == 0) return; // Đã xử lý rồi -> bỏ qua an toàn
+              walletRepo.creditPoints(evt.userId(), evt.points());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy hay gặp: dùng `SELECT exists` rồi mới `INSERT` mà không dựa vào `UNIQUE constraint` — khi hai consumer nhận trùng một sự kiện cùng lúc, cả hai đều thấy `exists == false` và chạy trùng nghiệp vụ! Dùng `INSERT ... ON CONFLICT DO NOTHING` để DB khóa mức dòng xử lý cạnh tranh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi consumer nhận hai lần cùng một ID sự kiện với payload khác nhau, bạn sẽ phát hiện và xử lý bất thường này ra sao?"
+        knowledge: "Cơ chế phát hiện xung đột bất biến sự kiện (payload integrity check): lưu kèm checksum hoặc hash của payload trong bảng đã xử lý; nếu trùng event_id nhưng hash khác nhau thì xem là lỗi nghiêm trọng từ producer/serialization hoặc sai lệch dữ liệu, không âm thầm bỏ qua hay ghi đè mà đẩy cảnh báo và cô lập vào hàng đợi kiểm tra thủ công."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phát hiện trường hợp bất thường "trùng `event_id` nhưng khác `payload`", consumer phải **lưu kèm `payload_hash` (SHA-256) trong bảng `processed_events`**; khi gặp trùng `event_id`, đối chiếu hash mới với hash đã lưu — nếu khác nhau, **tuyệt đối không bỏ qua êm thấm** mà phải báo lỗi nghiêm trọng, bắn cảnh báo và cô lập vào DLQ để điều tra.
+
+          **2. Quy trình xử lý khi phát hiện xung đột payload:**
+          - **Tại sao chuyện này xảy ra:** Producer tái sử dụng nhầm `event_id` (lỗi deterministic ID theo nghiệp vụ), dữ liệu bị sửa tay trong outbox trước khi retry, hoặc có kẻ tấn công/serialization làm sai lệch nội dung.
+          - **Phản ứng đúng của Consumer:**
+            1. Nếu `storedHash.equals(incomingHash)` -> Bản sao hợp lệ (true duplicate) -> bỏ qua idempotent và ACK.
+            2. Nếu `!storedHash.equals(incomingHash)` -> **Vi phạm bất biến sự kiện!** Ghi log kèm cả `event_id`, `storedHash`, `incomingHash`, bắn alert mức Critical và đẩy message vào bảng/topic `quarantine` (hoặc DLQ) không tự ghi đè dữ liệu nghiệp vụ đã commit.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          String existingHash = processedRepo.findHash(evt.eventId());
+          if (existingHash != null) {
+              if (!existingHash.equals(sha256(evt.rawPayload()))) throw new EventPayloadConflictException(evt.eventId());
+              return; // Trùng hợp lệ
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý chuẩn hóa JSON (hoặc băm trên raw bytes gốc trước khi parse/re-serialize) vì thứ tự key trong JSON (`{"a":1,"b":2}` vs `{"b":2,"a":1}`) có thể làm hash thay đổi dù nội dung nghiệp vụ giống hệt nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng khóa aggregate và số thứ tự phiên bản thế nào để bảo vệ thứ tự cập nhật của cùng một đối tượng?"
+        knowledge: "Cơ chế kiểm soát thứ tự lạc quan theo phiên bản thực thể (aggregate_id + aggregate_version/sequence_number): mỗi sự kiện mang số phiên bản tăng liên tiếp của aggregate; consumer đối chiếu phiên bản đến với phiên bản hiện tại đang lưu để chỉ áp dụng khi đúng bước kế tiếp, bỏ qua bản cũ (stale event) và phát hiện khoảng trống."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta gắn cặp **`(aggregate_id, aggregate_version)`** tăng liên tiếp (`1, 2, 3...`) cho mỗi thay đổi của một thực thể tại producer; ở phía consumer, mỗi bản ghi đích lưu `last_applied_version` và chỉ áp dụng sự kiện nếu phiên bản đến khớp đúng kỳ vọng (bỏ qua nếu nhỏ hơn/bằng, trì hoãn nếu lớn hơn `current + 1`).
+
+          **2. Luật đối chiếu phiên bản tại Consumer:**
+          - **`incomingVersion <= currentVersion`:** Sự kiện cũ hoặc trùng lặp (stale/duplicate) -> bỏ qua an toàn, không cho ghi đè trạng thái mới hơn.
+          - **`incomingVersion == currentVersion + 1`:** Đúng thứ tự liền kề -> áp dụng cập nhật và nâng `last_applied_version = incomingVersion`.
+          - **`incomingVersion > currentVersion + 1`:** Phát hiện khoảng trống (có sự kiện tiền nhiệm bị trễ hoặc thất lạc) -> trì hoãn/requeue hoặc kích hoạt đồng bộ lại (state sync).
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Cập nhật Read Model chỉ thắng nếu đúng phiên bản kế tiếp (hoặc mới hơn nếu dùng Last-Write-Wins snapshot):
+          UPDATE order_views SET status = :status, version = :v
+          WHERE order_id = :id AND version = :v - 1;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chú ý ở phía **Producer**: nếu hai giao dịch đồng thời trên cùng một `Order` không khóa (`@Version` Optimistic Lock), cả hai có thể sinh ra hai sự kiện có cùng `aggregate_version = 2`! Vì vậy bản thân bảng `orders` ở producer phải dùng Optimistic/Pessimistic Lock để sinh `aggregate_version` duy nhất và liên tục.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nhiều giao dịch trên cùng aggregate commit liên tiếp, bạn sẽ xác định thứ tự cần bảo toàn tại relay dựa trên yếu tố nào?"
+        knowledge: "Nguồn gốc thứ tự tin cậy trên cùng thực thể: phụ thuộc thứ tự commit thực tế trong transaction log (LSN hoặc binlog position khi dùng CDC) hay thứ tự phiên bản tăng dần gắn kèm kiểm soát đồng thời (optimistic/pessimistic locking) trên aggregate, tránh tin cậy mù quáng vào đồng hồ thời gian hệ thống hoặc ID tự tăng khi các giao dịch chạy song song."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tại relay, nguồn thứ tự đáng tin cậy nhất cho các giao dịch commit liên tiếp trên cùng aggregate là **vị trí commit thực tế trong transaction log (LSN/binlog position khi dùng CDC)** hoặc **số phiên bản thực thể `aggregate_version` được cấp tuần tự qua khóa/optimistic lock**, chứ không phải `created_at` hay `AUTO_INCREMENT id` thông thường.
+
+          **2. Tại sao `created_at` và `AUTO_INCREMENT id` không đủ tin cậy khi chạy song song?**
+          - **Đồng hồ hệ thống (`created_at`):** Hai giao dịch chạy trên hai thread/node khác nhau có thể bị trôi đồng hồ (clock skew) hoặc T1 lấy `created_at` trước nhưng lại commit sau T2 -> thứ tự timestamp ngược với thứ tự commit thật.
+          - **Cột `BIGSERIAL / AUTO_INCREMENT`:** Giá trị ID được cấp *lúc thực thi `INSERT`*, không phải lúc `COMMIT`. Nếu T1 `INSERT` trước (`id=10`) nhưng `COMMIT` sau T2 (`id=11`), thứ tự `id` bị đảo ngược so với hiệu lực giao dịch.
+          - **Nguồn tin cậy đúng:**
+            1. **CDC (Debezium):** Đọc trực tiếp tuần tự theo vị trí commit LSN/binlog trong transaction log.
+            2. **Polling:** Yêu cầu `aggregate` dùng lock/version nên hai giao dịch cùng aggregate bị tuần tự hóa (T1 phải commit xong T2 mới sửa được aggregate đó và ghi `aggregate_version` cao hơn), relay sắp xếp theo `(aggregate_version, seq_no)`.
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Polling relay giữ thứ tự theo aggregate nhờ aggregate_version tăng chặt chẽ dưới locking:
+          ORDER BY aggregate_version ASC, seq_no ASC
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu hai giao dịch trên *cùng một aggregate* không dùng Optimistic/Pessimistic Lock ở producer, dù bạn có dùng CDC thì bản thân dữ liệu nghiệp vụ ở DB cũng đã có thể bị race condition ghi đè lẫn nhau rồi!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt yêu cầu giữ thứ tự toàn cục với giữ thứ tự theo từng aggregate và đánh đổi thông lượng ra sao?"
+        knowledge: "Đánh đổi giữa thứ tự toàn cục (global ordering — ép toàn bộ luồng đi qua một phân vùng/worker đơn làm nghẽn khả năng mở rộng ngang) và thứ tự cục bộ theo aggregate (per-aggregate ordering — bảo toàn trình tự nhân quả cho từng thực thể trong khi vẫn song song hóa xử lý giữa các thực thể khác nhau)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Thứ tự toàn cục (Global Ordering)** bắt buộc toàn bộ sự kiện của mọi thực thể đi qua một luồng/partition duy nhất khiến hệ thống không thể scale ngang, còn **Thứ tự theo từng Aggregate (Per-Aggregate Ordering)** chỉ giữ trình tự chặt chẽ giữa các sự kiện của *cùng một thực thể* để các thực thể khác nhau chạy song song trên nhiều partition.
+
+          **2. Bảng so sánh Global Ordering vs Per-Aggregate Ordering:**
+
+          | Tiêu chí | Global Ordering (Toàn cục) | Per-Aggregate Ordering (Theo thực thể) |
+          |---|---|---|
+          | **Số partition / worker song song** | Bắt buộc **1 partition / 1 relay / 1 consumer** | Nhiều partition ($N$ partition, scale ngang tự do) |
+          | **Thông lượng tối đa** | Bị giới hạn bởi tốc độ của 1 luồng đơn | Tăng tuyến tính theo số partition và số consumer |
+          | **Độ cô lập lỗi (Head-of-line blocking)** | 1 event kẹt làm tắc toàn bộ hệ thống | Chỉ ảnh hưởng các event thuộc cùng partition key |
+          | **Khi nào thực sự cần?** | Hiếm: sổ cái toàn cục đơn dòng, audit log tuần tự tuyệt đối | Hầu hết bài toán nghiệp vụ (Order, User, Account, Inventory) |
+
+          **3. Ví dụ minh họa:**
+          ```text
+          -- Per-Aggregate:
+          Partition 0: [ORD-1 Created] -> [ORD-1 Paid] -> [ORD-1 Shipped] (đúng thứ tự ORD-1)
+          Partition 1: [ORD-2 Created] -> [ORD-2 Paid]                     (song song độc lập với ORD-1)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng bao giờ cam kết "giữ thứ tự toàn cục" cho topic Kafka có 12 partition — điều đó là bất khả thi trên kiến trúc phân vùng của Kafka; chỉ cam kết **thứ tự trong phạm vi 1 partition (tức theo partition key = `aggregate_id`)**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi broker phân vùng thông điệp, bạn sẽ chọn partition key nào để những sự kiện liên quan đến cùng thực thể giữ được trật tự?"
+        knowledge: "Nguyên tắc chọn partition key trong message broker (như Kafka): dùng định danh thực thể gốc (aggregate_id hoặc khóa nghiệp vụ đại diện) làm message key để hàm băm luôn định tuyến mọi sự kiện của cùng đối tượng vào đúng một partition duy nhất và được đọc tuần tự bởi một consumer instance tại mỗi thời điểm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta chọn **`aggregate_id`** (hoặc khóa nghiệp vụ đại diện cho ranh giới thứ tự cần bảo toàn, như `orderId` hay `accountId`) làm **message/partition key** gửi tới broker, để hàm băm luôn định tuyến mọi sự kiện của cùng thực thể vào đúng một partition duy nhất.
+
+          **2. Nguyên tắc chọn Partition Key tránh lệch tải (Hot Key) và mất thứ tự:**
+          - **Nhất quán từ đầu đến cuối:** Từ bảng `outbox` (`aggregate_id`) -> Relay/Debezium `OutboxEventRouter` -> Kafka `ProducerRecord(topic, key=aggregate_id, value)` phải dùng cùng một khóa.
+          - **Lưu ý chọn đúng độ hạt khóa:** Nếu chọn khóa quá rộng (như `tenant_id` cho một khách hàng lớn chiếm 80% lưu lượng), partition chứa tenant đó sẽ bị nghẽn (Hot Partition). Chỉ chọn khóa đủ rộng để giữ đúng thứ tự cần thiết (thường là `orderId`, `accountId`).
+          - **Đảm bảo gửi tuần tự tại Producer/Relay:** Với Kafka Producer, giữ `max.in.flight.requests.per.connection <= 5` cùng `enable.idempotence=true` (mặc định từ Kafka 3.x) để retry mạng không làm đảo thứ tự hai batch trong cùng partition.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Partition key = aggregateId -> mọi sự kiện của ORD-123 luôn vào cùng 1 partition
+          ProducerRecord<String, String> record = new ProducerRecord<>("orders.events", event.aggregateId(), event.payload());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Thứ tự chỉ được giữ nếu **số lượng partition của topic không thay đổi**; nếu mở rộng (increase partitions) trên Kafka, hàm băm `hash(key) % numPartitions` thay đổi làm các sự kiện mới của cùng `aggregate_id` có thể nhảy sang partition khác trong giai đoạn chuyển tiếp!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu một sự kiện đến consumer trước sự kiện tiền nhiệm, bạn sẽ thiết kế cách trì hoãn, kiểm tra phiên bản hoặc đồng bộ lại như thế nào?"
+        knowledge: "Chiến lược xử lý sự kiện đến sai thứ tự (out-of-order arrival): kiểm tra khoảng trống phiên bản so với trạng thái hiện tại, lựa chọn trì hoãn hoặc nack có giới hạn (requeue/parking buffer chờ sự kiện thiếu), tự động truy vấn đồng bộ trạng thái mới nhất (state sync) từ nguồn nếu cần, hoặc phát cảnh báo chuyển DLQ nếu quá ngưỡng chờ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi phát hiện khoảng trống phiên bản (`incomingVersion > currentVersion + 1`), consumer không được áp dụng mù quáng mà chọn một trong ba chiến lược: **trì hoãn/requeue có giới hạn** chờ sự kiện tiền nhiệm, **lưu đệm tạm (parking buffer) theo phiên bản**, hoặc **chủ động đồng bộ trạng thái mới nhất từ nguồn (state sync / read-back)**.
+
+          **2. Bảng so sánh 3 chiến lược xử lý Out-of-Order:**
+
+          | Chiến lược | Cơ chế hoạt động | Đánh đổi |
+          |---|---|---|
+          | **Delayed Retry / Requeue** | Ném `OutOfOrderException`, đẩy vào retry topic trễ (1s, 5s) rồi đọc lại | Đơn giản nhưng nếu sự kiện thiếu mất vĩnh viễn sẽ đẩy sang DLQ |
+          | **Holding Buffer (DB/Cache)** | Lưu sự kiện đến sớm vào bảng đệm; khi sự kiện thiếu tới sẽ áp dụng nối tiếp | Không chặn partition hiện tại nhưng tăng phức tạp quản lý buffer |
+          | **State Sync / Fetch Snapshot** | Gọi API/Query nguồn lấy toàn bộ trạng thái mới nhất tại phiên bản cao hơn | Giải quyết dứt điểm khoảng trống, không sợ mất lịch sử trung gian, nhưng tạo thêm lời gọi đồng bộ |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          if (evt.version() > current.version() + 1) {
+              if (retryAttempt < 3) throw new OutOfOrderRetryableException("Chờ version " + (current.version() + 1));
+              syncLatestFromSource(evt.aggregateId()); // Quá ngưỡng chờ -> đồng bộ snapshot từ nguồn
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh việc consumer chặn đứng (block/sleep) trên luồng chính của partition để chờ sự kiện tiền nhiệm, vì nếu sự kiện tiền nhiệm nằm phía sau trong chính partition đó hoặc ở retry topic, việc chặn sẽ gây **deadlock pipeline**!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Trạng thái công bố, Retry và Dead-letter Queue"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh cách relay đánh dấu trạng thái đã gửi với cách xóa bản ghi sau công bố về tính an toàn và khả năng truy vết ra sao?"
+        knowledge: "Đánh đổi giữa hai phương thức hoàn tất ở outbox: cập nhật trạng thái (PUBLISHED + published_at) giữ lại lịch sử phục vụ kiểm toán, điều tra sự cố và phát lại nhưng làm bảng phình to cần job dọn định kỳ hoặc phân vùng; xóa ngay sau khi gửi giúp bảng gọn nhẹ và tối ưu hiệu năng truy vấn quét nhưng mất dấu vết tại chỗ nếu không có kho lưu trữ bổ sung."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Đánh dấu trạng thái (`PUBLISHED` + `published_at`)** bảo toàn lịch sử phục vụ kiểm toán, đo lag và phát lại (replay), nhưng cần cơ chế dọn dẹp/partition để bảng không phình to; ngược lại, **xóa ngay sau khi gửi (`DELETE`)** giữ bảng outbox cực gọn nhẹ cho truy vấn quét, nhưng làm mất dấu vết tại chỗ nếu không có kho lưu trữ bổ sung.
+
+          **2. Bảng so sánh Mark Published vs Delete After Publish:**
+
+          | Tiêu chí | Đánh dấu `PUBLISHED` + `published_at` | Xóa ngay `DELETE` sau ACK |
+          |---|---|---|
+          | **Truy vết & Audit tại chỗ** | Cao: kiểm tra trực tiếp `published_at`, `retry_count` | Thấp: không còn bằng chứng trong bảng sau khi gửi |
+          | **Khả năng Replay từ DB** | Dễ dàng reset trạng thái một khoảng thời gian | Không thể replay từ outbox (phải dựa vào broker retention) |
+          | **Hiệu năng & Dung lượng bảng** | Bảng lớn dần -> cần partial index + partition/cleanup job | Bảng luôn nhỏ, nhưng `DELETE` liên tục vẫn gây dead tuple/vacuum (PostgreSQL) |
+          | **Tương thích với CDC (Debezium)** | Chỉ cần `INSERT` nếu CDC không update ngược lại | Mẫu phổ biến với Debezium: app `INSERT` rồi `DELETE` ngay trong TX để WAL chỉ ghi event và bảng luôn rỗng |
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Polling có retention: chỉ đánh dấu và dùng partial index giữ phần quét luôn nhỏ
+          UPDATE outbox_events SET status = 'PUBLISHED', published_at = now() WHERE event_id = ?;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu dùng Debezium CDC trên PostgreSQL mà bạn chạy `INSERT` rồi `DELETE` ngay trong cùng TX: Debezium vẫn đọc được sự kiện `INSERT` từ WAL (và cần lọc bỏ sự kiện `op = 'd'` delete tombstone ở Outbox SMT), nhưng lúc đó bảng outbox luôn 0 dòng nên **không cần dọn dẹp** — đổi lại bạn mất khả năng kiểm tra/replay tại DB.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng cơ chế retry với backoff cho relay khi broker tạm thời không khả dụng như thế nào?"
+        knowledge: "Thiết kế thử lại bền bỉ cho relay: lưu số lần thử (retry_count) và thời điểm thử tiếp theo (next_attempt_at), áp dụng chiến lược Exponential Backoff kèm Jitter để tránh bão kết nối khi broker hồi phục, đồng thời ngăn một bản ghi lỗi chặn toàn bộ các bản ghi độc lập khác phía sau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta xây dựng cơ chế retry bền bỉ ngay trên bảng `outbox` bằng hai cột **`retry_count`** và **`next_attempt_at`**, áp dụng **Exponential Backoff kèm Jitter** để tránh dội bão kết nối (thundering herd) khi broker hồi phục, đồng thời đảm bảo một bản ghi lỗi không làm tắc nghẽn toàn bộ các bản ghi độc lập khác.
+
+          **2. Quy trình thiết kế Retry chuẩn cho Relay:**
+          - **Lưu lịch thử lại trong DB:** Khi gửi gặp lỗi tạm thời, tăng `retry_count = retry_count + 1` và tính `next_attempt_at = now() + min(MAX_BACKOFF, base * 2^retry_count) + randomJitter()`.
+          - **Truy vấn bỏ qua dòng chưa đến hạn:** Câu query polling lọc `WHERE status = 'PENDING' AND next_attempt_at <= now()`, giúp relay vẫn tiếp tục phát các sự kiện hợp lệ khác (cần cân nhắc riêng nếu hai sự kiện thuộc cùng `aggregate_id`).
+          - **Mạch ngắt toàn cục (Circuit Breaker) khi broker sập hoàn toàn:** Nếu broker down toàn bộ, kích hoạt circuit breaker ở relay để tạm dừng đẩy trong vài giây thay vì tăng `retry_count` đồng loạt cho hàng nghìn bản ghi và đẩy oan chúng vào DLQ!
+
+          **3. Ví dụ minh họa:**
+          ```java
+          long delaySec = Math.min(300, (long) Math.pow(2, retryCount) * 5);
+          long jitterMs = ThreadLocalRandom.current().nextLong(0, 1000);
+          Instant nextAttempt = Instant.now().plusSeconds(delaySec).plusMillis(jitterMs);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển: nếu không phân biệt **broker sập toàn cụm** với **lỗi từng bản tin**, một đợt bảo trì broker 5 phút có thể làm hàng nghìn sự kiện hợp lệ tiêu tốn hết `max_retries` và bị đẩy oan sang DLQ!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một payload lỗi khiến relay luôn thất bại, bạn sẽ phân biệt lỗi dữ liệu cố định với lỗi hạ tầng tạm thời ra sao?"
+        knowledge: "Phân loại lỗi trong relay để quyết định retry hay chuyển DLQ: lỗi hạ tầng tạm thời (mất mạng, timeout, broker quá tải) cho phép thử lại theo backoff; lỗi vĩnh viễn hoặc cố định (payload sai định dạng tuần tự hóa, vượt quá giới hạn kích thước bản tin, topic không tồn tại hoặc vi phạm schema) sẽ thất bại lặp lại nên cần dừng retry sớm khi vượt ngưỡng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Relay cần phân loại lỗi rõ ràng thành **lỗi tạm thời (Transient / Retryable)** do hạ tầng mạng/broker để thử lại theo backoff, và **lỗi cố định (Permanent / Non-Retryable)** do bản thân dữ liệu hoặc cấu hình thông điệp để **dừng retry ngay lập tức** và chuyển thẳng sang trạng thái `DEAD` / DLQ.
+
+          **2. Bảng phân loại lỗi trong Relay:**
+
+          | Nhóm lỗi | Ví dụ cụ thể | Hành động của Relay |
+          |---|---|---|
+          | **Lỗi tạm thời (Retryable)** | `TimeoutException`, `DisconnectException`, `NotLeaderOrFollowerException`, Broker quá tải | Giữ `PENDING`, tăng `retry_count`, đặt `next_attempt_at` theo Exponential Backoff |
+          | **Lỗi cố định (Non-retryable)** | `RecordTooLargeException`, `SerializationException`, `InvalidTopicException`, sai Schema Registry | **Không retry vô ích**, đánh dấu `FAILED`/`DEAD` ngay kèm `last_error` và bắn cảnh báo |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          if (ex instanceof SerializationException || ex instanceof RecordTooLargeException) {
+              outboxRepo.markDead(event.id(), ex.getMessage()); // Chuyển DLQ ngay, không retry
+          } else {
+              outboxRepo.scheduleRetry(event.id(), nextAttemptAt); // Lỗi mạng -> retry có backoff
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu không dừng sớm với lỗi cố định (poison pill), relay sẽ liên tục retry thông điệp đó, tốn CPU/băng thông và có thể làm **tắc toàn bộ partition hoặc batch** phía sau nếu relay xử lý tuần tự.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế nơi lưu sự kiện độc hại hoặc hàng đợi lỗi để vận hành có thể sửa và phát lại mà không chặn cả pipeline như thế nào?"
+        knowledge: "Cô lập thông điệp độc hại (poison pill) khỏi luồng chính: đánh dấu trạng thái DEAD/FAILED kèm mã lỗi và nguyên nhân trong bảng outbox hoặc chuyển sang bảng hay topic Dead-Letter Queue (DLQ) tách biệt, cung cấp công cụ cho phép kiểm tra, chỉnh sửa payload hoặc cấu hình rồi đưa lại trạng thái chờ phát để replay có kiểm soát."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để thông điệp độc hại (poison pill) không làm nghẽn cả pipeline, ta **cô lập nó khỏi luồng chính** bằng cách chuyển sang trạng thái `DEAD` (hoặc bảng/topic **Dead-Letter Queue** riêng) kèm đầy đủ ngữ cảnh lỗi, và xây dựng công cụ/endpoint vận hành cho phép sửa chữa rồi đưa lại hàng đợi chờ phát có kiểm soát.
+
+          **2. Thiết kế Dead-Letter Queue & Quy trình Replay an toàn:**
+          - **Lưu đủ metadata chẩn đoán:** Bản ghi DLQ phải giữ nguyên `event_id`, `aggregate_id`, `payload` gốc, `headers`, `error_class`, `error_message` (cắt gọn hợp lý), `retry_count` và `failed_at`.
+          - **Chống chặn đầu hàng (Head-of-line blocking):** Ngay khi chuyển sang `DEAD`/DLQ, pipeline chính tiếp tục đẩy các bản ghi khác. (Nếu cùng `aggregate_id` có yêu cầu thứ tự nghiêm ngặt, có thể đánh dấu tạm dừng riêng `aggregate_id` đó chứ không dừng toàn hệ thống).
+          - **Công cụ Requeue có kiểm soát:** Cung cấp lệnh/API quản trị cho phép kỹ sư sau khi sửa lỗi schema/topic hoặc chỉnh payload (lưu audit ai đã sửa) đặt lại `status = 'PENDING', retry_count = 0` để relay phát lại.
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Cô lập poison pill để query chính (WHERE status = 'PENDING') không bao giờ đụng lại:
+          UPDATE outbox_events SET status = 'DEAD', last_error = :err, dead_at = now() WHERE event_id = :id;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bắt buộc gắn cảnh báo (Alert) ngay khi `dead_outbox_count > 0`, vì DLQ mà không có người/quy trình theo dõi thì chẳng khác nào "hố đen" làm mất sự kiện âm thầm!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Change Data Capture (CDC) và Debezium"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cơ chế CDC đọc nhật ký thay đổi của cơ sở dữ liệu khác với việc truy vấn bảng outbox theo chu kỳ ra sao?"
+        knowledge: "Cơ chế hoạt động của log-based CDC (như PostgreSQL WAL, MySQL binlog): đọc tuần tự các bản ghi thay đổi đã commit trực tiếp từ nhật ký giao dịch thay vì chạy câu lệnh SELECT quét bảng định kỳ, giúp loại bỏ khóa bảng hoặc truy vấn thừa, giảm độ trễ xuống mức gần thời gian thực và bảo toàn đúng thứ tự commit."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Log-based CDC** đọc tuần tự dòng sự kiện thay đổi đã commit trực tiếp từ **nhật ký giao dịch của database** (WAL ở PostgreSQL, binlog ở MySQL) theo cơ chế đẩy/stream, hoàn toàn khác với **Polling** vốn chạy câu lệnh `SELECT` quét bảng lặp lại trên tầng SQL.
+
+          **2. Cơ chế khác biệt cốt lõi:**
+          - **Không gây tải truy vấn SQL định kỳ:** CDC không tranh chấp khóa dòng, không tốn CPU lập kế hoạch query hay quét index B-Tree trên bảng outbox.
+          - **Độ trễ cực thấp (Near real-time):** Ngay khi transaction ghi vào WAL và `COMMIT`, CDC nhận luồng thay đổi gần như tức thời mà không phải đợi hết `poll_interval`.
+          - **Bảo toàn chính xác thứ tự commit:** Log giao dịch ghi tuần tự các sự kiện theo đúng thời điểm `COMMIT`, giải quyết triệt để vấn đề sequence gap của `AUTO_INCREMENT` khi nhiều giao dịch chạy song song.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          Polling: App -> DB (TX) -> [Timer 500ms] -> Relay SELECT * FROM outbox -> Broker
+          CDC:     App -> DB (TX) -> WAL/Binlog Stream -> Debezium Connector -> Broker (chỉ vài ms)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy thường gặp: cho rằng CDC đọc thẳng từ file đĩa mà không liên quan đến hiệu năng DB — thực tế PostgreSQL replication slot / MySQL binlog dump vẫn tiêu thụ một phần tài nguyên I/O và bộ nhớ trên DB server (dù nhẹ hơn polling tần suất cao rất nhiều).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi sử dụng Debezium làm nguồn CDC, bạn sẽ xác định nguồn bảng, cấu trúc sự kiện và đường đi đến broker như thế nào?"
+        knowledge: "Kiến trúc dòng chảy dữ liệu với Debezium Outbox Event Router: cấu hình connector theo dõi riêng bảng outbox (qua replication slot hoặc publication), dùng Single Message Transform (SMT) để trích xuất aggregate_type, aggregate_id, event_type và payload từ sự kiện CDC thô thành thông điệp nghiệp vụ gọn nhẹ định tuyến tới topic tương ứng trên broker."
+        answer: |
+          **1. Trả lời trực diện:**
+          Với **Debezium**, ta cấu hình connector chỉ theo dõi **duy nhất bảng `outbox_events`** (qua `table.include.list` và publication/slot riêng), rồi gắn **Outbox Event Router SMT (`io.debezium.transforms.outbox.EventRouter`)** để bóc tách bản ghi CDC thô thành thông điệp nghiệp vụ gọn nhẹ và định tuyến theo `aggregate_type` / `aggregate_id` tới topic đích trên Kafka.
+
+          **2. Đường đi dữ liệu từ DB tới Topic đích:**
+          - **Nguồn bảng (`table.include.list`):** Chỉ đưa `public.outbox_events` vào danh sách theo dõi (tránh đọc thừa toàn bộ bảng nghiệp vụ gây phình lưu lượng và lộ cấu trúc bảng nội bộ).
+          - **Cấu trúc cột chuẩn cho Debezium Outbox:** Cần có `id` (`event_id`), `aggregatetype`, `aggregateid`, `type` (`event_type`), `payload` (và các cột header mở rộng như `traceparent`).
+          - **Biến đổi qua Outbox SMT:** Thay vì đẩy nguyên envelope CDC cồng kềnh (`before`, `after`, `source`), SMT đặt `aggregateid` làm **Kafka message key**, giữ nguyên `payload` làm **message value**, gắn `event_id` & `event_type` vào **Kafka headers**, và định tuyến tới topic `outbox.event.${routedByValue}` (ví dụ `outbox.event.Order`).
+
+          **3. Ví dụ minh họa:**
+          ```properties
+          table.include.list=public.outbox_events
+          transforms=outbox
+          transforms.outbox.type=io.debezium.transforms.outbox.EventRouter
+          transforms.outbox.route.topic.replacement=orders.events.${routedByValue}
+          transforms.outbox.table.fields.additional.placement=event_type:header:eventType
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý quan trọng: nếu ứng dụng áp dụng mẹo `INSERT` rồi `DELETE` ngay trong outbox để bảng luôn rỗng, Debezium Outbox Router mặc định bỏ qua sự kiện `delete` (nhưng hãy kiểm tra cấu hình `tombstones.on.delete=false` để không sinh thêm bản tin tombstone `null` gây lỗi cho consumer!).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý giai đoạn khởi tạo CDC để dữ liệu lịch sử và sự kiện mới không bị thiếu hoặc phát trùng ngoài dự kiến ra sao?"
+        knowledge: "Cơ chế Snapshot ban đầu của CDC và chuyển tiếp sang đọc log (streaming): hiểu sự phối hợp giữa khóa đọc nhất quán hoặc watermark/signal bảng khi chụp trạng thái ban đầu và vị trí offset log bắt đầu đọc tiếp, cấu hình snapshot.mode phù hợp với bảng outbox (chỉ đọc mới hay chụp tồn đọng chưa gửi) và dựa vào consumer idempotency cho vùng giao thoa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong giai đoạn khởi tạo Debezium CDC, ta cấu hình **`snapshot.mode`** phù hợp với vòng đời bảng outbox (dùng `initial` / incremental snapshot nếu bảng có tồn đọng cần phát, hoặc `no_data` / `when_needed` nếu bảng bắt đầu sạch), đồng thời dựa vào **cơ chế chuyển tiếp LSN nhất quán của Debezium** và **idempotency của consumer** cho vùng giao thoa.
+
+          **2. Cách kiểm soát giai đoạn Snapshot -> Streaming:**
+          - **Tránh khóa bảng sản xuất (Locking):** Với bảng lớn đang chạy, ưu tiên dùng incremental snapshot (dựa trên bảng signal) hoặc snapshot đọc nhất quán không khóa ghi kéo dài (`REPEATABLE READ` trên PostgreSQL replication slot / MySQL GTID).
+          - **Trường hợp hệ thống mới triển khai bảng `outbox` sạch:** Cấu hình `snapshot.mode=never` (hoặc `no_data` tùy bản Debezium) để connector bắt đầu stream ngay từ LSN hiện tại mà không quét lịch sử vô ích.
+          - **Trường hợp bảng `outbox` đã có tồn đọng chưa gửi:** Snapshot chụp các dòng tồn đọng tới mốc LSN $T_0$, rồi tự động chuyển sang đọc WAL từ đúng mốc $T_0$; nếu có trùng nhẹ ở ranh giới chuyển pha, `event_id` trên consumer sẽ hấp thụ an toàn.
+
+          **3. Ví dụ minh họa:**
+          ```properties
+          # PostgreSQL Debezium: tạo slot tại LSN hiện tại, chụp tồn đọng nhất quán rồi stream tiếp
+          snapshot.mode=initial
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy hay gặp: nếu bảng `outbox` lưu giữ cả dữ liệu lịch sử đã gửi 6 tháng trước và bạn bật `snapshot.mode=initial` cho một connector mới, Debezium sẽ **bắn lại toàn bộ 6 tháng sự kiện cũ** ra Kafka! Khi đó hoặc phải lọc/dọn trước, hoặc dùng `snapshot.select.statement.overrides` chỉ chụp dòng `published_at IS NULL`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi connector CDC khởi động lại từ offset cũ, bạn sẽ kiểm tra khả năng phát lại và tính đúng của consumer như thế nào?"
+        knowledge: "Ngữ nghĩa phục hồi từ offset của CDC (như Kafka Connect offset topic): khi connector khởi động lại từ checkpoint LSN hoặc binlog cũ hơn điểm đã đẩy tới broker, các bản ghi trong khoảng chênh lệch sẽ được phát lại; kiểm tra tính toàn vẹn bằng cách xác minh consumer khử trùng lặp đúng theo event_id và trạng thái đích không bị biến dạng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Vì Kafka Connect commit offset theo chu kỳ bất đồng bộ (`offset.flush.interval.ms`), khi connector CDC khởi động lại từ checkpoint LSN cũ hơn điểm đã gửi tới broker, toàn bộ bản ghi trong khoảng chênh lệch sẽ bị **phát lại (at-least-once)**; ta kiểm chứng hệ thống bằng cách **tiêm lỗi crash trước khi flush offset** và xác minh consumer khử trùng lặp hoàn toàn theo `event_id`.
+
+          **2. Quy trình kiểm tra tính đúng khi Replay Offset:**
+          - **Hiểu bản chất cửa sổ trùng lặp:** Connector đã đẩy LSN `105..110` lên Kafka, nhưng offset mới flush tới `104`. Khi restart, Debezium đọc lại từ `105` và đẩy lại `105..110` với **cùng `event_id` gốc** từ cột khóa bảng outbox.
+          - **Các bước kiểm thử thực tế:**
+            1. Tạo 20 giao dịch ghi vào outbox, cho connector chạy qua.
+            2. Hạ offset của connector lùi lại 5 sự kiện (hoặc kill connector trước `offset.flush.interval.ms`) rồi khởi động lại.
+            3. Kiểm tra bảng đích và số dư/số lượng tại consumer phải **giống hệt trước khi restart**, `processed_events` giữ nguyên 20 dòng và không phát sinh tác dụng phụ lần hai.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          Offset saved: LSN=104 | Sent to Kafka: LSN=105..110 -> [Crash] -> Restart đọc lại từ 105
+          => Kafka nhận bản sao LSN 105..110 (cùng event_id) => Consumer Inbox table chặn trùng 100%!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Kiểm tra xem nếu consumer có chuỗi xử lý phụ (như bắn tiếp sự kiện sang dịch vụ C hoặc gửi email) thì hành động đó có nằm **sau bước kiểm tra `processed_events`** hay không; nếu nằm trước sẽ vẫn bị phát trùng khi CDC replay!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định ảnh hưởng của thời gian giữ transaction log hoặc WAL đối với connector CDC bị ngừng lâu như thế nào?"
+        knowledge: "Rủi ro cạn dung lượng đĩa và mất vị trí đọc khi CDC ngừng hoạt động dài: trên DB (như PostgreSQL replication slot), log chưa được connector xác nhận sẽ bị giữ lại gây phình đĩa nghiêm trọng; ngược lại, nếu log bị xoay vòng hoặc xóa trước khi connector đọc kịp (như MySQL binlog purge), connector mất offset phải thực hiện re-snapshot hoặc bù dữ liệu thủ công."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi connector CDC bị ngừng lâu, hệ thống đối mặt hai thái cực nguy hiểm tùy cơ chế giữ log của DB: **tràn dung lượng đĩa DB** do log bị giữ lại chờ xác nhận (như PostgreSQL replication slot), hoặc **mất vị trí offset không thể tiếp tục stream** do DB đã xóa/xoay vòng log cũ (như MySQL binlog purge).
+
+          **2. Phân tích hai kịch bản rủi ro nghiêm trọng:**
+          - **PostgreSQL (Replication Slot giữ WAL):** Slot ngăn DB thu hồi các tệp WAL chưa được connector ACK. Nếu connector chết vài ngày hoặc bị bỏ quên trên staging, WAL tích tụ có thể làm **đầy 100% ổ đĩa DB và đánh sập toàn bộ hệ thống chính**! (Có thể giới hạn bằng `max_slot_wal_keep_size` từ PG 13+).
+          - **MySQL (`binlog_expire_logs_seconds`) / PG có `max_slot_wal_keep_size`:** Khi connector ngừng lâu hơn thời gian giữ log, tệp log tại offset cũ bị xóa mất; lúc bật lại connector báo lỗi thiếu WAL/binlog và buộc phải **re-snapshot** (hoặc dùng fallback đối soát bù dữ liệu).
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- PostgreSQL: Giám sát độ trễ WAL chưa được slot tiêu thụ & đặt ngưỡng bảo vệ ổ đĩa
+          SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS wal_lag
+          FROM pg_replication_slots;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bắt buộc cài đặt **alert cho `wal_lag` / inactive replication slot** và **heartbeat table (`heartbeat.interval.ms`)** trong Debezium (đặc biệt trên DB ít ghi ở bảng outbox nhưng nhiều ghi ở bảng khác, giúp tiến độ LSN của slot luôn nhích lên thay vì kẹt ở một tệp WAL cũ).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi thay đổi schema bảng outbox, bạn sẽ lập kế hoạch tương thích cho relay polling và connector CDC đang chạy ra sao?"
+        knowledge: "Quản lý thay đổi cấu trúc bảng outbox không gián đoạn (zero-downtime DDL): áp dụng thay đổi tương thích ngược (chỉ thêm cột cho phép NULL hoặc giá trị mặc định), cập nhật cấu hình SMT/ánh xạ của Debezium và câu truy vấn/DTO của polling relay đồng bộ theo thứ tự an toàn trước khi loại bỏ cột cũ, tránh làm gãy connector hoặc bỏ sót trường mới."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mọi thay đổi schema bảng `outbox` phải thực hiện theo **quy trình tương thích ngược nhiều bước (Expand–Contract)** sao cho cả ứng dụng, polling relay và Debezium connector đang chạy không bị gãy giữa chừng khi có dữ liệu cũ và mới đan xen.
+
+          **2. Quy trình nâng cấp schema bảng Outbox không gián đoạn:**
+          - **Bước 1 — Expand (Chỉ thêm cột tương thích):** Chỉ dùng `ALTER TABLE ADD COLUMN ... NULL` (hoặc có `DEFAULT` không viết lại toàn bảng). Không đổi tên, đổi kiểu hoặc xóa trực tiếp cột đang được relay/SMT đọc.
+          - **Bước 2 — Cập nhật Relay / Debezium SMT:** Cập nhật câu query/DTO của polling relay hoặc cấu hình Debezium `table.fields.additional.placement` để đọc an toàn cột mới (chấp nhận giá trị `NULL` cho các dòng cũ còn tồn).
+          - **Bước 3 — Cập nhật Producer:** Bắt đầu ghi giá trị vào cột mới; nếu thay thế cột cũ, ghi song song cả cột cũ và mới trong thời gian chuyển tiếp.
+          - **Bước 4 — Contract:** Chỉ `DROP` cột cũ sau khi toàn bộ node producer, relay/CDC cũ đã tắt và hết dữ liệu cũ cần đọc.
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- ĐÚNG (Zero-downtime): Thêm cột trace_id cho phép NULL trước khi cập nhật SMT/Producer
+          ALTER TABLE outbox_events ADD COLUMN trace_id VARCHAR(64) NULL;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với **PostgreSQL Publication**, nếu tạo `CREATE PUBLICATION pub FOR TABLE outbox_events` rồi sau đó đổi tên/tạo lại bảng (như swap bảng khi migrate lớn), publication và Debezium schema history có thể bị lệch -> cần kiểm tra lại `publication` và test kỹ trên staging trước khi chạy DDL trên bảng outbox.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Giám sát, Tối ưu lưu trữ, Bảo mật và Truy vết"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định cách giám sát độ trễ từ lúc giao dịch commit đến lúc sự kiện thực sự xuất hiện ở broker như thế nào?"
+        knowledge: "Đo lường độ trễ công bố đầu-cuối (publish lag / end-to-end outbox latency): tính hiệu số giữa dấu thời gian tạo bản ghi trong giao dịch (created_at hoặc timestamp log CDC) và thời điểm broker xác nhận nhận thông điệp (published_at/broker append time), theo dõi theo các phân vị (p50, p95, p99) và tuổi của bản ghi chưa gửi lâu nhất (oldest unpublished age)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta đo độ trễ công bố đầu-cuối (`outbox_publish_lag`) bằng hiệu số giữa **thời điểm giao dịch DB ghi nhận (`created_at` / commit timestamp)** và **thời điểm broker xác nhận ACK (`published_at` / broker append timestamp)**, theo dõi liên tục theo phân vị `p50/p95/p99` kết hợp chỉ số **tuổi của bản ghi chưa gửi lâu nhất (`oldest_unpublished_age_seconds`)**.
+
+          **2. Hai góc nhìn đo lường độ trễ bổ trợ nhau:**
+          - **Histogram độ trễ thực tế (`published_at - created_at`):** Đo trên các bản ghi vừa đẩy xong, cho biết hệ thống đang truyền tải nhanh hay chậm ở `p95`, `p99`.
+          - **Gauge tuổi tồn đọng lâu nhất (`now() - MIN(created_at) WHERE published_at IS NULL`):** Rất quan trọng vì nếu relay bị treo hẳn (không có bản ghi nào mới được gửi), histogram sẽ ngừng cập nhật, trong khi chỉ số *oldest unpublished age* vẫn tăng liên tục để kích hoạt cảnh báo ngay lập tức!
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Truy vấn gauge cảnh báo SLA trễ công bố:
+          SELECT COALESCE(EXTRACT(EPOCH FROM (now() - MIN(created_at))), 0) AS oldest_pending_sec
+          FROM outbox_events WHERE published_at IS NULL;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý chênh lệch đồng hồ (clock skew) giữa máy DB (`created_at = now()`) và máy chạy relay (`Instant.now()`); để chính xác, nên cùng lấy mốc thời gian từ đồng hồ DB hoặc dùng chỉ số `brokerAppendTime - sourceTsMs` của Debezium/Kafka.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những số liệu nào cho thấy backlog outbox đang tăng, relay bị kẹt hoặc tốc độ gửi thấp hơn tốc độ tạo sự kiện?"
+        knowledge: "Bộ chỉ số cảnh báo tắc nghẽn ở tầng relay: số lượng bản ghi đang chờ gửi (pending backlog count) tăng đơn điệu, tuổi của bản ghi chưa gửi cũ nhất tăng vượt ngưỡng SLA, tốc độ chèn vào outbox lớn hơn thông lượng xuất bản ra broker, tỷ lệ lỗi/retry tăng vọt hoặc lag vị trí đọc CDC (replication slot / binlog lag) giãn rộng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để phát hiện sớm relay bị kẹt hoặc không theo kịp tốc độ sinh sự kiện, ta theo dõi 4 tín hiệu chính: **`pending_backlog_count` tăng đơn điệu**, **`oldest_unpublished_age` vượt SLA**, **tỷ lệ `insert_rate > publish_rate` kéo dài**, và **CDC replication lag / `dead_count` tăng vọt**.
+
+          **2. Bộ chỉ số (Metrics) giám sát tắc nghẽn Outbox:**
+
+          | Chỉ số | Ý nghĩa chẩn đoán | Hành động khi vượt ngưỡng |
+          |---|---|---|
+          | `outbox_pending_count` | Tổng dòng chưa gửi tăng liên tục | Scale worker/partition hoặc tăng batch size |
+          | `outbox_oldest_pending_age_sec` | Tuổi dòng chờ cũ nhất > SLA (ví dụ > 30s) | Kiểm tra relay bị treo/deadlock hoặc 1 dòng kẹt |
+          | `outbox_insert_rate` vs `publish_rate` | Tốc độ tạo > tốc độ gửi bền vững | Tối ưu batching Kafka (`linger.ms`, compression) |
+          | `cdc_wal_lag_bytes` / `outbox_retry_rate` | CDC connector dừng hoặc lỗi kết nối broker | Kiểm tra Kafka Connect task & sức khỏe broker |
+
+          **3. Ví dụ minh họa:**
+          ```text
+          Cảnh báo cháy chậm: insert_rate = 500 msg/s trong 10 phút, publish_rate = 200 msg/s
+          => backlog tăng +300 msg/s (180.000 dòng tồn đọng sau 10 phút) dù chưa có lỗi exception nào!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh chạy `SELECT COUNT(*)` toàn bảng mỗi 5 giây khi bảng outbox có hàng chục triệu dòng lịch sử; thay vào đó dùng **partial index trên `published_at IS NULL`** (hoặc ước lượng/counter metric tại producer & relay) để query giám sát không gây chậm DB.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lỗi không ghi được outbox với lỗi relay không xuất bản được thông điệp thông qua những tín hiệu nào?"
+        knowledge: "Phân lập lỗi theo hai chặng tách biệt: lỗi ghi outbox gắn trực tiếp với lỗi giao dịch HTTP hoặc nghiệp vụ phía producer (tỷ lệ lỗi 5xx, rollback DB, không có bản ghi mới trong bảng outbox); lỗi xuất bản ở relay biểu hiện qua giao dịch nghiệp vụ vẫn thành công và hàng đợi bảng outbox tăng lên nhưng broker không nhận thông điệp kèm log/metric lỗi kết nối từ relay hoặc CDC."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta khoanh vùng nhanh dựa vào **sự tồn tại của bản ghi trong bảng `outbox` và mã lỗi phía Producer**: nếu nghiệp vụ thất bại/5xx và DB không có dòng outbox mới thì lỗi nằm ở **chặng ghi Producer**, còn nếu giao dịch nghiệp vụ thành công (2xx), bảng outbox tăng dòng mới nhưng broker không có tin thì lỗi nằm ở **chặng Relay/CDC**.
+
+          **2. Bảng phân biệt hai chặng lỗi:**
+
+          | Tín hiệu quan sát | Lỗi không ghi được Outbox (Chặng 1) | Lỗi Relay không xuất bản được (Chặng 2) |
+          |---|---|---|
+          | **API Producer & Giao dịch nghiệp vụ** | Trả `5xx` / Rollback; đơn hàng **không** được lưu | Trả `2xx` bình thường; đơn hàng **đã** được lưu |
+          | **Trạng thái bảng `outbox_events`** | Không có bản ghi mới cho giao dịch lỗi | Có bản ghi `PENDING` tồn đọng tăng dần |
+          | **Log / Metric lỗi** | Lỗi SQL/ORM ở app producer (`ConstraintViolation`, DB timeout) | Lỗi từ Relay/Kafka Connect (`BrokerNotAvailable`, `SerializationException`) |
+
+          **3. Ví dụ minh họa:**
+          ```text
+          Đơn hàng đã lưu (201 Created) + outbox_events có dòng ORD-9 (status=PENDING) + broker trống
+          => Chắc chắn 100% lỗi nằm ở chặng Relay/CDC -> Broker, không phải chặng ghi giao dịch!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trường hợp tinh vi nhất cần cảnh giác ở Chặng 1: API trả `200/201` và lưu bảng `orders` thành công, nhưng bảng `outbox_events` **vẫn không có dòng nào** -> dấu hiệu producer quên gọi ghi outbox hoặc gọi ghi outbox trong một listener `@Async` bị lỗi nuốt mất!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi số bản ghi outbox tăng lên rất lớn, bạn sẽ thiết kế chỉ mục và chiến lược phân vùng để không làm chậm giao dịch nghiệp vụ ra sao?"
+        knowledge: "Tối ưu hiệu năng ghi và quét bảng outbox quy mô lớn: hạn chế số lượng chỉ mục trên bảng outbox để giảm chi phí ghi khi insert, ưu tiên chỉ mục từng phần (partial index) chỉ bao phủ tập bản ghi chưa gửi (khi dùng polling), và áp dụng phân vùng theo thời gian (time-based partitioning) để thả phân vùng cũ nhanh thay vì DELETE hàng loạt gây khóa và phân mảnh bảng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để bảng `outbox` hàng chục triệu dòng không làm chậm giao dịch `INSERT` nghiệp vụ, ta **tối giản số lượng index** (chỉ giữ khóa chính và một **partial index** cực nhỏ cho dòng chưa gửi), đồng thời **phân vùng bảng theo thời gian (Time-based Partitioning)** để thả phân vùng cũ tức thì thay vì chạy `DELETE` hàng loạt.
+
+          **2. Các kỹ thuật tối ưu bảng Outbox chịu tải cao:**
+          - **Hạn chế Index thừa:** Mỗi index phụ trên bảng outbox đều cộng thêm chi phí I/O ghi cho *mọi* giao dịch nghiệp vụ (`orders + outbox`). Không đánh index lên `payload` hay `event_type` nếu không thật sự cần truy vấn.
+          - **Partial Index cho Polling (PostgreSQL):** `CREATE INDEX idx_outbox_pending ON outbox_events(seq_no) WHERE published_at IS NULL;` — index này chỉ chứa vài trăm/nghìn dòng đang chờ phát, kích thước cực nhỏ nằm gọn trong RAM dù bảng lịch sử có hàng chục triệu dòng!
+          - **Time-based Partitioning (`created_at`):** Chia partition theo ngày hoặc tuần; khi hết hạn lưu giữ, dùng `DROP TABLE / DETACH PARTITION` mất vài mili-giây mà không gây khóa bảng, không sinh dead tuples hay bloat cho Autovacuum.
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          -- Partial index chỉ lập chỉ mục cho các dòng chưa gửi (kích thước luôn cực nhỏ):
+          CREATE INDEX idx_outbox_unpublished ON outbox_events (seq_no) WHERE published_at IS NULL;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với PostgreSQL dùng **Debezium CDC**, nếu bật cơ chế `INSERT` rồi `DELETE` ngay trong cùng transaction, bảng luôn rỗng thực sự và không cần partition — nhưng nhớ cấu hình `autovacuum` tích cực hơn để dọn các dead tuples phát sinh liên tục.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn chính sách lưu giữ và dọn bản ghi đã xử lý mà không xóa nhầm sự kiện chưa được công bố như thế nào?"
+        knowledge: "Chính sách dọn dẹp an toàn (safe retention & cleanup): chỉ xóa hoặc lưu trữ (archive) những bản ghi đã xác nhận công bố xong (published_at IS NOT NULL) và vượt qua ngưỡng thời gian giữ tối thiểu (retention window phục vụ điều tra/replay), thực hiện xóa theo lô nhỏ hoặc drop phân vùng đã hoàn tất 100% để tránh tranh chấp khóa với giao dịch đang chạy."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chính sách dọn dẹp an toàn chỉ được phép xóa (hoặc chuyển sang kho lưu trữ lạnh) những bản ghi thỏa mãn **đồng thời hai điều kiện**: **đã công bố xong (`published_at IS NOT NULL`)** và **đã qua thời gian lưu giữ tối thiểu (`published_at < now() - retention`)**, thực hiện bằng `DELETE` lô nhỏ hoặc chỉ `DROP` partition khi đã xác minh 0 dòng `PENDING`/`DEAD`.
+
+          **2. Quy tắc an toàn khi dọn dẹp Outbox:**
+          - **Tuyệt đối không dọn chỉ dựa vào `created_at`:** Nếu chỉ viết `DELETE FROM outbox WHERE created_at < now() - interval '7 days'`, khi relay từng bị kẹt hoặc có bản ghi `DEAD` nằm chờ xử lý quá 7 ngày, job dọn sẽ **xóa mất sự kiện chưa gửi**!
+          - **Xác minh partition sạch trước khi `DROP`:** Trước khi thả một phân vùng cũ theo ngày, kiểm tra bắt buộc `SELECT 1 FROM partition_X WHERE status IN ('PENDING', 'DEAD') LIMIT 1` phải trả về rỗng (chuyển dòng `DEAD` sang bảng DLQ dài hạn trước nếu cần).
+          - **Xóa theo lô nhỏ (Batched Delete):** Nếu không dùng partition, xóa từng lô 1.000–5.000 dòng kèm khoảng nghỉ ngắn (`LIMIT`) để không làm nghẽn I/O hay khóa bảng của giao dịch nghiệp vụ chính.
+
+          **3. Ví dụ minh họa:**
+          ```sql
+          DELETE FROM outbox_events
+          WHERE event_id IN (
+            SELECT event_id FROM outbox_events
+            WHERE published_at IS NOT NULL AND published_at < now() - interval '7 days'
+            LIMIT 2000
+          );
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với **CDC (Debezium)** không ghi cột `published_at`, đừng xóa bản ghi quá sớm khi connector đang bị lag: cần đối chiếu `created_at` nhỏ hơn mốc thời gian LSN mà mọi CDC connector đã xác nhận xử lý xong (hoặc giữ tối thiểu vài ngày).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi cần phát lại một khoảng sự kiện để sửa dữ liệu phía consumer, bạn sẽ ngăn tác động nghiệp vụ bị thực thi trùng ra sao?"
+        knowledge: "Quy trình replay an toàn trên hệ thống sự kiện: phân biệt rõ mục đích replay (khôi phục read model/projection thuần túy hay sửa dữ liệu lõi), kết hợp cơ chế idempotency theo event_id hoặc phiên bản, tắt tạm các consumer gây tác dụng phụ bên ngoài không mong muốn (như gửi email hoặc thanh toán) hoặc gắn cờ ngữ cảnh replay để lọc đích nhận phù hợp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để replay một khoảng sự kiện mà không gây tác dụng phụ trùng lặp (như gửi lại email hay trừ tiền lần hai), ta kết hợp **consumer idempotency (`event_id` / `version`)**, **cô lập đích phát lại (chỉ trỏ tới consumer cần sửa read model hoặc dùng topic/group replay riêng)**, và **gắn cờ `is_replay=true` trong header** để các consumer có tác dụng phụ ngoài chủ động bỏ qua.
+
+          **2. Quy trình 4 bước Replay an toàn trên Production:**
+          - **Bước 1 — Phân loại Replay:**
+            - *Dựng lại Read Model / Projection thuần túy:* Tạo một **Consumer Group mới** (hoặc DB projection mới) đọc lại từ offset/khoảng sự kiện cần dựng, sau đó tráo view sang bản mới mà không đụng vào consumer gửi mail/thanh toán đang chạy.
+            - *Phát lại sự kiện từng bị bỏ sót vào hệ chính:* Nếu consumer chính dùng `processed_events(event_id)`, sự kiện đã chạy thành công trước đó sẽ tự động bị bỏ qua an toàn, chỉ những sự kiện từng sót mới được áp dụng.
+          - **Bước 2 — Chặn tác dụng phụ ngoài:** Gắn header `x-replay: true` (hoặc tắt/filter ở Notification/Payment consumer) để tuyệt đối không gửi lại hàng nghìn email cũ cho khách hàng.
+          - **Bước 3 — Giữ nguyên `event_id` gốc:** Không sinh `event_id` mới khi replay từ outbox trừ phi cố ý xử lý lại một bản ghi đã sửa lỗi hoàn toàn.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          if (Boolean.parseBoolean(headers.get("x-replay"))) {
+              return; // EmailNotificationConsumer bỏ qua sự kiện replay để không spam khách hàng
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy rất nguy hiểm khi replay: nếu bạn sửa lại `ORDER BY` hoặc phát lại toàn bộ lịch sử lên một topic có nhiều consumer group đang hoạt động bình thường, mọi dịch vụ khác đăng ký topic đó đều nhận lại cơn mưa sự kiện cũ — vì vậy phải tách rõ phạm vi consumer chịu ảnh hưởng trước khi bấm replay.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát tính riêng tư của thông tin trong payload và thời hạn lưu dữ liệu sự kiện ở bảng outbox như thế nào?"
+        knowledge: "Bảo vệ dữ liệu nhạy cảm (PII và tuân thủ quyền riêng tư) trong outbox: áp dụng nguyên tắc tối thiểu hóa dữ liệu trong payload (ưu tiên tham chiếu ID hoặc dữ liệu đã che mờ/mã hóa theo khóa riêng cho phép crypto-shredding), kiểm soát quyền truy cập bảng outbox/topic CDC và thiết lập TTL xóa hoặc ẩn danh hóa bản ghi đã công bố theo chính sách lưu giữ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta kiểm soát quyền riêng tư dữ liệu (PII/GDPR) trong outbox bằng ba lớp: **tối thiểu hóa dữ liệu nhạy cảm trong `payload`** (hạn chế CCCD, mật khẩu, thẻ thanh toán), **mã hóa trường nhạy cảm theo khóa từng người dùng (Crypto-shredding)**, và **áp dụng TTL xóa/ẩn danh hóa bảng outbox** sau khi đã phát xong.
+
+          **2. Biện pháp bảo vệ PII trong Outbox & CDC:**
+          - **Data Minimization (Chỉ mang trường tối thiểu):** Thay vì nhét toàn bộ hồ sơ nhạy cảm của khách hàng vào `payload`, chỉ gửi `customerId` và các thuộc tính nghiệp vụ cần thiết cho downstream (những dịch vụ có quyền mới truy vấn qua API nội bộ có kiểm soát truy cập).
+          - **Crypto-shredding (Xóa bằng cách hủy khóa):** Nếu bắt buộc phải phát PII ra sự kiện (và dữ liệu có thể nằm lâu trên Kafka retention), mã hóa các trường PII bằng khóa riêng gắn với `userId`; khi nhận yêu cầu xóa dữ liệu người dùng, chỉ cần xóa khóa giải mã của `userId` đó là toàn bộ payload lịch sử trong outbox và broker trở nên vô nghĩa.
+          - **Kiểm soát quyền & TTL bảng Outbox:** Phân quyền chặt quyền `SELECT` bảng `outbox_events` (chỉ tài khoản relay/CDC được đọc), và dọn sạch bản ghi đã phát theo chính sách TTL ngắn (ví dụ 3–7 ngày).
+
+          **3. Ví dụ minh họa:**
+          ```json
+          // Tránh nhét raw PII không mã hóa vào outbox:
+          { "userId": "U-88", "encryptedEmail": "ENC(key_U88, ...)", "tier": "GOLD" }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất nhiều đội tuân thủ xóa PII ở bảng `users` nhưng **quên mất dữ liệu PII vẫn nằm nguyên trong bảng `outbox_events` và các topic Kafka** — gây vi phạm tuân thủ bảo mật dữ liệu (GDPR/Nghị định bảo vệ dữ liệu cá nhân).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế correlation ID và trace ID thế nào để truy vết từ HTTP request, giao dịch database đến thông điệp broker?"
+        knowledge: "Truyền ngữ cảnh truy vết phân tán (distributed tracing propagation) xuyên ranh giới bất đồng bộ: trích xuất traceparent/trace_id và correlation_id từ yêu cầu đầu vào, lưu vào cột metadata hoặc headers của bản ghi outbox trong cùng giao dịch DB, sau đó relay/CDC chuyển tiếp nguyên vẹn vào header thông điệp broker để consumer nối tiếp cùng một trace liên tục."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để nối liền dấu vết (Distributed Tracing) từ HTTP request -> DB transaction -> Outbox -> Broker -> Consumer, ta trích xuất **`traceparent` (OpenTelemetry/W3C) và `correlation_id`** tại HTTP producer, lưu vào cột **`headers`/`metadata` của bản ghi outbox trong cùng giao dịch**, và để Relay/Debezium chuyển tiếp nguyên vẹn vào **message header** khi đẩy sang broker.
+
+          **2. Chuỗi truyền ngữ cảnh xuyên ranh giới bất đồng bộ:**
+          - **Tại Producer (HTTP -> Outbox):** Lấy `SpanContext` hiện tại (`traceparent` chứa `traceId + producerSpanId`) và `X-Correlation-Id` đặt vào trường `headers` (JSONB/cột riêng) của bản ghi `outbox_events`.
+          - **Tại Relay / Debezium:** Relay (hoặc Debezium `table.fields.additional.placement`) copy nguyên văn `traceparent` và `correlation_id` sang Kafka/RabbitMQ headers; relay có thể tạo thêm 1 child span cho pha "Outbox Publish" liên kết vào cùng `traceId`.
+          - **Tại Consumer:** Trích xuất `traceparent` từ message header làm parent context cho span xử lý của consumer và đưa `correlation_id` vào MDC log -> trên Jaeger/Tempo sẽ hiện trọn vẹn một cây trace liên tục từ request ban đầu tới các service hạ nguồn!
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Producer lưu context vào cột headers của outbox:
+          outbox.setHeader("traceparent", currentSpan.toW3CTraceParent());
+          outbox.setHeader("correlationId", mdc.get("correlationId"));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến: chỉ truyền `correlationId` qua `ThreadLocal`/MDC mà quên lưu xuống bảng `outbox` — vì Relay/CDC chạy ở **tiến trình hoặc luồng hoàn toàn khác** sau khi request HTTP đã kết thúc, ngữ cảnh `ThreadLocal` lúc đó không còn tồn tại!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Trong quá trình triển khai nhiều phiên bản dịch vụ cùng lúc, bạn sẽ kiểm tra khả năng đọc schema sự kiện cũ và mới ra sao?"
+        knowledge: "Tương thích xuôi và ngược khi triển khai cuốn chiếu (rolling/canary deployment): áp dụng quy tắc tiến hóa schema an toàn (chỉ thêm trường tùy chọn, không đổi ngữ nghĩa trường cũ), dùng Schema Registry hoặc contract test kiểm chứng cả consumer phiên bản cũ đọc được sự kiện mới và consumer mới đọc được sự kiện cũ còn tồn đọng trong outbox."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong quá trình rolling/canary deploy khi bản `v1` và `v2` cùng tồn tại (kèm các bản ghi `v1` còn đọng trong outbox), ta áp dụng **quy tắc tiến hóa schema tương thích hai chiều (Full Compatibility)** kết hợp **Schema Registry** và **Contract Test chéo phiên bản (`v1 <-> v2`)**.
+
+          **2. Cơ chế kiểm chứng tương thích xuôi & ngược:**
+          - **Quy tắc sửa schema an toàn:** Chỉ thêm trường mới có giá trị mặc định/optional; không xóa, đổi tên hay đổi kiểu dữ liệu trường đang dùng (nếu cần đổi, dùng chu trình thêm trường mới song song qua 2 đợt deploy).
+          - **Kiểm tra chéo 2 chiều trong CI (Cross-version Contract Test):**
+            1. *Backward compatibility (`Consumer v2` đọc `Event v1` còn tồn trong outbox):* Chạy bộ test cho `Deserializer/Handler v2` đọc mọi fixture JSON/Avro của `v1` để chắc chắn không lỗi thiếu trường mới.
+            2. *Forward compatibility (`Consumer v1` đọc `Event v2` khi `Producer v2` lên trước):* Đảm bảo `Deserializer v1` bật cấu hình bỏ qua trường lạ (`FAIL_ON_UNKNOWN_PROPERTIES = false` với Jackson) để không chết hàng loạt khi gặp trường mới từ `v2`.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Consumer v1 an toàn trước trường mới của Event v2:
+          ObjectMapper mapper = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Luôn **deploy Consumer phiên bản mới (`v2` hỗ trợ đọc cả cũ lẫn mới) TRƯỚC khi deploy Producer `v2`** bắt đầu phát định dạng sự kiện mới — nếu làm ngược lại mà có trường bắt buộc mới, consumer `v1` sẽ ném lỗi deserialize ngay lập tức.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử, Chuyển đổi và Điều tra sự cố Outbox"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng kiểm thử tích hợp chứng minh rằng bản ghi nghiệp vụ và outbox được commit nguyên tử như thế nào?"
+        knowledge: "Thiết kế bài kiểm thử tích hợp nguyên tử tính (atomicity integration test) với DB thật: chạy hai kịch bản đối xứng trong môi trường test—giao dịch thành công xác nhận cả hai bảng cùng có dữ liệu, và kịch bản tiêm lỗi hoặc vi phạm ràng buộc sau khi ghi một bảng xác nhận cả bảng nghiệp vụ lẫn bảng outbox đều trống sau rollback."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chứng minh tính nguyên tử của Outbox trên database thật (ví dụ dùng Testcontainers PostgreSQL/MySQL), ta viết **cặp kiểm thử tích hợp đối xứng**: (1) trường hợp thành công xác nhận cả hai bảng cùng có dữ liệu và (2) trường hợp tiêm lỗi *sau* khi `INSERT` một bảng nhưng *trước* khi commit xác nhận **cả hai bảng đều rỗng** sau rollback.
+
+          **2. Hai kịch bản test bắt buộc trong Testcontainers:**
+          - **Kịch bản Commit thành công:** Gọi `createOrder(...)` -> đọc DB từ một kết nối/giao dịch hoàn toàn mới -> xác nhận `orders` có 1 dòng và `outbox_events` có đúng 1 dòng với `event_id`, `payload` khớp.
+          - **Kịch bản Rollback nguyên tử:** Tiêm lỗi ngay sau khi đã ghi vào `orders` và `outbox_events` (ví dụ `outboxRepo` ghi xong rồi bước cuối cùng hoặc `COMMIT` bị vi phạm constraint/exception) -> xác nhận `COUNT(*) == 0` ở **cả hai bảng**, chứng minh không dùng nhầm `REQUIRES_NEW` hay engine phi giao dịch.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          @Test void shouldRollbackOutboxWhenOrderTransactionFails() {
+              assertThrows(RuntimeException.class, () -> orderService.createOrderAndFailAtEnd("ORD-99"));
+              assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE id='ORD-99'", Integer.class));
+              assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM outbox_events WHERE aggregate_id='ORD-99'", Integer.class));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng `@Transactional` mặc định của Spring Test bọc quanh phương thức test để kiểm chứng rollback thật sự; vì Spring Test tự rollback ở cuối test sẽ che lấp lỗi nếu service bên trong vô tình mở giao dịch `REQUIRES_NEW` tự commit trước! Phải cho service tự quản lý transaction thật và dọn DB sau test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thực hiện fault injection ở thời điểm ngay trước và sau bước publish để kiểm tra không mất sự kiện bằng cách nào?"
+        knowledge: "Kiểm thử tiêm lỗi ranh giới công bố (publish fault injection): mô phỏng sập tiến trình hoặc ngắt kết nối DB/broker ngay trước khi gửi broker (xác minh relay đọc lại và phát thành công khi hồi phục) và ngay sau khi broker ACK nhưng trước khi cập nhật trạng thái DB (xác minh sự kiện không mất và consumer xử lý trùng lặp an toàn)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta chèn test double (Proxy/Interceptor) vào giữa bước gửi broker và bước cập nhật dấu mốc DB của Relay để **tiêm lỗi ở hai thời điểm ranh giới**: ngay *trước* khi broker nhận tin, và ngay *sau* khi broker ACK nhưng *trước* khi cập nhật DB — kiểm chứng 0 sự kiện bị mất và consumer không xử lý trùng.
+
+          **2. Hai ca Fault Injection trọng tâm:**
+          - **Lỗi trước/trong khi gọi Broker (`publish` ném `TimeoutException`):** Relay không được đánh dấu `published_at`; ở chu kỳ chạy lại tiếp theo khi broker phục hồi, sự kiện phải được phát thành công đúng 1 bản ghi tới broker.
+          - **Lỗi sau khi Broker ACK nhưng trước `UPDATE published_at` (giả lập crash):** Broker đã nhận tin lần 1; khi relay hồi phục, relay thấy dòng vẫn `PENDING` và phát lại lần 2 với **cùng `event_id`** -> kiểm chứng tổng số sự kiện tới consumer là 2 bản sao nhưng trạng thái nghiệp vụ đích chỉ biến đổi **đúng 1 lần**.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Proxy BrokerClient: lần gọi 1 cho broker nhận thật rồi ném RuntimeException giả lập crash trước UPDATE DB
+          doAnswer(inv -> { realBroker.send(inv.getArgument(0)); throw new RuntimeException("Crash after ACK!"); })
+              .doCallRealMethod().when(brokerSpy).send(any());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ mock `broker` ném lỗi giả — hãy cho **broker thật (Testcontainers Kafka/RabbitMQ) nhận thông điệp thành công** rồi mới ném ngoại lệ trước lệnh `UPDATE`, như vậy mới kiểm chứng trọn vẹn vòng lặp phát lại qua consumer!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử hai relay đồng thời trên một tập outbox để phát hiện điều kiện tranh chấp và ghi nhận trùng ra sao?"
+        knowledge: "Kiểm thử đồng thời đa worker (concurrency race test): khởi chạy song song nhiều instance relay cùng quét một tập bản ghi outbox chờ phát, dùng rào đồng bộ (barrier/latch) để ép tranh chấp claim/lock, đo đếm số lần xuất bản trên mỗi event_id và xác minh trạng thái cuối tại outbox lẫn đích consumer không bị bỏ sót hoặc hỏng dữ liệu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta khởi tạo **hai hoặc nhiều instance Relay chạy song song trên `ExecutorService`** cùng quét một lô bản ghi `outbox` (ví dụ 200 dòng), dùng **`CountDownLatch` / `CyclicBarrier`** ép chúng xuất phát đồng thời để gây tranh chấp claim/lock, rồi đo số lượng gửi trùng trên mỗi `event_id` và trạng thái cuối tại outbox lẫn consumer.
+
+          **2. Tiêu chí đánh giá trong bài test đa Relay:**
+          - **Không bỏ sót bất kỳ sự kiện nào:** Toàn bộ 200 `event_id` đều phải chuyển sang `PUBLISHED` và có mặt ở consumer.
+          - **Không tranh chấp khóa / Deadlock DB:** Không có ngoại lệ deadlock bất thường khi dùng `FOR UPDATE SKIP LOCKED` hoặc Lease Claim.
+          - **Đo lường tỷ lệ phát trùng tại Broker:** Nếu dùng `SKIP LOCKED` hoặc phân vùng đúng, số lần publish mỗi `event_id` trên broker phải bằng `1` (trừ kịch bản giả lập hết hạn lease); kể cả khi cố tình ép hết hạn lease làm phát trùng, consumer đích vẫn chỉ cập nhật nghiệp vụ đúng 200 lần.
+
+          **3. Ví dụ minh họa:**
+          ```java
+          CyclicBarrier barrier = new CyclicBarrier(2);
+          pool.submit(() -> { barrier.await(); relay1.pollAndPublishAll(); });
+          pool.submit(() -> { barrier.await(); relay2.pollAndPublishAll(); });
+          // Assert: publishedEvents.size() == 200 && consumerProcessedCount == 200
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong test đồng thời, phải bật kết nối DB thực (`PostgreSQL`/`MySQL` Testcontainers) chứ không dùng H2 in-memory vì H2 không hỗ trợ đầy đủ ngữ nghĩa `SKIP LOCKED` và MVCC như PostgreSQL/MySQL thật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác minh thứ tự sự kiện dưới tải cao và nhiều phân vùng broker bằng loại dữ liệu thử nghiệm nào?"
+        knowledge: "Thiết kế tập dữ liệu thử nghiệm thứ tự dưới tải cao: sinh đồng thời nhiều luồng sự kiện trên nhiều aggregate_id khác nhau, mỗi thực thể gắn chuỗi sequence_number tăng liên tục (ví dụ 1..N) gửi qua topic nhiều partition, rồi kiểm tra tại consumer mọi chuỗi theo từng aggregate đều đến đúng thứ tự đơn điệu không bị đảo lộn hay mất bước."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ta tạo tập dữ liệu tổng hợp gồm **nhiều `aggregate_id` chạy song song** (ví dụ 100 aggregate) trên một topic có **nhiều partition**, trong đó mỗi aggregate sinh chuỗi sự kiện đánh số **`sequence_number` liên tục `1, 2, ..., N`**, rồi kiểm tra tại consumer mọi chuỗi nhận được theo từng `aggregate_id` phải giữ nguyên thứ tự tăng liên tiếp `[1, 2, ..., N]`.
+
+          **2. Thiết kế kịch bản kiểm thử thứ tự dưới tải cao:**
+          - **Dữ liệu đầu vào:** 100 luồng ghi đồng thời, mỗi luồng cập nhật 1 `orderId` qua 50 bước phiên bản (`1..50`) -> tổng 5.000 sự kiện xen kẽ nhau ngẫu nhiên trong bảng `outbox_events`.
+          - **Hạ tầng test:** Topic broker cấu hình >= 6 partitions, chạy nhiều Relay worker (hoặc Debezium) và nhiều Consumer instance trong cùng Consumer Group.
+          - **Khẳng định kết quả tại Consumer:** Với mỗi `orderId`, thu thập danh sách `sequence_number` theo thứ tự consumer nhận được (sau khi khử trùng lặp), khẳng định danh sách đó bằng chính xác `[1, 2, ..., 50]` — nếu bất kỳ cặp nào bị đảo (`[1, 3, 2]`), bài test fail ngay!
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Tại Consumer test collector:
+          List<Integer> receivedSeqs = receivedByAggregate.get("ORD-42");
+          assertEquals(IntStream.rangeClosed(1, 50).boxed().toList(), receivedSeqs);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý phân biệt: test này thường giúp phát hiện nhanh hai lỗi ngầm ở production: (1) Relay gửi thiếu `messageKey = aggregate_id` (làm Kafka phân phối Round-Robin sang nhiều partition), hoặc (2) hai worker polling dùng `SKIP LOCKED` lấy hai dòng của cùng một `aggregate_id` rồi gửi đua nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cần chuyển từ polling sang CDC mà hệ thống vẫn đang hoạt động, bạn sẽ xây dựng giai đoạn chuyển tiếp không bỏ sót sự kiện như thế nào?"
+        knowledge: "Kế hoạch chuyển đổi trực tiếp (live migration) từ polling sang CDC: triển khai và hiệu chỉnh connector CDC chạy song song từ một mốc thời gian hoặc bản ghi xác định trước khi tắt polling relay (hoặc tách mốc chuyển giao rõ ràng), đảm bảo vùng chồng lấn thời gian chỉ gây phát trùng nhẹ được consumer idempotent hấp thụ mà không tạo khoảng trống mất sự kiện."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để chuyển sống (zero-downtime) từ Polling sang CDC mà không mất sự kiện nào, ta luôn chọn chiến lược **chồng lấn có kiểm soát (Overlap-before-Cutover)**: bật **CDC chạy song song** từ mốc thời điểm trước khi tắt Polling (hoặc chỉ cho CDC lọc những dòng tạo từ mốc chuyển giao trở đi), dựa vào **idempotent consumer** để hấp thụ vùng sự kiện trùng lặp nhỏ.
+
+          **2. Quy trình chuyển tiếp 4 bước an toàn:**
+          - **Bước 1 — Đảm bảo điều kiện tiên quyết:** Xác nhận bảng outbox dùng `event_id` cố định và tất cả consumer đích đã bật khử trùng lặp theo `event_id`.
+          - **Bước 2 — Triển khai CDC Connector (`snapshot.mode=initial` hoặc từ mốc LSN an toàn):** Để CDC chạy song song với Polling trong một khoảng quan sát ngắn (hoặc cấu hình CDC bỏ qua event `UPDATE published_at`, chỉ phát sự kiện `INSERT`).
+          - **Bước 3 — Đối chiếu sức khỏe CDC:** Kiểm tra connector CDC đẩy đầy đủ sự kiện lên topic đích và `wal_lag` ổn định gần bằng 0.
+          - **Bước 4 — Tắt Polling Relay & Dọn dẹp:** Tắt polling worker (nhớ kiểm tra xử lý nốt mọi dòng tồn đọng trước mốc CDC bắt đầu stream), sau đó mới ngừng cập nhật `published_at` nếu chuyển hoàn toàn sang CDC.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          T0: Polling đang chạy | T1: Bật Debezium CDC (vùng T1..T2 cả hai cùng gửi cùng event_id -> Consumer dedup)
+          T2: Xác nhận CDC ổn định -> Tắt Polling Relay (0 mất mát sự kiện!)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối **không tắt Polling trước rồi mới loay hoay bật CDC với `snapshot.mode=never`**, vì mọi giao dịch ghi vào outbox trong khoảng thời gian chuyển giao ở giữa sẽ bị bỏ sót vĩnh viễn!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá chi phí vận hành của Transactional Outbox so với gọi trực tiếp broker trong trường hợp nghiệp vụ chấp nhận mất sự kiện như thế nào?"
+        knowledge: "Phân tích chi phí-lợi ích kiến trúc (TCO & trade-off): Transactional Outbox phát sinh chi phí bảng lưu trữ phụ, công cụ relay/CDC, giám sát backlog và độ phức tạp triển khai; nếu nghiệp vụ chỉ thu thập dữ liệu chịu mất mát được (như telemetry hoặc thống kê phụ không quan trọng), gọi trực tiếp broker (fire-and-forget/best-effort) đơn giản và tiết kiệm vận hành hơn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Transactional Outbox mang lại độ tin cậy cao nhưng đi kèm **tổng chi phí sở hữu (TCO) đáng kể** (ghi DB tăng gấp đôi ở outbox, vận hành Relay/Debezium, index/partition, cleanup, DLQ, cảnh báo lag); nếu nghiệp vụ chấp nhận mất mát dữ liệu cục bộ (như log hành vi click, telemetry, thông kê phụ), **gửi trực tiếp sang broker (best-effort)** sẽ đơn giản và rẻ hơn rất nhiều.
+
+          **2. Bảng cân nhắc Chi phí - Lợi ích:**
+
+          | Tiêu chí | Transactional Outbox | Gửi trực tiếp (Best-effort / Fire-and-forget) |
+          |---|---|---|
+          | **Độ tin cậy dữ liệu** | Rất cao (không mất sự kiện sau commit) | Có thể mất tin khi mạng đứt hoặc pod crash |
+          | **Chi phí hạ tầng & vận hành** | Cao (bảng phụ, cleanup/partition, Relay/Kafka Connect, WAL slot) | Thấp (chỉ producer client + retry ngắn trong RAM) |
+          | **Tác động lên DB chính** | Tăng gấp đôi thao tác `INSERT` + dung lượng WAL | Không tạo thêm ghi vào DB chính |
+          | **Bài toán phù hợp** | Thanh toán, đơn hàng, tồn kho, sổ cái | Clickstream, view count, metrics/telemetry phụ |
+
+          **3. Ví dụ minh họa:**
+          ```java
+          // Nên dùng Outbox: thanh toán/tạo đơn hàng -> mất sự kiện gây lệch tiền & tồn kho.
+          // Không cần Outbox: gửi sự kiện PageViewed -> dùng Kafka async send fire-and-forget là đủ.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong phỏng vấn System Design, chọn **dùng Outbox chọn lọc** cho các luồng nghiệp vụ quan trọng thay vì áp dụng mù quáng cho mọi event trong hệ thống thể hiện tư duy kiến trúc trưởng thành về chi phí vận hành.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi phát hiện đơn hàng đã lưu nhưng không có sự kiện tương ứng ở hệ thống nhận, bạn sẽ điều tra chuỗi giao dịch, outbox, relay và consumer theo thứ tự nào?"
+        knowledge: "Quy trình khoanh vùng sự cố theo chuỗi nhân quả từ gốc đến ngọn: (1) kiểm tra bảng outbox xem giao dịch tạo đơn có thực sự ghi bản ghi sự kiện không, (2) kiểm tra trạng thái bản ghi, log lỗi hoặc lag của relay/CDC connector xem sự kiện đã ra khỏi DB chưa, (3) xác minh thông điệp có mặt trên topic/partition của broker chưa, và (4) kiểm tra offset, DLQ hoặc logic lọc/dedup của consumer đích."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi điều tra tuần tự từ **nguồn phát sinh tới đích nhận theo 4 chặng nhân quả**: (1) bảng **`outbox_events`** trong DB nguồn -> (2) trạng thái & log của **Relay/Debezium** -> (3) dữ liệu trên **Topic/Partition của Broker** -> (4) offset, DLQ và bảng **`processed_events` tại Consumer**.
+
+          **2. Playbook 4 bước khoanh vùng sự cố:**
+          - **Chặng 1 — DB nguồn (`orders` vs `outbox_events`):** Truy vấn `SELECT * FROM outbox_events WHERE aggregate_id = :orderId`.
+            - *Nếu không có dòng nào:* Lỗi nằm ở **Producer** (quên phát sự kiện, ghi nhầm transaction khác rồi lỗi, hoặc job dọn dẹp đã xóa nhầm).
+          - **Chặng 2 — Relay / CDC Connector:** Kiểm tra cột `status`, `published_at`, `retry_count`, `last_error` (nếu dùng polling) hoặc kiểm tra trạng thái task/SMT/WAL lag của Debezium.
+            - *Nếu dòng vẫn `PENDING` hoặc `DEAD`:* Lỗi nằm ở **Relay -> Broker** (mất kết nối broker, payload quá kích thước, sai cấu hình SMT/topic).
+          - **Chặng 3 — Message Broker:** Dùng CLI/UI kiểm tra trực tiếp topic đích theo `partition` băm từ `orderId` (và tìm theo `event_id` hoặc khoảng thời gian `created_at`).
+            - *Nếu có trên topic:* Sự kiện đã thoát khỏi nguồn thành công; lỗi nằm ở phía nhận.
+          - **Chặng 4 — Consumer đích:** Kiểm tra consumer group lag, log exception khi deserialize/xử lý, kiểm tra bảng DLQ của consumer và bảng `processed_events` xem sự kiện có bị bỏ qua nhầm bởi dedup hoặc điều kiện lọc `event_type` không.
+
+          **3. Ví dụ minh họa:**
+          ```text
+          1. DB outbox có dòng? (Không -> bug Producer) -> (Có, status=DEAD -> bug Relay/Payload)
+          -> (Có, PUBLISHED -> 3. Check Topic Broker -> 4. Check Consumer Lag / Consumer DLQ / processed_events)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi kiểm tra Chặng 1 mà thấy dòng outbox vẫn chưa có, nhưng 1 giây sau kiểm tra lại thì có -> nhớ xem xét **độ trễ replication (Read Replica lag)** nếu bạn lỡ truy vấn điều tra trên DB replica thay vì primary DB!
+        readmeRelated:
+          anchorList: []

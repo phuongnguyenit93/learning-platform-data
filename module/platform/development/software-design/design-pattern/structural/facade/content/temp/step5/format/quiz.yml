@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và phân biệt với Adapter"
+    questions:
+      - index: 0
+        question: "Facade chủ yếu giải quyết khó khăn nào khi sử dụng một phân hệ phức tạp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt mọi module phải kế thừa cùng một lớp cha"
+            explanation: "Sai; Facade dùng cơ chế ủy quyền (composition/delegation) tới các thành phần bên trong, không áp đặt cây kế thừa chung cho các module."
+          - id: B
+            answer: "Thay mọi triển khai nội bộ bằng một class duy nhất"
+            explanation: "Sai; các lớp xử lý trong phân hệ vẫn tồn tại tách biệt, Facade chỉ đóng vai trò lớp bọc điều phối chứ không hợp nhất toàn bộ code thành một lớp."
+          - id: C
+            answer: "Cung cấp API đơn giản cho các thao tác thường dùng"
+            explanation: "Đúng; mục đích chính của Facade là tạo điểm vào gọn nhẹ, che giấu trình tự gọi phức tạp giữa nhiều lớp phân hệ cho các kịch bản phổ biến."
+          - id: D
+            answer: "Buộc client điều khiển từng bước kỹ thuật bên trong"
+            explanation: "Sai; việc bắt client tự gọi tuần tự từng bước kỹ thuật chính là vấn đề coupling mà Facade sinh ra để giảm bớt."
+        correctAnswerId: C
+      - index: 1
+        question: "Một facade đặt hàng cần gọi kho, thanh toán và vận chuyển; nhiệm vụ phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp toàn bộ dữ liệu thành một singleton chung"
+            explanation: "Sai; gom dữ liệu vào singleton dùng chung gây trạng thái toàn cục khó kiểm soát và làm tăng ghép nối thay vì tách biệt trách nhiệm."
+          - id: B
+            answer: "Thay logic xác thực tiền trong payment service"
+            explanation: "Sai; nghiệp vụ xác thực thanh toán thuộc về payment service, nếu đưa vào facade sẽ làm rò rỉ và trùng lặp logic miền."
+          - id: C
+            answer: "Để client tự gọi ba subsystem theo thứ tự"
+            explanation: "Sai; nếu client vẫn phải tự gọi đủ ba phân hệ đúng trình tự thì facade không thực hiện đúng vai trò đơn giản hóa quy trình."
+          - id: D
+            answer: "Điều phối các bước trong quy trình đặt hàng"
+            explanation: "Đúng; facade chỉ nên giữ vai trò điều phối (orchestration) theo đúng thứ tự kiểm tra kho, thanh toán và tạo vận đơn mà không ôm logic chi tiết."
+        correctAnswerId: D
+      - index: 2
+        question: "Sau khi có Facade, client có bắt buộc mất quyền gọi API subsystem không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; facade bắt buộc là lớp con của subsystem"
+            explanation: "Sai; vế đầu đúng nhưng lý do sai vì Facade thường giữ tham chiếu tới các subsystem qua composition chứ không kế thừa chúng."
+          - id: B
+            answer: "Không; client vẫn có quyền truy cập subsystem"
+            explanation: "Đúng; theo mẫu Facade chuẩn, phân hệ vẫn có thể được gọi trực tiếp bởi các client cần tùy biến sâu hoặc tính năng nâng cao."
+          - id: C
+            answer: "Có; phải xóa toàn bộ interface cũ khỏi ứng dụng"
+            explanation: "Sai; xóa interface cũ sẽ làm mất khả năng dùng phân hệ độc lập và phá vỡ những client cần cấu hình chi tiết."
+          - id: D
+            answer: "Có; các subsystem phải biến thành lớp private"
+            explanation: "Sai; Facade không bắt buộc ẩn hoàn toàn khả năng truy cập subsystem (trừ khi kiến trúc module chủ động giới hạn phạm vi đóng gói)."
+        correctAnswerId: B
+      - index: 3
+        question: "Điểm khác biệt chính giữa Facade và Adapter là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Facade chỉ dùng reflection; Adapter dùng kế thừa"
+            explanation: "Sai; cả hai mẫu đều dùng composition và gọi phương thức thông thường, không gắn với reflection hay bắt buộc kế thừa."
+          - id: B
+            answer: "Facade đơn giản hóa; Adapter chuyển interface"
+            explanation: "Đúng; Facade định nghĩa giao diện mới gọn hơn cho cả một phân hệ, còn Adapter chuyển đổi một giao diện có sẵn sang giao diện client kỳ vọng."
+          - id: C
+            answer: "Facade chỉ dùng cho REST; Adapter cho JDBC"
+            explanation: "Sai; cả Facade và Adapter là mẫu thiết kế tổng quát ở mức hướng đối tượng, không bị giới hạn vào giao thức REST hay thư viện JDBC."
+          - id: D
+            answer: "Facade thay đổi thuật toán; Adapter lưu snapshot"
+            explanation: "Sai; thay đổi thuật toán là đặc trưng của Strategy còn lưu snapshot trạng thái là Memento, không phải vai trò của Facade hay Adapter."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Ranh giới thiết kế, giảm phụ thuộc và xử lý lỗi"
+    questions:
+      - index: 0
+        question: "Khi chọn phương thức facade, tiêu chí nào có ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa thao tác theo use case của client"
+            explanation: "Đúng; thiết kế API facade theo use case thực tế giúp gom đúng các bước điều phối cần thiết và giữ giao diện ngắn gọn, dễ hiểu."
+          - id: B
+            answer: "Tạo một method cho mỗi field của mỗi đối tượng"
+            explanation: "Sai; phơi bày từng field qua vô số getter/setter làm facade phình to và biến nó thành lớp trung chuyển dư thừa."
+          - id: C
+            answer: "Gộp tất cả chức năng của hệ thống vào một API"
+            explanation: "Sai; dồn mọi chức năng vào một lớp duy nhất tạo ra God Object, mất tính tách biệt giữa các phân hệ."
+          - id: D
+            answer: "Công khai mọi method private của subsystem"
+            explanation: "Sai; phương thức private là chi tiết cài đặt nội bộ, việc mở hết ra ngoài phá vỡ tính đóng gói và làm client phụ thuộc nặng hơn."
+        correctAnswerId: A
+      - index: 1
+        question: "Nếu một facade dần chứa mọi quy tắc nghiệp vụ độc lập, rủi ro nào tăng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client không cần xử lý lỗi khi gọi API"
+            explanation: "Sai; việc nhồi nhiều quy tắc nghiệp vụ vào facade không làm biến mất các tình huống lỗi nghiệp vụ hay lỗi kỹ thuật mà client cần biết."
+          - id: B
+            answer: "Subsystem tự động trở nên ít phụ thuộc nhau"
+            explanation: "Sai; nhét logic vào facade chỉ chuyển gánh nặng sang lớp facade chứ không tự nhiên tái cấu trúc sự phụ thuộc giữa các subsystem."
+          - id: C
+            answer: "Mọi tác vụ tự chuyển sang bất đồng bộ"
+            explanation: "Sai; cách tổ chức logic trong facade không liên quan đến mô hình thực thi đồng bộ hay bất đồng bộ của hệ thống."
+          - id: D
+            answer: "Thành lớp lớn, khó duy trì và kiểm thử"
+            explanation: "Đúng; khi facade ôm thêm quy tắc nghiệp vụ thay vì chỉ điều phối, nó dễ phình thành God Class có quá nhiều lý do để thay đổi và phức tạp khi unit test."
+        correctAnswerId: D
+      - index: 2
+        question: "Phụ thuộc của client được giảm ra sao khi sử dụng Facade phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client dựa trên API facade, không phải lớp nội bộ"
+            explanation: "Đúng; client chỉ giao tiếp với hợp đồng ổn định của facade nên không bị ảnh hưởng khi các lớp nội bộ của subsystem thay đổi cấu trúc."
+          - id: B
+            answer: "Client phải import mọi class hỗ trợ bên dưới"
+            explanation: "Sai; nếu client vẫn phải import trực tiếp các lớp nội bộ thì lợi ích giảm phụ thuộc (decoupling) của Facade không đạt được."
+          - id: C
+            answer: "Client dùng thẳng cấu trúc DB của subsystem"
+            explanation: "Sai; truy cập trực tiếp schema DB tạo phụ thuộc chặt chẽ vào tầng lưu trữ, đi ngược mục tiêu che chắn của Facade."
+          - id: D
+            answer: "Client tạo thủ công các dependency của facade"
+            explanation: "Sai; bắt client tự khởi tạo toàn bộ dependency bên trong làm lộ chi tiết cấu thành phân hệ ra ngoài."
+        correctAnswerId: A
+      - index: 3
+        question: "Subsystem trả nhiều loại lỗi kỹ thuật; facade nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả stack trace nội bộ như một field nghiệp vụ"
+            explanation: "Sai; trả stack trace làm lộ chi tiết cài đặt nội bộ, gây rủi ro bảo mật và buộc client phải phụ thuộc vào cấu trúc lỗi cấp thấp."
+          - id: B
+            answer: "Tự retry mọi lỗi vô hạn để client không thấy"
+            explanation: "Sai; retry vô hạn với cả lỗi không thể phục hồi (như dữ liệu sai) sẽ gây treo luồng và cạn kiệt tài nguyên."
+          - id: C
+            answer: "Ánh xạ lỗi kỹ thuật sang lỗi facade có ý nghĩa"
+            explanation: "Đúng; chuyển đổi ngoại lệ cấp thấp (như lỗi I/O, lỗi thư viện) sang lỗi mức trừu tượng của facade giúp hợp đồng rõ ràng và giữ nguyên ngữ cảnh cần thiết."
+          - id: D
+            answer: "Nuốt hết exception rồi luôn thông báo thành công"
+            explanation: "Sai; che giấu thất bại bằng kết quả thành công giả tạo khiến hệ thống rơi vào trạng thái sai lệch khó truy vết."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Quản lý tài nguyên, giao dịch, kiểm thử và đóng gói"
+    questions:
+      - index: 0
+        question: "Facade mở tài nguyên rồi chạy nhiều tác vụ; phương án nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để client đóng resource mà facade đã giấu đi"
+            explanation: "Sai; client không nắm giữ trực tiếp tài nguyên nội bộ nên không thể chịu trách nhiệm giải phóng chính xác các resource đó."
+          - id: B
+            answer: "Đóng resource kể cả khi thao tác thất bại"
+            explanation: "Đúng; sử dụng khối dọn dẹp chắc chắn (như try-with-resources hoặc finally) đảm bảo giải phóng kết nối/luồng ngay cả khi xảy ra ngoại lệ."
+          - id: C
+            answer: "Chỉ đóng tài nguyên nếu không có exception"
+            explanation: "Sai; bỏ qua việc đóng khi có exception sẽ gây rò rỉ tài nguyên (resource leak) mỗi khi luồng xử lý gặp lỗi."
+          - id: D
+            answer: "Giữ connection mãi để tránh tạo kết nối mới"
+            explanation: "Sai; giữ kết nối mở vô thời hạn không qua pool quản lý sẽ nhanh chóng làm cạn giới hạn kết nối của hệ thống."
+        correctAnswerId: B
+      - index: 1
+        question: "Một luồng facade gọi hai service có DB riêng; nhận định nào đúng về transaction?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các service tự rollback toàn bộ khi facade lỗi"
+            explanation: "Sai; mỗi service sở hữu transaction cục bộ trên DB riêng nên service đã commit trước đó không tự động rollback khi bước sau lỗi."
+          - id: B
+            answer: "Facade luôn đồng bộ hai database vào một bảng"
+            explanation: "Sai; facade chỉ gọi API điều phối chứ không hợp nhất vật lý dữ liệu của hai database riêng biệt."
+          - id: C
+            answer: "Không có atomic transaction mặc định xuyên service"
+            explanation: "Đúng; khi hai service tách DB, một facade thông thường không tạo ra giao dịch nguyên tử xuyên ranh giới dịch vụ; cần cơ chế bù trừ (như Saga) nếu muốn nhất quán."
+          - id: D
+            answer: "Mọi gọi remote đều chạy chung một JDBC transaction"
+            explanation: "Sai; giao dịch JDBC gắn với một kết nối DB cục bộ, không tự lan truyền qua lời gọi remote tới cơ sở dữ liệu khác."
+        correctAnswerId: C
+      - index: 2
+        question: "Unit test facade điều phối nhiều dependency nên quan sát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên package chính xác của mọi class được gọi"
+            explanation: "Sai; unit test không kiểm tra cấu trúc tên package vì đó là chi tiết tổ chức mã nguồn không phản ánh hành vi đúng hay sai."
+          - id: B
+            answer: "Thời gian JVM tải các thư viện phụ trợ"
+            explanation: "Sai; thời gian classloading phụ thuộc môi trường chạy, không phải đối tượng kiểm chứng logic điều phối của unit test."
+          - id: C
+            answer: "Đầu ra và hành vi cần xác minh của use case"
+            explanation: "Đúng; unit test cho facade (thường dùng test double cho dependency) tập trung vào kết quả trả về, ngoại lệ ánh xạ và sự tương tác đúng với các bước của use case."
+          - id: D
+            answer: "Số dòng code chứa trong từng dependency"
+            explanation: "Sai; kích thước mã nguồn của dependency hoàn toàn không liên quan đến tính đúng đắn của quy trình điều phối trong facade."
+        correctAnswerId: C
+      - index: 3
+        question: "Một facade trả trực tiếp object nội bộ dễ thay đổi của subsystem tạo nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngăn mọi thay đổi trong trạng thái của subsystem"
+            explanation: "Sai; ngược lại, trả trực tiếp đối tượng khả biến (mutable) nội bộ cho phép client vô tình sửa trạng thái bên trong subsystem."
+          - id: B
+            answer: "Làm facade tự biến thành một lớp Adapter"
+            explanation: "Sai; rò rỉ kiểu dữ liệu nội bộ là lỗi phá vỡ tính đóng gói, không biến facade thành Adapter chuyển đổi interface."
+          - id: C
+            answer: "Bảo đảm client không bao giờ cần nâng version"
+            explanation: "Sai; khi object nội bộ đổi cấu trúc hoặc field, mã nguồn client sẽ gãy theo thay vì được giữ ổn định."
+          - id: D
+            answer: "Khiến client bị ràng buộc vào chi tiết triển khai"
+            explanation: "Đúng; lộ mô hình nội bộ qua kiểu trả về làm mất lớp bảo vệ của Facade, khiến mọi thay đổi trong subsystem đều kéo theo sửa đổi ở client."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Tiến hóa hợp đồng, so sánh Mediator, hiệu năng và đánh đổi"
+    questions:
+      - index: 0
+        question: "Khi thêm tính năng mà client cũ vẫn phải chạy, hợp đồng facade nên xử lý sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi ý nghĩa method cũ mà không thông báo"
+            explanation: "Sai; thay đổi ngữ nghĩa ngầm của phương thức cũ gây lỗi âm thầm (silent bug) rất nguy hiểm cho các client đang phụ thuộc vào hành vi cũ."
+          - id: B
+            answer: "Xóa mọi overload cũ sau lần build tiếp theo"
+            explanation: "Sai; xóa đột ngột chữ ký hàm cũ sẽ gây lỗi biên dịch hoặc gãy tương thích ngay lập tức với client hiện hữu."
+          - id: C
+            answer: "Bắt client chỉnh theo mọi thay đổi nội bộ"
+            explanation: "Sai; mục tiêu của Facade là che chắn sự thay đổi bên trong phân hệ chứ không đẩy gánh nặng cập nhật liên tục sang client."
+          - id: D
+            answer: "Giữ tương thích hoặc quản lý phiên bản API"
+            explanation: "Đúng; bổ sung phương thức/overload mới, dùng tham số mặc định hợp lý hoặc đánh dấu deprecated có lộ trình giúp duy trì tương thích ngược."
+        correctAnswerId: D
+      - index: 1
+        question: "Phân biệt Facade và Mediator theo luồng giao tiếp điển hình như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Facade là cửa vào; Mediator điều phối các đối tượng"
+            explanation: "Đúng; Facade cung cấp giao diện đơn giản một chiều từ client vào phân hệ, còn Mediator làm trung tâm điều phối giao tiếp hai chiều giữa các colleague ngang hàng."
+          - id: B
+            answer: "Facade giữ snapshot; Mediator chuyển đổi giao diện"
+            explanation: "Sai; giữ snapshot thuộc về Memento còn chuyển đổi giao diện thuộc về Adapter, không đúng với Facade và Mediator."
+          - id: C
+            answer: "Facade tạo clone; Mediator tối ưu đối tượng dùng chung"
+            explanation: "Sai; tạo bản sao là Prototype và tối ưu chia sẻ trạng thái bất biến là Flyweight."
+          - id: D
+            answer: "Facade điều phối colleagues; Mediator bọc các object"
+            explanation: "Sai; mô tả này bị đảo ngược vai trò khi gán việc điều phối colleagues cho Facade thay vì Mediator."
+        correctAnswerId: A
+      - index: 2
+        question: "Một facade gọi tuần tự nhiều thao tác độc lập và bị chậm, nên đánh giá gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo bước chậm, chỉ song song khi an toàn"
+            explanation: "Đúng; cần đo đạc điểm nghẽn trước và chỉ thực thi song song khi các thao tác thực sự độc lập, đảm bảo thread-safety, timeout và xử lý lỗi đồng bộ."
+          - id: B
+            answer: "Tắt logging và xem như đã xử lý nút thắt"
+            explanation: "Sai; tắt log chỉ làm mất khả năng quan sát hệ thống chứ không giải quyết nút thắt I/O hay xử lý tuần tự tốn thời gian."
+          - id: C
+            answer: "Tăng thread cho mọi lời gọi mà không đo lường"
+            explanation: "Sai; mở nhiều luồng tùy tiện dễ gây tranh chấp tài nguyên, race condition và làm quá tải phân hệ bên dưới."
+          - id: D
+            answer: "Bỏ kiểm tra kết quả để rút ngắn thời gian"
+            explanation: "Sai; bỏ qua bước kiểm tra kết quả đánh đổi tính đúng đắn và an toàn dữ liệu để lấy tốc độ, tạo lỗi nghiêm trọng."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi phân hệ chỉ có một API dễ hiểu, quyết định nào hợp lý về Facade?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn thêm ba lớp facade dù không đơn giản hóa"
+            explanation: "Sai; thêm nhiều lớp bọc thừa thãi chỉ làm tăng độ phức tạp điều hướng và chi phí bảo trì mà không mang lại lợi ích."
+          - id: B
+            answer: "Không cần thêm facade nếu không có giá trị"
+            explanation: "Đúng; mẫu thiết kế chỉ nên áp dụng khi giải quyết được vấn đề thực tế; nếu API vốn đã đơn giản thì thêm facade sẽ tạo boilerplate dư thừa."
+          - id: C
+            answer: "Luôn thay toàn bộ interface bằng một class tĩnh"
+            explanation: "Sai; chuyển sang class tĩnh làm mất tính linh hoạt đa hình, khó mock trong kiểm thử và không liên quan đến mục đích của Facade."
+          - id: D
+            answer: "Bắt buộc chia API hiện tại thành nhiều facade"
+            explanation: "Sai; chia nhỏ một API vốn đã gọn nhẹ thành nhiều facade chỉ gây phân mảnh giao diện không cần thiết."
+        correctAnswerId: B

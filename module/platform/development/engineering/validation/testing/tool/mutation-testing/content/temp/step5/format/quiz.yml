@@ -1,0 +1,300 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý Mutation Testing và Trạng thái Mutant"
+    questions:
+      - index: 0
+        question: "Mutation testing bổ sung điều gì so với chỉ đo line coverage?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra test có phát hiện thay đổi nhỏ trong mã"
+            explanation: "Đúng: Mutation testing chủ động cài các lỗi nhỏ (mutants) vào mã nguồn/bytecode để đo xem các assertion của bộ test có đủ mạnh để phát hiện sai lệch hay không."
+          - id: B
+            answer: "Đếm số dòng mã được thực thi bởi bộ kiểm thử"
+            explanation: "Sai: Đếm số dòng mã được chạy qua chính là line coverage, không đo chất lượng kiểm chứng kết quả."
+          - id: C
+            answer: "Đo thời gian nạp các class trong mỗi lần chạy test"
+            explanation: "Sai: Thời gian nạp class thuộc phân tích hiệu năng JVM hoặc build, không phải mục đích của mutation testing."
+          - id: D
+            answer: "Thống kê số commit mới được tạo từ source code"
+            explanation: "Sai: Thống kê commit là số liệu quản lý phiên bản Git, không đánh giá hiệu lực bộ kiểm thử."
+        correctAnswerId: A
+      - index: 1
+        question: "Một mutant được báo KILLED trong PIT có nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã gốc đã bị xóa khỏi repository sau phân tích"
+            explanation: "Sai: PIT chỉ tạo biến thể bytecode trong bộ nhớ khi chạy kiểm thử, không xóa hay sửa mã gốc trong repository."
+          - id: B
+            answer: "Mutation được compiler bỏ qua vì code không hợp lệ"
+            explanation: "Sai: PIT biến đổi ở mức bytecode JVM hợp lệ; các trường hợp không thể nạp hoặc lỗi khởi tạo không phải là trạng thái `KILLED`."
+          - id: C
+            answer: "Một bài test thất bại khi chạy phiên bản biến đổi"
+            explanation: "Đúng: Khi ít nhất một bài test (chạm tới vùng mã biến đổi) bị fail trên mutant, điều đó chứng tỏ bộ test đã phát hiện được sai lệch nên mutant bị diệt (`KILLED`)."
+          - id: D
+            answer: "Các bài test vẫn pass dù mã đã bị thay đổi"
+            explanation: "Sai: Nếu mọi test vẫn pass trên biến thể đã chạy qua thì mutant đó ở trạng thái `SURVIVED`, không phải `KILLED`."
+        correctAnswerId: C
+      - index: 2
+        question: "Một mutant ở trạng thái SURVIVED thường cho thấy điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi bài test liên quan đều đã được skip có chủ ý"
+            explanation: "Sai: Nếu không có test nào chạy qua dòng mã đó, PIT sẽ báo `NO_COVERAGE` chứ không phải `SURVIVED`."
+          - id: B
+            answer: "Mutant được xóa khỏi lần chạy trước khi test bắt đầu"
+            explanation: "Sai: Trạng thái `SURVIVED` có nghĩa là PIT đã chạy các test phủ tới vị trí mutant nhưng không test nào thất bại."
+          - id: C
+            answer: "Các bài test chạy nhưng không phát hiện biến đổi đó"
+            explanation: "Đúng: Dòng mã biến đổi có được thực thi bởi bộ test, nhưng assertion hoặc dữ liệu đầu vào chưa đủ chặt để bắt sự thay đổi hành vi (hoặc đó là equivalent mutant)."
+          - id: D
+            answer: "Mutant chắc chắn tương đương với logic nghiệp vụ gốc"
+            explanation: "Sai: Phần lớn mutant sống sót bắt nguồn từ test thiếu ca biên hoặc assertion yếu; cần phân tích trước khi kết luận là equivalent mutant."
+        correctAnswerId: C
+      - index: 3
+        question: "PIT báo NO_COVERAGE cho một mutant; diễn giải nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Test đã chạy và xác nhận mutant tương đương"
+            explanation: "Sai: Không có bài test nào chạy tới dòng mã đó thì chưa thể kiểm tra hay kết luận về tính tương đương."
+          - id: B
+            answer: "Không bài test nào chạm tới vùng mã bị biến đổi"
+            explanation: "Đúng: `NO_COVERAGE` nghĩa là dữ liệu coverage ban đầu của PIT không ghi nhận test nào đi qua chỉ thị bytecode chứa mutant nên mutant mặc nhiên sống sót."
+          - id: C
+            answer: "Một test đã fail và mutant bị diệt bởi assertion"
+            explanation: "Sai: Trường hợp test fail và diệt mutant được PIT ghi nhận là `KILLED`."
+          - id: D
+            answer: "Không có class Java nào trong dự án được build"
+            explanation: "Sai: PIT chỉ chạy trên bytecode đã biên dịch; nếu dự án chưa build được thì PIT không thực thi phân tích được từng mutant."
+        correctAnswerId: B
+
+  - groupID: 2
+    groupName: "Cơ chế PIT, Phân tích Mutant sống và Mutant tương đương"
+    questions:
+      - index: 0
+        question: "Một mutant đổi `amount >= limit` thành `amount > limit`; đầu vào nào phân biệt được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`amount = limit - 1` ở phía dưới ranh giới"
+            explanation: "Sai: Với `amount = limit - 1`, cả `amount >= limit` và `amount > limit` đều cho kết quả `false`, nên không phân biệt được mutant."
+          - id: B
+            answer: "`amount = limit + 2` ở phía trên ranh giới"
+            explanation: "Sai: Với `amount = limit + 2`, cả hai biểu thức đều trả về `true`, nên test dùng giá trị này vẫn pass trên mutant."
+          - id: C
+            answer: "`amount = limit + 1` ở phía trên ranh giới"
+            explanation: "Sai: Với `amount = limit + 1`, cả `>=` và `>` đều cho kết quả `true`, khiến mutant tiếp tục sống sót."
+          - id: D
+            answer: "`amount = limit` đúng bằng mốc so sánh"
+            explanation: "Đúng: Tại đúng ranh giới `amount == limit`, mã gốc (`>=`) cho `true` còn mutant (`>`) cho `false`, giúp ca biên này tiêu diệt mutant (`ConditionalsBoundaryMutator`)."
+        correctAnswerId: D
+      - index: 1
+        question: "Line coverage không đổi nhưng mutation score tăng; cải tiến nào có thể tạo ra điều đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Assertion mạnh hơn trên các đường chạy đã có"
+            explanation: "Đúng: Khi bổ sung assertion kiểm tra giá trị trả về, ngoại lệ hoặc tương tác chính xác hơn trên nhánh vốn đã chạy qua, số dòng phủ giữ nguyên nhưng nhiều mutant bị diệt hơn."
+          - id: B
+            answer: "Tăng timeout cho toàn bộ lệnh build project"
+            explanation: "Sai: Tăng timeout build không cải thiện khả năng phát hiện sai lệch logic của các assertion."
+          - id: C
+            answer: "Thêm lời gọi method nhưng không có assertion nào"
+            explanation: "Sai: Chỉ gọi hàm không kiểm tra kết quả có thể tăng coverage nhưng không giúp diệt thêm mutant ở các biểu thức đã phủ."
+          - id: D
+            answer: "Đổi tên phương thức test trong source Java"
+            explanation: "Sai: Tên phương thức test không làm thay đổi logic thực thi hay các điều kiện kiểm chứng trong bài test."
+        correctAnswerId: A
+      - index: 2
+        question: "Mutant tương đương (equivalent mutant) có đặc tính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần retry là mọi test đều diệt được nó"
+            explanation: "Sai: Nếu hành vi quan sát là giống hệt mã gốc với mọi đầu vào hợp lệ thì chạy lại bao nhiêu lần test vẫn sẽ pass."
+          - id: B
+            answer: "Không có input hợp lệ phân biệt hành vi của nó"
+            explanation: "Đúng: Equivalent mutant có cú pháp/bytecode khác mã gốc nhưng ngữ nghĩa đầu ra và tác dụng phụ giống hệt với mọi input hợp lệ, nên không thể viết test diệt nó."
+          - id: C
+            answer: "Luôn nằm trong code chưa từng được test thực thi"
+            explanation: "Sai: Code chưa được test chạm tới là `NO_COVERAGE`, còn equivalent mutant vẫn giữ nguyên hành vi ngay cả khi được thực thi qua."
+          - id: D
+            answer: "Được tạo bằng thao tác xóa toàn bộ thân method"
+            explanation: "Sai: Xóa toàn bộ thân method tạo ra thay đổi hành vi rõ rệt (trừ hàm vốn rỗng), không phải đặc trưng chung của mutant tương đương."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi chạy PIT trên mã Java, thay đổi mutation được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa migration DB trước khi chạy mọi unit test"
+            explanation: "Sai: PIT biến đổi các phép toán/luồng điều khiển trong bytecode Java, không chỉnh sửa script migration cơ sở dữ liệu."
+          - id: B
+            answer: "Cập nhật dependency để ứng dụng chạy phiên bản mới"
+            explanation: "Sai: PIT không nâng cấp phiên bản thư viện của dự án."
+          - id: C
+            answer: "Ghi đè source chính rồi commit kết quả biến thể"
+            explanation: "Sai: PIT tuyệt đối không sửa file `.java` nguồn hay commit biến thể vào Git."
+          - id: D
+            answer: "Dùng biến thể mã khi chạy test, giữ source gốc"
+            explanation: "Đúng: PIT thao tác trực tiếp trên bytecode trong quá trình thực thi kiểm thử (trong bộ nhớ/JVM con), giữ nguyên hoàn toàn mã nguồn gốc."
+        correctAnswerId: D
+      - index: 4
+        question: "Mutant còn sống tại nhánh xử lý exception; bước đánh giá đầu tiên nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua mọi mutant liên quan đến xử lý exception"
+            explanation: "Sai: Bỏ qua hàng loạt dễ để lọt các nhánh xử lý lỗi quan trọng chưa từng được test kiểm tra."
+          - id: B
+            answer: "Xóa toàn bộ nhánh xử lý lỗi khỏi source chính"
+            explanation: "Sai: Xóa nhánh xử lý lỗi có thể phá hỏng tính an toàn và hợp đồng báo lỗi của ứng dụng."
+          - id: C
+            answer: "Rà ca lỗi và assertion có phân biệt hành vi"
+            explanation: "Đúng: Trước tiên cần kiểm tra xem đã có negative test kích hoạt đúng ngoại lệ và assert loại lỗi/message hay chưa, hoặc nhánh đó có là mã chết không."
+          - id: D
+            answer: "Tăng mutation threshold để loại cảnh báo trên CI"
+            explanation: "Sai: Tăng ngưỡng gate càng khiến build fail chứ không giải thích hay xử lý được mutant còn sống."
+        correctAnswerId: C
+      - index: 5
+        question: "Một mutation đổi phép cộng thành phép trừ nhưng test vẫn pass, điều gì đáng kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng import Java trong lớp được kiểm tra"
+            explanation: "Sai: Số lượng câu lệnh `import` không liên quan đến việc test có bắt được sai lệch phép toán số học hay không."
+          - id: B
+            answer: "Việc Gradle có dùng cùng phiên bản formatter"
+            explanation: "Sai: Công cụ định dạng mã nguồn không ảnh hưởng tới kết quả tính toán của phép cộng hay phép trừ."
+          - id: C
+            answer: "Độ dài tên method chứa phép tính vừa thay đổi"
+            explanation: "Sai: Độ dài tên phương thức không tác động tới hành vi kiểm chứng của bộ test."
+          - id: D
+            answer: "Kiểm tra assertion có phát hiện kết quả sai"
+            explanation: "Đúng: Nếu đổi `+` thành `-` mà test vẫn pass (ví dụ do dùng đầu vào `0` khiến `x + 0 == x - 0`, hoặc thiếu assertion giá trị tính toán), cần bổ sung đầu vào khác 0 và assertion chặt hơn."
+        correctAnswerId: D
+
+  - groupID: 3
+    groupName: "Chất lượng kiểm thử, Quản trị cấu hình PIT và Tích hợp CI"
+    questions:
+      - index: 0
+        question: "Test không ổn định khiến kết quả mutation dao động; hướng xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ổn định test trước khi đánh giá điểm mutation"
+            explanation: "Đúng: PIT yêu cầu mọi test phải xanh và tất định trước khi chạy mutation; nếu suite gốc bị flaky, mutant có thể bị đánh dấu `KILLED` giả hoặc `TIMED_OUT` sai lệch."
+          - id: B
+            answer: "Bỏ mọi assertion chậm để các test luôn pass"
+            explanation: "Sai: Xóa assertion làm bộ test yếu đi và khiến mutation score sụt giảm vì không còn phát hiện được lỗi."
+          - id: C
+            answer: "Dùng random seed mới mỗi lần chạy để phủ rộng"
+            explanation: "Sai: Dữ liệu ngẫu nhiên không cố định seed làm kết quả mutation testing càng khó tái lập."
+          - id: D
+            answer: "Chỉ tăng số mutant được tạo ở cùng một vị trí"
+            explanation: "Sai: Tăng số lượng mutant không giải quyết được tính bất ổn (flakiness) của bộ test nền."
+        correctAnswerId: A
+      - index: 1
+        question: "Đưa mutation score vào quality gate CI, tiêu chí nào giúp áp dụng thực tế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ngưỡng theo baseline và tăng dần"
+            explanation: "Đúng: Đo điểm nền hiện tại theo từng module trọng yếu, chặn tụt hạng trên PR mới và nâng ngưỡng dần theo lộ trình giúp áp dụng bền vững."
+          - id: B
+            answer: "Chỉ so score giữa các dự án với ngôn ngữ khác"
+            explanation: "Sai: Mỗi ngôn ngữ và tập mutator khác nhau cho phân bố điểm khác nhau, không phù hợp làm ngưỡng gate trực tiếp."
+          - id: C
+            answer: "Áp ngưỡng tuyệt đối 100% cho mọi module ngay"
+            explanation: "Sai: Do tồn tại equivalent mutant và mã hạ tầng/boilerplate, ép 100% toàn cục ngay lập tức gây tắc nghẽn CI không thực tế."
+          - id: D
+            answer: "Bỏ toàn bộ unit test khi score vượt một mức"
+            explanation: "Sai: Unit test là lưới bảo vệ chạy thường xuyên khi phát triển; không thể xóa bỏ chúng chỉ vì từng đạt mutation score cao."
+        correctAnswerId: A
+      - index: 2
+        question: "PIT làm pipeline PR chậm; tối ưu phạm vi nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ bỏ tất cả mutation test khỏi mọi pipeline"
+            explanation: "Sai: Loại bỏ hoàn toàn khiến nhóm mất công cụ phát hiện assertion yếu và lỗ hổng biên trong bộ test."
+          - id: B
+            answer: "Ưu tiên mã thay đổi, chạy phạm vi rộng định kỳ"
+            explanation: "Đúng: Trên PR chỉ chạy PIT cho các lớp/module vừa sửa (hoặc dùng tính năng history/SCM filter của PIT), còn toàn bộ codebase chạy theo lịch nightly hoặc trước release."
+          - id: C
+            answer: "Vô hiệu hóa unit test để dành thời gian cho PIT"
+            explanation: "Sai: PIT phụ thuộc chính bộ unit test để thực thi kiểm tra các mutant; tắt unit test sẽ khiến PIT vô tác dụng."
+          - id: D
+            answer: "Chỉ chạy PIT trên class không có test nào"
+            explanation: "Sai: Chạy trên class không có test chỉ tạo ra toàn `NO_COVERAGE`, tốn thời gian mà không đánh giá được chất lượng test hiện hữu."
+        correctAnswerId: B
+      - index: 3
+        question: "Code sinh tự động gây nhiều mutation không hữu ích; nên quản trị ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa mọi test liên quan đến phần code được sinh"
+            explanation: "Sai: Xóa test có thể làm mất kiểm chứng cho các luồng tích hợp sử dụng lớp được sinh đó."
+          - id: B
+            answer: "Thay các file sinh thành biến toàn cục không đổi"
+            explanation: "Sai: Code sinh tự động (như MapStruct, Protobuf, Lombok) phục vụ cấu trúc dữ liệu/ánh xạ, không thể thay bằng biến toàn cục."
+          - id: C
+            answer: "Giới hạn vùng mã sinh và ghi rõ lý do loại trừ"
+            explanation: "Đúng: Cấu hình `excludedClasses`/`excludedMethods` (hoặc annotation loại trừ) đúng phạm vi mã sinh tự động và tài liệu hóa lý do để không làm nhiễu chỉ số nhưng vẫn giữ minh bạch."
+          - id: D
+            answer: "Chấp nhận mọi mutant trong mã sinh là lỗi thực"
+            explanation: "Sai: Đưa toàn bộ boilerplate tự sinh vào tính điểm tạo nhiễu lớn và làm nhóm tốn công điều tra những điểm không có giá trị nghiệp vụ."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao chỉ assert kết quả không null có thể để nhiều mutant sống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi test assertion đều bị bỏ qua khi chạy PIT"
+            explanation: "Sai: PIT thực thi toàn bộ assertion của các bài test; mutant sống là do assertion đó vẫn pass trước giá trị sai."
+          - id: B
+            answer: "Kết quả không null tự động xác nhận logic đúng"
+            explanation: "Sai: Một đối tượng khác null hoàn toàn có thể chứa số tiền sai, trạng thái sai hoặc danh sách rỗng."
+          - id: C
+            answer: "PIT chỉ thay đổi tên field, không đụng biểu thức"
+            explanation: "Sai: PIT biến đổi các toán tử số học, điều kiện rẽ nhánh, giá trị trả về (như trả về chuỗi rỗng, list rỗng hoặc 0 thay vì giá trị tính đúng)."
+          - id: D
+            answer: "Assertion quá yếu để nhận ra giá trị sai cụ thể"
+            explanation: "Đúng: Nếu mutant trả về một đối tượng mặc định/sai giá trị nhưng vẫn khác `null`, assertion `assertNotNull` sẽ tiếp tục pass và bỏ lọt mutant."
+        correctAnswerId: D
+      - index: 5
+        question: "Để so sánh mutation score qua hai lần cải tiến, cần giữ nhất quán điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số lượng developer đã tham gia review PR"
+            explanation: "Sai: Số người review PR không tác động tới cách PIT sinh và đo tỷ lệ mutant bị diệt."
+          - id: B
+            answer: "Giữ cùng phạm vi mã, mutator và bộ test"
+            explanation: "Đúng: Thay đổi tập mutator (ví dụ từ `DEFAULTS` sang `STRONGER`), `targetClasses` hay bộ lọc test sẽ làm mẫu số mutant đổi, khiến việc so sánh điểm giữa hai lần bị lệch."
+          - id: C
+            answer: "Chỉ thời điểm chạy và tên máy CI được chọn"
+            explanation: "Sai: Thời điểm chạy hay tên runner không thay đổi định nghĩa phép đo nếu cấu hình PIT giống nhau."
+          - id: D
+            answer: "Danh sách commit được tạo cùng ngày phát hành"
+            explanation: "Sai: Danh sách commit trong ngày không quy định tập mutator hay phạm vi lớp được PIT phân tích."
+        correctAnswerId: B

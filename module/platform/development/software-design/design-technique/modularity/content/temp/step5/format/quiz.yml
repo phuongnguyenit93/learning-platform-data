@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Cohesion, Coupling, Ranh giới và Port/Adapter"
+    questions:
+      - index: 0
+        question: "Khi phân chia ứng dụng thành module, tiêu chí nào giúp ranh giới phản ánh trách nhiệm rõ ràng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gom các lớp theo độ dài của tên package"
+            explanation: "Sai. Độ dài tên package không mang ý nghĩa kiến trúc hay ranh giới nghiệp vụ để làm cơ sở tách module."
+          - id: "B"
+            answer: "Gom chức năng cùng năng lực nghiệp vụ và quy tắc"
+            explanation: "Đúng. Gom nhóm theo năng lực nghiệp vụ và tập quy tắc thay đổi cùng nhau tạo ranh giới rõ ràng, tăng tính gắn kết nội tại và giảm phụ thuộc chéo."
+          - id: "C"
+            answer: "Tách một module mới cho từng phương thức Java"
+            explanation: "Sai. Tách một module cho từng phương thức gây phân mảnh cực độ và làm phình chi phí kết nối giữa các module."
+          - id: "D"
+            answer: "Gom tất cả lớp có cùng annotation trong một module"
+            explanation: "Sai. Các lớp dùng cùng annotation (như @Service hay @Entity) thường thuộc nhiều miền nghiệp vụ khác nhau, gom chung dễ tạo phụ thuộc rối rắm."
+        correctAnswerId: "B"
+      - index: 1
+        question: "High cohesion trong module thể hiện qua đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Module import nhiều dependency từ các phần khác"
+            explanation: "Sai. Việc import nhiều dependency từ bên ngoài phản ánh mức độ phụ thuộc vào nơi khác chứ không chứng tỏ nội bộ module gắn kết cao."
+          - id: "B"
+            answer: "Module chứa các phần không liên quan để tái dùng"
+            explanation: "Sai. Gom các thành phần không liên quan vào một module (như utils khổng lồ) là dấu hiệu low cohesion."
+          - id: "C"
+            answer: "Module có nhiều public class nhất trong hệ thống"
+            explanation: "Sai. Có nhiều public class chỉ làm bề mặt API phình to, không đồng nghĩa các phần tử bên trong phục vụ chung một mục đích."
+          - id: "D"
+            answer: "Các phần cùng phục vụ một trách nhiệm chính"
+            explanation: "Đúng. High cohesion nghĩa là các thành phần bên trong module liên kết chặt chẽ về ngữ nghĩa và cùng phục vụ một trách nhiệm nghiệp vụ rõ ràng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Low coupling giữa các module thường có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các module có thể trực tiếp sửa state private của nhau"
+            explanation: "Sai. Sửa trực tiếp state private của module khác phá vỡ đóng gói và tạo coupling cực mạnh."
+          - id: "B"
+            answer: "Mọi module đều truy cập chung một schema dữ liệu"
+            explanation: "Sai. Truy cập chung trực tiếp một schema dữ liệu khiến mọi module bị trói buộc vào thay đổi bảng và cột của nhau."
+          - id: "C"
+            answer: "Ít phụ thuộc vào chi tiết nội bộ module khác"
+            explanation: "Đúng. Low coupling thể hiện ở việc các module chỉ giao tiếp qua hợp đồng công khai tối thiểu, ít biết và ít bị ảnh hưởng bởi chi tiết nội bộ của nhau."
+          - id: "D"
+            answer: "Các module phải có cùng số lớp để dễ build"
+            explanation: "Sai. Số lượng lớp đồng đều giữa các module không liên quan tới mức độ phụ thuộc và tác động dây chuyền."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một module thanh toán muốn giấu cách gọi ngân hàng cụ thể; nên công khai phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ HTTP client và API key trong package"
+            explanation: "Sai. Công khai HTTP client và API key làm lộ bí mật tích hợp và buộc consumer phụ thuộc vào giao thức ngân hàng."
+          - id: "B"
+            answer: "Các lớp implementation để mọi module tự tạo"
+            explanation: "Sai. Công khai các lớp cài đặt để nơi ngoài tự khởi tạo khiến khi đổi ngân hàng hoặc SDK sẽ phải sửa mọi consumer."
+          - id: "C"
+            answer: "Mọi method nội bộ để consumer có nhiều lựa chọn"
+            explanation: "Sai. Xuất mọi method nội bộ làm phình bề mặt API và khiến consumer dễ bám vào chi tiết dễ thay đổi."
+          - id: "D"
+            answer: "Hợp đồng nghiệp vụ ổn định cho consumer dùng"
+            explanation: "Đúng. Chỉ công khai hợp đồng nghiệp vụ ổn định (interface/DTO thanh toán), còn chi tiết gọi HTTP/SDK ngân hàng giữ ở tầng nội bộ không xuất ra ngoài."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Tại sao phụ thuộc vòng giữa module A và B gây khó khăn cho hệ thống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vòng phụ thuộc luôn làm ứng dụng chậm gấp đôi"
+            explanation: "Sai. Phụ thuộc vòng là vấn đề kiến trúc ở thời điểm biên dịch và bảo trì, không đồng nghĩa tốc độ thực thi runtime chậm gấp đôi."
+          - id: "B"
+            answer: "Compiler Java không bao giờ hỗ trợ nhiều module"
+            explanation: "Sai. Trình biên dịch và công cụ build Java hoàn toàn hỗ trợ đa module miễn là đồ thị phụ thuộc không có chu trình (DAG)."
+          - id: "C"
+            answer: "Khó build và đổi module độc lập khi nối vòng"
+            explanation: "Đúng. Khi A và B phụ thuộc vòng, không thể biên dịch, kiểm thử hoặc phát hành từng module độc lập, và thay đổi ở một bên dễ dội ngược sang bên kia."
+          - id: "D"
+            answer: "Mọi vòng phụ thuộc đều buộc chia một JVM thread"
+            explanation: "Sai. Phụ thuộc vòng giữa module không ép hệ thống phải dùng một JVM thread duy nhất."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Module domain cần dữ liệu từ lưu trữ nhưng không muốn phụ thuộc adapter SQL; hướng thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho domain import trực tiếp repository JDBC cụ thể"
+            explanation: "Sai. Cho domain import trực tiếp repository JDBC cụ thể kéo chi tiết hạ tầng SQL vào lõi nghiệp vụ."
+          - id: "B"
+            answer: "Domain khai báo port, hạ tầng thực thi qua adapter"
+            explanation: "Đúng. Áp dụng mô hình Ports & Adapters (Dependency Inversion): module domain định nghĩa interface port, còn module hạ tầng triển khai port đó qua adapter SQL."
+          - id: "C"
+            answer: "Đưa toàn bộ truy vấn SQL vào class nghiệp vụ domain"
+            explanation: "Sai. Viết truy vấn SQL ngay trong lớp domain làm lẫn lộn logic nghiệp vụ với hạ tầng lưu trữ."
+          - id: "D"
+            answer: "Cho cả hai module cùng tham chiếu package của nhau"
+            explanation: "Sai. Cho hai module tham chiếu chéo tạo phụ thuộc vòng và vẫn không tách được domain khỏi chi tiết SQL."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "JPMS (Java Module System) và Ranh giới trong Spring"
+    questions:
+      - index: 0
+        question: "Trong JPMS, directive nào dùng để công khai package cho module khác truy cập thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "opens package cho phép gọi public type lúc compile"
+            explanation: "Sai. Directive opens chỉ mở quyền deep reflection tại runtime, không cho phép module khác truy cập kiểu public ở compile-time."
+          - id: "B"
+            answer: "requires package để mở lớp private cho module khác"
+            explanation: "Sai. Directive requires khai báo sự phụ thuộc đọc một module khác, không mở quyền truy cập private."
+          - id: "C"
+            answer: "exports package để công khai các public type"
+            explanation: "Đúng. Trong module-info.java, exports <package> công khai các kiểu public (và protected) của package đó cho các module đọc nó ở cả compile-time và runtime."
+          - id: "D"
+            answer: "uses package để xuất toàn bộ type qua module path"
+            explanation: "Sai. Directive uses khai báo một service interface mà module tiêu thụ qua ServiceLoader, không dùng để xuất package thông thường."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong module Java có `requires com.example.core;`, ý nghĩa chính của khai báo là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cung cấp implementation service cho module khác"
+            explanation: "Sai. Khai báo cung cấp service implementation dùng directive provides ... with, không phải requires."
+          - id: "B"
+            answer: "Mở mọi package nội bộ để reflection tùy ý"
+            explanation: "Sai. Directive requires không tự mở quyền deep reflection vào package nội bộ của bất kỳ module nào."
+          - id: "C"
+            answer: "Tự tạo instance của mọi public class trong core"
+            explanation: "Sai. Khai báo requires chỉ thiết lập quan hệ phụ thuộc ở cấp module, không tự động khởi tạo các đối tượng trong core."
+          - id: "D"
+            answer: "Cho phép module đọc module com.example.core"
+            explanation: "Đúng. requires com.example.core cho phép module hiện tại đọc (read) module com.example.core và truy cập các package mà core đã exports."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một framework cần reflection vào package domain nhưng không cần xuất API compile-time; directive JPMS nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "opens package theo phạm vi reflection cần thiết"
+            explanation: "Đúng. Directive opens (hoặc opens ... to <framework>) cho phép framework thực hiện deep reflection vào các thành phần của package tại runtime mà không export package đó ra compile-time."
+          - id: "B"
+            answer: "exports package để mọi private field đều truy cập được"
+            explanation: "Sai. Directive exports mở API compile-time cho public type nhưng không cấp quyền deep reflection vào private field như opens."
+          - id: "C"
+            answer: "requires transitive package để mở toàn bộ lớp private"
+            explanation: "Sai. Directive requires transitive chuyển tiếp quyền đọc một module khác cho consumer, không phải cơ chế mở quyền reflection cho package nội bộ."
+          - id: "D"
+            answer: "provides package để tự động cấp quyền reflection"
+            explanation: "Sai. Directive provides khai báo cài đặt cho ServiceLoader, không cấp quyền reflection vào package domain."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong JPMS, `requires transitive M;` có tác động gì cho module phụ thuộc module hiện tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Module đọc module hiện tại cũng đọc được M"
+            explanation: "Đúng. Theo cơ chế implied readability, bất kỳ module nào khai báo requires module hiện tại cũng tự động đọc được module M (rất hữu ích khi API của module hiện tại trả về hoặc nhận kiểu từ M)."
+          - id: "B"
+            answer: "Chỉ cho phép phản xạ tới các trường private của M"
+            explanation: "Sai. requires transitive liên quan tới khả năng đọc (readability) các package được exports của M, không mở quyền reflection tới trường private."
+          - id: "C"
+            answer: "Tự nhân bản toàn bộ package của M vào module hiện tại"
+            explanation: "Sai. JPMS không sao chép hay nhân bản bytecode package của M vào module hiện tại."
+          - id: "D"
+            answer: "Tự chuyển mọi dependency của M sang runtime-only"
+            explanation: "Sai. requires transitive áp dụng ở cả compile-time lẫn runtime cho consumer chứ không đổi dependency thành runtime-only."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để tích hợp service provider qua JPMS ServiceLoader, cách khai báo nào thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer khai báo provides; provider khai báo opens"
+            explanation: "Sai. Khai báo bị ngược vai trò: consumer cần khai báo uses và provider cần khai báo provides ... with chứ không dùng opens."
+          - id: "B"
+            answer: "Consumer dùng uses, provider dùng provides ... with"
+            explanation: "Đúng. Module tiêu thụ khai báo uses <ServiceInterface>; còn module cung cấp khai báo provides <ServiceInterface> with <ImplementationClass>; để ServiceLoader tìm và nạp cài đặt."
+          - id: "C"
+            answer: "Cả hai module chỉ cần khai báo exports cùng package"
+            explanation: "Sai. Nếu chỉ exports package mà thiếu uses và provides ... with, ServiceLoader trong môi trường JPMS có module-info.java sẽ không phát hiện được provider."
+          - id: "D"
+            answer: "Consumer khai báo requires transitive thay cho uses"
+            explanation: "Sai. requires transitive không thay thế được uses để đăng ký nhu cầu tiêu thụ service với ServiceLoader."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ứng dụng Spring có nhiều package và component scanning; nhận định nào đúng về ranh giới module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Component scanning tự chặn mọi tham chiếu giữa module"
+            explanation: "Sai. Component scanning mặc định quét toàn bộ package con để tạo bean, không hề chặn các class tiêm hoặc import chéo giữa các module."
+          - id: "B"
+            answer: "Mọi bean của Spring bắt buộc nằm trong cùng package"
+            explanation: "Sai. Spring có thể cấu hình hoặc quét bean ở nhiều package khác nhau chứ không ép mọi bean nằm chung một package."
+          - id: "C"
+            answer: "Scan bean không tự áp đặt ranh giới kiến trúc"
+            explanation: "Đúng. Component scanning chỉ tự động phát hiện và đăng ký bean vào IoC container; nó không áp đặt hay kiểm tra ranh giới kiến trúc, nên vẫn cần kỷ luật đóng gói, JPMS/Gradle hoặc test kiến trúc (như ArchUnit/Spring Modulith)."
+          - id: "D"
+            answer: "Tất cả module Spring bắt buộc là JPMS module"
+            explanation: "Sai. Ứng dụng Spring vẫn có thể tổ chức phân tách module qua package, Maven/Gradle đa module hoặc Spring Modulith mà không bắt buộc dùng JPMS."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Build Gradle, Kiểm thử kiến trúc và Tách/Gộp Module"
+    questions:
+      - index: 0
+        question: "Với dự án Gradle đa module, cấu hình dependency `implementation` thường hữu ích ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ẩn dependency khỏi compile classpath của consumer"
+            explanation: "Đúng. Khai báo implementation (khác với api trong plugin java-library) giúp ẩn dependency nội bộ khỏi compile classpath của các module tiêu thụ, ngăn consumer phụ thuộc vô ý vào thư viện nội bộ."
+          - id: "B"
+            answer: "Buộc mọi API của module được xuất qua JPMS exports"
+            explanation: "Sai. Cấu hình implementation của Gradle kiểm soát classpath khi build, không tự sinh directive exports trong module-info.java của JPMS."
+          - id: "C"
+            answer: "Tự động tạo REST endpoint cho module có phụ thuộc"
+            explanation: "Sai. Gradle dependency configuration không tự động sinh REST endpoint."
+          - id: "D"
+            answer: "Xóa hoàn toàn các dependency bắc cầu ở runtime"
+            explanation: "Sai. Dependency khai báo bằng implementation vẫn có mặt trên runtime classpath để ứng dụng chạy bình thường, chỉ được ẩn ở compile classpath của consumer."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nhóm muốn ngăn presentation module import thẳng persistence adapter; kiểm thử nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test đo thời gian phản hồi API theo từng request"
+            explanation: "Sai. Đo thời gian phản hồi kiểm tra hiệu năng lúc chạy chứ không phát hiện việc vi phạm import sai tầng kiến trúc."
+          - id: "B"
+            answer: "Test so kích thước artifact build trước và sau"
+            explanation: "Sai. So sánh kích thước file build không cho biết module nào đang import trái phép module nào."
+          - id: "C"
+            answer: "Test kiến trúc chặn phụ thuộc sai ranh giới"
+            explanation: "Đúng. Architecture test (như dùng ArchUnit) cho phép viết luật tự động trong bộ test để chặn ngay các phụ thuộc từ tầng presentation đi thẳng vào persistence adapter."
+          - id: "D"
+            answer: "Unit test chỉ xác nhận JSON field trả đúng kiểu"
+            explanation: "Sai. Unit test kiểm tra kiểu dữ liệu JSON chỉ xác minh serialization của DTO, không kiểm soát đồ thị phụ thuộc giữa các module."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi nào nên cân nhắc tách một module lớn thành hai module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi module có số file Java vượt một ngưỡng cố định"
+            explanation: "Sai. Số lượng file vượt một con số cố định là tiêu chí máy móc, không phản ánh ranh giới trách nhiệm hay lý do thay đổi."
+          - id: "B"
+            answer: "Khi cần deploy mọi thay đổi thành microservice riêng"
+            explanation: "Sai. Tách module mã nguồn (modular monolith) không đồng nghĩa với việc phải tách thành các microservice triển khai độc lập."
+          - id: "C"
+            answer: "Khi hai phần dùng cùng một bảng database tạm thời"
+            explanation: "Sai. Hai phần đang dùng chung chặt chẽ một bảng dữ liệu tạm thời thường làm việc tách module thêm phức tạp trước khi làm rõ ranh giới dữ liệu."
+          - id: "D"
+            answer: "Khi hai phần có nhịp thay đổi tương đối riêng"
+            explanation: "Đúng. Khi hai phần đại diện cho hai trách nhiệm riêng, có ranh giới dữ liệu rõ và nhịp thay đổi/đội ngũ phát triển tách biệt tương đối độc lập thì tách module sẽ mang lại lợi ích rõ rệt."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một module A và B nhỏ nhưng thay đổi cùng nhau, chia sẻ hầu hết invariant; hướng nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn chuyển A và B sang hai service deploy riêng"
+            explanation: "Sai. Đẩy hai phần gắn chặt về invariant sang hai service deploy riêng tạo giao tiếp mạng phức tạp và giao dịch phân tán không cần thiết."
+          - id: "B"
+            answer: "Cân nhắc gộp vì invariant và thay đổi gắn chặt"
+            explanation: "Đúng. Khi hai module luôn biến đổi đồng thời và chia sẻ chung bất biến nghiệp vụ, gộp lại giúp giảm độ phức tạp ranh giới, giữ tính nhất quán giao dịch và dễ refactor."
+          - id: "C"
+            answer: "Thêm tầng facade giữa mọi class của A và B"
+            explanation: "Sai. Chèn thêm tầng facade giữa các lớp vốn thay đổi cùng nhịp chỉ tăng code trung gian dư thừa."
+          - id: "D"
+            answer: "Nhân bản toàn bộ model giữa hai module để tách"
+            explanation: "Sai. Nhân bản toàn bộ model giữa hai phần gắn chặt khiến đồng bộ dữ liệu trở thành gánh nặng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Một module có 30 public class nhưng consumer chỉ cần ba thao tác; cải tiến nào đáng xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa toàn bộ class ra package công khai để dễ debug"
+            explanation: "Sai. Phơi bày toàn bộ 30 class ra ngoài làm consumer dễ bám vào chi tiết triển khai, khó sửa đổi về sau."
+          - id: "B"
+            answer: "Tạo facade/API nhỏ, giấu implementation chi tiết"
+            explanation: "Đúng. Tạo bề mặt API/Facade gọn nhẹ chỉ gồm ba thao tác cần thiết và thu hẹp phạm vi (package-private hoặc internal package) cho phần cài đặt chi tiết bên trong."
+          - id: "C"
+            answer: "Bắt consumer dùng reflection để gọi method nội bộ"
+            explanation: "Sai. Ép consumer dùng reflection để gọi method nội bộ phá vỡ tính đóng gói và an toàn kiểu tĩnh."
+          - id: "D"
+            answer: "Gộp các consumer thành một package duy nhất"
+            explanation: "Sai. Gộp các consumer vào một package không làm bề mặt API của module cung cấp thu gọn lại."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi thay đổi public API của module đang có nhiều consumer, bước nào giảm lỗi tương thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Review breaking change với consumer liên quan"
+            explanation: "Đúng. Rà soát tác động breaking change với các consumer liên quan, cân nhắc lộ trình deprecation/tương thích ngược và chạy build kiểm tra toàn bộ module phụ thuộc."
+          - id: "B"
+            answer: "Chỉ build riêng module cung cấp, không build consumer"
+            explanation: "Sai. Chỉ build riêng module cung cấp sẽ không phát hiện lỗi biên dịch hay sai lệch hợp đồng ở các consumer đang dùng API đó."
+          - id: "C"
+            answer: "Đổi toàn bộ tên class thành dạng ngắn hơn"
+            explanation: "Sai. Đổi hàng loạt tên class công khai tùy tiện chính là breaking change gây gãy mã ở phía consumer."
+          - id: "D"
+            answer: "Chuyển mọi method public sang private ngay lập tức"
+            explanation: "Sai. Chuyển ngay method public sang private khi chưa chuyển đổi các consumer sẽ làm toàn bộ nơi gọi bị lỗi biên dịch."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Quản trị Hợp đồng, Đồ thị phụ thuộc và Tách Monolith"
+    questions:
+      - index: 0
+        question: "Bộ test module theo hợp đồng public API có lợi ích gì khi thay implementation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra hành vi public dù đổi implementation"
+            explanation: "Đúng. Kiểm thử qua public API (thay vì bám vào lớp nội bộ) đảm bảo mọi hợp đồng hành vi vẫn đúng khi thay đổi cấu trúc hoặc implementation bên trong module."
+          - id: "B"
+            answer: "Bắt consumer luôn kết nối tới cùng database thực tế"
+            explanation: "Sai. Contract test theo public API không ép mọi consumer phải nối chung vào một database thực tế."
+          - id: "C"
+            answer: "Kiểm tra trực tiếp tất cả field private được đánh dấu"
+            explanation: "Sai. Test trực tiếp các field private làm bộ test gắn chặt vào chi tiết cài đặt và dễ vỡ khi refactor."
+          - id: "D"
+            answer: "Đảm bảo mọi module dùng chung framework test giống nhau"
+            explanation: "Sai. Việc test theo hợp đồng API không liên quan tới việc ép buộc mọi module dùng cùng một test framework."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Hai module giao tiếp qua event bất đồng bộ; đổi lại giảm gọi trực tiếp, cần quản lý thêm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần versioning vì thông điệp luôn tương thích"
+            explanation: "Sai. Thông điệp event vẫn cần chiến lược versioning/schema compatibility để producer và consumer tiến hóa độc lập mà không lỗi giải mã."
+          - id: "B"
+            answer: "Mọi bên đều được phép thay schema không thông báo"
+            explanation: "Sai. Tự ý thay đổi schema event không báo trước sẽ làm hỏng các consumer đang lắng nghe sự kiện đó."
+          - id: "C"
+            answer: "Hành vi nhất quán tức thời giữa các module được bảo đảm"
+            explanation: "Sai. Giao tiếp bất đồng bộ qua hàng đợi event không bảo đảm tính nhất quán tức thời mà đi theo mô hình nhất quán cuối cùng (eventual consistency)."
+          - id: "D"
+            answer: "Schema event, retry và tính nhất quán cuối cùng"
+            explanation: "Đúng. Cần quản trị schema event (tương thích/versioning), cơ chế retry/dead-letter queue, xử lý trùng lặp (idempotency) và độ trễ nhất quán cuối cùng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu module nội bộ bị xuất công khai quá rộng, hệ quả dài hạn nào dễ xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các consumer sẽ tự động dùng chung một transaction"
+            explanation: "Sai. Mức độ công khai API của module không quyết định việc consumer có dùng chung một transaction hay không."
+          - id: "B"
+            answer: "Số package luôn giảm sau mỗi lần build release"
+            explanation: "Sai. Xuất công khai quá rộng thường làm các module đan xen nhau nhiều hơn chứ không tự làm giảm số package."
+          - id: "C"
+            answer: "Mọi dependency trở thành optional tại compile time"
+            explanation: "Sai. Việc xuất rộng API làm nhiều consumer phụ thuộc chặt hơn vào module đó tại compile-time, không biến dependency thành optional."
+          - id: "D"
+            answer: "Consumer bám vào chi tiết, làm refactor khó"
+            explanation: "Đúng. Consumer sẽ tận dụng và bám chặt vào các kiểu/hàm nội bộ bị lộ (Hyrum's Law), khiến mọi nỗ lực refactor hoặc tối ưu bên trong module đều có nguy cơ làm gãy nơi gọi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Module graph có chu kỳ A → B → C → A; biện pháp thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bổ sung thêm module D phụ thuộc vào cả ba module"
+            explanation: "Sai. Thêm module D phụ thuộc cả ba không hề gỡ bỏ chu trình đang tồn tại giữa A, B và C."
+          - id: "B"
+            answer: "Chuyển toàn bộ public API thành static helper"
+            explanation: "Sai. Chuyển public API thành static helper không cắt đứt chiều import vòng mà còn làm mất tính hướng đối tượng và khó thay thế."
+          - id: "C"
+            answer: "Tách abstraction và điều chỉnh hướng phụ thuộc"
+            explanation: "Đúng. Tách phần hợp đồng/khái niệm dùng chung thành abstraction riêng (hoặc áp dụng Dependency Inversion / event) để phá vòng lặp và đưa đồ thị về dạng có hướng không chu trình (DAG)."
+          - id: "D"
+            answer: "Giữ vòng và chỉ đổi tên ba module để dễ theo dõi"
+            explanation: "Sai. Chỉ đổi tên module giữ nguyên hoàn toàn chu trình phụ thuộc và mọi vấn đề khi build/bảo trì."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong dependency graph, module có rất nhiều module khác phụ thuộc vào cần được quản trị thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên API ổn định và kiểm soát tác động khi thay"
+            explanation: "Đúng. Module có độ phụ thuộc đến cao (high fan-in, như shared kernel hoặc core API) có bán kính ảnh hưởng lớn, nên cần giữ API thật ổn định, tối giản và kiểm soát chặt mọi thay đổi."
+          - id: "B"
+            answer: "Cho mọi consumer truy cập trực tiếp class implementation"
+            explanation: "Sai. Cho phép consumer chạm thẳng lớp implementation khiến mọi sửa đổi nội bộ trong module lõi làm hỏng hàng loạt module phụ thuộc."
+          - id: "C"
+            answer: "Đổi public API thường xuyên để buộc các module cập nhật"
+            explanation: "Sai. Đổi public API liên tục ở module lõi gây xáo trộn dây chuyền trên toàn hệ thống."
+          - id: "D"
+            answer: "Gộp mọi module tiêu thụ vào module lõi để đơn giản"
+            explanation: "Sai. Gộp mọi consumer vào module lõi phá hủy kiến trúc modular và tạo ra một khối monolith khổng lồ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi rút một phần code từ monolith thành module riêng, bước nào giảm rủi ro thiết kế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép toàn bộ package sang module mới, giữ gọi vòng"
+            explanation: "Sai. Sao chép code sang module mới mà giữ nguyên lời gọi vòng sẽ biến monolith rối thành các module rối vẫn dính chặt nhau."
+          - id: "B"
+            answer: "Xác định API, chuyển dần consumer và test phụ thuộc"
+            explanation: "Đúng. Xác định rõ trách nhiệm và bề mặt API công khai trước, di chuyển dần các consumer sang gọi qua hợp đồng mới và có kiểm thử ranh giới/phụ thuộc bảo vệ từng bước."
+          - id: "C"
+            answer: "Chặn mọi kiểm thử tích hợp để chuyển code nhanh nhất"
+            explanation: "Sai. Bỏ qua kiểm thử tích hợp để chuyển nhanh rất dễ bỏ sót lỗi tương thích và sai lệch dữ liệu trên ranh giới mới."
+          - id: "D"
+            answer: "Tách trước theo cấu hình build dù trách nhiệm chưa rõ"
+            explanation: "Sai. Tách build script trước khi làm rõ ranh giới trách nhiệm và dữ liệu chỉ tạo ra các module ghép gượng ép nhiều phụ thuộc chéo."
+        correctAnswerId: "B"

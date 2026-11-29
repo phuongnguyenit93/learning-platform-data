@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Repository, CRUD, mở rộng và Mapping Metadata"
+    questions:
+      - index: 0
+        question: "`Repository<T, ID>` trong Spring Data Commons chủ yếu cung cấp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cung cấp hàm lấy Page và Sort cho query repository"
+            explanation: "Sai vì các phương thức phân trang và sắp xếp `findAll(Pageable)` và `findAll(Sort)` nằm trong `PagingAndSortingRepository<T, ID>`, không có trên `Repository<T, ID>`."
+          - id: "B"
+            answer: "Đánh dấu repository theo domain và ID của entity"
+            explanation: "Đúng vì `Repository<T, ID>` là marker interface trung tâm không chứa sẵn phương thức nào, giúp Spring Data nhận diện đây là repository bean và gắn kiểu domain `T` cùng kiểu khóa chính `ID`."
+          - id: "C"
+            answer: "Cung cấp API tìm entity bằng ExampleMatcher và probe"
+            explanation: "Sai vì chức năng truy vấn theo ví dụ (QBE) dùng `Example` và `ExampleMatcher` thuộc về interface `QueryByExampleExecutor<T>`."
+          - id: "D"
+            answer: "Cung cấp `save` và `deleteById` cho entity"
+            explanation: "Sai vì các thao tác CRUD cơ bản như `save`, `findById`, `deleteById` được khai báo ở `CrudRepository<T, ID>` (kế thừa từ `Repository<T, ID>`)."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Interface nào khai báo các thao tác CRUD cơ bản như `save`, `findById` và `deleteById`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Repository<T, ID>` khai báo các thao tác CRUD chuẩn"
+            explanation: "Sai vì `Repository<T, ID>` chỉ là marker interface rỗng dùng để đánh dấu kiểu domain và ID, hoàn toàn không định nghĩa phương thức CRUD nào."
+          - id: "B"
+            answer: "`PagingAndSortingRepository<T, ID>` khai báo CRUD chuẩn"
+            explanation: "Sai vì từ Spring Data 3+, `PagingAndSortingRepository<T, ID>` chỉ mở rộng `Repository<T, ID>` và chỉ khai báo `findAll(Sort)` cùng `findAll(Pageable)`, không còn kế thừa `CrudRepository`."
+          - id: "C"
+            answer: "`CrudRepository<T, ID>` khai báo thao tác CRUD chuẩn"
+            explanation: "Đúng vì `CrudRepository<T, ID>` cung cấp đầy đủ các phương thức tạo, đọc, cập nhật và xóa tiêu chuẩn như `save`, `saveAll`, `findById`, `existsById`, `findAll`, `count` và `deleteById`."
+          - id: "D"
+            answer: "`QueryByExampleExecutor<T>` khai báo thao tác CRUD chuẩn"
+            explanation: "Sai vì `QueryByExampleExecutor<T>` chỉ bổ sung các hàm đọc/đếm/kiểm tra tồn tại theo đối tượng `Example<S>`, không có hàm lưu hay xóa entity."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi `CrudRepository.findById(id)` không tìm thấy entity, giá trị trả về là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Stream.empty()` biểu thị không có entity cho ID"
+            explanation: "Sai vì chữ ký của `CrudRepository.findById(ID id)` trả về `Optional<T>` chứ không phải `Stream<T>`."
+          - id: "B"
+            answer: "`null` biểu thị không có entity cho ID được yêu cầu"
+            explanation: "Sai vì Spring Data sử dụng `Optional<T>` ở `findById` nhằm ép buộc code gọi xử lý trường hợp vắng mặt một cách an toàn thay vì trả `null` dễ gây `NullPointerException`."
+          - id: "C"
+            answer: "`Page.empty()` biểu thị không có entity cho ID được hỏi"
+            explanation: "Sai vì `Page<T>` là kiểu trả về cho truy vấn danh sách có phân trang theo `Pageable`, không dùng cho tìm đơn lẻ theo khóa chính."
+          - id: "D"
+            answer: "`Optional.empty()` biểu thị không có entity cho ID"
+            explanation: "Đúng vì `findById(ID id)` trả về `Optional<T>`; khi không có bản ghi nào khớp với `id` trong kho dữ liệu, kết quả nhận được là `Optional.empty()`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "So với `CrudRepository`, `ListCrudRepository` thay đổi kiểu trả về của `findAll()` thành gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Slice<T>` thay vì `Iterable<T>` với truy vấn nhiều entity"
+            explanation: "Sai vì `Slice<T>` dùng cho truy vấn phân trang từng phần với tham số `Pageable`, không phải kiểu trả về của `ListCrudRepository.findAll()`."
+          - id: "B"
+            answer: "`List<T>` thay vì `Iterable<T>` với truy vấn nhiều entity"
+            explanation: "Đúng vì `ListCrudRepository<T, ID>` (giới thiệu từ Spring Data 3.0) kế thừa `CrudRepository` và thu hẹp kiểu trả về của `findAll()`, `findAllById(...)` và `saveAll(...)` từ `Iterable<T>` sang `List<T>` cho tiện thao tác Stream và Collection."
+          - id: "C"
+            answer: "`Stream<T>` thay vì `Iterable<T>` với truy vấn nhiều entity"
+            explanation: "Sai vì `ListCrudRepository` trả về `List<T>`, còn `Stream<T>` chỉ dùng khi người dùng tự khai báo derived query hoặc custom method trả về `Stream`."
+          - id: "D"
+            answer: "`Page<T>` thay vì `Iterable<T>` với truy vấn nhiều entity"
+            explanation: "Sai vì `Page<T>` đòi hỏi ngữ cảnh phân trang `Pageable`, không phải kiểu trả về không tham số của `ListCrudRepository.findAll()`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong Spring Data 3+, muốn cùng một repository có CRUD và các API phân trang/sắp xếp, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kế thừa `PagingAndSortingRepository` để có cả CRUD"
+            explanation: "Sai vì từ Spring Data 3.0, `PagingAndSortingRepository` đã được tách khỏi `CrudRepository` nên chỉ kế thừa nó sẽ không có `save`, `findById` hay `deleteById`."
+          - id: "B"
+            answer: "Kế thừa cả `CrudRepository` và `PagingAndSortingRepository`"
+            explanation: "Đúng vì từ Spring Data 3+, `CrudRepository` (hoặc `ListCrudRepository`) và `PagingAndSortingRepository` (hoặc `ListPagingAndSortingRepository`) độc lập nhau nên repository interface cần kế thừa cả hai (hoặc dùng `JpaRepository`/`MongoRepository` vốn đã gộp sẵn)."
+          - id: "C"
+            answer: "Chỉ kế thừa `ListCrudRepository` để có API `findAll(Pageable)`"
+            explanation: "Sai vì `ListCrudRepository` chỉ chứa các thao tác CRUD trả về `List`, không bao gồm `findAll(Sort)` hay `findAll(Pageable)`."
+          - id: "D"
+            answer: "Chỉ kế thừa `Repository` để có đủ paging và sorting"
+            explanation: "Sai vì `Repository<T, ID>` là interface rỗng, không tự cung cấp sẵn bất kỳ phương thức CRUD hay phân trang nào."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một interface generic làm base cho nhiều repository con nên dùng annotation nào để tránh tạo bean riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@Transactional` trên interface repository cơ sở"
+            explanation: "Sai vì `@Transactional` chỉ cấu hình ranh giới giao dịch, không ngăn Spring Data cố gắng tạo proxy bean cho interface cơ sở khi quét package."
+          - id: "B"
+            answer: "`@RepositoryDefinition` trên interface repository cơ sở"
+            explanation: "Sai vì `@RepositoryDefinition` lại yêu cầu Spring Data coi interface đó là một repository thực sự cần tạo proxy bean."
+          - id: "C"
+            answer: "`@EnableJpaRepositories` trên interface repository cơ sở"
+            explanation: "Sai vì `@EnableJpaRepositories` đặt trên lớp `@Configuration` để kích hoạt quét repository, không dùng để loại trừ base interface khỏi quá trình khởi tạo bean."
+          - id: "D"
+            answer: "`@NoRepositoryBean` trên interface repository cơ sở"
+            explanation: "Đúng vì `@NoRepositoryBean` báo cho Spring Data bỏ qua không tạo proxy bean trực tiếp cho interface generic trung gian đó, tránh lỗi thiếu kiểu domain cụ thể khi khởi động."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Muốn bổ sung logic truy vấn tùy chỉnh theo mô hình repository fragment, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kế thừa fragment interface và cung cấp implementation tương ứng"
+            explanation: "Đúng vì theo mô hình custom repository implementation của Spring Data, ta tạo một fragment interface (ví dụ `CustomOrderRepository`), viết class `CustomOrderRepositoryImpl` cài đặt logic, rồi cho repository chính kế thừa cả `CrudRepository` lẫn fragment interface đó."
+          - id: "B"
+            answer: "Cho repository kế thừa `ExampleMatcher` để cài đặt một fragment"
+            explanation: "Sai vì `ExampleMatcher` là lớp cấu hình tiêu chí so khớp cho Query by Example, không phải interface để mở rộng phương thức tùy chỉnh của repository."
+          - id: "C"
+            answer: "Khai báo `Pageable` làm interface base cho custom implementation"
+            explanation: "Sai vì `Pageable` đại diện cho thông tin trang và kích thước trang truyền vào query, không phải interface cơ sở cho custom repository fragment."
+          - id: "D"
+            answer: "Chỉ thêm default method vào `Repository` rồi ghi native query trong annotation"
+            explanation: "Sai vì `Repository` là interface thư viện chuẩn không sửa được và default method đơn thuần không có quyền truy cập vào `EntityManager` hay `MongoTemplate` như lớp implementation của fragment."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Muốn khai báo repository bằng interface không `extends Repository`, annotation nào chỉ ra domain và ID type?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@NoRepositoryBean` chỉ rõ domainClass và idClass"
+            explanation: "Sai vì `@NoRepositoryBean` có tác dụng ngược lại là ngăn tạo repository bean và không có thuộc tính `domainClass`/`idClass`."
+          - id: "B"
+            answer: "`@PersistenceCreator` chỉ rõ domainClass và idClass"
+            explanation: "Sai vì `@PersistenceCreator` đặt trên constructor hoặc factory method của entity/value object để chỉ dẫn Spring Data cách khởi tạo đối tượng từ dữ liệu datastore."
+          - id: "C"
+            answer: "`@RepositoryDefinition` chỉ rõ domainClass và idClass"
+            explanation: "Đúng vì `@RepositoryDefinition(domainClass = ..., idClass = ...)` cho phép Spring Data nhận diện và tạo repository proxy cho một interface sạch mà không cần `extends Repository<T, ID>`, giúp kiểm soát chặt các method được phơi bày."
+          - id: "D"
+            answer: "`@EnableJpaAuditing` chỉ rõ domainClass và idClass"
+            explanation: "Sai vì `@EnableJpaAuditing` dùng trên lớp cấu hình để bật cơ chế auditing tự động cho JPA, không gắn trên interface repository để khai báo kiểu domain và ID."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Trong mapping metadata dùng chung của Spring Data, annotation `@Id` có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu thuộc tính làm định danh của aggregate/entity"
+            explanation: "Đúng vì `org.springframework.data.annotation.Id` đánh dấu trường khóa định danh duy nhất cho entity hoặc aggregate root, được các store như MongoDB, Redis, JDBC hay Elasticsearch dùng chung (lưu ý JPA dùng `jakarta.persistence.Id`)."
+          - id: "B"
+            answer: "Đánh dấu thuộc tính không được lưu vào datastore"
+            explanation: "Sai vì annotation đánh dấu thuộc tính tạm không lưu trữ vào datastore trong Spring Data Commons là `@Transient`, không phải `@Id`."
+          - id: "C"
+            answer: "Đánh dấu thuộc tính giữ phiên bản để khóa lạc quan"
+            explanation: "Sai vì trường phục vụ optimistic locking được đánh dấu bằng `@Version`, không phải `@Id`."
+          - id: "D"
+            answer: "Đánh dấu thuộc tính ghi thời điểm cập nhật cuối cùng"
+            explanation: "Sai vì trường lưu thời điểm chỉnh sửa cuối theo auditing được đánh dấu bằng `@LastModifiedDate`."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Trong datastore hỗ trợ optimistic locking, `@Version` thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn tên collection/table lưu entity vào metadata"
+            explanation: "Sai vì tên bảng hay collection được chỉ định bởi các annotation mapping đặc thù của từng store (như `@Table` hay `@Document`), không phải `@Version`."
+          - id: "B"
+            answer: "Ghi ngày giờ entity được tạo lần đầu theo auditing"
+            explanation: "Sai vì thời điểm tạo entity đầu tiên thuộc về `@CreatedDate` trong hệ thống auditing."
+          - id: "C"
+            answer: "Đánh dấu trường ID dùng cho truy vấn theo khóa chính"
+            explanation: "Sai vì trường khóa chính của entity được đánh dấu bằng `@Id`, còn `@Version` theo dõi số phiên bản thay đổi."
+          - id: "D"
+            answer: "Phát hiện ghi đè đồng thời qua phiên bản entity"
+            explanation: "Đúng vì `org.springframework.data.annotation.Version` kiểm tra và tăng giá trị phiên bản khi lưu; nếu bản ghi trong datastore đã bị tiến trình khác cập nhật trước đó (version lệch), thao tác lưu sẽ ném `OptimisticLockingFailureException`."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Derived Queries và phương thức truy vấn theo tên"
+    questions:
+      - index: 0
+        question: "Derived query `findByEmailAndActiveTrue(String email)` thường diễn đạt điều kiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Email trùng đối số hoặc `active` bằng true"
+            explanation: "Sai vì từ khóa nối trong tên method là `And` (tương ứng phép toán logic AND), không phải `Or`."
+          - id: "B"
+            answer: "Email trùng đối số và `active` bằng false"
+            explanation: "Sai vì hậu tố `True` trên thuộc tính `active` áp điều kiện `active = true`, muốn kiểm tra false phải dùng `ActiveFalse`."
+          - id: "C"
+            answer: "Email trùng đối số và thuộc tính `active` có giá trị true"
+            explanation: "Đúng vì Spring Data phân tích `Email` gắn với tham số `email`, toán tử kết hợp `And`, và từ khóa `ActiveTrue` kiểm tra thuộc tính boolean `active` bằng `true` mà không cần thêm tham số."
+          - id: "D"
+            answer: "Email chứa đối số bất kỳ và bỏ qua thuộc tính `active`"
+            explanation: "Sai vì không có từ khóa `Containing` nên `Email` mặc định so khớp bằng (equals), và `ActiveTrue` bắt buộc phải được đưa vào điều kiện lọc."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Derived query `findByAgeGreaterThan(int age)` thường so khớp entity như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trường age bằng giá trị được truyền vào của phương thức"
+            explanation: "Sai vì so khớp bằng dùng `findByAge(int age)` hoặc `findByAgeEquals(int age)`, không dùng `GreaterThan`."
+          - id: "B"
+            answer: "Trường age lớn hơn giá trị truyền vào của phương thức"
+            explanation: "Đúng vì từ khóa `GreaterThan` trong derived query tạo điều kiện so sánh lớn hơn nghiêm ngặt (`age > ?1`)."
+          - id: "C"
+            answer: "Trường age lớn hơn hoặc bằng giá trị được truyền"
+            explanation: "Sai vì điều kiện lớn hơn hoặc bằng phải dùng từ khóa `GreaterThanEqual` (`age >= ?1`)."
+          - id: "D"
+            answer: "Trường age nhỏ hơn giá trị truyền vào của phương thức"
+            explanation: "Sai vì điều kiện nhỏ hơn tương ứng với từ khóa `LessThan`, ngược với `GreaterThan`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Derived query `findByNameContaining(String term)` nhắm tới kiểu điều kiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thuộc tính name chứa chuỗi term như một phần nội dung"
+            explanation: "Đúng vì từ khóa `Containing` tạo điều kiện tìm chuỗi con nằm ở bất kỳ vị trí nào trong giá trị của thuộc tính `name` (tương đương `%term%` trong LIKE hoặc regex tương ứng ở store)."
+          - id: "B"
+            answer: "Thuộc tính name kết thúc bằng đúng chuỗi term truyền vào"
+            explanation: "Sai vì kiểm tra hậu tố kết thúc bằng `term` phải dùng từ khóa `EndingWith`."
+          - id: "C"
+            answer: "Thuộc tính name so khớp toàn bộ chuỗi term truyền vào"
+            explanation: "Sai vì so khớp chính xác toàn bộ chuỗi là hành vi mặc định của `findByName`, không phải `Containing`."
+          - id: "D"
+            answer: "Thuộc tính name bắt đầu bằng đúng chuỗi term truyền vào"
+            explanation: "Sai vì kiểm tra tiền tố bắt đầu bằng `term` phải dùng từ khóa `StartingWith`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với datastore hỗ trợ, hậu tố `IgnoreCase` trong `findByEmailIgnoreCase` yêu cầu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So khớp email có phân biệt chữ hoa/thường"
+            explanation: "Sai vì đây là hành vi mặc định khi không gắn `IgnoreCase`, ngược với tác dụng của từ khóa này."
+          - id: "B"
+            answer: "Bỏ điều kiện email để chỉ dựa vào các field còn lại"
+            explanation: "Sai vì `IgnoreCase` chỉ điều chỉnh cách so sánh chuỗi của thuộc tính `email`, không loại bỏ điều kiện lọc theo `email`."
+          - id: "C"
+            answer: "Bỏ qua entity có field email thuộc kiểu dữ liệu null"
+            explanation: "Sai vì kiểm tra khác null trong derived query dùng từ khóa `IsNotNull` hoặc `NotNull`, không phải `IgnoreCase`."
+          - id: "D"
+            answer: "So khớp email không phân biệt chữ hoa/thường"
+            explanation: "Đúng vì `IgnoreCase` (hoặc `IgnoringCase`) chỉ dẫn Spring Data tạo phép so sánh chuỗi không phân biệt hoa/thường (ví dụ `LOWER(email) = LOWER(?1)` hoặc regex flag `i` tùy datastore)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Derived query `findByCreatedAtBetween(start, end)` diễn đạt gì về thời điểm tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc entity theo thứ tự createdAt thay vì theo khoảng"
+            explanation: "Sai vì sắp xếp thứ tự dùng từ khóa `OrderBy`, còn `Between` dùng để lọc theo khoảng giá trị."
+          - id: "B"
+            answer: "Lọc entity chỉ có createdAt lớn hơn mốc end đã truyền"
+            explanation: "Sai vì chỉ so sánh lớn hơn một mốc đơn lẻ dùng `After` hoặc `GreaterThan`, còn `Between` nhận hai đầu mút `start` và `end`."
+          - id: "C"
+            answer: "Lọc entity có createdAt nằm trong khoảng được truyền"
+            explanation: "Đúng vì từ khóa `Between` đòi hỏi hai tham số chặn dưới và chặn trên, lọc các entity có `createdAt` nằm trong phạm vi giữa `start` và `end`."
+          - id: "D"
+            answer: "Lọc entity chỉ có createdAt nhỏ hơn mốc start đã truyền"
+            explanation: "Sai vì lọc nhỏ hơn một mốc đơn lẻ dùng `Before` hoặc `LessThan`, không phải `Between`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Method `findByStatusOrderByCreatedAtDesc(status)` yêu cầu thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc theo status; xếp createdAt giảm dần"
+            explanation: "Đúng vì phần trước `OrderBy` (`Status`) xác định điều kiện lọc theo tham số `status`, còn phần sau (`CreatedAtDesc`) sắp xếp kết quả theo `createdAt` giảm dần."
+          - id: "B"
+            answer: "Sắp xếp status giảm dần rồi bỏ điều kiện lọc"
+            explanation: "Sai vì `Status` nằm trước `OrderBy` nên là tiêu chí lọc (`WHERE status = ?1`), không phải tiêu chí sắp xếp."
+          - id: "C"
+            answer: "Lọc theo createdAt rồi sắp xếp status giảm dần"
+            explanation: "Sai vì thứ tự các thuộc tính trong tên hàm bị hiểu ngược: `Status` là điều kiện lọc và `CreatedAt` mới là trường sắp xếp."
+          - id: "D"
+            answer: "Lọc status; xếp createdAt tăng dần"
+            explanation: "Sai vì hậu tố `Desc` chỉ rõ chiều giảm dần (descending), còn tăng dần phải dùng `Asc`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong tên derived query `findByAddress_City`, ký tự `_` được dùng nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên field thành `address_city` trong datastore"
+            explanation: "Sai vì ký tự `_` trong tên method là dấu phân tách đường dẫn thuộc tính Java của Spring Data parser, không dùng để đặt tên cột/trường trong database."
+          - id: "B"
+            answer: "Chỉ định phân trang theo trường `address.city`"
+            explanation: "Sai vì phân trang được điều khiển bằng tham số `Pageable`, không phải bằng ký tự `_` trong tên hàm."
+          - id: "C"
+            answer: "Bật phép so khớp không phân biệt hoa thường"
+            explanation: "Sai vì so khớp không phân biệt hoa thường phải dùng hậu tố `IgnoreCase` hoặc `AllIgnoreCase`."
+          - id: "D"
+            answer: "Chỉ rõ đường đi thuộc tính lồng `address.city`"
+            explanation: "Đúng vì khi truy vấn thuộc tính lồng nhau (nested property), dấu `_` giúp Spring Data phân giải chính xác ranh giới giữa `address` và `city`, tránh nhầm lẫn nếu có trường tên ghép kiểu camelCase như `addressCity`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Method `findTop3ByOrderByScoreDesc()` thường được diễn giải như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy tối đa ba page, mỗi page chứa các score giảm dần"
+            explanation: "Sai vì từ khóa `Top3` (hoặc `First3`) giới hạn tổng số phần tử trả về là 3 entity chứ không phải 3 trang."
+          - id: "B"
+            answer: "Lấy ba entity có score thấp nhất theo thứ tự tăng"
+            explanation: "Sai vì `OrderByScoreDesc` sắp xếp theo `score` giảm dần nên 3 phần tử đầu tiên chính là 3 entity có điểm cao nhất."
+          - id: "C"
+            answer: "Lấy toàn bộ entity rồi nhóm theo ba giá trị score"
+            explanation: "Sai vì derived query không có phép gom nhóm `GROUP BY` thông qua `Top3`; từ khóa này chỉ giới hạn số lượng kết quả trả về."
+          - id: "D"
+            answer: "Lấy ba entity score cao nhất theo thứ tự giảm"
+            explanation: "Đúng vì `OrderByScoreDesc` sắp xếp toàn bộ theo `score` từ cao xuống thấp và `Top3` giới hạn tối đa 3 bản ghi đầu tiên."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Derived query `existsByEmail(String email)` trả về ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị Optional cho entity đầu tiên khớp email"
+            explanation: "Sai vì để lấy entity đầu tiên bọc trong `Optional`, tên phương thức phải bắt đầu bằng tiền tố như `findByEmail` hoặc `findFirstByEmail`."
+          - id: "B"
+            answer: "Giá trị boolean cho biết có entity khớp email hay không"
+            explanation: "Đúng vì tiền tố `existsBy...` tạo truy vấn kiểm tra sự tồn tại và trả về `boolean` (`true` nếu có ít nhất một bản ghi khớp, `false` nếu không có)."
+          - id: "C"
+            answer: "Giá trị List chứa các entity có email tương ứng"
+            explanation: "Sai vì tiền tố `existsBy` chỉ kiểm tra tồn tại dạng đúng/sai, không nạp và trả về danh sách đối tượng entity."
+          - id: "D"
+            answer: "Giá trị long cho biết số entity khớp email trong datastore"
+            explanation: "Sai vì đếm số lượng bản ghi trả về kiểu số thuộc về tiền tố `countBy...` chứ không phải `existsBy...`."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Derived query `countByStatus(Status status)` chủ yếu trả về thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số trang cần đọc khi sắp xếp entity theo status"
+            explanation: "Sai vì `countByStatus` không thực hiện phân trang và cũng không trả về số lượng trang."
+          - id: "B"
+            answer: "Số entity khớp với trạng thái status đã cho"
+            explanation: "Đúng vì tiền tố `countBy...` tạo truy vấn đếm tổng số bản ghi thỏa mãn điều kiện lọc theo tham số `status` và trả về giá trị số (thường là `long`)."
+          - id: "C"
+            answer: "Số lần phương thức save được gọi với status"
+            explanation: "Sai vì đây là truy vấn đọc dữ liệu hiện có trong datastore, không đếm lịch sử số lần gọi hàm `save`."
+          - id: "D"
+            answer: "Số field có tên status trong entity metadata"
+            explanation: "Sai vì `countByStatus` đếm các bản ghi dữ liệu khớp giá trị `status`, không đếm số lượng thuộc tính trong định nghĩa class."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Phân trang (Page, Slice) và Sắp xếp (Sort)"
+    questions:
+      - index: 0
+        question: "`PageRequest.of(0, 20)` biểu diễn yêu cầu đọc trang như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trang có chỉ số 0 với page size là 20"
+            explanation: "Đúng vì trong Spring Data, `PageRequest.of(int pageNumber, int pageSize)` đánh số trang bắt đầu từ 0 (`0-based`), nên `0` là trang đầu tiên và `20` là số phần tử tối đa trên trang."
+          - id: "B"
+            answer: "Trang cuối theo chỉ số 0, kích thước tối đa 20"
+            explanation: "Sai vì chỉ số `0` luôn biểu thị trang đầu tiên, không phải trang cuối cùng."
+          - id: "C"
+            answer: "Trang thứ hai có page size bằng 20"
+            explanation: "Sai vì chỉ số trang đánh từ 0 nên trang thứ hai tương ứng với `pageNumber = 1`, còn `0` là trang thứ nhất."
+          - id: "D"
+            answer: "Trang đầu tiên theo chỉ số 1, kích thước tối đa 0"
+            explanation: "Sai vì tham số thứ nhất là số trang (`0`) và tham số thứ hai là kích thước trang (`20`), không phải ngược lại (và kích thước trang phải >= 1)."
+        correctAnswerId: "A"
+      - index: 1
+        question: "So với `Slice<T>`, kết quả `Page<T>` có thêm nhóm thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thông tin tổng số phần tử/trang phù hợp truy vấn"
+            explanation: "Đúng vì `Page<T>` kế thừa `Slice<T>` và bổ sung thêm `getTotalElements()` cùng `getTotalPages()`, thường kéo theo một truy vấn `count` bổ sung trên datastore."
+          - id: "B"
+            answer: "Thông tin serializer và bộ chuyển đổi mapping type"
+            explanation: "Sai vì `Page<T>` chỉ gói dữ liệu kết quả và metadata phân trang, không chứa thông tin serializer hay converter nội bộ."
+          - id: "C"
+            answer: "Thông tin phiên bản entity khi lưu trên mỗi partition"
+            explanation: "Sai vì thông tin phiên bản khóa lạc quan hay partition lưu trữ không nằm trong hợp đồng API của `Page<T>`."
+          - id: "D"
+            answer: "Danh sách các headers của request HTTP hiện tại"
+            explanation: "Sai vì `Page<T>` thuộc tầng dữ liệu (Spring Data Commons), độc lập hoàn toàn với tầng web HTTP và không chứa HTTP headers."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao chọn `Slice<T>` khi client chỉ cần tải tiếp các trang kế tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể nhận tổng số trang chính xác với ít truy vấn hơn"
+            explanation: "Sai vì `Slice<T>` không tính và không cung cấp tổng số trang (`getTotalPages()` chỉ có ở `Page<T>`)."
+          - id: "B"
+            answer: "Xem `hasNext` mà không cần biết tổng bản ghi"
+            explanation: "Đúng vì `Slice<T>` chỉ cần đọc `pageSize + 1` phần tử để biết có trang tiếp theo hay không (`hasNext()`), tránh được chi phí chạy câu lệnh `COUNT(*)` tốn kém cho giao diện tải thêm (load more / infinite scroll)."
+          - id: "C"
+            answer: "Có thể lấy toàn bộ entity của tập kết quả trong memory"
+            explanation: "Sai vì mục tiêu của `Slice<T>` là đọc từng lát cắt nhỏ theo `Pageable` chứ không tải toàn bộ tập kết quả vào bộ nhớ."
+          - id: "D"
+            answer: "Có thể đồng bộ offset commit giữa các consumer group"
+            explanation: "Sai vì offset commit và consumer group là khái niệm của message broker như Kafka, không phải chức năng của `Slice<T>`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn sort kết quả theo `createdAt` giảm dần với Spring Data Commons, cách nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Sort.by(\"createdAt\").ascending()`"
+            explanation: "Sai vì `.ascending()` sắp xếp theo chiều tăng dần từ cũ tới mới, ngược với yêu cầu giảm dần."
+          - id: "B"
+            answer: "`Sort.by(\"createdAt\").descending()`"
+            explanation: "Đúng vì `Sort.by(\"createdAt\")` tạo đối tượng `Sort` theo thuộc tính `createdAt` (mặc định tăng dần) và `.descending()` đổi hướng sắp xếp sang giảm dần (`DESC`)."
+          - id: "C"
+            answer: "`Sort.by(Sort.Direction.ASC, \"createdAt\")`"
+            explanation: "Sai vì `Sort.Direction.ASC` chỉ định hướng tăng dần thay vì `Sort.Direction.DESC`."
+          - id: "D"
+            answer: "`Sort.unsorted().and(Sort.by(\"createdAt\"))`"
+            explanation: "Sai vì `Sort.by(\"createdAt\")` mặc định sử dụng chiều tăng dần (`Direction.ASC`), không phải giảm dần."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Giá trị `Pageable.unpaged()` mang ý nghĩa gì đối với truy vấn repository?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu chia kết quả theo page size mặc định là 20"
+            explanation: "Sai vì `Pageable.unpaged()` tắt việc phân trang chứ không gán kích thước trang mặc định là 20."
+          - id: "B"
+            answer: "Yêu cầu dùng page cuối cùng theo tổng số entity"
+            explanation: "Sai vì `Pageable.unpaged()` trả về tất cả kết quả phù hợp trong một lần thay vì chọn trang cuối."
+          - id: "C"
+            answer: "Đọc kết quả mà không áp dụng phân trang"
+            explanation: "Đúng vì `Pageable.unpaged()` (hoặc `Pageable.unpaged(Sort)`) biểu thị yêu cầu không giới hạn offset/limit khi truy vấn, trả toàn bộ dữ liệu khớp điều kiện trong một `Page`/`Slice` duy nhất (vẫn có thể kèm `Sort` nếu truyền vào)."
+          - id: "D"
+            answer: "Yêu cầu trả page đầu tiên với kích thước là một"
+            explanation: "Sai vì trang đầu tiên kích thước 1 tương ứng với `PageRequest.of(0, 1)`, không phải `Pageable.unpaged()`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trong repository hỗ trợ paging, chữ ký nào cho phép truyền điều kiện status và phân trang động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Page<User> findByStatus(String status, Sort sort)`"
+            explanation: "Sai vì truyền `Sort` nhưng trả về `Page<User>` không hợp lệ/không phân trang được do thiếu thông tin số trang và kích thước trang từ `Pageable`."
+          - id: "B"
+            answer: "`List<User> findByStatus(String status, ExampleMatcher m)`"
+            explanation: "Sai vì `ExampleMatcher` là bộ cấu hình so khớp dùng cùng `Example`, không phải tham số đặc biệt để nhận phân trang động trong derived query."
+          - id: "C"
+            answer: "`Page<User> findByStatus(String s, Pageable p)`"
+            explanation: "Đúng vì Spring Data tự động nhận diện tham số `Pageable` (chứa page index, page size và `Sort`) trong chữ ký derived query để áp dụng phân trang và sắp xếp động, trả về `Page<User>`."
+          - id: "D"
+            answer: "`User findByStatus(String status, ScrollPosition p)`"
+            explanation: "Sai vì kiểu trả về đơn lẻ `User` không phù hợp để trả về một tập kết quả phân trang hay cuộn trang (`Window<User>`)."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Muốn lấy tổng số entity thuộc cả tập kết quả từ một `Page<User> page`, gọi API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`page.getNumber()` cho tổng phần tử của toàn bộ truy vấn"
+            explanation: "Sai vì `page.getNumber()` trả về chỉ số của trang hiện tại (bắt đầu từ 0), không phải tổng số phần tử."
+          - id: "B"
+            answer: "`page.getTotalElements()` cho tổng phần tử của truy vấn"
+            explanation: "Đúng vì `Page.getTotalElements()` trả về tổng số bản ghi khớp điều kiện truy vấn trên tất cả các trang (kiểu `long`)."
+          - id: "C"
+            answer: "`page.getNumberOfElements()` cho tổng phần tử truy vấn"
+            explanation: "Sai vì `getNumberOfElements()` chỉ trả về số lượng phần tử thực tế nằm trong trang hiện tại (`Slice`), không phải tổng số trên toàn truy vấn."
+          - id: "D"
+            answer: "`page.getSize()` cho tổng phần tử của toàn bộ truy vấn"
+            explanation: "Sai vì `page.getSize()` trả về kích thước tối đa được yêu cầu cho mỗi trang (`pageSize`), không phải tổng số kết quả."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Muốn vừa phân trang vừa sắp xếp theo giá giảm dần, cách tạo Pageable nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`PageRequest.of(0,20,Sort.by(\"price\").descending())`"
+            explanation: "Đúng vì overload `PageRequest.of(int pageNumber, int pageSize, Sort sort)` nhận chỉ số trang `0`, kích thước `20` và đối tượng `Sort.by(\"price\").descending()` để sắp xếp giá giảm dần."
+          - id: "B"
+            answer: "`PageRequest.of(20, 0, Sort.by(\"price\").descending())`"
+            explanation: "Sai vì tham số thứ nhất là số trang và tham số thứ hai là `pageSize`; truyền `pageSize = 0` không hợp lệ và sẽ ném `IllegalArgumentException`."
+          - id: "C"
+            answer: "`PageRequest.of(0, 20, Sort.unsorted())`"
+            explanation: "Sai vì `Sort.unsorted()` không áp dụng bất kỳ thứ tự sắp xếp nào theo trường `price`."
+          - id: "D"
+            answer: "`PageRequest.of(0, 20, Sort.by(\"price\").ascending())`"
+            explanation: "Sai vì `.ascending()` sắp xếp giá tăng dần thay vì giảm dần như yêu cầu."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Projection và Query by Example (QBE)"
+    questions:
+      - index: 0
+        question: "Closed interface-based projection thường định nghĩa dữ liệu cần đọc theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DTO class dùng constructor tùy ý không gắn property domain"
+            explanation: "Sai vì định nghĩa bằng class với constructor là class-based DTO projection chứ không phải interface-based projection."
+          - id: "B"
+            answer: "Interface chỉ khai báo getters tương ứng thuộc tính domain"
+            explanation: "Đúng vì trong closed interface projection, mọi getter trên interface khớp trực tiếp tên thuộc tính của domain entity (không dùng `@Value`), giúp Spring Data tối ưu câu truy vấn chỉ chọn đúng các cột/trường cần thiết."
+          - id: "C"
+            answer: "Interface dùng SpEL `@Value` để tính field từ toàn entity"
+            explanation: "Sai vì sử dụng `@Value` với biểu thức SpEL là đặc trưng của open projection, khi đó Spring Data thường phải nạp toàn bộ entity `target` trước khi đánh giá biểu thức."
+          - id: "D"
+            answer: "Entity tự thiết lập toàn bộ association khi fetch projection"
+            explanation: "Sai vì projection nhằm giới hạn dữ liệu đọc về thay vì ép nạp toàn bộ entity và các quan hệ liên kết."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi dùng class-based DTO projection, Spring Data thường cần yếu tố nào để tạo đối tượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Annotation `@Version` để biết tên constructor DTO"
+            explanation: "Sai vì `@Version` dùng cho optimistic locking trên entity, không liên quan tới việc khởi tạo DTO projection."
+          - id: "B"
+            answer: "Interface getter với Spring proxy thay cho DTO constructor"
+            explanation: "Sai vì class-based DTO projection khởi tạo trực tiếp instance của class DTO thực chứ không tạo JDK dynamic proxy như interface projection."
+          - id: "C"
+            answer: "Constructor có tham số phù hợp dữ liệu projection cần map"
+            explanation: "Đúng vì Spring Data dùng constructor (và tên/thứ tự các tham số trùng khớp tên thuộc tính domain, hoặc kết hợp `@PersistenceCreator` khi có nhiều constructor) để dựng đối tượng DTO trực tiếp từ kết quả truy vấn."
+          - id: "D"
+            answer: "Bean `ExampleMatcher` để khởi tạo các trường DTO"
+            explanation: "Sai vì `ExampleMatcher` dùng để cấu hình điều kiện lọc cho Query by Example, không dùng để khởi tạo đối tượng projection."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Chữ ký nào mô tả cơ chế dynamic projection của Spring Data?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Page<User> findByLastname(String name, Sort sort)`"
+            explanation: "Sai vì chữ ký này cố định kiểu trả về là `User` và cũng thiếu `Pageable` cho `Page<User>`."
+          - id: "B"
+            answer: "`Optional<User> findByLastname(String name)`"
+            explanation: "Sai vì kiểu trả về `User` được cố định tại thời điểm khai báo method trong repository."
+          - id: "C"
+            answer: "`List<User> findByLastname(String name, Pageable pageable)`"
+            explanation: "Sai vì method này chỉ áp dụng phân trang động cho entity `User`, không cho phép caller đổi kiểu projection lúc gọi."
+          - id: "D"
+            answer: "`<T> List<T> findByLastname(String name, Class<T> type)`"
+            explanation: "Đúng vì tham số generic `Class<T> type` cho phép caller quyết định kiểu trả về (entity gốc, interface projection hay DTO class) một cách linh hoạt ngay tại thời điểm gọi hàm."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Open projection dùng `@Value` với SpEL khác closed projection chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Getter có thể tính giá trị bằng SpEL trên target"
+            explanation: "Đúng vì open projection cho phép dùng `@Value(\"#{target.firstName + ' ' + target.lastName}\")` để biến đổi hoặc kết hợp dữ liệu từ entity gốc (`target`) hoặc gọi bean Spring, đánh đổi lại việc Spring Data không thể tối ưu chỉ select vài cột."
+          - id: "B"
+            answer: "Getter chỉ map trực tiếp từ property cùng tên"
+            explanation: "Sai vì ánh xạ trực tiếp từ property cùng tên không qua SpEL chính là định nghĩa của closed projection."
+          - id: "C"
+            answer: "Giá trị getter được bind từ tham số `Pageable` của request"
+            explanation: "Sai vì projection ánh xạ dữ liệu từ entity trong datastore, không bind dữ liệu từ tham số phân trang `Pageable`."
+          - id: "D"
+            answer: "Giá trị getter chỉ đọc annotation `@Id` từ entity gốc"
+            explanation: "Sai vì biểu thức SpEL trên `target` có thể truy cập mọi thuộc tính và phương thức công khai trên entity chứ không bị giới hạn ở `@Id`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi tạo `Example.of(probe)` mặc định, thuộc tính nào của probe thường được xét khớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các property có giá trị khác null trong probe được đưa vào"
+            explanation: "Đúng vì mặc định `ExampleMatcher.matching()` sử dụng `NullHandler.IGNORE`, tức là bỏ qua mọi thuộc tính mang giá trị `null` trên đối tượng `probe` và chỉ tạo điều kiện so khớp bằng (AND) cho các thuộc tính khác `null`."
+          - id: "B"
+            answer: "Các property không phải chuỗi bị đưa ra khỏi truy vấn"
+            explanation: "Sai vì Query by Example hỗ trợ cả các thuộc tính kiểu số, boolean, enum, ngày tháng nếu chúng khác `null` (trừ kiểu nguyên thủy luôn có giá trị mặc định nên cần lưu ý ignore nếu không muốn lọc)."
+          - id: "C"
+            answer: "Các property null trong probe được chuyển thành điều kiện null"
+            explanation: "Sai vì mặc định các thuộc tính `null` bị bỏ qua; chỉ khi cấu hình tường minh `.withIncludeNullValues()` thì giá trị `null` mới biến thành điều kiện `IS NULL`."
+          - id: "D"
+            answer: "Các property được đánh dấu `@Id` bị thay bằng count query"
+            explanation: "Sai vì thuộc tính `@Id` trên probe nếu khác `null` vẫn được đưa vào điều kiện lọc bình thường trừ khi được liệt kê trong `withIgnorePaths`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "`ExampleMatcher.matchingAny()` thay đổi cách kết hợp nhiều điều kiện từ probe như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sắp xếp các điều kiện probe theo tên thuộc tính tăng dần"
+            explanation: "Sai vì `matchingAny()` chỉ định phép nối logic giữa các tiêu chí lọc, không liên quan tới thứ tự sắp xếp kết quả."
+          - id: "B"
+            answer: "Bỏ các thuộc tính chuỗi khi dữ liệu probe có nhiều field"
+            explanation: "Sai vì các thuộc tính chuỗi khác `null` vẫn được đưa vào tiêu chí lọc trừ khi bị loại bằng `withIgnorePaths`."
+          - id: "C"
+            answer: "Khớp một trong các tiêu chí đã được đưa vào Example"
+            explanation: "Đúng vì `ExampleMatcher.matchingAny()` đổi chế độ kết hợp từ mặc định `ALL` (toán tử `AND`) sang `ANY` (toán tử `OR`), chỉ cần bản ghi thỏa mãn ít nhất một điều kiện từ probe là được chọn."
+          - id: "D"
+            answer: "Yêu cầu thỏa đồng thời các tiêu chí được đưa vào Example"
+            explanation: "Sai vì yêu cầu thỏa mãn đồng thời mọi tiêu chí (`AND`) là hành vi của `ExampleMatcher.matchingAll()` / `ExampleMatcher.matching()`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Với chuỗi trong Query by Example, `ExampleMatcher.withIgnoreCase()` dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển điều kiện chuỗi sang tìm kiếm phân biệt hoa/thường"
+            explanation: "Sai vì mặc định chuỗi đã so khớp phân biệt hoa/thường (tùy collation datastore), còn `withIgnoreCase()` dùng để tắt phân biệt hoa/thường."
+          - id: "B"
+            answer: "Bỏ toàn bộ trường chuỗi khỏi Example hiện tại"
+            explanation: "Sai vì muốn bỏ qua thuộc tính khỏi điều kiện tìm kiếm phải dùng `withIgnorePaths(...)`, không phải `withIgnoreCase()`."
+          - id: "C"
+            answer: "Sắp xếp kết quả theo giá trị chuỗi không dấu"
+            explanation: "Sai vì `ExampleMatcher` chỉ quy định cách đối chiếu điều kiện lọc, không xử lý sắp xếp hay loại bỏ dấu tiếng Việt."
+          - id: "D"
+            answer: "Cho phép so khớp chuỗi không phân biệt chữ hoa/thường"
+            explanation: "Đúng vì `withIgnoreCase()` (không tham số cho tất cả chuỗi hoặc truyền đường dẫn thuộc tính cụ thể) yêu cầu bộ sinh truy vấn QBE so khớp chuỗi không phân biệt hoa/thường."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Interface nào bổ sung API tìm kiếm theo `Example<S>` cho repository hỗ trợ QBE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Repository<T, ID>` hỗ trợ query theo Example"
+            explanation: "Sai vì `Repository<T, ID>` là marker interface rỗng không có phương thức nào nhận `Example<S>`."
+          - id: "B"
+            answer: "`PagingAndSortingRepository<T, ID>` hỗ trợ Example"
+            explanation: "Sai vì `PagingAndSortingRepository` chỉ cung cấp `findAll(Sort)` và `findAll(Pageable)`, không chứa các phương thức `findAll(Example<S>)` hay `findOne(Example<S>)`."
+          - id: "C"
+            answer: "`ListCrudRepository<T, ID>` hỗ trợ query theo Example"
+            explanation: "Sai vì `ListCrudRepository` chỉ kế thừa `CrudRepository` với các thao tác CRUD cơ bản, không bao gồm Query by Example."
+          - id: "D"
+            answer: "`QueryByExampleExecutor<T>` cho phép tìm qua Example"
+            explanation: "Đúng vì `QueryByExampleExecutor<T>` định nghĩa đầy đủ các phương thức `findOne(Example<S>)`, `findAll(Example<S>, ...)`, `count(Example<S>)`, `exists(Example<S>)` và `findBy(Example<S>, Function)`."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Auditing và khả năng theo từng kho dữ liệu"
+    questions:
+      - index: 0
+        question: "Trong auditing, annotation nào ghi dấu thời điểm entity được tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@CreatedBy` dùng cho thời điểm entity được tạo"
+            explanation: "Sai vì `@CreatedBy` lưu định danh người/tác nhân đã tạo entity (lấy từ `AuditorAware`), không lưu mốc thời gian."
+          - id: "B"
+            answer: "`@LastModifiedBy` dùng cho thời điểm entity được tạo"
+            explanation: "Sai vì `@LastModifiedBy` lưu tác nhân thực hiện lần chỉnh sửa gần nhất, không phải thời điểm tạo mới."
+          - id: "C"
+            answer: "`@CreatedDate` dùng cho thời điểm entity được tạo"
+            explanation: "Đúng vì `@CreatedDate` tự động gán mốc ngày giờ hiện tại (ví dụ `Instant`, `LocalDateTime`) vào thuộc tính khi entity được lưu lần đầu qua cơ chế auditing."
+          - id: "D"
+            answer: "`@LastModifiedDate` dùng cho thời điểm entity được tạo"
+            explanation: "Sai vì `@LastModifiedDate` theo dõi thời điểm cập nhật gần nhất và sẽ thay đổi mỗi khi entity được lưu sửa đổi."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Annotation auditing nào đánh dấu thời điểm entity được cập nhật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@LastModifiedDate` ghi thời điểm cập nhật"
+            explanation: "Đúng vì `@LastModifiedDate` được Spring Data auditing tự động điền và cập nhật lại mốc thời gian mỗi lần entity được lưu/cập nhật."
+          - id: "B"
+            answer: "`@CreatedDate` ghi lúc update entity"
+            explanation: "Sai vì `@CreatedDate` chỉ ghi mốc thời gian khi tạo mới entity lần đầu, không thay đổi trong các lần update tiếp theo."
+          - id: "C"
+            answer: "`@LastModifiedBy` ghi thời điểm thay đổi gần nhất"
+            explanation: "Sai vì `@LastModifiedBy` lưu thông tin người/hệ thống thực hiện cập nhật gần nhất chứ không lưu dấu thời gian."
+          - id: "D"
+            answer: "`@CreatedBy` ghi thời điểm thay đổi gần nhất"
+            explanation: "Sai vì `@CreatedBy` lưu tác nhân tạo ban đầu, không phải thời điểm chỉnh sửa gần nhất."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong Spring Data auditing, `AuditorAware<T>` cung cấp thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên repository hiện tại để tạo phân trang mặc định"
+            explanation: "Sai vì `AuditorAware<T>` không liên quan đến tên repository hay cơ chế phân trang."
+          - id: "B"
+            answer: "Thời gian UTC hiện tại cho CreatedDate/LastModifiedDate"
+            explanation: "Sai vì việc cung cấp thời gian cho `@CreatedDate` và `@LastModifiedDate` thuộc về `DateTimeProvider`, không phải `AuditorAware`."
+          - id: "C"
+            answer: "Phiên bản entity hiện tại cho trường được gắn `@Version`"
+            explanation: "Sai vì giá trị `@Version` do tầng persistence/datastore tự quản lý tăng dần để kiểm soát đồng thời, không lấy từ `AuditorAware`."
+          - id: "D"
+            answer: "Cung cấp actor hiện tại cho CreatedBy/LastModifiedBy"
+            explanation: "Đúng vì `AuditorAware<T>.getCurrentAuditor()` trả về `Optional<T>` chứa định danh người dùng hoặc hệ thống hiện hành (thường lấy từ `SecurityContextHolder`) để gán cho `@CreatedBy` và `@LastModifiedBy`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi chuyển repository từ JPA sang MongoDB, giới hạn nào cần lưu ý ở Spring Data Commons?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu trúc derived query được thực thi bởi một SQL engine chung"
+            explanation: "Sai vì Spring Data Commons chỉ cung cấp mô hình phân tích tên hàm chung; mỗi module cụ thể sẽ biên dịch derived query sang ngôn ngữ truy vấn riêng của store đó (JPQL/SQL cho JPA, BSON query cho MongoDB)."
+          - id: "B"
+            answer: "Các annotation mapping sẽ tương ứng cùng mô hình tài liệu"
+            explanation: "Sai vì JPA dùng mô hình quan hệ (`@Entity`, `@Table`, `@JoinColumn`) còn MongoDB dùng mô hình document (`@Document`, `@Field`, dữ liệu nhúng), không tương đương trực tiếp 1-1."
+          - id: "C"
+            answer: "Kiểm lại khả năng hỗ trợ query/transaction theo từng store"
+            explanation: "Đúng vì dù dùng chung abstraction như `Repository`, `Pageable`, `Sort` hay `@Id`, mỗi kho dữ liệu có khả năng rất khác nhau về toán tử derived query, join, projection, auditing và phạm vi transaction (ví dụ MongoDB cần replica set cho multi-document transaction)."
+          - id: "D"
+            answer: "Các phép join và transaction sẽ có cùng hành vi ở hai store"
+            explanation: "Sai vì cơ sở dữ liệu quan hệ (JPA) hỗ trợ join bảng và ACID transaction mặc định, trong khi MongoDB hướng tới thiết kế document nhúng và có giới hạn/cơ chế riêng cho `$lookup` hay transaction."
+        correctAnswerId: "C"

@@ -1,0 +1,2216 @@
+interviewQuestion:
+- groupID: 1
+  groupName: Tương thích Java 7 trên JDK hiện đại và quản lý tài nguyên với try-with-resources
+  questions:
+  - index: 0
+    question: Những cải tiến nào được giới thiệu từ Java 7 vẫn có giá trị trên JDK hiện đại, và bạn xác định phạm vi áp dụng của chúng trong một dự án đang bảo trì ra sao?
+    knowledge: Các trụ cột từ Java 7 vẫn dùng phổ biến trên JDK hiện đại gồm **try-with-resources**, **multi-catch / precise rethrow**, **diamond operator `<>`**, **`switch` trên `String`**, **NIO.2 (`Path`, `Files`, `FileChannel`)**, **Fork/Join**, **`Phaser`/`ThreadLocalRandom`/`TransferQueue`**, **`Objects.requireNonNull`** và **`StandardCharsets`**; khi bảo trì, kết hợp cải tiến mới của JDK (`Path.of`, `try (existingVar)`, `switch` expression, virtual threads thay cho blocking I/O trong `ForkJoinPool`).
+    answer: |-
+      ### 1. Trả lời trực diện
+      Các nền tảng từ **Java 7** vẫn giữ giá trị cốt lõi trên mọi JDK hiện đại gồm **try-with-resources**, **multi-catch / precise rethrow**, **diamond operator `<>`**, **`switch` trên `String`**, **NIO.2 (`Path`, `Files`, `FileChannel`)**, **Fork/Join**, **`Phaser`/`ThreadLocalRandom`/`TransferQueue`**, **`Objects.requireNonNull`** và **`StandardCharsets`**; khi bảo trì mã Java 7 trên JDK hiện đại (17/21/25+), cần kết hợp các cải tiến kế thừa như **`Path.of`**, **`try (existingVar)`**, **`switch` expression** và chuyển I/O blocking khỏi `ForkJoinPool` sang Virtual Threads.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Những trụ cột Java 7 tiếp tục sống khỏe & bản nâng cấp hiện đại:**
+        * Quản lý tài nguyên: `try-with-resources` (mở rộng thêm biến effectively final từ Java 9+).
+        * Tệp & I/O: NIO.2 `Files` + `Path` (kết hợp `Path.of`, `Files.readString`/`writeString` từ Java 11+).
+        * Tiện ích an toàn: `StandardCharsets.UTF_8` (thay chuỗi `"UTF-8"`), `Objects.requireNonNull` / `equals` / `hash` (kết hợp `requireNonNullElse` từ Java 9+), `ThreadLocalRandom` (thay `Math.random()` / `Random` dùng chung).
+      * **Những thứ cần tránh khi bảo trì mã cũ:** Tuyệt đối bỏ `finalize()`, bỏ chuỗi encoding `"UTF-8"` thô, không dùng `new Integer()` hay các module đã gỡ khỏi JDK (JAXB/CORBA/`SecurityManager`).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Nền tảng Java 7 kết hợp mượt với API Java 11+: Path.of + StandardCharsets + try-with-resources
+      Path logFile = Path.of("logs", "app.log");
+      try (BufferedReader reader = Files.newBufferedReader(logFile, StandardCharsets.UTF_8)) {
+          reader.lines().limit(5).forEach(System.out::println);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Không dùng `ForkJoinPool` cho tác vụ blocking I/O ở Java hiện đại:** Dù Fork/Join ra đời từ Java 7, trên JDK 21+ tác vụ I/O blocking nên chạy trên **Virtual Threads** (`Executors.newVirtualThreadPerTaskExecutor()`), chỉ giữ Fork/Join cho CPU-bound divide-and-conquer.
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    question: Khi nâng một dự án viết theo phong cách Java 7 lên JDK hiện đại, bạn kiểm tra những rủi ro tương thích nào trước khi thay đổi mã nguồn?
+    knowledge: 'Nâng dự án phong cách Java 7 lên JDK 17/21+ cần kiểm tra: **JPMS strong encapsulation** chặn reflection vào `sun.*`/internal JDK, các module/API đã bị xóa (Java EE, CORBA, `SecurityManager`), `Charset.defaultCharset()` chuyển sang UTF-8 từ JDK 18, dữ liệu Locale chuyển sang **CLDR**, và các JVM/GC flags cũ đã bị gỡ.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi nâng cấp một dự án viết theo phong cách Java 7 lên **JDK 17/21/25+**, cần rà soát **5 nhóm rủi ro tương thích chính**: **(1) Strong Encapsulation của JPMS** chặn reflection chọc vào `sun.*` / `jdk.internal.*`, **(2) các module/API đã bị xóa** (Java EE `javax.xml.bind`/CORBA, `SecurityManager` bị vô hiệu hóa ở 24+, `finalize()` deprecated for removal), **(3) `Charset.defaultCharset()` mặc định thành UTF-8 từ JDK 18 (JEP 400)**, **(4) dữ liệu Locale chuyển sang CLDR** (đổi định dạng ngày/số/tiền tệ mặc định), và **(5) các cờ JVM/GC cũ (CMS, PermGen) đã bị gỡ**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Checklist kiểm tra bằng công cụ trước khi nâng JDK:**
+        * Chạy **`jdeps --jdk-internals`** phát hiện `sun.misc.BASE64Encoder` (thay bằng `java.util.Base64` Java 8+), `sun.misc.Unsafe`, v.v.
+        * Chạy **`jdeprscan --for-removal`** bắt API cũ (`new Integer()`, `Thread.stop()`, `finalize()`).
+        * Kiểm tra cờ JVM: xóa `-XX:PermSize`, `-XX:MaxPermSize`, `-XX:+UseConcMarkSweepGC` (CMS đã gỡ từ JDK 14).
+        * Kiểm tra code dùng `String.getBytes()` / `FileReader(file)` không charset trên Windows -> từ JDK 18 mặc định là UTF-8 chứ không phải Windows-1252/CP1258.
+
+      ### 3. Ví dụ minh họa
+      ```bash
+      # Bộ lệnh quét rủi ro tương thích trước khi nâng mã Java 7 lên JDK hiện đại:
+      jdeps --jdk-internals target/legacy-app.jar
+      jdeprscan --release 21 --for-removal target/legacy-app.jar
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy kinh điển với Locale CLDR (từ Java 9+):** Nhiều test kiểm thử format ngày/tháng hoặc `NumberFormat` tiếng Việt/châu Âu viết từ thời Java 7/8 (vốn dùng `COMPAT` locale data cũ) bị vỡ nhẹ ký tự dấu phẩy/chấm hoặc tên tháng khi lên Java 17/21/25 — cần truyền `DateTimeFormatter` mẫu tường minh + `Locale.ROOT` cho dữ liệu máy đọc.
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    question: Try-with-resources quản lý vòng đời tài nguyên như thế nào, và nó giúp tránh kiểu lỗi nào khi xử lý I/O hoặc JDBC?
+    knowledge: '`try-with-resources` tự động gọi `close()` trong khối `finally` sinh ngầm cho mọi đối tượng `AutoCloseable` khi thoát khối `try`, loại bỏ lỗi rò rỉ file descriptor / kết nối JDBC và lỗi khối `finally` viết tay làm mất ngoại lệ gốc.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`try-with-resources`** yêu cầu trình biên dịch tự động sinh khối `finally` ngầm để gọi **`.close()`** trên mọi đối tượng triển khai **`AutoCloseable`** khi thoát khối `try` (dù chạy hết bình thường hay ném ngoại lệ), giúp loại bỏ triệt để 2 lỗi kinh điển của mã `try-finally` cũ: **rò rỉ file descriptor / kết nối JDBC** và **lỗi khối `finally` viết tay làm mất dấu ngoại lệ gốc** khi `close()` cũng ném lỗi.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Lỗi thầm lặng của `try-finally` trước Java 7:**
+        * Nếu viết hai lớp đóng `st.close(); conn.close();` trong một khối `finally`: `st.close()` ném `SQLException` -> bỏ qua hoàn toàn `conn.close()` gây **leak connection pool**!
+        * Nếu thân `try` ném lỗi `E1` (mất kết nối DB) và `finally` khi gọi `close()` lại ném `E2`: trong `try-finally` thường, `E2` **đè bẹp và xóa sạch dấu vết của `E1`**! `try-with-resources` giải quyết bằng cơ chế **Suppressed Exception** (`E1.addSuppressed(E2)`).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try (InputStream in = Files.newInputStream(src);
+           OutputStream out = Files.newOutputStream(dst)) {
+          in.transferTo(out); // Tự động đóng out rồi in trong mọi tình huống
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Không cần `if (res != null)` kiểm tra thủ công:** `try-with-resources` tự kiểm tra khác `null` ở bytecode sinh ra; nếu biến tài nguyên đánh giá ra `null`, JVM sẽ không gọi `close()` và không ném NPE lúc đóng.
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    question: Bạn phân biệt hợp đồng AutoCloseable và Closeable như thế nào khi thiết kế lớp quản lý tài nguyên của riêng mình?
+    knowledge: '`java.lang.AutoCloseable` (`close() throws Exception`) là hợp đồng tổng quát cho `try-with-resources` và không bắt buộc `close()` phải idempotent; `java.io.Closeable` mở rộng nó với `close() throws IOException` và **bắt buộc `close()` phải idempotent** (gọi lại nhiều lần không lỗi).'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`java.lang.AutoCloseable`** là hợp đồng tổng quát cho `try-with-resources` với chữ ký **`void close() throws Exception`** (không bắt buộc `close()` phải idempotent dù được khuyến khích), còn **`java.io.Closeable`** mở rộng `AutoCloseable` chuyên cho I/O với chữ ký hẹp hơn **`void close() throws IOException`** và **bắt buộc `close()` phải idempotent** (gọi nhiều lần liên tiếp không gây lỗi hay tác dụng phụ).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Tiêu chí | `java.lang.AutoCloseable` (Java 7) | `java.io.Closeable` (Java 5, kế thừa `AutoCloseable` ở Java 7) |
+      | :--- | :--- | :--- |
+      | **Chữ ký `close()`** | `void close() throws Exception` | `void close() throws IOException` |
+      | **Tính idempotent** | **Khuyến khích mạnh mẽ**, không bắt buộc cứng | **Bắt buộc theo Javadoc contract** (gọi lần 2 trở đi phải no-op an toàn) |
+      | **Khi tự thiết kế lớp resource** | Dùng cho DB, Lock guard, HTTP client, hay tài nguyên đóng không ném checked `Exception` (override thu hẹp bỏ `throws`) | Dùng khi lớp của bạn thuộc chuỗi I/O stream/channel và thao tác đóng ném `IOException` |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Thu hẹp chữ ký close() không ném checked Exception khi tự thiết kế guard:
+      public final class TimingScope implements AutoCloseable {
+          private boolean closed;
+          @Override
+          public void close() { // Không 'throws Exception', đảm bảo idempotent!
+              if (closed) return;
+              closed = true;
+              emitElapsedMetric();
+          }
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Luôn làm `close()` idempotent dù triển khai `AutoCloseable`:** Dù đặc tả không ép cứng, trong thực tế tài nguyên có thể vừa bị caller gọi `close()` tường minh vừa nằm trong `try-with-resources` hoặc `ExecutorService.close()` — dùng cờ `AtomicBoolean`/`boolean closed` để lần gọi thứ 2 trở đi là no-op an toàn!
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    question: Trong try-with-resources có nhiều tài nguyên, bạn giải thích thứ tự khởi tạo và đóng tài nguyên cùng ảnh hưởng của thứ tự đó ra sao?
+    knowledge: Các tài nguyên được khởi tạo **từ trên xuống dưới** và đóng **theo thứ tự ngược lại (LIFO - dưới lên trên)**; điều này bảo đảm wrapper ngoài (`BufferedWriter`, `ResultSet`, `PreparedStatement`) xả buffer và đóng trước tài nguyên nền bên dưới (`OutputStream`, `Connection`).
+    answer: |-
+      ### 1. Trả lời trực diện
+      Trong khối `try (R1 r1 = ...; R2 r2 = ...; R3 r3 = ...)`, các tài nguyên được khởi tạo tuần tự **từ trên xuống dưới (`r1` -> `r2` -> `r3`)** và tự động đóng theo **thứ tự ngược lại (LIFO — dưới lên trên: `r3` -> `r2` -> `r1`)**; thứ tự này cực kỳ quan trọng để các lớp bọc bên ngoài (như `BufferedWriter`, `GZIPOutputStream`, `ResultSet`, `PreparedStatement`) **xả hết dữ liệu đệm và đóng trước** khi tài nguyên nền bên dưới (`FileOutputStream`, `Connection`) bị ngắt.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hệ quả nếu đảo sai thứ tự khai báo (`BufferedWriter` trước `OutputStream`):**
+        * Khai báo `BufferedWriter bw = new BufferedWriter(new FileOutputStream(...))` thành 2 biến riêng nhưng đặt `bw` đứng *trước* `fos`: khi đóng ngược lại, `fos.close()` chạy *trước*! Ngay sau đó `bw.close()` cố `flush()` bộ đệm xuống `fos` đã đóng -> ném **`IOException: Stream Closed`** và **mất dữ liệu cuối file chưa flush**!
+      * **Áp dụng tương tự trong JDBC:** Luôn khai báo theo thứ tự cha -> con: `Connection` -> `PreparedStatement` -> `ResultSet`, để khi thoát khối, `ResultSet` đóng trước -> `PreparedStatement` -> cuối cùng mới trả `Connection` về pool.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try (OutputStream rawOut = Files.newOutputStream(path);
+           GZIPOutputStream gzipOut = new GZIPOutputStream(rawOut);
+           Writer writer = new OutputStreamWriter(gzipOut, StandardCharsets.UTF_8)) {
+          writer.write("compressed payload");
+      } // Thứ tự đóng chuẩn: writer (flush UTF-8) -> gzipOut (ghi GZIP trailer!) -> rawOut
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy kinh điển với `GZIPOutputStream` / `BufferedOutputStream`:** Nếu không tách riêng `rawOut` và `gzipOut` (hoặc đóng `rawOut` trước `gzipOut`), file `.gz` sinh ra bị thiếu 8-byte trailer CRC/ISIZE và hỏng hoàn toàn khi giải nén!
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    question: Nếu cả phần xử lý chính và phương thức close đều ném ngoại lệ, bạn sẽ xác định ngoại lệ chính và các ngoại lệ suppressed bằng cách nào?
+    knowledge: Khi khối `try` ném ngoại lệ `E1` và `close()` tự động ném thêm `E2`, `try-with-resources` giữ **`E1` là ngoại lệ chính** được ném ra ngoài và đính kèm `E2` qua `E1.addSuppressed(E2)` (truy xuất bằng `getSuppressed()`), giữ trọn nguyên nhân gốc.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi thân khối `try` ném ra ngoại lệ **`E1`**, và trong lúc tự động đóng tài nguyên ở cuối khối, `close()` lại ném tiếp ngoại lệ **`E2`**, cơ chế `try-with-resources` giữ **`E1` làm ngoại lệ chính** được ném ra ngoài (bảo toàn nguyên nhân gốc thực sự gây lỗi nghiệp vụ/I/O) và đính kèm `E2` (cùng mọi lỗi đóng tài nguyên khác nếu có nhiều resource) vào `E1` thông qua **`E1.addSuppressed(E2)`**, truy xuất lại qua **`e.getSuppressed()`**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **So sánh với `try-finally` cũ trước Java 7:**
+        * `try-finally` cũ: `E2` ở `finally` hoàn toàn **nuốt mất `E1`** — lập trình viên nhìn log chỉ thấy `Stream Closed` khi `close()`, mất sạch lỗi gốc (ví dụ `SQLSyntaxErrorException` hay `DiskFull IOException`)!
+        * `try-with-resources`: `E1` đi ra ngoài; khi in stack trace (`printStackTrace()` hoặc logger SLF4J/Log4j2), JVM tự động in thêm mục **`Suppressed: ...`** ngay bên dưới `E1`.
+      * **Nếu thân `try` KHÔNG ném lỗi nhưng `close()` ném `E2` (và `close()` tiếp theo ném `E3`):** Khi đó `E2` trở thành ngoại lệ chính được ném ra, còn `E3` được gắn vào `E2.getSuppressed()`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try (var res = new BrokenCloseResource()) {
+          throw new IllegalStateException("Primary business failure"); // E1
+      } catch (Exception e) {
+          // e là IllegalStateException ("Primary business failure")
+          Throwable[] suppressed = e.getSuppressed(); // Chứa ngoại lệ từ res.close() (E2)
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểm tra nếu `E1 == E2` (cùng một instance exception):** `Throwable.addSuppressed(t)` cấm truyền chính `this` (ném `IllegalArgumentException: Self-suppression not permitted`); code trình biên dịch sinh ra đã kiểm tra an toàn `if (primary != closeEx)` trước khi gọi `addSuppressed`.
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    question: Bạn xây dựng nhật ký và cách kiểm thử cho lỗi xảy ra trong lúc đóng tài nguyên để không đánh mất nguyên nhân ban đầu như thế nào?
+    knowledge: Ghi log kèm đầy đủ `Throwable` để logging framework xuất cả phần `Suppressed:` cùng ngoại lệ gốc; trong unit test, giả lập lỗi đồng thời ở thân xử lý và trong `close()` để kiểm chứng ngoại lệ ném ra đúng là ngoại lệ chính và `getSuppressed()` chứa lỗi đóng.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Để không làm mất thông tin các ngoại lệ `suppressed` khi xảy ra lỗi đóng tài nguyên, khi ghi log phải **truyền cả đối tượng `Throwable` cho logger** (ví dụ `log.error("Failed processing {}", path, ex)`) chứ không chỉ in `ex.getMessage()`, vì các logger chuẩn tự động xuất trọn vẹn cả `stack trace` lẫn nhánh `Suppressed:`; trong unit test, giả lập một `AutoCloseable` có lỗi đồng thời ở thân xử lý và ở `close()` để assert **`ex` là lỗi chính** và **`ex.getSuppressed()` chứa lỗi đóng**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Lỗi ghi log phổ biến làm mất Suppressed Exceptions:**
+        * `log.error("Error: " + ex.getMessage())` -> mất cả stack trace lẫn suppressed!
+        * Bọc exception mới nhưng quên truyền `cause`: `throw new ServiceException(ex.getMessage());` -> mất cả `cause` lẫn `suppressed` gắn trên `ex`!
+        * Đúng chuẩn: luôn truyền **`throw new ServiceException("Context...", ex)`** để giữ `ex` trong chuỗi `getCause()`, từ đó giữ nguyên toàn bộ `suppressed` của `ex`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      @Test
+      void preservesPrimaryExceptionAndCapturesCloseFailureAsSuppressed() {
+          AutoCloseable failingOnClose = () -> { throw new IOException("close-err"); };
+          IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> {
+              try (var _ = failingOnClose) {
+                  throw new IllegalStateException("body-err");
+              }
+          });
+          assertEquals("body-err", thrown.getMessage());
+          assertEquals(1, thrown.getSuppressed().length);
+          assertEquals("close-err", thrown.getSuppressed()[0].getMessage());
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểm tra cấu hình PatternLayout của Logback/Log4j2:** Một số custom log formatter cắt ngắn stack trace quá mức (`%throwable{short}`) có thể vô tình cắt bỏ phần `Suppressed:` ở dưới cùng — hãy kiểm tra log thật trong môi trường test.
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    question: Khi phương thức khởi tạo tài nguyên thứ hai thất bại, try-with-resources xử lý tài nguyên đã được khởi tạo trước đó ra sao?
+    knowledge: Nếu tài nguyên thứ hai ném ngoại lệ ngay lúc khởi tạo, mọi tài nguyên đứng trước đã mở thành công vẫn tự động được đóng theo thứ tự ngược lại trước khi ngoại lệ khởi tạo thoát ra ngoài.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Trong `try (R1 r1 = open1(); R2 r2 = open2())`, nếu `open1()` thành công nhưng ngay sau đó **`open2()` ném ngoại lệ**, cơ chế `try-with-resources` **chỉ gọi `r1.close()`** (mọi tài nguyên đứng trước đã mở thành công, theo đúng thứ tự ngược lại) trước khi để ngoại lệ từ `open2()` thoát ra ngoài — tuyệt đối không bỏ sót `r1` bị rò rỉ và không cố đóng `r2` (vốn chưa tạo xong).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Cấu trúc bytecode `javac` sinh ra:** Thực chất `try (R1 r1 = ...; R2 r2 = ...)` được biên dịch thành hai khối `try-with-resources` **lồng vào nhau** (mỗi tài nguyên một khối `try` bảo vệ cho các tài nguyên mở sau nó!).
+      * **Hệ quả thiết kế quan trọng:** Để bảo đảm sự bảo vệ này hoạt động khi mở chuỗi wrapper (như `BufferedOutputStream` bọc `FileOutputStream`), bắt buộc **tách thành từng biến riêng trong `try (...)`** (`try (var out = ...; var buf = new BufferedOutputStream(out))`), chứ không viết gộp `try (var buf = new BufferedOutputStream(openRaw()))`!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // ĐÚNG: Nếu new GZIPOutputStream(raw) ném IOException lúc ghi header GZIP,
+      // 'raw' vẫn ĐƯỢC ĐÓNG tự động vì đã khai báo riêng ở dòng trước!
+      try (OutputStream raw = Files.newOutputStream(path);
+           GZIPOutputStream gz = new GZIPOutputStream(raw)) {
+          gz.write(data);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy lồng trực tiếp 1 dòng (`try (var b = new Wrapper(openInner()))`):** Nếu `new Wrapper(...)` ném ngoại lệ trong constructor, bản thân `b` chưa từng được gán -> `try-with-resources` không hề biết sự tồn tại của `openInner()`, làm `openInner()` bị **leak vĩnh viễn**!
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    question: Bạn tổ chức nhiều Connection, PreparedStatement và ResultSet trong try-with-resources để thể hiện rõ quyền sở hữu và thời điểm giải phóng như thế nào?
+    knowledge: Khai báo tuần tự theo quan hệ sở hữu (`Connection -> PreparedStatement`) và bọc `ResultSet` trong `try-with-resources` lồng sau khi gán tham số câu lệnh, bảo đảm đóng sạch từ trong ra ngoài ngay sau truy vấn.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Trong JDBC thuần, cần tổ chức `try-with-resources` phản ánh đúng vòng đời phụ thuộc: khai báo **`Connection` và `PreparedStatement` ở khối `try` ngoài** (theo đúng thứ tự `conn` -> `ps`), thực hiện gán tham số (`ps.set...`) bên trong khối `try` đó, rồi mở **`try (ResultSet rs = ps.executeQuery())` lồng bên trong** — bảo đảm đóng sạch `ResultSet` -> `PreparedStatement` -> `Connection` từ trong ra ngoài dù query lỗi hay ném exception khi đọc dòng.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Tại sao không thể đặt cả 3 `conn; ps; rs` chung một tiêu đề `try (...)` khi `ps` cần set tham số:** Vì `PreparedStatement` phải được tạo từ `conn`, sau đó phải gọi `ps.setString(1, id)` *bên trong* thân hàm trước khi mới gọi được `ps.executeQuery()` để tạo `ResultSet`!
+      * **Với Connection Pool (HikariCP):** Gọi `conn.close()` qua `try-with-resources` không đóng socket TCP thật mà **trả connection về pool** sạch sẽ ngay lập tức; `ps.close()` và `rs.close()` giải phóng cursor DB đúng lúc.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try (Connection conn = dataSource.getConnection();
+           PreparedStatement ps = conn.prepareStatement("SELECT name FROM users WHERE id = ?")) {
+          ps.setLong(1, userId);
+          try (ResultSet rs = ps.executeQuery()) {
+              return rs.next() ? Optional.of(rs.getString(1)) : Optional.empty();
+          }
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Chú ý khi dùng `JdbcTemplate` / `Jdbi` / JPA hiện đại:** Trong hầu hết dự án hiện đại, các framework như Spring `JdbcClient`/`JdbcTemplate` tự quản lý `try-with-resources` JDBC cho bạn; nhưng khi viết batch streaming lớn hoặc viết thư viện hạ tầng thấp, mẫu lồng `conn -> ps -> rs` vẫn là chuẩn bắt buộc.
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    question: Bạn quyết định khi nào một hàm nên tự đóng tài nguyên và khi nào nên chuyển quyền sở hữu tài nguyên cho hàm gọi ra sao?
+    knowledge: 'Theo nguyên tắc **ownership**: hàm tự mở và tiêu thụ hết dữ liệu thì tự đóng bằng `try-with-resources`; hàm nhận tài nguyên do caller truyền vào (như `InputStream`) không tự ý đóng thay caller; hàm nhà máy trả về tài nguyên mở (như `Stream` từ `Files.lines`) phải ghi rõ trách nhiệm đóng cho caller.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Phân định quyền đóng tài nguyên theo **quy tắc Ownership (Ai mở người nấy đóng)**: **(1) Hàm tự tạo và tiêu thụ xong tài nguyên** -> phải **tự đóng** bằng `try-with-resources`; **(2) Hàm nhận tài nguyên do caller truyền vào** (như `process(InputStream in)`) -> **không được tự ý đóng** trừ khi đặc tả ghi rõ (vì caller có thể còn đọc tiếp hoặc tự đóng bằng `try` bên ngoài); và **(3) Factory method trả về tài nguyên đang mở** (`Stream<Path>` từ `Files.walk`) -> phải ghi rõ trong Javadoc/tên hàm trách nhiệm đóng thuộc về caller.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hậu quả khi vi phạm Ownership Rule:**
+        * Hàm helper tiện ích lỡ gọi `try (in) { ... }` trên `InputStream` do caller truyền vào khi đang đọc một entry trong `ZipInputStream` hoặc `TarInputStream` -> đóng chết luôn cả stream cha, làm hỏng toàn bộ phần còn lại!
+        * Ngược lại, hàm `Stream<String> readLines(Path p)` mở `Files.lines(p)` rồi trả về `Stream` nhưng caller không biết để bọc `try-with-resources` -> rò rỉ file descriptor hàng loạt trên server Linux (`Too many open files`)!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Caller sở hữu & tự đóng; helper chỉ đọc và KHÔNG tự đóng InputStream truyền vào:
+      public long countBytes(InputStream in) throws IOException {
+          byte[] buf = new byte[8192];
+          long total = 0;
+          int read;
+          while ((read = in.read(buf)) != -1) total += read;
+          return total;
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Mẹo thiết kế tránh rò rỉ cho Factory trả `Stream`:** Thay vì trả về `Stream<String>` bắt caller nhớ `try-with-resources`, nhiều API hiện đại dùng mẫu **Loan Pattern (`Consumer<Stream<String>>` / `Function<Stream<String>, R>`)**: hàm mở `try (var lines = Files.lines(p)) { return processor.apply(lines); }` để chính hàm sở hữu đóng 100% an toàn!
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    question: Bạn giải thích khác biệt giữa cú pháp khai báo tài nguyên của Java 7 và cú pháp dùng biến effectively final được bổ sung sau này như thế nào?
+    knowledge: Cú pháp Java 7 bắt buộc khai báo biến cục bộ mới ngay trong `try (Res r = ...)` (phải gán biến tạm nếu đã có sẵn biến); từ **Java 9+**, `try (existingVar)` cho phép dùng trực tiếp biến `final` hoặc **effectively final** đã khai báo trước đó.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Cú pháp Java 7 bắt buộc phải **khai báo một biến mới ngay trong ngoặc tròn** `try (Resource r = expr)` (nếu biến đã tồn tại từ trước thì phải gán qua biến tạm mới `try (Resource r = existing)` gây rườm rà); từ **Java 9+**, Java cải tiến cho phép viết trực tiếp **`try (existingVar)`** miễn là biến `existingVar` là **`final` hoặc effectively final**, giúp code gọn hơn và áp dụng cho tài nguyên nhận từ tham số/factory ngoài.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Điều kiện bắt buộc của `try (existingVar)` từ Java 9+:**
+        * `existingVar` phải có kiểu triển khai `AutoCloseable`.
+        * `existingVar` phải là `final` hoặc **effectively final** (không bị gán lại ở chỗ khác trong hàm).
+        * Vẫn hỗ trợ trộn lẫn nhiều tài nguyên (biến có sẵn và biến khai báo mới): `try (conn; PreparedStatement ps = conn.prepareStatement(...))`.
+      * **Ứng dụng sạch nhất:** Khi một phương thức nhận tài nguyên chuyển giao quyền sở hữu (như `void consumeAndClose(InputStream ownedStream)`), viết thẳng `try (ownedStream) { ... }` không cần biến phụ `try (var s = ownedStream)`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Cú pháp Java 9+ (cải tiến từ Java 7): dùng trực tiếp biến effectively final đã tạo trước đó
+      public void writeAndClose(BufferedWriter writer, List<String> lines) throws IOException {
+          try (writer) {
+              for (String line : lines) {
+                  writer.write(line);
+                  writer.newLine();
+              }
+          }
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Biến vẫn trong scope sau khối `try` khi dùng `try (existingVar)`:** Khác với `try (var r = ...)` (biến `r` hết scope ngay khi đóng ngoặc `}`), với `try (writer)`, biến `writer` vẫn tồn tại về mặt scope ở các dòng sau khối `try`, nhưng **đối tượng đã bị `close()`** — cố dùng lại sẽ lỗi runtime!
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    question: Với một Stream từ Files.lines hoặc Files.walk, bạn xác định nơi cần try-with-resources để tránh giữ tay nắm tệp quá lâu ra sao?
+    knowledge: '`Files.lines`, `Files.list` và `Files.walk` giữ open file handle/directory stream bên dưới và không tự đóng sau terminal operation; cần đặt **`try (Stream<...> s = ...)`** bao quanh điểm khởi tạo và tiêu thụ cuối cùng.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khác với `Collection.stream()` thuần bộ nhớ, các `Stream` trả về từ **`Files.lines`**, **`Files.list`**, **`Files.walk`** và **`Files.find`** đều **nắm giữ một file descriptor / directory handle mở của hệ điều hành** và **KHÔNG tự động đóng** sau khi chạy xong terminal operation (`.toList()`, `.count()`, `.findFirst()`); vì vậy bắt buộc phải đặt chúng bên trong khối **`try (Stream<...> s = Files.lines(...))`** tại nơi khởi tạo và tiêu thụ cuối cùng.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Tại sao nhiều người bị lừa bởi `.findFirst()` hay `.toList()`:** Người học quen dùng `list.stream().toList()` không cần đóng, nên tưởng `Files.lines(path).limit(10).toList()` cũng tự đóng file! Thực tế khi `.limit(10)` dừng sớm hay `.toList()` chạy xong, `BufferedReader`/`DirectoryStream` bên trong chỉ được đóng khi bạn gọi `stream.close()` (qua `try-with-resources`)!
+      * **Hậu quả trên production:** Trong môi trường Linux container có `ulimit -n` giới hạn file descriptors (hoặc Windows khóa không cho xóa tệp đang mở!), chỉ sau vài nghìn request là tiến trình nổ **`java.nio.file.FileSystemException: Too many open files`**.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // LUÔN bọc Files.lines / Files.walk / Files.list trong try-with-resources:
+      try (Stream<String> lines = Files.lines(csvPath, StandardCharsets.UTF_8)) {
+          return lines.filter(line -> !line.isBlank()).count();
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy khi trả về hoặc dùng `flatMap(Files::lines)`:** Lưu ý riêng `flatMap` trong Java 8+: riêng **`Stream.flatMap`** *có* tự động gọi `.close()` trên từng sub-stream mà mapper tạo ra sau khi sub-stream đó được rút cạn, nhưng bản thân outer stream của `Files.walk(...)` **vẫn phải bọc trong `try-with-resources`**!
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    question: Bạn tổ chức cleanup cho tài nguyên phụ thuộc nhau như thế nào để các ngoại lệ close không che khuất lỗi nghiệp vụ?
+    knowledge: Khai báo mỗi tầng tài nguyên (`Inner` rồi `Outer`) thành từng biến độc lập trong danh sách `try-with-resources` thay vì lồng `new Outer(new Inner())` trong một biểu thức, để nếu tạo `Outer` lỗi thì `Inner` vẫn đóng và mọi lỗi `close()` đều được gắn vào `suppressed`.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Đối với các tài nguyên lồng phụ thuộc nhau (như `BufferedWriter` bọc `OutputStreamWriter` bọc `FileOutputStream`, hoặc `ZipOutputStream` bọc `FileOutputStream`), luôn khai báo **từng tầng thành một biến riêng biệt theo thứ tự từ lớp trong cùng ra lớp ngoài cùng** trong tiêu đề `try (...)` thay vì viết gộp `new Outer(new Inner())`, để bảo đảm dù constructor `Outer` có ném ngoại lệ thì `Inner` vẫn đóng an toàn và mọi ngoại lệ `close()` đều được ghi nhận đầy đủ vào `suppressed`.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Điều gì xảy ra nếu viết gộp `try (var out = new BufferedWriter(new FileWriter(file)))`:**
+        1. Nếu `new BufferedWriter(...)` lỗi (hoặc với chuỗi phức tạp hơn như `ObjectOutputStream(raw)` cố ghi stream header ngay trong constructor rồi ném `IOException`): `raw` đã mở OS file descriptor nhưng biến `out` chưa bao giờ được gán -> **`raw` bị rò rỉ!**
+        2. Thậm chí với `BufferedWriter` + `FileWriter` (dùng `Charset` mặc định cũ trước JDK 18), việc tách tường minh `Files.newBufferedWriter(path, StandardCharsets.UTF_8)` hoặc tách `raw` -> `gzip` -> `writer` giúp kiểm soát chính xác từng tầng và encoding.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try (InputStream raw = Files.newInputStream(archivePath);
+           BufferedInputStream buffered = new BufferedInputStream(raw);
+           ZipInputStream zip = new ZipInputStream(buffered)) {
+          // Đọc zip entries...
+      } // Tự đóng theo thứ tự zip -> buffered -> raw, giữ nguyên suppressed nếu lỗi đóng
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểm tra đặc biệt khi một wrapper ghi dữ liệu trong `flush()`/`close()`:** Các lớp như `GZIPOutputStream`, `ZipOutputStream`, `BufferedWriter` đều đẩy dữ liệu cuối ở `close()` — khai báo đúng thứ tự từ trong ra ngoài giúp chúng đóng từ ngoài vào trong, tránh lỗi `Stream Closed`.
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    question: Khi một tài nguyên chỉ hỗ trợ thao tác bất đồng bộ, bạn đánh giá giới hạn của try-with-resources và cách quản lý vòng đời phù hợp ra sao?
+    knowledge: '`try-with-resources` đóng tài nguyên ngay khi luồng đồng bộ thoát khỏi khối `try`; với tác vụ bất đồng bộ (`CompletableFuture`, `AsynchronousFileChannel`), phải đóng tài nguyên trong callback hoàn tất (`whenComplete`/`CompletionHandler`) hoặc đợi tác vụ hoàn tất trong khối `try`.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`try-with-resources`** hoạt động theo phạm vi **đồng bộ theo luồng ngăn xếp (lexical stack scope)**: ngay khi luồng hiện tại chạy tới dấu `}` kết thúc khối `try`, JVM lập tức gọi `.close()`; do đó nếu bên trong khối `try` bạn chỉ khởi chạy một thao tác **bất đồng bộ** (`CompletableFuture`, `AsynchronousFileChannel`) rồi thoát khỏi khối `try` mà chưa đợi hoàn tất, tài nguyên sẽ bị **`close()` cắt ngang trong khi tác vụ nền vẫn đang đọc/ghi**!
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hai cách quản lý vòng đời đúng cho tài nguyên bất đồng bộ:**
+        1. **Nếu hàm vẫn chấp nhận chờ hoàn tất trong khối (hoặc trên Virtual Thread):** Gọi `future.get(timeout, unit)` (đợi xong) *bên trong* khối `try (res)` -> `try-with-resources` đóng sạch sau khi tác vụ nền đã xong.
+        2. **Nếu hoàn toàn non-blocking (callback / `CompletableFuture` pipeline trả về ngay):** **KHÔNG dùng `try-with-resources` quanh lời gọi khởi tạo**! Thay vào đó, mở tài nguyên bình thường và đóng bên trong callback hoàn tất cuối cùng (**`whenComplete((res, ex) -> closeQuietly(channel, ex))`** hoặc trong **`CompletionHandler.completed/failed`**), kèm guard chống đóng nếu hàm submit ném lỗi trước khi tạo async task!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Non-blocking AsynchronousFileChannel: đóng channel trong whenComplete (hoặc CompletionHandler), KHÔNG đóng bằng try-with-resources quanh lệnh read()!
+      AsynchronousFileChannel channel = AsynchronousFileChannel.open(path, StandardOpenOption.READ);
+      readAsync(channel).whenComplete((bytes, err) -> {
+          try { channel.close(); } catch (IOException closeEx) { /* log/attach suppressed */ }
+      });
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy hay gặp nhất với `CompletableFuture` + `try-with-resources`:** Viết `try (var conn = ds.getConnection()) { return CompletableFuture.supplyAsync(() -> query(conn)); }` — `conn` bị đóng ngay tức thì trước khi worker pool kịp thực thi `query(conn)`!
+    readmeRelated:
+      anchorList: []
+- groupID: 2
+  groupName: Multi-catch và cơ chế precise rethrow
+  questions:
+  - index: 0
+    question: Multi-catch giải quyết vấn đề gì khi nhiều ngoại lệ cần chung cách xử lý, và trong trường hợp nào bạn vẫn nên dùng các nhánh catch riêng?
+    knowledge: '**Multi-catch (`catch (ExA | ExB e)`)** loại bỏ lặp mã khi nhiều ngoại lệ có chung logic xử lý/bọc lỗi; vẫn cần tách các khối `catch` riêng khi từng loại ngoại lệ đòi hỏi chính sách khôi phục, retry hoặc mã lỗi phản hồi khác nhau.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **Multi-catch (`catch (ExA | ExB e)`)** gom các nhánh ngoại lệ có **cùng hệt một cách xử lý** (như log lỗi và trả mã fallback hoặc bọc vào cùng một exception nghiệp vụ) vào một khối duy nhất để loại bỏ trùng lặp mã; ngược lại, vẫn phải tách **các nhánh `catch` riêng** khi từng ngoại lệ đòi hỏi **chính sách khôi phục khác nhau** (như retry cho `IOException` vs fail-fast `400` cho `ValidationException`).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Lợi ích bảo trì của Multi-catch:** Trước Java 7, phải copy-paste thân khối `catch` giống hệt nhau 3–4 lần (dễ sửa thiếu 1 nhánh về sau), hoặc buộc phải nâng lên bắt `catch (Exception e)` quá rộng (dễ vô tình nuốt luôn `NullPointerException` hay `IllegalStateException`!). Multi-catch giúp giữ phạm vi bắt **hẹp và chính xác** mà không lặp code.
+      * **Không dùng multi-catch khi hành động xử lý khác nhau:** Không nên cố gom `TimeoutException` và `BadInputException` vào một multi-catch rồi lại viết `if (e instanceof TimeoutException) ... else ...` bên trong — như vậy rườm rà hơn hẳn tách 2 khối `catch` ngay từ đầu!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try {
+          return parseAndVerifyToken(token);
+      } catch (IllegalArgumentException | SignatureException | ExpiredTokenException e) {
+          // Cả 3 đều ánh xạ thống nhất về lỗi xác thực 401
+          throw new UnauthorizedException("Invalid authentication token", e);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểu tĩnh của biến `e` trong multi-catch:** Kiểu của `e` là giao chung nhỏ nhất (least upper bound) của các ngoại lệ liệt kê (ví dụ giữa `IOException` và `SQLException` là `Exception`) — vẫn đủ để truyền làm `cause`, gọi `getMessage()`, `getClass()`, nhưng không gọi được method riêng chỉ có ở một nhánh (như `sqlEx.getSQLState()`).
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    question: Bạn phân tích ràng buộc quan hệ kế thừa giữa các loại ngoại lệ trong một multi-catch như thế nào?
+    knowledge: Các lớp ngoại lệ trong một mệnh đề `catch (A | B e)` **không được phép có quan hệ lớp cha–lớp con trực tiếp hay gián tiếp**; nếu có quan hệ kế thừa, trình biên dịch từ chối vì ngoại lệ con đã bị ngoại lệ cha bao trùm.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Trong một mệnh đề multi-catch `catch (ExA | ExB e)`, các kiểu ngoại lệ liệt kê **tuyệt đối không được có quan hệ kế thừa trực tiếp hay gián tiếp với nhau** (không lớp nào là superclass hoặc subclass của lớp khác); nếu vi phạm, `javac` sẽ báo lỗi biên dịch vì ngoại lệ con đã bị ngoại lệ cha bao trùm (dư thừa).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Lý do thiết kế ngôn ngữ:**
+        * Với `catch` tách rời nhiều tầng, việc đặt `FileNotFoundException` trước `IOException` có ý nghĩa (xử lý chuyên biệt trường hợp không thấy file rồi mới xử lý lỗi I/O chung).
+        * Nhưng trong multi-catch, tất cả nhánh chia sẻ **cùng một thân xử lý**, nên viết `FileNotFoundException | IOException` hoàn toàn dư thừa và gây nhầm lẫn kiểu giao chung — chỉ cần viết `catch (IOException e)` là đã bắt trọn cả `FileNotFoundException`!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Lỗi biên dịch: Alternatives in a multi-catch statement cannot be related by subclassing
+      // catch (FileNotFoundException | IOException e) {}
+
+      // ĐÚNG: Chỉ giữ kiểu cha bao quát nếu cùng cách xử lý, hoặc chỉ ghép các nhánh ngang hàng:
+      try { readConfig(); } catch (IOException | SecurityException e) { /* ... */ }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Chú ý khi nâng cấp thư viện đổi cây kế thừa exception:** Nếu hai ngoại lệ trước đây ngang hàng nhưng bản thư viện mới lại cho `ExA extends ExB`, dòng `catch (ExA | ExB e)` sẽ lập tức báo lỗi biên dịch (giúp phát hiện thay đổi hierarchy sớm thay vì âm thầm chạy sai!).
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    question: Vì sao tham số ngoại lệ của multi-catch không thể được gán lại, và điều đó ảnh hưởng thế nào đến cách viết mã xử lý lỗi?
+    knowledge: Biến `e` trong multi-catch là **`final` ngầm định** với kiểu giao chung nhỏ nhất của các ngoại lệ liệt kê; cấm gán lại `e = ...` để bảo đảm tính đúng đắn tĩnh cho phân tích ném lại ngoại lệ chính xác (precise rethrow).
+    answer: |-
+      ### 1. Trả lời trực diện
+      Tham số ngoại lệ `e` trong **`catch (ExA | ExB e)`** mang tính **`final` ngầm định** (trình biên dịch cấm tuyệt đối phép gán lại `e = new ...;`); ràng buộc này bảo đảm giá trị thực sự của `e` không bị tráo đổi bằng một ngoại lệ khác, giúp trình biên dịch chứng minh tính đúng đắn tĩnh cho cơ chế **precise rethrow** và tránh lỗi gán đè làm mất stack trace gốc.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Tác động của việc `e` là `final` ngầm định:**
+        * Nếu muốn ném một ngoại lệ khác hoặc ngoại lệ bọc lại: bắt buộc phải viết tường minh `throw new AppException("...", e);` chứ không được sửa biến `e = new ...; throw e;`.
+        * Đối với kiểm tra tĩnh (precise rethrow): vì `e` không thể bị gán lại thành một `Exception` tùy ý, `javac` biết chắc kiểu runtime của `e` chỉ có thể thuộc tập các ngoại lệ thực sự phát sinh từ khối `try`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try {
+          runStep();
+      } catch (IOException | SQLException e) {
+          // e = new IOException("override"); // Compile error: multi-catch parameter e may not be assigned!
+          throw new DataAccessException("Step failed", e);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **So sánh nhanh với `catch` đơn thông thường:** Trong `catch (IOException e)` đơn lẻ truyền thống, về mặt cú pháp cũ có thể gán lại `e = ...` (dù cực kỳ phản mẫu!), nhưng một khi gán lại biến `e` thì mất luôn khả năng **precise rethrow** nếu đó là `catch (Exception e)`!
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    question: Bạn quyết định mức thông tin cần ghi log và cách giữ nguyên nguyên nhân lỗi khi dùng multi-catch cho I/O và thao tác dữ liệu ra sao?
+    knowledge: Khi bọc lại ngoại lệ hoặc ghi log trong multi-catch, luôn truyền `e` làm **`cause`** (giữ trọn stack trace gốc) và ghi rõ ngữ cảnh (đường dẫn tệp, tên thao tác) cùng tên lớp thực tế của `e` để không đánh mất nguyên nhân phân biệt giữa lỗi I/O và lỗi dữ liệu.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi dùng **multi-catch** gom cả lỗi I/O lẫn lỗi dữ liệu (ví dụ `IOException | ParseException`), cần bảo đảm không làm mờ ranh giới chẩn đoán bằng 3 quy tắc: **(1) luôn truyền `e` làm `cause`** khi bọc sang ngoại lệ mới để giữ trọn stack trace và mọi `suppressed`, **(2) ghi log kèm ngữ cảnh nghiệp vụ/kỹ thuật** (như đường dẫn tệp, ID bản ghi, bước xử lý), và **(3) dùng `e.getClass().getSimpleName()`** hoặc giữ log phân loại rõ để biết chính xác lỗi I/O hay lỗi format dữ liệu.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Sai lầm hay gặp khi dùng multi-catch:** Gom `catch (IOException | JsonProcessingException e)` rồi ném `throw new BadRequestException("Invalid input")` không truyền `e` -> khi ổ đĩa đầy hoặc mất mạng đọc config nội bộ (`IOException`), hệ thống lại báo lỗi `400 Bad Request` và mất sạch dấu vết `IOException` trong log!
+      * **Thực hành tốt:** Chỉ gom chung khi mọi loại lỗi trong multi-catch đều có cùng ngữ nghĩa phản hồi; luôn giữ `e` làm `cause` và ghi log đầy đủ.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+          return parseRecords(reader);
+      } catch (IOException | DateTimeParseException e) {
+          log.error("Failed loading schedule file={} reasonType={}", path, e.getClass().getSimpleName(), e);
+          throw new ScheduleLoadException("Cannot load schedule from " + path, e); // Giữ nguyên cause & suppressed!
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Lưu ý bảo mật với `path` hoặc input bẩn:** Log đủ ngữ cảnh để debug (tên file, record ID), nhưng tránh in nguyên dữ liệu nhạy cảm của người dùng (token, mật khẩu, PII) trong thông báo ngoại lệ trả ra HTTP client.
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    question: Cơ chế precise rethrow giúp trình biên dịch xác định ngoại lệ được ném lại như thế nào trong phương thức khai báo throws?
+    knowledge: Với **precise rethrow**, khi bắt `catch (Exception e)` (hoặc multi-catch) rồi ném lại `throw e;` mà không gán lại `e`, compiler chỉ đòi hỏi phương thức khai báo `throws` đúng tập các checked exception thực sự có thể ném ra từ khối `try` tương ứng.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Cơ chế **precise rethrow (improved type checking for rethrown exceptions)** từ Java 7 cho phép viết `catch (Exception e)` (hoặc `catch (Throwable e)` / multi-catch) rồi **`throw e;`**, trong đó trình biên dịch tự động phân tích khối `try` để suy ra **tập chính xác các checked exception thực sự có thể phát sinh**, nên phương thức chỉ cần khai báo `throws` đúng các kiểu cụ thể đó (ví dụ `throws IOException, SQLException`) chứ không bị ép khai báo `throws Exception` quá rộng.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Điều kiện bắt buộc để kích hoạt Precise Rethrow:**
+        1. Khai báo `catch (SuperEx e)` với `e` là **`final` hoặc effectively final** (không bị gán lại trong thân `catch`).
+        2. Thân khối `try` thực sự chỉ có thể ném ra một tập con hẹp hơn của `SuperEx` (ví dụ chỉ ném `IOException` và `SQLException`).
+      * **Ứng dụng thực tế cực hữu ích:** Khi cần bắt chung mọi lỗi để **ghi log, rollback transaction hoặc tăng metric**, rồi ném lại chính ngoại lệ gốc mà không làm ô nhiễm chữ ký hàm bằng `throws Exception`!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Chữ ký chỉ khai báo đúng IOException | SQLException, KHÔNG bị ép khai báo throws Exception!
+      public void executeWithAudit() throws IOException, SQLException {
+          try {
+              readFile();    // throws IOException
+              updateDb();    // throws SQLException
+          } catch (Exception e) { // e là effectively final -> kích hoạt Precise Rethrow!
+              auditLog("Operation failed", e);
+              throw e; // Hợp lệ 100%!
+          }
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Cẩn thận khi `e` bị gán lại hoặc có nhánh bắt `Exception` rộng che mất:** Nếu trong khối `catch (Exception e)` bạn viết `e = new RuntimeException(e); throw e;`, `e` không còn effectively final -> compiler lập tức tắt precise rethrow và đòi hàm khai báo `throws Exception`!
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    question: Bạn thiết kế kiểm thử cho đường đi thành công và thất bại của một phương thức dùng multi-catch cùng try-with-resources như thế nào?
+    knowledge: Unit test cần kiểm chứng cả luồng thành công (tài nguyên được đóng) lẫn từng nhánh ngoại lệ trong `multi-catch`, bảo đảm tài nguyên đã đóng kể cả khi lỗi, nguyên nhân `cause` được giữ nguyên và `suppressed` không bị mất nếu `close()` cũng lỗi.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Để kiểm thử đầy đủ một hàm kết hợp **`try-with-resources`** và **`multi-catch`**, bộ unit test cần kiểm chứng **4 kịch bản bắt buộc**: **(1) đường đi thành công** (trả kết quả đúng và đã gọi `close()`), **(2) từng loại ngoại lệ riêng lẻ** trong mệnh đề multi-catch (xác minh hành vi xử lý, giữ nguyên `cause`, và tài nguyên vẫn đã đóng), **(3) ngoại lệ xảy ra đồng thời ở thân `try` và trong `close()`** (xác minh `suppressed` vẫn nằm trên `cause` gốc), và **(4) ngoại lệ không nằm trong multi-catch** thoát qua sạch sẽ sau khi đóng tài nguyên.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Cách thiết kế test double dễ kiểm soát (không cần mock rườm rà):** Tạo một tài nguyên giả `RecordingResource implements AutoCloseable` với biến cờ `boolean closed`, kèm chế độ ném lỗi tùy chọn ở lúc đọc hoặc lúc `close()`.
+      * **Kiểm tra chuỗi `cause -> suppressed`:** Khi `multi-catch` bọc ngoại lệ gốc `E1` vào `AppException("...", E1)`, các lỗi `close()` (`E2`) nằm ở **`thrown.getCause().getSuppressed()`** chứ không nằm trực tiếp trên `thrown.getSuppressed()` — test phải assert đúng tầng này!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      @Test
+      void closesResourceAndPreservesCauseWithSuppressedAcrossMultiCatch() {
+          var closeFlag = new AtomicBoolean(false);
+          // Giả lập stream ném IOException ở read() và IOException khác ở close() (đặt closeFlag=true)
+          AppException ex = assertThrows(AppException.class, () -> loader.load(faultyResource(closeFlag)));
+          assertTrue(closeFlag.get());
+          assertInstanceOf(IOException.class, ex.getCause());
+          assertEquals(1, ex.getCause().getSuppressed().length);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Lỗ hổng test hay gặp:** Chỉ test đường đi thành công và một loại ngoại lệ trong multi-catch, quên kiểm chứng nhánh ngoại lệ thứ hai hoặc quên assert `closed == true` khi ném lỗi!
+    readmeRelated:
+      anchorList: []
+- groupID: 3
+  groupName: Diamond operator, switch trên String và numeric/binary literals
+  questions:
+  - index: 0
+    question: Diamond operator suy luận tham số kiểu generic khi khởi tạo đối tượng như thế nào, và bạn kiểm tra kiểu suy luận bằng cách nào?
+    knowledge: '**Diamond operator `<>`** lược bỏ khai báo kiểu lặp lại ở `new Type<>(...)` để compiler suy luận từ kiểu đích (target type ở biến nhận, `return` hoặc tham số hàm); có thể kiểm chứng kiểu suy luận qua gợi ý kiểu của IDE hoặc ép gán vào biến kiểu cụ thể lúc biên dịch.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **Diamond operator (`<>`)** cho phép bỏ qua việc lặp lại danh sách đối số kiểu ở phía khởi tạo `new Type<>(...)` để trình biên dịch **tự suy luận chính xác tham số kiểu** từ ngữ cảnh đích (biến nhận bên trái, kiểu trả về `return`, hoặc tham số của lời gọi hàm bên ngoài); bạn có thể kiểm chứng kiểu đã suy luận trực tiếp bằng gợi ý kiểu (inlay hints / hover) của IDE hoặc gán qua một biến/tham số có kiểu parameterized tường minh lúc biên dịch.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hoàn toàn tương đương bytecode:** `Map<String, List<Order>> m = new HashMap<>();` và `new HashMap<String, List<Order>>()` sinh ra cùng một bytecode `new java/util/HashMap` an toàn kiểu như nhau — chỉ giảm nhiễu thị giác ở mã nguồn.
+      * **Kiểm chứng suy luận thực tế:** Nếu nghi ngờ `<>` suy luận ra `Object` (ví dụ khi dùng `var`), thay `var` tạm bằng kiểu mong muốn (`List<String> x = ...`) hoặc dùng **type witness** (`Collections.<String>emptyList()`) để compiler kiểm chứng ngay.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      Map<String, List<Integer>> index = new HashMap<>(); // Suy luận <String, List<Integer>> từ vế trái
+      index.computeIfAbsent("primes", _ -> new ArrayList<>()).add(7); // Suy luận ArrayList<Integer> (Java 8+)
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy kinh điển với `var` (Java 10+) + `<>`:** Viết `var list = new ArrayList<>();` không có kiểu tham chiếu ở vế trái nên compiler suy luận thành **`ArrayList<Object>`**, làm mất hoàn toàn ràng buộc kiểu phần tử! Khi dùng `var`, phải viết rõ bên phải: `var list = new ArrayList<String>();`.
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    question: Bạn so sánh diamond operator với raw type về kiểm tra kiểu lúc biên dịch và nguy cơ lỗi khi chạy như thế nào?
+    knowledge: '`new ArrayList<>()` vẫn khởi tạo kiểu generic đầy đủ có kiểm tra tĩnh lúc biên dịch, trong khi raw type `new ArrayList()` vô hiệu hóa kiểm tra kiểu generic (chỉ cảnh báo unchecked) và tiềm ẩn lỗi `ClassCastException` tại runtime.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      `new ArrayList<>()` (dùng **diamond operator**) vẫn là một **parameterized type** được trình biên dịch suy luận đầy đủ và **kiểm tra chặt an toàn kiểu tại compile-time**; ngược lại, **`new ArrayList()`** (thiếu `<>`, gọi là **raw type**) **tắt hoàn toàn kiểm tra kiểu của Generics**, chỉ phát cảnh báo `unchecked` và có nguy cơ gây **`ClassCastException` tại runtime**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Tiêu chí | `new ArrayList<>()` (Diamond) | `new ArrayList()` (Raw type) |
+      | :--- | :--- | :--- |
+      | **An toàn kiểu compile-time** | Khớp hoàn toàn với kiểu đích bên trái | Bị tắt kiểm tra (phát sinh warning `unchecked conversion`) |
+      | **Chèn phần tử sai kiểu** | Bị chặn ngay lúc biên dịch | Có thể gây heap pollution khi truyền qua biến raw |
+      | **Khuyến nghị hiện đại** | Chuẩn mặc định trong mọi code Java | **Cấm dùng** trong code mới (chỉ tồn tại để tương thích Java 1.4 cũ) |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      List<String> safe = new ArrayList<>();   // Chuẩn: giữ nguyên type safety, không warning
+      List<String> risky = new ArrayList();    // Raw type: warning unchecked! (tuyệt đối tránh quên <>)
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Lỗi gõ thiếu `<>` hay gặp nhất:** Khi truyền `new ArrayList()` trực tiếp làm đối số cho một constructor/method nhận `List<String>` — `javac` chỉ cảnh báo `unchecked` nhẹ nếu chưa bật `-Werror`, nhưng người đọc dễ tưởng đó là generic! Bật `-Xlint:unchecked -Werror` trong build CI để chặn sạch lỗi quên `<>`.
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    question: Trong một lệnh khởi tạo generic lồng nhau, bạn lựa chọn giữa diamond operator và khai báo kiểu tường minh dựa trên tiêu chí gì?
+    knowledge: Dùng `<>` khi ngữ cảnh gán bên trái đã nêu rõ toàn bộ cấu trúc kiểu (`Map<String, List<Item>> map = new HashMap<>();`); chỉ ghi kiểu tường minh hoặc type witness khi truyền thẳng vào biểu thức chuỗi/overload khiến suy luận mơ hồ.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Ưu tiên dùng **diamond operator `<>`** khi biến đích bên trái, kiểu trả về `return`, hoặc chữ ký phương thức bao ngoài đã **nêu rõ toàn bộ cấu trúc generic** (`Map<String, Set<Role>> map = new HashMap<>();`); chỉ quay lại **khai báo tường minh hoặc type witness** khi dùng **`var`** ở biến cục bộ, hoặc khi truyền trực tiếp vào biểu thức lồng/overload mà trình biên dịch suy luận thành `Object` hoặc báo mơ hồ.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Khi nên dùng `<>`:** Gán trực tiếp cho biến/field đã có kiểu đầy đủ, hoặc `return new ArrayList<>();` trong hàm có return type `List<Order>`.
+      * **Khi phải ghi rõ kiểu `<Type>` (không dùng `<>`):**
+        1. Khai báo với **`var`**: `var cache = new ConcurrentHashMap<String, Session>();`.
+        2. Truyền thẳng `new ArrayList<>()` vào hàm overload giữa `process(List<String>)` và `process(Collection<Integer>)` hoặc hàm tổng quát `assertEquals(expected, new ArrayList<>())` khiến suy luận lệch.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Dùng <> sạch gọn khi vế trái rõ kiểu:
+      Map<UserId, List<Permission>> perms = new EnumMap<>(Permission.class); // hoặc HashMap<>()
+
+      // Phải ghi rõ kiểu khi dùng 'var' để tránh suy luận ra HashMap<Object, Object>:
+      var usersById = new HashMap<Long, User>();
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Chú ý khi nâng cấp từ Java 7 lên Java 8+:** Trong Java 7, viết `process(new ArrayList<>());` thường báo lỗi suy luận không được vì thiếu context; từ Java 8+ nhờ **Poly Expression Target Typing** thì biểu thức này đã hoạt động mượt mà ở đa số trường hợp.
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    question: Bạn giải thích ảnh hưởng của target typing và ngữ cảnh gán đối với kết quả suy luận kiểu của diamond operator ra sao?
+    knowledge: Ở Java 8+, suy luận của `<>` mở rộng theo **poly expression target typing** xuyên qua lời gọi hàm/lambda; ngược lại nếu dùng `var list = new ArrayList<>()` (Java 10+) không có target type bên trái, compiler suy luận kiểu phần tử thành `Object`.
+    answer: |-
+      ### 1. Trả lời trực diện
+      **Target typing (kiểu mục tiêu)** là ngữ cảnh kiểu mà biểu thức khởi tạo `new Type<>(...)` đang gán vào hoặc truyền vào; ở Java 7 ban đầu, suy luận của `<>` chỉ nhìn được giới hạn ở phép gán trực tiếp/return, còn từ **Java 8+**, nhờ **poly expression inference**, target type lan truyền được qua cả **tham số lời gọi hàm lồng nhau và biểu thức lambda** — riêng với **`var`** (Java 10+) vì vế trái không có target type nên `<>` suy luận fallback về `Object`.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **3 kịch bản target typing thường gặp:**
+        1. **Assignment context (`List<String> a = new ArrayList<>();`):** Target type rõ ngay là `List<String>` -> suy luận `<String>`.
+        2. **Invocation context (`sendBatch(new ArrayList<>());`):** Từ Java 8+, compiler suy luận `<Item>` từ tham số của `sendBatch(List<Item>)` (ở Java 7 trước đây bị lỗi hoặc suy luận thành `Object`!).
+        3. **Conditional / `var` context:** `var a = new ArrayList<>();` thiếu target type hoàn toàn -> biến `a` nhận kiểu `ArrayList<Object>`!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      static void acceptNames(List<String> names) {}
+
+      // Java 8+ trở đi: target type List<String> truyền vào new ArrayList<>() nên biên dịch OK!
+      acceptNames(new ArrayList<>());
+
+      // Cẩn thận: thiếu target type -> ArrayList<Object>!
+      var ambiguous = new ArrayList<>();
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểm tra luôn biểu thức toán tử ba ngôi (`flag ? new ArrayList<>() : existingList`):** Trình biên dịch hiện đại lấy target type từ biến nhận bên trái nếu có, hoặc giao kiểu chung; nếu không chắc chắn, ghi rõ kiểu hoặc dùng `List.of()`.
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    question: Bạn nhận diện giới hạn sử dụng diamond operator trong mã nguồn Java 7 và những mở rộng hợp lệ trên JDK hiện đại như thế nào?
+    knowledge: Java 7 không hỗ trợ `<>` cho **anonymous inner class** (`new Callable<>() { ... }`) và suy luận hạn chế trong đối số lồng; từ **Java 9+**, `<>` được hỗ trợ hợp lệ cho anonymous class miễn kiểu suy luận là kiểu biểu diễn được (denotable).
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi xuất hiện lần đầu ở **Java 7**, diamond operator `<>` bị giới hạn hai điểm lớn: **không dùng được với Anonymous Inner Class** (`new Comparator<>() { ... }` bị báo lỗi biên dịch) và **không suy luận tốt trong đối số lời gọi hàm lồng nhau**; từ **Java 8+** (target typing mở rộng cho lời gọi hàm) và **Java 9+** (JEP 213 — cho phép `<>` trên Anonymous Class miễn kiểu suy luận biểu diễn được / *denotable*), các rào cản này đã được gỡ bỏ hoàn toàn trên JDK hiện đại.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hai mở rộng trên JDK hiện đại (Java 9+):**
+        * Cho phép viết `Callable<String> task = new Callable<>() { @Override public String call() { return "ok"; } };`.
+        * **Điều kiện *denotable type* ở Java 9+:** Nếu kiểu suy luận chứa wildcard hoặc intersection type không thể viết thành tên kiểu hợp lệ trong bytecode/class signature của lớp vô danh (ví dụ `new MyHandler<? extends Foo>() {}` không hợp lệ), `javac` vẫn từ chối `<>` để bảo đảm hợp lệ classfile.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Java 7: Lỗi biên dịch! | Java 9+: Hợp lệ hoàn toàn!
+      Comparator<Order> byAmount = new Comparator<>() {
+          @Override public int compare(Order a, Order b) {
+              return a.amount().compareTo(b.amount());
+          }
+      };
+      // (Trên Java 8+, với functional interface như Comparator thì nên dùng lambda/Comparator.comparing cho gọn hơn nữa!)
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Khi bảo trì codebase nâng từ Java 7 lên hiện đại:** Với các anonymous class 1 method trừu tượng như `Comparator`, `Callable`, `Runnable`, hãy ưu tiên refactor sang **Lambda hoặc Method Reference** thay vì chỉ thay `<Order>` thành `<>`.
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    question: Bạn xử lý tình huống trình biên dịch không suy luận được kiểu generic mong muốn khi gọi constructor overload bằng cách nào?
+    knowledge: Khi overload gây mơ hồ suy luận cho `<>`, chỉ định kiểu tường minh ở `new Class<Type>(...)`, gán trước vào biến cục bộ khai báo rõ kiểu, hoặc dùng static factory với explicit type witness.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi một lớp có nhiều constructor/method overload khiến trình biên dịch không suy luận được kiểu cho **`<>`** (báo lỗi *ambiguous method call* hoặc *cannot infer type arguments*), ta giải quyết bằng 1 trong 3 cách sạch gọn: **(1) ghi tường minh đối số kiểu `new Box<Order>(...)`**, **(2) gán vào một biến cục bộ khai báo kiểu rõ ràng trước khi truyền vào hàm**, hoặc **(3) dùng static factory method kèm type witness `Box.<Order>of(...)`**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Tại sao overload gây mơ hồ cho `<>`:** Khi gọi `register(new Container<>(item))` mà có cả `register(Container<Item>)` lẫn `register(Wrapper<Item>)` hoặc overload với generic bound khác nhau, compiler không có một target type duy nhất để suy luận cho `<>`.
+      * **Giải pháp tốt nhất theo thứ tự ưu tiên:**
+        1. Tách thành biến trung gian có tên rõ nghĩa (`Container<Order> c = new Container<>(item);`) — vừa hết lỗi suy luận vừa tăng khả năng đọc code.
+        2. Ghi tường minh `new Container<Order>(item)` ngay tại điểm gọi.
+        3. Thiết kế API hạn chế tạo các overload chỉ khác tham số generic không phân biệt rõ ràng.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Tránh mơ hồ khi overload: ghi rõ kiểu tại điểm khởi tạo hoặc tách biến cục bộ
+      Container<String> payload = new Container<>("data");
+      dispatcher.send(payload);
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Cẩn thận khi dùng Stream `.collect` hoặc `CompletableFuture` lồng nhau:** Đôi khi chuỗi gọi `.thenApply(...)` lồng với `new HashMap<>()` làm mất ngữ cảnh suy luận — tách biến hoặc dùng `HashMap<K, V>::new` / `Collectors.toMap(...)` sẽ làm compiler suy luận chuẩn xác ngay.
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    question: Switch trên String so sánh các nhánh case theo cơ chế nào, và bạn kiểm tra hành vi với chữ hoa, chữ thường và Unicode ra sao?
+    knowledge: '`switch (str)` đối chiếu các nhánh dựa trên **`String.equals()`** (tối ưu nội bộ bằng `hashCode` kèm xác nhận `equals`), phân biệt hoa/thường và từng UTF-16 code unit; cần chuẩn hóa Unicode (`NFC`) và case (`Locale.ROOT`) trước khi vào `switch` nếu đầu vào không đồng nhất.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Từ Java 7, **`switch (str)`** thực hiện khớp nhánh dựa trên ngữ nghĩa **`String.equals()`** (tối ưu trong bytecode thành bước nhảy 2 tầng theo **`String.hashCode()`** rồi xác nhận lại bằng `equals()` để chống đụng độ hash); do đó nó **phân biệt hoa/thường** và **so khớp chính xác từng UTF-16 code unit**, nên với dữ liệu từ người dùng/giao thức bên ngoài cần chuẩn hóa case (`toUpperCase(Locale.ROOT)`) và chuẩn hóa Unicode (**`Normalizer.normalize(..., Form.NFC)`**) trước khi `switch`.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Cơ chế bytecode bên dưới (không chạy chuỗi `if/else if` chậm $O(N)$):** `javac` biên dịch `switch (str)` thành hai bảng `lookupswitch`: bảng 1 nhảy theo `str.hashCode()`, xác nhận `equals()`, gán vào chỉ số tạm `0, 1, 2...` rồi bảng 2 nhảy tới đúng thân nhánh `case`.
+      * **Rủi ro Unicode & Locale:**
+        * Hai chuỗi tiếng Việt trông giống hệt nhau trên màn hình (`"Hòa"` dựng sẵn NFC vs `"Hoà"` tổ hợp NFD) có chuỗi UTF-16 khác nhau -> `equals()` trả `false`! Dùng `Normalizer.normalize(input, Normalizer.Form.NFC)` nếu nguồn nhập hỗn hợp.
+        * Khi `toLowerCase`/`toUpperCase` cho mã lệnh kỹ thuật, **luôn truyền `Locale.ROOT`** để tránh lỗi chữ `i/I` trên OS Thổ Nhĩ Kỳ.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      String normalized = Normalizer.normalize(rawCommand.trim(), Normalizer.Form.NFC)
+                                    .toUpperCase(Locale.ROOT);
+      return switch (normalized) {
+          case "CREATE" -> Command.CREATE;
+          case "DELETE" -> Command.DELETE;
+          default -> throw new IllegalArgumentException("Unknown command: " + normalized);
+      };
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểm tra hằng số `case`:** Cũng như mọi `switch` truyền thống, các nhãn `case` trong `switch (String)` phải là **compile-time constant** (`"A"` hoặc `static final String`), không được dùng biến runtime thông thường.
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    question: Khi giá trị String đưa vào switch có thể là null, bạn thiết kế cách kiểm tra đầu vào và xử lý nhánh mặc định như thế nào?
+    knowledge: Vì `switch (str)` truyền thống ném **`NullPointerException`** ngay khi `str == null` (trước khi chạm `default`), cần kiểm tra `if (str == null)` trước đó, chuẩn hóa bằng `Objects.requireNonNullElse` hoặc dùng `case null` nếu đã ở Java 21+.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Theo đặc tả Java, câu lệnh **`switch (str)` truyền thống ném `NullPointerException` ngay khi đánh giá biểu thức `str == null`** (trước cả khi xét tới nhánh `default`); vì vậy phải **kiểm tra `if (str == null)` trước `switch`**, thay thế bằng giá trị mặc định qua **`Objects.requireNonNullElse(str, "")`**, hoặc sử dụng **`case null -> ...`** nếu dự án chạy trên **Java 21+**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Tại sao `switch (str)` ném NPE kể cả khi có `default:`?** Vì `switch` truyền thống không ghép nhánh `null` vào `default` (tránh nuốt nhầm lỗi `null` vào nhánh xử lý giá trị lạ); ngay bước đầu bytecode gọi `str.hashCode()` trên tham chiếu `null` sẽ lập tức nổ `NullPointerException`.
+      * **Ba cách xử lý theo phiên bản JDK:**
+        * Mọi JDK (7–25): Kiểm tra tường minh `if (str == null) return ...;` hoặc `String safe = Objects.requireNonNullElse(str, "");`.
+        * Java 21+ LTS: Dùng **`case null, default -> ...`** hoặc tách `case null -> ...` trực tiếp trong `switch`!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Cách an toàn chuẩn Java 21+ (và có thể tách thành if(str == null) nếu giữ tương thích Java 17):
+      return switch (command) {
+          case "START" -> Action.START;
+          case "STOP"  -> Action.STOP;
+          case null, default -> Action.UNKNOWN;
+      };
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy quên nhánh `null` trong Unit Test:** Mọi hàm nhận tham số `String` công khai đi thẳng vào `switch (param)` đều cần ít nhất 1 test case truyền `null` để khẳng định hành vi (ném `NullPointerException` rõ ràng hay trả về nhánh mặc định an toàn).
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    question: Bạn chọn giữa switch trên String, enum và bảng tra cứu Map cho một bộ quy tắc phân loại dữ liệu dựa trên những tiêu chí gì?
+    knowledge: Ưu tiên **`enum` + `switch`** cho tập mã nghiệp vụ đóng (an toàn kiểu); dùng `switch` trên `String` tại điểm chuyển đổi từ input chuỗi cố định; và dùng **`Map<String, Strategy>`** khi danh sách khóa lớn hoặc cần nạp/mở rộng động theo cấu hình.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Ưu tiên chuyển đổi sớm sang **`enum` + `switch`** cho tập mã nghiệp vụ đóng (an toàn kiểu, hỗ trợ kiểm tra đầy đủ và `EnumMap`); chỉ dùng **`switch` trên `String`** tại **biên chuyển đổi đầu vào chuỗi cố định** (như parse HTTP method/command); và chọn **`Map<String, Handler/Strategy>`** bất biến (`Map.of` / `Collectors.toUnmodifiableMap`) khi số lượng nhánh lớn, cần tra cứu động theo cấu hình hoặc dễ đăng ký mở rộng theo plugin.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Cơ chế phân loại | Khi nào phù hợp nhất | Ưu thế & Hạn chế |
+      | :--- | :--- | :--- |
+      | **`enum` + `switch`** | Tập giá trị cố định dùng xuyên suốt domain nội bộ | An toàn kiểu compile-time, không sợ gõ nhầm chuỗi `"PAiD"`, check exhaustiveness |
+      | **`switch (String)`** | Cổng parse chuỗi ít thay đổi (5–10 giá trị cố định) | Nhanh, gọn, không cần tạo cấu trúc bảng riêng; dễ lỗi gõ sai chính tả nếu lặp lại ở nhiều nơi |
+      | **`Map<String, Strategy>`** | Hàng chục/trăm mã, tải cấu hình động hoặc mở rộng qua DI/ServiceLoader | Tách dữ liệu khỏi logic rẽ nhánh (Open/Closed Principle), dễ test từng handler độc lập |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Kết hợp chuẩn nhất: switch/lookup ở ranh giới ngoài -> dùng Enum nội bộ toàn ứng dụng!
+      private static final Map<String, CommandHandler> HANDLERS = Map.of(
+          "PING", req -> Response.ok("PONG"),
+          "TIME", req -> Response.ok(Instant.now().toString())
+      );
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Tránh rải rác `switch (statusString)` trên cùng một chuỗi ở 5 file khác nhau:** Nếu thấy phải `switch` trên cùng một loại chuỗi ở nhiều lớp nghiệp vụ, hãy ánh xạ nó ngay thành một `enum` tại ranh giới tầng Controller/Deserializer.
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    question: Bạn đánh giá khi nào nên giữ switch statement theo cú pháp Java 7 và khi nào nên chuyển sang switch expression trên JDK hiện đại ra sao?
+    knowledge: Trên JDK hiện đại (Java 14+/17+ LTS), ưu tiên **`switch` expression (`case A -> ...`)** khi tính toán/trả giá trị để loại bỏ lỗi quên `break` (fall-through) và được compiler kiểm tra đầy đủ; chỉ giữ `switch` statement cũ nếu target JDK < 14 hoặc cần khối lệnh nhiều bước có fall-through chủ ý.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Trên JDK hiện đại (**Java 14+ / 17+ / 21+ LTS**), luôn ưu tiên chuyển sang **`switch` expression (`case A -> ...`)** khi mục đích là ánh xạ hoặc tính ra một giá trị (giúp **loại bỏ hoàn toàn lỗi quên `break` / fall-through** và được compiler **kiểm tra tính đầy đủ**); chỉ giữ **`switch` statement** truyền thống khi dự án còn khóa `--release` thấp hơn 14 hoặc có khối thực thi phức tạp nhiều bước không trả về giá trị (hoặc fall-through có chủ đích hiếm gặp).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **3 lợi thế lớn của `switch` expression (Java 14+) so với `switch` statement Java 7:**
+        1. **An toàn trước lỗi Fall-through:** Cú pháp mũi tên `case "A" -> ...` chỉ chạy đúng nhánh đó, không bao giờ lỡ trôi sang nhánh dưới vì quên `break;`.
+        2. **Trả về trực tiếp giá trị & Ép Exhaustiveness:** Compiler bắt buộc mọi nhánh đều phải gán/trả về giá trị (không lo biến cục bộ vô tình bị sót chưa gán như khi viết `int fee; switch(...) { ... }`).
+        3. **Gom nhiều case gọn:** `case "GET", "HEAD" -> ...` thay cho nhiều dòng `case` xếp chồng.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Cũ (Java 7 statement): dài, dễ quên break hoặc gán thiếu nhánh
+      // Mới (Java 14+ expression): gọn, an toàn tuyệt đối
+      int timeoutSec = switch (tier) {
+          case "FREE", "TRIAL" -> 5;
+          case "PRO"           -> 30;
+          default              -> 10;
+      };
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Dùng `yield` khi nhánh `switch` expression cần nhiều câu lệnh:** Nếu một nhánh của `switch` expression cần log/tính toán nhiều dòng trước khi trả giá trị, bọc trong khối `{ ... yield value; }` thay vì `return` (chú ý `return` sẽ thoát khỏi cả hàm chứa nó, không phải thoát `switch`!).
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    question: Binary literal và dấu gạch dưới trong numeric literal giúp mã xử lý bitmask dễ đọc hơn như thế nào, và bạn tránh các vị trí đặt dấu không hợp lệ bằng cách nào?
+    knowledge: '**Binary literal (`0b...`)** biểu diễn trực quan từng bit cờ, còn dấu gạch dưới (`_`) tách nhóm 4/8 bit hoặc hàng nghìn; theo quy tắc cú pháp, `_` chỉ đặt **giữa hai chữ số** (không đặt ở đầu/cuối, cạnh `0b`/`0x`, cạnh dấu `.` hoặc cạnh hậu tố `L`/`F`).'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Từ Java 7, **binary literal (`0b...` / `0B...`)** cho phép viết trực tiếp giá trị từng bit cờ thay vì phải nhẩm đổi sang hex (`0x...`), còn **dấu gạch dưới (`_`)** giúp tách nhóm 4/8 bit hoặc tách hàng nghìn (`1_000_000`) cho dễ đọc; theo quy tắc cú pháp, `_` **chỉ được đặt giữa hai chữ số hợp lệ** (tuyệt đối không đặt ở đầu/cuối số, sát tiền tố `0b`/`0x`, sát dấu `.` thập phân hay sát hậu tố `L`/`F`/`D`).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Những vị trí CẤM đặt dấu gạch dưới `_` (lỗi biên dịch ngay):**
+        * Đầu hoặc cuối số: `_1000`, `1000_`.
+        * Cạnh tiền tố cơ số: `0b_1010`, `0_b1010`, `0x_FF`.
+        * Cạnh dấu chấm hoặc chữ `e` số thực: `3_.14`, `3._14`, `1e_5`.
+        * Cạnh hậu tố kiểu: `100_L`, `1.5_F`.
+      * **Thực hành tốt trong Java hiện đại:** Cho bitmask quyền/cờ nghiệp vụ mức ứng dụng, vẫn ưu tiên **`EnumSet<Permission>`**; chỉ dùng binary literal + bitmask số học ở giao thức mạng, định dạng file nhị phân, thanh ghi phần cứng hoặc tối ưu cực hạn.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      int mask = 0b1111_0000_0000_1010; // Nhóm 4 bit cực kỳ dễ đối chiếu với spec giao thức!
+      long maxBatch = 1_000_000L;       // Tránh nhầm 100k với 1 triệu
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Dấu gạch dưới hoàn toàn bị loại bỏ lúc biên dịch:** `_` chỉ có giá trị cho người đọc mã nguồn (không ảnh hưởng bytecode hay phép parse chuỗi như `Integer.parseInt("1_000")` — **`Integer.parseInt("1_000")` vẫn NÉM `NumberFormatException`!** Đừng nhầm với literal Java!).
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    question: Bạn kiểm thử các thao tác bitmask dùng binary literal để tránh nhầm lẫn về độ rộng kiểu số và bit dấu như thế nào?
+    knowledge: Vì binary literal mặc định là `int` 32-bit có dấu (với bit 31 là bit dấu âm, `>>` giữ dấu khác với `>>>` dịch logic; 64-bit phải có hậu tố `L`), cần test các ca MSB bằng 1, phép mở rộng dấu khi đọc `byte`/`short` (`& 0xFF`) và giá trị biên.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Mọi binary literal trong Java mặc định đều có kiểu **`int` 32-bit có dấu** (không phải unsigned, và nếu cần 64-bit bắt buộc gắn hậu tố **`L`**), trong đó **bit 31 (MSB) là bit dấu âm**; khi kiểm thử các thao tác bitmask cần test kỹ trường hợp **bit dấu MSB = 1**, sự khác biệt giữa dịch bit giữ dấu **`>>`** vs dịch bit logic chèn 0 **`>>>`**, và phép che dấu **`& 0xFF`** khi nâng `byte` lên `int`.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **3 bẫy bitmask kinh điển hay gặp nhất trong Java:**
+        1. **Quên hậu tố `L` cho mặt nạ 64-bit:** `long highMask = 0b1 << 35;` -> vì `0b1` là `int` 32-bit, `0b1 << 35` thực chất chỉ dịch `35 % 32 = 3` bit thành `8L` chứ không phải $2^{35}$! Phải viết `1L << 35` hoặc `0b1L << 35`.
+        2. **Mở rộng dấu (Sign Extension) khi đọc `byte`:** Một byte `0b1000_0000` mang giá trị `-128` trong Java; khi gán vào `int`, nó biến thành `0xFFFF_FF80`! Để lấy giá trị không dấu `128`, bắt buộc phải viết **`b & 0xFF`**.
+        3. **Dùng nhầm `>>` thay vì `>>>`:** Với số có bit dấu `1` (ví dụ `0b1000_0000_0000_0000_0000_0000_0000_0000`), `val >> 1` chèn bit `1` vào đầu, còn `val >>> 1` chèn bit `0`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      @Test
+      void handlesUnsignedByteMaskAndLogicalShiftWithoutSignExtensionBug() {
+          byte rawHeader = (byte) 0b1000_0001; // Có MSB = 1 -> giá trị có dấu là -127
+          int unsigned = rawHeader & 0xFF;     // Đúng: 129 (0b1000_0001)
+          assertEquals(129, unsigned);
+          assertEquals(0b0100_0000, (0b1000_0000 << 24) >>> 25); // Dịch logic không chèn bit dấu!
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Hỗ trợ API unsigned từ Java 8+:** Khi cần hiển thị hoặc tính toán không dấu trên kết quả bitmask, tận dụng **`Integer.toUnsignedLong`**, **`Integer.divideUnsigned`**, **`Integer.toBinaryString`** thay vì tự viết lại các hàm chuyển đổi.
+    readmeRelated:
+      anchorList: []
+- groupID: 4
+  groupName: 'NIO.2 cơ bản: Path, đọc ghi Files, thao tác nguyên tử và symbolic link'
+  questions:
+  - index: 0
+    question: Path và java.io.File khác nhau như thế nào về biểu diễn đường dẫn và khả năng thao tác hệ thống tệp?
+    knowledge: '`java.io.File` trộn chung biểu diễn đường dẫn với các thao tác I/O trả `boolean` thiếu chi tiết lỗi và không hỗ trợ symlink/FileSystem ảo; **`Path`** thuần túy đại diện cho đường dẫn bất biến gắn với `FileSystem`, tách mọi thao tác đĩa sang **`Files`** ném `IOException` cụ thể.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`java.io.File`** cũ gộp chung khái niệm đường dẫn với thao tác I/O đĩa (các hàm như `delete()`, `mkdir()` chỉ trả về `true`/`false` mù mờ không giải thích nguyên nhân lỗi, không hỗ trợ symbolic link hay virtual filesystem); ngược lại, **NIO.2 (Java 7+)** tách rành mạch **`Path`** (đối tượng bất biến biểu diễn đường dẫn gắn với `FileSystem`) và **`Files`** (tập tiện ích thao tác ném `IOException` chi tiết, hỗ trợ atomic move, metadata chuẩn và symlink).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Tiêu chí | `java.io.File` (Legacy) | NIO.2 `Path` + `Files` (Java 7+ / `Path.of` Java 11+) |
+      | :--- | :--- | :--- |
+      | **Báo lỗi thao tác** | Trả `boolean` (`false` khi không xóa được — không rõ không tồn tại, thiếu quyền hay bị lock) | Ném ngoại lệ chi tiết (`NoSuchFileException`, `AccessDeniedException`, `DirectoryNotEmptyException`) |
+      | **Hiệu năng & Duyệt thư mục** | `listFiles()` nạp toàn bộ tên vào mảng một lần (chậm/tốn RAM với thư mục triệu file) | `Files.newDirectoryStream` / `Files.list` duyệt lười từng phần tử |
+      | **Tính năng hiện đại** | Không hỗ trợ symlink, POSIX permissions, `FileStore`, `ZipFileSystem`, `ATOMIC_MOVE` | Hỗ trợ đầy đủ cả symlink, POSIX/DOS attributes, custom `FileSystem`, `ATOMIC_MOVE` |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Cũ: File old = new File(dir, "cfg.json"); old.delete(); (không rõ lý do nếu fail)
+      // Hiện đại: dùng Path.of (Java 11+, rút gọn cho Paths.get của Java 7) + Files:
+      Path cfg = Path.of("config", "app.json");
+      Files.deleteIfExists(cfg); // Ném DirectoryNotEmptyException / AccessDeniedException rõ ràng nếu lỗi
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Khi phải tích hợp thư viện cũ còn nhận `java.io.File`:** Dùng `path.toFile()` và `file.toPath()` để chuyển đổi hai chiều mượt mà (chú ý `toFile()` chỉ hoạt động với `Path` thuộc default local filesystem, không dùng cho `ZipFileSystem` hay `Jimfs`).
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    question: Bạn kết hợp Path.resolve, resolveSibling và relativize như thế nào khi tạo đường dẫn cho cấu trúc thư mục có thể di chuyển?
+    knowledge: '`resolve(child)` nối thêm đường dẫn con (chú ý nếu `child` là absolute thì trả về chính `child`); `resolveSibling(name)` thay thế thành phần cuối bằng anh em cùng thư mục cha; `base.relativize(target)` tạo đường dẫn tương đối giữa hai `Path` cùng loại (cùng relative hoặc cùng absolute chung root).'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Ba phương thức **`resolve`**, **`resolveSibling`** và **`relativize`** giúp ghép nối và biến đổi đường dẫn một cách **độc lập hệ điều hành** (không nối chuỗi `"/"` hay `"\\"` bằng tay): `resolve(child)` nối đường dẫn con vào sau đường dẫn gốc, `resolveSibling(name)` tạo đường dẫn anh em nằm chung thư mục cha, và `base.relativize(target)` tính đường dẫn tương đối đi từ `base` tới `target`.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Cạm bẫy quan trọng của từng hàm:**
+        1. **`base.resolve(other)`:** Nếu `other` vô tình là **đường dẫn tuyệt đối** (ví dụ `"/etc/passwd"` hoặc `"C:\\temp"`), `resolve()` **bỏ qua hoàn toàn `base` và trả về chính `other`!** -> Rất nguy hiểm cho bảo mật nếu `other` đến từ người dùng!
+        2. **`path.resolveSibling("backup.zip")`:** Nếu `path` chỉ có 1 phần tử không có parent (ví dụ `Path.of("a.txt")`), nó trả về `"backup.zip"` sạch sẽ; nhưng trên `Path.of("/")` (root) thì không có sibling.
+        3. **`base.relativize(target)`:** Cả `base` và `target` **bắt buộc phải cùng kiểu** (cùng tương đối hoặc cùng tuyệt đối có chung gốc root, như cùng ổ `C:` trên Windows); nếu lệch loại hoặc khác ổ đĩa sẽ ném `IllegalArgumentException`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      Path dataFile = Path.of("/var/app/data/orders.csv");
+      Path siblingLock = dataFile.resolveSibling("orders.csv.lock"); // -> /var/app/data/orders.csv.lock
+      Path rel = Path.of("/var/app").relativize(dataFile);          // -> data/orders.csv
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Luôn nhớ `normalize()` trước khi gọi `relativize()`:** Nếu `base` là `/var/app/./sub/..` chưa chuẩn hóa mà gọi `relativize`, kết quả có thể chứa `..` thừa; gọi `.normalize()` trên cả hai `Path` trước khi `relativize()` sẽ cho đường dẫn sạch nhất.
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    question: Bạn phân biệt Path.normalize với Path.toRealPath trong việc xử lý dấu chấm, liên kết tượng trưng và kiểm tra đường dẫn ra sao?
+    knowledge: '`Path.normalize()` chỉ rút gọn `.` và `..` về mặt từ vựng trên bộ nhớ mà **không chạm đĩa hay giải quyết symlink**; còn `Path.toRealPath()` truy vấn hệ điều hành để kiểm tra tệp tồn tại, chuẩn hóa đường dẫn tuyệt đối và **phân giải toàn bộ symbolic link**.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`Path.normalize()`** chỉ thực hiện phép rút gọn **từ vựng thuần túy trên bộ nhớ** (loại bỏ `.` và cặp `dir/..`) mà **hoàn toàn không truy cập ổ đĩa, không kiểm tra tệp có tồn tại và không giải quyết symbolic link**; ngược lại, **`Path.toRealPath(LinkOption...)`** thực sự **truy vấn hệ điều hành**, xác minh tệp/thư mục tồn tại (ném `NoSuchFileException` nếu không có), chuyển sang đường dẫn tuyệt đối chuẩn hóa và **phân giải mọi symbolic link**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Kịch bản bảo mật chứng minh sự khác biệt sống còn:**
+        * Giả sử `/srv/uploads/avatar` là một **symbolic link** trỏ ra `/etc`.
+        * Nếu bạn truyền `/srv/uploads/avatar/../passwd`:
+          * `path.normalize()` rút gọn từ vựng thành `/srv/uploads/passwd` (nằm trong `/srv/uploads` -> **lừa qua phép kiểm tra `startsWith`!**), trong khi thực chất OS truy cập `/etc/../passwd`!
+          * `path.toRealPath()` đi theo symlink trên đĩa tới đích thật `/etc/passwd` (hoặc truyền `LinkOption.NOFOLLOW_LINKS` để không đi theo symlink tùy chính sách).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      Path p = Path.of("./logs/../config/app.yml");
+      Path lexical = p.normalize();      // "config/app.yml" (không chạm đĩa, kể cả file không tồn tại)
+      Path real = p.toRealPath();        // "/opt/service/config/app.yml" (đã chạm đĩa, resolve symlink, fail nếu thiếu!)
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Khi kiểm tra Path Traversal với thư mục upload chưa tạo file mới:** File mới chưa tồn tại trên đĩa nên chưa gọi trực tiếp `filePath.toRealPath()` được -> giải pháp chuẩn là gọi **`baseDir.toRealPath()`** và **`targetParentDir.toRealPath()`** để giải quyết symlink ở thư mục cha, rồi kiểm tra `resolvedNormalized.startsWith(realBaseDir)`.
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    question: Bạn thiết kế cách xử lý đường dẫn tương đối, đường dẫn tuyệt đối và working directory để ứng dụng chạy nhất quán trên nhiều môi trường như thế nào?
+    knowledge: Không phụ thuộc working directory ngầm; neo mọi đường dẫn tương đối vào thư mục gốc cấu hình tường minh bằng `baseDir.resolve(rel).normalize()` và kiểm tra `resolved.startsWith(baseDir)` để bảo đảm tính di động lẫn chống path traversal.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Không bao giờ để logic nghiệp vụ phụ thuộc ngầm vào **working directory** (`user.dir`) vì giá trị này thay đổi tùy lệnh khởi chạy ở IDE, Docker hay systemd; mọi đường dẫn tương đối phải được **neo vào một thư mục gốc cấu hình tường minh (`baseDir`)** bằng `baseDir.resolve(userRelativePath).normalize()`, kết hợp kiểm tra **`!userPath.isAbsolute()` và `resolved.startsWith(normalizedBaseDir)`** để vừa chạy nhất quán đa môi trường vừa chống **Path Traversal**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **3 bước bảo vệ bắt buộc khi nhận đường dẫn từ bên ngoài/cấu hình:**
+        1. Neo `baseDir` từ biến môi trường hoặc config tường minh (chuyển sang `.toAbsolutePath().normalize()` hoặc `.toRealPath()` lúc khởi động).
+        2. Kiểm tra đường dẫn đầu vào không được là absolute (`if (rel.isAbsolute()) throw ...` — vì `baseDir.resolve(abs)` trả về `abs` bỏ qua `baseDir`!).
+        3. Tính `Path candidate = baseDir.resolve(rel).normalize();` (và kiểm tra symlink nếu cần), rồi khẳng định **`candidate.startsWith(baseDir)`** trước khi đọc/ghi.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      public static Path safeResolve(Path baseDir, String relativeInput) throws IOException {
+          Path realBase = baseDir.toRealPath();
+          Path input = Path.of(relativeInput);
+          if (input.isAbsolute()) throw new SecurityException("Absolute path not allowed");
+          Path target = realBase.resolve(input).normalize();
+          if (!target.startsWith(realBase)) throw new SecurityException("Path traversal detected: " + relativeInput);
+          return target;
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy kinh điển với `String.startsWith` thay cho `Path.startsWith`:** Nếu `baseDir` là `/var/data` và hacker truyền `../data_secret/key`, kiểm tra chuỗi `target.toString().startsWith("/var/data")` trả về `true` giả! Luôn dùng **`Path.startsWith(Path)`** (so sánh theo từng thành phần tên thư mục, nên `/var/data_secret` trả `false`!).
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    question: Bạn sử dụng Files.newBufferedReader và Files.newBufferedWriter với charset xác định để xử lý văn bản đa ngôn ngữ như thế nào?
+    knowledge: Dùng `Files.newBufferedReader(path, StandardCharsets.UTF_8)` và `Files.newBufferedWriter(path, StandardCharsets.UTF_8)` trong `try-with-resources`, loại bỏ hoàn toàn `FileReader`/`FileWriter` kiểu cũ vốn từng phụ thuộc `Charset.defaultCharset()`.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi đọc ghi tệp văn bản đa ngôn ngữ trên mọi môi trường hệ điều hành, luôn sử dụng **`Files.newBufferedReader(path, StandardCharsets.UTF_8)`** và **`Files.newBufferedWriter(path, StandardCharsets.UTF_8)`** bọc trong **`try-with-resources`** (hoặc `Files.readString`/`writeString` kèm `StandardCharsets.UTF_8` từ Java 11+ cho tệp nhỏ), loại bỏ hoàn toàn các lớp cũ **`FileReader`/`FileWriter`** vốn từng phụ thuộc `Charset.defaultCharset()` gây lỗi font khi triển khai chéo Windows/Linux trên các JDK trước 18.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Lý do bỏ hẳn `new FileReader(file)` / `new FileWriter(file)` kiểu Java cũ:**
+        * Constructor truyền thống của `FileReader`/`FileWriter` không nhận `Charset` (chỉ mới được bổ sung overload nhận `Charset` từ Java 11), nên trên JDK 8/11/17 chạy ở Windows thường dùng Windows-1252 làm hỏng sạch dữ liệu tiếng Việt UTF-8!
+        * Dùng `Files.newBufferedReader(path, StandardCharsets.UTF_8)` hoạt động nhất quán từ **Java 7 tới Java 26+**, rõ ràng về encoding và không ném `UnsupportedEncodingException` kiểm tra thừa như chuỗi `"UTF-8"`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try (BufferedWriter writer = Files.newBufferedWriter(
+              outputPath, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+          writer.write("Báo cáo tiếng Việt — UTF-8 an toàn đa nền tảng");
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Lưu ý UTF-8 BOM từ file CSV xuất bởi Excel:** `Files.newBufferedReader(path, StandardCharsets.UTF_8)` không tự động xóa ký tự BOM `\uFEFF` ở đầu file nếu file do Excel Windows xuất ra — với CSV từ bên thứ ba, nhớ kiểm tra/lược bỏ `\uFEFF` ở dòng đầu tiên!
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    question: Bạn so sánh đọc toàn bộ nội dung tệp vào bộ nhớ với đọc theo luồng dựa trên kích thước dữ liệu và giới hạn tài nguyên ra sao?
+    knowledge: '`Files.readAllBytes`/`Files.readAllLines` (hoặc `Files.readString` từ Java 11+) chỉ phù hợp tệp nhỏ vì nạp toàn bộ lên Heap; với tệp lớn hàng trăm MB/GB phải dùng **`Files.newBufferedReader` / `Files.lines`** (đóng qua `try-with-resources`) để duy trì bộ nhớ O(1).'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`Files.readAllBytes`**, **`Files.readAllLines`** (Java 7+) và **`Files.readString`** (Java 11+) chỉ phù hợp với **tệp cấu hình hoặc dữ liệu nhỏ** (vài KB đến vài MB) vì chúng nạp toàn bộ nội dung vào Java Heap cùng một lúc; ngược lại, với tệp log, CSV hay dữ liệu **hàng trăm MB đến hàng GB**, bắt buộc phải đọc theo luồng bằng **`Files.newBufferedReader`** hoặc **`Files.lines`** (đặt trong `try-with-resources`) để giữ mức tiêu thụ bộ nhớ ở mức $O(1)$ ổn định.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Chi phí bộ nhớ thực tế của `readAllLines` so với file trên đĩa:** Một tệp CSV 500MB trên đĩa khi gọi `Files.readAllLines` tạo ra hàng triệu đối tượng `String` (mỗi dòng một `String` object header + `byte[]`/`char[]` + `ArrayList` chứa tham chiếu), dễ phình lên **1.5–2 GB Java Heap** và gây **`OutOfMemoryError`** ngay trên container!
+      * **Phân biệt `Files.newBufferedReader` vs `Files.lines`:** Đều đọc theo dòng với bộ đệm nhỏ (~8KB), nhưng nhớ đóng cả hai bằng `try-with-resources`; với dữ liệu nhị phân khổng lồ dùng `Files.newInputStream` + buffer hoặc `FileChannel` / `MemorySegment` mmap.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Đọc tệp log 2GB không bao giờ OOM nhờ xử lý streaming O(1) RAM:
+      try (Stream<String> lines = Files.lines(hugeLogPath, StandardCharsets.UTF_8)) {
+          long errorCount = lines.filter(l -> l.contains("ERROR")).count();
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Đừng gọi `Files.readAllBytes(userUploadPath)` không kiểm tra `Files.size(path)` trước:** Nếu tiếp nhận tệp từ bên ngoài hoặc S3/upload, luôn kiểm tra kích thước tối đa trước khi đọc vào RAM.
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    question: Bạn lựa chọn giữa Files.copy, Files.move và Files.write khi cập nhật dữ liệu tệp để bảo toàn tính toàn vẹn của kết quả như thế nào?
+    knowledge: Tránh dùng `Files.write` ghi đè trực tiếp lên tệp đang phục vụ vì crash giữa chừng sẽ làm cụt/hỏng dữ liệu; mẫu chuẩn là ghi đầy đủ vào tệp tạm cùng thư mục rồi dùng **`Files.move(tmp, target, REPLACE_EXISTING, ATOMIC_MOVE)`**.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Tuyệt đối **tránh dùng `Files.write` ghi đè trực tiếp** lên một tệp quan trọng đang được hệ thống khác đọc (như file cấu hình, index, state JSON), vì nếu tiến trình bị crash hoặc mất điện giữa chừng khi mới ghi được 40%, tệp đích sẽ bị **cụt/hỏng hoàn toàn dữ liệu cũ lẫn mới**; quy trình chuẩn an toàn là **ghi toàn bộ dữ liệu vào tệp tạm nằm cùng thư mục**, đồng bộ xuống đĩa nếu cần (`FileChannel.force(true)`), rồi đổi tên đè lên đích bằng **`Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)`**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **So sánh 3 hàm thao tác tệp cốt lõi:**
+        * **`Files.write` / `writeString`:** Tiện ghi nhanh nội dung nhỏ; mặc định mở với `CREATE, TRUNCATE_EXISTING, WRITE` — lệnh `TRUNCATE_EXISTING` xóa trắng file gốc *ngay trước khi* ghi dữ liệu mới!
+        * **`Files.copy(src, dst, ...)`:** Sao chép dữ liệu (tốn thời gian tỷ lệ với kích thước tệp, không nguyên tử nếu file lớn).
+        * **`Files.move(tmp, target, REPLACE_EXISTING, ATOMIC_MOVE)`:** Thực hiện phép đổi tên (rename syscall trên cùng filesystem) trong $O(1)$ và **nguyên tử** — tiến trình đọc song song chỉ thấy hoặc bản cũ trọn vẹn, hoặc bản mới trọn vẹn, không bao giờ thấy nửa file!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      Path tmp = Files.createTempFile(target.getParent(), ".cfg-", ".tmp");
+      try {
+          Files.writeString(tmp, jsonContent, StandardCharsets.UTF_8);
+          Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } finally {
+          Files.deleteIfExists(tmp); // Dọn tệp tạm nếu lỗi trước khi move thành công
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Tại sao tệp tạm BẮT BUỘC phải tạo ở `target.getParent()` (cùng thư mục/filesystem) chứ không phải `/tmp`:** Phép `ATOMIC_MOVE` (rename trên POSIX/Windows) chỉ hoạt động khi nguồn và đích nằm trên **cùng một mount/filesystem**; tạo file tạm ở `/tmp` rồi move sang `/var/data` sẽ ép copy sang phân vùng khác và ném `AtomicMoveNotSupportedException`!
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    question: Khi cần thay thế một tệp cấu hình một cách nguyên tử, bạn xử lý ATOMIC_MOVE và trường hợp filesystem không hỗ trợ tính năng đó ra sao?
+    knowledge: '`StandardCopyOption.ATOMIC_MOVE` bảo đảm đổi tên nguyên tử trong cùng filesystem; cần tạo tệp tạm trong cùng thư mục đích và bắt `AtomicMoveNotSupportedException` để fallback có kiểm soát sang `REPLACE_EXISTING` (hoặc báo lỗi nếu yêu cầu nguyên tử nghiêm ngặt).'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi dùng **`StandardCopyOption.ATOMIC_MOVE`** để thay thế tệp cấu hình/trạng thái một cách nguyên tử, bắt buộc phải tạo tệp tạm trong **cùng thư mục đích** (cùng filesystem/mount) và bọc `Files.move(...)` trong khối `try/catch` xử lý **`AtomicMoveNotSupportedException`**: tùy theo hợp đồng hệ thống mà **fallback có kiểm soát sang `REPLACE_EXISTING` thường** (nếu môi trường file system mạng/Docker overlay không hỗ trợ atomic rename nhưng chấp nhận rủi ro cực nhỏ) hoặc **fail rõ ràng** nếu tính nguyên tử là điều kiện bắt buộc an toàn dữ liệu.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Khi nào `AtomicMoveNotSupportedException` xảy ra thực tế:**
+        1. Nguồn và đích nằm trên hai phân vùng/mount khác nhau (ví dụ `/tmp` sang `/app/data` trong container).
+        2. Hệ thống tệp không hỗ trợ ghi đè đổi tên nguyên tử ở mức OS (một số hệ thống tệp mạng NFS/CIFS cũ, hoặc một số tình huống khóa tệp trên Windows khi có tiến trình khác đang mở đọc `target`!).
+      * **Độ bền vững khi mất điện (Crash-consistency):** Với dữ liệu tài chính/WAL cực nhạy, trước khi `Files.move`, cần gọi `FileChannel.open(tmp, WRITE).force(true)` (fsync dữ liệu tệp tạm xuống đĩa) rồi mới `ATOMIC_MOVE`, tránh trường hợp rename xong nhưng dữ liệu tệp mới vẫn nằm trong page cache chưa ghi xuống đĩa!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try {
+          Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } catch (AtomicMoveNotSupportedException ex) {
+          log.warn("Atomic move unsupported on filesystem for {}, falling back to REPLACE_EXISTING", target);
+          Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy trên Windows khi `target` đang bị mở đọc:** Trên Windows, nếu một tiến trình khác đang giữ file handle mở đọc `target` không có share-delete flag, `Files.move(..., REPLACE_EXISTING)` có thể ném `AccessDeniedException` — trong khi trên Linux, tiến trình đang mở file cũ vẫn đọc tiếp inode cũ êm đẹp cho tới khi đóng handle.
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    question: Bạn phân biệt các OpenOption như CREATE_NEW, CREATE, APPEND và TRUNCATE_EXISTING để tránh ghi đè dữ liệu ngoài ý muốn như thế nào?
+    knowledge: '`CREATE_NEW` tạo mới nguyên tử và ném `FileAlreadyExistsException` nếu tệp đã có (tránh ghi đè); `CREATE` tạo nếu thiếu hoặc mở tệp sẵn có; `TRUNCATE_EXISTING` xóa trắng tệp cũ khi mở; `APPEND` nối thêm vào cuối (lưu ý `Files.write` mặc định gồm `CREATE, TRUNCATE_EXISTING, WRITE`).'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Các hằng **`StandardOpenOption`** kiểm soát chặt chẽ hành vi mở và ghi tệp để tránh mất dữ liệu ngoài ý muốn: **`CREATE_NEW`** chỉ tạo tệp mới hoàn toàn (ném **`FileAlreadyExistsException`** nếu tệp đã tồn tại — nguyên tử chống ghi đè!), **`CREATE`** mở tệp sẵn có hoặc tạo mới nếu chưa có, **`TRUNCATE_EXISTING`** xóa trắng nội dung cũ ngay lúc mở, còn **`APPEND`** ghi nối vào cuối tệp (cần chú ý `Files.write` mặc định ngầm dùng `CREATE, TRUNCATE_EXISTING, WRITE`!).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | `StandardOpenOption` | Nếu tệp ĐÃ tồn tại | Nếu tệp CHƯA tồn tại | Công dụng chuẩn |
+      | :--- | :--- | :--- | :--- |
+      | **`CREATE_NEW`** | **Ném `FileAlreadyExistsException`** | Tạo mới thành công (nguyên tử!) | Tạo tệp độc quyền (lock file, tạo file ID duy nhất không sợ ghi đè) |
+      | **`CREATE`** | Mở giữ nguyên dữ liệu cũ (ghi đè từ offset 0 nếu không `APPEND`/`TRUNCATE`) | Tạo tệp mới | Kết hợp cùng `APPEND` (cho log) hoặc `TRUNCATE_EXISTING` |
+      | **`TRUNCATE_EXISTING`** | Cắt về 0 byte ngay lúc mở (khi đi với `WRITE`) | Lỗi (nếu không kèm `CREATE`) | Ghi lại hoàn toàn file mới |
+      | **`APPEND`** | Mọi lệnh ghi luôn nối vào cuối tệp | Lỗi (nếu không kèm `CREATE`) | Ghi nối nhật ký (`CREATE, APPEND, WRITE`) |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Ghi nối an toàn vào audit log (tạo mới nếu chưa có, không bao giờ xóa trắng log cũ!):
+      Files.writeString(logPath, line + "\n", StandardCharsets.UTF_8,
+          StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy cực nguy hiểm của `CREATE` không kèm `TRUNCATE_EXISTING` và không kèm `APPEND`:** Nếu bạn mở `Files.newOutputStream(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE)` lên một tệp cũ dài `1000` byte rồi chỉ ghi `200` byte mới, file kết quả sẽ dài **`1000` byte** gồm 200 byte mới đè lên đầu + **800 byte rác của file cũ ở phía đuôi**!
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    question: Bạn tổ chức tạo thư mục, tệp tạm và dọn dẹp tệp trong quy trình xử lý upload bằng Files API như thế nào?
+    knowledge: Tạo thư mục bằng `Files.createDirectories(dir)`, tạo tệp tạm an toàn bằng `Files.createTempFile(targetDir, ...)` (cùng filesystem đích để atomic move và tránh `/tmp` công cộng), rồi xóa tệp tạm trong khối `finally` (`Files.deleteIfExists`) nếu upload/move chưa hoàn tất.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Quy trình xử lý upload bằng **NIO.2 `Files`** an toàn gồm 4 bước: **(1) Tạo sẵn thư mục đích bằng `Files.createDirectories(targetDir)`** (idempotent, tự tạo cả thư mục cha), **(2) Tạo tệp tạm ngay trong `targetDir` bằng `Files.createTempFile(targetDir, ...)`** (tránh lộ trên `/tmp` công cộng và cùng filesystem để atomic move), **(3) Stream dữ liệu upload vào tệp tạm trong `try-with-resources`** (có kiểm tra giới hạn dung lượng), và **(4) `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` sang tên đích**, kèm **`Files.deleteIfExists(tmp)` trong `finally`** nếu có lỗi xảy ra giữa chừng.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Tại sao phải dùng `Files.createTempFile(targetDir, ...)` thay vì `File.createTempFile(...)` cũ:**
+        * `Files.createTempFile` đặt quyền bảo mật mặc định chặt hơn trên hệ thống POSIX (`0600` chỉ chủ sở hữu đọc/ghi — tránh lỗ hổng CVE đọc trộm file tạm trong `/tmp` công cộng!).
+        * Đặt tệp tạm trong `targetDir` đảm bảo đủ dung lượng ổ đĩa đích và `ATOMIC_MOVE` hoạt động ở $O(1)$.
+      * **Chống cạn đĩa khi upload lỗi/ngắt kết nối:** Khối `finally { Files.deleteIfExists(tmp); }` dọn ngay các tệp tạm dở dang nếu client ngắt giữa chừng hoặc vượt dung lượng tối đa.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      Files.createDirectories(uploadDir);
+      Path tmp = Files.createTempFile(uploadDir, "up-", ".part");
+      try {
+          try (OutputStream out = Files.newOutputStream(tmp)) {
+              copyWithMaxBytes(uploadStream, out, MAX_BYTES);
+          }
+          Files.move(tmp, uploadDir.resolve(safeFilename),
+              StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } finally {
+          Files.deleteIfExists(tmp);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểm tra tên tệp upload trước khi `resolve`:** Tuyệt đối không lấy `originalFilename` trực tiếp đưa vào `uploadDir.resolve(...)` mà chưa làm sạch (`Path.of(name).getFileName()`) và kiểm tra `startsWith(uploadDir)` để chặn path traversal `../../...`!
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    question: Vì sao kiểm tra Files.exists trước khi mở tệp vẫn có thể dẫn đến lỗi tranh chấp, và bạn xử lý thao tác đọc hoặc tạo tệp an toàn ra sao?
+    knowledge: Mẫu kiểm tra-rồi-thao-tác (`if (!Files.exists(p)) Files.createFile(p)`) dính lỗi tranh chấp **TOCTOU**; giải pháp an toàn là thực thi thẳng thao tác nguyên tử (`CREATE_NEW` để tạo độc quyền, hoặc mở đọc trực tiếp và xử lý `NoSuchFileException`/`FileAlreadyExistsException`).
+    answer: |-
+      ### 1. Trả lời trực diện
+      Kiểm tra `if (!Files.exists(p)) { Files.createFile(p); }` hoặc `if (Files.exists(p)) { read(p); }` mắc lỗi tranh chấp cổ điển **TOCTOU (Time-Of-Check to Time-Of-Use)**: giữa khoảnh khắc hàm `exists()` trả kết quả và thời điểm lệnh mở/tạo thực sự chạy, một thread hoặc tiến trình khác trên OS có thể đã tạo, xóa hoặc tráo đổi tệp (thậm chí tráo thành symlink độc hại!); giải pháp chuẩn là **thực thi thẳng thao tác nguyên tử ở tầng OS** (`CREATE_NEW` để tạo độc quyền, hoặc mở đọc trực tiếp và bắt `NoSuchFileException` / `FileAlreadyExistsException`).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hai ví dụ thực tế thay thế anti-pattern `Files.exists`:**
+        1. **Muốn tạo tệp chỉ khi chưa tồn tại (ví dụ claim job/lock file):** Dùng `Files.createFile(p)` (mặc định dùng `CREATE_NEW` ở cấp kernel OS `O_CREAT | O_EXCL`!) hoặc `Files.newOutputStream(p, StandardOpenOption.CREATE_NEW)` và bắt **`FileAlreadyExistsException`**.
+        2. **Muốn đọc cấu hình tùy chọn (có thể không tồn tại):** Gọi thẳng `Files.newInputStream(p)` / `Files.readString(p)` và bắt **`NoSuchFileException`** để trả `Optional.empty()` — vừa **nguyên tử không race condition**, vừa **tiết kiệm 1 syscall `stat`**!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // ĐÚNG (nguyên tử ở tầng OS syscall, không có lỗ hổng TOCTOU):
+      try {
+          return Optional.of(Files.readString(configPath, StandardCharsets.UTF_8));
+      } catch (NoSuchFileException _) {
+          return Optional.empty();
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Tư duy bảo mật hệ thống:** TOCTOU kết hợp symlink trong thư mục dùng chung (`/tmp`) là một trong những lỗ hổng leo thang đặc quyền phổ biến nhất — dùng `Files.createTempFile` hoặc `CREATE_NEW` loại bỏ triệt để lỗ hổng này.
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    question: Bạn kiểm soát việc đi theo symbolic link khi đọc, sao chép hoặc xóa dữ liệu bằng NIO.2 như thế nào?
+    knowledge: Truyền tường minh **`LinkOption.NOFOLLOW_LINKS`** khi đọc metadata (`Files.readAttributes`, `Files.isSymbolicLink`) hoặc sao chép khi cần chặn rẽ theo symlink ra ngoài thư mục gốc; lưu ý `Files.delete` chỉ xóa chính bản thân liên kết symlink chứ không xóa tệp đích.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Theo mặc định của NIO.2, các thao tác đọc metadata và nội dung thường **đi theo (follow) symbolic link** tới tệp đích; để kiểm soát rõ ràng và ngăn rẽ trộm ra ngoài thư mục gốc, cần truyền tường minh **`LinkOption.NOFOLLOW_LINKS`** cho **`Files.readAttributes`**, **`Files.isDirectory`**, **`Files.isRegularFile`**, **`Files.exists`**, hoặc dùng **`Files.isSymbolicLink(path)`** (tự động không follow symlink); riêng **`Files.delete(path)`** chỉ xóa chính liên kết symlink chứ không xóa tệp đích mà nó trỏ tới.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hành vi mặc định khi có vs không có `LinkOption.NOFOLLOW_LINKS`:**
+        * `Files.isRegularFile(link)`: Mặc định **follow symlink** -> trả `true` nếu đích là regular file (và bỏ qua nếu là symlink gãy!).
+        * `Files.isRegularFile(link, LinkOption.NOFOLLOW_LINKS)`: Trả `false` vì bản thân `link` là một symbolic link, không phải regular file thật!
+        * `Files.copy(link, target, LinkOption.NOFOLLOW_LINKS)`: Sao chép chính symlink (nếu OS/filesystem cho phép) thay vì copy nội dung tệp đích.
+        * `Files.delete(link)`: Luôn chỉ gỡ bỏ bản thân symlink (an toàn với tệp gốc bên ngoài).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Kiểm tra an toàn khi duyệt cây thư mục giải nén/upload: từ chối symbolic link trỏ ra ngoài!
+      BasicFileAttributes attrs = Files.readAttributes(
+          candidate, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS
+      );
+      if (attrs.isSymbolicLink()) {
+          throw new SecurityException("Symbolic links are not allowed: " + candidate);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy khi xóa cây thư mục đệ quy (`Files.walkFileTree`):** Trong `Files.walkFileTree`, **mặc định KHÔNG đi theo symlink** (an toàn — không lỡ tay `rm -rf` vào dữ liệu bên ngoài qua symlink!), nhưng nếu bạn truyền `FileVisitOption.FOLLOW_LINKS`, cần cảnh giác vòng lặp symlink (`FileSystemLoopException`) và nguy cơ xóa nhầm thư mục đích ngoài ý muốn!
+    readmeRelated:
+      anchorList: []
+- groupID: 5
+  groupName: 'NIO.2 nâng cao: duyệt cây thư mục, WatchService, FileStore, ZipFS và FileChannel'
+  questions:
+  - index: 0
+    question: Bạn xây dựng thuật toán duyệt cây thư mục bằng Files.walkFileTree để xử lý tệp lỗi, thư mục không truy cập được và quyết định bỏ qua nhánh ra sao?
+    knowledge: '`Files.walkFileTree(start, visitor)` điều khiển tiến trình duyệt bằng `FileVisitResult` (`CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS`, `TERMINATE`), cho phép bỏ qua nhánh không cần thiết ở `preVisitDirectory` và ghi nhận lỗi rồi tiếp tục (`CONTINUE`) ở `visitFileFailed`.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`Files.walkFileTree(start, visitor)`** (kết hợp `SimpleFileVisitor<Path>`) cho phép kiểm soát chi tiết từng bước duyệt cây thư mục thông qua giá trị trả về **`FileVisitResult`** (`CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS`, `TERMINATE`), giúp dễ dàng **bỏ qua các nhánh không cần thiết** tại `preVisitDirectory` (như `.git`, `node_modules`) và **ghi nhận lỗi rồi tiếp tục (`CONTINUE`)** tại `visitFileFailed` thay vì sập toàn bộ quá trình quét.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **4 giá trị điều hướng `FileVisitResult`:**
+        * `CONTINUE`: Tiếp tục bình thường.
+        * `SKIP_SUBTREE` *(hữu dụng nhất ở `preVisitDirectory`)*: Không đi vào bên trong thư mục đó (và bỏ qua luôn `postVisitDirectory` của nó!).
+        * `SKIP_SIBLINGS`: Bỏ qua mọi anh em cùng thư mục cha còn lại.
+        * `TERMINATE`: Dừng toàn bộ `walkFileTree` ngay lập tức (khi đã tìm thấy kết quả cần tìm).
+      * **Lợi thế lớn so với `Files.walk`:** `Files.walkFileTree` cung cấp hook **`visitFileFailed(Path file, IOException exc)`** — mặc định ở `SimpleFileVisitor` ném lại `exc`, chỉ cần override để log và trả `CONTINUE` là quét qua an toàn các thư mục hệ thống không có quyền đọc (`AccessDeniedException`).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      Files.walkFileTree(rootDir, new SimpleFileVisitor<>() {
+          @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+              return dir.getFileName().toString().equals(".git")
+                  ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+          }
+          @Override public FileVisitResult visitFileFailed(Path file, IOException exc) {
+              skippedErrors.add(file + ": " + exc.getClass().getSimpleName());
+              return FileVisitResult.CONTINUE;
+          }
+      });
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Mặc định `walkFileTree` tự động đóng toàn bộ `DirectoryStream` bên trong:** Khác với `Files.walk` / `Files.list` trả về `Stream` bắt buộc caller dùng `try-with-resources`, `Files.walkFileTree` tự quản lý và đóng hết handle trước khi trả về.
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    question: Bạn giải thích vai trò của preVisitDirectory, visitFile, visitFileFailed và postVisitDirectory trong FileVisitor như thế nào?
+    knowledge: '`preVisitDirectory` chạy trước khi vào thư mục con; `visitFile` xử lý từng tệp; `visitFileFailed` nhận ngoại lệ khi không truy cập được tệp/thư mục (như `AccessDeniedException`); `postVisitDirectory` chạy sau khi thăm xong toàn bộ phần tử con (rất chuẩn cho xóa thư mục đệ quy).'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Giao diện **`FileVisitor<Path>`** cung cấp 4 callback theo vòng đời duyệt DFS: **`preVisitDirectory`** chạy ngay *trước* khi vào một thư mục (trả về `SKIP_SUBTREE` để cắt tỉa nhánh); **`visitFile`** xử lý từng tệp thường/symlink; **`visitFileFailed`** bắt lỗi truy cập tệp/thư mục (như `AccessDeniedException`); và **`postVisitDirectory`** chạy *sau khi toàn bộ tệp con và thư mục con bên trong đã được thăm xong* — rất chuẩn để **xóa thư mục đệ quy** hoặc cộng dồn dung lượng thư mục.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Thứ tự gọi chuẩn cho thư mục `dir`:**
+        1. `preVisitDirectory(dir, attrs)` -> nếu không truy cập/liệt kê được thư mục `dir`, chuyển sang `visitFileFailed(dir, exc)`.
+        2. Gọi `visitFile` cho từng file và đệ quy cho từng thư mục con.
+        3. `postVisitDirectory(dir, exc)` (`exc == null` nếu không lỗi; nếu một thao tác duyệt bị ném ngoại lệ ở vòng anh em thì `exc != null`!).
+      * **Mẫu xóa cây thư mục đệ quy kinh điển bằng `walkFileTree`:** Xóa mọi tệp trong `visitFile`, rồi xóa chính thư mục rỗng trong `postVisitDirectory` (vì OS chỉ cho xóa thư mục khi bên trong đã trống!).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Xóa đệ quy an toàn thư mục tạm (tự động KHÔNG đi theo symlink):
+      Files.walkFileTree(tempRoot, new SimpleFileVisitor<>() {
+          @Override public FileVisitResult visitFile(Path f, BasicFileAttributes a) throws IOException {
+              Files.delete(f);
+              return FileVisitResult.CONTINUE;
+          }
+          @Override public FileVisitResult postVisitDirectory(Path d, IOException e) throws IOException {
+              if (e != null) throw e;
+              Files.delete(d);
+              return FileVisitResult.CONTINUE;
+          }
+      });
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Đừng quên `if (e != null) throw e;` trong `postVisitDirectory`:** Nhiều người override `postVisitDirectory` và lờ tham số `IOException exc`, vô tình che giấu lỗi xảy ra trong lúc duyệt bên trong thư mục đó!
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    question: Bạn phát hiện và ngăn việc duyệt lặp do symbolic link khi quét một cây thư mục lớn như thế nào?
+    knowledge: Mặc định `Files.walkFileTree` không đi theo symlink thư mục; khi bật `FileVisitOption.FOLLOW_LINKS`, bộ duyệt tự theo dõi chu trình và báo `FileSystemLoopException` tại `visitFileFailed` (cũng có thể tự kiểm tra `BasicFileAttributes.fileKey()` nếu cần).
+    answer: |-
+      ### 1. Trả lời trực diện
+      Theo mặc định an toàn của NIO.2, **`Files.walkFileTree` (và `Files.walk`) KHÔNG đi theo symbolic link thư mục** nên hoàn toàn miễn nhiễm với vòng lặp symlink; khi chủ đích truyền **`FileVisitOption.FOLLOW_LINKS`**, NIO.2 tự theo dõi danh sách tổ tiên đang duyệt và nếu phát hiện chu trình sẽ chuyển **`FileSystemLoopException`** vào callback **`visitFileFailed`**, cho phép ghi nhận cảnh báo và trả `CONTINUE` để tránh treo vô hạn.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hai tầng bảo vệ trước chu trình Symlink:**
+        1. **Không bật `FOLLOW_LINKS` (Khuyến nghị mặc định):** Giữ an toàn tuyệt đối cho công cụ backup, xóa đệ quy, quét virus/upload (chỉ xử lý `visitFile` lên chính symlink chứ không đi sang thư mục khác).
+        2. **Khi bắt buộc bật `FOLLOW_LINKS`:** Bắt `exc instanceof FileSystemLoopException` trong `visitFileFailed` (lưu ý `Files.walkFileTree` phát hiện vòng lặp trên đường đi hiện tại bằng cặp `(device, inode)` qua `attrs.fileKey()` — dù hai đường dẫn khác nhau cùng trỏ tới một thư mục không tạo chu trình vẫn được thăm; chỉ chu trình thực sự `A -> B -> A` mới ném `FileSystemLoopException`).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      Files.walkFileTree(root, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Integer.MAX_VALUE,
+          new SimpleFileVisitor<>() {
+              @Override public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                  if (exc instanceof FileSystemLoopException) {
+                      log.warn("Detected symlink cycle at {}", file);
+                      return FileVisitResult.CONTINUE;
+                  }
+                  return FileVisitResult.CONTINUE;
+              }
+          });
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Rủi ro Diamond Symlink (DAG không tạo chu trình nhưng thăm lặp nhiều lần):** Nếu trong cây có 10 symlink cùng trỏ tới một thư mục lớn `shared/`, bật `FOLLOW_LINKS` sẽ duyệt `shared/` tới **10 lần** mà không kích hoạt `FileSystemLoopException`! Để tránh duyệt trùng DAG, hãy lưu `Set<Object> visitedKeys` với `attrs.fileKey()` (khi khác `null`).
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    question: Bạn so sánh DirectoryStream, Files.list và Files.walk trong việc duyệt thư mục về tính lười, tiêu thụ tài nguyên và cách đóng kết quả ra sao?
+    knowledge: '`Files.newDirectoryStream`, `Files.list` (1 cấp, Java 8+) và `Files.walk` (đệ quy) đều duyệt **lazy** tránh nạp toàn bộ danh sách lên Heap, nhưng đều giữ tài nguyên OS mở nên bắt buộc bọc **`try-with-resources`** (khác với `walkFileTree` tự đóng bên trong).'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`Files.newDirectoryStream`** (duyệt 1 cấp, Java 7), **`Files.list`** (duyệt 1 cấp trả `Stream<Path>`, Java 8+) và **`Files.walk`** (duyệt đệ quy trả `Stream<Path>`, Java 8+) đều duyệt **lazy (luồng từng phần tử)** giúp tránh nạp hàng trăm nghìn tên tệp vào RAM một lúc như `File.listFiles()` cũ; nhưng cả ba đều **nắm giữ tài nguyên hệ điều hành mở**, nên bắt buộc phải bọc **`try-with-resources`** (khác với `Files.walkFileTree` tự đóng handle bên trong).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | API | Phạm vi & Kiểu trả về | Xử lý lỗi khi duyệt | Cần `try-with-resources`? |
+      | :--- | :--- | :--- | :---: |
+      | **`Files.newDirectoryStream(dir)`** | 1 cấp (`DirectoryStream<Path>`) | Chịu kiểm soát trực tiếp `IOException`, hỗ trợ glob `"*.log"` hoặc filter | **Bắt buộc** |
+      | **`Files.list(dir)`** | 1 cấp (`Stream<Path>`, Java 8+) | Gói `IOException` vào `UncheckedIOException` | **Bắt buộc** |
+      | **`Files.walk(start)`** | Đệ quy (`Stream<Path>`, Java 8+) | Một thư mục lỗi quyền đọc ném `UncheckedIOException` làm đứt cả stream! | **Bắt buộc** |
+      | **`Files.walkFileTree(...)`** | Đệ quy (Visitor callback) | Cho phép xử lý từng lỗi cục bộ qua `visitFileFailed` và đi tiếp | Không (tự đóng) |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Duyệt 1 cấp bằng DirectoryStream + glob filter sạch gọn và ít tốn RAM:
+      try (DirectoryStream<Path> stream = Files.newDirectoryStream(logDir, "*.log")) {
+          for (Path entry : stream) processLog(entry);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Thứ tự duyệt không đảm bảo:** Cả `DirectoryStream`, `Files.list` lẫn `Files.walk` đều **không cam kết thứ tự bảng chữ cái** (phụ thuộc trực tiếp vào thứ tự trả về của filesystem/inode trên OS); nếu cần thứ tự cố định phải `.sorted()`.
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    question: Bạn thiết kế xử lý lỗi cục bộ khi duyệt hàng triệu tệp mà vẫn có thể tiếp tục phần hợp lệ như thế nào?
+    knowledge: '`Files.walk` dễ dừng đột ngột với `UncheckedIOException` khi gặp một thư mục mất quyền đọc; khi cần duyệt bền bỉ qua hàng triệu tệp và xử lý/bỏ qua từng lỗi cục bộ, **`Files.walkFileTree` + `visitFileFailed`** là lựa chọn phù hợp nhất.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi quét hàng triệu tệp qua cây thư mục thực tế (thường gặp thư mục hệ thống cấm quyền đọc `AccessDeniedException`, tệp biến mất giữa chừng hoặc symlink hỏng), **`Files.walk`** sẽ nổ **`UncheckedIOException`** làm đứt gãy toàn bộ pipeline ngay tại thư mục lỗi đầu tiên; giải pháp bền bỉ chuẩn xác là dùng **`Files.walkFileTree` với `visitFileFailed`**, ghi nhận lỗi vào bộ đếm/log rồi trả **`FileVisitResult.CONTINUE`** để tiếp tục xử lý toàn bộ phần hợp lệ còn lại.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **So sánh hành vi chịu lỗi:**
+        * `Files.walk(root).filter(...).forEach(...)`: Gặp 1 thư mục con `/root/lost+found` không có quyền -> `UncheckedIOException: AccessDeniedException` chấm dứt ngay toàn bộ công việc sau khi mới quét được vài nghìn file!
+        * `Files.walkFileTree`: Tách riêng **`visitFileFailed(Path file, IOException exc)`** — cho phép phân loại: nếu là `AccessDeniedException` / `NoSuchFileException` (tệp tạm vừa bị tiến trình khác xóa) thì log + tăng metric `skippedCount` rồi trả `CONTINUE`; chỉ trả `TERMINATE` khi gặp lỗi nghiêm trọng cấp toàn cục (như hủy bởi interrupt).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      AtomicLong scanned = new AtomicLong();
+      AtomicLong failed = new AtomicLong();
+      Files.walkFileTree(root, new SimpleFileVisitor<>() {
+          @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+              if (Thread.currentThread().isInterrupted()) return FileVisitResult.TERMINATE;
+              scanned.incrementAndGet();
+              return FileVisitResult.CONTINUE;
+          }
+          @Override public FileVisitResult visitFileFailed(Path file, IOException exc) {
+              failed.incrementAndGet();
+              return FileVisitResult.CONTINUE; // Bỏ qua lỗi cục bộ, tiếp tục hàng triệu tệp còn lại!
+          }
+      });
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Nhớ hỗ trợ hủy sớm bằng `FileVisitResult.TERMINATE`:** Với job quét hàng triệu file, kiểm tra `Thread.currentThread().isInterrupted()` trong `visitFile` để có thể dừng gọn khi shutdown thay vì chờ quét hết cả ổ đĩa.
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    question: Bạn dùng WatchService để theo dõi thay đổi thư mục như thế nào, và xử lý OVERFLOW hoặc sự kiện bị gộp để dữ liệu cuối vẫn nhất quán ra sao?
+    knowledge: Đăng ký các sự kiện `ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE` vào `WatchService`, xử lý `pollEvents()` từ `WatchKey` và luôn gọi **`key.reset()`**; khi gặp `StandardWatchEventKinds.OVERFLOW` (rơi sự kiện do tràn hàng đợi OS) hoặc sự kiện gộp, phải quét đồng bộ lại toàn bộ thư mục.
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`WatchService`** cho phép nhận sự kiện thay đổi thư mục (`ENTRY_CREATE`, `ENTRY_MODIFY`, `ENTRY_DELETE`) theo cơ chế hướng sự kiện thay cho polling liên tục: lấy `WatchKey` qua `take()`/`poll()`, đọc `pollEvents()`, và **luôn gọi `key.reset()`** để tiếp tục nhận sự kiện đợt sau; đặc biệt, khi gặp **`StandardWatchEventKinds.OVERFLOW`** (hàng đợi OS bị tràn làm rơi sự kiện) hoặc các sự kiện `MODIFY` bị OS gộp, phải **quét đồng bộ lại (full rescan) thư mục** để bảo đảm trạng thái cuối 100% nhất quán.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hai lỗi hay làm hỏng `WatchService` nhất khi triển khai:**
+        1. **Quên gọi `boolean valid = key.reset();`:** Nếu không gọi `key.reset()`, `WatchKey` không bao giờ được đưa lại vào hàng đợi và bạn chỉ nhận được đúng **1 lô sự kiện đầu tiên rồi im lặng mãi mãi**! (Nếu `reset()` trả về `false`, thư mục đang theo dõi đã bị xóa hoặc không còn truy cập được -> thoát/hủy đăng ký).
+        2. **Bỏ qua `OVERFLOW` hoặc đọc file ngay khi thấy `ENTRY_CREATE`:** OS thường phát `ENTRY_CREATE` ngay lúc tệp mới *bắt đầu* được tạo (0 byte!) rồi mới phát tiếp một hoặc nhiều `ENTRY_MODIFY` trong lúc ghi; cần **debounce** vài trăm ms hoặc kiểm tra tệp ổn định kích thước / dùng quy ước ghi file tạm + `ATOMIC_MOVE`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      WatchKey key = watchService.take();
+      for (WatchEvent<?> event : key.pollEvents()) {
+          if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
+              fullRescanDirectory(dir); // Bắt buộc đồng bộ lại vì OS đã làm rơi sự kiện!
+              continue;
+          }
+          Path changed = dir.resolve((Path) event.context());
+          scheduleDebouncedReload(changed);
+      }
+      if (!key.reset()) break; // Bắt buộc gọi reset() để nhận sự kiện tiếp theo!
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Cảnh giác với ép kiểu `event.context()` khi `kind == OVERFLOW`:** Với `OVERFLOW`, `event.context()` có thể là `null` hoặc không phải `Path` -> luôn kiểm tra `event.kind() == OVERFLOW` *trước* khi ép `(Path) event.context()`!
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    question: Bạn đánh giá những khác biệt giữa WatchService trên Windows, Linux và các filesystem mạng như thế nào trước khi dùng trong production?
+    knowledge: '`WatchService` dựa vào cơ chế OS gốc: Windows dùng `ReadDirectoryChangesW`, Linux dùng `inotify` (theo dõi 1 cấp và chịu trần `max_user_watches`), còn trên **NFS/SMB** sự kiện có thể không phát sinh — production cần kết hợp cơ chế quét đối chiếu (reconcile) định kỳ.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`WatchService`** bọc trực tiếp cơ chế thông báo của hệ điều hành bên dưới nên **hành vi khác nhau rất rõ giữa các nền tảng**: Windows (`ReadDirectoryChangesW`), Linux (`inotify` — **chỉ theo dõi 1 cấp thư mục**, chịu giới hạn `fs.inotify.max_user_watches`), macOS (bản JDK cũ từng dùng polling khá chậm trước khi có bản cải tiến native trên Apple/JDK mới), và đặc biệt trên **NFS / SMB / một số mount cloud** thì sự kiện **thường không tự phát sinh**; do đó hệ thống production **luôn phải kết hợp một vòng quét đối chiếu (periodic reconciliation scan)** làm lưới an toàn.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Những giới hạn nền tảng cần biết trước khi đưa vào Production:**
+        * **Linux `inotify`:** Không hỗ trợ `FILE_TREE` đệ quy như Windows — muốn theo dõi 500 thư mục con trên Linux phải **đăng ký 500 `WatchKey` riêng** (dễ chạm trần `max_user_watches` của kernel và tạo race condition khi thư mục con mới vừa được tạo!).
+        * **Docker Bind Mount trên macOS/Windows & NFS:** Thay đổi file từ phía host hoặc từ một máy chủ NFS khác thường **không kích hoạt `WatchService`** bên trong container/client!
+        * **Hot-reload cấu hình trong Kubernetes `ConfigMap`:** Kubernetes cập nhật ConfigMap bằng cách **tráo atomic symlink `..data`** — `inotify` theo dõi file bên trong có thể không bắn `ENTRY_MODIFY` như bạn tưởng nếu không theo dõi đúng thư mục mount cha!
+
+      ### 3. Ví dụ minh họa
+      ```text
+      # Kiến trúc file watcher bền bỉ cho production:
+      #   - WatchService -> Kích hoạt phản ứng nhanh (< 100ms) khi có sự kiện local
+      #   - Scheduled Reconciliation (mỗi 30–60s) -> Quét kiểm tra mtime/hash dự phòng OVERFLOW, NFS & Kubernetes symlink!
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Câu hỏi phỏng vấn hay xoáy:** "Tại sao `WatchService` theo dõi thư mục cha trên Linux không báo khi có file thay đổi trong thư mục con?" — Vì `inotify` không đệ quy; phải đăng ký riêng từng thư mục con (và lắng nghe `ENTRY_CREATE` để đăng ký thêm `WatchKey` khi có thư mục con mới tạo!).
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    question: Bạn phân biệt BasicFileAttributes, PosixFileAttributes và DosFileAttributes để viết chức năng đọc metadata tệp có thể chạy trên nhiều hệ điều hành ra sao?
+    knowledge: '`BasicFileAttributes` cung cấp tập thuộc tính chuẩn đa nền tảng (`size`, timestamps, `isRegularFile`, `isSymbolicLink`); `PosixFileAttributes` (Unix/Linux/macOS) và `DosFileAttributes` (Windows) là view đặc thù OS — cần đọc `BasicFileAttributes` mặc định và kiểm tra hỗ trợ view trước khi truy vấn lớp mở rộng.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`BasicFileAttributes`** cung cấp bộ siêu dữ liệu chuẩn **đảm bảo chạy trên mọi hệ điều hành** (`size()`, `lastModifiedTime()`, `creationTime()`, `isRegularFile()`, `isDirectory()`, `isSymbolicLink()`, `fileKey()`); còn **`PosixFileAttributes`** (Linux/macOS/Unix: `owner()`, `group()`, `permissions()`) và **`DosFileAttributes`** (Windows: `isReadOnly()`, `isHidden()`, `isSystem()`) là các view đặc thù OS — do đó mã đa nền tảng phải luôn dùng `BasicFileAttributes` làm mặc định và chỉ truy vấn view mở rộng khi đã kiểm tra hỗ trợ.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Lợi ích hiệu năng của `Files.readAttributes(path, BasicFileAttributes.class)`:** Gọi một syscall duy nhất (`stat` / `lstat` trên Linux) để lấy cùng lúc kích thước, loại tệp và timestamp, nhanh hơn nhiều so với gọi rời rạc `Files.size()`, `Files.isDirectory()`, `Files.getLastModifiedTime()` (tốn 3 lần syscall!).
+      * **Kiểm tra an toàn trước khi đọc view đặc thù OS:** Gọi `path.getFileSystem().supportedFileAttributeViews().contains("posix")` (hoặc bắt `UnsupportedOperationException` / nhận `null` từ `Files.getFileAttributeView(..., PosixFileAttributeView.class)`).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      BasicFileAttributes basic = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      PosixFileAttributeView posixView = Files.getFileAttributeView(path, PosixFileAttributeView.class);
+      if (posixView != null) {
+          Set<PosixFilePermission> perms = posixView.readAttributes().permissions();
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Cẩn thận giá trị `creationTime()` trên Linux ext4/JVM cũ vs mới:** Không phải mọi filesystem hay kernel cũ đều hỗ trợ chính xác `birthTime` (`stx_btime`) — trên một số môi trường cũ `creationTime()` fallback về `lastModifiedTime()`; và `fileKey()` có thể trả `null` trên một số filesystem ảo/Windows cũ.
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    question: Bạn thiết lập và kiểm thử quyền truy cập tệp nhạy cảm bằng PosixFilePermissions hoặc FileAttributeView trong giới hạn filesystem hỗ trợ như thế nào?
+    knowledge: Trên POSIX, truyền quyền hạn chế tối thiểu (`PosixFilePermissions.asFileAttribute(...)`, ví dụ `rw-------`) ngay lúc tạo tệp qua `Files.createFile`/`createTempFile` để tránh khe hở bảo mật trước khi chỉnh quyền; trên Windows dùng `AclFileAttributeView` hoặc kiểm tra hỗ trợ trước khi áp dụng.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Để bảo vệ tệp chứa khóa/token/cấu hình nhạy cảm trên hệ thống POSIX (Linux/macOS), **bắt buộc truyền quyền hạn chế tối thiểu ngay thời điểm tạo tệp** thông qua **`PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))`** vào `Files.createFile` hoặc `Files.createTempFile`, giúp loại bỏ khe hở bảo mật (race window) giữa lúc tạo tệp với umask rộng và lúc gọi `setPosixFilePermissions` sau đó; trên Windows dùng `AclFileAttributeView` hoặc kiểm tra hỗ trợ view trước khi áp dụng.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Lỗi race condition nếu tách 2 bước (`createFile` rồi mới `chmod 600`):** Trong khoảng vài micro giây giữa lúc tệp được tạo bằng umask mặc định (`0644` — mọi user trên máy đều đọc được!) và lúc gọi `Files.setPosixFilePermissions`, một tiến trình khác trên cùng server đã có thể mở đọc trộm tệp đó!
+      * **Viết code đa nền tảng không bị gãy trên Windows:** Kiểm tra `path.getFileSystem().supportedFileAttributeViews().contains("posix")` trước khi truyền `PosixFilePermissions.asFileAttribute(...)` (vì truyền `PosixFileAttribute` trên Windows NTFS sẽ ném `UnsupportedOperationException`!).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      FileAttribute<?>[] attrs = path.getFileSystem().supportedFileAttributeViews().contains("posix")
+          ? new FileAttribute<?>[] { PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")) }
+          : new FileAttribute<?>[0];
+      Path secretFile = Files.createFile(path, attrs);
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Lưu ý `Files.createTempFile` mặc định từ Java 7+:** Bản thân `Files.createTempFile` trên POSIX đã tự đặt mặc định quyền `0600` (`rw-------`) và trên Windows đặt ACL chỉ cho user hiện tại — vẫn nên viết test kiểm tra trên Linux/macOS xem `OWNER_READ`/`OWNER_WRITE` có thực sự loại bỏ quyền `GROUP`/`OTHERS` không.
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    question: Bạn áp dụng SecureDirectoryStream khi provider hỗ trợ để giảm rủi ro đường dẫn bị thay đổi qua symbolic link ra sao?
+    knowledge: '`SecureDirectoryStream` (khi filesystem/OS hỗ trợ, như Linux `openat`) thực hiện các thao tác xóa/mở tệp tương đối trên **file descriptor của thư mục đang mở**, ngăn chặn tấn công tráo symlink đường dẫn giữa chừng (TOCTOU).'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi một tiến trình có đặc quyền cao duyệt hoặc xóa tệp trong thư mục mà user khác cũng có quyền ghi, kẻ tấn công có thể tráo đổi một thư mục con trên đường đi thành **symbolic link trỏ tới tệp hệ thống** giữa bước kiểm tra và bước mở/xóa; **`SecureDirectoryStream`** (khi OS/filesystem hỗ trợ, như dựa trên các syscall `openat`/`unlinkat` trên Linux) thực hiện mọi thao tác **tương đối trên file descriptor của chính thư mục đang mở**, triệt tiêu hoàn toàn nguy cơ tráo đường dẫn giữa chừng (TOCTOU symlink attack).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Cơ chế bảo vệ cấp kernel (`openat` / `unlinkat`):** Thay vì truyền lại chuỗi đường dẫn `/var/uploads/sub/file.txt` từ root (bị đánh giá lại từng thành phần thư mục từ đầu mỗi lần gọi!), `SecureDirectoryStream` giữ handle thư mục cha cố định tại thời điểm mở và gọi **`sds.newDirectoryStream(relativeName, LinkOption.NOFOLLOW_LINKS)`**, **`sds.deleteFile(relativeName)`**, hay **`sds.newByteChannel(...)`** trực tiếp trên file descriptor đó!
+      * **Phát hiện hỗ trợ nền tảng:** Kiểm tra `if (dirStream instanceof SecureDirectoryStream<Path> sds)` — trên macOS/Windows mặc định thường chưa hỗ trợ đầy đủ `SecureDirectoryStream` bằng Linux.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try (DirectoryStream<Path> ds = Files.newDirectoryStream(targetDir)) {
+          if (ds instanceof SecureDirectoryStream<Path> sds) {
+              // Xóa tương đối theo file descriptor đang giữ, không đi theo symlink:
+              sds.deleteFile(Path.of("untrusted.tmp"));
+          }
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Chú ý tính khả chuyển đa OS:** Luôn kiểm tra `instanceof SecureDirectoryStream` và cung cấp đường fallback dùng `NOFOLLOW_LINKS` + `toRealPath` khi chạy trên OS không hỗ trợ `SecureDirectoryStream` (như Windows/macOS).
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    question: Bạn truy xuất dung lượng và giới hạn filesystem qua FileStore để quyết định trước một thao tác ghi tệp lớn như thế nào?
+    knowledge: Dùng `Files.getFileStore(path).getUsableSpace()` để kiểm tra dung lượng khả dụng cho user hiện tại trước khi bắt đầu ghi lô lớn, nhưng vẫn phải xử lý `IOException` lúc ghi thực tế vì tiến trình khác có thể chiếm đĩa ngay sau đó.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Trước khi bắt đầu ghi một tệp lớn (export hàng GB, nén backup, giải nén archive), có thể dùng **`Files.getFileStore(path)`** — đặc biệt là **`getUsableSpace()`** (dung lượng thực tế user hiện tại được phép dùng, chính xác hơn `getTotalSpace()` hay `getUnallocatedSpace()` có phần root giữ riêng) — để từ chối sớm trước khi tốn công xử lý; tuy nhiên luôn phải **bắt `IOException` trong lúc ghi** vì dung lượng đĩa có thể bị tiến trình khác dùng hết ngay sau bước kiểm tra.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Phân biệt 3 chỉ số của `FileStore`:**
+        * `getTotalSpace()`: Tổng dung lượng phân vùng.
+        * `getUnallocatedSpace()`: Tổng dung lượng còn trống toàn cục (kể cả phần dự trữ chỉ dành cho `root`/quota hệ thống).
+        * **`getUsableSpace()`**: Dung lượng thực sự khả dụng cho JVM/user hiện tại (có tính giới hạn quyền/reserved blocks).
+      * **Kiểm tra file chưa tồn tại:** Phải gọi `Files.getFileStore(existingParentDir)` chứ không truyền `Path` của tệp chưa tạo (sẽ ném `NoSuchFileException`!).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      FileStore store = Files.getFileStore(targetDir);
+      long usable = store.getUsableSpace();
+      if (usable < requiredBytes + safetyMarginBytes) {
+          throw new IOException("Insufficient disk space on " + store.name() + ": usable=" + usable);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Cẩn thận với Zip Bomb / Upload nén:** Kiểm tra `getUsableSpace()` kết hợp giới hạn cứng dung lượng giải nén tối đa khi xử lý file `.zip`/`.gz` do người dùng gửi lên.
+    readmeRelated:
+      anchorList: []
+  - index: 11
+    question: Bạn sử dụng Zip FileSystem để đọc hoặc ghi nội dung một tệp ZIP dưới dạng đường dẫn Path, và xử lý vòng đời filesystem đó như thế nào?
+    knowledge: Mở ZIP qua `FileSystems.newFileSystem(zipPath, Map.of("create", "true"))` bên trong **`try-with-resources`** để thao tác với entry bằng `Files.*`; đóng `FileSystem` là bắt buộc để flush cấu trúc ZIP hoàn chỉnh và nhả khóa tệp.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Java 7 cung cấp **Zip FileSystem Provider** cho phép mở một tệp `.zip` hoặc `.jar` như một `FileSystem` chuẩn thông qua **`FileSystems.newFileSystem(zipPath, Map.of("create", "true"))`** (Java 13+ có overload nhận trực tiếp `Path` + `Map`), từ đó đọc, ghi, copy, tìm kiếm entry bên trong ZIP bằng chính API **`Files.*` và `Path`** quen thuộc; bắt buộc phải bọc `FileSystem` trong **`try-with-resources`** để `close()` thực hiện **ghi bảng thư mục trung tâm ZIP (Central Directory)** và nhả khóa tệp.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Điều gì xảy ra nếu quên đóng `FileSystem` ZIP:** Dữ liệu ghi vào trong ZIP không được hoàn tất phần header/Central Directory cuối file -> tạo ra **file ZIP hỏng không giải nén được**, đồng thời giữ file lock chặn tiến trình khác truy cập!
+      * **Phân biệt `Paths.get` với `zipFs.getPath`:** Không được dùng `Path.of(...)` (thuộc filesystem mặc định của OS) để truyền vào thao tác trên ZIP; phải lấy **`Path entry = zipFs.getPath("/folder/data.json");`** từ chính `zipFs`!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try (FileSystem zipFs = FileSystems.newFileSystem(zipPath, Map.of("create", "true"))) {
+          Path entry = zipFs.getPath("/reports/summary.txt");
+          Files.createDirectories(entry.getParent());
+          Files.writeString(entry, "OK", StandardCharsets.UTF_8);
+      } // close() ghi hoàn tất cấu trúc ZIP và giải phóng file handle
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy kinh điển với `Zip FileSystem` khi đọc ZIP không tin cậy (Zip Slip):** Khi giải nén entry từ `zipFs`, vẫn phải chuẩn hóa và kiểm tra `destDir.resolve(entryName).normalize().startsWith(destDir)` để chống tấn công Zip Slip (`../../etc/cron.d/...`)!
+    readmeRelated:
+      anchorList: []
+  - index: 12
+    question: Bạn phân biệt FileChannel, SeekableByteChannel và AsynchronousFileChannel theo nhu cầu truy cập ngẫu nhiên, throughput và đồng thời ra sao?
+    knowledge: '`SeekableByteChannel` cung cấp truy cập ngẫu nhiên theo `position(long)` chung cho cả FileSystem tùy biến; **`FileChannel`** bổ sung zero-copy (`transferTo`/`transferFrom`), `force()` (fsync), memory-mapped `map()` và `FileLock`; `AsynchronousFileChannel` phục vụ đọc ghi bất đồng bộ qua `Future`/`CompletionHandler`.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Trong NIO.2: **`SeekableByteChannel`** là giao diện nền tảng cung cấp đọc/ghi truy cập ngẫu nhiên theo con trỏ `position(long)` chung cho mọi `FileSystem` (kể cả `ZipFileSystem` hay in-memory FS); **`FileChannel`** mở rộng nó cho tệp đĩa thật với các tính năng hiệu năng cao cấp hệ điều hành như **zero-copy (`transferTo`/`transferFrom`)**, **đồng bộ đĩa (`force(true)` / fsync)**, **memory-mapped I/O (`map`)** và **khóa tệp (`lock`)**; còn **`AsynchronousFileChannel`** dùng cho đọc/ghi tệp bất đồng bộ qua `Future`/`CompletionHandler` (ít ưu thế hơn so với `FileChannel` chạy trên Virtual Threads ở Java 21+).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Tiêu chí | `SeekableByteChannel` | `FileChannel` | `AsynchronousFileChannel` |
+      | :--- | :--- | :--- | :--- |
+      | **Phạm vi hỗ trợ** | Mọi `FileSystem` (local, ZIP, in-memory) | Tệp trên filesystem vật lý hỗ trợ channel OS | Tệp vật lý, mô hình I/O bất đồng bộ |
+      | **Tính năng đặc trưng** | `position(long)`, `size()`, `truncate(long)` | `transferTo`/`transferFrom` (zero-copy), `force(meta)`, `map(...)`, `FileLock` | `read`/`write` trả `Future<Integer>` hoặc nhận `CompletionHandler` |
+      | **Góc nhìn Java hiện đại (21–26)** | Dùng cho trừu tượng `FileSystem` chung | Dùng cho zero-copy / fsync / hoặc `map(..., arena)` với FFM `MemorySegment` (Java 22+) | Thường thay thế bằng **`FileChannel` + Virtual Threads** (đơn giản hơn trên Linux epoll vốn vẫn dùng thread pool ngầm cho file I/O!) |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Zero-copy sao chép hiệu năng cao giữa hai FileChannel:
+      try (FileChannel in = FileChannel.open(src, StandardOpenOption.READ);
+           FileChannel out = FileChannel.open(dst, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+          long pos = 0, size = in.size();
+          while (pos < size) pos += in.transferTo(pos, size - pos, out);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy `AsynchronousFileChannel` trên Linux:** Trên Linux, kernel POSIX AIO truyền thống hỗ trợ rất hạn chế cho buffered file I/O nên JDK phải dùng một thread pool nền nội bộ mô phỏng cho `AsynchronousFileChannel` — do đó trên Java 21+, dùng `FileChannel` đơn giản cùng Virtual Threads thường sạch và dễ kiểm soát hơn.
+    readmeRelated:
+      anchorList: []
+  - index: 13
+    question: Bạn thiết kế thao tác đọc ghi tệp lớn bằng FileChannel và ByteBuffer để tránh lỗi do kết quả đọc ghi từng phần như thế nào?
+    knowledge: '`FileChannel.read`/`write` không cam kết xử lý hết toàn bộ `ByteBuffer` trong một lời gọi duy nhất; phải dùng vòng lặp `while (buf.hasRemaining()) channel.write(buf)` khi ghi, kiểm tra `-1` (EOF) và quản lý chính xác `flip()`/`compact()`/`clear()` khi đọc.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Theo đặc tả của `FileChannel` và mọi `ByteChannel`, một lời gọi **`channel.read(buf)`** hay **`channel.write(buf)`** **không cam kết đọc/ghi hết toàn bộ `buf.remaining()` trong một lần gọi duy nhất** (có thể chỉ xử lý được một phần do interrupt/OS buffer/kích thước truyền); do đó bắt buộc phải đặt **`while (buf.hasRemaining()) channel.write(buf);`** khi ghi, và kiểm tra **`bytesRead == -1` (EOF)** cùng chu trình **`flip()` -> đọc -> `compact()`/`clear()`** khi đọc tệp lớn.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Lỗi cắt mất dữ liệu kinh điển (Short Write Bug):** Gọi `channel.write(buf);` đúng 1 lần không kiểm tra `while (buf.hasRemaining())` -> khi ghi khối buffer lớn hoặc bị tín hiệu OS ngắt nhẹ, phần cuối của `ByteBuffer` chưa kịp ghi xuống file mà chương trình tưởng đã ghi xong!
+      * **Chu trình chuẩn trên `ByteBuffer` khi đọc từng khối (Chunked Reading):**
+        1. `int n = channel.read(buf);` (đọc tiếp vào từ `position` tới `limit`).
+        2. Nếu `n == -1` -> hết tệp (nếu cần xử lý nốt phần còn lại trong buffer sau `flip()`).
+        3. `buf.flip();` (đặt `limit = position`, `position = 0` để bắt đầu đọc từ đầu buffer).
+        4. Xử lý dữ liệu; gọi `buf.clear()` (nếu đã đọc sạch) hoặc `buf.compact()` (nếu giữ lại phần dư chưa tròn 1 record ở cuối buffer để nối với lần đọc sau!).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      ByteBuffer buf = ByteBuffer.allocate(64 * 1024);
+      while (inChannel.read(buf) != -1 || buf.position() > 0) {
+          buf.flip();
+          while (buf.hasRemaining()) outChannel.write(buf); // Đảm bảo ghi sạch 100% buffer!
+          buf.compact(); // Giữ lại phần chưa ghi hết nếu có (hoặc clear() khi hasRemaining() == false)
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Cẩn thận cả `FileChannel.transferTo(pos, count, target)`:** Bản thân `transferTo` cũng có thể trả về số byte đã chuyển **nhỏ hơn `count`**! Luôn phải đặt trong vòng `while (transferred < total)` chứ không gọi 1 lần rồi bỏ.
+    readmeRelated:
+      anchorList: []
+  - index: 14
+    question: Bạn đánh giá giới hạn của FileLock khi nhiều tiến trình hoặc filesystem khác nhau cùng thao tác lên một tệp như thế nào?
+    knowledge: '`FileLock` mang tính **advisory lock** (chỉ phối hợp giữa các tiến trình cùng xin khóa, không chặn tiến trình phớt lờ lock), khóa theo cấp **toàn JVM** (các thread cùng JVM xin trùng vùng sẽ ném `OverlappingFileLockException`), và hành vi khác nhau trên NFS/filesystem mạng.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`FileLock`** (lấy qua `FileChannel.lock()` / `tryLock()`) mang 3 giới hạn quan trọng cần nắm rõ trước khi dùng: **(1) Trên nhiều OS (như Linux/macOS mặc định) đây là *advisory lock*** (chỉ có tác dụng giữa các tiến trình tự nguyện cùng gọi `lock()` trước khi chạm file, không ngăn được tiến trình khác đọc/ghi trực tiếp), **(2) Khóa gắn theo cấp *toàn bộ JVM* chứ không theo từng thread** (hai thread cùng JVM xin khóa trùng một vùng sẽ lập tức nổ **`OverlappingFileLockException`**), và **(3) Hành vi rất thiếu ổn định trên NFS / filesystem mạng**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Phân biệt nhầm lẫn hay gặp nhất:**
+        * Dùng `FileLock` để đồng bộ giữa *hai thread trong cùng một tiến trình JVM*: **SAI hoàn toàn** — OS giữ file lock theo PID tiến trình, nên JVM ném ngay `OverlappingFileLockException`! Giữa các thread trong cùng JVM phải dùng `ReentrantLock` / `synchronized` kết hợp với `FileLock` bên ngoài nếu cần phối hợp đa tiến trình.
+        * Kỳ vọng `FileLock` chặn được script `cat`/`rm` hoặc tiến trình bên ngoài không dùng `flock`/`fcntl`: trên Linux, tiến trình ngoài vẫn mở đọc/ghi bình thường (advisory lock), khác với Windows thường áp đặt khóa cứng hơn (mandatory-like).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Đóng FileLock bằng try-with-resources (FileLock implements AutoCloseable từ Java 7!):
+      try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+           FileLock lock = ch.tryLock()) {
+          if (lock == null) throw new IllegalStateException("Another JVM process holds the lock");
+          runSingleInstanceTask();
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Giải pháp phối hợp đa tiến trình đáng tin cậy hơn trên hệ phân tán:** Trong kiến trúc microservices/Kubernetes nhiều pod chạy trên nhiều node khác nhau, `FileLock` trên ổ đĩa cục bộ không có tác dụng liên node — phải dùng distributed lock / DB lease (`SELECT ... FOR UPDATE`, advisory lock PostgreSQL, hoặc etcd/ZooKeeper).
+    readmeRelated:
+      anchorList: []
+  - index: 15
+    question: Bạn phân biệt trách nhiệm của Paths.get với Path.of trong mã cũ và mã mới, đồng thời lập kế hoạch cải tiến mà vẫn giữ hành vi ra sao?
+    knowledge: '`Paths.get(...)` (từ Java 7) chỉ gọi ủy quyền sang **`Path.of(...)`** (bổ sung trên interface `Path` từ Java 11+); cả hai hoàn toàn tương đương hành vi nên ở mã nguồn chạy Java 11+ hiện đại ưu tiên dùng `Path.of(...)`.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`Paths.get(...)`** (đưa vào từ Java 7) chỉ là một phương thức tiện ích tĩnh bọc ngoài, bên trong nó **gọi ủy quyền trực tiếp sang `Path.of(...)`** (được bổ sung thẳng lên interface `Path` từ **Java 11+**); về mặt hành vi và kết quả runtime cả hai giống nhau 100%, nên trong mã nguồn chạy trên **JDK 11+ hiện đại**, chuẩn mực là dùng **`Path.of(...)`** cho gọn và nhất quán (chỉ giữ `Paths.get` nếu library buộc target `--release 8`).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Lịch sử thiết kế API:** Tại Java 7, interface chưa hỗ trợ `static` method (chỉ tới Java 8 mới cho phép static method trong interface!), nên Java 7 bắt buộc phải tách riêng lớp tiện ích `java.nio.file.Paths` chứa `Paths.get(...)`. Khi lên Java 11, nhóm phát triển JDK đưa `Path.of(String, String...)` và `Path.of(URI)` thẳng vào interface `Path` (đồng bộ với `List.of`, `Set.of`, `Map.of`).
+      * **Kế hoạch cải tiến an toàn khi bảo trì codebase:** Có thể giữ nguyên `Paths.get` ở code cũ chưa đụng tới hoặc refactor an toàn hàng loạt sang `Path.of` khi chạm vào file đó (vì hành vi y hệt nhau 100%, kể cả ngoại lệ `InvalidPathException` và `NullPointerException`).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Java 7–8 cũ:
+      Path legacy = Paths.get("data", "archive.zip");
+      // Java 11+ hiện đại (ưu tiên dùng):
+      Path modern = Path.of("data", "archive.zip");
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy nhỏ khi refactor `Paths.get` bằng IDE/regex:** Lưu ý bỏ luôn `import java.nio.file.Paths;` nếu chuyển hết sang `Path.of` để tránh unused import warning.
+    readmeRelated:
+      anchorList: []
+- groupID: 6
+  groupName: Xử lý song song với Fork/Join Framework và đánh đổi trên JDK hiện đại
+  questions:
+  - index: 0
+    question: Fork/Join framework tổ chức một tác vụ chia để trị bằng RecursiveTask hoặc RecursiveAction như thế nào?
+    knowledge: 'Mô hình chia để trị tách bài toán lớn thành các bài toán con cho tới khi đạt ngưỡng cơ sở: **`RecursiveTask<V>`** trả về kết quả để kết hợp, còn **`RecursiveAction`** thực thi tác vụ tại chỗ không trả giá trị.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **Fork/Join Framework** (Java 7+) tổ chức xử lý song song CPU-bound theo mô hình **chia để trị (divide-and-conquer)** trên hai lớp trừu tượng kế thừa `ForkJoinTask`: **`RecursiveTask<V>`** (tính toán trả về kết quả `V` để gộp lại ở bước `join()`) và **`RecursiveAction`** (thực hiện biến đổi tại chỗ như sắp xếp mảng hoặc xử lý ảnh mà không trả giá trị).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Mẫu đệ quy chuẩn trong `compute()`:**
+        1. Kiểm tra **base case (`size <= THRESHOLD`)**: nếu bài toán con đã đủ nhỏ, chạy trực tiếp vòng lặp **tuần tự** ngay trên luồng hiện tại (không tách thêm task).
+        2. Nếu còn lớn: chia đôi bài toán thành `leftTask` và `rightTask`, gọi `leftTask.fork()` đẩy vào hàng đợi worker, chạy trực tiếp `rightTask.compute()`, rồi đợi `leftTask.join()` và hợp nhất hai kết quả.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      final class SumTask extends RecursiveTask<Long> {
+          private static final int THRESHOLD = 10_000;
+          private final long[] arr; private final int start, end;
+          SumTask(long[] arr, int start, int end) { this.arr = arr; this.start = start; this.end = end; }
+
+          @Override protected Long compute() {
+              if (end - start <= THRESHOLD) {
+                  long sum = 0; for (int i = start; i < end; i++) sum += arr[i]; return sum;
+              }
+              int mid = (start + end) >>> 1;
+              var left = new SumTask(arr, start, mid);
+              left.fork();
+              return new SumTask(arr, mid, end).compute() + left.join();
+          }
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Dùng `(start + end) >>> 1` thay cho `(start + end) / 2`:** Mẹo kinh điển tránh tràn số `int` thành âm nếu `start + end > Integer.MAX_VALUE` trên mảng khổng lồ!
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    question: Bạn chọn ngưỡng chia nhỏ tác vụ trong Fork/Join để cân bằng chi phí điều phối và khả năng tận dụng CPU ra sao?
+    knowledge: Ngưỡng chia tuần tự (sequential threshold) phải đủ lớn để chi phí tính toán vượt chi phí cấp phát `ForkJoinTask` và đồng bộ hàng đợi, nhưng đủ nhỏ để tạo đủ nhánh con tận dụng hết số nhân CPU (đo kiểm qua JMH).
+    answer: |-
+      ### 1. Trả lời trực diện
+      Ngưỡng chia tuần tự (**`SEQUENTIAL_THRESHOLD`**) là tham số quyết định Fork/Join nhanh hơn hay chậm hơn vòng lặp thường: nó phải **đủ lớn** để khối lượng tính toán mỗi lá vượt xa chi phí cấp phát object `ForkJoinTask` và đồng bộ deque, nhưng **đủ nhỏ** để tạo ra số lượng tác vụ con nhiều hơn hẳn số nhân CPU (thường ít nhất $4\times$ đến $10\times$ số core) giúp cơ chế work-stealing cân bằng tải mượt mà.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hai thái cực sai lầm khi chọn ngưỡng:**
+        * **Ngưỡng quá nhỏ (ví dụ `THRESHOLD = 1` hay `10` phần tử):** Tạo ra hàng triệu đối tượng `SumTask` trên Heap -> tốn RAM/GC khổng lồ và thời gian push/pop deque lớn gấp nhiều lần bản thân phép cộng `a + b`!
+        * **Ngưỡng quá lớn (ví dụ chia thành đúng 4 nhánh cho CPU 8 nhân):** 4 nhân ngồi chơi, và nếu 1 nhánh rơi vào dữ liệu nặng hơn (skewed workload), tất cả các nhân khác phải ngồi đợi 1 nhân cuối chạy xong -> mất cân bằng tải!
+      * **Quy tắc thực nghiệm (Rule of Thumb):** Mục tiêu mỗi task lá mất tối thiểu khoảng **10.000 – 100.000 chu kỳ tính toán** (khoảng vài chục đến vài trăm micro giây) rồi tinh chỉnh thực tế bằng **JMH benchmark**.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Tránh tính cứng số task = availableProcessors(); hãy tính ngưỡng lá hợp lý hoặc dùng công thức ước lượng:
+      int threshold = Math.max(MIN_THRESHOLD, totalLength / (pool.getParallelism() * 8));
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Ghi chú về `getSurplusQueuedTaskCount()`:** Trong cây bài toán rất lệch, `ForkJoinTask.getSurplusQueuedTaskCount()` cho biết số task đang dư trong hàng đợi của worker hiện tại để dừng `fork()` sớm khi mọi CPU đều đã bận rộn.
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    question: Work-stealing trong ForkJoinPool giúp phân phối khối lượng xử lý không đồng đều giữa các worker như thế nào?
+    knowledge: Mỗi worker sở hữu deque hai đầu riêng (tự đẩy/lấy LIFO để tối ưu CPU cache), và khi hết việc sẽ **đánh cắp (steal)** tác vụ lớn từ đầu FIFO của worker khác đang bận, tự động cân bằng tải cho cây tác vụ lệch.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Thuật toán **Work-Stealing** của `ForkJoinPool` trang bị cho **mỗi worker thread một hàng đợi hai đầu (work-stealing deque) riêng**: chính worker đó đẩy và lấy các task con của mình theo thứ tự **LIFO ở đầu dưới (bottom)** (giữ dữ liệu vừa tách còn nóng trong L1/L2 CPU cache và giảm tranh chấp), trong khi một worker bị rảnh rỗi sẽ đi **đánh cắp (steal)** tác vụ ở **đầu trên (top — FIFO)** của worker khác đang bận — nhờ lấy ở đầu trên nên thường trộm được **nhánh bài toán lớn nhất** và rất ít đụng độ với chủ sở hữu deque.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Tại sao mô hình 2 đầu (LIFO cho chủ, FIFO cho kẻ trộm) lại cực kỳ tối ưu:**
+        1. **Giảm contention giữa chủ và thief:** Chủ sở hữu chỉ chạm vào đáy (bottom), kẻ trộm chỉ chạm vào đỉnh (top) — hai đầu tách biệt hoàn toàn cho tới khi deque chỉ còn đúng 1 phần tử!
+        2. **Trộm được miếng việc to nhất:** Phần tử nằm ở đỉnh (top) là tác vụ được đẩy vào *lâu nhất* (tức phần trên của cây đệ quy, kích thước lớn nhất) -> worker rảnh trộm một lần là đủ việc chạy lâu không phải đi trộm liên tục!
+        3. **Cache locality cho chủ:** Chủ xử lý các tác vụ nhỏ vừa mới tách (LIFO) thường chạm đúng vùng mảng đang nằm sẵn trong L1 cache.
+
+      ### 3. Ví dụ minh họa
+      ```text
+      Worker-1 Deque:  [Top: BigTask(0..500k)]  <-- Worker-2 rảnh vào STEAL (FIFO) lấy mảng việc lớn!
+                       [...]
+                       [Bottom: TinyTask(0..1k)] <-- Worker-1 tự PUSH / POP (LIFO), nóng trong L1 cache!
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Sự khác biệt với `ThreadPoolExecutor` truyền thống:** `ThreadPoolExecutor` dùng **1 queue chung duy nhất** cho tất cả worker -> mọi task đẩy/lấy đều phải tranh chấp trên cùng một khóa/head-tail queue; ForkJoin tách thành N deque phân tán nên scale vượt trội cho thuật toán đệ quy sinh hàng nghìn task con nhỏ.
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    question: Bạn thiết kế tác vụ tính tổng một mảng lớn bằng Fork/Join sao cho không chia công việc quá nhỏ hoặc tạo quá nhiều đối tượng ra sao?
+    knowledge: Truyền tham chiếu cùng một mảng gốc kèm cặp chỉ số `[start, end)` (tránh sao chép mảng con), đặt ngưỡng dừng tuần tự đủ lớn và tính tổng bằng vòng lặp `for` trực tiếp khi `end - start <= threshold`.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Để tính tổng mảng lớn hiệu quả bằng Fork/Join mà không đốt RAM vào việc copy mảng hay tạo quá nhiều task, cần áp dụng **3 nguyên tắc**: **(1) truyền tham chiếu tới cùng một mảng gốc kèm cặp chỉ số `[start, end)`** (zero-copy, không dùng `Arrays.copyOfRange`), **(2) đặt ngưỡng dừng tuần tự đủ lớn** (ví dụ `10_000+` phần tử), và **(3) chạy `right.compute()` trực tiếp trên thread hiện tại** sau `left.fork()` để giảm một nửa số lần cấp phát/đẩy hàng đợi.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Bẫy lãng phí kinh điển:**
+        * Dùng `Arrays.copyOfRange(arr, 0, mid)` ở mỗi mức đệ quy -> tốn $O(N \log N)$ bộ nhớ phụ và copy dữ liệu làm chậm gấp chục lần chạy 1 thread!
+        * Đặt `THRESHOLD = 10` trên mảng 10 triệu phần tử -> sinh ra **2 triệu object `SumTask`** ngập tràn Young Gen!
+      * **Mẹo giảm nữa đối tượng khi dùng `RecursiveAction`:** Có thể gán kết quả vào slot của một mảng nhỏ chia sẻ theo nhánh hoặc giữ biến kết quả trực tiếp trên `SumTask` nếu dùng `RecursiveTask<Long>` trả primitive/boxed ở lá lớn (vì với `THRESHOLD = 50_000` trên mảng 10 triệu, chỉ tạo có ~400 object `SumTask` nên chi phí boxing kết quả ở lá hoàn toàn không đáng kể!).
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Zero-copy slice bằng chỉ số [start, end) trên cùng mảng gốc:
+      var left = new SumTask(array, start, mid);
+      var right = new SumTask(array, mid, end);
+      left.fork();
+      long rightAns = right.compute(); // Tính ngay trên thread hiện tại!
+      long leftAns = left.join();
+      return leftAns + rightAns;
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểm tra luôn mức tối ưu hơn nữa cho phép tính tổng đơn giản:** Với phép cộng mảng `long[]` đơn thuần, trên JDK hiện đại **`Arrays.stream(array).parallel().sum()`** cũng chạy trên `ForkJoinPool.commonPool()` bên dưới với code ngắn hơn hẳn và tự tính ngưỡng chia theo `parallelism` rất tối ưu!
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    question: Bạn phân biệt fork, join và invoke trong việc lên lịch và chờ kết quả tác vụ như thế nào?
+    knowledge: Trong cây chia đôi `(left, right)`, mẫu chuẩn là gọi `left.fork()`, thực thi trực tiếp `right.compute()` trên **chính thread hiện tại** rồi mới gọi `left.join()` để tiết kiệm một lần đẩy/lấy hàng đợi; còn `pool.invoke(rootTask)` khởi chạy từ ngoài và chờ kết quả cuối.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Bên trong `compute()` của một tác vụ chia đôi thành hai nhánh `left` và `right`, quy tắc vàng là **`left.fork()` -> `right.compute()` -> `left.join()`**: tức đẩy **nhánh trái** sang hàng đợi cho worker khác có thể đánh cắp, thực thi ngay **nhánh phải** trực tiếp trên thread hiện tại (tiết kiệm được chi phí hàng đợi và tận dụng stack), rồi mới chờ **`left.join()`**; còn từ bên ngoài pool thì gọi **`pool.invoke(rootTask)`** để nộp và đợi kết quả cuối cùng.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Tại sao KHÔNG viết `left.fork(); right.fork(); return left.join() + right.join();`?**
+        * Nếu bạn `fork()` **cả hai** nhánh trái lẫn phải, thread hiện tại đẩy cả hai vào deque rồi lại lập tức phải pop 1 cái ra (hoặc tệ hơn là đi ngủ chờ!), lãng phí gấp đôi thao tác điều phối deque!
+      * **Tại sao KHÔNG viết `left.fork(); left.join(); right.compute();`?**
+        * Chờ `left.join()` *trước* khi chạy `right.compute()` biến bài toán thành **chạy tuần tự hoàn toàn** (thread hiện tại kẹt chờ `left` xong mới bắt đầu làm `right`)!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Thứ tự BẮT BUỘC phải nhớ trong Fork/Join:
+      left.fork();                  // 1. Đẩy nhánh trái vào deque
+      R rightResult = right.compute(); // 2. Thread hiện tại làm luôn nhánh phải!
+      L leftResult = left.join();   // 3. Cuối cùng mới lấy kết quả nhánh trái
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Hàm `ForkJoinTask.invokeAll(left, right)` làm hộ bạn quy tắc này tự động:** Khi chia thành 2 hoặc nhiều nhánh con cùng lúc (`List<RecursiveAction>`), gọi `ForkJoinTask.invokeAll(left, right)` tự động fork các nhánh đầu và trực tiếp thực thi nhánh cuối trên thread gọi — cực kỳ gọn và không bao giờ sai thứ tự!
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    question: Bạn đánh giá các rủi ro khi thực hiện I/O blocking trong ForkJoinPool và lựa chọn cơ chế phù hợp cho tác vụ chờ mạng ra sao?
+    knowledge: '`ForkJoinPool` mặc định giữ số luồng ngang số nhân CPU cho tác vụ tính toán; chạy I/O blocking trong đó gây **starvation toàn bộ pool** (nếu bất đắc dĩ phải dùng `ManagedBlocker`); trên JDK 21+ hiện đại, mọi tác vụ I/O chờ mạng nên dùng **Virtual Threads (`newVirtualThreadPerTaskExecutor`)**.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      `ForkJoinPool` (đặc biệt là `commonPool()`) thiết kế số lượng worker **bằng hoặc xấp xỉ số nhân CPU (`availableProcessors - 1`)** để chạy tác vụ tính toán CPU liên tục; nếu đưa **tác vụ I/O blocking** (chờ HTTP, DB, socket) chạy trong `ForkJoinPool`, các worker nhanh chóng bị chặn hết dẫn tới **starvation toàn bộ `commonPool()`** (làm treo cả `parallelStream()` và `CompletableFuture` của toàn ứng dụng); trên JDK 21+ hiện đại, mọi tác vụ I/O blocking nên chuyển sang **Virtual Threads (`Executors.newVirtualThreadPerTaskExecutor()`)**, chỉ dùng **`ManagedBlocker`** nếu bất đắc dĩ phải chặn bên trong một thư viện gắn cứng với `ForkJoinPool`.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Vai trò của `ForkJoinPool.ManagedBlocker`:** Cho phép thông báo trước cho `ForkJoinPool` rằng luồng sắp thực hiện lời gọi chặn -> pool có thể tạo tạm một **compensation worker thread** mới để giữ đủ số nhân CPU hoạt động (đó là cách `CompletableFuture` hay nội bộ JDK xử lý khi phải chờ I/O, nhưng lạm dụng sẽ đẻ nhiều OS thread vượt trần nếu không giới hạn).
+      * **Lựa chọn sạch nhất trên Java hiện đại (21–26):**
+        * **CPU-bound:** `ForkJoinPool` / `parallelStream()`.
+        * **I/O-bound:** **Virtual Threads** (hoặc `Gatherers.mapConcurrent` trên Java 24+) — không chiếm OS carrier thread khi chờ mạng/DB và hoàn toàn tách biệt khỏi `commonPool()`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // ĐÚNG trên Java 21+: Tách biệt I/O blocking sang Virtual Thread executor, KHÔNG làm nghẽn commonPool()!
+      try (ExecutorService ioExec = Executors.newVirtualThreadPerTaskExecutor()) {
+          CompletableFuture<String> res = CompletableFuture.supplyAsync(() -> httpClient.fetch(), ioExec);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy kinh điển trên Spring/Microservice:** Gọi `list.parallelStream().map(id -> restTemplate.get(id))` hoặc `CompletableFuture.supplyAsync(() -> jdbcCall())` không truyền executor riêng -> toàn bộ chạy trên `ForkJoinPool.commonPool()` 7 thread và làm nghẽn chết toàn bộ server khi traffic tăng!
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    question: Bạn so sánh ForkJoinPool riêng với common pool về cách ly tài nguyên và ảnh hưởng khi nhiều thành phần cùng chạy song song như thế nào?
+    knowledge: '`ForkJoinPool.commonPool()` được chia sẻ toàn JVM (cùng với `parallelStream()` và `CompletableFuture` mặc định); tạo **`ForkJoinPool` riêng** (đóng qua `AutoCloseable` từ Java 19+) giúp cô lập tài nguyên, đặt tên luồng rõ ràng và không ảnh hưởng dây chuyền các tác vụ khác.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`ForkJoinPool.commonPool()`** là một pool dùng chung toàn cục cho cả JVM (`parallelStream()`, `CompletableFuture.*Async` mặc định, `ForkJoinTask.fork()` bên ngoài pool), nên dễ bị tác vụ nặng/blocking của một module làm ảnh hưởng toàn bộ ứng dụng; tạo **`new ForkJoinPool(parallelism, threadFactory, ...)` riêng** (và đóng qua **`AutoCloseable` từ Java 19+**) giúp **cô lập tài nguyên (bulkhead)**, **đặt tên worker thread dễ trace** và kiểm soát riêng mức độ song song cho từng nghiệp vụ.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Khía cạnh | `ForkJoinPool.commonPool()` | `new ForkJoinPool(...)` riêng biệt |
+      | :--- | :--- | :--- |
+      | **Cách ly tải (Isolation)** | Dùng chung toàn JVM — 1 module nghẽn làm chậm mọi module khác | Cô lập hoàn toàn theo từng dịch vụ/tính năng |
+      | **Quản lý vòng đời** | Tồn tại suốt đời JVM (không bao giờ đóng; worker là daemon threads) | Bắt buộc quản lý vòng đời (dùng `try-with-resources` từ Java 19+ hoặc đóng khi shutdown!) |
+      | **Tùy biến ThreadFactory / Parallelism** | Cấu hình toàn cục qua system properties (`java.util.concurrent.ForkJoinPool.common.*`) | Tùy biến riêng `parallelism`, tên thread (`"report-fj-"`), `UncaughtExceptionHandler` |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Từ Java 19+, ForkJoinPool implements AutoCloseable -> có thể dùng gọn trong try-with-resources:
+      try (ForkJoinPool dedicatedPool = new ForkJoinPool(4)) {
+          long total = dedicatedPool.invoke(new SumTask(data, 0, data.length));
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Cẩn thận khi dùng `parallelStream()` bên trong `dedicatedPool.submit(...)`:** Dù có một trick truyền thống chạy `dedicatedPool.submit(() -> list.parallelStream()...)` (nhờ Stream bên trong kiểm tra `Thread.currentThread() instanceof ForkJoinWorkerThread`), đây không phải hợp đồng API được đảm bảo rõ ràng cho mọi trường hợp; nếu thực sự muốn kiểm soát pool riêng cho tác vụ chia để trị, hãy viết `RecursiveTask` chạy trên `dedicatedPool` hoặc dùng `CompletableFuture` truyền executor tường minh.
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    question: Bạn thiết kế xử lý ngoại lệ, cancellation và timeout của một phép tính Fork/Join để tránh bỏ lại tác vụ không còn cần thiết ra sao?
+    knowledge: Khi đặt hạn mức thời gian, dùng `task.get(timeout, unit)` thay cho `join()` vô hạn; khi timeout hoặc lỗi, gọi `task.cancel(true)` và kiểm tra `isCancelled()` / `Thread.interrupted()` trong các nhánh con để dừng sớm tác vụ thừa.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Để phép tính Fork/Join không bị treo vô hạn và không để sót nhánh con chạy tốn CPU sau khi hủy hoặc quá hạn, hãy dùng **`pool.submit(rootTask).get(timeout, unit)`** thay cho `pool.invoke(rootTask)` (vốn chờ vô hạn); khi bắt `TimeoutException` hoặc ngoại lệ hủy, gọi **`task.cancel(true)`**, đồng thời bên trong thân `compute()` của các nhánh con nên kiểm tra định kỳ **`isCancelled()` / `Thread.currentThread().isInterrupted()`** để thoát sớm sạch sẽ.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Xử lý ngoại lệ trong `ForkJoinTask`:**
+        * `pool.invoke(task)` / `task.join()` ném lại ngoại lệ unchecked (hoặc gói checked exception vào `RuntimeException`); còn `submit(task).get(timeout, unit)` ném `ExecutionException` / `TimeoutException` / `CancellationException` chuẩn `Future`.
+        * Lệnh `left.cancel(true)` đánh dấu task là cancelled, nhưng **nếu các nhánh con đang chạy vòng `for` CPU thuần mà không kiểm tra `isCancelled()`** hoặc chưa kịp gọi `fork/join`, vòng lặp sẽ chạy nốt phần còn lại cho tới xong!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      ForkJoinTask<Long> root = pool.submit(new SumTask(data, 0, data.length));
+      try {
+          return root.get(500, TimeUnit.MILLISECONDS);
+      } catch (TimeoutException | InterruptedException e) {
+          root.cancel(true);
+          if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+          throw new OperationTimeoutException("ForkJoin computation cancelled", e);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Đặc thù của `ForkJoinTask.cancel(mayInterruptIfRunning)`:** Theo tài liệu JDK chuẩn của `ForkJoinTask`, tham số `mayInterruptIfRunning` thực chất **bị bỏ qua ở một số chế độ mặc định** (vì hủy bằng interrupt có thể làm gián đoạn các worker khác đang chia sẻ trạng thái công việc trong pool)! Do đó, kiểm tra **`isCancelled()`** (hoặc cờ `AtomicBoolean aborted` chia sẻ) bên trong vòng lặp đệ quy mới là cách dừng sớm đáng tin cậy nhất cho Fork/Join!
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    question: Bạn đánh giá nguy cơ deadlock hoặc starvation khi các tác vụ Fork/Join chờ nhau hoặc chờ khóa dùng chung như thế nào?
+    knowledge: Tác vụ Fork/Join phải độc lập dữ liệu và tránh giữ lock hoặc chờ tín hiệu từ tác vụ anh em không có quan hệ hoàn tất trước; chờ chéo tài nguyên trong pool giới hạn kích thước dễ gây **thread starvation deadlock**.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Các tác vụ chạy trong `ForkJoinPool` phải tuân thủ nguyên tắc **độc lập dữ liệu (stateless / lock-free giữa các nhánh anh em)**: tuyệt đối **không được chờ khóa dùng chung (`Lock` / `synchronized` lâu)** và **không được gọi `.join()` / `.get()` chờ một tác vụ anh em khác nằm chung trong cùng `ForkJoinPool`** theo vòng tròn hay phụ thuộc chéo — vì với số worker bằng số nhân CPU, chỉ cần N tác vụ cùng nằm chờ tài nguyên do tác vụ thứ N+1 đang đứng ngoài hàng đợi giữ sẽ lập tức gây **Thread Starvation Deadlock**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Vì sao Thread Starvation Deadlock dễ xảy ra trong `ForkJoinPool` hơn pool lớn:**
+        * `ForkJoinPool` thường chỉ có 4–16 worker threads.
+        * Giả sử 8 task con cùng giữ `CountDownLatch` hoặc cùng `join()` chờ một `CompletableFuture` khác vốn cũng đang xếp hàng đợi chính `commonPool()` đó để chạy! Vì cả 8 worker đều đã bị kẹt chờ, task thứ 9 không bao giờ được cấp worker để chạy -> **Deadlock vĩnh viễn**!
+      * **Phân biệt với `left.join()` hợp lệ:** Trong mô hình cây Fork/Join chuẩn (DAG phân cấp chặt chẽ không chu trình), worker gọi `left.join()` biết cách **giúp chạy luôn hoặc trộm task khác (`helpStealer` / `awaitJoin`)** thay vì ngủ chết — điều này chỉ hoạt động với quan hệ `ForkJoinTask` trực tiếp không qua lock/latch ngoài!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // NGUY HIỂM: Bên trong ForkJoinPool (commonPool) lại tạo và chờ một tác vụ khác cũng dùng commonPool() với CountDownLatch/Blocking!
+      // ĐÚNG: Chỉ dùng fork()/join() trực tiếp trên ForkJoinTask phân cấp thuần túy, không giữ shared lock giữa các nhánh!
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Cẩn thận khi dùng `parallelStream()` lồng bên trong `parallelStream()`:** Cả hai cùng dùng `ForkJoinPool.commonPool()`, dễ gây nghẽn chéo hoặc mất hiệu quả work-stealing; luôn giữ song song hóa phẳng ở một cấp chính.
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    question: Bạn đo hiệu quả thực tế của Fork/Join so với vòng lặp tuần tự bằng benchmark có warm-up và bộ dữ liệu đại diện như thế nào?
+    knowledge: Chạy **JMH** sau pha warmup JIT trên nhiều cỡ dữ liệu (từ nhỏ tới lớn) vì chi phí điều phối và giới hạn băng thông bộ nhớ có thể khiến Fork/Join chậm hơn vòng lặp tuần tự trên tập dữ liệu nhỏ hoặc nhẹ CPU.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Để biết Fork/Join thực sự nhanh hơn hay chậm hơn vòng lặp tuần tự trên bài toán cụ thể, bắt buộc phải đo bằng **JMH (Java Microbenchmark Harness)** sau pha **warmup JIT đầy đủ**, với **nhiều mức kích thước dữ liệu** (từ vài trăm phần tử tới hàng chục triệu phần tử) và **so sánh thêm mức tiêu thụ CPU toàn tiến trình** — tránh tình trạng tốn gấp 8 lần CPU nhưng thời gian chạy chỉ giảm được 1.2x (hoặc thậm chí chậm hơn vì giới hạn băng thông RAM).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **3 kịch bản mà Fork/Join thường THUA vòng lặp tuần tự `for`:**
+        1. **Dữ liệu nhỏ / Phép tính quá nhẹ:** Chi phí khởi động worker và phân chia task lớn hơn thời gian chạy tuần tự vài micro giây (ví dụ `Arrays.stream(smallArr).parallel().sum()` với 1.000 số!).
+        2. **Memory-bandwidth bound:** Cộng hai mảng khổng lồ — 1 hoặc 2 nhân CPU đã bão hòa bus RAM, thêm 6 nhân nữa chỉ tranh chấp cache/memory bus!
+        3. **False Sharing:** Các worker cùng ghi kết quả vào những ô nằm sát nhau trên cùng 1 cache line 64 byte (`long[] partialSums = new long[8]`) gây cache-line bouncing thảm hại!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      @Benchmark @Param({"1000", "100000", "10000000"}) int size;
+      // JMH sẽ chỉ rõ ngưỡng kích thước bắt đầu sinh lãi (crossover point) của Fork/Join so với vòng for tuần tự!
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Mẹo thực tế tối ưu kết hợp:** Đối với phép tính toán trên mảng số thuần túy ở 1 thread, **JIT SuperWord SIMD** trên vòng `for` tuần tự rất nhanh; đôi khi kết hợp ngưỡng lớn (`size >= 100_000` mới bật Fork/Join) cho kết quả tốt nhất trên cả hai đầu kích thước.
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    question: Bạn phân biệt trường hợp nên dùng Fork/Join, parallel stream và virtual thread trên JDK hiện đại dựa trên đặc tính CPU hoặc I/O như thế nào?
+    knowledge: Dùng **`parallelStream()`** cho xử lý tập hợp CPU-bound đơn giản; dùng **Fork/Join** cho thuật toán đệ quy chia để trị cần kiểm soát ngưỡng/pool riêng; và dùng **Virtual Threads (Java 21+)** cho các tác vụ **blocking I/O** đồng thời cao.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Trên JDK hiện đại (Java 21–26), lựa chọn công cụ đồng thời dựa trên **bản chất tải (CPU vs I/O)** và **cấu trúc thuật toán**: chọn **`parallelStream()`** cho xử lý tập hợp **CPU-bound đơn giản** (map/filter/reduce phẳng); chọn **Fork/Join (`RecursiveTask`/`ForkJoinPool`)** cho **thuật toán đệ quy chia để trị** phức tạp cần ngưỡng cắt tùy biến hoặc pool cô lập riêng; và chọn **Virtual Threads (`newVirtualThreadPerTaskExecutor`)** cho toàn bộ tác vụ **blocking I/O** (HTTP, JDBC, gRPC, file network).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Công cụ | Bản chất tải tối ưu | Khi nào chọn? |
+      | :--- | :--- | :--- |
+      | **`parallelStream()`** | CPU-bound phẳng | Biến đổi/tổng hợp mảng/collection lớn trong bộ nhớ không I/O, chấp nhận dùng `commonPool()` |
+      | **Fork/Join (`ForkJoinPool`)** | CPU-bound đệ quy / cây không đều | Thuật toán chia để trị (merge sort, quicksort, duyệt cây/đồ thị CPU), cần **`THRESHOLD` riêng** hoặc **`ForkJoinPool` cô lập** |
+      | **Virtual Threads (Java 21+)** | **I/O blocking đồng thời cao** | Gọi nhiều API, DB queries, microservice fan-out, socket servers hàng chục nghìn kết nối |
+
+      ### 3. Ví dụ minh họa
+      ```text
+      # Nguyên tắc chọn nhanh khi phỏng vấn:
+      # - Hỏi DB / gọi REST API?  --> Virtual Threads (hoặc Gatherers.mapConcurrent ở Java 24+)
+      # - Sort / Parse / Matrix CPU-bound đệ quy? --> Fork/Join với pool riêng
+      # - Sum / Aggregate tập số lớn đơn giản?   --> parallelStream() / IntStream.parallel()
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Không bao giờ dùng Virtual Threads để tăng tốc thuật toán CPU-bound thuần túy:** Virtual threads vẫn chạy trên số lượng platform carrier threads cố định (~số CPU cores) nên không tạo thêm sức mạnh CPU mà chỉ tốn thêm nhẹ chi phí mount/unmount.
+    readmeRelated:
+      anchorList: []
+- groupID: 7
+  groupName: Tiện ích đồng thời (Phaser, ThreadLocalRandom, TransferQueue), Objects/StandardCharsets và kiểm thử
+  questions:
+  - index: 0
+    question: Phaser hỗ trợ đồng bộ các giai đoạn xử lý có số lượng tác vụ thay đổi như thế nào, và khác gì với CountDownLatch hoặc CyclicBarrier?
+    knowledge: '`CountDownLatch` chỉ dùng một lần với số đếm cố định, `CyclicBarrier` lặp nhiều vòng nhưng cố định số bên tham gia; **`Phaser`** hỗ trợ đồng bộ nhiều pha liên tiếp với số lượng bên tham gia **đăng ký (`register`) và rút lui (`arriveAndDeregister`) động** ở runtime.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`Phaser`** (Java 7+) là bộ đồng bộ hóa theo từng giai đoạn (phase barrier) linh hoạt hơn hẳn `CountDownLatch` và `CyclicBarrier`: trong khi `CountDownLatch` chỉ đếm ngược **1 lần duy nhất** và `CyclicBarrier` tuy lặp lại nhiều pha nhưng **cố định cứng số lượng bên tham gia (`parties`)**, **`Phaser` cho phép các luồng đăng ký thêm (`register`/`bulkRegister`) và rút lui (`arriveAndDeregister`) động ngay lúc chạy**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Công cụ đồng bộ | Tái sử dụng nhiều pha? | Số bên tham gia (parties) | Đặc trưng nổi bật |
+      | :--- | :---: | :---: | :--- |
+      | **`CountDownLatch`** | Không (1 lần về 0) | Cố định lúc tạo | Nhóm đếm xuống tách biệt nhóm chờ (`countDown` vs `await`) |
+      | **`CyclicBarrier`** | Có | Cố định lúc tạo | Mọi bên đợi nhau tại điểm hẹn, có `barrierAction` |
+      | **`Phaser`** | **Có** | **Động** (`register` / `arriveAndDeregister`) | Hỗ trợ phân cấp cây `Phaser(parent)` giảm contention, tùy biến dừng qua `onAdvance()` |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      Phaser phaser = new Phaser(1); // Tự đăng ký main thread làm điều phối ban đầu
+      for (Runnable job : workers) {
+          phaser.register(); // Đăng ký động từng worker
+          executor.execute(() -> {
+              try { job.run(); } finally { phaser.arriveAndDeregister(); }
+          });
+      }
+      phaser.arriveAndAwaitAdvance(); // Main đợi tất cả worker xong pha 0
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Phaser phân cấp (`new Phaser(parent)`) cho hàng nghìn tác vụ:** Nếu có hàng nghìn worker cùng gõ vào 1 `Phaser`, sẽ gây tranh chấp CAS trên cùng biến trạng thái `state`; dùng cây 2 tầng (`new Phaser(rootPhaser)`) giảm contention đáng kể.
+    readmeRelated:
+      anchorList: []
+  - index: 1
+    question: Bạn tổ chức register, arrive, awaitAdvance và arriveAndDeregister trong Phaser để không khiến một giai đoạn chờ vô hạn như thế nào?
+    knowledge: Đăng ký đủ số bên trước khi vào pha và bọc vòng đời mỗi worker trong `try-finally` bảo đảm luôn gọi **`arriveAndAwaitAdvance()`** (nếu tiếp tục pha kế) hoặc **`arriveAndDeregister()`** (khi kết thúc/thoát lỗi) để không treo các luồng còn lại.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Để `Phaser` không bao giờ treo vô thời hạn vì một worker thoát sớm hoặc ném ngoại lệ giữa chừng, cần tuân thủ **3 quy tắc vận hành**: **(1) đăng ký đủ bên (`register()` / `bulkRegister()`) trước khi giao việc** (không để main thread `arrive` xong rồi worker mới gọi `register`!), **(2) đặt `arriveAndAwaitAdvance()` hoặc `arriveAndDeregister()` ở điểm thoát chắc chắn trong khối `finally`**, và **(3) dùng `awaitAdvanceInterruptibly(phase, timeout, unit)`** khi cần giới hạn thời gian chờ.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hai lỗi dead-hang phổ biến nhất với `Phaser`:**
+        1. **Quên `arriveAndDeregister()` trong `finally`:** Nếu worker ném `RuntimeException` ở pha 1 và chết, tổng `parties` vẫn giữ nguyên là `N`, trong khi chỉ còn `N - 1` worker gọi `arriveAndAwaitAdvance()` -> toàn bộ `N - 1` worker còn lại **treo vĩnh viễn**!
+        2. **Main thread chạy qua nhanh trước khi worker kịp `register()`:** Nếu để *chính bên trong* thân `Runnable` mới gọi `phaser.register()`, main thread gọi `arriveAndAwaitAdvance()` trước khi `executor` kịp bật worker -> main thấy chỉ có 1 party và **trả về ngay khi worker chưa hề chạy**! Phải gọi `phaser.register()` ở **luồng cha trước khi `submit/execute`**.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      phaser.register(); // Đăng ký TRƯỚC khi submit task!
+      executor.execute(() -> {
+          try {
+              phaseOneWork();
+              phaser.arriveAndAwaitAdvance();
+              phaseTwoWork();
+          } finally {
+              phaser.arriveAndDeregister(); // Luôn rút lui sạch khi thoát (kể cả lỗi ở pha 1 hoặc pha 2)!
+          }
+      });
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểm tra khả năng vượt giới hạn `65535` parties của một `Phaser` đơn:** Mỗi `Phaser` dùng bit-packed `long state` giới hạn tối đa **65.535 parties** trên một instance; nếu lớn hơn phải chia tầng `Phaser(parent)`.
+    readmeRelated:
+      anchorList: []
+  - index: 2
+    question: Bạn thiết kế chính sách dừng và xử lý lỗi cho một nhóm worker đang dùng Phaser khi một worker thất bại giữa chừng ra sao?
+    knowledge: Kết hợp cờ trạng thái hủy (`AtomicBoolean`) hoặc `onAdvance` với **`phaser.forceTermination()`** khi một worker gặp lỗi nghiêm trọng, lập tức giải phóng toàn bộ worker đang chờ và báo `isTerminated() == true`.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Khi một worker trong nhóm phối hợp bằng `Phaser` thất bại nghiêm trọng giữa chừng và các worker khác không nên chạy sang pha tiếp theo vô ích, worker lỗi (hoặc điều phối viên) cần bật cờ hủy chung / gọi **`phaser.forceTermination()`** trong khối `catch`/`finally` — lệnh này chuyển `Phaser` sang trạng thái terminated ngay lập tức, **đánh thức toàn bộ các worker đang ngủ tại `awaitAdvance`** để chúng kiểm tra **`phaser.isTerminated()`** và thoát sạch.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Hành vi của `Phaser` khi gọi `forceTermination()`:**
+        * `phaser.isTerminated()` chuyển sang `true` (phase số âm).
+        * Mọi lời gọi `awaitAdvance(...)` và `arriveAndAwaitAdvance()` đang chờ đều **trả về ngay lập tức với giá trị âm** (không bị kẹt mãi và không ném exception đột ngột như `BrokenBarrierException`, trừ `awaitAdvanceInterruptibly` khi interrupt).
+      * **Tùy biến điều kiện kết thúc bình thường qua `onAdvance(int phase, int registeredParties)`:** Override `onAdvance` trả về `true` để báo `Phaser` tự kết thúc sạch sau khi hoàn tất một số pha cố định hoặc khi `registeredParties == 0`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      try {
+          runStage();
+          int phase = phaser.arriveAndAwaitAdvance();
+          if (phase < 0 || phaser.isTerminated()) return; // Ngừng ngay nếu nhóm đã bị hủy!
+      } catch (Throwable t) {
+          firstError.compareAndSet(null, t);
+          phaser.forceTermination(); // Giải phóng lập tức mọi worker anh em đang chờ tại barrier!
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy quên kiểm tra `phaser.isTerminated()` sau `arriveAndAwaitAdvance()`:** Khác với `CyclicBarrier.await()` tự ném `BrokenBarrierException`, `arriveAndAwaitAdvance()` khi terminated **trả về số âm** chứ không ném ngoại lệ! Nếu worker không kiểm tra `phase < 0` hoặc `isTerminated()`, nó sẽ âm thầm chạy tiếp pha sau dù `forceTermination()` đã được gọi!
+    readmeRelated:
+      anchorList: []
+  - index: 3
+    question: Bạn phân biệt ThreadLocalRandom với Random thông thường và SecureRandom khi chọn nguồn số ngẫu nhiên cho mô phỏng và nghiệp vụ bảo mật như thế nào?
+    knowledge: '`Random` dùng chung `AtomicLong` gây nghẽn CAS đa luồng; **`ThreadLocalRandom.current()`** tách seed theo từng thread cho hiệu năng cao ở mô phỏng/jitter (nhưng không chia sẻ tham chiếu xuyên thread và không an toàn mật mã); mọi thao tác bảo mật (OTP, token, key) bắt buộc dùng **`SecureRandom`**.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`java.util.Random`** dùng một **`AtomicLong` seed chia sẻ toàn cục**, nên khi nhiều thread gọi đồng thời sẽ gây tranh chấp CAS nặng nề; **`ThreadLocalRandom.current()`** (Java 7+) lưu seed cục bộ trong cấu trúc từng thread giúp sinh số ngẫu nhiên **không khóa, cực nhanh** cho mô phỏng, xáo trộn hay retry jitter — nhưng **tuyệt đối không an toàn mật mã** và **không được chia sẻ instance qua thread khác**; mọi nhu cầu bảo mật (OTP, session ID, token, cryptographic keys) **bắt buộc dùng `SecureRandom`**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Bộ sinh số ngẫu nhiên | Cơ chế đồng thời & Hiệu năng | Tính bảo mật (CSPRNG) | Ứng dụng đúng chỗ |
+      | :--- | :--- | :---: | :--- |
+      | **`Random`** *(cũ)* | Một `AtomicLong` dùng chung -> **nghẽn CAS** đa luồng | Không | Ít nên dùng trực tiếp trong code đa luồng mới |
+      | **`ThreadLocalRandom.current()`** | Seed nằm ngay trên `Thread`, **0 tranh chấp** | Không (dễ đoán được seed/trạng thái) | Jitter retry backoff, Monte Carlo, game, A/B sampling tốc độ cao |
+      | **`SecureRandom`** | Nguồn entropy OS CSPRNG an toàn | **Có** | Token, API key, OTP, Nonce/IV, Salt mật khẩu |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // ĐÚNG: Dùng ThreadLocalRandom cho exponential backoff jitter:
+      long jitterMs = ThreadLocalRandom.current().nextLong(50, 250);
+
+      // ĐÚNG: Dùng SecureRandom (tái sử dụng làm static final / thread-safe) cho token bảo mật:
+      private static final SecureRandom CSPRNG = new SecureRandom();
+      byte[] tokenBytes = new byte[32];
+      CSPRNG.nextBytes(tokenBytes);
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Hai lỗi nghiêm trọng nhất với `ThreadLocalRandom`:**
+        1. Lưu kết quả `ThreadLocalRandom.current()` vào một trường `static final` hay truyền sang thread khác (mất sạch ý nghĩa thread-local và tạo tương quan số sai giữa các thread — luôn gọi `ThreadLocalRandom.current()` **ngay tại thời điểm dùng**!).
+        2. Dùng `ThreadLocalRandom` hoặc `UUID.randomUUID()` (cẩn thận khi cần kiểm chứng entropy) thay cho `SecureRandom` khi sinh mã OTP 6 chữ số hay reset-password token!
+    readmeRelated:
+      anchorList: []
+  - index: 4
+    question: Bạn kiểm tra khả năng tái lập kết quả kiểm thử của thuật toán dùng ThreadLocalRandom và xác định trường hợp cần bộ sinh có seed tường minh ra sao?
+    knowledge: '`ThreadLocalRandom` không cho gọi `setSeed`, nên khó tái lập chuỗi ngẫu nhiên trong test; hãy truyền trừu tượng **`RandomGenerator`** (Java 17+) hoặc `SplittableRandom` có seed cố định khi test và tiêm `ThreadLocalRandom::current` ở production.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      `ThreadLocalRandom.current()` **chặn tuyệt đối lời gọi `setSeed(...)`** (ném `UnsupportedOperationException`), nên các hàm gọi cứng `ThreadLocalRandom.current()` bên trong sẽ cho kết quả **khó tái lập (non-deterministic)** trong unit test; giải pháp sạch chuẩn Java hiện đại là **inject trừu tượng `RandomGenerator` (Java 17+, JEP 356)** (hoặc `Supplier<RandomGenerator>`) — dùng **`RandomGeneratorFactory` / `SplittableRandom` với seed cố định** khi test và truyền `ThreadLocalRandom::current` trên production.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Sức mạnh của `java.util.random.RandomGenerator` từ Java 17+:** Cả `Random`, `ThreadLocalRandom`, `SplittableRandom`, `SecureRandom` lẫn các thuật toán LXM mới (`L64X128MixRandom`) đều triển khai chung interface **`RandomGenerator`**!
+      * **Mẫu thiết kế dễ kiểm thử:**
+        * Không hardcode `ThreadLocalRandom.current().nextInt(...)` sâu bên trong thuật toán cần tái lập (như thuật toán phân chia tải, chọn mẫu thống kê, retry backoff schedule).
+        * Nhận `Supplier<RandomGenerator> rngSupplier` (hoặc `RandomGenerator` cho đối tượng đơn luồng), trong test truyền `var fixed = new SplittableRandom(42L);` -> 100% deterministic reproducible tests!
+
+      ### 3. Ví dụ minh họa
+      ```java
+      public final class RetryPolicy {
+          private final Supplier<RandomGenerator> rng;
+          public RetryPolicy() { this(ThreadLocalRandom::current); } // Production mặc định nhanh không lock
+          RetryPolicy(Supplier<RandomGenerator> rng) { this.rng = rng; } // Test tiêm seed cố định!
+
+          public long computeDelayMs(long baseMs) { return baseMs + rng.get().nextLong(0, 100); }
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Mẹo thực tế nếu dùng Java 17+ với song song hóa:** Nếu thuật toán cần *cả* khả năng tái lập deterministic *lẫn* chạy song song trên nhiều task (`ForkJoin`), dùng **`SplittableRandom.split()`** hoặc nhóm **`SplittableGenerator`** (Java 17+) để tách luồng con độc lập từ cùng một root seed cố định.
+    readmeRelated:
+      anchorList: []
+  - index: 5
+    question: TransferQueue hỗ trợ chuyển giao công việc trực tiếp giữa producer và consumer như thế nào, và cách dùng transfer khác gì với put?
+    knowledge: '`TransferQueue` (`LinkedTransferQueue`) cung cấp **`transfer(e)`** để producer chờ tới khi một consumer thực sự tiếp nhận phần tử đó (handoff trực tiếp), khác với `put(e)` vốn chỉ đưa vào hàng đợi không giới hạn rồi trả về ngay mà không đợi consumer.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`TransferQueue<E>`** (triển khai chuẩn trong JDK là **`LinkedTransferQueue`**) mở rộng `BlockingQueue` để hỗ trợ **chuyển giao trực tiếp đồng bộ (synchronous handoff)**: khi producer gọi **`transfer(e)`**, luồng producer sẽ **chờ (block) cho tới khi có một consumer thực sự rút đúng phần tử `e` đó ra xử lý**; ngược lại, gọi **`put(e)`** trên `LinkedTransferQueue` chỉ đẩy `e` vào hàng đợi rồi **trả về ngay lập tức** không đợi consumer.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Các phương thức đặc trưng của `TransferQueue`:**
+        * `transfer(e)`: Chờ đến khi có consumer nhận phần tử này (nếu đã có consumer đang chờ ở `take()`, trao tay thẳng trong $O(1)$ không cần đợi trung gian).
+        * `tryTransfer(e)`: Chỉ trao tay ngay lập tức nếu *đang* có sẵn consumer đợi sẵn (trả `true`), nếu không thì trả `false` mà không đưa vào queue!
+        * `tryTransfer(e, timeout, unit)`: Chờ tối đa `timeout` xem có consumer đến nhận không; nếu hết giờ tự rút phần tử về và trả `false`.
+        * `hasWaitingConsumer()` / `getWaitingConsumerCount()`: Cho phép kiểm tra ước lượng xem có consumer đang rảnh chờ nhận việc không.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      TransferQueue<WorkItem> dispatch = new LinkedTransferQueue<>();
+      // Producer muốn chắc chắn consumer đã nhận tay mới đi tiếp (hoặc kiểm tra nhanh tryTransfer):
+      if (!dispatch.tryTransfer(item, 50, TimeUnit.MILLISECONDS)) {
+          throw new OverloadException("No consumer picked up work within 50ms");
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Phân biệt `LinkedTransferQueue` vs `SynchronousQueue`:** `SynchronousQueue` **không có sức chứa (capacity = 0)** — mọi `put()` đều buộc phải chờ consumer; trong khi `LinkedTransferQueue` là một hàng đợi **lai (dual-mode)**: vừa hỗ trợ `offer()`/`put()` không chặn (không giới hạn), vừa hỗ trợ `transfer()` chờ trao tay trực tiếp khi cần.
+    readmeRelated:
+      anchorList: []
+  - index: 6
+    question: Bạn chọn LinkedTransferQueue so với BlockingQueue có dung lượng giới hạn như thế nào khi cần điều tiết áp lực của hệ thống?
+    knowledge: '`LinkedTransferQueue` không có trần dung lượng nên `put`/`offer` không tự chặn producer khi consumer chậm; để điều tiết **backpressure bằng bộ đệm giới hạn**, dùng `ArrayBlockingQueue` / `LinkedBlockingQueue(capacity)`, hoặc dùng `transfer()`/`SynchronousQueue` khi cần handoff đồng bộ chặt.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`LinkedTransferQueue`** là một hàng đợi liên kết **không giới hạn dung lượng (unbounded)**: các lệnh **`put(e)` và `offer(e)` trên nó không bao giờ chặn hoặc từ chối** (luôn trả `true`), nên nếu producer nhanh hơn consumer sẽ tích tụ vô hạn dẫn tới `OutOfMemoryError`; vì vậy để điều tiết **backpressure bằng bộ đệm có trần dung lượng**, bắt buộc dùng **`ArrayBlockingQueue(cap)`** hoặc **`LinkedBlockingQueue(cap)`**, còn **`LinkedTransferQueue`** chỉ dùng cho backpressure khi producer gọi **`transfer()` / `tryTransfer(timeout)`** (chờ trao tay trực tiếp tương tự `SynchronousQueue`).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      | Lựa chọn Queue | Có giới hạn bộ đệm `capacity`? | Cách tạo Backpressure lên Producer |
+      | :--- | :---: | :--- |
+      | **`ArrayBlockingQueue(cap)`** | **Có** (cố định) | `put` chặn hoặc `offer(timeout)` trả `false` khi bộ đệm đủ `cap` phần tử |
+      | **`LinkedBlockingQueue(cap)`** | **Có** (khi truyền `cap`) | Tách khóa `putLock`/`takeLock`, chặn/trả `false` khi đạt `cap` |
+      | **`LinkedTransferQueue`** | **Không** (unbounded!) | `put`/`offer` **KHÔNG BAO GIỜ tạo backpressure**; chỉ có `transfer(e)` / `tryTransfer(e, timeout)` ép đợi consumer nhận tay (buffer hiệu dụng = 0 cho các item `transfer`) |
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // ĐÚNG khi cần bộ đệm hấp thụ burst 500 items rồi đẩy backpressure:
+      BlockingQueue<Event> buffered = new ArrayBlockingQueue<>(500);
+      if (!buffered.offer(event, 100, TimeUnit.MILLISECONDS)) { rejectRequest(); }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Bẫy chết người khi thay `ArrayBlockingQueue` bằng `LinkedTransferQueue` nhưng quên đổi `offer()` sang `tryTransfer()`:** Nếu chỉ đổi class khởi tạo mà vẫn gọi `queue.offer(e)`, hàng đợi mất sạch giới hạn dung lượng -> phình bộ nhớ tới chết JVM khi downstream chậm!
+    readmeRelated:
+      anchorList: []
+  - index: 7
+    question: Bạn đánh giá ConcurrentLinkedDeque khi nhiều luồng thêm hoặc lấy phần tử ở hai đầu, bao gồm giới hạn của phép đo size, như thế nào?
+    knowledge: '`ConcurrentLinkedDeque` là deque **lock-free** an toàn đồng thời ở cả hai đầu và cấm `null`; tuy nhiên **`size()` tốn thời gian O(n)** duyệt toàn bộ phần tử và có thể lệch trong lúc đồng thời — luôn dùng `isEmpty()` thay cho `size() == 0`.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      **`ConcurrentLinkedDeque`** (Java 7+) là cấu trúc hàng đợi hai đầu **lock-free (dùng CAS)** cho phép nhiều luồng thêm và rút phần tử ở cả đầu (`addFirst`/`pollFirst`) lẫn cuối (`addLast`/`pollLast`) an toàn không khóa và không chứa `null`; tuy nhiên có 2 giới hạn quan trọng: **`size()` không phải phép toán $O(1)$ mà phải duyệt toàn bộ chuỗi node trong $O(N)$** (và chỉ mang tính ước lượng khi có luồng sửa đổi song song), nên **luôn phải dùng `isEmpty()` thay cho `size() == 0`**.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Vì sao `deque.size() > 0` phá hỏng hiệu năng trên `ConcurrentLinkedDeque` / `ConcurrentLinkedQueue`:** Để giữ thuật toán lock-free hoàn toàn không dùng biến đếm nguyên tử chung gây tranh chấp CAS trên mọi `add`/`poll`, JDK không lưu biến `size` riêng — gọi `size()` buộc phải lặp từ đầu tới cuối danh sách liên kết! Trong một vòng lặp kiểm tra `while (deque.size() > 0)`, độ phức tạp biến thành $O(N^2)$!
+      * **Hành vi `pollFirst()` / `peek()` không nguyên tử liên hoàn:** Cũng như mọi concurrent collection không khóa, kiểm tra `if (!deque.isEmpty())` rồi mới gọi `deque.pollFirst()` vẫn có thể nhận về `null` nếu thread khác rút mất phần tử ở giữa — luôn kiểm tra **`Item item = deque.pollFirst(); if (item != null)`**.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      ConcurrentLinkedDeque<Task> work = new ConcurrentLinkedDeque<>();
+      // ĐÚNG: Kiểm tra O(1) và rút phần tử theo mẫu poll != null
+      if (!work.isEmpty()) {
+          Task t = work.pollFirst();
+          if (t != null) process(t);
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Lưu ý thao tác hàng loạt trên `ConcurrentLinkedDeque`:** Do tính chất lock-free weakly consistent, các phép như `removeAll` hoặc `addAll` không diễn ra như một giao dịch nguyên tử toàn cục giữa các luồng.
+    readmeRelated:
+      anchorList: []
+  - index: 8
+    question: Bạn tận dụng Objects.requireNonNull để làm rõ hợp đồng tham số và vị trí phát sinh lỗi trong một API như thế nào?
+    knowledge: Đặt **`Objects.requireNonNull(arg, "arg must not be null")`** ngay tại ranh giới constructor/public API (kết hợp `requireNonNullElse` ở Java 9+) để fail-fast với thông điệp rõ tham số nào bị `null` trước khi lưu vào trạng thái đối tượng.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Đặt **`Objects.requireNonNull(param, "param must not be null")`** (từ Java 7) ngay ở **đầu constructor, compact constructor của `record`, hoặc ranh giới public API** để từ chối tham số `null` ngay lập tức (**fail-fast**), chỉ rõ đích xác tên tham số vi phạm trong `NullPointerException` trước khi giá trị `null` kịp chui vào bên trong đối tượng và phát nổ khó hiểu ở một lớp khác xa về sau.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Các biến thể hữu dụng trong `java.util.Objects` (Java 7 -> Java 9+):**
+        * `Objects.requireNonNull(obj, "orderId must not be null")`: Fail-fast bắt buộc khác `null` (Java 7).
+        * `Objects.requireNonNull(obj, () -> "Missing config for " + id)` *(Java 8+)*: Lazy message `Supplier<String>` tránh nối chuỗi tạo rác trên đường dẫn nóng khi giá trị hợp lệ!
+        * `Objects.requireNonNullElse(obj, defaultObj)` / `requireNonNullElseGet(obj, supplier)` *(Java 9+)*: Cung cấp giá trị mặc định sạch sẽ thay vì viết toán tử ba ngôi `obj != null ? obj : defaultObj`.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      public record TransferCommand(String fromAccount, String toAccount, BigDecimal amount) {
+          public TransferCommand {
+              Objects.requireNonNull(fromAccount, "fromAccount must not be null");
+              Objects.requireNonNull(toAccount, "toAccount must not be null");
+              Objects.requireNonNull(amount, "amount must not be null");
+          }
+      }
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Cẩn thận không ghép chuỗi tốn kém ở overload thứ 2:** Viết `Objects.requireNonNull(x, "Missing id=" + expensiveBuild())` sẽ luôn thực thi `expensiveBuild()` dù `x != null`! Khi thông báo lỗi có nối chuỗi động ở hot-path, luôn dùng lambda `() -> ...`.
+    readmeRelated:
+      anchorList: []
+  - index: 9
+    question: Bạn sử dụng StandardCharsets.UTF_8 để loại bỏ phụ thuộc vào charset mặc định khi đọc ghi dữ liệu giữa các hệ thống như thế nào?
+    knowledge: Truyền trực tiếp hằng số **`StandardCharsets.UTF_8`** vào mọi API I/O (`Files`, `Reader`/`Writer`, `String.getBytes`, `new String`), tránh hoàn toàn phụ thuộc `Charset.defaultCharset()` và bỏ được checked `UnsupportedEncodingException` kiểu cũ.
+    answer: |-
+      ### 1. Trả lời trực diện
+      Truyền trực tiếp hằng số **`StandardCharsets.UTF_8`** (Java 7+) vào mọi API I/O và chuỗi (`Files.newBufferedReader`, `String.getBytes`, `new String`, `Scanner`, `InputStreamReader`) mang lại **2 lợi ích lớn**: **(1) loại bỏ hoàn toàn sự phụ thuộc nguy hiểm vào `Charset.defaultCharset()`** của từng OS/container (nhất là trên JDK 8/11/17 chạy ở Windows/macOS/Linux lẫn lộn), và **(2) xóa bỏ checked `UnsupportedEncodingException`** từng phải bắt vô ích khi truyền chuỗi `"UTF-8"`.
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Tại sao vẫn cần truyền tường minh `StandardCharsets.UTF_8` ngay cả sau JDK 18 (JEP 400)?**
+        * Từ JDK 18 trở đi, `Charset.defaultCharset()` đã mặc định là `UTF-8`, *nhưng* ứng dụng có thể bị người vận hành ghi đè bằng `-Dfile.encoding=COMPAT` hoặc chạy trên các bản JDK 17 LTS còn phổ biến; đồng thời truyền tường minh `StandardCharsets.UTF_8` làm hợp đồng mã nguồn tự tài liệu hóa (self-documenting) và tránh cảnh báo từ static analysis (như ErrorProne `DefaultCharset`).
+      * **Các chuẩn khác trong `StandardCharsets`:** `US_ASCII`, `ISO_8859_1`, `UTF_16`, `UTF_16BE`, `UTF_16LE` — tất cả đều được đảm bảo tồn tại trên mọi JVM chuẩn.
+
+      ### 3. Ví dụ minh họa
+      ```java
+      // Không cần catch UnsupportedEncodingException, bất biến trên mọi OS và mọi JDK:
+      byte[] payload = json.getBytes(StandardCharsets.UTF_8);
+      String decoded = new String(payload, StandardCharsets.UTF_8);
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Chú ý khi đọc giao thức HTTP / URL / Base64:** Với giao thức thuần ASCII như `URLEncoder.encode(s, StandardCharsets.UTF_8)` (overload nhận `Charset` có từ Java 10+) hay đọc tệp PEM ASCII, việc truyền `StandardCharsets.UTF_8` / `US_ASCII` loại bỏ hoàn toàn try-catch thừa.
+    readmeRelated:
+      anchorList: []
+  - index: 10
+    question: Bạn xây dựng bộ kiểm thử hồi quy cho các phần Java 7 còn được dùng trên JDK hiện đại, bao gồm thao tác tệp, lỗi đóng tài nguyên và xử lý đồng thời, ra sao?
+    knowledge: 'Xây dựng bộ test hồi quy chạy trên bản **JDK LTS hiện đại** kiểm chứng: bảo toàn ngoại lệ chính + `getSuppressed()` khi `close()` lỗi, thao tác NIO.2 (`ATOMIC_MOVE`, symlink, UTF-8 đa ngôn ngữ dưới `-Dfile.encoding=ISO-8859-1` và `UTF-8`), và stress test `ForkJoinPool`/`Phaser`/`TransferQueue` không leak hay deadlock.'
+    answer: |-
+      ### 1. Trả lời trực diện
+      Để bảo đảm các thành phần nền tảng Java 7 giữ nguyên tính đúng đắn khi chạy trên **JDK LTS hiện đại** (Java 17/21/25+), cần xây dựng **bộ kiểm thử hồi quy 3 mảng**: **(1) Quản lý tài nguyên** (test `try-with-resources` giữ nguyên ngoại lệ chính + `getSuppressed()` khi `close()` lỗi, `Files.lines` không leak FD), **(2) NIO.2 & Encoding đa nền tảng** (test `ATOMIC_MOVE`, chặn symlink/path traversal, đọc ghi UTF-8 đa ngôn ngữ dưới cả `-Dfile.encoding=ISO-8859-1` lẫn `UTF-8`), và **(3) Đồng thời** (stress test `ForkJoinPool`/`Phaser`/`TransferQueue` xác nhận không deadlock, không leak, đóng đúng vòng đời).
+
+      ### 2. Cơ chế & Chi tiết kỹ thuật
+      * **Điểm kiểm tra quan trọng trong pipeline CI đa môi trường:**
+        * Chạy job test cả trên **Linux và Windows** (để bắt khác biệt separator `\`, khóa file Windows khi `move`/`delete`, và sự có mặt của `PosixFileAttributeView`).
+        * Chạy riêng một lần test với `-Dfile.encoding=ISO-8859-1` và `-Duser.language=tr -Duser.country=TR` (Turkish locale!) để chứng minh mọi thao tác I/O và `switch (String)` của bạn thực sự bất biến nhờ `StandardCharsets.UTF_8` và `Locale.ROOT`!
+        * Kiểm tra chặt số file descriptor mở trước và sau vòng lặp test (hoặc dùng `lsof`/MXBean) để bắt sót `try-with-resources` trên `Files.walk`/`Files.lines`.
+
+      ### 3. Ví dụ minh họa
+      ```bash
+      # Chạy suite kiểm thử hồi quy trên môi trường cố ý gài bẫy encoding & locale khắc nghiệt:
+      mvn test -DargLine="-Dfile.encoding=ISO-8859-1 -Duser.language=tr -Duser.country=TR"
+      ```
+
+      ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+      * **Kiểm tra luôn không còn dấu vết API legacy trong code mới:** Kết hợp `jdeprscan` / ArchUnit trên CI để chắc chắn không ai dùng lại `java.io.File` ở API mới hay bỏ quên `StandardCharsets.UTF_8` khi bảo trì dự án.
+    readmeRelated:
+      anchorList: []

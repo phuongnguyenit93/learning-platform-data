@@ -1,0 +1,2862 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Single Responsibility Principle (SRP) và phân tách lý do thay đổi"
+    cases:
+      - index: 0
+        situation: "Một lớp OrderManager trong ứng dụng bán hàng vừa tính tổng tiền, lưu database, gửi email và tạo báo cáo PDF; khi thay đổi mẫu email, bộ kiểm thử đặt hàng cũng phải cập nhật dù quy tắc bán không đổi, khiến nhóm cần đánh giá trách nhiệm thay đổi của lớp."
+        resolve: "Tách OrderManager thành các lớp chuyên trách: OrderCalculator tính tổng tiền, OrderRepository lưu trữ, EmailNotifier gửi thư và InvoicePdfGenerator xuất PDF, giữ lại lớp điều phối mỏng điều khiển luồng. Nhờ đó thay đổi mẫu email không chạm tới quy tắc tính giá và bộ kiểm thử bán hàng; áp dụng khi nhiều lý do thay đổi khác tác nhân (actor) đang nằm chung một lớp."
+        knowledge: "Single Responsibility Principle (SRP) xác định một lớp chỉ nên có một lý do thay đổi tương ứng với một nhóm người dùng hoặc quy trình nghiệp vụ, giúp cô lập tác động chỉnh sửa và kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `OrderManager` gộp 4 lý do thay đổi phục vụ 4 nhóm tác nhân (actor) khác nhau: kế toán (tính tổng tiền), hạ tầng DB (lưu trữ), marketing/CSKH (mẫu email) và bộ phận hóa đơn (định dạng PDF).
+          - **Phản ví dụ gây sự cố:** Khi bộ phận CSKH đổi chữ ký hoặc mẫu email xác nhận, lập trình viên phải sửa ngay bên trong `OrderManager`, làm bộ kiểm thử tính giá và đặt hàng phụ thuộc trực tiếp vào định dạng chuỗi email hoặc kết nối SMTP/DB giả lập cồng kềnh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+
+          public class OrderManagerSrpRefactorDemo {
+
+              record OrderItem(String sku, long unitPrice, int qty) {}
+              record OrderSummary(String orderId, long totalAmount) {}
+
+              // ===== BEFORE: God class gộp tính giá, lưu DB, gửi email và xuất PDF =====
+              static final class MonolithicOrderManager {
+                  String placeOrder(String orderId, List<OrderItem> items, String customerEmail) {
+                      long sum = 0;
+                      for (OrderItem i : items) sum += i.unitPrice() * i.qty();
+                      // Gắn chặt lưu DB, dựng email template, dựng PDF trong cùng 1 phương thức!
+                      String emailBody = "<h1>Cam on " + customerEmail + "</h1>Total=" + sum;
+                      String pdf = "%PDF-1.4 Order=" + orderId + " Amount=" + sum;
+                      return emailBody + "|" + pdf;
+                  }
+              }
+
+              // ===== AFTER: Tách theo 4 trách nhiệm đơn lẻ + 1 điều phối mỏng =====
+              static final class OrderCalculator {
+                  long calculateTotal(List<OrderItem> items) {
+                      if (items == null || items.isEmpty()) throw new IllegalArgumentException("Đơn hàng rỗng");
+                      long total = 0;
+                      for (OrderItem i : items) {
+                          if (i.qty() <= 0 || i.unitPrice() < 0) throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+                          total += i.unitPrice() * i.qty();
+                      }
+                      return total;
+                  }
+              }
+
+              interface OrderRepository { void save(OrderSummary summary); }
+              interface EmailNotifier { void sendConfirmation(String email, OrderSummary summary); }
+              interface InvoicePdfGenerator { byte[] generate(OrderSummary summary); }
+
+              static final class OrderCheckoutCoordinator {
+                  private final OrderCalculator calculator;
+                  private final OrderRepository repository;
+                  private final EmailNotifier notifier;
+                  private final InvoicePdfGenerator pdfGenerator;
+
+                  OrderCheckoutCoordinator(
+                          OrderCalculator calculator,
+                          OrderRepository repository,
+                          EmailNotifier notifier,
+                          InvoicePdfGenerator pdfGenerator) {
+                      this.calculator = Objects.requireNonNull(calculator);
+                      this.repository = Objects.requireNonNull(repository);
+                      this.notifier = Objects.requireNonNull(notifier);
+                      this.pdfGenerator = Objects.requireNonNull(pdfGenerator);
+                  }
+
+                  public byte[] checkout(String orderId, List<OrderItem> items, String email) {
+                      long total = calculator.calculateTotal(items);
+                      OrderSummary summary = new OrderSummary(orderId, total);
+                      repository.save(summary);
+                      notifier.sendConfirmation(email, summary);
+                      return pdfGenerator.generate(summary);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<OrderItem> items = List.of(new OrderItem("BOOK-1", 120_000, 2));
+
+                  // Unit test tính giá chạy độc lập hoàn toàn, không cần DB, Email hay PDF!
+                  OrderCalculator calculator = new OrderCalculator();
+                  if (calculator.calculateTotal(items) != 240_000L) {
+                      throw new AssertionError("OrderCalculator tính sai");
+                  }
+
+                  // Đổi mẫu email hoặc PDF hoàn toàn không ảnh hưởng tới OrderCalculator
+                  List<String> saved = new ArrayList<>();
+                  List<String> sentEmails = new ArrayList<>();
+                  OrderCheckoutCoordinator coordinator = new OrderCheckoutCoordinator(
+                          calculator,
+                          s -> saved.add(s.orderId() + ":" + s.totalAmount()),
+                          (to, s) -> sentEmails.add("TO=" + to + " [TemplateV2] " + s.totalAmount()),
+                          s -> ("PDF:" + s.orderId()).getBytes()
+                  );
+
+                  byte[] pdf = coordinator.checkout("ORD-1", items, "khach@shop.vn");
+                  if (saved.size() != 1 || sentEmails.size() != 1 || !new String(pdf).equals("PDF:ORD-1")) {
+                      throw new AssertionError("Luồng điều phối checkout sai");
+                  }
+                  System.out.println("[AFTER PASS] Isolated calc=240000, email=" + sentEmails.get(0));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac OrderManagerSrpRefactorDemo.java && java OrderManagerSrpRefactorDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thay đổi nội dung mẫu email trong lambda `EmailNotifier` sang `[TemplateV3]` và xác minh bài kiểm thử của `OrderCalculator` không cần sửa bất kỳ dòng nào.
+            2. Thử truyền `List.of()` (đơn hàng rỗng) vào `OrderCalculator.calculateTotal(...)` để kiểm chứng quy tắc bán hàng được bảo vệ cục bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống tính lương có một đối tượng vừa xử lý phụ cấp vừa xuất bảng lương Excel và gửi thông báo nhân viên, khiến cập nhật định dạng báo cáo làm lỗi phép tính thưởng; nhóm cần phân tích những nguyên nhân thay đổi độc lập trong cùng lớp."
+        resolve: "Tách logic tính phụ cấp và thưởng vào domain service thuần túy PayrollCalculator, tách xuất Excel sang PayrollExcelExporter và gửi thông báo sang EmployeeNotifier. Khi định dạng báo cáo thay đổi, không cần đụng tới phép tính thưởng; phù hợp khi logic tài chính lõi đang trộn lẫn với định dạng xuất và truyền thông."
+        knowledge: "Phân tách trách nhiệm theo SRP bảo vệ các phép tính nghiệp vụ trọng yếu khỏi rủi ro hồi quy do thay đổi ở tầng trình bày hoặc xuất dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một lớp duy nhất nắm giữ 3 trục thay đổi độc lập: chính sách nhân sự (tính phụ cấp/thưởng), quy chuẩn kế toán-báo cáo (cấu trúc cột Excel) và thông báo nội bộ (gửi tin nhắn). Khi lập trình viên sửa hàm xuất Excel trong cùng lớp (ví dụ định dạng lại biến dùng chung hoặc làm tròn hiển thị), phép tính thưởng tài chính bị biến dạng theo.
+          - **Phản ví dụ gây sự cố:** Để hiển thị số tiền làm tròn hàng nghìn trên cột Excel, lập trình viên vô tình sửa trực tiếp giá trị `bonus` trong biến thành viên trước khi lưu/gửi, làm sai lệch số tiền thưởng thực nhận của nhân viên.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+
+          public class PayrollSrpSeparationDemo {
+
+              record EmployeeInput(String empId, long baseSalary, long allowance, double bonusRate) {}
+              record Payslip(String empId, long grossPay, long bonusPay, long netPay) {}
+
+              // Trách nhiệm 1: Domain Service thuần túy chỉ tính lương & thưởng (bất biến tài chính)
+              static final class PayrollCalculator {
+                  Payslip compute(EmployeeInput input) {
+                      if (input.baseSalary() < 0 || input.allowance() < 0 || input.bonusRate() < 0) {
+                          throw new IllegalArgumentException("Tham số lương không hợp lệ");
+                      }
+                      long bonus = Math.round(input.baseSalary() * input.bonusRate());
+                      long net = input.baseSalary() + input.allowance() + bonus;
+                      return new Payslip(input.empId(), input.baseSalary() + input.allowance(), bonus, net);
+                  }
+              }
+
+              // Trách nhiệm 2: Định dạng xuất Excel (chỉ đọc Payslip bất biến, không thể làm hỏng công thức thưởng!)
+              static final class PayrollExcelExporter {
+                  String exportRowCsvLike(Payslip slip) {
+                      long roundedForDisplay = Math.round(slip.netPay() / 1000.0) * 1000L;
+                      return slip.empId() + ",BONUS=" + slip.bonusPay() + ",DISPLAY_NET=" + roundedForDisplay;
+                  }
+              }
+
+              // Trách nhiệm 3: Gửi thông báo nhân viên
+              interface EmployeeNotifier {
+                  void notifyPayslip(Payslip slip);
+              }
+
+              public static void main(String[] args) {
+                  PayrollCalculator calculator = new PayrollCalculator();
+                  PayrollExcelExporter exporter = new PayrollExcelExporter();
+                  List<String> notifications = new ArrayList<>();
+                  EmployeeNotifier notifier = slip -> notifications.add("NOTIFY:" + slip.empId() + "=" + slip.netPay());
+
+                  EmployeeInput emp = new EmployeeInput("NV-01", 20_000_000L, 1_500_000L, 0.105);
+                  Payslip immutableSlip = calculator.compute(emp);
+
+                  // Xuất Excel làm tròn hiển thị nhưng KHÔNG BAO GIỜ chạm vào giá trị tài chính trong Payslip
+                  String excelRow = exporter.exportRowCsvLike(immutableSlip);
+                  notifier.notifyPayslip(immutableSlip);
+
+                  if (immutableSlip.bonusPay() != 2_100_000L || immutableSlip.netPay() != 23_600_000L) {
+                      throw new AssertionError("Công thức thưởng bị sai: " + immutableSlip);
+                  }
+                  if (!excelRow.contains("DISPLAY_NET=23600000") || !Objects.equals(notifications.get(0), "NOTIFY:NV-01=23600000")) {
+                      throw new AssertionError("Xuất Excel hoặc thông báo sai");
+                  }
+                  System.out.println("[AFTER PASS] Payslip=" + immutableSlip + " | Excel=" + excelRow);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PayrollSrpSeparationDemo.java && java PayrollSrpSeparationDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thay đổi quy tắc làm tròn hiển thị trên `PayrollExcelExporter` thành `10_000` (nghìn đồng) và kiểm chứng `immutableSlip.netPay()` gửi cho nhân viên vẫn chính xác từng đồng.
+            2. Thêm phụ cấp ăn trưa vào `PayrollCalculator` và kiểm tra `EmployeeNotifier` không cần đổi chữ ký.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lớp quản lý khách hàng chứa cả nghiệp vụ xác nhận định danh và việc kết nối tới nhà cung cấp SMS, sau khi thay SDK thông báo nhóm phải sửa nhiều bài kiểm thử nghiệp vụ; đội phát triển cần xem xét tính tập trung trách nhiệm của đối tượng."
+        resolve: "Rút phần gọi SDK SMS ra khỏi lớp quản lý khách hàng vào một adapter hạ tầng (như SmsGatewayAdapter) giao tiếp qua interface OtpSender. Lớp nghiệp vụ định danh chỉ gọi OtpSender nên việc đổi SDK không làm hỏng bài kiểm thử nghiệp vụ; áp dụng khi logic miền phụ thuộc trực tiếp vào thư viện giao tiếp ngoài."
+        knowledge: "Tách nghiệp vụ định danh khỏi chi tiết tích hợp nhà cung cấp tuân theo SRP và giảm độ gắn kết với SDK bên ngoài, giúp kiểm thử quy tắc bằng đối tượng giả nhẹ nhàng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp nghiệp vụ `CustomerIdentityService` trực tiếp khởi tạo `VendorSmsSdkV1`, xử lý API key, đóng gói JSON HTTP và gửi OTP ngay bên trong logic kiểm tra điều kiện định danh (số lần thử tối đa, định dạng số điện thoại).
+          - **Phản ví dụ gây sự cố:** Khi nâng cấp từ `VendorSmsSdkV1` sang `VendorSmsSdkV2` (đổi tên hàm từ `sendText(phone, msg)` sang `dispatch(SmsPayload)`), hàng loạt unit test kiểm tra logic khóa tài khoản sau 3 lần sai OTP bị lỗi biên dịch hoặc cần token mạng thật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+
+          public class CustomerIdentitySmsSrpDemo {
+
+              // Giao diện tối giản do tầng nghiệp vụ định nghĩa
+              interface OtpSender {
+                  void sendOtp(String phoneNumber, String otpCode);
+              }
+
+              // ===== AFTER: Tách chi tiết SDK SMS vào Adapter hạ tầng riêng =====
+              static final class VendorV2SmsSdk {
+                  String dispatchPayload(String apiKey, String msisdn, String body) {
+                      return "SENT_V2:" + msisdn + ":" + body;
+                  }
+              }
+
+              static final class SmsGatewayAdapter implements OtpSender {
+                  private final VendorV2SmsSdk sdk;
+                  private final String apiKey;
+
+                  SmsGatewayAdapter(VendorV2SmsSdk sdk, String apiKey) {
+                      this.sdk = Objects.requireNonNull(sdk);
+                      this.apiKey = Objects.requireNonNull(apiKey);
+                  }
+
+                  @Override
+                  public void sendOtp(String phoneNumber, String otpCode) {
+                      sdk.dispatchPayload(apiKey, phoneNumber, "Ma xac thuc cua ban la: " + otpCode);
+                  }
+              }
+
+              // Lớp nghiệp vụ chỉ chịu 1 trách nhiệm: quy tắc cấp & xác thực định danh
+              static final class CustomerIdentityService {
+                  private final OtpSender otpSender;
+                  private int failedAttempts = 0;
+
+                  CustomerIdentityService(OtpSender otpSender) {
+                      this.otpSender = Objects.requireNonNull(otpSender);
+                  }
+
+                  public void requestVerification(String phone, String generatedOtp) {
+                      if (phone == null || !phone.startsWith("+84")) {
+                          throw new IllegalArgumentException("Số điện thoại không hợp lệ");
+                      }
+                      if (failedAttempts >= 3) {
+                          throw new IllegalStateException("Tài khoản tạm khóa do sai quá 3 lần");
+                      }
+                      otpSender.sendOtp(phone, generatedOtp);
+                  }
+
+                  public void recordFailedAttempt() { failedAttempts++; }
+              }
+
+              public static void main(String[] args) {
+                  // Unit test quy tắc định danh dùng FakeOtpSender thuần bộ nhớ -> miễn nhiễm khi đổi SDK SMS!
+                  List<String> capturedOtps = new ArrayList<>();
+                  OtpSender fakeSender = (phone, code) -> capturedOtps.add(phone + ":" + code);
+
+                  CustomerIdentityService service = new CustomerIdentityService(fakeSender);
+                  service.requestVerification("+84901234567", "654321");
+
+                  if (!List.of("+84901234567:654321").equals(capturedOtps)) {
+                      throw new AssertionError("Không gửi đúng OTP qua FakeOtpSender");
+                  }
+
+                  service.recordFailedAttempt();
+                  service.recordFailedAttempt();
+                  service.recordFailedAttempt();
+                  boolean locked = false;
+                  try {
+                      service.requestVerification("+84901234567", "111222");
+                  } catch (IllegalStateException expected) {
+                      locked = true;
+                  }
+                  if (!locked) throw new AssertionError("Phải khóa sau 3 lần thử sai");
+
+                  // Kiểm chứng chạy với Adapter thật V2
+                  CustomerIdentityService prodLike = new CustomerIdentityService(
+                          new SmsGatewayAdapter(new VendorV2SmsSdk(), "SECRET-KEY"));
+                  prodLike.requestVerification("+84909999999", "888888");
+                  System.out.println("[AFTER PASS] Identity domain rules tested cleanly without SMS SDK coupling.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac CustomerIdentitySmsSrpDemo.java && java CustomerIdentitySmsSrpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử viết thêm `SmsVendorV3Adapter` đổi sang giao thức mới và truyền vào `CustomerIdentityService` để thấy 0 dòng code và 0 test nghiệp vụ nào phải sửa.
+            2. Kiểm tra đầu vào `phone = "090123"` (thiếu mã vùng `+84`) để bảo đảm validation chặn trước khi gọi `otpSender.sendOtp(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ quản lý hợp đồng có một lớp vừa kiểm tra ngày hiệu lực, tạo số hợp đồng và mã hóa file đính kèm, khiến việc thay thuật toán mã hóa làm ảnh hưởng quy tắc phát hành; nhóm cần xác định các trách nhiệm nằm chung không vì cùng thao tác nghiệp vụ."
+        resolve: "Tách thao tác mã hóa tệp sang lớp AttachmentEncryptor riêng với hợp đồng đầu vào/đầu ra là luồng byte, còn lớp phát hành hợp đồng chỉ giữ việc kiểm tra ngày hiệu lực và sinh số hợp đồng. Thực hiện khi một chức năng bảo mật kỹ thuật tiến hóa theo tốc độ khác hẳn quy tắc phát hành hợp đồng."
+        knowledge: "Hai thao tác cùng xuất hiện trong một luồng nghiệp vụ không đồng nghĩa phải nằm chung một lớp; SRP nhóm hành vi theo cùng trục thay đổi chứ không theo trình tự thực thi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lập trình viên gom *"kiểm tra ngày hiệu lực + cấp số hợp đồng"* và *"mã hóa tệp đính kèm"* vào cùng một lớp `ContractIssuer` chỉ vì chúng chạy nối tiếp nhau trong cùng một quy trình phát hành.
+          - **Phản ví dụ gây sự cố:** Đội bảo mật yêu cầu đổi thuật toán mã hóa từ AES-CBC sang AES-GCM (hoặc xoay khóa KMS). Khi chỉnh sửa mã hóa trong `ContractIssuer`, một lỗi nhỏ hoặc phụ thuộc thư viện bảo mật kéo theo rủi ro làm gián đoạn hoặc sai sót quy tắc sinh số hợp đồng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.time.LocalDate;
+          import java.util.Base64;
+          import java.util.Objects;
+
+          public class ContractIssuanceVsEncryptionSrpDemo {
+
+              record IssuedContract(String contractNumber, LocalDate effectiveDate, String encryptedAttachment) {}
+
+              // Trách nhiệm 1 (Kỹ thuật bảo mật): Mã hóa byte thuần túy, không biết gì về hợp đồng hay ngày hiệu lực
+              interface AttachmentEncryptor {
+                  String encrypt(byte[] plainBytes);
+              }
+
+              static final class AesGcmLikeEncryptor implements AttachmentEncryptor {
+                  @Override
+                  public String encrypt(byte[] plainBytes) {
+                      return "GCM_V2:" + Base64.getEncoder().encodeToString(plainBytes);
+                  }
+              }
+
+              // Trách nhiệm 2 (Nghiệp vụ pháp lý): Kiểm tra ngày hiệu lực & sinh số hợp đồng
+              static final class ContractIssuanceService {
+                  private final AttachmentEncryptor encryptor;
+                  private int sequence = 0;
+
+                  ContractIssuanceService(AttachmentEncryptor encryptor) {
+                      this.encryptor = Objects.requireNonNull(encryptor);
+                  }
+
+                  public IssuedContract issue(LocalDate today, LocalDate effectiveDate, byte[] rawAttachment) {
+                      if (effectiveDate.isBefore(today)) {
+                          throw new IllegalArgumentException("Ngày hiệu lực không được nằm trong quá khứ!");
+                      }
+                      String contractNo = "HD-" + today.getYear() + "-" + (++sequence);
+                      String encrypted = encryptor.encrypt(rawAttachment);
+                      return new IssuedContract(contractNo, effectiveDate, encrypted);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ContractIssuanceService service = new ContractIssuanceService(new AesGcmLikeEncryptor());
+                  LocalDate today = LocalDate.of(2026, 11, 29);
+
+                  // Kiểm chứng quy tắc ngày hiệu lực hoạt động độc lập với chi tiết mã hóa
+                  boolean pastRejected = false;
+                  try {
+                      service.issue(today, today.minusDays(1), "doc".getBytes(StandardCharsets.UTF_8));
+                  } catch (IllegalArgumentException expected) {
+                      pastRejected = true;
+                  }
+                  if (!pastRejected) throw new AssertionError("Phải chặn ngày hiệu lực quá khứ");
+
+                  IssuedContract issued = service.issue(today, today.plusDays(1), "Noi dung hop dong".getBytes(StandardCharsets.UTF_8));
+                  if (!"HD-2026-1".equals(issued.contractNumber()) || !issued.encryptedAttachment().startsWith("GCM_V2:")) {
+                      throw new AssertionError("Phát hành hợp đồng sai: " + issued);
+                  }
+                  System.out.println("[AFTER PASS] Issued=" + issued);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ContractIssuanceVsEncryptionSrpDemo.java && java ContractIssuanceVsEncryptionSrpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `AttachmentEncryptor` giả trả về `"RAW"` trong test của `ContractIssuanceService` để kiểm chứng lớp phát hành không phụ thuộc bất kỳ thuật toán mã hóa nào.
+            2. Đổi `AesGcmLikeEncryptor` sang `KmsEnvelopeEncryptor` và xác nhận số hợp đồng `HD-2026-...` vẫn sinh chuẩn xác.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong nền tảng học trực tuyến, lớp chấm điểm tự luận đồng thời thiết kế HTML hiển thị phản hồi, nên yêu cầu đổi giao diện khiến thuật toán đánh giá bài nộp phải triển khai lại; nhóm cần xem xét mức độ gắn kết giữa hai mục đích sử dụng."
+        resolve: "Chuyển lớp chấm điểm sang trả về mô hình dữ liệu kết quả thuần túy (GradingResult gồm điểm và nhận xét cấu trúc), còn việc dựng HTML phản hồi giao cho một renderer riêng ở tầng trình bày. Áp dụng khi thuật toán đánh giá và giao diện hiển thị phục vụ hai nhóm yêu cầu thay đổi tách biệt."
+        knowledge: "Tách mô hình tính toán khỏi mã kết xuất giao diện giữ tính gắn kết cao (high cohesion) cho thuật toán lõi và ngăn thay đổi thẩm mỹ UI gây rủi ro cho việc chấm điểm."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `EssayGrader` vừa tính điểm dựa trên từ khóa/rubric, vừa nối chuỗi thẻ `<div>`, `<span>`, class CSS. Thuật toán đánh giá phục vụ bộ phận học thuật, còn thẻ HTML phục vụ đội thiết kế UI/UX — hai lý do thay đổi hoàn toàn khác nhau.
+          - **Phản ví dụ gây sự cố:** Khi đội UI cập nhật giao diện sang Dark Mode hoặc xuất sang ứng dụng Mobile (cần JSON thay vì HTML), kỹ sư phải sửa thẳng vào `EssayGrader`, buộc build và kiểm định lại cả phần lõi chấm điểm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+
+          public class EssayGraderVsHtmlRendererSrpDemo {
+
+              // Mô hình dữ liệu kết quả thuần túy làm biên giao tiếp sạch giữa Domain và Presentation
+              record GradingResult(int score, int maxScore, List<String> matchedKeywords, String verdict) {}
+
+              // Trách nhiệm 1: Thuật toán chấm điểm thuần túy (không chứa 1 ký tự HTML nào)
+              static final class EssayGrader {
+                  GradingResult grade(String submission, List<String> requiredKeywords) {
+                      String lower = submission.toLowerCase();
+                      List<String> matched = requiredKeywords.stream()
+                              .filter(kw -> lower.contains(kw.toLowerCase()))
+                              .toList();
+                      int score = (int) Math.round((matched.size() * 100.0) / requiredKeywords.size());
+                      String verdict = score >= 60 ? "PASS" : "NEEDS_IMPROVEMENT";
+                      return new GradingResult(score, 100, matched, verdict);
+                  }
+              }
+
+              // Trách nhiệm 2: Tầng trình bày HTML (thay đổi giao diện tự do không chạm vào EssayGrader)
+              static final class HtmlFeedbackRenderer {
+                  String render(GradingResult result) {
+                      return "<div class='grade-card " + result.verdict().toLowerCase() + "'>"
+                              + "<h3>Score: " + result.score() + "/" + result.maxScore() + "</h3>"
+                              + "<p>Matched: " + String.join(", ", result.matchedKeywords()) + "</p>"
+                              + "</div>";
+                  }
+              }
+
+              // Tái sử dụng cùng EssayGrader cho Mobile JSON mà không sửa 1 dòng thuật toán chấm điểm
+              static final class JsonFeedbackRenderer {
+                  String render(GradingResult result) {
+                      return String.format("{\"score\":%d,\"verdict\":\"%s\"}", result.score(), result.verdict());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  EssayGrader grader = new EssayGrader();
+                  GradingResult result = grader.grade(
+                          "Composition uses encapsulation and delegation",
+                          List.of("composition", "delegation", "polymorphism"));
+
+                  if (result.score() != 67 || !"PASS".equals(result.verdict())) {
+                      throw new AssertionError("Kết quả chấm điểm sai: " + result);
+                  }
+
+                  String html = new HtmlFeedbackRenderer().render(result);
+                  String json = new JsonFeedbackRenderer().render(result);
+                  if (!html.contains("Score: 67/100") || !json.contains("\"score\":67")) {
+                      throw new AssertionError("Renderer xuất sai định dạng");
+                  }
+                  System.out.println("[AFTER PASS] HTML=" + html + " | JSON=" + json);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac EssayGraderVsHtmlRendererSrpDemo.java && java EssayGraderVsHtmlRendererSrpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `submission` chứa thẻ `<script>` độc hại và bổ sung bước HTML-escape ngay trong `HtmlFeedbackRenderer` mà không động tới `EssayGrader`.
+            2. Đổi ngưỡng đỗ từ `60` lên `70` trong `EssayGrader` và xác nhận cả HTML lẫn JSON renderer đều tự động phản ánh `"NEEDS_IMPROVEMENT"`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một module phân tích doanh thu dùng cùng lớp để truy vấn dữ liệu, tính thuế và kiểm tra vai trò truy cập, khiến một thay đổi quy định thuế làm phát sinh lỗi phân quyền; nhóm cần xác định điều gì thuộc một trách nhiệm có tính gắn kết cao."
+        resolve: "Tách kiểm tra quyền truy cập thành lớp/decorator ủy quyền ở ranh giới ứng dụng, tách truy vấn sang repository và giữ riêng dịch vụ tính thuế và tổng hợp doanh thu. Áp dụng khi một lớp đang gộp đồng thời mối quan tâm bảo mật, truy xuất dữ liệu và tính toán nghiệp vụ."
+        knowledge: "Trách nhiệm có tính gắn kết cao là tập hợp các phương thức cùng phục vụ một mục tiêu duy nhất trên cùng bộ dữ liệu; trộn bảo mật, I/O và công thức nghiệp vụ phá vỡ SRP và làm tăng nguy cơ lỗi chéo."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `RevenueAnalyzer` ôm trọn 3 mối quan tâm: kiểm tra phân quyền (`if ("FINANCE".equals(role))`), truy xuất I/O dữ liệu hóa đơn, và công thức thuế theo từng loại hàng. Khi lập trình viên tái cấu trúc các nhánh `if/else` để thêm ngoại lệ thuế, một nhánh `return` sớm vô tình chạy vượt qua khối kiểm tra phân quyền.
+          - **Phản ví dụ gây sự cố:** Khi sửa quy tắc miễn thuế cho mặt hàng xuất khẩu, nhánh xử lý xuất khẩu nhảy qua bước kiểm tra `role`, khiến tài khoản `INTERN` xem được báo cáo doanh thu xuất khẩu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+          import java.util.Objects;
+
+          public class RevenueSecurityTaxSrpDemo {
+
+              record InvoiceLine(String category, long netAmount) {}
+
+              // Trách nhiệm 1: Truy xuất dữ liệu
+              interface RevenueRepository {
+                  List<InvoiceLine> loadLines(String quarter);
+              }
+
+              // Trách nhiệm 2: Nghiệp vụ thuần túy tính doanh thu & thuế (high cohesion)
+              interface RevenueReportQuery {
+                  long computeGrossRevenue(String actorRole, String quarter);
+              }
+
+              static final class TaxRevenueCalculator implements RevenueReportQuery {
+                  private final RevenueRepository repository;
+
+                  TaxRevenueCalculator(RevenueRepository repository) {
+                      this.repository = Objects.requireNonNull(repository);
+                  }
+
+                  @Override
+                  public long computeGrossRevenue(String ignoredRole, String quarter) {
+                      long sum = 0;
+                      for (InvoiceLine line : repository.loadLines(quarter)) {
+                          double taxRate = "EXPORT".equals(line.category()) ? 0.0 : 0.10;
+                          sum += Math.round(line.netAmount() * (1.0 + taxRate));
+                      }
+                      return sum;
+                  }
+              }
+
+              // Trách nhiệm 3: Bảo vệ phân quyền tại ranh giới ngoài (Decorator tách biệt)
+              static final class AuthorizedRevenueGuard implements RevenueReportQuery {
+                  private final RevenueReportQuery delegate;
+
+                  AuthorizedRevenueGuard(RevenueReportQuery delegate) {
+                      this.delegate = Objects.requireNonNull(delegate);
+                  }
+
+                  @Override
+                  public long computeGrossRevenue(String actorRole, String quarter) {
+                      if (!"FINANCE".equals(actorRole) && !"CFO".equals(actorRole)) {
+                          throw new SecurityException("403 Forbidden: Vai trò " + actorRole + " không được xem doanh thu");
+                      }
+                      return delegate.computeGrossRevenue(actorRole, quarter);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  RevenueRepository fakeRepo = q -> List.of(
+                          new InvoiceLine("DOMESTIC", 1_000_000L), // +10% = 1,100,000
+                          new InvoiceLine("EXPORT", 500_000L)      // +0%  =   500,000
+                  );
+
+                  RevenueReportQuery securedService = new AuthorizedRevenueGuard(new TaxRevenueCalculator(fakeRepo));
+
+                  // INTERN bị chặn ngay ở lớp bảo mật bất kể công thức thuế EXPORT thay đổi thế nào
+                  boolean blocked = false;
+                  try {
+                      securedService.computeGrossRevenue("INTERN", "2026-Q4");
+                  } catch (SecurityException expected) {
+                      blocked = true;
+                  }
+                  if (!blocked) throw new AssertionError("AuthorizedRevenueGuard phải chặn INTERN");
+
+                  long total = securedService.computeGrossRevenue("FINANCE", "2026-Q4");
+                  if (total != 1_600_000L) {
+                      throw new AssertionError("Tổng doanh thu sau thuế sai: " + total);
+                  }
+                  System.out.println("[AFTER PASS] INTERN blocked; FINANCE grossRevenue=" + total);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac RevenueSecurityTaxSrpDemo.java && java RevenueSecurityTaxSrpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thay đổi quy tắc thuế trong `TaxRevenueCalculator` (ví dụ thêm nhóm `"ESSENTIAL"` thuế `5%`) và xác nhận `AuthorizedRevenueGuard` vẫn chặn mọi vai trò trái phép mà không cần sửa đổi.
+            2. Đưa việc kiểm tra quyền ra hẳn khỏi chữ ký `TaxRevenueCalculator` bằng cách dùng một interface nội bộ `InternalRevenueCalculator` không nhận `actorRole`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Open/Closed Principle (OCP) và mở rộng hành vi theo biến thể"
+    cases:
+      - index: 0
+        situation: "Dịch vụ thanh toán hỗ trợ ví điện tử, thẻ và chuyển khoản bằng một chuỗi điều kiện dài nằm trong bộ xử lý chính; mỗi khi có nhà cung cấp mới, nhóm phải sửa mã đã ổn định và tăng rủi ro cho các kênh cũ, khiến họ cần đánh giá khả năng mở rộng hành vi."
+        resolve: "Định nghĩa interface PaymentMethod (hoặc PaymentProcessor) và triển khai từng kênh ví điện tử, thẻ, chuyển khoản thành các lớp riêng, để bộ xử lý chính ủy quyền qua danh sách hoặc map chiến lược. Khi có nhà cung cấp mới chỉ cần thêm lớp cài đặt mới; áp dụng khi tập biến thể thanh toán thường xuyên mở rộng."
+        knowledge: "Open/Closed Principle (OCP) yêu cầu lớp điều phối đóng với sửa đổi trực tiếp nhưng mở cho mở rộng bằng cách kết hợp trừu tượng hóa và đa hình."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp điều phối thanh toán chứa chuỗi `if/else` dài kiểm tra `"WALLET"`, `"CARD"`, `"BANK_TRANSFER"` và trộn lẫn logic xử lý của từng kênh vào chung một phương thức.
+          - **Phản ví dụ gây sự cố:** Khi tích hợp thêm `"CRYPTO_PAY"` hoặc `"BNPL"`, lập trình viên phải mở mã nguồn ổn định của bộ xử lý chính để thêm nhánh `else if`; một sơ suất sửa nhầm biến dùng chung có thể làm hỏng kênh thanh toán thẻ đang chạy ổn định trên production.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class PaymentProcessorOcpDemo {
+
+              // ===== BEFORE: Sửa trực tiếp chuỗi if/else trong bộ xử lý chính mỗi khi thêm kênh =====
+              static final class LegacyPaymentService {
+                  String pay(String channel, long amount) {
+                      if ("WALLET".equals(channel)) return "WALLET_PAID:" + amount;
+                      else if ("CARD".equals(channel)) return "CARD_PAID:" + amount;
+                      else if ("BANK".equals(channel)) return "BANK_PAID:" + amount;
+                      throw new IllegalArgumentException("Unsupported: " + channel);
+                  }
+              }
+
+              // ===== AFTER: Đóng sửa đổi ở PaymentCheckoutService, mở rộng qua PaymentProcessor =====
+              interface PaymentProcessor {
+                  String channelCode();
+                  String charge(long amount);
+              }
+
+              static final class WalletProcessor implements PaymentProcessor {
+                  @Override public String channelCode() { return "WALLET"; }
+                  @Override public String charge(long amount) { return "WALLET_PAID:" + amount; }
+              }
+
+              static final class CardProcessor implements PaymentProcessor {
+                  @Override public String channelCode() { return "CARD"; }
+                  @Override public String charge(long amount) { return "CARD_PAID:" + amount; }
+              }
+
+              static final class BankTransferProcessor implements PaymentProcessor {
+                  @Override public String channelCode() { return "BANK"; }
+                  @Override public String charge(long amount) { return "BANK_PAID:" + amount; }
+              }
+
+              // Kênh mới hoàn toàn — thêm mà KHÔNG chạm 1 dòng nào vào PaymentCheckoutService hay 3 kênh cũ!
+              static final class BnplInstallmentProcessor implements PaymentProcessor {
+                  @Override public String channelCode() { return "BNPL"; }
+                  @Override public String charge(long amount) { return "BNPL_SPLIT_3X:" + amount; }
+              }
+
+              static final class PaymentCheckoutService {
+                  private final Map<String, PaymentProcessor> processors = new HashMap<>();
+
+                  void register(PaymentProcessor processor) {
+                      processors.put(processor.channelCode(), processor);
+                  }
+
+                  String process(String channelCode, long amount) {
+                      if (amount <= 0) throw new IllegalArgumentException("Số tiền phải > 0");
+                      PaymentProcessor p = processors.get(channelCode);
+                      if (p == null) throw new IllegalArgumentException("Kênh không hỗ trợ: " + channelCode);
+                      return p.charge(amount);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  PaymentCheckoutService checkout = new PaymentCheckoutService();
+                  checkout.register(new WalletProcessor());
+                  checkout.register(new CardProcessor());
+                  checkout.register(new BankTransferProcessor());
+                  checkout.register(new BnplInstallmentProcessor());
+
+                  if (!"CARD_PAID:500000".equals(checkout.process("CARD", 500_000))) {
+                      throw new AssertionError("Kênh cũ CARD bị ảnh hưởng!");
+                  }
+                  if (!"BNPL_SPLIT_3X:900000".equals(checkout.process("BNPL", 900_000))) {
+                      throw new AssertionError("Kênh mở rộng BNPL hoạt động sai!");
+                  }
+                  System.out.println("[AFTER PASS] Extended with BNPL without modifying PaymentCheckoutService.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PaymentProcessorOcpDemo.java && java PaymentProcessorOcpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền kênh chưa đăng ký `"UNKNOWN"` vào `checkout.process(...)` để xác nhận lỗi rõ ràng.
+            2. Thêm kiểm tra trong `register(...)` để phát hiện xung đột nếu hai triển khai đăng ký trùng `channelCode()`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống giao hàng chọn cách tính cước theo từng hãng bằng các nhánh kiểm tra tên hãng trong nhiều controller, nên tích hợp đối tác thứ tư đòi hỏi chỉnh sửa cùng một bộ điều kiện ở năm nơi; nhóm cần phân tích nguyên nhân phụ thuộc vào danh sách biến thể."
+        resolve: "Tập trung cơ chế chọn chiến lược tính cước vào một interface ShippingRateStrategy cùng ShippingStrategyRegistry duy nhất, loại bỏ chuỗi điều kiện tên hãng khỏi tất cả controller. Nên áp dụng ngay khi cùng một tập biến thể bị lặp lại ở nhiều điểm điều phối."
+        knowledge: "Khi danh sách biến thể rải rác bằng câu lệnh rẽ nhánh ở nhiều nơi, chỉ một biến thể mới sẽ gây thay đổi dạng lan tỏa; đa hình qua registry giúp gom điểm biến thiên về một chỗ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Năm controller khác nhau (`OrderController`, `QuoteController`, `ReturnController`...) đều tự viết lặp lại câu lệnh `switch (carrierName)` để chọn công thức tính cước. Thiết kế này mắc đồng thời lỗi vi phạm OCP và **Shotgun Surgery**.
+          - **Phản ví dụ gây sự cố:** Khi tích hợp đối tác vận chuyển thứ 4 (`"GHTK"`), lập trình viên sửa 4 controller và quên `ReturnController`, khiến màn hình trả hàng ném `UnsupportedCarrierException`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class ShippingRegistryOcpDemo {
+
+              interface ShippingRateStrategy {
+                  String carrierCode();
+                  long computeFee(double weightKg);
+              }
+
+              static final class CarrierAStrategy implements ShippingRateStrategy {
+                  @Override public String carrierCode() { return "CARRIER_A"; }
+                  @Override public long computeFee(double weightKg) { return Math.round(weightKg * 15_000); }
+              }
+
+              static final class CarrierBStrategy implements ShippingRateStrategy {
+                  @Override public String carrierCode() { return "CARRIER_B"; }
+                  @Override public long computeFee(double weightKg) { return Math.round(weightKg * 12_000) + 5_000; }
+              }
+
+              static final class CarrierDStrategy implements ShippingRateStrategy {
+                  @Override public String carrierCode() { return "CARRIER_D"; }
+                  @Override public long computeFee(double weightKg) { return Math.round(weightKg * 18_000); }
+              }
+
+              // Registry trung tâm duy nhất — mọi controller đều dùng chung điểm phân giải này
+              static final class ShippingStrategyRegistry {
+                  private final Map<String, ShippingRateStrategy> strategies = new HashMap<>();
+
+                  void register(ShippingRateStrategy s) {
+                      strategies.put(Objects.requireNonNull(s.carrierCode()), s);
+                  }
+
+                  ShippingRateStrategy resolve(String carrierCode) {
+                      ShippingRateStrategy s = strategies.get(carrierCode);
+                      if (s == null) throw new IllegalArgumentException("Không hỗ trợ hãng: " + carrierCode);
+                      return s;
+                  }
+              }
+
+              // Hai controller khác nhau hoàn toàn không chứa switch/if theo tên hãng
+              static final class QuoteController {
+                  private final ShippingStrategyRegistry registry;
+                  QuoteController(ShippingStrategyRegistry registry) { this.registry = registry; }
+                  long estimate(String carrier, double kg) { return registry.resolve(carrier).computeFee(kg); }
+              }
+
+              static final class ReturnController {
+                  private final ShippingStrategyRegistry registry;
+                  ReturnController(ShippingStrategyRegistry registry) { this.registry = registry; }
+                  long returnShippingFee(String carrier, double kg) { return registry.resolve(carrier).computeFee(kg); }
+              }
+
+              public static void main(String[] args) {
+                  ShippingStrategyRegistry registry = new ShippingStrategyRegistry();
+                  registry.register(new CarrierAStrategy());
+                  registry.register(new CarrierBStrategy());
+                  // Đăng ký đối tác thứ 4 tại ĐÚNG 1 NƠI duy nhất!
+                  registry.register(new CarrierDStrategy());
+
+                  QuoteController quoteCtrl = new QuoteController(registry);
+                  ReturnController returnCtrl = new ReturnController(registry);
+
+                  if (quoteCtrl.estimate("CARRIER_D", 2.0) != 36_000L || returnCtrl.returnShippingFee("CARRIER_D", 2.0) != 36_000L) {
+                      throw new AssertionError("Controller không tự động hỗ trợ đối tác mới từ Registry");
+                  }
+                  System.out.println("[AFTER PASS] Both controllers immediately supported CARRIER_D=36000 via single Registry.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ShippingRegistryOcpDemo.java && java ShippingRegistryOcpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm `CarrierEStrategy` và kiểm tra xem cần sửa bao nhiêu controller (`0` controller!).
+            2. Đưa phương thức `listSupportedCarriers()` lên `ShippingStrategyRegistry` để UI hiển thị danh sách hãng vận chuyển đồng bộ tự động.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng tính thuế hỗ trợ nhiều khu vực và mỗi thay đổi địa phương đều làm tăng số nhánh trong phương thức tính thuế dùng chung, khiến bản phát hành cho một khu vực có thể ảnh hưởng các khu vực khác; nhóm cần đánh giá khả năng mở rộng theo quy tắc."
+        resolve: "Tách quy tắc thuế của từng địa phương thành các lớp cài đặt interface RegionalTaxRule (ví dụ theo mã vùng), được chọn động bởi TaxEngine theo ngữ cảnh địa lý. Cách này cô lập thay đổi luật thuế từng khu vực, phù hợp khi các vùng có chu kỳ cập nhật luật độc lập."
+        knowledge: "Áp dụng OCP theo trục biến thiên địa lý giúp từng chiến lược quy tắc đóng gói logic riêng, cho phép phát hành và kiểm thử đơn vị độc lập từng khu vực."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một phương thức `calculateTax(region, amount)` chứa toàn bộ quy tắc thuế của `VN`, `SG`, `US`, `EU` trong các nhánh `if/else` dùng chung biến tạm. Mỗi khu vực có lịch sửa luật thuế riêng hàng quý, nhưng mọi sửa đổi đều chạm vào cùng một tệp nguồn.
+          - **Phản ví dụ gây sự cố:** Cập nhật ngưỡng miễn thuế mới cho vùng `EU` nhưng sửa nhầm biến thuế suất mặc định dùng chung ở đầu hàm, làm kết quả tính thuế của vùng `VN` và `SG` bị sai theo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class RegionalTaxRuleOcpDemo {
+
+              interface RegionalTaxRule {
+                  String regionCode();
+                  long calculateTax(long taxableAmount, String category);
+              }
+
+              static final class VnTaxRule implements RegionalTaxRule {
+                  @Override public String regionCode() { return "VN"; }
+                  @Override public long calculateTax(long amount, String category) {
+                      double rate = "ESSENTIAL".equals(category) ? 0.05 : 0.10;
+                      return Math.round(amount * rate);
+                  }
+              }
+
+              static final class EuTaxRule implements RegionalTaxRule {
+                  @Override public String regionCode() { return "EU"; }
+                  @Override public long calculateTax(long amount, String category) {
+                      double rate = "BOOKS".equals(category) ? 0.07 : 0.20;
+                      return Math.round(amount * rate);
+                  }
+              }
+
+              static final class TaxEngine {
+                  private final Map<String, RegionalTaxRule> rules = new HashMap<>();
+
+                  void registerRule(RegionalTaxRule rule) { rules.put(rule.regionCode(), rule); }
+
+                  long computeTax(String regionCode, long amount, String category) {
+                      if (amount < 0) throw new IllegalArgumentException("Số tiền chịu thuế không được âm");
+                      RegionalTaxRule rule = rules.get(regionCode);
+                      if (rule == null) throw new IllegalArgumentException("Chưa có quy tắc thuế cho vùng: " + regionCode);
+                      return rule.calculateTax(amount, category);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  TaxEngine engine = new TaxEngine();
+                  engine.registerRule(new VnTaxRule());
+                  engine.registerRule(new EuTaxRule());
+
+                  if (engine.computeTax("VN", 1_000_000L, "ESSENTIAL") != 50_000L) {
+                      throw new AssertionError("VN rule sai");
+                  }
+                  if (engine.computeTax("EU", 1_000_000L, "STANDARD") != 200_000L) {
+                      throw new AssertionError("EU rule sai");
+                  }
+                  System.out.println("[AFTER PASS] TaxEngine isolated VN & EU rules cleanly.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac RegionalTaxRuleOcpDemo.java && java RegionalTaxRuleOcpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm `JpTaxRule` (thuế 10%, miễn thuế `"EXPORT"`) mà không chạm bất kỳ dòng nào của `VnTaxRule`, `EuTaxRule` hay `TaxEngine`.
+            2. Chạy unit test riêng cho `VnTaxRule` độc lập hoàn toàn với `TaxEngine`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong hệ thống xuất báo cáo, định dạng CSV và PDF cùng đi qua một lớp khổng lồ có nhiều nhánh tạo file; khi thêm XML bộ xử lý cần thay đổi cả phần đã kiểm thử, khiến nhóm cần xem xét cách hợp đồng cho phép biến thể mới."
+        resolve: "Thiết kế interface ReportExporter và chuyển phần dựng CSV, PDF thành hai lớp triển khai riêng biệt, từ đó bổ sung XmlReportExporter mà không đụng tới mã CSV và PDF đã kiểm thử. Áp dụng khi định dạng đầu ra có nhu cầu mở rộng tuần tự theo thời gian."
+        knowledge: "Tách biến thể định dạng qua hợp đồng giao diện giữ phần mã nguồn ổn định nguyên vẹn khi mở rộng, bảo vệ kết quả kiểm thử của các định dạng cũ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một lớp `LegacyReportGenerator` duy nhất chứa toàn bộ logic xuất `CSV` và `PDF` thông qua các nhánh `if ("CSV") ... else if ("PDF") ...` chia sẻ cùng buffer/hàm phụ trợ.
+          - **Phản ví dụ gây sự cố:** Khi khách hàng doanh nghiệp yêu cầu thêm định dạng `XML`, lập trình viên phải sửa ngay trong `LegacyReportGenerator`, làm mất hiệu lực của bộ kiểm thử hồi quy cho `CSV` và `PDF` vốn đã ổn định nhiều tháng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+          import java.util.Map;
+
+          public class ReportExporterOcpDemo {
+
+              record ReportData(String title, List<String> rows) {}
+
+              // Hợp đồng chung giữ ổn định cho mọi định dạng
+              interface ReportExporter {
+                  String formatName();
+                  String export(ReportData data);
+              }
+
+              static final class CsvReportExporter implements ReportExporter {
+                  @Override public String formatName() { return "CSV"; }
+                  @Override public String export(ReportData data) {
+                      return "TITLE," + data.title() + "\n" + String.join("\n", data.rows());
+                  }
+              }
+
+              static final class PdfLikeReportExporter implements ReportExporter {
+                  @Override public String formatName() { return "PDF"; }
+                  @Override public String export(ReportData data) {
+                      return "%PDF[" + data.title() + ":" + data.rows().size() + " rows]";
+                  }
+              }
+
+              // Mở rộng định dạng XML mới: hoàn toàn không đụng tới CsvReportExporter & PdfLikeReportExporter!
+              static final class XmlReportExporter implements ReportExporter {
+                  @Override public String formatName() { return "XML"; }
+                  @Override public String export(ReportData data) {
+                      StringBuilder sb = new StringBuilder("<report title='").append(data.title()).append("'>");
+                      for (String r : data.rows()) sb.append("<row>").append(r).append("</row>");
+                      return sb.append("</report>").toString();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<String, ReportExporter> exporters = Map.of(
+                          "CSV", new CsvReportExporter(),
+                          "PDF", new PdfLikeReportExporter(),
+                          "XML", new XmlReportExporter()
+                  );
+
+                  ReportData data = new ReportData("Q4", List.of("A,10", "B,20"));
+                  String csv = exporters.get("CSV").export(data);
+                  String xml = exporters.get("XML").export(data);
+
+                  if (!csv.startsWith("TITLE,Q4")) throw new AssertionError("CSV bị ảnh hưởng");
+                  if (!xml.equals("<report title='Q4'><row>A,10</row><row>B,20</row></report>")) {
+                      throw new AssertionError("XML exporter sai: " + xml);
+                  }
+                  System.out.println("[AFTER PASS] Added XML exporter cleanly without touching CSV/PDF.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ReportExporterOcpDemo.java && java ReportExporterOcpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm `MarkdownReportExporter` và đưa vào `Map` mà không sửa bất kỳ lớp exporter nào đã có.
+            2. Chú ý kiểm tra trường hợp tên định dạng không tồn tại để ném lỗi tường minh thay vì `NullPointerException`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một trình nhập tệp đọc CSV, JSON và XML bằng các phép kiểm tra phần mở rộng rải trong pipeline, khiến hỗ trợ định dạng thứ tư đòi hỏi sửa nhiều lớp xử lý vốn không thay đổi; nhóm cần xác định điểm biến thiên của đối tượng xử lý."
+        resolve: "Đưa bước đọc và phân tích định dạng về một điểm biến thiên duy nhất qua interface FileParser (kèm phương thức supports), để các bước xử lý phía sau trong pipeline chỉ làm việc trên cấu trúc dữ liệu chuẩn chung. Áp dụng khi toàn bộ pipeline dùng chung mô hình dữ liệu sau bước giải mã."
+        knowledge: "Nhận diện đúng trục biến thiên (axis of change) và trừu tượng hóa tại biên tiếp nhận giúp phần lõi pipeline hoàn toàn đóng với việc bổ sung định dạng tệp mới."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Các bước chuẩn hóa, lọc và lưu dữ liệu trong pipeline đều giữ nhánh `if (ext.equals("csv")) ... else if (ext.equals("json")) ...` thay vì giải mã ngay tại biên thành một mô hình chuẩn chung (`List<CanonicalRow>`).
+          - **Phản ví dụ gây sự cố:** Khi bổ sung định dạng thứ 4 (`YAML`), lập trình viên phải đi qua cả bộ đọc, bộ đếm dòng và bộ kiểm tra trường bắt buộc để thêm nhánh `.yaml`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+          import java.util.Objects;
+
+          public class FileParserPipelineOcpDemo {
+
+              record CanonicalRow(String id, long amount) {}
+
+              // Điểm biến thiên duy nhất tại biên tiếp nhận
+              interface FileParser {
+                  boolean supports(String extension);
+                  List<CanonicalRow> parse(String content);
+              }
+
+              static final class CsvFileParser implements FileParser {
+                  @Override public boolean supports(String ext) { return "csv".equalsIgnoreCase(ext); }
+                  @Override public List<CanonicalRow> parse(String content) {
+                      return content.lines().filter(l -> !l.isBlank()).map(l -> {
+                          String[] p = l.split(",");
+                          return new CanonicalRow(p[0].trim(), Long.parseLong(p[1].trim()));
+                      }).toList();
+                  }
+              }
+
+              static final class KeyValueFileParser implements FileParser {
+                  @Override public boolean supports(String ext) { return "kv".equalsIgnoreCase(ext); }
+                  @Override public List<CanonicalRow> parse(String content) {
+                      return content.lines().filter(l -> !l.isBlank()).map(l -> {
+                          String[] p = l.split("=");
+                          return new CanonicalRow(p[0].trim(), Long.parseLong(p[1].trim()));
+                      }).toList();
+                  }
+              }
+
+              // Lõi pipeline hoàn toàn ĐÓNG với định dạng tệp: chỉ làm việc trên CanonicalRow!
+              static final class ImportPipeline {
+                  private final List<FileParser> parsers;
+
+                  ImportPipeline(List<FileParser> parsers) {
+                      this.parsers = List.copyOf(parsers);
+                  }
+
+                  public long importAndSum(String extension, String rawContent) {
+                      FileParser parser = parsers.stream()
+                              .filter(p -> p.supports(extension))
+                              .findFirst()
+                              .orElseThrow(() -> new IllegalArgumentException("Không hỗ trợ định dạng: " + extension));
+                      List<CanonicalRow> rows = parser.parse(rawContent);
+                      return rows.stream().mapToLong(CanonicalRow::amount).sum();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ImportPipeline pipeline = new ImportPipeline(List.of(new CsvFileParser(), new KeyValueFileParser()));
+
+                  long sumCsv = pipeline.importAndSum("csv", "A,100\nB,250");
+                  long sumKv = pipeline.importAndSum("kv", "A=100\nB=250");
+
+                  if (sumCsv != 350L || sumKv != 350L) {
+                      throw new AssertionError("Pipeline xử lý sai: csv=" + sumCsv + ", kv=" + sumKv);
+                  }
+                  System.out.println("[AFTER PASS] Downstream pipeline completely decoupled from file format.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac FileParserPipelineOcpDemo.java && java FileParserPipelineOcpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm `PipeDelimitedParser` (`supports("psv")`) vào `List.of(...)` khi khởi tạo `ImportPipeline` và xác nhận `importAndSum("psv", "A|100\nB|250")` chạy ngay mà không sửa `ImportPipeline`.
+            2. Thử truyền định dạng `"xlsx"` chưa đăng ký để xác nhận thông báo lỗi rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ thương mại điện tử bổ sung loại chương trình giảm giá mới bằng cách sửa liên tục một phương thức chứa các quy tắc giảm giá cũ, khiến cùng một lỗi có thể ảnh hưởng nhiều chiến dịch đang chạy; nhóm cần đánh giá tính ổn định của phần lõi khi mở rộng."
+        resolve: "Mô hình hóa mỗi loại khuyến mãi thành một lớp triển khai PromotionRule (gồm kiểm tra điều kiện áp dụng và tính mức giảm) rồi cho công cụ tính giá duyệt danh sách các quy tắc đang kích hoạt. Phù hợp khi các chiến dịch tiếp thị liên tục ra mẫu mới trong khi chiến dịch cũ vẫn đang chạy."
+        knowledge: "Áp dụng Strategy hoặc Specification theo tinh thần OCP cho phép bật/tắt hoặc thêm chiến dịch khuyến mãi độc lập mà không làm bất ổn mã nguồn của các chiến dịch hiện hữu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một phương thức tính giá duy nhất ôm toàn bộ logic của mọi chiến dịch khuyến mãi (giảm theo hạng VIP, mua 2 tặng 1, mã Flash Sale cuối tuần...). Mỗi tuần thêm chiến dịch mới lại sửa trực tiếp các câu `if` trong cùng hàm đó.
+          - **Phản ví dụ gây sự cố:** Khi thêm điều kiện cho chiến dịch `BLACK_FRIDAY`, một câu lệnh `else` lồng sai làm vô hiệu hóa chiến dịch `VIP_MEMBER` đang chạy song song.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+
+          public class PromotionRulesOcpDemo {
+
+              record CartContext(String customerTier, long subtotal, int itemCount) {}
+
+              interface PromotionRule {
+                  String campaignCode();
+                  boolean isApplicable(CartContext ctx);
+                  long discountAmount(CartContext ctx);
+              }
+
+              static final class VipPercentageRule implements PromotionRule {
+                  @Override public String campaignCode() { return "VIP10"; }
+                  @Override public boolean isApplicable(CartContext ctx) { return "VIP".equals(ctx.customerTier()); }
+                  @Override public long discountAmount(CartContext ctx) { return Math.round(ctx.subtotal() * 0.10); }
+              }
+
+              static final class BulkOrderRule implements PromotionRule {
+                  @Override public String campaignCode() { return "BULK50K"; }
+                  @Override public boolean isApplicable(CartContext ctx) { return ctx.itemCount() >= 3 && ctx.subtotal() >= 500_000; }
+                  @Override public long discountAmount(CartContext ctx) { return 50_000L; }
+              }
+
+              static final class PricingEngine {
+                  private final List<PromotionRule> activeRules;
+
+                  PricingEngine(List<PromotionRule> activeRules) {
+                      this.activeRules = List.copyOf(activeRules);
+                  }
+
+                  public long computePayable(CartContext ctx) {
+                      long totalDiscount = 0;
+                      for (PromotionRule rule : activeRules) {
+                          if (rule.isApplicable(ctx)) {
+                              totalDiscount += rule.discountAmount(ctx);
+                          }
+                      }
+                      return Math.max(0L, ctx.subtotal() - totalDiscount);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  PricingEngine engine = new PricingEngine(List.of(new VipPercentageRule(), new BulkOrderRule()));
+                  CartContext vipBulkCart = new CartContext("VIP", 1_000_000L, 4);
+
+                  // VIP giảm 100k + Bulk giảm 50k = còn 850k
+                  long payable = engine.computePayable(vipBulkCart);
+                  if (payable != 850_000L) {
+                      throw new AssertionError("Tính giá kết hợp khuyến mãi sai: " + payable);
+                  }
+
+                  CartContext regularSmallCart = new CartContext("STANDARD", 200_000L, 1);
+                  if (engine.computePayable(regularSmallCart) != 200_000L) {
+                      throw new AssertionError("Không đủ điều kiện không được giảm");
+                  }
+                  System.out.println("[AFTER PASS] Independent PromotionRule list computed payable=" + payable);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PromotionRulesOcpDemo.java && java PromotionRulesOcpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử cấu hình mức giảm vượt quá `subtotal` để xác nhận bất biến `Math.max(0L, ...)` không bao giờ cho giá âm.
+            2. Thêm chiến dịch mới `FirstOrderRule` và kiểm thử bật/tắt chiến dịch chỉ bằng cách thêm/bớt phần tử trong `List<PromotionRule>`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một bộ xử lý ảnh có thêm từng định dạng ảnh bằng cách sửa trực tiếp vòng lặp điều phối và các câu lệnh rẽ nhánh, khiến khả năng thêm plugin của đối tác ngày càng khó; đội phát triển cần đánh giá mức độ phù hợp của hợp đồng mở rộng."
+        resolve: "Chuyển vòng lặp điều phối sang làm việc qua interface ImageCodecPlugin và nạp động danh sách plugin qua DI hoặc ServiceLoader theo định dạng tệp. Cách này cho phép đối tác viết plugin mở rộng ngoài mà không chạm vào vòng lặp điều phối cốt lõi; áp dụng cho kiến trúc cần hỗ trợ mở rộng từ bên thứ ba."
+        knowledge: "Hợp đồng mở rộng kiểu plugin là ứng dụng điển hình của OCP, biến nhân điều phối thành khung ổn định giao tiếp với các phần mở rộng thông qua abstraction công khai."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhân xử lý ảnh (`ImageProcessorCore`) tự gắn cứng danh sách codec bên trong vòng lặp bằng `switch (format)` thay vì định nghĩa một hợp đồng plugin công khai.
+          - **Phản ví dụ gây sự cố:** Khi đối tác muốn hỗ trợ định dạng ảnh chuyên dụng `.webp` hoặc `.avif` dưới dạng module riêng, họ không thể cắm vào mà buộc phải sửa mã nguồn lõi của hệ thống.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+
+          public class ImageCodecPluginOcpDemo {
+
+              record RawImage(String format, byte[] bytes) {}
+
+              // Hợp đồng Plugin công khai cho bên thứ ba
+              public interface ImageCodecPlugin {
+                  String supportedFormat();
+                  byte[] normalizeToRgba(byte[] encoded);
+              }
+
+              // Plugin tích hợp sẵn
+              static final class PngCodecPlugin implements ImageCodecPlugin {
+                  @Override public String supportedFormat() { return "PNG"; }
+                  @Override public byte[] normalizeToRgba(byte[] encoded) {
+                      return ("RGBA_FROM_PNG:" + encoded.length).getBytes();
+                  }
+              }
+
+              // Plugin của đối tác bên ngoài viết riêng mà không chạm ImageProcessorKernel
+              static final class PartnerWebpPlugin implements ImageCodecPlugin {
+                  @Override public String supportedFormat() { return "WEBP"; }
+                  @Override public byte[] normalizeToRgba(byte[] encoded) {
+                      return ("RGBA_FROM_WEBP:" + encoded.length).getBytes();
+                  }
+              }
+
+              // Nhân điều phối đóng với sửa đổi
+              static final class ImageProcessorKernel {
+                  private final Map<String, ImageCodecPlugin> plugins = new LinkedHashMap<>();
+
+                  void registerPlugin(ImageCodecPlugin plugin) {
+                      plugins.put(plugin.supportedFormat().toUpperCase(), plugin);
+                  }
+
+                  String process(RawImage img) {
+                      ImageCodecPlugin plugin = plugins.get(img.format().toUpperCase());
+                      if (plugin == null) {
+                          throw new UnsupportedOperationException("Chưa cài plugin cho định dạng: " + img.format());
+                      }
+                      return new String(plugin.normalizeToRgba(img.bytes()));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ImageProcessorKernel kernel = new ImageProcessorKernel();
+                  kernel.registerPlugin(new PngCodecPlugin());
+                  // Nạp thêm plugin đối tác lúc khởi động (hoặc qua ServiceLoader)
+                  kernel.registerPlugin(new PartnerWebpPlugin());
+
+                  String out1 = kernel.process(new RawImage("png", new byte[12]));
+                  String out2 = kernel.process(new RawImage("webp", new byte[8]));
+
+                  if (!"RGBA_FROM_PNG:12".equals(out1) || !"RGBA_FROM_WEBP:8".equals(out2)) {
+                      throw new AssertionError("Plugin xử lý sai: " + out1 + " | " + out2);
+                  }
+                  System.out.println("[AFTER PASS] Kernel processed core PNG and partner WEBP plugin: " + out2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ImageCodecPluginOcpDemo.java && java ImageCodecPluginOcpDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử xử lý định dạng `"AVIF"` khi chưa đăng ký plugin để kiểm chứng `UnsupportedOperationException` rõ ràng.
+            2. Trong dự án đa module thực tế, dùng `ServiceLoader.load(ImageCodecPlugin.class)` để nạp plugin tự động từ JAR của đối tác.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Liskov Substitution Principle (LSP) và hợp đồng kế thừa"
+    cases:
+      - index: 0
+        situation: "Trong ứng dụng quản lý tài khoản, tài khoản tiết kiệm kế thừa tài khoản thanh toán nhưng phương thức rút tiền bị từ chối hoàn toàn dù lớp cha cho phép rút khi đủ số dư; nhóm cần đánh giá hợp đồng hành vi khi thay đối tượng con cho đối tượng cha."
+        resolve: "Tách hệ thống phân cấp để cả hai cùng kế thừa hoặc triển khai khái niệm BankAccount chung (số dư, nạp tiền), còn hành vi rút tiền tự do chỉ thuộc giao diện hoặc lớp CheckingAccount/WithdrawableAccount. Áp dụng khi lớp con triệt tiêu một khả năng cốt lõi mà lớp cha cam kết."
+        knowledge: "Liskov Substitution Principle (LSP) đòi hỏi mọi đối tượng lớp con đều có thể thay thế lớp cha mà không làm sai lệch hành vi kỳ vọng; việc từ chối phương thức kế thừa là dấu hiệu mô hình kế thừa sai."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp cha `CheckingAccount` cam kết mọi tài khoản kế thừa đều rút tiền được khi `balance >= amount`. `SavingsAccount` (tài khoản tiết kiệm có kỳ hạn không cho rút tùy ý) lại kế thừa `CheckingAccount` và ném `UnsupportedOperationException` trong `withdraw()`.
+          - **Phản ví dụ gây sự cố:** Quy trình thanh toán hóa đơn tự động nhận `List<CheckingAccount>` và gọi `acc.withdraw(100_000)` khi kiểm tra thấy `acc.balance() >= 100_000`. Khi gặp `SavingsAccount` trong danh sách, chương trình sập giữa chừng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+
+          public class BankAccountLspHierarchyDemo {
+
+              // ===== BEFORE: SavingsAccount kế thừa CheckingAccount nhưng triệt tiêu withdraw() =====
+              static class LegacyCheckingAccount {
+                  protected long balance = 500_000L;
+                  void withdraw(long amount) { balance -= amount; }
+              }
+
+              static class LegacyLockedSavingsAccount extends LegacyCheckingAccount {
+                  @Override
+                  void withdraw(long amount) {
+                      throw new UnsupportedOperationException("Tài khoản tiết kiệm kỳ hạn không hỗ trợ rút tự do!");
+                  }
+              }
+
+              // ===== AFTER: Tách hợp đồng BankAccount chung và WithdrawableAccount riêng =====
+              interface BankAccount {
+                  String accountId();
+                  long balance();
+                  void deposit(long amount);
+              }
+
+              interface WithdrawableAccount extends BankAccount {
+                  void withdraw(long amount);
+              }
+
+              static final class CheckingAccount implements WithdrawableAccount {
+                  private final String id;
+                  private long balance;
+
+                  CheckingAccount(String id, long balance) { this.id = id; this.balance = balance; }
+                  @Override public String accountId() { return id; }
+                  @Override public long balance() { return balance; }
+                  @Override public void deposit(long amount) { balance += amount; }
+                  @Override public void withdraw(long amount) {
+                      if (amount <= 0 || amount > balance) throw new IllegalArgumentException("Không đủ số dư");
+                      balance -= amount;
+                  }
+              }
+
+              static final class TermSavingsAccount implements BankAccount {
+                  private final String id;
+                  private long balance;
+
+                  TermSavingsAccount(String id, long balance) { this.id = id; this.balance = balance; }
+                  @Override public String accountId() { return id; }
+                  @Override public long balance() { return balance; }
+                  @Override public void deposit(long amount) { balance += amount; }
+              }
+
+              static void runAutoDebit(List<WithdrawableAccount> accounts, long fee) {
+                  for (WithdrawableAccount acc : accounts) {
+                      if (acc.balance() >= fee) acc.withdraw(fee);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Before: truyền LegacyLockedSavingsAccount vào chỗ cần CheckingAccount -> crash
+                  boolean crashed = false;
+                  try {
+                      new LegacyLockedSavingsAccount().withdraw(100_000L);
+                  } catch (UnsupportedOperationException ex) {
+                      crashed = true;
+                  }
+                  if (!crashed) throw new AssertionError("Before phải vi phạm LSP");
+
+                  // 2. After: TermSavingsAccount không thể truyền nhầm vào runAutoDebit(); CheckingAccount chạy trơn tru
+                  CheckingAccount checking = new CheckingAccount("CHK-1", 500_000L);
+                  TermSavingsAccount savings = new TermSavingsAccount("SAV-1", 1_000_000L);
+
+                  runAutoDebit(List.of(checking), 100_000L);
+                  if (checking.balance() != 400_000L) throw new AssertionError("Checking trừ tiền sai");
+
+                  // Cả 2 vẫn thay thế đồng nhất cho BankAccount (nạp tiền & xem tổng số dư)
+                  long totalAssets = 0;
+                  for (BankAccount acc : List.of(checking, savings)) {
+                      acc.deposit(50_000L);
+                      totalAssets += acc.balance();
+                  }
+                  if (totalAssets != 1_500_000L) throw new AssertionError("Tổng tài sản sai: " + totalAssets);
+                  System.out.println("[AFTER PASS] LSP preserved across BankAccount & WithdrawableAccount.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac BankAccountLspHierarchyDemo.java && java BankAccountLspHierarchyDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `savings` vào `runAutoDebit(List.of(savings), 100_000L)` để thấy trình biên dịch Java ngăn chặn lỗi ngay tại compile-time.
+            2. Thêm `OverdraftCheckingAccount implements WithdrawableAccount` cho phép rút vượt hạn mức trong ngưỡng thấu chi, nhưng vẫn giữ hợp đồng `withdraw()` không ném `UnsupportedOperationException`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống vẽ hình sử dụng lớp hình vuông kế thừa hình chữ nhật, nhưng thay đổi riêng chiều rộng của hình vuông cũng làm chiều cao đổi khiến phép tính của mã dùng hình chữ nhật sai; nhóm cần xem xét tính thay thế trong hệ kế thừa."
+        resolve: "Không cho Hình vuông kế thừa Hình chữ nhật có khả năng thay đổi kích thước độc lập; thay vào đó tách thành hai lớp riêng cùng triển khai interface Shape (cung cấp area, perimeter) hoặc dùng đối tượng bất biến nếu chỉ đọc. Áp dụng khi ràng buộc bất biến của lớp con xung đột với phép biến đổi của lớp cha."
+        knowledge: "Quan hệ hình học trong toán học không tự động tương đương quan hệ kế thừa hướng đối tượng khi trạng thái có thể thay đổi; LSP xét tính thay thế dựa trên hành vi hợp đồng, không dựa trên tên gọi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `MutableRectangle` có hợp đồng ngầm: `setWidth(w)` chỉ thay đổi chiều rộng và giữ nguyên chiều cao (`height` bất biến trong phép gọi đó), nên sau `r.setWidth(5); r.setHeight(4);` thì `r.area()` phải bằng `20`. Khi `MutableSquare extends MutableRectangle`, để giữ bất biến `width == height`, `setHeight(4)` ghi đè luôn `width = 4`, làm `area()` trả về `16 != 20`.
+          - **Phản ví dụ gây sự cố:** Bất kỳ hàm nào nhận `MutableRectangle` để co giãn chiều rộng và chiều cao độc lập sẽ tính sai diện tích và bố cục khung hình khi đối tượng thực tế là `MutableSquare`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+
+          public class SquareRectangleLspDemo {
+
+              // ===== BEFORE: MutableSquare kế thừa MutableRectangle phá vỡ kỳ vọng hành vi =====
+              static class LegacyRectangle {
+                  protected int width, height;
+                  void setWidth(int w) { this.width = w; }
+                  void setHeight(int h) { this.height = h; }
+                  int area() { return width * height; }
+              }
+
+              static class LegacySquare extends LegacyRectangle {
+                  @Override void setWidth(int w) { this.width = w; this.height = w; }
+                  @Override void setHeight(int h) { this.width = h; this.height = h; }
+              }
+
+              static int resizeAndComputeArea(LegacyRectangle r) {
+                  r.setWidth(5);
+                  r.setHeight(4);
+                  return r.area(); // Hợp đồng Rectangle kỳ vọng 5 * 4 = 20!
+              }
+
+              // ===== AFTER: Tách thành hai kiểu độc lập cùng triển khai Shape bất biến =====
+              interface Shape {
+                  int area();
+                  int perimeter();
+              }
+
+              record ImmutableRectangle(int width, int height) implements Shape {
+                  ImmutableRectangle {
+                      if (width <= 0 || height <= 0) throw new IllegalArgumentException("Kích thước > 0");
+                  }
+                  @Override public int area() { return width * height; }
+                  @Override public int perimeter() { return 2 * (width + height); }
+              }
+
+              record ImmutableSquare(int side) implements Shape {
+                  ImmutableSquare {
+                      if (side <= 0) throw new IllegalArgumentException("Cạnh > 0");
+                  }
+                  @Override public int area() { return side * side; }
+                  @Override public int perimeter() { return 4 * side; }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Before: LegacySquare cho ra 16 thay vì 20
+                  if (resizeAndComputeArea(new LegacyRectangle()) != 20) throw new AssertionError("Rectangle sai");
+                  if (resizeAndComputeArea(new LegacySquare()) == 20) {
+                      throw new AssertionError("Before phải minh họa LegacySquare phá vỡ giả định Rectangle (16 != 20)");
+                  }
+
+                  // 2. After: Cả hai thay thế hoàn hảo cho Shape mà không có setter xung đột bất biến
+                  List<Shape> shapes = List.of(new ImmutableRectangle(5, 4), new ImmutableSquare(4));
+                  int totalArea = shapes.stream().mapToInt(Shape::area).sum();
+                  if (totalArea != 36) throw new AssertionError("Tổng diện tích sai: " + totalArea);
+                  System.out.println("[AFTER PASS] ImmutableRectangle(20) + ImmutableSquare(16) = " + totalArea);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac SquareRectangleLspDemo.java && java SquareRectangleLspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm phương thức `withWidth(int w)` trả về `ImmutableRectangle` mới (không đột biến tại chỗ) và kiểm chứng không gây mâu thuẫn với `ImmutableSquare`.
+            2. Kiểm tra truyền `side = 0` vào `ImmutableSquare` để xác nhận bất biến dương được bảo vệ ngay tại constructor.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện lưu trữ có giao diện repository cam kết lưu xong sẽ đọc lại được bản ghi, nhưng triển khai dùng cache trả null ngay sau thao tác ghi; nhóm cần đánh giá khác biệt hậu điều kiện giữa các triển khai thay thế."
+        resolve: "Cập nhật triển khai repository dùng cache theo chiến lược write-through (cập nhật cache đồng thời với ghi) hoặc đọc xuyên khi miss để bảo đảm hậu điều kiện đọc được ngay sau lưu; nếu cố ý trễ đồng bộ thì không gán vào cùng interface cam kết đọc nhất quán tức thì. Áp dụng khi có nhiều triển khai cho cùng hợp đồng lưu trữ."
+        knowledge: "LSP không chỉ áp dụng cho kế thừa lớp mà cho mọi triển khai của interface: lớp con không được làm yếu hậu điều kiện (postcondition) mà hợp đồng cha đã cam kết."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Interface `DocumentRepository` có hậu điều kiện (postcondition): *sau khi `save(doc)` trả về bình thường, gọi ngay `findById(doc.id())` phải trả về bản ghi vừa lưu*. Triển khai `BrokenCachedRepository` ghi vào DB nhưng không cập nhật cache (hoặc trả về kết quả từ cache rỗng khi miss), làm yếu hậu điều kiện thành có thể trả `null`.
+          - **Phản ví dụ gây sự cố:** Quy trình tạo đơn hàng chạy `repo.save(doc)` rồi ngay lập tức gọi `repo.findById(doc.id()).orElseThrow()`. Với `InMemoryRepository` chạy tốt, nhưng khi thay bằng `BrokenCachedRepository` thì ném `NoSuchElementException`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.Optional;
+
+          public class RepositoryPostconditionLspDemo {
+
+              record UserDoc(String id, String name) {}
+
+              // Hợp đồng cam kết hậu điều kiện: sau save(doc), findById(doc.id()) PHẢI có mặt ngay lập tức!
+              interface UserRepository {
+                  void save(UserDoc doc);
+                  Optional<UserDoc> findById(String id);
+              }
+
+              // ===== BEFORE: Cache miss trả empty ngay dù đã ghi xuống DB -> làm yếu hậu điều kiện! =====
+              static final class BrokenCacheOnlyReadRepo implements UserRepository {
+                  private final Map<String, UserDoc> db = new HashMap<>();
+                  private final Map<String, UserDoc> staleCache = new HashMap<>();
+
+                  @Override public void save(UserDoc doc) { db.put(doc.id(), doc); } // Quên cập nhật cache!
+                  @Override public Optional<UserDoc> findById(String id) {
+                      return Optional.ofNullable(staleCache.get(id)); // Không fallback DB -> trả empty sau save!
+                  }
+              }
+
+              // ===== AFTER: Write-Through + Read-Through giữ nguyên 100% hậu điều kiện của UserRepository =====
+              static final class WriteThroughCachedUserRepository implements UserRepository {
+                  private final Map<String, UserDoc> db = new HashMap<>();
+                  private final Map<String, UserDoc> cache = new HashMap<>();
+
+                  @Override
+                  public void save(UserDoc doc) {
+                      db.put(doc.id(), doc);
+                      cache.put(doc.id(), doc); // Write-through đồng bộ ngay với thao tác ghi
+                  }
+
+                  @Override
+                  public Optional<UserDoc> findById(String id) {
+                      UserDoc hit = cache.get(id);
+                      if (hit != null) return Optional.of(hit);
+                      UserDoc fromDb = db.get(id); // Read-through khi cache miss (hoặc sau eviction)
+                      if (fromDb != null) cache.put(id, fromDb);
+                      return Optional.ofNullable(fromDb);
+                  }
+              }
+
+              // Contract Test chạy cho mọi implementation để bảo đảm tuân thủ LSP
+              static void assertRepositoryContract(UserRepository repo) {
+                  UserDoc doc = new UserDoc("U-1", "Nguyen An");
+                  repo.save(doc);
+                  UserDoc loaded = repo.findById("U-1")
+                          .orElseThrow(() -> new AssertionError("Vi phạm hậu điều kiện LSP: vừa save xong nhưng findById rỗng!"));
+                  if (!"Nguyen An".equals(loaded.name())) {
+                      throw new AssertionError("Dữ liệu đọc lại không khớp");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Before: vi phạm contract test
+                  boolean violated = false;
+                  try {
+                      assertRepositoryContract(new BrokenCacheOnlyReadRepo());
+                  } catch (AssertionError expected) {
+                      violated = true;
+                  }
+                  if (!violated) throw new AssertionError("BrokenCacheOnlyReadRepo phải fail contract test");
+
+                  // 2. After: WriteThroughCachedUserRepository vượt qua cùng contract test với DB gốc
+                  assertRepositoryContract(new WriteThroughCachedUserRepository());
+                  System.out.println("[AFTER PASS] Write-through cache satisfied Repository postcondition contract.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac RepositoryPostconditionLspDemo.java && java RepositoryPostconditionLspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Xóa sạch `cache` ngay sau khi `save(doc)` để mô phỏng cache bị đầy/evicted và kiểm chứng nhánh `read-through` vẫn khôi phục được bản ghi từ `db`.
+            2. Kiểm tra trường hợp cập nhật lại `"U-1"` thành `"Nguyen Binh"` để bảo đảm `cache` không trả về giá trị cũ `"Nguyen An"`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng quản lý tài liệu có lớp tài liệu chỉ đọc kế thừa lớp tài liệu sửa được nhưng mọi lệnh cập nhật đều ném lỗi không hỗ trợ, khiến mã nghiệp vụ viết cho lớp cha thất bại; nhóm cần phân tích mức độ phù hợp của quan hệ kế thừa."
+        resolve: "Tách interface ReadOnlyDocument (chỉ có đọc/tải) và EditableDocument kế thừa hoặc bổ sung thao tác ghi, để tài liệu chỉ đọc chỉ triển khai ReadOnlyDocument. Chỉ truyền EditableDocument vào các luồng nghiệp vụ cần chỉnh sửa."
+        knowledge: "Ném lỗi không hỗ trợ ở lớp con vi phạm cả LSP lẫn ISP vì nó đánh lừa bên gọi rằng đối tượng có thể chỉnh sửa; tách hợp đồng đọc/ghi giúp phát hiện sai phạm ngay lúc biên dịch."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đặt chiều kế thừa ngược: `ReadOnlyDocument extends EditableDocument` (tài liệu chỉ đọc là một loại tài liệu sửa được?) và ghi đè `updateContent()` bằng `throw new UnsupportedOperationException()`.
+          - **Phản ví dụ gây sự cố:** Trình duyệt tài liệu cho phép mở cả file thường lẫn file PDF khóa chỉ đọc dưới dạng `List<EditableDocument>`, đến khi tính năng auto-format chạy `doc.updateContent(...)` thì ứng dụng sập trên file chỉ đọc.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+
+          public class ReadOnlyVsEditableDocumentLspDemo {
+
+              // ===== AFTER: Tách hợp đồng ReadableDocument (nền) và EditableDocument (mở rộng ghi) =====
+              interface ReadableDocument {
+                  String title();
+                  String readContent();
+              }
+
+              interface EditableDocument extends ReadableDocument {
+                  void updateContent(String newContent);
+              }
+
+              static final class PdfArchivedDocument implements ReadableDocument {
+                  private final String title;
+                  private final String content;
+
+                  PdfArchivedDocument(String title, String content) {
+                      this.title = title;
+                      this.content = content;
+                  }
+
+                  @Override public String title() { return title; }
+                  @Override public String readContent() { return content; }
+              }
+
+              static final class WorkingDraftDocument implements EditableDocument {
+                  private final String title;
+                  private String content;
+
+                  WorkingDraftDocument(String title, String content) {
+                      this.title = title;
+                      this.content = content;
+                  }
+
+                  @Override public String title() { return title; }
+                  @Override public String readContent() { return content; }
+                  @Override public void updateContent(String newContent) { this.content = newContent; }
+              }
+
+              static String renderPreview(List<ReadableDocument> docs) {
+                  return String.join(" | ", docs.stream().map(d -> d.title() + ":" + d.readContent()).toList());
+              }
+
+              static void appendFooter(List<EditableDocument> docs, String footer) {
+                  for (EditableDocument d : docs) {
+                      d.updateContent(d.readContent() + footer);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  PdfArchivedDocument archived = new PdfArchivedDocument("Contract.pdf", "LOCKED");
+                  WorkingDraftDocument draft = new WorkingDraftDocument("Draft.md", "Hello");
+
+                  // Cả 2 cùng dùng được với luồng chỉ đọc (renderPreview)
+                  String preview = renderPreview(List.of(archived, draft));
+                  if (!preview.contains("Contract.pdf:LOCKED") || !preview.contains("Draft.md:Hello")) {
+                      throw new AssertionError("Preview sai: " + preview);
+                  }
+
+                  // Luồng ghi chỉ nhận EditableDocument -> archived không thể bị truyền nhầm lúc biên dịch!
+                  appendFooter(List.of(draft), " [OK]");
+                  if (!"Hello [OK]".equals(draft.readContent())) {
+                      throw new AssertionError("Cập nhật draft sai");
+                  }
+                  System.out.println("[AFTER PASS] Read/Write segregated cleanly without UnsupportedOperationException.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ReadOnlyVsEditableDocumentLspDemo.java && java ReadOnlyVsEditableDocumentLspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `archived` vào `appendFooter(List.of(archived), ...)` trong IDE/trình biên dịch để thấy lỗi kiểu kiểm tra ngay tại compile-time.
+            2. Kiểm chứng `WorkingDraftDocument` luôn thay thế được cho `ReadableDocument` mà không có bất kỳ ngoại lệ bất ngờ nào.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ thanh toán mong các bộ xử lý trả cùng loại kết quả khi nhà cung cấp từ chối, nhưng lớp con của cổng mới ném ngoại lệ không được hợp đồng dự liệu và làm dừng toàn bộ quy trình; nhóm cần kiểm tra tính nhất quán tiền điều kiện và lỗi."
+        resolve: "Bắt ngoại lệ đặc thù của nhà cung cấp trong lớp adapter của cổng mới và ánh xạ về cùng kiểu kết quả từ chối chuẩn (hoặc phân cấp ngoại lệ đã khai báo ở hợp đồng cha). Bắt buộc áp dụng khi nhiều cổng thanh toán cùng đứng sau một interface chung."
+        knowledge: "Theo LSP, lớp con không được ném thêm loại ngoại lệ mới nằm ngoài hợp đồng của kiểu cha, tránh làm sập luồng xử lý lỗi của bên gọi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hợp đồng `PaymentGateway.charge(...)` cam kết trả về `ChargeResult` (`Approved` hoặc `Declined(reason)`). Triển khai của cổng thanh toán mới để lọt thẳng ngoại lệ đặc thù của SDK (`NewVendorDeclinedRuntimeException`) ra ngoài thay vì dịch nó về `ChargeResult.Declined`.
+          - **Phản ví dụ gây sự cố:** Bộ xử lý thanh toán hàng loạt gọi `gateway.charge(...)` và xử lý nhánh `Declined` bằng cách gửi thông báo khách hàng đổi thẻ. Khi dùng cổng mới, ngoại lệ lạ thoát ra ngoài làm sập luôn tiến trình xử lý cả lô đơn hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          public class GatewayExceptionMappingLspDemo {
+
+              sealed interface ChargeResult permits ChargeResult.Approved, ChargeResult.Declined {
+                  record Approved(String txId) implements ChargeResult {}
+                  record Declined(String reason) implements ChargeResult {}
+              }
+
+              interface PaymentGateway {
+                  ChargeResult charge(String orderId, long amount);
+              }
+
+              static class VendorSdkDeclinedException extends RuntimeException {
+                  VendorSdkDeclinedException(String msg) { super(msg); }
+              }
+
+              // ===== BEFORE: Lớp triển khai ném ngoại lệ ngoài hợp đồng ChargeResult =====
+              static final class UnmappedVendorGateway implements PaymentGateway {
+                  @Override
+                  public ChargeResult charge(String orderId, long amount) {
+                      throw new VendorSdkDeclinedException("Insufficient card limit");
+                  }
+              }
+
+              // ===== AFTER: Adapter dịch ngoại lệ đặc thù về kết quả Declined chuẩn theo hợp đồng =====
+              static final class CompliantVendorGatewayAdapter implements PaymentGateway {
+                  private final UnmappedVendorGateway sdk = new UnmappedVendorGateway();
+
+                  @Override
+                  public ChargeResult charge(String orderId, long amount) {
+                      try {
+                          return sdk.charge(orderId, amount);
+                      } catch (VendorSdkDeclinedException ex) {
+                          return new ChargeResult.Declined("VENDOR_DECLINED:" + ex.getMessage());
+                      }
+                  }
+              }
+
+              static String checkoutBatchItem(PaymentGateway gateway, String orderId, long amount) {
+                  ChargeResult res = gateway.charge(orderId, amount);
+                  return switch (res) {
+                      case ChargeResult.Approved a -> "PAID:" + a.txId();
+                      case ChargeResult.Declined d -> "RETRY_OTHER_CARD:" + d.reason();
+                  };
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Before: làm sập caller vì ném ngoại lệ ngoài hợp đồng
+                  boolean crashed = false;
+                  try {
+                      checkoutBatchItem(new UnmappedVendorGateway(), "ORD-1", 100_000L);
+                  } catch (VendorSdkDeclinedException ex) {
+                      crashed = true;
+                  }
+                  if (!crashed) throw new AssertionError("Before phải minh họa sập caller do ngoại lệ ngoài hợp đồng");
+
+                  // 2. After: CompliantVendorGatewayAdapter ánh xạ lỗi về ChargeResult.Declined đúng hợp đồng
+                  String outcome = checkoutBatchItem(new CompliantVendorGatewayAdapter(), "ORD-1", 100_000L);
+                  if (!outcome.startsWith("RETRY_OTHER_CARD:VENDOR_DECLINED:")) {
+                      throw new AssertionError("Adapter ánh xạ kết quả sai: " + outcome);
+                  }
+                  System.out.println("[AFTER PASS] Caller handled decline gracefully: " + outcome);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac GatewayExceptionMappingLspDemo.java && java GatewayExceptionMappingLspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Phân biệt rõ lỗi nghiệp vụ có thể xử lý (`CardDeclined` -> `ChargeResult.Declined`) với lỗi hạ tầng thật (`NetworkTimeout` -> dịch sang `GatewayUnavailableException` nằm trong hợp đồng).
+            2. Chạy cùng `checkoutBatchItem(...)` cho cả cổng cũ lẫn `CompliantVendorGatewayAdapter`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API xếp hạng cho phép dùng lớp bộ lọc cơ sở với mọi tập dữ liệu, nhưng bộ lọc chuyên biệt thay đổi dữ liệu đầu vào tại chỗ, khiến client dùng chung một danh sách nhận kết quả khác; nhóm cần đánh giá tác động phụ khi thay thế kiểu con."
+        resolve: "Sửa bộ lọc chuyên biệt để trả về bản sao danh sách mới đã lọc thay vì chỉnh sửa tại chỗ danh sách đầu vào, giữ nguyên tính không tác dụng phụ giống lớp bộ lọc cơ sở. Áp dụng khi hợp đồng gốc không cho phép thay đổi tham số truyền vào."
+        knowledge: "Biến đổi tham số đầu vào trái với kỳ vọng bất biến của lớp cha là một vi phạm ngầm về LSP (side-effect violation), tạo lỗi khó truy vết cho các client chia sẻ tham chiếu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp cơ sở `ItemFilter.filter(List<String> items)` cam kết không làm biến đổi danh sách đầu vào (pure function). Một lớp con `InPlaceTopFilter` lại gọi `items.removeIf(...)` trực tiếp trên danh sách truyền vào để tiết kiệm bộ nhớ.
+          - **Phản ví dụ gây sự cố:** Hai màn hình cùng truyền danh sách `allItems` dùng chung vào các bộ lọc khác nhau. Khi chạy `InPlaceTopFilter` trước, danh sách `allItems` bị xóa mất phần tử khiến màn hình thứ hai hiển thị thiếu dữ liệu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class PureFilterSideEffectLspDemo {
+
+              interface RankingFilter {
+                  List<Integer> filter(List<Integer> scores);
+              }
+
+              // ===== BEFORE: Sửa trực tiếp tham số đầu vào (vi phạm side-effect LSP) =====
+              static final class MutatingInPlaceFilter implements RankingFilter {
+                  @Override
+                  public List<Integer> filter(List<Integer> scores) {
+                      scores.removeIf(s -> s < 50); // Phá hỏng danh sách của caller!
+                      return scores;
+                  }
+              }
+
+              // ===== AFTER: Trả danh sách mới bất biến, bảo toàn nguyên vẹn đầu vào =====
+              static final class PureThresholdFilter implements RankingFilter {
+                  private final int minScore;
+                  PureThresholdFilter(int minScore) { this.minScore = minScore; }
+
+                  @Override
+                  public List<Integer> filter(List<Integer> scores) {
+                      return scores.stream().filter(s -> s >= minScore).toList();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Before: danh sách dùng chung bị đột biến ngoài ý muốn
+                  List<Integer> sharedBad = new ArrayList<>(List.of(20, 60, 80));
+                  new MutatingInPlaceFilter().filter(sharedBad);
+                  if (sharedBad.size() != 2) {
+                      throw new AssertionError("Before phải minh họa đột biến tại chỗ");
+                  }
+
+                  // 2. After: PureThresholdFilter giữ nguyên danh sách đầu vào (và chạy được cả với List.of bất biến!)
+                  List<Integer> sharedImmutable = List.of(20, 60, 80);
+                  RankingFilter filter = new PureThresholdFilter(50);
+                  List<Integer> passed = filter.filter(sharedImmutable);
+
+                  if (sharedImmutable.size() != 3 || !List.of(60, 80).equals(passed)) {
+                      throw new AssertionError("Pure filter sai hoặc làm biến đổi đầu vào");
+                  }
+                  System.out.println("[AFTER PASS] Input preserved=" + sharedImmutable + ", Filtered=" + passed);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PureFilterSideEffectLspDemo.java && java PureFilterSideEffectLspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `List.of(20, 60, 80)` vào `MutatingInPlaceFilter` để thấy nó ném `UnsupportedOperationException`, chứng minh nó thậm chí không hoạt động được với mọi `List` hợp lệ theo hợp đồng!
+            2. Viết kiểm thử bất biến: `List<Integer> snapshot = List.copyOf(input); filter.filter(input); assert input.equals(snapshot);`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong hệ thống vận chuyển, phương thức ước tính thời gian giao của lớp cha được tài liệu là luôn trả giá trị không âm, nhưng một triển khai trả số âm khi mất dữ liệu vị trí, khiến các màn hình tiêu thụ bị hỏng; nhóm cần đánh giá ràng buộc đầu ra."
+        resolve: "Bảo đảm triển khai khi mất dữ liệu vị trí trả về giá trị ước lượng mặc định không âm hoặc biểu diễn trạng thái không xác định rõ ràng (như Optional/Result) nếu hợp đồng cha cho phép, thay vì dùng số âm làm cờ lỗi ngầm. Áp dụng cho mọi triển khai có ràng buộc miền giá trị đầu ra."
+        knowledge: "LSP yêu cầu duy trì bất biến và ràng buộc miền giá trị đầu ra (postcondition invariant) trên mọi lớp con; dùng giá trị đặc biệt ngoài miền hợp lệ làm gãy giả định của màn hình tiêu thụ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hợp đồng `EtaEstimator.estimateMinutes(...)` cam kết trả về số nguyên không âm (`>= 0`). Triển khai `GpsEtaEstimator` khi mất tín hiệu GPS lại trả về `-1` làm mã lỗi ngầm (*magic sentinel value*).
+          - **Phản ví dụ gây sự cố:** Màn hình theo dõi đơn lấy `LocalDateTime.now().plusMinutes(eta)` hoặc vẽ thanh tiến độ theo công thức `100 / Math.max(..., eta)`. Khi nhận `-1`, thanh tiến độ hiển thị `"Giao hàng cách đây 1 phút"` hoặc lỗi tính toán giao diện.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.OptionalInt;
+
+          public class NonNegativeEtaPostconditionLspDemo {
+
+              // Cách 1: Hợp đồng cam kết luôn >= 0 -> mọi triển khai phải giữ đúng miền [0..MAX]
+              interface StrictNonNegativeEtaEstimator {
+                  int estimateMinutes(boolean gpsSignalAvailable, double distanceKm);
+              }
+
+              static final class ResilientGpsEtaEstimator implements StrictNonNegativeEtaEstimator {
+                  private final int defaultFallbackMinutes;
+
+                  ResilientGpsEtaEstimator(int defaultFallbackMinutes) {
+                      if (defaultFallbackMinutes < 0) throw new IllegalArgumentException("Fallback >= 0");
+                      this.defaultFallbackMinutes = defaultFallbackMinutes;
+                  }
+
+                  @Override
+                  public int estimateMinutes(boolean gpsSignalAvailable, double distanceKm) {
+                      if (!gpsSignalAvailable) {
+                          return defaultFallbackMinutes; // Giữ chặt hậu điều kiện không âm!
+                      }
+                      return Math.max(1, (int) Math.ceil(distanceKm * 2.5));
+                  }
+              }
+
+              // Cách 2: Nếu caller cần phân biệt "không ước lượng được", thể hiện tường minh bằng OptionalInt trên hợp đồng!
+              interface ExplicitOptionalEtaEstimator {
+                  OptionalInt tryEstimateMinutes(boolean gpsSignalAvailable, double distanceKm);
+              }
+
+              public static void main(String[] args) {
+                  StrictNonNegativeEtaEstimator estimator = new ResilientGpsEtaEstimator(45);
+
+                  int etaWithGps = estimator.estimateMinutes(true, 6.0);
+                  int etaNoGps = estimator.estimateMinutes(false, 6.0);
+
+                  if (etaWithGps < 0 || etaNoGps < 0) {
+                      throw new AssertionError("Vi phạm ràng buộc đầu ra không âm!");
+                  }
+                  if (etaWithGps != 15 || etaNoGps != 45) {
+                      throw new AssertionError("Giá trị ETA sai: gps=" + etaWithGps + ", noGps=" + etaNoGps);
+                  }
+
+                  ExplicitOptionalEtaEstimator optionalEstimator = (gps, km) ->
+                          gps ? OptionalInt.of((int) Math.ceil(km * 2.5)) : OptionalInt.empty();
+                  if (optionalEstimator.tryEstimateMinutes(false, 6.0).isPresent()) {
+                      throw new AssertionError("Mất GPS phải trả OptionalInt.empty()");
+                  }
+                  System.out.println("[AFTER PASS] Non-negative invariant upheld: etaNoGps=" + etaNoGps);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac NonNegativeEtaPostconditionLspDemo.java && java NonNegativeEtaPostconditionLspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `distanceKm = 0.0` khi `gpsSignalAvailable = true` để kiểm tra giá trị trả về luôn `>= 0`.
+            2. Đánh giá giữa trả giá trị mặc định (`45` phút) hay dùng `OptionalInt.empty()`: nếu giao diện cần hiện `"Đang cập nhật"` thay vì con số giả định, hãy chọn `OptionalInt`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Interface Segregation Principle (ISP) và giao diện theo nhu cầu client"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng quản lý máy in dùng một interface có in, quét và fax cho mọi thiết bị, nhưng máy in đơn năng phải cung cấp các phương thức ném lỗi không hỗ trợ; nhóm cần xem xét sự phù hợp của hợp đồng với những client thực sự sử dụng."
+        resolve: "Tách interface lớn thành Printer, Scanner và FaxMachine để máy in đơn năng chỉ triển khai Printer, còn thiết bị đa năng triển khai cả ba interface cần thiết. Áp dụng khi các thiết bị triển khai khác nhau về tập năng lực phần cứng."
+        knowledge: "Interface Segregation Principle (ISP) ngăn việc tạo giao diện béo (fat interface) ép lớp cài đặt phải cung cấp phương thức rỗng hoặc ném lỗi không hỗ trợ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một fat interface `SmartOfficeDevice` gom chung `print()`, `scan()`, `fax()`. Máy in laser đơn năng `SimpleLaserPrinter` buộc phải khai báo cài đặt cả `scan()` và `fax()` bằng cách ném `UnsupportedOperationException`.
+          - **Phản ví dụ gây sự cố:** Trình điều phối văn phòng nhận `List<SmartOfficeDevice>` và cho phép người dùng gọi `scan()` trên máy in đơn năng, gây lỗi runtime bất ngờ thay vì kiểm tra được ngay lúc biên dịch.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+
+          public class PrinterCapabilitiesIspDemo {
+
+              // ===== BEFORE: Fat interface ép máy in đơn năng phải cài scan() và fax() =====
+              interface LegacyMachine {
+                  String print(String doc);
+                  String scan();
+                  void fax(String number, String doc);
+              }
+
+              static final class LegacyBasicPrinter implements LegacyMachine {
+                  @Override public String print(String doc) { return "PRINTED:" + doc; }
+                  @Override public String scan() { throw new UnsupportedOperationException("No scanner!"); }
+                  @Override public void fax(String n, String d) { throw new UnsupportedOperationException("No fax!"); }
+              }
+
+              // ===== AFTER: Tách giao diện hẹp theo từng năng lực phần cứng =====
+              interface Printer { String print(String doc); }
+              interface Scanner { String scan(); }
+              interface FaxMachine { void fax(String number, String doc); }
+
+              static final class SimpleLaserPrinter implements Printer {
+                  @Override public String print(String doc) { return "LASER:" + doc; }
+              }
+
+              static final class MultiFunctionOfficeDevice implements Printer, Scanner, FaxMachine {
+                  @Override public String print(String doc) { return "MFP_PRINT:" + doc; }
+                  @Override public String scan() { return "MFP_SCANNED_IMAGE"; }
+                  @Override public void fax(String number, String doc) { /* gửi fax */ }
+              }
+
+              static List<String> printBatch(List<Printer> printers, String doc) {
+                  return printers.stream().map(p -> p.print(doc)).toList();
+              }
+
+              static String runScanJob(Scanner scanner) {
+                  return scanner.scan(); // Chỉ thiết bị có Scanner mới truyền vào đây được!
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Before: LegacyBasicPrinter sập khi bị gọi scan()
+                  boolean failed = false;
+                  try {
+                      new LegacyBasicPrinter().scan();
+                  } catch (UnsupportedOperationException expected) {
+                      failed = true;
+                  }
+                  if (!failed) throw new AssertionError("Before phải minh họa UnsupportedOperationException");
+
+                  // 2. After: SimpleLaserPrinter chỉ triển khai Printer; MultiFunctionOfficeDevice triển khai cả 3
+                  SimpleLaserPrinter basic = new SimpleLaserPrinter();
+                  MultiFunctionOfficeDevice mfp = new MultiFunctionOfficeDevice();
+
+                  List<String> printed = printBatch(List.of(basic, mfp), "Invoice.pdf");
+                  String scanned = runScanJob(mfp);
+
+                  if (printed.size() != 2 || !"MFP_SCANNED_IMAGE".equals(scanned)) {
+                      throw new AssertionError("Thực thi thiết bị theo ISP sai");
+                  }
+                  System.out.println("[AFTER PASS] Printed=" + printed + ", Scanned=" + scanned);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PrinterCapabilitiesIspDemo.java && java PrinterCapabilitiesIspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `basic` vào `runScanJob(basic)` để thấy trình biên dịch từ chối ngay lúc biên dịch.
+            2. Thêm thiết bị `PrintAndScanDevice implements Printer, Scanner` (không có fax) mà không cần tạo interface kết hợp rườm rà.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ báo cáo chỉ cần đọc dữ liệu nhưng phải phụ thuộc một interface repository chứa cả xóa dữ liệu, thay đổi schema và quản trị transaction; đội kiểm thử gặp khó khi tạo đối tượng giả, khiến nhóm cần đánh giá phạm vi phụ thuộc của client."
+        resolve: "Tách một interface ReadOnlyReportRepository chỉ chứa các truy vấn đọc để tiêm vào dịch vụ báo cáo, tách biệt khỏi các hợp đồng ghi, xóa hay quản trị schema. Giúp bài kiểm thử của dịch vụ báo cáo chỉ cần giả lập vài phương thức đọc đơn giản."
+        knowledge: "ISP hướng thiết kế giao diện theo góc nhìn của client tiêu thụ (role interface): client không nên bị ép phụ thuộc vào những phương thức nó không dùng tới."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** `ReportService` chỉ cần đúng 1 truy vấn đọc `findMonthlyTotals(...)`, nhưng constructor lại đòi nhận `FatDatabaseRepository` có tới 10 phương thức quản trị (`deleteAll()`, `dropIndex()`, `migrateSchema()`, `beginTx()`...).
+          - **Phản ví dụ gây sự cố:** Khi viết unit test cho `ReportService`, lập trình viên phải viết một stub dài hàng chục dòng rỗng cho các hàm `deleteAll()`, `migrateSchema()` không bao giờ được gọi, và cứ mỗi lần thêm một hàm quản trị vào `FatDatabaseRepository` là test báo cáo bị hỏng biên dịch.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class ReadOnlyRepositoryIspDemo {
+
+              // Role interface hẹp dành riêng cho client đọc báo cáo
+              interface ReadOnlyReportRepository {
+                  Map<String, Long> findMonthlyRevenue(int year);
+              }
+
+              // Interface quản trị/ghi tách biệt hoàn toàn
+              interface AdminRepositoryOperations {
+                  void deleteById(String id);
+                  void runSchemaMigration(String sql);
+              }
+
+              // Hạ tầng DB thật có thể cài đặt cả hai, nhưng ReportService chỉ biết ReadOnlyReportRepository!
+              static final class PostgresOrderRepository implements ReadOnlyReportRepository, AdminRepositoryOperations {
+                  @Override public Map<String, Long> findMonthlyRevenue(int year) {
+                      return Map.of("2026-10", 100_000_000L, "2026-11", 150_000_000L);
+                  }
+                  @Override public void deleteById(String id) {}
+                  @Override public void runSchemaMigration(String sql) {}
+              }
+
+              static final class AnnualReportService {
+                  private final ReadOnlyReportRepository repo;
+
+                  AnnualReportService(ReadOnlyReportRepository repo) {
+                      this.repo = Objects.requireNonNull(repo);
+                  }
+
+                  public long totalYearlyRevenue(int year) {
+                      return repo.findMonthlyRevenue(year).values().stream().mapToLong(Long::longValue).sum();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Test cực gọn bằng 1 lambda duy nhất nhờ Role Interface đúng chuẩn ISP!
+                  ReadOnlyReportRepository fakeReadRepo = year -> Map.of("M1", 40_000L, "M2", 60_000L);
+                  AnnualReportService testedService = new AnnualReportService(fakeReadRepo);
+
+                  if (testedService.totalYearlyRevenue(2026) != 100_000L) {
+                      throw new AssertionError("Tính tổng doanh thu năm sai");
+                  }
+
+                  // Production dùng PostgresOrderRepository qua cùng interface ReadOnlyReportRepository
+                  AnnualReportService prodService = new AnnualReportService(new PostgresOrderRepository());
+                  if (prodService.totalYearlyRevenue(2026) != 250_000_000L) {
+                      throw new AssertionError("Prod repo sai");
+                  }
+                  System.out.println("[AFTER PASS] ReportService cleanly isolated from admin/write repository methods.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ReadOnlyRepositoryIspDemo.java && java ReadOnlyRepositoryIspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm một phương thức mới `truncateAuditLog()` vào `AdminRepositoryOperations` và xác nhận `AnnualReportService` cùng bài test `fakeReadRepo` không cần sửa hay biên dịch lại.
+            2. Đảm bảo `ReadOnlyReportRepository` cũng tự động ngăn việc `ReportService` vô tình gọi lệnh `deleteById` từ tầng báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống thông báo định nghĩa cùng hợp đồng cho email, SMS và push với thao tác đính kèm tệp bắt buộc, nhưng SMS không có chức năng đó nên thường thất bại ở runtime; nhóm cần phân tích những năng lực không đồng nhất giữa các kênh."
+        resolve: "Đưa khả năng gửi tin cơ bản vào interface MessageChannel và tách thao tác đính kèm tệp sang interface mở rộng AttachmentCapableChannel chỉ dành cho email hoặc kênh hỗ trợ tệp. Khi gọi tính năng đính kèm, hệ thống chỉ chấp nhận các kênh có năng lực tương ứng."
+        knowledge: "Tách giao diện theo năng lực thực tế giúp loại bỏ lỗi runtime do không đồng nhất tính năng và chuyển kiểm tra khả năng về thời điểm biên dịch."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Giao diện chung `NotificationChannel` ép mọi kênh (`Email`, `SMS`, `Push`) phải cài đặt `send(to, text, byte[] attachment)`. Vì SMS truyền thống chỉ gửi văn bản, `SmsChannel` ném ngoại lệ khi `attachment != null` hoặc âm thầm bỏ qua tệp đính kèm.
+          - **Phản ví dụ gây sự cố:** Dịch vụ gửi hóa đơn đính kèm PDF cho phép người dùng chọn kênh nhận là SMS. Ứng dụng gọi `smsChannel.send(phone, "Hoa don", pdfBytes)` và sập ngay tại runtime vì SMS không hỗ trợ đính kèm tệp.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class NotificationChannelCapabilityIspDemo {
+
+              interface MessageChannel {
+                  void sendText(String recipient, String message);
+              }
+
+              interface AttachmentCapableChannel extends MessageChannel {
+                  void sendWithAttachment(String recipient, String message, String filename, byte[] fileBytes);
+              }
+
+              static final class SmsChannel implements MessageChannel {
+                  final List<String> sent = new ArrayList<>();
+                  @Override public void sendText(String recipient, String message) {
+                      sent.add("SMS->" + recipient + ":" + message);
+                  }
+              }
+
+              static final class EmailChannel implements AttachmentCapableChannel {
+                  final List<String> sent = new ArrayList<>();
+                  @Override public void sendText(String recipient, String message) {
+                      sent.add("EMAIL->" + recipient + ":" + message);
+                  }
+                  @Override public void sendWithAttachment(String recipient, String message, String filename, byte[] fileBytes) {
+                      sent.add("EMAIL_ATTACH->" + recipient + ":" + filename + "(" + fileBytes.length + "B)");
+                  }
+              }
+
+              static void sendAlert(MessageChannel channel, String to, String text) {
+                  channel.sendText(to, text); // Cả SMS và Email đều dùng được
+              }
+
+              static void sendInvoicePdf(AttachmentCapableChannel channel, String to, String file, byte[] pdf) {
+                  // Chỉ chấp nhận kênh hỗ trợ đính kèm ngay ở compile-time!
+                  channel.sendWithAttachment(to, "Hoa don cua ban", file, pdf);
+              }
+
+              public static void main(String[] args) {
+                  SmsChannel sms = new SmsChannel();
+                  EmailChannel email = new EmailChannel();
+
+                  sendAlert(sms, "+84901", "Ma OTP: 1234");
+                  sendAlert(email, "a@b.com", "Chao mung");
+                  sendInvoicePdf(email, "a@b.com", "inv.pdf", new byte[]{1, 2, 3});
+
+                  if (sms.sent.size() != 1 || email.sent.size() != 2) {
+                      throw new AssertionError("Gửi thông báo sai số lượng");
+                  }
+                  System.out.println("[AFTER PASS] SMS=" + sms.sent + " | Email=" + email.sent);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac NotificationChannelCapabilityIspDemo.java && java NotificationChannelCapabilityIspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `sms` vào `sendInvoicePdf(sms, ...)` để xác nhận lỗi bị chặn ngay khi biên dịch thay vì sập lúc chạy.
+            2. Thêm `SlackChannel implements AttachmentCapableChannel` và dùng ngay được trong cả `sendAlert` lẫn `sendInvoicePdf`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng thanh toán yêu cầu mọi nhà cung cấp triển khai tạo giao dịch, hoàn tiền, chia nhỏ thanh toán và phát hành hóa đơn, dù một số đối tác chỉ hỗ trợ thu tiền; đội phát triển cần đánh giá trách nhiệm mà giao diện đang áp đặt cho từng triển khai."
+        resolve: "Chia hợp đồng cổng thanh toán thành các interface nhỏ theo năng lực như PaymentCapture, RefundableGateway, SplitPaymentSupport và InvoiceIssuer; điều phối thanh toán chỉ đòi hỏi interface tương ứng với tính năng đang bật cho đối tác đó. Áp dụng khi tích hợp nhiều cổng thanh toán có mức hỗ trợ khác nhau."
+        knowledge: "Áp dụng ISP trong tích hợp đối tác phản ánh trung thực ma trận năng lực từng nhà cung cấp, tránh ép viết mã giả gây hiểu nhầm khả năng hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một interface `UniversalPaymentGateway` ép mọi cổng thanh toán (từ ví nhỏ chỉ hỗ trợ QR thu tiền tới cổng lớn hỗ trợ split payment và xuất hóa đơn) phải triển khai cả 4 nhóm phương thức. Các đối tác chỉ hỗ trợ thu tiền phải viết stub rỗng hoặc ném lỗi cho `refund`, `splitPay`, `issueInvoice`.
+          - **Phản ví dụ gây sự cố:** Tính năng sàn thương mại điện tử cần chia tiền cho nhiều người bán (`splitPay`), chọn nhầm đối tác QR thu tiền đơn giản vì nó cũng `implements UniversalPaymentGateway`, dẫn đến thất bại khi chạy thật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          public class PaymentCapabilityMatrixIspDemo {
+
+              interface PaymentCapture {
+                  String capture(String orderId, long amount);
+              }
+
+              interface RefundableGateway {
+                  String refund(String txId, long amount);
+              }
+
+              interface SplitPaymentSupport {
+                  String splitPay(String orderId, long sellerShare, long platformFee);
+              }
+
+              // Đối tác QR nội địa: chỉ hỗ trợ thu tiền (Capture)
+              static final class SimpleQrGateway implements PaymentCapture {
+                  @Override public String capture(String orderId, long amount) {
+                      return "QR_CAPTURED:" + orderId + ":" + amount;
+                  }
+              }
+
+              // Đối tác doanh nghiệp đầy đủ năng lực
+              static final class EnterpriseCardGateway implements PaymentCapture, RefundableGateway, SplitPaymentSupport {
+                  @Override public String capture(String orderId, long amount) { return "CARD_CAPTURED:" + orderId; }
+                  @Override public String refund(String txId, long amount) { return "CARD_REFUNDED:" + txId + ":" + amount; }
+                  @Override public String splitPay(String orderId, long sellerShare, long platformFee) {
+                      return "SPLIT:" + orderId + ":seller=" + sellerShare + ",fee=" + platformFee;
+                  }
+              }
+
+              static final class MarketplaceSplitCoordinator {
+                  // Yêu cầu đúng năng lực SplitPaymentSupport — SimpleQrGateway không thể bị cấu hình nhầm!
+                  String settleMarketplaceOrder(SplitPaymentSupport gateway, String orderId, long seller, long fee) {
+                      return gateway.splitPay(orderId, seller, fee);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  SimpleQrGateway qr = new SimpleQrGateway();
+                  EnterpriseCardGateway enterprise = new EnterpriseCardGateway();
+
+                  String qrCap = qr.capture("ORD-1", 100_000);
+                  String splitRes = new MarketplaceSplitCoordinator().settleMarketplaceOrder(enterprise, "ORD-2", 90_000, 10_000);
+
+                  if (!qrCap.startsWith("QR_CAPTURED:") || !splitRes.startsWith("SPLIT:ORD-2")) {
+                      throw new AssertionError("Thực thi năng lực cổng thanh toán sai");
+                  }
+                  System.out.println("[AFTER PASS] Capability matrix enforced at compile-time: " + splitRes);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PaymentCapabilityMatrixIspDemo.java && java PaymentCapabilityMatrixIspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Viết `RefundCoordinator` chỉ nhận `RefundableGateway` và kiểm chứng `qr` không thể truyền vào đó.
+            2. Khi cần tra cứu động theo `gatewayId` tại runtime, thiết kế một `GatewayRegistry` trả về `Optional<RefundableGateway>` thay vì ép kiểu mù.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong nền tảng giám sát, dashboard chỉ đọc trạng thái job nhưng phải sử dụng một interface lớn bao gồm tạo, xóa và thay đổi lịch chạy, khiến một thay đổi hành vi quản trị làm tăng phạm vi ảnh hưởng tới client đọc; nhóm cần xem xét hợp đồng theo nhu cầu tiêu thụ."
+        resolve: "Cung cấp interface JobStatusReader riêng cho dashboard và tách JobSchedulerAdmin cho luồng quản trị tạo, xóa và đổi lịch. Khi logic quản trị thay đổi chữ ký, dashboard không phải biên dịch lại hoặc sửa mã kiểm thử."
+        knowledge: "ISP giúp thu hẹp bề mặt phụ thuộc giữa bên đọc và bên ghi (CQRS ở mức giao diện), giảm bán kính ảnh hưởng khi các thao tác quản trị tiến hóa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Dashboard giám sát chỉ cần phương thức `getJobStatus(jobId)` nhưng lại import và mock toàn bộ interface `JobSchedulerService` (chứa `createJob(CronSpec)`, `deleteJob(...)`, `pauseCluster(...)`).
+          - **Phản ví dụ gây sự cố:** Khi đội quản trị thêm tham số `PriorityPolicy` vào hàm `createJob(...)` hoặc thay đổi kiểu trả về của lệnh quản trị, toàn bộ các bài test và module của Dashboard đọc trạng thái bị hỏng biên dịch dù dashboard không hề tạo hay xóa job.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class JobDashboardReaderIspDemo {
+
+              // Tách hợp đồng Đọc và Quản trị (ISP + Interface-level CQRS)
+              interface JobStatusReader {
+                  String statusOf(String jobId);
+              }
+
+              interface JobSchedulerAdmin {
+                  void scheduleJob(String jobId, String cron, int priority);
+                  void deleteJob(String jobId);
+              }
+
+              static final class InMemoryJobScheduler implements JobStatusReader, JobSchedulerAdmin {
+                  private final Map<String, String> jobStates = new HashMap<>();
+
+                  @Override
+                  public void scheduleJob(String jobId, String cron, int priority) {
+                      jobStates.put(jobId, "SCHEDULED(" + cron + ",p=" + priority + ")");
+                  }
+
+                  @Override
+                  public void deleteJob(String jobId) {
+                      jobStates.remove(jobId);
+                  }
+
+                  @Override
+                  public String statusOf(String jobId) {
+                      return jobStates.getOrDefault(jobId, "NOT_FOUND");
+                  }
+              }
+
+              static final class MonitoringDashboard {
+                  private final JobStatusReader reader;
+
+                  MonitoringDashboard(JobStatusReader reader) {
+                      this.reader = Objects.requireNonNull(reader);
+                  }
+
+                  String renderStatusBadge(String jobId) {
+                      return "[JOB " + jobId + "] -> " + reader.statusOf(jobId);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  InMemoryJobScheduler engine = new InMemoryJobScheduler();
+                  engine.scheduleJob("DAILY_BACKUP", "0 2 * * *", 1);
+
+                  MonitoringDashboard dashboard = new MonitoringDashboard(engine);
+                  String badge = dashboard.renderStatusBadge("DAILY_BACKUP");
+                  if (!badge.contains("SCHEDULED(0 2 * * *,p=1)")) {
+                      throw new AssertionError("Dashboard đọc sai trạng thái job: " + badge);
+                  }
+
+                  // Test dashboard độc lập chỉ cần 1 lambda cho JobStatusReader
+                  MonitoringDashboard mockDash = new MonitoringDashboard(id -> "RUNNING");
+                  if (!"[JOB X] -> RUNNING".equals(mockDash.renderStatusBadge("X"))) {
+                      throw new AssertionError("Mock dashboard sai");
+                  }
+                  System.out.println("[AFTER PASS] Dashboard depends only on JobStatusReader: " + badge);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac JobDashboardReaderIspDemo.java && java JobDashboardReaderIspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thêm tham số `String timezone` vào `JobSchedulerAdmin.scheduleJob(...)` và xác nhận `MonitoringDashboard` cùng test `mockDash` vẫn biên dịch và chạy bình thường mà không cần sửa.
+            2. Bổ sung `Map<String, String> listAllStatuses()` vào `JobStatusReader` cho màn hình tổng quan nhiều job.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng quản lý nhân sự có interface dịch vụ chung cho tuyển dụng, tính lương và chấm công, khiến màn hình nghỉ phép phải khai báo giả các phương thức không sử dụng khi kiểm thử; nhóm cần phân tích độ rộng của giao diện và phạm vi phụ thuộc."
+        resolve: "Tách interface nhân sự chung thành các giao diện dịch vụ theo phân hệ nghiệp vụ như RecruitmentService, PayrollService và LeaveAttendanceService để màn hình nghỉ phép chỉ phụ thuộc vào LeaveAttendanceService. Áp dụng khi kiểm thử hoặc lớp tiêu thụ phải khai báo phụ thuộc dư thừa."
+        knowledge: "Giao diện hẹp theo miền nghiệp vụ làm rõ ranh giới phụ thuộc của từng màn hình, giúp mã nguồn sạch hơn và đơn giản hóa việc thiết lập mock trong kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Một interface nhân sự khổng lồ `HrFacadeService` chứa 15 phương thức trải dài từ `createJobPosting()`, `runMonthlyPayroll()`, đến `requestLeave()`. Màn hình xin nghỉ phép (`LeaveScreen`) chỉ dùng đúng `requestLeave(...)` và `remainingLeaveDays(...)`, nhưng lại buộc phải nhận `HrFacadeService`.
+          - **Phản ví dụ gây sự cố:** Khi kiểm thử màn hình nghỉ phép, lập trình viên phải viết hoặc cấu hình mock cho hàng loạt phương thức tuyển dụng và tính lương không hề liên quan, làm test dài dòng và dễ gãy mỗi khi phân hệ tính lương thay đổi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.Objects;
+
+          public class HrSubdomainServicesIspDemo {
+
+              // Tách interface hẹp theo từng phân hệ nghiệp vụ HR
+              interface RecruitmentService {
+                  String openPosition(String title);
+              }
+
+              interface PayrollService {
+                  long calculateNetPay(String empId);
+              }
+
+              interface LeaveAttendanceService {
+                  int remainingLeaveDays(String empId);
+                  boolean requestLeave(String empId, int days);
+              }
+
+              static final class LeaveScreenController {
+                  private final LeaveAttendanceService leaveService;
+
+                  LeaveScreenController(LeaveAttendanceService leaveService) {
+                      this.leaveService = Objects.requireNonNull(leaveService);
+                  }
+
+                  String submitLeaveRequest(String empId, int days) {
+                      if (days <= 0) return "INVALID_DAYS";
+                      if (leaveService.remainingLeaveDays(empId) < days) {
+                          return "REJECTED_INSUFFICIENT_LEAVE";
+                      }
+                      return leaveService.requestLeave(empId, days) ? "APPROVED" : "FAILED";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Kiểm thử LeaveScreenController cực gọn: chỉ cần fake LeaveAttendanceService!
+                  LeaveAttendanceService fakeLeave = new LeaveAttendanceService() {
+                      private int left = 5;
+                      @Override public int remainingLeaveDays(String empId) { return left; }
+                      @Override public boolean requestLeave(String empId, int days) { left -= days; return true; }
+                  };
+
+                  LeaveScreenController controller = new LeaveScreenController(fakeLeave);
+                  if (!"APPROVED".equals(controller.submitLeaveRequest("NV-10", 3))) {
+                      throw new AssertionError("Xin nghỉ 3 ngày khi còn 5 phải APPROVED");
+                  }
+                  if (!"REJECTED_INSUFFICIENT_LEAVE".equals(controller.submitLeaveRequest("NV-10", 4))) {
+                      throw new AssertionError("Xin nghỉ 4 ngày khi chỉ còn 2 phải bị từ chối");
+                  }
+                  System.out.println("[AFTER PASS] LeaveScreenController tested cleanly with narrow LeaveAttendanceService.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac HrSubdomainServicesIspDemo.java && java HrSubdomainServicesIspDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `days = 0` để kiểm tra nhánh bảo vệ `"INVALID_DAYS"` không gọi xuống `leaveService`.
+            2. Nếu một lớp `MonolithicHrBackend` vẫn cài đặt tạm cả 3 interface `RecruitmentService, PayrollService, LeaveAttendanceService` trong giai đoạn chuyển đổi, kiểm chứng `LeaveScreenController` vẫn chỉ nhìn thấy đúng 2 hàm của `LeaveAttendanceService`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Dependency Inversion Principle (DIP) và đánh giá trade-off khi áp dụng SOLID"
+    cases:
+      - index: 0
+        situation: "Lớp nghiệp vụ tính phí vận chuyển trực tiếp tạo đối tượng kết nối database cụ thể, khi chuyển dữ liệu sang dịch vụ từ xa nhóm phải sửa cả thuật toán tính phí; kiến trúc sư cần đánh giá hướng phụ thuộc giữa chính sách cao cấp và công cụ truy xuất."
+        resolve: "Định nghĩa interface ShippingRateSource hoặc Repository do module tính phí sở hữu để thuật toán chỉ đọc dữ liệu qua abstraction này, còn lớp kết nối DB hoặc client dịch vụ từ xa chỉ là hai triển khai ở tầng hạ tầng. Áp dụng khi nguồn dữ liệu có thể chuyển đổi giữa lưu trữ cục bộ và API ngoài."
+        knowledge: "Dependency Inversion Principle (DIP) yêu cầu module cấp cao (chính sách tính phí) không phụ thuộc vào module cấp thấp (kết nối DB); cả hai phải phụ thuộc vào abstraction do tầng cao định nghĩa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp chính sách cấp cao `ShippingFeeCalculator` tự `new MySqlRateClient(...)` bên trong hàm tính phí. Điều này làm chiều phụ thuộc đi từ `High-Level Policy -> Low-Level Concrete DB`.
+          - **Phản ví dụ gây sự cố:** Khi bảng giá cước được chuyển sang microservice từ xa qua HTTP, lập trình viên phải mở `ShippingFeeCalculator` ra sửa trực tiếp logic gọi dữ liệu, có nguy cơ làm sai công thức tính phí theo trọng lượng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class ShippingRateDipDemo {
+
+              // Abstraction do tầng chính sách cấp cao sở hữu
+              interface ShippingRateSource {
+                  long baseRatePerKg(String zone);
+              }
+
+              // Hạ tầng 1: Đọc từ DB cục bộ
+              static final class LocalDbRateSource implements ShippingRateSource {
+                  private final Map<String, Long> dbTable = Map.of("NORTH", 12_000L, "SOUTH", 15_000L);
+                  @Override public long baseRatePerKg(String zone) { return dbTable.get(zone); }
+              }
+
+              // Hạ tầng 2: Đọc từ dịch vụ định giá từ xa
+              static final class RemoteHttpRateSource implements ShippingRateSource {
+                  @Override public long baseRatePerKg(String zone) {
+                      return "NORTH".equals(zone) ? 13_500L : 16_000L;
+                  }
+              }
+
+              // Chính sách cấp cao chỉ phụ thuộc vào interface ShippingRateSource
+              static final class ShippingFeeCalculator {
+                  private final ShippingRateSource rateSource;
+
+                  ShippingFeeCalculator(ShippingRateSource rateSource) {
+                      this.rateSource = Objects.requireNonNull(rateSource);
+                  }
+
+                  public long computeFee(String zone, double weightKg, boolean express) {
+                      if (weightKg <= 0) throw new IllegalArgumentException("Khối lượng > 0");
+                      long unitRate = rateSource.baseRatePerKg(zone);
+                      long base = Math.round(unitRate * weightKg);
+                      return express ? base + 20_000L : base;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ShippingFeeCalculator dbCalc = new ShippingFeeCalculator(new LocalDbRateSource());
+                  ShippingFeeCalculator remoteCalc = new ShippingFeeCalculator(new RemoteHttpRateSource());
+
+                  if (dbCalc.computeFee("NORTH", 2.0, true) != 44_000L) {
+                      throw new AssertionError("Tính phí với LocalDB sai");
+                  }
+                  if (remoteCalc.computeFee("NORTH", 2.0, true) != 47_000L) {
+                      throw new AssertionError("Tính phí với RemoteAPI sai");
+                  }
+                  System.out.println("[AFTER PASS] Swapped DB -> RemoteAPI without modifying ShippingFeeCalculator.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ShippingRateDipDemo.java && java ShippingRateDipDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `ShippingRateSource` trả về `0` hoặc ném ngoại lệ khi `zone` không tồn tại để kiểm chứng cách `ShippingFeeCalculator` phản ứng an toàn.
+            2. Bọc `RemoteHttpRateSource` bằng `CachingRateSource implements ShippingRateSource` mà không sửa `ShippingFeeCalculator`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ xác nhận đơn hàng trực tiếp gọi SDK nhà cung cấp email trong lớp domain, khiến bài kiểm thử quy tắc xác nhận liên tục lỗi do tài khoản tích hợp hoặc mạng; nhóm cần đánh giá ảnh hưởng của phụ thuộc hạ tầng lên khả năng kiểm thử."
+        resolve: "Đảo chiều phụ thuộc bằng cách tạo interface OrderConfirmationNotifier trong tầng domain/application, tiêm qua constructor và cài đặt lớp gọi SDK email ở tầng hạ tầng. Trong unit test quy tắc xác nhận, thay bằng fake hoặc stub ghi nhận thông điệp trong bộ nhớ để chạy tách biệt hoàn toàn khỏi mạng."
+        knowledge: "Áp dụng DIP ở biên giao tiếp I/O cô lập logic miền khỏi thế giới bên ngoài, mang lại khả năng kiểm thử nhanh, ổn định và không cần hạ tầng thật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp domain `OrderConfirmationService` gọi trực tiếp `VendorMailClient.sendSmtp(...)` (I/O mạng thật) bên trong phương thức `confirmOrder(...)`.
+          - **Phản ví dụ gây sự cố:** Trên môi trường CI không có kết nối Internet hoặc không được cấp API key SMTP production, toàn bộ unit test kiểm tra quy tắc *"chỉ xác nhận đơn khi đã thanh toán"* bị fail vì lỗi kết nối SMTP.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Objects;
+
+          public class OrderConfirmationNotifierDipDemo {
+
+              interface OrderConfirmationNotifier {
+                  void notifyConfirmed(String customerEmail, String orderId);
+              }
+
+              // Hạ tầng thật: gọi SDK SMTP
+              static final class SmtpEmailNotifierAdapter implements OrderConfirmationNotifier {
+                  @Override public void notifyConfirmed(String customerEmail, String orderId) {
+                      throw new IllegalStateException("CI environment has no SMTP access!");
+                  }
+              }
+
+              // Tầng Domain thuần túy: chỉ phụ thuộc abstraction OrderConfirmationNotifier
+              static final class OrderConfirmationService {
+                  private final OrderConfirmationNotifier notifier;
+
+                  OrderConfirmationService(OrderConfirmationNotifier notifier) {
+                      this.notifier = Objects.requireNonNull(notifier);
+                  }
+
+                  public String confirm(String orderId, boolean paid, String customerEmail) {
+                      if (!paid) {
+                          throw new IllegalStateException("Không thể xác nhận đơn chưa thanh toán: " + orderId);
+                      }
+                      notifier.notifyConfirmed(customerEmail, orderId);
+                      return "CONFIRMED:" + orderId;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Unit test trên CI: dùng in-memory fake, chạy tức thì, 0 phụ thuộc mạng
+                  List<String> outbox = new ArrayList<>();
+                  OrderConfirmationService domainService = new OrderConfirmationService(
+                          (email, id) -> outbox.add(email + "->" + id));
+
+                  boolean unpaidBlocked = false;
+                  try {
+                      domainService.confirm("ORD-1", false, "a@b.com");
+                  } catch (IllegalStateException ex) {
+                      unpaidBlocked = true;
+                  }
+                  if (!unpaidBlocked || !outbox.isEmpty()) {
+                      throw new AssertionError("Đơn chưa trả tiền không được gửi xác nhận");
+                  }
+
+                  String status = domainService.confirm("ORD-2", true, "a@b.com");
+                  if (!"CONFIRMED:ORD-2".equals(status) || !List.of("a@b.com->ORD-2").equals(outbox)) {
+                      throw new AssertionError("Xác nhận đơn hợp lệ thất bại");
+                  }
+                  System.out.println("[AFTER PASS] Domain rules verified offline without SMTP SDK.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac OrderConfirmationNotifierDipDemo.java && java OrderConfirmationNotifierDipDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tiêm `SmtpEmailNotifierAdapter` ở cấu hình production để thấy sự tách biệt rõ ràng giữa môi trường test và production tại Composition Root.
+            2. Bổ sung kiểm thử `customerEmail` rỗng trước khi gọi `notifier.notifyConfirmed(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống cấp quyền sử dụng một lớp cao cấp quyết định chính sách truy cập nhưng nhập trực tiếp thư viện đọc JSON của nhà cung cấp, nên thay định dạng cấu hình kéo theo thay đổi logic chính sách; nhóm cần xem xét mức ổn định của hướng phụ thuộc."
+        resolve: "Tách việc đọc và phân tích JSON sang một lớp PolicyConfigLoader triển khai interface PolicyRuleProvider trả về mô hình đối tượng miền thuần túy cho lớp chính sách. Khi đổi từ JSON sang YAML hoặc database, logic chính sách truy cập giữ nguyên hoàn toàn."
+        knowledge: "Định hướng phụ thuộc hướng về thành phần ổn định (Stable Dependencies Principle và DIP): quy tắc chính sách ít thay đổi không được phụ thuộc vào thư viện định dạng cấu hình dễ thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `AccessPolicyEvaluator` (thành phần nghiệp vụ cốt lõi, ít thay đổi) nhập trực tiếp kiểu dữ liệu của thư viện JSON (`JsonObject`) để đọc vai trò và tài nguyên được phép.
+          - **Phản ví dụ gây sự cố:** Khi hệ thống chuyển cấu hình chính sách từ tệp JSON sang YAML hoặc cơ sở dữ liệu quan hệ, đội phát triển phải viết lại mã duyệt cây cấu trúc bên trong `AccessPolicyEvaluator`, dễ làm hỏng quy tắc đánh giá quyền `ALLOW/DENY`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.List;
+          import java.util.Objects;
+
+          public class PolicyEvaluatorFormatDipDemo {
+
+              // Mô hình miền thuần túy, ổn định, không dính tới JSON hay YAML
+              record AccessRule(String role, String resource, boolean allow) {}
+
+              interface PolicyRuleProvider {
+                  List<AccessRule> loadRules();
+              }
+
+              // Hạ tầng 1: Bộ đọc định dạng JSON-like
+              static final class JsonPolicyLoader implements PolicyRuleProvider {
+                  private final String rawJsonLike;
+                  JsonPolicyLoader(String rawJsonLike) { this.rawJsonLike = rawJsonLike; }
+
+                  @Override
+                  public List<AccessRule> loadRules() {
+                      // Giả lập parse định dạng "ADMIN:PAYROLL:ALLOW;USER:PROFILE:ALLOW"
+                      return java.util.Arrays.stream(rawJsonLike.split(";"))
+                              .filter(s -> !s.isBlank())
+                              .map(s -> {
+                                  String[] p = s.split(":");
+                                  return new AccessRule(p[0], p[1], "ALLOW".equals(p[2]));
+                              }).toList();
+                  }
+              }
+
+              // Hạ tầng 2: Bộ đọc định dạng YAML-like
+              static final class YamlPolicyLoader implements PolicyRuleProvider {
+                  private final List<String> yamlLines;
+                  YamlPolicyLoader(List<String> yamlLines) { this.yamlLines = yamlLines; }
+
+                  @Override
+                  public List<AccessRule> loadRules() {
+                      return yamlLines.stream().map(line -> {
+                          String[] p = line.replace("- ", "").split(",");
+                          return new AccessRule(p[0].trim(), p[1].trim(), Boolean.parseBoolean(p[2].trim()));
+                      }).toList();
+                  }
+              }
+
+              // Chính sách cấp cao ổn định: chỉ phụ thuộc PolicyRuleProvider & AccessRule thuần túy
+              static final class AccessPolicyEvaluator {
+                  private final List<AccessRule> rules;
+
+                  AccessPolicyEvaluator(PolicyRuleProvider provider) {
+                      this.rules = List.copyOf(Objects.requireNonNull(provider).loadRules());
+                  }
+
+                  public boolean isAllowed(String role, String resource) {
+                      return rules.stream()
+                              .filter(r -> r.role().equals(role) && r.resource().equals(resource))
+                              .map(AccessRule::allow)
+                              .findFirst()
+                              .orElse(false);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AccessPolicyEvaluator fromJson = new AccessPolicyEvaluator(
+                          new JsonPolicyLoader("ADMIN:PAYROLL:ALLOW;GUEST:PAYROLL:DENY"));
+                  AccessPolicyEvaluator fromYaml = new AccessPolicyEvaluator(
+                          new YamlPolicyLoader(List.of("- ADMIN, PAYROLL, true", "- GUEST, PAYROLL, false")));
+
+                  if (!fromJson.isAllowed("ADMIN", "PAYROLL") || fromJson.isAllowed("GUEST", "PAYROLL")) {
+                      throw new AssertionError("Đánh giá quyền từ JSON sai");
+                  }
+                  if (!fromYaml.isAllowed("ADMIN", "PAYROLL") || fromYaml.isAllowed("GUEST", "PAYROLL")) {
+                      throw new AssertionError("Đánh giá quyền từ YAML sai");
+                  }
+                  System.out.println("[AFTER PASS] AccessPolicyEvaluator completely decoupled from JSON/YAML formats.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PolicyEvaluatorFormatDipDemo.java && java PolicyEvaluatorFormatDipDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truy vấn tài nguyên chưa khai báo (`isAllowed("GUEST", "SECRET")`) để xác nhận chính sách mặc định từ chối an toàn (*deny-by-default*).
+            2. Thêm `DatabasePolicyLoader implements PolicyRuleProvider` nạp rule từ bộ nhớ/DB mà không chạm `AccessPolicyEvaluator`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong ứng dụng xuất báo cáo, module báo cáo cao cấp tự khởi tạo bộ ghi file trên ổ cứng, khiến phiên bản chạy trên cloud object storage cần sao chép cùng thuật toán dựng nội dung; nhóm cần đánh giá quan hệ giữa chức năng cốt lõi và chi tiết lưu trữ."
+        resolve: "Trừu tượng hóa đầu ra ghi báo cáo bằng interface ReportDestination (như nhận OutputStream hoặc mảng byte) tiêm vào module báo cáo; cung cấp LocalFileReportDestination và CloudObjectStorageDestination ở tầng hạ tầng. Áp dụng khi cùng một thuật toán dựng nội dung chạy trên nhiều môi trường lưu trữ."
+        knowledge: "DIP tách phần tạo giá trị cốt lõi (dựng nội dung báo cáo) khỏi chi tiết vật lý nơi lưu trữ, giúp tái sử dụng trọn vẹn logic lõi giữa hạ tầng on-premise và cloud."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Module báo cáo cấp cao tự gọi `Files.writeString(Path.of("/var/reports/..."), content)` ngay bên trong hàm tổng hợp báo cáo.
+          - **Phản ví dụ gây sự cố:** Khi triển khai ứng dụng lên môi trường cloud serverless (không có ổ đĩa bền vững cục bộ, phải đẩy lên S3/Object Storage), đội phát triển phải sao chép toàn bộ thuật toán tổng hợp báo cáo sang một lớp `CloudReportGenerator` mới chỉ để đổi đoạn ghi file cuối cùng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class ReportDestinationStorageDipDemo {
+
+              interface ReportDestination {
+                  void write(String reportName, byte[] content);
+              }
+
+              static final class LocalDiskReportDestination implements ReportDestination {
+                  final Map<String, String> localDir = new HashMap<>();
+                  @Override public void write(String reportName, byte[] content) {
+                      localDir.put("/var/reports/" + reportName, new String(content, StandardCharsets.UTF_8));
+                  }
+              }
+
+              static final class CloudObjectStorageDestination implements ReportDestination {
+                  private final String bucket;
+                  final Map<String, String> cloudObjects = new HashMap<>();
+
+                  CloudObjectStorageDestination(String bucket) { this.bucket = bucket; }
+                  @Override public void write(String reportName, byte[] content) {
+                      cloudObjects.put("s3://" + bucket + "/" + reportName, new String(content, StandardCharsets.UTF_8));
+                  }
+              }
+
+              // Thuật toán tổng hợp báo cáo lõi dùng chung 100% cho cả On-Premise lẫn Cloud
+              static final class MonthlySummaryReportService {
+                  private final ReportDestination destination;
+
+                  MonthlySummaryReportService(ReportDestination destination) {
+                      this.destination = Objects.requireNonNull(destination);
+                  }
+
+                  public void generateAndStore(String month, List<Long> amounts) {
+                      long sum = amounts.stream().mapToLong(Long::longValue).sum();
+                      String payload = "MONTH=" + month + ";COUNT=" + amounts.size() + ";TOTAL=" + sum;
+                      destination.write("summary-" + month + ".txt", payload.getBytes(StandardCharsets.UTF_8));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  LocalDiskReportDestination disk = new LocalDiskReportDestination();
+                  CloudObjectStorageDestination s3 = new CloudObjectStorageDestination("prod-reports");
+
+                  List<Long> data = List.of(100_000L, 250_000L);
+                  new MonthlySummaryReportService(disk).generateAndStore("2026-11", data);
+                  new MonthlySummaryReportService(s3).generateAndStore("2026-11", data);
+
+                  String diskContent = disk.localDir.get("/var/reports/summary-2026-11.txt");
+                  String s3Content = s3.cloudObjects.get("s3://prod-reports/summary-2026-11.txt");
+
+                  if (!"MONTH=2026-11;COUNT=2;TOTAL=350000".equals(diskContent) || !diskContent.equals(s3Content)) {
+                      throw new AssertionError("Nội dung giữa 2 môi trường lưu trữ không đồng nhất");
+                  }
+                  System.out.println("[AFTER PASS] Same report algorithm wrote identically to Disk & Cloud S3.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac ReportDestinationStorageDipDemo.java && java ReportDestinationStorageDipDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `List.of()` (tháng không có giao dịch) để xác nhận đầu ra là `COUNT=0;TOTAL=0` trên cả hai đích lưu trữ.
+            2. Mở rộng thêm `MultiDestination implements ReportDestination` ghi đồng thời ra cả ổ đĩa dự phòng và S3.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API quản lý đơn đặt hàng sử dụng đối tượng giả trong test nhưng mã nghiệp vụ vẫn gọi một singleton kết nối database thật tại một nhánh đặc biệt, khiến test thất bại trên CI; nhóm cần phân tích mức độ phụ thuộc vào triển khai cụ thể còn tồn tại."
+        resolve: "Xóa lệnh gọi trực tiếp tới singleton DB trong nhánh đặc biệt và thay bằng interface repository được tiêm đồng nhất qua constructor hoặc tham số cùng các nhánh khác, đồng thời rà soát cấu trúc khởi tạo để loại bỏ truy cập tĩnh ẩn. Áp dụng ngay khi phát hiện phụ thuộc ngầm làm rò rỉ I/O thật vào unit test."
+        knowledge: "DIP đòi hỏi tính triệt để tại ranh giới trừu tượng hóa; chỉ cần một điểm gọi tĩnh tới triển khai cụ thể là toàn bộ lợi ích cô lập phụ thuộc và kiểm thử bị phá vỡ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp `OrderService` nhận `OrderRepository` qua constructor (tưởng chừng đã tuân thủ DIP), nhưng bên trong nhánh xử lý đơn ưu tiên (`if (vipFlag)`) lại gọi lén `RealDbSingleton.getInstance().loadVipLimit(...)`.
+          - **Phản ví dụ gây sự cố:** Unit test thông thường chạy qua nhánh thường nên xanh. Khi bổ sung test case cho nhánh VIP trên CI (không có DB thật), lời gọi `RealDbSingleton.getInstance()` ném lỗi kết nối DB thật và làm gãy toàn bộ pipeline CI.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.Objects;
+
+          public class HiddenSingletonLeakDipDemo {
+
+              static final class RealDbSingleton {
+                  static RealDbSingleton getInstance() {
+                      throw new IllegalStateException("CI Error: Không thể kết nối DB thật từ Singleton!");
+                  }
+              }
+
+              interface OrderRepository {
+                  void saveOrder(String orderId, long amount);
+              }
+
+              interface VipPolicyRepository {
+                  long maxLimitForCustomer(String customerId);
+              }
+
+              // ===== BEFORE: Tiêm OrderRepository nhưng nhánh VIP lại gọi lén RealDbSingleton =====
+              static final class LeakyOrderService {
+                  private final OrderRepository orderRepo;
+                  LeakyOrderService(OrderRepository orderRepo) { this.orderRepo = orderRepo; }
+
+                  void place(String orderId, String customerId, long amount, boolean isVip) {
+                      if (isVip) {
+                          // Rò rỉ phụ thuộc tĩnh ẩn tới DB thật!
+                          RealDbSingleton.getInstance();
+                      }
+                      orderRepo.saveOrder(orderId, amount);
+                  }
+              }
+
+              // ===== AFTER: Xóa hoàn toàn Singleton ẩn, tiêm mọi phụ thuộc qua abstraction =====
+              static final class CleanOrderService {
+                  private final OrderRepository orderRepo;
+                  private final VipPolicyRepository vipRepo;
+
+                  CleanOrderService(OrderRepository orderRepo, VipPolicyRepository vipRepo) {
+                      this.orderRepo = Objects.requireNonNull(orderRepo);
+                      this.vipRepo = Objects.requireNonNull(vipRepo);
+                  }
+
+                  void place(String orderId, String customerId, long amount, boolean isVip) {
+                      if (isVip && amount > vipRepo.maxLimitForCustomer(customerId)) {
+                          throw new IllegalArgumentException("Vượt hạn mức VIP cho phép");
+                      }
+                      orderRepo.saveOrder(orderId, amount);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Before: nhánh VIP nổ ngay khi chạy trong môi trường test CI không có DB
+                  LeakyOrderService leaky = new LeakyOrderService((id, amt) -> {});
+                  boolean ciCrashed = false;
+                  try {
+                      leaky.place("O-1", "C-1", 100_000, true);
+                  } catch (IllegalStateException ex) {
+                      ciCrashed = true;
+                  }
+                  if (!ciCrashed) throw new AssertionError("Before phải minh họa sập CI ở nhánh VIP");
+
+                  // 2. After: mọi nhánh đều đi qua abstraction được tiêm tường minh
+                  final String[] saved = new String[1];
+                  CleanOrderService clean = new CleanOrderService(
+                          (id, amt) -> saved[0] = id + ":" + amt,
+                          cid -> 5_000_000L
+                  );
+                  clean.place("O-2", "C-1", 2_000_000L, true);
+                  if (!"O-2:2000000".equals(saved[0])) {
+                      throw new AssertionError("Nhánh VIP với CleanOrderService chạy sai");
+                  }
+                  System.out.println("[AFTER PASS] Zero hidden static DB leaks across all branches.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac HiddenSingletonLeakDipDemo.java && java HiddenSingletonLeakDipDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử đặt đơn VIP `6_000_000L` vượt hạn mức `5_000_000L` để kiểm chứng quy tắc nghiệp vụ chạy hoàn toàn offline trên CI.
+            2. Dùng ArchUnit hoặc rule kiểm tra tĩnh cấm các package `domain`/`service` gọi bất kỳ lớp nào có chữ `Singleton` hoặc `DriverManager`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dự án Java tạo hàng chục interface và lớp trung gian cho các chức năng chỉ có một triển khai ổn định, làm thay đổi nhỏ phải sửa nhiều file và người mới khó theo dõi; nhóm cần đánh giá đánh đổi khi áp dụng SOLID một cách máy móc thay vì dựa trên nhu cầu thay đổi."
+        resolve: "Loại bỏ các interface dư thừa chỉ có đúng một triển khai nội bộ ổn định không mang tính ranh giới I/O hay biến thể nghiệp vụ; giữ lớp cụ thể đơn giản và chỉ giới thiệu interface khi xuất hiện nhu cầu thay thế, đa hình hoặc tách hạ tầng kiểm thử rõ ràng. Áp dụng nguyên tắc refactor tiến hóa thay vì thiết kế đón đầu quá mức."
+        knowledge: "SOLID là công cụ kiểm soát chi phí thay đổi chứ không phải mục tiêu tự thân; áp dụng máy móc tạo độ phức tạp gián tiếp (indirection overhead) đi ngược lại YAGNI và làm chậm bảo trì."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lạm dụng quy tắc *"mọi lớp đều phải có một interface `IXxx` đi kèm"* một cách máy móc cho cả những tiện ích thuần túy trong bộ nhớ không có I/O và chỉ có duy nhất một cách cài đặt (như `IOrderCodeGenerator`, `ICurrencyFormatter`, `IWeightValidator`).
+          - **Phản ví dụ gây sự cố:** Để thêm một tham số `tenantPrefix` vào hàm sinh mã đơn hàng, lập trình viên phải sửa đồng loạt 4 tệp: `IOrderCodeGenerator`, `OrderCodeGeneratorImpl`, `OrderCodeServiceWrapper`, và mock giả lập trong test, dù bản thân logic chỉ là 3 dòng chuỗi thuần túy không cần mock!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          ```java
+          import java.util.Objects;
+
+          public class PragmaticSolidVsOverAbstractionDemo {
+
+              // ===== BEFORE: Tạo hàng loạt interface 1-1 dư thừa cho logic nội bộ thuần túy =====
+              interface IOrderCodeFormatter { String format(String prefix, int seq); }
+              static final class OrderCodeFormatterImpl implements IOrderCodeFormatter {
+                  @Override public String format(String prefix, int seq) { return prefix + "-" + seq; }
+              }
+              interface ICodeSequenceValidator { void validate(int seq); }
+              static final class CodeSequenceValidatorImpl implements ICodeSequenceValidator {
+                  @Override public void validate(int seq) { if (seq <= 0) throw new IllegalArgumentException(); }
+              }
+
+              // ===== AFTER: Giữ lớp cụ thể gọn cho logic thuần túy ổn định; CHỈ dùng interface ở ranh giới thật (I/O) =====
+              // 1. Logic nội bộ ổn định, thuần túy -> dùng lớp cụ thể trực tiếp (YAGNI + dễ theo dõi)
+              static final class OrderCodeGenerator {
+                  String generate(String tenantPrefix, int seq) {
+                      if (seq <= 0) throw new IllegalArgumentException("Sequence > 0");
+                      return tenantPrefix + "-" + seq;
+                  }
+              }
+
+              // 2. Ranh giới I/O thật (lưu DB / mạng) -> giữ interface để kiểm thử và thay thế hạ tầng
+              interface OrderPersistencePort {
+                  void save(String orderCode);
+              }
+
+              static final class OrderRegistrationService {
+                  private final OrderCodeGenerator codeGenerator = new OrderCodeGenerator(); // Không cần interface thừa!
+                  private final OrderPersistencePort persistencePort; // Interface thật sự có giá trị DIP!
+
+                  OrderRegistrationService(OrderPersistencePort persistencePort) {
+                      this.persistencePort = Objects.requireNonNull(persistencePort);
+                  }
+
+                  public String registerNext(String tenantPrefix, int seq) {
+                      String code = codeGenerator.generate(tenantPrefix, seq);
+                      persistencePort.save(code);
+                      return code;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  final String[] persisted = new String[1];
+                  OrderRegistrationService service = new OrderRegistrationService(code -> persisted[0] = code);
+
+                  String created = service.registerNext("VN", 101);
+                  if (!"VN-101".equals(created) || !"VN-101".equals(persisted[0])) {
+                      throw new AssertionError("Đăng ký đơn thất bại: " + created);
+                  }
+                  System.out.println("[AFTER PASS] Pragmatic SOLID: concrete helper + interface at I/O boundary -> " + created);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch và chạy:**
+            ```bash
+            javac PragmaticSolidVsOverAbstractionDemo.java && java PragmaticSolidVsOverAbstractionDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Đặt quy tắc đánh giá thực tế trước khi tạo interface: *lớp này có I/O ngoài không? có >= 2 biến thể hành vi không? có thuộc ranh giới module/plugin không?* Nếu tất cả là **Không**, hãy giữ lớp cụ thể đơn giản.
+            2. Giả sử sau 6 tháng thực sự phát sinh thêm `GlobalUuidOrderCodeGenerator`, thực hành bước refactor tiến hóa "Extract Interface" từ `OrderCodeGenerator` chỉ trong 1 bước gọn gàng.
+        readmeRelated:
+          anchorList: []

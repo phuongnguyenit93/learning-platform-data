@@ -1,0 +1,1730 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Môi trường JDK, IDE, Terminal và Cấu trúc Build"
+    cases:
+      - index: 0
+        situation: "Một nhóm Java tiếp nhận dự án thương mại điện tử; máy của hai lập trình viên chạy cùng mã nguồn nhưng một người dùng JDK 17 và người kia dùng JDK 21 từ biến PATH, khiến tính năng mới biên dịch trên máy này nhưng thất bại trong CI. Nhóm cần truy vết môi trường thực thi từng công cụ và xác định điều kiện để mọi thành viên tái tạo cùng bản build."
+        resolve: "Kiểm tra trực tiếp phiên bản JDK mà cả IDE và terminal đang sử dụng (`java -version`, `javac -version`, `JAVA_HOME`, cấu hình Project SDK trong IDE), chuẩn hóa về một phiên bản JDK thống nhất cho toàn dự án thông qua Maven/Gradle Toolchains hoặc biến quản lý JDK (SDKMAN/mise/jenv) kèm cấu hình `--release` khớp với mục tiêu CI, và dùng build wrapper (`mvnw`/`gradlew`) để mọi thành viên chạy đúng cùng công cụ build và toolchain. Áp dụng ngay khi khởi tạo workspace."
+        knowledge: "Biến `PATH` và `JAVA_HOME` của hệ điều hành có thể trỏ tới hai bản JDK khác nhau với cấu hình SDK nội bộ của IDE; nếu thiếu Toolchain hoặc `--release`, máy dùng JDK 21 có thể biên dịch cú pháp và API mới rồi gây lỗi trên CI chạy JDK 17."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Máy của lập trình viên B có `PATH` trỏ tới JDK 21 trong khi dự án thiếu **Toolchain** và cờ `--release 17`, còn CI chạy JDK 17. Lập trình viên B viết cú pháp/API mới của Java 21 (như `List.getFirst()` hoặc `SequencedCollection` mới có từ JDK 21, hoặc pattern matching switch) -> biên dịch xanh trên máy cá nhân nhưng gãy ngay trên CI!
+          - **Phản ví dụ gây sự cố:**
+            - Trên máy dev: `java -version` báo `21.0.4`, `mvn -v` dùng `Java home: C:\jdks\jdk-21` -> gọi `items.getFirst()` biên dịch thành công.
+            - Trên CI (JDK 17): `mvn test` báo `cannot find symbol: method getFirst()`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ cấu hình chuẩn hóa JDK 17 đồng bộ giữa IDE, Terminal và CI (`.sdkmanrc` + Gradle Toolchain / Maven `--release`):**
+
+          ```ini
+          # .sdkmanrc (đặt tại root repository cho SDKMAN / mise tự chuyển đúng JDK khi cd vào repo)
+          java=17.0.12-tem
+          ```
+
+          ```groovy
+          // build.gradle (hoặc build.gradle.kts): Ép Java Toolchain 17 bất kể máy dev cài JDK 21 trong PATH
+          plugins {
+              id 'java'
+          }
+
+          java {
+              toolchain {
+                  languageVersion = JavaLanguageVersion.of(17)
+              }
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.release = 17
+          }
+          ```
+
+          ```xml
+          <!-- Nếu dùng Maven (pom.xml): khóa chặt release=17 và dùng ./mvnw wrapper -->
+          <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+          </properties>
+          ```
+
+          **Chương trình Java kiểm chứng API tương thích Java 17 (thay `getFirst()` của Java 21 bằng `get(0)` của Java 17) & kiểm tra runtime version:**
+
+          ```java
+          import java.util.List;
+
+          public class Jdk17CompatibilityCheck {
+
+              // Phản ví dụ Java 21: items.getFirst() sẽ lỗi biên dịch khi compile với --release 17!
+              static String firstItemCompatible17(List<String> items) {
+                  if (items == null || items.isEmpty()) {
+                      throw new IllegalArgumentException("Danh sách rỗng");
+                  }
+                  return items.get(0);
+              }
+
+              public static void main(String[] args) {
+                  String first = firstItemCompatible17(List.of("SKU-1", "SKU-2"));
+                  if (!"SKU-1".equals(first)) {
+                      throw new AssertionError("Sai phần tử đầu");
+                  }
+                  System.out.println("PASS: Tương thích biên dịch --release 17; JVM hiện tại: "
+                      + System.getProperty("java.version"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Truy vết đồng bộ Terminal, Wrapper và biên dịch chéo `--release 17`:**
+            ```bash
+            # Kiểm tra đồng bộ đường dẫn thực thi thật của java, javac và wrapper
+            where java javac        # (Windows PowerShell: Get-Command java, javac)
+            echo $env:JAVA_HOME     # (Linux/macOS: which -a java && echo $JAVA_HOME)
+            ./gradlew -version      # (Hoặc ./mvnw -version)
+            javac --release 17 Jdk17CompatibilityCheck.java && java Jdk17CompatibilityCheck
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử sửa `items.get(0)` thành `items.getFirst()` và chạy `javac --release 17 Jdk17CompatibilityCheck.java` trên máy cài JDK 21/24: xác nhận trình biên dịch chặn ngay lỗi API không tồn tại ở Java 17 dù JDK cài đặt mới hơn!
+            2. Trong IntelliJ IDEA: kiểm tra *Project Structure -> SDK* và *Settings -> Build, Execution, Deployment -> Build Tools -> Maven/Gradle -> Gradle JVM* cùng trỏ về `17` (hoặc chọn *Use Project SDK* khớp Toolchain).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ ngân hàng dùng Maven cấu hình mức Java 17 nhưng môi trường build có JDK mới hơn; tệp JAR tạo thành chạy được trong máy phát triển mà báo lỗi phiên bản class khi triển khai lên máy chủ cũ. Đội kỹ thuật cần phân tích sự khác nhau giữa JDK dùng biên dịch, mức bytecode và thư viện runtime đích."
+        resolve: "Kiểm tra đồng thời cả cấu hình biên dịch trong Maven (`maven.compiler.release` hoặc `--release 17`, không chỉ đặt `source`/`target`) lẫn thông số `UnsupportedClassVersionError` ở log máy chủ đích; bảo đảm `--release` khớp đúng với phiên bản JRE/JDK đang chạy trên máy chủ cũ (hoặc nâng JRE máy chủ đích lên tương xứng với mục tiêu Java 17), đồng thời dùng công cụ kiểm tra tương thích bytecode/API (như `javap -v` đọc major version của `.class` hoặc Animal Sniffer) trước khi phát hành. Áp dụng khi môi trường build mới hơn môi trường runtime."
+        knowledge: "Số phiên bản `major` trong header tệp `.class` (ví dụ 61 cho Java 17, 65 cho Java 21) quyết định khả năng nạp lớp của JVM đích; thiết lập riêng `source` hoặc dùng sai `-target` không chặn việc gọi API mới của JDK build hoặc sinh bytecode vượt quá JRE cũ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Máy build cài JDK 21 nhưng máy chủ ngân hàng chạy JRE 11 (hoặc JRE 17 trong khi thiếu `--release`). Khi `pom.xml` quên đặt `<maven.compiler.release>` (hoặc chỉ đặt `source/target = 17` trên JDK 21 cho thư viện biên dịch nhầm), tệp `.class` sinh ra mang `major version = 65` (Java 21) hoặc gọi API mới không tồn tại trên JRE đích -> máy chủ báo `java.lang.UnsupportedClassVersionError: ... compiled by a more recent version of the Java Runtime (class file version 65.0), this version of the Java Runtime Environment only recognizes class file versions up to 61.0`!
+          - **Phản ví dụ gây sự cố:**
+            - Dùng `mvn compile` không có `<release>`, trên JDK 21 sinh bytecode `major version 65` -> deploy lên server JRE 17 (`max major 61`) sập ngay lúc khởi động.
+            - Hoặc đặt chỉ `<source>11</source><target>11</target>` trên JDK 17: sinh `major 55` nhưng code lại gọi `"abc".isBlank()` (API có từ Java 11) hoặc `String.formatted(...)` (API mới từ Java 15) -> đến lúc chạy trên JRE 11 nổ `NoSuchMethodError`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình Maven Enforcer + Compiler `--release` chuẩn hóa bytecode & API đích:**
+
+          ```xml
+          <project>
+            <properties>
+              <java.target>17</java.target>
+              <maven.compiler.release>${java.target}</maven.compiler.release>
+            </properties>
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-compiler-plugin</artifactId>
+                  <version>3.13.0</version>
+                  <configuration>
+                    <!-- Tham số release vừa khóa bytecode major version (61) VỪA khóa API chuẩn của JDK 17 -->
+                    <release>${java.target}</release>
+                  </configuration>
+                </plugin>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-enforcer-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <executions>
+                    <execution>
+                      <id>enforce-bytecode-version</id>
+                      <goals><goal>enforce</goal></goals>
+                      <configuration>
+                        <rules>
+                          <enforceBytecodeVersion>
+                            <maxJdkVersion>${java.target}</maxJdkVersion>
+                          </enforceBytecodeVersion>
+                        </rules>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          **Chương trình Java đọc trực tiếp 8 byte header của file `.class` để kiểm chứng `major version` tương ứng JRE đích:**
+
+          ```java
+          import java.io.DataInputStream;
+          import java.io.FileInputStream;
+          import java.nio.file.Path;
+
+          public class ClassVersionInspector {
+
+              // Bảng quy đổi chuẩn JVM: 52=Java 8, 55=Java 11, 61=Java 17, 65=Java 21
+              static int readMajorVersion(Path classFile) throws Exception {
+                  try (DataInputStream in = new DataInputStream(new FileInputStream(classFile.toFile()))) {
+                      int magic = in.readInt();
+                      if (magic != 0xCAFEBABE) {
+                          throw new IllegalArgumentException("Không phải file .class hợp lệ");
+                      }
+                      in.readUnsignedShort(); // minor version
+                      return in.readUnsignedShort(); // major version
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  Path selfClass = Path.of(ClassVersionInspector.class
+                      .getProtectionDomain().getCodeSource().getLocation().toURI())
+                      .resolve("ClassVersionInspector.class");
+                  int major = readMajorVersion(selfClass);
+                  System.out.println("PASS: ClassVersionInspector.class major version = " + major
+                      + " (tương thích Java " + (major - 44) + ").");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch kiểm chứng `major version` bằng `javac --release 17` và `javap -v`:**
+            ```bash
+            javac --release 17 ClassVersionInspector.java
+            javap -v ClassVersionInspector | grep "major version"
+            java ClassVersionInspector
+            ```
+            *(Kết quả kỳ vọng: `major version: 61`, tương thích Java 17.)*
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Chạy lại với `javac --release 11 ClassVersionInspector.java` và kiểm tra `major version` đổi thành `55` (Java 11).
+            2. Dùng `enforceBytecodeVersion` của Maven Enforcer để kiểm tra cả các **thư viện phụ thuộc (JAR bên thứ 3)** xem có thư viện nào được biên dịch cho Java 21 khi ứng dụng đang chạy trên JRE 17 hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Spring Boot khởi động từ IDE thành công nhưng khi chạy bằng terminal lại không tìm thấy file cấu hình tương đối trong thư mục resources. Người học cần điều tra working directory, classpath, tham số khởi chạy và cách các công cụ đóng gói tài nguyên."
+        resolve: "Thay vì mở tệp cấu hình bằng đường dẫn tệp tương đối trên hệ thống tệp (`new File('src/main/resources/...')` phụ thuộc vào working directory hiện tại của IDE), chuyển sang nạp tài nguyên qua classpath (`ClassLoader.getResourceAsStream`, `ClassPathResource` của Spring, hoặc chuẩn `application.yml` trong `src/main/resources`), và khi cần đọc tệp cấu hình bên ngoài lúc chạy ở terminal thì truyền đường dẫn rõ ràng qua tham số CLI/biến môi trường (`--spring.config.additional-location=...`) thay vì dựa vào thư mục hiện hành `pwd`. Áp dụng cho mọi ứng dụng Spring Boot/Java đóng gói JAR."
+        knowledge: "IDE thường đặt working directory tại thư mục gốc dự án nơi thư mục `src/main/resources` tồn tại trực tiếp trên đĩa, còn khi chạy JAR từ terminal, tài nguyên nằm bên trong archive classpath chứ không nằm ở đường dẫn tương đối trên thư mục làm việc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Code dùng API truy cập hệ thống tệp (`Files.readString(Path.of("src/main/resources/rules.json"))` hoặc `new File("config/app.properties")`). Khi chạy trong IDE, working directory (`user.dir`) mặc định là thư mục gốc dự án nên `src/main/resources/rules.json` tồn tại trên đĩa. Khi đóng gói thành Fat JAR và chạy từ terminal ở thư mục bất kỳ (`java -jar /opt/app/service.jar`), `src/main/resources` **không tồn tại trên đĩa** mà nằm bên trong file JAR (trên classpath) -> ném `NoSuchFileException` / `FileNotFoundException`!
+          - **Phản ví dụ gây sự cố:**
+            - Trong IDE (`pwd = /repo/order-service`): `new File("src/main/resources/tax.json").exists() == true`.
+            - Chạy `cd /tmp && java -jar /repo/order-service/target/app.jar`: `tax.json` nằm tại `BOOT-INF/classes/tax.json` trong JAR, không phải `/tmp/src/main/resources/tax.json` -> sập ngay!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java minh họa cách đọc sai (File path phụ thuộc `user.dir`) vs cách đọc chuẩn từ Classpath & tham số ngoài:**
+
+          ```java
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+
+          public class ClasspathResourceLoadingTest {
+
+              // SAI: Phụ thuộc working directory (chỉ chạy trong IDE, vỡ khi đóng gói JAR hoặc đổi cwd)
+              static String loadBuggyRelativeFile(String relativePath) throws IOException {
+                  return Files.readString(Path.of("src/main/resources", relativePath), StandardCharsets.UTF_8);
+              }
+
+              // ĐÚNG: Ưu tiên đọc tệp cấu hình ngoài nếu chỉ định qua CLI/env; mặc định đọc từ Classpath (hoạt động trong mọi JAR)
+              static String loadSafe(String externalConfigPath, String classpathResource) throws IOException {
+                  if (externalConfigPath != null && !externalConfigPath.isBlank()) {
+                      Path ext = Path.of(externalConfigPath);
+                      if (!Files.exists(ext)) {
+                          throw new IllegalArgumentException("Không tìm thấy file cấu hình ngoài: " + ext.toAbsolutePath());
+                      }
+                      return Files.readString(ext, StandardCharsets.UTF_8);
+                  }
+                  try (InputStream is = ClasspathResourceLoadingTest.class.getClassLoader()
+                          .getResourceAsStream(classpathResource)) {
+                      if (is == null) {
+                          throw new IllegalStateException("Không tìm thấy tài nguyên trên classpath: " + classpathResource);
+                      }
+                      return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // Khi chạy từ bất kỳ thư mục nào, loadSafe luôn tìm thấy ClasspathResourceLoadingTest.class trên classpath
+                  try (InputStream is = ClasspathResourceLoadingTest.class.getClassLoader()
+                          .getResourceAsStream("ClasspathResourceLoadingTest.class")) {
+                      if (is == null || is.readAllBytes().length == 0) {
+                          throw new AssertionError("Không đọc được resource từ classpath");
+                      }
+                  }
+                  System.out.println("PASS: Classpath loader hoạt động độc lập với working directory ("
+                      + System.getProperty("user.dir") + ").");
+              }
+          }
+          ```
+
+          **Lệnh chạy Spring Boot chuẩn từ terminal khi muốn ghi đè cấu hình bên ngoài:**
+
+          ```bash
+          # Kiểm tra nội dung đã đóng gói trong JAR (xác nhận tài nguyên nằm trong BOOT-INF/classes/)
+          jar tf target/order-service.jar | grep tax.json
+
+          # Chạy JAR từ bất kỳ thư mục nào và nạp file cấu hình ngoài tường minh:
+          java -jar /opt/app/order-service.jar --spring.config.additional-location=file:/etc/app/prod-override.yml
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng từ một thư mục khác (`cd C:\Windows\Temp` hoặc `/tmp`) qua `-cp`:**
+            ```bash
+            javac ClasspathResourceLoadingTest.java
+            java -cp . ClasspathResourceLoadingTest
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử đọc tài nguyên bằng `new ClassPathResource("rules.json").getFile()` trong Spring Boot Fat JAR: lưu ý `getFile()` **vẫn lỗi** vì file nằm trong archive nén chứ không phải file hệ thống rời! Luôn dùng `getInputStream()`, không dùng `getFile()`.
+            2. Đặt tệp cấu hình cùng tên có dấu `/` ở đầu (`getResourceAsStream("/rules.json")` trên `Class` vs không có `/` trên `ClassLoader`) để kiểm chứng sự khác nhau của hai API.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đồng nghiệp mới clone repository nhiều module, mở riêng module API trong IDE và gặp hàng loạt lỗi import mặc dù chạy build toàn dự án trên CI vẫn thành công. Nhóm cần làm rõ quan hệ phụ thuộc giữa module, cách IDE nhận diện project và thứ tự tạo các artifact cần thiết."
+        resolve: "Hướng dẫn lập trình viên mới import/mở dự án từ tệp gốc của toàn repository (root `pom.xml` hoặc `settings.gradle`) thay vì mở riêng thư mục con của module API, đồng thời chạy một lượt build tổng từ terminal (`./mvnw test-compile` hoặc `./gradlew classes`) trước hoặc kích hoạt đồng bộ lại Maven/Gradle Project trong IDE để các module phụ thuộc và artifact nội bộ được liên kết và sinh đủ. Áp dụng khi làm việc với repository đa module."
+        knowledge: "Khi mở đơn lẻ một module con, IDE không nhận diện được các module anh em nằm cùng reactor trong cùng workspace và cố tìm chúng dưới dạng JAR đã cài đặt trong local repository (`~/.m2`), gây lỗi thiếu lớp import dù build tổng vẫn chạy đúng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Repository là dự án đa module gồm `root (pom.xml / settings.gradle)` -> `common-domain`, `persistence`, `api-service`. Khi lập trình viên mới mở riêng thư mục `api-service/` trong IntelliJ/VS Code, IDE chỉ nạp `api-service/pom.xml`, mất ngữ cảnh *reactor workspace* nên đi tìm `com.example:common-domain:1.0.0.jar` trong `~/.m2/repository` — vốn chưa từng được `mvn install`!
+          - **Phản ví dụ gây sự cố:**
+            - Mở riêng `api-service/` trong IDE -> đỏ lòm hàng loạt `Cannot resolve symbol CommonOrderDto`.
+            - Chạy `./mvnw test` ở root repository -> thành công vì Maven reactor tự nối trực tiếp `common-domain/target/classes` vào classpath của `api-service`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu trúc Multi-Module Reactor chuẩn (`pom.xml` gốc & `settings.gradle`) + Lệnh thiết lập IDE sạch:**
+
+          ```xml
+          <!-- root/pom.xml: PHẢI mở file gốc này trong IDE (File -> Open -> root/pom.xml) -->
+          <project>
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.shop</groupId>
+            <artifactId>shop-parent</artifactId>
+            <version>1.0.0-SNAPSHOT</version>
+            <packaging>pom</packaging>
+            <modules>
+              <module>common-domain</module>
+              <module>persistence</module>
+              <module>api-service</module>
+            </modules>
+          </project>
+          ```
+
+          ```groovy
+          // Nếu dùng Gradle: root/settings.gradle
+          rootProject.name = 'shop-platform'
+          include 'common-domain', 'persistence', 'api-service'
+          ```
+
+          ```bash
+          # Quy trình chuẩn khi mới clone repo đa module trước khi mở hoặc ngay sau khi mở root trong IDE:
+          git clone <repo-url> && cd shop-platform
+          # Bước 1: Sinh mã/compile toàn bộ module anh em trong reactor (hoặc install vào local cache nếu cần)
+          ./mvnw test-compile      # Gradle: ./gradlew testClasses
+          # Bước 2: Mở thư mục ROOT (nơi chứa pom.xml / settings.gradle) trong IDE và bấm "Reload All Maven/Gradle Projects"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm chứng thứ tự reactor và khả năng build độc lập của từng module:**
+            ```bash
+            ./mvnw -pl api-service -am test-compile
+            # Cờ -am (--also-make) buộc Maven tự build các module phụ thuộc ngược dòng (common-domain, persistence)
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử sửa một lớp trong `common-domain` khi đang mở toàn root workspace trong IDE: xác nhận `api-service` nhìn thấy ngay phương thức mới mà không cần chạy `mvn install` ra `~/.m2`.
+            2. Nếu bắt buộc phải mở riêng 1 module trong trường hợp monorepo quá lớn, chạy `./mvnw -pl api-service -am install -DskipTests` trước, nhưng lưu ý bất kỳ sửa đổi nào ở `common-domain` đều phải `install` lại mới có hiệu lực.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng Java phụ thuộc vào mã do annotation processor tạo ra; sau khi đổi nhánh Git, IDE báo thiếu lớp mapper trong khi Maven từ terminal biên dịch bình thường. Đội phát triển cần xác định vì sao hai đường build nhận diện annotation processing và thư mục mã sinh khác nhau."
+        resolve: "Đồng bộ hóa cấu hình Annotation Processing giữa IDE và Maven: bật tùy chọn `Enable annotation processing` (và cấu hình nhận đường dẫn sinh mã từ `pom.xml`, thường tự động khi dùng tính năng `Delegate IDE build/run actions to Maven/Gradle` hoặc chạy `Generate Sources and Update Folders` sau khi đổi nhánh Git), bảo đảm thư mục `target/generated-sources/annotations` được đánh dấu là Generated Sources Root trong IDE và không bị Git bỏ qua nhầm phần cấu hình cần thiết. Áp dụng cho dự án dùng MapStruct, Lombok hoặc sinh mã compile-time."
+        knowledge: "Khi chuyển nhánh Git làm thay đổi file đầu vào, trình biên dịch nội bộ của IDE có thể giữ bộ nhớ đệm cũ hoặc chưa chạy lại annotation processor nếu không đồng bộ lại cấu hình build và thư mục `generated-sources`, dẫn tới lệch kết quả với terminal Maven."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Các thư viện như **MapStruct**, **Lombok** hoặc **QueryDSL** sinh mã nguồn Java (`OrderMapperImpl.java`) ở pha biên dịch vào `target/generated-sources/annotations`. Khi chuyển nhánh Git (`git switch`), file interface gốc `OrderMapper.java` thay đổi, nhưng trình biên dịch nội bộ của IDE không bật *Annotation Processing*, không đánh dấu `target/generated-sources/annotations` là *Generated Sources Root*, hoặc vẫn giữ cache incremental cũ -> IDE báo lỗi đỏ `Cannot find symbol OrderMapperImpl`, trong khi `mvn compile` ở terminal chạy sạch sẽ!
+          - **Phản ví dụ gây sự cố:**
+            - Nhánh cũ chưa có `CustomerMapper`. Chuyển sang nhánh mới có `CustomerMapper` (`@Mapper`).
+            - IDE báo lỗi đỏ không tìm thấy `CustomerMapperImpl` khi chạy test từ nút Play của IDE, dù `./mvnw test` trên terminal PASS 100%!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình `maven-compiler-plugin` khai báo tường minh `annotationProcessorPaths` (khớp 100% giữa Terminal và IDE):**
+
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <version>3.13.0</version>
+            <configuration>
+              <release>17</release>
+              <annotationProcessorPaths>
+                <path>
+                  <groupId>org.projectlombok</groupId>
+                  <artifactId>lombok</artifactId>
+                  <version>1.18.34</version>
+                </path>
+                <path>
+                  <groupId>org.mapstruct</groupId>
+                  <artifactId>mapstruct-processor</artifactId>
+                  <version>1.5.5.Final</version>
+                </path>
+                <path>
+                  <groupId>org.projectlombok</groupId>
+                  <artifactId>lombok-mapstruct-binding</artifactId>
+                  <version>0.2.0</version>
+                </path>
+              </annotationProcessorPaths>
+            </configuration>
+          </plugin>
+          ```
+
+          **Quy trình đồng bộ lại Annotation Processing sau khi đổi nhánh Git (CLI + IDE):**
+
+          ```bash
+          # 1. Xóa mã sinh cũ của nhánh trước và chạy lại toàn bộ annotation processors
+          ./mvnw clean generate-sources test-compile   # Gradle: ./gradlew clean testClasses
+
+          # 2. Trong IntelliJ IDEA:
+          #    - Bật: Settings -> Build, Execution, Deployment -> Compiler -> Annotation Processors -> Enable annotation processing
+          #    - Chọn: Obtain processors from project classpath
+          #    - Hoặc bật: Maven -> Runner -> Delegate IDE build/run actions to Maven (đồng bộ 100% với terminal!)
+          #    - Chuột phải pom.xml -> Maven -> Generate Sources and Update Folders
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra sự tồn tại của mã sinh sau pha biên dịch:**
+            ```bash
+            ./mvnw clean generate-test-sources
+            find target/generated-sources -name "*MapperImpl.java"
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử dùng chung Lombok (`@Getter`/`@Builder`) với MapStruct: nếu thiếu `lombok-mapstruct-binding` trong `annotationProcessorPaths`, MapStruct chạy trước khi Lombok sinh getter/builder sẽ tạo mapper thiếu toàn bộ field!
+            2. Đảm bảo `.gitignore` bỏ qua `target/` / `build/` (không bao giờ commit mã sinh vào Git) nhưng không bỏ qua cấu hình dự án cần thiết.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Quản lý thay đổi với Git và Tương thích nền tảng"
+    cases:
+      - index: 0
+        situation: "Hai nhánh phát triển cùng chỉnh sửa phương thức tính chiết khấu; sau khi Git báo xung đột merge, một lập trình viên giữ toàn bộ phiên bản của nhánh mình và làm mất quy tắc khuyến mãi vừa được nhóm kia bổ sung. Nhóm cần đối chiếu lịch sử thay đổi và hành vi mong đợi trước khi hoàn tất hợp nhất."
+        resolve: "Trước khi chọn bên nào khi giải quyết xung đột merge, đối chiếu trực tiếp lịch sử 3 chiều (3-way merge: base chung `HEAD...MERGE_HEAD`, thay đổi ở nhánh mình và thay đổi ở nhánh kia bằng `git log -p` hoặc công cụ 3-way diff của IDE), kết hợp giữ cả quy tắc khuyến mãi mới lẫn phần sửa chiết khấu đúng nghiệp vụ rồi chạy lại unit test xác minh; nếu đã lỡ merge sai, tạo commit sửa bổ sung (hoặc `git revert` / chỉnh sửa lại theo diff gốc) thay vì bỏ qua xung đột bằng `ours`/`theirs` mù quáng. Áp dụng cho mọi lần giải quyết merge conflict trên logic nghiệp vụ."
+        knowledge: "Lựa chọn tự động 'Accept Yours/Theirs' khi gặp merge conflict sẽ âm thầm vứt bỏ toàn bộ thay đổi hợp lệ của phía bên kia trong vùng xung đột; chỉ đối chiếu theo tổ tiên chung (merge base) mới bảo toàn ý định của cả hai nhánh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi Git báo conflict tại hàm `calculateDiscount(...)`, lập trình viên bấm **"Accept Yours"** (hoặc chạy `git checkout --ours`) thay vì kiểm tra diff 3 chiều so với *merge base*. Kết quả là toàn bộ quy tắc khuyến mãi mới do nhánh kia bổ sung ở cùng hàm bị xóa sạch trong commit merge mà không hề gây lỗi biên dịch!
+          - **Phản ví dụ gây sự cố:**
+            - `Base`: `return subtotal * 0.05;`
+            - `Nhánh A (của mình)`: sửa chiết khấu cơ bản lên `0.08` (`8%`).
+            - `Nhánh B (nhóm kia)`: thêm quy tắc VIP cộng thêm `+50_000`.
+            - Bấm `Accept Yours` -> chỉ giữ `0.08`, đánh mất hoàn toàn phần `+50_000` của VIP!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Lệnh Git đối chiếu 3 chiều (`merge-base`) và khắc phục khi đã lỡ merge mất code:**
+
+          ```bash
+          # 1. Bật kiểu hiển thị conflict 3 chiều (diff3/zdiff3) để thấy cả BASE gốc lẫn 2 nhánh khi giải quyết conflict
+          git config --global merge.conflictstyle zdiff3
+
+          # 2. Khi đã lỡ merge sai, tìm merge-base và xem cả 2 phía đã sửa gì trên tệp xung đột:
+          BASE=$(git merge-base HEAD~1 HEAD^2)
+          git diff $BASE HEAD~1 -- src/main/java/DiscountCalculator.java   # Thay đổi của nhánh mình
+          git diff $BASE HEAD^2 -- src/main/java/DiscountCalculator.java   # Thay đổi của nhánh nhóm kia (bị mất!)
+          ```
+
+          **Chương trình Java kiểm chứng kết quả hợp nhất đúng 3 chiều (giữ cả 8% chiết khấu lẫn +50.000 VIP):**
+
+          ```java
+          public class MergedDiscountVerificationTest {
+
+              // Phiên bản lỗi do "Accept Yours": mất quy tắc VIP từ nhánh B
+              static long calcBuggyAfterOurs(long subtotal, boolean isVip) {
+                  return Math.round(subtotal * 0.08);
+              }
+
+              // Phiên bản hợp nhất đúng cả hai nhánh: 8% (nhánh A) + 50_000 cho VIP (nhánh B)
+              static long calcMergedCorrectly(long subtotal, boolean isVip) {
+                  long baseDiscount = Math.round(subtotal * 0.08);
+                  long vipBonus = isVip ? 50_000L : 0L;
+                  return Math.min(subtotal, baseDiscount + vipBonus);
+              }
+
+              public static void main(String[] args) {
+                  if (calcBuggyAfterOurs(1_000_000L, true) == 130_000L) {
+                      throw new AssertionError("Bản ours phải bị thiếu mất 50k VIP");
+                  }
+                  if (calcMergedCorrectly(1_000_000L, true) != 130_000L) {
+                      throw new AssertionError("Kỳ vọng VIP đơn 1M được giảm 80k + 50k = 130k");
+                  }
+                  if (calcMergedCorrectly(1_000_000L, false) != 80_000L) {
+                      throw new AssertionError("Kỳ vọng thường đơn 1M được giảm 80k");
+                  }
+                  System.out.println("PASS: Xác minh hợp nhất 3 chiều bảo toàn đủ logic của cả hai nhánh.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy kiểm tra diff 3 chiều & biên dịch bộ test hồi quy sau merge:**
+            ```bash
+            git log --cc -n 1 -p   # Xem lại chính xác cách merge commit vừa rồi đã xử lý conflict
+            javac MergedDiscountVerificationTest.java && java MergedDiscountVerificationTest
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử thiết lập `git config merge.conflictstyle zdiff3` trên repo thử nghiệm có 2 nhánh sửa cùng 1 hàm để quan sát khối `||||||| merged common ancestors` hiển thị rõ mã nguồn trước khi cả 2 nhánh sửa.
+            2. Bổ sung unit test cho **cả hai** nhánh trước khi merge để sau khi giải quyết conflict, chạy test suite phát hiện ngay nếu phần logic của nhánh kia bị mất.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bản sửa lỗi đã được đẩy lên nhánh release dùng chung, sau đó nhóm phát hiện thay đổi này làm API bên thứ ba hoạt động sai; có người đề xuất viết lại lịch sử Git để xóa commit. Người học cần cân nhắc trạng thái các nhánh đang chia sẻ và cách phục hồi thay đổi mà vẫn truy vết được lịch sử phát hành."
+        resolve: "Không viết lại lịch sử (`git reset --hard` + `git push --force`) trên nhánh `release` đang dùng chung vì sẽ làm lệch lịch sử của toàn bộ thành viên và hệ thống CI/tag; thay vào đó sử dụng `git revert <commit-hash>` để tạo một commit đảo ngược mới ghi nhận rõ lý do hoàn tác bản sửa lỗi trong lịch sử phát hành, giữ nguyên khả năng truy vết rồi đẩy lên bình thường. Chỉ cân nhắc viết lại lịch sử trên nhánh cá nhân chưa ai kéo về."
+        knowledge: "`git revert` tạo một commit mới bù trừ thay đổi cũ mà không phá vỡ chuỗi hash lịch sử chung (an toàn cho nhánh chia sẻ và kiểm toán release), còn force-push viết lại lịch sử buộc mọi người dùng nhánh đó phải xử lý lịch sử phân nhánh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhánh `release` là nhánh dùng chung đã có các thành viên khác `pull`, CI đã build artifact và hệ thống có thể đã gắn tag. Nếu dùng `git reset --hard HEAD~1 && git push --force`, lịch sử commit trên remote bị viết lại (xóa bỏ commit hash cũ) -> đồng nghiệp đang giữ commit cũ khi `git pull` sẽ tạo ra lịch sử rẽ nhánh hỗn loạn hoặc vô tình đẩy ngược lại commit lỗi lên remote, đồng thời mất dấu vết kiểm toán!
+          - **Phản ví dụ gây sự cố:**
+            - Chạy `git reset --hard abc123^ && git push --force origin release` -> máy đồng nghiệp A vẫn giữ `abc123`; khi A merge/push tiếp, `abc123` quay trở lại nhánh `release`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Quy trình hoàn tác an toàn trên nhánh chia sẻ bằng `git revert` (tạo commit bù trừ giữ nguyên lịch sử):**
+
+          ```bash
+          # 1. Cập nhật nhánh release mới nhất
+          git switch release
+          git pull --ff-only origin release
+
+          # 2. Xác định chính xác hash của commit lỗi (hoặc merge commit)
+          git log --oneline -n 10
+
+          # 3a. Nếu là commit thường (ví dụ hash 9f3a12b):
+          git revert 9f3a12b --no-edit
+
+          # 3b. Nếu là MERGE commit (2 parents), phải chỉ định -m 1 (giữ nhánh mainline release):
+          # git revert -m 1 <merge-commit-hash>
+
+          # 4. Chạy lại toàn bộ test xác nhận API bên thứ ba hoạt động lại bình thường
+          ./gradlew test
+
+          # 5. Đẩy commit đảo ngược lên nhánh chung (push bình thường, KHÔNG force!)
+          git push origin release
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra lịch sử truy vết sạch sẽ sau khi revert:**
+            ```bash
+            git log --oneline --graph -n 5
+            # Sẽ thấy cả commit gốc lẫn commit `Revert "..."` phục vụ kiểm toán release
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Trường hợp sau đó bạn đã sửa xong lỗi thực sự và muốn đưa lại tính năng vào `release` (vốn đã bị `revert`): không thể merge lại nhánh cũ trực tiếp vì Git thấy commit gốc đã có trong lịch sử -> phải tạo commit mới hoặc **`git revert <hash-của-commit-revert>`** (*revert the revert*) trước khi merge bản vá!
+            2. Bật rule **Branch Protection (Disallow force pushes)** trên GitHub/GitLab cho các nhánh chia sẻ `main` và `release`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong lúc đang sửa tính năng thanh toán chưa hoàn tất, một lập trình viên phải chuyển nhánh để sửa lỗi production; sau khi chuyển lại, các file chưa theo dõi và bản sửa chưa commit không còn xuất hiện như dự kiến. Nhóm cần phân tích trạng thái working tree, index và lịch sử thao tác Git trước khi tiếp tục công việc."
+        resolve: "Kiểm tra ngay lịch sử thao tác cục bộ và vùng lưu tạm của Git: chạy `git status`, `git stash list` (xem bản sửa có bị cất vào stash hay quên chưa kèm `-u` cho file mới chưa theo dõi), và kiểm tra `git reflog` nếu đã từng tạo commit tạm; với file chưa theo dõi (untracked) bị xóa hoặc ghi đè do checkout nhầm, kiểm tra Local History của IDE để khôi phục, và từ các lần sau luôn dùng `git stash push -u -m '...'` hoặc tạo nhánh tạm/Git worktree riêng khi chuyển việc khẩn cấp. Áp dụng khi chuyển ngữ cảnh sửa lỗi gấp trên Git."
+        knowledge: "`git switch`/`git checkout` bảo vệ file đã theo dõi bằng cách chặn hoặc mang sang nhánh mới nhưng có thể gặp rủi ro với file chưa theo dõi hoặc các thao tác dọn sạch/stash thiếu cờ `-u` (`--include-untracked`), làm thất lạc file mới tạo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi chuyển nhánh gấp bằng `git stash` (không có cờ `-u` / `--include-untracked`), các tệp mới tạo chưa từng `git add` (*untracked files*) không được đưa vào stash mà vẫn nằm lại ở working tree (hoặc bị xóa mất nếu người dùng lỡ chạy `git clean -fd` trên nhánh hotfix, hoặc lỡ đổi nhánh với `stash pop` quên mất tên nhánh/stash cũ).
+          - **Phản ví dụ gây sự cố:**
+            - Tạo file mới `PaymentRetryPolicy.java` (chưa `git add`), sửa `PaymentService.java`.
+            - Chạy `git stash` (thiếu `-u`) -> chỉ cất `PaymentService.java`! Chuyển sang `hotfix`, thấy file lạ `PaymentRetryPolicy.java` liền chạy `git clean -fd` -> mất trắng file mới!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ lệnh khẩn cấp truy tìm/khôi phục + Quy trình chuẩn chống mất file khi chuyển việc (`git worktree` hoặc `stash -u`):**
+
+          ```bash
+          # === PHẦN A: CHẨN ĐOÁN & KHÔI PHỤC NGAY ===
+          git status
+          git stash list                                  # Kiểm tra tất cả các stash đã lưu
+          git stash show -p --include-untracked stash@{0} # Soi cả file tracked lẫn untracked trong stash
+          git reflog --date=iso -n 20                     # Nếu đã từng commit tạm/WIP thì tìm lại hash qua reflog
+          # Nếu mất file untracked do lỡ xóa -> mở IntelliJ/VS Code: Chuột phải thư mục -> Local History -> Show History!
+
+          # === PHẦN B: QUY TRÌNH CHUẨN KHI PHẢI CHUYỂN VIỆC GẤP ===
+          # Cách 1 (An toàn nhất, không đụng working tree hiện tại): Dùng git worktree mở thêm thư mục riêng cho hotfix!
+          git worktree add ../hotfix-prod origin/main -b hotfix/prod-bug
+          # Xong việc hotfix thì xóa worktree: git worktree remove ../hotfix-prod
+
+          # Cách 2: Lưu cả file chưa theo dõi bằng -u (hoặc tạo commit WIP trên nhánh feature)
+          git stash push -u -m "wip: payment retry policy"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra trạng thái stash và worktree hiện hành:**
+            ```bash
+            git worktree list
+            git stash list
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử `git stash push -u -m "wip"` khi có 1 file đã sửa và 1 file mới tạo -> `git status` sạch sẽ -> chuyển nhánh sửa hotfix -> quay lại chạy `git stash pop` và xác nhận cả 2 file trở lại nguyên vẹn.
+            2. Chú ý: **không dùng `-a` (`--all`)** thay cho `-u` trừ khi có chủ đích, vì `-a` sẽ stash cả các thư mục bị ignore như `target/`, `build/`, `node_modules/` rất nặng và chậm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một repository chứa thông tin cấu hình bí mật từng được commit rồi được thêm tên tệp vào .gitignore; bản clone mới vẫn nhìn thấy dữ liệu đó trong lịch sử và trên nhánh cũ. Người học cần xác định sự khác nhau giữa bỏ theo dõi file trong tương lai với nội dung đã tồn tại trong repository."
+        resolve: "Thực hiện ngay hai bước bắt buộc: thứ nhất, xoay vòng (rotate) và thu hồi toàn bộ bí mật/mật khẩu đã lỡ lộ ngay lập tức (coi như đã bị xâm phạm); thứ hai, gỡ tệp khỏi chỉ mục theo dõi hiện tại (`git rm --cached <file>`) và nếu bắt buộc phải xóa khỏi toàn bộ lịch sử kho mã, dùng công cụ viết lại lịch sử chuyên dụng (như `git filter-repo`) trên mọi nhánh/tag rồi phối hợp ép đồng bộ lại toàn bộ bản clone và xóa cache CI, đồng thời cài đặt pre-commit secret scanner ngăn tái phạm. Áp dụng khi phát hiện bí mật đã lọt vào lịch sử Git."
+        knowledge: "`.gitignore` chỉ ngăn Git theo dõi các file chưa từng được đưa vào kho mã trong tương lai; mọi blob đã từng commit vẫn nằm vĩnh viễn trong đồ thị lịch sử đối tượng Git cho tới khi bị xóa khỏi lịch sử và dọn rác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lập trình viên hiểu nhầm rằng thêm `secrets.properties` vào `.gitignore` là bí mật biến mất. Thực chất `.gitignore` **chỉ áp dụng cho tệp chưa được theo dõi (*untracked*)**. Mọi commit trước đó vẫn lưu nguyên nội dung mật khẩu/API key dưới dạng Git blob bất biến trong `.git/objects`, nên bất kỳ ai `git clone` hoặc kiểm tra lịch sử/nhánh cũ đều đọc được nguyên văn bí mật!
+          - **Phản ví dụ gây sự cố:**
+            - Commit `#1`: thêm `config/secrets.yml` chứa `DB_PASS=ProdSecret123`.
+            - Commit `#2`: thêm `config/secrets.yml` vào `.gitignore` (thậm chí không chạy `git rm --cached`).
+            - Kết quả: `git log -p -- config/secrets.yml` vẫn phơi bày rõ `ProdSecret123` cho mọi bản clone mới!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Quy trình xử lý sự cố lộ bí mật trong Git (Rotate -> Gỡ khỏi index & viết lại lịch sử bằng `git filter-repo` -> Chặn tái diễn):**
+
+          ```bash
+          # BƯỚC 1 (ƯU TIÊN SỐ 1 - BẮT BUỘC): Thu hồi và xoay vòng (rotate) ngay mọi password/API key đã lộ!
+          # (Coi như bí mật đã bị lộ ra ngoài ngay tại giây đầu tiên được push lên remote.)
+
+          # BƯỚC 2: Gỡ tệp khỏi theo dõi ở HEAD hiện tại nếu vẫn đang bị tracked dù đã ghi trong .gitignore
+          git rm --cached config/secrets.yml
+          git commit -m "chore: stop tracking secrets.yml"
+
+          # BƯỚC 3: Xóa vĩnh viễn blob tệp bí mật khỏi TOÀN BỘ lịch sử Git trên mọi nhánh/tag (trên bản clone mới sạch)
+          git clone --mirror <repo-url> repo-cleanup.git && cd repo-cleanup.git
+          git filter-repo --path config/secrets.yml --invert-paths
+          git push --force --all
+          git push --force --tags
+          # Sau đó: mọi thành viên phải xóa bản clone cũ và clone lại mới (hoặc rebase chặt), đồng thời xóa cache/PR cũ trên Git hosting!
+          ```
+
+          **Cấu hình Pre-commit Secret Scanner (`.pre-commit-config.yaml`) chặn tái phạm trước khi commit:**
+
+          ```yaml
+          repos:
+            - repo: https://github.com/gitleaks/gitleaks
+              rev: v8.18.4
+              hooks:
+                - id: gitleaks
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Xác minh lịch sử không còn dấu vết tệp bí mật sau khi lọc:**
+            ```bash
+            git log --all --full-history -- config/secrets.yml   # Phải trả về rỗng
+            git grep -n "ProdSecret123" $(git rev-list --all)   # Phải không tìm thấy kết quả nào
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử bật tính năng **Push Protection** trên GitHub/GitLab để chặn ngay tại server nếu developer vô tình `git push` một chuỗi có dạng token AWS/JWT/DB URL.
+            2. Đưa tệp mẫu `config/secrets.example.yml` (chỉ chứa placeholder) vào repo và giữ `secrets.yml` trong `.gitignore` ngay từ commit đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi chuyển hệ điều hành Windows sang Linux, Git hiển thị hàng nghìn dòng bị sửa chỉ do ký tự kết thúc dòng và một số script không còn chạy được vì thiếu quyền thực thi. Đội phát triển cần đánh giá cấu hình line ending, thuộc tính file và cách duy trì diff rõ ràng giữa các nền tảng."
+        resolve: "Chuẩn hóa cấu hình đa nền tảng trong chính repository bằng tệp `.gitattributes`: khai báo `* text=auto eol=lf` (hoặc quy định rõ `*.sh text eol=lf`, `*.bat text eol=crlf`) để Git lưu thống nhất LF trong kho và tự xử lý nhất quán giữa Windows và Linux, khôi phục quyền thực thi cho script bằng `git update-index --chmod=+x script.sh` (lưu mode `100755` vào cây Git), rồi thực hiện chuẩn hóa lại một lần (`git add --renormalize .`) trong một commit riêng tách khỏi tính năng. Áp dụng cho mọi dự án phát triển đa hệ điều hành."
+        knowledge: "Windows dùng CRLF (`\\r\\n`) còn Linux dùng LF (`\\n`) và phân biệt bit quyền thực thi (`100644` vs `100755`) trong cây Git; thiết lập `.gitattributes` thống nhất cấp kho mã thay thế cho cấu hình máy cá nhân rời rạc giúp diff sạch và script chạy được trên Linux."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhóm không có tệp `.gitattributes` cấp kho mã nên phụ thuộc vào thiết lập `core.autocrlf` rời rạc trên từng máy Windows/Linux. Khi lưu nhầm CRLF (`\r\n`) vào kho hoặc chuyển sang Linux, Git báo sửa hàng nghìn dòng chỉ vì đổi `\r\n <-> \n`, đồng thời các script như `mvnw`, `gradlew`, `deploy.sh` được tạo trên Windows chỉ mang mode `100644` (không có quyền thực thi `x`) hoặc chứa `\r` cuối dòng khiến Linux báo `/usr/bin/env: 'bash\r': No such file or directory` hoặc `Permission denied`!
+          - **Phản ví dụ gây sự cố:**
+            - Trên Linux chạy `./gradlew test`: `bash: ./gradlew: Permission denied` (mode `100644`) hoặc `env: 'sh\r': No such file or directory` (CRLF).
+            - Mở PR sửa `1` dòng Java nhưng GitHub hiển thị diff đỏ/xanh toàn bộ `400` dòng của file.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Tệp `.gitattributes` chuẩn đặt tại root repository (thay cho phụ thuộc cấu hình `autocrlf` từng máy):**
+
+          ```gitattributes
+          # Tự nhận diện file văn bản và lưu chuẩn hóa LF trong kho Git
+          * text=auto eol=lf
+
+          # Mã nguồn & script shell BẮT BUỘC luôn giữ LF trên mọi hệ điều hành
+          *.java   text eol=lf
+          *.xml    text eol=lf
+          *.yml    text eol=lf
+          *.yaml   text eol=lf
+          *.sh     text eol=lf
+          gradlew  text eol=lf
+          mvnw     text eol=lf
+
+          # Script Windows giữ CRLF
+          *.bat    text eol=crlf
+          *.cmd    text eol=crlf
+
+          # Tệp nhị phân tuyệt đối không biến đổi line ending
+          *.jar    binary
+          *.png    binary
+          *.pdf    binary
+          ```
+
+          **Bộ lệnh khôi phục bit quyền thực thi (`100755`) và chuẩn hóa lại toàn bộ kho mã trong 1 commit tách biệt:**
+
+          ```bash
+          # 1. Cấp quyền thực thi trong Git index cho script chạy trên Linux/macOS (kể cả khi đang đứng trên Windows!)
+          git update-index --chmod=+x gradlew mvnw scripts/deploy.sh
+
+          # 2. Chuẩn hóa lại line ending toàn bộ file đã theo dõi theo .gitattributes mới
+          git add --renormalize .
+          git status
+          git commit -m "chore: normalize line endings via .gitattributes and restore script +x permissions"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Xác minh mode thực thi và kiểu kết thúc dòng trong Git index:**
+            ```bash
+            git ls-files --stage gradlew mvnw scripts/deploy.sh
+            # Kết quả bắt buộc là 100755 (không phải 100644)
+            git ls-files --eol | head -n 20
+            # Kiểm tra cột `i/` (trong index) đều là `lf` cho *.java và *.sh
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thêm hash của commit `--renormalize` vừa tạo vào tệp `.git-blame-ignore-revs` (và cấu hình `git config blame.ignoreRevsFile .git-blame-ignore-revs`) để `git blame` vẫn chỉ ra tác giả gốc của từng dòng code thay vì đổ hết về commit chuẩn hóa LF.
+            2. Đồng bộ thêm tệp `.editorconfig` đặt `end_of_line = lf` để IntelliJ/VS Code tự động lưu LF ngay lúc gõ phím.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chẩn đoán lỗi với Debugger, Ngoại lệ và Refactor an toàn"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java gặp lỗi NullPointerException chỉ ở dữ liệu sản xuất; log cho thấy lỗi ở một phương thức chung được gọi từ nhiều luồng, còn breakpoint thông thường dừng quá nhiều request. Người học cần xây dựng cách thu thập ngữ cảnh lỗi bằng call stack và điều kiện dừng phù hợp để xác định luồng gây ra lỗi."
+        resolve: "Thay breakpoint thông thường bằng Conditional Breakpoint trong debugger với biểu thức điều kiện nhắm đúng dữ liệu gây `NullPointerException` (ví dụ `param == null || order.getCustomer() == null`), hoặc bật Exception Breakpoint riêng cho `NullPointerException` kèm bộ lọc lớp/điều kiện; đối với môi trường chạy đa luồng không thể dừng toàn bộ request, đặt chế độ tạm dừng chỉ luồng hiện tại (`Suspend: Thread` thay vì `All`) hoặc chuyển sang Non-suspending Breakpoint ghi log biểu thức và stack trace (`Evaluate and log`) rồi mới phân tích biến cục bộ. Áp dụng khi gỡ lỗi phương thức dùng chung có lưu lượng cao."
+        knowledge: "Breakpoint chặn mọi luồng (`Suspend: All`) làm treo toàn bộ ứng dụng đa luồng và dừng cả các request hợp lệ; conditional/logpoint và thread-level suspend thu thập đúng call stack cùng trạng thái biến tại đúng ngữ cảnh gây lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đặt Line Breakpoint thông thường với chế độ mặc định (`Suspend: All`) trong phương thức dùng chung (`calculateShipping(...)`) làm dừng toàn bộ mọi luồng đang phục vụ hàng trăm request hợp lệ, gây timeout dây chuyền và tốn công bấm Resume hàng trăm lần trước khi trúng dữ liệu lỗi.
+          - **Phản ví dụ gây sự cố:**
+            - `1.000` request chạy qua `calculateShipping(order)`: chỉ `1` đơn có `order.getCustomer() == null` (khách vãng lai trên dữ liệu sản xuất).
+            - Line breakpoint thường dừng ở cả `999` đơn hợp lệ và khóa toàn bộ JVM (`Suspend: All`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình Breakpoint có điều kiện / Logpoint trong Debugger (IntelliJ IDEA & JDB CLI) + Chương trình Java minh họa:**
+
+          ```text
+          Cấu hình trong IntelliJ IDEA Debugger (Chuột phải lên chấm đỏ Breakpoint):
+          1. Chọn Suspend = "Thread" (chỉ tạm dừng luồng hiện tại) HOẶC bỏ tích "Suspend" để bật Logpoint!
+          2. Condition:
+             order == null || order.customer() == null || order.customer().tier() == null
+          3. Tích "Evaluate and log" (khi không muốn dừng app):
+             "NPE_CONTEXT thread=" + Thread.currentThread().getName() + ", orderId=" + (order != null ? order.id() : "null")
+          4. Tích "Stack trace" để ghi trọn call stack mà không làm treo request khác!
+          ```
+
+          ```java
+          import java.util.List;
+
+          public class ConditionalBreakpointDiagnosisTest {
+
+              record Customer(String id, String tier) {}
+              record Order(String id, Customer customer) {}
+
+              // Phương thức dùng chung bị NPE khi customer == null trên dữ liệu vãng lai
+              static String resolveTierBuggy(Order order) {
+                  return order.customer().tier(); // NPE nếu customer == null!
+              }
+
+              // Bản khắc phục an toàn sau khi thu thập ngữ cảnh qua Conditional Breakpoint
+              static String resolveTierSafe(Order order) {
+                  if (order == null || order.customer() == null || order.customer().tier() == null) {
+                      return "GUEST";
+                  }
+                  return order.customer().tier();
+              }
+
+              public static void main(String[] args) {
+                  List<Order> traffic = List.of(
+                      new Order("O-1", new Customer("C-1", "GOLD")),
+                      new Order("O-2", new Customer("C-2", "SILVER")),
+                      new Order("O-3", null) // Dữ liệu sản xuất gây NPE tại dòng resolveTierBuggy
+                  );
+
+                  try {
+                      for (Order o : traffic) resolveTierBuggy(o);
+                      throw new AssertionError("Kỳ vọng O-3 kích hoạt NPE");
+                  } catch (NullPointerException expected) {
+                      // Khi chạy qua jdb / IDE với condition (order.customer() == null), debugger chỉ dừng duy nhất tại O-3!
+                  }
+
+                  if (!"GUEST".equals(resolveTierSafe(traffic.get(2)))) {
+                      throw new AssertionError("Bản sửa phải trả về GUEST cho khách thiếu Customer");
+                  }
+                  System.out.println("PASS: Conditional Breakpoint khoanh vùng đúng O-3 và bản sửa xử lý an toàn.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy kiểm chứng biên dịch và thử gỡ lỗi bằng `jdb` (JDK Debugger) từ terminal:**
+            ```bash
+            javac -g ConditionalBreakpointDiagnosisTest.java
+            java ConditionalBreakpointDiagnosisTest
+            # Gỡ lỗi nhanh bằng jdb kèm catch NullPointerException:
+            # jdb ConditionalBreakpointDiagnosisTest -> catch java.lang.NullPointerException -> run -> where
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Bật **Java Exception Breakpoint** cho `java.lang.NullPointerException` với bộ lọc *Class filters*: `com.example.order.*` để tránh dừng ở hàng loạt NPE nội bộ được các thư viện bên thứ 3 tự bắt bỏ qua.
+            2. Với JVM Java 14+, bật cờ `-XX:+ShowCodeDetailsInExceptionMessages` (mặc định bật từ Java 15+) để thông báo NPE in chính xác đoạn nào bị `null` (ví dụ `Cannot invoke "Customer.tier()" because the return value of "Order.customer()" is null`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong bộ xử lý song song, lỗi mất cập nhật biến mất khi nhóm đặt breakpoint và chạy từng bước trong debugger nhưng lại xuất hiện khi bỏ breakpoint. Đội phát triển cần phân tích ảnh hưởng của việc tạm dừng thread tới lịch thực thi và cách kiểm chứng giả thuyết mà không phụ thuộc vào một lần chạy."
+        resolve: "Không dùng step-by-step debugger để tái hiện race condition nhạy cảm với nhịp thời gian (Heisenbug); thay vào đó kiểm tra mã nguồn tại điểm chia sẻ trạng thái, thu thập bằng chứng không làm thay đổi lịch thực thi nhiều như bộ đếm nguyên tử/bất biến kiểm tra hậu điều kiện, thêm các bài kiểm thử áp lực đa luồng lặp hàng nghìn lần với `CountDownLatch`/`CyclicBarrier` hoặc công cụ kiểm thử lịch xen kẽ (như JCStress) để tái hiện lỗi ổn định, và đặt điểm kiểm tra đồng bộ có kiểm soát trong test thay vì dựa vào một lần chạy tay trong debugger. Áp dụng cho mọi lỗi mất cập nhật song song."
+        knowledge: "Tạm dừng một luồng bằng breakpoint (hoặc thêm log I/O chậm) làm thay đổi hoàn toàn lịch lập lịch của CPU/OS nên vô tình loại bỏ cửa sổ xen kẽ gây ra race condition."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đây là một **Heisenbug** kinh điển: thao tác đọc-sửa-ghi không nguyên tử (`balance = balance + amount`) có cửa sổ xen kẽ chỉ vài nano-giây giữa hai luồng. Khi đặt breakpoint và bấm chạy từng bước (*step-by-step*), luồng A chạy xong hoàn toàn trước khi luồng B kịp đi vào đoạn code chia sẻ -> lịch xen kẽ bị phá vỡ nên lỗi biến mất ngay trong debugger!
+          - **Phản ví dụ gây sự cố:**
+            - Không dùng debugger: `2` luồng cùng đọc `balance = 100`, cộng `10`, ghi lại `110` thay vì `120` (*Lost Update*).
+            - Đặt breakpoint: luồng A đi qua trước trong `3 giây` bạn bấm F8 -> luồng B sau đó đọc `110`, ghi `120` -> tưởng nhầm code không có lỗi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java tái hiện Heisenbug một cách tất định bằng `CountDownLatch` Stress Loop (không phụ thuộc breakpoint tay) & bản sửa nguyên tử:**
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Future;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class HeisenbugConcurrencyReproTest {
+
+              static class CounterBuggy {
+                  int value = 0;
+                  void increment() {
+                      int current = value;
+                      Thread.yield(); // Làm lộ cửa sổ xen kẽ mà debugger step-by-step che mất!
+                      value = current + 1;
+                  }
+              }
+
+              static class CounterFixed {
+                  private final AtomicInteger value = new AtomicInteger(0);
+                  void increment() { value.incrementAndGet(); }
+                  int get() { return value.get(); }
+              }
+
+              static int runConcurrentIncrements(int threads, int perThread, Runnable incOp, java.util.function.IntSupplier reader) throws Exception {
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch ready = new CountDownLatch(threads);
+                  CountDownLatch start = new CountDownLatch(1);
+                  try {
+                      List<Future<?>> futures = new ArrayList<>();
+                      for (int t = 0; t < threads; t++) {
+                          futures.add(pool.submit(() -> {
+                              ready.countDown();
+                              try {
+                                  start.await();
+                                  for (int i = 0; i < perThread; i++) incOp.run();
+                              } catch (InterruptedException ignored) {}
+                          }));
+                      }
+                      ready.await();
+                      start.countDown();
+                      for (Future<?> f : futures) f.get();
+                      return reader.getAsInt();
+                  } finally {
+                      pool.shutdownNow();
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  final int expected = 8 * 500; // 4.000
+                  boolean lostUpdateObserved = false;
+                  for (int round = 0; round < 10; round++) {
+                      CounterBuggy buggy = new CounterBuggy();
+                      int actual = runConcurrentIncrements(8, 500, buggy::increment, () -> buggy.value);
+                      if (actual < expected) {
+                          lostUpdateObserved = true;
+                          break;
+                      }
+                  }
+                  if (!lostUpdateObserved) {
+                      throw new AssertionError("Kỳ vọng stress test tái hiện được lost update trên CounterBuggy");
+                  }
+
+                  // Kiểm chứng bản sửa AtomicInteger chạy 20 vòng liên tiếp đều đạt đúng 4.000
+                  for (int round = 0; round < 20; round++) {
+                      CounterFixed fixed = new CounterFixed();
+                      int actual = runConcurrentIncrements(8, 500, fixed::increment, fixed::get);
+                      if (actual != expected) {
+                          throw new AssertionError("CounterFixed mất cập nhật tại vòng " + round + ": " + actual);
+                      }
+                  }
+                  System.out.println("PASS: Tái hiện ổn định race condition bằng barrier + vòng lặp và xác minh AtomicInteger đạt 20/20.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử áp lực đa luồng:**
+            ```bash
+            javac HeisenbugConcurrencyReproTest.java && java HeisenbugConcurrencyReproTest
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử thêm một hàm `System.out.println(...)` vào giữa hai dòng đọc và ghi của `CounterBuggy` để quan sát hành vi đồng bộ ngầm của `PrintStream` (vốn có `synchronized`) làm giảm hoặc che lấp xác suất race condition giống hệt breakpoint!
+            2. Với logic bất biến phức tạp giữa nhiều biến trong Java, sử dụng **JCStress** (OpenJDK Java Concurrency Stress) để chạy hàng triệu kịch bản xen kẽ ở cấp độ CPU memory reordering.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tính năng xử lý đơn hàng có ba lớp gọi lồng nhau và nhiều ngoại lệ được bọc lại; debugger dừng ở lớp controller nhưng thông báo lỗi không phản ánh nơi sự cố ban đầu xảy ra. Nhóm cần sử dụng bằng chứng stack trace, trạng thái biến và quan hệ nguyên nhân giữa các ngoại lệ để truy ra điểm phát sinh."
+        resolve: "Truy ngược toàn bộ chuỗi nguyên nhân gốc (`Caused by:` tận cùng trong stack trace) thay vì chỉ đọc thông báo ngoài cùng ở controller; trong debugger, đặt Exception Breakpoint ngay tại ngoại lệ gốc hoặc bước vào điểm ném ban đầu trước khi bị bọc lại, đồng thời kiểm tra lại mã bọc ngoại lệ ở các tầng giữa để bảo đảm luôn truyền `cause` gốc (`new ServiceException('...', e)`) chứ không nuốt mất stack trace gốc. Áp dụng khi chẩn đoán lỗi xuyên nhiều tầng kiến trúc."
+        knowledge: "Trong Java, ngoại lệ thường được bắt và gói lại qua nhiều lớp; ngoại lệ ngoài cùng chỉ cho biết nơi xử lý thất bại ở tầng biên, còn dòng `Caused by` sâu nhất và các biến tại frame gốc mới chỉ ra nguyên nhân thực sự."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Luồng xử lý đi qua `Controller -> OrderService -> TaxClient`. Tầng `TaxClient` ném `SocketTimeoutException("Read timed out at tax.internal:8443")`, tầng `OrderService` bắt và bọc thành `new OrderException("Không xử lý được đơn hàng")` **nhưng quên truyền tham số nguyên nhân gốc `e`** (hoặc Controller chỉ in `ex.getMessage()`). Kết quả là toàn bộ stack trace gốc bị chặt đứt, debugger dừng ở Controller chỉ nhìn thấy câu thông báo chung chung vô nghĩa!
+          - **Phản ví dụ gây sự cố:**
+            - Code lỗi: `catch (IOException e) { throw new OrderException("Failed"); }` -> mất hẳn dấu vết `SocketTimeoutException` và dòng lỗi ở `TaxClient`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java minh họa lỗi nuốt `cause` gốc vs chuỗi `Exception Chaining` chuẩn + Hàm truy xuất root cause:**
+
+          ```java
+          import java.io.IOException;
+          import java.net.SocketTimeoutException;
+
+          public class ExceptionChainRootCauseTest {
+
+              static class OrderException extends RuntimeException {
+                  OrderException(String message) { super(message); }
+                  OrderException(String message, Throwable cause) { super(message, cause); }
+              }
+
+              static void taxClientCall() throws IOException {
+                  throw new SocketTimeoutException("Read timed out calling tax.internal:8443");
+              }
+
+              // SAI: Bọc ngoại lệ mới nhưng vứt bỏ `e` -> đứt chuỗi Caused by!
+              static void serviceSwallowingCause() {
+                  try {
+                      taxClientCall();
+                  } catch (IOException e) {
+                      throw new OrderException("Không thể tính thuế đơn hàng");
+                  }
+              }
+
+              // ĐÚNG: Luôn truyền `e` vào constructor (message, cause) để bảo toàn toàn bộ stack trace gốc
+              static void servicePreservingCause() {
+                  try {
+                      taxClientCall();
+                  } catch (IOException e) {
+                      throw new OrderException("Không thể tính thuế đơn hàng", e);
+                  }
+              }
+
+              static Throwable findRootCause(Throwable t) {
+                  Throwable curr = t;
+                  while (curr.getCause() != null && curr.getCause() != curr) {
+                      curr = curr.getCause();
+                  }
+                  return curr;
+              }
+
+              public static void main(String[] args) {
+                  try {
+                      serviceSwallowingCause();
+                  } catch (OrderException ex) {
+                      if (findRootCause(ex) instanceof SocketTimeoutException) {
+                          throw new AssertionError("Kỳ vọng bản lỗi làm mất root cause");
+                      }
+                  }
+
+                  try {
+                      servicePreservingCause();
+                  } catch (OrderException controllerEx) {
+                      Throwable root = findRootCause(controllerEx);
+                      if (!(root instanceof SocketTimeoutException)
+                          || !root.getMessage().contains("tax.internal:8443")) {
+                          throw new AssertionError("Chuỗi Caused by phải truy về đúng SocketTimeoutException gốc");
+                      }
+                      System.out.println("PASS: Truy vết được root cause sâu nhất: " + root);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch kiểm chứng exception chaining & hướng dẫn đặt Exception Breakpoint trong IDE:**
+            ```bash
+            javac ExceptionChainRootCauseTest.java && java ExceptionChainRootCauseTest
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Trong IntelliJ IDEA: mở *Run -> View Breakpoints -> Java Exception Breakpoints -> thêm `java.net.SocketTimeoutException`* (thay vì dừng ở `OrderException` tại Controller) để debugger đóng băng ngay tại frame `taxClientCall()` lúc ngoại lệ gốc vừa phát sinh kèm đầy đủ biến URL/tham số!
+            2. Luôn log đầy đủ ngoại lệ theo chuẩn SLF4J `log.error("Order {} failed", orderId, ex)` (truyền object `ex` làm tham số cuối, **không** viết `ex.getMessage()`) để file log in trọn vẹn chuỗi `Caused by:`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm chuẩn bị refactor lớp tiện ích dài hơn 2.000 dòng vốn được gọi từ nhiều module; chức năng Find Usages trong IDE không hiển thị các lệnh gọi tạo qua reflection trong file cấu hình. Người học cần đánh giá độ tin cậy của việc tìm tham chiếu tự động và các điểm tích hợp phải được kiểm tra trước khi đổi tên API."
+        resolve: "Không tin tưởng tuyệt đối vào một mình Find Usages tự động khi refactor lớp tiện ích lớn có khả năng gọi động; kết hợp tìm kiếm toàn văn bản (riêng tên lớp, tên phương thức, chuỗi cấu hình Spring/XML/YAML/reflection/SPI `META-INF/services`) trên toàn bộ các module trong workspace và công cụ kiểm tra phạm vi rộng, giữ tương thích bằng cách tạo phương thức mới hoặc đánh dấu `@Deprecated` chuyển tiếp trong giai đoạn chuyển đổi thay vì xóa/đổi tên đột ngột, và chạy đầy đủ bộ test tích hợp kiểm chứng mọi cấu hình phản xạ. Áp dụng khi refactor API công cộng hoặc lớp gọi động."
+        knowledge: "Phân tích tĩnh của IDE (`Find Usages`) chỉ nhìn thấy tham chiếu ở mức cây cú pháp/bytecode trực tiếp; các lệnh gọi qua reflection (`Class.forName`, `Method.invoke`), cấu hình văn bản hay annotation động nằm ngoài đồ thị tham chiếu tĩnh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Tính năng *Find Usages* (hay *Safe Rename*) của IDE chỉ quét các tham chiếu trực tiếp trong AST/bytecode Java. Khi một lớp tiện ích 2.000 dòng bị gọi động qua tên chuỗi trong file cấu hình XML/YAML, `META-INF/services`, biểu thức SpEL (`@Value` / `@Scheduled`), hoặc `Class.forName(...)` + `Method.invoke(...)`, *Find Usages* báo `0 usages` ở các module khác -> đổi tên hoặc xóa thẳng phương thức đó làm ứng dụng nổ `ClassNotFoundException` / `NoSuchMethodException` lúc chạy!
+          - **Phản ví dụ gây sự cố:**
+            - Đổi tên `LegacyDateUtils.formatIso(...)` -> `DateFormatter.formatIso(...)` bằng IDE Rename.
+            - Tệp `application.yml` hoặc biểu thức SpEL `T(com.example.util.LegacyDateUtils).formatIso(...)` không được cập nhật theo -> biên dịch xanh nhưng sập khi job chạy!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Checklist truy tìm toàn repo trước khi refactor + Mẫu chuyển tiếp an toàn bằng `@Deprecated` adapter:**
+
+          ```bash
+          # 1. Tìm kiếm toàn văn bản cả tên lớp đầy đủ, tên lớp ngắn và tên phương thức trên MỌI loại tệp (XML, YAML, properties, Java, SQL, script):
+          rg -n "LegacyDateUtils|formatIso" .
+
+          # 2. Kiểm tra riêng các điểm gọi reflection, SpEL và ServiceLoader trong repo:
+          rg -n "Class\.forName|getMethod|getDeclaredMethod|T\(|META-INF/services" .
+          ```
+
+          ```java
+          public class ReflectionSafeRefactorTest {
+
+              // Lớp mới sau khi tách gọn từ lớp tiện ích 2.000 dòng
+              static class ModernDateFormatter {
+                  public static String formatIsoDate(String raw) {
+                      return raw.trim();
+                  }
+              }
+
+              // Lớp cũ giữ lại làm cầu nối @Deprecated trong 1-2 chu kỳ release để mọi caller reflection/config vẫn chạy
+              public static class LegacyDateUtils {
+                  @Deprecated(since = "2.1", forRemoval = true)
+                  public static String formatIso(String raw) {
+                      return ModernDateFormatter.formatIsoDate(raw);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // Mô phỏng caller động từ cấu hình reflection không hiện trong IDE Find Usages
+                  String configuredClass = "ReflectionSafeRefactorTest$LegacyDateUtils";
+                  String configuredMethod = "formatIso";
+
+                  Class<?> clazz = Class.forName(configuredClass);
+                  String result = (String) clazz.getMethod(configuredMethod, String.class)
+                      .invoke(null, " 2026-10-01 ");
+
+                  if (!"2026-10-01".equals(result)) {
+                      throw new AssertionError("Bridge method phải giữ tương thích cho reflection caller");
+                  }
+                  System.out.println("PASS: Bridge @Deprecated bảo toàn lời gọi reflection trong lúc chuyển đổi refactor.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch chạy test cầu nối reflection & bật Find Usages kèm text occurrences:**
+            ```bash
+            javac ReflectionSafeRefactorTest.java && java ReflectionSafeRefactorTest
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Trong IntelliJ IDEA khi bấm *Rename* (`Shift+F6`), luôn tích chọn cả **"Search in comments and strings"** và **"Search for text occurrences"** để IDE quét luôn các file YAML, XML và chuỗi reflection.
+            2. Gắn log cảnh báo hoặc metric đếm ở hàm `@Deprecated` trên production để biết chắc còn hệ thống nào gọi đường cũ trước khi xóa hẳn ở bản release kế tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau một đợt tự động hóa refactor, phần lớn file Java được định dạng lại ngoài phạm vi tính năng, khiến reviewer khó phân biệt thay đổi logic với thay đổi khoảng trắng trong pull request lớn. Nhóm cần cân nhắc quy ước formatter, cấu hình IDE và cách giữ lịch sử review dễ đọc."
+        resolve: "Tách biệt tuyệt đối thay đổi định dạng hàng loạt khỏi commit/PR tính năng: cấu hình IDE dùng chung một file định dạng của dự án (như EditorConfig + Spotless/Checkstyle/Google Java Format), bật chế độ chỉ định dạng các dòng vừa sửa (`Reformat changed lines only`) khi code tính năng, và nếu cần áp dụng formatter mới cho toàn kho mã thì thực hiện trong một commit/PR riêng chỉ chứa định dạng thuần túy (đưa hash commit đó vào `.git-blame-ignore-revs` để không làm nhiễu `git blame`). Áp dụng cho quy trình review mã nguồn sạch."
+        knowledge: "Trộn lẫn tái định dạng hàng loạt với sửa đổi logic trong cùng một pull request làm phình diff, che khuất các dòng sửa nghiệp vụ quan trọng và khiến công cụ truy vết lịch sử (`git blame`) mất ngữ cảnh tác giả."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lập trình viên bấm *Reformat Whole Project* (hoặc chạy tool format lần đầu với quy ước mới) ngay trên nhánh đang sửa tính năng. Một Pull Request vốn chỉ cần sửa `15` dòng logic nghiệp vụ bỗng biến thành PR sửa `180` tệp (`+4.200 / -4.180` dòng)! Người review không thể nhìn thấy bug tiềm ẩn trong `15` dòng logic, còn `git blame` toàn bộ dự án bị ghi đè tên người bấm format.
+          - **Phản ví dụ gây sự cố:**
+            - PR `feat/promo-rule`: sửa 1 điều kiện `if (amount >= 500_000)` bị kẹp giữa 3.000 dòng thay đổi dấu cách/import ở 120 file khác -> Reviewer bấm Approve lướt và bỏ sót lỗi off-by-one!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ cấu hình chuẩn hóa định dạng dùng chung (`.editorconfig` + `.git-blame-ignore-revs`) & Lệnh tách sạch PR:**
+
+          ```ini
+          # .editorconfig (cấp root repo — mọi IDE tự động đọc và tuân thủ)
+          root = true
+
+          [*]
+          charset = utf-8
+          end_of_line = lf
+          insert_final_newline = true
+          trim_trailing_whitespace = true
+
+          [*.java]
+          indent_style = space
+          indent_size = 4
+          max_line_length = 120
+          ```
+
+          ```bash
+          # 1. Nếu đã lỡ trộn định dạng hàng loạt vào nhánh tính năng -> tách riêng:
+          git switch main
+          git switch -c chore/apply-spotless-format
+          ./gradlew spotlessApply                 # Chỉ chạy format thuần túy, KHÔNG sửa 1 ký tự logic nào!
+          git commit -m "style: apply spotless formatting across java sources"
+          FORMAT_HASH=$(git rev-parse HEAD)
+
+          # 2. Đưa hash commit format thuần túy vào .git-blame-ignore-revs (GitHub/GitLab/CLI tự bỏ qua khi blame!)
+          echo "# Bulk reformat commit" >> .git-blame-ignore-revs
+          echo "$FORMAT_HASH" >> .git-blame-ignore-revs
+          git add .git-blame-ignore-revs && git commit -m "chore: ignore bulk format commit in git blame"
+
+          # 3. Nhánh tính năng chỉ định dạng dòng vừa sửa (Reformat Changed Lines Only trong IDE) hoặc rebase lên sau PR format!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra `.git-blame-ignore-revs` hoạt động & kiểm tra diff nhánh tính năng chỉ chứa thay đổi logic:**
+            ```bash
+            git config blame.ignoreRevsFile .git-blame-ignore-revs
+            git blame src/main/java/com/example/OrderService.java
+            git diff --stat origin/main...HEAD   # Xác nhận PR tính năng chỉ chạm đúng số file liên quan
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Trong IntelliJ IDEA, sử dụng shortcut *Reformat Code* ở chế độ **Only VCS changed text** (`Ctrl+Alt+Shift+L` -> tích *Only changes uncommitted to VCS*) khi đang làm tính năng trên file cũ chưa được format chuẩn.
+            2. Cấu hình CI chạy `./gradlew spotlessCheck` (chỉ kiểm tra và fail nếu sai format, không tự sửa âm thầm trên CI) để đảm bảo mọi code vào nhánh chính đều sạch ngay từ đầu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân tích Dependency, Build đa module và Kiểm tra mã tĩnh"
+    cases:
+      - index: 0
+        situation: "Một nhóm nâng dependency logging trong Gradle để khắc phục lỗ hổng nhưng ứng dụng khởi động lỗi do hai thư viện transitively kéo về phiên bản API không tương thích. Đội phát triển cần khảo sát cây phụ thuộc và bằng chứng runtime để xác định nguyên nhân khác biệt giữa compile và chạy thực tế."
+        resolve: "Truy xuất cây phụ thuộc thực tế trong Gradle bằng `./gradlew dependencyInsight --dependency <lib> --configuration runtimeClasspath` và `./gradlew dependencies` để thấy rõ hai nhánh transitive nào kéo cùng nhóm thư viện với phiên bản khác nhau và quy tắc giải quyết xung đột mặc định của Gradle đã chọn bản nào; đối chiếu với stack trace runtime (`NoSuchMethodError`/`LinkageError`), sau đó ép đồng bộ bộ phiên bản tương thích bằng `platform(...)`/BOM, ràng buộc `constraints` hoặc loại trừ (`exclude`) nhánh lệch và bổ sung kiểm thử khởi động ứng dụng. Áp dụng khi xử lý xung đột phiên bản thư viện bắc cầu."
+        knowledge: "Trình biên dịch có thể biên dịch thành công trên compile classpath, nhưng lúc chạy runtime classpath chỉ giữ một phiên bản duy nhất cho mỗi tọa độ thư viện theo quy tắc chọn phiên bản cao nhất (Gradle) hoặc gần nhất (Maven); nếu thư viện còn lại gọi chữ ký cũ/mới không tương thích nhị phân sẽ nổ lỗi lúc khởi động."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi nâng `ch.qos.logback:logback-classic` lên `1.5.x` (yêu cầu `org.slf4j:slf4j-api:2.0.x`), một thư viện khác trên `runtimeClasspath` lại kéo `slf4j-api:1.7.36` hoặc một implementation cũ (`logback-core:1.2.x` / `slf4j-simple:1.7.x`) không tương thích nhị phân. Gradle mặc định giải quyết xung đột bằng cách **chọn phiên bản cao nhất** trên từng tọa độ riêng lẻ (ví dụ nâng `logback-classic` lên `1.5.6` nhưng giữ `logback-core` hoặc `slf4j-api` lệch cặp), nên biên dịch vẫn xanh nhưng lúc khởi động nổ `NoSuchMethodError` hoặc `LinkageError`!
+          - **Phản ví dụ gây sự cố:**
+            - `compileClasspath` xanh hoàn toàn (vì code chỉ gọi `org.slf4j.Logger.info`).
+            - Khi khởi động: `java.lang.NoSuchMethodError: 'void ch.qos.logback.classic.LoggerContext.setMDCAdapter(...)'` hoặc `ClassNotFoundException: org.slf4j.spi.LoggingEventAware`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Lệnh điều tra `dependencyInsight` & Cấu hình `build.gradle` ép đồng bộ cả họ thư viện bằng BOM (`platform`) + `constraints`:**
+
+          ```bash
+          # 1. Truy vết chính xác hai nhánh nào kéo phiên bản xung đột trên runtimeClasspath:
+          ./gradlew dependencyInsight --dependency slf4j-api --configuration runtimeClasspath
+          ./gradlew dependencyInsight --dependency logback-classic --configuration runtimeClasspath
+          ```
+
+          ```groovy
+          // build.gradle: Ép đồng bộ toàn bộ nhóm thư viện logging theo BOM/constraints chuẩn
+          dependencies {
+              // Cách 1 (Chuẩn nhất): Dùng BOM khóa đồng bộ cặp slf4j + logback tương thích
+              implementation platform('org.springframework.boot:spring-boot-dependencies:3.3.4')
+
+              // Cách 2: Hoặc khai báo constraints rõ ràng cho họ thư viện nâng cấp
+              constraints {
+                  implementation('org.slf4j:slf4j-api:2.0.16') {
+                      because 'Đồng bộ với Logback 1.5.x để vá CVE và tránh NoSuchMethodError'
+                  }
+                  implementation('ch.qos.logback:logback-classic:1.5.8')
+                  implementation('ch.qos.logback:logback-core:1.5.8')
+              }
+
+              // Loại trừ binding xung đột nếu một thư viện cũ kéo nhầm slf4j-log4j12 / log4j-slf4j-impl
+              implementation('com.legacy:sdk:1.2.0') {
+                  exclude group: 'org.slf4j', module: 'slf4j-log4j12'
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Xác minh chỉ còn duy nhất bộ phiên bản khớp nhau trên `runtimeClasspath` và test khởi động thật:**
+            ```bash
+            ./gradlew dependencies --configuration runtimeClasspath | grep -E "slf4j|logback"
+            ./gradlew test --tests "*ContextLoadsTest"
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử bật `failOnVersionConflict()` tạm trong `configurations.runtimeClasspath.resolutionStrategy` để liệt kê toàn bộ xung đột ẩn trên classpath.
+            2. Bổ sung một bài `@SpringBootTest` (hoặc test `LoggerFactory.getILoggerFactory()`) vào CI để bắt mọi lỗi nạp lớp `runtimeClasspath` trước khi build Docker image.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ Java đôi khi nhận artifact SNAPSHOT mới khi chạy Maven ở máy lập trình viên, trong khi CI vẫn dùng artifact đã lưu cache; lỗi chỉ xuất hiện khi cả hai môi trường cập nhật dependency vào cùng ngày. Người học cần phân tích khả năng tái tạo bản build và cách nhận biết chính xác tập dependency đã được sử dụng."
+        resolve: "Chấm dứt sử dụng `-SNAPSHOT` cho các dependency có yêu cầu build tái tạo giữa máy dev và CI (chuyển sang phiên bản release cố định), và trong lúc chưa thể bỏ ngay SNAPSHOT thì dùng cờ `-U` (`--update-snapshots`) khi cần đồng bộ tức thời hoặc kiểm tra cấu hình `updatePolicy` của repository; lưu lại đầu ra `mvn dependency:tree -Dverbose` (hoặc build scan) kèm timestamp/metadata của snapshot đã tải để đối chiếu chính xác tập JAR thực sự được dùng ở từng môi trường. Áp dụng khi điều tra sự khác biệt kết quả build giữa local và CI."
+        knowledge: "Maven lưu bản sao artifact vào `~/.m2/repository` và kiểm tra cập nhật `-SNAPSHOT` theo chu kỳ `updatePolicy` (mặc định mỗi ngày một lần); vì vậy cùng một ngày, máy vừa chạy lần đầu và runner CI giữ cache cũ có thể dùng hai bản JAR khác nhau dưới cùng tên phiên bản."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Maven quản lý `-SNAPSHOT` dựa vào `maven-metadata.xml` và `updatePolicy` mặc định là **`daily`** (chỉ kiểm tra bản mới 1 lần mỗi ngày). Sáng nay CI chạy build lúc `09:00` và lưu `common-sdk-1.2.0-SNAPSHOT.jar` (bản 08:30) vào cache `~/.m2`. Đến `11:00`, nhóm thư viện đẩy bản SNAPSHOT mới lên Nexus; máy dev vừa `clone` chạy lúc `11:30` tải bản `11:00`, còn CI chạy lúc `14:00` vẫn dùng bản `08:30` trong cache -> hai môi trường chạy hai mã hoàn toàn khác nhau dưới cùng tên phiên bản `1.2.0-SNAPSHOT`!
+          - **Phản ví dụ gây sự cố:**
+            - Dev máy mới (`11:30`): `common-sdk-1.2.0-20261001.110000-8.jar` -> có hàm mới `parseV2()`, PASS.
+            - Runner CI (`14:00`): dùng cache `common-sdk-1.2.0-20261001.083000-7.jar` -> FAIL biên dịch!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình `maven-enforcer-plugin` cấm `-SNAPSHOT` trên nhánh phát hành + Lệnh truy vết bản JAR thực tế & ép cập nhật tạm:**
+
+          ```xml
+          <!-- pom.xml: Chặn mọi dependency -SNAPSHOT (chỉ dùng phiên bản release bất biến!) -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-enforcer-plugin</artifactId>
+            <version>3.5.0</version>
+            <executions>
+              <execution>
+                <id>ban-snapshots-for-reproducible-builds</id>
+                <goals><goal>enforce</goal></goals>
+                <configuration>
+                  <rules>
+                    <requireReleaseDeps>
+                      <message>Cấm dùng dependency -SNAPSHOT để bảo đảm build tái tạo được giữa Local và CI!</message>
+                      <onlyWhenRelease>false</onlyWhenRelease>
+                    </requireReleaseDeps>
+                  </rules>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ```bash
+          # 1. Truy vết chính xác timestamp của artifact SNAPSHOT đang được dùng ở Local vs CI:
+          ./mvnw dependency:tree -Dverbose -Dincludes=com.example:common-sdk
+          cat ~/.m2/repository/com/example/common-sdk/1.2.0-SNAPSHOT/maven-metadata-central.xml
+
+          # 2. Trong lúc chưa kịp bỏ hẳn SNAPSHOT, ép Maven kiểm tra bản mới nhất tức thì bằng cờ -U:
+          ./mvnw -U clean verify
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra danh sách artifact + checksum SHA-256 thực sự tham gia build:**
+            ```bash
+            ./mvnw dependency:list -DoutputFile=resolved-deps.txt
+            # So sánh resolved-deps.txt giữa Local và CI artifact!
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Kiểm tra trường hợp dùng Gradle: Gradle lưu cache theo khoảng `24 hours` mặc định cho *changing modules* (`changing = true`) — phải dùng cờ `--refresh-dependencies` hoặc cấu hình `cacheChangingModulesFor 0, 'seconds'` nếu tạm dùng snapshot.
+            2. Chuyển sang quy trình phát hành **immutable release version** (hoặc dùng commit hash / timestamp release như `1.2.0-rc.20261001.1`) kết hợp Dependency Verification / Lockfile.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm muốn rút thời gian build Maven nhiều module bằng cách chỉ chạy kiểm thử module được sửa; một số test tích hợp ở module khác vẫn phụ thuộc vào hợp đồng cũ và chỉ thất bại sau khi release. Nhóm cần đánh giá đồ thị phụ thuộc, phạm vi kiểm tra chịu ảnh hưởng và giới hạn của lựa chọn build cục bộ."
+        resolve: "Mở rộng phạm vi chạy build và kiểm thử ở nhánh tiêu thụ thay vì chỉ chạy module vừa sửa: sử dụng tùy chọn theo đồ thị phụ thuộc của Maven (`mvn test -pl <module-sửa> -am -amd` hoặc tối thiểu `-amd` chạy test mọi module phụ thuộc xuôi chiều vào module bị sửa), và giữ bước chạy full build + integration test toàn hệ thống làm cổng bắt buộc trước khi gộp nhánh hoặc phát hành. Áp dụng khi tối ưu thời gian build đa module mà vẫn giữ an toàn hợp đồng API."
+        knowledge: "Lệnh chạy đơn lẻ một module (`-pl moduleA`) chỉ xác minh tính đúng đắn nội bộ của module đó, bỏ qua toàn bộ các module phụ thuộc ngược lại vào `moduleA` vốn có thể bị vỡ hợp đồng hành vi hoặc hợp đồng biên dịch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong kiến trúc đa module (`core-domain <- billing-service`, `core-domain <- reporting-service`), lập trình viên sửa `core-domain` rồi chỉ chạy `./mvnw test -pl core-domain`. Lệnh này chỉ biên dịch và test nội bộ `core-domain`, hoàn toàn không động tới `billing-service` hay `reporting-service` đang tiêu thụ API của `core-domain`!
+          - **Phản ví dụ gây sự cố:**
+            - `core-domain` đổi hành vi `TaxPolicy.rate()` làm tròn xuống thay vì nửa lên.
+            - `./mvnw test -pl core-domain` xanh `100%`, nhưng khi phát hành, test tích hợp của `billing-service` (kiểm chứng hóa đơn cuối) vỡ hàng loạt!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ lệnh Maven Reactor chuẩn xác theo đồ thị phụ thuộc (`-am`, `-amd`) & Pipeline 2 tầng PR/Merge:**
+
+          ```bash
+          # 1. Xem sơ đồ phụ thuộc trong reactor:
+          ./mvnw dependency:tree -DoutputType=text
+
+          # 2. Khi sửa `core-domain` ở local -> chạy test cả `core-domain` VÀ mọi module xuôi chiều phụ thuộc vào nó (-amd):
+          #    (-am: build module ngược dòng mà nó cần; -amd: build & test mọi module phụ thuộc vào nó!)
+          ./mvnw test -pl core-domain -am -amd
+
+          # 3. Cổng bắt buộc trước khi merge/release trên CI: chạy toàn bộ unit + integration test toàn repo:
+          ./mvnw clean verify
+          ```
+
+          ```yaml
+          # .github/workflows/ci.yml: Tối ưu PR bằng selective -amd, nhưng giữ full verify trước merge/release
+          jobs:
+            pr-impacted-verify:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./mvnw test -pl "${{ needs.detect.outputs.changed_modules }}" -am -amd
+            pre-release-full-verify:
+              if: github.ref == 'refs/heads/main'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./mvnw clean verify -T 1C
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm chứng danh sách module sẽ được Maven chạy với `-amd` trước khi chạy thật:**
+            ```bash
+            ./mvnw validate -pl core-domain -amd | grep "Building "
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử thêm một thay đổi phá vỡ chữ ký công khai của `core-domain`: so sánh `./mvnw test -pl core-domain` (báo PASS giả!) với `./mvnw test -pl core-domain -amd` (bắt lỗi ngay tại module tiêu thụ).
+            2. Với Gradle đa module: Gradle tự động theo dõi đầu vào/đầu ra (*Task Up-To-Date Check* & *Build Cache*) — chỉ cần chạy `./gradlew check`, các module không bị ảnh hưởng sẽ được lấy từ cache trong vài giây mà vẫn tự động chạy lại các module bị ảnh hưởng xuôi chiều!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pipeline kiểm tra chất lượng Java dùng formatter và công cụ phân tích tĩnh, nhưng IDE cho phép commit code trái quy tắc vì các công cụ đang chạy với hai phiên bản cấu hình khác nhau. Người học cần xác định nguồn cấu hình chuẩn và cách kiểm tra kết quả có thể tái tạo giữa developer và CI."
+        resolve: "Đặt một nguồn cấu hình chuẩn duy nhất (Single Source of Truth) cho formatter và công cụ phân tích tĩnh ngay trong kho mã (ví dụ plugin Spotless/Checkstyle/PMD khai báo phiên bản cố định và file rule trong `config/` của dự án), buộc IDE nhập cấu hình từ cùng file đó hoặc tích hợp kiểm tra qua Git pre-commit hook chạy đúng task của build tool (`./gradlew check` / `mvn spotless:check`), để kết quả chạy ở máy developer khớp 100% với CI. Áp dụng cho mọi dự án có cổng chất lượng tự động."
+        knowledge: "Khi IDE dùng bộ quy tắc tích hợp riêng với phiên bản khác cấu hình build tool trên CI, mã 'xanh' trong trình soạn thảo vẫn bị từ chối khi lên pipeline hoặc lọt code không chuẩn vào commit."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Máy developer dùng trình format tích hợp sẵn của IDE (ví dụ IntelliJ default style) và plugin Checkstyle cũ cài trên IDE, còn CI chạy Spotless (`google-java-format:1.22.0`) và `checkstyle:10.17.0` theo tệp `config/checkstyle/checkstyle.xml`. Kết quả là developer thấy xanh trong IDE nhưng đẩy lên CI bị reject hàng loạt, hoặc lọt code sai quy tắc khi commit bỏ qua bước kiểm tra của build tool!
+          - **Phản ví dụ gây sự cố:**
+            - IDE cho phép `import java.util.*;` (wildcard import) và thụt lề 4 spaces; CI Spotless + Checkstyle từ chối vì quy định cấm wildcard import và dùng Google Java Format!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Single Source of Truth ngay trong `build.gradle` (Spotless + Checkstyle) & Git Hook chạy đúng lệnh Build Tool:**
+
+          ```groovy
+          // build.gradle: Nguồn chân lý duy nhất cho Formatter & Static Analysis (CI và Local dùng chung 1 phiên bản!)
+          plugins {
+              id 'java'
+              id 'checkstyle'
+              id 'com.diffplug.spotless' version '6.25.0'
+          }
+
+          spotless {
+              java {
+                  googleJavaFormat('1.22.0')
+                  removeUnusedImports()
+                  trimTrailingWhitespace()
+                  endWithNewline()
+              }
+          }
+
+          checkstyle {
+              toolVersion = '10.17.0'
+              configFile = file("${rootDir}/config/checkstyle/checkstyle.xml")
+              maxWarnings = 0 // Không cho phép warning lọt qua
+          }
+          ```
+
+          ```bash
+          # .githooks/pre-commit: Git hook gọi CHÍNH task của Gradle (cùng phiên bản với CI!) trước khi tạo commit
+          #!/usr/bin/env sh
+          set -e
+          ./gradlew spotlessCheck checkstyleMain checkstyleTest --daemon
+          ```
+
+          ```bash
+          # Kích hoạt hook dùng chung trong repo cho mọi máy developer:
+          git config core.hooksPath .githooks
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm tra kết quả Local khớp 100% với CI pipeline:**
+            ```bash
+            ./gradlew spotlessApply      # Tự động chuẩn hóa format theo đúng Google Java Format 1.22.0
+            ./gradlew check              # Chạy spotlessCheck + checkstyle + test y hệt CI
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Trong IntelliJ IDEA: cài plugin *Spotless* / *Checkstyle-IDEA* và trỏ trực tiếp tệp cấu hình của plugin tới `${PROJECT_DIR}/config/checkstyle/checkstyle.xml` với đúng version `10.17.0`.
+            2. Đảm bảo trên CI luôn chạy `./gradlew spotlessCheck check` (không tin tưởng vào pre-commit hook ở máy cá nhân vì dev có thể bỏ qua bằng `git commit --no-verify`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một developer tắt cảnh báo phân tích tĩnh cho cả package để xử lý false positive, nhưng thay đổi đó cũng che đi cảnh báo mới tại phần xử lý xác thực người dùng. Nhóm cần đánh giá phạm vi loại trừ, bằng chứng xác nhận cảnh báo sai và khả năng phát hiện vấn đề mới."
+        resolve: "Thu hẹp tối đa phạm vi loại trừ cảnh báo: không bao giờ đặt `@SuppressWarnings` hoặc rule exclude ở cấp toàn package/module; trước khi tắt cảnh báo phải xác minh rõ bằng chứng đó là false positive hay bug tiềm ẩn, ưu tiên sửa lại code cho rõ ràng để bộ phân tích tĩnh hiểu đúng, và nếu bắt buộc suppress thì chỉ đặt ở đúng phương thức hoặc dòng cụ thể kèm ghi chú giải thích lý do và thời hạn rà soát lại (đặc biệt cấm suppress rộng quanh module xác thực/bảo mật). Áp dụng khi quản trị công cụ phân tích mã tĩnh."
+        knowledge: "Loại trừ cảnh báo trên phạm vi rộng (package-level suppression) làm mù hệ thống kiểm tra tự động đối với mọi lỗ hổng bảo mật hoặc lỗi logic mới phát sinh sau này trong cùng phạm vi đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khi gặp 1 cảnh báo nghi ngờ *false positive* trong package `com.example.auth`, developer thêm `com.example.auth/**` vào danh sách `<exclude>` của SpotBugs/PMD hoặc đặt `@SuppressWarnings("all")` ở cấp lớp/package-info. Hệ quả là mọi lỗ hổng thật mới thêm vào package xác thực sau đó (như so sánh mật khẩu thiếu constant-time, lộ secret trong log, SQL injection hoặc lỗi null) đều bị che mất hoàn toàn!
+          - **Phản ví dụ gây sự cố:**
+            - Thêm `<Match><Package name="~com\.example\.auth.*"/></Match>` vào `spotbugs-exclude.xml`.
+            - Tuần sau có PR thêm hàm `login()` ghép chuỗi SQL hoặc dùng `Random` yếu sinh token phiên -> công cụ phân tích tĩnh im lặng 100%!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Quy tắc loại trừ vi phẫu (`spotbugs-exclude.xml` khóa theo đúng Class + Method + Bug Pattern) & Kiểm tra tự động cấm suppress rộng:**
+
+          ```xml
+          <!-- spotbugs-exclude.xml: CẤM loại trừ cả package; chỉ được loại trừ đúng method + mã lỗi đã kiểm chứng -->
+          <FindBugsFilter>
+            <!-- ĐÚNG: Khoanh vùng hẹp tới đúng 1 phương thức và 1 mã lỗi cụ thể, kèm lý do & ngày rà soát -->
+            <Match>
+              <Class name="com.example.auth.LegacyTokenParser"/>
+              <Method name="parseLegacyHeader"/>
+              <Bug pattern="NP_NULL_ON_SOME_PATH"/>
+              <!-- Lý do: header đã được JwtFilter xác thực non-null ở tầng trước. Review lại trước 2027-01-01 -->
+            </Match>
+          </FindBugsFilter>
+          ```
+
+          **Chương trình Java kiểm tra mã nguồn (Code Hygiene Check) chặn `@SuppressWarnings("all")` và loại trừ cấp package trong cấu hình:**
+
+          ```java
+          import java.util.List;
+
+          public class StaticAnalysisSuppressionAudit {
+
+              record Finding(String file, String line) {}
+
+              static List<String> auditSuppressions(List<Finding> lines) {
+                  return lines.stream()
+                      .filter(f -> f.line().contains("@SuppressWarnings(\"all\")")
+                          || f.line().contains("package-info") && f.line().contains("SuppressWarnings")
+                          || f.line().contains("<Package ") && f.file().endsWith("exclude.xml"))
+                      .map(f -> "FORBIDDEN_BROAD_SUPPRESSION at " + f.file() + ": " + f.line().trim())
+                      .toList();
+              }
+
+              public static void main(String[] args) {
+                  List<Finding> badConfig = List.of(
+                      new Finding("spotbugs-exclude.xml", "<Package name=\"~com\\.example\\.auth.*\"/>"),
+                      new Finding("AuthService.java", "@SuppressWarnings(\"all\")")
+                  );
+                  List<String> violations = auditSuppressions(badConfig);
+                  if (violations.size() != 2) {
+                      throw new AssertionError("Phải chặn cả 2 hình thức suppress phạm vi rộng");
+                  }
+
+                  List<Finding> narrowConfig = List.of(
+                      new Finding("LegacyTokenParser.java", "@SuppressFBWarnings(value = \"NP_NULL_ON_SOME_PATH\", justification = \"Validated by filter\")")
+                  );
+                  if (!auditSuppressions(narrowConfig).isEmpty()) {
+                      throw new AssertionError("Suppress hẹp có lý do phải hợp lệ");
+                  }
+                  System.out.println("PASS: Chặn được suppress cấp package/all và chấp nhận suppress vi phẫu có giải thích.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch kiểm chứng bộ kiểm tra quy tắc suppress & rà soát file exclude hiện tại:**
+            ```bash
+            javac StaticAnalysisSuppressionAudit.java && java StaticAnalysisSuppressionAudit
+            rg -n "@SuppressWarnings|SuppressFBWarnings|<Package" src config/
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Trước khi suppress bất kỳ cảnh báo nào ở module `auth`/`security`, bắt buộc yêu cầu thêm 1 **unit test chứng minh cảnh báo đó là false positive** (hoặc sửa code sạch hơn bằng `Objects.requireNonNull` / `Optional` để hết cảnh báo mà không cần suppress).
+            2. Đưa bước kiểm tra `StaticAnalysisSuppressionAudit` vào Checkstyle/ArchUnit/CI để chặn bất kỳ PR nào thêm `@SuppressWarnings("all")` hoặc sửa `spotbugs-exclude.xml` ở phạm vi package.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tái hiện môi trường, Script Shell, Profiling và Thiết lập Workspace"
+    cases:
+      - index: 0
+        situation: "Một dự án Java chỉ lỗi khi lập trình viên chạy qua cấu hình IDE cũ đang đặt biến môi trường đặc biệt; cùng tệp JAR trên máy kiểm thử không có biến đó nên chọn đường kết nối cơ sở dữ liệu khác. Nhóm cần truy vết các nguồn cấu hình khi debug và xác lập bộ tham số tối thiểu có thể tái hiện lỗi."
+        resolve: "Truy vết đầy đủ các nguồn cấu hình đang nạp vào tiến trình (biến môi trường trong Run Configuration của IDE, JVM `-D` system properties, tệp cấu hình cục bộ, profile mặc định) bằng cách xuất ra cấu hình hiệu lực lúc khởi động (ẩn giá trị mật khẩu) hoặc đối chiếu tab Environment của Run Configuration với lệnh `java -jar` sạch trên terminal; đưa cấu hình chạy chuẩn vào tệp Run Configuration chia sẻ hoặc `application-local.yml` có tài liệu rõ ràng để tạo tập tham số tối thiểu tái hiện lỗi độc lập khỏi cấu hình cũ cá nhân của IDE. Áp dụng khi lỗi chỉ xuất hiện trên một máy dev."
+        knowledge: "Run Configuration cũ trong IDE thường giữ biến môi trường hoặc VM options lưu ngầm từ các đợt thử nghiệm trước, ghi đè lên cấu hình mặc định trong repo theo thứ tự ưu tiên cấu hình (env vars > file cấu hình) và tạo ra lỗi không tái hiện được ở môi trường sạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Theo thứ tự ưu tiên cấu hình chuẩn (*Externalized Configuration*: `Command-line args > JVM -D system properties > OS/IDE Env Vars > application-{profile}.yml > application.yml`), Run Configuration cũ trong IDE của dev lưu ngầm biến môi trường `SPRING_DATASOURCE_URL=jdbc:postgresql://old-dev-db:5432/shop` hoặc `SPRING_PROFILES_ACTIVE=legacy-stub`. Khi chạy JAR trên máy kiểm thử (không có biến IDE đó), ứng dụng đọc từ `application.yml` trỏ sang DB khác nên lỗi chỉ xảy ra trên máy dev (hoặc ngược lại)!
+          - **Phản ví dụ gây sự cố:**
+            - IDE Run Config: `SPRING_DATASOURCE_URL` bị ghim ngầm từ 6 tháng trước -> chạy qua IDE kết nối DB cũ gây lỗi schema.
+            - Terminal sạch: `java -jar app.jar` -> đọc `application.yml` nối đúng DB mới -> không tái hiện được lỗi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java kiểm tra thứ tự ưu tiên nguồn cấu hình (CLI -> `-D` -> Env -> Default) & in báo cáo ẩn mật khẩu lúc khởi động:**
+
+          ```java
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+
+          public class ConfigPrecedenceTracer {
+
+              record ResolvedConfig(String value, String source) {}
+
+              static ResolvedConfig resolve(String key, Map<String, String> cliArgs,
+                                            Map<String, String> jvmProps, Map<String, String> envVars,
+                                            Map<String, String> appYml) {
+                  if (cliArgs.containsKey(key))  return new ResolvedConfig(cliArgs.get(key), "CLI_ARG");
+                  if (jvmProps.containsKey(key)) return new ResolvedConfig(jvmProps.get(key), "JVM_-D_PROP");
+                  if (envVars.containsKey(key))  return new ResolvedConfig(envVars.get(key), "IDE_OR_OS_ENV");
+                  if (appYml.containsKey(key))   return new ResolvedConfig(appYml.get(key), "APPLICATION_YML");
+                  return new ResolvedConfig(null, "UNSET");
+              }
+
+              static String maskSecret(String key, String value) {
+                  if (value == null) return "null";
+                  String lower = key.toLowerCase();
+                  if (lower.contains("password") || lower.contains("secret") || lower.contains("token")) {
+                      return "***MASKED***";
+                  }
+                  return value;
+              }
+
+              public static void main(String[] args) {
+                  Map<String, String> appYml = Map.of("DB_URL", "jdbc:pg://clean-local/app", "DB_PASSWORD", "123");
+                  Map<String, String> staleIdeEnv = Map.of("DB_URL", "jdbc:pg://stale-ide-db/app");
+
+                  // Trong IDE có env cũ -> ghi đè application.yml!
+                  ResolvedConfig ideRun = resolve("DB_URL", Map.of(), Map.of(), staleIdeEnv, appYml);
+                  if (!"IDE_OR_OS_ENV".equals(ideRun.source())) {
+                      throw new AssertionError("Kỳ vọng env IDE ghi đè application.yml");
+                  }
+
+                  // Trên terminal sạch -> dùng APPLICATION_YML
+                  ResolvedConfig cleanRun = resolve("DB_URL", Map.of(), Map.of(), Map.of(), appYml);
+                  if (!"APPLICATION_YML".equals(cleanRun.source())) {
+                      throw new AssertionError("Terminal sạch phải lấy từ APPLICATION_YML");
+                  }
+
+                  String maskedPass = maskSecret("DB_PASSWORD", appYml.get("DB_PASSWORD"));
+                  if (!"***MASKED***".equals(maskedPass)) {
+                      throw new AssertionError("Phải che mật khẩu khi xuất log cấu hình khởi động");
+                  }
+                  System.out.println("PASS: Truy vết được nguồn IDE_OR_OS_ENV ghi đè và che mật khẩu an toàn.");
+              }
+          }
+          ```
+
+          **Bộ lệnh xuất tập tham số tối thiểu tái hiện lỗi từ terminal sạch (ẩn bí mật):**
+
+          ```bash
+          # 1. Xuất danh sách env đang ghi đè ở shell hiện tại (hoặc kiểm tra tab Environment của Run Configuration IDE)
+          env | grep -E "SPRING_|DB_|JAVA_OPTS"
+          # (PowerShell: Get-ChildItem Env: | Where-Object Name -match 'SPRING_|DB_|JAVA_OPTS')
+
+          # 2. Tái hiện trong môi trường tối thiểu sạch hoàn toàn bằng env -i (Linux/macOS) hoặc cmd sạch trên Windows:
+          env -i PATH="$PATH" SPRING_PROFILES_ACTIVE=local java -jar target/app.jar
+
+          # 3. Nếu dùng Spring Boot Actuator trong môi trường dev: kiểm tra nguồn gốc từng property qua /actuator/env
+          curl -s http://localhost:8080/actuator/env | grep -A 5 "spring.datasource.url"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch kiểm chứng mô phỏng thứ tự ưu tiên & chạy thử từ terminal sạch:**
+            ```bash
+            javac ConfigPrecedenceTracer.java && java ConfigPrecedenceTracer
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Trong IntelliJ IDEA: tích **"Store as project file"** (lưu vào `.run/*.run.xml` không chứa bí mật, mật khẩu đọc từ `.env`) để chia sẻ cùng một Run Configuration sạch cho cả nhóm thay vì mỗi người giữ một cấu hình cá nhân lỗi thời.
+            2. Đảm bảo nếu log ra cấu hình hiệu lực lúc khởi động, các khóa chứa `password`, `secret`, `key`, `token` luôn bị che thành `***` để không lộ lên log CI/console.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm dùng script terminal để chuẩn bị workspace trên Windows; đường dẫn chứa khoảng trắng và tên thư mục có ký tự tiếng Việt khiến một số lệnh không tìm thấy tệp dù mở trực tiếp trong Explorer vẫn được. Người học cần xem xét cách shell truyền tham số, xử lý đường dẫn và khả năng chạy lại script trên máy khác."
+        resolve: "Chuẩn hóa script shell để xử lý an toàn mọi đường dẫn chứa khoảng trắng và ký tự Unicode: luôn đặt biến đường dẫn trong ngoặc kép (`\"$TARGET_DIR\"` hoặc PowerShell dùng tham số mảng/ngoặc kép chuẩn thay cho nối chuỗi thô), ép bảng mã UTF-8 trong phiên chạy terminal Windows (`chcp 65001` / `[Console]::OutputEncoding = [UTF8Encoding]::new()`), và khuyến nghị đặt thư mục workspace làm việc ngắn gọn không dấu/khoảng trắng cho các công cụ Java/C cũ chưa hỗ trợ tốt đường dẫn đặc biệt, hoặc viết script chuẩn hóa chạy được trên cả PowerShell/Git Bash. Áp dụng cho mọi script khởi tạo môi trường trên Windows."
+        knowledge: "Shell tách đối số theo khoảng trắng nếu biến không được bọc ngoặc kép (word splitting), và mã trang mặc định (code page) cũ trên console Windows có thể giải mã sai tên thư mục tiếng Việt UTF-8 so với Windows Explorer dùng API Unicode."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trên Windows, hai lỗi kết hợp khiến script terminal thất bại trong khi Explorer mở bình thường: (1) biến đường dẫn không bọc trong ngoặc kép (`cd $WORKSPACE` hoặc `cp $SRC $DST`) bị shell tách thành nhiều đối số tại các khoảng trắng (*word splitting*), và (2) Console Windows truyền thống mặc định dùng Code Page cũ (như `CP437` / `CP1252` hoặc `CP1258`) thay vì `UTF-8` (`65001`), dẫn tới vỡ ký tự tiếng Việt khi đọc/ghi tên tệp giữa script và tiến trình con Java!
+          - **Phản ví dụ gây sự cố:**
+            - Thư mục: `C:\Users\Nguyen An\Dự án Java\config.yml`.
+            - Lệnh lỗi: `cat $CONFIG_PATH` -> shell truyền `C:\Users\Nguyen` và `An\D?` như hai tham số tách rời -> `No such file or directory`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script chuẩn hóa trên cả PowerShell (`setup-workspace.ps1`) lẫn Git Bash/POSIX (`setup-workspace.sh`) xử lý an toàn khoảng trắng và tiếng Việt UTF-8:**
+
+          ```powershell
+          # setup-workspace.ps1 (Windows PowerShell / PowerShell 7)
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
+
+          # Ép UTF-8 cho cả I/O Console lẫn tiến trình con (.NET / Java / Git)
+          chcp 65001 | Out-Null
+          [Console]::InputEncoding  = [System.Text.UTF8Encoding]::new($false)
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          $OutputEncoding           = [System.Text.UTF8Encoding]::new($false)
+
+          # Đặt biến đường dẫn chứa khoảng trắng & tiếng Việt vào ngoặc kép chuẩn, dùng Join-Path thay nối chuỗi
+          $WorkspaceRoot = Join-Path $PSScriptRoot "Thư mục Dự án"
+          $ConfigFile    = Join-Path $WorkspaceRoot "cấu hình mẫu.yml"
+
+          if (-not (Test-Path -LiteralPath $ConfigFile)) {
+              throw "Không tìm thấy tệp: $ConfigFile"
+          }
+
+          # Truyền tham số cho Java/Maven bằng mảng/ngoặc kép rõ ràng + ép -Dfile.encoding=UTF-8
+          & java "-Dfile.encoding=UTF-8" -cp "$WorkspaceRoot" MainApp "$ConfigFile"
+          ```
+
+          ```bash
+          #!/usr/bin/env bash
+          # setup-workspace.sh (Git Bash trên Windows / Linux / macOS)
+          set -euo pipefail
+          export LANG=C.UTF-8
+          export LC_ALL=C.UTF-8
+
+          SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+          TARGET_DIR="${SCRIPT_DIR}/Thư mục Dự án"
+          CONFIG_FILE="${TARGET_DIR}/cấu hình mẫu.yml"
+
+          # MỌI biến đường dẫn BẮT BUỘC đặt trong ngoặc kép "..." và dùng `--` tránh tên file bắt đầu bằng dấu `-`
+          test -f -- "$CONFIG_FILE"
+          java -Dfile.encoding=UTF-8 -cp "$TARGET_DIR" MainApp "$CONFIG_FILE"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy kiểm tra an toàn đường dẫn có khoảng trắng + dấu tiếng Việt bằng PowerShell:**
+            ```powershell
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-workspace.ps1
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử với tên tệp bắt đầu bằng dấu gạch nối `-test.txt` trong Git Bash: kiểm tra nếu thiếu `--` trước `"$FILE"` thì `rm`/`cat`/`cp` sẽ hiểu nhầm là flag tùy chọn lệnh!
+            2. Với một số công cụ build C/JNI hoặc Maven plugin cũ trên Windows vốn nhạy cảm với non-ASCII path, thêm bước kiểm tra cảnh báo khuyến nghị clone vào đường dẫn ngắn không dấu (ví dụ `C:\src\project`) ngay đầu script onboarding.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhà phát triển dùng profiler và thấy luồng xử lý báo cáo tiêu tốn phần lớn CPU ở thao tác chuyển đổi chuỗi; sau khi sửa theo kết quả đó, thử nghiệm trên dữ liệu thực vẫn không nhanh hơn vì phần lớn thời gian chờ truy vấn từ xa. Nhóm cần phân biệt bằng chứng từ CPU profiling, wall-clock time và tải thực khi lựa chọn nơi tối ưu."
+        resolve: "Không dựa duy nhất vào biểu đồ tiêu thụ CPU khi tối ưu hiệu năng tổng thể: kết hợp dùng profiler đo cả thời gian đồng hồ thực tế (wall-clock profiling / Async-Profiler chế độ `wall` hoặc tracing span phân rã thời gian chờ I/O, DB, HTTP) song song với CPU profiling; đối chiếu tỷ lệ thời gian chờ mạng/khóa so với thời gian tính toán CPU để xác định đúng nút cổ chai thực sự (như tối ưu truy vấn từ xa bằng batching/caching/chỉ mục) trước khi sửa chi tiết code CPU nhỏ lẻ. Áp dụng cho mọi bài toán tối ưu độ trễ thực tế."
+        knowledge: "CPU profiler thuần túy chỉ lấy mẫu trên các luồng đang trạng thái `RUNNABLE` dùng CPU và bỏ qua thời gian luồng ngủ chờ I/O/DB (`WAITING`/`BLOCKED`); nếu 90% wall-clock time là chờ mạng thì tối ưu 50% phần CPU chỉ cải thiện được vài phần trăm độ trễ đầu cuối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Profiler CPU truyền thống (*On-CPU sampling*) chỉ ghi nhận các mẫu stack trace tại thời điểm luồng đang ở trạng thái **`RUNNABLE`** tiêu thụ nhân CPU. Nếu hàm xuất báo cáo tốn `1.000 ms` tổng thời gian đồng hồ thực (*wall-clock time*), trong đó `950 ms` luồng nằm ngủ ở trạng thái `WAITING/SocketRead` chờ câu SQL chạy trên DB từ xa và chỉ `50 ms` là chạy CPU nối chuỗi Java, thì biểu đồ CPU profiler sẽ hiển thị `100%` thời gian CPU nằm ở... hàm nối chuỗi Java! Developer nhìn biểu đồ đó tối ưu nối chuỗi giảm được `25 ms` (từ `50ms -> 25ms`), nhưng tổng thời gian chạy thực tế chỉ giảm từ `1.000 ms` xuống `975 ms` (`2.5%` — gần như vô hình)!
+          - **Phản ví dụ gây sự cố:**
+            - On-CPU Flame Graph: `StringBuilder/String.format` chiếm `82%` mẫu CPU (trong `50ms` On-CPU!).
+            - Wall-Clock Flame Graph (`async-profiler -e wall`): `SocketInputStream.socketRead0` (DB query từ xa) chiếm **`95%` tổng thời gian (`950ms`)**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Lệnh chạy Async-Profiler tách biệt chế độ `cpu` vs `wall` (và JFR) để so sánh trực tiếp:**
+
+          ```bash
+          # 1. On-CPU profiling (chỉ thấy luồng đang đốt CPU):
+          asprof -e cpu -d 30 -f cpu_flame.html <PID>
+
+          # 2. Wall-Clock profiling (thấy TOÀN BỘ thời gian thực kể cả lúc luồng ngủ chờ DB/HTTP/Lock):
+          asprof -e wall -t -d 30 -f wall_flame.html <PID>
+
+          # Hoặc dùng JFR tích hợp sẵn trong JDK để bắt cả CPU lẫn SocketRead/ThreadPark:
+          jcmd <PID> JFR.start name=wall_vs_cpu settings=profile duration=30s filename=/tmp/report_profile.jfr
+          jfr print --events jdk.ExecutionSample,jdk.SocketRead /tmp/report_profile.jfr | head -n 50
+          ```
+
+          **Chương trình Java minh họa sự khác biệt giữa On-CPU Optimization vs Wall-Clock I/O Optimization:**
+
+          ```java
+          public class CpuVsWallClockProfilingDemo {
+
+              // Giả lập tác vụ báo cáo: 90% wall-clock là chờ I/O truy vấn từ xa, 10% là xử lý chuỗi CPU
+              static long runReport(long remoteQueryDelayMs, int stringConcatWork) throws InterruptedException {
+                  long t0 = System.nanoTime();
+                  // 1. I/O từ xa (thread ngủ ở trạng thái TIMED_WAITING/SocketRead -> ẩn khỏi CPU profiler!)
+                  Thread.sleep(remoteQueryDelayMs);
+                  // 2. Xử lý chuỗi CPU (hiện 100% trên CPU profiler!)
+                  StringBuilder sb = new StringBuilder();
+                  for (int i = 0; i < stringConcatWork; i++) sb.append(i);
+                  if (sb.length() == -1) throw new AssertionError();
+                  return (System.nanoTime() - t0) / 1_000_000L;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  long baselineMs = runReport(90, 50_000);       // ~90ms I/O + vài ms CPU
+                  long cpuOptimizedMs = runReport(90, 5_000);    // Giảm 90% công việc chuỗi CPU -> vẫn ~90ms!
+                  long ioOptimizedMs = runReport(10, 50_000);    // Tối ưu batch/cache truy vấn từ xa -> giảm xuống ~10-20ms!
+
+                  if (ioOptimizedMs >= cpuOptimizedMs / 2) {
+                      throw new AssertionError("Tối ưu truy vấn I/O từ xa phải cải thiện wall-clock vượt trội so với tối ưu chuỗi CPU");
+                  }
+                  System.out.printf("PASS: Baseline=%dms | Tối ưu chuỗi CPU=%dms (vô nghĩa) | Tối ưu I/O=%dms.%n",
+                      baselineMs, cpuOptimizedMs, ioOptimizedMs);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch chạy mô phỏng đối chiếu & kiểm tra tỷ trọng `wall` vs `cpu`:**
+            ```bash
+            javac CpuVsWallClockProfilingDemo.java && java CpuVsWallClockProfilingDemo
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Thử tách `10` truy vấn DB/HTTP tuần tự (mỗi truy vấn `9ms = 90ms`) thành truy vấn gộp (batch `IN (...)` hoặc cache trong RAM `10ms`) và đo lại cả `wall_flame.html` lẫn `p95` trên dữ liệu thật.
+            2. Chú ý khi đọc `wall` flame graph trên server có nhiều thread pool nhàn rỗi: lọc theo luồng xử lý request (cờ `-t` trong async-profiler theo từng thread) để loại các thread rảnh đang chờ nhận task từ pool.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công ty chuẩn bị cho nhân sự mới tiếp quản dự án Java có tài liệu thiết lập môi trường từ hai năm trước; mỗi người phải hỏi lại cách cài JDK, IDE, biến môi trường và lệnh kiểm thử trước khi sửa được lỗi đầu tiên. Đội kỹ thuật cần xác định những thông tin và phép kiểm chứng phải có để workspace có thể dựng lại từ repository."
+        resolve: "Đưa quy trình dựng workspace thành các thành phần tự kiểm chứng và lưu phiên bản ngay trong repository: tài liệu `README` ngắn gọn cập nhật đồng bộ với mã nguồn, tệp khai báo phiên bản công cụ (`.sdkmanrc`/`.tool-versions`/JDK Toolchain + build wrapper `mvnw`/`gradlew`), tệp mẫu biến môi trường (`.env.example` kèm giải thích ý nghĩa), cấu hình hạ tầng cục bộ qua `docker-compose.yml` (nếu cần DB/Redis), cấu hình IDE chuẩn chia sẻ được, và một lệnh smoke check duy nhất (như `./gradlew check` hoặc script xác minh môi trường) báo rõ bước nào thiếu khi nhân sự mới thiết lập xong. Áp dụng để chuẩn hóa onboarding dự án."
+        knowledge: "Tài liệu văn bản rời rạc nhanh chóng lỗi thời khi công cụ và cấu hình dự án tiến hóa; workspace chỉ thực sự tái tạo được (reproducible onboarding) khi đặc tả môi trường được mã hóa trong repo và có lệnh kiểm chứng tự động trạng thái sẵn sàng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Kiến thức cài đặt môi trường chỉ nằm trong trang Wiki/README viết từ 2 năm trước (đã trôi phiên bản JDK, URL DB, biến môi trường). Khi lập trình viên mới clone repo, không có tệp khóa phiên bản công cụ, không có cấu hình hạ tầng cục bộ tự động, không có `.env.example` và không có lệnh *smoke verify* tự động báo lỗi thiếu gì -> mất nhiều ngày hỏi han thủ công mới chạy được bài test đầu tiên.
+          - **Phản ví dụ gây sự cố:**
+            - `README.md` ghi *"Cài Java 11 và Postgres local"* trong khi code thực tế đã nâng lên Java 17, cần thêm Redis và 3 biến môi trường mới `JWT_SECRET`, `DB_URL`, `REDIS_HOST` -> nhân sự mới chạy `./gradlew test` gặp 15 lỗi khó hiểu liên tiếp!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ hiện vật "Workspace-as-Code" lưu trực tiếp trong Repository (`.sdkmanrc` + `.env.example` + `docker-compose.yml` + `verify-env` script):**
+
+          ```ini
+          # .sdkmanrc — Khóa phiên bản JDK chuẩn của dự án
+          java=17.0.12-tem
+          ```
+
+          ```dotenv
+          # .env.example — Mẫu biến môi trường bắt buộc kèm chú thích (copy thành .env trước khi chạy)
+          DB_URL=jdbc:postgresql://localhost:5432/app_dev
+          DB_USER=dev_user
+          DB_PASSWORD=dev_pass_change_me
+          REDIS_HOST=localhost
+          JWT_SECRET=local-dev-secret-minimum-32-chars-long
+          ```
+
+          ```yaml
+          # docker-compose.yml — Dựng toàn bộ hạ tầng phụ thuộc cục bộ chỉ bằng 1 lệnh
+          services:
+            postgres:
+              image: postgres:16-alpine
+              environment:
+                POSTGRES_DB: app_dev
+                POSTGRES_USER: dev_user
+                POSTGRES_PASSWORD: dev_pass_change_me
+              ports: ["5432:5432"]
+            redis:
+              image: redis:7-alpine
+              ports: ["6379:6379"]
+          ```
+
+          ```bash
+          #!/usr/bin/env bash
+          # scripts/verify-workspace.sh — Lệnh smoke check duy nhất cho nhân sự mới tự kiểm tra sẵn sàng
+          set -euo pipefail
+
+          echo "[1/4] Checking Java version via wrapper..."
+          ./gradlew -version | grep -E "JVM:\s+17" || { echo "FAIL: Cần JDK 17 (chạy: sdk env)"; exit 1; }
+
+          echo "[2/4] Checking .env file & required vars..."
+          test -f .env || { echo "FAIL: Thiếu tệp .env (chạy: cp .env.example .env)"; exit 1; }
+          for key in DB_URL DB_USER DB_PASSWORD REDIS_HOST JWT_SECRET; do
+            grep -q "^${key}=" .env || { echo "FAIL: Thiếu biến ${key} trong .env"; exit 1; }
+          done
+
+          echo "[3/4] Checking local Docker dependencies..."
+          docker compose ps --status running | grep -q postgres || { echo "FAIL: Chạy 'docker compose up -d'"; exit 1; }
+
+          echo "[4/4] Running full verification suite..."
+          ./gradlew check
+          echo "READY: Workspace đã sẵn sàng phát triển!"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Quy trình onboarding cho người mới chỉ trong 3 lệnh sau khi clone:**
+            ```bash
+            cp .env.example .env
+            docker compose up -d
+            ./scripts/verify-workspace.sh
+            ```
+          - **Case biên mở rộng để tự kiểm thử:**
+            1. Giả lập một máy sạch (chưa có `DB_PASSWORD` trong `.env` hoặc đang dùng JDK 21): chạy `./scripts/verify-workspace.sh` và xác minh script dừng ngay ở bước thiếu kèm thông báo hướng dẫn lệnh sửa chính xác.
+            2. Đưa lệnh chạy kiểm tra onboarding (`cp .env.example .env && ./gradlew check`) vào CI để đảm bảo mỗi khi PR thêm biến môi trường mới mà quên cập nhật `.env.example`, CI lập tức báo lỗi và giữ tài liệu luôn sống!
+        readmeRelated:
+          anchorList: []

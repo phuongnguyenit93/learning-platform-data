@@ -1,0 +1,1351 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Data Contract, Ngữ nghĩa & Ownership"
+    questions:
+      - index: 0
+        question: "Một data contract cần xác định những cam kết nào giữa bên tạo dữ liệu và bên tiêu thụ dữ liệu?"
+        knowledge: "Các thành phần cốt lõi của một data contract: lược đồ cấu trúc/kiểu dữ liệu (schema), ngữ nghĩa nghiệp vụ của từng trường, cam kết chất lượng và SLA (độ tươi, tính đầy đủ, tỷ lệ lỗi), quy tắc tiến hóa phiên bản, cơ chế kiểm thử/giám sát và thông tin sở hữu (ownership) giữa producer với consumer."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một data contract không chỉ là file schema mô tả kiểu dữ liệu, mà là **thỏa thuận kỹ thuật và nghiệp vụ toàn diện** giữa producer và consumer gồm: **cấu trúc & kiểu dữ liệu, ngữ nghĩa từng trường, cam kết chất lượng/SLA, quy tắc tiến hóa phiên bản và thông tin sở hữu (ownership)**.
+
+          **2. Năm nhóm cam kết cốt lõi trong một Data Contract:**
+          - **Lược đồ cấu trúc & kiểu dữ liệu (Schema):** Tên trường, kiểu dữ liệu, tính bắt buộc/tùy chọn, định dạng và miền giá trị.
+          - **Ngữ nghĩa nghiệp vụ (Semantics):** Định nghĩa ý nghĩa chính xác của trường, đơn vị đo, múi giờ, quy ước giá trị đặc biệt.
+          - **Cam kết chất lượng & SLA:** Độ tươi (freshness), tính đầy đủ (completeness / tỷ lệ null tối đa), tính duy nhất khóa chính và ngưỡng lỗi cho phép.
+          - **Quy tắc tiến hóa & tương thích:** Chính sách backward/forward compatibility, quy trình deprecate và thời gian hỗ trợ phiên bản cũ.
+          - **Ownership & Cơ chế thực thi:** Chủ sở hữu chịu trách nhiệm duyệt thay đổi, kênh trao đổi và công cụ kiểm chứng tự động (schema validation, contract test, alerting).
+
+          **3. Ví dụ minh họa cụ thể (trích đoạn contract cho sự kiện `order.paid`):**
+          ```yaml
+          contract: order.paid.v1
+          owner: checkout-team
+          sla:
+            freshnessMaxMinutes: 5
+            nullRateMax: { amountMinor: 0.0 }
+          schema:
+            amountMinor: { type: integer, unit: VND, minimum: 0 }
+            paidAt: { type: string, format: date-time, timezone: UTC }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "nhầm lẫn Data Contract = JSON Schema / `.proto`":** Một file `.proto` chỉ nói `int64 amount = 2;`, không hề cho consumer biết `amount` là VNĐ hay USD, đã gồm thuế hay chưa, và dữ liệu đến trễ tối đa bao lâu. Thiếu ngữ nghĩa và SLA thì hợp đồng vẫn dễ gãy khi tích hợp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt ràng buộc cấu trúc, kiểu dữ liệu, ngữ nghĩa và chất lượng trong cùng một contract như thế nào?"
+        knowledge: "Phân lớp các mức ràng buộc trong contract: cấu trúc (hình dạng lồng nhau, trường bắt buộc), kiểu dữ liệu (integer, string, boolean), ngữ nghĩa (định dạng chuẩn, đơn vị đo, quan hệ logic giữa các trường) và chất lượng/SLA (tỷ lệ null tối đa, độ trễ, tính duy nhất ở mức tập dữ liệu)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi phân biệt 4 lớp ràng buộc từ **cú pháp đơn lẻ đến tập dữ liệu tổng thể**: cấu trúc quy định hình dạng cây/bảng, kiểu dữ liệu khóa loại giá trị, ngữ nghĩa định nghĩa ý nghĩa và quan hệ logic, còn chất lượng/SLA đo mức độ đáng tin cậy trên toàn tập dữ liệu theo thời gian.
+
+          **2. Bảng phân lớp 4 mức ràng buộc trong Data Contract:**
+
+          | Lớp ràng buộc | Phạm vi kiểm tra | Ví dụ cụ thể | Nơi thực thi điển hình |
+          | :--- | :--- | :--- | :--- |
+          | **1. Cấu trúc (Structural)** | Trường có mặt/vắng mặt, object lồng nhau, mảng | `items` bắt buộc có, không cho phép khóa lạ | JSON Schema / Protobuf / Avro |
+          | **2. Kiểu dữ liệu (Type)** | Kiểu nguyên thủy chính xác | `quantity` là `integer`, `active` là `boolean` | Parser + Schema Validator |
+          | **3. Ngữ nghĩa (Semantic)** | Định dạng, đơn vị, quan hệ giữa nhiều trường | `currency` theo ISO-4217; `endDate >= startDate` | Custom Validator / Domain Rule |
+          | **4. Chất lượng / SLA** | Tính đầy đủ, duy nhất, độ tươi trên luồng/batch | Tỷ lệ `email` null `< 0.5%`; độ trễ `< 5 phút` | Pipeline Data Quality Monitor |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Payload `{"startDate": "2026-12-10", "endDate": "2026-12-01", "amount": -50}` hợp lệ 100% về **cấu trúc** (đủ 3 trường) và **kiểu dữ liệu** (`string`, `string`, `integer`), nhưng vi phạm nặng về **ngữ nghĩa** (`endDate < startDate`, `amount < 0`).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "để parser kiểu dữ liệu tự lo toàn bộ tính đúng đắn":** Rất nhiều hệ thống chỉ validate ở mức deserialize JSON vào DTO rồi bỏ qua ràng buộc ngữ nghĩa và giám sát SLA, dẫn tới dữ liệu rác "đúng kiểu nhưng sai nghiệp vụ" tràn vào kho phân tích.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận diện producer, consumer, owner và phạm vi áp dụng trước khi xây dựng data contract ra sao?"
+        knowledge: "Xác định ranh giới hệ thống và vai trò trách nhiệm: nguồn phát sinh dữ liệu (producer), tập các hệ thống đọc/phụ thuộc (consumer trực tiếp và gián tiếp), chủ sở hữu chịu trách nhiệm thay đổi/phê duyệt (owner) và phạm vi kênh trao đổi (REST API, event topic hay bảng dữ liệu)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trước khi viết bất kỳ dòng schema nào, tôi lập bản đồ **nguồn phát sinh (Producer), danh sách người tiêu thụ trực tiếp lẫn gián tiếp (Consumers), chủ sở hữu chịu trách nhiệm phê duyệt (Owner) và ranh giới kênh trao đổi (Scope)** để không bỏ sót bên liên quan khi dữ liệu tiến hóa.
+
+          **2. Quy trình 4 bước xác định vai trò & phạm vi:**
+          - **Nhận diện Producer:** Hệ thống hoặc dịch vụ nào là nguồn chân lý (source of truth) tạo ra và ghi dữ liệu đó.
+          - **Nhận diện Consumer (trực tiếp + gián tiếp):** Không chỉ liệt kê service gọi API hoặc đọc Kafka topic trực tiếp, mà còn cả pipeline ETL, data warehouse hay ML feature store đọc lại bảng/sự kiện ở hạ nguồn.
+          - **Xác định Owner rõ ràng:** Thường là đội ngũ sở hữu producer chịu trách nhiệm vận hành và đảm bảo SLA, kết hợp cơ chế đồng duyệt thay đổi (CODEOWNERS) với đại diện consumer trọng yếu.
+          - **Khóa phạm vi kênh trao đổi:** Xác định rõ contract áp dụng cho synchronous REST endpoint, asynchronous message topic hay bảng dữ liệu chia sẻ (để tránh dùng chung một schema nội bộ DB làm hợp đồng công khai).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Với sự kiện `customer.updated`: Producer là `Identity Service`, Owner là `Identity Team`, Consumers gồm `Billing Service` (cần `taxId`), `Notification Service` (cần `email`), và `Analytics ETL` (cần `countryCode`). Nhờ liệt kê đủ 3 consumer ngay từ đầu, đội Identity biết không được tự ý xóa `taxId`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "bỏ quên consumer đọc gián tiếp (Data/BI team)":** Nhiều đội backend chỉ kiểm tra các microservice gọi nhau mà quên pipeline dữ liệu đọc topic/CDC; một thay đổi nhỏ khiến dashboard tài chính hoặc mô hình ML gãy âm thầm nhiều ngày sau.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi hai hệ thống cùng dùng kiểu string nhưng hiểu khác nhau về một trường, contract nên mô tả điều gì?"
+        knowledge: "Khắc phục mơ hồ kiểu thô bằng đặc tả ngữ nghĩa tường minh: chuẩn định dạng cụ thể (ISO-8601, UUID, E.164), bảng mã ký tự, phân biệt hoa thường, danh sách giá trị hợp lệ hoặc định nghĩa từ vựng nghiệp vụ (canonical domain meaning) để tránh lệch diễn giải."
+        answer: |
+          **1. Trả lời trực diện:**
+          `type: string` là kiểu thô quá mơ hồ; contract phải khóa tường minh **chuẩn định dạng (syntax/format), quy ước chuẩn hóa ký tự (case, khoảng trắng, Unicode), tập giá trị đóng (nếu là mã phân loại) và định nghĩa nghiệp vụ duy nhất (canonical meaning)** để hai bên hiểu đúng như nhau.
+
+          **2. Những thông tin bắt buộc phải bổ sung cho một trường `string`:**
+          - **Chuẩn định dạng cụ thể:** Không ghi "chuỗi ngày" mà ghi `ISO-8601 UTC` (`YYYY-MM-DDTHH:mm:ssZ`); không ghi "số điện thoại" mà ghi `E.164` (`^\+[1-9]\d{1,14}$`); không ghi "mã quốc gia" mà ghi `ISO 3166-1 alpha-2`.
+          - **Quy ước hoa/thường & chuẩn hóa:** Ghi rõ `case-sensitive` hay luôn viết hoa (`"VND"`, không nhận `"vnd"`), đã trim khoảng trắng và chuẩn hóa Unicode NFC hay chưa.
+          - **Danh sách giá trị hợp lệ (`enum`) & định nghĩa từng mã:** Ví dụ phân biệt rõ `"CANCELLED_BY_USER"` vs `"EXPIRED"` thay vì cùng gọi là `"INACTIVE"`.
+          - **Giá trị rỗng / null:** Quy định rõ trường hợp không có dữ liệu phải gửi `null` hay vắng mặt chứ không gửi `"N/A"` hay `""`.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Trước: `phone: string` → Hệ thống A lưu `"0912 345 678"`, hệ thống B hiểu là `"+84912345678"`.
+          - Sau (trong contract): `phone: { type: string, pattern: "^\\+[1-9]\\d{7,14}$", standard: "E.164", description: "So dien thoai quoc te khong chua khoang trang" }`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "giá trị giả rỗng dạng chuỗi (`""`, `"null"`, `"N/A"`, `"-"`)":** Nếu contract không cấm các chuỗi giữ chỗ này, hệ thống consumer sẽ coi `"N/A"` là một mã/tên hợp lệ và lưu sai vào báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ diễn đạt ý nghĩa nghiệp vụ, đơn vị đo và miền giá trị của một thuộc tính dữ liệu như thế nào?"
+        knowledge: "Khai báo metadata ngữ nghĩa gắn liền thuộc tính: mô tả nghiệp vụ rõ ngữ cảnh, đơn vị đo và độ chính xác (ví dụ tiền tệ ISO-4217 kèm đơn vị nhỏ nhất hoặc múi giờ UTC), miền giá trị biên (min/max, inclusive/exclusive) và quy ước giá trị đặc biệt."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi gắn trực tiếp vào định nghĩa thuộc tính bộ ba **ý nghĩa nghiệp vụ rõ ngữ cảnh (không trùng tên mơ hồ), đơn vị đo & độ chính xác tường minh, và miền giá trị biên kèm quy ước biên đóng/mở** — đồng thời ưu tiên thể hiện đơn vị ngay trong tên trường hoặc trường cặp đi kèm.
+
+          **2. Cách diễn đạt chuẩn cho từng khía cạnh:**
+          - **Ý nghĩa nghiệp vụ (Business Meaning):** Mô tả rõ *thời điểm/bối cảnh* giá trị được tính (ví dụ: `grossAmount` là tổng trước giảm giá và trước thuế, phân biệt với `netPayableAmount`).
+          - **Đơn vị đo & Độ chính xác:**
+            - Tiền tệ: luôn gắn cặp `(amount, currency ISO-4217)` và nêu rõ dùng minor unit (`amountMinor` kiểu `integer`) hay decimal string chính xác.
+            - Thời gian / Kích thước: ghi rõ `timeoutMs` (milliseconds), `weightGrams` (grams), `createdAt` (UTC ISO-8601).
+          - **Miền giá trị & Biên (Bounds):** Nêu rõ `minimum` / `exclusiveMinimum` (ví dụ `> 0` vs `>= 0`) và ý nghĩa của giá trị `0` hay `null` (ví dụ `discountAmount = 0` nghĩa là không giảm giá, `null` nghĩa là chưa áp dụng tính toán).
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```yaml
+          timeoutMs:
+            type: integer
+            unit: milliseconds
+            minimum: 100
+            maximum: 60000
+            description: "Thoi gian cho toi da truoc khi huy request; khong chap nhan 0 de tranh vo han"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tên trường chung chung như `duration`, `price`, `date`":** Thiếu đơn vị trong tên trường hoặc contract rất dễ gây thảm họa tích hợp (một bên gửi giây `30`, bên kia đọc thành `30ms`!). Đặt tên kèm đơn vị (`durationMs`, `amountVnd`) là thực hành tốt nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt trường vắng mặt, giá trị null và chuỗi rỗng trong hợp đồng JSON ra sao?"
+        knowledge: "Ngữ nghĩa ba trạng thái trong JSON: omitted key (không gửi/không cập nhật như trong PATCH), explicit null (tồn tại trường nhưng giá trị không xác định/xóa bỏ) và empty string (chuỗi hợp lệ độ dài 0); cách phản ánh qua required, nullable/type union và minLength."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong hợp đồng JSON, **vắng mặt khóa (omitted)**, **`null` tường minh** và **chuỗi rỗng `""`** mang ba ngữ nghĩa khác nhau: vắng mặt là "không cung cấp/không thay đổi", `null` là "tường minh không có giá trị/xóa giá trị", còn `""` là một chuỗi ký tự hợp lệ có độ dài 0 (thường nên cấm ở các trường định danh/email).
+
+          **2. Bảng phân biệt ba trạng thái và cách biểu diễn trong JSON Schema:**
+
+          | Trạng thái | Ví dụ JSON | Ngữ nghĩa chuẩn (đặc biệt trong PATCH) | Cấu hình JSON Schema |
+          | :--- | :--- | :--- | :--- |
+          | **Omitted (Vắng mặt)** | `{ "name": "An" }` | Không gửi lên; trong `PATCH` nghĩa là giữ nguyên giá trị cũ | Không đưa vào mảng `required` |
+          | **Explicit `null`** | `{ "phone": null }` | Khẳng định không có giá trị; trong `PATCH` nghĩa là xóa về null | `type: ["string", "null"]` |
+          | **Empty string `""`** | `{ "phone": "" }` | Chuỗi 0 ký tự; hầu hết trường hợp là lỗi dữ liệu cần chặn | Chặn bằng `minLength: 1` (trên nhánh `string`) |
+
+          **3. Ví dụ minh họa cụ thể (cho phép `null`, cấm `""`):**
+          ```json
+          "phone": {
+            "oneOf": [
+              { "type": "null" },
+              { "type": "string", "minLength": 1, "pattern": "^\\+[1-9]\\d{7,14}$" }
+            ]
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "ánh xạ JSON vào POJO Java thông thường ở API `PATCH`":** Trong một DTO Java chỉ có `String phone`, cả `{}` (vắng mặt) lẫn `{"phone": null}` đều deserialize thành `phone == null`! Nếu API `PATCH` cần phân biệt hai trường hợp này, phải dùng kiểu 3 trạng thái như `JsonNullable<String>` hoặc `Optional`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi một API cho phép dữ liệu chưa biết, bạn quyết định cho phép hay từ chối thuộc tính ngoài schema như thế nào?"
+        knowledge: "Đánh đổi thiết lập additionalProperties (true vs false vs schema) theo mô hình tiến hóa và bảo mật: từ chối nghiêm ngặt tại biên API để phát hiện lỗi gõ nhầm sớm và chặn mass assignment, hoặc cho phép bỏ qua trường lạ ở consumer để giữ forward compatibility."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quyết định phụ thuộc vào **vai trò của phía kiểm tra và hướng dữ liệu**: tại **biên tiếp nhận đầu vào từ client (API Request)**, tôi thường **từ chối thuộc tính lạ** (`additionalProperties: false`) để bắt lỗi gõ nhầm và chống Mass Assignment; ngược lại, ở **phía Consumer đọc dữ liệu từ Producer nội bộ/event**, tôi **cho phép bỏ qua thuộc tính lạ** để bảo đảm forward compatibility.
+
+          **2. Bảng đánh đổi `additionalProperties: false` vs `true`:**
+
+          | Ngữ cảnh | Khuyến nghị | Lý do kỹ thuật |
+          | :--- | :--- | :--- |
+          | **Public REST Request / Input DTO** | `additionalProperties: false` (Reject) | Phát hiện sớm lỗi client gõ nhầm tên trường (`"emial"` thay vì `"email"`) và ngăn client chèn trường nhạy cảm (`"isAdmin": true`) |
+          | **Consumer đọc API Response / Event** | `additionalProperties: true` / Tolerant Reader | Khi producer thêm trường optional mới ở v1.1, consumer v1.0 không bị sập khi parse |
+          | **Payload chứa metadata động (`attributes`)** | `additionalProperties: { "type": "string" }` | Cho phép khóa tự do trong một sub-object riêng nhưng vẫn khóa chặt kiểu giá trị |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Ở endpoint `POST /v1/users`: đặt `additionalProperties: false` để nếu client gửi `{"name": "An", "role": "ADMIN"}` (ngoài hợp đồng tạo user), API trả `400 Bad Request` ngay. Trong khi đó, service nhận event `user.created` cấu hình Jackson `FAIL_ON_UNKNOWN_PROPERTIES = false`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "dùng `additionalProperties: false` kết hợp `allOf` trong JSON Schema":** Trong JSON Schema, `additionalProperties` chỉ nhìn thấy các khóa khai báo trong **cùng object schema hiện tại**, không tự động thấy các khóa nằm bên trong các subschema của `allOf` (trừ khi dùng `unevaluatedProperties: false` ở Draft 2019-09 / 2020-12)! Đây là lỗi cực kỳ phổ biến khi tái sử dụng schema.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "JSON Schema — Thuộc tính cơ bản & Ràng buộc giá trị"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng type, required và properties của JSON Schema để mô tả một payload như thế nào?"
+        knowledge: "Vai trò của ba từ khóa nền tảng: type xác định kiểu dữ liệu JSON (object, array, string, number, integer, boolean, null), properties khai báo schema riêng cho từng khóa kỳ vọng và required liệt kê danh sách khóa bắt buộc phải hiện diện trong object."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong JSON Schema, `type` khóa kiểu dữ liệu JSON hợp lệ của nút hiện tại, `properties` định nghĩa schema cho từng khóa bên trong một `object`, còn `required` liệt kê danh sách các khóa bắt buộc phải hiện diện để đảm bảo tính đầy đủ cấu trúc.
+
+          **2. Vai trò phối hợp của 3 từ khóa nền tảng:**
+          - **`type`:** Giới hạn trong 7 kiểu JSON chuẩn (`object`, `array`, `string`, `number`, `integer`, `boolean`, `null`). Nếu một trường có thể null, dùng mảng `["string", "null"]`.
+          - **`properties`:** Map từ tên trường sang subschema tương ứng (lưu ý: chỉ khai báo ở `properties` **không** tự động khiến trường đó trở thành bắt buộc!).
+          - **`required`:** Mảng các tên trường bắt buộc phải có mặt trong object JSON (lưu ý: một trường nằm trong `required` vẫn có thể mang giá trị `null` nếu subschema của nó cho phép `null`).
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```json
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["orderId", "amount"],
+            "properties": {
+              "orderId": { "type": "string", "minLength": 1 },
+              "amount":  { "type": "integer", "minimum": 0 },
+              "note":    { "type": ["string", "null"] }
+            },
+            "additionalProperties": false
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "khai báo trong `properties` nhưng quên đưa vào `required`":** JSON Schema mặc định coi mọi khóa trong `properties` là *optional*. Payload `{}` hoàn toàn vượt qua kiểm tra nếu thiếu mảng `required`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những trường hợp nào khiến việc kiểm tra type trong JSON Schema vẫn chưa bảo đảm dữ liệu hợp lệ về nghiệp vụ?"
+        knowledge: "Giới hạn của kiểm tra kiểu đơn thuần: kiểu đúng vẫn có thể chứa chuỗi rỗng/khoảng trắng, số âm cho số lượng/giá tiền, ngày không tồn tại hoặc sai logic chéo giữa nhiều trường (ví dụ ngày kết thúc trước ngày bắt đầu, trạng thái không khớp quy trình)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Kiểm tra `type` chỉ bảo đảm dữ liệu thuộc đúng nhóm nguyên thủy (`string`, `integer`, `boolean`), nhưng hoàn toàn không ngăn được **chuỗi rỗng/rác**, **số âm/ngoài miền**, **ngày bất hợp lệ** hay **mâu thuẫn logic chéo giữa nhiều trường hoặc với trạng thái trong database**.
+
+          **2. Năm trường hợp đúng `type` nhưng sai nghiệp vụ:**
+          - **Chuỗi rỗng / toàn khoảng trắng:** `{"customerName": "   "}` vẫn là `type: "string"`.
+          - **Số âm hoặc phi thực tế:** `{"quantity": -10}` hay `{"age": 999}` vẫn là `type: "integer"`.
+          - **Ngày/mã giả tạo:** `{"birthDate": "2026-02-31"}` là chuỗi hợp lệ nhưng không phải ngày thực.
+          - **Vi phạm ràng buộc liên trường (Cross-field):** `{"startDate": "2026-12-20", "endDate": "2026-12-01"}` — từng trường đều đúng định dạng ngày nhưng nghịch lý thời gian.
+          - **Vi phạm trạng thái hệ thống (Stateful):** `{"couponCode": "EXPIRED_2024"}` đúng cú pháp nhưng không tồn tại hoặc đã hết lượt trong DB.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Với payload `{"orderId": "", "quantity": -1, "discount": 500, "subtotal": 100}`, kiểm tra `type` (`string`, `integer`, `integer`, `integer`) cho kết quả PASS 100%, nhưng nghiệp vụ hoàn toàn vô nghĩa nếu thiếu `minLength`, `minimum` và rule `discount <= subtotal`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "nhầm `type: number` với `type: integer`":** Trong JSON không có phân biệt `int32`/`int64`/`float` riêng như Java. Dùng `number` có thể để lọt `quantity: 1.5` nếu không chỉ định rõ `integer` và `minimum: 1`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn minimum, maximum, minLength, pattern và enum theo tiêu chí nào?"
+        knowledge: "Ánh xạ đúng từ khóa ràng buộc theo kiểu dữ liệu và tính chất miền giá trị: minimum/maximum (và exclusiveMinimum/Maximum) cho miền số, minLength/maxLength cho độ dài chuỗi Unicode, pattern (regex neo đầu/cuối) cho cú pháp chuỗi có quy luật và enum cho tập hằng số đóng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn từ khóa ràng buộc theo **kiểu dữ liệu và bản chất miền giá trị**: dùng `minimum`/`maximum` (hoặc `exclusive*`) cho số, `minLength`/`maxLength` cho giới hạn ký tự chuỗi, `pattern` cho chuỗi theo mẫu cú pháp có cấu trúc, và `enum` cho tập giá trị đóng hữu hạn.
+
+          **2. Bảng ánh xạ từ khóa ràng buộc chuẩn:**
+
+          | Từ khóa | Kiểu áp dụng | Tiêu chí sử dụng & Lưu ý |
+          | :--- | :--- | :--- |
+          | `minimum` / `exclusiveMinimum` | `number`, `integer` | Dùng `minimum: 0` cho `>= 0` (giá >= 0) và `exclusiveMinimum: 0` cho `> 0` (số lượng > 0) |
+          | `minLength` / `maxLength` | `string` | Chặn chuỗi rỗng (`minLength: 1`) và ngăn DoS payload quá dài (`maxLength`); tính theo **Unicode code points** |
+          | `pattern` | `string` | Kiểm tra cú pháp (SKU, E.164, mã tiền tệ); **bắt buộc neo `^...$`** và tránh regex dễ ReDoS |
+          | `enum` / `const` | Mọi kiểu | Khi tập giá trị là danh mục đóng ổn định (`["PENDING", "PAID", "CANCELLED"]`) |
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```json
+          "currency": { "type": "string", "enum": ["VND", "USD", "EUR"] },
+          "sku":      { "type": "string", "pattern": "^[A-Z]{3}-[0-9]{4,8}$", "maxLength": 12 },
+          "quantity": { "type": "integer", "exclusiveMinimum": 0, "maximum": 10000 }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy quên neo `^` và `$` trong `pattern`:** Trong JSON Schema, `pattern: "[0-9]{4}"` chỉ kiểm tra *chứa* 4 chữ số bên trong chuỗi (`"abc1234xyz"` vẫn PASS!). Phải luôn viết `"^[0-9]{4}$"`. Ngoài ra cẩn trọng lỗi ReDoS với các biểu thức lặp lồng nhau `(a+)+`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng format trong JSON Schema thế nào và đánh giá sự khác biệt giữa annotation và validation thực tế ra sao?"
+        knowledge: "Đặc trưng của từ khóa format (email, date-time, uuid, uri) trong JSON Schema Draft 2020-12: mặc định đóng vai trò annotation thay vì assertion trừ khi bật vocabulary/tùy chọn format validation ở validator, dẫn tới nguy cơ giả định sai mức độ kiểm tra thực tế."
+        answer: |
+          **1. Trả lời trực diện:**
+          Từ khóa `format` (như `email`, `date-time`, `uuid`, `uri`) giúp chuẩn hóa tài liệu và gợi ý sinh mã, nhưng theo đặc tả JSON Schema Draft 2020-12, `format` mặc định chỉ là **annotation (không bắt lỗi)** trừ khi cấu hình tường minh **Format Assertion Vocabulary** trên validator.
+
+          **2. So sánh `format` dạng Annotation vs Format Assertion:**
+
+          | Chế độ | Hành vi mặc định (Draft 2020-12) | Rủi ro nếu không biết |
+          | :--- | :--- | :--- |
+          | **Format Annotation (mặc định)** | Ghi nhận metadata `format: "date-time"`, **không** báo lỗi nếu chuỗi là `"not-a-date"` | Đội phát triển tưởng schema đã chặn sai ngày/UUID nhưng thực tế lọt hết |
+          | **Format Assertion (khi bật cờ validator)** | Kiểm tra cú pháp theo RFC (`RFC 3339` cho `date-time`, `RFC 4122` cho `uuid`) và báo fail | Khác biệt nhẹ giữa các thư viện (ví dụ regex `email` đơn giản vs RFC 5322 đầy đủ) |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Để chắc chắn `uuid` hoặc `date-time` bị từ chối ở mọi validator kể cả khi tắt Format Assertion: vừa khai báo `format` vừa kèm `pattern` tường minh (hoặc bật cờ `formatAssertions = true` trong validator như NetworkNT `json-schema-validator` / Ajv `ajv-formats`):
+          ```json
+          "eventId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-fA-F-]{36}$" }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tin tưởng mù quáng vào `format: email`":** `format: email` theo chuẩn chấp nhận một số định dạng nội bộ như `admin@localhost` mà hệ thống web thật không muốn nhận. Với ràng buộc quan trọng, luôn kiểm thử âm tính trực tiếp với thư viện validator đang dùng trong dự án.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ viết ràng buộc cho mảng đối tượng, số lượng phần tử và tính duy nhất bằng JSON Schema như thế nào?"
+        knowledge: "Tổ hợp các từ khóa mảng trong JSON Schema: items (và prefixItems cho tuple) áp dụng schema lồng nhau cho từng phần tử, minItems/maxItems giới hạn kích thước mảng để tránh quá tải bộ nhớ và uniqueItems kiểm tra tính duy nhất toàn phần tử (lưu ý giới hạn không kiểm tra duy nhất theo chỉ một khóa con)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kết hợp `type: "array"`, `items` (khai báo schema đối tượng cho mỗi phần tử), `minItems`/`maxItems` (khống chế số lượng phần tử để chống rỗng và chống tràn bộ nhớ), và `uniqueItems: true` khi cần cấm trùng lặp toàn bộ phần tử.
+
+          **2. Chi tiết các từ khóa ràng buộc mảng trong Draft 2020-12:**
+          - **`items`:** Áp dụng schema chung cho mọi phần tử mảng (còn `prefixItems` dùng cho tuple có kiểu cố định theo từng vị trí).
+          - **`minItems` / `maxItems`:** `minItems: 1` bảo đảm mảng không rỗng (như danh sách `orderItems`); `maxItems: 500` là chốt chặn tài nguyên chống DoS payload khổng lồ.
+          - **`uniqueItems: true`:** So sánh sự bằng nhau **toàn bộ cấu trúc phần tử** (mảng chuỗi `["A", "A"]` sẽ bị từ chối).
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```json
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "required": ["sku", "qty"],
+              "properties": {
+                "sku": { "type": "string", "minLength": 1 },
+                "qty": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kinh điển của `uniqueItems: true` trên mảng object:** Với `[{"sku": "A", "qty": 1}, {"sku": "A", "qty": 2}]`, hai object này khác nhau ở `qty` nên `uniqueItems: true` vẫn **cho qua**! JSON Schema chuẩn không có từ khóa kiểm tra duy nhất theo một khóa con (`uniqueBy: "sku"`), nên ràng buộc trùng `sku` trong mảng object phải kiểm tra thêm bằng Custom Validator ở tầng code.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "JSON Schema — Tổ hợp, Điều kiện, Kiểm thử & Báo lỗi"
+    questions:
+      - index: 0
+        question: "Bạn dùng $ref và $defs để tái sử dụng schema mà vẫn tránh phụ thuộc vòng khó quản lý ra sao?"
+        knowledge: "Cơ chế gom các định nghĩa dùng chung vào $defs (hoặc definitions ở draft cũ) và tham chiếu bằng JSON Pointer qua $ref ($id để giải quyết URI tương đối); kiểm soát cấu trúc phân tầng tránh chu trình vô hạn hoặc xử lý đúng đệ quy hữu hạn cho kiểu cây."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi gom các kiểu giá trị dùng lại (như `Money`, `Address`, `AuditMeta`) vào `$defs` (hoặc file schema chung có `$id` chuẩn) rồi tham chiếu bằng `$ref`, đồng thời giữ cấu trúc phân tầng rõ ràng từ kiểu cơ sở lên thực thể để tránh tham chiếu vòng chéo giữa các file trừ cấu trúc cây tự nhiên.
+
+          **2. Nguyên tắc tổ chức `$defs` và `$ref` sạch sẽ:**
+          - **Dùng `$defs` nội bộ** cho các subschema chỉ thuộc tài liệu hiện tại (`"$ref": "#/$defs/Money"`), và dùng **`$id` + URI ổn định** cho các schema lõi dùng chung toàn hệ thống.
+          - **Giữ DAG phân tầng giữa các file schema:** Schema lớp trên (`Order.json`) tham chiếu lớp nền (`Money.json`, `Address.json`), không để `Money.json` tham chiếu ngược lại `Order.json`.
+          - **Đệ quy có kiểm soát cho cấu trúc cây:** Khi cần cấu trúc cây (như `CategoryNode` có `children` trỏ lại chính `#/$defs/CategoryNode`), đảm bảo nút lá có thể kết thúc (mảng `children` không bắt buộc hoặc có thể rỗng) để tránh dữ liệu vòng vô hạn.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```json
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$defs": {
+              "Money": {
+                "type": "object",
+                "required": ["amountMinor", "currency"],
+                "properties": {
+                  "amountMinor": { "type": "integer", "minimum": 0 },
+                  "currency": { "type": "string", "enum": ["VND", "USD"] }
+                }
+              }
+            },
+            "type": "object",
+            "properties": {
+              "subtotal": { "$ref": "#/$defs/Money" },
+              "tax":      { "$ref": "#/$defs/Money" }
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "khác biệt Draft-07 vs Draft 2020-12 với `$ref` và `definitions`":** Draft-07 dùng `definitions` và bỏ qua các từ khóa đặt cạnh `$ref` (như `description` hoặc `default` cạnh `$ref` bị phớt lờ), trong khi Draft 2020-12 dùng `$defs` và cho phép kết hợp từ khóa anh em với `$ref`. Cần thống nhất phiên bản `$schema` trong toàn hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi dữ liệu có nhiều biến thể hợp lệ, bạn lựa chọn oneOf, anyOf hoặc allOf như thế nào?"
+        knowledge: "Ngữ nghĩa logic của các từ khóa tổ hợp: allOf (phép giao - phải thỏa mãn tất cả subschema, dùng để kết hợp phần chung), anyOf (phép hợp - thỏa mãn ít nhất một) và oneOf (XOR - thỏa mãn duy nhất một, cần phân biệt rõ bằng trường discriminator để tránh khớp mơ hồ nhiều nhánh)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn theo phép toán tập hợp: **`allOf`** (AND — thỏa tất cả) để kế thừa/ghép phần chung, **`anyOf`** (OR — thỏa ít nhất một) khi các biến thể không loại trừ nhau, và **`oneOf`** (XOR — thỏa **duy nhất một**) cho kiểu đa hình (polymorphic), luôn kèm một trường phân biệt (`discriminator` / `const`).
+
+          **2. Bảng phân biệt `allOf`, `anyOf` và `oneOf`:**
+
+          | Từ khóa | Ngữ nghĩa | Trường hợp dùng chuẩn | Bẫy hay gặp |
+          | :--- | :--- | :--- | :--- |
+          | **`allOf`** | Thỏa **tất cả** subschema (AND) | Kế thừa `BaseEvent` + thêm trường riêng của `OrderPaid` | Đặt `additionalProperties: false` bên trong từng nhánh `allOf` sẽ làm gãy toàn bộ payload! |
+          | **`anyOf`** | Thỏa **ít nhất 1** subschema (OR) | Chấp nhận nhập `email` HOẶC `phone` (hoặc cả hai) | Báo lỗi khó đọc khi không nhánh nào khớp |
+          | **`oneOf`** | Thỏa **đúng 1** subschema (XOR) | Thanh toán bằng `CardPayment` HOẶC `BankTransfer` | Nếu 2 nhánh giao nhau (không có `type` `const` phân tách), payload hợp lệ cả 2 sẽ bị FAIL `oneOf`! |
+
+          **3. Ví dụ minh họa cụ thể (`oneOf` có trường phân biệt `const`):**
+          ```json
+          "paymentMethod": {
+            "oneOf": [
+              {
+                "type": "object", "required": ["method", "last4"],
+                "properties": { "method": { "const": "CARD" }, "last4": { "type": "string" } }
+              },
+              {
+                "type": "object", "required": ["method", "bankCode"],
+                "properties": { "method": { "const": "BANK" }, "bankCode": { "type": "string" } }
+              }
+            ]
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "dùng `oneOf` nhưng quên khóa trường phân loại bằng `const`":** Nếu một biến thể có ít trường bắt buộc hoặc cấu trúc gần giống nhau, một payload có thể đồng thời thỏa mãn 2 nhánh và khiến `oneOf` từ chối toàn bộ payload! Luôn gắn `const` trên trường `method`/`kind` cho mỗi nhánh.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng if, then và else để diễn đạt trường chỉ bắt buộc trong một điều kiện nghiệp vụ ra sao?"
+        knowledge: "Cấu trúc điều kiện if/then/else (và dependentRequired / dependentSchemas) trong JSON Schema: đánh giá điều kiện ở nhánh if (thường dùng const/enum trên trường phân loại) để áp dụng có điều kiện danh sách required hoặc ràng buộc bổ sung ở nhánh then/else."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một trường chỉ bắt buộc trong điều kiện nghiệp vụ cụ thể (ví dụ `deliveryType = "SHIPPING"` thì bắt buộc có `shippingAddress`, còn `"PICKUP"` thì bắt buộc `storeId`), tôi dùng tổ hợp **`if` / `then` / `else`** (hoặc `dependentRequired` khi chỉ phụ thuộc sự có mặt của khóa).
+
+          **2. Cách viết `if` / `then` / `else` an toàn trong JSON Schema:**
+          - Trong nhánh `if`, bắt buộc đưa tên trường điều kiện vào **`required`** của chính `if`! Nếu quên `required` trong `if`, khi payload thiếu trường điều kiện đó, `properties` trong `if` sẽ trả về `true` và kích hoạt nhầm nhánh `then`!
+          - Khi có từ 3 giá trị điều kiện trở lên, đặt danh sách các cặp `if/then` bên trong `allOf` để giữ schema phẳng, dễ đọc và không lồng `else` sâu.
+          - Nếu chỉ cần quy tắc *"có mặt trường A thì bắt buộc phải có trường B"*, dùng `dependentRequired: { "A": ["B"] }` ngắn gọn hơn.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```json
+          {
+            "type": "object",
+            "required": ["deliveryType"],
+            "properties": {
+              "deliveryType": { "type": "string", "enum": ["SHIPPING", "PICKUP"] },
+              "shippingAddress": { "type": "string", "minLength": 5 },
+              "storeId": { "type": "string", "minLength": 2 }
+            },
+            "if": {
+              "required": ["deliveryType"],
+              "properties": { "deliveryType": { "const": "SHIPPING" } }
+            },
+            "then": { "required": ["shippingAddress"] },
+            "else": { "required": ["storeId"] }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kinh điển quên `"required"` bên trong khối `"if"`:** Trong JSON Schema, `{"properties": {"deliveryType": {"const": "SHIPPING"}}}` khớp luôn với `{}` (vì `deliveryType` không bắt buộc có mặt). Do đó nhánh `if` luôn phải ghi kèm `"required": ["deliveryType"]` nếu trường đó có thể vắng mặt.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra một schema JSON qua tập dữ liệu hợp lệ và không hợp lệ bằng phương pháp nào?"
+        knowledge: "Chiến lược kiểm thử schema tự động như mã nguồn: xây dựng bộ test dương tính (positive cases phủ mọi biến thể hợp lệ) và âm tính (negative cases kiểm tra từng ràng buộc vi phạm, giá trị biên và trường dư thừa) chạy qua thư viện validator chuẩn trong bộ test đơn vị."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi coi JSON Schema như một hiện vật mã nguồn cần kiểm thử tự động (**Schema-as-Code**): viết bộ unit test chạy chính validator dùng ở production trên **bộ vector dương tính (valid fixtures)** và **bộ vector âm tính (invalid fixtures)** cho từng ràng buộc, giá trị biên và biến thể điều kiện.
+
+          **2. Phương pháp thiết kế bộ test cho JSON Schema:**
+          - **Positive Cases:** Ít nhất 1 mẫu tối thiểu (chỉ gồm `required`), 1 mẫu đầy đủ tất cả optional/nullable fields, và 1 mẫu cho mỗi nhánh `oneOf`/`if-then-else`.
+          - **Negative Cases (mỗi ràng buộc ít nhất 1 ca gãy):**
+            - Thiếu từng trường `required`.
+            - Sai `type` (gửi `"100"` thay vì `100`).
+            - Vi phạm biên (`minimum - 1`, `minLength = 0`, vượt `maxItems`).
+            - Sai `pattern` / `enum` / `format`.
+            - Chứa thuộc tính thừa khi `additionalProperties: false`.
+          - **Kiểm tra cả đường dẫn lỗi:** Assert validator báo lỗi đúng JSON Pointer (`$.items[0].qty`) thay vì chỉ assert `isValid == false` (tránh trường hợp invalid case bị fail vì một lỗi khác ngoài dự kiến).
+
+          **3. Ví dụ minh họa cụ thể (JUnit 5 + NetworkNT JSON Schema Validator):**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {
+              "{\"orderId\":\"O-1\",\"amount\":-1}",      // vi pham minimum: 0
+              "{\"orderId\":\"O-1\",\"amount\":10,\"x\":1}" // vi pham additionalProperties: false
+          })
+          void shouldRejectInvalidOrderPayloads(String invalidJson) {
+              Set<ValidationMessage> errors = orderSchema.validate(objectMapper.readTree(invalidJson));
+              assertThat(errors).isNotEmpty();
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra `errors.isEmpty() == false`":** Nếu một fixture âm tính nhằm test lỗi `amount = -1` nhưng lại quên điền `orderId` (required), test vẫn báo có lỗi nhưng thực ra chưa hề kiểm tra ràng buộc `minimum: 0`! Cần kiểm tra rõ `instanceLocation` và `type` của lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế thông báo lỗi schema để chỉ rõ vị trí, giá trị và quy tắc vi phạm mà không lộ dữ liệu nhạy cảm ra sao?"
+        knowledge: "Cấu trúc đầu ra lỗi JSON Schema (instanceLocation / JSON Pointer trỏ đúng trường lỗi, keywordLocation / loại ràng buộc vi phạm) kết hợp quy tắc che/ẩn (redaction/masking) giá trị nhạy cảm như token, mật khẩu hoặc PII trước khi trả phản hồi lỗi hay ghi log."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chuẩn hóa thông báo lỗi schema theo cấu trúc máy đọc ổn định gồm **vị trí lỗi (`instanceLocation` / JSON Pointer)**, **mã quy tắc vi phạm (`code` / `keyword`)** và **thông điệp hướng dẫn sửa**, đồng thời **che hoặc loại bỏ hoàn toàn giá trị thô (value redaction)** khỏi phản hồi và log ở các trường nhạy cảm.
+
+          **2. Thiết kế thông báo lỗi rõ ràng nhưng an toàn:**
+          - **Vị trí chính xác (`field` / JSON Pointer):** Dùng đường dẫn chuẩn như `/items/2/unitPrice` hoặc `items[2].unitPrice` để client trỏ thẳng tới ô nhập bị sai.
+          - **Quy tắc vi phạm & Mã lỗi ổn định:** Trả `errorCode` (`VALUE_TOO_SMALL`, `INVALID_FORMAT`, `MISSING_REQUIRED_FIELD`) kèm tham số ràng buộc (`min: 1`) thay vì in nguyên chuỗi regex dài khó hiểu hay tên lớp nội bộ Java.
+          - **Che/Ẩn giá trị nhạy cảm (Redaction):** Không bao giờ phản chiếu nguyên giá trị `rejectedValue` vào response hay log nếu trường thuộc nhóm mật khẩu, token, số thẻ, CCCD/email (ví dụ masking thành `***` hoặc chỉ báo lý do vi phạm cấu trúc).
+
+          **3. Ví dụ minh họa cụ thể (Response lỗi RFC 9457 Problem Details):**
+          ```json
+          {
+            "type": "https://api.example.com/errors/validation",
+            "title": "Payload validation failed",
+            "status": 400,
+            "violations": [
+              { "pointer": "/password", "code": "MIN_LENGTH", "detail": "Do dai toi thieu 12 ky tu" },
+              { "pointer": "/items/0/qty", "code": "MIN_VALUE", "detail": "Gia tri toi thieu la 1" }
+            ]
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "in nguyên `rejectedValue` trong `MethodArgumentNotValidException` mặc định":** Một số bộ handler tự viết in `Field 'password' with value 'MySecret123!' failed validation` thẳng ra log ELK/Splunk và response JSON — gây lộ credential nghiêm trọng! Luôn cắt bỏ `rejectedValue` hoặc áp dụng danh sách che cho PII/secrets.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Ranh giới Validation & Jakarta Validation cơ bản"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt validation tại ranh giới API với kiểm tra bất biến trong domain như thế nào?"
+        knowledge: "Phân tách tầng trách nhiệm: boundary validation (kiểm tra cú pháp, kiểu, trường bắt buộc và định dạng DTO ngay khi nhận request để fail-fast) với domain invariants (bảo vệ tính hợp lệ nghiệp vụ và chuyển trạng thái nhất quán bên trong entity/aggregate bất kể nguồn gọi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Validation tại ranh giới API (Boundary Validation)** lọc sớm lỗi cú pháp, kiểu dữ liệu, trường bắt buộc và định dạng trên DTO để fail-fast với mã `400`/`422`; còn **Bất biến Domain (Domain Invariants)** bảo vệ tính nhất quán nghiệp vụ bên trong Entity/Aggregate mọi lúc, bất kể lệnh đến từ REST, Kafka hay batch job.
+
+          **2. Bảng so sánh Boundary Validation vs Domain Invariants:**
+
+          | Tiêu chí | Boundary Validation (API / Consumer) | Domain Invariants (Entity / Aggregate) |
+          | :--- | :--- | :--- |
+          | **Mục tiêu** | Chặn rác đầu vào, báo lỗi cụ thể từng field cho client | Đảm bảo thực thể không bao giờ rơi vào trạng thái phi lý |
+          | **Công cụ** | JSON Schema, Jakarta Validation (`@Valid` trên DTO) | Constructor/Factory, method nghiệp vụ trong Domain Model |
+          | **Phạm vi dữ liệu** | Chỉ cần payload hiện tại (stateless) | Có thể liên quan nhiều thuộc tính/lịch sử trạng thái của Aggregate |
+          | **Khi tái sử dụng** | Gắn riêng với từng kênh nhập (HTTP/Message) | Bảo vệ đồng nhất dù gọi từ REST, gRPC, CLI hay Queue |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Tại `CreateOrderRequest` (Boundary): `@NotBlank String currency`, `@Positive long amount`.
+          - Bên trong `Order.applyRefund(amount)` (Domain Invariant): kiểm tra `if (refundedTotal + amount > paidAmount) throw new DomainException(...)` để không một đường gọi nội bộ nào có thể hoàn tiền vượt số đã thu.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "đẩy hết kiểm tra sang Controller/DTO rồi tin tưởng tuyệt đối bên trong Domain":** Nếu một consumer Kafka hoặc một service khác gọi thẳng phương thức domain mà không đi qua REST Controller, domain sẽ bị bỏ trống phòng thủ và sinh dữ liệu hỏng! Luôn giữ bất biến cốt lõi ngay trong domain.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Các annotation @NotNull, @NotBlank và @NotEmpty trong Jakarta Validation khác nhau ở tình huống nào?"
+        knowledge: "Phạm vi áp dụng và điều kiện chấp nhận của ba annotation: @NotNull (chỉ kiểm tra khác null, cho phép chuỗi rỗng hoặc collection 0 phần tử), @NotEmpty (khác null và độ dài/kích thước > 0, dùng cho String/Collection/Map/Array, vẫn nhận chuỗi toàn khoảng trắng) và @NotBlank (chỉ cho CharSequence, khác null và trim().length() > 0)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cả ba đều từ chối `null`, nhưng **`@NotNull`** chấp nhận `""` và `"   "`, **`@NotEmpty`** đòi hỏi kích thước/độ dài `> 0` (vẫn chấp nhận `"   "`), còn **`@NotBlank`** chỉ dùng cho chuỗi (`CharSequence`) và yêu cầu sau khi bỏ khoảng trắng (`trim().length()`) phải còn ít nhất 1 ký tự.
+
+          **2. Bảng đối chiếu trực quan qua 4 giá trị mẫu:**
+
+          | Giá trị / Kiểu dữ liệu | `@NotNull` | `@NotEmpty` | `@NotBlank` |
+          | :--- | :--- | :--- | :--- |
+          | `null` | Fail | Fail | Fail |
+          | `""` (chuỗi rỗng) | **Pass** | Fail | Fail |
+          | `"   "` (chỉ khoảng trắng) | **Pass** | **Pass** | Fail |
+          | `"abc"` | Pass | Pass | Pass |
+          | `List.of()` (áp dụng được) | Pass (chỉ check `!= null`) | Fail (`size() == 0`) | *Không hợp lệ (chỉ dùng cho CharSequence)* |
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          public record CreateCustomerDto(
+              @NotBlank String fullName,        // Chan ca null, "" va "   "
+              @NotEmpty List<@NotBlank String> tags, // Danh sach co >= 1 phan tu va moi tag khong rong
+              @NotNull  Boolean acceptedTerms   // Boolean chi dung @NotNull
+          ) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đặt `@NotBlank` lên `Integer`, `UUID` hoặc `List<String>`:** `@NotBlank` chỉ định nghĩa validator cho `CharSequence` (`String`, `StringBuilder`). Gắn nhầm lên `List` hoặc `Long` sẽ ném `UnexpectedTypeException` ngay lúc khởi động hoặc lúc validate!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kết hợp @Size, @Min, @Max và @Pattern để kiểm tra DTO Java như thế nào?"
+        knowledge: "Ngữ nghĩa từng constraint trên kiểu dữ liệu Java (@Size cho độ dài chuỗi hoặc kích thước collection, @Min/@Max hoặc @DecimalMin/@Digits cho giá trị số nguyên/thập phân chính xác, @Pattern cho regex) và lưu ý mặc định các annotation này bỏ qua giá trị null nên cần ghép với @NotNull/@NotBlank."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn annotation khớp đúng kiểu dữ liệu (`@Size` cho độ dài `String`/kích thước `Collection`, `@Min`/`@Max` cho số nguyên, `@DecimalMin`/`@Digits` cho `BigDecimal`, `@Pattern` cho regex) và **luôn ghép kèm `@NotNull` hoặc `@NotBlank` khi trường là bắt buộc**, vì mặc định Jakarta Validation bỏ qua giá trị `null`.
+
+          **2. Quy tắc chọn đúng annotation theo kiểu dữ liệu:**
+          - **`@Size(min, max)`:** Dùng cho `CharSequence`, `Collection`, `Map`, `Array` — **không** dùng cho số nguyên `int`/`long`!
+          - **`@Min` / `@Max`:** Dùng cho số nguyên (`int`, `long`, `BigInteger`); tránh dùng cho `double`/`float` hay `BigDecimal` có phần lẻ — với tiền tệ `BigDecimal` phải dùng `@DecimalMin("0.00")` + `@Digits(integer = 12, fraction = 2)`.
+          - **`@Pattern(regexp = "...")`:** Kiểm tra định dạng chuỗi (mã SKU, mã bưu chính); nhớ rằng trong Java `Matcher.matches()` mặc định khớp toàn bộ chuỗi.
+          - **Null-handling mặc định:** `@Size`, `@Min`, `@Max`, `@Pattern` đều trả về `true` khi gặp `null` để hỗ trợ trường *optional* (khi có giá trị thì mới kiểm tra ràng buộc).
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          public record OrderLineDto(
+              @NotBlank @Pattern(regexp = "[A-Z]{3}-\\d{4}") String sku,
+              @NotNull @Min(1) @Max(1000) Integer quantity,
+              @NotNull @DecimalMin("0.01") @Digits(integer = 10, fraction = 2) BigDecimal unitPrice
+          ) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đặt `@Size(max = 10)` lên trường `int quantity`:** Sẽ ném `UnexpectedTypeException: No validator could be found for constraint 'jakarta.validation.constraints.Size' validating type 'java.lang.Integer'`. Ngoài ra, nếu muốn trường `nickname` là optional nhưng khi gửi lên phải dài 3–20 ký tự, chỉ cần `@Size(min = 3, max = 20)` mà không gắn `@NotNull`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một field chứa danh sách đối tượng lồng nhau, bạn sử dụng @Valid và constraint trên phần tử ra sao?"
+        knowledge: "Cơ chế cascade validation với @Valid trên field đối tượng/collection lồng nhau để kích hoạt kiểm tra đệ quy các phần tử bên trong, kết hợp container element constraints (như List<@NotBlank String>) và các ràng buộc kích thước/khác null trên bản thân danh sách."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong Jakarta Validation, các constraint trong đối tượng con hoặc danh sách lồng nhau **không tự động được kiểm tra** nếu thiếu `@Valid`; tôi gắn **`@Valid` để kích hoạt cascade validation** cho đối tượng lồng nhau và dùng **type-use annotation (`List<@NotBlank String>`)** cho phần tử nguyên thủy, kết hợp `@NotEmpty`/`@Size` trên chính collection.
+
+          **2. Phân biệt ràng buộc cấp Collection vs cấp Phần tử:**
+          - **Cấp Collection (đặt trên field):** `@NotNull`, `@NotEmpty`, `@Size(max = 100)` kiểm tra bản thân danh sách (khác null, có từ 1–100 phần tử).
+          - **Cascade cho Object lồng nhau:** Gắn `@Valid` trên field `private List<@NotNull @Valid OrderLineDto> lines;` (hoặc `@Valid private AddressDto shippingAddress;`) để validator đi sâu vào từng phần tử và báo đường dẫn chính xác như `lines[1].sku`.
+          - **Container Element Constraint (Jakarta Bean Validation 2.0+):** Đặt constraint ngay trước tham số generic (`List<@NotBlank @Size(max = 30) String> tags`, `Map<@NotBlank String, @Positive Integer> quotas`).
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          public record CreateOrderDto(
+              @NotNull @Valid AddressDto shippingAddress,
+              @NotEmpty @Size(max = 50) List<@NotNull @Valid OrderLineDto> lines,
+              @NotNull List<@NotBlank String> couponCodes
+          ) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy quên `@Valid` ở field lồng nhau trong DTO (dù Controller đã có `@Valid`):** Controller `@Valid CreateOrderDto` chỉ kiểm tra tầng 1 của `CreateOrderDto`. Nếu thiếu `@Valid` trên `lines` hay `shippingAddress`, toàn bộ ràng buộc bên trong `OrderLineDto` sẽ bị bỏ qua hoàn toàn! Ngoài ra cẩn thận `List` chứa phần tử `null` (`[null]`) — nên thêm `@NotNull` bên trong `List<@NotNull @Valid ...>`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Jakarta Validation nâng cao, Custom Validator & Lỗi API"
+    questions:
+      - index: 0
+        question: "Bạn dùng validation groups để áp dụng quy tắc khác nhau cho thao tác tạo mới và cập nhật như thế nào?"
+        knowledge: "Cơ chế marker interface trong tham số groups của Jakarta Validation (ví dụ OnCreate, OnUpdate kết hợp Default) để bật/tắt ràng buộc theo ngữ cảnh sử dụng, kèm cân nhắc đánh đổi giữa dùng chung một DTO với tách DTO riêng theo từng use case."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng **marker interfaces** (`OnCreate`, `OnUpdate`) gán vào thuộc tính `groups = ...` của constraint và kích hoạt qua `@Validated(OnCreate.class)` (Spring) hoặc `validator.validate(dto, OnCreate.class)`; tuy nhiên trong thực tế API hiện đại, tôi thường ưu tiên **tách riêng `CreateRequest` và `UpdateRequest` DTO** khi cấu trúc hai thao tác khác nhau đáng kể.
+
+          **2. So sánh Validation Groups vs Tách DTO riêng theo Use Case:**
+
+          | Tiêu chí | Dùng Validation Groups (`OnCreate` / `OnUpdate`) | Tách DTO riêng (`CreateUserDto` / `UpdateUserDto`) |
+          | :--- | :--- | :--- |
+          | **Tính rõ ràng của hợp đồng** | Khó đọc khi 1 DTO mang chằng chịt `groups = ...`; OpenAPI khó sinh schema tách biệt | Mỗi endpoint có 1 schema/contract rạch ròi, không lộ trường thừa |
+          | **Bảo trì & Mở rộng** | Dễ quên nhóm `Default.class` khi chỉ định group cụ thể | Code tách bạch, an toàn với Jackson/mass assignment |
+          | **Khi nào phù hợp** | Form đơn giản trùng 95% field (chỉ khác `id` null lúc tạo vs not-null lúc sửa) | API sản xuất có ngữ nghĩa `POST` vs `PATCH` khác nhau |
+
+          **3. Ví dụ minh họa cụ thể (dùng Groups kế thừa `Default`):**
+          ```java
+          public interface OnCreate extends Default {}
+          public interface OnUpdate extends Default {}
+
+          public record ProductDto(
+              @Null(groups = OnCreate.class) @NotNull(groups = OnUpdate.class) Long id,
+              @NotBlank String name // Thuoc Default -> chay cho ca OnCreate & OnUpdate vi da extends Default
+          ) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kinh điển quên `extends Default`:** Khi bạn gọi `validator.validate(dto, OnCreate.class)` mà `OnCreate` **không** kế thừa `jakarta.validation.groups.Default`, thì mọi annotation không ghi `groups` (như `@NotBlank String name`) sẽ **bị bỏ qua hoàn toàn**!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế custom ConstraintValidator để kiểm tra một quy tắc nghiệp vụ chưa có annotation sẵn ra sao?"
+        knowledge: "Quy trình tạo custom constraint: khai báo annotation với @Constraint(validatedBy = ...), giữ các thuộc tính chuẩn (message, groups, payload), cài đặt ConstraintValidator<A, T> (tránh giữ trạng thái dùng chung không thread-safe, giữ logic thuần nhẹ và xử lý đúng trường hợp value == null)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi định nghĩa một `@interface` đánh dấu `@Constraint(validatedBy = ...)` chứa đủ 3 thuộc tính bắt buộc (`message`, `groups`, `payload`), rồi cài đặt `ConstraintValidator<A, T>` theo nguyên tắc **stateless/thread-safe, không gọi I/O nặng, và trả về `true` cho `value == null`** (để việc bắt buộc có mặt do `@NotNull` đảm nhiệm riêng).
+
+          **2. Quy trình 4 nguyên tắc thiết kế Custom ConstraintValidator:**
+          - **Khai báo Annotation chuẩn:** Luôn có `String message() default "...";`, `Class<?>[] groups() default {};`, `Class<? extends Payload>[] payload() default {};`.
+          - **Thread-safety:** Bean Validation engine có thể chia sẻ cùng một instance validator cho nhiều request đồng thời → tuyệt đối không giữ mutable instance field thay đổi theo từng lần `isValid(...)`.
+          - **Tách biệt trách nhiệm `null`:** Theo chuẩn Jakarta Validation, trả `true` khi `value == null` để người dùng có thể kết hợp linh hoạt với `@NotNull` khi trường là bắt buộc hoặc bỏ qua khi trường là optional.
+          - **Không gọi DB/HTTP bên trong validator thuần:** Giữ validator stateless để chạy nhanh và dễ unit test; các rule cần tra DB xử lý ở tầng Service.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          @Target({ElementType.FIELD, ElementType.PARAMETER})
+          @Retention(RetentionPolicy.RUNTIME)
+          @Constraint(validatedBy = IsoCurrencyValidator.class)
+          public @interface ValidIsoCurrency {
+              String message() default "Ma tien te ISO-4217 khong hop le";
+              Class<?>[] groups() default {};
+              Class<? extends Payload>[] payload() default {};
+          }
+          ```
+          ```java
+          public class IsoCurrencyValidator implements ConstraintValidator<ValidIsoCurrency, String> {
+              @Override
+              public boolean isValid(String value, ConstraintValidatorContext context) {
+                  if (value == null) return true; // De @NotNull xu ly null
+                  return Currency.getAvailableCurrencies().stream()
+                          .anyMatch(c -> c.getCurrencyCode().equals(value));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "gắn `@Autowired` Repository vào `ConstraintValidator` để query DB cho mọi field":** Cách này gây hiệu ứng N+1 query ẩn (khi validate list 100 phần tử sẽ bắn 100 query DB rời rạc!), không kiểm soát được transaction và làm test DTO thuần không chạy được nếu thiếu Spring context.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một quy tắc phụ thuộc hai field như ngày bắt đầu và ngày kết thúc, bạn lựa chọn validation cấp class như thế nào?"
+        knowledge: "Áp dụng class-level constraint (@Target(ElementType.TYPE)) khi quy tắc cần đọc đồng thời nhiều thuộc tính trong cùng DTO, kết hợp ConstraintValidatorContext để gắn PropertyNode cụ thể vào đường dẫn lỗi thay vì chỉ báo lỗi ở mức root object."
+        answer: |
+          **1. Trả lời trực diện:**
+          Vì field-level constraint chỉ nhìn thấy giá trị của một thuộc tính đơn lẻ, các quy tắc liên trường (như `endDate >= startDate`) phải dùng **class-level constraint (`@Target(ElementType.TYPE)`)**, đồng thời cấu hình `ConstraintValidatorContext` gắn lỗi vào đúng tên trường (`addPropertyNode("endDate")`) để client nhận đường dẫn lỗi nhất quán.
+
+          **2. Cơ chế và điểm cần lưu ý của Class-Level Validation:**
+          - **Truy cập toàn bộ đối tượng:** `ConstraintValidator<ValidDateRange, BookingRequest>` nhận cả object `BookingRequest`, kiểm tra an toàn khi một trong hai trường bị `null` (trả `true` để `@NotNull` trên từng field tự báo lỗi riêng, tránh NPE hay báo lỗi kép).
+          - **Gắn PropertyNode chính xác:** Mặc định lỗi class-level có `propertyPath` rỗng (gắn vào root object), gây khó khăn cho UI muốn highlight ô `endDate`. Gọi `context.disableDefaultConstraintViolation()` rồi `context.buildConstraintViolationWithTemplate(...).addPropertyNode("endDate").addConstraintViolation()`.
+          - **Tái sử dụng bằng tham số hóa tên trường (tùy chọn):** Có thể truyền `startField`, `endField` trong annotation nếu nhiều DTO dùng chung.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          @Override
+          public boolean isValid(DateRangeDto dto, ConstraintValidatorContext ctx) {
+              if (dto == null || dto.startDate() == null || dto.endDate() == null) return true;
+              if (!dto.endDate().isBefore(dto.startDate())) return true;
+              ctx.disableDefaultConstraintViolation();
+              ctx.buildConstraintViolationWithTemplate(ctx.getDefaultConstraintMessageTemplate())
+                 .addPropertyNode("endDate")
+                 .addConstraintViolation();
+              return false;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "báo lỗi kép khi một trường đã `null`":** Nếu `startDate` bị `null` và validator class-level không kiểm tra `null` mà báo lỗi thêm một lần nữa (hoặc ném `NullPointerException`), client sẽ nhận về một lỗi thừa hoặc lỗi `500` thay vì thông báo `startDate must not be null`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích cách thông báo lỗi Jakarta Validation được tùy biến và bản địa hóa ra sao?"
+        knowledge: "Cơ chế MessageInterpolator phân giải khóa thông báo từ ValidationMessages.properties theo Locale của request (hoặc Accept-Language), hỗ trợ nội suy tham số thuộc tính annotation ({min}, {max}) và giá trị đầu vào mà vẫn tránh injection biểu thức EL với dữ liệu người dùng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Jakarta Validation sử dụng **`MessageInterpolator`** để phân giải template thông báo (dạng `{com.example.order.qty.min}`) từ tệp tài nguyên **`ValidationMessages_<locale>.properties`** theo `Locale` của request, đồng thời nội suy tham số của annotation (`{min}`, `{max}`) để trả về thông điệp đa ngôn ngữ chuẩn xác.
+
+          **2. Cơ chế phân giải & lưu ý bảo mật EL Interpolation:**
+          - **Thứ tự phân giải khóa:** Nếu `message = "{order.qty.min}"` nằm trong dấu `{}`, `MessageInterpolator` tra trong `ValidationMessages_<lang>.properties` (rồi fallback về `ValidationMessages.properties` và bundle mặc định của Hibernate Validator).
+          - **Nội suy tham số thuộc tính:** Tham số khai báo trong annotation (`@Size(min = 3, max = 20)`) tự động thay vào placeholder `{min}`, `{max}`, hoặc `${validatedValue}` nếu dùng Expression Language.
+          - **Phòng chống EL Injection (CVE-2020-10693):** Không bao giờ ghép trực tiếp dữ liệu người dùng nhập vào `buildConstraintViolationWithTemplate(userInput)` vì `${...}` / `#{...}` có thể bị đánh giá như biểu thức Unified EL! Nếu cần truyền giá trị động, dùng `HibernateConstraintValidatorContext.addMessageParameter("key", userInput)` thay vì nối chuỗi.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```properties
+          # ValidationMessages_vi.properties
+          order.qty.range=So luong phai tu {min} den {max}
+          ```
+          ```java
+          @Min(value = 1, message = "{order.qty.range}")
+          private int quantity;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lưu khóa đa ngôn ngữ nhưng quên tách `errorCode` ổn định cho máy đọc":** Văn bản dịch sang tiếng Việt/tiếng Anh có thể đổi câu chữ theo UX; không nên để client parse câu văn tiếng Việt để phân nhánh logic! Luôn trả kèm `errorCode` bất biến (như `QTY_OUT_OF_RANGE`) bên cạnh thông điệp đã bản địa hóa.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý danh sách constraint violation tại API để trả mã lỗi ổn định cho client như thế nào?"
+        knowledge: "Chuyển đổi Set<ConstraintViolation> / MethodArgumentNotValidException qua handler tập trung thành payload lỗi chuẩn hóa (như Problem Details RFC 9457) gồm mã lỗi máy đọc ổn định (error code), đường dẫn field, thông điệp thân thiện và HTTP status nhất quán."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi gom xử lý tại một **Global Exception Handler (`@RestControllerAdvice`)** để chuyển đổi đồng nhất cả `MethodArgumentNotValidException` (body DTO) lẫn `ConstraintViolationException` (path/query params) thành một **cấu trúc lỗi chuẩn hóa (như RFC 9457 Problem Details)** kèm mã lỗi ổn định, tên trường và HTTP status nhất quán.
+
+          **2. Quy chuẩn chuyển đổi danh sách lỗi cho client:**
+          - **Thống nhất HTTP Status:** Dùng `400 Bad Request` (lỗi cú pháp/thiếu trường/sai kiểu) hoặc `422 Unprocessable Entity` (lỗi quy tắc nghiệp vụ) nhất quán trên toàn hệ thống.
+          - **Sắp xếp tất định & Chuẩn hóa trường:** Gom các violation thành mảng `violations` gồm `{ field, code, message }` được sắp xếp theo `field, code` để kết quả test và log luôn ổn định.
+          - **Ánh xạ mã lỗi ổn định (Stable Error Code):** Không để tên annotation nội bộ hay tên class Java (`NotBlank.createOrderDto.sku`) lộ ra làm hợp đồng client; ánh xạ sang mã ổn định (`REQUIRED_FIELD`, `INVALID_DATE_RANGE`).
+          - **Bảo vệ dữ liệu nhạy cảm:** Không trả `rejectedValue` với trường nhạy cảm và không trả stack trace ở môi trường production.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          @ExceptionHandler(MethodArgumentNotValidException.class)
+          ProblemDetail handleValidation(MethodArgumentNotValidException ex) {
+              ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Du lieu khong hop le");
+              List<Map<String, String>> violations = ex.getBindingResult().getFieldErrors().stream()
+                  .map(fe -> Map.of("field", fe.getField(), "code", mapCode(fe), "message", fe.getDefaultMessage()))
+                  .sorted(Comparator.comparing(m -> m.get("field") + ":" + m.get("code")))
+                  .toList();
+              pd.setProperty("violations", violations);
+              return pd;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ xử lý `MethodArgumentNotValidException` mà quên `ConstraintViolationException` và `HttpMessageNotReadableException`":** Khi `@Validated` gắn trên `@RestController` cho `@RequestParam`/`@PathVariable`, Spring ném `ConstraintViolationException`; khi client gửi sai kiểu JSON (`"qty": "abc"` cho `int`), Jackson ném `HttpMessageNotReadableException`. Nếu thiếu handler cho 2 loại này, API trả về `500` thay vì `400`!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Luồng Deserialize/Validate & Phân tách tầng kiểm tra"
+    questions:
+      - index: 0
+        question: "Khi nhận dữ liệu từ bên ngoài, bạn phối hợp deserialize, normalize và validate theo thứ tự nào?"
+        knowledge: "Thứ tự xử lý an toàn tại biên: kiểm tra kích thước/cấu trúc raw -> deserialize nghiêm ngặt theo kiểu dữ liệu (bắt lỗi type mismatch/unknown fields) -> chuẩn hóa an toàn (trim, chuẩn hóa Unicode/chữ hoa thường) -> chạy validation cấu trúc và ràng buộc giá trị trước khi đưa vào tầng xử lý."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi xử lý dữ liệu đầu vào theo chuỗi 4 bước chặt chẽ: **Giới hạn kích thước & parse an toàn → Deserialize nghiêm ngặt đúng kiểu → Normalize nhất quán (trim, Unicode NFC, chuẩn hóa case) → Validate toàn bộ cấu trúc và miền giá trị** trước khi trao cho tầng nghiệp vụ.
+
+          **2. Vai trò từng bước trong chuỗi xử lý đầu vào:**
+          1. **Pre-parse / Framing guard:** Giới hạn dung lượng payload (tránh DoS bộ nhớ) và kiểm tra `Content-Type` / UTF-8 hợp lệ.
+          2. **Strict Deserialization:** Giải mã JSON/XML vào DTO với cờ nghiêm ngặt (từ chối sai kiểu ngầm như `"123"` vào `int` hay `NaN`, chặn `STRICT_DUPLICATE_DETECTION`, chặn XXE nếu là XML).
+          3. **Canonical Normalization:** Cắt khoảng trắng đầu/cuối (`trim`/`strip`), chuẩn hóa Unicode về `NFC`, chuyển mã tiền tệ/quốc gia về chuẩn viết hoa (`"vnd"` → `"VND"`) và chuẩn hóa thời gian về `Instant`/UTC.
+          4. **Schema & Bean Validation:** Chạy Jakarta Validation / JSON Schema trên dữ liệu đã chuẩn hóa để bảo đảm `minLength`/`pattern`/`@NotBlank` kiểm tra đúng bản chất sạch.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Nếu user gửi `{"email": "  User@Example.COM  ", "code": "   "}`: bước normalize cắt khoảng trắng cho `"   "` thành `""` và hạ chữ thường email thành `"user@example.com"`, sau đó bước `@NotBlank` / `@Email` chặn ngay `code` rỗng và kiểm tra chính xác định dạng `email`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "validate trước khi normalize hoặc tự động ép kiểu quá lỏng lẻo":** Nếu bạn chạy `@Size(max = 10)` trước khi trim, chuỗi `"  abc  "` (5 ký tự thực) bị tính là 7; ngược lại nếu Jackson cho phép ép `"true"`/`1` thành `boolean` hay `float` thành `int` (`1.9` → `1`), dữ liệu sai lệch âm thầm qua mặt bước validation!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định ở đâu cần kiểm tra format, ở đâu cần kiểm tra trạng thái hiện hành trong database như thế nào?"
+        knowledge: "Phân biệt stateless syntactic/semantic validation (kiểm tra định dạng, phạm vi, quy tắc tự thân payload tại DTO/schema mà không cần I/O) với stateful business validation (kiểm tra tồn tại khóa ngoại, tính duy nhất toàn cục, số dư/trạng thái hiện tại trong DB ở tầng service/transaction với khóa nhất quán)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách rạch ròi **Stateless Validation** (kiểm tra cú pháp, format, miền giá trị tự thân payload — đặt ở Schema/DTO tại biên) khỏi **Stateful Business Validation** (kiểm tra tồn tại thực thể, tính duy nhất, số dư hay trạng thái hiện hành — bắt buộc đặt trong **tầng Service/Transaction cùng khóa DB**).
+
+          **2. Bảng phân chia giữa Stateless và Stateful Validation:**
+
+          | Tiêu chí | Stateless Validation (Schema / DTO) | Stateful Validation (Service / DB Transaction) |
+          | :--- | :--- | :--- |
+          | **Dữ liệu cần để kiểm tra** | Chỉ cần bản thân payload hiện tại | Cần đọc trạng thái hiện hành từ DB / dịch vụ khác |
+          | **Ví dụ điển hình** | Email đúng format, `qty >= 1`, `endDate >= startDate` | Email chưa tồn tại, `SKU` đang mở bán, số dư ví đủ để trừ |
+          | **Vị trí thực thi** | API Gateway / Controller `@Valid` | Domain/Application Service bên trong transaction |
+          | **Xử lý đồng thời (Race Condition)** | Không có | Phải kết hợp Unique Constraint / Optimistic or Pessimistic Lock |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Kiểm tra `couponCode` khớp pattern `^[A-Z0-9]{6,12}$` đặt ở DTO (`@Pattern`). Còn kiểm tra `couponCode` có tồn tại, còn hạn dùng và còn lượt sử dụng hay không phải đặt trong `OrderService` (kèm `UPDATE coupon SET used = used + 1 WHERE code = ? AND used < max_uses`) để chống 2 request đồng thời vượt hạn mức.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra trùng email / đủ tồn kho bằng `SELECT` ở Custom Validator rồi mới `INSERT` không có Unique Index":** Giữa thời điểm Validator đọc DB và lúc Service ghi DB luôn có khoảng hở TOCTOU (Time-of-Check to Time-of-Use) gây trùng bản ghi hoặc bán âm kho khi có 2 request song song!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi yêu cầu nghiệp vụ thay đổi, bạn phân biệt sửa data contract với sửa rule engine hoặc business service ra sao?"
+        knowledge: "Tiêu chí phân định vị trí thay đổi: sửa data contract khi thay đổi hình dạng, kiểu dữ liệu, bắt buộc/tùy chọn hoặc ngữ nghĩa trao đổi giữa các hệ thống; sửa rule engine/business service khi chỉ thay đổi ngưỡng tính toán, điều kiện phê duyệt hoặc luồng xử lý nội bộ trên cùng cấu trúc dữ liệu."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi sửa **Data Contract** khi thay đổi **hình dạng thông điệp, kiểu dữ liệu, ngữ nghĩa trường hoặc ràng buộc giao tiếp liên hệ thống**; còn khi **chỉ thay đổi công thức tính, ngưỡng phê duyệt động hay luồng xử lý nội bộ** trên cùng cấu trúc dữ liệu, tôi chỉ sửa **Business Service hoặc Rule Engine** để không làm phiền các consumer.
+
+          **2. Tiêu chí phân định nơi thay đổi khi nghiệp vụ cập nhật:**
+          - **Phải sửa Data Contract khi:**
+            - Thêm/xóa trường trao đổi giữa producer và consumer (ví dụ thêm trường `taxRegion`).
+            - Đổi kiểu dữ liệu, đổi đơn vị đo (giây → mili-giây) hoặc thêm giá trị `enum` mới vào hợp đồng.
+            - Thay đổi tính bắt buộc/tùy chọn hoặc hợp đồng ngữ nghĩa của một trường công khai.
+          - **Chỉ sửa Business Service / Rule Engine khi:**
+            - Thay đổi ngưỡng giảm giá (từ đơn `500k` lên `800k`), tỷ lệ thuế, hoặc thứ tự các bước phê duyệt nội bộ.
+            - Đổi quy tắc chấm điểm tín dụng hoặc điều kiện đủ ưu đãi mà đầu vào/đầu ra DTO không thay đổi cấu trúc.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Yêu cầu *"tăng hạn mức giao dịch không cần OTP từ 5 triệu lên 10 triệu"*: cấu trúc event `TransactionRequested(txId, amountVnd, otpVerified)` giữ nguyên hoàn toàn → chỉ sửa cấu hình/rule trong `RiskPolicyService`, **không** đụng tới schema/contract. Ngược lại, nếu yêu cầu *"bắt buộc truyền thêm `deviceFingerprint`"*, lúc đó phải cập nhật Data Contract.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "nhúng ngưỡng nghiệp vụ biến động liên tục vào cứng trong JSON Schema / `@Max`":** Ví dụ cứng `@Max(5000000)` trên DTO hoặc schema chung nếu hạn mức thay đổi theo từng chiến dịch/khách hàng VIP sẽ buộc phải release lại schema và cập nhật tất cả client mỗi khi đổi chính sách. Chỉ đặt các trần kỹ thuật/an toàn bất biến trong schema, còn ngưỡng chính sách động đưa vào Rule Engine/Service.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tương thích phiên bản & Tiến hóa Schema"
+    questions:
+      - index: 0
+        question: "Bạn sẽ định nghĩa backward compatibility và forward compatibility cho thông điệp JSON như thế nào?"
+        knowledge: "Khái niệm hai chiều tương thích: backward compatibility (consumer phiên bản mới đọc được dữ liệu do producer phiên bản cũ tạo ra) và forward compatibility (consumer phiên bản cũ đọc được dữ liệu do producer phiên bản mới tạo ra mà không lỗi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Backward compatibility** nghĩa là **Consumer mới (v2) đọc được dữ liệu cũ (v1)** (hỗ trợ dữ liệu tồn đọng/lịch sử), còn **Forward compatibility** nghĩa là **Consumer cũ (v1) đọc được dữ liệu mới (v2)** mà không bị crash (hỗ trợ nâng cấp dần trong rolling update).
+
+          **2. Bảng đối chiếu hai chiều tương thích cho thông điệp JSON:**
+
+          | Chiều tương thích | Chiều đọc (`Producer -> Consumer`) | Tình huống thực tế | Quy tắc thay đổi an toàn |
+          | :--- | :--- | :--- | :--- |
+          | **Backward Compatible** | `Producer v1 -> Consumer v2` | Replay event cũ, đọc dữ liệu lịch sử trong kho lưu trữ | Trường mới phải là optional/có default; không biến trường optional cũ thành `required` |
+          | **Forward Compatible** | `Producer v2 -> Consumer v1` | Producer deploy bản mới trước khi tất cả consumer kịp nâng cấp | Consumer cũ bỏ qua trường lạ; không xóa/đổi tên/đổi kiểu trường v1 đang đọc |
+          | **Full Compatible** | Cả `v1 -> v2` VÀ `v2 -> v1` | Rolling update phân tán hoặc hệ thống đa consumer nâng cấp lệch nhịp | Chỉ thêm trường optional có giá trị mặc định an toàn |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - v1: `{"orderId": "O-1", "amount": 100000}`
+          - v2 (Full compatible): `{"orderId": "O-1", "amount": 100000, "currency": "VND"}` — Consumer v2 đọc bản tin v1 tự mặc định `currency = "VND"` (backward); Consumer v1 đọc bản tin v2 bỏ qua khóa `"currency"` (forward).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "nhầm lẫn hướng Backward vs Forward":** Cách nhớ đơn giản nhất trong phỏng vấn: **Backward = New code reads Old data** (nhìn lại quá khứ); **Forward = Old code reads New data** (chịu được tương lai).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Việc thêm một trường optional có thể làm hỏng consumer cũ trong những điều kiện nào?"
+        knowledge: "Các bẫy phá vỡ tương thích khi thêm trường mới dù là optional: consumer dùng bộ giải tuần tự hóa cấu hình từ chối thuộc tính lạ (như additionalProperties: false hoặc FAIL_ON_UNKNOWN_PROPERTIES), consumer phụ thuộc kiểm tra toàn bộ khóa payload, hoặc xung đột tên trường."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dù trên lý thuyết thêm trường optional là non-breaking, nó vẫn **làm hỏng consumer cũ** nếu consumer bật chế độ **từ chối thuộc tính lạ**, kiểm tra **khớp chính xác tập khóa/chữ ký hash văn bản thô**, hoặc trường mới **làm thay đổi ngầm ngữ nghĩa của các trường cũ**.
+
+          **2. Năm điều kiện khiến "thêm trường optional" gây sập consumer cũ:**
+          - **Consumer từ chối trường chưa biết:** Bật `FAIL_ON_UNKNOWN_PROPERTIES = true` trong Jackson hoặc đặt `additionalProperties: false` trên phía consumer JSON Schema validator.
+          - **Test/Logic kiểm tra toàn bộ khóa hoặc băm chuỗi thô:** So sánh `actualKeys.equals(expectedKeys)` hoặc tính `SHA-256(rawJson)` chưa chính tắc hóa.
+          - **Thay đổi ngữ nghĩa ngầm (Semantic Breaking):** Ví dụ thêm optional `"discountAmount": 20000` nhưng đồng thời thay đổi `"totalAmount"` từ "giá sau giảm" thành "giá trước giảm" → consumer cũ bỏ qua `"discountAmount"` sẽ thu sai tiền!
+          - **Phình kích thước bản tin vượt ngưỡng:** Trường optional mới mang mảng lớn vượt giới hạn `max.message.bytes` của Kafka hoặc giới hạn buffer ở consumer cũ.
+          - **Xung đột tên khóa không phân biệt hoa/thường:** Consumer ánh xạ case-insensitive gặp trường mới trùng tên khác hoa/thường.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Producer thêm `"metadata": {"traceId": "..."}` vào response `GET /orders/1`, nhưng một mobile/partner client cấu hình Gson/Jackson strict với `FAIL_ON_UNKNOWN_PROPERTIES = true` lập tức ném `UnrecognizedPropertyException: Unrecognized field "metadata"`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tưởng `additionalProperties: false` luôn tốt ở mọi nơi":** Ở **server nhận request** từ bên ngoài, `additionalProperties: false` rất tốt để bắt lỗi; nhưng ở **consumer đọc response/event từ upstream**, bật strict unknown fields sẽ tước mất hoàn toàn khả năng forward compatibility!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý việc đổi tên, đổi kiểu hoặc xóa một trường mà vẫn duy trì tương thích phiên bản ra sao?"
+        knowledge: "Mẫu tiến hóa an toàn Expand-and-Contract (dual-write / tolerant reader): không sửa/xóa trực tiếp ngay mà thêm trường mới song song với trường cũ trong giai đoạn chuyển tiếp, đánh dấu deprecated, chuyển dịch toàn bộ consumer trước khi loại bỏ trường cũ ở chu kỳ sau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đổi tên, đổi kiểu hay xóa trường đang dùng đều là **breaking change** nếu làm trực tiếp. Để giữ tương thích không gián đoạn, tôi áp dụng chiến lược **Expand-and-Contract (3 bước: Mở rộng song song → Chuyển dịch Consumer → Thu gọn)** thay vì sửa trực tiếp tại chỗ.
+
+          **2. Quy trình Expand-and-Contract cho 3 loại thay đổi:**
+          - **Bước 1 — Expand (Dual-write / Dual-support):**
+            - *Đổi tên (`amount` → `totalAmount`):* Thêm trường `totalAmount` mới và ghi **song song cả `amount` lẫn `totalAmount`** trong payload; gắn nhãn `deprecated: true` cho `amount`.
+            - *Đổi kiểu (`price: number` → `priceDetail: { amountMinor, currency }`):* Không sửa đè kiểu của `price`, mà thêm trường mới `priceDetail` song song.
+          - **Bước 2 — Migrate Consumers:** Thông báo và hỗ trợ tất cả consumer chuyển sang đọc trường mới (`totalAmount` / `priceDetail`), theo dõi telemetry đến khi lượng sử dụng trường cũ về `0`.
+          - **Bước 3 — Contract (Dọn dẹp):** Chỉ xóa trường cũ ở chu kỳ release sau khi toàn bộ consumer đã nâng cấp xong (hoặc cắt sang major version mới `v2` nếu là public API bên ngoài không kiểm soát được hết client).
+
+          **3. Ví dụ minh họa cụ thể (giai đoạn Expand cho đổi tên trường):**
+          ```json
+          {
+            "orderId": "ORD-101",
+            "amount": 150000,
+            "totalAmount": 150000
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "dual-write hai trường bị lệch giá trị nhau":** Khi producer ghi cả `amount` và `totalAmount` ở hai nơi code khác nhau, rất dễ phát sinh sai lệch giá trị sau vài tháng bảo trì. Cần sinh cả hai từ cùng một biến nguồn trong serializer/mapper duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một trường mới có default value, bạn đánh giá tác động tới dữ liệu lịch sử và consumer cũ như thế nào?"
+        knowledge: "Phân biệt giá trị mặc định tại thời điểm đọc (read-time default) với ghi ngược dữ liệu cũ; đánh giá rủi ro khi consumer cũ không gửi trường mới hoặc dữ liệu lịch sử đã lưu trước đó khiến giá trị mặc định làm lệch ngữ nghĩa thực tế (ví dụ gán nhầm trạng thái mới cho bản ghi cũ)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Giá trị mặc định giúp duy trì tương thích khi đọc dữ liệu thiếu trường, nhưng cần phân biệt rõ **read-time default** với **sự thật lịch sử**: nếu đặt một giá trị mặc định mang tính khẳng định nghiệp vụ (như `isVerified = true` hay `taxIncluded = false`) cho dữ liệu cũ vốn "chưa từng ghi nhận thông tin đó", ta sẽ làm sai lệch dữ liệu quá khứ.
+
+          **2. Những tác động cần đánh giá trước khi chọn `default`:**
+          - **Bảo toàn ngữ nghĩa lịch sử:** Với dữ liệu cũ không có trường mới, liệu giá trị mặc định có đúng về mặt sự thật nghiệp vụ không, hay phải dùng giá trị trung tính như `null` / `"UNKNOWN"` / `"LEGACY_UNSPECIFIED"`?
+          - **Tương tác với Consumer cũ chưa nâng cấp:** Nếu producer v2 bắt đầu dùng trường `shippingMode` (với default `"STANDARD"`), nhưng một consumer v1 vẫn đọc/ghi lại bản ghi mà không biết `shippingMode`, consumer v1 có thể làm mất hoặc ghi đè sai giá trị mặc định đó.
+          - **Default trong JSON Schema vs Thực tế Validator:** Trong JSON Schema, từ khóa `"default"` mặc định chỉ mang tính *annotation* (nhiều validator không tự điền vào payload), nên consumer vẫn phải tự xử lý fallback khi trường vắng mặt.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Khi thêm trường `consentMarketing` cho hệ thống người dùng: **KHÔNG** đặt default `true` (vi phạm pháp lý GDPR/quyền riêng tư với dữ liệu cũ!), mà phải đặt `null` (`"UNKNOWN"`) hoặc `false` (chưa đồng ý) khi đọc lại bản ghi lịch sử.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tin rằng thêm `"default": "STANDARD"` vào JSON Schema thì DTO Java sẽ tự nhận giá trị `"STANDARD"`":** Phần lớn JSON Schema validator chỉ kiểm tra hợp lệ chứ không biến đổi (mutate) JSON đầu vào; việc gán fallback khi trường vắng mặt phải được xử lý tường minh ở tầng deserialization hoặc mapper của consumer.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lên kế hoạch deprecate một field và chuyển consumer sang field thay thế như thế nào?"
+        knowledge: "Quy trình ngừng sử dụng có kiểm soát: công bố lịch trình sunset và gắn metadata deprecated trong schema/tài liệu, duy trì cả hai trường đồng bộ, theo dõi telemetry tỷ lệ consumer còn dùng trường cũ, thông báo đôn đốc và chỉ xóa sau khi lưu lượng về 0."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thực hiện deprecation theo lộ trình có đo lường gồm 5 bước: **Đánh dấu `deprecated` & công bố lịch Sunset → Chạy song song trường mới & cũ → Đo telemetry mức tiêu thụ thực tế → Đôn đốc các consumer còn sót lại → Chỉ xóa khi lưu lượng sử dụng trường cũ bằng 0 (hoặc hết hạn sunset đã cam kết)**.
+
+          **2. Kế hoạch 5 bước ngừng sử dụng (Deprecation Lifecycle):**
+          1. **Gắn metadata & Sunset Date:** Thêm `"deprecated": true` trong JSON Schema / OpenAPI (`Deprecation` & `Sunset` HTTP response header) kèm hướng dẫn cụ thể trường thay thế.
+          2. **Duy trì song song (Dual-support):** Giữ trường cũ và trường mới nhất quán trong giai đoạn chuyển tiếp.
+          3. **Đo Telemetry thực tế:** Ghi nhận metric consumer nào vẫn gửi (với request field) hoặc đọc/truy vấn version cũ (qua `User-Agent`, client ID, hoặc header phiên bản API) thay vì đoán mò rằng "chắc mọi người đã nâng cấp hết rồi".
+          4. **Cảnh báo chủ động & Deadline rõ ràng:** Gửi thông báo định kỳ cho owner các consumer còn phụ thuộc; có thể chạy kiểm tra cảnh báo ở môi trường staging trước khi cắt hẳn.
+          5. **Ngừng hỗ trợ (Removal):** Xóa trường sau khi metric về 0 hoặc tới ngày sunset đã thông báo rộng rãi.
+
+          **3. Ví dụ minh họa cụ thể (HTTP Header & JSON Schema):**
+          ```http
+          Deprecation: true
+          Sunset: Sat, 01 Aug 2026 00:00:00 GMT
+          Link: <https://docs.example.com/migrations/order-amount>; rel="deprecation"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "không đo được consumer nào đang đọc trường trong JSON Response":** Với request field, server dễ dàng đếm số request còn gửi trường cũ; nhưng với response field, server không tự biết client nào còn đọc trường đó! Cách xử lý là kiểm tra contract trên Pact Broker, header phiên bản client, hoặc rà soát code consumer nội bộ trước khi xóa.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một API có nhiều phiên bản schema, bạn quyết định thời điểm tăng major version dựa trên tiêu chí nào?"
+        knowledge: "Quy tắc Semantic Versioning cho hợp đồng dữ liệu: chỉ tăng major version khi phát sinh breaking change không thể giữ tương thích (xóa/đổi tên trường bắt buộc, thu hẹp miền giá trị, đổi kiểu hoặc đổi ngữ nghĩa trường hiện có), kèm chiến lược duy trì song song và thời hạn hỗ trợ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chỉ tăng **major version (`v1` → `v2`)** khi buộc phải thực hiện **breaking change không thể giữ tương thích** qua cơ chế Expand-and-Contract (như xóa/đổi tên trường bắt buộc, đổi kiểu dữ liệu, thu hẹp miền hợp lệ hoặc thay đổi hoàn toàn ngữ nghĩa nghiệp vụ), và tuyệt đối không tăng major version cho các thay đổi bổ sung tương thích ngược.
+
+          **2. Ma trận phân loại thay đổi theo Semantic Versioning:**
+
+          | Loại thay đổi | Mức tăng Version | Lý do |
+          | :--- | :--- | :--- |
+          | Sửa mô tả, tài liệu, ví dụ | **Patch** (`1.0.1`) | Không đổi cấu trúc/kiểm tra hợp lệ |
+          | Thêm trường optional (response), nới lỏng ràng buộc request (tăng `maxLength`) | **Minor** (`1.1.0`) | Tương thích với các consumer/client hiện hành |
+          | Xóa trường response, thêm trường `required` vào request, đổi kiểu, đổi `enum` bớt giá trị, thu hẹp miền | **Major** (`2.0.0`) | Làm gãy trực tiếp các client đang chạy trên hợp đồng cũ |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Endpoint `POST /v1/orders` nhận `amount` (số nguyên `int`) cho đơn hàng đơn tiền tệ; khi nâng cấp sang hỗ trợ đa tiền tệ bắt buộc tách thành object `{"amountMinor": 10000, "currency": "VND"}` và bỏ hoàn toàn `amount` cũ → đây là lúc mở `POST /v2/orders`, giữ `v1` chạy song song kèm `Sunset` header trong 6 tháng.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tăng major version quá dễ dãi (`v1 -> v2 -> v3 -> v4` trong 1 năm)":** Mỗi major version đồng nghĩa với việc phải duy trì, test, vá bảo mật và chuyển đổi dữ liệu song song nhiều nhánh code/adapter. Luôn ưu tiên thiết kế tiến hóa tương thích (additive changes) trong cùng `v1` trước khi quyết định mở `v2`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Contract Testing, Event bất đồng bộ & Schema Registry"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế contract test giữa consumer và provider cho một endpoint REST như thế nào?"
+        knowledge: "Cấu trúc kiểm thử hợp đồng cho HTTP API: xác minh phương thức, đường dẫn, header, mã trạng thái và hình dạng/kiểu/ràng buộc payload request-response dựa trên tập ví dụ tối thiểu (matcher theo kiểu/pattern thay vì giá trị cứng) chạy độc lập không cần môi trường tích hợp đầy đủ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thiết kế contract test tách làm hai phía chạy độc lập không cần dựng môi trường end-to-end: **Consumer** kiểm chứng client của mình tạo request và parse response khớp mock server sinh từ contract, còn **Provider** chạy replay các interaction trong contract lên API controller/service thật (với state setup nhẹ) để xác minh hình dạng, status và kiểu dữ liệu khớp hoàn toàn.
+
+          **2. Cấu trúc một HTTP Contract Test chuẩn:**
+          - **Provider State (`given`):** Mô tả trạng thái tối thiểu trước request (ví dụ `"order ORD-100 exists with status PAID"`).
+          - **Request Contract:** HTTP method, path, query params, header (`Accept`/`Content-Type`), và body request.
+          - **Response Contract:** Status code, header và body response sử dụng **type/regex matcher** (`decimal`, `uuid`, `iso8601`) thay vì khớp giá trị cứng dễ vỡ.
+          - **Phạm vi:** Chỉ xác minh *hình dạng và hợp đồng dữ liệu*, không thay thế test logic nghiệp vụ chi tiết.
+
+          **3. Ví dụ minh họa cụ thể (Pact DSL Java cho Consumer):**
+          ```java
+          builder.given("order ORD-100 exists")
+              .uponReceiving("get order summary")
+              .path("/v1/orders/ORD-100").method("GET")
+              .willRespondWith().status(200)
+              .body(new PactDslJsonBody()
+                  .stringType("orderId", "ORD-100")
+                  .integerType("amountMinor", 150000)
+                  .stringMatcher("status", "PENDING|PAID|CANCELLED", "PAID"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "gắn matcher giá trị cứng (`stringValue(\"2026-11-29T10:00:00Z\")`) trong contract test":** Nếu không dùng type/regex matcher (`stringMatcher` / `datetime`), mỗi lần provider trả thời gian thực hoặc UUID ngẫu nhiên khác đi sẽ làm provider verification thất bại giả!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Consumer-driven contract testing có thể phát hiện thay đổi phá vỡ kỳ vọng của client ra sao?"
+        knowledge: "Luồng làm việc của Consumer-Driven Contract Testing (CDCT như Pact/Spring Cloud Contract): từng consumer xuất bản các kỳ vọng tối thiểu thực tế sử dụng thành file contract tới broker, provider chạy xác minh toàn bộ contract đó trong pipeline của mình để phát hiện ngay thay đổi làm gãy client."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong **Consumer-Driven Contract Testing (CDCT)**, từng client (consumer) chỉ ghi lại **đúng những trường và endpoint mà mình thực sự dùng** thành hợp đồng đẩy lên Broker; mỗi khi team backend (provider) sửa code, pipeline của provider tự động tải toàn bộ hợp đồng đó về kiểm chứng để bắt ngay bất kỳ thay đổi nào làm gãy client trước khi deploy.
+
+          **2. Luồng phát hiện breaking change trong CDCT (Pact Flow):**
+          1. **Consumer CI:** Chạy unit test của client chống lại mock server từ định nghĩa Pact → xuất file `consumer-provider.json` và đẩy lên **Pact Broker** kèm tag phiên bản/môi trường (`main`, `prod`).
+          2. **Provider CI:** Khi PR của provider thay đổi code (ví dụ đổi tên trường `totalAmount` → `grandTotal` hoặc đổi `amountMinor` từ `int` sang `string`), provider tải tất cả contract của các consumer đang chạy ở production/main và chạy replay.
+          3. **Phát hiện ngay lập tức:** Provider verification fail ngay ở bước build của provider với báo cáo chính xác: *"Consumer MobileApp đang cần trường `totalAmount` kiểu number nhưng provider trả thiếu"*.
+          4. **Can-I-Deploy:** Cổng kiểm tra chéo ma trận tương thích trước khi bấm deploy bất kỳ dịch vụ nào.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - `CheckoutWeb` chỉ dùng `orderId` và `totalAmount`; `InvoiceWorker` dùng thêm `taxCode`. Khi provider vô tình đổi `taxCode` từ `string` thành `object`, PR của provider vẫn xanh toàn bộ unit test nội bộ nhưng **Contract Verification của `InvoiceWorker` lập tức đỏ** và chặn merge.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "Consumer viết contract quá chặt hoặc nhồi cả những trường mình không dùng":** Nếu consumer đưa cả 30 trường của response vào contract dù chỉ đọc 3 trường, provider sẽ mất tự do tiến hóa 27 trường còn lại! Nguyên tắc vàng là Consumer chỉ assert đúng những trường thực sự parse/sử dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi producer có nhiều consumer với yêu cầu khác nhau, bạn quản lý các bộ contract test như thế nào?"
+        knowledge: "Chiến lược quản lý đa consumer: mỗi consumer chỉ khai báo đúng tập trường mà nó tiêu thụ (Postel's Law / Tolerant Reader), tập hợp và gắn thẻ phiên bản contract theo từng consumer trên broker để provider kiểm chứng tất cả hợp đồng đang hoạt động ở production."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi để **mỗi consumer duy trì hợp đồng riêng chỉ chứa phần dữ liệu mình thực sự tiêu thụ** (Tolerant Reader), quản lý tập trung qua **Contract Broker gắn nhãn môi trường/phiên bản đang chạy thực tế (`deployedOrReleased`)** để provider xác minh đồng thời tất cả consumer mà không ghép thành một siêu-contract cứng nhắc.
+
+          **2. Chiến lược quản lý khi một Producer phục vụ N Consumers:**
+          - **Tách Contract theo từng Consumer (Per-Consumer Contracts):** `OrderService` có 3 contract riêng (`WebApp->Order`, `MobileApp->Order`, `Billing->Order`). Khi `Billing` chưa nâng cấp, ta biết chính xác chỉ `Billing` bị ảnh hưởng nếu sửa `taxId`, còn `WebApp` không liên quan.
+          - **Áp dụng Tolerant Reader ở mỗi Consumer:** Mỗi consumer chỉ đọc trường mình cần và bỏ qua trường lạ.
+          - **Xác minh theo trạng thái triển khai (`deployed` / `released`):** Trên Broker, provider không chỉ kiểm tra nhánh `main` mới nhất của consumer, mà bắt buộc verify tất cả phiên bản consumer **đang sống trên production** (vì mobile app cũ của người dùng có thể tồn tại nhiều tháng).
+          - **Webhook kích hoạt chéo:** Khi consumer mới sửa contract và đẩy lên broker, webhook tự động trigger pipeline verification của provider.
+
+          **3. Ví dụ minh họa cụ thể (Pact Broker Consumer Version Selectors):**
+          ```yaml
+          # Provider chi dinh verify tat ca contract dang chay tren production + nhanh main cua cac consumer
+          consumerVersionSelectors:
+            - deployedOrReleased: true
+            - mainBranch: true
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "gom tất cả kỳ vọng của 5 consumer vào một file OpenAPI rồi coi là đủ":** OpenAPI tổng hợp không cho bạn biết *ai* đang dùng *trường nào*! Khi cần deprecate một trường cũ, nhờ per-consumer contracts bạn biết chính xác chỉ còn `PartnerGateway v1.2` đang phụ thuộc trường đó.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử tính tương thích cho event bất đồng bộ khi producer và consumer nâng cấp ở những thời điểm khác nhau ra sao?"
+        knowledge: "Đặc thù triển khai lệch pha ở hệ thống hướng sự kiện (tin nhắn tồn đọng trên broker/replay lịch sử): tách contract kiểm thử cho thông điệp độc lập với transport, kiểm thử chéo giữa schema cũ-mới (backward/forward/full compatibility) trước khi nâng cấp từng phía."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khác với REST, trong hệ thống sự kiện bất đồng bộ (Kafka/RabbitMQ), **tin nhắn cũ vẫn còn tồn đọng trên hàng đợi/topic** trong lúc consumer nâng cấp, và **consumer cũ vẫn đọc được tin nhắn mới** trong rolling update; do đó tôi kiểm thử contract thông điệp độc lập với broker bằng **ma trận tương thích 2 chiều (`v1 <-> v2`)** và **Pact Message / AsyncAPI verification**.
+
+          **2. Quy trình kiểm thử tương thích cho Event bất đồng bộ:**
+          - **Tách Payload khỏi Transport:** Kiểm thử trực tiếp bước `Producer.serialize(event)` tạo ra JSON/Avro/Protobuf hợp lệ theo contract, và `Consumer.handle(rawMessage)` giải mã được thông điệp mẫu từ contract mà không cần chạy Kafka thật trong unit/contract test.
+          - **Kiểm thử ma trận chéo 4 cặp (`2x2` Compatibility Matrix):**
+            1. `Producer v1` → `Consumer v2` (Backward: xử lý replay event cũ còn trong topic/DLQ).
+            2. `Producer v2` → `Consumer v1` (Forward: consumer chưa nâng cấp vẫn bỏ qua được trường mới).
+          - **Kiểm thử Envelope / Headers:** Xác minh cả metadata định tuyến như `eventType`, `schemaVersion`, `correlationId` trong message headers.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Trước khi phát hành `OrderCreated v2` (thêm trường `channel`), chạy test trên golden vector: (a) đưa mẫu `OrderCreated v1` (không có `channel`) vào deserializer của `Consumer v2` → phải đọc được với default `"UNKNOWN"`; (b) đưa mẫu `OrderCreated v2` vào `Consumer v1` → không được ném lỗi thuộc tính lạ.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "xóa topic hoặc giả định chỉ cần đồng bộ deploy cùng lúc":** Trong hệ thống phân tán, deploy đồng thời (big-bang) giữa producer và consumer luôn có cửa sổ trễ vài giây đến vài phút hoặc khi replay sự kiện từ 6 tháng trước. Luôn kiểm chứng cả 2 chiều `v1 -> v2` và `v2 -> v1`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn mô tả các quy tắc về ordering, duplicate delivery và idempotency trong contract của message như thế nào?"
+        knowledge: "Cam kết ngữ nghĩa vận chuyển ngoài cấu trúc payload: phạm vi bảo đảm thứ tự (theo partition key hay không đảm bảo toàn cục), ngữ nghĩa giao nhận (at-least-once dẫn tới có thể trùng lặp), khóa định danh/idempotency key, trường thời gian sự kiện và phiên bản thứ tự."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ngoài cấu trúc payload, một message contract đầy đủ phải cam kết rõ **ngữ nghĩa vận chuyển (delivery semantics)**: **phạm vi bảo đảm thứ tự (ordering key)**, **mô hình giao nhận (thường là at-least-once → có thể trùng lặp)**, và **khóa chống trùng / phiên bản thứ tự** để consumer xử lý lũy đẳng (idempotent).
+
+          **2. Bốn cam kết vận chuyển cần ghi rõ trong Message Contract:**
+          - **Phạm vi thứ tự (Ordering Guarantee):** Ghi rõ thứ tự chỉ đảm bảo trong phạm vi cùng `partitionKey` (ví dụ `orderId` hay `accountId`), **không** đảm bảo toàn cục trên cả topic.
+          - **Cam kết giao nhận (Delivery Semantics):** Ghi rõ `at-least-once` (consumer phải sẵn sàng nhận cùng 1 event ≥ 2 lần khi retry mạng/rebalance).
+          - **Khóa Idempotency & Chống ghi đè lạc hậu:** Định nghĩa rõ `eventId` (UUID duy nhất cho mỗi sự kiện phát sinh) hoặc cặp `(aggregateId, sequenceNumber / version)` để consumer bỏ qua tin nhắn trùng và phát hiện tin nhắn đến lệch thứ tự.
+          - **Ngữ nghĩa thời gian (`occurredAt`):** Phân biệt thời điểm nghiệp vụ xảy ra (`eventTime`) với thời điểm broker nhận (`ingestTime`).
+
+          **3. Ví dụ minh họa cụ thể (Message Contract Metadata):**
+          ```yaml
+          topic: billing.payment-events.v1
+          partitionKey: orderId
+          ordering: "Strict FIFO per orderId only; no cross-order ordering"
+          deliverySemantics: at-least-once
+          idempotencyKey: eventId
+          monotonicVersionField: aggregateVersion
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lấy `eventId` sinh mới mỗi lần retry thay vì giữ cố định cho cùng một sự kiện nghiệp vụ":** Nếu producer tạo UUID mới khi gửi lại cùng sự kiện thanh toán, cơ chế deduplication theo `eventId` ở consumer sẽ bị vô hiệu hóa! `eventId` phải được gắn cố định từ lúc sự kiện sinh ra (Outbox pattern).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi schema message được đăng ký tập trung, bạn lựa chọn quy tắc tương thích và cách kiểm soát phiên bản ra sao?"
+        knowledge: "Vai trò của Schema Registry trong lưu trữ phiên bản và cưỡng chế kiểm tra tương thích tự động khi đăng ký (BACKWARD khi nâng consumer trước, FORWARD khi nâng producer trước, FULL cho cả hai chiều hoặc TRANSITIVE qua mọi phiên bản), kết hợp chính sách phân quyền phê duyệt schema."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi dùng **Schema Registry** (Confluent/Apicurio), tôi cấu hình kiểm tra tương thích tự động ở chế độ **`FULL_TRANSITIVE`** cho các topic sự kiện lõi (hoặc `BACKWARD`/`FORWARD` tương ứng với trình tự nâng cấp của team), gắn chế độ `AUTO_REGISTER_SCHEMAS = false` ở production và kiểm soát đăng ký schema qua CI/CD thay vì cho ứng dụng tự ý đăng ký lúc runtime.
+
+          **2. Bảng lựa chọn Compatibility Mode trên Schema Registry:**
+
+          | Chế độ | Cho phép đọc | Thứ tự triển khai bắt buộc | Khi nào dùng |
+          | :--- | :--- | :--- | :--- |
+          | **`BACKWARD`** | Schema mới đọc dữ liệu cũ | Nâng cấp **Consumer trước**, Producer sau | Data lake/replay dữ liệu cũ; kiểm soát được consumer |
+          | **`FORWARD`** | Schema cũ đọc dữ liệu mới | Nâng cấp **Producer trước**, Consumer sau | Mobile/edge consumer nâng cấp chậm hơn producer |
+          | **`FULL`** | Cả 2 chiều giữa `N` và `N-1` | Nâng cấp bất kỳ thứ tự nào (rolling update) | Hệ thống phân tán nhiều consumer nâng cấp độc lập |
+          | **`*_TRANSITIVE`** | Tương thích với **mọi** bản `1..N-1` chứ không chỉ `N-1` | Khi consumer có thể nhảy cóc từ v1 lên v5 hoặc topic giữ log lâu năm | Chuẩn khuyến nghị cho Event Sourcing & Kafka retention dài |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Trên Kafka production: tắt `auto.register.schemas=false` trong cấu hình producer, chạy bước kiểm tra `schema-registry:test-compatibility` trong PR CI trên chế độ `FULL_TRANSITIVE`, và chỉ cho phép tài khoản CI/Admin thực hiện đăng ký phiên bản mới lên Registry sau khi PR được duyệt.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chọn `BACKWARD` thay vì `BACKWARD_TRANSITIVE`":** Ở chế độ `BACKWARD` thường, v2 tương thích v1 (thêm field A optional), v3 xóa field A — khi đó v3 chỉ tương thích v2 mà có thể lệch với v1! Dùng `*_TRANSITIVE` ngăn chặn bẫy tiến hóa dây chuyền này.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Data Contract cho Pipeline & Chất lượng dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng data contract giữa hai bước của một pipeline ETL hoặc streaming như thế nào?"
+        knowledge: "Thiết lập hợp đồng tại ranh giới tầng dữ liệu (ví dụ từ raw/bronze sang silver/gold): đặc tả schema cột/trường, khóa chính/partition, quy tắc phân bổ null, ngữ nghĩa cập nhật (append-only vs CDC upsert) và các chốt kiểm tra (data quality gates) trước khi ghi xuống tầng đích."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tại ranh giới giữa hai tầng pipeline (ví dụ Bronze → Silver hoặc Streaming → Warehouse), tôi thiết lập Data Contract đặc tả **lược đồ cột/kiểu, khóa chính & partition key, ngữ nghĩa ghi (append-only vs CDC upsert/delete), quy tắc nullability/kiểu dữ liệu và chốt kiểm tra chất lượng (Write-Audit-Publish)** trước khi công bố bảng cho tầng hạ nguồn.
+
+          **2. Năm thành phần của một Pipeline Data Contract:**
+          - **Schema & Partitioning:** Tên cột, kiểu vật lý chính xác (`DECIMAL(18,2)`, `TIMESTAMP_NTZ` UTC), khóa phân vùng (`event_date`) và khóa chính/dedup key (`transaction_id`).
+          - **Ngữ nghĩa cập nhật (Write Mode):** Quy định rõ bảng là `append-only` (immutable events), `CDC upsert` (có cột `op` và `updated_at`), hay `full snapshot` hàng ngày.
+          - **Ràng buộc chất lượng ở mức tập dữ liệu:** Không trùng khóa chính, tỷ lệ null tối đa cho từng cột, ràng buộc toàn vẹn tham chiếu (ví dụ `currency IN ('VND','USD')`).
+          - **Cam kết vận hành (SLA):** Thời điểm dữ liệu sẵn sàng hàng ngày (`06:00 UTC`) hoặc độ trễ tối đa streaming (`p99 < 5 phút`).
+          - **Chốt kiểm tra Write-Audit-Publish (WAP):** Ghi vào bảng staging/nhánh tạm → chạy kiểm tra chất lượng contract → chỉ swap/publish sang bảng chính thức khi đạt chuẩn.
+
+          **3. Ví dụ minh họa cụ thể (mẫu kiểm tra Write-Audit-Publish với dbt / Soda / Great Expectations):**
+          ```yaml
+          dataset: silver.orders_daily
+          primary_key: order_id
+          write_mode: cdc_upsert
+          checks:
+            - duplicate_count(order_id) = 0
+            - missing_percent(customer_id) < 0.1%
+            - min(net_amount_vnd) >= 0
+            - freshness(updated_at) < 15m
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "ghi thẳng dữ liệu bẩn vào bảng Gold rồi mới chạy job kiểm tra cảnh báo sau":** Lúc đó dashboard tài chính hoặc pipeline ML đã đọc nhầm dữ liệu hỏng rồi! Áp dụng mô hình **Write-Audit-Publish (WAP)** chặn công bố trước khi kiểm tra giúp hạ nguồn không bao giờ đọc phải lô dữ liệu vi phạm contract.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi pipeline nhận bản ghi không đạt contract, bạn quyết định reject, quarantine hay xử lý bù theo tiêu chí nào?"
+        knowledge: "Ma trận xử lý vi phạm hợp đồng theo mức độ nghiêm trọng và yêu cầu nghiệp vụ: fail-fast/reject toàn lô khi lỗi hệ thống diện rộng, tách bản ghi lỗi sang Dead Letter Queue / quarantine table kèm mã lý do để điều tra khi lỗi cục bộ, và chỉ chuẩn hóa/bù giá trị theo quy tắc được contract cho phép."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn giữa **Reject/Fail-fast**, **Quarantine (DLQ)** và **Xử lý bù/chuẩn hóa (Coerce/Impute)** dựa trên **phạm vi ảnh hưởng (lỗi diện rộng vs lỗi cục bộ)**, **tính an toàn tài chính/pháp lý** và **khả năng mất dữ liệu chấp nhận được**.
+
+          **2. Ma trận quyết định xử lý bản ghi vi phạm Contract:**
+
+          | Chiến lược | Khi nào áp dụng | Ví dụ cụ thể | Rủi ro cần kiểm soát |
+          | :--- | :--- | :--- | :--- |
+          | **Reject / Fail-fast toàn batch** | Lỗi hệ thống diện rộng (`> 1–5%` bản ghi lỗi, đổi schema hàng loạt, sai khóa chính tài chính) | Producer đổi tên cột hoặc mất khóa `order_id` ở 40% bản ghi | Làm dừng pipeline nếu đặt ngưỡng quá nhạy cho lỗi lẻ tẻ |
+          | **Quarantine / Dead Letter Queue (DLQ)** | Lỗi cục bộ tỷ lệ nhỏ trên pipeline streaming/ETL cần chạy liên tục | 3 bản ghi sự kiện bị lỗi JSON/thiếu trường bắt buộc giữa 1 triệu bản ghi sạch | Dữ liệu trong DLQ bị "quên luôn" nếu không có cảnh báo, dashboard và quy trình replay sau khi sửa |
+          | **Coerce / Xử lý bù (Impute)** | Chỉ áp dụng khi contract **cho phép tường minh** và không làm méo sự thật | Trim khoảng trắng, chuẩn hóa `"vnd" -> "VND"`, gán `"UNKNOWN"` cho trường phân loại optional | **Cấm** tự bịa giá trị cho số tiền, ngày giao dịch hay trường tài chính/pháp lý |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Pipeline streaming đọc 100.000 event/phút: nếu 10 event thiếu `userId` (`< 0.1%`), đẩy 10 event đó vào topic `orders.dlq` kèm header `{ "errorCode": "MISSING_USER_ID", "sourceOffset": ... }` để giữ luồng chạy; nhưng nếu tỷ lệ lỗi vượt `5%` trong 2 phút, kích hoạt circuit breaker dừng ghi bảng đích và gọi on-call.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tự ý `COALESCE(amount, 0)` hoặc `DROP` im lặng bản ghi lỗi mà không ghi nhận vào DLQ":** Việc âm thầm thay `null` thành `0` hay bỏ qua bản ghi lỗi khiến số liệu báo cáo bị sai lệch im lặng mà không ai phát hiện. Mọi bản ghi bị loại hoặc sửa phải có metric đếm và lưu vết đầy đủ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định ngưỡng chất lượng như tỷ lệ giá trị null hoặc độ trễ dữ liệu trong contract ra sao?"
+        knowledge: "Xây dựng Data SLA/SLO định lượng dựa trên nhu cầu sử dụng hạ nguồn (báo cáo, ML, vận hành): đo baseline lịch sử, đặt ngưỡng theo các chiều completeness (tỷ lệ null/thiếu bản ghi), freshness (độ trễ tối đa), uniqueness và validity kèm cơ chế cảnh báo sớm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi không đặt con số ngưỡng cảm tính kiểu "luôn phải 0% null", mà xây dựng **Data SLO/SLA định lượng** từ hai đầu: **nhu cầu chịu lỗi thực tế của bài toán hạ nguồn** kết hợp **đo lường baseline lịch sử 30–90 ngày**, phủ đủ các chiều Completeness, Freshness, Uniqueness và Volume.
+
+          **2. Quy trình 4 bước thiết lập ngưỡng chất lượng trong Contract:**
+          - **Bước 1 — Phân tích tác động hạ nguồn (Downstream Impact):**
+            - *Dữ liệu đối soát tài chính / thanh toán:* Yêu cầu `null_rate(amount) = 0%`, `duplicate_rate = 0%`.
+            - *Dữ liệu hành vi clickstream cho gợi ý sản phẩm:* Có thể chấp nhận `null_rate(referrer) <= 5%` và độ trễ `< 15 phút`.
+          - **Bước 2 — Đo Baseline lịch sử (p50/p95/p99):** Thống kê tỷ lệ null tự nhiên, số lượng bản ghi theo giờ/ngày (kể cả cuối tuần/ngày lễ) và độ trễ end-to-end thực tế để tránh đặt ngưỡng ảo gây bão cảnh báo giả (alert fatigue).
+          - **Bước 3 — Đặt ngưỡng phân tầng (Warning SLO vs Hard SLA Breach):**
+            - *Warning:* Khi chạm ngưỡng bất thường nhẹ (ví dụ `freshness > 10 phút` hoặc `volume` lệch `±25%` so với cùng ngày tuần trước).
+            - *Breach / Chặn publish:* Khi vượt ngưỡng cam kết cứng (`freshness > 30 phút` hoặc `null_rate(customer_id) > 0.5%`).
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```yaml
+          quality_slo:
+            completeness:
+              customer_id: { max_null_rate: 0.0 }
+              shipping_note: { max_null_rate: 0.40 } # Truong tuy chon lich su ~35% null -> dat nguong 40%
+            freshness:
+              max_lag_minutes: { warn: 10, critical: 30 }
+            volume_anomaly:
+              daily_row_count_drop_pct_max: 30
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra tỷ lệ null trên từng bản ghi mà quên kiểm tra Volume (số lượng bản ghi mất hút)":** Nếu job upstream hôm nay chỉ xuất ra `5` bản ghi thay vì `500.000` bản ghi như thường lệ, thì cả 5 bản ghi đó đều có `0% null` và hợp lệ 100%, nhưng toàn bộ báo cáo ngày hôm đó đã mất trắng dữ liệu! Do đó Volume/Row-count check luôn là chiều bắt buộc.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Quy trình CI/Governance, Bảo mật & Vận hành sự cố"
+    questions:
+      - index: 0
+        question: "Bạn đưa kiểm tra schema và contract test vào CI để chặn thay đổi không tương thích như thế nào?"
+        knowledge: "Tích hợp cổng kiểm tra tự động trên pull request: lint/validate cú pháp schema, chạy công cụ diff kiểm tra tương thích với phiên bản production hiện tại, chạy bộ contract test của consumer và kiểm tra ma trận tương thích (như can-i-deploy) trước khi merge/triển khai."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi biến Data Contract thành **cổng chặn tự động (Quality Gate) ngay trên Pull Request và bước trước khi Deploy**: chạy tuần tự **Lint & Validate cú pháp schema → Kiểm tra Schema Diff tương thích với production → Chạy Contract Test (Consumer/Provider) → Kiểm tra ma trận `can-i-deploy`**.
+
+          **2. Chuỗi 4 bước kiểm tra tự động trong CI/CD:**
+          - **Bước 1 — Schema Lint & Unit Test (PR CI):** Kiểm tra cú pháp JSON Schema / OpenAPI / `.proto` / Avro và chạy bộ test vector dương tính/âm tính cho chính schema đó.
+          - **Bước 2 — Compatibility Diff Check (PR CI):** So sánh schema trong PR với bản đang chạy ở production (qua `oasdiff`, `buf breaking`, hoặc Schema Registry `test-compatibility`) để từ chối mọi breaking change không được phép.
+          - **Bước 3 — Provider Verification & Consumer Contract Test (PR CI):** Provider chạy replay các hợp đồng của consumer từ Broker.
+          - **Bước 4 — Pre-deploy Matrix Check (`can-i-deploy`):** Trước khi đẩy service lên staging/production, hỏi Broker xác nhận phiên bản sắp deploy có tương thích với tất cả đối tác đang chạy ở môi trường đích hay không.
+
+          **3. Ví dụ minh họa cụ thể (GitHub Actions CI snippet):**
+          ```yaml
+          - name: Check OpenAPI/Schema compatibility & Contract matrix
+            run: |
+              oasdiff breaking origin/main:openapi.yaml openapi.yaml --fail-on ERR
+              ./mvnw test -Dtest=*ContractTest
+              pact-broker can-i-deploy --pacticipant OrderService --version ${GITHUB_SHA} --to-environment prod
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra tương thích giữa PR với commit ngay trước đó trên nhánh feature":** So sánh sai baseline sẽ để lọt breaking change so với bản đang sống ở production! Baseline bắt buộc phải là bản schema/contract đang triển khai trên `main` và `production`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế quy trình phê duyệt thay đổi contract giữa các nhóm sở hữu dữ liệu ra sao?"
+        knowledge: "Cơ chế quản trị (data governance) cân bằng tốc độ và an toàn: lưu contract dưới dạng mã (contract-as-code) gắn CODEOWNERS của producer và consumer đại diện, phân loại thay đổi non-breaking (tự động duyệt qua CI) với breaking change (yêu cầu RFC/review liên nhóm và kế hoạch chuyển đổi)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi quản trị theo mô hình **Contract-as-Code + Phân tầng rủi ro phê duyệt**: lưu toàn bộ contract trong Git với `CODEOWNERS`, **tự động cho phép hợp nhất nhanh** với thay đổi non-breaking đã qua kiểm tra CI, và chỉ yêu cầu **RFC + đồng phê duyệt liên nhóm (Producer + Consumer owners)** khi có breaking change hoặc thay đổi SLA/ngữ nghĩa.
+
+          **2. Phân luồng phê duyệt để vừa an toàn vừa không gây nghẽn cổ chai:**
+
+          | Loại thay đổi | Kiểm tra tự động (CI) | Yêu cầu phê duyệt con người |
+          | :--- | :--- | :--- |
+          | **Non-breaking thuần túy** (thêm trường optional, sửa mô tả, mở rộng tài liệu) | CI schema lint + compatibility diff pass 100% | Chỉ cần Owner của Producer review (hoặc auto-approve phần schema) |
+          | **Thay đổi ngữ nghĩa / SLA** (đổi đơn vị, tăng ngưỡng null cho phép, đổi timezone) | CI phát hiện sửa đổi metadata/SLA | Bắt buộc tag review từ Producer Owner + Consumer Owners bị ảnh hưởng |
+          | **Breaking Change** (xóa/đổi kiểu trường, siết `required`, tăng major version) | CI breaking check đánh dấu cảnh báo | Bắt buộc mở RFC ngắn nêu lộ trình Expand-and-Contract, lịch sunset và có chữ ký phê duyệt liên nhóm |
+
+          **3. Ví dụ minh họa cụ thể (`CODEOWNERS`):**
+          ```text
+          # Producer team so huu thu muc contracts; Data Governance & Consumer leads dong duyet thay doi pha vo
+          /contracts/orders/        @checkout-team @data-platform-leads
+          /contracts/orders/v2/     @checkout-team @billing-team @analytics-team
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "bắt mọi chỉnh sửa nhỏ (kể cả thêm 1 trường optional) đều phải họp hội đồng duyệt 5 team":** Quy trình quan liêu quá mức khiến các nhóm lách luật bằng cách nhồi dữ liệu vào trường `extraJsonString` tự do không theo schema! Tự động hóa luồng non-breaking là chìa khóa để contract thực sự được tuân thủ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi contract trong tài liệu khác với payload production, bạn thu thập bằng chứng và xử lý sai lệch thế nào?"
+        knowledge: "Phát hiện và xử lý schema drift: thu thập mẫu payload thực tế hoặc báo cáo vi phạm ẩn danh từ API gateway/schema monitor (shadow validation), đối chiếu từng trường để xác định bên nào sai lệch (tài liệu lỗi thời hay producer phát sinh bug) rồi đồng bộ lại hợp đồng và kiểm thử."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi phát hiện **Schema Drift** (tài liệu nói một đằng, production chạy một nẻo), tôi bật **Shadow Validation (kiểm chứng thụ động không chặn traffic)** ở API Gateway hoặc Consumer để thu thập bằng chứng chính xác trường nào bị lệch, xác định lỗi thuộc **tài liệu lỗi thời** hay **bug của producer**, rồi sửa đồng bộ và khóa lại bằng contract test.
+
+          **2. Quy trình 4 bước xử lý Schema Drift trên production:**
+          1. **Thu thập bằng chứng có kiểm soát (Shadow / Observe-only Validation):** Chạy validator đối chiếu bản sao/mẫu traffic thật (ví dụ 1–5% request hoặc 100% response ở chế độ log-only), ghi lại **đường dẫn trường lỗi + loại vi phạm** (ẩn/che PII).
+          2. **Đối chiếu phân định lỗi:**
+             - *Nếu Producer có bug* (lỡ trả `"amount": null` hoặc thiếu trường bắt buộc): ưu tiên hotfix Producer tuân thủ lại contract.
+             - *Nếu Tài liệu lỗi thời* (Producer đã thêm trường mới hợp lệ từ 6 tháng trước nhưng quên cập nhật OpenAPI/JSON Schema): cập nhật lại Contract cho đúng thực tế đang chạy và thông báo cho các consumer.
+          3. **Bổ sung Regression Contract Test:** Thêm ngay payload gây drift vừa phát hiện vào bộ test của cả Producer lẫn Schema suite.
+          4. **Ngăn tái diễn:** Sinh code/validator trực tiếp từ contract (Contract-first) hoặc sinh contract tự động từ code đã test trong CI (Code-first + CI diff).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Shadow monitor trên API Gateway báo 12% response từ `/v1/users/{id}` trả `"avatarUrl": null` dù OpenAPI ghi `type: string` (không cho phép null). Kiểm tra code thấy user chưa upload avatar vốn trả `null` từ trước → cập nhật contract thành `type: ["string", "null"]` và rà soát các consumer có xử lý null an toàn hay không.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "bật Strict Blocking Validation đột ngột trên Gateway khi chưa chạy Shadow Mode":** Nếu bật chặn `500`/`400` ngay lập tức trên một hệ thống cũ đang có schema drift ngầm, hàng loạt request hợp lệ của người dùng thật có thể bị từ chối oan! Luôn chạy chế độ **Log-only (Shadow)** trước khi chuyển sang **Enforce**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra contract để ngăn lộ thông tin định danh hoặc dữ liệu nhạy cảm trong response ra sao?"
+        knowledge: "Kiểm soát bảo mật và quyền riêng tư trên contract: gắn nhãn phân loại dữ liệu (PII, bí mật) cho từng trường, tách riêng DTO/schema đầu ra tối thiểu thay vì tái sử dụng trực tiếp entity nội bộ, kiểm tra quy tắc che/bỏ trường nhạy cảm và rà soát schema response trong CI."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng **Data Classification (gắn nhãn PII/Confidential) ngay trong contract**, **tách DTO phản hồi tối thiểu** khỏi entity cơ sở dữ liệu (không trả nguyên bảng DB), và tự động quét trong CI để chặn mọi trường nhạy cảm (password hash, token, CCCD, thẻ thanh toán) xuất hiện trong schema hoặc payload response.
+
+          **2. Bốn lớp kiểm soát chống rò rỉ dữ liệu qua Response Contract:**
+          - **Gắn nhãn phân loại dữ liệu (Classification Metadata):** Mỗi trường trong contract phải có nhãn `public`, `internal`, `pii` hoặc `restricted`; mọi trường `restricted`/`secret` bị cấm đưa vào public response schema.
+          - **Tách riêng Response DTO tối thiểu (Least Data Exposure):** Tuyệt đối không serialize trực tiếp JPA `@Entity` ra JSON (dễ vô tình lộ `passwordHash`, `internalNotes`, `salt`).
+          - **Quy tắc Che/Masking trong Contract:** Nếu cần hiển thị tham chiếu (như số điện thoại hoặc số thẻ), contract quy định rõ định dạng đã che (`maskedCard: "****-****-****-4242"`).
+          - **Kiểm tra tự động trong CI & Test:** Dùng schema linter / custom rule kiểm tra danh sách tên trường bị cấm trong mọi OpenAPI/JSON Schema response (`password`, `secret`, `ssn`, `privateKey`, `token`).
+
+          **3. Ví dụ minh họa cụ thể (Spectral / Schema Lint rule + Contract Metadata):**
+          ```yaml
+          # Quy tac CI lint cam lo truong nhay cam trong Response Schema
+          rules:
+            no-secret-fields-in-response:
+              given: "$.paths.*.*.responses.*.content.*.schema..properties"
+              then:
+                function: pattern
+                functionOptions:
+                  notMatch: "^(password|passwordHash|secretKey|privateKey|rawCardNumber)$"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "dùng `@JsonIgnore` đơn lẻ trên Entity thay cho Response DTO riêng":** Khi có người thêm cột nhạy cảm mới vào Entity mà quên gắn `@JsonIgnore`, API tự động phơi bày cột đó ra ngoài! Nguyên tắc an toàn phải là **Allowlist** thông qua DTO riêng chỉ chứa đúng những trường được phép trả về.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế bộ test biên cho dữ liệu số, thời gian và Unicode để phát hiện lỗi validation nào?"
+        knowledge: "Các ca biên dễ gây lỗi âm thầm: số (0, âm, tràn giới hạn 64-bit, sai số dấu phẩy động vs BigDecimal tiền tệ), thời gian (múi giờ UTC/offset, năm nhuận, chuyển giờ hè DST, mốc ranh giới) và chuỗi Unicode (ký tự đa byte/emoji, độ dài code unit vs grapheme, chuẩn hóa NFC/NFD, ký tự điều khiển)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi xây dựng bộ **test biên chuẩn hóa theo 3 miền hay lỗi âm thầm nhất (Số học, Thời gian và Unicode)** để bắt sớm các lỗi tràn số, mất độ chính xác tiền tệ, lệch múi giờ và đếm sai độ dài/cắt hỏng ký tự tiếng Việt hay emoji ngay ở tầng validation.
+
+          **2. Bảng các ca biên trọng yếu và lỗi validation phát hiện được:**
+
+          | Nhóm dữ liệu | Tập giá trị biên cần kiểm thử | Lỗi validation / ánh xạ thường bắt được |
+          | :--- | :--- | :--- |
+          | **Số & Tiền tệ** | `-1`, `0`, `0.005`, `0.1 + 0.2`, `2^53 + 1` (`9007199254740993`), `Long.MAX_VALUE`, `NaN`/`Infinity` | Lệch 1 xu do `double`, client JS làm tròn ID 64-bit, chấp nhận số âm cho `quantity`/`price`, JSON phi chuẩn `NaN` |
+          | **Thời gian** | `2026-11-28T23:59:59+07:00` vs `Z`, `2024-02-29` (năm nhuận), `2025-02-29` (không hợp lệ), giây chuyển DST, nano giây `.123456789` | Chuỗi thiếu múi giờ (`LocalDateTime`) lệch giờ theo server, parser chấp nhận ngày 29/02 năm không nhuận, mất nano giây |
+          | **Chuỗi & Unicode** | `""`, `"   "`, `"Nguyễn"` (tiếng Việt 3-byte), `"Hòa"` NFC vs `"Ho\u0300a"` NFD, emoji 4-byte `"😀"`, ký tự điều khiển `\u0000`, `=CMD` | `String.length()` đếm sai surrogate pair thành 2 ký tự (khác `minLength` của JSON Schema!), NFD không khớp NFC, BOM `\uFEFF` dính tên cột |
+
+          **3. Ví dụ minh họa cụ thể (kiểm tra sự lệch độ dài Emoji trong Java vs JSON Schema):**
+          - Chuỗi `"😀"` có **1 code point** (`codePointCount == 1`, hợp lệ với JSON Schema `maxLength: 1`), nhưng `String.length()` trong Java trả về **`2` UTF-16 code units** (bị `@Size(max = 1)` trong Jakarta Validation từ chối nếu không xử lý đúng chuẩn hoặc ghi chú rõ trong contract)!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ test chuỗi ASCII `"abc"` và số nguyên nhỏ `10` trong mọi bài unit test validation":** Khi ra production gặp tên tiếng Việt có dấu, emoji từ mobile app hoặc số tiền hàng trăm triệu, lỗi mới bắt đầu xuất hiện hàng loạt. Bộ test biên 3 miền là lá chắn bắt buộc.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một consumer báo lỗi sau khi producer triển khai schema mới, bạn truy tìm điểm phá vỡ và lập kế hoạch khôi phục như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố schema: cô lập ngay phiên bản schema/commit vừa phát hành, kiểm tra mẫu payload và log lỗi giải tuần tự hóa của consumer để xác định trường gây gãy, ưu tiên rollback producer (hoặc giữ tương thích hai chiều) trước khi bổ sung contract test ngăn tái diễn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi sự cố xảy ra sau khi producer triển khai schema mới, ưu tiên số một là **giảm thiệt hại nhanh (rollback producer hoặc bật feature flag về định dạng cũ)**, song song **đối chiếu log lỗi giải tuần tự hóa của consumer với bản schema diff** để khoanh vùng chính xác trường gây gãy, sau đó mới sửa theo hướng tương thích hai chiều và bổ sung contract test vào CI.
+
+          **2. Quy trình 5 bước ứng phó sự cố phá vỡ Contract:**
+          1. **Khôi phục nhanh (Mitigate First):** Rollback deployment của producer về phiên bản trước đó (hoặc tắt flag xuất schema mới) để khôi phục dịch vụ cho consumer ngay lập tức, đặc biệt nếu đây là API REST hoặc stream sự kiện đang kẹt consumer lag.
+          2. **Khoanh vùng điểm phá vỡ (Isolate Root Cause):** Chạy `diff` giữa schema bản cũ và bản mới phát hành, đối chiếu với thông báo lỗi cụ thể bên consumer (ví dụ `JsonMappingException`, `InvalidFormatException`, `Missing required property` hoặc `Schema ID not found`).
+          3. **Xử lý dữ liệu đã lỡ phát sinh (Poison Pill Recovery):** Nếu sự cố xảy ra trên Kafka/Queue khiến consumer crash lặp (poison-pill message), tạm chuyển những bản tin lỗi từ bản mới sang DLQ hoặc deploy bản vá consumer tương thích đọc cả hai định dạng để thông tắc partition.
+          4. **Sửa đúng theo Expand-and-Contract:** Nếu vẫn cần thay đổi đó, triển khai lại theo lộ trình dual-write / optional + default tương thích hai chiều.
+          5. **Ngăn tái diễn (Post-mortem & CI Gate):** Kiểm tra vì sao cổng CI không chặn được (thiếu contract test của consumer đó, tắt check tương thích trên Schema Registry hay consumer không nằm trong danh sách theo dõi) và bổ sung test chặn vĩnh viễn.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Producer v1.8 đổi `"status": "ACTIVE"` sang object `{"code": "ACTIVE"}` làm consumer mobile crash `Expected STRING but was BEGIN_OBJECT`. Đội rollback ngay Producer về v1.7 trong 3 phút; sau đó ở v1.9 giữ `"status": "ACTIVE"` và thêm trường mới `"statusDetail": {"code": "ACTIVE"}`, đồng thời thêm contract test của mobile vào pipeline CI của producer.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "cố sửa nóng code consumer trên production thay vì rollback producer khi hàng chục consumer đang bị ảnh hưởng":** Khi 1 producer vừa deploy làm 5 consumer lỗi, rollback 1 producer luôn nhanh và an toàn hơn gấp nhiều lần so với việc vội vã sửa và deploy 5 consumer (ngoại trừ trường hợp trên Kafka đã tồn sẵn hàng triệu tin nhắn schema mới cần adapter/DLQ xử lý).
+        readmeRelated:
+          anchorList: []

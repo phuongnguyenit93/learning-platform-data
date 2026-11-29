@@ -1,0 +1,1550 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc lưu trữ tệp, cấu trúc thư mục và định dạng bản ghi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định yêu cầu về tính bền vững, khối lượng dữ liệu và tần suất ghi trước khi chọn lưu trữ bằng tệp như thế nào?"
+        knowledge: "Đánh giá ba yếu tố phi chức năng trước khi thiết kế lưu trữ tệp: mức độ bền vững cần cam kết (chấp nhận mất vài giây cuối hay bắt buộc bền vững từng giao dịch sau mất điện - RPO), tổng dung lượng dự kiến và tốc độ tăng trưởng (ảnh hưởng phân mảnh thư mục và chỉ mục), và tần suất đọc-ghi đồng thời (quyết định chiến lược buffering, fsync batching hoặc tách tệp)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Trước khi thiết kế lưu trữ bằng tệp, tôi đo lường ba yếu tố quyết định kiến trúc là **mức độ bền vững cam kết (RPO)**, **quy mô và tốc độ tăng trưởng dữ liệu**, và **mẫu hình đọc–ghi đồng thời (throughput/concurrency)** để tránh thiết kế thừa chi phí `fsync` hoặc thiếu an toàn khi mất điện.
+
+          **2. Ba trục đánh giá cốt lõi**
+
+          - **Tính bền vững & RPO (Recovery Point Objective):** Có thể mất vài giây dữ liệu gần nhất (cho phép OS page cache ghi nền hoặc `fsync` theo chu kỳ 1s) hay bắt buộc *RPO = 0* sau mất điện (phải gọi `FileChannel.force(true)` trước khi trả `OK` cho client)?
+          - **Khối lượng & Tốc độ tăng trưởng:** Tổng dung lượng tối đa (vài MB hay hàng chục GB), số lượng bản ghi/tệp mỗi ngày để quyết định đọc toàn bộ vào RAM hay streaming/index offset, và có cần xoay vòng/nén (*rotation/compaction*) không.
+          - **Tần suất ghi & Mức độ đồng thời:** Ghi ít lần (snapshot cấu hình) hay ghi liên tục hàng nghìn lượt/giây (cần *append-only* + *group commit*), có nhiều luồng hay nhiều tiến trình ghi cùng lúc không.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Cấu hình ứng dụng (50 KB, ghi 2 lần/ngày, yêu cầu RPO=0): Snapshot + write-temp-then-rename + fsync.
+          - Nhật ký sự kiện local (5.000 msg/s, RPO <= 1s): Append-only WAL + Buffered/Group commit fsync mỗi 100ms hoặc 64KB + log rotation theo kích thước.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng mặc định "lúc nào cũng gọi `fsync` sau từng dòng ghi" mà chưa hỏi tần suất ghi — trên ổ đĩa thường, `fsync` mỗi bản ghi đơn lẻ có thể bóp nghẽn thông lượng xuống chỉ còn vài trăm IOPS.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá khi nào lưu trữ bằng tệp phù hợp hơn cơ sở dữ liệu cho một ứng dụng Java ra sao?"
+        knowledge: "Đối chiếu ưu thế của tệp thuần (không cần tiến trình DB ngoài, triển khai đơn giản, ghi nối tiếp tuần tự rất nhanh cho log, snapshot hoặc blob, dễ kiểm tra và sao chép) với thế mạnh của cơ sở dữ liệu (truy vấn ad-hoc đa chỉ mục, giao dịch ACID đa bảng, đồng thời nhiều client qua mạng). Tệp phù hợp cho dữ liệu cục bộ, append-only hoặc tập trạng thái nhỏ của một dịch vụ đơn."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Lưu trữ bằng tệp phù hợp hơn cơ sở dữ liệu khi dữ liệu có tính **cục bộ trên một node, truy cập theo khóa/nối tiếp đơn giản (log, WAL, snapshot, blob)** và hệ thống ưu tiên **không phụ thuộc tiến trình DB ngoài**; ngược lại, ngay khi cần truy vấn đa điều kiện, ACID nhiều thực thể hay nhiều máy ghi đồng thời, cơ sở dữ liệu là lựa chọn đúng.
+
+          **2. Bảng đối chiếu Tệp thuần vs Cơ sở dữ liệu**
+
+          | Tiêu chí | Lưu trữ bằng tệp thuần (Java NIO.2) | Cơ sở dữ liệu (PostgreSQL / SQLite...) |
+          | :--- | :--- | :--- |
+          | **Vận hành & Phụ thuộc** | Không cần server DB riêng, đóng gói gọn, dễ đọc/sao chép | Cần quản trị kết nối, migration, tiến trình DB (trừ SQLite nhúng) |
+          | **Hiệu năng ghi tuần tự** | Rất cao với `append-only` / binary framing / `FileChannel` | Có chi phí parser SQL, planner và khóa giao dịch |
+          | **Truy vấn & Quan hệ** | Kém với lọc đa tiêu chí, JOIN, sort tự do nếu không tự dựng index | Tối ưu sẵn B-Tree/GIN index, JOIN, aggregation |
+          | **Đồng thời & Phân tán** | Khó khi nhiều tiến trình hoặc nhiều máy ghi qua mạng (NFS) | Hỗ trợ ACID, MVCC, lock chi tiết tới từng dòng |
+
+          **3. Ví dụ minh họa**
+
+          - **Nên dùng tệp:** Outbox/WAL tạm trên đĩa cục bộ trước khi đẩy lên Kafka, lưu trạng thái checkpoint của một CLI/agent đơn lẻ, hoặc lưu tệp PDF/hình ảnh đính kèm (cùng metadata trỏ trong DB).
+          - **Không nên dùng tệp:** Quản lý tồn kho hoặc đơn hàng thương mại điện tử có 5 instance chạy song song tìm kiếm theo ngày, giá và trạng thái.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu bạn bắt đầu phải tự viết thêm chỉ mục B-Tree, khóa dòng, giao dịch đa tệp và xử lý crash recovery phức tạp trên tệp thuần, rất có thể bạn đang **tái phát minh kém hiệu quả một cơ sở dữ liệu nhúng như SQLite/RocksDB**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt tính nguyên tử, tính nhất quán và tính bền vững trong một thao tác ghi tệp như thế nào?"
+        knowledge: "Tách ba thuộc tính an toàn dữ liệu ở tầng tệp: tính nguyên tử (atomicity - người đọc hoặc thấy toàn bộ bản ghi mới hoặc giữ nguyên bản cũ, không thấy tệp cắt dở), tính nhất quán (consistency - cấu trúc, checksum và liên kết giữa các tệp luôn hợp lệ theo quy tắc ứng dụng), và tính bền vững (durability - dữ liệu đã nằm trên phương tiện lưu trữ không mất khi mất điện)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Trong thao tác ghi tệp, **Tính nguyên tử (Atomicity)** bảo đảm người đọc không bao giờ thấy một tệp đang ghi dở, **Tính nhất quán (Consistency)** bảo đảm cấu trúc/checksum/liên kết hợp lệ theo quy tắc ứng dụng, còn **Tính bền vững (Durability)** bảo đảm dữ liệu đã xuống vật lý trên đĩa không mất khi sập nguồn.
+
+          **2. Bảng phân biệt ba thuộc tính và cơ chế đạt được**
+
+          | Thuộc tính | Ý nghĩa ở tầng tệp | Cơ chế hiện thực tiêu biểu |
+          | :--- | :--- | :--- |
+          | **Atomicity (Nguyên tử)** | Hoặc toàn bộ thay đổi mới có hiệu lực, hoặc giữ nguyên trạng thái cũ | Ghi vào tệp tạm + `Files.move(..., ATOMIC_MOVE)` trong cùng mount point, hoặc WAL có checksum ở cuối |
+          | **Consistency (Nhất quán)** | Dữ liệu đúng định dạng, khớp checksum, không lệch giữa tệp dữ liệu và chỉ mục/liên kết | Magic header, length-prefix, CRC32C, và giao thức manifest/WAL khi cập nhật nhiều tệp |
+          | **Durability (Bền vững)** | Đã ghi xong thì mất điện đột ngột vẫn còn khi khởi động lại | `FileChannel.force(true)` (fsync tệp) + `fsync` thư mục cha sau `move`/tạo tệp mới |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Gọi `Files.writeString(target, json)` trực tiếp: KHÔNG nguyên tử (nếu crash giữa chừng tệp bị cụt 1 nửa) và KHÔNG bền vững ngay (còn nằm trong OS page cache).
+          - Ghi vào `data.tmp` -> `channel.force(true)` -> `Files.move(tmp, target, ATOMIC_MOVE, REPLACE_EXISTING)` -> `fsync(parentDir)`: đạt cả Atomicity lẫn Durability.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Rất nhiều ứng viên nhầm lẫn giữa `Files.move(..., ATOMIC_MOVE)` (chỉ bảo đảm *Atomicity* ở mức con trỏ tên tệp) với *Durability*. Nếu bạn `ATOMIC_MOVE` một tệp tạm khi chưa gọi `force(true)` lên nội dung tệp tạm, sau mất điện tệp đích mới vẫn có thể rỗng!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn lưu snapshot, bản ghi nối tiếp hay nhật ký thay đổi theo kiểu truy cập dữ liệu ra sao?"
+        knowledge: "Phân biệt ba mẫu lưu trữ: snapshot ghi đè toàn bộ phù hợp cho trạng thái nhỏ đọc toàn phần và ít ghi; tệp nối tiếp (append-only) tối ưu thông lượng ghi tuần tự và tránh ghi đè dữ liệu cũ; nhật ký thay đổi (WAL/event log) kết hợp snapshot định kỳ giúp vừa ghi nhanh vừa phục hồi trạng thái hiện tại nhanh khi khởi động."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi chọn mẫu lưu trữ theo **tỷ lệ đọc/ghi và kích thước trạng thái**: dùng **Snapshot** cho trạng thái nhỏ ít thay đổi, **Append-Only** khi cần ghi tuần tự tốc độ cao và giữ lịch sử bất biến, và kết hợp **WAL + Snapshot định kỳ** khi vừa cần ghi nhanh từng thay đổi vừa cần khởi động khôi phục nhanh.
+
+          **2. Bảng so sánh ba mẫu lưu trữ**
+
+          | Mẫu lưu trữ | Cơ chế hoạt động | Phù hợp nhất khi | Nhược điểm / Đánh đổi |
+          | :--- | :--- | :--- | :--- |
+          | **Snapshot** | Tuần tự hóa toàn bộ trạng thái hiện tại và thay thế nguyên tử tệp cũ | Trạng thái nhỏ (vài KB–vài MB), đọc toàn bộ lúc khởi động, ghi thưa | Ghi đè cả tệp dù chỉ đổi 1 trường (*write amplification* lớn) |
+          | **Append-Only** | Chỉ nối thêm bản ghi mới vào cuối tệp, không sửa bản ghi cũ | Nhật ký kiểm toán, event stream, dữ liệu bất biến cần thông lượng cao | Dung lượng phình to theo thời gian, đọc trạng thái cuối phải quét hoặc có index |
+          | **WAL + Snapshot** | Ghi thay đổi nhanh vào WAL; định kỳ gộp thành Snapshot mới rồi cắt log cũ | Hệ thống trạng thái vừa/lớn cần cả ghi nhanh từng giao dịch và RTO khởi động nhanh | Phức tạp hơn: phải quản lý LSN, idempotent replay và compaction |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Lưu bảng cài đặt hệ thống (20 KB): dùng Snapshot (`settings.json`) ghi tạm + ATOMIC_MOVE.
+          - Lưu trạng thái số dư 100.000 ví điện tử: dùng WAL ghi nối tiếp mỗi giao dịch (chỉ ~100 bytes/giao dịch + force), cứ mỗi 50.000 giao dịch tạo 1 Snapshot mới tại LSN hiện tại để khởi động lại chỉ cần phát lại tối đa 50.000 dòng thay vì đọc lại từ đầu lịch sử.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Với mô hình **WAL + Snapshot**, tuyệt đối không xóa đoạn WAL cũ trước khi snapshot mới đã được `force(true)` và thay thế thành công ở vị trí đích.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cấu trúc thư mục và quy ước tên tệp để truy xuất, phân vùng và bảo trì dữ liệu dễ dàng như thế nào?"
+        knowledge: "Tránh dồn quá nhiều tệp vào một thư mục duy nhất gây chậm thao tác tra cứu hệ thống tệp; tổ chức phân cấp theo thời gian hoặc tiền tố hash/tenant (ví dụ yyyy/MM/dd hoặc shard), dùng tên tệp chứa định danh phân loại, số thứ tự tăng dần hoặc dấu thời gian định dạng ISO có thể sắp xếp từ điển, và tách riêng thư mục dữ liệu chính, tệp tạm và bản sao lưu."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi tổ chức thư mục theo **phân vùng phân cấp (theo thời gian hoặc tiền tố hash/tenant)**, tách biệt rõ **vùng dữ liệu chính, vùng tệp tạm và vùng backup**, đồng thời đặt tên tệp có **số thứ tự pad số 0 hoặc timestamp ISO UTC** để sắp xếp từ điển tự nhiên và tránh phình quá nhiều tệp trong một thư mục.
+
+          **2. Bốn nguyên tắc thiết kế cây thư mục và tên tệp**
+
+          - **Chống phình một thư mục (Directory Fan-out):** Khi số lượng tệp lên hàng trăm nghìn, thao tác `readdir` hoặc tạo tệp trong 1 thư mục chậm đi rõ rệt; hãy chia theo ngày (`2026/04/01/`) hoặc 2–4 ký tự đầu của hash/tenant (`ab/cd/obj-abcd...`).
+          - **Tên tệp sắp xếp được theo từ điển (Lexicographical Ordering):** Dùng số thứ tự cố định chiều rộng (`wal-000001.seg`, `wal-000002.seg`) hoặc ISO-8601 rút gọn (`20260401T083000Z`) để `Files.list().sorted()` ra đúng thứ tự thời gian.
+          - **Tách riêng vai trò từng thư mục con:** Tách `data/` (chính), `tmp/` (hoặc `.tmp` cùng mount point nếu cần `ATOMIC_MOVE`), `wal/`, và `backup/` để dễ đặt quyền, giám sát dung lượng và dọn rác khi khởi động.
+          - **Tránh ký tự đặc biệt:** Chỉ dùng ASCII an toàn `[a-zA-Z0-9._-]` cho tên tệp để tương thích cả Linux lẫn Windows.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          /var/lib/my-app/
+            ├── active/
+            │   ├── snapshot-000042.dat      # Dữ liệu chính (cùng mount point với staging-tmp/)
+            │   ├── staging-tmp/             # Tệp tạm chờ ATOMIC_MOVE sang active/
+            │   └── wal/
+            │       ├── wal-000000010.log
+            │       └── wal-000000011.log
+            └── blobs/
+                └── a3/f9/a3f9c210-doc.bin   # Sharding theo 2+2 ký tự đầu hash
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu đặt `staging-tmp/` trên một ổ đĩa/mount point khác (ví dụ `/tmp` là `tmpfs` trong khi dữ liệu nằm ở `/var/lib`), lệnh `Files.move(..., ATOMIC_MOVE)` sẽ văng `AtomicMoveNotSupportedException` vì không cùng filesystem! Thư mục tệp tạm phục vụ đổi tên nguyên tử **bắt buộc nằm trên cùng filesystem** với thư mục đích.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn biểu diễn dạng văn bản, nhị phân hay cấu trúc bản ghi có độ dài xác định dựa trên tiêu chí nào?"
+        knowledge: "Cân nhắc giữa tính dễ đọc và gỡ lỗi của văn bản (JSON Lines, CSV), hiệu quả dung lượng và tốc độ giải mã của nhị phân đóng khung (length-prefixed, TLV, Protobuf), và khả năng tính trực tiếp offset nhảy tới bản ghi thứ k O(1) của bản ghi độ dài cố định. Xem xét thêm chi phí thoát ký tự phân cách, endianness và yêu cầu tiến hóa lược đồ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi lựa chọn định dạng biểu diễn dựa trên sự đánh đổi giữa **khả năng đọc/gỡ lỗi trực tiếp bởi con người**, **tốc độ tuần tự hóa & dung lượng đĩa**, và **nhu cầu truy cập ngẫu nhiên O(1) theo vị trí**.
+
+          **2. Bảng so sánh ba dạng biểu diễn bản ghi**
+
+          | Định dạng | Ưu điểm nổi bật | Nhược điểm / Rủi ro | Khi nào nên chọn |
+          | :--- | :--- | :--- | :--- |
+          | **Văn bản phân cách** (JSON Lines, CSV) | Con người đọc/grep/sửa tay dễ bằng `cat`/`jq`; tiến hóa field JSON linh hoạt | Tốn dung lượng, parse chậm, phải xử lý escape ký tự phân cách / `\n` (với CSV) | File cấu hình, audit log lượng vừa, dữ liệu cần kiểm tra nhanh bằng mắt |
+          | **Nhị phân đóng khung** (Length-Prefix, TLV, Protobuf) | Gọn nhẹ, giải mã rất nhanh, chứa payload nhị phân tùy ý không cần escape | Khó đọc bằng mắt, cần chú ý byte order (`BIG_ENDIAN`) và schema version | WAL hiệu năng cao, lưu trữ hàng triệu sự kiện hoặc payload nhị phân |
+          | **Độ dài cố định** (Fixed-Length Records) | Nhảy tới bản ghi thứ `k` ngay bằng `offset = header + k * recordSize` (**O(1)**) | Lãng phí chỗ nếu trường có độ dài biến thiên (chuỗi ngắn/dài) | Bảng chỉ mục `(id -> offset, length)`, dữ liệu đo đạc cấu trúc đồng nhất |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Nhật ký sự kiện kinh doanh cần đọc debug dễ: dùng JSON Lines (mỗi dòng 1 JSON kết thúc bằng `\n`, kèm trường `v: 1`).
+          - Tệp chỉ mục tra cứu nhanh trên đĩa: bản ghi cố định 24 bytes gồm `[8B keyHash][8B dataOffset][4B dataLen][4B crc32]`.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Với tệp nhị phân bằng `ByteBuffer` hay `DataOutputStream`, luôn cố định rõ ràng **Endianness** (mặc định Java `ByteBuffer` là `BIG_ENDIAN`), và với CSV/text phân cách bằng dấu phẩy/dòng mới, đừng quên quy tắc escape hoặc chuyển sang NDJSON/length-prefix để tránh dữ liệu người dùng chứa `\n` làm vỡ cấu trúc dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định định dạng bản ghi có khả năng nhận biết phiên bản và phát hiện dữ liệu thiếu như thế nào?"
+        knowledge: "Thiết kế phần đầu (header) cho tệp hoặc từng bản ghi gồm magic bytes nhận diện định dạng, số phiên bản lược đồ (format version), độ dài payload tường minh (length prefix) và mã kiểm tra toàn vẹn (checksum/CRC) hoặc điểm đánh dấu kết thúc. Nhờ độ dài và checksum, bộ đọc phân biệt được bản ghi hoàn chỉnh với phần bị cắt cụt ở cuối tệp."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để định dạng bản ghi vừa **nhận biết được phiên bản** vừa **phát hiện chính xác dữ liệu thiếu/hỏng**, tôi thiết kế cấu trúc tự mô tả gồm: **Magic Bytes** nhận diện định dạng, **Format Version** để tiến hóa lược đồ, **Length Prefix** cho biết kích thước chính xác, và **Checksum (CRC32/CRC32C)** phủ toàn bộ khung bản ghi.
+
+          **2. Vai trò từng thành phần trong khung tệp & bản ghi**
+
+          - **File Header (đầu tệp):** Chứa `Magic Bytes` (ví dụ `4` byte `"WAL1"`) để từ chối đọc nhầm tệp lạ, và `Format Version` (ví dụ `short version = 2`) để bộ đọc chọn bộ giải mã tương thích ngược.
+          - **Record Header (đầu mỗi bản ghi):** Chứa `recordVersion` (nếu từng bản ghi có thể nâng cấp dần), `lsn` (số thứ tự), và `payloadLength` (độ dài tường minh).
+          - **Checksum / Trailer:** Mã `CRC32C` tính trên `[header + payload]`. Nếu sập nguồn khi ghi dở, bộ đọc hoặc gặp `EOF` sớm trước khi đọc đủ `payloadLength` bytes, hoặc đọc thấy `CRC32C` không khớp — từ đó phân biệt rõ bản ghi trọn vẹn với bản ghi bị cắt cụt.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Cấu trúc 1 bản ghi nhị phân tự kiểm chứng:
+          +------------+---------+--------+----------------+---------+--------+
+          | Magic (2B) | Ver(2B) | LSN(8B)| PayloadLen(4B) | Payload | CRC32C |
+          |  0xCAFE    |    1    |  1042  |      128       | (128 B) | (4 B)  |
+          +------------+---------+--------+----------------+---------+--------+
+          -> Nếu tệp bị cắt cụt chỉ còn 60/128 bytes ở cuối: EOF ngay lúc readFully(128) -> phát hiện ghi dở 100%.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng chỉ dựa vào ký tự xuống dòng `\n` hoặc đóng ngoặc `}` của JSON để đoán bản ghi đầy đủ — một chuỗi JSON bị cắt cụt ở giữa hoặc bị lật 1 bit trong số tiền vẫn có thể vô tình đóng ngoặc hợp lệ. Luôn cần **độ dài tường minh + checksum**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý charset, ký tự xuống dòng và chuẩn hóa Unicode để dữ liệu có thể đọc lại trên nhiều máy ra sao?"
+        knowledge: "Không phụ thuộc vào bảng mã mặc định hay ký tự xuống dòng mặc định của hệ điều hành (Charset.defaultCharset(), line.separator): luôn chỉ định tường minh StandardCharsets.UTF_8 khi đọc/ghi ký tự, cố định quy ước xuống dòng (như LF), chọn chuẩn hóa Unicode nhất quán (NFC) cho khóa so khớp và lưu mốc thời gian theo ISO-8601 UTC."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Nguyên tắc bắt buộc là **tuyệt đối không phụ thuộc vào giá trị mặc định của hệ điều hành** (`Charset.defaultCharset()`, `line.separator`, múi giờ local); mọi thao tác văn bản đều phải cố định tường minh **`StandardCharsets.UTF_8`**, **ký tự xuống dòng `LF (\n)`**, **chuẩn hóa Unicode `NFC`** cho khóa tra cứu và **mốc thời gian ISO-8601 UTC**.
+
+          **2. Bốn quy chuẩn để tệp di chuyển xuyên máy an toàn**
+
+          - **Bảng mã ký tự:** Luôn truyền `StandardCharsets.UTF_8` vào `Files.readString`, `Files.writeString`, `InputStreamReader`, `OutputStreamWriter` (không dùng constructor không tham số của `FileReader`/`FileWriter` cũ ở các bản Java trước 18 hoặc môi trường cấu hình `file.encoding` khác nhau).
+          - **Ký tự xuống dòng:** Luôn ghi `\n` (`LF`) thay cho `System.lineSeparator()`, và khi đọc cần chấp nhận tách được cả `\r\n` phòng tệp bị mở/chỉnh trên Windows.
+          - **Chuẩn hóa Unicode (`NFC` vs `NFD`):** Tiếng Việt hoặc tên tệp từ macOS thường ở dạng `NFD` (dấu tách rời) trong khi Windows/Linux dùng `NFC` (dựng sẵn). Phải gọi `Normalizer.normalize(text, Normalizer.Form.NFC)` trước khi lưu khóa hoặc tính hash/checksum.
+          - **Thời gian & Số:** Lưu timestamp dạng `Instant.toString()` (`2026-04-01T02:00:00Z`) và không dùng `DecimalFormat` phụ thuộc `Locale` (dễ biến `12.5` thành `12,5`).
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          String key = Normalizer.normalize(rawKey.trim(), Normalizer.Form.NFC);
+          String line = Instant.now().toString() + "\t" + key + "\n"; // Luôn LF, UTC, UTF-8
+          Files.writeString(path, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu dùng chuỗi có UTF-8 BOM (`\uFEFF`) ở đầu tệp xuất từ Excel/Windows, khóa ở dòng đầu tiên có thể bị dính ký tự ẩn `\uFEFF` làm hỏng bước parse header hoặc so khớp khóa nếu bộ đọc không chủ động kiểm tra và cắt BOM.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Java Path, Files, an toàn đường dẫn và luồng I/O"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng Path và Files trong Java để xây dựng đường dẫn độc lập nền tảng như thế nào?"
+        knowledge: "Sử dụng API java.nio.file (Path.of, path.resolve, path.normalize, Files.*) thay cho nối chuỗi dấu gạch chéo thủ công hay lớp java.io.File cũ vốn giấu lỗi bằng boolean. Nắm sự khác biệt về dấu phân cách, ký tự tên tệp bị cấm trên Windows/POSIX và cách Files ném ngoại lệ cụ thể (IOException) giúp chẩn đoán lỗi chính xác."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi sử dụng hoàn toàn bộ API **NIO.2 (`java.nio.file.Path` và `Files`)** để dựng đường dẫn qua `Path.of` và `resolve` thay cho nối chuỗi `/` hay `\` thủ công, đồng thời thay thế `java.io.File` cũ vì `Files` báo lỗi tường minh bằng `IOException` thay vì trả `false` mơ hồ.
+
+          **2. So sánh NIO.2 (`Path`/`Files`) vs `java.io.File` cũ**
+
+          | Tiêu chí | `java.nio.file.Path` & `Files` | `java.io.File` (Legacy) |
+          | :--- | :--- | :--- |
+          | **Ghép đường dẫn đa nền tảng** | `base.resolve("wal").resolve("001.log")` tự xử lý `/` và `\` đúng chuẩn OS | Dễ sai khi nối chuỗi thủ công hoặc dính `//` thừa |
+          | **Báo lỗi khi xóa / đổi tên** | Ném `NoSuchFileException`, `AccessDeniedException`, `AtomicMoveNotSupportedException` rõ nguyên nhân | `file.delete()` / `renameTo()` chỉ trả `boolean false` (không biết vì sao lỗi!) |
+          | **Tính năng hệ thống tệp** | Hỗ trợ `ATOMIC_MOVE`, `NOFOLLOW_LINKS`, thuộc tính POSIX/ACL, `DirectoryStream` | Thiếu hoàn toàn tùy chọn liên kết tượng trưng và thuộc tính quyền chi tiết |
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          Path baseDir = Path.of(System.getProperty("app.data.dir", "data"));
+          Path walDir = baseDir.resolve("wal").normalize();
+          Files.createDirectories(walDir);
+          Path segment = walDir.resolve("seg-0001.log");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng quên sự khác biệt tên tệp giữa POSIX và Windows: trên Windows, các ký tự `:`, `*`, `?`, `<`, `>`, `|` và tên thiết bị dành riêng (`CON`, `NUL`, `PRN`) bị cấm — nên tránh đặt tên tệp chứa `:` từ timestamp ISO (`2026-04-01T10:00:00Z`), mà thay bằng `20260401T100000Z`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tránh lỗi path traversal khi đường dẫn hoặc tên tệp chịu ảnh hưởng từ đầu vào của người dùng ra sao?"
+        knowledge: "Không bao giờ tin tưởng chuỗi tên tệp đầu vào chứa .., /, backslash, null byte hoặc đường dẫn tuyệt đối. Chuẩn hóa đường dẫn gốc bằng toRealPath() hoặc normalize().toAbsolutePath(), nối đường dẫn con bằng resolve() rồi kiểm tra bắt buộc canonicalChild.startsWith(canonicalBase), kết hợp danh sách trắng ký tự cho tên tệp người dùng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để chống hoàn toàn lỗi **Path Traversal**, tôi áp dụng nguyên tắc phòng thủ nhiều lớp: kiểm tra danh sách trắng cho tên tệp đầu vào, nối đường dẫn bằng `resolve()`, chuẩn hóa tuyệt đối bằng `normalize().toAbsolutePath()` (hoặc `toRealPath()`) và **bắt buộc khẳng định `targetPath.startsWith(basePath)`**.
+
+          **2. Cơ chế phòng thủ 3 bước**
+
+          - **Lớp 1 — Làm sạch / Whitelist đầu vào:** Từ chối ngay nếu chuỗi chứa null byte (`\0`), ký tự phân cách thư mục (`/`, `\`) hoặc tiền tố `..` khi chỉ mong đợi một tên tệp đơn.
+          - **Lớp 2 — Chuẩn hóa tuyệt đối (Canonicalization):** Chuẩn hóa thư mục gốc `Path base = rawBase.toAbsolutePath().normalize()` (hoặc `toRealPath()` để giải quyết cả symlink), nối con `Path target = base.resolve(userInput).normalize()`.
+          - **Lớp 3 — Kiểm tra tiền tố `Path.startsWith`:** Lưu ý dùng **`Path.startsWith(Path)`** (so sánh theo từng thành phần thư mục), **không** dùng `String.startsWith(String)` vì `/var/data_secret` sẽ vượt qua kiểm tra `"/var/data_secret".startsWith("/var/data")`!
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          Path safeResolve(Path baseDir, String userFileName) throws IOException {
+              if (!userFileName.matches("[a-zA-Z0-9._-]{1,128}")) {
+                  throw new IllegalArgumentException("Invalid filename");
+              }
+              Path canonicalBase = baseDir.toRealPath();
+              Path target = canonicalBase.resolve(userFileName).normalize();
+              if (!target.startsWith(canonicalBase) || target.equals(canonicalBase)) {
+                  throw new SecurityException("Path traversal detected: " + userFileName);
+              }
+              return target;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Rất nhiều lập trình viên dùng `String.startsWith` (`"/app/uploads-evil".startsWith("/app/uploads") == true`) hoặc gọi `resolve("/etc/passwd")` (trong Java NIO, `base.resolve(absolutePath)` sẽ **vứt bỏ `base`** và trả thẳng `"/etc/passwd"`!). Kiểm tra `target.startsWith(canonicalBase)` bằng `Path` giải quyết triệt để cả hai bẫy này.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá nguy cơ symlink và thay đổi đường dẫn giữa lúc kiểm tra với lúc mở tệp như thế nào?"
+        knowledge: "Nhận diện lỗ hổng TOCTOU (Time-of-Check to Time-of-Use) và tấn công liên kết tượng trưng (symlink): kiểm tra Files.exists hoặc bắt đầu đường dẫn rồi mới mở tệp tạo cửa sổ cho kẻ tấn công tráo symlink trỏ ra ngoài thư mục gốc. Cần dùng LinkOption.NOFOLLOW_LINKS khi kiểm tra hoặc mở nếu hệ điều hành hỗ trợ, và ưu tiên thao tác nguyên tử trực tiếp thay vì kiểm tra trước."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Kiểm tra trước rồi mới mở tệp (`Files.exists` hoặc `isSymbolicLink` rồi mới gọi `Files.newInputStream`) tạo ra cửa sổ **TOCTOU (Time-of-Check to Time-of-Use)** cho phép kẻ tấn công tráo symlink ở giữa hai bước; do đó cần dùng **`LinkOption.NOFOLLOW_LINKS`** (khi OS hỗ trợ) và **thao tác mở nguyên tử trực tiếp** như `CREATE_NEW` thay vì kiểm tra rời.
+
+          **2. Cơ chế tấn công Symlink + TOCTOU và cách phòng ngừa**
+
+          - **Nguy cơ Symlink Escape:** Đường dẫn `/app/uploads/report.txt` nhìn bề ngoài nằm trong `/app/uploads`, nhưng nếu `report.txt` là symlink trỏ tới `/etc/shadow`, phép `normalize()` (chỉ xử lý `..` thuần chuỗi) vẫn cho qua và thao tác mở tệp sẽ đọc/ghi đè tệp hệ thống ngoài vùng cho phép.
+          - **Nguy cơ TOCTOU:** Kẻ tấn công đợi ngay sau lệnh `if (!Files.isSymbolicLink(p))` rồi thay `p` bằng symlink trước khi lệnh `Files.readAllBytes(p)` chạy.
+          - **Cách phòng chống:**
+            - Truyền `LinkOption.NOFOLLOW_LINKS` vào `Files.readAttributes` / `Files.exists` và tùy chọn mở không theo symlink nếu OS hỗ trợ (`O_NOFOLLOW` / kiểm tra `toRealPath()` đối chiếu thư mục gốc trên file descriptor đang mở).
+            - Khi tạo tệp mới, dùng `StandardOpenOption.CREATE_NEW` để nhân OS kiểm tra tồn tại và tạo tệp trong **một lời gọi nguyên tử duy nhất**.
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          // Tránh TOCTOU khi tạo tệp: không check Files.exists(p) rồi mới createFile(p)
+          try (FileChannel ch = FileChannel.open(target,
+                  StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+              // Tạo nguyên tử: nếu target vừa bị chèn symlink hoặc tệp khác -> ném FileAlreadyExistsException ngay
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Khác với `normalize()` (không chạm đĩa), `toRealPath()` (không truyền `NOFOLLOW_LINKS`) sẽ giải phân giải symlink để phát hiện đích thực nằm ngoài thư mục gốc, nhưng vẫn cần kết hợp `LinkOption.NOFOLLOW_LINKS` hoặc kiểm tra quyền thư mục cha chặt chẽ (người ngoài không có quyền ghi vào thư mục chứa tệp) để ngăn tráo symlink.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết lập quyền truy cập cho thư mục và tệp dữ liệu để giới hạn người dùng, tiến trình có thể đọc ghi ra sao?"
+        knowledge: "Áp dụng nguyên tắc đặc quyền tối thiểu khi tạo tệp và thư mục chứa dữ liệu: trên POSIX dùng PosixFilePermissions/FileAttribute (ví dụ 0700 cho thư mục, 0600 cho tệp) ngay lúc tạo thay vì đổi quyền sau khi ghi để tránh cửa sổ lộ dữ liệu; trên Windows quản lý qua AclFileAttributeView và tài khoản dịch vụ riêng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi áp dụng nguyên tắc **đặc quyền tối thiểu ngay tại thời điểm khởi tạo tệp và thư mục** (`0700` cho thư mục, `0600` cho tệp trên POSIX) thông qua `FileAttribute`, thay vì tạo tệp với quyền mặc định `umask` rồi mới gọi `setPermissions` sau khi đã ghi xong dữ liệu nhạy cảm.
+
+          **2. Cơ chế thiết lập quyền an toàn trên POSIX và Windows**
+
+          - **Trên Linux/macOS (POSIX):**
+            - Truyền `PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))` (`0700`) vào `Files.createDirectories(...)` và `"rw-------"` (`0600`) vào `Files.createFile(...)` / `FileChannel.open(..., attr)`.
+            - *Lý do phải đặt lúc tạo:* Nếu tạo tệp trước rồi mới `chmod 0600` sau, trong khoảng thời gian giữa hai lệnh (hoặc nếu ghi xong mới đổi quyền), người dùng khác trên cùng máy vẫn có thể mở đọc tệp theo `umask` mặc định (`0644`).
+          - **Trên Windows (NTFS):** Không hỗ trợ `PosixFileAttributeView`; cần chạy tiến trình dưới tài khoản dịch vụ riêng và thiết lập ACL qua `AclFileAttributeView` (chỉ cấp quyền cho `SYSTEM`, `Administrators` và service account đó).
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          FileAttribute<Set<PosixFilePermission>> fileAttr =
+                  PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
+          try (FileChannel ch = FileChannel.open(secretFile,
+                  EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), fileAttr)) {
+              // Tệp sinh ra đã có sẵn quyền 0600 ngay từ byte đầu tiên
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu mã Java chạy đa nền tảng, gọi thẳng `PosixFilePermissions` trên Windows sẽ ném `UnsupportedOperationException`. Hãy kiểm tra `FileSystems.getDefault().supportedFileAttributeViews().contains("posix")` để chọn nhánh POSIX hoặc ACL phù hợp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quản lý InputStream, OutputStream và FileChannel bằng cơ chế đóng tài nguyên an toàn trong Java như thế nào?"
+        knowledge: "Luôn sử dụng try-with-resources cho mọi luồng và kênh thực hiện AutoCloseable để bảo đảm đóng file descriptor cả khi xảy ra ngoại lệ (tránh rò rỉ file handle dẫn đến lỗi Too many open files). Lưu ý xử lý đúng ngoại lệ bị nuốt (suppressed exceptions) và thứ tự flush/force trước khi khối try đóng tài nguyên."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi luôn quản lý mọi `InputStream`, `OutputStream` và `FileChannel` bằng khối **`try-with-resources`** để bảo đảm giải phóng *file descriptor* ngay cả khi xảy ra ngoại lệ, đồng thời thực hiện `flush()` / `force(true)` **trước khi thoát khối `try`** và tôn trọng cơ chế `suppressed exceptions`.
+
+          **2. Ba quy tắc then chốt khi đóng tài nguyên I/O**
+
+          - **Chống rò rỉ File Descriptor:** Không đóng ở cuối hàm bình thường hay dùng `close()` thủ công dễ bỏ sót khi có exception; rò rỉ handle sẽ làm tiến trình sập với lỗi `IOException: Too many open files` (đạt giới hạn `ulimit -n`).
+          - **Thứ tự `flush` / `force` trước `close`:** Với `BufferedOutputStream` bọc ngoài `FileOutputStream` hoặc `FileChannel`, gọi `out.flush()` (đẩy buffer Java xuống OS) rồi `channel.force(true)` (đẩy xuống đĩa) **bên trong thân `try`** trước khi `try-with-resources` tự gọi `close()`.
+          - **Lưu ý Suppressed Exceptions:** Nếu thân `try` ném `IOException` (ví dụ hết đĩa) và lệnh `close()` tự động sau đó lại ném thêm lỗi khi flush nốt buffer, `try-with-resources` giữ lại ngoại lệ chính và gắn lỗi lúc `close()` vào `getSuppressed()` thay vì nuốt mất lỗi gốc như khối `try-finally` cũ.
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          try (FileChannel ch = FileChannel.open(tempFile, CREATE_NEW, WRITE)) {
+              while (buf.hasRemaining()) {
+                  ch.write(buf);
+              }
+              ch.force(true); // Bắt buộc force trước khi thoát try để đảm bảo độ bền
+          } // ch.close() tự động chạy kể cả khi write/force ném IOException
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Khi bọc `try (var bos = new BufferedOutputStream(Files.newOutputStream(p)))`, chỉ cần khai báo lớp ngoài cùng (hoặc tách từng biến theo thứ tự mở trong `try(...)` để đóng ngược thứ tự); nếu khai báo riêng `FileChannel` bên trong `BufferedOutputStream`, đừng đóng nhầm channel trước khi `bos.flush()` xong!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn kiểu mở tệp khi cần tạo mới, ghi đè hoặc nối thêm để không vô tình mất dữ liệu ra sao?"
+        knowledge: "Nắm rõ ngữ nghĩa các StandardOpenOption trong NIO.2: CREATE_NEW bảo đảm tạo nguyên tử và thất bại nếu tệp đã tồn tại (tránh ghi đè nhầm); APPEND đẩy con trỏ ghi xuống cuối tệp; TRUNCATE_EXISTING xóa sạch nội dung cũ ngay lúc mở (nguy hiểm nếu sập trước khi ghi xong), nên thay bằng ghi tệp tạm rồi thay thế nguyên tử khi cần cập nhật toàn tệp."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi lựa chọn tổ hợp **`StandardOpenOption`** phù hợp với từng ngữ nghĩa ghi: dùng **`CREATE_NEW`** để tạo tệp độc quyền không ghi đè nhầm, **`CREATE` + `APPEND`** cho tệp nhật ký nối tiếp, và **tránh dùng `TRUNCATE_EXISTING`** trên tệp dữ liệu chính (thay bằng ghi tệp tạm rồi đổi tên nguyên tử).
+
+          **2. Bảng lựa chọn `StandardOpenOption` theo mục đích**
+
+          | Nhu cầu ghi | Tùy chọn đúng | Nguy cơ nếu chọn sai |
+          | :--- | :--- | :--- |
+          | **Tạo tệp mới duy nhất** (tệp tạm, khóa, segment mới) | `CREATE_NEW, WRITE` | Dùng `CREATE` thường sẽ âm thầm mở và ghi đè nếu tệp đã tồn tại |
+          | **Ghi nối tiếp nhật ký (WAL / Log)** | `CREATE, APPEND, WRITE` | Nếu thiếu `APPEND`, con trỏ bắt đầu ở byte `0` và ghi đè mất dữ liệu đầu tệp |
+          | **Cập nhật toàn bộ snapshot** | Tạo tệp tạm (`CREATE_NEW, WRITE`) -> `force` -> `ATOMIC_MOVE` | Dùng `CREATE, TRUNCATE_EXISTING` sẽ **xóa trắng tệp chính ngay lúc mở** — sập trước khi ghi xong là mất sạch dữ liệu! |
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          // Nối tiếp an toàn vào WAL:
+          try (FileChannel wal = FileChannel.open(walPath,
+                  StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+              // Mọi thao tác ghi luôn nối vào cuối tệp
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** `Files.writeString(path, content)` khi không truyền tùy chọn nào sẽ dùng mặc định `[CREATE, TRUNCATE_EXISTING, WRITE]`. Rất nhiều hệ thống bị mất trắng file cấu hình/trạng thái khi mất điện đúng lúc gọi `Files.writeString` đè trực tiếp lên file chính!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý trường hợp một thao tác ghi chỉ ghi được một phần dữ liệu yêu cầu như thế nào?"
+        knowledge: "Hiểu rằng FileChannel.write(ByteBuffer) có thể chỉ ghi một phần số byte còn lại trong buffer (short write) tùy thuộc bộ đệm hệ điều hành hoặc ngắt tín hiệu. Luôn dùng vòng lặp while (buffer.hasRemaining()) channel.write(buffer) cho đến khi ghi hết toàn bộ dữ liệu hoặc gặp ngoại lệ, tương tự khi đọc đủ kích thước khung bản ghi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Một lệnh gọi `FileChannel.write(ByteBuffer)` **không cam kết ghi hết toàn bộ `buffer.remaining()` byte trong một lần** (*short/partial write*), nên tôi luôn bọc thao tác ghi (và đọc khung cố định) trong vòng lặp **`while (buffer.hasRemaining())`** cho đến khi hết buffer hoặc nhận ngoại lệ.
+
+          **2. Nguyên nhân và cơ chế xử lý Short Write / Short Read**
+
+          - **Vì sao xảy ra partial write/read:** Hợp đồng của `WritableByteChannel.write` chỉ bảo đảm ghi từ `0` đến `r` byte tùy kích thước bộ đệm I/O hạt nhân, ngắt tín hiệu hoặc giới hạn từng lần truyền của OS; tương tự `ReadableByteChannel.read` có thể trả ít byte hơn kích thước khung bản ghi trong một lần gọi.
+          - **Hậu quả nếu quên vòng lặp:** Bản ghi bị thiếu vài byte cuối, làm lệch toàn bộ offset các bản ghi nối tiếp phía sau trong WAL hoặc hỏng checksum.
+          - **Cách xử lý chuẩn:**
+            - Khi ghi: lặp `while (buf.hasRemaining()) { ch.write(buf); }`.
+            - Khi đọc đúng `N` byte: lặp `while (buf.hasRemaining()) { int n = ch.read(buf); if (n == -1) throw new EOFException(...); }`.
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          static void writeFully(FileChannel channel, ByteBuffer src) throws IOException {
+              while (src.hasRemaining()) {
+                  channel.write(src);
+              }
+          }
+
+          static void readFully(FileChannel channel, ByteBuffer dst) throws IOException {
+              while (dst.hasRemaining()) {
+                  if (channel.read(dst) == -1) throw new EOFException("Unexpected EOF while reading frame");
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Trong vòng lặp `readFully`, nếu quên kiểm tra `n == -1` (`EOF`), chương trình sẽ rơi vào **vòng lặp vô tận (infinite loop)** ăn 100% CPU khi gặp tệp bị cắt cụt ở cuối!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Buffering, fsync, ghi nguyên tử và tính bền vững"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích tác động của buffering đến hiệu năng và thời điểm dữ liệu thực sự được đẩy xuống thiết bị lưu trữ ra sao?"
+        knowledge: "Phân biệt ba tầng đệm trên đường ghi: bộ đệm trong tiến trình Java (như BufferedOutputStream), bộ nhớ đệm trang của hệ điều hành (OS page cache), và bộ nhớ đệm ghi trên phần cứng ổ đĩa (disk write cache). Buffering giúp gom nhiều lần ghi nhỏ thành ít lời gọi hệ thống để tăng thông lượng, nhưng làm dữ liệu chưa nằm trên phần cứng bền vững cho tới khi được flush và sync."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Dữ liệu ghi từ ứng dụng Java đi qua **ba tầng đệm tuần tự** (*JVM user-space buffer -> OS page cache -> Disk controller write cache*); buffering giúp tăng thông lượng mạnh nhờ gom nhiều lần ghi nhỏ thành ít syscall, nhưng đồng thời khiến dữ liệu chưa thực sự bền vững cho tới khi được đẩy qua đủ cả ba tầng bằng `flush()` và `fsync`/`force()`.
+
+          **2. Cơ chế ba tầng đệm trên đường ghi**
+
+          | Tầng đệm | Vị trí & Vai trò | Lệnh đẩy xuống tầng kế tiếp | Điều gì xảy ra nếu sập khi chưa đẩy? |
+          | :--- | :--- | :--- | :--- |
+          | **1. JVM Buffer** (`BufferedOutputStream`) | Bộ nhớ heap của tiến trình Java; giảm số lần chuyển ngữ cảnh syscall `write()` | `out.flush()` (hoặc buffer đầy/đóng luồng) | Crash tiến trình Java (`kill -9`) -> mất sạch dữ liệu chưa flush |
+          | **2. OS Page Cache** | RAM của nhân hệ điều hành; trì hoãn ghi xuống đĩa (write-back) để tối ưu I/O | `FileChannel.force(true)` / `fsync()` | Crash JVM vẫn còn trong OS RAM, nhưng **mất điện/kernel panic** -> mất dữ liệu |
+          | **3. Disk Write Cache** | Cache DRAM trên phần cứng SSD/HDD/RAID | Lệnh flush cache đĩa do `fsync` kích hoạt (khi đĩa không tắt flush) | Mất điện khi disk write-back cache chưa có tụ điện bảo vệ -> mất dữ liệu |
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          // Ghi 10.000 dòng log:
+          // - Không buffer: 10.000 syscalls -> rất chậm.
+          // - BufferedOutputStream + flush(): 10 lần syscalls -> nhanh, nhưng mới tới OS Page Cache.
+          // - Cuối batch gọi ((FileOutputStream) raw).getChannel().force(true) -> đẩy xuống đĩa vật lý.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nhiều người gọi `bufferedOut.flush()` rồi yên tâm nghĩ dữ liệu đã nằm trên ổ cứng. Thực tế `OutputStream.flush()` **chỉ chuyển byte từ JVM sang RAM của hệ điều hành (Page Cache)**, hoàn toàn chưa chạm tới bề mặt lưu trữ bền vững.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao thao tác ghi thành công ở mức ứng dụng chưa luôn đồng nghĩa với dữ liệu đã bền vững sau mất điện như thế nào?"
+        knowledge: "Khi write() hoặc OutputStream.flush() trả về thành công, dữ liệu mới chỉ rời khỏi bộ đệm người dùng sang page cache của nhân hệ điều hành để hệ điều hành trì hoãn ghi xuống đĩa (write-back). Nếu mất điện hoặc kernel panic trước khi đồng bộ, dữ liệu trong RAM bay mất hoặc tệp bị ghi dở dang dù ứng dụng đã nhận kết quả thành công."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Lời gọi `write()` hay `flush()` trả về thành công chỉ báo rằng dữ liệu đã được sao chép vào **OS Page Cache (RAM của hệ điều hành)**; nhân hệ điều hành sẽ trì hoãn ghi xuống đĩa thật (*dirty pages write-back*) để gom I/O, nên nếu mất điện đột ngột trước lúc đó, dữ liệu đã báo "thành công" vẫn bị bay mất hoặc chỉ xuống đĩa một phần.
+
+          **2. Cơ chế tạo ra khoảng trống mất dữ liệu sau mất điện**
+
+          - **Cửa sổ Write-Back của OS:** Hệ điều hành thường giữ các trang bẩn (*dirty pages*) trong RAM vài giây đến vài chục giây (trên Linux kiểm soát qua `vm.dirty_expire_centisecs`) trước khi luồng nền `pdflush` ghi xuống đĩa.
+          - **Sắp xếp lại thứ tự ghi (Write Reordering):** Để tối ưu đầu đọc hoặc khối flash, tầng OS/ổ đĩa có thể ghi khối dữ liệu mới ra đĩa không theo đúng thứ tự ứng dụng gọi `write()`, tạo ra tệp nửa mới nửa cũ (*torn write*) hoặc kích thước tệp đã tăng nhưng nội dung toàn byte `0`.
+          - **Hậu quả nghiệp vụ:** Ứng dụng đã gửi HTTP `200 OK` xác nhận giao dịch, nhưng khi máy chủ khởi động lại sau cúp điện, bản ghi đó biến mất khỏi tệp.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          T0: App ghi 512 bytes bản ghi thanh toán -> write() trả về 512 (nằm trong Page Cache RAM).
+          T1: App trả 200 OK cho khách hàng.
+          T2 (sau 200ms): Mất điện máy chủ trước chu kỳ write-back của OS.
+          T3: Khởi động lại -> File thanh toán mất hoàn toàn bản ghi T0 dù khách đã thấy 200 OK!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Ngay cả khi gọi `fsync`, trên một số ổ đĩa/VM ảo hóa cấu hình bật write-back cache bỏ qua lệnh flush phần cứng (`barrier=0` hoặc ổ cứng giả lập), dữ liệu vẫn có thể mất khi cúp điện — vì vậy với dữ liệu tối quan trọng cần kết hợp **replication đa máy** và **kiểm tra cấu hình lưu trữ hạ tầng**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quyết định khi nào cần gọi cơ chế đồng bộ dữ liệu xuống bộ nhớ bền vững như FileChannel.force như thế nào?"
+        knowledge: "Cân bằng giữa độ bền vững và chi phí IOPS rất đắt của fsync/FileChannel.force(true): với giao dịch tài chính hoặc commit nhật ký WAL quan trọng phải gọi force trước khi xác nhận cho client; với tải ghi tần suất cao có thể áp dụng group commit (gom nhiều bản ghi rồi force một lần) hoặc sync định kỳ theo cửa sổ thời gian chấp nhận RPO."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi quyết định tần suất gọi `FileChannel.force()` dựa trên **ngân sách mất dữ liệu (RPO)** và **chi phí IOPS của phần cứng**: bắt buộc `force` trước khi xác nhận đối với giao dịch đơn lẻ quan trọng (*RPO = 0*), hoặc dùng **Group Commit** / **sync theo chu kỳ** khi cần thông lượng ghi cao.
+
+          **2. Ba chiến lược đồng bộ hóa dữ liệu bền vững**
+
+          | Chiến lược | Khi nào dùng | RPO sau mất điện | Thông lượng ghi |
+          | :--- | :--- | :--- | :--- |
+          | **Per-Transaction `force`** | Giao dịch tiền tệ, đổi mật khẩu, snapshot ít ghi | **0** (không mất giao dịch đã ack) | Thấp nhất (bị giới hạn bởi độ trễ `fsync` ~0.2–5ms/lần) |
+          | **Group Commit (Batch `force`)** | Hệ thống ghi tải cao nhưng vẫn đòi *RPO = 0* | **0** (chỉ ack cho cả nhóm sau khi 1 lần `force` xong) | Rất cao (chia sẻ 1 lần `fsync` cho 50–500 bản ghi đang chờ) |
+          | **Periodic `force` (Time/Size)** | Log sự kiện, metrics, cache chấp nhận mất vài trăm ms | Có thể mất tối đa 1 chu kỳ (ví dụ `1s`) | Cực cao |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Group Commit trong WAL:
+          - Luồng A, B, C cùng đẩy 3 bản ghi vào hàng đợi ghi trong cửa sổ 2ms.
+          - Single-writer ghi cả 3 bản ghi vào FileChannel -> gọi 1 lần `channel.force(true)`.
+          - Sau khi `force` trả về thành công mới đồng loạt mở khóa trả `OK` cho A, B, C.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng gọi `force(true)` cho từng dòng trong một vòng lặp nhập 100.000 bản ghi từ file CSV — hãy ghi toàn bộ 100.000 dòng vào tệp tạm rồi gọi `force(true)` **đúng một lần** ở cuối trước khi `ATOMIC_MOVE`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt đồng bộ nội dung tệp, metadata và thay đổi mục thư mục trong chiến lược bảo đảm độ bền ra sao?"
+        knowledge: "Phân biệt force(false) (chỉ đẩy nội dung dữ liệu, bỏ qua metadata không làm thay đổi kích thước) với force(true) (đẩy cả metadata như kích thước tệp, tương đương fsync so với fdatasync). Đặc biệt khi tạo tệp mới hoặc đổi tên tệp, mục thư mục (directory entry) nằm ở inode thư mục cha nên cần fsync cả thư mục cha (FileChannel.open(parentDir) trên POSIX) để bảo đảm tệp không biến mất sau mất điện."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Trong Java NIO, tôi phân biệt rõ ba mức đồng bộ: **`force(false)`** (chỉ đẩy dữ liệu, giống `fdatasync`), **`force(true)`** (đẩy cả dữ liệu và metadata như kích thước tệp, giống `fsync`), và **`fsync` thư mục cha** để bảo đảm chính cái tên tệp mới tạo hoặc vừa đổi tên không bị biến mất sau mất điện.
+
+          **2. Bảng phân biệt ba cấp độ đồng bộ**
+
+          | Thao tác | Phạm vi đồng bộ | Dùng khi nào |
+          | :--- | :--- | :--- |
+          | **`channel.force(false)`** | Chỉ các khối dữ liệu (chỉ đẩy metadata tối thiểu cần để đọc lại dữ liệu, bỏ qua `mtime` nếu size không đổi) | Ghi đè tại chỗ vào tệp đã cấp phát kích thước cố định trước (*pre-allocated WAL*) -> nhanh hơn `force(true)` |
+          | **`channel.force(true)`** | Nội dung dữ liệu **+ toàn bộ metadata** của tệp (bao gồm `file size` mới) | Nối thêm dữ liệu làm tăng kích thước tệp hoặc ghi tệp tạm mới |
+          | **Sync thư mục cha** (`FileChannel.open(parentDir, READ).force(true)`) | Cập nhật **directory entry** ánh xạ `tên tệp -> inode` trong thư mục cha | Bắt buộc ngay sau khi tạo tệp mới hoặc `Files.move(..., ATOMIC_MOVE)` trên POSIX |
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          // Trên Linux/POSIX, sau khi Files.move(tmp, target, ATOMIC_MOVE, REPLACE_EXISTING):
+          try (FileChannel dirChannel = FileChannel.open(target.getParent(), StandardOpenOption.READ)) {
+              dirChannel.force(true); // Đảm bảo liên kết tên tệp đích nằm bền vững trong thư mục cha
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Một lỗi kinh điển trong hệ thống POSIX là chỉ `fsync` tệp dữ liệu mà **quên `fsync` thư mục cha** sau khi tạo tệp mới hoặc đổi tên. Khi mất điện, dữ liệu nằm trên đĩa nhưng mục thư mục chưa xuống đĩa nên khi khởi động lại, tệp biến mất hoàn toàn! (Lưu ý trên Windows không mở `FileChannel` cho thư mục bằng cách này được nên cần tách riêng nhánh `OS` khi gọi).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng quy trình ghi vào tệp tạm rồi đổi tên để tránh để lộ một bản ghi snapshot chưa hoàn chỉnh như thế nào?"
+        knowledge: "Thực hiện mẫu write-temp-then-rename trong cùng một thư mục (cùng phân vùng/mount point): tạo tệp tạm với tên riêng biệt, ghi toàn bộ nội dung snapshot, gọi FileChannel.force(true) và đóng tệp tạm, thực hiện Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING) sang tệp đích rồi fsync thư mục cha. Nhờ đó người đọc luôn thấy bản cũ trọn vẹn hoặc bản mới trọn vẹn."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để cập nhật snapshot mà không bao giờ để lộ tệp cắt dở cho người đọc, tôi thực hiện mẫu **Write-Temp-Then-Rename** gồm 5 bước chặt chẽ trong cùng thư mục đích: *tạo tệp tạm duy nhất -> ghi đủ dữ liệu -> `force(true)` & đóng -> `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` -> `fsync` thư mục cha*.
+
+          **2. Cơ chế từng bước bảo vệ tính nguyên tử & bền vững**
+
+          - **Bước 1 — Tạo tệp tạm trong cùng thư mục:** Dùng `Files.createTempFile(target.getParent(), "snap-", ".tmp")` để bảo đảm cùng filesystem/mount point với tệp đích (điều kiện tiên quyết cho `ATOMIC_MOVE`).
+          - **Bước 2 — Ghi trọn vẹn nội dung & checksum:** Viết toàn bộ dữ liệu snapshot vào tệp tạm (tệp chính vẫn nguyên vẹn phục vụ người đọc).
+          - **Bước 3 — `force(true)` và đóng tệp tạm:** Đẩy toàn bộ dữ liệu + kích thước tệp tạm xuống đĩa trước khi đổi tên, tránh tình trạng đổi tên trỏ sang tệp rỗng nếu cúp điện.
+          - **Bước 4 — `Files.move(tmp, target, ATOMIC_MOVE, REPLACE_EXISTING)`:** Hoán đổi con trỏ mục thư mục nguyên tử.
+          - **Bước 5 — `fsync` thư mục cha (trên POSIX):** Cố định liên kết tên tệp mới trong inode thư mục cha; và có khối `catch/finally` xóa `.tmp` nếu thất bại trước bước move.
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          Path tmp = Files.createTempFile(target.getParent(), ".snap-", ".tmp");
+          try {
+              try (FileChannel ch = FileChannel.open(tmp, WRITE)) {
+                  writeFully(ch, ByteBuffer.wrap(snapshotBytes));
+                  ch.force(true);
+              }
+              Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+              fsyncDirectoryIfSupported(target.getParent());
+          } finally {
+              Files.deleteIfExists(tmp);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nhiều người gọi `Files.createTempFile("snap-", ".tmp")` (thiếu tham số `dir` là `target.getParent()`) -> tệp tạo ra nằm ở `/tmp` khác phân vùng với `/var/data`, khiến `ATOMIC_MOVE` ném lỗi hoặc biến thành copy-rồi-xóa chậm và mất tính nguyên tử!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định điều kiện mà thao tác đổi tên tệp có thể nguyên tử và cách xử lý khi hệ thống tệp không hỗ trợ như thế nào?"
+        knowledge: "ATOMIC_MOVE chỉ hoạt động nguyên tử khi tệp nguồn và đích nằm trên cùng một hệ thống tệp (cùng ổ đĩa/mount point) và được hệ điều hành hỗ trợ (trên Windows hoặc khi tệp đang mở bởi tiến trình khác vẫn có thể thất bại). Khi hệ thống ném AtomicMoveNotSupportedException hoặc AccessDeniedException, không fallback sang copy-delete ngầm nếu cần nguyên tử mà phải dùng tệp manifest/con trỏ phiên bản kết hợp dọn dẹp lúc khởi động."
+        answer: |
+          **1. Trả lời trực diện**
+
+          `StandardCopyOption.ATOMIC_MOVE` chỉ hoạt động nguyên tử khi **tệp nguồn và tệp đích nằm trên cùng một hệ thống tệp (mount point)** và được OS/filesystem cho phép; khi hệ điều hành ném `AtomicMoveNotSupportedException` hoặc `AccessDeniedException`, **tuyệt đối không fallback ngầm sang copy-rồi-xóa** nếu yêu cầu nguyên tử, mà phải đổi sang kiến trúc **tệp phiên bản bất biến + tệp con trỏ/manifest**.
+
+          **2. Điều kiện để `ATOMIC_MOVE` hợp lệ và phương án thay thế**
+
+          - **Điều kiện cần:**
+            - Tệp tạm và tệp đích ở cùng một filesystem (cùng thư mục cha, không vắt qua 2 ổ đĩa hay mount point Docker volume khác nhau).
+            - Trên Windows, không bị tiến trình khác (hoặc trình quét virus, hoặc chính luồng đọc chưa đóng `InputStream`) khóa tệp đích làm `move` ném `AccessDeniedException`.
+          - **Cách xử lý khi không hỗ trợ `ATOMIC_MOVE` hoặc trên Windows có reader đang mở:**
+            - Không bao giờ nuốt lỗi rồi gọi `Files.move(tmp, target, REPLACE_EXISTING)` không có `ATOMIC_MOVE` (vì thao tác copy ngang filesystem sẽ để lộ tệp đang ghi dở!).
+            - Thay vào đó, ghi dữ liệu thành tệp bất biến mới `snapshot-000043.dat` (`force(true)`), rồi ghi một tệp con trỏ cực nhỏ `CURRENT` chứa tên phiên bản + checksum (hoặc dùng `manifest` dạng append-only) để reader chuyển sang đọc tệp mới, và dọn tệp cũ sau khi không còn ai đọc.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Mẫu Manifest / Versioned Snapshot (an toàn cả khi Windows khóa tệp đang đọc):
+          1. Ghi & force(true) file mới: data-v43.bin (không đụng tới data-v42.bin đang có người đọc!).
+          2. Ghi bản ghi mới vào `MANIFEST.log` (append-only + CRC): `{ "active": "data-v43.bin" }`.
+          3. Reader đọc bản ghi hợp lệ cuối cùng trong MANIFEST.log để mở đúng phiên bản mới nhất.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Trong Docker container, nếu bạn mount `/app/data` là volume ngoài còn `/app/tmp` nằm trong container layer, chúng là **hai filesystem khác nhau** dù nằm cùng thư mục `/app` -> `ATOMIC_MOVE` giữa `/app/tmp` và `/app/data` sẽ thất bại ngay lập tức!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích những điểm có thể mất dữ liệu nếu tiến trình dừng giữa ghi tệp tạm, flush và đổi tên như thế nào?"
+        knowledge: "Lần theo từng điểm cắt sự cố: nếu sập khi đang ghi tệp tạm, tệp đích cũ vẫn an toàn nhưng để lại tệp rác .tmp cần dọn lúc khởi động; nếu quên force tệp tạm trước move, sau mất điện tệp đích mới có thể trỏ tới dữ liệu rỗng hoặc rác; nếu quên sync thư mục cha sau move, tệp đích có thể vẫn trỏ bản cũ hoặc mất liên kết dù dữ liệu mới đã ghi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi lần theo từng ranh giới của quy trình *Write-Temp -> Force -> Rename -> Sync Parent Dir* để phân tích chính xác hậu quả ở mỗi điểm gãy; quy tắc cốt lõi là **mỗi bước phía sau chỉ an toàn nếu bước liền trước đã xuống đĩa hoàn toàn**.
+
+          **2. Phân tích từng điểm cắt khi tiến trình sập hoặc mất điện**
+
+          | Điểm gãy (Crash Point) | Trạng thái tệp chính | Rủi ro & Cách xử lý khi phục hồi |
+          | :--- | :--- | :--- |
+          | **1. Sập giữa lúc ghi `.tmp`** | Tệp đích cũ vẫn nguyên vẹn 100% | Để lại tệp `.tmp` mồ côi chiếm dung lượng -> quét xóa các `.tmp` cũ khi ứng dụng khởi động lại |
+          | **2. Ghi xong `.tmp`, quên `force(true)`, đã `ATOMIC_MOVE` rồi mất điện** | **NGUY HIỂM:** Mục thư mục đã trỏ sang tệp mới nhưng khối dữ liệu còn trong RAM bị mất | Khi bật lại, tệp đích có kích thước mới nhưng **rỗng (toàn byte `0`) hoặc chứa rác**! Phải bắt buộc `force(true)` `.tmp` *trước* `move` |
+          | **3. Đã `force` `.tmp` và gọi `ATOMIC_MOVE`, mất điện trước `fsync(parentDir)`** | Dữ liệu mới đã ở trên đĩa nhưng liên kết thư mục có thể chưa xuống đĩa | Khi bật lại, tệp đích vẫn trỏ bản cũ (hoặc mất tên tệp) và `.tmp` có thể còn sót -> gọi `fsync` thư mục cha ngay sau `move` |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Chuỗi thứ tự BẮT BUỘC (không được đảo):
+          [1] write(tmp) -> [2] tmp.force(true) -> [3] tmp.close() -> [4] ATOMIC_MOVE(tmp, target) -> [5] parentDir.force(true)
+          Nếu đảo [4] lên trước [2]: sau mất điện, `target` có nguy cơ trỏ vào một file rỗng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng xóa tệp `.tmp` bằng regex chung chung nếu có nhiều worker đang ghi song song — chỉ dọn các `.tmp` khi tiến trình giữ khóa khởi động một mình (hoặc theo tiền tố phiên chạy cũ / file đã hết lease).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế một giao thức ghi an toàn khi một thay đổi nghiệp vụ cần cập nhật nhiều tệp liên quan ra sao?"
+        knowledge: "Vì hệ thống tệp không hỗ trợ giao dịch nguyên tử đa tệp, không thể dựa vào hai lần Files.move rời rạc. Cần áp dụng nhật ký ghi trước (WAL) ghi nhận toàn bộ ý định cập nhật đa tệp vào một bản ghi có checksum và cờ commit, hoặc dùng tệp manifest/con trỏ phiên bản đổi nguyên tử để chuyển sang bộ tệp thế hệ mới chỉ sau khi mọi tệp thành phần đã ghi và fsync xong."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Vì hệ thống tệp POSIX/Windows **không hỗ trợ giao dịch nguyên tử trên nhiều tệp cùng lúc**, việc gọi hai lệnh `Files.move` liên tiếp vẫn có thể bị gãy ở giữa (tệp A mới, tệp B cũ); do đó tôi sử dụng **Manifest / Con trỏ thế hệ đổi nguyên tử** hoặc **WAL ghi ý định đa tệp có checksum** để gom điểm chuyển giao về **một thao tác nguyên tử duy nhất**.
+
+          **2. Hai giao thức cập nhật đa tệp an toàn**
+
+          - **Cách 1 — Bộ tệp bất biến + Manifest đổi nguyên tử (Phù hợp cập nhật bộ snapshot `A + B`):**
+            1. Ghi và `force(true)` đầy đủ các tệp thế hệ mới (`data-v10.bin`, `index-v10.idx`).
+            2. Ghi tệp `manifest.tmp` liệt kê `{gen: 10, data: "data-v10.bin", index: "index-v10.idx", crc: ...}` rồi `force(true)`.
+            3. Dùng **một lần `ATOMIC_MOVE`** thay thế `manifest.json` (kèm `fsync` thư mục cha) -> toàn bộ thế hệ `10` có hiệu lực đồng thời!
+          - **Cách 2 — Write-Ahead Log (Phù hợp cập nhật nhỏ thường xuyên lên nhiều tệp):**
+            1. Ghi toàn bộ thay đổi của cả A và B vào **một bản ghi WAL** (có length + CRC32C) và `force(true)` -> giao dịch được coi là *Committed*.
+            2. Áp dụng lên tệp A và tệp B; nếu sập giữa chừng khi mới sửa A, lúc khởi động lại WAL sẽ phát lại nốt phần sửa B.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Cập nhật đồng bộ Data + Index:
+          - Sai: move(data.tmp, data.db); move(idx.tmp, idx.db); -> Sập ở giữa làm data mới + idx cũ!
+          - Đúng: Ghi data-v2.db + idx-v2.idx (cả hai force xong) -> ATOMIC_MOVE(manifest.tmp, manifest.json).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Với mô hình Manifest thế hệ mới, đừng xóa các tệp của thế hệ `v9` ngay lập tức nếu còn luồng đọc cũ đang mở chúng; hãy xóa tệp thế hệ cũ sau khi mọi reader chuyển sang `v10` hoặc dọn ở lần khởi động/compaction tiếp theo.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Nhật ký Write-Ahead, kiểm soát toàn vẹn và xử lý lỗi I/O"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ghi nhật ký write-ahead để có thể phục hồi trạng thái sau sự cố theo nguyên tắc nào?"
+        knowledge: "Tuân thủ nguyên tắc WAL (Write-Ahead Logging): mọi thay đổi trạng thái phải được tuần tự hóa thành bản ghi nhật ký và đồng bộ bền vững (fsync) xuống tệp log trước khi áp dụng lên tệp dữ liệu chính hoặc xác nhận hoàn tất giao dịch. Khi khởi động lại sau sự cố, đọc lại từ snapshot gần nhất cộng các bản ghi log đã commit hợp lệ để dựng lại trạng thái nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Nguyên tắc cốt lõi của **Write-Ahead Logging (WAL)** là: mọi thay đổi trạng thái phải được ghi tuần tự vào tệp nhật ký và gọi **`fsync` (`force`) xuống đĩa trước khi** áp dụng lên trạng thái chính hoặc trả lời thành công cho người dùng; khi phục hồi sau sự cố, hệ thống nạp **snapshot gần nhất rồi phát lại các bản ghi WAL hợp lệ kế tiếp**.
+
+          **2. Cơ chế hoạt động hai pha (Ghi vận hành & Khôi phục)**
+
+          - **Khi ghi giao dịch:**
+            1. Đóng khung bản ghi chứa `LSN`, thao tác, payload và `CRC32C`.
+            2. Ghi nối tiếp vào tệp WAL và gọi `walChannel.force(true)` (cùng `fsync` thư mục cha nếu tạo segment mới).
+            3. Chỉ sau khi `force` xong mới cập nhật trạng thái trong RAM / tệp dữ liệu chính và xác nhận cho client.
+          - **Khi khôi phục sau sự cố (Crash Recovery):**
+            1. Đọc snapshot sạch gần nhất (ghi lại mốc `snapshotLsn`).
+            2. Quét tuần tự các bản ghi WAL có `lsn > snapshotLsn`, kiểm chứng độ dài và `CRC32C`.
+            3. Dừng và cắt bỏ an toàn nếu gặp bản ghi dở dang ở cuối tệp, rồi áp dụng lại các bản ghi hợp lệ theo thứ tự.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Snapshot gần nhất dừng ở LSN = 100.
+          WAL hiện có: LSN 101 (CRC OK) -> LSN 102 (CRC OK) -> LSN 103 (cắt cụt giữa chừng do mất điện).
+          Khi khởi động lại:
+          - Nạp Snapshot (LSN 100) -> Replay LSN 101 -> Replay LSN 102 -> Truncate bỏ phần dở của LSN 103.
+          -> Trạng thái phục hồi nhất quán tại đúng LSN 102!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu bạn cập nhật trạng thái bộ nhớ hoặc tệp dữ liệu chính và trả `OK` trước khi `force()` WAL, khi mất điện bạn sẽ gặp **lỗi mất giao dịch đã xác nhận**; còn nếu WAL ghi không theo thứ tự `LSN` hoặc thiếu checksum, bước replay sẽ làm hỏng dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn thông tin cần lưu trong một bản ghi nhật ký để phát hiện và bỏ qua bản ghi chưa hoàn thành ra sao?"
+        knowledge: "Mỗi bản ghi nhật ký cần khung tự kiểm chứng gồm: số thứ tự tăng dần (LSN/sequence number), độ dài bản ghi, loại thao tác và payload, cùng mã checksum (như CRC32C) phủ lên phần đầu và payload (hoặc dấu hiệu kết thúc bản ghi). Khi đọc lại gặp EOF sớm hoặc sai checksum ở bản ghi cuối cùng, hệ thống kết luận đó là bản ghi dở dang do sập và cắt bỏ an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để bộ đọc nhận diện chính xác bản ghi chưa hoàn chỉnh do sập giữa chừng, mỗi bản ghi nhật ký phải là một **khung tự kiểm chứng (self-framing record)** chứa: **LSN/Sequence Number**, **Độ dài payload (Length Prefix)**, **Loại thao tác + Payload**, và **Mã checksum (`CRC32C`)** phủ lên toàn bộ nội dung bản ghi.
+
+          **2. Vai trò từng trường trong việc phát hiện bản ghi dở dang**
+
+          - **LSN (Log Sequence Number):** Đơn điệu tăng dần (`1, 2, 3...`) giúp phát hiện nhảy cóc, trùng lặp khi retry và chống phát lại trùng.
+          - **Length Prefix (`int payloadLength`):** Cho phép biết chính xác cần đọc thêm bao nhiêu byte; nếu gặp `EOF` sớm trước khi đủ độ dài -> chắc chắn là bản ghi cắt cụt.
+          - **Checksum (`CRC32C` đặt ở cuối hoặc trong header phủ lên header+payload):** Phát hiện trường hợp độ dài vừa đủ nhưng dữ liệu bị ghi nửa vời, OS chèn byte `0` (zero-filled tail) hoặc bị lật bit.
+          - **Phiên bản định dạng (`version`) & Loại thao tác (`opType`):** Hỗ trợ nâng cấp lược đồ log và tách các thao tác gán/xóa/commit.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Khi replay WAL gặp lỗi ở vị trí byte offset = 4096:
+          - Trường hợp 1: Đọc payloadLength = 256 nhưng file chỉ còn 110 bytes -> EOF sớm (ghi dở) -> truncate về offset 4096.
+          - Trường hợp 2: Đọc đủ 256 bytes ở cuối file nhưng CRC32C tính lại != CRC32C lưu trong khung -> byte rác/ghi dở -> truncate về offset 4096.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu bạn đặt `checksum` ở đầu bản ghi nhưng **chỉ tính checksum lên phần `header`** mà bỏ qua `payload`, một bản ghi bị hỏng ở phần `payload` sẽ không bị phát hiện. Checksum bắt buộc phải phủ lên **cả `LSN + type + length + payload`**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ áp dụng checksum hoặc mã kiểm tra toàn vẹn cho tệp dữ liệu và xác minh khi đọc lại như thế nào?"
+        knowledge: "Phân biệt checksum phát hiện hỏng dữ liệu ngẫu nhiên hoặc ghi dở (CRC32, CRC32C, xxHash - tốc độ cao) với hàm băm mật mã chống giả mạo có chủ đích (SHA-256). Lưu checksum gắn liền với từng khối/bản ghi hoặc trong header/manifest và luôn tính lại để đối chiếu khi đọc, khôi phục hoặc kiểm tra định kỳ phát hiện bit rot."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi chọn thuật toán kiểm tra theo mối đe dọa: dùng **CRC32C / xxHash** tốc độ cao cho từng bản ghi hoặc khối dữ liệu để bắt lỗi ghi dở và hỏng đĩa ngẫu nhiên (*bit rot*), dùng **SHA-256** trong manifest/sao lưu khi cần chống sửa đổi có chủ đích, và **luôn tính lại để đối chiếu ở mọi lần đọc/khôi phục**.
+
+          **2. So sánh Checksum phát hiện lỗi vs Hash mật mã**
+
+          | Tiêu chí | Checksum tốc độ cao (`CRC32C`, `xxHash`) | Hash mật mã (`SHA-256`, `HMAC-SHA256`) |
+          | :--- | :--- | :--- |
+          | **Mục tiêu** | Bắt lỗi ghi dở, lật bit ngẫu nhiên, nhiễu phần cứng | Chống kẻ tấn công cố ý sửa dữ liệu và sửa luôn checksum |
+          | **Tốc độ** | Rất nhanh (có tăng tốc phần cứng CPU cho `java.util.zip.CRC32C`) | Chậm hơn đáng kể với luồng ghi liên tục |
+          | **Vị trí áp dụng** | Gắn trực tiếp trên từng bản ghi WAL hoặc từng trang/khối dữ liệu | Kiểm chứng toàn bộ gói backup, snapshot hoặc bản tin ký HMAC |
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          CRC32C crc = new CRC32C();
+          crc.update(recordHeaderAndPayloadBytes);
+          int expectedCrc = (int) crc.getValue();
+          if (expectedCrc != storedCrc) {
+              throw new CorruptDataException("Checksum mismatch at offset=" + offset);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu tệp dữ liệu lớn hàng GB chỉ có **1 checksum duy nhất ở cuối tệp**, mỗi lần cập nhật nhỏ hoặc khi có 1 byte bị hỏng ở đầu tệp bạn phải đọc lại cả GB mới biết, và không biết hỏng ở bản ghi nào. Đặt checksum **theo từng bản ghi hoặc từng block 4KB–64KB** giúp khoanh vùng hỏng hóc chính xác.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt lỗi ghi dở, lỗi định dạng và dữ liệu bị thay đổi ngoài ý muốn khi khởi động lại hệ thống ra sao?"
+        knowledge: "Kết hợp vị trí lỗi và kiểm chứng checksum/header: dữ liệu bị cắt cụt ở đúng phần đuôi của tệp nối tiếp (tail truncation) thường là lỗi ghi dở do sập nguồn có thể cắt bỏ phần đuôi chưa commit; sai magic bytes hoặc phiên bản không tương thích là lỗi định dạng; còn sai checksum ở giữa tệp hoặc trong vùng đã chốt cũ báo hiệu hỏng đĩa hoặc thay đổi ngoài ý muốn cần cách ly và khôi phục từ bản sao lưu."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi khởi động lại gặp bất thường ở tệp dữ liệu, tôi dựa vào **vị trí lỗi trong tệp (đuôi tệp vs giữa tệp)** kết hợp **Magic Header / Format Version / Checksum** để phân biệt rạch ròi ba tình huống và quyết định tự cắt đuôi phục hồi hay dừng khẩn cấp.
+
+          **2. Bảng chẩn đoán và xử lý ba loại lỗi khi khởi động**
+
+          | Loại lỗi | Dấu hiệu nhận diện | Hành động phục hồi an toàn |
+          | :--- | :--- | :--- |
+          | **1. Ghi dở (Partial / Tail Torn Write)** | Chỉ xảy ra tại **bản ghi cuối cùng** ở đuôi WAL (EOF sớm hoặc sai checksum ở đúng đuôi, phần trước đều hợp lệ) | An toàn cắt bỏ phần đuôi chưa commit (`channel.truncate(lastValidOffset)` + `force`) và ghi log cảnh báo |
+          | **2. Lỗi định dạng (Format / Version Mismatch)** | Sai `Magic Bytes` đầu tệp hoặc `formatVersion` lớn hơn phiên bản bộ đọc hỗ trợ | **Dừng khởi động (Fail-Fast)** ngay, báo lỗi nâng cấp/chọn đúng tệp để không đọc nhầm byte |
+          | **3. Hỏng giữa tệp / Thay đổi ngoài ý muốn** | Sai checksum ở **giữa tệp WAL** hoặc trên **snapshot đã chốt** | **Tuyệt đối không tự cắt bỏ** (vì sẽ mất dữ liệu đã commit phía sau!); cách ly tệp hỏng, báo động khẩn cấp và khôi phục từ backup/replica |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - WAL có 1.000 bản ghi: bản ghi #1..#999 CRC hợp lệ, bản ghi #1000 thiếu 40 byte ở cuối file -> Lỗi ghi dở -> Truncate về cuối #999 và chạy tiếp.
+          - WAL có 1.000 bản ghi: bản ghi #520 sai CRC32C, bản ghi #521..#1000 vẫn còn -> Hỏng đĩa/bị sửa trộm ở giữa file -> Dừng khởi động, không âm thầm bỏ qua #520!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Sai lầm nghiêm trọng nhất là lập trình viên dùng cùng một cách *"gặp lỗi CRC ở bất kỳ đâu thì bỏ qua hoặc cắt cụt từ chỗ đó"* — nếu lỗi nằm ở giữa tệp đã commit, cắt cụt sẽ âm thầm xóa bay toàn bộ hàng nghìn giao dịch hợp lệ phía sau!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế quá trình phát lại nhật ký sao cho chạy lại nhiều lần không làm áp dụng thay đổi trùng lặp như thế nào?"
+        knowledge: "Bảo đảm tính lũy đẳng (idempotency) khi phát lại (replay): gắn cho mỗi bản ghi nhật ký một LSN đơn điệu tăng dần và lưu LSN đã áp dụng gần nhất trong snapshot hoặc trạng thái đích; khi phục hồi chỉ áp dụng các bản ghi có LSN lớn hơn mốc đã lưu, hoặc dùng các phép biến đổi gán trạng thái tuyệt đối thay vì cộng dồn tương đối."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để quá trình phát lại nhật ký (WAL replay) chạy lại bao nhiêu lần vẫn cho đúng một kết quả duy nhất (*idempotent replay*), tôi kết hợp **mốc `LSN` đơn điệu tăng dần được lưu bền vững trong snapshot/trạng thái đích** với **thiết kế bản ghi mang giá trị trạng thái tuyệt đối** thay vì phép cộng dồn tương đối.
+
+          **2. Hai cơ chế bảo đảm Replay lũy đẳng**
+
+          - **Lọc theo mốc `lastAppliedLsn`:**
+            - Snapshot luôn lưu kèm `snapshotLsn` (ví dụ `LSN = 500`).
+            - Khi replay WAL, bộ phục hồi bỏ qua toàn bộ bản ghi có `record.lsn <= snapshotLsn`, chỉ áp dụng `record.lsn > snapshotLsn` theo đúng thứ tự tăng dần.
+            - Nếu ứng dụng đang phục hồi nửa chừng đến `LSN = 520` rồi lại mất điện và phải replay lại từ đầu (`LSN = 500`), vì các thao tác sau đã được thiết kế lũy đẳng nên chạy lại lần 2 vẫn khớp 100%.
+          - **Ghi trạng thái sau cập nhật (Physical/After-Image) thay vì Delta:** Lưu `"SET balance = 700.000"` thay vì `"ADD balance -300.000"`, hoặc nếu lưu sự kiện nghiệp vụ thì kiểm tra `lastAppliedLsn` của thực thể đó trước khi áp dụng.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Không lũy đẳng: WAL ghi `{op: "DEBIT", amount: 100}`. Nếu replay chạy 2 lần khi snapshot đã kịp lưu nửa chừng -> trừ 200!
+          - Lũy đẳng: WAL ghi `{lsn: 505, accountId: "A1", newBalance: 900}` kèm `snapshot.lastAppliedLsn = 500`.
+            Replay bỏ qua lsn <= 500; áp dụng 505 gán thẳng `balance = 900` -> chạy 1 lần hay 5 lần đều ra đúng 900.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng quên kiểm tra tính **liên tục của `LSN`** khi replay (`expectedNextLsn == record.lsn`) — nếu thấy nhảy cóc từ `505` sang `507`, có thể một đoạn WAL đã bị mất hoặc đọc nhầm thứ tự các tệp segment!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định thời điểm tạo snapshot và rút gọn nhật ký để cân bằng khôi phục nhanh với chi phí ghi như thế nào?"
+        knowledge: "Đánh giá đánh đổi giữa thời gian khởi động lại (RTO - phụ thuộc số bản ghi log phải phát lại) và chi phí I/O tạo snapshot mới (compaction). Thiết lập ngưỡng kích hoạt checkpoint theo kích thước tệp log hoặc số lượng bản ghi từ lần snapshot trước, thực hiện tạo snapshot trên luồng nền theo cơ chế ghi nguyên tử rồi mới cắt hoặc xóa các đoạn log cũ đã nằm hoàn toàn trong snapshot."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi xác định chu kỳ tạo **Snapshot (Checkpoint)** dựa trên sự cân bằng giữa **ngân sách thời gian khởi động phục hồi (RTO)** và **chi phí I/O ghi lại toàn bộ trạng thái**, kích hoạt theo ngưỡng **kích thước WAL tích lũy hoặc số bản ghi kể từ snapshot trước** và chạy ghi nguyên tử ở nền trước khi dọn các đoạn WAL cũ.
+
+          **2. Cơ chế đánh đổi & Quy trình Checkpoint an toàn**
+
+          - **Đánh đổi:**
+            - *Snapshot quá thưa:* Tệp WAL dài hàng GB -> khi sập nguồn phải replay mất nhiều phút mới khởi động xong (vi phạm RTO) và tốn dung lượng đĩa.
+            - *Snapshot quá dày:* Liên tục tuần tự hóa và `force()` toàn bộ dữ liệu lớn gây *write amplification* cao, làm nghẽn băng thông đĩa của luồng ghi chính.
+          - **Ngưỡng kích hoạt phổ biến:** Tạo checkpoint khi `WAL size >= ngưỡng` (ví dụ `64 MB` hoặc `2× kích thước snapshot`) **hoặc** `số bản ghi WAL >= N` **hoặc** định kỳ theo thời gian tối đa (ví dụ mỗi `15` phút).
+          - **Thứ tự an toàn (Không chặn ghi chính lâu):** Chụp trạng thái tại một `checkpointLsn` (hoặc copy-on-write), ghi snapshot vào `.tmp` -> `force(true)` -> `ATOMIC_MOVE` thành snapshot mới -> **chỉ sau đó mới xóa** các segment WAL có `maxLsn <= checkpointLsn`.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Trạng thái snapshot = 20 MB, tốc độ replay WAL = 50 MB/s, yêu cầu RTO khởi động <= 5 giây:
+          - Giới hạn tổng WAL chưa gộp tối đa = 100 MB (replay mất <= 2 giây).
+          - Khi WAL đạt 100 MB (hoặc 100.000 bản ghi), luồng nền xoay sang WAL segment mới (#12), tạo `snapshot-lsn500000.dat` bằng write-temp-then-rename, rồi mới xóa segment #1..#11.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Tuyệt đối không xóa hoặc cắt ngắn WAL đang chứa các bản ghi mới phát sinh trong lúc snapshot đang được ghi ở nền — phải xoay sang **WAL segment mới** trước khi chụp snapshot, để chỉ xóa các segment đã đóng hoàn toàn trước mốc `checkpointLsn`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý trường hợp ứng dụng hết dung lượng đĩa giữa một giao dịch ghi như thế nào?"
+        knowledge: "Hết đĩa (ENOSPC / IOException) không chỉ làm lỗi ghi mà còn có thể không đủ chỗ lưu tệp tạm hay tạo snapshot rút gọn log. Cần cấp phát trước không gian hoặc kiểm tra FileStore.getUsableSpace() theo ngưỡng an toàn, bảo đảm thất bại không ghi đè tệp chính (nhờ ghi tạm/WAL), giải phóng tệp tạm thất bại và chuyển ứng dụng sang chế độ chỉ đọc có cảnh báo vận hành."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi hết dung lượng đĩa (`No space left on device` / `ENOSPC`), ưu tiên số một là **giữ nguyên vẹn dữ liệu hiện có trên đĩa** và **chủ động chuyển sang chế độ chỉ đọc (fail-safe read-only)** kèm cảnh báo vận hành, tuyệt đối không để lỗi ghi dở làm hỏng tệp chính hay làm kẹt tiến trình không thể compaction.
+
+          **2. Ba tuyến phòng thủ khi xử lý cạn dung lượng đĩa**
+
+          - **Phòng ngừa sớm (Pre-flight & Headroom):** Giám sát `Files.getFileStore(dir).getUsableSpace()` theo ngưỡng cảnh báo (ví dụ cảnh báo ở `85%`, chặn ghi mới ở `95%` để chừa chỗ cho `checkpoint`/compaction và log hệ thống) hoặc cấp phát trước kích thước đoạn WAL.
+          - **Bảo toàn dữ liệu lúc xảy ra `IOException` giữa giao dịch:**
+            - Nhờ dùng *write-temp-then-rename* hoặc *WAL có checksum*, khi `write()`/`force()` ném `IOException` do hết đĩa, tệp snapshot chính vẫn nguyên vẹn; khối `finally` lập tức xóa tệp `.tmp` thất bại để trả lại dung lượng vừa chiếm.
+            - Nếu WAL đang ghi dở bị cắt cụt, rollback giao dịch trong bộ nhớ (không áp dụng thay đổi chưa commit) và trả lỗi rõ ràng cho client.
+          - **Chuyển chế độ chỉ đọc & Thoát hiểm:** Đặt cờ `readOnlyMode = true` từ chối mọi giao dịch ghi mới, phát cảnh báo PagerDuty/Slack và giữ lại quyền chạy tác vụ dọn tệp tạm/rotate log cũ nếu có thể giải phóng không gian.
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          long usableBytes = Files.getFileStore(dataDir).getUsableSpace();
+          if (usableBytes < MIN_SAFETY_RESERVE_BYTES) {
+              enterReadOnlyMode("Low disk space: " + usableBytes);
+              throw new InsufficientStorageException("Writes paused to protect existing data");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Một bẫy vận hành kinh điển khi đĩa đầy 100% là **không thể tạo tệp snapshot mới để rút gọn (compact) hàng chục GB log cũ**, dẫn đến deadlock vận hành! Chừa sẵn một vùng dự phòng (reserve space hoặc xóa tệp `.tmp`/backup cũ nhất theo chính sách) giúp bạn vẫn đủ chỗ thực hiện compaction cứu hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân loại lỗi I/O tạm thời với lỗi không thể phục hồi để quyết định retry, dừng hay đưa hệ thống vào chế độ chỉ đọc ra sao?"
+        knowledge: "Phân loại dựa trên mã lỗi và nguyên nhân hệ thống: lỗi tạm thời (hệ thống bận, khóa tạm trên Windows, hết file descriptor tạm thời) có thể thử lại có giới hạn; lỗi cấu trúc hoặc hạ tầng (hết đĩa, không đủ quyền, ổ đĩa chuyển read-only, hỏng checksum giữa tệp) là lỗi không tự khỏi khi retry nên phải ngừng ghi mới, giữ toàn vẹn trạng thái hiện có hoặc chuyển sang chế độ chỉ đọc an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi phân loại ngoại lệ I/O theo **khả năng tự phục hồi của nguyên nhân gốc**: lỗi **tạm thời (transient)** cho phép retry ngắn có giới hạn, lỗi **tài nguyên/môi trường cạn kiệt** chuyển sang chế độ chỉ đọc, còn lỗi **hỏng toàn vẹn cấu trúc** buộc dừng ngay lập tức để ngăn lan truyền sai lệch.
+
+          **2. Bảng phân loại lỗi I/O và hành động ứng phó**
+
+          | Nhóm lỗi | Ví dụ cụ thể | Hành động đúng |
+          | :--- | :--- | :--- |
+          | **Lỗi tạm thời (Transient)** | `AccessDeniedException` ngắn hạn trên Windows khi antivirus quét, `OverlappingFileLockException` nội bộ hoặc tạm nghẽn I/O | Retry có giới hạn (`2–3` lần) với backoff nhỏ nếu thao tác an toàn/lũy đẳng |
+          | **Lỗi cạn tài nguyên / Môi trường** | `ENOSPC` (hết đĩa), `EROFS` (filesystem chuyển read-only do lỗi kernel), thiếu quyền `AccessDenied` cố định | **Không retry vô ích**; chuyển ngay sang `Read-Only Mode`, bắn alert khẩn cấp |
+          | **Lỗi hỏng toàn vẹn dữ liệu** | Sai `Magic Bytes`, sai `CRC32C` ở giữa tệp đã commit | **Dừng khẩn cấp (Fail-Stop)**; không ghi đè, cách ly tệp để khôi phục từ backup |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Windows trả AccessDeniedException lúc `Files.move(tmp, target)` do Windows Defender đang giữ handle 50ms -> Retry 3 lần cách nhau 50ms, 100ms, 200ms -> thành công!
+          - Linux trả IOException: "No space left on device" -> Dừng retry ngay, xóa `.tmp` dở dang, bật Read-Only Mode và báo cảnh báo.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng viết `catch (IOException e) { retry(); }` chung chung cho mọi `IOException` — retry khi hết đĩa hay sai quyền chỉ làm log đầy thêm và che mờ lỗi hạ tầng nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định chính sách retry an toàn khi một thao tác ghi thất bại nhưng chưa rõ đã thực hiện đến bước nào như thế nào?"
+        knowledge: "Tránh retry mù quáng với thao tác không lũy đẳng (như nối thêm bản ghi không có ID) vì lần ghi trước có thể đã xuống đĩa trước khi báo lỗi. Cần gắn mã giao dịch hoặc LSN duy nhất để bộ đọc/ghi nhận diện trùng, kiểm tra trạng thái thực tế trên đĩa trước khi ghi lại, dùng backoff có giới hạn số lần thử và phân biệt lỗi trước hay sau bước commit."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Khi một thao tác ghi báo lỗi mà không chắc đã xuống đĩa hay chưa (*ambiguous failure*), **tuyệt đối không retry mù quáng** nếu thao tác không lũy đẳng; chính sách retry an toàn bắt buộc phải dựa trên **mã định danh giao dịch/LSN duy nhất**, **kiểm tra trạng thái thực tế trên đĩa trước khi thử lại** và **giới hạn số lần thử có backoff**.
+
+          **2. Cơ chế thiết kế Retry an toàn cho thao tác ghi tệp**
+
+          - **Phân biệt lỗi trước hay sau điểm Commit:**
+            - Nếu lỗi xảy ra khi đang ghi `.tmp` (chưa `ATOMIC_MOVE`), thao tác cũ chắc chắn chưa có hiệu lực -> tạo `.tmp` mới và retry an toàn.
+            - Nếu lỗi xảy ra ở `force()` cuối hoặc lúc `fsync` thư mục cha trên WAL -> bản ghi có thể đã nằm trên đĩa!
+          - **Chống ghi trùng khi Retry bằng Idempotency ID / LSN:** Gắn cho mỗi yêu cầu ghi một `txId`/`lsn` cố định. Trước khi retry ghi vào WAL, kiểm tra đuôi WAL hoặc bảng `appliedTxIds` xem `txId` đã được commit hợp lệ chưa; nếu rồi thì trả thành công luôn thay vì nối thêm lần thứ 2.
+          - **Giới hạn & Cắt đuôi bẩn:** Nếu lần ghi trước để lại một khung dở dang ở cuối WAL, phải truncate sạch khung dở đó trước khi ghi lại khung mới (tránh nối đè lên sau phần byte lỗi làm hỏng bộ đọc tuần tự!).
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Ghi giao dịch `txId = TX-900` vào WAL gặp lỗi I/O gián đoạn:
+          1. Kiểm tra cuối WAL:
+             - Nếu `TX-900` đã có đủ payload + CRC hợp lệ -> coi như đã Commit, KHÔNG ghi lại!
+             - Nếu cuối WAL có 20 byte dở dang -> truncate về offset hợp lệ trước đó, rồi mới retry ghi `TX-900`.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu bạn gọi `append(record)` mà gặp partial write (ghi 50/100 byte rồi ném `IOException`), sau đó bạn nhảy vào `catch` và retry gọi `append(record)` lần nữa ngay phía sau — kết quả là tệp sẽ chứa `[50 byte rác][100 byte mới]`, làm bộ đọc tuần tự vỡ hoàn toàn tại đúng offset rác đó!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đồng bộ đa luồng và khóa tệp liên tiến trình"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế truy cập đồng thời từ nhiều luồng trong cùng tiến trình mà không làm mất cập nhật ra sao?"
+        knowledge: "Lưu ý FileLock của hệ điều hành khóa ở mức tiến trình/JVM chứ không khóa giữa các luồng trong cùng một JVM (thậm chí OverlappingFileLockException có thể xảy ra). Trong cùng tiến trình cần kết hợp khóa bộ nhớ như ReentrantReadWriteLock, hàng đợi đơn luồng ghi (single-writer actor) hoặc điều phối tập trung trước khi thao tác trên kênh tệp dùng chung."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để nhiều luồng trong cùng một tiến trình Java đọc–ghi tệp mà không làm mất cập nhật hay xen byte, tôi sử dụng **khóa bộ nhớ trong JVM (`ReentrantReadWriteLock`) hoặc mô hình đơn luồng ghi (*Single-Writer Queue/Actor*)** trước khi chạm tới `FileChannel` — tuyệt đối không dựa vào `FileLock` của OS để điều phối giữa các thread cùng JVM.
+
+          **2. Hai mô hình điều phối đồng thời trong cùng tiến trình**
+
+          - **Mô hình 1 — `ReentrantReadWriteLock` (theo từng tệp/nhóm tệp):** Cho phép nhiều luồng đọc song song (`readLock`), nhưng ép các luồng ghi xếp hàng tuần tự (`writeLock`) khi sửa đổi nội dung hoặc hoán đổi `ATOMIC_MOVE`.
+          - **Mô hình 2 — Single-Writer Thread / Actor (tối ưu cho WAL hiệu năng cao):** Mọi luồng nghiệp vụ đẩy yêu cầu ghi vào hàng đợi (`BlockingQueue` / `CompletableFuture`), duy nhất 1 luồng writer chuyên trách lấy lần lượt (hoặc gom batch cho *group commit*), ghi nối tiếp và `force(true)` một lần rồi hoàn tất future cho các luồng gọi.
+          - **Lưu ý quan trọng về `FileChannel.position()`:** Dùng `channel.read(buf, offset)` (positional read có offset riêng) cho phép nhiều luồng đọc cùng lúc không đụng độ con trỏ vị trí dùng chung của `FileChannel`.
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          private final ReentrantReadWriteLock rwLock = new ReentrantReadWriteLock();
+
+          void appendRecord(byte[] frame) throws IOException {
+              rwLock.writeLock().lock();
+              try {
+                  writeFully(walChannel, ByteBuffer.wrap(frame));
+                  walChannel.force(true);
+              } finally {
+                  rwLock.writeLock().unlock();
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Một cái bẫy rất hay bị hỏi xoáy là **`FileLock` trong Java có chặn được 2 thread trong cùng 1 JVM không?** Câu trả lời là **KHÔNG**! `FileLock` giữ khóa ở cấp **tiến trình hệ điều hành**; hai thread trong cùng JVM cùng gọi `channel.lock()` trên cùng vùng tệp thậm chí còn bị ném ngay **`OverlappingFileLockException`**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng khóa tệp liên tiến trình để bảo vệ vùng dữ liệu chia sẻ và nhận diện giới hạn của khóa trên từng hệ điều hành như thế nào?"
+        knowledge: "Sử dụng FileChannel.lock()/tryLock() để xin khóa đọc (shared) hoặc khóa ghi (exclusive) liên tiến trình. Hiểu rõ sự khác biệt hệ điều hành: trên Linux/POSIX mặc định là advisory lock (chỉ có tác dụng khi mọi tiến trình đều chủ động kiểm tra khóa) và gắn với mô tả tệp; trên Windows thường là mandatory lock gây chặn đọc/ghi hoặc ngăn đổi tên/xóa tệp đang mở."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi dùng **`FileChannel.lock()` / `tryLock()`** để đồng bộ hóa quyền đọc (*shared lock*) và ghi độc quyền (*exclusive lock*) giữa nhiều tiến trình JVM trên cùng một máy, đồng thời thiết kế xoay quanh sự khác biệt hành vi khóa giữa **Linux/POSIX (*advisory lock*)** và **Windows (*mandatory lock*)**.
+
+          **2. So sánh hành vi `FileLock` giữa Linux/POSIX và Windows**
+
+          | Đặc điểm | Linux / macOS (POSIX `fcntl`) | Windows |
+          | :--- | :--- | :--- |
+          | **Bản chất khóa** | **Advisory lock** (khóa khuyến cáo): chỉ chặn tiến trình khác nếu tiến trình đó cũng chủ động gọi `lock()`/`tryLock()` | **Mandatory lock** (khóa bắt buộc): nhân OS chặn thẳng thao tác `read`/`write` của tiến trình khác trên vùng khóa |
+          | **Ảnh hưởng lên `move`/`delete`** | Có thể `Files.move(..., ATOMIC_MOVE)` hoặc xóa tệp ngay cả khi tiến trình khác đang mở đọc | Không thể đổi tên hay xóa tệp đang có handle mở -> dễ văng `AccessDeniedException` |
+          | **Gắn với File Descriptor** | Đóng bất kỳ `FileChannel` nào trỏ tới cùng tệp trong cùng tiến trình có thể làm giải phóng nhầm `fcntl` lock | Quản lý chặt theo handle riêng biệt |
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          // Khóa trên một tệp .lock riêng biệt (không khóa trực tiếp trên tệp dữ liệu đích để tránh vướng rename trên Windows)
+          try (FileChannel lockCh = FileChannel.open(dir.resolve(".store.lock"), CREATE, WRITE);
+               FileLock ignored = lockCh.lock()) { // Exclusive inter-process lock + kết hợp ReentrantLock trong JVM
+              writeTempAndAtomicReplace(targetFile, data);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:**
+            1. Trên Linux, nếu một script shell (`cat`/`cp`) không xin `flock`/`fcntl` mà cứ đọc/ghi thẳng vào tệp dữ liệu đang được `FileLock` bảo vệ, **OS sẽ không chặn script đó** vì là *advisory lock*.
+            2. Không nên khóa trực tiếp lên chính tệp snapshot đích nếu bạn cập nhật theo mẫu *write-temp-then-rename*: hãy khóa trên một **tệp `.lock` phụ cố định** nằm cạnh nó để thao tác `ATOMIC_MOVE` tệp dữ liệu không bị xung đột handle trên Windows.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt khóa do ứng dụng tự quản lý với khóa do hệ điều hành cung cấp và giải quyết tình huống tiến trình chết ra sao?"
+        knowledge: "Khóa của hệ điều hành (FileLock) được nhân OS tự động giải phóng ngay khi tiến trình giữ khóa chết hoặc đóng file descriptor, tránh kẹt khóa vĩnh viễn. Ngược lại, tệp .lock tự tạo (CREATE_NEW) dễ bị bỏ lại thành stale lock nếu tiến trình crash đột ngột; nếu dùng tệp .lock phải ghi kèm PID, heartbeat hoặc thời hạn thuê (lease) và cơ chế kiểm tra tiến trình còn sống cẩn trọng để tránh hai tiến trình cùng xóa khóa của nhau."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Sự khác biệt lớn nhất là **khóa do hệ điều hành quản lý (`FileLock`) được nhân OS tự động thu hồi ngay khi tiến trình chết (`kill -9`/crash)**, còn **tệp khóa do ứng dụng tự tạo (`CREATE_NEW` file `.lock`) sẽ bị bỏ lại thành *stale lock* (khóa chết)** làm kẹt toàn bộ hệ thống nếu tiến trình sập trước khi xóa tệp khóa.
+
+          **2. Bảng so sánh Khóa OS vs Tệp khóa ứng dụng**
+
+          | Tiêu chí | Khóa hệ điều hành (`FileChannel.lock`) | Tệp khóa tự quản lý (`CREATE_NEW .lock`) |
+          | :--- | :--- | :--- |
+          | **Khi tiến trình giữ khóa chết đột ngột** | Nhân OS đóng mọi file descriptor và **tự động nhả khóa tức thì** | Tệp `.lock` vẫn nằm lại trên đĩa (**Stale Lock**), chặn mọi tiến trình sau |
+          | **Phát hiện chủ sở hữu** | Hệ điều hành quản lý trực tiếp; không cần cơ chế dọn dẹp phức tạp | Phải ghi kèm `PID`, `host`, `leaseExpiresAt` (heartbeat) vào tệp khóa |
+          | **Nguy cơ khi giải phóng stale lock** | Không có | Dễ dính race condition: hai tiến trình cùng thấy khóa hết hạn rồi cùng xóa và giành quyền ghi |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Nếu bắt buộc dùng lockfile ở môi trường không hỗ trợ FileLock tốt:
+          - Ghi vào `.lock` (bằng write-temp-rename): `pid=14520, owner=uuid-1, expiresAt=T+30s`, gia hạn mỗi 10s.
+          - Nếu tiến trình B muốn thu hồi khóa quá hạn, B KHÔNG được xóa `.lock` bừa:
+            phải dùng `ATOMIC_MOVE` hoặc kiểm tra `ProcessHandle.of(pid)` + `expiresAt` dưới một cổng đồng bộ hóa an toàn.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng kiểm tra `if (!Files.exists(lockFile)) Files.createFile(lockFile)` rồi viết một hàm xóa tệp lock nếu quá `60s` mà không dùng nguyên tử — nếu tiến trình A bị GC pause 61 giây rồi tỉnh dậy tiếp tục ghi trong khi B đã xóa khóa và đang ghi, cả hai sẽ **ghi đè nát dữ liệu của nhau (split-brain)**! Trên một máy cục bộ, hãy luôn ưu tiên **OS `FileLock`**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng version hoặc sequence number để phát hiện ghi đè lên dữ liệu đã được tiến trình khác sửa như thế nào?"
+        knowledge: "Áp dụng kiểm soát đồng thời lạc quan (Optimistic Concurrency Control): khi đọc tệp hoặc bản ghi cần ghi nhận số phiên bản hoặc hash hiện tại; khi cập nhật, kiểm tra phiên bản trên đĩa (dưới khóa ngắn hoặc trong manifest) vẫn khớp với bản đã đọc trước khi ghi và tăng version. Nếu không khớp thì phát hiện xung đột lost update để đọc lại và hợp nhất hoặc từ chối ghi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi áp dụng **Kiểm soát đồng thời lạc quan (Optimistic Concurrency Control)** bằng cách gắn **số phiên bản đơn điệu (`version`/`sequence`) hoặc SHA-256 ETag** vào metadata/header của tệp; khi ghi cập nhật, tiến trình phải nắm giữ một khóa ngắn kiểm chứng `diskVersion == expectedVersion` trước khi hoán đổi tệp mới và tăng lên `version + 1`.
+
+          **2. Cơ chế phát hiện Lost Update giữa các tiến trình**
+
+          - **Bước 1 — Đọc kèm phiên bản (`Read`):** Tiến trình A và B cùng đọc `config.json` lúc đang ở `version = 5` (tính từ header tệp hoặc SHA-256/timestamp trong manifest).
+          - **Bước 2 — Cập nhật ở B:** Tiến trình B xin `FileLock` ngắn trên `.lock`, thấy `currentVersion == 5` khớp với `expectedVersion = 5`, ghi bản mới với `version = 6` -> `ATOMIC_MOVE` -> nhả khóa.
+          - **Bước 3 — Phát hiện xung đột ở A:** Tiến trình A sửa xong và muốn lưu với `expectedVersion = 5`. Dưới `FileLock` ngắn, A đọc thấy `currentVersion == 6 != 5` -> lập tức **từ chối ghi đè (ConflictException)** để tránh *Lost Update*, yêu cầu A nạp lại bản `6` và hợp nhất thay đổi.
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          // Thực thi bên trong FileLock ngắn:
+          long diskVersion = readVersionFromHeader(targetFile);
+          if (diskVersion != expectedVersion) {
+              throw new ConcurrentModificationException("Conflict: expected v" + expectedVersion + ", found v" + diskVersion);
+          }
+          writeTempWithVersionAndAtomicMove(targetFile, newPayload, expectedVersion + 1);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng dùng `Files.getLastModifiedTime()` (timestamp sửa đổi tệp) làm biến kiểm tra phiên bản! Độ phân giải timestamp trên một số filesystem chỉ tới mili-giây hoặc giây, hoặc đồng hồ NTP bị lùi giờ, có thể dẫn tới **hai cập nhật khác nhau có cùng timestamp** và bỏ lọt xung đột. Hãy dùng **số `version`/`sequence` tăng dần hoặc hash nội dung**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá tính phù hợp của lưu trữ tệp trên ổ mạng hoặc môi trường nhiều máy cùng ghi như thế nào?"
+        knowledge: "Trên hệ thống tệp mạng (NFS, SMB, EFS) hoặc đồng bộ đám mây, ngữ nghĩa khóa tệp yếu hoặc có độ trễ, cache phía client không nhất quán tức thời, fsync qua mạng rất chậm và thao tác đổi tên có thể không còn nguyên tử chặt chẽ. Với môi trường nhiều máy cùng ghi (multi-writer), lưu trữ tệp thuần dễ hỏng dữ liệu nên cần chuyển sang cơ sở dữ liệu tập trung hoặc dịch vụ lưu trữ có điều phối phân tán."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Lưu trữ bằng tệp thuần trên **ổ mạng (NFS, SMB, EFS) hay thư mục đồng bộ đám mây (Dropbox/S3-FUSE)** **không phù hợp cho kịch bản nhiều máy cùng ghi (multi-writer)**, vì các giả định cốt lõi của POSIX cục bộ như `FileLock`, `fsync`, cache nhất quán và `ATOMIC_MOVE` đều bị suy yếu hoặc mất hiệu lực qua mạng.
+
+          **2. Bốn điểm gãy khi đưa lưu trữ tệp lên ổ mạng nhiều máy ghi**
+
+          - **Khóa tệp (`FileLock`) không đáng tin cậy:** Trên NFS cũ hoặc một số cài đặt SMB/FUSE, khóa qua mạng có thể bị vô hiệu (`nolock`), trễ giải phóng khi một máy rớt mạng, hoặc các máy không thấy khóa của nhau.
+          - **Cache phía client mất nhất quán (Close-to-Open vs Stale Cache):** Máy A vừa ghi xong dữ liệu nhưng máy B vẫn đọc thấy dữ liệu cũ từ page cache/attribute cache cục bộ trong vài giây.
+          - **`fsync` và `ATOMIC_MOVE` qua mạng chậm/không chuẩn:** `fsync` phải chờ vòng khứ hồi mạng tới NAS; còn trên các mount giả lập như `s3fs`, `rename` thực chất là `copy + delete` (tốn O(n) và **không nguyên tử**!).
+          - **Giải pháp đúng cho Multi-Writer:** Chuyển sang **Cơ sở dữ liệu tập trung (PostgreSQL)** hoặc **Object Storage hỗ trợ Conditional Put (`If-None-Match` / `If-Match ETag`)** hoặc chỉ cho phép **một máy duy nhất (Single-Leader)** ghi còn các máy khác chỉ đọc qua API/replica.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          - Đưa WAL hoặc SQLite lên mount NFS/EFS cho 3 pod Kubernetes cùng ghi:
+            -> Gần như chắc chắn dẫn tới hỏng tệp (database corruption) do lock NFS yếu và cache không đồng bộ!
+          - Đổi sang: 1 pod Leader ghi đĩa cục bộ (NVMe) hoặc dùng PostgreSQL chung cho 3 pod.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nhiều ứng viên nghĩ chỉ cần gắn chung một ổ AWS EFS / NFS cho 3 container là biến lưu trữ tệp cục bộ thành hệ thống phân tán chạy multi-instance được. Hãy chỉ rõ ngay **EFS/NFS không phải database phân tán** và dễ gây hỏng tệp khi nhiều máy cùng ghi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Truy xuất dữ liệu lớn, sao lưu, nâng cấp định dạng và bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn đọc toàn bộ tệp, đọc theo luồng hay truy cập vị trí ngẫu nhiên khi dữ liệu tăng lớn ra sao?"
+        knowledge: "Đọc toàn bộ tệp (Files.readAllBytes) chỉ phù hợp với tệp cấu hình hoặc snapshot nhỏ vừa RAM. Khi dữ liệu lớn, dùng đọc tuần tự theo luồng (BufferedInputStream/Stream) để giữ bộ nhớ O(1), hoặc dùng FileChannel với vị trí offset/MappedByteBuffer khi cần truy cập ngẫu nhiên theo chỉ mục mà không phải quét từ đầu tệp."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi chọn phương thức đọc theo **kích thước tệp và mẫu truy cập**: dùng **`Files.readAllBytes`/`readString`** cho tệp nhỏ vừa RAM, chuyển sang **đọc luồng tuần tự (`BufferedInputStream`/`Files.lines`)** khi xử lý tuần tự tệp lớn để giữ RAM `O(1)`, và dùng **`FileChannel.read(buf, offset)`** (hoặc `MappedByteBuffer` có kiểm soát) khi cần nhảy ngẫu nhiên tới bản ghi theo chỉ mục.
+
+          **2. Bảng so sánh ba chiến lược đọc tệp**
+
+          | Phương pháp | Bộ nhớ RAM | Phù hợp khi | Rủi ro nếu dùng sai |
+          | :--- | :---: | :--- | :--- |
+          | **Đọc toàn bộ** (`Files.readAllBytes` / `readAllLines`) | `O(N)` (cả tệp vào heap) | Tệp cấu hình, snapshot nhỏ (`< vài chục MB`) | Nạp tệp 2 GB gây `OutOfMemoryError` sập JVM ngay lập tức |
+          | **Đọc tuần tự theo luồng** (`BufferedInputStream`, `Files.lines`) | `O(1)` (buffer cố định) | Quét/replay WAL, lọc hoặc tổng hợp log lớn, parse CSV hàng triệu dòng | Không hỗ trợ nhảy ngược ngẫu nhiên; nhớ đóng `Stream<String>` bằng `try-with-resources` |
+          | **Truy cập ngẫu nhiên** (`FileChannel` với `offset` / `MappedByteBuffer`) | `O(1)` hoặc theo trang OS | Đọc bản ghi cụ thể theo `(offset, length)` từ bảng chỉ mục | `MappedByteBuffer` giữ map cho tới khi GC dọn nên khó xóa/truncate tệp trên Windows |
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          // Đọc ngẫu nhiên thread-safe một bản ghi tại offset mà không nạp cả tệp lớn:
+          ByteBuffer buf = ByteBuffer.allocate(recordLength);
+          long pos = recordOffset;
+          while (buf.hasRemaining()) {
+              int n = dataChannel.read(buf, pos);
+              if (n == -1) throw new EOFException();
+              pos += n;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** `Files.lines(path)` trả về `Stream<String>` giữ file descriptor mở — nếu chỉ viết `Files.lines(path).count()` mà **không bọc trong `try-with-resources`**, bạn sẽ rò rỉ file handle dẫn đến `Too many open files`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lập chỉ mục phụ cho các bản ghi trong tệp và giữ chỉ mục đồng bộ với dữ liệu gốc như thế nào?"
+        knowledge: "Lưu ánh xạ từ khóa nghiệp vụ tới cặp (tệp phân đoạn, offset, độ dài) trong chỉ mục bộ nhớ hoặc tệp chỉ mục riêng để truy xuất O(1) hoặc O(log n). Coi tệp dữ liệu gốc (log/bản ghi có checksum) là nguồn chân lý duy nhất: chỉ cập nhật chỉ mục sau khi bản ghi đã ghi và sync xuống dữ liệu gốc, và hỗ trợ quét lại tệp gốc để tái tạo chỉ mục khi nghi ngờ lệch hoặc hỏng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi xây dựng chỉ mục phụ bằng cách lưu ánh xạ **`key -> (segmentId, offset, length)`** (trong HashMap bộ nhớ hoặc tệp chỉ mục riêng), đồng thời xem **tệp dữ liệu gốc có checksum là nguồn chân lý duy nhất (Single Source of Truth)**: chỉ cập nhật chỉ mục *sau khi* bản ghi đã ghi bền vững xuống tệp gốc và luôn có khả năng **quét tệp gốc để dựng lại chỉ mục**.
+
+          **2. Nguyên tắc giữ chỉ mục luôn đồng bộ với dữ liệu gốc**
+
+          - **Thứ tự ghi bắt buộc (Write Data First, Update Index Second):** Luôn ghi bản ghi vào tệp dữ liệu (như append-only segment) + `force(true)` trước, nhận lại `(segmentId, offset, length)`, rồi mới cập nhật chỉ mục. Nếu crash trước khi cập nhật chỉ mục, dữ liệu gốc không mất và chỉ mục sẽ phục hồi lúc khởi động.
+          - **Xử lý khi xóa hoặc cập nhật:** Trong mô hình append-only (giống Bitcask), cập nhật ghi bản ghi mới ở cuối tệp và trỏ chỉ mục sang offset mới; xóa ghi một bản ghi đánh dấu *tombstone* và gỡ khóa khỏi chỉ mục.
+          - **Tái tạo chỉ mục (Index Rebuild / Hint File):** Nếu tệp chỉ mục trên đĩa bị lệch hoặc thiếu, hệ thống quét lại các segment dữ liệu gốc (hoặc tệp hint gọn nhẹ) để dựng lại bảng ánh xạ chính xác.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Ghi key="user:42" vào segment `seg-03.dat` tại offset=8192, length=160:
+          1. Ghi & force(true) khung bản ghi vào `seg-03.dat`.
+          2. Cập nhật chỉ mục RAM: `index.put("user:42", new RecordLoc(3, 8192, 160))`.
+          3. Khi đọc `get("user:42")`: tra offset 8192 trong `O(1)` -> đọc đúng 160 bytes từ `seg-03.dat` + kiểm chứng CRC32C.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Khi chạy compaction (gộp segment cũ để xóa bản ghi lỗi thời), phải cập nhật nguyên tử con trỏ chỉ mục sang segment mới **trước khi** xóa segment cũ — nếu xóa segment cũ trước, các luồng đang tra theo chỉ mục cũ sẽ văng lỗi không tìm thấy dữ liệu!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát tốc độ tăng dung lượng do nhật ký, tệp tạm và bản sao cũ trong quá trình vận hành ra sao?"
+        knowledge: "Áp dụng cơ chế xoay vòng và thu gọn tệp (log rotation, compaction): cắt phân đoạn log theo kích thước hoặc thời gian, gộp các bản cập nhật và xóa cũ thành tệp nén mới qua ghi nguyên tử rồi xóa đoạn cũ không còn cần cho phục hồi; đồng thời dọn tệp tạm .tmp mồ côi khi khởi động và đặt chính sách lưu giữ (retention) theo số bản hoặc dung lượng tối đa."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để tránh đĩa đầy theo thời gian, tôi kết hợp bốn cơ chế kiểm soát vòng đời tệp: **xoay vòng phân đoạn (Segment Rotation)**, **thu gọn dữ liệu (Compaction/Checkpointing)**, **chính sách lưu giữ (Retention Policy)** và **dọn rác tệp tạm (`.tmp` cleanup)** lúc khởi động.
+
+          **2. Cơ chế kiểm soát từng nguồn phình dung lượng**
+
+          - **Nhật ký & Segment dữ liệu:** Chia theo kích thước tối đa (ví dụ mỗi segment `64 MB`) hoặc theo ngày (`rotation`). Khi số segment cũ vượt ngưỡng hoặc tỷ lệ bản ghi rác/cập nhật đè cao, chạy **Compaction** gộp các khóa còn sống sang segment mới (qua *write-temp-then-rename*) rồi xóa các segment cũ đã thay thế.
+          - **Tệp tạm (`.tmp` mồ côi):** Quét thư mục làm việc lúc khởi động (sau khi đã giữ khóa tiến trình duy nhất) để xóa các `.tmp` sót lại từ lần crash trước; xử lý trong `finally` mọi trường hợp thất bại lúc vận hành.
+          - **Bản sao lưu cũ (Backup Retention):** Áp dụng quy tắc giữ tối đa `N` bản gần nhất hoặc theo lịch GFS (*7 ngày, 4 tuần, 6 tháng*) kèm trần dung lượng tối đa.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Chính sách kiểm soát dung lượng cho Store:
+          - Active WAL segment tối đa 64 MB -> vượt ngưỡng tự xoay sang segment kế tiếp.
+          - Compaction kích hoạt khi có >= 5 segment cũ hoặc > 40% bản ghi đã bị ghi đè/tombstone.
+          - Backup giữ 7 bản hằng ngày + dọn sạch mọi `*.tmp` tạo trước thời điểm khởi động hiện tại.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Khi chạy compaction hoặc xóa tệp cũ trong lúc đang có luồng đọc hoặc quá trình sao lưu đang chạy, đừng xóa nóng tệp cũ mà dùng **reference counting** (chờ các reader đang mở đóng xong handle) hoặc giữ lại qua 1 chu kỳ an toàn, đặc biệt trên Windows nơi tệp đang mở không thể bị xóa.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế sao lưu nhất quán khi ứng dụng vẫn đang ghi dữ liệu vào nhiều tệp như thế nào?"
+        knowledge: "Sao chép thẳng nhiều tệp đang ghi dễ tạo bản sao lưu rách (torn backup) không khớp thời điểm giữa các tệp. Cần phối hợp tạo điểm nhất quán (tạm dừng ghi ngắn hoặc dùng khóa đọc toàn cục để tạo snapshot/hardlink), hoặc sao lưu tệp snapshot đã đóng bất biến kèm các đoạn WAL đến một LSN nhất định, rồi kiểm tra checksum toàn bộ gói backup."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Sao chép trực tiếp (`cp -r`) trong khi ứng dụng đang ghi nhiều tệp chắc chắn tạo ra **bản sao lưu rách (torn/inconsistent backup)** vì tệp A được copy ở `T0` còn tệp B được copy ở `T1`; để sao lưu nhất quán mà không dừng ứng dụng lâu, tôi dùng **Snapshot bất biến + WAL theo mốc `LSN`**, hoặc **khóa ghi rất ngắn để tạo hardlink/LVM snapshot**.
+
+          **2. Ba kỹ thuật tạo bản sao lưu nhất quán khi đang ghi**
+
+          - **Cách 1 — Chốt điểm nhất quán bằng Snapshot bất biến + WAL (Khuyên dùng):**
+            1. Lấy mốc `checkpointLsn` và tạo snapshot bất biến tại mốc đó (hoặc dùng các segment đã đóng chỉ-đọc `sealed`).
+            2. Sao lưu gói `[snapshot tại LSN_k + các bản ghi WAL hợp lệ tới LSN_m]` — vì các tệp đã đóng không bao giờ bị sửa đổi nữa nên copy hoàn toàn an toàn không cần khóa!
+          - **Cách 2 — Freeze ngắn tạo Hardlink (`Files.createLink`) / Copy-on-Write Snapshot:** Giữ khóa ghi chỉ trong vài mili-giây để tạo danh sách hardlink sang thư mục `backup-staging/` (hardlink gần như tức thì vì không copy byte dữ liệu!), nhả khóa cho app ghi tiếp, rồi copy từ `backup-staging/` đi nơi khác.
+          - **Xác minh sau đóng gói:** Tạo file `backup-manifest.sha256` chứa checksum từng tệp trong gói sao lưu.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Backup nóng bằng Hardlink + Sealed Segments:
+          1. Xin writeLock trong 2ms -> xoay WAL hiện tại sang segment mới -> tạo hardlink tới tất cả sealed segments + snapshot.
+          2. Nhả writeLock ngay (ứng dụng tiếp tục ghi bình thường vào WAL mới).
+          3. Luồng nền nén, tính SHA-256 và đẩy các bản sao từ thư mục hardlink lên S3/ổ ngoài.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Dùng `Files.createLink` (hardlink) chỉ thực hiện được khi thư mục `backup-staging/` nằm **trên cùng filesystem** với dữ liệu gốc, và chỉ an toàn với các tệp **append-only / bất biến** (nếu ứng dụng sửa đè tại chỗ vào inode cũ thì hardlink cũng bị sửa theo!).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định lịch sao lưu, số phiên bản giữ lại và vị trí lưu để đáp ứng mục tiêu mất dữ liệu chấp nhận được ra sao?"
+        knowledge: "Liên kết chiến lược sao lưu với RPO (khoảng thời gian mất dữ liệu tối đa chấp nhận được -> quyết định tần suất backup hoặc đồng bộ log) và RTO (thời gian phục hồi tối đa -> quyết định dùng full backup hay incremental). Áp dụng quy tắc lưu đa vùng (như 3-2-1: nhiều bản sao, tách khỏi ổ đĩa/máy gốc, có bản bất biến chống xóa nhầm hay ransomware) và chính sách giữ phiên bản."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi thiết kế lịch sao lưu, số phiên bản giữ lại và vị trí lưu trữ xuất phát trực tiếp từ hai cam kết nghiệp vụ: **RPO** (quyết định *tần suất backup/ship WAL*) và **RTO** (quyết định *tỷ lệ full vs incremental backup*), kết hợp nguyên tắc lưu trữ **3-2-1-1** để chống mất sạch khi hỏng ổ hoặc bị mã độc.
+
+          **2. Ánh xạ từ RPO/RTO sang thiết kế sao lưu**
+
+          - **Tần suất sao lưu theo RPO:**
+            - Nếu `RPO = 24 giờ`: Full backup hằng đêm là đủ.
+            - Nếu `RPO = 5–15 phút`: Cần *Full backup hằng ngày + đẩy liên tục các WAL segment đã đóng* (incremental log shipping) sang kho lưu trữ ngoài máy.
+          - **Cấu trúc chuỗi bản sao theo RTO:** Quá nhiều bản incremental liên tiếp làm khôi phục lâu (tăng RTO), nên cần chốt **Full backup định kỳ** (ví dụ mỗi ngày hoặc mỗi tuần) để giới hạn số bước khôi phục.
+          - **Vị trí lưu & Số phiên bản (Quy tắc 3-2-1 + Bất biến):**
+            - Ít nhất `3` bản sao, trên `2` phương tiện khác nhau, `1` bản ở vùng địa lý khác (*off-site* / Object Storage khác region) và bật **Object Lock / WORM (bất biến)** cho bản giữ lại để chống xóa nhầm hoặc ransomware mã hóa cả backup.
+            - Chính sách giữ phiên bản kiểu GFS: *7 bản ngày, 4 bản tuần, 6 bản tháng*.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Mục tiêu: RPO <= 15 phút, RTO <= 30 phút cho kho dữ liệu tệp 10 GB:
+          - Full Snapshot Backup: 02:00 mỗi ngày.
+          - Incremental WAL shipping: đẩy mỗi 10 phút (hoặc khi đóng segment 16MB) lên S3 bật Versioning + Object Lock 7 ngày.
+          - Giữ 14 ngày gần nhất để phát hiện và quay lui cả lỗi hỏng dữ liệu âm thầm muộn.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu để thư mục `backup/` nằm ngay trên **cùng một ổ đĩa/máy chủ** với thư mục `data/`, khi cháy ổ cứng hoặc bị xóa nhầm phân vùng bạn mất cả dữ liệu lẫn backup. Ngoài ra, **giữ quá ít phiên bản (chỉ 1–2 bản gần nhất)** sẽ vô dụng nếu lỗi hỏng dữ liệu xảy ra âm thầm từ 3 ngày trước và đã bị backup mới ghi đè lên.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm thử khôi phục từ bản sao lưu để xác nhận dữ liệu thực sự dùng lại được như thế nào?"
+        knowledge: "Một bản sao lưu chưa từng kiểm thử khôi phục chưa thể coi là an toàn. Cần định kỳ diễn tập khôi phục tự động sang môi trường cô lập (restore drill): giải mã hoặc giải nén, xác minh chữ ký và checksum toàn bộ tệp, khởi chạy ứng dụng Java đọc lại trạng thái, kiểm tra số lượng bản ghi/tính nhất quán nghiệp vụ và đo thời gian khôi phục thực tế so với RTO."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Một bản sao lưu chưa từng kiểm thử khôi phục thành công chỉ là *"niềm tin chưa kiểm chứng"*; tôi tổ chức **diễn tập khôi phục tự động định kỳ (Automated Restore Drill)** trên một môi trường cô lập hoàn toàn, kiểm chứng từ giải mã/giải nén, checksum từng tệp đến khởi chạy lại ứng dụng Java đọc dữ liệu thật và đo thời gian thực tế so với RTO.
+
+          **2. Quy trình 5 bước kiểm thử khôi phục bản sao lưu**
+
+          - **Bước 1 — Tải về & Giải mã / Giải nén trên sandbox cô lập:** Lấy bản full + WAL mới nhất từ kho off-site vào thư mục tạm sạch trên máy/container riêng (tuyệt đối không chạy đè lên production).
+          - **Bước 2 — Kiểm chứng toàn vẹn tệp:** Đối chiếu `SHA-256` với `backup-manifest.sha256` để phát hiện tệp thiếu hoặc hỏng trong lúc truyền tải.
+          - **Bước 3 — Khởi chạy ứng dụng Java nạp & replay WAL:** Khởi động tiến trình ứng dụng trỏ vào thư mục vừa phục hồi, bảo đảm không văng lỗi định dạng hay sai checksum bản ghi.
+          - **Bước 4 — Xác minh bất biến nghiệp vụ:** Kiểm tra tổng số bản ghi, bản ghi mới nhất (khớp mốc `LSN`/timestamp kỳ vọng) và tổng đối soát số liệu chính.
+          - **Bước 5 — Đo thời gian thực tế vs RTO:** Ghi lại tổng thời gian từ lúc bắt đầu tải backup đến lúc ứng dụng sẵn sàng phục vụ, cảnh báo ngay nếu chạm gần ngưỡng RTO.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Cron Job diễn tập khôi phục mỗi tuần (Chủ nhật 03:00):
+          1. Pull bản backup mới nhất từ S3 -> verify SHA-256 manifest.
+          2. Giải mã AES-GCM bằng bản sao khóa khôi phục -> chạy `java -jar app.jar --verify-only --data-dir=/tmp/restore-drill`.
+          3. Assert: recordCount >= expectedMin, lastLsn > 0, elapsedSeconds (142s) < RTO (600s) -> báo cáo PASS về Slack.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Rất nhiều đội chỉ kiểm tra kích thước tệp backup (`ls -lh` thấy > 0) hoặc kiểm tra giải nén `.tar.gz` thành công là kết luận backup tốt — nhưng đến lúc sự cố thật lại không giải mã được vì thiếu khóa KMS cũ, hoặc thiếu đoạn WAL nối tiếp khiến dữ liệu không nhất quán!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế cơ chế nâng cấp định dạng tệp cũ lên phiên bản mới mà vẫn có đường quay lui khi lỗi ra sao?"
+        knowledge: "Dùng số phiên bản tường minh trong header tệp và hỗ trợ tương thích đọc ngược (backward-compatible reader). Khi cần di trú định dạng (migration), không ghi đè tại chỗ dữ liệu cũ: sao lưu bản gốc, chuyển đổi sang tệp mới qua ghi tạm-đổi tên kèm xác minh toàn vẹn trước khi chuyển sang dùng phiên bản mới, giữ bản gốc để rollback an toàn nếu phát hiện lỗi logic sau nâng cấp."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi thiết kế nâng cấp định dạng tệp theo nguyên tắc **Versioned Header + Tương thích đọc ngược + Migration không ghi đè tại chỗ**: luôn giữ nguyên bản dữ liệu `v1` làm điểm quay lui an toàn, chỉ chuyển sang `v2` bằng cơ chế ghi tệp mới + xác minh checksum + đổi tên/manifest nguyên tử.
+
+          **2. Cơ chế nâng cấp an toàn và có đường quay lui**
+
+          - **Versioned Format ngay từ đầu:** Mọi tệp/bản ghi đều mang `formatVersion`; bộ đọc `v2` biết đọc được cả `v1` (gán giá trị mặc định cho trường mới) và `v2`.
+          - **Quy trình Migration không phá hủy (Out-of-place Migration):**
+            1. Sao lưu bản `v1` nguyên trạng (hoặc giữ nguyên tên `data.v1.bak`).
+            2. Đọc từ `v1`, chuyển đổi sang định dạng `v2` và ghi vào tệp tạm `.v2.tmp`, tính lại checksum và đối chiếu số bản ghi/tổng giá trị giữa `v1` và `v2`.
+            3. `force(true)` tệp mới rồi hoán đổi nguyên tử bằng `ATOMIC_MOVE` (hoặc cập nhật `manifest.json`).
+            4. Chỉ xóa bản `v1` dự phòng sau khi phiên bản mới đã chạy ổn định qua cửa sổ quan sát an toàn.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Nâng cấp `ledger.dat` từ format v1 (không có trường currency) sang v2 (có currency="VND"):
+          1. Copy an toàn bản gốc sang `ledger.v1.pre-upgrade.bak` (force xong).
+          2. Chuyển đổi sang `ledger.v2.tmp` -> xác minh count(v2) == count(v1) & sum(amount) khớp 100% -> force -> ATOMIC_MOVE.
+          3. Nếu sau deploy phát hiện logic v2 đọc sai: dừng app, trỏ manifest/move lại `ledger.v1.pre-upgrade.bak` về vị trí chính trong vài giây.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nếu viết mã migration sửa đè trực tiếp lên từng byte của tệp `v1` hiện hành (*in-place migration*), chỉ cần sập nguồn ở giữa là tệp vừa không phải `v1` vừa không phải `v2` — không đọc lại được và cũng không rollback được!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ bảo vệ dữ liệu nhạy cảm bằng mã hóa, quyền tệp và quản lý khóa mà không ảnh hưởng khả năng phục hồi ra sao?"
+        knowledge: "Áp dụng mã hóa xác thực (AEAD như AES-GCM) gắn thêm dữ liệu liên kết (AAD như ID tệp/offset để chống tráo khối) cho từng bản ghi hoặc tệp, kết hợp kiểm soát quyền tệp chặt chẽ. Tách biệt khóa mã hóa (KEK/DEK lưu ở KMS/vault hoặc kho khóa bảo vệ riêng) khỏi tệp dữ liệu và bản sao lưu để tránh lộ khóa cùng dữ liệu, nhưng phải bảo đảm bản sao lưu luôn đi kèm phiên bản khóa giải mã hợp lệ để không mất khả năng phục hồi."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi bảo vệ dữ liệu nhạy cảm bằng **mã hóa xác thực AEAD (`AES-256-GCM`)**, kết hợp **quyền tệp chặt chẽ (`0600`/`0700`)** và **quản lý khóa tách biệt (Envelope Encryption với `keyVersion`)** để kẻ lấy trộm đĩa/backup không giải mã được nhưng đội ngũ vận hành vẫn luôn khôi phục được mọi phiên bản backup cũ.
+
+          **2. Cơ chế kết hợp Bảo mật và Khả năng phục hồi**
+
+          - **Mã hóa xác thực (AEAD) + AAD chống tráo khối:** Dùng `AES/GCM/NoPadding` với `IV` ngẫu nhiên duy nhất cho mỗi lần mã hóa (tuyệt đối không tái sử dụng `IV/Nonce` với cùng khóa!). Truyền thêm `AAD` (Associated Authenticated Data) như `fileId + recordLsn + formatVersion` để ngăn kẻ tấn công cắt dán bản ghi từ tệp/vị trí khác sang.
+          - **Envelope Encryption & Tách biệt khóa:** Dữ liệu được mã hóa bằng **DEK** (*Data Encryption Key*), còn DEK được bọc bởi **KEK** (*Key Encryption Key*) nằm trong KMS/Vault (không nằm chung thư mục với dữ liệu hay backup). Lưu kèm `keyId`/`keyVersion` trong header tệp để biết phải dùng phiên bản KEK nào để mở.
+          - **Xoay khóa mà không mất backup cũ:** Khi xoay KEK/DEK định kỳ, **không xóa ngay phiên bản KEK cũ** nếu vẫn còn các bản sao lưu hợp lệ đang mã hóa bằng phiên bản khóa đó; kiểm thử giải mã backup cũ ngay trong quy trình *restore drill*.
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Header khung bản ghi mã hóa:
+          [Magic][FormatVer=1][KeyVersion=3][12B Random IV][Ciphertext + 16B GCM AuthTag]
+          - AAD = (segmentId + ":" + lsn) -> Nếu đổi LSN hoặc tráo sang segment khác, GCM Tag lập tức báo lỗi!
+          - Khi khôi phục backup từ tháng trước dùng KeyVersion=2: app hỏi KMS giải bọc bằng đúng KEK v2.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:**
+            1. Đừng dùng `AES/ECB` hoặc `AES/CBC` không kèm MAC (dễ bị sửa dữ liệu âm thầm).
+            2. Hai lỗi vận hành chết người ngược nhau: một là **lưu khóa giải mã trong cùng file `.env`/backup** với dữ liệu (mất backup = lộ luôn khóa), hai là **xoay khóa xong xóa mất khóa cũ** làm toàn bộ backup tháng trước biến thành rác không giải mã được!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử tiêm lỗi, giám sát hiệu năng và xử lý sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức kiểm thử tiêm lỗi tại các thời điểm mở, ghi, flush, đổi tên và đóng tệp như thế nào?"
+        knowledge: "Bao bọc lớp truy cập tệp (trừu tượng hóa FileChannel/FileSystem hoặc dùng wrapper tiêm lỗi) để chèn ngoại lệ IOException hoặc mô phỏng dừng đột ngột tại từng ranh giới quan trọng: trước/giữa/sau khi ghi tệp tạm, trước khi force, ngay trước và ngay sau Files.move. Kiểm chứng rằng sau mọi điểm ngắt, ứng dụng khởi động lại vẫn giữ đúng bất biến toàn vẹn dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để kiểm chứng khả năng chịu lỗi ở từng bước I/O mà không chờ may rủi trên đĩa thật, tôi **trừu tượng hóa cổng I/O (như `StorageOps` hoặc bọc `FileSystem` / `FileChannel`)** và viết **Wrapper tiêm lỗi (Fault-Injection Proxy)** cho phép ném `IOException` (hoặc mô phỏng crash tiến trình) chính xác tại từng ranh giới: *mở tệp, ghi dở (partial write), `force`, `ATOMIC_MOVE` và `close`*.
+
+          **2. Các điểm tiêm lỗi bắt buộc phải bao phủ**
+
+          - **Khi mở / tạo tệp (`open`):** Giả lập `FileAlreadyExistsException`, `AccessDeniedException`, hoặc `FileLock` bị tiến trình khác giữ.
+          - **Giữa lúc ghi (`write`):** Cho ghi một nửa số byte (`short write`) rồi ném `IOException("ENOSPC")`, kiểm tra tệp đích cũ không bị xước và tệp `.tmp` được dọn sạch.
+          - **Tại ranh giới `force(true)` và `ATOMIC_MOVE`:** Tiêm lỗi trước `move` (bản cũ phải còn nguyên), và tiêm lỗi `AtomicMoveNotSupportedException` / `AccessDeniedException` (không âm thầm ghi đè hỏng).
+          - **Tại bước `close()`:** Bảo đảm `try-with-resources` không nuốt mất ngoại lệ ghi chính (`suppressed exception`).
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          enum FailPoint { NONE, AFTER_HALF_WRITE, BEFORE_FORCE, BEFORE_ATOMIC_MOVE, AFTER_ATOMIC_MOVE }
+          // Trong bài test, lặp qua mọi FailPoint.values():
+          // 1) Tiêm lỗi ở điểm f -> gọi saveSnapshot() -> bắt lỗi dự kiến.
+          // 2) Khởi động lại Store trên thư mục đĩa đó -> assert đọc lại được trọn vẹn dữ liệu hợp lệ trước giao dịch (hoặc sau giao dịch nếu AFTER_ATOMIC_MOVE)!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Mock toàn bộ tầng lưu trữ bằng `HashMap` trong Unit test sẽ **không bao giờ test được logic ghi tệp tạm, short write hay `ATOMIC_MOVE`**. Hãy dùng **thư mục tạm thật (`@TempDir` JUnit 5)** kết hợp lớp wrapper `StorageIoProxy` để tiêm lỗi trên luồng tệp thật!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giả lập tệp bị cắt ngắn, checksum sai hoặc mất điện để kiểm chứng quy trình khôi phục ra sao?"
+        knowledge: "Tạo bộ ca kiểm thử hỏng dữ liệu tự động: cắt bớt số byte ngẫu nhiên ở cuối tệp WAL hoặc snapshot, lật bit ngẫu nhiên trong phần header hoặc payload để làm sai checksum, để lại tệp .tmp dở dang, hoặc mô phỏng chưa đồng bộ thư mục. Xác minh hệ thống phát hiện đúng loại hỏng hóc, phục hồi phần hợp lệ hay từ chối khởi động an toàn thay vì âm thầm đọc dữ liệu sai."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi xây dựng một bộ **Chaos & Corruption Test Suite** chạy trên `@TempDir` để cố tình tạo ra các tệp bị cắt đuôi, lật bit làm sai checksum, dính tệp `.tmp` mồ côi và giả lập mất điện giữa lúc ghi (dùng cơ chế ghi mô phỏng trang chưa `fsync`), rồi khởi động lại lớp đọc/phục hồi để khẳng định hành vi xử lý chính xác.
+
+          **2. Bốn kịch bản giả lập hỏng dữ liệu & Kỳ vọng kiểm chứng**
+
+          - **1. Cắt ngắn đuôi tệp WAL (`Tail Truncation`):** Dùng `FileChannel.truncate(size - k)` cắt bớt vài byte cuối của bản ghi cuối cùng -> khi khởi động lại, hệ thống cắt bỏ đúng bản ghi cuối dở dang, bảo toàn 100% các bản ghi hợp lệ trước đó.
+          - **2. Lật bit ở giữa tệp / trong Snapshot (`Mid-file Bit-Flip`):** Đọc byte tại giữa tệp, đảo `byte[pos] ^= 0xFF` rồi ghi lại -> hệ thống **phải phát hiện sai `CRC32C`** và từ chối khởi động an toàn (không âm thầm trả dữ liệu sai lệch!).
+          - **3. Sót tệp `.tmp` & `ATOMIC_MOVE` chưa hoàn tất:** Tạo sẵn tệp `.snap-old.tmp` dở dang cạnh snapshot hợp lệ -> khi khởi động lại, hệ thống bỏ qua/xóa `.tmp` và nạp snapshot cũ nguyên vẹn.
+          - **4. Giả lập mất điện trước `fsync` (Crash-Consistency Simulator):** Ghi qua lớp `SimulatedDisk` giữ buffer chưa `force` và cho phép lệnh `crashAndDropUnforcedWrites()` vứt bỏ toàn bộ byte chưa qua `force(true)` -> xác minh mọi giao dịch đã báo `OK` cho client đều sống sót sau crash!
+
+          **3. Ví dụ minh họa**
+
+          ```java
+          // Giả lập hỏng 1 bit ở bản ghi thứ 3 trong 5 bản ghi WAL:
+          byte[] raw = Files.readAllBytes(walPath);
+          raw[raw.length / 2] ^= 0x01; // Lật 1 bit ở giữa tệp
+          Files.write(walPath, raw);
+          assertThrows(CorruptDataException.class, () -> store.recover()); // Phải phát hiện và dừng an toàn!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Lưu ý thực tế:** Khi test bằng cắt ngắn tệp, đừng chỉ test cắt đúng `1` trường hợp (ví dụ cắt `10` byte); hãy viết vòng lặp cắt từng độ dài `1..frameSize` (hoặc cắt ngang header vs ngang payload vs ngay trước CRC) để bảo đảm không có vị trí cắt nào khiến parser văng `OutOfMemoryError` vì đọc nhầm `payloadLength = 2 tỷ`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đo độ trễ ghi, thông lượng, thời gian khôi phục và mức sử dụng đĩa để xác định nút thắt như thế nào?"
+        knowledge: "Đo tách bạch các chỉ số theo phân vị (p50, p95, p99 latency của thao tác ghi và fsync, MB/s hoặc bản ghi/giây thông lượng, thời gian replay/load khi khởi động lại, tỷ lệ khuếch đại ghi và tốc độ tăng dung lượng đĩa/inode). Dùng profiling (như JFR, iostat) để phân biệt nghẽn do khóa đồng thời, do gọi fsync quá dày hay do phân mảnh đọc/ghi ngẫu nhiên."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để định vị chính xác nút thắt cổ chai khi lưu trữ tệp chậm, tôi **đo tách bạch độ trễ từng công đoạn theo phân vị (`p50`, `p95`, `p99`)** gồm *thời gian chờ khóa, thời gian tuần tự hóa/ghi buffer, thời gian `force()` (`fsync`), và thời gian replay khi khởi động*, kết hợp công cụ hệ thống (`iostat`, `JFR`) để phân biệt nghẽn do khóa CPU hay nghẽn I/O đĩa.
+
+          **2. Các thước đo cốt lõi và cách khoanh vùng nút thắt**
+
+          | Chỉ số cần đo | Công cụ / Cách đo | Kết luận khi chỉ số bất thường |
+          | :--- | :--- | :--- |
+          | **`lockWait` vs `write` vs `fsync` latency (`p95/p99`)** | Histogram (`Micrometer` / `HdrHistogram`) + JFR `FileWrite` / `JavaMonitorEnter` | Nếu `lockWait` cao trong khi `fsync` nhanh -> nghẽn do khóa thô; nếu `fsync` `p99` nhảy vọt -> đĩa quá tải IOPS hoặc gọi `force` quá dày |
+          | **Throughput (`records/s` & `MB/s`) + Write Amplification** | So sánh `bytes ghi ra đĩa / bytes dữ liệu thực` | Write amplification cao báo hiệu ghi snapshot quá lớn/quá dày thay vì dùng WAL + batching |
+          | **Recovery Time (`RTO`)** | Đo thời gian nạp snapshot + replay WAL lúc boot | Nếu tăng tuyến tính quá ngưỡng -> WAL quá dài, cần hạ ngưỡng kích hoạt checkpoint |
+          | **Disk Queue / IOPS / Inodes** | `iostat -xz 1`, `df -i` | `await` cao hoặc `%util ~ 100%` là bão hòa đĩa; hết inode dù `df -h` còn trống do tạo quá nhiều tệp nhỏ |
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Hiện tượng: Thông lượng ghi WAL tụt xuống 200 ops/s dù CPU chỉ 10%.
+          - Tách đồng hồ đo: serialize=0.02ms, lockWait=4.5ms, fsync(p95)=4.8ms.
+          -> Kết luận: Mỗi giao dịch đang gọi `force(true)` riêng lẻ trên ổ đĩa mất ~5ms/lần (`1000 / 5 = 200 IOPS`).
+          -> Giải pháp: Chuyển sang Group Commit (gom 50 ghi/lần force) -> tăng thông lượng lên > 8.000 ops/s.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Benchmark trên SSD NVMe laptop chạy 1 luồng thấy rất nhanh, nhưng lên cloud VM dùng ổ mạng giới hạn IOPS (như EBS `gp3` `3.000 IOPS` cơ bản) lại nghẽn nặng ở `fsync` — luôn phải đo trên đúng loại ổ đĩa mục tiêu và đọc cả phân vị `p99`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng log và cảnh báo vận hành để phát hiện sớm tình trạng hỏng tệp hoặc liên tục ghi thất bại ra sao?"
+        knowledge: "Phát hành các metric và log có cấu trúc cho mọi thao tác lưu trữ: số lần lỗi ghi, lỗi khóa, lỗi sai checksum, độ trễ fsync bất thường, kích thước WAL tồn đọng chưa rút gọn, phần trăm dung lượng đĩa trống và inode còn lại. Thiết lập cảnh báo sớm trước khi đĩa đầy hẳn hoặc khi xuất hiện dù chỉ một lỗi sai checksum để can thiệp kịp thời trước khi mất bản sao dự phòng."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tôi gắn **Structured Logging + Metrics** vào toàn bộ vòng đời tệp để giám sát cả *triệu chứng tức thời* (lỗi checksum, lỗi I/O, lỗi khóa) lẫn *dấu hiệu suy thoái dần* (tốc độ tăng WAL chưa compaction, dung lượng đĩa/inode cạn dần, độ trễ `fsync` tăng vọt), nhằm phát hiện sớm trước khi sự cố dẫn đến mất dữ liệu hoặc sập hệ thống.
+
+          **2. Bộ chỉ số và ngưỡng cảnh báo vận hành thiết yếu**
+
+          - **Cảnh báo khẩn cấp tức thì (Page / Critical Alert):**
+            - `storage.checksum.mismatch.count > 0`: Dù chỉ **1 lần** sai checksum ở vùng dữ liệu đã commit hoặc backup -> báo động ngay để kiểm tra ổ đĩa/bộ nhớ và giữ lại bản backup sạch trước khi bị vòng giữ đè mất!
+            - `storage.readonly.entered == 1` hoặc `storage.write.errors` tăng đột biến.
+          - **Cảnh báo sớm theo ngưỡng (Warning -> Critical):**
+            - Dung lượng đĩa còn trống (`< 20%` Warning, `< 10%` Critical) **và tỷ lệ inode sử dụng** (`> 80%`).
+            - Kích thước WAL chưa checkpoint hoặc số lượng `.tmp` mồ côi tăng bất thường (dấu hiệu compaction nền bị treo).
+            - `storage.fsync.duration.p99` vượt ngưỡng bình thường nhiều lần (báo hiệu ổ đĩa sắp hỏng hoặc tranh chấp I/O).
+            - Số lần timeout khi xin `FileLock` (`storage.lock.timeout.count`).
+
+          **3. Ví dụ minh họa**
+
+          ```json
+          // Structured Log chuẩn khi phát hiện lỗi kiểm chứng toàn vẹn:
+          {
+            "event": "STORAGE_CHECKSUM_MISMATCH",
+            "file": "wal-000014.log",
+            "offset": 16384,
+            "lsn": 40215,
+            "expectedCrc": "0x8F12A301",
+            "actualCrc": "0x00000000",
+            "action": "HALTED_RECOVERY_AND_ALERTED"
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Nhiều hệ thống chỉ theo dõi `df -h` (dung lượng byte) mà quên `df -i` (số lượng inode) — nếu tạo hàng triệu tệp nhỏ không dọn, đĩa vẫn báo trống 50% dung lượng nhưng hệ điều hành vẫn ném `No space left on device` vì hết sạch inode!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý sự cố hai tiến trình cùng tin rằng mình sở hữu khóa ghi trong khi dữ liệu quan trọng đang được cập nhật như thế nào?"
+        knowledge: "Đây là kịch bản split-brain/stale lock cực kỳ nguy hiểm trên hệ thống tệp: ưu tiên dừng khẩn cấp việc ghi mới để ngăn tiếp tục làm hỏng dữ liệu, đối chiếu nhật ký giao dịch, timestamp và checksum của cả hai tiến trình để xác định tiến trình nào ghi sau hoặc bản ghi nào bị ghi xen, phục hồi từ WAL/snapshot sạch gần nhất rồi khắc phục nguyên nhân gốc (chuyển sang OS FileLock đúng cách, dùng fencing token/epoch tăng dần hoặc ngăn chạy trùng instance ở tầng điều phối)."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tình huống hai tiến trình cùng nghĩ mình giữ khóa ghi là **sự cố Split-Brain / Stale Lock cực kỳ nguy hiểm**; phản ứng đúng theo thứ tự là: **dừng khẩn cấp mọi ghi mới (ngăn tiếp tục phá dữ liệu) -> bảo toàn hiện trường & đối chiếu log/checksum -> khôi phục từ bản sạch gần nhất và hợp nhất giao dịch bị lệch -> vá triệt để cơ chế khóa bằng `OS FileLock` hoặc `Fencing Token`**.
+
+          **2. Quy trình 4 bước xử lý sự cố Split-Brain trên lưu trữ tệp**
+
+          - **Bước 1 — Dừng ghi ngay lập tức (Contain):** Tắt/cô lập cả hai tiến trình đang ghi vào vùng dữ liệu chung và **sao chép nguyên trạng (snapshot forensic)** toàn bộ thư mục dữ liệu hiện tại trước khi sửa chữa để không làm mất dấu vết.
+          - **Bước 2 — Điều tra & Đối chiếu tổn thất:** Đọc log ứng dụng của cả hai tiến trình, kiểm tra `LSN`/timestamp và chạy công cụ kiểm chứng checksum toàn bộ WAL/snapshot để xác định tệp nào bị ghi đè lẫn byte, giao dịch nào đã trả `OK` cho client ở mỗi tiến trình.
+          - **Bước 3 — Khôi phục nhất quán:** Khôi phục từ snapshot sạch gần nhất trước thời điểm phân tách + replay phần WAL hợp lệ (và tái áp dụng hoặc đối soát thủ công các giao dịch hợp lệ từ tiến trình còn lại nếu cần).
+          - **Bước 4 — Khắc phục nguyên nhân gốc (Root-Cause Fix):**
+            - Loại bỏ lockfile xóa tay theo timeout không nguyên tử; chuyển sang `OS FileLock` (trên 1 máy).
+            - Nếu có cơ chế lease phân tán, bắt buộc dùng **Fencing Token (epoch tăng dần)** để tầng lưu trữ từ chối mọi thao tác ghi mang epoch cũ hơn tiến trình mới.
+            - Ở tầng vận hành (systemd/Kubernetes), ép cấu hình chỉ cho phép 1 instance ghi (*Recreate* thay vì *RollingUpdate* hai pod cùng mount một PVC).
+
+          **3. Ví dụ minh họa**
+
+          ```text
+          Nguyên nhân phổ biến: Kubernetes chạy Deployment `replicas: 1` với chiến lược `RollingUpdate` trên cùng volume:
+          - Trong 30 giây chuyển giao, Pod cũ và Pod mới cùng chạy song song -> cả hai cùng ghi vào file!
+          - Khắc phục: Đổi sang `strategy: Recreate` (đảm bảo Pod cũ dừng hẳn trước khi Pod mới bật) + bật OS FileLock trên PVC cục bộ.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy phỏng vấn:** Đừng cố "chọn đại một trong hai tiến trình rồi cho chạy tiếp" khi chưa chụp forensic snapshot và kiểm chứng checksum tệp — vì hai tiến trình có thể đã ghi xen kẽ vào giữa tệp làm hỏng cấu trúc khung bản ghi mà chỉ đến lần đọc/compaction sau mới phát nổ!
+        readmeRelated:
+          anchorList: []

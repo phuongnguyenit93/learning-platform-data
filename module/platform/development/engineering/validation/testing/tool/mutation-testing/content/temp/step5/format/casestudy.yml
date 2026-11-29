@@ -1,0 +1,2622 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Sức mạnh assertion, ngưỡng sai số và quan sát tác dụng phụ"
+    cases:
+      - index: 0
+        situation: "Một bộ tính chiết khấu Java đạt 100% line coverage, nhưng PIT đổi điều kiện nhận ưu đãi từ lớn hơn thành lớn hơn hoặc bằng mà mọi unit test vẫn xanh; nhóm cần xem lại những giá trị nằm sát ngưỡng nghiệp vụ."
+        resolve: "Xem lại dòng bị PIT đột biến (ConditionalsBoundaryMutator) và bổ sung cặp ca kiểm thử tại đúng điểm ngưỡng N (ví dụ đơn hàng đúng bằng ngưỡng ưu đãi) cùng điểm ngay trên ngưỡng N + 1 đơn vị nhỏ nhất. Khẳng định rõ giá trị đúng bằng ngưỡng không được hưởng chiết khấu (khi logic là `>`), nhờ đó biến đổi `>` thành `>=` sẽ làm test tại điểm N thất bại ngay và tiêu diệt được mutant."
+        knowledge: "Đạt 100% line coverage chỉ chứng minh dòng điều kiện đã được đi qua chứ không kiểm chứng tính đúng đắn của ranh giới so sánh. ConditionalsBoundaryMutator của PIT chuyên phát hiện việc thiếu dữ liệu kiểm thử ngay tại giá trị biên (`==` ngưỡng), vốn là nguyên nhân phổ biến của lỗi off-by-one."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `DiscountCalculator` quy định "đơn hàng **lớn hơn** `1_000_000` đồng mới được giảm 10%":
+          - Bộ test chỉ thử `500_000` (không giảm) và `1_500_000` (giảm) đạt **100% line & branch coverage**.
+          - Nhưng khi PIT áp dụng **`ConditionalsBoundaryMutator`** đổi `orderTotal > 1_000_000` thành `orderTotal >= 1_000_000`, cả hai ca test `500_000` và `1_500_000` đều cho kết quả y hệt bản gốc -> mutant **SURVIVED**! Lỗi off-by-one tại ngưỡng `1_000_000` lọt thẳng lên production.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn sản phẩm (`src/main/java/com/example/pricing/DiscountCalculator.java`)
+
+          ```java
+          package com.example.pricing;
+
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class DiscountCalculator {
+              private static final BigDecimal THRESHOLD = new BigDecimal("1000000");
+              private static final BigDecimal DISCOUNT_RATE = new BigDecimal("0.10");
+
+              public BigDecimal calculateDiscount(BigDecimal orderTotal) {
+                  // Hợp đồng: chỉ giảm khi orderTotal > 1_000_000 (không tính bằng ngưỡng)
+                  if (orderTotal.compareTo(THRESHOLD) > 0) {
+                      return orderTotal.multiply(DISCOUNT_RATE).setScale(0, RoundingMode.HALF_UP);
+                  }
+                  return BigDecimal.ZERO;
+              }
+          }
+          ```
+
+          #### Unit Test tiêu diệt `ConditionalsBoundaryMutator` (`src/test/java/com/example/pricing/DiscountCalculatorTest.java`)
+
+          ```java
+          package com.example.pricing;
+
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class DiscountCalculatorTest {
+
+              private final DiscountCalculator calculator = new DiscountCalculator();
+
+              @ParameterizedTest(name = "orderTotal={0} -> expectedDiscount={1}")
+              @CsvSource({
+                  "500000,  0",       // Dưới ngưỡng
+                  "1000000, 0",       // ĐIỂM BIÊN CHÍNH XÁC: tiêu diệt mutant đổi > thành >=
+                  "1000001, 100000",  // Sát trên ngưỡng 1 đơn vị
+                  "1500000, 150000"   // Trên ngưỡng rõ rệt
+              })
+              void shouldApplyDiscountOnlyStrictlyAboveThreshold(String totalStr, String expectedStr) {
+                  BigDecimal actual = calculator.calculateDiscount(new BigDecimal(totalStr));
+                  assertThat(actual).isEqualByComparingTo(expectedStr);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.pricing.DiscountCalculator \
+              -DtargetTests=com.example.pricing.DiscountCalculatorTest
+            ```
+            Xác nhận mutant `changed conditional boundary` chuyển từ `SURVIVED` sang `KILLED` nhờ test case `1000000 -> 0`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử tạm xóa dòng `"1000000, 0"` khỏi `@CsvSource` và chạy lại PIT: line coverage vẫn 100%, nhưng mutant boundary sống sót ngay lập tức.
+            2. Nếu hợp đồng đổi thành "từ 1.000.000 trở lên" (`>=`), đổi assertion dòng biên thành `"1000000, 100000"` và thêm `"999999, 0"` để khóa chặt cả hai phía biên.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong dịch vụ tính thuế, một mutant thay phép cộng bằng phép trừ vẫn sống sót vì bài kiểm thử chỉ xác nhận kết quả không âm; đội cần đánh giá sức mạnh của assertion khi công thức bị thay đổi."
+        resolve: "Thay thế các assertion yếu kiểu `isNotNegative()` hoặc `isGreaterThanOrEqualTo(0)` bằng assertion khẳng định chính xác giá trị số tiền thuế kỳ vọng cho từng cấu phần đầu vào (ví dụ `isEqualByComparingTo('15.50')`), dùng các giá trị đầu vào khác 0 ở cả hai toán hạng để phép cộng và phép trừ cho kết quả khác hẳn nhau. Chạy lại PIT để xác minh toàn bộ mutant toán tử số học (`MathMutator`) đều bị tiêu diệt."
+        knowledge: "Assertion quá lỏng (weak oracle) cho phép một đoạn mã bị sửa sai công thức hoàn toàn vẫn vượt qua bài kiểm thử, tạo ra điểm mù chất lượng dù coverage rất cao. Sức mạnh phát hiện lỗi của test tỷ lệ thuận với độ chính xác của assertion đối với đầu ra mong đợi và tính phân biệt của bộ dữ liệu đầu vào."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `TaxService` tính tổng thuế bằng `baseTax.add(surcharge)` nhưng unit test chỉ khẳng định tính chất tổng quát `assertThat(tax).isNotNegative()` (hoặc truyền `surcharge = 0`):
+          - PIT áp dụng **`MathMutator`** đổi `baseTax.add(surcharge)` thành `baseTax.subtract(surcharge)`.
+          - Nếu `baseTax = 100` và `surcharge = 10`, kết quả sai `90` **vẫn không âm**! Hoặc nếu `surcharge = 0`, `100 + 0 == 100 - 0`!
+          - Test vẫn xanh 100% và mutant toán tử số học **SURVIVED**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn dịch vụ tính thuế (`src/main/java/com/example/tax/TaxService.java`)
+
+          ```java
+          package com.example.tax;
+
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class TaxService {
+
+              public BigDecimal calculateTotalTax(BigDecimal taxableAmount, BigDecimal baseRate, BigDecimal envSurcharge) {
+                  BigDecimal baseTax = taxableAmount.multiply(baseRate).setScale(2, RoundingMode.HALF_UP);
+                  return baseTax.add(envSurcharge).setScale(2, RoundingMode.HALF_UP);
+              }
+          }
+          ```
+
+          #### Unit Test dùng Exact Oracle & Toán hạng phân biệt (`src/test/java/com/example/tax/TaxServiceTest.java`)
+
+          ```java
+          package com.example.tax;
+
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class TaxServiceTest {
+
+              private final TaxService taxService = new TaxService();
+
+              @Test
+              void shouldComputeExactSumOfBaseTaxAndNonZeroSurcharge() {
+                  // Dùng cả baseRate != 0 và envSurcharge != 0 để (+), (-), (*), (/) cho kết quả khác hẳn nhau
+                  BigDecimal taxable = new BigDecimal("125.00");
+                  BigDecimal baseRate = new BigDecimal("0.10");     // baseTax = 12.50
+                  BigDecimal surcharge = new BigDecimal("3.00");    // 12.50 + 3.00 = 15.50 (nếu đổi thành '-' sẽ ra 9.50!)
+
+                  BigDecimal actual = taxService.calculateTotalTax(taxable, baseRate, surcharge);
+
+                  // Assertion chính xác thay cho isNotNegative() lỏng lẻo
+                  assertThat(actual).isEqualByComparingTo("15.50");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.tax.TaxService \
+              -DtargetTests=com.example.tax.TaxServiceTest \
+              -Dmutators=STRONGER
+            ```
+            Xác nhận mọi mutant thuộc `MathMutator` (`Replaced addition with subtraction`, `Replaced multiplication with division`) đều chuyển sang `KILLED`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử dùng đầu vào `baseTax = 2` và `surcharge = 2` cho phép `baseTax + surcharge` vs `baseTax * surcharge`: cả hai đều ra `4`! Hãy chọn bộ số tránh điểm bất biến (`0`, `1`, `2+2`) khi viết test cho công thức số học.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một lớp xác nhận đơn hàng có nhiều nhánh lỗi, nhưng PIT loại bỏ một lệnh kiểm tra mà không làm test thất bại; bộ test hiện chỉ kiểm tra trạng thái trả về cho đơn hợp lệ."
+        resolve: "Đọc báo cáo PIT để xác định đúng lệnh kiểm tra/nhánh validation bị xóa hoặc vô hiệu hóa còn sống sót, sau đó viết các ca kiểm thử âm tính (negative test cases) riêng cho từng quy tắc kiểm tra hợp lệ bị bỏ sót (mỗi ca chỉ vi phạm đúng một quy tắc trong khi các trường khác đều hợp lệ). Khẳng định chính xác mã lỗi hoặc ngoại lệ tương ứng khi điều kiện đó không thỏa mãn."
+        knowledge: "Nếu bộ test chỉ bao phủ kịch bản hợp lệ (happy path), mọi lệnh kiểm tra phòng thủ ném lỗi khi dữ liệu sai đều trở thành mã không có lực ràng buộc khi bị PIT xóa nhánh (Conditionals/RemoveConditionalMutator). Mỗi nhánh từ chối nghiệp vụ cần một ca kiểm thử độc lập kích hoạt đúng điều kiện vi phạm đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong `OrderValidator.validate(OrderRequest req)`, có 3 quy tắc từ chối: (1) `items` rỗng, (2) `totalAmount <= 0`, (3) `shippingCountry` không được hỗ trợ.
+          Nếu test chỉ chạy `validator.validate(validOrder)` (happy path):
+          - Cả 3 câu `if (...)` đều đi qua nhánh `false` -> coverage báo 100% số dòng `if`, nhưng **0% giá trị bảo vệ** cho nhánh `throw`!
+          - Khi PIT dùng `RemoveConditionalMutator` hoặc đảo nhánh khiến một câu `if` biến mất, `validOrder` vẫn hợp lệ -> mutant **SURVIVED**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn kiểm tra hợp lệ (`src/main/java/com/example/order/OrderValidator.java`)
+
+          ```java
+          package com.example.order;
+
+          import java.math.BigDecimal;
+          import java.util.List;
+          import java.util.Set;
+
+          public class OrderValidator {
+              private static final Set<String> SUPPORTED_COUNTRIES = Set.of("VN", "SG", "JP");
+
+              public record OrderRequest(List<String> items, BigDecimal totalAmount, String shippingCountry) {}
+
+              public static class OrderValidationException extends RuntimeException {
+                  private final String errorCode;
+                  public OrderValidationException(String errorCode, String message) {
+                      super(message);
+                      this.errorCode = errorCode;
+                  }
+                  public String getErrorCode() { return errorCode; }
+              }
+
+              public void validate(OrderRequest req) {
+                  if (req.items() == null || req.items().isEmpty()) {
+                      throw new OrderValidationException("EMPTY_ITEMS", "Order must contain at least one item");
+                  }
+                  if (req.totalAmount() == null || req.totalAmount().compareTo(BigDecimal.ZERO) <= 0) {
+                      throw new OrderValidationException("NON_POSITIVE_TOTAL", "Total amount must be positive");
+                  }
+                  if (req.shippingCountry() == null || !SUPPORTED_COUNTRIES.contains(req.shippingCountry())) {
+                      throw new OrderValidationException("UNSUPPORTED_COUNTRY", "Unsupported shipping country");
+                  }
+              }
+          }
+          ```
+
+          #### Negative Unit Tests cô lập từng nhánh vi phạm (`src/test/java/com/example/order/OrderValidatorTest.java`)
+
+          ```java
+          package com.example.order;
+
+          import com.example.order.OrderValidator.OrderRequest;
+          import com.example.order.OrderValidator.OrderValidationException;
+          import org.junit.jupiter.api.Test;
+
+          import java.math.BigDecimal;
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.*;
+
+          class OrderValidatorTest {
+
+              private final OrderValidator validator = new OrderValidator();
+
+              @Test
+              void shouldAcceptValidOrder() {
+                  assertThatCode(() -> validator.validate(new OrderRequest(List.of("SKU-1"), new BigDecimal("100.00"), "VN")))
+                      .doesNotThrowAnyException();
+              }
+
+              // Mỗi negative test chỉ làm sai ĐÚNG 1 điều kiện để đảm bảo lỗi bắt nguồn từ đúng nhánh kiểm tra đó
+              @Test
+              void shouldRejectWhenItemsEmpty() {
+                  var req = new OrderRequest(List.of(), new BigDecimal("100.00"), "VN");
+                  assertThatThrownBy(() -> validator.validate(req))
+                      .isInstanceOf(OrderValidationException.class)
+                      .extracting(ex -> ((OrderValidationException) ex).getErrorCode())
+                      .isEqualTo("EMPTY_ITEMS");
+              }
+
+              @Test
+              void shouldRejectWhenTotalAmountIsZeroOrNegative() {
+                  var reqZero = new OrderRequest(List.of("SKU-1"), BigDecimal.ZERO, "VN");
+                  assertThatThrownBy(() -> validator.validate(reqZero))
+                      .isInstanceOf(OrderValidationException.class)
+                      .extracting(ex -> ((OrderValidationException) ex).getErrorCode())
+                      .isEqualTo("NON_POSITIVE_TOTAL");
+              }
+
+              @Test
+              void shouldRejectUnsupportedShippingCountry() {
+                  var req = new OrderRequest(List.of("SKU-1"), new BigDecimal("100.00"), "XX");
+                  assertThatThrownBy(() -> validator.validate(req))
+                      .isInstanceOf(OrderValidationException.class)
+                      .extracting(ex -> ((OrderValidationException) ex).getErrorCode())
+                      .isEqualTo("UNSUPPORTED_COUNTRY");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.order.OrderValidator \
+              -DtargetTests=com.example.order.OrderValidatorTest
+            ```
+            Xác nhận 0 mutant `NO_COVERAGE` và 0 mutant `SURVIVED` tại cả 3 câu lệnh `if (...) throw ...`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử bổ sung các ca `null` (`items == null`, `totalAmount == null`, `shippingCountry == null`) để tiêu diệt thêm các mutant ở toán tử `||` đầu tiên của mỗi điều kiện kiểm tra.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Ứng dụng phát thông báo sau khi ghi đơn hàng, nhưng mutant xóa lời gọi gửi thông báo vẫn sống sót; unit test không quan sát bất kỳ tác dụng phụ nào ngoài giá trị trả về của service."
+        resolve: "Bổ sung xác minh tác dụng phụ bên ngoài (side-effect verification) cho cộng tác viên gửi thông báo: inject cổng thông báo dưới dạng mock/fake trong unit test, dùng `verify(notifier).sendOrderCreated(...)` (kèm `ArgumentCaptor` kiểm tra nội dung thông điệp) ở nhánh thành công và `verifyNoInteractions(notifier)` ở nhánh thất bại. Khi `VoidMethodCallMutator` của PIT xóa lời gọi hàm void này, test sẽ fail lập tức."
+        knowledge: "Các lời gọi phương thức `void` (gửi sự kiện, thông báo, ghi audit) không làm thay đổi giá trị trả về của hàm gọi nên luôn bị `VoidMethodCallMutator` phát hiện nếu test chỉ assert return value. Kiểm thử hành vi hoàn chỉnh phải quan sát cả đầu ra trực tiếp lẫn mọi tác dụng phụ bắt buộc thuộc hợp đồng của service."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong `OrderPlacementService.placeOrder(...)`, sau khi lưu đơn qua `OrderRepository`, service gọi hàm void `orderNotifier.sendOrderCreated(orderId, customerEmail)`.
+          - Nếu unit test chỉ viết `Long id = service.placeOrder(...); assertThat(id).isEqualTo(100L);`:
+            - `VoidMethodCallMutator` của PIT **xóa hoàn toàn dòng `orderNotifier.sendOrderCreated(...)`**.
+            - Giá trị `id` trả về không thay đổi -> test vẫn xanh -> mutant **SURVIVED**, đồng nghĩa ứng dụng có thể âm thầm ngừng gửi thông báo xác nhận đơn hàng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Service & Cổng thông báo (`OrderPlacementService.java`)
+
+          ```java
+          package com.example.order;
+
+          public class OrderPlacementService {
+              public interface OrderRepository { Long save(String orderCode, String email); }
+              public interface OrderNotifier { void sendOrderCreated(Long orderId, String customerEmail); }
+
+              private final OrderRepository repository;
+              private final OrderNotifier notifier;
+
+              public OrderPlacementService(OrderRepository repository, OrderNotifier notifier) {
+                  this.repository = repository;
+                  this.notifier = notifier;
+              }
+
+              public Long placeOrder(String orderCode, String customerEmail) {
+                  if (orderCode == null || orderCode.isBlank()) {
+                      throw new IllegalArgumentException("orderCode must not be blank");
+                  }
+                  Long id = repository.save(orderCode, customerEmail);
+                  notifier.sendOrderCreated(id, customerEmail); // Hàm void có tác dụng phụ bắt buộc
+                  return id;
+              }
+          }
+          ```
+
+          #### Unit Test xác minh tương tác và tham số bằng Mockito (`OrderPlacementServiceTest.java`)
+
+          ```java
+          package com.example.order;
+
+          import com.example.order.OrderPlacementService.OrderNotifier;
+          import com.example.order.OrderPlacementService.OrderRepository;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.ArgumentCaptor;
+          import org.mockito.InjectMocks;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import static org.assertj.core.api.Assertions.*;
+          import static org.mockito.Mockito.*;
+
+          @ExtendWith(MockitoExtension.class)
+          class OrderPlacementServiceTest {
+
+              @Mock private OrderRepository repository;
+              @Mock private OrderNotifier notifier;
+              @InjectMocks private OrderPlacementService service;
+
+              @Test
+              void shouldNotifyCustomerWithSavedOrderIdWhenOrderPlacedSuccessfully() {
+                  when(repository.save("ORD-01", "user@example.com")).thenReturn(501L);
+
+                  Long id = service.placeOrder("ORD-01", "user@example.com");
+
+                  assertThat(id).isEqualTo(501L);
+                  // Tiêu diệt VoidMethodCallMutator bằng cách verify lời gọi + nội dung tham số truyền đi
+                  ArgumentCaptor<Long> idCaptor = ArgumentCaptor.forClass(Long.class);
+                  ArgumentCaptor<String> emailCaptor = ArgumentCaptor.forClass(String.class);
+                  verify(notifier, times(1)).sendOrderCreated(idCaptor.capture(), emailCaptor.capture());
+                  assertThat(idCaptor.getValue()).isEqualTo(501L);
+                  assertThat(emailCaptor.getValue()).isEqualTo("user@example.com");
+              }
+
+              @Test
+              void shouldNotSendNotificationWhenValidationFails() {
+                  assertThatThrownBy(() -> service.placeOrder("  ", "user@example.com"))
+                      .isInstanceOf(IllegalArgumentException.class);
+
+                  verifyNoInteractions(repository, notifier);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.order.OrderPlacementService \
+              -DtargetTests=com.example.order.OrderPlacementServiceTest
+            ```
+            Xác nhận mutant `removed call to OrderNotifier::sendOrderCreated` chuyển sang `KILLED`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Trường hợp `repository.save(...)` ném `RuntimeException`: viết thêm 1 test khẳng định `verifyNoInteractions(notifier)` ở nhánh lỗi lưu DB.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một bộ xử lý tính điểm có mutant đổi giá trị trả về sang giá trị mặc định, nhưng bài test so sánh hai kết quả với một ngưỡng sai số quá rộng; nhóm phải xác định độ chính xác yêu cầu và cách viết điều kiện kiểm tra."
+        resolve: "Rà soát lại yêu cầu độ chính xác nghiệp vụ của phép tính điểm, thu hẹp ngưỡng sai số xuống đúng biên độ kỹ thuật cho phép (hoặc chuyển sang `BigDecimal`/số nguyên nếu không cần sai số dấu phẩy động) và chọn bộ dữ liệu đầu vào cho kết quả khác biệt rõ rệt với các giá trị mặc định phổ biến như `0`, `0.0`, `1` hay `-1`. Khi `PrimitiveReturnsMutator` hoặc `EmptyObjectReturnValsMutator` của PIT thay giá trị trả về bằng `0`, phép so sánh chính xác sẽ tiêu diệt mutant ngay."
+        knowledge: "Ngưỡng sai số (tolerance) quá rộng trong phép so sánh số làm test chấp nhận cả giá trị mặc định do các mutator trả về (`PrimitiveReturnsMutator`), triệt tiêu khả năng phát hiện lỗi tính toán. Cần căn chỉnh độ chặt của assertion khớp đúng hợp đồng độ chính xác và tránh dùng đầu vào có kết quả trùng với giá trị mặc định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `CreditScoreCalculator.computeBonusPoints(double spend)` có kết quả mong đợi là `5.0` nhưng test viết quá lỏng:
+          `assertThat(score).isCloseTo(5.0, within(10.0));` (cho phép sai lệch tới ±10 điểm!).
+          - PIT áp dụng **`PrimitiveReturnsMutator`** thay câu lệnh `return ...;` bằng **`return 0.0;`**.
+          - Vì `0.0` vẫn nằm trong khoảng `[5.0 - 10.0, 5.0 + 10.0] = [-5.0, 15.0]`, bài test **vẫn xanh** và mutant trả về `0.0` sống sót!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn tính điểm dùng `BigDecimal` chính xác (hoặc tolerance hẹp `0.01` nếu dùng `double`)
+
+          ```java
+          package com.example.loyalty;
+
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class LoyaltyScoreCalculator {
+
+              public BigDecimal computeWeightedScore(BigDecimal baseScore, BigDecimal multiplier) {
+                  return baseScore.multiply(multiplier).setScale(2, RoundingMode.HALF_UP);
+              }
+
+              public double computeNormalizedRatio(double hits, double total) {
+                  if (total <= 0.0) {
+                      throw new IllegalArgumentException("total must be positive");
+                  }
+                  return hits / total;
+              }
+          }
+          ```
+
+          #### Unit Test siết chặt độ chính xác & chọn đầu vào tránh giá trị mặc định `0` / `1`
+
+          ```java
+          package com.example.loyalty;
+
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.*;
+
+          class LoyaltyScoreCalculatorTest {
+
+              private final LoyaltyScoreCalculator calculator = new LoyaltyScoreCalculator();
+
+              @Test
+              void shouldMatchExactWeightedScoreDifferentFromZeroOrOne() {
+                  // Kết quả 28.13 hoàn toàn tách biệt khỏi 0, 1, -1
+                  BigDecimal actual = calculator.computeWeightedScore(
+                      new BigDecimal("12.50"),
+                      new BigDecimal("2.25")
+                  );
+                  assertThat(actual).isEqualByComparingTo("28.13");
+              }
+
+              @Test
+              void shouldUseTightFloatingPointToleranceWhenTestingRatio() {
+                  double ratio = calculator.computeNormalizedRatio(3.0, 8.0); // 0.375
+                  // Tolerance 1e-6 vừa đủ cho sai số IEEE-754 nhưng chắc chắn giết mutant trả về 0.0 hoặc 1.0
+                  assertThat(ratio).isCloseTo(0.375, within(1e-6));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.loyalty.LoyaltyScoreCalculator \
+              -DtargetTests=com.example.loyalty.LoyaltyScoreCalculatorTest
+            ```
+            Xác nhận mọi `EmptyObjectReturnValsMutator` / `PrimitiveReturnsMutator` đều bị `KILLED`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử dùng đầu vào `(hits = 0.0, total = 8.0)` khi test `computeNormalizedRatio`: kết quả đúng bằng `0.0` trùng khớp với `PrimitiveReturnsMutator` -> mutant trả về `0.0` sẽ sống sót nếu bạn không bổ sung thêm ca có kết quả khác `0.0`!
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Thiết kế dữ liệu biên, trạng thái đầu vào, mock và kiểm chứng ngoại lệ"
+    cases:
+      - index: 0
+        situation: "Hàm phân trang có mutant thay điều kiện dừng vòng lặp khiến trang cuối mất một bản ghi; bộ test dùng duy nhất tập dữ liệu đúng một trang và không phát hiện sai lệch."
+        resolve: "Bổ sung tập dữ liệu kiểm thử đa trang gồm trường hợp có nhiều trang đầy đủ, trang cuối chỉ lẻ một phần tử (ví dụ `pageSize = 3`, tổng `7` phần tử để kiểm tra trang 3 có đúng 1 phần tử và trang 2 có đủ 3 phần tử) và ranh giới đúng bằng kích thước trang. Khẳng định chính xác danh sách phần tử ở trang cuối cùng và tổng số phần tử trả về để tiêu diệt mọi mutant làm lệch điều kiện dừng vòng lặp."
+        knowledge: "Một tập dữ liệu nằm gọn trong một trang duy nhất không kích hoạt đủ các nhánh tính offset và điểm dừng ở trang cuối cùng. Kiểm thử phân trang cần phủ các lớp tương đương gồm tập rỗng, một trang vừa khít, nhiều trang có trang cuối lẻ phần tử và trang vượt giới hạn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong `Paginator.slice(List<T> items, int pageIndex, int pageSize)`, vòng lặp `for (int i = start; i < end; i++)` dùng `int end = Math.min(start + pageSize, items.size());`:
+          - Nếu bộ test chỉ kiểm thử danh sách `3` phần tử với `pageSize = 5` (đúng 1 trang chưa đầy):
+            - Mutant đổi `i < end` thành `i < end - 1`? Không — ở 1 trang với `items.size() = 3`, nếu test chỉ lấy `pageIndex = 0` và khẳng định `!page.isEmpty()` hoặc test đúng 1 trang chẵn mà bỏ qua trang cuối lẻ: mutant đổi `Math.min(...)` hoặc đổi `i < end` ở nhánh cuối (`end - 1`) không bị lộ nếu thiếu assertion chính xác phần tử cuối cùng của trang cuối!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn phân trang (`src/main/java/com/example/paging/ListPaginator.java`)
+
+          ```java
+          package com.example.paging;
+
+          import java.util.List;
+
+          public class ListPaginator {
+
+              public <T> List<T> getPage(List<T> source, int pageNumber, int pageSize) {
+                  if (pageNumber < 0 || pageSize <= 0) {
+                      throw new IllegalArgumentException("Invalid pagination arguments");
+                  }
+                  int start = pageNumber * pageSize;
+                  if (start >= source.size()) {
+                      return List.of();
+                  }
+                  int end = Math.min(start + pageSize, source.size());
+                  return source.subList(start, end);
+              }
+          }
+          ```
+
+          #### Unit Test đa trang phủ rỗng, vừa khít, trang cuối lẻ 1 phần tử và vượt giới hạn (`ListPaginatorTest.java`)
+
+          ```java
+          package com.example.paging;
+
+          import org.junit.jupiter.api.Test;
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class ListPaginatorTest {
+
+              private final ListPaginator paginator = new ListPaginator();
+
+              @Test
+              void shouldReturnExactSlicesAcrossFullPagesAndOddLastPage() {
+                  List<String> sevenItems = List.of("A", "B", "C", "D", "E", "F", "G");
+
+                  // Trang 0 (đầy 3 phần tử)
+                  assertThat(paginator.getPage(sevenItems, 0, 3)).containsExactly("A", "B", "C");
+                  // Trang 1 (đầy 3 phần tử)
+                  assertThat(paginator.getPage(sevenItems, 1, 3)).containsExactly("D", "E", "F");
+                  // Trang 2 (TRANG CUỐI LẺ 1 PHẦN TỬ: giết mọi mutant làm rơi phần tử cuối "G"!)
+                  assertThat(paginator.getPage(sevenItems, 2, 3)).containsExactly("G");
+                  // Trang 3 (vượt quá tổng số trang -> rỗng)
+                  assertThat(paginator.getPage(sevenItems, 3, 3)).isEmpty();
+              }
+
+              @Test
+              void shouldHandleEmptyAndExactBoundaryPageSizes() {
+                  assertThat(paginator.getPage(List.of(), 0, 3)).isEmpty();
+                  // Đúng bằng 1 trang (size == 3) và trang kế tiếp phải rỗng (biên start == size)
+                  List<String> threeItems = List.of("X", "Y", "Z");
+                  assertThat(paginator.getPage(threeItems, 0, 3)).containsExactly("X", "Y", "Z");
+                  assertThat(paginator.getPage(threeItems, 1, 3)).isEmpty();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.paging.ListPaginator \
+              -DtargetTests=com.example.paging.ListPaginatorTest
+            ```
+            Xác nhận 100% mutant biên `start >= source.size()` (`>=` vs `>`) và `Math.min(start + pageSize, source.size())` đều bị `KILLED`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử viết thêm ca test cho `pageNumber = -1` và `pageSize = 0` để tiêu diệt mutant tại dòng kiểm tra tiền điều kiện đầu hàm.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một phương thức xử lý mã giảm giá có mutant đảo điều kiện kiểm tra ngày hết hạn, nhưng bộ test chỉ dùng mã chưa hết hạn; nhóm cần bổ sung những trạng thái nào để phân biệt hành vi đúng và sai."
+        resolve: "Bổ sung đầy đủ các ca kiểm thử theo trạng thái thời gian bằng `Clock` cố định: mã chưa hết hạn (hợp lệ), mã đã quá hạn rõ rệt (bị từ chối) và mã tại đúng thời điểm ranh giới hết hạn (sát trước 1 giây, đúng thời điểm hết hạn, và quá 1 giây). Khi `NegateConditionalsMutator` đảo điều kiện hết hạn, cả ca hợp lệ lẫn ca hết hạn đều va chạm và làm bộ test fail ngay."
+        knowledge: "Khi logic kiểm tra điều kiện chỉ được thử trên một phía đúng (true branch), mutator đảo điều kiện sẽ vẫn sống sót trên các nhánh bị bỏ trống hoặc khi không có assertion đối lập cho nhánh ngược lại. Phủ đủ cả hai phía của điều kiện boolean kèm điểm ranh giới thời gian là bắt buộc để tiêu diệt mutant đảo điều kiện."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `CouponService.isRedeemable(Coupon coupon)` kiểm tra `return !clock.instant().isAfter(coupon.expiresAt());`:
+          - Nếu bộ test chỉ kiểm thử với `coupon.expiresAt = Instant.now().plus(7, DAYS)`:
+            - **`NegateConditionalsMutator`** đảo điều kiện hết hạn khiến hàm luôn cho phép đổi mã hết hạn (hoặc ngược lại).
+            - Vì test không có bất kỳ ca nào kiểm tra mã **đã quá hạn** và **tại đúng giây hết hạn**, mutant đảo điều kiện sống sót 100% và còn khiến test gốc phụ thuộc đồng hồ hệ thống!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn tiêm `Clock` tất định (`src/main/java/com/example/promo/CouponValidator.java`)
+
+          ```java
+          package com.example.promo;
+
+          import java.time.Clock;
+          import java.time.Instant;
+
+          public class CouponValidator {
+              private final Clock clock;
+
+              public CouponValidator(Clock clock) {
+                  this.clock = clock;
+              }
+
+              public record Coupon(String code, Instant expiresAt) {}
+
+              public boolean isUsable(Coupon coupon) {
+                  Instant now = clock.instant();
+                  // Hợp đồng: còn hiệu lực tại thời điểm <= expiresAt (hết hạn khi now > expiresAt)
+                  return !now.isAfter(coupon.expiresAt());
+              }
+          }
+          ```
+
+          #### Unit Test dùng `Clock.fixed(...)` phủ đủ 3 miền (trước hạn, đúng mốc, quá hạn) (`CouponValidatorTest.java`)
+
+          ```java
+          package com.example.promo;
+
+          import com.example.promo.CouponValidator.Coupon;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.ZoneOffset;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class CouponValidatorTest {
+
+              private static final Instant FIXED_NOW = Instant.parse("2026-11-29T12:00:00Z");
+              private final CouponValidator validator = new CouponValidator(Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+
+              @ParameterizedTest(name = "expiresAt={0} -> usable={1}")
+              @CsvSource({
+                  "2026-12-05T12:00:00Z, true",   // Chưa hết hạn rõ rệt
+                  "2026-11-29T12:00:01Z, true",   // Còn hiệu lực 1 giây
+                  "2026-11-29T12:00:00Z, true",   // Ranh giới đúng thời điểm hết hạn (<=)
+                  "2026-11-29T11:59:59Z, false",  // Quá hạn đúng 1 giây -> giết NegateConditionals & boundary
+                  "2026-11-01T00:00:00Z, false"   // Quá hạn rõ rệt
+              })
+              void shouldDistinguishValidBoundaryAndExpiredCouponsDeterministically(String expiresAtIso, boolean expected) {
+                  Coupon coupon = new Coupon("SAVE20", Instant.parse(expiresAtIso));
+                  assertThat(validator.isUsable(coupon)).isEqualTo(expected);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.promo.CouponValidator \
+              -DtargetTests=com.example.promo.CouponValidatorTest
+            ```
+            Xác nhận cả `NegateConditionalsMutator` và `BooleanTrueReturnValsMutator` / `BooleanFalseReturnValsMutator` đều bị `KILLED`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử đổi hợp đồng thành "hết hạn ngay tại giây `expiresAt`" (`now.isBefore(coupon.expiresAt())`): ca test `2026-11-29T12:00:00Z` sẽ báo ngay sự khác biệt giữa `<` và `<=`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Đội xây bộ kiểm thử tham số hóa cho hàm phân loại tuổi, nhưng các trường hợp chỉ nằm giữa từng khoảng; PIT cho thấy thay đổi các dấu so sánh tại ranh giới không bị phát hiện."
+        resolve: "Cập nhật bảng tham số của `@ParameterizedTest` để thêm hai điểm sát mỗi mốc ranh giới tuổi (giá trị dưới biên 1 đơn vị và giá trị đúng bằng mốc biên, ví dụ 17 và 18 cho ngưỡng trưởng thành). Chạy lại PIT để xác nhận toàn bộ các mutant tại dấu so sánh (`<` thành `<=`, `>=` thành `>`) đều bị tiêu diệt."
+        knowledge: "Chọn giá trị kiểm thử nằm giữa khoảng (ví dụ 10 và 25 cho ngưỡng 18) chỉ kiểm tra phần lõi phân hoạch mà bỏ qua ranh giới chuyển mức. PIT dùng `ConditionalsBoundaryMutator` để vạch trần khoảng trống này; chỉ cặp điểm ngay sát hai phía của mỗi biên mới phân biệt được toán tử có dấu bằng và không có dấu bằng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `AgeClassifier.classify(int age)` phân chia 3 nhóm: `< 18` -> `MINOR`, `18..64` -> `ADULT`, `>= 65` -> `SENIOR`:
+          - Nếu `@CsvSource` chỉ chứa các giá trị giữa khoảng: `10 -> MINOR`, `30 -> ADULT`, `75 -> SENIOR`:
+            - PIT đổi `age < 18` thành `age <= 18` và đổi `age < 65` thành `age <= 65`.
+            - Vì `10`, `30`, `75` đều cách xa biên `18` và `65`, mọi test vẫn pass 100% -> 2 mutant `ConditionalsBoundaryMutator` **SURVIVED**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn phân loại độ tuổi (`src/main/java/com/example/customer/AgeClassifier.java`)
+
+          ```java
+          package com.example.customer;
+
+          public class AgeClassifier {
+              public enum AgeGroup { MINOR, ADULT, SENIOR }
+
+              public AgeGroup classify(int age) {
+                  if (age < 0) {
+                      throw new IllegalArgumentException("Age must be non-negative: " + age);
+                  }
+                  if (age < 18) {
+                      return AgeGroup.MINOR;
+                  }
+                  if (age < 65) {
+                      return AgeGroup.ADULT;
+                  }
+                  return AgeGroup.SENIOR;
+              }
+          }
+          ```
+
+          #### `@ParameterizedTest` phủ cặp điểm sát hai phía mỗi mốc biên (`AgeClassifierTest.java`)
+
+          ```java
+          package com.example.customer;
+
+          import com.example.customer.AgeClassifier.AgeGroup;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import static org.assertj.core.api.Assertions.*;
+
+          class AgeClassifierTest {
+
+              private final AgeClassifier classifier = new AgeClassifier();
+
+              @ParameterizedTest(name = "age={0} -> {1}")
+              @CsvSource({
+                  "0,  MINOR",   // Biên dưới hợp lệ (giết age < 0 -> age <= 0)
+                  "17, MINOR",   // Sát dưới biên 18
+                  "18, ADULT",   // ĐÚNG BIÊN 18 (giết age < 18 -> age <= 18)
+                  "64, ADULT",   // Sát dưới biên 65
+                  "65, SENIOR"   // ĐÚNG BIÊN 65 (giết age < 65 -> age <= 65)
+              })
+              void shouldClassifyExactBoundaryAgesAccurately(int age, AgeGroup expected) {
+                  assertThat(classifier.classify(age)).isEqualTo(expected);
+              }
+
+              @ParameterizedTest
+              @CsvSource({"-1", "-100"})
+              void shouldRejectNegativeAge(int invalidAge) {
+                  assertThatThrownBy(() -> classifier.classify(invalidAge))
+                      .isInstanceOf(IllegalArgumentException.class);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.customer.AgeClassifier \
+              -DtargetTests=com.example.customer.AgeClassifierTest
+            ```
+            Xác nhận toàn bộ 3 điểm `ConditionalsBoundaryMutator` tại `0`, `18`, `65` đều bị `KILLED` (100% mutation score).
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử xóa giá trị `0` và giữ mỗi `17, 18, 64, 65`: mutant tại `if (age < 0)` đổi thành `if (age <= 0)` sẽ lập tức sống sót vì không có test nào kiểm tra `age == 0`!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một lớp chuyển đổi số tiền có mutant thay cách làm tròn ở một nhánh, nhưng các số đầu vào hiện tại đều có phần thập phân không gây khác biệt; nhóm cần tìm dữ liệu thể hiện rõ hợp đồng làm tròn."
+        resolve: "Chọn bộ số đầu vào đặc trưng phân biệt rõ các `RoundingMode` theo hợp đồng tài chính (như số kết thúc bằng `.005` dương và âm: `1.005`, `1.015`, `-1.005` để phân biệt `HALF_UP`, `HALF_EVEN`, `DOWN` và `FLOOR`). Bổ sung các giá trị nửa bước này vào unit test để bất kỳ đột biến nào đổi chế độ làm tròn hoặc bỏ bước làm tròn đều cho kết quả lệch ngay."
+        knowledge: "Đột biến về chế độ làm tròn sẽ hoạt động như mutant tương đương tạm thời nếu dữ liệu test chỉ chứa các số tròn sẵn hoặc không rơi vào điểm giữa (midpoint `.5`). Dữ liệu kiểm thử cho hàm làm tròn phải chọn chủ đích các giá trị trung điểm chẵn/lẻ và cả số âm/dương nếu hợp đồng áp dụng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nếu bộ test chuyển đổi tiền tệ chỉ truyền `10.123 -> 10.12` hoặc `10.128 -> 10.13`:
+          - Mọi chế độ `HALF_UP`, `HALF_EVEN`, `HALF_DOWN` đều cho cùng kết quả `10.12` và `10.13`!
+          - Khi PIT đổi `RoundingMode.HALF_UP` sang `HALF_EVEN` (hoặc `UP`/`DOWN`), test không hề thất bại -> mutant sống sót và có nguy cơ làm lệch công thức làm tròn tài chính ở điểm giữa `.xx5`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn làm tròn tiền tệ (`src/main/java/com/example/money/MoneyRounder.java`)
+
+          ```java
+          package com.example.money;
+
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class MoneyRounder {
+
+              /**
+               * Hợp đồng tài chính: làm tròn 2 chữ số thập phân theo chuẩn HALF_UP
+               * (nửa bước .xx5 luôn làm tròn xa số 0: 1.005 -> 1.01, 1.015 -> 1.02, -1.005 -> -1.01).
+               */
+              public BigDecimal roundHalfUp(BigDecimal rawAmount) {
+                  return rawAmount.setScale(2, RoundingMode.HALF_UP);
+              }
+          }
+          ```
+
+          #### Unit Test chọn chủ đích điểm giữa chẵn/lẻ & âm/dương (`MoneyRounderTest.java`)
+
+          ```java
+          package com.example.money;
+
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class MoneyRounderTest {
+
+              private final MoneyRounder rounder = new MoneyRounder();
+
+              @ParameterizedTest(name = "{0} -> {1}")
+              @CsvSource({
+                  "1.005,   1.01",   // Chữ số trước 5 là CHẴN (0): phân biệt HALF_UP (1.01) với HALF_EVEN (1.00) & DOWN (1.00)
+                  "1.015,   1.02",   // Chữ số trước 5 là LẺ (1): phân biệt HALF_UP (1.02) với HALF_DOWN (1.01)
+                  "-1.005, -1.01",   // Số âm chẵn: phân biệt HALF_UP (-1.01) với CEILING (-1.00) & HALF_EVEN (-1.00)
+                  "1.001,   1.00"    // Dưới nửa bước: phân biệt HALF_UP (1.00) với UP/CEILING (1.01)
+              })
+              void shouldEnforceHalfUpContractAcrossEvenOddAndNegativeMidpoints(String raw, String expected) {
+                  assertThat(rounder.roundHalfUp(new BigDecimal(raw))).isEqualByComparingTo(expected);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.money.MoneyRounder \
+              -DtargetTests=com.example.money.MoneyRounderTest
+            ```
+            Xác nhận mọi biến đổi thay `RoundingMode` đều làm ít nhất 1 trong 4 ca test thất bại ngay lập tức.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử đổi `RoundingMode.HALF_UP` thành `HALF_EVEN` (Banker's Rounding) trong code sản phẩm và chạy test: hai ca `1.005` và `-1.005` sẽ fail ngay, minh họa rành mạch sự khác biệt của 2 hợp đồng tài chính.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Hàm tìm sản phẩm được bao phủ bởi nhiều bài test nhưng mỗi bài dùng repository mock trả cùng kết quả cho mọi mã; mutant thay mã truyền xuống repository vẫn không làm kết quả kiểm thử thay đổi."
+        resolve: "Loại bỏ `any()`/`anyString()` khi stub repository mock và cấu hình kết quả trả về phân biệt theo đúng mã sản phẩm truyền vào (`when(repo.findById('P-001')).thenReturn(Optional.of(p1))` và mặc định empty cho mã khác), kết hợp `verify(repo).findById('P-001')`. Nhờ vậy, nếu mutant sửa tham số trước khi gọi repository hoặc truyền nhầm biến, mock sẽ không khớp stub và bài test thất bại ngay."
+        knowledge: "Mock cấu hình quá dễ dãi (trả cùng một giá trị bất kể đối số) làm triệt tiêu khả năng kiểm chứng luồng truyền tham số giữa các thành phần. Kết hợp stubbing theo đối số cụ thể với xác minh tham số truyền xuống giúp tiêu diệt hiệu quả các mutant thay đổi biến hoặc biểu thức đối số."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi test viết:
+          `when(productRepo.findByCode(anyString())).thenReturn(Optional.of(sampleProduct));`
+          - Nếu trong code sản phẩm, `ProductLookupService.findProduct(String rawCode)` làm sạch mã `String normalized = rawCode.trim().toUpperCase();`, rồi truyền `normalized` xuống `productRepo.findByCode(normalized)`.
+          - Khi PIT đột biến truyền `""` hoặc bỏ qua bước `.toUpperCase()` trước khi gọi `findByCode(...)`: mock `anyString()` **vẫn trả về `sampleProduct`**! Toàn bộ test vẫn xanh dù tham số truyền xuống repository đã bị sai hoàn toàn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn dịch vụ tra cứu sản phẩm (`ProductLookupService.java`)
+
+          ```java
+          package com.example.catalog;
+
+          import java.util.Locale;
+          import java.util.Optional;
+
+          public class ProductLookupService {
+              public record Product(String code, String name) {}
+              public interface ProductRepository { Optional<Product> findByCode(String normalizedCode); }
+
+              private final ProductRepository repository;
+
+              public ProductLookupService(ProductRepository repository) {
+                  this.repository = repository;
+              }
+
+              public Product getRequiredProduct(String rawCode) {
+                  if (rawCode == null || rawCode.isBlank()) {
+                      throw new IllegalArgumentException("Product code must not be blank");
+                  }
+                  String normalized = rawCode.trim().toUpperCase(Locale.ROOT);
+                  return repository.findByCode(normalized)
+                      .orElseThrow(() -> new IllegalStateException("Product not found: " + normalized));
+              }
+          }
+          ```
+
+          #### Unit Test dùng Exact Argument Stubbing & `verify(...)` (`ProductLookupServiceTest.java`)
+
+          ```java
+          package com.example.catalog;
+
+          import com.example.catalog.ProductLookupService.Product;
+          import com.example.catalog.ProductLookupService.ProductRepository;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.InjectMocks;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import java.util.Optional;
+
+          import static org.assertj.core.api.Assertions.*;
+          import static org.mockito.Mockito.*;
+
+          @ExtendWith(MockitoExtension.class)
+          class ProductLookupServiceTest {
+
+              @Mock private ProductRepository repository;
+              @InjectMocks private ProductLookupService service;
+
+              @Test
+              void shouldPassTrimmedUppercaseCodeExactlyToRepository() {
+                  Product p1 = new Product("P-001", "Mechanical Keyboard");
+                  // Chỉ stub chính xác mã "P-001" — không dùng anyString()!
+                  when(repository.findByCode("P-001")).thenReturn(Optional.of(p1));
+
+                  Product actual = service.getRequiredProduct("  p-001  ");
+
+                  assertThat(actual).isEqualTo(p1);
+                  verify(repository).findByCode("P-001");
+                  verifyNoMoreInteractions(repository);
+              }
+
+              @Test
+              void shouldThrowWhenRepositoryReturnsEmptyForUnknownCode() {
+                  when(repository.findByCode("UNKNOWN")).thenReturn(Optional.empty());
+
+                  assertThatThrownBy(() -> service.getRequiredProduct("unknown"))
+                      .isInstanceOf(IllegalStateException.class)
+                      .hasMessageContaining("UNKNOWN");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.catalog.ProductLookupService \
+              -DtargetTests=com.example.catalog.ProductLookupServiceTest
+            ```
+            Xác nhận nếu xóa `.trim()` hoặc `.toUpperCase(...)`, stub `"P-001"` không khớp và test fail ngay (mutant bị `KILLED`).
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử dùng `verifyNoMoreInteractions(repository)` và thêm ca test truyền `"  "` (toàn khoảng trắng) để xác nhận `repository` không bị gọi khi đầu vào không hợp lệ.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Trong module xử lý đăng nhập, một mutant thay nhánh ném ngoại lệ thành trả về kết quả rỗng; test chỉ kiểm tra rằng lời gọi hoàn tất mà không xác nhận loại lỗi hoặc nội dung phản hồi."
+        resolve: "Thay các ca test chỉ gọi hàm mà không kiểm tra ngoại lệ bằng `assertThatThrownBy(() -> authService.login(...)).isInstanceOf(AuthenticationFailedException.class).hasMessageContaining(...)` (hoặc kiểm tra mã lỗi cụ thể nếu trả đối tượng kết quả). Đồng thời khẳng định kết quả không bao giờ là `null`/rỗng ở nhánh hợp lệ, qua đó tiêu diệt hoàn toàn các mutant xóa `throw` hoặc đổi giá trị trả về thành `null`/`Optional.empty()`."
+        knowledge: "Nếu unit test không khẳng định rõ ngoại lệ kỳ vọng hoặc nội dung phản hồi ở nhánh lỗi, các mutator thay giá trị trả về rỗng (`EmptyObjectReturnValsMutator`, `NullReturnValsMutator`) hay xóa ngoại lệ sẽ sống sót dễ dàng. Hợp đồng ngoại lệ phải được assert tường minh cả về kiểu lẫn ngữ cảnh lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong `AuthService.authenticate(String username, String password)`:
+          - Nhánh sai mật khẩu ném `AuthenticationFailedException("Invalid credentials for user ...")`.
+          - Nếu unit test viết theo kiểu bắt lỏng `try { authService.authenticate("u1", "wrong"); } catch (Exception ignored) {}` hoặc chỉ test có chạy qua không crash (không `assertThatThrownBy`):
+            - PIT đột biến xóa lệnh `throw` và thay bằng `return Optional.empty();` hoặc `return null;`.
+            - Lời gọi hàm kết thúc bình thường -> khối `try/catch` không báo lỗi -> mutant xóa ngoại lệ **SURVIVED**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Mã nguồn xác thực (`src/main/java/com/example/auth/AuthService.java`)
+
+          ```java
+          package com.example.auth;
+
+          public class AuthService {
+              public record AuthSession(String token, String username) {}
+
+              public static class AuthenticationFailedException extends RuntimeException {
+                  public AuthenticationFailedException(String message) { super(message); }
+              }
+
+              public AuthSession authenticate(String username, String rawPassword, String expectedPassword) {
+                  if (rawPassword == null || !rawPassword.equals(expectedPassword)) {
+                      throw new AuthenticationFailedException("Invalid credentials for user: " + username);
+                  }
+                  return new AuthSession("tok-" + username, username);
+              }
+          }
+          ```
+
+          #### Unit Test khẳng định chặt kiểu ngoại lệ, thông điệp lỗi và non-null return ở nhánh hợp lệ (`AuthServiceTest.java`)
+
+          ```java
+          package com.example.auth;
+
+          import com.example.auth.AuthService.AuthSession;
+          import com.example.auth.AuthService.AuthenticationFailedException;
+          import org.junit.jupiter.api.Test;
+
+          import static org.assertj.core.api.Assertions.*;
+
+          class AuthServiceTest {
+
+              private final AuthService authService = new AuthService();
+
+              @Test
+              void shouldReturnValidSessionWhenCredentialsMatch() {
+                  AuthSession session = authService.authenticate("alice", "s3cr3t", "s3cr3t");
+
+                  assertThat(session).isNotNull();
+                  assertThat(session.username()).isEqualTo("alice");
+                  assertThat(session.token()).isEqualTo("tok-alice");
+              }
+
+              @Test
+              void shouldThrowAuthenticationFailedExceptionWithContextWhenPasswordIsWrongOrNull() {
+                  assertThatThrownBy(() -> authService.authenticate("alice", "wrong", "s3cr3t"))
+                      .isInstanceOf(AuthenticationFailedException.class)
+                      .hasMessageContaining("alice");
+
+                  assertThatThrownBy(() -> authService.authenticate("alice", null, "s3cr3t"))
+                      .isInstanceOf(AuthenticationFailedException.class)
+                      .hasMessageContaining("alice");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.auth.AuthService \
+              -DtargetTests=com.example.auth.AuthServiceTest
+            ```
+            Xác nhận mọi mutant thuộc `NullReturnValsMutator`, `EmptyObjectReturnValsMutator` và `NegateConditionalsMutator` đều bị `KILLED`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Với phương thức trả về `Optional<AuthSession>` ở nhánh không tìm thấy user, luôn viết test riêng cho cả nhánh `Optional.isPresent()` (assert nội dung bên trong) lẫn `Optional.isEmpty()` để giết sạch `EmptyObjectReturnValsMutator`.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Phân tích mutant tương đương, mã không thể tiếp cận và giới hạn hợp đồng"
+    cases:
+      - index: 0
+        situation: "PIT báo một mutant sống sót ở bước sắp xếp danh sách giao dịch, nhưng hợp đồng API không quy định thứ tự đối với các giao dịch cùng thời điểm; nhóm cần xác định sai lệch có thực sự quan sát được theo yêu cầu hay không."
+        resolve: "Đối chiếu lại đặc tả API xem thứ tự tie-breaking khi trùng thời điểm có thuộc yêu cầu nghiệp vụ hay không: nếu không yêu cầu thì mutant thay đổi tiêu chí phụ hoặc hướng so sánh khi bằng nhau là mutant tương đương theo hợp đồng (không nên viết test cứng vào thứ tự ngẫu nhiên chỉ để ép điểm PIT). Ngược lại, nếu người dùng/API cần thứ tự ổn định (ví dụ sắp xếp phụ theo `transactionId`), hãy bổ sung quy định vào hợp đồng, cập nhật `Comparator.thenComparing(...)` và thêm test có các giao dịch trùng thời điểm."
+        knowledge: "Không phải mọi mutant sống sót đều phản ánh lỗ hổng test: một mutant có thể tương đương về mặt hành vi quan sát được theo hợp đồng công khai (contractually equivalent mutant). Đánh giá mutant phải xuất phát từ đặc tả hành vi đúng đắn chứ không phải ép unit test khẳng định các chi tiết không xác định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `TransactionSorter.sort(List<Tx> list)` dùng `Comparator.comparing(Tx::occurredAt).thenComparing(Tx::id)`:
+          - Nếu đặc tả API **không** yêu cầu thứ tự xác định khi `occurredAt` trùng nhau:
+            - Mutant xóa `.thenComparing(Tx::id)` (hoặc đổi chiều so sánh phụ) sống sót khi bộ test chỉ assert thứ tự theo `occurredAt`.
+            - Viết test ép cứng thứ tự `id` chỉ để làm đẹp báo cáo PIT sẽ khiến test gắn chặt vào chi tiết chưa từng cam kết trong hợp đồng API!
+          - Ngược lại, nếu hợp đồng API **cam kết** tie-breaking theo `id` tăng dần (để phân trang cursor không nhảy dòng), việc thiếu test trùng `occurredAt` thực sự là lỗ hổng kiểm thử.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Hợp đồng làm rõ + Mã nguồn & JUnit 5 Test cho cả hai quyết định hợp đồng
+
+          ```java
+          package com.example.ledger;
+
+          import java.time.Instant;
+          import java.util.Comparator;
+          import java.util.List;
+
+          public class TransactionSorter {
+              public record Tx(long id, Instant occurredAt, long amount) {}
+
+              /**
+               * Hợp đồng tường minh (sau khi chốt với Product/API spec):
+               * Sắp xếp giảm dần theo occurredAt; nếu cùng occurredAt thì sắp xếp tăng dần theo id để ổn định phân trang.
+               */
+              public List<Tx> sortDeterministic(List<Tx> input) {
+                  return input.stream()
+                      .sorted(Comparator.comparing(Tx::occurredAt).reversed().thenComparingLong(Tx::id))
+                      .toList();
+              }
+          }
+          ```
+
+          ```java
+          package com.example.ledger;
+
+          import com.example.ledger.TransactionSorter.Tx;
+          import org.junit.jupiter.api.Test;
+          import java.time.Instant;
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class TransactionSorterTest {
+              private final TransactionSorter sorter = new TransactionSorter();
+
+              @Test
+              void shouldSortByOccurredAtDescAndBreakTiesByIdAscAccordingToApiContract() {
+                  Instant t1 = Instant.parse("2026-11-29T10:00:00Z");
+                  Instant t2 = Instant.parse("2026-11-29T10:05:00Z");
+
+                  List<Tx> sorted = sorter.sortDeterministic(List.of(
+                      new Tx(30L, t1, 100),
+                      new Tx(10L, t1, 200),
+                      new Tx(20L, t2, 300)
+                  ));
+
+                  // Khẳng định đúng hợp đồng: t2 trước, hai bản ghi cùng t1 xếp theo id 10 -> 30
+                  assertThat(sorted).extracting(Tx::id).containsExactly(20L, 10L, 30L);
+              }
+          }
+          ```
+
+          *(Nếu đặc tả xác nhận không quan tâm thứ tự tie-breaking: ghi nhận mutant ở bộ so sánh phụ là `Contractually Equivalent`, bỏ `.thenComparingLong(Tx::id)` khỏi code nếu không cần thiết để loại bỏ mutant thừa.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.ledger.TransactionSorter \
+              -DtargetTests=com.example.ledger.TransactionSorterTest
+            ```
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử xóa ca kiểm thử `Tx(30L, t1)` và `Tx(10L, t1)` trùng thời điểm: quan sát PIT báo mutant ở `.thenComparingLong(Tx::id)` sống sót ngay, từ đó đối chiếu lại tài liệu OpenAPI trước khi quyết định giữ hay bỏ tie-breaker.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một mutant bỏ phép nhân với một trong biểu thức tính tổng và cho kết quả không đổi với mọi đầu vào; reviewer cần đánh giá liệu mutant có tương đương về ngữ nghĩa trước khi yêu cầu thêm test."
+        resolve: "Xác nhận đây là mutant tương đương toán học (equivalent mutant) vì `x * 1` luôn bằng `x` với mọi đầu vào hợp lệ nên không thể viết bất kỳ ca kiểm thử nào phân biệt được bản gốc với mutant. Thay vì tốn công tìm ca test bất khả thi hoặc hạ tiêu chuẩn kiểm tra, đề nghị lập trình viên tái cấu trúc loại bỏ phép nhân thừa `* 1` trong mã nguồn, giúp code sạch hơn và tự động loại bỏ mutant tương đương đó khỏi báo cáo."
+        knowledge: "Mutant tương đương về ngữ nghĩa (semantically equivalent mutant) là đột biến cho ra cùng kết quả với mã gốc trên mọi đầu vào có thể, nên về mặt lý thuyết không thể bị giết bởi bất kỳ ca kiểm thử nào (bài toán bất khả quyết định tổng quát). Giải pháp thực tế khi gặp mutant tương đương rõ ràng thường là đơn giản hóa mã thừa hoặc chấp nhận ngoại lệ trong review thay vì viết test giả tạo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Xét biểu thức `int total = basePrice * 1 + shippingFee;` (hoặc `int next = index + 0;`, `boolean flag = isValid && true;`):
+          - Khi PIT dùng `MathMutator` đổi `basePrice * 1` thành `basePrice / 1`:
+            - Với **mọi** giá trị `basePrice` nguyên, `basePrice * 1 == basePrice / 1 == basePrice`!
+            - Không tồn tại bất kỳ bộ đầu vào nào trong vũ trụ phân biệt được bản gốc và mutant — đây là **Mutant tương đương toán học (Semantically Equivalent Mutant)**.
+            - Yêu cầu lập trình viên "viết thêm test để giết mutant này" là bất khả thi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Refactor Before -> After loại bỏ phép toán đồng nhất thừa (`* 1`, `+ 0`) để triệt tiêu Equivalent Mutant
+
+          ```java
+          package com.example.pricing;
+
+          public class OrderTotalCalculator {
+
+              // BEFORE: chứa phép nhân thừa `* 1` (tạo ra equivalent mutant khi PIT đổi thành `/ 1`)
+              public int computeTotalBefore(int unitPrice, int shippingFee) {
+                  int subtotal = unitPrice * 1;
+                  return subtotal + shippingFee;
+              }
+
+              // AFTER: loại bỏ phép toán thừa -> sạch code và không còn equivalent mutant
+              public int computeTotal(int unitPrice, int shippingFee) {
+                  return unitPrice + shippingFee;
+              }
+          }
+          ```
+
+          #### Unit Test kiểm chứng hành vi trước & sau refactor (`OrderTotalCalculatorTest.java`)
+
+          ```java
+          package com.example.pricing;
+
+          import org.junit.jupiter.api.Test;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrderTotalCalculatorTest {
+              private final OrderTotalCalculator calculator = new OrderTotalCalculator();
+
+              @Test
+              void shouldSumUnitPriceAndNonZeroShippingFee() {
+                  assertThat(calculator.computeTotal(150_000, 25_000)).isEqualTo(175_000);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.pricing.OrderTotalCalculator \
+              -DtargetTests=com.example.pricing.OrderTotalCalculatorTest
+            ```
+            So sánh số mutant sống sót của `computeTotalBefore` (còn 1 mutant tương đương ở `* 1 -> / 1`) với `computeTotal` (`0` mutant sống sót, đạt 100%).
+          - **Case biên cần tự thử nghiệm:**
+            1. Nhận diện thêm các mẫu equivalent mutant hay gặp trong Java: biến cục bộ gán `count++` ở câu lệnh cuối trước `return` (không dùng lại `count` -> `IncrementsMutator` đổi thành `count--` nhưng return không đổi!), hoặc `if (x >= 10) ... else if (x == 10)` (nhánh sau không bao giờ chạy). Cách xử lý chung: đơn giản hóa code thừa.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Trong một nhánh logic không thể chạy vì đã được loại bởi điều kiện trước đó, PIT vẫn tạo mutant còn sống; nhóm phải phân biệt mã không thể tiếp cận với lỗ hổng kiểm thử và quyết định cách xử lý."
+        resolve: "Kiểm tra đồ thị điều khiển của phương thức để chứng minh nhánh đó thực sự không thể tiếp cận (dead/redundant code) chứ không phải thiếu ca kiểm thử. Vì mã không bao giờ chạy tới nên mọi mutant trong nhánh đó đều mang trạng thái `NO_COVERAGE` hoặc tương đương vô hại; cách xử lý chuẩn xác là xóa bỏ đoạn logic thừa hoặc đơn giản hóa điều kiện rẽ nhánh thay vì giữ lại mã chết làm nhiễu cả line coverage lẫn mutation score."
+        knowledge: "Mutation testing thường phơi bày mã chết (dead code) và điều kiện thừa (redundant checks) mà coverage thông thường chỉ đánh dấu đỏ mà ít được chú ý. Dọn dẹp các nhánh không thể tiếp cận vừa giúp mã nguồn rõ ràng hơn vừa cải thiện tỷ lệ mutation score thực chất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Xem đoạn kiểm tra bậc chiết khấu bị lồng điều kiện mâu thuẫn:
+          - Câu `if (amount < 100) { return 0; }` ở trên đã lọc toàn bộ giá trị `< 100`.
+          - Xuống dưới lại có `if (amount < 50) { return -1; }` (hoặc `if (amount >= 100 && amount < 500)` với nhánh `else if (amount < 50)`).
+          - Nhánh `amount < 50` là **dead code không thể tiếp cận**: PIT đánh dấu mọi mutant bên trong là `NO_COVERAGE` hoặc biến đổi điều kiện thừa vẫn cho cùng kết quả!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Before -> After loại bỏ nhánh không thể tiếp cận (`TierCalculator.java`)
+
+          ```java
+          package com.example.pricing;
+
+          public class TierCalculator {
+
+              // BEFORE: nhánh (amount < 50) không bao giờ chạy tới vì đã bị (amount < 100) chặn ở trên!
+              public String resolveTierBefore(int amount) {
+                  if (amount < 100) {
+                      return "STANDARD";
+                  }
+                  if (amount < 50) { // Dead code -> sinh mutant NO_COVERAGE vĩnh viễn!
+                      return "INVALID";
+                  }
+                  return "VIP";
+              }
+
+              // AFTER: xóa dead code hoặc đưa validate ra đúng vị trí trước nếu đó là yêu cầu thật
+              public String resolveTier(int amount) {
+                  if (amount < 100) {
+                      return "STANDARD";
+                  }
+                  return "VIP";
+              }
+          }
+          ```
+
+          #### Unit Test kiểm chứng mọi nhánh thực tế (`TierCalculatorTest.java`)
+
+          ```java
+          package com.example.pricing;
+
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class TierCalculatorTest {
+              private final TierCalculator calculator = new TierCalculator();
+
+              @ParameterizedTest
+              @CsvSource({
+                  "99,  STANDARD",
+                  "100, VIP"
+              })
+              void shouldResolveTierCleanlyWithoutDeadBranches(int amount, String expected) {
+                  assertThat(calculator.resolveTier(amount)).isEqualTo(expected);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.pricing.TierCalculator \
+              -DtargetTests=com.example.pricing.TierCalculatorTest
+            ```
+            Xác nhận `NO_COVERAGE = 0` và `SURVIVED = 0`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Trước khi xóa một nhánh `NO_COVERAGE`, luôn hỏi chủ nghiệp vụ xem nhánh đó thực sự là dead code hay thực chất bị **đảo thứ tự `if`** (lẽ ra phải kiểm tra `amount < 0` / `amount < 50` **trước** `amount < 100`)! Nếu bị đặt sai thứ tự, sửa lại thứ tự `if` và viết test xác nhận.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một dịch vụ chỉ nhận số lượng dương theo hợp đồng đầu vào, nhưng mutant khác biệt duy nhất khi số lượng âm; đội kiểm thử và nghiệp vụ không thống nhất liệu cần kiểm tra dữ liệu ngoài miền hay xem đó là trường hợp không hợp lệ."
+        resolve: "Thống nhất rõ với nghiệp vụ về hợp đồng phòng thủ của phương thức: nếu lớp dịch vụ là ranh giới công khai (public boundary) tự chịu trách nhiệm validate, phải bổ sung kiểm tra `quantity <= 0` ném `IllegalArgumentException` kèm unit test cho số `0` và số âm để giết mutant; nếu hợp đồng quy định dữ liệu chắc chắn đã được validate ở tầng ngoài (internal invariant) và nhánh khác biệt chỉ là bất biến không bao giờ nhận số âm, cân nhắc dùng kiểu miền riêng (`PositiveQuantity`) hoặc ghi nhận đây là mutant ngoài miền hợp lệ."
+        knowledge: "Tranh luận về mutant ngoài miền đầu vào thường xuất phát từ sự mơ hồ của hợp đồng tiền điều kiện (precondition contract). Làm rõ lớp nào chịu trách nhiệm xác thực đầu vào giúp xác định dứt khoát giữa việc bổ sung ca test phòng thủ hay coi đột biến ngoài miền là tương đương theo hợp đồng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong hàm `computeLineTotal(int quantity, int unitPrice)`:
+          - Code viết `if (quantity <= 0) return 0;` hoặc dùng `Math.max(0, quantity) * unitPrice;` dù tài liệu nói "chỉ nhận số lượng dương".
+          - Mutant đổi `quantity <= 0` thành `quantity < 0` hoặc bỏ `Math.max(0, quantity)` chỉ tạo ra sự khác biệt khi `quantity <= 0` (ngoài miền hợp đồng nếu tầng ngoài đã chặn).
+          - Vì đội chưa chốt hợp đồng tiền điều kiện, người thì đòi test số âm, người thì bảo số âm không hợp lệ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Giải pháp dứt điểm: Khóa miền đầu vào bằng Value Object `PositiveQuantity` (chốt tiền điều kiện tại 1 nơi) + Test tại ranh giới
+
+          ```java
+          package com.example.order;
+
+          public record PositiveQuantity(int value) {
+              // Ranh giới công khai tự chịu trách nhiệm validate 1 lần duy nhất
+              public PositiveQuantity {
+                  if (value <= 0) {
+                      throw new IllegalArgumentException("Quantity must be strictly positive, got: " + value);
+                  }
+              }
+          }
+
+          public class LineTotalCalculator {
+              // Không còn câu lệnh phòng thủ trùng lặp hay mơ hồ cho số âm bên trong lõi tính toán
+              public long calculate(PositiveQuantity quantity, long unitPrice) {
+                  return (long) quantity.value() * unitPrice;
+              }
+          }
+          ```
+
+          #### Unit Test kiểm chứng cả ranh giới validation lẫn phép tính lõi (`PositiveQuantityTest.java`)
+
+          ```java
+          package com.example.order;
+
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.ValueSource;
+
+          import static org.assertj.core.api.Assertions.*;
+
+          class PositiveQuantityTest {
+
+              @ParameterizedTest
+              @ValueSource(ints = {-5, -1, 0})
+              void shouldRejectZeroAndNegativeQuantitiesAtBoundary(int invalidQty) {
+                  assertThatThrownBy(() -> new PositiveQuantity(invalidQty))
+                      .isInstanceOf(IllegalArgumentException.class);
+              }
+
+              @Test
+              void shouldAcceptSmallestPositiveQuantityAndComputeLineTotal() {
+                  var qty = new PositiveQuantity(1);
+                  var calc = new LineTotalCalculator();
+                  assertThat(calc.calculate(new PositiveQuantity(3), 15_000L)).isEqualTo(45_000L);
+                  assertThat(qty.value()).isEqualTo(1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy PIT kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses="com.example.order.PositiveQuantity,com.example.order.LineTotalCalculator" \
+              -DtargetTests=com.example.order.PositiveQuantityTest
+            ```
+            Xác nhận 100% mutant tại `if (value <= 0)` (`<=` -> `<`) bị giết bởi giá trị `0` và `1`, đồng thời `LineTotalCalculator` sạch sẽ không còn mutant ngoài miền.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử bỏ giá trị `0` khỏi `@ValueSource(ints = {-5, -1, 0})`: mutant đổi `value <= 0` thành `value < 0` sống sót ngay lập tức, chứng minh cần cả điểm `0` lẫn điểm `1` tại biên dương.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Cấu hình PIT, phạm vi lớp/test và tương thích công cụ build"
+    cases:
+      - index: 0
+        situation: "Nhóm mở rộng bộ mutator của PIT để tạo nhiều kiểu biến đổi hơn, khiến mutation score giảm mạnh so với tháng trước dù không sửa code; quản lý cần đánh giá khả năng so sánh các mốc điểm có cấu hình khác nhau."
+        resolve: "Giải thích cho quản lý rằng mutation score phụ thuộc trực tiếp vào bộ mutator (`DEFAULTS`, `STRONGER`, `ALL`) nên hai mốc chạy khác cấu hình mutator không thể so sánh trực tiếp theo giá trị tuyệt đối. Để theo dõi xu hướng liên tục, cần cố định một bộ mutator chuẩn cho đường baseline (hoặc chạy lại mốc commit trước với bộ mutator mới để lập đường cơ sở mới) trước khi so sánh tiến độ cải thiện test suite."
+        knowledge: "Mutation score là tỷ lệ `killed / total_mutants` trên một tập toán tử biến đổi (mutator set) xác định. Mở rộng sang nhóm mutator mạnh hơn (như `STRONGER` hoặc `ALL`) sinh ra các phép biến đổi tinh vi hơn nên mẫu số thay đổi và điểm số ban đầu giảm là hiện tượng bình thường, phản ánh thước đo khắt khe hơn chứ không phải chất lượng test đi xuống."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chuyển cấu hình PIT từ `DEFAULTS` (11 mutators cơ bản) sang `STRONGER` hoặc `ALL`:
+          - Ví dụ trên cùng một codebase:
+            - Tháng trước (`DEFAULTS`): `killed = 85 / total = 100` -> **85%**.
+            - Tháng này (`STRONGER`, bổ sung `RemoveConditionalMutator`, `InlineConstantMutator`, `ConstructorCallMutator`...): `killed = 110 / total = 180` -> **61.1%** (dù số mutant bị giết thực tế tăng từ 85 lên 110!).
+          - So sánh trực tiếp 85% với 61.1% là **sai phương pháp đo** vì hai phép đo dùng hai mẫu số và hai thước đo khác nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Khóa cứng bộ `mutators` chuẩn trong `pom.xml` + quy trình lập lại Baseline trên commit cũ
+
+          ```xml
+          <plugin>
+              <groupId>org.pitest</groupId>
+              <artifactId>pitest-maven</artifactId>
+              <version>1.16.2</version>
+              <dependencies>
+                  <dependency>
+                      <groupId>org.pitest</groupId>
+                      <artifactId>pitest-junit5-plugin</artifactId>
+                      <version>1.2.1</version>
+                  </dependency>
+              </dependencies>
+              <configuration>
+                  <!-- Cố định bộ mutator chuẩn cho mọi nhánh/PR để điểm số so sánh được theo thời gian -->
+                  <mutators>
+                      <mutator>STRONGER</mutator>
+                  </mutators>
+                  <outputFormats>
+                      <outputFormat>HTML</outputFormat>
+                      <outputFormat>XML</outputFormat>
+                  </outputFormats>
+              </configuration>
+          </plugin>
+          ```
+
+          #### Script tái tạo Baseline công bằng trên mốc commit tháng trước bằng bộ mutator mới
+
+          ```bash
+          # 1. Checkout mốc baseline tháng trước vào worktree tạm
+          git worktree add /tmp/pit-baseline HEAD~50
+
+          # 2. Chạy PIT với ĐÚNG bộ mutator mới (-Dmutators=STRONGER) để lấy mốc so sánh chuẩn
+          (cd /tmp/pit-baseline && mvn test-compile org.pitest:pitest-maven:mutationCoverage -Dmutators=STRONGER)
+
+          # 3. Trích xuất tổng kết từ target/pit-reports/mutations.xml để đối chiếu công bằng
+          python3 -c "
+          import xml.etree.ElementTree as ET
+          root = ET.parse('/tmp/pit-baseline/target/pit-reports/mutations.xml').getroot()
+          total = len(root)
+          killed = sum(1 for m in root if m.attrib['status'] in ('KILLED', 'TIMED_OUT'))
+          print(f'Baseline (STRONGER): {killed}/{total} = {killed*100/total:.2f}%')
+          "
+          git worktree remove /tmp/pit-baseline
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Đối chiếu điểm `STRONGER` của commit hiện tại với điểm `STRONGER` của `/tmp/pit-baseline` — đây mới là thước đo xu hướng hợp lệ.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử nâng từ `DEFAULTS` lên `STRONGER` trước (tránh nhảy thẳng lên `ALL` vốn tạo nhiều mutant nhiễu như `REMOVE_INCREMENTS` / `EXPERIMENTAL_MEMBER_VARIABLE`) và lưu `mutators` trong Git để mọi thay đổi cấu hình đều qua code review.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dự án Gradle Java hiển thị mutation score gần như hoàn hảo, nhưng bản báo cáo PIT chỉ chứa vài lớp tiện ích; nhóm cần kiểm tra phạm vi targetClasses và các phần logic quan trọng đã bị bỏ ngoài."
+        resolve: "Kiểm tra ngay cấu hình `pitest` trong `build.gradle`: rà soát `targetClasses` (đảm bảo bao phủ đúng package gốc của ứng dụng như `com.example.order.*` chứ không trỏ nhầm vào một sub-package tiện ích), kiểm tra `excludedClasses`/`excludedMethods` xem có loại trừ nhầm các gói domain nghiệp vụ hay không, và đối chiếu danh sách lớp trong `mutations.xml`/HTML report với toàn bộ mã nguồn sản phẩm trước khi tin tưởng điểm số báo cáo."
+        knowledge: "Mutation score cao chỉ có ý nghĩa khi mẫu số (`targetClasses`) bao phủ đúng các module nghiệp vụ trọng tâm. Lỗi cấu hình pattern wildcard hoặc lạm dụng bộ lọc loại trừ trong Gradle/Maven có thể vô tình thu hẹp phạm vi phân tích xuống vài lớp đơn giản và tạo ra báo cáo xanh giả tạo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong `build.gradle` (`info.solidsoft.pitest`):
+          - Lập trình viên viết nhầm `targetClasses = ['com.example.common.util.*']` (chỉ có `*` một cấp, không bao phủ sub-package hoặc chỉ trỏ vào gói util!) hoặc đặt `excludedClasses = ['com.example.order.*']`.
+          - Kết quả: PIT chỉ đột biến 4 lớp tiện ích nhỏ và báo cáo **98% mutation score**, bỏ rơi hoàn toàn 40 lớp domain xử lý đơn hàng và thanh toán!
+
+          ```groovy
+          // Phản ví dụ sai: wildcard một cấp hoặc trỏ nhầm sub-package tiện ích
+          pitest {
+              targetClasses = ['com.example.util.*']
+          }
+          ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `build.gradle` chuẩn phạm vi (`info.solidsoft.pitest`)
+
+          ```groovy
+          plugins {
+              id 'java'
+              id 'info.solidsoft.pitest' version '1.15.0'
+          }
+
+          pitest {
+              junit5PluginVersion = '1.2.1'
+              pitestVersion = '1.16.2'
+
+              // Bao phủ toàn bộ package gốc và mọi sub-package nghiệp vụ
+              targetClasses = ['com.example.*']
+              targetTests   = ['com.example.*Test']
+
+              // Chỉ loại trừ DTO/Config thuần túy, tuyệt đối KHÔNG loại trừ domain/service nghiệp vụ
+              excludedClasses = [
+                  'com.example.config.*',
+                  'com.example..*Application'
+              ]
+
+              mutators = ['STRONGER']
+              outputFormats = ['HTML', 'XML']
+              timestampedReports = false
+              threads = 4
+          }
+          ```
+
+          #### Script kiểm toán phạm vi lớp trong `mutations.xml` đối chiếu với `src/main/java`
+
+          ```bash
+          ./gradlew pitest
+
+          python3 -c "
+          import os, glob, xml.etree.ElementTree as ET
+          src_classes = {
+              p.replace('src/main/java/', '').replace('.java', '').replace('/', '.')
+              for p in glob.glob('src/main/java/**/*.java', recursive=True)
+          }
+          root = ET.parse('build/reports/pitest/mutations.xml').getroot()
+          mutated_classes = {m.find('mutatedClass').text.split('$')[0] for m in root}
+          missing = sorted(src_classes - mutated_classes)
+          print(f'Source classes: {len(src_classes)}, Mutated classes: {len(mutated_classes)}')
+          print('Excluded/Uncovered classes:', missing)
+          "
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng:** `./gradlew pitest` rồi chạy script đối chiếu bên trên; xác nhận các gói domain cốt lõi (`com.example.order.*`, `com.example.payment.*`) đều xuất hiện trong `mutated_classes` và danh sách `missing` chỉ gồm các lớp cấu hình/DTO chủ đích loại trừ.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử phân biệt `com.example.*` trong PIT (khớp đệ quy các sub-package trong `pitest`) với cú pháp regex/glob nếu có nhiều module khác prefix package gốc (`com.company.billing.*`, `com.company.order.*`), và thêm bước kiểm tra tỷ lệ `len(mutated_classes) / len(src_classes)` vào CI.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Trong dự án Maven đa module, cấu hình PIT chỉ nhận các lớp test của module ứng dụng, khiến mutant trong thư viện chung không được chạy với các bài kiểm thử liên quan."
+        resolve: "Sử dụng `pitest-maven` kết hợp cấu hình `pitest-aggregator-plugin` (goal `report-aggregate`) hoặc chạy PIT ở từng module thư viện chung đồng thời cấu hình `targetClasses` và `targetTests` hợp nhất trong module tổng hợp để các test ở module ứng dụng có thể tham gia tiêu diệt mutant của module thư viện phụ thuộc. Kiểm tra thêm rằng module thư viện chung tự sở hữu unit test độc lập cho chính logic của nó thay vì phó mặc hoàn toàn cho test của module tiêu thụ."
+        knowledge: "Mặc định `pitest-maven` chỉ quét các lớp và test trong cùng một module Maven tại thời điểm build. Với kiến trúc đa module, nếu một thư viện dùng chung chủ yếu được kiểm thử từ module phía trên, cần cơ chế tổng hợp đa module hoặc đưa unit test trực tiếp về đúng module chứa mã nguồn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong dự án Maven đa module (`parent` -> `core-lib` và `order-app`, trong đó `order-app` phụ thuộc `core-lib`):
+          - Khi chạy `mvn org.pitest:pitest-maven:mutationCoverage` ở `order-app`: `pitest-maven` mặc định chỉ đột biến các class thuộc `order-app/target/classes`. Các lớp trong `core-lib` có `0` mutant dù `order-app` có hàng trăm test gọi vào chúng!
+          - Ngược lại, chạy ở `core-lib` chỉ dùng các test nằm trong `core-lib/src/test/java`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `pitest-aggregator-plugin` trong module báo cáo tổng hợp (hoặc `pom.xml` gốc)
+
+          ```xml
+          <!-- 1. Ở parent/pom.xml: bật pitest-maven xuất XML cho từng module -->
+          <pluginManagement>
+              <plugins>
+                  <plugin>
+                      <groupId>org.pitest</groupId>
+                      <artifactId>pitest-maven</artifactId>
+                      <version>1.16.2</version>
+                      <dependencies>
+                          <dependency>
+                              <groupId>org.pitest</groupId>
+                              <artifactId>pitest-junit5-plugin</artifactId>
+                              <version>1.2.1</version>
+                          </dependency>
+                      </dependencies>
+                      <configuration>
+                          <outputFormats>
+                              <outputFormat>XML</outputFormat>
+                              <outputFormat>HTML</outputFormat>
+                          </outputFormats>
+                          <exportLineCoverage>true</exportLineCoverage>
+                      </configuration>
+                  </plugin>
+              </plugins>
+          </pluginManagement>
+          ```
+
+          ```xml
+          <!-- 2. Module tổng hợp (ví dụ: pitest-report-aggregator/pom.xml) phụ thuộc cả core-lib và order-app -->
+          <project>
+              <modelVersion>4.0.0</modelVersion>
+              <parent>
+                  <groupId>com.example</groupId>
+                  <artifactId>ecommerce-parent</artifactId>
+                  <version>1.0.0</version>
+              </parent>
+              <artifactId>pitest-report-aggregator</artifactId>
+
+              <dependencies>
+                  <dependency>
+                      <groupId>com.example</groupId>
+                      <artifactId>core-lib</artifactId>
+                      <version>${project.version}</version>
+                  </dependency>
+                  <dependency>
+                      <groupId>com.example</groupId>
+                      <artifactId>order-app</artifactId>
+                      <version>${project.version}</version>
+                  </dependency>
+              </dependencies>
+
+              <build>
+                  <plugins>
+                      <plugin>
+                          <groupId>org.pitest</groupId>
+                          <artifactId>pitest-maven</artifactId>
+                          <configuration>
+                              <targetClasses>
+                                  <param>com.example.core.*</param>
+                                  <param>com.example.order.*</param>
+                              </targetClasses>
+                              <targetTests>
+                                  <param>com.example.*Test</param>
+                              </targetTests>
+                          </configuration>
+                      </plugin>
+                      <plugin>
+                          <groupId>org.pitest</groupId>
+                          <artifactId>pitest-aggregator-plugin</artifactId>
+                          <version>1.16.2</version>
+                      </plugin>
+                  </plugins>
+              </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh build & chạy tổng hợp đa module:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage org.pitest:pitest-aggregator-plugin:report-aggregate
+            ```
+            Kiểm tra báo cáo hợp nhất tại `pitest-report-aggregator/target/pit-reports/index.html` đã chứa đầy đủ các lớp của `core-lib` lẫn `order-app`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Kết hợp nguyên tắc kiến trúc: mỗi module thư viện như `core-lib` vẫn nên tự sở hữu unit test độc lập tại `core-lib/src/test/java` để không phụ thuộc hoàn toàn vào `order-app` mới phát hiện được lỗi.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Sau khi nâng lên JUnit Jupiter, bộ unit test chạy bình thường nhưng PIT báo không tìm được bài test phù hợp cho một số lớp; đội cần xem lại cấu hình tích hợp công cụ và cơ chế khám phá test."
+        resolve: "Bổ sung plugin cầu nối `org.pitest:pitest-junit5-plugin` vào phần `<dependencies>` của plugin `pitest-maven` (hoặc cấu hình `junit5PluginVersion` trong `gradle-pitest-plugin`) với phiên bản tương thích với bản JUnit Jupiter đang dùng. Đồng thời kiểm tra `targetTests`, tên class test theo quy ước, và loại trừ hoặc khắc phục các tag test bị lọc bỏ khiến PIT không khám phá được phương thức test Jupiter."
+        knowledge: "PIT cốt lõi mặc định dùng cơ chế khám phá JUnit 4 nếu không được cài đặt `pitest-junit5-plugin` (vốn kết nối với JUnit Platform TestEngine). Thiếu hoặc lệch phiên bản plugin JUnit 5 khiến PIT bỏ qua toàn bộ hoặc một phần các bài test viết bằng `@Test` của JUnit Jupiter."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sau khi migrate test từ `org.junit.Test` (JUnit 4) sang `org.junit.jupiter.api.Test` (JUnit 5 Jupiter):
+          - Lệnh `mvn test` chạy qua Surefire thành công 100%, nhưng khi chạy `mvn pitest:mutationCoverage`, PIT báo:
+            `WARNING: Found 0 tests` hoặc `No mutations killed` / `All tests did not pass without mutation` / bỏ qua toàn bộ class dùng `@ParameterizedTest` & `@Nested`!
+          - Nguyên nhân: Khai báo plugin `pitest-maven` thiếu dependency `org.pitest:pitest-junit5-plugin` (hoặc bản plugin quá cũ không khớp `junit-jupiter-engine`), và `excludedTestClasses` / `includedGroups` lọc nhầm tag.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình tích hợp JUnit 5 cho cả Maven (`pom.xml`) và Gradle (`build.gradle`)
+
+          ```xml
+          <!-- Maven: pom.xml -->
+          <plugin>
+              <groupId>org.pitest</groupId>
+              <artifactId>pitest-maven</artifactId>
+              <version>1.16.2</version>
+              <dependencies>
+                  <!-- Bắt buộc để PIT khám phá và chạy JUnit Jupiter (@Test, @ParameterizedTest, @Nested) -->
+                  <dependency>
+                      <groupId>org.pitest</groupId>
+                      <artifactId>pitest-junit5-plugin</artifactId>
+                      <version>1.2.1</version>
+                  </dependency>
+              </dependencies>
+              <configuration>
+                  <targetClasses>
+                      <param>com.example.*</param>
+                  </targetClasses>
+                  <targetTests>
+                      <param>com.example.*Test</param>
+                  </targetTests>
+                  <!-- Loại trừ integration test gắn @Tag("integration"), chỉ giữ fast unit test -->
+                  <excludedGroups>
+                      <excludedGroup>integration</excludedGroup>
+                  </excludedGroups>
+              </configuration>
+          </plugin>
+          ```
+
+          ```groovy
+          // Gradle: build.gradle
+          plugins {
+              id 'info.solidsoft.pitest' version '1.15.0'
+          }
+
+          pitest {
+              junit5PluginVersion = '1.2.1'
+              pitestVersion = '1.16.2'
+              targetClasses = ['com.example.*']
+              targetTests = ['com.example.*Test']
+              excludedGroups = ['integration']
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng khám phá JUnit 5 TestEngine:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage -Dverbose=true
+            ```
+            Quan sát log `Found X tests` và `using test plugin junit5` (chứ không phải `junit`), cùng số test Jupiter chạy trong pha coverage ban đầu.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử đặt tên lớp test là `*Tests.java` (theo chuẩn Spring Initializr) trong khi `targetTests` cấu hình `*Test`: PIT sẽ bỏ qua lớp `*Tests`! Hãy đồng bộ quy ước tên bằng `com.example.*Test*` (hoặc đổi tên class theo chuẩn thống nhất).
+            2. Với `@Nested` inner classes trong JUnit 5, xác nhận `pitest-junit5-plugin` 1.2+ phát hiện và thực thi đầy đủ các test bên trong lớp lồng nhau.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một dự án nâng phiên bản JDK trong CI và công cụ mutation testing đột nhiên báo lỗi khi xử lý bytecode, dù build và test JUnit vẫn thành công; nhóm cần xác minh tính tương thích giữa các phiên bản công cụ."
+        resolve: "Kiểm tra ma trận tương thích giữa phiên bản JDK mục tiêu với phiên bản PIT core, thư viện ASM đi kèm và `pitest-junit5-plugin`/`gradle-pitest-plugin`: nâng cấp PIT lên bản phát hành mới nhất hỗ trợ bytecode của phiên bản JDK mới (class file major version) và cấu hình `jvmArgs` cần thiết (như `--add-opens` nếu test dùng reflection trên JDK mới). Không hạ chuẩn biên dịch một cách tùy tiện mà phải khóa đồng bộ phiên bản toolchain và plugin trong build script."
+        knowledge: "PIT thao tác trực tiếp ở tầng Java bytecode thông qua ASM để tiêm các đột biến trước khi chạy lại unit test. Mỗi phiên bản JDK mới tăng class file version và bổ sung cấu trúc bytecode mới, nên công cụ mutation testing phải được nâng cấp đồng bộ với JDK ngay cả khi JUnit chạy bình thường."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi nâng cấp CI runner từ JDK 17 lên **JDK 21** (class file major version `65`) trong khi `pitest-maven` vẫn giữ bản cũ `1.9.x` (đi kèm ASM 9.3 chỉ đọc được tối đa Java 19):
+          - `mvn test` qua Surefire vẫn chạy thành công 100%.
+          - Nhưng khi chạy PIT, trình phân tích bytecode ném lỗi ngay lúc đọc `.class`:
+            `java.lang.IllegalArgumentException: Unsupported class file major version 65` (hoặc lỗi reflection module encapsulation `InaccessibleObjectException` trên JVM con của PIT).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình khóa đồng bộ JDK 21 Toolchain + PIT + ASM + `pitest-junit5-plugin` (`pom.xml`)
+
+          ```xml
+          <properties>
+              <maven.compiler.release>21</maven.compiler.release>
+              <pitest.version>1.16.2</pitest.version>
+              <pitest.junit5.version>1.2.1</pitest.junit5.version>
+              <asm.version>9.7</asm.version>
+          </properties>
+
+          <build>
+              <plugins>
+                  <plugin>
+                      <groupId>org.apache.maven.plugins</groupId>
+                      <artifactId>maven-compiler-plugin</artifactId>
+                      <version>3.13.0</version>
+                      <configuration>
+                          <release>${maven.compiler.release}</release>
+                      </configuration>
+                  </plugin>
+
+                  <plugin>
+                      <groupId>org.pitest</groupId>
+                      <artifactId>pitest-maven</artifactId>
+                      <version>${pitest.version}</version>
+                      <dependencies>
+                          <dependency>
+                              <groupId>org.pitest</groupId>
+                              <artifactId>pitest-junit5-plugin</artifactId>
+                              <version>${pitest.junit5.version}</version>
+                          </dependency>
+                          <dependency>
+                              <groupId>org.ow2.asm</groupId>
+                              <artifactId>asm</artifactId>
+                              <version>${asm.version}</version>
+                          </dependency>
+                      </dependencies>
+                      <configuration>
+                          <jvmArgs>
+                              <!-- Cấp quyền reflection cho các thư viện mock/serialization trên JDK 21 -->
+                              <jvmArg>-Xmx1024m</jvmArg>
+                              <jvmArg>--add-opens=java.base/java.lang=ALL-UNNAMED</jvmArg>
+                              <jvmArg>--add-opens=java.base/java.util=ALL-UNNAMED</jvmArg>
+                          </jvmArgs>
+                      </configuration>
+                  </plugin>
+              </plugins>
+          </build>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng trên JDK mục tiêu:**
+            ```bash
+            java -version
+            mvn -B test-compile org.pitest:pitest-maven:mutationCoverage
+            ```
+            Xác nhận không còn lỗi `Unsupported class file major version` và các JVM minion khởi chạy mượt mà với `--add-opens`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử dùng cú pháp **Switch Pattern Matching / Record Patterns** của Java 21 trong một class nghiệp vụ rồi chạy PIT: kiểm tra báo cáo HTML xem PIT đột biến chính xác bytecode sinh ra bởi `switch` mới mà không bị crash ASM.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Hiệu năng chạy PIT, cô lập test và tính ổn định kết quả"
+    cases:
+      - index: 0
+        situation: "Lần chạy PIT đầy đủ mất hơn hai giờ trên kho mã lớn, khiến nhóm bắt đầu bỏ qua kiểm tra mutation trước khi merge; đội phải cân nhắc phạm vi chạy theo thay đổi và một đợt quét đầy đủ định kỳ."
+        resolve: "Chia kiến trúc chạy PIT thành hai tầng trong CI: trên mỗi Pull Request chỉ chạy incremental/diff-based mutation testing (bật `withHistory` hoặc chỉ định `targetClasses` giới hạn vào các lớp/gói vừa sửa đổi kết hợp tăng số luồng `threads` và loại trừ integration test chậm) để phản hồi trong vài phút; đồng thời chạy một job PIT đầy đủ toàn dự án theo lịch hằng đêm (nightly build) nhằm cập nhật baseline và phát hiện hồi quy chéo."
+        knowledge: "Chạy mutation testing toàn kho mã đòi hỏi nhân bản thời gian chạy unit test cho hàng nghìn mutant, nên không phù hợp chạy toàn bộ trên mọi commit ở repo lớn. Chiến lược hai tầng (incremental trên PR kết hợp full scan định kỳ) cân bằng được tốc độ phản hồi phát triển với độ phủ toàn diện."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi repository phình lên 500+ class nghiệp vụ và 3.000 test (gồm cả `@SpringBootTest` khởi động database mất 15 giây):
+          - Chạy `mvn pitest:mutationCoverage` toàn cục với `threads = 1` và không lọc `@Tag("integration")` sẽ nhân 15 giây × hàng nghìn mutant -> **vượt quá 2 giờ** trên mọi Pull Request, khiến đội phát triển ức chế và tắt luôn check!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `pom.xml` bật `withHistory`, đa luồng và loại integration test chậm
+
+          ```xml
+          <plugin>
+              <groupId>org.pitest</groupId>
+              <artifactId>pitest-maven</artifactId>
+              <version>1.16.2</version>
+              <configuration>
+                  <threads>4</threads>
+                  <excludedGroups>
+                      <excludedGroup>integration</excludedGroup>
+                  </excludedGroups>
+                  <!-- Bật history để PIT bỏ qua các lớp/test không thay đổi trong incremental run -->
+                  <withHistory>true</withHistory>
+                  <outputFormats>
+                      <outputFormat>XML</outputFormat>
+                      <outputFormat>HTML</outputFormat>
+                  </outputFormats>
+              </configuration>
+          </plugin>
+          ```
+
+          #### GitHub Actions CI Workflow 2 tầng: PR Diff-Based (nhanh) + Nightly Full Scan
+
+          ```yaml
+          name: Mutation Testing CI
+          on:
+            pull_request:
+              branches: [ main ]
+            schedule:
+              - cron: '0 2 * * *' # Quét toàn bộ repo vào 02:00 UTC hằng đêm
+
+          jobs:
+            pitest-pr-diff:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '21' }
+                - name: Compute changed classes and run targeted PIT
+                  run: |
+                    CHANGED=$(git diff --name-only origin/main...HEAD -- 'src/main/java/*.java' 'src/main/java/**/*.java' \
+                      | sed 's|src/main/java/||; s|\.java$||; s|/|.|g' | paste -sd, -)
+                    if [ -z "$CHANGED" ]; then
+                      echo "No production Java files changed; skipping PR PIT."
+                      exit 0
+                    fi
+                    mvn -B test-compile org.pitest:pitest-maven:mutationCoverage \
+                      -DtargetClasses="$CHANGED" -Dthreads=4
+
+            pitest-nightly-full:
+              if: github.event_name == 'schedule'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '21' }
+                - name: Full repository mutation scan
+                  run: mvn -B test-compile org.pitest:pitest-maven:mutationCoverage -Dthreads=4 -DwithHistory=false
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** So sánh thời gian job `pitest-pr-diff` (thường chỉ 1–3 phút cho 2–5 class thay đổi) với `pitest-nightly-full`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Kết hợp `pitest-git` plugin (`scmMutationCoverage`) nếu muốn PIT tự động phân tích `git diff` ở cấp dòng lệnh thay vì chỉ cấp file.
+            2. Đặt `threads` bằng số vCPU vật lý (hoặc `vCPU - 1`) để tránh context-switch làm chậm ngược lại.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một pipeline chỉ chạy mutation testing trên các lớp có thay đổi nhưng không tính đến bài test mới thuộc module khác; mutation score sau PR cao bất thường và nhóm cần kiểm tra cách xác định các lớp cùng test liên quan."
+        resolve: "Kiểm tra cách pipeline tính danh sách file thay đổi và cấu hình `withHistory` của PIT: khi PR bổ sung hoặc sửa bài test ở module khác mà không sửa trực tiếp file nguồn, phải đưa cả các lớp sản phẩm được gọi từ bài test mới đó vào phạm vi chạy lại PIT (hoặc chạy `pitest-aggregator-plugin` / cập nhật lịch sử từ nhánh `main` sạch). Ngoài ra, đối chiếu số lượng mutant mới được tạo (`total_mutants`) và danh sách lớp thực sự được phân tích để phát hiện nguyên nhân điểm số tăng vọt bất thường."
+        knowledge: "Phân tích thay đổi cục bộ chỉ nhìn diff của file nguồn dễ bỏ qua tác động của các bài test mới hoặc thay đổi từ module phụ thuộc. Hiểu rõ cách PIT lập bản đồ phủ giữa test và lớp nguồn (coverage-driven test selection) giúp tránh cấu hình incremental thiếu chính xác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Giả sử PR #412 chỉ thêm `OrderDiscountEdgeTest.java` ở module `order-test-suite` (hoặc sửa file test mà không sửa bất kỳ file `.java` nào trong `src/main/java`):
+          - Script CI thô chỉ lấy `git diff -- 'src/main/java/**/*.java'` -> thấy rỗng (hoặc chỉ chạy các class cũ mà bỏ qua tác động của test mới từ module khác)!
+          - Hoặc cache `withHistory` bị lệch khi nhánh khác vừa merge vào `main`: báo cáo hiển thị 100% giả tạo với `total_mutants = 0` hoặc bỏ sót mutant ở thư viện phụ thuộc.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Script CI xác định phạm vi thông minh + Kiểm tra `total_mutants` chống báo cáo rỗng giả
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # 1. Lấy các class sản phẩm thay đổi trực tiếp
+          CHANGED_MAIN=$(git diff --name-only origin/main...HEAD -- '**/src/main/java/**/*.java' \
+            | sed 's|.*/src/main/java/||; s|\.java$||; s|/|.|g' || true)
+
+          # 2. Lấy các class sản phẩm tương ứng với file test thay đổi (theo quy ước *Test -> *)
+          CHANGED_TEST_TARGETS=$(git diff --name-only origin/main...HEAD -- '**/src/test/java/**/*Test.java' \
+            | sed 's|.*/src/test/java/||; s|Test\.java$||; s|/|.|g' || true)
+
+          TARGETS=$(printf "%s\n%s\n" "$CHANGED_MAIN" "$CHANGED_TEST_TARGETS" | grep -v '^$' | sort -u | paste -sd, -)
+
+          if [ -z "$TARGETS" ]; then
+            echo "No main or mapped test targets changed."
+            exit 0
+          fi
+
+          # 3. Chạy tổng hợp đa module để test ở module ngoài vẫn tham gia giết mutant của thư viện chung
+          mvn -B test-compile \
+            org.pitest:pitest-maven:mutationCoverage \
+            org.pitest:pitest-aggregator-plugin:report-aggregate \
+            -DtargetClasses="$TARGETS"
+
+          # 4. Chốt chặn: từ chối báo cáo nếu không có mutant nào được sinh cho tập mục tiêu
+          python3 -c "
+          import xml.etree.ElementTree as ET
+          root = ET.parse('pitest-report-aggregator/target/pit-reports/mutations.xml').getroot()
+          assert len(root) > 0, 'Mutation report has 0 mutants — check targetClasses/aggregator mapping!'
+          print(f'Verified {len(root)} mutants across targets: $TARGETS')
+          "
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Tạo một PR thử nghiệm chỉ thêm bài test mới trong module ứng dụng trỏ vào `core-lib` -> chạy script trên và xác nhận `pitest-report-aggregator/target/pit-reports/mutations.xml` liệt kê đầy đủ mutant của lớp trong `core-lib` kèm trạng thái `KILLED` từ test mới.
+          - **Case biên cần tự thử nghiệm:**
+            1. Trường hợp file test đổi tên không theo quy ước `*Test.java` (ví dụ `DiscountBoundarySpec.java`): dùng `withHistory` lấy history từ branch `main` (lưu trong CI artifact/cache theo commit `main`) để PIT tự so sánh thay đổi bytecode cả phía test lẫn phía main class.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một mutant được phân loại sống sót dù bài test liên quan đôi khi thất bại khi chạy độc lập; kết quả mutation thay đổi giữa các lần chạy do test phụ thuộc đồng hồ và dữ liệu dùng chung."
+        resolve: "Trước khi chạy PIT, khắc phục triệt để các flaky unit test bằng cách tiêm `Clock` cố định thay cho thời gian thực và cô lập dữ liệu kiểm thử khỏi trạng thái dùng chung. Chạy xác nhận bộ test nền (`green suite` bắt buộc trước pha đột biến của PIT) lặp nhiều lần ổn định 100%, vì PIT yêu cầu mọi test phải pass trước khi bắt đầu tạo mutant và sẽ cho kết quả sai lệch nếu test nền chập chờn."
+        knowledge: "PIT dựa vào giả định tiên quyết là bộ unit test gốc luôn tất định (deterministic): xanh với mã gốc và đỏ khi bị đột biến làm sai hành vi. Nếu test phụ thuộc đồng hồ hoặc dữ liệu dùng chung bị chập chờn, PIT có thể đánh dấu nhầm mutant đã bị giết hoặc sống sót ngẫu nhiên giữa các lần chạy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi unit test dùng `Instant.now()` (hoặc đọc/ghi vào một file/collection dùng chung) mà có 1% xác suất fail ngẫu nhiên (flaky test):
+          - Nếu test đó fail ở pha kiểm tra nền (`green suite check`), PIT dừng ngang và không tạo báo cáo.
+          - Tệ hơn, nếu test nền may mắn pass nhưng khi chạy qua một mutant **tương đương** hoặc mutant ở nhánh khác, test lại bị lỗi thời gian hệ thống -> PIT đánh dấu nhầm mutant đó là **`KILLED`** dù thực tế mutant hoàn toàn chưa bị test hợp lệ phát hiện!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Refactor Before -> After tiêm `Clock` tất định & cô lập dữ liệu từng test
+
+          ```java
+          package com.example.billing;
+
+          import java.time.Clock;
+          import java.time.LocalDate;
+
+          public class InvoiceGracePeriodPolicy {
+              private final Clock clock;
+
+              public InvoiceGracePeriodPolicy(Clock clock) {
+                  this.clock = clock;
+              }
+
+              // BEFORE (Flaky nếu gọi LocalDate.now() trực tiếp ở nửa đêm UTC/local):
+              // return LocalDate.now().isAfter(dueDate.plusDays(3));
+
+              // AFTER (Tất định 100% qua Clock):
+              public boolean isOverdue(LocalDate dueDate) {
+                  LocalDate today = LocalDate.now(clock);
+                  return today.isAfter(dueDate.plusDays(3));
+              }
+          }
+          ```
+
+          ```java
+          package com.example.billing;
+
+          import org.junit.jupiter.api.RepeatedTest;
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.LocalDate;
+          import java.time.ZoneOffset;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class InvoiceGracePeriodPolicyTest {
+
+              private static final Clock FIXED_CLOCK =
+                  Clock.fixed(Instant.parse("2026-11-29T23:59:59Z"), ZoneOffset.UTC);
+
+              @RepeatedTest(5) // Xác minh không flaky qua nhiều lượt chạy liên tiếp
+              void shouldEvaluateGracePeriodDeterministicallyAtMidnightBoundary() {
+                  var policy = new InvoiceGracePeriodPolicy(FIXED_CLOCK);
+
+                  // Hạn 2026-11-26 + 3 ngày = 2026-11-29 -> đúng hôm nay -> chưa quá hạn
+                  assertThat(policy.isOverdue(LocalDate.of(2026, 11, 26))).isFalse();
+                  // Hạn 2026-11-25 + 3 ngày = 2026-11-28 < 2026-11-29 -> đã quá hạn
+                  assertThat(policy.isOverdue(LocalDate.of(2026, 11, 25))).isTrue();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng chống flaky trước PIT:**
+            ```bash
+            # Chạy lặp lại để xác nhận green suite tất định 100% trước khi đưa vào PIT
+            mvn -B test -Dsurefire.rerunFailingTestsCount=0 -Dtest=InvoiceGracePeriodPolicyTest
+            mvn -B test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses=com.example.billing.InvoiceGracePeriodPolicy
+            ```
+          - **Case biên cần tự thử nghiệm:**
+            1. Kiểm tra các test sinh dữ liệu ngẫu nhiên (`Random`, `UUID.randomUUID()`, `ThreadLocalRandom`): nếu dùng để test logic sắp xếp hoặc giới hạn độ dài, phải dùng seed cố định hoặc dữ liệu xác định để mỗi lần PIT chạy lại cho cùng 1 kết quả ổn định.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "PIT liên tục đánh dấu mutant timeout trong một thuật toán xử lý danh sách lớn; không rõ việc lặp vô hạn do biến đổi hay máy CI bị thiếu tài nguyên, khiến nhóm cần phân tích bằng chứng trước khi tính kết quả."
+        resolve: "Kiểm tra logs chạy PIT và đo thời gian chạy bình thường của bài test gốc trên chính loại runner CI đó: nếu thời gian test gốc sát ngưỡng `timeoutConstant + timeoutFactor * normalDuration` hoặc CPU runner đang quá tải do đặt `threads` quá cao, cần thu gọn dữ liệu test danh sách lớn trong unit test (giữ đủ đại diện biên mà vẫn chạy nhanh) và điều chỉnh `threads`/`timeoutFactor` phù hợp số vCPU. Ngược lại, nếu chỉ một vài mutant điều kiện vòng lặp vượt hẳn thời gian bình thường, đó là mutant lặp vô hạn thực sự được PIT tính là đã phát hiện (`TIMED_OUT`)."
+        knowledge: "PIT xếp `TIMED_OUT` vào nhóm mutant bị phát hiện (tương tự `KILLED`) vì nhiều đột biến ở biến đếm hoặc điều kiện dừng vòng lặp gây vòng lặp vô hạn. Tuy nhiên, nếu unit test gốc chạy quá chậm hoặc runner CI thiếu CPU khi chạy song song nhiều luồng PIT, timeout hạ tầng có thể thổi phồng giả tạo mutation score."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Công thức tính timeout cho mỗi mutant trong PIT là:
+          `timeout = normalTestDuration * timeoutFactor + timeoutConstant` (mặc định `timeoutFactor = 1.25`, `timeoutConstant = 3000ms` hoặc `4000ms` tùy phiên bản).
+          - Giả sử test xử lý 1.000.000 phần tử chạy bình thường mất `3.5s` trên laptop, nhưng trên CI runner 2 vCPU khi chạy `threads = 8`, tranh chấp CPU đẩy thời gian chạy test gốc lên `7.8s` -> **vượt ngưỡng `3.5 * 1.25 + 3.0 = 7.375s`**!
+          - Hậu quả: Toàn bộ mutant (kể cả những mutant đáng lẽ `SURVIVED`!) bị đánh dấu **`TIMED_OUT`**, làm mutation score tăng vọt giả tạo lên ~100%!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Thu gọn dữ liệu unit test nhanh (giữ nguyên độ phủ biên) + Cấu hình tài nguyên PIT chuẩn theo vCPU
+
+          ```java
+          package com.example.algo;
+
+          import org.junit.jupiter.api.Test;
+          import java.util.List;
+          import java.util.stream.IntStream;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class BatchDeduplicatorTest {
+              private final BatchDeduplicator deduplicator = new BatchDeduplicator();
+
+              @Test
+              void shouldDeduplicatePreservingOrderQuicklyInUnitTest() {
+                  // Thay vì 1_000_000 phần tử chạy mất 4 giây, dùng tập đại diện nhỏ (< 10ms) vẫn giữ đủ trường hợp trùng & biên
+                  List<String> input = IntStream.range(0, 50)
+                      .mapToObj(i -> "K-" + (i % 10))
+                      .toList();
+
+                  List<String> result = deduplicator.deduplicate(input);
+
+                  assertThat(result).hasSize(10);
+                  assertThat(result.get(0)).isEqualTo("K-0");
+                  assertThat(result.get(9)).isEqualTo("K-9");
+              }
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: cân chỉnh threads theo vCPU của CI runner (VD: runner 4 vCPU -> threads=2 hoặc 3) -->
+          <configuration>
+              <threads>2</threads>
+              <timeoutFactor>1.5</timeoutFactor>
+              <timeoutConstant>4000</timeoutConstant>
+              <outputFormats>
+                  <outputFormat>XML</outputFormat>
+                  <outputFormat>HTML</outputFormat>
+              </outputFormats>
+          </configuration>
+          ```
+
+          #### Script kiểm chứng bằng chứng phân biệt `TIMED_OUT` do lặp vô hạn vs hạ tầng quá tải
+
+          ```bash
+          python3 -c "
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          root = ET.parse('target/pit-reports/mutations.xml').getroot()
+          counts = Counter(m.attrib['status'] for m in root)
+          print('Status breakdown:', dict(counts))
+          for m in root:
+              if m.attrib['status'] == 'TIMED_OUT':
+                  print('TIMED_OUT:', m.find('mutatedClass').text, 'line', m.find('lineNumber').text, m.find('mutator').text)
+          "
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Quan sát danh sách `TIMED_OUT` từ script trên:
+            - Nếu chỉ xuất hiện ở các mutator biến đổi vòng lặp (`IncrementsMutator` đổi `i++` thành `i--`, hoặc `ConditionalsBoundaryMutator` ở `while`) -> đó là **vòng lặp vô hạn thực sự** (hợp lệ).
+            - Nếu `TIMED_OUT` rải rác cả ở các dòng `return`, `MathMutator`, `VoidMethodCallMutator` -> chắc chắn là **thiếu CPU / test gốc quá chậm**, phải giảm `threads` và thu nhỏ dataset unit test!
+          - **Case biên cần tự thử nghiệm:**
+            1. Tách các test benchmark dữ liệu lớn (1 triệu phần tử) ra thành `@Tag("benchmark")` hoặc `@Tag("slow")` để loại khỏi `excludedGroups` khi chạy PIT.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một suite JUnit có các bài test sử dụng biến tĩnh chung; khi PIT chạy các mutant qua những tiến trình hoặc thứ tự khác nhau, kết quả giết mutant trở nên không ổn định."
+        resolve: "Loại bỏ hoàn toàn các biến `static` khả biến dùng chung trong lớp test, khởi tạo dữ liệu sạch riêng cho từng phương thức `@Test` (tuân thủ vòng đời `PER_METHOD` của JUnit Jupiter). Khi cấu hình PIT chạy nhiều luồng (`threads > 1`) hoặc tái sử dụng JVM minion, kiểm tra không có singleton/static cache nào của mã sản phẩm rò rỉ trạng thái giữa các lần chạy test trong cùng tiến trình."
+        knowledge: "Để tăng tốc, PIT sắp xếp lại thứ tự chạy các bài test (ưu tiên test nhanh và gần vùng đột biến trước) và chạy qua nhiều JVM con với nhiều luồng. Bất kỳ phụ thuộc vào biến tĩnh hay thứ tự chạy nào trong JUnit suite đều bị khuếch đại thành kết quả giết mutant không ổn định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Xét lớp test lưu `private static List<String> SHARED_EVENTS = new ArrayList<>();` (hoặc gọi vào singleton cache `static Map` của lớp sản phẩm mà không reset):
+          - Test A thêm `"CREATED"` vào `SHARED_EVENTS`; Test B khẳng định `SHARED_EVENTS` có đúng 1 phần tử do Test B tự tạo.
+          - Khi chạy JUnit thông thường (theo thứ tự A -> B hoặc ngược lại vô tình hợp lệ), suite có thể pass.
+          - Khi PIT sắp xếp lại thứ tự thực thi test theo thời gian chạy hoặc dùng `threads > 1` trong cùng JVM minion: Test A và Test B **làm ô nhiễm trạng thái của nhau**, khiến kết quả `KILLED` / `SURVIVED` nhảy lung tung giữa các lần chạy!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cô lập hoàn toàn trạng thái từng `@Test` + Bật `Random` order test trong JUnit để phát hiện sớm rò rỉ trạng thái
+
+          ```java
+          package com.example.audit;
+
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.TestInstance;
+
+          import java.util.ArrayList;
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @TestInstance(TestInstance.Lifecycle.PER_METHOD) // Mặc định của JUnit 5: mỗi test 1 instance mới
+          class AuditTrailServiceTest {
+
+              // Không dùng static mutable list/cache! Mỗi @Test có instance riêng sạch sẽ
+              private List<String> recordedEvents;
+              private AuditTrailService service;
+
+              @BeforeEach
+              void setUp() {
+                  recordedEvents = new ArrayList<>();
+                  service = new AuditTrailService(recordedEvents::add);
+              }
+
+              @Test
+              void shouldRecordOrderCreatedEventOnlyOnce() {
+                  service.recordOrderCreated("ORD-1");
+                  assertThat(recordedEvents).containsExactly("ORDER_CREATED:ORD-1");
+              }
+
+              @Test
+              void shouldRecordOrderCancelledEventIndependently() {
+                  service.recordOrderCancelled("ORD-1");
+                  assertThat(recordedEvents).containsExactly("ORDER_CANCELLED:ORD-1");
+              }
+          }
+          ```
+
+          ```properties
+          # src/test/resources/junit-platform.properties
+          # Chạy ngẫu nhiên thứ tự phương thức test để phát hiện mọi rò rỉ static state trước khi chạy PIT
+          junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng thứ tự ngẫu nhiên & đa luồng PIT:**
+            ```bash
+            mvn -B test
+            mvn -B test-compile org.pitest:pitest-maven:mutationCoverage -Dthreads=4
+            ```
+            Chạy 3 lần liên tiếp và đối chiếu tổng `KILLED` / `SURVIVED` trong `mutations.xml`: số liệu phải trùng khớp 100% ở mọi lần chạy.
+          - **Case biên cần tự thử nghiệm:**
+            1. Kiểm tra xem mã sản phẩm có sử dụng `static final Map` cache toàn cục hay không: nếu có, cung cấp package-private `clearCacheForTesting()` gọi trong `@AfterEach` hoặc chuyển sang dependency injection (tiêm instance cache mới trong mỗi unit test).
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Ưu tiên theo rủi ro nghiệp vụ, chi tiết triển khai và phạm vi loại trừ"
+    cases:
+      - index: 0
+        situation: "Một mutant xóa thao tác ghi log vẫn sống sót, nhưng log chỉ phục vụ chẩn đoán và không nằm trong hợp đồng công khai; nhóm phải xác định mức độ ưu tiên thay vì viết test ràng buộc quá chặt vào chi tiết triển khai."
+        resolve: "Không viết unit test khẳng định nội dung log chẩn đoán nội bộ chỉ để giết mutant xóa log, vì điều đó làm bộ test giòn và cản trở refactor. Thay vào đó, sử dụng tùy chọn `avoidCallsTo` mặc định/mở rộng của PIT (loại trừ các lời gọi tới logger như `org.slf4j.Logger`, `java.util.logging`) để PIT không tạo các mutant vô nghĩa trên câu lệnh ghi log thuần túy; chỉ kiểm thử log ở nơi thực sự thuộc yêu cầu kiểm toán bảo mật hoặc audit bắt buộc."
+        knowledge: "PIT cung cấp cơ chế `avoidCallsTo` để bỏ qua việc đột biến các lời gọi phụ trợ không thuộc hợp đồng hành vi (như logging framework). Phân biệt rạch ròi hành vi nghiệp vụ công khai với chi tiết chẩn đoán nội bộ giúp tránh viết các bài test gắn chặt vào câu chữ log."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong `PaymentGatewayClient`, câu lệnh `log.debug("Calling gateway for order {}", orderId);` chỉ phục vụ chẩn đoán kỹ thuật.
+          - Nếu cấu hình PIT thiếu `avoidCallsTo` hoặc bị ghi đè mất mặc định, `VoidMethodCallMutator` tạo mutant xóa `log.debug(...)`.
+          - Nếu lập trình viên dùng `ListAppender` của Logback để ép unit test assert `"Calling gateway for order ORD-1"`, chỉ cần đổi câu chữ log hoặc đổi mức `debug` -> `trace` là bộ test vỡ hàng loạt dù nghiệp vụ không hề đổi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `avoidCallsTo` trong `pom.xml` & Tách biệt Audit Event bắt buộc khỏi Diagnostic Log
+
+          ```xml
+          <plugin>
+              <groupId>org.pitest</groupId>
+              <artifactId>pitest-maven</artifactId>
+              <version>1.16.2</version>
+              <configuration>
+                  <avoidCallsTo>
+                      <!-- Mặc định PIT đã tránh nhiều logger; khai báo rõ để đảm bảo không sinh mutant trên log chẩn đoán -->
+                      <avoidCallsTo>java.util.logging</avoidCallsTo>
+                      <avoidCallsTo>org.apache.log4j</avoidCallsTo>
+                      <avoidCallsTo>org.slf4j</avoidCallsTo>
+                      <avoidCallsTo>org.apache.logging.log4j</avoidCallsTo>
+                  </avoidCallsTo>
+              </configuration>
+          </plugin>
+          ```
+
+          ```java
+          package com.example.payment;
+
+          import org.slf4j.Logger;
+          import org.slf4j.LoggerFactory;
+
+          public class PaymentProcessor {
+              private static final Logger log = LoggerFactory.getLogger(PaymentProcessor.class);
+
+              public interface SecurityAuditTrail {
+                  void recordHighValueTransfer(String txId, long amount);
+              }
+
+              private final SecurityAuditTrail auditTrail;
+
+              public PaymentProcessor(SecurityAuditTrail auditTrail) {
+                  this.auditTrail = auditTrail;
+              }
+
+              public void process(String txId, long amount) {
+                  // Log chẩn đoán thuần: được avoidCallsTo bỏ qua, KHÔNG viết test khóa câu chữ log
+                  log.debug("Processing payment txId={}, amount={}", txId, amount);
+
+                  // Yêu cầu kiểm toán bảo mật thuộc hợp đồng công khai: ĐƯỢC verify trong unit test
+                  if (amount >= 100_000_000L) {
+                      auditTrail.recordHighValueTransfer(txId, amount);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.payment.PaymentProcessor
+            ```
+            Kiểm tra báo cáo HTML của `PaymentProcessor`: dòng `log.debug(...)` không còn bị đánh dấu đỏ `SURVIVED`, trong khi dòng `auditTrail.recordHighValueTransfer(...)` vẫn được PIT kiểm tra và bị test tiêu diệt chặt chẽ.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử bọc `if (log.isDebugEnabled()) { log.debug(...); }`: lưu ý `log.isDebugEnabled()` là hàm boolean nằm trong `org.slf4j.Logger` cũng nằm trong `avoidCallsTo` — tránh viết test khẳng định `log.isDebugEnabled()` được gọi.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Sau khi thêm test để giết mutant, nhóm bắt đầu kiểm tra trực tiếp nhiều phương thức private bằng phản chiếu; một lần refactor cấu trúc nội bộ làm test hỏng dù hành vi bên ngoài không đổi."
+        resolve: "Xóa các bài test gọi phương thức `private` qua reflection và thay bằng các ca kiểm thử qua giao diện công khai (`public` API) của lớp, thiết kế đầu vào sao cho đi tới đúng các nhánh bên trong đang còn mutant sống sót. Nếu một phương thức private quá phức tạp đến mức khó kích hoạt hết các nhánh từ API ngoài, hãy tách nó thành một lớp domain/helper riêng có hợp đồng công khai rõ ràng rồi kiểm thử trực tiếp lớp mới đó."
+        knowledge: "Mục tiêu của mutation testing là nâng cao năng lực phát hiện lỗi của kiểm thử hành vi chứ không phải ép lập trình viên phá vỡ tính đóng gói. Kiểm thử private method qua reflection khiến test phụ thuộc vào chi tiết cài đặt nội bộ và triệt tiêu lợi ích hỗ trợ refactor an toàn của unit test."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `InvoiceService` có phương thức `private BigDecimal applyLoyaltyTierDiscount(CustomerTier tier, BigDecimal amount)`:
+          - Để giết nhanh mutant trong hàm private đó, lập trình viên dùng `Method m = InvoiceService.class.getDeclaredMethod("applyLoyaltyTierDiscount", ...); m.setAccessible(true);` trong unit test!
+          - Tuần sau khi refactor đổi tên hàm private hoặc gộp thành lớp `TierDiscountPolicy`, hàng loạt unit test vỡ `NoSuchMethodException` dù hành vi public `calculateInvoice(...)` không hề thay đổi!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Refactor Before -> After: Tách logic phức tạp thành collaborator có Public API rõ ràng & Test không dùng Reflection
+
+          ```java
+          package com.example.billing;
+
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          // BEFORE: nhồi hết vào private method của InvoiceService rồi dùng reflection để test
+          // AFTER: tách thành lớp domain thuần với hợp đồng public rõ ràng (package-private hoặc public)
+          public class TierDiscountPolicy {
+              public enum Tier { STANDARD, GOLD, PLATINUM }
+
+              public BigDecimal apply(Tier tier, BigDecimal subtotal) {
+                  BigDecimal rate = switch (tier) {
+                      case STANDARD -> BigDecimal.ZERO;
+                      case GOLD     -> new BigDecimal("0.05");
+                      case PLATINUM -> new BigDecimal("0.12");
+                  };
+                  return subtotal.subtract(subtotal.multiply(rate)).setScale(2, RoundingMode.HALF_UP);
+              }
+          }
+
+          public class InvoiceBillingService {
+              private final TierDiscountPolicy discountPolicy;
+
+              public InvoiceBillingService(TierDiscountPolicy discountPolicy) {
+                  this.discountPolicy = discountPolicy;
+              }
+
+              public BigDecimal calculateFinalTotal(TierDiscountPolicy.Tier tier, BigDecimal subtotal, BigDecimal shipping) {
+                  return discountPolicy.apply(tier, subtotal).add(shipping);
+              }
+          }
+          ```
+
+          #### Unit Test kiểm thử hành vi công khai không dùng Reflection (`TierDiscountPolicyTest.java`)
+
+          ```java
+          package com.example.billing;
+
+          import com.example.billing.TierDiscountPolicy.Tier;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class TierDiscountPolicyTest {
+              private final TierDiscountPolicy policy = new TierDiscountPolicy();
+
+              @ParameterizedTest
+              @CsvSource({
+                  "STANDARD, 100.00, 100.00",
+                  "GOLD,     100.00,  95.00",
+                  "PLATINUM, 100.00,  88.00"
+              })
+              void shouldApplyTierDiscountThroughPublicContract(Tier tier, String subtotal, String expected) {
+                  assertThat(policy.apply(tier, new BigDecimal(subtotal))).isEqualByComparingTo(expected);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng:**
+            ```bash
+            mvn test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses="com.example.billing.TierDiscountPolicy,com.example.billing.InvoiceBillingService"
+            ```
+            Xác nhận 100% mutant bị tiêu diệt qua public API mà trong `src/test/java` không còn bất kỳ `getDeclaredMethod` / `setAccessible(true)` nào.
+          - **Case biên cần tự thử nghiệm:**
+            1. Viết rule ArchUnit trong bộ test kiến trúc cấm sử dụng `java.lang.reflect.AccessibleObject.setAccessible` bên trong các lớp test nghiệp vụ.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một lớp Java chứa phần lớn getter và setter đơn giản đạt mutation score cao, trong khi luồng xử lý hoàn tiền vẫn có nhiều mutant sống sót; quản lý muốn phân bổ công sức theo mức rủi ro nghiệp vụ thay vì điểm trung bình."
+        resolve: "Tách báo cáo và ngưỡng đánh giá PIT theo mức độ rủi ro của từng gói/lớp nghiệp vụ: loại trừ hoặc bỏ qua các lớp DTO/POJO thuần dữ liệu và tập trung nguồn lực xử lý 100% các mutant sống sót quan trọng trong gói xử lý hoàn tiền, tính phí và phân quyền. Tránh đánh giá chất lượng qua một con số mutation score trung bình toàn module dễ bị pha loãng bởi các hàm truy xuất đơn giản."
+        knowledge: "Điểm số mutation trung bình trên toàn dự án có thể che khuất rủi ro nghiêm trọng tại các module tính toán tài chính phức tạp nếu bị cộng dồn với hàng loạt getter/setter hoặc lớp dữ liệu ít rủi ro. Ưu tiên xử lý mutant theo mức độ rủi ro nghiệp vụ (Risk-Based Prioritization) tối đa hóa giá trị phát hiện bug trên mỗi giờ viết test."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Giả sử dự án có:
+          - 20 lớp DTO/POJO (`OrderDto`, `CustomerResponse`, ...) chứa 400 getter/setter -> dễ đạt **96% mutation score** (nhờ test serialize/deserialize hoặc builder).
+          - Gói tài chính `com.example.refund.*` (`RefundPolicy`, `PartialRefundCalculator`) có 80 mutant phức tạp nhưng chỉ đạt **52% mutation score** (38 mutant sống sót!).
+          - Điểm trung bình toàn dự án hiển thị `448 / 480 = 93.3%` — tạo ảo giác an toàn trong khi luồng hoàn tiền đầy lỗ hổng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `pom.xml` tách ngưỡng Risk-Based + Loại trừ DTO thuần dữ liệu
+
+          ```xml
+          <plugin>
+              <groupId>org.pitest</groupId>
+              <artifactId>pitest-maven</artifactId>
+              <version>1.16.2</version>
+              <configuration>
+                  <targetClasses>
+                      <param>com.example.*</param>
+                  </targetClasses>
+                  <!-- Loại trừ DTO/Record dữ liệu thuần để tránh làm loãng mutation score -->
+                  <excludedClasses>
+                      <param>com.example..*.dto.*</param>
+                      <param>com.example..*Dto</param>
+                      <param>com.example..*Request</param>
+                      <param>com.example..*Response</param>
+                  </excludedClasses>
+                  <outputFormats>
+                      <outputFormat>XML</outputFormat>
+                      <outputFormat>HTML</outputFormat>
+                  </outputFormats>
+              </configuration>
+              <executions>
+                  <!-- Execution bắt buộc ngưỡng cao (>= 90%) riêng cho vùng lõi tài chính/hoàn tiền -->
+                  <execution>
+                      <id>critical-refund-gate</id>
+                      <goals>
+                          <goal>mutationCoverage</goal>
+                      </goals>
+                      <configuration>
+                          <targetClasses>
+                              <param>com.example.refund.*</param>
+                              <param>com.example.payment.*</param>
+                          </targetClasses>
+                          <mutationThreshold>90</mutationThreshold>
+                      </configuration>
+                  </execution>
+              </executions>
+          </plugin>
+          ```
+
+          #### Script phân tích rủi ro theo Package từ `mutations.xml` (để lập kế hoạch xử lý mutant theo ưu tiên)
+
+          ```bash
+          python3 -c "
+          import xml.etree.ElementTree as ET
+          from collections import defaultdict
+
+          root = ET.parse('target/pit-reports/mutations.xml').getroot()
+          stats = defaultdict(lambda: [0, 0])  # [killed, total]
+          for m in root:
+              pkg = '.'.join(m.find('mutatedClass').text.split('.')[:-1])
+              stats[pkg][1] += 1
+              if m.attrib['status'] in ('KILLED', 'TIMED_OUT'):
+                  stats[pkg][0] += 1
+
+          for pkg, (k, t) in sorted(stats.items(), key=lambda kv: kv[1][0]/kv[1][1]):
+              print(f'{pkg:45s} {k:4d}/{t:4d} ({k*100/t:5.1f}%) | survived={t-k}')
+          "
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng:** `mvn test-compile org.pitest:pitest-maven:mutationCoverage@critical-refund-gate` rồi chạy script thống kê theo package; xác nhận gói `com.example.refund` phải đạt `>= 90%` độc lập chứ không được cộng bù bởi các lớp DTO.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử kiểm tra những lớp DTO được chuyển sang Java `record` không chứa logic tùy biến: các lớp `record` thuần dữ liệu có rất ít bytecode nhánh, giúp báo cáo tập trung vào domain service thực sự.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Đội đề xuất loại toàn bộ package chứa mã sinh tự động khỏi PIT vì hàng trăm mutant khó xử lý, nhưng cùng package có một vài lớp quy tắc nghiệp vụ do lập trình viên tự viết; phạm vi loại trừ cần được đánh giá kỹ."
+        resolve: "Không loại trừ thô cả package bằng wildcard rộng nếu bên trong còn chứa lớp nghiệp vụ viết tay; cấu hình `excludedClasses` chỉ đích danh hậu tố/mẫu tên của lớp sinh tự động (hoặc dùng `excludedMethods` / tách mã sinh tự động từ `target/generated-sources` sang package riêng và lọc bằng annotation `@Generated`). Xác minh lại trên báo cáo HTML của PIT rằng các lớp quy tắc nghiệp vụ viết tay vẫn xuất hiện đầy đủ trong danh sách được đột biến."
+        knowledge: "Bộ lọc loại trừ quá rộng trong cấu hình PIT tạo ra vùng mù vĩnh viễn cho các lớp nghiệp vụ quan trọng nằm cùng không gian tên. Quy tắc tách biệt mã sinh tự động khỏi mã nghiệp vụ (bằng package riêng hoặc annotation `@Generated`) giúp cấu hình loại trừ chính xác mà không làm sót logic cốt lõi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong gói `com.example.billing.model`, vừa có 30 lớp sinh tự động từ OpenAPI/Protobuf (`*ApiDto`, `*Proto`, `MapperImpl`) vừa có 3 lớp quy tắc nghiệp vụ viết tay (`TaxRuleEngine`, `FeeSchedule`, `BillingPeriodPolicy`).
+          - Nếu cấu hình `<excludedClasses><param>com.example.billing.model.*</param></excludedClasses>`:
+            - Cả 3 lớp quy tắc nghiệp vụ viết tay **biến mất hoàn toàn khỏi báo cáo PIT** -> tạo vùng mù chất lượng vĩnh viễn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Tách riêng package mã sinh tự động hoặc dùng hậu tố/annotation `@Generated` chính xác trong `pom.xml`
+
+          ```xml
+          <plugin>
+              <groupId>org.pitest</groupId>
+              <artifactId>pitest-maven</artifactId>
+              <version>1.16.2</version>
+              <configuration>
+                  <targetClasses>
+                      <param>com.example.*</param>
+                  </targetClasses>
+                  <!-- CHỈ loại trừ đúng mẫu tên lớp sinh tự động hoặc annotation @Generated, KHÔNG chặn cả package -->
+                  <excludedClasses>
+                      <param>com.example.generated.*</param>
+                      <param>com.example..*MapperImpl</param>
+                      <param>com.example..*_</param> <!-- JPA Static Metamodel sinh tự động -->
+                  </excludedClasses>
+                  <!-- Sử dụng tính năng built-in của PIT 1.15+ để bỏ qua class/method gắn @Generated -->
+                  <features>
+                      <feature>+AUTO_GENERATED</feature>
+                  </features>
+                  <outputFormats>
+                      <outputFormat>XML</outputFormat>
+                      <outputFormat>HTML</outputFormat>
+                  </outputFormats>
+              </configuration>
+          </plugin>
+          ```
+
+          *(Trên công cụ sinh mã như MapStruct / OpenAPI Generator / Protobuf: cấu hình `outputPackage` trỏ về `com.example.generated.*` hoặc bật `addGeneratedAnnotation = true` để gắn `jakarta.annotation.Generated`.)*
+
+          #### Kiểm chứng trên báo cáo HTML/XML lớp viết tay vẫn được PIT phân tích
+
+          ```bash
+          mvn test-compile org.pitest:pitest-maven:mutationCoverage
+
+          python3 -c "
+          import xml.etree.ElementTree as ET
+          root = ET.parse('target/pit-reports/mutations.xml').getroot()
+          classes = {m.find('mutatedClass').text for m in root}
+          for required in ['com.example.billing.model.TaxRuleEngine', 'com.example.billing.model.FeeSchedule']:
+              assert required in classes, f'Hand-written rule class accidentally excluded: {required}'
+          print('All hand-written domain rule classes verified inside PIT report.')
+          "
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng:** Chạy `mvn test-compile org.pitest:pitest-maven:mutationCoverage` kèm script assert bên trên trong CI.
+          - **Case biên cần tự thử nghiệm:**
+            1. Thử thêm `@SuppressFBWarnings` / `@Generated` tự định nghĩa (có `RetentionPolicy.CLASS` hoặc `RUNTIME`) để kiểm tra PIT nhận diện đúng các lớp sinh tự động mà không đụng tới `TaxRuleEngine`.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Cổng chất lượng CI, phân tích báo cáo và đánh giá hiệu quả bộ test"
+    cases:
+      - index: 0
+        situation: "Một dự án đặt quality gate yêu cầu mutation score ít nhất 90%, nhưng module vừa thêm một phương thức nhỏ nên chỉ một mutant sống sót đã làm điểm giảm mạnh và chặn toàn bộ bản vá khẩn cấp."
+        resolve: "Điều chỉnh thiết kế quality gate trên CI để tránh bẫy mẫu số nhỏ và cứng nhắc khi hotfix: áp dụng ngưỡng dựa trên phần mã thay đổi (diff/changed-lines mutation threshold) kèm kiểm tra số lượng mutant tối thiểu trước khi kích hoạt cổng phần trăm tuyệt đối, hoặc dùng cơ chế đánh giá xu hướng không làm giảm điểm so với baseline. Đối với bản vá khẩn cấp (hotfix), thiết lập quy trình ngoại lệ có kiểm soát (break-glass override) bắt buộc ghi ticket bổ sung test ngay sau release thay vì tắt hẳn quality gate."
+        knowledge: "Khi tổng số mutant của một phương thức hoặc module nhỏ rất thấp, chỉ một mutant sống sót hoặc tương đương cũng gây biến động phần trăm cực lớn (small-denominator sensitivity). Cổng chất lượng CI cần kết hợp ngưỡng hợp lý theo quy mô, cơ chế chống thoái lui (ratchet) và quy trình ngoại lệ minh bạch cho tình huống khẩn cấp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Xét một module tiện ích mới chỉ có **5 mutant** (`killed = 4, survived = 1` ở một phép kiểm tra tương đương hoặc ngoại lệ biên):
+          - `4 / 5 = 80.0%` — chỉ vì **1 mutant** duy nhất mà tỷ lệ rớt xuống dưới ngưỡng cứng `mutationThreshold = 90%`!
+          - Khi có sự cố production cần đẩy hotfix 5 dòng code trong 15 phút, cổng phần trăm cứng nhắc trên mẫu số nhỏ chặn đứng quy trình deploy khẩn cấp, đẩy đội ngũ vào lựa chọn tệ là tắt luôn quality gate cho cả repo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### CI Quality Gate Script kết hợp Small-Denominator Guard + Ratchet + Break-Glass Hotfix Override
+
+          ```python
+          #!/usr/bin/env python3
+          # ci/pit_quality_gate.py
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          MIN_MUTANTS_FOR_STRICT_PERCENT = 20
+          GLOBAL_MIN_SCORE = 80.0
+          STRICT_NEW_CODE_SCORE = 90.0
+
+          def parse_score(xml_path: str):
+              root = ET.parse(xml_path).getroot()
+              total = len(root)
+              killed = sum(1 for m in root if m.attrib["status"] in ("KILLED", "TIMED_OUT"))
+              score = (killed * 100.0 / total) if total > 0 else 100.0
+              return killed, total, score
+
+          def main():
+              killed, total, score = parse_score("target/pit-reports/mutations.xml")
+              baseline_score = float(os.environ.get("BASELINE_MUTATION_SCORE", "0.0"))
+              break_glass_ticket = os.environ.get("HOTFIX_BREAK_GLASS_TICKET", "").strip()
+
+              print(f"PIT Summary: {killed}/{total} ({score:.2f}%), baseline={baseline_score:.2f}%")
+
+              # 1. Bảo vệ mẫu số nhỏ: chỉ áp dụng ngưỡng phần trăm khắt khe khi đủ quy mô mutant
+              effective_threshold = STRICT_NEW_CODE_SCORE if total >= MIN_MUTANTS_FOR_STRICT_PERCENT else GLOBAL_MIN_SCORE
+
+              # 2. Ratchet: không cho phép giảm điểm > 0.5% so với baseline
+              passed = (score >= effective_threshold) and (score + 0.5 >= baseline_score)
+
+              if not passed:
+                  if break_glass_ticket.startswith("INC-"):
+                      print(f"BREAK-GLASS OVERRIDE ACTIVE under incident {break_glass_ticket}. Follow-up test PR required within 24h.")
+                      sys.exit(0)
+                  print(f"QUALITY GATE FAILED: score={score:.2f}% < threshold={effective_threshold:.2f}% (or regressed vs baseline)")
+                  sys.exit(1)
+
+              print("QUALITY GATE PASSED")
+
+          if __name__ == "__main__":
+              main()
+          ```
+
+          #### Tích hợp trong `.github/workflows/pit-gate.yml`
+
+          ```yaml
+          - name: Run PIT Quality Gate with Ratchet & Break-Glass Audit
+            env:
+              BASELINE_MUTATION_SCORE: ${{ vars.MAIN_PIT_BASELINE_SCORE }}
+              HOTFIX_BREAK_GLASS_TICKET: ${{ contains(github.event.pull_request.labels.*.name, 'hotfix-override') && github.event.pull_request.head.ref || '' }}
+            run: |
+              mvn -B test-compile org.pitest:pitest-maven:mutationCoverage -DoutputFormats=XML,HTML
+              python3 ci/pit_quality_gate.py
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm chứng:** Thử chạy `pit_quality_gate.py` trên mẫu `mutations.xml` có `total = 5, killed = 4` (`80.0%`): gate không bị sập oan bởi ngưỡng `90%` cho mẫu số nhỏ (`< 20`), nhưng nếu chạy trên module 100 mutant chỉ đạt `80%` thì fail đúng chuẩn `90%`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Khi dùng `break_glass_ticket`, cấu hình GitHub Action tự động mở một issue/ticket theo dõi bắt buộc bổ sung unit test giết các mutant còn sống trong vòng 24 giờ sau khi hotfix được deploy.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Sau khi thay đổi cơ chế cache, số mutant sống sót của một service tăng nhưng dashboard không cho thấy thay đổi ở những dòng nào; nhóm cần phân tích báo cáo PIT để nhận ra assertion thiếu, mutant tương đương hay phạm vi test không được chạy."
+        resolve: "Mở trực tiếp báo cáo chi tiết của PIT (`index.html` theo từng class hoặc `mutations.xml`) thay vì chỉ nhìn con số tổng trên dashboard: lọc theo trạng thái `NO_COVERAGE` (dòng code mới chưa có test nào chạy qua), `SURVIVED` (test có chạy qua nhưng thiếu assertion hoặc thiếu dữ liệu biên) và đối chiếu loại mutator tại từng dòng code cụ thể. Với các mutant nằm ở logic tối ưu cache tương đương hành vi, đánh giá xem có cần test tương tác/hiệu năng chuyên biệt hoặc xác nhận tương đương hợp đồng hay không."
+        knowledge: "Báo cáo chi tiết mức dòng lệnh của PIT phân loại rõ nguyên nhân theo từng mutant: `NO_COVERAGE` chỉ ra nhánh chưa từng được thực thi, `SURVIVED` chỉ ra assertion yếu hoặc thiếu ca biên, còn kiểm tra biểu thức cụ thể giúp nhận diện mutant tương đương. Chỉ nhìn điểm tổng trên dashboard không thể hướng dẫn hành động khắc phục chính xác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi tái cấu trúc `ProductCacheService` (thêm nhánh fallback DB khi cache miss, xử lý TTL hết hạn và logic invalidate):
+          - Dashboard CI chỉ hiện thông báo chung chung: `Mutation score dropped from 88% to 72% (19 survived/uncovered)`.
+          - Nếu chỉ nhìn con số 72%, đội ngũ không biết mình đang thiếu test hoàn toàn ở nhánh fallback (`NO_COVERAGE`), đang viết assertion hời hợt không verify cache hit/miss (`SURVIVED`), hay vướng mutant tương đương ở phép tối ưu cache.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Script phân rã báo cáo `mutations.xml` thành bảng hành động cụ thể theo dòng, mutator và nguyên nhân
+
+          ```bash
+          #!/usr/bin/env bash
+          # Mở báo cáo trực quan HTML:
+          # xdg-open target/pit-reports/index.html  (macOS: open target/pit-reports/index.html)
+
+          # Trích xuất danh sách hành động chi tiết từ target/pit-reports/mutations.xml
+          python3 -c "
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+
+          root = ET.parse('target/pit-reports/mutations.xml').getroot()
+          by_status = Counter(m.attrib['status'] for m in root)
+          print('=== STATUS SUMMARY ===', dict(by_status))
+
+          print('\n=== ACTIONABLE MUTANTS (NO_COVERAGE & SURVIVED) ===')
+          for m in root:
+              st = m.attrib['status']
+              if st in ('NO_COVERAGE', 'SURVIVED'):
+                  cls = m.find('mutatedClass').text.split('.')[-1]
+                  mtd = m.find('mutatedMethod').text
+                  line = m.find('lineNumber').text
+                  mutator = m.find('mutator').text.split('.')[-1]
+                  desc = m.find('description').text
+                  action = 'ADD_TEST_FOR_UNCOVERED_BRANCH' if st == 'NO_COVERAGE' else 'STRENGTHEN_ASSERTION_OR_CHECK_EQUIVALENT'
+                  print(f'[{st:11s}] {cls}.{mtd}:{line} | {mutator} | {desc} -> {action}')
+          "
+          ```
+
+          #### Minh họa sửa 2 loại mutant điển hình trong `ProductCacheServiceTest.java`
+
+          ```java
+          package com.example.cache;
+
+          import org.junit.jupiter.api.Test;
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.Mockito.*;
+
+          class ProductCacheServiceTest {
+
+              @Test
+              void shouldHitCacheOnSecondCallWithoutCallingDatabaseAgain() {
+                  ProductStore db = mock(ProductStore.class);
+                  when(db.load("SKU-1")).thenReturn("Laptop");
+                  var cacheService = new ProductCacheService(db);
+
+                  // Lần 1 (cache miss): phải gọi DB 1 lần
+                  assertThat(cacheService.getProductName("SKU-1")).isEqualTo("Laptop");
+                  // Lần 2 (cache hit): trả về từ cache -> GIẾT mutant xóa lệnh put vào cache hoặc đảo điều kiện cache hit!
+                  assertThat(cacheService.getProductName("SKU-1")).isEqualTo("Laptop");
+
+                  verify(db, times(1)).load("SKU-1");
+              }
+
+              @Test
+              void shouldReloadFromDatabaseAfterEvict() {
+                  ProductStore db = mock(ProductStore.class);
+                  when(db.load("SKU-1")).thenReturn("Old Name", "New Name");
+                  var cacheService = new ProductCacheService(db);
+
+                  assertThat(cacheService.getProductName("SKU-1")).isEqualTo("Old Name");
+                  cacheService.evict("SKU-1"); // Bao phủ nhánh NO_COVERAGE và giết VoidMethodCallMutator xóa map.remove()
+                  assertThat(cacheService.getProductName("SKU-1")).isEqualTo("New Name");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng:**
+            ```bash
+            mvn -B test-compile org.pitest:pitest-maven:mutationCoverage \
+              -DtargetClasses=com.example.cache.ProductCacheService \
+              -DoutputFormats=XML,HTML
+            ```
+            Chạy lại script trích xuất: kiểm tra mục `NO_COVERAGE` giảm về `0` và toàn bộ mutant tại `cache.put(...)` / `cache.remove(...)` chuyển từ `SURVIVED` sang `KILLED` nhờ `verify(db, times(1))` và ca `evict`.
+          - **Case biên cần tự thử nghiệm:**
+            1. Tạm bỏ dòng `verify(db, times(1)).load("SKU-1");` và chạy lại PIT: `getProductName` vẫn trả `"Laptop"`, nên mutant xóa `cache.put(...)` sẽ sống sót với trạng thái `SURVIVED` (tương đương bề mặt nếu chỉ nhìn giá trị trả về, nhưng lỗi nghiêm trọng về hành vi cache!).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Sau hai quý theo dõi mutation score trên CI, số điểm trung bình tăng nhưng lỗi sản xuất liên quan giao dịch vẫn tái diễn; trưởng nhóm cần kết hợp dữ liệu mutant sống sót, các ca lỗi thực tế và rủi ro để đánh giá hiệu quả bộ test."
+        resolve: "Thực hiện đối chiếu ngược (post-mortem correlation) từng sự cố giao dịch trên production với báo cáo PIT tại các module liên quan: kiểm tra xem lỗi phát sinh do mutant từng sống sót ở đơn vị logic nào, do cấu hình PIT bỏ sót gói xử lý giao dịch, hay thuộc lớp lỗi tích hợp/đồng thời/hợp đồng (như giao dịch phân tán, race condition, sai lệch schema DB) nằm ngoài phạm vi đơn vị của unit test. Từ đó vừa bổ sung unit test tiêu diệt các mutant còn sót ở vùng rủi ro cao, vừa phối hợp thêm integration test và contract test vào chiến lược kiểm thử tổng thể."
+        knowledge: "Mutation testing đánh giá xuất sắc sức mạnh của bộ unit test trong phạm vi logic từng thành phần, nhưng không thể tự phát hiện các lỗi tích hợp liên dịch vụ, lỗi cấu hình môi trường, race condition hay thiếu sót trong đặc tả yêu cầu ban đầu. Đánh giá hiệu quả kiểm thử phải kết hợp mutation score với phân tích lỗi sản xuất thực tế và phân tầng test phù hợp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong hai quý, điểm mutation score trung bình tăng từ 72% lên 86%, nhưng trên production vẫn xảy ra 3 sự cố giao dịch nghiêm trọng:
+          1. **Sự cố #1 (Trừ tồn kho âm khi đồng thời):** Unit test mock repository 1 luồng chạy đạt 95% PIT score, nhưng thực tế thiếu khóa bi quan / `UPDATE ... WHERE qty >= :n` ở DB dưới tải song song.
+          2. **Sự cố #2 (Lệch múi giờ SQL / kiểu cột `NUMERIC`):** Lỗi nằm trong câu truy vấn `@Query` / MyBatis XML và cấu hình transaction manager — hoàn toàn nằm ngoài phạm vi bytecode Java mà PIT đột biến.
+          3. **Sự cố #3 (Biên phí giao dịch ở `TransferFeeService`):** Có mutant sống sót đúng ở dòng `amount >= 5_000_000` đã bị bỏ qua do chỉ nhìn điểm trung bình toàn repo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Bảng ma trận đối chiếu Post-Mortem Production Incidents <-> PIT & Test Pyramid (Actionable Triage Template)
+
+          ```markdown
+          | Incident ID | Mô tả lỗi Production | Có mutant sót ở PIT? | Nguyên nhân gốc khoảng trống kiểm thử | Hành động khắc phục bắt buộc |
+          |---|---|---|---|---|
+          | INC-2026-14 | Sai phí ở mốc đúng 5.000.000đ | Có (`ConditionalsBoundaryMutator` `SURVIVED` tại `TransferFeeService.java:42`) | Unit test thiếu điểm biên `5_000_000` và bị pha loãng trong điểm trung bình | Thêm test biên `@CsvSource({"4999999", "5000000", "5000001"})` + đặt `mutationThreshold=95` cho gói `com.example.tx.fee.*` |
+          | INC-2026-19 | Trừ âm số dư ví khi 2 request rút tiền đồng thời | Không (PIT chỉ chạy unit test mock 1 luồng) | Lỗi concurrency / isolation level ở DB thật | Bổ sung Integration Test đa luồng (`CountDownLatch` + Testcontainers PostgreSQL) gắn `@Tag("integration")` |
+          | INC-2026-23 | Lỗi parse trạng thái enum từ cột DB sau migration | Không (lỗi nằm ở mapping SQL / schema DB) | Thiếu kiểm thử tích hợp lớp repository/mapper trên DB thật | Bổ sung `@DataJpaTest`/`@MybatisTest` chạy trên Flyway schema + Testcontainers |
+          ```
+
+          #### Mẫu Integration Test bổ sung cho tầng Concurrency Transaction (lớp lỗ hổng ngoài phạm vi PIT đơn vị)
+
+          ```java
+          package com.example.wallet;
+
+          import org.junit.jupiter.api.Tag;
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+
+          import java.math.BigDecimal;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @Tag("integration") // Chạy trong pipeline Integration/CI, tách khỏi pha unit test nhanh của PIT
+          @SpringBootTest
+          class WalletConcurrencyIntegrationTest {
+
+              @Autowired private WalletWithdrawService withdrawService;
+
+              @Test
+              void shouldAllowOnlyOneWithdrawalWhenTwoConcurrentRequestsCompeteForFullBalance() throws Exception {
+                  Long walletId = withdrawService.createWallet(new BigDecimal("100.00"));
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+                  CountDownLatch ready = new CountDownLatch(2);
+                  CountDownLatch start = new CountDownLatch(1);
+                  AtomicInteger successes = new AtomicInteger();
+
+                  Callable<Void> task = () -> {
+                      ready.countDown();
+                      start.await();
+                      if (withdrawService.tryWithdraw(walletId, new BigDecimal("100.00"))) {
+                          successes.incrementAndGet();
+                      }
+                      return null;
+                  };
+
+                  Future<Void> f1 = pool.submit(task);
+                  Future<Void> f2 = pool.submit(task);
+                  ready.await();
+                  start.countDown();
+                  f1.get();
+                  f2.get();
+                  pool.shutdown();
+
+                  assertThat(successes.get()).isEqualTo(1);
+                  assertThat(withdrawService.getBalance(walletId)).isEqualByComparingTo("0.00");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng đầy đủ 2 tầng Test Pyramid trong CI:**
+            ```bash
+            # Tầng 1: Unit test nhanh + PIT Mutation Gate cho logic nghiệp vụ giao dịch
+            mvn -B test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses="com.example.tx.*" -DexcludedGroups=integration
+
+            # Tầng 2: Integration & Concurrency Tests trên DB thật (Testcontainers)
+            mvn -B verify -Dgroups=integration
+            ```
+          - **Case biên cần tự thử nghiệm:**
+            1. Sau mỗi sự cố production (post-mortem), thêm mục kiểm tra bắt buộc vào template RCA: "Chạy PIT riêng trên file gây lỗi để xem có mutant sống sót hay không; nếu không có, xác định rõ tầng test nào (integration, concurrency, contract, E2E) phải được bổ sung để chặn tái diễn."
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,451 @@
+quiz:
+  - groupID: 1
+    groupName: "Chiến lược đọc/ghi Cache và Thời hạn TTL"
+    questions:
+      - index: 0
+        question: "Trong cache-aside, ứng dụng nên xử lý một cache miss thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu cache tự tải dữ liệu nguồn khi thiếu entry"
+            explanation: "Sai. Mô tả đó thuộc mô hình read-through, nơi cache tự gọi loader lấy dữ liệu từ nguồn; trong cache-aside, chính ứng dụng điều phối việc đọc nguồn và ghi cache."
+          - id: "B"
+            answer: "Đọc nguồn, lưu kết quả vào cache rồi trả dữ liệu"
+            explanation: "Đúng. Với cache-aside (lazy loading), khi miss xảy ra ứng dụng tự truy vấn nguồn dữ liệu chính, ghi kết quả vào cache (thường kèm TTL) rồi trả về cho caller."
+          - id: "C"
+            answer: "Chờ tác vụ ghi định kỳ đồng bộ lại toàn bộ cache"
+            explanation: "Sai. Chờ job định kỳ khiến luồng đọc hiện tại không có dữ liệu trả về và biến cache miss thành lỗi hoặc treo request."
+          - id: "D"
+            answer: "Chỉ xóa khóa cũ và trả về kết quả chưa tìm thấy"
+            explanation: "Sai. Khi đã cache miss tức là entry vốn không có trong cache; xóa khóa không mang lại dữ liệu từ nguồn và trả sai kết quả không tìm thấy."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong chiến lược write-through, luồng ghi dữ liệu diễn ra thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi cache trước và đẩy xuống nguồn bằng tác vụ nền"
+            explanation: "Sai. Cách ghi cache trước rồi đẩy bất đồng bộ xuống nguồn ở nền là mô hình write-behind (write-back), không phải write-through."
+          - id: "B"
+            answer: "Chỉ ghi nguồn chính và không đi qua cache lúc ghi"
+            explanation: "Sai. Chỉ ghi nguồn chính rồi xóa hoặc bỏ qua cache thường dùng trong cache-aside kết hợp invalidation, không phải cơ chế đồng bộ trực tiếp của write-through."
+          - id: "C"
+            answer: "Ghi cả cache và nguồn chính trong đường xử lý ghi"
+            explanation: "Đúng. Trong write-through, thao tác ghi đi qua tầng cache và đồng bộ cập nhật cả cache lẫn nguồn dữ liệu chính trước khi báo thành công."
+          - id: "D"
+            answer: "Ghi nguồn chính rồi vô hiệu hóa mọi cache của ứng dụng"
+            explanation: "Sai. Xóa toàn bộ cache sẽ gây sụt giảm hit ratio nghiêm trọng và tạo đột biến truy vấn nguồn (cache stampede), trái với mục tiêu cập nhật trực tiếp entry của write-through."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Rủi ro đặc trưng của write-behind khi cache bị mất đột ngột là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu nguồn được cập nhật trước khi cache đổi"
+            explanation: "Sai. Trong write-behind, cache luôn nhận bản ghi mới trước, còn nguồn chính mới là nơi được cập nhật chậm hơn theo đợt ở nền."
+          - id: "B"
+            answer: "Mọi lần đọc cache đều thành truy vấn nguồn trực tiếp"
+            explanation: "Sai. Đọc trúng dữ liệu trong cache vẫn là cache hit; truy vấn nguồn hàng loạt chỉ xảy ra nếu cache trống sau khởi động lại, không phải rủi ro mất dữ liệu ghi đặc trưng."
+          - id: "C"
+            answer: "Các khóa có TTL ngắn bị kéo dài vô thời hạn"
+            explanation: "Sai. Cơ chế ghi chậm xuống nguồn không tự động vô hiệu hóa chính sách TTL hay làm khóa tồn tại vĩnh viễn."
+          - id: "D"
+            answer: "Mất cập nhật chưa được đẩy xuống nguồn dữ liệu"
+            explanation: "Đúng. Vì write-behind trả thành công ngay sau khi ghi vào hàng đợi/bộ nhớ cache, nếu node cache gặp sự cố trước khi flush xuống DB thì các thay đổi đang chờ sẽ bị mất."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với expire-after-access, sự kiện nào thường làm tính lại thời hạn entry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một lần ghi mới vào bất kỳ khóa nào của cùng cache"
+            explanation: "Sai. Thời hạn expire-after-access được theo dõi độc lập cho từng entry, nên thao tác trên khóa khác không gia hạn cho entry hiện tại."
+          - id: "B"
+            answer: "Một đợt quét toàn bộ cache để loại khóa ít dùng"
+            explanation: "Sai. Quá trình bảo trì hoặc quét dọn nội bộ của thư viện cache không được tính là lượt truy cập nghiệp vụ để làm mới bộ đếm thời gian."
+          - id: "C"
+            answer: "Một lần thay đổi cấu hình ở nguồn dữ liệu chính"
+            explanation: "Sai. Tầng cache không tự biết và không gia hạn TTL của entry chỉ vì cấu hình ở cơ sở dữ liệu nguồn thay đổi."
+          - id: "D"
+            answer: "Một lần truy cập hợp lệ tới entry đang được lưu"
+            explanation: "Đúng. Chính sách expire-after-access (sliding expiration) đặt lại đồng hồ hết hạn của một entry mỗi khi có lượt đọc hoặc ghi hợp lệ vào chính entry đó."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Thiết kế Cache Key, Invalidation và Eviction"
+    questions:
+      - index: 0
+        question: "Đối với cache đa tenant, thiết kế key nào hạn chế trả nhầm dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng ID đối tượng vì mỗi tenant đã có tên riêng"
+            explanation: "Sai. Nếu bỏ qua tenant ID trong key, hai tenant có thể cùng tồn tại ID đối tượng giống nhau (như chuỗi số hoặc mã mặc định) dẫn đến đụng độ và rò rỉ dữ liệu chéo."
+          - id: "B"
+            answer: "Chỉ dùng tên bảng và bỏ mọi định danh của dữ liệu"
+            explanation: "Sai. Chỉ dùng tên bảng làm các bản ghi và các tenant ghi đè vào cùng một khóa duy nhất, làm sai hoàn toàn dữ liệu trả về."
+          - id: "C"
+            answer: "Ghép tenant ID và định danh đối tượng vào key"
+            explanation: "Đúng. Đưa tenant ID làm tiền tố hoặc thành phần bắt buộc trong cache key giúp cô lập không gian khóa giữa các tenant và ngăn trả nhầm dữ liệu chéo."
+          - id: "D"
+            answer: "Dùng chung key rồi phân quyền sau khi lấy giá trị"
+            explanation: "Sai. Dùng chung key khiến dữ liệu của tenant này có thể ghi đè mất dữ liệu hợp lệ của tenant khác trong cache dù sau đó có lọc quyền."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi cache kết quả tìm kiếm có phân trang, yếu tố nào cần nằm trong key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời điểm request đầu tiên được đưa vào cache"
+            explanation: "Sai. Đưa timestamp chi tiết từng request vào key khiến mỗi lần gọi tạo ra một khóa khác nhau, làm cache luôn bị miss."
+          - id: "B"
+            answer: "Tên endpoint gốc mà không kèm tham số truy vấn"
+            explanation: "Sai. Nếu thiếu tham số truy vấn, trang 2 hoặc bộ lọc khác nhau sẽ nhận nhầm kết quả đã cache của trang 1."
+          - id: "C"
+            answer: "Bộ lọc, thứ tự sắp xếp và thông tin phân trang"
+            explanation: "Đúng. Mọi tham số làm thay đổi tập kết quả đầu ra như điều kiện lọc, cột/chiều sắp xếp, số trang và kích thước trang đều phải góp mặt nhất quán trong key."
+          - id: "D"
+            answer: "Phiên bản JVM chạy dịch vụ ở thời điểm truy vấn"
+            explanation: "Sai. Phiên bản JVM không quyết định nội dung tập kết quả tìm kiếm; nếu đưa vào key sẽ gây phân mảnh cache không cần thiết khi nâng cấp runtime."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao chỉ dùng TTL vẫn có thể trả dữ liệu cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cache luôn bỏ qua cập nhật mới trước khi có miss"
+            explanation: "Sai. Cache vẫn cho phép ghi đè hoặc xóa chủ động bất kỳ lúc nào; vấn đề nằm ở khoảng trễ khi ứng dụng không thực hiện invalidation mà chỉ chờ TTL tự hết."
+          - id: "B"
+            answer: "Nguồn thay đổi khi entry cache vẫn còn hiệu lực"
+            explanation: "Đúng. Trong khoảng thời gian TTL chưa hết, nếu dữ liệu ở nguồn chính bị sửa đổi mà cache không bị xóa hoặc cập nhật thì các lượt đọc vẫn hit bản cũ."
+          - id: "C"
+            answer: "TTL chỉ có tác dụng sau khi ứng dụng khởi động lại"
+            explanation: "Sai. Cơ chế TTL hoạt động liên tục ngay trong lúc ứng dụng và cache vận hành bình thường, không cần khởi động lại."
+          - id: "D"
+            answer: "Đọc cache bắt buộc phải cập nhật lại nguồn dữ liệu"
+            explanation: "Sai. Thao tác đọc cache hit chỉ trả về bản sao đang lưu chứ không tác động hay ghi đè gì lên nguồn dữ liệu."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi nhiều node giữ cache riêng, cách nào hỗ trợ invalidation đúng lúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát sự kiện thay đổi để các node xóa key liên quan"
+            explanation: "Đúng. Phát thông điệp invalidation qua pub/sub hoặc message broker giúp toàn bộ các node ứng dụng kịp thời xóa/làm mới local cache khi dữ liệu thay đổi."
+          - id: "B"
+            answer: "Chỉ xóa khóa ở node nhận yêu cầu cập nhật dữ liệu"
+            explanation: "Sai. Nếu chỉ xóa cục bộ tại một node, các node còn lại vẫn tiếp tục phục vụ giá trị cũ cho đến khi TTL tự hết."
+          - id: "C"
+            answer: "Đặt TTL vô hạn để mỗi node tự giữ trạng thái ổn định"
+            explanation: "Sai. TTL vô hạn không giúp đồng bộ dữ liệu mới mà ngược lại khiến dữ liệu lỗi thời tồn tại vĩnh viễn trên các node."
+          - id: "D"
+            answer: "Tăng dung lượng cache của node ghi để giảm eviction"
+            explanation: "Sai. Tăng kích thước bộ nhớ cache ở node ghi không làm mất đi các bản ghi đã cũ trên những node khác."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Eviction theo LRU ưu tiên loại bỏ entry nào khi cần chỗ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Entry có tần suất truy cập thấp nhất từ lúc tạo"
+            explanation: "Sai. Loại bỏ entry có số lần truy cập ít nhất là thuật toán LFU (Least Frequently Used), không phải LRU."
+          - id: "B"
+            answer: "Entry được chèn đầu tiên bất kể lịch sử truy cập"
+            explanation: "Sai. Loại bỏ theo thứ tự vào trước ra trước bất kể có được đọc lại hay không là thuật toán FIFO."
+          - id: "C"
+            answer: "Entry có thời điểm hết TTL gần nhất trong tương lai"
+            explanation: "Sai. Ưu tiên xóa khóa sắp hết hạn là chiến lược dựa trên TTL (như volatile-ttl), khác với lịch sử truy cập của LRU."
+          - id: "D"
+            answer: "Entry có lần truy cập gần nhất cách đây lâu nhất"
+            explanation: "Đúng. LRU (Least Recently Used) theo dõi thời điểm sử dụng gần nhất và loại bỏ entry nằm im lâu nhất mà không được truy cập lại khi bộ nhớ đầy."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Local Cache với Caffeine"
+    questions:
+      - index: 0
+        question: "Trong Caffeine, `maximumSize` nhằm kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng entry tối đa ước lượng được cache giữ lại"
+            explanation: "Đúng. Tham số maximumSize thiết lập ngưỡng số lượng entry tối đa mà Caffeine duy trì; khi vượt ngưỡng, thuật toán W-TinyLFU sẽ kích hoạt eviction."
+          - id: "B"
+            answer: "Tổng số byte tối đa của mọi đối tượng đang được lưu"
+            explanation: "Sai. Caffeine không tự đo kích thước byte trên heap qua maximumSize; để giới hạn theo trọng số/dung lượng tùy chỉnh, cần dùng maximumWeight kết hợp Weigher."
+          - id: "C"
+            answer: "Số luồng tối đa có thể nạp một key trong cache"
+            explanation: "Sai. Caffeine quản lý đồng bộ nạp key qua ConcurrentHashMap nội bộ và không dùng maximumSize để giới hạn số thread."
+          - id: "D"
+            answer: "Số giây tối đa trước khi mọi entry cần được tải lại"
+            explanation: "Sai. Thời gian sống của entry được cấu hình bằng expireAfterWrite hoặc expireAfterAccess, không phải maximumSize."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với Caffeine `expireAfterWrite`, mốc hết hạn tính từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lần đọc thành công entry gần nhất từ ứng dụng"
+            explanation: "Sai. Mốc tính từ lần đọc hoặc ghi gần nhất là hành vi của expireAfterAccess, không phải expireAfterWrite."
+          - id: "B"
+            answer: "Lần ghi hoặc cập nhật entry gần nhất vào cache"
+            explanation: "Đúng. Chính sách expireAfterWrite tính thời gian sống kể từ khi entry được tạo mới hoặc ghi đè giá trị gần nhất; các lượt đọc không kéo dài hạn này."
+          - id: "C"
+            answer: "Lần cache gửi yêu cầu refresh bất đồng bộ gần nhất"
+            explanation: "Sai. Nếu quá trình refresh chưa hoàn tất cập nhật giá trị mới vào cache thì mốc ghi chưa thay đổi."
+          - id: "D"
+            answer: "Lần cuối JVM chạy dọn dẹp các entry không dùng"
+            explanation: "Sai. Chu kỳ GC của JVM không phải là mốc tính tuổi hết hạn của expireAfterWrite."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Caffeine `refreshAfterWrite` trong loading cache có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Entry luôn bị xóa ngay khi đạt tuổi ghi quy định"
+            explanation: "Sai. Cơ chế refreshAfterWrite không xóa cứng entry khi quá ngưỡng; nếu chưa nạp xong bản mới, lượt đọc vẫn có thể nhận giá trị cũ hiện có."
+          - id: "B"
+            answer: "Entry đủ điều kiện làm mới khi được đọc sau ngưỡng"
+            explanation: "Đúng. Khi một entry vượt tuổi refreshAfterWrite và có lượt truy cập tiếp theo, Caffeine kích hoạt nạp lại bất đồng bộ bằng CacheLoader trong khi trả tạm giá trị cũ cho request hiện tại."
+          - id: "C"
+            answer: "Mọi entry đều tự được nạp lại dù không ai truy cập"
+            explanation: "Sai. Caffeine làm mới theo nhu cầu khi có truy cập đọc tới entry đã quá ngưỡng, tránh lãng phí tài nguyên nạp lại các key không còn ai dùng."
+          - id: "D"
+            answer: "Toàn bộ cache tự reset mỗi khi một key được cập nhật"
+            explanation: "Sai. Ngưỡng refreshAfterWrite áp dụng độc lập theo từng entry, không làm mới hay xóa toàn bộ các key khác trong cache."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Chống Cache Stampede, Negative Caching và Hot Key"
+    questions:
+      - index: 0
+        question: "Biện pháp single-flight chống cache stampede hoạt động ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo thêm lượt đọc nguồn song song khi key vừa hết TTL"
+            explanation: "Sai. Việc để nhiều lượt đọc nguồn chạy song song cho cùng một key hết hạn chính là hiện tượng cache stampede cần ngăn chặn."
+          - id: "B"
+            answer: "Tăng số worker đọc nguồn cho mọi key đang được yêu cầu"
+            explanation: "Sai. Tăng thêm worker chỉ làm dồn thêm tải truy vấn đồng thời vào cơ sở dữ liệu nguồn khi nhiều request cùng miss."
+          - id: "C"
+            answer: "Gộp các lượt nạp đồng thời của cùng key thành một"
+            explanation: "Đúng. Single-flight (request coalescing) điều phối để tại một thời điểm chỉ một lượt thực thi truy vấn nguồn cho một key, các request đồng thời khác chờ và dùng chung kết quả."
+          - id: "D"
+            answer: "Bỏ toàn bộ TTL để cache không bao giờ phải nạp lại"
+            explanation: "Sai. Bỏ hoàn toàn TTL không giải quyết bài toán dữ liệu mới và cũng không xử lý được stampede khi cache khởi động lạnh (cold start) hay vừa bị evict."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao thêm jitter vào TTL có thể giảm cache stampede?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần đọc tự động gia hạn TTL của tất cả các key"
+            explanation: "Sai. Jitter chỉ thêm một khoảng lệch ngẫu nhiên vào TTL lúc ghi entry, không gia hạn hàng loạt TTL cho các key khác mỗi khi đọc."
+          - id: "B"
+            answer: "Các key hết hạn ở những thời điểm được phân tán hơn"
+            explanation: "Đúng. Khi nhiều key được nạp cùng lúc (như lúc warm-up), cộng thêm độ lệch ngẫu nhiên vào TTL giúp tránh tình trạng hàng loạt key hết hạn đồng loạt gây bão miss."
+          - id: "C"
+            answer: "Một key hết hạn sẽ khóa toàn bộ cache cho đến khi nạp"
+            explanation: "Sai. Jitter không sử dụng cơ chế khóa toàn cục cache; khóa theo từng key là cách làm của single-flight."
+          - id: "D"
+            answer: "Mỗi cache miss được biến thành một thao tác ghi nền"
+            explanation: "Sai. Jitter chỉ điều chỉnh thời điểm hết hạn của TTL, không chuyển đổi đường đọc cache miss thành tác vụ ghi bất đồng bộ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Negative caching thường phù hợp với tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu vô hạn mọi lỗi timeout từ cơ sở dữ liệu nguồn"
+            explanation: "Sai. Lưu lâu dài lỗi hạ tầng tạm thời như DB timeout sẽ khiến ứng dụng tiếp tục trả lỗi ngay cả khi DB đã hồi phục."
+          - id: "B"
+            answer: "Chỉ lưu dữ liệu tồn tại, bỏ qua mọi request thất bại"
+            explanation: "Sai. Nếu không lưu dấu hiệu không tồn tại, mọi request lặp lại cho ID không có thật (cache penetration) đều xuyên qua cache đánh thẳng xuống DB."
+          - id: "C"
+            answer: "Lưu ngắn kết quả không tìm thấy để bớt truy vấn lặp"
+            explanation: "Đúng. Negative caching lưu tạm trạng thái rỗng/not-found với TTL ngắn nhằm chặn các truy vấn lặp đi lặp lại với dữ liệu không tồn tại xuống nguồn chính."
+          - id: "D"
+            answer: "Lưu nguyên lỗi xác thực của người dùng cho mọi tenant"
+            explanation: "Sai. Lỗi xác thực mang tính bảo mật theo ngữ cảnh phiên và người dùng, không được cache dùng chung cho mọi tenant."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với một hot key có lượng đọc rất lớn, cách xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tải lượt đọc qua bản sao và cache gần ứng dụng"
+            explanation: "Đúng. Kết hợp tầng local cache (như Caffeine) với bản sao đọc hoặc tách nhiều bản copy cho hot key giúp giảm nghẽn cổ chai mạng và CPU tại một shard Redis đơn lẻ."
+          - id: "B"
+            answer: "Bỏ cache cho key để mọi request đọc trực tiếp nguồn"
+            explanation: "Sai. Đẩy toàn bộ lưu lượng đọc cực lớn của hot key thẳng xuống DB nguồn sẽ nhanh chóng làm quá tải và sập nguồn dữ liệu."
+          - id: "C"
+            answer: "Tăng đồng thời số lần nạp cùng key từ nguồn dữ liệu"
+            explanation: "Sai. Nạp trùng lặp cùng một key từ nguồn chỉ tăng thêm gánh nặng cho DB mà không giảm tải đọc cho node cache đang nghẽn."
+          - id: "D"
+            answer: "Vô hiệu hóa key ngay sau mọi lần cache trả về hit"
+            explanation: "Sai. Xóa key ngay sau mỗi lần hit biến mọi lượt đọc tiếp theo thành cache miss, phá vỡ hoàn toàn hiệu quả của cache."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Cache phân tán với Redis"
+    questions:
+      - index: 0
+        question: "Trong lệnh Redis `SET`, tùy chọn `EX` hoặc `PX` có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tạo key khi key đó chưa tồn tại trong Redis"
+            explanation: "Sai. Điều kiện chỉ ghi khi key chưa tồn tại là tùy chọn NX, không phải EX hay PX."
+          - id: "B"
+            answer: "Chỉ cập nhật giá trị nếu key đã tồn tại trong Redis"
+            explanation: "Sai. Điều kiện chỉ cập nhật khi key đã tồn tại là tùy chọn XX."
+          - id: "C"
+            answer: "Gắn thời hạn hết hiệu lực cho key lúc thực hiện ghi"
+            explanation: "Đúng. Trong lệnh SET của Redis, EX thiết lập thời hạn hết hạn theo giây (seconds) và PX thiết lập theo mili-giây (milliseconds) nguyên tử ngay lúc ghi."
+          - id: "D"
+            answer: "Yêu cầu trả về giá trị cũ của key khi ghi giá trị mới"
+            explanation: "Sai. Tùy chọn trả về giá trị trước đó khi ghi đè là GET trong lệnh SET, không liên quan tới EX hay PX."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Cơ chế `maxmemory-policy` của Redis điều khiển việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt TTL mặc định mới cho mọi key khi vừa ghi vào"
+            explanation: "Sai. Redis không áp đặt TTL mặc định cho mọi key thông qua maxmemory-policy; TTL được chỉ định theo từng lệnh ghi."
+          - id: "B"
+            answer: "Tạo một namespace riêng theo tenant ID của ứng dụng"
+            explanation: "Sai. Quy ước đặt tên key hoặc cô lập tenant do ứng dụng định nghĩa, không phải chức năng của maxmemory-policy."
+          - id: "C"
+            answer: "Quy định số kết nối TCP tối đa được phép mở đến Redis"
+            explanation: "Sai. Giới hạn số kết nối client đồng thời được cấu hình qua tham số maxclients, không phải maxmemory-policy."
+          - id: "D"
+            answer: "Chọn chiến lược loại khóa khi chạm giới hạn bộ nhớ"
+            explanation: "Đúng. Cấu hình maxmemory-policy quyết định cách Redis xử lý khi bộ nhớ chạm ngưỡng maxmemory, chẳng hạn allkeys-lru, volatile-lru, allkeys-lfu hoặc noeviction."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Lệnh Redis `SET key value NX PX ...` có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tạo key khi chưa có và kèm thời hạn tính bằng ms"
+            explanation: "Đúng. Kết hợp NX (Not eXists) và PX (milliseconds TTL) thực hiện kiểm tra và đặt khóa nguyên tử trong một lệnh, thường dùng cho khóa phân tán hoặc điều phối single-flight."
+          - id: "B"
+            answer: "Luôn ghi đè giá trị key và giữ nguyên mọi TTL đang có"
+            explanation: "Sai. Vì có cờ NX nên lệnh sẽ không ghi đè nếu key đã tồn tại, và giữ TTL cũ là cờ KEEPTTL."
+          - id: "C"
+            answer: "Chỉ cập nhật key đã tồn tại và bỏ toàn bộ thời hạn cũ"
+            explanation: "Sai. Cập nhật chỉ khi key đã tồn tại là cờ XX, trái ngược với cờ NX trong câu lệnh."
+          - id: "D"
+            answer: "Tăng giá trị số của key rồi tự thiết lập thời hạn mới"
+            explanation: "Sai. Lệnh tăng giá trị số nguyên là INCR/INCRBY; lệnh SET ở đây ghi trực tiếp giá trị chuỗi/nhị phân được truyền vào."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Điểm khác nhau đáng chú ý giữa cache Redis và Caffeine local là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Caffeine tự chia sẻ entry qua mạng giữa các JVM khác"
+            explanation: "Sai. Caffeine là thư viện in-memory local cache chạy trong từng tiến trình JVM, không có cơ chế đồng bộ qua mạng giữa các instance."
+          - id: "B"
+            answer: "Redis cho nhiều instance truy cập trạng thái cache chung"
+            explanation: "Đúng. Redis chạy như một dịch vụ cache phân tán tách rời nên nhiều instance ứng dụng cùng đọc/ghi một không gian cache dùng chung, đổi lại có thêm độ trễ mạng và chi phí serialize."
+          - id: "C"
+            answer: "Redis chỉ lưu được đối tượng trên heap của một JVM"
+            explanation: "Sai. Redis là tiến trình máy chủ độc lập viết bằng C quản lý bộ nhớ riêng bên ngoài JVM heap của các ứng dụng."
+          - id: "D"
+            answer: "Caffeine đảm bảo các instance luôn thấy cùng một phiên bản"
+            explanation: "Sai. Vì mỗi instance giữ bản sao Caffeine riêng trên heap của mình nên trạng thái cache có thể lệch nhau giữa các instance nếu không có cơ chế invalidation bổ sung."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Spring Cache và Đo lường hiệu quả vận hành"
+    questions:
+      - index: 0
+        question: "Trong Spring Cache, `@Cacheable` thường làm gì khi có cache hit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả kết quả cache mà không thực thi phần thân method"
+            explanation: "Đúng. Khi proxy của Spring Cache tìm thấy giá trị khớp với cache name và key trong CacheManager, nó trả về trực tiếp giá trị đó và bỏ qua việc chạy thân method."
+          - id: "B"
+            answer: "Luôn chạy method rồi chỉ ghi kết quả vào cache sau"
+            explanation: "Sai. Hành vi luôn thực thi thân method rồi cập nhật cache là đặc trưng của @CachePut, không phải @Cacheable."
+          - id: "C"
+            answer: "Xóa toàn bộ cache trước mỗi lần gọi method được gắn"
+            explanation: "Sai. Việc xóa entry khỏi cache là nhiệm vụ của @CacheEvict (với allEntries = true nếu xóa toàn bộ), không phải @Cacheable."
+          - id: "D"
+            answer: "Chỉ sinh key cache mà không lưu bất kỳ kết quả nào"
+            explanation: "Sai. Khi miss, @Cacheable thực thi method và lưu kết quả trả về vào cache để các lần gọi sau nhận được hit."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Spring Cache, `@CacheEvict` phù hợp với tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại key liên quan sau khi dữ liệu nguồn được thay đổi"
+            explanation: "Đúng. Annotation @CacheEvict thường gắn trên các method cập nhật hoặc xóa dữ liệu để loại bỏ entry cũ tương ứng khỏi cache, tránh phục vụ dữ liệu lỗi thời."
+          - id: "B"
+            answer: "Ghi kết quả method vào cache ở mọi lần gọi thành công"
+            explanation: "Sai. Luôn thực thi method và ghi kết quả mới vào cache là tác dụng của @CachePut."
+          - id: "C"
+            answer: "Lấy kết quả cache để bỏ qua thực thi method hiện tại"
+            explanation: "Sai. Đọc cache và bỏ qua thân method khi hit là vai trò của @Cacheable."
+          - id: "D"
+            answer: "Gia hạn tự động TTL cho toàn bộ key của một cache"
+            explanation: "Sai. Spring Cache abstraction không định nghĩa @CacheEvict để gia hạn TTL; nó dùng để xóa một key hoặc toàn bộ entry trong cache."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao lời gọi `this.cachedMethod()` có thể bỏ qua `@Cacheable`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Annotation cache chỉ hoạt động khi method là `static`"
+            explanation: "Sai. Proxy AOP động của Spring không chặn được lời gọi static; annotation cache cần áp dụng trên các method public của Spring bean."
+          - id: "B"
+            answer: "Spring Cache luôn bỏ qua mọi method trả về đối tượng"
+            explanation: "Sai. Spring Cache lưu được bình thường mọi đối tượng hợp lệ (kể cả qua serialization nếu dùng Redis); lý do bỏ qua ở đây đến từ cách gọi nội bộ."
+          - id: "C"
+            answer: "Caffeine bắt buộc phải được khởi tạo qua Redis client"
+            explanation: "Sai. Caffeine và Redis là hai provider độc lập nhau trong Spring Cache, hoàn toàn không phụ thuộc như vậy."
+          - id: "D"
+            answer: "Self-invocation không đi qua proxy quản lý cache advice"
+            explanation: "Đúng. Spring Cache hoạt động dựa trên Spring AOP proxy bọc quanh bean; khi một method gọi trực tiếp method khác qua `this`, lời gọi đi thẳng vào target object mà bỏ qua interceptor của proxy."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi đánh giá cache có thực sự hiệu quả, nên theo dõi nhóm chỉ số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hit ratio đơn lẻ vì đây là mục tiêu duy nhất cần xét"
+            explanation: "Sai. Hit ratio cao chưa chắc hệ thống đã nhanh hoặc khỏe nếu chi phí serialize/mạng tăng p95 độ trễ hoặc cache đang giữ nhiều dữ liệu không đúng."
+          - id: "B"
+            answer: "Dung lượng cache tối đa vì càng lớn càng chính xác"
+            explanation: "Sai. Cache quá lớn có thể gây áp lực bộ nhớ/GC hoặc giữ dữ liệu cũ lâu hơn mà không chứng minh được mức cải thiện độ trễ hay giảm tải DB."
+          - id: "C"
+            answer: "Số lượng key trong Redis mà bỏ qua tải của nguồn"
+            explanation: "Sai. Đếm số key không cho biết các key đó có được hit thực tế hay lưu lượng truy vấn xuống nguồn dữ liệu chính đã giảm hay chưa."
+          - id: "D"
+            answer: "Hit ratio, p95 độ trễ và lưu lượng về nguồn dữ liệu"
+            explanation: "Đúng. Đánh giá cache toàn diện cần nhìn đồng thời tỷ lệ hit/miss, độ trễ thực tế của request (như p95/p99) và mức giảm QPS/tải CPU về nguồn dữ liệu."
+        correctAnswerId: "D"

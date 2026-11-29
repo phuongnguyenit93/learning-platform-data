@@ -1,0 +1,742 @@
+quiz:
+  - groupID: 1
+    groupName: "Ánh xạ Document và Tham chiếu trong Spring Data MongoDB"
+    questions:
+      - index: 0
+        question: "Muốn ánh xạ entity `Order` tới MongoDB collection `orders`, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Indexed(name = \"orders\")` chọn collection của entity"
+            explanation: "Sai: `@Indexed` dùng để khai báo index trên field/property trong MongoDB, không dùng ở mức class để chỉ định tên collection."
+          - id: B
+            answer: "`@Document(collection = \"orders\")` chọn collection của entity"
+            explanation: "Đúng: `@Document(collection = \"orders\")` (tương đương `value`) đánh dấu lớp Java là domain object được lưu vào collection `orders` thay vì tên mặc định theo tên lớp."
+          - id: C
+            answer: "`@Field(name = \"orders\")` chọn collection của entity"
+            explanation: "Sai: `@Field` dùng để tùy chỉnh tên key hoặc kiểu lưu BSON cho từng field/property bên trong document, không đặt tên collection."
+          - id: D
+            answer: "`@TypeAlias(\"orders\")` chọn collection của entity"
+            explanation: "Sai: `@TypeAlias` tùy biến giá trị ghi vào trường `_class` để định danh kiểu Java khi lưu/đọc đa hình, không thay đổi tên collection."
+        correctAnswerId: B
+      - index: 1
+        question: "Với entity `Product`, `@Id` trên trường `id` gắn với field MongoDB nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trường định danh `id` được ánh xạ vào `createdAt`"
+            explanation: "Sai: `createdAt` thường dùng cho auditing thời điểm tạo (ví dụ kết hợp `@CreatedDate`), không phải tên field khóa chính mặc định của MongoDB."
+          - id: B
+            answer: "Trường định danh `id` được ánh xạ vào `_class`"
+            explanation: "Sai: `_class` là metadata mặc định mà `MappingMongoConverter` lưu tên lớp hoặc type alias để phục vụ ánh xạ kiểu, không lưu giá trị `@Id`."
+          - id: C
+            answer: "Trường định danh `id` được ánh xạ vào `version`"
+            explanation: "Sai: `version` (hoặc trường gắn `@Version`) phục vụ optimistic locking, không phải khóa chính định danh document."
+          - id: D
+            answer: "Trường định danh `id` được ánh xạ vào `_id`"
+            explanation: "Đúng: Spring Data MongoDB ánh xạ property gắn `@Id` (hoặc tên `id`) sang trường khóa chính `_id` bắt buộc của mỗi document MongoDB."
+        correctAnswerId: D
+      - index: 2
+        question: "Muốn Java property `displayName` được lưu bằng key `display_name`, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Field(\"display_name\")` trên property cần đổi tên"
+            explanation: "Đúng: `@Field(\"display_name\")` ánh xạ tên property Java `displayName` sang tên key `display_name` trong BSON document khi đọc/ghi."
+          - id: B
+            answer: "`@Indexed(\"display_name\")` trên property cần đổi tên"
+            explanation: "Sai: `@Indexed` dùng để tạo chỉ mục trên trường đó (thuộc tính `name` đặt tên index), không đổi tên key của property trong document."
+          - id: C
+            answer: "`@TypeAlias(\"display_name\")` trên property cần đổi tên"
+            explanation: "Sai: `@TypeAlias` áp dụng ở mức class để đổi giá trị trường `_class`, không áp dụng để đổi tên từng field trong document."
+          - id: D
+            answer: "`@Document(\"display_name\")` trên property cần đổi tên"
+            explanation: "Sai: `@Document` dùng ở mức class để chỉ định tên collection chứa entity, không dùng để đặt tên key cho property."
+        correctAnswerId: A
+      - index: 3
+        question: "Muốn một property không được lưu vào document MongoDB, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@PersistenceCreator` loại property khỏi mapping persistence"
+            explanation: "Sai: `@PersistenceCreator` đánh dấu constructor hoặc factory method để Spring Data khởi tạo entity khi đọc dữ liệu từ database, không bỏ qua field khi lưu."
+          - id: B
+            answer: "`@Transient` loại property khỏi mapping persistence"
+            explanation: "Đúng: `@Transient` (của `org.springframework.data.annotation.Transient`) báo cho `MongoMappingContext` bỏ qua property này khi ánh xạ xuống BSON document và khi đọc ngược lại."
+          - id: C
+            answer: "`@Version` loại property khỏi mapping persistence"
+            explanation: "Sai: `@Version` đánh dấu trường bộ đếm phiên bản để kiểm soát đồng thời lạc quan (optimistic locking) và trường này vẫn được lưu trong document."
+          - id: D
+            answer: "`@Indexed` loại property khỏi mapping persistence"
+            explanation: "Sai: `@Indexed` yêu cầu tạo index cho trường được lưu, không loại trừ property khỏi quá trình persistence."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu `Order.customer` dùng `@DBRef`, document cha thường lưu dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object khách hàng được nhúng đầy đủ vào document Order"
+            explanation: "Sai: Nếu không dùng tham chiếu mà để object lồng thông thường thì mới nhúng (embed) toàn bộ dữ liệu khách hàng vào `Order`."
+          - id: B
+            answer: "Snapshot toàn bộ collection Customer tại lúc tạo Order"
+            explanation: "Sai: `@DBRef` chỉ liên kết tới một hoặc danh sách document cụ thể được tham chiếu, không sao chép toàn bộ collection."
+          - id: C
+            answer: "DBRef trỏ đến customer trong collection tương ứng"
+            explanation: "Đúng: `@DBRef` lưu cấu trúc BSON DBRef (chứa `$ref` là tên collection và `$id` là khóa chính của customer) trong document `Order` thay vì nhúng dữ liệu customer."
+          - id: D
+            answer: "Pipeline `$lookup` được lưu trực tiếp trong document Order"
+            explanation: "Sai: `$lookup` là một stage trong aggregation pipeline lúc truy vấn để join dữ liệu, không phải cấu trúc dữ liệu được `@DBRef` lưu trong document."
+        correctAnswerId: C
+      - index: 5
+        question: "`@DocumentReference` khác `@DBRef` ở điểm nào khi lưu mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tham chiếu lưu ID đơn giản, thay vì cấu trúc BSON DBRef"
+            explanation: "Đúng: Mặc định `@DocumentReference` chỉ lưu giá trị định danh (`_id`) của document đích (có thể tùy biến qua `lookup`), gọn hơn cấu trúc BSON DBRef gồm `$ref` và `$id` của `@DBRef`."
+          - id: B
+            answer: "Tham chiếu được chuyển thành join table trong MongoDB"
+            explanation: "Sai: MongoDB là cơ sở dữ liệu hướng tài liệu và Spring Data MongoDB không sinh bảng trung gian (join table) kiểu quan hệ cho `@DocumentReference`."
+          - id: C
+            answer: "Tham chiếu được gắn vào field `_class` thay vì field riêng"
+            explanation: "Sai: Giá trị tham chiếu vẫn được lưu tại field tương ứng của property đó, còn `_class` chỉ lưu thông tin kiểu của entity."
+          - id: D
+            answer: "Tham chiếu nhúng nguyên document của entity vào parent"
+            explanation: "Sai: Cả `@DocumentReference` và `@DBRef` đều tạo liên kết sang document ở collection khác chứ không nhúng toàn bộ document đích vào parent."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Repository, MongoTemplate và Thiết kế Truy vấn"
+    questions:
+      - index: 0
+        question: "Khi truy vấn cần nhiều điều kiện do người dùng chọn lúc chạy, công cụ nào tiện dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MongoMappingContext` thay thế `Query` ở mỗi request"
+            explanation: "Sai: `MongoMappingContext` quản lý metadata ánh xạ giữa entity Java và MongoDB document, không phải API thực thi truy vấn động."
+          - id: B
+            answer: "`MongoRepository` chỉ gọi `saveAll` cho các điều kiện động"
+            explanation: "Sai: `saveAll` là thao tác lưu danh sách entity, không phải cơ chế xây dựng truy vấn lọc nhiều tiêu chí động."
+          - id: C
+            answer: "`MongoTransactionManager` kết hợp `Query` và `Criteria`"
+            explanation: "Sai: `MongoTransactionManager` chỉ quản lý ranh giới transaction của MongoDB, không phải thành phần trực tiếp thực thi `Query`/`Criteria`."
+          - id: D
+            answer: "`MongoTemplate` tạo `Query` và `Criteria` động cho nhiều tiêu chí"
+            explanation: "Đúng: `MongoTemplate` cho phép lắp ghép các `Criteria` tùy chọn tại runtime vào một `Query` rồi thực thi linh hoạt các truy vấn tìm kiếm đa điều kiện."
+        correctAnswerId: D
+      - index: 1
+        question: "Đối với CRUD theo entity và ID bằng repository, interface nào đặc trưng cho MongoDB?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MongoRepository<Product, String>` cho CRUD document"
+            explanation: "Đúng: `MongoRepository<T, ID>` là interface chuyên biệt của Spring Data MongoDB, kế thừa `ListCrudRepository`/`PagingAndSortingRepository` và bổ sung các hàm đặc thù như `insert`, Query by Example."
+          - id: B
+            answer: "`JpaRepository<Product, String>` cho CRUD document"
+            explanation: "Sai: `JpaRepository` thuộc Spring Data JPA dành cho cơ sở dữ liệu quan hệ (SQL/ORM), không dành cho MongoDB document."
+          - id: C
+            answer: "`ReactiveCrudRepository<Product, String>` cho JPA SQL"
+            explanation: "Sai: `ReactiveCrudRepository` dùng cho mô hình reactive chung (như Reactive MongoDB hoặc R2DBC), không dùng cho JPA SQL vốn hoạt động theo blocking JDBC."
+          - id: D
+            answer: "`MongoTransactionManager<Product>` cho CRUD document"
+            explanation: "Sai: `MongoTransactionManager` là `PlatformTransactionManager` điều phối transaction trong MongoDB, không phải interface repository hay kiểu generic theo entity."
+        correctAnswerId: A
+      - index: 2
+        question: "Method repository `findByStatusAndAmountGreaterThan(s, n)` lọc document thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Status khác s và amount lớn hơn n theo derived query"
+            explanation: "Sai: Từ khóa `Status` không kèm `Not`/`IsNot` nên mặc định so sánh bằng (`status == s`), không phải khác `s`."
+          - id: B
+            answer: "Status bằng s và amount nhỏ hơn n theo derived query"
+            explanation: "Sai: `GreaterThan` ánh xạ sang toán tử `$gt` (lớn hơn `n`), không phải nhỏ hơn (`LessThan`)."
+          - id: C
+            answer: "Status bằng s và amount lớn hơn n theo derived query"
+            explanation: "Đúng: Derived query parser tách `Status` (so sánh bằng `s`), kết nối `And`, và `AmountGreaterThan` (so sánh `amount > n` qua `$gt`)."
+          - id: D
+            answer: "Status bằng s hoặc amount lớn hơn n theo derived query"
+            explanation: "Sai: Từ khóa liên kết là `And` (cả hai điều kiện phải thỏa), không phải `Or`."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong `@Query` của MongoDB repository, cú pháp nào tham chiếu tham số đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `?0` trong JSON query để bind tham số đầu tiên"
+            explanation: "Đúng: `@Query` của Spring Data MongoDB sử dụng placeholder theo chỉ số bắt đầu từ 0 (`?0`, `?1`, ...) trong chuỗi JSON truy vấn để bind tham số của method."
+          - id: B
+            answer: "Đặt `%0` trong JSON query để bind tham số đầu tiên"
+            explanation: "Sai: `%0` không phải cú pháp bind tham số hợp lệ trong `@Query` của Spring Data MongoDB."
+          - id: C
+            answer: "Đặt `:0` trong JSON query để bind tham số đầu tiên"
+            explanation: "Sai: Dấu hai chấm `:` trong `@Query` của Spring Data MongoDB không dùng để bind tham số theo vị trí như `:0` (cú pháp `:name` dùng cho named parameter ở JPQL/SQL hoặc SpEL là `:#{#param}`)."
+          - id: D
+            answer: "Đặt `$0` trong JSON query để bind tham số đầu tiên"
+            explanation: "Sai: Tiền tố `$` trong MongoDB query dành cho các toán tử MongoDB (như `$gt`, `$in`) hoặc biến aggregation, không phải placeholder vị trí tham số của `@Query`."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi dùng `MongoTemplate`, cách biểu diễn điều kiện `status == \"PAID\"` nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Criteria.where(\"status\").is(\"PAID\")` cho điều kiện bằng"
+            explanation: "Đúng: Phương thức `.is(...)` trên `Criteria` biểu diễn điều kiện so sánh bằng với giá trị truyền vào cho trường `status`."
+          - id: B
+            answer: "`Criteria.where(\"status\").gt(\"PAID\")` cho điều kiện bằng"
+            explanation: "Sai: `.gt(...)` tạo điều kiện lớn hơn (`$gt`), không phải so sánh bằng."
+          - id: C
+            answer: "`Criteria.where(\"status\").exists(false)` cho điều kiện bằng"
+            explanation: "Sai: `.exists(false)` kiểm tra trường `status` không tồn tại trong document (`$exists: false`), không kiểm tra giá trị bằng `\"PAID\"`."
+          - id: D
+            answer: "`Criteria.where(\"status\").ne(\"PAID\")` cho điều kiện bằng"
+            explanation: "Sai: `.ne(...)` tạo điều kiện khác (`$ne`), trái ngược với phép so sánh bằng."
+        correctAnswerId: A
+      - index: 5
+        question: "Muốn lấy document thỏa ít nhất một trong hai tiêu chí, chọn tổ hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`new Criteria().norOperator(c1, c2)` nối điều kiện OR"
+            explanation: "Sai: `norOperator` ánh xạ sang `$nor`, chỉ chọn các document không thỏa cả `c1` lẫn `c2`."
+          - id: B
+            answer: "`Criteria.where(\"tag\").in(\"c1\", \"c2\")` lọc trên một field"
+            explanation: "Sai: `.in(...)` chỉ kiểm tra một field `tag` nằm trong tập giá trị cố định, không kết hợp hai đối tượng `Criteria` tùy ý `c1` và `c2`."
+          - id: C
+            answer: "`new Criteria().orOperator(c1, c2)` nối OR giữa hai điều kiện"
+            explanation: "Đúng: `orOperator(c1, c2)` ánh xạ sang toán tử `$or` của MongoDB, trả về các document thỏa ít nhất một trong hai tiêu chí."
+          - id: D
+            answer: "`new Criteria().andOperator(c1, c2)` nối điều kiện OR"
+            explanation: "Sai: `andOperator` ánh xạ sang `$and`, yêu cầu document phải thỏa đồng thời cả hai tiêu chí `c1` và `c2`."
+        correctAnswerId: C
+      - index: 6
+        question: "Muốn lọc theo field lồng `address.city` trong một document, biểu thức nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Criteria.where(\"address->city\").is(\"Hue\")` dùng dot path"
+            explanation: "Sai: MongoDB không dùng ký hiệu `->` để truy cập field của subdocument."
+          - id: B
+            answer: "`Criteria.where(\"address_city\").is(\"Hue\")` dùng dot path"
+            explanation: "Sai: `address_city` tìm một field phẳng tên là `address_city` ở cấp ngoài, không đi vào object lồng `address`."
+          - id: C
+            answer: "`Criteria.where(\"address/city\").is(\"Hue\")` dùng dot path"
+            explanation: "Sai: Dấu `/` không phải ký tự phân tách đường dẫn field trong MongoDB query hay `Criteria`."
+          - id: D
+            answer: "`Criteria.where(\"address.city\").is(\"Hue\")` dùng dot path"
+            explanation: "Đúng: MongoDB và Spring Data `Criteria` dùng dot notation (`\"address.city\"`) để truy vấn trực tiếp vào thuộc tính lồng bên trong subdocument hoặc mảng object."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Cập nhật, Bulk Operations, Optimistic Locking và Xóa Document"
+    questions:
+      - index: 0
+        question: "Muốn sửa field `status` ở document khớp đầu tiên, API `MongoTemplate` nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`updateMulti(query, update, Order.class)` sửa một bản ghi"
+            explanation: "Sai: `updateMulti` cập nhật toàn bộ các document khớp điều kiện `query`, không dừng lại ở document đầu tiên."
+          - id: B
+            answer: "`updateFirst(query, update, Order.class)` sửa một document"
+            explanation: "Đúng: `MongoTemplate.updateFirst(query, update, Order.class)` chỉ áp dụng thao tác `update` lên một document đầu tiên thỏa mãn `query`."
+          - id: C
+            answer: "`upsert(query, update, Order.class)` sửa một bản ghi"
+            explanation: "Sai: `upsert` cập nhật document khớp hoặc chèn mới một document nếu không có bản ghi nào khớp, không chuyên để chỉ định riêng việc sửa bản ghi đầu tiên đang tồn tại."
+          - id: D
+            answer: "`findAllAndRemove(query, Order.class)` sửa một bản ghi"
+            explanation: "Sai: `findAllAndRemove` dùng để xóa tất cả các document khớp điều kiện và trả về chúng, không phải thao tác cập nhật."
+        correctAnswerId: B
+      - index: 1
+        question: "Muốn sửa tất cả document khớp một `Query`, method nào trong `MongoTemplate` phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`findAndModify(query, update, Order.class)` sửa nhiều bản ghi"
+            explanation: "Sai: `findAndModify` chỉ sửa (hoặc xóa) tối đa một document khớp và trả về document đó."
+          - id: B
+            answer: "`findOne(query, Order.class)` sửa nhiều bản ghi"
+            explanation: "Sai: `findOne` chỉ là thao tác đọc một document duy nhất, không chỉnh sửa dữ liệu."
+          - id: C
+            answer: "`updateFirst(query, update, Order.class)` sửa nhiều bản ghi"
+            explanation: "Sai: `updateFirst` chỉ cập nhật duy nhất document đầu tiên khớp `Query`."
+          - id: D
+            answer: "`updateMulti(query, update, Order.class)` sửa nhiều document"
+            explanation: "Đúng: `MongoTemplate.updateMulti(query, update, Order.class)` thực thi cập nhật hàng loạt cho mọi document trong collection thỏa `query`."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi cần cập nhật document nếu có, hoặc thêm mới khi không có document khớp, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`upsert(query, update, Order.class)` để update hoặc insert"
+            explanation: "Đúng: `MongoTemplate.upsert(query, update, Order.class)` cập nhật document khớp nếu tìm thấy, hoặc tự động insert document mới kết hợp điều kiện `query` và `update` nếu chưa có."
+          - id: B
+            answer: "`findOne(query, Order.class)` xử lý update hoặc insert"
+            explanation: "Sai: `findOne` chỉ truy vấn đọc một document, không thực hiện cập nhật hay thêm mới."
+          - id: C
+            answer: "`updateFirst(query, update, Order.class)` xử lý update hoặc insert"
+            explanation: "Sai: `updateFirst` không chèn thêm document mới khi không tìm thấy bản ghi khớp `query`."
+          - id: D
+            answer: "`findAndRemove(query, Order.class)` xử lý update hoặc insert"
+            explanation: "Sai: `findAndRemove` tìm và xóa một document khớp khỏi collection, không có hành vi cập nhật hay chèn mới."
+        correctAnswerId: A
+      - index: 3
+        question: "`findAndModify` trả document phiên bản trước update theo mặc định; muốn lấy bản sau update cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`FindAndModifyOptions.options().upsert(false)` để nhận bản sau sửa"
+            explanation: "Sai: `upsert(false)` chỉ tắt chế độ tự chèn mới khi không khớp `query`, không thay đổi phiên bản document được trả về."
+          - id: B
+            answer: "`FindAndModifyOptions.options().returnNew(true)` để nhận bản sau sửa"
+            explanation: "Đúng: Thiết lập `FindAndModifyOptions.options().returnNew(true)` yêu cầu MongoDB trả về document sau khi đã áp dụng thay đổi thay vì bản gốc trước đó."
+          - id: C
+            answer: "`FindAndModifyOptions.options().upsert(true)` để nhận bản sau sửa"
+            explanation: "Sai: `upsert(true)` cho phép tạo mới nếu không có document khớp, nhưng vẫn giữ mặc định trả về bản trước update (`null` nếu mới insert) nếu không bật `returnNew(true)`."
+          - id: D
+            answer: "`FindAndModifyOptions.options().returnNew(false)` để nhận bản sau sửa"
+            explanation: "Sai: `returnNew(false)` là hành vi mặc định, trả về trạng thái document trước khi cập nhật."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi cần thực thi nhiều thao tác ghi có tính chất bulk, API nào của Spring Data MongoDB hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MongoTemplate.findAndModify(...)` cập nhật rồi trả kết quả"
+            explanation: "Sai: `findAndModify` thực hiện thao tác nguyên tử trên một document đơn lẻ, không gom nhiều lệnh ghi thành lô."
+          - id: B
+            answer: "`MongoTemplate.bulkOps(...)` gom các thao tác ghi"
+            explanation: "Đúng: `MongoTemplate.bulkOps(BulkMode, ...)` trả về `BulkOperations` cho phép gom nhiều lệnh `insert`, `updateOne`, `updateMulti`, `upsert`, `remove` để gửi theo batch."
+          - id: C
+            answer: "`MongoTemplate.updateFirst(...)` cập nhật một document khớp"
+            explanation: "Sai: `updateFirst` chỉ gửi một lệnh cập nhật đơn cho document đầu tiên khớp điều kiện."
+          - id: D
+            answer: "`MongoTemplate.indexOps(...)` quản lý index cho collection"
+            explanation: "Sai: `indexOps` trả về `IndexOperations` để tạo, liệt kê hoặc xóa index trên collection, không dùng để ghi dữ liệu hàng loạt."
+        correctAnswerId: B
+      - index: 5
+        question: "Trên MongoDB document có `@Version`, cập nhật entity đã cũ thường dẫn đến điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Optimistic locking tự merge field của hai bản cạnh tranh"
+            explanation: "Sai: Spring Data MongoDB không tự động trộn field giữa hai bản cập nhật xung đột; bản ghi cũ sẽ bị từ chối ghi đè."
+          - id: B
+            answer: "MongoDB tăng TTL của entity đang có version cũ"
+            explanation: "Sai: `@Version` là cơ chế kiểm soát xung đột ghi (optimistic locking), không liên quan đến TTL index hay thời gian hết hạn của document."
+          - id: C
+            answer: "MongoDB thay đổi ID document khi version không khớp"
+            explanation: "Sai: Khóa chính `_id` của document là bất biến và không bị đổi khi xảy ra sai lệch version."
+          - id: D
+            answer: "Optimistic locking phát hiện version mismatch khi lưu"
+            explanation: "Đúng: Khi lưu entity có `@Version`, Spring Data lọc theo cả `_id` và giá trị `version` cũ; nếu document đã bị luồng khác tăng version, lệnh ghi không khớp bản ghi nào và ném `OptimisticLockingFailureException`."
+        correctAnswerId: D
+      - index: 6
+        question: "Muốn xóa và lấy lại document đầu tiên khớp `Query`, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MongoTemplate.findAndRemove(query, Order.class)` xóa và trả"
+            explanation: "Đúng: `MongoTemplate.findAndRemove(query, Order.class)` thực hiện xóa nguyên tử document đầu tiên khớp `query` và trả về chính document đã xóa."
+          - id: B
+            answer: "`MongoTemplate.findOne(query, Order.class)` xóa và trả"
+            explanation: "Sai: `findOne` chỉ đọc document từ MongoDB mà không xóa nó khỏi collection."
+          - id: C
+            answer: "`MongoTemplate.findAndModify(query, update)` xóa và trả"
+            explanation: "Sai: Dạng `findAndModify(query, update)` mặc định chỉ cập nhật theo `update` chứ không xóa (muốn xóa phải truyền `FindAndModifyOptions` bật `remove(true)` và chỉ định kiểu trả về)."
+          - id: D
+            answer: "`MongoTemplate.findAll(query, Order.class)` xóa và trả"
+            explanation: "Sai: `findAll` chỉ truy vấn và trả về danh sách document khớp điều kiện, không thực hiện thao tác xóa."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Aggregation Pipeline"
+    questions:
+      - index: 0
+        question: "Để khai báo aggregation pipeline trực tiếp trên repository method, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Indexed` mô tả các stage xử lý của pipeline"
+            explanation: "Sai: `@Indexed` khai báo chỉ mục trên thuộc tính của entity, không định nghĩa aggregation pipeline."
+          - id: B
+            answer: "`@Document` mô tả các stage xử lý của pipeline"
+            explanation: "Sai: `@Document` gắn trên class entity để ánh xạ tới collection MongoDB, không dùng trên method repository."
+          - id: C
+            answer: "`@Query` mô tả các stage xử lý của pipeline"
+            explanation: "Sai: `@Query` khai báo truy vấn `find` (lọc/projection) chứ không chạy chuỗi các stage của aggregation pipeline."
+          - id: D
+            answer: "`@Aggregation` định nghĩa các stage của pipeline"
+            explanation: "Đúng: `@Aggregation(pipeline = { ... })` trên method repository cho phép khai báo trực tiếp mảng các stage MongoDB aggregation pipeline dưới dạng JSON."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong aggregation pipeline, stage `$match` được dùng chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết hợp collection khác thông qua khóa tham chiếu"
+            explanation: "Sai: Việc kết hợp dữ liệu từ collection khác trong cùng database do stage `$lookup` đảm nhiệm."
+          - id: B
+            answer: "Gom các document theo khóa để tính toán tổng hợp"
+            explanation: "Sai: Việc nhóm các document theo khóa và áp dụng accumulator (`$sum`, `$avg`, ...) do stage `$group` thực hiện."
+          - id: C
+            answer: "Lọc các document theo điều kiện trước khi tổng hợp"
+            explanation: "Đúng: `$match` lọc luồng document theo tiêu chí truy vấn (giúp giảm số lượng document đi qua các stage sau và tận dụng index nếu đặt đầu pipeline)."
+          - id: D
+            answer: "Trải phần tử mảng thành từng document đầu ra"
+            explanation: "Sai: Việc tách từng phần tử của một field mảng thành các document riêng biệt là chức năng của stage `$unwind`."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi cần tính tổng `amount` theo `region` trong aggregation, stage nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`$match` gom theo region và cộng amount qua `$sum`"
+            explanation: "Sai: `$match` chỉ lọc document thỏa điều kiện, không hỗ trợ gom nhóm hay tính toán hàm gộp như `$sum`."
+          - id: B
+            answer: "`$unwind` gom theo region và cộng amount qua `$sum`"
+            explanation: "Sai: `$unwind` chỉ tách các phần tử mảng thành nhiều document, không thực hiện nhóm theo `region` hay tính tổng."
+          - id: C
+            answer: "`$group` gom theo region và cộng amount qua `$sum`"
+            explanation: "Đúng: `$group` gom nhóm các document theo khóa `_id: \"$region\"` và sử dụng toán tử tích lũy `$sum: \"$amount\"` để tính tổng."
+          - id: D
+            answer: "`$sort` gom theo region và cộng amount qua `$sum`"
+            explanation: "Sai: `$sort` chỉ sắp xếp thứ tự các document trong pipeline theo trường chỉ định, không tính tổng hợp."
+        correctAnswerId: C
+      - index: 3
+        question: "Một document có mảng `items` và cần một output cho mỗi phần tử, stage nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`$unwind` tách từng phần tử mảng thành một document"
+            explanation: "Đúng: `$unwind` giải nén trường mảng `items`, tạo ra một document đầu ra cho mỗi phần tử trong mảng đó (giữ nguyên các trường khác của document gốc)."
+          - id: B
+            answer: "`$limit` tách từng phần tử mảng thành một document"
+            explanation: "Sai: `$limit` chỉ giới hạn số lượng tối đa document đi tiếp qua pipeline, không bung phần tử mảng."
+          - id: C
+            answer: "`$count` tách từng phần tử mảng thành một document"
+            explanation: "Sai: `$count` đếm tổng số document đi vào stage và xuất ra một document chứa kết quả đếm, không tách phần tử mảng."
+          - id: D
+            answer: "`$group` tách từng phần tử mảng thành một document"
+            explanation: "Sai: `$group` gộp nhiều document lại theo khóa phân nhóm, ngược với việc tách một document chứa mảng thành nhiều document."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn ghép dữ liệu từ collection `customers` khi tổng hợp `orders`, stage nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`$unwind` ghép thêm document từ collection khác"
+            explanation: "Sai: `$unwind` chỉ tách mảng có sẵn bên trong từng document, không đọc dữ liệu từ collection khác."
+          - id: B
+            answer: "`$lookup` ghép thêm document từ collection khác"
+            explanation: "Đúng: `$lookup` thực hiện phép nối (left outer join) từ collection hiện tại (`orders`) sang một collection khác (`customers`) dựa trên trường khóa cục bộ và khóa ngoại."
+          - id: C
+            answer: "`$project` ghép thêm document từ collection khác"
+            explanation: "Sai: `$project` chỉ chọn lọc, đổi tên hoặc tính toán lại các field trên chính document đang có trong luồng pipeline."
+          - id: D
+            answer: "`$skip` ghép thêm document từ collection khác"
+            explanation: "Sai: `$skip` chỉ bỏ qua một số lượng document đầu tiên trong pipeline để phân trang, không ghép dữ liệu từ collection khác."
+        correctAnswerId: B
+      - index: 5
+        question: "Để tính tổng doanh số từ các order `PAID` theo `region`, trình tự aggregation nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `$group` theo region rồi `$match` status PAID"
+            explanation: "Sai: Nếu `$group` theo `region` trước thì các order có `status` khác `PAID` đã bị cộng gộp vào tổng và trường `status` không còn ở mức từng order để `$match` lọc chính xác."
+          - id: B
+            answer: "Dùng `$limit` rồi `$group` mà bỏ điều kiện status"
+            explanation: "Sai: Bỏ qua bước lọc `PAID` sẽ tính nhầm cả đơn hàng chưa thanh toán hoặc đã hủy, đồng thời `$limit` trước khi lọc làm sai lệch tập dữ liệu."
+          - id: C
+            answer: "Áp `$match` PAID trước `$group` theo region để tính tổng"
+            explanation: "Đúng: Lọc các đơn `PAID` bằng `$match` trước giúp loại đúng tập bản ghi cần tính (và tận dụng index nếu có) rồi mới `$group` theo `region` và cộng `amount`."
+          - id: D
+            answer: "Dùng `$sort` rồi `$count` thay phép cộng amount"
+            explanation: "Sai: `$count` chỉ đếm số lượng document chứ không tính tổng giá trị `amount` theo từng `region`."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Index và Chẩn đoán hiệu năng truy vấn"
+    questions:
+      - index: 0
+        question: "Muốn database từ chối hai document có cùng email khi index đã được tạo, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Field(targetType = STRING)` trên property email"
+            explanation: "Sai: `targetType = FieldType.STRING` chỉ quy định kiểu dữ liệu BSON khi lưu xuống MongoDB, không áp đặt ràng buộc duy nhất."
+          - id: B
+            answer: "`@Indexed(unique = true)` áp dụng cho email"
+            explanation: "Đúng: `@Indexed(unique = true)` tạo unique index trên trường `email`, khiến MongoDB từ chối chèn hoặc cập nhật giá trị trùng lặp bằng `DuplicateKeyException`."
+          - id: C
+            answer: "`@Version` trên property email của entity"
+            explanation: "Sai: `@Version` quản lý số phiên bản cho optimistic locking trên cùng một document, không kiểm tra tính duy nhất của `email` giữa các document khác nhau."
+          - id: D
+            answer: "`@Indexed(sparse = true)` trên property email của entity"
+            explanation: "Sai: `sparse = true` chỉ bỏ qua không đưa các document thiếu field `email` vào index chứ không tự bật tính chất unique nếu thiếu `unique = true`."
+        correctAnswerId: B
+      - index: 1
+        question: "Một truy vấn lọc theo tenant và sort `createdAt` giảm dần; index kép nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Compound index `{ region: -1, currency: 1 }`"
+            explanation: "Sai: Index này đánh trên `region` và `currency`, không chứa các trường `tenantId` và `createdAt` mà truy vấn đang lọc và sắp xếp."
+          - id: B
+            answer: "Compound index `{ tenantId: 1, createdAt: -1 }`"
+            explanation: "Đúng: Theo quy tắc Equality-Sort-Range (ESR), đặt trường lọc bằng `tenantId` ở vị trí đầu và trường sắp xếp `createdAt: -1` ở vị trí tiếp theo giúp quét đúng phạm vi tenant đã sắp thứ tự giảm dần mà không cần sort trong bộ nhớ."
+          - id: C
+            answer: "Compound index `{ createdAt: 1, tenantId: -1 }`"
+            explanation: "Sai: Đặt `createdAt` đứng trước `tenantId` không nhóm các bản ghi cùng `tenantId` liên tiếp nhau, làm truy vấn lọc theo `tenantId` kém hiệu quả hơn."
+          - id: D
+            answer: "Compound index `{ total: 1, status: -1 }`"
+            explanation: "Sai: Index này không khớp với điều kiện lọc `tenantId` và thứ tự sắp xếp `createdAt` của truy vấn."
+        correctAnswerId: B
+      - index: 2
+        question: "TTL index áp dụng lên trường thời gian có bảo đảm xóa document chính xác tại lúc hết hạn không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; TTL monitor xóa bất đồng bộ sau khi hết hạn theo chu kỳ"
+            explanation: "Đúng: MongoDB chạy background thread TTL monitor theo chu kỳ (mặc định khoảng 60 giây một lần) nên document hết hạn có thể vẫn tồn tại một khoảng trễ trước khi bị xóa."
+          - id: B
+            answer: "Có; thao tác update đồng bộ xóa document đúng millisecond"
+            explanation: "Sai: MongoDB không gắn bộ đếm đồng bộ đến từng millisecond để xóa tức thì ngay khoảnh khắc hết hạn."
+          - id: C
+            answer: "Có; collection scan xóa record ngay trước khi mỗi query chạy"
+            explanation: "Sai: Lệnh đọc/truy vấn không kích hoạt collection scan để dọn dẹp document hết hạn; việc xóa do tiến trình nền của TTL thực hiện tách biệt."
+          - id: D
+            answer: "Không; TTL chỉ đổi trạng thái field mà giữ record nguyên"
+            explanation: "Sai: TTL index thực sự xóa document khỏi collection sau khi quá thời gian cấu hình, chỉ là thực hiện bất đồng bộ theo chu kỳ chứ không giữ document mãi."
+        correctAnswerId: A
+      - index: 3
+        question: "Với index `{tenantId: 1, createdAt: -1}`, truy vấn nào tận dụng tốt phần đầu index?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lọc status và sắp xếp currency tăng theo thời gian"
+            explanation: "Sai: Cả `status` và `currency` đều không nằm trong compound index `{tenantId: 1, createdAt: -1}` nên truy vấn sẽ rơi vào `COLLSCAN`."
+          - id: B
+            answer: "Lọc amount và sắp xếp tenantId giảm trong collection"
+            explanation: "Sai: Truy vấn lọc theo `amount` không nằm trong index, nên không thể dùng prefix `tenantId` để thu hẹp tập quét từ đầu."
+          - id: C
+            answer: "Lọc createdAt nhưng bỏ tenantId và sắp xếp theo amount"
+            explanation: "Sai: Bỏ qua trường tiền tố (prefix) `tenantId` khiến truy vấn không tận dụng được phần đầu của B-tree compound index `{tenantId: 1, createdAt: -1}`."
+          - id: D
+            answer: "Lọc tenantId bằng giá trị và sắp xếp createdAt giảm"
+            explanation: "Đúng: Điều kiện bằng trên trường dẫn đầu `tenantId` khớp phần prefix của index, đồng thời các khóa con đã được sắp sẵn theo `createdAt: -1` nên đáp ứng trực tiếp yêu cầu sort."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi chẩn đoán MongoDB query đang scan nhiều document, thông tin nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring Data mapping context trả về SQL execution plan"
+            explanation: "Sai: MongoDB không dùng SQL engine nên `MongoMappingContext` không sinh ra SQL execution plan."
+          - id: B
+            answer: "Query profiler chỉ cho biết số Java beans của repository"
+            explanation: "Sai: Số lượng Spring beans không phản ánh chiến lược thực thi truy vấn hay số document MongoDB đã quét."
+          - id: C
+            answer: "Query explain cho biết COLLSCAN/IXSCAN và số tài liệu xét"
+            explanation: "Đúng: Kế hoạch thực thi (`explain(\"executionStats\")`) cho thấy stage quét là `COLLSCAN` hay `IXSCAN`, chỉ số đã dùng, `totalDocsExamined` và `totalKeysExamined` để xác định nguyên nhân chậm."
+          - id: D
+            answer: "Aggregation result cho biết mức heap JVM trước khi query"
+            explanation: "Sai: Mức heap JVM phía ứng dụng không cho biết MongoDB server đã quét bao nhiêu document hay có dùng index không."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Multi-document Transaction"
+    questions:
+      - index: 0
+        question: "Muốn dùng MongoDB multi-document transaction trên production, cấu hình triển khai nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Standalone mongod không bật replica set và chỉ dùng journal"
+            explanation: "Sai: Standalone `mongod` không có oplog của replica set nên MongoDB không hỗ trợ multi-document transaction."
+          - id: B
+            answer: "MongoDB file-based test store không có replica set"
+            explanation: "Sai: Triển khai đơn lẻ không cấu hình replica set (hoặc store giả lập không hỗ trợ session/oplog) không chạy được multi-document transaction thực thụ."
+          - id: C
+            answer: "Replica set hoặc sharded cluster hỗ trợ transaction"
+            explanation: "Đúng: MongoDB yêu cầu triển khai dạng replica set (từ 4.0+) hoặc sharded cluster (từ 4.2+) để duy trì `ClientSession` và oplog phục vụ multi-document transaction."
+          - id: D
+            answer: "Collection capped không khai báo replica set trong môi trường"
+            explanation: "Sai: Không có replica set thì transaction không được hỗ trợ; hơn nữa thao tác trên capped collection cũng có nhiều giới hạn trong transaction."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong Spring Data MongoDB imperative, thành phần nào phối hợp transaction với Spring?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MongoConverter` liên kết transaction và Mongo session"
+            explanation: "Sai: `MongoConverter` đảm nhiệm chuyển đổi giữa Java object và BSON document, không quản lý vòng đời transaction."
+          - id: B
+            answer: "`MongoRepositoryFactory` liên kết transaction và Mongo session"
+            explanation: "Sai: `MongoRepositoryFactory` tạo proxy hiện thực các interface repository lúc khởi động, không điều phối `ClientSession` theo transaction."
+          - id: C
+            answer: "`MongoMappingContext` liên kết transaction và Mongo session"
+            explanation: "Sai: `MongoMappingContext` lưu trữ cấu trúc metadata của entity, không thực hiện commit hay abort transaction."
+          - id: D
+            answer: "`MongoTransactionManager` quản lý Mongo session theo transaction"
+            explanation: "Đúng: `MongoTransactionManager` triển khai `PlatformTransactionManager` để liên kết `ClientSession` với `@Transactional` hoặc `TransactionTemplate`, đảm nhận begin, commit và rollback."
+        correctAnswerId: D
+      - index: 2
+        question: "Một service cần ghi hai collection MongoDB cùng commit/rollback; điều kiện nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy trong Mongo transaction với session và manager đúng"
+            explanation: "Đúng: Khi gắn các thao tác trên hai collection vào cùng một MongoDB transaction (thông qua `MongoTransactionManager` / `ClientSession` trên replica set hoặc sharded cluster), cả hai sẽ cùng commit hoặc cùng rollback."
+          - id: B
+            answer: "Thêm index unique ở cả hai collection để thay transaction"
+            explanation: "Sai: Unique index chỉ ngăn dữ liệu trùng trong phạm vi từng collection chứ không đảm bảo tính nguyên tử (atomicity) khi ghi qua lại giữa hai collection."
+          - id: C
+            answer: "Chạy hai lệnh save độc lập không có transaction chung"
+            explanation: "Sai: Hai lệnh `save` độc lập tự động commit riêng lẻ; nếu lệnh thứ hai lỗi thì lệnh thứ nhất vẫn đã lưu xuống database."
+          - id: D
+            answer: "Chỉ dùng `ordered=true` trong BulkOperations cho cả hai"
+            explanation: "Sai: `BulkOperations` gắn với một collection/entity cụ thể và `ordered=true` chỉ dừng các thao tác còn lại trong batch khi gặp lỗi chứ không rollback các lệnh đã thực thi trước đó nếu không nằm trong transaction."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao không thể dựa vào Mongo transaction để rollback HTTP request đã gửi ra ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mongo transaction sao lưu HTTP request để tự hủy ở backend"
+            explanation: "Sai: MongoDB transaction chỉ quản lý thay đổi dữ liệu trong MongoDB server, không lưu trữ hay có khả năng thu hồi HTTP request gửi tới hệ thống ngoài."
+          - id: B
+            answer: "HTTP side effect không thuộc transaction của MongoDB"
+            explanation: "Đúng: Lời gọi HTTP ra service ngoài là side effect bên ngoài ranh giới `ClientSession` của MongoDB nên khi MongoDB rollback sẽ không thể hoàn tác tác động đã xảy ra ở hệ thống đích (cần pattern như Outbox hoặc Saga)."
+          - id: C
+            answer: "Mongo transaction giữ kết nối HTTP đến khi commit hoàn tất"
+            explanation: "Sai: HTTP request đã nhận response hoặc gửi đi không bị giữ bởi MongoDB transaction, và giao thức HTTP thông thường cũng không tham gia giao thức 2PC của MongoDB."
+          - id: D
+            answer: "Mongo transaction dùng broker để phối hợp rollback HTTP"
+            explanation: "Sai: MongoDB transaction không tích hợp message broker hay cơ chế bù trừ tự động cho lời gọi HTTP bên ngoài."
+        correctAnswerId: B
+  - groupID: 7
+    groupName: "Reactive Access và Kiểm thử"
+    questions:
+      - index: 0
+        question: "`ReactiveMongoTemplate.find(query, Order.class)` thường trả kiểu dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`List<Order>` được trả ngay khi chưa subscribe"
+            explanation: "Sai: Mô hình reactive là non-blocking và lazy, không trả trực tiếp `List<Order>` đồng bộ trước khi subscribe."
+          - id: B
+            answer: "`Page<Order>` được tự tạo từ MongoDB reactive driver"
+            explanation: "Sai: `Page<Order>` là kiểu phân trang đồng bộ của Spring Data Commons, không phải kiểu trả về chuẩn của `ReactiveMongoTemplate.find`."
+          - id: C
+            answer: "`Flux<Order>` biểu diễn nhiều document bất đồng bộ"
+            explanation: "Đúng: `ReactiveMongoTemplate.find(query, Order.class)` trả về `Flux<Order>` phát ra từng document bất đồng bộ (0..N phần tử) khi có subscriber đăng ký."
+          - id: D
+            answer: "`Mono<List<Order>>` là kết quả trực tiếp từ reactive find"
+            explanation: "Sai: `ReactiveMongoTemplate.find` stream từng phần tử qua `Flux<Order>` để hỗ trợ backpressure thay vì gom sẵn toàn bộ vào `Mono<List<Order>>`."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn định nghĩa CRUD repository reactive cho entity `Order`, interface nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`PagingAndSortingRepository<Order, String>` cho reactive CRUD"
+            explanation: "Sai: `PagingAndSortingRepository` là interface blocking/imperative truyền thống, không cung cấp các phương thức trả về `Mono`/`Flux`."
+          - id: B
+            answer: "`MongoRepository<Order, String>` cho reactive CRUD"
+            explanation: "Sai: `MongoRepository` hoạt động theo mô hình đồng bộ (blocking) trả về `Optional`, `List`, không dành cho reactive driver."
+          - id: C
+            answer: "`JpaRepository<Order, String>` cho reactive CRUD"
+            explanation: "Sai: `JpaRepository` dành cho JPA/JDBC blocking trên cơ sở dữ liệu quan hệ, hoàn toàn không dùng cho Reactive MongoDB."
+          - id: D
+            answer: "`ReactiveMongoRepository<Order, String>` hỗ trợ reactive CRUD"
+            explanation: "Đúng: `ReactiveMongoRepository<Order, String>` cung cấp đầy đủ các thao tác CRUD bất đồng bộ trả về `Mono` và `Flux` cùng các tiện ích đặc thù cho MongoDB reactive."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong pipeline WebFlux sử dụng reactive MongoDB, gọi `.block()` trên event loop có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân phối truy vấn sang boundedElastic dù không cấu hình"
+            explanation: "Sai: `.block()` chặn trực tiếp thread hiện tại đang gọi nó (event-loop thread), chứ không tự động chuyển tác vụ sang `Schedulers.boundedElastic()`."
+          - id: B
+            answer: "Tăng MongoDB transaction isolation lên SERIALIZABLE"
+            explanation: "Sai: `.block()` thuộc Project Reactor ở phía client JVM, không thay đổi mức cô lập transaction trên MongoDB server."
+          - id: C
+            answer: "Tự thêm index phục vụ truy vấn trước khi phát response"
+            explanation: "Sai: Gọi `.block()` không tạo hay sửa đổi bất kỳ index nào trong MongoDB."
+          - id: D
+            answer: "Giữ event-loop thread và gây nghẽn xử lý request khác"
+            explanation: "Đúng: WebFlux chạy trên số lượng nhỏ event-loop thread; gọi `.block()` làm thread bị treo chờ I/O, dẫn đến cạn thread phục vụ các request đồng thời hoặc bị Reactor BlockHound/non-blocking check ném lỗi."
+        correctAnswerId: D
+      - index: 3
+        question: "Với Spring Boot, `@DataMongoTest` thường tập trung kiểm thử nhóm thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JPA EntityManager, SQL migration và JDBC transactions"
+            explanation: "Sai: Các thành phần JPA/JDBC đó thuộc slice `@DataJpaTest` hoặc `@JdbcTest`, không phải `@DataMongoTest`."
+          - id: B
+            answer: "Test slice cho Mongo mapping, repository và template"
+            explanation: "Đúng: `@DataMongoTest` chỉ nạp các bean liên quan đến tầng MongoDB như `@Document` mapping, `MongoTemplate`/`ReactiveMongoTemplate` và các MongoDB repository."
+          - id: C
+            answer: "Spring Cloud Gateway filters và remote discovery client"
+            explanation: "Sai: `@DataMongoTest` là persistence test slice cho MongoDB, không khởi tạo cấu hình gateway hay service discovery."
+          - id: D
+            answer: "HTTP controllers, WebSocket handlers và security filter"
+            explanation: "Sai: Tầng web MVC/WebFlux và security không được quét mặc định bởi `@DataMongoTest` (đó là phạm vi của `@WebMvcTest` hoặc `@WebFluxTest`)."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao dùng Testcontainers MongoDB để kiểm tra truy vấn thay vì chỉ mock repository?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo schema SQL tương ứng từ document mapping trong test"
+            explanation: "Sai: MongoDB là NoSQL document store và Testcontainers MongoDB chạy container MongoDB thực, không sinh schema SQL."
+          - id: B
+            answer: "Điều chỉnh index cho production ngay từ lúc build"
+            explanation: "Sai: Container test chạy cô lập trong môi trường kiểm thử cục bộ/CI, không kết nối để sửa index trên database production."
+          - id: C
+            answer: "Chạy query/index trên MongoDB thực trong bài kiểm thử"
+            explanation: "Đúng: Mock repository chỉ xác nhận lời gọi hàm Java chứ không kiểm chứng cú pháp `@Query`/`Criteria`, aggregation pipeline, ràng buộc unique index hay hành vi ánh xạ BSON trên engine MongoDB thật."
+          - id: D
+            answer: "Cải thiện query khi deploy nhờ bỏ qua kiểm tra index"
+            explanation: "Sai: Testcontainers giúp phát hiện sớm lỗi truy vấn hoặc thiếu index khi kiểm thử chứ không bỏ qua kiểm tra index lúc deploy."
+        correctAnswerId: C

@@ -1,0 +1,916 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc offline, gói mô hình và quản lý cặp ngôn ngữ"
+    questions:
+      - index: 0
+        question: "Điểm cốt lõi khi Argos Translate chạy offline là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi đoạn gửi tới dịch vụ cloud công khai"
+            explanation: "Sai. Gửi văn bản ra dịch vụ cloud công khai là mô hình dịch trực tuyến, đi ngược lại cơ chế chạy cục bộ không cần mạng của Argos Translate."
+          - id: "B"
+            answer: "Suy luận dựa trên mô hình lưu cục bộ"
+            explanation: "Đúng. Argos Translate tải sẵn các gói mô hình dịch máy (dựa trên OpenNMT/CTranslate2) về máy và thực hiện suy luận hoàn toàn cục bộ không cần gọi API bên ngoài."
+          - id: "C"
+            answer: "Kết quả lấy từ cache web thời gian thực"
+            explanation: "Sai. Dịch offline không truy vấn cache web bên ngoài; mọi câu đầu vào mới đều được mô hình cục bộ suy luận trực tiếp."
+          - id: "D"
+            answer: "Bản dịch được tải qua trình duyệt"
+            explanation: "Sai. Argos Translate là thư viện Python và công cụ CLI chạy trong tiến trình hoặc dịch vụ nội bộ, không phụ thuộc trình duyệt web."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trước khi dịch cặp ngôn ngữ cụ thể, cần chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chứng thư TLS của gateway dịch thuật"
+            explanation: "Sai. Chạy Argos Translate cục bộ không bắt buộc kết nối qua TLS gateway dịch thuật bên ngoài."
+          - id: "B"
+            answer: "Danh sách DNS của máy dịch bên ngoài"
+            explanation: "Sai. Vì quá trình suy luận diễn ra offline trên máy cục bộ, ứng dụng không cần phân giải DNS tới máy chủ dịch bên ngoài."
+          - id: "C"
+            answer: "Mô hình hỗ trợ cặp ngôn ngữ đó"
+            explanation: "Đúng. Cần cài đặt gói mô hình `.argosmodel` tương ứng với cặp ngôn ngữ nguồn–đích (hoặc chuỗi mô hình qua ngôn ngữ trung gian) trước khi gọi dịch."
+          - id: "D"
+            answer: "Bộ khóa API từ một dịch vụ đám mây"
+            explanation: "Sai. Argos Translate là công cụ mã nguồn mở chạy cục bộ, không yêu cầu API key của nhà cung cấp cloud."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Gói mô hình Argos thường phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo tài khoản truy cập nhà cung cấp"
+            explanation: "Sai. Gói `.argosmodel` là dữ liệu mô hình ngoại tuyến chứ không chứa thông tin tài khoản hay xác thực nhà cung cấp."
+          - id: "B"
+            answer: "Cài dữ liệu dịch cho cặp ngôn ngữ"
+            explanation: "Đúng. Gói mô hình Argos chứa trọng số mạng nơ-ron, tokenizer/SentencePiece và metadata cho một cặp ngôn ngữ cụ thể (ví dụ `en -> vi`)."
+          - id: "C"
+            answer: "Thay phiên bản Java của ứng dụng"
+            explanation: "Sai. Gói mô hình chỉ phục vụ engine dịch thuật Python của Argos, không can thiệp vào runtime JVM của ứng dụng Java."
+          - id: "D"
+            answer: "Ghi bảng điều khiển quản trị từ xa"
+            explanation: "Sai. Gói mô hình không phải công cụ cấu hình hay giao diện quản trị từ xa."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Thư viện Python và gói mô hình dịch khác nhau ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thư viện chạy logic, gói chứa mô hình"
+            explanation: "Đúng. Package `argostranslate` cài qua pip cung cấp mã nguồn suy luận, quản lý gói và CLI/API, còn tệp `.argosmodel` cung cấp trọng số và từ điển cho từng cặp ngôn ngữ."
+          - id: "B"
+            answer: "Thư viện chỉ lưu văn bản đã dịch"
+            explanation: "Sai. Thư viện `argostranslate` thực thi logic nạp mô hình và dịch văn bản chứ không phải kho lưu trữ bản dịch."
+          - id: "C"
+            answer: "Gói mô hình là SDK Java thuần túy"
+            explanation: "Sai. Gói mô hình chứa dữ liệu trọng số và tokenizer dùng bởi backend CTranslate2/Python, không phải SDK Java."
+          - id: "D"
+            answer: "Thư viện tự bảo đảm mọi cặp ngôn ngữ"
+            explanation: "Sai. Khi mới cài thư viện `argostranslate`, chưa có mô hình ngôn ngữ nào đi kèm; người dùng phải cài thêm gói mô hình cho từng cặp cần dùng."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nếu chưa có mô hình nguồn–đích phù hợp, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra và cài gói dịch tương thích"
+            explanation: "Đúng. Cần kiểm tra danh sách gói đã cài (`get_installed_languages()` / `argospm list`) và cài gói `.argosmodel` phù hợp (trực tiếp hoặc cặp bắc cầu qua ngôn ngữ trung gian)."
+          - id: "B"
+            answer: "Tăng số lần chạy cùng một lệnh dịch"
+            explanation: "Sai. Chạy lặp lại khi chưa có mô hình chỉ lặp lại lỗi thiếu cặp ngôn ngữ mà không tạo ra bản dịch."
+          - id: "C"
+            answer: "Đổi mã hóa UTF-8 thành bảng mã khác"
+            explanation: "Sai. Bảng mã ký tự không thay thế được gói mô hình ngôn ngữ bị thiếu."
+          - id: "D"
+            answer: "Đảo thứ tự câu để tạo cặp ngôn ngữ"
+            explanation: "Sai. Đảo thứ tự câu không cung cấp trọng số mô hình cho cặp ngôn ngữ nguồn–đích còn thiếu."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi dùng dịch qua ngôn ngữ trung gian, rủi ro gì đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản dịch luôn có số từ bằng bản gốc"
+            explanation: "Sai. Ngôn ngữ khác nhau có cấu trúc ngữ pháp và số từ khác nhau, đặc biệt khi đi qua hai bước dịch."
+          - id: "B"
+            answer: "Từ chuyên ngành chắc chắn chính xác hơn"
+            explanation: "Sai. Dịch qua bước trung gian (pivot, ví dụ `fr -> en -> vi`) dễ làm biến dạng ngữ nghĩa chuyên ngành hơn là chính xác hơn."
+          - id: "C"
+            answer: "Tốc độ luôn nhanh hơn dịch trực tiếp"
+            explanation: "Sai. Dịch bắc cầu phải chạy suy luận qua hai mô hình liên tiếp nên thường chậm hơn dịch trực tiếp một chặng."
+          - id: "D"
+            answer: "Sai lệch ý nghĩa tích lũy qua các bước"
+            explanation: "Đúng. Mỗi lần dịch qua ngôn ngữ trung gian (pivot translation) đều có thể mất sắc thái hoặc hiểu sai ngữ cảnh, khiến sai số cộng dồn ở đầu ra cuối."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi thay mô hình Argos mới, cần kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phiên bản gói và độ lệch chất lượng"
+            explanation: "Đúng. Nâng cấp hoặc thay gói `.argosmodel` có thể làm thay đổi cách diễn đạt, thuật ngữ hoặc làm giảm chất lượng ở một số miền tài liệu; cần ghim phiên bản và đối chiếu trên tập mẫu."
+          - id: "B"
+            answer: "Cỡ font của giao diện terminal"
+            explanation: "Sai. Cỡ font terminal chỉ là thiết lập hiển thị của người dùng, không ảnh hưởng tới đầu ra của mô hình dịch."
+          - id: "C"
+            answer: "Tên thư mục của trình biên dịch"
+            explanation: "Sai. Đường dẫn trình biên dịch không quyết định chất lượng bản dịch của gói mô hình mới."
+          - id: "D"
+            answer: "Địa chỉ IP của máy soạn tài liệu"
+            explanation: "Sai. Địa chỉ IP máy soạn thảo không liên quan đến hành vi suy luận của mô hình dịch offline."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Vì sao nên ghi phiên bản mô hình vào log tác vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp truy vết khác biệt bản dịch"
+            explanation: "Đúng. Ghi lại phiên bản `argostranslate` và phiên bản từng gói mô hình giúp tái hiện và giải thích vì sao cùng một văn bản lại cho bản dịch khác nhau giữa các thời điểm."
+          - id: "B"
+            answer: "Tăng trực tiếp số ngôn ngữ hỗ trợ"
+            explanation: "Sai. Logging chỉ ghi nhận metadata vận hành chứ không cài thêm cặp ngôn ngữ mới."
+          - id: "C"
+            answer: "Dùng thay thế mã định danh người dùng"
+            explanation: "Sai. Phiên bản mô hình dùng chung cho nhiều người dùng nên không thể thay thế user ID."
+          - id: "D"
+            answer: "Giúp bỏ qua kiểm thử hồi quy văn bản"
+            explanation: "Sai. Ghi log hỗ trợ điều tra khi có sai khác, nhưng vẫn cần kiểm thử hồi quy khi nâng cấp mô hình."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Khi dịch hàng loạt offline, tài nguyên nào thường giới hạn tốc độ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số tab trình duyệt đang được mở"
+            explanation: "Sai. Trình duyệt không tham gia xử lý suy luận của tiến trình Argos chạy ngầm."
+          - id: "B"
+            answer: "CPU, bộ nhớ và mức độ song song"
+            explanation: "Đúng. Suy luận mạng nơ-ron (Seq2Seq/Transformer trên CTranslate2) tiêu tốn đáng kể CPU (hoặc GPU nếu cấu hình), RAM để giữ mô hình và phụ thuộc vào cách điều phối số luồng/tiến trình song song."
+          - id: "C"
+            answer: "Băng thông tới API dịch của nhà mạng"
+            explanation: "Sai. Chạy offline không gửi request dịch qua mạng tới API bên ngoài nên băng thông internet không phải nút thắt cổ chai."
+          - id: "D"
+            answer: "Số lần cấp lại access token cloud"
+            explanation: "Sai. Không có cơ chế xác thực hay cấp access token cloud khi chạy dịch cục bộ."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Lợi ích riêng tư của dịch offline là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần phân quyền truy cập tệp gốc"
+            explanation: "Sai. Dữ liệu nhạy cảm vẫn nằm trên máy chủ nội bộ nên vẫn phải kiểm soát phân quyền đọc/ghi tệp gốc chặt chẽ."
+          - id: "B"
+            answer: "Mọi bản dịch mặc nhiên đều được mã hóa"
+            explanation: "Sai. Argos Translate xuất ra văn bản thuần túy chứ không tự động mã hóa tệp đầu ra."
+          - id: "C"
+            answer: "Nội dung không bắt buộc gửi lên cloud"
+            explanation: "Đúng. Tài liệu nội bộ, dữ liệu khách hàng hay bí mật kinh doanh được xử lý hoàn toàn trong hạ tầng tại chỗ mà không rời khỏi ranh giới mạng tổ chức."
+          - id: "D"
+            answer: "Tự động xóa mọi dữ liệu khỏi máy"
+            explanation: "Sai. Ứng dụng vẫn cần chủ động quản lý vòng đời và xóa tệp tạm nếu không muốn lưu vết trên đĩa."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Python API, CLI và tích hợp Java qua tiến trình hoặc dịch vụ"
+    questions:
+      - index: 0
+        question: "Trong Python API, đơn vị đầu vào thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "File PDF đã được ký số từ trước"
+            explanation: "Sai. `argostranslate.translate.translate(...)` không nhận trực tiếp tệp PDF có chữ ký số; tài liệu cần được trích xuất văn bản trước."
+          - id: "B"
+            answer: "Cấu hình webhook của máy chủ"
+            explanation: "Sai. Python API của Argos thực thi đồng bộ trên chuỗi văn bản truyền vào chứ không nhận cấu hình webhook."
+          - id: "C"
+            answer: "Đối tượng kết nối JDBC đang mở"
+            explanation: "Sai. JDBC là chuẩn kết nối cơ sở dữ liệu của Java, không liên quan đến hàm dịch trong Python API."
+          - id: "D"
+            answer: "Chuỗi văn bản kèm cặp ngôn ngữ"
+            explanation: "Đúng. Hàm `argostranslate.translate.translate(q, from_code, to_code)` (hoặc `translation.translate(text)`) nhận chuỗi `str` cùng mã ngôn ngữ nguồn và đích."
+        correctAnswerId: "D"
+      - index: 1
+        question: "CLI của Argos phù hợp khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần tương tác Java object trực tiếp"
+            explanation: "Sai. CLI giao tiếp qua đối số dòng lệnh và luồng văn bản `stdin`/`stdout`, không truyền trực tiếp tham chiếu đối tượng JVM."
+          - id: "B"
+            answer: "Tự động hóa tác vụ trong script"
+            explanation: "Đúng. Lệnh `argos-translate --from ... --to ...` rất tiện để thử nghiệm nhanh, pipe dữ liệu trong shell script hoặc gọi theo lô không yêu cầu độ trễ cực thấp."
+          - id: "C"
+            answer: "Phải đồng bộ quyền từ Microsoft Graph"
+            explanation: "Sai. CLI của Argos chỉ dịch văn bản và quản lý gói mô hình, không tích hợp xác thực hay phân quyền Microsoft Graph."
+          - id: "D"
+            answer: "Muốn thay thế hệ thống quản lý file"
+            explanation: "Sai. Công cụ dòng lệnh dịch thuật không có chức năng quản lý hệ thống tệp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi truyền tiếng Việt qua tiến trình Python, cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa UTF-8 trên các luồng dữ liệu"
+            explanation: "Đúng. Cần ép cả phía Java (`StandardCharsets.UTF_8` khi ghi `OutputStream` và đọc `InputStream`) lẫn phía Python (`PYTHONIOENCODING=utf-8` / `-X utf8`) dùng UTF-8 để tránh lỗi `UnicodeEncodeError` hoặc vỡ dấu tiếng Việt trên Windows/locale khác."
+          - id: "B"
+            answer: "Chuyển nội dung thành dạng ASCII"
+            explanation: "Sai. Đổi tiếng Việt sang ASCII làm mất dấu thanh và dấu mũ, khiến mô hình dịch sai hoàn toàn ngữ nghĩa."
+          - id: "C"
+            answer: "Thay dấu tiếng Việt thành dấu gạch ngang"
+            explanation: "Sai. Thay dấu tiếng Việt bằng dấu gạch ngang phá hủy từ vựng tiếng Việt đầu vào."
+          - id: "D"
+            answer: "Dùng mã hóa hệ thống mà không kiểm tra"
+            explanation: "Sai. Bảng mã mặc định của hệ điều hành (như `cp1252` trên một số môi trường Windows) không biểu diễn được tiếng Việt có dấu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong Java ProcessBuilder, cách truyền tham số nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn nội dung văn bản vào tên chương trình"
+            explanation: "Sai. Tên chương trình phải là đường dẫn/executable cố định của Python hoặc `argos-translate`, không được ghép văn bản dịch vào đó."
+          - id: "B"
+            answer: "Ghép mọi tham số vào một lệnh shell"
+            explanation: "Sai. Ghép chuỗi rồi chạy qua `sh -c` hoặc `cmd /c` dễ bị Command Injection khi nội dung chứa ký tự đặc biệt của shell."
+          - id: "C"
+            answer: "Đọc lệnh từ dữ liệu người dùng tùy ý"
+            explanation: "Sai. Cho phép dữ liệu người dùng quyết định lệnh thực thi tạo ra lỗ hổng thực thi mã tùy ý nghiêm trọng."
+          - id: "D"
+            answer: "Đưa executable và tham số thành danh sách"
+            explanation: "Đúng. Truyền danh sách đối số tách biệt cho `new ProcessBuilder(List.of(...))` (và ưu tiên truyền văn bản dài qua `stdin` thay vì đối số dòng lệnh) tránh được diễn giải shell và lỗi quá độ dài command line."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi chạy CLI bằng Java, vì sao cần đọc stdout và stderr?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "stdout luôn giữ thông tin mật mô hình"
+            explanation: "Sai. `stdout` là nơi tiến trình dịch xuất kết quả bản dịch, không phải kênh chứa thông tin mật."
+          - id: "B"
+            answer: "stderr luôn chứa kết quả bản dịch chuẩn"
+            explanation: "Sai. `stderr` dùng để xuất cảnh báo, log chẩn đoán hoặc stack trace lỗi của Python, không phải bản dịch chuẩn."
+          - id: "C"
+            answer: "Hai luồng luôn chứa cùng một bản dịch"
+            explanation: "Sai. `stdout` và `stderr` là hai luồng tách biệt phục vụ kết quả đầu ra và thông báo lỗi."
+          - id: "D"
+            answer: "Tránh tắc luồng và tách kết quả với lỗi"
+            explanation: "Đúng. Nếu không đọc hết cả `stdout` và `stderr` (hoặc chuyển hướng hợp lý), bộ đệm pipe của hệ điều hành có thể bị đầy khiến tiến trình con treo chết, đồng thời tách luồng giúp không trộn lẫn thông báo lỗi vào văn bản dịch."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi tiến trình dịch chạy quá lâu, hệ thống nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ vô hạn để tránh mất câu đang dịch"
+            explanation: "Sai. Gọi `process.waitFor()` không timeout có thể làm kẹt thread phục vụ vĩnh viễn nếu tiến trình Python treo."
+          - id: "B"
+            answer: "Bỏ qua mã thoát rồi ghi kết quả"
+            explanation: "Sai. Tiến trình bị treo hoặc chưa hoàn tất không có đầu ra đáng tin cậy để ghi kết quả."
+          - id: "C"
+            answer: "Áp dụng timeout và dọn tiến trình"
+            explanation: "Đúng. Dùng `process.waitFor(timeout, unit)`; khi quá hạn cần gọi `destroy()` / `destroyForcibly()` và đóng các luồng I/O để tránh tiến trình zombie và rò rỉ tài nguyên."
+          - id: "D"
+            answer: "Tạo thêm tiến trình vô hạn để tăng tốc"
+            explanation: "Sai. Sinh thêm tiến trình không kiểm soát khi tiến trình cũ còn đang kẹt sẽ làm cạn RAM/CPU rất nhanh."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Mã thoát khác không của tiến trình dịch cho biết gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mô hình đã đạt chất lượng tối ưu"
+            explanation: "Sai. Exit code không đánh giá chất lượng dịch thuật."
+          - id: "B"
+            answer: "Nội dung đã được dịch thành công"
+            explanation: "Sai. Theo quy ước POSIX/Windows, mã thoát `0` mới biểu thị tiến trình kết thúc thành công."
+          - id: "C"
+            answer: "Dữ liệu đầu vào đã tự được sao lưu"
+            explanation: "Sai. Tiến trình CLI không tự sao lưu đầu vào khi trả exit code khác `0`."
+          - id: "D"
+            answer: "Tác vụ cần được xử lý như lỗi"
+            explanation: "Đúng. Exit code khác `0` cho thấy lệnh dịch thất bại (như thiếu gói mô hình, lỗi Python exception hoặc sai tham số); cần đọc `stderr`, ghi log và báo lỗi thay vì dùng kết quả cắt cụt."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi cần phục vụ nhiều request Java, kiến trúc nào đáng cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mở một trình duyệt mới cho mỗi câu"
+            explanation: "Sai. Mở trình duyệt không liên quan tới Argos Translate và cực kỳ chậm chạp."
+          - id: "B"
+            answer: "Dịch vụ Python cục bộ dùng chung mô hình"
+            explanation: "Đúng. Chạy một service Python nội bộ (như FastAPI/HTTP/gRPC trên localhost hoặc mạng nội bộ) nạp sẵn mô hình vào RAM một lần giúp tránh chi phí khởi động Python và load mô hình lặp đi lặp lại cho mỗi request Java."
+          - id: "C"
+            answer: "Cài lại gói ngôn ngữ ở mỗi request"
+            explanation: "Sai. Cài lại gói mô hình cho từng request vừa chậm vừa lãng phí băng thông/ổ đĩa."
+          - id: "D"
+            answer: "Tạo lại môi trường Python sau mỗi lần dịch"
+            explanation: "Sai. Dựng mới virtualenv sau mỗi request gây độ trễ khổng lồ và không cần thiết."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Ưu điểm khi tách dịch thuật thành service riêng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tránh phải kiểm thử định dạng dữ liệu"
+            explanation: "Sai. Dù tách service vẫn cần kiểm thử đầy đủ hợp đồng JSON/text và bảo toàn định dạng tài liệu."
+          - id: "B"
+            answer: "Loại bỏ mọi nhu cầu giám sát dịch vụ"
+            explanation: "Sai. Service tách riêng càng cần theo dõi health check, độ trễ, RAM và tỷ lệ lỗi."
+          - id: "C"
+            answer: "Cô lập runtime và vòng đời mô hình"
+            explanation: "Đúng. Tách riêng dịch vụ giúp runtime Python, thư viện ML/CTranslate2 và việc nâng cấp/tái khởi động mô hình độc lập với vòng đời ứng dụng Java, đồng thời dễ mở rộng tài nguyên riêng."
+          - id: "D"
+            answer: "Làm mọi câu dịch chính xác tuyệt đối"
+            explanation: "Sai. Kiến trúc triển khai không làm thay đổi độ chính xác ngôn ngữ của mô hình dịch."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Khi ứng dụng giao tiếp với dịch vụ dịch cục bộ, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hợp đồng request/response rõ ràng"
+            explanation: "Đúng. Cần định nghĩa schema rõ ràng (văn bản hoặc danh sách đoạn, `sourceLang`, `targetLang`, `modelVersion`, mã lỗi chuẩn, giới hạn kích thước và timeout) để Java và Python giao tiếp tin cậy."
+          - id: "B"
+            answer: "Chuyển trực tiếp đối tượng JVM sang Python"
+            explanation: "Sai. Tiến trình Python không đọc trực tiếp đối tượng trong heap của JVM; hai bên phải tuần tự hóa dữ liệu qua định dạng trung lập như JSON/UTF-8."
+          - id: "C"
+            answer: "Định dạng phụ thuộc màn hình terminal"
+            explanation: "Sai. Giao tiếp giữa hai dịch vụ không được phụ thuộc kích thước cửa sổ hay mã màu ANSI của terminal."
+          - id: "D"
+            answer: "Tệp tạm không có định danh tác vụ"
+            explanation: "Sai. Dùng tệp tạm không có correlation/task ID dễ gây ghi đè hoặc nhầm lẫn kết quả khi có nhiều yêu cầu đồng thời."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Dịch tài liệu TXT, Markdown, HTML và bảo toàn cấu trúc"
+    questions:
+      - index: 0
+        question: "Khi dịch văn bản dài, chia đoạn nên dựa trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia giữa các chuỗi ký tự Unicode"
+            explanation: "Sai. Cắt tùy tiện giữa chuỗi Unicode có thể chẻ đôi một từ hoặc thậm chí làm hỏng cặp surrogate/dấu ghép."
+          - id: "B"
+            answer: "Cắt mọi đoạn theo số byte cố định"
+            explanation: "Sai. Cắt theo số byte cố định dễ cắt ngang ký tự UTF-8 nhiều byte (như chữ tiếng Việt) và cắt ngang giữa câu."
+          - id: "C"
+            answer: "Bỏ dấu câu trước khi tách văn bản"
+            explanation: "Sai. Dấu câu giúp xác định ranh giới câu và ngữ điệu/ý nghĩa cho mô hình dịch; bỏ dấu câu sẽ làm chất lượng dịch giảm mạnh."
+          - id: "D"
+            answer: "Ranh giới câu và ngữ cảnh liên quan"
+            explanation: "Đúng. Chia nhỏ theo đoạn văn hoặc ranh giới câu hoàn chỉnh (nhờ sentence splitter) giữ nguyên ý nghĩa cho mô hình xử lý ổn định và vừa bộ nhớ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao không nên tách văn bản ở giữa một câu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm tăng băng thông gọi cloud bắt buộc"
+            explanation: "Sai. Argos chạy offline nên không có yếu tố băng thông cloud."
+          - id: "B"
+            answer: "Tệp gốc sẽ đổi sang bảng mã nhị phân"
+            explanation: "Sai. Tách câu không làm thay đổi bảng mã của tệp gốc."
+          - id: "C"
+            answer: "Có thể mất ngữ cảnh cho mô hình"
+            explanation: "Đúng. Mô hình dịch máy dựa vào ngữ cảnh cả câu để chọn nghĩa từ và sắp xếp trật tự ngữ pháp (chủ–vị–tân); cắt nửa câu làm câu bị cụt nghĩa và dịch sai cấu trúc."
+          - id: "D"
+            answer: "Python sẽ tự xóa toàn bộ câu còn lại"
+            explanation: "Sai. Python vẫn dịch từng mảnh được truyền vào, nhưng kết quả ghép lại sẽ thiếu mạch lạc hoặc sai ngữ pháp."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với placeholder như {customerId}, nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên token theo từ vựng đích"
+            explanation: "Sai. Nếu `{customerId}` bị dịch thành `{maKhachHang}`, hệ thống template/thông báo khi render sẽ không nhận ra biến và lỗi hoặc in thô tên biến."
+          - id: "B"
+            answer: "Bảo vệ và khôi phục token nguyên vẹn"
+            explanation: "Đúng. Cần nhận diện và thay thế tạm thời placeholder bằng mã đánh dấu an toàn trước khi dịch (hoặc kiểm tra hậu xử lý) rồi khôi phục nguyên vẹn `{customerId}` sau khi dịch xong."
+          - id: "C"
+            answer: "Dịch từng ký tự trong token định danh"
+            explanation: "Sai. Dịch ký tự bên trong token sẽ phá hỏng tên biến kỹ thuật."
+          - id: "D"
+            answer: "Xóa token rồi sinh lại từ bản dịch"
+            explanation: "Sai. Xóa hẳn token làm mất thông tin vị trí chính xác của biến trong câu đã dịch."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi dịch Markdown, phần nào thường cần giữ nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nội dung trong fenced code block"
+            explanation: "Đúng. Các khối mã ` ```...``` ` chứa cú pháp ngôn ngữ lập trình, lệnh CLI hoặc cấu hình không được dịch sang ngôn ngữ tự nhiên để tránh làm hỏng mã ví dụ."
+          - id: "B"
+            answer: "Mọi đoạn văn tự do cần dịch"
+            explanation: "Sai. Các đoạn văn mô tả chính là nội dung tài liệu cần được dịch sang ngôn ngữ đích."
+          - id: "C"
+            answer: "Mọi tiêu đề ngay cả phần chữ hiển thị"
+            explanation: "Sai. Phần văn bản tiêu đề sau dấu `#` cần được dịch (chỉ giữ nguyên cú pháp `#` của Markdown)."
+          - id: "D"
+            answer: "Chú thích ảnh viết bằng văn bản"
+            explanation: "Sai. Chú thích ảnh (alt text) dành cho người đọc nên thường cần dịch sang ngôn ngữ đích."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với inline code trong Markdown, cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ backtick trước khi trả về tài liệu"
+            explanation: "Sai. Xóa dấu backtick làm mất định dạng inline code trong tài liệu Markdown đầu ra."
+          - id: "B"
+            answer: "Dịch tên hàm theo ngôn ngữ tự nhiên"
+            explanation: "Sai. Tên hàm hoặc tên API trong mã nguồn không dịch được sang ngôn ngữ tự nhiên vì người đọc cần đối chiếu đúng định danh thực tế."
+          - id: "C"
+            answer: "Đổi biến trong code thành từ đã dịch"
+            explanation: "Sai. Đổi tên biến bên trong inline code làm tài liệu sai lệch so với mã nguồn thật."
+          - id: "D"
+            answer: "Giữ mã và cấu trúc dấu backtick"
+            explanation: "Đúng. Cần parse AST Markdown (hoặc tách token) để bảo vệ nguyên vẹn đoạn nằm giữa cặp dấu `` `...` `` trong khi vẫn dịch phần văn bản tự nhiên xung quanh."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi dịch liên kết Markdown, cần phân biệt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự ảnh và thời gian tạo file"
+            explanation: "Sai. Thứ tự ảnh hay timestamp tệp không phải thành phần cú pháp của một liên kết Markdown `[text](url)`."
+          - id: "B"
+            answer: "Đường dẫn và mức độ phân quyền file"
+            explanation: "Sai. Quyền hệ thống tệp không nằm trong cú pháp liên kết Markdown."
+          - id: "C"
+            answer: "Nhãn hiển thị và địa chỉ URL đích"
+            explanation: "Đúng. Trong `[nhãn hiển thị](url)`, phần nhãn hiển thị cần được dịch cho người đọc, còn địa chỉ URL đích (hoặc anchor/path) phải giữ nguyên để không tạo liên kết hỏng."
+          - id: "D"
+            answer: "Mã màu và chiều rộng trang xuất"
+            explanation: "Sai. Cú pháp liên kết Markdown không chứa thuộc tính mã màu hay chiều rộng trang."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Để giữ HTML hợp lệ sau dịch, cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa toàn bộ tag rồi lưu thành HTML"
+            explanation: "Sai. Xóa hết thẻ HTML làm mất hoàn toàn bố cục, liên kết và ngữ nghĩa đánh dấu của tài liệu."
+          - id: "B"
+            answer: "Duyệt DOM và chỉ dịch text node"
+            explanation: "Đúng. Dùng HTML parser (như Jsoup ở Java hoặc BeautifulSoup/lxml ở Python) dựng cây DOM, chỉ dịch các text node (loại trừ `<script>`, `<style>`, `<code>`, `<pre>`) và thuộc tính hiển thị cần thiết để giữ cấu trúc HTML nguyên vẹn."
+          - id: "C"
+            answer: "Thay trực tiếp mọi chuỗi giữa ký tự <"
+            explanation: "Sai. Nội dung giữa `<` và `>` chính là tên thẻ và thuộc tính HTML; thay trực tiếp sẽ phá hỏng các thẻ đánh dấu."
+          - id: "D"
+            answer: "Dịch đồng thời tên tag và thuộc tính"
+            explanation: "Sai. Dịch tên thẻ (ví dụ `<table>` thành `<bảng>`) khiến trình duyệt không còn hiểu được tài liệu HTML."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi xử lý HTML, thuộc tính nào có thể cần bản địa hóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "id CSS phải trùng từ ngữ sau dịch"
+            explanation: "Sai. Thuộc tính `id` là định danh kỹ thuật gắn với CSS/JavaScript và anchor link; dịch `id` sẽ làm gãy selector và logic trang."
+          - id: "B"
+            answer: "src của mọi ảnh cần dịch theo từ vựng"
+            explanation: "Sai. `src` là đường dẫn tài nguyên ảnh; dịch `src` làm ảnh bị lỗi không tải được (404)."
+          - id: "C"
+            answer: "alt hoặc title tùy ngữ cảnh hiển thị"
+            explanation: "Đúng. Các thuộc tính chứa văn bản hiển thị cho người dùng hoặc trình đọc màn hình như `alt`, `title`, `placeholder`, `aria-label` cần được chọn lọc để dịch."
+          - id: "D"
+            answer: "href của mọi link là văn bản cần dịch"
+            explanation: "Sai. `href` là URL đích, không phải văn bản hiển thị; dịch `href` sẽ làm hỏng liên kết."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Vì sao regex đơn giản dễ gây lỗi khi dịch HTML?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu trúc lồng nhau cần parser phù hợp"
+            explanation: "Đúng. HTML là ngữ pháp phi ngữ cảnh có thẻ lồng nhau, comment, CDATA, thuộc tính chứa dấu `>` và thẻ tự đóng; regex đơn giản rất dễ cắt nhầm thẻ hoặc làm rò rỉ markup vào bản dịch."
+          - id: "B"
+            answer: "HTML luôn lưu mọi chữ dạng ảnh bitmap"
+            explanation: "Sai. HTML lưu nội dung dưới dạng văn bản đánh dấu chứ không phải ảnh bitmap."
+          - id: "C"
+            answer: "Regex bắt buộc dùng kết nối internet"
+            explanation: "Sai. Biểu thức chính quy chạy cục bộ trong bộ nhớ và không cần kết nối mạng."
+          - id: "D"
+            answer: "Parser không đọc được chữ Unicode"
+            explanation: "Sai. Các HTML parser hiện đại hỗ trợ đầy đủ Unicode/UTF-8."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Với tệp TXT, đâu là yêu cầu bảo toàn quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc chuyển văn bản thành bảng HTML"
+            explanation: "Sai. Dịch tệp `.txt` phải giữ đầu ra là văn bản thuần túy, không tự ý bọc thành HTML."
+          - id: "B"
+            answer: "Thay toàn bộ dòng trắng bằng dấu chấm"
+            explanation: "Sai. Dòng trắng trong `.txt` dùng để phân tách đoạn văn; thay bằng dấu chấm làm hỏng bố cục tài liệu."
+          - id: "C"
+            answer: "Ghép tất cả dòng thành một câu dài"
+            explanation: "Sai. Gộp hết các dòng làm mất cấu trúc đoạn, danh sách và tiêu đề của tệp TXT gốc."
+          - id: "D"
+            answer: "Ngắt dòng và mã hóa đầu vào/đầu ra"
+            explanation: "Đúng. Cần bảo toàn ranh giới đoạn/ngắt dòng (`LF`/`CRLF` theo yêu cầu) và đọc/ghi đúng bảng mã UTF-8 để không mất định dạng bố cục và dấu ký tự."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi tái ghép đoạn dịch, cần kiểm tra điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu checksum của binary Python"
+            explanation: "Sai. Checksum của trình thông dịch Python không liên quan đến việc nối chuỗi các đoạn văn bản đã dịch."
+          - id: "B"
+            answer: "Độ sáng màn hình của người dùng"
+            explanation: "Sai. Độ sáng màn hình là thông số phần cứng hiển thị, không ảnh hưởng tới văn bản đầu ra."
+          - id: "C"
+            answer: "Khoảng trắng và dấu câu giữa các đoạn"
+            explanation: "Đúng. Khi ghép các câu/node lại thành đoạn văn hoặc tài liệu Markdown/HTML, cần giữ đúng khoảng trắng ngăn cách trước/sau thẻ inline và dấu câu để không bị dính chữ hoặc dư khoảng trắng."
+          - id: "D"
+            answer: "Số lượng tên file trong thư mục"
+            explanation: "Sai. Số lượng file trong thư mục không quyết định chất lượng ghép nối các đoạn văn bản."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Khi gặp HTML entity, quy trình nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parse và escape phù hợp khi render lại"
+            explanation: "Đúng. HTML parser giải mã entity (như `&amp;`, `&lt;`) thành văn bản thật để mô hình dịch đúng nghĩa, sau đó serializer tự escape lại thành entity hợp lệ khi xuất HTML để không vỡ DOM hay gây XSS."
+          - id: "B"
+            answer: "Thay mọi entity bằng ký tự khoảng trắng"
+            explanation: "Sai. Xóa hoặc thay entity bằng dấu cách làm mất các ký tự đặc biệt quan trọng như `&`, `<`, `>`, dấu nháy hay ký hiệu bản quyền."
+          - id: "C"
+            answer: "Giữ entity trong text node như tag"
+            explanation: "Sai. Để nguyên chuỗi mã entity thô như `&nbsp;` hay `&aacute;` đưa vào mô hình dịch máy thường khiến mô hình dịch hỏng hoặc tách sai từ."
+          - id: "D"
+            answer: "Dịch trực tiếp cú pháp entity thành từ"
+            explanation: "Sai. Dịch nguyên chuỗi mã `&amp;` có thể làm mô hình hiểu sai ngữ cảnh và làm mất ký tự `&` hợp lệ khi hiển thị."
+        correctAnswerId: "A"
+      - index: 12
+        question: "Khi Markdown có metadata đầu tệp, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ metadata bất kể yêu cầu đầu ra"
+            explanation: "Sai. Xóa frontmatter (YAML/TOML) sẽ làm mất `slug`, `date`, `tags` hoặc cấu hình dựng trang tĩnh."
+          - id: "B"
+            answer: "Dịch cả khóa cấu hình như đoạn văn"
+            explanation: "Sai. Nếu dịch tên khóa như `title:` thành `tiêu đề:`, trình phân tích frontmatter sẽ không còn nhận diện được trường cấu hình."
+          - id: "C"
+            answer: "Tách metadata khỏi phần nội dung dịch"
+            explanation: "Đúng. Cần tách khối frontmatter đầu tệp (`--- ... ---`) riêng ra, giữ nguyên các khóa và giá trị kỹ thuật (`date`, `id`, `slug`), và chỉ dịch có chọn lọc các trường văn bản như `title` hay `description` nếu cần."
+          - id: "D"
+            answer: "Đổi mọi giá trị metadata thành số"
+            explanation: "Sai. Chuyển giá trị văn bản/ngày/tag trong metadata thành số làm sai hoàn toàn dữ liệu cấu hình."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Kiểm soát chất lượng, thuật ngữ và hiệu năng xử lý"
+    questions:
+      - index: 0
+        question: "Để giữ thuật ngữ chuyên ngành nhất quán, nên áp dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Glossary hoặc quy tắc hậu xử lý có kiểm thử"
+            explanation: "Đúng. Dùng từ điển thuật ngữ (glossary/placeholder bảo vệ trước dịch hoặc quy tắc thay thế chuẩn hóa sau dịch) kèm bộ test kiểm tra giúp các thuật ngữ kỹ thuật quan trọng không bị dịch tùy hứng."
+          - id: "B"
+            answer: "Xóa mọi thuật ngữ không có bản dịch"
+            explanation: "Sai. Xóa thuật ngữ làm câu văn thiếu thông tin cốt lõi và sai nghĩa kỹ thuật."
+          - id: "C"
+            answer: "Trộn tùy ý nhiều mô hình khác phiên bản"
+            explanation: "Sai. Trộn ngẫu nhiên nhiều phiên bản mô hình chỉ làm cách dùng từ càng thiếu nhất quán hơn."
+          - id: "D"
+            answer: "Dùng một câu dịch thay cho mọi đầu vào"
+            explanation: "Sai. Thay mọi đầu vào bằng một câu cố định hoàn toàn vô nghĩa về mặt dịch thuật."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với tên riêng và thương hiệu, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy tắc giữ tên hay phiên âm nhất quán"
+            explanation: "Đúng. Cần thiết lập danh sách bảo vệ tên sản phẩm, công ty, tên API hoặc quy ước phiên âm thống nhất để tránh tình trạng mô hình lúc giữ nguyên, lúc dịch nghĩa đen tên riêng."
+          - id: "B"
+            answer: "Xóa tên riêng khỏi mọi tài liệu"
+            explanation: "Sai. Xóa tên riêng làm người đọc không biết tài liệu đang nói tới sản phẩm, dịch vụ hay chủ thể nào."
+          - id: "C"
+            answer: "Đổi tên thương hiệu theo ngôn ngữ đích"
+            explanation: "Sai. Tự ý dịch nghĩa tên thương hiệu (ví dụ dịch tên sản phẩm sang từ thông thường) gây nhầm lẫn và sai quy chuẩn thương hiệu."
+          - id: "D"
+            answer: "Bắt buộc dịch tên riêng thành từ phổ thông"
+            explanation: "Sai. Tên riêng thường phải giữ nguyên văn chứ không dịch thành danh từ chung."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để đánh giá bản dịch kỹ thuật, cách nào đáng tin hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào thời gian chạy mô hình"
+            explanation: "Sai. Thời gian suy luận nhanh hay chậm không phản ánh độ chính xác ngữ nghĩa của bản dịch."
+          - id: "B"
+            answer: "Người đọc soát ngữ nghĩa và thuật ngữ"
+            explanation: "Đúng. Đánh giá của người hiểu chuyên môn (human review đối chiếu bản gốc về độ chính xác ngữ nghĩa, thuật ngữ và ngữ cảnh) là thước đo tin cậy nhất cho tài liệu kỹ thuật."
+          - id: "C"
+            answer: "Đếm số dấu câu còn nguyên"
+            explanation: "Sai. Đủ dấu câu chỉ là kiểm tra hình thức sơ bộ, một câu sai hoàn toàn về nghĩa vẫn có thể giữ đủ dấu câu."
+          - id: "D"
+            answer: "So độ dài hai câu đầu và cuối"
+            explanation: "Sai. Độ dài câu giữa các ngôn ngữ khác nhau vốn không đồng nhất và không đánh giá được chất lượng dịch."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao một chỉ số dịch máy không đủ đánh giá chất lượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian xử lý quyết định độ đúng"
+            explanation: "Sai. Tốc độ xử lý không phải thước đo độ chính xác ngôn ngữ."
+          - id: "B"
+            answer: "Mọi chỉ số đều đo số byte chính xác"
+            explanation: "Sai. Các chỉ số dịch máy như BLEU, chrF hay TER đo độ khớp n-gram/ký tự với bản dịch tham chiếu chứ không đo số byte."
+          - id: "C"
+            answer: "Bản dịch dài hơn chắc chắn tốt hơn"
+            explanation: "Sai. Bản dịch dài dòng hoặc lặp từ thường kém chất lượng hơn bản dịch ngắn gọn, sát nghĩa."
+          - id: "D"
+            answer: "Nó có thể bỏ sót sai ngữ nghĩa chuyên ngành"
+            explanation: "Đúng. Các chỉ số tự động (như BLEU) chủ yếu so khớp từ vựng bề mặt với một số bản tham chiếu, nên có thể bỏ qua lỗi đảo ngược phủ định, sai thuật ngữ hoặc sai nghĩa chuyên ngành nghiêm trọng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi test bảo toàn định dạng tài liệu, cần assert gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi từ trong bản dịch dài bằng bản gốc"
+            explanation: "Sai. Độ dài từ trong ngôn ngữ đích (như tiếng Việt so với tiếng Anh) không bao giờ bằng nhau từng từ."
+          - id: "B"
+            answer: "Số ký tự mọi đoạn phải bằng nhau"
+            explanation: "Sai. Độ dài ký tự thay đổi tự nhiên khi chuyển đổi ngôn ngữ; ép bằng nhau là kiểm tra sai."
+          - id: "C"
+            answer: "Toàn bộ dấu câu được loại bỏ"
+            explanation: "Sai. Dấu câu giúp câu văn rõ nghĩa và cần được giữ lại phù hợp chứ không phải loại bỏ."
+          - id: "D"
+            answer: "Cấu trúc và placeholder còn nguyên"
+            explanation: "Đúng. Bộ kiểm thử tự động cần xác nhận số lượng và tên các placeholder (`{id}`, `%s`), khối code Markdown, liên kết URL và tính hợp lệ của cây DOM HTML được bảo toàn sau khi dịch."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với số liệu và mã sản phẩm, kiểm tra nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn đổi mọi dấu chấm sang dấu phẩy"
+            explanation: "Sai. Đổi tùy tiện dấu chấm trong mã phiên bản (`v2.1.0`), số hiệu hoặc giá trị định danh sẽ làm sai lệch dữ liệu."
+          - id: "B"
+            answer: "Không thay đổi giá trị định danh cần giữ"
+            explanation: "Đúng. Cần kiểm tra đối chiếu các con số, đơn vị, mã SKU/mã sản phẩm trong bản dịch so với bản gốc để bảo đảm mô hình không làm biến dạng hay rơi mất số liệu."
+          - id: "C"
+            answer: "Tự tạo lại mã sản phẩm theo câu dịch"
+            explanation: "Sai. Mã sản phẩm là định danh cố định, không bao giờ được sinh lại dựa trên văn bản đã dịch."
+          - id: "D"
+            answer: "Dịch số thành tên theo ngôn ngữ đích"
+            explanation: "Sai. Mã định danh số hoặc số liệu thống kê trong tài liệu kỹ thuật không nên tự ý biến thành chữ."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi dịch nhiều tài liệu song song, cần kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi request cùng ghi vào một file tạm"
+            explanation: "Sai. Ghi chung một tệp tạm sẽ gây xung đột dữ liệu và ghi đè kết quả giữa các tài liệu."
+          - id: "B"
+            answer: "Mỗi tài liệu bắt buộc dùng một máy vật lý"
+            explanation: "Sai. Không cần mỗi tài liệu một máy vật lý; chỉ cần điều phối hàng đợi và giới hạn worker phù hợp với tài nguyên phần cứng."
+          - id: "C"
+            answer: "Mức đồng thời và tài nguyên mô hình"
+            explanation: "Đúng. Suy luận mô hình dịch tốn nhiều CPU và RAM; cần dùng worker pool/semaphore giới hạn số tác vụ chạy song song để tránh tranh chấp CPU quá mức hoặc tràn bộ nhớ."
+          - id: "D"
+            answer: "Để worker tự phát sinh không giới hạn"
+            explanation: "Sai. Tạo luồng/tiến trình không giới hạn khi lưu lượng tăng đột biến sẽ gây OOM hoặc thrashing."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Nếu cache kết quả dịch, khóa cache cần chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng core CPU của máy chủ"
+            explanation: "Sai. Số core CPU không làm thay đổi nội dung bản dịch của một đoạn văn bản."
+          - id: "B"
+            answer: "Văn bản, cặp ngôn ngữ và phiên bản model"
+            explanation: "Đúng. Cùng một đoạn văn bản nhưng khác cặp ngôn ngữ (`en->vi` vs `en->fr`) hoặc sau khi nâng cấp phiên bản mô hình sẽ cho bản dịch khác nhau, nên khóa cache phải bao gồm cả ba yếu tố (kèm hash nội dung và cấu hình glossary nếu có)."
+          - id: "C"
+            answer: "Thời gian mở ứng dụng lần đầu"
+            explanation: "Sai. Đưa thời điểm khởi động ứng dụng vào khóa cache làm mất cache vô ích mỗi lần restart."
+          - id: "D"
+            answer: "Chỉ tên người gửi yêu cầu dịch"
+            explanation: "Sai. Nếu thiếu nội dung văn bản và cặp ngôn ngữ, mọi request của cùng một người dùng sẽ trả về nhầm cùng một kết quả."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Nếu người dùng chọn ngôn ngữ đích chưa hỗ trợ, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chọn một ngôn ngữ ngẫu nhiên"
+            explanation: "Sai. Trả về bản dịch bằng một ngôn ngữ ngẫu nhiên gây trải nghiệm tệ và sai nghiệp vụ."
+          - id: "B"
+            answer: "Thông báo thiếu mô hình hoặc hướng thay thế"
+            explanation: "Đúng. Cần kiểm tra trước cặp ngôn ngữ khả dụng và trả về lỗi rõ ràng (kèm danh sách ngôn ngữ đang hỗ trợ hoặc hướng dẫn cài thêm gói mô hình tương ứng)."
+          - id: "C"
+            answer: "Ghi bản dịch sai vào tệp nguồn"
+            explanation: "Sai. Không được ghi đè dữ liệu lỗi hay bản dịch sai lên tệp gốc của người dùng."
+          - id: "D"
+            answer: "Giả vờ đã dịch và trả nguyên văn"
+            explanation: "Sai. Báo thành công nhưng thực chất trả nguyên văn chưa dịch là hành vi che giấu lỗi."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi dịch nội dung dài nhiều MB, nên thiết kế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa mọi request vào một tiến trình shell"
+            explanation: "Sai. Nhồi toàn bộ dữ liệu lớn vào một tiến trình shell dễ vượt giới hạn đối số/bộ nhớ và khó quản lý tiến độ."
+          - id: "B"
+            answer: "Giữ toàn bộ bản dịch trong một biến static"
+            explanation: "Sai. Lưu dữ liệu lớn vào biến `static` gây rò rỉ bộ nhớ và xung đột dữ liệu giữa các tác vụ."
+          - id: "C"
+            answer: "Bỏ qua khả năng hủy tác vụ dịch"
+            explanation: "Sai. Tác vụ dịch tài liệu lớn kéo dài nhiều phút cần hỗ trợ timeout/hủy để giải phóng tài nguyên khi người dùng hủy bỏ."
+          - id: "D"
+            answer: "Giới hạn kích thước và xử lý theo lô"
+            explanation: "Đúng. Cần đặt giới hạn dung lượng/độ dài đầu vào hợp lý, tách tài liệu thành từng lô (batch/chunk) theo ranh giới cấu trúc để dịch tuần tự và hỗ trợ theo dõi tiến độ/hủy tác vụ."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "An toàn dữ liệu, kiểm chứng offline và vận hành triển khai"
+    questions:
+      - index: 0
+        question: "Để tránh lộ thông tin khi chạy dịch offline, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm soát log, tệp tạm và quyền máy"
+            explanation: "Đúng. Dữ liệu dù không ra internet vẫn có thể bị rò rỉ nội bộ nếu ghi toàn văn tài liệu nhạy cảm vào file log, để sót tệp tạm hoặc không giới hạn quyền truy cập thư mục trên máy chủ."
+          - id: "B"
+            answer: "Mặc định ghi mọi tài liệu vào log"
+            explanation: "Sai. Ghi nguyên văn nội dung nhạy cảm vào log là lỗ hổng rò rỉ thông tin phổ biến."
+          - id: "C"
+            answer: "Bỏ quyền đọc ghi của ứng dụng dịch"
+            explanation: "Sai. Nếu ứng dụng dịch không có quyền đọc mô hình hay ghi dữ liệu đầu ra tại thư mục được chỉ định thì không thể hoạt động."
+          - id: "D"
+            answer: "Cho toàn bộ người dùng truy cập model"
+            explanation: "Sai. Cần phân quyền theo nguyên tắc tối thiểu (least privilege) cho thư mục ứng dụng, dữ liệu đầu vào và kết quả dịch."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi tải mô hình từ nguồn ngoài, biện pháp nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra nguồn, checksum và giấy phép"
+            explanation: "Đúng. Chỉ tải gói `.argosmodel` từ kho chính thức hoặc nguồn tin cậy, đối chiếu hash/checksum để bảo đảm toàn vẹn tệp và kiểm tra giấy phép sử dụng phù hợp cho mục đích dự án."
+          - id: "B"
+            answer: "Tự chạy tệp lạ với quyền quản trị"
+            explanation: "Sai. Chạy tệp không rõ nguồn gốc bằng quyền root/admin tạo rủi ro bảo mật nghiêm trọng."
+          - id: "C"
+            answer: "Tin mọi gói có tên ngôn ngữ phù hợp"
+            explanation: "Sai. Tên tệp có thể bị giả mạo hoặc gói có thể bị chỉnh sửa độc hại."
+          - id: "D"
+            answer: "Tắt cập nhật bảo mật của môi trường"
+            explanation: "Sai. Tắt cập nhật bảo mật làm môi trường triển khai dễ bị khai thác các lỗ hổng đã biết."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Làm sao kiểm chứng ứng dụng thật sự không gửi văn bản ra mạng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên endpoint để tránh người thấy"
+            explanation: "Sai. Đổi tên endpoint chỉ che mắt hình thức chứ không ngăn lưu lượng mạng đi ra ngoài."
+          - id: "B"
+            answer: "Kiểm tra số lượng file sau khi dịch"
+            explanation: "Sai. Số lượng tệp trên đĩa không chứng minh được tiến trình có mở kết nối mạng gửi dữ liệu ra ngoài hay không."
+          - id: "C"
+            answer: "Kiểm tra luồng mạng và cấu hình runtime"
+            explanation: "Đúng. Có thể kiểm chứng thực tế bằng cách tắt internet/cô lập egress network (ví dụ container `--network=none` hoặc firewall chặn outbound) kết hợp giám sát lưu lượng mạng khi chạy thử nghiệm dịch."
+          - id: "D"
+            answer: "Tắt trình duyệt trên máy xử lý"
+            explanation: "Sai. Tiến trình Python hoặc Java vẫn có thể gửi HTTP request ngầm mà không cần trình duyệt mở."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi mô hình gặp lỗi, cách phản hồi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả chuỗi rỗng như bản dịch hoàn tất"
+            explanation: "Sai. Trả về chuỗi rỗng với trạng thái thành công sẽ âm thầm xóa mất nội dung tài liệu của người dùng."
+          - id: "B"
+            answer: "Trả trạng thái lỗi rõ và giữ bản gốc"
+            explanation: "Đúng. Cần trả về mã lỗi hoặc trạng thái thất bại minh bạch cho hệ thống gọi/người dùng và tuyệt đối không ghi đè hay làm mất tài liệu gốc."
+          - id: "C"
+            answer: "Ghi đè bản gốc bằng dữ liệu lỗi"
+            explanation: "Sai. Ghi đè thông báo lỗi vào tệp nguồn làm hỏng tài liệu gốc không thể khôi phục."
+          - id: "D"
+            answer: "Tự chuyển sang cloud không xin phép"
+            explanation: "Sai. Tự động fallback sang API cloud khi chưa được phép có thể vi phạm nghiêm trọng chính sách bảo mật và quyền riêng tư của dữ liệu offline."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi cân nhắc offline và cloud translation, đánh đổi nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ chính xác luôn như nhau giữa hai cách"
+            explanation: "Sai. Các mô hình cloud thương mại lớn thường đạt chất lượng dịch mượt và cập nhật ngữ cảnh tốt hơn mô hình offline gọn nhẹ ở nhiều cặp ngôn ngữ."
+          - id: "B"
+            answer: "Quyền riêng tư, vận hành và chất lượng"
+            explanation: "Đúng. Dịch offline ưu thế về kiểm soát dữ liệu tại chỗ, không phụ thuộc internet hay phí theo ký tự, nhưng phải tự lo hạ tầng CPU/RAM, quản lý gói mô hình và chấp nhận đánh đổi nhất định về độ mượt/chất lượng so với dịch vụ cloud lớn."
+          - id: "C"
+            answer: "Cả hai luôn yêu cầu gửi dữ liệu ra mạng"
+            explanation: "Sai. Bản chất của dịch offline là xử lý hoàn toàn trên máy cục bộ, không gửi dữ liệu qua mạng."
+          - id: "D"
+            answer: "Độ trễ luôn bằng nhau ở mọi môi trường"
+            explanation: "Sai. Độ trễ phụ thuộc vào cấu hình phần cứng cục bộ so với độ trễ mạng và tốc độ xử lý của dịch vụ cloud."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Nếu bản dịch mới thay đổi ý nghĩa sau nâng cấp model, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa toàn bộ lịch sử bản dịch trước"
+            explanation: "Sai. Xóa lịch sử làm mất cơ sở đối chiếu và không khắc phục được lỗi hồi quy của mô hình mới."
+          - id: "B"
+            answer: "Tăng số lần gọi cùng mô hình mới"
+            explanation: "Sai. Suy luận offline mang tính tất định với cùng đầu vào và cấu hình; gọi lại nhiều lần không tự sửa lỗi ngữ nghĩa."
+          - id: "C"
+            answer: "So sánh với bộ kiểm thử chuẩn và phiên bản cũ"
+            explanation: "Đúng. Cần chạy lại bộ câu mẫu/tài liệu kiểm thử hồi quy, đối chiếu kết quả giữa model mới và model cũ để quyết định tinh chỉnh hậu xử lý hay rollback về phiên bản ổn định."
+          - id: "D"
+            answer: "Đổi encoding của file sang ASCII"
+            explanation: "Sai. Đổi encoding sang ASCII không sửa được sai khác ngữ nghĩa do mô hình mới sinh ra."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Để tránh xung đột package Python khi triển khai Argos, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một thư mục tạm cho mọi request"
+            explanation: "Sai. Thư mục tạm cho request không giải quyết vấn đề xung đột phiên bản thư viện Python."
+          - id: "B"
+            answer: "Tự tải bản mới nhất ở mỗi lần chạy"
+            explanation: "Sai. Tự động nâng cấp ở mỗi lần chạy dễ làm gãy tương thích và không thể chạy ở môi trường offline hoàn toàn."
+          - id: "C"
+            answer: "Cài mọi mô hình vào Python hệ thống"
+            explanation: "Sai. Cài thẳng vào Python hệ thống dễ xung đột thư viện (như PyTorch, CTranslate2, SentencePiece) với các công cụ khác trên máy."
+          - id: "D"
+            answer: "Khóa phiên bản và dùng môi trường ảo"
+            explanation: "Đúng. Đóng gói Argos Translate trong `venv`/Conda hoặc Docker image với phiên bản phụ thuộc đã khóa (`requirements.txt`/lockfile) và bộ `.argosmodel` đóng băng giúp môi trường chạy ổn định, tái lập được."
+        correctAnswerId: "D"

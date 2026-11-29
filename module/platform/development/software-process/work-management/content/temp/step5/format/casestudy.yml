@@ -1,0 +1,829 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Tiếp nhận yêu cầu, chia nhỏ công việc, ưu tiên và ước lượng backlog"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển Java nhận yêu cầu 'làm trang quản lý đơn nhanh hơn' qua tin nhắn và đưa thẳng vào cột Doing, nhưng lập trình viên, QA và người đặt hàng hiểu khác nhau về phạm vi hoàn thành. Đội cần phân tích cách tiếp nhận, làm rõ kết quả mong đợi và biến yêu cầu mơ hồ thành các công việc có thể kiểm chứng trong backlog."
+        resolve: "Thiết lập cổng tiếp nhận (Triage / Backlog Refinement) trước cột Doing với tiêu chí sẵn sàng (Definition of Ready): không kéo yêu cầu từ tin nhắn vào làm ngay mà phải làm rõ ngữ cảnh (thao tác nào chậm, ngưỡng độ trễ mục tiêu, dữ liệu thử chuẩn, tiêu chí nghiệm thu đo được) rồi chuyển thành các ticket backlog cụ thể theo từng nguyên nhân kỹ thuật."
+        knowledge: "Thẻ công việc đi vào luồng thực thi khi còn mơ hồ về mục tiêu định lượng sẽ tạo ra kỳ vọng lệch nhau giữa lập trình viên, QA và người đặt hàng. Definition of Ready biến nhu cầu thô thành đầu việc có phạm vi kiểm chứng được trước khi tiêu tốn năng lực phát triển."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Bỏ qua cổng tiếp nhận và tinh chỉnh (**Intake Triage & Definition of Ready**): đẩy thẳng một câu nhắn miệng mơ hồ (*"làm trang quản lý đơn nhanh hơn"*) vào cột `Doing`. Khi thiếu ngữ cảnh màn hình, tập dữ liệu đo và ngưỡng mục tiêu, 3 vai trò tự hình dung 3 đích đến khác nhau.
+          - **Phản ví dụ cụ thể:** Lập trình viên tối ưu câu SQL lấy danh sách từ `2.2s` xuống `1.4s` (giảm 36%) rồi kéo thẻ sang `Done`. QA test ở trang lọc theo SĐT với 50.000 đơn hàng mất `3.5s` nên trả lại ticket; người đặt hàng thì kỳ vọng trang mở dưới `500ms` lúc 500 nhân viên trực đồng thời. Kết quả là mất 4 ngày công nhưng không nghiệm thu được.
+
+          ### 2. Hiện vật thực hành: Cổng Intake Triage, Definition of Ready & Spec Kiểm chứng
+          Thiết lập cột `Triage / Refinement` trước `Ready` và áp dụng mẫu phiếu **Definition of Ready (DoR)** trước khi bất kỳ yêu cầu nào được phép kéo vào `Doing`:
+
+          ```markdown
+          ## Definition of Ready Checklist (Bắt buộc trước khi kéo vào Doing)
+          - [ ] Nguồn tiếp nhận chuẩn hóa: Chuyển từ tin nhắn sang Ticket trong Backlog (không giao việc qua chat).
+          - [ ] Phạm vi thao tác cụ thể: Chỉ rõ màn hình/API nào đang chậm (VD: `GET /api/v1/orders` khi lọc theo ngày).
+          - [ ] Baseline & Mục tiêu định lượng: Hiện tại p95 = 2.200ms -> Mục tiêu p95 <= 500ms trên tập 100.000 đơn, tải 300 CCU.
+          - [ ] Tiêu chí nghiệm thu (AC): QA và Dev thống nhất cách đo (script k6 / JMeter + kiểm tra giữ nguyên đúng dữ liệu).
+          ```
+
+          **Chuyển hóa 1 yêu cầu mơ hồ thành các ticket Backlog kiểm chứng được:**
+          | Ticket sau tách | Mục tiêu đo lường cụ thể | Tiêu chí nghiệm thu (Acceptance Criteria) |
+          | :--- | :--- | :--- |
+          | **ORD-101:** Tối ưu truy vấn & Index lọc đơn | Giảm thời gian query DB trang danh sách | `p95 <= 300ms` trên bảng 100.000 đơn với phân trang keyset/index |
+          | **ORD-102:** Nén payload & bỏ trường thừa API | Giảm kích thước JSON trả về trên `GET /orders` | Payload giảm từ `450KB` xuống `<= 60KB`; các trường UI cần dùng vẫn đủ |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 0% yêu cầu từ chat được đưa thẳng vào cột `Doing` mà chưa có đủ 4 mục của `Definition of Ready`.
+            2. Trước khi code `ORD-101`, Dev, QA và Người đặt hàng cùng xác nhận kịch bản đo tải (100.000 bản ghi, `p95 <= 500ms`), loại bỏ hoàn toàn tranh cãi nghiệm thu lúc bàn giao.
+          - **Case biên tự thực hành:**
+            1. *Biên khẩn cấp:* Nếu trang quản lý đơn đang bị treo timeout `30s` làm bộ phận kho không in được vận đơn ngay lúc cao điểm, quy trình Intake Triage xử lý sự cố P0 thế nào để vẫn chốt nhanh phạm vi tối thiểu trong 10 phút thay vì chờ buổi Refinement tuần sau?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sản phẩm thương mại điện tử có một epic 'cải tiến thanh toán' kéo dài ba tháng, gồm giao diện, kiểm tra gian lận, hoàn tiền và báo cáo; board chỉ hiển thị một thẻ đang làm nên không ai biết phần nào có thể bàn giao sớm. Nhóm cần đánh giá cách chia nhỏ theo lát cắt giá trị và quản lý các phụ thuộc giữa những đầu việc."
+        resolve: "Chia nhỏ epic theo lát cắt dọc mang lại giá trị (vertical slicing) thay vì một thẻ khổng lồ hoặc chia theo tầng kỹ thuật: tách thành các hạng mục độc lập có thể kiểm chứng và phát hành từng phần (như luồng thanh toán chuẩn trước, kiểm tra gian lận cơ bản, quy trình hoàn tiền, rồi báo cáo đối soát). Gắn liên kết phụ thuộc rõ ràng giữa các thẻ con trên board để nhìn thấy phần nào bàn giao sớm được."
+        knowledge: "Công việc có kích thước lô lớn (large batch size) trên board che khuất tiến độ thực sự, kéo dài thời gian phản hồi và dồn rủi ro tích hợp. Chia nhỏ theo lát cắt dọc giúp rút ngắn cycle time, giảm WIP ẩn và tạo khả năng giao giá trị sớm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đặt cả **Epic 3 tháng (Large Batch)** làm 1 thẻ duy nhất trên board (`In Progress` suốt 90 ngày). Điều này tạo ra **WIP ẩn khổng lồ**, che mờ tiến độ thật (90 ngày thẻ vẫn nằm nguyên 1 cột), không thể tách phần nào giao sớm và dồn toàn bộ rủi ro tích hợp tới tháng thứ 3.
+          - **Phản ví dụ cụ thể:** Trong 2 tháng đầu, đội đã code xong 100% luồng thanh toán thẻ mới và giao diện chọn ví, nhưng vì đang làm chung trong 1 nhánh/1 thẻ gắn với phần *Báo cáo đối soát kế toán* chưa xong, toàn bộ cải tiến thanh toán phải nằm chờ đến hết tháng 3 mới được đưa vào kiểm thử tổng thể và ra mắt!
+
+          ### 2. Hiện vật thực hành: Bản đồ Chia Lát cắt Dọc (Vertical Slicing) & Đồ thị Phụ thuộc từ Epic
+          Tách Epic `EPIC-PAY: Cải tiến thanh toán (3 tháng)` thành **4 lát cắt dọc (mỗi thẻ <= 3–5 ngày)** kèm liên kết phụ thuộc rõ ràng:
+
+          | Mã thẻ con | Tên lát cắt dọc (Vertical Slice) | Phụ thuộc (`Depends On`) | Có thể phát hành độc lập? | Mốc bàn giao dự kiến |
+          | :--- | :--- | :--- | :---: | :--- |
+          | **PAY-01** | Luồng thanh toán mới (Happy path + lỗi thẻ cơ bản) | Không | **Có** (sau Feature Flag) | Cuối Tuần 2 |
+          | **PAY-02** | Kiểm tra gian lận mức cơ bản (chặn IP/ngưỡng vượt hạn mức) | `PAY-01` | **Có** | Cuối Tuần 4 |
+          | **PAY-03** | Quy trình hoàn tiền toàn phần cho giao dịch mới | `PAY-01` | **Có** | Cuối Tuần 6 |
+          | **PAY-04** | Báo cáo đối soát cuối ngày cho kế toán | `PAY-01`, `PAY-03` | **Có** | Cuối Tuần 8 |
+
+          **Quy tắc hiển thị trên Board (Board Policy cho Epic):**
+          ```text
+          - Thẻ Epic KHÔNG đi qua cột Doing/Testing trên bảng thực thi hằng ngày (chỉ giữ ở lớp Roadmap/Epic view).
+          - Chỉ các thẻ con đã cắt dọc (PAY-01..04) mới chạy qua workflow thực thi.
+          - Mọi thẻ có phụ thuộc gắn nhãn link rõ `Blocked by PAY-01`; khi PAY-01 sang Done,
+            PAY-02 và PAY-03 được mở khóa làm song song hoặc phát hành nối tiếp ngay!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Mỗi thẻ trên board có `Cycle Time` kỳ vọng `<= 5–7 ngày` (thay vì 1 thẻ treo 90 ngày).
+            2. `PAY-01` được hoàn thiện, kiểm thử và bật cho nhóm khách hàng thử nghiệm ngay ở Tuần 2–3 thay vì chờ tới tháng thứ 3.
+          - **Case biên tự thực hành:**
+            1. *Biên phụ thuộc chéo:* Nếu `PAY-03` (Hoàn tiền) buộc phải đợi `PAY-01` hoàn thiện schema bảng giao dịch nhưng hai nhóm muốn làm song song từ Tuần 2, làm sao chốt `Transaction Contract` ở ngày 2 để giảm thời gian chờ giữa `PAY-01` và `PAY-03`?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm vận hành cùng lúc xử lý lỗi đăng nhập ảnh hưởng hàng nghìn khách và tính năng đổi màu giao diện đã hứa với khách hàng lớn; người quản lý liên tục ưu tiên công việc có người nhắc nhiều nhất. Người học cần thiết lập các tiêu chí so sánh tác động, độ khẩn cấp, rủi ro và cam kết khi sắp thứ tự backlog."
+        resolve: "Áp dụng khung sắp thứ tự backlog minh bạch (như Cost of Delay hoặc ma trận Tác động–Độ khẩn cấp–Rủi ro–Cam kết) thay cho áp lực nhắc nhở cảm tính: sự cố đăng nhập ảnh hưởng hàng nghìn khách có chi phí trì hoãn cực cao nên đứng đầu luồng xử lý ngay lập tức, còn đổi màu giao diện đã hứa được xếp lịch cụ thể theo cam kết sau khi ổn định hệ thống. Công khai quy tắc ưu tiên để các bên liên quan hiểu lý do."
+        knowledge: "Quản trị backlog dựa trên tần suất nhắc nhở làm phân bổ sai nguồn lực vào việc ít tác động trong khi sự cố nghiêm trọng bị trì hoãn. Tiêu chí ưu tiên nhất quán dựa trên Cost of Delay và rủi ro giúp đội ngũ bảo vệ giá trị kinh doanh."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Sắp thứ tự backlog theo **chính sách "Ai kêu to / nhắc nhiều nhất được làm trước" (Squeaky Wheel Prioritization)** thay vì đánh giá định lượng **Cost of Delay (Chi phí trì hoãn)** và rủi ro kinh doanh.
+          - **Phản ví dụ cụ thể:** Quản lý tài khoản VIP gọi điện giục 3 lần mỗi ngày về việc đổi màu giao diện theo bộ nhận diện thương hiệu của khách; trong khi lỗi đăng nhập chỉ được bộ phận CSKH nhắn một ticket vào buổi sáng. Nếu đội đẩy 2 kỹ sư đi đổi màu giao diện trước trong 2 ngày, hàng nghìn người dùng phổ thông không đăng nhập được suốt 48 giờ gây thiệt hại doanh thu và uy tín lớn hơn gấp nhiều lần.
+
+          ### 2. Hiện vật thực hành: Ma trận Chấm điểm Ưu tiên (Cost of Delay & Commitment Triage)
+          Thiết lập bảng điểm minh bạch (thang 1–10) công khai cho toàn bộ các bên liên quan cùng theo dõi trên Backlog:
+
+          | Hạng mục công việc | Tác động người dùng (1-10) | Độ khẩn cấp thời gian (1-10) | Rủi ro / Thiệt hại nếu trễ (1-10) | Cam kết hợp đồng? | Tổng điểm Cost of Delay | Thứ tự xử lý chốt |
+          | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+          | **Lỗi đăng nhập (nghìn khách bị chặn)** | 10 (nghìn khách) | 10 (mỗi giờ mất khách) | 10 (mất doanh thu & SLA) | Không (SLA chung) | **30 / 30** | **#1 — Xử lý ngay (Expedite)** |
+          | **Đổi màu giao diện cho khách VIP** | 2 (1 khách) | 4 (hạn cuối tuần) | 5 (uy tín lời hứa) | **Có** (hứa trước) | **11 / 30** | **#2 — Xếp lịch ngay sau #1 (Fixed Date)** |
+          | Cải tiến báo cáo nội bộ (người nhắc nhiều) | 2 | 1 | 1 | Không | **4 / 30** | **#3 — Xếp hàng đợi thường** |
+
+          **Quy tắc truyền thông minh bạch với khách hàng lớn / bên liên quan:**
+          ```text
+          - Khi giữ #1 làm trước: Thông báo ngay cho đầu mối khách VIP lịch cụ thể cho #2
+            ("Hệ thống đang xử lý sự cố truy cập diện rộng; hạng mục đổi màu của anh/chị đứng vị trí #2,
+             bắt đầu vào sáng mai và bàn giao trước [Ngày cam kết]").
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% quyết định thay đổi thứ tự Top 5 Backlog phải đi kèm lý do theo 4 tiêu chí (`Tác động`, `Khẩn cấp`, `Rủi ro`, `Cam kết`) thay vì số lần bị nhắc trên chat.
+            2. Sự cố đăng nhập được xử lý dứt điểm trước, đồng thời yêu cầu đổi màu vẫn có ngày giao minh bạch khớp cam kết với khách VIP.
+          - **Case biên tự thực hành:**
+            1. *Biên điều khoản phạt hợp đồng:* Nếu hợp đồng với khách hàng lớn có điều khoản phạt `500 triệu/ngày` nếu trễ hạn đổi màu vào đúng ngày mai, cột `Độ khẩn cấp` và `Rủi ro` trong ma trận thay đổi thế nào — và làm sao phân bổ 2 người sửa lỗi đăng nhập còn 1 người xử lý phần đổi màu nếu song song được?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội ước lượng công việc bằng story point nhưng trưởng nhóm dùng trực tiếp số point như số ngày và so năng suất từng lập trình viên; các thành viên bắt đầu nâng điểm ước lượng để tránh bị đánh giá thấp. Nhóm cần phân tích ý nghĩa của ước lượng tương đối, độ bất định và cách sử dụng dữ liệu mà không làm sai lệch hành vi."
+        resolve: "Ngừng quy đổi trực tiếp story point sang số ngày hay dùng làm KPI đánh giá năng suất cá nhân; truyền thông lại rằng story point đo độ phức tạp, công sức tương đối và mức bất định ở cấp độ cả nhóm. Khi cần dự báo ngày bàn giao với bên liên quan, sử dụng dữ liệu lịch sử thực tế của luồng (throughput hoặc phân phối cycle time của nhóm) thay vì ép điểm ước lượng."
+        knowledge: "Ước lượng tương đối (story points) phản ánh độ lớn tương đối và rủi ro của công việc cho cả tập thể, không phải thước đo hiệu suất cá nhân. Khi một chỉ số ước lượng bị dùng làm mục tiêu đánh giá con người (Goodhart's Law), dữ liệu lập tức bị thổi phồng và mất giá trị lập kế hoạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Sai lầm kép: **(1) Quy đổi cứng Story Point (đại lượng tương đối gồm độ phức tạp + bất định) thành số ngày cá nhân**, và **(2) Biến chỉ số lập kế hoạch thành KPI đánh giá từng lập trình viên**, kích hoạt trực diện **Định luật Goodhart** (*Point Inflation*).
+          - **Phản ví dụ cụ thể:** Trước đây một ticket API mức vừa được đội chấm `3 SP` (Velocity cả đội = `30 SP/chu kỳ`). Khi trưởng nhóm quy định `"1 SP = 1 ngày công, mỗi người phải đạt >= 10 SP/2 tuần"`, các lập trình viên tự động đẩy ticket đó lên `5 SP` hoặc `8 SP` để an toàn trước kỳ đánh giá. Sau 2 tháng, tổng điểm báo cáo tăng từ `30 → 55 SP` nhưng số tính năng giao cho khách vẫn giữ nguyên, còn dữ liệu ước lượng hoàn toàn mất khả năng dự báo!
+
+          ### 2. Hiện vật thực hành: Bảng Chuyển đổi Thước đo Dự báo & Chính sách Quy chiếu Story Point
+          Tách bạch mục đích sử dụng giữa **Story Point nội bộ** và **Dữ liệu dự báo thực tế cho quản lý**:
+
+          | Nhu cầu quản trị | Cách làm SAI hiện tại | Cách làm ĐÚNG dựa trên dữ liệu luồng |
+          | :--- | :--- | :--- |
+          | **Lập kế hoạch nhận việc vừa sức** | Ép `1 SP = 1 ngày` theo từng người | Chấm **Story Point tập thể** dựa trên độ phức tạp + rủi ro so với 2 Reference Stories chuẩn của nhóm |
+          | **Dự báo ngày giao hàng cho sếp/khách** | Cộng SP rồi hứa ngày theo công thức cứng | Dùng **Historical Cycle Time (p85)** hoặc **Weekly Throughput** (VD: nhóm giao trung bình 6–8 thẻ/tuần, 85% thẻ xong trong `<= 5 ngày`) |
+          | **Đánh giá hiệu quả kỹ sư** | Đếm tổng SP cá nhân mỗi tuần | Đánh giá qua chất lượng code review, đóng góp gỡ blocker chung, độ ổn định hệ thống & hỗ trợ đồng đội |
+
+          **Thỏa thuận đội ngũ về Ước lượng Tương đối (Team Estimation Charter):**
+          ```text
+          1. Cấm tuyệt đối bảng xếp hạng Story Point theo tên cá nhân trên mọi báo cáo.
+          2. Story Point chỉ dùng cho 1 câu hỏi duy nhất trong Refinement/Planning:
+             "Với mức bất định hiện tại, tổng khối lượng này có vừa sức hoàn thành của cả nhóm không?"
+          3. Nếu thẻ > 8 SP: Bắt buộc chia nhỏ hơn nữa thay vì cố quy đổi ra nhiều ngày công.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Gỡ bỏ hoàn toàn quy đổi `1 SP = X ngày` và báo cáo SP cá nhân khỏi công cụ quản lý công việc.
+            2. Khôi phục bộ 2–3 **Reference Stories** chuẩn để giữ thước đo ổn định, đồng thời dùng biểu đồ **Cycle Time p85 / Throughput** làm căn cứ hẹn ngày bàn giao với khách hàng.
+          - **Case biên tự thực hành:**
+            1. *Biên dự báo cho Epic lớn:* Khi khách hàng hỏi *"Epic gồm 20 thẻ này mất khoảng bao lâu nữa thì xong?"* mà không dùng quy đổi `SP = ngày`, bạn dùng phép chia **Monte Carlo / Throughput lịch sử (`20 thẻ / 5 thẻ/tuần = ~4 tuần`)** như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tính năng đồng bộ tồn kho được ước lượng một ngày vì giao diện đơn giản, nhưng cần đối tác cung cấp dữ liệu mẫu và API chưa có hợp đồng ổn định; sau hai tuần công việc vẫn chưa thể bắt đầu. Đội cần nhận diện giả định và phụ thuộc ngoài nhóm khi ước lượng và xác định cách thể hiện rủi ro trên kế hoạch."
+        resolve: "Không ước lượng chỉ dựa trên phần mã nội bộ dễ thấy; trong bước refinement phải tách rõ giả định và phụ thuộc ngoài nhóm (dữ liệu mẫu, hợp đồng API đã chốt). Đặt thẻ ở trạng thái chờ sẵn sàng hoặc tạo thẻ khám phá ngắn (Spike) để chốt hợp đồng đối tác trước khi đưa vào kế hoạch triển khai và cam kết tiến độ."
+        knowledge: "Thời gian thực hiện một đầu việc gồm cả thời gian chờ phụ thuộc bên ngoài chứ không chỉ công sức viết code. Nhận diện phụ thuộc và giả định ngay lúc ước lượng giúp tránh cam kết ảo và giữ luồng làm việc sạch khỏi các thẻ chưa đủ điều kiện bắt đầu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Optimism Bias trong ước lượng** — chỉ tính thời gian gõ code phần dễ thấy (`1 ngày cho giao diện`) mà bỏ qua hoàn toàn **các giả định ẩn (Assumptions)** và **thời gian chờ phụ thuộc ngoài nhóm (External Dependencies)** là dữ liệu mẫu và hợp đồng API ổn định từ đối tác.
+          - **Phản ví dụ cụ thể:** Đội cam kết giao tính năng đồng bộ tồn kho trong tuần này vì nghĩ *"chỉ mất 1 ngày"*. Tới lúc chuẩn bị code mới phát hiện đối tác chưa cấp tài khoản sandbox, chưa gửi schema JSON và vẫn đang sửa cấu trúc API → thẻ nằm treo **14 ngày** không bắt đầu được, làm sai lệch kế hoạch bàn giao với bộ phận vận hành kho.
+
+          ### 2. Hiện vật thực hành: Checklist Giả định/Phụ thuộc lúc Refinement & Mẫu Thẻ Spike Trước Triển khai
+          Chặn các thẻ chưa đủ điều kiện tại cột `Waiting External / Pre-Ready` bằng quy trình 2 bước trước khi cam kết triển khai:
+
+          **Checklist Sàng lọc Phụ thuộc Ngoài khi Ước lượng (Pre-Commitment Gate):**
+          ```markdown
+          - [ ] Dữ liệu mẫu & quyền truy cập Sandbox đối tác: Đã có sẵn trong tay chưa?
+          - [ ] Hợp đồng API (OpenAPI / JSON Schema + Error Codes): Đã được hai bên ký chốt chưa?
+          - [ ] SLA phản hồi từ đối tác khi lỗi: Đã có đầu mối kỹ thuật liên hệ trực tiếp chưa?
+          --> Nếu bất kỳ mục nào là "CHƯA": CẤM kéo thẻ tính năng vào cam kết triển khai!
+          ```
+
+          **Tách thành 2 thẻ minh bạch trên Kế hoạch & Board:**
+          | Mã thẻ | Loại thẻ | Phạm vi & Giới hạn | Trạng thái trên Board |
+          | :--- | :--- | :--- | :--- |
+          | **INV-SPIKE-01** | **Time-boxed Spike (4–8 giờ)** | Làm việc với đối tác lấy dữ liệu mẫu + chốt hợp đồng JSON API v1 (hoặc dựng Mock Contract) | Làm ngay trong hàng đợi chuẩn bị (`Refinement`) |
+          | **INV-205** | **Feature Implementation** | Code giao diện + tích hợp đồng bộ tồn kho dựa trên contract đã chốt ở `INV-SPIKE-01` | Giữ ở `Blocked / Waiting on INV-SPIKE-01`, **chỉ ước lượng & cam kết sau khi Spike xong** |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% thẻ có phụ thuộc đối tác ngoài phải điền mục `Assumptions & External Dependencies` trước khi ước lượng cam kết.
+            2. Không còn hiện tượng thẻ ước lượng `1 ngày` nhưng nằm bất động `> 14 ngày` trong khu vực đã cam kết thực thi.
+          - **Case biên tự thực hành:**
+            1. *Biên chạy song song an toàn:* Nếu đối tác cam kết 2 tuần nữa mới mở API thật nhưng giao diện nội bộ cần chuẩn bị sớm, đội dùng **Contract-First + Mock Server** thế nào để code xong phần giao diện mà không bị kẹt slot WIP chờ đối tác?
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Giới hạn WIP, xử lý trở ngại, năng lực nhóm và phụ thuộc liên đội"
+    cases:
+      - index: 0
+        situation: "Một board Kanban có 18 thẻ ở cột In Progress dù nhóm chỉ có sáu người; mỗi lập trình viên chuyển qua lại giữa ba nhánh và nhiều thẻ gần xong nhưng không thẻ nào được bàn giao. Người học cần đánh giá tác động của số việc đang làm đồng thời và cách xác định giới hạn WIP hợp lý."
+        resolve: "Thiết lập giới hạn WIP (WIP limit) khởi điểm ở mức thấp hơn hoặc bằng số lượng thành viên chủ động (ví dụ 6–8 thẻ trên cột In Progress cho 6 người, hoặc giới hạn riêng cho từng bước Doing và Review), kèm chính sách ưu tiên hoàn tất trước khi nhận mới (Stop Starting, Start Finishing): phối hợp review và kiểm thử các thẻ sắp xong trước khi kéo thẻ mới vào bảng."
+        knowledge: "Theo định luật Little (Lead Time = WIP / Throughput), đẩy nhiều việc vào làm đồng thời làm tăng chi phí chuyển ngữ cảnh (context switching) và kéo dài thời gian hoàn thành của mọi thẻ. Giới hạn WIP buộc nhóm tập trung vào thông lượng đầu ra thay vì sự bận rộn cá nhân."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vận hành không có **WIP Limit**: nhóm 6 người ôm cùng lúc **18 thẻ `In Progress` (trung bình 3 thẻ/người)**. Theo **Định luật Little (`Lead Time = WIP / Throughput`)**, đẩy `WIP` lên gấp 3 lần khiến thời gian hoàn tất trung bình của mọi thẻ tăng vọt gấp nhiều lần do chi phí **Context Switching** giữa 3 nhánh Git và ùn tắc review/test.
+          - **Phản ví dụ cụ thể:** Với thông lượng thực tế của nhóm 6 người là `6 thẻ/tuần`, khi `WIP = 18`, một thẻ mới kéo vào phải chờ trung bình `18 / 6 = 3 tuần` mới ra được `Done`. Mọi người đều bận rộn chuyển nhánh liên tục, 10 thẻ đang ở trạng thái "xong 80%" nhưng tuần này không bàn giao được tính năng hoàn chỉnh nào cho khách.
+
+          ### 2. Hiện vật thực hành: Bảng Tính Định luật Little & Cấu hình WIP Limit Cho Nhóm 6 Người
+          Thiết lập giới hạn WIP cụ thể theo từng công đoạn thay vì gom chung một cột khổng lồ:
+
+          | Cấu hình luồng (Nhóm 6 người) | Doing (Code) | Review / Testing | Tổng WIP tích cực | Cycle Time kỳ vọng (Little's Law, Throughput ~6–7 thẻ/tuần) |
+          | :--- | :---: | :---: | :---: | :--- |
+          | **Hiện tại (Không WIP Limit)** | 18 thẻ (trộn lẫn) | (không tách) | **18 thẻ** | `18 / 6 =` **~3.0 tuần/thẻ** (chuyển 3 nhánh/người) |
+          | **Đề xuất khởi điểm (<= số người)** | **4 thẻ** | **3 thẻ** | **<= 6–7 thẻ** | `6 / 7 =` **~0.85 tuần (~4–5 ngày/thẻ)** |
+
+          **Chính sách chuyển đổi từ 18 thẻ xuống 6 thẻ ("Stop Starting, Start Finishing"):**
+          ```text
+          1. Đóng băng cột To Do: Tuyệt đối KHÔNG kéo thêm thẻ mới khi Doing + Review đang > 7.
+          2. Quét từ PHẢI sang TRÁI mỗi sáng: Ai đang giữ 3 thẻ, tạm dừng 2 thẻ chưa xong nhiều,
+             dồn 100% lực hoàn tất/review/test thẻ gần Done nhất để đẩy qua Done trước!
+          3. Khi tụt về <= 6 thẻ: Chỉ kéo thẻ mới vào Doing khi Doing < 4 VÀ tổng WIP < 7.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Sau 2 tuần thực thi chính sách "Stop Starting, Start Finishing", số thẻ tại `Doing + Review` giảm từ **18 xuống `<= 6–7`**.
+            2. Số thẻ hoàn tất qua `Done` hàng tuần ổn định hoặc tăng lên, đồng thời `Cycle Time` rút ngắn từ `~3 tuần` xuống `<= 5–6 ngày`.
+          - **Case biên tự thực hành:**
+            1. *Biên tinh chỉnh WIP:* Sau 1 tháng vận hành ở mức `WIP = 6` cho 6 người, nếu thấy cột `Doing` có lúc 2 người ngồi chờ nhau hoặc vẫn nghẽn ở `Review`, bạn điều chỉnh WIP cột `Doing` xuống `3` (khuyến khích pairing) hay tăng `Review` như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm đặt WIP limit là ba cho cột Review, nhưng mỗi khi hàng chờ đầy họ tạo cột 'Almost Done' mới để chuyển thẻ sang và tiếp tục nhận việc; số ngày chờ review tăng liên tục. Đội cần phân tích khác biệt giữa tuân thủ hình thức bảng và kiểm soát luồng thực sự."
+        resolve: "Xóa bỏ cột đệm lách luật ('Almost Done') và khôi phục WIP limit thực chất cho toàn bộ đoạn từ lập trình đến xong kiểm thử. Khi cột Review chạm trần 3 thẻ, áp dụng nguyên tắc swarming: lập trình viên tạm dừng nhận thẻ mới ở cột trước để tham gia review code hoặc hỗ trợ tháo gỡ nút thắt ở cột Review."
+        knowledge: "Tạo cột đệm hoặc chia nhỏ trạng thái giả để né WIP limit là tuân thủ hình thức làm mất hoàn toàn cơ chế cảnh báo tắc nghẽn của Kanban. WIP limit chỉ phát huy tác dụng cải thiện luồng khi nó tạo ra áp lực tích cực buộc nhóm xử lý điểm nghẽn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Tuân thủ hình thức / Lách WIP Limit** bằng cách tạo cột đệm giả (`Almost Done`, `Waiting to Deploy`) để đẩy thẻ ra khỏi cột `Review (3/3)`. Hành động này xóa bỏ hoàn toàn tác dụng **cảnh báo tắc nghẽn và tạo áp lực cộng tác (Swarming)** của Kanban.
+          - **Phản ví dụ cụ thể:** Cột `Review` có `WIP Limit = 3`. Thay vì dừng code để đọc 3 PR đang chờ, lập trình viên tạo cột `Almost Done` không giới hạn WIP, ném 5 thẻ đang chờ review vào đó để cột `Review` trông có vẻ còn chỗ (`0/3`) và tiếp tục kéo thêm việc mới. Kết quả là có tới 8 thẻ nằm chờ review, thời gian chờ review tăng từ `1 ngày` lên `6 ngày`!
+
+          ### 2. Hiện vật thực hành: Xóa Cột Đệm & Runbook Swarming khi Chạm Trần WIP Review
+          Thiết kế lại cấu trúc bảng gộp chung vùng thực thi và gắn chính sách **Swarming Policy** rõ ràng:
+
+          | Cấu trúc bảng | Bảng CŨ (Lách luật) | Bảng MỚI (Kiểm soát luồng thực) |
+          | :--- | :--- | :--- |
+          | **Các cột** | `Doing` → `Review (Max 3)` → **`Almost Done (∞)`** → `Done` | `Doing` → `In Review` → `QA/Verify` *(Tổng WIP cả 3 cột <= N)* → `Done` |
+          | **Hành vi khi Review = 3/3** | Đẩy bớt sang `Almost Done` để kéo việc mới từ `Doing` | **Dừng kéo từ `To Do`! Toàn đội Swarm giải phóng `In Review`** |
+
+          **Runbook Swarming khi cột `In Review` chạm trần `3/3`:**
+          ```markdown
+          1. **Tín hiệu đỏ:** Cột `In Review` hiển thị `3/3` (tô đỏ trên bảng).
+          2. **Luật dừng (Stop Pulling):** Mọi thành viên chuẩn bị xong thẻ ở `Doing` KHÔNG được kéo thẻ mới từ `To Do`.
+          3. **Hành động Swarming ngay lập tức (chọn 1 trong 3 việc):**
+             - Nhận review ngay 1 trong 3 PR đang nằm ở `In Review`.
+             - Ghép cặp với người đang sửa comment review để đẩy PR sang `QA/Done` trong ngày.
+             - Hỗ trợ QA chạy kiểm thử hoặc chuẩn bị dữ liệu cho thẻ gần `Done` nhất.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Xóa bỏ hoàn toàn cột `Almost Done` khỏi bảng Kanban; thiết lập WIP Limit chung cho toàn vùng `In Progress -> QA`.
+            2. Thời gian chờ trung bình tại cột `In Review` (`Review Wait Time`) giảm rõ rệt (VD: từ `6 ngày` xuống `<= 24 giờ`).
+          - **Case biên tự thực hành:**
+            1. *Biên thiếu quyền review:* Nếu cả 3 PR trong `In Review` đều chạm vào module bảo mật mà chỉ có 1 Tech Lead được quyền duyệt cuối cùng (nên những người khác không dám nhấn Approve), làm sao kết hợp **Peer Pre-review checklist** với phân quyền review để tránh tái diễn nút thắt?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ticket sửa lỗi API nằm ở trạng thái Blocked chín ngày vì chờ quyết định từ bộ phận bảo mật, nhưng dashboard chỉ đếm các thẻ đang Doing nên quản lý nghĩ nhóm thiếu năng lực lập trình. Người học cần đánh giá cách ghi nhận nguyên nhân tắc nghẽn, thời gian chờ và việc ai chịu trách nhiệm tháo gỡ."
+        resolve: "Theo dõi riêng trạng thái Blocked (hoặc cờ Blocked kèm nhãn nguyên nhân và ngày bắt đầu bị chặn) trên board và báo cáo luồng, phân tách thời gian làm việc chủ động (touch time) với thời gian chờ bên ngoài (wait time). Chỉ định người chịu trách nhiệm leo thang xử lý trở ngại (blocker owner) để thúc đẩy bộ phận bảo mật ra quyết định theo SLA thay vì đánh giá sai năng lực code."
+        knowledge: "Phần lớn lãng phí trong quy trình phát triển nằm ở thời gian chờ (wait time) tại các điểm nghẽn và phụ thuộc ngoài, không phải tốc độ gõ mã. Minh bạch hóa trạng thái Blocked cùng nguyên nhân và tuổi thẻ giúp quản lý tập trung vào tháo gỡ trở ngại hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dashboard chỉ đếm thẻ đang `Doing` mà **che khuất trạng thái `Blocked`**, không tách bạch **Touch Time (thời gian kỹ sư thực sự làm)** khỏi **Wait Time (thời gian chờ quyết định bên ngoài)** và không có **Blocker Owner** chịu trách nhiệm leo thang.
+          - **Phản ví dụ cụ thể:** Ticket sửa lỗi phân quyền API mất đúng `4 giờ` code (`Touch Time`), nhưng nằm bất động **9 ngày** (`Wait Time`) vì bộ phận Bảo mật chưa chốt hướng cấp token. Nhìn dashboard thấy thẻ nằm 9 ngày ở đội Dev, quản lý đánh giá *"Đội Dev làm 1 bug API mất gần 2 tuần — thiếu năng lực"* thay vì hỗ trợ thúc đẩy bộ phận Bảo mật!
+
+          ### 2. Hiện vật thực hành: Phiếu Minh bạch hóa Blocker & Bảng Phân tách Flow Efficiency
+          Thiết lập mẫu metadata bắt buộc mỗi khi một thẻ bị dừng chờ ngoài tầm kiểm soát và bảng báo cáo tách `Touch Time vs Wait Time`:
+
+          ```yaml
+          # Mẫu gắn cờ Blocked trên Board (áp dụng ngay trong ngày đầu bị kẹt)
+          ticketId: "API-309"
+          blockedFlag: true
+          blockedReason: "Chờ Bảo mật phê duyệt phương án lưu refresh token"
+          waitingOnTeam: "Information Security"
+          blockerOwner: "Nguyễn Minh (Tech Lead) — chịu trách nhiệm leo thang, KHÔNG để Dev tự chờ thụ động"
+          blockedSince: "2026-05-01"
+          slaEscalationRule: "Quá 48 giờ -> Leo thang tới Engineering Manager & Security Lead"
+          ```
+
+          **Báo cáo minh họa cho Quản lý (Phân tách Touch vs Wait Time của `API-309`):**
+          | Chỉ số | Giá trị thực tế | Tỷ trọng | Ý nghĩa quản trị |
+          | :--- | :---: | :---: | :--- |
+          | **Active Touch Time (Đội Dev)** | 0.5 ngày (4 giờ) | **5.3%** | Năng lực lập trình hoàn toàn bình thường |
+          | **Blocked Wait Time (Chờ Bảo mật)** | **9.0 ngày** | **94.7%** | Điểm nghẽn thực sự nằm ở quy trình duyệt Bảo mật |
+          | **Total Lead Time** | 9.5 ngày | 100% | Cần đặt SLA duyệt Security `<= 2 ngày` và đưa vào sớm |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% thẻ bị dừng do chờ bên ngoài có cờ `Blocked` kèm đủ 4 thông tin (`Lý do`, `Bên giữ bóng`, `Ngày bắt đầu`, `Blocker Owner`).
+            2. Thời gian thẻ nằm ở trạng thái `Blocked` trước khi được leo thang giảm từ **9 ngày → `<= 2 ngày`** nhờ quy tắc SLA 48 giờ.
+          - **Case biên tự thực hành:**
+            1. *Biên tính WIP:* Khi một thẻ chuyển sang gắn cờ `Blocked`, nó có nên tiếp tục chiếm 1 slot trong WIP Limit của đội hay không để tạo động lực tháo gỡ thay vì vứt vào "bãi rác Blocked" quên luôn?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một sprint được lên kế hoạch đủ 100% thời gian cho tính năng mới, nhưng tuần nào nhóm cũng phải xử lý sự cố production và yêu cầu hỗ trợ khách hàng; phần việc cam kết liên tục chuyển sang sprint sau. Nhóm cần phân tích cách đo lượng công việc không dự kiến và điều chỉnh năng lực lập kế hoạch."
+        resolve: "Đo lường tỷ lệ thời gian thực tế tiêu tốn cho công việc không dự kiến (unplanned work: sự cố production, hỗ trợ khách hàng) trong 3–4 chu kỳ gần nhất, sau đó chủ động dành sẵn vùng đệm năng lực tương ứng (ví dụ 20–30% capacity hoặc lane hỗ trợ riêng có người trực xoay vòng) khi lập kế hoạch. Phần cam kết tính năng mới chỉ lấy từ phần năng lực còn lại để ổn định khả năng dự báo."
+        knowledge: "Lập kế hoạch ở mức 100% công suất lý thuyết bỏ qua biến động thực tế và tạo ra nợ chuyển tiếp (carryover) liên tục, phá hỏng niềm tin kế hoạch. Dự trù dung lượng đệm dựa trên dữ liệu lịch sử về việc phát sinh giúp giữ nhịp bàn giao bền vững."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Lập kế hoạch ở mức **100% công suất lý thuyết** như thể nhóm không bao giờ phải trực production hay hỗ trợ khách hàng. Khi bỏ qua dữ liệu thực tế về **Unplanned Work (công việc không dự kiến)**, kế hoạch bị quá tải ngay từ ngày đầu và tạo ra nợ chuyển tiếp (**Carryover**) triền miên.
+          - **Phản ví dụ cụ thể:** Nhóm có 5 kỹ sư (`50 ngày-công` mỗi Sprint 2 tuần) và nhận đủ `50 ngày-công` tính năng mới. Nhưng thống kê 4 Sprint gần nhất cho thấy mỗi Sprint luôn phát sinh trung bình `13 ngày-công` (~26%) cho hotfix production và hỗ trợ CSKH → mỗi Sprint đều bị hụt ~13 ngày-công, khiến 2–3 tính năng cam kết liên tục trượt sang Sprint sau!
+
+          ### 2. Hiện vật thực hành: Bảng Tính Capacity Buffer Lịch sử & Mô hình Phân bổ Năng lực
+          Thống kê dữ liệu thực tế 4 Sprint gần nhất để tính **Capacity Buffer** chính xác (thay vì đoán mò):
+
+          | Chu kỳ lịch sử | Tổng công suất đội | Công sức thực tế cho Tính năng mới | Công sức cho Sự cố & Hỗ trợ (`Unplanned`) | Tỷ lệ Unplanned % |
+          | :--- | :---: | :---: | :---: | :---: |
+          | Sprint N-3 | 50 ngày-công | 38 | 12 | 24% |
+          | Sprint N-2 | 50 ngày-công | 35 | 15 | 30% |
+          | Sprint N-1 | 50 ngày-công | 37 | 13 | 26% |
+          | Sprint N | 50 ngày-công | 36 | 14 | 28% |
+          | **Trung bình 4 Sprint** | **50 ngày-công** | **36.5 (73%)** | **13.5 (27%)** | **~27% (Chọn Buffer 30%)** |
+
+          **Chính sách Lập kế hoạch & Trực luân phiên cho Sprint N+1:**
+          ```text
+          - Năng lực khả dụng thực cho Tính năng mới = 70% (tối đa 35 ngày-công / 50 ngày-công).
+          - 30% còn lại (~15 ngày-công): Dành cho 1 thành viên trực hỗ trợ xoay vòng ("Rotating Support")
+            + phần đệm xử lý sự cố khẩn.
+          - Nếu tuần nào ít sự cố, người trực hỗ trợ xử lý các ticket "Sửa tận gốc sự cố lặp lại" để hạ dần tỷ lệ 27% xuống < 15%.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Toàn bộ công việc đột xuất được gắn nhãn `Unplanned` để đo lường liên tục theo tuần/Sprint.
+            2. Chỉ cam kết tính năng trong phạm vi `70%` công suất → tỷ lệ `Carryover` giảm mạnh và độ tin cậy hoàn thành cam kết tăng lên `>= 85–90%`.
+          - **Case biên tự thực hành:**
+            1. *Biên biến động cực lớn:* Nếu trong 4 Sprint kế tiếp tỷ lệ `Unplanned` nhảy vọt lên `45%` và dao động thất thường (lúc 10%, lúc 60%), bạn giải thích vì sao nên cân nhắc chuyển từ mô hình Sprint cố định sang **Kanban với 2 làn phân bổ năng lực**?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đội web và đội backend thống nhất sẽ phát hành bộ lọc tìm kiếm cuối tháng; công việc frontend đã hoàn thành nhưng hợp đồng API do backend phụ trách chưa được duyệt, khiến toàn bộ tính năng đứng yên. Người học cần xác định dependency trên board, thời điểm bàn giao và bằng chứng sẵn sàng của đầu ra giữa hai nhóm."
+        resolve: "Hiển thị tường minh thẻ phụ thuộc liên đội trên board (dependency link hoặc mốc đồng bộ giữa hai đội), đặt mốc chốt hợp đồng API (API contract sign-off) làm cột mốc đầu tiên trước khi hai đội triển khai sâu và chạy mock theo hợp đồng đã duyệt. Kiểm tra chéo tiến độ các thẻ phụ thuộc trong buổi đồng bộ liên nhóm định kỳ để xử lý trễ ngay lập tức."
+        knowledge: "Phụ thuộc liên đội cần được quản lý bằng điểm đồng bộ sớm (hợp đồng giao diện đã duyệt và bằng chứng sẵn sàng) thay vì chỉ hẹn ngày hoàn thành cuối tháng. Thiếu xác minh tiêu chí đầu ra trung gian khiến thành quả hoàn thành sớm của một đội bị đóng băng vô ích."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Hai đội chỉ hẹn một mốc mơ hồ duy nhất ở **cuối tháng** (*"Cuối tháng phát hành bộ lọc tìm kiếm"*) mà **không có điểm đồng bộ sớm (Early Contract Sign-off)** và không hiển thị phụ thuộc trên board. Khi Frontend làm xong dựa trên giả định tự đoán mà Backend chưa duyệt hợp đồng API, công sức của Frontend bị đóng băng và có nguy cơ phải sửa lại toàn bộ khi API thật ra đời.
+          - **Phản ví dụ cụ thể:** Tuần 1–2, đội Web tự thiết kế UI và mock payload `GET /search?filter=price_asc` rồi kéo thẻ sang `Frontend Done`. Tuần 3, Backend hoàn thành thiết kế và duyệt API theo cấu trúc khác hẳn (`POST /search/query` với JSON body lồng nhau) → toàn bộ tính năng đứng yên ở cuối tháng, Frontend phải sửa lại lớp gọi API và test lại từ đầu!
+
+          ### 2. Hiện vật thực hành: Lộ trình Mốc Đồng bộ Liên đội (Contract-First) & Bảng Theo dõi Dependency
+          Chèn **Cột mốc #1 (Chốt API Contract)** vào Tuần 1 và hiển thị liên kết phụ thuộc công khai trên board của cả hai đội:
+
+          | Tuần | Mốc đồng bộ liên đội | Đội Backend | Đội Web (Frontend) | Bằng chứng sẵn sàng (`Exit Evidence`) |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Tuần 1 (Ngày 3)** | **Mốc 1: API Contract Sign-off** | Đề xuất OpenAPI/Swagger v1 + ví dụ JSON request/response | Review & xác nhận khớp nhu cầu UI | PR file `search-api.yaml` được **cả Tech Lead Web & BE Approve** |
+          | **Tuần 2–3** | Phát triển song song | Code API thật + chạy Contract Test theo `search-api.yaml` | Dựng UI gọi Mock Server sinh tự động từ `search-api.yaml` | Mock & API thật đều pass cùng 1 file `search-api.yaml` |
+          | **Tuần 4 (Ngày 22)** | **Mốc 2: Integration Cutover** | Triển khai endpoint thật lên môi trường Staging | Trỏ UI từ Mock sang Staging thật, chạy E2E test bộ lọc | Video/Test E2E xanh trước ngày phát hành 5 ngày |
+
+          **Mẫu quy tắc liên kết thẻ trên Board (`WEB-110` ↔ `BE-204`):**
+          ```text
+          - Thẻ WEB-110 [UI Bộ lọc] có link `Blocked by BE-200 [Chốt OpenAPI Contract]` (chỉ dài 2 ngày, KHÔNG phải chờ BE làm xong hết 3 tuần!).
+          - Buổi Cross-Team Dependency Sync (15 phút, Thứ Hai & Thứ Năm): Chỉ rà các thẻ có nhãn `Cross-Team` xem Mốc 1 & Mốc 2 có trễ hạn không.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. `Mốc 1 (API Contract Sign-off)` hoàn thành chậm nhất trong **Tuần 1** (trước khi Frontend code sâu logic gọi API).
+            2. `Mốc 2 (Tích hợp thật trên Staging)` diễn ra trước ngày phát hành ít nhất **4–5 ngày làm việc**, không còn tình trạng Frontend xong hết nhưng bị kẹt đứng yên vào ngày cuối tháng.
+          - **Case biên tự thực hành:**
+            1. *Biên đổi Contract giữa chừng:* Nếu ở Tuần 3 Backend phát hiện truy vấn filter theo 5 trường quá chậm nên buộc phải đổi cấu trúc tham số của `search-api.yaml`, quy trình thông báo và cập nhật hợp đồng giữa 2 đội diễn ra thế nào để Web không bị bất ngờ vào phút chót?
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Workflow, điểm chuyển giao, tiêu chí hoàn thành và chỉ số luồng"
+    cases:
+      - index: 0
+        situation: "Một nhóm áp dụng workflow Todo–Doing–Done cho mọi loại việc, nhưng ticket vẫn được đánh dấu Done ngay khi merge code dù chưa có kiểm thử hồi quy hoặc hướng dẫn vận hành; lỗi chỉ được phát hiện lúc phát hành. Đội cần đánh giá định nghĩa hoàn thành, các bước kiểm soát chất lượng và điều kiện bàn giao."
+        resolve: "Mở rộng workflow trên board để phản ánh đúng các bước xác minh thực tế trước khi xong (`Todo -> In Progress -> Code Review -> QA/Regression -> Ready for Release -> Done`) và thiết lập Definition of Done (DoD) cụ thể bắt buộc có kiểm thử hồi quy đạt, tài liệu vận hành hoặc cấu hình cần thiết và xác minh trên môi trường chuẩn trước khi kéo vào Done."
+        knowledge: "Workflow quá đơn giản che giấu các công đoạn còn dang dở (undone work) đằng sau trạng thái Done ảo. Definition of Done rõ ràng kết hợp với các cột trạng thái khớp thực tế giúp ngăn lỗi tích tụ tới ngày phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Workflow 3 cột (`Todo – Doing – Done`) quá thô so với chuỗi giá trị thực tế, cộng với việc thiếu **Definition of Done (DoD)** rõ ràng. Việc kéo thẻ vào `Done` ngay lúc `Merge PR` tạo ra **"Done ảo"** chứa hàng loạt **Undone Work** (chưa test hồi quy, chưa có hướng dẫn vận hành) chỉ phát nổ vào ngày phát hành.
+          - **Phản ví dụ cụ thể:** 12 ticket của tháng đều chuyển sang `Done` ngay sau khi dev merge code vào nhánh phát triển. Tới tối thứ Sáu chuẩn bị đóng gói release lên production mới phát hiện 3 ticket làm gãy tính năng thanh toán cũ (vì chưa chạy regression) và 2 ticket cần biến môi trường mới nhưng không ghi vào runbook vận hành → phải hoãn phát hành sang tuần sau để vá lỗi.
+
+          ### 2. Hiện vật thực hành: Workflow 6 Cột Phản ánh Thực tế & Bảng Definition of Done
+          Tái cấu trúc cột trên Board và khóa cổng chuyển vào `Done` bằng bộ tiêu chí kiểm chứng bắt buộc:
+
+          ```text
+          [Todo] -> [In Progress] -> [Code Review] -> [QA / Regression] -> [Ready for Release] -> [Done]
+                                                            |                                        ^
+                                          (Chặn tại đây nếu thiếu Regression/Runbook)    (Chỉ vào Done sau kiểm chứng triển khai)
+          ```
+
+          **Mẫu Definition of Done (Bắt buộc đánh dấu đủ trước khi qua `Ready for Release / Done`):**
+          | Hạng mục kiểm soát DoD | Bằng chứng bắt buộc đính kèm trên Ticket | Người xác nhận |
+          | :--- | :--- | :--- |
+          | **1. Code & Peer Review** | PR đã merge với `>= 1` approval và CI Unit Test xanh | Peer Reviewer |
+          | **2. Kiểm thử hồi quy (QA/Regression)** | Bộ test tự động/hồi quy trên Staging pass 100%, 0 bug P0/P1 mở | QA / Automated CI |
+          | **3. Hướng dẫn vận hành & Cấu hình** | Cập nhật Runbook, danh sách biến môi trường/migration DB mới (nếu có) | Dev + Ops/Lead |
+          | **4. Xác minh bàn giao (Done)** | Triển khai thành công (hoặc sẵn sàng bật Flag) & pass Smoke Test | Release Owner / QA |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tỷ lệ thẻ bị phát hiện thiếu cấu hình vận hành hoặc lỗi hồi quy ở phút chót ngày phát hành giảm về **0%**.
+            2. Nhóm nhìn thấy ngay chính xác số lượng thẻ đang tồn đọng ở cột `QA / Regression` và `Ready for Release` (không còn bị che giấu trong `Done`).
+          - **Case biên tự thực hành:**
+            1. *Biên công việc tài liệu/nghiên cứu:* Nếu một ticket là Spike nghiên cứu hoặc viết tài liệu (không có PR code để qua `Code Review`), bảng chính sách Explicit Policy của từng cột nên quy định điều kiện bỏ qua bước không áp dụng như thế nào để thẻ không bị kẹt?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm thêm cột Testing vào workflow nhưng các thẻ bị chuyển sang đó không có môi trường, dữ liệu thử hay người nhận cụ thể; QA mất nhiều giờ để hỏi lại mỗi lập trình viên. Người học cần xác định những thông tin tối thiểu cần có tại điểm chuyển giao và cách giảm công việc chờ đợi."
+        resolve: "Áp dụng điều kiện chuyển giao tối thiểu (Exit/Entry Criteria hoặc Handover Checklist) ngay trên mẫu ticket trước khi kéo vào cột Testing: đường dẫn môi trường thử, tài khoản hoặc dữ liệu mẫu, phạm vi kiểm thử mong đợi và ghi chú ảnh hưởng hồi quy. Thẻ thiếu thông tin chuyển giao không được kéo sang Testing hoặc sẽ được trả lại ngay."
+        knowledge: "Mỗi điểm chuyển giao (handoff) trong workflow là nguồn phát sinh lãng phí chờ đợi và hỏi lại nếu thiếu hợp đồng thông tin tối thiểu. Quy định điều kiện đầu vào rõ ràng giữa các cột giúp giảm thời gian giao tiếp vòng vo và tăng tính tự chủ của từng vai trò."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Tạo điểm chuyển giao mới (cột `Testing`) nhưng thiếu **Hợp đồng thông tin bàn giao (Entry/Exit Criteria / Handover Checklist)**. Mỗi lần chuyển giao thiếu ngữ cảnh tạo ra lãng phí chờ đợi (**Wait Time**) và hỏi đi hỏi lại (**Ping-Pong Handoff**).
+          - **Phản ví dụ cụ thể:** Cuối ngày Thứ Năm, 3 lập trình viên kéo 5 thẻ sang cột `Testing` mà không ghi test ở môi trường nào, không có payload/tài khoản mẫu, cũng không rõ ảnh hưởng gì. Sáng Thứ Sáu, QA mở lên không chạy được, phải nhắn hỏi từng người (có người đang bận họp hoặc nghỉ phép) → QA mất trọn **4 giờ chờ đợi** mới bắt đầu test được thẻ đầu tiên!
+
+          ### 2. Hiện vật thực hành: Phiếu Handover Checklist Tại Cổng Vào `Testing` (Entry Criteria)
+          Cấu hình quy tắc bắt buộc trên mẫu Ticket (hoặc Automation rule nhắc ngay khi chuyển trạng thái sang `Testing`):
+
+          ```markdown
+          ## Handover Checklist: In Review -> Testing (THIẾU 1 MỤC = KHÔNG KÉO SANG TESTING)
+          1. **Môi trường & Phiên bản:** Đã deploy lên [Staging URL / Preview Env] — Commit/Tag: `v2.4.1-rc3`.
+          2. **Tài khoản & Dữ liệu mẫu:**
+             - Tài khoản test: `qa_vip_01@test.local` (pass trong vault nội bộ) / Mã đơn mẫu: `ORD-9910`.
+             - Flag cần bật (nếu có): `enable_new_filter=true`.
+          3. **Phạm vi thay đổi & Hồi quy cần chú ý:**
+             - Chạm vào API `POST /orders/refund`; cần test lại ca biên hoàn tiền một phần và đơn dùng voucher.
+          4. **Smoke Check của Dev (Desk Check):** Dev đã tự chạy qua happy path trên Staging trước khi bàn giao.
+          ```
+
+          **Chính sách Pull vs Push tại điểm chuyển giao:**
+          | Cơ chế chuyển giao | Ai kéo thẻ sang `Testing`? | Xử lý nếu thiếu thông tin Handover |
+          | :--- | :--- | :--- |
+          | **Cũ (Push mù)** | Dev đẩy sang bất kỳ lúc nào rồi bỏ đi | QA mất hàng giờ dò hỏi từng người |
+          | **Mới (Explicit Policy + Pull)** | Dev điền đủ 4 mục ở cột `Ready for QA` (kèm Desk Check 5 phút nếu thẻ phức tạp) → QA chủ động kéo vào `Testing` | Thiếu thông tin -> Trả lại ngay cột trước với nhãn `Missing Handover Info` |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thời gian QA phải nhắn tin hỏi lại Dev để tìm môi trường/tài khoản/dữ liệu test giảm từ nhiều giờ xuống **< 15 phút**.
+            2. 100% thẻ nằm trong cột `Testing` đã deploy thành công lên môi trường test trước khi QA bắt đầu kiểm tra.
+          - **Case biên tự thực hành:**
+            1. *Biên giảm số lần chuyển giao (Zero Handoff):* Khi một tính năng phức tạp có nhiều bước cấu hình, làm thế nào dùng **Pair Testing (Dev + QA ngồi cùng 15 phút ngay trên máy Dev/Staging)** thay cho chuyển giao bất đồng bộ qua ticket để triệt tiêu hoàn toàn độ trễ hỏi lại?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội báo cáo số thẻ đóng trong tuần tăng gấp đôi sau khi chia mỗi thay đổi thành nhiều ticket rất nhỏ; tuy vậy thời gian từ yêu cầu khách hàng đến phát hành gần như không đổi. Nhóm cần phân tích giới hạn của throughput nếu kích thước công việc thay đổi và các chỉ số cần đối chiếu."
+        resolve: "Không đánh giá năng suất luồng bằng riêng số lượng ticket đóng (throughput) khi kích thước công việc bị chia nhỏ không đồng đều; hãy đối chiếu song song với thời gian chu kỳ đầu-cuối (end-to-end feature lead time từ lúc xác nhận nhu cầu tới khi chạy trên production) và theo dõi số lượng tính năng hoàn chỉnh bàn giao cho khách hàng. Chuẩn hóa quy tắc chia nhỏ theo đơn vị giá trị có nghĩa thay vì tách vụn cơ học."
+        knowledge: "Throughput thô phụ thuộc mạnh vào kích thước hạt (granularity) của ticket nên dễ tạo tín hiệu cải tiến giả nếu tách nhỏ ticket mà không rút ngắn chuỗi chờ tích hợp và phát hành. Cần kết hợp nhiều chỉ số luồng (Lead Time, Cycle Time, Throughput, WIP) để thấy bức tranh thật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng **Throughput thô (đếm số lượng ticket đóng)** làm thước đo năng suất duy nhất trong khi kích thước hạt (granularity) bị chia vụn cơ học. Điều này tạo ra **ảo giác tăng năng suất gấp đôi** theo Định luật Goodhart mà không cải thiện tốc độ giao giá trị cho khách hàng.
+          - **Phản ví dụ cụ thể:** Trước đây 1 tính năng gồm 1 ticket tổng (`Throughput = 5 ticket/tuần`, `Feature Lead Time = 18 ngày`). Sau khi bị áp lực tăng throughput, đội tách mỗi tính năng thành 3 task vụn (`Tạo DTO`, `Viết Controller`, `Sửa CSS`) → `Throughput` nhảy từ **5 lên 12 ticket/tuần (+140%)**, nhưng vì vẫn phải đợi gộp chung cuối tháng mới test và phát hành nên `Feature Lead Time` tới tay khách hàng vẫn giữ nguyên là **18 ngày**!
+
+          ### 2. Hiện vật thực hành: Bảng Đối chiếu 4 Chỉ số Luồng Cân bằng (Anti-Vanity Throughput Dashboard)
+          Bổ sung bảng đối chiếu đa chiều để phát hiện ngay tình trạng băm vụn ticket không tạo giá trị:
+
+          | Chỉ số luồng & Giá trị | Trước chia nhỏ cơ học | Sau chia nhỏ cơ học (Hiện tại) | Đánh giá thực chất |
+          | :--- | :---: | :---: | :--- |
+          | **Task Throughput** (Số ticket con đóng/tuần) | 5 ticket/tuần | **12 ticket/tuần** (+140%) | Bị nhiễu do thay đổi kích thước hạt, **không kết luận năng suất tăng** |
+          | **Feature/Value Throughput** (Tính năng hoàn chỉnh lên Prod/tuần) | 2 tính năng/tuần | **2 tính năng/tuần** (0%) | **Không đổi** — giá trị tới tay khách không tăng |
+          | **End-to-End Feature Lead Time (p85)** | 18 ngày | **18 ngày** (0%) | Phản ánh nút thắt tích hợp/phát hành vẫn y nguyên |
+          | **Deployment Frequency** | 2 tuần/lần | 2 tuần/lần | Chưa rút ngắn kích thước lô phát hành |
+
+          **Quy chuẩn Chia nhỏ Ticket theo Đơn vị Giá trị (Value-Unit Slicing Rule):**
+          ```text
+          - Chỉ tính vào "Value Throughput" các hạng mục mang lại một hành vi kiểm chứng & phát hành độc lập
+            (Vertical Slice, Bugfix đã deploy, hoặc Milestone hoàn chỉnh).
+          - Các mảnh kỹ thuật nội bộ (Tạo DB, Dựng DTO) giữ làm Sub-task bên trong thẻ chính,
+            KHÔNG tính làm đơn vị đếm Throughput báo cáo năng suất.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Báo cáo hiệu quả luồng công việc luôn đặt **End-to-End Feature Lead Time** và **Feature/Value Throughput** cạnh **Task Throughput**.
+            2. Nhóm điều tra tìm nút thắt thực sự khiến Feature Lead Time vẫn ở mức `18 ngày` (VD: chờ gộp release cuối chu kỳ hoặc kẹt QA cuối luồng) để tháo gỡ thay vì băm nhỏ ticket.
+          - **Case biên tự thực hành:**
+            1. *Biên khi chia nhỏ ĐÚNG cách:* Khi nhóm thực sự chia một Epic lớn thành 3 **Vertical Slices** phát hành riêng được (tức mỗi slice lên production mang giá trị thật cho user), sự thay đổi nào sẽ xuất hiện đồng thời trên cả `Feature Throughput` và `Feature Lead Time`?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án tính lead time từ lúc lập trình bắt đầu thay vì từ khi yêu cầu đã được xác nhận trong backlog; các ticket thường chờ ba tuần trước khi được kéo vào Doing nhưng báo cáo vẫn cho thấy giao hàng nhanh. Người học cần phân biệt các mốc đo lead time và cycle time để xác định phần thời gian khách hàng thực sự chờ."
+        resolve: "Tách biệt rõ hai mốc đo trên board và báo cáo: giữ Cycle Time đo khoảng thời gian từ khi kéo vào cột thực thi (In Progress) tới khi hoàn thành, và định nghĩa Customer Lead Time từ lúc yêu cầu được xác nhận tiếp nhận vào backlog cam kết tới khi bàn giao cho người dùng. Đo lường riêng khoảng thời gian chờ trong hàng đợi trước Doing để phát hiện tình trạng backlog phình hoặc thiếu năng lực tinh chỉnh."
+        knowledge: "Phân biệt chính xác Lead Time (góc nhìn khách hàng từ lúc tiếp nhận cam kết tới lúc giao hàng) và Cycle Time (góc nhìn quy trình thực thi từ lúc bắt đầu làm tới lúc xong) giúp tránh báo cáo lạc quan sai lệch về tốc độ đáp ứng thực sự của tổ chức."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Gọi nhầm **Cycle Time** (từ lúc lập trình viên kéo vào `Doing` tới khi xong) thành **Lead Time**, cố tình hoặc vô ý cắt bỏ hoàn toàn **3 tuần (21 ngày) nằm chờ trong Backlog** trước `Doing`. Báo cáo trở thành "chỉ số dưa hấu" (xanh bên ngoài, đỏ bên trong).
+          - **Phản ví dụ cụ thể:** Khách hàng gửi yêu cầu vào Ngày 1 (được PO xác nhận vào Backlog). Ticket nằm chờ tinh chỉnh và xếp hàng suốt **21 ngày** (`Ngày 1 → Ngày 22`), sau đó đội Dev kéo vào `Doing` làm và phát hành xong trong **3 ngày** (`Ngày 22 → Ngày 25`). Dashboard báo cáo *"Lead Time = 3 ngày (Siêu nhanh!)"*, trong khi khách hàng phải chờ thực tế **24 ngày** mới nhận được tính năng!
+
+          ### 2. Hiện vật thực hành: Sơ đồ Mốc Đo & Bảng Phân tách Lead Time vs Cycle Time
+          Thiết lập chính xác 3 đồng hồ đo thời gian tương ứng với từng ranh giới cột trên Board:
+
+          ```text
+          [Backlog Đã Xác Nhận] ===(21 ngày: Queue Wait Time)===> [In Progress / Doing] ===(3 ngày: Cycle Time)===> [Production / Done]
+          |--------------------------------- Customer Lead Time (24 ngày) -----------------------------------------|
+                                                                 |----------- Execution Cycle Time (3 ngày) ---------|
+          ```
+
+          | Chỉ số | Mốc Bắt đầu (`Start`) | Mốc Kết thúc (`End`) | Giá trị thực tế | Giá trị hành động |
+          | :--- | :--- | :--- | :---: | :--- |
+          | **Queue Wait Time (Backlog Age)** | Xác nhận nhận yêu cầu | Kéo vào `In Progress` | **21 ngày (87.5%)** | Phơi bày backlog quá phình hoặc nghẽn khâu Refinement/ưu tiên |
+          | **Execution Cycle Time** | Kéo vào `In Progress` | Hoàn tất triển khai (`Done`) | **3 ngày (12.5%)** | Đo hiệu quả thực thi nội bộ của đội kỹ thuật |
+          | **Customer Lead Time** | Xác nhận nhận yêu cầu | Khách hàng dùng được | **24 ngày (100%)** | Dùng để cam kết kỳ vọng thật với khách hàng & tìm nút thắt tổng |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Dashboard luồng công việc hiển thị song song 2 đường: **Customer Lead Time** (từ `Confirmed Backlog` → `Deployed`) và **Cycle Time** (từ `In Progress` → `Deployed`), tách riêng `Pre-Doing Wait Time`.
+            2. Khi giới hạn số lượng hàng đợi `Ready` và đẩy nhanh nhịp lọc/tinh chỉnh yêu cầu cam kết, `Customer Lead Time` giảm thực chất từ `24 ngày` xuống `<= 7–10 ngày`.
+          - **Case biên tự thực hành:**
+            1. *Biên "Thùng rác ý tưởng" vs "Backlog cam kết":* Nếu một ý tưởng mới được ghi vào mục *Tùy chọn tương lai (Icebox/Ideas)* từ 6 tháng trước rồi hôm nay PO mới thực sự chốt làm và khách hàng đồng ý triển khai, đồng hồ `Customer Lead Time` nên bắt đầu bấm từ lúc ghi ý tưởng 6 tháng trước hay từ **Điểm Cam kết (Commitment Point)** khi chính thức nhận vào hàng đợi thực hiện?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một board có cycle time trung bình bốn ngày nhưng một số ticket tích hợp nằm hơn ba mươi ngày trong Review; khách hàng liên tục phàn nàn dù chỉ số trung bình vẫn đẹp. Đội cần phân tích phân phối thời gian, tuổi của công việc đang mở và cách nhận biết những trường hợp bất thường."
+        resolve: "Chuyển từ chỉ số trung bình (mean) sang dùng biểu đồ phân tán Cycle Time theo phân vị (percentiles như p85, p95) và theo dõi Work Item Age (tuổi của các thẻ đang mở trên board) trong buổi họp đứng hằng ngày. Đặt ngưỡng cảnh báo tuổi thẻ (ví dụ thẻ quá 7 ngày chưa di chuyển phải được ưu tiên tháo gỡ hoặc tách nhỏ ngay) để xử lý phần đuôi dài bất thường."
+        knowledge: "Dữ liệu thời gian luồng công việc thường phân phối lệch phải (skewed distribution) nên giá trị trung bình dễ che khuất các ngoại lệ nghiêm trọng (long tail). Theo dõi Work Item Age giúp can thiệp chủ động khi thẻ đang mở bị kẹt thay vì đợi thẻ đóng mới thống kê."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Dùng **Trung bình cộng (Mean)** cho dữ liệu Cycle Time phân phối lệch phải (**Right-skewed / Fat-tailed**), cộng với việc **không đo tuổi thẻ đang mở (`Work Item Age`)**. Trung bình cộng làm đẹp báo cáo bằng cách lấy số lượng lớn ticket nhỏ kéo xuống, che giấu phần đuôi dài các ticket tích hợp bị treo nhiều tuần.
+          - **Phản ví dụ cụ thể:** Trong 20 thẻ đóng của tháng: 18 thẻ nhỏ xong trong `2 ngày`, còn 2 thẻ tích hợp bị kẹt `22 ngày`. `Mean = (18×2 + 2×22) / 20 = 4.0 ngày`! Đáng sợ hơn, hiện tại trên cột `Review` đang có **3 thẻ tích hợp khác nằm treo tới ngày thứ 32**, nhưng vì chúng *chưa đóng* nên hoàn toàn không xuất hiện trong thống kê `Mean Cycle Time` của các thẻ đã xong!
+
+          ### 2. Hiện vật thực hành: Bộ Chỉ số Phân vị (p50/p85/p95) & Cảnh báo Chủ động Work Item Age
+          Thay thế chỉ số `Mean = 4 ngày` bằng **Scatter Plot phân vị** cho thẻ đã xong và **Aging WIP Thresholds** cho thẻ đang mở:
+
+          | Thước đo dòng chảy mới | Ý nghĩa & Giá trị mẫu | Cách sử dụng trong vận hành hằng ngày |
+          | :--- | :--- | :--- |
+          | **p50 (Median)** | `2 ngày` — 50% thẻ thường xong nhanh | Tham chiếu tốc độ các thẻ tiêu chuẩn |
+          | **p85 (SLE Cam kết)** | `6 ngày` (hoặc mục tiêu cải tiến) | Dùng dự báo xác suất: *"85% yêu cầu hoàn tất trong <= X ngày"* |
+          | **p95 (Đuôi dài ngoại lệ)** | `22–32 ngày` | Phơi bày ngay nhóm thẻ tích hợp đang gây phàn nàn cho khách |
+          | **Work Item Age (Thẻ đang mở)** | Số ngày từ lúc kéo vào `Doing` tới **hôm nay** (khi thẻ chưa `Done`) | **Chỉ báo sớm** để giải cứu thẻ *trước khi* nó kịp trễ 30 ngày! |
+
+          **Quy tắc Cảnh báo Tuổi thẻ (Aging WIP Policy — Kiểm tra mỗi sáng ở Daily):**
+          ```text
+          - Ngưỡng Xanh  (Age <= 4 ngày):  Luồng bình thường.
+          - Ngưỡng Vàng  (Age 5–7 ngày):   Nhắc ưu tiên review/gỡ vướng ngay trong ngày.
+          - Ngưỡng Đỏ    (Age > 7 ngày):   BÁO ĐỘNG — Dừng kéo thẻ mới, Swarming giải cứu hoặc tách nhỏ thẻ ngay!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thay biểu đồ `Average Cycle Time` trên dashboard bằng **Cycle Time Scatter Plot (kèm đường p85/p95)** và **Aging Work In Progress Chart**.
+            2. Không còn bất kỳ thẻ tích hợp nào vượt quá `7–10 ngày` trong cột `Review` mà không có hành động tách nhỏ/gỡ tắc được kích hoạt ở Daily.
+          - **Case biên tự thực hành:**
+            1. *Biên nguyên nhân gốc của thẻ tích hợp 30 ngày:* Tại sao những thẻ tích hợp lại hay bị kẹt 30 ngày ở `Review` (PR quá to 2.000 dòng? Thiếu môi trường tích hợp? Chờ team khác?) — và biện pháp phòng ngừa ngay từ khâu chia nhỏ là gì?
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý luồng khẩn cấp, làm sạch backlog, nút thắt và thứ tự phụ thuộc"
+    cases:
+      - index: 0
+        situation: "Một nhóm sử dụng swimlane khẩn cấp cho mọi yêu cầu từ trưởng bộ phận; cuối tuần hơn nửa số thẻ được gắn khẩn cấp khiến việc phát triển tính năng chính liên tục bị gián đoạn. Người học cần xác định tiêu chí đưa việc vào luồng ưu tiên và tác động lên lời hứa giao hàng cho các luồng còn lại."
+        resolve: "Thiết lập chính sách rõ ràng (Explicit Policies) cho luồng khẩn cấp (Expedite swimlane): chỉ áp dụng cho sự cố production nghiêm trọng hoặc thiệt hại tức thời theo tiêu chí định nghĩa sẵn, giới hạn cứng WIP tối đa 1 thẻ khẩn cấp tại một thời điểm và yêu cầu phê duyệt đánh đổi khi muốn chen ngang. Với yêu cầu gấp từ trưởng bộ phận nhưng không phải sự cố, đưa vào hàng đợi ưu tiên chu kỳ kế tiếp kèm công bố tác động làm chậm các cam kết hiện tại."
+        knowledge: "Khi mọi việc đều là khẩn cấp thì không việc gì thực sự được ưu tiên; lạm dụng luồng khẩn cấp phá vỡ WIP limit, đẩy chi phí chuyển ngữ cảnh lên cực đại và làm mất khả năng dự báo của toàn bộ các luồng công việc khác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu **Explicit Policies (Chính sách tường minh)** và thiếu **WIP Limit cho làn `Expedite`**. Khi mọi yêu cầu của trưởng bộ phận đều được gắn nhãn "Khẩn cấp", hơn 50% tổng số thẻ trên board chen ngang cùng lúc — biến cả board thành hỗn loạn và xóa sổ khả năng dự báo của các làn công việc thường.
+          - **Phản ví dụ cụ thể:** Trên board có 10 thẻ đang chạy thì có tới 6 thẻ gắn cờ `Expedite` (gồm cả việc làm báo cáo họp giao ban và đổi banner sự kiện). Mỗi ngày kỹ sư phải dừng tính năng sản phẩm chính 2 lần để chạy các thẻ "khẩn" này → 4 thẻ tính năng chính bị trễ hạn đồng loạt và đội mất thêm ~25% năng lực cho chuyển đổi ngữ cảnh.
+
+          ### 2. Hiện vật thực hành: Chính sách Làn Expedite (WIP = 1) & Ma trận Cấp phép Chen ngang
+          Thiết lập bộ quy tắc công khai ngay trên đầu swimlane `Expedite`:
+
+          | Tiêu chí xét vào Làn `Expedite` | Điều kiện bắt buộc | Cơ chế kiểm soát |
+          | :--- | :--- | :--- |
+          | **1. Ngưỡng nghiêm trọng** | Chỉ nhận sự cố P0/P1 đang sập dịch vụ, mất tiền/dữ liệu khách, hoặc lỗ hổng bảo mật Critical đang bị khai thác | Yêu cầu gấp từ sếp nhưng không phải sự cố → đưa lên đầu cột **`Ready` (Standard/Fixed Date)** của chu kỳ kế tiếp |
+          | **2. Trần WIP cứng** | **Tối đa 1 thẻ tại một thời điểm (`WIP Limit = 1`)** trên toàn bảng | Không thể mở thẻ Expedite thứ 2 khi thẻ thứ 1 chưa xong |
+          | **3. Quy tắc Đánh đổi (Trade-off)** | Phải có chữ ký phê duyệt đánh đổi (Trade-off Sign-off) từ PO & Tech Lead | Công bố minh bạch: *"Nhận thẻ khẩn X sẽ đẩy lùi ngày giao tính năng Y thêm 2 ngày"* |
+
+          **Mẫu Phiếu Xin Đưa Việc Vào Làn Expedite:**
+          ```text
+          - Mô tả sự cố / Thiệt hại tức thời nếu chờ 3–5 ngày: [Điền bằng chứng định lượng]
+          - Làn Expedite hiện tại đang trống (0/1)? [Có / Nếu Đang có thẻ: thẻ nào ưu tiên hơn?]
+          - Xác nhận tạm dừng thẻ Standard nào để nhường người xử lý: [Tên thẻ Standard bị hoãn]
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tỷ lệ thẻ gắn nhãn `Expedite` giảm từ `> 50%` xuống `<= 5–10%` tổng thông lượng, và tại mọi thời điểm số thẻ trong làn Expedite luôn **`<= 1`**.
+            2. `p85 Cycle Time` của làn tính năng chính (`Standard`) phục hồi tính ổn định và có thể dự báo lại ngày giao hàng.
+          - **Case biên tự thực hành:**
+            1. *Biên yêu cầu "Hứa với đối tác" không phải sự cố:* Nếu trưởng bộ phận vừa hứa với một đối tác quan trọng sẽ có API mới vào đúng thứ Sáu tuần sau, yêu cầu này nên đi vào Class of Service nào (**`Fixed Date`** trong làn thường kèm bỏ bớt việc khác) thay vì đẩy vào `Expedite`?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một người quản lý thay đổi thứ tự backlog mỗi sáng sau cuộc họp mới; ba tính năng đang triển khai bị dừng giữa chừng và nhóm mất nhiều thời gian khôi phục bối cảnh khi quay lại. Đội cần phân tích chi phí chuyển ngữ cảnh và cách quản trị thay đổi ưu tiên khi công việc đã bắt đầu."
+        resolve: "Áp dụng ranh giới bảo vệ công việc đang thực hiện: giữ nguyên cam kết cho các thẻ đã kéo vào cột làm việc (hoặc trong phạm vi chu kỳ ngắn) trừ khi có sự cố nghiêm trọng buộc hủy bỏ tường minh; mọi thay đổi ưu tiên mới chỉ sắp xếp lại các thẻ còn nằm ở cột Ready/Backlog chưa bắt đầu. Định lượng thời gian mất do dừng dở dang để ban quản lý thấy rõ chi phí chuyển ngữ cảnh."
+        knowledge: "Thay đổi ưu tiên liên tục lên công việc đang chạy dở tạo ra hàng loạt công việc treo (stalled WIP) và lãng phí chuyển ngữ cảnh (context switching cost). Quản trị luồng ổn định phân tách rõ tính linh hoạt ở hàng đợi đầu vào (backlog) với tính kỷ luật ở khu vực đang thi công."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Thiếu ranh giới phân tách giữa **hàng đợi đầu vào (Backlog/Ready — được đổi ưu tiên liên tục)** và **khu vực đang thi công (`Doing` — phải bảo vệ hoàn tất)**, khiến việc đổi ý hằng ngày phá nát mạch làm việc và tạo ra **Stalled WIP (hàng tồn kho dở dang)** cùng **Chi phí chuyển đổi ngữ cảnh (Context Switching Tax)**.
+          - **Phản ví dụ cụ thể:** Tính năng A đã làm xong 70% (còn 1.5 ngày nữa ra `Done`). Sáng Thứ Ba quản lý họp về yêu cầu dừng A để làm B. Sáng Thứ Tư dừng B (đang 40%) để làm C. Khi quay lại A vào tuần sau, lập trình viên mất `4–6 giờ` đọc lại code cũ, rebase nhánh Git bị conflict với các commit mới và viết lại test — tổng thời gian cho A tăng từ 5 ngày lên `9 ngày`!
+
+          ### 2. Hiện vật thực hành: Quy ước Ranh giới Cam kết (Replenishment Boundary) & Bảng Chi phí Chuyển Ngữ cảnh
+          Vẽ ranh giới đỏ trên Board tách biệt vùng linh hoạt đổi ưu tiên khỏi vùng cam kết hoàn tất:
+
+          ```text
+          [Backlog] -> [Ready (Max 5 thẻ)] ||== RANH GIỚI CAM KẾT (COMMITMENT POINT) ==|| -> [Doing] -> [Review] -> [Done]
+          (Quản lý TỰ DO đổi thứ tự mỗi sáng)                                                (CẤM chen ngang — Trừ P0 hủy tường minh)
+          ```
+
+          **Bảng Định lượng Chi phí Chuyển Ngữ cảnh trình Quản lý (Context Switching Cost Ledger):**
+          | Tính năng đang làm | Tiến độ lúc bị dừng | Thời gian dự kiến còn lại để `Done` | Thời gian mất thêm khi quay lại (Re-ramp + Rebase + Retest) | Quyết định đúng |
+          | :--- | :---: | :---: | :---: | :--- |
+          | Tính năng A | 70% | 1.5 ngày | **+0.75 ngày** (nếu dừng) | **Chạy nốt 1.5 ngày cho qua Done rồi mới đổi!** |
+          | Tính năng B | 40% | 3.0 ngày | **+1.0 ngày** | **Hoàn tất hoặc hủy chính thức (Abort)** thay vì treo lơ lửng |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 0 thẻ đang ở `Doing`/`Review` bị đẩy ngược ra ngoài chỉ để nhường chỗ cho ưu tiên mới không phải sự cố P0 (nếu thực sự đổi hướng hẳn thì đánh dấu `Cancelled/Aborted` công khai).
+            2. Nhờ thẻ `Doing` chỉ kéo từng món nhỏ (Cycle Time 2–4 ngày), quản lý chỉ phải chờ tối đa `1–3 ngày` là yêu cầu mới ở đỉnh cột `Ready` sẽ được kéo vào làm ngay mà không lãng phí công sức cũ!
+          - **Case biên tự thực hành:**
+            1. *Biên hủy hẳn tính năng (Explicit Abort):* Nếu sau cuộc họp sáng, tính năng A (đang làm 70%) chính thức bị hủy bỏ hoàn toàn vì đối tác hủy hợp đồng, vì sao phải **đóng/xóa nhánh A** ngay thay vì giữ nó ở trạng thái "tạm dừng" trong cột `Doing`?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sản phẩm có backlog hơn một nghìn ticket cũ, nhiều yêu cầu không còn người sở hữu hoặc đã được giải quyết gián tiếp; buổi refinement mất phần lớn thời gian đọc lại những mục thiếu giá trị. Nhóm cần đánh giá tiêu chí làm sạch, tái xác nhận và phân cấp backlog để duy trì khả năng ra quyết định."
+        resolve: "Thực hiện làm sạch backlog định kỳ (Backlog Pruning Policy): lưu trữ (archive) hoặc đóng các ticket quá hạn lâu không còn tương tác (ví dụ trên 6 tháng) kèm ghi chú cho phép mở lại nếu thực sự phát sinh nhu cầu; phân cấp backlog thành lớp gần hạn đã tinh chỉnh chi tiết (Top 1–2 chu kỳ), lớp trung hạn (Epic/Theme) và kho ý tưởng tách riêng để buổi refinement chỉ tập trung vào nhóm sắp làm."
+        knowledge: "Backlog quá lớn và thiếu bảo trì làm tăng chi phí tìm kiếm, làm mờ chiến lược sản phẩm và biến buổi tinh chỉnh thành việc hành chính vô ích. Backlog là một danh sách quyết định sống động theo mức độ chi tiết giảm dần, không phải kho lưu trữ mọi ý nghĩ quá khứ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Xem Product Backlog như **"nghĩa địa/kho lưu trữ vĩnh viễn mọi ý nghĩ quá khứ"** (`1.000+ ticket`) thay vì một **danh sách quyết định sống động (Living Decision Queue)**. Việc thiếu phân tầng chi tiết và thiếu chính sách làm sạch khiến chi phí tìm kiếm và họp Refinement tăng phi mã.
+          - **Phản ví dụ cụ thể:** Mỗi tuần buổi Refinement 60 phút mất tới `40 phút` chỉ để hỏi nhau *"Ticket #312 từ năm 2024 này ai tạo vậy? Tính năng này mình chẳng phải đã làm ở module mới rồi sao?"*, chỉ còn `20 phút` để tinh chỉnh các thẻ thực sự cần làm tuần tới — dẫn tới thẻ tuần tới bị thiếu tiêu chí nghiệm thu!
+
+          ### 2. Hiện vật thực hành: Chính sách Làm sạch Backlog (6-Month Pruning) & Mô hình 3 Tầng (Now / Next / Later)
+          Áp dụng quy tắc phân cấp 3 tầng (Iceberg Model) và kịch bản dọn dẹp 1.000 ticket trong một phiên 60 phút:
+
+          | Tầng Backlog | Giới hạn số lượng | Độ chi tiết yêu cầu | Ai xem & Tần suất rà soát |
+          | :--- | :---: | :--- | :--- |
+          | **1. Now (Top Ready — 1–2 chu kỳ tới)** | **<= 15–25 tickets** | Đủ nhỏ (Vertical Slice), rõ DoR & tiêu chí nghiệm thu | Cả nhóm tinh chỉnh hàng tuần ở buổi Refinement |
+          | **2. Next (1–2 tháng tới)** | **<= 15 Epics / Themes** | Mô tả mục tiêu giá trị & phụ thuộc chính, chưa cắt task nhỏ | PO + Tech Lead rà soát mỗi 2 tuần |
+          | **3. Icebox / Ideas (Kho ý tưởng tách riêng)** | Không làm nhiễu Backlog chính | Ghi chú ngắn hoặc gom vào bảng Feedback riêng | PO rà soát mỗi quý |
+
+          **Quy tắc Auto-Archive & Checklist Dọn 1.000 Ticket cũ:**
+          ```markdown
+          1. **Quy tắc Quá hạn 6 tháng (Stale Ticket Policy):** Mọi ticket thường (không phải lỗi bảo mật/tuân thủ)
+             tạo quá > 180 ngày không có bình luận/cập nhật mới -> Chuyển trạng thái `Archived (Won't Do - Stale)`
+             kèm bình luận mẫu: *"Tự động lưu trữ do quá 6 tháng không ưu tiên; vui lòng mở lại nếu vẫn còn giá trị"*.
+          2. **Luật "Không chủ sở hữu = Đóng":** Ticket không có người yêu cầu/chịu trách nhiệm xác nhận -> Đóng trong phiên dọn.
+          3. **Cấm đọc ticket cũ trong Refinement:** Buổi Refinement chỉ nhìn duy nhất danh sách **Top 25** (tầng Now).
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Backlog thực thi active giảm từ **1.000+ ticket xuống `<= 50` hạng mục** ở 2 tầng `Now + Next`.
+            2. Thời gian buổi Refinement 60 phút dành **100%** cho việc làm rõ tiêu chí nghiệm thu và phụ thuộc của Top 15–25 thẻ sắp làm.
+          - **Case biên tự thực hành:**
+            1. *Biên phản đối từ người tạo ticket cũ:* Khi các phòng ban than phiền *"Sao anh đóng mất yêu cầu tôi gửi 8 tháng trước?"*, bạn giải thích cơ chế **Signal vs Noise** (nếu thực sự cấp thiết nó sẽ được nêu lại với bằng chứng hiện tại, và dữ liệu cũ vẫn tra cứu được trong trạng thái `Archived` chứ không bị xóa mất vĩnh viễn) như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội có ba kỹ sư nhiều kinh nghiệm và tám kỹ sư mới, nhưng mọi review đều phải do cùng một kỹ sư trưởng duyệt; số thẻ ở Review tăng gấp ba dù cột Development luôn hoạt động tối đa. Người học cần xác định nút thắt của luồng và rủi ro tăng năng suất cục bộ mà không tăng tốc độ bàn giao."
+        resolve: "Nhận diện kỹ sư trưởng là nút thắt cổ chai (bottleneck) của toàn hệ thống theo Lý thuyết Ràng buộc (Theory of Constraints): phân quyền review ngang hàng bước đầu cho 3 kỹ sư nhiều kinh nghiệm hoặc áp dụng cặp review (junior tự kiểm tra theo checklist + peer review trước khi tới senior chỉ cho phần kiến trúc rủi ro), đồng thời giảm tốc độ nhận việc ở cột Development bằng WIP limit để bảo vệ luồng thay vì tối ưu cục bộ năng suất gõ code."
+        knowledge: "Tối ưu cục bộ ở bước trước nút thắt (Development luôn bận 100%) chỉ làm phình hàng chờ trước nút thắt (Review) mà không làm tăng thông lượng bàn giao chung của nhóm. Cải thiện năng suất hệ thống đòi hỏi giải phóng và chia sẻ tải tại chính điểm nghẽn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Vi phạm **Lý thuyết Ràng buộc (Theory of Constraints - TOC)**: nút thắt cổ chai của toàn đội là **01 Kỹ sư trưởng duyệt 100% PR**, nhưng 11 người ở cột `Development` (3 Senior + 8 Junior) vẫn làm việc tối đa 100% công suất để đẩy thêm hàng chờ vào `Review`. Tối ưu cục bộ trước nút thắt chỉ làm hàng chờ `Review` phình gấp 3 lần mà không tăng tốc độ giao hàng!
+          - **Phản ví dụ cụ thể:** Mỗi ngày 11 lập trình viên tạo ra `8 PR`, nhưng 1 Kỹ sư trưởng vừa họp kiến trúc vừa chỉ kịp review kỹ `3 PR/ngày`. Sau 5 ngày làm việc, hàng chờ ở `Review` ùn lên `25 PR` (gấp 3 lần bình thường); Junior đợi 4 ngày mới nhận được feedback review nên quên hết ngữ cảnh code, sửa lại càng sinh thêm xung đột nhánh!
+
+          ### 2. Hiện vật thực hành: Kế hoạch TOC Giải phóng Nút thắt Review (2-Tier Review + WIP Cap)
+          Áp dụng các bước TOC để giảm tải cho Kỹ sư trưởng và đồng bộ tốc độ cột `Development`:
+
+          | Biện pháp TOC | Cách áp dụng cụ thể cho đội (1 Tech Lead + 3 Senior + 8 Junior) | Tác động lên hàng chờ `Review` |
+          | :--- | :--- | :--- |
+          | **1. Khai thác (Exploit)** | Junior bắt buộc tự kiểm tra **Pre-Review Checklist** (CI xanh, PR <= 250 dòng, đủ test) trước khi mở PR | Không làm tốn thời gian Kỹ sư trưởng cho lỗi chính tả/format/thiếu test |
+          | **2. Nâng công suất nút thắt (Elevate)** | **Phân quyền Review 2 tầng:** 3 Senior được cấp quyền duyệt `Approve` độc lập cho các PR nghiệp vụ/CRUD thường; Kỹ sư trưởng **chỉ review PR chạm kiến trúc lõi, bảo mật hoặc DB schema** | Tăng năng lực duyệt từ **1 người → 4 người** (+300%) |
+          | **3. Đồng bộ bước trước (Subordinate)** | Đặt **WIP Limit cột Review = 6 thẻ**; khi chạm 6 thẻ, Junior & Senior dừng mở thẻ Development mới để hỗ trợ sửa comment và review chéo | Ngăn hàng chờ phình 25 thẻ; giữ `Review Wait Time <= 24h` |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Tỷ lệ PR bắt buộc chờ riêng Kỹ sư trưởng giảm từ `100% → <= 20–25%` (chỉ còn các thay đổi rủi ro kiến trúc cao).
+            2. Số thẻ tồn đọng ở cột `Review` giảm về mức `<= WIP Limit (6 thẻ)`, thời gian chờ review từ nhiều ngày xuống `<= 24 giờ`.
+          - **Case biên tự thực hành:**
+            1. *Biên đào tạo Junior không làm Senior quá tải:* Làm sao áp dụng mô hình **Pair Review / Shadow Review** (Junior cùng đọc chéo PR của nhau trước theo checklist rồi mới tới Senior) để vừa giảm tải cho 3 Senior vừa nâng trình độ của 8 Junior?
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công việc nâng cấp dependency được chia thành nhiều thẻ kỹ thuật nhỏ nhưng không thể triển khai độc lập vì một số module cùng dùng phiên bản thư viện cũ; board thể hiện mọi thẻ như không liên quan. Đội cần xác định cấu trúc phụ thuộc và cách lập kế hoạch thứ tự hợp nhất, kiểm thử và phát hành."
+        resolve: "Thể hiện rõ cấu trúc phụ thuộc (blocking/blocked-by) giữa các thẻ trên board hoặc gom nhóm các thay đổi kỹ thuật liên kết chặt vào một gói phát hành phối hợp (release train / umbrella tracking card) có thứ tự hợp nhất, kiểm thử tích hợp và triển khai theo chuỗi xác định. Nếu muốn giữ các thẻ nhỏ tách biệt, áp dụng chiến lược tương thích ngược hoặc adapter trung gian để từng module nâng cấp độc lập."
+        knowledge: "Chia nhỏ công việc thành nhiều thẻ nhưng bỏ qua đồ thị phụ thuộc kỹ thuật tạo ra ảo giác độc lập trên board. Quản lý công việc hiệu quả đòi hỏi đồng bộ thứ tự tích hợp và kiểm thử theo cấu trúc phụ thuộc thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** **Ảo giác độc lập trên board (False Independence)**: chia một thay đổi nâng cấp thư viện dùng chung (`shared-lib v1 → v2`) thành 5 thẻ riêng cho 5 module mà không vẽ **đồ thị phụ thuộc (`blocking / blocked-by`)** và không có kế hoạch thứ tự hợp nhất/phát hành.
+          - **Phản ví dụ cụ thể:** Module `Order` nâng lên `shared-lib v2` và merge trước vào nhánh chính, trong khi `Billing` và `Shared-Auth` vẫn đang biên dịch hoặc chạy với API của `v1` (khác chữ ký hàm). Kết quả là hệ thống tích hợp bị gãy build toàn cục, hoặc `Order` bị kẹt không thể lên production một mình suốt 2 tuần chờ 4 module kia xong!
+
+          ### 2. Hiện vật thực hành: Kế hoạch Chuỗi Hợp nhất (Upgrade Sequence) & Umbrella Release Card
+          Chọn rõ 1 trong 2 chiến lược phối hợp tùy theo khả năng tách rời tương thích ngược:
+
+          **Phương án A — Nâng cấp theo Chuỗi Thứ tự Có Kiểm soát (khi không tách được v1/v2):**
+          | Thứ tự | Mã thẻ | Nội dung & Thứ tự hợp nhất | Điều kiện chặn (`Blocked by`) |
+          | :---: | :--- | :--- | :--- |
+          | **1** | `DEP-00` (Umbrella Card) | Tạo nhánh tích hợp / theo dõi tiến độ tổng thể & chạy full integration test | Theo dõi xuyên suốt tới khi tất cả deploy xong |
+          | **2** | `DEP-01` | Nâng cấp `shared-lib` lên `v2` (hoặc giữ cầu nối tạm) | Không |
+          | **3** | `DEP-02` & `DEP-03` | Cập nhật `Billing` và `Order` theo API `v2` (chạy song song trên nhánh tích hợp `DEP-00`) | `Blocked by DEP-01` |
+          | **4** | `DEP-04` | Chạy Integration Regression toàn hệ thống & phát hành đồng bộ | `Blocked by DEP-02, DEP-03` |
+
+          **Phương án B — Tách rời Độc lập bằng Expand-and-Contract (Khuyên dùng cho hệ thống lớn):**
+          ```text
+          - Bước 1 (DEP-01): Nâng `shared-lib` hỗ trợ ĐỒNG THỜI cả hàm cũ v1 (@Deprecated) và hàm mới v2.
+          - Bước 2 (DEP-02..05): Từng module nâng cấp và deploy lên production ĐỘC LẬP bất kỳ lúc nào mà không làm gãy nhau!
+          - Bước 3 (DEP-06): Khi 100% module đã sang v2, xóa bỏ hàm @Deprecated v1.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Trên board, mọi thẻ nâng cấp liên quan đều liên kết trực quan qua `Blocks / Blocked by` gắn vào `DEP-00` (không còn nằm rời rạc giả tạo).
+            2. Không có tình trạng 1 module merge thay đổi phá vỡ build chung của các module còn lại trên nhánh chính (`main` luôn xanh 100% ở mọi bước).
+          - **Case biên tự thực hành:**
+            1. *Biên xung đột phiên bản runtime (Spring/Jackson):* Nếu 2 module chạy trong cùng một ứng dụng Monolith/JVM (không thể chạy 2 phiên bản jar khác nhau cùng lúc), vì sao **Phương án B (Expand-and-Contract trên thư viện nội bộ)** hoặc **Nhánh tích hợp/Feature Branch ngắn tập trung cả gói (Phương án A)** bắt buộc phải chọn đúng ngay lúc lập kế hoạch?
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phối hợp bất đồng bộ, phản ánh tiến độ thực và cải tiến cân bằng chất lượng"
+    cases:
+      - index: 0
+        situation: "Một nhóm phân tán giữa Việt Nam và châu Âu sử dụng board chung nhưng ticket chờ phản hồi không ghi rõ câu hỏi hay người được nhờ quyết định; mỗi lần đổi múi giờ lại mất một ngày để làm rõ. Người học cần đánh giá việc ghi nhận trạng thái, người chịu trách nhiệm và thông tin bàn giao bất đồng bộ."
+        resolve: "Chuẩn hóa nghi thức giao tiếp bất đồng bộ ngay trên thẻ công việc: khi chuyển trạng thái chờ phản hồi hoặc bị chặn, bắt buộc ghi rõ câu hỏi cụ thể (hoặc các phương án A/B kèm đề xuất), gắn tên chính xác người ra quyết định (decision owner), cung cấp đầy đủ log hoặc ảnh chụp bối cảnh và thời hạn cần phản hồi để múi giờ bên kia có thể xử lý trọn vẹn trong một lượt."
+        knowledge: "Làm việc phân tán đa múi giờ khuếch đại chi phí của thông tin thiếu rõ ràng (mỗi vòng hỏi lại mất một ngày chờ). Thiết kế quy ước ghi nhận ngữ cảnh đầy đủ tại điểm chuyển giao trên board là chìa khóa duy trì tốc độ trong phối hợp bất đồng bộ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Giao tiếp bất đồng bộ kiểu **"Ping-Pong thiếu ngữ cảnh"** khi chênh lệch 5–6 múi giờ (Việt Nam ↔ Châu Âu). Khi chuyển thẻ sang chờ phản hồi mà chỉ viết *"Nhờ bên kia xem giúp API bị lỗi"* mà không gắn người quyết định, không đính kèm log và không đề xuất phương án, mỗi câu hỏi vặt mất trọn **24 giờ** chờ lệch múi giờ!
+          - **Phản ví dụ cụ thể:** 16:00 giờ Việt Nam (10:00 sáng châu Âu), Dev Việt Nam chuyển ticket sang `Waiting` kèm bình luận `"Chỗ này xử lý thế nào anh ơi?"`. Hôm sau bên châu Âu đọc thấy không rõ "chỗ này" là màn hình nào, bèn hỏi lại `"Gửi anh payload và 2 phương án nhé"`. Một câu hỏi đơn giản kéo dài thành **3 ngày (72 giờ)** qua 3 vòng đổi múi giờ!
+
+          ### 2. Hiện vật thực hành: Mẫu Bình luận Bàn giao Bất đồng bộ (Single-Turn Async Protocol)
+          Áp dụng quy chuẩn bắt buộc mỗi khi chuyển thẻ sang `Blocked / Waiting Decision` giữa hai múi giờ:
+
+          ```markdown
+          ## Async Decision Request (Mẫu chuẩn xử lý gọn trong 1 lượt múi giờ)
+          - **Decision Owner:** @marc.dupont (Chịu trách nhiệm chốt quyết định cuối)
+          - **Cần phản hồi trước:** 17:00 CET hôm nay (để đội VN làm tiếp sáng mai)
+          - **Bối cảnh & Bằng chứng:**
+            - Endpoint `POST /v2/orders` trả lỗi `422` khi khách ở Đức không điền `postalCode` (đính kèm curl/log bên dưới).
+          - **Các phương án & Đề xuất (Single-Turn Options):**
+            - **Option A (Đề xuất):** Bắt buộc nhập `postalCode` cho mọi nước EU (mất 2 giờ sửa UI + validation).
+            - **Option B:** Cho phép bỏ trống `postalCode` và mặc định `00000`.
+          - **Default Action (Nếu quá hạn chưa nhận phản hồi):** Sẽ tạm triển khai theo **Option A** sau 10:00 sáng mai giờ VN để không kẹt luồng.
+          ```
+
+          **Bảng đối chiếu hiệu quả trước và sau chuẩn hóa:**
+          | Yếu tố trên thẻ chờ phản hồi | Trước chuẩn hóa (Ping-Pong) | Sau chuẩn hóa (Single-Turn Async) |
+          | :--- | :---: | :---: |
+          | Số lượt qua lại giữa VN ↔ EU | 3–4 lượt (`3–4 ngày`) | **1 lượt duy nhất (`<= 24 giờ`)** |
+          | Chủ thể ra quyết định | Mơ hồ ("mọi người xem giúp") | Đích danh 1 **Decision Owner** + Default Action |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. 100% thẻ chuyển sang trạng thái `Waiting / Blocked` giữa hai múi giờ đều có đủ 4 trường: `Decision Owner`, `Bối cảnh/Log`, `Phương án A/B + Đề xuất`, `Thời hạn phản hồi`.
+            2. Thời gian chờ trung bình cho mỗi câu hỏi liên múi giờ giảm từ `3–4 ngày → <= 24 giờ`.
+          - **Case biên tự thực hành:**
+            1. *Biên bất đồng phương án lớn:* Khi hai múi giờ có câu hỏi kiến trúc phức tạp khó chốt qua chữ viết sau 1 lượt, quy ước đặt sẵn một **Cửa sổ trùng lặp (Overlap Window: 14:00–16:00 VN = 08:00–10:00 EU)** để họp nhanh 15 phút xử lý dứt điểm như thế nào?
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một quản lý dự án yêu cầu cập nhật phần trăm hoàn thành cho mọi ticket; một công việc được báo 90% suốt hai tuần vì bước tích hợp cuối phụ thuộc hệ thống đối tác chưa kiểm thử được. Nhóm cần đánh giá giá trị của phần trăm tiến độ so với trạng thái đầu ra có thể kiểm chứng và rủi ro còn lại."
+        resolve: "Loại bỏ việc ước lượng phần trăm hoàn thành chủ quan trên từng thẻ vì phần còn lại thường chứa rủi ro tích hợp lớn nhất; thay thế bằng trạng thái bước quy trình có bằng chứng kiểm chứng rõ ràng (ví dụ Đã code xong với mock -> Chờ sandbox đối tác -> Đang tích hợp thật) và gắn cờ rủi ro phụ thuộc đối tác để PM xử lý sớm thay vì tin vào con số 90%."
+        knowledge: "Tỷ lệ phần trăm hoàn thành tự báo cáo thường tạo ra hội chứng chín mươi phần trăm kéo dài (ninety-ninety rule) vì phần việc dễ làm xong trước còn rủi ro tích hợp dồn vào phần cuối. Theo dõi theo trạng thái đầu ra kiểm chứng được phản ánh trung thực hơn tiến độ và rủi ro."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Yêu cầu cập nhật **`% Hoàn thành` chủ quan** trên từng ticket, tạo ra **Hội chứng 90–90 (Ninety-ninety Rule)**: *"90% đầu tiên của mã nguồn chiếm 90% thời gian phát triển; 10% cuối cùng lại chiếm thêm 90% thời gian nữa!"*. Con số `90%` che giấu toàn bộ rủi ro tích hợp thực sự ở 10% cuối.
+          - **Phản ví dụ cụ thể:** Lập trình viên xong giao diện và logic mock trong 3 ngày nên báo cáo ticket đạt `90%`. Suốt 14 ngày tiếp theo, hệ thống đối tác vẫn lỗi xác thực/khác schema khi test thật, nhưng mỗi buổi họp PM vẫn thấy báo `90% → 90% → 92%` nên chủ quan không leo thang can thiệp cho tới khi trễ hạn bàn giao!
+
+          ### 2. Hiện vật thực hành: Chuyển đổi `% Chủ quan` → `Cột mốc Bằng chứng Kiểm chứng (Evidence-Based Milestones)`
+          Thay thế trường `% Complete` bằng bảng các **trạng thái kiểm chứng được (Binary Checkpoints: Đạt / Chưa đạt)** gắn với cảnh báo phụ thuộc:
+
+          | Trạng thái cũ (Mơ hồ) | Trạng thái MỚI dựa trên Bằng chứng Kiểm chứng | Bằng chứng đầu ra bắt buộc | Cảnh báo rủi ro cho PM |
+          | :--- | :--- | :--- | :--- |
+          | `30%` | **Stage 1: Local Logic + Mock Verified** | Unit test & contract test với mock xanh trên CI | Chưa tích hợp thật |
+          | `90%` (treo 2 tuần!) | **Stage 2: Blocked — Waiting Partner Sandbox** | Có ticket/email gửi đối tác ngày `T` | **BÁO ĐỘNG ĐỎ:** PM phải leo thang đối tác ngay! |
+          | `95%` | **Stage 3: Real Integration Verified** | Log gọi thành công API đối tác thật trên Staging + QA pass | Sẵn sàng phát hành |
+          | `100%` | **Stage 4: Production Done** | Đã triển khai & kiểm tra khói thành công | Hoàn tất thực sự |
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Gỡ bỏ hoàn toàn yêu cầu điền `% Hoàn thành` trên các thẻ kỹ thuật.
+            2. Nhờ trạng thái `Blocked — Waiting Partner Sandbox` hiển thị rõ ngay ở Ngày 4, PM nhận diện được rủi ro từ sớm để thúc đẩy đối tác thay vì bị đánh lừa bởi con số `90%` suốt 2 tuần.
+          - **Case biên tự thực hành:**
+            1. *Biên báo cáo tiến độ ở mức Epic/Dự án cho Ban giám đốc:* Nếu Ban giám đốc muốn biết tổng tiến độ của một Epic 20 thẻ, tại sao đếm **`Số thẻ đã thực sự Done / Tổng số thẻ`** (kết hợp tách riêng số thẻ đang bị kẹt phụ thuộc ngoài) trung thực gấp nhiều lần so với cộng trung bình `%` tự ước lượng?
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội dành thời gian cải tiến workflow bằng cách tự động chuyển ticket sau khi pull request được merge, nhưng nhiều thẻ rơi vào Done trước khi triển khai và khách hàng vẫn chưa sử dụng được chức năng. Người học cần xác định mối quan hệ giữa sự kiện công cụ, trạng thái board và tiêu chí giá trị đã bàn giao."
+        resolve: "Điều chỉnh quy tắc tự động hóa của board cho khớp với định nghĩa giá trị thực sự đã giao: khi merge PR, tự động chuyển thẻ sang cột trung gian như Ready for Release hoặc Merged; chỉ tự động hoặc xác nhận chuyển sang Done sau khi sự kiện triển khai production và kiểm tra khói sau phát hành thành công."
+        knowledge: "Tự động hóa workflow theo sự kiện công cụ (git merge) phải phản ánh đúng ranh giới giá trị thực tế trong quy trình bàn giao. Đánh đồng đã gộp mã với đã bàn giao cho người dùng gây sai lệch báo cáo hoàn thành và che khuất hàng tồn chưa phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Cấu hình tự động hóa công cụ (**Jira/GitHub Automation**) dựa trên sự kiện kỹ thuật nội bộ (`PR Merged`) để chuyển thẳng thẻ sang cột cuối **`Done`**, đánh đồng việc gộp code với việc **giá trị đã đến tay khách hàng**. Điều này tạo ra **Inventory ẩn (hàng tồn kho chưa deploy)** và làm sai lệch toàn bộ chỉ số Lead Time / Throughput.
+          - **Phản ví dụ cụ thể:** Trong tuần, 15 PR được merge vào nhánh chính nên 15 ticket tự động nhảy vào cột `Done`. Dashboard báo *"Hoàn thành 100%, Cycle Time = 3 ngày"*. Nhưng thực tế pipeline CD triển khai lên production bị kẹt chờ duyệt hoặc gặp lỗi ở môi trường Staging suốt 10 ngày → khách hàng chưa dùng được bất kỳ tính năng nào trong 15 ticket đó!
+
+          ### 2. Hiện vật thực hành: Bản đồ Ánh xạ Sự kiện Công cụ (Git/CI/CD) ↔ Trạng thái Board Chuẩn
+          Thiết lập lại quy tắc tự động hóa webhook để mỗi sự kiện công cụ đẩy thẻ sang đúng cột phản ánh trạng thái thực:
+
+          | Sự kiện công cụ (Git / CI / CD Webhook) | Trạng thái cũ (SAI) | Trạng thái MỚI khớp giá trị thực | Ý nghĩa trên Board |
+          | :--- | :--- | :--- | :--- |
+          | Mở Pull Request (`PR Opened`) | *(thủ công)* | `In Review` | Bắt đầu tính thời gian chờ review |
+          | Hợp nhất PR (`PR Merged to main`) | **`Done` (SAI!)** | **`Merged / Ready for Release`** | Code đã gộp & pass CI, **chưa lên Production** |
+          | Pipeline Staging pass QA / Smoke | *(không có)* | `Verified on Staging` | Sẵn sàng phát hành bất kỳ lúc nào |
+          | **Deploy Production + Smoke Check PASS** (hoặc bật Feature Flag cho user) | *(chưa theo dõi)* | **`Done` (ĐÚNG)** | Đóng đồng hồ **Lead Time / Cycle Time** thực tế |
+
+          **Mẫu quy tắc Automation (GitHub Actions → Board Webhook):**
+          ```yaml
+          # Chỉ chuyển ticket sang Done khi workflow deploy-production thành công + smoke test xanh
+          on:
+            deployment_status:
+          if: github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'production'
+          # -> Gọi API Board chuyển các ticket thuộc release tag này từ [Verified on Staging] -> [Done]
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Thử merge một PR mới vào `main` (chưa deploy production): kiểm tra ticket chỉ dừng ở cột `Merged / Ready for Release` (hoặc `Verified on Staging`), **tuyệt đối chưa vào `Done`**.
+            2. Chỉ sau khi bước deploy production thành công (và bật flag nếu có), thẻ mới chuyển `Done` — giúp số liệu `Lead Time` phản ánh trung thực 100% thời gian tới tay người dùng.
+          - **Case biên tự thực hành:**
+            1. *Biên Feature Flag (Dark Launch):* Nếu hệ thống dùng Feature Flag (deploy code lên production ở trạng thái `OFF` cho mọi user, 5 ngày sau mới bật `ON` cho khách hàng), trạng thái `Done` của thẻ tính năng nên gắn vào lúc **deploy ở trạng thái tắt** hay lúc **bật cờ mở cho người dùng sử dụng & kiểm chứng**?
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm thử giảm WIP và tổ chức kiểm tra ticket bị chặn hằng ngày trong bốn tuần; throughput tăng nhưng số lỗi phát hành cũng tăng vì việc review bị rút ngắn. Đội cần lựa chọn baseline, các chỉ số luồng và chất lượng cùng cách đánh giá cải tiến mà không đánh đổi an toàn phát hành."
+        resolve: "Thiết lập bộ chỉ số cân bằng (balanced scorecard) khi đánh giá thử nghiệm cải tiến quy trình: đối chiếu baseline trước–sau của cả nhóm chỉ số tốc độ (throughput, cycle time) lẫn nhóm chỉ số chất lượng và an toàn (tỷ lệ lỗi thoát ra production, tỷ lệ làm lại rework rate, độ kỹ lưỡng của review). Bổ sung rào chắn chất lượng (Definition of Done / checklist review tối thiểu) trước khi đánh giá lại hiệu quả giảm WIP."
+        knowledge: "Cải tiến chỉ tối ưu tốc độ luồng mà thiếu các chỉ số bảo vệ chất lượng (guardrail metrics) sẽ dễ dẫn đến cắt xén bước kiểm soát như review và kiểm thử. Cải tiến năng suất bền vững đòi hỏi cả luồng chạy nhanh hơn lẫn độ tin cậy đầu ra giữ vững hoặc tốt hơn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc rễ:** Đánh giá thử nghiệm cải tiến quy trình chỉ bằng **chỉ số tốc độ một chiều (`Throughput` tăng)** mà thiếu **chỉ số rào chắn bảo vệ chất lượng (`Guardrail Metrics`)**. Dưới áp lực đẩy thẻ nhanh để giảm WIP và tăng throughput, đội đã vô tình rút ngắn/lướt qua bước Code Review.
+          - **Phản ví dụ cụ thể:** Sau 4 tuần giảm WIP, `Throughput` tăng từ `6 → 9 thẻ/tuần` (+50%), nhưng người review chỉ lướt nhanh cho trống cột `Review` thay vì kiểm tra ca biên và test → số lỗi thoát ra production (**Escaped Defects**) tăng vọt từ `1 lỗi/tháng` lên `5 lỗi/tháng`, kéo theo thời gian sửa hotfix và làm lại (**Rework Rate**) ở tuần thứ 5 nuốt hết toàn bộ lợi ích tốc độ vừa có!
+
+          ### 2. Hiện vật thực hành: Balanced Scorecard Thử nghiệm Quy trình & Rào chắn Chất lượng (Guardrails)
+          Thiết lập bảng đối chứng 4 tuần (Baseline trước thử nghiệm vs Trong thử nghiệm vs Sau bổ sung rào chắn DoD):
+
+          | Nhóm chỉ số | Chỉ số cụ thể | Baseline (4 tuần trước) | Giai đoạn thử nghiệm (Lỗi thiếu Guardrail) | Mục tiêu Đạt chuẩn (Cải tiến bền vững) |
+          | :--- | :--- | :---: | :---: | :---: |
+          | **Tốc độ Luồng** | Weekly Throughput | 6 thẻ/tuần | **9 thẻ/tuần** (+50%) | **>= 8 thẻ/tuần** |
+          | **Tốc độ Luồng** | Cycle Time (p85) | 9 ngày | **5 ngày** | **<= 6 ngày** |
+          | **Guardrail Chất lượng 1** | Escaped Defects (Lỗi sau phát hành) | 1 lỗi/tháng | **5 lỗi/tháng (VI PHẠM!)** | **`<= 1 lỗi/tháng`** |
+          | **Guardrail Chất lượng 2** | Rework / Reopen Rate (% thẻ trả lại từ QA/Prod) | 10% | **28% (VI PHẠM!)** | **`<= 10%`** |
+
+          **Rào chắn chất lượng bổ sung trước khi tiếp tục chu kỳ đo mới:**
+          ```markdown
+          1. Giữ giảm WIP + kiểm tra Blocker hằng ngày, NHƯNG đặt **Quy tắc Review tối thiểu** trong DoD:
+             - PR không quá 250 dòng (để review kỹ mà vẫn nhanh tự nhiên, KHÔNG cắt bớt thời gian đọc code!).
+             - Reviewer bắt buộc tick đủ 4 mục: Edge Cases, Unit/Integration Test mới, Backward Compatibility, Security.
+          2. Quy tắc đánh giá Thử nghiệm Cải tiến (Experiment Verdict):
+             - Một thử nghiệm chỉ được xem là THÀNH CÔNG khi **Tốc độ tăng/giữ vững VÀ 100% Guardrail Chất lượng không xấu đi**.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+          - **Tiêu chí kiểm chứng thành công:**
+            1. Báo cáo cải tiến hàng tháng trình bày song hành 2 cột **Flow Metrics (`Throughput`, `p85 Cycle Time`)** và **Quality Guardrails (`Escaped Defects`, `Rework Rate`)**.
+            2. Trong 4 tuần tiếp theo áp dụng chia nhỏ PR `<= 250 dòng` + Review Checklist, `Throughput` duy trì ở mức cao (`>= 8 thẻ/tuần`) trong khi `Escaped Defects` quay về `<= 1 lỗi/tháng`.
+          - **Case biên tự thực hành:**
+            1. *Biên chọn cách tăng tốc đúng:* Khi `Review` bị chậm do PR quá lớn (`800 dòng`), tại sao thu nhỏ kích thước PR xuống `<= 200 dòng` lại giúp **tăng tốc review mà vẫn giữ chất lượng**, khác hoàn toàn với việc ép reviewer "bấm duyệt nhanh hơn"?
+        readmeRelated:
+          anchorList: []

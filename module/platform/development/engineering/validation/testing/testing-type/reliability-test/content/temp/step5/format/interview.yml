@@ -1,0 +1,1361 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mục tiêu SLI, SLO và Error Budget"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt độ tin cậy, tính sẵn sàng và khả năng phục hồi của một dịch vụ qua những tình huống nào?"
+        knowledge: "Phân biệt ba thuộc tính qua hành vi khi vận hành: tính sẵn sàng (availability) đo tỷ lệ thời gian hoặc yêu cầu dịch vụ phản hồi đạt chuẩn; độ tin cậy (reliability) đo xác suất hệ thống thực hiện đúng chức năng không lỗi trong khoảng thời gian dài dưới điều kiện xác định; khả năng phục hồi (resilience/recoverability) đo năng lực hấp thụ sự cố, suy giảm có kiểm soát và tự quay lại trạng thái bình thường."
+        answer: |
+          **Trả lời trực diện:** **Availability** trả lời câu hỏi *"dịch vụ có đang mở cửa tiếp nhận yêu cầu không?"*, **Reliability** trả lời *"dịch vụ có thực hiện đúng chức năng không sai lệch trong suốt thời gian dài không?"*, còn **Resilience** trả lời *"khi gặp sự cố hay quá tải, hệ thống có chịu đựng được, suy giảm an toàn và tự phục hồi nhanh không?"*.
+
+          **Bảng phân biệt qua tình huống vận hành thực tế:**
+          | Thuộc tính | Thước đo điển hình | Tình huống tách biệt rõ nhất |
+          | :--- | :--- | :--- |
+          | **Availability (Tính sẵn sàng)** | `uptime %`, tỷ lệ request không trả `5xx` | Endpoint trả `HTTP 200` nhanh `99.99%` -> Availability cao |
+          | **Reliability (Độ tin cậy)** | Tỷ lệ giao dịch đúng nghiệp vụ, không mất/lệch dữ liệu | Cổng thanh toán trả `200` nhưng trừ tiền 2 lần hoặc mất đơn sau 4 giờ chạy -> Available nhưng **không Reliable** |
+          | **Resilience (Khả năng phục hồi)** | Thời gian failover, tỷ lệ giữ được luồng lõi khi 1 phụ thuộc chết | DB phụ bị sập, dịch vụ tự bật fallback trong 2s và tự hồi khi DB sống lại -> **Resilient** |
+
+          **Ví dụ minh họa:**
+          ```text
+          Một dịch vụ tra cứu giá trả về 200 OK liên tục (Available 100%) nhưng sau 6 giờ chạy bị rò rỉ cache làm trả giá cũ sai 50% (Reliability thấp) và khi Redis tắt thì treo toàn bộ thread pool không tự hồi (Resilience kém).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Đánh đồng `99.9% uptime` của HTTP healthcheck với độ tin cậy — một hệ thống có thể đạt `99.99%` availability trên probe `/health` nhưng vẫn có `reliability` rất tệ nếu làm sai dữ liệu hoặc rò rỉ tài nguyên dưới tải thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định hành vi người dùng quan trọng nào cần được bảo vệ khi xây dựng mục tiêu kiểm thử độ tin cậy?"
+        knowledge: "Xuất phát từ các hành trình người dùng cốt lõi (Critical User Journeys - CUJs) gắn trực tiếp với giá trị kinh doanh, tính toàn vẹn dữ liệu và rủi ro pháp lý (như đăng nhập, thanh toán, ghi đơn hàng), phân biệt chúng với tính năng phụ có thể tạm ngưng hoặc trì hoãn khi sự cố."
+        answer: |
+          **Trả lời trực diện:** Tôi xác định phạm vi bảo vệ dựa trên **Critical User Journeys (CUJs — Hành trình người dùng cốt lõi)** được xếp hạng theo ba tiêu chí: **tác động doanh thu trực tiếp**, **tính toàn vẹn dữ liệu/tài chính không thể mất**, và **rủi ro tuân thủ/pháp lý**, tách bạch rõ khỏi các tính năng phụ có thể hy sinh tạm thời khi hệ thống gặp sự cố.
+
+          **Khung phân loại hành vi khi xây mục tiêu kiểm thử:**
+          - **Tier 1 — CUJ sống còn (bắt buộc giữ hoạt động/phục hồi nhanh):** Đăng nhập/xác thực, đặt hàng & thanh toán, ghi nhận giao dịch lõi (mất hoặc lỗi ở đây gây thiệt hại trực tiếp).
+          - **Tier 2 — Chức năng phụ trợ có thể trì hoãn/suy giảm (Graceful Degradation):** Gửi email marketing, cập nhật điểm thưởng chậm vài phút, gợi ý sản phẩm cá nhân hóa (có thể fallback sang danh sách mặc định).
+          - **Xác nhận cùng Product Owner & SRE:** Chốt danh sách CUJ trước khi viết kịch bản chaos/soak test để đo đúng nơi có giá trị nhất.
+
+          **Ví dụ minh họa (Thương mại điện tử khi dịch vụ Gợi ý bị sập):**
+          ```text
+          CUJ "Tìm kiếm -> Thêm giỏ -> Thanh toán": SLO >= 99.95% (PHẢI giữ xanh khi chaos)
+          Tính năng phụ "Gợi ý sản phẩm liên quan":  Trả danh sách rỗng hoặc top trending cached (được phép suy giảm)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không đặt cùng một mức SLO `99.99%` cho mọi endpoint trong hệ thống — vừa tốn kém hạ tầng vô ích vừa làm loãng cảnh báo khi sự cố thật xảy ra trên luồng thanh toán.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn định nghĩa và đo SLI về tính sẵn sàng từ góc nhìn người dùng dựa trên tiêu chí thành công nào?"
+        knowledge: "Xây dựng SLI dưới dạng tỷ lệ `good events / valid events` đo càng gần phía người dùng càng tốt (gateway, client synthetic probe hoặc load balancer thay vì chỉ healthcheck nội bộ); tiêu chí thành công phải loại trừ lỗi do phía client (như 4xx hợp lệ) và kết hợp cả mã phản hồi, tính hợp lệ nội dung lẫn ngưỡng độ trễ chấp nhận được."
+        answer: |
+          **Trả lời trực diện:** Tôi định nghĩa SLI sẵn sàng theo chuẩn SRE là tỷ lệ **`good_events / valid_events × 100%`**, đo ở điểm **càng sát người dùng cuối càng tốt** (API Gateway / Edge LB / Synthetic Client Probe), trong đó `valid_events` loại trừ lỗi hợp lệ từ phía người dùng (`4xx` như sai mật khẩu) và `good_events` yêu cầu **đồng thời không lỗi `5xx` và phản hồi trong ngưỡng độ trễ chấp nhận được**.
+
+          **3 yếu tố làm SLI phản ánh đúng trải nghiệm người dùng:**
+          - **Điểm đo sát người dùng:** Không dùng mỗi `/actuator/health` nội bộ (vì app có thể vẫn báo `UP` trong khi Ingress/DNS/TLS đã đứt ngoài biên).
+          - **Lọc đúng `valid_events`:** Lỗi `400/401/404` do client gửi sai dữ liệu nghiệp vụ không tính là lỗi mất sẵn sàng của hệ thống (trừ `429` nếu do hệ thống quá tải hoặc `401` do lỗi dịch vụ auth nội bộ).
+          - **Kết hợp độ trễ vào tiêu chí thành công:** Một request trả `200 OK` sau `45 giây` khiến trình duyệt/mobile app của người dùng đã tự ngắt timeout -> về trải nghiệm người dùng, request đó là **failed**, không phải `good`!
+
+          **Ví dụ minh họa (PromQL cho SLI sẵn sàng kèm ngưỡng trễ <= 500ms):**
+          ```promql
+          sum(rate(http_server_requests_seconds_bucket{le="0.5", status!~"5.."}[5m]))
+          /
+          sum(rate(http_server_requests_seconds_count{status!~"4.."}[5m]))
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Tính SLI bằng trung bình cộng tỷ lệ thành công theo từng phút rồi chia đều (unweighted average) sẽ bóp méo số liệu giữa giờ cao điểm và nửa đêm — luôn chia tổng `sum(good) / sum(valid)` trong toàn cửa sổ đánh giá.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn SLO phù hợp với nhu cầu nghiệp vụ và mức rủi ro của hệ thống ra sao?"
+        knowledge: "Đặt SLO dựa trên kỳ vọng thực tế của người dùng, chi phí kỹ thuật để đạt từng bậc chín (99.9% vs 99.99%), giới hạn của các phụ thuộc bên ngoài và dữ liệu lịch sử vận hành, tránh đặt mục tiêu quá chặt gây lãng phí nguồn lực hoặc quá lỏng khiến trải nghiệm suy giảm không được cảnh báo."
+        answer: |
+          **Trả lời trực diện:** Tôi lựa chọn SLO theo điểm cân bằng giữa **kỳ vọng chấp nhận được của người dùng**, **giới hạn thực tế của các phụ thuộc đầu cuối (dependency ceiling)**, và **chi phí kỹ thuật tăng theo cấp số nhân cho mỗi "số 9" bổ sung** — luôn xuất phát từ dữ liệu lịch sử thực tế rồi tinh chỉnh cùng Product/Business thay vì chọn bừa `99.99%`.
+
+          **4 căn cứ định lượng khi chốt SLO:**
+          - **Ngưỡng cảm nhận của người dùng & loại dịch vụ:** Thanh toán/Auth cần `99.95%–99.99%`; báo cáo nội bộ chạy batch hàng đêm chỉ cần `99.0%–99.5%`.
+          - **Giới hạn toán học từ phụ thuộc nối tiếp:** Nếu dịch vụ của bạn gọi đồng bộ qua 1 đối tác có SLO `99.9%` mà không có fallback/cache, SLO của bạn không thể vượt quá `99.9%` (với 2 phụ thuộc nối tiếp `99.9% × 99.9% ≈ 99.8%`).
+          - **Chi phí đạt từng bậc chín:** Chuyển từ `99.9%` (43.8 phút lỗi/tháng) lên `99.99%` (4.38 phút/tháng) thường đòi hỏi chuyển từ thủ công sang active-active multi-AZ/multi-region tự động.
+          - **Lịch sử vận hành (Baseline):** Nếu 3 tháng qua hệ thống đạt `99.85%`, đừng đặt ngay `99.99%` mà hãy đặt mục tiêu thực tế kèm kế hoạch cải tiến theo từng quý.
+
+          **Ví dụ minh họa (ngân sách gián đoạn 30 ngày theo bậc chín):**
+          ```text
+          SLO 99.0%  -> cho phép gián đoạn ~7.2 giờ/tháng   (Công cụ nội bộ / batch)
+          SLO 99.9%  -> cho phép gián đoạn ~43.8 phút/tháng (API tiêu chuẩn)
+          SLO 99.95% -> cho phép gián đoạn ~21.9 phút/tháng (Luồng thanh toán lõi)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong phỏng vấn, câu trả lời rất ghi điểm là: *"Nếu hệ thống đang đạt 99.99% nhưng khách hàng chỉ cần 99.9%, thì sự dư thừa đó không phải thành tích miễn phí — nó có nghĩa bạn có thể phát hành nhanh hơn hoặc chấp nhận thử nghiệm chaos thay vì đóng băng phát triển."*
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Error budget giúp nhóm quyết định ưu tiên tính năng mới hay cải thiện độ tin cậy như thế nào?"
+        knowledge: "Error budget (`100% - SLO`) đóng vai trò thước đo chung giữa phát triển sản phẩm và vận hành: khi ngân sách lỗi còn dồi dào, nhóm tự tin đẩy nhanh phát hành tính năng và thử nghiệm; khi ngân sách bị tiêu hao gần cạn hoặc vượt ngưỡng đốt nhanh (burn rate), nhóm chuyển ưu tiên sang đóng băng thay đổi rủi ro, sửa nguyên nhân gốc và gia cố độ tin cậy."
+        answer: |
+          **Trả lời trực diện:** **Error Budget (`100% - SLO`)** biến cuộc tranh cãi cảm tính giữa Dev ("muốn đẩy tính năng nhanh") và Ops ("muốn đóng băng hệ thống để giữ ổn định") thành một **ngân sách định lượng chung**: còn ngân sách thì ưu tiên phát hành & thử nghiệm chaos; cạn ngân sách hoặc tốc độ đốt (burn rate) quá nhanh thì tự động dừng thay đổi rủi ro để dồn lực gia cố độ tin cậy.
+
+          **Cơ chế ra quyết định theo trạng thái Error Budget:**
+          - **Ngân sách dồi dào (còn > 50% trong cửa sổ 28–30 ngày):** Tiếp tục phát hành tính năng bình thường, chạy được các bài chaos/GameDay có kiểm soát.
+          - **Ngân sách suy giảm nhanh (Burn Rate cao hoặc còn < 20%):** Hạn chế deploy thay đổi lớn ngoài giờ cao điểm, yêu cầu canary/rollout chậm hơn, ưu tiên xử lý nợ độ tin cậy (reliability backlog).
+          - **Cạn sạch ngân sách (0% còn lại):** Kích hoạt chính sách đã thống nhất trước (Policy) — tạm hoãn feature mới không khẩn cấp, chỉ cho phép deploy bản vá ổn định, tối ưu failover/retry và khắc phục các nguyên nhân gốc (P0/P1 post-mortem).
+
+          **Ví dụ minh họa (chính sách định lượng cụ thể):**
+          ```text
+          SLO = 99.9% trên 1.000.000 requests/tháng => Error Budget = 1.000 request lỗi/tháng.
+          - Tuần 1 đã đốt hết 800 request lỗi do lỗi deploy v2.4 -> kích hoạt burn-rate alert -> sprint kế tiếp dành 100% capacity cho circuit breaker & canary rollback.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Error Budget chỉ có tác dụng khi **Policy đóng băng/ưu tiên được lãnh đạo Product lẫn Engineering ký duyệt trước khi xảy ra sự cố**; nếu lúc hết budget mà Product vẫn bỏ qua policy, cơ chế này chỉ còn trên giấy.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt mục tiêu SLO với cam kết SLA và chỉ số nội bộ khi thiết kế bài kiểm thử ra sao?"
+        knowledge: "Phân cấp ba ngưỡng: chỉ số nội bộ (như CPU, queue depth) dùng để chẩn đoán chứ không phải mục tiêu trải nghiệm; SLO là ngưỡng kỹ thuật nội bộ chặt hơn dùng để kích hoạt kiểm thử và hành động sớm; SLA là hợp đồng pháp lý/tài chính với khách hàng thường có biên an toàn rộng hơn SLO để đội ngũ kịp can thiệp trước khi vi phạm cam kết."
+        answer: |
+          **Trả lời trực diện:** Trong thiết kế kiểm thử độ tin cậy, tôi phân tách rõ ba tầng: **chỉ số nội bộ** (CPU, heap, queue depth) là **tín hiệu chẩn đoán nguyên nhân**, **SLO** là **tiêu chí đạt/hỏng chặt chẽ cho bài test và vận hành kỹ thuật**, còn **SLA** là **cam kết pháp lý/đền bù với khách hàng** luôn có biên độ nới rộng hơn SLO để đội ngũ có vùng đệm hành động trước khi bị phạt hợp đồng.
+
+          **Bảng phân cấp 3 loại ngưỡng:**
+          | Tầng | Bản chất | Vai trò trong Reliability Test | Ví dụ minh họa |
+          | :--- | :--- | :--- | :--- |
+          | **Internal Metrics** | Tài nguyên & trạng thái hệ thống | Giải thích *tại sao* hệ thống sắp gãy (saturation) | CPU `> 85%`, HikariCP pending threads `> 0` |
+          | **SLO** | Mục tiêu trải nghiệm kỹ thuật nội bộ | **Pass/Fail gate** của soak/chaos test & cảnh báo sớm | Availability `>= 99.95%`, p99 `<= 400ms` |
+          | **SLA** | Hợp đồng thương mại có chế tài bồi thường | Không dùng làm ngưỡng test trực tiếp (quá muộn!) | Cam kết với khách hàng B2B `>= 99.9%`/tháng |
+
+          **Ví dụ minh họa:**
+          ```text
+          SLA hợp đồng: 99.9% -> SLO nội bộ đặt chặt hơn ở 99.95% -> Khi soak test rơi xuống 99.92%:
+          Chưa vi phạm SLA, nhưng ĐÃ VI PHẠM SLO -> Fail bài kiểm thử để sửa trước khi lên production!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đặt `SLO == SLA` — khi cảnh báo vừa kêu là đồng nghĩa đã vi phạm hợp đồng với khách hàng và phải đền bù tiền, không còn khoảng đệm thời gian khắc phục.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu một endpoint trả mã 200 nhưng dữ liệu sai, bạn xây dựng SLI nào để phản ánh lỗi thực sự?"
+        knowledge: "Bổ sung SLI về tính đúng đắn (correctness) và độ tươi mới dữ liệu (freshness) song song với SLI HTTP: kiểm tra cấu trúc payload, tính bất biến nghiệp vụ (invariant), đối soát kết quả ghi/đọc hoặc tỷ lệ phản hồi vượt quá độ trễ đồng bộ dữ liệu cho phép, nhằm tránh điểm mù silent failure khi chỉ nhìn HTTP 200."
+        answer: |
+          **Trả lời trực diện:** Khi hệ thống gặp **silent failure (trả HTTP `200 OK` nhưng nội dung sai hoặc dữ liệu quá cũ)**, chỉ đo SLI mã trạng thái HTTP sẽ bị mù hoàn toàn; tôi phải bổ sung **SLI về Correctness (Tính đúng đắn)** và **SLI về Freshness (Độ tươi mới dữ liệu)** dựa trên kiểm tra bất biến, synthetic canary probe và đối soát hậu kiểm.
+
+          **Các SLI bổ sung để bắt lỗi "200 nhưng sai":**
+          - **Correctness SLI (`good_verified_responses / total_checked_responses`):** Dùng synthetic probe gửi giao dịch mẫu đã biết trước kết quả (golden input) hoặc kiểm tra bất biến trên payload (schema hợp lệ, không rỗng bất thường, `total == sum(items)`, mã tiền tệ khớp).
+          - **Freshness SLI:** Đo tuổi dữ liệu (`now - last_synced_at <= max_staleness_threshold`) — đặc biệt quan trọng với cache, read-replica hoặc pipeline dữ liệu khi job đồng bộ ngầm bị kẹt nhưng API đọc vẫn trả `200` dữ liệu từ 3 ngày trước!
+          - **Consistency / Reconciliation SLI:** Đối chiếu định kỳ tỷ lệ bản ghi khớp giữa System of Record và bản sao đọc/search index.
+
+          **Ví dụ minh họa (Freshness + Correctness probe):**
+          ```text
+          Synthetic Probe kiểm tra mỗi 1 phút:
+          1. Ghi bản ghi canary có sequence=N lúc t0 -> đọc lại từ API xem có trả về đúng sequence=N trong <= 5s không.
+          2. Nếu API trả 200 nhưng vẫn là sequence=N-1 sau 10s -> đánh dấu 1 Bad Event vào Freshness/Correctness SLI!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng quên gắn cờ nhận diện dữ liệu canary (`is_synthetic = true`) để các bản ghi kiểm tra chủ động này không làm sai lệch doanh thu thật trên báo cáo BI.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế kịch bản và Kiểm thử chạy dài hạn (Soak Test)"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế kịch bản kiểm thử độ tin cậy bắt đầu từ giả thuyết lỗi và kết quả kỳ vọng như thế nào?"
+        knowledge: "Áp dụng quy trình khoa học cho reliability/chaos test: xác định trạng thái ổn định (steady state) đo bằng SLI cụ thể, phát biểu giả thuyết về cách hệ thống giữ steady state hoặc suy giảm an toàn khi xảy ra một loại sự cố xác định, chạy tiêm lỗi có kiểm soát rồi đối chiếu chỉ số quan sát với tiêu chí đạt/hỏng đặt ra từ trước."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế mỗi bài kiểm thử độ tin cậy theo **phương pháp khoa học 4 bước của Chaos Engineering**: **(1) Định nghĩa Steady State bằng các SLI cụ thể**, **(2) Phát biểu giả thuyết rõ ràng khi tiêm một lỗi xác định**, **(3) Tiêm lỗi trong phạm vi an toàn có kiểm soát**, và **(4) Đối chiếu kết quả thực đo với tiêu chí Pass/Fail đã khóa từ trước**.
+
+          **Khung mẫu 1 kịch bản kiểm thử theo giả thuyết:**
+          - **Steady State Baseline:** Trong điều kiện tải nền `500 RPS`, SLI sẵn sàng `>= 99.95%`, p99 `<= 300ms`, không có sai lệch dữ liệu.
+          - **Giả thuyết (Hypothesis):** *"Nếu 1 trong 3 node Redis cache bị ngắt đột ngột (`SIGKILL`), thì tỷ lệ lỗi CUJ thanh toán vẫn `<= 0.1%`, độ trễ p99 tăng không quá `500ms` trong vòng `30s` và tự hồi về steady state dưới `60s`."*
+          - **Tiêu chí dừng khẩn cấp (Abort Criteria):** Nếu error rate vượt `2%` trong `15s` liên tục -> tự động ngừng thí nghiệm.
+
+          **Ví dụ minh họa (bảng kiểm chứng giả thuyết):**
+          ```text
+          Giả thuyết: Ngắt 1 pod payment-worker -> Kubernetes/LB chuyển hướng trong <= 10s, 0 giao dịch bị trừ tiền 2 lần.
+          Kết quả đo: Mất 7.2s phát hiện + chuyển hướng, error rate đỉnh 0.04% (đạt <= 0.1%), 0 duplicate tx -> PASS.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chạy fault injection kiểu "bấm tắt server cho vui xem chuyện gì xảy ra" mà **không đặt giả thuyết và tiêu chí Pass/Fail trước khi chạy** — sau đó rất dễ tự hợp lý hóa lỗi thành "như vậy cũng tạm ổn".
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn tải nền phù hợp để các bài kiểm tra failover phản ánh điều kiện vận hành thực tế ra sao?"
+        knowledge: "Failover khi hệ thống rảnh không bộc lộ vấn đề connection storm, backlog hàng đợi hay tranh chấp lock; cần mô phỏng tải nền có tỷ lệ đọc/ghi, phân bố dữ liệu nóng (skew) và mức sử dụng CPU/pool tương đương giờ bình thường hoặc cao điểm thực tế để đo đúng độ trễ chuyển đổi và tác động lên request đang bay (in-flight)."
+        answer: |
+          **Trả lời trực diện:** Chạy failover khi hệ thống đang rảnh (`0–5 RPS`) sẽ che giấu hoàn toàn các lỗi thật như **connection storm, nghẽn thread pool và kẹt backlog**; vì vậy tôi luôn dựng tải nền mô phỏng đúng **lưu lượng giờ cao điểm/bình thường thực tế (cả tỷ lệ Read/Write và độ lệch dữ liệu nóng — hot key skew)** xuyên suốt trước, trong và sau khi tiêm lỗi.
+
+          **4 tham số của một tải nền (Background Load) chuẩn cho Failover Test:**
+          - **Cường độ tải (RPS / Concurrency):** Thường đặt bằng lưu lượng trung bình giờ cao điểm (`Peak Normal`, ví dụ 70–80% tải thiết kế) để thấy rõ áp lực lên node còn sống sau khi gánh thay node chết.
+          - **Tỷ lệ Read vs Write:** Phải có luồng ghi đồng thời (`INSERT`/`UPDATE`) chứ không chỉ bắn `GET /health` — vì nhiều lỗi failover DB chỉ nổ khi có transaction ghi đang bay (in-flight write) hoặc replication lag.
+          - **Phân bố dữ liệu thực tế (Zipfian / Hot-key skew):** Không chọn ID ngẫu nhiên phân bố đều nếu ngoài đời 80% traffic dồn vào 5% sản phẩm hot (dễ lộ contention lock khi chuyển vùng/failover cache).
+          - **Khởi động trước & duy trì sau (Warm-up + Cooldown):** Chạy ổn định tối thiểu 5–10 phút trước khi tiêm lỗi (để JIT, cache, connection pool ấm lên) và giữ tiếp sau failover để đo khả năng xả backlog.
+
+          **Ví dụ minh họa (kịch bản k6 cho tải nền failover):**
+          ```text
+          00m–05m: Warm-up lên 400 RPS (80% Read, 20% Write) -> xác nhận steady state
+          05m:     Tiêm lỗi (tắt Primary DB / 1 AZ) trong khi tải vẫn giữ 400 RPS
+          05m–15m: Đo độ trễ chuyển đổi, lỗi transaction dở dang và thời gian xả backlog
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng quên kiểm tra headroom của cụm sau failover: nếu 3 node chạy ở 80% CPU mỗi node và bạn tắt 1 node, 2 node còn lại cần gánh `120%` mỗi node -> sẽ gây **cascading failure** ngay cả khi cơ chế failover định tuyến hoạt động hoàn hảo!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi phép thử fault injection có thể lan sang hệ thống dùng chung, bạn giới hạn phạm vi tác động bằng cách nào?"
+        knowledge: "Kiểm soát bán kính ảnh hưởng (blast radius) bằng cách cô lập môi trường hoặc định tuyến lỗi theo tenant/header thử nghiệm, giới hạn tỷ lệ phần trăm instance hoặc lưu lượng bị tiêm lỗi, đặt thời lượng tự động hoàn tác (TTL) và cấu hình cơ chế ngắt khẩn cấp (kill switch) ngay khi chỉ số bảo vệ vượt ngưỡng."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm soát **Blast Radius (bán kính ảnh hưởng)** bằng bốn hàng rào bảo vệ bắt buộc: **cô lập môi trường/nhãn định tuyến (`X-Chaos-Test` / tenant thử nghiệm)**, **tiêm lỗi theo tỷ lệ nhỏ (1 pod hoặc 1–5% traffic)**, **thời lượng tự động hoàn tác (TTL)**, và **nút ngắt khẩn cấp (Kill Switch / Abort Condition)** giám sát tự động.
+
+          **4 lớp khóa an toàn khi chạy Fault Injection:**
+          - **1. Cô lập mục tiêu (Target Scoping):** Ưu tiên chạy trên staging cô lập; nếu bắt buộc thử ở môi trường chia sẻ (như canary/pre-prod), chỉ nhắm đúng service/namespace thử nghiệm hoặc chỉ tiêm lỗi cho request mang header/user test (`canary-tenant`), tránh làm hỏng dữ liệu khách hàng hoặc đội khác đang dùng chung DB/broker.
+          - **2. Giới hạn phần trăm & bước tăng dần:** Bắt đầu từ 1 instance hoặc `1%` lưu lượng bị làm chậm, quan sát ổn định mới mở rộng.
+          - **3. TTL bắt buộc (Time-To-Live):** Mọi quy tắc tiêm lỗi (Chaos Mesh, Toxiproxy, `tc`/`iptables`) phải có hẹn giờ tự gỡ (ví dụ tối đa `120s`) phòng trường hợp mất kết nối tới máy điều khiển thí nghiệm!
+          - **4. Kill Switch & Rollback tức thì:** Gắn tự động hủy khi error rate ngoài phạm vi thử nghiệm vượt ngưỡng hoặc cảnh báo dây chuyền nổ lên.
+
+          **Ví dụ minh họa (lọc fault injection chỉ tác động user test bằng Istio/Chaos):**
+          ```yaml
+          # Chỉ chèn độ trễ 3s với request có header x-chaos-cohort: reliability-drill
+          match: [{ headers: { x-chaos-cohort: { exact: "reliability-drill" } } }]
+          fault: { delay: { percentage: { value: 100 }, fixedDelay: 3s } }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Tiêm lỗi vào một **shared dependency** (như Redis chung, Kafka cluster dùng chung hoặc DB staging dùng chung cho 5 đội khác) mà không báo trước hay lọc theo tenant — làm sập toàn bộ môi trường thử của các đội khác.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt kiểm thử chạy dài hạn với kiểm thử chịu tải ngắn hạn theo mục tiêu cần phát hiện như thế nào?"
+        knowledge: "Stress/spike test ngắn hạn tập trung tìm điểm gãy tức thời và giới hạn thông lượng cực đại; soak (endurance) test chạy ở tải ổn định qua nhiều giờ hoặc nhiều ngày nhằm phát hiện các lỗi tích lũy chậm theo thời gian như memory leak, cạn kiệt file descriptor, phình bảng DB/disk, phân mảnh heap và trôi hiệu năng cron/compaction."
+        answer: |
+          **Trả lời trực diện:** **Kiểm thử chịu tải ngắn hạn (Load/Stress/Spike Test)** đẩy lưu lượng lên cao trong vài phút–1 giờ để tìm **giới hạn thông lượng cực đại và điểm gãy tức thời**, còn **Kiểm thử chạy dài hạn (Soak / Endurance Test)** giữ tải ổn định trong **nhiều giờ hoặc nhiều ngày** để phơi bày các lỗi **tích lũy âm thầm theo thời gian** như memory leak, rò rỉ socket/FD và phình dữ liệu.
+
+          **Bảng so sánh Load/Stress Test ngắn hạn vs Soak Test dài hạn:**
+          | Tiêu chí | Stress / Spike Test (Ngắn hạn) | Soak / Endurance Test (Dài hạn) |
+          | :--- | :--- | :--- |
+          | Thời lượng | 5 – 60 phút | 8 – 72+ giờ liên tục |
+          | Mức tải | Đẩy vượt ngưỡng thiết kế (150–300%) hoặc giật cục | Tải vận hành bình thường / cao điểm bền vững (60–80%) |
+          | Lỗi phát hiện được | Nghẽn CPU/DB lock tức thời, thiếu autoscale, thread pool nhỏ | Memory leak, rò rỉ DB connection/FD, đầy disk log, GC degradation, cron job đụng tải |
+
+          **Ví dụ minh họa:**
+          ```text
+          Một service chạy Stress Test 15 phút ở 2.000 RPS hoàn toàn xanh.
+          Nhưng chạy Soak Test 12 giờ ở 600 RPS: đến giờ thứ 9 hết file descriptor do quên đóng HTTP InputStream khi đối tác trả lỗi 4xx -> dịch vụ sập!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý chi phí môi trường của Soak Test: phải cấu hình retention cho hệ thống logging/metrics và dung lượng đĩa trên môi trường test đủ cho 24–72 giờ, đồng thời dọn dữ liệu sinh ra nếu chạy lặp lại nhiều ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong một bài soak test, bạn theo dõi biến động heap, connection pool, thread và hàng đợi ra sao?"
+        knowledge: "Thu thập chuỗi thời gian liên tục (time-series) thay vì chỉ lấy trung bình cuối bài: quan sát đáy heap sau mỗi kỳ Full GC (sawtooth pattern ổn định hay tăng dần), tỷ lệ active/idle/pending của DB & HTTP connection pool, số lượng thread theo trạng thái (RUNNABLE, BLOCKED, WAITING) và độ sâu/tuổi của hàng đợi nội bộ lẫn broker."
+        answer: |
+          **Trả lời trực diện:** Trong suốt bài soak test, tôi theo dõi **xu hướng chuỗi thời gian (time-series trend)** trên cả 4 trụ cột tài nguyên — **Heap sau GC**, **Connection Pool (DB/HTTP)**, **JVM Threads**, và **Queue Depth/Age** — chứ không bao giờ chỉ nhìn con số trung bình ở cuối bài test.
+
+          **Những chỉ số và hình dạng đồ thị cần quan sát ở từng trụ cột:**
+          - **JVM Heap & GC:** Xem đường nối các **điểm đáy (trough) ngay sau mỗi kỳ Full GC/Mixed GC** có nằm ngang ổn định (dạng răng cưa đều — sawtooth) hay nhích lên dần theo giờ; đồng thời theo dõi `% time spent in GC` và native memory (RSS vs Xmx).
+          - **Connection Pool (HikariCP, HTTP pool):** Theo dõi `active`, `idle`, `pending` (threads waiting for connection) và `acquire_timeout` — nếu `active` cứ tăng dần về `maxPoolSize` rồi `pending > 0` kéo dài dù RPS không đổi là dấu hiệu rò rỉ kết nối.
+          - **Threads:** Quan sát tổng số thread (đề phòng tạo thread vô hạn không shutdown `ExecutorService`) và tỷ lệ thread ở trạng thái `BLOCKED` (tranh chấp lock) hoặc `WAITING`.
+          - **Queues (Executor queue & Kafka/RabbitMQ):** Đo cả **độ sâu (depth)** lẫn **tuổi của thông điệp cũ nhất (oldest message age/lag)** — backlog không được trôi tăng dần theo thời gian.
+
+          **Ví dụ minh họa (đọc biểu đồ GC sawtooth):**
+          ```text
+          Khỏe mạnh:  Heap sau Full GC luôn tụt về ~320 MB (giờ 1 = 320MB, giờ 6 = 325MB, giờ 12 = 318MB).
+          Bất thường: Heap sau Full GC tăng tuyến tính (giờ 1 = 320MB -> giờ 6 = 780MB -> giờ 10 = 1.4GB -> OOM!).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Đừng chỉ nhìn `heap_used` trung bình vì trước lúc GC nó luôn dao động lên xuống; **chỉ số đáy heap ngay sau GC (`jvm_memory_used_bytes` sau Major/Old GC) kết hợp RSS của container** mới nói lên sự thật về rò rỉ bộ nhớ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện memory leak hoặc rò rỉ tài nguyên qua nhiều giờ vận hành bằng những bằng chứng nào?"
+        knowledge: "Kết hợp nhiều bằng chứng hội tụ: đường đáy heap sau GC tăng đơn điệu không hồi phục, thời gian dành cho GC tăng dần dẫn đến suy giảm throughput, `OutOfMemoryError`/native RSS tăng liên tục, số socket `CLOSE_WAIT` hoặc file descriptor (`lsof`) tăng không giảm, và đối chiếu heap dump (histogram/dominator tree) giữa hai mốc thời gian."
+        answer: |
+          **Trả lời trực diện:** Tôi xác nhận rò rỉ bộ nhớ hoặc tài nguyên bằng **bằng chứng hội tụ từ xu hướng chuỗi thời gian và chênh lệch snapshot giữa hai mốc giờ** (ví dụ giờ thứ 1 so với giờ thứ 6): **đáy heap sau GC (hoặc container RSS) tăng đơn điệu không hồi phục**, **tỷ lệ thời gian GC tăng làm rớt throughput**, hoặc **số lượng File Descriptor / socket `CLOSE_WAIT` tăng tuyến tính**, sau đó đối chiếu **Heap Dump diff** để chỉ đích danh class giữ tham chiếu.
+
+          **Bộ bằng chứng xác thực theo từng loại rò rỉ:**
+          - **Java Heap Leak:** (1) Đáy Old Gen sau Full GC tăng liên tục; (2) GC pause frequency & CPU tăng vọt; (3) So sánh 2 heap dump (`jcmd <pid> GC.heap_dump`) bằng Eclipse MAT (Dominator Tree / Leak Suspects) thấy một `Map`/`List`/`ThreadLocal` phình to không giải phóng.
+          - **Off-Heap / Native Leak:** Heap ổn định nhưng `container_memory_working_set_bytes` (RSS) tăng dần đến khi bị K8s `OOMKilled` (`Exit 137`) — thường do `DirectByteBuffer`, thư viện JNI, hoặc tạo classloader liên tục (Metaspace).
+          - **Resource / Socket / FD Leak:** `lsof -p <pid> | wc -l` hoặc `/proc/<pid>/fd` tăng liên tục, hoặc `ss -tan` tích tụ nhiều socket ở trạng thái `CLOSE_WAIT` do quên đóng `InputStream`/`Response`/`Connection`.
+
+          **Ví dụ minh họa (lệnh lấy bằng chứng trực tiếp trong soak test):**
+          ```bash
+          jcmd 1 GC.class_histogram | head -n 20   # Chụp lúc giờ 1 và giờ 6 để so số lượng instance giữ sống
+          ls /proc/1/fd | wc -l                    # Đếm số file descriptor đang mở
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phân biệt:* Một cache LRU tăng dần đến giới hạn tối đa (`maxSize = 100.000`) rồi đi ngang ở giờ thứ 2 **không phải là memory leak** mà là warm-up cache; chỉ kết luận leak khi đường đáy tiếp tục tăng vượt ngưỡng ổn định sau giai đoạn warm-up!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi số lỗi tăng dần theo thời gian, bạn phân biệt suy giảm hệ thống với thay đổi lưu lượng như thế nào?"
+        knowledge: "Chuẩn hóa tỷ lệ lỗi theo lưu lượng (error rate % trên RPS thay vì đếm tuyệt đối), giữ tải đầu vào không đổi trong suốt soak test và đối chiếu đồng thời với các chỉ số bão hòa (độ trễ p95/p99, CPU, GC pause, thời gian chờ connection pool) để chứng minh suy giảm xuất phát từ trạng thái tích lũy nội tại chứ không phải do tăng tải."
+        answer: |
+          **Trả lời trực diện:** Tôi không bao giờ nhìn số đếm lỗi tuyệt đối (`error_count`), mà **chuẩn hóa thành tỷ lệ lỗi trên lưu lượng (`error_rate = errors / total_requests`)** tại **mức tải đầu vào giữ cố định không đổi**, đồng thời đối chiếu chéo với các chỉ số bão hòa nội bộ (GC pause, p99 latency, connection pool wait) để tách biệt rõ **suy giảm nội tại (software aging)** với **biến động tải ngoài**.
+
+          **Cách tách bạch hai nguyên nhân một cách khoa học:**
+          - **Khóa biến tải đầu vào trong Soak Test:** Giữ ổn định `RPS` (và kiểm tra tài nguyên của chính máy tạo tải để chắc chắn load generator không tăng tốc hay nghẽn).
+          - **Chuẩn hóa theo đơn vị lưu lượng:** Nếu RPS giữ nguyên `500/s` (hoặc giảm nhẹ) mà `error_rate` tăng từ `0.01% -> 0.5% -> 4%`, kèm `p99 latency` và `GC time` phình to dần -> chắc chắn là suy giảm tích lũy bên trong hệ thống.
+          - **Nếu chạy trên môi trường có tải biến thiên (như shadow traffic):** Vẽ biểu đồ scatter plot giữa `RPS` và `error_rate` hoặc so sánh cùng mức `RPS` ở hai thời điểm cách nhau 6 giờ; nếu tại cùng mức `500 RPS` mà giờ thứ 6 lỗi cao gấp 10 lần giờ thứ 1 thì đó là suy giảm hệ thống.
+
+          **Ví dụ minh họa:**
+          ```text
+          Giờ 1: 500 RPS | CPU 40% | p99 120ms | error_rate 0.02% (10 lỗi/100s)
+          Giờ 8: 500 RPS | CPU 88% | p99 1.8s  | error_rate 3.50% (1.750 lỗi/100s)  -> Suy giảm nội tại rõ ràng!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cần kiểm tra thêm cả **sự thay đổi phân bố payload theo thời gian** (ví dụ bảng dữ liệu phình to dần từ `100K` lên `10M` dòng trong suốt soak test làm truy vấn thiếu index chậm dần -> gây timeout dù RPS không đổi!).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Fault Injection, Lỗi phụ thuộc và Cơ chế chịu lỗi"
+    questions:
+      - index: 0
+        question: "Bạn xác định mức độ chịu lỗi mong đợi khi một dịch vụ phụ thuộc phản hồi chậm hoặc không phản hồi ra sao?"
+        knowledge: "Phân loại mức độ thiết yếu của từng phụ thuộc (critical vs non-critical): với phụ thuộc không thiết yếu cần cô lập bằng bulkhead/timeout để không kéo sập luồng chính và trả kết quả suy giảm; với phụ thuộc thiết yếu cần xác định rõ ngưỡng timeout tổng thể (error budget/latency budget), cơ chế retry an toàn hoặc thất bại nhanh (fail-fast)."
+        answer: |
+          **Trả lời trực diện:**
+          Mức độ chịu lỗi được xác định bằng cách phân loại phụ thuộc thành **thiết yếu (critical)** hay **không thiết yếu (non-critical)** trên từng hành trình nghiệp vụ, rồi gắn rõ **latency/error budget**, ngưỡng **timeout** và kỳ vọng **degradation** hoặc **fail-fast**. Không thể dùng một chính sách timeout hay fallback chung cho mọi dependency vì sẽ vừa làm nghẽn luồng chính vừa che giấu lỗi nghiêm trọng.
+
+          | Loại phụ thuộc | Mức ảnh hưởng khi chậm/chết | Cơ chế bảo vệ ưu tiên | Hành vi mong đợi cần kiểm thử |
+          | :--- | :--- | :--- | :--- |
+          | **Non-critical** (gợi ý sản phẩm, điểm thưởng) | Không chặn giao dịch chính | Timeout ngắn + Bulkhead cô lập + Fallback/cache | Bỏ qua nhanh, trả kết quả suy giảm, thread pool chính không cạn |
+          | **Critical** (cổng thanh toán, khóa tồn kho) | Không thể hoàn tất nghiệp vụ an toàn | Latency budget + Retry có kiểm soát + Circuit breaker fail-fast | Hoàn thành trong ngưỡng timeout tổng hoặc báo lỗi rõ ràng, không treo vô hạn |
+
+          **Ví dụ minh họa ma trận kỳ vọng chịu lỗi cho luồng Checkout:**
+          ```yaml
+          checkout_dependency_matrix:
+            total_latency_budget_ms: 1500
+            dependencies:
+              recommendation_service:
+                criticality: non-critical
+                timeout_ms: 120
+                isolation: "dedicated bulkhead (max 10 concurrent)"
+                on_failure: "return empty list & continue checkout"
+              payment_gateway:
+                criticality: critical
+                timeout_ms: 800
+                retry: "0 on unknown write state (or idempotent key)"
+                on_failure: "fail-fast with HTTP 503 & circuit breaker"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy tổng timeout cộng dồn:** Nếu caller có budget 1500 ms nhưng đặt `timeout = 800 ms` kèm 2 lần retry cho dependency critical, tổng thời gian chờ có thể vọt lên 2400 ms và khiến upstream timeout trước khi nhận kết quả.
+          - **Phụ thuộc "tưởng non-critical nhưng lại dùng chung pool":** Nếu không có bulkhead riêng, dịch vụ gợi ý bị treo vẫn có thể làm cạn connection/thread pool chung của luồng thanh toán.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô phỏng mất kết nối mạng tới database trong môi trường thử nghiệm có kiểm soát như thế nào?"
+        knowledge: "Phân biệt mô phỏng từ chối kết nối nhanh (TCP RST/đóng cổng) với mất gói im lặng (blackhole/drop packet bằng `iptables`, `tc`, Toxiproxy hoặc Chaos Mesh): blackhole thường nguy hiểm hơn vì khiến socket chờ tới hết TCP/JDBC timeout, qua đó kiểm tra được cấu hình `connectTimeout`, `socketTimeout`, validation query của pool và hành vi thread bị nghẽn."
+        answer: |
+          **Trả lời trực diện:**
+          Cần mô phỏng cả hai hình thái lỗi là **từ chối kết nối nhanh (TCP RST / đóng cổng)** và **mất gói im lặng (blackhole / DROP packet)** bằng `iptables`, `tc`, Toxiproxy hoặc Chaos Mesh trong môi trường tách biệt. Trong đó, blackhole quan trọng hơn nhiều vì nó tái hiện đúng tình huống socket bị treo chờ cho tới khi chạm `connectTimeout`/`socketTimeout` và bộc lộ lỗi nghẽn connection pool.
+
+          | Chế độ mô phỏng lỗi mạng DB | Tín hiệu ở tầng mạng | Cơ chế được kiểm chứng | Rủi ro thường phát hiện |
+          | :--- | :--- | :--- | :--- |
+          | **TCP RST / Stop DB process** | Báo `Connection refused` gần như tức thì | Fail-fast, connection pool eviction, reconnect | Pool giữ kết nối hỏng, không kiểm tra lại trước khi cấp |
+          | **Blackhole (DROP 100% packet)** | Không nhận ACK/FIN/RST; socket chờ im lặng | `connectTimeout`, `socketTimeout`, validation timeout | Thread bị treo 15–30 phút theo OS TCP timeout nếu thiếu socket timeout |
+          | **Packet loss / latency cao** | Giao tiếp chập chờn, timeout ngẫu nhiên | Pool borrow timeout, query cancel, giải phóng thread | Cạn pool âm thầm do request cũ chưa chịu nhả kết nối |
+
+          **Ví dụ minh họa chèn blackhole tới cổng PostgreSQL bằng `iptables` (trong test env):**
+          ```bash
+          # Chặn im lặng toàn bộ gói đi tới DB host (không gửi RST)
+          sudo iptables -A OUTPUT -d 10.20.30.40 -p tcp --dport 5432 -j DROP
+
+          # Kiểm chứng metric: connection acquire time <= connectTimeout, không treo thread vô hạn
+          # Khôi phục đường mạng sau bài test để đo thời gian pool tự hồi phục
+          sudo iptables -D OUTPUT -d 10.20.30.40 -p tcp --dport 5432 -j DROP
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Nhầm lẫn "tắt container DB" với "đứt mạng DB":** Dừng process DB gửi TCP FIN/RST ngay lập tức nên ứng dụng fail rất nhanh và tạo cảm giác an toàn giả, trong khi đứt cáp/firewall drop ngoài thực tế thường là blackhole.
+          - **Kiểm tra cả kết nối đang mở (established) lẫn kết nối mới:** Nhiều driver phân tách `connectTimeout` với `socketTimeout` (read timeout); nếu chỉ đặt `connectTimeout`, các query đang chạy trước thời điểm đứt mạng vẫn có thể treo vĩnh viễn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi dependency trả lỗi ngắt quãng, bạn kiểm chứng timeout, retry và circuit breaker hoạt động đúng ra sao?"
+        knowledge: "Dựng chuỗi lỗi có kiểm soát trên proxy/mock (trễ vượt timeout, lỗi 503 xen kẽ 200) để xác minh phối hợp giữa ba lớp: timeout cắt kịp thời từng lần gọi, retry chỉ chạy cho lỗi tạm thời trong giới hạn ngân sách thời gian, và circuit breaker chuyển đúng các trạng thái Closed -> Open (fail-fast không gọi xuống dưới) -> Half-Open -> Closed."
+        answer: |
+          **Trả lời trực diện:**
+          Ta dựng một proxy/fault-injector có kịch bản định sẵn (xen kẽ `503 Service Unavailable`, độ trễ vượt ngưỡng `timeout`, và `200 OK`) rồi đối chiếu **trace/log** và **counter gọi xuống dependency** qua từng pha. Bài kiểm thử chỉ đạt khi chứng minh được sự phối hợp đúng thứ tự: **timeout** cắt từng attempt kịp thời, **retry** chỉ kích hoạt với lỗi transient trong budget, và **circuit breaker** đi đúng chu trình `Closed -> Open -> Half-Open -> Closed`.
+
+          | Lớp bảo vệ | Tiêu chí kiểm chứng trên chuỗi lỗi ngắt quãng | Tín hiệu bằng chứng cần quan sát |
+          | :--- | :--- | :--- |
+          | **Timeout** | Cắt mỗi lần gọi chậm đúng ngưỡng đã cấu hình | Latency từng attempt <= ngưỡng timeout + dung sai nhỏ; không treo socket |
+          | **Retry** | Chỉ retry lỗi tạm thời (503, timeout); bỏ qua lỗi 400/422 | Tổng attempt <= `maxAttempts`; dừng sớm nếu hết deadline tổng |
+          | **Circuit Breaker** | Đạt ngưỡng failure rate thì mở mạch (`Open`), chặn gọi xuống | Metric state chuyển `Closed -> Open`, số request thật tới mock giảm về 0 trong `Open` |
+          | **Phục hồi (Half-Open)** | Sau `waitDurationInOpenState`, chỉ cho số ít probe đi qua | Vài request thử thành công -> chuyển `Closed`; thất bại -> quay lại `Open` |
+
+          **Ví dụ minh họa kịch bản chuỗi lỗi kiểm thử 3 lớp:**
+          ```text
+          Phase 1 (Closed - Normal):   Mock trả 200 OK (50ms)       -> CB=CLOSED, gọi thẳng xuống mock
+          Phase 2 (Slow + 503 burst):  Mock delay 2s + 503 (70%)    -> Timeout cắt tại 500ms, retry max 2 lần
+          Phase 3 (Open - Fail-fast):  Vượt failureRateThreshold    -> CB=OPEN, app trả lỗi < 5ms, mock hit = 0
+          Phase 4 (Half-Open -> Rec):  Mock trả lại 200 OK          -> CB thử N probe OK -> CB=CLOSED bình thường
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Sai thứ tự bọc (decorator order):** Nếu đặt Retry bọc ngoài Circuit Breaker, một lần Open có thể bị tính hoặc tiêu tốn nhầm lượt retry; nếu đặt Timeout quá lớn bao trùm cả Retry thay vì từng attempt (hoặc ngược lại thiếu tổng deadline), hành vi fail-fast sẽ lệch hoàn toàn so với thiết kế.
+          - **Tránh test bằng `sleep` cứng hay tỷ lệ ngẫu nhiên thuần:** Dùng chuỗi phản hồi xác định (deterministic state/sequence) kết hợp kiểm tra metric chuyển trạng thái của circuit breaker để bài test không bị flaky trên CI.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế retry với giới hạn số lần, exponential backoff và jitter để tránh khuếch đại quá tải như thế nào?"
+        knowledge: "Hiểu nguy cơ retry storm (bão thử lại) và hiệu ứng đàn (thundering herd): giới hạn chặt `maxAttempts` (và áp dụng retry budget ở tầng caller), giãn khoảng chờ theo hàm mũ kèm yếu tố ngẫu nhiên (full/decorrelated jitter) để phân tán lưu lượng phục hồi, và chỉ retry các thao tác an toàn trước lỗi transient."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh **retry storm** và **thundering herd** đánh sập hệ thống đang suy yếu, retry phải hội đủ bốn ràng buộc: giới hạn chặt `maxAttempts` kèm **retry budget** theo tỷ lệ lưu lượng, giãn thời gian chờ theo **exponential backoff**, trộn **jitter ngẫu nhiên** (full hoặc decorrelated jitter) để rải đều thời điểm gửi lại, và chỉ retry lỗi tạm thời trên các thao tác an toàn/idempotent.
+
+          | Thành phần thiết kế | Vấn đề nếu cấu hình sai | Thiết kế chuẩn cần kiểm chứng |
+          | :--- | :--- | :--- |
+          | **`maxAttempts` + Retry Budget** | N tầng microservice cùng retry 3 lần gây nhân tải $3^N$ | Khống chế tối đa 2–3 lần; tổng retry toàn hệ thống <= 10–20% tổng request |
+          | **Exponential Backoff** | Retry dồn dập mỗi 100 ms làm CPU/DB nghẽn nặng thêm | Nhân đôi thời gian chờ sau mỗi lần lỗi và chặn trần `maxDelay` |
+          | **Full / Decorrelated Jitter** | Hàng nghìn client thức dậy cùng lúc tạo sóng spike mới | Trộn ngẫu nhiên khoảng chờ trong `[0, base * 2^attempt]` để làm phẳng tải |
+          | **Điều kiện phân loại lỗi** | Retry cả lỗi 400 Bad Request hay lỗi nghiệp vụ không thể tự khỏi | Chỉ retry `503/429/timeout/connection reset` và tôn trọng `Retry-After` nếu có |
+
+          **Ví dụ minh họa công thức Full Jitter trong bài test phân bố lưu lượng retry:**
+          ```text
+          baseDelayMs = 100, maxDelayMs = 2000, attempt = 1..3
+          - Cap exponential delay: exp = min(maxDelayMs, baseDelayMs * (2 ^ attempt))
+          - Full Jitter wait:      sleep = random_uniform(0, exp)
+          Kỳ vọng khi 1.000 request lỗi cùng lúc ở t=0:
+          - Không jitter: tạo 3 đỉnh xung đồng thời (1.000 req/s) ở 200ms, 400ms, 800ms
+          - Có Full Jitter: lưu lượng retry được trải phẳng theo thời gian, giảm đỉnh QPS
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Retry đa tầng (cascading retries):** Nếu API Gateway retry 3 lần, Order Service retry 3 lần, Payment Client retry 3 lần thì 1 lỗi ở cuối chuỗi sinh ra $3 \times 3 \times 3 = 27$ request; thường chỉ nên retry ở một tầng phù hợp hoặc dùng deadline propagation (`X-Request-Deadline`) để cắt chuỗi retry.
+          - **Không quên kiểm tra hậu quả lên thread/queue khi sleep:** Đợi backoff đồng bộ giữ thread bận lâu hơn và dễ làm đầy thread pool nếu không có giới hạn concurrency (bulkhead).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong thao tác ghi dữ liệu, bạn kiểm tra tính idempotent khi client retry sau timeout bằng cách nào?"
+        knowledge: "Mô phỏng tình huống server đã xử lý ghi thành công nhưng phản hồi bị trễ/rớt mạng khiến client gặp read timeout và gửi lại cùng request (cùng `Idempotency-Key` hoặc mã giao dịch); xác minh hệ thống trả về kết quả nhất quán mà không tạo bản ghi trùng, không trừ tiền/kho hai lần và xử lý an toàn khi hai lần gọi đè nhau đồng thời."
+        answer: |
+          **Trả lời trực diện:**
+          Ta mô phỏng chính xác kịch bản **"server đã commit thành công nhưng response bị trễ quá `readTimeout` hoặc bị proxy cắt rớt"**, buộc client retry với cùng `Idempotency-Key` (hoặc mã giao dịch). Bài test phải xác nhận cả hai trường hợp — **retry tuần tự sau timeout** và **hai request trùng key đi vào song song** — đều chỉ tạo đúng 1 bản ghi, chỉ trừ tiền/tồn kho 1 lần và trả về kết quả nhất quán.
+
+          | Kịch bản kiểm thử Idempotency | Cách mô phỏng sự cố | Dữ liệu/Trạng thái cần khẳng định |
+          | :--- | :--- | :--- |
+          | **Server commit xong, response bị drop/trễ** | Proxy cho request đi qua server, giữ/drop response ở lượt đầu, cho lượt retry qua bình thường | Số dòng giao dịch = 1, số dư/kho chỉ đổi 1 lần, HTTP status & body nhất quán |
+          | **Hai request trùng key gửi đồng thời** | Bắn 2 request cùng `Idempotency-Key` tại cùng thời điểm bằng barrier/thread pool | 1 request xử lý hoặc khóa bi quan/unique constraint, request kia chờ hoặc trả 409/kết quả đã lưu, không race condition |
+          | **Trùng key nhưng khác payload** | Gửi lại cùng `Idempotency-Key` với `amount` hoặc `orderId` khác | Server từ chối (ví dụ `422`/`409`) thay vì âm thầm trả kết quả cũ sai lệch |
+
+          **Ví dụ minh họa kịch bản test timeout giả lập sau khi server đã ghi:**
+          ```text
+          1. Client gửi POST /payments (Header: Idempotency-Key: pay-991, amount: 500000)
+          2. Proxy cho request vào Backend -> Backend ghi DB & trừ số dư (1 lần)
+          3. Proxy trì hoãn response 5s -> Client gặp ReadTimeout (2s) và retry cùng Key pay-991
+          4. Assert:
+             - DB bảng payments chỉ có đúng 1 record cho pay-991
+             - Số dư tài khoản chỉ giảm đúng 500000 (không thành 1000000)
+             - Response lần 2 trả đúng payment_id của lần 1
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Lỗi kinh điển khi dùng check-then-insert ở tầng code:** Nếu chỉ `SELECT` kiểm tra tồn tại rồi mới `INSERT`, hai request retry đến sát nhau vẫn đâm xuyên qua cùng lúc; bắt buộc phải kiểm thử dưới tải đồng thời để kiểm chứng `UNIQUE` constraint hoặc atomic lock.
+          - **Vòng đời lưu khóa idempotency (TTL):** Nếu TTL quá ngắn hơn cửa sổ retry của client hoặc queue dead-letter, lần retry muộn vẫn có nguy cơ tạo giao dịch trùng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi service phụ thuộc bị ngắt hoàn toàn, bạn đánh giá khả năng giảm chức năng có kiểm soát như thế nào?"
+        knowledge: "Kiểm thử graceful degradation khi dependency ở trạng thái down hoàn toàn trong thời gian dài: xác nhận ứng dụng vẫn giữ được các chức năng lõi không phụ thuộc (bulkhead ngăn cạn thread pool chung), trả dữ liệu cache/mặc định hợp lệ hoặc thông báo lỗi rõ ràng, và tự hồi phục khi dependency sống lại mà không cần restart."
+        answer: |
+          **Trả lời trực diện:**
+          Ta cho dịch vụ phụ thuộc ở trạng thái **down hoàn toàn kéo dài** dưới tải hỗn hợp gồm cả luồng phụ thuộc lẫn các luồng lõi độc lập, rồi kiểm tra 3 điểm: **chức năng lõi không bị kéo chậm/sập theo**, **luồng bị ảnh hưởng trả fallback hoặc thông báo rõ ràng**, và **hệ thống tự phục hồi hoàn toàn khi dependency lên lại mà không phải restart**.
+
+          | Tiêu chí đánh giá Graceful Degradation | Cách kiểm chứng trong bài test | Ngưỡng đạt (Pass criteria) |
+          | :--- | :--- | :--- |
+          | **Cô lập lỗi (Blast radius control)** | Gọi song song API lõi (tạo đơn) và API cần dependency (gợi ý/đánh giá) khi dependency tắt | API lõi vẫn đạt SLO latency/availability; thread/connection pool không cạn |
+          | **Hành vi fallback hợp lệ** | Kiểm tra response của API gọi tới dependency bị tắt | Trả cache/giá trị mặc định đúng schema hoặc mã lỗi rõ ràng, không lộ stacktrace/500 mù mờ |
+          | **Tự phục hồi (Self-healing)** | Bật lại dependency và giữ nguyên tải trong 5–10 phút, tuyệt đối không restart app | Circuit breaker tự đóng lại, tỷ lệ gọi fallback về 0%, không cần can thiệp thủ công |
+
+          **Ví dụ minh họa kịch bản test down kéo dài trên luồng Trang chủ & Đặt hàng:**
+          ```text
+          t = 0..2m  : Steady state (Order API p99=180ms, Recommendation API 100% live)
+          t = 2..12m : Ngắt hoàn toàn Recommendation Service (100% connection refused)
+                       - Kiểm tra Order API: vẫn p99 <= 220ms, error rate = 0%
+                       - Kiểm tra Home API: trả danh sách bestseller từ cache, HTTP 200 + flag degraded=true
+          t = 12..18m: Khởi động lại Recommendation Service (không restart app chính)
+                       - Kiểm tra tỷ lệ cache fallback giảm về 0%, dữ liệu cá nhân hóa hoạt động lại
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Ngắt chỉ 30 giây không đủ chứng minh graceful degradation:** Phải ngắt đủ lâu để TTL của cache hết hạn và để kiểm tra xem ứng dụng có xử lý được tình huống *stale cache expired* mà không sập hàng loạt (cache stampede) hay không.
+          - **Dependency chết kéo theo rò rỉ bộ nhớ/hàng đợi:** Nếu app dồn sự kiện vào bộ nhớ RAM khi dependency chết kéo dài, app có thể OOM trước khi dependency kịp hồi phục.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đo ảnh hưởng của cơ chế fallback lên độ đúng của dữ liệu và trải nghiệm người dùng ra sao?"
+        knowledge: "Đo lường đồng thời tỷ lệ kích hoạt fallback, độ lệch/độ cũ (staleness) của dữ liệu dự phòng so với dữ liệu gốc, tỷ lệ hoàn thành tác vụ người dùng và cảnh báo ngữ nghĩa trên UI/API (như đánh dấu dữ liệu tạm) để đảm bảo fallback không âm thầm gây sai lệch quyết định nghiệp vụ quan trọng."
+        answer: |
+          **Trả lời trực diện:**
+          Fallback không chỉ là "tránh lỗi HTTP 500", nên ta phải đo song song ba nhóm chỉ số: **tần suất kích hoạt fallback**, **độ lệch và độ cũ (staleness) của dữ liệu dự phòng so với dữ liệu gốc**, và **tỷ lệ hoàn thành tác vụ nghiệp vụ kèm tính minh bạch ngữ nghĩa trên API/UI**. Một fallback trả dữ liệu cũ âm thầm cho quyết định nhạy cảm (giá, tồn kho, số dư) có thể gây thiệt hại lớn hơn cả fail-fast.
+
+          | Trục đo lường | Chỉ số cụ thể | Mục tiêu kiểm chứng |
+          | :--- | :--- | :--- |
+          | **Tần suất & Thời lượng** | `fallback_activation_rate`, thời gian hệ thống ở chế độ degraded | Phát hiện tình trạng hệ thống "sống dựa vào fallback" kéo dài mà không ai biết |
+          | **Độ đúng & Độ cũ dữ liệu** | Độ tuổi dữ liệu cache (`staleness_seconds`), tỷ lệ sai lệch giá/tồn kho | Đảm bảo độ lệch nằm trong giới hạn nghiệp vụ cho phép và chặn fallback với dữ liệu cấm cũ |
+          | **Trải nghiệm & Ngữ nghĩa** | Task completion rate, cờ/cảnh báo `is_estimated` hoặc `stale: true` trên UI/API | Người dùng/client biết dữ liệu là ước tính tạm thời, không hiểu nhầm là cam kết chính xác |
+
+          **Ví dụ minh họa bộ kiểm tra fallback trên API báo giá vận chuyển:**
+          ```json
+          {
+            "shipping_fee": 30000,
+            "currency": "VND",
+            "data_freshness": "fallback_cached_table",
+            "stale_age_seconds": 1420,
+            "ui_notice_code": "ESTIMATED_SHIPPING_FEE"
+          }
+          ```
+          *Trong bài test, nếu `shipping_fee` lệch quá ngưỡng hoặc chính sách cấm dùng giá tạm cho đơn giá trị cao, hệ thống phải từ chối tạo đơn thay vì âm thầm tính sai.*
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "200 OK giả tạo":** Nếu fallback trả về `HTTP 200` với mảng rỗng hoặc số `0` không kèm metadata trạng thái, hệ thống giám sát tưởng service khỏe 100% trong khi người dùng thấy giỏ hàng trống hoặc giá bằng 0.
+          - **Phải test cả tác động phụ phía sau:** Ví dụ nếu fallback cho phép đặt hàng khi dịch vụ kiểm tra gian lận chết, cần xác minh có hàng đợi hậu kiểm (reconciliation/manual review) hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt lỗi ứng dụng, lỗi hạ tầng và lỗi phụ thuộc bên ngoài qua các tín hiệu quan sát nào?"
+        knowledge: "Đối chiếu tương quan đa tín hiệu theo thời gian: distributed trace chỉ ra span nào phát sinh lỗi hoặc nghẽn đầu tiên; metric hạ tầng (node CPU/OOMKill/disk/network drop) loại trừ lỗi tài nguyên; log mã lỗi và trạng thái circuit breaker/dependency health phân tách lỗi logic nội bộ với lỗi từ dịch vụ ngoài."
+        answer: |
+          **Trả lời trực diện:**
+          Ta không kết luận dựa trên một log đơn lẻ mà phải **đối chiếu tương quan đa tín hiệu theo cùng mốc thời gian (`trace_id`, timestamp)**: dùng **distributed trace** để xác định span đầu tiên bị chậm hoặc lỗi, kết hợp **metric hạ tầng** (CPU, OOMKill, I/O, packet drop) và **log/metric trạng thái phụ thuộc** (circuit breaker, dependency status code) để tách rạch ròi nguồn gốc sự cố.
+
+          | Nguồn lỗi | Tín hiệu trên Distributed Trace | Tín hiệu Metric Hạ tầng & Tài nguyên | Tín hiệu Log & Trạng thái App |
+          | :--- | :--- | :--- | :--- |
+          | **Lỗi ứng dụng** | Root/internal span báo exception (`500`, `4xx`) dù child span ngoài vẫn bình thường hoặc chưa kịp gọi | CPU/RAM/Network node ổn định, không throttle hay OOMKill | Stacktrace logic nội bộ, validation, deadlock thread trong app |
+          | **Lỗi hạ tầng** | Nhiều span cùng nhảy thời gian chờ đồng loạt không tương ứng tải ngoài | CPU throttling 100%, OOMKill (`ExitCode 137`), disk full, TCP retransmit tăng vọt | Connection reset, I/O timeout, pod restart liên tục tại một node/AZ |
+          | **Lỗi phụ thuộc ngoài** | Internal span chờ lâu tại child/client span gọi external API; root span bị timeout theo | Tài nguyên node app bình thường (thậm chí CPU thấp do thread ngồi chờ I/O) | Log HTTP `502/503/504` từ upstream, Circuit Breaker chuyển `OPEN`, health dependency `DOWN` |
+
+          **Ví dụ minh họa quy trình khoanh vùng bằng tương quan 3 tín hiệu khi p99 tăng vọt:**
+          ```text
+          1. Trace (trace_id=abc-123): tổng 2100ms = app_logic (25ms) + span_payment_http (2060ms, timeout)
+          2. Infra metrics (app-pod-2): CPU 28%, Memory 45%, 0 OOMKill, packet drop nội bộ = 0
+          3. App/CB metrics: payment_cb_state = OPEN, log ghi upstream_status=504 từ payment-gateway
+          => Kết luận dựa trên bằng chứng: Lỗi xuất phát từ dịch vụ phụ thuộc ngoài, không phải app nghẽn CPU.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy triệu chứng thứ cấp (secondary symptom):** Khi external API chậm khiến thread pool của app đầy và trả `503` cho các endpoint khác, nếu chỉ nhìn metric HTTP `503` của app rất dễ đổ oan cho ứng dụng hoặc hạ tầng; trace theo thời điểm khởi phát giúp nhìn ra nguyên nhân gốc.
+          - **Thiếu đồng bộ đồng hồ hoặc mất `traceparent`:** Nếu không truyền context `traceparent` qua hàng đợi hoặc HTTP header khi inject fault, việc ghép chuỗi nguyên nhân giữa các service sẽ đứt gãy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Failover và Tính sẵn sàng cao"
+    questions:
+      - index: 0
+        question: "Bạn đo thời gian load balancer loại bỏ một instance dừng đột ngột bằng cách nào?"
+        knowledge: "Gửi dòng request liên tục với dấu thời gian và ID từng request tới load balancer, sau đó dừng đột ngột một instance (SIGKILL/terminate container thay vì graceful shutdown); đo khoảng thời gian từ lúc instance ngừng nhận lưu lượng tới khi không còn request nào bị định tuyến nhầm vào instance chết, đối chiếu với cấu hình `healthCheckInterval` và `unhealthyThreshold`."
+        answer: |
+          **Trả lời trực diện:**
+          Ta cho một luồng request liên tục (gắn `request_id`, timestamp và trả về `instance_id`) chạy đều qua load balancer, rồi **giết đột ngột một instance bằng `SIGKILL` hoặc `kill/terminate`** (không dùng graceful shutdown `SIGTERM`). Thời gian loại bỏ được đo bằng khoảng cách từ thời điểm instance chết cho tới **timestamp của request lỗi cuối cùng bị định tuyến nhầm** vào instance đó, rồi đối chiếu với công thức `healthCheckInterval * unhealthyThreshold`.
+
+          | Giai đoạn trong bài đo | Hành động / Tín hiệu cần thu thập | Ý nghĩa đo đạc |
+          | :--- | :--- | :--- |
+          | **1. Baseline (Steady state)** | Gửi ~50–100 req/s gắn `req_id` + timestamp qua LB | Xác nhận lưu lượng phân bổ đều vào các instance khỏe |
+          | **2. Ngắt đột ngột (`t_kill`)** | Gửi `SIGKILL` (`kill -9`) hoặc ngắt mạng pod/VM thay vì `SIGTERM` | Tránh cơ chế deregister/drain êm đẹp che mất độ trễ health check |
+          | **3. Cửa sổ phát hiện lỗi** | Đếm số request gặp `502/504/connection reset` hoặc timeout từ `t_kill` đến `t_last_miss` | Đo chính xác cửa sổ đen: `drain_delay = t_last_miss - t_kill` |
+          | **4. Đối chiếu cấu hình** | So sánh `drain_delay` với `healthCheckInterval`, `healthCheckTimeout`, `unhealthyThreshold` | Khẳng định LB không treo health check lâu hơn thiết kế và instance còn lại gánh tải ổn định |
+
+          **Ví dụ minh họa đối chiếu thời gian loại bỏ instance với cấu hình LB:**
+          ```text
+          Cấu hình Target Group: interval = 5s, timeout = 3s, unhealthyThreshold = 2
+          - t = 10:00:00.000 : SIGKILL pod-B (pod-B ngừng xử lý hoàn toàn)
+          - t = 10:00:00.050 .. 10:00:09.400 : 12% request vẫn bị LB đẩy sang pod-B và nhận 502/timeout
+          - t = 10:00:09.400 : Health check trượt lần 2 -> LB đánh dấu pod-B UNHEALTHY
+          - t > 10:00:09.400 : 100% traffic chỉ vào pod-A/pod-C, 0 request chạm pod-B
+          => Thời gian loại bỏ thực tế = 9.4s (khớp cửa sổ ~8-13s theo threshold * interval).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng `SIGTERM` khi đo:** Graceful shutdown chủ động gọi API deregister khỏi Load Balancer nên cho kết quả gần 0 lỗi, nhưng lại không đo được năng lực phát hiện sự cố treo máy/OOMKill/mất điện đột ngột.
+          - **Hiệu ứng TCP connection keep-alive tái sử dụng:** Nếu client hoặc LB giữ kết nối persistent hay passive health check không cắt kịp, request vẫn có thể rớt thêm vài giây sau khi active probe đã báo unhealthy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế bài test failover cho cụm active-passive và xác định thời điểm hoàn tất chuyển đổi như thế nào?"
+        knowledge: "Tạo tải đọc/ghi liên tục trước, trong và sau khi ngắt node active (tắt nguồn hoặc cô lập mạng); xác định mốc hoàn tất chuyển đổi là thời điểm node passive được bầu làm leader/primary, định tuyến mới ổn định, các kiểm tra ghi mới thành công liên tục và hệ thống quay lại ngưỡng SLI steady state."
+        answer: |
+          **Trả lời trực diện:**
+          Bài test failover active-passive phải chạy **workload đọc và ghi liên tục xuyên suốt 3 pha** (trước, trong và sau khi tắt nguồn hoặc cô lập mạng node active). Thời điểm hoàn tất chuyển đổi không phải lúc process passive vừa bật lên, mà là mốc hội tụ đồng thời: **passive được bầu làm primary mới**, **định tuyến đã chuyển sang node mới**, **các lệnh ghi liên tiếp thành công ổn định**, và **SLI quay về trạng thái steady state**.
+
+          | Mốc thời gian failover | Tiêu chí kiểm chứng bắt buộc | Dấu hiệu chưa thực sự xong |
+          | :--- | :--- | :--- |
+          | **1. Phát hiện & Bầu chọn (Leader election)** | Node active cũ mất lease/heartbeat; node passive chuyển trạng thái `PRIMARY/LEADER` | Cả hai node cùng nhận mình là primary hoặc kẹt trạng thái `CANDIDATE` |
+          | **2. Chuyển định tuyến (Routing cutover)** | Client/VIP/DNS trỏ thành công vào node mới; kết nối cũ vào node chết bị đóng | Traffic vẫn bắn vào VIP cũ hoặc kẹt DNS cache TTL dài |
+          | **3. Chấp nhận ghi liên tục (Write readiness)** | Ít nhất N giây/N probe ghi liên tiếp thành công và đọc lại khớp dữ liệu | Node mới lên nhưng còn ở chế độ `read-only` hoặc đang replay log chưa xong |
+          | **4. Ổn định steady state** | Error rate, p95/p99 latency và độ trễ replication (nếu có) trở lại ngưỡng SLO | Hàng đợi bù tải khiến latency vọt gấp nhiều lần sau khi vừa chuyển đổi |
+
+          **Ví dụ minh họa nhật ký mốc chuyển đổi Active-Passive (failover timeline):**
+          ```text
+          t = 00:00  Workload chạy đều 200 read/s + 50 write/s (steady state p99 = 90ms, err = 0%)
+          t = 02:00  Cô lập mạng node-A (Active cũ) -> bắt đầu cửa sổ gián đoạn ghi
+          t = 02:11  Node-B (Passive) thắng election & promote PRIMARY; fencing chặn node-A
+          t = 02:14  VIP/Router cập nhật đích mới; các lệnh POST write liên tiếp đầu tiên thành công
+          t = 02:25  Hết backlog retry, p99 ổn định < 100ms, error rate = 0% => Hoàn tất failover (25s)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Chỉ kiểm tra health endpoint `/health` trả 200 OK:** Node passive có thể trả `200 OK` ở mức HTTP nhưng vẫn từ chối thao tác ghi (`read-only`), vì thế bắt buộc phải dùng **synthetic write probe** để xác định mốc hoàn tất.
+          - **Quên kiểm thử bước failback (khi node active cũ sống lại):** Nếu không kiểm tra lúc node-A kết nối mạng trở lại, node-A có thể giành lại quyền hoặc mang dữ liệu cũ ghi đè lên hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu dùng cụm active-active, bạn kiểm thử định tuyến và nhất quán khi một vùng bị cô lập ra sao?"
+        knowledge: "Mô phỏng cô lập hoàn toàn một region (network partition hoặc cắt ingress/egress region) trong khi vẫn có người dùng ở cả hai phía: kiểm tra DNS/global load balancer chuyển hướng lưu lượng sang vùng còn lại đúng TTL/healthcheck, khả năng chịu tải của vùng nhận tràn và cơ chế đồng bộ/giải quyết xung đột dữ liệu (conflict resolution) khi vùng cô lập kết nối lại."
+        answer: |
+          **Trả lời trực diện:**
+          Ta mô phỏng **cô lập hoàn toàn một region** (network partition cắt cả link liên vùng lẫn hoặc giữ traffic cục bộ từng phía tùy kịch bản thực tế), đồng thời duy trì người dùng đọc/ghi ở cả hai phía để kiểm thử 3 trục: **tốc độ chuyển hướng của Global LB/DNS**, **sức chịu tải (headroom) của vùng nhận lưu lượng tràn**, và **tính đúng đắn của đồng bộ/giải quyết xung đột khi kết nối thông trở lại**.
+
+          | Hạng mục kiểm thử Active-Active | Kịch bản mô phỏng | Bằng chứng cần xác nhận |
+          | :--- | :--- | :--- |
+          | **Định tuyến toàn cục (GSLB/DNS)** | Đánh rớt health check vùng A từ góc nhìn Internet/Edge | Lưu lượng mới chuyển sang vùng B khớp đúng TTL DNS + healthcheck interval |
+          | **Khả năng chịu tải tràn (Overflow capacity)** | Vùng B gánh lưu lượng gốc + lưu lượng đổ từ vùng A sang | Vùng B không kích hoạt autoscale quá chậm hay sập dây chuyền (cần đủ headroom) |
+          | **Nhất quán & Giải quyết xung đột** | Cô lập đường sync giữa A và B trong khi cả hai vẫn nhận ghi cho cùng bản ghi | Khi nối lại mạng, dữ liệu hội tụ theo rule thiết kế (LWW, CRDT, vector clock hoặc reject/merge) không mất âm thầm |
+
+          **Ví dụ minh họa kịch bản chia cắt vùng A–B rồi hợp nhất lại:**
+          ```text
+          Phase 1 (Partition): Cắt WAN giữa Region-A và Region-B trong 5 phút.
+            - Client-A cập nhật bản ghi X (phiên bản A), Client-B cũng cập nhật bản ghi X (phiên bản B).
+            - Nếu Region-A rớt ingress ngoài, kiểm tra GSLB chuyển traffic A -> B trong <= 60s.
+          Phase 2 (Heal): Mở lại WAN giữa hai Region.
+            - Kiểm tra hàng đợi replication xả hết backlog trong thời gian cam kết.
+            - Xác minh kết quả cuối của X ở cả A và B giống hệt nhau và log/cảnh báo xung đột được ghi nhận đúng rule.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Cạm bẫy "50% capacity mỗi vùng":** Nếu hai vùng bình thường chạy ở mức 70% tải mà thiết kế active-active, khi vùng A chết và dồn sang vùng B, vùng B lập tức vọt lên 140% tải và sập cả hai vùng.
+          - **DNS TTL & Client caching:** Trình duyệt, JVM hay thư viện DNS cũ có thể cache IP vùng chết lâu hơn nhiều so với TTL cấu hình trên Route53/Cloudflare, làm kéo dài thời gian lỗi thực tế của người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện nguy cơ split-brain khi nhiều node đồng thời cho rằng mình là primary như thế nào?"
+        knowledge: "Mô phỏng phân mảnh mạng đối xứng (symmetric network partition chia cụm thành hai nửa không thấy nhau) dưới tải ghi đồng thời từ hai phía; kiểm tra cơ chế quorum/consensus hoặc fencing token có buộc nhóm thiểu số ngừng nhận ghi (read-only/step down) thay vì cả hai phía cùng nhận ghi gây phân kỳ dữ liệu."
+        answer: |
+          **Trả lời trực diện:**
+          Để bóc trần nguy cơ split-brain, ta tạo một **phân mảnh mạng đối xứng (symmetric network partition)** chia cụm thành hai nửa không liên lạc được với nhau, rồi bắn **tải ghi đồng thời vào cả hai nửa**. Nếu hệ thống vận hành đúng, chỉ tối đa một nửa giữ **quorum** được phép nhận ghi, còn nửa thiểu số (hoặc mọi node mất lease/fencing token) phải **step down / chuyển read-only ngay lập tức**, tuyệt đối không để cả hai phía đều báo ghi thành công.
+
+          | Tín hiệu kiểm tra Split-Brain | Cách quan sát trong bài test partition | Dấu hiệu nguy hiểm (Fail) |
+          | :--- | :--- | :--- |
+          | **Vai trò node ở hai phía vách ngăn** | Truy vấn trạng thái leader/role từ cả nhóm A và nhóm B trong lúc cắt mạng | Cả hai bên đồng thời báo `role = PRIMARY/LEADER` và lease đều còn hạn |
+          | **Kết quả ghi ở nhóm thiểu số** | Gửi lệnh ghi kèm `write_id` duy nhất vào node thuộc nhóm không đủ quorum | Lệnh ghi vẫn trả thành công thay vì bị từ chối hoặc treo chờ quorum |
+          | **Kiểm tra Fencing Token ở tầng lưu trữ** | Cho primary cũ (đã bị cô lập) cố ghi thêm một lệnh sau khi primary mới đã có epoch cao hơn | Storage không kiểm tra epoch/fencing token, cho phép primary cũ ghi đè dữ liệu mới |
+          | **Đối chiếu dữ liệu sau khi ghép mạng** | Gỡ rule partition và so sánh lịch sử bản ghi giữa hai nửa | Xuất hiện hai lịch sử phân kỳ (divergent writes) hoặc mất giao dịch vừa commit |
+
+          **Ví dụ minh họa bài test phát hiện Split-Brain trên cụm 3 node (N1, N2, N3):**
+          ```text
+          Trạng thái đầu: N1 = PRIMARY (epoch=5), N2 & N3 = STANDBY.
+          Bước 1: Dùng iptables chia cắt mạng giữa {N1} và {N2, N3} (giữ client nối được tới cả hai bên).
+          Bước 2: Bắn song song POST /records?src=side1 vào N1 và POST /records?src=side2 vào cụm {N2, N3}.
+          Bước 3: Sau vài giây bầu chọn lại:
+            - Kỳ vọng PASS: {N2, N3} (đa số 2/3) bầu N2 lên PRIMARY (epoch=6) và nhận side2; N1 tự step down hoặc bị fencing chặn, từ chối side1.
+            - Kết quả FAIL (Split-brain): Cả side1 và side2 đều trả HTTP 200 OK cùng lúc!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Cụm 2 node không có nhân chứng (tie-breaker/witness):** Cụm chẵn 2 node khi đứt mạng ở giữa sẽ chia thành 1-1 không bên nào đạt đa số; nếu dùng cấu hình tự nâng cấp khi mất heartbeat mà thiếu witness độc lập thì cực kỳ dễ dính split-brain.
+          - **Chỉ kiểm tra trạng thái lúc mới đứt mạng chưa đủ:** Cần test cả **process pause (GC stop-the-world / VM freeze)** vì một primary cũ bị đóng băng qua thời hạn lease rồi tỉnh dậy có thể gửi tiếp gói ghi muộn nếu thiếu fencing token ở tầng storage.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cơ sở dữ liệu chuyển vai trò primary, bạn kiểm tra kết nối ứng dụng và giao dịch đang dở dang ra sao?"
+        knowledge: "Kiểm tra hành vi tầng ứng dụng ngay thời điểm DB promote replica thành primary mới: các giao dịch đang dở dang (in-flight) báo lỗi rollback sạch để caller xử lý, connection pool không giữ kết nối cũ trỏ vào node read-only (`read-only` exception) mà tự làm mới/tái kết nối sang primary mới trong giới hạn thời gian cho phép."
+        answer: |
+          **Trả lời trực diện:**
+          Ngay thời điểm DB switchover/promote replica thành primary mới, ta phải kiểm thử hai lớp đồng thời: **tính nguyên vẹn của giao dịch đang chạy dở (in-flight)** và **khả năng tự làm mới kết nối của connection pool**. Yêu cầu đạt là mọi giao dịch dở dang phải **rollback sạch sẽ** (không ghi nửa vời hoặc kẹt lock), và ứng dụng không được bám kết nối cũ tới node bị hạ xuống `read-only` mà phải chuyển sang primary mới trong thời gian cho phép.
+
+          | Đối tượng kiểm tra | Cơ chế lỗi hay gặp khi DB đổi Primary | Tiêu chí kiểm chứng bắt buộc |
+          | :--- | :--- | :--- |
+          | **Giao dịch đang dở dang (in-flight)** | Trạng thái mập mờ: client timeout nhưng không rõ DB đã commit hay rollback | Giao dịch dở dang không bao giờ để lại bản ghi lệch nửa bảng; caller nhận lỗi rõ ràng và retry an toàn nhờ idempotency |
+          | **Connection Pool (HikariCP, PgBouncer...)** | Pool vẫn giữ TCP connection sống trỏ vào node primary cũ nay đã thành `read-only` replica | Nhận ra lỗi `read-only` / ngắt kết nối và evict toàn bộ pool cũ, mở lại kết nối tới primary mới |
+          | **DNS / Endpoint Discovery** | JDBC driver hoặc JVM cache DNS IP cũ quá lâu (`networkaddress.cache.ttl`) | Thời gian pool chuyển hoàn toàn sang IP primary mới <= ngưỡng RTO kết nối đã cam kết |
+
+          **Ví dụ minh họa kịch bản test JDBC Connection Pool khi PostgreSQL/MySQL đổi Primary:**
+          ```text
+          1. Mở tải 20 giao dịch chuyển khoản song song (mỗi giao dịch update 2 bảng trong 1 transaction).
+          2. Giữa lúc giao dịch đang chạy, thực hiện promote DB-Replica thành Primary mới (DB-Old thành Read-Only).
+          3. Kiểm tra sau switchover:
+             - Kiểm tra bất biến kế toán: tổng số dư hệ thống không đổi (không có giao dịch trừ tiền nhưng chưa cộng).
+             - Theo dõi log lỗi `cannot execute INSERT in a read-only transaction`:
+               chỉ xuất hiện thoáng qua ở vài kết nối cũ rồi biến mất hoàn toàn trong <= 5–10s nhờ pool eviction.
+             - Giao dịch mới tạo thành công 100% mà không cần restart pod ứng dụng.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "Pool giữ kết nối read-only sống mãi":** Với một số DB, primary cũ sau khi tụt xuống replica vẫn nhận kết nối TCP và trả `SELECT` bình thường, nên `validationQuery = SELECT 1` của pool vẫn tưởng kết nối khỏe và không chịu đóng lại cho tới khi gặp lệnh ghi lỗi.
+          - **JVM DNS Caching mặc định:** Nếu ứng dụng Java dùng endpoint DNS động của RDS/Cloud SQL mà giữ `networkaddress.cache.ttl` vô hạn trên các runtime cũ, pool reconnect vẫn quay lại đúng IP cũ dù DB đã promote xong.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thử nghiệm mất một vùng khả dụng mà vẫn xác minh các hành trình nghiệp vụ quan trọng như thế nào?"
+        knowledge: "Thực hiện diễn tập mất toàn bộ một Availability Zone (chặn mạng liên vùng và tắt các pod/node thuộc AZ đó) trong khi chạy liên tục kịch bản kiểm thử các hành trình nghiệp vụ trọng yếu (CUJs); xác minh không có single point of failure ẩn (như cache, broker leader hay NAT gateway nằm đơn lẻ ở AZ bị mất) và vùng còn lại đủ headroom gánh tải."
+        answer: |
+          **Trả lời trực diện:**
+          Ta thực hiện **diễn tập mất toàn bộ một Availability Zone (AZ evacuation / blackhole liên AZ + tắt node/pod ở AZ mục tiêu)** trong khi chạy liên tục bộ kiểm thử **Critical User Journeys (CUJs)** từ góc nhìn người dùng cuối. Mục tiêu không chỉ là xem pod có chạy ở AZ khác không, mà là phát hiện các **Single Point of Failure (SPOF) ẩn** như NAT Gateway, cache cluster, message broker leader hay secret store nằm đơn lẻ ở AZ vừa mất.
+
+          | Thành phần trong diễn tập mất AZ | Cách kiểm tra thực địa | Rủi ro SPOF ẩn thường lộ diện |
+          | :--- | :--- | :--- |
+          | **Hành trình nghiệp vụ lõi (CUJs)** | Synthetic monitor chạy xuyên suốt từ Login -> Tìm kiếm -> Đặt hàng -> Thanh toán | Một bước phụ thuộc ẩn (ví dụ auth hoặc payment proxy) chỉ deploy ở AZ bị mất làm đứt cả hành trình |
+          | **Hạ tầng mạng & Ingress** | Cắt route/NAT/Load Balancer node tại AZ-1 | External webhook hoặc egress API bị nghẽn vì toàn bộ pod ở AZ-2 dùng chung 1 NAT Gateway đặt ở AZ-1 |
+          | **Stateful & Broker** | Ngắt node AZ-1 chứa Redis primary hoặc Kafka partition leader | Quorum thiếu node vì phân bổ 2-1 theo AZ sai, hoặc PVC gắn cứng `ReadWriteOnce` vào AZ-1 không mount sang AZ-2 được |
+          | **Năng lực gánh tải (Headroom)** | Giữ tải đỉnh hoặc 70–80% đỉnh trong lúc chỉ còn AZ-2/AZ-3 | AZ còn lại thiếu CPU/node pool hoặc autoscaler xin node mới không kịp trước khi tải tràn làm sập hệ thống |
+
+          **Ví dụ minh họa kịch bản diễn tập mất AZ-1 cho hệ thống thương mại điện tử:**
+          ```text
+          Chuẩn bị: Tải synthetic cho 3 CUJ chính (Browse, Cart, Checkout) chạy ổn định ở 80% tải mục tiêu.
+          Bước 1: Chặn toàn bộ traffic vào/ra AZ-1 và terminate worker nodes thuộc AZ-1.
+          Bước 2: Quan sát trong 15 phút:
+            - Thời gian GSLB/ALB ngưng gửi traffic vào AZ-1.
+            - Kafka/DB tự chuyển leader sang AZ-2/AZ-3 không mất dữ liệu đã ack.
+            - Tất cả 3 CUJ vẫn đạt tỷ lệ thành công >= 99.9% và p99 <= ngưỡng SLO.
+          Bước 3: Khôi phục AZ-1, kiểm tra tái cân bằng partition/pod không gây nghẽn mới.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy cross-AZ traffic & latency tăng ẩn:** Khi mất một AZ, app ở AZ-2 có thể phải gọi chéo sang DB/cache ở AZ-3 làm tăng RTT và bùng nổ cước cross-AZ hoặc khiến timeout ngắn sát ngưỡng bị vi phạm hàng loạt.
+          - **Bẫy Persistent Volume khóa theo AZ (zone-locked storage):** Trong Kubernetes/cloud, nhiều đội cấu hình Deployment đa AZ nhưng lại gắn volume block chỉ tồn tại ở 1 AZ duy nhất, khiến pod ở AZ khác không thể khởi động thay thế được.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Khôi phục theo RTO/RPO và Tính nhất quán dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt RTO và RPO bằng tình huống mất dịch vụ có dữ liệu ghi gần thời điểm sự cố ra sao?"
+        knowledge: "Minh họa trên trục thời gian sự cố: RPO (Recovery Point Objective) nhìn ngược về quá khứ từ thời điểm hỏng — đo khoảng thời gian tối đa của dữ liệu ghi được phép mất (ví dụ giao dịch commit trong 5 phút cuối trước sự cố có còn sau restore hay không); RTO (Recovery Time Objective) nhìn về phía trước — đo thời gian tối đa từ lúc sự cố xảy ra đến khi dịch vụ phục hồi hoàn toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Đặt tại thời điểm xảy ra sự cố ($T_{\text{fail}}$), **RPO nhìn ngược về quá khứ** để giới hạn lượng dữ liệu mới ghi được phép mất trước $T_{\text{fail}}$, còn **RTO nhìn về tương lai** để giới hạn khoảng thời gian dịch vụ được phép gián đoạn tính từ $T_{\text{fail}}$ tới lúc phục hồi hoàn toàn ($T_{\text{recover}}$).
+
+          | Chỉ tiêu | Hướng nhìn trên trục thời gian | Câu hỏi nghiệp vụ trả lời | Tình huống minh họa |
+          | :--- | :--- | :--- | :--- |
+          | **RPO** (Recovery Point Objective) | Từ $T_{\text{fail}}$ nhìn ngược về quá khứ ($T_{\text{backup}} \rightarrow T_{\text{fail}}$) | Chấp nhận mất tối đa bao nhiêu phút/giờ dữ liệu vừa commit? | Snapshot lúc 13:55, sập DB lúc 14:00 -> mất dữ liệu 5 phút cuối => RPO thực tế = 5 phút |
+          | **RTO** (Recovery Time Objective) | Từ $T_{\text{fail}}$ nhìn tới tương lai ($T_{\text{fail}} \rightarrow T_{\text{recover}}$) | Khách hàng phải chờ tối đa bao lâu đến khi hệ thống chạy lại bình thường? | Sập lúc 14:00, dựng DB + restore + kiểm tra xong lúc 14:18 => RTO thực tế = 18 phút |
+
+          **Ví dụ minh họa trục thời gian mất dữ liệu và thời gian gián đoạn:**
+          ```text
+          13:55 (Last durable sync/WAL)     14:00 (Crash / T_fail)          14:18 (Healthy / T_recover)
+          |<--------- RPO = 5 phút -------->|<--------- RTO = 18 phút --------->|
+          Dữ liệu ghi từ 13:55..14:00 bị mất        Dịch vụ không phục vụ trong 18 phút
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **RTO bằng 0 hay RPO bằng 0 cực kỳ đắt đỏ và thường đánh đổi lẫn nhau:** Muốn RPO gần 0 (synchronous replication across zones) sẽ tăng độ trễ ghi bình thường; còn failover quá nhanh không kiểm tra đồng bộ có thể làm mất dữ liệu hoặc gây split-brain.
+          - **Nhầm lẫn "dựng xong hạ tầng" với đạt RTO:** Nếu server DB bật lại trong 5 phút (chưa kịp warm-up hay mở traffic cho app) mà 20 phút sau khách hàng mới thanh toán được, RTO thực tế vẫn là 20 phút.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn điểm bắt đầu, điểm kết thúc và bằng chứng nào để đo RTO trong diễn tập phục hồi?"
+        knowledge: "Định nghĩa mốc đo tường minh, không thiên vị: điểm bắt đầu là thời điểm tiêm lỗi/sự cố xảy ra (hoặc thời điểm phát hiện tùy hợp đồng đo, cần ghi rõ cả thời gian phát hiện MTTD và phục hồi MTTR); điểm kết thúc là khi người dùng thực hiện thành công hành trình lõi ổn định trở lại kèm bằng chứng log tổng hợp, timestamp healthcheck và dashboard SLI."
+        answer: |
+          **Trả lời trực diện:**
+          Để phép đo RTO khách quan và so sánh được giữa các lần diễn tập, ta chọn **điểm bắt đầu là thời điểm tiêm lỗi/sự cố xảy ra ($T_{\text{incident}}$)** (đồng thời tách riêng mốc phát hiện $T_{\text{detect}}$ để tính MTTD) và **điểm kết thúc là thời điểm luồng nghiệp vụ lõi từ góc nhìn người dùng thành công ổn định trở lại ($T_{\text{steady}}$)**. Kết quả phải đi kèm bộ bằng chứng timestamp không chỉnh sửa được: log synthetic probe, lịch sử cảnh báo và biểu đồ SLI.
+
+          | Mốc trên timeline | Điểm xác định chuẩn | Bằng chứng bắt buộc lưu kèm báo cáo |
+          | :--- | :--- | :--- |
+          | **$T_{\text{incident}}$ (Bắt đầu RTO)** | Thời điểm chạy lệnh chaos/ngắt kết nối hoặc hệ thống bắt đầu trả lỗi đầu tiên | Audit log công cụ chaos + log HTTP 5xx đầu tiên từ synthetic client |
+          | **$T_{\text{detect}}$ (MTTD)** | Thời điểm hệ thống cảnh báo bắn alert tới kênh trực chiến | Timestamp event trên Alertmanager / PagerDuty |
+          | **$T_{\text{mitigate}}$ (Xong thao tác kỹ thuật)** | Thời điểm hoàn tất lệnh failover/restore và DB/app báo healthy | Output command runbook + readiness probe `200 OK` |
+          | **$T_{\text{steady}}$ (Kết thúc RTO)** | Synthetic CUJ (đọc + ghi) thành công liên tục và latency/error quay về ngưỡng SLO | Log synthetic probe PASS liên tiếp + snapshot dashboard SLI |
+
+          **Ví dụ minh họa bảng ghi nhận bằng chứng RTO trong GameDay:**
+          ```text
+          - 09:00:00Z [T_incident]  Chaos script terminate DB primary (audit_id=drill-42)
+          - 09:01:15Z [T_detect]    Alert HighWriteErrorRate kích hoạt trên Slack/Pager (MTTD = 1m15s)
+          - 09:07:40Z [T_mitigate]  Runbook restore + switch endpoint hoàn tất, /health trả 200 OK
+          - 09:09:30Z [T_steady]    Synthetic checkout đạt 100% pass liên tục trong 3 phút, p99 < 250ms
+          => RTO thực đo = 09:09:30 - 09:00:00 = 9 phút 30 giây (đạt mục tiêu RTO <= 15 phút).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tính giờ từ lúc kỹ sư vào họp xử lý":** Nếu người dùng đã lỗi 12 phút trước khi hệ thống cảnh báo kêu và mất thêm 8 phút sửa, việc báo cáo "RTO 8 phút" là gian lận số liệu; luôn phải báo cáo đủ từ lúc sự cố phát sinh.
+          - **Đồng bộ đồng hồ UTC giữa máy test, server và observability:** Nếu các nguồn log lệch múi giờ hoặc trôi NTP vài chục giây, trình tự và thời lượng RTO tính ra sẽ sai lệch.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đo RPO thực tế bằng cách so sánh dữ liệu được xác nhận ghi và dữ liệu sau khôi phục như thế nào?"
+        knowledge: "Sử dụng luồng ghi kiểm chứng liên tục gắn số thứ tự tăng dần (monotonic sequence) hoặc timestamp ghi rõ ràng và lưu log xác nhận (ack log) ở bên ngoài hệ thống bị hỏng; sau khi hoàn tất khôi phục, đối chiếu bản ghi mới nhất còn tồn tại trong DB khôi phục với mốc cuối cùng đã được client nhận ack để tính chính xác khoảng dữ liệu bị mất."
+        answer: |
+          **Trả lời trực diện:**
+          Ta chạy một **writer kiểm chứng (sentinel writer)** ghi đều đặn các bản ghi mang `sequence_id` tăng đơn điệu và `client_commit_ts` trước khi sự cố xảy ra, đồng thời ghi nhận mỗi phản hồi thành công (`ack`) vào một **external ack log nằm ngoài hệ thống đang bị test**. Sau khi khôi phục xong, ta đối chiếu tập bản ghi tồn tại trong DB mới với external ack log để đo chính xác số bản ghi mất và khoảng thời gian RPO thực tế.
+
+          | Thành phần đo RPO | Vai trò thiết kế | Công thức / Tiêu chí kiểm chứng |
+          | :--- | :--- | :--- |
+          | **Sentinel Writer** | Bắn giao dịch ghi định kỳ (ví dụ mỗi 100 ms hoặc 1 s) chứa `seq_id` và `write_ts` | Tạo thước đo độ phân giải cao gần sát thời điểm sập |
+          | **External Ack Log** | Lưu danh sách `seq_id` đã nhận `HTTP 200 / COMMIT OK` ở bộ nhớ độc lập với DB đích | Nguồn chân lý (source of truth) độc lập, không bị mất theo DB khi restore |
+          | **Đối chiếu sau khôi phục** | Truy vấn `MAX(seq_id)` và tìm các `seq_id` bị khuyết trong DB đã restore | `RPO_time = ack_ts(last_acked_seq) - ack_ts(max_recovered_seq)` |
+
+          **Ví dụ minh họa đối chiếu External Ack Log sau khi failover/restore:**
+          ```text
+          External Ack Log (đã báo thành công cho client):
+            seq=10498 @ 14:00:08.100Z (ACK)
+            seq=10499 @ 14:00:09.100Z (ACK)
+            seq=10500 @ 14:00:10.100Z (ACK)  <-- Mốc cuối cùng client nhận ACK trước crash
+            seq=10501 @ 14:00:11.100Z (TIMEOUT - chưa rõ commit)
+
+          Kiểm tra DB sau khôi phục: bản ghi lớn nhất là seq=10496 (@ 14:00:06.100Z).
+          => Mất 4 giao dịch đã ack (10497..10500) => RPO thực tế đo được = 4.0 giây.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kiểm tra thiếu "lỗ hổng ở giữa" (non-contiguous gaps):** Với replication bất đồng bộ hoặc multi-writer, đôi khi `seq=10500` có mặt nhưng `seq=10497` lại mất; chỉ nhìn `MAX(seq_id)` sẽ bỏ sót mất dữ liệu, nên phải kiểm tra hiệu tập hợp `acked_set - recovered_set`.
+          - **Lưu ack log cùng host/disk với DB đang thử nghiệm:** Nếu ổ đĩa của load runner cũng bị xóa khi diễn tập thảm họa, ta mất luôn mốc đối chiếu dữ liệu đã xác nhận.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi backup thành công nhưng restore thất bại, bạn cải tiến bộ tiêu chí kiểm chứng bản sao lưu ra sao?"
+        knowledge: "Không coi trạng thái job backup báo thành công là đủ; bổ sung kiểm chứng định kỳ quy trình restore hoàn chỉnh vào môi trường cô lập (restore drill): kiểm tra checksum/encryption key, thời gian tải và giải nén thực tế, chạy kiểm tra toàn vẹn bảng/chỉ mục và khởi động ứng dụng đọc dữ liệu sau restore."
+        answer: |
+          **Trả lời trực diện:**
+          Job backup báo exit code `0` chỉ chứng minh "đã copy được byte ra ngoài", hoàn toàn chưa chứng minh bản sao lưu khôi phục được. Ta phải nâng cấp tiêu chí kiểm chứng thành **Restore Drill định kỳ trên môi trường cô lập (ephemeral sandbox)**, kiểm tra trọn chuỗi từ giải mã, nạp dữ liệu, kiểm tra toàn vẹn cấu trúc cho đến việc **ứng dụng thật khởi động và đọc/ghi thành công**.
+
+          | Cấp độ kiểm chứng backup | Điểm mù nếu dừng ở mức trước | Cổng kiểm tra bổ sung bắt buộc |
+          | :--- | :--- | :--- |
+          | **1. Kiểm tra file & bảo mật** | File 0 byte, bị cắt cụt, thiếu quyền/KMS key đã bị xoay vòng | Xác minh `checksum`, kích thước tối thiểu, và test giải mã bằng KMS key hiện hành |
+          | **2. Kiểm tra nạp & toàn vẹn DB** | Snapshot hỏng trang dữ liệu, thiếu WAL log để replay tới PITR, corrupt index | Chạy restore đầy đủ + replay WAL tới mốc chỉ định + kiểm tra `consistency check`/row count |
+          | **3. Kiểm tra tầng ứng dụng** | Schema/version DB không tương thích app hiện tại hoặc thiếu user/permission | Trỏ container app chạy smoke test (login, truy vấn bảng cốt lõi, ghi thử 1 giao dịch) |
+          | **4. Kiểm tra SLA tốc độ** | Bản backup 2 TB mất 4 tiếng để restore trong khi RTO cam kết là 30 phút | Đo tự động thời gian download + restore + warmup và báo fail nếu vượt ngưỡng RTO |
+
+          **Ví dụ minh họa pipeline kiểm chứng Restore Drill tự động hàng tuần:**
+          ```yaml
+          weekly_restore_verification:
+            1_fetch_and_verify: "Download latest snapshot + verify SHA256 & KMS decrypt"
+            2_isolated_restore: "Spin up ephemeral PostgreSQL + replay WAL to target timestamp"
+            3_integrity_checks: "Verify row counts on orders/ledger + run pg_amcheck"
+            4_app_smoke_test:   "Boot read-only API instance against restored DB -> assert HTTP 200 /orders"
+            5_measure_rto:      "Assert total_restore_duration_seconds <= 1800"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Backup thiếu đồng bộ đa thành phần:** DB khôi phục được nhưng thiếu các file đính kèm trong Object Storage hoặc thiếu secret/salt mã hóa nên dữ liệu khôi phục xong không giải mã nổi.
+          - **Không thử restore trên dữ liệu kích thước giống production:** Test restore trên DB staging 100 MB chạy mất 10 giây dễ gây chủ quan, đến khi sự cố production 2 TB mới phát hiện băng thông mạng và IOPS đĩa kéo dài tới 6 tiếng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định chu kỳ backup và tần suất diễn tập khôi phục dựa trên RPO mong đợi như thế nào?"
+        knowledge: "Chu kỳ snapshot/WAL archiving (PITR) phải ngắn hơn hoặc bằng mục tiêu RPO cộng biên an toàn cho thời gian thực thi backup; còn tần suất diễn tập khôi phục (restore drill) phụ thuộc vào tốc độ thay đổi kiến trúc/schema, mức độ tự động hóa runbook và yêu cầu tuân thủ để đảm bảo quy trình không bị mục nát (bit rot) theo thời gian."
+        answer: |
+          **Trả lời trực diện:**
+          **Chu kỳ backup (hoặc chu kỳ ship WAL/binlog cho PITR)** được quyết định trực tiếp bởi **RPO** theo nguyên tắc khoảng cách tối đa giữa các điểm bền vững cộng thời gian đẩy log ra ngoài không được vượt quá RPO. Ngược lại, **tần suất diễn tập khôi phục (restore drill)** lại phụ thuộc vào **tốc độ thay đổi hệ thống (schema, hạ tầng, KMS, version DB), mức độ tự động hóa và yêu cầu kiểm toán**, nhằm triệt tiêu hiện tượng quy trình bị "mục nát" (*bit rot*).
+
+          | Quyết định vận hành | Yếu tố chi phối chính | Nguyên tắc thiết kế thực tế |
+          | :--- | :--- | :--- |
+          | **Chu kỳ Snapshot + Log Archiving (PITR)** | Mục tiêu **RPO** và tốc độ sinh write/WAL | Nếu RPO = 5 phút: không thể backup mỗi 6 tiếng; phải dùng continuous WAL/binlog shipping với `archive_timeout <= 60–120s` (cộng snapshot nền hàng ngày/giờ để giữ RTO ngắn) |
+          | **Tần suất Restore Drill tự động** | Độ biến động hạ tầng, yêu cầu **RTO**, compliance | Chạy tự động mỗi tuần (hoặc sau mỗi đợt nâng cấp engine DB/KMS/storage driver) trên sandbox cô lập |
+          | **Tần suất GameDay có người trực** | Thay đổi thành viên team on-call, luồng nghiệp vụ mới | Mỗi quý/nửa năm một lần để kiểm tra runbook, quyền truy cập thực tế và phản xạ con người |
+
+          **Ví dụ minh họa ánh xạ RPO sang kiến trúc chu kỳ sao lưu:**
+          ```text
+          - RPO = 24 giờ  -> Full snapshot mỗi đêm + kiểm tra restore tự động hàng tuần.
+          - RPO = 15 phút -> Daily/hourly snapshot + đẩy WAL/binlog liên tục mỗi <= 5 phút về vùng lưu trữ khác AZ/Region.
+          - RPO <= vài giây -> Synchronous/Semi-sync multi-AZ replica (cho failover nhanh) kết hợp PITR archive (chống xóa nhầm dữ liệu logic/DROP TABLE).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Đánh đồng Replication với Backup:** Multi-AZ synchronous replication giúp RPO gần 0 khi hỏng phần cứng/cháy server, nhưng nếu kỹ sư chạy nhầm lệnh `DELETE` không có `WHERE`, lỗi sẽ replicate tức thì sang mọi bản sao; lúc đó chỉ có **snapshot + PITR tách biệt (immutable backup)** mới cứu được dữ liệu.
+          - **Khoảng trống WAL làm vỡ RTO lẫn RPO:** Nếu snapshot chạy mỗi 7 ngày và đẩy WAL mỗi 5 phút, RPO vẫn là 5 phút nhưng khi restore có thể phải replay hàng nghìn GB WAL làm RTO phình to gấp bội; vì thế tần suất base snapshot phải cân bằng cả RTO lẫn RPO.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi khôi phục từ snapshot cũ, bạn xử lý giao dịch chưa được phản ánh và việc phát lại sự kiện ra sao?"
+        knowledge: "Xác định khoảng chênh lệch giữa mốc snapshot và các hệ thống xung quanh (event log, payment gateway, cache): áp dụng tái phát lại nhật ký giao dịch/sự kiện (WAL/CDC/event replay) một cách idempotent để bù phần dữ liệu sau snapshot, đồng thời làm vô hiệu hoặc đồng bộ lại cache và thực hiện đối soát (reconciliation) các trạng thái lệch giữa các dịch vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi buộc phải khôi phục về một snapshot cũ ($T_{\text{snap}}$), cơ sở dữ liệu vừa được dựng lại sẽ "trẻ hơn" thế giới bên ngoài (cổng thanh toán, event broker, Redis cache). Ta phải thực hiện có trình tự 3 bước: **cô lập hoặc đánh dấu vùng chênh lệch ($T_{\text{snap}} \rightarrow T_{\text{fail}}$)**, **tái phát lại nguồn chân lý bền vững (WAL/event log/CDC) một cách idempotent**, rồi **vô hiệu hóa cache và chạy job đối soát (reconciliation)** với các hệ thống đối tác ngoài.
+
+          | Nguồn dữ liệu / Thành phần liên quan | Rủi ro khi restore về $T_{\text{snap}}$ | Cách xử lý & kiểm thử an toàn |
+          | :--- | :--- | :--- |
+          | **Event Broker / Outbox / WAL** | Đơn đã thu tiền nhưng DB chưa có bản ghi, hoặc phát lại event cũ làm gửi thông báo/trừ kho lần 2 | Replay event từ mốc offset tương ứng $T_{\text{snap}}$ vào consumer **idempotent**, tắt side-effect ngoài (email/SMS) nếu cần |
+          | **Cache (Redis/CDN)** | Cache giữ trạng thái mới của tương lai hoặc key cũ lệch hẳn so với DB vừa lùi về $T_{\text{snap}}$ | Flush/invalidate toàn bộ namespace cache bị ảnh hưởng trước khi mở lại traffic ghi |
+          | **Hệ thống bên ngoài (Payment Gateway, Shipper)** | Cổng thanh toán đã ghi nhận thanh toán thành công nhưng DB chưa biết | Chạy job đối soát kéo giao dịch trong cửa sổ $[T_{\text{snap}} - \Delta, T_{\text{fail}}]$ từ đối tác để cập nhật bù hoặc hoàn tiền |
+
+          **Ví dụ minh họa quy trình bù dữ liệu sau khi restore DB về 13:50 (sự cố xảy ra lúc 14:00):**
+          ```text
+          1. Giữ traffic bên ngoài ở chế độ bảo trì / chỉ cho admin truy cập sau khi restore xong 13:50.
+          2. Invalidate Redis cache cho các entity đơn hàng & số dư để tránh cache nhiễm dữ liệu lệch pha.
+          3. Replay Kafka topic `payment_confirmed` từ timestamp 13:49:00 (dư biên 1 phút) với idempotency check theo `payment_id`.
+          4. Chạy script reconciliation gọi API sao kê của Payment Gateway trong khoảng 13:49..14:01, đánh dấu ngoại lệ cần xử lý tay nếu còn lệch.
+          5. Kiểm tra bất biến tài chính khớp 100% rồi mới mở lại traffic cho người dùng.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "ID tự tăng (auto-increment sequence) quay ngược quá khứ":** Nếu DB mới khôi phục phát sinh lại `order_id = 10500` cho khách hàng mới trong khi Payment Gateway hoặc hệ thống đối tác đã lưu `order_id = 10500` cho một giao dịch ở cửa sổ bị mất, hệ thống sẽ va chạm khóa/nhầm giao dịch cực kỳ nguy hiểm.
+          - **Phát lại sự kiện gây bão side-effect:** Trước khi replay event log, phải kiểm tra kỹ consumer có bỏ qua được các tác vụ không thể hoàn tác như gửi email xin lỗi/OTP hay gọi webhook bên thứ ba hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm chứng dữ liệu không bị mất, ghi trùng hoặc đảo thứ tự sau failover bằng các bất biến nghiệp vụ nào?"
+        knowledge: "Kiểm tra các bất biến miền (domain invariants) sau sự cố chứ không chỉ đếm tổng dòng: tổng số tiền bảo toàn (đối soát kép ghi nợ/có), tập mã định danh đã ack không thiếu phần tử, không có bản ghi trùng khóa nghiệp vụ, và trạng thái máy trạng thái (state machine) của từng thực thể tuân thủ đúng thứ tự chuyển đổi hợp lệ."
+        answer: |
+          **Trả lời trực diện:**
+          Đếm tổng số dòng (`SELECT COUNT(*)`) có thể bỏ sót tình huống "mất 1 dòng A nhưng lại ghi trùng 1 dòng B" làm tổng số vẫn khớp giả tạo. Vì vậy sau failover, ta phải kiểm chứng bộ **bất biến miền (domain invariants)**: **bảo toàn tổng lượng/đối soát kép (conservation law)**, **không khuyết phần tử đã ack (completeness)**, **tính duy nhất theo khóa nghiệp vụ (uniqueness)**, và **tính hợp lệ của máy trạng thái (monotonic state transition)**.
+
+          | Nhóm bất biến nghiệp vụ | Ví dụ quy tắc kiểm chứng (SQL / Script check) | Lỗi ẩn phát hiện được sau failover |
+          | :--- | :--- | :--- |
+          | **Không mất dữ liệu (Completeness)** | Tập `acked_ids` từ client là tập con của `db_ids`: `acked_ids - db_ids == empty` | Failover mất transaction đã xác nhận do async replication lag |
+          | **Không ghi trùng (Uniqueness)** | `COUNT(DISTINCT business_key) == COUNT(*)`, hoặc số bút toán cho mỗi `tx_id` đúng bằng 1 | Client retry sau timeout đâm xuyên do thiếu unique constraint hoặc idempotency vỡ |
+          | **Bảo toàn giá trị (Conservation)** | Tổng `SUM(debit) == SUM(credit)`; `initial_stock - sold_stock == remaining_stock` | Giao dịch dở dang bị commit nửa vời hoặc chạy đúp trừ kho hai lần |
+          | **Không đảo thứ tự / hợp lệ trạng thái** | Không có thực thể nào nhảy lùi từ `PAID/CANCELLED` về `PENDING`, `version` tăng đúng | Message out-of-order khi rebalance partition hoặc split-brain ghi đè bản ghi mới bằng bản cũ |
+
+          **Ví dụ minh họa bộ truy vấn kiểm tra bất biến sau bài test failover ví điện tử:**
+          ```sql
+          -- 1. Kiểm tra không trùng mã giao dịch nghiệp vụ
+          SELECT idempotency_key, COUNT(*) FROM wallet_tx GROUP BY idempotency_key HAVING COUNT(*) > 1;
+
+          -- 2. Kiểm tra bảo toàn kế toán ghi nợ / ghi có
+          SELECT SUM(CASE WHEN entry_type = 'CREDIT' THEN amount ELSE -amount END) AS net_imbalance FROM ledger_entries;
+
+          -- 3. Kiểm tra không chuyển trạng thái ngược hợp lệ (audit log)
+          SELECT order_id FROM order_status_history WHERE prev_status = 'CANCELLED' AND new_status = 'PAID';
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Chỉ kiểm tra bất biến ở bảng chính mà quên bảng/hệ thống dẫn xuất:** Ví dụ bảng `orders` sạch đẹp nhưng bảng `audit_log`, `search_index` hoặc số dư cache lại thiếu đồng bộ; bộ kiểm chứng cần quét chéo cả các projection quan trọng.
+          - **Không gắn correlation/sequence cho workload kiểm thử:** Nếu dữ liệu test không có nguồn sự thật từ client (danh sách ID đã ack và trạng thái kỳ vọng), ta rất khó phát hiện bản ghi bị rớt âm thầm.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Trong hệ thống dùng message broker, bạn mô phỏng consumer crash và xác minh việc xử lý lại message ra sao?"
+        knowledge: "Cấu hình consumer xử lý chậm hoặc chèn điểm ngắt (kill process) ngay giữa lúc đang xử lý bản tin trước khi gửi `ack`/commit offset; khởi động lại hoặc để consumer khác trong group tiếp nhận partition, sau đó xác minh thông điệp chưa ack được giao lại (at-least-once) và consumer xử lý idempotent không gây sai lệch dữ liệu."
+        answer: |
+          **Trả lời trực diện:**
+          Ta mô phỏng **crash đúng điểm nhạy cảm (mid-flight crash)** bằng cách để consumer nhận bản tin, bắt đầu xử lý (hoặc thậm chí vừa ghi xong DB) nhưng **bị `SIGKILL` ngay trước khi gửi `ack` / commit offset** về broker. Sau đó ta quan sát quá trình rebalance sang consumer khác hoặc consumer khởi động lại, xác minh broker **giao lại đúng message chưa ack** (at-least-once) và hệ thống **không tạo hiệu ứng trùng lặp** nhờ cơ chế idempotency.
+
+          | Pha kiểm thử Crash Consumer | Hành động mô phỏng | Điểm cần xác minh |
+          | :--- | :--- | :--- |
+          | **1. Chặn trước khi ACK** | Dùng fault hook hoặc `kill -9` ngay sau bước xử lý nghiệp vụ nhưng trước lệnh `commitSync/ack` | Offset trên broker chưa tiến lên vượt quá message đang xử lý dở |
+          | **2. Tái phân phối (Rebalance / Restart)** | Để consumer cùng group tiếp nhận partition hoặc restart pod consumer | Message chưa ack được gửi lại đúng một (hoặc vài) lần thay vì bị bỏ qua mất luôn |
+          | **3. Xử lý trùng (Idempotent consumer)** | Cho consumer mới xử lý lại message đã xử lý nửa/toàn phần trước đó | Kết quả nghiệp vụ cuối cùng giữ nguyên (không trừ kho 2 lần, không gửi 2 hóa đơn) |
+          | **4. Trường hợp Poison Pill** | Gửi 1 message lỗi cấu trúc cố định khiến consumer crash lặp lại | Sau `maxDeliveries`, message được đẩy sang Dead Letter Queue (DLQ) thay vì làm đứng cả partition |
+
+          **Ví dụ minh họa kịch bản test `SIGKILL` trước khi commit offset trên Kafka/RabbitMQ:**
+          ```text
+          1. Producer gửi message M1 (event_id="evt-777", order_id="ord-1", amount=100).
+          2. Consumer-A đọc M1, ghi DB thành công, rồi gặp inject crash (`SIGKILL`) trước `commitOffset`.
+          3. Consumer Group rebalance -> Consumer-B nhận partition và đọc lại M1 (at-least-once redelivery).
+          4. Assert:
+             - Không mất M1 (trạng thái ord-1 hoàn tất 100%).
+             - Bảng `processed_events` đã lưu "evt-777" -> Consumer-B bỏ qua an toàn, balance chỉ cộng đúng 100.
+             - Sau khi xử lý M1, offset của consumer group tăng đúng 1 và không kẹt các message M2, M3 phía sau.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy bật `enable.auto.commit = true` khi xử lý bất đồng bộ:** Auto-commit chạy theo timer có thể commit offset trong khi message vẫn đang nằm trong worker queue và chưa xử lý xong; nếu consumer crash lúc đó, message sẽ **mất vĩnh viễn** mà bài test thông thường khó phát hiện.
+          - **Quên kiểm thử trường hợp "xử lý lâu hơn `max.poll.interval.ms`":** Consumer chưa hề crash nhưng xử lý quá chậm cũng bị broker coi là chết và trigger rebalance liên tục (rebalance storm), gây xử lý lặp vô tận nếu không chỉnh prefetch/timeout hợp lý.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá khả năng hệ thống phục hồi sau backlog lớn và cơ chế backpressure bằng cách nào?"
+        knowledge: "Tạm dừng tiêu thụ hoặc làm chậm downstream để tích lũy một lượng lớn backlog trong hàng đợi/buffer, sau đó mở lại xử lý bình thường và đo thời gian rút cạn backlog (drain time); đồng thời kiểm tra backpressure (giới hạn prefetch, rate limit, trả 429/503 có kiểm soát) ngăn consumer/DB bị OOM hoặc quá tải thứ cấp khi xả tồn đọng."
+        answer: |
+          **Trả lời trực diện:**
+          Ta thực hiện bài test **tích tụ backlog rồi xả (backlog accumulation & drain)** kết hợp **bóp chậm downstream** để kiểm chứng hai mặt: **backpressure có bảo vệ được consumer/DB khỏi OOM hoặc quá tải khi hàng đợi đầy** hay không, và **sau khi mở thông trở lại, hệ thống rút cạn toàn bộ tồn đọng (drain time) trong bao lâu** mà không đánh sập lưu lượng thời gian thực.
+
+          | Giai đoạn bài kiểm thử | Thiết lập thí nghiệm | Chỉ số & Hành vi cần đo |
+          | :--- | :--- | :--- |
+          | **1. Tích lũy backlog + Backpressure** | Dừng consumer hoặc ghìm DB chậm trong 10–15 phút trong khi producer vẫn đẩy tải vào queue/API | Kiểm tra queue bound/memory ổn định (không OOM broker/app), có từ chối sớm (`429/503`) hoặc giảm prefetch đúng thiết kế |
+          | **2. Bắt đầu xả tồn đọng (Drain start)** | Mở lại consumer hoặc gỡ độ trễ DB trong khi vẫn giữ tải mới bình thường | Concurrency/rate limit giữ consumer không tự phóng hàng chục nghìn goroutine/thread lao vào DB gây sập thứ cấp |
+          | **3. Hoàn tất rút cạn (Drain complete)** | Theo dõi `consumer_lag` / `queue_depth` giảm về mức nền gần 0 | Đo `drain_time`, tốc độ xử lý ròng (`consume_rate - incoming_rate`), và ảnh hưởng tới độ trễ request mới |
+
+          **Ví dụ minh họa kịch bản đo Drain Time và Backpressure (prefetch limit):**
+          ```text
+          - Tải mới đến ổn định: 200 msg/s; công suất xử lý tối đa an toàn của consumer+DB: 500 msg/s.
+          - t = 0..5m : Tạm dừng consumer -> Tích lũy backlog = 60.000 messages trong Kafka/RabbitMQ.
+                      Kiểm tra producer/API buffer không OOM; metric queue_depth = 60k.
+          - t = 5m    : Bật lại consumer với cấu hình `max_in_flight = 50`, `prefetch = 50`.
+          - Kết quả kỳ vọng:
+            + Thông lượng xả ròng ~300 msg/s (500 - 200), rút cạn 60k msg trong ~200s (~3.3 phút).
+            + DB CPU giữ <= 75%, không có deadlock/OOM, và không xuất hiện retry storm.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "không giới hạn prefetch / unbounded in-memory queue":** Khi vừa bật lại consumer sau sự cố, consumer hút cả trăm nghìn message vào RAM cùng lúc khiến pod dính `OOMKilled` liên hoàn (*crash loop*), làm backlog không bao giờ xả nổi.
+          - **Đói tài nguyên của traffic mới (starvation):** Nếu 100% worker đổ vào xả hàng cũ từ 2 tiếng trước (mà khách hàng đã bỏ cuộc), các request mới phát sinh lúc hiện tại bị chờ theo hàng giờ; cần kiểm tra chính sách ưu tiên (priority queue) hoặc TTL hết hạn thông điệp cũ nếu nghiệp vụ cho phép.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "An toàn thử nghiệm, Quan sát và Diễn tập Runbook"
+    questions:
+      - index: 0
+        question: "Khi thông số của bộ kiểm thử gây mất ổn định, bạn sẽ phân biệt lỗi do kịch bản với lỗi của hệ thống ra sao?"
+        knowledge: "Kiểm tra tính hợp lệ của bộ tạo tải/tiêm lỗi (load generator saturation, sai kịch bản retry vô hạn của client test, đồng hồ lệch hoặc cạn port trên máy bắn tải) bằng cách theo dõi tài nguyên của chính test runner và thực hiện chạy đối chứng không tiêm lỗi (baseline run) trước khi kết luận hệ thống có lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Ta không bao giờ vội kết luận hệ thống (SUT) lỗi nếu chưa loại trừ **nút thắt hoặc sai cấu hình trên chính bộ tạo tải và tiêm lỗi (load generator / fault injector)**. Cách phân tách dứt điểm là **giám sát tài nguyên của chính test runner** (CPU, ephemeral ports, socket buffer, GC pause) song song với **chạy đối chứng không tiêm lỗi (baseline run)** ở cùng cấu hình tải.
+
+          | Điểm nghi ngờ | Dấu hiệu lỗi từ Bộ kiểm thử (Test Harness) | Dấu hiệu lỗi từ Hệ thống mục tiêu (SUT) |
+          | :--- | :--- | :--- |
+          | **Baseline run (chưa tiêm lỗi)** | Đã rớt hoặc p99 vọt cao ở cùng QPS ngay khi chưa chạy fault injection | Chạy ổn định hoàn toàn ở tải mục tiêu, chỉ suy giảm đúng pha tiêm lỗi |
+          | **Tài nguyên máy bắn tải** | CPU runner > 85%, GC pause dài, cạn ephemeral ports (`TIME_WAIT`), socket queue đầy | Runner nhàn rỗi (CPU < 40%), port/connection pool dư dả |
+          | **Logic kịch bản test** | Script tự retry vô hạn (no backoff/cap) tự tạo DDoS hoặc timeout của test client nhỏ hơn SLA server | Tải gửi ra khớp đúng QPS thiết kế nhưng server trả `5xx` hoặc latency phía server tăng thật |
+          | **Tương quan metric server-side** | Server không ghi nhận tăng QPS/latency hoặc request chưa tới Load Balancer đã báo timeout trên client | Trace và metric tại Load Balancer/App/DB phản ánh đúng độ trễ và lỗi tương ứng |
+
+          **Ví dụ minh họa checklist đối chiếu khi thấy error rate tăng bất thường lúc test:**
+          ```text
+          1. Kiểm tra server ingress QPS vs load-gen QPS:
+             - Load-gen báo timeout 40% ở 2.000 req/s, nhưng Ingress/ALB chỉ thấy 900 req/s đi tới.
+             - Kiểm tra trên máy load-gen: `ss -tan | grep TIME-WAIT | wc -l` = 28.000 (cạn ephemeral port!).
+          => Kết luận: Nghẽn ở máy bắn tải, cần phân tán load-gen hoặc mở reuse/port range trước khi đánh giá SUT.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Hiệu ứng coordinated omission ở bộ đo tải:** Một số công cụ bắn tải đồng bộ khi bị chậm sẽ chững lại không gửi tiếp request đúng lịch, làm giấu đi độ trễ xếp hàng thực sự; ngược lại, cấu hình mở quá nhiều connection ảo trên một runner yếu lại tạo timeout giả do CPU runner bị starvation.
+          - **Đồng hồ NTP bị lệch giữa runner và server:** Khi đo E2E latency bằng cách trừ timestamp của runner với timestamp log server, độ lệch NTP vài trăm ms có thể làm kết quả âm hoặc cao giả tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đặt tiêu chí dừng và rollback thử nghiệm chaos dựa trên SLI, error rate và tác động người dùng như thế nào?"
+        knowledge: "Thiết lập điều kiện abort tự động và thủ công trước khi chạy thí nghiệm: ngưỡng trần cho error rate, độ trễ p99, tỷ lệ sập pod hoặc cảnh báo lỗi dữ liệu trên các hành trình ngoài phạm vi thí nghiệm; ngay khi chạm ngưỡng, công cụ tự động gỡ fault injection và xác nhận hệ thống quay về steady state."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi thí nghiệm chaos chỉ được phép khởi chạy sau khi đã định nghĩa trước **Steady State Hypothesis** và bộ **Stop Conditions (Abort Criteria)** tự động lẫn thủ công dựa trên SLI/error rate và phạm vi ảnh hưởng (blast radius). Ngay khi vi phạm ngưỡng trần — đặc biệt là **lan lỗi sang hành trình ngoài phạm vi thí nghiệm** hoặc **dấu hiệu sai lệch dữ liệu** — hệ thống phải tự động dừng tiêm lỗi, rollback hạ tầng và xác nhận phục hồi về steady state.
+
+          | Loại tiêu chí dừng (Stop Condition) | Ví dụ ngưỡng kích hoạt Abort | Cơ chế hành động tức thì |
+          | :--- | :--- | :--- |
+          | **SLI / Error Rate vượt trần** | Error rate luồng lõi > 1% liên tiếp 60 giây hoặc p99 > 2x SLO | Automation hook (Chaos Mesh/Litmus/FIS) tự gỡ fault rule |
+          | **Rò rỉ bán kính ảnh hưởng (Blast radius leak)** | Lỗi lan từ service phụ sang thanh toán/đăng nhập (nằm ngoài giả thuyết) | Rollback ngay lập tức, cô lập namespace/canary vừa thử |
+          | **Bất thường hạ tầng / Toàn vẹn dữ liệu** | CrashLoopBackOff trên > 20% pod ngoài mục tiêu, phát hiện mismatch dữ liệu/lag không giảm | Abort khẩn cấp + chặn mở rộng bài test + kích hoạt kiểm tra dữ liệu |
+          | **Ngắt khẩn cấp thủ công (Big Red Button)** | Sự cố thật trùng thời điểm chạy hoặc on-call báo quá tải thực tế | Một lệnh/nút bấm duy nhất dừng toàn bộ experiment tức thì |
+
+          **Ví dụ minh họa cấu hình Stop Condition cho thử nghiệm Chaos Injection:**
+          ```yaml
+          experiment: "delay-recommendation-service-500ms"
+          steady_state_hypothesis:
+            checkout_success_rate: ">= 99.9%"
+            checkout_p99_ms: "<= 350"
+          abort_conditions:
+            - metric: "http_server_errors_rate{service='checkout'}"
+              threshold: "> 0.5% for 30s"
+            - metric: "http_request_duration_p99_ms{service='checkout'}"
+              threshold: "> 600ms for 60s"
+            - alert: "PaymentDeadlockDetected == firing"
+          on_abort: "revert_toxiproxy_rules && verify_steady_state_for_5m"
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đặt chu kỳ kiểm tra abort quá chậm:** Nếu Prometheus scrape 60 giây và cửa sổ đánh giá alert là 5 phút, đến khi điều kiện abort kịp kích hoạt thì khách hàng thực đã bị ảnh hưởng hàng phút liền; cho nên guard check của chaos runner cần poll ngắn (5–15 giây).
+          - **Quên kiểm tra "thời gian quay về steady state sau rollback":** Gỡ fault injection chưa chắc mọi thứ hồi ngay (ví dụ thread bị treo hoặc circuit breaker còn mở), nên quy trình dừng bắt buộc có bước quan sát phục hồi hậu rollback.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một bài fault injection có kết quả tốt nhưng thiếu metrics có thể tạo kết luận thiếu tin cậy ra sao?"
+        knowledge: "Chỉ thấy test pass ở phía client dễ tạo ảo giác an toàn (false confidence): hệ thống có thể đang âm thầm rò rỉ kết nối, dồn hàng đợi nội bộ, đốt hết thread pool, ghi dữ liệu thiếu nhất quán hoặc chỉ may mắn chưa chạm ngưỡng hỏng trong thời gian thử ngắn; thiếu observability đồng nghĩa không có bằng chứng về biên an toàn thực tế."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu bài fault injection chỉ nhìn kết quả HTTP `200 OK` ở phía client mà thiếu metrics nội bộ (observability), ta rất dễ rơi vào **ảo giác an toàn (false confidence)**. Hệ thống có thể "vừa khít pass" ở thời điểm test ngắn chỉ vì chưa chạm ngưỡng cạn kiệt, trong khi bên trong đang âm thầm **rò rỉ connection, phình hàng đợi RAM, đốt cạn error budget hoặc tạo dữ liệu lệch**.
+
+          | Điều client test báo "PASS" | Rủi ro âm thầm chỉ metrics nội bộ mới thấy | Hậu quả khi lên Production dài hạn |
+          | :--- | :--- | :--- |
+          | **Client không gặp lỗi 500** | Thread pool dùng 92%, DB connection pool chờ sát `maxWait` | Chỉ cần tải tăng thêm 10% là toàn bộ service sụp dây chuyền |
+          | **Response trả về nhanh** | Fallback kích hoạt ở 80% request (trả cache cũ hoặc rỗng) mà client không phân biệt được | Sai lệch dữ liệu kinh doanh nghiêm trọng nhưng dashboard tưởng mọi thứ bình thường |
+          | **Thử trong 2 phút thấy ổn** | Bộ nhớ heap và số goroutine/file descriptor tăng dốc đều không giải phóng | Chạy thực tế qua 2–4 giờ sẽ dính `OOMKilled` |
+          | **Failover xong trong 15 giây** | Consumer lag dồn thêm 50.000 message hoặc retry queue tăng gấp 5 lần | Hệ thống gục ở pha bù tải ngay sau khi vừa tuyên bố khôi phục |
+
+          **Ví dụ minh họa tình huống "Pass giả" khi test timeout dependency thiếu metrics:**
+          ```text
+          Kết quả phía Client Script:
+            - 1.000 request hoàn thành trong 60s, tỷ lệ HTTP 200 = 100%, p95 = 210ms -> Kết luận: PASS!
+          Khi mở Metrics nội bộ của Backend App:
+            - `hikaricp_connections_active` tăng từ 5/20 lên 19/20 và không giảm sau khi hết lỗi.
+            - `fallback_invocations_total` nhảy lên 100% (app âm thầm bỏ qua bước kiểm tra hạn mức).
+          => Thực chất hệ thống đang gần cạn pool và vô hiệu hóa kiểm tra nghiệp vụ!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Tiêu chí nghiệm thu đúng của fault injection:** Một bài test chỉ hợp lệ khi **cả external assertions (client) lẫn internal saturation/correctness metrics (CPU, pool, queue depth, CB state, fallback rate)** đều nằm trong giới hạn thiết kế.
+          - **Bài test thiếu metrics khiến không biết biên an toàn (headroom):** Không đo saturation thì không thể trả lời câu hỏi hệ thống còn chịu được lỗi thêm bao lâu hoặc thêm bao nhiêu tải trước khi gãy.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng log, tracing và dashboard để tái dựng trình tự lỗi, failover và phục hồi như thế nào?"
+        knowledge: "Đồng bộ đồng hồ (NTP/UTC) và gắn correlation/trace ID xuyên suốt từ load generator qua các dịch vụ tới DB để ghép thành timeline chính xác: thời điểm tiêm lỗi, thời điểm phát hiện cảnh báo, lúc circuit breaker/failover kích hoạt, số request ảnh hưởng và thời điểm SLI trở về đường cơ sở."
+        answer: |
+          **Trả lời trực diện:**
+          Để tái dựng chính xác câu chuyện sự cố mà không đoán mò, ta chuẩn hóa **đồng hồ UTC/NTP** trên mọi node rồi dùng **Trace ID / Correlation ID xuyên suốt** để khớp chéo **3 trụ cột**: **Dashboard (metrics theo thời gian)** cho biết *lúc nào* và *mức độ ảnh hưởng bao nhiêu*, **Distributed Tracing** chỉ rõ *request nghẽn/fail ở hop nào*, và **Structured Logs** ghi lại *lý do chi tiết cùng sự kiện chuyển trạng thái (failover, circuit breaker, alert)*.
+
+          | Bước trên Timeline tái dựng | Nguồn dữ liệu chính | Câu hỏi cần trả lời dứt khoát |
+          | :--- | :--- | :--- |
+          | **1. Khởi phát (Injection / Fault onset)** | Chaos runner audit log + infra/network metrics | Lỗi bắt đầu từ giây nào, tác động lên node/link nào? |
+          | **2. Lan truyền (Propagation)** | Distributed traces (`trace_id`) + span duration/status | Span nào chậm đầu tiên, timeout/retry nhân tải ở hop nào? |
+          | **3. Phát hiện & Phản ứng (Detection & Mitigation)** | Alert history + App logs (`CB=OPEN`, leader election log) | Mất bao lâu để alert nổ và cơ chế tự vệ (CB/failover) kích hoạt? |
+          | **4. Ảnh hưởng & Phục hồi (Impact & Recovery)** | SLI dashboard (error rate, p99, queue lag) + synthetic probes | Tổng số request/user bị ảnh hưởng là bao nhiêu và lúc nào SLI về hẳn đường cơ sở? |
+
+          **Ví dụ minh họa mẫu Incident Reconstruction Timeline ghép từ 3 nguồn:**
+          ```text
+          10:15:00.000Z [Chaos Audit]  Inject 100% packet drop tới Redis-Primary-1
+          10:15:00.420Z [Trace/AppLog] `trace_id=9f2a`: span `redis_get` timeout sau 400ms; `circuit_breaker=OPEN`
+          10:15:08.000Z [K8s/Sentinel] Sentinel bầu Redis-Replica-2 thành Primary mới
+          10:15:18.000Z [Alerting]     Alert `RedisFailoverTriggered` bắn tới #ops-alerts
+          10:15:35.000Z [SLI Dash]     App cache hit-rate về 98%, error rate = 0.0%, p99 = 45ms (Steady state)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Mất dấu vết do tail/head sampling quá gắt:** Nếu tracing mặc định chỉ sample 1% request, đúng lúc diễn tập lỗi lại có thể rớt mất các trace hỏng quan trọng; cần bật rule **error/high-latency tail sampling 100%** trong lúc test độ tin cậy.
+          - **Gắn thiếu `experiment_id` hoặc `test_run_id`:** Gắn tag thí nghiệm vào header request test giúp lọc sạch dữ liệu bài kiểm thử khỏi nhiễu nền trên Grafana/Jaeger chỉ với một bộ lọc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cảnh báo không kích hoạt trong lúc mô phỏng sự cố, bạn đánh giá chất lượng detection và routing ra sao?"
+        knowledge: "Coi sự cố không sinh cảnh báo là một khiếm khuyết độ tin cậy nghiêm trọng: rà soát lại độ nhạy ngưỡng cảnh báo (threshold vs burn-rate), cửa sổ đánh giá (evaluation window quá dài so với sự cố), nhãn định tuyến (alert routing) tới kênh trực chiến, và kiểm tra xem metric có bị mất hoặc trễ khi hạ tầng gặp sự cố hay không."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu đã tiêm lỗi thật gây suy giảm SLI mà hệ thống cảnh báo vẫn "im lặng", đó là một **lỗ hổng độ tin cậy nghiêm trọng ngang lỗi phần mềm**. Ta phải đánh giá toàn bộ đường ống phát hiện theo 4 điểm kiểm tra: **độ trễ của nguồn thu thập metric/log khi gặp sự cố**, **logic công thức và cửa sổ đánh giá (`for`/evaluation window)**, **ngưỡng cảnh báo (static threshold hay SLO burn-rate)**, và **quy tắc định tuyến (routing/escalation)** tới kênh trực chiến.
+
+          | Mắt xích trong đường ống Alerting | Nguyên nhân hay làm "mù" cảnh báo | Cách chẩn đoán & khắc phục |
+          | :--- | :--- | :--- |
+          | **1. Thu thập & Đẩy dữ liệu (Ingestion)** | Chính agent/exporter nằm cùng node chết hoặc kẹt queue nên không gửi được metric lên Prometheus/Datadog | Dùng blackbox/synthetic probe từ bên ngoài và cảnh báo `up == 0` / `absent()` (dead man's switch) |
+          | **2. Công thức & Cửa sổ (`for` / window)** | `rate([5m])` + `for: 10m` làm mịn mất cú sập 3 phút, hoặc chia 0 (`NaN`) khi traffic tụt về 0 | Kiểm tra trạng thái `Pending` vs `Firing` trong rule history; bổ sung multi-window burn-rate alert cho SLO |
+          | **3. Ngưỡng & Phân loại (Severity / Label)** | Cảnh báo chỉ nhìn tổng 5xx toàn cụm nên lỗi 100% ở một luồng quan trọng nhưng ít traffic bị chìm lấp | Tách SLI/Alert riêng cho Critical User Journeys thay vì gộp trung bình toàn hệ thống |
+          | **4. Định tuyến & Gửi tin (Routing / Notification)** | Sai matcher label trên Alertmanager, bị rule `inhibit`/`silence` cũ nuốt mất, hoặc webhook kênh chat hết hạn | Test gửi alert giả lập định kỳ end-to-end tới đúng Slack/PagerDuty và kiểm tra notification log |
+
+          **Ví dụ minh họa chẩn đoán alert bị "nuốt" trong buổi diễn tập mất DB phụ:**
+          ```text
+          Hiện tượng: Tiêm lỗi ngắt kết nối 4 phút -> Checkout lỗi 35%, nhưng 0 cảnh báo tới Slack on-call.
+          Truy vết từng mắt xích:
+            1. Prometheus Alert Rule: có chuyển sang `PENDING` lúc t=1m, nhưng cấu hình `for: 5m` > thời gian test 4m!
+            2. Severity Label: rule gắn `severity: warning` nên Alertmanager route vào kênh email ít người xem thay vì PagerDuty.
+          Khắc phục: Dùng multi-window SLO burn-rate (cảnh báo trong 2 phút nếu đốt >14.4x error budget) và sửa route `severity: page` cho CUJ checkout.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lỗi tập trung theo user/AZ bị che mờ bởi trung bình toàn cục":** Nếu 1 trên 3 AZ chết gây lỗi 100% cho 1/3 khách hàng nhưng ngưỡng cảnh báo lỗi toàn hệ thống đặt > 50%, cảnh báo sẽ không bao giờ kêu!
+          - **Alert tự phụ thuộc vào hạ tầng đang test (circular dependency):** Nếu Prometheus/Alertmanager chạy ngay trên cùng cluster/AZ đang diễn tập đánh sập mạng, chính hệ thống báo cháy cũng sẽ tắt trước khi kịp báo cho người trực.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm chứng runbook xử lý sự cố bằng một diễn tập có các bước và thời gian ghi nhận như thế nào?"
+        knowledge: "Tổ chức GameDay để người trực thao tác theo đúng từng bước của runbook (không dùng kiến thức truyền miệng ngoài tài liệu), bấm giờ từng chặng (phát hiện, chẩn đoán, thực thi lệnh khắc phục, xác nhận phục hồi) và ghi nhận các bước mơ hồ, quyền truy cập thiếu hoặc lệnh lỗi thời để cập nhật ngay vào runbook."
+        answer: |
+          **Trả lời trực diện:**
+          Ta tổ chức **GameDay kiểm chứng Runbook** với nguyên tắc vàng: giao cho một kỹ sư **không phải tác giả trực tiếp của dịch vụ/runbook đó** thực hiện đúng theo từng dòng hướng dẫn trong tài liệu — **tuyệt đối không dùng kiến thức truyền miệng**. Trong suốt buổi diễn tập, người điều phối bấm giờ từng chặng (phát hiện, chẩn đoán, thao tác, xác minh) và ghi lại mọi chỗ vướng để sửa runbook ngay sau khi kết thúc.
+
+          | Chặng trong diễn tập Runbook | Hoạt động bấm giờ & Quan sát | Lỗi runbook phổ biến cần phát hiện |
+          | :--- | :--- | :--- |
+          | **1. Phát hiện & Mở Runbook ($T_{\text{detect}} \rightarrow T_{\text{triage}}$)** | Từ lúc alert nổ đến khi người trực tìm đúng runbook và xác định được kịch bản | Alert không gắn link tới runbook; tiêu đề runbook không khớp triệu chứng thực tế |
+          | **2. Chẩn đoán ($T_{\text{triage}} \rightarrow T_{\text{diag}}$)** | Chạy lệnh/dashboard kiểm tra nguyên nhân theo hướng dẫn | Link dashboard hỏng, query cũ sai tên metric, thiếu hướng dẫn phân biệt nguyên nhân A vs B |
+          | **3. Khắc phục ($T_{\text{diag}} \rightarrow T_{\text{act}}$)** | Copy-paste và chạy lệnh rollback / failover / scale trong runbook | Thiếu quyền IAM/RBAC thực tế, flag CLI đã thay đổi theo version mới, thiếu bước kiểm tra an toàn trước khi chạy |
+          | **4. Xác nhận phục hồi ($T_{\text{act}} \rightarrow T_{\text{verify}}$)** | Thực hiện bước kiểm tra cuối trong runbook để tuyên bố hết sự cố | Runbook chỉ ghi "restart pod là xong" mà thiếu tiêu chí kiểm tra dữ liệu/SLI ổn định |
+
+          **Ví dụ minh họa phiếu ghi nhận (Scorecard) một buổi diễn tập Runbook Failover:**
+          ```text
+          Kịch bản: Failover Redis Cache khi node chính treo | Người thao tác: Dev on-call mới
+          - 00:00  Tiêm lỗi mạng node Redis primary
+          - 01:20  Alert nổ có link thẳng tới Runbook-RB-14 (Đạt)
+          - 04:10  VƯỚNG: Lệnh `kubectl exec ...` ghi sai tên namespace cũ (`prod-v1` thay vì `prod`) -> mất +2m50s hỏi team
+          - 07:45  VƯỚNG: Bước promote yêu cầu role `redis-admin` nhưng tài khoản on-call tiêu chuẩn không có quyền!
+          - 11:30  Hoàn tất sau khi cấp quyền tạm; SLI ổn định ở 12:15 (vượt RTO mục tiêu 10 phút).
+          Action Item: Sửa namespace mẫu, cấp quyền RBAC chuẩn theo role on-call và diễn tập lại sau 2 tuần.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Để chính người viết ra tính năng và runbook tự diễn tập:** Tác giả thường vô thức điền nốt các bước ngầm hiểu trong đầu (implicit knowledge) như mật khẩu nằm ở đâu hay cần chạy thêm flag gì, khiến tài liệu trông có vẻ ổn nhưng sẽ gãy ngay khi người khác trực đêm.
+          - **Không diễn tập phần hoàn tác (Rollback bước runbook):** Nếu bước khắc phục trong runbook làm tình hình tệ hơn mà không có phần hướng dẫn quay lui an toàn, sự cố nhỏ dễ biến thành thảm họa lớn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đánh giá bằng chứng, Kiểm thử hồi quy và Cải tiến vận hành"
+    questions:
+      - index: 0
+        question: "Khi sự cố làm vi phạm SLO nhưng hệ thống vẫn khôi phục trong RTO, bạn đánh giá hai mục tiêu này như thế nào?"
+        knowledge: "Hiểu rằng RTO và SLO đo hai khía cạnh khác nhau: đạt RTO chứng minh quy trình/cơ chế phục hồi hoạt động đúng cam kết khi có thảm họa, nhưng việc vi phạm SLO (hoặc đốt cạn error budget) cho thấy tần suất sự cố quá cao hoặc bán kính ảnh hưởng/thời gian chuyển đổi tự động vẫn lớn so với mức người dùng chấp nhận, đòi hỏi vừa giảm xác suất lỗi vừa tự động hóa failover nhanh hơn."
+        answer: |
+          **Trả lời trực diện:**
+          Đạt RTO nhưng lại vi phạm SLO không phải mâu thuẫn, mà là dấu hiệu cho thấy **hai lớp phòng thủ đang giải quyết hai bài toán khác nhau**: đạt RTO chứng minh quy trình phục hồi khi xảy ra sự cố nặng chạy đúng cam kết, nhưng vi phạm SLO cho thấy **số lần xảy ra sự cố, bán kính ảnh hưởng (blast radius), hoặc độ trễ chuyển đổi còn quá lớn** so với kỳ vọng trải nghiệm liên tục của người dùng.
+
+          | Chiều đánh giá | RTO đạt nhưng SLO vẫn vi phạm nói lên điều gì? | Hướng cải tiến kiến trúc & vận hành |
+          | :--- | :--- | :--- |
+          | **Tần suất sự cố (MTBF thấp)** | Mỗi lần sửa mất 10 phút (< RTO 15p), nhưng 1 tháng sập 5 lần -> mất 50 phút > error budget 43.2 phút (SLO 99.9%) | Tìm và triệt tiêu nguyên nhân gốc lặp lại (lỗi deploy, leak tài nguyên, cấu hình mạng) |
+          | **Khoảng cách giữa RTO và SLO** | RTO 15 phút được thiết kế cho thảm họa hiếm gặp, không phù hợp để xảy ra thường xuyên thay cho HA tự động | Bổ sung multi-AZ active/active hoặc tự động failover trong vài giây để sự cố đơn lẻ không ăn vào SLO |
+          | **Bán kính ảnh hưởng rộng** | Một lỗi nhỏ đánh sập 100% lưu lượng trong 10 phút thay vì chỉ ảnh hưởng 1 phân vùng/canary nhỏ | Thu nhỏ blast radius bằng bulkhead, shard isolation và progressive delivery (canary rollback) |
+
+          **Ví dụ minh họa bài toán Error Budget với SLO 99.9% (43.2 phút/30 ngày) và RTO = 15 phút:**
+          ```text
+          - Cam kết dịch vụ: SLO availability = 99.9%/tháng (quỹ lỗi = 43.2 phút); RTO mục tiêu = 15 phút/sự cố.
+          - Thực tế tháng 11: xảy ra 4 sự cố nhỏ, mỗi sự cố phục hồi xong trong 12 phút (Đạt RTO 100%).
+          - Tổng thời gian gián đoạn = 4 x 12 = 48 phút > 43.2 phút => Đã vi phạm SLO (cháy 111% error budget).
+          => Kết luận: Không thể tự mãn với RTO 12 phút; phải giảm tần suất sự cố hoặc chuyển sang tự động failover < 30 giây.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng RTO làm tiêu chuẩn cho sự cố vận hành thường ngày:** RTO vốn là lưới an toàn cho tình huống thảm họa hoặc sự cố lớn (disaster/major outage), không phải giấy phép để hệ thống phép nghỉ 15 phút mỗi tuần làm cạn error budget.
+          - **Đóng băng phát hành (Freeze) khi cháy error budget:** Sau khi vượt SLO dù đạt RTO, chính sách vận hành nên ưu tiên chuyển nguồn lực sprint sang ổn định và tự động hóa thay vì tiếp tục đẩy thêm tính năng rủi ro.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh kết quả nhiều lần diễn tập để phát hiện sự cải thiện thực chất hay dao động ngẫu nhiên như thế nào?"
+        knowledge: "Chuẩn hóa điều kiện nền giữa các lần diễn tập (cùng mức tải, dung lượng dữ liệu, cấu hình cụm và vị trí tiêm lỗi), lặp lại phép đo nhiều lần và phân tích phân bố (median, p95, phương sai thay vì chỉ một con số đơn lẻ) để xác nhận thay đổi kiến trúc thực sự rút ngắn thời gian phục hồi hay giảm phương sai."
+        answer: |
+          **Trả lời trực diện:**
+          Để phân biệt cải thiện kỹ thuật thực sự với dao động ngẫu nhiên giữa hai đợt diễn tập, trước hết phải **chuẩn hóa điều kiện thí nghiệm** (cùng cấu hình tải, dung lượng dữ liệu, topology và kiểu lỗi), sau đó **đo lặp lại nhiều lần** và so sánh **phân bố thống kê (median, p95 và độ phân tán/IQR)** thay vì nhìn một con số đơn lẻ.
+
+          | Yêu cầu so sánh công bằng | Lý do bắt buộc | Sai lệch nếu bỏ qua |
+          | :--- | :--- | :--- |
+          | **Cố định điều kiện nền (Controlled baseline)** | Cùng QPS, cùng kích thước DB/backlog, cùng điểm tiêm lỗi và vùng chạy | Khôi phục nhanh hơn chỉ vì lần này DB rỗng hơn hoặc test vào giờ ít tải hơn |
+          | **Đo lặp lại N lần (Repeated trials)** | Mỗi lần failover có nhiễu ngẫu nhiên từ GC, lịch healthcheck probe, lock hoặc rebalance | Lần 1 ăn may thắng leader sau 4s, lần 2 mất 14s rồi kết luận sai rằng bản mới chậm đi 3.5 lần |
+          | **So sánh Median, p95 và Phương sai** | Kiến trúc tốt thường vừa giảm trung vị vừa siết chặt p95 (tăng tính ổn định dự đoán được) | Chỉ nhìn mean dễ bị kéo lệch bởi 1 outlier hoặc che giấu tail latency phục hồi bất thường |
+
+          **Ví dụ minh họa so sánh 2 phiên bản kiến trúc qua 5 lần diễn tập failover mỗi bản:**
+          ```text
+          - Bản cũ (5 trials failover): [14s, 29s, 16s, 42s, 18s] -> Median = 18s, p95 ~ 40s (dao động rất rộng)
+          - Bản mới tối ưu pool eviction (5 trials): [8s, 9s, 8s, 11s, 9s] -> Median = 9s, p95 ~ 11s
+          => Cải thiện rõ rệt cả về tốc độ phục hồi (giảm 50% median) lẫn tính ổn định (siết p95 từ 40s xuống 11s).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Hiệu ứng "luyện tay quen việc" (Learning effect) trong diễn tập thủ công:** Nếu cùng một người trực làm đi làm lại một runbook 3 lần trong tuần, RTO giảm do họ thuộc lệnh hơn chứ không phải do hệ thống tốt lên; muốn đánh giá hệ thống khách quan cần tách thời gian tự động của hệ thống với thao tác con người.
+          - **So sánh môi trường không tương đương:** Đem kết quả failover trên cụm staging 2 node ít dữ liệu so sánh trực tiếp với staging mới nâng lên 10 node hoặc khác version DB sẽ cho kết luận sai lệch.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu triển khai phiên bản mới làm thời gian phục hồi tăng, bạn xác định điểm thay đổi gây ảnh hưởng bằng cách nào?"
+        knowledge: "So sánh timeline từng pha của quá trình phục hồi giữa bản cũ và bản mới (khởi động ứng dụng, làm nóng cache/connection pool, chạy migration/replay, thời gian healthcheck pass) kết hợp diff thay đổi cấu hình/code/dependency của bản phát hành để khoanh vùng đúng nút thắt làm chậm quá trình hồi phục."
+        answer: |
+          **Trả lời trực diện:**
+          Ta thực hiện **phân rã timeline phục hồi theo từng pha (phase-by-phase breakdown)** để so sánh trực tiếp giữa phiên bản cũ (tốt) và phiên bản mới (chậm), kết hợp **diff toàn bộ thay đổi của release** (code, config timeout/pool, dependency version, migration script và container image). Cách này khoanh vùng ngay phần thời gian bị phình to nằm ở bước khởi động, làm nóng cache, kết nối DB hay health check.
+
+          | Pha trong chuỗi phục hồi | Câu hỏi đối chiếu bản cũ vs bản mới | Nguyên nhân điển hình hay gặp khi release mới làm chậm hồi phục |
+          | :--- | :--- | :--- |
+          | **1. Khởi tạo Container / Process** | Thời gian `PodScheduled -> AppStarted` tăng bao nhiêu giây? | Image phình to làm kéo pull time, thêm sidecar hoặc class scanning/DI nặng khi boot |
+          | **2. Kết nối DB & Warm-up** | Thời gian mở connection pool, nạp cache hay chạy script lúc startup thay đổi ra sao? | Thêm bước nạp full cache đồng bộ lúc boot, thay đổi `HikariPool` init hoặc lock migration DB |
+          | **3. Chuyển hướng & Healthcheck** | `readinessProbe` pass trễ hơn hay circuit breaker chờ lâu hơn mới chuyển `Closed`? | Sửa ngưỡng `failureThreshold`/`periodSeconds`, hoặc tăng `waitDurationInOpenState` quá dài |
+          | **4. Xả backlog & Ổn định tải** | Sau khi nhận traffic lại, thời gian `drain_time` và ổn định latency có bị kéo dài? | Thay đổi logic retry/batch size hoặc truy vấn mới thiếu index làm chậm pha hồi sức |
+
+          **Ví dụ minh họa đối chiếu từng pha phục hồi giữa v2.4 và v2.5 (tăng từ 35s lên 105s):**
+          ```text
+          Pha                          | Bản v2.4 (Baseline) | Bản v2.5 (Regression) | Chênh lệch
+          -----------------------------|---------------------|-----------------------|-----------
+          Pull image & container start | 8s                  | 9s                    | +1s
+          App boot + DB pool warmup    | 12s                 | 74s (!!)              | +62s <-- Điểm nghẽn!
+          Readiness probe + LB attach  | 10s                 | 12s                   | +2s
+          Circuit breaker recover      | 5s                  | 10s                   | +5s
+          => Diff release v2.5 phát hiện: PR #412 thêm lệnh đồng bộ nạp 2 triệu key vào in-memory cache ngay trong hàm startup trước khi mở `/health/ready`!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Chỉ đo tổng thời gian phục hồi (End-to-End MTTR) mà không log các mốc trung gian:** Nếu thiếu timestamp cho từng pha (`started`, `warmup_done`, `ready`, `steady_state`), ta sẽ mất hàng giờ đoán mò xem lỗi do Kubernetes schedule chậm hay do code app khởi động lâu.
+          - **Bỏ qua thay đổi cấu hình hạ tầng/Helm chart trong diff:** Nhiều hồi quy RTO không đến từ code ứng dụng mà do ai đó tăng `initialDelaySeconds` của readiness probe hoặc thay đổi `terminationGracePeriodSeconds` trong file YAML triển khai.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn phép thử độ tin cậy nào có thể chạy thường xuyên trong CI và phép thử nào cần môi trường riêng?"
+        knowledge: "Phân tầng theo mức cô lập và tài nguyên: các phép thử đơn vị/tích hợp về timeout, retry, idempotency, circuit breaker và failover container nhỏ (Testcontainers/Toxiproxy) chạy tự động trong CI; còn soak test nhiều giờ, mất AZ, chaos diện rộng và diễn tập khôi phục dữ liệu lớn chạy trên môi trường staging giống production hoặc kiểm soát trên production."
+        answer: |
+          **Trả lời trực diện:**
+          Ta phân tầng bài kiểm thử độ tin cậy dựa trên **thời lượng chạy, mức độ cần hạ tầng phân tán thật và bán kính rủi ro**: những bài nhanh, có tính tất định và cô lập bằng container/proxy (timeout, retry, circuit breaker, idempotency, consumer crash nhỏ) đưa vào **CI thường xuyên**; còn bài cần thời gian dài, dữ liệu lớn hoặc topology đa vùng thật (soak test, mất AZ, chaos diện rộng, restore dữ liệu thực) chạy theo lịch ở **staging giống production hoặc GameDay có kiểm soát**.
+
+          | Tầng thực thi | Loại phép thử độ tin cậy phù hợp | Công cụ tiêu biểu | Thời lượng & Tần suất |
+          | :--- | :--- | :--- | :--- |
+          | **1. CI Pull Request / Nightly** | Timeout, retry + jitter, circuit breaker state machine, idempotency khi proxy cắt response, container crash nhanh | JUnit/Testcontainers, Toxiproxy, WireMock | Vài chục giây – vài phút; chạy trên mỗi PR hoặc nightly build |
+          | **2. Staging / Pre-prod chuyên biệt** | Soak test rò rỉ tài nguyên (4–24h), overload/backpressure, failover cụm DB đa node, restore drill dữ liệu lớn | k6/JMeter, Chaos Mesh/Litmus, script backup-restore | Hàng giờ; chạy định kỳ hàng tuần hoặc trước mỗi release lớn |
+          | **3. GameDay / Controlled Prod** | Diễn tập mất AZ thật, xác minh Alert routing & Runbook với người trực on-call thật | AWS FIS / Chaos Mesh + Guardrails, Synthetic CUJs | Theo quý hoặc theo lịch diễn tập có ban giám sát và nút abort |
+
+          **Ví dụ minh họa phân bổ test suite độ tin cậy cho một microservice thanh toán:**
+          ```text
+          - CI mỗi PR (2 phút): Toxiproxy chèn blackhole + delay để test DB socketTimeout, Payment retry budget & Idempotency-Key.
+          - Staging Nightly/Weekly (6 giờ): Soak test 1.000 TPS kiểm tra memory/goroutine leak + failover PostgreSQL replica + xả 100k Kafka backlog.
+          - Quarterly GameDay (2 giờ): Diễn tập cắt 1 AZ trên môi trường giống Prod, đo MTTD/RTO thực và kiểm chứng runbook cho on-call.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Đưa soak test hay multi-AZ chaos vào chặn mỗi Pull Request:** Sẽ làm pipeline CI chậm hàng tiếng đồng hồ, dễ flaky vì dùng chung tài nguyên runner và khiến team tìm cách tắt/skip test.
+          - **Ngược lại, đẩy hết về GameDay hàng quý:** Các lỗi cấu hình cơ bản như thiếu timeout, mất idempotency hay sai thứ tự retry-circuit breaker sẽ lọt qua suốt nhiều tháng liền dù hoàn toàn bắt được ngay trên CI bằng Testcontainers + Toxiproxy.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế báo cáo gồm giả thuyết, phạm vi lỗi, SLI/SLO, RTO/RPO và bằng chứng phục hồi như thế nào?"
+        knowledge: "Cấu trúc báo cáo minh bạch và kiểm chứng được: mô tả trạng thái nền và giả thuyết thí nghiệm, phạm vi tiêm lỗi chính xác (blast radius/thời lượng), bảng đối chiếu SLI/SLO và RTO/RPO mục tiêu so với thực đo, danh sách bất biến dữ liệu đã kiểm tra, kèm liên kết tới snapshot dashboard, log timeline và các hành động khắc phục."
+        answer: |
+          **Trả lời trực diện:**
+          Một báo cáo kiểm thử độ tin cậy đạt chuẩn kiểm toán kỹ thuật phải trả lời đủ 5 phần theo một mạch chứng cứ liền lạc: **(1) Giả thuyết & Trạng thái nền**, **(2) Phạm vi lỗi tiêm vào (Blast Radius & Fault Spec)**, **(3) Bảng đối chiếu SLI/SLO và RTO/RPO mục tiêu vs thực đo**, **(4) Kết quả kiểm tra bất biến dữ liệu**, và **(5) Bằng chứng đính kèm kèm Action Items khắc phục**.
+
+          | Mục trong báo cáo | Nội dung bắt buộc phải ghi rõ | Bằng chứng liên kết |
+          | :--- | :--- | :--- |
+          | **1. Giả thuyết & Baseline** | Kỳ vọng cụ thể ("Khi mất node primary, luồng thanh toán phục hồi <= 30s, 0 mất giao dịch đã ack") + tải nền trước thử nghiệm | Link cấu hình load script, commit/version đang test |
+          | **2. Phạm vi & Điều kiện dừng** | Dịch vụ/node/AZ bị tác động, loại lỗi (`DROP 100%`, kill process), thời lượng tiêm và ngưỡng abort | Audit log của công cụ chaos (thời điểm start/stop) |
+          | **3. Bảng SLI/SLO & RTO/RPO** | Giá trị mục tiêu (Target) đặt cạnh giá trị thực đo (Actual) và trạng thái Đạt/Không đạt cho MTTD, MTTR/RTO, RPO, p99, error rate | Snapshot dashboard Grafana/Datadog theo khung giờ UTC cố định |
+          | **4. Bất biến dữ liệu** | Danh sách check cụ thể: 0 mất ack, 0 ghi trùng, đối soát tổng tiền = 0, lag xả hết | Query output / log job reconciliation |
+          | **5. Findings & Action Items** | Điểm yếu lộ ra (bug, alert trễ, runbook thiếu bước), mức độ ưu tiên, chủ sở hữu và hạn sửa | Ticket Jira/GitHub Issue + lịch re-test xác minh |
+
+          **Ví dụ minh họa phần bảng tổng hợp chứng cứ cốt lõi trong báo cáo GameDay:**
+          ```markdown
+          ### Tóm tắt kết quả thí nghiệm EXP-2026-11 (DB Primary Network Blackhole - Staging)
+          - **Giả thuyết:** Failover hoàn tất trong RTO <= 60s, RPO = 0 giao dịch ack, Checkout error về 0% sau chuyển đổi.
+          - **Chỉ số đo đạc:**
+            - MTTD (Alert tới Slack): 42s (Mục tiêu <= 60s) -> PASS
+            - RTO thực tế (Inject -> CUJ 100% steady): 88s (Mục tiêu <= 60s) -> FAIL (do HikariCP giữ kết nối read-only 45s)
+            - RPO thực tế: 0 / 12.400 giao dịch ack bị mất -> PASS
+            - Bất biến đối soát ví: 0 chênh lệch, 0 trùng `idempotency_key` -> PASS
+          - **Bằng chứng:** [Timeline Log](...), [Grafana Snapshot 14:00-14:20 UTC](...)
+          - **Action Item:** [PLAT-892] Bật fast eviction khi gặp lỗi read-only + giảm `socketTimeout` xuống 3s (Owner: @team-core).
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Báo cáo chỉ ghi "Pass/Fail" cảm tính mà không lưu snapshot biểu đồ & phiên bản phần mềm:** Vài tuần sau khi metric retention hết hạn hoặc code thay đổi, không ai đối chứng được lúc đó chạy tải bao nhiêu và vì sao pass/fail.
+          - **Giấu hoặc làm đẹp các lần abort / sự cố phụ:** Mọi lần thí nghiệm phải chạm stop condition đều chứa thông tin giá trị nhất về giới hạn hệ thống, bắt buộc phải ghi nhận trung thực trong báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Sau khi sửa vấn đề failover, bạn thiết kế phép thử hồi quy để xác nhận lỗi cũ không tái diễn ra sao?"
+        knowledge: "Biến kịch bản gây lỗi vừa khắc phục thành một bài kiểm thử tự động có thể tái lập (tái hiện đúng điều kiện tải, thứ tự ngắt kết nối hoặc phân mảnh mạng trước đây) và đưa vào bộ hồi quy định kỳ để đảm bảo các thay đổi cấu hình pool, timeout hoặc topology về sau không làm sống lại lỗi cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Ta biến chính kịch bản vừa gây lỗi thành một **bài kiểm thử hồi quy tự động có tính tái lập (reproducible regression test)**, đóng gói trọn vẹn từ điều kiện tiền đề (tải đọc/ghi đồng thời, trạng thái kết nối đang mở), bước tiêm lỗi đúng thứ tự (ví dụ blackhole hoặc promote replica lúc có in-flight transaction), đến assertion kiểm chứng thời gian chuyển đổi và bất biến dữ liệu. Bài test này sau đó được ghim vào **suite chạy định kỳ trong CI/Staging** để ngăn mọi thay đổi cấu hình pool, driver hay topology về sau làm tái phát lỗi cũ.
+
+          | Bước thiết kế Reliability Regression Test | Mục tiêu kỹ thuật | Ví dụ cụ thể từ một lỗi failover |
+          | :--- | :--- | :--- |
+          | **1. Tái tạo điều kiện kích hoạt chính xác** | Không test chung chung; dựng đúng topology, version config và luồng tải đã phơi bày bug | Giữ 20 giao dịch đang in-flight + connection pool đang mở trước khi promote replica |
+          | **2. Tự động hóa bước tiêm lỗi (Determinism)** | Dùng Toxiproxy/Testcontainers/API failover có kiểm soát, tránh phụ thuộc thao tác tay | Script gọi API switch role / chèn rule drop TCP đúng mốc thời gian T |
+          | **3. Assertion cả tốc độ lẫn tính đúng đắn** | Chặn cứng ngưỡng RTO chuyển mạch và toàn vẹn dữ liệu thay vì chỉ chờ "cuối cùng cũng chạy" | Assert `pool_switchover_ms <= 5000`, `duplicate_writes == 0`, `lost_acked_writes == 0` |
+          | **4. Chống thoái hóa theo thời gian (Regression gate)** | Gắn vào pipeline nightly hoặc release gate cho các service/infra module liên quan | Tự động chạy lại mỗi khi có PR sửa config DB pool, driver JDBC hoặc Helm chart |
+
+          **Ví dụ minh họa chuyển hóa sự cố "Pool giữ kết nối read-only sau DB failover" thành bài test hồi quy:**
+          ```text
+          1. Testcontainers khởi tạo PostgreSQL Primary + Replica (qua Toxiproxy / proxy định tuyến).
+          2. App tạo workload ghi liên tục 20 req/s trong 5s để làm ấm toàn bộ HikariCP pool (10 kết nối).
+          3. Script thực hiện switchover: hạ Primary cũ thành Read-Only, nâng Replica thành Primary mới.
+          4. Regression Assertions:
+             - Thời gian ứng dụng ghi thành công liên tục trở lại <= 5 giây (trước khi sửa là 45 giây).
+             - Không có transaction in-flight nào ghi nửa vời (ledger balance khớp 100%).
+             - Số lỗi `read-only transaction` dừng hẳn trong vòng 5 giây sau switchover.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Test hồi quy dùng `Thread.sleep` dài tùy tiện:** Dễ làm bài test lúc chạy qua lúc fail ngẫu nhiên (flaky) trên CI runner chậm; nên dùng cơ chế chờ theo điều kiện (polling with deadline) để vừa đo chính xác thời gian hồi phục vừa tránh flaky giả.
+          - **Chỉ viết test ở cấp unit mock mà lỗi thực tế nằm ở tương tác driver/network:** Với các lỗi pool/failover, regression test phải chạy trên **connection pool thật và protocol mạng thật** (như Testcontainers + Toxiproxy) mới có giá trị bảo vệ lâu dài.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đưa các phát hiện từ kiểm thử độ tin cậy vào kế hoạch cải thiện kiến trúc và vận hành như thế nào?"
+        knowledge: "Chuyển hóa từng điểm yếu phát hiện được thành hạng mục việc làm cụ thể có chủ sở hữu và tiêu chí nghiệm thu (như tách phụ thuộc qua circuit breaker/bulkhead, tự động hóa bước thủ công trong runbook, tinh chỉnh cảnh báo hoặc đặt guard trong cấu hình), gắn với lộ trình giảm rủi ro error budget và kiểm chứng lại ở lần diễn tập kế tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          Mọi phát hiện từ kiểm thử độ tin cậy đều vô giá trị nếu chỉ nằm lại trong tài liệu tổng kết. Ta phải chuyển hóa từng phát hiện thành **hạng mục cải tiến có thể đo lường (actionable backlog items)** theo mô hình khép kín: **Phân loại tác động lên SLO/RTO/RPO $\rightarrow$ Chia thành 3 nhóm việc (Kiến trúc, Tự động hóa vận hành, Quan sát/Cảnh báo) $\rightarrow$ Gắn chủ sở hữu, hạn hoàn thành và tiêu chí nghiệm thu $\rightarrow$ Diễn tập lại để đóng vòng lặp**.
+
+          | Nhóm cải tiến | Ví dụ hành động cụ thể sau khi test | Tiêu chí nghiệm thu (Definition of Done) |
+          | :--- | :--- | :--- |
+          | **Kiến trúc & Code bảo vệ** | Tách bulkhead cho phụ thuộc non-critical; thêm `Idempotency-Key`; bỏ khởi tạo cache đồng bộ gây chậm boot | Giảm bán kính ảnh hưởng về 0 cho luồng lõi; có test hồi quy tự động trên CI |
+          | **Cấu hình & Policy Guard** | Chỉnh `socketTimeout`, pool eviction; thêm lint/policy-as-code cấm deploy service thiếu timeout hoặc chạy single-AZ | Pipeline deploy tự chặn cấu hình thiếu timeout/anti-affinity |
+          | **Vận hành & Runbook** | Tự động hóa bước failover thủ công mất 15 phút; sửa lệnh sai, cấp chuẩn RBAC cho role on-call | Runbook chạy trơn tru bởi người ngoài team viết; RTO hạ đạt cam kết |
+          | **Quan sát & Cảnh báo** | Sửa alert rule `for` quá dài; bổ sung SLO burn-rate alert và kiểm tra routing PagerDuty/Slack | Tiêm lại lỗi thấy alert nổ trong ngưỡng MTTD và đúng kênh trực chiến |
+
+          **Ví dụ minh họa quy trình khép kín từ phát hiện Reliability Test vào Roadmap & Backlog:**
+          ```text
+          Phát hiện từ diễn tập Q4: Mất 1 AZ làm thời gian phục hồi đạt 22 phút (vượt RTO 15p) và cháy 30% error budget.
+          1. Phân rã Action Items đưa vào Sprint ưu tiên theo rủi ro Error Budget:
+             - [Kiến trúc] Cấu hình Pod Topology Spread Constraints đa AZ + di chuyển Redis sang cluster 3 AZ.
+             - [Policy Guard] Thêm OPA/Conftest rule trên CI kiểm tra mọi microservice critical bắt buộc có `topologySpreadConstraints`.
+             - [Vận hành] Viết script tự động `failover-verify.sh` thay 6 bước copy-paste thủ công trong runbook.
+          2. Đóng vòng lặp (Verification): Lên lịch Re-GameDay sau 3 tuần; chỉ đóng Risk Item khi thực đo RTO <= 10 phút.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Xếp toàn bộ việc độ tin cậy vào "backlog khi nào rảnh sẽ làm":** Để cạnh tranh được với tính năng mới, các cải tiến độ tin cậy phải gắn trực tiếp vào **chính sách Error Budget** và rủi ro kinh doanh của từng CUJ.
+          - **Không đặt guard phòng tái phát (preventive guard):** Sửa tay một file config cho một service rồi tháng sau service mới lại mắc y hệt; cách bền vững nhất là chuẩn hóa template mặc định và policy check tự động trên CI/CD.
+        readmeRelated:
+          anchorList: []

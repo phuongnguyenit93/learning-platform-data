@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: 'GraphQL SDL, Kiểu dữ liệu và Nạp Schema'
+    questions:
+      - index: 0
+        question: 'Trong GraphQL SDL dùng với Spring for GraphQL, root type nào cung cấp các thao tác đọc dữ liệu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'type Mutation định nghĩa mọi field chỉ dùng để đọc'
+            explanation: 'Sai vì trong GraphQL SDL, `type Mutation` dùng để khai báo các thao tác thay đổi dữ liệu (tạo, sửa, xóa) và được thực thi tuần tự ở mức top-level chứ không phải truy vấn đọc.'
+          - id: B
+            answer: 'type Subscription định nghĩa tất cả truy vấn đồng bộ'
+            explanation: 'Sai vì `type Subscription` dùng cho luồng sự kiện bất đồng bộ theo thời gian thực từ server tới client, không phải truy vấn đọc một lần.'
+          - id: C
+            answer: 'input Query khai báo các response field trả về từ server'
+            explanation: 'Sai vì từ khóa `input` trong SDL chỉ dùng để định nghĩa kiểu đối số đầu vào (input object) chứ không thể làm root output type cho câu truy vấn.'
+          - id: D
+            answer: 'type Query định nghĩa các field để truy vấn dữ liệu'
+            explanation: 'Đúng vì `type Query` là root operation type chuẩn trong GraphQL Schema Definition Language (SDL) chứa các điểm vào cho thao tác đọc dữ liệu (có thể được resolve song song).'
+        correctAnswerId: D
+      - index: 1
+        question: 'Muốn khai báo thao tác tạo đơn hàng trong GraphQL SDL, root type nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'type Mutation khai báo operation thay đổi dữ liệu'
+            explanation: 'Đúng vì các thao tác ghi hoặc gây tác dụng phụ như tạo/cập nhật/xóa đơn hàng phải đặt trong `type Mutation` để tuân thủ quy ước GraphQL và đảm bảo các root field của mutation chạy tuần tự.'
+          - id: B
+            answer: 'type Query cho operation được gọi chỉ để cập nhật'
+            explanation: 'Sai vì `type Query` dành cho các thao tác đọc không gây tác dụng phụ (idempotent/read-only).'
+          - id: C
+            answer: 'type Subscription cho thao tác INSERT trả về tức thì'
+            explanation: 'Sai vì `type Subscription` dùng để lắng nghe dòng sự kiện liên tục chứ không đại diện cho lệnh tạo dữ liệu một lần.'
+          - id: D
+            answer: 'scalar Mutation cho đối tượng nhận tham số đầu vào'
+            explanation: 'Sai vì `scalar` định nghĩa kiểu giá trị nguyên thủy (như `String`, `DateTime`), không phải root operation type và không dùng cho cấu trúc input.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Trong GraphQL SDL, Subscription thường phục vụ tình huống nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thực hiện một truy vấn duy nhất trả một JSON response'
+            explanation: 'Sai vì thao tác đọc trả về một kết quả JSON duy nhất thuộc về `Query`, không cần `Subscription`.'
+          - id: B
+            answer: 'Gửi lần lượt nhiều Mutation trong một transaction SQL'
+            explanation: 'Sai vì `Subscription` không phải cơ chế gom nhiều `Mutation` vào cùng một transaction cơ sở dữ liệu.'
+          - id: C
+            answer: 'Đăng ký luồng sự kiện mới từ phía server theo thời gian'
+            explanation: 'Đúng vì `type Subscription` cho phép client mở kết nối dài hạn (thường qua WebSocket hoặc SSE) để nhận liên tục các payload mới mỗi khi server phát sự kiện.'
+          - id: D
+            answer: 'Tự làm cache cho tất cả field được resolve từ schema'
+            explanation: 'Sai vì `Subscription` đẩy luồng dữ liệu sự kiện theo thời gian thực chứ không phải lớp cache cho các field.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Một field định nghĩa kiểu String! trong schema có yêu cầu gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Field bắt buộc có đối số String trên mỗi truy vấn'
+            explanation: 'Sai vì dấu `!` sau kiểu trả về của field (`String!`) quy định tính non-null của kết quả field đó trả về, không phải đối số truyền vào.'
+          - id: B
+            answer: 'Field phải được resolver trả về dưới dạng List<String>'
+            explanation: 'Sai vì kiểu danh sách phải viết là `[String]` hoặc `[String!]!`, còn `String!` chỉ là một chuỗi đơn khác `null`.'
+          - id: C
+            answer: 'Field phải trả String khác null khi client truy vấn'
+            explanation: 'Đúng vì hậu tố `!` (non-null modifier) cam kết với client rằng resolver của field này không bao giờ được trả về `null`; nếu trả `null`, GraphQL engine sẽ coi là lỗi và lan truyền `null` lên cấp cha.'
+          - id: D
+            answer: 'Field chỉ xuất hiện trong operation Mutation'
+            explanation: 'Sai vì kiểu `String!` dùng được trên field của mọi object type (`Query`, `Mutation`, `Subscription` hoặc các domain type).'
+        correctAnswerId: C
+      - index: 4
+        question: 'Kiểu [Book!]! trong GraphQL schema biểu thị điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'List không null và từng phần tử Book đều không null'
+            explanation: 'Đúng vì dấu `!` ngoài cùng bắt buộc bản thân danh sách không được `null` (có thể rỗng `[]`), còn dấu `!` bên trong ngoặc vuông `[Book!]` bắt buộc không có phần tử nào trong danh sách là `null`.'
+          - id: B
+            answer: 'List có thể null nhưng item Book phải có dữ liệu'
+            explanation: 'Sai vì thiếu `!` ngoài cùng mới là `[Book!]`, còn `[Book!]!` thì bản thân danh sách cũng không được `null`.'
+          - id: C
+            answer: 'List bắt buộc có một phần tử Book khi thực thi'
+            explanation: 'Sai vì `[Book!]!` cho phép trả về danh sách rỗng `[]`; non-null không đồng nghĩa với phải có tối thiểu một phần tử.'
+          - id: D
+            answer: 'List có thể null và item trong list cũng có thể null'
+            explanation: 'Sai vì trường hợp cả danh sách lẫn phần tử đều có thể `null` được viết là `[Book]` không có dấu `!`.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Khi muốn định nghĩa đối số có các field lồng nhau trong SDL, dùng cấu trúc nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'input object type dùng để khai báo kiểu đối số'
+            explanation: 'Đúng vì trong GraphQL SDL, chỉ kiểu `input` (ví dụ `input CreateOrderInput { ... }`) mới được phép dùng làm kiểu của argument hoặc field lồng nhau trong dữ liệu đầu vào.'
+          - id: B
+            answer: 'type object có thể đưa trực tiếp vào input argument'
+            explanation: 'Sai vì output `type` có thể chứa resolver, cycle hoặc argument trên field nên đặc tả GraphQL cấm dùng output `type` làm kiểu cho input argument.'
+          - id: C
+            answer: 'interface type dùng như biến input tại runtime'
+            explanation: 'Sai vì `interface` là kiểu trừu tượng dành cho dữ liệu đầu ra (polymorphic output), không dùng được làm input argument.'
+          - id: D
+            answer: 'union type để kết hợp nhiều kiểu input object'
+            explanation: 'Sai vì `union` chỉ áp dụng cho output object types, đặc tả GraphQL không hỗ trợ `union` cho `input`.'
+        correctAnswerId: A
+      - index: 6
+        question: 'GraphQL variables hỗ trợ thao tác nào tốt hơn việc ghép trực tiếp giá trị vào query string?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phải khai báo biến trong schema SDL ở từng lần gọi'
+            explanation: 'Sai vì variables được khai báo ngay trong phần đầu của câu truy vấn/mutation phía client (`query($id: ID!)`) và gửi kèm JSON `variables`, không cần sửa SDL schema trên server.'
+          - id: B
+            answer: 'Truyền giá trị đối số độc lập với văn bản operation'
+            explanation: 'Đúng vì tách riêng query document cố định và JSON `variables` giúp tránh lỗi escape/injection khi nối chuỗi, giữ văn bản query ổn định để parser/cache tái sử dụng dễ dàng.'
+          - id: C
+            answer: 'Cho phép truyền giá trị trái kiểu đã khai trong operation'
+            explanation: 'Sai vì GraphQL engine vẫn kiểm tra chặt kiểu của từng variable khớp với khai báo trong operation và schema.'
+          - id: D
+            answer: 'Cho phép bỏ các tham số non-null khi server chạy query'
+            explanation: 'Sai vì nếu variable được khai báo non-null (`!`) mà không có giá trị mặc định, client vẫn bắt buộc phải truyền.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Một field kiểu ID trong GraphQL SDL nên được hiểu như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giá trị bắt buộc ánh xạ sang Java Long cho mọi resolver'
+            explanation: 'Sai vì kiểu `ID` trong GraphQL được serialize như chuỗi (`String`) và trong Java có thể ánh xạ sang `String`, `UUID`, `Long` hay `Integer` tùy khai báo handler.'
+          - id: B
+            answer: 'Giá trị chỉ có thể dùng làm khóa chính của bảng SQL'
+            explanation: 'Sai vì `ID` là scalar định danh ở tầng API schema, không bị ràng buộc phải là khóa chính vật lý của bảng SQL.'
+          - id: C
+            answer: 'Giá trị scalar định danh, có thể biểu diễn bằng chuỗi'
+            explanation: 'Đúng vì trong đặc tả GraphQL, `ID` là một built-in scalar biểu diễn định danh duy nhất (không dùng cho tính toán số học) và luôn được serialize dưới dạng `String` (dù input có thể nhận chuỗi hoặc số nguyên).'
+          - id: D
+            answer: 'Giá trị sẽ tự được sinh bởi GraphQL engine trước mỗi query'
+            explanation: 'Sai vì GraphQL engine không tự sinh giá trị ID; việc tạo ID thuộc về tầng ứng dụng hoặc cơ sở dữ liệu.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Khi định nghĩa enum OrderStatus trong SDL, client thường truyền gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một field tuỳ ý ngoài danh sách enum đã định nghĩa'
+            explanation: 'Sai vì GraphQL validation sẽ từ chối bất kỳ giá trị nào không nằm trong tập enum đã khai báo trong SDL.'
+          - id: B
+            answer: 'Một literal thuộc tập giá trị enum đã khai báo'
+            explanation: 'Đúng vì trong query document client truyền trực tiếp enum literal không có dấu ngoặc kép (như `status: PAID`), hoặc truyền chuỗi tên enum hợp lệ khi dùng qua `variables` JSON.'
+          - id: C
+            answer: 'Một chuỗi kiểu JSON chứa toàn bộ enum constants'
+            explanation: 'Sai vì argument kiểu enum đơn chỉ nhận một giá trị hằng hợp lệ trong tập enum chứ không nhận chuỗi JSON liệt kê toàn bộ enum.'
+          - id: D
+            answer: 'Một tên class Java trùng class của server'
+            explanation: 'Sai vì GraphQL schema độc lập ngôn ngữ; client chỉ truyền tên hằng enum trong SDL chứ không truyền tên class Java.'
+        correctAnswerId: B
+      - index: 9
+        question: 'Khi GraphQL cần scalar DateTime không có sẵn, phương án server nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt @QueryMapping lên field DateTime để tự tạo scalar'
+            explanation: 'Sai vì `@QueryMapping` chỉ gắn handler cho field dưới `type Query`, không đăng ký custom scalar type.'
+          - id: B
+            answer: 'Chỉ khai type DateTime gồm một field String là đủ'
+            explanation: 'Sai vì `type DateTime` là object type buộc client phải mở ngoặc chọn subfield chứ không dùng trực tiếp như một scalar giá trị đơn trong output/input.'
+          - id: C
+            answer: 'Thêm DateTime vào enum rồi truyền ISO string tùy ý'
+            explanation: 'Sai vì `enum` chỉ chấp nhận tập hằng số hữu hạn cố định, không thể chứa mọi mốc thời gian ISO string.'
+          - id: D
+            answer: 'Khai scalar SDL rồi đăng ký GraphQLScalarType'
+            explanation: 'Đúng vì cần khai báo `scalar DateTime` trong SDL và đăng ký `GraphQLScalarType` tương ứng (tự viết `Coercing` hoặc dùng thư viện `graphql-java-extended-scalars`) thông qua `RuntimeWiringConfigurer`.'
+        correctAnswerId: D
+      - index: 10
+        question: 'Với Spring Boot for GraphQL, nơi nào thường đặt tệp SDL để được auto-load?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'src/test/resources/templates/schema.html trong test runtime'
+            explanation: 'Sai vì thư mục `templates` với đuôi `.html` dành cho view template (Thymeleaf/Mustache), không phải vị trí quét schema GraphQL.'
+          - id: B
+            answer: 'src/main/java/graphql/schema.graphqls cạnh controller class'
+            explanation: 'Sai vì mặc định Spring Boot tìm tài nguyên cấu hình trong classpath `resources` (`classpath*:graphql/**/`), không quét file `.graphqls` đặt trong `src/main/java` trừ khi cấu hình build copy resource.'
+          - id: C
+            answer: 'META-INF/services/graphql/Query.java thay cho SDL'
+            explanation: 'Sai vì `META-INF/services` dùng cho Java SPI và file `.java` không thay thế cho tệp schema `.graphqls`.'
+          - id: D
+            answer: 'src/main/resources/graphql/schema.graphqls trong classpath'
+            explanation: 'Đúng vì mặc định `spring.graphql.schema.locations` là `classpath:graphql/**/` với phần mở rộng `.graphqls`/`.gqls`, nên các file đặt trong `src/main/resources/graphql/` được Spring Boot tự động nạp.'
+        correctAnswerId: D
+  - groupID: 2
+    groupName: 'Annotated Controller, Resolver và Context'
+    questions:
+      - index: 0
+        question: 'Khi schema SDL khai báo Query.book(id: ID!): Book, cần bổ sung gì để lấy dữ liệu thực tế?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ một entity JPA tên Book, không cần resolver'
+            explanation: 'Sai vì GraphQL engine không tự ánh xạ trực tiếp entity JPA thành endpoint đọc dữ liệu nếu không có `DataFetcher` hoặc controller mapping cho `Query.book`.'
+          - id: B
+            answer: 'DataFetcher hay resolver phù hợp với field Query.book'
+            explanation: 'Đúng vì mọi field trong schema cần một `DataFetcher` (hoặc `@QueryMapping` / `@SchemaMapping` trong `@Controller` mà Spring for GraphQL chuyển thành `DataFetcher`) để truy xuất đối tượng `Book`.'
+          - id: C
+            answer: 'Một @RestController cho endpoint GET /book/{id}'
+            explanation: 'Sai vì `@RestController` phục vụ REST HTTP endpoint chứ không gắn với field `Query.book` của GraphQL schema.'
+          - id: D
+            answer: 'Chỉ đăng ký controller bean mà không map field Query.book'
+            explanation: 'Sai vì nếu controller không có handler khớp field `book` trên `Query`, GraphQL sẽ không tìm được resolver để trả dữ liệu.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Để Spring phát hiện annotation handler GraphQL, class thường cần vai trò nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Được đăng ký làm Spring controller bean trong context'
+            explanation: 'Đúng vì `AnnotatedControllerConfigurer` chỉ quét các bean được đánh dấu `@Controller` (hoặc stereotype mang `@Controller`) trong `ApplicationContext` để đăng ký `@QueryMapping`, `@MutationMapping`, `@SchemaMapping`.'
+          - id: B
+            answer: 'Khai method trùng tên field SDL mà không cần Spring bean'
+            explanation: 'Sai vì lớp POJO thuần không được đăng ký làm bean `@Controller` sẽ không được `AnnotatedControllerConfigurer` quét và không nhận DI từ Spring.'
+          - id: C
+            answer: 'Phải có @RestController và HTTP GET path cho từng field'
+            explanation: 'Sai vì Spring GraphQL dùng `@Controller` chuẩn (không cần `@RestController` hay `@GetMapping` cho từng field GraphQL).'
+          - id: D
+            answer: 'Phải tự khởi tạo bằng new trong GraphQL schema parser'
+            explanation: 'Sai vì các handler GraphQL do Spring IoC container quản lý vòng đời và tự gắn qua `RuntimeWiringConfigurer`.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Annotation nào gọn nhất để xử lý top-level field Query.books trong Spring GraphQL?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@MutationMapping trên method đọc field books'
+            explanation: 'Sai vì `@MutationMapping` ánh xạ field vào root type `Mutation`, không phải `Query`.'
+          - id: B
+            answer: '@QueryMapping trên method đọc field books của root Query'
+            explanation: 'Đúng vì `@QueryMapping` là composed annotation của `@SchemaMapping(typeName = "Query")`, mặc định lấy tên method (`books`) làm tên field.'
+          - id: C
+            answer: '@SchemaMapping(typeName="Mutation") trên Query.books'
+            explanation: 'Sai vì `typeName = "Mutation"` gắn method vào root `Mutation` chứ không khớp `Query.books`.'
+          - id: D
+            answer: '@SubscriptionMapping trên method trả về danh sách Book'
+            explanation: 'Sai vì `@SubscriptionMapping` ánh xạ vào root `Subscription` để phát stream sự kiện.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Muốn xử lý root Mutation.createOrder, nên chọn annotation nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@QueryMapping để buộc mutation chạy qua GET request'
+            explanation: 'Sai vì `@QueryMapping` chỉ định `typeName = "Query"`, không xử lý field trên `Mutation`.'
+          - id: B
+            answer: '@SubscriptionMapping để áp transaction cho mọi insert'
+            explanation: 'Sai vì `@SubscriptionMapping` gắn với `type Subscription` và không tự áp transaction.'
+          - id: C
+            answer: '@MutationMapping cho field createOrder trên Mutation'
+            explanation: 'Đúng vì `@MutationMapping` viết tắt cho `@SchemaMapping(typeName = "Mutation")`, khớp thẳng với field `createOrder` trên root type `Mutation`.'
+          - id: D
+            answer: '@BatchMapping trên root Mutation cho một argument đầu vào'
+            explanation: 'Sai vì `@BatchMapping` dùng để gom nhiều parent object (source) cho field con theo cơ chế `DataLoader`, không dùng cho root `Mutation`.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Khi root Subscription.orderEvents được triển khai trong Spring GraphQL, annotation nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@MutationMapping để tự phát sự kiện vào WebSocket'
+            explanation: 'Sai vì `@MutationMapping` dành cho thao tác ghi trả về một lần trên `Mutation`.'
+          - id: B
+            answer: '@QueryMapping để thiết lập stream với HTTP polling'
+            explanation: 'Sai vì `@QueryMapping` xử lý `Query` chứ không ánh xạ `Subscription.orderEvents`.'
+          - id: C
+            answer: '@SchemaMapping trên Query để tạo durable subscription'
+            explanation: 'Sai vì `typeName = "Query"` không gắn với `Subscription` và GraphQL subscription chuẩn không tự tạo durable queue.'
+          - id: D
+            answer: '@SubscriptionMapping cho method phát luồng sự kiện'
+            explanation: 'Đúng vì `@SubscriptionMapping` là viết tắt của `@SchemaMapping(typeName = "Subscription")`, kết hợp với method trả về `Flux` hoặc Reactive `Publisher` để phát sự kiện theo thời gian.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Khi Book.author không lưu sẵn trong dữ liệu Book, resolver nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@SchemaMapping(typeName="Book", field="author") để tải Author'
+            explanation: 'Đúng vì `@SchemaMapping(typeName = "Book", field = "author")` đăng ký field resolver riêng cho thuộc tính `author` của kiểu `Book` (chỉ chạy khi client thực sự truy vấn trường `author`).'
+          - id: B
+            answer: '@QueryMapping trên method tên author thuộc mọi root'
+            explanation: 'Sai vì `@QueryMapping` gắn vào `Query.author` chứ không gắn vào `Book.author`.'
+          - id: C
+            answer: '@MutationMapping trên Book.author để tải Author'
+            explanation: 'Sai vì `@MutationMapping` gắn vào root `Mutation` chứ không xử lý field lồng trên `Book`.'
+          - id: D
+            answer: '@SubscriptionMapping trên field Book.author để join'
+            explanation: 'Sai vì `@SubscriptionMapping` gắn vào root `Subscription`, không dùng để resolve field quan hệ của `Book`.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Trong annotated controller GraphQL, @Argument("id") có chức năng nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lấy field id từ source object của parent field resolver'
+            explanation: 'Sai vì để nhận đối tượng cha (source) của field resolver thì khai báo trực tiếp kiểu parent (hoặc `@Source`), còn `@Argument` đọc đối số truyền trong GraphQL query.'
+          - id: B
+            answer: 'Chọn GraphQL request context có key id lúc xử lý'
+            explanation: 'Sai vì để đọc giá trị trong `GraphQLContext` cần dùng `@ContextValue`, không phải `@Argument`.'
+          - id: C
+            answer: 'Đọc HTTP path variable id của GraphQL endpoint'
+            explanation: 'Sai vì GraphQL thường dùng một endpoint duy nhất (như `POST /graphql`) và truyền tham số trong GraphQL operation/variables chứ không qua URL path variable.'
+          - id: D
+            answer: 'Bind đối số id của field từ GraphQL request vào method'
+            explanation: 'Đúng vì `@Argument` ánh xạ đối số đầu vào của field (ví dụ `book(id: ID!)`) từ `DataFetchingEnvironment.getArgument("id")` sang tham số Java tương ứng (có chuyển kiểu/binding tự động).'
+        correctAnswerId: D
+      - index: 7
+        question: 'Trong field resolver Book.author, muốn nhận parent Book để tìm author nên dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tham số @Argument Book để lấy object từ query variable'
+            explanation: 'Sai vì `@Argument` đọc đối số của field trong truy vấn của client chứ không lấy đối tượng cha `Book` đã resolve ở bước trước.'
+          - id: B
+            answer: 'Tham số @ContextValue Book để đọc root type Query'
+            explanation: 'Sai vì `@ContextValue` lấy dữ liệu metadata đặt trong `GraphQLContext` theo key chứ không lấy source object của field cha.'
+          - id: C
+            answer: 'Tham số Book trực tiếp để nhận parent Book của field'
+            explanation: 'Đúng vì trong Spring for GraphQL, một tham số có kiểu khớp với parent source object (như `Book book`, hoặc gắn `@Source`) tự động được resolve từ `DataFetchingEnvironment.getSource()`.'
+          - id: D
+            answer: 'Tham số @Header Book để tạo entity từ HTTP request'
+            explanation: 'Sai vì HTTP header chỉ chứa metadata truyền tải chứ không chứa đối tượng `Book` của tầng domain cha.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Nếu resolver xử lý field author của type Book, phần typeName trong @SchemaMapping chỉ rõ điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tên Java package chứa class Book trên server'
+            explanation: 'Sai vì `typeName` tham chiếu tới tên kiểu trong GraphQL SDL schema chứ không phải tên package Java.'
+          - id: B
+            answer: 'Tên GraphQL parent type chứa field author'
+            explanation: 'Đúng vì `typeName = "Book"` xác định kiểu cha trong GraphQL schema mà field `author` thuộc về (có thể khai báo chung ở cấp class `@SchemaMapping(typeName = "Book")` hoặc trên method).'
+          - id: C
+            answer: 'Tên root Mutation sẽ luôn trả về object Book'
+            explanation: 'Sai vì `typeName` xác định kiểu chứa field cần resolve, không chỉ định tên một `Mutation`.'
+          - id: D
+            answer: 'Tên schema file mà controller phải tự nạp'
+            explanation: 'Sai vì controller không tự nạp file `.graphqls` qua `typeName`; tệp schema do `GraphQlSource` nạp tập trung.'
+        correctAnswerId: B
+      - index: 9
+        question: 'Khi resolver cần biết những subfield mà client yêu cầu, API nào có ích?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'DataFetchingEnvironment cung cấp selection set'
+            explanation: 'Đúng vì truyền `DataFetchingEnvironment` (hoặc `DataFetchingFieldSelectionSet`) vào handler cho phép gọi `env.getSelectionSet()` để kiểm tra chính xác các subfield client yêu cầu (ví dụ `contains("author/name")`) nhằm tối ưu câu truy vấn backend.'
+          - id: B
+            answer: 'GraphQLContext mặc nhiên chứa mọi subfield client chọn'
+            explanation: 'Sai vì `GraphQLContext` là map dữ liệu dùng chung cho request (như header, user info) do ứng dụng/interceptor đặt vào, không mặc định chứa selection set.'
+          - id: C
+            answer: '@Argument tự bind toàn bộ selection set vào Java bean'
+            explanation: 'Sai vì `@Argument` chỉ bind giá trị đối số truyền vào field chứ không chứa danh sách các field được client yêu cầu trả về.'
+          - id: D
+            answer: 'DataLoader.load(...) trả ra selection set của field'
+            explanation: 'Sai vì `DataLoader.load(key)` trả về `CompletableFuture<V>` chứa dữ liệu đã tải theo lô chứ không trả về selection set.'
+        correctAnswerId: A
+      - index: 10
+        question: 'Để chuyển request-scope metadata đã đặt trong GraphQLContext vào handler, cách nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng @ContextValue bind key của GraphQLContext'
+            explanation: 'Đúng vì `@ContextValue` đọc giá trị đã được đưa vào `GraphQLContext` (thường từ `WebGraphQlInterceptor`) theo tên tham số hoặc tên key chỉ định.'
+          - id: B
+            answer: 'Dùng @Argument để đọc bất kỳ GraphQLContext entry'
+            explanation: 'Sai vì `@Argument` chỉ đọc đối số trong GraphQL operation từ client chứ không đọc `GraphQLContext`.'
+          - id: C
+            answer: 'Dùng @Source để tự bind toàn bộ HTTP request headers'
+            explanation: 'Sai vì `@Source` lấy đối tượng nguồn (parent object) của field đang resolve, không phải HTTP headers hay `GraphQLContext`.'
+          - id: D
+            answer: 'Dùng @BatchMapping chỉ để lấy một metadata key'
+            explanation: 'Sai vì `@BatchMapping` là annotation cho batch field resolver theo danh sách parent object, không phải annotation bind metadata từ `GraphQLContext`.'
+        correctAnswerId: A
+  - groupID: 3
+    groupName: 'BatchMapping, DataLoader (N+1) và Reactive / Subscription'
+    questions:
+      - index: 0
+        question: 'Khi nhiều Book cần resolve Author, @BatchMapping giúp việc gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự tạo nhiều HTTP request cho mỗi field Book.author'
+            explanation: 'Sai vì `@BatchMapping` được thiết kế để giảm số lượng lời gọi rời rạc xuống backend chứ không tách thành nhiều HTTP request.'
+          - id: B
+            answer: 'Gom nhiều Book nguồn để tải Author theo lô'
+            explanation: 'Đúng vì `@BatchMapping` tự động đăng ký một `DataLoader` dưới nền, gom tất cả các đối tượng `Book` cùng yêu cầu trường `author` trong một bước thực thi thành một `List<Book>` duy nhất để tải theo lô.'
+          - id: C
+            answer: 'Chạy mỗi author resolver trong transaction SQL riêng'
+            explanation: 'Sai vì `@BatchMapping` không mở transaction SQL riêng cho từng cuốn sách mà gộp các key/source vào một lần xử lý lô.'
+          - id: D
+            answer: 'Nhân bản Book list thành nhiều GraphQL operation mới'
+            explanation: 'Sai vì `@BatchMapping` thực thi ngay trong một GraphQL operation duy nhất.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Dấu hiệu N+1 điển hình khi query books { author { name } } là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một query duy nhất tải books kèm toàn bộ author bằng join'
+            explanation: 'Sai vì tải toàn bộ bằng một câu JOIN duy nhất là cách tránh N+1, không phải dấu hiệu của lỗi N+1.'
+          - id: B
+            answer: 'GraphQL engine trả nhiều lỗi parse cho một field đầu vào'
+            explanation: 'Sai vì lỗi cú pháp/parse xảy ra trước khi thực thi và không liên quan đến số lượng câu truy vấn N+1.'
+          - id: C
+            answer: 'Một subscription được mở cho mỗi row của bảng Author'
+            explanation: 'Sai vì bài toán `books { author { name } }` là `Query` đọc dữ liệu đồng loạt, không phải mở `Subscription`.'
+          - id: D
+            answer: 'Một query books rồi thêm một query author riêng cho từng Book'
+            explanation: 'Đúng vì khi `Query.books` thực hiện 1 truy vấn lấy `N` cuốn sách và field resolver `Book.author` chạy riêng lẻ cho mỗi cuốn sẽ phát sinh thêm `N` truy vấn `Author` (tổng cộng `1 + N` truy vấn).'
+        correctAnswerId: D
+      - index: 2
+        question: 'Với @BatchMapping trả Map<Book, Author>, điều kiện ánh xạ quan trọng là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Map key phải là authorId còn value là từng Book nguồn'
+            explanation: 'Sai vì tham số đầu vào của `@BatchMapping` là danh sách `Book` nguồn và Spring for GraphQL dùng chính đối tượng `Book` làm key tra cứu kết quả `Author` trả về.'
+          - id: B
+            answer: 'Map key phải là index Book trong danh sách được tải'
+            explanation: 'Sai vì với kiểu trả về `Map<Book, Author>`, key là instance `Book` (cần `equals`/`hashCode` hợp lệ nếu không giữ đúng instance) chứ không phải số thứ tự `Integer`.'
+          - id: C
+            answer: 'Map key là tên field author cho mọi Book của batch'
+            explanation: 'Sai vì dùng tên chuỗi `"author"` làm key không phân biệt được `Author` tương ứng của từng `Book` khác nhau.'
+          - id: D
+            answer: 'Map key là Book nguồn, ghép Author đúng với mỗi field'
+            explanation: 'Đúng vì Spring for GraphQL chuyển `Map<Book, Author>` (hoặc `Mono<Map<Book, Author>>`) về đúng thứ tự tương ứng với từng `Book` nguồn trong batch; những `Book` không có trong map sẽ nhận `null`.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Nếu muốn đăng ký DataLoader tùy chỉnh ngoài @BatchMapping, thành phần nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'DataLoaderRegistry phải dùng dạng static giữa mọi request'
+            explanation: 'Sai vì `DataLoaderRegistry` phải được tạo mới theo từng request GraphQL (mặc định qua `BatchLoaderRegistry` của Spring GraphQL), tuyệt đối không dùng `static` dùng chung giữa các request.'
+          - id: B
+            answer: '@QueryMapping là cách duy nhất đăng ký DataLoader'
+            explanation: 'Sai vì `@QueryMapping` chỉ đăng ký resolver cho `Query` chứ không dùng để đăng ký `DataLoader`.'
+          - id: C
+            answer: 'BatchLoaderRegistry đăng ký batch loading function'
+            explanation: 'Đúng vì `BatchLoaderRegistry` (auto-configured bean trong Spring for GraphQL) cung cấp `forTypePair(K, V)` / `forName(name)` để đăng ký hàm batch loader và tự động tạo `DataLoader` cho mỗi request, sau đó inject `DataLoader<K, V>` vào handler.'
+          - id: D
+            answer: '@BatchMapping là lựa chọn duy nhất để tạo DataLoader'
+            explanation: 'Sai vì ngoài `@BatchMapping`, lập trình viên có thể đăng ký trực tiếp bằng `BatchLoaderRegistry` để kiểm soát key (như `authorId`), cache hoặc tùy chọn `DataLoaderOptions`.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Vì sao DataLoader cho dữ liệu phụ thuộc quyền người dùng nên có scope request?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cache dùng chung luôn được gắn với danh tính người gọi'
+            explanation: 'Sai vì `DataLoader` chuẩn chỉ cache theo key truyền vào `load(key)` chứ không tự động tách cache theo danh tính user nếu dùng chung qua nhiều request.'
+          - id: B
+            answer: 'Tránh tái sử dụng cache kết quả nhạy cảm giữa các request'
+            explanation: 'Đúng vì dữ liệu phụ thuộc quyền truy cập có thể cho kết quả khác nhau giữa các người dùng; dùng `DataLoader` theo phạm vi từng request đảm bảo không rò rỉ dữ liệu đã cache từ user A sang user B và không giữ dữ liệu cũ.'
+          - id: C
+            answer: 'Cache phải tự ghi key authorization vào GraphQL schema'
+            explanation: 'Sai vì GraphQL schema là tĩnh cho cấu trúc API, không lưu key phân quyền của cache runtime.'
+          - id: D
+            answer: 'BatchLoaderRegistry tự loại bỏ mọi rủi ro khi dùng static cache'
+            explanation: 'Sai vì `BatchLoaderRegistry` hoạt động an toàn chính nhờ cơ chế tạo `DataLoaderRegistry` mới cho mỗi request chứ không phải bằng cách giữ static cache.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Trong DataFetcher, DataLoader.load(authorId) thường mang ý nghĩa gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Yêu cầu load theo key để DataLoader có thể gom các key'
+            explanation: 'Đúng vì `dataLoader.load(authorId)` chưa gọi truy vấn ngay mà ghi nhận `authorId` vào hàng đợi và trả về `CompletableFuture<Author>`, để `DataLoader` dispatch một lượt batch loading khi các field cùng tầng đã gọi `load(...)`.'
+          - id: B
+            answer: 'Gửi SQL SELECT ngay cho từng authorId chưa được gom'
+            explanation: 'Sai vì nếu gửi SQL ngay ở mỗi lần gọi `load(authorId)` thì không còn tác dụng gom lô (batching) để giải quyết N+1.'
+          - id: C
+            answer: 'Trả về Author ngay từ database trên thread caller'
+            explanation: 'Sai vì `DataLoader.load(...)` trả về `CompletableFuture<Author>` bất đồng bộ sau khi dispatch batch chứ không trả đồng bộ trực tiếp `Author`.'
+          - id: D
+            answer: 'Tạo một GraphQL query con qua HTTP cho mỗi authorId'
+            explanation: 'Sai vì `DataLoader` hoạt động hoàn toàn nội bộ trên server trong một lượt thực thi GraphQL.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Khi tối ưu lookup author cho nhiều bookId, câu SQL nào phù hợp với batch loading?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'SELECT theo từng bookId trong vòng lặp ở resolver'
+            explanation: 'Sai vì lặp `SELECT` theo từng phần tử chính là lỗi N+1 queries.'
+          - id: B
+            answer: 'SELECT toàn bộ bảng Author rồi trả bản ghi đầu tiên'
+            explanation: 'Sai vì truy vấn cả bảng rồi trả về bản ghi đầu tiên vừa tốn tài nguyên vừa trả sai tác giả.'
+          - id: C
+            answer: 'SELECT Author theo tập key IN và map lại theo mỗi key'
+            explanation: 'Đúng vì truy vấn một lần bằng mệnh đề `WHERE id IN (...)` (hoặc `findAllById(ids)` trong Spring Data) rồi ánh xạ kết quả về đúng từng key yêu cầu giúp giảm N truy vấn xuống còn 1 truy vấn.'
+          - id: D
+            answer: 'UPDATE Author cho mỗi Book trước khi lấy field name'
+            explanation: 'Sai vì thao tác đọc dữ liệu không nên chạy lệnh `UPDATE` gây thay đổi DB.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Nếu một Book không có Author và field author nullable, batch loader nên phản ánh thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả null cho Book thiếu Author do schema cho phép nullable'
+            explanation: 'Đúng vì với `Map<Book, Author>` (hoặc `MappedBatchLoader`), không đưa entry vào map hoặc trả về `null` tại vị trí tương ứng giúp GraphQL trả `author: null` hợp lệ mà không làm hỏng các `Book` còn lại trong batch.'
+          - id: B
+            answer: 'Tạo Author giả với một ID bất kỳ để field luôn non-null'
+            explanation: 'Sai vì tạo dữ liệu giả làm sai lệch thông tin nghiệp vụ khi field đã được thiết kế nullable.'
+          - id: C
+            answer: 'Trả Author đầu tiên tìm thấy trong batch cho Book đó'
+            explanation: 'Sai vì gán nhầm tác giả của sách khác gây sai dữ liệu nghiêm trọng.'
+          - id: D
+            answer: 'Chuyển mọi Book khác sang GraphQL error không có data'
+            explanation: 'Sai vì thiếu dữ liệu trên một field nullable hoàn toàn hợp lệ và không nên làm lỗi cả danh sách.'
+        correctAnswerId: A
+      - index: 8
+        question: 'Vì sao không nên dùng một static DataLoader cache cho nhiều user?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cache toàn cục được gắn GraphQLContext khác nhau theo key'
+            explanation: 'Sai vì một `DataLoader` static mặc định không tự gắn `GraphQLContext` của từng request vào khóa cache.'
+          - id: B
+            answer: 'Cache chung tự vô hiệu mỗi khi user gửi biến khác'
+            explanation: 'Sai vì `DataLoader` chỉ cache theo key truyền vào `load(key)` và không tự xóa cache khi đổi user hay biến khác.'
+          - id: C
+            answer: 'Cache chung đảm bảo policy security được tái đánh giá'
+            explanation: 'Sai vì khi trúng cache, `DataLoader` trả thẳng giá trị đã lưu mà bỏ qua hàm batch loader cùng kiểm tra quyền bên trong.'
+          - id: D
+            answer: 'Cache toàn cục có thể gây lộ dữ liệu và kết quả cũ'
+            explanation: 'Đúng vì tái sử dụng cùng `DataLoader` giữa các request/user khác nhau khiến request sau nhận dữ liệu đã cache của người dùng trước (lộ thông tin nhạy cảm) hoặc đọc phải dữ liệu lỗi thời (stale data).'
+        correctAnswerId: D
+      - index: 9
+        question: 'Một annotated GraphQL Query handler trả Mono<Book> có lợi ích nào khi nguồn dữ liệu reactive?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mono tự biến Query thành GraphQL Subscription trong schema'
+            explanation: 'Sai vì `Mono<Book>` phát tối đa một kết quả cho một `Query` đơn lẻ chứ không biến `Query` thành `Subscription`.'
+          - id: B
+            answer: 'Spring GraphQL có thể thích ứng kết quả async của resolver'
+            explanation: 'Đúng vì Spring for GraphQL hỗ trợ sẵn kiểu trả về reactive (`Mono`, `Flux`) và `CompletableFuture`, chuyển đổi sang thực thi bất đồng bộ non-blocking phù hợp với `DataFetcher` của GraphQL Java.'
+          - id: C
+            answer: 'Mono bỏ qua bước validation GraphQL SDL cho các field'
+            explanation: 'Sai vì mọi operation vẫn phải qua bước parse và validation dựa trên SDL schema trước khi gọi resolver.'
+          - id: D
+            answer: 'Mono buộc client gửi operation qua WebSocket transport'
+            explanation: 'Sai vì `Query` trả về `Mono<Book>` vẫn phục vụ bình thường qua HTTP POST.'
+        correctAnswerId: B
+      - index: 10
+        question: 'Khi Subscription trong Spring GraphQL phát nhiều event, kiểu trả nào thường phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mono<Event> chỉ phát một phần tử rồi đóng stream'
+            explanation: 'Sai vì `Mono` chỉ phát tối đa 1 phần tử rồi hoàn tất, không phù hợp cho dòng sự kiện liên tục nhiều event.'
+          - id: B
+            answer: 'Publisher hoặc Flux phát các payload theo thời gian'
+            explanation: 'Đúng vì `Flux<Event>` (hoặc Reactive Streams `Publisher<Event>`) cho phép phát nhiều phần tử liên tiếp theo thời gian tới GraphQL Subscription engine để đẩy từng response về client.'
+          - id: C
+            answer: 'List<Event> bắt server tính trước toàn bộ event stream'
+            explanation: 'Sai vì `List<Event>` là tập hợp hữu hạn có sẵn ngay lúc trả về chứ không phải luồng sự kiện bất đồng bộ theo thời gian.'
+          - id: D
+            answer: 'CompletableFuture<Event> chỉ trả một event cho subscription'
+            explanation: 'Sai vì `CompletableFuture` chỉ hoàn thành với một giá trị duy nhất, không phát được chuỗi sự kiện liên tục.'
+        correctAnswerId: B
+      - index: 11
+        question: 'Để client nhận subscription real-time qua kết nối tương tác, transport nào thường dùng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'HTTP query response đơn lẻ được tự nâng cấp thành stream'
+            explanation: 'Sai vì HTTP request-response đơn lẻ thông thường đóng sau một JSON response và không tự nâng cấp thành subscription stream.'
+          - id: B
+            answer: 'GraphQL SDL tĩnh được dùng thay WebSocket protocol'
+            explanation: 'Sai vì SDL chỉ là ngôn ngữ định nghĩa schema chứ không phải giao thức truyền tải mạng.'
+          - id: C
+            answer: 'GraphQL Mutation trả một response thay subscription'
+            explanation: 'Sai vì `Mutation` chỉ thực thi ghi và trả kết quả một lần.'
+          - id: D
+            answer: 'Dùng GraphQL over WebSocket khi protocol được hỗ trợ'
+            explanation: 'Đúng vì Spring for GraphQL hỗ trợ giao thức GraphQL over WebSocket (`graphql-transport-ws`, ngoài ra còn có SSE hoặc RSocket) cho phép duy trì kết nối hai chiều để đẩy các sự kiện `Subscription` theo thời gian thực.'
+        correctAnswerId: D
+  - groupID: 4
+    groupName: 'Xử lý lỗi, Bảo mật theo trường và Tối ưu truy vấn'
+    questions:
+      - index: 0
+        question: 'Khi resolver của một field nullable bị lỗi, GraphQL response có thể trông thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Data phần thành công kèm errors có path của field lỗi'
+            explanation: 'Đúng vì theo đặc tả GraphQL, nếu một field nullable gặp lỗi khi resolve, giá trị của field đó trở thành `null`, các field anh em/cha hợp lệ vẫn nằm trong `data`, đồng thời mảng `errors` ghi rõ `message` và `path` tới field bị lỗi.'
+          - id: B
+            answer: 'Mọi field đều bị xóa khỏi response dù không liên quan'
+            explanation: 'Sai vì GraphQL hỗ trợ trả về dữ liệu từng phần (partial data); các field không liên quan đã resolve thành công vẫn được giữ lại nếu field lỗi là nullable.'
+          - id: C
+            answer: 'Server luôn trả một danh sách error mà không có data'
+            explanation: 'Sai vì chỉ khi lỗi ở pha parse/validation hoặc khi field non-null lỗi lan truyền hết lên tới root `Query`/`Mutation` thì `data` mới là `null` hoặc không có.'
+          - id: D
+            answer: 'Error luôn được chuyển thành HTTP 302 và không trả JSON'
+            explanation: 'Sai vì GraphQL qua HTTP trả phản hồi JSON (thường HTTP 200 với payload chứa `data` và `errors`), không chuyển thành HTTP 302 redirect.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Nếu resolver trả null cho field SDL được đánh dấu non-null, GraphQL thực hiện gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự thay null bằng chuỗi rỗng để giữ schema hợp lệ'
+            explanation: 'Sai vì GraphQL engine không tự bịa giá trị mặc định như `""` thay cho `null` khi resolver vi phạm ràng buộc non-null.'
+          - id: B
+            answer: 'Bỏ qua field đó rồi giữ parent object bình thường'
+            explanation: 'Sai vì hành vi giữ parent object bình thường chỉ xảy ra với field nullable; với field non-null, đối tượng cha không thể thiếu trường bắt buộc này.'
+          - id: C
+            answer: 'Lan truyền null lên cấp cha theo quy tắc nullability'
+            explanation: 'Đúng vì theo quy tắc Nullability Bubbling của GraphQL, khi field non-null (`!`) nhận `null`, GraphQL ghi nhận lỗi và thay toàn bộ object cha gần nhất bằng `null` (tiếp tục lan lên nếu cha cũng là non-null).'
+          - id: D
+            answer: 'Tự đổi kiểu field từ String! sang String ở runtime'
+            explanation: 'Sai vì SDL schema là hợp đồng kiểu bất biến trong quá trình thực thi request, không tự nới lỏng `!` ở runtime.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi muốn chuyển exception của resolver thành GraphQLError có kiểm soát, dùng extension nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@ExceptionHandler trên REST Controller cho mọi GraphQL field'
+            explanation: 'Sai vì `@ExceptionHandler` của Spring MVC xử lý ngoại lệ ở tầng HTTP controller chứ không xử lý ngoại lệ bên trong từng GraphQL `DataFetcher` (trong Spring GraphQL cần `@GraphQlExceptionHandler` hoặc `DataFetcherExceptionResolver`).'
+          - id: B
+            answer: 'WebGraphQlInterceptor phải catch từng exception trong SQL'
+            explanation: 'Sai vì `WebGraphQlInterceptor` chạy quanh request/response ở tầng vận chuyển chứ không phải nơi chuẩn để ánh xạ từng exception của field resolver thành `GraphQLError`.'
+          - id: C
+            answer: '@SchemaMapping tự biến tất cả exception thành ValidationError'
+            explanation: 'Sai vì `@SchemaMapping` chỉ đăng ký handler cho field; mặc định exception chưa xử lý được chuyển thành `INTERNAL_ERROR` chung chung.'
+          - id: D
+            answer: 'DataFetcherExceptionResolver đổi exception thành GraphQLError'
+            explanation: 'Đúng vì cài đặt `DataFetcherExceptionResolver` (hoặc kế thừa `DataFetcherExceptionResolverAdapter` / dùng `@GraphQlExceptionHandler`) cho phép ánh xạ ngoại lệ nghiệp vụ thành `GraphQLError` với `ErrorType` và thông điệp an toàn.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Vì sao response lỗi GraphQL production nên hạn chế chi tiết exception nội bộ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'GraphQL errors mặc định chứa thông tin được mã hóa end-to-end'
+            explanation: 'Sai vì mảng `errors` trong GraphQL JSON trả về ở dạng văn bản rõ ràng cho client, không hề tự mã hóa end-to-end.'
+          - id: B
+            answer: 'Lỗi có stack trace khiến query depth bị tự động giảm'
+            explanation: 'Sai vì nội dung thông điệp lỗi không làm thay đổi cấu hình giới hạn độ sâu query (`depth`).'
+          - id: C
+            answer: 'GraphQLError phải chứa SQL statement để client retry'
+            explanation: 'Sai vì không bao giờ được trả câu lệnh SQL nội bộ ra ngoài client trong `GraphQLError`.'
+          - id: D
+            answer: 'Tránh rò rỉ stack trace, truy vấn SQL và thông tin nhạy cảm'
+            explanation: 'Đúng vì phơi bày stack trace, tên bảng/câu SQL hoặc cấu trúc nội bộ trong `errors` tạo điều kiện cho kẻ tấn công dò lỗ hổng và khai thác hệ thống.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Với field order.customerEmail cần kiểm tra quyền đọc, hướng Spring nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ xác thực POST /graphql là đủ để mở mọi field'
+            explanation: 'Sai vì nếu chỉ kiểm tra đăng nhập ở `POST /graphql`, bất kỳ user đã đăng nhập nào cũng đọc được `customerEmail` của đơn hàng người khác.'
+          - id: B
+            answer: 'Đổi tên field thành privateEmail để GraphQL tự chặn'
+            explanation: 'Sai vì GraphQL không có cơ chế phân quyền dựa trên tiền tố tên field trong SDL.'
+          - id: C
+            answer: 'Dùng @PreAuthorize ở resolver hoặc service'
+            explanation: 'Đúng vì bật `@EnableMethodSecurity` và đặt `@PreAuthorize` trên method `@SchemaMapping` (resolver của field `customerEmail`) hoặc service giúp thực thi kiểm tra quyền chi tiết tới từng field và từng đối tượng.'
+          - id: D
+            answer: 'Để client tự ẩn field khi không có quyền đọc'
+            explanation: 'Sai vì kiểm soát ở client chỉ mang tính giao diện và dễ dàng bị vượt qua bằng cách gọi trực tiếp HTTP request tới `/graphql`.'
+        correctAnswerId: C
+      - index: 5
+        question: 'Vì sao chỉ bảo vệ HTTP endpoint /graphql chưa đủ cho field nhạy cảm?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mỗi GraphQL field thực tế tạo endpoint HTTP riêng biệt'
+            explanation: 'Sai vì GraphQL phục vụ toàn bộ schema qua một endpoint duy nhất (như `/graphql`) chứ không tách mỗi field thành một URL riêng.'
+          - id: B
+            answer: 'GraphQL schema tự suy luận vai trò người dùng từ typeName'
+            explanation: 'Sai vì GraphQL SDL không tự hiểu vai trò người dùng hay thực thi phân quyền theo `typeName`.'
+          - id: C
+            answer: 'Cùng endpoint GraphQL nhưng field có quyền truy cập khác nhau'
+            explanation: 'Đúng vì mọi `Query`/`Mutation` đều đi qua chung một endpoint `/graphql`; trong cùng một tài nguyên, có field công khai cho mọi người dùng nhưng cũng có field nhạy cảm chỉ dành cho chủ sở hữu hoặc vai trò quản trị.'
+          - id: D
+            answer: 'Authorization của operation luôn giống nhau với mọi field'
+            explanation: 'Sai vì các field khác nhau trong cùng một truy vấn GraphQL thường có yêu cầu phân quyền khác nhau.'
+        correctAnswerId: C
+      - index: 6
+        question: 'Để hạn chế truy vấn GraphQL lồng quá sâu gây tốn tài nguyên, giải pháp nào thích hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Áp depth/complexity instrumentation và giới hạn phù hợp'
+            explanation: 'Đúng vì cấu hình `MaxQueryDepthInstrumentation` và `MaxQueryComplexityInstrumentation` (thông qua `GraphQlSourceBuilderCustomizer`) chặn các truy vấn lồng nhau hoặc chi phí quá ngưỡng trước khi thực thi.'
+          - id: B
+            answer: 'Chỉ tắt schema introspection để query tự nông hơn'
+            explanation: 'Sai vì tắt introspection chỉ ẩn tài liệu schema với client chứ không ngăn được truy vấn lồng sâu (ví dụ `author { books { author { ... } } }`).'
+          - id: C
+            answer: 'Tăng timeout của mọi DataLoader lên vô hạn'
+            explanation: 'Sai vì tăng timeout không hạn chế độ sâu truy vấn mà còn làm cạn kiệt thread/tài nguyên lâu hơn.'
+          - id: D
+            answer: 'Chuyển toàn bộ field thành Mutation để cấm nested query'
+            explanation: 'Sai vì `Mutation` vẫn có thể trả về object type cho phép chọn các field lồng sâu, đồng thời phá vỡ ngữ nghĩa đọc dữ liệu của `Query`.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Khi client cần gửi tham số tìm kiếm linh hoạt, cách viết query an toàn, dễ cache hơn là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Ghép chuỗi input thẳng vào SDL schema trước mỗi request'
+            explanation: 'Sai vì SDL schema định nghĩa cấu trúc API cố định của server, không sửa đổi theo từng request của client.'
+          - id: B
+            answer: 'Dùng GraphQL variables với operation được tham số hóa'
+            explanation: 'Đúng vì tham số hóa operation với `variables` giữ cho chuỗi query tĩnh cố định, tránh injection khi nối chuỗi và giúp `PreparsedDocumentProvider` trên server cache được cây cú pháp (parsed/validated document).'
+          - id: C
+            answer: 'Tạo một @QueryMapping method mới cho mỗi giá trị lọc'
+            explanation: 'Sai vì không thể viết mã nguồn và triển khai lại method mới cho từng giá trị lọc động của người dùng.'
+          - id: D
+            answer: 'Đưa toàn bộ giá trị lọc vào tên field của schema'
+            explanation: 'Sai vì tên field trong schema là cố định theo thiết kế miền dữ liệu, không dùng để nhúng giá trị tìm kiếm.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Khi field chỉ cần id và name, tối ưu truy xuất backend có thể dựa trên gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Luôn query mọi cột và relationship để tránh cache miss'
+            explanation: 'Sai vì fetch thừa toàn bộ cột và quan hệ gây tốn I/O DB, bộ nhớ và dễ phát sinh join/query dư thừa.'
+          - id: B
+            answer: 'Đọc selection set để chỉ fetch field được yêu cầu'
+            explanation: 'Đúng vì đọc `DataFetchingFieldSelectionSet` (từ `DataFetchingEnvironment`) giúp backend biết client chỉ lấy `id` và `name`, từ đó tạo projection hoặc bỏ qua việc join các bảng/quan hệ không được chọn.'
+          - id: C
+            answer: 'Tắt @SchemaMapping để GraphQL bỏ qua validation'
+            explanation: 'Sai vì `@SchemaMapping` dùng để ánh xạ resolver, không liên quan đến việc tắt validation hay chọn lọc cột DB.'
+          - id: D
+            answer: 'Bỏ qua arguments và query tất cả row khi client hỏi'
+            explanation: 'Sai vì bỏ qua bộ lọc/phân trang sẽ tải toàn bộ bảng gây quá tải hệ thống.'
+        correctAnswerId: B
+      - index: 9
+        question: 'Với danh sách orders lớn, vì sao cursor pagination thường đáng cân nhắc?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cursor hỗ trợ duyệt ổn định khi dữ liệu thay đổi'
+            explanation: 'Đúng vì phân trang theo cursor (keyset pagination / Relay Connection) đánh dấu vị trí bản ghi cụ thể nên tránh được hiện tượng lặp hoặc bỏ sót bản ghi khi có thêm/xóa dữ liệu ở trang trước, đồng thời tránh hiệu năng kém của `OFFSET` lớn.'
+          - id: B
+            answer: 'GraphQL tự tạo index database từ cursor client gửi'
+            explanation: 'Sai vì việc đánh chỉ mục (index) trong cơ sở dữ liệu vẫn do lập trình viên/DBA thiết kế; GraphQL không tự tạo index DB.'
+          - id: C
+            answer: 'Bỏ yêu cầu ORDER BY cho mọi câu SQL backend'
+            explanation: 'Sai vì cursor pagination bắt buộc phải có thứ tự sắp xếp xác định (`ORDER BY` trên khóa duy nhất/tổ hợp cột ổn định) để đảm bảo kết quả nhất quán.'
+          - id: D
+            answer: 'Biến mỗi trang dữ liệu thành một Subscription riêng'
+            explanation: 'Sai vì phân trang dữ liệu tĩnh/tìm kiếm thực hiện qua `Query`, không biến từng trang thành `Subscription`.'
+        correctAnswerId: A
+  - groupID: 5
+    groupName: 'Kiểm thử Spring for GraphQL'
+    questions:
+      - index: 0
+        question: 'Khi viết test Spring GraphQL, GraphQlTester thường hỗ trợ điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tự tạo schema mới theo các assertions của từng testcase'
+            explanation: 'Sai vì `GraphQlTester` thực thi truy vấn dựa trên `GraphQlSource`/schema sẵn có của ứng dụng chứ không tự sinh schema mới từ các assertion.'
+          - id: B
+            answer: 'Chỉ kiểm tra JSON body mà không execute GraphQL document'
+            explanation: 'Sai vì `GraphQlTester` trực tiếp gửi/thực thi GraphQL document (cùng `operationName`, `variables`) qua tầng xử lý rồi mới kiểm tra phản hồi.'
+          - id: C
+            answer: 'Buộc mọi test phải khởi động HTTP server riêng'
+            explanation: 'Sai vì `ExecutionGraphQlServiceTester` (hoặc `GraphQlTester.create(service)`) có thể chạy trực tiếp trên `ExecutionGraphQlService` trong bộ nhớ mà không cần mở HTTP server.'
+          - id: D
+            answer: 'Thực thi GraphQL document và assert kết quả theo path'
+            explanation: 'Đúng vì `GraphQlTester` cung cấp fluent API `.document(...)` / `.documentName(...)`, `.variable(...)`, `.execute()` và `.path("book.title").entity(...)` (hoặc `.errors().expect(...)`) để kiểm chứng chính xác từng phần phản hồi.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Để kiểm thử transport HTTP của endpoint GraphQL Spring, API nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'GraphQlTester bắt buộc mở một WebSocket cho query đơn'
+            explanation: 'Sai vì `GraphQlTester` thông thường hoặc `HttpGraphQlTester` chạy truy vấn đơn qua `ExecutionGraphQlService` hoặc HTTP POST, không bắt buộc mở WebSocket.'
+          - id: B
+            answer: 'GraphQlTester không hỗ trợ kiểm tra error của response'
+            explanation: 'Sai vì `GraphQlTester` hỗ trợ đầy đủ `.errors().satisfy(...)` và `.errors().expect(...)` để khẳng định mảng `errors` của GraphQL response.'
+          - id: C
+            answer: 'HttpGraphQlTester thực thi và kiểm tra GraphQL qua HTTP'
+            explanation: 'Đúng vì `HttpGraphQlTester` (bọc `WebTestClient` trên MockMvc, WebFlux hoặc HTTP server thật) cho phép thiết lập HTTP header, cookie, kiểm tra HTTP transport cùng toàn bộ `GraphQlTester` assertion.'
+          - id: D
+            answer: 'HttpGraphQlTester chỉ hỗ trợ GraphQL schema validation'
+            explanation: 'Sai vì `HttpGraphQlTester` thực thi đầy đủ GraphQL request qua tầng HTTP tới các resolver và kiểm tra cả `data` lẫn `errors`.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi kiểm thử GraphQL Subscription qua WebSocket, công cụ nào thích hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'HttpGraphQlTester dùng SSE mặc định không cần server hỗ trợ'
+            explanation: 'Sai vì `HttpGraphQlTester` dùng cho HTTP request-response thông thường; kiểm thử subscription qua WebSocket cần client hỗ trợ giao thức `graphql-transport-ws`.'
+          - id: B
+            answer: 'WebSocketGraphQlTester kiểm tra subscription trên socket'
+            explanation: 'Đúng vì `WebSocketGraphQlTester` kết nối tới endpoint GraphQL WebSocket để thực thi `.executeSubscription()` và trả về `Flux` kết quả kiểm chứng qua `StepVerifier`.'
+          - id: C
+            answer: 'GraphQlTester không có cách kiểm tra subscription stream'
+            explanation: 'Sai vì `GraphQlTester` có `.executeSubscription()` trả về `SubscriptionSpec` để lấy `Flux` các response phần tử kiểm tra bằng `StepVerifier`.'
+          - id: D
+            answer: 'BatchLoaderRegistry gửi WebSocket handshake cho client'
+            explanation: 'Sai vì `BatchLoaderRegistry` dùng để đăng ký `DataLoader` trên server nhằm gom lô tránh N+1, không liên quan đến WebSocket client.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Muốn test slice chỉ phần controller/schema GraphQL trong Spring Boot, dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@DataJpaTest để tự quét cả GraphQL controller và schema'
+            explanation: 'Sai vì `@DataJpaTest` chỉ khởi tạo tầng JPA/DataSource để kiểm thử repository chứ không nạp controller hay `GraphQlSource`.'
+          - id: B
+            answer: '@RestClientTest khởi chạy WebSocket subscription backend'
+            explanation: 'Sai vì `@RestClientTest` dùng để kiểm thử HTTP client (`RestTemplate`/`RestClient`/`WebClient`) với `MockRestServiceServer`.'
+          - id: C
+            answer: '@GraphQlTest để dựng slice và mock dependency cần thiết'
+            explanation: 'Đúng vì `@GraphQlTest` của Spring Boot tạo test slice chỉ nạp hạ tầng GraphQL (SDL schema, `@Controller` GraphQL, `RuntimeWiringConfigurer`, `DataFetcherExceptionResolver`) và cấp sẵn `GraphQlTester`, kết hợp `@MockitoBean` cho các service phía dưới.'
+          - id: D
+            answer: '@WebFluxTest luôn bao gồm đầy đủ GraphQL controller stack'
+            explanation: 'Sai vì `@WebFluxTest` chỉ tập trung vào các `@Controller` WebFlux HTTP thông thường, không tự động cấu hình đầy đủ GraphQL slice như `@GraphQlTest`.'
+        correctAnswerId: C

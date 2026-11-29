@@ -1,0 +1,3294 @@
+caseStudy:
+  - groupID: 1
+    groupName: "POM, dự án đa module và quản lý dependency"
+    cases:
+      - index: 0
+        situation: "Một dự án Java có parent POM khai báo phiên bản Jackson trong dependencyManagement, nhưng một module con vẫn dùng phiên bản cũ do khai báo dependency riêng; nhóm cần phân tích effective POM và nguồn quyết định phiên bản được dùng."
+        resolve: "Chạy `mvn help:effective-pom -pl <module>` và `mvn dependency:tree -Dincludes=com.fasterxml.jackson.*` trên module con để kiểm chứng phiên bản thực tế đang được áp dụng và nguồn ghi đè. Sau đó xóa thẻ `<version>` khỏi khai báo `<dependency>` trong `pom.xml` của module con để nó kế thừa phiên bản thống nhất từ `<dependencyManagement>` của parent POM, đồng thời cấu hình `maven-enforcer-plugin` (quy tắc `dependencyConvergence` hoặc `requireUpperBoundDeps`) để ngăn các module con tự ý hạ cấp phiên bản trong tương lai."
+        knowledge: "Trong cơ chế kế thừa POM của Maven, `<dependencyManagement>` ở parent POM chỉ đóng vai trò bảng định nghĩa phiên bản mặc định khi module con khai báo `<dependency>` mà không ghi `<version>`. Nếu module con ghi trực tiếp `<version>` trong `<dependencies>`, giá trị cục bộ đó sẽ ghi đè lên `<dependencyManagement>` của parent POM."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `parent/pom.xml` khai báo phiên bản chuẩn `jackson-databind` (`2.17.2`) trong `<dependencyManagement>`, nhưng `order-service/pom.xml` tự ghi đè thẻ `<version>` trực tiếp trong `<dependencies>`, Maven sẽ ưu tiên phiên bản cục bộ của module con:
+
+          - **Phản ví dụ cấu hình sai (`order-service/pom.xml`):**
+            ```xml
+            <!-- LỖI: ghi đè cứng <version> nên bỏ qua bảng quản lý của parent POM -->
+            <dependencies>
+              <dependency>
+                <groupId>com.fasterxml.jackson.core</groupId>
+                <artifactId>jackson-databind</artifactId>
+                <version>2.13.0</version>
+              </dependency>
+            </dependencies>
+            ```
+          - **Hệ quả:** `order-service` biên dịch và chạy với Jackson `2.13.0` trong khi các module khác dùng `2.17.2`, dễ gây lệch hành vi tuần tự hóa hoặc lỗ hổng bảo mật đã vá ở bản mới.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cặp `pom.xml` chuẩn dưới đây gồm `pom.xml` gốc (quản lý phiên bản tập trung và bật `maven-enforcer-plugin` để chặn lệch phiên bản) và `order-service/pom.xml` (lược bỏ `<version>` để kế thừa từ parent):
+
+          ```xml
+          <!-- pom.xml (Parent POM) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.platform</groupId>
+            <artifactId>commerce-parent</artifactId>
+            <version>1.0.0-SNAPSHOT</version>
+            <packaging>pom</packaging>
+
+            <modules>
+              <module>order-service</module>
+            </modules>
+
+            <properties>
+              <jackson.version>2.17.2</jackson.version>
+            </properties>
+
+            <dependencyManagement>
+              <dependencies>
+                <dependency>
+                  <groupId>com.fasterxml.jackson.core</groupId>
+                  <artifactId>jackson-bom</artifactId>
+                  <version>${jackson.version}</version>
+                  <type>pom</type>
+                  <scope>import</scope>
+                </dependency>
+              </dependencies>
+            </dependencyManagement>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-enforcer-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <executions>
+                    <execution>
+                      <id>enforce-dependency-versions</id>
+                      <goals>
+                        <goal>enforce</goal>
+                      </goals>
+                      <configuration>
+                        <rules>
+                          <dependencyConvergence/>
+                          <requireUpperBoundDeps/>
+                        </rules>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```xml
+          <!-- order-service/pom.xml (Module con đã sửa) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.platform</groupId>
+              <artifactId>commerce-parent</artifactId>
+              <version>1.0.0-SNAPSHOT</version>
+            </parent>
+            <artifactId>order-service</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.fasterxml.jackson.core</groupId>
+                <artifactId>jackson-databind</artifactId>
+                <!-- Không ghi <version> -> kế thừa 2.17.2 từ parent POM -->
+              </dependency>
+            </dependencies>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng Effective POM và cây dependency thực tế:**
+            ```bash
+            mvn help:effective-pom -pl order-service | grep -A 6 "jackson-databind"
+            mvn dependency:tree -pl order-service -Dincludes=com.fasterxml.jackson.*
+            mvn validate
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm một dependency khác tự kéo theo `jackson-core:2.13.0` để quan sát `maven-enforcer-plugin` (`dependencyConvergence`) báo lỗi ngay ở phase `validate`.
+            2. Chạy `mvn dependency:tree -pl order-service -Dverbose` để đọc chú thích `(version managed from ...)` do `dependencyManagement` áp đặt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Monorepo Maven gồm các module domain, service và web, nhưng module vừa thêm không có trong phần modules của POM tổng nên lệnh build ở gốc không đóng gói nó; nhóm cần xác định vai trò của aggregator và reactor."
+        resolve: "Bổ sung tên thư mục của module mới vào danh sách `<modules><module>...</module></modules>` trong POM tổng (`packaging: pom`) để đưa module này vào đồ thị build của Maven Reactor, đồng thời kiểm tra thẻ `<parent>` trong POM của module mới trỏ đúng về tọa độ và `relativePath` của parent POM nếu có dùng chung cấu hình kế thừa. Chạy lại `mvn validate` hoặc `mvn verify` tại thư mục gốc để xác nhận Reactor nhận diện và đóng gói đầy đủ module mới theo đúng thứ tự phụ thuộc."
+        knowledge: "Maven phân tách hai khái niệm thường kết hợp ở POM gốc: **Parent POM** (cung cấp cấu hình và dependency kế thừa xuống module con thông qua `<parent>`) và **Aggregator POM** (liệt kê các module con trong `<modules>` để **Maven Reactor** xây dựng đồ thị phụ thuộc và thực thi build đồng bộ từ gốc). Khai báo `<parent>` trong module con không tự động đưa module đó vào Reactor của POM tổng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Một sai lầm phổ biến trong monorepo đa module là chỉ khai báo `<parent>` bên trong module mới (ví dụ `billing/pom.xml`) mà quên đăng ký `<module>billing</module>` trong khối `<modules>` của POM tổng:
+
+          - **Phản ví dụ cấu hình thiếu ở POM gốc:**
+            ```xml
+            <!-- pom.xml gốc: thiếu <module>billing</module> -->
+            <packaging>pom</packaging>
+            <modules>
+              <module>domain</module>
+              <module>service</module>
+              <module>web</module>
+            </modules>
+            ```
+          - **Hệ quả:** Khi chạy `mvn clean package` ở thư mục gốc, **Maven Reactor** chỉ liệt kê 3 module (`domain`, `service`, `web`), hoàn toàn bỏ qua `billing`. Nếu `web` hoặc CI mong đợi artifact `billing`, build sẽ thiếu gói hoặc dùng nhầm bản cũ trên repository.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình đầy đủ POM tổng (đóng cả vai trò Parent lẫn Aggregator) và `billing/pom.xml` có `<relativePath>../pom.xml</relativePath>` tường minh để Reactor nạp `billing` vào đồ thị build:
+
+          ```xml
+          <!-- pom.xml (Root Aggregator + Parent POM) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.monorepo</groupId>
+            <artifactId>app-aggregator</artifactId>
+            <version>1.0.0-SNAPSHOT</version>
+            <packaging>pom</packaging>
+
+            <modules>
+              <module>domain</module>
+              <module>service</module>
+              <module>billing</module>
+              <module>web</module>
+            </modules>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+          </project>
+          ```
+
+          ```xml
+          <!-- billing/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.monorepo</groupId>
+              <artifactId>app-aggregator</artifactId>
+              <version>1.0.0-SNAPSHOT</version>
+              <relativePath>../pom.xml</relativePath>
+            </parent>
+            <artifactId>billing</artifactId>
+            <packaging>jar</packaging>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.example.monorepo</groupId>
+                <artifactId>domain</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+            </dependencies>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng thứ tự Reactor build từ gốc:**
+            ```bash
+            mvn validate
+            mvn clean verify
+            ```
+            *(Quan sát phần đầu log `Reactor Build Order:` phải hiển thị đủ `app-aggregator`, `domain`, `service`, `billing`, `web`.)*
+          - **Case biên tự thực hành:**
+            1. Thử đặt `billing` ở một thư mục lồng sâu hơn (`modules/billing`) và cập nhật `<module>modules/billing</module>` cùng `<relativePath>../../pom.xml</relativePath>` để kiểm chứng liên kết hai chiều.
+            2. Thử tách Aggregator POM (nằm ở root, chỉ chứa `<modules>`) khỏi Parent POM (nằm ở `parent/pom.xml`) để thấy rõ hai vai trò độc lập này.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lập trình viên chạy build chỉ module web trên CI, nhưng module domain mới thay đổi chưa được cài vào local repository nên web dùng JAR cũ; nhóm cần đánh giá quan hệ giữa các module trong Maven reactor khi build một phần."
+        resolve: "Khi chạy build cục bộ một module phụ thuộc vào các module anh em vừa thay đổi trong cùng monorepo mà chưa `mvn install` toàn bộ, bắt buộc truyền thêm cờ **`-am` (`--also-make`)** cùng `-pl` tại POM gốc (ví dụ `mvn test-compile -pl web -am` hoặc `mvn package -pl web -am`). Nhờ có `-am`, Maven Reactor tự động đưa `domain` vào cùng phiên build trước `web` và dùng trực tiếp sản phẩm biên dịch/đóng gói trong Reactor thay vì lấy tệp JAR cũ từ local repository (`~/.m2/repository`)."
+        knowledge: "Maven Reactor chỉ giải quyết tham chiếu liên module trực tiếp từ kết quả build hiện thời đối với các module **cùng nằm trong danh sách Reactor của lần chạy đó**. Nếu gọi riêng lẻ một module (`-pl web` thiếu `-am`), các module phụ thuộc không nằm trong Reactor nên Maven phân giải chúng từ local/remote repository và dễ lấy phải bản JAR lỗi thời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chạy lệnh build đơn lẻ chỉ nhắm vào `web` mà không đưa `domain` vào cùng phiên Reactor:
+
+          - **Phản ví dụ lệnh CI sai:**
+            ```bash
+            # LỖI: thiếu -am nên domain không nằm trong Reactor;
+            # web tải domain-1.0.0-SNAPSHOT.jar cũ từ ~/.m2/repository hoặc remote repo!
+            mvn clean package -pl web
+            ```
+          - **Hệ quả:** Mọi thay đổi mới trong `domain` (như thêm field hoặc sửa method) không hiện diện khi `web` biên dịch/test, dẫn tới lỗi `cannot find symbol` hoặc chạy test trên logic cũ kỹ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ cấu hình monorepo (`pom.xml` gốc, `domain/pom.xml`, `web/pom.xml`) và script CI chuẩn sử dụng `-pl` kết hợp `-am` (`--also-make`) hoặc `-amd` (`--also-make-dependents`) đúng ngữ cảnh:
+
+          ```xml
+          <!-- pom.xml (Root Aggregator) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.shop</groupId>
+            <artifactId>shop-root</artifactId>
+            <version>1.0.0-SNAPSHOT</version>
+            <packaging>pom</packaging>
+
+            <modules>
+              <module>domain</module>
+              <module>web</module>
+            </modules>
+          </project>
+          ```
+
+          ```xml
+          <!-- web/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.shop</groupId>
+              <artifactId>shop-root</artifactId>
+              <version>1.0.0-SNAPSHOT</version>
+            </parent>
+            <artifactId>web</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.example.shop</groupId>
+                <artifactId>domain</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+            </dependencies>
+          </project>
+          ```
+
+          ```yaml
+          # .github/workflows/partial-reactor-build.yml
+          name: Selective Reactor Build
+          on: [pull_request]
+          jobs:
+            build-web-with-upstream:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                    cache: maven
+                - name: Build web and all upstream workspace dependencies (-am)
+                  run: mvn -B clean verify -pl web -am
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng cục bộ (kể cả khi chưa từng chạy `mvn install`):**
+            ```bash
+            mvn dependency:purge-local-repository -DmanualInclude=com.example.shop:domain -DreResolve=false
+            mvn clean package -pl web -am
+            ```
+            *(Kiểm tra log `Reactor Build Order`: `shop-root` -> `domain` -> `web`; Maven tự biên dịch `domain` trước rồi truyền thẳng kết quả sang `web` mà không cần `mvn install`.)*
+          - **Case biên tự thực hành:**
+            1. Thử chạy `mvn test-compile -pl web` (chỉ compile, không `package` ở `domain`) để hiểu khi `domain` đóng gói JAR hay sử dụng `target/classes` trong Reactor theo từng phase.
+            2. Khi sửa `domain` và muốn kiểm tra mọi module phụ thuộc vào `domain`, chạy `mvn clean test -pl domain -amd`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ quản lý đơn hàng kéo vào hai phiên bản cùng một thư viện qua các dependency bắc cầu, rồi gặp NoSuchMethodError ở staging; đội phát triển cần phân tích quy tắc chọn phiên bản và cây dependency thực tế."
+        resolve: "Chạy `mvn dependency:tree -Dverbose -Dincludes=<groupId>:<artifactId>` để quan sát toàn bộ các đường dẫn kéo vào hai phiên bản khác nhau và xác định lý do phiên bản cũ thắng thế. Khắc phục bằng cách ghim phiên bản cao hơn tương thích trong `<dependencyManagement>` (áp dụng cho cả nhánh bắc cầu), hoặc loại bỏ nhánh kéo phiên bản cũ bằng `<exclusions>`, sau đó kích hoạt quy tắc **`requireUpperBoundDeps`** của `maven-enforcer-plugin` trong CI để fail build ngay mỗi khi có dependency bắc cầu bị ép dùng phiên bản thấp hơn yêu cầu của thư viện khác."
+        knowledge: "Maven giải quyết xung đột phiên bản theo quy tắc **Nearest Definition** (độ sâu gần gốc cây dependency nhất thắng, và nếu bằng nhau thì khai báo trước trong POM thắng) thay vì chọn phiên bản cao nhất. Khi phiên bản thắng thấp hơn phiên bản mà một thư viện khác biên dịch cùng, hệ thống dễ phát sinh `NoSuchMethodError` hoặc `NoClassDefFoundError` tại runtime."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Giả sử `order-service` khai báo trực tiếp thư viện A (độ sâu 1) kéo vào `guava:30.1-jre` (độ sâu 2), trong khi thư viện B (độ sâu 1) kéo vào thư viện C (độ sâu 2) cần `guava:33.2.1-jre` (độ sâu 3):
+
+          - **Phản ví dụ dẫn đến `NoSuchMethodError`:**
+            - Theo quy tắc **Nearest Definition**, `guava:30.1-jre` (độ sâu 2) thắng `guava:33.2.1-jre` (độ sâu 3), dù `30.1` cũ hơn!
+            - Khi chạy tới hàm của thư viện C gọi phương thức mới chỉ có từ Guava `33.x`, JVM ném `java.lang.NoSuchMethodError` tại staging dù lúc biên dịch `order-service` vẫn thành công.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tệp `pom.xml` dưới đây giải quyết triệt để bằng cách (1) ghim `guava:33.2.1-jre` trong `<dependencyManagement>` (ép mọi nhánh bắc cầu cùng dùng bản tương thích cao hơn), (2) loại trừ nhánh cũ nếu cần qua `<exclusions>`, và (3) bật quy tắc `requireUpperBoundDeps` trong `maven-enforcer-plugin` để chặn tự động mọi xung đột tương tự trên CI:
+
+          ```xml
+          <!-- order-service/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.order</groupId>
+            <artifactId>order-service</artifactId>
+            <version>1.0.0</version>
+
+            <dependencyManagement>
+              <dependencies>
+                <!-- Ghim phiên bản cận trên tương thích áp dụng cho mọi nhánh bắc cầu -->
+                <dependency>
+                  <groupId>com.google.guava</groupId>
+                  <artifactId>guava</artifactId>
+                  <version>33.2.1-jre</version>
+                </dependency>
+              </dependencies>
+            </dependencyManagement>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.example.legacy</groupId>
+                <artifactId>legacy-sdk</artifactId>
+                <version>1.4.0</version>
+                <exclusions>
+                  <!-- Loại bỏ nhánh bắc cầu cũ nếu không tương thích -->
+                  <exclusion>
+                    <groupId>com.google.guava</groupId>
+                    <artifactId>guava</artifactId>
+                  </exclusion>
+                </exclusions>
+              </dependency>
+              <dependency>
+                <groupId>com.example.modern</groupId>
+                <artifactId>modern-connector</artifactId>
+                <version>2.1.0</version>
+              </dependency>
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-enforcer-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <executions>
+                    <execution>
+                      <id>enforce-upper-bound-deps</id>
+                      <goals>
+                        <goal>enforce</goal>
+                      </goals>
+                      <configuration>
+                        <rules>
+                          <requireUpperBoundDeps/>
+                        </rules>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng cây dependency và Enforcer:**
+            ```bash
+            mvn dependency:tree -Dverbose -Dincludes=com.google.guava:guava
+            mvn enforcer:enforce
+            ```
+          - **Case biên tự thực hành:**
+            1. Tạm xóa khối `<dependencyManagement>` và `<exclusions>` trên rồi chạy `mvn dependency:tree -Dverbose` để xem dòng `(omitted for conflict with 30.1-jre)` và lỗi cụ thể từ `requireUpperBoundDeps`.
+            2. Đảo thứ tự hai `<dependency>` cùng độ sâu trong `pom.xml` để kiểm chứng quy tắc phụ "first declaration wins" khi độ sâu bằng nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng Maven chạy thành công trong IDE nhưng bản phát hành thiếu JDBC driver vì dependency được gắn scope provided; nhóm cần đánh giá sự khác nhau giữa classpath biên dịch, kiểm thử và runtime."
+        resolve: "Đổi `<scope>` của JDBC driver từ `provided` sang **`runtime`** (hoặc mặc định `compile` nếu mã ứng dụng gọi trực tiếp lớp driver). Scope `provided` vẫn đưa driver vào classpath khi chạy/test trong IDE nhưng loại bỏ hoàn toàn khỏi gói artifact phát hành (JAR/WAR) vì giả định máy chủ ứng dụng đích đã cung cấp sẵn thư viện đó. Sử dụng `runtime` giúp code ứng dụng vẫn chỉ phụ thuộc vào API chuẩn `java.sql.*` lúc biên dịch, đồng thời bảo đảm driver được đóng gói đầy đủ vào gói phát hành để chạy độc lập."
+        knowledge: "Maven kiểm soát phạm vi hiển diện của dependency trên ba classpath (compile, test, runtime) và quá trình đóng gói thông qua `<scope>`. Khác với `compile` (có mặt ở mọi classpath và được đóng gói) và `runtime` (ẩn khi biên dịch code chính nhưng có mặt ở test, runtime và gói phát hành), `provided` không được truyền bắc cầu và bị loại khỏi gói đóng gói phân phối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi gắn `<scope>provided</scope>` cho PostgreSQL JDBC driver trong một ứng dụng đóng gói chạy độc lập (Spring Boot fat JAR hoặc phân phối lib runtime):
+
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- LỖI: provided giữ thư viện trong IDE/test nhưng loại khỏi gói đóng gói phát hành -->
+            <dependency>
+              <groupId>org.postgresql</groupId>
+              <artifactId>postgresql</artifactId>
+              <version>42.7.4</version>
+              <scope>provided</scope>
+            </dependency>
+            ```
+          - **Hệ quả:** Khi bấm Run trong IntelliJ/Eclipse (mặc định bật tuỳ chọn gộp `provided` vào classpath chạy cục bộ), ứng dụng kết nối DB bình thường. Nhưng trên server chạy `java -jar app.jar`, driver không có trong `BOOT-INF/lib/` dẫn tới `ClassNotFoundException: org.postgresql.Driver` hoặc `No suitable driver found`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tệp `pom.xml` dưới đây đổi scope của JDBC driver sang `runtime` (giữ code chính sạch chỉ dùng `java.sql.*` khi biên dịch, nhưng có mặt đầy đủ lúc test, runtime và trong `BOOT-INF/lib/` của gói phát hành):
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>org.springframework.boot</groupId>
+              <artifactId>spring-boot-starter-parent</artifactId>
+              <version>3.3.4</version>
+            </parent>
+            <groupId>com.example.billing</groupId>
+            <artifactId>billing-app</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <java.version>17</java.version>
+            </properties>
+
+            <dependencies>
+              <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-jdbc</artifactId>
+              </dependency>
+
+              <!-- Đúng chuẩn: dùng scope runtime cho JDBC driver trên ứng dụng chạy độc lập -->
+              <dependency>
+                <groupId>org.postgresql</groupId>
+                <artifactId>postgresql</artifactId>
+                <scope>runtime</scope>
+              </dependency>
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.springframework.boot</groupId>
+                  <artifactId>spring-boot-maven-plugin</artifactId>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng classpath runtime và nội dung JAR sau đóng gói:**
+            ```bash
+            mvn clean package
+            jar tf target/billing-app-1.0.0.jar | grep postgresql
+            mvn dependency:list -DincludeScope=runtime
+            ```
+          - **Case biên tự thực hành:**
+            1. So sánh đầu ra của `mvn dependency:build-classpath -Dmdep.includeScope=compile` với `-Dmdep.includeScope=runtime` để quan sát sự xuất hiện của `postgresql-*.jar`.
+            2. Chỉ giữ `<scope>provided</scope>` khi đóng gói WAR triển khai lên Servlet Container (Tomcat/WildFly) vốn đã cài đặt sẵn JDBC driver dùng chung trên máy chủ ứng dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dự án microservice quản lý phiên bản Spring bằng BOM import, nhưng một service tự khai báo phiên bản thấp hơn của một starter và phát sinh lỗi tương thích; nhóm cần xác định mối quan hệ giữa BOM, dependencyManagement và khai báo trực tiếp."
+        resolve: "Kiểm tra `mvn help:effective-pom` của service bị lỗi để xác nhận thẻ `<version>` khai báo cứng trong `<dependencies>` đã vô hiệu hóa phiên bản đồng bộ của Spring BOM. Sửa bằng cách xóa bỏ `<version>` khỏi khai báo starter trong `<dependencies>` của service để nhường quyền quyết định về khối `<dependencyManagement>` chứa BOM import (`<type>pom</type><scope>import</scope>`). Nếu dùng nhiều BOM cùng lúc, rà soát thứ tự khai báo trong `<dependencyManagement>` (BOM đứng trước ưu tiên hơn) và dùng Enforcer ngăn service tự ghim phiên bản starter lệch chuẩn."
+        knowledge: "BOM (Bill of Materials) là một POM chuyên dụng quản lý tập phiên bản tương thích đồng bộ thông qua `<dependencyManagement>` và được nạp vào dự án bằng `<scope>import</scope>`. Tuy nhiên, `<dependencyManagement>` chỉ là cơ chế gợi ý mặc định; bất kỳ khai báo `<version>` trực tiếp nào trong `<dependencies>` của module đều có độ ưu tiên cao nhất và ghi đè lên BOM."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi một service nhập `spring-boot-dependencies` BOM (`3.3.4`) trong `<dependencyManagement>`, nhưng lại ghi cứng `<version>3.0.0</version>` ở `spring-boot-starter-data-jpa` trong `<dependencies>`:
+
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- LỖI: phiên bản 3.0.0 khai báo trực tiếp đè lên toàn bộ BOM 3.3.4 -->
+            <dependencies>
+              <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-data-jpa</artifactId>
+                <version>3.0.0</version>
+              </dependency>
+            </dependencies>
+            ```
+          - **Hệ quả:** Hibernate/Spring Data kéo vào lệch phiên bản với Spring Framework `6.1.x` của BOM `3.3.4`, gây lỗi khởi động `BeanCreationException` hoặc `AbstractMethodError`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình `pom.xml` chuẩn bên dưới nhập BOM bằng `<type>pom</type><scope>import</scope>` (lưu ý thứ tự BOM: BOM đứng trước ưu tiên cao hơn khi trùng tọa độ) và loại bỏ hoàn toàn `<version>` trong `<dependencies>`:
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.microservices</groupId>
+            <artifactId>catalog-service</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+              <spring-boot.version>3.3.4</spring-boot.version>
+              <spring-cloud.version>2023.0.3</spring-cloud.version>
+            </properties>
+
+            <dependencyManagement>
+              <dependencies>
+                <!-- BOM 1 đứng trước được ưu tiên hơn nếu hai BOM cùng quản lý một artifact -->
+                <dependency>
+                  <groupId>org.springframework.boot</groupId>
+                  <artifactId>spring-boot-dependencies</artifactId>
+                  <version>${spring-boot.version}</version>
+                  <type>pom</type>
+                  <scope>import</scope>
+                </dependency>
+                <dependency>
+                  <groupId>org.springframework.cloud</groupId>
+                  <artifactId>spring-cloud-dependencies</artifactId>
+                  <version>${spring-cloud.version}</version>
+                  <type>pom</type>
+                  <scope>import</scope>
+                </dependency>
+              </dependencies>
+            </dependencyManagement>
+
+            <dependencies>
+              <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-web</artifactId>
+              </dependency>
+              <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-data-jpa</artifactId>
+                <!-- Không khai báo <version> để BOM quản lý đồng bộ -->
+              </dependency>
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-enforcer-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <executions>
+                    <execution>
+                      <id>enforce-upper-bound</id>
+                      <goals>
+                        <goal>enforce</goal>
+                      </goals>
+                      <configuration>
+                        <rules>
+                          <requireUpperBoundDeps/>
+                        </rules>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng BOM và phiên bản thực tế:**
+            ```bash
+            mvn help:effective-pom | grep -A 5 "spring-boot-starter-data-jpa"
+            mvn dependency:tree -Dincludes=org.springframework.boot:spring-boot-starter-data-jpa
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đảo thứ tự `spring-cloud-dependencies` lên trước `spring-boot-dependencies` khi cần nâng cấp có kiểm soát một bộ thư viện chung giữa hai BOM, và kiểm chứng bằng `help:effective-pom`.
+            2. Nếu bắt buộc ghi đè một thư viện đơn lẻ nằm trong BOM (ví dụ vá CVE khẩn cấp cho Jackson), khai báo tọa độ đó trong `<dependencyManagement>` **đặt phía trên** thẻ `<scope>import</scope>` của BOM thay vì viết trực tiếp trong `<dependencies>`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Plugin, vòng đời build, toolchain và kiểm thử"
+    cases:
+      - index: 0
+        situation: "Nhóm nền tảng khai báo plugin kiểm tra chất lượng trong pluginManagement của parent POM, nhưng một số module không chạy kiểm tra khi thực thi verify; người phụ trách cần đánh giá cách plugin được quản lý và kích hoạt."
+        resolve: "Khai báo plugin trong `<pluginManagement>` của parent POM chỉ có tác dụng định nghĩa phiên bản và cấu hình mẫu dùng chung, hoàn toàn **không tự kích hoạt** plugin nếu module con không khai báo plugin đó trong `<build><plugins>`. Để bắt buộc mọi module con tự động chạy kiểm tra chất lượng ở phase `verify`, chuyển (hoặc bổ sung) khai báo `<plugin>` kèm `<executions>` gắn vào phase `verify` vào thẳng phần **`<build><plugins>`** của parent POM (khi cần ngoại lệ cho một module đặc biệt, module đó chỉ cấu hình cờ `<skip>true</skip>` có phê duyệt)."
+        knowledge: "Tương tự như `<dependencyManagement>` và `<dependencies>`, Maven phân tách `<pluginManagement>` (nơi tập trung phiên bản và cấu hình chia sẻ nhưng không tự thực thi) với `<build><plugins>` (nơi thực sự gắn plugin goal vào các phase của lifecycle để chạy trong quá trình build)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `parent/pom.xml` đặt `maven-checkstyle-plugin` (hoặc `spotless-maven-plugin`) chỉ bên trong `<build><pluginManagement><plugins>`:
+
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- parent/pom.xml: chỉ khai báo trong pluginManagement -> KHÔNG tự chạy! -->
+            <build>
+              <pluginManagement>
+                <plugins>
+                  <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-checkstyle-plugin</artifactId>
+                    <version>3.5.0</version>
+                    <executions>
+                      <execution>
+                        <id>verify-style</id>
+                        <phase>verify</phase>
+                        <goals><goal>check</goal></goals>
+                      </execution>
+                    </executions>
+                  </plugin>
+                </plugins>
+              </pluginManagement>
+            </build>
+            ```
+          - **Hệ quả:** Module con nào quên nhắc lại `<plugin>` này trong `<build><plugins>` của riêng mình sẽ hoàn toàn bỏ qua bước kiểm tra chất lượng khi chạy `mvn verify`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tệp `parent/pom.xml` dưới đây tách rõ: `<pluginManagement>` giữ cấu hình/phiên bản chuẩn, còn `<build><plugins>` **kích hoạt bắt buộc** cho toàn bộ các module con ở phase `verify` (kèm ví dụ module ngoại lệ chỉ cấu hình `<checkstyle.skip>true</checkstyle.skip>` khi cần):
+
+          ```xml
+          <!-- parent/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.platform</groupId>
+            <artifactId>platform-parent</artifactId>
+            <version>1.0.0</version>
+            <packaging>pom</packaging>
+
+            <modules>
+              <module>core-api</module>
+              <module>legacy-adapter</module>
+            </modules>
+
+            <build>
+              <pluginManagement>
+                <plugins>
+                  <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-checkstyle-plugin</artifactId>
+                    <version>3.5.0</version>
+                    <configuration>
+                      <configLocation>google_checks.xml</configLocation>
+                      <failsOnViolation>true</failsOnViolation>
+                      <violationSeverity>error</violationSeverity>
+                    </configuration>
+                  </plugin>
+                </plugins>
+              </pluginManagement>
+
+              <!-- Đặt tại <build><plugins> để MỌI module con tự động thực thi khi chạy verify -->
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-checkstyle-plugin</artifactId>
+                  <executions>
+                    <execution>
+                      <id>enforce-checkstyle</id>
+                      <phase>verify</phase>
+                      <goals>
+                        <goal>check</goal>
+                      </goals>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```xml
+          <!-- legacy-adapter/pom.xml (chỉ cần khai báo tối giản, không cần lặp lại plugin) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.platform</groupId>
+              <artifactId>platform-parent</artifactId>
+              <version>1.0.0</version>
+            </parent>
+            <artifactId>legacy-adapter</artifactId>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng module con tự động chạy Checkstyle:**
+            ```bash
+            mvn help:effective-pom -pl legacy-adapter | grep -A 12 "maven-checkstyle-plugin"
+            mvn verify -pl legacy-adapter
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm một lỗi style vào `legacy-adapter/src/main/java` và chạy `mvn verify` ở gốc để xác nhận build bị chặn dù `legacy-adapter/pom.xml` không khai báo bất kỳ plugin nào.
+            2. Tìm hiểu cách dùng `<inherited>false</inherited>` trên một `<execution>` ở parent POM khi muốn một plugin chỉ chạy ở POM gốc (như `flatten` hoặc báo cáo tổng hợp) mà không lặp lại ở từng module con.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án sử dụng nhiều Maven lifecycle phase, nhưng tác vụ tạo nguồn Java được gắn vào package nên lần compile đầu tiên không thấy các class được sinh; nhóm cần xem xét trình tự phase và dữ liệu đầu ra của plugin."
+        resolve: "Sửa lại cấu hình `<phase>` trong `<execution>` của plugin sinh mã từ `package` sang **`generate-sources`** (hoặc `generate-test-sources` nếu sinh mã test), đồng thời bảo đảm plugin tự đăng ký thư mục đầu ra (hoặc dùng `build-helper-maven-plugin:add-source` gắn ở `generate-sources`) làm compile source root của dự án. Nhờ thực thi trước phase `compile`, toàn bộ lớp Java được sinh ra sẽ hiện diện đúng lúc `maven-compiler-plugin` chạy ở lần biên dịch đầu tiên trên môi trường sạch."
+        knowledge: "Default Lifecycle của Maven chạy các phase theo thứ tự tuyến tính nghiêm ngặt (`validate -> generate-sources -> process-sources -> compile -> test -> package -> verify -> install -> deploy`). Gắn tác vụ sinh mã nguồn vào một phase đứng sau `compile` khiến đầu ra của plugin không tồn tại khi trình biên dịch thực thi trên bản build sạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Default Lifecycle của Maven, `compile` chạy **trước** `package`. Nếu gắn plugin sinh mã Java vào `<phase>package</phase>`:
+
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- LỖI: package chạy SAU compile -> lần mvn clean compile đầu tiên không thấy class được sinh! -->
+            <execution>
+              <id>generate-model</id>
+              <phase>package</phase>
+              <goals><goal>generate</goal></goals>
+            </execution>
+            ```
+          - **Hệ quả:** Trên môi trường sạch (`mvn clean compile`), trình biên dịch báo lỗi `cannot find symbol`. Trên máy dev đã từng chạy `mvn package` trước đó, thư mục `target/generated-sources` cũ còn sót lại nên che lấp lỗi (nhưng dùng mã cũ).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình `pom.xml` chuẩn gắn plugin sinh mã (ví dụ `antlr4-maven-plugin` hoặc plugin sinh mã tùy biến qua `exec-maven-plugin`) vào `<phase>generate-sources</phase>` và đăng ký thư mục đầu ra qua `build-helper-maven-plugin:add-source` trước khi `maven-compiler-plugin` chạy ở phase `compile`:
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.codegen</groupId>
+            <artifactId>dsl-engine</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+              <generated.sources.dir>${project.build.directory}/generated-sources/custom</generated.sources.dir>
+            </properties>
+
+            <build>
+              <plugins>
+                <!-- Bước 1: Sinh mã nguồn Java ở đúng phase generate-sources -->
+                <plugin>
+                  <groupId>org.codehaus.mojo</groupId>
+                  <artifactId>exec-maven-plugin</artifactId>
+                  <version>3.4.1</version>
+                  <executions>
+                    <execution>
+                      <id>generate-version-class</id>
+                      <phase>generate-sources</phase>
+                      <goals>
+                        <goal>exec</goal>
+                      </goals>
+                      <configuration>
+                        <executable>sh</executable>
+                        <arguments>
+                          <argument>-c</argument>
+                          <argument>
+                            mkdir -p ${generated.sources.dir}/com/example/dsl &amp;&amp;
+                            printf 'package com.example.dsl;\npublic final class BuildInfo { public static final String VER = "%s"; }\n' "${project.version}" &gt; ${generated.sources.dir}/com/example/dsl/BuildInfo.java
+                          </argument>
+                        </arguments>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+
+                <!-- Bước 2: Đăng ký thư mục mã sinh vào compileSourceRoots ở generate-sources -->
+                <plugin>
+                  <groupId>org.codehaus.mojo</groupId>
+                  <artifactId>build-helper-maven-plugin</artifactId>
+                  <version>3.6.0</version>
+                  <executions>
+                    <execution>
+                      <id>add-generated-source</id>
+                      <phase>generate-sources</phase>
+                      <goals>
+                        <goal>add-source</goal>
+                      </goals>
+                      <configuration>
+                        <sources>
+                          <source>${generated.sources.dir}</source>
+                        </sources>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-compiler-plugin</artifactId>
+                  <version>3.13.0</version>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng trên thư mục `target` sạch hoàn toàn:**
+            ```bash
+            mvn clean compile
+            ls -la target/classes/com/example/dsl/BuildInfo.class
+            ```
+          - **Case biên tự thực hành:**
+            1. Với mã sinh chỉ phục vụ kiểm thử (như fixture hoặc test stub), gắn vào phase `generate-test-sources` và dùng goal `add-test-source` để không làm phình artifact phát hành.
+            2. Đảm bảo plugin sinh mã luôn đặt sau bước `clean` bằng cách ghi đầu ra vào trong `${project.build.directory}` (`target/`) chứ không ghi vào `src/main/java`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống thanh toán có bài kiểm thử tích hợp theo quy ước đặt tên riêng, nhưng lệnh mvn test trên CI không chạy chúng trong khi đội vẫn xem pipeline là đầy đủ; nhóm cần phân tích trách nhiệm của Surefire và Failsafe trong lifecycle."
+        resolve: "Phân công rõ hai plugin kiểm thử: `maven-surefire-plugin` chỉ chạy Unit Test ở phase `test` (theo quy ước `*Test.java`), còn **`maven-failsafe-plugin`** chịu trách nhiệm chạy Integration Test ở phase `integration-test` và đánh giá kết quả pass/fail ở phase `verify` (theo quy ước `*IT.java`, hoặc cấu hình `<includes>` khớp với quy ước đặt tên riêng của đội). Bổ sung cấu hình đầy đủ cả hai goal `integration-test` và `verify` cho `maven-failsafe-plugin` trong POM, và nâng lệnh CI từ `mvn test` lên **`mvn verify`** (tránh chạy dừng ở `integration-test` vì nếu test lỗi thì phase `post-integration-test` dọn dẹp môi trường sẽ không kịp chạy trước khi fail)."
+        knowledge: "Maven tách biệt Unit Test (Surefire ở phase `test`) khỏi Integration Test (Failsafe trải qua 4 phase `pre-integration-test`, `integration-test`, `post-integration-test`, `verify`). Việc tách `verify` khỏi `integration-test` bảo đảm pha dọn dẹp tài nguyên/container ở `post-integration-test` luôn được thực thi ngay cả khi bài kiểm thử tích hợp thất bại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi đội đặt tên kiểm thử tích hợp theo quy ước riêng như `*IntegrationTest.java` (hoặc `*IT.java`) nhưng trên CI chỉ chạy `mvn test`:
+
+          - **Phản ví dụ cấu hình/CI sai:**
+            - `maven-surefire-plugin` (chạy ở phase `test`) mặc định chỉ quét `**/Test*.java`, `**/*Test.java`, `**/*Tests.java`, `**/*TestCase.java` (hoặc được loại trừ `*IntegrationTest.java`).
+            - Lệnh `mvn test` dừng ngay sau phase `test`, không bao giờ chạm tới `pre-integration-test`, `integration-test`, `post-integration-test` và `verify`.
+            - Ngoài ra, nếu chỉ cấu hình `<goal>integration-test</goal>` mà quên `<goal>verify</goal>` trong `maven-failsafe-plugin`, bài test tích hợp bị fail nhưng build Maven vẫn báo `BUILD SUCCESS`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tệp `pom.xml` dưới đây tách bạch quy ước đặt tên giữa Unit Test (`*Test.java` cho Surefire) và Integration Test (`*IntegrationTest.java` cho Failsafe), khai báo đủ cả hai goal `integration-test` và `verify`, kèm pipeline CI chạy `mvn clean verify`:
+
+          ```xml
+          <!-- pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.payment</groupId>
+            <artifactId>payment-service</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+
+            <dependencies>
+              <dependency>
+                <groupId>org.junit.jupiter</groupId>
+                <artifactId>junit-jupiter</artifactId>
+                <version>5.11.0</version>
+                <scope>test</scope>
+              </dependency>
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-surefire-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <configuration>
+                    <includes>
+                      <include>**/*Test.java</include>
+                    </includes>
+                    <excludes>
+                      <exclude>**/*IntegrationTest.java</exclude>
+                    </excludes>
+                  </configuration>
+                </plugin>
+
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-failsafe-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <configuration>
+                    <includes>
+                      <include>**/*IntegrationTest.java</include>
+                      <include>**/*IT.java</include>
+                    </includes>
+                  </configuration>
+                  <executions>
+                    <execution>
+                      <id>run-integration-tests</id>
+                      <goals>
+                        <goal>integration-test</goal>
+                        <!-- Bắt buộc có verify để Failsafe đánh fail build nếu IT lỗi -->
+                        <goal>verify</goal>
+                      </goals>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```yaml
+          # .github/workflows/ci-verify.yml
+          name: Unit & Integration CI
+          on: [push, pull_request]
+          jobs:
+            verify:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                    cache: maven
+                - name: Run unit tests, packaging, and integration tests
+                  run: mvn -B clean verify
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn clean test     # Chỉ chạy *Test.java qua Surefire
+            mvn clean verify   # Chạy cả Surefire (*Test.java) và Failsafe (*IntegrationTest.java)
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử bỏ `<goal>verify</goal>` khỏi `maven-failsafe-plugin` với một bài `PaymentIntegrationTest` cố tình fail để chứng kiến hiện tượng nguy hiểm: IT fail nhưng Maven vẫn trả về exit code `0`.
+            2. Thử gắn một container khởi động ở `pre-integration-test` và dừng ở `post-integration-test` để thấy dù IT fail ở `integration-test`, `post-integration-test` vẫn chạy dọn dẹp trước khi `verify` báo lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Spring Boot có bản JAR được Maven Jar Plugin tạo ra chạy bình thường trong IDE nhưng không khởi động độc lập trên server vì thiếu thư viện đi kèm; nhóm cần xác định loại gói phát hành và plugin tạo artifact."
+        resolve: "Tệp JAR chuẩn do `maven-jar-plugin` tạo ra là thin JAR chỉ chứa bytecode ứng dụng mà không đóng gói các thư viện phụ thuộc nên không thể chạy trực tiếp bằng `java -jar` trên server. Với ứng dụng Spring Boot, phải cấu hình **`spring-boot-maven-plugin`** với goal **`repackage`** gắn vào phase `package` để đóng gói lại thành **executable fat/uber JAR** chứa toàn bộ thư viện trong `BOOT-INF/lib`, `JarLauncher` và `Main-Class` đúng trong `META-INF/MANIFEST.MF` (nếu dự án vừa đóng vai trò thư viện cho module khác vừa cần chạy độc lập, cấu hình `<classifier>exec</classifier>` để giữ nguyên thin JAR gốc cho Maven dependency)."
+        knowledge: "JVM chuẩn không hỗ trợ nạp các tệp JAR lồng bên trong một JAR thông thường. Để phát hành ứng dụng Java chạy độc lập, cần plugin đóng gói chuyên dụng như `spring-boot-maven-plugin:repackage` (nhúng JAR con kèm custom ClassLoader) hoặc `maven-shade-plugin` (gộp phẳng các class thành uber-JAR)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `pom.xml` chỉ sử dụng `maven-jar-plugin` mặc định (không cấu hình goal `repackage` của `spring-boot-maven-plugin`):
+
+          - **Phản ví dụ cấu hình thiếu:**
+            - `target/payment-app-1.0.0.jar` chỉ nặng vài chục KB, bên trong chỉ có `com/example/.../*.class` mà không có `BOOT-INF/lib/` hay `Main-Class: org.springframework.boot.loader.launch.JarLauncher`.
+            - Khi chạy trên server: `java -jar payment-app-1.0.0.jar` -> báo `no main manifest attribute` hoặc `ClassNotFoundException: org.springframework.boot.SpringApplication`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tệp `pom.xml` dưới đây cấu hình đầy đủ `spring-boot-maven-plugin` với goal `repackage` (và kèm lưu ý trường hợp vừa chạy độc lập vừa làm dependency cho module khác bằng `<classifier>exec</classifier>`):
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>org.springframework.boot</groupId>
+              <artifactId>spring-boot-starter-parent</artifactId>
+              <version>3.3.4</version>
+            </parent>
+            <groupId>com.example.app</groupId>
+            <artifactId>payment-app</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <java.version>17</java.version>
+            </properties>
+
+            <dependencies>
+              <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-web</artifactId>
+              </dependency>
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.springframework.boot</groupId>
+                  <artifactId>spring-boot-maven-plugin</artifactId>
+                  <version>3.3.4</version>
+                  <executions>
+                    <execution>
+                      <id>repackage</id>
+                      <goals>
+                        <goal>repackage</goal>
+                      </goals>
+                      <!-- Nếu module này cũng được module khác khai báo làm dependency,
+                           bật dòng dưới để giữ thin JAR gốc làm artifact chính:
+                      <configuration>
+                        <classifier>exec</classifier>
+                      </configuration> -->
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng nội dung executable JAR và khởi chạy độc lập:**
+            ```bash
+            mvn clean package
+            jar tf target/payment-app-1.0.0.jar | head -n 20
+            unzip -p target/payment-app-1.0.0.jar META-INF/MANIFEST.MF
+            java -jar target/payment-app-1.0.0.jar
+            ```
+            *(Kiểm tra `MANIFEST.MF` phải có `Main-Class: org.springframework.boot.loader.launch.JarLauncher` và `Start-Class: ...`, đồng thời thấy các JAR phụ thuộc nằm trong `BOOT-INF/lib/` và file `.jar.original` bên cạnh.)*
+          - **Case biên tự thực hành:**
+            1. Bật `<classifier>exec</classifier>` và chạy `mvn clean package` để thấy Maven sinh đồng thời `payment-app-1.0.0.jar` (thin JAR cho module khác import) và `payment-app-1.0.0-exec.jar` (fat JAR chạy `java -jar`).
+            2. Với ứng dụng Java thuần không dùng Spring Boot, thực hành đóng gói runnable uber-JAR bằng `maven-shade-plugin` kết hợp `ManifestResourceTransformer` để khai báo `Main-Class`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ Java dùng Maven Compiler Plugin để nhắm Java 17, nhưng máy CI chạy JDK thấp hơn và không nhận tùy chọn release được yêu cầu; nhóm cần phân biệt JVM chạy Maven, toolchain và phiên bản bytecode mục tiêu."
+        resolve: "Không thể biên dịch mã nguồn và API Java 17 chỉ bằng `<release>17</release>` khi JDK thực tế chạy trên máy CI thấp hơn 17. Khắc phục theo một trong hai cách: (1) nâng cấp JDK trên CI runner (hoặc container image của CI) lên JDK 17+ và giữ `<release>17</release>` trong `maven-compiler-plugin` để khóa chặt cả phiên bản ngôn ngữ, bytecode lẫn thư viện chuẩn JDK 17; (2) nếu một runner bắt buộc giữ JVM cũ cho các job khác hoặc quản lý nhiều JDK song song, cấu hình **Maven Toolchains (`maven-toolchains-plugin` + tệp `toolchains.xml`)** trỏ tới đường dẫn JDK 17 cài trên máy để `maven-compiler-plugin` và `maven-surefire-plugin` gọi đúng `javac`/`java` 17 tách biệt khỏi JVM chạy bản thân Maven."
+        knowledge: "Quy trình build Maven liên quan tới ba tầng JDK/Java độc lập: JVM thực thi tiến trình Maven, bộ JDK biên dịch/chạy test (được điều phối qua **Maven Toolchains**), và phiên bản ngôn ngữ/bytecode/API chuẩn mục tiêu (`<release>` trong `maven-compiler-plugin`). Tham số `<release>N</release>` an toàn hơn `<source>/<target>` vì nó kiểm tra luôn cả API chuẩn tương thích với JDK `N`."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `<release>17</release>` yêu cầu trình biên dịch `javac` tạo bytecode Java 17 và đối chiếu API chuẩn Java 17 (`--release 17`), nên bản thân `javac` phải là **JDK 17 trở lên**:
+
+          - **Phản ví dụ cấu hình gây lỗi:**
+            - `JAVA_HOME` của runner CI trỏ vào **JDK 11** (`mvn -v` báo `Java version: 11.0.x`), nhưng `pom.xml` đặt `<release>17</release>` mà không dùng Maven Toolchains hay nâng cấp JDK runner.
+            - Kết quả: `maven-compiler-plugin` báo lỗi `Fatal error compiling: error: release version 17 not supported`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Khi runner CI cần chạy Maven trên một JVM mặc định (ví dụ JDK 11 hoặc 21) nhưng biên dịch và chạy test dự án bằng **JDK 17** tách biệt, cấu hình **Maven Toolchains** gồm tệp `toolchains.xml` (đặt tại `~/.m2/toolchains.xml` hoặc truyền qua `mvn -t`) và `pom.xml` khai báo `maven-toolchains-plugin`:
+
+          ```xml
+          <!-- ci/toolchains.xml -->
+          <toolchains xmlns="http://maven.apache.org/TOOLCHAINS/1.1.0"
+                      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                      xsi:schemaLocation="http://maven.apache.org/TOOLCHAINS/1.1.0 https://maven.apache.org/xsd/toolchains-1.1.0.xsd">
+            <toolchain>
+              <type>jdk</type>
+              <provides>
+                <version>17</version>
+                <vendor>temurin</vendor>
+              </provides>
+              <configuration>
+                <jdkHome>/opt/jdks/temurin-17</jdkHome>
+              </configuration>
+            </toolchain>
+          </toolchains>
+          ```
+
+          ```xml
+          <!-- pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.core</groupId>
+            <artifactId>pricing-engine</artifactId>
+            <version>1.0.0</version>
+
+            <build>
+              <plugins>
+                <!-- 1. Khớp JDK 17 từ toolchains.xml cho toàn bộ build plugins hỗ trợ toolchain -->
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-toolchains-plugin</artifactId>
+                  <version>3.2.0</version>
+                  <executions>
+                    <execution>
+                      <goals>
+                        <goal>toolchain</goal>
+                      </goals>
+                    </execution>
+                  </executions>
+                  <configuration>
+                    <toolchains>
+                      <jdk>
+                        <version>17</version>
+                      </jdk>
+                    </toolchains>
+                  </configuration>
+                </plugin>
+
+                <!-- 2. Khóa cả ngôn ngữ, bytecode và API chuẩn ở mức Java 17 -->
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-compiler-plugin</artifactId>
+                  <version>3.13.0</version>
+                  <configuration>
+                    <release>17</release>
+                  </configuration>
+                </plugin>
+
+                <!-- 3. Surefire tự động dùng JDK 17 từ toolchain để chạy test -->
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-surefire-plugin</artifactId>
+                  <version>3.5.0</version>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng Toolchain hoạt động tách biệt khỏi JVM chạy Maven:**
+            ```bash
+            mvn -v
+            mvn -t ci/toolchains.xml clean test
+            javap -verbose target/classes/com/example/core/*.class | grep "major version"
+            ```
+            *(Giá trị `major version: 61` xác nhận bytecode đích đúng Java 17.)*
+          - **Case biên tự thực hành:**
+            1. Thử biên dịch bằng JDK 21 với `<source>17</source><target>17</target>` (không dùng `<release>17</release>`) và gọi `String.isEmpty()` hoặc API mới của JDK 21 như `List.getFirst()` — biên dịch sẽ lọt lỗi nhưng chạy trên JRE 17 sẽ ném `NoSuchMethodError`, chứng minh vì sao luôn ưu tiên `<release>17</release>`.
+            2. Trên GitHub Actions / GitLab CI dùng container theo từng job (`image: maven:3.9.9-eclipse-temurin-17`), chạy trực tiếp JDK 17 cho cả Maven và compiler để đơn giản hóa runner.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Repository, SNAPSHOT, cache và phát hành artifact"
+    cases:
+      - index: 0
+        situation: "Một nhóm thiết lập Maven mirror nội bộ trong settings.xml trên laptop, còn runner mới không có thiết lập này và tải dependency từ repository khác; đội nền tảng cần đánh giá nguồn artifact và khả năng tái lập build."
+        resolve: "Chuẩn hóa cấu hình hạ tầng build độc lập với máy cá nhân: (1) cung cấp tệp `settings.xml` dùng chung cho CI (đặt trong cấu hình runner hoặc truyền qua `mvn -s ...`) trỏ `<mirror>` về máy chủ repository nội bộ (Nexus/Artifactory) làm nguồn proxy duy nhất, kết hợp **Maven Wrapper (`mvnw` + `.mvn/wrapper/maven-wrapper.properties`)** trong repo để cố định phiên bản Maven; (2) không phụ thuộc vào `~/.m2/settings.xml` cấu hình tay trên laptop, đồng thời sử dụng mirror nội bộ để cache và kiểm duyệt toàn bộ artifact nhằm bảo đảm mọi môi trường tải cùng một nguồn nhị phân."
+        knowledge: "Tệp `settings.xml` quản lý thông số hạ tầng địa phương (mirrors, servers, proxies) tách khỏi `pom.xml`. Nếu chính sách mirror nội bộ chỉ nằm trên máy developer mà thiếu đồng bộ trong cấu hình CI, các runner mới sẽ đi thẳng ra repository công cộng, gây mất tính tái lập nguồn artifact và tạo rủi ro an ninh chuỗi cung ứng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trên laptop developer có tệp `~/.m2/settings.xml` trỏ `<mirror>` về Nexus nội bộ, nhưng trên runner CI mới lại chạy `mvn verify` mặc định mà không có tệp `settings.xml` chuẩn hóa của tổ chức:
+
+          - **Phản ví dụ cấu hình/lệnh sai:**
+            ```bash
+            # Runner mới không có ~/.m2/settings.xml -> Maven âm thầm tải thẳng từ https://repo.maven.apache.org/maven2
+            # (hoặc không tìm thấy các artifact nội bộ của công ty)
+            mvn clean verify
+            ```
+          - **Hệ quả:** Cùng một repo nhưng máy dev tải artifact từ Nexus nội bộ (đã qua kiểm duyệt an ninh), còn runner CI tải từ Maven Central hoặc dùng phiên bản Maven khác cài sẵn trên runner, làm mất tính nhất quán chuỗi cung ứng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ cấu hình hạ tầng chuẩn hóa gồm: (1) `.mvn/wrapper/maven-wrapper.properties` cố định đúng phiên bản Maven (`3.9.9`) cho cả dev và CI, (2) tệp `ci/settings.xml` khai báo `<mirror>` chuẩn trỏ về Nexus/Artifactory nội bộ với `checksumPolicy=fail`, và (3) GitHub Actions workflow truyền tường minh `-s ci/settings.xml`:
+
+          ```properties
+          # .mvn/wrapper/maven-wrapper.properties
+          wrapperVersion=3.3.2
+          distributionType=only-script
+          distributionUrl=https://nexus.internal/repository/maven-public/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
+          ```
+
+          ```xml
+          <!-- ci/settings.xml -->
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+            <mirrors>
+              <mirror>
+                <id>internal-nexus</id>
+                <name>Corporate Nexus Public Group</name>
+                <url>https://nexus.internal/repository/maven-public/</url>
+                <mirrorOf>*</mirrorOf>
+              </mirror>
+            </mirrors>
+
+            <profiles>
+              <profile>
+                <id>strict-checksums</id>
+                <repositories>
+                  <repository>
+                    <id>central</id>
+                    <url>https://nexus.internal/repository/maven-public/</url>
+                    <releases>
+                      <enabled>true</enabled>
+                      <checksumPolicy>fail</checksumPolicy>
+                    </releases>
+                    <snapshots>
+                      <enabled>false</enabled>
+                    </snapshots>
+                  </repository>
+                </repositories>
+              </profile>
+            </profiles>
+
+            <activeProfiles>
+              <activeProfile>strict-checksums</activeProfile>
+            </activeProfiles>
+          </settings>
+          ```
+
+          ```yaml
+          # .github/workflows/ci-build.yml
+          name: Standardized Maven CI
+          on: [push, pull_request]
+          jobs:
+            build:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                    cache: maven
+                - name: Verify effective settings and build via Maven Wrapper
+                  run: |
+                    ./mvnw -B -s ci/settings.xml help:effective-settings
+                    ./mvnw -B -s ci/settings.xml clean verify
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng nguồn tải thực tế (trên một cache cục bộ trống tạm thời):**
+            ```bash
+            ./mvnw -B -s ci/settings.xml -Dmaven.repo.local=/tmp/m2-clean clean verify | grep "Downloading from"
+            ```
+            *(Mọi dòng `Downloading from internal-nexus:` phải trỏ về `https://nexus.internal/...`, tuyệt đối không xuất hiện `repo.maven.apache.org`.)*
+          - **Case biên tự thực hành:**
+            1. Thử thêm cấu hình `<blocked>true</blocked>` cho HTTP không mã hóa (mặc định từ Maven 3.8.1+ đã chặn mirror HTTP thường) để hiểu vì sao repo nội bộ phải dùng HTTPS.
+            2. Đưa cờ `-s ci/settings.xml` vào `.mvn/maven.config` nếu muốn mọi developer và CI dùng chung mặc định (lưu ý đường dẫn tương đối từ thư mục gốc project).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dự án công ty phát hành thư viện chung dưới phiên bản SNAPSHOT và nhiều service tự tải bản mới mà không đổi POM; sau sự cố, nhóm không biết phiên bản nhị phân nào đã đi vào release và cần phân tích cách quản lý bản chưa ổn định."
+        resolve: "Cấm sử dụng bất kỳ dependency `-SNAPSHOT` nào trong các bản dựng phát hành lên staging/production. Thiết lập quy trình quản lý bản ổn định: (1) thư viện chung chỉ xuất bản `SNAPSHOT` trên nhánh phát triển để thử nghiệm tích hợp sớm; trước khi bất kỳ service nào release, phải phát hành một phiên bản Release cố định (ví dụ `2.3.1` gắn tag Git tương ứng) và cập nhật tọa độ rõ ràng trong POM của service; (2) bật quy tắc **`requireReleaseDeps`** trong `maven-enforcer-plugin` trên pipeline release/nhánh chính để từ chối ngay mọi build còn chứa dependency `SNAPSHOT` (kể cả bắc cầu)."
+        knowledge: "Phiên bản `SNAPSHOT` là bản dựng biến động theo thời gian (được Maven định kỳ kiểm tra cập nhật mới theo `updatePolicy` và gắn timestamp trên remote repo), nên cùng một tọa độ POM có thể trỏ tới nhiều tệp nhị phân khác nhau. Ngược lại, phiên bản Release đại diện cho một ảnh chụp bất biến gắn liền với một mã nguồn cố định, là điều kiện tiên quyết để truy vết sự cố phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi một service release phụ thuộc vào `common-security:2.3.0-SNAPSHOT` (trực tiếp hoặc bắc cầu qua thư viện khác):
+
+          - **Phản ví dụ cấu hình nguy hiểm:**
+            ```xml
+            <!-- LỖI: phiên bản của service là Release (1.4.0) nhưng vẫn phụ thuộc SNAPSHOT -->
+            <groupId>com.example.order</groupId>
+            <artifactId>order-service</artifactId>
+            <version>1.4.0</version>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.example.shared</groupId>
+                <artifactId>common-security</artifactId>
+                <version>2.3.0-SNAPSHOT</version>
+              </dependency>
+            </dependencies>
+            ```
+          - **Hệ quả:** Hôm nay build lấy `common-security-2.3.0-20261128.091500-12.jar`, ngày mai build lại trên cùng commit Git lại lấy `...-15.jar`, khiến không thể tái hiện hay xác định mã nguồn chính xác của bản đã chạy production.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình `pom.xml` dưới đây bật `maven-enforcer-plugin` với hai quy tắc **`requireReleaseDeps`** (cấm toàn bộ dependency `SNAPSHOT`, kể cả bắc cầu) và **`requireReleaseVersion`** (khi build trong profile `release`, bản thân dự án cũng không được là `SNAPSHOT`), kèm cấu hình cập nhật tường minh sang bản release cố định:
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.order</groupId>
+            <artifactId>order-service</artifactId>
+            <version>1.4.0</version>
+
+            <dependencies>
+              <!-- Đã chốt phiên bản Release bất biến gắn tag Git -->
+              <dependency>
+                <groupId>com.example.shared</groupId>
+                <artifactId>common-security</artifactId>
+                <version>2.3.1</version>
+              </dependency>
+            </dependencies>
+
+            <profiles>
+              <profile>
+                <id>release-guard</id>
+                <build>
+                  <plugins>
+                    <plugin>
+                      <groupId>org.apache.maven.plugins</groupId>
+                      <artifactId>maven-enforcer-plugin</artifactId>
+                      <version>3.5.0</version>
+                      <executions>
+                        <execution>
+                          <id>disallow-snapshots-on-release</id>
+                          <phase>validate</phase>
+                          <goals>
+                            <goal>enforce</goal>
+                          </goals>
+                          <configuration>
+                            <rules>
+                              <requireReleaseDeps>
+                                <message>Release builds must not depend on SNAPSHOT artifacts (direct or transitive).</message>
+                                <onlyWhenRelease>false</onlyWhenRelease>
+                                <failWhenParentIsSnapshot>true</failWhenParentIsSnapshot>
+                              </requireReleaseDeps>
+                              <requireReleaseVersion>
+                                <message>Project version must be a fixed release version when release-guard is active.</message>
+                              </requireReleaseVersion>
+                            </rules>
+                          </configuration>
+                        </execution>
+                      </executions>
+                    </plugin>
+                  </plugins>
+                </build>
+              </profile>
+            </profiles>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng trên pipeline release:**
+            ```bash
+            mvn -B validate -Prelease-guard
+            mvn -B clean verify -Prelease-guard
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đổi `common-security` về `2.3.0-SNAPSHOT` (hoặc giữ `order-service` là `1.4.0-SNAPSHOT`) và chạy `mvn validate -Prelease-guard` để xác nhận Enforcer từ chối ngay ở phase `validate`.
+            2. Tìm hiểu lệnh `mvn versions:use-releases` để tự động chuyển toàn bộ `-SNAPSHOT` trong POM sang bản release mới nhất đã xuất bản trước khi cắt nhánh release.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau khi nhà cung cấp thay artifact trong Maven repository nhưng giữ nguyên tọa độ, máy developer vẫn build thành công còn runner mới nhận checksum khác; nhóm cần kiểm tra vai trò cache local repository và nguồn tải artifact."
+        resolve: "Hành động ghi đè tệp nhị phân trên một tọa độ release đã tồn tại phá vỡ hoàn toàn hợp đồng bất biến của Maven. Để khắc phục và ngăn ngừa: (1) xóa artifact lỗi thời khỏi cache cục bộ trên máy developer (`mvn dependency:purge-local-repository` hoặc xóa đúng thư mục tọa độ trong `~/.m2/repository`) để kiểm chứng lại đồng bộ với CI; (2) yêu cầu nhà cung cấp/quản trị repo nội bộ bật chế độ cấm ghi đè bản release (disable redeploy) và phát hành bản sửa lỗi dưới một số phiên bản mới tăng tiến; (3) cấu hình `<checksumPolicy>fail</checksumPolicy>` trên repository và sử dụng Nexus/Artifactory nội bộ kiểm tra checksum/hash nhất quán cho toàn tổ chức."
+        knowledge: "Local repository (`~/.m2/repository`) lưu đệm vĩnh viễn các artifact phiên bản release và mặc định **không bao giờ kiểm tra hay tải lại** khi tọa độ `groupId:artifactId:version` đã tồn tại trên đĩa. Vì cơ chế cache tin tưởng tuyệt đối vào tính bất biến của bản release, mọi thay đổi ngầm nội dung tệp đằng sau cùng một tọa độ sẽ tạo ra sự phân mảnh hành vi giữa máy cũ và runner sạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Maven mặc định xem tọa độ release (ví dụ `com.vendor:payment-sdk:2.1.0`) là **bất biến vĩnh viễn**. Một khi `payment-sdk-2.1.0.jar` đã nằm trong `~/.m2/repository/com/vendor/payment-sdk/2.1.0/`, Maven không bao giờ hỏi lại remote repository để kiểm tra xem tệp đó có bị nhà cung cấp ghi đè hay không:
+
+          - **Phản ví dụ cấu hình dễ bỏ sót sai lệch checksum:**
+            ```xml
+            <!-- LỖI: mặc định checksumPolicy=warn chỉ in cảnh báo khi tải mới mà không dừng build,
+                 còn máy dev đã cache sẵn bản cũ thì thậm chí không tải lại -->
+            <repository>
+              <id>vendor-repo</id>
+              <url>https://repo.vendor.example/maven2</url>
+              <releases>
+                <enabled>true</enabled>
+                <checksumPolicy>warn</checksumPolicy>
+              </releases>
+            </repository>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Áp dụng đồng bộ: (1) bật `<checksumPolicy>fail</checksumPolicy>` trên cấu hình repository trong `ci/settings.xml`, (2) bật chính sách **Strict Release / Disable Redeploy** trên Nexus/Artifactory nội bộ (như cấu hình Maven Hosted Repository dưới đây), và (3) cấu hình quy trình kiểm tra chữ ký/checksum dependency qua `maven-enforcer-plugin` hoặc `pgpverify-maven-plugin` / Maven checksum verification trong CI:
+
+          ```xml
+          <!-- ci/settings.xml: ép thất bại ngay khi checksum không khớp -->
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+            <profiles>
+              <profile>
+                <id>immutable-artifact-check</id>
+                <repositories>
+                  <repository>
+                    <id>corp-proxy</id>
+                    <url>https://nexus.internal/repository/maven-public/</url>
+                    <releases>
+                      <enabled>true</enabled>
+                      <checksumPolicy>fail</checksumPolicy>
+                    </releases>
+                  </repository>
+                </repositories>
+                <pluginRepositories>
+                  <pluginRepository>
+                    <id>corp-proxy</id>
+                    <url>https://nexus.internal/repository/maven-public/</url>
+                    <releases>
+                      <enabled>true</enabled>
+                      <checksumPolicy>fail</checksumPolicy>
+                    </releases>
+                  </pluginRepository>
+                </pluginRepositories>
+              </profile>
+            </profiles>
+            <activeProfiles>
+              <activeProfile>immutable-artifact-check</activeProfile>
+            </activeProfiles>
+          </settings>
+          ```
+
+          ```json
+          // Cấu hình chính sách Hosted Releases Repository trên Sonatype Nexus 3 (API JSON)
+          {
+            "name": "corp-releases",
+            "online": true,
+            "storage": {
+              "blobStoreName": "default",
+              "strictContentTypeValidation": true,
+              "writePolicy": "DENY"
+            },
+            "maven": {
+              "versionPolicy": "RELEASE",
+              "layoutPolicy": "STRICT"
+            }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh xóa cache tọa độ nghi vấn trên máy developer và đối chiếu checksum với CI:**
+            ```bash
+            mvn dependency:purge-local-repository -DmanualInclude=com.vendor:payment-sdk -DreResolve=true
+            sha256sum ~/.m2/repository/com/vendor/payment-sdk/2.1.0/payment-sdk-2.1.0.jar
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử chỉnh sửa 1 byte trong tệp `.jar.sha1` tại một thư mục local/mock repo rồi chạy build với `<checksumPolicy>fail</checksumPolicy>` để xác nhận Maven từ chối artifact hỏng ngay lúc phân giải.
+            2. Yêu cầu nhà cung cấp phát hành bản sửa lỗi với phiên bản tăng tiến (`2.1.1`) thay vì ghi đè `2.1.0`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một pipeline gọi Maven deploy thành công khi chạy bằng tài khoản cá nhân nhưng thất bại trên CI do thiếu thông tin xác thực cho repository đích; nhóm cần phân tích cách server id trong cấu hình publish liên hệ tới thông tin đăng nhập."
+        resolve: "Kiểm tra thẻ `<id>` trong `<distributionManagement><repository>` (và `<snapshotRepository>`) của `pom.xml`, sau đó cấu hình tệp `settings.xml` trên CI với một mục `<server>` có **`<id>` trùng khớp chính xác từng ký tự** với `repository.id` đó, nạp username/token từ biến môi trường bảo mật của CI (`${env.NEXUS_USER}`, `${env.NEXUS_TOKEN}`) và chạy `mvn -s settings.xml deploy`. Đồng thời kiểm tra tài khoản token CI trên máy chủ Nexus/Artifactory đã được cấp quyền ghi/upload vào đúng repository đích hay chưa (chú ý phân biệt quyền đọc với quyền deploy)."
+        knowledge: "Để không bao giờ đưa mật khẩu vào mã nguồn Git (`pom.xml`), Maven tách thông tin địa chỉ publish trong `<distributionManagement>` của `pom.xml` khỏi thông tin xác thực trong `<servers>` của `settings.xml`. Hai cấu hình liên kết với nhau hoàn toàn qua trường **`id`** đối xứng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Maven nối đích phát hành trong `pom.xml` với thông tin đăng nhập trong `settings.xml` duy nhất qua cặp `<id>` giống nhau tuyệt đối. Mọi sai lệch (dù chỉ khác chữ hoa/thường hoặc đặt nhầm tên id) đều dẫn tới lỗi HTTP `401 Unauthorized` trên CI:
+
+          - **Phản ví dụ cấu hình lệch `<id>`:**
+            ```xml
+            <!-- pom.xml -->
+            <distributionManagement>
+              <repository>
+                <id>corp-nexus-releases</id>
+                <url>https://nexus.internal/repository/maven-releases/</url>
+              </repository>
+            </distributionManagement>
+
+            <!-- ci/settings.xml (LỖI: id là "nexus-ci" không khớp "corp-nexus-releases") -->
+            <servers>
+              <server>
+                <id>nexus-ci</id>
+                <username>${env.NEXUS_USER}</username>
+                <password>${env.NEXUS_TOKEN}</password>
+              </server>
+            </servers>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ 3 tệp phối hợp chuẩn giữa `pom.xml` (`<distributionManagement>`), `ci/settings.xml` (`<servers>` dùng biến môi trường CI) và GitHub Actions workflow thực thi `deploy`:
+
+          ```xml
+          <!-- pom.xml (trích đoạn cấu hình phát hành chuẩn) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.sdk</groupId>
+            <artifactId>common-client</artifactId>
+            <version>1.2.0</version>
+
+            <distributionManagement>
+              <repository>
+                <id>corp-nexus-releases</id>
+                <name>Corporate Releases Repository</name>
+                <url>https://nexus.internal/repository/maven-releases/</url>
+              </repository>
+              <snapshotRepository>
+                <id>corp-nexus-snapshots</id>
+                <name>Corporate Snapshots Repository</name>
+                <url>https://nexus.internal/repository/maven-snapshots/</url>
+              </snapshotRepository>
+            </distributionManagement>
+          </project>
+          ```
+
+          ```xml
+          <!-- ci/settings.xml -->
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+            <servers>
+              <server>
+                <!-- Khớp chính xác <distributionManagement><repository><id> -->
+                <id>corp-nexus-releases</id>
+                <username>${env.NEXUS_DEPLOY_USER}</username>
+                <password>${env.NEXUS_DEPLOY_TOKEN}</password>
+              </server>
+              <server>
+                <!-- Khớp chính xác <distributionManagement><snapshotRepository><id> -->
+                <id>corp-nexus-snapshots</id>
+                <username>${env.NEXUS_DEPLOY_USER}</username>
+                <password>${env.NEXUS_DEPLOY_TOKEN}</password>
+              </server>
+            </servers>
+          </settings>
+          ```
+
+          ```yaml
+          # .github/workflows/publish-artifact.yml
+          name: Publish Maven Artifact
+          on:
+            push:
+              tags:
+                - "v*"
+          jobs:
+            deploy:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                    cache: maven
+                - name: Deploy release artifact using CI server credentials
+                  env:
+                    NEXUS_DEPLOY_USER: ${{ secrets.NEXUS_DEPLOY_USER }}
+                    NEXUS_DEPLOY_TOKEN: ${{ secrets.NEXUS_DEPLOY_TOKEN }}
+                  run: ./mvnw -B -s ci/settings.xml clean deploy
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng cấu hình ghép `<server>` (trước khi đẩy thật):**
+            ```bash
+            NEXUS_DEPLOY_USER=ci-bot NEXUS_DEPLOY_TOKEN=dummy \
+              mvn -s ci/settings.xml help:effective-settings
+            ```
+            *(Kiểm tra mục `<servers>` xuất ra đúng 2 server với username đã nội suy và tuyệt đối không in token mật khẩu dạng plaintext khi không bật debug.)*
+          - **Case biên tự thực hành:**
+            1. Thử phân quyền token CI trên Nexus chỉ cho phép ghi vào `maven-snapshots` (chặn ghi `maven-releases`) và quan sát mã lỗi `403 Forbidden` khi chạy `deploy` với phiên bản release.
+            2. Khi dự án dùng nhiều repo đích (như GitHub Packages và Nexus), nhớ cấu hình đủ cặp `<id>` riêng biệt cho từng repo để tránh gửi nhầm token.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tài nguyên, đóng gói Shade, sinh mã và Maven Enforcer"
+    cases:
+      - index: 0
+        situation: "Ứng dụng có resource filtering để thay cấu hình theo environment, nhưng một tệp chứa ký hiệu giống placeholder bị biến đổi sau khi đóng gói và gây lỗi khởi động; nhóm cần đánh giá phạm vi tài nguyên cần lọc trong Maven."
+        resolve: "Thu hẹp phạm vi áp dụng `<filtering>true</filtering>` trong `<build><resources>` thay vì bật chung cho toàn bộ `src/main/resources`: chia làm hai khối `<resource>` tách biệt — khối 1 chỉ định `<includes>` đúng các tệp cấu hình cần thay biến (ví dụ `application.yml`) với `<filtering>true</filtering>`, và khối 2 bao gồm các tệp còn lại (tệp nhị phân, keystore, script shell, migration SQL/template chứa cú pháp `${...}`) với `<filtering>false</filtering>`. Đồng thời khai báo `<nonFilteredFileExtensions>` trong `maven-resources-plugin` cho mọi định dạng nhị phân để bảo đảm không bị biến đổi byte."
+        knowledge: "Khi bật `<filtering>true</filtering>`, `maven-resources-plugin` quét văn bản và thay thế mọi mẫu khớp bộ phân tách (`${...}` hoặc `@...@`) bằng giá trị thuộc tính Maven lúc build. Nếu áp dụng rộng cho tệp nhị phân hoặc tệp cấu hình chứa biến runtime của công cụ khác, bộ lọc sẽ làm hỏng dữ liệu hoặc xóa mất biến môi trường cần giữ nguyên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi bật `<filtering>true</filtering>` đại trà cho toàn bộ `src/main/resources` (hoặc dùng `spring-boot-starter-parent` mà quên thu hẹp đường dẫn lọc):
+
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- LỖI: lọc toàn bộ src/main/resources -> làm hỏng file .p12, script .sh có ${VAR},
+                 hoặc thay nhầm placeholder ${project.version} / ${user.name} trong template SQL/Flyway -->
+            <resources>
+              <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+              </resource>
+            </resources>
+            ```
+          - **Hệ quả:** Keystore `.p12` bị hỏng chữ ký nhị phân (`Invalid keystore format`), hoặc các chuỗi `${DB_HOST}` trong script khởi động bị biến đổi hoặc giữ nguyên sai ngữ cảnh lúc đóng gói.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình `pom.xml` chuẩn dưới đây tách bạch rõ tệp được phép lọc (`config/build-info.properties` dùng bộ phân tách `@...@` để không đụng cú pháp `${...}` của Spring/Shell) khỏi toàn bộ tệp nhị phân, script và template còn lại (`<filtering>false</filtering>`), kèm `<nonFilteredFileExtensions>` bảo vệ kép:
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.web</groupId>
+            <artifactId>portal-app</artifactId>
+            <version>1.0.0</version>
+
+            <build>
+              <resources>
+                <!-- Khối 1: Chỉ lọc đúng tệp cấu hình metadata build đã chỉ định -->
+                <resource>
+                  <directory>src/main/resources</directory>
+                  <filtering>true</filtering>
+                  <includes>
+                    <include>build-info.properties</include>
+                  </includes>
+                </resource>
+
+                <!-- Khối 2: Toàn bộ tài nguyên còn lại giữ nguyên vẹn từng byte -->
+                <resource>
+                  <directory>src/main/resources</directory>
+                  <filtering>false</filtering>
+                  <excludes>
+                    <exclude>build-info.properties</exclude>
+                  </excludes>
+                </resource>
+              </resources>
+
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-resources-plugin</artifactId>
+                  <version>3.3.1</version>
+                  <configuration>
+                    <encoding>UTF-8</encoding>
+                    <!-- Chỉ dùng @...@ cho biến Maven, tránh đụng ${...} của Spring/Flyway/Bash -->
+                    <useDefaultDelimiters>false</useDefaultDelimiters>
+                    <delimiters>
+                      <delimiter>@</delimiter>
+                    </delimiters>
+                    <nonFilteredFileExtensions>
+                      <nonFilteredFileExtension>p12</nonFilteredFileExtension>
+                      <nonFilteredFileExtension>jks</nonFilteredFileExtension>
+                      <nonFilteredFileExtension>sh</nonFilteredFileExtension>
+                      <nonFilteredFileExtension>png</nonFilteredFileExtension>
+                      <nonFilteredFileExtension>woff2</nonFilteredFileExtension>
+                    </nonFilteredFileExtensions>
+                  </configuration>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng đầu ra sau pha `process-resources`:**
+            ```bash
+            mvn clean process-resources
+            cat target/classes/build-info.properties
+            cmp -s src/main/resources/certs/keystore.p12 target/classes/certs/keystore.p12 && echo "BINARY_INTACT"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đặt một tệp `src/main/resources/scripts/init.sh` chứa `echo ${HOME}` và chạy `mvn process-resources` để xác nhận chuỗi `${HOME}` được bảo toàn 100%.
+            2. Trong Spring Boot (`spring-boot-starter-parent`), kiểm tra mặc định bộ phân tách đã được đổi thành `@...@` chính để tránh xung đột với `${...}` trong `application.yml`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dự án SDK dùng Maven Shade Plugin để gộp dependency vào JAR, nhưng consumer gặp lỗi vì tên class thư viện trùng với dependency có sẵn trong ứng dụng của họ; nhóm cần phân tích nội dung archive và quan hệ package khi tích hợp."
+        resolve: "Nếu SDK được phân phối để tích hợp qua Maven vào ứng dụng Java khác, ưu tiên phát hành dưới dạng thin JAR chuẩn kèm `pom.xml` để Maven tự giải quyết dependency dùng chung phía consumer. Nếu bắt buộc phải nhúng gộp dependency bằng `maven-shade-plugin` để tránh xung đột phiên bản với ứng dụng đích, bắt buộc cấu hình **`<relocations>`** trong `maven-shade-plugin` để đổi tiền tố package của mọi thư viện nhúng bên trong SDK (ví dụ chuyển `com.fasterxml.jackson` thành `com.mycorp.sdk.shaded.jackson`), kết hợp các `ResourceTransformer` cần thiết (như `ServicesResourceTransformer` cho `META-INF/services`) và lọc bỏ tệp chữ ký `META-INF/*.SF`/`*.RSA`/`*.DSA` của JAR gốc."
+        knowledge: "Khi `maven-shade-plugin` tạo uber-JAR mà không relocate package, toàn bộ các class thư viện phụ thuộc được bung phẳng vào chung một archive với tên đầy đủ (FQN) gốc. Khi ứng dụng consumer cũng có thư viện đó ở phiên bản khác trên cùng classpath, JVM chỉ nạp một phiên bản theo thứ tự quét, dẫn đến xung đột API hoặc `LinkageError`; **package relocation** viết lại bytecode để cô lập hoàn toàn không gian tên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `mycorp-sdk` gộp thẳng `jackson-databind:2.17.2` vào JAR bằng `maven-shade-plugin` mà thiếu `<relocations>`:
+
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- LỖI: tạo uber-JAR nhưng giữ nguyên package com.fasterxml.jackson.* -->
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-shade-plugin</artifactId>
+              <version>3.6.0</version>
+              <executions>
+                <execution>
+                  <phase>package</phase>
+                  <goals><goal>shade</goal></goals>
+                </execution>
+              </executions>
+            </plugin>
+            ```
+          - **Hệ quả:** Ứng dụng consumer đang dùng Jackson `2.13.x` nạp trúng các class `com.fasterxml.jackson.*` lẫn lộn giữa SDK uber-JAR và dependency của ứng dụng, gây `NoSuchMethodError` hoặc `LinkageError`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình `pom.xml` đầy đủ cho SDK sử dụng `maven-shade-plugin` (chỉ nhúng đúng thư viện nội bộ cần cô lập, áp dụng `<relocations>` đổi tiền tố package sang `com.mycorp.sdk.shaded.*`, gộp `META-INF/services` qua `ServicesResourceTransformer` và loại bỏ chữ ký bảo mật JAR gốc để tránh `SecurityException`):
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.mycorp.sdk</groupId>
+            <artifactId>partner-client-sdk</artifactId>
+            <version>2.0.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.fasterxml.jackson.core</groupId>
+                <artifactId>jackson-databind</artifactId>
+                <version>2.17.2</version>
+              </dependency>
+              <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>2.0.16</version>
+              </dependency>
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-shade-plugin</artifactId>
+                  <version>3.6.0</version>
+                  <executions>
+                    <execution>
+                      <phase>package</phase>
+                      <goals>
+                        <goal>shade</goal>
+                      </goals>
+                      <configuration>
+                        <createDependencyReducedPom>true</createDependencyReducedPom>
+                        <artifactSet>
+                          <!-- Giữ slf4j-api ngoài SDK để dùng chung hệ thống logging của consumer -->
+                          <excludes>
+                            <exclude>org.slf4j:slf4j-api</exclude>
+                          </excludes>
+                        </artifactSet>
+                        <relocations>
+                          <relocation>
+                            <pattern>com.fasterxml.jackson</pattern>
+                            <shadedPattern>com.mycorp.sdk.shaded.jackson</shadedPattern>
+                          </relocation>
+                        </relocations>
+                        <transformers>
+                          <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                        </transformers>
+                        <filters>
+                          <filter>
+                            <artifact>*:*</artifact>
+                            <excludes>
+                              <exclude>META-INF/*.SF</exclude>
+                              <exclude>META-INF/*.DSA</exclude>
+                              <exclude>META-INF/*.RSA</exclude>
+                            </excludes>
+                          </filter>
+                        </filters>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng nội dung archive và `dependency-reduced-pom.xml`:**
+            ```bash
+            mvn clean package
+            jar tf target/partner-client-sdk-2.0.0.jar | grep "jackson" | head -n 15
+            cat dependency-reduced-pom.xml
+            ```
+            *(Phải chỉ thấy `com/mycorp/sdk/shaded/jackson/...`, không còn `com/fasterxml/jackson/...`, và `dependency-reduced-pom.xml` chỉ giữ lại `slf4j-api`.)*
+          - **Case biên tự thực hành:**
+            1. Thử kiểm tra chuỗi `META-INF/services/com.fasterxml.jackson.core.JsonFactory` bên trong JAR để thấy `ServicesResourceTransformer` cũng tự động relocate tên interface/implementation SPI tương ứng.
+            2. Chú ý tuyệt đối không lộ class đã relocate ra chữ ký hàm public của SDK (ví dụ không trả về `ObjectNode` trong API public nếu relocate Jackson, mà chỉ dùng các kiểu JDK chuẩn hoặc DTO riêng của SDK).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một dịch vụ tạo mã từ OpenAPI, Maven plugin sinh Java source nhưng IDE nhận được class mới còn runner CI lỗi package không tồn tại; nhóm cần xem xét đường dẫn nguồn sinh và phase gắn plugin trong quá trình build."
+        resolve: "Trên runner CI sạch (không có thư mục `target/` sinh sẵn như máy dev), lỗi `package does not exist` xảy ra do hoặc plugin sinh mã OpenAPI chưa được gắn execution vào phase trước `compile`, hoặc thư mục đích nơi mã sinh ra chưa được đăng ký vào compile source roots của Maven. Khắc phục: (1) gắn `<execution>` của plugin OpenAPI vào đúng phase **`generate-sources`**; (2) kiểm tra cấu hình plugin để chắc chắn nó tự đăng ký đường dẫn đầu ra (hoặc dùng `build-helper-maven-plugin` goal `add-source` gắn ở `generate-sources` trỏ vào `target/generated-sources/openapi/src/main/java`); (3) kiểm tra trên CI bằng lệnh sạch hoàn toàn `mvn clean verify`."
+        knowledge: "Trình biên dịch `maven-compiler-plugin` chỉ biên dịch `src/main/java` và các thư mục nằm trong `compileSourceRoots` của đối tượng `MavenProject` tại thời điểm pha `compile` chạy. IDE có thể tự quét thư mục `target/generated-sources` sau khi chạy plugin rời rạc, nhưng trên CI sạch bắt buộc plugin phải gắn ở `generate-sources` và đăng ký source root chính thức."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `openapi-generator-maven-plugin` bị tắt `<addCompileSourceRoot>false</addCompileSourceRoot>`, chưa gắn vào `<phase>generate-sources</phase>`, hoặc bị developer chạy tay bằng goal rời:
+
+          - **Phản ví dụ cấu hình/thói quen sai:**
+            - Developer chạy tay `mvn openapi-generator:generate` một lần trên máy -> IDE tự nhận diện thư mục `target/generated-sources/openapi/src/main/java` là Generated Sources Root.
+            - Nhưng trên runner CI sạch chạy `mvn clean verify`, `openapi-generator` không chạy trước `compile` hoặc `maven-compiler-plugin` không thấy source root mới -> báo `error: package com.example.partner.api does not exist`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình `pom.xml` chuẩn dưới đây gắn `openapi-generator-maven-plugin` (`7.9.0`) vào `<phase>generate-sources</phase>`, bật `<addCompileSourceRoot>true</addCompileSourceRoot>` (kèm minh họa `build-helper-maven-plugin` dự phòng nếu dùng plugin sinh mã khác không tự đăng ký source root):
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.integration</groupId>
+            <artifactId>partner-adapter</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.openapitools</groupId>
+                  <artifactId>openapi-generator-maven-plugin</artifactId>
+                  <version>7.9.0</version>
+                  <executions>
+                    <execution>
+                      <id>generate-partner-client</id>
+                      <phase>generate-sources</phase>
+                      <goals>
+                        <goal>generate</goal>
+                      </goals>
+                      <configuration>
+                        <inputSpec>${project.basedir}/src/main/resources/openapi/partner-api.yaml</inputSpec>
+                        <generatorName>java</generatorName>
+                        <library>native</library>
+                        <apiPackage>com.example.partner.api</apiPackage>
+                        <modelPackage>com.example.partner.model</modelPackage>
+                        <output>${project.build.directory}/generated-sources/openapi</output>
+                        <addCompileSourceRoot>true</addCompileSourceRoot>
+                        <configOptions>
+                          <sourceFolder>src/main/java</sourceFolder>
+                          <useJakartaEe>true</useJakartaEe>
+                        </configOptions>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-compiler-plugin</artifactId>
+                  <version>3.13.0</version>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng trên thư mục `target/` trắng hoàn toàn (mô phỏng runner CI sạch):**
+            ```bash
+            rm -rf target
+            mvn -B clean compile
+            find target/classes/com/example/partner -name "*.class"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đặt `<addCompileSourceRoot>false</addCompileSourceRoot>` và chạy `mvn clean compile` để chứng kiến lỗi `package does not exist`, sau đó gắn thêm `build-helper-maven-plugin:add-source` ở `generate-sources` trỏ vào `${project.build.directory}/generated-sources/openapi/src/main/java` để thấy build xanh trở lại.
+            2. Kiểm tra `.gitignore` luôn loại trừ `target/` để không commit nhầm mã tự sinh vào Git.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm thực thi mvn package trước khi release và thấy build thành công, nhưng kiểm thử tích hợp chỉ được gắn vào phase verify nên lỗi kết nối database bị bỏ qua; người phụ trách cần đánh giá ý nghĩa của phase thành công đối với điều kiện phát hành."
+        resolve: "Thay đổi lệnh kiểm tra điều kiện phát hành trên CI từ `mvn package` lên tối thiểu **`mvn clean verify`** (hoặc `mvn deploy` đối với bước phát hành chính thức, vốn chạy tuần tự qua `verify`). Giải thích rõ cho nhóm rằng lệnh `mvn package` kết thúc ngay sau khi tạo tệp JAR/WAR mà không hề thực thi các phase `pre-integration-test`, `integration-test`, `post-integration-test` và `verify`, nên mọi bài test tích hợp DB gắn ở `verify` đều chưa được chạy. Khóa quy tắc CI bắt buộc `verify` xanh mới cho phép gắn tag hoặc đẩy artifact phát hành."
+        knowledge: "Mỗi phase trong Default Lifecycle của Maven mang một ý nghĩa bảo đảm chất lượng tăng dần: `compile` xác nhận cú pháp, `test` xác nhận unit test, `package` xác nhận đóng gói cấu trúc, còn **`verify`** mới là cổng xác nhận kiểm thử tích hợp và các quy tắc kiểm tra chất lượng tổng thể trước khi đưa artifact vào `install`/`deploy`."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Default Lifecycle của Maven, `package` đứng **trước** nhóm 4 phase kiểm thử tích hợp (`pre-integration-test` -> `integration-test` -> `post-integration-test` -> `verify`):
+
+          - **Phản ví dụ pipeline CI sai:**
+            ```yaml
+            # LỖI: mvn package kết thúc sau khi đóng gói JAR -> bỏ qua toàn bộ Failsafe DB Integration Tests ở verify!
+            - name: Release Gate Check
+              run: mvn -B clean package
+            ```
+          - **Hệ quả:** Lỗi sai SQL migration, thiếu index, sai mapping JPA hoặc lỗi kết nối PostgreSQL chỉ phát hiện được qua `*IT.java` đều lọt thẳng ra bản release.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ `pom.xml` (cấu hình Failsafe chạy `*IT.java` và gắn Enforcer/Jacoco ở cổng `verify`) kết hợp pipeline GitHub Actions tách rõ điều kiện gating bắt buộc `mvn -B clean verify` trước bước cắt tag/deploy:
+
+          ```xml
+          <!-- pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.ledger</groupId>
+            <artifactId>ledger-service</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-surefire-plugin</artifactId>
+                  <version>3.5.0</version>
+                </plugin>
+
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-failsafe-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <executions>
+                    <execution>
+                      <goals>
+                        <goal>integration-test</goal>
+                        <goal>verify</goal>
+                      </goals>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```yaml
+          # .github/workflows/release-gate.yml
+          name: Release Gate Pipeline
+          on:
+            pull_request:
+            push:
+              branches: [main]
+          jobs:
+            verify-before-release:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                    cache: maven
+                - name: Full Quality & Integration Gate (verify, NOT package)
+                  run: mvn -B clean verify
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng đối chiếu `package` với `verify`:**
+            ```bash
+            mvn -B clean package | grep -E "surefire|failsafe"
+            mvn -B clean verify  | grep -E "surefire|failsafe"
+            ```
+            *(Lệnh `package` chỉ hiện `maven-surefire-plugin`, trong khi `verify` chạy đủ cả `maven-surefire-plugin` lẫn `maven-failsafe-plugin`.)*
+          - **Case biên tự thực hành:**
+            1. Thử chạy `mvn clean verify -Dit.test=LedgerRepositoryIT` để chạy nhanh một bài kiểm thử tích hợp DB đơn lẻ trong giai đoạn phát triển.
+            2. Đảm bảo không bao giờ dùng `mvn -DskipITs` trên pipeline release chính thức.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hệ thống có nhiều module phụ thuộc chung vào thư viện logging, nhưng Maven Enforcer báo dependency convergence thất bại sau khi thêm một module mới; nhóm cần phân tích các đường dependency và ranh giới chính sách phiên bản."
+        resolve: "Đọc chi tiết báo cáo của `maven-enforcer-plugin` để xác định tất cả các đường dẫn từ module mới và các module cũ đang kéo về các phiên bản khác nhau của cùng thư viện logging. Không tắt quy tắc `dependencyConvergence`; xử lý chuẩn bằng cách thống nhất phiên bản logging (cùng các cầu nối như `slf4j-api`, `logback-classic`) trong **`<dependencyManagement>`** của parent POM (khiến mọi nhánh bắc cầu đồng loạt hội tụ về đúng một phiên bản), hoặc thêm `<exclusions>` trên dependency của module mới nếu nó kéo thừa một thư viện logging khác phiên bản hoặc xung đột cầu nối (kết hợp `bannedDependencies` cho các artifact logging bị thay thế như `commons-logging`)."
+        knowledge: "Quy tắc **`dependencyConvergence`** của `maven-enforcer-plugin` nghiêm ngặt hơn cơ chế mặc định của Maven: nó không cho phép tồn tại hai đường dẫn khác nhau trong cây dependency trỏ tới các phiên bản khác nhau của cùng một artifact, giúp phát hiện sớm xung đột ngầm trước khi gây lỗi ở runtime. `<dependencyManagement>` tập trung là công cụ chính để duy trì sự hội tụ này."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi module mới (`analytics-module`) kéo theo một SDK ngoài phụ thuộc `org.slf4j:slf4j-api:1.7.36` và `commons-logging:commons-logging:1.2`, trong khi các module khác dùng `slf4j-api:2.0.16` và `jcl-over-slf4j`:
+
+          - **Phản ví dụ xử lý sai:**
+            - Tắt `<dependencyConvergence/>` hoặc đặt `<fail>false</fail>` trong `maven-enforcer-plugin` để build qua nhanh -> để lại xung đột cầu nối SLF4J (`Multiple SLF4J providers` / `NoSuchMethodError` ở runtime).
+            - Báo cáo lỗi thực tế từ Enforcer sẽ chỉ rõ hai đường xung đột:
+              ```text
+              Dependency convergence error for org.slf4j:slf4j-api:jar:2.0.16 paths to dependency are:
+              +-com.example:web-app:1.0.0
+                +-org.slf4j:slf4j-api:jar:2.0.16:compile
+              and
+              +-com.example:analytics-module:1.0.0
+                +-com.vendor:metrics-sdk:1.5.0
+                  +-org.slf4j:slf4j-api:jar:1.7.36:compile
+              ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cặp `pom.xml` chuẩn dưới đây thống nhất phiên bản logging trong `<dependencyManagement>` của parent POM, bật cả `dependencyConvergence` lẫn `bannedDependencies` (cấm `commons-logging` và `log4j` 1.x rò rỉ vào classpath), và loại trừ cầu nối thừa ở `analytics-module/pom.xml`:
+
+          ```xml
+          <!-- pom.xml (Parent POM) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.logging</groupId>
+            <artifactId>suite-parent</artifactId>
+            <version>1.0.0</version>
+            <packaging>pom</packaging>
+
+            <modules>
+              <module>analytics-module</module>
+            </modules>
+
+            <dependencyManagement>
+              <dependencies>
+                <!-- Ép toàn bộ các nhánh bắc cầu hội tụ về một phiên bản duy nhất -->
+                <dependency>
+                  <groupId>org.slf4j</groupId>
+                  <artifactId>slf4j-bom</artifactId>
+                  <version>2.0.16</version>
+                  <type>pom</type>
+                  <scope>import</scope>
+                </dependency>
+                <dependency>
+                  <groupId>ch.qos.logback</groupId>
+                  <artifactId>logback-classic</artifactId>
+                  <version>1.5.12</version>
+                </dependency>
+              </dependencies>
+            </dependencyManagement>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-enforcer-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <executions>
+                    <execution>
+                      <id>enforce-logging-policy</id>
+                      <phase>validate</phase>
+                      <goals>
+                        <goal>enforce</goal>
+                      </goals>
+                      <configuration>
+                        <rules>
+                          <dependencyConvergence/>
+                          <bannedDependencies>
+                            <excludes>
+                              <exclude>commons-logging:commons-logging</exclude>
+                              <exclude>log4j:log4j</exclude>
+                            </excludes>
+                            <message>Use jcl-over-slf4j / log4j-over-slf4j instead of legacy logging bridges.</message>
+                          </bannedDependencies>
+                        </rules>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```xml
+          <!-- analytics-module/pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.logging</groupId>
+              <artifactId>suite-parent</artifactId>
+              <version>1.0.0</version>
+            </parent>
+            <artifactId>analytics-module</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.vendor</groupId>
+                <artifactId>metrics-sdk</artifactId>
+                <version>1.5.0</version>
+                <exclusions>
+                  <!-- Loại bỏ bridge bị cấm để dùng jcl-over-slf4j thống nhất -->
+                  <exclusion>
+                    <groupId>commons-logging</groupId>
+                    <artifactId>commons-logging</artifactId>
+                  </exclusion>
+                </exclusions>
+              </dependency>
+              <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>jcl-over-slf4j</artifactId>
+              </dependency>
+            </dependencies>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng hội tụ toàn bộ cây dependency:**
+            ```bash
+            mvn -B validate
+            mvn -B dependency:tree -Dverbose -Dincludes=org.slf4j:*,commons-logging:*
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử xóa `slf4j-bom` khỏi `<dependencyManagement>` và chạy `mvn validate` để đọc cây xung đột chi tiết do `dependencyConvergence` báo ra.
+            2. Với một dependency có `<optional>true</optional>` không muốn chặn nhầm, kiểm tra quy tắc `<uniqueVersions>true</uniqueVersions>` hoặc hiểu rằng `dependencyConvergence` vẫn kiểm tra các nhánh hiển diện trong đồ thị biên dịch/runtime.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Profile, classpath plugin, phiên bản và tính tái lập build"
+    cases:
+      - index: 0
+        situation: "Đội phát hành tạo JAR từ cùng commit trên hai runner Maven nhưng checksum khác nhau vì manifest và timestamp trong archive; nhóm cần xem xét khả năng tái lập artifact và cách chứng minh hai bản build tương đương."
+        resolve: "Kích hoạt chế độ **Reproducible Builds** cho dự án Maven: (1) khai báo thuộc tính `<project.build.outputTimestamp>` trong `pom.xml` gắn với mốc thời gian cố định của commit (chẳng hạn giá trị từ `git.commit.time` hoặc định dạng ISO-8601 cố định khi release, không dùng thời gian hệ thống hiện tại); (2) nâng cấp các plugin đóng gói (`maven-jar-plugin`, `maven-shade-plugin`, `maven-assembly-plugin`, `spring-boot-maven-plugin`) lên phiên bản hỗ trợ `outputTimestamp` và loại bỏ các trường `MANIFEST.MF` phụ thuộc máy chủ (như user hay ngày giờ biến động); (3) để chứng minh hai bản build từ hai runner tương đương tuyệt đối, chạy **`mvn verify artifact:compare`** so sánh trực tiếp nhị phân từng entry bên trong artifact mới với bản tham chiếu và kiểm chứng trùng khớp SHA-256."
+        knowledge: "Mặc định các công cụ nén ZIP/JAR nhúng dấu thời gian hiện tại của hệ điều hành, thứ tự entry phụ thuộc filesystem và metadata môi trường vào archive khiến cùng một mã nguồn sinh ra checksum khác nhau mỗi lần build. Cấu hình `project.build.outputTimestamp` chuẩn hóa dấu thời gian và sắp xếp cố định mọi tệp trong archive để đạt tính tái lập bit-for-bit."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `pom.xml` không khai báo `<project.build.outputTimestamp>`, `maven-jar-plugin` và `maven-archiver` ghi thời gian hệ thống hiện tại vào timestamp của từng entry trong tệp ZIP/JAR, cộng thêm thứ tự đọc thư mục tùy filesystem và các trường biến động trong `MANIFEST.MF`:
+
+          - **Phản ví dụ kết quả sai trên hai runner:**
+            ```bash
+            # Runner A (10:00:05 UTC): sha256sum target/app-1.0.0.jar -> 8a1f...c201
+            # Runner B (10:00:12 UTC): sha256sum target/app-1.0.0.jar -> 4d9e...7b10  (KHÁC NHAU!)
+            ```
+          - **Hệ quả:** Không thể xác minh hai bản build từ cùng một commit Git là giống hệt nhau về mặt nhị phân (mất khả năng kiểm chứng tái lập SLSA/artifact provenance).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tệp `pom.xml` dưới đây kích hoạt đầy đủ **Maven Reproducible Builds** bằng `<project.build.outputTimestamp>`, ghim các plugin đóng gói hỗ trợ reproducible (`maven-jar-plugin:3.4.2`, `maven-artifact-plugin:3.5.3`) và kiểm tra tính tái lập bằng mục tiêu `artifact:compare`:
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.release</groupId>
+            <artifactId>reproducible-service</artifactId>
+            <version>1.2.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+              <!-- Cố định timestamp ISO-8601 (tự động cập nhật khi release hoặc gắn commit timestamp) -->
+              <project.build.outputTimestamp>2026-11-29T10:00:00Z</project.build.outputTimestamp>
+            </properties>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-compiler-plugin</artifactId>
+                  <version>3.13.0</version>
+                </plugin>
+
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-jar-plugin</artifactId>
+                  <version>3.4.2</version>
+                  <configuration>
+                    <archive>
+                      <manifest>
+                        <!-- Tránh ghi các thông tin phụ thuộc máy build như Built-By user -->
+                        <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
+                      </manifest>
+                    </archive>
+                  </configuration>
+                </plugin>
+
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-artifact-plugin</artifactId>
+                  <version>3.5.3</version>
+                  <executions>
+                    <execution>
+                      <id>check-buildplan</id>
+                      <phase>verify</phase>
+                      <goals>
+                        <goal>check-buildplan</goal>
+                      </goals>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng bit-for-bit trên máy hoặc hai runner CI:**
+            ```bash
+            mvn -B clean install
+            # Build lại lần 2 ở thời điểm khác và so sánh trực tiếp nhị phân với bản trong repo/local:
+            mvn -B clean verify artifact:compare
+            sha256sum target/reproducible-service-1.2.0.jar
+            ```
+            *(Lệnh `artifact:compare` xuất `Reproducible Build output comparison: 0 errors` và SHA-256 giống hệt nhau giữa hai lần chạy.)*
+          - **Case biên tự thực hành:**
+            1. Chạy `mvn artifact:check-buildplan` để phát hiện mọi plugin cũ trong POM (như plugin bên thứ 3 hoặc `maven-shade-plugin` bản cũ) chưa hỗ trợ `outputTimestamp`.
+            2. Khi dùng Docker/CI, đảm bảo truyền cùng phiên bản JDK (`temurin-17.0.x`) vì trình biên dịch `javac` khác major version có thể sinh bytecode hơi khác.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một thư viện nội bộ được phát hành với cùng tên và phiên bản cho API đã thay đổi tương thích kém, khiến các service chưa cập nhật gặp lỗi compile khi tải lại dependency; nhóm cần đánh giá quản lý phiên bản artifact và hợp đồng consumer."
+        resolve: "Thiết lập kỷ luật quản trị phiên bản theo **Semantic Versioning (SemVer `MAJOR.MINOR.PATCH`)** và cấm phát hành đè lên tọa độ release đã công bố: bất kỳ thay đổi nào phá vỡ tương thích ngược về chữ ký hàm hoặc hành vi công khai đều bắt buộc phải tăng số phiên bản `MAJOR` (hoặc tạo nhánh tương thích song song cho các service cũ trong giai đoạn di trú). Trên máy chủ Nexus/Artifactory nội bộ, khóa quyền ghi đè release (immutable releases), đồng thời tích hợp plugin kiểm tra tương thích nhị phân/API như `japicmp-maven-plugin` hoặc `revapi-maven-plugin` vào phase `verify` của thư viện để tự động chặn nếu phát hiện breaking change mà chưa tăng `MAJOR`."
+        knowledge: "Số phiên bản trong tọa độ Maven là một phần của hợp đồng với người tiêu thụ (consumer contract): cùng một số phiên bản release phải bất biến về nhị phân, và quy chuẩn SemVer cho phép consumer đánh giá rủi ro khi nâng cấp. Phá vỡ tương thích ngược mà giữ nguyên phiên bản gây sụp đổ biên dịch bất ngờ trên các dịch vụ phụ thuộc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi thư viện `common-dto:1.5.0` xóa một constructor hoặc đổi kiểu trả về của phương thức public từ `int` sang `long`, nhưng lại phát hành đè (redeploy) vẫn dưới tọa độ `com.example:common-dto:1.5.0` (hoặc tăng `PATCH` lên `1.5.1`):
+
+          - **Phản ví dụ thay đổi phá vỡ hợp đồng:**
+            ```java
+            // Bản 1.5.0 ban đầu:
+            public Money calculateFee(String orderId) { ... }
+            // Phát hành lại vẫn mang version 1.5.0 (hoặc 1.5.1) nhưng đổi chữ ký:
+            public BigDecimal calculateFee(String orderId, String currency) { ... }
+            ```
+          - **Hệ quả:** Các service phụ thuộc không đổi `pom.xml` vẫn tải nhầm nhị phân mới (hoặc chạy với bản cũ trong cache), dẫn đến lỗi biên dịch và `NoSuchMethodError` trên diện rộng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Tích hợp `japicmp-maven-plugin` (`0.23.0`) vào `pom.xml` của thư viện nội bộ tại phase `verify` để tự động so sánh bytecode với bản release trước đó: nếu phát hiện bất kỳ breaking change nào ở API công khai (`breakBuildOnBinaryIncompatibleModifications=true`, `breakBuildOnSourceIncompatibleModifications=true`) khi chưa nâng lên phiên bản `MAJOR` mới, build sẽ bị chặn ngay trên CI:
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.shared</groupId>
+            <artifactId>common-dto</artifactId>
+            <version>1.5.1</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+              <baseline.api.version>1.5.0</baseline.api.version>
+            </properties>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>com.github.siom79.japicmp</groupId>
+                  <artifactId>japicmp-maven-plugin</artifactId>
+                  <version>0.23.0</version>
+                  <executions>
+                    <execution>
+                      <id>api-compatibility-check</id>
+                      <phase>verify</phase>
+                      <goals>
+                        <goal>cmp</goal>
+                      </goals>
+                      <configuration>
+                        <oldVersion>
+                          <dependency>
+                            <groupId>${project.groupId}</groupId>
+                            <artifactId>${project.artifactId}</artifactId>
+                            <version>${baseline.api.version}</version>
+                            <type>jar</type>
+                          </dependency>
+                        </oldVersion>
+                        <newVersion>
+                          <file>${project.build.directory}/${project.build.finalName}.${project.packaging}</file>
+                        </newVersion>
+                        <parameter>
+                          <onlyModified>true</onlyModified>
+                          <breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
+                          <breakBuildOnSourceIncompatibleModifications>true</breakBuildOnSourceIncompatibleModifications>
+                        </parameter>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng tương thích API so với phiên bản nền `1.5.0`:**
+            ```bash
+            mvn -B clean verify
+            ```
+            *(Nếu sửa đổi/xóa một hàm `public`, `japicmp` lập tức dừng build tại `verify` và xuất báo cáo `target/japicmp/japicmp.diff`.)*
+          - **Case biên tự thực hành:**
+            1. Thực hiện quy trình chuyển tiếp an toàn khi buộc phải đổi chữ ký: giữ nguyên hàm cũ kèm `@Deprecated(since = "1.6.0", forRemoval = true)` trong bản `MINOR` `1.6.0`, chỉ xóa hẳn khi tăng `MAJOR` lên `2.0.0`.
+            2. Đảm bảo Nexus/Artifactory đặt `writePolicy: DENY` (cấm redeploy) cho repository `releases`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dự án đa module cập nhật số phiên bản parent POM nhưng quên đồng bộ tham chiếu parent ở một module con, khiến CI chỉ lỗi khi chạy clean install toàn bộ; nhóm cần phân tích cây kế thừa POM và mối liên hệ phiên bản giữa các module."
+        resolve: "Cập nhật đồng bộ `<parent><version>` trong module con bị sót khớp với phiên bản mới của parent POM, và thay thế thao tác sửa phiên bản thủ công bằng công cụ tự động hóa: (1) dùng `mvn versions:set -DnewVersion=<ver>` (kết hợp `versions:update-child-modules`) để cập nhật nhất quán toàn bộ cây POM; hoặc (2) áp dụng mô hình **CI-Friendly Versions** (`<version>${revision}</version>` kết hợp `flatten-maven-plugin`) để dùng chung một biến phiên bản duy nhất cho cả parent và toàn bộ các module con. Luôn chạy `mvn validate` ở gốc trong mọi PR để phát hiện ngay lỗi lệch tham chiếu parent trước khi merge."
+        knowledge: "Mối quan hệ kế thừa trong Maven yêu cầu thẻ `<parent>` của module con phải khớp chính xác cả `groupId`, `artifactId` và `version` của parent POM. Khi lệch phiên bản, module con sẽ không gắn kết được với parent POM cục bộ theo `relativePath` và cố tìm phiên bản parent cũ trong cache/repository, gây lỗi âm thầm hoặc sập trên môi trường build sạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `pom.xml` gốc nâng phiên bản từ `1.1.0-SNAPSHOT` lên `1.2.0-SNAPSHOT` nhưng `reporting-module/pom.xml` vẫn giữ thẻ `<parent><version>1.1.0-SNAPSHOT</version></parent>`:
+
+          - **Phản ví dụ cấu hình lệch phiên bản:**
+            ```xml
+            <!-- pom.xml gốc: version = 1.2.0-SNAPSHOT -->
+            <!-- reporting-module/pom.xml (LỖI: quên cập nhật) -->
+            <parent>
+              <groupId>com.example.suite</groupId>
+              <artifactId>suite-parent</artifactId>
+              <version>1.1.0-SNAPSHOT</version>
+            </parent>
+            ```
+          - **Hệ quả:** Maven báo `Non-resolvable parent POM` hoặc âm thầm tải `suite-parent:1.1.0-SNAPSHOT` cũ từ repository thay vì kế thừa cấu hình mới trong workspace.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Áp dụng mô hình **CI-Friendly Versions** (`${revision}`) kết hợp `flatten-maven-plugin` (`1.6.0`) để chỉ tồn tại **một nguồn sự thật duy nhất** cho số phiên bản trên toàn bộ monorepo (cả parent và mọi module con):
+
+          ```xml
+          <!-- pom.xml (Parent POM dùng ${revision}) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.suite</groupId>
+            <artifactId>suite-parent</artifactId>
+            <version>${revision}</version>
+            <packaging>pom</packaging>
+
+            <modules>
+              <module>reporting-module</module>
+            </modules>
+
+            <properties>
+              <!-- Nguồn sự thật duy nhất: nâng toàn bộ dự án chỉ bằng 1 dòng (hoặc -Drevision=1.2.0) -->
+              <revision>1.2.0-SNAPSHOT</revision>
+            </properties>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.codehaus.mojo</groupId>
+                  <artifactId>flatten-maven-plugin</artifactId>
+                  <version>1.6.0</version>
+                  <configuration>
+                    <updatePomFile>true</updatePomFile>
+                    <flattenMode>resolveCiFriendliesOnly</flattenMode>
+                  </configuration>
+                  <executions>
+                    <execution>
+                      <id>flatten</id>
+                      <phase>process-resources</phase>
+                      <goals>
+                        <goal>flatten</goal>
+                      </goals>
+                    </execution>
+                    <execution>
+                      <id>flatten.clean</id>
+                      <phase>clean</phase>
+                      <goals>
+                        <goal>clean</goal>
+                      </goals>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```xml
+          <!-- reporting-module/pom.xml (tự động đồng bộ theo ${revision}) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.suite</groupId>
+              <artifactId>suite-parent</artifactId>
+              <version>${revision}</version>
+            </parent>
+            <artifactId>reporting-module</artifactId>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng nâng phiên bản đồng loạt (khi không dùng hoặc có dùng `${revision}`):**
+            ```bash
+            # Với CI-Friendly Versions:
+            mvn -B clean verify -Drevision=1.2.0
+            cat reporting-module/.flattened-pom.xml | grep -A 3 "<parent>"
+
+            # Hoặc nếu dùng phiên bản tĩnh, luôn cập nhật bằng versions-maven-plugin:
+            mvn versions:set -DnewVersion=1.2.0 -DgenerateBackupPoms=false
+            mvn validate
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử bỏ `flatten-maven-plugin` khi chạy `mvn install` rồi kiểm tra tệp `.pom` được cài trong `~/.m2/repository`: nó vẫn chứa `${revision}` chưa nội suy khiến consumer ngoài không giải mã được! Đó là lý do bắt buộc phải đi kèm `flatten-maven-plugin` (`resolveCiFriendliesOnly`).
+            2. Thêm `mvn -B validate` làm bước kiểm tra đầu tiên ở mọi PR để bắt tức thì mọi lỗi lệch tham chiếu parent.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một repo nhiều module, đội backend bật cờ bỏ qua test để tăng tốc phát hành nhưng bước biên dịch test cũng bị bỏ qua và một số lỗi API chỉ xuất hiện sau triển khai; nhóm cần đánh giá ý nghĩa của các cơ chế bỏ kiểm thử trong Maven."
+        resolve: "Cấm sử dụng `-Dmaven.test.skip=true` (vốn tắt hoàn toàn cả biên dịch test lẫn đóng gói `test-jar`) và cấm bỏ qua test trong pipeline phát hành chính thức. Hiểu đúng sự khác biệt: `-DskipTests` chỉ bỏ qua bước *chạy* test nhưng vẫn chạy `compiler:testCompile` giúp phát hiện mã test bị hỏng do sửa API sản xuất, trong khi `-Dmaven.test.skip=true` bỏ qua luôn cả pha biên dịch test khiến code test lạc hậu âm thầm và gây thiếu `test-jar` cho module phụ thuộc. Để tăng tốc CI mà vẫn giữ chất lượng, giữ nguyên chạy toàn bộ test kết hợp tối ưu build song song (`-T 1C`), Surefire `forkCount`, và tách riêng unit test nhanh với integration test theo giai đoạn."
+        knowledge: "Maven phân biệt hai thuộc tính điều khiển kiểm thử: `skipTests` (tác động vào Surefire/Failsafe nên vẫn thực thi `testCompile`) và `maven.test.skip` (tác động cả vào `maven-compiler-plugin` lẫn plugin kiểm thử, bỏ qua hoàn toàn cả biên dịch lẫn chạy test). Tránh lạm dụng cờ bỏ qua kiểm thử ở nhánh phát hành là nguyên tắc cơ bản của CI đáng tin cậy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai cờ điều khiển test của Maven thường bị đánh đồng nhưng tạo ra hệ quả hoàn toàn khác nhau:
+
+          - **Phản ví dụ lệnh CI tai hại:**
+            ```bash
+            # LỖI NGHIÊM TRỌNG: tắt cả maven-compiler-plugin:testCompile lẫn Surefire/Failsafe
+            # -> mã test bị lỗi cú pháp do đổi chữ ký hàm sản xuất cũng không bị phát hiện!
+            # -> module B phụ thuộc <type>test-jar</type> của module A sẽ bị lỗi build!
+            mvn -B clean package -Dmaven.test.skip=true
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Thay vì tắt test để rút ngắn thời gian build phát hành, cấu hình `pom.xml` + GitHub Actions CI dưới đây tăng tốc an toàn bằng **parallel reactor (`-T 1C`)**, **parallel Surefire fork (`forkCount=1C`)**, và **bắt buộc chạy đủ test trên nhánh chính/release** (trong trường hợp chạy cục bộ chỉ muốn dựng JAR tạm khi đang code, dùng `-DskipTests` để vẫn ép `testCompile` kiểm tra tính khớp API):
+
+          ```xml
+          <!-- pom.xml (Parent POM tối ưu tốc độ chạy test an toàn) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.backend</groupId>
+            <artifactId>backend-parent</artifactId>
+            <version>1.0.0</version>
+            <packaging>pom</packaging>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-surefire-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <configuration>
+                    <!-- Chạy song song theo số lõi CPU mà không bỏ qua bất kỳ test nào -->
+                    <forkCount>1C</forkCount>
+                    <reuseForks>true</reuseForks>
+                  </configuration>
+                </plugin>
+
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-enforcer-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <executions>
+                    <execution>
+                      <id>forbid-skipping-tests-on-release</id>
+                      <phase>validate</phase>
+                      <goals>
+                        <goal>enforce</goal>
+                      </goals>
+                      <configuration>
+                        <rules>
+                          <evaluateBeanshell>
+                            <condition>"${maven.test.skip}" != "true"</condition>
+                            <message>-Dmaven.test.skip=true is strictly forbidden in this repository.</message>
+                          </evaluateBeanshell>
+                        </rules>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```yaml
+          # .github/workflows/fast-safe-ci.yml
+          name: Parallel Safe Maven CI
+          on: [push, pull_request]
+          jobs:
+            verify:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                    cache: maven
+                - name: Build and verify all modules in parallel without skipping tests
+                  run: mvn -B -T 1C clean verify
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng sự khác biệt giữa `skipTests` và `maven.test.skip`:**
+            ```bash
+            # Vẫn chạy testCompile (phát hiện code test gãy API), chỉ bỏ qua thực thi:
+            mvn -B clean test-compile -DskipTests
+
+            # Bị chặn ngay bởi Enforcer rule:
+            mvn -B validate -Dmaven.test.skip=true
+            ```
+          - **Case biên tự thực hành:**
+            1. Khi dùng `-T 1C` trên monorepo, kiểm tra tất cả các plugin sử dụng trong POM có đánh dấu `@threadSafe` không (Maven sẽ cảnh báo rõ nếu gặp plugin cũ chưa thread-safe).
+            2. Tách Unit Test nhanh (`mvn test`) khỏi Integration Test nặng (`mvn verify`) để phản hồi PR nhanh nhưng cổng merge/release vẫn chạy đủ `mvn verify`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ định giá chỉ bật Maven profile production khi có biến môi trường cụ thể, nhưng runner được cấu hình khác khiến artifact dùng cấu hình staging; nhóm cần xác định nguồn kích hoạt profile và dấu vết cấu hình build."
+        resolve: "Loại bỏ việc đóng gói cấu hình môi trường (`staging` vs `production`) bằng Maven Profile lúc build — thay bằng kiến trúc **Build once, deploy anywhere** tạo đúng một artifact chuẩn hóa và nạp cấu hình môi trường lúc khởi chạy (qua biến môi trường, ConfigMap hoặc Spring Profile). Trong trường hợp vẫn cần Maven Profile cho mục đích build kỹ thuật, không phụ thuộc kích hoạt ngầm qua biến môi trường máy runner mà truyền tường minh `-P<profile>` trong lệnh CI, đồng thời chạy và lưu lại đầu ra của `mvn help:active-profiles` cùng `mvn help:effective-pom` vào log/metadata CI để truy vết chính xác những profile nào đã thực sự kích hoạt."
+        knowledge: "Maven hỗ trợ kích hoạt profile tự động dựa trên trạng thái môi trường (`<activation><property>`, `<os>`, `<file>`), dễ gây sai lệch âm thầm khi runner CI thay đổi biến môi trường hoặc có nhiều profile mặc định (`activeByDefault` bị tắt ngay khi có bất kỳ profile nào khác kích hoạt tường minh). Kiểm chứng bằng `help:active-profiles` và tách cấu hình runtime khỏi build time là giải pháp bền vững."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi cấu hình hai Maven profile `staging` (`activeByDefault=true`) và `prod` kích hoạt theo biến hệ thống (`<activation><property><name>env.TARGET_ENV</name><value>prod</value></property></activation>`):
+
+          - **Phản ví dụ cấu hình dễ gây sự cố:**
+            ```xml
+            <!-- LỖI KIẾN TRÚC: nhúng cấu hình staging/prod vào JAR lúc build bằng Maven profile -->
+            <profile>
+              <id>staging</id>
+              <activation><activeByDefault>true</activeByDefault></activation>
+              <build><resources><resource><directory>src/main/resources-staging</directory></resource></resources></build>
+            </profile>
+            <profile>
+              <id>prod</id>
+              <activation><property><name>env.DEPLOY_ENV</name><value>prod</value></property></activation>
+              <build><resources><resource><directory>src/main/resources-prod</directory></resource></resources></build>
+            </profile>
+            ```
+          - **Hệ quả:** Khi runner CI mới không đặt `DEPLOY_ENV=prod` (hoặc đặt nhầm `PROD`), `staging` tự động kích hoạt âm thầm -> JAR đóng gói cấu hình staging được đẩy thẳng lên production!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Giải pháp chuẩn gồm 2 phần: (1) loại bỏ hoàn toàn profile theo môi trường khỏi `pom.xml` để đóng gói **một artifact duy nhất** nhận cấu hình lúc runtime (`SPRING_PROFILES_ACTIVE` / `PRICING_DB_URL`), và (2) đối với profile kỹ thuật còn lại (ví dụ `release-checks`), buộc truyền tường minh `-Prelease-checks` kèm bước ghi nhận `help:active-profiles` trong pipeline CI:
+
+          ```xml
+          <!-- pom.xml: build một artifact duy nhất, không nhúng cấu hình môi trường theo profile -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.pricing</groupId>
+            <artifactId>pricing-service</artifactId>
+            <version>2.0.0</version>
+
+            <build>
+              <resources>
+                <!-- Giữ duy nhất cấu hình chuẩn dùng placeholder runtime, không phân nhánh staging/prod lúc build -->
+                <resource>
+                  <directory>src/main/resources</directory>
+                </resource>
+              </resources>
+            </build>
+
+            <profiles>
+              <!-- Chỉ dùng profile cho tác vụ build kỹ thuật và kích hoạt tường minh bằng -P -->
+              <profile>
+                <id>release-audit</id>
+                <build>
+                  <plugins>
+                    <plugin>
+                      <groupId>org.apache.maven.plugins</groupId>
+                      <artifactId>maven-enforcer-plugin</artifactId>
+                      <version>3.5.0</version>
+                      <executions>
+                        <execution>
+                          <goals><goal>enforce</goal></goals>
+                          <configuration>
+                            <rules><requireReleaseDeps/></rules>
+                          </configuration>
+                        </execution>
+                      </executions>
+                    </plugin>
+                  </plugins>
+                </build>
+              </profile>
+            </profiles>
+          </project>
+          ```
+
+          ```yaml
+          # .github/workflows/build-and-trace-profiles.yml
+          name: Build Once with Profile Audit
+          on: [push]
+          jobs:
+            package:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                - name: Record active profiles and build single immutable artifact
+                  run: |
+                    mvn -B help:active-profiles -Prelease-audit | tee target/active-profiles.txt
+                    mvn -B clean verify -Prelease-audit
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng profile thực sự đang hoạt động:**
+            ```bash
+            mvn help:active-profiles
+            mvn help:active-profiles -Prelease-audit
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử trường hợp có hai profile đều gắn `<activeByDefault>true</activeByDefault>`, rồi truyền `-Ponly-one` trên dòng lệnh để quan sát cơ chế của Maven: ngay khi có bất kỳ profile nào bật tường minh, mọi profile `activeByDefault` đều tự động tắt!
+            2. Đảm bảo trong `application.yml` dùng biến môi trường runtime (như `${DB_HOST:localhost}`) thay vì thay cứng lúc build.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau khi thêm plugin tạo tài liệu API, Maven báo lỗi ClassNotFoundException bên trong plugin mặc dù dependency ứng dụng đã có class đó; đội phát triển cần đánh giá ranh giới classpath giữa plugin và project."
+        resolve: "Khai báo thư viện còn thiếu vào khối **`<dependencies>` nằm trực tiếp bên trong thẻ `<plugin>`** của plugin tạo tài liệu API (hoặc trong `<pluginManagement>` tại cấu hình của plugin đó), thay vì chỉ đặt ở `<project><dependencies>`. Lý do là Maven cách ly Classpath của plugin khỏi Classpath của ứng dụng; chỉ khi plugin được thiết kế chủ động quét classpath dự án (như `maven-compiler-plugin` hay `surefire`), nó mới thấy được các thư viện ứng dụng, còn các lớp do chính mã nguồn plugin gọi trực tiếp bằng `Class.forName` phải nằm trong `<plugin><dependencies>`."
+        knowledge: "Hệ thống **Plexus ClassWorlds** của Maven tạo mỗi plugin thành một `ClassRealm` (ClassLoader) cô lập để tránh xung đột phiên bản thư viện giữa các plugin với nhau và với dự án được build. Do ranh giới Classpath này, `<project><dependencies>` không tự động hiển diện đối với mã thực thi bên trong plugin."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mỗi plugin trong Maven chạy trong một `ClassRealm` riêng biệt. Ví dụ khi cấu hình `jaxws-maven-plugin`, `liquibase-maven-plugin` hoặc plugin tạo tài liệu API cần một implementation driver/module (như `jakarta.xml.bind-api` / `jaxb-runtime` hoặc một custom doclet/extension):
+
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- Thư viện đặt ở <project><dependencies> -> chỉ có trên classpath ứng dụng,
+                 KHÔNG tự lọt vào ClassRealm của plugin! -->
+            <dependencies>
+              <dependency>
+                <groupId>org.glassfish.jaxb</groupId>
+                <artifactId>jaxb-runtime</artifactId>
+                <version>4.0.5</version>
+              </dependency>
+            </dependencies>
+            <!-- Kết quả khi chạy plugin: java.lang.ClassNotFoundException bên trong plugin -->
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cấu hình `pom.xml` chuẩn đặt thư viện mà bản thân plugin cần thực thi vào khối `<dependencies>` **bên trong thẻ `<plugin>`** (tách biệt hoàn toàn với `<project><dependencies>` của ứng dụng):
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.api</groupId>
+            <artifactId>api-docs-demo</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-javadoc-plugin</artifactId>
+                  <version>3.10.1</version>
+                  <configuration>
+                    <doclet>io.github.swagger2markup.SwaggerDoclet</doclet>
+                  </configuration>
+                  <!-- Khai báo trực tiếp vào ClassRealm của plugin -->
+                  <dependencies>
+                    <dependency>
+                      <groupId>org.glassfish.jaxb</groupId>
+                      <artifactId>jaxb-runtime</artifactId>
+                      <version>4.0.5</version>
+                    </dependency>
+                  </dependencies>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          *(Lưu ý: với `maven-antrun-plugin` hay `liquibase-maven-plugin` cần JDBC driver khi chạy migration ở build time, cũng áp dụng đúng mẫu `<plugin><dependencies><dependency>...</dependency></dependencies></plugin>` như trên.)*
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng classpath riêng của plugin và chạy thực tế:**
+            ```bash
+            mvn -X help:describe -Dplugin=org.apache.maven.plugins:maven-javadoc-plugin -Ddetail | head -n 40
+            mvn -B clean verify
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử dùng `liquibase-maven-plugin` chạy `mvn liquibase:update` mà chỉ đặt `postgresql` driver ở `<project><dependencies>` rồi chuyển vào `<plugin><dependencies>` để quan sát ranh giới `ClassRealm`.
+            2. Lưu ý một plugin dùng phiên bản Jackson khác với phiên bản Jackson của ứng dụng vẫn hoạt động bình thường nhờ cơ chế cô lập ClassLoader này — không bao giờ làm ô nhiễm classpath đóng gói của ứng dụng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Chính sách repository, reactor, báo cáo và kiểm toán CI"
+    cases:
+      - index: 0
+        situation: "Một công ty chỉ cho phép tải dependency qua repository đã kiểm duyệt, nhưng một POM bên thứ ba tham chiếu repository khác và build ở một vài máy vẫn thành công; đội an ninh cần xác định đường phân giải artifact và chính sách repository thực tế."
+        resolve: "Cấu hình **`<mirrorOf>*</mirrorOf>`** trong `settings.xml` chuẩn hóa của công ty và trên mọi runner CI để ép 100% mọi yêu cầu phân giải artifact và plugin (kể cả từ thẻ `<repositories>` ẩn trong các POM bắc cầu của thư viện bên thứ ba) đều phải đi qua máy chủ repository nội bộ đã kiểm duyệt (Nexus/Artifactory). Kết hợp tường lửa mạng chặn truy cập trực tiếp ra repository công cộng ngoài internet, cấu hình chính sách cho phép/chặn upstream trên repository nội bộ, và dùng `maven-enforcer-plugin` quy tắc `bannedRepositories` hoặc kiểm tra danh mục SBOM trong CI để phát hiện POM bên thứ ba tự nhúng nguồn lạ."
+        knowledge: "Mặc định Maven hợp nhất mọi thẻ `<repositories>` và `<pluginRepositories>` xuất hiện trong cây POM bắc cầu của bên thứ ba vào danh sách nguồn tải. Điều này tạo kẽ hở 'repository leakage' nếu không chặn ở tầng mạng hoặc không dùng `<mirrorOf>*</mirrorOf>` trong `settings.xml` để chuyển hướng toàn bộ lưu lượng phân giải qua một cổng kiểm duyệt duy nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi một thư viện bên thứ ba khai báo `<repositories>` trỏ tới một repository công cộng hoặc repo cá nhân (như JitPack, JBoss, hay server lạ) ngay trong `.pom` của nó:
+
+          - **Phản ví dụ cấu hình/hạ tầng hở:**
+            ```xml
+            <!-- Bên trong third-party-lib-1.2.pom -->
+            <repositories>
+              <repository>
+                <id>untrusted-third-party</id>
+                <url>https://repo.untrusted-vendor.example/maven</url>
+              </repository>
+            </repositories>
+            <!-- Và settings.xml chỉ đặt <mirrorOf>central</mirrorOf> (KHÔNG phải *) -> Maven vẫn đi thẳng tới untrusted-vendor! -->
+            ```
+          - **Hệ quả:** Máy developer có Internet vẫn tải được artifact chưa kiểm duyệt, tạo rủi ro tấn công chuỗi cung ứng (dependency confusion / malicious artifact) và lệch chính sách bảo mật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Kết hợp hai lớp phòng thủ: (1) `<mirrorOf>*</mirrorOf>` trong `ci/settings.xml` để ép **100%** mọi repository (kể cả repo ẩn trong POM bắc cầu) đi qua Nexus/Artifactory nội bộ đã kiểm duyệt, và (2) quy tắc **`bannedRepositories`** trong `maven-enforcer-plugin` của `pom.xml` gốc chặn mọi POM có khai báo repository ngoài danh sách cho phép:
+
+          ```xml
+          <!-- ci/settings.xml -->
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+            <mirrors>
+              <mirror>
+                <id>corp-approved-gateway</id>
+                <name>Approved Corporate Maven Mirror</name>
+                <url>https://nexus.internal/repository/maven-public/</url>
+                <!-- Dấu * bắt buộc mọi repo ID (kể cả từ POM bên thứ 3) phải đi qua Nexus nội bộ -->
+                <mirrorOf>*</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          ```
+
+          ```xml
+          <!-- pom.xml (Parent POM bật bannedRepositories) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.security</groupId>
+            <artifactId>secure-parent</artifactId>
+            <version>1.0.0</version>
+            <packaging>pom</packaging>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-enforcer-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <executions>
+                    <execution>
+                      <id>block-unapproved-repositories</id>
+                      <phase>validate</phase>
+                      <goals>
+                        <goal>enforce</goal>
+                      </goals>
+                      <configuration>
+                        <rules>
+                          <bannedRepositories>
+                            <allowedRepositories>
+                              <allowedRepository>central</allowedRepository>
+                              <allowedRepository>corp-approved-gateway</allowedRepository>
+                            </allowedRepositories>
+                            <allowedPluginRepositories>
+                              <allowedPluginRepository>central</allowedPluginRepository>
+                              <allowedPluginRepository>corp-approved-gateway</allowedPluginRepository>
+                            </allowedPluginRepositories>
+                            <message>External third-party repositories are prohibited; route all dependencies through internal Nexus.</message>
+                          </bannedRepositories>
+                        </rules>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng nguồn phân giải thực tế và Enforcer:**
+            ```bash
+            mvn -B -s ci/settings.xml help:effective-settings
+            mvn -B -s ci/settings.xml dependency:list-repositories
+            mvn -B -s ci/settings.xml validate
+            ```
+            *(Kiểm tra `dependency:list-repositories` chỉ hiện duy nhất mirror `corp-approved-gateway`.)*
+          - **Case biên tự thực hành:**
+            1. Tạm xóa `<mirrorOf>*</mirrorOf>` và chạy `mvn dependency:list-repositories` trên một dự án có thư viện từ JitPack hoặc repo đối tác để quan sát danh sách `<repositories>` ẩn tự động bị Maven hợp nhất vào build.
+            2. Ở tầng hạ tầng, khóa firewall egress của runner CI chỉ cho phép HTTPS đi tới đúng host `nexus.internal`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dự án Java thường build offline trên laptop sau khi tải dependency, nhưng bản phát hành mới dùng plugin chưa có trong local repository nên lệnh offline không hoạt động; nhóm cần phân biệt dependency ứng dụng với các artifact cần cho plugin build."
+        resolve: "Trước khi chuyển sang chế độ offline (`mvn -o`), phải bảo đảm tải trước đầy đủ **cả dependency ứng dụng lẫn toàn bộ plugin và plugin dependencies** cho đúng tập goal/profile sẽ chạy: thực hiện chạy một lượt online trọn vẹn chu trình cần thiết (như `mvn clean verify` trên tất cả các profile mục tiêu, kết hợp `mvn dependency:go-offline` và `mvn dependency:resolve-plugins`), vì `dependency:go-offline` đơn lẻ có thể bỏ sót một số plugin phụ trợ hoặc extension chỉ kích hoạt ở một profile/phase nhất định. Trên CI, duy trì cache `~/.m2/repository` theo hash POM kết hợp proxy repository nội bộ sẵn sàng cao thay cho build offline hoàn toàn."
+        knowledge: "Trong Maven, đồ thị **Project Dependencies** (dùng để biên dịch và chạy ứng dụng) và đồ thị **Build Plugin Artifacts** (bản thân plugin cùng các thư viện nội bộ của plugin đó) là hai tập artifact tách biệt. Chế độ offline `-o` cấm mọi kết nối mạng nên sẽ thất bại ngay khi vòng đời build chạm tới bất kỳ plugin hay goal nào chưa từng được phân giải vào `~/.m2/repository`."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nhiều developer chỉ chạy `mvn dependency:resolve` (hoặc biên dịch cơ bản) rồi chuyển sang build offline `mvn -o package` hoặc `mvn -o release:prepare`:
+
+          - **Phản ví dụ chuẩn bị thiếu khi chạy offline:**
+            ```bash
+            # Chỉ tải Project Dependencies -> THIẾU plugin mới (ví dụ cyclonedx-maven-plugin) và các dependency nội bộ của plugin!
+            mvn dependency:resolve
+            mvn -o clean verify
+            # Lỗi: Plugin ... or one of its dependencies could not be resolved: Cannot access central in offline mode
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Quy trình chuẩn bị bộ cache `~/.m2/repository` đầy đủ cho môi trường offline / air-gapped (bao gồm cả **Project Dependencies**, **Build Plugins** và **Plugin Dependencies** theo đúng các profile mục tiêu), kèm cấu hình cache CI theo hash `pom.xml`:
+
+          ```bash
+          #!/usr/bin/env bash
+          # scripts/prepare-offline-m2.sh
+          set -euo pipefail
+
+          PROFILES="${1:-release-audit}"
+
+          # 1. Tải toàn bộ project dependencies + plugins cho các lifecycle chính
+          ./mvnw -B dependency:go-offline -P"${PROFILES}"
+          ./mvnw -B dependency:resolve-plugins -P"${PROFILES}"
+
+          # 2. Chạy trọn vẹn một lượt online các phase đích (bao gồm test, verify, site nếu dùng)
+          #    để kích hoạt và cache nốt mọi plugin extension/transitive artifact theo ngữ cảnh thực tế
+          ./mvnw -B clean verify -P"${PROFILES}"
+
+          # 3. Kiểm chứng xây dựng lại hoàn toàn ở chế độ offline (-o)
+          ./mvnw -B -o clean verify -P"${PROFILES}"
+          ```
+
+          ```yaml
+          # .github/workflows/ci-with-m2-cache.yml
+          name: Cached Maven Build
+          on: [push, pull_request]
+          jobs:
+            build:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                    # Tự động cache ~/.m2/repository dựa trên hash của tất cả **/pom.xml
+                    cache: maven
+                - name: Build online with internal mirror + warm local cache
+                  run: ./mvnw -B clean verify
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng tách biệt hai tập artifact và chạy thử chế độ offline:**
+            ```bash
+            mvn -B dependency:resolve-plugins
+            mvn -B -o clean verify
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm một plugin mới vào `pom.xml` rồi chạy thẳng `mvn -o verify` trên một local repo sạch tạm thời (`-Dmaven.repo.local=/tmp/m2-empty`) để quan sát thông báo lỗi thiếu plugin artifact.
+            2. Đối với môi trường air-gapped thật (không có internet), đồng bộ toàn bộ thư mục `~/.m2/repository` đã nạp đủ qua `scripts/prepare-offline-m2.sh` hoặc dựng proxy Nexus nội bộ thay vì phụ thuộc hoàn toàn vào `-o`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một kho mã, hai module cùng khai báo artifactId tương tự và groupId khác nhau nhưng một dependency ở module reporting lại trỏ tới artifact cũ; nhóm cần phân tích cách tọa độ Maven xác định chính xác artifact được chọn."
+        resolve: "Cập nhật lại đúng `groupId` mới trong khai báo `<dependency>` của module `reporting` và kiểm tra bằng `mvn dependency:tree` để bảo đảm không còn bất kỳ nhánh bắc cầu nào kéo theo `groupId` cũ. Vì hai artifact có `groupId` khác nhau được Maven coi là hai thư viện hoàn toàn độc lập (không kích hoạt Dependency Mediation để tự thay thế nhau mà tồn tại song song gây trùng lặp class), cần thêm quy tắc **`bannedDependencies`** của `maven-enforcer-plugin` vào parent POM để cấm vĩnh viễn cặp `oldGroupId:*` trên toàn dự án đa module."
+        knowledge: "Danh tính duy nhất của một artifact Maven được định nghĩa bởi bộ tọa độ đầy đủ `groupId:artifactId[:packaging][:classifier]:version`. Cơ chế chọn phiên bản của Maven chỉ áp dụng khi hai nhánh cùng chia sẻ cả `groupId` lẫn `artifactId`; khi thay đổi `groupId` trong quá trình tái cấu trúc, phải dọn sạch mọi tham chiếu cũ và dùng `bannedDependencies` để ngăn hai bản tồn tại song song trên classpath."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi tổ chức đổi `groupId` của module dùng chung từ `com.legacy.common` sang `com.example.core` nhưng giữ `artifactId` là `reporting-model`:
+
+          - **Phản ví dụ cấu hình gây xung đột kép:**
+            ```xml
+            <!-- reporting/pom.xml (LỖI: vẫn trỏ về groupId cũ trong khi module anh em dùng groupId mới) -->
+            <dependency>
+              <groupId>com.legacy.common</groupId>
+              <artifactId>reporting-model</artifactId>
+              <version>1.0.0</version>
+            </dependency>
+            <dependency>
+              <groupId>com.example.core</groupId>
+              <artifactId>analytics-api</artifactId> <!-- kéo theo com.example.core:reporting-model:2.0.0 -->
+              <version>2.0.0</version>
+            </dependency>
+            ```
+          - **Hệ quả:** Vì `groupId` khác nhau (`com.legacy.common` != `com.example.core`), Maven xem đây là **hai thư viện hoàn toàn riêng biệt**, đưa cả hai JAR lên cùng classpath -> gây trùng lặp class (split/shadowed classes) và lỗi runtime khó lường!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Cập nhật đúng tọa độ `groupId` mới trong `reporting/pom.xml` và bổ sung quy tắc `bannedDependencies` trong `pom.xml` gốc để cấm vĩnh viễn `com.legacy.common:*` trên toàn bộ monorepo (cả trực tiếp lẫn bắc cầu):
+
+          ```xml
+          <!-- pom.xml (Parent POM cấm tọa độ legacy cũ) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.core</groupId>
+            <artifactId>platform-parent</artifactId>
+            <version>2.0.0</version>
+            <packaging>pom</packaging>
+
+            <modules>
+              <module>reporting-model</module>
+              <module>reporting</module>
+            </modules>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-enforcer-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <executions>
+                    <execution>
+                      <id>ban-legacy-group-coordinates</id>
+                      <phase>validate</phase>
+                      <goals>
+                        <goal>enforce</goal>
+                      </goals>
+                      <configuration>
+                        <rules>
+                          <bannedDependencies>
+                            <excludes>
+                              <exclude>com.legacy.common:*</exclude>
+                            </excludes>
+                            <message>Coordinate com.legacy.common:* is retired; migrate to com.example.core:*.</message>
+                          </bannedDependencies>
+                        </rules>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```xml
+          <!-- reporting/pom.xml (Đã sửa sang groupId mới đồng bộ với Reactor) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.core</groupId>
+              <artifactId>platform-parent</artifactId>
+              <version>2.0.0</version>
+            </parent>
+            <artifactId>reporting</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.example.core</groupId>
+                <artifactId>reporting-model</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+            </dependencies>
+          </project>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng tọa độ duy nhất trong cây dependency:**
+            ```bash
+            mvn -B validate
+            mvn -B dependency:tree -pl reporting -Dincludes=*:reporting-model
+            ```
+          - **Case biên tự thực hành:**
+            1. Nếu một thư viện bên thứ ba vẫn kéo bắc cầu `com.legacy.common:reporting-model`, dùng `<exclusions>` trên thư viện đó và kiểm chứng `bannedDependencies` báo PASS sau khi loại bỏ.
+            2. Tìm hiểu thêm khi phát hành artifact kèm `<classifier>` (ví dụ `linux-x86_64` hoặc `tests`): Maven cũng coi khác `classifier` là biến thể riêng trong cùng `groupId:artifactId:version`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm dùng Maven site và plugin tạo báo cáo kiểm thử, nhưng kết quả chỉ xuất hiện khi chạy lệnh riêng và không nằm trong bằng chứng release CI; người phụ trách cần đánh giá mối liên hệ giữa lifecycle mặc định, plugin báo cáo và kiểm toán phát hành."
+        resolve: "Khắc phục sự tách rời giữa quy trình phát hành và tạo báo cáo bằng cách: (1) cấu hình pipeline CI chạy nối tiếp cả hai lifecycle trong lệnh phát hành (ví dụ `mvn clean verify site`) hoặc chuyển các plugin sinh dữ liệu báo cáo thiết yếu (như `jacoco:report` gắn ở phase `verify`, Surefire/Failsafe xuất XML/HTML trong `target/surefire-reports` và `target/failsafe-reports`) vào Default Lifecycle để luôn sinh tự động trong `mvn verify`; (2) thiết lập bước `archiveArtifacts` trong CI thu thập toàn bộ báo cáo kiểm thử, coverage và audit từ `target/site` và `target/*-reports` đính kèm vào bản ghi release phục vụ kiểm toán."
+        knowledge: "Maven vận hành ba vòng đời độc lập: **Clean**, **Default**, và **Site**. Chạy `verify` hay `deploy` thuộc Default Lifecycle không tự động kích hoạt Site Lifecycle (`<reporting>` và `maven-site-plugin`), nên pipeline kiểm toán phát hành phải gọi tường minh `site` hoặc gắn trực tiếp các goal xuất báo cáo vào các phase của Default Lifecycle."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Maven có 3 vòng đời tách biệt hoàn toàn: `clean`, `default` (`validate -> ... -> verify -> deploy`) và `site` (`pre-site -> site -> post-site -> site-deploy`):
+
+          - **Phản ví dụ cấu hình/CI bị sót báo cáo kiểm toán:**
+            ```yaml
+            # LỖI: Chỉ chạy Default Lifecycle nên mọi plugin trong <reporting> (Site Lifecycle) không chạy!
+            - run: mvn -B clean verify
+            # Kết quả: target/site/ hoàn toàn không tồn tại để lưu làm bằng chứng release!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ cấu hình gồm `pom.xml` (gắn các báo cáo cốt lõi như `jacoco-maven-plugin` vào Default Lifecycle ở phase `verify`, đồng thời giữ cấu hình `<reporting>` với `maven-surefire-report-plugin` cho `site`) và GitHub Actions workflow chạy đủ `clean verify site` rồi lưu trữ toàn bộ bằng chứng kiểm toán:
+
+          ```xml
+          <!-- pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.audit</groupId>
+            <artifactId>audited-service</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-surefire-plugin</artifactId>
+                  <version>3.5.0</version>
+                </plugin>
+
+                <plugin>
+                  <groupId>org.jacoco</groupId>
+                  <artifactId>jacoco-maven-plugin</artifactId>
+                  <version>0.8.12</version>
+                  <executions>
+                    <execution>
+                      <id>prepare-agent</id>
+                      <goals><goal>prepare-agent</goal></goals>
+                    </execution>
+                    <execution>
+                      <id>report-on-verify</id>
+                      <phase>verify</phase>
+                      <goals><goal>report</goal></goals>
+                    </execution>
+                  </executions>
+                </plugin>
+
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-site-plugin</artifactId>
+                  <version>3.21.0</version>
+                </plugin>
+              </plugins>
+            </build>
+
+            <reporting>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-surefire-report-plugin</artifactId>
+                  <version>3.5.0</version>
+                </plugin>
+              </plugins>
+            </reporting>
+          </project>
+          ```
+
+          ```yaml
+          # .github/workflows/release-evidence.yml
+          name: Release Verification and Audit Evidence
+          on: [push]
+          jobs:
+            release-audit:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                    cache: maven
+                - name: Run Default Lifecycle (verify) and Site Lifecycle (site)
+                  run: mvn -B clean verify site
+                - name: Archive test, coverage, and site reports as release evidence
+                  if: always()
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: release-audit-reports
+                    path: |
+                      **/target/surefire-reports/
+                      **/target/failsafe-reports/
+                      **/target/site/
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng đầu ra của cả hai lifecycle:**
+            ```bash
+            mvn -B clean verify site
+            ls -la target/surefire-reports target/site/jacoco target/site/surefire.html
+            ```
+          - **Case biên tự thực hành:**
+            1. Kiểm tra nếu bài test fail ở `verify`: khi ghép `clean verify site`, bước `site` sẽ bị dừng theo mặc định; trong CI có thể tách `mvn -B clean verify` và `if: always()` chạy `mvn -B surefire-report:report-only site` để vẫn giữ bằng chứng test fail khi điều tra lỗi.
+            2. Đối với monorepo, dùng `mvn site:stage` để gom báo cáo các module con về một cây HTML thống nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dự án quản lý học tập có module enrollment phụ thuộc module user, còn user lại tham chiếu class của enrollment, khiến Maven reactor không xác định thứ tự build; nhóm cần xem xét chu kỳ phụ thuộc giữa module và cách cấu trúc hiện tại ảnh hưởng packaging."
+        resolve: "Phá vỡ chu trình phụ thuộc giữa `enrollment` và `user` để khôi phục cấu trúc DAG cho Maven Reactor bằng một trong ba chiến lược kiến trúc: (1) **Trích xuất module lõi chung**: chuyển các DTO, model, interface hoặc sự kiện mà cả hai module cùng tham chiếu sang một module thứ ba ở tầng dưới (ví dụ `learning-contracts` hoặc `shared-kernel`) để cả `enrollment` và `user` cùng phụ thuộc một chiều vào module này; (2) **Đảo ngược phụ thuộc (DIP)**: để `user` định nghĩa interface cổng dịch vụ (SPI/Port) còn `enrollment` phụ thuộc vào `user` và cài đặt interface đó (hoặc giao tiếp bất đồng bộ qua sự kiện miền); (3) nếu hai module thực chất thuộc cùng một Bounded Context không thể tách rời, hợp nhất thành một module duy nhất."
+        knowledge: "Maven Reactor cần sắp xếp tô-pô (Topological Sort) để xác định thứ tự biên dịch và đóng gói từng module thành JAR độc lập; điều này về mặt toán học chỉ thực hiện được khi đồ thị phụ thuộc giữa các module là **Đồ thị có hướng không chu trình (DAG)**. Phụ thuộc vòng tròn giữa hai module là lỗi ranh giới thiết kế làm đình trệ toàn bộ quá trình đóng gói."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `enrollment/pom.xml` khai báo dependency vào `user` và `user/pom.xml` cũng khai báo dependency vào `enrollment`, đồ thị module không còn là DAG (Directed Acyclic Graph):
+
+          - **Phản ví dụ lỗi Reactor ngay khi khởi chạy:**
+            ```text
+            [ERROR] The projects in the reactor contain a cyclic reference:
+                    Edge between 'Vertex{label='com.example.lms:user:1.0.0'}'
+                    and 'Vertex{label='com.example.lms:enrollment:1.0.0'}'
+                    introduces to cycle in the graph -> [Help 1]
+            ```
+          - **Hệ quả:** Maven không thể quyết định biên dịch và đóng gói JAR nào trước, làm tê liệt hoàn toàn cả quá trình build lẫn phát hành.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Giải pháp chuẩn theo kiến trúc **Dependency Inversion + Shared Contracts**: tách phần hợp đồng dùng chung (`StudentStatusLookup` / `EnrollmentSummaryDto`) xuống module nền `learning-contracts`, nhờ đó `user` và `enrollment` chỉ phụ thuộc một chiều xuống `learning-contracts` (hoặc `enrollment -> user -> learning-contracts`), khôi phục hoàn toàn đồ thị DAG cho Maven Reactor:
+
+          ```xml
+          <!-- pom.xml (Root Aggregator) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.lms</groupId>
+            <artifactId>lms-parent</artifactId>
+            <version>1.0.0</version>
+            <packaging>pom</packaging>
+
+            <modules>
+              <module>learning-contracts</module>
+              <module>user</module>
+              <module>enrollment</module>
+            </modules>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+            </properties>
+          </project>
+          ```
+
+          ```xml
+          <!-- learning-contracts/pom.xml (Không phụ thuộc user hay enrollment) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.lms</groupId>
+              <artifactId>lms-parent</artifactId>
+              <version>1.0.0</version>
+            </parent>
+            <artifactId>learning-contracts</artifactId>
+          </project>
+          ```
+
+          ```xml
+          <!-- user/pom.xml (Chỉ phụ thuộc learning-contracts, KHÔNG phụ thuộc enrollment) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.lms</groupId>
+              <artifactId>lms-parent</artifactId>
+              <version>1.0.0</version>
+            </parent>
+            <artifactId>user</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.example.lms</groupId>
+                <artifactId>learning-contracts</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+            </dependencies>
+          </project>
+          ```
+
+          ```xml
+          <!-- enrollment/pom.xml (Phụ thuộc learning-contracts và user một chiều) -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.lms</groupId>
+              <artifactId>lms-parent</artifactId>
+              <version>1.0.0</version>
+            </parent>
+            <artifactId>enrollment</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.example.lms</groupId>
+                <artifactId>learning-contracts</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>com.example.lms</groupId>
+                <artifactId>user</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+            </dependencies>
+          </project>
+          ```
+
+          ```java
+          // learning-contracts/src/main/java/com/example/lms/contracts/EnrollmentSummaryPort.java
+          package com.example.lms.contracts;
+
+          public interface EnrollmentSummaryPort {
+            int countActiveEnrollments(String userId);
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng thứ tự sắp xếp tô-pô của Maven Reactor:**
+            ```bash
+            mvn -B validate
+            mvn -B clean package
+            ```
+            *(Log `Reactor Build Order` phải sắp xếp sạch sẽ: `lms-parent` -> `learning-contracts` -> `user` -> `enrollment`.)*
+          - **Case biên tự thực hành:**
+            1. Thử chú ý lỗi chu kỳ ở cấp độ `test` scope: nếu `user` chỉ cần gọi `enrollment` trong `<scope>test</scope>` thì Maven Reactor vẫn coi đó là chu kỳ giữa hai module! Phải tách các test tích hợp liên module sang một module riêng (ví dụ `lms-integration-tests`).
+            2. Đảm bảo `enrollment` cài đặt `EnrollmentSummaryPort` và Spring/CDI inject interface đó vào `user` lúc runtime.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Sau khi một bản release gặp sự cố, đội nền tảng chỉ còn commit Git và thư mục target trên một runner, không lưu effective POM, phiên bản plugin hay checksum dependency đã tải; nhóm cần xác định thông tin cần thiết để tái hiện và xác thực đúng artifact đã phát hành."
+        resolve: "Chuẩn hóa quy trình xuất và lưu trữ **Hồ sơ xuất xứ bản build (Build Provenance & Audit Trail)** trong mọi pipeline release thay cho việc dựa vào thư mục `target/` tạm thời trên runner: (1) khóa chặt toàn bộ phiên bản plugin trong `<pluginManagement>` của parent POM, cố định phiên bản Maven bằng `mvnw` và bật Reproducible Build (`project.build.outputTimestamp`); (2) tự động sinh và lưu trữ cùng artifact các tệp kiểm toán gồm: `effective-pom.xml` (`mvn help:effective-pom`), **SBOM** chuẩn CycloneDX/SPDX (`cyclonedx-maven-plugin`) hoặc danh sách đầy đủ dependency/plugin đã phân giải kèm phiên bản thực tế (`dependency:list`), và danh sách mã băm **SHA-256 checksum** (hoặc chữ ký số GPG/SLSA attestation) của cả artifact đầu ra lẫn mọi dependency đã tải; (3) đẩy artifact và metadata kiểm toán lên kho lưu trữ bất biến (Nexus/Artifactory)."
+        knowledge: "Cùng một commit Git vẫn có thể tạo ra artifact khác biệt nếu thiếu dấu vết cấu hình môi trường build: phiên bản Maven/JDK, profile kích hoạt (`effective-pom`), phiên bản plugin chưa ghim và các dependency bắc cầu/SNAPSHOT đã phân giải. Lưu giữ Effective POM, SBOM, checksum và thiết lập Reproducible Build là nền tảng để điều tra sự cố hậu phát hành và xác thực toàn vẹn chuỗi cung ứng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chỉ lưu lại commit Git và thư mục `target/` cục bộ trên một runner là không đủ để tái hiện hoặc kiểm toán bản phát hành:
+
+          - **Phản ví dụ khoảng trống truy vết:**
+            - Không có `effective-pom.xml`: không biết thực tế profile nào đã bật, plugin nào dùng bản mới nhất từ super-POM hay property nào đã ghi đè.
+            - Không có SBOM / danh sách phiên bản đã phân giải & SHA-256: không biết khi có `SNAPSHOT` hoặc dải phiên bản (`[1.0,2.0)`), nhị phân chính xác nào đã được đóng gói vào artifact.
+            - Thư mục `target/` trên runner bị xóa sau khi hết job hoặc hết hạn lưu trữ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Bộ cấu hình `pom.xml` (khóa plugin, bật Reproducible Build, tích hợp `cyclonedx-maven-plugin` sinh SBOM chuẩn công nghiệp) kết hợp GitHub Actions release workflow tự động xuất đủ **Effective POM + SBOM + Resolved Dependencies + SHA-256 Checksums + Tool versions** làm hồ sơ xuất xứ bất biến:
+
+          ```xml
+          <!-- pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example.core</groupId>
+            <artifactId>ledger-api</artifactId>
+            <version>3.1.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+              <project.build.outputTimestamp>2026-11-29T10:00:00Z</project.build.outputTimestamp>
+            </properties>
+
+            <build>
+              <pluginManagement>
+                <plugins>
+                  <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.13.0</version>
+                  </plugin>
+                  <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
+                  </plugin>
+                  <plugin>
+                    <groupId>org.cyclonedx</groupId>
+                    <artifactId>cyclonedx-maven-plugin</artifactId>
+                    <version>2.8.2</version>
+                  </plugin>
+                </plugins>
+              </pluginManagement>
+
+              <plugins>
+                <plugin>
+                  <groupId>org.cyclonedx</groupId>
+                  <artifactId>cyclonedx-maven-plugin</artifactId>
+                  <executions>
+                    <execution>
+                      <id>generate-sbom</id>
+                      <phase>package</phase>
+                      <goals>
+                        <goal>makeAggregateBom</goal>
+                      </goals>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```yaml
+          # .github/workflows/release-provenance.yml
+          name: Release with Build Provenance
+          on:
+            push:
+              tags: ["v*"]
+          jobs:
+            release:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                    cache: maven
+                - name: Build release artifact and SBOM
+                  run: ./mvnw -B clean verify
+                - name: Export provenance bundle (Effective POM, tool versions, dependency list, SHA-256)
+                  run: |
+                    mkdir -p target/provenance
+                    ./mvnw -v > target/provenance/toolchain-version.txt
+                    ./mvnw -B help:effective-pom -Doutput=target/provenance/effective-pom.xml
+                    ./mvnw -B dependency:list -Dsort=true -DoutputFile=target/provenance/resolved-dependencies.txt
+                    cp target/bom.json target/provenance/sbom-cyclonedx.json
+                    sha256sum target/*.jar target/provenance/* > target/provenance/SHA256SUMS
+                - name: Archive immutable provenance bundle
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: release-provenance-${{ github.ref_name }}
+                    path: |
+                      target/*.jar
+                      target/provenance/
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Lệnh kiểm chứng cục bộ toàn bộ gói xuất xứ:**
+            ```bash
+            mvn -B clean verify
+            mvn -B help:effective-pom -Doutput=target/effective-pom.xml
+            sha256sum target/*.jar target/bom.json target/effective-pom.xml
+            ```
+          - **Case biên tự thực hành:**
+            1. Tải lại gói `release-provenance-*` trên một máy sạch khác, checkout đúng Git tag, dựng lại bằng đúng `mvnw` và JDK ghi trong `toolchain-version.txt`, rồi đối chiếu `sha256sum` của JAR mới với `SHA256SUMS` đã lưu.
+            2. Kết hợp `actions/attest-build-provenance` (SLSA Level 2/3) để ký mật mã vào metadata xuất xứ thay vì chỉ lưu tệp văn bản thuần.
+        readmeRelated:
+          anchorList: []

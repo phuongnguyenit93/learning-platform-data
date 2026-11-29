@@ -1,0 +1,2126 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế tài nguyên, request/response, schema và hợp đồng dữ liệu"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng mobile đặt hàng cần biết tổng tiền, trạng thái thanh toán và thời gian giao dự kiến, nhưng API Java chỉ trả toàn bộ OrderEntity gồm cả ghi chú nội bộ và cấu trúc bảng database. Nhóm cần phân tích nhu cầu thật của consumer và cách xác lập tài nguyên, response schema để tránh lộ thông tin hoặc ràng buộc khách hàng vào mô hình lưu trữ."
+        resolve: "Thiết kế response DTO hướng consumer (như OrderSummaryResponse) chỉ chứa tổng tiền, trạng thái thanh toán và thời gian giao dự kiến theo lược đồ công khai riêng biệt với OrderEntity. Áp dụng cho mọi endpoint hướng ngoài nhằm che giấu ghi chú nội bộ và cho phép đổi cấu trúc bảng database mà không ảnh hưởng mobile."
+        knowledge: "Thiết kế hợp đồng API theo nhu cầu consumer tách biệt mô hình giao tiếp (contract model) khỏi thực thể lưu trữ (persistence model), vừa bảo vệ bảo mật dữ liệu vừa giảm coupling lược đồ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi endpoint trả trực tiếp thực thể lưu trữ (`OrderEntity`) cho ứng dụng mobile dù mobile chỉ cần tổng tiền, trạng thái thanh toán và thời gian giao dự kiến, hợp đồng API bị khóa chặt vào lược đồ database.
+          - **Nguyên nhân gốc rễ:** Thiếu mô hình hợp đồng hướng consumer (**Consumer-Oriented Contract DTO**), khiến mọi cột nội bộ (`internalAuditNote`, `marginPercent`, tên cột bảng) bị đẩy thẳng ra JSON công khai.
+          - **Hệ quả thực tế:** Rò rỉ dữ liệu nhạy cảm cho client bên ngoài, đồng thời khi DBA tái cấu trúc bảng (ví dụ đổi `pay_state` thành `payment_status_code`), app mobile cũ lập tức hỏng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          public class ConsumerOrientedContractDemo {
+
+              // Entity noi bo gan voi bang DB (co du lieu nhay cam & schema de thay doi)
+              static class OrderEntity {
+                  final String dbRowUuid;
+                  final long grandTotalVnd;
+                  final String paymentStatusCode; // Da doi ten khi refactor DB!
+                  final String etaIsoDate;
+                  final String internalFraudNote; // Tuyet doi khong duoc lo ra Mobile!
+
+                  OrderEntity(String dbRowUuid, long grandTotalVnd, String paymentStatusCode, String etaIsoDate, String internalFraudNote) {
+                      this.dbRowUuid = dbRowUuid;
+                      this.grandTotalVnd = grandTotalVnd;
+                      this.paymentStatusCode = paymentStatusCode;
+                      this.etaIsoDate = etaIsoDate;
+                      this.internalFraudNote = internalFraudNote;
+                  }
+              }
+
+              // ===== BEFORE: Tra thang OrderEntity ra API -> lo du lieu noi bo & vo khi DB doi ten truong =====
+              static class BadOrderController {
+                  public String getOrderJson(OrderEntity e) {
+                      return String.format("{\"dbRowUuid\":\"%s\",\"paymentStatusCode\":\"%s\",\"internalFraudNote\":\"%s\"}",
+                              e.dbRowUuid, e.paymentStatusCode, e.internalFraudNote);
+                  }
+              }
+
+              // ===== AFTER: Contract DTO rieng theo dung nhu cau consumer Mobile =====
+              record OrderSummaryResponse(long totalAmountVnd, String paymentStatus, String estimatedDeliveryAt) {}
+
+              static class OrderContractMapper {
+                  public OrderSummaryResponse toConsumerContract(OrderEntity entity) {
+                      // Che giau internalFraudNote va on dinh ten truong hop dong du schema DB doi ten
+                      return new OrderSummaryResponse(
+                              entity.grandTotalVnd,
+                              entity.paymentStatusCode,
+                              entity.etaIsoDate
+                      );
+                  }
+              }
+
+              static class GoodOrderController {
+                  private final OrderContractMapper mapper = new OrderContractMapper();
+                  public String getOrderJson(OrderEntity entity) {
+                      OrderSummaryResponse dto = mapper.toConsumerContract(entity);
+                      return String.format("{\"totalAmountVnd\":%d,\"paymentStatus\":\"%s\",\"estimatedDeliveryAt\":\"%s\"}",
+                              dto.totalAmountVnd(), dto.paymentStatus(), dto.estimatedDeliveryAt());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  OrderEntity entity = new OrderEntity("ROW-99", 450_000L, "PAID", "2026-12-02T14:00:00+07:00", "RISK_SCORE=87_DO_NOT_EXPOSE");
+
+                  String badJson = new BadOrderController().getOrderJson(entity);
+                  if (!badJson.contains("RISK_SCORE")) {
+                      throw new AssertionError("Ky vong Before lo du lieu noi bo!");
+                  }
+
+                  String goodJson = new GoodOrderController().getOrderJson(entity);
+                  if (goodJson.contains("internalFraudNote") || goodJson.contains("RISK_SCORE") || goodJson.contains("dbRowUuid")) {
+                      throw new AssertionError("Hop dong After van de lo truong noi bo: " + goodJson);
+                  }
+                  if (!goodJson.contains("\"totalAmountVnd\":450000") || !goodJson.contains("\"paymentStatus\":\"PAID\"")) {
+                      throw new AssertionError("Thieu truong nhu cau consumer trong JSON: " + goodJson);
+                  }
+                  System.out.println("PASS ConsumerOrientedContractDemo: Good JSON=" + goodJson);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ConsumerOrientedContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ConsumerOrientedContractDemo.java && java ConsumerOrientedContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử tách `grandTotalVnd` trong `OrderEntity` thành `subtotalVnd + shippingFeeVnd` khi DB thay đổi lược đồ và cập nhật duy nhất `OrderContractMapper`, kiểm chứng `GoodOrderController` vẫn xuất đúng JSON cũ cho Mobile.
+            2. Mô tả `OrderSummaryResponse` thành component schema OpenAPI với `additionalProperties: false` ở test hợp đồng để phát hiện mọi trường thừa vô tình bị đẩy ra ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống quản lý khách hàng tạo hồ sơ bằng POST nhưng endpoint luôn trả 200 cùng một chuỗi thông báo thay vì định danh tài nguyên và đường dẫn truy xuất; consumer phải tìm hồ sơ vừa tạo theo email có thể trùng. Đội phát triển cần đánh giá hợp đồng request, status, header và dữ liệu trả về cho thao tác tạo tài nguyên."
+        resolve: "Cập nhật hợp đồng POST tạo tài nguyên trả HTTP 201 Created kèm header Location trỏ tới URI tài nguyên mới và body chứa định danh duy nhất (customerId) cùng trạng thái khởi tạo. Áp dụng cho mọi thao tác tạo tài nguyên đồng bộ để consumer tham chiếu trực tiếp mà không phải dò lại theo thuộc tính không duy nhất."
+        knowledge: "Ngữ nghĩa chuẩn REST cho thao tác tạo mới yêu cầu status 201, Location header và biểu diễn định danh tường minh, giúp hợp đồng rõ ràng và loại bỏ truy vấn đoán mò phía sau."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi endpoint `POST /customers` chỉ trả `HTTP 200 OK` kèm chuỗi thông báo chung chung `"Created successfully"` mà không có định danh tài nguyên và header `Location`, hợp đồng tạo mới đã vi phạm ngữ nghĩa REST chuẩn.
+          - **Nguyên nhân gốc rễ:** Provider không cấp lại URI hoặc ID tài nguyên vừa tạo trong phản hồi tạo mới, đẩy consumer vào việc phải truy vấn ngược lại theo `email` (một thuộc tính có thể không duy nhất hoặc thay đổi).
+          - **Hệ quả thực tế:** Khi hai khách hàng dùng chung email liên hệ hoặc có độ trễ đọc-ghi, consumer truy vấn nhầm hồ sơ của người khác.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class RestCreateContractDemo {
+
+              record HttpResponse<T>(int status, Map<String, String> headers, T body) {}
+              record Customer(String id, String email, String fullName, String status) {}
+              record CreatedCustomerResponse(String customerId, String status) {}
+
+              static class CustomerStore {
+                  final Map<String, Customer> byId = new LinkedHashMap<>();
+                  int seq = 0;
+
+                  Customer insert(String email, String name) {
+                      String id = "CUST-" + (++seq);
+                      Customer c = new Customer(id, email, name, "ACTIVE");
+                      byId.put(id, c);
+                      return c;
+                  }
+
+                  // Gia lap email co the trung trong he thong legacy -> tra ve danh sach khop mo ho!
+                  List<Customer> findByEmail(String email) {
+                      return byId.values().stream().filter(c -> c.email().equals(email)).toList();
+                  }
+              }
+
+              // ===== BEFORE: POST tra 200 + text chung chung -> consumer phai do theo email de bi nham =====
+              static class BadCustomerController {
+                  private final CustomerStore store;
+                  BadCustomerController(CustomerStore store) { this.store = store; }
+
+                  public HttpResponse<String> postCustomer(String email, String name) {
+                      store.insert(email, name);
+                      return new HttpResponse<>(200, Map.of(), "Customer created successfully");
+                  }
+              }
+
+              // ===== AFTER: POST tra 201 Created + Location header + body chua customerId duy nhat =====
+              static class GoodCustomerController {
+                  private final CustomerStore store;
+                  GoodCustomerController(CustomerStore store) { this.store = store; }
+
+                  public HttpResponse<CreatedCustomerResponse> postCustomer(String email, String name) {
+                      Customer created = store.insert(email, name);
+                      Map<String, String> headers = Map.of("Location", "/api/v1/customers/" + created.id());
+                      CreatedCustomerResponse body = new CreatedCustomerResponse(created.id(), created.status());
+                      return new HttpResponse<>(201, headers, body);
+                  }
+
+                  public Customer getByUri(String locationHeader) {
+                      String id = locationHeader.substring(locationHeader.lastIndexOf('/') + 1);
+                      return store.byId.get(id);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CustomerStore store = new CustomerStore();
+                  // Da co san 1 ho so dung email shared@corp.com
+                  store.insert("shared@corp.com", "Khach Cu");
+
+                  // Before: Tao khach moi trung email -> 200 OK khong ID, consumer tim theo email ra 2 ban ghi mo ho!
+                  HttpResponse<String> badRes = new BadCustomerController(store).postCustomer("shared@corp.com", "Khach Moi");
+                  if (badRes.status() != 200 || store.findByEmail("shared@corp.com").size() != 2) {
+                      throw new AssertionError("Ky vong Before khong co ID va tim theo email bi mo ho!");
+                  }
+
+                  // After: Tra 201 + Location + customerId -> lay chinh xac "Khach Moi 2" khong can do email
+                  GoodCustomerController goodCtrl = new GoodCustomerController(store);
+                  HttpResponse<CreatedCustomerResponse> goodRes = goodCtrl.postCustomer("shared@corp.com", "Khach Moi 2");
+
+                  if (goodRes.status() != 201 || !goodRes.headers().containsKey("Location")) {
+                      throw new AssertionError("Thieu 201 Created hoac Location header: " + goodRes);
+                  }
+                  Customer resolved = goodCtrl.getByUri(goodRes.headers().get("Location"));
+                  if (!"Khach Moi 2".equals(resolved.fullName()) || !resolved.id().equals(goodRes.body().customerId())) {
+                      throw new AssertionError("Location/ID khong tro dung tai nguyen moi tao!");
+                  }
+                  System.out.println("PASS RestCreateContractDemo: status=" + goodRes.status()
+                          + ", Location=" + goodRes.headers().get("Location") + ", body=" + goodRes.body());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `RestCreateContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac RestCreateContractDemo.java && java RestCreateContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử nếu hệ thống xử lý tạo hồ sơ bất đồng bộ (mất 5 giây mới xong) — đổi status sang `202 Accepted` kèm `Location: /api/v1/customer-jobs/{jobId}` theo đúng ngữ nghĩa HTTP.
+            2. Kiểm tra lại file OpenAPI của endpoint `POST` để đảm bảo khai báo `responses.'201'.headers.Location` là bắt buộc.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một client ứng dụng bán hàng gửi PUT cập nhật địa chỉ khách hàng hai lần sau timeout, nhưng server mỗi lần lại tạo một bản ghi địa chỉ mới; phía client tin rằng hai request giống nhau phải có cùng tác dụng cuối. Người học cần xác định ngữ nghĩa thao tác cập nhật, khả năng lặp request và trách nhiệm ghi rõ trong hợp đồng API."
+        resolve: "Sửa endpoint PUT cập nhật theo định danh địa chỉ cụ thể (/customers/{id}/addresses/{addressId}) để thay thế toàn phần bản ghi hiện có một cách bất biến (idempotent), hoặc dùng POST kèm idempotency key nếu thực chất là tạo mới. Ghi rõ hành vi idempotent của PUT trong OpenAPI để client xử lý retry an toàn."
+        knowledge: "Theo đặc tả HTTP, PUT phải mang tính idempotent (gửi lại N lần cùng payload cho cùng trạng thái cuối); thiết kế sai ngữ nghĩa phương thức khiến cơ chế retry khi timeout tạo dữ liệu trùng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi client gửi lại request `PUT` sau một sự cố timeout mạng nhưng server lại tự sinh ID mới và chèn thêm bản ghi địa chỉ thứ hai, hợp đồng `PUT` đã bị triển khai như `POST` không bất biến (**non-idempotent**).
+          - **Nguyên nhân gốc rễ:** Endpoint `PUT /customers/{id}/addresses` thiếu định danh tài nguyên đích (`{addressId}`) nên mọi lần gọi đều tạo một thực thể mới thay vì thay thế toàn phần một tài nguyên xác định.
+          - **Hệ quả thực tế:** Khi gateway hoặc SDK tự động retry lúc đọc timeout, khách hàng bị lưu hàng loạt địa chỉ trùng lặp.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PutIdempotentAddressDemo {
+
+              record Address(String addressId, String customerId, String street, String city) {}
+
+              // ===== BEFORE: PUT khong co addressId, moi lan goi tao 1 ban ghi moi -> retry bi trung! =====
+              static class BadAddressEndpoint {
+                  final List<Address> table = new ArrayList<>();
+                  int seq = 0;
+
+                  public Address putAddress(String customerId, String street, String city) {
+                      // Sai ngu nghia PUT: tu sinh ID moi moi lan nhan request!
+                      Address created = new Address("ADDR-" + (++seq), customerId, street, city);
+                      table.add(created);
+                      return created;
+                  }
+              }
+
+              // ===== AFTER: PUT /customers/{customerId}/addresses/{addressId} thay the toan phan idempotent =====
+              static class GoodAddressEndpoint {
+                  final Map<String, Address> table = new LinkedHashMap<>();
+
+                  public String putAddress(String customerId, String addressId, String street, String city) {
+                      if (street == null || city == null) return "HTTP 400: PUT yeu cau du toan bo truong";
+                      String compositeKey = customerId + ":" + addressId;
+                      boolean existed = table.containsKey(compositeKey);
+                      // Ghi de toan bo tai nguyen theo dung addressId -> goi 1 hay 5 lan trang thai cuoi van nhu nhau!
+                      table.put(compositeKey, new Address(addressId, customerId, street, city));
+                      return existed ? "HTTP 200 OK" : "HTTP 201 CREATED";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Client retry PUT 2 lan do timeout -> database moc ra 2 dia chi giong het nhau!
+                  BadAddressEndpoint bad = new BadAddressEndpoint();
+                  bad.putAddress("C1", "123 Le Loi", "HCM");
+                  bad.putAddress("C1", "123 Le Loi", "HCM");
+                  if (bad.table.size() != 2) throw new AssertionError("Ky vong Before bi trung 2 ban ghi!");
+
+                  // After: Client tao client-generated UUID addressId va retry PUT 3 lan -> chi co 1 ban ghi!
+                  GoodAddressEndpoint good = new GoodAddressEndpoint();
+                  String r1 = good.putAddress("C1", "addr-home-uuid", "123 Le Loi", "HCM");
+                  String r2 = good.putAddress("C1", "addr-home-uuid", "123 Le Loi", "HCM");
+                  String r3 = good.putAddress("C1", "addr-home-uuid", "123 Le Loi", "HCM");
+
+                  if (good.table.size() != 1 || !"HTTP 201 CREATED".equals(r1) || !"HTTP 200 OK".equals(r2)) {
+                      throw new AssertionError("PUT chua dat idempotency: size=" + good.table.size() + ", r1=" + r1 + ", r2=" + r2);
+                  }
+                  System.out.println("PASS PutIdempotentAddressDemo: Before rows=" + bad.table.size()
+                          + " | After retries=" + List.of(r1, r2, r3) + ", finalRows=" + good.table.size());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `PutIdempotentAddressDemo.java`, biên dịch và chạy:
+            ```bash
+            javac PutIdempotentAddressDemo.java && java PutIdempotentAddressDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử gửi lần `PUT` thứ 4 chỉ sửa `city = "Ha Noi"` và bỏ trống `street = null`: theo ngữ nghĩa `PUT` thay thế toàn phần (full replacement), server phải từ chối `400` thay vì giữ lại `street` cũ như `PATCH`.
+            2. Nếu server bắt buộc tự sinh `addressId`, chuyển endpoint tạo mới sang `POST /customers/{id}/addresses` kèm header `Idempotency-Key`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng chỉnh sửa hồ sơ dùng PATCH chỉ gửi số điện thoại mới, nhưng server Java chuyển các trường không có trong JSON thành null rồi xóa địa chỉ và email đã lưu. Nhóm cần phân biệt trường không xuất hiện, trường null và yêu cầu xóa có chủ đích trong schema và hành vi cập nhật từng phần."
+        resolve: "Áp dụng chuẩn JSON Merge Patch (RFC 7396) hoặc JSON Patch (RFC 6902) và dùng kiểu bọc phân biệt ba trạng thái ở server (không gửi, gửi giá trị mới, gửi null để xóa có chủ đích) thay vì ánh xạ thẳng sang POJO mặc định null. Mô tả rõ quy ước xử lý null và trường vắng mặt trong schema."
+        knowledge: "Cập nhật từng phần (PATCH) đòi hỏi hợp đồng phân biệt rõ tính vắng mặt (absent) với giá trị rỗng tường minh (explicit null) để tránh mất dữ liệu ngoài ý muốn khi deserialize."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi server deserialize JSON của yêu cầu `PATCH` thành một POJO Java thông thường (nơi trường không xuất hiện trong JSON mặc định mang giá trị `null`), backend không thể phân biệt giữa *"client không gửi trường email"* với *"client chủ đích gửi `"email": null` để xóa email"*.
+          - **Nguyên nhân gốc rễ:** Thiếu kiểu biểu diễn ba trạng thái (**Absent vs Explicit Null vs Present Value**) theo đúng chuẩn JSON Merge Patch (RFC 7396).
+          - **Hệ quả thực tế:** Khi client chỉ gửi `{"phone": "0909888777"}` để đổi số điện thoại, server thấy `email == null` và `address == null` nên ghi đè xóa sạch hai thông tin cũ của khách hàng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PatchPresenceVsNullDemo {
+
+              record Profile(String phone, String email, String address) {}
+
+              // ===== BEFORE: POJO thong thuong khong phan biet absent vs null -> ghi de mat du lieu cu =====
+              static class BadPatchDto {
+                  String phone;
+                  String email;   // Mac dinh null neu JSON khong gui!
+                  String address; // Mac dinh null neu JSON khong gui!
+              }
+
+              static Profile applyBadPatch(Profile cur, BadPatchDto patch) {
+                  return new Profile(patch.phone, patch.email, patch.address);
+              }
+
+              // ===== AFTER: Tri-state PatchField<T> theo chuan JSON Merge Patch (RFC 7396) =====
+              sealed interface PatchField<T> permits PatchField.Absent, PatchField.ExplicitNull, PatchField.Present {
+                  record Absent<T>() implements PatchField<T> {}
+                  record ExplicitNull<T>() implements PatchField<T> {}
+                  record Present<T>(T value) implements PatchField<T> {}
+
+                  static <T> PatchField<T> absent() { return new Absent<>(); }
+                  static <T> PatchField<T> explicitNull() { return new ExplicitNull<>(); }
+                  static <T> PatchField<T> of(T v) { return new Present<>(v); }
+
+                  default T resolve(T existing) {
+                      if (this instanceof PatchField.Absent<T>) return existing;       // Khong gui -> giu nguyen
+                      if (this instanceof PatchField.ExplicitNull<T>) return null;     // Gui null -> xoa co chu dich
+                      return ((PatchField.Present<T>) this).value();                   // Gui gia tri -> cap nhat
+                  }
+              }
+
+              record CleanPatchRequest(PatchField<String> phone, PatchField<String> email, PatchField<String> address) {}
+
+              static CleanPatchRequest parseMergePatch(Map<String, Optional<String>> rawJsonKeys) {
+                  return new CleanPatchRequest(
+                          parseField(rawJsonKeys, "phone"),
+                          parseField(rawJsonKeys, "email"),
+                          parseField(rawJsonKeys, "address")
+                  );
+              }
+
+              private static PatchField<String> parseField(Map<String, Optional<String>> json, String key) {
+                  if (!json.containsKey(key)) return PatchField.absent();
+                  Optional<String> val = json.get(key);
+                  return (val == null || val.isEmpty()) ? PatchField.explicitNull() : PatchField.of(val.get());
+              }
+
+              static Profile applyCleanPatch(Profile cur, CleanPatchRequest patch) {
+                  return new Profile(
+                          patch.phone().resolve(cur.phone()),
+                          patch.email().resolve(cur.email()),
+                          patch.address().resolve(cur.address())
+                  );
+              }
+
+              public static void main(String[] args) {
+                  Profile existing = new Profile("0901111111", "an@example.com", "123 Nguyen Hue");
+
+                  // Before: Chi gui phone moi -> POJO bien email & address thanh null, mat sach du lieu!
+                  BadPatchDto badDto = new BadPatchDto();
+                  badDto.phone = "0909999999";
+                  Profile wiped = applyBadPatch(existing, badDto);
+                  if (wiped.email() != null || wiped.address() != null) {
+                      throw new AssertionError("Ky vong Before bi xoa mat email/address!");
+                  }
+
+                  // After Case 1: Chi gui "phone" -> email & address giu nguyen
+                  Profile updatedPhoneOnly = applyCleanPatch(existing,
+                          parseMergePatch(Map.of("phone", Optional.of("0909999999"))));
+                  if (!"0909999999".equals(updatedPhoneOnly.phone())
+                          || !"an@example.com".equals(updatedPhoneOnly.email())
+                          || !"123 Nguyen Hue".equals(updatedPhoneOnly.address())) {
+                      throw new AssertionError("Cap nhat phone bi mat truong khac: " + updatedPhoneOnly);
+                  }
+
+                  // After Case 2: Gui chu dich "address": null de xoa dia chi -> chi xoa address, giu nguyen email
+                  Map<String, Optional<String>> clearAddrJson = new HashMap<>();
+                  clearAddrJson.put("address", Optional.empty());
+                  Profile clearedAddr = applyCleanPatch(updatedPhoneOnly, parseMergePatch(clearAddrJson));
+                  if (clearedAddr.address() != null || !"an@example.com".equals(clearedAddr.email())) {
+                      throw new AssertionError("Xoa chu dich explicit null sai: " + clearedAddr);
+                  }
+                  System.out.println("PASS PatchPresenceVsNullDemo: PhoneOnly=" + updatedPhoneOnly + " | ClearAddr=" + clearedAddr);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `PatchPresenceVsNullDemo.java`, biên dịch và chạy:
+            ```bash
+            javac PatchPresenceVsNullDemo.java && java PatchPresenceVsNullDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử nếu `email` là trường bắt buộc không được phép xóa (`nullable: false` trong OpenAPI): khi nhận `PatchField.ExplicitNull`, server phải ném lỗi `422 Unprocessable Entity` thay vì gán `null`.
+            2. Trong dự án Spring/Jackson thật, sử dụng thư viện `JsonNullable<T>` (từ `jackson-databind-nullable`) để đạt đúng ngữ nghĩa 3 trạng thái trên OpenAPI generator.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API tìm kiếm hóa đơn có tham số page và size, trong khi ứng dụng di động hiểu page bắt đầu từ 1 còn backend tính từ 0; người dùng liên tục nhìn thấy trang đầu trùng nhau. Đội tích hợp cần xác định cách mô tả ranh giới, mặc định, giới hạn và thứ tự ổn định của kết quả phân trang."
+        resolve: "Chuẩn hóa rõ trong hợp đồng API điểm bắt đầu của page (thống nhất 1-based hoặc 0-based, kèm ví dụ và minimum trong schema), giá trị mặc định và max size, đồng thời luôn áp dụng thứ tự sắp xếp tất định (như createdAt DESC, id DESC) và trả metadata phân trang (page, size, totalItems). Áp dụng cho mọi endpoint danh sách."
+        knowledge: "Hợp đồng phân trang đầy đủ phải quy định rõ chỉ số gốc, giới hạn kích thước trang và tie-breaker sắp xếp ổn định để tránh lặp hoặc sót bản ghi khi lật trang."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi hợp đồng API không nêu rõ `page` bắt đầu từ `0` hay `1`, không chặn giới hạn `size` tối đa và thiếu khóa sắp xếp phụ (**tie-breaker**) tất định, tích hợp giữa Mobile và Backend chắc chắn bị lệch.
+          - **Nguyên nhân gốc rễ:** Hai phía tự suy đoán quy ước chỉ số trang (Mobile gọi `page=1` cho trang đầu, Backend coi `page=0` là trang đầu) và khi `createdAt` trùng nhau, DB trả thứ tự ngẫu nhiên khiến một bản ghi vừa xuất hiện ở trang trước lại lặp ở trang sau.
+          - **Hệ quả thực tế:** Người dùng mở app bỏ qua trang 0 thực sự hoặc thấy hóa đơn trùng nhau khi cuộn danh sách.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PaginationContractDemo {
+
+              record Invoice(long id, String createdAt, long amount) {}
+              record PageMeta(int page, int size, long totalItems, int totalPages) {}
+              record PagedInvoicesResponse(List<Invoice> items, PageMeta meta) {}
+
+              static final List<Invoice> DB = List.of(
+                      // Co tinh cho INV-1 va INV-2 cung createdAt de test tie-breaker id DESC!
+                      new Invoice(1, "2026-11-01T10:00:00Z", 100),
+                      new Invoice(2, "2026-11-01T10:00:00Z", 200),
+                      new Invoice(3, "2026-11-02T10:00:00Z", 300),
+                      new Invoice(4, "2026-11-03T10:00:00Z", 400)
+              );
+
+              // ===== BEFORE: 0-based nhung khong tai lieu & khong validate -> Mobile goi page=1 bi lech trang dau! =====
+              static class BadInvoiceEndpoint {
+                  public List<Invoice> list(int page, int size) {
+                      int offset = page * size; // Mobile gui page=1 -> nhay qua mat 2 hoa don dau!
+                      if (offset >= DB.size()) return List.of();
+                      return DB.subList(offset, Math.min(offset + size, DB.size()));
+                  }
+              }
+
+              // ===== AFTER: Chuan hoa 1-based minh bach (minimum=1), max size=50, sort (createdAt DESC, id DESC) =====
+              static class GoodInvoiceEndpoint {
+                  static final int DEFAULT_PAGE = 1;
+                  static final int DEFAULT_SIZE = 20;
+                  static final int MAX_SIZE = 50;
+
+                  public PagedInvoicesResponse list(Integer rawPage, Integer rawSize) {
+                      int page = (rawPage == null) ? DEFAULT_PAGE : rawPage;
+                      int size = (rawSize == null) ? DEFAULT_SIZE : rawSize;
+                      if (page < 1) throw new IllegalArgumentException("HTTP 400: 'page' la 1-based va phai >= 1");
+                      if (size < 1 || size > MAX_SIZE) throw new IllegalArgumentException("HTTP 400: 'size' trong [1..50]");
+
+                      List<Invoice> sorted = DB.stream()
+                              .sorted(Comparator.comparing(Invoice::createdAt).reversed()
+                                      .thenComparing(Comparator.comparingLong(Invoice::id).reversed()))
+                              .toList();
+
+                      int offset = (page - 1) * size;
+                      List<Invoice> slice = offset >= sorted.size()
+                              ? List.of()
+                              : sorted.subList(offset, Math.min(offset + size, sorted.size()));
+                      int totalPages = (int) Math.ceil((double) sorted.size() / size);
+                      return new PagedInvoicesResponse(slice, new PageMeta(page, size, sorted.size(), totalPages));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Mobile tin la 1-based nen goi page=1, size=2 -> mat luon ID 1, 2!
+                  List<Invoice> badMobileFirstPage = new BadInvoiceEndpoint().list(1, 2);
+                  if (badMobileFirstPage.get(0).id() != 3) throw new AssertionError("Ky vong Before bi nhay coc trang 0!");
+
+                  // After: Chuan hoa 1-based + sort (createdAt DESC, id DESC) -> page 1=[4, 3], page 2=[2, 1]
+                  GoodInvoiceEndpoint good = new GoodInvoiceEndpoint();
+                  PagedInvoicesResponse p1 = good.list(1, 2);
+                  PagedInvoicesResponse p2 = good.list(2, 2);
+
+                  if (p1.items().stream().map(Invoice::id).toList().equals(List.of(4L, 3L)) == false
+                          || p2.items().stream().map(Invoice::id).toList().equals(List.of(2L, 1L)) == false
+                          || p1.meta().totalItems() != 4 || p1.meta().totalPages() != 2) {
+                      throw new AssertionError("Phan trang chuan hoa sai: p1=" + p1 + ", p2=" + p2);
+                  }
+
+                  // Kiem tra chan page=0 va size qua lon
+                  boolean rejectedZero = false;
+                  try { good.list(0, 2); } catch (IllegalArgumentException e) { rejectedZero = true; }
+                  if (!rejectedZero) throw new AssertionError("Phai tu choi page=0 voi hop dong 1-based!");
+                  System.out.println("PASS PaginationContractDemo: p1Ids=" + p1.items().stream().map(Invoice::id).toList()
+                          + ", p2Ids=" + p2.items().stream().map(Invoice::id).toList());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `PaginationContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac PaginationContractDemo.java && java PaginationContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền `rawPage = null, rawSize = null` để kiểm chứng server áp dụng mặc định rõ ràng (`page=1, size=20`) và phản hồi chính xác trong `PageMeta`.
+            2. Thử bổ sung tham số `size = 10000` để thấy giới hạn `MAX_SIZE` bảo vệ database khỏi truy vấn trả hàng vạn dòng cùng lúc.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dịch vụ thống kê doanh thu sử dụng số thực double để trả về số tiền và mô tả field total kiểu number mà không xác định đơn vị, precision hay tiền tệ; hai consumer hiển thị tổng khác nhau ở giao dịch lớn. Nhóm cần xác định hợp đồng biểu diễn tiền và ràng buộc dữ liệu đủ để các bên không tự suy đoán."
+        resolve: "Biểu diễn số tiền bằng đối tượng có cấu trúc rõ ràng gồm giá trị dạng chuỗi thập phân cố định hoặc số nguyên theo đơn vị nhỏ nhất (amount/minorUnits) kèm mã tiền tệ ISO 4217 (currency) và quy tắc làm tròn/precision ghi trong schema. Tránh dùng kiểu double nhị phân cho mọi trường tài chính."
+        knowledge: "Số thực nhị phân gây sai số làm tròn khi tuần tự hóa và tính toán tiền tệ; hợp đồng tiền tệ cần tường minh hóa đơn vị, mã tiền tệ và độ chính xác thập phân."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Sử dụng kiểu `double` (số thực dấu phẩy động nhị phân IEEE 754) cho trường tiền tệ trong hợp đồng API và không kèm đơn vị/mã tiền tệ dẫn đến hai loại lỗi nghiêm trọng: sai số làm tròn nhị phân (`0.1 + 0.2 != 0.3`, hoặc mất độ chính xác với giao dịch > `2^53`) và hiểu nhầm đơn vị tiền tệ giữa các consumer (VND vs nghìn VND vs USD cents).
+          - **Nguyên nhân gốc rễ:** Kiểu `number` chung chung của JSON không giữ precision thập phân chính xác và không truyền tải mã tiền tệ ISO 4217.
+          - **Hệ quả thực tế:** Hai ứng dụng đọc cùng một response doanh thu hiển thị hai con số lệch nhau khi cộng dồn hàng nghìn hóa đơn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.*;
+
+          public class MoneyContractPrecisionDemo {
+
+              // ===== BEFORE: Dung double khong co currency & precision =====
+              record BadRevenueDto(double total) {}
+
+              static BadRevenueDto sumWithBinaryFloat(List<Double> items) {
+                  double sum = 0.0;
+                  for (double v : items) sum += v;
+                  return new BadRevenueDto(sum); // 0.1 + 0.2 = 0.30000000000000004!
+              }
+
+              // ===== AFTER: Hop dong tien te tuong minh (amount dang string thap phan + minorUnits + currency ISO 4217) =====
+              record MoneyContract(String amount, long minorUnits, String currency, int scale) {
+                  static MoneyContract ofUsd(BigDecimal exactAmount) {
+                      BigDecimal scaled = exactAmount.setScale(2, RoundingMode.HALF_UP);
+                      long cents = scaled.movePointRight(2).longValueExact();
+                      return new MoneyContract(scaled.toPlainString(), cents, "USD", 2);
+                  }
+
+                  static MoneyContract ofVnd(BigDecimal exactAmount) {
+                      BigDecimal scaled = exactAmount.setScale(0, RoundingMode.HALF_UP);
+                      return new MoneyContract(scaled.toPlainString(), scaled.longValueExact(), "VND", 0);
+                  }
+              }
+
+              static MoneyContract sumWithExactDecimal(List<String> decimalAmounts, String currency) {
+                  BigDecimal total = BigDecimal.ZERO;
+                  for (String a : decimalAmounts) {
+                      total = total.add(new BigDecimal(a));
+                  }
+                  return "USD".equals(currency) ? MoneyContract.ofUsd(total) : MoneyContract.ofVnd(total);
+              }
+
+              public static void main(String[] args) {
+                  // Before: 0.1 + 0.2 trong double bi lech nhị phan!
+                  BadRevenueDto bad = sumWithBinaryFloat(List.of(0.1, 0.2));
+                  if (bad.total() == 0.3) {
+                      throw new AssertionError("Ky vong double 0.1 + 0.2 bi sai so nhi phan!");
+                  }
+
+                  // After: BigDecimal + MoneyContract cho ket qua chinh xac tuyet doi va tuong minh don vi
+                  MoneyContract usd = sumWithExactDecimal(List.of("0.10", "0.20", "10000000.55"), "USD");
+                  if (!"10000000.85".equals(usd.amount()) || usd.minorUnits() != 1_000_000_085L || !"USD".equals(usd.currency())) {
+                      throw new AssertionError("Sai hop dong tien te USD: " + usd);
+                  }
+
+                  MoneyContract vnd = sumWithExactDecimal(List.of("150000", "25500"), "VND");
+                  if (!"175500".equals(vnd.amount()) || vnd.minorUnits() != 175_500L || vnd.scale() != 0) {
+                      throw new AssertionError("Sai hop dong tien te VND: " + vnd);
+                  }
+                  System.out.println("PASS MoneyContractPrecisionDemo: badDouble=" + bad.total() + " | exactUSD=" + usd);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `MoneyContractPrecisionDemo.java`, biên dịch và chạy:
+            ```bash
+            javac MoneyContractPrecisionDemo.java && java MoneyContractPrecisionDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử tính tổng với số tiền lớn `9007199254740993.0` (`2^53 + 1`) trong `double` vs `BigDecimal` để thấy kiểu `double` làm mất hẳn chữ số hàng đơn vị (`+1`) còn `String` + `BigDecimal` giữ nguyên chính xác.
+            2. Trong OpenAPI, khai báo `amount` là `type: string, pattern: "^-?\\d+(\\.\\d{1,4})?$"` và `currency` là `type: string, pattern: "^[A-Z]{3}$"` kèm ghi chú quy tắc `HALF_UP`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một API đặt lịch trả thời điểm hẹn dưới dạng chuỗi '01/12/2026 09:30' không có offset hoặc timezone; nhân viên ở hai quốc gia thấy giờ khác nhau và nhắc khách đến sai thời điểm. Người học cần phân tích hợp đồng biểu diễn thời gian, kiểu schema và thông tin ngữ cảnh cần được công bố."
+        resolve: "Chuyển định dạng thời gian sang chuẩn ISO 8601 có offset UTC hoặc múi giờ (format date-time trong JSON Schema, kèm Z hoặc +07:00), kèm trường timezone IANA riêng nếu nghiệp vụ đặt lịch cần hiển thị theo giờ địa phương của địa điểm hẹn. Cấm dùng chuỗi ngày tháng mơ hồ ngày/tháng không múi giờ."
+        knowledge: "Hợp đồng thời gian đa múi giờ phải phân biệt mốc thời điểm tuyệt đối (instant/offset date-time theo RFC 3339) với lịch địa phương gắn múi giờ IANA để các hệ thống không suy đoán lệch."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trả thời điểm hẹn dưới dạng chuỗi `"01/12/2026 09:30"` không có offset múi giờ là hợp đồng mơ hồ trên hai phương diện: **thứ tự ngày/tháng** (`dd/MM` ở Việt Nam vs `MM/dd` ở Mỹ thành 12 tháng 1) và **không biết thuộc múi giờ nào**.
+          - **Nguyên nhân gốc rễ:** Thiếu chuẩn ISO 8601 / RFC 3339 (`format: date-time`) và không tách rõ thời điểm vật lý tuyệt đối (`OffsetDateTime` / UTC instant) khỏi múi giờ địa phương của địa điểm hẹn (IANA TimeZone).
+          - **Hệ quả thực tế:** Hệ thống ở Tokyo hoặc New York hiển thị sai giờ hoặc sai cả tháng, khiến nhân viên nhắc nhầm giờ gặp khách.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.time.*;
+          import java.time.format.DateTimeFormatter;
+
+          public class TemporalContractDemo {
+
+              // ===== BEFORE: Chuoi ngay thang mo ho khong offset & de hieu nham dd/MM vs MM/dd =====
+              static class BadBookingResponse {
+                  final String appointmentTime = "01/12/2026 09:30";
+              }
+
+              // ===== AFTER: ISO 8601 co offset (RFC 3339 date-time) + IANA TimeZone cua dia diem hen =====
+              record AppointmentContract(
+                      String appointmentId,
+                      String scheduledAtUtc,      // Luon la Instant/UTC chuan RFC 3339 (vi du 2026-12-01T02:30:00Z)
+                      String venueLocalDateTime,  // ISO 8601 co offset tai dia diem (2026-12-01T09:30:00+07:00)
+                      String venueTimezone        // IANA ZoneId (Asia/Ho_Chi_Minh) de xu ly DST tuong lai
+              ) {}
+
+              static AppointmentContract createContract(String id, LocalDateTime venueLocal, String ianaZone) {
+                  ZoneId zone = ZoneId.of(ianaZone);
+                  ZonedDateTime zoned = ZonedDateTime.of(venueLocal, zone);
+                  return new AppointmentContract(
+                          id,
+                          DateTimeFormatter.ISO_INSTANT.format(zoned.toInstant()),
+                          DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(zoned),
+                          zone.getId()
+                  );
+              }
+
+              public static void main(String[] args) {
+                  // Dat lich luc 09:30 sang ngay 01/12/2026 tai TP.HCM (+07:00)
+                  AppointmentContract contract = createContract(
+                          "APPT-1",
+                          LocalDateTime.of(2026, 12, 1, 9, 30),
+                          "Asia/Ho_Chi_Minh"
+                  );
+
+                  // Nhan vien o Tokyo (+09:00) va London (+00:00) quy doi tu cung scheduledAtUtc -> tuyet doi khong sai!
+                  Instant utcInstant = Instant.parse(contract.scheduledAtUtc());
+                  ZonedDateTime inTokyo = utcInstant.atZone(ZoneId.of("Asia/Tokyo"));
+                  ZonedDateTime inVenue = OffsetDateTime.parse(contract.venueLocalDateTime()).toZonedDateTime();
+
+                  if (!"2026-12-01T02:30:00Z".equals(contract.scheduledAtUtc())
+                          || !"2026-12-01T09:30:00+07:00".equals(contract.venueLocalDateTime())
+                          || inTokyo.getHour() != 11
+                          || inVenue.getMonth() != Month.DECEMBER
+                          || inVenue.getDayOfMonth() != 1) {
+                      throw new AssertionError("Quy doi mui gio/thoi gian sai: " + contract);
+                  }
+                  System.out.println("PASS TemporalContractDemo: UTC=" + contract.scheduledAtUtc()
+                          + ", Venue=" + contract.venueLocalDateTime() + ", TokyoHour=" + inTokyo.getHour());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `TemporalContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac TemporalContractDemo.java && java TemporalContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đặt một lịch hẹn tương lai cách 6 tháng ở vùng có quy ước giờ mùa hè DST (ví dụ `"America/New_York"` tháng 3 và tháng 11) — đây là lý do bắt buộc gửi kèm `venueTimezone` (IANA ZoneId) chứ không chỉ lưu mỗi offset `+05:00`/`-04:00` cố định.
+            2. Trong OpenAPI schema, đánh dấu trường thời gian bằng `type: string, format: date-time` kèm example chuẩn `"2026-12-01T09:30:00+07:00"`. 
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng có hai loại thanh toán CARD và BANK_TRANSFER với dữ liệu request khác nhau, nhưng schema OpenAPI gộp tất cả field thành optional; server nhận cả trường cardNumber lẫn bankAccount rồi lựa chọn tùy thứ tự parse. Đội kỹ thuật cần xác định cách biểu diễn biến thể cấu trúc và điều kiện kiểm tra nhất quán giữa consumer và provider."
+        resolve: "Sử dụng oneOf kết hợp discriminator trên trường paymentType trong OpenAPI/JSON Schema để tách thành hai schema nhánh riêng biệt cho CARD và BANK_TRANSFER với danh sách required chặt chẽ cho từng loại. Server cấu hình kiểm tra nghiêm ngặt và từ chối payload chứa hỗn hợp trường xung đột bằng 400 hoặc 422."
+        knowledge: "Mô hình hóa biến thể đa hình (polymorphic schema) bằng oneOf và discriminator phản ánh chính xác ràng buộc loại trừ lẫn nhau, giúp sinh client chuẩn và đồng bộ validation giữa hai đầu."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Gộp toàn bộ trường của thanh toán `CARD` và `BANK_TRANSFER` vào một object với mọi field đều optional làm mất ràng buộc loại trừ lẫn nhau trong hợp đồng API.
+          - **Nguyên nhân gốc rễ:** Schema không biểu diễn được tính đa hình (**Polymorphic Contract** với `oneOf` và `discriminator`), khiến client có thể gửi cả `cardNumber` lẫn `bankAccount` hoặc bỏ trống cả hai.
+          - **Hệ quả thực tế:** Hành vi thanh toán phụ thuộc ngầm vào thứ tự câu lệnh `if (req.cardNumber != null)` trên server, gây sai lệch hoàn toàn nếu client vô tình gửi cả hai trường.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PolymorphicOneOfContractDemo {
+
+              // ===== BEFORE: Moi truong deu optional -> chap nhan payload hon hop vo ly =====
+              record BadPaymentRequest(String paymentType, String cardNumber, String cvv, String bankAccount, String bankCode) {}
+
+              static String badProcess(BadPaymentRequest req) {
+                  // Neu client gui paymentType="BANK_TRANSFER" nhung co san cardNumber -> chon nham CARD!
+                  if (req.cardNumber() != null) return "CHARGED_CARD:" + req.cardNumber();
+                  if (req.bankAccount() != null) return "TRANSFERRED_BANK:" + req.bankAccount();
+                  return "INVALID";
+              }
+
+              // ===== AFTER: Sealed Hierarchy tuong duong OpenAPI oneOf + discriminator (paymentType) =====
+              sealed interface PaymentMethodRequest permits CardPaymentRequest, BankTransferPaymentRequest {
+                  String paymentType();
+              }
+              record CardPaymentRequest(String cardNumber, String cvv) implements PaymentMethodRequest {
+                  public String paymentType() { return "CARD"; }
+              }
+              record BankTransferPaymentRequest(String bankAccount, String bankCode) implements PaymentMethodRequest {
+                  public String paymentType() { return "BANK_TRANSFER"; }
+              }
+
+              static PaymentMethodRequest parseAndValidateStrict(Map<String, String> payload) {
+                  String type = payload.get("paymentType");
+                  if ("CARD".equals(type)) {
+                      if (payload.containsKey("bankAccount") || payload.containsKey("bankCode")) {
+                          throw new IllegalArgumentException("HTTP 422: CARD khong duoc phep gui kem truong bankAccount/bankCode");
+                      }
+                      String card = payload.get("cardNumber");
+                      String cvv = payload.get("cvv");
+                      if (isBlank(card) || isBlank(cvv)) {
+                          throw new IllegalArgumentException("HTTP 400: CARD bat buoc co cardNumber va cvv");
+                      }
+                      return new CardPaymentRequest(card, cvv);
+                  }
+                  if ("BANK_TRANSFER".equals(type)) {
+                      if (payload.containsKey("cardNumber") || payload.containsKey("cvv")) {
+                          throw new IllegalArgumentException("HTTP 422: BANK_TRANSFER khong duoc gui kem cardNumber/cvv");
+                      }
+                      String acc = payload.get("bankAccount");
+                      String code = payload.get("bankCode");
+                      if (isBlank(acc) || isBlank(code)) {
+                          throw new IllegalArgumentException("HTTP 400: BANK_TRANSFER bat buoc co bankAccount va bankCode");
+                      }
+                      return new BankTransferPaymentRequest(acc, code);
+                  }
+                  throw new IllegalArgumentException("HTTP 400: paymentType khong hop le: " + type);
+              }
+
+              private static boolean isBlank(String s) { return s == null || s.isBlank(); }
+
+              public static void main(String[] args) {
+                  // Before: Gui type=BANK_TRANSFER nhung co du cardNumber -> xu ly nham thanh CARD!
+                  Map<String, String> mixedPayload = Map.of(
+                          "paymentType", "BANK_TRANSFER",
+                          "cardNumber", "4111-XXXX",
+                          "bankAccount", "00112233",
+                          "bankCode", "VCB"
+                  );
+                  String badOutcome = badProcess(new BadPaymentRequest(
+                          mixedPayload.get("paymentType"), mixedPayload.get("cardNumber"), null,
+                          mixedPayload.get("bankAccount"), mixedPayload.get("bankCode")));
+                  if (!badOutcome.startsWith("CHARGED_CARD")) throw new AssertionError("Ky vong Before chon nham CARD!");
+
+                  // After: Tu choi thang payload hon hop bang 422; nhan dung payload sach theo discriminator
+                  boolean rejectedMixed = false;
+                  try {
+                      parseAndValidateStrict(mixedPayload);
+                  } catch (IllegalArgumentException e) {
+                      rejectedMixed = e.getMessage().startsWith("HTTP 422");
+                  }
+                  if (!rejectedMixed) throw new AssertionError("Phai chan payload hon hop bang 422!");
+
+                  PaymentMethodRequest validBank = parseAndValidateStrict(Map.of(
+                          "paymentType", "BANK_TRANSFER",
+                          "bankAccount", "00112233",
+                          "bankCode", "VCB"
+                  ));
+                  if (!(validBank instanceof BankTransferPaymentRequest bank) || !"VCB".equals(bank.bankCode())) {
+                      throw new AssertionError("Parse bien the BANK_TRANSFER that bai!");
+                  }
+                  System.out.println("PASS PolymorphicOneOfContractDemo: Mixed rejected=true, Valid=" + bank);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `PolymorphicOneOfContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac PolymorphicOneOfContractDemo.java && java PolymorphicOneOfContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử gửi payload `paymentType = "CARD"` nhưng thiếu `cvv` để kiểm chứng nhánh `required` riêng của `CardPaymentRequest` trả lỗi `400`.
+            2. Trong OpenAPI 3.x, khai báo `oneOf: [{ $ref: '#/components/schemas/CardPayment' }, { $ref: '#/components/schemas/BankTransferPayment' }]` kèm `discriminator: { propertyName: paymentType, mapping: { CARD: '...', BANK_TRANSFER: '...' } }` và `additionalProperties: false` trên từng nhánh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ngữ nghĩa lỗi, bảo mật, idempotency và giới hạn lưu lượng"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java trả 500 cho cả lỗi nhập sai mã bưu chính, lỗi tài khoản không có quyền và lỗi hệ thống; consumer không biết trường hợp nào cần sửa form, đăng nhập lại hay thử sau. Người học cần xây dựng tiêu chí phân loại lỗi, status và cấu trúc response có thể được xử lý nhất quán bởi nhiều client."
+        resolve: "Ánh xạ lỗi theo đúng nhóm HTTP status: 400 hoặc 422 cho dữ liệu đầu vào sai (kèm danh sách field errors), 401 khi chưa xác thực, 403 khi thiếu quyền và 500 hoặc 503 cho lỗi hệ thống nội bộ; dùng cấu trúc lỗi thống nhất như RFC 9457 Problem Details (type, title, status, detail, errorCode). Áp dụng trên toàn bộ API để client phân biệt nhánh sửa form, đăng nhập lại hoặc retry."
+        knowledge: "Ngữ nghĩa HTTP status kết hợp cấu trúc lỗi chuẩn hóa (Problem Details) cho phép consumer tự động hóa chiến lược xử lý lỗi mà không phụ thuộc thông báo văn bản tự do."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trả cùng mã `HTTP 500` và chuỗi văn bản tự do cho lỗi nhập sai mã bưu chính, lỗi thiếu quyền và lỗi sập hệ thống làm mất hoàn toàn ngữ nghĩa máy đọc được của HTTP.
+          - **Nguyên nhân gốc rễ:** Thiếu bảng ánh xạ chuẩn từ loại lỗi sang HTTP status code và thiếu cấu trúc JSON thống nhất như **RFC 9457 Problem Details**.
+          - **Hệ quả thực tế:** Client không thể tự động hóa phản ứng — không biết trường hợp nào cần tô đỏ ô nhập liệu (`400`/`422`), trường hợp nào cần chuyển tới màn hình đăng nhập (`401`), từ chối quyền (`403`) hay retry có backoff (`503`).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ProblemDetailsErrorContractDemo {
+
+              // ===== BEFORE: Moi loi deu ra 500 + chuoi tu do =====
+              static class BadErrorApi {
+                  public int handle(String postalCode, boolean auth, boolean authorized, boolean dbDown) {
+                      if (dbDown || !auth || !authorized || !postalCode.matches("\\d{5}")) {
+                          return 500; // Client khong phan biet duoc sua form, re-login hay retry!
+                      }
+                      return 200;
+                  }
+              }
+
+              // ===== AFTER: RFC 9457 Problem Details + HTTP Status chuan hoa =====
+              record FieldError(String field, String code, String message) {}
+              record ProblemDetail(
+                      String type,
+                      String title,
+                      int status,
+                      String detail,
+                      String errorCode,
+                      List<FieldError> errors
+              ) {}
+
+              static ProblemDetail handleWithProblemDetails(String postalCode, boolean authenticated, boolean hasPermission, boolean downstreamDown) {
+                  if (!authenticated) {
+                      return new ProblemDetail("https://api.example.com/errors/unauthorized", "Unauthorized",
+                              401, "Token het han hoac thieu xac thuc", "AUTH_REQUIRED", List.of());
+                  }
+                  if (!hasPermission) {
+                      return new ProblemDetail("https://api.example.com/errors/forbidden", "Forbidden",
+                              403, "Tai khoan khong co quyen thuc hien thao tac", "ACCESS_DENIED", List.of());
+                  }
+                  if (postalCode == null || !postalCode.matches("\\d{5}")) {
+                      return new ProblemDetail("https://api.example.com/errors/validation", "Unprocessable Content",
+                              422, "Du lieu dau vao khong hop le", "VALIDATION_FAILED",
+                              List.of(new FieldError("postalCode", "INVALID_POSTAL_FORMAT", "Phai gom dung 5 chu so")));
+                  }
+                  if (downstreamDown) {
+                      return new ProblemDetail("https://api.example.com/errors/unavailable", "Service Unavailable",
+                              503, "Dich vu dang qua tai, vui long thu lai sau", "UPSTREAM_UNAVAILABLE", List.of());
+                  }
+                  return new ProblemDetail("about:blank", "OK", 200, "Success", "OK", List.of());
+              }
+
+              // Client tu dong hoa chien luoc xu ly dua tren HTTP status & errorCode!
+              static String clientRecoveryStrategy(ProblemDetail res) {
+                  return switch (res.status()) {
+                      case 400, 422 -> "HIGHLIGHT_FORM:" + res.errors().get(0).field();
+                      case 401 -> "REDIRECT_LOGIN";
+                      case 403 -> "SHOW_NO_PERMISSION_BANNER";
+                      case 500, 503 -> "RETRY_WITH_BACKOFF";
+                      default -> "PROCEED";
+                  };
+              }
+
+              public static void main(String[] args) {
+                  ProblemDetail validationErr = handleWithProblemDetails("ABC", true, true, false);
+                  ProblemDetail authErr = handleWithProblemDetails("70000", false, true, false);
+                  ProblemDetail permErr = handleWithProblemDetails("70000", true, false, false);
+                  ProblemDetail sysErr = handleWithProblemDetails("70000", true, true, true);
+
+                  if (!"HIGHLIGHT_FORM:postalCode".equals(clientRecoveryStrategy(validationErr))
+                          || !"REDIRECT_LOGIN".equals(clientRecoveryStrategy(authErr))
+                          || !"SHOW_NO_PERMISSION_BANNER".equals(clientRecoveryStrategy(permErr))
+                          || !"RETRY_WITH_BACKOFF".equals(clientRecoveryStrategy(sysErr))) {
+                      throw new AssertionError("Client khong phan loai duoc chien luoc loi!");
+                  }
+                  System.out.println("PASS ProblemDetailsErrorContractDemo: 422->" + validationErr.errorCode()
+                          + ", 401->" + authErr.errorCode() + ", 503->" + sysErr.errorCode());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ProblemDetailsErrorContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ProblemDetailsErrorContractDemo.java && java ProblemDetailsErrorContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm nhiều lỗi trường cùng lúc (ví dụ sai cả `postalCode` lẫn `phoneNumber`) để xác nhận mảng `errors` trả về toàn bộ danh sách lỗi trong 1 round-trip thay vì báo từng trường một.
+            2. Trong OpenAPI, định nghĩa component `ProblemDetail` với `content-type: application/problem+json` dùng chung cho mọi response `4xx`/`5xx`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API quản lý đơn hàng đã công bố mã lỗi ORDER_NOT_FOUND, nhưng bản phát hành mới đổi thành NOT_EXIST và chuyển trường message thành detail mà không báo trước; ứng dụng đối tác hiển thị màn hình trống khi gặp lỗi. Nhóm cần đánh giá mức cam kết ổn định của error schema và cách nhận diện thay đổi phá vỡ tích hợp."
+        resolve: "Coi mã lỗi máy đọc (errorCode), tên trường trong error schema và ý nghĩa HTTP status là một phần hợp đồng công khai bất biến; khôi phục hoặc giữ tương thích song song trường cũ và mã lỗi cũ, chỉ thay đổi qua chu kỳ deprecation có thông báo trước. Đưa error schema vào kiểm thử hợp đồng tự động."
+        knowledge: "Error contract là một nửa của hợp đồng API; thay đổi cấu trúc hoặc mã lỗi mà không có phiên bản mới là breaking change trực tiếp phá vỡ luồng phục hồi của consumer."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Thay đổi mã lỗi máy đọc `ORDER_NOT_FOUND` thành `NOT_EXIST` và đổi tên trường `message` thành `detail` mà không có giai đoạn chuyển tiếp là một **Breaking Change** trực tiếp phá vỡ hợp đồng lỗi.
+          - **Nguyên nhân gốc rễ:** Đội backend chỉ kiểm tra tương thích trên phản hồi thành công (`2xx`) và coi cấu trúc lỗi (`4xx`/`5xx`) là văn bản phụ không thuộc cam kết API.
+          - **Hệ quả thực tế:** Code phân nhánh của đối tác bắt theo `err.errorCode === "ORDER_NOT_FOUND"` và hiển thị `err.message` bị mất khớp hoàn toàn, dẫn tới treo hoặc trắng màn hình.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ErrorContractStabilityDemo {
+
+              // ===== BEFORE: Breaking change - doi errorCode & xoa truong message dot ngot =====
+              record BreakingErrorV2(String errorCode, String detail) {}
+
+              static String partnerUiReadLegacyError(Map<String, String> errorJson) {
+                  String code = errorJson.get("errorCode");
+                  String msg = errorJson.get("message"); // Partner chi doc 'message' va 'ORDER_NOT_FOUND'!
+                  if ("ORDER_NOT_FOUND".equals(code) && msg != null) {
+                      return "Hien thi thong bao: " + msg;
+                  }
+                  return "BLANK_SCREEN_ERROR";
+              }
+
+              // ===== AFTER: Giu tuong thich song song (Expand-and-Contract) & Contract Test cho Error Schema =====
+              record CompatibleErrorPayload(
+                      String errorCode,  // Giu nguyen ORDER_NOT_FOUND (bat bien!)
+                      String message,    // Giu truong cu (deprecated) cho den khi het han
+                      String detail      // Bo sung truong chuan Problem Details song song
+              ) {
+                  Map<String, String> toJsonMap() {
+                      return Map.of("errorCode", errorCode, "message", message, "detail", detail);
+                  }
+              }
+
+              static void assertErrorContractNotBroken(Map<String, String> payload, String expectedStableCode) {
+                  if (!expectedStableCode.equals(payload.get("errorCode"))) {
+                      throw new AssertionError("BREAKING CHANGE: Bi doi ma loi bat bien! Thuc te=" + payload.get("errorCode"));
+                  }
+                  if (!payload.containsKey("message") || payload.get("message").isBlank()) {
+                      throw new AssertionError("BREAKING CHANGE: Bi xoa truong 'message' dang trong chu ky deprecation!");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Doi sang NOT_EXIST + xoa 'message' -> partner ra BLANK_SCREEN_ERROR!
+                  Map<String, String> brokenPayload = Map.of("errorCode", "NOT_EXIST", "detail", "Khong tim thay don");
+                  if (!"BLANK_SCREEN_ERROR".equals(partnerUiReadLegacyError(brokenPayload))) {
+                      throw new AssertionError("Ky vong Before lam partner trang man hinh!");
+                  }
+
+                  // After: Expand-and-Contract giu on dinh errorCode + message, them detail song song
+                  Map<String, String> safePayload = new CompatibleErrorPayload(
+                          "ORDER_NOT_FOUND",
+                          "Khong tim thay don hang yeu cau",
+                          "Khong tim thay don hang yeu cau"
+                  ).toJsonMap();
+
+                  assertErrorContractNotBroken(safePayload, "ORDER_NOT_FOUND");
+                  String uiText = partnerUiReadLegacyError(safePayload);
+                  if (!uiText.startsWith("Hien thi thong bao:")) {
+                      throw new AssertionError("Partner van bi loi du da giu tuong thich: " + uiText);
+                  }
+                  System.out.println("PASS ErrorContractStabilityDemo: Partner UI=" + uiText);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ErrorContractStabilityDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ErrorContractStabilityDemo.java && java ErrorContractStabilityDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử chạy hàm `assertErrorContractNotBroken(brokenPayload, "ORDER_NOT_FOUND")` để thấy contract test trong CI chặn ngay bản phát hành làm vỡ error code trước khi lên production.
+            2. Chỉ xóa trường `message` ở phiên bản major mới (v2) sau khi telemetry xác nhận `0` client còn đọc nó và hết thời gian ân hạn deprecation đã thông báo.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API quản trị trả danh sách hóa đơn theo tenantId trong URL; token của người dùng thuộc tenant A vẫn có thể yêu cầu tenant B và backend chỉ kiểm tra đăng nhập, không kiểm tra quyền trên tài nguyên. Nhóm cần xem xét hợp đồng xác thực, phân quyền theo phạm vi và điều gì không thể chỉ giải quyết bằng mô tả schema."
+        resolve: "Bổ sung kiểm tra phân quyền ở mức tài nguyên (tenant ownership/authorization) ở tầng ứng dụng để đối chiếu tenantId từ đường dẫn với tập tenant được cấp trong token đã xác thực, trả 403 Forbidden hoặc 404 khi không hợp lệ; ghi rõ phạm vi quyền yêu cầu trong hợp đồng OpenAPI nhưng không tin cậy mô tả schema để thực thi bảo mật."
+        knowledge: "Đặc tả hợp đồng chỉ khai báo cơ chế xác thực và phạm vi (scopes/roles); việc ngăn Broken Object Level Authorization (BOLA) bắt buộc phải thực thi bằng kiểm tra quyền tại runtime trên máy chủ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi endpoint `/tenants/{tenantId}/invoices` chỉ kiểm tra người dùng đã đăng nhập (`401`) mà không đối chiếu `tenantId` trong URL với tập `allowedTenants` trong token đã xác thực, hệ thống mắc lỗ hổng **Broken Object Level Authorization (BOLA / IDOR)**.
+          - **Nguyên nhân gốc rễ:** Tin tưởng tham số `tenantId` do client gửi trong path URL hoặc cho rằng việc mô tả scope trong tài liệu OpenAPI là đủ, thiếu chốt kiểm tra quyền sở hữu tài nguyên tại runtime ở tầng ứng dụng.
+          - **Hệ quả thực tế:** Người dùng hợp lệ của `TENANT-A` chỉ cần đổi path thành `/tenants/TENANT-B/invoices` là đọc toàn bộ hóa đơn bí mật của đối thủ.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class TenantBolaAuthorizationContractDemo {
+
+              record VerifiedToken(String userId, Set<String> allowedTenants) {}
+              record HttpResponse(int status, String body) {}
+
+              static final Map<String, List<String>> INVOICE_DB = Map.of(
+                      "TENANT-A", List.of("INV-A1"),
+                      "TENANT-B", List.of("INV-B1-CONFIDENTIAL")
+              );
+
+              // ===== BEFORE: Chi kiem tra token != null (Authentication), quen check tenant ownership =====
+              static class VulnerableInvoiceEndpoint {
+                  public HttpResponse getInvoices(VerifiedToken token, String requestedTenantId) {
+                      if (token == null) return new HttpResponse(401, "Unauthorized");
+                      return new HttpResponse(200, String.join(",", INVOICE_DB.getOrDefault(requestedTenantId, List.of())));
+                  }
+              }
+
+              // ===== AFTER: Thuc thi Authorization theo tenantId tai runtime + tra 403/404 =====
+              static class ProtectedInvoiceEndpoint {
+                  public HttpResponse getInvoices(VerifiedToken token, String requestedTenantId) {
+                      if (token == null) {
+                          return new HttpResponse(401, "{\"errorCode\":\"UNAUTHORIZED\"}");
+                      }
+                      if (!token.allowedTenants().contains(requestedTenantId)) {
+                          return new HttpResponse(403, "{\"errorCode\":\"TENANT_ACCESS_FORBIDDEN\"}");
+                      }
+                      return new HttpResponse(200, String.join(",", INVOICE_DB.getOrDefault(requestedTenantId, List.of())));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  VerifiedToken userOfTenantA = new VerifiedToken("user-a1", Set.of("TENANT-A"));
+
+                  // Before: User thuoc TENANT-A doc trom duoc INV-B1-CONFIDENTIAL cua TENANT-B!
+                  HttpResponse leaked = new VulnerableInvoiceEndpoint().getInvoices(userOfTenantA, "TENANT-B");
+                  if (leaked.status() != 200 || !leaked.body().contains("CONFIDENTIAL")) {
+                      throw new AssertionError("Ky vong Before bi lo du lieu TENANT-B!");
+                  }
+
+                  // After: Chan truy cap cheo tenant bang 403; chi cho phep doc dung TENANT-A
+                  ProtectedInvoiceEndpoint safe = new ProtectedInvoiceEndpoint();
+                  HttpResponse blocked = safe.getInvoices(userOfTenantA, "TENANT-B");
+                  HttpResponse allowed = safe.getInvoices(userOfTenantA, "TENANT-A");
+
+                  if (blocked.status() != 403 || allowed.status() != 200 || !allowed.body().equals("INV-A1")) {
+                      throw new AssertionError("Kiem soat BOLA that bai: blocked=" + blocked + ", allowed=" + allowed);
+                  }
+                  System.out.println("PASS TenantBolaAuthorizationContractDemo: Cross-tenant=" + blocked.status()
+                          + ", Own-tenant=" + allowed.body());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `TenantBolaAuthorizationContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac TenantBolaAuthorizationContractDemo.java && java TenantBolaAuthorizationContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử chính sách bảo mật cao hơn không để lộ tên tenant có tồn tại hay không: trả `404 Not Found` cho tenant không thuộc quyền sở hữu tương tự tenant không tồn tại.
+            2. Tốt hơn nữa cho endpoint mặc định: thiết kế hợp đồng suy ra `tenantId` trực tiếp từ JWT claim của caller thay vì nhận `tenantId` do client tự điền trên URL.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống định danh dùng bearer token nhưng một API đối tác yêu cầu apiKey trong header; tài liệu hợp đồng chỉ mô tả 'cần đăng nhập', khiến các công cụ sinh client tự gửi token sai vị trí. Người học cần xác định cách mô tả security scheme, phạm vi quyền và tình huống lỗi xác thực một cách tường minh."
+        resolve: "Khai báo tường minh từng securitySchemes trong OpenAPI (phân biệt rõ type http scheme bearer và type apiKey in header với tên header cụ thể), gắn security requirement riêng cho từng operation cùng mô tả các mã lỗi 401/403 và header WWW-Authenticate. Áp dụng để các công cụ sinh SDK tự động đặt thông tin xác thực đúng vị trí."
+        knowledge: "Security scheme trong hợp đồng máy đọc được (như OpenAPI) là đặc tả kỹ thuật bắt buộc cho công cụ sinh mã và tích hợp đối tác, không thể thay thế bằng mô tả văn xuôi mơ hồ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi đặc tả hợp đồng chỉ viết mơ hồ *"endpoint cần đăng nhập"* mà không khai báo rõ cơ chế `securitySchemes`, công cụ sinh SDK và đối tác sẽ gửi thông tin xác thực sai định dạng hoặc sai header.
+          - **Nguyên nhân gốc rễ:** Một API yêu cầu `Authorization: Bearer <jwt>` (`type: http, scheme: bearer`), còn API đối tác khác yêu cầu `X-Partner-Api-Key: <secret>` (`type: apiKey, in: header`), nhưng đặc tả máy đọc được không phân biệt hai scheme này theo từng operation.
+          - **Hệ quả thực tế:** SDK sinh tự động gửi nhầm Bearer token vào hệ thống đối tác hoặc ngược lại, nhận hàng loạt lỗi `401` mà không biết thiếu header nào.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ExplicitSecuritySchemeDemo {
+
+              // ===== Mô hình máy đọc được của OpenAPI components.securitySchemes =====
+              sealed interface SecurityScheme permits BearerHttpScheme, ApiKeyHeaderScheme {}
+              record BearerHttpScheme(String bearerFormat) implements SecurityScheme {}
+              record ApiKeyHeaderScheme(String headerName) implements SecurityScheme {}
+
+              record OperationContract(String path, SecurityScheme requiredScheme, List<String> requiredScopes) {}
+              record HttpRequest(String path, Map<String, String> headers) {}
+              record HttpResponse(int status, Map<String, String> headers, String body) {}
+
+              // Client SDK sinh tu OpenAPI SecurityScheme tu dong dat dung vi tri credential!
+              static HttpRequest buildAuthenticatedRequest(OperationContract contract, String credential) {
+                  Map<String, String> headers = new LinkedHashMap<>();
+                  if (contract.requiredScheme() instanceof BearerHttpScheme) {
+                      headers.put("Authorization", "Bearer " + credential);
+                  } else if (contract.requiredScheme() instanceof ApiKeyHeaderScheme apiKey) {
+                      headers.put(apiKey.headerName(), credential);
+                  }
+                  return new HttpRequest(contract.path(), headers);
+              }
+
+              static HttpResponse enforceSecurityAtServer(OperationContract contract, HttpRequest req, Set<String> callerScopes) {
+                  if (contract.requiredScheme() instanceof BearerHttpScheme) {
+                      String auth = req.headers().get("Authorization");
+                      if (auth == null || !auth.startsWith("Bearer ")) {
+                          return new HttpResponse(401, Map.of("WWW-Authenticate", "Bearer realm=\"api\""), "Missing Bearer token");
+                      }
+                  } else if (contract.requiredScheme() instanceof ApiKeyHeaderScheme apiKey) {
+                      if (!req.headers().containsKey(apiKey.headerName())) {
+                          return new HttpResponse(401, Map.of("WWW-Authenticate", "ApiKey header=\"" + apiKey.headerName() + "\""),
+                                  "Missing " + apiKey.headerName());
+                      }
+                  }
+                  if (!callerScopes.containsAll(contract.requiredScopes())) {
+                      return new HttpResponse(403, Map.of(), "Insufficient scope: requires " + contract.requiredScopes());
+                  }
+                  return new HttpResponse(200, Map.of(), "AUTHORIZED");
+              }
+
+              public static void main(String[] args) {
+                  OperationContract internalOp = new OperationContract(
+                          "/orders", new BearerHttpScheme("JWT"), List.of("orders:write"));
+                  OperationContract partnerOp = new OperationContract(
+                          "/partner/shipment", new ApiKeyHeaderScheme("X-Partner-Key"), List.of("shipment:read"));
+
+                  // 1. Before/Sai vi tri: Gui nham Bearer token cho partnerOp doi hoi X-Partner-Key -> 401 WWW-Authenticate ro rang
+                  HttpRequest wrongPlacement = new HttpRequest("/partner/shipment", Map.of("Authorization", "Bearer xyz"));
+                  HttpResponse rejected = enforceSecurityAtServer(partnerOp, wrongPlacement, Set.of("shipment:read"));
+                  if (rejected.status() != 401 || !rejected.headers().get("WWW-Authenticate").contains("X-Partner-Key")) {
+                      throw new AssertionError("Phai tra 401 kem goi y X-Partner-Key: " + rejected);
+                  }
+
+                  // 2. After: SDK doc securityScheme tuong minh -> dat dung header cho ca 2 operation
+                  HttpRequest okInternal = buildAuthenticatedRequest(internalOp, "jwt-abc");
+                  HttpRequest okPartner = buildAuthenticatedRequest(partnerOp, "secret-key-999");
+
+                  if (enforceSecurityAtServer(internalOp, okInternal, Set.of("orders:write")).status() != 200
+                          || enforceSecurityAtServer(partnerOp, okPartner, Set.of("shipment:read")).status() != 200) {
+                      throw new AssertionError("SDK dat credential theo OpenAPI securityScheme that bai!");
+                  }
+                  System.out.println("PASS ExplicitSecuritySchemeDemo: PartnerHeaders=" + okPartner.headers().keySet()
+                          + ", WrongHint=" + rejected.headers().get("WWW-Authenticate"));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ExplicitSecuritySchemeDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ExplicitSecuritySchemeDemo.java && java ExplicitSecuritySchemeDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử truyền `callerScopes = Set.of("orders:read")` cho `internalOp` yêu cầu `orders:write` để kiểm chứng server phân biệt rõ `401 Unauthorized` (thiếu/sai token) với `403 Forbidden` (đã xác thực nhưng thiếu scope).
+            2. Kiểm tra phần `components.securitySchemes` trong file `openapi.yaml` của dự án xem có operation công khai nào như `/health` cần ghi đè `security: []` hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một đối tác gửi lại POST thanh toán khi mất response, nhưng server không có định danh chống lặp nên tài khoản bị thu tiền hai lần dù request có cùng orderId. Đội thiết kế cần xác định hợp đồng idempotency cho thao tác có tác dụng phụ, phản hồi cho lệnh lặp và cách thể hiện kết quả chưa chắc chắn."
+        resolve: "Yêu cầu header Idempotency-Key cho mọi thao tác POST có tác dụng phụ tài chính, lưu trữ khóa kèm hash payload và kết quả phản hồi trên server trong cửa sổ thời gian quy định: trả lại phản hồi gốc nếu trùng key và payload, trả 409/422 nếu trùng key nhưng khác payload, và báo trạng thái đang xử lý (202 hoặc 409) khi request trước chưa xong. Ghi rõ cơ chế này trong hợp đồng."
+        knowledge: "Idempotency-Key tách rời khả năng retry an toàn ở tầng mạng khỏi thao tác tạo tài nguyên không bất biến, giúp xử lý trạng thái kết quả chưa chắc chắn (ambiguous outcome) mà không lặp giao dịch."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi endpoint `POST /payments` tạo thanh toán có tác dụng phụ tài chính nhưng không dùng `Idempotency-Key`, mọi cơ chế retry tự động khi mất kết nối/timeout sau khi server đã xử lý đều gây thu tiền hai lần.
+          - **Nguyên nhân gốc rễ:** Giao thức HTTP không đảm bảo chuyển phát đúng một lần (exactly-once) trên mạng không tin cậy; kết quả bị mất trên đường truyền về tạo ra trạng thái chưa chắc chắn (**ambiguous outcome**), khiến client chỉ có thể retry.
+          - **Hệ quả thực tế:** Hai request giống hệt nhau tạo hai giao dịch thanh toán cho cùng một `orderId`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PaymentIdempotencyKeyDemo {
+
+              record HttpResponse(int status, String body) {}
+              record IdempotencyRecord(String payloadHash, boolean inProgress, HttpResponse cachedResponse) {}
+
+              // ===== BEFORE: POST khong co Idempotency-Key -> retry tru tien 2 lan! =====
+              static class BadPaymentServer {
+                  long accountBalance = 1_000_000;
+                  public HttpResponse charge(String orderId, long amount) {
+                      accountBalance -= amount;
+                      return new HttpResponse(201, "CHARGED:" + orderId + ":" + amount);
+                  }
+              }
+
+              // ===== AFTER: Header Idempotency-Key + luu payloadHash + trang thai inProgress/cached =====
+              static class IdempotentPaymentServer {
+                  long accountBalance = 1_000_000;
+                  final Map<String, IdempotencyRecord> keys = new HashMap<>();
+
+                  public HttpResponse charge(String idempotencyKey, String orderId, long amount) {
+                      if (idempotencyKey == null || idempotencyKey.isBlank()) {
+                          return new HttpResponse(400, "Thieu header bat buoc Idempotency-Key");
+                      }
+                      String payloadHash = orderId + "|" + amount;
+                      IdempotencyRecord existing = keys.get(idempotencyKey);
+                      if (existing != null) {
+                          if (!existing.payloadHash().equals(payloadHash)) {
+                              // Chong tai su dung nham key cho don hang/so tien khac!
+                              return new HttpResponse(422, "Idempotency-Key bi dung lai voi payload khac");
+                          }
+                          if (existing.inProgress()) {
+                              return new HttpResponse(409, "Giao dich truoc do dang duoc xu ly, vui long cho");
+                          }
+                          return existing.cachedResponse(); // Tra nguyen ket qua cu, KHONG tru tien them!
+                      }
+
+                      keys.put(idempotencyKey, new IdempotencyRecord(payloadHash, true, null));
+                      accountBalance -= amount;
+                      HttpResponse res = new HttpResponse(201, "CHARGED:" + orderId + ":" + amount);
+                      keys.put(idempotencyKey, new IdempotencyRecord(payloadHash, false, res));
+                      return res;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Retry 2 lan -> bi tru 2 lan (1_000_000 -> 600_000)
+                  BadPaymentServer bad = new BadPaymentServer();
+                  bad.charge("ORD-1", 200_000);
+                  bad.charge("ORD-1", 200_000);
+                  if (bad.accountBalance != 600_000) throw new AssertionError("Ky vong Before bi tru tien 2 lan!");
+
+                  // After: Retry 3 lan voi cung Idempotency-Key -> chi tru 1 lan (con 800_000)
+                  IdempotentPaymentServer safe = new IdempotentPaymentServer();
+                  HttpResponse first = safe.charge("IDEM-KEY-001", "ORD-1", 200_000);
+                  HttpResponse retry = safe.charge("IDEM-KEY-001", "ORD-1", 200_000);
+                  HttpResponse conflictPayload = safe.charge("IDEM-KEY-001", "ORD-1", 999_000);
+
+                  if (safe.accountBalance != 800_000 || !first.equals(retry) || conflictPayload.status() != 422) {
+                      throw new AssertionError("Sai hop dong Idempotency-Key: balance=" + safe.accountBalance + ", c=" + conflictPayload);
+                  }
+                  System.out.println("PASS PaymentIdempotencyKeyDemo: BalanceAfterRetries=" + safe.accountBalance
+                          + ", MismatchedPayloadStatus=" + conflictPayload.status());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `PaymentIdempotencyKeyDemo.java`, biên dịch và chạy:
+            ```bash
+            javac PaymentIdempotencyKeyDemo.java && java PaymentIdempotencyKeyDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Mô phỏng trạng thái `inProgress == true` trong `keys` (khi request đầu đang xử lý cổng thanh toán) và gọi request retry song song để kiểm chứng server trả `409 Conflict` thay vì chạy song song hai lệnh trừ tiền.
+            2. Quy định rõ trong OpenAPI thời gian sống TTL của `Idempotency-Key` (ví dụ 24 giờ) và phản hồi khi thiếu header là `400 Bad Request`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API báo cáo trả 429 khi khách vượt giới hạn, nhưng không công bố quota, điều kiện reset hay thời gian chờ; client Java retry ngay lập tức làm tình trạng quá tải nghiêm trọng hơn. Nhóm cần đánh giá các status và header liên quan cùng ngữ nghĩa retry trong hợp đồng phục vụ nhiều consumer."
+        resolve: "Khi trả 429 Too Many Requests, bắt buộc đính kèm header Retry-After (số giây hoặc mốc thời gian chờ) cùng các header thông tin hạn mức (như RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset) và body lỗi giải thích chính sách giới hạn. Công bố rõ ngưỡng quota và chiến lược exponential backoff có jitter trong tài liệu hợp đồng."
+        knowledge: "Hợp đồng giới hạn lưu lượng (rate limiting) minh bạch biến 429 thành tín hiệu điều phối lưu lượng hợp tác, ngăn hiện tượng retry bão (thundering herd) làm sập hệ thống."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trả `429 Too Many Requests` mà không kèm thông tin quota còn lại và thời gian phải chờ (`Retry-After`) biến giới hạn lưu lượng thành một hộp đen mù.
+          - **Nguyên nhân gốc rễ:** Thiếu các header phản hồi chuẩn hóa (`Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`) và quy ước backoff trong tài liệu hợp đồng.
+          - **Hệ quả thực tế:** Khi client Java gặp `429` và retry ngay lập tức trong vòng lặp (tight-loop retry), lượng request dội vào tăng gấp nhiều lần (**Retry Storm / Thundering Herd**), kéo sập luôn dịch vụ đang quá tải.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class RateLimitRetryContractDemo {
+
+              record HttpResponse(int status, Map<String, String> headers, String body) {}
+
+              static class RateLimitedReportServer {
+                  int remainingQuota = 1;
+                  long resetInSeconds = 2;
+                  int totalRequestsReceived = 0;
+
+                  public HttpResponse getReport(long currentSecond) {
+                      totalRequestsReceived++;
+                      if (currentSecond >= resetInSeconds) {
+                          remainingQuota = 1;
+                          resetInSeconds = currentSecond + 2;
+                      }
+                      if (remainingQuota <= 0) {
+                          long waitSec = Math.max(1, resetInSeconds - currentSecond);
+                          return new HttpResponse(429, Map.of(
+                                  "Retry-After", String.valueOf(waitSec),
+                                  "RateLimit-Limit", "1",
+                                  "RateLimit-Remaining", "0",
+                                  "RateLimit-Reset", String.valueOf(waitSec)
+                          ), "Rate limit exceeded. Retry after " + waitSec + "s");
+                      }
+                      remainingQuota--;
+                      return new HttpResponse(200, Map.of(
+                              "RateLimit-Limit", "1",
+                              "RateLimit-Remaining", String.valueOf(remainingQuota),
+                              "RateLimit-Reset", String.valueOf(resetInSeconds - currentSecond)
+                      ), "REPORT_OK");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Client bo qua Retry-After va retry lien tuc tai giay thu 0 -> spam server them nhieu lan!
+                  RateLimitedReportServer badServer = new RateLimitedReportServer();
+                  badServer.getReport(0); // Dung het quota
+                  for (int i = 0; i < 5; i++) {
+                      badServer.getReport(0); // Tight-loop retry vo ich trong cung cua so thoi gian -> 6 request!
+                  }
+
+                  // After: Client doc Retry-After + Exponential Backoff co Jitter
+                  RateLimitedReportServer goodServer = new RateLimitedReportServer();
+                  long nowSec = 0;
+                  HttpResponse first = goodServer.getReport(nowSec); // 200 OK (remaining=0)
+                  HttpResponse limited = goodServer.getReport(nowSec); // 429 + Retry-After=2
+                  if (limited.status() != 429 || !"2".equals(limited.headers().get("Retry-After"))) {
+                      throw new AssertionError("Thieu Retry-After header trong 429: " + limited);
+                  }
+                  long waitSeconds = Long.parseLong(limited.headers().get("Retry-After"));
+                  nowSec += waitSeconds; // Ton trong Retry-After (ngoai doi se cong them random jitter ms)
+                  HttpResponse recovered = goodServer.getReport(nowSec);
+
+                  if (first.status() != 200 || recovered.status() != 200 || goodServer.totalRequestsReceived != 3) {
+                      throw new AssertionError("Retry theo Retry-After that bai: rec=" + recovered
+                              + ", totalReq=" + goodServer.totalRequestsReceived);
+                  }
+                  System.out.println("PASS RateLimitRetryContractDemo: BadRequests=" + badServer.totalRequestsReceived
+                          + " vs CooperativeRequests=" + goodServer.totalRequestsReceived);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `RateLimitRetryContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac RateLimitRetryContractDemo.java && java RateLimitRetryContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử trường hợp không có header `Retry-After` trong một phản hồi `429` từ proxy trung gian — client phải fallback sang công thức `min(maxBackoff, baseDelay * 2^attempt) + randomJitter` kèm số lần `maxRetries` tối đa.
+            2. Mô tả đầy đủ 4 header (`Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`) vào thành phần `responses.'429'.headers` trong tài liệu OpenAPI.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tương thích ngược, versioning và tiến hóa hợp đồng API"
+    cases:
+      - index: 0
+        situation: "Một schema JSON cho customer đặt required trên tất cả trường hiện có để 'chặt chẽ', rồi backend thêm trường loyaltyTier bắt buộc dù nhiều app mobile cũ không thể gửi nó. Đội thiết kế cần xem xét tương thích khi mở rộng yêu cầu request và sự khác biệt giữa trường tùy chọn với trường cần luôn có giá trị."
+        resolve: "Chỉ đưa vào mảng required của request schema những trường thực sự bất biến tối thiểu cho nghiệp vụ, còn trường mới như loyaltyTier phải để tùy chọn (optional) với giá trị mặc định ở server cho đến khi toàn bộ app mobile cũ ngừng hỗ trợ; hoặc tách phiên bản endpoint mới nếu loyaltyTier bắt buộc không có mặc định hợp lệ."
+        knowledge: "Quy tắc tương thích ngược cho request (Postel's Law): thêm trường required mới vào request là breaking change vì phá vỡ client cũ; cần phân biệt ràng buộc đầu vào với giá trị mặc định nghiệp vụ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi schema của request đặt `required` trên toàn bộ trường hiện có rồi bổ sung một trường mới (`loyaltyTier`) vào danh sách `required`, thay đổi này lập tức phá vỡ mọi client cũ không thể nâng cấp ngay (**Breaking Request Change**).
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa *"trường bắt buộc có giá trị khi xử lý nghiệp vụ trên server"* với *"trường bắt buộc client phải gửi trong request"* (vi phạm nguyên lý Postel: *Be conservative in what you send, liberal in what you accept*).
+          - **Hệ quả thực tế:** Toàn bộ phiên bản app mobile cũ trên tay người dùng đều bị từ chối bằng `HTTP 400` khi thiếu `loyaltyTier`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class BackwardCompatibleRequiredFieldDemo {
+
+              record CustomerCreated(String name, String email, String loyaltyTier) {}
+
+              // ===== BEFORE: Them truong moi 'loyaltyTier' vao required -> app mobile cu bi 400 =====
+              static class BreakingV1Validator {
+                  public CustomerCreated accept(Map<String, String> req) {
+                      if (!req.containsKey("name") || !req.containsKey("email") || !req.containsKey("loyaltyTier")) {
+                          throw new IllegalArgumentException("HTTP 400: Thieu truong bat buoc loyaltyTier!");
+                      }
+                      return new CustomerCreated(req.get("name"), req.get("email"), req.get("loyaltyTier"));
+                  }
+              }
+
+              // ===== AFTER: Giu required toi thieu (name, email); loyaltyTier la optional + default tren server =====
+              static class BackwardCompatibleServer {
+                  static final String DEFAULT_LOYALTY_TIER = "STANDARD";
+                  private static final Set<String> VALID_TIERS = Set.of("STANDARD", "SILVER", "GOLD");
+
+                  public CustomerCreated accept(Map<String, String> req) {
+                      String name = req.get("name");
+                      String email = req.get("email");
+                      if (name == null || name.isBlank() || email == null || email.isBlank()) {
+                          throw new IllegalArgumentException("HTTP 400: Bat buoc co 'name' va 'email'");
+                      }
+                      String rawTier = req.get("loyaltyTier");
+                      String resolvedTier = (rawTier == null || rawTier.isBlank()) ? DEFAULT_LOYALTY_TIER : rawTier;
+                      if (!VALID_TIERS.contains(resolvedTier)) {
+                          throw new IllegalArgumentException("HTTP 422: loyaltyTier khong hop le: " + resolvedTier);
+                      }
+                      return new CustomerCreated(name, email, resolvedTier);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Map<String, String> oldMobilePayload = Map.of("name", "An", "email", "an@example.com");
+                  Map<String, String> newMobilePayload = Map.of("name", "Binh", "email", "binh@example.com", "loyaltyTier", "GOLD");
+
+                  // Before: App cu khong gui loyaltyTier -> chet dung!
+                  boolean oldAppBlocked = false;
+                  try {
+                      new BreakingV1Validator().accept(oldMobilePayload);
+                  } catch (IllegalArgumentException e) {
+                      oldAppBlocked = true;
+                  }
+                  if (!oldAppBlocked) throw new AssertionError("Ky vong Before lam hong app mobile cu!");
+
+                  // After: Ca app cu lan app moi deu hoat dong tron tru tren cung endpoint
+                  BackwardCompatibleServer server = new BackwardCompatibleServer();
+                  CustomerCreated fromOldApp = server.accept(oldMobilePayload);
+                  CustomerCreated fromNewApp = server.accept(newMobilePayload);
+
+                  if (!"STANDARD".equals(fromOldApp.loyaltyTier()) || !"GOLD".equals(fromNewApp.loyaltyTier())) {
+                      throw new AssertionError("Gia tri mac dinh/moi sai: " + fromOldApp + " / " + fromNewApp);
+                  }
+                  System.out.println("PASS BackwardCompatibleRequiredFieldDemo: OldApp->" + fromOldApp.loyaltyTier()
+                          + ", NewApp->" + fromNewApp.loyaltyTier());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `BackwardCompatibleRequiredFieldDemo.java`, biên dịch và chạy:
+            ```bash
+            javac BackwardCompatibleRequiredFieldDemo.java && java BackwardCompatibleRequiredFieldDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử trường hợp nghiệp vụ mới bắt buộc có một trường **không có giá trị mặc định hợp lệ** (ví dụ `taxIdentificationNumber` cho khách hàng doanh nghiệp): thay vì sửa endpoint hiện tại thành breaking change, hãy giữ nguyên v1 hoặc thêm route v2 mới.
+            2. Chạy công cụ diff OpenAPI (như `oasdiff breaking`) trên CI để chặn tự động mọi PR thêm phần tử vào `required` của schema request hiện có.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một API thanh toán bổ sung trạng thái REVIEWING vào enum vốn gồm CREATED, PAID và FAILED; client Java dùng enum cố định nên ném lỗi khi gặp giá trị mới dù các trường response không thay đổi. Người học cần đánh giá cách tiến hóa miền giá trị và quy tắc tương thích cho các consumer không nâng cấp đồng thời."
+        resolve: "Trên tài liệu hợp đồng và hướng dẫn tích hợp, đánh dấu enum mở rộng được (extensible enum) bằng cách khuyến nghị client deserialize về chuỗi kèm giá trị fallback/UNKNOWN thay vì enum đóng gây lỗi; nếu client cũ chưa hỗ trợ, cân nhắc thương lượng version hoặc ánh xạ REVIEWING sang trạng thái tương thích cho phiên bản cũ."
+        knowledge: "Thêm giá trị mới vào enum trả về là thay đổi phá vỡ tiềm ẩn với các client sinh mã kiểu đóng (strict enum binding); tiến hóa an toàn đòi hỏi thiết kế tolerant reader ở phía consumer."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi provider bổ sung giá trị mới `REVIEWING` vào enum trạng thái thanh toán trong response, các client Java sinh mã dạng `enum` đóng chặt sẽ thất bại ngay lúc deserialize JSON.
+          - **Nguyên nhân gốc rễ:** Provider coi việc mở rộng enum đầu ra là thay đổi tương thích hoàn toàn, trong khi các consumer không sử dụng mẫu **Tolerant Reader** sẽ ném ngoại lệ `IllegalArgumentException` / `InvalidFormatException` khi gặp hằng số chưa biết.
+          - **Hệ quả thực tế:** Hệ thống đối tác dừng xử lý toàn bộ giao dịch có trạng thái `REVIEWING` dù cấu trúc trường JSON không hề đổi.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          public class ExtensibleEnumContractDemo {
+
+              enum StrictPaymentStatus { CREATED, PAID, FAILED }
+
+              // ===== BEFORE: Strict Enum Binding nem loi ngay khi gap gia tri moi "REVIEWING" =====
+              static StrictPaymentStatus badParseStrict(String wireValue) {
+                  return StrictPaymentStatus.valueOf(wireValue); // Nem IllegalArgumentException voi "REVIEWING"!
+              }
+
+              // ===== AFTER: Extensible Enum + Tolerant Reader + Version Negotiation fallback =====
+              enum TolerantPaymentStatus { CREATED, PAID, FAILED, UNKNOWN_FUTURE_STATE }
+
+              record ClientParsedStatus(TolerantPaymentStatus knownStatus, String rawWireValue) {
+                  static ClientParsedStatus parse(String wireValue) {
+                      for (TolerantPaymentStatus s : TolerantPaymentStatus.values()) {
+                          if (s != TolerantPaymentStatus.UNKNOWN_FUTURE_STATE && s.name().equals(wireValue)) {
+                              return new ClientParsedStatus(s, wireValue);
+                          }
+                      }
+                      // Khong nem exception! Giu lai rawWireValue de log/hien thi hoac xu ly nhu pending
+                      return new ClientParsedStatus(TolerantPaymentStatus.UNKNOWN_FUTURE_STATE, wireValue);
+                  }
+              }
+
+              // Phia Provider: ho tro fallback cho client gui header hop dong phien ban cu (Accept-Contract-Version: 2025-01)
+              static String providerSerializeStatus(String internalStatus, String requestedContractVersion) {
+                  if ("2025-01".equals(requestedContractVersion) && "REVIEWING".equals(internalStatus)) {
+                      return "CREATED"; // Anh xa tuong thich cho consumer chua ho tro REVIEWING
+                  }
+                  return internalStatus;
+              }
+
+              public static void main(String[] args) {
+                  // Before: Gap "REVIEWING" -> crash deserialization!
+                  boolean strictCrashed = false;
+                  try {
+                      badParseStrict("REVIEWING");
+                  } catch (IllegalArgumentException expected) {
+                      strictCrashed = true;
+                  }
+                  if (!strictCrashed) throw new AssertionError("Ky vong strict enum bi vo khi gap REVIEWING!");
+
+                  // After 1 (Phia Consumer Tolerant Reader): Doc duoc "REVIEWING" an toan thanh UNKNOWN_FUTURE_STATE
+                  ClientParsedStatus tolerant = ClientParsedStatus.parse("REVIEWING");
+                  if (tolerant.knownStatus() != TolerantPaymentStatus.UNKNOWN_FUTURE_STATE
+                          || !"REVIEWING".equals(tolerant.rawWireValue())) {
+                      throw new AssertionError("Tolerant Reader sai: " + tolerant);
+                  }
+
+                  // After 2 (Phia Provider): Client cu chon phien ban cu nhan "CREATED", client moi nhan "REVIEWING"
+                  String forLegacyClient = providerSerializeStatus("REVIEWING", "2025-01");
+                  String forModernClient = providerSerializeStatus("REVIEWING", "2026-11");
+                  if (!"CREATED".equals(forLegacyClient) || !"REVIEWING".equals(forModernClient)) {
+                      throw new AssertionError("Version fallback sai!");
+                  }
+                  System.out.println("PASS ExtensibleEnumContractDemo: Tolerant=" + tolerant + ", LegacyMap=" + forLegacyClient);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ExtensibleEnumContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ExtensibleEnumContractDemo.java && java ExtensibleEnumContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Trong OpenAPI, đánh dấu rõ các enum có thể mở rộng bằng `x-extensible-enum` (hoặc mô tả `type: string` kèm danh sách giá trị hiện tại và ghi chú fallback `UNKNOWN`) để ngăn công cụ sinh code tạo `enum` đóng cứng.
+            2. Kiểm tra hành vi của `ClientParsedStatus.parse(...)` với giá trị viết thường hoặc `null` để tránh `NullPointerException` ở consumer.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp ra mắt API v2 thay customerName bằng profile.fullName; ứng dụng web mới đã nâng cấp nhưng hàng nghìn thiết bị IoT vẫn gọi v1 và không thể cập nhật ngay. Người học cần phân tích chiến lược versioning, thời gian hỗ trợ song song và tiêu chí ngừng phiên bản cũ."
+        resolve: "Duy trì song song v1 và v2 thông qua lớp chuyển đổi (adapter/mapper) nội bộ để hai phiên bản dùng chung lõi nghiệp vụ, công bố lộ trình deprecation kèm header Sunset/Deprecation trên v1 và theo dõi lưu lượng thiết bị IoT trước khi ấn định ngày ngừng v1. Áp dụng khi thay đổi cấu trúc dữ liệu không thể giữ tương thích ngược tại chỗ."
+        knowledge: "Chiến lược versioning chỉ là bước khởi đầu; vòng đời API đòi hỏi kế hoạch hỗ trợ song song, tín hiệu ngừng hỗ trợ chuẩn hóa (Deprecation/Sunset) và tiêu chí đo lường thực tế trước khi khai tử bản cũ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Thay đổi cấu trúc JSON từ trường phẳng `customerName` sang đối tượng lồng nhau `profile.fullName` là một **Breaking Change**, không thể sửa trực tiếp trên API v1 đang phục vụ hàng nghìn thiết bị IoT không cập nhật tức thời.
+          - **Nguyên nhân gốc rễ:** Thiếu chiến lược phiên bản song song (coexistence), tín hiệu ngừng hỗ trợ chuẩn hóa (header `Deprecation` / `Sunset`) và dữ liệu đo lường lưu lượng consumer v1 trước khi khai tử.
+          - **Hệ quả thực tế:** Nếu tắt hoặc sửa trực tiếp v1 ngay khi web lên v2, toàn bộ thiết bị IoT ngoài hiện trường mất khả năng đồng bộ dữ liệu.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ApiVersioningLifecycleDemo {
+
+              record CustomerDomain(String id, String fullName, String email) {}
+              record HttpResponse(int status, Map<String, String> headers, String body) {}
+
+              // Loi nghiep vu dung chung (Single Core) - KHONG nhan ban code nghiep vu cho tung version!
+              static class CustomerCoreService {
+                  CustomerDomain getCustomer(String id) {
+                      return new CustomerDomain(id, "Nguyen Van An", "an@iot-corp.com");
+                  }
+              }
+
+              // ===== AFTER: Chay song song Adapter V1 (co Deprecation/Sunset + Metric) va Adapter V2 =====
+              static class CustomerV1Controller {
+                  private final CustomerCoreService core;
+                  int v1TrafficCount = 0;
+
+                  CustomerV1Controller(CustomerCoreService core) { this.core = core; }
+
+                  public HttpResponse getCustomerV1(String id, boolean v1Retired) {
+                      v1TrafficCount++;
+                      if (v1Retired) {
+                          return new HttpResponse(410, Map.of("Link", "</api/v2/customers/" + id + ">; rel=\"successor-version\""),
+                                  "{\"errorCode\":\"API_V1_GONE\",\"message\":\"Vui long nang cap len /api/v2\"}");
+                      }
+                      CustomerDomain c = core.getCustomer(id);
+                      Map<String, String> headers = Map.of(
+                              "Deprecation", "true",
+                              "Sunset", "Sat, 01 May 2027 00:00:00 GMT",
+                              "Link", "</api/v2/customers/" + id + ">; rel=\"successor-version\""
+                      );
+                      return new HttpResponse(200, headers,
+                              String.format("{\"id\":\"%s\",\"customerName\":\"%s\"}", c.id(), c.fullName()));
+                  }
+              }
+
+              static class CustomerV2Controller {
+                  private final CustomerCoreService core;
+                  CustomerV2Controller(CustomerCoreService core) { this.core = core; }
+
+                  public HttpResponse getCustomerV2(String id) {
+                      CustomerDomain c = core.getCustomer(id);
+                      return new HttpResponse(200, Map.of(),
+                              String.format("{\"id\":\"%s\",\"profile\":{\"fullName\":\"%s\",\"email\":\"%s\"}}",
+                                      c.id(), c.fullName(), c.email()));
+                  }
+              }
+
+              // Tieu chi khai tu V1: Chi cho phep ngung V1 khi luu luong IoT V1 <= nguong chap nhan (vi du 0)
+              static boolean isSafeToSunsetV1(int remainingV1TrafficInWindow) {
+                  return remainingV1TrafficInWindow == 0;
+              }
+
+              public static void main(String[] args) {
+                  CustomerCoreService core = new CustomerCoreService();
+                  CustomerV1Controller v1 = new CustomerV1Controller(core);
+                  CustomerV2Controller v2 = new CustomerV2Controller(core);
+
+                  HttpResponse iotRes = v1.getCustomerV1("C1", false);
+                  HttpResponse webRes = v2.getCustomerV2("C1");
+
+                  if (iotRes.status() != 200 || !iotRes.body().contains("customerName")
+                          || !"true".equals(iotRes.headers().get("Deprecation"))
+                          || !iotRes.headers().containsKey("Sunset")) {
+                      throw new AssertionError("V1 thieu tuong thich hoac thieu header Deprecation/Sunset: " + iotRes);
+                  }
+                  if (webRes.status() != 200 || !webRes.body().contains("\"profile\":{\"fullName\"")) {
+                      throw new AssertionError("V2 sai cau truc moi: " + webRes);
+                  }
+                  if (isSafeToSunsetV1(v1.v1TrafficCount)) {
+                      throw new AssertionError("Chua duoc phep tat V1 khi thiet bi IoT van dang goi!");
+                  }
+                  HttpResponse retiredRes = v1.getCustomerV1("C1", true);
+                  if (retiredRes.status() != 410) throw new AssertionError("Sau khi khai tu phai tra 410 Gone!");
+                  System.out.println("PASS ApiVersioningLifecycleDemo: V1SunsetHeader=" + iotRes.headers().get("Sunset")
+                          + ", V1TrafficObserved=" + v1.v1TrafficCount);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ApiVersioningLifecycleDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ApiVersioningLifecycleDemo.java && java ApiVersioningLifecycleDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm chính sách **"Scream Test"** ngắn hạn (tạm trả `410` hoặc tắt v1 ở môi trường staging có cảnh báo trước trong 15 phút trước ngày khai tử chính thức) nếu vẫn còn vài caller ẩn danh cuối cùng chưa nhận diện được qua API key.
+            2. Dùng cùng `CustomerCoreService` ở sau để tránh phải duy trì hai nhánh logic nghiệp vụ khác nhau trong thời gian hỗ trợ song song v1 và v2.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm xóa trường legacyCode khỏi response vì log cho thấy frontend nội bộ không còn đọc nó, nhưng một đối tác bên ngoài vẫn dùng trường này để đối soát giao dịch. Đội kỹ thuật cần xác định nguồn thông tin về consumer, chính sách thông báo ngừng hỗ trợ và cách phát hiện thay đổi phá vỡ trước khi phát hành."
+        resolve: "Không dựa vào log phía frontend nội bộ để kết luận mức sử dụng trường dữ liệu ở consumer bên ngoài; thiết lập danh mục đăng ký consumer và contract testing (như Pact hoặc telemetry theo client key), giữ lại trường legacyCode với đánh dấu deprecated và thông báo trực tiếp cho đối tác trong thời gian ân hạn trước khi gỡ bỏ. Chỉ xóa sau khi xác nhận đối tác đã chuyển đổi xong."
+        knowledge: "Xóa hoặc đổi tên trường trong response luôn là breaking change; cần cơ chế theo dõi toàn bộ tập consumer (consumer-driven visibility) và chính sách deprecation chính thức trước khi rút bỏ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Việc kết luận trường `legacyCode` *"không còn ai dùng"* chỉ dựa vào log của frontend nội bộ đã bỏ qua hoàn toàn các đối tác bên ngoài tích hợp theo batch/API ngầm.
+          - **Nguyên nhân gốc rễ:** Thiếu bản đồ theo dõi consumer (**Consumer Registry & Consumer-Driven Contracts**), dẫn đến việc gỡ bỏ một trường response (vốn luôn là **Breaking Change**) khi vẫn còn consumer phụ thuộc vào nó.
+          - **Hệ quả thực tế:** Luồng đối soát giao dịch của đối tác bên ngoài bị gãy âm thầm ngay sau đợt phát hành mới.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ConsumerDrivenDeprecationDemo {
+
+              // Hop dong consumer da dang ky (tuong duong Pact Broker / Partner Registry)
+              record ConsumerExpectation(String consumerName, Set<String> requiredResponseFields) {}
+
+              // ===== BEFORE: Chi hoi moi Frontend noi bo -> xoa nham truong Partner dang dung! =====
+              static boolean badCanRemoveFieldNaive(String fieldName, Set<String> internalFrontendFields) {
+                  return !internalFrontendFields.contains(fieldName); // Quen kiem tra Partner ben ngoai!
+              }
+
+              // ===== AFTER: Can-I-Deploy gate kiem tra toan bo tap Consumer contracts truoc khi xoa field =====
+              record RemovalDecision(boolean allowed, List<String> impactedConsumers, String actionPlan) {}
+
+              static RemovalDecision evaluateFieldRemoval(String fieldToRemove,
+                                                          Set<String> nextReleaseResponseFields,
+                                                          List<ConsumerExpectation> allRegisteredConsumers) {
+                  List<String> broken = new ArrayList<>();
+                  for (ConsumerExpectation consumer : allRegisteredConsumers) {
+                      if (!nextReleaseResponseFields.containsAll(consumer.requiredResponseFields())) {
+                          broken.add(consumer.consumerName());
+                      }
+                  }
+                  if (!broken.isEmpty()) {
+                      return new RemovalDecision(false, broken,
+                              "BLOCK RELEASE: Giu '" + fieldToRemove + "' voi @deprecated va thong bao cho: " + broken);
+                  }
+                  return new RemovalDecision(true, List.of(), "SAFE TO REMOVE: Khong con consumer phu thuoc");
+              }
+
+              public static void main(String[] args) {
+                  Set<String> internalWebReads = Set.of("orderId", "totalVnd");
+                  List<ConsumerExpectation> allConsumers = List.of(
+                          new ConsumerExpectation("InternalWebApp", Set.of("orderId", "totalVnd")),
+                          new ConsumerExpectation("ExternalErpPartner", Set.of("orderId", "totalVnd", "legacyCode"))
+                  );
+
+                  // Before: Chi nhin InternalWebApp -> tuong xoa legacyCode la an toan!
+                  if (!badCanRemoveFieldNaive("legacyCode", internalWebReads)) {
+                      throw new AssertionError("Ky vong Before ket luan sai la co the xoa!");
+                  }
+
+                  // After Case 1: Thu xoa legacyCode khi Partner van can -> CI gate chan ngay!
+                  Set<String> fieldsWithoutLegacy = Set.of("orderId", "totalVnd");
+                  RemovalDecision blocked = evaluateFieldRemoval("legacyCode", fieldsWithoutLegacy, allConsumers);
+                  if (blocked.allowed() || !blocked.impactedConsumers().equals(List.of("ExternalErpPartner"))) {
+                      throw new AssertionError("Cong can-i-deploy khong chan duoc breaking change cho Partner: " + blocked);
+                  }
+
+                  // After Case 2: Sau khi Partner nang cap bo yeu cau legacyCode -> moi duoc xoa sach
+                  List<ConsumerExpectation> afterPartnerMigrated = List.of(
+                          new ConsumerExpectation("InternalWebApp", Set.of("orderId", "totalVnd")),
+                          new ConsumerExpectation("ExternalErpPartner", Set.of("orderId", "totalVnd"))
+                  );
+                  RemovalDecision allowed = evaluateFieldRemoval("legacyCode", fieldsWithoutLegacy, afterPartnerMigrated);
+                  if (!allowed.allowed()) throw new AssertionError("Sau khi doi tac migrate phai cho xoa!");
+
+                  System.out.println("PASS ConsumerDrivenDeprecationDemo: Blocked=" + blocked.impactedConsumers()
+                          + " -> SafeAfterMigration=" + allowed.allowed());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ConsumerDrivenDeprecationDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ConsumerDrivenDeprecationDemo.java && java ConsumerDrivenDeprecationDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thêm một consumer thứ ba `"PartnerMobileSDK"` cũng đọc `legacyCode` để thấy `impactedConsumers` liệt kê đầy đủ toàn bộ danh sách đối tác cần liên hệ trước khi thông báo deprecation.
+            2. Đánh dấu trường trong OpenAPI bằng `deprecated: true` kèm ghi chú ngày dự kiến ngừng hỗ trợ trong mô tả trường trước khi gỡ bỏ thực sự.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Hợp đồng OpenAPI, RPC, message và contract testing"
+    cases:
+      - index: 0
+        situation: "Một nhà cung cấp vận chuyển mô tả response trong OpenAPI là object chứa trackingId kiểu string, nhưng triển khai thực tế đôi lúc trả số nguyên và bỏ trường này khi đang chờ cấp mã; test chỉ dựa trên ví dụ mẫu. Nhóm cần đánh giá cách kiểm tra sự phù hợp giữa tài liệu hợp đồng, schema và hành vi triển khai trong mọi trạng thái."
+        resolve: "Đồng bộ lại hợp đồng OpenAPI để phản ánh đúng kiểu dữ liệu thống nhất (chuyển về string mọi nơi ở triển khai hoặc chuẩn hóa kiểu trong schema) và bỏ trackingId khỏi required nếu hợp lệ khi chờ cấp mã; bổ sung schema validation tự động trên mọi phản hồi tích hợp (tất cả trạng thái nghiệp vụ, không chỉ ví dụ mẫu)."
+        knowledge: "Ví dụ tĩnh (static examples) không kiểm chứng được hành vi động qua mọi nhánh trạng thái; cần kiểm tra tính tuân thủ schema (schema conformance testing) chống lại định nghĩa chính thức trên mọi biến thể phản hồi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi tài liệu OpenAPI mô tả `trackingId` luôn là chuỗi `string` và đội test chỉ kiểm tra dựa trên một ví dụ mẫu cố định (happy path đã cấp mã), triển khai thực tế ở trạng thái `PENDING` (chưa có `trackingId`) hoặc trạng thái khác (trả số nguyên `12345`) sẽ trôi lệch hoàn toàn khỏi hợp đồng.
+          - **Nguyên nhân gốc rễ:** Static examples không kiểm chứng được hành vi động trên tất cả các nhánh trạng thái của máy trạng thái nghiệp vụ.
+          - **Hệ quả thực tế:** Khi đơn hàng đang chờ cấp mã vận đơn, consumer đọc `trackingId` như trường bắt buộc kiểu `String` bị `NullPointerException` hoặc lỗi parse kiểu khi nhận số nguyên.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class SchemaConformanceAllStatesDemo {
+
+              // ===== BEFORE: Trien khai lech kieu (Integer vs String) & thieu o trang thai PENDING, test chi check 1 example =====
+              static Map<String, Object> badProviderResponse(String state) {
+                  if ("PENDING".equals(state)) {
+                      return Map.of("shipmentStatus", "PENDING"); // Bo field trackingId du OpenAPI de required!
+                  }
+                  return Map.of("shipmentStatus", "ASSIGNED", "trackingId", 123456); // Tra Integer thay vi String!
+              }
+
+              // ===== AFTER: Chuan hoa response + Schema Conformance Validator chay tren MOI trang thai =====
+              static Map<String, Object> fixedProviderResponse(String state) {
+                  if ("PENDING".equals(state)) {
+                      Map<String, Object> res = new LinkedHashMap<>();
+                      res.put("shipmentStatus", "PENDING");
+                      res.put("trackingId", null); // Hoac bo qua neu schema cho phep optional/nullable
+                      return res;
+                  }
+                  Map<String, Object> res = new LinkedHashMap<>();
+                  res.put("shipmentStatus", "ASSIGNED");
+                  res.put("trackingId", "TRK-123456"); // Luon la String nhat quan!
+                  return res;
+              }
+
+              static void assertConformsToOpenApiSchema(Map<String, Object> response) {
+                  Object status = response.get("shipmentStatus");
+                  if (!(status instanceof String s) || (!"PENDING".equals(s) && !"ASSIGNED".equals(s))) {
+                      throw new AssertionError("Schema violation: shipmentStatus khong hop le: " + status);
+                  }
+                  Object tracking = response.get("trackingId");
+                  if ("ASSIGNED".equals(s)) {
+                      if (!(tracking instanceof String t) || t.isBlank()) {
+                          throw new AssertionError("Schema violation: khi ASSIGNED bat buoc trackingId phai la non-blank String, nhan=" + tracking);
+                      }
+                  } else {
+                      if (tracking != null && !(tracking instanceof String)) {
+                          throw new AssertionError("Schema violation: trackingId khi PENDING phai null hoac String");
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Chi test "happy" kieu long leo -> bo sot PENDING & Integer bug!
+                  int schemaFailuresOnBadProvider = 0;
+                  for (String state : List.of("PENDING", "ASSIGNED")) {
+                      try {
+                          assertConformsToOpenApiSchema(badProviderResponse(state));
+                      } catch (AssertionError caught) {
+                          schemaFailuresOnBadProvider++;
+                      }
+                  }
+                  if (schemaFailuresOnBadProvider == 0) throw new AssertionError("Ky vong schema validator phai bat duoc loi Before!");
+
+                  // After: Ca 2 trang thai PENDING va ASSIGNED deu pass schema conformance test
+                  for (String state : List.of("PENDING", "ASSIGNED")) {
+                      assertConformsToOpenApiSchema(fixedProviderResponse(state));
+                  }
+                  System.out.println("PASS SchemaConformanceAllStatesDemo: BeforeFailuresCaught=" + schemaFailuresOnBadProvider
+                          + ", AfterAllStatesConform=true");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `SchemaConformanceAllStatesDemo.java`, biên dịch và chạy:
+            ```bash
+            javac SchemaConformanceAllStatesDemo.java && java SchemaConformanceAllStatesDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm trạng thái `CANCELLED` (nơi `trackingId` có thể là `null` hoặc giữ mã đã cấp trước khi hủy) và bổ sung ngay nhánh đó vào `assertConformsToOpenApiSchema`.
+            2. Trong hệ thống thật, dùng thư viện `openapi-schema-validator` (Atlassian `swagger-request-validator`) trên test tích hợp mọi trạng thái thay vì chỉ test vài mock example.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống dùng RPC cho thao tác duyệt hồ sơ và đổi tên method approveApplication thành confirmApplication mà không cung cấp alias; client được sinh từ hợp đồng cũ không gọi được dù cấu trúc request không thay đổi. Người học cần đánh giá ý nghĩa của tên thao tác, kiểu dữ liệu và phiên bản khi thiết kế hợp đồng RPC."
+        resolve: "Không đổi tên RPC method hoặc số thứ tự/tên trường trực tiếp trên hợp đồng đang lưu hành; giữ lại method approveApplication cũ như một alias chuyển tiếp được đánh dấu deprecated và thêm confirmApplication mới (hoặc nâng major package/service version trong Protobuf/gRPC). Áp dụng cho mọi hợp đồng RPC sinh stub tĩnh."
+        knowledge: "Trong RPC, tên service/method và định danh trường (như field tag) là định danh giao thức ở mức nhị phân/stub; đổi tên không có alias hoặc nâng version là breaking change ngay lập tức."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trong giao thức RPC (gRPC/Protobuf hoặc Thrift), tên `service`, tên `method` và số thứ tự trường (`field tag`) là định danh trực tiếp trong stub được sinh tĩnh.
+          - **Nguyên nhân gốc rễ:** Provider đổi tên method từ `approveApplication` sang `confirmApplication` trực tiếp trên hợp đồng hiện hành mà không giữ alias cũ hoặc nâng phiên bản service (`v2`).
+          - **Hệ quả thực tế:** Dù cấu trúc dữ liệu request/response giống nhau 100%, mọi client dùng stub cũ gọi tới server mới đều thất bại ngay ở tầng định tuyến RPC với mã lỗi `UNIMPLEMENTED`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class RpcContractAliasEvolutionDemo {
+
+              record ApplicationRequest(String applicationId, String reviewerId) {}
+              record ApplicationReply(String applicationId, String status) {}
+
+              // ===== BEFORE: Xoa ten method cu 'approveApplication', chi giu 'confirmApplication' -> client cu UNIMPLEMENTED! =====
+              interface BadRpcServiceV1 {
+                  ApplicationReply confirmApplication(ApplicationRequest req);
+              }
+
+              static ApplicationReply simulateRpcDispatch(Set<String> exposedMethods, String methodName, ApplicationRequest req) {
+                  if (!exposedMethods.contains(methodName)) {
+                      throw new UnsupportedOperationException("gRPC UNIMPLEMENTED: Unknown method " + methodName);
+                  }
+                  return new ApplicationReply(req.applicationId(), "APPROVED");
+              }
+
+              // ===== AFTER: Giu alias @Deprecated 'approveApplication' chuyen tiep sang 'confirmApplication' =====
+              interface CompatibleRpcService {
+                  @Deprecated
+                  ApplicationReply approveApplication(ApplicationRequest req);
+                  ApplicationReply confirmApplication(ApplicationRequest req);
+              }
+
+              static class CompatibleRpcServiceImpl implements CompatibleRpcService {
+                  public ApplicationReply approveApplication(ApplicationRequest req) {
+                      return confirmApplication(req); // Alias tuong thich nguoc cho client stub cu!
+                  }
+
+                  public ApplicationReply confirmApplication(ApplicationRequest req) {
+                      return new ApplicationReply(req.applicationId(), "APPROVED");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ApplicationRequest req = new ApplicationRequest("APP-77", "REV-1");
+
+                  // Before: Client stub cu goi "approveApplication" vao server chi co "confirmApplication" -> UNIMPLEMENTED!
+                  boolean clientBroken = false;
+                  try {
+                      simulateRpcDispatch(Set.of("confirmApplication"), "approveApplication", req);
+                  } catch (UnsupportedOperationException expected) {
+                      clientBroken = true;
+                  }
+                  if (!clientBroken) throw new AssertionError("Ky vong Before bi UNIMPLEMENTED voi client cu!");
+
+                  // After: Ca client stub cu (approveApplication) lan client moi (confirmApplication) deu chay thong suot!
+                  CompatibleRpcService rpc = new CompatibleRpcServiceImpl();
+                  ApplicationReply fromLegacyStub = rpc.approveApplication(req);
+                  ApplicationReply fromNewStub = rpc.confirmApplication(req);
+                  if (!fromLegacyStub.equals(fromNewStub) || !"APPROVED".equals(fromNewStub.status())) {
+                      throw new AssertionError("RPC alias khong dong nhat ket qua!");
+                  }
+                  System.out.println("PASS RpcContractAliasEvolutionDemo: LegacyAlias=" + fromLegacyStub.status()
+                          + ", NewMethod=" + fromNewStub.status());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `RpcContractAliasEvolutionDemo.java`, biên dịch và chạy:
+            ```bash
+            javac RpcContractAliasEvolutionDemo.java && java RpcContractAliasEvolutionDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Nếu cần thay đổi hoàn toàn tên service hoặc chữ ký request/response trong `.proto`, hãy giữ nguyên `package app.v1` và tạo `package app.v2` mới chạy song song cho đến khi telemetry xác nhận không còn client gọi `app.v1.ApplicationService/ApproveApplication`.
+            2. Bổ sung công cụ linter hợp đồng như `buf breaking` trong CI để chặn mọi commit đổi tên RPC method hoặc tái sử dụng field number đã xóa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ phát sự kiện OrderPaid lên message broker, consumer kho lưu hàng dựa vào eventId và orderId, nhưng provider đổi ý nghĩa eventId thành định danh mỗi lần retry; một hóa đơn có thể tạo nhiều lượt trừ kho. Nhóm cần xác định ngữ nghĩa sự kiện, định danh và mức bảo đảm giao nhận phải được diễn đạt trong hợp đồng message."
+        resolve: "Quy định rõ trong hợp đồng AsyncAPI/message schema: eventId là định danh duy nhất bất biến cho cùng một sự kiện nghiệp vụ (không đổi qua các lần retry), tách riêng deliveryAttemptId nếu cần theo dõi lần gửi, và xác định khóa chống trùng nghiệp vụ (như orderId) cùng cam kết giao nhận at-least-once để consumer khử trùng an toàn."
+        knowledge: "Hợp đồng sự kiện bất đồng bộ không chỉ gồm cấu trúc payload mà còn gồm ngữ nghĩa định danh, chiến lược khử trùng (idempotent consumer) và bảo đảm giao nhận (delivery guarantee)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi provider dùng trường `eventId` làm định danh cho **mỗi lần thử gửi (retry attempt)** thay vì định danh bất biến cho **sự kiện nghiệp vụ duy nhất**, hợp đồng message bị phá vỡ hoàn toàn ở phía consumer.
+          - **Nguyên nhân gốc rễ:** Dưới cơ chế giao nhận **At-Least-Once** của message broker, cùng một sự kiện `OrderPaid` có thể được gửi lại nhiều lần khi có lỗi mạng hoặc timeout xác nhận. Nếu mỗi lần retry sinh `eventId` mới, bảng khử trùng `processedEvents` của kho hàng không thể nhận ra đây là bản sao lặp.
+          - **Hệ quả thực tế:** Cùng một đơn hàng `ORD-100` bị trừ tồn kho hai hoặc ba lần.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class AsyncEventIdentityContractDemo {
+
+              record OrderPaidMessage(String eventId, String deliveryAttemptId, String orderId, int qtyToDeduct) {}
+
+              static class WarehouseInventoryConsumer {
+                  int stockRemaining = 10;
+                  final Set<String> processedEventIds = new HashSet<>();
+
+                  public void onOrderPaid(OrderPaidMessage msg) {
+                      if (!processedEventIds.add(msg.eventId())) {
+                          return; // Idempotent Consumer: bo qua message lap an toan!
+                      }
+                      stockRemaining -= msg.qtyToDeduct();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // ===== BEFORE: Provider tao eventId moi cho moi lan retry (at-least-once) =====
+                  WarehouseInventoryConsumer badScenarioConsumer = new WarehouseInventoryConsumer();
+                  badScenarioConsumer.onOrderPaid(new OrderPaidMessage("EVT-ATTEMPT-1", "ATT-1", "ORD-100", 3));
+                  badScenarioConsumer.onOrderPaid(new OrderPaidMessage("EVT-ATTEMPT-2", "ATT-2", "ORD-100", 3)); // Retry doi eventId!
+                  if (badScenarioConsumer.stockRemaining != 4) {
+                      throw new AssertionError("Ky vong Before bi tru kho 2 lan con 4!");
+                  }
+
+                  // ===== AFTER: eventId bat bien cho su kien nghiep vu; tach deliveryAttemptId cho moi lan retry =====
+                  WarehouseInventoryConsumer goodConsumer = new WarehouseInventoryConsumer();
+                  goodConsumer.onOrderPaid(new OrderPaidMessage("EVT-ORDER-PAID-ORD-100", "ATT-1", "ORD-100", 3));
+                  goodConsumer.onOrderPaid(new OrderPaidMessage("EVT-ORDER-PAID-ORD-100", "ATT-2", "ORD-100", 3));
+                  goodConsumer.onOrderPaid(new OrderPaidMessage("EVT-ORDER-PAID-ORD-100", "ATT-3", "ORD-100", 3));
+
+                  if (goodConsumer.stockRemaining != 7) {
+                      throw new AssertionError("Khong khu trung duoc retry su kien: stock=" + goodConsumer.stockRemaining);
+                  }
+                  System.out.println("PASS AsyncEventIdentityContractDemo: BeforeDoubleDeductStock="
+                          + badScenarioConsumer.stockRemaining + " | AfterIdempotentStock=" + goodConsumer.stockRemaining);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `AsyncEventIdentityContractDemo.java`, biên dịch và chạy:
+            ```bash
+            javac AsyncEventIdentityContractDemo.java && java AsyncEventIdentityContractDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử bổ sung thêm lớp bảo vệ kép theo **khóa nghiệp vụ** (`orderId` + trạng thái `INVENTORY_DEDUCTED` trong DB kho hàng) để ngay cả khi có hai event khác nguồn cho cùng `orderId`, tồn kho vẫn không bao giờ bị trừ hai lần.
+            2. Mô tả rõ trong đặc tả AsyncAPI: `eventId` (UUID bất biến sinh một lần lúc ghi Transactional Outbox), `deliveryAttemptId` (thay đổi mỗi lần relay thử lại) và `deliveryGuarantee: at-least-once`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một publisher đưa thêm customerEmail và địa chỉ đầy đủ vào sự kiện giao dịch để 'tiện cho consumer', trong khi broker lưu sự kiện lâu dài và nhiều nhóm có quyền subscribe; các trường mới làm tăng rủi ro lộ dữ liệu. Đội thiết kế cần đánh giá ranh giới dữ liệu được phép công bố và tác động bảo mật của việc mở rộng schema sự kiện."
+        resolve: "Áp dụng nguyên tắc tối thiểu hóa dữ liệu (data minimization) trong hợp đồng sự kiện: chỉ phát mã định danh tham chiếu (customerId, orderId) thay vì nhúng trực tiếp PII như email và địa chỉ, để consumer có thẩm quyền chủ động truy vấn dịch vụ khách hàng; nếu bắt buộc có trên broker, tách topic phân quyền riêng hoặc mã hóa theo phạm vi."
+        knowledge: "Mở rộng schema sự kiện trên message broker lưu trữ dài hạn tạo bề mặt rò rỉ dữ liệu diện rộng cho mọi subscriber; ranh giới hợp đồng sự kiện phải tuân thủ quyền riêng tư và phân tách miền dữ liệu."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi publisher nhúng trực tiếp dữ liệu định danh cá nhân nhạy cảm (**PII**) như `customerEmail` và `fullHomeAddress` vào sự kiện chung trên message broker để *"tiện cho vài consumer khỏi gọi API"*, ranh giới bảo mật bị phá vỡ trên diện rộng.
+          - **Nguyên nhân gốc rễ:** Message broker thường lưu trữ log sự kiện dài hạn (retention nhiều ngày/tháng) và cho phép nhiều nhóm kỹ thuật khác nhau (Analytics, Audit, Notification, Warehouse) cùng subscribe một topic dùng chung.
+          - **Hệ quả thực tế:** Mọi subscriber không có thẩm quyền về thông tin cá nhân đều nhận bản sao đầy đủ email và địa chỉ nhà khách hàng, làm tăng bề mặt rò rỉ dữ liệu và vi phạm nguyên tắc tối thiểu hóa dữ liệu (**Data Minimization**).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class EventPayloadMinimizationDemo {
+
+              // ===== BEFORE: Fat Event nhoi nhet PII len broker cong khai =====
+              record LeakyFatOrderEvent(String eventId, String orderId, String customerId,
+                                        String customerEmail, String fullHomeAddress, long totalVnd) {}
+
+              // ===== AFTER: Thin Reference Event chi mang ma dinh danh; chi dich vu co quyen moi lookup PII =====
+              record MinimalOrderEvent(String eventId, String orderId, String customerId, long totalVnd) {}
+
+              static class CustomerPiiDirectoryService {
+                  private final Map<String, String> addressByCustomer = Map.of("CUST-1", "99 Le Loi, Q1, HCM");
+
+                  public String getDeliveryAddress(String callerServiceRole, String customerId) {
+                      if (!"SHIPPING_FULFILLMENT".equals(callerServiceRole)) {
+                          throw new SecurityException("403: Dich vu '" + callerServiceRole + "' khong co quyen doc PII khach hang!");
+                      }
+                      return addressByCustomer.get(customerId);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: AnalyticsSubscriber doc duoc ca dia chi nha va email khach hang tren topic chung!
+                  LeakyFatOrderEvent leaky = new LeakyFatOrderEvent("E1", "O1", "CUST-1",
+                          "an@private.com", "99 Le Loi, Q1, HCM", 500_000);
+                  if (!leaky.customerEmail().contains("@") || leaky.fullHomeAddress().isEmpty()) {
+                      throw new AssertionError("Before phai mo phong ro ri PII!");
+                  }
+
+                  // After: Su kien tren broker KHONG chua PII; Analytics chi tinh doanh thu, Shipping co quyen moi lookup PII
+                  MinimalOrderEvent safeEvent = new MinimalOrderEvent("E1", "O1", "CUST-1", 500_000);
+                  CustomerPiiDirectoryService piiService = new CustomerPiiDirectoryService();
+
+                  long revenueRecordedByAnalytics = safeEvent.totalVnd();
+                  boolean analyticsBlockedFromPii = false;
+                  try {
+                      piiService.getDeliveryAddress("ANALYTICS_READER", safeEvent.customerId());
+                  } catch (SecurityException expected) {
+                      analyticsBlockedFromPii = true;
+                  }
+                  String shippingAddress = piiService.getDeliveryAddress("SHIPPING_FULFILLMENT", safeEvent.customerId());
+
+                  if (revenueRecordedByAnalytics != 500_000 || !analyticsBlockedFromPii
+                          || !"99 Le Loi, Q1, HCM".equals(shippingAddress)) {
+                      throw new AssertionError("Kiem soat ranh gioi PII that bai!");
+                  }
+                  System.out.println("PASS EventPayloadMinimizationDemo: BrokerEventHasNoPII=true, AnalyticsBlockedFromPII="
+                          + analyticsBlockedFromPii + ", ShippingResolved=" + shippingAddress);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `EventPayloadMinimizationDemo.java`, biên dịch và chạy:
+            ```bash
+            javac EventPayloadMinimizationDemo.java && java EventPayloadMinimizationDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm trường `taxRegionCode` (như `"VN-SG"`) thay cho `fullHomeAddress` vào `MinimalOrderEvent` để nhóm Analytics/Tax vẫn thống kê theo vùng địa lý mà không bao giờ giữ địa chỉ nhà cụ thể của cá nhân.
+            2. Nếu vì lý do hiệu năng bắt buộc truyền dữ liệu giao hàng qua sự kiện bất đồng bộ, tách sang một topic riêng có ACL chặt chỉ cấp quyền đọc cho dịch vụ giao vận hoặc mã hóa trường nhạy cảm theo từng khóa tenant/quyền.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm consumer kiểm thử hợp đồng Order API bằng stub cố định từ sáu tháng trước; mọi bài test xanh nhưng provider đã thay đổi quy tắc trường bắt buộc và sự cố chỉ xuất hiện sau khi hai bên triển khai không đồng thời. Người học cần xác định cách gắn phiên bản consumer/provider, xác minh hợp đồng và kết nối kết quả contract testing với quyết định release."
+        resolve: "Thay stub viết tay lỗi thời bằng Consumer-Driven Contract Testing (như Pact hoặc Spring Cloud Contract) gắn phiên bản từ Git SHA/tag, nơi consumer xuất bản contract lên broker để CI của provider xác minh liên tục và dùng bước kiểm tra tương thích (can-i-deploy) làm cổng chặn release khi hai bên triển khai độc lập."
+        knowledge: "Stub tĩnh dễ trôi lệch khỏi thực tế (mock drift); contract testing hai chiều gắn với ma trận phiên bản biến hợp đồng thành bằng chứng tự động cho quyết định phát hành độc lập."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi nhóm consumer tự viết stub/mock tĩnh từ sáu tháng trước để chạy test, các bài kiểm thử của consumer luôn xanh ngay cả khi provider đã âm thầm sửa trường bắt buộc trên server.
+          - **Nguyên nhân gốc rễ:** Hiện tượng **Mock Drift** (stub bị trôi lệch khỏi hành vi thật của provider) vì thiếu quy trình xác minh hợp đồng hai chiều (**Consumer-Driven Contract Testing**) và thiếu bước cổng phát hành dựa trên ma trận phiên bản (`can-i-deploy`).
+          - **Hệ quả thực tế:** Khi hai dịch vụ triển khai độc lập vào các thời điểm khác nhau, sự cố sai lệch schema mới phát nổ trực tiếp trên môi trường tích hợp/production.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ConsumerDrivenContractTestDemo {
+
+              // Hop dong Consumer mong doi khi goi Order API (tuong duong file Pact JSON)
+              record ConsumerPactContract(String consumerVersion, Set<String> requestFieldsSent, Set<String> requiredResponseFields) {}
+              // Phien ban Provider va hop dong thuc te dang phuc vu
+              record ProviderImplementation(String providerVersion, Set<String> requiredInputFields, Set<String> returnedFields) {
+                  boolean verifyContract(ConsumerPactContract pact) {
+                      boolean acceptsConsumerRequest = pact.requestFieldsSent().containsAll(requiredInputFields);
+                      boolean providesAllExpectedFields = returnedFields.containsAll(pact.requiredResponseFields());
+                      return acceptsConsumerRequest && providesAllExpectedFields;
+                  }
+              }
+
+              // Ma tran xac minh luu tren Contract Broker (can-i-deploy query tren day)
+              record VerificationResult(String consumerVer, String providerVer, boolean passed) {}
+
+              static boolean canIDeployConsumer(String consumerVer, String liveProviderVer, List<VerificationResult> brokerMatrix) {
+                  return brokerMatrix.stream().anyMatch(v ->
+                          v.consumerVer().equals(consumerVer) && v.providerVer().equals(liveProviderVer) && v.passed());
+              }
+
+              public static void main(String[] args) {
+                  // Stub cu 6 thang truoc: consumer v1.0 chi gui {"sku", "qty"}, cho rang provider cung chi can 2 truong do!
+                  ConsumerPactContract consumerPactV1 = new ConsumerPactContract(
+                          "mobile-1.0", Set.of("sku", "qty"), Set.of("orderId", "status"));
+
+                  // Provider v2.0 da them bat buoc "currency" -> stub cu cua consumer KHONG BIET!
+                  ProviderImplementation providerV2 = new ProviderImplementation(
+                          "order-svc-2.0", Set.of("sku", "qty", "currency"), Set.of("orderId", "status"));
+
+                  // Consumer-Driven Contract Testing: CI chay ConsumerPactV1 chong lai ProviderV2 that!
+                  boolean verifiedOnV2 = providerV2.verifyContract(consumerPactV1);
+                  List<VerificationResult> brokerMatrix = List.of(
+                          new VerificationResult("mobile-1.0", "order-svc-1.0", true),
+                          new VerificationResult("mobile-1.0", "order-svc-2.0", verifiedOnV2) // FAIL!
+                  );
+
+                  if (verifiedOnV2) throw new AssertionError("Contract test phai phat hien ProviderV2 pha vo ConsumerPactV1!");
+                  if (canIDeployConsumer("mobile-1.0", "order-svc-2.0", brokerMatrix)) {
+                      throw new AssertionError("can-i-deploy phai CHAN phat hanh khi tuong thich bi do!");
+                  }
+
+                  // Sau khi Consumer phat hanh mobile-1.1 gui them "currency" -> Broker xac nhan XANH -> duoc phep deploy!
+                  ConsumerPactContract consumerPactV11 = new ConsumerPactContract(
+                          "mobile-1.1", Set.of("sku", "qty", "currency"), Set.of("orderId", "status"));
+                  boolean verifiedV11OnV2 = providerV2.verifyContract(consumerPactV11);
+                  List<VerificationResult> updatedMatrix = List.of(
+                          new VerificationResult("mobile-1.1", "order-svc-2.0", verifiedV11OnV2));
+                  if (!canIDeployConsumer("mobile-1.1", "order-svc-2.0", updatedMatrix)) {
+                      throw new AssertionError("mobile-1.1 da tuong thich voi order-svc-2.0 nhung can-i-deploy van chan!");
+                  }
+                  System.out.println("PASS ConsumerDrivenContractTestDemo: Detected mock drift on v1.0+v2.0, allowed v1.1+v2.0");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ConsumerDrivenContractTestDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ConsumerDrivenContractTestDemo.java && java ConsumerDrivenContractTestDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm một kịch bản ngược lại: Consumer v1.2 mong đợi thêm trường `"estimatedArrival"` trong response nhưng Provider v2.0 chưa trả -> xác nhận `verifyContract` bắt lỗi ngay phía Provider trước khi đẩy lên staging.
+            2. Gắn bước `pact-broker can-i-deploy --pacticipant order-svc --version $GIT_SHA --to-environment prod` làm job bắt buộc trong pipeline CD.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dự án Java sinh client từ OpenAPI và cập nhật đặc tả sau khi code đã triển khai, khiến nhóm web và nhóm backend cùng tin tài liệu của mình là nguồn sự thật; một request hợp lệ theo schema lại bị server từ chối. Đội phát triển cần xác định quy trình quản lý thay đổi, review hợp đồng và bằng chứng tương thích xuyên suốt thiết kế, CI và vận hành."
+        resolve: "Chuyển sang quy trình Contract-First (hoặc kiểm soát thay đổi hợp đồng tập trung trong Git với review bắt buộc của cả consumer và provider), dùng chính tệp OpenAPI đã duyệt làm nguồn sự thật duy nhất để sinh server interface/DTO và client SDK, kết hợp chạy kiểm tra breaking-change và request/response validation trong CI."
+        knowledge: "Single Source of Truth cho hợp đồng API đòi hỏi quy trình quản trị thay đổi xuyên suốt từ thiết kế, review liên nhóm đến xác minh tự động trên CI, tránh trôi lệch giữa tài liệu và mã triển khai."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi mã backend được viết xong trước rồi mới cập nhật file OpenAPI sau đó (hoặc cập nhật muộn), hợp đồng bị phân mảnh thành hai bản khác nhau: bản web/SDK sinh ra từ OpenAPI cũ và hành vi thực thi thật trên server Java.
+          - **Nguyên nhân gốc rễ:** Không có **Single Source of Truth** cho hợp đồng API; quy trình phát triển cho phép chỉnh sửa validation/payload trong controller hoặc DTO mà không đi qua bước review hợp đồng chung ở Git.
+          - **Hệ quả thực tế:** Request của frontend hợp lệ 100% theo file OpenAPI đã công bố lại bị server thực tế từ chối bằng `HTTP 400`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ContractFirstSingleSourceDemo {
+
+              // ===== BEFORE: Spec OpenAPI cu & Server tu sua validation ngam -> lech nhau! =====
+              record StaleOpenApiSpec(Set<String> allowedCurrencies) {}
+              record DriftServerValidator(Set<String> serverSecretCurrencies) {
+                  boolean validate(String currency) { return serverSecretCurrencies.contains(currency); }
+              }
+
+              // ===== AFTER: Contract-First Single Source of Truth - Spec sinh/dieu khien ca Client lan Server =====
+              record ApprovedOpenApiContract(String contractVersion, Set<String> requiredFields, Set<String> allowedCurrencies) {}
+
+              static class GeneratedClientSdk {
+                  private final ApprovedOpenApiContract spec;
+                  GeneratedClientSdk(ApprovedOpenApiContract spec) { this.spec = spec; }
+
+                  public Map<String, String> buildPaymentPayload(String orderId, String currency) {
+                      if (!spec.allowedCurrencies().contains(currency)) {
+                          throw new IllegalArgumentException("SDK chan som theo Spec: currency khong ho tro=" + currency);
+                      }
+                      return Map.of("orderId", orderId, "currency", currency);
+                  }
+              }
+
+              static class ContractDrivenServerController {
+                  private final ApprovedOpenApiContract spec;
+                  ContractDrivenServerController(ApprovedOpenApiContract spec) { this.spec = spec; }
+
+                  public String handle(Map<String, String> payload) {
+                      for (String req : spec.requiredFields()) {
+                          if (!payload.containsKey(req) || payload.get(req).isBlank()) {
+                              return "HTTP 400: Missing required field " + req;
+                          }
+                      }
+                      if (!spec.allowedCurrencies().contains(payload.get("currency"))) {
+                          return "HTTP 400: Unsupported currency";
+                      }
+                      return "HTTP 201 CREATED";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: Spec cu cho phep "USD", nhung server tu doi chi nhan "VND" -> request hop le theo spec bi 400!
+                  StaleOpenApiSpec staleSpec = new StaleOpenApiSpec(Set.of("VND", "USD"));
+                  DriftServerValidator driftedServer = new DriftServerValidator(Set.of("VND"));
+                  if (!staleSpec.allowedCurrencies().contains("USD") || driftedServer.validate("USD")) {
+                      throw new AssertionError("Ky vong Before bi troi lech giua Spec va Server!");
+                  }
+
+                  // After: Ca GeneratedClientSdk lan ContractDrivenServerController dung chung 1 ApprovedOpenApiContract
+                  ApprovedOpenApiContract singleSource = new ApprovedOpenApiContract(
+                          "1.2.0", Set.of("orderId", "currency"), Set.of("VND", "USD"));
+                  GeneratedClientSdk sdk = new GeneratedClientSdk(singleSource);
+                  ContractDrivenServerController server = new ContractDrivenServerController(singleSource);
+
+                  Map<String, String> payload = sdk.buildPaymentPayload("ORD-500", "USD");
+                  String serverResp = server.handle(payload);
+                  if (!"HTTP 201 CREATED".equals(serverResp)) {
+                      throw new AssertionError("Request sinh tu Contract-First bi server tu choi: " + serverResp);
+                  }
+                  System.out.println("PASS ContractFirstSingleSourceDemo: Contract v" + singleSource.contractVersion()
+                          + " -> Client & Server aligned: " + serverResp);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Lưu thành `ContractFirstSingleSourceDemo.java`, biên dịch và chạy:
+            ```bash
+            javac ContractFirstSingleSourceDemo.java && java ContractFirstSingleSourceDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử nâng `ApprovedOpenApiContract` thêm trường `customerChannel` vào `requiredFields` nhưng giữ payload thiếu trường đó — quan sát cả `GeneratedClientSdk` và `ContractDrivenServerController` đồng bộ bắt buộc ngay từ một nguồn hợp đồng duy nhất.
+            2. Trong dự án Maven/Gradle thật, cấu hình `openapi-generator-maven-plugin` sinh Java `@RequestMapping` interface từ file `openapi.yaml` (CODEOWNERS bắt buộc review liên nhóm cho mọi PR sửa file spec) kết hợp `oasdiff` trên CI.
+        readmeRelated:
+          anchorList: []

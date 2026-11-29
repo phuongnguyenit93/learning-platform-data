@@ -1,0 +1,1972 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế tương tác consumer, so khớp dữ liệu động và biến thể cấu trúc JSON"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java đặt hàng gọi API tồn kho của nhà cung cấp và kỳ vọng JSON luôn có quantity dạng số; provider đổi trường này thành chuỗi để hỗ trợ đối tác khác, khiến consumer gặp lỗi chỉ khi triển khai thật. Nhóm cần xác định tương tác nào phải được mô tả trong Pact và bằng chứng nào cho thấy thay đổi đã phá vỡ hợp đồng hiện hữu."
+        resolve: "Trong bài test Pact của consumer đặt hàng, định nghĩa interaction cho endpoint tra cứu/giữ tồn kho bằng PactDslJsonBody với integerType('quantity', 10) (hoặc numberType) để khóa cứng kiểu số của quantity cùng kiểu dữ liệu của các trường được đọc. Publish bản Pact lên Pact Broker và bắt buộc chạy pactVerify trong CI của provider; khi provider đổi quantity sang chuỗi, báo cáo diff của pactVerify (kỳ vọng Integer nhưng nhận String) chính là bằng chứng tự động chặn thay đổi phá vỡ hợp đồng trước khi triển khai."
+        knowledge: "Consumer-Driven Contract Testing với Pact đặt quyền khai báo kỳ vọng cấu trúc vào tay bên sử dụng thực tế. Một interaction hợp lệ không chỉ ghi nhận URL và status mà phải dùng type matcher chính xác trên từng trường consumer giải mã để bước xác minh provider phát hiện ngay sai lệch kiểu dữ liệu."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Consumer đặt hàng kỳ vọng `{"sku": "SKU-101", "quantity": 10}` để deserialize vào `int`/`Integer quantity`, nhưng chỉ kiểm thử bằng mock nội bộ giả lập dữ liệu cứng. Khi provider thay đổi response thành `{"sku": "SKU-101", "quantity": "10"}` (chuỗi ký tự để hỗ trợ đối tác khác), không có hợp đồng chính thức nào khóa kiểu dữ liệu số của `quantity` ở CI provider.
+          - **Payload gây lỗi khi triển khai thật:**
+            - *Trước thay đổi (consumer kỳ vọng):* `{"sku": "SKU-101", "quantity": 10}`
+            - *Sau thay đổi (provider phát hành):* `{"sku": "SKU-101", "quantity": "10"}` -> gây `MismatchedInputException` / sai lệch kiểu hoặc lỗi ép kiểu khi consumer bật `DeserializationFeature.FAIL_ON_NUMBERS_FOR_STRINGS` hay xử lý tính toán số học nghiêm ngặt.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Dưới đây là trọn bộ bài test Pact Consumer phía dịch vụ đặt hàng (khóa kiểu số bằng `integerType`) và bài test Provider Verification phía dịch vụ tồn kho:
+
+          ```java
+          // ===== CONSUMER TEST (order-service): InventoryClientPactTest.java =====
+          package com.example.order.contract;
+
+          import au.com.dius.pact.consumer.MockServer;
+          import au.com.dius.pact.consumer.dsl.PactDslJsonBody;
+          import au.com.dius.pact.consumer.dsl.PactDslWithProvider;
+          import au.com.dius.pact.consumer.junit5.PactConsumerTestExt;
+          import au.com.dius.pact.consumer.junit5.PactTestFor;
+          import au.com.dius.pact.core.model.RequestResponsePact;
+          import au.com.dius.pact.core.model.annotations.Pact;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.web.client.RestClient;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          @ExtendWith(PactConsumerTestExt.class)
+          class InventoryClientPactTest {
+
+              public record StockDto(String sku, int quantity) {}
+
+              @Pact(consumer = "order-service", provider = "inventory-service")
+              RequestResponsePact stockBySkuPact(PactDslWithProvider builder) {
+                  return builder
+                      .given("stock exists for SKU-101")
+                      .uponReceiving("a request to query inventory quantity as integer")
+                      .path("/api/v1/inventories/SKU-101")
+                      .method("GET")
+                      .willRespondWith()
+                      .status(200)
+                      .headers(java.util.Map.of("Content-Type", "application/json"))
+                      .body(new PactDslJsonBody()
+                          .stringType("sku", "SKU-101")
+                          .integerType("quantity", 10))
+                      .toPact();
+              }
+
+              @Test
+              @PactTestFor(pactMethod = "stockBySkuPact")
+              void shouldDeserializeNumericQuantityFromInventory(MockServer mockServer) {
+                  RestClient client = RestClient.create(mockServer.getUrl());
+                  StockDto dto = client.get()
+                      .uri("/api/v1/inventories/SKU-101")
+                      .retrieve()
+                      .body(StockDto.class);
+
+                  assertEquals("SKU-101", dto.sku());
+                  assertEquals(10, dto.quantity());
+              }
+          }
+          ```
+
+          ```java
+          // ===== PROVIDER VERIFICATION (inventory-service): InventoryProviderPactTest.java =====
+          package com.example.inventory.contract;
+
+          import au.com.dius.pact.provider.junit5.HttpTestTarget;
+          import au.com.dius.pact.provider.junit5.PactVerificationContext;
+          import au.com.dius.pact.provider.junit5.PactVerificationInvocationContextProvider;
+          import au.com.dius.pact.provider.junitsupport.Provider;
+          import au.com.dius.pact.provider.junitsupport.State;
+          import au.com.dius.pact.provider.junitsupport.loader.PactBroker;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.TestTemplate;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.server.LocalServerPort;
+
+          @Provider("inventory-service")
+          @PactBroker(url = "${PACT_BROKER_BASE_URL:http://localhost:9292}")
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class InventoryProviderPactTest {
+
+              @LocalServerPort
+              int port;
+
+              @BeforeEach
+              void setupTarget(PactVerificationContext context) {
+                  context.setTarget(new HttpTestTarget("localhost", port));
+              }
+
+              @State("stock exists for SKU-101")
+              void seedStock() {
+                  // Chuẩn bị bản ghi tồn kho SKU-101 với quantity = 10 trong DB test
+              }
+
+              @TestTemplate
+              @ExtendWith(PactVerificationInvocationContextProvider.class)
+              void verifyPact(PactVerificationContext context) {
+                  context.verifyInteraction();
+              }
+          }
+          ```
+
+          Bằng chứng tự động khi provider trả `"quantity": "10"` lúc chạy `pactVerify`:
+          ```text
+          $.quantity -> Expected 10 (Integer) to match type of "10" (String)
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Chạy phía consumer & publish Pact:** `./gradlew test pactPublish` (hoặc `./mvnw test pact:publish`) để sinh file JSON trong `build/pacts/order-service-inventory-service.json` chứa rule `"$.quantity": {"match": "type"}` và đẩy lên Pact Broker.
+          - **Chạy phía provider để chặn breaking change:** `./gradlew pactVerify` (hoặc `./mvnw test -Dtest=InventoryProviderPactTest`).
+          - **Case biên thực hành:** Thử đổi `quantity` trên controller provider sang `String` hoặc trả `quantity` dạng số thập phân `10.5` để quan sát `integerType` báo lỗi vs `decimalType`/`numberType`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một nhóm consumer dùng Pact mock provider để kiểm thử endpoint thanh toán; tất cả test phía consumer đều xanh nhưng provider thật đã đổi status trả về ở trường hợp thẻ bị từ chối. Người học cần đánh giá những giới hạn của việc chỉ kiểm tra trên mock và nhu cầu xác minh hợp đồng từ phía provider."
+        resolve: "Bổ sung quy trình xác minh hai đầu khép kín: sau khi consumer chạy Pact mock provider để sinh file Pact JSON cho cả kịch bản thanh toán thành công lẫn thẻ bị từ chối (khẳng định đúng status 402/422 và mã lỗi), bắt buộc publish Pact lên Pact Broker và cấu hình job @Provider/@PactBroker trong CI của provider thanh toán chạy lại chính file Pact đó vào controller/ứng dụng Spring thật. Đồng thời áp dụng cổng can-i-deploy để không cho phép phát hành consumer nếu chưa có bằng chứng verification PASS từ provider."
+        knowledge: "Pact mock server ở phía consumer chỉ giả lập chính kỳ vọng do consumer tự viết ra nên không thể tự chứng minh provider thật hoạt động giống vậy. Kiểm thử hợp đồng chỉ hoàn thiện khi khép vòng xác minh hai chiều (consumer generates contract -> provider replays and verifies contract)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Pact mock server ở phía consumer chỉ chạy lại chính đặc tả mà consumer tự khai báo (`willRespondWith().status(402)`). Nếu provider thật đã đổi nhánh thẻ bị từ chối từ HTTP `402 Payment Required` sang `422 Unprocessable Entity` (hoặc `400`), test của consumer vẫn xanh 100% vì mock server chỉ phát lại kỳ vọng cũ.
+          - **Điểm đứt gãy của quy trình:** Hợp đồng chỉ mới thực hiện **nửa vòng đầu** (Consumer -> Pact JSON), thiếu **nửa vòng xác minh ngược lại** (Broker -> Provider replay & verify + `can-i-deploy`).
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Khai báo interaction cho trường hợp thẻ bị từ chối ở consumer, kết hợp job provider replay trên controller thật và cổng kiểm tra `can-i-deploy` trong CI:
+
+          ```java
+          // ===== CONSUMER TEST: PaymentDeclinedPactTest.java =====
+          package com.example.checkout.contract;
+
+          import au.com.dius.pact.consumer.MockServer;
+          import au.com.dius.pact.consumer.dsl.PactDslJsonBody;
+          import au.com.dius.pact.consumer.dsl.PactDslWithProvider;
+          import au.com.dius.pact.consumer.junit5.PactConsumerTestExt;
+          import au.com.dius.pact.consumer.junit5.PactTestFor;
+          import au.com.dius.pact.core.model.RequestResponsePact;
+          import au.com.dius.pact.core.model.annotations.Pact;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.http.HttpStatus;
+          import org.springframework.http.MediaType;
+          import org.springframework.web.client.HttpClientErrorException;
+          import org.springframework.web.client.RestClient;
+
+          import java.util.Map;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+
+          @ExtendWith(PactConsumerTestExt.class)
+          class PaymentDeclinedPactTest {
+
+              @Pact(consumer = "checkout-service", provider = "payment-service")
+              RequestResponsePact declinedCardPact(PactDslWithProvider builder) {
+                  return builder
+                      .given("card 4000-DECLINED will be rejected by issuer")
+                      .uponReceiving("a payment request with a declined card")
+                      .path("/api/v1/payments")
+                      .method("POST")
+                      .headers(Map.of("Content-Type", "application/json"))
+                      .body(new PactDslJsonBody()
+                          .stringType("orderId", "ORD-900")
+                          .stringValue("cardToken", "tok_declined"))
+                      .willRespondWith()
+                      .status(402)
+                      .headers(Map.of("Content-Type", "application/json"))
+                      .body(new PactDslJsonBody()
+                          .stringType("errorCode", "CARD_DECLINED")
+                          .stringType("message", "Insufficient funds"))
+                      .toPact();
+              }
+
+              @Test
+              @PactTestFor(pactMethod = "declinedCardPact")
+              void shouldHandle402WhenCardDeclined(MockServer mockServer) {
+                  RestClient client = RestClient.create(mockServer.getUrl());
+                  HttpClientErrorException ex = assertThrows(HttpClientErrorException.class, () ->
+                      client.post()
+                          .uri("/api/v1/payments")
+                          .contentType(MediaType.APPLICATION_JSON)
+                          .body("{\"orderId\":\"ORD-900\",\"cardToken\":\"tok_declined\"}")
+                          .retrieve()
+                          .toBodilessEntity());
+
+                  assertEquals(HttpStatus.PAYMENT_REQUIRED, ex.getStatusCode());
+              }
+          }
+          ```
+
+          Cấu hình `build.gradle` phía provider bắt buộc publish kết quả xác minh về Broker và bước CI chặn deploy khi thiếu bằng chứng xanh từ provider:
+          ```groovy
+          // payment-service/build.gradle (bật publish kết quả xác minh về Pact Broker)
+          tasks.withType(Test).configureEach {
+              systemProperty "pact.verifier.publishResults", System.getenv("CI") ?: "false"
+              systemProperty "pact.provider.version", project.findProperty("gitSha") ?: "local"
+              systemProperty "pact.provider.branch", project.findProperty("gitBranch") ?: "main"
+          }
+          ```
+
+          ```yaml
+          # Bước gate trong pipeline phát hành checkout-service (GitHub Actions / CI)
+          - name: Verify compatibility before deploy
+            run: |
+              pact-broker can-i-deploy \
+                --pacticipant checkout-service \
+                --version "${{ github.sha }}" \
+                --to-environment production
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Bước 1:** Chạy `./gradlew test` ở `checkout-service` và `pactPublish` để đẩy tương tác status `402` lên Pact Broker.
+          - **Bước 2:** Chạy `./gradlew test` (chạy `PaymentProviderPactTest` với `-Dpact.verifier.publishResults=true`) ở `payment-service`. Nếu controller trả `422`, verification lập tức thất bại với thông báo `expected status 402 but was 422`.
+          - **Case biên thực hành:** Thử chạy `pact-broker can-i-deploy` cho `checkout-service` ngay sau bước publish mà chưa chạy provider verification để thấy lệnh trả exit code khác 0 (`unknown` verification result).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một API catalog trả thêm trường supplierRegion trong response; bộ kiểm thử contract phía consumer so sánh nguyên văn toàn bộ JSON nên từ chối thay đổi dù ứng dụng chỉ đọc id và title. Đội tích hợp cần xem xét phạm vi hợp đồng mà consumer thực sự phụ thuộc và mức độ chặt chẽ của bộ so khớp."
+        resolve: "Tái cấu trúc bài test Pact phía consumer theo nguyên tắc chỉ khai báo đúng những trường mà ứng dụng đặt hàng/hiển thị thực sự đọc (id, title) trong PactDslJsonBody, loại bỏ việc so khớp nguyên văn toàn bộ JSON snapshot của API catalog. Khi sử dụng Pact hoặc Spring Cloud Contract, áp dụng cơ chế khớp theo cấu trúc tối thiểu (Tolerant Reader) để provider có thể thêm trường mới như supplierRegion phục vụ consumer khác mà không làm thất bại verification."
+        knowledge: "Theo Postel's Law và mô hình Tolerant Reader trong Pact, consumer chỉ nên ràng buộc phần tập con (subset) các trường mình tiêu thụ trong response, cho phép provider tự do mở rộng trường bổ sung. So sánh toàn văn JSON biến thay đổi tương thích ngược thành false failure, làm mất tính linh hoạt tiến hóa API."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Consumer khai báo chuỗi JSON nguyên văn hoặc ép cấu hình kiểm tra chặt toàn bộ khóa trong response (`strict` snapshot) gồm cả các trường mà consumer không sử dụng. Khi provider bổ sung trường tương thích ngược `"supplierRegion": "APAC"` vào payload:
+            ```json
+            {"id": "CAT-1", "title": "Mechanical Keyboard", "supplierRegion": "APAC"}
+            ```
+            bộ kiểm thử so sánh nguyên văn báo lỗi dù mã ứng dụng consumer (`@JsonIgnoreProperties(ignoreUnknown = true)` hoặc Jackson mặc định) hoàn toàn đọc được `id` và `title`.
+          - **Hậu quả:** Tạo ra cảnh báo giả (*false positive*), ngăn provider phát hành tính năng mới cho các consumer khác dù hợp đồng thực tế của consumer này không hề bị vi phạm.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Áp dụng nguyên tắc **Tolerant Reader** trong Pact DSL của consumer (chỉ khóa đúng `id` và `title`, mặc định Pact cho phép provider trả thêm trường phụ không khai báo trong response body):
+
+          ```java
+          // ===== CONSUMER TEST: CatalogTolerantReaderPactTest.java =====
+          package com.example.storefront.contract;
+
+          import au.com.dius.pact.consumer.MockServer;
+          import au.com.dius.pact.consumer.dsl.PactDslJsonBody;
+          import au.com.dius.pact.consumer.dsl.PactDslWithProvider;
+          import au.com.dius.pact.consumer.junit5.PactConsumerTestExt;
+          import au.com.dius.pact.consumer.junit5.PactTestFor;
+          import au.com.dius.pact.core.model.RequestResponsePact;
+          import au.com.dius.pact.core.model.annotations.Pact;
+          import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.web.client.RestClient;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          @ExtendWith(PactConsumerTestExt.class)
+          class CatalogTolerantReaderPactTest {
+
+              // Tolerant Reader DTO: bỏ qua các trường mở rộng như supplierRegion
+              @JsonIgnoreProperties(ignoreUnknown = true)
+              public record ProductSummary(String id, String title) {}
+
+              @Pact(consumer = "storefront-web", provider = "catalog-service")
+              RequestResponsePact catalogItemPact(PactDslWithProvider builder) {
+                  return builder
+                      .given("product CAT-1 exists")
+                      .uponReceiving("get catalog item minimal fields only")
+                      .path("/api/v1/catalog/CAT-1")
+                      .method("GET")
+                      .willRespondWith()
+                      .status(200)
+                      .headers(java.util.Map.of("Content-Type", "application/json"))
+                      // Chỉ định nghĩa đúng 2 trường consumer đọc; KHÔNG copy toàn bộ JSON snapshot
+                      .body(new PactDslJsonBody()
+                          .stringType("id", "CAT-1")
+                          .stringType("title", "Mechanical Keyboard"))
+                      .toPact();
+              }
+
+              @Test
+              @PactTestFor(pactMethod = "catalogItemPact")
+              void shouldReadOnlyIdAndTitle(MockServer mockServer) {
+                  RestClient client = RestClient.create(mockServer.getUrl());
+                  ProductSummary summary = client.get()
+                      .uri("/api/v1/catalog/CAT-1")
+                      .retrieve()
+                      .body(ProductSummary.class);
+
+                  assertEquals("CAT-1", summary.id());
+                  assertEquals("Mechanical Keyboard", summary.title());
+              }
+          }
+          ```
+
+          Và trong unit test bổ sung của consumer, kiểm tra trực tiếp Tolerant Reader khi nhận thêm trường mới:
+          ```java
+          @Test
+          void shouldIgnoreExtraFieldsAddedByProvider() throws Exception {
+              var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+              String expandedJson = """
+                  {"id":"CAT-1","title":"Mechanical Keyboard","supplierRegion":"APAC"}
+                  """;
+              CatalogTolerantReaderPactTest.ProductSummary item =
+                  mapper.readValue(expandedJson, CatalogTolerantReaderPactTest.ProductSummary.class);
+              assertEquals("CAT-1", item.id());
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Chạy consumer & provider verification:** `./gradlew test` ở `storefront-web` và `./gradlew pactVerify` ở `catalog-service` khi endpoint `catalog-service` trả kèm `"supplierRegion": "APAC"`. Verification PASS vì Pact mặc định bỏ qua các khóa dư thừa ở response body.
+          - **Case biên thực hành:** Thử xóa trường `title` hoặc đổi `title` từ `String` sang `null` ở provider để xác nhận các trường có trong hợp đồng vẫn bị chặn chặt chẽ.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một consumer gửi mã đơn hàng dạng UUID và dấu thời gian thay đổi mỗi lần test, nhưng Pact ghi cố định một giá trị mẫu vào expectation; provider verification thất bại ở các bản chạy độc lập mặc dù kiểu dữ liệu đúng. Nhóm cần phân tích cách biểu diễn cấu trúc và ràng buộc giá trị cho dữ liệu động."
+        resolve: "Thay các chuỗi giá trị tĩnh trong PactDslJsonBody bằng các matcher động của Pact: dùng uuid('orderId') hoặc stringMatcher theo regex UUID chuẩn cho mã đơn hàng, và datetime('createdAt', ...) hoặc iso8601DateTimeWithMillis() cho dấu thời gian; phía Spring Cloud Contract dùng cặp regex/stubMatchers và testMatchers tương ứng. Nhờ đó, giá trị mẫu chỉ dùng để consumer chạy mock test, còn khi provider verify trên dữ liệu thật sinh mới mỗi lần chạy thì chỉ cần khớp đúng định dạng và kiểu dữ liệu."
+        knowledge: "Trong Pact và Spring Cloud Contract, giá trị cụ thể (example value) phục vụ pha sinh mock cho consumer, còn quy tắc so khớp (matching rules) phục vụ pha xác minh provider. Dùng so khớp cứng (literal matching) cho dữ liệu sinh động ở runtime như UUID hay timestamp sẽ khiến verification mất tính lặp lại."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Khi viết `.stringValue("orderId", UUID.randomUUID().toString())` hoặc `.stringValue("createdAt", Instant.now().toString())`, Pact không tạo `matchingRules` theo kiểu/pattern mà ghi quy tắc khớp tuyệt đối (literal match) vào file Pact JSON.
+          - **Hệ quả khi provider chạy verification:** Mỗi lần endpoint provider tạo đơn hàng mới đều sinh `orderId` và `createdAt` mới theo thời gian thực, khiến `pactVerify` báo lỗi dù định dạng UUID và ISO-8601 hoàn toàn hợp lệ:
+            ```text
+            $.orderId -> Expected "550e8400-e29b-41d4-a716-446655440000" to equal "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+            ```
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Dưới đây là cả hai hiện vật chuẩn cho **Pact JVM** (response/request dùng `uuid` + `datetime`) và **Spring Cloud Contract** (tách rõ giá trị sinh stub vs regex kiểm chứng test):
+
+          ```java
+          // ===== PACT JVM (Consumer DSL): DynamicFieldsPactTest.java =====
+          package com.example.order.contract;
+
+          import au.com.dius.pact.consumer.MockServer;
+          import au.com.dius.pact.consumer.dsl.PactDslJsonBody;
+          import au.com.dius.pact.consumer.dsl.PactDslWithProvider;
+          import au.com.dius.pact.consumer.junit5.PactConsumerTestExt;
+          import au.com.dius.pact.consumer.junit5.PactTestFor;
+          import au.com.dius.pact.core.model.RequestResponsePact;
+          import au.com.dius.pact.core.model.annotations.Pact;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.http.MediaType;
+          import org.springframework.web.client.RestClient;
+
+          import java.time.Instant;
+          import java.util.Map;
+          import java.util.UUID;
+
+          import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+          @ExtendWith(PactConsumerTestExt.class)
+          class DynamicFieldsPactTest {
+
+              public record OrderReceipt(UUID orderId, Instant createdAt, String status) {}
+
+              @Pact(consumer = "checkout-bff", provider = "order-service")
+              RequestResponsePact createOrderDynamicPact(PactDslWithProvider builder) {
+                  return builder
+                      .given("customer C-01 is active")
+                      .uponReceiving("create order with dynamic request and response UUID/timestamp")
+                      .path("/api/v1/orders")
+                      .method("POST")
+                      .headers(Map.of("Content-Type", "application/json"))
+                      .body(new PactDslJsonBody()
+                          .uuid("requestId", "11111111-1111-1111-1111-111111111111")
+                          .datetime("requestedAt", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                              Instant.parse("2026-01-15T08:30:00.123Z")))
+                      .willRespondWith()
+                      .status(201)
+                      .headers(Map.of("Content-Type", "application/json"))
+                      .body(new PactDslJsonBody()
+                          .uuid("orderId", "550e8400-e29b-41d4-a716-446655440000")
+                          .datetime("createdAt", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                              Instant.parse("2026-01-15T08:30:01.000Z"))
+                          .stringMatcher("status", "^(CREATED|PENDING)$", "CREATED"))
+                      .toPact();
+              }
+
+              @Test
+              @PactTestFor(pactMethod = "createOrderDynamicPact")
+              void shouldParseGeneratedOrderReceipt(MockServer mockServer) {
+                  RestClient client = RestClient.create(mockServer.getUrl());
+                  // Runtime sinh UUID và Instant thật mới hoàn toàn -> vẫn khớp regex/uuid matcher trên mock
+                  String payload = String.format(
+                      "{\"requestId\":\"%s\",\"requestedAt\":\"2026-05-01T10:00:00.456Z\"}",
+                      UUID.randomUUID());
+
+                  OrderReceipt receipt = client.post()
+                      .uri("/api/v1/orders")
+                      .contentType(MediaType.APPLICATION_JSON)
+                      .body(payload)
+                      .retrieve()
+                      .body(OrderReceipt.class);
+
+                  assertNotNull(receipt.orderId());
+                  assertNotNull(receipt.createdAt());
+              }
+          }
+          ```
+
+          ```groovy
+          // ===== SPRING CLOUD CONTRACT (contracts/createOrder.groovy) =====
+          org.springframework.cloud.contract.spec.Contract.make {
+              description "Create order with dynamic UUID and ISO-8601 timestamp"
+              request {
+                  method POST()
+                  url "/api/v1/orders"
+                  headers { contentType(applicationJson()) }
+                  body(
+                      requestId: $(consumer(regex('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')),
+                                   producer('11111111-1111-1111-1111-111111111111')),
+                      requestedAt: $(consumer(isoDateTimeWithMillis()),
+                                     producer('2026-01-15T08:30:00.123Z'))
+                  )
+              }
+              response {
+                  status CREATED()
+                  headers { contentType(applicationJson()) }
+                  body(
+                      orderId: $(consumer('550e8400-e29b-41d4-a716-446655440000'),
+                                 producer(regex('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'))),
+                      createdAt: $(consumer('2026-01-15T08:30:01.000Z'),
+                                   producer(regex('\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z')))
+                  )
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm tra file Pact JSON sinh ra:** Đọc mục `matchingRules` trong `build/pacts/checkout-bff-order-service.json` để xác nhận đã có rule `regex`/`datetime` thay vì literal value.
+          - **Chạy verification lặp lại:** Chạy `./gradlew pactVerify` nhiều lần liên tiếp dù server sinh `UUID.randomUUID()` mới mỗi lượt.
+          - **Case biên thực hành:** Kiểm tra trường hợp provider trả timestamp thiếu phần mili-giây (`2026-01-15T08:30:01Z`) hoặc có offset `+07:00`; điều chỉnh `datetime` format hoặc regex ISO-8601 để khớp đúng chuẩn hệ thống.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một API trả danh sách sản phẩm có thể rỗng hoặc chứa nhiều phần tử; Pact consumer chỉ lưu tương tác với đúng một sản phẩm nên provider mới thay đổi cách trả collection rỗng mà không bị phát hiện. Người học cần đánh giá tập biến thể cần đưa vào hợp đồng theo cách consumer sử dụng danh sách."
+        resolve: "Tách các biến thể cấu trúc danh sách thành những interaction kèm provider state tương ứng trong Pact/Spring Cloud Contract: một interaction dùng eachLike()/minArrayLike(..., 1) để xác minh cấu trúc từng phần tử khi có dữ liệu, và một interaction riêng với provider state 'no products available' khẳng định response trả về mảng rỗng [] (không phải null hoặc object lỗi). Phía consumer cũng dùng các interaction này để kiểm thử đủ hai luồng xử lý danh sách có phần tử và danh sách rỗng."
+        knowledge: "Một matcher eachLike trong Pact yêu cầu tối thiểu một phần tử để kiểm chứng cấu trúc object bên trong nên tự nó không bao phủ được trường hợp tập rỗng []. Khi consumer phân biệt hành vi giữa danh sách rỗng [] với null hoặc lỗi, hợp đồng phải chứa tường minh cả biến thể rỗng lẫn biến thể có phần tử."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Matcher `eachLike("items", ...)` trong Pact luôn giả định mảng có tối thiểu 1 phần tử (`min = 1`) để có mẫu đối chiếu schema bên trong phần tử. Vì vậy, bài test chỉ phủ đúng trạng thái "có dữ liệu". Nếu provider sửa logic khi không tìm thấy sản phẩm từ `{"items": []}` (`200 OK`) sang `{"items": null}` hoặc `404 Not Found`, verification hoàn toàn không phát hiện vì chưa từng chạy vào nhánh rỗng.
+          - **Rủi ro phía consumer:** Mã consumer gọi `response.items().size()` hoặc duyệt danh sách có thể gặp `NullPointerException` hoặc hiển thị trang lỗi 500 thay vì màn hình "Không có sản phẩm".
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Tách thành **2 interaction với 2 `@State` độc lập** trong cùng class Pact consumer test để khóa cả cấu trúc phần tử lẫn cấu trúc tập rỗng `[]`:
+
+          ```java
+          // ===== CONSUMER TEST: ProductSearchCollectionPactTest.java =====
+          package com.example.storefront.contract;
+
+          import au.com.dius.pact.consumer.MockServer;
+          import au.com.dius.pact.consumer.dsl.PactDslJsonBody;
+          import au.com.dius.pact.consumer.dsl.PactDslWithProvider;
+          import au.com.dius.pact.consumer.junit5.PactConsumerTestExt;
+          import au.com.dius.pact.consumer.junit5.PactTestFor;
+          import au.com.dius.pact.core.model.RequestResponsePact;
+          import au.com.dius.pact.core.model.annotations.Pact;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.web.client.RestClient;
+
+          import java.util.List;
+          import java.util.Map;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertFalse;
+          import static org.junit.jupiter.api.Assertions.assertTrue;
+
+          @ExtendWith(PactConsumerTestExt.class)
+          class ProductSearchCollectionPactTest {
+
+              public record ProductItem(String id, String name, long price) {}
+              public record ProductListResponse(List<ProductItem> items) {}
+
+              @Pact(consumer = "storefront-web", provider = "catalog-service")
+              RequestResponsePact nonEmptyProductsPact(PactDslWithProvider builder) {
+                  return builder
+                      .given("catalog has active electronics products")
+                      .uponReceiving("search products returning at least one item")
+                      .path("/api/v1/products")
+                      .query("category=electronics")
+                      .method("GET")
+                      .willRespondWith()
+                      .status(200)
+                      .headers(Map.of("Content-Type", "application/json"))
+                      .body(new PactDslJsonBody()
+                          .minArrayLike("items", 1, item -> item
+                              .stringType("id", "P-100")
+                              .stringType("name", "USB-C Hub")
+                              .integerType("price", 450000)))
+                      .toPact();
+              }
+
+              @Pact(consumer = "storefront-web", provider = "catalog-service")
+              RequestResponsePact emptyProductsPact(PactDslWithProvider builder) {
+                  return builder
+                      .given("catalog has no products in category")
+                      .uponReceiving("search products returning empty array")
+                      .path("/api/v1/products")
+                      .query("category=discontinued")
+                      .method("GET")
+                      .willRespondWith()
+                      .status(200)
+                      .headers(Map.of("Content-Type", "application/json"))
+                      .body("{\"items\":[]}")
+                      .toPact();
+              }
+
+              @Test
+              @PactTestFor(pactMethod = "nonEmptyProductsPact")
+              void shouldParseProductList(MockServer mockServer) {
+                  var resp = RestClient.create(mockServer.getUrl())
+                      .get().uri("/api/v1/products?category=electronics")
+                      .retrieve().body(ProductListResponse.class);
+                  assertFalse(resp.items().isEmpty());
+              }
+
+              @Test
+              @PactTestFor(pactMethod = "emptyProductsPact")
+              void shouldReceiveEmptyArrayNotNullWhenNoProducts(MockServer mockServer) {
+                  var resp = RestClient.create(mockServer.getUrl())
+                      .get().uri("/api/v1/products?category=discontinued")
+                      .retrieve().body(ProductListResponse.class);
+                  assertTrue(resp.items().isEmpty());
+                  assertEquals(0, resp.items().size());
+              }
+          }
+          ```
+
+          Phía provider thiết lập tương ứng hai phương thức `@State`:
+          ```java
+          @State("catalog has active electronics products")
+          void seedElectronics() {
+              productRepo.save(new Product("P-100", "USB-C Hub", "electronics", 450000L));
+          }
+
+          @State("catalog has no products in category")
+          void clearDiscontinuedCategory() {
+              productRepo.deleteByCategory("discontinued");
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Chạy kiểm chứng:** `./gradlew test` ở `storefront-web` tạo cả 2 interaction trong file Pact, sau đó `./gradlew pactVerify` ở `catalog-service` thực thi cả 2 `@State`. Nếu provider trả `{"items": null}` ở nhánh rỗng, `pactVerify` thất bại ngay.
+          - **Case biên thực hành:** Trường hợp API phân trang trả về mảng JSON gốc `[...]` (top-level array) thay vì bọc trong `{"items": []}`: dùng `PactDslJsonArray.arrayMinLike(1)` cho nhánh có dữ liệu và `"[]"` cho nhánh rỗng.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một ứng dụng bán vé dùng response JSON có trường seatNumber đôi khi vắng mặt khi chưa chọn ghế và đôi khi chứa null; contract hiện chỉ kiểm tra kiểu string của trường khi có giá trị. Nhóm cần xác định ngữ nghĩa trường tùy chọn và những trường hợp kiểm thử bảo vệ khả năng tương thích."
+        resolve: "Làm rõ trong đặc tả hợp đồng giữa hai trạng thái: đã gán ghế và chưa chọn ghế, sau đó biểu diễn riêng biệt trong Pact bằng các interaction theo từng provider state (trạng thái 'ticket has assigned seat' kiểm tra stringType('seatNumber'), trạng thái 'ticket without seat' kiểm tra chính xác trường hợp seatNumber=null bằng nullValue hoặc vắng mặt nếu DTO bỏ qua trường null). Phía consumer Spring/Jackson cần viết test deserialize cả ba dạng (có chuỗi, null, vắng khóa) để bảo đảm không ném NullPointerException."
+        knowledge: "Matcher kiểu stringType trong Pact chỉ hợp lệ khi giá trị là chuỗi khác null, nên nếu provider trả null hoặc lược bỏ khóa trong một nhánh nghiệp vụ, verification sẽ thất bại nếu chưa tách trạng thái. Khai báo từng kịch bản tùy chọn theo provider state giúp bảo vệ cả serialization của provider lẫn khả năng xử lý an toàn của consumer."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** `PactDslJsonBody.stringType("seatNumber", "12A")` tạo quy tắc yêu cầu khóa `seatNumber` **phải tồn tại và khác `null`**. Khi provider trả vé chưa chọn ghế dưới dạng `{"ticketId":"T-2","seatNumber":null}` hoặc `{"ticketId":"T-2"}` (do cấu hình Jackson `@JsonInclude(Include.NON_NULL)`), verification thất bại ngẫu nhiên nếu state dữ liệu test rơi vào vé chưa gán ghế; ngược lại nếu consumer chỉ test với `"12A"`, hàm `ticket.seatNumber().trim()` ở consumer sẽ nổ `NullPointerException` ngoài production.
+          - **Lỗi thiếu ranh giới hợp đồng:** Chưa chuẩn hóa trong đặc tả giữa provider và consumer xem trạng thái chưa chọn ghế trả `seatNumber: null` hay lược bỏ khóa, và consumer chưa được kiểm thử đủ cả 3 dạng biểu diễn.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Quy ước tường minh hai trạng thái nghiệp vụ trong Pact và kiểm thử phòng vệ cả 3 biến thể JSON ở phía consumer:
+
+          ```java
+          // ===== CONSUMER CONTRACT & DESERIALIZATION TEST: TicketSeatPactTest.java =====
+          package com.example.ticketing.contract;
+
+          import au.com.dius.pact.consumer.MockServer;
+          import au.com.dius.pact.consumer.dsl.PactDslJsonBody;
+          import au.com.dius.pact.consumer.dsl.PactDslWithProvider;
+          import au.com.dius.pact.consumer.junit5.PactConsumerTestExt;
+          import au.com.dius.pact.consumer.junit5.PactTestFor;
+          import au.com.dius.pact.core.model.RequestResponsePact;
+          import au.com.dius.pact.core.model.annotations.Pact;
+          import com.fasterxml.jackson.databind.ObjectMapper;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.web.client.RestClient;
+
+          import java.util.Map;
+          import java.util.Optional;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertNull;
+
+          @ExtendWith(PactConsumerTestExt.class)
+          class TicketSeatPactTest {
+
+              public record TicketDto(String ticketId, String seatNumber) {
+                  public String displaySeat() {
+                      return Optional.ofNullable(seatNumber).orElse("UNASSIGNED");
+                  }
+              }
+
+              @Pact(consumer = "booking-portal", provider = "ticket-service")
+              RequestResponsePact assignedSeatPact(PactDslWithProvider builder) {
+                  return builder
+                      .given("ticket T-1 has assigned seat 12A")
+                      .uponReceiving("get ticket with assigned seat")
+                      .path("/api/v1/tickets/T-1")
+                      .method("GET")
+                      .willRespondWith()
+                      .status(200)
+                      .headers(Map.of("Content-Type", "application/json"))
+                      .body(new PactDslJsonBody()
+                          .stringType("ticketId", "T-1")
+                          .stringType("seatNumber", "12A"))
+                      .toPact();
+              }
+
+              @Pact(consumer = "booking-portal", provider = "ticket-service")
+              RequestResponsePact unassignedSeatNullPact(PactDslWithProvider builder) {
+                  return builder
+                      .given("ticket T-2 has no assigned seat")
+                      .uponReceiving("get ticket without seat returning null")
+                      .path("/api/v1/tickets/T-2")
+                      .method("GET")
+                      .willRespondWith()
+                      .status(200)
+                      .headers(Map.of("Content-Type", "application/json"))
+                      .body(new PactDslJsonBody()
+                          .stringType("ticketId", "T-2")
+                          .nullValue("seatNumber"))
+                      .toPact();
+              }
+
+              @Test
+              @PactTestFor(pactMethod = "assignedSeatPact")
+              void shouldReadAssignedSeat(MockServer mockServer) {
+                  TicketDto dto = RestClient.create(mockServer.getUrl())
+                      .get().uri("/api/v1/tickets/T-1").retrieve().body(TicketDto.class);
+                  assertEquals("12A", dto.displaySeat());
+              }
+
+              @Test
+              @PactTestFor(pactMethod = "unassignedSeatNullPact")
+              void shouldHandleNullSeatSafely(MockServer mockServer) {
+                  TicketDto dto = RestClient.create(mockServer.getUrl())
+                      .get().uri("/api/v1/tickets/T-2").retrieve().body(TicketDto.class);
+                  assertNull(dto.seatNumber());
+                  assertEquals("UNASSIGNED", dto.displaySeat());
+              }
+
+              @Test
+              void shouldDeserializeOmittedSeatFieldSafely() throws Exception {
+                  ObjectMapper mapper = new ObjectMapper();
+                  TicketDto omitted = mapper.readValue("{\"ticketId\":\"T-3\"}", TicketDto.class);
+                  assertNull(omitted.seatNumber());
+                  assertEquals("UNASSIGNED", omitted.displaySeat());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Chạy provider verification:** `./gradlew pactVerify` sẽ chạy cả `@State("ticket T-1 has assigned seat 12A")` và `@State("ticket T-2 has no assigned seat")` để bảo đảm cấu hình Jackson của provider nhất quán (trả `null` chứ không bất ngờ đổi sang bỏ khóa).
+          - **Case biên thực hành:** Nếu đội provider đổi sang `@JsonInclude(Include.NON_NULL)` và lược bỏ khóa `seatNumber`, sửa `unassignedSeatNullPact` thành body chỉ khai báo `stringType("ticketId", "T-2")` (hoặc kiểm tra vắng mặt trong test provider) và thống nhất quy ước chung qua OpenAPI `nullable: true` vs optional property.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Quản lý phiên bản hợp đồng, nhánh và ma trận tương thích trên Pact Broker"
+    cases:
+      - index: 0
+        situation: "Một provider Spring đổi tên trường customerId thành customerCode rồi cập nhật đồng loạt các test nội bộ; provider verification vẫn xanh trong môi trường của họ, nhưng ứng dụng consumer cũ chưa phát hành phiên bản mới. Đội phát triển cần xác định nguồn hợp đồng phía consumer và dữ liệu phiên bản cần đối chiếu trước khi triển khai."
+        resolve: "Không để provider tự sửa file hợp đồng cục bộ; thiết lập Pact Broker làm nguồn lưu trữ hợp đồng do chính pipeline consumer publish gắn với version/SHA và trạng thái deployedOrReleased. Trong cấu hình @PactBroker của provider Spring, sử dụng consumerVersionSelectors trỏ tới các phiên bản consumer đang chạy ở production/staging (như deployedOrReleased: true và mainBranch: true), đồng thời chạy pact-broker can-i-deploy trước khi phát hành để chặn việc đổi tên trường cho đến khi consumer cũ ngừng sử dụng customerId."
+        knowledge: "Bản chất của Consumer-Driven Contract Testing là hợp đồng do consumer sở hữu và xuất bản dựa trên mã consumer thực tế. Khi kiểm thử đa môi trường, provider phải đối chiếu không chỉ với nhánh chính mới nhất mà với tất cả phiên bản consumer đang triển khai thực tế trên Pact Broker."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Nhóm provider tự sao chép file Pact JSON vào thư mục `src/test/resources/pacts` nội bộ (hoặc tự sửa `customerId` -> `customerCode` trong file hợp đồng cục bộ) thay vì kéo hợp đồng thực tế từ **Pact Broker**. Vì vậy bộ test provider tự kiểm chứng trên kỳ vọng giả định của chính mình, bỏ qua bản consumer đang chạy ở production vẫn đọc `customerId`.
+          - **Rủi ro phát hành:** Khi provider triển khai bản trả `{"customerCode": "C-10"}`, consumer cũ vẫn đọc `dto.customerId()` nhận `null` và gãy luồng nghiệp vụ.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Xóa bỏ file Pact cục bộ khỏi repo provider; cấu hình `@PactBroker` trên lớp verification của Spring provider sử dụng `consumerVersionSelectors` (`mainBranch` + `deployedOrReleased`) kết hợp cổng `can-i-deploy` trong CI:
+
+          ```java
+          // ===== PROVIDER VERIFICATION: CustomerProviderPactTest.java =====
+          package com.example.customer.contract;
+
+          import au.com.dius.pact.provider.junit5.HttpTestTarget;
+          import au.com.dius.pact.provider.junit5.PactVerificationContext;
+          import au.com.dius.pact.provider.junit5.PactVerificationInvocationContextProvider;
+          import au.com.dius.pact.provider.junitsupport.Provider;
+          import au.com.dius.pact.provider.junitsupport.State;
+          import au.com.dius.pact.provider.junitsupport.loader.PactBroker;
+          import au.com.dius.pact.provider.junitsupport.loader.PactBrokerConsumerVersionSelectors;
+          import au.com.dius.pact.provider.junitsupport.loader.SelectorBuilder;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.TestTemplate;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.server.LocalServerPort;
+
+          @Provider("customer-service")
+          @PactBroker(url = "${PACT_BROKER_BASE_URL:http://localhost:9292}")
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class CustomerProviderPactTest {
+
+              @LocalServerPort
+              int port;
+
+              @PactBrokerConsumerVersionSelectors
+              public static SelectorBuilder consumerVersionSelectors() {
+                  return new SelectorBuilder()
+                      .mainBranch()
+                      .deployedOrReleased();
+              }
+
+              @BeforeEach
+              void setupTarget(PactVerificationContext context) {
+                  context.setTarget(new HttpTestTarget("localhost", port));
+              }
+
+              @State("customer C-10 exists")
+              void seedCustomer() {
+                  // Chuẩn bị khách hàng C-10 trong DB test
+              }
+
+              @TestTemplate
+              @ExtendWith(PactVerificationInvocationContextProvider.class)
+              void verifyPact(PactVerificationContext context) {
+                  context.verifyInteraction();
+              }
+          }
+          ```
+
+          Lệnh cổng kiểm tra tương thích trước khi provider deploy lên production:
+          ```bash
+          pact-broker can-i-deploy \
+            --pacticipant customer-service \
+            --version "$GIT_COMMIT_SHA" \
+            --to-environment production
+          ```
+          Khi consumer bản production vẫn yêu cầu `customerId`, kết quả kiểm chứng thất bại (`Expected a field 'customerId' but was missing`) và `can-i-deploy` trả exit code `1`.
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm tra nguồn hợp đồng:** Đảm bảo không còn `@PactFolder(...)` trong test CI của provider (chỉ dùng `@PactBroker`).
+          - **Chiến lược chuyển đổi an toàn (Expand-Contract):** Thay vì xóa ngay `customerId`, provider trả song song cả `customerId` và `customerCode` trong giai đoạn chuyển tiếp -> verification pass cho cả consumer cũ và mới; chỉ xóa `customerId` khi bản consumer cũ đã được thay thế khỏi production (`record-deployment` mới).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Hai consumer của dịch vụ vận chuyển đang chạy v1 và v2 với yêu cầu khác nhau về trường deliveryWindow; một provider build chỉ xác minh Pact mới nhất của consumer v2 và bỏ qua consumer v1 còn hoạt động. Người học cần đánh giá cách lựa chọn tập phiên bản hợp đồng cần xác minh trong Pact Broker."
+        resolve: "Cấu hình consumerVersionSelectors trên provider verification trong Pact Broker để thu thập đầy đủ mọi consumer có phiên bản đang triển khai ở các môi trường sống (deployedOrReleased: true cho production và staging) thay vì chỉ chọn một nhánh hoặc một phiên bản mới nhất toàn cục. Trong Pact Broker, đảm bảo v1 và v2 được phân biệt rõ bằng tên consumer hoặc phiên bản đã record-deployment trên môi trường, để mỗi lần provider build đều xác minh song song cả yêu cầu deliveryWindow của v1 lẫn v2."
+        knowledge: "Pact Broker hỗ trợ cơ chế consumerVersionSelectors (thay cho tags cũ) để truy vấn chính xác tập hợp đồng đang có hiệu lực theo nhánh chính và các môi trường đã triển khai. Bỏ sót một phiên bản consumer đang hoạt động ở production khỏi tập selector sẽ làm mất tác dụng bảo vệ tương thích ngược của bộ verification."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Cấu hình verification phía `shipping-service` chỉ lấy một phiên bản `latest` hoặc chỉ đọc từ `mainBranch()` mới nhất của consumer:
+            - `consumer v1` (đang chạy ở production) yêu cầu `"deliveryWindow": "09:00-12:00"` (String).
+            - `consumer v2` (mới lên nhánh `main` hoặc staging) yêu cầu `"deliveryWindow": {"start": "09:00", "end": "12:00"}` (Object).
+          - **Hậu quả:** Chỉ kiểm tra v2 khiến provider nghĩ cấu trúc object mới đã hợp lệ, phát hành lên production và làm sập toàn bộ consumer v1 đang còn phục vụ người dùng.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cấu hình `SelectorBuilder` trong provider verification và quy trình `record-deployment` rõ ràng để Pact Broker tự động gom cả phiên bản `v1` (đang chạy production) lẫn `v2` (ở `mainBranch` / `staging`):
+
+          ```java
+          // ===== PROVIDER VERIFICATION: ShippingProviderPactTest.java =====
+          package com.example.shipping.contract;
+
+          import au.com.dius.pact.provider.junit5.HttpTestTarget;
+          import au.com.dius.pact.provider.junit5.PactVerificationContext;
+          import au.com.dius.pact.provider.junit5.PactVerificationInvocationContextProvider;
+          import au.com.dius.pact.provider.junitsupport.Provider;
+          import au.com.dius.pact.provider.junitsupport.State;
+          import au.com.dius.pact.provider.junitsupport.loader.PactBroker;
+          import au.com.dius.pact.provider.junitsupport.loader.PactBrokerConsumerVersionSelectors;
+          import au.com.dius.pact.provider.junitsupport.loader.SelectorBuilder;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.TestTemplate;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.server.LocalServerPort;
+
+          @Provider("shipping-service")
+          @PactBroker(url = "${PACT_BROKER_BASE_URL:http://localhost:9292}")
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class ShippingProviderPactTest {
+
+              @LocalServerPort
+              int port;
+
+              @PactBrokerConsumerVersionSelectors
+              public static SelectorBuilder selectors() {
+                  return new SelectorBuilder()
+                      // Toàn bộ phiên bản consumer đang chạy ở bất kỳ môi trường sống nào (v1 prod, v2 staging...)
+                      .deployedOrReleased()
+                      // Cộng thêm phiên bản đầu nhánh main mới nhất của mọi consumer
+                      .mainBranch()
+                      // Tùy chọn hỗ trợ nhánh matching của chính provider khi làm PR
+                      .matchingBranch();
+              }
+
+              @BeforeEach
+              void before(PactVerificationContext context) {
+                  context.setTarget(new HttpTestTarget("localhost", port));
+              }
+
+              @State("shipment SHP-1 exists")
+              void seedShipment() {
+                  // Thiết lập shipment SHP-1
+              }
+
+              @TestTemplate
+              @ExtendWith(PactVerificationInvocationContextProvider.class)
+              void pactVerificationTestTemplate(PactVerificationContext context) {
+                  context.verifyInteraction();
+              }
+          }
+          ```
+
+          Ghi nhận triển khai để selector `deployedOrReleased()` nhìn thấy cả `v1` (production) và `v2` (staging):
+          ```bash
+          # Consumer v1 đang phục vụ thực tế ở production
+          pact-broker record-deployment \
+            --pacticipant mobile-app --version 1.8.0+sha1111 \
+            --environment production
+
+          # Consumer v2 mới phát hành lên staging
+          pact-broker record-deployment \
+            --pacticipant mobile-app --version 2.0.0+sha2222 \
+            --environment staging
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng tập hợp đồng được kéo về:** Khi chạy `./gradlew test -Dtest=ShippingProviderPactTest --info`, quan sát log Pact hiển thị cả 2 bản Pact được verify: `mobile-app` version `1.8.0+sha1111` (from environment production) và `2.0.0+sha2222` (from environment staging).
+          - **Case biên thực hành:** Nếu một bản v1 không thể thay đổi hợp đồng ngay, thiết kế provider hỗ trợ versioning endpoint (`/api/v1/shipments` vs `/api/v2/shipments`) hoặc header phiên bản để cả hai bản hợp đồng đều xanh song song trên ma trận.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Trong Pact Broker, bản provider vừa xác minh hợp đồng của nhánh main mới nhất nhưng chưa có kết quả cho bản consumer hiện đang chạy ở production; pipeline lại hiển thị biểu tượng thành công và nhóm muốn phát hành ngay. Nhóm cần phân tích mối liên hệ giữa phiên bản triển khai thực tế, kết quả verification và quyết định tương thích."
+        resolve: "Không dựa vào biểu tượng xanh của lần chạy trên nhánh main để suy diễn an toàn phát hành lên production; tích hợp lệnh pact-broker can-i-deploy --pacticipant <provider> --version <sha> --to-environment production làm cổng bắt buộc trong pipeline release. Lệnh này kiểm tra ma trận xác minh (verification matrix) đối chiếu đúng phiên bản provider ứng viên với đúng phiên bản consumer đã được record-deployment tại production, và sẽ trả về thất bại nếu thiếu kết quả xác minh cho cặp phiên bản đó."
+        knowledge: "Trạng thái verification trên Pact Broker chỉ có giá trị cho cặp (consumer version, provider version) cụ thể đã được chạy thử cùng nhau. Cổng can-i-deploy sử dụng dữ liệu record-deployment/record-release để bảo đảm tính tương thích giữa bản sắp phát hành với toàn bộ dịch vụ đang thực sự vận hành tại môi trường đích."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Nhóm phát hành nhìn vào badge xanh trên giao diện nhánh `main` của Broker (thể hiện kết quả cặp `(consumer=main@sha200, provider=main@sha999)`) và lầm tưởng provider `sha999` đã tương thích với môi trường `production`. Trong thực tế, trên `production` đang chạy `consumer@sha120` (một bản cũ hơn chưa hề có bản ghi verification nào với `provider@sha999`).
+          - **Minh họa ma trận (Pact Matrix):**
+            - `(consumer@sha200, provider@sha999)` -> **PASS** (trên `main`)
+            - `(consumer@sha120 [production], provider@sha999)` -> **UNKNOWN / MISSING** -> không đủ cơ sở phát hành lên `production`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Đoạn workflow CI/CD (GitHub Actions) khóa bước phát hành `production` bằng `pact-broker can-i-deploy` và cập nhật môi trường bằng `record-deployment`:
+
+          ```yaml
+          # .github/workflows/deploy-provider-prod.yml
+          name: Deploy Provider to Production
+
+          on:
+            workflow_dispatch:
+              inputs:
+                provider_version:
+                  required: true
+                  description: "Immutable commit SHA of provider artifact"
+
+          jobs:
+            compatibility-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - name: Check Pact Matrix against Production environment
+                  env:
+                    PACT_BROKER_BASE_URL: ${{ secrets.PACT_BROKER_BASE_URL }}
+                    PACT_BROKER_TOKEN: ${{ secrets.PACT_BROKER_TOKEN }}
+                  run: |
+                    pact-broker can-i-deploy \
+                      --pacticipant inventory-service \
+                      --version "${{ inputs.provider_version }}" \
+                      --to-environment production \
+                      --retry-while-unknown 6 \
+                      --retry-interval 10
+
+            deploy-production:
+              needs: compatibility-gate
+              runs-on: ubuntu-latest
+              steps:
+                - name: Deploy provider artifact
+                  run: echo "Deploying inventory-service:${{ inputs.provider_version }} to production"
+
+                - name: Record deployment in Pact Broker
+                  if: success()
+                  env:
+                    PACT_BROKER_BASE_URL: ${{ secrets.PACT_BROKER_BASE_URL }}
+                    PACT_BROKER_TOKEN: ${{ secrets.PACT_BROKER_TOKEN }}
+                  run: |
+                    pact-broker record-deployment \
+                      --pacticipant inventory-service \
+                      --version "${{ inputs.provider_version }}" \
+                      --environment production
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm tra từ chối khi thiếu verification:** Chạy thử `pact-broker can-i-deploy --pacticipant inventory-service --version sha999 --to-environment production` khi `consumer@sha120` đang gắn ở `production` và chưa verify cặp `(sha120, sha999)`. Lệnh in bảng chi tiết báo lý do `There is no verified pact between order-service version sha120 and inventory-service version sha999` và thoát với mã `1`.
+          - **Case biên thực hành:** Kiểm tra trường hợp chạy rollback về phiên bản cũ `provider@sha800` khi `consumer@sha200` đã lên `production` — chính lệnh `can-i-deploy` cho `sha800` cũng phát hiện ngay liệu rollback có làm gãy consumer mới trên production hay không.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một dịch vụ báo giá lưu Pact theo phiên bản build nhưng các nhánh phát triển đều dùng nhãn latest, khiến việc xác định consumer nào tương thích với provider phiên bản release trở nên khó khăn. Đội DevOps cần đánh giá cách gắn thông tin nhánh, phiên bản và môi trường trong quy trình xác minh."
+        resolve: "Thay thế nhãn tĩnh 'latest' bằng định danh phiên bản bất biến theo commit SHA hoặc semantic version kèm build metadata (ví dụ 1.4.2+abc1234), kết hợp truyền tham số --branch (tên nhánh Git hiện tại) khi publish Pact và khi publish verification result lên Pact Broker. Tại bước triển khai thực tế lên staging/production, gọi record-deployment với tên môi trường tương ứng để Broker lập được lịch sử nhánh, phiên bản và môi trường hoàn toàn minh bạch."
+        knowledge: "Ghi đè liên tục lên một nhãn 'latest' duy nhất làm mất lịch sử bất biến của hợp đồng và gây xung đột khi nhiều nhánh feature cùng publish lên Pact Broker. Mô hình phiên bản hiện đại của Pact Broker tách bạch ba khái niệm: version duy nhất theo commit, branch theo luồng phát triển và environment qua record-deployment."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Pipeline consumer publish Pact với `--consumer-app-version latest` (hoặc dùng tag tĩnh ghi đè liên tục). Khi nhánh `feature/discount` chạy build sau nhánh `main`, hợp đồng của nhánh feature âm thầm ghi đè lên nhãn `latest`. Kết quả là Pact Broker không phân biệt được build nào thuộc commit nào, đánh mất lịch sử kiểm chứng khi release và gây false fail cho các nhánh khác.
+          - **Ba khái niệm bị trộn lẫn:** `version` (phải bất biến theo mã nguồn cụ thể) bị dùng chung làm `branch` và `environment`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Chuẩn hóa script CI publish Pact (consumer), verify + publish kết quả (provider) và ghi nhận triển khai (deploy pipeline) tách bạch `version`, `branch` và `environment`:
+
+          ```bash
+          # ===== 1. CONSUMER CI (quote-web): Publish Pact bất biến theo Git SHA + Branch =====
+          VERSION="${BUILD_SEMVER:-1.0.0}+${GITHUB_SHA::7}"
+
+          ./gradlew test
+
+          pact-broker publish build/pacts \
+            --consumer-app-version "$VERSION" \
+            --branch "$GITHUB_REF_NAME" \
+            --build-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          ```
+
+          ```groovy
+          // ===== 2. PROVIDER CI (pricing-service/build.gradle): Gắn version + branch khi verify =====
+          tasks.withType(Test).configureEach {
+              systemProperty "pact.provider.version", "${System.getenv('BUILD_SEMVER') ?: '1.0.0'}+${System.getenv('GIT_SHORT_SHA') ?: 'local'}"
+              systemProperty "pact.provider.branch", System.getenv("GIT_BRANCH") ?: "main"
+              systemProperty "pact.verifier.publishResults", System.getenv("CI") ?: "false"
+              systemProperty "pactbroker.url", System.getenv("PACT_BROKER_BASE_URL") ?: "http://localhost:9292"
+          }
+          ```
+
+          ```bash
+          # ===== 3. DEPLOY PIPELINE: Ghi nhận môi trường thực tế sau khi deploy thành công =====
+          pact-broker record-deployment \
+            --pacticipant quote-web \
+            --version "1.4.2+abc1234" \
+            --environment staging
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm tra cấu trúc trên Broker:** Gọi API hoặc mở UI Pact Broker kiểm tra danh sách version của `quote-web` chỉ chứa các chuỗi duy nhất `1.4.2+<sha>` gắn với đúng `branch` (như `main`, `feat/tax`), không còn bản ghi mang tên `latest`.
+          - **Case biên thực hành:** Thử bật `wipSince` (Work-In-Progress pacts) kết hợp `pendingPacts` trên nhánh feature của consumer để nhánh `main` của provider có thể verify trước hợp đồng thử nghiệm từ nhánh feature mà không làm gãy build chính của provider.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Thiết lập provider state, cô lập dữ liệu và đặc tả đầy đủ request/response"
+    cases:
+      - index: 0
+        situation: "Một provider xử lý yêu cầu hủy đơn chỉ hợp lệ khi đơn ở trạng thái Đang chờ; Pact verification thường thất bại vì dữ liệu test để lại đơn đã giao từ lần chạy trước. Người học cần xác định provider state và cách cô lập dữ liệu để kiểm thử một tương tác có điều kiện."
+        resolve: "Khai báo một provider state rõ ràng trong hợp đồng (ví dụ .given('order ORD-100 is in PENDING state')) và cài đặt phương thức @State('order ORD-100 is in PENDING state') trong lớp Pact verification của Spring provider. Bên trong hàm @State (hoặc kết hợp @Transactional/reset repository trong @BeforeEach), xóa dữ liệu cũ và tạo mới đúng bản ghi ORD-100 ở trạng thái PENDING (hoặc mock/stub service tầng dữ liệu trong phạm vi bài test), bảo đảm mọi lượt xác minh đều chạy trên trạng thái dữ liệu độc lập."
+        knowledge: "Provider state trong Pact (hoặc base class setup trong Spring Cloud Contract) đóng vai trò tiền điều kiện (precondition) cho một tương tác có trạng thái. Mỗi interaction phải được cô lập hoàn toàn về dữ liệu trước khi thực thi để không bị ô nhiễm từ các lượt chạy trước."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Endpoint `POST /api/v1/orders/ORD-100/cancel` chỉ trả `200 OK` khi `ORD-100` có trạng thái `PENDING`; nếu `ORD-100` đang là `SHIPPED` hoặc không tồn tại, provider trả `409 Conflict` hoặc `404`. Khi chạy Pact verification lần 1, trạng thái của `ORD-100` bị đổi thành `CANCELLED` (hoặc một test khác để lại `SHIPPED`). Đến lượt xác minh tiếp theo không có `@State` dọn và tái tạo dữ liệu, verification thất bại do ô nhiễm trạng thái DB giữa các lần chạy.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Dựng đầy đủ `@State` setup + teardown (kèm cô lập dữ liệu trước mỗi interaction) trên Spring provider test:
+
+          ```java
+          // ===== CONSUMER PACT: OrderCancelPactTest.java =====
+          @Pact(consumer = "order-portal", provider = "order-service")
+          RequestResponsePact cancelPendingOrderPact(PactDslWithProvider builder) {
+              return builder
+                  .given("order ORD-100 is in PENDING state")
+                  .uponReceiving("cancel an order in PENDING state")
+                  .path("/api/v1/orders/ORD-100/cancel")
+                  .method("POST")
+                  .willRespondWith()
+                  .status(200)
+                  .headers(Map.of("Content-Type", "application/json"))
+                  .body(new PactDslJsonBody()
+                      .stringValue("orderId", "ORD-100")
+                      .stringValue("status", "CANCELLED"))
+                  .toPact();
+          }
+          ```
+
+          ```java
+          // ===== PROVIDER VERIFICATION VỚI STATE CÔ LẬP: OrderProviderStatePactTest.java =====
+          package com.example.order.contract;
+
+          import au.com.dius.pact.provider.junit5.HttpTestTarget;
+          import au.com.dius.pact.provider.junit5.PactVerificationContext;
+          import au.com.dius.pact.provider.junit5.PactVerificationInvocationContextProvider;
+          import au.com.dius.pact.provider.junitsupport.Provider;
+          import au.com.dius.pact.provider.junitsupport.State;
+          import au.com.dius.pact.provider.junitsupport.StateChangeAction;
+          import au.com.dius.pact.provider.junitsupport.loader.PactBroker;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.TestTemplate;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.server.LocalServerPort;
+
+          @Provider("order-service")
+          @PactBroker(url = "${PACT_BROKER_BASE_URL:http://localhost:9292}")
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class OrderProviderStatePactTest {
+
+              @LocalServerPort
+              int port;
+
+              @Autowired
+              OrderRepository orderRepository;
+
+              @BeforeEach
+              void setup(PactVerificationContext context) {
+                  context.setTarget(new HttpTestTarget("localhost", port));
+                  // Xóa sạch dữ liệu trước mỗi interaction để tránh ô nhiễm chéo
+                  orderRepository.deleteAll();
+              }
+
+              @State("order ORD-100 is in PENDING state")
+              void preparePendingOrder() {
+                  orderRepository.save(new OrderEntity("ORD-100", OrderStatus.PENDING));
+              }
+
+              @State(value = "order ORD-100 is in PENDING state", action = StateChangeAction.TEARDOWN)
+              void cleanupPendingOrder() {
+                  orderRepository.deleteById("ORD-100");
+              }
+
+              @TestTemplate
+              @ExtendWith(PactVerificationInvocationContextProvider.class)
+              void verify(PactVerificationContext context) {
+                  context.verifyInteraction();
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Chạy kiểm chứng tính lặp lại:** Chạy `./gradlew test -Dtest=OrderProviderStatePactTest` nhiều lần liên tiếp hoặc đổi thứ tự các test; kết quả luôn PASS 100% nhờ `@BeforeEach` `deleteAll()` + `@State` tạo lại `ORD-100` ở trạng thái `PENDING`.
+          - **Case biên thực hành:** Bổ sung thêm state thứ hai `@State("order ORD-200 is already SHIPPED")` để kiểm chứng nhánh consumer xử lý mã lỗi `409 Conflict` khi cố hủy đơn đã giao.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một hợp đồng yêu cầu GET đơn hàng chưa tồn tại trả về 404 với cấu trúc lỗi xác định; provider test chỉ thiết lập dữ liệu cho trường hợp 200, còn consumer gặp response lỗi không đúng schema khi gọi thật. Nhóm cần phân tích những tương tác thất bại có thuộc hợp đồng tiêu thụ và cách chuẩn bị trạng thái tương ứng."
+        resolve: "Xác nhận rằng mọi phản hồi lỗi mà consumer bắt và xử lý (như 404 Not Found kèm mã lỗi và cấu trúc ProblemDetail/ErrorResponse) đều là một phần chính thức của hợp đồng tiêu thụ. Bổ sung interaction mới với trạng thái .given('order ORD-404 does not exist') trong Pact consumer test, thiết lập hàm @State tương ứng phía provider đảm bảo ID này không tồn tại trong kho dữ liệu test, rồi chạy provider verification để xác minh controller và @ControllerAdvice trả đúng HTTP 404 cùng JSON lỗi chuẩn."
+        knowledge: "Hợp đồng tích hợp bao gồm cả nhánh thành công lẫn nhánh lỗi (negative interactions) mà consumer phụ thuộc vào để xử lý ngoại lệ. Nếu thiếu provider state cho trường hợp không tìm thấy tài nguyên, cấu trúc JSON lỗi do exception handler của framework sinh ra có thể sai khác hoàn toàn với kỳ vọng của consumer."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Nhóm chỉ kiểm thử happy-path `200 OK`, coi `404` là chuyện nội bộ không cần đưa vào hợp đồng. Trong thực tế, Spring Boot mặc định trả về body lỗi dạng Whitelabel `{"timestamp":..., "status":404, "error":"Not Found", "path":...}` nếu thiếu `@RestControllerAdvice` xử lý `OrderNotFoundException`, trong khi consumer lại cố parse schema RFC 7807 / custom `{"code":"ORDER_NOT_FOUND","detail":"..."}` và sập parser khi chạy thật.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Bổ sung **negative interaction** trong Pact consumer test, cấu hình `@RestControllerAdvice` + `@State` xóa dữ liệu tương ứng ở provider:
+
+          ```java
+          // ===== CONSUMER TEST: OrderNotFoundPactTest.java =====
+          @Pact(consumer = "order-portal", provider = "order-service")
+          RequestResponsePact orderNotFoundPact(PactDslWithProvider builder) {
+              return builder
+                  .given("order ORD-404 does not exist")
+                  .uponReceiving("get non-existent order returns 404 error schema")
+                  .path("/api/v1/orders/ORD-404")
+                  .method("GET")
+                  .willRespondWith()
+                  .status(404)
+                  .headers(Map.of("Content-Type", "application/json"))
+                  .body(new PactDslJsonBody()
+                      .stringValue("code", "ORDER_NOT_FOUND")
+                      .stringType("detail", "Order ORD-404 was not found"))
+                  .toPact();
+          }
+          ```
+
+          ```java
+          // ===== PROVIDER EXCEPTION HANDLER & @State =====
+          package com.example.order.api;
+
+          import org.springframework.http.HttpStatus;
+          import org.springframework.http.ResponseEntity;
+          import org.springframework.web.bind.annotation.ExceptionHandler;
+          import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+          @RestControllerAdvice
+          public class OrderExceptionHandler {
+
+              public record ApiError(String code, String detail) {}
+
+              @ExceptionHandler(OrderNotFoundException.class)
+              public ResponseEntity<ApiError> handleNotFound(OrderNotFoundException ex) {
+                  return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                      .body(new ApiError("ORDER_NOT_FOUND", ex.getMessage()));
+              }
+          }
+          ```
+
+          ```java
+          // Trong lớp OrderProviderStatePactTest của provider:
+          @State("order ORD-404 does not exist")
+          void ensureOrderMissing() {
+              orderRepository.deleteById("ORD-404");
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Chạy provider verification:** `./gradlew pactVerify` thực thi gọi `GET /api/v1/orders/ORD-404` vào `OrderController` thật qua `@RestControllerAdvice`; nếu chưa đăng ký handler hoặc đổi tên khóa `code` -> `errorCode`, verification sẽ chặn ngay.
+          - **Case biên thực hành:** Áp dụng tương tự cho phản hồi `400 Bad Request` khi validate dữ liệu đầu vào (`MethodArgumentNotValidException`), bảo đảm danh sách `fieldErrors` trong JSON lỗi khớp giữa provider và consumer.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một consumer Spring gửi header X-Client-Version để provider chọn hành vi tương thích; khi nâng gateway, header bị bỏ nhưng contract chỉ mô tả method, URL và body, khiến test vẫn xanh. Nhóm cần xác định vai trò của header trong tương tác và ranh giới hợp đồng cần ghi nhận."
+        resolve: "Bổ sung tường minh header('X-Client-Version', ...) vào phần request của interaction trong Pact hoặc khối request.headers của Spring Cloud Contract DSL cho các ca kiểm thử phụ thuộc phiên bản client, kèm các kịch bản đối chiếu phản hồi khác nhau theo giá trị header. Đồng thời lưu ý rằng Pact provider verification thường chạy trực tiếp vào ứng dụng Spring, nên cần bổ sung thêm smoke test qua tầng gateway/ingress trên staging để xác nhận gateway không cắt mất header đã cam kết."
+        knowledge: "Mọi thành phần HTTP làm thay đổi nhánh xử lý của provider (headers, query params, content-type) đều thuộc ranh giới hợp đồng tương tác và phải được khai báo tường minh trong DSL. Ngoài ra, contract test ở cấp dịch vụ không tự động kiểm chứng cấu hình hạ tầng trung gian như API gateway, nên cần phối hợp kiểm tra cấu hình định tuyến header ở tầng môi trường."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân hai tầng:**
+            1. *Ở tầng đặc tả hợp đồng:* Pact interaction chỉ ghi `.path("/api/v1/pricing").method("GET")` mà không khai báo `.headers("X-Client-Version", "2")`, nên hợp đồng không hề ghi nhận rằng hành vi response phụ thuộc vào header này.
+            2. *Ở tầng kiến trúc triển khai:* Provider verification gọi trực tiếp vào cổng của ứng dụng Spring (`HttpTestTarget("localhost", port)`), đi vòng qua API Gateway mới nâng cấp. Khi gateway cắt header `X-Client-Version` ngoài thực tế, contract test ở tầng ứng dụng không bao giờ nhìn thấy lỗi cấu hình gateway.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Ghi nhận `X-Client-Version` tường minh trong hợp đồng Spring Cloud Contract / Pact ở cấp dịch vụ, đồng thời bổ sung cấu hình giữ header tại Gateway và smoke test kiểm chứng qua Gateway:
+
+          ```java
+          // ===== CONSUMER & PROVIDER PACT: HeaderContractPactTest.java =====
+          @Pact(consumer = "mobile-app", provider = "pricing-service")
+          RequestResponsePact pricingWithClientVersionV2(PactDslWithProvider builder) {
+              return builder
+                  .given("pricing rule v2 enabled")
+                  .uponReceiving("get pricing with X-Client-Version=2")
+                  .path("/api/v1/pricing")
+                  .method("GET")
+                  .headers(Map.of("X-Client-Version", "2"))
+                  .willRespondWith()
+                  .status(200)
+                  .headers(Map.of("Content-Type", "application/json"))
+                  .body(new PactDslJsonBody()
+                      .integerType("totalAmount", 120000)
+                      .stringValue("taxBreakdownMode", "DETAILED"))
+                  .toPact();
+          }
+          ```
+
+          ```yaml
+          # ===== CẤU HÌNH API GATEWAY (Spring Cloud Gateway application.yml): Giữ header cam kết =====
+          spring:
+            cloud:
+              gateway:
+                routes:
+                  - id: pricing-service-route
+                    uri: lb://pricing-service
+                    predicates:
+                      - Path=/api/v1/pricing/**
+                    # Không đặt RemoveRequestHeader cho X-Client-Version
+          ```
+
+          ```bash
+          # ===== SMOKE TEST QUA GATEWAY TRÊN STAGING =====
+          # Kiểm chứng end-to-end tầng gateway không làm rơi X-Client-Version
+          curl -sf -H "X-Client-Version: 2" \
+            "https://staging-gateway.example.com/api/v1/pricing" \
+            | grep -q '"taxBreakdownMode":"DETAILED"'
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng tầng hợp đồng:** Chạy consumer test khi cố tình quên gửi `X-Client-Version` trong `RestClient` -> Pact MockServer từ chối bằng `500/404 Unmatched Request`, chặn ngay lỗi thiếu header ở client.
+          - **Kiểm chứng tầng gateway:** Chạy smoke test `curl` ngay sau bước deploy cấu hình Gateway trên staging (hoặc dùng `WireMock` làm upstream sau Spring Cloud Gateway trong integration test).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một provider áp dụng phân trang cho endpoint danh sách khách hàng, đổi quy tắc query parameter page từ bắt đầu ở 0 sang bắt đầu ở 1; mỗi phía đều có unit test xanh nhưng consumer nhận trang sai. Người học cần đánh giá cách thể hiện query parameter và ý nghĩa nghiệp vụ của request trong contract."
+        resolve: "Đưa tham số phân trang (như query('page=0&size=10') hoặc tương ứng page=1) vào hợp đồng kèm provider state có đủ số lượng bản ghi phân trang xác định (ví dụ 15 khách hàng có mã theo thứ tự). Trong interaction của Pact/Spring Cloud Contract, kiểm tra cả phần tử đầu tiên trả về thuộc đúng trang mong đợi và metadata tổng số trang/chỉ số trang hiện tại (pageNumber), giúp phát hiện ngay khi provider đổi quy ước đánh số trang từ 0-based sang 1-based."
+        knowledge: "Query parameter trong contract không chỉ cần đúng tên và kiểu số mà còn mang ngữ nghĩa quy ước đánh số (0-indexed so với 1-indexed). Bằng cách gắn query parameter với dữ liệu kiểm chứng cụ thể trong provider state, contract test phát hiện được cả sai lệch quy ước phân trang chứ không chỉ sai lệch tên tham số."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Consumer Spring Data gửi `?page=0&size=2` theo quy ước 0-based để lấy trang đầu tiên (`C-01`, `C-02`). Khi provider đổi sang quy ước 1-based (`spring.data.web.pageable.one-indexed-parameters=true` hoặc viết lại offset `(page - 1) * size`), mỗi bên đều tự test theo giả định riêng của mình nên unit test đều xanh, nhưng ngoài thực tế `page=0` bị provider ép thành trang 1 hoặc ném lỗi `IllegalArgumentException: Page index must not be less than zero`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Gắn chặt `queryParameter("page", "0")` + `queryParameter("size", "2")` với dữ liệu thứ tự cố định trong `@State` và assert phần tử đầu tiên + metadata trang trong response:
+
+          ```java
+          // ===== CONSUMER TEST: CustomerPaginationPactTest.java =====
+          @Pact(consumer = "crm-admin", provider = "customer-service")
+          RequestResponsePact firstPageZeroIndexedPact(PactDslWithProvider builder) {
+              return builder
+                  .given("3 ordered customers C-01, C-02, C-03 exist")
+                  .uponReceiving("get first page using 0-based pagination page=0&size=2")
+                  .path("/api/v1/customers")
+                  .matchQuery("page", "\\d+", "0")
+                  .matchQuery("size", "\\d+", "2")
+                  .method("GET")
+                  .willRespondWith()
+                  .status(200)
+                  .headers(Map.of("Content-Type", "application/json"))
+                  .body(new PactDslJsonBody()
+                      .integerValue("pageNumber", 0)
+                      .integerValue("pageSize", 2)
+                      .integerValue("totalElements", 3)
+                      .array("content")
+                          .object().stringValue("id", "C-01").closeObject()
+                          .object().stringValue("id", "C-02").closeObject()
+                      .closeArray())
+                  .toPact();
+          }
+          ```
+
+          ```java
+          // ===== PROVIDER @State TRONG CustomerProviderPactTest.java =====
+          @State("3 ordered customers C-01, C-02, C-03 exist")
+          void seedOrderedCustomers() {
+              customerRepo.deleteAll();
+              customerRepo.saveAll(java.util.List.of(
+                  new Customer("C-01", "Alice"),
+                  new Customer("C-02", "Bob"),
+                  new Customer("C-03", "Charlie")
+              ));
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng phát hiện đổi quy ước:** Khi provider bật `one-indexed-parameters: true`, request `?page=0&size=2` trả `pageNumber: 1` hoặc trả `400/500`, làm `pactVerify` fail tức thì thay vì lọt ra production.
+          - **Case biên thực hành:** Bổ sung thêm interaction cho `?page=1&size=2` (trang thứ hai chỉ còn 1 phần tử `C-03`) để xác minh cả bước tính `offset` lẫn giới hạn trang cuối.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Quản lý stub và vòng đời artifact hợp đồng với Spring Cloud Contract"
+    cases:
+      - index: 0
+        situation: "Một nhóm dùng Spring Cloud Contract mô tả yêu cầu xuất hóa đơn rồi sinh stub cho consumer; stub được phát hành trước khi provider xử lý nội dung PDF theo mô tả mới, khiến consumer test xanh nhưng kiểm thử tích hợp thất bại. Đội kỹ thuật cần xác định quan hệ giữa đặc tả hợp đồng, stub và bước kiểm chứng provider."
+        resolve: "Cấu hình pipeline Maven/Gradle của Spring Cloud Contract theo thứ tự bắt buộc: chỉ cho phép đóng gói và publish artifact `-stubs.jar` lên Nexus/Artifactory ở phase deploy/publish sau khi pha `test` đã chạy thành công toàn bộ bộ test tự sinh từ hợp đồng (`ContractVerifierTest` kế thừa lớp base MockMvc/RestAssured của provider). Không bao giờ sinh hoặc đẩy stub jar thủ công tách rời kết quả xác minh implementation thật của provider."
+        knowledge: "Trong Spring Cloud Contract (mô hình Producer-Driven hoặc PR hợp đồng vào repo provider), hợp đồng Groovy/YAML vừa sinh ra stub cho consumer vừa sinh ra test xác minh cho chính provider. Giá trị bảo chứng của stub jar chỉ tồn tại khi nó là sản phẩm đầu ra gắn liền với một lần build provider đã tự vượt qua toàn bộ contract verifier tests."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Nhóm chạy task đóng gói/publish stub (`verifierStubsJar` hoặc `mvn spring-cloud-contract:generateStubs deploy -DskipTests`) trước khi cài đặt xong logic xuất PDF theo hợp đồng mới trên provider, hoặc bỏ qua `ContractVerifierTest`. Kết quả là `-stubs.jar` trên Nexus chứa lời hứa giả ("trả về `application/pdf` và header `X-Invoice-Version: 2`"), làm consumer test vượt qua với WireMock stub trong khi controller thật của provider vẫn trả JSON cũ hoặc `406 Not Acceptable`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cấu hình `pom.xml` / `BaseContractTest` của Spring Cloud Contract Verifier phía provider ràng buộc chặt `generateTests` -> `test` -> `package/deploy` (tuyệt đối không bỏ qua `test` khi xuất bản stub):
+
+          ```xml
+          <!-- ===== PROVIDER pom.xml (invoice-service): Spring Cloud Contract Maven Plugin ===== -->
+          <build>
+            <plugins>
+              <plugin>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-contract-maven-plugin</artifactId>
+                <version>4.1.4</version>
+                <extensions>true</extensions>
+                <configuration>
+                  <baseClassForTests>com.example.invoice.contract.BaseInvoiceContractTest</baseClassForTests>
+                </configuration>
+              </plugin>
+            </plugins>
+          </build>
+          ```
+
+          ```java
+          // ===== BASE TEST PROVIDER: BaseInvoiceContractTest.java =====
+          package com.example.invoice.contract;
+
+          import io.restassured.module.mockmvc.RestAssuredMockMvc;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.web.context.WebApplicationContext;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+          public abstract class BaseInvoiceContractTest {
+
+              @Autowired
+              WebApplicationContext context;
+
+              @BeforeEach
+              void setup() {
+                  // Spring Cloud Contract sẽ tự sinh ContractVerifierTest kế thừa lớp này
+                  // và thực thi thẳng vào controller thật qua MockMvc
+                  RestAssuredMockMvc.webAppContextSetup(context);
+              }
+          }
+          ```
+
+          ```groovy
+          // ===== HỢP ĐỒNG NGUỒN (src/test/resources/contracts/exportInvoicePdf.groovy) =====
+          org.springframework.cloud.contract.spec.Contract.make {
+              description "Export invoice PDF v2"
+              request {
+                  method GET()
+                  url "/api/v1/invoices/INV-100/pdf"
+                  headers { accept("application/pdf") }
+              }
+              response {
+                  status OK()
+                  headers {
+                      contentType("application/pdf")
+                      header("X-Invoice-Version", "2")
+                  }
+                  body(fileAsBytes("sample-invoice-v2.pdf"))
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Lệnh build chuẩn trên CI provider:** Chạy `./mvnw clean deploy` (tuyệt đối cấm `-DskipTests` hoặc `-Dmaven.test.skip=true` trên pipeline phát hành stub). Maven mặc định chạy `generateTests` -> `test` (`ContractVerifierTest`); nếu controller chưa trả header `X-Invoice-Version: 2` hay bytes PDF, pha `test` dừng build ngay và không bao giờ phát hành `-stubs.jar`.
+          - **Case biên thực hành:** Thử cấu hình trên Gradle bằng `tasks.named("verifierStubsJar") { dependsOn(tasks.named("contractTest")) }` để bảo chứng tương tự trong hệ thống Gradle.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dự án dùng stub của API thanh toán được phát hành cách đây sáu tháng; contract phía consumer vẫn thông qua mọi test mặc dù provider thật đã thêm yêu cầu xác thực mới. Nhóm cần đánh giá vòng đời và phiên bản artifact stub cùng cách ngăn dùng hợp đồng quá hạn."
+        resolve: "Loại bỏ việc ghim cứng phiên bản stub tĩnh từ 6 tháng trước hoặc tải stub jar lưu cục bộ; cấu hình `@AutoConfigureStubRunner` ở phía consumer sử dụng `stubsMode = StubRunnerProperties.StubsMode.REMOTE` trỏ tới artifact repository cùng phiên bản tương thích đang triển khai (ví dụ lấy version mới nhất trên nhánh/môi trường mục tiêu hoặc đồng bộ với phiên bản trên Pact Broker). Đồng thời đưa bước `can-i-deploy` hoặc kiểm tra tương thích CI chéo mỗi khi provider cập nhật hợp đồng/xác thực để báo lỗi ngay khi consumer còn dùng hợp đồng quá hạn."
+        knowledge: "Stub artifact không được đồng bộ theo vòng đời phát hành của provider sẽ tạo ra hiện tượng 'stale stub' (hợp đồng lỗi thời), khiến consumer test thành công trên một giả định đã chết. Quản lý vòng đời stub cần liên kết tự động phiên bản stub với phiên bản ứng dụng đang chạy thực tế trên từng môi trường."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Trong class test của consumer vẫn ghim cứng phiên bản stub lịch sử `com.example:payment-service:1.0.0:stubs` hoặc đọc file `.json` cũ copy tay trong repo 6 tháng trước (`StubsMode.LOCAL` / classpath tĩnh). Trong 6 tháng đó, `payment-service` đã phát hành bản `2.3.0` yêu cầu bắt buộc header `X-Idempotency-Key` và token mới `Authorization: Bearer ...`, nhưng consumer tiếp tục test dựa trên "hóa thạch" `1.0.0:stubs` và vượt qua CI mà không nhận ra mình đã lạc hậu.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Chuyển `@AutoConfigureStubRunner` sang chế độ `REMOTE` tải stub động từ repository tương ứng với phiên bản `+` mới nhất của nhánh/release đang chạy, kết hợp kiểm tra hợp đồng chéo định kỳ (cross-repo trigger / scheduled CI) khi provider cập nhật xác thực:
+
+          ```java
+          // ===== CONSUMER INTEGRATION TEST: PaymentStubRunnerTest.java =====
+          package com.example.checkout.contract;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.cloud.contract.stubrunner.spring.AutoConfigureStubRunner;
+          import org.springframework.cloud.contract.stubrunner.spring.StubRunnerProperties;
+          import org.springframework.core.env.Environment;
+          import org.springframework.http.MediaType;
+          import org.springframework.web.client.RestClient;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          @SpringBootTest
+          @AutoConfigureStubRunner(
+              ids = "com.example:payment-service:+:stubs:0",
+              stubsMode = StubRunnerProperties.StubsMode.REMOTE,
+              repositoryRoot = "${STUB_REPO_URL:https://nexus.example.com/repository/maven-releases/}"
+          )
+          class PaymentStubRunnerTest {
+
+              @Autowired
+              Environment env;
+
+              @Test
+              void shouldSendRequiredAuthAndIdempotencyHeadersAgainstLatestStub() {
+                  String port = env.getProperty("stubrunner.runningstubs.payment-service.port");
+                  RestClient client = RestClient.create("http://localhost:" + port);
+
+                  String body = client.post()
+                      .uri("/api/v1/payments")
+                      .header("Authorization", "Bearer valid-jwt-token")
+                      .header("X-Idempotency-Key", "idem-12345")
+                      .contentType(MediaType.APPLICATION_JSON)
+                      .body("{\"orderId\":\"ORD-1\",\"amount\":50000}")
+                      .retrieve()
+                      .body(String.class);
+
+                  assertEquals("{\"status\":\"AUTHORIZED\"}", body);
+              }
+          }
+          ```
+
+          Cấu hình `application-test.yml` hỗ trợ ghi đè phiên bản stub theo phiên bản thực tế đang chạy trên môi trường đích (ví dụ truyền `-Dstubrunner.ids=com.example:payment-service:2.3.0:stubs` từ pipeline CD):
+          ```yaml
+          # application-test.yml
+          stubrunner:
+            stubs-mode: REMOTE
+            repository-root: ${STUB_REPO_URL:https://nexus.example.com/repository/maven-releases/}
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng chống stale stub:** Khi provider phát hành `2.3.0:stubs` đòi thêm header `Authorization` và `X-Idempotency-Key`, pipeline chạy `./mvnw test -Dstubrunner.stubs-mode=REMOTE` trên repo consumer lập tức tải `2.3.0:stubs` và làm consumer test cũ fail ngay với lỗi `404 No matching stub found` (do thiếu header mới).
+          - **Case biên thực hành:** Kết hợp webhook hoặc nightly build chạy thử test consumer với `+:stubs` (latest release) và phiên bản `payment-service` đang triển khai thực tế tại staging để giữ hai phía luôn đồng bộ trước mỗi kỳ release.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Ranh giới hợp đồng, độ chặt ràng buộc và điều kiện xác minh"
+    cases:
+      - index: 0
+        situation: "Một consumer kiểm thử yêu cầu tạo giao dịch với nội dung JSON rất cụ thể, trong khi provider chấp nhận thêm trường tương thích ngược nhưng không cho phép thiếu currency; các matcher hiện bỏ qua cả trường currency. Người học cần cân nhắc độ chặt của kiểm chứng request và tác động của dữ liệu bắt buộc."
+        resolve: "Điều chỉnh quy tắc so khớp request cho đúng nguyên tắc hợp đồng hai chiều: khi consumer sinh contract (hoặc viết trong Spring Cloud Contract `stubMatchers` cho request), phải bắt buộc kiểm tra sự hiện diện và định dạng chuẩn của trường `currency` (như regex `^[A-Z]{3}$` hoặc `stringMatcher` 3 ký tự) thay vì matcher tùy ý cho phép bỏ qua; đồng thời vẫn giữ khả năng nới lỏng cho các trường phụ không bắt buộc để provider có thể tiến hóa tương thích ngược. Nhờ đó bất kỳ request thiếu `currency` nào từ consumer sẽ bị từ chối ngay khi chạy test với mock/stub."
+        knowledge: "Trong contract testing, độ chặt đối với request và response tuân theo nguyên tắc bất đối xứng (Postel's Law): kiểm chứng nghiêm ngặt những gì mình yêu cầu ở đầu vào bắt buộc (như `currency`) để stub không dễ dãi hơn provider thật, nhưng đọc thoáng các trường mở rộng ở đầu ra. Bỏ lỏng matcher cho trường bắt buộc làm consumer test vượt qua ngay cả khi gửi payload thiếu trường."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Người viết hợp đồng cấu hình body matcher quá lỏng cho phần request (ví dụ đặt JSONPath `$.currency` là optional hoặc chỉ kiểm tra object có chứa trường bất kỳ), nên stub/mock server vẫn trả `201 Created` ngay cả khi client gửi `{"amount": 100000}` mà **thiếu `currency`**.
+          - **Hệ quả thực tế:** Khi gọi provider thật có `@NotBlank @Pattern(regexp = "^[A-Z]{3}$") String currency`, provider lập tức từ chối bằng `400 Bad Request`, lộ ra việc stub đã dễ dãi hơn đặc tả đầu vào thực sự của provider.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Áp dụng quy tắc **siết chặt đầu vào bắt buộc (strict on what provider requires)** trong cả **Pact Consumer Request DSL** lẫn **Spring Cloud Contract `stubMatchers`**:
+
+          ```groovy
+          // ===== SPRING CLOUD CONTRACT: createTransaction.groovy =====
+          org.springframework.cloud.contract.spec.Contract.make {
+              description "Create transaction requiring valid ISO-4217 currency"
+              request {
+                  method POST()
+                  url "/api/v1/transactions"
+                  headers { contentType(applicationJson()) }
+                  body(
+                      amount: 100000,
+                      currency: "VND",
+                      note: "optional memo"
+                  )
+                  stubMatchers {
+                      jsonPath('$.amount', byRegex('[1-9][0-9]*'))
+                      // Khóa chặt trường bắt buộc currency: đúng 3 chữ cái viết hoa ISO-4217
+                      jsonPath('$.currency', byRegex('[A-Z]{3}'))
+                  }
+              }
+              response {
+                  status CREATED()
+                  headers { contentType(applicationJson()) }
+                  body(
+                      transactionId: $(consumer('TX-9001'), producer(regex('TX-[0-9]+'))),
+                      status: "RECORDED"
+                  )
+              }
+          }
+          ```
+
+          Và phiên bản tương ứng khi consumer tự định nghĩa bằng **Pact JVM**:
+          ```java
+          .body(new PactDslJsonBody()
+              .integerType("amount", 100000)
+              .stringMatcher("currency", "^[A-Z]{3}$", "VND"))
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng negative ở phía consumer:** Chạy test thử gửi payload thiếu `currency` (`{"amount":100000}`) hoặc sai định dạng (`{"amount":100000,"currency":"vnd"}`) vào WireMock stub sinh từ contract trên -> Stub lập tức trả `404 Request not matched`, phát hiện lỗi ngay tại máy developer.
+          - **Case biên thực hành:** Kiểm chứng thêm trường hợp `currency: null` hoặc `currency: ""` đều bị regex `^[A-Z]{3}$` từ chối ở cả tầng stub lẫn Bean Validation `@Pattern` trên provider.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một API đối tác trả enum trạng thái đơn hàng gồm NEW, PAID và CANCELLED; provider bổ sung trạng thái REVIEW nhưng consumer Java giải mã vào enum cố định và gặp lỗi khi giá trị mới xuất hiện. Nhóm cần đánh giá khả năng mở rộng của tập giá trị và ranh giới tương thích mà hợp đồng cần làm rõ."
+        resolve: "Làm rõ trong hợp đồng API xem tập enum trạng thái là tập đóng hay tập mở có thể mở rộng trong tương lai: nếu đối tác có quyền thêm trạng thái mới như `REVIEW`, phía consumer Java không được giải mã cứng trực tiếp vào enum đóng mà phải dùng `String` kèm nhánh fallback `UNKNOWN` (hoặc `@JsonEnumDefaultValue` của Jackson) và bổ sung ca unit/contract test xác nhận consumer xử lý an toàn một giá trị trạng thái chưa biết. Nếu nghiệp vụ yêu cầu chỉ giới hạn trong 3 giá trị cố định, phải khóa chặt trong contract bằng regex `^(NEW|PAID|CANCELLED)$` để provider verification chặn giá trị `REVIEW`."
+        knowledge: "Trong Java/Jackson, deserialize chuỗi JSON vào một `enum` đóng khiến việc provider thêm một giá trị mới trở thành breaking change ngay lập tức. Hợp đồng phải xác định rõ ranh giới tiến hóa của enum: hoặc khóa cứng tập giá trị bằng matcher ở provider, hoặc thiết kế consumer theo Tolerant Reader chịu được giá trị enum mở rộng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Consumer khai báo DTO chứa `enum OrderStatus { NEW, PAID, CANCELLED }`, đồng thời trong Pact test chỉ ghi `.stringType("status", "PAID")` (chấp nhận mọi chuỗi). Khi provider thêm giá trị mới `"REVIEW"`, verification trên provider vẫn xanh (vì `"REVIEW"` là chuỗi hợp lệ theo `stringType`), nhưng khi consumer thật nhận JSON `{"status":"REVIEW"}`, Jackson ném ngoại lệ:
+            `InvalidFormatException: Cannot deserialize value of type OrderStatus from String "REVIEW": not one of the values accepted for Enum class`.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Xác lập rõ **hai lựa chọn hợp đồng minh bạch** (tùy thiết kế API):
+
+          *Lựa chọn A (Khuyến nghị cho API mở rộng — Tolerant Reader phía Consumer):*
+          ```java
+          // ===== CONSUMER DTO AN TOÀN VỚI ENUM MỞ RỘNG =====
+          package com.example.order.client;
+
+          import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
+
+          public enum ExternalOrderStatus {
+              NEW,
+              PAID,
+              CANCELLED,
+              @JsonEnumDefaultValue
+              UNKNOWN
+          }
+          ```
+          ```java
+          // Cấu hình ObjectMapper của client & test kiểm chứng với giá trị enum tương lai "REVIEW"
+          ObjectMapper mapper = new ObjectMapper()
+              .enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE);
+          ```
+          ```java
+          // Pact tương tác kiểm tra nhánh fallback UNKNOWN ở consumer
+          @Pact(consumer = "partner-sync", provider = "partner-api")
+          RequestResponsePact unknownStatusFallbackPact(PactDslWithProvider builder) {
+              return builder
+                  .given("order has future status value")
+                  .uponReceiving("order status unknown to consumer maps safely to UNKNOWN")
+                  .path("/api/v1/orders/ORD-FUTURE")
+                  .method("GET")
+                  .willRespondWith()
+                  .status(200)
+                  .headers(Map.of("Content-Type", "application/json"))
+                  .body(new PactDslJsonBody()
+                      .stringType("orderId", "ORD-FUTURE")
+                      .stringValue("status", "FUTURE_UNKNOWN_STATE"))
+                  .toPact();
+          }
+          ```
+
+          *Lựa chọn B (Nếu nghiệp vụ bắt buộc tập đóng 3 giá trị — Khóa chặt tại Pact):*
+          ```java
+          // Trong PactDslJsonBody của interaction chính:
+          .stringMatcher("status", "^(NEW|PAID|CANCELLED)$", "NEW")
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Với Lựa chọn A:** Chạy test deserialize `{"orderId":"ORD-FUTURE","status":"REVIEW"}` -> trả về `ExternalOrderStatus.UNKNOWN` thay vì ném exception.
+          - **Với Lựa chọn B:** Chạy `./gradlew pactVerify` khi provider trả `"REVIEW"` -> báo lỗi ngay `Expected "REVIEW" to match pattern '^(NEW|PAID|CANCELLED)$'`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một provider verification gọi môi trường thử nghiệm dùng dữ liệu chung và đôi khi gặp 429 do các suite khác phát tải; đội kỹ thuật đề xuất sửa Pact để chấp nhận cả mã 429 cùng 200. Người học cần xác định khác biệt giữa hành vi nghiệp vụ cần xác minh và lỗi hạ tầng trong quá trình test."
+        resolve: "Từ chối đề xuất sửa Pact để chấp nhận mã 429 cho một tương tác nghiệp vụ 200 OK vì điều đó làm hỏng tính chính xác của hợp đồng và che lấp lỗi thực tế. Thay vào đó, tách Pact provider verification khỏi môi trường thử nghiệm chia sẻ bằng cách chạy verification trên một instance Spring Boot Test cô lập cục bộ (`@SpringBootTest(webEnvironment = RANDOM_PORT)` hoặc MockMvc với Testcontainers/in-memory DB và stub đối tác ngoài), loại bỏ hoàn toàn nhiễu tải 429 từ các suite khác."
+        knowledge: "Mã 429 từ hạ tầng dùng chung là lỗi môi trường thực thi (test flakiness), không phải một biến thể hợp đồng nghiệp vụ hợp lệ cho ca thành công. Pact verification được thiết kế để chạy nhanh và cô lập trực tiếp trên tiến trình provider trong CI chứ không phụ thuộc vào môi trường staging dùng chung đầy nhiễu."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Job CI provider verification cấu hình `HttpTestTarget("staging-shared.internal", 443)` trỏ ra môi trường dùng chung đang bị load test/rate limiter giới hạn lưu lượng, thỉnh thoảng trả `429 Too Many Requests`. Nếu chiều theo đề xuất sửa Pact cho phép response status khớp `(200|429)` cho ca nghiệp vụ thành công, thì khi controller thật bị bug hoặc rate limit hỏng ở production trả `429` thay vì `200`, verification vẫn xanh và hợp đồng mất hoàn toàn ý nghĩa cam kết nghiệp vụ.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Cô lập hoàn toàn bài Pact provider verification vào tiến trình Spring Boot Test nội bộ (`RANDOM_PORT` + DB Testcontainers riêng + `@MockitoBean` / WireMock cho hạ tầng phụ thuộc ngoài), không gọi ra môi trường staging dùng chung:
+
+          ```java
+          // ===== PROVIDER VERIFICATION CÔ LẬP CỤC BỘ: IsolatedProviderPactTest.java =====
+          package com.example.catalog.contract;
+
+          import au.com.dius.pact.provider.junit5.HttpTestTarget;
+          import au.com.dius.pact.provider.junit5.PactVerificationContext;
+          import au.com.dius.pact.provider.junit5.PactVerificationInvocationContextProvider;
+          import au.com.dius.pact.provider.junitsupport.Provider;
+          import au.com.dius.pact.provider.junitsupport.State;
+          import au.com.dius.pact.provider.junitsupport.loader.PactBroker;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.TestTemplate;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.server.LocalServerPort;
+          import org.springframework.test.context.ActiveProfiles;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import org.testcontainers.junit.jupiter.Container;
+          import org.testcontainers.junit.jupiter.Testcontainers;
+
+          @Provider("catalog-service")
+          @PactBroker(url = "${PACT_BROKER_BASE_URL:http://localhost:9292}")
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          @ActiveProfiles("contract-test")
+          @Testcontainers
+          class IsolatedProviderPactTest {
+
+              @Container
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @DynamicPropertySource
+              static void dbProps(DynamicPropertyRegistry registry) {
+                  registry.add("spring.datasource.url", postgres::getJdbcUrl);
+                  registry.add("spring.datasource.username", postgres::getUsername);
+                  registry.add("spring.datasource.password", postgres::getPassword);
+                  // Tắt rate-limiter ngoại vi hoặc cấu hình bucket riêng cho contract-test profile
+                  registry.add("app.rate-limit.enabled", () -> "false");
+              }
+
+              @LocalServerPort
+              int port;
+
+              @BeforeEach
+              void setup(PactVerificationContext context) {
+                  // Trỏ thẳng về tiến trình Spring Boot cục bộ trên cổng động, KHÔNG gọi staging
+                  context.setTarget(new HttpTestTarget("localhost", port));
+              }
+
+              @State("catalog has item CAT-1")
+              void seedCatalogItem() {
+                  // Seed dữ liệu sạch trong DB Testcontainers riêng biệt
+              }
+
+              @TestTemplate
+              @ExtendWith(PactVerificationInvocationContextProvider.class)
+              void verify(PactVerificationContext context) {
+                  context.verifyInteraction();
+              }
+          }
+          ```
+
+          Còn trường hợp `429 Too Many Requests` thật sự cần cam kết với consumer (ví dụ header `Retry-After`) phải được tách thành một interaction riêng có state rõ ràng `.given("consumer exceeded API rate limit quota")` và `.willRespondWith().status(429)`.
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng độ ổn định:** Chạy `./gradlew test -Dtest=IsolatedProviderPactTest --rerun-tasks` song song với các job tải khác trong CI; verification luôn chạy trong vài giây và không còn lỗi `429` nhiễu.
+          - **Case biên thực hành:** Nếu muốn test khả năng consumer xử lý `429` + `Retry-After`, viết interaction Pact riêng gắn `@State("rate limit quota exceeded for consumer")` thay vì trộn vào ca `200 OK`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một hệ thống đa tenant có response chỉ trả dữ liệu thuộc tenant trong token; contract test dùng duy nhất tài khoản quản trị và không phát hiện việc provider bỏ qua tenantId ở request thường. Nhóm cần đánh giá phạm vi giao dịch và trạng thái xác thực cần có để bảo vệ hợp đồng tích hợp."
+        resolve: "Mở rộng tập provider state và cơ chế tiêm ngữ cảnh xác thực trong Pact verification/Spring Cloud Contract: thay vì dùng một tài khoản super-admin bỏ qua kiểm tra tenant, thiết lập ít nhất hai provider state sử dụng ngữ cảnh token/principal của người dùng thường thuộc `tenant-A` và `tenant-B` (qua `RequestFilter` hoặc `@WithMockUser`/JWT test hợp lệ cho từng state). Bổ sung interaction khẳng định yêu cầu từ token `tenant-A` truy vấn tài nguyên thuộc `tenant-B` phải bị từ chối 403/404 và không lộ dữ liệu chéo."
+        knowledge: "Dùng tài khoản quản trị toàn quyền để chạy contract verification vô hiệu hóa toàn bộ ranh giới phân quyền và cách ly đa tenant trong khi chạy kiểm thử. Provider state cần thiết lập cả dữ liệu lẫn ngữ cảnh bảo mật đại diện cho vai trò consumer thật sự gọi API ở production."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Toàn bộ Pact verification chạy với một token `ROLE_SUPER_ADMIN` được inject cố định trong `RequestFilter` (hoặc cấu hình tắt Spring Security ở profile test). Vì code service có nhánh `if (principal.isAdmin()) return repo.findAll();`, contract test không bao giờ chạy vào nhánh lọc `WHERE tenant_id = :tenantId` dành cho user thường. Khi provider bị bug bỏ sót kiểm tra `tenantId`, dữ liệu của `tenant-B` bị rò rỉ sang request của `tenant-A` mà bộ contract test vẫn báo xanh.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Giữ nguyên chuỗi filter Spring Security thật trong bài verification; dùng `@State` kết hợp bảng map token theo từng state (hoặc `RequestFilter` động) để kiểm chứng cả ngữ cảnh `tenant-A` đọc dữ liệu của mình và bị chặn `403/404` khi chạm dữ liệu `tenant-B`:
+
+          ```java
+          // ===== CONSUMER PACT TEST: MultiTenantAccessPactTest.java =====
+          @Pact(consumer = "tenant-portal", provider = "ledger-service")
+          RequestResponsePact tenantCannotReadOtherTenantPact(PactDslWithProvider builder) {
+              return builder
+                  .given("authenticated as tenant-A user and record REC-B belongs to tenant-B")
+                  .uponReceiving("tenant-A requests tenant-B record and gets denied")
+                  .path("/api/v1/records/REC-B")
+                  .method("GET")
+                  .headers(Map.of("Authorization", "Bearer token-tenant-a"))
+                  .willRespondWith()
+                  .status(403)
+                  .headers(Map.of("Content-Type", "application/json"))
+                  .body(new PactDslJsonBody()
+                      .stringValue("code", "TENANT_ACCESS_DENIED"))
+                  .toPact();
+          }
+          ```
+
+          ```java
+          // ===== PROVIDER VERIFICATION VỚI SECURITY FILTER THẬT: TenantIsolationPactTest.java =====
+          package com.example.ledger.contract;
+
+          import au.com.dius.pact.provider.junit5.HttpTestTarget;
+          import au.com.dius.pact.provider.junit5.PactVerificationContext;
+          import au.com.dius.pact.provider.junit5.PactVerificationInvocationContextProvider;
+          import au.com.dius.pact.provider.junitsupport.Provider;
+          import au.com.dius.pact.provider.junitsupport.State;
+          import au.com.dius.pact.provider.junitsupport.loader.PactBroker;
+          import org.apache.hc.core5.http.HttpRequest;
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.TestTemplate;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.server.LocalServerPort;
+
+          @Provider("ledger-service")
+          @PactBroker(url = "${PACT_BROKER_BASE_URL:http://localhost:9292}")
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class TenantIsolationPactTest {
+
+              @LocalServerPort
+              int port;
+
+              @Autowired
+              RecordRepository recordRepository;
+
+              @Autowired
+              TestJwtIssuer testJwtIssuer; // Sinh JWT thật ký bằng khóa test cho tenant-A/tenant-B
+
+              private String activeToken;
+
+              @BeforeEach
+              void setup(PactVerificationContext context) {
+                  context.setTarget(new HttpTestTarget("localhost", port));
+                  recordRepository.deleteAll();
+                  activeToken = null;
+              }
+
+              @State("authenticated as tenant-A user and record REC-B belongs to tenant-B")
+              void setupCrossTenantState() {
+                  recordRepository.save(new LedgerRecord("REC-B", "tenant-B", 500000L));
+                  activeToken = testJwtIssuer.issueUserToken("user-a1", "tenant-A", "ROLE_TENANT_USER");
+              }
+
+              @TestTemplate
+              @ExtendWith(PactVerificationInvocationContextProvider.class)
+              void verify(PactVerificationContext context, HttpRequest request) {
+                  // Thay token placeholder trong Pact bằng JWT test hợp lệ của tenant-A trước khi gửi tới controller thật
+                  if (activeToken != null) {
+                      request.setHeader("Authorization", "Bearer " + activeToken);
+                  }
+                  context.verifyInteraction();
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng lỗi rò rỉ tenant:** Thử tạm xóa điều kiện kiểm tra `tenantId` trong service (`findById("REC-B")`) và chạy `./gradlew test -Dtest=TenantIsolationPactTest` -> verification lập tức FAIL vì server trả `200 OK` thay vì `403 TENANT_ACCESS_DENIED`.
+          - **Case biên thực hành:** Thêm interaction thứ hai cho danh sách `GET /api/v1/records` với DB có đồng thời bản ghi `REC-A` (`tenant-A`) và `REC-B` (`tenant-B`) khi gọi bằng token `tenant-A`, xác minh response chỉ chứa đúng 1 phần tử `REC-A`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một nhóm refactor provider tách endpoint đơn hàng thành hai dịch vụ nội bộ, giữ nguyên API công khai nhưng tăng số lần gọi nội bộ; consumer Pact vẫn xanh còn giao dịch thực thỉnh thoảng timeout. Đội phát triển cần đánh giá điều gì thuộc contract testing và những yêu cầu chất lượng khác cần được kiểm chứng ở cấp tích hợp."
+        resolve: "Khẳng định rằng consumer Pact xanh là đúng với phạm vi chức năng của contract testing (cấu trúc request/response và status API công khai không đổi), và không cố nhồi nhét kiểm thử độ trễ mạng thật vào Pact. Để phát hiện sớm suy giảm hiệu năng và timeout do tăng hop gọi nội bộ sau refactor, bổ sung kiểm thử hiệu năng/SLA và kiểm thử tích hợp có ngân sách timeout (performance/latency test và chaos/timeout test trên staging) kèm ngưỡng SLO thời gian phản hồi làm quality gate song song với contract test."
+        knowledge: "Contract testing kiểm chứng tính tương thích về cú pháp và ngữ nghĩa giao tiếp giữa consumer và provider trên từng tương tác đơn lẻ, không thay thế kiểm thử phi chức năng như hiệu năng, độ trễ (latency), thông lượng hay khả năng chịu tải phân tán. Một chiến lược validation đầy đủ cần kết hợp contract test với integration/performance test cho các yêu cầu SLA."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Trước khi refactor, `POST /api/v1/orders` xử lý cục bộ trong 40ms. Sau khi tách thêm 2 hop RPC nội bộ nối tiếp (`order-service -> pricing-service -> tax-service`) mà không song song hóa hoặc thiếu bulkhead/timeout hợp lý, độ trễ p99 vọt lên 2.8s trong khi consumer đặt read timeout = 2.0s.
+          - **Ranh giới đánh giá:** Pact verification chạy cô lập trên từng request đơn lẻ không có tải đồng thời và chỉ kiểm tra schema/status (`201 Created`), nên việc Pact vẫn xanh là **đúng bản chất công cụ**. Lỗ hổng nằm ở chỗ pipeline thiếu **quality gate phi chức năng (latency/SLO gate)** sau khi refactor kiến trúc nội bộ.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Giữ nguyên Pact cho phần kiểm chứng hợp đồng API, đồng thời bổ sung: (a) **Integration test kiểm tra ngân sách timeout** với WireMock độ trễ ở downstream của provider và (b) **Pipeline quality gate kiểm tra p95/p99 latency** song song trong CI/CD:
+
+          ```java
+          // ===== INTEGRATION TIMEOUT BUDGET TEST TRÊN PROVIDER (OrderDownstreamTimeoutTest.java) =====
+          package com.example.order.integration;
+
+          import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.RegisterExtension;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.boot.test.web.client.TestRestTemplate;
+          import org.springframework.http.HttpStatus;
+          import org.springframework.test.context.DynamicPropertyRegistry;
+          import org.springframework.test.context.DynamicPropertySource;
+
+          import static com.github.tomakehurst.wiremock.client.WireMock.*;
+          import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertTrue;
+
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class OrderDownstreamTimeoutTest {
+
+              @RegisterExtension
+              static WireMockExtension pricingStub = WireMockExtension.newInstance()
+                  .options(wireMockConfig().dynamicPort())
+                  .build();
+
+              @DynamicPropertySource
+              static void props(DynamicPropertyRegistry r) {
+                  r.add("clients.pricing.base-url", pricingStub::baseUrl);
+                  r.add("clients.pricing.read-timeout-ms", () -> "500");
+              }
+
+              @Autowired
+              TestRestTemplate restTemplate;
+
+              @Test
+              void shouldFailFastWithinSloBudgetWhenInternalHopStalls() {
+                  // Giả lập dịch vụ nội bộ mới tách bị chậm 1500ms (> budget 500ms)
+                  pricingStub.stubFor(post("/internal/pricing/calculate")
+                      .willReturn(aResponse().withStatus(200).withFixedDelay(1500)));
+
+                  long start = System.currentTimeMillis();
+                  var response = restTemplate.postForEntity(
+                      "/api/v1/orders", "{\"sku\":\"SKU-1\",\"qty\":1}", String.class);
+                  long elapsedMs = System.currentTimeMillis() - start;
+
+                  assertEquals(HttpStatus.GATEWAY_TIMEOUT, response.getStatusCode());
+                  assertTrue(elapsedMs < 1200, "Must abort quickly within SLO budget, took " + elapsedMs + "ms");
+              }
+          }
+          ```
+
+          ```yaml
+          # ===== CI PIPELINE HAI CỔNG ĐỘC LẬP (Contract Gate + SLA Latency Gate) =====
+          jobs:
+            contract-verification:
+              runs-on: ubuntu-latest
+              steps:
+                - run: ./gradlew test -Dtest=*PactTest
+
+            slo-latency-check:
+              needs: contract-verification
+              runs-on: ubuntu-latest
+              steps:
+                - name: Run k6 smoke load test against staging and enforce p95 < 300ms
+                  run: k6 run --summary-export=k6-summary.json tests/perf/order-slo.js
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng rõ vai trò hai tầng:** Chạy `./gradlew test -Dtest=*PactTest` để chứng minh hợp đồng cấu trúc không vỡ, và chạy `OrderDownstreamTimeoutTest` + `k6` (hoặc Gatling) để bảo đảm `p95` không vượt quá ngân sách timeout của consumer sau refactor.
+          - **Case biên thực hành:** Kết hợp thêm một Pact interaction cho trạng thái downstream sập hoàn toàn -> provider trả `504 Gateway Timeout` theo đúng schema lỗi đã thỏa thuận với consumer.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Tích hợp CI/CD, truy vết đa nhóm và kiểm chứng biến thể dữ liệu thực tế"
+    cases:
+      - index: 0
+        situation: "Một công ty có ba nhóm consumer cùng publish Pact lên Broker; mỗi nhóm đặt tên tương tác khác nhau cho cùng endpoint, khiến kết quả phân tích khó truy vết khi provider thay đổi một trường. Người học cần xác định thông tin nhận diện consumer, version và tương tác cần được quản lý để tìm đúng bên bị ảnh hưởng."
+        resolve: "Chuẩn hóa quy ước đặt tên pacticipant duy nhất theo tên dịch vụ triển khai (`order-web`, `billing-worker`, `mobile-bff`), version theo commit SHA, branch theo nhánh Git và quy tắc mô tả interaction rõ ràng gồm tên endpoint/nghiệp vụ cùng `providerState` nhất quán trên Pact Broker. Khi provider thay đổi một trường, kết quả `pactVerify` và trang Pact Matrix trên Broker sẽ chỉ rõ từng cặp (tên consumer, phiên bản consumer, môi trường đang chạy, mô tả interaction) bị lỗi để liên hệ đúng nhóm sở hữu."
+        knowledge: "Pact Broker tổ chức đồ thị phụ thuộc theo cặp định danh pacticipant (consumer - provider) và các interaction bên trong từng phiên bản hợp đồng. Nếu thiếu chuẩn đặt tên dịch vụ, version và mô tả interaction nhất quán, việc phân tích tác động đa nhóm (impact analysis) khi API thay đổi sẽ mất khả năng truy vết."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Ba nhóm consumer cùng khai báo `@Pact(consumer = "web-client", ...)` trùng tên hoặc tự đặt mô tả rời rạc như `"test 1"`, `"get data"`, `"call api"` mà thiếu `providerState` chuẩn và metadata nhóm sở hữu. Khi `order-service` đổi một trường, báo cáo lỗi `pactVerify` không cho biết team nào chịu trách nhiệm, version nào đang chạy trên production hay interaction đó dùng cho luồng nghiệp vụ nào.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Quy chuẩn khai báo metadata pacticipant + interaction có cấu trúc rõ ràng trong mã nguồn consumer và kịch bản đăng ký liên hệ sở hữu trên Pact Broker:
+
+          ```java
+          // ===== QUY CHUẨN KHAI BÁO PACTICIPANT & INTERACTION (order-web) =====
+          // Tên consumer khớp chính xác tên service triển khai trên CI/CD: "order-web", "billing-worker", "mobile-bff"
+          @Pact(consumer = "order-web", provider = "order-service")
+          RequestResponsePact getOrderSummaryForCheckout(PactDslWithProvider builder) {
+              return builder
+                  // providerState mô tả rõ tiền điều kiện nghiệp vụ chuẩn hóa
+                  .given("order ORD-100 exists with status CONFIRMED")
+                  // uponReceiving gồm [Domain Action] + [HTTP Method] + [Endpoint Path] + [Expectation]
+                  .uponReceiving("Checkout summary: GET /api/v1/orders/ORD-100 returns customerEmail")
+                  .path("/api/v1/orders/ORD-100")
+                  .method("GET")
+                  .willRespondWith()
+                  .status(200)
+                  .headers(Map.of("Content-Type", "application/json"))
+                  .body(new PactDslJsonBody()
+                      .stringType("orderId", "ORD-100")
+                      .stringType("customerEmail", "buyer@example.com"))
+                  .toPact();
+          }
+          ```
+
+          Đăng ký thông tin service/team sở hữu và kiểm tra ma trận tác động qua Pact Broker CLI:
+          ```bash
+          # 1. Đăng ký Pacticipant kèm URL repo & kênh liên hệ team sở hữu
+          pact-broker create-or-update-pacticipant \
+            --name order-web \
+            --repository-url "https://github.com/org/order-web" \
+            --main-branch main
+
+          # 2. Truy vấn ma trận phụ thuộc khi provider order-service chuẩn bị đổi trường customerEmail
+          pact-broker can-i-deploy \
+            --pacticipant order-service \
+            --version "$CANDIDATE_SHA" \
+            --to-environment production
+          ```
+
+          Mẫu kết quả truy vết chính xác khi có sự cố:
+          ```text
+          Verifying a pact between order-web (2.4.1+a91c02f) [env: production] and order-service
+            Interaction: Checkout summary: GET /api/v1/orders/ORD-100 returns customerEmail
+            -> Failed: Expected a field 'customerEmail' but was missing
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm tra trùng lặp/mơ hồ trên Broker:** Truy cập UI Pact Broker (`Matrix` view cho `order-service`) hoặc gọi API `/matrix` để xác nhận toàn bộ các consumer được tách bạch theo tên service chuẩn (`order-web`, `billing-worker`, `mobile-bff`) và link tới đúng repository/build URL.
+          - **Case biên thực hành:** Thêm rule lint trong CI (hoặc quy tắc ArchUnit/JUnit kiểm tra annotation `@Pact`) từ chối interaction có `uponReceiving` chung chung không nêu rõ hành động/endpoint.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một pipeline chạy test consumer trước khi publish Pact và chạy provider verification sau khi merge, nhưng không có cổng kiểm tra tương thích tại thời điểm release; thay đổi phá vỡ chỉ được phát hiện sau khi ứng dụng mới đã lên production. Nhóm cần thiết kế trình tự thu thập kết quả kiểm chứng và tiêu chí cho phép triển khai theo phiên bản."
+        resolve: "Thiết kế luồng CI/CD hai chiều khép kín với Pact Broker: ở PR của consumer, chạy Pact test -> publish Pact gắn commit SHA và branch (và kích hoạt webhook verify phía provider với WIP/pending pacts nếu cần); ở PR của provider, chạy `pactVerify` đối chiếu với các consumer `mainBranch` và `deployedOrReleased` -> publish kết quả verification lên Broker. Trước bước deploy lên staging và production ở cả hai pipeline, bắt buộc chạy cổng `pact-broker can-i-deploy --to-environment <env>` để chặn phát hành nếu ma trận tương thích chưa xanh toàn bộ, và chỉ gọi `record-deployment` sau khi triển khai thành công."
+        knowledge: "Chạy contract verification sau khi merge mà không có cổng chặn trước khi deploy (pre-deployment compatibility gate) không ngăn được bản lỗi tiến vào production. Quy trình chuẩn (Pact CI/CD workflow) kết hợp xuất bản hợp đồng trước, xác minh tự động đa phiên bản và dùng `can-i-deploy` + `record-deployment` làm điều kiện Go/No-Go tại thời điểm phát hành."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Quy trình CI/CD hiện tại có 2 lỗ hổng thời điểm:
+            1. *Verification chạy muộn (post-merge):* Breaking change chỉ lộ sau khi đã merge vào `main` và đóng gói artifact phát hành.
+            2. *Thiếu cổng trước khi triển khai (pre-deployment gate):* Bước deploy không hỏi Pact Broker (`can-i-deploy`), nên artifact bị hỏng vẫn được đẩy thẳng lên `production` dù verification job post-merge báo đỏ hoặc chưa chạy xong.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Pipeline CI/CD hoàn chỉnh hai chiều (Consumer Workflow + Provider Workflow + Pre-Deploy Compatibility Gate):
+
+          ```yaml
+          # ===== CONSUMER PIPELINE (.github/workflows/consumer-ci.yml) =====
+          name: Consumer Pact & Deploy Pipeline
+          on: [push, pull_request]
+
+          jobs:
+            test-and-publish-pact:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - run: ./gradlew test --tests "*PactTest"
+                - name: Publish Pact to Broker
+                  env:
+                    PACT_BROKER_BASE_URL: ${{ secrets.PACT_BROKER_BASE_URL }}
+                    PACT_BROKER_TOKEN: ${{ secrets.PACT_BROKER_TOKEN }}
+                  run: |
+                    pact-broker publish build/pacts \
+                      --consumer-app-version "${{ github.sha }}" \
+                      --branch "${{ github.ref_name }}"
+
+            deploy-production:
+              if: github.ref == 'refs/heads/main'
+              needs: test-and-publish-pact
+              runs-on: ubuntu-latest
+              steps:
+                - name: Compatibility Gate (can-i-deploy)
+                  env:
+                    PACT_BROKER_BASE_URL: ${{ secrets.PACT_BROKER_BASE_URL }}
+                    PACT_BROKER_TOKEN: ${{ secrets.PACT_BROKER_TOKEN }}
+                  run: |
+                    pact-broker can-i-deploy \
+                      --pacticipant order-web \
+                      --version "${{ github.sha }}" \
+                      --to-environment production \
+                      --retry-while-unknown 12 \
+                      --retry-interval 10
+                - name: Deploy & Record Deployment
+                  run: |
+                    echo "Deploying order-web:${{ github.sha }}"
+                    pact-broker record-deployment \
+                      --pacticipant order-web \
+                      --version "${{ github.sha }}" \
+                      --environment production
+          ```
+
+          ```yaml
+          # ===== PROVIDER PIPELINE (.github/workflows/provider-ci.yml) =====
+          name: Provider Verify & Deploy Pipeline
+          on: [push, pull_request, repository_dispatch]
+
+          jobs:
+            verify-contracts:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Run Pact Verification & Publish Results
+                  env:
+                    PACT_BROKER_BASE_URL: ${{ secrets.PACT_BROKER_BASE_URL }}
+                    PACT_BROKER_TOKEN: ${{ secrets.PACT_BROKER_TOKEN }}
+                  run: |
+                    ./gradlew test --tests "*ProviderPactTest" \
+                      -Dpact.verifier.publishResults=true \
+                      -Dpact.provider.version="${{ github.sha }}" \
+                      -Dpact.provider.branch="${{ github.ref_name }}"
+
+            deploy-production:
+              if: github.ref == 'refs/heads/main'
+              needs: verify-contracts
+              runs-on: ubuntu-latest
+              steps:
+                - name: Compatibility Gate (can-i-deploy)
+                  run: |
+                    pact-broker can-i-deploy \
+                      --pacticipant order-service \
+                      --version "${{ github.sha }}" \
+                      --to-environment production
+                - name: Deploy & Record Deployment
+                  run: |
+                    echo "Deploying order-service:${{ github.sha }}"
+                    pact-broker record-deployment \
+                      --pacticipant order-service \
+                      --version "${{ github.sha }}" \
+                      --environment production
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng luồng webhook `contract_requiring_verification_published`:** Khi Consumer publish một tương tác mới trên nhánh PR, Pact Broker bắn `repository_dispatch` sang Provider để verify ngay phiên bản đó trước cả khi Consumer merge PR, giúp `can-i-deploy` có dữ liệu tức thì.
+          - **Case biên thực hành:** Bật `enablePending = "true"` trên PR provider hoặc `wipSince` cho các hợp đồng mới từ nhánh feature của consumer để không chặn PR không liên quan của provider khi hợp đồng mới đang phát triển.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một dịch vụ định danh chuyển từ kiểm thử mock viết tay sang Pact và Spring Cloud Contract; các trường hợp dữ liệu mẫu đều qua nhưng khi người dùng gửi ký tự Unicode, provider trả lỗi serialize làm consumer không đọc được. Nhóm cần xác định các biến thể dữ liệu cần thể hiện trong hợp đồng và cách kiểm chứng tính tương thích với dữ liệu thực tế."
+        resolve: "Bổ sung các biến thể dữ liệu biên thực tế (chuỗi Unicode có dấu tiếng Việt/emoji, ký tự đặc biệt JSON, độ dài tối đa) trực tiếp vào bộ dữ liệu mẫu của interaction trong Pact hoặc file hợp đồng Spring Cloud Contract, đồng thời khai báo đầy đủ header `Content-Type: application/json; charset=UTF-8` trong cả request và response. Khi chạy verification với ứng dụng Spring thật, yêu cầu encoding UTF-8 được kiểm chứng trực tiếp qua tầng Jackson/HttpMessageConverter nhằm phát hiện ngay lỗi cấu hình charset hoặc serialize."
+        knowledge: "Mock viết tay hoặc dữ liệu ASCII đơn giản thường che giấu lỗi mã hóa ký tự (charset mismatch) và lỗi escape JSON ở tầng framework thật. Đưa các biến thể dữ liệu thực tế như Unicode và kiểm chứng header charset vào hợp đồng giúp phát hiện sai lệch serialize/deserialize ngay trong pha contract verification."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ:**
+          - **Nguyên nhân:** Hợp đồng và test mẫu chỉ dùng tên ASCII thuần túy như `"Nguyen Van A"`. Khi người dùng thật gửi họ tên có dấu tiếng Việt `"Nguyễn Thị Ánh 🌸"` kèm dấu ngoặc kép hoặc ký tự đặc biệt, một filter tự viết hoặc `HttpMessageConverter` cấu hình mặc định `ISO-8859-1` trên provider biến chuỗi Unicode thành `"Nguy?n Th? ?nh ??"` hoặc gây lỗi JSON escape / mismatch `Content-Length` khi không khai báo `charset=UTF-8`.
+          - **Vì sao mock viết tay bỏ lọt:** Mock viết tay trả chuỗi cứng trong bộ nhớ nên không đi qua chuỗi bộ lọc HTTP serialization và mã hóa byte thực tế của Spring MVC / Jackson.
+
+          **2. Hiện vật thực hành hoàn chỉnh:**
+          Đưa trực tiếp dữ liệu Unicode đa ngôn ngữ + ký tự escape JSON và ràng buộc `Content-Type: application/json; charset=UTF-8` vào hợp đồng Spring Cloud Contract / Pact, kèm cấu hình kiểm tra encoding thực tế trên ứng dụng Spring:
+
+          ```java
+          // ===== CONSUMER PACT TEST VỚI UNICODE & CHARSET UTF-8: IdentityUnicodePactTest.java =====
+          package com.example.auth.contract;
+
+          import au.com.dius.pact.consumer.MockServer;
+          import au.com.dius.pact.consumer.dsl.PactDslJsonBody;
+          import au.com.dius.pact.consumer.dsl.PactDslWithProvider;
+          import au.com.dius.pact.consumer.junit5.PactConsumerTestExt;
+          import au.com.dius.pact.consumer.junit5.PactTestFor;
+          import au.com.dius.pact.core.model.RequestResponsePact;
+          import au.com.dius.pact.core.model.annotations.Pact;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.springframework.http.MediaType;
+          import org.springframework.web.client.RestClient;
+
+          import java.nio.charset.StandardCharsets;
+          import java.util.Map;
+
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          @ExtendWith(PactConsumerTestExt.class)
+          class IdentityUnicodePactTest {
+
+              public record UserProfile(String userId, String fullName) {}
+
+              @Pact(consumer = "portal-app", provider = "identity-service")
+              RequestResponsePact unicodeProfilePact(PactDslWithProvider builder) {
+                  String unicodeName = "Nguyễn Thị Ánh \"Đông\" 🌸";
+                  return builder
+                      .given("identity profile accepts and preserves UTF-8 Unicode names")
+                      .uponReceiving("update profile with Vietnamese Unicode, quotes, and emoji")
+                      .path("/api/v1/profiles/U-88")
+                      .method("PUT")
+                      .headers(Map.of("Content-Type", "application/json; charset=UTF-8"))
+                      .body(new PactDslJsonBody()
+                          .stringValue("fullName", unicodeName))
+                      .willRespondWith()
+                      .status(200)
+                      .headers(Map.of("Content-Type", "application/json; charset=UTF-8"))
+                      .body(new PactDslJsonBody()
+                          .stringValue("userId", "U-88")
+                          .stringValue("fullName", unicodeName))
+                      .toPact();
+              }
+
+              @Test
+              @PactTestFor(pactMethod = "unicodeProfilePact")
+              void shouldRoundTripVietnameseUnicodeAndEmoji(MockServer mockServer) {
+                  RestClient client = RestClient.create(mockServer.getUrl());
+                  MediaType utf8Json = new MediaType("application", "json", StandardCharsets.UTF_8);
+
+                  UserProfile updated = client.put()
+                      .uri("/api/v1/profiles/U-88")
+                      .contentType(utf8Json)
+                      .body(new UserProfile(null, "Nguyễn Thị Ánh \"Đông\" 🌸"))
+                      .retrieve()
+                      .body(UserProfile.class);
+
+                  assertEquals("Nguyễn Thị Ánh \"Đông\" 🌸", updated.fullName());
+              }
+          }
+          ```
+
+          Và cấu hình phía Spring Provider bảo đảm HTTP filter/converter luôn dùng UTF-8 (thực thi trực tiếp qua `pactVerify`):
+          ```yaml
+          # identity-service/src/main/resources/application.yml
+          server:
+            servlet:
+              encoding:
+                charset: UTF-8
+                enabled: true
+                force: true
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - **Kiểm chứng encoding ở provider:** Chạy `./gradlew pactVerify` vào controller Spring thật khi `server.servlet.encoding.force: true`; kiểm tra nếu cố tình đổi `charset: ISO-8859-1` thì verification báo lỗi sai khác chuỗi Unicode ngay lập tức.
+          - **Case biên thực hành:** Bổ sung thêm biến thể chuỗi dài biên (ví dụ 255 ký tự đa byte) và ký tự điều khiển xuống dòng (`\n`) trong hợp đồng Spring Cloud Contract để xác minh không bị cắt cụt byte hoặc lỗi `JsonParseException` khi serialize qua gateway và provider.
+        readmeRelated: {anchorList: []}

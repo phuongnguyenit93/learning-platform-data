@@ -1,0 +1,1168 @@
+quiz:
+  - groupID: 1
+    groupName: "UTF-8 mặc định (JEP 400) và xử lý Charset trong API chuẩn"
+    questions:
+      - index: 0
+        question: "JDK 18 chuẩn hóa charset mặc định theo JEP 400 thành gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "US-ASCII cho tất cả các tiến trình JVM."
+            explanation: "Sai: US-ASCII chỉ hỗ trợ bảng mã 7-bit; JEP 400 chọn UTF-8 để biểu diễn đầy đủ Unicode một cách đồng nhất."
+          - id: "B"
+            answer: "Code page hiện tại của hệ điều hành."
+            explanation: "Sai: Trước Java 18, JVM thường lấy theo locale/code page của hệ điều hành, gây sai lệch giữa Windows và Linux; JEP 400 chấm dứt sự phụ thuộc này."
+          - id: "C"
+            answer: "UTF-8 mặc định trên mọi hệ điều hành."
+            explanation: "Đúng: Từ Java 18 (JEP 400), `Charset.defaultCharset()` mặc định là UTF-8 trên mọi nền tảng, hệ điều hành và locale."
+          - id: "D"
+            answer: "ISO-8859-1 cho mọi Java API văn bản."
+            explanation: "Sai: ISO-8859-1 không biểu diễn được tiếng Việt hay ký tự Unicode ngoài Tây Âu và chỉ giữ vai trò mặc định ở một số API đặc thù như `Properties.load(InputStream)`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "FileReader không truyền charset trên JDK 18 chuẩn thường đọc bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "UTF-8 theo charset mặc định của Java runtime hiện tại."
+            explanation: "Đúng: Constructor `FileReader(String/File)` dùng `Charset.defaultCharset()`, mà từ JDK 18 trở đi mặc định là UTF-8 trừ khi cấu hình khác."
+          - id: "B"
+            answer: "ISO-8859-1 theo chuẩn của Properties."
+            explanation: "Sai: `FileReader` sử dụng charset mặc định của JVM chứ không dùng quy ước ISO-8859-1 của `Properties.load(InputStream)`."
+          - id: "C"
+            answer: "Bảng mã được lưu trong metadata của file."
+            explanation: "Sai: Hệ thống tệp thông thường không gắn metadata bắt buộc về charset cho file văn bản để `FileReader` tự đọc."
+          - id: "D"
+            answer: "UTF-16 theo dạng biểu diễn của String."
+            explanation: "Sai: UTF-16 là cách biểu diễn ký tự trong bộ nhớ của `String`/`char`, không phải bảng mã mặc định khi `FileReader` đọc luồng byte từ đĩa."
+        correctAnswerId: "A"
+      - index: 2
+        question: "InputStreamReader(InputStream) không chỉ định charset dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Charset từ tên file của InputStream đầu vào."
+            explanation: "Sai: `InputStream` chỉ là luồng byte trừu tượng, không mang thông tin tên file hay bảng mã đi kèm."
+          - id: "B"
+            answer: "Charset.defaultCharset do Java runtime sử dụng."
+            explanation: "Đúng: Constructor 1 tham số `InputStreamReader(InputStream)` luôn sử dụng `Charset.defaultCharset()` (tức UTF-8 trên JDK 18+ cấu hình chuẩn)."
+          - id: "C"
+            answer: "Charset của HTTP header trong mọi trường hợp."
+            explanation: "Sai: `InputStreamReader` thuộc `java.io`, không hề biết nguồn byte có đến từ HTTP hay đọc header `Content-Type`."
+          - id: "D"
+            answer: "Charset được InputStream gắn vào byte."
+            explanation: "Sai: `InputStream` thuần túy truyền tải byte thô và không lưu trữ thuộc tính charset trên từng byte."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi đã truyền UTF_16LE vào InputStreamReader, codec được dùng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Charset được tự dò từ tên file dữ liệu."
+            explanation: "Sai: Khi người gọi đã truyền tham số `Charset` tường minh, `InputStreamReader` không tự đoán lại từ tên file."
+          - id: "B"
+            answer: "UTF-16LE theo đối số tạo reader."
+            explanation: "Đúng: JEP 400 chỉ đổi charset mặc định khi không chỉ định; mọi constructor nhận `Charset` tường minh vẫn tuân thủ đúng bảng mã `StandardCharsets.UTF_16LE` được truyền vào."
+          - id: "C"
+            answer: "UTF-8 luôn được JDK 18 ghi đè lên lựa chọn."
+            explanation: "Sai: JDK 18 không bao giờ ghi đè charset tường minh mà lập trình viên đã truyền vào API."
+          - id: "D"
+            answer: "Code page hiện hành của máy triển khai JVM."
+            explanation: "Sai: Khi đã truyền `UTF_16LE`, code page của hệ điều hành không có tác dụng thay đổi bộ giải mã."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Tệp CSV dùng Windows-1258 được nhập trên JDK 18; cách đọc phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả định file cũ đã được JVM chuyển sang UTF-8."
+            explanation: "Sai: JVM không tự động chuyển đổi định dạng tệp trên đĩa khi nâng cấp phiên bản Java; đọc file `Windows-1258` bằng UTF-8 sẽ gây lỗi ký tự."
+          - id: "B"
+            answer: "Đọc mặc định để JVM nhận dạng mã của file."
+            explanation: "Sai: Các API đọc mặc định trên JDK 18 sẽ giải mã bằng UTF-8 thay vì tự động dò ra `Windows-1258`."
+          - id: "C"
+            answer: "Đổi phần mở rộng file để kích hoạt bộ giải mã."
+            explanation: "Sai: Đuôi `.csv` hay bất kỳ phần mở rộng nào không quy định charset giải mã trong các API I/O chuẩn của Java."
+          - id: "D"
+            answer: "Chỉ rõ Windows-1258 khi giải mã file CSV gốc."
+            explanation: "Đúng: Với dữ liệu không phải UTF-8, cần truyền tường minh `Charset.forName(\"windows-1258\")` (ví dụ qua `Files.newBufferedReader` hoặc `InputStreamReader`) để giải mã chính xác."
+        correctAnswerId: "D"
+      - index: 5
+        question: "String.getBytes() không có đối số trên JDK 18 chuẩn mã hóa thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng UTF-8 theo charset mặc định của JDK 18."
+            explanation: "Đúng: `String.getBytes()` sử dụng `Charset.defaultCharset()`, nên trên JDK 18+ chuẩn sẽ luôn mã hóa chuỗi sang mảng byte theo UTF-8."
+          - id: "B"
+            answer: "Dùng code page Windows ngay cả khi là UTF-8."
+            explanation: "Sai: Kể từ Java 18, `String.getBytes()` không còn phụ thuộc vào code page của Windows trừ khi ghi đè bằng cấu hình hệ thống."
+          - id: "C"
+            answer: "Dùng UTF-16 theo biểu diễn trong Java String."
+            explanation: "Sai: Để lấy byte UTF-16 phải truyền tường minh như `StandardCharsets.UTF_16`; `getBytes()` không đối số dùng charset mặc định của runtime."
+          - id: "D"
+            answer: "Dùng ISO-8859-1 do kết quả là byte array."
+            explanation: "Sai: Kiểu trả về `byte[]` không ép buộc bảng mã ISO-8859-1; việc chuyển đổi vẫn dựa vào `Charset.defaultCharset()`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "new String(bytes) không truyền charset trên JDK 18 giải mã bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo charset cố định UTF-16 của JVM."
+            explanation: "Sai: `new String(byte[])` dùng `Charset.defaultCharset()`, không dùng UTF-16 cố định."
+          - id: "B"
+            answer: "Theo UTF-8 mặc định của Java runtime."
+            explanation: "Đúng: Constructor `new String(byte[])` giải mã theo `Charset.defaultCharset()`, tương ứng với UTF-8 mặc định từ JDK 18."
+          - id: "C"
+            answer: "Theo charset được lưu ngay trong mảng byte."
+            explanation: "Sai: Mảng `byte[]` thuần túy không chứa metadata chỉ ra bảng mã của nó."
+          - id: "D"
+            answer: "Theo bảng mã ISO-8859-1 cho mọi đầu vào."
+            explanation: "Sai: `new String(byte[])` không cố định ở ISO-8859-1 mà tuân theo charset mặc định của JVM."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Files.readString(path) không truyền charset mặc định dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Charset tự nhận diện từ tên mở rộng file."
+            explanation: "Sai: `Files.readString(Path)` không dựa vào phần mở rộng của tệp để suy đoán bảng mã."
+          - id: "B"
+            answer: "Code page của hệ điều hành bất kể JDK."
+            explanation: "Sai: Ngay từ khi ra mắt ở Java 11, `Files.readString(Path)` đã được đặc tả dùng UTF-8 thay vì code page hệ điều hành."
+          - id: "C"
+            answer: "UTF-16 theo dạng nội bộ của Java String."
+            explanation: "Sai: Lớp `Files` quy định đọc/ghi chuỗi mặc định với UTF-8 để tương thích liên nền tảng, không đọc trực tiếp định dạng UTF-16 nội bộ."
+          - id: "D"
+            answer: "UTF-8 theo hợp đồng riêng của API Files."
+            explanation: "Đúng: Đặc tả Javadoc của `Files.readString(Path)` quy định rõ phương thức này mặc định giải mã bằng `StandardCharsets.UTF_8`."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Properties.load(InputStream) dùng nguyên tắc giải mã byte nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ISO-8859-1 và quy tắc escape properties."
+            explanation: "Đúng: Theo hợp đồng lâu đời của `java.util.Properties`, `load(InputStream)` luôn đọc theo ISO-8859-1 kết hợp chuỗi escape `\\uXXXX`, không bị JEP 400 đổi sang UTF-8."
+          - id: "B"
+            answer: "UTF-16 mặc định của các đối tượng String."
+            explanation: "Sai: `Properties.load(InputStream)` không đọc luồng byte theo UTF-16."
+          - id: "C"
+            answer: "UTF-8 mới của các API văn bản Java 18."
+            explanation: "Sai: Khác với `ResourceBundle` (đã hỗ trợ UTF-8 từ Java 9), `Properties.load(InputStream)` vẫn giữ ISO-8859-1 để tránh vỡ tương thích tệp `.properties` cũ."
+          - id: "D"
+            answer: "Code page do hệ điều hành gán cho console."
+            explanation: "Sai: `Properties.load(InputStream)` có bảng mã cố định là ISO-8859-1, không phụ thuộc encoding của console hay hệ điều hành."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Properties.load(Reader) dựa vào thành phần nào để giải mã byte?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM bỏ qua Reader và luôn chọn UTF-8."
+            explanation: "Sai: `Properties.load(Reader)` đọc trực tiếp luồng ký tự từ `Reader` do lập trình viên cung cấp chứ không tự mở lại luồng bằng UTF-8."
+          - id: "B"
+            answer: "Theo charset của Reader dùng đọc nguồn."
+            explanation: "Đúng: Khi truyền một `Reader` (chẳng hạn `Files.newBufferedReader(path, StandardCharsets.UTF_8)`), `Reader` đảm nhiệm giải mã byte sang ký tự theo đúng charset đã cấu hình cho nó."
+          - id: "C"
+            answer: "Tên file properties xác định dạng mã hóa."
+            explanation: "Sai: `Reader` không truyền tên tệp cho `Properties` và tên tệp không quyết định bảng mã."
+          - id: "D"
+            answer: "Properties tự lựa chọn mã hóa của từng khóa."
+            explanation: "Sai: `Properties` nhận chuỗi ký tự đã được `Reader` giải mã sẵn rồi mới phân tích cặp key-value."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Ký tự é khi mã hóa theo UTF-8 có độ dài bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "1 byte như ký tự ASCII thông thường."
+            explanation: "Sai: UTF-8 chỉ dùng 1 byte cho các mã Unicode từ U+0000 đến U+007F (ASCII); ký tự `é` có mã U+00E9 vượt quá ngưỡng 127."
+          - id: "B"
+            answer: "3 byte vì Unicode phải rộng ba byte."
+            explanation: "Sai: UTF-8 là bảng mã độ dài biến thiên từ 1 đến 4 byte; các ký tự trong dải U+0080 đến U+07FF chỉ cần 2 byte."
+          - id: "C"
+            answer: "2 byte theo biểu diễn UTF-8 của ký tự này."
+            explanation: "Đúng: Ký tự `é` (code point U+00E9) nằm trong dải U+0080..U+07FF nên được mã hóa thành 2 byte trong UTF-8 (`0xC3 0xA9`)."
+          - id: "D"
+            answer: "4 byte vì UTF-8 luôn rộng bốn byte."
+            explanation: "Sai: UTF-8 không có độ dài cố định 4 byte (đó là đặc điểm của UTF-32); chỉ các ký tự bổ sung từ U+10000 trở lên mới dùng 4 byte."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Với emoji 😀, String.length() và byte UTF-8 lần lượt là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "2 đơn vị UTF-16 và 4 byte UTF-8 cho emoji."
+            explanation: "Đúng: Emoji `😀` (U+1F600) nằm ngoài BMP nên `String` lưu bằng một cặp surrogate gồm 2 `char` UTF-16 (`length() == 2`), và khi mã hóa UTF-8 chiếm 4 byte."
+          - id: "B"
+            answer: "4 đơn vị UTF-16 và 4 byte UTF-8."
+            explanation: "Sai: Một code point ngoài BMP chỉ cần 2 đơn vị mã UTF-16 (high + low surrogate), không phải 4 đơn vị."
+          - id: "C"
+            answer: "2 đơn vị UTF-16 và 2 byte UTF-8."
+            explanation: "Sai: Trong UTF-8, các ký tự bổ sung trên mặt phẳng phụ (U+10000..U+10FFFF) luôn cần 4 byte, không thể gói trong 2 byte."
+          - id: "D"
+            answer: "1 đơn vị UTF-16 và 4 byte UTF-8 theo code point."
+            explanation: "Sai: `String.length()` đếm số đơn vị `char` UTF-16 chứ không đếm số Unicode code point (`codePointCount`), nên trả về 2."
+        correctAnswerId: "A"
+      - index: 12
+        question: "Muốn javac đọc nguồn không phải UTF-8, dùng tùy chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "--module-path và tên charset nguồn tương ứng."
+            explanation: "Sai: `--module-path` chỉ định vị trí tìm kiếm các module biên dịch, không liên quan đến bảng mã tệp nguồn."
+          - id: "B"
+            answer: "--release và tên charset nguồn tương ứng."
+            explanation: "Sai: `--release` chỉ định phiên bản ngôn ngữ, bytecode và API JDK đích chứ không nhận tên charset."
+          - id: "C"
+            answer: "-encoding chỉ rõ charset tệp nguồn cần đọc."
+            explanation: "Đúng: Tùy chọn `-encoding <charset>` của `javac` cho phép khai báo đúng bảng mã của mã nguồn khi tệp `.java` không được lưu bằng UTF-8."
+          - id: "D"
+            answer: "-classpath và tên charset nguồn tương ứng."
+            explanation: "Sai: `-classpath` dùng để khai báo đường dẫn tìm class/JAR phụ thuộc lúc biên dịch."
+        correctAnswerId: "C"
+      - index: 13
+        question: "Files.readString(path, UTF_16LE) trên JDK mới sẽ giải mã theo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "UTF-16BE vì Java bắt buộc đảo byte đầu."
+            explanation: "Sai: Khi chỉ định tường minh `StandardCharsets.UTF_16LE`, API giải mã đúng thứ tự little-endian chứ không tự đảo sang big-endian."
+          - id: "B"
+            answer: "UTF-16LE đã chỉ định trong tham số charset."
+            explanation: "Đúng: Phiên bản nạp chồng `Files.readString(Path, Charset)` luôn ưu tiên đúng `Charset` được truyền vào là `UTF_16LE`."
+          - id: "C"
+            answer: "UTF-8 mặc định sẽ luôn thay thế tham số."
+            explanation: "Sai: Giá trị mặc định UTF-8 chỉ dùng cho overload 1 tham số `Files.readString(Path)`, không ghi đè tham số tường minh."
+          - id: "D"
+            answer: "Charset do container thiết lập cho chương trình."
+            explanation: "Sai: Tham số `Charset` tường minh luôn quyết định bộ giải mã cho lời gọi này, bất kể thiết lập của container hay JVM."
+        correctAnswerId: "B"
+      - index: 14
+        question: "native.encoding khác file.encoding trong JDK 18 có thể do điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "file.encoding luôn theo tên file được mở đầu."
+            explanation: "Sai: `file.encoding` là system property biểu thị charset mặc định của JVM (mặc định là `UTF-8` từ JDK 18), không liên quan đến tên file đầu tiên được mở."
+          - id: "B"
+            answer: "Encoding của hệ điều hành có thể khác UTF-8 mặc định của JVM."
+            explanation: "Đúng: Từ Java 17/18, `native.encoding` phản ánh encoding nền của hệ điều hành (ví dụ `windows-1252`), trong khi `file.encoding` mặc định là `UTF-8` theo JEP 400 nên hai giá trị có thể khác nhau."
+          - id: "C"
+            answer: "Hai thuộc tính buộc phải giống nhau mọi lúc."
+            explanation: "Sai: Chỉ khi hệ điều hành cũng dùng UTF-8 hoặc `file.encoding` được đặt là `COMPAT` thì hai thuộc tính mới trùng nhau."
+          - id: "D"
+            answer: "native.encoding luôn cố định bằng US-ASCII."
+            explanation: "Sai: `native.encoding` phản ánh encoding thực tế của hệ điều hành đang chạy chứ không cố định ở `US-ASCII`."
+        correctAnswerId: "B"
+      - index: 15
+        question: "Để phát hiện lỗi mã hóa sau nâng JDK, bằng chứng nào giá trị nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So thời gian khởi động của hai phiên bản JVM."
+            explanation: "Sai: Thời gian khởi động không cho thấy byte dữ liệu có bị sai lệch bảng mã hay không."
+          - id: "B"
+            answer: "So độ dài String trước khi bắt đầu xuất file."
+            explanation: "Sai: Độ dài `String` trong bộ nhớ không phản ánh cách chuỗi đó bị chuyển thành byte hoặc giải mã sai khi giao tiếp với hệ thống bên ngoài."
+          - id: "C"
+            answer: "Đối chiếu byte và charset của phía nhận."
+            explanation: "Đúng: Lỗi sai encoding luôn thể hiện ở sự lệch pha giữa dãy byte thực tế phát sinh/đọc vào và bảng mã mà hệ thống nguồn hoặc đích kỳ vọng."
+          - id: "D"
+            answer: "So đuôi tên file được tạo bởi ứng dụng."
+            explanation: "Sai: Phần mở rộng tên tệp không phản ánh nội dung byte hay lỗi mojibake bên trong tệp."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Simple Web Server: công cụ jwebserver và SimpleFileServer (JEP 408)"
+    questions:
+      - index: 0
+        question: "jwebserver trong Java 18 thích hợp nhất với mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phục vụ ứng dụng production với xác thực sẵn."
+            explanation: "Sai: JEP 408 nhấn mạnh công cụ này chỉ dành cho phát triển, thử nghiệm và giảng dạy; nó không có cơ chế xác thực hay tối ưu cho môi trường production."
+          - id: "B"
+            answer: "Tạo máy chủ HTTPS với chứng chỉ có sẵn."
+            explanation: "Sai: `jwebserver` chỉ phục vụ HTTP/1.1 thuần, không tích hợp sẵn TLS/HTTPS hay chứng chỉ."
+          - id: "C"
+            answer: "Thực thi API nghiệp vụ có transaction SQL."
+            explanation: "Sai: Đây là máy chủ tệp tĩnh tối giản, không phải application server hay servlet container xử lý nghiệp vụ và transaction."
+          - id: "D"
+            answer: "Chia sẻ file tĩnh cho thử nghiệm và gỡ lỗi."
+            explanation: "Đúng: `jwebserver` là công cụ dòng lệnh gọn nhẹ đi kèm JDK 18+ để phục vụ nhanh thư mục tệp tĩnh phục vụ prototyping, kiểm thử và debug."
+        correctAnswerId: "D"
+      - index: 1
+        question: "jwebserver chạy không tùy chọn sẽ lắng nghe cổng mặc định nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cổng 8080 như máy chủ ứng dụng web."
+            explanation: "Sai: 8080 là cổng phổ biến của nhiều framework như Tomcat hay Spring Boot, nhưng `jwebserver` mặc định dùng cổng 8000."
+          - id: "B"
+            answer: "Cổng 8000 theo cấu hình của công cụ."
+            explanation: "Đúng: Khi chạy `jwebserver` không truyền `-p`/`--port`, công cụ mặc định lắng nghe trên cổng `8000`."
+          - id: "C"
+            answer: "Cổng 80 theo tiêu chuẩn giao thức HTTP."
+            explanation: "Sai: Cổng 80 là cổng đặc quyền trên nhiều hệ điều hành; `jwebserver` chọn cổng không đặc quyền 8000 theo mặc định."
+          - id: "D"
+            answer: "Cổng 8443 theo chuẩn HTTPS thử nghiệm."
+            explanation: "Sai: `jwebserver` không hỗ trợ HTTPS trực tiếp nên không dùng cổng 8443 mặc định."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Không chỉ định bind address, jwebserver thường lắng nghe ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Địa chỉ IP công khai theo DNS hostname."
+            explanation: "Sai: Vì lý do an toàn mặc định, `jwebserver` không mở kết nối ra địa chỉ công khai nếu người dùng không yêu cầu."
+          - id: "B"
+            answer: "Địa chỉ multicast trong mạng nội bộ."
+            explanation: "Sai: HTTP server TCP không lắng nghe trên địa chỉ multicast."
+          - id: "C"
+            answer: "Địa chỉ loopback của chính máy chủ."
+            explanation: "Đúng: Mặc định `jwebserver` bind vào giao diện loopback (`127.0.0.1`) để chỉ cho phép truy cập cục bộ trừ khi truyền `-b`."
+          - id: "D"
+            answer: "Tất cả giao diện mạng của máy chủ."
+            explanation: "Sai: Muốn nghe trên mọi giao diện IPv4 cần truyền tường minh `-b 0.0.0.0`, không phải hành vi mặc định."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Tùy chọn nào của jwebserver chỉ định thư mục được phục vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "-d hay --directory cho thư mục gốc."
+            explanation: "Đúng: Tùy chọn `-d` hoặc `--directory` dùng để chỉ định đường dẫn tuyệt đối (hoặc đường dẫn được công cụ phân giải) của thư mục gốc cần phục vụ."
+          - id: "B"
+            answer: "-o hoặc --output kèm đường dẫn thư mục."
+            explanation: "Sai: `-o` / `--output` trong `jwebserver` cấu hình mức độ ghi log (`none`, `info`, `verbose`), không phải thư mục phục vụ."
+          - id: "C"
+            answer: "-b hoặc --bind-address kèm thư mục."
+            explanation: "Sai: `-b` / `--bind-address` nhận địa chỉ IP để bind socket, không nhận đường dẫn thư mục."
+          - id: "D"
+            answer: "-p hoặc --port kèm đường dẫn thư mục."
+            explanation: "Sai: `-p` / `--port` dùng để chỉ định số hiệu cổng TCP."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Lệnh jwebserver -b 0.0.0.0 có tác động chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lắng nghe giao diện IPv4 loopback."
+            explanation: "Sai: Giao diện loopback là `127.0.0.1` (hành vi mặc định), còn `0.0.0.0` là địa chỉ wildcard cho mọi giao diện IPv4."
+          - id: "B"
+            answer: "Chỉ nhận HTTP request từ cùng tiến trình."
+            explanation: "Sai: Địa chỉ `0.0.0.0` mở socket cho kết nối mạng từ bên ngoài chứ không giới hạn trong cùng tiến trình."
+          - id: "C"
+            answer: "Nghe trên mọi giao diện IPv4 của máy."
+            explanation: "Đúng: Truyền `-b 0.0.0.0` khiến máy chủ bind vào tất cả địa chỉ IPv4 của máy (kể cả mạng LAN hoặc container), nên cần thận trọng về bảo mật."
+          - id: "D"
+            answer: "Tự kích hoạt TLS trên tất cả giao diện."
+            explanation: "Sai: `-b` chỉ thay đổi địa chỉ lắng nghe mạng và không liên quan đến mã hóa TLS."
+        correctAnswerId: "C"
+      - index: 5
+        question: "SimpleFileServer file handler hỗ trợ trực tiếp những HTTP method nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "PUT và DELETE khi quản trị file tĩnh."
+            explanation: "Sai: Máy chủ chỉ đọc của JEP 408 không cho phép ghi đè hoặc xóa tệp qua `PUT`/`DELETE`."
+          - id: "B"
+            answer: "PATCH và OPTIONS khi xử lý request."
+            explanation: "Sai: Handler tệp mặc định không xử lý `PATCH` hay `OPTIONS`, sẽ trả về lỗi method không được hỗ trợ."
+          - id: "C"
+            answer: "GET và POST khi ghi và đọc tài nguyên."
+            explanation: "Sai: `POST` không được hỗ trợ bởi `SimpleFileServer` file handler vì đây là static file server chỉ đọc."
+          - id: "D"
+            answer: "GET và HEAD cho các file tĩnh."
+            explanation: "Đúng: Theo thiết kế của JEP 408, file handler của `SimpleFileServer` chỉ hỗ trợ hai phương thức đọc chỉ-đọc là `GET` và `HEAD`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi POST tới SimpleFileServer.createFileHandler, phản hồi chuẩn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "201 Created và tạo tài nguyên trên đĩa."
+            explanation: "Sai: Handler tĩnh không có tính năng nhận upload hay tạo tệp mới từ request `POST`."
+          - id: "B"
+            answer: "200 OK và ghi body thành một file mới."
+            explanation: "Sai: Handler không xử lý `POST` và không ghi dữ liệu request xuống hệ thống tệp."
+          - id: "C"
+            answer: "405 Method Not Allowed khi client gửi POST."
+            explanation: "Đúng: Vì chỉ hỗ trợ `GET` và `HEAD`, mọi request dùng phương thức khác như `POST` sẽ nhận mã trạng thái `405 Method Not Allowed` (hoặc `501` tùy phương thức không chuẩn, riêng `POST` là `405`)."
+          - id: "D"
+            answer: "301 Moved Permanently tới file được yêu cầu."
+            explanation: "Sai: `301` là mã chuyển hướng URL, không dùng để từ chối HTTP method không hợp lệ."
+        correctAnswerId: "C"
+      - index: 7
+        question: "jwebserver cung cấp loại HTTP nào qua công cụ tiêu chuẩn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP/3 sử dụng QUIC làm giao thức chính."
+            explanation: "Sai: `jdk.httpserver` và `jwebserver` chưa hỗ trợ HTTP/3 trên QUIC."
+          - id: "B"
+            answer: "HTTP/1.1, không có HTTPS trực tiếp."
+            explanation: "Đúng: `jwebserver` được xây dựng trên gói `com.sun.net.httpserver`, chỉ cung cấp HTTP/1.1 thuần và không hỗ trợ trực tiếp HTTPS từ CLI."
+          - id: "C"
+            answer: "HTTP/2 trên kết nối TLS mặc định sẵn."
+            explanation: "Sai: `jwebserver` không hỗ trợ HTTP/2 và cũng không bật sẵn TLS."
+          - id: "D"
+            answer: "HTTPS/1.1 với chứng chỉ tự ký tích hợp."
+            explanation: "Sai: JDK không tự sinh chứng chỉ hay cung cấp HTTPS trong lệnh `jwebserver`."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Một nhóm muốn cấu hình HTTPS trực tiếp qua jwebserver; điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển cổng từ 8000 sang 443 là đủ bật TLS."
+            explanation: "Sai: Đổi số hiệu cổng không tự động tạo SSLContext hay bắt tay TLS; máy chủ vẫn nói chuyện bằng HTTP thường trên cổng đó."
+          - id: "B"
+            answer: "Không hỗ trợ HTTPS trực tiếp bằng công cụ này."
+            explanation: "Đúng: CLI `jwebserver` không cung cấp tùy chọn bật TLS/HTTPS; nếu cần HTTPS trong code Java thì phải dùng `HttpsServer` hoặc đặt reverse proxy phía trước."
+          - id: "C"
+            answer: "Bind tới địa chỉ công khai sẽ tự bật TLS."
+            explanation: "Sai: Tham số `-b` chỉ thay đổi giao diện mạng gắn socket, không kích hoạt mã hóa."
+          - id: "D"
+            answer: "Đặt log verbose sẽ tự kích hoạt HTTPS."
+            explanation: "Sai: Mức log `-o verbose` chỉ điều khiển thông tin in ra console, không ảnh hưởng tới giao thức truyền tải."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi thư mục có index.html, GET tới URL thư mục thường cho gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách file bất kể có file index ở đó."
+            explanation: "Sai: Trang liệt kê thư mục chỉ được sinh khi không tồn tại tệp `index.html` (hoặc `index.htm`) trong thư mục đó."
+          - id: "B"
+            answer: "404 vì URL phải có tên file ở cuối cùng."
+            explanation: "Sai: Simple Web Server xử lý cả request trỏ tới thư mục chứ không trả 404 bắt buộc phải ghi rõ tên file."
+          - id: "C"
+            answer: "Nội dung file index.html thuộc thư mục đó."
+            explanation: "Đúng: Nếu thư mục được yêu cầu có chứa `index.html`, máy chủ sẽ trả trực tiếp nội dung của tệp đó với mã `200 OK`."
+          - id: "D"
+            answer: "Nội dung file index ở thư mục cha gần nhất."
+            explanation: "Sai: Máy chủ chỉ tìm tệp index ngay bên trong thư mục đích của request, không tìm ngược lên thư mục cha."
+        correctAnswerId: "C"
+      - index: 10
+        question: "GET thư mục không có index qua jwebserver thường trả về gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một file index do server tạo tại thời điểm GET."
+            explanation: "Sai: Máy chủ chỉ trả HTML động trong response HTTP chứ không ghi tạo tệp mới lên ổ đĩa."
+          - id: "B"
+            answer: "Trang đăng nhập để kiểm soát quyền người dùng."
+            explanation: "Sai: `jwebserver` không có chức năng xác thực hay trang đăng nhập."
+          - id: "C"
+            answer: "404 vì server không hỗ trợ hiển thị thư mục."
+            explanation: "Sai: Trái lại, `SimpleFileServer` tích hợp sẵn tính năng sinh danh sách mục con của thư mục khi thiếu tệp index."
+          - id: "D"
+            answer: "Liệt kê các mục con có thể truy cập qua HTTP."
+            explanation: "Đúng: Khi không có `index.html`/`index.htm`, máy chủ tự tạo trang HTML liệt kê các tệp và thư mục con hợp lệ bên trong thư mục đó."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Simple Web Server xử lý file ẩn và symbolic link mặc định thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không liệt kê hoặc phục vụ các mục này."
+            explanation: "Đúng: Để hạn chế rò rỉ tệp cấu hình nhạy cảm hoặc thoát khỏi thư mục gốc (directory traversal), mặc định Simple Web Server bỏ qua tệp ẩn và symbolic link."
+          - id: "B"
+            answer: "Chỉ phục vụ file ẩn bằng HTTP POST request."
+            explanation: "Sai: `SimpleFileServer` không hỗ trợ `POST` và cũng không phục vụ tệp ẩn."
+          - id: "C"
+            answer: "Chỉ theo liên kết nếu có quyền ghi thư mục."
+            explanation: "Sai: Quyền ghi thư mục không mở khóa symbolic link; hành vi mặc định là từ chối theo symlink."
+          - id: "D"
+            answer: "Luôn liệt kê và phục vụ như các file khác."
+            explanation: "Sai: Nếu liệt kê và đi theo mọi symlink/tệp ẩn sẽ gây rủi ro bảo mật (như lộ `.git`, `.env`), nên JEP 408 mặc định chặn cả hai."
+        correctAnswerId: "A"
+      - index: 12
+        question: "jwebserver nằm trong module nào của JDK 18?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "jdk.httpserver cung cấp HTTP server của JDK."
+            explanation: "Đúng: Cả công cụ `jwebserver` lẫn lớp API `com.sun.net.httpserver.SimpleFileServer` đều thuộc module `jdk.httpserver`."
+          - id: "B"
+            answer: "java.net.http chứa các thành phần HTTP client."
+            explanation: "Sai: `java.net.http` chỉ cung cấp `HttpClient` phía client, không chứa `jwebserver` hay `SimpleFileServer`."
+          - id: "C"
+            answer: "java.desktop chứa các thư viện giao diện."
+            explanation: "Sai: `java.desktop` dành cho Swing/AWT và xử lý đồ họa, không liên quan đến máy chủ HTTP."
+          - id: "D"
+            answer: "java.sql chứa các thành phần giao tiếp JDBC."
+            explanation: "Sai: `java.sql` cung cấp API kết nối cơ sở dữ liệu JDBC."
+        correctAnswerId: "A"
+      - index: 13
+        question: "SimpleFileServer.createFileServer trả gì sau khi gọi factory?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một HttpClient đang sẵn sàng gửi request."
+            explanation: "Sai: Factory này tạo máy chủ HTTP (`HttpServer`), không phải đối tượng client."
+          - id: "B"
+            answer: "HttpServer chưa chạy, cần gọi start()."
+            explanation: "Đúng: `SimpleFileServer.createFileServer(...)` trả về một thực thể `HttpServer` đã cấu hình sẵn địa chỉ, thư mục gốc và mức log nhưng chưa khởi động; ta cần gọi `server.start()`."
+          - id: "C"
+            answer: "Một ServerSocket đã bắt đầu nhận dữ liệu."
+            explanation: "Sai: Kiểu trả về là `com.sun.net.httpserver.HttpServer`, không phải `java.net.ServerSocket`."
+          - id: "D"
+            answer: "Một HttpServer đã tự khởi chạy lúc tạo."
+            explanation: "Sai: Phương thức factory không tự động gọi `start()`, giúp caller còn có thể cấu hình thêm context hoặc executor trước khi chạy."
+        correctAnswerId: "B"
+      - index: 14
+        question: "SimpleFileServer.createFileHandler(path) tạo kiểu thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Executor chuyên xử lý đa luồng truy cập."
+            explanation: "Sai: `Executor` điều phối thread cho `HttpServer`, không phải kiểu trả về của `createFileHandler`."
+          - id: "B"
+            answer: "Filter chỉ dùng cho việc ghi log truy cập."
+            explanation: "Sai: `SimpleFileServer.createOutputFilter(...)` mới tạo `Filter` ghi log, còn `createFileHandler` tạo handler phục vụ nội dung."
+          - id: "C"
+            answer: "HttpClient chỉ dùng để tải các file tĩnh."
+            explanation: "Sai: `HttpClient` dùng ở phía gửi request chứ không dùng để gắn vào context của `HttpServer`."
+          - id: "D"
+            answer: "Một HttpHandler phục vụ file và liệt kê nội dung thư mục."
+            explanation: "Đúng: `createFileHandler(Path)` trả về một `HttpHandler` để gắn vào bất kỳ đường dẫn context nào của `HttpServer` nhằm phục vụ file tĩnh và danh sách thư mục."
+        correctAnswerId: "D"
+      - index: 15
+        question: "Đường dẫn root tương đối được truyền vào createFileServer sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự đổi root thành URL theo HTTP request."
+            explanation: "Sai: Đường dẫn gốc hệ thống tệp không thể biến đổi theo từng URL request đến."
+          - id: "B"
+            answer: "Ném NumberFormatException do định dạng."
+            explanation: "Sai: `NumberFormatException` chỉ phát sinh khi chuyển đổi chuỗi sang số không hợp lệ."
+          - id: "C"
+            answer: "Tự đổi root theo thư mục home của JVM."
+            explanation: "Sai: API `SimpleFileServer` không tự ghép đường dẫn tương đối với thư mục home mà yêu cầu caller truyền đường dẫn tuyệt đối rõ ràng."
+          - id: "D"
+            answer: "IllegalArgumentException vì root không tuyệt đối."
+            explanation: "Đúng: Hợp đồng của `SimpleFileServer.createFileServer` (và `createFileHandler`) kiểm tra `rootDirectory.isAbsolute()` và ném `IllegalArgumentException` nếu truyền `Path` tương đối."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Code Snippets trong Javadoc với thẻ @snippet (JEP 413)"
+    questions:
+      - index: 0
+        question: "Thẻ mới nào của Javadoc Java 18 dành cho ví dụ code nhiều dòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thẻ {@snippet ...} cho ví dụ code."
+            explanation: "Đúng: JEP 413 bổ sung thẻ chuẩn `{@snippet ...}` vào Javadoc để nhúng đoạn mã mẫu thay thế cho cách viết `<pre>{@code ...}</pre>` dễ lỗi trước đây."
+          - id: "B"
+            answer: "Thẻ {@example ...} để hiển thị đoạn mã mẫu."
+            explanation: "Sai: `@example` không phải là thẻ chuẩn của công cụ `javadoc` trong JDK."
+          - id: "C"
+            answer: "Thẻ {@execute ...} để hiển thị đoạn mã mẫu."
+            explanation: "Sai: Javadoc không có thẻ tiêu chuẩn `@execute`."
+          - id: "D"
+            answer: "Thẻ {@sample ...} để hiển thị đoạn mã mẫu."
+            explanation: "Sai: `@sample` không tồn tại trong đặc tả thẻ Javadoc của JDK."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Cú pháp mở snippet inline hợp lệ trong Javadoc 18 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng {@snippet file= rồi đến mã inline."
+            explanation: "Sai: Thuộc tính `file=...` dùng cho snippet tham chiếu tệp bên ngoài chứ không phải cú pháp mở đầu một snippet inline thuần."
+          - id: "B"
+            answer: "Dùng /// snippet như cú pháp trong Java 18."
+            explanation: "Sai: Cú pháp bình luận tài liệu Markdown `///` mãi đến Java 23 (JEP 467) mới xuất hiện và không dùng `/// snippet` làm thẻ mở."
+          - id: "C"
+            answer: "Dùng @snippet như Java annotation của class."
+            explanation: "Sai: `@snippet` là thẻ Javadoc inline nằm trong comment tài liệu `/** ... */`, không phải annotation trên khai báo class."
+          - id: "D"
+            answer: "Dùng {@snippet : rồi đến nội dung mã mẫu."
+            explanation: "Đúng: Với inline snippet, dấu hai chấm `:` theo sau phần đầu `{@snippet` báo hiệu phần nội dung mã bắt đầu ngay ở dòng kế tiếp cho tới dấu `}` đóng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Thẻ @snippet ở Java 18 nằm trong kiểu chú thích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chú thích khối Java thường bắt đầu /*."
+            explanation: "Sai: Chú thích `/* ... */` bị công cụ `javadoc` bỏ qua và không phân tích thẻ Javadoc."
+          - id: "B"
+            answer: "Chú thích Javadoc có mở đầu /**."
+            explanation: "Đúng: Trong Java 18, mọi thẻ Javadoc bao gồm `{@snippet ...}` chỉ được nhận diện bên trong documentation comment bắt đầu bằng `/**`."
+          - id: "C"
+            answer: "Chú thích dòng Java thông thường bắt đầu //."
+            explanation: "Sai: Chú thích `//` là comment nội bộ trong code, không được `javadoc` xử lý."
+          - id: "D"
+            answer: "Chú thích Markdown Java bắt đầu bằng ///."
+            explanation: "Sai: Ở mốc Java 18 chưa có tính năng Javadoc Markdown `///` (tính năng này chỉ được thêm từ Java 23)."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Thuộc tính nào trong @snippet tham chiếu tệp ví dụ ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "file=\"Example.java\" cùng đường dẫn file hợp lệ."
+            explanation: "Đúng: External snippet dùng thuộc tính `file=\"...\"` (hoặc `class=\"...\"` cho tên lớp) để trỏ tới tệp mã nguồn chứa ví dụ."
+          - id: "B"
+            answer: "import=\"Example.java\" cùng đường dẫn file hợp lệ."
+            explanation: "Sai: `@snippet` không hỗ trợ thuộc tính `import`."
+          - id: "C"
+            answer: "include=\"Example.java\" cùng đường dẫn file hợp lệ."
+            explanation: "Sai: Tên thuộc tính chuẩn của JEP 413 là `file` (hoặc `class`), không phải `include`."
+          - id: "D"
+            answer: "source=\"Example.java\" cùng đường dẫn file hợp lệ."
+            explanation: "Sai: Không có thuộc tính `source` trong thẻ `@snippet`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Thư mục nào có thể chứa file snippet ngoài gần source của package?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "generated-resources theo thư mục class output."
+            explanation: "Sai: Đây là thư mục sản phẩm build phổ biến của Maven/Gradle, không phải quy ước mặc định của công cụ `javadoc` cho snippet."
+          - id: "B"
+            answer: "module-patches trong các dependency runtime."
+            explanation: "Sai: Không có quy ước thư mục `module-patches` nào dành cho external snippet của `javadoc`."
+          - id: "C"
+            answer: "runtime-snippets dưới thư mục cài JDK."
+            explanation: "Sai: Tệp snippet đi kèm mã nguồn dự án chứ không đặt trong thư mục cài đặt JDK."
+          - id: "D"
+            answer: "snippet-files theo cấu trúc package source."
+            explanation: "Đúng: Theo JEP 413, `javadoc` tự động tìm các tệp external snippet trong thư mục con `snippet-files` nằm trong thư mục package tương ứng trên source path."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Tùy chọn Javadoc nào thêm nơi tìm external snippet?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "--source-path kèm thư mục chứa snippet."
+            explanation: "Sai: `--source-path` dùng để chỉ định gốc mã nguồn Java (nơi có thể chứa `snippet-files` theo package), nhưng tùy chọn chuyên biệt thêm thư mục tìm snippet ngoài là `--snippet-path`."
+          - id: "B"
+            answer: "--snippet-path để định vị file snippet."
+            explanation: "Đúng: Tùy chọn `--snippet-path` của `javadoc` cho phép chỉ định danh sách thư mục nơi công cụ tìm kiếm các tệp được tham chiếu bởi external snippet."
+          - id: "C"
+            answer: "--class-path kèm thư mục chứa snippet."
+            explanation: "Sai: `--class-path` dùng để nạp các lớp đã biên dịch phục vụ kiểm tra kiểu cho Javadoc, không dùng để tìm mã nguồn snippet."
+          - id: "D"
+            answer: "--module-path kèm thư mục chứa snippet."
+            explanation: "Sai: `--module-path` dùng để định vị các module biên dịch của dự án, không dùng để định vị tệp snippet ngoài."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Cặp marker nào xác định region trong snippet ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@open region=... và @close region=...."
+            explanation: "Sai: `@open` và `@close` không phải thẻ đánh dấu vùng hợp lệ của JEP 413."
+          - id: "B"
+            answer: "@begin region=... và @finish region=...."
+            explanation: "Sai: Hệ thống markup snippet không dùng cặp từ khóa `@begin`/`@finish`."
+          - id: "C"
+            answer: "@select region=... và @reset region=...."
+            explanation: "Sai: `@select` và `@reset` không tồn tại trong cú pháp markup snippet của Javadoc."
+          - id: "D"
+            answer: "@start region=... và @end region=...."
+            explanation: "Đúng: Một vùng trích dẫn được đánh dấu trong comment của tệp snippet bằng `// @start region=\"tên\"` và kết thúc bằng `// @end` (hoặc `// @end region=\"tên\"`)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Một @snippet yêu cầu region không tồn tại trong file sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Javadoc báo lỗi vì thiếu vùng tham chiếu."
+            explanation: "Đúng: Khi không tìm thấy tên `region` được chỉ định trong tệp ngoài hoặc inline, `javadoc` phát sinh lỗi biên dịch tài liệu để ngăn tài liệu bị trống hoặc sai lệch."
+          - id: "B"
+            answer: "Javadoc tìm method có tên giống region đó."
+            explanation: "Sai: `region` chỉ là nhãn đặt tên tường minh qua `@start`/`@end`, Javadoc không tự suy diễn theo tên method."
+          - id: "C"
+            answer: "Javadoc luôn lấy toàn bộ file và bỏ qua lỗi."
+            explanation: "Sai: Không tự động lấy toàn bộ file; chỉ khi không truyền thuộc tính `region` thì toàn bộ nội dung tệp mới được đưa vào."
+          - id: "D"
+            answer: "Javadoc tạo một region rỗng không thông báo."
+            explanation: "Sai: Thiếu region được yêu cầu là lỗi rõ ràng trong quá trình chạy `javadoc` chứ không âm thầm tạo khung rỗng."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Markup nào tô nổi bật một chuỗi con của Javadoc snippet?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@boldtext substring=\"...\" trong comment markup."
+            explanation: "Sai: Không có thẻ markup `@boldtext` trong Javadoc snippet."
+          - id: "B"
+            answer: "@highlight substring=\"...\" tại comment markup."
+            explanation: "Đúng: Thẻ `@highlight` (với thuộc tính như `substring`, `regex`, `type`) tô nổi bật phần mã tương ứng khi render ra HTML."
+          - id: "C"
+            answer: "@emphasize substring=\"...\" trong comment markup."
+            explanation: "Sai: `@emphasize` không phải thẻ chuẩn; kiểu nhấn mạnh có thể chọn qua `type=italic` hoặc `type=bold` trên `@highlight`."
+          - id: "D"
+            answer: "@focusline substring=\"...\" trong comment markup."
+            explanation: "Sai: `@focusline` không tồn tại trong đặc tả thẻ markup snippet."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Markup @replace trong Javadoc snippet có tác dụng chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đè nội dung file snippet được tham chiếu."
+            explanation: "Sai: Javadoc chỉ đọc tệp mã nguồn để tạo HTML tài liệu, không bao giờ chỉnh sửa hay ghi đè file gốc trên đĩa."
+          - id: "B"
+            answer: "Tự đổi mọi API deprecated thành API hiện đại."
+            explanation: "Sai: `@replace` chỉ thay thế văn bản theo mẫu `substring` hoặc `regex` do tác giả chỉ định, không có khả năng phân tích ngữ nghĩa để nâng cấp API deprecated."
+          - id: "C"
+            answer: "Đổi phần hiển thị, giữ nguyên mã gốc."
+            explanation: "Đúng: `@replace` thay thế chuỗi hiển thị trong tài liệu HTML đầu ra (ví dụ thay chuỗi thật bằng `...`) trong khi vẫn giữ nguyên tệp mã nguồn có thể biên dịch được."
+          - id: "D"
+            answer: "Biên dịch lại mã với phần văn bản được thay."
+            explanation: "Sai: `javadoc` không biên dịch lại mã bằng văn bản đã bị `@replace`; bản thay thế chỉ phục vụ trình bày."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Markup nào của Javadoc snippet hỗ trợ tạo liên kết API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@link và thuộc tính chỉ đích liên kết cần tới."
+            explanation: "Đúng: Thẻ markup `@link` (kèm thuộc tính `target=\"...\"` và `substring` hoặc `regex`) biến đoạn chữ trong snippet thành siêu liên kết trỏ tới tài liệu Javadoc của lớp hoặc phương thức đó."
+          - id: "B"
+            answer: "@import và thuộc tính chỉ đích liên kết cần tới."
+            explanation: "Sai: Không có markup `@import` trong hệ thống `@snippet`."
+          - id: "C"
+            answer: "@export và thuộc tính chỉ đích liên kết cần tới."
+            explanation: "Sai: `@export` không phải thẻ markup hợp lệ của Javadoc snippet."
+          - id: "D"
+            answer: "@attach và thuộc tính chỉ đích liên kết cần tới."
+            explanation: "Sai: `@attach` không tồn tại trong đặc tả markup của `@snippet`."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Javadoc có tự biên dịch và chạy tất cả đoạn @snippet không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; cần biên dịch và thử các ví dụ riêng."
+            explanation: "Đúng: Công cụ `javadoc` chỉ phân tích cú pháp thẻ và kiểm tra liên kết/tệp tham chiếu chứ không tự biên dịch hay thực thi đoạn mã mẫu; việc kiểm thử ví dụ cần làm qua build/test riêng (nhất là với external snippet)."
+          - id: "B"
+            answer: "Có; Javadoc tự tạo unit test cho ví dụ."
+            explanation: "Sai: Javadoc không sinh unit test hay tích hợp framework test như JUnit để chạy snippet."
+          - id: "C"
+            answer: "Có; nếu đoạn code chỉ gọi API Java 18."
+            explanation: "Sai: Bất kể đoạn mã dùng API phiên bản nào, `javadoc` đều không biên dịch hay chạy nội dung trong `{@snippet}`."
+          - id: "D"
+            answer: "Có; mọi snippet được javac biên dịch và chạy."
+            explanation: "Sai: Không có cơ chế tự động gọi `javac` và `java` lên các đoạn snippet trong lúc xuất tài liệu Javadoc chuẩn."
+        correctAnswerId: "A"
+      - index: 12
+        question: "Vì sao snippet inline không thể chứa nguyên văn chuỗi */?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi này mở một vùng region mới cho snippet."
+            explanation: "Sai: Region mới chỉ được mở bằng comment markup `@start region=...`, không liên quan đến `*/`."
+          - id: "B"
+            answer: "Chuỗi này chỉ thuộc cú pháp tài liệu Markdown."
+            explanation: "Sai: `*/` là ký tự đóng block comment của ngôn ngữ Java, không phải cú pháp Markdown."
+          - id: "C"
+            answer: "Chuỗi này bị cấm trong mọi file Java source."
+            explanation: "Sai: `*/` hoàn toàn hợp lệ trong file `.java` (để đóng block comment), nhưng không thể lồng trực tiếp bên trong một block comment `/** ... */` khác."
+          - id: "D"
+            answer: "Chuỗi này kết thúc chú thích Javadoc đang mở."
+            explanation: "Đúng: Trình phân tích từ vựng Java kết thúc chú thích `/** ... */` ngay tại chuỗi `*/` đầu tiên bắt gặp, khiến nội dung phía sau bị hiểu nhầm là mã nguồn Java và gây lỗi cú pháp."
+        correctAnswerId: "D"
+      - index: 13
+        question: "Dấu ngoặc nhọn trong snippet inline cần điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phải có đúng một cặp ngoặc ở mỗi dòng."
+            explanation: "Sai: Mã Java nhiều dòng thường mở `{` ở một dòng và đóng `}` ở dòng khác, không bắt buộc mỗi dòng phải đủ một cặp."
+          - id: "B"
+            answer: "Cần cân bằng các dấu { và } của thẻ."
+            explanation: "Đúng: Vì toàn bộ inline snippet nằm trong `{@snippet ... }`, trình phân tích Javadoc đếm cặp ngoặc nhọn cân bằng để tìm dấu `}` kết thúc thẻ; nếu thiếu cân bằng, thẻ sẽ bị đóng sớm hoặc lỗi."
+          - id: "C"
+            answer: "Javadoc luôn bỏ qua toàn bộ dấu ngoặc nhọn."
+            explanation: "Sai: Javadoc bắt buộc theo dõi dấu `{` và `}` để xác định ranh giới của thẻ inline `{@snippet ...}`."
+          - id: "D"
+            answer: "Không được chứa một dấu ngoặc nhọn nào."
+            explanation: "Sai: Mã Java trong inline snippet hoàn toàn có thể chứa `{` và `}` (như thân hàm, khối `if`), miễn là chúng cân bằng nhau."
+        correctAnswerId: "B"
+      - index: 14
+        question: "Snippet hybrid có inline và file ngoài không khớp sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Javadoc luôn ưu tiên file ngoài và bỏ inline."
+            explanation: "Sai: Mục đích của hybrid snippet là đảm bảo đồng bộ giữa tài liệu inline và tệp ngoài, nên Javadoc không âm thầm bỏ qua sự sai lệch."
+          - id: "B"
+            answer: "Javadoc luôn ưu tiên inline và bỏ file ngoài."
+            explanation: "Sai: Javadoc đối chiếu cả hai nguồn và không âm thầm chọn phần inline khi chúng khác nhau."
+          - id: "C"
+            answer: "Javadoc báo lỗi do hai nội dung lệch nhau."
+            explanation: "Đúng: Ở dạng hybrid (vừa khai báo `file`/`class` vừa có nội dung inline sau dấu `:`), Javadoc kiểm tra đối chiếu và báo lỗi ngay nếu hai phần nội dung không khớp."
+          - id: "D"
+            answer: "Javadoc nối cả hai đoạn vào HTML kết quả."
+            explanation: "Sai: Hybrid snippet đại diện cho cùng một ví dụ mã ở hai nơi để đối chiếu, không phải để ghép nối thành hai đoạn nối tiếp."
+        correctAnswerId: "C"
+      - index: 15
+        question: "Dùng @snippet Java 18 nhưng tạo tài liệu bằng javadoc JDK 17 có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Snippet chỉ được kiểm tra khi chạy ứng dụng."
+            explanation: "Sai: Chú thích Javadoc bị loại bỏ hoàn toàn khi biên dịch sang bytecode, không liên quan đến lúc chạy ứng dụng."
+          - id: "B"
+            answer: "JDK 17 tự kích hoạt snippet nếu thấy thẻ."
+            explanation: "Sai: Công cụ `javadoc` của JDK 17 ra đời trước JEP 413 nên không có bộ phân tích cho thẻ `{@snippet}`."
+          - id: "C"
+            answer: "Javadoc 17 không hiểu thẻ snippet mới."
+            explanation: "Đúng: Vì `@snippet` được đưa vào từ Java 18, chạy `javadoc` của JDK 17 sẽ coi đó là thẻ không xác định (unknown tag) và báo lỗi hoặc render hỏng tài liệu."
+          - id: "D"
+            answer: "JDK 17 tự biến snippet thành annotation."
+            explanation: "Sai: `javadoc` không chuyển thẻ trong comment thành annotation của mã nguồn."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Internet-Address Resolution SPI (JEP 418)"
+    questions:
+      - index: 0
+        question: "SPI Java 18 nào giúp tùy biến resolver cho InetAddress?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "java.nio.spi.NetworkFileResolverProvider."
+            explanation: "Sai: Không có lớp `NetworkFileResolverProvider` trong gói `java.nio.spi`."
+          - id: "B"
+            answer: "java.net.http.HttpClient.ResolverProvider."
+            explanation: "Sai: `HttpClient` không định nghĩa SPI `ResolverProvider`; việc phân giải tên miền của JVM do gói `java.net.spi` đảm nhận."
+          - id: "C"
+            answer: "javax.naming.spi.JavaHostResolverProvider."
+            explanation: "Sai: Gói `javax.naming.spi` thuộc JNDI, không phải SPI phân giải địa chỉ cho `java.net.InetAddress`."
+          - id: "D"
+            answer: "java.net.spi.InetAddressResolverProvider."
+            explanation: "Đúng: JEP 418 giới thiệu lớp trừu tượng `java.net.spi.InetAddressResolverProvider` làm điểm mở rộng SPI để cung cấp bộ phân giải tên/IP tùy biến cho `InetAddress`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "InetAddressResolverProvider.get(configuration) tạo đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một HttpClient thực hiện kết nối tới mạng."
+            explanation: "Sai: Resolver provider chỉ làm nhiệm vụ phân giải tên miền và địa chỉ IP, không khởi tạo `HttpClient`."
+          - id: "B"
+            answer: "Một InetAddressResolver cho việc tra cứu."
+            explanation: "Đúng: Phương thức `get(InetAddressResolverProvider.Configuration)` trả về một thực thể `InetAddressResolver` thực hiện `lookupByName` và `lookupByAddress`."
+          - id: "C"
+            answer: "Một SocketAddress đại diện cho IP của máy."
+            explanation: "Sai: `SocketAddress` chỉ biểu diễn một điểm cuối kết nối (IP/cổng), không phải đối tượng thực thi tra cứu DNS."
+          - id: "D"
+            answer: "Một Stream<String> chứa các hostname đã biết."
+            explanation: "Sai: Kết quả của `get(...)` là đối tượng `InetAddressResolver`, không phải `Stream<String>`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "InetAddress nhận provider resolver tùy biến thông qua cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class.forName quét toàn bộ mọi Java class."
+            explanation: "Sai: JVM không quét toàn bộ classpath bằng `Class.forName` để tìm provider."
+          - id: "B"
+            answer: "ResourceBundle tải provider theo locale."
+            explanation: "Sai: `ResourceBundle` dùng cho bản địa hóa (i18n/l10n), không dùng để nạp service provider mạng."
+          - id: "C"
+            answer: "ServiceLoader với system class loader."
+            explanation: "Đúng: Khi khởi tạo resolver toàn cục, `InetAddress` sử dụng `java.util.ServiceLoader` với system class loader để tìm triển khai `InetAddressResolverProvider`."
+          - id: "D"
+            answer: "java.util.logging tìm theo tên provider."
+            explanation: "Sai: `java.util.logging` là hệ thống ghi log, không có vai trò nạp SPI mạng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi có nhiều resolver provider, Java 18 dùng provider nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Provider có tên dài nhất trong danh sách."
+            explanation: "Sai: Độ dài tên lớp không phải tiêu chí lựa chọn provider của `ServiceLoader`."
+          - id: "B"
+            answer: "Tất cả provider được ghép thành một resolver."
+            explanation: "Sai: `InetAddress` không tự động ghép chuỗi hay kết hợp nhiều provider lại với nhau."
+          - id: "C"
+            answer: "Provider đầu tiên theo thứ tự do JVM chọn."
+            explanation: "Đúng: Theo đặc tả JEP 418, nếu tìm thấy nhiều `InetAddressResolverProvider`, `InetAddress` chỉ nạp và sử dụng provider đầu tiên mà `ServiceLoader` trả về."
+          - id: "D"
+            answer: "Báo lỗi khởi động JVM vì không thể có nhiều."
+            explanation: "Sai: Việc có nhiều provider trên classpath/module path không làm JVM lỗi khi khởi động; chỉ là các provider đứng sau sẽ không được dùng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Không có custom resolver provider, InetAddress dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ phân giải built-in của JDK đang chạy."
+            explanation: "Đúng: Nếu `ServiceLoader` không tìm thấy provider tùy biến nào, `InetAddress` sử dụng bộ phân giải mặc định tích hợp sẵn của nền tảng/JDK (gọi xuống resolver hệ điều hành)."
+          - id: "B"
+            answer: "Bộ phân giải đọc từ cấu hình Javadoc."
+            explanation: "Sai: Javadoc chỉ là công cụ tạo tài liệu lúc build, không liên quan đến cấu hình mạng runtime."
+          - id: "C"
+            answer: "Bộ phân giải do ServiceLoader tự sáng tạo."
+            explanation: "Sai: `ServiceLoader` chỉ tìm kiếm các triển khai đã đăng ký chứ không tự tạo ra resolver mặc định."
+          - id: "D"
+            answer: "Bộ nhớ cache nội bộ của Java HttpClient."
+            explanation: "Sai: `HttpClient` nằm ở tầng cao hơn và chính nó cũng dựa vào `InetAddress` để phân giải tên miền."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vòng đời resolver hệ thống của InetAddress được mô tả thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một provider mới được tạo ở mỗi lần getByName."
+            explanation: "Sai: Tạo lại `ServiceLoader` và `InetAddressResolver` ở mỗi lần gọi `getByName` sẽ gây tốn kém không cần thiết; JDK giữ lại một resolver dùng chung."
+          - id: "B"
+            answer: "Mỗi đối tượng InetAddress mang resolver riêng."
+            explanation: "Sai: `InetAddress` đại diện cho một địa chỉ IP/hostname kết quả chứ không chứa riêng một bộ phân giải bên trong."
+          - id: "C"
+            answer: "Mỗi thread khởi động riêng một resolver mới."
+            explanation: "Sai: Resolver không gắn theo `ThreadLocal` của từng luồng mà được khởi tạo một lần dùng chung cho cả tiến trình JVM."
+          - id: "D"
+            answer: "Một resolver dùng chung toàn JVM khi lookup."
+            explanation: "Đúng: Hệ thống chỉ khởi tạo resolver toàn JVM một lần (trong quá trình nạp khởi tạo `InetAddress`) và tái sử dụng resolver đó cho mọi thao tác tra cứu sau này."
+        correctAnswerId: "D"
+      - index: 6
+        question: "InetAddressResolver.lookupByName trả về dữ liệu dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Optional<URI> theo host và lookup policy."
+            explanation: "Sai: Một tên miền có thể ánh xạ tới nhiều địa chỉ IPv4/IPv6, và `InetAddress` làm việc với địa chỉ IP chứ không trả về `Optional<URI>`."
+          - id: "B"
+            answer: "SocketChannel theo host và lookup policy."
+            explanation: "Sai: `SocketChannel` là kênh kết nối mạng NIO, không phải kết quả của phép phân giải tên miền."
+          - id: "C"
+            answer: "Stream<InetAddress> theo LookupPolicy."
+            explanation: "Đúng: Chữ ký chuẩn trong JDK là `Stream<InetAddress> lookupByName(String host, LookupPolicy lookupPolicy)`, cho phép trả về luồng các địa chỉ phù hợp với chính sách IPv4/IPv6."
+          - id: "D"
+            answer: "List<String> theo host và lookup policy."
+            explanation: "Sai: Kiểu trả về là `Stream<InetAddress>`, không phải `List<String>`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Phương thức nào phân giải ngược byte IP sang tên host?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "lookupByAddress(byte[]) trả chuỗi hostname."
+            explanation: "Đúng: `InetAddressResolver.lookupByAddress(byte[] addr)` thực hiện tra cứu ngược (reverse lookup) từ mảng byte địa chỉ IP sang `String` tên host."
+          - id: "B"
+            answer: "resolveByPort(int) trả về String tên host."
+            explanation: "Sai: Giao diện `InetAddressResolver` không có phương thức `resolveByPort`, và cổng TCP không xác định tên host."
+          - id: "C"
+            answer: "lookupByName(String) trả về String tên host."
+            explanation: "Sai: `lookupByName` nhận tên host và trả về `Stream<InetAddress>`, tức tra cứu xuôi chứ không phải tra cứu ngược từ IP."
+          - id: "D"
+            answer: "reverseLookup(URI) trả về String tên host."
+            explanation: "Sai: `InetAddressResolver` không định nghĩa phương thức `reverseLookup(URI)`."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Core Reflection trên MethodHandle (JEP 416), JPMS và tương thích phiên bản"
+    questions:
+      - index: 0
+        question: "JEP 416 của Java 18 thay đổi gì về core reflection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi phương thức phản xạ dùng JShell."
+            explanation: "Sai: JShell là công cụ REPL tương tác, không liên quan đến cơ chế cài đặt nội bộ của `java.lang.reflect`."
+          - id: "B"
+            answer: "Thay API reflection thành ngôn ngữ truy vấn."
+            explanation: "Sai: API công khai của Core Reflection (`Method`, `Constructor`, `Field`) không hề đổi sang dạng ngôn ngữ truy vấn."
+          - id: "C"
+            answer: "Loại bỏ hoàn toàn các lớp Method và Field."
+            explanation: "Sai: Các lớp `Method`, `Constructor`, `Field` vẫn là API chuẩn và được giữ nguyên hoàn toàn về mặt tương thích."
+          - id: "D"
+            answer: "Reflection lõi được xây trên MethodHandle."
+            explanation: "Đúng: JEP 416 cài đặt lại nội bộ `Method.invoke`, `Constructor.newInstance` và truy cập `Field` dựa trên `MethodHandle` của `java.lang.invoke`, giúp giảm mã bytecode sinh động và dễ bảo trì trên các JDK hiện đại."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Method.invoke gặp exception do method đích ném, thường báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ClassNotFoundException chứa lỗi của đích."
+            explanation: "Sai: `ClassNotFoundException` phát sinh khi không nạp được định nghĩa class, không dùng để bọc ngoại lệ từ method được gọi qua reflection."
+          - id: "B"
+            answer: "NumberFormatException chứa lỗi của đích."
+            explanation: "Sai: `NumberFormatException` là ngoại lệ chuyển đổi chuỗi sang số, không liên quan đến cơ chế gọi reflection."
+          - id: "C"
+            answer: "InvocationTargetException bọc lỗi của đích."
+            explanation: "Đúng: Dù nội bộ JEP 416 chuyển sang dùng `MethodHandle`, hợp đồng API công khai của `Method.invoke` vẫn giữ nguyên: mọi ngoại lệ ném ra từ phương thức đích đều được bọc trong `InvocationTargetException`."
+          - id: "D"
+            answer: "WrongMethodTypeException chứa lỗi của đích."
+            explanation: "Sai: `WrongMethodTypeException` xảy ra khi gọi `MethodHandle.invokeExact` sai kiểu tham số/trả về chứ không phải ngoại lệ bọc lỗi nghiệp vụ của `Method.invoke`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Reflection Java 18 có tự bỏ giới hạn private của JPMS không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, mọi field private đều được truy cập."
+            explanation: "Sai: Hệ thống module JPMS (từ Java 9 và đóng gói chặt từ Java 16/17+) vẫn chặn quyền truy cập deep reflection vào các thành phần không công khai nếu package chưa được mở."
+          - id: "B"
+            answer: "Có, nếu method mang annotation bất kỳ."
+            explanation: "Sai: Annotation trên method không tự động cấp quyền bỏ qua kiểm tra đóng gói của JPMS."
+          - id: "C"
+            answer: "Không, quy tắc mở package vẫn được áp dụng."
+            explanation: "Đúng: Đóng gói mạnh của JPMS vẫn có hiệu lực nguyên vẹn trên Java 18+; muốn `setAccessible(true)` vào thành viên không public của module khác thì package phải được `opens` hoặc cấu hình `--add-opens`."
+          - id: "D"
+            answer: "Có, MethodHandle bỏ qua mọi ranh giới module."
+            explanation: "Sai: `MethodHandles.Lookup` cũng tuân thủ chặt chẽ ranh giới truy cập của module và quyền `opens` tương tự như Core Reflection."
+        correctAnswerId: "C"
+      - index: 3
+        question: "MethodHandle.invokeExact yêu cầu kiểu tại lời gọi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự ép mọi kiểu số giống như Method.invoke."
+            explanation: "Sai: Tự động mở rộng/chuyển đổi kiểu và boxing/unboxing là hành vi của `MethodHandle.invoke(...)` hoặc `Method.invoke(...)`, không phải của `invokeExact`."
+          - id: "B"
+            answer: "Luôn nhận null kể cả tham số nguyên thủy."
+            explanation: "Sai: Tham số kiểu nguyên thủy (`int`, `long`, ...) không thể nhận `null`; nếu truyền sai kiểu tại call site, `invokeExact` ném `WrongMethodTypeException`."
+          - id: "C"
+            answer: "Không cần kiểm tra kiểu trả về tại call site."
+            explanation: "Sai: Kiểu trả về kỳ vọng tại biểu thức gọi (hoặc ép kiểu ngay tại call site) cũng tham gia vào `MethodType` kiểm tra của `invokeExact`."
+          - id: "D"
+            answer: "Khớp chính xác với method type của handle."
+            explanation: "Đúng: `MethodHandle.invokeExact` yêu cầu chữ ký kiểu tham số và kiểu trả về tại điểm gọi phải khớp chính xác tuyệt đối với `handle.type()`, nếu lệch sẽ ném `WrongMethodTypeException`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "MethodHandle.asType phục vụ mục đích nào sau đây?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự biên dịch Java source chưa có class file."
+            explanation: "Sai: `MethodHandle.asType` chỉ thao tác chuyển đổi kiểu trên `MethodHandle` đã liên kết sẵn, không biên dịch mã nguồn."
+          - id: "B"
+            answer: "Mở quyền private của tất cả module trong JVM."
+            explanation: "Sai: `asType` không liên quan đến quyền truy cập hay đóng gói module JPMS."
+          - id: "C"
+            answer: "Tự cấp thread riêng cho mọi lần gọi handle."
+            explanation: "Sai: `MethodHandle` thực thi đồng bộ trên luồng gọi hiện tại, `asType` không tạo thread mới."
+          - id: "D"
+            answer: "Thích nghi handle qua chuyển kiểu hợp lệ."
+            explanation: "Đúng: `MethodHandle.asType(MethodType newType)` tạo ra một adapter `MethodHandle` mới bằng cách áp dụng các chuyển đổi kiểu hợp lệ (như boxing/unboxing, widening, cast) để khớp `newType`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Framework muốn deep reflection vào package của named module khác cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Package được opens thích hợp theo quy tắc JPMS."
+            explanation: "Đúng: Trong JPMS, `exports` chỉ cho truy cập thành phần `public` lúc compile/run; để thực hiện deep reflection vào thành phần `private`/package-private cần `opens` trong `module-info.java` (hoặc `--add-opens`)."
+          - id: "B"
+            answer: "Module chỉ cần exports package khác không liên quan."
+            explanation: "Sai: `exports` một package khác không cấp quyền deep reflection cho package đích đang cần truy cập."
+          - id: "C"
+            answer: "Chỉ cần đổi kiểu trả về của Method.invoke."
+            explanation: "Sai: Kiểu trả về của `Method.invoke` cố định là `Object` và không làm thay đổi kiểm tra quyền truy cập của JPMS."
+          - id: "D"
+            answer: "Chỉ cần runtime mới hơn Java 17 một phiên bản."
+            explanation: "Sai: Các phiên bản Java mới (18, 21, ...) giữ nguyên sự siết chặt đóng gói của JPMS chứ không nới lỏng lại."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Vì sao cần benchmark reflection sau khi nâng lên JDK 18?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phụ thuộc metadata và cách runtime JDK xử lý."
+            explanation: "Đúng: JEP 416 thay đổi cài đặt nội bộ sang `MethodHandle`, có thể khác về hiệu năng khởi tạo lần đầu, mức tiêu thụ bộ nhớ hoặc tối ưu hóa JIT tùy từng workload thực tế nên cần đo đạc benchmark."
+          - id: "B"
+            answer: "Mọi Method.invoke sẽ nhanh hơn đúng một tỷ lệ."
+            explanation: "Sai: Không có tỷ lệ tăng tốc cố định cho mọi trường hợp; thực tế chi phí lạnh (cold start) hoặc các đường nóng (hot path) có thể khác nhau tùy workload."
+          - id: "C"
+            answer: "Mọi hợp đồng API của reflection đã thay đổi."
+            explanation: "Sai: Hợp đồng API công khai của `java.lang.reflect` được bảo toàn hoàn toàn, chỉ thay đổi tầng cài đặt bên dưới."
+          - id: "D"
+            answer: "Mọi MethodHandle đều chậm hơn reflection cũ."
+            explanation: "Sai: Khi được JIT inlining với hằng số hoặc tối ưu đúng cách, `MethodHandle` đạt hiệu năng rất cao và JEP 416 giúp thống nhất cơ chế tối ưu của JVM."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Với --release 17 có thể dùng trực tiếp API Resolver SPI thêm ở Java 18 không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không, vì SPI này mãi là API preview."
+            explanation: "Sai: `InetAddressResolverProvider` là API chuẩn chính thức ngay khi ra mắt ở Java 18 (JEP 418), không phải API preview."
+          - id: "B"
+            answer: "Không, API chỉ có từ Java 18."
+            explanation: "Đúng: Cờ `javac --release 17` đối chiếu mã nguồn với chữ ký thư viện chuẩn của JDK 17; các lớp mới thêm ở JDK 18 như `java.net.spi.InetAddressResolverProvider` chưa tồn tại ở JDK 17 nên sẽ báo lỗi biên dịch."
+          - id: "C"
+            answer: "Có, chỉ cần thêm module java.net.http."
+            explanation: "Sai: `InetAddressResolverProvider` nằm trong `java.base` từ JDK 18, không nằm trong `java.net.http` và cũng không thể dùng ở `--release 17`."
+          - id: "D"
+            answer: "Có, javac JDK mới luôn mở toàn bộ API."
+            explanation: "Sai: Tác dụng cốt lõi của `--release N` là chặn việc vô tình sử dụng API mới hơn phiên bản `N` dù đang biên dịch trên JDK mới."
+        correctAnswerId: "B"

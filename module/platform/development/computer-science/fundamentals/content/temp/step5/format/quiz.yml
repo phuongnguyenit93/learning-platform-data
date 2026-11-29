@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Tư duy tính toán, biểu diễn dữ liệu và logic"
+    questions:
+      - index: 0
+        question: "Trong tư duy tính toán, abstraction giúp giải bài toán theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liệt kê mọi bit được lưu trong bộ nhớ"
+            explanation: "Sai: Liệt kê từng bit bộ nhớ làm tăng độ phức tạp chi tiết mức thấp, đi ngược lại mục đích của trừu tượng hóa."
+          - id: "B"
+            answer: "Giữ phần cốt lõi, lược chi tiết phụ"
+            explanation: "Đúng: Trừu tượng hóa (abstraction) tập trung vào bản chất và mô hình cốt lõi của bài toán, ẩn đi các chi tiết cài đặt không cần thiết."
+          - id: "C"
+            answer: "Phân tách thành nhiều tiến trình chạy song song"
+            explanation: "Sai: Tách thành các tiến trình chạy song song thuộc mô hình thực thi đồng thời, không phải khái niệm abstraction."
+          - id: "D"
+            answer: "Dùng nhiều ngôn ngữ cho cùng một tác vụ"
+            explanation: "Sai: Dùng nhiều ngôn ngữ lập trình là lựa chọn công nghệ cài đặt, không giúp trừu tượng hóa bài toán."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Decomposition giúp xử lý một bài toán lớn như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép mọi nhiệm vụ vào cùng một hàm xử lý"
+            explanation: "Sai: Gom mọi nhiệm vụ vào một hàm duy nhất gây phình to mã nguồn và trái ngược với phân rã bài toán."
+          - id: "B"
+            answer: "Tách bài toán thành phần nhỏ để giải"
+            explanation: "Đúng: Phân rã (decomposition) chia bài toán lớn thành các bài toán con nhỏ hơn, độc lập hơn để dễ thiết kế, cài đặt và kiểm thử."
+          - id: "C"
+            answer: "Chỉ tối ưu công đoạn tốn nhiều CPU nhất"
+            explanation: "Sai: Tối ưu riêng phần tốn CPU nhất là bước tinh chỉnh hiệu năng, không phải cách decomposition chia nhỏ vấn đề."
+          - id: "D"
+            answer: "Thực hiện mọi bước trước khi thiết kế giải pháp"
+            explanation: "Sai: Thực hiện mọi bước trước khi thiết kế sẽ dễ sai sót; decomposition giúp chia cấu trúc giải pháp ngay từ khâu thiết kế."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một số nguyên không dấu 8 bit biểu diễn được khoảng giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ -128 đến 127, gồm cả hai biên"
+            explanation: "Sai: Khoảng từ -128 đến 127 là phạm vi của số nguyên có dấu 8 bit theo chuẩn bù hai (two's complement)."
+          - id: "B"
+            answer: "Từ 1 đến 256, gồm cả hai biên"
+            explanation: "Sai: Giá trị nhỏ nhất của số không dấu 8 bit khi toàn bit bằng 0 là 0 chứ không phải 1, và giá trị lớn nhất là 2^8 - 1 = 255."
+          - id: "C"
+            answer: "Từ 0 đến 255, gồm cả hai biên"
+            explanation: "Đúng: Với 8 bit không dấu, có 2^8 = 256 tổ hợp bit ứng với các giá trị nguyên từ 0 (00000000) đến 255 (11111111)."
+          - id: "D"
+            answer: "Từ -255 đến 0, gồm cả hai biên"
+            explanation: "Sai: Số nguyên không dấu không biểu diễn giá trị âm."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đặc điểm nào đúng về cách UTF-8 mã hóa ký tự Unicode?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng độ dài cố định một byte cho mọi ký tự"
+            explanation: "Sai: Độ dài cố định 1 byte chỉ đủ cho 256 mã (như bảng mở rộng 8-bit), không thể biểu diễn toàn bộ bộ ký tự Unicode."
+          - id: "B"
+            answer: "Dùng mã ký tự trùng vị trí trong font chữ"
+            explanation: "Sai: UTF-8 mã hóa mã điểm (code point) Unicode thành chuỗi byte, không gắn với vị trí glyph trong font chữ."
+          - id: "C"
+            answer: "Bảo đảm mọi ngôn ngữ có cùng số byte"
+            explanation: "Sai: Các ký tự ASCII dùng 1 byte còn ký tự tiếng Việt, CJK hay emoji dùng 2 đến 4 byte, nên độ dài giữa các ngôn ngữ không bằng nhau."
+          - id: "D"
+            answer: "Mã hóa ký tự bằng chuỗi từ một đến bốn byte"
+            explanation: "Đúng: UTF-8 là bảng mã độ dài biến đổi (variable-length), dùng từ 1 đến 4 byte tùy theo giá trị code point Unicode và tương thích ngược với ASCII."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong Java, điều gì xảy ra với a != null && a.isReady() khi a là null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn gọi isReady trước khi so với null"
+            explanation: "Sai: Toán tử && đánh giá từ trái sang phải nên kiểm tra a != null trước khi xét vế phải."
+          - id: "B"
+            answer: "Không cần so null vì && tự xử lý lỗi"
+            explanation: "Sai: Toán tử && không tự bắt ngoại lệ NullPointerException; nó chỉ tránh lỗi bằng cách dừng đánh giá vế phải khi vế trái sai."
+          - id: "C"
+            answer: "Không gọi isReady nhờ đánh giá ngắn mạch"
+            explanation: "Đúng: Khi a là null, vế trái a != null cho kết quả false nên toán tử && thực hiện đánh giá ngắn mạch (short-circuit) và bỏ qua không gọi a.isReady()."
+          - id: "D"
+            answer: "Gọi isReady rồi tự bỏ qua lỗi NullPointer"
+            explanation: "Sai: Nếu a.isReady() thực sự được gọi trên tham chiếu null, JVM sẽ ném NullPointerException chứ không tự bỏ qua."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Thuật toán, độ phức tạp và cấu trúc dữ liệu"
+    questions:
+      - index: 0
+        question: "Một loop invariant là gì khi chứng minh thuật toán đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một tính chất được giữ qua mỗi vòng lặp"
+            explanation: "Đúng: Bất biến vòng lặp (loop invariant) là một mệnh đề đúng trước khi vào vòng lặp, được duy trì sau mỗi lần lặp và kết hợp với điều kiện dừng để suy ra tính đúng đắn."
+          - id: "B"
+            answer: "Biến đếm luôn tăng đúng một đơn vị mỗi vòng"
+            explanation: "Sai: Biến đếm có thể tăng, giảm hoặc nhảy bước tùy thuật toán, không định nghĩa loop invariant."
+          - id: "C"
+            answer: "Bài toán luôn dừng sau ít hơn n bước"
+            explanation: "Sai: Số bước dừng nhỏ hơn n là chặn độ phức tạp thời gian, không phải tính chất bất biến."
+          - id: "D"
+            answer: "Mọi nhánh trong vòng đều cho cùng kết quả"
+            explanation: "Sai: Các nhánh trong thân vòng lặp xử lý các trường hợp khác nhau và không bắt buộc cho cùng một kết quả."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Hai vòng lặp lồng nhau, mỗi vòng chạy n lần, thường có độ phức tạp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "O(n²), do n lần lặp của cả hai vòng"
+            explanation: "Đúng: Mỗi lần lặp của vòng ngoài kích hoạt n lần lặp của vòng trong, tạo tổng cộng n * n = n² bước xử lý nên độ phức tạp thời gian là O(n²)."
+          - id: "B"
+            answer: "O(n), do đầu vào chỉ có n phần tử"
+            explanation: "Sai: O(n) chỉ đúng cho vòng lặp đơn hoặc các vòng lặp tuần tự không lồng nhau."
+          - id: "C"
+            answer: "O(log n), do kích thước tăng theo n"
+            explanation: "Sai: O(log n) thường xuất hiện khi không gian bài toán giảm theo tỉ lệ (như chia đôi) sau mỗi bước, không phải hai vòng chạy n lần."
+          - id: "D"
+            answer: "O(2n), do cộng số bước của hai vòng"
+            explanation: "Sai: O(2n) = O(n) áp dụng cho hai vòng lặp nối tiếp nhau, còn lồng nhau phải nhân số bước thành n * n."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trước khi dùng binary search trên mảng, cần bảo đảm điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các phần tử không được có giá trị trùng nhau"
+            explanation: "Sai: Binary search vẫn áp dụng được khi mảng có phần tử trùng nhau."
+          - id: "B"
+            answer: "Mảng phải có kích thước là lũy thừa của hai"
+            explanation: "Sai: Kích thước mảng bất kỳ đều dùng được binary search bằng cách lấy chỉ số giữa theo phép chia nguyên."
+          - id: "C"
+            answer: "Mọi phần tử là số nguyên không âm"
+            explanation: "Sai: Binary search làm việc với mọi kiểu dữ liệu có thể so sánh thứ tự (số âm, số thực, chuỗi...), không giới hạn ở số nguyên không âm."
+          - id: "D"
+            answer: "Dữ liệu đã sắp theo một thứ tự phù hợp"
+            explanation: "Đúng: Binary search dựa vào phép so sánh tại phần tử giữa để loại bỏ một nửa mảng, nên dữ liệu bắt buộc phải được sắp xếp theo thứ tự nhất quán."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Call stack hỗ trợ các lời gọi hàm lồng nhau theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lời gọi trước được trả về trước theo FIFO"
+            explanation: "Sai: FIFO (vào trước ra trước) là nguyên tắc của hàng đợi (queue), nếu dùng cho lời gọi lồng nhau thì hàm ngoài sẽ kết thúc trước hàm con."
+          - id: "B"
+            answer: "Lời gọi chạy lâu hơn được trả về trước"
+            explanation: "Sai: Thời gian chạy của hàm không quyết định thứ tự trả về trên call stack."
+          - id: "C"
+            answer: "Lời gọi có tên ngắn nhất được trả về trước"
+            explanation: "Sai: Độ dài tên hàm không liên quan đến cơ chế quản lý khung ngăn xếp (stack frame)."
+          - id: "D"
+            answer: "Lời gọi sau được trả về trước theo LIFO"
+            explanation: "Đúng: Call stack hoạt động theo LIFO (Last-In, First-Out): mỗi hàm được gọi sẽ đẩy stack frame lên đỉnh và hàm được gọi sau cùng phải hoàn tất, pop ra trước."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi tra cứu theo khóa, ưu điểm trung bình của hash map phân phối tốt là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tra cứu theo khóa luôn tốn O(log n)"
+            explanation: "Sai: O(log n) là độ phức tạp tra cứu của cấu trúc cây cân bằng như TreeMap/BST, không phải ưu điểm trung bình của hash map."
+          - id: "B"
+            answer: "Tra cứu theo khóa trung bình đạt O(1)"
+            explanation: "Đúng: Với hàm băm phân phối đều và hệ số tải hợp lý, vị trí bucket được tính trực tiếp từ khóa nên tra cứu trung bình đạt thời gian hằng số O(1)."
+          - id: "C"
+            answer: "Mọi mục tự sắp xếp theo giá trị khóa"
+            explanation: "Sai: Hash map lưu phần tử theo giá trị băm trong các bucket nên không duy trì thứ tự sắp xếp theo khóa."
+          - id: "D"
+            answer: "Mỗi phép thêm đều không có va chạm"
+            explanation: "Sai: Do không gian khóa lớn hơn số bucket (nguyên lý Dirichlet), va chạm (collision) vẫn có thể xảy ra ngay cả với hàm băm tốt."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Hệ điều hành, mạng, cơ sở dữ liệu và bộ nhớ đệm"
+    questions:
+      - index: 0
+        question: "Các thread trong cùng một process thường dùng chung tài nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tập thanh ghi CPU phục vụ thực thi lệnh"
+            explanation: "Sai: Mỗi thread cần tập thanh ghi CPU riêng (lưu/khôi phục khi context switch) để duy trì trạng thái thực thi độc lập."
+          - id: "B"
+            answer: "Không gian địa chỉ bộ nhớ của tiến trình"
+            explanation: "Đúng: Các thread trong cùng một process chia sẻ chung không gian địa chỉ bộ nhớ (heap, mã lệnh, dữ liệu tĩnh) và các tài nguyên mức process."
+          - id: "C"
+            answer: "Ngăn xếp thực thi lưu khung gọi hàm cục bộ"
+            explanation: "Sai: Mỗi thread có call stack riêng để lưu biến cục bộ và địa chỉ trả về của riêng luồng đó."
+          - id: "D"
+            answer: "Bộ đếm chương trình theo dõi lệnh kế tiếp"
+            explanation: "Sai: Mỗi thread có bộ đếm chương trình (program counter) riêng vì các luồng có thể thực thi tại những vị trí lệnh khác nhau."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vai trò cốt lõi của bộ nhớ ảo trong hệ điều hành là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ánh xạ địa chỉ ảo sang địa chỉ vật lý"
+            explanation: "Đúng: Bộ nhớ ảo tạo không gian địa chỉ logic riêng cho từng tiến trình và dùng MMU/bảng trang để ánh xạ sang địa chỉ vật lý trên RAM (hoặc swap)."
+          - id: "B"
+            answer: "Giữ mọi tệp trong cache của bộ xử lý"
+            explanation: "Sai: CPU cache do phần cứng quản lý theo các dòng bộ nhớ đang truy cập, không chứa toàn bộ tệp của hệ thống."
+          - id: "C"
+            answer: "Biến mọi phép toán thành truy cập đĩa"
+            explanation: "Sai: Bộ nhớ ảo dùng RAM làm bộ nhớ chính cho các trang hoạt động và chỉ hoán đổi (paging) ra đĩa khi cần, không biến mọi phép toán thành truy cập đĩa."
+          - id: "D"
+            answer: "Dành một lõi CPU cố định cho mỗi process"
+            explanation: "Sai: Lập lịch CPU phân chia thời gian các lõi linh hoạt cho các thread/process, không khóa cố định mỗi process một lõi."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Ứng dụng cần luồng byte có thứ tự và truyền lại dữ liệu mất, giao thức nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "UDP, vì mỗi datagram được xác nhận tự động"
+            explanation: "Sai: UDP là giao thức hướng datagram phi kết nối, không bảo đảm thứ tự và không tự động xác nhận hay truyền lại gói mất."
+          - id: "B"
+            answer: "IP, vì mỗi gói đều được truyền lại khi mất"
+            explanation: "Sai: IP nằm ở tầng mạng, chỉ cung cấp chuyển gói best-effort và không có cơ chế truyền lại gói tin bị rơi."
+          - id: "C"
+            answer: "TCP, vì truyền lại byte thiếu và giữ thứ tự"
+            explanation: "Đúng: TCP ở tầng giao vận cung cấp luồng byte tin cậy theo đúng thứ tự nhờ số thứ tự (sequence number), ACK xác nhận và truyền lại dữ liệu bị mất."
+          - id: "D"
+            answer: "DNS, vì chuyển dữ liệu thành bản ghi tên"
+            explanation: "Sai: DNS là giao thức tầng ứng dụng dùng để phân giải tên miền sang địa chỉ IP, không phải giao thức truyền luồng byte tin cậy."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đánh đổi thường gặp khi thêm index vào bảng cơ sở dữ liệu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng tốc đọc, đổi lấy chi phí ghi và lưu trữ"
+            explanation: "Đúng: Index giúp định vị bản ghi nhanh hơn khi truy vấn đọc, nhưng đổi lại làm tốn thêm dung lượng lưu trữ và tăng chi phí cập nhật cấu trúc index mỗi khi INSERT/UPDATE/DELETE."
+          - id: "B"
+            answer: "Giảm mọi chi phí ghi nhưng khiến đọc chậm hơn"
+            explanation: "Sai: Thêm index giúp tăng tốc đọc (cho truy vấn phù hợp) chứ không làm giảm chi phí ghi."
+          - id: "C"
+            answer: "Bỏ hoàn toàn nhu cầu truy vấn theo điều kiện"
+            explanation: "Sai: Index hỗ trợ tăng tốc đánh giá điều kiện WHERE/JOIN chứ không loại bỏ nhu cầu lọc theo điều kiện."
+          - id: "D"
+            answer: "Giữ bản sao bảng mà không tốn thêm dung lượng"
+            explanation: "Sai: Cấu trúc index (như B-Tree) luôn chiếm thêm không gian lưu trữ trên đĩa và bộ nhớ đệm."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Atomicity của transaction chuyển tiền nhiều bước bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các bước có thể chạy ở hai máy khác nhau"
+            explanation: "Sai: Chạy phân tán trên nhiều máy thuộc kiến trúc hệ phân tán, không phải định nghĩa của tính nguyên tử (atomicity)."
+          - id: "B"
+            answer: "Mọi truy vấn đều phải có cùng tốc độ chạy"
+            explanation: "Sai: Atomicity bảo đảm tính toàn vẹn kết quả all-or-nothing, không ràng buộc tốc độ chạy giống nhau."
+          - id: "C"
+            answer: "Chỉ bước đầu thành công cũng được lưu lại"
+            explanation: "Sai: Nếu chỉ lưu bước đầu thành công mà bước sau lỗi (ví dụ trừ tiền xong nhưng không cộng tiền) sẽ gây mất cân đối dữ liệu."
+          - id: "D"
+            answer: "Toàn bộ thao tác thành công hoặc bị hủy"
+            explanation: "Đúng: Tính nguyên tử (atomicity) trong ACID bảo đảm giao dịch thực hiện trọn vẹn tất cả các bước (commit) hoặc hủy bỏ toàn bộ trạng thái trung gian (rollback) nếu có lỗi."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Cache giúp tăng tốc đọc nhưng cần xử lý thách thức phổ biến nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi phép đọc phải luôn đi xuống bộ nhớ đĩa"
+            explanation: "Sai: Mục tiêu của cache là phục vụ đọc nhanh từ bộ nhớ tốc độ cao (RAM/CPU cache) để tránh phải xuống đĩa ở mọi phép đọc."
+          - id: "B"
+            answer: "Mọi dữ liệu cache luôn bất biến vĩnh viễn"
+            explanation: "Sai: Dữ liệu nguồn thường xuyên thay đổi nên bản sao trong cache không bất biến vĩnh viễn."
+          - id: "C"
+            answer: "Dữ liệu cache có thể cũ hơn dữ liệu gốc"
+            explanation: "Đúng: Vì dữ liệu gốc trong DB/đĩa có thể bị cập nhật, bản sao trong cache dễ bị lỗi thời (stale data), đòi hỏi chiến lược TTL hoặc cache invalidation phù hợp."
+          - id: "D"
+            answer: "Bộ nhớ đệm tự bảo đảm giao dịch ACID"
+            explanation: "Sai: Bộ nhớ đệm thông thường không tự bảo đảm đầy đủ các thuộc tính giao dịch ACID như hệ quản trị cơ sở dữ liệu."
+        correctAnswerId: "C"

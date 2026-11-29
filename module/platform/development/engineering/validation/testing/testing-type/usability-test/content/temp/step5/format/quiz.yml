@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Mục tiêu và tuyển chọn người tham gia"
+    questions:
+      - index: 0
+        question: "Mục tiêu trọng tâm của usability testing là đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số commit được tạo trong sprint gần nhất"
+            explanation: "Sai. Số lượng commit phản ánh nhịp độ phát triển mã nguồn chứ không đo mức độ dễ hiểu và khả năng thao tác của người dùng trên sản phẩm."
+          - id: "B"
+            answer: "Cách người dùng thực hiện nhiệm vụ trên giao diện"
+            explanation: "Đúng. Usability testing tập trung quan sát người dùng đại diện thực hiện các nhiệm vụ thực tế để phát hiện điểm vướng mắc, nhầm lẫn và đo hiệu quả sử dụng giao diện."
+          - id: "C"
+            answer: "Độ phủ unit test của toàn bộ repository ứng dụng"
+            explanation: "Sai. Độ phủ unit test đánh giá mức thực thi mã ở tầng kiểm thử đơn vị, không phản ánh trải nghiệm hay khả năng hoàn thành tác vụ của người dùng cuối."
+          - id: "D"
+            answer: "Tốc độ tải thư viện từ hệ thống build của nhóm"
+            explanation: "Sai. Tốc độ tải dependency thuộc hạ tầng biên dịch của đội phát triển, không liên quan đến khả năng sử dụng giao diện của người dùng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi tuyển người tham gia, tiêu chí quan trọng nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có kinh nghiệm lâu năm trong lĩnh vực kiểm thử"
+            explanation: "Sai. Chuyên gia QA thường có thói quen tìm lỗi kỹ thuật khác hẳn người dùng mục tiêu thực tế, dễ làm sai lệch kết quả đánh giá khả năng sử dụng."
+          - id: "B"
+            answer: "Sẵn sàng đánh giá giao diện mà không cần dùng thử"
+            explanation: "Sai. Usability testing cần người tham gia trực tiếp thao tác thực hiện nhiệm vụ thay vì chỉ nhìn lướt và nêu cảm nhận chung."
+          - id: "C"
+            answer: "Có cùng hệ điều hành với máy của người điều phối"
+            explanation: "Sai. Hệ điều hành cần phù hợp với thiết bị mà người dùng mục tiêu thường sử dụng, không cần giống máy của điều phối viên."
+          - id: "D"
+            answer: "Phù hợp với nhóm người dùng và bối cảnh mục tiêu"
+            explanation: "Đúng. Tuyển đúng đối tượng đại diện có kiến thức nền, mục tiêu công việc và thiết bị sát thực tế giúp các rào cản quan sát được phản ánh đúng thị trường sử dụng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Screener tuyển người tham gia nên kiểm tra thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại công cụ chụp màn hình người đó đã cài"
+            explanation: "Sai. Công cụ chụp màn hình chỉ là yếu tố kỹ thuật phụ nếu buổi thử cần chia sẻ màn hình, không xác định được ứng viên có thuộc nhóm người dùng mục tiêu hay không."
+          - id: "B"
+            answer: "Số lượng ứng dụng họ lập trình trong năm"
+            explanation: "Sai. Kinh nghiệm lập trình chỉ phù hợp nếu sản phẩm nhắm tới lập trình viên, còn với người dùng phổ thông câu hỏi này không liên quan."
+          - id: "C"
+            answer: "Hành vi, nhu cầu và tiêu chí sử dụng sản phẩm"
+            explanation: "Đúng. Bộ câu hỏi sàng lọc (screener) dùng để đối chiếu thói quen thực tế, tần suất sử dụng, vai trò và nhu cầu nghiệp vụ nhằm chọn đúng mẫu người tham gia."
+          - id: "D"
+            answer: "Sở thích màu sắc của người phụ trách thiết kế"
+            explanation: "Sai. Sở thích của người thiết kế không giúp đánh giá sự phù hợp của ứng viên với chân dung người dùng mục tiêu."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với năm người tham gia, kết luận nào phù hợp về kết quả thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khẳng định 90% mọi khách hàng sẽ gặp đúng vấn đề"
+            explanation: "Sai. Cỡ mẫu nhỏ như 5 người không đủ độ tin cậy thống kê để ngoại suy tỷ lệ phần trăm chính xác cho toàn bộ tập khách hàng."
+          - id: "B"
+            answer: "Nhận diện vấn đề lặp lại, không suy rộng tỷ lệ toàn dân"
+            explanation: "Đúng. Thử nghiệm định tính cỡ mẫu nhỏ rất hiệu quả để phát hiện các trở ngại nghiêm trọng lặp đi lặp lại trên giao diện, nhưng không dùng để kết luận tỷ lệ thống kê toàn cục."
+          - id: "C"
+            answer: "Chứng minh giao diện không còn bất kỳ vấn đề nào"
+            explanation: "Sai. Không phát hiện lỗi với 5 người chỉ cho thấy chưa gặp vướng mắc trong phạm vi nhiệm vụ đã thử, không chứng minh sản phẩm hoàn hảo."
+          - id: "D"
+            answer: "Dự đoán chính xác mức tăng doanh thu trong quý"
+            explanation: "Sai. Doanh thu phụ thuộc nhiều yếu tố kinh doanh và thị trường ngoài khả năng dự báo của một nghiên cứu khả năng sử dụng 5 người."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Kịch bản nhiệm vụ và điều phối buổi thử"
+    questions:
+      - index: 0
+        question: "Một kịch bản nhiệm vụ không dẫn dắt nên có đặc điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mô tả mục tiêu, tránh chỉ sẵn nút cần bấm"
+            explanation: "Đúng. Kịch bản tốt đặt ra ngữ cảnh và đích cần đạt bằng ngôn ngữ tự nhiên của người dùng, không lặp lại đúng tên nhãn trên màn hình để kiểm chứng khả năng tự tìm đường."
+          - id: "B"
+            answer: "Chỉ rõ từng nút, menu và đường đi phải chọn"
+            explanation: "Sai. Nếu nêu sẵn tên nút và đường đi thì buổi thử chỉ đo khả năng làm theo chỉ dẫn, che mất việc người dùng có thực sự hiểu kiến trúc thông tin hay không."
+          - id: "C"
+            answer: "Gợi ý lời giải nếu người tham gia chậm vài giây"
+            explanation: "Sai. Can thiệp quá sớm làm mất bằng chứng quan sát cách người dùng tự suy luận và phục hồi khi gặp khó."
+          - id: "D"
+            answer: "Đánh giá người dùng dựa vào tốc độ nhập văn bản"
+            explanation: "Sai. Usability testing đánh giá mức độ rõ ràng của giao diện chứ không chấm điểm kỹ năng đánh máy của người tham gia."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao câu hỏi 'Nút này dễ dùng, đúng không?' cần tránh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Câu hỏi gợi ý hướng trả lời tích cực"
+            explanation: "Đúng. Đây là câu hỏi dẫn dắt (leading question) tạo áp lực lịch sự khiến người tham gia dễ gật đầu đồng ý thay vì chia sẻ trung thực điểm khó hiểu."
+          - id: "B"
+            answer: "Câu hỏi quá ngắn để người tham gia đọc"
+            explanation: "Sai. Vấn đề không nằm ở độ dài câu hỏi mà ở tính thiên lệch khi mặc định gắn nhận định tích cực vào câu hỏi."
+          - id: "C"
+            answer: "Câu hỏi không liên quan đến thiết kế màu sắc"
+            explanation: "Sai. Điều phối viên hoàn toàn có thể hỏi về trải nghiệm sử dụng nút bấm miễn là đặt câu hỏi mở và trung lập."
+          - id: "D"
+            answer: "Câu hỏi bắt buộc phải hỏi sau khi kết thúc buổi"
+            explanation: "Sai. Kể cả ở cuối buổi thử, điều phối viên vẫn cần tránh câu hỏi dẫn dắt mang tính áp đặt câu trả lời."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong kỹ thuật think-aloud, điều phối viên thường yêu cầu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Người tham gia luôn đọc lớn mọi nhãn giao diện"
+            explanation: "Sai. Think-aloud không bắt người dùng đọc thuộc lòng từng nhãn chữ trên màn hình một cách máy móc."
+          - id: "B"
+            answer: "Người tham gia nói ra suy nghĩ khi làm nhiệm vụ"
+            explanation: "Đúng. Việc người dùng diễn đạt thành lời điều họ đang tìm kiếm, kỳ vọng và băn khoăn trong lúc thao tác giúp nhóm hiểu nguyên nhân nhận thức đằng sau mỗi hành động."
+          - id: "C"
+            answer: "Người tham gia phải giải thích đầy đủ mã nguồn"
+            explanation: "Sai. Người tham gia không xem và không cần hiểu mã nguồn của hệ thống."
+          - id: "D"
+            answer: "Người tham gia phải xem người điều phối thao tác"
+            explanation: "Sai. Trong usability testing, người tham gia trực tiếp thao tác trên giao diện chứ không xem điều phối viên làm mẫu."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Điểm khác biệt chính giữa moderated và unmoderated test là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có hoặc không có sản phẩm thật được sử dụng"
+            explanation: "Sai. Cả moderated lẫn unmoderated test đều có thể chạy trên prototype hoặc sản phẩm thật."
+          - id: "B"
+            answer: "Có hoặc không có bất kỳ kịch bản nhiệm vụ nào"
+            explanation: "Sai. Cả hai hình thức đều cần kịch bản nhiệm vụ rõ ràng để người tham gia thực hiện."
+          - id: "C"
+            answer: "Có hoặc không có dữ liệu quan sát định lượng"
+            explanation: "Sai. Cả hai hình thức đều có thể thu thập các chỉ số định lượng như tỷ lệ hoàn thành hay thời gian thực hiện."
+          - id: "D"
+            answer: "Có hoặc không có người điều phối tương tác trực tiếp"
+            explanation: "Đúng. Moderated test có người điều phối đồng hành trực tiếp để hỏi đào sâu và xử lý tình huống, còn unmoderated test để người dùng tự thao tác theo hướng dẫn trên công cụ từ xa."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Nếu người tham gia mắc kẹt, điều phối viên nên làm gì đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan sát, dùng lời nhắc trung lập thay vì chỉ dẫn"
+            explanation: "Đúng. Giữ im lặng quan sát một nhịp rồi đặt câu hỏi trung lập như bạn đang tìm gì hoặc bạn kỳ vọng điều gì xảy ra giúp thu được nguyên nhân vướng mắc thật mà không làm nhiễu hành vi."
+          - id: "B"
+            answer: "Chỉ ngay nút đúng để nhiệm vụ hoàn thành nhanh"
+            explanation: "Sai. Chỉ ngay nút đúng sẽ phá hỏng phép đo tự hoàn thành và che lấp lỗi thiết kế cần phát hiện."
+          - id: "C"
+            answer: "Kết luận người dùng không đủ kỹ năng sử dụng"
+            explanation: "Sai. Nguyên tắc cốt lõi của usability testing là đánh giá giao diện chứ không đổ lỗi cho người tham gia."
+          - id: "D"
+            answer: "Bỏ nhiệm vụ và ghi thành công nếu họ đã cố gắng"
+            explanation: "Sai. Nếu không hoàn thành theo tiêu chí đã định thì không được ghi nhận thành công, vì làm vậy sẽ bóp méo dữ liệu đánh giá."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Chỉ số định lượng và thang đo đánh giá"
+    questions:
+      - index: 0
+        question: "Task success rate đo chỉ số nào trong usability test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ lỗi HTTP trả về khi thực thi kịch bản tải"
+            explanation: "Sai. Tỷ lệ lỗi HTTP dưới tải cao là chỉ số của performance/load testing, không phải thước đo usability."
+          - id: "B"
+            answer: "Tỷ lệ người đăng nhập thành công vào tài khoản"
+            explanation: "Sai. Đăng nhập chỉ là một màn hình cụ thể, không đại diện cho định nghĩa chung của task success rate trên mọi nhiệm vụ."
+          - id: "C"
+            answer: "Tỷ lệ màn hình tuân thủ bộ quy tắc màu sắc"
+            explanation: "Sai. Tuân thủ hệ thống màu thuộc kiểm tra thiết kế thị giác hoặc độ tương phản, không phải tỷ lệ hoàn thành nhiệm vụ."
+          - id: "D"
+            answer: "Tỷ lệ người hoàn thành nhiệm vụ theo tiêu chí đặt ra"
+            explanation: "Đúng. Task success rate (tỷ lệ hoàn thành nhiệm vụ) đo phần trăm người tham gia đạt được trạng thái kết thúc đúng theo tiêu chí thành công đã định nghĩa trước."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để so thời gian hoàn thành nhiệm vụ, cần định nghĩa gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng thành viên thiết kế trong mỗi buổi test"
+            explanation: "Sai. Số người quan sát phía sau không làm mốc đo thời gian thao tác của người tham gia."
+          - id: "B"
+            answer: "Phiên bản hệ điều hành của máy chủ production"
+            explanation: "Sai. Hệ điều hành máy chủ không liên quan đến quy ước bấm giờ trên nhiệm vụ người dùng."
+          - id: "C"
+            answer: "Mốc bắt đầu, mốc kết thúc và cách xử lý bỏ cuộc"
+            explanation: "Đúng. Cần thống nhất thời điểm bắt đầu tính giờ (sau khi đọc xong đề), điểm dừng (đạt tiêu chí hoàn thành) và quy tắc thống kê cho trường hợp thất bại hoặc bỏ cuộc (time on task vs time to complete) để so sánh công bằng."
+          - id: "D"
+            answer: "Số trang tài liệu yêu cầu người tham gia đọc"
+            explanation: "Sai. Usability testing không yêu cầu người dùng đọc tài liệu dài trước khi đo thời gian nhiệm vụ tự nhiên."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Phân biệt hoàn thành nhiệm vụ và không mắc lỗi có ích vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Người dùng hoàn thành nghĩa là không phát sinh lỗi thao tác"
+            explanation: "Sai. Thực tế rất nhiều người vẫn đi tới đích cuối cùng nhưng phải bấm nhầm, quay lại nhiều lần hoặc sửa sai liên tục."
+          - id: "B"
+            answer: "Số lần nhấp chuột phản ánh trực tiếp tỷ lệ thành công"
+            explanation: "Sai. Số lần nhấp chuột nhiều có thể do quy trình dài hoặc do lúng túng bấm sai, không tự động phản ánh nhiệm vụ đạt hay trượt."
+          - id: "C"
+            answer: "Lỗi thao tác khiến nhiệm vụ bị tính là thất bại"
+            explanation: "Sai. Một số tiêu chí cho phép hoàn thành có sai sót (success with errors) nếu người dùng tự sửa và đạt kết quả cuối đúng."
+          - id: "D"
+            answer: "Người dùng có thể hoàn thành nhưng vẫn sai nhiều bước"
+            explanation: "Đúng. Tách biệt hai chỉ số cho thấy giao diện có thể khiến người dùng mất nhiều công thử sai, bực bội và tốn thời gian dù cuối cùng vẫn hoàn thành được tác vụ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "SEQ thường được dùng vào thời điểm nào trong buổi usability test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trước khi tuyển chọn để kiểm tra quyền truy cập"
+            explanation: "Sai. Single Ease Question (SEQ) là câu hỏi đánh giá cảm nhận nhiệm vụ, không phải công cụ kiểm tra quyền hệ thống."
+          - id: "B"
+            answer: "Giữa lúc người dùng chờ màn hình được tải xong"
+            explanation: "Sai. Hỏi chen ngang khi đang thao tác làm đứt mạch suy nghĩ và ảnh hưởng đến thời gian hoàn thành nhiệm vụ."
+          - id: "C"
+            answer: "Sau một nhiệm vụ để hỏi mức độ dễ hoàn thành"
+            explanation: "Đúng. SEQ là thang đo 1 câu hỏi (thường từ 1 đến 7) hỏi ngay sau khi người dùng vừa kết thúc từng nhiệm vụ để ghi nhận cảm nhận độ dễ/khó khi ký ức còn mới."
+          - id: "D"
+            answer: "Sau phát hành để kiểm tra lỗi dependency"
+            explanation: "Sai. Kiểm tra dependency là công việc kỹ thuật build/triển khai, không phải ứng dụng của SEQ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "SUS thường được sử dụng để lấy loại dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lần người tham gia nhấp nhầm trong mỗi nhiệm vụ"
+            explanation: "Sai. Số lần nhấp nhầm là chỉ số quan sát hành vi (error rate), không phải dữ liệu bảng hỏi SUS."
+          - id: "B"
+            answer: "Thời gian ứng dụng xử lý một request HTTP ở p95"
+            explanation: "Sai. Độ trễ p95 là chỉ số hiệu năng hệ thống backend, hoàn toàn không thuộc System Usability Scale."
+          - id: "C"
+            answer: "Điểm tự đánh giá usability bằng bộ câu hỏi chuẩn"
+            explanation: "Đúng. SUS (System Usability Scale) gồm 10 phát biểu theo thang Likert chuẩn hóa sau buổi thử để quy đổi thành điểm tổng quan (0–100) về mức độ dễ sử dụng cảm nhận."
+          - id: "D"
+            answer: "Số lỗi nghiêm trọng đã được sửa trong CI pipeline"
+            explanation: "Sai. Số lượng lỗi đã sửa trong CI là chỉ số quy trình kỹ thuật, không phải khảo sát cảm nhận người dùng."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Ghi nhận định tính và kiểm soát sai lệch"
+    questions:
+      - index: 0
+        question: "Khi ghi nhận một lỗi người dùng gặp phải, dữ liệu nào giúp phân tích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên người phụ trách sprint tại thời điểm đó"
+            explanation: "Sai. Tên quản lý sprint không giải thích giao diện gây hiểu nhầm ở đâu hay nguyên nhân hành vi của người dùng."
+          - id: "B"
+            answer: "Tổng số dòng CSS của màn hình có vấn đề"
+            explanation: "Sai. Độ dài tệp CSS không cho biết điểm tắc nghẽn trải nghiệm hay cách khắc phục thiết kế."
+          - id: "C"
+            answer: "Phiên bản Java trong file cấu hình build"
+            explanation: "Sai. Phiên bản JDK trong file build không giúp phân tích trở ngại nhận thức hoặc tương tác giao diện của người dùng."
+          - id: "D"
+            answer: "Hành động, ngữ cảnh, điểm mắc và hậu quả"
+            explanation: "Đúng. Ghi lại đầy đủ thao tác người dùng làm, màn hình/bối cảnh lúc đó, lý do họ khựng lại hoặc hiểu nhầm và hậu quả tới nhiệm vụ giúp đội thiết kế tìm đúng gốc rễ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để tìm chủ đề từ ghi chú quan sát định tính, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa biểu hiện và nhóm các mẫu khó khăn lặp lại"
+            explanation: "Đúng. Tổng hợp định tính (như affinity diagramming hoặc thematic coding) gắn nhãn từng quan sát rồi gom nhóm các mẫu vấn đề lặp lại trên nhiều người tham gia để rút ra insight đáng tin cậy."
+          - id: "B"
+            answer: "Giữ lại nhận xét của người có tốc độ thao tác cao"
+            explanation: "Sai. Loại bỏ quan sát của người thao tác chậm sẽ bỏ sót đúng những rào cản rõ nhất mà người dùng mới hay người dùng phổ thông gặp phải."
+          - id: "C"
+            answer: "Đếm số ký tự trong các câu trích dẫn thu được"
+            explanation: "Sai. Độ dài trích dẫn không phản ánh ý nghĩa hay mức độ nghiêm trọng của vấn đề giao diện."
+          - id: "D"
+            answer: "Thay mọi ghi chú bằng điểm hài lòng trung bình"
+            explanation: "Sai. Điểm trung bình xóa mất bối cảnh chi tiết giải thích vì sao người dùng gặp khó và cần sửa phần nào trên màn hình."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao nên kết hợp task metrics với phỏng vấn ngắn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phỏng vấn thay được mọi quan sát về thao tác thực"
+            explanation: "Sai. Người dùng thường nhớ nhầm hoặc giải thích hợp lý hóa hành vi sau đó, nên lời kể phỏng vấn không thay thế được việc quan sát hành vi thực."
+          - id: "B"
+            answer: "Số liệu định lượng luôn chỉ ra nguyên nhân lỗi"
+            explanation: "Sai. Số liệu định lượng cho biết điều gì xảy ra (tỷ lệ trượt cao, thời gian dài) nhưng thường không tự giải thích vì sao người dùng làm vậy."
+          - id: "C"
+            answer: "Các câu trả lời chủ quan là đủ để kết luận task đạt"
+            explanation: "Sai. Người dùng có thể đánh giá chủ quan là dễ nhưng thực tế lại thao tác sai tiêu chí nhiệm vụ."
+          - id: "D"
+            answer: "Một bên đo hành vi; bên kia giải thích trải nghiệm"
+            explanation: "Đúng. Task metrics định lượng mức độ hiệu quả và hiệu suất hành vi, còn phỏng vấn ngắn khai thác kỳ vọng, mô hình tư duy và lý do phía sau trải nghiệm."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi thử nhiều giao diện theo thứ tự, counterbalancing giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên một thứ tự giao diện cho tất cả người tham gia"
+            explanation: "Sai. Giữ cố định một thứ tự cho mọi người chính là nguyên nhân gây thiên lệch thứ tự (order bias), ngược lại với counterbalancing."
+          - id: "B"
+            answer: "Loại bỏ mọi khác biệt giữa nhóm người tham gia"
+            explanation: "Sai. Counterbalancing kiểm soát sai lệch do trình tự thử nghiệm, không xóa bỏ sự khác biệt cá nhân giữa các người tham gia."
+          - id: "C"
+            answer: "Giảm sai lệch do học trước hoặc mệt mỏi về sau"
+            explanation: "Đúng. Đảo vòng thứ tự trải nghiệm các phương án giao diện giữa những người tham gia giúp cân bằng hiệu ứng quen tay ở phương án sau (learning effect) và mệt mỏi cuối buổi (fatigue effect)."
+          - id: "D"
+            answer: "Thay thế bước đo thời gian hoàn thành từng nhiệm vụ"
+            explanation: "Sai. Counterbalancing là kỹ thuật thiết kế thí nghiệm để làm sạch phép đo, không thay thế các chỉ số đo lường."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Quyền riêng tư, tiếp cận và cải tiến trải nghiệm"
+    questions:
+      - index: 0
+        question: "Trước khi ghi màn hình của người tham gia, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giải thích mục đích, xin đồng ý và giới hạn lưu trữ"
+            explanation: "Đúng. Nguyên tắc đạo đức và bảo vệ dữ liệu cá nhân (informed consent) yêu cầu thông báo rõ phạm vi ghi hình/ghi âm, mục đích sử dụng, quyền từ chối và thời hạn lưu trữ trước khi bấm ghi."
+          - id: "B"
+            answer: "Bật ghi âm mặc định mà không cần thông báo"
+            explanation: "Sai. Ghi âm hoặc ghi hình ngầm không có sự đồng ý minh bạch vi phạm nghiêm trọng quyền riêng tư và quy định bảo vệ dữ liệu."
+          - id: "C"
+            answer: "Ghi lại mọi thông tin riêng tư để tiện đối chiếu"
+            explanation: "Sai. Cần áp dụng nguyên tắc tối thiểu hóa dữ liệu, tránh thu thập thông tin cá nhân nhạy cảm không cần thiết cho mục tiêu nghiên cứu."
+          - id: "D"
+            answer: "Đăng video buổi test để tăng tính minh bạch"
+            explanation: "Sai. Công khai video người tham gia ra bên ngoài khi chưa có thỏa thuận riêng bằng văn bản làm lộ danh tính và dữ liệu cá nhân."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với bản ghi có dữ liệu cá nhân, bước xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia sẻ thẳng video cho mọi bên liên quan trong nhóm"
+            explanation: "Sai. Chia sẻ rộng rãi video thô còn dữ liệu cá nhân làm tăng nguy cơ rò rỉ thông tin nhạy cảm ngoài phạm vi cần thiết."
+          - id: "B"
+            answer: "Giảm nhận dạng, giới hạn truy cập và thời gian giữ"
+            explanation: "Đúng. Cần mã hóa định danh (dùng mã P1, P2 thay tên thật), che mờ thông tin cá nhân trên màn hình, phân quyền chặt chẽ nơi lưu trữ và xóa dữ liệu đúng hạn cam kết."
+          - id: "C"
+            answer: "Giữ nguyên thông tin định danh vô thời hạn"
+            explanation: "Sai. Lưu trữ thông tin định danh cá nhân vô thời hạn trái với nguyên tắc giới hạn lưu trữ và làm tăng rủi ro bảo mật."
+          - id: "D"
+            answer: "Dùng bản ghi để quảng bá khi chưa được cho phép"
+            explanation: "Sai. Sử dụng tư liệu nghiên cứu cho mục đích truyền thông ngoài phạm vi đồng ý ban đầu là vi phạm thỏa thuận bảo mật."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi nghiên cứu người dùng có nhu cầu tiếp cận khác nhau, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tuyển người quen dùng chuột và bàn phím chuẩn"
+            explanation: "Sai. Bỏ qua người dùng khuyết tật hoặc dùng cách tương tác khác khiến các rào cản tiếp cận nghiêm trọng không bao giờ được phát hiện."
+          - id: "B"
+            answer: "Bỏ kịch bản sử dụng công nghệ hỗ trợ khỏi nghiên cứu"
+            explanation: "Sai. Không thử với trình đọc màn hình, điều hướng bàn phím hoặc phóng to chữ sẽ bỏ lọt lỗi accessibility thực tế."
+          - id: "C"
+            answer: "Tuyển đa dạng và kiểm tra hỗ trợ truy cập cần thiết"
+            explanation: "Đúng. Cần chủ động đưa người tham gia có nhu cầu tiếp cận đa dạng vào nghiên cứu, đồng thời chuẩn bị môi trường tương thích với công nghệ hỗ trợ (như screen reader, bàn phím) để đánh giá khả năng tiếp cận thực tế."
+          - id: "D"
+            answer: "Chỉ dựa vào kết quả từ một loại thiết bị màn hình"
+            explanation: "Sai. Giới hạn vào một kích thước màn hình hoặc một phương thức nhập liệu duy nhất không phản ánh điều kiện sử dụng đa dạng của người dùng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Tại sao nên chạy pilot test trước buổi nghiên cứu chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế mọi buổi nghiên cứu với người dùng thật"
+            explanation: "Sai. Pilot test chỉ là buổi chạy thử quy trình với số lượng rất nhỏ (1–2 người), không thể thay thế dữ liệu từ nhóm người dùng chính."
+          - id: "B"
+            answer: "Phát hiện nhiệm vụ khó hiểu và vấn đề thiết bị"
+            explanation: "Đúng. Chạy thử (pilot) giúp phát hiện sớm câu chữ kịch bản mơ hồ, dữ liệu mẫu bị lỗi, đường truyền kém hoặc trục trặc công cụ ghi hình trước khi mời người tham gia chính thức."
+          - id: "C"
+            answer: "Tự kết luận toàn bộ rủi ro của giao diện mới"
+            explanation: "Sai. Pilot test kiểm chứng chất lượng kịch bản và kỹ thuật buổi thử hơn là đưa ra kết luận cuối cùng về giao diện."
+          - id: "D"
+            answer: "Tránh phải thu thập dữ liệu trong buổi chính"
+            explanation: "Sai. Dữ liệu chính thức phục vụ quyết định sản phẩm vẫn phải thu thập đầy đủ trong các phiên nghiên cứu chính."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi người dùng liên tục hiểu nhầm một nhãn nút, cải tiến hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi nội dung nhãn rồi thử lại với nhiệm vụ tương tự"
+            explanation: "Đúng. Chỉnh sửa câu chữ nhãn sao cho khớp ngôn ngữ và kỳ vọng hành động của người dùng, sau đó kiểm chứng lại ở vòng thử tiếp theo để xác nhận sự nhầm lẫn đã giảm."
+          - id: "B"
+            answer: "Thêm hướng dẫn dài mà giữ nguyên nhãn gây nhầm"
+            explanation: "Sai. Người dùng thường đọc lướt và ít đọc đoạn chú thích dài; giữ nguyên nhãn sai nghĩa vẫn khiến họ bấm nhầm."
+          - id: "C"
+            answer: "Giảm cỡ chữ nhãn để không gây chú ý người dùng"
+            explanation: "Sai. Thu nhỏ chữ làm giảm khả năng đọc và khả năng tiếp cận, không sửa được nghĩa gây hiểu nhầm của nhãn."
+          - id: "D"
+            answer: "Bỏ qua vấn đề vì người dùng vẫn có thể hỏi hỗ trợ"
+            explanation: "Sai. Đẩy khó khăn giao diện sang bộ phận hỗ trợ làm tăng chi phí vận hành và gây trải nghiệm xấu cho người dùng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi ưu tiên các cải tiến sau usability test, nên xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ý kiến của thành viên có thâm niên cao nhất"
+            explanation: "Sai. Quyết định theo cấp bậc cá nhân thay vì bằng chứng quan sát dễ dẫn tới sửa sai trọng tâm."
+          - id: "B"
+            answer: "Tần suất, mức cản trở và tầm quan trọng nhiệm vụ"
+            explanation: "Đúng. Xếp hạng mức độ nghiêm trọng của vấn đề usability dựa trên việc có bao nhiêu người gặp (frequency), mức độ gây tắc nghẽn (impact/persistence) và mức độ thiết yếu của nhiệm vụ đó đối với sản phẩm."
+          - id: "C"
+            answer: "Số lượng màn hình được chỉnh sửa sau khi test"
+            explanation: "Sai. Số màn hình chạm tới nhiều không đồng nghĩa vấn đề nằm ở nhiệm vụ cốt lõi hay có mức cản trở cao nhất."
+          - id: "D"
+            answer: "Mức độ khác biệt màu sắc giữa hai giao diện"
+            explanation: "Sai. Khác biệt màu sắc đơn thuần không phải tiêu chí ưu tiên khắc phục các trở ngại hoàn thành nhiệm vụ."
+        correctAnswerId: "B"

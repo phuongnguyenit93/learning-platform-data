@@ -1,0 +1,1344 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và Phân tách Filter"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cách Pipes and Filters chia một luồng xử lý dữ liệu thành các bước biến đổi độc lập bằng một ví dụ cụ thể như thế nào?"
+        knowledge: "Nguyên lý phân rã luồng xử lý đầu cuối thành chuỗi các bước biến đổi đơn nhiệm (filter) giao tiếp qua kênh trung gian (pipe), tính tách rời giữa nơi sinh và nơi tiêu thụ dữ liệu, cùng cấu trúc dòng chảy từ nguồn (data source) qua các chặng biến đổi đến đích (data sink) để minh họa bằng một chuỗi xử lý thực tế như xử lý log, tệp văn bản hoặc đơn hàng."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Pipes and Filters** phân rã một luồng xử lý phức tạp từ đầu đến cuối thành chuỗi các **Filter** (bước biến đổi đơn nhiệm, độc lập) nối với nhau bằng **Pipe** (kênh trung gian truyền dữ liệu). Mỗi Filter chỉ biết đầu vào và đầu ra của chính nó mà hoàn toàn không cần biết bước đứng trước hay bước đứng sau là ai.
+
+          ### 2. Cơ chế hoạt động theo dòng chảy dữ liệu
+          - **Data Source (Nguồn):** Sinh ra dữ liệu thô ban đầu (file CSV, HTTP stream, hàng đợi sự kiện).
+          - **Filter (Bộ lọc/Biến đổi):** Nhận một đơn vị dữ liệu từ Pipe đầu vào, thực hiện đúng một nhiệm vụ (lọc bỏ, chuẩn hóa, làm giàu, tính toán) và đẩy kết quả ra Pipe đầu ra.
+          - **Pipe (Đường ống):** Vận chuyển và đệm dữ liệu giữa hai Filter, tách rời nhịp độ thực thi của bên gửi và bên nhận.
+          - **Data Sink (Đích):** Ghi nhận kết quả cuối cùng (lưu DB, xuất tệp, gửi cảnh báo).
+
+          ### 3. Ví dụ minh họa thực tế (Pipeline xử lý log truy cập)
+          ```java
+          // Data Source -> Filter 1 (Lọc ERROR) -> Filter 2 (Che PII) -> Filter 3 (Đếm theo service) -> Sink
+          Function<String, Optional<LogEntry>> parseAndFilterError = raw -> ...;
+          Function<LogEntry, LogEntry> redactPii = entry -> entry.maskIp();
+          // Nối qua pipe (Java Stream / Queue): dễ thay thế hoặc thêm bước mới ở giữa
+          ```
+          Ví dụ luồng thực tế: `FileLogSource` -> `ParseFilter` -> `FilterErrorOnly` -> `MaskSensitiveFieldFilter` -> `AlertSink`.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng hiểu nhầm "Filter" chỉ là lọc bỏ (predicate):** Trong mẫu này, Filter bao gồm cả *lọc* (drop), *biến đổi* (transform), *làm giàu* (enrich) và *tổng hợp* (aggregate).
+          - **Điểm mạnh khi trả lời phỏng vấn:** Nhấn mạnh tính **lắp ghép linh hoạt** — có thể chèn thêm `MaskPiiFilter` vào giữa tuyến mà không sửa code của `ParseFilter` hay `AlertSink`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt pipe, filter và pipeline theo trách nhiệm truyền dữ liệu, biến đổi dữ liệu và điều phối ra sao?"
+        knowledge: "Ranh giới trách nhiệm trong kiến trúc Pipes and Filters: Filter chỉ nhận đầu vào, thực thi logic biến đổi hoặc lọc và xuất đầu ra mà không biết các bước khác; Pipe đóng vai trò kênh vận chuyển, đệm dữ liệu và đồng bộ luồng giữa hai filter; Pipeline là tầng điều phối cấp cao định nghĩa đồ thị kết nối, vòng đời khởi chạy và kết thúc toàn tuyến."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong kiến trúc Pipes and Filters, **Filter** chịu trách nhiệm xử lý logic nghiệp vụ/biến đổi dữ liệu, **Pipe** chịu trách nhiệm vận chuyển và điều tiết dữ liệu giữa hai Filter, còn **Pipeline** chịu trách nhiệm lắp ghép sơ đồ kết nối và quản lý vòng đời toàn tuyến.
+
+          ### 2. Bảng so sánh ranh giới trách nhiệm
+          | Thành phần | Trách nhiệm chính | Kiến thức được phép biết | Không được làm |
+          | :--- | :--- | :--- | :--- |
+          | **Filter** | Biến đổi, lọc hoặc làm giàu dữ liệu | Chỉ biết hợp đồng đầu vào và đầu ra của chính nó | Không gọi trực tiếp Filter tiếp theo, không tự quản lý hàng đợi toàn cục |
+          | **Pipe** | Vận chuyển, đệm (buffer), đồng bộ & backpressure | Kiểu dữ liệu truyền qua kênh | Không chứa logic nghiệp vụ hay biến đổi giá trị dữ liệu |
+          | **Pipeline** | Khởi tạo, nối đồ thị Filter–Pipe, xử lý tắt/lỗi toàn cục | Cấu trúc toàn chuỗi/DAG và vòng đời chạy | Không ôm logic xử lý chi tiết của từng bản ghi |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Filter: thuần túy biến đổi Order -> EnrichedOrder
+          Filter<RawOrder, EnrichedOrder> enrich = order -> enrichService.apply(order);
+          // Pipe: kênh đệm có giới hạn giữa 2 bước
+          BlockingQueue<EnrichedOrder> pipe = new ArrayBlockingQueue<>(100);
+          // Pipeline: tầng lắp ráp nối Source -> [enrich] -> pipe -> [saveSink] và quản lý shutdown
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy vi phạm IoC:** Nếu một `Filter` tự `new NextFilter().process(...)` bên trong nó, Filter đang kiêm luôn vai trò của Pipeline và làm cứng sơ đồ kết nối.
+          - **Tách Pipe khỏi logic:** Khi muốn chuyển từ chạy đồng bộ trong bộ nhớ sang chạy bất đồng bộ đa luồng, bạn chỉ cần thay cơ chế `Pipe` mà giữ nguyên mã nguồn của tất cả `Filter`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn mẫu Pipes and Filters thay cho một hàm xử lý lớn khi dữ liệu phải đi qua nhiều bước như thế nào?"
+        knowledge: "Tiêu chí đánh đổi giữa hàm xử lý nguyên khối (monolithic procedure) và Pipes and Filters: mức độ độc lập của từng bước biến đổi, nhu cầu tái sử dụng, hoán đổi hoặc mở rộng từng chặng, khả năng xử lý luồng liên tục (streaming) hoặc song song, đối trọng với chi phí điều phối, truyền dữ liệu trung gian và độ phức tạp khi gỡ lỗi xuyên chặng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chọn **Pipes and Filters** thay cho một hàm nguyên khối khi luồng dữ liệu gồm nhiều bước biến đổi độc lập có nhu cầu **tái sử dụng, thay thế thứ tự, xử lý luồng (streaming) hoặc co giãn song song từng chặng**, và lợi ích đó lớn hơn chi phí điều phối qua pipe.
+
+          ### 2. Tiêu chí đánh đổi giữa Hàm nguyên khối và Pipes & Filters
+          | Tiêu chí | Hàm xử lý nguyên khối | Pipes and Filters |
+          | :--- | :--- | :--- |
+          | **Tái sử dụng & Hoán đổi** | Khó tách lẻ một bước để dùng cho luồng khác | Dễ gắn/gỡ/đổi thứ tự từng Filter như các khối Lego |
+          | **Streaming & Song song** | Thường xử lý trọn lô tuần tự trong một hàm | Hỗ trợ streaming từng phần tử, mở rộng worker riêng cho bước chậm |
+          | **Chi phí truyền dữ liệu** | Truyền tham chiếu trực tiếp, gần như bằng 0 | Có thể tốn chi phí tạo DTO trung gian, buffer hoặc serialize |
+          | **Độ phức tạp & Debug** | Thấp, stack trace liền mạch | Cao hơn nếu phân tán, cần `correlationId` để truy vết xuyên chặng |
+
+          ### 3. Ví dụ minh họa tình huống chọn
+          - **Nên dùng Pipes and Filters:** Pipeline nhập đơn hàng đa đối tác (`Parse -> Validate -> NormalizeCurrency -> FraudCheck -> Save`) vì mỗi bước thay đổi theo nhịp độ khác nhau và `FraudCheck` cần mở rộng song song riêng.
+          - **Nên giữ hàm đơn giản:** API cập nhật hồ sơ chỉ cắt khoảng trắng 3 trường văn bản rồi lưu thẳng DB — dùng Pipes and Filters phân tán sẽ gây over-engineering.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không áp dụng máy móc cho luồng có điều khiển hai chiều phức tạp:** Nếu bước 4 liên tục phải quay lui sửa dữ liệu bước 1 (backtracking) hoặc yêu cầu giao dịch ACID chặt chẽ xuyên mọi bước trên nhiều dịch vụ, Pipes and Filters không phù hợp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện những bước xử lý nào có thể tách thành filter mà không làm mất ý nghĩa của toàn bộ luồng ra sao?"
+        knowledge: "Nguyên tắc xác định ranh giới filter dựa trên tính gắn kết chức năng (high cohesion), tính tự chứa của phép biến đổi trên mỗi đơn vị dữ liệu và khả năng biểu diễn thành hợp đồng vào/ra tường minh; tránh cắt ngang một bất biến nghiệp vụ hoặc giao dịch đòi hỏi đồng bộ chặt giữa các thao tác."
+        answer: |
+          ### 1. Trả lời trực diện
+          Một bước xử lý nên tách thành **Filter** riêng khi nó có **tính gắn kết cao (high cohesion)**, thực hiện một phép biến đổi tự chứa trên đơn vị dữ liệu với **hợp đồng đầu vào/đầu ra rõ ràng**, và **không cắt ngang một bất biến bắt buộc phải nhất quán trong cùng một thao tác nguyên tử**.
+
+          ### 2. Bộ tiêu chí nhận diện ranh giới Filter đúng
+          - **Tự chứa theo đơn vị dữ liệu:** Có thể mô tả gọn thành `Input -> Output` mà không phải liên tục hỏi ngược lại trạng thái nội bộ của bước trước.
+          - **Có lý do thay đổi hoặc nhịp co giãn riêng:** Ví dụ bước giải mã tệp (CPU-heavy) tách khỏi bước ghi DB (I/O-heavy) hoặc bước quy đổi tiền tệ dùng lại cho nhiều luồng khác.
+          - **Không xé lẻ bất biến nguyên tử:** Hai thao tác bắt buộc thành công/thất bại cùng nhau (như trừ số dư ví và ghi bút toán trong cùng giao dịch chặt) phải nằm chung một ranh giới, không tách thành hai filter độc lập cách nhau bằng hàng đợi bất đồng bộ nếu thiếu bù trừ.
+
+          ### 3. Ví dụ minh họa ngắn
+          - **Tách đúng:** `[Đọc CSV] -> [Chuẩn hóa số điện thoại] -> [Kiểm tra trùng lặp] -> [Lưu khách hàng]` — mỗi bước tự chứa, hợp đồng rõ ràng.
+          - **Tách sai (quá vụn / cắt ngang bất biến):** Tách `[Kiểm tra số dư > 0]` và `[Trừ số dư]` thành hai filter chạy bất đồng bộ qua hai hàng đợi khác nhau -> tạo lỗ hổng race condition (TOCTOU) giữa bước kiểm tra và bước trừ tiền.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cân bằng độ hạt (Granularity):** Tách quá lớn thì mất khả năng tái sử dụng; tách quá vụn (mỗi dòng `if` thành 1 filter) sẽ làm bùng nổ số lớp và chi phí truyền pipe.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Hợp đồng đầu vào/đầu ra, Schema và Validation"
+    questions:
+      - index: 0
+        question: "Bạn xác định hợp đồng đầu vào và đầu ra cho mỗi filter bằng những điều kiện hợp lệ nào?"
+        knowledge: "Định nghĩa hợp đồng (contract) của filter gồm cấu trúc dữ liệu (schema, kiểu trường), miền giá trị hợp lệ, tiền điều kiện (preconditions), hậu điều kiện (postconditions) và các bất biến (invariants) mà filter cam kết duy trì hoặc làm giàu trước khi chuyển tiếp qua pipe."
+        answer: |
+          ### 1. Trả lời trực diện
+          Hợp đồng đầu vào/đầu ra của một Filter không chỉ là tên và kiểu trường dữ liệu, mà là bộ cam kết đầy đủ gồm **Schema**, **tiền điều kiện (preconditions)**, **hậu điều kiện (postconditions)** và **bất biến ngữ nghĩa** (đơn vị đo, múi giờ, hệ quy chiếu, bảng mã).
+
+          ### 2. Bốn thành phần cốt lõi trong Contract của Filter
+          - **Schema & Kiểu dữ liệu mạnh:** Trường bắt buộc vs tùy chọn, định dạng chuẩn (ví dụ `BigDecimal` + ISO-4217 `Currency` thay cho chuỗi tự do).
+          - **Tiền điều kiện (Preconditions):** Ràng buộc mà dữ liệu đầu vào phải thỏa (ví dụ `temperature.unit == CELSIUS`, `amount > 0`).
+          - **Hậu điều kiện (Postconditions):** Cam kết đầu ra sau khi Filter chạy xong (ví dụ `normalizedPhone` luôn có tiền tố `+84`, `verified == true`).
+          - **Bất biến ngữ nghĩa (Semantic Invariants):** Đơn vị tiền tệ, múi giờ UTC, hay thứ tự danh sách được bảo toàn xuyên qua bước xử lý.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Precondition: rawAmount >= 0 và currency != null
+          // Postcondition: trả về Money có scale chuẩn theo ISO và giữ nguyên correlationId
+          public EnrichedOrder apply(ValidatedOrder in) {
+              if (in.amount().signum() < 0) throw new IllegalArgumentException("Precondition failed");
+              return new EnrichedOrder(in.id(), in.amount().setScale(2, RoundingMode.HALF_UP));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy kiểu nguyên thủy lỏng lẻo (Primitive Obsession):** Hai filter cùng truyền `double` nhưng một bên hiểu là `°F`, bên kia hiểu là `°C` -> hợp đồng biên dịch vẫn khớp nhưng sai ngữ nghĩa.
+          - **Phân biệt rõ đầu ra rỗng hợp lệ với lỗi:** Hợp đồng phải chốt `List.of()` (0 bản ghi khớp) có phải kết quả thành công hay tín hiệu thất bại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế kiểu dữ liệu trung gian để filter phía sau không phải biết chi tiết triển khai của filter phía trước như thế nào?"
+        knowledge: "Nguyên lý trừu tượng hóa và tách rời (decoupling) qua đối tượng truyền dữ liệu trung gian (DTO/message/canonical event) chỉ chứa thông tin miền cần thiết cho bước kế tiếp, loại bỏ kiểu nội bộ hay cấu trúc lưu trữ của filter trước và ưu tiên dữ liệu bất biến (immutable) để tránh rò rỉ ngữ cảnh triển khai."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để Filter phía sau không phụ thuộc vào chi tiết cài đặt của Filter phía trước, ta giao tiếp qua **kiểu dữ liệu trung gian bất biến (Immutable DTO / Canonical Message)** chỉ chứa các khái niệm miền chuẩn hóa, loại bỏ hoàn toàn cấu trúc lưu trữ nội bộ hay đối tượng riêng của thư viện bên ngoài.
+
+          ### 2. Nguyên tắc thiết kế dữ liệu trung gian tách rời (Decoupling)
+          - **Ẩn cấu trúc nội bộ & thư viện ngoài:** Nếu Filter trước đọc từ `ResultSet` SQL, tệp CSV hoặc thư viện OCR của nhà cung cấp A, nó phải chuyển đổi sang `CanonicalRecord` ngay bên trong trước khi đẩy ra pipe.
+          - **Ưu tiên tính bất biến (Immutability):** Dùng `record` hoặc lớp `final` chỉ đọc giúp Filter sau không thể vô tình sửa dữ liệu khiến các nhánh song song hoặc bộ ghi log trước đó nhìn thấy dữ liệu biến dạng.
+          - **Tối giản theo nhu cầu bước sau:** Chỉ đưa thông tin cần thiết cho pipeline, tránh truyền nguyên thực thể DB khổng lồ (Entity leakage).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // SAI: Rò rỉ kiểu của thư viện ngoài (VendorAOcrBox) sang Filter trích xuất
+          // ĐÚNG: Filter OCR bọc Adapter xuất ra CanonicalTextToken bất biến
+          public record CanonicalTextToken(String text, double normTopY, double normLeftX) {}
+          ```
+          Khi thay OCR A bằng OCR B, chỉ cần sửa Adapter ở Filter OCR mà Filter trích xuất phía sau giữ nguyên 100%.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Anti-Corruption:** Không bao giờ truyền thẳng `HttpServletRequest`, JPA `@Entity` hoặc `JsonNode` thô làm kiểu giao tiếp dọc toàn pipeline nếu muốn thay đổi công nghệ đầu vào độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn kiểu dữ liệu thống nhất xuyên pipeline hay kiểu riêng cho từng chặng dựa trên chi phí ánh xạ ra sao?"
+        knowledge: "Sự đánh đổi giữa mô hình dữ liệu thống nhất (canonical model xuyên suốt giúp dễ ghép nối, đảo thứ tự nhưng dễ phình to hoặc lỏng lẻo ràng buộc kiểu) với kiểu riêng cho từng chặng (typed stage models giúp kiểm tra kiểu chặt chẽ ở biên dịch và phản ánh đúng trạng thái biến đổi nhưng phát sinh chi phí chuyển đổi/ánh xạ giữa các pipe)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chọn **kiểu thống nhất (Canonical Model)** khi các filter thường xuyên hoán đổi thứ tự và chỉ làm giàu thêm trên cùng một thực thể, còn chọn **kiểu riêng từng chặng (Typed Stage Models)** khi dữ liệu đổi hình thái mạnh qua từng bước và cần trình biên dịch ép đúng thứ tự thực thi.
+
+          ### 2. Bảng so sánh đánh đổi
+          | Tiêu chí | Kiểu thống nhất xuyên suốt (Canonical / Envelope) | Kiểu riêng cho từng chặng (`Raw -> Validated -> Enriched`) |
+          | :--- | :--- | :--- |
+          | **Linh hoạt ghép nối / Đảo thứ tự** | Rất cao — mọi Filter có thể cùng chữ ký `Filter<T, T>` | Thấp hơn — phải khớp đúng cặp `Out_A == In_B` |
+          | **An toàn kiểu lúc biên dịch** | Yếu hơn — nhiều trường có thể còn `null` ở các bước đầu | Rất mạnh — không thể nối sai thứ tự lúc compile |
+          | **Chi phí ánh xạ (Mapping/Copy)** | Thấp — chỉ cập nhật bản sao các trường thay đổi | Cao hơn — mỗi chặng tạo đối tượng mới và copy trường |
+          | **Rủi ro bảo trì** | Dễ phình to thành "God DTO" chứa quá nhiều cờ | Tăng số lượng lớp định nghĩa cho từng bước |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Typed Stage Models: trình biên dịch ngăn không cho bước Save chạy trước Validate
+          interface ParseFilter { ParsedOrder apply(RawCsvLine raw); }
+          interface ValidateFilter { ValidatedOrder apply(ParsedOrder parsed); }
+          interface EnrichFilter { EnrichedOrder apply(ValidatedOrder valid); }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Giải pháp lai thực tế (Hybrid):** Dùng `PipelineEnvelope<Payload>` với phần `Metadata` thống nhất xuyên suốt (`correlationId`, `schemaVersion`) và phần `Payload` đổi kiểu tường minh tại các mốc chuyển pha quan trọng (`Raw -> Validated -> Priced`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát việc thay đổi schema của dữ liệu giữa các phiên bản filter để không phá vỡ hợp đồng ghép nối như thế nào?"
+        knowledge: "Quy tắc tiến hóa schema (schema evolution): duy trì tương thích ngược/xuôi bằng cách chỉ thêm trường tùy chọn và tránh đổi kiểu hay xóa trường đang dùng, gắn phiên bản schema trong metadata/envelope, áp dụng kiểm tra hợp đồng tự động và dùng adapter/translator filter khi cần chuyển đổi giữa hai phiên bản."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để thay đổi schema mà không làm gãy các Filter đang chạy, ta áp dụng nguyên tắc **tiến hóa tương thích ngược (backward-compatible evolution)**, gắn `schemaVersion` tường minh trong metadata và dùng **Translator Filter** ở đầu tuyến để quy đổi định dạng cũ sang mô hình chuẩn.
+
+          ### 2. Các kỹ thuật kiểm soát tiến hóa Schema
+          - **Thay đổi an toàn (Additive-only):** Chỉ thêm trường mới dạng tùy chọn (có giá trị mặc định); tuyệt đối không đổi kiểu dữ liệu, đổi tên hoặc xóa ngay trường mà Filter phía sau đang đọc.
+          - **Đánh phiên bản tường minh (`schemaVersion`):** Gắn số phiên bản vào `Envelope` để bộ định tuyến (Content-Based Router) phân luồng hoặc ghi nhận đúng định dạng nguồn.
+          - **Expand-Contract cho thay đổi phá vỡ:** Giai đoạn 1 hỗ trợ song song cả trường cũ và mới (qua Translator); giai đoạn 2 nâng cấp toàn bộ Filter tiêu thụ; giai đoạn 3 mới loại bỏ trường cũ.
+          - **Contract Test tự động trên CI:** Kiểm tra mọi mẫu payload `V1` và `V2` qua toàn bộ pipeline trước khi phát hành.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Translator Filter quy đổi V1 (fullName) và V2 (firstName + lastName) về 1 CanonicalLead
+          CanonicalLead translate(RawPayload raw) {
+              return raw.version() == 1
+                  ? new CanonicalLead(raw.get("fullName"))
+                  : new CanonicalLead(raw.get("firstName") + " " + raw.get("lastName"));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không đẩy logic `if (version == 1) ... else ...` vào mọi Filter phía sau:** Hãy chuẩn hóa một lần ở ranh giới đầu pipeline để các Filter nghiệp vụ lõi chỉ biết duy nhất một schema hiện hành.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tổ chức kiểm tra tiền điều kiện và hậu điều kiện tại từng filter để xác định nơi dữ liệu không hợp lệ xuất hiện ra sao?"
+        knowledge: "Cơ chế tự phòng vệ (defensive contract enforcement) ở ranh giới mỗi filter: kiểm tra tiền điều kiện ngay khi nhận từ pipe và xác nhận hậu điều kiện trước khi phát ra pipe kế tiếp, gắn định danh filter và lý do vi phạm để khoanh vùng chính xác chặng làm sai lệch dữ liệu thay vì phát hiện muộn ở cuối tuyến."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta bọc ranh giới mỗi Filter bằng cơ chế kiểm tra tự phòng vệ: xác thực **tiền điều kiện (precondition)** ngay khi nhận dữ liệu từ Pipe vào và **hậu điều kiện (postcondition)** trước khi đẩy ra Pipe tiếp theo, kèm gắn tên Filter vào lỗi để khoanh vùng chính xác bước gây hỏng dữ liệu.
+
+          ### 2. Cơ chế khoanh vùng lỗi tại ranh giới Filter
+          - **Precondition Check (cửa vào):** Nếu vi phạm -> lỗi thuộc về **Filter đứng trước** (hoặc nguồn dữ liệu gửi sai hợp đồng vào Filter hiện tại).
+          - **Postcondition Check (cửa ra):** Nếu đầu vào hợp lệ nhưng đầu ra vi phạm bất biến -> lỗi chắc chắn phát sinh **bên trong chính Filter hiện tại**.
+          - **Bọc bằng Decorator/Middleware:** Tách code kiểm tra hợp đồng ra lớp bọc quanh Filter để không làm rối logic biến đổi thuần túy bên trong, đồng thời tự động đính kèm `filterName`, `filterVersion`, `correlationId`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          <I, O> O runWithContract(String filterName, I input, Predicate<I> pre, Function<I, O> fn, Predicate<O> post) {
+              if (!pre.test(input)) throw new ContractViolationException("Precondition failed at " + filterName);
+              O out = fn.apply(input);
+              if (!post.test(out)) throw new ContractViolationException("Postcondition broken by " + filterName);
+              return out;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cân nhắc hiệu năng:** Kiểm tra nhẹ (non-null, range, state) nên bật liên tục cả ở production; các kiểm tra nặng `O(N)` trên tập lớn có thể dùng mẫu hoặc chạy đầy đủ ở môi trường test/staging.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xử lý giá trị rỗng hoặc thiếu trường bắt buộc trong một filter mà không khiến các bước sau nhận trạng thái mơ hồ như thế nào?"
+        knowledge: "Phân biệt rõ giá trị hợp lệ nhưng tùy chọn (optional) với dữ liệu thiếu/null bất hợp lệ; áp dụng chuẩn hóa tường minh (giá trị mặc định có chủ đích, kiểu Optional/Either hoặc cấu trúc kết quả lỗi riêng) tại ranh giới filter thay vì truyền null ngầm định hoặc làm giàu nửa vời gây lỗi khó truy vết ở các bước sau."
+        answer: |
+          ### 1. Trả lời trực diện
+          Không bao giờ cho phép truyền `null` mập mờ hoặc trả đối tượng làm giàu dở dang xuống Pipe; ta phân biệt rạch ròi **giá trị tùy chọn hợp lệ (`Optional` / giá trị mặc định tường minh)** với **thiếu trường bắt buộc (đẩy ra Dead Letter Channel qua kiểu `Result/Either`)**.
+
+          ### 2. Bảng phân loại và cách xử lý dứt điểm
+          | Tình huống dữ liệu | Ý nghĩa | Cách xử lý chuẩn trong Filter |
+          | :--- | :--- | :--- |
+          | **Thiếu trường tùy chọn** (ví dụ `middleName`, `couponCode`) | Hợp lệ về mặt nghiệp vụ | Biểu diễn bằng `Optional<T>` hoặc chuẩn hóa về giá trị mặc định rõ ràng (`""`, `NO_COUPON`) |
+          | **Thiếu trường bắt buộc** (ví dụ `customerId == null`) | Dữ liệu hỏng, không thể xử lý tiếp | Chặn ngay, trả `Rejected(filterName, errorCode, reason)` để đưa sang kênh lỗi |
+          | **Tập kết quả rỗng** (`List.of()` khi lọc 0 bản ghi khớp) | Không có phần tử thỏa điều kiện | Trả danh sách rỗng hợp lệ, tách biệt hoàn toàn với ngoại lệ lỗi kỹ thuật |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          sealed interface FilterResult<T> permits Accepted, Rejected {}
+          FilterResult<Order> validate(Order raw) {
+              if (raw.customerId() == null || raw.customerId().isBlank())
+                  return new Rejected<>(raw.id(), "MISSING_CUSTOMER_ID");
+              return new Accepted<>(raw);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "silent drop" & "half-enriched object":** Bỏ qua im lặng làm mất dấu vết cho vận hành, còn truyền tiếp đối tượng có trường `null` ngầm sẽ đẩy `NullPointerException` sang một Filter hoàn toàn vô tội ở cuối tuyến.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quyết định nên đặt logic xác thực dữ liệu ở đầu pipeline hay tại từng filter theo tiêu chí nào?"
+        knowledge: "Phân tách trách nhiệm validation theo tầng: xác thực cấu trúc thô, định dạng và ngưỡng đầu vào sớm tại cổng vào pipeline để loại dữ liệu hỏng theo nguyên tắc fail-fast, kết hợp xác thực ngữ nghĩa hoặc tiền điều kiện chuyên biệt tại từng filter nơi phát sinh phụ thuộc dữ liệu hoặc trạng thái mới mà đầu vào ban đầu chưa có."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng chiến lược **xác thực phân tầng**: kiểm tra cấu trúc, định dạng và trường bắt buộc cơ bản **sớm ngay tại cổng vào (fail-fast)** để tiết kiệm tài nguyên, còn các quy tắc **phụ thuộc ngữ cảnh hoặc dữ liệu mới sinh ra ở chặng giữa** thì kiểm tra tại chính Filter tiêu thụ nó.
+
+          ### 2. Tiêu chí phân bổ Validation theo vị trí
+          - **Đặt ở đầu Pipeline (Ingress Validation Filter):**
+            - Kiểm tra cú pháp (JSON/CSV hợp lệ), kiểu dữ liệu, độ dài chuỗi, giá trị biên (`qty > 0`), các trường bắt buộc toàn cục.
+            - Lợi ích: Lọc rác ngay từ cửa ngõ, không tốn CPU/I/O của các Filter đắt đỏ phía sau (OCR, gọi API ngoài, làm giàu DB).
+          - **Đặt tại từng Filter chuyên biệt:**
+            - Kiểm tra tiền điều kiện cục bộ của bước đó (ví dụ: Filter tính phí kiểm tra `weight.unit() == KG`, Filter thanh toán kiểm tra hạn mức sau khi bước trước vừa tra cứu hạng khách hàng từ DB).
+            - Lợi ích: Giữ Filter tự chủ và an toàn ngay cả khi được tái sử dụng trong một Pipeline khác.
+
+          ### 3. Ví dụ minh họa ngắn
+          - `GateValidationFilter` (đầu tuyến): từ chối dòng CSV thiếu cột hoặc `price < 0`.
+          - `DiscountFilter` (giữa tuyến, sau bước `CustomerTierEnrichFilter`): kiểm tra mã giảm giá có hợp lệ với hạng `VIP` vừa được làm giàu hay không.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không gom 100% validation lên đầu tuyến:** Nếu cố xác thực mọi quy tắc phụ thuộc dữ liệu tra cứu ngay ở cổng vào, cổng vào sẽ bị phình to và phải gọi DB trùng lặp với các Filter làm giàu phía sau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Trạng thái Filter, Tác dụng phụ và Mô hình hóa Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt filter chỉ biến đổi dữ liệu với filter gây tác dụng phụ như ghi cơ sở dữ liệu theo cách nào?"
+        knowledge: "Phân loại filter thuần (pure transformation filter không giữ trạng thái ngoài và không làm thay đổi môi trường bên ngoài, cho phép lặp lại an toàn) với filter có tác dụng phụ (side-effect/sink filter tương tác cơ sở dữ liệu, tệp, mạng hoặc phát sự kiện), từ đó cô lập tác dụng phụ về cuối tuyến hoặc sau điểm xác thực để dễ kiểm soát giao dịch và kiểm thử."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta tách rạch ròi **Pure Transformation Filter** (hàm thuần túy: cùng đầu vào luôn cho cùng đầu ra, không chạm I/O hay thay đổi môi trường ngoài) với **Side-Effect / Sink Filter** (tương tác DB, ghi file, gọi API ghi, gửi email) để cô lập các tác dụng phụ về cuối tuyến hoặc sau điểm kiểm tra hợp lệ.
+
+          ### 2. Bảng so sánh hai loại Filter
+          | Tiêu chí | Pure Transformation Filter | Side-Effect / Sink Filter |
+          | :--- | :--- | :--- |
+          | **Tính chất thực thi** | Chỉ tính toán và trả đối tượng mới | Thay đổi trạng thái hệ thống ngoài (DB, HTTP POST, Queue) |
+          | **An toàn khi retry** | Hoàn toàn an toàn để chạy lại vô số lần | Bắt buộc phải có cơ chế lũy đẳng (`idempotencyKey`) |
+          | **Vị trí lý tưởng** | Đầu và giữa pipeline | Cuối pipeline hoặc sau các bước xác thực/quyết định |
+          | **Cách kiểm thử** | Unit test trực tiếp input → output trong RAM | Cần test với stub/port hoặc kiểm thử tích hợp giao dịch |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Pure Filter: tính thuế và trả OrderPriced mới, chạy lại 10 lần kết quả vẫn y hệt
+          OrderPriced taxFilter(ValidatedOrder o) { return new OrderPriced(o.id(), o.total() * 1.1); }
+          // Side-Effect Sink: chỉ ghi DB & phát thông báo sau khi mọi pure filter đã hoàn tất
+          void persistSink(OrderPriced p) { orderRepo.upsertIdempotent(p); }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy gửi thông báo ở giữa pipeline:** Nếu đặt bước gửi email/trừ tồn kho trước Filter kiểm tra cuối cùng, khi Filter cuối thất bại bạn sẽ tạo ra tác dụng phụ không thể thu hồi ("ghost event").
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cân nhắc giữ filter bất biến trạng thái để dễ tái sử dụng và chạy song song như thế nào?"
+        knowledge: "Lợi ích của stateless filter và dữ liệu bất biến: không chia sẻ trạng thái khả biến giữa các bản ghi hay luồng thực thi nên loại bỏ xung đột đồng bộ hóa (race condition), dễ nhân bản chạy song song (horizontal scaling) và an toàn khi tái sử dụng trên nhiều pipeline hoặc thứ tự thực thi khác nhau."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ưu tiên thiết kế **Stateless Filter** (không lưu trường thành viên khả biến trên đối tượng Filter) kết hợp truyền **dữ liệu bất biến** qua Pipe để có thể nhân bản vô hạn các worker chạy song song và tái sử dụng cùng instance Filter trên nhiều pipeline mà không sợ race condition.
+
+          ### 2. Lợi ích kiến trúc của Stateless Filter
+          - **An toàn luồng tự nhiên (Thread-safe):** Mọi biến tạm nằm gọn trên stack frame của từng lần gọi; không cần `synchronized` hay lock gây nghẽn.
+          - **Co giãn ngang dễ dàng (Horizontal Scaling):** Có thể mở từ 1 lên 16 worker hoặc chạy ở nhiều node độc lập mà không phải đồng bộ trạng thái giữa các instance.
+          - **Tái sử dụng không phụ thuộc ngữ cảnh:** Cùng một `NormalizeCurrencyFilter` có thể dùng chung cho cả pipeline đơn hàng lẫn pipeline hoàn tiền.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // SAI: Stateful singleton gây race condition giữa các luồng
+          // int processedInBatch = 0;
+          // ĐÚNG: Stateless Filter chỉ giữ cấu hình bất biến (final)
+          final class ThresholdFilter {
+              private final long minAmount;
+              ThresholdFilter(long minAmount) { this.minAmount = minAmount; }
+              boolean accept(Order o) { return o.amount() >= minAmount; }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cần phân biệt "Stateless" với "Không có cấu hình":** Filter vẫn được giữ cấu hình chỉ đọc (`final`) truyền vào lúc khởi tạo; điều cấm kỵ là lưu dữ liệu thay đổi theo từng bản ghi (`counter`, `lastCustomerId`) lên biến của instance Filter.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu filter buộc phải duy trì bộ đếm hoặc cửa sổ dữ liệu, bạn thiết kế phạm vi và vòng đời trạng thái đó ra sao?"
+        knowledge: "Quản trị trạng thái cho stateful filter (gom nhóm, bộ đếm, cửa sổ trượt/tĩnh): giới hạn phạm vi trạng thái theo khóa phân mảnh (partition key) hoặc phiên chạy pipeline, xác định cơ chế khởi tạo, nạp/xả khi hết cửa sổ (watermark/flush) và dọn dẹp bộ nhớ (eviction/TTL) để tránh rò rỉ hoặc lẫn dữ liệu giữa các luồng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi Filter bắt buộc phải giữ trạng thái (đếm, khử trùng, gom nhóm cửa sổ thời gian), ta phải **cô lập trạng thái theo khóa phân mảnh (`partitionKey` / `runId`)**, gắn **cơ chế chốt xả cửa sổ (flush/watermark)** và **hết hạn dọn bộ nhớ (TTL/eviction)** để tránh lây nhiễm chéo và rò rỉ RAM.
+
+          ### 2. Bốn quy tắc quản trị vòng đời Stateful Filter
+          - **Cô lập phạm vi (Scope Isolation):** Chia trạng thái theo `tenantId`/`sessionId`/`batchRunId` hoặc phân vùng luồng sao cho cùng một khóa luôn đi vào đúng một worker.
+          - **Khởi tạo & Nạp lại rõ ràng:** Tách hàm `init()` / `restoreFromCheckpoint()` ở đầu lô hoặc khi restart.
+          - **Chính sách chốt xả (Window Flush / Watermark):** Xác định rõ khi nào cửa sổ đóng lại để phát kết quả (ví dụ mỗi 1 phút hoặc đủ `100` bản ghi) và cách xử lý bản ghi đến muộn.
+          - **Dọn dẹp bộ nhớ (TTL & Bounded Capacity):** Mọi bảng đệm trong RAM phải có TTL hết hạn hoặc giới hạn phần tử tối đa để đẩy bản ghi dở dang ra luồng hết hạn thay vì phình tới `OutOfMemoryError`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Stateful Aggregator theo khóa scanId có giới hạn TTL 30s
+          void evictExpired(Instant now) {
+              pendingMap.entrySet().removeIf(e -> now.isAfter(e.getValue().arrivedAt().plusSeconds(30)));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy khi mở rộng ngang:** Nếu Stateful Filter giữ `HashSet` trong RAM cục bộ của mỗi node mà bộ cân bằng tải chia round-robin, kết quả khử trùng sẽ sai ngay lập tức -> bắt buộc phải định tuyến theo khóa (`hash(key) % N`) hoặc đẩy trạng thái ra kho nguyên tử dùng chung (như Redis/DB).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô hình hóa một pipeline xử lý tệp gồm đọc, chuẩn hóa, lọc và xuất dữ liệu để có thể thay từng bước như thế nào?"
+        knowledge: "Mô hình hóa chuỗi source, normalize, predicate filter và sink thông qua giao diện filter chung cùng kiểu dữ liệu trung gian thống nhất ở từng chặng, kết hợp cấu hình ghép nối bên ngoài (dependency injection hoặc builder) để thay thế bộ đọc, quy tắc chuẩn hóa hoặc định dạng xuất mà không sửa các filter còn lại."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta trừu tượng hóa từng chặng (`Source`, `Normalize`, `Filter`, `Sink`) sau các giao diện chung làm việc trên **kiểu dữ liệu trung gian thống nhất**, rồi dùng **Pipeline Builder / Dependency Injection** ở bên ngoài để lắp ghép hoặc hoán đổi từng bước mà không đụng vào mã các bước còn lại.
+
+          ### 2. Thiết kế mô-đun có thể thay thế từng chặng
+          - **Giao diện tối giản:** Định nghĩa `Stream<T> source()`, `Filter<T, R>` (`Optional<R> process(T)`), và `Sink<R>` (`void consume(Stream<R>)`).
+          - **Chuẩn hóa đầu vào ở Source Adapter:** Dù đọc từ CSV, JSON hay S3, bước `Source` đều chuyển về cùng `RawRecord` trung gian.
+          - **Cấu hình lắp ghép bên ngoài (External Wiring):** Pipeline Builder nhận danh sách Filter và Sink qua tham số/DI, cho phép thay `CsvSink` bằng `ParquetSink` hay thay `StrictFilter` bằng `LenientFilter` chỉ tại nơi lắp ráp.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          interface Stage<T, R> { Optional<R> apply(T input); }
+          // Lắp ghép từ bên ngoài qua Builder:
+          Stream<CleanRow> flow = csvSource.readLines()
+              .map(normalizeStage::apply).flatMap(Optional::stream)
+              .map(filterStage::apply).flatMap(Optional::stream);
+          jsonSink.writeAll(flow); // Thay bằng databaseSink mà không sửa normalize/filter!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý vòng đời tài nguyên:** `Source` đọc tệp lớn phải trả về `Stream` lười (`Files.lines(...)`) kết hợp `try-with-resources` để đảm bảo đóng file ngay cả khi bước `Filter` giữa chừng ném ngoại lệ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Streaming, Buffer, Backpressure và Xử lý song song"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn truyền toàn bộ danh sách hay truyền từng phần tử dạng stream dựa trên dung lượng và yêu cầu phản hồi ra sao?"
+        knowledge: "Đánh đổi giữa batch (thu thập toàn bộ tập hợp rồi truyền) và streaming (truyền từng phần tử hoặc chunk qua pipe): tiêu thụ bộ nhớ đỉnh theo kích thước dữ liệu, độ trễ đến phần tử đầu tiên (time-to-first-byte), khả năng xử lý dữ liệu vô hạn và yêu cầu của các phép toán cần nhìn toàn cục như sắp xếp hay tổng hợp toàn bộ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chọn **Streaming** (truyền từng phần tử hoặc micro-batch) khi dữ liệu lớn/vô hạn hoặc cần **độ trễ phản hồi phần tử đầu tiên (TTFB) thấp**, còn chọn **Batch** khi dữ liệu nhỏ nằm gọn trong RAM hoặc buộc phải có phép toán nhìn toàn cục (như sắp xếp toàn bộ hay tính trung vị).
+
+          ### 2. Bảng so sánh Batch vs Streaming
+          | Tiêu chí | Truyền toàn bộ (Batch) | Truyền theo luồng (Streaming) |
+          | :--- | :--- | :--- |
+          | **Tiêu thụ RAM đỉnh** | `O(N)` theo tổng dung lượng lô -> dễ OOM khi lên nhiều GB | `O(1)` hoặc `O(chunk)` hằng số, không phụ thuộc tổng kích thước nguồn |
+          | **Độ trễ phần tử đầu (TTFB)** | Cao — phải đợi bước trước xong 100% mới chạy bước sau | Thấp — phần tử 1 xử lý ngay khi vừa sinh ra |
+          | **Dữ liệu vô hạn (Event stream)** | Không hỗ trợ trực tiếp (phải cắt thành micro-batch) | Phù hợp tự nhiên |
+          | **Phép toán toàn cục (Global Sort)** | Làm trực tiếp dễ dàng | Cần chia cửa sổ (window) hoặc external merge sort |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Xuất hóa đơn PDF `10.000` trang: nếu Filter tạo trang gom hết `10.000` trang rồi mới đưa qua Filter nén GZIP, người dùng chờ rất lâu; dùng Streaming/Chunk từng trang giúp trang 1 tới tay trình duyệt gần như tức thì.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Blocking Filter ẩn trong luồng Stream:** Dù bên ngoài dùng `Stream` hay `Flux`, chỉ cần một Filter ở giữa gọi `.collect(toList())` để sort hoặc group toàn bộ thì toàn pipeline lập tức mất lợi thế `O(1)` RAM và trở thành batch blocking.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích ảnh hưởng của kích thước buffer giữa các filter đối với độ trễ và mức dùng bộ nhớ như thế nào?"
+        knowledge: "Tác động của buffer trung gian trong pipe: buffer lớn giúp hấp thụ biến động tốc độ ngắn hạn và gom batch tăng thông lượng nhưng làm tăng mức chiếm dụng bộ nhớ và độ trễ xếp hàng (queuing latency / bufferbloat), trong khi buffer nhỏ hoặc bằng 0 giữ bộ nhớ thấp và phản hồi nhanh nhưng dễ gây nghẽn truyền dẫn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Kích thước buffer trong Pipe là bài toán đánh đổi trực tiếp giữa **khả năng hấp thụ xung tải & thông lượng (buffer lớn)** với **độ trễ xếp hàng & mức chiếm dụng RAM (buffer nhỏ)**.
+
+          ### 2. Tác động của kích thước Buffer
+          | Kích thước Buffer | Ưu điểm | Nhược điểm / Rủi ro |
+          | :--- | :--- | :--- |
+          | **Quá lớn / Không giới hạn** | Hấp thụ đỉnh tải đột biến tạm thời, dễ gom lô I/O lớn | Gây **bufferbloat** (độ trễ chờ trong hàng đợi tăng vọt), ngốn RAM và làm chậm phát hiện tắc nghẽn |
+          | **Nhỏ vừa phải (Bounded)** | Giới hạn trần RAM, kích hoạt backpressure kịp thời, độ trễ ổn định | Dễ khiến producer phải chờ nếu tốc độ hai bước dao động mạnh |
+          | **Bằng 0 (Rendezvous / Synchronous)** | RAM đệm `= 0`, đồng bộ chặt | Hai bên bắt tay trực tiếp ở mỗi phần tử, giảm tính tách rời tốc độ |
+
+          ### 3. Ví dụ minh họa ngắn
+          Nếu một nút ghi DB xử lý `100 msg/s` mà ta đặt buffer `100.000` phần tử trước nó và để đầy hàng đợi, một sự kiện mới vào cuối hàng sẽ phải chờ tới `100.000 / 100 = 1.000 giây` mới tới lượt xử lý — đây chính là hiện tượng **Bufferbloat**.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nguyên tắc vàng:** Luôn đặt **bounded buffer** (`ArrayBlockingQueue(capacity)`) dựa trên mức RAM tối đa chấp nhận được và SLA độ trễ mục tiêu (`maxWaitTime = capacity / consumerRate`), không dùng `LinkedBlockingQueue` không giới hạn ở production.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quyết định mỗi pipe nên dùng lời gọi đồng bộ, hàng đợi nội bộ hay kênh bất đồng bộ trong những trường hợp nào?"
+        knowledge: "Tiêu chí chọn cơ chế pipe: lời gọi hàm hoặc iterator đồng bộ phù hợp pipeline đơn tiến trình, ít I/O và cần dấu vết ngăn xếp đơn giản; hàng đợi nội bộ có giới hạn (bounded queue) phù hợp tách luồng producer-consumer khác tốc độ trong cùng tiến trình; kênh bất đồng bộ hoặc message broker phù hợp khi cần tách rời tiến trình, chịu tải đột biến hoặc chạy phân tán."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chọn cơ chế Pipe dựa trên **ranh giới tiến trình, sự chênh lệch tốc độ giữa các Filter và yêu cầu chịu lỗi bền vững**: đồng bộ cho luồng nhẹ trong tiến trình, bounded queue cho đa luồng lệch tốc độ cùng JVM, và message broker cho hệ thống phân tán hoặc cần lưu trữ bền vững.
+
+          ### 2. Bảng lựa chọn cơ chế Pipe
+          | Cơ chế Pipe | Khi nào nên chọn | Trade-off cần nhớ |
+          | :--- | :--- | :--- |
+          | **Lời gọi hàm / Iterator đồng bộ** | Biến đổi nhẹ trong 1 tiến trình, cần phản hồi ngay và stack trace dễ debug | Không tách được tốc độ producer/consumer; 1 bước chậm làm đứng cả luồng |
+          | **Bounded Queue nội bộ** (`BlockingQueue`) | Cùng tiến trình nhưng cần chạy song song nhiều thread hoặc hấp thụ chênh lệch tốc độ ngắn | Tốn chi phí chuyển ngữ cảnh thread; dữ liệu trong RAM mất nếu tiến trình crash |
+          | **Kênh bất đồng bộ / Broker** (Kafka, RabbitMQ) | Đa tiến trình/máy chủ, bước xử lý nặng cần co giãn độc lập, cần bền vững & replay | Độ trễ mạng, chi phí serialize JSON/Protobuf, vận hành & truy vết phức tạp hơn |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Chuẩn hóa 3 trường biểu mẫu web -> dùng **lời gọi hàm đồng bộ** (`fn1.andThen(fn2)`).
+          - Đọc ảnh từ HTTP rồi chạy nén song song -> dùng **Bounded BlockingQueue** nội bộ.
+          - Tiếp nhận triệu sự kiện thanh toán cần đảm bảo không mất khi restart và có nhiều consumer độc lập -> dùng **Kafka / Broker**.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng Broker cho bài toán nhỏ:** Gắn Kafka/RabbitMQ giữa hai hàm xử lý nhẹ cùng một dịch vụ sẽ biến độ trễ từ micro-giây thành hàng chục mili-giây và tăng gấp bội điểm lỗi vận hành.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế backpressure khi filter đầu tạo dữ liệu nhanh hơn nhiều so với filter sau có thể tiêu thụ như thế nào?"
+        knowledge: "Cơ chế điều tiết ngược dòng (backpressure) để đồng bộ tốc độ giữa producer và consumer: dùng hàng đợi giới hạn kích thước kết hợp chặn ghi (blocking), tín hiệu kéo theo nhu cầu (demand-driven pull như Reactive Streams request(n)) hoặc điều chỉnh tốc độ nguồn thay vì để bộ nhớ tăng không kiểm soát dẫn đến tràn bộ nhớ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để ngăn tràn bộ nhớ khi thượng nguồn nhanh hơn hạ nguồn, ta áp dụng **Backpressure (áp lực ngược)**: thay hàng đợi vô hạn bằng **hàng đợi có giới hạn (bounded queue)** hoặc **giao thức kéo theo nhu cầu (`request(n)`)** để buộc Filter đầu chậm lại đúng bằng nhịp tiêu thụ của Filter cuối.
+
+          ### 2. Ba kỹ thuật cài đặt Backpressure phổ biến
+          - **Bounded Blocking Pipe:** Dùng `ArrayBlockingQueue(capacity)` và gọi `put()` (hoặc `offer(timeout)`): khi hàng đợi đầy, luồng của Filter đầu tự động bị chặn/tạm dừng cho tới khi Filter sau lấy bớt phần tử ra.
+          - **Demand-Driven Pull (Reactive Streams):** Filter sau chủ động báo `subscription.request(n)` số lượng phần tử nó đủ sức xử lý; Filter đầu chỉ đẩy đúng `n` phần tử đó.
+          - **Đẩy ngược ra biên (Edge Throttling / HTTP 429):** Khi nguồn bên ngoài là HTTP/TCP không thể giữ kết nối vô hạn, trả về `HTTP 429 Too Many Requests` kèm `Retry-After` khi buffer chạm trần.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          ArrayBlockingQueue<Event> pipe = new ArrayBlockingQueue<>(100);
+          // Producer chậm lại an toàn hoặc từ chối có kiểm soát khi pipe đầy:
+          if (!pipe.offer(event, 10, TimeUnit.MILLISECONDS)) {
+              return HttpResponse.status(429).header("Retry-After", "2");
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy thường gặp:** Chỉ đặt `ArrayBlockingQueue` ở Pipe cuối mà quên các Pipe trước -> áp lực ngược phải lan truyền liên hoàn từ đích ngược về tới nguồn mới thực sự bảo vệ toàn hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn chặn nguồn, giới hạn hàng đợi hay loại bỏ dữ liệu khi pipeline bị quá tải dựa trên yêu cầu nghiệp vụ nào?"
+        knowledge: "Chiến lược xử lý quá tải (overload policy) theo tính chất nghiệp vụ: chặn nguồn (backpressure/throttling) khi dữ liệu không được phép mất và nguồn có thể đợi; giới hạn hàng đợi kết hợp từ chối sớm (reject/shed load) cho luồng tương tác nhạy độ trễ; loại bỏ có chọn lọc (drop oldest/newest hoặc lấy mẫu) cho dữ liệu đo lường chấp nhận suy giảm độ đầy đủ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Lựa chọn chiến lược quá tải phụ thuộc vào **mức độ chịu mất dữ liệu (loss tolerance)** và **khả năng chờ đợi của nguồn phát (latency/blocking tolerance)** theo yêu cầu nghiệp vụ.
+
+          ### 2. Bảng quyết định Overload Policy
+          | Chiến lược | Khi nào áp dụng | Ví dụ nghiệp vụ |
+          | :--- | :--- | :--- |
+          | **Chặn / Làm chậm nguồn (Block / Pause)** | Tuyệt đối không được mất dữ liệu, nguồn có thể tạm dừng (file, DB cursor, broker offset) | Nhập giao dịch kế toán từ tệp hoặc tiêu thụ Kafka |
+          | **Giới hạn hàng đợi + Từ chối sớm (Load Shedding / 429)** | Request tương tác online nhạy độ trễ, nguồn tự retry được sau | Cổng API nhận đơn hàng giờ flash-sale |
+          | **Loại bỏ có chọn lọc (Drop oldest/newest, Sampling)** | Dữ liệu tần suất cao chấp nhận mất mẫu cũ để giữ độ tươi mới của dữ liệu hiện tại | Telemetry cảm biến nhiệt độ, log debug, metrics thời gian thực |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Với **cảm biến IoT gửi 1.000 mẫu/giây**: khi quá tải nên dùng chiến lược `DROP_OLDEST` (giữ mẫu nhiệt độ mới nhất để cảnh báo tức thời thay vì cảnh báo dữ liệu cũ cách đây 5 phút).
+          - Với **giao dịch thanh toán**: không bao giờ được drop im lặng, phải chặn ở nguồn hoặc trả `429/503` cho client biết để thử lại.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Drop ngầm không cảnh báo":** Dù chọn chính sách drop hay reject, luôn phải phát **metric đếm số bản ghi bị từ chối/loại bỏ** để hệ thống giám sát kích hoạt cảnh báo và mở rộng tài nguyên.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định chính sách thứ tự xử lý khi một số filter có thể chạy song song nhưng kết quả cuối cần giữ đúng thứ tự như thế nào?"
+        knowledge: "Kỹ thuật khôi phục thứ tự sau xử lý song song: gắn số thứ tự (sequence number/offset) hoặc khóa phân mảnh (partition key) tại đầu vào, sử dụng bộ đệm sắp xếp lại (resequencing buffer) ở điểm gộp hoặc định tuyến cùng khóa vào một worker tuần tự, đồng thời cân nhắc chi phí bộ nhớ và độ trễ chờ bản ghi chậm nhất (head-of-line blocking)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để vừa chạy song song tăng thông lượng vừa giữ đúng thứ tự ở đầu ra, ta dùng một trong hai chiến lược: **Phân vùng theo khóa (Keyed Partitioning)** cho thứ tự cục bộ theo thực thể, hoặc **Gắn số thứ tự + Resequencing Buffer** cho thứ tự toàn cục.
+
+          ### 2. Bảng so sánh hai giải pháp giữ thứ tự
+          | Giải pháp | Cơ chế | Khi nào dùng | Trade-off |
+          | :--- | :--- | :--- | :--- |
+          | **Keyed Partitioning** (`hash(key) % N`) | Mọi sự kiện cùng khóa (ví dụ `accountId`) luôn vào cùng 1 worker tuần tự | Chỉ cần đúng thứ tự theo từng thực thể/phiên (`accountId`, `sessionId`) | Không cần resequencing buffer; có thể lệch tải nếu có "hot key" quá lớn |
+          | **Sequence ID + Resequencing Buffer** | Gắn `seq = 1, 2, 3...` ở nguồn; worker chạy tự do; điểm cuối xếp lại đúng thứ tự tăng dần | Cần bảo toàn thứ tự toàn cục của toàn luồng (như nén khung hình video/tệp) | Tốn RAM giữ các phần tử đến sớm và bị **head-of-line blocking** nếu 1 phần tử chậm |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Keyed Partitioning: đảm bảo mọi sự kiện của cùng accountId chạy tuần tự
+          int shard = Math.floorMod(event.accountId().hashCode(), workers.size());
+          workers.get(shard).submit(() -> processInOrder(event));
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Head-of-Line Blocking ở Resequencer:** Nếu phần tử `seq=5` bị lỗi hoặc rơi mất, Resequencing Buffer sẽ kẹt mãi không thể xuất `seq=6, 7, 8...` -> bắt buộc phải có **timeout + cơ chế bỏ qua/báo lỗi** cho phần tử khuyết.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân chia dữ liệu thành nhiều nhánh song song rồi gộp lại để vừa tăng thông lượng vừa tránh sai lệch kết quả ra sao?"
+        knowledge: "Mẫu fan-out và fan-in trong pipeline: phân tách luồng theo phân vùng độc lập (partitioning) hoặc sao chép nhánh xử lý song song các khía cạnh khác nhau, gắn định danh ghép nối (correlation/sequence ID) và thiết lập hàng rào đồng bộ (join/barrier) cùng quy tắc gộp xác định để tránh trộn chéo, thiếu mảnh hoặc trùng lặp kết quả."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi áp dụng **Fan-out / Fan-in (Scatter-Gather)**, ta phải gắn **`correlationId` bất biến** ở điểm tách nhánh, thực thi các nhánh song song trên dữ liệu bất biến, và đặt tại điểm gộp (**Aggregator/Join Barrier**) quy tắc rõ ràng về **timeout, điều kiện đủ nhánh và TTL dọn bộ nhớ**.
+
+          ### 2. Hai kiểu tách nhánh & Nguyên tắc gộp an toàn
+          - **Data Parallelism (Phân mảnh bản ghi):** Chia tập bản ghi cho `N` worker xử lý cùng một loại Filter (dùng `partitionKey` để không mất thứ tự) -> điểm Fan-in chỉ thu thập kết quả độc lập, không cần ghép cặp.
+          - **Task Parallelism / Scatter-Gather (Sao chép 1 bản ghi sang nhiều nhánh chuyên biệt):** Ví dụ 1 đơn hàng đi đồng thời qua `FraudCheckBranch` và `FeeCalcBranch` -> bắt buộc:
+            - Gắn `correlationId` để Aggregator ghép đúng mảnh của cùng 1 đơn hàng (tránh trộn chéo).
+            - Định rõ chính sách gộp: **All-required / Fail-closed** cho nhánh bắt buộc (gian lận) vs **Degraded Partial** cho nhánh phụ (gợi ý điểm thưởng).
+            - Có **TTL & giới hạn buffer** để dọn các cặp bị thiếu mảnh vĩnh viễn do nhánh gửi thất lạc.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Fork 2 nhánh với correlationId chung, Join với timeout chặt chẽ
+          CompletableFuture<Boolean> fraud = supplyAsync(() -> checkFraud(tx.corrId()));
+          CompletableFuture<Long> fee = supplyAsync(() -> calcFee(tx.corrId()));
+          boolean safe = fraud.get(50, TimeUnit.MILLISECONDS); // Timeout -> Fail-closed!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chia sẻ đối tượng khả biến qua Fan-out:** Nếu truyền cùng một tham chiếu đối tượng sửa được cho 2 nhánh song song, nhánh này sẽ làm hỏng dữ liệu nhánh kia -> luôn dùng dữ liệu **immutable** trước khi Fan-out.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xử lý lỗi, Timeout, Retry và Khôi phục với Checkpoint"
+    questions:
+      - index: 0
+        question: "Bạn phân tích tình huống dữ liệu được biến đổi qua nhiều filter nhưng một bước phía sau thất bại như thế nào?"
+        knowledge: "Hệ quả của lỗi ở hạ lưu (downstream failure): trạng thái biến đổi một phần trước khi lỗi, khả năng mất ngữ cảnh dữ liệu gốc nếu filter trước đã biến đổi phá hủy (destructive transformation), tác động đến tài nguyên và bản ghi đang nằm trên các pipe trung gian cùng nhu cầu truy vết nguồn gốc bản ghi gây lỗi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi một Filter hạ lưu thất bại sau khi dữ liệu đã đi qua nhiều Filter trước đó, rủi ro lớn nhất là **mất ngữ cảnh bản ghi gốc** (do biến đổi phá hủy hoặc ẩn danh hóa ở chặng trước), **tắc nghẽn/tồn đọng trên pipe trung gian** và **rò rỉ tác dụng phụ nửa vời** nếu chặng trước đã ghi ra ngoài.
+
+          ### 2. Bốn khía cạnh cần phân tích khi lỗi xảy ra ở hạ lưu
+          - **Bảo toàn dữ liệu gốc / Truy vết:** Nếu Filter 1 xóa trường hoặc che PII trước khi Filter 4 lỗi, đội vận hành không biết bản ghi gốc nào bị hỏng -> cần giữ `correlationId` (và tham chiếu tới bản gốc hoặc envelope) để replay/kiểm tra.
+          - **Tác dụng phụ đã lỡ phát:** Nếu Filter 2 đã trừ kho hoặc gửi email trước khi Filter 4 ghi DB lỗi -> phải dời tác dụng phụ về sau điểm commit hoặc chạy hành động bù trừ (Saga).
+          - **Số phận bản ghi đang bay trên Pipe (In-flight):** Với pipe bất đồng bộ, hàng đợi giữa Filter 1..3 đang chứa các bản ghi khác -> cần cơ chế drain hoặc ngắt có kiểm soát.
+          - **Phân loại lỗi:** Lỗi của riêng 1 bản ghi (đẩy sang Dead Letter Channel) vs lỗi hạ tầng toàn cục (dừng hoặc bật circuit breaker toàn tuyến).
+
+          ### 3. Ví dụ minh họa ngắn
+          - Pipeline: `Parse -> MaskPII -> Enrich -> PersistDB`. Nếu `PersistDB` lỗi vì khóa ngoại, `ErrorEnvelope` cần mang `correlationId` và `rawRecordPointer` để biết dòng CSV số mấy bị lỗi mà không lộ PII trong log.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nguyên tắc vàng:** Đừng thực hiện biến đổi làm mất khả năng khôi phục hoặc gửi thông báo không thể thu hồi ở các chặng đầu khi các bước xác thực/lưu trữ cốt lõi phía sau chưa hoàn tất.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế cơ chế dừng pipeline và giải phóng tài nguyên khi một filter ném ngoại lệ ra sao?"
+        knowledge: "Cơ chế lan truyền tín hiệu hủy (cancellation/shutdown propagation) xuyên các pipe khi xảy ra ngoại lệ không thể phục hồi: đóng kênh đầu vào, xả hoặc hủy phần tử đang chờ có kiểm soát (graceful vs immediate drain) và thu hồi tài nguyên (tệp, kết nối, thread pool) theo thứ tự hoặc khối quản lý vòng đời tập trung."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi một Filter gặp lỗi nghiêm trọng không thể phục hồi, ta phải kích hoạt **tín hiệu hủy lan truyền từ đầu đến cuối** (đóng nguồn phát, gửi *Poison Pill / Sentinel* hoặc `interrupt` qua các Pipe) và thu hồi tài nguyên (file handle, DB connection, thread pool) trong khối quản lý vòng đời tập trung.
+
+          ### 2. Quy trình dừng an toàn (Graceful vs Immediate Shutdown)
+          - **Bước 1 — Ngừng tiếp nhận mới:** Đóng/ngừng Data Source và hủy `CancellationToken` để thượng nguồn không bơm thêm dữ liệu vào Pipe.
+          - **Bước 2 — Lan truyền kết thúc qua Pipe:**
+            - *Immediate abort (fail-fast):* Xóa/bỏ phần tử đang chờ trong queue và ngắt ngay các worker.
+            - *Graceful drain:* Đẩy sentinel kết thúc (`END_OF_STREAM`) để các phần tử hợp lệ đang dở ở hạ lưu chạy nốt rồi đóng từng stage theo thứ tự thượng nguồn -> hạ nguồn.
+          - **Bước 3 — Giải phóng tài nguyên chắc chắn:** Đóng `Stream`/`Reader`, DB pool và gọi `executor.shutdown()` + `awaitTermination` trong khối `finally` / `AutoCloseable`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          try (var source = Files.lines(path); var pool = Executors.newFixedThreadPool(4)) {
+              runPipeline(source, pool, cancellationFlag);
+          } finally {
+              // AutoCloseable đảm bảo đóng file & shutdown thread pool ngay cả khi Filter ném ngoại lệ
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy rò rỉ luồng (Thread Leak) với BlockingQueue:** Nếu chỉ đóng consumer khi producer đang kẹt ở `pipe.put(item)` (do queue đầy), thread producer sẽ treo vĩnh viễn! Phải gọi `future.cancel(true)` / `interrupt()` hoặc `pipe.clear()` để giải phóng các thread đang bị block.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn fail-fast, bỏ qua bản ghi lỗi hoặc chuyển bản ghi sang nhánh xử lý lỗi theo tiêu chí nào?"
+        knowledge: "Tiêu chí chọn chiến lược phản ứng lỗi: dùng fail-fast khi sai lệch ở một bản ghi làm mất giá trị toàn lô hoặc vi phạm bất biến hệ thống; bỏ qua (drop) khi dữ liệu nhiễu thống kê không ảnh hưởng nghiệp vụ; định tuyến sang nhánh lỗi/Dead Letter Channel khi cần giữ thông lượng cho luồng chính mà vẫn bảo toàn dữ liệu hỏng để kiểm tra hoặc xử lý lại."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chọn chiến lược xử lý lỗi dựa trên **tác động nghiệp vụ của một bản ghi hỏng** và **yêu cầu duy trì thông lượng cho các bản ghi hợp lệ phía sau**.
+
+          ### 2. Bảng tiêu chí lựa chọn 3 chiến lược
+          | Chiến lược | Khi nào chọn | Rủi ro nếu chọn sai |
+          | :--- | :--- | :--- |
+          | **Fail-Fast (Dừng toàn bộ)** | Lỗi hạ tầng (mất DB/quyền ghi), hoặc lô tài chính/kế toán yêu cầu "tất cả đúng hoặc hủy cả lô" | Một bản ghi "poison pill" sai cú pháp làm tắc/sập cả triệu bản ghi hợp lệ |
+          | **Drop (Bỏ qua có đếm metric)** | Dữ liệu telemetry/clickstream có nhiễu chấp nhận thiếu hụt nhỏ | Không kiểm toán, không giải thích được cho vận hành hoặc mất dữ liệu quan trọng |
+          | **Dead Letter Channel (Nhánh lỗi riêng)** | Pipeline nhập đơn hàng/CSV cần luồng chính trôi chảy đồng thời lưu vết nguyên nhân để sửa và replay | Cần xây thêm hạ tầng lưu trữ DLQ và quy trình vận hành xử lý lại |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Nhập file `10.000` đơn hàng đối tác: dòng #52 sai định dạng ngày -> **chuyển dòng #52 sang Dead Letter Channel** kèm mã lỗi `INVALID_DATE` để 9.999 đơn còn lại vẫn được xử lý bình thường.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Retry vô hạn Poison Pill":** Phải tách **lỗi tạm thời** (mạng chập chờn -> retry có giới hạn) khỏi **lỗi dữ liệu vĩnh viễn** (sai format -> đẩy thẳng sang DLQ, tuyệt đối không retry).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế định dạng thông tin lỗi để xác định bản ghi, filter và nguyên nhân thất bại mà không lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cấu trúc bản ghi lỗi (error envelope): ghi nhận mã định danh bản ghi/correlation ID, tên và phiên bản filter phát sinh lỗi, giai đoạn/mã lỗi chuẩn hóa và thời điểm xảy ra, đồng thời che mờ hoặc băm trường nhạy cảm (PII/secret redaction) thay vì lưu nguyên payload thô vào log hay kênh lỗi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta đóng gói lỗi bằng một **Error Envelope chuẩn hóa** chứa đủ tọa độ kỹ thuật (`correlationId`, `recordId`, `filterName`, `filterVersion`, `errorCode`, `timestamp`) và áp dụng **che/băm trường nhạy cảm (PII Redaction)** trước khi ghi ra log hoặc Dead Letter Channel.
+
+          ### 2. Cấu trúc chuẩn của một Error Envelope an toàn
+          - **Định danh truy vết:** `correlationId` / `traceId` và khóa bản ghi (`recordId` hoặc số dòng nguồn `lineNumber`).
+          - **Tọa độ Filter:** `filterName`, `filterVersion`, `stageIndex` để biết chính xác bước nào từ chối.
+          - **Thông tin lỗi chuẩn hóa:** `errorCode` (machine-readable, ví dụ `ERR_INVALID_CURRENCY`) + `sanitizedMessage` (không nhúng số thẻ, CMND, mật khẩu vào thông báo lỗi).
+          - **Dữ liệu đã làm sạch (Redacted Payload):** Che một phần (`090****567`) hoặc băm một chiều có salt cho trường định danh, chỉ giữ nguyên trường không nhạy cảm phục vụ chẩn đoán.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          record ErrorEnvelope(
+              String correlationId, String filterName, String errorCode,
+              String sanitizedReason, Instant occurredAt
+          ) {}
+          // VD: ErrorEnvelope("CORR-901", "PhoneNormalizeFilter:v2", "INVALID_PHONE", "Length=5 outside [9..12]", now)
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy rò rỉ PII qua `exception.getMessage()`:** Nhiều thư viện parse tự động in nguyên chuỗi đầu vào chứa số thẻ/email vào message ngoại lệ -> luôn sanitize message trước khi đưa vào log/DLQ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một filter bị timeout, bạn xác định cơ chế hủy công việc và hậu quả đối với các phần tử đang chờ ra sao?"
+        knowledge: "Quản lý timeout trong filter bất đồng bộ/I/O: truyền tín hiệu hủy cộng tác (cancellation token/interrupt) vào tác vụ quá hạn, giải phóng slot xử lý để tránh rò rỉ luồng/kết nối, phân định số phận bản ghi bị timeout (chuyển lỗi hoặc retry) và xử lý tồn đọng/tránh kết quả muộn (zombie completion) ảnh hưởng đến các phần tử đang xếp hàng phía sau."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi một Filter hết hạn (timeout), ta phải **hủy tác vụ đang treo một cách cộng tác (`cancel(true)` / timeout trên socket/client)** để giải phóng luồng, **cô lập vùng I/O chậm bằng Bulkhead + Circuit Breaker** để không làm nghẽn các phần tử phía sau, và **bỏ qua kết quả trễ (zombie completion)** nếu bản ghi đó đã được chốt lỗi.
+
+          ### 2. Bốn bước xử lý Timeout đúng chuẩn
+          - **Hủy cộng tác & Timeout ở tầng giao thức:** Chỉ gọi `future.get(timeout)` là chưa đủ vì thread nền vẫn chạy ngầm -> phải truyền `timeout` xuống HTTP/DB client và gọi `future.cancel(true)` (hoặc `CancellationToken`) để ngắt socket/query đang kẹt.
+          - **Chống nghẽn đầu hàng (Head-of-Line Blocking):** Đặt bước gọi I/O vào thread pool riêng (**Bulkhead**) và mở **Circuit Breaker** khi lỗi/timeout liên tiếp vượt ngưỡng để các bản ghi phía sau fail-fast tức thì.
+          - **Định rõ số phận bản ghi timeout:** Chuyển sang nhánh retry có backoff (nếu idempotent) hoặc đẩy sang DLQ/trạng thái degraded.
+          - **Chặn Zombie Completion:** Nếu một tác vụ hết hạn trả kết quả trễ sau khi hệ thống đã chuyển bản ghi sang nhánh lỗi/retry, dùng `AtomicBoolean completed` hoặc kiểm tra trạng thái để vứt bỏ kết quả muộn đó.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          CompletableFuture<Result> f = CompletableFuture.supplyAsync(() -> callPartner(req), bulkheadPool);
+          try {
+              return f.get(50, TimeUnit.MILLISECONDS);
+          } catch (TimeoutException ex) {
+              f.cancel(true); // Giải phóng worker thread trong bulkheadPool
+              return Result.timedOutFallback(req.correlationId());
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Timeout giả":** Dùng `CompletableFuture.orTimeout()` nhưng không cấu hình read/connect timeout ở `HttpClient` bên dưới -> pool worker vẫn bị rò rỉ cạn kiệt dù luồng chính đã thoát ra ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng cơ chế retry ở filter có lỗi tạm thời nhưng tránh nhân đôi các tác dụng phụ như thế nào?"
+        knowledge: "Phân biệt lỗi tạm thời (transient error) với lỗi vĩnh viễn để áp dụng retry kèm backoff/jitter có giới hạn số lần, kết hợp khóa idempotency (idempotency key), kiểm tra trạng thái đã thực hiện hoặc tách bước ghi tác dụng phụ thành giao dịch an toàn khi thực thi lại để tránh lặp thao tác."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chỉ retry đối với **lỗi tạm thời** bằng **Exponential Backoff + Jitter có giới hạn số lần**, và bắt buộc gắn **`idempotencyKey` duy nhất** cho mọi thao tác có tác dụng phụ (hoặc tách tác dụng phụ sang **Transactional Outbox**) để lần chạy lại không nhân đôi kết quả.
+
+          ### 2. Kết hợp Retry an toàn với Idempotency
+          - **Phân loại lỗi trước khi retry:** Retry cho `SocketTimeoutException`, HTTP `503/429`; **không** retry cho `400 Bad Request` hay lỗi parse dữ liệu.
+          - **Exponential Backoff + Jitter + Max Retries:** Tăng dần thời gian chờ (`100ms -> 200ms -> 400ms + random jitter`) để tránh hiệu ứng "thundering herd" đánh sập dịch vụ đang hồi phục.
+          - **Gắn `idempotencyKey` (`recordId + stageName`):** Phía nhận (kho, thanh toán, DB) kiểm tra bảng/tập khóa đã xử lý hoặc dùng `INSERT ... ON CONFLICT DO NOTHING` / `UPSERT` để thực thi đúng 1 lần dù nhận nhiều lần.
+          - **Tách Pure Filter khỏi Side-Effect:** Chỉ retry đoạn gây tác dụng phụ với khóa idempotency, hoặc ghi ý định vào Outbox trong cùng giao dịch DB.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          String idemKey = order.id() + ":DEDUCT_INVENTORY";
+          // Phía kho kiểm tra atomic: if (!executedKeys.add(idemKey)) return ALREADY_APPLIED;
+          inventoryPort.deductIdempotent(idemKey, order.sku(), order.qty());
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Retry không có Jitter & Trần tối đa:** Hàng nghìn worker cùng retry đúng mốc `1s, 2s, 4s` đồng loạt sẽ tiếp tục DDoS chính DB/API vừa mới hồi phục.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế pipeline có thể tiếp tục từ checkpoint sau khi xử lý một tập dữ liệu lớn bị gián đoạn ra sao?"
+        knowledge: "Cơ chế lưu trạng thái tiến độ định kỳ (checkpointing) gồm vị trí/offset dữ liệu nguồn đã xử lý xong và snapshot trạng thái của các stateful filter nếu có; khi khởi động lại, pipeline nạp checkpoint gần nhất để đọc tiếp từ vị trí an toàn và tái thiết lập trạng thái nội bộ thay vì chạy lại từ đầu."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chia dữ liệu lớn thành các **chunk / micro-batch nhỏ**, lưu định kỳ **Checkpoint** (gồm vị trí đọc `offset` ở nguồn + bản chụp trạng thái của các Stateful Filter nếu có) sau mỗi chunk hoàn tất, và khi khởi động lại chỉ cần nạp Checkpoint gần nhất để chạy tiếp.
+
+          ### 2. Ba thành phần của Pipeline có khả năng Resume
+          - **Chia đơn vị công việc (Chunking):** Thay vì coi `1.000.000` bản ghi là một lô khổng lồ, chia thành từng chunk `500` hoặc `1.000` bản ghi để giới hạn phần công việc phải làm lại nếu mất điện.
+          - **Lưu tiến độ nguồn & trạng thái Filter:** Checkpoint ghi nhận `lastCommittedOffset` (ví dụ dòng thứ `45.000`) và snapshot bộ đếm/cửa sổ tích lũy của các Stateful Filter.
+          - **Cơ chế khôi phục khi khởi động (Bootstrap Rehydration):** Đọc checkpoint mới nhất -> seek nguồn tới `lastCommittedOffset + 1` -> nạp lại trạng thái cho từng Stateful Filter -> tiếp tục chạy.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          long startOffset = checkpointStore.loadLastCommittedOffset(jobId) + 1; // VD: 45_001
+          source.streamFrom(startOffset).chunked(500).forEach(chunk -> {
+              processAndUpsertChunk(chunk);
+              checkpointStore.saveOffset(jobId, chunk.lastOffset());
+          });
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ lưu offset mà quên lưu trạng thái tổng hợp:** Với Stateful Filter (như tính tổng doanh thu cả file), nếu chỉ resume từ dòng `45.001` mà biến `runningTotal` khởi tạo lại từ `0`, báo cáo cuối sẽ hụt mất `45.000` dòng đầu!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định vị trí ghi checkpoint để có thể khôi phục mà không bỏ sót hoặc xử lý trùng dữ liệu quan trọng như thế nào?"
+        knowledge: "Mối quan hệ giữa thời điểm ghi checkpoint và thời điểm xác nhận hoàn tất ở sink (commit order): ghi checkpoint trước khi xử lý xong dẫn đến nguy cơ mất dữ liệu (at-most-once), ghi sau khi sink xác nhận tạo ngữ nghĩa at-least-once cần khử trùng lặp, và ghép checkpoint với giao dịch đích hoặc lưu nguyên tử để tiệm cận exactly-once hiệu quả."
+        answer: |
+          ### 1. Trả lời trực diện
+          Vị trí ghi Checkpoint quyết định trực tiếp ngữ nghĩa giao hàng: **luôn ghi Checkpoint SAU khi Sink đã xác nhận lưu bền vững** (hoặc trong **cùng một giao dịch nguyên tử** với Sink) để tránh mất dữ liệu, kết hợp ghi đích lũy đẳng để tránh trùng lặp.
+
+          ### 2. Bảng so sánh 3 vị trí ghi Checkpoint
+          | Thời điểm ghi Checkpoint | Ngữ nghĩa | Hệ quả khi crash giữa chừng |
+          | :--- | :--- | :--- |
+          | **Trước khi xử lý / trước khi Sink ghi** | **At-most-once** | Nếu crash trước khi Sink ghi xong, lần sau đọc qua mốc mới -> **MẤT dữ liệu** |
+          | **Sau khi Sink ghi xong (tách rời)** | **At-least-once** | Nếu crash trước khi kịp lưu Checkpoint, lần sau chạy lại chunk cuối -> **Cần Sink idempotent/dedup** |
+          | **Cùng 1 Transaction nguyên tử với Sink** | **Effective Exactly-once** | Cả dữ liệu đích lẫn offset cùng commit hoặc cùng rollback -> không mất, không trùng |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```sql
+          BEGIN TRANSACTION;
+            INSERT INTO target_orders (...) ON CONFLICT (order_id) DO UPDATE ...;
+            UPDATE pipeline_checkpoints SET last_offset = 5000 WHERE job_id = 'daily-import';
+          COMMIT;
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy với Sink không hỗ trợ giao dịch (như ghi S3/HTTP):** Không thể gộp DB transaction với S3 -> chọn chiến lược **ghi Checkpoint sau khi Sink thành công (`at-least-once`)** + ghi đè theo khóa định danh tất định (`s3://bucket/chunk-4500-5000.parquet`) để đạt tính lũy đẳng.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sử dụng định danh bản ghi và tính idempotent để hỗ trợ replay một phần pipeline như thế nào?"
+        knowledge: "Thiết kế hỗ trợ replay cục bộ bằng cách gắn định danh ổn định, bất biến cho mỗi bản ghi và thiết kế các filter hoặc sink theo tính lũy đẳng (idempotent — upsert theo khóa, deduplication log hoặc ghi đè theo phiên bản) để chạy lại một đoạn dữ liệu từ nguồn hoặc vùng đệm trung gian mà không tạo sai lệch tích lũy."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để replay an toàn một đoạn dữ liệu (ví dụ chạy lại các bản ghi từ `10:00` đến `10:15` sau khi sửa bug ở Filter 3), mỗi bản ghi phải mang **định danh bất biến ổn định (`recordId` / `eventId`)**, toàn bộ Filter biến đổi phải thuần túy và Sink phải thực thi **lũy đẳng (upsert/dedup theo khóa)**.
+
+          ### 2. Ba điều kiện để hỗ trợ Partial Replay an toàn
+          - **Định danh bản ghi tất định (Deterministic ID):** Không tự sinh `UUID.randomUUID()` ngẫu nhiên ở giữa pipeline cho mỗi lần chạy; hãy giữ `sourceRecordId` (hoặc băm tất định từ khóa nghiệp vụ + offset nguồn) ngay từ Source.
+          - **Phiên bản hóa / Upsert ở Sink:** Thay `INSERT` mù quáng hoặc cộng dồn `balance += delta` bằng `UPSERT theo (recordId)` hoặc kiểm tra bảng `processed_records(record_id)` để khi replay sửa lỗi, bản ghi được cập nhật sạch sẽ chứ không nhân đôi.
+          - **Lưu trữ điểm trung gian (Intermediate Replayable Log/DLQ):** Nếu Source gốc đắt đỏ, có thể replay trực tiếp từ Dead Letter Channel hoặc topic trung gian trước Filter vừa sửa lỗi.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Replay chunk [1000..1500] sau khi sửa công thức thuế ở Filter 3:
+          // Mỗi bản ghi giữ nguyên orderId gốc -> Sink thực hiện upsert theo orderId
+          sink.upsertByOrderId(recalculatedOrder.orderId(), recalculatedOrder.taxAmount());
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Side-effect cộng dồn":** Nếu Sink dùng phép `UPDATE stats SET count = count + 1` mà không kiểm tra `recordId` đã từng được đếm chưa, mỗi lần replay sẽ cộng sai thêm 1 lần nữa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Điều phối Pipeline, Thứ tự Filter và Khả năng tái sử dụng"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt pipeline tuyến tính với pipeline có rẽ nhánh hoặc gộp nhánh về điều kiện hoàn tất và đồng bộ ra sao?"
+        knowledge: "Khác biệt về điều phối giữa pipeline tuyến tính (một luồng nối tiếp, hoàn tất khi phần tử cuối ra khỏi sink) và đồ thị có hướng không chu trình DAG (rẽ nhánh hoặc gộp nhánh đòi hỏi quy tắc phân phối bản sao hay định tuyến, cơ chế đồng bộ tại điểm hội tụ join/merge và xác định hoàn tất khi mọi nhánh đang hoạt động đều đã kết thúc/đóng luồng)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Pipeline tuyến tính** kết thúc đơn giản khi phần tử cuối cùng rời khỏi Sink, trong khi **Pipeline DAG có rẽ nhánh/gộp nhánh** đòi hỏi quy tắc phân phối (sao chép hay định tuyến), hàng rào đồng bộ (`join/barrier`) tại điểm hội tụ và chỉ hoàn tất khi **tất cả các nhánh đang hoạt động** đều đã đóng luồng.
+
+          ### 2. Bảng so sánh Pipeline tuyến tính vs DAG rẽ/gộp nhánh
+          | Khía cạnh | Pipeline tuyến tính | Pipeline DAG (Fan-out / Fan-in) |
+          | :--- | :--- | :--- |
+          | **Luồng dữ liệu** | Chuỗi `1 -> 1` nối tiếp | Chia nhánh (Broadcast / Content Router) và hội tụ (Aggregator / Merge) |
+          | **Đồng bộ hóa** | Không cần ghép cặp tại nút giao | Cần `correlationId`, timeout nhánh và barrier tại điểm Join |
+          | **Điều kiện hoàn tất** | Khi Source hết và Sink xử lý xong phần tử cuối | Khi toàn bộ nhánh đều nhận tín hiệu `EOF/Done` (tránh đóng Sink sớm khi nhánh chậm chưa xong) |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Với `CountDownLatch(activeBranchCount)` hoặc `CompletableFuture.allOf(branchA, branchB)`: Sink tổng hợp chỉ được đóng khi cả `branchA` lẫn `branchB` báo hoàn tất (hoặc hết TTL), không được đóng ngay khi `branchA` vừa chạy xong.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Deadlock trong DAG:** Tuyệt đối đảm bảo đồ thị là **DAG (không có chu trình)**; nếu tạo vòng lặp giữa Filter 3 quay lại Filter 1 qua bounded queue đầy, toàn bộ pipeline sẽ deadlock cứng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức việc lựa chọn thứ tự filter để tránh đưa một thao tác phụ thuộc vào dữ liệu chưa được chuẩn hóa lên trước như thế nào?"
+        knowledge: "Mô hình hóa quan hệ phụ thuộc dữ liệu giữa các filter (trường sản sinh và trường tiêu thụ / tiền điều kiện và hậu điều kiện) như một đồ thị phụ thuộc, sắp xếp tô-pô (topological order) và ưu tiên đặt chuẩn hóa/lọc sớm trước các bước tính toán tốn kém hoặc nhạy cảm định dạng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta mô hình hóa các Filter theo **đồ thị phụ thuộc dữ liệu** (mỗi Filter khai báo trường/trạng thái tiêu thụ và sản sinh), dùng **thứ tự tô-pô (topological sort)** để đặt bước chuẩn hóa/xác thực lên trước bước tính toán, và ép chặt bằng **kiểu dữ liệu đầu ra riêng cho từng pha**.
+
+          ### 2. Nguyên tắc sắp xếp thứ tự Filter tối ưu
+          - **Lọc & Xác thực sớm (Filter Early):** Đặt kiểm tra hợp lệ và loại dữ liệu rác ở đầu tuyến để giảm tải cho các bước sau.
+          - **Chuẩn hóa trước khi Tính toán/So khớp:** Ví dụ đổi UTF-8 NFC trước khi so tên, đổi độ F sang độ C trước khi kiểm tra ngưỡng, xác minh chữ ký số trước khi cắt tỉa trường.
+          - **Khóa thứ tự bằng Type System:** Dùng kiểu đầu ra khác nhau (`RawReading -> NormalizedCelsius -> AlertResult`) để trình biên dịch từ chối nếu ai đó ghép sai thứ tự.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Thứ tự đúng theo phụ thuộc: VerifySignature -> StripExtraFields -> NormalizeUnit -> CheckAlert
+          // Nếu đổi Strip lên trước VerifySignature hoặc CheckAlert lên trước NormalizeUnit -> sai nghiệp vụ!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không chỉ dựa vào comment tài liệu:** Tài liệu mô tả "nhớ đặt X trước Y" rất dễ bị bỏ qua khi bảo trì -> hãy kết hợp precondition check ở runtime hoặc strong typing ở compile-time + integration test toàn chuỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện phụ thuộc ngầm giữa hai filter khiến việc hoán đổi vị trí làm kết quả thay đổi ra sao?"
+        knowledge: "Phân tích tính giao hoán của hai filter qua dấu hiệu đột biến trạng thái dùng chung, biến đổi ghi đè cùng một trường (read/write conflict), tác dụng phụ phụ thuộc thứ tự và lọc loại bỏ phần tử ảnh hưởng tới phép tổng hợp phía sau; dùng kiểm tra hợp đồng hoặc thử nghiệm hoán đổi thứ tự để bộc lộ phụ thuộc ẩn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Hai Filter có phụ thuộc ngầm (không giao hoán — *non-commutative*) khi chúng **cùng đọc/ghi một trường hoặc trạng thái dùng chung**, **chứa phép tính có làm tròn/thay đổi tập phần tử**, hoặc **làm mất thông tin mà bước kia cần**.
+
+          ### 2. Bốn dấu hiệu phát hiện phụ thuộc ngầm (Read/Write Conflicts)
+          - **Cùng ghi/đọc một thuộc tính:** Filter A làm tròn giá trị `amount`, Filter B nhân tỷ giá/phí -> đảo thứ tự làm sai số làm tròn.
+          - **Biến đổi phá hủy (Lossy Transform):** Filter A cắt bỏ trường `note`, Filter B kiểm tra chữ ký trên toàn bộ payload gốc -> đảo thứ tự làm gãy xác thực.
+          - **Thay đổi tập mẫu trước bước tổng hợp:** Đặt `FilterOutSmallOrders` trước hay sau `Top10PercentileFilter` sẽ cho ra phân vị hoàn toàn khác nhau.
+          - **Phụ thuộc trạng thái dùng chung/bên ngoài:** Filter A ghi vào bảng cache/DB mà Filter B lại đọc từ bảng đó.
+
+          ### 3. Ví dụ minh họa ngắn
+          - `ApplyPercentDiscount(10%)` và `SubtractFlatCoupon(50.000đ)`:
+            - Input `1.000.000đ`: Giảm 10% trước rồi trừ 50k -> `850.000đ`.
+            - Trừ 50k trước rồi giảm 10% -> `855.000đ` (lệch `5.000đ`!).
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cách kiểm chứng nhanh:** Viết **Property-based / Integration Test** cố định thứ tự ghép nối bằng **Golden Dataset** (bộ input -> output chuẩn) để phát hiện ngay nếu cấu hình pipeline bị đảo vị trí.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quyết định filter nào có thể tái sử dụng trong nhiều pipeline mà không làm lẫn quy tắc nghiệp vụ như thế nào?"
+        knowledge: "Tách bạch filter hạ tầng/kỹ thuật tổng quát (lọc, ánh xạ, chuẩn hóa định dạng, phân trang) khỏi filter chứa quy tắc nghiệp vụ đặc thù; giữ filter tái sử dụng không phụ thuộc vào ngữ cảnh nghiệp vụ cụ thể bằng cách truyền biểu thức, vị từ (predicate) hoặc cấu hình từ bên ngoài."
+        answer: |
+          ### 1. Trả lời trực diện
+          Chỉ các Filter xử lý **kỹ thuật tổng quát hoặc chuẩn hóa chuẩn ngành** (CSV parser, UTF-8 NFC normalizer, Deduplication, Rate-limiter, PII masker) mới nên tái sử dụng chung; còn quy tắc nghiệp vụ đặc thù phải giữ ở Filter miền riêng hoặc truyền vào dưới dạng **Predicate / Strategy từ bên ngoài**.
+
+          ### 2. Nguyên tắc giữ Filter tái sử dụng luôn "sạch"
+          - **Không hardcode tên miền nghiệp vụ:** Ví dụ viết `ThresholdFilter<T>(Function<T, BigDecimal> extractor, BigDecimal min)` thay vì viết cứng `if (order.isVip()) ...` vào bên trong Filter dùng chung.
+          - **Dùng Generics hoặc Envelope:** Filter hạ tầng (như Retry, Metrics, DeadLetterRouter) chỉ thao tác trên `PipelineEnvelope<T>`, không đọc sâu cấu trúc payload nghiệp vụ.
+          - **Tách riêng thư viện Filter dùng chung với Module nghiệp vụ:** Tránh tình trạng sửa luật khuyến mãi của nhóm Bán hàng làm hỏng pipeline của nhóm Kho vì dùng chung Filter bị trộn logic.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Tái sử dụng thuần kỹ thuật qua Predicate tham số hóa:
+          class PredicateFilter<T> {
+              private final Predicate<T> rule;
+              PredicateFilter(Predicate<T> rule) { this.rule = rule; }
+              Optional<T> apply(T item) { return rule.test(item) ? Optional.of(item) : Optional.empty(); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Tái sử dụng ép buộc (Wrong Abstraction)":** Nếu một Filter dùng chung bắt đầu phải thêm nhiều cờ `if (pipelineType == A) ... else if (pipelineType == B)` bên trong, hãy tách nó thành hai Filter riêng biệt ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế giao diện cấu hình một filter để có thể thay ngưỡng lọc mà không sửa mã của các bước khác ra sao?"
+        knowledge: "Tham số hóa hành vi filter qua đối tượng cấu hình bất biến, dependency injection hoặc chiến lược (Strategy/Predicate) nạp lúc lắp ghép pipeline, giúp thay đổi ngưỡng, luật lọc hay tham số chạy mà giữ nguyên hợp đồng vào/ra và mã nguồn các filter lân cận."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta tách toàn bộ ngưỡng và luật lọc thành **đối tượng cấu hình bất biến (`FilterConfig`) hoặc Strategy/Predicate** truyền vào Filter qua constructor lúc lắp ráp Pipeline, giữ nguyên hoàn toàn chữ ký hợp đồng vào/ra để không ảnh hưởng các Filter khác.
+
+          ### 2. Thiết kế Filter cấu hình linh hoạt
+          - **Immutable Config Object:** Chứa các tham số (`maxAmount`, `timeoutMs`, `allowedCurrencies`) được validate ngay lúc khởi tạo (fail-fast khi config sai).
+          - **Strategy / Policy Injection:** Khi quy tắc phức tạp hơn một con số (ví dụ công thức tính phí thay đổi theo mùa), tiêm interface `FeePolicy` vào Filter thay vì sửa code Filter.
+          - **Versioned Configuration Pinning cho lô dài:** Khi chạy một lô lớn, ghim bản chụp `RuleSnapshot(version)` vào ngữ cảnh cả lô để tránh hot-reload giữa chừng làm nửa đầu dùng ngưỡng cũ, nửa sau dùng ngưỡng mới.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          public record AmountLimitConfig(long minVnd, long maxVnd) {
+              public AmountLimitConfig { if (minVnd > maxVnd) throw new IllegalArgumentException(); }
+          }
+          // Thay ngưỡng chỉ cần đổi Config khi lắp ghép Pipeline, các Filter lân cận giữ nguyên 100%
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy cấu hình ẩn trong biến tĩnh toàn cục (`static global config`):** Đọc biến toàn cục trực tiếp khiến unit test khó chạy song song và dễ gây lỗi nhất quán khi đổi cấu hình nóng giữa một batch.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn ngăn một filter tự ý gọi trực tiếp filter kế tiếp khiến sơ đồ pipeline trở nên khó thay đổi như thế nào?"
+        knowledge: "Nguyên lý đảo ngược điều khiển (Inversion of Control) trong Pipes and Filters: filter chỉ nhận dữ liệu qua giao diện đầu vào và trả hoặc đẩy kết quả ra giao diện đầu ra hay pipe trừu tượng, tuyệt đối không tham chiếu cứng tới lớp filter tiếp theo để việc lắp ghép và tái cấu trúc hoàn toàn nằm ở tầng pipeline."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng **Đảo ngược điều khiển (Inversion of Control - IoC)**: một Filter chỉ được phép **trả về giá trị đầu ra** hoặc **đẩy vào một Pipe trừu tượng (`OutputPort` / `Consumer`)** được tiêm từ bên ngoài, tuyệt đối không được biết hay gọi trực tiếp lớp Filter kế tiếp.
+
+          ### 2. Cách cưỡng chế nguyên lý IoC trong mã nguồn
+          - **Mô hình hàm thuần (`Function<I, O>` / `Optional<O>`):** Filter chỉ `return result;`; tầng Pipeline Orchestrator nhận kết quả đó và chuyển tiếp cho Filter sau.
+          - **Mô hình Push trừu tượng (`PipeWriter<O>`):** Nếu một Filter có thể phát `0..N` phần tử (như tách dòng CSV), nó gọi `outputPipe.emit(row)` qua một interface trừu tượng thay vì `nextFilter.process(row)`.
+          - **Kiểm tra ranh giới gói/module:** Không cho các gói Filter cụ thể import lẫn nhau; chỉ tầng Assembler/Orchestrator mới được import tất cả các Filter để nối dây.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // SAI: Filter A tự gọi cứng Filter B -> không thể chèn Filter C vào giữa!
+          // void process(Data d) { nextFilterB.process(transform(d)); }
+
+          // ĐÚNG: Filter A chỉ trả kết quả (hoặc ghi vào Consumer<O> trừu tượng)
+          OutputData process(InputData d) { return transform(d); }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lợi ích kiểm thử trực tiếp:** Khi áp dụng IoC, bạn có thể unit test `FilterA` chỉ bằng `assertEquals(expected, filterA.process(input))` mà không phải tạo mock cho `FilterB`, `FilterC`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đặt trách nhiệm ghép nối, khởi tạo và kết thúc pipeline ở đâu để filter không phải biết cấu trúc toàn bộ hệ thống?"
+        knowledge: "Tập trung trách nhiệm lắp ghép (wiring), khởi tạo tài nguyên, điều phối luồng chạy và thu dọn vòng đời vào thành phần Pipeline Orchestrator hoặc Builder riêng biệt, đảm bảo mỗi filter chỉ biết hợp đồng cục bộ của chính nó và dễ thay thế độc lập."
+        answer: |
+          ### 1. Trả lời trực diện
+          Toàn bộ trách nhiệm **lắp ghép sơ đồ kết nối (wiring), cấp phát Pipe/Thread pool, điều phối chạy và thu dọn vòng đời (graceful shutdown)** phải được gom tập trung vào một thành phần **Pipeline Orchestrator / Builder** tách biệt hoàn toàn khỏi các Filter.
+
+          ### 2. Bốn nhiệm vụ thuộc độc quyền của Pipeline Orchestrator
+          - **Lắp ghép cấu trúc (Wiring):** Đọc cấu hình hoặc danh sách Filter, kết nối các `Pipe` (bounded queue / stream) và đặt các `ErrorChannel` / `DeadLetterSink`.
+          - **Quản lý vòng đời (Lifecycle):** Khởi động `Source` & các worker pool theo thứ tự, giữ `CancellationToken` chung để ngắt khi có lỗi nghiêm trọng.
+          - **Bọc công cụ quan sát & kiểm tra hợp đồng:** Gắn Decorator đo latency, đếm throughput, gắn `correlationId` tại từng ranh giới Filter mà lõi Filter không cần biết.
+          - **Dọn dẹp tài nguyên (Teardown):** Chờ drain có thời hạn và đóng file/socket/executor khi hoàn tất hoặc thất bại.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          var pipeline = PipelineBuilder.from(csvSource)
+              .addStage("normalize", normalizeFilter, pipeCapacity(128))
+              .addStage("enrich", enrichFilter, workers(4))
+              .onError(deadLetterSink)
+              .toSink(dbSink);
+          pipeline.runAndCloseCleanly();
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tách cấu hình khỏi thực thi:** Filter không nên giữ `ExecutorService` riêng tự tạo không ai quản lý — hãy để Orchestrator cấp phát và đóng tập trung để tránh rò rỉ thread khi pipeline tắt.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn xử lý push hay pull để điều khiển dòng dữ liệu theo khả năng tiêu thụ của thành phần cuối ra sao?"
+        knowledge: "So sánh mô hình Push (nguồn/filter trước chủ động đẩy dữ liệu xuống, dễ gây dồn ứ nếu thiếu cơ chế báo nghẽn) và Pull (đích/filter sau chủ động yêu cầu dữ liệu theo năng lực xử lý, tự nhiên hỗ trợ backpressure nhưng có thể tăng độ trễ vòng kéo hoặc khó phân phối nhiều nhánh), cùng mô hình lai push có tín hiệu điều tiết nhu cầu."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chọn **Pull** (hoặc **Push có tín hiệu Backpressure / Demand-driven**) khi nút đích chậm và cần tự điều tiết theo năng lực tiêu thụ thực tế; chọn **Push** thuần túy khi nguồn phát là sự kiện thời gian thực (HTTP/IoT) và áp dụng **Bounded Queue + Load Shedding** để bảo vệ bộ nhớ.
+
+          ### 2. Bảng so sánh Push vs Pull vs Hybrid
+          | Mô hình | Cách dòng chảy hoạt động | Ưu điểm | Nhược điểm |
+          | :--- | :--- | :--- | :--- |
+          | **Push thuần túy** | Nguồn chủ động đẩy ngay khi có dữ liệu | Độ trễ phản hồi tức thì cho sự kiện đến lẻ tẻ | Nút sau chậm sẽ gây tràn buffer nếu thiếu cơ chế báo nghẽn |
+          | **Pull (Kéo)** | Đích/Filter sau chủ động gọi `next()` khi rảnh | **Backpressure tự nhiên 100%**, RAM cực thấp | Khó dùng khi một nguồn phải chia sẻ cho nhiều nhánh tiêu thụ khác tốc độ |
+          | **Hybrid (Push + `request(n)`)** | Nguồn đẩy bất đồng bộ nhưng chỉ phát tối đa `n` phần tử mà đích đã yêu cầu | Kết hợp tốc độ của Push/Async và an toàn bộ nhớ của Pull | Triển khai phức tạp hơn (Reactive Streams / Akka Streams) |
+
+          ### 3. Ví dụ minh họa ngắn
+          - **Pull (Java `Stream` / `Iterator`):** `dbSink` lấy từng lô 100 dòng từ `csvReader` — đọc tới đâu xử lý tới đó, không bao giờ tràn RAM.
+          - **Hybrid (`Flow.Subscriber.request(n)`):** WebSocket/Kafka consumer chỉ xin tiếp `32` thông điệp sau khi đã ghi xong lô `32` thông điệp trước đó.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy với Push từ bên ngoài:** Bạn không thể ép người dùng HTTP hoặc cảm biến ngừng bấm gửi bằng Pull được -> ở ranh giới ngoài cùng vẫn là Push, nên phải đặt **Bounded Buffer + HTTP 429 / Drop policy** ngay tại cửa ngõ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Độ hạt Filter, Phân tán và Quan sát Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn giải thích khi nào việc tách filter quá nhỏ gây tăng chi phí giao tiếp và làm code khó hiểu như thế nào?"
+        knowledge: "Đánh đổi độ hạt (granularity) của filter: tách quá vụn (over-fragmentation) làm tăng chi phí gọi hàm hoặc hàng đợi trung gian, cấp phát đối tượng chuyển tiếp, phân mảnh logic liên quan chặt chẽ khiến khó theo dõi luồng nghiệp vụ tổng thể và tăng gánh nặng bảo trì hợp đồng giữa các bước."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tách Filter quá nhỏ (*over-fragmentation* / nano-filters) gây hại khi **chi phí truyền qua Pipe** (cấp phát đối tượng trung gian, tuần tự hóa, chuyển ngữ cảnh thread, hop mạng) và **chi phí bảo trì hợp đồng** vượt xa lợi ích tái sử dụng hoặc co giãn của bước đó.
+
+          ### 2. Bốn dấu hiệu cho thấy Filter đang bị tách quá vụn
+          - **Tỷ lệ Overhead > Logic:** Mỗi Filter chỉ làm 1–2 dòng kiểm tra chuỗi đơn giản nhưng lại phải đi qua hàng đợi/JSON parse/serialize riêng.
+          - **Phân mảnh ngữ cảnh nghiệp vụ:** Một quy tắc gắn kết bị xé thành 5 Filter khiến người đọc phải nhảy qua 5 file mới hiểu nổi một phép tính thuế.
+          - **Bùng nổ hợp đồng trung gian:** Phát sinh hàng loạt DTO/Schema gần như giống hệt nhau chỉ khác thêm 1 trường cờ.
+          - **Thay đổi đồng thời (Shotgun Surgery):** Mỗi lần sửa một yêu cầu nghiệp vụ phải sửa đồng loạt 4–5 Filter nối đuôi nhau.
+
+          ### 3. Ví dụ minh họa ngắn
+          - Tách `TrimNameFilter -> LowercaseEmailFilter -> ValidateAtSignFilter -> NormalizePhoneFilter` thành 4 dịch vụ chạy qua message broker cho 1 form nhỏ -> làm latency tăng từ `< 1ms` lên hàng chục `ms` một cách vô ích.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Quy tắc thực dụng:** Chỉ tách thành Filter riêng khi bước đó có **khả năng tái sử dụng độc lập**, **nhịp thay đổi riêng** hoặc **tính chất tải khác biệt** (CPU vs I/O) cần mở rộng riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cân nhắc gộp hai filter liền kề khi chi phí tuần tự hóa hoặc copy dữ liệu vượt lợi ích tái sử dụng ra sao?"
+        knowledge: "Nguyên tắc cân đối chi phí-lợi ích khi gộp (filter fusion/coarsening): đo lường tỷ lệ chi phí serialize/deserialize, sao chép bộ nhớ hoặc chuyển ngữ cảnh qua ranh giới pipe so với chi phí xử lý thực chất; chỉ gộp khi hai bước luôn đi cùng nhau, ít tái sử dụng riêng lẻ và việc gộp giữ nguyên rõ ràng hợp đồng biên ngoài."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta thực hiện **gộp Filter (Filter Fusion / Coarsening)** khi profiling cho thấy chi phí truyền qua Pipe (serialize JSON, copy bộ nhớ, chờ queue) chiếm tỷ trọng áp đảo so với logic tính toán, và hai Filter đó **luôn đi cặp với nhau** trong thực tế.
+
+          ### 2. Bốn tiêu chí quyết định Gộp (Fusion) hay Giữ Tách
+          - **Đo lường bằng Profiler trước:** Nếu parse/serialize JSON giữa Filter A và B tốn `70%` CPU mà logic chỉ tốn `5%`, đó là ứng viên số 1 để gộp (hoặc bỏ serialize trung gian bằng truyền đối tượng trong bộ nhớ).
+          - **Tần suất dùng chung:** Nếu Filter A và B luôn xuất hiện cùng nhau trong mọi pipeline và chưa từng được tái sử dụng riêng lẻ -> gộp lại giúp đơn giản hóa triển khai.
+          - **Hồ sơ tài nguyên tương đồng:** Cả hai đều là xử lý CPU nhẹ -> gộp chung hợp lý; ngược lại, 1 bước là CPU nhanh còn 1 bước là gọi HTTP chậm -> **không nên gộp** vì sẽ làm mất khả năng cô lập/bulkhead.
+          - **Giữ sạch bên trong bằng hàm thuần:** Dù gộp 2 Filter thành 1 đơn vị triển khai trên Pipe, bên trong vẫn tách thành 2 hàm nhỏ `stepA().andThen(stepB())` để giữ code sạch và dễ test.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Gộp 2 bước nhẹ cùng tiến trình, giữ logic tách hàm bên trong:
+          CleanPacket processInMemory(RawJson raw) {
+              return tag(scale(validate(decodeOnce(raw)))); // Chỉ decode JSON 1 lần ở biên!
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Phân biệt "Tách hàm trong code" với "Tách tiến trình/hàng đợi":** Gộp biên triển khai (deployment/pipe fusion) không có nghĩa là trộn hết code thành một hàm khổng lồ rối rắm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích liệu một pipeline có thể chạy trên nhiều tiến trình hoặc máy chủ và những ràng buộc mới phát sinh như thế nào?"
+        knowledge: "Những ràng buộc khi chuyển từ pipeline trong bộ nhớ sang phân tán: pipe trở thành mạng hoặc message broker làm tăng độ trễ và đòi hỏi tuần tự hóa dữ liệu, xuất hiện lỗi mạng/mất gói/trùng lặp, mất tính nguyên tử giao dịch toàn tuyến, khó đồng bộ trạng thái và cần quản lý triển khai/phiên bản độc lập giữa các nút."
+        answer: |
+          ### 1. Trả lời trực diện
+          Một pipeline hoàn toàn có thể chạy phân tán trên nhiều tiến trình hoặc máy chủ (mỗi Filter là một worker/service nối qua Message Broker như Kafka/RabbitMQ), nhưng ngay lập tức xuất hiện các ràng buộc của hệ phân tán: **tuần tự hóa mạng, lỗi giao nhận trùng/mất gói, mất giao dịch ACID toàn tuyến và quản trị phiên bản schema**.
+
+          ### 2. Bảng so sánh Pipeline Trong Bộ Nhớ vs Pipeline Phân Tán
+          | Khía cạnh | Trong bộ nhớ (In-Process) | Phân tán (Multi-Process / Broker) |
+          | :--- | :--- | :--- |
+          | **Pipe thực thi** | Tham chiếu đối tượng / `BlockingQueue` | Mạng TCP / HTTP / Kafka / RabbitMQ |
+          | **Tuần tự hóa** | Không cần (truyền object trực tiếp) | Bắt buộc (JSON / Protobuf / Avro) + quản lý schema evolution |
+          | **Giao nhận & Lỗi** | Lỗi trong JVM, không mất gói qua mạng | Rớt mạng, duplicate (**at-least-once**), cần **idempotency** & DLQ |
+          | **Nhất quán & Thứ tự** | Dễ dùng transaction cục bộ hoặc khóa RAM | Mất ACID toàn tuyến (dùng Saga/Outbox), phải phân mảnh theo key để giữ thứ tự |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Chuyển bước `VideoTranscodeFilter` (nặng GPU) và `ThumbnailFilter` sang các container riêng nối qua Kafka giúp co giãn độc lập số lượng GPU worker, nhưng buộc phải gắn `jobId` idempotency, schema `v1/v2` và truy vết bằng `traceId` phân tán.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng phân tán hóa sớm (Premature Distribution):** Chỉ tách Filter ra tiến trình/máy chủ riêng khi thực sự cần co giãn phần cứng khác biệt (GPU/CPU/I/O) hoặc cô lập lỗi nặng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn theo dõi thời gian xử lý, số bản ghi và lỗi tại từng filter để tìm nút thắt hiệu năng như thế nào?"
+        knowledge: "Gắn đo lường (observability metrics) chuẩn hóa ở cấp từng filter hoặc bộ bọc (decorator) của pipe: thu thập thông lượng vào/ra (records/s), phân vị độ trễ xử lý (p50/p95/p99), độ sâu hàng đợi trước filter và tỷ lệ lỗi để nhận diện chính xác điểm nghẽn (bottleneck) thay vì chỉ đo tổng thời gian pipeline."
+        answer: |
+          ### 1. Trả lời trực diện
+          Thay vì chỉ đo tổng thời gian toàn pipeline, ta bọc từng Filter/Pipe bằng **Instrumentation Decorator** để thu thập 4 bộ chỉ số cho mỗi chặng: **tốc độ vào/ra, độ trễ theo phân vị (`p50/p95/p99`), độ sâu hàng đợi đầu vào và tỷ lệ lỗi/bị loại**.
+
+          ### 2. Cách đọc chỉ số để định vị đúng nút thắt cổ chai (Bottleneck)
+          - **Queue Depth trước Filter X tăng cao + Throughput đầu ra của X thấp:** Chính Filter X đang là điểm nghẽn (Theory of Constraints) làm nghẽn toàn chuỗi.
+          - **Latency `p99` của Filter Y vọt cao dù `p50` thấp:** Dấu hiệu gọi I/O ngoài chập chờn hoặc GC pause ở bước Y -> cần Timeout + Bulkhead.
+          - **Tỷ lệ `inCount` vs `passedCount` tụt mạnh ở Filter Z:** Cho biết chính xác bao nhiêu phần trăm dữ liệu bị lọc bỏ hoặc đẩy sang DLQ tại Z.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Decorator đo đạc dùng chung cho mọi Filter mà không làm bẩn logic nghiệp vụ
+          long start = System.nanoTime();
+          Optional<O> out = innerFilter.apply(in);
+          metrics.recordLatency(stageName, System.nanoTime() - start);
+          metrics.increment(stageName, out.isPresent() ? "passed" : "dropped");
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng giá trị trung bình (`avg`):** Một Filter có `avg = 10ms` nhưng `p99 = 3.000ms` vẫn sẽ làm tắc hàng đợi và gây timeout dây chuyền -> luôn theo dõi `p95/p99` và `queueDepth`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn truyền correlation ID qua pipeline để truy vết một bản ghi đi qua các bước mà không buộc filter hiểu phần log toàn cục ra sao?"
+        knowledge: "Mẫu ngữ cảnh truyền tải (Envelope / Metadata Context Propagation): đính kèm correlationId vào phần siêu dữ liệu của bản ghi hoặc ngữ cảnh thực thi được pipe/middleware tự động đọc ghi vào log có cấu trúc, giúp liên kết nhật ký xuyên chặng mà lõi biến đổi của filter không phụ thuộc vào hệ thống logging toàn cục."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta dùng mẫu **Envelope / Context Propagation**: gắn `correlationId` (hoặc `traceparent`) vào phần **siêu dữ liệu (metadata header)** bao quanh payload, để tầng Middleware/Decorator của Pipe tự động trích xuất đưa vào log có cấu trúc (hoặc MDC) mà lõi Filter thuần túy không phải biết gì về hệ thống logging.
+
+          ### 2. Hai cơ chế truyền Correlation ID sạch sẽ
+          - **Message Envelope (`Envelope<T>(Metadata meta, T payload)`):**
+            - Hoạt động tin cậy ngay cả khi dữ liệu đi qua `BlockingQueue`, thread pool bất đồng bộ hoặc Message Broker phân tán (nơi `ThreadLocal` bị mất khi đổi thread!).
+            - Ngay cả khi `PiiRedactionFilter` xóa sạch `customerId` trong `payload`, `meta.correlationId()` vẫn còn nguyên vẹn xuyên suốt tới cuối tuyến.
+          - **Logging Middleware tại ranh giới Pipe:** Bộ bọc của Pipeline đọc `envelope.meta().correlationId()`, đặt vào `MDC` (hoặc truyền vào structured logger) trước khi gọi Filter và dọn sạch sau khi Filter xong.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          record TraceMeta(String correlationId, Instant ingestedAt) {}
+          record Envelope<T>(TraceMeta meta, T payload) {}
+          // Middleware ở ranh giới Pipe log tự động: [corrId=REQ-901] stage=FraudCheck status=PASSED
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phụ thuộc `ThreadLocal / MDC` thuần túy:** Trong pipeline bất đồng bộ hoặc chạy qua hàng đợi đa luồng, `ThreadLocal` không tự truyền sang thread khác -> phải mang `correlationId` trong chính `Envelope` của thông điệp!
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử Filter, Contract, Integration và Backpressure"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng unit test cho một filter bằng dữ liệu đầu vào và đầu ra mong đợi mà không chạy toàn bộ pipeline như thế nào?"
+        knowledge: "Lợi thế kiểm thử đơn vị độc lập của Pipes and Filters: khởi tạo riêng filter với cấu hình và mock cho các phụ thuộc ngoài (nếu có), truyền trực tiếp dữ liệu đầu vào biên, hợp lệ hoặc không hợp lệ qua giao diện hợp đồng và xác nhận đầu ra hoặc ngoại lệ mong đợi mà không cần dựng pipe hay các filter khác."
+        answer: |
+          ### 1. Trả lời trực diện
+          Vì mỗi Filter chỉ phụ thuộc vào **hợp đồng đầu vào/đầu ra và cấu hình riêng của chính nó**, ta kiểm thử đơn vị hoàn toàn độc lập bằng cách khởi tạo trực tiếp Filter, truyền vào các mẫu dữ liệu hợp lệ/biên/lỗi và khẳng định giá trị trả về mà không cần dựng bất kỳ Pipe hay Filter lân cận nào.
+
+          ### 2. Bốn nhóm ca kiểm thử đơn vị bắt buộc cho một Filter
+          - **Happy Path:** Đầu vào chuẩn -> đầu ra biến đổi đúng quy tắc nghiệp vụ.
+          - **Boundary & Unicode / Precision Cases:** Chuỗi rỗng, tiếng Việt có dấu UTF-8/NFC, giá trị `0`, số tiền làm tròn nửa xu.
+          - **Invalid Input / Precondition:** Dữ liệu thiếu trường bắt buộc hoặc sai đơn vị -> trả `Rejected` hoặc ném ngoại lệ mong đợi.
+          - **Fake Port nếu có I/O:** Nếu Filter gọi cổng ngoài (ví dụ API tỷ giá), tiêm stub/fake in-memory qua interface Port thay vì dựng server thật.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          @Test
+          void currencyFilterShouldRejectNegativeAmount() {
+              var filter = new CurrencyNormalizeFilter(Currency.getInstance("VND"));
+              var badInput = new ParsedPrice("SKU-1", new BigDecimal("-10"), "USD");
+              assertThrows(IllegalArgumentException.class, () -> filter.apply(badInput));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Test Drift":** Unit test dùng đối tượng input tự bịa rất dễ bị lệch khỏi đầu ra thật của Filter đứng trước -> cần kết hợp thêm **Contract Test** và **Pipeline Integration Test**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm thử một filter có trạng thái với nhiều chuỗi đầu vào để phát hiện lỗi phụ thuộc vào thứ tự như thế nào?"
+        knowledge: "Chiến lược kiểm thử stateful filter: thiết kế tập ca kiểm thử theo chuỗi (sequence-based tests) với các hoán vị thứ tự bản ghi, dữ liệu đến muộn hoặc trùng khóa, ranh giới đóng mở cửa sổ và kiểm tra trạng thái sau mỗi bước hoặc sau khi reset để phát hiện rò rỉ hoặc sai lệch tích lũy phụ thuộc thứ tự."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khác với Stateless Filter chỉ test 1 đầu vào đơn lẻ, **Stateful Filter** phải được kiểm thử bằng **chuỗi sự kiện có thứ tự (sequence-based tests)** bao gồm các hoán vị đến trước/sau, dữ liệu trùng lặp, dữ liệu đến muộn và trạng thái sau khi đóng cửa sổ hoặc reset.
+
+          ### 2. Bốn kịch bản kiểm thử bắt buộc cho Stateful Filter
+          - **Hoán vị thứ tự (Permutation Tests):** Đẩy cặp `[A, B]` và `[B, A]` (như mảnh ảnh FRONT/TOP, hoặc sự kiện cập nhật trước/sau) để xác nhận quy tắc ghép nối hoặc kiểm tra `sequenceNumber` hoạt động đúng.
+          - **Trùng lặp & Đến muộn (Duplicates & Late Arrivals):** Gửi lặp `EV-100` nhiều lần qua `DeduplicationFilter`, hoặc gửi bản ghi trễ sau khi cửa sổ TTL đã đóng để kiểm tra không gây rò rỉ RAM hay đếm lại.
+          - **Chuyển pha & Xả cửa sổ (Window Flush / Reset):** Kiểm tra dữ liệu tích lũy được xả sạch ở ranh giới cửa sổ và không tràn sang cửa sổ kế tiếp.
+          - **Chạy đa luồng lặp lại (Concurrency Stress):** Cho nhiều luồng đẩy các `tenantId` khác nhau đồng thời để phát hiện rò rỉ trạng thái chéo.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Test hoán vị thứ tự cho Stateful Pair Aggregator + TTL
+          aggregator.accept(frontPart("SCAN-1"), t0);
+          aggregator.evictExpired(t0.plusSeconds(40)); // Quá TTL 30s
+          assertEquals(0, aggregator.pendingCount());  // Không rò rỉ cặp khuyết!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng `Instant.now()` thật trong Stateful Filter:** Làm test cửa sổ thời gian bị chập chờn (flaky) -> luôn tiêm `Clock` cố định (`Clock.fixed(...)`) khi test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng contract test để chứng minh output của filter A luôn phù hợp với input của filter B trong phạm vi đã cam kết như thế nào?"
+        knowledge: "Nguyên lý Consumer-Driven và Producer-Consumer Contract Testing: dùng tập ví dụ hoặc schema đặc tả chung làm nguồn chân lý, kiểm chứng đầu ra của filter A thỏa mãn hậu điều kiện và kiểm chứng filter B xử lý đúng mọi biến thể hợp đồng mà A có thể phát ra, ngăn gãy ghép nối khi hai filter phát triển độc lập."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Contract Testing** dùng một bộ hợp đồng chung (schema + các mẫu dữ liệu biên thực tế) làm nguồn chân lý: một test xác minh **Filter A thực sự sinh ra đầu ra đúng hợp đồng**, và một test khác xác minh **Filter B tiêu thụ trơn tru mọi biến thể đầu ra của hợp đồng đó**.
+
+          ### 2. Cách triển khai Producer–Consumer Contract Test
+          - **Bước 1 — Chốt Contract Artifact:** Định nghĩa kiểu mạnh / JSON Schema kèm danh sách mẫu hợp lệ (bao gồm trường tùy chọn vắng mặt, Unicode, giá trị biên 0, `V1`/`V2`).
+          - **Bước 2 — Producer Test (Filter A):** Chạy Filter A với dữ liệu đầu vào thật và khẳng định đầu ra thỏa mãn toàn bộ schema và postconditions (ví dụ tọa độ luôn nằm trong `[0..1]` theo quy ước `TOP_LEFT`).
+          - **Bước 3 — Consumer Test (Filter B):** Lấy chính tập mẫu hợp đồng đó làm đầu vào cho Filter B và khẳng định Filter B không ném lỗi hay hiểu sai ngữ nghĩa.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Producer Contract: đầu ra OCR Adapter phải có normalizedTopY trong [0.0, 1.0]
+          List<CanonicalToken> produced = ocrAdapter.adapt(sampleBottomLeftBoxes, 1000.0);
+          assertTrue(produced.stream().allMatch(t -> t.topY() >= 0.0 && t.topY() <= 1.0));
+          // Consumer Contract: Extractor chạy thành công trên chính `produced` mẫu đó
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tại sao Unit Test riêng lẻ không thay thế được Contract Test?** Vì khi team A đổi định dạng `"100"` thành `"100 kg"`, unit test của team B vẫn dùng dữ liệu tự dựng `"100"` nên cả hai bộ test đều xanh cho tới khi chạy chung trên production!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế integration test cho toàn tuyến để kiểm tra kết quả và các trường hợp lỗi được lan truyền đúng ra sao?"
+        knowledge: "Kiểm thử tích hợp đầu cuối (end-to-end pipeline test): lắp ghép chuỗi filter thật với nguồn/đích giả lập nhẹ, kiểm tra tính đúng đắn dữ liệu đầu ra qua nhiều chặng đồng thời tiêm lỗi có chủ đích (fault injection) ở từng filter để xác minh cơ chế dừng, giải phóng tài nguyên, định tuyến nhánh lỗi và mã lỗi trả về."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Integration Test toàn tuyến** lắp ghép chuỗi Filter thật cùng Pipe thật (chỉ thay Source/Sink ngoài bằng stub nhẹ hoặc Testcontainers) để kiểm chứng **đầu ra cuối cùng trên chuỗi đa bước** và **tiêm lỗi (fault injection)** ở giữa tuyến nhằm xác nhận lỗi được định tuyến, rollback hoặc dọn tài nguyên đúng.
+
+          ### 2. Hai trục kiểm thử bắt buộc trong E2E Pipeline Test
+          - **Trục 1 — Thành công & Thứ tự ghép nối (Golden Path):**
+            - Đẩy tập dữ liệu đầu vào hỗn hợp (hợp lệ, biên, nhiều phiên bản) qua toàn bộ chuỗi và so sánh kết quả ở Sink với bộ **Golden Output** (phát hiện ngay lỗi đảo thứ tự Filter hay mất trường giữa chặng).
+          - **Trục 2 — Tiêm lỗi có chủ đích (Fault Injection):**
+            - Cho 1 bản ghi **Poison Pill** xen giữa các bản ghi hợp lệ -> kiểm chứng nó vào **DLQ** còn các bản ghi sau vẫn tới được Sink.
+            - Giả lập **Sink DB lỗi ở bước cuối** -> kiểm chứng không có thông báo thành công giả được phát ra trước commit, và file/thread pool đều được đóng sạch.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Fault Injection: dòng 2 sai format, dòng 3 gặp lỗi mạng tạm thời 1 lần -> kết quả 2 dòng hợp lệ + 1 DLQ
+          PipelineReport report = pipeline.run(List.of("SKU-1,100", "SKU-2,BAD", "SKU-3,300"));
+          assertEquals(2, report.persistedCount());
+          assertEquals(1, report.dlqCount());
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Giữ phạm vi Integration Test gọn:** Không cần lặp lại hàng trăm ca biên chi tiết trong E2E (việc đó thuộc Unit Test); E2E tập trung kiểm tra **sự ghép nối giữa các chặng** và **hành vi lan truyền lỗi/dọn tài nguyên**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm thử backpressure bằng cách làm chậm filter cuối và quan sát bộ nhớ hoặc số phần tử chờ như thế nào?"
+        knowledge: "Thiết kế bài test kiểm chứng backpressure: gắn filter đích mô phỏng độ trễ cao (artificial slow consumer), bơm dữ liệu với tốc độ vượt ngưỡng từ nguồn, rồi đo kích thước hàng đợi trung gian, số phần tử đang chờ (in-flight count), mức dùng bộ nhớ và tốc độ giảm phát của nguồn để chứng minh hệ thống không tràn bộ nhớ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để kiểm chứng Backpressure thực sự hoạt động, ta tạo một bài test gắn **Slow Sink giả lập** (cố tình `sleep` hoặc nghẽn tốc độ tiêu thụ), bơm dữ liệu dồn dập từ Source rồi đo trực tiếp **độ sâu hàng đợi đỉnh (`maxQueueDepth`)**, **số bản ghi in-flight** và **tín hiệu kìm hãm/từ chối ở đầu vào**.
+
+          ### 2. Quy trình 4 bước thiết kế bài test Backpressure
+          - **Bước 1 — Tạo độ lệch tốc độ có kiểm soát:** Cấu hình Bounded Pipe có `capacity = N` (ví dụ `10`); cho Producer bắn `1.000` phần tử không nghỉ, còn Sink mất `20ms` mỗi phần tử.
+          - **Bước 2 — Đo đạc chỉ số trong lúc chạy:** Ghi lại `maxObservedQueueSize` tại mọi thời điểm và tổng số phần tử đang xử lý (`inFlight`).
+          - **Bước 3 — Khẳng định bất biến an toàn:**
+            - `maxObservedQueueSize <= N` (chứng minh bộ nhớ không phình vô hạn).
+            - Nếu dùng Blocking Backpressure: tổng thời gian chạy của Producer tăng tương ứng theo nhịp Sink.
+            - Nếu dùng Load Shedding: các yêu cầu vượt trần nhận về HTTP `429` / từ chối có kiểm soát và `0` ngoại lệ `OutOfMemoryError`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          int maxDepth = 0;
+          // Trong bài test chạy 2 luồng với BoundedQueue(capacity = 5) và slowConsumer(20ms):
+          assertTrue(maxDepth <= 5, "Queue depth vượt trần bounded capacity!");
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy test thiếu độ trễ thật ở Sink:** Nếu chạy test mà Sink quá nhanh, hàng đợi không bao giờ đầy nên bài test không hề kích hoạt nhánh backpressure -> luôn phải mô phỏng slow consumer rõ rệt.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xây dựng phép kiểm chứng thứ tự và tính toàn vẹn bản ghi sau khi bật xử lý song song như thế nào?"
+        knowledge: "Phương pháp đối chiếu tính toàn vẹn sau song song hóa: dùng tập dữ liệu có khóa định danh duy nhất và số thứ tự gốc, so sánh tập kết quả giữa chế độ tuần tự và chế độ song song để phát hiện mất bản ghi, nhân đôi, trộn trạng thái (cross-contamination) hoặc vi phạm chính sách thứ tự cam kết."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta dùng phương pháp **Differential / Oracle Testing**: chạy cùng một tập dữ liệu có gắn `recordId`, `entityKey` và `originalSeq` qua cả **pipeline tuần tự chuẩn (reference oracle)** lẫn **pipeline song song đa luồng**, rồi đối chiếu không mất phần tử, không trùng lặp, không rò rỉ chéo và đúng thứ tự theo khóa.
+
+          ### 2. Bốn phép kiểm chứng bắt buộc khi bật Parallel Pipeline
+          - **Tính toàn vẹn tập hợp (Completeness & No Duplicates):** Tổng số bản ghi đầu ra (đã lưu + DLQ) bằng đúng tổng đầu vào; tập `recordId` khớp 1–1 không thiếu, không nhân đôi.
+          - **Đúng giá trị & Không rò rỉ chéo (No Cross-Contamination):** Dữ liệu đầu ra của từng `recordId` ở chế độ song song giống hệt kết quả ở chế độ tuần tự 1 luồng.
+          - **Thứ tự theo khóa (Per-Key Ordering):** Nhóm đầu ra theo `partitionKey` (như `accountId` hoặc `sessionId`) và kiểm tra `seq` luôn tăng nghiêm ngặt.
+          - **Lặp lại dưới áp lực (Stress Repeatability):** Dùng `CountDownLatch` thả nhiều luồng đồng thời và chạy lặp lại nhiều vòng để bộc lộ race condition hiếm gặp.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Khẳng định mọi sự kiện của cùng accountId giữ đúng thứ tự sau khi chạy qua 8 worker
+          for (String accId : accountIds) {
+              assertEquals(sequentialEventsByAcc.get(accId), parallelEventsByAcc.get(accId));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ so `output.size() == input.size()`:** Đủ số lượng nhưng mất A và nhân đôi B vẫn cho ra cùng `size()`! Luôn phải đối chiếu theo **tập khóa định danh và nội dung từng bản ghi**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Đánh giá hiệu năng, Bảo mật và Tiến hóa Pipeline"
+    questions:
+      - index: 0
+        question: "Bạn đo sự khác nhau về throughput và latency khi thay pipeline dạng batch bằng streaming như thế nào?"
+        knowledge: "Phương pháp benchmark so sánh batch và streaming trên cùng tập tải công việc: phân tách chỉ số thông lượng tổng (records/giây) với độ trễ đầu-cuối từng phần tử (p50/p95/p99 latency và thời gian nhận kết quả đầu tiên), đồng thời kiểm soát mức sử dụng CPU/RAM đỉnh và kích thước chunk/buffer để đánh giá công bằng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để so sánh công bằng **Batch vs Streaming**, ta chạy cả hai chế độ trên **cùng một tập dữ liệu, cùng phần cứng và warm-up JVM**, sau đó tách bạch 3 nhóm chỉ số: **Throughput tổng (records/s)**, **Latency từng phần tử (`TTFB`, `p50/p95/p99`)** và **Peak Heap RAM / GC pause**.
+
+          ### 2. Bảng chỉ số Benchmark cần đo & so sánh
+          | Chỉ số đo | Ý nghĩa | Kỳ vọng thường thấy |
+          | :--- | :--- | :--- |
+          | **Throughput (`records/s`)** | Tổng số bản ghi xử lý xong chia tổng thời gian chạy | Batch lớn thường cao hơn nhẹ nhờ giảm chi phí đồng bộ/I/O per-item |
+          | **Time To First Byte (`TTFB`)** | Thời điểm phần tử đầu tiên ra khỏi Sink | Streaming/Micro-batch thấp hơn gấp nhiều lần vì không chờ cả lô |
+          | **End-to-End Latency (`p95/p99`)** | Thời gian một bản ghi đi từ Source tới Sink | Streaming ổn định và thấp; Batch bị dồn trễ bằng toàn bộ chu kỳ gom lô |
+          | **Peak RAM & GC Overhead** | Bộ nhớ Heap cao nhất khi chạy | Streaming giữ `O(1)` hoặc `O(buffer)`; Batch tăng `O(batchSize)` |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Khi benchmark xuất `10.000` trang tài liệu: thử nghiệm lần lượt `batchSize = 1` (pure streaming), `batchSize = 10` (micro-batch), và `batchSize = 10.000` (full batch) để tìm điểm cân bằng tối ưu giữa `TTFB` và chi phí nén/I/O.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Coordinated Omission":** Khi đo latency trong lúc gửi tải theo nhịp cố định, phải tính cả thời gian phần tử nằm chờ ở hàng đợi trước Source chứ không chỉ đo từ lúc Filter 1 bắt đầu xử lý.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định tác động của từng filter đến tính bảo mật khi dữ liệu nhạy cảm đi qua nhiều bước xử lý ra sao?"
+        knowledge: "Phân tích bề mặt tấn công và luồng dữ liệu nhạy cảm xuyên pipeline (data lineage & least privilege): xác định filter nào thực sự cần trường nhạy cảm, áp dụng che giấu hoặc mã hóa sớm (early masking/tokenization), ngăn filter ghi log hoặc giữ bản sao dữ liệu nhạy cảm trong buffer và nhánh lỗi ngoài phạm vi cho phép."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng **Nguyên tắc Đặc quyền Tối thiểu (Least Privilege) & Data Lineage** xuyên suốt pipeline: lập bản đồ xem Filter nào thực sự cần trường nhạy cảm, **che giấu hoặc mã hóa sớm (Early Masking / Tokenization)** ngay sau bước cần dùng, và cấm tuyệt đối ghi PII thô vào buffer trung gian, log hoặc DLQ.
+
+          ### 2. Bốn biện pháp bảo vệ dữ liệu nhạy cảm xuyên Pipeline
+          - **Phân tích dòng chảy dữ liệu (Data Lineage Audit):** Nếu có 7 Filter mà chỉ Filter 2 (xác thực thẻ) cần số thẻ đầy đủ (PAN), các Filter 3..7 tuyệt đối không được nhận trường PAN thô.
+          - **Early Masking / Tokenization:** Ngay sau Filter 2, thay số thẻ/CMND bằng **token ẩn danh** hoặc giá trị đã che (`****-1234`), giữ `correlationId` để truy vết kỹ thuật.
+          - **Bảo vệ các kênh phụ (Logs, Metrics, DLQ, Temp Files):** Tự động redact trường nhạy cảm trong `ErrorEnvelope` và xóa an toàn tệp tạm trên đĩa (như trong external merge sort).
+          - **Kiểm soát quyền truy cập ở tầng Pipe:** Với pipeline phân tán qua broker, mã hóa thông điệp nhạy cảm và phân quyền topic theo từng Filter.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Filter 1 (Tokenize) -> đổi SSN/CardNo thành token trước khi đẩy qua Pipe cho các Filter phân tích sau
+          TokenizedOrder step2 = tokenizeFilter.maskSensitiveFields(rawOrder);
+          // Filter 3..N chỉ thấy token + correlationId, giảm tối đa bề mặt lộ lọt PII!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lộ PII qua Debug Log & Exception:** Chỉ cần một Filter phía sau gọi `logger.debug("Processing {}", record)` hoặc in payload vào exception message thì toàn bộ nỗ lực bảo mật ở các bước khác đều đổ sông đổ bể.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế việc thay thế hoặc thêm filter trong hệ thống đang chạy mà không làm mất tương thích với các bước còn lại như thế nào?"
+        knowledge: "Chiến lược tiến hóa pipeline an toàn (zero-downtime và backward-compatible evolution): duy trì hợp đồng tương thích phiên bản, triển khai song song/canary hoặc định tuyến theo cờ tính năng (feature flag/shadow pipeline), rút dần dữ liệu cũ đang chạy dở (graceful drain) trước khi ngắt phiên bản filter cũ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để thêm hoặc thay thế Filter trên hệ thống đang chạy mà không downtime hay hỏng dữ liệu đang dở, ta kết hợp **hợp đồng tương thích phiên bản**, **triển khai song song (Canary / Shadow / Feature Flag)** và **rút cạn dữ liệu cũ có kiểm soát (Graceful Drain)** trước khi tắt phiên bản cũ.
+
+          ### 2. Quy trình 4 bước tiến hóa Pipeline không gián đoạn
+          - **Bước 1 — Giữ tương thích hợp đồng (Expand–Contract):** Filter mới hoặc thay thế phải đọc được dữ liệu phiên bản hiện tại (hoặc đi kèm Translator) và xuất đầu ra tương thích với Filter hạ nguồn.
+          - **Bước 2 — Chạy thử song song (Shadow / Canary Routing):** Nhân bản một phần nhỏ lưu lượng (hoặc chạy song song không ghi Sink thật — *Shadow Mode*) qua Filter mới để đối chiếu kết quả với Filter cũ.
+          - **Bước 3 — Chuyển lưu lượng & Ghim cấu hình theo đơn vị công việc:** Luồng mới (hoặc lô mới) đi qua Filter mới; các bản ghi cũ đang chạy dở trên tuyến cũ tiếp tục hoàn tất với phiên bản nhất quán.
+          - **Bước 4 — Graceful Drain & Decommission:** Ngừng cấp đầu vào mới cho Filter cũ, chờ hàng đợi trung gian của nó cạn về `0` rồi mới gỡ bỏ.
+
+          ### 3. Ví dụ minh họa ngắn
+          - Nâng cấp `FraudCheckFilter v1 -> v2`: bật **Shadow Pipe** chạy song song `v1` (quyết định chính) và `v2` (chỉ ghi log so sánh kết quả). Sau 24h khớp 100%, chuyển dần 10% -> 100% qua Feature Flag, rồi drain hết queue cũ trước khi tắt `v1`.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Hot-Swap giữa chừng 1 Batch":** Không thay thế quy tắc hay Filter ngay giữa một lô báo cáo đang chạy dở — hãy ghim phiên bản theo lô và chỉ áp dụng Filter mới từ lô tiếp theo.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá mẫu Pipes and Filters còn phù hợp hay đã gây phức tạp không cần thiết bằng những chỉ báo về kiểm thử, độ trễ và khả năng thay đổi nào?"
+        knowledge: "Chỉ báo đánh giá độ phù hợp kiến trúc: mẫu mất lợi thế khi tỷ lệ mã boilerplate/chuyển đổi dữ liệu lấn át logic chính, độ trễ tích lũy qua các pipe và chi phí tuần tự hóa phá vỡ SLA, các filter bị ghép cặp chặt khiến không thể test hay thay thế riêng lẻ, hoặc luồng xử lý đòi hỏi tương tác hai chiều/quay lui phức tạp thay vì dòng chảy một chiều."
+        answer: |
+          ### 1. Trả lời trực diện
+          Pipes and Filters bắt đầu phản tác dụng (gây over-engineering) khi **chi phí truyền tải/boilerplate vượt logic nghiệp vụ**, **độ trễ tích lũy phá vỡ SLA**, **các Filter không thể test hoặc thay thế độc lập**, hoặc **luồng xử lý cần giao tiếp hai chiều / quay lui liên tục**.
+
+          ### 2. Bốn chỉ báo cảnh báo cần xem xét lại kiến trúc
+          | Chỉ báo | Biểu hiện cụ thể | Hướng xử lý |
+          | :--- | :--- | :--- |
+          | **Kiểm thử trở nên nặng nề** | Muốn test 1 Filter phải dựng cả chuỗi 4 Filter kia hoặc mock 5 DTO trung gian vì chúng ghép chặt nhau | Gộp các bước gắn kết chặt vào 1 module/service hoặc làm sạch lại hợp đồng |
+          | **Độ trễ & Boilerplate áp đảo** | Tốn 80% thời gian vào serialize JSON, đẩy queue/broker cho vài dòng logic nhỏ | Gộp thành hàm đồng bộ in-process (Filter Fusion) |
+          | **Shotgun Surgery khi thay đổi** | Thêm 1 trường nhỏ phải sửa đồng loạt cả 8 Filter và 8 schema dọc tuyến | Dùng Envelope mở rộng hoặc đơn giản hóa kiến trúc |
+          | **Luồng điều khiển không một chiều** | Bước sau liên tục phải quay lui sửa dữ liệu bước trước hoặc cần request–response tương tác chặt | Chuyển sang mô hình Workflow/Orchestrator hoặc State Machine thay vì Pipes & Filters |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Một API kiểm tra 3 trường biểu mẫu đơn giản lại đi qua `6` consumer Kafka rời rạc: latency nhảy lên `20ms+`, khó debug stack trace, tốn `6` pipeline triển khai -> gom lại thành một module xử lý đồng bộ trong 1 tiến trình giúp code gọn đi 10 lần.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Câu chốt ghi điểm khi phỏng vấn:** *"Kiến trúc tốt không phải là dùng nhiều mẫu thiết kế nhất, mà là độ phức tạp của kiến trúc tương xứng với quy mô dữ liệu, yêu cầu co giãn và nhịp thay đổi của hệ thống."*
+        readmeRelated:
+          anchorList: []

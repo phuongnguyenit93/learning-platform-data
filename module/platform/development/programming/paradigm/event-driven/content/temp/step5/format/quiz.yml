@@ -1,0 +1,901 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc sự kiện và hợp đồng dữ liệu"
+    questions:
+      - index: 0
+        question: "Trong hệ thống hướng sự kiện, thành phần nào thông báo sự việc đã xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dispatcher tự tạo sự việc thay cho các nguồn phát."
+            explanation: "Sai vì dispatcher chỉ nhận sự kiện đã được tạo và định tuyến tới các handler đăng ký, không tự sinh sự kiện nghiệp vụ thay nguồn phát."
+          - id: "B"
+            answer: "Handler luôn thay đổi trạng thái của nguồn phát."
+            explanation: "Sai vì handler là bên tiêu thụ và phản ứng trước sự kiện, không phải thành phần phát thông báo sự việc đã xảy ra."
+          - id: "C"
+            answer: "Event loop tự lưu các giao dịch vào cơ sở dữ liệu."
+            explanation: "Sai vì event loop chỉ điều phối hàng đợi sự kiện và callback phi chặn, không tự động lưu giao dịch vào cơ sở dữ liệu."
+          - id: "D"
+            answer: "Nguồn phát công bố event thông báo một sự việc đã xảy ra."
+            explanation: "Đúng vì trong kiến trúc hướng sự kiện, nguồn phát (producer/publisher) là thành phần phát hành event để thông báo một thay đổi trạng thái đã xảy ra."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Dispatcher có nhiều handler được đăng ký; trách nhiệm chính của nó là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi bền vững mọi sự kiện trước khi gọi handler."
+            explanation: "Sai vì lưu trữ bền vững là vai trò của event log hoặc broker, không phải trách nhiệm mặc định của mọi dispatcher trong bộ nhớ."
+          - id: "B"
+            answer: "Chuyển tất cả event thành truy vấn tới cơ sở dữ liệu."
+            explanation: "Sai vì dispatcher làm nhiệm vụ điều phối thông điệp trong luồng sự kiện chứ không biến đổi event thành câu lệnh SQL."
+          - id: "C"
+            answer: "Định tuyến event tới các handler đã đăng ký phù hợp."
+            explanation: "Đúng vì dispatcher đối chiếu loại sự kiện hoặc chủ đề (topic/subscription) để chuyển giao event tới đúng các handler đã đăng ký."
+          - id: "D"
+            answer: "Tự thực hiện toàn bộ nghiệp vụ của mọi handler."
+            explanation: "Sai vì logic nghiệp vụ thuộc về từng handler riêng lẻ; dispatcher chỉ giữ vai trò trung gian phân phối."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong event-driven design, event khác command như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event buộc có một đích; command buộc có nhiều đích."
+            explanation: "Sai vì ngược lại, command thường nhắm tới một bên xử lý cụ thể, còn event có thể được phát cho không hoặc nhiều subscriber quan tâm."
+          - id: "B"
+            answer: "Event yêu cầu thực hiện; command báo việc đã xảy ra."
+            explanation: "Sai vì mô tả này đảo ngược hoàn toàn ngữ nghĩa giữa event (quá khứ) và command (mệnh lệnh)."
+          - id: "C"
+            answer: "Event báo việc đã xảy ra, command yêu cầu hành động."
+            explanation: "Đúng vì event là sự thật đã diễn ra trong quá khứ (ví dụ OrderCreated), còn command là yêu cầu thực thi một hành động có thể bị từ chối."
+          - id: "D"
+            answer: "Event cần phản hồi; command buộc phát tới mọi subscriber."
+            explanation: "Sai vì event thường mang tính phát tán một chiều không chờ phản hồi trực tiếp, còn command nhắm đích xác nhận thực thi."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Publisher không cần biết những subscriber nào đang nhận sự kiện; điều này giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi subscriber chạy trên cùng một thread điều phối."
+            explanation: "Sai vì tách rời publisher và subscriber không bắt buộc mọi subscriber phải thực thi trên cùng một luồng."
+          - id: "B"
+            answer: "Giảm phụ thuộc trực tiếp giữa publisher và subscriber."
+            explanation: "Đúng vì publisher chỉ cần biết hợp đồng sự kiện và kênh phát, giúp thêm bớt subscriber mới mà không sửa mã nguồn của publisher (loose coupling)."
+          - id: "C"
+            answer: "Loại bỏ nhu cầu quản lý hợp đồng dữ liệu giữa các bên."
+            explanation: "Sai vì dù tách rời về kết nối, publisher và subscriber vẫn phải tuân thủ chặt chẽ schema và ngữ nghĩa của event."
+          - id: "D"
+            answer: "Bảo đảm mọi handler hoàn tất đồng thời với publisher."
+            explanation: "Sai vì trong mô hình hướng sự kiện bất đồng bộ, publisher thường không chờ các handler chạy xong mới tiếp tục."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao payload sự kiện thường được giữ bất biến sau khi phát đi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tránh các handler sửa chung dữ liệu trong lúc xử lý."
+            explanation: "Đúng vì một event có thể được giao cho nhiều handler chạy song song; payload bất biến ngăn ngừa race condition và sai lệch dữ liệu giữa các handler."
+          - id: "B"
+            answer: "Cho phép handler sửa payload trên mọi consumer tiếp theo."
+            explanation: "Sai vì một handler tự ý sửa payload sẽ làm biến dạng sự thật đã xảy ra và gây hiệu ứng phụ khó lường cho consumer khác."
+          - id: "C"
+            answer: "Loại bỏ yêu cầu quản lý phiên bản khi đổi schema."
+            explanation: "Sai vì tính bất biến của một bản thể hiện dữ liệu khi truyền không thay thế cho việc quản lý tương thích khi cấu trúc schema tiến hóa."
+          - id: "D"
+            answer: "Bảo đảm event chỉ tồn tại trong một instance ứng dụng."
+            explanation: "Sai vì dữ liệu bất biến giúp chia sẻ an toàn cả trong tiến trình lẫn khi tuần tự hóa qua mạng tới nhiều instance khác nhau."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi thêm trường tùy chọn vào event schema, điều kiện nào giúp tương thích ngược?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Publisher đổi nghĩa trường cũ nhưng vẫn giữ tên trường."
+            explanation: "Sai vì giữ nguyên tên nhưng thay đổi ngữ nghĩa trường cũ sẽ phá vỡ logic nghiệp vụ của các consumer đang đọc trường đó."
+          - id: "B"
+            answer: "Consumer cũ bỏ qua trường mới và giữ hành vi hợp lệ."
+            explanation: "Đúng vì khả năng tương thích ngược (và forward-tolerant reader) yêu cầu consumer phiên bản cũ bỏ qua trường mở rộng chưa biết mà vẫn xử lý đúng các trường cũ."
+          - id: "C"
+            answer: "Consumer cũ phải hiểu trường mới trước khi nhận event."
+            explanation: "Sai vì nếu buộc consumer cũ phải hiểu trường mới thì mọi consumer phải nâng cấp đồng thời, mất khả năng triển khai độc lập."
+          - id: "D"
+            answer: "Consumer cũ từ chối mọi payload có thêm thuộc tính."
+            explanation: "Sai vì từ chối trường lạ (strict deserialization) sẽ làm consumer cũ lỗi ngay khi publisher thêm trường tùy chọn mới."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong publish-subscribe có hai subscription độc lập cùng khớp event, điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dispatcher gộp mọi handler vào một transaction chung."
+            explanation: "Sai vì các subscription độc lập thường xử lý tách biệt và không chia sẻ một transaction phân tán chung do dispatcher gộp."
+          - id: "B"
+            answer: "Chỉ subscription đăng ký trước nhận, bên sau phải chờ."
+            explanation: "Sai vì trong pub/sub, mỗi subscription đại diện cho một nhóm quan tâm độc lập đều được nhận bản sao sự kiện."
+          - id: "C"
+            answer: "Hai subscription luôn cạnh tranh xử lý một bản duy nhất."
+            explanation: "Sai vì cạnh tranh xử lý một bản ghi (competing consumers) xảy ra giữa các consumer trong cùng một consumer group/queue, không phải giữa hai subscription độc lập."
+          - id: "D"
+            answer: "Mỗi subscription đều nhận event theo hợp đồng pub/sub."
+            explanation: "Đúng vì cơ chế fan-out của mô hình pub/sub phát sự kiện tới từng subscription độc lập khớp bộ lọc."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Trong event envelope, tổ hợp thông tin nào giúp nhận diện và truy vết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên thread, stack depth, source file và line number."
+            explanation: "Sai vì đó là thông tin cục bộ của ngăn xếp lời gọi tại một tiến trình, không dùng làm metadata hợp đồng liên dịch vụ trong envelope."
+          - id: "B"
+            answer: "Tên hàm, module classpath, worker pool và địa chỉ file."
+            explanation: "Sai vì chi tiết triển khai nội bộ như classpath hay worker pool không giúp định danh sự kiện và nối chuỗi nghiệp vụ."
+          - id: "C"
+            answer: "Event ID, loại event, thời điểm và mã correlation ID."
+            explanation: "Đúng vì event ID giúp định danh duy nhất/chống trùng, event type phục vụ định tuyến, timestamp ghi mốc thời gian và correlation ID nối toàn bộ luồng xử lý."
+          - id: "D"
+            answer: "Địa chỉ máy, dung lượng heap, CPU và garbage collection."
+            explanation: "Sai vì đây là chỉ số hạ tầng runtime của máy chủ chứ không phải trường định danh và truy vết của một sự kiện."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Event loop và phối hợp xử lý bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Handler chạy I/O chặn kéo dài ngay trên event loop gây ra hậu quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event loop tự tăng số thread để chạy mọi callback song song."
+            explanation: "Sai vì một event loop chạy trên một thread điều phối duy nhất; khi thread đó bị chặn, vòng lặp không tự sinh thêm thread khác."
+          - id: "B"
+            answer: "Dispatcher tự bỏ qua handler chậm sau một vòng lặp."
+            explanation: "Sai vì lời gọi I/O chặn giữ nguyên ngăn xếp thực thi của thread event loop, không có cơ chế tự ngắt an toàn để nhảy sang callback khác."
+          - id: "C"
+            answer: "Callback khác phải chờ đến khi event loop hết bị chặn."
+            explanation: "Đúng vì event loop lấy từng tác vụ từ hàng đợi và chạy tuần tự; tác vụ chặn kéo dài sẽ làm đóng băng toàn bộ sự kiện và callback đang xếp hàng."
+          - id: "D"
+            answer: "Các callback khác không bị ảnh hưởng do có queue riêng."
+            explanation: "Sai vì dù có nhiều queue thì tất cả vẫn cần chính thread event loop đó rảnh để lấy tác vụ ra thực thi."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn gọi dịch vụ đồng bộ chặn trong ứng dụng event loop, nên thiết kế ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển thao tác chặn qua executor hoặc API async."
+            explanation: "Đúng vì đẩy lời gọi chặn sang worker pool/executor chuyên biệt hoặc thay bằng API I/O phi chặn giúp event loop luôn thông thoáng xử lý các sự kiện khác."
+          - id: "B"
+            answer: "Thêm vòng lặp bận để chờ dịch vụ trả kết quả nhanh."
+            explanation: "Sai vì busy-waiting ngay trên event loop vừa chiếm 100% CPU vừa tiếp tục chặn mọi callback khác."
+          - id: "C"
+            answer: "Gọi dịch vụ chặn từ callback ưu tiên cao của loop."
+            explanation: "Sai vì dù callback có độ ưu tiên cao hay thấp, việc thực thi lệnh chặn trên event-loop thread vẫn làm đứng toàn bộ vòng lặp."
+          - id: "D"
+            answer: "Đặt sleep trước lệnh chặn để giảm số lần gọi dịch vụ."
+            explanation: "Sai vì Thread.sleep bản thân cũng là thao tác chặn thread event loop, làm tình trạng nghẽn trở nên tệ hơn."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Lệnh publish bất đồng bộ trả về ngay; kết luận nào an toàn nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tất cả consumer đã trả được kết quả cuối cùng về nguồn."
+            explanation: "Sai vì lời gọi publish bất đồng bộ không đợi consumer chạy xong nên không có kết quả cuối cùng tại thời điểm hàm trả về."
+          - id: "B"
+            answer: "Đã gửi yêu cầu phát event, chưa có xác nhận mọi handler hoàn tất."
+            explanation: "Đúng vì publish bất đồng bộ chỉ đưa event vào bộ đệm hoặc hàng đợi gửi đi rồi trả quyền điều khiển ngay, việc thực thi các handler diễn ra sau đó."
+          - id: "C"
+            answer: "Mọi subscriber đã nhận ACK cho mọi side effect liên quan."
+            explanation: "Sai vì các side effect phía subscriber còn chưa chắc đã bắt đầu hoặc hoàn tất khi hàm publish mới trả về."
+          - id: "D"
+            answer: "Mọi handler đã thành công và ghi xong trạng thái nghiệp vụ."
+            explanation: "Sai vì handler hoàn toàn có thể thất bại hoặc vẫn đang nằm trong hàng đợi chờ xử lý sau khi publish trả về."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Hai handler trên worker khác nhau cùng ghi Map mutable; nguy cơ gì cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Timestamp trong event sẽ ngăn việc ghi chồng lẫn nhau."
+            explanation: "Sai vì timestamp chỉ là dữ liệu mô tả thời điểm trong event, không tạo bất kỳ cơ chế khóa hay bảo vệ bộ nhớ nào khi hai thread ghi đồng thời."
+          - id: "B"
+            answer: "Chỉ thêm sleep giữa các lần ghi là đủ để an toàn."
+            explanation: "Sai vì sleep chỉ làm thay đổi xác suất trùng thời điểm chứ không loại bỏ race condition hay vấn đề visibility bộ nhớ."
+          - id: "C"
+            answer: "Cần đồng bộ hoặc trạng thái an toàn cho các worker."
+            explanation: "Đúng vì truy cập ghi đồng thời vào Map không đồng bộ gây data race và làm hỏng cấu trúc nội tại; cần dùng cấu trúc thread-safe, khóa đồng bộ hoặc cô lập trạng thái theo actor/shard."
+          - id: "D"
+            answer: "Chỉ việc đổi thứ tự đăng ký là ngăn được mọi race."
+            explanation: "Sai vì trên nhiều worker thread chạy song song, thứ tự đăng ký không khóa được quyền truy cập đồng thời vào cùng một vùng nhớ."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Event A phát trước B nhưng handler B hoàn tất trước A; vì sao có thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi handler đều chạy đồng bộ trong đúng một thread."
+            explanation: "Sai vì nếu mọi handler chạy tuần tự đồng bộ trên một thread theo thứ tự phát thì A phải kết thúc trước khi B bắt đầu."
+          - id: "B"
+            answer: "Dispatcher đã bảo đảm thứ tự hoàn tất khớp thứ tự phát."
+            explanation: "Sai vì nếu thứ tự hoàn tất được bảo đảm khớp thứ tự phát thì B không thể hoàn tất trước A."
+          - id: "C"
+            answer: "Hai event chắc chắn có timestamp bị đảo trong payload."
+            explanation: "Sai vì thứ tự hoàn tất thực thi của handler phụ thuộc vào lập lịch thực thi, không phải do giá trị timestamp ghi trong payload."
+          - id: "D"
+            answer: "Handler chạy bất đồng bộ và thời lượng xử lý có thể khác nhau."
+            explanation: "Đúng vì khi các handler chạy bất đồng bộ (hoặc trên các worker/I/O độc lập), tác vụ phát sau có thời gian xử lý ngắn hơn hoặc được lập lịch sớm hơn có thể xong trước."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Để lỗi một subscriber không làm gián đoạn các subscriber khác, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa lỗi khỏi mọi log để publisher không nhìn thấy."
+            explanation: "Sai vì nuốt lỗi im lặng khiến mất khả năng quan sát và chẩn đoán sự cố trong luồng sự kiện."
+          - id: "B"
+            answer: "Cô lập lỗi theo handler với chính sách báo cáo rõ."
+            explanation: "Đúng vì bọc ranh giới xử lý lỗi riêng cho từng subscriber (kèm ghi log, metric hoặc đẩy dead-letter/retry) giúp các subscriber độc lập còn lại vẫn nhận và xử lý event bình thường."
+          - id: "C"
+            answer: "Hủy đăng ký tất cả subscriber sau lỗi đầu tiên."
+            explanation: "Sai vì hủy toàn bộ subscriber sẽ làm tê liệt hệ thống chỉ vì lỗi cục bộ của một handler."
+          - id: "D"
+            answer: "Lan truyền exception rồi dừng toàn bộ handler còn lại."
+            explanation: "Sai vì để exception thoát ra vòng lặp phát tán sẽ cắt ngang việc giao sự kiện cho những subscriber phía sau."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Màn hình đăng ký listener mỗi lần mở nhưng không gỡ khi đóng dễ gây điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event loop mở rộng hàng đợi nhưng không tốn thêm bộ nhớ."
+            explanation: "Sai vì giữ thêm tham chiếu listener và kích hoạt thêm callback chắc chắn tiêu tốn thêm bộ nhớ và CPU."
+          - id: "B"
+            answer: "Garbage collector chắc chắn gỡ cả listener còn đăng ký."
+            explanation: "Sai vì nguồn phát/dispatcher vẫn giữ tham chiếu mạnh (strong reference) tới listener đã đăng ký, khiến GC không thể thu hồi màn hình hoặc listener đó."
+          - id: "C"
+            answer: "Giữ listener cũ dẫn đến rò rỉ và gọi callback trùng nhiều lần."
+            explanation: "Đúng vì mỗi lần mở màn hình lại tích lũy thêm một listener còn sống, gây memory leak và khiến cùng một sự kiện kích hoạt nhiều bản sao callback."
+          - id: "D"
+            answer: "Payload tự được khóa để không thay đổi ở mọi callback."
+            explanation: "Sai vì việc quên hủy đăng ký listener liên quan tới vòng đời tham chiếu bộ nhớ, không liên quan tới cơ chế khóa payload."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi hủy tác vụ async đã bắt đầu xử lý event, cần cơ chế phối hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tín hiệu hủy và điểm kiểm tra dừng hợp tác."
+            explanation: "Đúng vì hủy tác vụ bất đồng bộ an toàn cần cancellation token/signal để tác vụ tự kiểm tra tại các điểm an toàn và dọn dẹp tài nguyên sạch sẽ (cooperative cancellation)."
+          - id: "B"
+            answer: "Chỉ thay timestamp của event trước callback kế tiếp."
+            explanation: "Sai vì sửa timestamp không thông báo cho tác vụ đang chạy biết cần dừng xử lý."
+          - id: "C"
+            answer: "Chỉ hạ độ ưu tiên của message đã được giao xử lý."
+            explanation: "Sai vì tác vụ đã được giao chạy sẽ không tự ngừng hay hoàn trả tài nguyên chỉ vì đổi mức ưu tiên của message."
+          - id: "D"
+            answer: "Chỉ xóa tên sự kiện khỏi danh sách đăng ký nhận."
+            explanation: "Sai vì hủy đăng ký chỉ ngăn nhận event mới về sau chứ không hủy được tác vụ đang xử lý event đã nhận trước đó."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Kiểm soát tải và Backpressure"
+    questions:
+      - index: 0
+        question: "Producer phát 500 event/giây, consumer xử lý 100/giây; queue vô hạn sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dispatcher tự gộp mọi event mà không mất nội dung."
+            explanation: "Sai vì hàng đợi thuần túy chỉ lưu trữ tuần tự các event đến chứ không tự nén hay gộp ngữ nghĩa của nhiều sự kiện."
+          - id: "B"
+            answer: "Consumer tự tăng tốc lên đúng 500 event/giây khi tải tăng."
+            explanation: "Sai vì năng lực xử lý của consumer bị giới hạn bởi CPU, I/O và phụ thuộc ngoài, không thể tự tăng tốc vô điều kiện theo tốc độ producer."
+          - id: "C"
+            answer: "Backlog tăng dần, có thể làm cạn bộ nhớ."
+            explanation: "Đúng vì tốc độ nạp vượt tốc độ rút là 400 event/giây nên độ sâu hàng đợi phình liên tục và cuối cùng gây tràn bộ nhớ (OutOfMemoryError)."
+          - id: "D"
+            answer: "Queue tự ổn định vì producer có tốc độ cao hơn consumer."
+            explanation: "Sai vì chênh lệch tốc độ dương (inflow > outflow) luôn làm hàng đợi phân kỳ tăng mãi thay vì đạt trạng thái cân bằng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Bounded queue đã đầy; chính sách tiếp nhận hợp lệ nào có thể chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đè ngẫu nhiên event đang xử lý trong mọi consumer."
+            explanation: "Sai vì can thiệp ghi đè ngẫu nhiên event đang được xử lý làm hỏng tính toàn vẹn dữ liệu và gây lỗi khó truy vết."
+          - id: "B"
+            answer: "Đánh dấu event mới đã thành công dù chưa được nhận."
+            explanation: "Sai vì báo thành công giả trong khi không xếp được vào hàng đợi gây mất dữ liệu âm thầm."
+          - id: "C"
+            answer: "Chờ, từ chối hoặc loại bỏ event theo chính sách quá tải đã công bố."
+            explanation: "Đúng vì với hàng đợi hữu hạn, hệ thống cần áp dụng chiến lược tường minh khi đầy như block/tạo backpressure lên producer, từ chối (reject/fail-fast) hoặc drop-oldest/drop-newest theo hợp đồng."
+          - id: "D"
+            answer: "Tự mở rộng queue vô hạn nhưng vẫn giữ hạn mức bộ nhớ."
+            explanation: "Sai vì hai điều này mâu thuẫn nhau: hàng đợi mở rộng không giới hạn thì không thể bảo đảm không vượt hạn mức bộ nhớ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Backpressure dựa trên demand của subscriber nhằm kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số message được tự chuyển thành lời gọi đồng bộ."
+            explanation: "Sai vì backpressure điều tiết lưu lượng trong mô hình bất đồng bộ (như Reactive Streams request(n)), không biến đổi message thành lời gọi đồng bộ."
+          - id: "B"
+            answer: "Số event phát vượt năng lực downstream để giảm độ trễ."
+            explanation: "Sai vì phát vượt năng lực downstream chỉ làm tăng hàng đợi trung gian và khiến độ trễ p99 tăng vọt."
+          - id: "C"
+            answer: "Thứ tự event được đảo ngẫu nhiên để tránh tắc nghẽn."
+            explanation: "Sai vì demand-driven backpressure điều khiển số lượng phát theo nhu cầu, không đảo lộn ngẫu nhiên thứ tự sự kiện."
+          - id: "D"
+            answer: "Điều tiết số event theo sức tiếp nhận downstream."
+            explanation: "Đúng vì subscriber phát tín hiệu demand (xin đúng n phần tử nó xử lý được), buộc upstream chỉ đẩy tối đa bấy nhiêu để tránh quá tải downstream."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vì sao không nên block event-loop thread để đợi queue còn chỗ trống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event loop kẹt khiến callback khác phải chờ."
+            explanation: "Đúng vì chặn event-loop thread làm vòng lặp ngừng rút sự kiện mới, khiến toàn bộ I/O callback, timer và ngay cả consumer chạy cùng loop bị treo theo (dễ gây deadlock)."
+          - id: "B"
+            answer: "Queue có giới hạn sẽ tự trở thành queue không giới hạn."
+            explanation: "Sai vì việc chặn thread ghi không làm thay đổi dung lượng thiết lập của bounded queue."
+          - id: "C"
+            answer: "Event đang chờ sẽ tự động chuyển vào đĩa bền vững."
+            explanation: "Sai vì chặn thread chỉ treo tiến trình đợi chỗ trống trong bộ nhớ, không tự động kích hoạt cơ chế đẩy ra đĩa."
+          - id: "D"
+            answer: "Event loop không bao giờ đọc được độ sâu hàng đợi."
+            explanation: "Sai vì đọc độ sâu hoặc kiểm tra khả năng nhận của queue là thao tác tức thời; vấn đề là hành động ngủ chờ (blocking wait) trên event loop."
+        correctAnswerId: "A"
+      - index: 4
+        question: "UI phát dồn resize event nhưng chỉ cần kích thước cuối; chiến lược nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng vô hạn số handler chạy đồng thời để xử lý nhanh."
+            explanation: "Sai vì xử lý song song các kích thước trung gian vừa lãng phí tài nguyên vẽ lại vừa có thể ghi đè thứ tự kích thước cuối cùng."
+          - id: "B"
+            answer: "Gộp các event gần nhau, chỉ xử lý trạng thái mới nhất."
+            explanation: "Đúng vì cơ chế conflation/debounce/coalescing gộp chuỗi sự kiện liên tiếp và chỉ giữ trạng thái kích thước cuối cùng để render mượt mà."
+          - id: "C"
+            answer: "Xử lý đủ mọi resize cũ trước mỗi lần vẽ lại màn hình."
+            explanation: "Sai vì xử lý tuần tự toàn bộ các bước trung gian đã lỗi thời gây giật lag và trễ hiển thị."
+          - id: "D"
+            answer: "Sinh một callback cho từng pixel cần render trên cửa sổ."
+            explanation: "Sai vì tách nhỏ thành từng pixel làm bùng nổ số callback không cần thiết và làm tắc nghẽn event loop UI."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một buffer chứa được burst ngắn nhưng nghẽn kéo dài; kết luận đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buffer hấp thụ burst nhưng không thay backpressure."
+            explanation: "Đúng vì buffer chỉ làm phẳng dao động tải ngắn hạn; khi tốc độ đến duy trì lớn hơn tốc độ xử lý trong thời gian dài, buffer vẫn sẽ đầy và bắt buộc phải có backpressure hoặc drop."
+          - id: "B"
+            answer: "Buffer tự tối ưu handler dù lượng event tăng mãi."
+            explanation: "Sai vì vùng đệm lưu trữ trung gian không làm tăng thông lượng tối đa của handler."
+          - id: "C"
+            answer: "Buffer cho phép bỏ qua xử lý toàn bộ event cũ."
+            explanation: "Sai vì bản thân buffer FIFO giữ các event lại để xử lý chứ không mặc định loại bỏ hết event cũ."
+          - id: "D"
+            answer: "Buffer giữ producer và consumer cùng thông lượng trong mọi tải."
+            explanation: "Sai vì khi tải đầu vào liên tục cao hơn năng lực consumer, thông lượng đầu ra vẫn bị giới hạn bởi consumer chứ không tự cân bằng bằng buffer."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Hàng đợi có ưu tiên cao và thấp dễ có vấn đề công bằng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event thấp có thể bị đói khi nhóm cao đến liên tục."
+            explanation: "Đúng vì nếu bộ lập lịch luôn rút hết hàng đợi ưu tiên cao trước, các event ưu tiên thấp có thể bị bỏ đói vô thời hạn (starvation) khi tải nhóm cao dồn dập."
+          - id: "B"
+            answer: "Event ưu tiên cao bắt buộc phải xử lý sau nhóm thấp."
+            explanation: "Sai vì theo định nghĩa priority queue, nhóm ưu tiên cao được chọn xử lý trước nhóm ưu tiên thấp."
+          - id: "C"
+            answer: "Mọi mức ưu tiên tự công bằng mà không cần chính sách."
+            explanation: "Sai vì để tránh starvation cần chính sách rõ ràng như weighted fair queuing hoặc aging tăng dần độ ưu tiên theo thời gian chờ."
+          - id: "D"
+            answer: "Event ưu tiên thấp luôn được xử lý trước nhóm cao."
+            explanation: "Sai vì điều này đi ngược lại khái niệm hàng đợi ưu tiên."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi consumer lag và p99 latency cùng tăng liên tục, nên điều tra gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ event ID đã bị trùng trong lần publish này."
+            explanation: "Sai vì trùng event ID có thể làm tăng xử lý dư thừa nếu không dedup, nhưng chưa phải nguyên nhân tổng quát trực tiếp nhất khi lag và độ trễ đuôi tăng đều."
+          - id: "B"
+            answer: "Schema chắc chắn đã bỏ một trường tùy chọn gần đây."
+            explanation: "Sai vì bỏ trường tùy chọn thường gây lỗi parse ngay (đẩy vào DLQ) chứ không làm lag và p99 latency tăng tích lũy liên tục."
+          - id: "C"
+            answer: "Múi giờ timestamp event chắc chắn đã cấu hình sai."
+            explanation: "Sai vì sai múi giờ tạo ra độ lệch hằng số chứ không làm consumer lag tăng dần liên tục theo thời gian."
+          - id: "D"
+            answer: "Event vào nhanh hơn năng lực xử lý downstream."
+            explanation: "Đúng vì hiện tượng lag và p99 tăng đồng thời là dấu hiệu kinh điển của tích tụ hàng đợi do tốc độ nạp vượt quá thông lượng consumer hoặc nghẽn I/O downstream."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Chống xử lý trùng, Retry và độ tin cậy"
+    questions:
+      - index: 0
+        question: "Consumer commit DB thành công nhưng mất ACK, broker giao lại event; điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "At-least-once có thể gây xử lý trùng khi phát lại."
+            explanation: "Đúng vì dưới bảo đảm giao hàng at-least-once, broker không nhận được ACK sẽ gửi lại event dù consumer đã commit vào DB ở lần trước, đòi hỏi handler phải idempotent."
+          - id: "B"
+            answer: "At-most-once luôn đảm bảo mọi event được phát lại đủ lần."
+            explanation: "Sai vì at-most-once không phát lại message sau khi đã giao, dễ làm mất event khi gặp sự cố."
+          - id: "C"
+            answer: "Exactly-once end-to-end đã được bảo đảm chỉ nhờ ACK."
+            explanation: "Sai vì bản thân gói tin ACK qua mạng có thể bị thất lạc giữa chừng nên không tự bảo đảm exactly-once tới tận DB đích."
+          - id: "D"
+            answer: "Thứ tự event sẽ tự động chặn toàn bộ lần gửi lại."
+            explanation: "Sai vì giữ thứ tự giao không ngăn broker gửi lại cùng một message khi thiếu ACK."
+        correctAnswerId: "A"
+      - index: 1
+        question: "At-most-once delivery có rủi ro nào khi consumer gặp lỗi giữa chừng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message chắc chắn được gửi lại tới lúc xử lý thành công."
+            explanation: "Sai vì phát lại đến khi thành công là đặc tính của at-least-once, không phải at-most-once."
+          - id: "B"
+            answer: "Message có thể mất mà không được gửi lại để xử lý tiếp."
+            explanation: "Đúng vì trong at-most-once, offset/ACK thường được đánh dấu trước hoặc không lưu trạng thái thử lại, nên nếu consumer sập giữa chừng thì message đó sẽ mất."
+          - id: "C"
+            answer: "Side effect tự rollback trên các hệ thống liên quan."
+            explanation: "Sai vì lỗi giữa chừng trên consumer không tự động thu hồi các tác động phụ đã gửi ra hệ thống bên ngoài."
+          - id: "D"
+            answer: "Mọi message buộc có ít nhất hai bản sao khi truyền."
+            explanation: "Sai vì at-most-once không yêu cầu nhân bản message; trái lại nó chấp nhận mất gói để tránh xử lý lặp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao exactly-once trong broker chưa đủ bảo đảm một giao dịch DB bên ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DB ngoài broker cần idempotency hay giao dịch điều phối."
+            explanation: "Đúng vì phạm vi exactly-once nội bộ của broker chỉ bao phủ việc đọc-xử lý-ghi trong chính broker đó; khi ghi ra DB độc lập bên ngoài vẫn cần idempotent consumer hoặc atomic inbox/outbox."
+          - id: "B"
+            answer: "Event ID tự chặn mọi lệnh INSERT trong DB ngoài broker."
+            explanation: "Sai vì cơ sở dữ liệu bên ngoài chỉ chặn ghi trùng nếu ứng dụng chủ động thiết kế ràng buộc duy nhất (unique constraint) hoặc kiểm tra event ID."
+          - id: "C"
+            answer: "Broker tự rollback mọi DB bên ngoài khi consumer thất bại."
+            explanation: "Sai vì broker không quản lý và không tự động rollback transaction của một hệ quản trị cơ sở dữ liệu độc lập bên ngoài."
+          - id: "D"
+            answer: "ACK message tự chuyển thành commit của DB transaction."
+            explanation: "Sai vì ACK gửi tới broker và COMMIT trên DB là hai thao tác qua mạng tách biệt, có thể thành công cái này và thất bại cái kia."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Consumer xử lý lại cùng event nhiều lần; khóa deduplication nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ID mới được tạo riêng ở mỗi lần broker gửi lại message."
+            explanation: "Sai vì nếu mỗi lần gửi lại sinh một ID khác nhau thì consumer sẽ coi mỗi bản phát lại là một event hoàn toàn mới."
+          - id: "B"
+            answer: "Timestamp lúc callback bắt đầu trên consumer đang chạy."
+            explanation: "Sai vì thời điểm callback chạy ở lần retry sẽ khác với lần đầu nên không thể dùng để phát hiện bản trùng."
+          - id: "C"
+            answer: "Tên thread đã nhận message ở lần retry gần nhất."
+            explanation: "Sai vì tên thread thay đổi ngẫu nhiên theo worker pool và dùng chung cho nhiều event khác nhau."
+          - id: "D"
+            answer: "Giữ cùng event ID ổn định qua tất cả lần redelivery."
+            explanation: "Đúng vì khóa chống trùng phải là định danh bất biến gắn với chính sự kiện gốc từ publisher (hoặc business key ổn định) qua mọi lần giao lại."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Handler tạo charge khi nhận event thanh toán; làm sao hỗ trợ idempotency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng operation ID ổn định để tránh charge trùng."
+            explanation: "Đúng vì truyền một idempotency/operation key cố định gắn với giao dịch thanh toán đó giúp cổng thanh toán hoặc DB nhận ra yêu cầu lặp và trả về kết quả cũ thay vì trừ tiền lần hai."
+          - id: "B"
+            answer: "Dùng timestamp mới để phân biệt các lần thanh toán lại."
+            explanation: "Sai vì mỗi lần retry tạo timestamp mới sẽ khiến hệ thống thanh toán coi đó là các giao dịch mới và trừ tiền nhiều lần."
+          - id: "C"
+            answer: "Tạo request ID mới mỗi lần retry để không trùng tên."
+            explanation: "Sai vì sinh request ID mới cho mỗi lần retry làm vô hiệu hóa hoàn toàn cơ chế chống trùng ở bên nhận."
+          - id: "D"
+            answer: "Tạo thread khác cho mỗi retry để không dùng chung cache."
+            explanation: "Sai vì đổi thread không ngăn việc gửi lệnh trừ tiền trùng lặp ra hệ thống thanh toán bên ngoài."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với retry khi gặp lỗi tạm thời, backoff kèm jitter giúp ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần giới hạn retry vì backoff luôn đạt thành công."
+            explanation: "Sai vì vẫn cần giới hạn số lần hoặc tổng thời gian retry để tránh kẹt vô hạn với lỗi không thể tự phục hồi."
+          - id: "B"
+            answer: "Bảo đảm message chỉ thất bại tối đa hai lần xử lý."
+            explanation: "Sai vì backoff và jitter điều chỉnh thời gian chờ giữa các lần thử lại chứ không quyết định trước số lần dịch vụ đích bị lỗi."
+          - id: "C"
+            answer: "Dàn đều thời điểm thử lại nhờ backoff có jitter phù hợp."
+            explanation: "Đúng vì exponential backoff giãn thời gian chờ khi lỗi kéo dài, còn jitter thêm độ lệch ngẫu nhiên để tránh hiệu ứng bầy đàn (thundering herd) nhiều consumer retry cùng lúc."
+          - id: "D"
+            answer: "Buộc mọi consumer retry chính xác trong cùng một thời điểm."
+            explanation: "Sai vì retry đồng loạt cùng một thời điểm gây sốc tải lặp lại (retry storm) đánh sập dịch vụ đích đang phục hồi."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Message liên tục giải mã thất bại do payload không hợp lệ; nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển vào dead-letter kèm nguyên nhân xử lý lỗi."
+            explanation: "Đúng vì poison message sai định dạng sẽ không tự đúng dù retry bao nhiêu lần; đẩy sang Dead-Letter Queue (DLQ) kèm metadata lỗi giúp luồng chính tiếp tục chạy và kỹ sư kiểm tra sau."
+          - id: "B"
+            answer: "ACK thành công như thể đã thực hiện đầy đủ nghiệp vụ."
+            explanation: "Sai vì ACK im lặng làm mất dữ liệu vĩnh viễn mà không để lại dấu vết để xử lý khắc phục."
+          - id: "C"
+            answer: "Retry vô hạn trên cùng consumer với payload không đổi."
+            explanation: "Sai vì payload lỗi giải mã sẽ thất bại mãi mãi, làm tắc nghẽn partition hoặc đốt tài nguyên CPU/log vô ích."
+          - id: "D"
+            answer: "Tự sửa ngẫu nhiên nội dung payload rồi phát lại."
+            explanation: "Sai vì tự ý biến đổi dữ liệu sự kiện làm sai lệch sự thật nghiệp vụ."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Nếu ACK event trước khi DB commit rồi commit thất bại, rủi ro chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker chắc chắn retry vì đã phát hiện DB commit thất bại."
+            explanation: "Sai vì một khi đã nhận ACK, broker coi message đã xử lý xong và sẽ xóa hoặc tiến offset, không tự biết DB của consumer lỗi sau đó."
+          - id: "B"
+            answer: "Consumer tự tái tạo mọi side effect nhờ dispatcher."
+            explanation: "Sai vì dispatcher không tự lưu giữ hay phục hồi trạng thái DB giao dịch đã rollback sau khi message đã bị ACK."
+          - id: "C"
+            answer: "ACK tự trì hoãn tới lúc DB transaction được commit."
+            explanation: "Sai vì thứ tự gọi ở đây là ACK được gửi trước khi DB commit diễn ra."
+          - id: "D"
+            answer: "ACK rồi nhưng DB commit thất bại, dẫn tới mất cập nhật."
+            explanation: "Đúng vì broker đã đánh dấu hoàn thành dựa trên ACK trong khi dữ liệu nghiệp vụ chưa được lưu xuống DB, tạo ra mất mát sự kiện âm thầm."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Muốn deduplicate và ghi nghiệp vụ cùng một DB, nên dùng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra inbox và ghi nghiệp vụ trong hai transaction riêng."
+            explanation: "Sai vì nếu tách hai transaction, hệ thống có thể gặp lỗi hoặc race condition ở khoảng giữa việc ghi bảng inbox và ghi bảng nghiệp vụ."
+          - id: "B"
+            answer: "Ghi inbox ID và cập nhật nghiệp vụ cùng transaction."
+            explanation: "Đúng vì mô hình Inbox Pattern chèn event ID (với khóa duy nhất) và cập nhật bảng nghiệp vụ trong cùng một local ACID transaction, bảo đảm hoặc cả hai cùng lưu hoặc cùng rollback."
+          - id: "C"
+            answer: "Chỉ dùng một cờ volatile trong bộ nhớ của consumer."
+            explanation: "Sai vì trạng thái trong RAM sẽ mất khi restart và không chia sẻ giữa nhiều instance consumer."
+          - id: "D"
+            answer: "Chỉ đợi thêm một khoảng cố định trước khi ACK event."
+            explanation: "Sai vì chờ cố định không tạo cơ chế lưu vết event ID đã xử lý để chống trùng khi phát lại."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Kiểm soát thứ tự, Replay, Outbox và Saga"
+    questions:
+      - index: 0
+        question: "Nếu yêu cầu thứ tự event theo tài khoản trên broker phân vùng, nên chọn key nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng account ID cố định để phân vùng các event cùng tài khoản."
+            explanation: "Đúng vì hàm băm partition key nhất quán đưa mọi event có cùng account ID vào đúng một partition, bảo toàn thứ tự FIFO theo từng tài khoản mà vẫn song song hóa giữa các tài khoản khác nhau."
+          - id: "B"
+            answer: "Loại event để mọi tài khoản được đưa vào một partition."
+            explanation: "Sai vì chia theo loại event có thể làm các sự kiện khác loại của cùng một tài khoản rơi vào nhiều partition khác nhau, hoặc dồn toàn bộ tải vào một partition gây nghẽn."
+          - id: "C"
+            answer: "ID ngẫu nhiên khác nhau cho mọi event cùng tài khoản."
+            explanation: "Sai vì key ngẫu nhiên phân tán các event của cùng tài khoản sang nhiều partition khác nhau, phá vỡ thứ tự xử lý."
+          - id: "D"
+            answer: "Timestamp nhận event tại các consumer đang hoạt động."
+            explanation: "Sai vì partition key phải được producer quyết định khi phát và không có tính ổn định theo tài khoản để gom nhóm."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi nhiều partition xử lý song song, thứ tự nào thường không được bảo đảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự xử lý tuần tự trong một consumer của partition."
+            explanation: "Sai vì trong phạm vi một partition được gán cho một consumer xử lý tuần tự, thứ tự bản ghi trong partition đó vẫn được giữ."
+          - id: "B"
+            answer: "Thứ tự event ghi vào cùng một partition nhất định."
+            explanation: "Sai vì log của một partition duy nhất vốn có cấu trúc nối đuôi theo offset tăng dần."
+          - id: "C"
+            answer: "Thứ tự của cùng producer ghi vào một partition."
+            explanation: "Sai vì các event của một producer gửi vào cùng một partition được append theo đúng thứ tự ghi (khi cấu hình in-flight phù hợp)."
+          - id: "D"
+            answer: "Không đảm bảo thứ tự tổng thể giữa các partition."
+            explanation: "Đúng vì các partition khác nhau được ghi và tiêu thụ độc lập với tốc độ xử lý khác nhau, nên không có thứ tự toàn cục (global ordering) giữa hai partition riêng biệt."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong pipeline event-driven, event time khác processing time ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event time là ngày triển khai, processing time là version."
+            explanation: "Sai vì cả hai đều là mốc thời gian gắn với sự kiện và đường ống xử lý, không phải ngày phát hành hay số phiên bản phần mềm."
+          - id: "B"
+            answer: "Event time đo CPU, processing time đo băng thông mạng."
+            explanation: "Sai vì event time và processing time biểu thị thời điểm xảy ra hoặc xử lý, không phải chỉ số tài nguyên phần cứng."
+          - id: "C"
+            answer: "Event time là lúc xảy ra, processing time là lúc xử lý event."
+            explanation: "Đúng vì event time phản ánh thời điểm thực tế sự kiện phát sinh tại nguồn, còn processing time là thời điểm đồng hồ của consumer khi nhận và xử lý event."
+          - id: "D"
+            answer: "Hai mốc thời gian luôn bằng nhau trong mọi sự kiện đã lưu."
+            explanation: "Sai vì độ trễ mạng, hàng đợi, retry hoặc replay luôn tạo ra khoảng cách (có thể rất lớn) giữa lúc xảy ra và lúc xử lý."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Watermark trong xử lý event time chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm số handler có thể đăng ký vào một nguồn phát."
+            explanation: "Sai vì watermark là khái niệm theo dõi thời gian dòng sự kiện (streaming), không đếm số lượng handler đăng ký."
+          - id: "B"
+            answer: "Theo dõi tiến độ event time để xét event đến muộn."
+            explanation: "Đúng vì watermark đánh dấu mốc thời gian sự kiện mà hệ thống kỳ vọng không còn (hoặc rất ít) dữ liệu cũ hơn đến sau nữa, dùng để đóng cửa sổ thời gian và xử lý late event."
+          - id: "C"
+            answer: "Đo lượng CPU còn trống trước khi nhận batch tiếp."
+            explanation: "Sai vì watermark theo dõi tiến trình event time chứ không đo tài nguyên CPU."
+          - id: "D"
+            answer: "Đếm số retry cần thực hiện với từng event thất bại."
+            explanation: "Sai vì số lần retry do chính sách backoff/DLQ quản lý, không phải chức năng của watermark."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Event version cũ đến sau version mới khi cập nhật entity; cách xử lý nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xếp theo tên event thay vì version để xác định thứ tự."
+            explanation: "Sai vì tên loại sự kiện không phản ánh trình tự cập nhật tuần tự của cùng một thực thể."
+          - id: "B"
+            answer: "Kiểm tra version trước khi ghi đè entity."
+            explanation: "Đúng vì so sánh version/sequence của event đến với version hiện tại của entity (chỉ cập nhật khi event.version > entity.version) giúp bỏ qua event lỗi thời đến muộn."
+          - id: "C"
+            answer: "Ghi đè ngay vì event nhận sau luôn có dữ liệu mới hơn."
+            explanation: "Sai vì khi sự kiện đến sai thứ tự (out-of-order), event đến sau về thời gian xử lý lại có thể mang trạng thái cũ hơn và làm mất dữ liệu mới."
+          - id: "D"
+            answer: "Đổi entity ID để giữ cả hai trạng thái hoàn toàn riêng."
+            explanation: "Sai vì tạo thực thể mới với ID khác làm phân mảnh dữ liệu của cùng một đối tượng nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi replay event log để dựng projection, vấn đề nào cần phòng tránh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Replay mặc định xóa mọi event ID khỏi payload cũ."
+            explanation: "Sai vì replay chỉ đọc lại nhật ký sự kiện bất biến (append-only log), không xóa hay làm mất event ID."
+          - id: "B"
+            answer: "Projection tự được tái tạo mà không chạy handler."
+            explanation: "Sai vì bản chất dựng lại projection là cho handler chiếu dữ liệu đọc lại các event từ đầu log."
+          - id: "C"
+            answer: "Replay tự động chuyển event cũ thành command mới."
+            explanation: "Sai vì event log vẫn lưu các event lịch sử đã xảy ra; chúng không tự biến thành command nếu code không phát ra."
+          - id: "D"
+            answer: "Side effect bên ngoài projection bị kích hoạt lại."
+            explanation: "Đúng vì nếu handler vừa cập nhật view projection vừa gửi email, gọi webhook hoặc trừ tiền, việc chạy lại log lịch sử sẽ lặp lại các tác động phụ bên ngoài không mong muốn."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Transactional outbox giúp giải quyết khoảng hở nào khi publish?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm gửi event qua mạng đúng một lần tuyệt đối."
+            explanation: "Sai vì bộ relay chuyển tiếp từ bảng outbox ra broker thường hoạt động theo cơ chế at-least-once nên vẫn cần consumer chống trùng."
+          - id: "B"
+            answer: "Ghi dữ liệu nghiệp vụ và outbox trong một DB transaction."
+            explanation: "Đúng vì Outbox Pattern khắc phục lỗi dual-write (ghi DB thành công nhưng phát broker thất bại hoặc ngược lại) bằng cách lưu cả trạng thái nghiệp vụ và bản ghi sự kiện vào bảng outbox trong cùng một transaction ACID."
+          - id: "C"
+            answer: "Buộc mọi consumer chung một transaction DB phân tán."
+            explanation: "Sai vì Outbox giữ tính nguyên tử cục bộ tại producer và loại bỏ nhu cầu khóa transaction phân tán (2PC) sang các consumer."
+          - id: "D"
+            answer: "Bảo đảm thứ tự toàn cục giữa mọi partition broker."
+            explanation: "Sai vì bảng outbox bảo đảm tính bền vững và nguyên tử khi ghi nhận event cần phát, không thay đổi kiến trúc phân vùng của broker."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Trong saga, thanh toán xong nhưng bước vận chuyển thất bại; hướng nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin mọi side effect tự rollback trên các dịch vụ."
+            explanation: "Sai vì trong kiến trúc saga phân tán không có khóa transaction chung nên giao dịch thanh toán đã commit trước đó không tự rollback."
+          - id: "B"
+            answer: "Xóa mọi event lịch sử để downstream không thấy lỗi."
+            explanation: "Sai vì xóa lịch sử làm mất dấu vết kiểm toán và không hoàn tiền hay đảo ngược trạng thái đã thực hiện."
+          - id: "C"
+            answer: "Thực hiện bù trừ theo chính sách nghiệp vụ."
+            explanation: "Đúng vì saga xử lý lỗi ở bước sau bằng cách chạy các compensating action (ví dụ phát hành hoàn tiền/hủy giữ chỗ) theo đúng quy trình nghiệp vụ."
+          - id: "D"
+            answer: "Đánh dấu cả saga thành công vì đã có thanh toán."
+            explanation: "Sai vì bước vận chuyển thất bại khiến giao dịch tổng thể chưa hoàn tất và gây sai lệch trạng thái đơn hàng."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Kiểm thử và chẩn đoán luồng sự kiện"
+    questions:
+      - index: 0
+        question: "Để unit test một handler có dependency bên ngoài, cách nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc dùng broker production trong mọi bài test đơn vị."
+            explanation: "Sai vì phụ thuộc broker thật (nhất là production) làm unit test chậm, không cô lập và dễ gây tác động lên dữ liệu thật."
+          - id: "B"
+            answer: "Bỏ mọi assert nếu callback không ném ngoại lệ."
+            explanation: "Sai vì không ném ngoại lệ không chứng minh handler đã biến đổi trạng thái hay phát sự kiện tiếp theo đúng yêu cầu."
+          - id: "C"
+            answer: "Chỉ đếm số thread được tạo ra khi handler hoạt động."
+            explanation: "Sai vì số lượng thread không xác nhận tính đúng đắn của logic nghiệp vụ và hợp đồng đầu ra."
+          - id: "D"
+            answer: "Dùng fake/stub, kiểm chứng kết quả và tương tác."
+            explanation: "Đúng vì thay thế dependency ngoài bằng fake/stub giúp unit test chạy nhanh, tất định và kiểm tra chính xác trạng thái hoặc event đầu ra."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong test handler async, nên chờ kết quả bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sleep thật dài rồi cho test tự động pass khi hết giờ."
+            explanation: "Sai vì sleep cố định vừa làm test chậm không cần thiết vừa dễ flaky trên môi trường CI chậm, và pass khi hết giờ không kiểm chứng kết quả."
+          - id: "B"
+            answer: "Chờ vô hạn dù tác vụ không bao giờ hoàn thành."
+            explanation: "Sai vì chờ vô hạn khiến pipeline test bị treo cứng nếu handler gặp lỗi và không phát tín hiệu hoàn thành."
+          - id: "C"
+            answer: "Assert ngay sau publish và không kiểm soát race."
+            explanation: "Sai vì assert ngay lập tức trước khi luồng async chạy xong dẫn đến race condition khiến test fail ngẫu nhiên."
+          - id: "D"
+            answer: "Chờ tín hiệu hoàn thành với timeout và kiểm tra kết quả xử lý."
+            explanation: "Đúng vì dùng cơ chế đồng bộ có giới hạn thời gian (như latch/future/await với timeout hợp lý) bảo đảm kết thúc nhanh khi thành công và fail rõ ràng nếu quá hạn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để truy vết event qua nhiều service và callback async, cần lan truyền gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên thread publisher làm định danh chung toàn hệ thống."
+            explanation: "Sai vì tên thread chỉ có ý nghĩa cục bộ trong một tiến trình và liên tục thay đổi qua các ranh giới async hoặc mạng."
+          - id: "B"
+            answer: "Số CPU core của service tại thời điểm publisher phát."
+            explanation: "Sai vì thông số phần cứng không phân biệt được các luồng yêu cầu hoặc sự kiện riêng lẻ."
+          - id: "C"
+            answer: "Lan truyền correlation/trace context qua async."
+            explanation: "Đúng vì đính kèm correlation ID hoặc trace context vào metadata/envelope của event và khôi phục lại ở mỗi callback async giúp nối liền toàn bộ chuỗi xử lý phân tán."
+          - id: "D"
+            answer: "Địa chỉ IP client trong từng câu lệnh ghi của consumer."
+            explanation: "Sai vì nhiều yêu cầu khác nhau có thể đến từ cùng một IP hoặc qua proxy nên không liên kết được chuỗi nhân quả của từng sự kiện."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Metric nào thể hiện consumer đang tụt sau tốc độ phát event?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quan sát consumer lag hoặc backlog theo thời gian."
+            explanation: "Đúng vì consumer lag (hiệu số giữa offset mới nhất của broker và offset consumer đã commit) hoặc độ sâu backlog phản ánh trực tiếp lượng sự kiện tồn đọng đang bị xử lý chậm."
+          - id: "B"
+            answer: "Số class được load từ lúc tiến trình vừa khởi động."
+            explanation: "Sai vì số lượng class đã nạp là chỉ số JVM lúc khởi chạy, không đo tốc độ tiêu thụ sự kiện."
+          - id: "C"
+            answer: "Số lần gọi hashCode trong một request ứng dụng."
+            explanation: "Sai vì số lần gọi hashCode là chi tiết thực thi vi mô chứ không đo độ trễ hay tồn đọng của consumer."
+          - id: "D"
+            answer: "Dung lượng mã nguồn được build ở publisher."
+            explanation: "Sai vì kích thước artifact lúc build không phản ánh trạng thái vận hành hay độ tụt hậu của consumer."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi dead-letter queue tăng nhanh, cách chẩn đoán nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân loại lỗi theo schema và lịch sử các lần retry."
+            explanation: "Đúng vì nhóm các message trong DLQ theo mã lỗi, phiên bản schema, stacktrace và chuỗi retry giúp nhận diện nhanh nguyên nhân gốc như sai hợp đồng dữ liệu hay lỗi phụ thuộc."
+          - id: "B"
+            answer: "Xóa hết message lỗi trước khi đọc nội dung và lý do."
+            explanation: "Sai vì xóa sạch DLQ làm mất hoàn toàn bằng chứng chẩn đoán và mất dữ liệu sự kiện cần khôi phục."
+          - id: "C"
+            answer: "Đổi tên queue để mọi metric về mức bằng không."
+            explanation: "Sai vì đổi tên chỉ che giấu cảnh báo trên dashboard chứ không giải quyết nguyên nhân khiến message thất bại."
+          - id: "D"
+            answer: "Tăng retry vô hạn mà không cần quan sát log."
+            explanation: "Sai vì các message đã rơi vào DLQ thường mang lỗi bền vững hoặc sai schema; retry vô hạn chỉ làm tắc hệ thống mà không tìm ra lỗi."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn kiểm chứng cơ chế dedup khi ACK bị mất, nên thử kịch bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đo thời gian khi producer không phát message."
+            explanation: "Sai vì không có message phát lại thì cơ chế chống xử lý trùng không được kích hoạt để kiểm tra."
+          - id: "B"
+            answer: "Đổi payload và chỉ kiểm thử nhánh xử lý thành công."
+            explanation: "Sai vì chỉ kiểm tra luồng thành công bình thường không tái hiện tình huống giao lại sau khi mất ACK."
+          - id: "C"
+            answer: "Sinh event ID mới mỗi khi message được gửi lại."
+            explanation: "Sai vì đổi event ID ở lần gửi lại sẽ tạo ra sự kiện khác, không mô phỏng đúng hành vi redelivery của broker khi mất ACK."
+          - id: "D"
+            answer: "Mất ACK sau commit rồi phát lại đúng event ID đó."
+            explanation: "Đúng vì kịch bản này tái hiện chính xác sự cố thực tế: consumer đã xử lý xong và commit nhưng broker không nhận được ACK nên giao lại bản ghi giữ nguyên event ID."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Consumer mới cần đọc event log có schema cũ; loại kiểm thử nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ biên dịch mã mới rồi bỏ qua event cũ trong log."
+            explanation: "Sai vì biên dịch thành công không bảo đảm bộ giải mã (deserializer) và handler mới xử lý đúng dữ liệu lịch sử schema cũ."
+          - id: "B"
+            answer: "Contract test với payload của các schema version cũ."
+            explanation: "Đúng vì contract/compatibility test dùng tập fixture payload từ các phiên bản schema cũ kiểm chứng consumer mới vẫn đọc và xử lý hợp lệ mà không gãy khi replay."
+          - id: "C"
+            answer: "Chỉ đo heap của consumer trước khi mở subscription."
+            explanation: "Sai vì kích thước bộ nhớ heap lúc khởi động không kiểm tra tính tương thích dữ liệu giữa các phiên bản schema."
+          - id: "D"
+            answer: "Chỉ đo throughput producer với schema mới nhất hiện có."
+            explanation: "Sai vì thông lượng phát schema mới không liên quan tới khả năng đọc lại event cũ của consumer."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi tắt service có queue đang xử lý, phương án nào giúp shutdown an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngắt mọi thread ngay lập tức mà không lưu tiến độ."
+            explanation: "Sai vì dừng đột ngột dễ cắt ngang giao dịch đang dở, gây mất ACK hoặc để lại trạng thái nửa chừng."
+          - id: "B"
+            answer: "Dừng nhận mới, drain hoặc hủy có lưu tiến độ."
+            explanation: "Đúng vì graceful shutdown ngừng nhận thêm sự kiện mới từ broker/nguồn phát, cho phép xử lý nốt các tác vụ đang chạy (drain) trong giới hạn thời gian hoặc hủy có kiểm soát và commit tiến độ an toàn."
+          - id: "C"
+            answer: "Tiếp tục nhận event mới dù đang đóng broker kết nối."
+            explanation: "Sai vì tiếp nhận thêm event trong khi kết nối và tài nguyên đang đóng sẽ tạo ra các tác vụ bị bỏ dở."
+          - id: "D"
+            answer: "Xóa queue trong bộ nhớ rồi báo mọi event đã xử lý."
+            explanation: "Sai vì báo hoàn thành giả cho các event chưa chạy sẽ làm mất dữ liệu sự kiện."
+        correctAnswerId: "B"

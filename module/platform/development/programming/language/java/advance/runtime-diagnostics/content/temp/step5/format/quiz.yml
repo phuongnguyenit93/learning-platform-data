@@ -1,0 +1,620 @@
+quiz:
+  - groupID: 1
+    groupName: "Chẩn đoán luồng với jcmd, Thread Dump và JMX"
+    questions:
+      - index: 0
+        question: "Khi cần liệt kê các diagnostic command mà một tiến trình HotSpot hỗ trợ, lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `javap <pid> help` để liệt kê command chẩn đoán."
+            explanation: "Sai vì `javap` là công cụ disassembler để xem cấu trúc và bytecode của file `.class`, không gắn vào tiến trình JVM đang chạy theo PID."
+          - id: B
+            answer: "Dùng `jstat <pid> help` để liệt kê command attach."
+            explanation: "Sai vì `jstat` dùng để theo dõi thống kê hiệu năng JVM (như GC, class loading, JIT) qua các tùy chọn cố định như `-gc`, không hỗ trợ lệnh con `help` theo kiểu diagnostic command."
+          - id: C
+            answer: "Dùng `jcmd <pid> help` để liệt kê command của JVM."
+            explanation: "Đúng vì `jcmd <pid> help` gửi yêu cầu qua cơ chế Attach để tiến trình HotSpot mục tiêu liệt kê toàn bộ các diagnostic command mà phiên bản JVM và cấu hình hiện tại đang hỗ trợ."
+          - id: D
+            answer: "Dùng `jfr <pid> help` để liệt kê command HotSpot."
+            explanation: "Sai vì `jfr` là công cụ đọc và phân tích offline các file recording `.jfr`, không gửi diagnostic command tới JVM đang chạy."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Khi cần thu thread dump trực tiếp bằng `jcmd`, command nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `jcmd <pid> VM.flags` để lấy thread dump."
+            explanation: "Sai vì `VM.flags` chỉ in ra các cờ JVM (`-XX:...`) đang có hiệu lực trên tiến trình đó."
+          - id: B
+            answer: "Dùng `jcmd <pid> GC.heap_info` để lấy thread dump."
+            explanation: "Sai vì `GC.heap_info` chỉ hiển thị thông tin tổng quan về dung lượng và phân vùng heap của garbage collector."
+          - id: C
+            answer: "Dùng `jcmd <pid> JFR.check` để lấy thread dump."
+            explanation: "Sai vì `JFR.check` chỉ kiểm tra trạng thái các bản ghi Java Flight Recorder đang chạy trong JVM."
+          - id: D
+            answer: "Dùng `jcmd <pid> Thread.print` để lấy thread dump."
+            explanation: "Đúng vì `jcmd <pid> Thread.print` (có thể kèm `-l` để in thông tin lock đồng bộ) là diagnostic command chuẩn để xuất thread dump của toàn bộ các luồng trong JVM."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Một Java process dùng CPU cao trên Linux; cách liên hệ thread OS với Java stack nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy TID nóng bằng `top -H`, đối chiếu `nid` dạng hex trong dump."
+            explanation: "Đúng vì `top -H -p <pid>` hiển thị các OS thread (TID ở hệ thập phân) đang tiêu tốn CPU; chuyển TID sang hệ thập lục phân (`0x...`) sẽ khớp trực tiếp với trường `nid=0x...` trong thread dump."
+          - id: B
+            answer: "Lấy PID cha từ `ps`, đối chiếu với Java object ID của mọi thread."
+            explanation: "Sai vì PID cha là mã định danh tiến trình chứ không chỉ ra từng OS thread nóng, và Java object ID không tương ứng với OS thread ID."
+          - id: C
+            answer: "Lấy số lượng GC root rồi đối chiếu trực tiếp với thread native."
+            explanation: "Sai vì GC root là điểm neo tham chiếu đối tượng trên heap, không dùng để ánh xạ OS thread tiêu thụ CPU sang Java stack trace."
+          - id: D
+            answer: "Lấy thread name từ heap dump rồi quy về CPU core đang chạy."
+            explanation: "Sai vì heap dump không ghi lại mức dùng CPU theo thời gian thực của từng OS thread và tên thread không ánh xạ trực tiếp tới CPU core."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Trong thread dump, trạng thái `BLOCKED` thường biểu thị tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread đang chờ giành monitor lock trước khi vào block đồng bộ."
+            explanation: "Đúng vì trong `Thread.State`, trạng thái `BLOCKED` (`blocked for monitor entry`) xảy ra khi thread chờ vào khối/phương thức `synchronized` hoặc quay lại sau `Object.wait` để giành monitor lock đang bị thread khác giữ."
+          - id: B
+            answer: "Thread đang xử lý bytecode và tiêu thụ CPU liên tục."
+            explanation: "Sai vì thread đang thực thi hoặc sẵn sàng chạy trên CPU sẽ ở trạng thái `RUNNABLE`, không phải `BLOCKED`."
+          - id: C
+            answer: "Thread đang chờ `LockSupport.park` để nhận tín hiệu."
+            explanation: "Sai vì khi gọi `LockSupport.park` (như bên trong `ReentrantLock` hoặc `BlockingQueue`), thread chuyển sang `WAITING` hoặc `TIMED_WAITING`, không phải `BLOCKED`."
+          - id: D
+            answer: "Thread đang ngủ trong `Thread.sleep` theo thời hạn."
+            explanation: "Sai vì `Thread.sleep(millis)` đưa thread vào trạng thái `TIMED_WAITING`, không phải `BLOCKED`."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Một thread ở trạng thái `WAITING` tại `LockSupport.park` cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread đang chiếm CPU ở vòng lặp không có điều kiện dừng."
+            explanation: "Sai vì thread ở trạng thái `WAITING` đã nhường CPU cho OS scheduler; vòng lặp chiếm CPU vô tận thường hiện ở trạng thái `RUNNABLE`."
+          - id: B
+            answer: "Thread đang sở hữu toàn bộ monitor mà JVM đang cấp phát."
+            explanation: "Sai vì `LockSupport.park` thường xảy ra khi thread đang chờ tín hiệu/permit (ví dụ pool worker nhàn rỗi hoặc chờ lock `AbstractQueuedSynchronizer`), không đồng nghĩa việc giữ toàn bộ monitor."
+          - id: C
+            answer: "Thread đang được JVM biên dịch bằng C2 compiler."
+            explanation: "Sai vì việc biên dịch JIT C2 chạy trên các compiler thread nền của JVM, không làm application thread đứng ở `WAITING` tại `LockSupport.park`."
+          - id: D
+            answer: "Thread chờ tín hiệu, không chứng minh đang tốn CPU."
+            explanation: "Đúng vì `WAITING` tại `LockSupport.park` cho thấy thread đang tạm dừng chờ `unpark`/tín hiệu (rất phổ biến ở thread pool nhàn rỗi hoặc hàng đợi), không phải tác nhân tiêu tốn CPU."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Hai thread giữ hai monitor khác nhau rồi chờ monitor của nhau; đây là dấu hiệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Starvation do CPU thiếu core trong giai đoạn GC."
+            explanation: "Sai vì starvation là tình trạng thread sẵn sàng chạy nhưng bị trì hoãn tài nguyên kéo dài, khác với chu trình khóa vòng tròn giữa hai thread giữ lock của nhau."
+          - id: B
+            answer: "Safepoint bias do interpreter chưa hoàn thành warm-up."
+            explanation: "Sai vì safepoint bias là hiện tượng lệch mẫu profiler khi chỉ lấy mẫu tại safepoint, không phải tình huống hai thread khóa lẫn nhau."
+          - id: C
+            answer: "GC thrashing do tần suất tạo object tăng mạnh."
+            explanation: "Sai vì GC thrashing xảy ra khi JVM dành gần hết thời gian để thu gom rác do thiếu heap trống, không liên quan đến vòng chờ monitor."
+          - id: D
+            answer: "Deadlock do mỗi thread chờ lock mà thread kia giữ."
+            explanation: "Đúng vì khi Thread A giữ Lock 1 chờ Lock 2 và Thread B giữ Lock 2 chờ Lock 1 tạo thành chu trình phụ thuộc vòng (circular wait), cả hai sẽ kẹt vĩnh viễn ở trạng thái deadlock."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Vì sao nên lấy nhiều thread dump cách nhau khi điều tra một request bị treo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều dump chứng minh mọi thread ở `RUNNABLE` đều dùng CPU."
+            explanation: "Sai vì thread ở trạng thái `RUNNABLE` trong Java vẫn có thể đang chặn ở lời gọi socket/file I/O mức OS chứ không nhất thiết tiêu thụ CPU."
+          - id: B
+            answer: "Chuỗi dump giúp phân biệt chờ kéo dài với trạng thái thoáng qua."
+            explanation: "Đúng vì một thread dump chỉ là ảnh chụp tức thời; lấy chuỗi 3-5 bản cách nhau vài giây giúp xác định thread nào thực sự đứng yên tại cùng stack/lock so với thread đang tiến triển bình thường."
+          - id: C
+            answer: "Một dump đã lưu toàn bộ lịch sử stack của mọi thread trước đó."
+            explanation: "Sai vì thread dump chỉ ghi nhận call stack hiện tại vào đúng thời điểm chụp, không chứa lịch sử quá khứ."
+          - id: D
+            answer: "Nhiều dump cho phép tính chính xác heap retained size từng class."
+            explanation: "Sai vì retained size của đối tượng trên heap chỉ đo được từ heap dump chứ không có trong thread dump."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Trong Java Management API, interface nào cung cấp số thread và thông tin deadlock?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ThreadMXBean` có thread count và API kiểm tra deadlock."
+            explanation: "Đúng vì `java.lang.management.ThreadMXBean` cung cấp các phương thức như `getThreadCount()`, `getDaemonThreadCount()`, `findDeadlockedThreads()` và `findMonitorDeadlockedThreads()`."
+          - id: B
+            answer: "`GarbageCollectorMXBean` tìm deadlock của `ReentrantLock`."
+            explanation: "Sai vì `GarbageCollectorMXBean` chỉ cung cấp số lần thu gom rác và thời gian GC tích lũy."
+          - id: C
+            answer: "`ClassLoadingMXBean` tìm deadlock của `synchronized` blocks."
+            explanation: "Sai vì `ClassLoadingMXBean` chỉ theo dõi số lượng lớp đã nạp và đã giải phóng (unloaded)."
+          - id: D
+            answer: "`MemoryMXBean` cung cấp thread count và API tìm deadlocked threads."
+            explanation: "Sai vì `MemoryMXBean` chỉ quản lý thông tin sử dụng heap, non-heap và kích hoạt GC, không cung cấp thông tin thread hay deadlock."
+        correctAnswerId: A
+
+      - index: 8
+        question: "Muốn lấy CPU time từng Java thread qua JMX, nên chú ý điều kiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thread CPU time chỉ có thể tính bằng kích thước JVM heap dump."
+            explanation: "Sai vì thời gian CPU của thread do hệ điều hành/JVM đo qua `ThreadMXBean`, hoàn toàn không tính từ kích thước heap dump."
+          - id: B
+            answer: "Thread CPU time là thuộc tính có sẵn của MemoryMXBean."
+            explanation: "Sai vì API lấy CPU time theo thread (`getThreadCpuTime`) nằm trên `ThreadMXBean`, không phải `MemoryMXBean`."
+          - id: C
+            answer: "CPU time phải được hỗ trợ và có thể cần bật thread CPU timing."
+            explanation: "Đúng vì theo Javadoc của `ThreadMXBean`, cần kiểm tra `isThreadCpuTimeSupported()` và `isThreadCpuTimeEnabled()` (và gọi `setThreadCpuTimeEnabled(true)` nếu đang tắt) trước khi đọc `getThreadCpuTime(id)`."
+          - id: D
+            answer: "CPU time tương đương elapsed wall time của thread đang WAITING."
+            explanation: "Sai vì khi thread ở trạng thái `WAITING`, nó không chạy trên CPU nên CPU time hầu như không tăng trong khi wall-clock time vẫn trôi."
+        correctAnswerId: C
+
+  - groupID: 2
+    groupName: "Heap Dump, Java Flight Recorder và giám sát bộ nhớ"
+    questions:
+      - index: 0
+        question: "Khi cần ảnh trạng thái object heap để điều tra retention, lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `jcmd <pid> JFR.check <path>` để lấy heap dump."
+            explanation: "Sai vì `JFR.check` chỉ kiểm tra thông tin các bản ghi JFR đang chạy, không tạo heap dump `.hprof`."
+          - id: B
+            answer: "Dùng `jcmd <pid> Thread.print <path>` để lấy heap dump."
+            explanation: "Sai vì `Thread.print` xuất thread dump (call stack của các luồng), không phải ảnh chụp object trên heap."
+          - id: C
+            answer: "Dùng `jcmd <pid> GC.heap_dump <path>` để lấy heap dump."
+            explanation: "Đúng vì `jcmd <pid> GC.heap_dump <path>` xuất toàn bộ đối tượng còn sống (hoặc kèm tùy chọn `-all` cho cả đối tượng chờ thu gom) ra file `.hprof` để phân tích retention và GC roots."
+          - id: D
+            answer: "Dùng `jcmd <pid> VM.flags <path>` để lấy heap dump."
+            explanation: "Sai vì `VM.flags` chỉ liệt kê các cờ JVM đang cấu hình."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Dùng `jcmd <pid> GC.class_histogram` chủ yếu để thu thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thống kê stack trace CPU nóng qua từng instruction."
+            explanation: "Sai vì `GC.class_histogram` không lấy mẫu CPU hay stack trace thực thi."
+          - id: B
+            answer: "Thống kê mọi request HTTP theo response status code."
+            explanation: "Sai vì đây là thống kê mức bộ nhớ JVM theo lớp Java, không phải số liệu HTTP tầng ứng dụng."
+          - id: C
+            answer: "Thống kê tất cả socket đang mở và TCP state."
+            explanation: "Sai vì để xem socket và TCP state ở mức OS thường dùng `ss`/`netstat`/`lsof`, không phải `GC.class_histogram`."
+          - id: D
+            answer: "Thống kê instance count và số byte theo loại class."
+            explanation: "Đúng vì `GC.class_histogram` in bảng tổng hợp nhanh số lượng instance và tổng dung lượng (bytes) theo từng class trên heap mà không cần xuất cả file heap dump lớn."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Trong phân tích heap dump, retained size của một object biểu thị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dung lượng heap được giải phóng nếu loại object khỏi graph tham chiếu."
+            explanation: "Đúng vì retained size của object X là tổng shallow size của X cộng với tất cả các object khác chỉ reachable thông qua X — tức dung lượng bộ nhớ mà GC sẽ thu hồi được nếu X không còn reachable."
+          - id: B
+            answer: "Bộ nhớ native cấp cho mọi thread từng truy cập object."
+            explanation: "Sai vì retained size là chỉ số thuộc đồ thị tham chiếu Java heap, không tính bộ nhớ native stack của các thread."
+          - id: C
+            answer: "Kích thước dữ liệu sau khi nén heap dump thành file ZIP."
+            explanation: "Sai vì retained size là khái niệm cấu trúc đồ thị bộ nhớ runtime trên heap, không liên quan đến kích thước tệp nén."
+          - id: D
+            answer: "Kích thước shallow của header và field riêng object đó."
+            explanation: "Sai vì định nghĩa đó là shallow size (kích thước riêng bản thân object), còn retained size tính cả phần đồ thị con bị giữ lại theo nó."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Khi suspected memory leak, dấu hiệu nào đáng ưu tiên so sánh giữa các heap dump?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chênh lệch số thread JVM khi hai lần chạy garbage collection."
+            explanation: "Sai vì sự dao động số lượng thread tạm thời giữa hai lần GC không trực tiếp chỉ ra đối tượng nào bị rò rỉ trên heap (trừ trường hợp leak chính Thread)."
+          - id: B
+            answer: "Số lệnh bytecode do verifier xử lý trước khi có leak."
+            explanation: "Sai vì bước bytecode verification xảy ra khi nạp lớp và không phản ánh quá trình tích tụ đối tượng sống trên heap."
+          - id: C
+            answer: "Object còn reachable, retained size và chuỗi GC roots."
+            explanation: "Đúng vì so sánh các đối tượng tăng bất thường về số lượng/retained size giữa các mốc thời gian và truy ngược đường dẫn tới GC roots (như static field, ThreadLocal, cache) sẽ chỉ ra nguyên nhân giữ tham chiếu."
+          - id: D
+            answer: "Số frame của method `main` trong mỗi thread dump."
+            explanation: "Sai vì số frame của `main` trong thread dump không đo đếm sự tăng trưởng hay giữ tham chiếu đối tượng trên heap."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Muốn tự tạo heap dump khi HotSpot gặp OutOfMemoryError, cặp option nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `-XX:+HeapDumpOnOutOfMemoryError` và `-XX:HeapDumpPath=...`."
+            explanation: "Đúng vì `-XX:+HeapDumpOnOutOfMemoryError` kích hoạt tự động xuất file `.hprof` ngay khi xảy ra `OutOfMemoryError`, và `-XX:HeapDumpPath=...` chỉ định thư mục hoặc đường dẫn tệp đích."
+          - id: B
+            answer: "Dùng `-XX:StartFlightRecording` và `-XX:NativeMemoryTracking=...`."
+            explanation: "Sai vì `-XX:StartFlightRecording` bật JFR khi khởi động còn `-XX:NativeMemoryTracking` theo dõi bộ nhớ native ngoài heap, cả hai không tự xuất heap dump khi OOM."
+          - id: C
+            answer: "Dùng `-XX:+PrintCompilation` và `-XX:LogFile=...`."
+            explanation: "Sai vì `-XX:+PrintCompilation` ghi nhật ký biên dịch JIT chứ không xuất heap dump."
+          - id: D
+            answer: "Dùng `-XX:+UnlockDiagnosticVMOptions` và `-XX:ErrorFile=...`."
+            explanation: "Sai vì `-XX:ErrorFile` chỉ định đường dẫn file `hs_err_pid.log` khi JVM crash ở mức native (fatal error), không phải heap dump khi Java OOM."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Muốn bắt đầu recording JFR trên JVM đang chạy, command nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `jcmd <pid> JFR.start name=diag settings=profile`."
+            explanation: "Đúng vì `JFR.start` khởi tạo một phiên ghi Java Flight Recorder trên tiến trình đang chạy với tên định danh và cấu hình sự kiện (như `default` hoặc `profile`)."
+          - id: B
+            answer: "Dùng `jcmd <pid> JFR.dump name=diag settings=profile`."
+            explanation: "Sai vì `JFR.dump` dùng để xuất dữ liệu từ một recording đã được khởi chạy từ trước ra tệp `.jfr`, không phải lệnh bắt đầu recording mới."
+          - id: C
+            answer: "Dùng `jcmd <pid> VM.flags name=diag settings=profile`."
+            explanation: "Sai vì `VM.flags` chỉ hiển thị cờ JVM và không quản lý JFR."
+          - id: D
+            answer: "Dùng `jcmd <pid> JFR.check name=diag settings=profile`."
+            explanation: "Sai vì `JFR.check` chỉ kiểm tra thông tin các recording hiện có chứ không khởi động recording mới."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Khi một JFR recording đang chạy, làm gì để ghi dữ liệu ra file mà không dừng recording?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `jcmd <pid> JFR.check name=diag filename=diag.jfr`."
+            explanation: "Sai vì `JFR.check` chỉ in trạng thái recording ra stdout chứ không xuất dữ liệu event ra tệp `.jfr`."
+          - id: B
+            answer: "Dùng `jcmd <pid> JFR.dump name=diag filename=diag.jfr`."
+            explanation: "Đúng vì `JFR.dump` chụp và ghi dữ liệu trong buffer của recording đang hoạt động ra file `diag.jfr` trong khi phiên ghi vẫn tiếp tục chạy."
+          - id: C
+            answer: "Dùng `jcmd <pid> GC.heap_dump name=diag filename=diag.jfr`."
+            explanation: "Sai vì `GC.heap_dump` xuất ảnh chụp heap định dạng `.hprof`, không phải tệp sự kiện JFR."
+          - id: D
+            answer: "Dùng `jcmd <pid> JFR.stop name=diag filename=diag.jfr`."
+            explanation: "Sai vì `JFR.stop` sẽ chấm dứt recording thay vì giữ cho nó tiếp tục chạy."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Trong JFR, event `jdk.ExecutionSample` giúp điều tra vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục toàn bộ nội dung của HTTP request trước đó."
+            explanation: "Sai vì `jdk.ExecutionSample` là sự kiện lấy mẫu stack thực thi định kỳ, không lưu payload hay nội dung HTTP request."
+          - id: B
+            answer: "Ước lượng stack được lấy mẫu khi code tiêu thụ CPU."
+            explanation: "Đúng vì `jdk.ExecutionSample` lấy mẫu call stack của các thread đang chạy mã Java (trạng thái thực thi), giúp nhận diện phương thức và đường dẫn mã tiêu thụ nhiều CPU nhất (hot methods/flame graph)."
+          - id: C
+            answer: "Truy xuất SQL result của mọi connection JDBC đã mở."
+            explanation: "Sai vì sự kiện này không ghi dữ liệu kết quả truy vấn SQL."
+          - id: D
+            answer: "Xác định retained size chính xác cho mọi object heap."
+            explanation: "Sai vì `jdk.ExecutionSample` lấy mẫu thực thi CPU, không tính retained size của đồ thị đối tượng trên heap."
+        correctAnswerId: B
+
+      - index: 8
+        question: "Muốn tìm hotspot cấp phát object với JFR, nên quan sát loại bằng chứng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Allocation events kết hợp stack trace và tốc độ cấp phát."
+            explanation: "Đúng vì các sự kiện cấp phát của JFR (như `jdk.ObjectAllocationInNewTLAB`, `jdk.ObjectAllocationOutsideTLAB` hoặc `jdk.ObjectAllocationSample` trên JDK 16+) ghi nhận loại object, kích thước và stack trace tại điểm cấp phát để tìm allocation hotspot."
+          - id: B
+            answer: "Danh sách TLS certificate kết hợp phiên bản Java bytecode."
+            explanation: "Sai vì chứng chỉ TLS và version bytecode không phản ánh tần suất hay nguồn cấp phát đối tượng trên heap."
+          - id: C
+            answer: "Thông tin DNS cache kết hợp số class loader đang sống."
+            explanation: "Sai vì dữ liệu DNS cache và số lượng class loader không chỉ ra đoạn mã nào đang cấp phát nhiều object."
+          - id: D
+            answer: "Thống kê HTTP status code kết hợp dung lượng file JAR."
+            explanation: "Sai vì HTTP status code và kích thước JAR không giúp xác định stack trace gây áp lực cấp phát bộ nhớ."
+        correctAnswerId: A
+
+      - index: 9
+        question: "Để giám sát heap usage và GC qua JMX, cặp MBean nào sát mục tiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`OperatingSystemMXBean` và `ThreadMXBean` để đọc GC logs."
+            explanation: "Sai vì `OperatingSystemMXBean` đo thông số OS/CPU và `ThreadMXBean` theo dõi luồng, không cung cấp trực tiếp thống kê heap và bộ thu gom rác."
+          - id: B
+            answer: "`ClassLoadingMXBean` và `CompilationMXBean` để đo heap."
+            explanation: "Sai vì hai MBean này lần lượt theo dõi việc nạp lớp và biên dịch JIT, không theo dõi dung lượng heap hay hoạt động GC."
+          - id: C
+            answer: "`MemoryMXBean` và `GarbageCollectorMXBean` tương ứng."
+            explanation: "Đúng vì `MemoryMXBean` cung cấp `getHeapMemoryUsage()` / `getNonHeapMemoryUsage()`, còn `GarbageCollectorMXBean` cung cấp `getCollectionCount()` và `getCollectionTime()` cho từng bộ GC."
+          - id: D
+            answer: "`ThreadMXBean` và `RuntimeMXBean` để đếm GC pauses."
+            explanation: "Sai vì `RuntimeMXBean` cung cấp thông tin tiến trình, classpath, JVM arguments và uptime chứ không đếm số lần hay thời gian GC."
+        correctAnswerId: C
+
+      - index: 10
+        question: "Muốn bật remote JMX cho production, biện pháp bảo vệ nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa password JMX vào query URL để tránh cấu hình TLS."
+            explanation: "Sai vì đưa thông tin xác thực dạng văn bản rõ hoặc bỏ qua TLS làm lộ mật khẩu và mở nguy cơ tấn công nghe lén trên mạng."
+          - id: B
+            answer: "Bind JMX ra public interface để dashboard tự khám phá."
+            explanation: "Sai vì mở cổng JMX ra giao diện mạng công cộng mà không kiểm soát là lỗ hổng bảo mật nghiêm trọng (cho phép gọi MBean thao tác tiến trình JVM)."
+          - id: C
+            answer: "Cho mọi host truy cập cổng JMX trong mạng production."
+            explanation: "Sai vì cần áp dụng nguyên tắc đặc quyền tối thiểu, giới hạn nguồn IP/mạng nội bộ được phép kết nối thay vì mở cho mọi host."
+          - id: D
+            answer: "Giới hạn kết nối, xác thực và bảo vệ truyền thông JMX."
+            explanation: "Đúng vì remote JMX có quyền quan sát và tác động mạnh tới JVM (như kích hoạt heap dump, MBean operations), nên cần giới hạn bind/firewall, bật authentication (`com.sun.management.jmxremote.authenticate`) và mã hóa SSL/TLS."
+        correctAnswerId: D
+
+  - groupID: 3
+    groupName: "Phân tích GC Log, jstat và Native Memory Tracking"
+    questions:
+      - index: 0
+        question: "Với HotSpot JDK 11+, option nào hỗ trợ ghi GC log qua unified logging?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `-Xlog:jfr*:file=gc.log` để ghi unified GC events."
+            explanation: "Sai vì tag `jfr*` ghi log của Java Flight Recorder, không phải sự kiện garbage collector (`gc*`)."
+          - id: B
+            answer: "Dùng `-XX:+PrintGCDetails:file=gc.log` làm unified log."
+            explanation: "Sai vì `-XX:+PrintGCDetails` là cờ kiểu cũ của JDK 8 (đã bị loại bỏ trên JDK 9+) và không dùng cú pháp `:file=` của Unified JVM Logging."
+          - id: C
+            answer: "Dùng `-Xlog:gc*:file=gc.log:time,uptime,level,tags` để ghi unified GC log."
+            explanation: "Đúng vì Unified Logging (JEP 158/271) trên JDK 9+/11+ dùng `-Xlog:gc*` để bật mọi log tag thuộc nhóm GC kèm file đích và các decorator như `time`, `uptime`, `level`, `tags`."
+          - id: D
+            answer: "Dùng `-Xmx:gc.log` để xuất các sự kiện garbage collector."
+            explanation: "Sai vì `-Xmx` dùng để thiết lập dung lượng heap tối đa (ví dụ `-Xmx2g`), không liên quan tới ghi log."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Khi thấy nhiều GC pause dài trùng lúc p99 latency tăng, bước xác minh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem số lượng class loader rồi quy mọi pause về metaspace."
+            explanation: "Sai vì GC pause dài có thể đến từ nhiều nguyên nhân (old gen evacuation, remark, full GC, allocation stall), không thể quy kết hết cho metaspace chỉ dựa vào số class loader."
+          - id: B
+            answer: "Đối chiếu mốc thời gian STW pause với cửa sổ độ trễ tăng."
+            explanation: "Đúng vì so khớp trực tiếp timestamp của các đợt Stop-The-World (STW) pause dài trong GC log với khung thời gian p99 latency tăng đột biến giúp xác nhận hoặc loại trừ GC là nguyên nhân gốc."
+          - id: C
+            answer: "Xem số thread RUNNABLE rồi bỏ qua GC log của thời điểm lỗi."
+            explanation: "Sai vì bỏ qua GC log ngay tại thời điểm p99 tăng sẽ làm mất bằng chứng trực tiếp về độ dài và tần suất STW pause."
+          - id: D
+            answer: "Xem riêng giá trị Xmx rồi suy ra toàn bộ độ trễ do GC."
+            explanation: "Sai vì biết `-Xmx` không cho biết tần suất thu gom hay thời lượng từng lần STW pause thực tế lúc xảy ra sự cố."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Nhật ký cho thấy young GC rất thường xuyên và allocation rate cao; hướng phân tích nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem DNS TTL của JVM để giảm lượng object được cấp phát."
+            explanation: "Sai vì DNS cache TTL chỉ chi phối thời gian lưu phân giải tên miền, không giải thích tỷ lệ cấp phát đối tượng lớn trên heap."
+          - id: B
+            answer: "Xem permission của các file JAR để giảm số lần young GC."
+            explanation: "Sai vì quyền đọc file JAR trên hệ thống tập tin không ảnh hưởng đến tốc độ cấp phát object hay chu kỳ young GC."
+          - id: C
+            answer: "Xem số static method để loại bỏ mọi đợt young collection."
+            explanation: "Sai vì số lượng phương thức `static` không quyết định tốc độ cấp phát bộ nhớ và không thể loại bỏ hoàn toàn young GC."
+          - id: D
+            answer: "Xem nguồn cấp phát, kích thước heap và tốc độ thu gom."
+            explanation: "Đúng vì young GC dày đặc kèm allocation rate cao đòi hỏi truy tìm nơi cấp phát object nhiều nhất (qua JFR allocation profiling), đánh giá kích thước young/total heap và tỷ lệ promotion/thời gian thu gom."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Sau các lần old/full GC, live heap vẫn tăng dần; nhận định chẩn đoán nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết luận JIT inlining thất bại vì heap không giảm về bằng không."
+            explanation: "Sai vì bộ nhớ live heap sau GC không thể giảm về 0 (luôn có dữ liệu đang sử dụng) và hiện tượng không giảm này không liên quan đến JIT inlining."
+          - id: B
+            answer: "Kết luận thread deadlock dù không có thread dump liên quan."
+            explanation: "Sai vì tăng live heap sau full GC là dấu hiệu giữ tham chiếu bộ nhớ (retention), không đủ cơ sở kết luận deadlock khi chưa kiểm tra thread dump."
+          - id: C
+            answer: "Kiểm tra object retention, heap dump và đường dẫn GC roots."
+            explanation: "Đúng vì khi bộ nhớ sống sót sau full GC tăng dần theo hình răng cưa đi lên, cần thu heap dump (hoặc nhiều bản theo thời gian) để phân tích retention và đường dẫn GC roots xem dữ liệu nào bị giữ lại."
+          - id: D
+            answer: "Khẳng định memory leak từ một phép đo bất kể thời gian tải."
+            explanation: "Sai vì một điểm đo đơn lẻ khi tải tăng có thể chỉ là cache/working set hợp lệ; cần theo dõi xu hướng qua nhiều chu kỳ tải và kiểm chứng bằng heap dump."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Muốn theo dõi thống kê GC định kỳ trên JVM đang chạy, lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `javap -gc <pid> 1000` để lấy số liệu GC định kỳ."
+            explanation: "Sai vì `javap` dùng để dịch ngược file `.class`, không có tùy chọn `-gc` theo dõi tiến trình JVM."
+          - id: B
+            answer: "Dùng `jlink -gc <pid> 1000` để lấy số liệu GC định kỳ."
+            explanation: "Sai vì `jlink` dùng để tạo custom Java runtime image từ các module."
+          - id: C
+            answer: "Dùng `jstat -gc <pid> 1000` để lấy số liệu GC định kỳ."
+            explanation: "Đúng vì `jstat -gc <pid> 1000` xuất liên tục mỗi 1000ms dung lượng sử dụng/khả dụng của các vùng Eden, Survivor, Old, Metaspace cùng số lần và tổng thời gian YGC/FGC."
+          - id: D
+            answer: "Dùng `jdeps -gc <pid> 1000` để lấy số liệu GC định kỳ."
+            explanation: "Sai vì `jdeps` là công cụ phân tích phụ thuộc gói tĩnh của bytecode, không theo dõi GC runtime."
+        correctAnswerId: C
+
+      - index: 5
+        question: "Để `jcmd <pid> VM.native_memory summary` cung cấp thống kê NMT, JVM cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật verbose GC log mà không cấu hình Native Memory Tracking."
+            explanation: "Sai vì GC log chỉ ghi nhận hoạt động thu gom trên Java heap/metaspace chứ không kích hoạt theo dõi bộ nhớ native của JVM."
+          - id: B
+            answer: "Bật NMT từ startup, ví dụ `-XX:NativeMemoryTracking=summary`."
+            explanation: "Đúng vì Native Memory Tracking (NMT) phải được bật ngay từ lúc khởi động JVM bằng `-XX:NativeMemoryTracking=summary` (hoặc `detail`); nếu không bật từ đầu, `VM.native_memory` sẽ báo chưa được kích hoạt."
+          - id: C
+            answer: "Bật Java assertions trên từng class được nạp vào JVM."
+            explanation: "Sai vì cờ `-ea`/`-enableassertions` chỉ bật kiểm tra `assert` trong mã Java, không liên quan tới NMT."
+          - id: D
+            answer: "Bật heap dump tự động mỗi khi class loader bị unload."
+            explanation: "Sai vì heap dump không kích hoạt hay cung cấp số liệu phân bổ native memory của JVM."
+        correctAnswerId: B
+
+      - index: 6
+        question: "RSS của JVM lớn hơn nhiều so với heap used; cách hiểu nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RSS chỉ tăng do đối tượng trong young generation chưa thu gom."
+            explanation: "Sai vì đối tượng trong young generation đã nằm trong phần Java heap (thường đã được tính trong committed/used heap), không giải thích phần chênh lệch lớn ngoài heap."
+          - id: B
+            answer: "RSS gồm cả native stacks, code cache và vùng ngoài heap."
+            explanation: "Đúng vì Resident Set Size (RSS) của tiến trình OS bao gồm toàn bộ bộ nhớ vật lý tiến trình đang chiếm: heap đã commit (cả phần chưa used), Metaspace, thread stacks, JIT code cache, GC structures, direct buffers và thư viện native/JNI."
+          - id: C
+            answer: "RSS chỉ phản ánh live object heap vừa qua full GC."
+            explanation: "Sai vì RSS đo ở mức hệ điều hành cho toàn bộ trang nhớ vật lý của tiến trình, lớn hơn nhiều so với riêng live objects trên Java heap."
+          - id: D
+            answer: "RSS theo định nghĩa phải bằng heap used tại cùng thời điểm đo."
+            explanation: "Sai vì ngay cả phần heap đã commit nhưng chưa dùng hết, cùng các vùng non-heap và native memory, đều có thể đóng góp vào RSS."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Khi nghi ngờ rò rỉ `DirectByteBuffer`, bộ bằng chứng nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích stack trace thread rồi tính trực tiếp retained bytes."
+            explanation: "Sai vì thread dump chỉ chứa stack call tại một thời điểm, không có thông tin kích thước vùng nhớ off-heap của các `DirectByteBuffer`."
+          - id: B
+            answer: "Đếm số class được JIT biên dịch và quy đổi ra direct memory."
+            explanation: "Sai vì số lớp được biên dịch JIT thuộc code cache và không quy đổi được sang dung lượng `DirectByteBuffer`."
+          - id: C
+            answer: "Quan sát kích thước Metaspace rồi coi đó là direct-buffer usage."
+            explanation: "Sai vì Metaspace lưu metadata của lớp Java, tách biệt hoàn toàn với vùng nhớ off-heap do `ByteBuffer.allocateDirect` cấp phát."
+          - id: D
+            answer: "Theo dõi direct buffer usage và native memory, đối chiếu heap."
+            explanation: "Đúng vì `DirectByteBuffer` lưu dữ liệu off-heap nhưng vòng đời giải phóng gắn với `Cleaner`/GC của object đại diện trên heap; cần theo dõi `BufferPoolMXBean` (direct), NMT/OS native memory và đối chiếu heap dump (retained `DirectByteBuffer`/Cleaner)."
+        correctAnswerId: D
+
+  - groupID: 4
+    groupName: "Chẩn đoán nghẽn I/O và điều tra sự cố production"
+    questions:
+      - index: 0
+        question: "CPU process thấp nhưng request latency cao, thread dump hay chờ I/O; hướng điều tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo độ trễ DB/network, timeout và tình trạng bão hòa."
+            explanation: "Đúng vì khi CPU thấp và các thread dừng ở lời gọi socket/DB/HTTP I/O, nút thắt nằm ở hệ thống phụ thuộc bên ngoài (query chậm, nghẽn mạng, thiếu timeout hoặc bão hòa pool/kết nối)."
+          - id: B
+            answer: "Tắt thread dump vì trạng thái WAITING chứng minh app khỏe."
+            explanation: "Sai vì thread ở trạng thái chờ I/O hoặc `WAITING` kéo dài khi request đang xử lý chính là dấu hiệu ứng dụng đang bị chặn bởi tài nguyên/hệ thống ngoài."
+          - id: C
+            answer: "Giảm heap tối đa để buộc garbage collector chạy nhiều hơn."
+            explanation: "Sai vì thu hẹp heap chỉ làm tăng áp lực GC và có thể gây thêm STW pause chứ không giải quyết nghẽn I/O."
+          - id: D
+            answer: "Tăng số compiler threads để đẩy nhanh việc nhận HTTP response."
+            explanation: "Sai vì JIT compiler threads biên dịch mã máy CPU, không tăng tốc độ phản hồi từ mạng hoặc cơ sở dữ liệu."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Request treo khi connection pool JDBC đã đầy, bằng chứng nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quan sát class loading count mà bỏ qua pool metrics."
+            explanation: "Sai vì số lượng lớp đã nạp không phản ánh tình trạng cạn kiệt kết nối JDBC."
+          - id: B
+            answer: "Xem pool active/idle/pending cùng stack chờ connection."
+            explanation: "Đúng vì đối chiếu chỉ số pool (active, idle, pending threads, acquisition timeout) với thread dump cho thấy thread nào đang kẹt chờ `getConnection()` và thread nào đang giữ connection quá lâu."
+          - id: C
+            answer: "Quan sát dung lượng JAR trên đĩa thay vì pool acquisition timeout."
+            explanation: "Sai vì kích thước file JAR không liên quan gì tới việc cạn kiệt connection pool lúc chạy."
+          - id: D
+            answer: "Quan sát số JIT compilation và tăng code cache của JVM."
+            explanation: "Sai vì nghẽn tại connection pool JDBC là tranh chấp tài nguyên kết nối DB, không phải do thiếu JIT code cache."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Khi lấy heap dump ở production trong sự cố, điều gì cần cân nhắc trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap dump tự xóa object leak khỏi heap khi tạo file xong."
+            explanation: "Sai vì xuất heap dump chỉ ghi ảnh bộ nhớ ra đĩa (có thể kèm full GC tùy tùy chọn `-all`), không tự giải quyết nguyên nhân rò rỉ."
+          - id: B
+            answer: "Cân nhắc pause, dung lượng và dữ liệu nhạy cảm trong dump."
+            explanation: "Đúng vì xuất heap dump có thể gây STW pause đáng kể trên heap lớn, chiếm nhiều dung lượng ổ đĩa bằng kích thước heap đang dùng, và file `.hprof` chứa toàn bộ dữ liệu trong RAM (token, PII, mật khẩu) nên cần kiểm soát bảo mật."
+          - id: C
+            answer: "Heap dump thay thế JFR nên không cần các số liệu runtime khác."
+            explanation: "Sai vì heap dump chỉ chụp trạng thái bộ nhớ tại một thời điểm, không ghi lại diễn biến CPU, I/O, lock contention hay GC theo dòng thời gian như JFR."
+          - id: D
+            answer: "Heap dump không tác động JVM và không chứa thông tin nhạy cảm."
+            explanation: "Sai vì thao tác dump tạm dừng ứng dụng để duyệt toàn bộ heap và tệp kết quả chứa nguyên vẹn chuỗi/dữ liệu nghiệp vụ nằm trong bộ nhớ."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Để kết luận nguyên nhân CPU tăng sau deployment, cách thu thập bằng chứng nào vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh giá trị Xmx rồi kết luận JIT gây nghẽn CPU."
+            explanation: "Sai vì giá trị `-Xmx` không chứng minh được JIT hay bất kỳ thay đổi mã nào là nguyên nhân làm tăng CPU sau deploy."
+          - id: B
+            answer: "Đếm số file log trong container thay cho profiler."
+            explanation: "Sai vì số lượng file log không xác định được hàm nào hay phân hệ nào đang tiêu thụ chu kỳ CPU."
+          - id: C
+            answer: "Dựa vào một thread dump rồi quy CPU tăng về deployment."
+            explanation: "Sai vì một ảnh chụp thread dump đơn lẻ có thể trùng khoảnh khắc ngẫu nhiên, thiếu bằng chứng định lượng và so sánh trước/sau."
+          - id: D
+            answer: "Đối chiếu CPU, JFR, GC, thread sample với mốc deploy."
+            explanation: "Đúng vì kết hợp dữ liệu tương quan theo thời gian quanh mốc deploy gồm mức dùng CPU (trước/sau), JFR execution/allocation samples, thống kê GC và chuỗi thread dump/top -H giúp xác định chính xác thay đổi nào gây tăng CPU."
+        correctAnswerId: D

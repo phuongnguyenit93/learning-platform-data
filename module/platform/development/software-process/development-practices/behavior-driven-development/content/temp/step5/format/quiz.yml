@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Tư duy BDD, Three Amigos và Example Mapping"
+    questions:
+      - index: 0
+        question: "Trọng tâm thực sự của BDD là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cộng tác khám phá hành vi qua ví dụ"
+            explanation: "Đúng. BDD tập trung vào việc các vai trò nghiệp vụ, phát triển và kiểm thử cùng trao đổi ví dụ cụ thể để làm rõ quy tắc và tạo đồng thuận trước khi lập trình."
+          - id: B
+            answer: "Viết thật nhiều kịch bản Gherkin"
+            explanation: "Sai. Gherkin chỉ là định dạng diễn đạt; viết hàng loạt kịch bản mà thiếu khâu khám phá chung sẽ biến BDD thành lớp test UI nặng nề."
+          - id: C
+            answer: "Tăng coverage cho các method private"
+            explanation: "Sai. BDD quan tâm đến hành vi quan sát được ở mức nghiệp vụ, không nhắm vào chi tiết cài đặt nội bộ như hàm private."
+          - id: D
+            answer: "Định hình bảng dữ liệu trước khi code"
+            explanation: "Sai. Thiết kế lược đồ cơ sở dữ liệu là quyết định kỹ thuật lưu trữ, không phải trọng tâm khám phá hành vi của BDD."
+        correctAnswerId: A
+      - index: 1
+        question: "Three Amigos thường kết hợp những góc nhìn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hạ tầng, bảo mật và cơ sở dữ liệu"
+            explanation: "Sai. Đây là các khía cạnh kỹ thuật chuyên sâu, không phải bộ ba vai trò cốt lõi đại diện cho câu chuyện người dùng trong Three Amigos."
+          - id: B
+            answer: "Nghiệp vụ, phát triển và kiểm thử"
+            explanation: "Đúng. Three Amigos gồm đại diện sản phẩm/BA (đặt mục tiêu nghiệp vụ), lập trình viên (đánh giá tính khả thi và mô hình) và QA/tester (tìm trường hợp biên và phản ví dụ)."
+          - id: C
+            answer: "Thiết kế đồ họa, DevOps và kế toán"
+            explanation: "Sai. Kế toán hay thiết kế đồ họa không phải nhóm ba góc nhìn tiêu chuẩn trong buổi làm rõ user story theo BDD."
+          - id: D
+            answer: "Chỉ trưởng nhóm và quản lý sản phẩm"
+            explanation: "Sai. Thiếu góc nhìn của người trực tiếp lập trình và kiểm thử dễ bỏ sót các ràng buộc kỹ thuật và tình huống biên."
+        correctAnswerId: B
+      - index: 2
+        question: "Mục đích chính của Example Mapping là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế toàn bộ thiết kế kiến trúc"
+            explanation: "Sai. Example Mapping làm rõ yêu cầu hành vi trước khi code chứ không thay thế thiết kế kiến trúc hệ thống."
+          - id: B
+            answer: "Sinh mã Java từ tài liệu nghiệp vụ"
+            explanation: "Sai. Example Mapping là kỹ thuật thảo luận có cấu trúc dùng thẻ màu, không phải công cụ sinh mã tự động."
+          - id: C
+            answer: "Làm rõ quy tắc bằng ví dụ cụ thể"
+            explanation: "Đúng. Kỹ thuật này chia một user story thành các quy tắc (rule), ví dụ minh họa (example) và câu hỏi mở (question) để nhanh chóng phát hiện điểm mơ hồ."
+          - id: D
+            answer: "Đo tốc độ của các bước kiểm thử"
+            explanation: "Sai. Đo thời gian chạy test là việc của test runner hoặc CI, không phải mục tiêu của Example Mapping."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong Example Mapping, rule thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một method Java bắt buộc phải có"
+            explanation: "Sai. Rule diễn đạt quy ước nghiệp vụ ở ngôn ngữ chung, không áp đặt tên hay cấu trúc method Java."
+          - id: B
+            answer: "Một nguyên tắc nghiệp vụ cần minh họa"
+            explanation: "Đúng. Mỗi thẻ rule (thường màu xanh dương) tóm tắt một điều kiện hoặc chính sách nghiệp vụ của story mà phía dưới cần các ví dụ cụ thể chứng minh."
+          - id: C
+            answer: "Một bộ cấu hình cho test runner"
+            explanation: "Sai. Cấu hình test runner thuộc phần kỹ thuật tự động hóa (như JUnit/Cucumber), không phải khái niệm rule trong Example Mapping."
+          - id: D
+            answer: "Một tên file chứa step definition"
+            explanation: "Sai. Tên lớp hay file step definition thuộc tầng cài đặt kiểm thử, không nằm trong bảng Example Mapping."
+        correctAnswerId: B
+      - index: 4
+        question: "Ví dụ trong Example Mapping có vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liệt kê các package cần biên dịch"
+            explanation: "Sai. Danh sách package biên dịch là thông tin cấu trúc dự án phần mềm, không liên quan đến ví dụ nghiệp vụ."
+          - id: B
+            answer: "Mô tả thứ tự triển khai migration"
+            explanation: "Sai. Thứ tự chạy script migration dữ liệu là tác vụ vận hành CSDL."
+          - id: C
+            answer: "Cụ thể hóa kết quả của một quy tắc"
+            explanation: "Đúng. Thẻ ví dụ (thường màu xanh lá) dùng dữ liệu cụ thể để minh họa cách quy tắc vận hành và làm đầu vào trực tiếp cho các scenario sau này."
+          - id: D
+            answer: "Xác nhận framework đang được dùng"
+            explanation: "Sai. Ví dụ nghiệp vụ độc lập với công nghệ hay framework triển khai."
+        correctAnswerId: C
+      - index: 5
+        question: "Thẻ câu hỏi chưa được giải đáp trong Example Mapping gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có lỗi cú pháp trong step definition"
+            explanation: "Sai. Example Mapping diễn ra trước khi viết Gherkin và step definition nên không liên quan lỗi cú pháp mã."
+          - id: B
+            answer: "Có ca test đã chạy và bị lỗi"
+            explanation: "Sai. Ở bước thảo luận yêu cầu chưa chạy bộ test tự động cho story đó."
+          - id: C
+            answer: "Có method production cần tối ưu"
+            explanation: "Sai. Thẻ câu hỏi phản ánh lỗ hổng hiểu biết về yêu cầu nghiệp vụ chứ không nói về tối ưu hiệu năng mã production."
+          - id: D
+            answer: "Có điểm mơ hồ cần trao đổi thêm"
+            explanation: "Đúng. Thẻ câu hỏi (thường màu đỏ) đánh dấu giả định chưa rõ hoặc ngoại lệ chưa chốt, báo hiệu story chưa sẵn sàng để bắt đầu code."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi có hai ví dụ mâu thuẫn, nhóm BDD nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hỏi nghiệp vụ và thống nhất quy tắc"
+            explanation: "Đúng. Phát hiện mâu thuẫn sớm chính là giá trị lớn của BDD; cả nhóm cần đối chiếu lại với Product Owner/nghiệp vụ để chốt hành vi đúng."
+          - id: B
+            answer: "Giữ cả hai rồi viết hai hành vi khác nhau"
+            explanation: "Sai. Giữ hai hành vi trái ngược cho cùng một điều kiện sẽ tạo ra lỗi nghiệp vụ và sự bất nhất trong hệ thống."
+          - id: C
+            answer: "Chọn ví dụ đơn giản hơn để code ngay"
+            explanation: "Sai. Tự ý chọn phương án dễ code mà chưa hỏi nghiệp vụ dễ dẫn đến làm sai yêu cầu thực tế."
+          - id: D
+            answer: "Đổi tên scenario cho không bị trùng"
+            explanation: "Sai. Đổi tên chỉ che đi xung đột về mặt văn bản chứ không giải quyết mâu thuẫn quy tắc."
+        correctAnswerId: A
+      - index: 7
+        question: "Vì sao BDD không đồng nghĩa với viết file .feature?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "File .feature dùng cho kiểm thử đơn vị mức hàm"
+            explanation: "Sai. File .feature mô tả đặc tả hành vi ở cấp tính năng nghiệp vụ chứ không dành cho unit test mức hàm."
+          - id: B
+            answer: "Vì BDD tập trung khám phá và đồng thuận hành vi"
+            explanation: "Đúng. Nếu một nhóm chỉ tự viết file .feature sau khi code xong mà không có đối thoại khám phá chung qua ví dụ, họ chỉ đang dùng công cụ tự động hóa chứ chưa làm BDD."
+          - id: C
+            answer: "BDD áp dụng cho nhóm chưa từng dùng tự động hóa"
+            explanation: "Sai. BDD vẫn rất coi trọng việc tự động hóa các ví dụ chính thành đặc tả chạy được."
+          - id: D
+            answer: "Cucumber thay thế hoàn toàn kiểm thử đơn vị"
+            explanation: "Sai. BDD/Cucumber bổ trợ ở tầng hành vi, không thay thế kiểm thử đơn vị (TDD/unit test)."
+        correctAnswerId: B
+      - index: 8
+        question: "Phản ví dụ trong BDD đặc biệt hữu ích khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Muốn tăng số lượng bước không có assertion"
+            explanation: "Sai. Kịch bản thiếu assertion không kiểm chứng được kết quả nào và không phải mục đích của phản ví dụ."
+          - id: B
+            answer: "Muốn chứng minh mọi nhánh đều giống nhau"
+            explanation: "Sai. Phản ví dụ thường cho thấy tình huống ngoại lệ có hành vi khác hoặc không được phép áp dụng quy tắc."
+          - id: C
+            answer: "Muốn chọn selector CSS cho form đăng nhập"
+            explanation: "Sai. Selector CSS là chi tiết kỹ thuật giao diện, không phải mục tiêu khám phá quy tắc nghiệp vụ."
+          - id: D
+            answer: "Cần làm rõ ranh giới áp dụng quy tắc"
+            explanation: "Đúng. Đưa ra phản ví dụ (khi nào quy tắc không còn đúng hoặc bị từ chối) giúp nhóm xác định chính xác phạm vi và điều kiện biên của nghiệp vụ."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Cấu trúc Gherkin: Feature, Scenario và Given–When–Then"
+    questions:
+      - index: 0
+        question: "Feature trong Gherkin nên mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một khả năng có giá trị với nghiệp vụ"
+            explanation: "Đúng. Mỗi file .feature nhóm các kịch bản xoay quanh một năng lực hay tính năng cụ thể mang lại giá trị cho người dùng hoặc nghiệp vụ."
+          - id: B
+            answer: "Một cấu trúc package trong dự án Java"
+            explanation: "Sai. Tên package kỹ thuật không phản ánh năng lực sản phẩm mà các bên phi kỹ thuật có thể đọc hiểu."
+          - id: C
+            answer: "Một danh sách method trên lớp service"
+            explanation: "Sai. Liệt kê chữ ký method gắn chặt đặc tả vào thiết kế mã nguồn bên trong."
+          - id: D
+            answer: "Một tập các bảng được query nhiều nhất"
+            explanation: "Sai. Bảng dữ liệu thuộc tầng lưu trữ, không phải đơn vị mô tả hành vi người dùng trong Feature."
+        correctAnswerId: A
+      - index: 1
+        question: "Tên Scenario tốt thường ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên hàm Java chạy ở bước cuối"
+            explanation: "Sai. Người đọc nghiệp vụ không cần biết tên hàm Java nội bộ trong tiêu đề kịch bản."
+          - id: B
+            answer: "ID selector của nút bấm trên trang"
+            explanation: "Sai. Selector giao diện dễ thay đổi và không diễn đạt được mục đích nghiệp vụ của kịch bản."
+          - id: C
+            answer: "Kết quả hành vi người dùng cần"
+            explanation: "Đúng. Tiêu đề Scenario ngắn gọn, nêu rõ bối cảnh chính hoặc kết quả nghiệp vụ mong đợi giúp đọc danh sách kịch bản là nắm được quy tắc."
+          - id: D
+            answer: "Thời gian mà script dự kiến thực thi"
+            explanation: "Sai. Thời gian chạy không phản ánh quy tắc hay giá trị hành vi của kịch bản."
+        correctAnswerId: C
+      - index: 2
+        question: "Given dùng để mô tả thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sự kiện chính mà người dùng thực hiện"
+            explanation: "Sai. Sự kiện hoặc hành động chính kích hoạt hệ thống được đặt ở phần When."
+          - id: B
+            answer: "Bối cảnh đã có trước sự kiện"
+            explanation: "Đúng. Given thiết lập trạng thái ban đầu của hệ thống hoặc dữ liệu tiền điều kiện trước khi hành động chính diễn ra."
+          - id: C
+            answer: "Kết quả cuối cùng cần được quan sát"
+            explanation: "Sai. Kết quả đầu ra hoặc thay đổi trạng thái cần kiểm chứng thuộc về phần Then."
+          - id: D
+            answer: "Lỗi được tạo trong bước Then"
+            explanation: "Sai. Given luôn đi trước When để dựng ngữ cảnh chứ không mô tả lỗi kiểm chứng ở bước Then."
+        correctAnswerId: B
+      - index: 3
+        question: "When của một scenario diễn đạt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều kiện chuẩn bị của dữ liệu"
+            explanation: "Sai. Chuẩn bị dữ liệu và trạng thái nền là vai trò của bước Given."
+          - id: B
+            answer: "Giá trị mong đợi sau khi xử lý"
+            explanation: "Sai. Giá trị mong đợi và kết quả quan sát thuộc về phần Then."
+          - id: C
+            answer: "Hành động hoặc sự kiện kích hoạt"
+            explanation: "Đúng. When mô tả hành động cụ thể của tác nhân hoặc sự kiện nghiệp vụ xảy ra làm thay đổi trạng thái hệ thống."
+          - id: D
+            answer: "Hướng dẫn khởi tạo mock repository"
+            explanation: "Sai. Việc cấu hình mock repository là chi tiết cài đặt ở step definition hoặc test setup, không viết trong ngôn ngữ Gherkin."
+        correctAnswerId: C
+      - index: 4
+        question: "Then nên mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chi tiết gọi từng helper method"
+            explanation: "Sai. Kiểm tra lời gọi hàm nội bộ làm đặc tả giòn vỡ mỗi khi refactor cấu trúc lớp bên trong."
+          - id: B
+            answer: "Thứ tự thực hiện từng truy vấn SQL"
+            explanation: "Sai. Thứ tự câu lệnh SQL là chi tiết tầng dữ liệu, không phải kết quả nghiệp vụ."
+          - id: C
+            answer: "Kết quả nghiệp vụ quan sát được"
+            explanation: "Đúng. Then xác nhận đầu ra, trạng thái mới hoặc thông báo mà người dùng/hệ thống ngoài có thể quan sát sau sự kiện When."
+          - id: D
+            answer: "Mức sử dụng bộ nhớ của test runner"
+            explanation: "Sai. Mức RAM của test runner là thông số kỹ thuật môi trường chạy, không thuộc đặc tả nghiệp vụ."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi dùng And hoặc But trong Gherkin, nên bảo đảm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ ngữ nghĩa của bước đứng trước"
+            explanation: "Đúng. Trong Gherkin, And và But kế thừa loại bước ngay trước nó (Given, When hoặc Then), nên nội dung câu phải đúng vai trò đó để kịch bản mạch lạc."
+          - id: B
+            answer: "Mỗi bước tạo một runner mới độc lập"
+            explanation: "Sai. Các bước trong cùng một Scenario chạy trên cùng ngữ cảnh thực thi của Scenario đó."
+          - id: C
+            answer: "Các bước phải đổi luân phiên Given When"
+            explanation: "Sai. Ngược lại, không nên trộn nhiều cặp Given-When-Then xen kẽ trong một Scenario vì làm mờ trọng tâm một ví dụ."
+          - id: D
+            answer: "Mỗi bước gọi cùng một method Java"
+            explanation: "Sai. Mỗi câu mô tả tự nhiên thường ánh xạ tới một step definition phù hợp ngữ nghĩa riêng."
+        correctAnswerId: A
+      - index: 6
+        question: "Scenario Outline phù hợp nhất với tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều quy trình không chia sẻ hành vi"
+            explanation: "Sai. Nếu cấu trúc bước khác nhau hoàn toàn thì không nên gượng ép vào một Scenario Outline mà cần tách thành các Scenario riêng."
+          - id: B
+            answer: "Một lỗi chỉ thấy khi chạy trên production"
+            explanation: "Sai. Lỗi đơn lẻ ở production không tự động đòi hỏi tham số hóa thành nhiều dòng dữ liệu nếu chỉ có một kịch bản tái hiện."
+          - id: C
+            answer: "Một quy tắc thử với nhiều bộ dữ liệu"
+            explanation: "Đúng. Scenario Outline dùng một khung Given–When–Then chứa biến giữ chỗ kết hợp bảng Examples để chạy cùng một quy tắc qua nhiều đầu vào và kết quả biên."
+          - id: D
+            answer: "Một feature không có input hoặc output"
+            explanation: "Sai. Scenario Outline dựa trên việc thay thế tham số đầu vào và đầu ra trong từng hàng của bảng Examples."
+        correctAnswerId: C
+      - index: 7
+        question: "Examples table trong Scenario Outline chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách các dependency của module"
+            explanation: "Sai. Phụ thuộc của module khai báo trong Maven/Gradle chứ không nằm trong bảng Examples của Gherkin."
+          - id: B
+            answer: "Các hook chạy trước và sau test"
+            explanation: "Sai. Hook @Before/@After được viết trong mã Java step definition, không đặt trong bảng Examples."
+          - id: C
+            answer: "Cấu hình kết nối của mọi môi trường"
+            explanation: "Sai. Thông số môi trường nên quản lý bằng file cấu hình riêng thay vì trộn vào đặc tả ví dụ nghiệp vụ."
+          - id: D
+            answer: "Bộ dữ liệu của cùng một kịch bản"
+            explanation: "Đúng. Mỗi hàng trong bảng Examples cung cấp một tổ hợp giá trị cụ thể thay vào các placeholder như <amount> để thực thi kịch bản mẫu."
+        correctAnswerId: D
+      - index: 8
+        question: "Ngôn ngữ của scenario nên xuất phát từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên class trong một framework nhất định"
+            explanation: "Sai. Dùng tên class framework khiến người làm nghiệp vụ khó đọc và làm tài liệu bị trói vào công nghệ."
+          - id: B
+            answer: "Cấu trúc JSON nội bộ của service"
+            explanation: "Sai. Gắn cứng cấu trúc payload JSON vào Gherkin biến tài liệu sống thành chi tiết giao thức khó đọc."
+          - id: C
+            answer: "Thuật ngữ nghiệp vụ cùng được hiểu"
+            explanation: "Đúng. Sử dụng ngôn ngữ chung (Ubiquitous Language) giúp PO, dev và QA hiểu đồng nhất một khái niệm từ hội thoại tới đặc tả và mã nguồn."
+          - id: D
+            answer: "Tên bảng dữ liệu do DBA đặt ra"
+            explanation: "Sai. Tên bảng vật lý thường mang quy ước CSDL, không phù hợp để mô tả hành vi kinh doanh."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Viết kịch bản chất lượng và kiểm soát biên nghiệp vụ"
+    questions:
+      - index: 0
+        question: "Khi cần test một tích hợp chưa sẵn sàng, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng test double có hợp đồng rõ ràng"
+            explanation: "Đúng. Thay thế hệ thống ngoài chưa sẵn sàng bằng stub/fake bám sát hợp đồng đã thống nhất giúp kịch bản chạy nhanh, ổn định và kiểm chứng đúng logic nội bộ."
+          - id: B
+            answer: "Bỏ toàn bộ Then của kịch bản liên quan"
+            explanation: "Sai. Bỏ hết bước kiểm chứng Then làm kịch bản trở nên vô nghĩa vì không xác nhận được bất kỳ kết quả nào."
+          - id: C
+            answer: "Cố định kết quả mock là thành công"
+            explanation: "Sai. Luôn ép mock trả thành công sẽ bỏ lọt toàn bộ kịch bản xử lý lỗi và timeout từ tích hợp ngoài."
+          - id: D
+            answer: "Đổi quy tắc nghiệp vụ cho phù hợp fake"
+            explanation: "Sai. Test double phải mô phỏng đúng hợp đồng phục vụ quy tắc nghiệp vụ chứ không được bẻ cong nghiệp vụ theo fake."
+        correctAnswerId: A
+      - index: 1
+        question: "Yêu cầu hiệu năng chưa đo được thì nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi nó thành scenario luôn pass"
+            explanation: "Sai. Một kiểm thử luôn pass mà không đo gì tạo cảm giác an toàn giả."
+          - id: B
+            answer: "Chỉ kiểm tra mã HTTP thành công"
+            explanation: "Sai. Mã HTTP 200 chỉ chứng tỏ xử lý thành công về chức năng chứ không đo được độ trễ hay thông lượng."
+          - id: C
+            answer: "Đặt ngưỡng và điều kiện đo cụ thể"
+            explanation: "Đúng. Yêu cầu phi chức năng như hiệu năng chỉ kiểm chứng được khi chốt con số ngưỡng (ví dụ p95 dưới 200ms) và bối cảnh tải đo xác định."
+          - id: D
+            answer: "Lấy kết quả một lần chạy trên máy dev"
+            explanation: "Sai. Một lần đo ngẫu nhiên trên máy cá nhân chịu nhiều nhiễu và không đại diện cho điều kiện tải thực tế."
+        correctAnswerId: C
+      - index: 2
+        question: "Then tốt nên tránh phụ thuộc vào yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết quả cuối cùng mà người dùng nhận"
+            explanation: "Sai. Kết quả cuối cùng mà người dùng nhận được chính là thứ Then nên tập trung kiểm chứng."
+          - id: B
+            answer: "Chi tiết kỹ thuật ngoài tầm nghiệp vụ"
+            explanation: "Đúng. Tránh ràng buộc Then vào CSS selector, tên bảng SQL hay log nội bộ giúp kịch bản bền vững trước thay đổi cài đặt và giữ đúng trọng tâm nghiệp vụ."
+          - id: C
+            answer: "Trạng thái đơn hàng mà nghiệp vụ quan tâm"
+            explanation: "Sai. Trạng thái đơn hàng là khái niệm nghiệp vụ cốt lõi cần xác minh trong Then."
+          - id: D
+            answer: "Quy tắc phân quyền đã cùng thống nhất"
+            explanation: "Sai. Kiểm chứng kết quả cho phép hay từ chối theo quy tắc phân quyền là hành vi nghiệp vụ hợp lệ của Then."
+        correctAnswerId: B
+      - index: 3
+        question: "Kịch bản có hàng chục bước thao tác UI nên cải thiện ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm một step cho mỗi lệnh gọi repository"
+            explanation: "Sai. Đưa lệnh gọi repository vào Gherkin chỉ làm kịch bản thêm dài và dính chặt chi tiết kỹ thuật."
+          - id: B
+            answer: "Đổi mọi step thành tên CSS selector"
+            explanation: "Sai. Phơi bày CSS selector biến Gherkin thành script UI thô cứng, cực kỳ dễ gãy khi đổi giao diện."
+          - id: C
+            answer: "Bỏ kiểm chứng đầu ra để rút gọn hơn"
+            explanation: "Sai. Bỏ bước kiểm chứng khiến kịch bản mất giá trị phát hiện lỗi."
+          - id: D
+            answer: "Dùng bước biểu đạt ý định nghiệp vụ"
+            explanation: "Đúng. Nâng mức trừu tượng từ phong cách imperative (nhấp nút X, gõ ô Y) sang declarative (khách hàng đặt đơn với mã giảm giá) và đẩy thao tác UI xuống tầng tự động hóa."
+        correctAnswerId: D
+      - index: 4
+        question: "Negative scenario trong BDD thường nhằm làm rõ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hành vi với đầu vào hoặc quyền sai"
+            explanation: "Đúng. Negative scenario làm rõ cách hệ thống từ chối, báo lỗi hoặc bảo vệ bất biến khi gặp dữ liệu không hợp lệ, thiếu quyền hay trạng thái cấm."
+          - id: B
+            answer: "Chỉ đường xử lý thành công phổ biến nhất"
+            explanation: "Sai. Luồng thành công thông thường là happy path, ngược với mục tiêu của negative scenario."
+          - id: C
+            answer: "Cấu trúc class được dùng khi test chạy"
+            explanation: "Sai. Kịch bản BDD không dùng để mô tả cấu trúc class nội bộ."
+          - id: D
+            answer: "Số lần gọi vào method nội bộ"
+            explanation: "Sai. Đếm số lần gọi hàm nội bộ là chi tiết white-box của unit test với mock, không phải đặc tả hành vi BDD."
+        correctAnswerId: A
+      - index: 5
+        question: "Để kiểm tra ngưỡng giảm giá, bộ ví dụ nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ba đơn hàng có tổng tiền bằng nhau"
+            explanation: "Sai. Ba đơn hàng giống hệt nhau về giá trị chỉ kiểm tra một điểm lặp lại, không kiểm chứng được ranh giới chuyển mức giảm giá."
+          - id: B
+            answer: "Một đơn hàng hợp lệ ngẫu nhiên"
+            explanation: "Sai. Một điểm ngẫu nhiên dễ bỏ sót lỗi lệch một đơn vị (off-by-one) như nhầm giữa > và >= tại ngưỡng."
+          - id: C
+            answer: "Chỉ một đơn hàng ở mức lớn nhất"
+            explanation: "Sai. Chỉ thử mức tối đa không xác minh được đơn dưới ngưỡng có bị áp dụng nhầm giảm giá hay không."
+          - id: D
+            answer: "Ngay dưới, tại và ngay trên ngưỡng"
+            explanation: "Đúng. Phân tích giá trị biên (boundary value analysis) với các mốc sát ranh giới giúp phát hiện chính xác lỗi so sánh <, <= hay >=."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Tự động hóa với Cucumber-JVM, Step Definition và ổn định kiểm thử"
+    questions:
+      - index: 0
+        question: "Cucumber-JVM kết nối Gherkin với mã Java bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Step definition ánh xạ câu mô tả"
+            explanation: "Đúng. Các phương thức Java được gắn annotation như @Given, @When, @Then dùng Cucumber Expression hoặc Regex để khớp từng dòng bước trong file .feature."
+          - id: B
+            answer: "Repository interface dùng cho persistence"
+            explanation: "Sai. Repository interface thuộc tầng lưu trữ của ứng dụng, không phải cầu nối phân tích cú pháp Gherkin."
+          - id: C
+            answer: "Annotation khai báo transaction ở service"
+            explanation: "Sai. Annotation giao dịch quản lý transaction cơ sở dữ liệu của ứng dụng, không ánh xạ câu lệnh Gherkin."
+          - id: D
+            answer: "Một sơ đồ class của tầng controller"
+            explanation: "Sai. Sơ đồ class chỉ là tài liệu thiết kế tĩnh, không thực thi liên kết giữa Gherkin và Java."
+        correctAnswerId: A
+      - index: 1
+        question: "Step definition nên chứa phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ quy tắc nghiệp vụ mới"
+            explanation: "Sai. Quy tắc nghiệp vụ phải nằm trong mã sản phẩm (domain/service); đặt trong step definition sẽ làm test tự viết lại logic để tự kiểm tra chính mình."
+          - id: B
+            answer: "Thao tác nối đặc tả với hệ thống thử"
+            explanation: "Đúng. Step definition chỉ nên làm lớp keo mỏng nhận tham số từ câu Gherkin, gọi vào API/service/driver của hệ thống cần kiểm thử và thực hiện assertion."
+          - id: C
+            answer: "Giá trị cứng để mọi assertion luôn pass"
+            explanation: "Sai. Ép assertion luôn pass làm mất hoàn toàn khả năng phát hiện lỗi thực sự."
+          - id: D
+            answer: "Mã thay thế hoàn toàn service thật"
+            explanation: "Sai. Nếu thay toàn bộ hệ thống thật bằng mã giả trong step definition thì bài kiểm thử không còn kiểm chứng mã sản phẩm."
+        correctAnswerId: B
+      - index: 2
+        question: "Vì sao tránh dùng regex quá rộng cho nhiều step?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dễ bắt nhầm hoặc tạo định nghĩa mơ hồ"
+            explanation: "Đúng. Regex quá rộng như (.*) dễ trùng khớp với nhiều bước mới sau này, gây lỗi AmbiguousStepDefinitionsException hoặc ánh xạ sai sang hàm không mong muốn."
+          - id: B
+            answer: "Làm tất cả feature file tự đổi encoding"
+            explanation: "Sai. Biểu thức chính quy không làm thay đổi bảng mã ký tự của các tệp .feature."
+          - id: C
+            answer: "Buộc test runner chuyển sang chế độ debug"
+            explanation: "Sai. Runner không chuyển sang chế độ debug chỉ vì regex rộng."
+          - id: D
+            answer: "Khiến Cucumber bỏ qua Scenario Outline"
+            explanation: "Sai. Scenario Outline vẫn được mở rộng thành các bước thông thường trước khi đối khớp với step definition."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi hai step definition cùng khớp một bước, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thời gian timeout của test runner"
+            explanation: "Sai. Lỗi trùng khớp bước là lỗi cấu hình ánh xạ tĩnh trước khi chạy bước, tăng timeout không giải quyết được."
+          - id: B
+            answer: "Thu hẹp pattern cho đúng ý nghĩa"
+            explanation: "Đúng. Cần chỉnh lại biểu thức Cucumber/Regex hoặc câu chữ Gherkin để mỗi bước khớp duy nhất một step definition đúng ngữ cảnh."
+          - id: C
+            answer: "Giảm số assert trong Scenario tương ứng"
+            explanation: "Sai. Số lượng assert trong bước Then không liên quan đến việc hai step definition khớp trùng nhau."
+          - id: D
+            answer: "Chạy lặp scenario đến khi được chọn"
+            explanation: "Sai. Cucumber báo lỗi ngay lập tức khi có ambiguity chứ không chọn ngẫu nhiên một step qua các lần chạy."
+        correctAnswerId: B
+      - index: 4
+        question: "Hook Before trong Cucumber nên đảm nhận việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khẳng định toàn bộ quy tắc nghiệp vụ đúng"
+            explanation: "Sai. Việc kiểm chứng quy tắc nghiệp vụ thuộc về bước Then bên trong Scenario, không đặt ở hook chuẩn bị."
+          - id: B
+            answer: "Đổi expected result của các scenario"
+            explanation: "Sai. Hook không được phép sửa đổi kết quả mong đợi đã thống nhất trong file .feature."
+          - id: C
+            answer: "Thay feature text bằng câu mô tả kỹ thuật"
+            explanation: "Sai. Hook chỉ thực thi mã thiết lập/dọn dẹp vòng đời kịch bản, không viết lại nội dung văn bản feature."
+          - id: D
+            answer: "Thiết lập trạng thái kiểm thử thích hợp"
+            explanation: "Đúng. @Before chạy trước mỗi Scenario (hoặc theo tag) để làm sạch dữ liệu, reset test double hoặc khởi tạo ngữ cảnh test cô lập."
+        correctAnswerId: D
+      - index: 5
+        question: "Tag trong Cucumber hữu ích để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy định số lượng field của một object"
+            explanation: "Sai. Tag là siêu dữ liệu đánh dấu trên Feature/Scenario, không kiểm soát cấu trúc field của lớp Java."
+          - id: B
+            answer: "Điều chỉnh kết quả assertion trong Then"
+            explanation: "Sai. Tag dùng để phân loại, lọc chạy hoặc gắn hook có điều kiện chứ không đổi logic assertion nghiệp vụ."
+          - id: C
+            answer: "Biên dịch một class Java riêng biệt"
+            explanation: "Sai. Trình biên dịch Java biên dịch mã nguồn theo cấu hình build, không dựa vào tag Gherkin."
+          - id: D
+            answer: "Chọn nhóm kịch bản chạy theo ngữ cảnh"
+            explanation: "Đúng. Dùng tag như @smoke, @regression hay @wip giúp lọc bộ kịch bản phù hợp cho từng giai đoạn CI hoặc gắn hook riêng cho nhóm đó."
+        correctAnswerId: D
+      - index: 6
+        question: "Test dữ liệu BDD độc lập cần bảo đảm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái dùng một tài khoản luôn bị thay đổi"
+            explanation: "Sai. Dùng chung một bản ghi bị thay đổi liên tục khiến kịch bản sau đọc nhầm trạng thái do kịch bản trước để lại."
+          - id: B
+            answer: "Bắt buộc chạy theo thứ tự định nghĩa"
+            explanation: "Sai. Ép thứ tự chạy làm bộ test giòn và không thể chạy song song hoặc chạy lẻ từng Scenario."
+          - id: C
+            answer: "Không phụ thuộc kết quả scenario chạy trước"
+            explanation: "Đúng. Mỗi Scenario phải tự dựng và cô lập dữ liệu của riêng mình để chạy đúng ở bất kỳ thứ tự nào hay khi chạy song song."
+          - id: D
+            answer: "Chỉ sử dụng dữ liệu lấy từ production"
+            explanation: "Sai. Dữ liệu production thường thay đổi, nhạy cảm về bảo mật và không tái lập được các ca biên một cách chủ động."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi scenario lúc xanh lúc đỏ, cần kiểm tra gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên thư mục chứa các file feature"
+            explanation: "Sai. Nếu sai tên thư mục thì Cucumber sẽ không tìm thấy kịch bản nào chứ không gây hiện tượng lúc xanh lúc đỏ."
+          - id: B
+            answer: "Số lượng comment trong Java method"
+            explanation: "Sai. Comment bị trình biên dịch bỏ qua nên không ảnh hưởng đến tính ổn định khi chạy test."
+          - id: C
+            answer: "Thứ tự tên tag được khai báo"
+            explanation: "Sai. Thứ tự viết các tag trên cùng một Scenario không gây hành vi chập chờn."
+          - id: D
+            answer: "Timing, dữ liệu và phụ thuộc không ổn định"
+            explanation: "Đúng. Flaky test thường bắt nguồn từ race condition bất đồng bộ, rò rỉ dữ liệu dùng chung giữa các kịch bản hoặc phụ thuộc thời gian/mạng thật."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Tài liệu sống, kết hợp ATDD/TDD và cộng tác đội ngũ"
+    questions:
+      - index: 0
+        question: "Khi nào feature files trở thành tài liệu sống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi được cập nhật và kiểm chứng cùng hệ thống"
+            explanation: "Đúng. Tài liệu sống luôn phản ánh đúng hành vi hiện tại của phần mềm vì nó được liên kết trực tiếp với bộ kiểm thử tự động chạy trong mỗi lần build."
+          - id: B
+            answer: "Khi được xuất PDF nhưng không cần chạy"
+            explanation: "Sai. Tài liệu xuất ra bản tĩnh không chạy kiểm chứng sẽ nhanh chóng bị lỗi thời so với mã nguồn."
+          - id: C
+            answer: "Khi có thật nhiều bình luận về từng step"
+            explanation: "Sai. Bình luận tĩnh không đảm bảo đặc tả còn khớp với hành vi thực tế của hệ thống."
+          - id: D
+            answer: "Khi được lưu tách khỏi mọi thay đổi code"
+            explanation: "Sai. Tách rời khỏi kho mã nguồn và quy trình thay đổi code sẽ khiến đặc tả tụt hậu ngay sau vài lần phát hành."
+        correctAnswerId: A
+      - index: 1
+        question: "Một đặc tả chạy xanh nhưng đã lỗi thời nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên vì không có test nào thất bại"
+            explanation: "Sai. Đặc tả sai sự thật nhưng vẫn chạy xanh sẽ đánh lừa người đọc về cách hệ thống thực sự vận hành."
+          - id: B
+            answer: "Xóa mọi scenario để tránh hiểu lầm"
+            explanation: "Sai. Xóa bỏ toàn bộ khiến mất đi tài liệu và lưới bảo vệ cho các hành vi vẫn còn giá trị."
+          - id: C
+            answer: "Đổi tên file nhưng không sửa nội dung"
+            explanation: "Sai. Đổi tên không khắc phục sự sai lệch của các ví dụ và bước kiểm thử bên trong."
+          - id: D
+            answer: "Cập nhật theo quy tắc đang được thống nhất"
+            explanation: "Đúng. Cần rà soát lại cùng các bên liên quan, chỉnh sửa ví dụ và step definition (hoặc loại bỏ phần tính năng đã khai tử) để tài liệu sống luôn trung thực."
+        correctAnswerId: D
+      - index: 2
+        question: "BDD và ATDD có mối quan hệ nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "BDD chỉ được dùng sau khi ATDD đã hoàn tất"
+            explanation: "Sai. Cả hai đều bắt đầu từ bước làm rõ tiêu chí chấp nhận trước khi phát triển chứ không xếp nối tiếp sau khi xong."
+          - id: B
+            answer: "ATDD là một cú pháp bắt buộc trong Cucumber"
+            explanation: "Sai. ATDD là quy trình phát triển theo kiểm thử chấp nhận, không phải một cú pháp riêng của Cucumber."
+          - id: C
+            answer: "Cùng dựa vào ví dụ, BDD nhấn mạnh khám phá hành vi"
+            explanation: "Đúng. ATDD và BDD chia sẻ triết lý dùng tiêu chí/ví dụ chấp nhận dẫn dắt phát triển; BDD mở rộng mạnh khía cạnh đối thoại khám phá và ngôn ngữ chung Given–When–Then."
+          - id: D
+            answer: "Hai cách tiếp cận không thể dùng cùng dự án"
+            explanation: "Sai. Thực tế nhiều nhóm kết hợp tư duy ATDD với thực hành BDD/Specification by Example rất tự nhiên."
+        correctAnswerId: C
+      - index: 3
+        question: "BDD có thể kết hợp với unit-level TDD thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "BDD thay thế toàn bộ phép kiểm thử đơn vị"
+            explanation: "Sai. BDD không bao phủ chi tiết thuật toán nội bộ, nhánh biên kỹ thuật hay thiết kế lớp nhỏ bằng unit test."
+          - id: B
+            answer: "TDD chỉ bắt đầu sau khi release production"
+            explanation: "Sai. TDD diễn ra ngay trong vòng lặp viết code phát triển tính năng, trước khi sản phẩm lên production."
+          - id: C
+            answer: "BDD chỉ đánh giá cấu trúc method private"
+            explanation: "Sai. BDD đánh giá hành vi bên ngoài ở cấp tính năng nghiệp vụ, không nhìn vào method private."
+          - id: D
+            answer: "Ví dụ nghiệp vụ dẫn dắt unit test"
+            explanation: "Đúng. Mô hình Double-Loop (Outside-In): vòng ngoài dùng kịch bản BDD thất bại để xác định mục tiêu tính năng, vòng trong dùng các chu kỳ Red-Green-Refactor của TDD để xây từng thành phần."
+        correctAnswerId: D
+      - index: 4
+        question: "Đặc tả BDD giúp buổi demo thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động quyết định roadmap toàn sản phẩm"
+            explanation: "Sai. Quyết định lộ trình sản phẩm thuộc về chiến lược kinh doanh và Product Owner dựa trên nhiều yếu tố thị trường."
+          - id: B
+            answer: "Cho ví dụ cụ thể để đối chiếu hành vi"
+            explanation: "Đúng. Trong buổi demo/review, đội ngũ có thể đi qua từng ví dụ cụ thể đã thống nhất để chứng minh hệ thống xử lý đúng cả luồng chính lẫn trường hợp biên."
+          - id: C
+            answer: "Chỉ trình bày số dòng code đã viết"
+            explanation: "Sai. Số dòng code không thể hiện giá trị tính năng hay tính đúng đắn hành vi cho các bên liên quan."
+          - id: D
+            answer: "Thay thế tất cả phản hồi của người dùng"
+            explanation: "Sai. Phản hồi thực tế từ người dùng sau demo vẫn rất cần để tinh chỉnh trải nghiệm và ưu tiên tiếp theo."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong dự án nhiều nhóm, ai cần sở hữu đặc tả nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đội kỹ sư viết step definition Java"
+            explanation: "Sai. Nếu chỉ kỹ sư tự động hóa sở hữu đặc tả thì người làm nghiệp vụ dễ tách rời khỏi nội dung và khiến đặc tả sai lệch."
+          - id: B
+            answer: "Những bên chịu trách nhiệm hành vi"
+            explanation: "Đúng. Quyền sở hữu chung thuộc về Product/nghiệp vụ cùng đội phát triển và kiểm thử trực tiếp phụ trách năng lực miền đó (Three Amigos), bảo đảm tính chính xác và sống động."
+          - id: C
+            answer: "Đội quản trị viên vận hành hệ thống CI"
+            explanation: "Sai. Đội CI quản lý hạ tầng chạy pipeline tự động, không chịu trách nhiệm nội dung quy tắc nghiệp vụ."
+          - id: D
+            answer: "Nhóm kỹ sư phụ trách phát hành triển khai"
+            explanation: "Sai. Nhóm phát hành điều phối quy trình release, không định nghĩa các quy tắc hành vi của từng miền sản phẩm."
+        correctAnswerId: B
+      - index: 6
+        question: "Chỉ số nào phản ánh BDD hữu ích hơn số lượng scenario?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số hiểu nhầm nghiệp vụ được phát hiện sớm"
+            explanation: "Đúng. Giá trị cốt lõi của BDD là giảm lỗi do hiểu sai yêu cầu ngay từ khâu Three Amigos/Example Mapping trước khi tốn công viết code."
+          - id: B
+            answer: "Số dòng regex trong mỗi step definition"
+            explanation: "Sai. Nhiều dòng regex phức tạp thường là dấu hiệu bảo trì nặng nề hơn là hiệu quả BDD."
+          - id: C
+            answer: "Số biến cục bộ trong các file Java"
+            explanation: "Sai. Biến cục bộ là chi tiết cài đặt vi mô không phản ánh hiệu quả cộng tác BDD."
+          - id: D
+            answer: "Số lần thay đổi tên package dự án"
+            explanation: "Sai. Số lần đổi tên package không liên quan đến độ rõ ràng của yêu cầu nghiệp vụ."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi quy tắc thay đổi, tài liệu sống nên cập nhật ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ ví dụ cũ vì từng chạy thành công"
+            explanation: "Sai. Giữ ví dụ cũ làm tài liệu sống mâu thuẫn với yêu cầu mới và buộc mã mới không khớp đặc tả."
+          - id: B
+            answer: "Cập nhật ví dụ và test cùng quy tắc"
+            explanation: "Đúng. Khi quy tắc nghiệp vụ thay đổi, phải cập nhật file .feature, step definition và mã thực thi trong cùng một chu kỳ thay đổi để đặc tả luôn đồng bộ."
+          - id: C
+            answer: "Đổi framework trước khi hỏi nghiệp vụ"
+            explanation: "Sai. Đổi công cụ kiểm thử không giải quyết việc quy tắc nghiệp vụ đã thay đổi."
+          - id: D
+            answer: "Đặt thêm tag mà không sửa kết quả"
+            explanation: "Sai. Chỉ gắn thêm tag mà không cập nhật kỳ vọng sẽ bỏ qua lỗi sai hoặc giữ lại ví dụ sai sự thật."
+        correctAnswerId: B

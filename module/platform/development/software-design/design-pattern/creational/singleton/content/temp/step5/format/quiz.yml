@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và khởi tạo cơ bản"
+    questions:
+      - index: 0
+        question: "Mục tiêu cốt lõi của mẫu Singleton là kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy trình lựa chọn subclass sản phẩm tại thời điểm chạy"
+            explanation: "Sai: Quyết định khởi tạo subclass phù hợp ở runtime là mục tiêu của Factory Method hoặc Abstract Factory."
+          - id: "B"
+            answer: "Việc tạo bản sao đối tượng từ một prototype có sẵn"
+            explanation: "Sai: Nhân bản đối tượng từ mẫu có sẵn là mục đích của Prototype Pattern."
+          - id: "C"
+            answer: "Thứ tự cấu hình nhiều tham số trước khi tạo đối tượng"
+            explanation: "Sai: Xây dựng đối tượng nhiều tham số qua từng bước cấu hình là mục tiêu của Builder Pattern."
+          - id: "D"
+            answer: "Số instance của một lớp trong phạm vi quản lý xác định"
+            explanation: "Đúng: Singleton Pattern giới hạn một lớp chỉ có duy nhất một thể hiện (instance) trong phạm vi quản lý (như một classloader/JVM hoặc container) và cung cấp điểm truy cập toàn cục tới thể hiện đó."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao constructor của Singleton thường được khai báo `private`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mọi field của instance đều có kiểu immutable"
+            explanation: "Sai: Modifier `private` trên constructor không làm các field bên trong đối tượng trở nên bất biến."
+          - id: "B"
+            answer: "Cho phép subclass bên ngoài override constructor ảo"
+            explanation: "Sai: Trong Java constructor không được kế thừa hay override, và `private` constructor thậm chí ngăn lớp khác kế thừa."
+          - id: "C"
+            answer: "Hạn chế code bên ngoài tự gọi `new` để tạo instance"
+            explanation: "Đúng: Đặt constructor ở phạm vi `private` chặn mọi lớp bên ngoài gọi trực tiếp `new Singleton()`, buộc caller đi qua factory method kiểm soát như `getInstance()`."
+          - id: "D"
+            answer: "Tự động đăng ký instance vào dependency injection"
+            explanation: "Sai: `private` constructor không liên quan đến cơ chế tự động đăng ký bean vào DI container."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Phương thức `getInstance()` thường có nhiệm vụ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo instance mới cho mỗi lần gọi từ một client"
+            explanation: "Sai: Tạo mới ở mỗi lần gọi là hành vi của factory thông thường hoặc prototype scope, trái ngược với Singleton."
+          - id: "B"
+            answer: "Cung cấp điểm truy cập tới instance được kiểm soát"
+            explanation: "Đúng: `getInstance()` đóng vai trò cổng truy cập tĩnh công khai (public static accessor) trả về duy nhất instance được quản lý (tạo sẵn hoặc khởi tạo trễ khi cần)."
+          - id: "C"
+            answer: "Sao chép trạng thái của instance ra object độc lập"
+            explanation: "Sai: Trả về bản sao độc lập là đặc trưng của `clone()`/Prototype, không phải Singleton."
+          - id: "D"
+            answer: "Ghi mọi thay đổi instance vào repository của hệ thống"
+            explanation: "Sai: `getInstance()` chỉ trả về tham chiếu đến instance duy nhất, không thực hiện lưu trữ xuống repository."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong eager initialization, instance thường được tạo lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ở lần gọi đầu tiên tới một method nghiệp vụ"
+            explanation: "Sai: Tạo instance khi lần đầu sử dụng là cơ chế lazy initialization, không phải eager."
+          - id: "B"
+            answer: "Sau khi thread đầu tiên hoàn thành tác vụ xử lý"
+            explanation: "Sai: Eager initialization không chờ một thread hoàn tất tác vụ nào."
+          - id: "C"
+            answer: "Trong quá trình class được khởi tạo bởi JVM"
+            explanation: "Đúng: Với eager initialization (`private static final S INSTANCE = new S();`), JVM khởi tạo instance một cách an toàn luồng ngay trong pha class initialization trước khi bất kỳ lời gọi `getInstance()` nào chạy."
+          - id: "D"
+            answer: "Khi garbage collector chuẩn bị thu hồi vùng nhớ"
+            explanation: "Sai: Garbage collector chỉ thu hồi các đối tượng không còn tham chiếu, không tạo mới Singleton."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nhược điểm của eager initialization với tài nguyên đắt đỏ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm mọi field mutable tự động trở thành thread safe"
+            explanation: "Sai: Eager initialization chỉ giúp bước tạo instance an toàn luồng chứ không làm mutable field bên trong an toàn luồng."
+          - id: "B"
+            answer: "Buộc mọi caller phải tạo instance bằng reflection"
+            explanation: "Sai: Caller vẫn gọi `getInstance()` bình thường, không cần dùng reflection."
+          - id: "C"
+            answer: "Làm constructor public cho phép tạo vô hạn instance"
+            explanation: "Sai: Singleton dùng eager initialization vẫn giữ constructor `private`."
+          - id: "D"
+            answer: "Có thể khởi tạo cả khi ứng dụng chưa thực sự cần"
+            explanation: "Đúng: Nếu việc khởi tạo tốn nhiều RAM, kết nối mạng hoặc thời gian khởi động nhưng nhánh chức năng đó chưa (hoặc không bao giờ) được gọi tới, eager initialization vẫn tiêu tốn tài nguyên ngay lúc nạp lớp và khó xử lý ngoại lệ khởi tạo linh hoạt."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Đoạn lazy `if(instance==null) instance=new S()` không đồng bộ có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM tự ném exception khi hai thread cùng đọc null"
+            explanation: "Sai: Nhiều thread cùng đọc thấy `instance == null` không gây ra ngoại lệ từ JVM mà âm thầm đi tiếp vào nhánh khởi tạo."
+          - id: "B"
+            answer: "Một thread sẽ tự khóa mọi method của class còn lại"
+            explanation: "Sai: Vì không dùng `synchronized` hay lock nào nên không có thread nào bị khóa lại."
+          - id: "C"
+            answer: "Mọi lời gọi luôn trả về null khi hệ thống tải cao"
+            explanation: "Sai: Mỗi thread sẽ tạo một đối tượng `new S()` khác nhau chứ không trả về `null`."
+          - id: "D"
+            answer: "Hai thread có thể cùng tạo các instance khác nhau"
+            explanation: "Đúng: Trong race condition check-then-act, cả hai thread cùng kiểm tra thấy `instance == null` trước khi bên kia gán xong, dẫn đến khởi tạo hai đối tượng riêng biệt và vi phạm tính duy nhất của Singleton."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Kỹ thuật Thread-safe và Bảo toàn Instance"
+    questions:
+      - index: 0
+        question: "Initialization-on-demand holder trong Java tận dụng tính chất nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mutex của hệ điều hành luôn được giữ suốt đời"
+            explanation: "Sai: Khóa khởi tạo lớp chỉ tồn tại trong pha initialization ngắn ngủi của lớp `Holder`, không giữ mutex suốt đời ứng dụng."
+          - id: "B"
+            answer: "Khởi tạo class của JVM để tạo instance an toàn khi cần"
+            explanation: "Đúng: Trong Holder idiom (`private static class Holder { static final S INSTANCE = new S(); }`), JVM đảm bảo lớp tĩnh lồng nhau `Holder` chỉ được nạp và khởi tạo khi `getInstance()` lần đầu truy cập `Holder.INSTANCE`, đồng thời JLS bảo đảm pha khởi tạo lớp hoàn toàn thread-safe."
+          - id: "C"
+            answer: "Tự dùng một constructor public do compiler sinh ra"
+            explanation: "Sai: Lớp Singleton vẫn giữ constructor `private`, chỉ lớp `Holder` bên trong gọi nó."
+          - id: "D"
+            answer: "Tự viết instance ra disk để các JVM cùng truy cập"
+            explanation: "Sai: Holder idiom là kỹ thuật khởi tạo trong bộ nhớ của một JVM, không ghi ra đĩa."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong double-checked locking, vì sao field `instance` thường cần `volatile`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo visibility và ngăn reorder gây thấy object chưa xong"
+            explanation: "Đúng: Không có `volatile`, trình biên dịch/CPU có thể sắp xếp lại thứ tự lệnh (reordering) khiến thread B thấy biến `instance != null` nhưng các trường bên trong đối tượng chưa được khởi tạo xong, cũng như đảm bảo các thread thấy ngay giá trị mới qua happens-before."
+          - id: "B"
+            answer: "Để JVM tự giải phóng instance giữa các lần gọi"
+            explanation: "Sai: `volatile` chỉ điều phối đọc/ghi bộ nhớ chính và thứ tự lệnh, không làm GC giải phóng biến static."
+          - id: "C"
+            answer: "Để field biến thành bất biến dù đối tượng vẫn mutable"
+            explanation: "Sai: `volatile` không làm tham chiếu `final` hay biến trạng thái nội bộ của đối tượng thành immutable."
+          - id: "D"
+            answer: "Để thay thế hoàn toàn khóa ở nhánh khởi tạo null"
+            explanation: "Sai: Double-checked locking vẫn bắt buộc dùng khối `synchronized` bên trong nhánh `instance == null` đầu tiên để chỉ một thread tạo instance."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Đặt `synchronized` trên toàn bộ `getInstance()` có đánh đổi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua đồng bộ trong đúng lần tạo instance đầu tiên"
+            explanation: "Sai: Mọi lần gọi (kể cả lần đầu lẫn các lần sau) đều phải đi qua khóa `synchronized`."
+          - id: "B"
+            answer: "Cho phép mọi thread đồng thời dựng các instance khác"
+            explanation: "Sai: Khóa `synchronized` trên method tĩnh khóa toàn bộ `Class` object, ngăn hoàn toàn việc tạo trùng instance."
+          - id: "C"
+            answer: "Bảo đảm các method nghiệp vụ trong instance tự an toàn"
+            explanation: "Sai: `synchronized` trên `getInstance()` chỉ bảo vệ việc lấy tham chiếu instance, không đồng bộ hóa các method khác của đối tượng."
+          - id: "D"
+            answer: "Dễ đúng nhưng chịu chi phí đồng bộ mỗi lần truy cập"
+            explanation: "Đúng: Khai báo `public static synchronized S getInstance()` cực kỳ đơn giản và đúng, nhưng ngay cả khi `instance` đã khởi tạo xong từ lâu thì mọi thread gọi `getInstance()` vẫn phải xin/nhả monitor lock tuần tự."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một `enum Singleton { INSTANCE; }` trong Java nổi bật ở lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép lazy khởi tạo lại mỗi lần gọi `values()`"
+            explanation: "Sai: Hằng số enum được khởi tạo một lần khi lớp enum khởi tạo và giữ nguyên, không tạo lại mỗi khi gọi `values()`."
+          - id: "B"
+            answer: "Khởi tạo an toàn và hỗ trợ serialization giữ identity"
+            explanation: "Đúng: `enum` singleton được JVM bảo đảm khởi tạo thread-safe, tự động chống tạo bản sao khi deserialization (không cần `readResolve()`) và chặn khởi tạo thêm bằng reflection."
+          - id: "C"
+            answer: "Cho phép kế thừa từ một lớp concrete khác của ứng dụng"
+            explanation: "Sai: Ngược lại, mọi `enum` đều mặc định kế thừa `java.lang.Enum` nên không thể `extends` thêm lớp khác."
+          - id: "D"
+            answer: "Tự bảo đảm mọi field mutable đều được đồng bộ"
+            explanation: "Sai: `enum` chỉ bảo vệ tính duy nhất của `INSTANCE`, còn các trường mutable bên trong vẫn cần tự đồng bộ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với Singleton thường implements `Serializable`, thao tác nào hay dùng để giữ identity khi đọc lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Override `finalize()` để chặn tạo object khi deserialize"
+            explanation: "Sai: `finalize()` chạy trước khi GC thu hồi đối tượng (và đã bị deprecated), không dùng trong quá trình deserialization."
+          - id: "B"
+            answer: "Thêm `transient` vào mọi method của singleton"
+            explanation: "Sai: `transient` chỉ áp dụng cho field (không áp dụng cho method) để bỏ qua khi tuần tự hóa, không ngăn `ObjectInputStream` tạo object mới."
+          - id: "C"
+            answer: "Cung cấp `readResolve()` trả về instance hiện có"
+            explanation: "Đúng: Khi `ObjectInputStream` đọc xong đối tượng từ luồng byte, nếu lớp định nghĩa phương thức `readResolve()`, JVM sẽ dùng kết quả trả về của `readResolve()` (tức `INSTANCE` hiện có) thay cho instance mới vừa được tạo ra."
+          - id: "D"
+            answer: "Để `serialVersionUID` tự đóng vai trò registry"
+            explanation: "Sai: `serialVersionUID` chỉ là định danh kiểm tra tương thích phiên bản lớp khi serialize/deserialize."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao việc dùng reflection có thể phá Singleton dùng private constructor?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Reflection chỉ gọi được constructor public của tất cả lớp"
+            explanation: "Sai: Nếu reflection chỉ gọi được `public` constructor thì nó đã không thể phá được `private` constructor."
+          - id: "B"
+            answer: "Reflection tự tái sử dụng instance trong biến static"
+            explanation: "Sai: Gọi `Constructor.newInstance()` qua reflection sẽ cấp phát một instance hoàn toàn mới chứ không dùng lại biến `static`."
+          - id: "C"
+            answer: "Reflection luôn bị cấm ở mọi dự án Java hiện đại"
+            explanation: "Sai: Reflection vẫn được dùng hợp pháp rộng rãi bởi các framework (Spring, Jackson, JUnit), dù module system Java 9+ có siết chặt truy cập xuyên module."
+          - id: "D"
+            answer: "Reflection có thể vượt kiểm soát truy cập nếu được phép"
+            explanation: "Đúng: Mã bên ngoài có thể lấy `Constructor` qua `getDeclaredConstructor()`, gọi `setAccessible(true)` (nếu không bị module/security chặn) rồi gọi `newInstance()` để tạo instance thứ hai, trừ khi constructor tự kiểm tra ném lỗi hoặc dùng `enum`."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Phạm vi tồn tại, Trạng thái và Khả năng kiểm thử"
+    questions:
+      - index: 0
+        question: "Một Singleton trong ứng dụng dùng nhiều classloader có giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi classloader có thể có bản static singleton riêng"
+            explanation: "Đúng: Trong Java, danh tính của một lớp được xác định bởi cặp (tên đầy đủ của lớp, ClassLoader nạp nó); vì vậy nếu hai classloader độc lập cùng nạp lớp Singleton đó thì mỗi classloader sẽ giữ một biến `static` riêng."
+          - id: "B"
+            answer: "Mọi classloader bắt buộc chia sẻ đúng một field static"
+            explanation: "Sai: Các classloader không chia sẻ biến `static` trừ khi lớp được nạp từ cùng một parent classloader chung."
+          - id: "C"
+            answer: "Mọi Singleton tự tồn tại chung ở tất cả JVM trên mạng"
+            explanation: "Sai: Singleton chỉ tồn tại trong bộ nhớ heap của từng JVM cục bộ, không tự phân tán qua mạng."
+          - id: "D"
+            answer: "Một classloader chỉ được phép khởi tạo một lớp trong JVM"
+            explanation: "Sai: Một classloader có thể nạp và khởi tạo hàng nghìn lớp khác nhau trong cùng JVM."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Singleton có bảo đảm duy nhất một instance trên hai JVM khác nhau không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; trường static được đồng bộ tự động qua mạng"
+            explanation: "Sai: JVM không tự động đồng bộ biến `static` qua mạng giữa các tiến trình hay máy chủ."
+          - id: "B"
+            answer: "Có; classloader luôn hoạt động trên toàn bộ cluster"
+            explanation: "Sai: Classloader chỉ hoạt động nội bộ bên trong một tiến trình JVM riêng lẻ."
+          - id: "C"
+            answer: "Không; mỗi JVM có trạng thái static của riêng mình"
+            explanation: "Đúng: Khi chạy nhiều instance/container ứng dụng trên các tiến trình JVM khác nhau, mỗi JVM sở hữu vùng nhớ và biến `static` độc lập; muốn điều phối duy nhất toàn cụm cần cơ chế ngoài tiến trình (như distributed lock hoặc leader election)."
+          - id: "D"
+            answer: "Không; vì constructor private chỉ dùng được trong IDE"
+            explanation: "Sai: Modifier `private` là cơ chế phạm vi của ngôn ngữ/JVM lúc chạy, không liên quan đến IDE."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Bean scope `singleton` mặc định của Spring thường có phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một instance duy nhất trên mọi process Java trong mạng"
+            explanation: "Sai: Spring container quản lý bean trong phạm vi cục bộ của container đó, không trải rộng qua các process khác trên mạng."
+          - id: "B"
+            answer: "Một instance mỗi định nghĩa bean trong một Spring container"
+            explanation: "Đúng: Khác với GoF Singleton (một instance mỗi class trên một classloader), `singleton` scope của Spring tạo một instance duy nhất cho mỗi bean definition (theo bean name/ID) trong phạm vi một `ApplicationContext` (có thể có nhiều bean cùng một class Java nếu khai báo khác ID)."
+          - id: "C"
+            answer: "Một instance mới được tạo cho từng HTTP request"
+            explanation: "Sai: Tạo instance mới cho từng HTTP request là `request` scope, không phải `singleton` scope."
+          - id: "D"
+            answer: "Một instance duy nhất cho mọi class cùng implements interface"
+            explanation: "Sai: Mỗi bean definition có định danh riêng được tạo thành instance riêng ngay cả khi chúng cùng triển khai một interface."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Thread-safe initialization của Singleton có đảm bảo method sửa `Map` bên trong an toàn không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; state mutable vẫn cần quy tắc đồng bộ riêng"
+            explanation: "Đúng: Việc khởi tạo Singleton an toàn luồng chỉ đảm bảo mọi thread nhận cùng một tham chiếu instance; các thao tác đọc/ghi đồng thời lên `HashMap` mutable bên trong vẫn sẽ gây race condition nếu không dùng `ConcurrentHashMap` hoặc cơ chế đồng bộ riêng."
+          - id: "B"
+            answer: "Có; field static làm mọi Map operation trở thành atomic"
+            explanation: "Sai: Từ khóa `static` hay việc dùng Singleton không tự biến các thao tác `put`/`get` trên `Map` thường thành atomic."
+          - id: "C"
+            answer: "Có; constructor private tự khóa mọi method public"
+            explanation: "Sai: `private` constructor không tạo bất kỳ khóa đồng bộ nào trên các phương thức nghiệp vụ của lớp."
+          - id: "D"
+            answer: "Không; vì instance được khởi tạo ở cùng một thread"
+            explanation: "Sai: Nguyên nhân mất an toàn nằm ở việc nhiều thread cùng chỉnh sửa trạng thái mutable sau khi instance đã được tạo, không phải vì thread khởi tạo."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao dùng Singleton để giữ dữ liệu riêng của từng request dễ gây lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhiều request có thể dùng chung và ghi đè state của nhau"
+            explanation: "Đúng: Vì tất cả các luồng xử lý HTTP request đều truy cập cùng một instance Singleton duy nhất, lưu dữ liệu theo request (như `currentUser`, `orderId`) vào field của nó sẽ gây trộn lẫn và rò rỉ dữ liệu giữa các người dùng."
+          - id: "B"
+            answer: "Mỗi request mặc định nhận một bản sao instance riêng"
+            explanation: "Sai: Đặc trưng của Singleton là trả về đúng một instance dùng chung, không cấp bản sao riêng theo request."
+          - id: "C"
+            answer: "Singleton tự xóa mọi state ở cuối từng HTTP response"
+            explanation: "Sai: Singleton không nhận biết vòng đời HTTP request/response để tự xóa state."
+          - id: "D"
+            answer: "Đường dẫn API khác nhau luôn có classloader riêng"
+            explanation: "Sai: Mọi đường dẫn API trong cùng ứng dụng web chạy chung classloader của ứng dụng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Singleton bị gọi trực tiếp từ mã nghiệp vụ làm việc unit test khó hơn ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi unit test phải chạy trên một JVM riêng theo quy định"
+            explanation: "Sai: Các unit test thường chạy chung trong một tiến trình JVM, và chính điều này làm trạng thái static của Singleton bị rò rỉ giữa các test case."
+          - id: "B"
+            answer: "Phụ thuộc toàn cục khó thay bằng fake và reset trạng thái"
+            explanation: "Đúng: Lời gọi cứng như `ConfigManager.getInstance()` tạo phụ thuộc ẩn (hidden dependency) vào trạng thái toàn cục tồn tại xuyên suốt bộ test, khiến khó tiêm fake/stub thay thế và dễ gây test nhiễm trạng thái lẫn nhau."
+          - id: "C"
+            answer: "Class dùng Singleton không thể biên dịch trong test"
+            explanation: "Sai: Mã gọi Singleton vẫn biên dịch bình thường trong môi trường test."
+          - id: "D"
+            answer: "Mọi phương thức truy cập Singleton đều không thể mock"
+            explanation: "Sai: Một số công cụ bytecode nâng cao vẫn có thể mock static, nhưng làm vậy nặng nề và giấu đi mùi thiết kế ghép nối chặt."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Thay thế bằng DI, Tài nguyên và Quyết định thiết kế"
+    questions:
+      - index: 0
+        question: "Dependency injection có thể thay thế Singleton viết tay bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Container tạo một instance mới mỗi lần gọi business method"
+            explanation: "Sai: Tạo mới mỗi lần gọi không tương đương với vai trò chia sẻ một thể hiện duy nhất."
+          - id: "B"
+            answer: "Container quản lý một instance và truyền qua interface"
+            explanation: "Đúng: Thay vì tự viết biến `static` và gọi `getInstance()` rải rác, ứng dụng cấu hình DI container tạo một instance duy nhất (lifecycle singleton) và tiêm qua constructor dựa trên interface, giúp giữ đủ tính dùng chung mà vẫn dễ kiểm thử và thay thế."
+          - id: "C"
+            answer: "Container buộc dùng constructor static private của mọi lớp"
+            explanation: "Sai: DI container thường ưu tiên constructor injection công khai để dễ khởi tạo và truyền phụ thuộc rõ ràng."
+          - id: "D"
+            answer: "Container tự làm cho mọi service stateful trở thành stateless"
+            explanation: "Sai: DI container chỉ quản lý vòng đời và lắp ghép bean, không tự biến đổi mã stateful thành stateless."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Singleton nắm một tài nguyên có thể đóng như client mạng cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua cleanup vì instance tồn tại suốt quá trình chạy"
+            explanation: "Sai: Bỏ qua đóng kết nối khi shutdown có thể làm rò rỉ socket, mất dữ liệu đang đệm hoặc khiến tiến trình treo khi tắt."
+          - id: "B"
+            answer: "Tạo client mạng mới ở mỗi lần gọi `getInstance()`"
+            explanation: "Sai: Tạo client mới mỗi lần gọi phá bỏ mục đích tái sử dụng một thể hiện của Singleton và gây cạn kiệt file descriptor."
+          - id: "C"
+            answer: "Quản lý vòng đời và đóng tài nguyên khi ứng dụng dừng"
+            explanation: "Đúng: Cần cung cấp hook đóng tài nguyên (`close()`/`shutdown()`, `@PreDestroy` hoặc shutdown hook) khi ứng dụng kết thúc để dọn dẹp kết nối mạng, thread pool nội bộ và flush dữ liệu an toàn."
+          - id: "D"
+            answer: "Để garbage collector xác nhận giao dịch mạng đã xong"
+            explanation: "Sai: GC không có trách nhiệm xác nhận giao dịch mạng hoàn tất và thời điểm thu hồi của GC là không xác định (hơn nữa Singleton tĩnh thường sống đến hết vòng đời classloader)."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao một Singleton `Connection` duy nhất thường không thay connection pool?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một connection không đáp ứng tốt tải đồng thời và hồi phục"
+            explanation: "Đúng: Một kết nối DB đơn lẻ thường không an toàn hoặc bị nghẽn tuần tự khi nhiều thread truy vấn song song, khó tách ranh giới transaction độc lập cho từng request và thiếu cơ chế loại bỏ/tạo mới kết nối khi rớt mạng như connection pool."
+          - id: "B"
+            answer: "Một connection luôn hỗ trợ vô hạn query song song an toàn"
+            explanation: "Sai: Phần lớn JDBC `Connection` không thread-safe và bị ràng buộc vào một trạng thái transaction/auto-commit tại một thời điểm."
+          - id: "C"
+            answer: "Pooling bắt buộc tạo database khác cho mỗi thread gọi"
+            explanation: "Sai: Connection pool quản lý nhiều kết nối mở sẵn tới cùng một database dùng chung."
+          - id: "D"
+            answer: "Singleton đảm bảo mỗi transaction tự có kết nối độc lập"
+            explanation: "Sai: Ngược lại, dùng chung một Singleton `Connection` làm mọi transaction đụng độ nhau trên cùng một kết nối."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một enum Singleton có thể kế thừa class nghiệp vụ khác không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; enum tự động kế thừa từ mọi superclass"
+            explanation: "Sai: Java chỉ hỗ trợ đơn kế thừa cho class, không cho phép `enum` kế thừa thêm lớp cha tùy ý."
+          - id: "B"
+            answer: "Có; chỉ cần thêm `extends` vào khai báo enum"
+            explanation: "Sai: Cú pháp `enum MySingleton extends BaseClass` sẽ gây lỗi biên dịch ngay trong Java."
+          - id: "C"
+            answer: "Không; vì enum không thể implements interface Java"
+            explanation: "Sai: `enum` trong Java hoàn toàn có thể `implements` một hoặc nhiều interface bình thường."
+          - id: "D"
+            answer: "Không; enum đã kế thừa `java.lang.Enum`"
+            explanation: "Đúng: Trong Java mọi kiểu `enum` đều ngầm định kế thừa `java.lang.Enum<E>` và Java chỉ cho phép đơn kế thừa lớp, nên enum Singleton không thể `extends` class khác (nhưng vẫn `implements` interface được)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "So với lớp chỉ có method `static`, Singleton cho phép điều gì thuận lợi hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc các method static hỗ trợ override đa hình trực tiếp"
+            explanation: "Sai: Các phương thức `static` trong Java được liên kết tĩnh (method hiding), không hỗ trợ override đa hình động."
+          - id: "B"
+            answer: "Tạo object mới mỗi lần truy cập mà vẫn gọi là Singleton"
+            explanation: "Sai: Đã là Singleton thì không tạo object mới ở mỗi lần truy cập."
+          - id: "C"
+            answer: "Cung cấp object có thể triển khai interface và được truyền đi"
+            explanation: "Đúng: Một instance Singleton là đối tượng thực thụ nên có thể `implements` interface, truyền làm tham số hàm, hoán đổi bằng mock/fake khi kiểm thử hoặc áp dụng đa hình và lazy initialization."
+          - id: "D"
+            answer: "Bảo đảm không tồn tại bất kỳ mutable state trong object"
+            explanation: "Sai: Cả lớp chứa biến `static` lẫn Singleton object đều có thể chứa mutable state nếu lập trình viên khai báo."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi nào nên tránh áp dụng Singleton cho một chức năng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi trạng thái riêng từng user cần được cô lập theo phiên"
+            explanation: "Đúng: Dữ liệu gắn với từng phiên người dùng (session) hoặc từng request cần phạm vi cô lập riêng (`Session` / `Request` scope hoặc đối tượng cục bộ), dùng Singleton sẽ gây rò rỉ và ghi đè trạng thái chéo giữa các user."
+          - id: "B"
+            answer: "Khi dịch vụ hoàn toàn stateless được container quản lý"
+            explanation: "Sai: Service không chứa trạng thái (stateless) rất phù hợp để dùng chung một instance duy nhất do DI container quản lý."
+          - id: "C"
+            answer: "Khi cấu hình bất biến dùng chung trong một tiến trình"
+            explanation: "Sai: Dữ liệu cấu hình chỉ đọc/bất biến dùng chung toàn tiến trình là một trường hợp hợp lý để chia sẻ một instance."
+          - id: "D"
+            answer: "Khi cần một điểm truy cập tới bộ mô tả chỉ đọc"
+            explanation: "Sai: Chia sẻ bộ mô tả chỉ đọc dùng chung trong tiến trình ít gây rủi ro tranh chấp hay rò rỉ dữ liệu người dùng."
+        correctAnswerId: "A"

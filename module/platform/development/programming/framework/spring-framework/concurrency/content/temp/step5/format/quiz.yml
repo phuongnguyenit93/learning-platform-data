@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "TaskExecutor, Cấu hình Pool, Quá tải và Truyền Context"
+    questions:
+      - index: 0
+        question: "Trong Spring, `TaskExecutor` cung cấp thao tác cơ bản nào để giao một `Runnable`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `invokeAll(Collection)` để thực thi task"
+            explanation: "Sai: `invokeAll(Collection)` là phương thức của `java.util.concurrent.ExecutorService` dành cho tập `Callable`, không thuộc interface `TaskExecutor` của Spring."
+          - id: "B"
+            answer: "Gọi `publishEvent(Runnable)` để thực thi task"
+            explanation: "Sai: `publishEvent` thuộc `ApplicationEventPublisher` dùng để phát sự kiện ứng dụng trong Spring, không phải phương thức giao tác vụ của `TaskExecutor`."
+          - id: "C"
+            answer: "Gọi `schedule(Runnable, Trigger)` để thực thi task"
+            explanation: "Sai: `schedule(Runnable, Trigger)` thuộc interface `TaskScheduler` để lập lịch chạy theo thời điểm hoặc cron, không phải `TaskExecutor`."
+          - id: "D"
+            answer: "Gọi `execute(Runnable)` để executor xử lý task"
+            explanation: "Đúng: `org.springframework.core.task.TaskExecutor` mở rộng `java.util.concurrent.Executor`, định nghĩa hợp đồng cốt lõi `execute(Runnable task)` để tách rời việc gửi tác vụ khỏi cơ chế thực thi."
+        correctAnswerId: "D"
+      - index: 1
+        question: "`ThreadPoolTaskExecutor` phù hợp khi cần hành vi nào khi chạy nhiều task?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo thread riêng mỗi lần mà không giữ lại worker"
+            explanation: "Sai: hành vi tạo thread mới cho mỗi lần chạy mà không tái sử dụng thuộc về `SimpleAsyncTaskExecutor`, không phải `ThreadPoolTaskExecutor`."
+          - id: "B"
+            answer: "Tái sử dụng các worker thread trong một pool"
+            explanation: "Đúng: `ThreadPoolTaskExecutor` bọc `ThreadPoolExecutor` của JDK, quản lý `corePoolSize`, `maxPoolSize`, hàng đợi và tái sử dụng các worker thread nhằm giảm chi phí tạo/hủy thread."
+          - id: "C"
+            answer: "Thực hiện task trực tiếp trên thread gọi execute"
+            explanation: "Sai: chạy đồng bộ trực tiếp trên caller thread là hành vi mặc định của `SyncTaskExecutor`, không phải pool đa luồng của `ThreadPoolTaskExecutor`."
+          - id: "D"
+            answer: "Chỉ kích hoạt task khi cron trigger đến hạn"
+            explanation: "Sai: chạy tác vụ theo lịch cron là nhiệm vụ của `TaskScheduler` (như `ThreadPoolTaskScheduler`), không phải `ThreadPoolTaskExecutor`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Đặc điểm chính của `SimpleAsyncTaskExecutor` ở cấu hình thread nền tảng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy task đồng bộ trên thread submit của service"
+            explanation: "Sai: `SimpleAsyncTaskExecutor` thực thi bất đồng bộ trên thread mới chứ không chạy đồng bộ trên thread gọi (hành vi đồng bộ là của `SyncTaskExecutor`)."
+          - id: "B"
+            answer: "Tái dùng các worker cốt lõi của ThreadPoolExecutor"
+            explanation: "Sai: `SimpleAsyncTaskExecutor` không dùng `ThreadPoolExecutor` và không duy trì pool worker thread để tái sử dụng."
+          - id: "C"
+            answer: "Tạo thread mới cho từng task, không tái dùng pool"
+            explanation: "Đúng: mặc định `SimpleAsyncTaskExecutor` khởi tạo một thread mới cho mỗi lần gọi `execute` (chỉ có thể giới hạn số lượng chạy đồng thời qua `concurrencyLimit`), không tái sử dụng thread cũ."
+          - id: "D"
+            answer: "Xếp tác vụ vào hàng đợi của fixed worker pool"
+            explanation: "Sai: `SimpleAsyncTaskExecutor` không sử dụng hàng đợi task kết hợp với fixed thread pool như `Executors.newFixedThreadPool` hay `ThreadPoolTaskExecutor`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu muốn task chạy ngay trên thread của người gọi để đơn giản hóa test, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SimpleAsyncTaskExecutor` thực thi Runnable trên caller thread"
+            explanation: "Sai: `SimpleAsyncTaskExecutor` tạo thread mới cho mỗi tác vụ nên thực thi bất đồng bộ trên thread khác với caller."
+          - id: "B"
+            answer: "`VirtualThreadTaskExecutor` thực thi trên caller thread"
+            explanation: "Sai: `VirtualThreadTaskExecutor` tạo một virtual thread mới cho từng tác vụ, không chạy đồng bộ trên caller thread."
+          - id: "C"
+            answer: "`SyncTaskExecutor` thực thi Runnable trên caller thread"
+            explanation: "Đúng: `SyncTaskExecutor` gọi trực tiếp `task.run()` ngay trên thread hiện tại của người gọi, rất hữu ích trong unit test hoặc khi muốn loại bỏ độ phức tạp đa luồng."
+          - id: "D"
+            answer: "`ThreadPoolTaskExecutor` thực thi Runnable trên caller thread"
+            explanation: "Sai: `ThreadPoolTaskExecutor` giao tác vụ cho các worker thread trong pool (trừ trường hợp đặc biệt bão hòa dùng `CallerRunsPolicy`)."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với `ThreadPoolTaskExecutor` và queue rất lớn, vì sao `maxPoolSize` ít phát huy tác dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Task có thể vào queue sau khi pool đạt core size"
+            explanation: "Đúng: theo quy tắc của `ThreadPoolExecutor`, khi số thread đang hoạt động đạt `corePoolSize`, tác vụ mới sẽ được đưa vào queue trước; chỉ khi queue đầy hẳn thì pool mới mở rộng thêm thread tới `maxPoolSize`."
+          - id: "B"
+            answer: "Task bị reject ngay khi worker đạt core pool size"
+            explanation: "Sai: khi vượt `corePoolSize`, tác vụ được xếp vào hàng đợi chứ không bị từ chối ngay; rejection chỉ xảy ra khi cả queue lẫn `maxPoolSize` đều đã đầy."
+          - id: "C"
+            answer: "Pool ưu tiên tăng đến max trước khi enqueue task"
+            explanation: "Sai: đây là hiểu lầm phổ biến; thực tế `ThreadPoolExecutor` ưu tiên đẩy vào hàng đợi sau khi đạt `corePoolSize`, chỉ mở rộng lên `maxPoolSize` khi queue không còn chỗ."
+          - id: "D"
+            answer: "Core threads kết thúc khi queue chưa được lấy hết"
+            explanation: "Sai: các core thread mặc định luôn duy trì hoạt động để xử lý các task trong queue (trừ khi bật `allowCoreThreadTimeOut` và queue đã rỗng hết thời gian chờ)."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong `ThreadPoolTaskExecutor`, đặt `queueCapacity = 0` thường làm thay đổi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng handoff trực tiếp, không đệm task vào queue"
+            explanation: "Đúng: khi `queueCapacity` bằng 0 (hoặc <= 0), `ThreadPoolTaskExecutor` tạo `SynchronousQueue` — mỗi tác vụ phải được trao thẳng cho một worker thread (tạo mới tới `maxPoolSize` nếu cần) thay vì nằm chờ trong bộ đệm."
+          - id: "B"
+            answer: "Bỏ giới hạn max pool size và retry đến khi nhận"
+            explanation: "Sai: `queueCapacity = 0` vẫn tuân thủ nghiêm ngặt `maxPoolSize`; nếu tất cả worker tới `maxPoolSize` đều bận, `RejectedExecutionHandler` sẽ được kích hoạt ngay."
+          - id: "C"
+            answer: "Tạo một hàng đợi vô hạn giữ task đang chờ"
+            explanation: "Sai: hàng đợi vô hạn (hoặc `Integer.MAX_VALUE`) xảy ra khi để `queueCapacity` mặc định của `ThreadPoolTaskExecutor`, ngược lại hoàn toàn với `queueCapacity = 0`."
+          - id: "D"
+            answer: "Gộp các Runnable vào một batch trước khi chạy"
+            explanation: "Sai: `SynchronousQueue` thực hiện trao tay từng `Runnable` một giữa producer và worker thread, không gom batch."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi executor bão hòa, `CallerRunsPolicy` thường áp dụng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ task vừa submit và tiếp tục chạy các task cũ"
+            explanation: "Sai: hành vi âm thầm loại bỏ task mới vừa gửi là của `DiscardPolicy`, không phải `CallerRunsPolicy`."
+          - id: "B"
+            answer: "Loại task cũ nhất trong queue để nhận task mới"
+            explanation: "Sai: hành vi vứt bỏ tác vụ đợi lâu nhất ở đầu queue để nhường chỗ là của `DiscardOldestPolicy`."
+          - id: "C"
+            answer: "Đẩy task sang caller thread nếu executor còn hoạt động"
+            explanation: "Đúng: khi pool và queue đều đầy nhưng executor chưa shutdown, `CallerRunsPolicy` chạy chính `task.run()` trên thread đang gọi `execute/submit`, tạo cơ chế backpressure tự nhiên làm chậm tốc độ gửi mới."
+          - id: "D"
+            answer: "Ném `RejectedExecutionException` tại thời điểm reject"
+            explanation: "Sai: ném `RejectedExecutionException` là hành vi của `AbortPolicy`, không phải `CallerRunsPolicy`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Nếu chọn `ThreadPoolExecutor.AbortPolicy`, task bị từ chối được phản ánh ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném `RejectedExecutionException` khi executor từ chối"
+            explanation: "Đúng: `AbortPolicy` (cũng là chính sách mặc định của `ThreadPoolExecutor`) ném `RejectedExecutionException` ngay lập tức để caller phát hiện tình trạng quá tải và xử lý phù hợp."
+          - id: "B"
+            answer: "Thực thi Runnable trên thread gửi task cho executor"
+            explanation: "Sai: thực thi trên thread gửi task là hành vi của `CallerRunsPolicy`, không phải `AbortPolicy`."
+          - id: "C"
+            answer: "Bỏ Runnable bị reject mà không thông báo cho caller"
+            explanation: "Sai: âm thầm bỏ qua tác vụ bị từ chối mà không ném ngoại lệ là hành vi của `DiscardPolicy`."
+          - id: "D"
+            answer: "Loại task đợi lâu nhất trước khi thêm Runnable mới"
+            explanation: "Sai: loại bỏ tác vụ cũ nhất trong hàng đợi rồi thử enqueue lại là hành vi của `DiscardOldestPolicy`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Để tránh ứng dụng giữ vô hạn task khi tốc độ đến vượt tốc độ xử lý, cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt task timeout dài để task chờ lâu hơn"
+            explanation: "Sai: đặt timeout dài chỉ làm tác vụ tồn đọng lâu hơn trong hàng đợi, không ngăn được sự phình to bộ nhớ khi lượng request mới liên tục vượt năng lực xử lý."
+          - id: "B"
+            answer: "Tăng queue thành vô hạn để tránh tín hiệu reject"
+            explanation: "Sai: queue vô hạn tích tụ backlog không kiểm soát, dễ gây tràn bộ nhớ (`OutOfMemoryError`) và kéo vọt độ trễ toàn hệ thống."
+          - id: "C"
+            answer: "Giữ pool core nhỏ rồi bỏ các metric hàng đợi"
+            explanation: "Sai: bỏ qua metric khiến hệ thống mù thông tin trước sự cố nghẽn, không giải quyết vấn đề tồn đọng task."
+          - id: "D"
+            answer: "Giới hạn queue và xử lý rejection/backpressure"
+            explanation: "Đúng: dùng bounded queue có dung lượng hợp lý kết hợp `RejectedExecutionHandler` (như trả lỗi 429/503 nhanh qua `AbortPolicy` hoặc điều tiết qua `CallerRunsPolicy`) giúp bảo vệ RAM và giữ độ ổn định."
+        correctAnswerId: "D"
+      - index: 9
+        question: "`TaskDecorator` trong `ThreadPoolTaskExecutor` hữu ích chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bọc task tại executor để truyền MDC hoặc trace"
+            explanation: "Đúng: `TaskDecorator.decorate(Runnable)` cho phép chụp lại ngữ cảnh trên thread gửi (như SLF4J MDC, `SecurityContext`, tracing span), thiết lập vào thread worker trước khi `run()` và dọn dẹp ở `finally`."
+          - id: "B"
+            answer: "Chuyển các tác vụ thành cron job trước khi submit"
+            explanation: "Sai: `TaskDecorator` chỉ bọc đối tượng `Runnable` tại thời điểm lập lịch thực thi trên executor, không chuyển task thành cron job."
+          - id: "C"
+            answer: "Giảm corePoolSize khi TaskExecutor đóng bean"
+            explanation: "Sai: vòng đời shutdown và thay đổi kích thước pool do các cấu hình shutdown và `keepAliveSeconds` của `ThreadPoolTaskExecutor` đảm nhiệm, không phải `TaskDecorator`."
+          - id: "D"
+            answer: "Tăng kích thước queue khi lượng Runnable vượt đỉnh"
+            explanation: "Sai: `TaskDecorator` không thể thay đổi dung lượng hàng đợi của `BlockingQueue` bên dưới `ThreadPoolExecutor`."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khi `@Async` đổi thread, cách xử lý context lưu bằng `ThreadLocal` nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin vào ThreadLocal của cha tự có ở thread worker"
+            explanation: "Sai: worker thread trong pool đã được tạo sẵn từ trước nên không tự kế thừa `ThreadLocal` từ request thread; thậm chí `InheritableThreadLocal` cũng không hoạt động đúng khi thread được tái sử dụng trong pool."
+          - id: "B"
+            answer: "Đặt thêm `@Order` để MDC chuyển cùng listener"
+            explanation: "Sai: `@Order` chỉ sắp xếp thứ tự bean hoặc listener, hoàn toàn không sao chép dữ liệu `ThreadLocal`/MDC sang thread khác."
+          - id: "C"
+            answer: "Truyền context qua wrapper hoặc decorator có kiểm soát"
+            explanation: "Đúng: cần chụp giá trị context tại thời điểm gọi (hoặc truyền tường minh qua tham số) rồi dùng `TaskDecorator` / wrapper thiết lập trên worker thread và `clear()` trong khối `finally` để tránh rò rỉ context giữa các task."
+          - id: "D"
+            answer: "Tăng queueCapacity để request context sống xuyên thread"
+            explanation: "Sai: `queueCapacity` chỉ quy định sức chứa hàng đợi của executor, không liên quan đến việc truyền dữ liệu `ThreadLocal` sang worker thread."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "@Async, CompletableFuture, Timeout và Shutdown"
+    questions:
+      - index: 0
+        question: "Muốn Spring xử lý các method `@Async` qua cơ chế proxy, cần kích hoạt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@EnableAsync` trên lớp cấu hình tương ứng"
+            explanation: "Đúng: `@EnableAsync` đăng ký `AsyncAnnotationBeanPostProcessor` để bọc các bean có phương thức `@Async` bằng proxy, chuyển hướng lời gọi sang `TaskExecutor`."
+          - id: "B"
+            answer: "Dùng `@EnableAspectJAutoProxy` mà không bật async"
+            explanation: "Sai: `@EnableAspectJAutoProxy` chỉ kích hoạt cơ chế AspectJ `@Aspect` AOP nói chung, không đăng ký post-processor xử lý `@Async`."
+          - id: "C"
+            answer: "Dùng `@EnableScheduling` trên cấu hình executor"
+            explanation: "Sai: `@EnableScheduling` chỉ kích hoạt bộ lập lịch cho các phương thức gắn `@Scheduled`, không kích hoạt xử lý `@Async`."
+          - id: "D"
+            answer: "Dùng `@EnableTransactionManagement` để bật async"
+            explanation: "Sai: `@EnableTransactionManagement` kích hoạt xử lý `@Transactional`, không liên quan đến việc thực thi bất đồng bộ của `@Async`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao `this.sendEmail()` trong cùng bean thường không kích hoạt `@Async` trên method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bean sẽ tự chuyển lời gọi this sang BeanFactory"
+            explanation: "Sai: lời gọi `this.sendEmail()` trong Java gọi thẳng vào instance mục tiêu hiện tại chứ không tự đi qua `BeanFactory`."
+          - id: "B"
+            answer: "Self-invocation không đi qua Spring proxy xử lý async"
+            explanation: "Đúng: Spring AOP/async mặc định dựa trên dynamic proxy; khi một method trong bean gọi trực tiếp `this.sendEmail()`, lời gọi bỏ qua lớp proxy bên ngoài nên `AsyncExecutionInterceptor` không được kích hoạt."
+          - id: "C"
+            answer: "Spring trì hoãn lời gọi this đến sau context refresh"
+            explanation: "Sai: lời gọi `this` thực thi đồng bộ ngay lập tức tại thời điểm chạy, không bị Spring trì hoãn tới context refresh."
+          - id: "D"
+            answer: "Lời gọi nội bộ tự tạo task trên một pool riêng biệt"
+            explanation: "Sai: vì không qua proxy, `this.sendEmail()` chạy đồng bộ ngay trên thread hiện tại chứ không hề tạo task bất đồng bộ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Method `@Async` muốn caller kết hợp kết quả qua completion stages, kiểu trả về nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Result` để Spring tự bọc giá trị thành Future"
+            explanation: "Sai: proxy `@Async` chỉ hỗ trợ `void` hoặc các kiểu `Future`/`CompletableFuture`; trả về trực tiếp kiểu miền `Result` sẽ khiến giá trị trả về cho caller bị `null` ngay lập tức."
+          - id: "B"
+            answer: "`Optional<Result>` để proxy tự đổi thành async result"
+            explanation: "Sai: `Optional<Result>` không phải kiểu `Future` được Spring `@Async` hỗ trợ để trả kết quả bất đồng bộ hay ghép nối stage."
+          - id: "C"
+            answer: "`ResponseEntity<Result>` để proxy đợi task hoàn thành"
+            explanation: "Sai: `ResponseEntity` là wrapper phản hồi HTTP của Spring MVC/WebFlux, không phải kiểu trả về hợp lệ để `AsyncExecutionInterceptor` trả kết quả từ worker thread."
+          - id: "D"
+            answer: "`CompletableFuture<Result>` trả kết quả từ async"
+            explanation: "Đúng: phương thức `@Async` trả về `CompletableFuture<Result>` (thường dùng `CompletableFuture.completedFuture(result)`) cho phép caller dùng `thenApply`, `thenCompose`, `allOf` để ghép nối bất đồng bộ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nếu có nhiều executor bean, cách chỉ định bean `ioExecutor` cho method async là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `@Order(\"ioExecutor\")` trên method async"
+            explanation: "Sai: `@Order` nhận giá trị số nguyên để xếp thứ tự ưu tiên bean/aspect, không nhận tên bean executor và không chỉ định `TaskExecutor`."
+          - id: "B"
+            answer: "Đặt `@Scheduled(\"ioExecutor\")` trên method async"
+            explanation: "Sai: `@Scheduled` dùng để cấu hình lịch chạy định kỳ (cron, fixedRate, fixedDelay), không dùng để chọn `TaskExecutor` cho `@Async`."
+          - id: "C"
+            answer: "Đặt `@Primary(\"ioExecutor\")` trên method async"
+            explanation: "Sai: `@Primary` là annotation không có tham số đặt ở nơi định nghĩa bean mặc định, không dùng trên method `@Async` để chọn executor theo tên."
+          - id: "D"
+            answer: "Đặt `@Async(\"ioExecutor\")` để chọn executor theo tên"
+            explanation: "Đúng: thuộc tính `value` của `@Async(\"ioExecutor\")` chỉ định rõ tên (qualifier) của bean `Executor`/`TaskExecutor` sẽ thực thi riêng cho phương thức đó."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với Spring async qua proxy, việc gắn `@Async` lên private method thường gặp vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Private method được thực thi qua TaskScheduler mặc định"
+            explanation: "Sai: private method không bị chuyển sang `TaskScheduler`; nó đơn giản không được proxy chặn lại và chạy đồng bộ như phương thức thường."
+          - id: "B"
+            answer: "Private method không được proxy-based advice intercept"
+            explanation: "Đúng: cả JDK dynamic proxy (chỉ proxy phương thức interface public) và CGLIB proxy (override bằng lớp con, không override được `private`) đều không thể chặn lời gọi vào phương thức `private`."
+          - id: "C"
+            answer: "Private method tự có transaction mới khi được gọi nội bộ"
+            explanation: "Sai: cũng vì không qua proxy và thường là self-invocation nên `private` method không kích hoạt cả `@Async` lẫn `@Transactional`."
+          - id: "D"
+            answer: "Private method sẽ tự được mở thành public lúc runtime"
+            explanation: "Sai: Spring proxy không thay đổi mức độ truy cập của mã nguồn từ `private` thành `public` lúc runtime."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Đối với `@Async` method trả `void`, exception không bắt nên được xử lý ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Qua `CompletableFuture.exceptionally` ở caller thread"
+            explanation: "Sai: vì phương thức trả về `void`, caller không nhận được đối tượng `CompletableFuture` hay `Future` nào để gắn `.exceptionally(...)`."
+          - id: "B"
+            answer: "Qua `AsyncUncaughtExceptionHandler` đã được cấu hình"
+            explanation: "Đúng: khi phương thức `@Async` kiểu `void` ném ngoại lệ chưa được bắt trên worker thread, Spring chuyển ngoại lệ đó tới `AsyncUncaughtExceptionHandler` (cấu hình qua `AsyncConfigurer.getAsyncUncaughtExceptionHandler()`)."
+          - id: "C"
+            answer: "Qua `@ControllerAdvice` như exception của HTTP request"
+            explanation: "Sai: tác vụ `void` chạy tách biệt trên worker thread sau khi caller đã tiếp tục/thoát khỏi luồng xử lý request, nên `@ControllerAdvice` không bắt được ngoại lệ này."
+          - id: "D"
+            answer: "Qua `TaskScheduler.schedule` trên từng CompletableFuture"
+            explanation: "Sai: `TaskScheduler.schedule` dùng để lập lịch chạy tác vụ theo thời gian, không phải cơ chế xử lý lỗi chưa bắt cho `@Async` trả `void`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong `CompletableFuture`, operator nào đọc cả kết quả thành công lẫn Throwable?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`thenRun(() -> ...)` chỉ xử lý hai trạng thái"
+            explanation: "Sai: `thenRun` chỉ chạy khi stage trước hoàn thành bình thường (không lỗi) và không nhận giá trị kết quả lẫn `Throwable`."
+          - id: "B"
+            answer: "`thenApply(value -> ...)` chỉ xử lý hai trạng thái"
+            explanation: "Sai: `thenApply` chỉ biến đổi kết quả khi thành công; nếu stage trước ném ngoại lệ thì `thenApply` bị bỏ qua."
+          - id: "C"
+            answer: "`handle((value, error) -> ...)` xử lý cả hai trạng thái"
+            explanation: "Đúng: `handle(BiFunction<T, Throwable, U>)` luôn được gọi dù stage trước thành công (`error == null`) hay thất bại (`value == null`), đồng thời trả về giá trị mới (có thể dùng để phục hồi lỗi)."
+          - id: "D"
+            answer: "`thenAccept(value -> ...)` chỉ xử lý hai trạng thái"
+            explanation: "Sai: `thenAccept` chỉ tiêu thụ giá trị thành công và không được thực thi nếu future hoàn thành với ngoại lệ."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi function của một stage trả tiếp `CompletableFuture<U>`, nên dùng gì để không lồng stage?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`thenAccept` nối stage rồi trả về giá trị U"
+            explanation: "Sai: `thenAccept` nhận `Consumer` và trả về `CompletableFuture<Void>`, không trả về giá trị `U` hay làm phẳng `CompletableFuture<U>`."
+          - id: "B"
+            answer: "`whenComplete` tạo Future<U> mới từ Future<U>"
+            explanation: "Sai: `whenComplete` dùng để quan sát kết quả hoặc lỗi (side effect) và giữ nguyên kiểu/kết quả của stage hiện tại, không làm phẳng hàm trả về `CompletableFuture<U>`."
+          - id: "C"
+            answer: "`thenCompose` nối và làm phẳng các Future"
+            explanation: "Đúng: tương tự `flatMap`, `thenCompose(fn)` nhận hàm trả về `CompletionStage<U>` và làm phẳng kết quả thành `CompletableFuture<U>` thay vì lồng `CompletableFuture<CompletableFuture<U>>`."
+          - id: "D"
+            answer: "`thenApply` tự làm phẳng stage Future nhiều tầng"
+            explanation: "Sai: nếu truyền hàm trả về `CompletableFuture<U>` vào `thenApply`, kết quả sẽ bị lồng thành `CompletableFuture<CompletableFuture<U>>`."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Muốn chạy tiếp sau khi ba `CompletableFuture` đều hoàn tất, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`CompletableFuture.anyOf(a, b, c)` đợi cả ba"
+            explanation: "Sai: `anyOf` hoàn tất ngay khi chỉ cần một trong các `CompletableFuture` đầu tiên hoàn thành, không đợi cả ba."
+          - id: "B"
+            answer: "`CompletableFuture.allOf(a, b, c)` đợi cả ba"
+            explanation: "Đúng: `CompletableFuture.allOf(a, b, c)` trả về một `CompletableFuture<Void>` chỉ hoàn tất sau khi toàn bộ các future truyền vào đều đã kết thúc."
+          - id: "C"
+            answer: "`a.thenApply(fn)` đợi cả ba future kết thúc"
+            explanation: "Sai: `a.thenApply(fn)` chỉ phụ thuộc vào riêng future `a`, không đợi `b` và `c`."
+          - id: "D"
+            answer: "`a.complete(value)` đợi cả ba future kết thúc"
+            explanation: "Sai: `a.complete(value)` ép đặt kết quả hoàn thành cho riêng future `a`, không phải phép kết hợp chờ nhiều future."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Với `CompletableFuture` bị lỗi, API nào tạo kết quả dự phòng dựa trên exception?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`whenComplete((v,e) -> fallback)` đổi giá trị lỗi"
+            explanation: "Sai: `whenComplete` nhận `BiConsumer` (không có giá trị trả về) nên không thay thế được kết quả lỗi bằng giá trị dự phòng."
+          - id: "B"
+            answer: "`thenApply(value -> fallback)` phục hồi sau lỗi"
+            explanation: "Sai: `thenApply` chỉ chạy khi future thành công và bị bỏ qua khi có ngoại lệ."
+          - id: "C"
+            answer: "`thenAccept(value -> fallback)` thay kết quả lỗi"
+            explanation: "Sai: `thenAccept` chỉ chạy khi thành công và trả về `CompletableFuture<Void>`, không xử lý hay phục hồi từ exception."
+          - id: "D"
+            answer: "`exceptionally(ex -> fallback)` phục hồi giá trị"
+            explanation: "Đúng: `exceptionally(Function<Throwable, T>)` chỉ kích hoạt khi stage trước xảy ra ngoại lệ, cho phép chuyển đổi lỗi thành một giá trị dự phòng cùng kiểu `T`."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi gọi `future.orTimeout(2, SECONDS)` trên `CompletableFuture`, điều gì cần nhớ về công việc nền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Future lỗi timeout nhưng tác vụ nền vẫn có thể chạy"
+            explanation: "Đúng: `orTimeout` chỉ hoàn thành đối tượng `CompletableFuture` với `TimeoutException` sau 2 giây để caller không bị treo; nó không tự interrupt hay hủy tác vụ nền đang chạy trên worker thread."
+          - id: "B"
+            answer: "Timeout hoàn thành Future với giá trị mặc định"
+            explanation: "Sai: hoàn thành với giá trị mặc định khi quá hạn là hành vi của `completeOnTimeout(value, 2, SECONDS)`, còn `orTimeout` làm future thất bại với `TimeoutException`."
+          - id: "C"
+            answer: "Timeout đóng executor chứa các pending tasks"
+            explanation: "Sai: `orTimeout` chỉ tác động lên một `CompletableFuture` cụ thể, hoàn toàn không shutdown executor."
+          - id: "D"
+            answer: "Timeout sẽ ngắt thread nền ngay khi đến hạn"
+            explanation: "Sai: `CompletableFuture` không lưu tham chiếu ép ngắt trực tiếp worker thread khi gọi `orTimeout`; nếu cần dừng tác vụ nền, ứng dụng phải dùng cơ chế hủy/timeout hợp tác ở mức task."
+        correctAnswerId: "A"
+      - index: 11
+        question: "Muốn `ThreadPoolTaskExecutor` cố gắng hoàn tất task đang đợi khi context shutdown, đặt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`setAllowCoreThreadTimeOut(true)` cho executor"
+            explanation: "Sai: `setAllowCoreThreadTimeOut(true)` cho phép các core thread tự dừng khi rảnh quá `keepAliveSeconds`, không cấu hình hành vi chờ hoàn tất task khi shutdown."
+          - id: "B"
+            answer: "`setPrestartAllCoreThreads(true)` cho executor"
+            explanation: "Sai: `setPrestartAllCoreThreads(true)` khởi tạo sẵn toàn bộ core thread lúc startup chứ không kiểm soát graceful shutdown."
+          - id: "C"
+            answer: "`setStrictEarlyShutdown(true)` cho executor"
+            explanation: "Sai: `ThreadPoolTaskExecutor` không có thuộc tính cấu hình `setStrictEarlyShutdown` cho graceful shutdown."
+          - id: "D"
+            answer: "`setWaitForTasksToCompleteOnShutdown(true)` trên executor"
+            explanation: "Đúng: `setWaitForTasksToCompleteOnShutdown(true)` (thường kết hợp `setAwaitTerminationSeconds(...)`) khiến executor gọi `shutdown()` thay vì `shutdownNow()` và chờ các task đang chạy/trong queue hoàn tất khi Spring context đóng."
+        correctAnswerId: "D"
+      - index: 12
+        question: "Đối với `Future` từ `ExecutorService.submit`, lời gọi `cancel(true)` trên task đang chạy có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng executor và ngắt các task đang chạy"
+            explanation: "Sai: `future.cancel(true)` chỉ nhắm vào tác vụ gắn với `Future` đó; đóng toàn bộ executor là vai trò của `executor.shutdownNow()`."
+          - id: "B"
+            answer: "Đảm bảo task đã dừng và rollback giao dịch"
+            explanation: "Sai: `cancel(true)` chỉ gửi yêu cầu ngắt, không đảm bảo thread dừng tức thì và không tự động rollback transaction nếu tác vụ không xử lý ngắt/ngoại lệ."
+          - id: "C"
+            answer: "Chỉ hủy kết quả Future sau khi task hoàn thành"
+            explanation: "Sai: nếu task đã hoàn thành rồi thì `cancel(true)` trả về `false` và không hủy được nữa; tham số `mayInterruptIfRunning = true` dùng cho task đang chạy."
+          - id: "D"
+            answer: "Yêu cầu interrupt; tác vụ phải hợp tác để dừng"
+            explanation: "Đúng: trong Java, hủy thread mang tính hợp tác (cooperative); `cancel(true)` đặt cờ interrupt (`Thread.interrupt()`) lên worker thread, và bản thân code trong task phải kiểm tra `Thread.currentThread().isInterrupted()` hoặc bắt `InterruptedException` để thoát."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Task Scheduling với @Scheduled và TaskScheduler"
+    questions:
+      - index: 0
+        question: "Muốn Spring nhận các method `@Scheduled` trong bean, bật cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@EnableTransactionManagement` trên cấu hình"
+            explanation: "Sai: `@EnableTransactionManagement` kích hoạt xử lý giao dịch `@Transactional`, không quét hay lên lịch cho `@Scheduled`."
+          - id: "B"
+            answer: "`@EnableScheduling` trên cấu hình ứng dụng"
+            explanation: "Đúng: `@EnableScheduling` đăng ký `ScheduledAnnotationBeanPostProcessor` để phát hiện các phương thức `@Scheduled` trên các Spring bean và đăng ký chúng vào `TaskScheduler`."
+          - id: "C"
+            answer: "`@EnableAspectJAutoProxy` thay scheduler registration"
+            explanation: "Sai: `@EnableAspectJAutoProxy` phục vụ AOP proxy cho `@Aspect`, không đăng ký các tác vụ định kỳ `@Scheduled`."
+          - id: "D"
+            answer: "`@EnableAsync` trên cấu hình application context"
+            explanation: "Sai: `@EnableAsync` kích hoạt thực thi bất đồng bộ `@Async`, không tự kích hoạt bộ lập lịch cho `@Scheduled`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "`@Scheduled(fixedDelay = 5000)` quy định khoảng cách giữa hai lần chạy thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm 5 giây từ khi lần chạy trước bắt đầu"
+            explanation: "Sai: tính chu kỳ 5 giây kể từ thời điểm bắt đầu lần chạy trước là đặc điểm của `fixedRate`, không phải `fixedDelay`."
+          - id: "B"
+            answer: "Đợi 5 giây sau khi lần chạy trước kết thúc"
+            explanation: "Đúng: `fixedDelay = 5000` (5000 ms) đảm bảo luôn có khoảng nghỉ cố định 5 giây tính từ lúc lần thực thi trước hoàn thành xong cho tới khi lần tiếp theo bắt đầu."
+          - id: "C"
+            answer: "Chạy vào giây thứ năm của mỗi phút theo cron"
+            explanation: "Sai: chạy vào một giây cố định mỗi phút cần dùng biểu thức `cron`, không phải `fixedDelay`."
+          - id: "D"
+            answer: "Chạy lại 5 lần nếu task trước trả lỗi"
+            explanation: "Sai: tham số `fixedDelay` biểu diễn khoảng thời gian trễ tính bằng mili giây, không phải số lần retry khi có lỗi."
+        correctAnswerId: "B"
+      - index: 2
+        question: "`@Scheduled(fixedRate = 5000)` dùng mốc nào để lên lịch lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhịp 5 giây theo thời điểm bắt đầu của lịch"
+            explanation: "Đúng: `fixedRate = 5000` lên lịch thực thi định kỳ mỗi 5000 ms tính theo thời điểm bắt đầu giữa các lần gọi (tức không chờ thời gian nghỉ cố định sau khi kết thúc như `fixedDelay`)."
+          - id: "B"
+            answer: "Nhịp 5 giây tính từ khi event cuối được publish"
+            explanation: "Sai: `fixedRate` dựa trên đồng hồ lịch trình định kỳ của scheduler, không phụ thuộc vào thời điểm phát `ApplicationEvent`."
+          - id: "C"
+            answer: "Nhịp 5 giây tính từ lúc lần trước đã kết thúc"
+            explanation: "Sai: tính khoảng nghỉ 5 giây kể từ lúc lần chạy trước kết thúc là ngữ nghĩa của `fixedDelay`, không phải `fixedRate`."
+          - id: "D"
+            answer: "Nhịp 5 giây tính từ commit của transaction trước"
+            explanation: "Sai: bộ lập lịch `@Scheduled` không gắn chu kỳ lặp vào thời điểm commit transaction."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong `@Scheduled(cron = ...)`, thuộc tính nào chọn múi giờ tính cron?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`locale = \"Asia/Ho_Chi_Minh\"` định múi giờ cron"
+            explanation: "Sai: annotation `@Scheduled` không có thuộc tính `locale`; và locale quy định ngôn ngữ/vùng định dạng chứ không phải timezone."
+          - id: "B"
+            answer: "`zone = \"Asia/Ho_Chi_Minh\"` định múi giờ cron"
+            explanation: "Đúng: thuộc tính `zone` của `@Scheduled` nhận ID múi giờ (theo `ZoneId`/`TimeZone` như `Asia/Ho_Chi_Minh`) để diễn giải biểu thức `cron` độc lập với múi giờ mặc định của máy chủ."
+          - id: "C"
+            answer: "`clock = \"Asia/Ho_Chi_Minh\"` định múi giờ cron"
+            explanation: "Sai: `@Scheduled` không hỗ trợ thuộc tính `clock`."
+          - id: "D"
+            answer: "`timeZone = \"Asia/Ho_Chi_Minh\"` định múi giờ cron"
+            explanation: "Sai: tên thuộc tính chính xác trong `@Scheduled` của Spring Framework là `zone`, không phải `timeZone`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Đối với `@Scheduled(initialDelay = 10000, fixedDelay = 3000)`, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Task đợi khoảng 3 giây trước lần chạy đầu"
+            explanation: "Sai: 3000 ms là `fixedDelay` giữa các lần lặp sau đó, còn thời gian trì hoãn trước lần chạy đầu tiên do `initialDelay` quyết định."
+          - id: "B"
+            answer: "Task chạy ngay rồi chỉ đợi 10 giây cho lần hai"
+            explanation: "Sai: `initialDelay = 10000` áp dụng trước lần chạy đầu tiên sau khi khởi động xong, không phải sau lần chạy thứ nhất."
+          - id: "C"
+            answer: "Task chạy theo cron sau khi chờ 3 giây ban đầu"
+            explanation: "Sai: cấu hình này dùng `fixedDelay`, không dùng biểu thức `cron`, và thời gian chờ ban đầu là 10 giây (`10000` ms)."
+          - id: "D"
+            answer: "Task đợi khoảng 10 giây trước lần chạy đầu"
+            explanation: "Đúng: `initialDelay = 10000` trì hoãn 10 giây trước khi chạy lần đầu tiên, sau đó cứ sau khi mỗi lần chạy kết thúc lại nghỉ `fixedDelay = 3000` (3 giây) rồi chạy tiếp."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Muốn các scheduled job độc lập có worker pool, bean nào của Spring phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ApplicationEventPublisher` chạy cron job trên pool"
+            explanation: "Sai: `ApplicationEventPublisher` là thành phần phát sự kiện đồng bộ/bất đồng bộ trong context, không phải `TaskScheduler` quản lý pool chạy lịch."
+          - id: "B"
+            answer: "`SyncTaskExecutor` chạy cron job trên pool"
+            explanation: "Sai: `SyncTaskExecutor` chỉ triển khai `TaskExecutor` chạy đồng bộ trên caller thread, không phải `TaskScheduler` và không có thread pool."
+          - id: "C"
+            answer: "`ThreadPoolTaskScheduler` dùng pool thực thi lịch"
+            explanation: "Đúng: `ThreadPoolTaskScheduler` triển khai `TaskScheduler` dựa trên `ScheduledThreadPoolExecutor`, cho phép cấu hình `poolSize` để nhiều `@Scheduled` job chạy song song độc lập với nhau."
+          - id: "D"
+            answer: "`SimpleAsyncTaskExecutor` giữ cron scheduler pool"
+            explanation: "Sai: `SimpleAsyncTaskExecutor` là `TaskExecutor` tạo thread mới không theo pool và không có cơ chế lập lịch cron của `TaskScheduler`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Với nhiều scheduled job có tác vụ chờ I/O, cấu hình nào giúp các job khác vẫn được chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `initialDelay` của các job bằng không"
+            explanation: "Sai: đặt `initialDelay = 0` chỉ làm mọi job cố gắng chạy ngay lúc khởi động, dễ làm nghẽn pool hơn nếu chỉ có 1 thread."
+          - id: "B"
+            answer: "Giữ một scheduler thread cho các job I/O dài"
+            explanation: "Sai: mặc định Spring tạo scheduler chỉ có 1 thread (`poolSize = 1`); nếu một job chặn I/O lâu trên thread duy nhất đó, tất cả job khác đều bị trễ lịch."
+          - id: "C"
+            answer: "Tăng `poolSize` của scheduler để có thêm worker"
+            explanation: "Đúng: tăng `poolSize` trên `ThreadPoolTaskScheduler` (hoặc `spring.task.scheduling.pool.size`) cấp nhiều worker thread để khi một job đang chờ I/O thì các job độc lập khác vẫn chạy đúng lịch."
+          - id: "D"
+            answer: "Đặt `fixedDelay` của các job trùng nhau"
+            explanation: "Sai: đặt cùng `fixedDelay` không tạo thêm thread thực thi song song mà còn làm các job dễ tranh chấp lịch vào cùng thời điểm."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Nếu cùng method có hai annotation `@Scheduled` và pool đủ thread, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spring tự gộp cả hai trigger thành một lịch"
+            explanation: "Sai: `@Scheduled` là repeatable annotation (`@Schedules`), Spring đăng ký mỗi `@Scheduled` thành một tác vụ lập lịch riêng biệt chứ không tự gộp hai trigger lại."
+          - id: "B"
+            answer: "Spring chỉ giữ annotation được khai báo trước"
+            explanation: "Sai: cả hai annotation `@Scheduled` trên cùng một phương thức đều được `ScheduledAnnotationBeanPostProcessor` đăng ký hợp lệ."
+          - id: "C"
+            answer: "Spring chỉ đăng ký lịch thứ hai sau khi restart"
+            explanation: "Sai: tất cả các lịch `@Scheduled` đều được quét và đăng ký ngay khi khởi tạo bean trong application context."
+          - id: "D"
+            answer: "Hai lịch độc lập có thể chạy trùng thời điểm"
+            explanation: "Đúng: vì hai trigger được lên lịch độc lập trên pool nhiều thread, phương thức có thể bị hai worker gọi đồng thời nếu hai mốc kích hoạt trùng nhau hoặc lần trước chưa xong, đòi hỏi code phải thread-safe."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Với `SimpleAsyncTaskScheduler` dựa vào virtual threads, loại lịch nào cần thận trọng khi task chặn lâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Fixed-delay chạy trên scheduler thread chung"
+            explanation: "Đúng: trong `SimpleAsyncTaskScheduler`, tác vụ `fixedDelay` chạy trên scheduler thread điều phối chung để biết thời điểm kết thúc trước khi lên lịch lần sau; nếu task chặn lâu, nó có thể làm trễ các lịch khác."
+          - id: "B"
+            answer: "Initial-delay tự bỏ chạy các fixed-delay dài"
+            explanation: "Sai: `initialDelay` chỉ quy định thời gian trễ trước lần chạy đầu tiên, không có cơ chế tự hủy hay bỏ qua các tác vụ `fixedDelay` dài."
+          - id: "C"
+            answer: "Fixed-rate chạy trực tiếp trong transaction caller"
+            explanation: "Sai: các tác vụ lập lịch chạy độc lập trên scheduler, không có caller bên ngoài truyền transaction vào."
+          - id: "D"
+            answer: "Cron tự đổi task blocking sang asynchronous API"
+            explanation: "Sai: `@Scheduled(cron = ...)` chỉ xác định thời điểm kích hoạt, không tự viết lại hay chuyển đổi các lời gọi I/O đồng bộ (blocking) thành non-blocking/asynchronous API."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Virtual Threads, An toàn Đồng thời, Kiểm thử và Giám sát"
+    questions:
+      - index: 0
+        question: "Spring cung cấp executor nào tạo virtual thread cho mỗi task trên JDK hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SyncTaskExecutor` tạo virtual thread trên mỗi lần gọi"
+            explanation: "Sai: `SyncTaskExecutor` chạy đồng bộ trên chính thread đang gọi, không tạo virtual thread hay platform thread mới."
+          - id: "B"
+            answer: "`ConcurrentTaskScheduler` tạo virtual thread mỗi task"
+            explanation: "Sai: `ConcurrentTaskScheduler` là lớp adapter bọc một `ScheduledExecutorService` sẵn có để dùng làm `TaskScheduler`, không tự mặc định sinh virtual thread."
+          - id: "C"
+            answer: "`ThreadPoolTaskExecutor` là virtual thread pool mặc định"
+            explanation: "Sai: `ThreadPoolTaskExecutor` quản lý một pool cố định/giới hạn các platform thread tái sử dụng; virtual threads vốn nhẹ nên được tạo mới theo từng task chứ không cần pool."
+          - id: "D"
+            answer: "`VirtualThreadTaskExecutor` tạo virtual thread mỗi task"
+            explanation: "Đúng: từ Spring Framework 6.1 (trên JDK 21+), `VirtualThreadTaskExecutor` tạo một virtual thread mới cho mỗi `Runnable` được gửi tới, phù hợp với mô hình thread-per-task nhẹ nhàng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Virtual threads đặc biệt hữu ích khi loại workload nào chiếm phần lớn thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Task chỉ tính toán CPU nặng liên tục trên mỗi core"
+            explanation: "Sai: với tác vụ CPU-bound thuần túy, thông lượng tối đa bị giới hạn bởi số nhân CPU vật lý; tạo hàng nghìn virtual thread không làm tính toán nhanh hơn mà còn tăng chi phí chuyển ngữ cảnh."
+          - id: "B"
+            answer: "Task nắm synchronized monitor trong phần lớn thời gian"
+            explanation: "Sai: trên JDK 21, khối `synchronized` thực hiện I/O blocking hoặc giữ monitor lâu có thể gây pinning carrier thread, làm giảm mạnh lợi thế của virtual threads."
+          - id: "C"
+            answer: "Task chờ I/O blocking với nhiều phiên đồng thời"
+            explanation: "Đúng: khi virtual thread gặp tác vụ chờ I/O blocking (gọi HTTP, DB, socket), JVM tự động unmount nó khỏi carrier thread để carrier phục vụ virtual thread khác, giúp mở rộng tới hàng chục nghìn kết nối đồng thời."
+          - id: "D"
+            answer: "Task cần thread pool số lượng nhỏ và cố định"
+            explanation: "Sai: virtual threads không được thiết kế để tái sử dụng trong một pool kích thước nhỏ cố định; nếu muốn giới hạn độ đồng thời nên dùng `Semaphore` thay vì pool."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao virtual threads vẫn cần giới hạn concurrency khi gọi database?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Connection pool DB vẫn có giới hạn tài nguyên riêng"
+            explanation: "Đúng: dù có thể tạo hàng chục nghìn virtual thread rất rẻ, nhưng HikariCP connection pool và bản thân database server chỉ chịu được một số lượng kết nối và truy vấn đồng thời hữu hạn; thiếu giới hạn (như `Semaphore` hoặc pool DB nhỏ hợp lý) sẽ gây nghẽn chờ connection hoặc quá tải DB."
+          - id: "B"
+            answer: "Executor tự mở rộng max connections trên database"
+            explanation: "Sai: `TaskExecutor` hay virtual threads của ứng dụng Java không có quyền hay cơ chế tự tăng tham số `max_connections` trên máy chủ database."
+          - id: "C"
+            answer: "Virtual threads cung cấp connection DB không giới hạn"
+            explanation: "Sai: virtual thread chỉ là luồng thực thi nhẹ trong JVM, không tạo thêm kết nối mạng hay giấy phép/tài nguyên phía database."
+          - id: "D"
+            answer: "Virtual threads tự giảm số transaction đang mở về một"
+            explanation: "Sai: mỗi virtual thread thực thi đồng thời vẫn mở kết nối và transaction riêng biệt, làm tăng đồng thời áp lực lên DB chứ không gộp về một transaction."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với `@Async` và transaction theo `ThreadLocal`, kết luận nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thread async không tự thừa hưởng transaction của caller"
+            explanation: "Đúng: `TransactionSynchronizationManager` lưu kết nối và trạng thái transaction trong `ThreadLocal`; khi `@Async` chuyển thực thi sang worker thread khác, worker đó không nằm trong transaction của caller và sẽ mở transaction riêng nếu chính nó có `@Transactional`."
+          - id: "B"
+            answer: "Thread async tự rollback transaction gốc khi method lỗi"
+            explanation: "Sai: ngoại lệ trên worker thread chạy tách biệt không tự động truyền về để đánh dấu rollback cho transaction đang mở trên thread của caller (trừ khi caller chờ lấy kết quả từ `Future` và ném lỗi ra ngoài phạm vi `@Transactional` của caller)."
+          - id: "C"
+            answer: "Thread async nhận transaction nhờ dùng chung bean service"
+            explanation: "Sai: việc dùng chung singleton bean không chia sẻ ngữ cảnh `ThreadLocal` vốn gắn chặt với từng thread cụ thể."
+          - id: "D"
+            answer: "Thread async mặc định nối chung transaction JDBC của caller"
+            explanation: "Sai: một `Connection` JDBC trong Spring `DataSourceTransactionManager` gắn với thread hiện tại qua `ThreadLocal`, không chia sẻ mặc định sang thread thực thi `@Async`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Singleton service có biến `int count` được nhiều task gọi `count++`; cách nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `volatile int count` rồi vẫn gọi `count++` như cũ"
+            explanation: "Sai: `volatile` chỉ đảm bảo tính nhìn thấy (visibility) giữa các thread chứ không làm thao tác đọc-sửa-ghi `count++` trở nên nguyên tử (atomic), nên vẫn bị mất cập nhật (race condition)."
+          - id: "B"
+            answer: "Dùng `AtomicInteger.incrementAndGet()` để tăng atomic"
+            explanation: "Đúng: `AtomicInteger` sử dụng thao tác CAS (Compare-And-Swap) phần cứng nên `incrementAndGet()` đảm bảo tính nguyên tử và an toàn luồng khi nhiều task cập nhật đồng thời trên cùng singleton bean."
+          - id: "C"
+            answer: "Dùng `@Primary` trên service để tránh tranh chấp ghi"
+            explanation: "Sai: `@Primary` chỉ giải quyết ưu tiên chọn bean khi inject có nhiều ứng viên cùng kiểu, hoàn toàn không đồng bộ hóa truy cập bộ nhớ đa luồng."
+          - id: "D"
+            answer: "Dùng `@Order` trên method để tuần tự hóa các task"
+            explanation: "Sai: `@Order` không tạo khóa đồng bộ hay ép các lời gọi phương thức từ nhiều thread xếp hàng chạy tuần tự."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Vì sao test @Async không nên chỉ dùng `Thread.sleep(50)` để chờ kết quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả định scheduler chạy task trong vài mili giây"
+            explanation: "Sai: đây chính là sai lầm gây flaky test — dựa vào `sleep(50)` giả định cứng thời gian chạy trên mọi máy/CI, không phải lý do nên dùng nó."
+          - id: "B"
+            answer: "Tăng sleep dài hơn để đảm bảo các máy chạy giống nhau"
+            explanation: "Sai: tăng `Thread.sleep` lên lớn hơn chỉ làm bộ test chậm chạp một cách lãng phí mà vẫn không đảm bảo chắc chắn nếu máy CI bị tải cao đột ngột."
+          - id: "C"
+            answer: "Đợi bằng Future hoặc latch kèm timeout rõ ràng"
+            explanation: "Đúng: dùng `CompletableFuture.get(timeout, unit)`, `CountDownLatch.await(timeout, unit)` hoặc thư viện Awaitility giúp bài test kết thúc ngay khi tác vụ xong (nhanh) đồng thời tránh flaky khi môi trường chạy chậm."
+          - id: "D"
+            answer: "Đọc kết quả ngay vì @Async chạy cùng test thread"
+            explanation: "Sai: khi `@EnableAsync` bật, `@Async` đẩy tác vụ sang worker thread khác với test thread (trừ khi cố tình thay executor bằng `SyncTaskExecutor`), nên đọc ngay sẽ gặp race condition."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Để kiểm soát sự cố quá tải executor trong production, tín hiệu nào nên theo dõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thời gian khởi động JVM lúc deploy mới"
+            explanation: "Sai: thời gian khởi động JVM không phản ánh áp lực hàng đợi hay tình trạng cạn worker thread khi ứng dụng đang phục vụ lưu lượng thật."
+          - id: "B"
+            answer: "Queue depth, active threads và số task bị reject"
+            explanation: "Đúng: theo dõi độ sâu hàng đợi (queue depth), số worker đang bận (active threads) so với `maxPoolSize`, và bộ đếm task bị từ chối (rejected count) qua Micrometer/Actuator giúp phát hiện sớm nút thắt cổ chai và quá tải."
+          - id: "C"
+            answer: "Chỉ tên bean được gắn `@Async` trong codebase"
+            explanation: "Sai: danh sách tên bean tĩnh không cung cấp bất kỳ số liệu vận hành thời gian thực nào về lưu lượng hay độ bão hòa của executor."
+          - id: "D"
+            answer: "Chỉ số lượng class được Spring component scan"
+            explanation: "Sai: số lượng class được quét lúc khởi động không cho biết executor có đang bị nghẽn hàng đợi hay từ chối tác vụ ở production hay không."
+        correctAnswerId: "B"

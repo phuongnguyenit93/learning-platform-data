@@ -1,0 +1,1215 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc tích hợp, Incoming Webhooks và Slack Web API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định khi nào dùng Slack làm kênh cảnh báo ứng dụng thay vì email hoặc giao diện giám sát như thế nào?"
+        knowledge: "Tiêu chí phân vai các kênh thông báo theo mức độ khẩn cấp và hành động: Slack phù hợp cho cảnh báo cần nhóm trực ca hoặc nghiệp vụ phản ứng nhanh, trao đổi trực tiếp theo ngữ cảnh trong thread; email phù hợp cho thông báo gửi người dùng cuối, lưu vết pháp lý hoặc tổng kết dài hạn; còn dashboard giám sát (Grafana/APM) dùng để lưu trữ chỉ số chuỗi thời gian và phân tích xu hướng, tránh biến Slack thành bãi rác log."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn kênh thông báo dựa trên **tính cấp bách và nhu cầu phối hợp hành động**: Slack dành cho cảnh báo cần đội ngũ phản ứng nhanh và trao đổi theo ngữ cảnh trong thread, Email dành cho lưu vết/giao tiếp khách hàng, còn Grafana/APM giữ vai trò lưu trữ chỉ số và log chi tiết.
+
+          **Bảng phân vai ba kênh thông báo:**
+          | Kênh | Mục đích phù hợp | Không nên dùng cho |
+          |---|---|---|
+          | **Slack** | Cảnh báo sự cố cần xử lý trong phút/giờ, thông báo nghiệp vụ nội bộ cần trao đổi nhanh | Đẩy toàn bộ stacktrace, log INFO hoặc hàng nghìn cảnh báo lặp lại |
+          | **Email** | Hóa đơn, xác nhận gửi khách hàng cuối, báo cáo tổng kết ngày/tuần, lưu vết pháp lý | Cảnh báo khẩn cấp cần trực ca phản hồi trong 5 phút |
+          | **Dashboard (Grafana / Kibana)** | Theo dõi chuỗi thời gian, biểu đồ p95, tra cứu log đầy đủ khi điều tra | Thông báo đẩy chủ động (nếu trực ca không mở màn hình liên tục) |
+
+          **Ví dụ cụ thể:**
+          - Khi cổng thanh toán lỗi vượt 5% -> gửi 1 thẻ tóm tắt súc tích vào `#ops-payments` trên Slack kèm đường dẫn trỏ thẳng sang Grafana/Kibana để xem đồ thị và log đầy đủ.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp (Alert Fatigue):** Nếu đổ mọi warning và log debug lên Slack, lập trình viên sẽ tắt thông báo (mute channel) và bỏ lỡ cả cảnh báo hệ thống sập thật sự.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt Incoming Webhooks với Slack Web API khi cần gửi thông báo tới nhiều channel hoặc thread ra sao?"
+        knowledge: "Sự khác biệt kiến trúc giữa Incoming Webhooks và Slack Web API: mỗi URL Incoming Webhook của Slack App gắn cố định với một channel được chọn lúc cài đặt, chỉ đẩy tin một chiều (không trả về `ts` chuẩn hóa để cập nhật lại tin nhắn); ngược lại, Web API (`chat.postMessage`, `chat.update`) dùng bot token cho phép chọn động nhiều `channel` đích, trả về `ts` để trả lời vào thread (`thread_ts`) và cập nhật trạng thái tin nhắn."
+        answer: |
+          **Trả lời trực diện:**
+          **Incoming Webhook** là một endpoint đẩy một chiều gắn chết vào một channel duy nhất khi cài đặt và không trả về `ts` để chỉnh sửa tin, còn **Slack Web API** (`chat.postMessage`, `chat.update`) dùng Bot Token để định tuyến động nhiều channel, trả về `ts` nhằm nối thread (`thread_ts`) và cập nhật tin nhắn gốc.
+
+          **Bảng so sánh kiến trúc Incoming Webhooks vs Web API:**
+          | Tiêu chí | Incoming Webhooks (Slack App hiện đại) | Slack Web API (`chat.postMessage` / `chat.update`) |
+          |---|---|---|
+          | **Chọn channel đích** | Cố định 1 channel cho mỗi URL webhook | Truyền động `channelId` trong mỗi request |
+          | **Phản hồi từ Slack** | Văn bản thuần `"ok"` (không có `ts`) | JSON chứa `"ok": true, "channel": "...", "ts": "..."` |
+          | **Thread & Cập nhật tin** | Không hỗ trợ nối tiếp thread sự cố hay sửa tin cũ | Hỗ trợ đầy đủ `thread_ts` và `chat.update` theo `ts` |
+          | **Quản lý bí mật** | Mỗi kênh 1 URL bí mật riêng | 1 Bot Token (`xoxb-...`) + phạm vi `scopes` tập trung |
+
+          **Ví dụ cụ thể (Web API trả về `ts` để gom thread):**
+          ```java
+          var res = slack.methods(botToken).chatPostMessage(r -> r.channel("C01OPS").text("[FIRING] DB Pool Full"));
+          String rootTs = res.getTs(); // Lưu rootTs để lát nữa gửi RESOLVED vào thread_ts = rootTs
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều người nhớ nhầm tính năng Legacy Custom Integration cũ cho phép ghi đè `"channel": "#other"` trong payload Webhook — với **Slack App Incoming Webhooks hiện đại**, tham số `channel` trong payload bị **bỏ qua**, webhook luôn chỉ bắn vào đúng kênh đã chọn lúc cấp quyền.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả cách cấu hình một Incoming Webhook cho workspace và quản lý URL bí mật của nó như thế nào?"
+        knowledge: "Quy trình thiết lập và bảo vệ Incoming Webhook: tạo Slack App trên workspace, bật tính năng Incoming Webhooks và cài đặt ứng dụng vào đúng channel đích để nhận URL chứa token bí mật (`https://hooks.slack.com/services/...`); URL này đóng vai trò như thông tin xác thực cấp quyền gửi trực tiếp nên phải lưu trong secret manager hoặc biến môi trường, tuyệt đối không commit vào mã nguồn."
+        answer: |
+          **Trả lời trực diện:**
+          Để thiết lập Incoming Webhook, tôi tạo Slack App trên workspace, bật mục **Incoming Webhooks**, cài app vào từng channel đích để lấy URL dạng `https://hooks.slack.com/services/T.../B.../...`, và lưu URL đó hoàn toàn trong **Secret Manager / biến môi trường** như một mật khẩu cấp quyền gửi.
+
+          **Quy trình cấu hình & bảo vệ 4 bước:**
+          1. **Tạo App & Bật Webhook:** Vào *api.slack.com/apps* -> tạo App -> bật *Activate Incoming Webhooks*.
+          2. **Cấp quyền cho kênh cụ thể:** Chọn *Add New Webhook to Workspace* -> chọn chính xác 1 channel đích (tạo tách biệt cho kênh dev/staging và prod).
+          3. **Lưu trữ bí mật an toàn:** Nạp URL nhận được vào Vault / AWS Secrets Manager / GitHub Encrypted Secrets và inject vào Spring qua biến môi trường (`SLACK_WEBHOOK_OPS_URL`).
+          4. **Chống rò rỉ trong mã & log:** Tuyệt đối không commit URL vào `application.yml` trên Git, và che giá trị URL trong log lỗi của HTTP client.
+
+          **Ví dụ cấu hình Spring (`application.yml` đọc từ biến môi trường):**
+          ```yaml
+          app:
+            slack:
+              webhooks:
+                ops-alerts: ${SLACK_WEBHOOK_OPS_URL}
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - URL Webhook **không cần header `Authorization`**, nghĩa là bất kỳ ai có URL đều có thể spam tin giả vào kênh công ty — vì vậy lộ Webhook URL nghiêm trọng tương đương lộ API key và phải **revoke & tạo lại ngay** khi nghi rò rỉ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định giới hạn về channel và hành vi của Incoming Webhook trước khi thiết kế cơ chế định tuyến linh hoạt ra sao?"
+        knowledge: "Các ràng buộc cố hữu của Incoming Webhook hiện đại: không thể ghi đè tham số `channel` để gửi sang kênh khác nếu webhook chỉ được cấp quyền cho một kênh, không hỗ trợ gọi các API tra cứu danh sách kênh hay thành viên, không trả về `ts` tin nhắn để cập nhật nội dung bằng `chat.update` và khó kiểm soát quyền tập trung khi số kênh tăng nhiều — lúc đó cần chuyển sang Slack Web API với Bot Token."
+        answer: |
+          **Trả lời trực diện:**
+          Incoming Webhook có 4 giới hạn cứng: **gắn chết 1 channel/URL**, **không trả về `ts` để update hay gom thread**, **không tra cứu được trạng thái kênh/thành viên**, và **khó quản trị khi có hàng chục kênh** — khi hệ thống cần định tuyến động hoặc quản lý vòng đời sự cố, phải chuyển sang Slack Web API.
+
+          **4 giới hạn kiến trúc cần đánh giá sớm:**
+          - **Định tuyến 1-1 cứng nhắc:** Muốn gửi tới 12 kênh theo dịch vụ và mức độ -> phải tạo và quản lý 12 URL bí mật riêng lẻ.
+          - **Mù trạng thái tin nhắn sau khi gửi:** Webhook chỉ trả chữ `"ok"`, không trả về `ts` nên không thể dùng `chat.update` đổi màu/trạng thái từ `FIRING` sang `RESOLVED`.
+          - **Không gom thread theo sự cố:** Không thể lấy `rootTs` để đẩy log chi tiết vào thread con.
+          - **Không có API kiểm tra tiền điều kiện:** Không gọi được `conversations.info` hay `users.conversations` để biết kênh có bị archive hay bot bị xóa chưa.
+
+          **Ví dụ minh họa ngưỡng chuyển đổi:**
+          - *Dự án nhỏ:* Chỉ có 1 kênh `#deploy-log` báo build xong -> Dùng 1 Incoming Webhook là gọn nhẹ nhất.
+          - *Hệ thống cảnh báo vận hành:* Cần định tuyến theo `env x service x severity` và gom log vào thread -> Dùng **Slack Web API** ngay từ đầu để tránh viết lại tầng gửi sau 2 tháng.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Thiết kế bảng cấu hình `channelId` động trong code nhưng lại cắm đằng sau bằng một Incoming Webhook duy nhất -> kết quả toàn bộ cảnh báo đều dồn về cùng một kênh mặc định bất chấp tham số định tuyến.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn Web API khi cần chọn channel đích, quản lý phản hồi hoặc cập nhật tin nhắn như thế nào?"
+        knowledge: "Các năng lực đặc thù của Slack Web API (`chat.postMessage`, `chat.update`, `chat.delete`): cho phép truyền động `channel` ID theo quy tắc định tuyến, nhận lại cấu trúc JSON gồm `ok`, `channel` và `ts` (timestamp định danh tin nhắn) để lưu vết, nối tiếp cập nhật vào `thread_ts` hoặc chỉnh sửa ngay tin nhắn gốc khi trạng thái sự cố chuyển từ `FIRING` sang `RESOLVED`."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn **Slack Web API** (`chat.postMessage`, `chat.update`, `chat.delete`) dùng Bot Token (`xoxb-...`) mỗi khi cần chọn `channel` động theo sự kiện, lưu lại `ts` để trả lời vào `thread_ts`, hoặc cập nhật trực tiếp tin nhắn sự cố sang `RESOLVED`.
+
+          **3 API cốt lõi giải quyết vòng đời thông báo:**
+          - **`chat.postMessage`:** Gửi tin nhắn mới tới `channel` bất kỳ (hoặc trả lời vào `thread_ts`), trả về `ok`, `channel`, và `ts` (ví dụ `"1700000000.123456"`).
+          - **`chat.update`:** Chỉnh sửa nội dung/Block Kit của tin nhắn đã gửi thông qua cặp `(channel, ts)` — cực kỳ hữu ích để đổi badge `[FIRING]` thành `[RESOLVED]` hoặc tăng bộ đếm số lần lặp ngay trên tin gốc.
+          - **`chat.delete`:** Thu hồi tin nhắn tạm hoặc thông báo gửi nhầm khi cần.
+
+          **Ví dụ cập nhật trạng thái sự cố bằng Slack SDK:**
+          ```java
+          // Khi sự cố phục hồi -> cập nhật ngay tin nhắn gốc theo (channelId, rootTs)
+          slack.methods(botToken).chatUpdate(req -> req
+              .channel(channelId)
+              .ts(rootTs)
+              .text("[RESOLVED] " + incidentTitle)
+              .blocks(renderResolvedBlocks(incident)));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Lưu ý **`chat.update` bắt buộc phải truyền đúng `channelId` (`C...`) chứ không chấp nhận tên kênh (`#ops`)**, và cặp `(channelId, ts)` là khóa duy nhất xác định tin nhắn trên Slack.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế interface thông báo trong Java/Spring để tách logic nghiệp vụ khỏi Slack SDK và HTTP client ra sao?"
+        knowledge: "Áp dụng mẫu Ports and Adapters (Dependency Inversion): lớp nghiệp vụ chỉ phụ thuộc vào port thuần Java (như `NotificationPublisher` nhận sự kiện/lệnh cảnh báo miền chứa mức độ, mã sự cố, ngữ cảnh), còn các lớp adapter riêng biệt đảm nhiệm ánh xạ sang Block Kit, định tuyến channel và gọi `Slack` SDK (`MethodsClient` / `Slack.send(...)`) hoặc HTTP client qua cấu hình Spring profile."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng **Ports & Adapters (Dependency Inversion)**: tầng nghiệp vụ chỉ phát ra **sự kiện miền thuần Java** qua một interface `AlertPublisher`, còn toàn bộ việc định tuyến channel, dựng Block Kit và gọi Slack SDK nằm gói gọn trong lớp `SlackAlertAdapter`.
+
+          **Cấu trúc tách lớp trong Java/Spring:**
+          ```text
+          [Domain / Service] ──gọi──> [AlertPublisher (Port Interface)]
+                                            ▲
+                                            │ implements (bật theo Spring Profile)
+                                   [SlackAlertAdapter]
+                                      ├── AlertRouter (chọn channelId)
+                                      ├── BlockKitRenderer (DomainEvent -> LayoutBlocks)
+                                      └── SlackClient (com.slack.api.Slack / MethodsClient)
+          ```
+
+          **Ví dụ code Port interface thuần Java:**
+          ```java
+          public interface AlertPublisher {
+              void publish(DomainAlertEvent event);
+          }
+
+          public record DomainAlertEvent(String eventId, Severity severity, String service,
+                                         String title, String correlationId, Instant occurredAt) {}
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lợi ích thiết thực:** Ở môi trường local/test, chỉ cần bật `@Profile("noop")` (hoặc fake in-memory adapter) mà không cần token Slack thật; và sau này nếu bổ sung Microsoft Teams hay PagerDuty, mã nghiệp vụ không phải sửa bất kỳ dòng nào.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Định tuyến channel, phân quyền bot và cấu hình môi trường"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức cấu hình webhook, bot token và channel ID theo môi trường triển khai như thế nào?"
+        knowledge: "Nguyên tắc cô lập cấu hình theo môi trường (`dev`, `staging`, `prod`): tách biệt bot token/webhook URL theo từng workspace hoặc ứng dụng Slack tương ứng trong secret manager/Spring profile, ánh xạ tên logic của kênh (như `ops-alerts`, `order-events`) sang `channelId` cụ thể trong cấu hình môi trường thay vì hardcode ID trong mã nguồn."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tách biệt hoàn toàn cấu hình theo từng môi trường (`dev`, `staging`, `prod`): **mã nguồn chỉ tham chiếu tên kênh logic** (như `ops-alerts`), còn **bot token/webhook** nạp từ Secret Manager theo môi trường và **ánh xạ sang `channelId` thật** qua Spring `@ConfigurationProperties`.
+
+          **Cấu trúc tách cấu hình sạch:**
+          - **Bí mật (`botToken`, `webhookUrl`):** Lưu trong Vault / Secrets Manager riêng từng môi trường, inject qua biến môi trường (`SLACK_BOT_TOKEN`).
+          - **Bảng ánh xạ tên logic -> `channelId`:** Khai báo trong `application-prod.yml` vs `application-staging.yml` để đổi kênh không cần sửa code hay rebuild.
+          - **Tách Slack App riêng cho `non-prod` và `prod`:** Không bao giờ dùng chung 1 token cho cả staging và production.
+
+          **Ví dụ cấu hình Spring (`@ConfigurationProperties`):**
+          ```yaml
+          # application-prod.yml
+          slack:
+            environment-tag: PROD
+            bot-token: ${SLACK_BOT_TOKEN}
+            channels:
+              ops-alerts: C01PRODOPS99
+              billing-events: C01PRODBILL88
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Dùng `@Validated` + `@NotBlank` trên lớp `@ConfigurationProperties(prefix = "slack")` để ứng dụng **fail-fast ngay lúc khởi động** nếu thiếu token hoặc thiếu mapping `channelId` bắt buộc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích sự khác nhau giữa tên hiển thị channel và định danh channel khi lưu cấu hình định tuyến ra sao?"
+        knowledge: "Sự khác biệt giữa tên hiển thị (`#alerts-prod`) và `channelId` bất biến (`C01234ABCD` cho public hoặc `G...`/`C...` cho private channel): tên hiển thị có thể bị quản trị viên đổi bất cứ lúc nào làm gãy định tuyến nếu lưu theo tên, trong khi `channelId` là khóa định danh ổn định trên Slack và là giá trị chuẩn bắt buộc cho nhiều API như `chat.update` hoặc kiểm tra thành viên."
+        answer: |
+          **Trả lời trực diện:**
+          **Tên hiển thị channel** (như `#ops-alerts`) chỉ là nhãn giao diện con người đọc và có thể bị đổi tên bất cứ lúc nào, còn **Channel ID** (như `C01234ABCD`) là định danh bất biến duy nhất và là giá trị bắt buộc cho các thao tác Web API như `chat.update` hoặc kiểm tra thành viên.
+
+          **Bảng so sánh Tên hiển thị vs Channel ID:**
+          | Tiêu chí | Tên hiển thị (`#ops-alerts`) | Channel ID (`C01234ABCD`) |
+          |---|---|---|
+          | **Tính ổn định** | Thấp: bất kỳ admin/chủ kênh nào đổi tên kênh là gãy cấu hình | **Bất biến** trọn vòng đời kênh (kể cả khi đổi tên kênh) |
+          | **Hỗ trợ API** | `chat.postMessage` có thể nhận nhưng **không nhất quán** với private channel mới; `chat.update` **bắt buộc** dùng ID | Chuẩn thống nhất cho mọi Slack Web API (`postMessage`, `update`, `conversations.*`) |
+          | **Khả năng đọc trong config** | Dễ đọc cho con người | Cần đặt kèm tên logic/comment trong YAML (`ops-alerts: C01234ABCD # #ops-alerts`) |
+
+          **Ví dụ tình huống thực tế:**
+          - Đội SRE đổi tên `#ops-alerts` thành `#sre-oncall-alerts`: nếu cấu hình lưu tên `#ops-alerts`, mọi cảnh báo lập tức báo lỗi `channel_not_found`; nếu lưu `C01234ABCD`, hệ thống gửi bình thường không gián đoạn một giây nào.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Cách tốt nhất là dùng **tên logic làm key** (`ops-alerts`) và **Channel ID làm value** (`C01234ABCD`) trong config — vừa dễ đọc vừa miễn nhiễm khi đổi tên kênh.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý việc channel bị đổi tên, lưu trữ hoặc bot bị xóa khỏi channel mà không làm gián đoạn luồng nghiệp vụ chính như thế nào?"
+        knowledge: "Cô lập lỗi kênh thông báo khỏi luồng nghiệp vụ cốt lõi: luôn gửi Slack bất đồng bộ ngoài transaction nghiệp vụ; dùng `channelId` để miễn nhiễm với việc đổi tên kênh; bắt các mã lỗi vĩnh viễn từ Web API như `is_archived`, `channel_not_found` hoặc `not_in_channel` để ngừng retry, phát cảnh báo vận hành sang kênh dự phòng (fallback channel/email) và ghi trạng thái cấu hình lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Đầu tiên, tôi đảm bảo việc gửi Slack luôn chạy **bất đồng bộ ngoài transaction nghiệp vụ** nên mọi sự cố phía Slack không bao giờ làm rollback hay chậm luồng chính; tiếp theo, dùng `channelId` để miễn nhiễm với việc đổi tên, và bắt các lỗi `is_archived`/`not_in_channel`/`channel_not_found` để ngừng retry và chuyển cảnh báo sang kênh dự phòng.
+
+          **Chiến lược xử lý theo từng biến cố của kênh:**
+          - **Channel bị đổi tên:** Dùng `channelId` (`C...`) -> Không bị ảnh hưởng.
+          - **Channel bị lưu trữ (`is_archived`) hoặc xóa (`channel_not_found`):** Đây là **lỗi vĩnh viễn** -> Không retry vô ích; đánh dấu kênh lỗi trong cache/config, chuyển thông báo sang `fallback-ops-channel` hoặc email trực ca.
+          - **Bot bị kick khỏi kênh (`not_in_channel`):** Phát metric `slack_config_error`, gửi cảnh báo kèm hướng dẫn `/invite @AlertBot` về kênh quản trị nền tảng.
+
+          **Ví dụ luồng xử lý lỗi trong adapter:**
+          ```java
+          if ("not_in_channel".equals(err) || "is_archived".equals(err) || "channel_not_found".equals(err)) {
+              metrics.increment("slack.channel.permanent_error", "error", err);
+              fallbackNotifier.notifyOpsConfigBroken(targetChannelId, err, event);
+              return DeliveryResult.permanentFailure(err); // Không retry!
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Sai lầm hay gặp:** Gọi Slack đồng bộ ngay trong `@Transactional` của luồng đặt hàng/thanh toán — chỉ cần bot bị kick khỏi kênh hoặc Slack chậm là khách hàng không mua được hàng!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định quyền và phạm vi truy cập cần thiết của Slack app theo đúng chức năng gửi thông báo ra sao?"
+        knowledge: "Áp dụng Nguyên tắc Đặc quyền Tối thiểu (Least Privilege) với Slack Bot Token Scopes: chỉ cấp `chat:write` để bot gửi vào các kênh mà nó được mời (và cân nhắc `chat:write.public` chỉ khi thực sự cần gửi tới mọi public channel không cần mời), bổ sung `channels:read`/`groups:read` nếu cần tra cứu trạng thái kênh, tránh cấp dư các quyền đọc lịch sử tin nhắn (`channels:history`) hay quản trị."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng **Nguyên tắc Đặc quyền Tối thiểu (Least Privilege)** khi cấp Bot Token Scopes: một ứng dụng chỉ gửi thông báo thường chỉ cần **`chat:write`**, không cấp quyền đọc lịch sử tin nhắn (`channels:history`, `groups:history`) hay quyền quản trị workspace.
+
+          **Bảng phạm vi quyền (Bot Scopes) chuẩn theo nhu cầu:**
+          | Scope | Mục đích | Khi nào mới cấp |
+          |---|---|---|
+          | `chat:write` | Gửi/sửa tin trong public & private channel mà bot **đã được mời** | **Luôn cấp** (quyền nền tảng tối thiểu) |
+          | `chat:write.public` | Gửi tới mọi public channel mà không cần mời bot vào | Chỉ cấp nếu công cụ tự động gửi tới kênh do user tạo động |
+          | `channels:read` / `groups:read` | Kiểm tra danh sách/trạng thái kênh công khai hoặc riêng tư của bot | Chỉ cấp khi có health-check kiểm tra bot membership |
+          | `channels:history` / `users:read` | Đọc nội dung tin cũ / danh sách nhân sự | **Tránh cấp** nếu app chỉ làm nhiệm vụ gửi cảnh báo |
+
+          **Ví dụ cấu hình App Manifest tối giản:**
+          ```yaml
+          oauth_config:
+            scopes:
+              bot:
+                - chat:write
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu token chỉ có `chat:write` mà bị lộ trong lúc chưa kịp thu hồi, kẻ tấn công cũng **không thể đọc được toàn bộ tin nhắn mật lịch sử của công ty** — đó là lý do sống còn của Least Privilege.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra điều kiện thành viên của bot trong channel riêng tư trước khi gửi thông báo như thế nào?"
+        knowledge: "Ràng buộc truy cập của private channel trên Slack: bot chỉ có thể gửi tin và nhìn thấy private channel khi đã được thành viên mời vào kênh đó (`chat:write.public` không áp dụng cho private channel); có thể kiểm tra trước khi triển khai/khởi động qua `users.conversations` (với `types=private_channel`) hoặc xử lý chủ động mã lỗi `not_in_channel`/`channel_not_found` khi gọi `chat.postMessage`."
+        answer: |
+          **Trả lời trực diện:**
+          Với **private channel**, ngay cả quyền `chat:write.public` cũng không có hiệu lực — bot **bắt buộc phải được mời vào kênh**; tôi kiểm tra điều kiện này qua health-check gọi `users.conversations` (`types=private_channel`) lúc khởi động/định kỳ, đồng thời xử lý mã lỗi `not_in_channel`/`channel_not_found` lúc gửi.
+
+          **Hai lớp kiểm tra thực tế:**
+          - **Kiểm tra chủ động (Pre-flight / Health check):** Gọi `users.conversations` với `types=public_channel,private_channel` (cần thêm `groups:read` cho private channel) để đối chiếu xem tất cả `channelId` trong bảng định tuyến có nằm trong danh sách kênh bot đang tham gia không.
+          - **Xử lý thụ động lúc gửi (Runtime fallback):** Nếu không muốn xin thêm scope `groups:read`, cứ gọi `chat.postMessage` trực tiếp; nếu nhận `"error": "not_in_channel"` hoặc `"channel_not_found"` thì báo lỗi cấu hình rõ ràng kèm hướng dẫn mời bot (`/invite @BotName`).
+
+          **Ví dụ kiểm tra bằng Slack SDK (`usersConversations`):**
+          ```java
+          var resp = slack.methods(botToken).usersConversations(r -> r
+              .types(List.of(ConversationType.PUBLIC_CHANNEL, ConversationType.PRIVATE_CHANNEL))
+              .excludeArchived(true));
+          Set<String> joinedIds = resp.getChannels().stream().map(Conversation::getId).collect(Collectors.toSet());
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý bảo mật API:** Với private channel mà bot chưa vào, Slack thường trả về `channel_not_found` thay vì `not_in_channel` để tránh làm lộ sự tồn tại của kênh riêng tư — nên logic xử lý lỗi cần coi cả hai là tín hiệu kiểm tra lại tư cách thành viên của bot.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt kênh cảnh báo vận hành, kênh thông báo nghiệp vụ và tin nhắn dành cho người chịu trách nhiệm như thế nào?"
+        knowledge: "Phân loại kênh đích theo đối tượng và tính bảo mật thông tin: kênh vận hành (`#ops-alerts`) nhận lỗi hạ tầng/độ trễ dành cho kỹ sư trực ca; kênh nghiệp vụ (`#sales-ops`) nhận sự kiện đơn hàng/quy trình không chứa dữ liệu kỹ thuật nội bộ; tin nhắn cá nhân (DM qua `conversations.open` hoặc mention cụ thể người phụ trách) dùng cho nhắc việc đích danh hoặc leo thang sự cố tránh làm ồn cả kênh chung."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tách đích nhận theo **vai trò người hành động và phạm vi quyền xem dữ liệu**: lỗi hệ thống đưa về **kênh vận hành**, sự kiện quy trình đưa về **kênh nghiệp vụ** với ngôn ngữ phi kỹ thuật, còn nhắc việc đích danh hoặc leo thang cá nhân dùng **DM / mention người phụ trách**.
+
+          **Bảng phân loại 3 nhóm đích nhận:**
+          | Đích nhận | Đối tượng đọc | Nội dung phù hợp | Rủi ro nếu trộn lẫn |
+          |---|---|---|---|
+          | **Kênh vận hành (`#ops-alerts`)** | Kỹ sư trực ca, SRE, Dev | Lỗi 5xx, timeout đối tác, `traceId`, link Grafana | Nhóm kinh doanh không hiểu và bị làm phiền |
+          | **Kênh nghiệp vụ (`#finance-ops`)** | Kế toán, CSKH, Vận hành đơn | Đơn chờ duyệt tay, đối soát lệch, hoàn tiền thất bại (ngôn ngữ nghiệp vụ) | Đẩy stacktrace hay thông tin nội bộ kỹ thuật cho người không liên quan |
+          | **DM / Đích danh (`conversations.open`)** | Đúng 1 người phụ trách hoặc on-call | Nhắc duyệt phiếu quá hạn, leo thang P1, thông báo riêng | Làm ồn cả kênh 50 người vì việc của 1 cá nhân |
+
+          **Ví dụ cụ thể:**
+          - Lỗi kết nối cổng ngân hàng: gửi `#ops-payments` cho kỹ sư xem `correlationId` + runbook; đồng thời gửi một bản tóm tắt dễ hiểu (không có stacktrace) tới `#cs-support` để CSKH biết tạm hướng dẫn khách chờ.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Với **DM (`conversations.open`)**, nếu người nhận nghỉ phép hoặc đổi đội, tin nhắn có thể bị trôi không ai thấy — vì vậy cảnh báo sự cố quan trọng vẫn nên có bản ghi ở kênh trực ca chung và dùng **nhóm usergroup (`@oncall-payments`)** hoặc mention đích danh trong kênh.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng quy tắc định tuyến theo môi trường, dịch vụ nguồn và mức độ nghiêm trọng của sự kiện ra sao?"
+        knowledge: "Thiết kế bảng quy tắc định tuyến (routing table) theo thuộc tính sự kiện: kết hợp bộ lọc `environment`, `serviceName`, `eventCategory` và `severity` (`INFO`, `WARN`, `CRITICAL`) theo thứ tự ưu tiên từ cụ thể đến mặc định; ví dụ `CRITICAL` ở `prod` đi vào kênh trực ca có mention/pager, `WARN` vào kênh theo dõi riêng, còn sự kiện chưa khớp quy tắc rơi về kênh mặc định an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi xây dựng một **bảng quy tắc định tuyến thuần túy (Deterministic Routing Table)** khớp theo bộ thuộc tính `(environment, serviceName, category, severity)` theo thứ tự **từ quy tắc cụ thể nhất đến quy tắc dự phòng mặc định**.
+
+          **Thứ tự ưu tiên khớp quy tắc:**
+          1. **Khớp chính xác cao nhất:** `prod` + `payment-service` + `CRITICAL` -> Kênh `#oncall-payments` (kèm tag `@oncall-pay`, bật âm thanh khẩn).
+          2. **Khớp theo nhóm dịch vụ / loại sự kiện:** `prod` + `WARN` -> Kênh `#ops-warnings` (chỉ theo dõi, không ping ồn).
+          3. **Môi trường không phải prod (`staging`, `dev`):** Mọi mức độ đều ép định tuyến về kênh `#nonprod-sandbox` (bất kể `serviceName`).
+          4. **Fallback mặc định (Catch-all):** Nếu sự kiện mới chưa có rule -> gửi về `#alerts-unrouted` để không mất cảnh báo và dễ phát hiện thiếu rule.
+
+          **Ví dụ code Java cho bộ định tuyến thuần túy:**
+          ```java
+          public RouteTarget resolve(DomainAlertEvent event, String env) {
+              if (!"prod".equalsIgnoreCase(env)) {
+                  return RouteTarget.channel(nonProdChannelId, false);
+              }
+              return rules.stream()
+                  .filter(r -> r.matches(event)) // Đã sắp xếp từ specificity cao -> thấp
+                  .findFirst()
+                  .map(RoutingRule::target)
+                  .orElse(RouteTarget.channel(defaultFallbackChannelId, false));
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng viết chuỗi `if/else` lồng nhau cứng trong service gửi tin; tách quy tắc ra cấu hình/bảng dữ liệu giúp viết unit test kiểm tra mọi tổ hợp mà không cần gọi Slack.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ hạn chế thông báo ở workspace sản xuất xuất hiện trong kênh thử nghiệm hoặc ngược lại như thế nào?"
+        knowledge: "Cơ chế rào chắn môi trường đa lớp (environment guardrails): sử dụng Slack workspace hoặc Slack App token tách biệt hoàn toàn giữa non-prod và prod, kiểm tra giá trị `environment` lúc khởi động và trước khi gửi (fail-fast nếu cấu hình prod trỏ vào danh sách kênh test hoặc thiếu nhãn môi trường), và gắn rõ badge `[PROD]`/`[STAGING]` ở đầu thông báo."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng **hàng rào cô lập 3 lớp**: tách riêng Slack App/Token giữa `prod` và `non-prod`, kiểm tra chéo whitelist `channelId` hợp lệ theo môi trường (fail-fast lúc khởi động), và gắn nhãn môi trường nổi bật ngay đầu mọi tin nhắn.
+
+          **3 lớp bảo vệ chống gửi nhầm môi trường:**
+          - **Lớp 1 — Cách ly thông tin xác thực (Credential Isolation):** Token của `prod` chỉ có mặt trong Secret Manager của cụm production và chỉ cài vào các channel của workspace/nhóm kênh prod; máy dev/staging tuyệt đối không có token prod.
+          - **Lớp 2 — Kiểm tra ranh giới lúc khởi động & trước khi gửi:** Trong `prod`, nếu bất kỳ `channelId` nào nằm trong danh sách cấm (`nonProdChannelIds`) hoặc `environment` trống/không khớp, ứng dụng từ chối khởi động hoặc chặn gửi và ghi lỗi nghiêm trọng.
+          - **Lớp 3 — Nhận diện trực quan:** Mọi thông báo bắt buộc mở đầu bằng `[PROD]` (kèm thanh màu đỏ/vàng nếu dùng attachment hoặc emoji cảnh báo) vs `[STAGING]` / `[DEV]`.
+
+          **Ví dụ kiểm tra lúc khởi động Spring:**
+          ```java
+          @PostConstruct
+          void validateEnvironmentIsolation() {
+              if ("prod".equals(props.environment()) && props.nonProdChannels().containsValue(props.defaultChannel())) {
+                  throw new IllegalStateException("Cau hinh PROD khong duoc tro vao kenh non-prod!");
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Copy nguyên file cấu hình hoặc DB dump từ production xuống môi trường staging (trong DB staging có lưu sẵn `webhook_url` hoặc `channel_id` của prod!) -> Cần bước **sanitize/mask** cấu hình Slack khi đồng bộ dữ liệu xuống staging.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế thông báo, định dạng mrkdwn và Block Kit"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế nội dung thông báo có tiêu đề, mức độ ảnh hưởng, thời gian và liên kết điều tra để người nhận hành động nhanh ra sao?"
+        knowledge: "Cấu trúc thông báo hướng hành động (actionable alert design): mở đầu bằng tiêu đề ngắn nêu rõ tên sự cố, dịch vụ và môi trường; hiển thị nổi bật mức độ nghiêm trọng (severity), thời điểm xảy ra (kèm múi giờ), tóm tắt tác động và `correlationId`; kết thúc bằng nút/liên kết trực tiếp tới runbook, dashboard log hoặc ticket để người trực ca điều tra ngay."
+        answer: |
+          **Trả lời trực diện:**
+          Một cảnh báo hữu ích phải trả lời ngay trong 5 giây đọc lướt: **Chuyện gì xảy ra, ở đâu, nghiêm trọng mức nào và bấm vào đâu để xử lý**, bằng cấu trúc gồm tiêu đề súc tích, lưới trường trọng yếu, thời gian kèm múi giờ, `correlationId` và liên kết điều tra trực tiếp.
+
+          **Bố cục 4 thành phần của thông báo hướng hành động:**
+          - **Tiêu đề (Header):** `[PROD][CRITICAL] Lỗi kết nối cổng thanh toán VNPAY` — đủ thông tin để nhận biết mức khẩn ngay trên notification.
+          - **Mức độ & Phạm vi tác động:** Nêu rõ dịch vụ nguồn, tỷ lệ lỗi hoặc số giao dịch bị ảnh hưởng và thời điểm xảy ra (kèm múi giờ `UTC+7` hoặc ISO-8601).
+          - **Mã truy vết (`correlationId` / `traceId`):** Giúp Dev sao chép tìm ngay trên Kibana/Jaeger.
+          - **Nút / Liên kết hành động (Actions):** Link trỏ thẳng tới **Runbook**, **Grafana Dashboard** lọc sẵn khung giờ sự cố và **Log query**.
+
+          **Ví dụ cấu trúc tin nhắn ngắn:**
+          ```text
+          [PROD][CRITICAL] payment-service: Timeout cổng thanh toán
+          • Thời gian: 2026-06-10 14:22:05 +07:00 | Tác động: 18% giao dịch thất bại
+          • Trace ID: req-9f81c2
+          [Mở Runbook]  [Xem Grafana]  [Tra Kibana]
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Gửi một thông báo chỉ ghi `"Something went wrong in payment-service"` mà không có thời gian, traceId hay link runbook — khiến trực ca mất thêm 10 phút đi dò môi trường và chỗ xem log.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý các trường dữ liệu động có ký tự đặc biệt để chúng không làm sai cách Slack diễn giải nội dung mrkdwn như thế nào?"
+        knowledge: "Quy tắc thoát ký tự (escaping) của định dạng Slack `mrkdwn`: các ký tự `&`, `<`, `>` trong dữ liệu động bắt buộc phải chuyển thành `&amp;`, `&lt;`, `&gt;` trước khi chèn vào chuỗi `mrkdwn` để ngăn chèn lệnh đặc biệt như `<!channel>`, `<!here>`, `<@U...>` hoặc liên kết giả mạo; đồng thời cân nhắc bọc chuỗi lỗi/stacktrace trong code block hoặc thoát dấu `` ` ``, `*`, `_`."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi chèn bất kỳ chuỗi dữ liệu động nào (tên người dùng, thông điệp lỗi, URL đầu vào) vào nội dung `mrkdwn`, tôi luôn **escape bắt buộc 3 ký tự đặc biệt của Slack là `&`, `<`, `>`** thành `&amp;`, `&lt;`, `&gt;` (và bọc chuỗi kỹ thuật trong code block hoặc dùng `PlainTextObject` khi không cần format).
+
+          **Cơ chế phòng chống Mrkdwn Injection:**
+          - **Escape theo đúng thứ tự (`&` trước):** Chuyển `&` -> `&amp;`, `<` -> `&lt;`, `>` -> `&gt;`. Nếu không, dữ liệu độc hại chứa `<!channel>` hoặc `<https://phishing.test|Bấm vào đây>` sẽ bị Slack biên dịch thành ping toàn kênh hoặc link lừa đảo!
+          - **Tách phần text tĩnh vs dữ liệu động:** Chỉ dùng `PlainTextObject` cho `HeaderBlock` hoặc các vùng không cần định dạng, và bọc error message trong `` `...` `` (sau khi xử lý backtick).
+
+          **Ví dụ hàm escape an toàn trong Java:**
+          ```java
+          public static String escapeMrkdwn(String input) {
+              if (input == null) return "";
+              return input.replace("&", "&amp;")
+                          .replace("<", "&lt;")
+                          .replace(">", "&gt;");
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thứ tự:** Phải thay thế `&` **trước** `<` và `>`; nếu thay `<` thành `&lt;` trước rồi mới thay `&` thành `&amp;`, kết quả sẽ bị biến thành `&amp;lt;` sai hoàn toàn!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn khi nào dùng văn bản thông thường và khi nào dùng Block Kit để cấu trúc thông báo ra sao?"
+        knowledge: "Tiêu chí chọn `text` (`mrkdwn` thuần) so với `blocks` (Block Kit): văn bản thuần phù hợp cho phản hồi ngắn gọn trong thread hoặc thông báo đơn giản ít trường; Block Kit phù hợp cho cảnh báo giàu cấu trúc cần tách rõ tiêu đề (`header`), lưới cặp khóa-giá trị (`section.fields`), đường phân cách (`divider`), ghi chú phụ (`context`) và nút thao tác (`actions`) giúp quét mắt nhanh."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **`text` (`mrkdwn` thuần)** cho các cập nhật ngắn gọn 1–2 dòng (như phản hồi tiến trình trong thread), và dùng **Block Kit (`blocks`)** cho các cảnh báo chính hoặc thông báo nhiều trường cần chia cột, nhấn mạnh trực quan và gắn nút hành động.
+
+          **Bảng so sánh Văn bản thuần (`mrkdwn`) vs Block Kit:**
+          | Tiêu chí | Văn bản thuần (`text`) | Block Kit (`blocks`) |
+          |---|---|---|
+          | **Mức độ cấu trúc** | Chuỗi tuyến tính đơn giản | Chia `header`, `section.fields` (2 cột), `divider`, `context`, `actions` |
+          | **Khả năng quét nhanh** | Kém nếu có > 4–5 thông tin | Cao: người đọc liếc ngay được Service, Env, Severity và bấm nút |
+          | **Tính tương tác** | Chỉ gắn link text | Hỗ trợ nút bấm (`ButtonElement` mở URL hoặc gọi action webhook) |
+          | **Phù hợp nhất** | Reply ngắn trong thread (`Retry #2`, `Đã nhận xử lý`) | Tin nhắn gốc của sự cố, báo cáo tổng hợp, thông báo duyệt nghiệp vụ |
+
+          **Ví dụ minh họa ngắn:**
+          - Tin gốc ở `#ops-alerts`: dùng **Block Kit** (`Header` + 2 cột `fields` + `Actions` mở Runbook).
+          - Tin cập nhật vào thread: dùng **`text` `mrkdwn` ngắn** `"Đã thử lại lần 2/3 lúc 14:25 (+07:00) — Lỗi 503"`.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Kể cả khi dùng `blocks`, **vẫn bắt buộc truyền tham số `text` cấp cao nhất** làm nội dung dự phòng (fallback) cho thông báo đẩy và trình đọc màn hình.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn các block, section và phần ngữ cảnh phù hợp để một cảnh báo vừa dễ đọc vừa không quá dài như thế nào?"
+        knowledge: "Nguyên tắc bố cục thông tin cô đọng với Block Kit: dùng `HeaderBlock` cho tên cảnh báo súc tích, `SectionBlock` kèm `fields` (2 cột gọn cho môi trường, dịch vụ, mã lỗi, thời gian) thay vì nhiều dòng dài, đưa chi tiết kỹ thuật phụ (`traceId`, host, phiên bản) xuống `ContextBlock` cỡ chữ nhỏ, và giữ stacktrace/log dài trong thread trả lời thay vì tin nhắn chính."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi bố cục một thẻ Block Kit theo **hệ thống phân cấp thị giác 4 phần gọn nhẹ**: `HeaderBlock` cho tiêu đề, `SectionBlock` dùng `fields` 2 cột cho thông số chính, `ContextBlock` chữ nhỏ cho metadata phụ (`traceId`, host), và đẩy log/stacktrace dài xuống thread con.
+
+          **Cấu trúc 4 khối Block Kit tối ưu độ dài:**
+          1. **`HeaderBlock` (PlainText):** Tiêu đề ngắn gọn nêu sự cố và môi trường.
+          2. **`SectionBlock` (với `fields` 2 cột):** Trình bày tối đa 4–6 cặp ngắn (*Mức độ, Dịch vụ, Thời gian, Tác động*) để Slack xếp 2 cột gọn trên desktop.
+          3. **`ContextBlock`:** Chữ xám nhỏ ở cuối chứa `traceId`, `pod/host`, `releaseVersion` — không làm rối mắt phần chính.
+          4. **`ActionsBlock` + `DividerBlock`:** 1–2 nút link điều tra (Runbook, Dashboard); còn stacktrace dài giữ ở thread hoặc link sang Kibana.
+
+          **Ví dụ lắp ráp bằng Slack SDK (`Blocks`):**
+          ```java
+          List<LayoutBlock> blocks = List.of(
+              header(h -> h.text(plainText("[PROD][HIGH] Lỗi đồng bộ tồn kho"))),
+              section(s -> s.fields(List.of(
+                  markdownText("*Dịch vụ:*\ninventory-sync"),
+                  markdownText("*Thời gian:*\n14:20:00 +07:00")))),
+              context(c -> c.elements(List.of(markdownText("traceId: `abc-123` | v2.4.1")))),
+              actions(a -> a.elements(List.of(button(b -> b.text(plainText("Xem Runbook")).url(runbookUrl)))))
+          );
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý hiển thị mobile:** Trong `SectionBlock.fields`, tối đa nên dùng **4–6 field ngắn** (không quá 10 field theo giới hạn Slack), vì trên màn hình điện thoại các field xếp dọc nên quá nhiều field sẽ tạo cuộn rất dài.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế phần văn bản dự phòng của tin nhắn có Block Kit để người dùng công nghệ hỗ trợ vẫn nắm nội dung chính ra sao?"
+        knowledge: "Vai trò bắt buộc của trường `text` cấp cao nhất (top-level fallback text) khi gửi kèm `blocks`: Slack sử dụng `text` cho thông báo đẩy trên desktop/mobile, trình đọc màn hình (accessibility) và các client không dựng được Block Kit; cần tóm tắt đầy đủ mức độ, tiêu đề sự kiện, dịch vụ và mã tham chiếu vào `text` thay vì truyền chuỗi rỗng hay thông báo chung chung."
+        answer: |
+          **Trả lời trực diện:**
+          Khi gửi tin nhắn kèm `blocks`, trường **`text` cấp cao nhất (top-level fallback text)** đóng vai trò là nội dung cho thông báo đẩy (push notification), trình đọc màn hình (screen reader) và thông báo tóm tắt — nên tôi luôn sinh tự động một câu tóm tắt đầy đủ gồm `[ENV][SEVERITY] Dịch vụ - Tiêu đề (ref: ID)`.
+
+          **Vì sao không được để trống hoặc viết chung chung ở `text`?**
+          - **Accessibility (Khả năng tiếp cận):** Người dùng dùng trình đọc màn hình sẽ nghe thấy chuỗi `text` này đầu tiên.
+          - **Push Notification & Smartwatch:** Thông báo popup trên macOS/iOS/Android thường chỉ hiện dòng `text` thay vì render đầy đủ `blocks`.
+          - **Tránh cảnh báo của Slack API:** Nếu bỏ trống `text`, Slack SDK/API có thể trả warning `no_text` hoặc hiển thị thông báo vô nghĩa *"This content can't be displayed"*.
+
+          **Ví dụ đối chiếu:**
+          - *Sai:* `.text("Notification")` hoặc `.text("")` -> Trên popup điện thoại chỉ hiện `"Notification"` vô dụng.
+          - *Đúng:* `.text("[PROD][CRITICAL] payment-service: Timeout cổng thanh toán (traceId: req-9f81c2)")`
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Hãy tạo một hàm bắt buộc trong `SlackMessageRenderer` ép mọi mẫu thông báo Block Kit phải cung cấp cả `fallbackText` và `blocks` cùng lúc, và kiểm tra `assertThat(msg.fallbackText()).isNotBlank()` trong unit test.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát giới hạn kích thước và số block để Slack không từ chối một thông báo có quá nhiều dữ liệu ra sao?"
+        knowledge: "Các giới hạn cứng của Slack API và Block Kit (vượt ngưỡng sẽ gây lỗi như `msg_too_long` hoặc `invalid_blocks`): giới hạn số lượng block tối đa (50 block trong `chat.postMessage`), giới hạn số ký tự trên `HeaderBlock`, `SectionBlock.text`, từng phần tử `fields` và tổng kích thước JSON payload; cần chủ động cắt gọn (truncate) có chỉ dấu `...` kèm link xem đầy đủ thay vì để API từ chối."
+        answer: |
+          **Trả lời trực diện:**
+          Slack API áp đặt nhiều giới hạn cứng về số lượng block và độ dài ký tự (vượt ngưỡng sẽ bị từ chối với lỗi `invalid_blocks` hoặc `msg_too_long`); vì vậy lớp dựng Block Kit của tôi luôn **cắt gọn chủ động (safe truncation)** ở từng trường kèm chỉ dấu `...` và đường dẫn xem chi tiết đầy đủ trước khi gọi API.
+
+          **Các ngưỡng giới hạn quan trọng cần kiểm soát:**
+          | Thành phần Slack / Block Kit | Ngưỡng cần kiểm soát | Cách xử lý an toàn trong Renderer |
+          |---|---|---|
+          | **Số lượng blocks (`chat.postMessage`)** | Tối đa `50` blocks | Chỉ dựng 4–8 blocks tóm tắt; nếu là danh sách nhiều mục thì hiện top 5 + dòng `"... và 12 mục khác"` |
+          | **`HeaderBlock` (`plain_text`)** | Tối đa `150` ký tự | Cắt gọn về `<= 147` ký tự + `"..."` |
+          | **`SectionBlock.text` / `fields`** | `Section.text <= 3000`, mỗi `field <= 2000` ký tự (tối đa 10 fields) | Cắt gọn chuỗi động và kiểm tra tổng chiều dài trước khi build |
+          | **Văn bản `text` tổng thể** | Nên giữ dưới `4000` ký tự (tránh tách tin hoặc `msg_too_long`) | Tóm tắt ngắn gọn và đẩy phần chi tiết dài vào thread hoặc link ngoài |
+
+          **Ví dụ hàm cắt gọn an toàn trước khi dựng Block:**
+          ```java
+          public static String truncate(String s, int maxLen) {
+              if (s == null || s.length() <= maxLen) return s == null ? "" : s;
+              return s.substring(0, Math.max(0, maxLen - 3)) + "...";
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy chú ý khi cắt gọn chuỗi `mrkdwn`:** Không cắt ngang giữa một thẻ link `<https://...|text>` hoặc khối `` ```code``` `` vì sẽ làm vỡ cú pháp `invalid_blocks` — hãy **truncate và escape dữ liệu thô trước** khi bọc vào cú pháp `mrkdwn`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức các mẫu Block Kit tái sử dụng theo loại sự kiện mà không gắn chặt chúng vào lớp nghiệp vụ như thế nào?"
+        knowledge: "Mẫu thiết kế Builder/Renderer tách biệt theo loại sự kiện: định nghĩa các lớp sự kiện miền thuần túy và bộ chuyển đổi `SlackMessageTemplate<T>` (hoặc Factory chọn renderer theo loại sự kiện) sử dụng thư viện `com.slack.api.model.block.Blocks` để lắp ráp các thành phần chung (`Header`, `SeverityContext`, `ActionLinks`) mà lớp nghiệp vụ không cần biết đến cấu trúc Block Kit."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng mẫu **Strategy / Template Renderer tách rời theo loại sự kiện**: tầng nghiệp vụ chỉ phát ra bản ghi sự kiện thuần (`DomainAlertEvent`), còn các lớp `SlackTemplateRenderer<T>` sử dụng các thành phần Block Kit tái sử dụng (`Blocks` DSL) để dựng giao diện hoàn chỉnh ở tầng adapter.
+
+          **Kiến trúc tổ chức mẫu tái sử dụng:**
+          - **Thành phần dùng chung (`SlackBlockComponents`):** Các hàm tĩnh tạo `severityHeader(...)`, `metadataContext(traceId, timestamp)`, `actionButtons(runbookUrl, dashboardUrl)` và tự động `escapeMrkdwn` + `truncate`.
+          - **Template theo loại sự kiện (`SlackMessageRenderer<T>`):** Mỗi loại sự kiện (`IncidentAlertTemplate`, `OrderReviewTemplate`, `DeploymentNoticeTemplate`) kế thừa/dùng lại các khối chuẩn trên.
+          - **Registry / Factory trong Spring:** Inject `List<SlackMessageRenderer<?>>` để định tuyến tự động sự kiện đúng renderer mà không phải sửa switch-case rải rác.
+
+          **Ví dụ interface Template sạch:**
+          ```java
+          public interface SlackMessageRenderer<E extends DomainEvent> {
+              Class<E> supports();
+              SlackPayload render(E event); // Trả về (fallbackText, List<LayoutBlock>)
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đặt toàn bộ logic escape ký tự đặc biệt và cắt gọn độ dài bên trong `SlackBlockComponents` giúp **mọi template mới tự động thừa hưởng tính an toàn**, không bị sót lỗi `invalid_blocks`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác minh nội dung Block Kit trước khi gửi và kiểm thử khả năng hiển thị ở giao diện Slack như thế nào?"
+        knowledge: "Quy trình kiểm chứng đa tầng cho Block Kit: kiểm tra ở tầng unit test cấu trúc JSON sinh ra, số lượng block và độ dài từng trường không vượt hạn mức Slack; dùng công cụ Slack Block Kit Builder để xem trước giao diện trên desktop/mobile; và chạy test gửi thật lên kênh sandbox để kiểm tra cách xuống dòng, hiển thị nút và fallback text."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi kiểm chứng Block Kit theo **3 tầng từ nhanh đến trực quan**: (1) Unit test tự động kiểm tra JSON, escaping, số block và giới hạn ký tự; (2) Xem trước bố cục trên **Slack Block Kit Builder**; và (3) Smoke test gửi thật vào kênh sandbox trên desktop/mobile.
+
+          **Quy trình kiểm chứng 3 bước:**
+          1. **Unit Test trên Payload JSON:** Serialize `List<LayoutBlock>` bằng `GsonFactory.createSnakeCase()` của Slack SDK để xác nhận cấu trúc JSON hợp lệ, `blocks.size() <= 50`, `header.length() <= 150`, ký tự `<`/`>` đã escape và `fallbackText` không rỗng.
+          2. **Xem trước trên Slack Block Kit Builder:** Copy payload JSON dán vào `app.slack.com/block-kit-builder` để chỉnh bố cục cột, khoảng trắng và độ dài nút bấm trước khi merge PR.
+          3. **Integration Smoke Test trên kênh `#sandbox-alerts`:** Gửi tin thật khi có template mới để kiểm tra hiển thị thực tế trên cả màn hình desktop rộng và màn hình mobile hẹp (nơi `fields` xếp chồng).
+
+          **Ví dụ kiểm tra giới hạn trong Unit Test:**
+          ```java
+          SlackPayload payload = renderer.render(extremeLongTitleEvent);
+          assertThat(payload.blocks()).hasSizeLessThanOrEqualTo(50);
+          assertThat(payload.fallbackText()).isNotBlank();
+          assertThat(GsonFactory.createSnakeCase().toJson(payload.blocks())).doesNotContain("<!channel>");
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng chỉ test dữ liệu ngắn đẹp — hãy viết unit test với **dữ liệu cực đoan** (tiêu đề 500 ký tự, mô tả lỗi chứa `<script>`, `<!here>`, chuỗi rỗng, và Unicode tiếng Việt) để đảm bảo Slack không từ chối tin khi chạy thật.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý thread và gom cập nhật theo sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định khi nào cần gửi tin nhắn mới thay vì trả lời vào thread của một sự cố đang tồn tại ra sao?"
+        knowledge: "Quy tắc gom nhóm vòng đời sự cố (incident grouping): mở tin nhắn mới tại channel khi phát sinh sự cố mới hoặc sau khi sự cố cũ đã đóng và quá thời gian gộp; các cập nhật trạng thái kế tiếp (`ACKNOWLEDGED`, `ESCALATED`, `RESOLVED`), log chẩn đoán chi tiết hoặc số lần lặp lại của cùng sự cố đang mở được đẩy vào thread để giữ channel chính gọn sạch."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi gom thông báo dựa trên **dấu vân tay và trạng thái vòng đời của sự cố (`incidentKey` / `fingerprint`)**: chỉ mở tin nhắn gốc mới trên channel khi sự cố mới bùng phát (hoặc sự cố cũ đã đóng quá cửa sổ thời gian cooldown), còn mọi cập nhật tiến trình và lặp lại của sự cố đang mở đều đưa vào thread.
+
+          **Quy tắc rẽ nhánh Tin mới vs Reply vào Thread:**
+          - **Mở tin nhắn mới trên channel chính khi:**
+            - Chưa có thread nào đang mở (`OPEN`) cho `incidentKey` đó.
+            - Sự cố trước đã `RESOLVED` và vượt qua khoảng thời gian cooldown (ví dụ > 15 phút sau khi đóng).
+          - **Gửi vào thread (`thread_ts`) khi:**
+            - Cập nhật diễn biến điều tra, log lỗi bổ sung, số lần lặp tăng thêm, hoặc ai đó bấm `ACKNOWLEDGED`.
+            - Sự cố vừa chuyển sang `RESOLVED` (kèm cân nhắc cập nhật lại tin gốc qua `chat.update` hoặc bật `reply_broadcast`).
+
+          **Ví dụ cụ thể:**
+          - `payment-service` lỗi kết nối DB lúc 10:00 -> Mở 1 tin gốc ở `#ops-alerts`. Trong 10 phút tiếp theo có thêm 40 lần lỗi tương tự -> không xả 40 tin ra channel, chỉ gom vào thread (hoặc cập nhật bộ đếm trên tin gốc).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu một sự cố kéo dài suốt nhiều ngày, một thread quá dài cũng khó theo dõi — nên đặt ngưỡng tách tin mới theo ngày hoặc khi mức độ nghiêm trọng tăng đột biến để dễ quan sát.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng timestamp của tin nhắn gốc làm thông tin tham chiếu để gửi phản hồi vào đúng thread như thế nào?"
+        knowledge: "Cơ chế định danh tin nhắn và trả lời theo chuỗi của Slack Web API: khi gửi tin nhắn gốc thành công, `chat.postMessage` trả về trường `ts` (chuỗi timestamp duy nhất trong kênh, ví dụ `1700000000.123456`); các lời gọi tiếp theo truyền `thread_ts` bằng đúng giá trị `ts` này (và cân nhắc `reply_broadcast` chỉ khi cập nhật quan trọng như `RESOLVED` cần hiện lại ở kênh chính)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi gửi tin nhắn gốc bằng `chat.postMessage`, Slack trả về trường **`ts`** (chuỗi timestamp định danh duy nhất tin nhắn trong kênh, ví dụ `"1700000000.123456"`); mọi cập nhật nối tiếp chỉ cần truyền tham số **`thread_ts` bằng đúng giá trị `ts` đó** kèm cùng `channel`.
+
+          **Cơ chế `ts`, `thread_ts` và `reply_broadcast`:**
+          - **Lưu `ts` dạng `String` (không ép kiểu số `double`):** Chuỗi `"1700000000.123456"` có độ chính xác thập phân cố định 6 chữ số làm khóa định danh — ép sang `double` hoặc `float` có thể mất chữ số cuối và trỏ sai tin nhắn!
+          - **Gắn vào thread:** Truyền `.channel(channelId).threadTs(rootTs)` trong `chat.postMessage`.
+          - **Khi cần hiện cả ở kênh chính (`reply_broadcast`):** Chỉ bật `.replyBroadcast(true)` cho cột mốc quan trọng (như `[RESOLVED]` hoặc `[ESCALATED P1]`) để mọi người trong kênh thấy mà không cần mở thread.
+
+          **Ví dụ code bằng Slack Java SDK:**
+          ```java
+          // Gửi cập nhật vào đúng thread của sự cố
+          slack.methods(botToken).chatPostMessage(r -> r
+              .channel(channelId)
+              .threadTs(rootMessageTs)
+              .replyBroadcast(isMajorTransition) // true nếu là RESOLVED/ESCALATED
+              .text(updateText));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Không dùng thời gian đồng hồ máy backend (`Instant.now()`) để đoán `ts` — `ts` là ID do máy chủ Slack cấp phát trả về trong JSON response của `chat.postMessage`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lưu liên kết giữa mã sự cố và thread để các cập nhật tiếp theo không tạo nhiều cuộc thảo luận rời rạc ra sao?"
+        knowledge: "Thiết kế bảng ánh xạ trạng thái sự cố bền vững (trong DB hoặc Redis có persistence): lưu cặp khóa `(incidentKey / alertFingerprint, environment, channelId)` ánh xạ tới `rootMessageTs` và trạng thái mở/đóng kèm ràng buộc duy nhất (unique constraint / distributed lock khi tạo mới) để nhiều worker song song cập nhật cùng `incidentKey` đều trỏ vào đúng một thread."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi lưu ánh xạ bền vững giữa **`(incidentKey, environment, channelId)` -> `rootMessageTs`** trong cơ sở dữ liệu (hoặc Redis kèm persistence) với **khóa duy nhất và cơ chế khóa phân tán/single-flight**, tránh trường hợp 2 worker song song cùng tạo 2 thread rời rạc cho cùng một sự cố.
+
+          **Thiết kế bảng ánh xạ và xử lý đồng thời:**
+          - **Cấu trúc bản ghi (`slack_incident_threads`):** `incident_key`, `env`, `channel_id`, `root_ts`, `status` (`OPEN` / `CLOSED`), `occurrence_count`, `updated_at`.
+          - **Chống race condition khi khởi tạo:** Khi 2 sự kiện cùng `incident_key` tới đồng thời ở mili-giây đầu tiên, dùng `SELECT ... FOR UPDATE` / distributed lock theo `incident_key` (hoặc hàng đợi partition theo key) để chỉ **1 worker** gọi `chat.postMessage` tạo tin gốc và lưu `root_ts`, worker thứ 2 đọc `root_ts` đó để reply vào thread.
+
+          **Ví dụ lược đồ bảng SQL gọn:**
+          ```sql
+          CREATE TABLE slack_incident_threads (
+            incident_key VARCHAR(128) NOT NULL,
+            channel_id   VARCHAR(32)  NOT NULL,
+            root_ts      VARCHAR(32)  NOT NULL,
+            status       VARCHAR(16)  NOT NULL,
+            PRIMARY KEY (incident_key, channel_id)
+          );
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy in-memory cache:** Đừng chỉ lưu `Map<String, String>` trong RAM ứng dụng — khi pod Kubernetes khởi động lại hoặc chạy nhiều replica, mọi cập nhật tiếp theo sẽ mất `root_ts` và đẻ ra hàng loạt thread mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý trường hợp không còn tìm thấy tin nhắn gốc hoặc thread đích không còn khả dụng như thế nào?"
+        knowledge: "Chiến lược phục hồi khi thread gốc bị xóa hoặc kênh đổi trạng thái (`thread_not_found`, `message_not_found`, `channel_not_found`): nếu gửi phản hồi vào `thread_ts` thất bại vì tin nhắn gốc không còn, đánh dấu liên kết `rootMessageTs` cũ là hết hiệu lực, gửi một tin nhắn gốc mới thay thế (ghi rõ ngữ cảnh nối tiếp sự cố) và cập nhật lại `ts` mới trong kho ánh xạ."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu gửi cập nhật vào `thread_ts` (hoặc `chat.update`) thất bại với lỗi **`thread_not_found` / `message_not_found`** (do tin nhắn gốc bị xóa tay hoặc hết hạn lưu giữ), tôi tự động vô hiệu hóa `root_ts` cũ, **gửi một tin nhắn gốc mới thay thế** (kèm ngữ cảnh nối tiếp) và cập nhật lại `ts` mới trong bảng ánh xạ.
+
+          **Quy trình phục hồi tự động (Self-healing Thread Recovery):**
+          1. **Phân biệt nguyên nhân lỗi:**
+             - `thread_not_found` / `message_not_found`: Tin nhắn gốc không còn -> Có thể tự phục hồi bằng cách mở thread mới.
+             - `channel_not_found` / `is_archived`: Kênh đích không còn -> Chuyển sang kênh dự phòng và cảnh báo cấu hình.
+          2. **Tạo tin thay thế có ngữ cảnh:** Tiêu đề ghi rõ `[TIẾP NỐI SỰ CỐ #INC-42]` kèm tóm tắt trạng thái hiện tại để người trực ca không bị hụt ngữ cảnh.
+          3. **Cập nhật nguyên tử `root_ts` mới:** Ghi đè `root_ts` mới vào DB để các cập nhật sau đó đi đúng vào thread mới vừa tạo.
+
+          **Ví dụ luồng fallback ngắn:**
+          ```java
+          if ("thread_not_found".equals(resp.getError()) || "message_not_found".equals(resp.getError())) {
+              var newRoot = postNewIncidentMessage(channelId, "[Nối tiếp] " + event.title(), event);
+              threadStore.replaceRootTs(event.incidentKey(), channelId, newRoot.getTs());
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Một điều ít người để ý: trên Slack bản miễn phí (*Free plan*), lịch sử tin nhắn quá 90 ngày bị ẩn khỏi workspace — nếu một sự cố lâu năm bỗng cập nhật lại vào `thread_ts` cũ > 90 ngày có thể gặp lỗi hoặc không hiện cho user, nên luôn cần cơ chế tự mở thread mới khi gặp lỗi không tìm thấy thread gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt thông báo yêu cầu phản hồi ngay với cập nhật tiến trình nên được gom vào thread ra sao?"
+        knowledge: "Phân tầng mức độ làm phiền trên channel: sự cố mới cần hành động ngay, nâng cấp mức độ nghiêm trọng (escalation) hoặc sự cố vừa khôi phục cần thông báo ở kênh chính (hoặc `reply_broadcast` có kiểm soát); ngược lại, các bước tiến trình trung gian (đang retry, log chi tiết, chỉ số định kỳ trong lúc xử lý) chỉ nên gửi thầm lặng vào thread."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi phân tầng dựa trên **mức độ cần sự chú ý ngay của con người**: những mốc thay đổi quyết định hành động (*Sự cố mới, Tăng cấp nghiêm trọng, Khôi phục hoàn toàn*) được đẩy ra mặt tiền channel (hoặc dùng `reply_broadcast`), còn các chi tiết tiến trình trung gian được gom thầm lặng vào thread.
+
+          **Bảng phân tầng hiển thị trên Channel vs Thread:**
+          | Loại thông báo | Vị trí hiển thị | Lý do |
+          |---|---|---|
+          | **Sự cố mới (`FIRING`)** | Tin gốc tại channel chính | Cần trực ca nhìn thấy và nhận xử lý ngay |
+          | **Leo thang (`ESCALATED` / vi phạm SLA)** | Trả lời vào thread + `reply_broadcast=true` (kèm mention) | Cần kéo sự chú ý trở lại channel chính vì chưa được xử lý |
+          | **Khôi phục (`RESOLVED`)** | Cập nhật tin gốc (`chat.update`) hoặc `reply_broadcast=true` | Để cả kênh biết sự cố đã xong, tránh người khác vào điều tra thừa |
+          | **Log chi tiết, retry #1/#2, tiến trình trung gian** | Trả lời im lặng trong thread (`reply_broadcast=false`) | Giữ ngữ cảnh điều tra đầy đủ mà không gây tiếng chuông ồn ào |
+
+          **Ví dụ cụ thể:**
+          - Trong một sự cố mất kết nối DB: Channel chính chỉ có **1 thẻ sự cố duy nhất** chuyển trạng thái từ `[FIRING]` sang `[RESOLVED]`; bên trong thread của thẻ đó lưu đủ 6 mốc cập nhật chi tiết từ lúc phát hiện, retry đến lúc phục hồi.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Lạm dụng `reply_broadcast=true` cho mọi bước tiến trình trung gian cũng gây nhiễu y hệt gửi tin mới tràn lan — chỉ dùng `reply_broadcast` cho các chuyển trạng thái quan trọng thực sự cần cả nhóm thấy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Slack SDK, xử lý lỗi gửi và giới hạn tốc độ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức thao tác gửi bằng Slack SDK hoặc HTTP client để quản lý timeout, kết nối và parse phản hồi như thế nào?"
+        knowledge: "Cấu hình client giao tiếp bền vững với Slack (`com.slack.api:slack-api-client` hoặc `RestClient`/`WebClient`): thiết lập rõ `connectTimeout` và `readTimeout` (cấu hình trên `SlackConfig`/`SlackHttpClient` dùng chung pool kết nối), kiểm tra đồng thời cả HTTP status code lẫn trường `ok` và `error` trong body JSON của Slack Web API trước khi kết luận thành công."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi khởi tạo một instance `Slack` / `SlackHttpClient` dùng chung theo kiểu singleton để tái sử dụng connection pool, cấu hình tường minh `connectTimeout` và `readTimeout`, và luôn kiểm tra **đồng thời HTTP status lẫn trường `resp.isOk()`** trong body JSON trước khi coi là gửi thành công.
+
+          **3 điểm bắt buộc khi cấu hình Slack SDK (`slack-api-client`) / HTTP Client:**
+          - **Timeout rõ ràng (tránh treo thread worker):** Cấu hình `SlackHttpClient` (OkHttp bên dưới) với `connectTimeout = 3s`, `readTimeout = 5s`, `writeTimeout = 5s`.
+          - **Tái sử dụng Connection Pool:** Tạo một bean `@Bean Slack` duy nhất thay vì gọi `Slack.getInstance()` hoặc mở HTTP client mới ở mỗi lần gửi.
+          - **Kiểm tra hai tầng phản hồi:** Trong Slack Web API, nhiều lỗi nghiệp vụ (`channel_not_found`, `invalid_blocks`) vẫn trả **HTTP 200** với JSON `{"ok": false, "error": "..."}`.
+
+          **Ví dụ cấu hình bean Slack & kiểm tra phản hồi chuẩn:**
+          ```java
+          SlackHttpClient httpClient = new SlackHttpClient(new OkHttpClient.Builder()
+              .connectTimeout(Duration.ofSeconds(3))
+              .readTimeout(Duration.ofSeconds(5)).build());
+          Slack slack = Slack.getInstance(new SlackConfig(), httpClient);
+          ChatPostMessageResponse res = slack.methods(token).chatPostMessage(req);
+          if (!res.isOk()) { /* Phân loại res.getError() để retry hoặc fail vĩnh viễn */ }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy chết người:** Nếu chỉ bắt `SlackApiException` hoặc kiểm tra `httpStatus == 200` mà quên check `if (!res.isOk())`, ứng dụng sẽ tưởng gửi thành công trong khi Slack đã từ chối tin với `{"ok": false, "error": "not_in_channel"}`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt phản hồi của Incoming Webhook với cấu trúc thành công hoặc thất bại của Slack Web API ra sao?"
+        knowledge: "Khác biệt định dạng phản hồi giữa hai giao diện của Slack: Incoming Webhook trả về HTTP `200` với chuỗi văn bản thuần `ok` khi thành công và HTTP `4xx`/`5xx` kèm chuỗi mô tả lỗi (như `invalid_payload`, `no_service`) khi thất bại; trong khi Slack Web API thường trả HTTP `200` kèm JSON `{\"ok\": true, \"ts\": ...}` hoặc `{\"ok\": false, \"error\": \"...\"}` (ngoại trừ `429` và một số lỗi HTTP mức cổng)."
+        answer: |
+          **Trả lời trực diện:**
+          **Incoming Webhook** dùng chuẩn HTTP status kết hợp **chuỗi văn bản thuần (`text/plain`)**, còn **Slack Web API** trả **HTTP 200 kèm JSON có trường `"ok": true/false`** cho hầu hết lỗi nghiệp vụ (trừ `429 Too Many Requests` và lỗi hạ tầng 5xx).
+
+          **Bảng đối chiếu định dạng phản hồi:**
+          | Tình huống | Incoming Webhook | Slack Web API (`chat.postMessage`) |
+          |---|---|---|
+          | **Thành công** | HTTP `200`, body text `"ok"` (không có `ts`) | HTTP `200`, JSON `{"ok": true, "channel": "C...", "ts": "1700..."}` |
+          | **Lỗi payload / kênh / quyền** | HTTP `400`/`403`/`404`, body text `"invalid_payload"`, `"no_service"` | **Vẫn HTTP `200`**, JSON `{"ok": false, "error": "invalid_blocks"}` |
+          | **Rate limit** | HTTP `429` kèm header `Retry-After` | HTTP `429` kèm header `Retry-After` (body JSON `"error": "ratelimited"`) |
+
+          **Ví dụ parsing an toàn:**
+          - Đừng dùng cùng một parser JSON cho cả Webhook và Web API: gọi Webhook bằng Jackson `readValue(body, Map.class)` sẽ ném `JsonParseException` ngay khi gặp chữ `"ok"` lúc thành công!
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Với Web API, đôi khi JSON còn kèm trường `"warning": "missing_charset"` hoặc `"response_metadata": {"messages": [...]}` mô tả chi tiết trường nào bị lỗi trong `invalid_blocks` — hãy log lại `response_metadata` để debug nhanh lỗi Block Kit.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân loại lỗi token không hợp lệ, thiếu quyền, channel không tồn tại và lỗi tạm thời để quyết định retry như thế nào?"
+        knowledge: "Bảng phân loại lỗi Slack để quyết định retry hay dừng ngay: các lỗi cấu hình/dữ liệu vĩnh viễn (`invalid_auth`, `account_inactive`, `missing_scope`, `channel_not_found`, `is_archived`, `not_in_channel`, `invalid_blocks`, `msg_too_long`) không được retry mà chuyển thẳng sang xử lý lỗi/cảnh báo cấu hình; chỉ retry lỗi mạng tạm thời, HTTP `5xx` và `429` (`ratelimited`)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chia mã lỗi Slack thành **hai nhóm dứt khoát**: nhóm **Lỗi tạm thời (Retryable)** chỉ gồm `429`, `5xx`, `IOException`/timeout, và nhóm **Lỗi vĩnh viễn (Non-retryable)** gồm sai token, thiếu scope, sai kênh hoặc sai payload — nhóm vĩnh viễn phải **dừng retry ngay** để không lãng phí quota và làm nghẽn hàng đợi.
+
+          **Bảng quyết định phân loại lỗi Slack:**
+          | Nhóm lỗi | Mã lỗi / Ngoại lệ cụ thể | Hành động |
+          |---|---|---|
+          | **Lỗi xác thực / Quyền (Vĩnh viễn)** | `invalid_auth`, `token_revoked`, `account_inactive`, `missing_scope` | **Không retry.** Báo động đỏ cấu hình token/scope, chuyển kênh dự phòng |
+          | **Lỗi đích nhận (Vĩnh viễn)** | `channel_not_found`, `is_archived`, `not_in_channel` | **Không retry.** Đánh dấu lỗi cấu hình kênh, gửi kênh fallback |
+          | **Lỗi dữ liệu (Vĩnh viễn)** | `invalid_blocks`, `msg_too_long`, `invalid_payload` | **Không retry.** Cắt gọn fallback sang `text` đơn giản hoặc đưa DLQ để sửa template |
+          | **Lỗi tạm thời (Retryable)** | HTTP `429` (`ratelimited`), HTTP `5xx`, `SocketTimeoutException`, `internal_error` | **Retry** với `Retry-After` hoặc exponential backoff + jitter |
+
+          **Ví dụ code phân loại ngắn:**
+          ```java
+          static final Set<String> PERMANENT_ERRORS = Set.of(
+              "invalid_auth", "token_revoked", "missing_scope",
+              "channel_not_found", "is_archived", "not_in_channel", "invalid_blocks", "msg_too_long"
+          );
+          boolean shouldRetry = !PERMANENT_ERRORS.contains(errorCode);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Đẩy một message bị `invalid_blocks` vào vòng lặp retry 10 lần — vừa chắc chắn thất bại 10 lần, vừa ăn mòn rate limit của các cảnh báo hợp lệ khác đang chờ trong hàng đợi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng HTTP 429 và thông tin Retry-After để trì hoãn lần gửi tiếp theo an toàn ra sao?"
+        knowledge: "Tuân thủ cơ chế điều tiết của Slack khi chạm giới hạn tốc độ: khi nhận HTTP `429 Too Many Requests`, đọc header `Retry-After` (tính bằng giây) để trì hoãn lần thử lại tiếp theo ít nhất bằng khoảng thời gian đó (cộng thêm jitter nhỏ), đồng thời tạm giãn nhịp cho các tin nhắn khác đang nhắm tới cùng phương thức/channel để tránh tiếp tục bị phạt."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhận HTTP `429 Too Many Requests`, tôi bắt buộc đọc header **`Retry-After`** (số giây Slack yêu cầu chờ), cộng thêm một **jitter ngẫu nhiên nhỏ (ví dụ 100–500ms)** để trì hoãn không chỉ riêng tin nhắn đó mà còn **lùi lịch gửi chung (shared cooldown)** cho các tin khác cùng đích nhận.
+
+          **Quy trình xử lý HTTP `429` an toàn:**
+          1. **Đọc `Retry-After` từ `SlackApiException` / response header:** Mặc định fallback hợp lý (ví dụ `5s`) nếu header thiếu hoặc không parse được.
+          2. **Đặt `cooldownUntil` dùng chung theo khóa `(workspace/method, channelId)`:** Nếu worker A bị phạt `429` trên kênh `C01OPS` với `Retry-After: 10`, worker B chuẩn bị gửi vào `C01OPS` cũng nhìn thấy `cooldownUntil` và chủ động đợi thay vì đâm đầu vào tiếp tục nhận `429`.
+          3. **Không trừ nặng ngân sách retry nếu chỉ bị `429`:** Phân biệt quota retry cho lỗi `429` với lỗi sập kết nối để tránh vứt mất tin nhắn quan trọng khi cao điểm.
+
+          **Ví dụ xử lý `SlackApiException` (HTTP 429):**
+          ```java
+          long retryAfterSec = parseRetryAfterSeconds(ex.getResponse().header("Retry-After"), 5L);
+          long jitterMs = ThreadLocalRandom.current().nextLong(100, 500);
+          Instant nextRunAt = Instant.now().plusSeconds(retryAfterSec).plusMillis(jitterMs);
+          cooldownRegistry.pauseTargetUntil(channelId, nextRunAt);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu dùng `Thread.sleep(retryAfterSec * 1000)` trực tiếp trên consumer thread của Kafka/RabbitMQ với `Retry-After = 30s`, consumer có thể bị **rebalance** do quá `max.poll.interval.ms` — hãy **re-schedule bằng delayed queue / outbox `next_attempt_at`** thay vì ngủ chặn luồng!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế backoff có jitter và giới hạn số lần thử để tránh nhiều worker cùng đẩy lại tin nhắn như thế nào?"
+        knowledge: "Chiến lược retry phân tán an toàn: dùng exponential backoff (`base * 2^attempt`) kết hợp full jitter để phân tán thời điểm gửi lại giữa nhiều worker khi sự cố mạng hoặc `429` kết thúc; đặt giới hạn `maxAttempts` và tổng thời gian chờ tối đa (deadline) để giải phóng worker, đưa tin nhắn thất bại liên tục vào DLQ hoặc chuyển sang kênh dự phòng."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **Exponential Backoff kết hợp Full Jitter** để tránh hiệu ứng *thundering herd* (hàng loạt worker đồng loạt bắn lại đúng một giây), đồng thời đặt chặt **số lần thử tối đa (`maxAttempts`) và hạn tổng thời gian (`deadline`)** để chuyển tin thất bại sang DLQ hoặc kênh dự phòng.
+
+          **Công thức & Thông số mẫu an toàn:**
+          - **Full Jitter Backoff:** `delay = random(0, min(maxDelay, baseDelay * 2^attempt))` (ví dụ `baseDelay = 1s`, `maxDelay = 60s`).
+          - **Giới hạn dừng (Retry Budget):** `maxAttempts = 5` và `expiresAt` (ví dụ sự cố tức thời hết hạn sau 15 phút).
+          - **Khi chạm giới hạn:** Đưa vào **Dead Letter Queue (DLQ)** để điều tra, và nếu mức độ là `CRITICAL` thì kích hoạt **Fallback sang Email/PagerDuty** ngay.
+
+          **Ví dụ code Java tính thời gian chờ Full Jitter:**
+          ```java
+          long expCapMs = Math.min(60_000L, 1_000L * (1L << Math.min(attempt, 10)));
+          long delayMs = ThreadLocalRandom.current().nextLong(Math.max(1L, expCapMs / 2), expCapMs + 1);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu chỉ dùng Exponential Backoff **mà không có Jitter**, 20 worker cùng gặp lỗi mạng lúc `t = 0` sẽ vẫn đồng loạt bắn lại đúng lúc `t = 2s`, `t = 4s`, `t = 8s` và tự đánh sập lại chính kênh đích.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát giới hạn tốc độ theo phương thức và đích nhận khi một ứng dụng gửi cảnh báo với lưu lượng cao như thế nào?"
+        knowledge: "Hiểu rõ mô hình rate limit nhiều chiều của Slack: phương thức gửi tin nhắn (`chat.postMessage` và Incoming Webhook) bị giới hạn theo từng channel (khoảng 1 tin/giây/kênh, cho phép burst ngắn) và theo nhóm phương thức trên workspace (Tier limits cho Web API như `conversations.list`); cần đặt rate limiter theo khóa `(workspace/bot, channelId)` kết hợp hàng đợi đệm và gom nhóm tin thay vì chỉ giới hạn tổng."
+        answer: |
+          **Trả lời trực diện:**
+          Slack giới hạn tốc độ gửi tin nhắn **theo từng channel** (khoảng **1 tin/giây/channel**, cho phép burst ngắn) và **theo từng nhóm phương thức Web API trên workspace**; vì vậy tôi dùng **Token Bucket Rate Limiter phân vùng theo khóa `(workspace, channelId)`** kết hợp hàng đợi gom tin trước khi gọi API.
+
+          **2 chiều rate limit cần kiểm soát đồng thời:**
+          - **Chiều theo đích nhận (`chat.postMessage` / Webhook):** 100 tin vào `#ops-alerts` trong 5 giây sẽ chạm ngưỡng `429` ngay lập tức dù 10 kênh khác đang nhàn rỗi -> Đặt bộ điều tiết riêng cho từng `channelId` (<= 1 req/s ổn định).
+          - **Chiều theo phương thức tra cứu (`conversations.list`, `users.info`):** Thuộc Tier 2/3 trên toàn workspace -> Cache kết quả danh sách kênh/user trong bộ nhớ (TTL 5–15 phút) thay vì gọi lại trước mỗi lần gửi tin.
+
+          **Ví dụ sơ đồ điều tiết theo kênh:**
+          ```text
+          [Events] -> [Aggregator/Batcher] -> [Queue] -> [Per-Channel RateLimiter (1 permit/sec)] -> Slack API
+                                                              └─ Cache metadata kênh (TTL 10m)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Rate limiter chỉ làm nhiệm vụ *trải đều lưu lượng*; nếu lưu lượng đầu vào tăng vọt kéo dài (ví dụ bão 1.000 lỗi/phút), giải pháp gốc rễ vẫn phải là **Deduplication / Alert Aggregation** (gom 1.000 lỗi thành 1 tin tóm tắt) chứ không thể xếp hàng đợi 1.000 giây để gửi đủ 1.000 tin.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Hàng đợi bất đồng bộ, chống trùng và giảm nhiễu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế hàng đợi thông báo để nghiệp vụ không phải chờ Slack trả lời trong cùng một transaction ra sao?"
+        knowledge: "Tách pha bằng hàng đợi bất đồng bộ hoặc mẫu Transactional Outbox: dịch vụ nghiệp vụ chỉ ghi bản ghi thông báo/sự kiện trong cùng transaction DB rồi phản hồi ngay; worker nền đọc từ outbox/message broker (Kafka, RabbitMQ, SQS) để dựng Block Kit và gọi Slack API, ngăn độ trễ hay sự cố mạng của Slack làm chậm hoặc khóa kết nối DB của luồng chính."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tách hoàn toàn việc gửi Slack ra khỏi transaction nghiệp vụ bằng mẫu **Transactional Outbox (hoặc Message Queue)**: luồng chính chỉ ghi một bản ghi sự kiện thông báo vào DB trong cùng transaction nghiệp vụ rồi trả kết quả ngay, còn worker nền sẽ đọc bất đồng bộ để dựng Block Kit và gọi Slack.
+
+          **Luồng kiến trúc Transactional Outbox:**
+          ```text
+          [Business Service @Transactional]
+             ├── 1. Lưu Order / Payment vào DB
+             └── 2. Ghi NotificationOutbox (status = PENDING) -> Commit nhanh (< 10ms)
+          
+          [Background Dispatcher / Kafka Worker]
+             └── 3. Đọc PENDING -> Render Block Kit -> Gọi Slack API -> Cập nhật SENT / RETRY
+          ```
+
+          **Vì sao không dùng `@Async` đơn thuần trong bộ nhớ cho cảnh báo quan trọng?**
+          - `@Async` lưu task trong RAM: nếu pod khởi động lại hoặc crash khi Slack đang chậm, toàn bộ thông báo đang chờ trong hàng đợi RAM sẽ **bốc hơi**.
+          - Transactional Outbox bảo đảm **cả tính nguyên tử (atomicity)** — chỉ gửi thông báo khi nghiệp vụ đã commit thành công — lẫn **độ bền (durability)** khi restart.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đặt **connection pool riêng** và thread pool riêng cho worker gửi Slack để độ trễ mạng ra ngoài không bao giờ chiếm dụng tài nguyên xử lý HTTP request của người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng khóa chống trùng để giảm nguy cơ cùng một sự kiện được gửi nhiều lần do lỗi mạng hoặc retry như thế nào?"
+        knowledge: "Cơ chế deduplication phía ứng dụng (vì `chat.postMessage` không tự nhận khóa idempotency): sinh `idempotencyKey` tất định từ `(eventType, entityId, eventVersion, channelId)`, kiểm tra và lưu trạng thái gửi trong DB/Redis với ràng buộc duy nhất trước khi gọi Slack để ngăn các worker song song hoặc bản tin broker giao lặp gửi cùng một cảnh báo."
+        answer: |
+          **Trả lời trực diện:**
+          Vì `chat.postMessage` của Slack **không hỗ trợ idempotency key ở phía server**, tôi triển khai cơ chế chống trùng phía ứng dụng bằng cách sinh một **`idempotencyKey` tất định** cho mỗi sự kiện và khóa bằng **ràng buộc duy nhất (`UNIQUE` constraint trong DB hoặc `SETNX` trong Redis)** trước khi gửi.
+
+          **Quy trình chống trùng 3 bước:**
+          1. **Sinh khóa tất định (không dùng `UUID.randomUUID()` mới lúc retry):** Ví dụ `SHA256(eventType + ":" + entityId + ":" + stateTransition + ":" + channelId)`.
+          2. **Kiểm tra & giữ chỗ trước khi gọi Slack:** Chèn bản ghi vào bảng `slack_delivery_log(idempotency_key UNIQUE, status)` với `status = IN_PROGRESS` (hoặc kiểm tra `status == SENT` -> bỏ qua ngay).
+          3. **Cập nhật trạng thái sau khi nhận phản hồi:** Thành công thì lưu `status = SENT` kèm `ts`; lỗi retryable thì chuyển về `RETRY_PENDING` để worker sau thử lại đúng bản ghi đó.
+
+          **Ví dụ câu lệnh giữ chỗ nguyên tử (PostgreSQL):**
+          ```sql
+          INSERT INTO slack_delivery_log (idempotency_key, status)
+          VALUES (:key, 'IN_PROGRESS')
+          ON CONFLICT (idempotency_key) DO NOTHING;
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý hết hạn khóa (Retention):** Với Redis, nhớ đặt TTL phù hợp (ví dụ 24h) cho key chống trùng để không tràn RAM; còn với bảng DB định kỳ dọn bản ghi cũ > 30 ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định cách xử lý khi Slack đã nhận tin nhưng backend mất phản hồi nên không biết có nên gửi lại hay không ra sao?"
+        knowledge: "Giải quyết trạng thái bất định khi read timeout xảy ra ở `chat.postMessage`: Slack không tự chống trùng nếu gửi lại nguyên văn một payload; có thể đánh dấu trạng thái `UNKNOWN_TIMEOUT`, dùng `conversations.history` (nếu có quyền đọc) đối chiếu `metadata`/`correlationId` trong cửa sổ thời gian ngắn trước khi retry, hoặc cân nhắc đánh đổi giữa chấp nhận khả năng trùng hiếm gặp với việc rơi mất cảnh báo quan trọng."
+        answer: |
+          **Trả lời trực diện:**
+          Khi gặp **Read Timeout** lúc gọi `chat.postMessage`, gói tin có thể đã đến Slack nhưng phản hồi bị đứt trên đường về; tôi đánh dấu trạng thái **`UNKNOWN_TIMEOUT`**, cân nhắc đối chiếu lịch sử kênh (nếu app có quyền đọc và sự kiện rất nhạy cảm trùng) hoặc đánh đổi có chủ đích theo mức độ nghiêm trọng của cảnh báo.
+
+          **Hai chiến lược xử lý rõ ràng theo mức độ chấp nhận:**
+          | Chiến lược | Cách thực hiện | Đánh đổi (Trade-off) |
+          |---|---|---|
+          | **1. Chấp nhận "At-least-once" (Ưu tiên không mất tin)** | Retry với thông báo `CRITICAL` (chấp nhận rủi ro hiếm gặp có 2 tin giống nhau khi timeout) | Đơn giản, giữ được Least Privilege (không cần xin quyền đọc `channels:history`) |
+          | **2. Đối chiếu trước khi retry (Giảm trùng tối đa)** | Gắn `metadata` / `eventId` vào tin nhắn, trước khi retry từ `UNKNOWN_TIMEOUT` gọi `conversations.history` (giới hạn 2 phút gần nhất) kiểm tra tin đã tồn tại chưa | Tránh trùng tin khi timeout, nhưng **đòi hỏi thêm scope đọc lịch sử** (`channels:history` / `groups:history`) |
+
+          **Ví dụ gắn `correlationId` để đối chiếu/nhận biết dễ dàng:**
+          - Luôn nhúng `eventId` vào `ContextBlock` hoặc `Slack Message Metadata` (`MessageMetadata`) để nếu có lỡ trùng trong ca timeout hiếm gặp hoặc cần tra cứu `conversations.history`, cả người và máy đều nhận ra ngay là cùng một sự kiện.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Không nên xin quyền `channels:history` cho cả công ty chỉ để chống trùng một thông báo vận hành bình thường — thường **At-least-once + gộp cập nhật vào cùng `incidentKey` (`chat.update`)** đã đủ sạch và an toàn hơn về bảo mật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn chính sách hết hạn cho cảnh báo không còn giá trị thay vì giữ chúng trong hàng đợi vô hạn như thế nào?"
+        knowledge: "Áp dụng TTL (Time-To-Live) theo bản chất thời gian thực của từng loại cảnh báo: gắn `expiresAt` vào thông điệp trong hàng đợi; khi worker lấy tin quá hạn (ví dụ cảnh báo trễ 30 phút cho sự cố đã qua hoặc thông báo trạng thái tức thời không còn ý nghĩa), bỏ qua việc gửi sang Slack, ghi nhận metric `expired` để tránh dội 'bão cảnh báo muộn' làm nhiễu kênh trực ca."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi gắn trường **`expiresAt` (TTL)** theo bản chất thời gian thực của từng loại thông báo ngay lúc tạo; khi worker lấy tin ra khỏi hàng đợi hoặc trước mỗi lần retry mà thấy `now > expiresAt`, worker **hủy gửi, ghi nhận metric `expired`** thay vì dội một cơn bão cảnh báo lỗi thời sau khi sự cố đã qua.
+
+          **Phân loại TTL theo loại thông báo:**
+          - **Cảnh báo trạng thái tức thời / Trùng lặp định kỳ (`CPU > 90%`, `Heartbeat miss`):** TTL ngắn (**5–15 phút**) — nếu Slack sập 1 tiếng rồi lên lại, gửi lại 50 cảnh báo CPU từ 1 tiếng trước chỉ gây hoảng loạn giả.
+          - **Thông báo sự cố chưa đóng / Lỗi nghiệp vụ cần xử lý (`Hoàn tiền thất bại`, `Đơn treo`):** TTL dài hơn (**4–24 giờ**) hoặc chỉ hết hạn khi trạng thái gốc đã được giải quyết.
+          - **Báo cáo tổng kết / Audit:** Không gắn TTL ngắn, vẫn cần gửi muộn hoặc chuyển sang email.
+
+          **Ví dụ kiểm tra TTL trước khi gửi trong worker:**
+          ```java
+          if (clock.instant().isAfter(task.expiresAt())) {
+              metrics.increment("slack.notification.expired", "type", task.eventType());
+              outboxRepo.markExpired(task.id());
+              return; // Bỏ qua, không gửi tin cũ lên Slack
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Luôn kiểm tra trạng thái hiện tại nếu có thể (ví dụ trước khi gửi cảnh báo `FIRING` bị trễ 10 phút, nếu sự cố đã chuyển `RESOLVED` rồi thì chỉ gửi một tin tóm tắt đã tự phục hồi hoặc bỏ qua).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ gộp những cảnh báo trùng nguyên nhân mà vẫn phản ánh được số lần lặp và mức độ nghiêm trọng như thế nào?"
+        knowledge: "Kỹ thuật gộp sự kiện theo dấu vân tay (alert deduplication / aggregation): nhóm các sự kiện có cùng `fingerprint` (như `service + errorCode + target`) trong một cửa sổ thời gian (sliding/tumbling window), tăng bộ đếm `occurrenceCount`, cập nhật mức độ nghiêm trọng cao nhất (`maxSeverity`) và dùng `chat.update` cập nhật tin nhắn hiện có hoặc gửi tóm tắt vào thread thay vì xả hàng trăm tin giống nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tính một **dấu vân tay nguyên nhân (`fingerprint`)** từ `(service, errorCode, dependency/target)` để gom các sự kiện giống nhau trong một cửa sổ thời gian: tăng bộ đếm **`occurrenceCount`**, giữ mức **`maxSeverity`** cao nhất và dùng **`chat.update`** cập nhật lại con số trên chính tin nhắn gốc (hoặc tóm tắt định kỳ vào thread).
+
+          **Cơ chế gom nhóm không mất thông tin tần suất & mức độ:**
+          1. **Tính `fingerprint` ổn định:** Không đưa `requestId`, `timestamp` hay số dòng ngẫu nhiên vào `fingerprint`; chỉ lấy các thành phần xác định nguyên nhân gốc (ví dụ `payment-service:VNPAY_TIMEOUT`).
+          2. **Tổng hợp trong bộ đệm / DB:** Lần đầu -> Gửi tin gốc lấy `rootTs` (`Số lần: 1`). Các lần lặp tiếp theo trong 5 phút -> Tăng `occurrenceCount`, cập nhật `lastSeenAt`, nâng `severity = max(old, new)`.
+          3. **Cập nhật hiển thị gọn sạch:** Theo chu kỳ (ví dụ mỗi 30–60 giây khi có thay đổi) gọi `chat.update` sửa chính thẻ gốc thành `Số lần lặp: 47 (từ 14:00 -> 14:04)` thay vì bắn 47 tin rời rạc.
+
+          **Ví dụ cụ thể:**
+          ```text
+          [PROD][CRITICAL] payment-service: VNPAY_TIMEOUT (Lặp 47 lần | 14:00 - 14:04)
+          ```
+          *(Một dòng thông báo nhưng phản ánh đầy đủ cả quy mô lặp lại lẫn mức độ nghiêm trọng cao nhất).*
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý bảo toàn thông tin điều tra:** Khi gom 47 sự kiện làm 1, nhớ giữ lại ít nhất **mẫu `traceId` đầu tiên và `traceId` gần nhất** trong thẻ/thread để kỹ sư vẫn có điểm neo tra log.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế cơ chế tạm ngưng hoặc giảm tần suất cảnh báo đã được xác nhận để tránh gây nhiễu channel như thế nào?"
+        knowledge: "Cơ chế quản lý nhiễu theo trạng thái xử lý (acknowledgement & silencing): lưu trạng thái `ACKNOWLEDGED` hoặc cửa sổ `silencedUntil` cho từng `fingerprint` sự cố (kích hoạt từ nút tương tác trên Slack hoặc công cụ trực ca), chuyển các cảnh báo lặp tiếp theo sang chế độ chỉ tăng bộ đếm/gom vào thread hoặc giảm tần suất (throttling), nhưng vẫn tự động phá im lặng nếu mức độ nghiêm trọng tăng cấp."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi bổ sung trạng thái **`ACKNOWLEDGED` và cửa sổ tạm ngưng (`silencedUntil`) theo từng `fingerprint`**, kích hoạt qua nút bấm trên thẻ Slack hoặc công cụ trực ca: khi đã có người nhận xử lý, các lỗi lặp tiếp theo chỉ âm thầm tăng bộ đếm/gom vào thread, nhưng vẫn **tự phá im lặng (break silence)** nếu mức độ nghiêm trọng tăng cấp.
+
+          **Vòng đời chống nhiễu sau khi xác nhận (Ack & Silence):**
+          - **Trạng thái `ACTIVE`:** Cảnh báo bình thường, gửi nhắc lại/leo thang nếu chưa ai nhận sau N phút.
+          - **Trạng thái `ACKNOWLEDGED` / `SILENCED(until)`:** Người trực ca bấm nút *"Đã nhận xử lý (Silence 30m)"* -> lưu vào DB người nhận (`acknowledgedBy`) và `silencedUntil`, cập nhật tin gốc bằng `chat.update` để cả nhóm biết ai đang xử lý.
+          - **Quy tắc phá im lặng (Auto-unmute):** Phải tự động đánh thức lại kênh chính nếu (1) `severity` tăng từ `WARN` -> `CRITICAL`, hoặc (2) hết `silencedUntil` mà sự cố vẫn chưa `RESOLVED`.
+
+          **Ví dụ minh họa nút tương tác trên Block Kit:**
+          ```text
+          [Đã nhận bởi @minh.sre lúc 14:05 | Tạm ngưng thông báo lặp tới 14:35]
+          (Trong 30 phút này, 120 lỗi lặp chỉ cộng dồn vào bộ đếm trên thẻ, không ping lại kênh)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy an toàn:** Tuyệt đối **không cho phép tạm ngưng vĩnh viễn không thời hạn**, luôn bắt buộc chọn TTL (`30m`, `1h`, `4h`) và hiển thị rõ người bấm nút tạm ngưng để đảm bảo trách nhiệm giải trình.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật token, quyền riêng tư và giám sát vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ webhook URL và bot token trong hệ thống quản lý bí mật, log và cấu hình CI như thế nào?"
+        knowledge: "Bảo mật thông tin xác thực Slack toàn vòng đời: lưu `xoxb-` bot token và webhook URL trong secret manager (Vault, AWS/Azure Secrets, CI masked secrets) thay vì tệp cấu hình trong Git; bật quét secret (secret scanning) trên CI, che chuỗi token/URL trong HTTP client log và exception stacktrace."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi coi Bot Token (`xoxb-...`) và Incoming Webhook URL như thông tin xác thực nhạy cảm cấp cao: lưu hoàn toàn trong **Secret Manager / Masked CI Secrets**, chặn commit lên Git bằng **Secret Scanning**, và bắt buộc **che giá trị (masking)** khỏi log ứng dụng lẫn log HTTP client.
+
+          **4 lớp bảo vệ bí mật Slack suốt vòng đời:**
+          - **Lưu trữ (At-Rest):** Nạp từ Vault / AWS Secrets Manager / Kubernetes SealedSecret vào biến môi trường; cấm tuyệt đối hardcode trong `application.yml` hay `test` fixtures.
+          - **Trên CI/CD:** Bật masked secrets trong pipeline và chạy công cụ secret scanning (`gitleaks` / GitHub secret scanning) ở pre-commit & PR để chặn chuỗi khớp `xoxb-` hoặc `https://hooks.slack.com/services/`.
+          - **Trong Log & Exception:** Tắt log header `Authorization` và log body request chứa URL webhook khi lỗi mạng (ví dụ dùng custom `HttpLoggingInterceptor` redact `Authorization` và phần đuôi URL webhook).
+          - **Nguyên tắc phân quyền:** Tách token theo từng môi trường (`non-prod` vs `prod`) và cấp đúng scope tối thiểu (`chat:write`).
+
+          **Ví dụ hàm che (redact) bí mật trước khi log:**
+          ```java
+          String safeUrl = webhookUrl.replaceAll("(https://hooks\\.slack\\.com/services/[^/]+/[^/]+/).+", "$1***REDACTED***");
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp ở HTTP Client:** Khi `RestClient`/`WebClient` ném ngoại lệ `HttpClientErrorException` hoặc `ResourceAccessException`, message ngoại lệ thường in nguyên URL đầy đủ — nếu dùng Incoming Webhook, URL bí mật sẽ văng thẳng vào file log Kibana nếu không bắt và redact!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý quy trình thu hồi và thay thế token khi một thông tin xác thực Slack bị lộ ra sao?"
+        knowledge: "Quy trình ứng phó sự cố lộ thông tin xác thực Slack: thu hồi (revoke) ngay lập tức webhook URL bị lộ hoặc xoay vòng (rotate/regenerate) bot token trên trang quản trị Slack App, kiểm tra audit log/lịch sử tin nhắn kênh để phát hiện gửi trái phép, cập nhật token mới vào secret manager và triển khai lại ứng dụng không gián đoạn."
+        answer: |
+          **Trả lời trực diện:**
+          Khi phát hiện Bot Token hoặc Webhook URL bị lộ, quy tắc số một là **thu hồi (revoke/regenerate) ngay lập tức trước khi dọn dẹp**, sau đó mới kiểm toán hành vi bất thường, cập nhật bí mật mới vào Secret Manager và rolling restart ứng dụng.
+
+          **Runbook ứng phó sự cố lộ token Slack (5 bước theo thứ tự):**
+          1. **Thu hồi ngay (Containment < 5 phút):** Vào trang cấu hình Slack App -> bấm **Revoke/Regenerate Bot Token** (hoặc xóa Webhook URL bị lộ và tạo URL mới). Nếu lỡ lộ lên Git, xóa commit là *không đủ* vì lịch sử/bot crawl đã quét ngay lập tức.
+          2. **Cập nhật Secret & Rolling Deploy:** Nạp token/URL mới vào Secret Manager và khởi động lại có kiểm soát (*rolling restart*) các pod ứng dụng để không gián đoạn cảnh báo.
+          3. **Kiểm tra truy cập trái phép (Audit):** Kiểm tra Slack App Audit Logs / lịch sử tin nhắn của các channel mà bot có quyền để phát hiện tin giả hoặc đọc trộm dữ liệu (nếu token có scope đọc).
+          4. **Dọn vết lộ (Clean-up):** Xóa token khỏi lịch sử Git (`git filter-repo`) nếu cần và xóa bản ghi log chứa token trên hệ thống tập trung.
+          5. **Ngăn tái diễn:** Bật secret scanning chặn commit chứa `xoxb-` / `hooks.slack.com` trên PR.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Để triển khai thay token mới không bị gián đoạn quá trình trực ca, thiết kế ứng dụng đọc token từ Secret Manager hoặc hỗ trợ **refresh cấu hình / rolling update** nhanh qua Spring Cloud / Kubernetes Secret rollout.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ bảo đảm nội dung thông báo không chứa dữ liệu cá nhân, token hoặc thông tin vận hành vượt quyền người đọc channel như thế nào?"
+        knowledge: "Nguyên tắc tối giản dữ liệu hiển thị (Data Minimization) trên Slack: coi mọi thành viên trong channel là người đọc nội dung tin nhắn; chỉ hiển thị mã định danh nội bộ (`orderId`, `traceId`) và đường dẫn tới hệ thống quản trị có phân quyền, tuyệt đối không đẩy PII (email, số điện thoại, số thẻ), mật khẩu, JWT, SQL query thô hay payload nhạy cảm lên channel chung."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng nguyên tắc **Data Minimization**: coi mọi thành viên hiện tại và tương lai của channel Slack đều có quyền đọc toàn bộ tin nhắn, nên tuyệt đối **không đưa PII, thông tin thẻ, token, JWT hay SQL query thô** vào thông báo — chỉ gửi mã định danh nội bộ và link trỏ về hệ thống nội bộ có phân quyền.
+
+          **Quy tắc lọc dữ liệu trước khi render Block Kit:**
+          - **Thông tin ĐƯỢC phép lên Slack:** `orderId`, `incidentKey`, `traceId`, `serviceName`, mã lỗi tóm tắt, số lượng ảnh hưởng, đường dẫn tới dashboard/admin nội bộ (nơi đòi hỏi đăng nhập RBAC riêng để xem chi tiết).
+          - **Thông tin CẤM đưa lên Slack:** Họ tên/email/SĐT khách hàng (PII), số tài khoản/thẻ, header `Authorization`/cookie, chuỗi kết nối DB, và stacktrace/request body thô chưa qua masking.
+          - **Áp dụng Sanitizing Filter tập trung:** Đặt bộ lọc regex tự động che (`Bearer ...`, `xoxb-...`, chuỗi thẻ 16 số, email) ở lớp `SlackBlockRenderer` như lưới an toàn cuối cùng.
+
+          **Ví dụ đối chiếu nội dung tin nhắn:**
+          - *Vi phạm bảo mật:* `Lỗi thanh toán cho khách nguyenvana@gmail.com (SĐT 0901234567) - Header: Bearer eyJhbG...`
+          - *An toàn chuẩn:* `Lỗi thanh toán cho đơn #ORD-9912 (Mã lỗi: GW_TIMEOUT | traceId: req-88a1) -> [Xem chi tiết trên Admin Portal]`
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kênh nghiệp vụ vs kênh vận hành:** Cũng không để thông tin tài chính/kinh doanh mật (như doanh thu chi tiết từng đối tác) lọt sang kênh kỹ thuật chung nếu người ngoài không có quyền xem.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ theo dõi tỷ lệ gửi thành công, lỗi quyền, giới hạn tốc độ và độ trễ hàng đợi thông báo bằng những chỉ số nào?"
+        knowledge: "Bộ chỉ số giám sát sức khỏe hệ thống thông báo Slack (SLI/Metrics): tỷ lệ thành công theo kênh/adapter, bộ đếm lỗi phân loại theo nhóm (`rate_limited_429`, `auth_or_scope_error`, `channel_error`, `network_timeout`), độ trễ từ lúc phát sinh sự kiện đến lúc Slack chấp nhận (end-to-end notification lag), độ sâu hàng đợi, số lần retry và số tin hết hạn/vào DLQ."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi đo sức khỏe của chính hệ thống thông báo Slack bằng **4 nhóm SLI cốt lõi** qua Micrometer/Prometheus: **tỷ lệ gửi thành công**, **phân loại lỗi theo nguyên nhân**, **độ trễ đầu–cuối (notification lag)** và **tình trạng hàng đợi/DLQ**.
+
+          **Bộ chỉ số Prometheus/Micrometer cần thiết lập:**
+          | Nhóm chỉ số | Tên metric gợi ý | Ý nghĩa cảnh báo |
+          |---|---|---|
+          | **Độ tin cậy gửi** | `slack.send.total{status="ok|error", channel}` | Theo dõi tỷ lệ thành công theo từng kênh/adapter |
+          | **Phân loại lỗi** | `slack.errors.total{reason="429|auth|channel|timeout|blocks"}` | Phát hiện tức thì khi bị `auth`/`channel_not_found` hoặc chạm `429` |
+          | **Độ trễ & Hàng đợi** | `slack.delivery.lag.seconds` (`p95`), `slack.outbox.pending.count` | Cảnh báo nếu hàng đợi nghẽn làm cảnh báo `CRITICAL` trễ > 60 giây |
+          | **Retry & Rơi tin** | `slack.retry.total`, `slack.expired.total`, `slack.dlq.total` | Phát hiện bão retry hoặc cảnh báo bị rớt vào DLQ |
+
+          **Ví dụ cấu hình cảnh báo ngược lại:**
+          - Nếu `slack.errors.total{reason="auth"} > 0` hoặc `slack.outbox.pending.count > 500` -> Hệ thống giám sát ngoài (PagerDuty/Email Ops) báo ngay cho trực ca biết **kênh Slack đang bị nghẽn hoặc hỏng token**!
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Nguyên tắc "Who watches the watchmen?":** Đừng chỉ gửi cảnh báo về *chính lỗi của hệ thống Slack* lên Slack — phải có kênh giám sát độc lập (Grafana Alert -> Email/PagerDuty) khi dịch vụ gửi Slack bị chết.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ liên kết mã sự kiện với yêu cầu gửi và phản hồi Slack để truy vết mà không ghi toàn bộ nội dung nhạy cảm như thế nào?"
+        knowledge: "Mô hình truy vết tương quan an toàn (correlation tracing): lưu và ghi log cặp `eventId`/`correlationId` với `channelId`, `ts` phản hồi từ Slack, mã trạng thái (`ok`/`error`) và `templateType` qua MDC/structured logging; giữ phần nội dung chi tiết ở mức tóm tắt hoặc đã che thông tin nhạy cảm (redacted) để vẫn kiểm toán được luồng gửi."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi thực hiện **Correlation Tracing không lưu nội dung thô nhạy cảm**: ghi log có cấu trúc và lưu metadata liên kết `eventId` / `correlationId` với `(channelId, slackTs, templateType, ok/errorCode, attemptCount)`, còn phần nội dung chi tiết chỉ giữ mã template và bản tóm tắt đã lọc sạch PII/secret.
+
+          **Các trường metadata truy vết chuẩn trong Structured Log / DB:**
+          - **Khóa tương quan (Correlation):** `eventId`, `correlationId`, `idempotencyKey`, `incidentKey`.
+          - **Thông tin định tuyến & phản hồi:** `targetChannelId`, `threadTs`, `returnedTs`, `httpStatus`, `slackOk`, `slackErrorCode`, `latencyMs`.
+          - **Ngữ cảnh template (thay cho payload nhạy cảm):** `templateName` (ví dụ `PAYMENT_TIMEOUT_V2`), `blockCount`, `payloadBytes` — đủ để tái dựng hoặc biết loại thông báo gì đã gửi mà không dump dữ liệu người dùng ra log.
+
+          **Ví dụ một dòng log JSON có cấu trúc (MDC):**
+          ```json
+          {"eventId":"evt-881","correlationId":"req-9f81c2","channelId":"C01OPS","slackTs":"1700000123.000400","template":"PAYMENT_ALERT","ok":true,"attempt":1,"latencyMs":142}
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Lưu `returnedTs` vào DB/log giúp bạn đối chiếu 1-1: nếu trực ca bảo không thấy tin, chỉ mất 5 giây kiểm tra `(channelId, returnedTs)` để xác minh tin đã lên kênh nào và vào thời điểm nào.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Kiểm thử, chẩn đoán sự cố và phương án dự phòng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết unit test cho bộ định tuyến channel, tạo Block Kit và chính sách retry mà không gọi Slack thật ra sao?"
+        knowledge: "Tách biệt logic thuần túy để kiểm thử đơn vị nhanh và xác định: test độc lập bảng định tuyến (đầu vào sự kiện -> `channelId` và chính sách thread), test bộ dựng Block Kit (kiểm tra escaping ký tự `&`/`<`/`>`, fallback `text`, số block và giới hạn độ dài), và mock port/clock để kiểm chứng logic phân loại lỗi và thời gian chờ backoff."
+        answer: |
+          **Trả lời trực diện:**
+          Nhờ thiết kế Ports & Adapters, tôi tách rời ba phần logic thuần túy (**Router**, **BlockKitRenderer**, **RetryPolicy**) để viết unit test JUnit chạy trong vài mili-giây không cần mạng, token hay server Slack thật.
+
+          **3 nhóm Unit Test cốt lõi cho module Slack:**
+          1. **Test Bộ định tuyến (`AlertRouterTest`):** Truyền tổ hợp `(env, service, severity)` -> assert ra đúng `channelId`, chính sách tạo tin mới vs thread và rào chắn `non-prod` không bao giờ ra kênh `prod`.
+          2. **Test Bộ dựng Block Kit (`BlockKitRendererTest`):**
+             - Kiểm tra ký tự đặc biệt (`&`, `<`, `>`, `<!channel>`) đã được escape thành `&amp;`, `&lt;`, `&gt;`.
+             - Kiểm tra dữ liệu 1.000 ký tự được truncate đúng ngưỡng `<= 150` ở header, `blocks.size() <= 50` và `fallbackText` không rỗng.
+          3. **Test Chính sách Retry & Rate Limit (`RetryPolicyTest`):** Giả lập `Clock` cố định và port trả mã lỗi -> kiểm tra `invalid_auth`/`is_archived` dừng retry ngay (`attempts == 1`), còn `429` với `Retry-After: 3` đặt lịch chạy lại sau `>= 3s`.
+
+          **Ví dụ Unit Test kiểm tra Escape + Truncate (không gọi Slack):**
+          ```java
+          var payload = renderer.render(alertWithTitle("Lỗi <script> & <!channel> " + "x".repeat(200)));
+          String json = GsonFactory.createSnakeCase().toJson(payload.blocks());
+          assertThat(json).contains("&lt;script&gt; &amp; &lt;!channel&gt;").doesNotContain("<!channel>");
+          assertThat(payload.blocks().size()).isLessThanOrEqualTo(50);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng mock các lớp model Block Kit; hãy gọi **hàm dựng và serializer JSON thật (`GsonFactory.createSnakeCase()`)** của Slack SDK để phát hiện luôn lỗi cấu trúc JSON trước khi gửi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ dùng HTTP stub để kiểm thử phản hồi lỗi của Web API, webhook và xử lý giới hạn tốc độ như thế nào?"
+        knowledge: "Kiểm thử hợp đồng giao tiếp HTTP bằng WireMock/MockWebServer: cấu hình URL gốc qua `SlackConfig` hoặc HTTP client trỏ về mock server cục bộ để giả lập HTTP `200` với `{\"ok\": false, \"error\": \"channel_not_found\"}`, HTTP `429` kèm `Retry-After: 2`, webhook trả `invalid_payload` hoặc read timeout, qua đó xác minh ứng dụng phân loại lỗi và retry đúng."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **WireMock hoặc OkHttp MockWebServer** ở tầng test tích hợp cục bộ, trỏ `SlackConfig.setMethodsEndpointUrlPrefix(...)` (hoặc base URL của HTTP client) về mock server để kiểm thử đầy đủ giao thức HTTP: timeout, `HTTP 200` nhưng `ok: false`, `HTTP 429 + Retry-After`, và webhook text response.
+
+          **4 kịch bản HTTP bắt buộc phải giả lập bằng WireMock:**
+          - **Web API Business Error (HTTP 200 nhưng `ok: false`):** Trả `{"ok": false, "error": "not_in_channel"}` -> xác nhận adapter **không retry** và gọi fallback cảnh báo cấu hình.
+          - **Rate Limit (`429 Too Many Requests`):** Lần 1 trả HTTP `429` + header `Retry-After: 1`; lần 2 trả `200 {"ok": true, "ts": "1700.1"}` -> xác nhận ứng dụng đợi đủ thời gian và gửi thành công.
+          - **Read Timeout:** Cấu hình `withFixedDelay(6000)` vượt quá `readTimeout = 2000ms` -> xác nhận client không treo vô hạn và chuyển trạng thái `UNKNOWN_TIMEOUT` / retry đúng budget.
+          - **Incoming Webhook lỗi vs thành công:** So sánh body text `"ok"` (200) với `"invalid_payload"` (400).
+
+          **Ví dụ trỏ Slack SDK sang WireMock trong test:**
+          ```java
+          SlackConfig config = new SlackConfig();
+          config.setMethodsEndpointUrlPrefix("http://localhost:" + wireMock.port() + "/api/");
+          Slack testSlack = Slack.getInstance(config);
+          // Bây giờ mọi lệnh chatPostMessage() từ SlackAlertAdapter sẽ đi thẳng vào WireMock!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Dùng `SlackConfig.setMethodsEndpointUrlPrefix(...)` cực kỳ gọn vì bạn kiểm thử được **đúng code thật của `slack-api-client`** (bao gồm cả serialization, header `Bearer` và parse lỗi `SlackApiException`) thay vì phải mock interface trung gian tự viết.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử tích hợp với workspace thử nghiệm để xác nhận quyền bot, channel và định dạng tin nhắn trước khi triển khai như thế nào?"
+        knowledge: "Kiểm thử khói (smoke/integration test) có kiểm soát trên workspace sandbox tách biệt: cấu hình token thử nghiệm để xác minh thực tế quyền `chat:write` trên cả public và private channel, kiểm tra luồng tạo tin gốc lấy `ts` rồi phản hồi vào `thread_ts` và `chat.update`, đồng thời rà soát trực quan bố cục Block Kit trên giao diện Slack."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi đưa tính năng mới hoặc template mới lên production, tôi chạy một **Sandbox Smoke Test có kiểm soát** với token của workspace/kênh thử nghiệm tách biệt (không chạy trong mọi build PR thông thường) để xác nhận thực tế quyền bot, luồng `post -> thread -> update` và giao diện hiển thị trên app Slack.
+
+          **Checklist Smoke Test trên Slack Sandbox:**
+          1. **Xác minh quyền & Thành viên kênh:** Gửi thử vào cả **1 public channel** và **1 private channel** sandbox mà bot đã được mời -> xác nhận không gặp `missing_scope` hay `not_in_channel`.
+          2. **Kiểm chứng vòng đời thread đầy đủ:** Gửi tin gốc lấy `ts` -> gửi tiếp reply vào `thread_ts = ts` -> gọi `chat.update` đổi trạng thái tin gốc sang `RESOLVED`.
+          3. **Kiểm tra hiển thị trực quan (Visual Check):** Mở ứng dụng Slack trên cả Desktop và Mobile xem Block Kit có bị cắt chữ, vỡ cột `fields`, hiện đúng link nút bấm và thông báo đẩy `fallbackText` có rõ nghĩa không.
+
+          **Ví dụ kích hoạt tách biệt bằng Maven/JUnit Tag:**
+          ```java
+          @Tag("slack-sandbox")
+          @EnabledIfEnvironmentVariable(named = "SLACK_SANDBOX_BOT_TOKEN", matches = "xoxb-.*")
+          class SlackSandboxSmokeTest { /* Chạy thủ công hoặc ở pipeline staging trước release */ }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Tuyệt đối tách riêng:** Không bao giờ dùng token Slack sandbox chạy tự động trong mọi lượt unit test PR của contributor ngoài (vì dễ lộ token sandbox hoặc spam kênh chung khi nhiều PR chạy song song).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá hệ thống cảnh báo bằng mức độ hữu ích, tỷ lệ phản hồi và lượng thông báo bị bỏ qua thay vì chỉ đếm số tin đã gửi ra sao?"
+        knowledge: "Đo lường chất lượng tín hiệu cảnh báo (Signal-to-Noise Ratio): theo dõi tỷ lệ cảnh báo được đội trực ca xác nhận/phản hồi (acknowledged/actionable rate), thời gian phản ứng trung bình (MTTA), tỷ lệ cảnh báo giả (false positive) hoặc bị tắt tiếng/bỏ qua và tần suất trùng lặp trên kênh, nhằm tinh chỉnh quy tắc định tuyến, gộp tin và ngưỡng cảnh báo."
+        answer: |
+          **Trả lời trực diện:**
+          Số lượng tin nhắn gửi thành công chỉ là chỉ số kỹ thuật của đường ống; chất lượng thực sự của hệ thống cảnh báo phải đo bằng **Tỷ lệ Tín hiệu trên Nhiễu (Signal-to-Noise Ratio)**: bao nhiêu cảnh báo dẫn đến hành động thực tế so với bao nhiêu cảnh báo bị trực ca lờ đi hoặc tắt tiếng.
+
+          **4 chỉ số đo mức độ hữu ích của cảnh báo Slack:**
+          - **Actionable / Acknowledged Rate:** % cảnh báo gửi ra được trực ca bấm xác nhận (`Ack`), tạo ticket hoặc trao đổi xử lý trong thread (mục tiêu cao; nếu < 30% nghĩa là kênh đang quá nhiễu).
+          - **Mean Time to Acknowledge (MTTA):** Thời gian trung bình từ lúc tin lên Slack tới lúc có người nhận xử lý.
+          - **False Positive & Ignored Alert Ratio:** Tỷ lệ cảnh báo tự phục hồi sau vài giây mà không ai cần làm gì hoặc bị bấm đóng ngay là "không cần hành động".
+          - **Duplicate / Storm Ratio:** Tỷ lệ tin lặp cùng `fingerprint` chưa được gộp trên kênh chính.
+
+          **Ví dụ hành động tinh chỉnh từ số liệu:**
+          - Kiểm tra thấy 70% cảnh báo `WARN` từ job đồng bộ tự hết ở lần chạy kế tiếp sau 2 phút và không ai bấm vào trong 1 tháng -> Nâng ngưỡng báo động (chỉ báo khi lỗi **3 lần liên tiếp** hoặc chuyển xuống mức log Dashboard thay vì đẩy lên Slack).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Định kỳ mỗi tháng một lần, đội SRE/Backend nên rà soát **Top 5 cảnh báo ồn nhất** trên kênh trực ca để tắt bớt, gộp lại hoặc tự động hóa cách khắc phục (auto-remediation).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ điều tra tình huống API phản hồi thành công nhưng nhóm trực ca không thấy cảnh báo ở channel hoặc thread mong đợi như thế nào?"
+        knowledge: "Quy trình khoanh vùng khi Slack trả thành công nhưng người nhận không thấy tin: đối chiếu `channel` và `ts` trả về trong phản hồi Web API (`chat.postMessage`) xem có gửi nhầm workspace/staging channel hay không; kiểm tra `thread_ts` có trùng đúng tin nhắn gốc và xem có quên `reply_broadcast` khiến cập nhật nằm sâu trong thread ít được chú ý, hoặc tin nhắn đã bị cập nhật/xóa bởi tiến trình khác."
+        answer: |
+          **Trả lời trực diện:**
+          Khi Slack Web API trả `"ok": true` mà trực ca bảo không thấy tin, tin nhắn chắc chắn đã được tạo ở đâu đó — tôi dùng cặp **`(channel, ts)`** lưu trong log tương quan để truy ngược xem tin bị **gửi nhầm kênh/workspace**, **nằm chìm trong thread**, hay **bị tiến trình khác ghi đè**.
+
+          **Checklist điều tra nhanh 5 bước theo cặp `(channel, ts)`:**
+          1. **Đối chiếu `channel` ID trả về trong JSON response:** So xem `channel` ID đó có đúng là kênh `#ops-prod` trực ca đang mở không, hay đang trỏ nhầm vào kênh staging/workspace khác (hoặc bị điều hướng bởi rule fallback).
+          2. **Mở link trực tiếp tới tin nhắn từ `ts`:** Dùng cấu trúc URL `https://<workspace>.slack.com/archives/<channelId>/p<ts_bỏ_dấu_chấm>` để kiểm tra xem tin thực tế đang nằm ở đâu.
+          3. **Kiểm tra `thread_ts` và `reply_broadcast`:** Nếu truyền nhầm `thread_ts` vào một tin nhắn cũ từ tuần trước (hoặc quên bật `reply_broadcast=true` cho cập nhật quan trọng), tin nhắn sẽ nằm ẩn sâu bên trong thread cũ mà không hiện ra màn hình chính của channel!
+          4. **Kiểm tra xem có bị `chat.update` / `chat.delete` đè lên không:** Tra log theo `(channelId, ts)` xem tiến trình khác có cập nhật hoặc thu hồi tin đó ngay sau khi gửi không.
+          5. **Kiểm tra bộ lọc hiển thị phía người dùng:** Xác nhận thành viên trực ca đã vào đúng kênh (đặc biệt với private channel) và không vô tình mute kênh.
+
+          **Ví dụ cụ thể:**
+          - Phản hồi log ghi `{"ok": true, "channel": "C01OPS", "ts": "1700005000.000200"}`, mở link `/archives/C01OPS/p1700005000000200` phát hiện tin nhắn nằm gọn trong thread của một sự cố đã đóng cách đây 3 ngày do bảng `slack_incident_threads` quên chuyển `status = CLOSED`!
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhờ luôn log cặp `(channel, ts)` trong JSON log của ứng dụng, mọi ca tranh cãi *"App gửi rồi nhưng Slack mất tin"* đều được chứng minh rõ ràng trong vòng dưới 1 phút.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế phương án dự phòng khi Slack tạm gián đoạn để các cảnh báo quan trọng vẫn được lưu và chuyển đến đúng người như thế nào?"
+        knowledge: "Kiến trúc dự phòng đa kênh (failover alerting) cho sự cố gián đoạn Slack: giữ các cảnh báo chưa gửi được trong hàng đợi/outbox bền vững để phát lại khi Slack phục hồi (áp dụng chính sách hết hạn chọn lọc); đồng thời khi circuit breaker mở hoặc `CRITICAL` alert bị trễ vượt ngưỡng, tự động chuyển hướng sang kênh dự phòng độc lập (Email trực ca, PagerDuty/Opsgenie hoặc SMS)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi kết hợp **hàng đợi outbox bền vững + Circuit Breaker + chuyển hướng dự phòng đa kênh (Multi-channel Failover)**: khi Slack gián đoạn (hoặc Circuit Breaker mở), mọi thông báo được giữ an toàn trong outbox để phát lại sau khi Slack phục hồi, đồng thời các cảnh báo **`CRITICAL` được định tuyến tức thì sang kênh độc lập** (PagerDuty/Opsgenie, Email trực ca hoặc SMS).
+
+          **Kiến trúc Failover 3 tầng:**
+          1. **Circuit Breaker bảo vệ Worker:** Nếu tỷ lệ lỗi 5xx/timeout từ Slack vượt ngưỡng (ví dụ 50% trong 30 giây), Circuit Breaker mở (`OPEN`) để ngừng bắn vô ích và giữ lại task trong Outbox/Queue bền vững.
+          2. **Failover tức thì cho cảnh báo khẩn (`CRITICAL`):** Khi Circuit Breaker mở hoặc độ trễ gửi `CRITICAL` vượt SLA (ví dụ > 60 giây), `FailoverAlertRouter` đẩy ngay thông báo qua adapter dự phòng (SMTP Email tới `oncall@company.internal` hoặc PagerDuty Events API).
+          3. **Phát lại có chọn lọc khi Slack phục hồi (Half-Open -> Closed):** Khi Slack hoạt động lại, chỉ gửi bù các cảnh báo chưa hết hạn TTL (hoặc gửi một bản tóm tắt các sự cố chưa đóng) để tránh gây bão tin nhắn sau sự cố.
+
+          **Ví dụ luồng xử lý trong Adapter:**
+          ```text
+          [CRITICAL Alert] -> [SlackAdapter (Circuit OPEN / Timeout)]
+                                  ├── 1. Lưu Outbox (RETRY_PENDING, TTL=4h)
+                                  └── 2. Kích hoạt ngay FallbackAdapter (Email / PagerDuty)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lưu ý độc lập hạ tầng:** Kênh dự phòng phải **không phụ thuộc vào Slack** (đừng đặt cảnh báo "Slack bị sập" lên một kênh Slack khác!) và cần định kỳ chạy **GameDay / Chaos Test** (tạm chặn endpoint Slack trên staging) để xác minh luồng failover Email/PagerDuty thực sự hoạt động.
+        readmeRelated:
+          anchorList: []

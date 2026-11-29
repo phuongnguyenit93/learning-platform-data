@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "HTTP Client, Timeout, Retry và Quản lý Cấu hình"
+    questions:
+      - index: 0
+        question: "Trong Spring Boot, `RestClient` thường phù hợp nhất với kiểu tích hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi HTTP đồng bộ bằng API fluent và nhận kết quả cụ thể."
+            explanation: "Đúng vì RestClient (từ Spring Framework 6.1 / Spring Boot 3.2) là HTTP client đồng bộ có fluent API hiện đại tương tự WebClient nhưng chạy theo mô hình blocking truyền thống."
+          - id: B
+            answer: "Gọi HTTP phi chặn trả `Mono` hoặc `Flux` qua WebClient."
+            explanation: "Sai vì mô hình gọi phi chặn (non-blocking reactive) trả về Mono/Flux là đặc trưng của WebClient, không phải RestClient."
+          - id: C
+            answer: "Gửi sự kiện qua topic với offset của consumer."
+            explanation: "Sai vì gửi sự kiện qua topic theo offset là giao tiếp messaging qua KafkaTemplate, không phải giao thức của RestClient."
+          - id: D
+            answer: "Nhận message từ queue bằng listener chạy nền."
+            explanation: "Sai vì lắng nghe hàng đợi chạy nền sử dụng listener container như @RabbitListener hoặc @JmsListener."
+        correctAnswerId: A
+      - index: 1
+        question: "Với `WebClient.retrieve().bodyToMono(...)`, khi nào HTTP request thường được thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi publisher có subscription để bắt đầu xử lý."
+            explanation: "Đúng vì WebClient trả về Reactor Publisher (Mono/Flux) vốn mang tính lazy (cold publisher); HTTP request chỉ thực sự được gửi đi khi có subscribe() hoặc khi WebFlux/block() đăng ký tiêu thụ."
+          - id: B
+            answer: "Ngay lúc gọi `bodyToMono` dù chưa ai subscribe."
+            explanation: "Sai vì gọi retrieve().bodyToMono(...) mới chỉ dựng chuỗi toán tử reactive chứ chưa thực thi lời gọi mạng nếu chưa có subscription."
+          - id: C
+            answer: "Ngay lúc khởi tạo bean `WebClient` trong context."
+            explanation: "Sai vì khởi tạo bean WebClient chỉ chuẩn bị cấu hình client và connector, không tự phát đi bất kỳ HTTP request nào."
+          - id: D
+            answer: "Sau khi đóng ứng dụng để flush các request tồn."
+            explanation: "Sai vì khi đóng ứng dụng, context giải phóng tài nguyên chứ không dùng để kích hoạt các Mono chưa từng được subscribe."
+        correctAnswerId: A
+      - index: 2
+        question: "Muốn đặt connect timeout và response timeout cho HTTP client, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `spring.datasource.hikari.connection-timeout` cho pool DB."
+            explanation: "Sai vì spring.datasource.hikari.connection-timeout kiểm soát thời gian chờ lấy kết nối JDBC từ pool HikariCP tới cơ sở dữ liệu, không áp dụng cho HTTP client."
+          - id: B
+            answer: "Đặt `spring.transaction.default-timeout` để điều khiển HTTP."
+            explanation: "Sai vì spring.transaction.default-timeout giới hạn thời gian giao dịch DB của TransactionManager, không cấu hình socket/response timeout của HTTP transport."
+          - id: C
+            answer: "Cấu hình các timeout trên HTTP client transport tương ứng."
+            explanation: "Đúng vì timeout kết nối và đọc phản hồi HTTP phải được cấu hình trên tầng HTTP client transport bên dưới (như ClientHttpRequestFactory/HttpClient cho RestClient hoặc Reactor Netty HttpClient cho WebClient)."
+          - id: D
+            answer: "Đổi Redis TTL để thay thời gian chờ HTTP request."
+            explanation: "Sai vì Redis TTL chỉ quy định thời hạn tồn tại của key lưu trong cache Redis, không điều khiển timeout mạng của HTTP request."
+        correctAnswerId: C
+      - index: 3
+        question: "Với Spring `WebClient`, cách xử lý HTTP 4xx/5xx thành lỗi nghiệp vụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `WebClient.Builder.baseUrl(...)` để đổi status lỗi."
+            explanation: "Sai vì WebClient.Builder.baseUrl(...) chỉ đặt URL gốc cho client, không dùng để ánh xạ mã lỗi HTTP 4xx/5xx."
+          - id: B
+            answer: "Dùng `@Transactional` để rollback response từ server."
+            explanation: "Sai vì @Transactional quản lý transaction cơ sở dữ liệu cục bộ, không dùng để xử lý hay rollback HTTP status code trả về từ dịch vụ ngoài."
+          - id: C
+            answer: "Dùng `retrieve().onStatus(...)` để ánh xạ HTTP status."
+            explanation: "Đúng vì retrieve().onStatus(HttpStatusCode::isError, response -> ...) cho phép bắt các phản hồi 4xx/5xx và chuyển đổi thân lỗi thành ngoại lệ nghiệp vụ tùy biến trong chuỗi reactive."
+          - id: D
+            answer: "Dùng `bodyToMono(...)` để tự động retry mọi status lỗi."
+            explanation: "Sai vì bodyToMono(...) mặc định ném WebClientResponseException cho lỗi 4xx/5xx chứ không tự động retry."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi retry HTTP POST sau timeout không rõ server đã xử lý chưa, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng số retry của client, không lưu dấu request đã xử lý."
+            explanation: "Sai vì retry mù quáng một lệnh POST không có cơ chế chống trùng lặp khi không rõ trạng thái trước đó dễ gây tạo đơn, trừ tiền hoặc ghi dữ liệu hai lần."
+          - id: B
+            answer: "Dùng idempotency key và lưu kết quả chống xử lý trùng."
+            explanation: "Đúng vì khi timeout xảy ra sau khi request đã tới server, client cần gửi kèm Idempotency-Key nhất quán giữa các lần thử lại để server tra cứu và trả lại kết quả cũ thay vì thực thi lại tác dụng phụ."
+          - id: C
+            answer: "Giảm timeout để server trả response trước khi commit."
+            explanation: "Sai vì giảm timeout chỉ khiến client ngắt chờ sớm hơn và làm tăng tỷ lệ timeout giả chứ không giúp server commit nhanh hơn hay tránh lặp."
+          - id: D
+            answer: "Đổi POST sang GET mà vẫn giữ side effect ban đầu."
+            explanation: "Sai vì HTTP GET theo đặc tả phải an toàn (safe) và không gây tác dụng phụ thay đổi trạng thái hệ thống."
+        correctAnswerId: B
+      - index: 5
+        question: "Đối tác trả HTTP 429 có `Retry-After`. Chiến lược nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng số connection để vượt giới hạn phía đối tác."
+            explanation: "Sai vì tăng số lượng connection khi đối tác đang giới hạn tốc độ (HTTP 429) chỉ khiến vi phạm hạn mức nhanh hơn và bị chặn kéo dài."
+          - id: B
+            answer: "Retry ngay liên tục cho tới khi server chấp nhận request."
+            explanation: "Sai vì retry ngay lập tức không giãn cách và không giới hạn lượt sẽ tạo bão retry (retry storm) làm sập cả hai phía."
+          - id: C
+            answer: "Chuyển tất cả request sang HTTP POST để tránh 429."
+            explanation: "Sai vì HTTP 429 áp dụng cho giới hạn lưu lượng của endpoint/API key bất kể phương thức là GET hay POST."
+          - id: D
+            answer: "Retry có giới hạn, backoff và tôn trọng `Retry-After`."
+            explanation: "Đúng vì khi gặp 429 Too Many Requests, client cần giới hạn số lần retry, áp dụng backoff (có jitter) và ưu tiên chờ đúng khoảng thời gian chỉ định trong header Retry-After."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong Spring Boot, `@ConfigurationProperties` hỗ trợ cách quản lý cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc property nhưng chỉ hỗ trợ String qua `@Value`."
+            explanation: "Sai vì đọc từng giá trị đơn lẻ bằng chuỗi là cách dùng @Value, còn @ConfigurationProperties hỗ trợ ánh xạ có kiểu (int, Duration, List, Map, nested object) cho cả nhóm thuộc tính."
+          - id: B
+            answer: "Tự đồng bộ mọi property giữa các service đang chạy."
+            explanation: "Sai vì @ConfigurationProperties ánh xạ cấu hình cục bộ trong ứng dụng từ Spring Environment, không tự đồng bộ runtime giữa nhiều service khác nhau."
+          - id: C
+            answer: "Thay thế cơ chế profile và environment của Spring."
+            explanation: "Sai vì @ConfigurationProperties hoạt động dựa trên Spring Environment và các profile đang kích hoạt chứ không thay thế chúng."
+          - id: D
+            answer: "Bind nhóm thuộc tính vào bean có kiểu và xác thực."
+            explanation: "Đúng vì @ConfigurationProperties gom các thuộc tính theo prefix vào một bean/record có kiểu dữ liệu rõ ràng và hỗ trợ Bean Validation (@Validated) ngay lúc khởi động."
+        correctAnswerId: D
+      - index: 7
+        question: "Khi kết nối dịch vụ ngoài cần API key, cách quản lý nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu khóa trong `application.yml` profile production đã commit Git."
+            explanation: "Sai vì đưa API key trực tiếp vào file YAML đã commit lên Git khiến bí mật bị lưu vĩnh viễn trong lịch sử mã nguồn và lộ cho mọi người có quyền đọc repo."
+          - id: B
+            answer: "Lấy khóa từ kho secret được bảo vệ, không commit vào Git."
+            explanation: "Đúng vì thông tin nhạy cảm cần được tách khỏi mã nguồn, cấp phát qua Secret Manager (như Vault, AWS Secrets Manager) hoặc biến môi trường bảo mật lúc triển khai."
+          - id: C
+            answer: "Đưa khóa vào query string của endpoint để dễ debug."
+            explanation: "Sai vì query string thường bị ghi lại nguyên văn trong access log của proxy, gateway, trình duyệt và công cụ giám sát."
+          - id: D
+            answer: "Ghi khóa vào log để mọi replica dùng lại khi restart."
+            explanation: "Sai vì ghi khóa bí mật vào log làm lộ credential cho bất kỳ ai có quyền truy cập hệ thống tập trung log."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Cơ sở dữ liệu, Giao dịch và Cache"
+    questions:
+      - index: 0
+        question: "Với HikariCP, `maximumPoolSize` chủ yếu giới hạn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số entity JPA tối đa được đọc trong mỗi query."
+            explanation: "Sai vì số lượng entity đọc trong một câu truy vấn được kiểm soát bởi mệnh đề LIMIT/Pageable hoặc kích thước fetch chứ không phải maximumPoolSize."
+          - id: B
+            answer: "Số transaction tối đa trên toàn bộ cluster database."
+            explanation: "Sai vì maximumPoolSize áp dụng riêng cho pool kết nối của từng instance ứng dụng chứ không giới hạn tổng số transaction trên toàn cluster DB."
+          - id: C
+            answer: "Số HTTP request tối đa của controller đồng thời."
+            explanation: "Sai vì giới hạn số HTTP request đồng thời của web server do Tomcat/Jetty/Netty thread pool hoặc rate limiter quản lý, không phải HikariCP."
+          - id: D
+            answer: "Số kết nối database tối đa do pool quản lý."
+            explanation: "Đúng vì maximumPoolSize trong HikariCP quy định tổng số kết nối vật lý tối đa (gồm cả idle và đang sử dụng) mà pool này mở tới cơ sở dữ liệu."
+        correctAnswerId: D
+      - index: 1
+        question: "Một service ghi DB rồi gọi HTTP và publish broker trong `@Transactional`. Nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi bước đều commit nguyên tử khi đặt `@Transactional`."
+            explanation: "Sai vì @Transactional với DataSource/JPA chỉ tạo transaction cục bộ trong phạm vi một cơ sở dữ liệu quan hệ, không tự động gộp cả HTTP call và broker vào giao dịch nguyên tử."
+          - id: B
+            answer: "Broker phải chờ DB commit nhờ annotation của Spring."
+            explanation: "Sai vì các lời gọi publish tới broker hay HTTP bên trong method @Transactional diễn ra ngay tại thời điểm gọi chứ không tự hoãn chờ đến sau khi DB commit (trừ khi dùng cơ chế như Outbox hoặc TransactionSynchronization)."
+          - id: C
+            answer: "Transaction cục bộ không tự bao phủ HTTP và broker."
+            explanation: "Đúng vì DB transaction cục bộ không rollback được HTTP request đã gửi sang dịch vụ ngoài hay message đã phát lên broker, dẫn đến rủi ro dữ liệu không nhất quán khi DB rollback."
+          - id: D
+            answer: "HTTP response có thể rollback nếu transaction DB lỗi."
+            explanation: "Sai vì giao thức HTTP thông thường không có cơ chế rollback tác dụng phụ phía server đối tác khi transaction DB cục bộ ở client bị hủy."
+        correctAnswerId: C
+      - index: 2
+        question: "Vì sao gọi method `@Transactional` qua `this` trong cùng bean dễ gây hiểu nhầm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lời gọi nội bộ có thể bỏ qua transaction proxy của Spring."
+            explanation: "Đúng vì Spring AOP tạo proxy bao quanh bean; khi gọi this.otherMethod() trực tiếp bên trong cùng class, lời gọi đi thẳng vào đối tượng đích (target) thay vì đi qua proxy nên interceptor @Transactional bị bỏ qua."
+          - id: B
+            answer: "Lời gọi nội bộ luôn được interceptor xử lý như gọi qua bean."
+            explanation: "Sai vì theo cơ chế proxy mặc định của Spring AOP, lời gọi tự tham chiếu qua this không đi qua proxy interceptor như lời gọi từ bean bên ngoài."
+          - id: C
+            answer: "Lời gọi nội bộ tự rollback mọi HTTP request đã gửi trước."
+            explanation: "Sai vì @Transactional (kể cả qua proxy hay nội bộ) không có khả năng tự rollback các HTTP request đã gửi đi."
+          - id: D
+            answer: "Lời gọi nội bộ luôn tạo transaction mới với `REQUIRES_NEW`."
+            explanation: "Sai vì khi gọi qua this mà bỏ qua proxy, thuộc tính propagation = REQUIRES_NEW cũng không được kích hoạt chứ không hề tạo transaction mới."
+        correctAnswerId: A
+      - index: 3
+        question: "Dùng Flyway hoặc Liquibase trong ứng dụng Spring Boot giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo dõi và áp dụng migration schema có kiểm soát."
+            explanation: "Đúng vì Flyway và Liquibase quản lý lịch sử các bản script/changeset có đánh phiên bản, đảm bảo cấu trúc bảng CSDL tiến hóa nhất quán, lặp lại được qua các môi trường."
+          - id: B
+            answer: "Biến mọi thay đổi schema thành event qua RabbitMQ."
+            explanation: "Sai vì Flyway/Liquibase thực thi thay đổi DDL/DML trực tiếp trên CSDL quan hệ chứ không biến đổi schema thành event RabbitMQ."
+          - id: C
+            answer: "Thay toàn bộ transaction manager của ứng dụng."
+            explanation: "Sai vì các công cụ migration chạy khi khởi động hoặc triển khai để cập nhật schema, không thay thế PlatformTransactionManager của Spring."
+          - id: D
+            answer: "Đổi schema tự động theo mọi entity trong runtime."
+            explanation: "Sai vì thay đổi schema tự động không kiểm soát từ JPA entity (ddl-auto=update) tiềm ẩn rủi ro mất dữ liệu hoặc khóa bảng ở production; Flyway/Liquibase khắc phục bằng script kiểm soát tường minh."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi truy vấn JPA phát sinh lỗi N+1, cách tối ưu nào thường hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển toàn bộ association sang chế độ `FetchType.LAZY`."
+            explanation: "Sai vì FetchType.LAZY chỉ trì hoãn thời điểm tải, nhưng khi code duyệt qua từng phần tử cha và truy cập association con thì vẫn phát sinh N truy vấn bổ sung (N+1)."
+          - id: B
+            answer: "Tăng kích thước connection pool cho từng service khi tải cao."
+            explanation: "Sai vì tăng connection pool chỉ cho phép mở nhiều kết nối hơn mà không giảm số lượng câu query dư thừa gửi tới DB."
+          - id: C
+            answer: "Tăng TTL cache lên cao mà bỏ qua truy vấn phát sinh."
+            explanation: "Sai vì tăng TTL cache chỉ che giấu vấn đề ở các lần hit sau chứ vẫn phát sinh N+1 query khi cache miss và có nguy cơ trả dữ liệu cũ."
+          - id: D
+            answer: "Dùng fetch join, entity graph hoặc batch fetch phù hợp."
+            explanation: "Đúng vì dùng JOIN FETCH trong JPQL, @EntityGraph hoặc @BatchSize/hibernate.default_batch_fetch_size giúp gom dữ liệu liên kết vào một hoặc rất ít câu truy vấn thay vì N truy vấn lẻ."
+        correctAnswerId: D
+      - index: 5
+        question: "Với `@Cacheable` gọi qua Spring proxy, điều gì xảy ra khi cache hit?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cache bị xóa để bảo đảm lần gọi nào cũng tải mới."
+            explanation: "Sai vì xóa entry khỏi cache khi dữ liệu thay đổi là chức năng của @CacheEvict, không phải hành vi khi cache hit của @Cacheable."
+          - id: B
+            answer: "Method được gọi trước khi kiểm tra cache hiện tại."
+            explanation: "Sai vì @Cacheable kiểm tra kho cache trước (dựa theo cache name và key); chỉ khi cache miss thì method đích mới được thực thi."
+          - id: C
+            answer: "Giá trị cache được trả mà không chạy method đích."
+            explanation: "Đúng vì khi gọi qua Spring proxy và khóa đã tồn tại trong cache, CacheInterceptor trả về ngay giá trị lưu sẵn trong cache mà không thực thi thân phương thức."
+          - id: D
+            answer: "Chỉ cache exception, còn dữ liệu luôn đọc từ DB."
+            explanation: "Sai vì @Cacheable mặc định lưu kết quả trả về bình thường của phương thức chứ không chỉ cache exception."
+        correctAnswerId: C
+      - index: 6
+        question: "Sau khi cập nhật dữ liệu gốc, cách nào giảm nguy cơ cache trả bản cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên bean service nhưng giữ nguyên cache entries."
+            explanation: "Sai vì tên bean service không phải là khóa duy nhất quyết định dữ liệu trong cache store ngoài (như Redis) và không xóa được các entry cũ đang tồn tại."
+          - id: B
+            answer: "Chỉ tăng số replica service dùng chung một cache key."
+            explanation: "Sai vì thêm replica service dùng chung cache key chỉ làm nhiều instance cùng đọc phải bản dữ liệu cũ nếu không xóa hoặc cập nhật cache."
+          - id: C
+            answer: "Evict hoặc cập nhật các cache key liên quan theo chính sách."
+            explanation: "Đúng vì sau khi ghi/cập nhật dữ liệu gốc (thường đặt @CacheEvict hoặc @CachePut ở thao tác ghi, hoặc sau khi DB commit), xóa hoặc làm mới đúng các key liên quan giúp giảm thiểu tình trạng stale data."
+          - id: D
+            answer: "Tăng TTL của bản cache hiện tại để giảm truy vấn DB."
+            explanation: "Sai vì tăng TTL làm bản dữ liệu cũ tồn tại lâu hơn trong cache, đi ngược lại mục tiêu giảm rủi ro trả bản cũ."
+        correctAnswerId: C
+      - index: 7
+        question: "Đặt TTL cho entry trong cache thường có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn thời gian entry được giữ trước khi hết hạn."
+            explanation: "Đúng vì TTL (Time-To-Live) đặt ngưỡng thời gian tối đa mà một mục dữ liệu được lưu trong cache trước khi tự động hết hạn và bị loại bỏ."
+          - id: B
+            answer: "Đảm bảo mọi cache hit đều dùng đúng bản dữ liệu mới nhất."
+            explanation: "Sai vì trong khoảng thời gian TTL chưa hết hạn, dữ liệu gốc ở DB vẫn có thể đã thay đổi nên TTL không bảo đảm lúc nào cache hit cũng là dữ liệu mới nhất."
+          - id: C
+            answer: "Bảo đảm cache và database luôn nhất quán tức thời."
+            explanation: "Sai vì TTL chỉ tạo sự nhất quán theo thời gian (eventual staleness bound), không đảm bảo nhất quán tức thời với database."
+          - id: D
+            answer: "Đồng bộ transaction DB với tất cả cache node tự động."
+            explanation: "Sai vì đặt TTL không tự động đồng bộ transaction giữa DB và các node cache."
+        correctAnswerId: A
+      - index: 8
+        question: "Trong hệ thống nhiều tenant, cache key nên xử lý thông tin tenant thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ẩn tenant ID khỏi API nhưng dùng một vùng cache chung."
+            explanation: "Sai vì dùng chung vùng cache không phân tách theo tenant ID sẽ khiến dữ liệu của tenant A có thể bị trả nhầm cho tenant B khi trùng ID bản ghi."
+          - id: B
+            answer: "Dùng chung cache key mọi tenant và chỉ lọc tại REST controller."
+            explanation: "Sai vì nếu một tenant đọc trúng entry cache của tenant khác rồi mới lọc ở controller thì vừa mất hiệu quả cache vừa tiềm ẩn rò rỉ dữ liệu nếu thiếu kiểm tra."
+          - id: C
+            answer: "Gắn tenant đã xác thực vào key và kiểm tra quyền truy cập."
+            explanation: "Đúng vì tenant ID lấy từ ngữ cảnh xác thực đáng tin cậy ở server phải là một phần bắt buộc trong cache key (hoặc cache namespace) đi kèm kiểm tra quyền truy cập."
+          - id: D
+            answer: "Tin tenant ID client gửi mà không đối chiếu danh tính."
+            explanation: "Sai vì tin mù quáng tenant ID do client gửi mà không đối chiếu với danh tính đã xác thực cho phép người dùng giả mạo tenant để đọc cache của bên khác."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi nhiều request cùng gặp cache miss cho một key nóng, cách nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng độ trễ của mọi cache hit bằng một khoảng chờ chung."
+            explanation: "Sai vì làm chậm mọi cache hit không ngăn được nhiều request đồng thời cùng lao vào DB khi một key nóng vừa hết hạn."
+          - id: B
+            answer: "Đặt TTL vô hạn để không cần kiểm soát độ mới dữ liệu."
+            explanation: "Sai vì đặt TTL vô hạn khiến dữ liệu cũ không bao giờ tự làm mới và không xử lý được tình huống key chưa có hoặc vừa bị evict."
+          - id: C
+            answer: "Đồng bộ tác vụ tải theo key để hạn chế cache stampede."
+            explanation: "Đúng vì đồng bộ hóa theo key (ví dụ @Cacheable(sync = true) trong Spring Cache hoặc single-flight lock theo key) chỉ cho phép một luồng tải từ DB và nạp cache trong khi các luồng khác chờ kết quả đó, tránh cache stampede."
+          - id: D
+            answer: "Để tất cả request đồng thời tải DB cùng một bản dữ liệu."
+            explanation: "Sai vì để hàng loạt request đồng thời chọc thẳng xuống DB cho cùng một key nóng sẽ gây quá tải đột biến cho cơ sở dữ liệu (thundering herd / cache stampede)."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Messaging Broker, Idempotency và Outbox"
+    questions:
+      - index: 0
+        question: "Khi gọi `RabbitTemplate.convertAndSend(...)`, tác vụ chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác nhận message do `@RabbitListener` vừa xử lý."
+            explanation: "Sai vì xác nhận (ack) message đã nhận là trách nhiệm của consumer/container sau khi @RabbitListener xử lý, không phải chức năng của convertAndSend(...)."
+          - id: B
+            answer: "Chuyển payload thành message và publish qua exchange."
+            explanation: "Đúng vì RabbitTemplate.convertAndSend(...) dùng MessageConverter để tuần tự hóa payload Java thành AMQP Message và gửi lên exchange (kèm routing key) trên RabbitMQ."
+          - id: C
+            answer: "Đồng bộ offset của consumer với transaction DB."
+            explanation: "Sai vì offset của consumer là khái niệm trong Kafka, không phải thao tác của RabbitTemplate."
+          - id: D
+            answer: "Đăng ký consumer mới và ack message từ queue được chỉ định."
+            explanation: "Sai vì đăng ký consumer và ack từ queue là nhiệm vụ của RabbitListenerContainerFactory và @RabbitListener."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong Spring AMQP, listener ở chế độ `AcknowledgeMode.AUTO` xử lý thành công thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message chỉ được ack khi database commit ở consumer."
+            explanation: "Sai vì RabbitMQ ack ở tầng giao thức AMQP không tự động đồng bộ theo commit database của consumer nếu không cấu hình transaction manager/đồng bộ riêng."
+          - id: B
+            answer: "Producer tự ack message khi publish vào exchange."
+            explanation: "Sai vì producer chỉ nhận publisher confirms từ broker khi gửi lên exchange, không phải ack khi consumer xử lý."
+          - id: C
+            answer: "Container ack message sau khi listener xử lý xong."
+            explanation: "Đúng vì với AcknowledgeMode.AUTO, SimpleMessageListenerContainer/DirectMessageListenerContainer tự động gửi basicAck nếu listener chạy xong không ném exception (hoặc reject/nack nếu có lỗi)."
+          - id: D
+            answer: "Ứng dụng bắt buộc gọi `basicAck` trên channel."
+            explanation: "Sai vì việc gọi thủ công channel.basicAck(...) chỉ cần thiết khi cấu hình chế độ AcknowledgeMode.MANUAL."
+        correctAnswerId: C
+      - index: 2
+        question: "Một consumer nhận lại message do mất kết nối trước ack. Cách xử lý nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp idempotency theo message ID hoặc khóa nghiệp vụ."
+            explanation: "Đúng vì trong mô hình giao hàng ít nhất một lần (at-least-once), broker sẽ phát lại message nếu mất kết nối trước khi nhận ack; consumer cần lưu messageId hoặc khóa nghiệp vụ (unique constraint/dedup table) để xử lý idempotent."
+          - id: B
+            answer: "Tắt consumer ack để broker không giao lại message."
+            explanation: "Sai vì tắt ack (auto-ack / NONE) nghĩa là broker xóa message ngay khi vừa gửi ra mạng, làm mất dữ liệu nếu consumer sập giữa chừng."
+          - id: C
+            answer: "Chỉ tăng prefetch để message được cấp lại ít hơn."
+            explanation: "Sai vì prefetch chỉ kiểm soát số lượng message chưa ack tối đa được đẩy sẵn về consumer nhằm tối ưu thông lượng, không loại bỏ khả năng redelivery."
+          - id: D
+            answer: "Bỏ mọi message có cờ redelivered mà không xét xử lý trước."
+            explanation: "Sai vì cờ redelivered=true có thể xuất hiện ngay cả khi lần gửi trước đó chưa từng xử lý thành công (ví dụ mất mạng giữa đường); bỏ qua thẳng tay sẽ làm mất dữ liệu."
+        correctAnswerId: A
+      - index: 3
+        question: "Một `@KafkaListener` ghi DB và commit offset. Điều nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kafka offset commit mặc định rollback mọi DB bên ngoài."
+            explanation: "Sai vì Kafka offset commit là thao tác cập nhật vị trí đã đọc trên broker Kafka (__consumer_offsets), hoàn toàn không có khả năng rollback các thay đổi đã ghi vào database ngoài."
+          - id: B
+            answer: "Kafka tự điều phối transaction JPA chỉ từ annotation."
+            explanation: "Sai vì chỉ đặt @KafkaListener không tự động tạo giao dịch phân tán gắn kết JPA DataSource và Kafka offset."
+          - id: C
+            answer: "Offset commit thay thế được khóa idempotency của bản ghi."
+            explanation: "Sai vì trong kịch bản DB đã commit nhưng crash trước khi commit offset Kafka, lần khởi động lại vẫn đọc lại message đó; do vậy vẫn cần idempotency key ở tầng DB."
+          - id: D
+            answer: "Commit offset không tự tạo atomic transaction với DB."
+            explanation: "Đúng vì DB và Kafka là hai hệ tài nguyên độc lập; commit offset Kafka và transaction DB không tự động nguyên tử với nhau nên có thể xảy ra xử lý lặp hoặc mất đồng bộ nếu không thiết kế idempotency."
+        correctAnswerId: D
+      - index: 4
+        question: "Outbox pattern giúp nhất quán khi ghi DB và phát sự kiện bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng HTTP request thay broker để tự có commit xuyên hệ thống."
+            explanation: "Sai vì chuyển từ broker sang HTTP request đồng bộ vẫn không có giao dịch nguyên tử (2PC) với database cục bộ."
+          - id: B
+            answer: "Ghi dữ liệu nghiệp vụ và outbox cùng một transaction DB."
+            explanation: "Đúng vì Outbox pattern ghi bản ghi nghiệp vụ và sự kiện cần phát (vào bảng outbox) trong cùng một local ACID DB transaction, sau đó một relay/CDC đọc bảng outbox và publish lên broker với bảo đảm at-least-once."
+          - id: C
+            answer: "Ghi DB trước rồi coi mọi lần publish sau đó đều thành công."
+            explanation: "Sai vì nếu DB đã commit xong rồi ứng dụng sập trước khi publish lên broker thì sự kiện sẽ bị mất vĩnh viễn."
+          - id: D
+            answer: "Publish trực tiếp trước, sau đó mới ghi DB nếu publish ACK."
+            explanation: "Sai vì nếu publish lên broker thành công trước rồi bước ghi DB sau đó bị lỗi rollback, hệ thống sẽ phát ra sự kiện ma cho dữ liệu không tồn tại."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Spring Integration, Kiểm thử và Quan sát luồng"
+    questions:
+      - index: 0
+        question: "Trong Spring Integration, `IntegrationFlow` thường dùng để mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pipeline message qua channel và các bước xử lý endpoint."
+            explanation: "Đúng vì IntegrationFlow DSL định nghĩa tuyến xử lý thông điệp (EIP pipeline) nối các MessageChannel với endpoint như filter, transformer, router, serviceActivator và inbound/outbound adapter."
+          - id: B
+            answer: "Cấu hình DataSource và tạo schema SQL bằng migration."
+            explanation: "Sai vì tạo schema SQL bằng migration là chức năng của Flyway hoặc Liquibase, không phải IntegrationFlow."
+          - id: C
+            answer: "Transaction JPA bao phủ tất cả remote service."
+            explanation: "Sai vì IntegrationFlow không biến mọi remote service gọi trong luồng thành một giao dịch JPA nguyên tử."
+          - id: D
+            answer: "Ánh xạ REST controller thành Kafka consumer ngay trong flow."
+            explanation: "Sai vì REST controller và Kafka consumer là các điểm đầu vào riêng biệt, không được IntegrationFlow ánh xạ lẫn lộn thành nhau."
+        correctAnswerId: A
+      - index: 1
+        question: "Với Spring Integration `DirectChannel`, cách hiểu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi message đồng bộ tới một subscriber được chọn."
+            explanation: "Đúng vì DirectChannel là SubscribableChannel mặc định chạy đồng bộ trên chính thread của bên gửi (point-to-point) và điều phối tới một subscriber theo LoadBalancingStrategy (mặc định round-robin)."
+          - id: B
+            answer: "Luôn ghi message vào hàng đợi trước khi giao cho handler."
+            explanation: "Sai vì hành vi lưu message vào hàng đợi đệm bất đồng bộ thuộc về PollableChannel như QueueChannel."
+          - id: C
+            answer: "Phát bản sao message tới toàn bộ subscriber đồng thời."
+            explanation: "Sai vì phát bản sao message tới tất cả subscriber thuộc về PublishSubscribeChannel."
+          - id: D
+            answer: "Luôn lưu message xuống database để bảo đảm replay."
+            explanation: "Sai vì DirectChannel truyền trực tiếp trong bộ nhớ trên thread gọi, không tự lưu message xuống database."
+        correctAnswerId: A
+      - index: 2
+        question: "Với `PublishSubscribeChannel`, cơ chế phân phối message nào được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ gửi tới handler có routing key khớp chính xác."
+            explanation: "Sai vì định tuyến theo biểu thức hay routing key cụ thể là chức năng của Router (hoặc AMQP TopicExchange), không phải cơ chế mặc định của PublishSubscribeChannel."
+          - id: B
+            answer: "Phân phát message tới các subscriber đã đăng ký."
+            explanation: "Đúng vì PublishSubscribeChannel thực hiện mô hình pub-sub, nhân bản và gửi message tới toàn bộ các MessageHandler đã subscribe vào channel đó."
+          - id: C
+            answer: "Giữ message đến khi nhận ACK từ HTTP client."
+            explanation: "Sai vì PublishSubscribeChannel không giữ message chờ HTTP client xác nhận ACK."
+          - id: D
+            answer: "Chọn đúng một consumer theo vòng quay của queue."
+            explanation: "Sai vì chọn một consumer theo vòng quay là hành vi point-to-point mặc định của DirectChannel với RoundRobinLoadBalancingStrategy."
+        correctAnswerId: B
+      - index: 3
+        question: "`@MessagingGateway` của Spring Integration thường giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy migration schema theo thứ tự cấu hình bean."
+            explanation: "Sai vì migration schema theo thứ tự bean do Flyway/Liquibase auto-configuration đảm nhận."
+          - id: B
+            answer: "Tự tạo exchange RabbitMQ cho mọi repository bean."
+            explanation: "Sai vì @MessagingGateway không tự động tạo RabbitMQ exchange cho các Spring Data repository."
+          - id: C
+            answer: "Thay thế HTTP client bằng JDBC template nội bộ."
+            explanation: "Sai vì @MessagingGateway là cổng vào cho luồng Spring Integration, không thay thế HTTP client bằng JDBC template."
+          - id: D
+            answer: "Ánh xạ lời gọi method sang gửi/nhận message qua channel."
+            explanation: "Đúng vì @MessagingGateway tạo proxy trên một Java interface thuần túy, che giấu hạ tầng Spring Integration bằng cách chuyển lời gọi method thành Message gửi vào requestChannel và nhận phản hồi từ replyChannel."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong Spring Integration, router thường thực hiện nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp các message theo correlation ID để tạo payload tổng hợp."
+            explanation: "Sai vì gom nhiều message theo correlation ID thành một payload tổng hợp là vai trò của Aggregator."
+          - id: B
+            answer: "Biến đổi payload sang kiểu dữ liệu mới để gửi tiếp."
+            explanation: "Sai vì biến đổi nội dung hoặc kiểu của payload là vai trò của Transformer."
+          - id: C
+            answer: "Bỏ message không đạt điều kiện bằng message filter."
+            explanation: "Sai vì loại bỏ message không đạt điều kiện là vai trò của Message Filter."
+          - id: D
+            answer: "Chọn channel đầu ra theo nội dung hoặc header message."
+            explanation: "Đúng vì Router kiểm tra payload hoặc header của Message (ví dụ PayloadTypeRouter, HeaderValueRouter) để quyết định gửi message tới channel đích phù hợp."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong Spring Integration, transformer chủ yếu xử lý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ message trong queue chờ worker xử lý."
+            explanation: "Sai vì giữ message trong hàng đợi chờ worker thuộc về QueueChannel/ExecutorChannel."
+          - id: B
+            answer: "Biến đổi payload message sang dạng phục vụ bước tiếp."
+            explanation: "Đúng vì Transformer nhận một Message đầu vào và chuyển đổi payload hoặc bổ sung/biến đổi cấu trúc dữ liệu (như Object-to-JSON, ánh xạ DTO) để tạo Message mới cho bước tiếp theo."
+          - id: C
+            answer: "Chia một message thành nhiều message con."
+            explanation: "Sai vì tách một message tổng hợp thành nhiều message con là nhiệm vụ của Splitter."
+          - id: D
+            answer: "Chọn channel đầu ra dựa trên header message."
+            explanation: "Sai vì chọn channel đầu ra dựa trên header là nhiệm vụ của HeaderValueRouter."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi luồng Spring Integration có xử lý lỗi bất đồng bộ, `errorChannel` có thể dùng làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự retry mọi lỗi với số lần không giới hạn."
+            explanation: "Sai vì errorChannel không tự động thực hiện retry vô hạn cho mọi lỗi; retry phải cấu hình qua RequestHandlerRetryAdvice."
+          - id: B
+            answer: "Nhận `ErrorMessage` để điều phối nhánh xử lý lỗi."
+            explanation: "Đúng vì khi xử lý bất đồng bộ (qua QueueChannel, ExecutorChannel hoặc inbound adapter), ngoại lệ phát sinh được bọc vào ErrorMessage và gửi tới errorChannel để luồng xử lý lỗi ghi log, cảnh báo hoặc chuyển vào DLQ."
+          - id: C
+            answer: "Chuyển mọi HTTP status lỗi thành kết quả thành công."
+            explanation: "Sai vì chuyển status lỗi thành thành công sẽ che giấu sự cố tích hợp và làm hỏng tính toàn vẹn dữ liệu."
+          - id: D
+            answer: "Thay thế transaction database để commit message."
+            explanation: "Sai vì errorChannel dùng để điều phối xử lý ngoại lệ của message chứ không thay thế PlatformTransactionManager."
+        correctAnswerId: B
+      - index: 7
+        question: "Muốn thử luồng HTTP → DB → broker sát thực tế, cách kiểm thử nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra các bean Spring khởi tạo không lỗi lúc startup."
+            explanation: "Sai vì context khởi động thành công chỉ chứng minh cấu hình bean hợp lệ, chưa kiểm chứng truy vấn SQL thật, serialization message hay hợp đồng HTTP."
+          - id: B
+            answer: "Mock các service method chính rồi tính là test tích hợp."
+            explanation: "Sai vì mock hết các service chính chỉ kiểm tra logic cục bộ chứ không thử được tương tác thật với DB và message broker."
+          - id: C
+            answer: "Chạy unit test cho converter mà không gửi message thật."
+            explanation: "Sai vì unit test cho converter không phát hiện lỗi schema DB, routing exchange/topic hay cấu hình transaction."
+          - id: D
+            answer: "Dùng HTTP stub và Testcontainers cho DB, broker liên quan."
+            explanation: "Đúng vì dùng HTTP stub (như WireMock/MockWebServer) kết hợp Testcontainers chạy PostgreSQL/MySQL và Kafka/RabbitMQ thật giúp kiểm chứng trọn vẹn luồng tích hợp đầu-cuối sát môi trường production."
+        correctAnswerId: D
+      - index: 8
+        question: "Muốn truy vết một yêu cầu đi qua HTTP, DB và broker, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi request ID ở từng hop mà không liên kết chúng."
+            explanation: "Sai vì tạo request ID rời rạc ở mỗi chặng mà không truyền tiếp sẽ đứt gãy chuỗi truy vết khi cần tìm nguyên nhân lỗi xuyên dịch vụ."
+          - id: B
+            answer: "Duy trì trace/correlation ID qua các chặng và đo latency."
+            explanation: "Đúng vì lan truyền cùng traceId/correlationId qua HTTP header, MDC log và message header của broker (ví dụ qua Micrometer Tracing/OpenTelemetry) kết hợp đo độ trễ từng chặng giúp dựng lại toàn bộ hành trình của một yêu cầu."
+          - id: C
+            answer: "Ghi toàn bộ payload nhạy cảm vào log để tra cứu."
+            explanation: "Sai vì ghi toàn bộ payload nhạy cảm (PII, thẻ, mật khẩu) vào log vi phạm an toàn thông tin và làm phình dung lượng log."
+          - id: D
+            answer: "Chỉ đo CPU JVM rồi suy ra thứ tự mọi message."
+            explanation: "Sai vì mức CPU JVM không thể xác định được thứ tự hay đường đi của từng request cụ thể qua HTTP, DB và broker."
+        correctAnswerId: B

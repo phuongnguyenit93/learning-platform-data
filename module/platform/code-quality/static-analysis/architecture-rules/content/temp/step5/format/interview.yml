@@ -1,0 +1,1278 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Ràng buộc Kiến trúc & Phân tầng/Package/Module"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của kiểm thử quy tắc kiến trúc trong việc giữ thiết kế phần mềm ổn định như thế nào?"
+        knowledge: "Hiểu khái niệm architecture erosion (xói mòn kiến trúc) và architecture drift khi dự án phát triển qua nhiều vòng lặp; vai trò của fitness functions tự động trong việc chuyển quy ước thiết kế trên tài liệu thành kiểm tra lặp lại được trên mã nguồn/bytecode; sự khác biệt giữa kiểm tra kiến trúc tự động với review thủ công về tính nhất quán, tốc độ phản hồi và khả năng ngăn hồi quy thiết kế."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử quy tắc kiến trúc chuyển các nguyên tắc thiết kế trên tài liệu thành **Architecture Fitness Functions tự động** chạy trong CI, giúp phát hiện tức thì và chặn đứng **xói mòn kiến trúc (Architecture Erosion)** trước khi các đường phụ thuộc sai tích tụ thành nợ kỹ thuật khó gỡ.
+
+          **2. Cơ chế chống xói mòn và so sánh với Review thủ công**
+          - **Xói mòn (Erosion) vs Trôi dạt (Drift):** *Drift* là sự khác biệt so với tài liệu thiết kế gốc (đôi khi có chủ đích), còn *Erosion* là sự phá vỡ các bất biến kiến trúc cốt lõi (như vòng phụ thuộc, xuyên tầng) làm giảm khả năng bảo trì.
+          - **So sánh Tự động hóa vs Code Review thủ công:**
+            | Tiêu chí | Review thủ công | Kiểm thử Kiến trúc Tự động (ArchUnit) |
+            | :--- | :--- | :--- |
+            | **Tính nhất quán** | Dễ bỏ sót khi PR dài hoặc người review mệt/mới vào đội | Kiểm tra `100%` lớp và cạnh phụ thuộc trên bytecode |
+            | **Tốc độ phản hồi** | Phải chờ đồng đội rảnh để đọc PR | Chạy ngay trong vài giây ở local test / CI |
+            | **Ngăn hồi quy thiết kế** | Khó nhớ hết mọi quy tắc tích lũy qua nhiều năm | Đóng vai trò **regression test cho cấu trúc thiết kế** |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thay vì viết trong Confluence "Domain không được phụ thuộc tầng Web/JPA":
+          @ArchTest
+          static final ArchRule domainMustStayPure =
+              noClasses().that().resideInAPackage("..domain..")
+                  .should().dependOnClassesThat().resideInAnyPackage("..web..", "jakarta.persistence..");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tài liệu sống (Living Documentation):** Sơ đồ trên wiki sẽ lỗi thời sau vài tháng, còn bộ test kiến trúc chạy fail ngay khi thực tế code lệch khỏi thiết kế.
+          - **Bẫy follow-up (*"Kiểm thử kiến trúc thay thế hoàn toàn Architect Review?"*):** Không — công cụ tự động chỉ kiểm tra được **cấu trúc phụ thuộc khách quan**, còn tính hợp lý về ranh giới nghiệp vụ hay chất lượng trừu tượng hóa vẫn cần con người review.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định những ràng buộc kiến trúc nào đáng được tự động kiểm tra trong một dự án Java?"
+        knowledge: "Tiêu chí chọn lọc quy tắc kiến trúc có giá trị cao: tính ổn định theo thời gian, tác động lớn nếu bị phá vỡ (như chiều phụ thuộc giữa các tầng, cô lập domain, ranh giới module, chu trình phụ thuộc, quy ước annotation hoặc vị trí package) và khả năng biểu diễn khách quan bằng phân tích tĩnh thay vì những đánh giá cảm tính về thiết kế."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chỉ nên tự động hóa những ràng buộc kiến trúc thỏa mãn đồng thời 3 tiêu chí: **ổn định theo thời gian**, **tác động nghiêm trọng nếu bị phá vỡ**, và **có thể kiểm chứng khách quan trên AST/bytecode** — tránh biến bộ test thành tập quy tắc phong cách vụn vặt hay thay đổi.
+
+          **2. Bộ lọc chọn lọc quy tắc có giá trị cao (High-ROI Constraints)**
+          - **Những thứ NÊN tự động hóa:**
+            - *Chiều phụ thuộc giữa các tầng (Layering):* Controller không gọi thẳng Repository; Domain không phụ thuộc Spring/ORM/Web.
+            - *Ranh giới module & API công khai:* Cấm truy cập từ ngoài vào package `..internal..`; không tạo **chu trình phụ thuộc (cycles)** giữa các slice/module.
+            - *An toàn & Quy ước thành phần quan trọng:* Mọi `@RestController` phải nằm trong `..web..` và có kiểm soát bảo mật; lớp `@Entity` không bị lộ ra API response.
+          - **Những thứ KHÔNG NÊN ép cứng bằng test kiến trúc:**
+            - Các chi tiết dễ thay đổi theo tính năng (số lượng phương thức tối đa của một service, tên biến cục bộ, hoặc quy ước nội bộ bên trong một package nhỏ).
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Đáng kiểm tra tự động: "Module Thanh toán không được phụ thuộc vòng tròn với Module Đơn hàng" -> Bất biến dài hạn, sửa muộn cực đắt.
+          - Không nên ép cứng: "Mọi lớp Service phải có đúng 1 phương thức public execute()" -> Dễ tạo rào cản vô ích cho các helper hợp lệ.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bài kiểm tra "10 lần hỏi":** Nếu một quy tắc khiến đội phải viết hàng loạt ngoại lệ/suppress trong tháng đầu tiên, hoặc nó được đặt ra quá chi tiết, hoặc cấu trúc package đang chưa sẵn sàng.
+          - **Bẫy follow-up (*Không trùng lặp vai trò với Checkstyle/PMD*):** Quy tắc định dạng và độ dài hàm hãy để Checkstyle/PMD lo; kiểm thử kiến trúc tập trung vào **đồ thị phụ thuộc và ranh giới thành phần**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt ràng buộc phụ thuộc giữa tầng, giữa package và giữa module như thế nào?"
+        knowledge: "Phân biệt ba cấp độ ranh giới trong Java: ràng buộc giữa tầng (layer) kiểm soát chiều phụ thuộc theo vai trò chức năng (UI, Application, Domain, Infrastructure); ràng buộc giữa package kiểm soát cấu trúc phân chia trong cùng một đơn vị biên dịch và ngăn truy cập vào phần nội bộ; ràng buộc giữa module (Maven/Gradle subprojects hoặc JPMS) tạo ranh giới biên dịch cứng, kiểm soát đồ thị phụ thuộc giữa các artifact và bề mặt API công khai."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba cấp độ này tạo nên **hàng rào phòng thủ phân tầng từ logic đến vật lý**: **Tầng (Layer)** kiểm soát chiều phụ thuộc theo vai trò chức năng, **Package** kiểm soát ranh giới nội bộ bên trong cùng một đơn vị biên dịch, còn **Module** (Maven/Gradle/JPMS) tạo **biên giới biên dịch cứng** giữa các artifact độc lập.
+
+          **2. Bảng so sánh 3 cấp độ ràng buộc phụ thuộc**
+          | Cấp độ ranh giới | Cơ chế thực thi trong Java | Mục tiêu kiểm soát | Điểm mạnh & Giới hạn |
+          | :--- | :--- | :--- | :--- |
+          | **Giữa Tầng (Layer)** | ArchUnit (`layeredArchitecture`) | Chiều gọi giữa `Web -> Application -> Domain <- Infrastructure` | Có thể kiểm soát các tầng nằm xuyên qua nhiều package/module, nhưng vẫn chạy ở pha test |
+          | **Giữa Package** | ArchUnit (`slices`/`classes`) + `package-private` visibility | Ngăn truy cập chéo vào `..internal..`, chống chu trình giữa các package | Nhẹ, dễ tổ chức trong Modular Monolith; nhưng cùng classpath vẫn có thể lách nếu dùng `public` mà thiếu test |
+          | **Giữa Module (Maven/Gradle/JPMS)** | Gradle `implementation` vs `api`, Maven `<dependencies>`, `module-info.java` | Ngăn tuyệt đối phụ thuộc vòng & ẩn toàn bộ phần không export ngay lúc **compile** | Chặn cứng từ trình biên dịch (`javac`), nhưng tốn chi phí chia build/artifact nếu chia quá vụn |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Module `order` (Gradle subproject) chỉ khai báo `implementation project(':payment-api')` -> Lúc compile, `order` KHÔNG THỂ nhìn thấy `payment-impl`.
+          - Bên trong module `order`, ArchUnit kiểm tra thêm tầng `order.web` chỉ gọi `order.application`, không chọc thẳng `order.persistence`.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Kết hợp cả 3 lớp:** Dùng **Module** cho ranh giới nghiệp vụ lớn hoặc cô lập `api`/`impl`; dùng **Package + `package-private`** cho ranh giới nội bộ nhẹ; dùng **ArchUnit** để kiểm tra quy tắc tầng và phát hiện chu trình toàn cục.
+          - **Bẫy follow-up (*Maven/Gradle compile-time vs Runtime classpath*):** Trong Maven nếu để phụ thuộc trực tiếp, module A thấy tất cả các class `public` của module B; muốn giấu class `public` nội bộ giữa các package trong JAR cần **JPMS (`exports`)** hoặc tách riêng module `-api` và `-impl`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những rủi ro nào phát sinh khi tầng nghiệp vụ phụ thuộc trực tiếp vào tầng giao diện hoặc tầng hạ tầng?"
+        knowledge: "Nguyên lý Dependency Rule trong Layered/Clean Architecture và Dependency Inversion Principle: khi tầng nghiệp vụ (domain/business) phụ thuộc vào giao diện (Web/Controller/DTO) hoặc hạ tầng (ORM, SQL, HTTP client, framework), logic cốt lõi bị ghép chặt (tight coupling) vào chi tiết kỹ thuật, làm giảm khả năng kiểm thử đơn vị độc lập, khó thay thế công nghệ hạ tầng và dễ làm rò rỉ chi tiết vận chuyển hoặc lưu trữ vào quy tắc nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tầng nghiệp vụ (Domain) phụ thuộc thẳng vào tầng giao diện (Web/DTO) hoặc hạ tầng (JPA/SQL/HTTP client), nó vi phạm **Dependency Rule** của Clean/Hexagonal Architecture, dẫn tới **ghép cặp chặt (Tight Coupling)** khiến logic cốt lõi không thể kiểm thử độc lập, khó đổi công nghệ và bị ô nhiễm bởi chi tiết vận chuyển/lưu trữ.
+
+          **2. Bốn rủi ro thực tế nghiêm trọng**
+          - **Mất khả năng Unit Test nhanh và độc lập:** Để test một quy tắc tính giá trong Domain, ta lại phải khởi tạo Spring context, database hoặc mock `HttpServletRequest` vì lớp Domain import thẳng thư viện Web/ORM.
+          - **Rò rỉ mô hình vận chuyển/lưu trữ vào logic lõi:** Thay đổi cấu trúc JSON API hoặc đổi tên cột/quan hệ bảng JPA bắt buộc phải sửa lại các lớp quy tắc nghiệp vụ trung tâm.
+          - **Khóa chặt vào công nghệ hạ tầng (Vendor/Framework Lock-in):** Đổi từ JDBC sang HTTP microservice, hay nâng cấp major version của framework ORM/Web kéo theo rủi ro phá vỡ hàng loạt logic nghiệp vụ.
+          - **Dễ phát sinh phụ thuộc vòng tròn:** Tầng giao diện gọi Domain, rồi Domain lại tham chiếu ngược lại DTO hoặc lớp tiện ích của tầng giao diện.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // SAI: Domain import trực tiếp Web DTO & JPA EntityManager
+          class OrderDiscountCalculator {
+              long calc(OrderHttpRequest dto, EntityManager em) { ... } // Không test thuần Java được!
+          }
+          // ĐÚNG (Dependency Inversion): Domain định nghĩa Port interface và kiểu thuần nghiệp vụ;
+          // Tầng Infrastructure triển khai Port đó, còn tầng Web ánh xạ OrderHttpRequest -> OrderCommand.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt *Thực dụng* và *Thuần khiết quá mức*:** Ở các ứng dụng CRUD đơn giản ít logic nghiệp vụ phức tạp, việc dùng chung JPA Entity trong dịch vụ đơn giản có thể chấp nhận được; nhưng với **Core Domain phức tạp thay đổi nhiều**, tách sạch Domain khỏi hạ tầng là sống còn.
+          - **Bẫy follow-up (*Domain có được dùng `@Transactional` hay `slf4j` không?*):** Đó là câu hỏi ranh giới thực tế — nhiều đội cho phép Application Service dùng `@Transactional` (hoặc SLF4J API), nhưng tuyệt đối cấm Domain Entity/Service phụ thuộc trực tiếp vào `jakarta.servlet`, `JdbcTemplate` hay `RestTemplate`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chuyển một sơ đồ kiến trúc nhiều tầng thành các quy tắc kiểm tra cụ thể bằng cách nào?"
+        knowledge: "Phương pháp ánh xạ từ mô hình kiến trúc sang tập luật cụ thể: định danh rõ từng tầng thông qua quy ước package, annotation hoặc kiểu kế thừa; liệt kê ma trận chiều truy cập hợp lệ (allowed dependencies) và chiều bị cấm; xác định mức độ nghiêm ngặt (strict vs. relaxed layering) để biến sơ đồ trừu tượng thành các khẳng định kiểm thử đo lường được trên bytecode."
+        answer: |
+          **1. Trả lời trực diện**
+          Để biến sơ đồ kiến trúc trên giấy thành bộ test chạy được, ta thực hiện theo 3 bước: **(1) Định danh tường minh từng tầng bằng tiêu chí khách quan (package/annotation)**, **(2) Lập ma trận chiều truy cập được phép vs bị cấm** (chốt mô hình *Strict* hay *Relaxed Layering*), và **(3) Mã hóa ma trận đó thành câu khẳng định kiểm thử trên bytecode**.
+
+          **2. Quy trình 3 bước ánh xạ từ Sơ đồ sang Quy tắc**
+          - **Bước 1 — Định danh tầng không mơ hồ:** Quy ước rõ cách nhận diện lớp thuộc mỗi tầng (ưu tiên cấu trúc package chuẩn như `..web..`, `..application..`, `..domain..`, `..infrastructure..`, hoặc kết hợp annotation `@RestController`, `@Service`, `@Repository`).
+          - **Bước 2 — Chốt ma trận phụ thuộc (*Strict* vs *Relaxed*):**
+            - *Strict Layering:* Tầng `N` chỉ được gọi tầng `N-1` ngay kề dưới (`Web -> Application -> Domain`).
+            - *Relaxed Layering:* Tầng trên có thể gọi trực tiếp tầng thấp hơn hợp lệ (ví dụ `Application` dùng model của `Domain` và port của `Domain`), nhưng **tuyệt đối cấm chiều ngược lại** (`Domain` không gọi `Web`/`Application`/`Infrastructure`).
+          - **Bước 3 — Chuyển thành assertions kiểm tra:** Dùng `layeredArchitecture()` (kiểm tra tổng thể ma trận) kết hợp kiểm tra gói ngoài (JDK, framework) cho từng tầng.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule layeredArchitectureRule = Architectures.layeredArchitecture()
+              .consideringAllDependencies()
+              .layer("Web").definedBy("..web..")
+              .layer("Application").definedBy("..application..")
+              .layer("Domain").definedBy("..domain..")
+              .layer("Infrastructure").definedBy("..infrastructure..")
+              .whereLayer("Web").mayNotBeAccessedByAnyLayer()
+              .whereLayer("Application").mayOnlyBeAccessedByLayers("Web", "Infrastructure")
+              .whereLayer("Domain").mayOnlyBeAccessedByLayers("Application", "Infrastructure", "Web");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chú ý `consideringAllDependencies()` vs `consideringOnlyDependenciesInLayers()`:** Nếu dùng `consideringOnlyDependenciesInLayers()`, mọi phụ thuộc của `Domain` ra Spring/Jackson/SQL ngoài 4 tầng khai báo sẽ bị **bỏ qua** — phải cẩn thận kết hợp rule riêng chặn thư viện ngoài cho `Domain`.
+          - **Bẫy follow-up (*Lớp khởi động `Application.java` hoặc `Configuration` nằm ở đâu?*):** Composition Root (nơi nối bean) cần truy cập mọi tầng, nên thường được đặt vào một tầng `Config` riêng hoặc loại trừ rõ ràng khỏi luật cấm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định chiều phụ thuộc được phép trong kiến trúc hướng domain như thế nào?"
+        knowledge: "Nguyên lý hướng tâm của kiến trúc hướng domain (Onion/Hexagonal/Clean Architecture): tầng domain nằm ở trung tâm, chỉ chứa thực thể, value object, domain service và port interface, không phụ thuộc ra lớp ngoài; tầng application điều phối use case thông qua domain và port; các adapter hạ tầng hoặc trình diễn ở vòng ngoài phụ thuộc vào trong để triển khai hoặc gọi vào lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong kiến trúc hướng domain (Hexagonal / Onion / Clean Architecture), mọi mũi tên phụ thuộc chỉ được phép **hướng vào tâm (Inward Dependency Rule)**: **Domain** ở lõi trung tâm không phụ thuộc bất kỳ vòng ngoài nào; **Application (Use Cases & Ports)** chỉ phụ thuộc vào Domain; còn **Adapters (Web, Persistence, Messaging)** ở vòng ngoài phụ thuộc vào trong để gọi Input Port hoặc triển khai Output Port.
+
+          **2. Bản đồ chiều phụ thuộc chuẩn theo các vòng đồng tâm**
+          | Vòng kiến trúc | Thành phần bên trong | Được phép phụ thuộc vào | Cấm phụ thuộc vào |
+          | :--- | :--- | :--- | :--- |
+          | **1. Domain (Lõi)** | Entity, Value Object, Domain Service, Domain Event | Chỉ chính `Domain` và JDK chuẩn | `Application`, `Adapters`, Spring/JPA/Web |
+          | **2. Application** | Use Case Services, Inbound/Outbound Port Interfaces | `Domain` và chính `Application` | `Adapters` (Web DTO, JPA Repo impl, Kafka client) |
+          | **3. Adapters (Vòng ngoài)** | Web Controllers (Driving), DB/HTTP Adapters (Driven) | `Application` (Ports/DTO) và `Domain` | Không gọi chéo trực tiếp sang Adapter khác |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Ví dụ ArchUnit kiểm tra kiến trúc Onion / Hexagonal:
+          @ArchTest
+          static final ArchRule onionCheck = Architectures.onionArchitecture()
+              .domainModels("..domain.model..")
+              .domainServices("..domain.service..")
+              .applicationServices("..application..")
+              .adapter("web", "..adapter.in.web..")
+              .adapter("persistence", "..adapter.out.persistence..");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Adapter không được gọi chéo sang Adapter khác:** Ví dụ `adapter.in.web` không được gọi trực tiếp `adapter.out.persistence` để bỏ qua tầng `Application` (trừ trường hợp dự án cố tình cho phép CQRS read-model riêng biệt có quy ước rõ).
+          - **Bẫy follow-up (*Outbox / Persistence Entity có đặt chung lên Domain Entity không?*):** Để giữ Domain sạch hoàn toàn khỏi JPA annotation (`@Entity`, `@Table`), tầng `adapter.out.persistence` thường giữ JPA Entity riêng và map qua lại với Domain Model (hoặc dùng XML ORM mapping nếu muốn tránh map).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi một controller gọi trực tiếp lớp truy cập dữ liệu, bạn sẽ phân tích vi phạm và lựa chọn cách sửa ra sao?"
+        knowledge: "Cơ chế phát hiện đường gọi xuyên tầng (layer bypassing) và phân tích tác động của việc trộn lẫn trách nhiệm điều phối HTTP với truy vấn dữ liệu; nguyên lý tách biệt trách nhiệm (Separation of Concerns) giữa presentation, application service/use case và persistence, cùng các phương án tái cấu trúc như đưa luồng xử lý qua tầng ứng dụng, tách query model cho luồng đọc (CQRS) hoặc giữ sự nhất quán nếu dự án dùng mô hình tối giản."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc Controller gọi thẳng Repository là lỗi **xuyên tầng (Layer Bypassing)**, trộn lẫn trách nhiệm xử lý giao thức HTTP với truy vấn dữ liệu; ta cần phân tích xem đây là **luồng ghi nghiệp vụ** (bắt buộc đưa qua Application/Use Case Service) hay **luồng đọc đơn thuần** (có thể tách sang `QueryService`/CQRS read-side hoặc chấp nhận có kiểm soát tùy độ phức tạp dự án).
+
+          **2. Phân tích tác động và lựa chọn phương án sửa**
+          - **Tác động khi Controller gọi thẳng Repository:**
+            - *Mất ranh giới transaction & bảo mật:* Logic kiểm tra quyền sở hữu dữ liệu, phát sự kiện nghiệp vụ và `@Transactional` bị nhét vào Controller hoặc bị bỏ sót nếu một kênh khác (Kafka consumer, gRPC) tái sử dụng logic.
+            - *Rò rỉ mô hình DB ra API:* Trả thẳng JPA Entity làm lộ cột nhạy cảm hoặc dính lỗi *LazyInitializationException* / N+1 query khi serialize JSON.
+          - **Ba hướng xử lý theo ngữ cảnh:**
+            1. *Luồng lệnh / ghi nghiệp vụ (Command):* Bắt buộc chuyển vào **Application Service / Use Case**, Controller chỉ validate input, gọi Use Case và map DTO đầu ra.
+            2. *Luồng đọc phức tạp / báo cáo (CQRS Read-side):* Tách qua một **`OrderQueryService`** (chỉ đọc projection DTO) thay vì đi vòng qua Domain Entity nặng nề, nhưng Controller vẫn không giữ câu query SQL/JPA trực tiếp.
+            3. *Dịch vụ CRUD rất nhỏ:* Nếu toàn bộ service chỉ là CRUD thuần không có nghiệp vụ phức tạp, thống nhất chuẩn kiến trúc tối giản ngay từ đầu thay vì đặt luật 4 tầng hình thức rồi liên tục vi phạm.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Vi phạm: OrderController -> OrderJpaRepository (trộn HTTP + persistence + bỏ sót rule hủy đơn)
+          // Sửa chuẩn:
+          // OrderController -> CancelOrderUseCase (Application) -> OrderRepository Port (Domain) <- JpaOrderRepositoryAdapter
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tránh tạo "Pass-through Service" vô nghĩa nếu không tách DTO/Transaction:** Nếu `Service.getById()` chỉ gọi `return repo.findById(id)` rồi trả thẳng Entity ra Controller, lớp trung gian đó vừa thừa vừa không giải quyết được rò rỉ dữ liệu — hãy chuyển sang trả Read DTO/Domain Model sạch tại ranh giới tầng.
+          - **Bẫy follow-up (*Không dùng `@SuppressWarnings` để hợp thức hóa đường tắt trên nhánh Command*):** Chỉ cho phép ngoại lệ CQRS Query Service được định danh rõ trong kiến trúc chứ không mở cửa cho Controller tự ý chọc Repository.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết lập quy tắc để ngăn các lớp domain phụ thuộc vào framework hoặc thư viện hạ tầng như thế nào?"
+        knowledge: "Kỹ thuật kiểm soát whitelist/blacklist package phụ thuộc cho tầng domain: giới hạn domain chỉ được tham chiếu tới thư viện chuẩn JDK, các package domain nội bộ hoặc một số thư viện tiện ích thuần (như validation/annotations được phép có chủ đích), đồng thời chặn tham chiếu tới package của Spring, JPA/Hibernate, Jackson, HTTP client hay driver cơ sở dữ liệu thông qua quy tắc phân tích tĩnh."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách chắc chắn nhất để giữ Domain thuần khiết là dùng quy tắc **Whitelist (chỉ cho phép truy cập những gì được liệt kê rõ)** thay vì chỉ chặn từng thư viện rời rạc (*Blacklist*): quy định các lớp trong `..domain..` chỉ được phụ thuộc vào **chính `..domain..`, thư viện chuẩn `java..`**, và một tập rất nhỏ thư viện tiện ích thuần đã được kiến trúc phê duyệt.
+
+          **2. Whitelist vs Blacklist trong kiểm soát phụ thuộc Domain**
+          | Phương pháp | Cơ chế | Độ an toàn khi dự án thêm thư viện mới |
+          | :--- | :--- | :--- |
+          | **Blacklist (`should().notDependOn...`)** | Cấm cụ thể `org.springframework..`, `jakarta.persistence..`, `com.fasterxml.jackson..` | **Dễ lọt:** Ngày mai đội thêm `feign`, `kafka`, `redis`, `okhttp` vào `pom.xml` -> Domain dùng được ngay mà test không chặn |
+          | **Whitelist (`onlyDependOnClassesThat()`)** | Chỉ cho phép `..domain..`, `java..` (+ một vài ngoại lệ chọn lọc như `org.slf4j..` nếu cho phép) | **An toàn tuyệt đối:** Bất kỳ thư viện hạ tầng mới nào lọt vào Domain đều bị chặn tức thì ngay tại PR |
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule domainShouldOnlyDependOnPureJavaAndDomain =
+              classes().that().resideInAPackage("..domain..")
+                  .should().onlyDependOnClassesThat()
+                  .resideInAnyPackage("..domain..", "java..")
+                  .because("Core domain logic must stay independent of frameworks and I/O libraries");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Xử lý trường hợp biên thực tế (Lombok / Nullable annotations):** Nếu dự án dùng JSpecify (`org.jspecify.annotations..`) hoặc `javax/jakarta.annotation` ở `SOURCE`/`CLASS` retention trong Domain, hãy thêm có chọn lọc vào Whitelist kèm lý do rõ ràng, nhưng cẩn thận không mở nhầm cả `org.springframework..`.
+          - **Bẫy follow-up (*Bytecode của Maven/Gradle compile classpath*):** Dù module `domain` có nằm chung đơn vị biên dịch với `infrastructure` trong một Monolith, quy tắc Whitelist của ArchUnit vẫn bảo vệ sạch sẽ như khi tách module vật lý.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Những đặc điểm nào trong cách tổ chức package giúp diễn đạt ranh giới kiến trúc rõ ràng và dễ kiểm tra?"
+        knowledge: "So sánh cách tổ chức package theo tầng kỹ thuật (package-by-layer) với theo tính năng/nghiệp vụ (package-by-feature hoặc package-by-component); vai trò của tính nhất quán trong đặt tên, độ sâu phân cấp, việc gom nhóm API công khai tách biệt với package internal và sử dụng package-private visibility để bộ phân tích tĩnh khớp mẫu (package matcher) chính xác và ít ngoại lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Tổ chức theo **tính năng/thành phần nghiệp vụ (Package-by-Feature / Component)** kết hợp phân chia phụ nhất quán (`api`, `internal`, hoặc `domain/application/adapter` bên trong mỗi feature) và tận dụng tối đa **`package-private` visibility** giúp ranh giới kiến trúc vừa trực quan cho con người vừa dễ khớp mẫu chính xác cho bộ kiểm tra tĩnh.
+
+          **2. So sánh Package-by-Layer và Package-by-Feature/Component**
+          | Tiêu chí | Package-by-Layer (`com.app.controller`, `com.app.service`) | Package-by-Feature / Component (`com.app.order`, `com.app.billing`) |
+          | :--- | :--- | :--- |
+          | **Đóng gói (Encapsulation)** | Mọi class phải để `public` để tầng khác gọi chéo -> **lộ nội bộ toàn hệ thống** | Chi tiết nội bộ để `package-private` (mặc định); chỉ API công khai để `public` |
+          | **Khả năng phát triển module** | Sửa 1 tính năng phải mở 4–5 thư mục xa nhau; mọi domain trộn lẫn nhau | Gom toàn bộ thành phần của 1 bounded context lại gần nhau, dễ tách microservice/module sau này |
+          | **Viết rule kiểm tra tĩnh** | Dễ viết cho 4 tầng kỹ thuật, nhưng **rất khó** cấm `OrderService` gọi `BillingRepository` | Dùng `Slices` (`com.app.(*)..`) kiểm tra chu trình và cô lập giữa các nghiệp vụ cực kỳ gọn |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Cấu trúc lai (Package-by-Feature ở cấp trên + Layer/API-Internal ở cấp dưới):
+          com.company.shop
+           ├── order
+           │    ├── api         (public DTO, OrderFacade/Port -> bên ngoài chỉ được gọi vào đây)
+           │    └── internal    (domain, application, persistence -> cấm mọi module khác truy cập!)
+           └── payment
+                ├── api
+                └── internal
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đặt tên nhất quán quyết định độ chính xác của matcher:** Nếu nơi thì đặt `..infra..`, nơi thì đặt `..infrastructure..` hay `..persistence..`, biểu thức regex/package matcher của ArchUnit sẽ dài dòng và dễ bỏ sót ngoại lệ.
+          - **Bẫy follow-up (*Không lạm dụng phân cấp quá sâu*):** Quá nhiều tầng thư mục lồng nhau (`com.a.b.c.d.e.f`) làm rối IDE và khiến wildcard `..` khớp nhầm package trùng tên ở nhánh khác.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi cấu trúc package không phản ánh trách nhiệm thực tế của lớp, bạn sẽ xử lý sự khác biệt đó ra sao?"
+        knowledge: "Hạn chế của quy tắc chỉ dựa trên tên package khi lớp bị đặt sai chỗ hoặc pha trộn nhiều vai trò; phương pháp phân tích trách nhiệm thực tế dựa trên phụ thuộc đi ra/đi vào, annotation và hành vi của lớp để phân loại lại, kết hợp quy tắc kiểm tra bổ sung (theo annotation, hậu tố tên lớp hoặc kiểu kế thừa) trước khi tái cấu trúc vị trí package."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu chỉ viết quy tắc dựa trên tên package (`resideInAPackage("..service..")`), một lớp bị đặt nhầm chỗ hoặc ôm đồm đa vai trò sẽ gây cảnh báo sai hoặc lọt kiểm soát; ta phải **phân loại lại lớp theo dấu hiệu hành vi/phụ thuộc thực tế** (annotation, interface triển khai, phụ thuộc ra/vào), **viết thêm quy tắc khớp chéo** trước, rồi mới di dời hoặc tách lớp về đúng package.
+
+          **2. Quy trình xử lý lệch pha giữa Tên Package và Trách nhiệm Thực tế**
+          - **Bước 1 — Chẩn đoán bằng bộ ba tín hiệu thực tế (thay vì tin tên thư mục):**
+            - *Annotation:* Lớp nằm ở `..domain..` nhưng mang `@RestController` hoặc `@Entity`/`@Table`.
+            - *Phụ thuộc đi vào/đi ra (Efferent/Afferent Couplings):* Lớp nằm trong `..utils..` nhưng lại gọi thẳng `JdbcTemplate` và `PaymentGateway`.
+            - *Kế thừa / Chữ ký:* Triển khai `JpaRepository` nhưng đặt trong `..service..`.
+          - **Bước 2 — Cưỡng chế quy tắc đồng bộ Vai trò <-> Vị trí (Two-way Mapping):** Khẳng định lớp mang `@RestController` **bắt buộc** nằm ở `..web..` và ngược lại, chặn trường hợp đặt nhầm chỗ mới phát sinh.
+          - **Bước 3 — Tách và di chuyển lớp cũ an toàn:** Nếu một lớp `OrderManager` trong `..domain..` vừa tính giá vừa gọi HTTP, tách phần HTTP ra `..adapter..` trước rồi mới di chuyển đúng vị trí để tránh đẩy cả mớ phụ thuộc bẩn sang package mới.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Khóa hai chiều giữa Annotation và Package để vị trí thư mục luôn phản ánh đúng vai trò:
+          @ArchTest
+          static final ArchRule controllersMustResideInWebPackage =
+              classes().that().areAnnotatedWith(RestController.class)
+                  .should().resideInAPackage("..web..")
+                  .because("Responsibility indicated by @RestController must match its package boundary");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cẩn thận bẫy "Đổi tên package cho qua test":** Nếu dev dời một class pha trộn trách nhiệm từ `..domain..` sang `..infrastructure..` chỉ để tắt lỗi mà không tách logic nghiệp vụ bên trong ra, vòng lặp phụ thuộc bẩn từ `domain` cũ sang `infrastructure` mới sẽ lập tức xuất hiện.
+          - **Bẫy follow-up (*Gom mọi thứ vào package `common`/`util`*):** Package `util` thường là nơi trốn tránh phân tầng; hãy áp dụng kiểm tra xem `util` có phụ thuộc ngược vào tầng nghiệp vụ hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ chọn phạm vi kiểm tra kiến trúc cho một ứng dụng đơn module và một hệ thống nhiều module khác nhau như thế nào?"
+        knowledge: "Sự khác nhau về cơ chế thực thi ranh giới giữa đơn module và đa module: ứng dụng đơn module dùng chung classpath nên phụ thuộc mạnh vào kiểm thử kiến trúc tĩnh (như ArchUnit) để ngăn xuyên tầng và rò rỉ nội bộ; hệ thống đa module tận dụng cơ chế biên dịch phân tách của Maven/Gradle/JPMS cho phụ thuộc giữa module, còn kiểm thử kiến trúc tập trung vào cấu trúc bên trong mỗi module và quy tắc toàn cục xuyên module."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong **ứng dụng đơn module**, toàn bộ code dùng chung một classpath nên **ArchUnit là chốt chặn chính** để bảo vệ ranh giới tầng, tính đóng gói `internal` và chống chu trình giữa các package; còn ở **hệ thống đa module**, **trình biên dịch Maven/Gradle/JPMS** đã khóa cứng phụ thuộc liên module, nên kiểm thử kiến trúc tập trung vào **cấu trúc bên trong từng module và quy ước chung toàn hệ thống**.
+
+          **2. So sánh phạm vi kiểm tra Đơn module vs Đa module**
+          | Khía cạnh | Ứng dụng Đơn module (Monolith / Modular Monolith) | Hệ thống Nhiều module (Multi-module Maven/Gradle) |
+          | :--- | :--- | :--- |
+          | **Chốt chặn ranh giới liên miền** | ArchUnit (`Slices`, `internal` package access rules) + `package-private` | **Build graph (`pom.xml` / `build.gradle`)** ngăn vòng lặp & phụ thuộc chéo ngay lúc compile |
+          | **Kiểm tra nội bộ từng miền/tầng** | Một class `@AnalyzeClasses` quét toàn bộ root package là đủ | Convention plugin chạy luật tầng/naming cục bộ cho từng module + 1 module test tổng hợp nếu cần nhìn toàn cục |
+          | **Hiệu năng & Bộ nhớ khi quét** | Quét toàn bộ `.class` trong 1 lần test | Nếu quét chung tất cả subproject vào 1 lần `ClassFileImporter` có thể rất nặng -> cần tách scope hoặc lọc `ImportOption` |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Đơn module: Mọi class nằm chung `target/classes`. Phải dùng ArchUnit chặn `order.internal` gọi `billing.internal`.
+          - Đa module: `order-impl` chỉ khai báo dependency vào `billing-api` (không khai báo `billing-impl`), nên `javac` tự chặn ở compile time; ArchUnit tập trung kiểm tra bên trong `order-impl` không để Domain gọi Persistence, và toàn repo tuân thủ naming/annotation chuẩn.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lỗ hổng ở hệ thống đa module khi dùng Spring Boot:** Dù `order-impl` không phụ thuộc `billing-impl` lúc compile, ở module `app-bootstrap` gom tất cả vào để chạy vẫn có thể xảy ra đụng độ tên Bean hoặc lộ package `internal` nếu một module thứ ba khai báo nhầm dependency vào `billing-impl` — lúc này ArchUnit ở module tổng hợp vẫn rất hữu ích.
+          - **Bẫy follow-up (*Không quét lặp lại các thư viện JAR bên thứ ba*):** Trong cả hai mô hình, luôn dùng `ImportOption.Predefined.DO_NOT_INCLUDE_JARS` (hoặc cấu hình trong `@AnalyzeClasses`) trừ khi thực sự cần phân tích sâu vào một thư viện cụ thể.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "ArchUnit, API Công khai & Giới hạn Phân tích Tĩnh"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng ArchUnit để diễn đạt quy tắc phụ thuộc giữa các tầng ở mức khái niệm ra sao?"
+        knowledge: "Mô hình API của ArchUnit từ mức trừu tượng cao xuống thấp: cách dùng `Architectures.layeredArchitecture()` (cùng cấu hình `consideringAllDependencies()` hoặc `consideringOnlyDependenciesInLayers()`) để khai báo tầng và quan hệ `whereLayer(...).mayOnlyBeAccessedByLayers(...)`, cũng như sử dụng DSL `classes()`/`noClasses()` khi cần diễn đạt quy tắc tùy chỉnh linh hoạt hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          ArchUnit cung cấp hai tầng diễn đạt: dùng **Library API bậc cao (`Architectures.layeredArchitecture()` / `onionArchitecture()`)** để mô tả toàn bộ sơ đồ tầng trực quan như tài liệu thiết kế, và dùng **Lang API linh hoạt (`classes()` / `noClasses()`)** khi cần ràng buộc chi tiết ở mức phương thức, annotation hoặc thư viện ngoài.
+
+          **2. So sánh hai cấp API của ArchUnit**
+          | Cấp độ API | Khi nào nên dùng | Lưu ý cấu hình quan trọng |
+          | :--- | :--- | :--- |
+          | **Library API (`Architectures.layeredArchitecture()`)** | Kiểm tra ma trận truy cập giữa các tầng (`Web`, `Service`, `Persistence`) trên một khối | Bắt buộc chọn rõ `.consideringAllDependencies()` hoặc `.consideringOnlyDependenciesInLayers()` |
+          | **Lang API (`classes()` / `noClasses()`)** | Luật đặc thù theo annotation, naming, kiểu trả về, hoặc cấm phụ thuộc vào thư viện ngoài (`org.springframework..`) | Rất linh hoạt khi kết hợp `DescribedPredicate` và `ArchCondition` tự viết |
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule layers = Architectures.layeredArchitecture()
+              .consideringOnlyDependenciesInLayers() // Bỏ qua các lớp nằm ngoài 3 tầng (như java.lang, org.slf4j)
+              .layer("Controller").definedBy("..controller..")
+              .layer("Service").definedBy("..service..")
+              .layer("Repository").definedBy("..repository..")
+              .whereLayer("Controller").mayNotBeAccessedByAnyLayer()
+              .whereLayer("Service").mayOnlyBeAccessedByLayers("Controller")
+              .whereLayer("Repository").mayOnlyBeAccessedByLayers("Service");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy lớn nhất của `layeredArchitecture()` (Default behavior):** Từ ArchUnit 1.0+, bắt buộc phải gọi `.consideringAllDependencies()` hoặc `.consideringOnlyDependenciesInLayers()`. Nếu dùng `consideringAllDependencies()`, nhớ khai báo đầy đủ các tầng hoặc gói cho phép, nếu không mọi class dùng `java.lang.String` hay `org.slf4j.Logger` cũng có thể bị đánh dấu nếu đặt điều kiện `mayOnlyAccessLayers(...)`.
+          - **Bẫy follow-up (*Không cố nhồi mọi quy tắc vào 1 hàm `layeredArchitecture()`*):** Hãy tách riêng luật tầng và luật cô lập thư viện (`domainShouldNotUseSpring`) để thông báo lỗi rõ ràng dễ sửa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế kiểm thử ArchUnit để bảo vệ ranh giới giữa API công khai và mã triển khai nội bộ như thế nào?"
+        knowledge: "Chiến lược phân tách ranh giới API công khai và phần triển khai (ví dụ package `api`/`spi` đối chiếu với `internal`/`impl`); cách dùng predicate kiểm tra điều kiện truy cập trong ArchUnit để cấm mọi lớp bên ngoài module gọi vào package nội bộ, đồng thời kiểm soát kiểu trả về và tham số của các phương thức công khai không làm rò rỉ lớp nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta bảo vệ ranh giới API công khai theo hai hướng: **(1) Chặn chiều truy cập vào trong (`Inbound`):** cấm mọi lớp ngoài module gọi vào package `..internal..`/`..impl..`, và **(2) Chặn rò rỉ ra ngoài (`Outbound`):** cấm các phương thức/field `public` trong package `..api..` nhận tham số hoặc trả về kiểu nằm trong `..internal..`.
+
+          **2. Hai luật ArchUnit cốt lõi bảo vệ ranh giới API vs Internal**
+          - **Luật 1 — Bảo vệ nội bộ module:** Một module `M` chỉ cho phép các lớp nằm *bên trong chính `M`* truy cập `..M.internal..`; mọi module khác chỉ được phép phụ thuộc vào `..M.api..`.
+          - **Luật 2 — Không rò rỉ kiểu nội bộ qua chữ ký công khai:** Dù lớp ngoài không import trực tiếp `..internal..`, nếu một interface ở `..api..` trả về `InternalOrderEntity`, thì caller bên ngoài vẫn bị dính chặt vào mô hình nội bộ (transitive exposure).
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule internalPackageShouldNotBeAccessedOutsideOrderModule =
+              noClasses().that().resideOutsideOfPackage("com.company.order..")
+                  .should().dependOnClassesThat().resideInAPackage("com.company.order.internal..");
+
+          @ArchTest
+          static final ArchRule publicApiShouldNotExposeInternalTypes =
+              noClasses().that().resideInAPackage("com.company.order.api..")
+                  .should().dependOnClassesThat().resideInAPackage("com.company.order.internal..");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Kết hợp cơ chế ngôn ngữ trước khi dựa vào ArchUnit:** Nếu phần triển khai đặt chung package với facade hoặc dùng `package-private` class/constructor (như Spring Modulith khuyến khích), trình biên dịch Java tự chặn truy cập ngoài ngay lúc gõ code; ArchUnit lúc này là lớp bảo vệ bổ sung cho các tiểu gói `..internal..` buộc phải để `public` để Spring quét/tiêm.
+          - **Bẫy follow-up (*Quên kiểm tra chiều `api -> internal`*):** Nếu chỉ chặn `other -> order.internal` mà quên chặn `order.api -> order.internal`, một DTO trong `order.api` kế thừa hoặc chứa field thuộc `order.internal` sẽ làm gãy biên dịch/kiến trúc ở phía caller.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định những package hoặc lớp nào được phép truy cập một API nội bộ theo tiêu chí nào?"
+        knowledge: "Nguyên tắc cấp quyền truy cập tối thiểu (least privilege) ở cấp độ module/package: căn cứ vào cùng ranh giới bounded context hoặc cùng module cha, vai trò cấu hình lắp ráp (composition root/wiring), hoặc tầng kiểm thử; tránh mở quyền dựa trên sự tiện lợi nhất thời và ưu tiên thu hẹp visibility ở mức ngôn ngữ (package-private, JPMS exports) trước khi dùng danh sách cho phép trong kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta cấp quyền truy cập vào API nội bộ theo **nguyên tắc đặc quyền tối thiểu (Least Privilege)**: chỉ cho phép những thành phần **cùng chung một Bounded Context/module cha**, **lớp lắp ráp khởi động (Composition Root)**, hoặc **test nội bộ của chính module đó** — tuyệt đối không mở quyền cho module nghiệp vụ khác chỉ vì "tiện tái sử dụng nhanh".
+
+          **2. Bốn tiêu chí xét quyền truy cập API nội bộ**
+          | Đối tượng xin truy cập | Có được phép? | Lý do kiến trúc & Giải pháp thay thế |
+          | :--- | :---: | :--- |
+          | **Lớp cùng module cha (`com.app.order..`)** | **Có** | Thuộc cùng một đơn vị sở hữu và vòng đời thay đổi |
+          | **Composition Root (`AppConfig`, Spring `@Configuration`)** | **Có (có kiểm soát)** | Cần nối wiring bean impl vào port; không chứa logic nghiệp vụ |
+          | **Unit/Integration test của chính module đó** | **Có** | Kiểm thử hành vi nội bộ (hoặc dùng `ImportOption.DO_NOT_INCLUDE_TESTS`) |
+          | **Module nghiệp vụ khác (`com.app.billing..`)** | **KHÔNG** | Phải giao tiếp qua `order.api` hoặc sự kiện; nếu thiếu hàm -> mở rộng chính thức trên `order.api` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Chỉ cho phép bên trong cùng module 'order' hoặc lớp cấu hình 'OrderModuleConfiguration' chạm tới 'order.internal'
+          @ArchTest
+          static final ArchRule restrictInternalAccess =
+              classes().that().resideInAPackage("..order.internal..")
+                  .should().onlyBeAccessed().byClassesThat()
+                  .resideInAnyPackage("..order.internal..", "..order.config..");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Ưu tiên khóa ở tầng ngôn ngữ trước (Language-level encapsulation):** Đưa helper nội bộ về `package-private` hoặc dùng `module-info.java` (`exports ... to ...`) nếu có thể, thay vì để `public` rồi trông chờ danh sách allowlist trong test.
+          - **Bẫy follow-up (*Hiện tượng "Allowed-list phình to"*):** Khi thấy quy tắc `onlyBeAccessed().byAnyPackage(...)` liệt kê tới 5–6 module khác nhau, đó là tín hiệu tính năng đó thực chất thuộc về **Public API hoặc Shared Kernel** chứ không còn là `internal` nữa.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một lớp public vô tình mở rộng bề mặt phụ thuộc của module, bạn sẽ phát hiện và khắc phục ra sao?"
+        knowledge: "Khái niệm bề mặt API (API surface) và rò rỉ phụ thuộc bắc cầu (transitive dependency leakage) thông qua chữ ký lớp/phương thức `public` (tham số, kiểu trả về, ngoại lệ, annotation); cách phát hiện bằng kiểm tra phụ thuộc ra bên ngoài từ gói công khai và khắc phục bằng cách thu hẹp modifier về package-private, tách interface trung gian hoặc chuyển DTO/model về ranh giới phù hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp `public` mở rộng bề mặt phụ thuộc khi chữ ký công khai của nó (kiểu trả về, tham số, `throws`, `extends/implements`, hoặc annotation) chứa kiểu từ tầng hạ tầng hoặc thư viện ngoài (như `JpaEntity`, `ResultSet`, `HttpResponse`); ta phát hiện bằng kiểm tra **phụ thuộc đi ra của gói công khai (`..api..`)** và khắc phục bằng cách **thu hẹp visibility hoặc bọc qua DTO/interface trung gian**.
+
+          **2. Cơ chế phát hiện rò rỉ bề mặt API (Transitive API Leakage)**
+          - **Kiểm tra chữ ký công khai trong ArchUnit:** Duyệt tất cả class `public` ở ranh giới công khai (`..api..`) và kiểm tra tập phụ thuộc của chúng (bao gồm kiểu field `public`, kiểu trả về, tham số phương thức `public`, kiểu `extends`/`implements`) không được trỏ tới package nội bộ hay thư viện hạ tầng bị cấm.
+          - **Ba cách khắc phục hiệu quả:**
+            1. *Thu hẹp phạm vi hiển thị:* Nếu lớp đó không thực sự dành cho bên ngoài gọi, hạ từ `public` xuống `package-private`.
+            2. *Ánh xạ sang DTO / Interface thuần:* Thay vì trả `UserJpaEntity` hay `JsonNode`, trả `UserSummaryDto` (Java `record` chỉ dùng kiểu chuẩn JDK/API).
+            3. *Dùng Gradle `java-library` (`api` vs `implementation`):* Trong multi-module Gradle, phụ thuộc khai báo bằng `implementation` sẽ không rò sang compile classpath của consumer; nếu chữ ký public vô tình dùng kiểu của thư viện đó, consumer sẽ báo lỗi compile ngay lập tức!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // SAI: Method public trong API module lại trả về kiểu của thư viện Jackson/JPA
+          public JsonNode getOrderPayload(String id) { ... } // Ép mọi caller phải phụ thuộc Jackson!
+
+          // ĐÚNG: Dùng kiểu chuẩn thuộc API contract nội bộ, giấu Jackson vào implementation
+          public OrderViewDto getOrderPayload(String id) { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy ngoại lệ (`throws SQLException` / `FeignException`):** Kiểu Exception trong chữ ký `throws` cũng là một phần của API surface; ném exception của driver DB/HTTP ra ngoài tầng public làm lộ chi tiết hạ tầng cho mọi caller.
+          - **Bẫy follow-up (*Maven vs Gradle `api`/`implementation`*):** Maven không phân biệt rạch ròi `api` và `implementation` như Gradle `java-library`, nên trên Maven càng cần ArchUnit (hoặc JPMS) để chặn rò rỉ bắc cầu ở chữ ký `public`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt kiểm tra phụ thuộc tại thời điểm biên dịch với phụ thuộc phát sinh qua cấu hình hoặc phản chiếu như thế nào?"
+        knowledge: "Cơ chế phân tích bytecode của ArchUnit (ghi nhận tham chiếu tường minh trong constant pool, kế thừa, trường, chữ ký phương thức, annotation) so với các liên kết động tại runtime như Java Reflection, dynamic proxy, cấu hình chuỗi trong file YAML/XML hoặc ServiceLoader; nhận thức điểm mù của phân tích tĩnh đối với phụ thuộc phát sinh lúc chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          ArchUnit phân tích **tham chiếu tĩnh trong bytecode (constant pool, chữ ký, kế thừa, annotation)** — tương đương phụ thuộc lúc biên dịch; trong khi phụ thuộc sinh ra lúc chạy qua **Reflection (`Class.forName`), Dynamic Proxy, `ServiceLoader` hoặc tên lớp viết trong YAML/XML** nằm ngoài đồ thị bytecode tĩnh và là điểm mù của kiểm tra kiến trúc tĩnh thuần túy.
+
+          **2. Bảng so sánh hai loại phụ thuộc**
+          | Tiêu chí | Phụ thuộc tĩnh (Bytecode / Compile-time) | Phụ thuộc động (Reflection / Config / Runtime) |
+          | :--- | :--- | :--- |
+          | **Biểu hiện trong mã** | `import`, `new Foo()`, kiểu tham số/trả về, `extends`, `@Annotation` | `Class.forName("...")`, `Method.invoke()`, `META-INF/services`, SpEL/YAML `class-name:` |
+          | **ArchUnit có thấy trực tiếp không?** | **Có (100%)** — đọc trực tiếp từ `.class` | **Không thấy cạnh đích** (chỉ thấy lời gọi tới `java.lang.Class.forName`) |
+          | **Cách kiểm soát tương ứng** | Quy tắc phụ thuộc chuẩn của ArchUnit (`dependOnClassesThat`) | Cấm dùng reflection bừa bãi ở mã nghiệp vụ + viết test kiểm tra cấu hình/integration test |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Phụ thuộc tĩnh: ArchUnit bắt được ngay cạnh Domain -> Infrastructure
+          import com.app.infra.JpaOrderRepo;
+
+          // Phụ thuộc động: Domain gọi gián tiếp qua tên chuỗi -> ArchUnit KHÔNG thấy cạnh tới JpaOrderRepo!
+          Object repo = Class.forName("com.app.infra.JpaOrderRepo").getDeclaredConstructor().newInstance();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cách bịt lỗ hổng "lách luật bằng Reflection":** Thêm quy tắc ArchUnit cấm các tầng nghiệp vụ gọi `java.lang.reflect..` hoặc `Class.forName(...)` (chỉ cho phép ở tầng hạ tầng/plugin loader đặc biệt).
+          - **Bẫy follow-up (*Annotation `@Entity` hoặc `@JsonDeserialize(using = ...)`*):** Các tham chiếu lớp bên trong giá trị của Annotation (`Class<?>` attribute) **vẫn được lưu trong bytecode** nên ArchUnit vẫn bắt được; chỉ tên lớp viết dưới dạng chuỗi `String` mới bị mù.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xem xét hạn chế nào của phân tích kiến trúc tĩnh khi ứng dụng sử dụng dependency injection?"
+        knowledge: "Sự tách rời giữa kiểu khai báo (interface/port) và lớp triển khai được container DI (Spring, CDI, Guice) tiêm vào lúc khởi động thông qua annotation hoặc cấu hình; cách phân tích tĩnh chỉ thấy cạnh phụ thuộc tới interface và bỏ qua luồng điều khiển thực tế nếu bean được quét tự động, từ đó cần kiểm tra bổ sung quy tắc trên annotation tiêm phụ thuộc, lớp cấu hình và tích hợp kiểm thử ngữ cảnh."
+        answer: |
+          **1. Trả lời trực diện**
+          Với Dependency Injection (Spring/CDI/Guice), phụ thuộc tường minh trong bytecode chỉ dừng ở **interface/port** còn lớp cài đặt thật được container nối dây lúc khởi động qua `@Autowired`/`@ComponentScan`; vì vậy phân tích tĩnh **không thấy trọn vẹn đồ thị đối tượng runtime** và có thể tạo cả **cảnh báo giả "class không được dùng"** lẫn **bỏ sót lỗi cấu hình/tiêm nhầm vòng lặp bean**.
+
+          **2. Bốn hạn chế của phân tích tĩnh trước DI Container & cách bổ sung**
+          - **Không thấy cạnh nối từ Port tới Bean triển khai cụ thể:** `OrderService` giữ `PaymentPort` -> ArchUnit thấy `OrderService -> PaymentPort`, nhưng không thấy runtime tiêm `StripeAdapter` hay `MockAdapter` (hoặc tiêm nhầm bean cùng interface).
+          - **Field Injection (`@Autowired` trên field private) che giấu độ phình phụ thuộc:** Một class tiêm 12 bean qua field khó nhận ra bằng kiểm tra chữ ký constructor, dù nó là dấu hiệu *God Class*.
+          - **Spring `@Configuration` & Component Scan vòng lặp:** Hai service tiêm chéo nhau gián tiếp qua `@Lazy` hoặc setter không dễ phân tích đầy đủ nếu chỉ nhìn quy tắc tầng đơn giản.
+          - **Biện pháp bổ sung:**
+            1. Viết rule ArchUnit **cấm Field Injection** (`noFields().should().beAnnotatedWith(Autowired.class)`), ép dùng Constructor Injection để phơi bày phụ thuộc rõ ràng trong bytecode.
+            2. Kiểm tra tính hợp lệ của annotation (`@Service`, `@Repository`) và chạy **Spring Context / `@SpringBootTest` smoke test** (hoặc Spring Modulith verification) để xác minh wiring thực tế.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Khóa Constructor Injection bằng ArchUnit để DI không che giấu phụ thuộc:
+          @ArchTest
+          static final ArchRule noFieldInjection =
+              GeneralCodingRules.NO_CLASSES_SHOULD_USE_FIELD_INJECTION
+                  .because("Constructor injection makes dependencies explicit and testable without DI container");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tránh hiểu nhầm "Dùng DI là tự động sạch kiến trúc":** Nếu một `@Service` ở Application tiêm thẳng `JpaRepository` hay `HttpServletRequest`, DI chỉ là cơ chế cấp phát đối tượng chứ không tự tạo ra ranh giới kiến trúc — vẫn phải kiểm tra kiểu tham số constructor của bean đó.
+          - **Bẫy follow-up (*Annotation `@Qualifier` / `@Profile` sai*):** Lỗi hai bean tranh chấp hoặc thiếu bean theo profile chỉ lộ ra khi khởi chạy Spring context (integration test), không thể phát hiện hết bằng phân tích tĩnh thuần túy.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu nhóm dùng annotation để biểu đạt vai trò của các thành phần, bạn sẽ kiểm tra sự tuân thủ vai trò đó ra sao?"
+        knowledge: "Kỹ thuật kiểm chứng tính nhất quán giữa vai trò khai báo bằng annotation (như `@Service`, `@Repository`, `@RestController` hoặc custom stereotype) với vị trí package, quy ước đặt tên và tập phụ thuộc cho phép; kết hợp kiểm tra hai chiều: lớp mang annotation phải tuân thủ luật của tầng tương ứng, và lớp nằm trong tầng đó phải mang đúng annotation quy định."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dùng annotation (`@RestController`, `@Service`, `@Repository`, hoặc custom `@UseCase`/`@DomainService`) để biểu đạt vai trò kiến trúc, ta phải **kiểm tra nhất quán hai chiều**: **(1) lớp mang annotation vai trò nào phải nằm đúng package, đúng hậu tố tên và tuân thủ luật phụ thuộc của tầng đó**, và **(2) lớp nằm trong tầng đó không được thiếu hoặc mang sai annotation**.
+
+          **2. Mô hình kiểm tra hai chiều Annotation <-> Vị trí & Hành vi**
+          - **Chiều xuôi (Annotation -> Vị trí & Luật tầng):** Mọi lớp gắn `@RestController` bắt buộc nằm trong `..web..`, tên kết thúc bằng `Controller`, và không phụ thuộc trực tiếp `..repository..`.
+          - **Chiều ngược (Package -> Annotation bắt buộc & Cấm lẫn vai trò):** Các lớp triển khai trong `..persistence..` phải gắn `@Repository` (chứ không gắn nhầm `@Service` hoặc thiếu annotation), còn lớp trong `..domain..` bị cấm mang annotation hạ tầng như `@Entity` hay `@Component` (nếu dự án theo Clean Architecture thuần).
+          - **Định nghĩa tầng theo Annotation thay hoặc kết hợp Package:** Có thể dùng `.layer("Web").definedBy(annotatedWith(RestController.class))` để bắt cả những lớp đặt sai thư mục.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule repositoriesMustBeAnnotatedAndLocatedProperly =
+              classes().that().resideInAPackage("..persistence..")
+                  .and().haveSimpleNameEndingWith("RepositoryAdapter")
+                  .should().beAnnotatedWith(Repository.class);
+
+          @ArchTest
+          static final ArchRule controllersMustNotHaveServiceAnnotation =
+              noClasses().that().resideInAPackage("..web..")
+                  .should().beAnnotatedWith(Service.class);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cẩn thận meta-annotation của Spring:** `@RestController` mang bên trong `@Controller` và `@Component`; khi viết predicate ArchUnit kiểm tra annotation, cần phân biệt `areAnnotatedWith(...)` (trực tiếp) và `areMetaAnnotatedWith(...)` (kế thừa qua meta-annotation) để tránh bắt nhầm.
+          - **Bẫy follow-up (*Không áp dụng máy móc cho DTO / Value Object / Test double*):** Trong package `..persistence..` có thể có các lớp `JpaOrderEntity` hoặc `OrderMapper` không phải `@Repository` — nhớ lọc rõ điều kiện (`notInterfaces()`, `haveSimpleNameEndingWith(...)`) trước khi ép gắn annotation.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chu trình Phụ thuộc, Ports & Adapters & Ranh giới Module"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện chu trình phụ thuộc giữa các package và đánh giá mức nghiêm trọng của chúng như thế nào?"
+        knowledge: "Khái niệm Acyclic Dependencies Principle (ADP) và đồ thị phụ thuộc có hướng (directed dependency graph); cách dùng `SlicesRuleDefinition.slices().matching(...).should().beFreeOfCycles()` trong ArchUnit để phát hiện thành phần liên thông mạnh (cycle); tiêu chí đánh giá mức nghiêm trọng dựa trên độ dài chu trình, số lượng cạnh tham gia, việc chu trình cắt ngang qua ranh giới nghiệp vụ/tầng hay chỉ nằm cục bộ trong một chi tiết triển khai."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phát hiện chu trình phụ thuộc bằng cách dựng **đồ thị phụ thuộc có hướng (Directed Dependency Graph)** giữa các lát cắt package rồi kiểm tra nguyên lý **ADP (Acyclic Dependencies Principle)** bằng `SlicesRuleDefinition.slices().matching(...).should().beFreeOfCycles()` trong ArchUnit; sau đó đánh giá mức nghiêm trọng dựa trên **phạm vi cắt qua ranh giới nghiệp vụ/tầng** và **số lượng cạnh tham gia**.
+
+          **2. Tiêu chí phân loại mức nghiêm trọng của Cycle**
+          | Yếu tố đánh giá | Mức nghiêm trọng THẤP hơn (Cục bộ) | Mức nghiêm trọng CAO (Nghiêm trọng) |
+          | :--- | :--- | :--- |
+          | **Phạm vi chu trình** | Giữa 2 tiểu gói nội bộ cùng một feature nhỏ (vd: `order.mapper <-> order.dto`) | Cắt chéo giữa các **Bounded Context / Module lớn** (`order <-> billing <-> inventory`) hoặc **ngược tầng** (`domain -> infra -> domain`) |
+          | **Số cạnh & Độ dài** | 1 cạnh tham chiếu nhầm (vd: dùng nhầm hằng số/enum) | Nhiều lớp đan chéo 2 chiều, độ dài vòng `>= 3` module |
+          | **Tác động vận hành** | Có thể gộp chung hoặc tách 1 hằng số là xong | Không thể build, test, nâng cấp hay tách microservice độc lập |
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule modulesMustBeFreeOfCycles =
+              SlicesRuleDefinition.slices()
+                  .matching("com.company.shop.(*)..")
+                  .should().beFreeOfCycles()
+                  .because("Circular dependencies between business modules prevent independent evolution and modularization");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Hiểu đúng mẫu `matching("com.company.shop.(*)..")`:** Dấu `(*)` gom tất cả các lớp trong cùng một lát cắt cấp 1 dưới `shop` (như `order`, `billing`); nếu dùng `(**)` sai vị trí, mọi tiểu gói sâu bên trong sẽ bị biến thành slice riêng gây nhiễu kết quả.
+          - **Bẫy follow-up (*"1 chu trình nhỏ giữa 2 package con có nhất thiết phải sửa ngay?"*):** Nếu là 2 package con quá vụn bên trong cùng 1 feature mà bắt buộc biết nhau (ví dụ `model` và `visitor`), đôi khi **gộp chúng lại cùng một package** tự nhiên hơn là tách gượng ép thành interface.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi hai module phụ thuộc vòng tròn vào nhau, bạn sẽ chọn ranh giới để tách chu trình dựa trên điều gì?"
+        knowledge: "Các mẫu thiết kế phá vỡ chu trình phụ thuộc giữa hai module: áp dụng Dependency Inversion Principle (trích xuất interface/port vào module ổn định hơn hoặc module hợp đồng chung), tách phần khái niệm dùng chung (shared kernel) thành module thứ ba độc lập, hoặc chuyển giao tiếp đồng bộ hai chiều thành sự kiện bất đồng bộ dựa trên tính ổn định (Stable Dependencies Principle) và hướng thay đổi nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phá vỡ chu trình `A <-> B`, ta dựa vào **Tính ổn định (Stable Dependencies Principle — cái ít thay đổi phải đứng làm gốc)** và **hướng dòng chảy nghiệp vụ**, từ đó chọn một trong ba kỹ thuật chuẩn: **Đảo ngược phụ thuộc (DIP)**, **Tách phần dùng chung (Shared Kernel / Contract Module)**, hoặc **Chuyển chiều gọi về bất đồng bộ qua Event**.
+
+          **2. Ba mẫu tách chu trình và tiêu chí lựa chọn**
+          | Mẫu thiết kế phá vòng | Khi nào nên chọn | Cơ chế thực hiện |
+          | :--- | :--- | :--- |
+          | **1. Dependency Inversion (DIP)** | `A` là module ổn định/lõi nghiệp vụ, `B` là module phụ trợ/chi tiết | `A` định nghĩa Port interface (vd: `TaxLookupPort`); `B` phụ thuộc vào `A` để cài đặt interface đó -> xóa cạnh `A -> B` |
+          | **2. Tách Shared Contract / Module thứ 3** | Cả `A` và `B` đều cần dùng chung một khái niệm/DTO/Event ổn định | Đưa phần hợp đồng chung sang module `C` nhỏ và ổn định -> `A -> C` và `B -> C` |
+          | **3. Event-Driven (Bất đồng bộ)** | `A` gọi `B` thực thi chính, nhưng `B` lại gọi ngược `A` chỉ để cập nhật/thông báo trạng thái | `B` phát sự kiện miền (`PaymentCompletedEvent`), `A` lắng nghe sự kiện đó thay vì `B` gọi trực tiếp vào `A` |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chu trình gốc: [Order] -> gọi kiểm tra tồn kho [Inventory], và [Inventory] -> gọi ngược cập nhật trạng thái [Order]!
+          Phá chu trình theo chiều nghiệp vụ:
+          - Giữ chiều đồng bộ chính: [Order] -> [Inventory.api] (đặt giữ hàng).
+          - Bỏ chiều gọi ngược đồng bộ: [Inventory] phát sự kiện `StockReservationFailedEvent` lên bus/module contract; [Order] tự lắng nghe và hủy đơn.
+          -> Đồ thị trở thành DAG một chiều!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tránh tạo "Module `common` khổng lồ":** Khi tách khái niệm dùng chung ra module thứ 3, chỉ đưa hợp đồng/Value Object thực sự ổn định (`Money`, `OrderId`, Event), không ném toàn bộ Domain Entity của `A` và `B` vào `common` kẻo lại gom mọi thứ vào một cục mới.
+          - **Bẫy follow-up (*Không phụ thuộc ngược vào module biến động nhiều*):** Theo nguyên lý *Stable Dependencies*, luôn giữ mũi tên trỏ từ module **hay thay đổi** về phía module **ổn định** (nhiều bên phụ thuộc).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt chu trình phụ thuộc là triệu chứng và nguyên nhân thiết kế gốc bằng cách nào?"
+        knowledge: "Phân tích nguyên nhân gốc rễ tạo ra chu trình phụ thuộc: do rò rỉ mô hình dữ liệu dùng chung, phân chia ranh giới trách nhiệm sai giữa hai bounded context, đặt nhầm lớp tiện ích vào một module nghiệp vụ, hay trộn lẫn điều phối và thực thi; hiểu rằng việc chỉ tách interface cơ học để tắt cảnh báo không giải quyết được vấn đề gắn kết (cohesion) và phân tách trách nhiệm cốt lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Chu trình phụ thuộc là triệu chứng trên đồ thị**, còn **nguyên nhân thiết kế gốc** thường nằm ở việc **phân chia ranh giới trách nhiệm (Bounded Context) sai chỗ, rò rỉ mô hình dữ liệu dùng chung, hoặc trộn lẫn vai trò điều phối với thực thi** — chỉ tách interface cơ học để làm xanh bài test mà không sửa ranh giới sẽ khiến thiết kế càng rối hơn.
+
+          **2. Truy tìm 4 nguyên nhân gốc rễ từ triệu chứng Cycle**
+          - **Ranh giới trách nhiệm bị cắt ngang sai (Low Cohesion across Modules):** Hai module `Order` và `Cart` chia đôi một luồng nghiệp vụ gắn chặt với nhau -> liên tục gọi qua lại vì thực chất chúng thuộc cùng một thành phần hoặc một bước điều phối chung.
+          - **Đặt nhầm lớp tiện ích / cấu hình (Misplaced Shared Helper):** Một lớp helper chung (`DateUtils`, `CurrencyConverter`) vô tình đặt trong module `Billing`, khiến `Order` phải phụ thuộc `Billing` chỉ để dùng 1 hàm tiện ích.
+          - **Rò rỉ Entity/Database Model giữa các miền:** `Shipping` nhận thẳng `OrderEntity` (chứa luôn tham chiếu tới `CustomerEntity` và `InvoiceEntity`) làm tăng cạnh phụ thuộc chéo.
+          - **Thiếu tầng điều phối (Orchestrator) cho quy trình xuyên miền:** Hai dịch vụ ngang hàng tự gọi qua lại thay vì để một Use Case / Saga tầng cao hơn điều phối tuần tự.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Triệu chứng: `billing <-> customer` tạo cycle.
+          - Sửa triệu chứng cơ học (Kém): Tạo 5 interface rối rắm giữ nguyên việc hai bên truy vấn bảng của nhau.
+          - Sửa nguyên nhân gốc: Kiểm tra cạnh vi phạm thấy `CustomerService` gọi `BillingRepo` chỉ để lấy tổng nợ hiển thị profile, còn `Billing` cần `CustomerTier`.
+            -> Tách dữ liệu `CustomerTier` thành snapshot/sự kiện ổn định và chuyển phần hiển thị tổng nợ sang lớp tổng hợp UI/Query ở tầng trên -> Mất hoàn toàn lý do tồn tại của cycle!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Dấu hiệu bạn chỉ đang "vá triệu chứng":** Nếu sau khi tách interface để hết lỗi ArchUnit, mỗi khi sửa một tính năng nghiệp vụ bạn vẫn phải mở đồng thời cả hai module lên sửa cùng lúc (*Shotgun Surgery*), nghĩa là ranh giới module gốc vẫn sai.
+          - **Bẫy follow-up (*Không lạm dụng "Interface everywhere"*):** Tạo quá nhiều interface 1-1 không phục vụ ranh giới ổn định làm code khó đọc (*Indirection Hell*) mà không tăng tính mô-đun thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong kiến trúc ports and adapters, bạn sẽ bảo vệ chiều phụ thuộc từ adapter vào các cổng ứng dụng ra sao?"
+        knowledge: "Cấu trúc chuẩn của Ports & Adapters (Hexagonal Architecture) phân biệt driving/inbound adapters, application core (use cases + inbound/outbound ports) và driven/outbound adapters; cách thiết lập luật phụ thuộc bảo đảm core không tham chiếu bất kỳ adapter nào, driving adapter chỉ gọi qua inbound port, và driven adapter chỉ triển khai outbound port mà không gọi chéo sang adapter khác hoặc vào logic lõi ngoài hợp đồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong **Ports & Adapters (Hexagonal Architecture)**, ta bảo vệ tính độc lập của lõi ứng dụng bằng hai nhóm luật: **(1) Core (Domain + Application + Ports) tuyệt đối không tham chiếu bất kỳ Adapter nào**, và **(2) Driving Adapter chỉ gọi vào Inbound Port, còn Driven Adapter chỉ triển khai Outbound Port mà không gọi chéo sang Adapter khác**.
+
+          **2. Ma trận bảo vệ Ports & Adapters**
+          | Thành phần | Vai trò | Chiều phụ thuộc được phép | Chiều bị chặn cứng |
+          | :--- | :--- | :--- | :--- |
+          | **Core (`domain`, `application`, `port.in`, `port.out`)** | Chứa nghiệp vụ, Use Case & hợp đồng Port | Chỉ phụ thuộc vào chính Core & JDK | Không tham chiếu `adapter.in..`, `adapter.out..`, Web, JPA |
+          | **Driving / Inbound Adapter (`adapter.in.web`, `kafka`)** | Nhận HTTP, CLI, Message từ ngoài | Gọi `port.in` (Use Case interface) và DTO/Command của Core | Không gọi thẳng `adapter.out..` hay bỏ qua `port.in` chọc vào `domain` service nội bộ |
+          | **Driven / Outbound Adapter (`adapter.out.persistence`, `http`)** | Triển khai DB, Email, cổng thanh toán | `implements port.out` và dùng Domain model để map dữ liệu | Không gọi chéo sang `adapter.in..` hoặc gọi Use Case của `port.in` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule coreMustNotDependOnAdapters =
+              noClasses().that().resideInAnyPackage("..domain..", "..application..")
+                  .should().dependOnClassesThat().resideInAPackage("..adapter..");
+
+          @ArchTest
+          static final ArchRule adaptersMustNotDependOnEachOther =
+              SlicesRuleDefinition.slices().matching("..adapter.(*).(*)..")
+                  .should().notDependOnEachOther();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý với `Slices` của các Adapter:** Nếu có nhiều outbound adapter (`adapter.out.persistence`, `adapter.out.kakao`), dùng rule `notDependOnEachOther()` ngăn chúng gọi chéo nhau — mọi phối hợp giữa DB và thông báo phải đi qua Use Case ở `application`.
+          - **Bẫy follow-up (*Inbound Adapter gọi nhầm UseCaseImpl thay vì Port interface*):** Nên đặt lớp cài đặt Use Case ở chế độ `package-private` hoặc kiểm tra trong ArchUnit rằng mọi tham chiếu từ `adapter.in` vào `application` chỉ trỏ tới các interface trong `..port.in..`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một chức năng mới cần dùng dữ liệu của module khác, bạn sẽ đánh giá các cách giao tiếp mà vẫn giữ ranh giới ra sao?"
+        knowledge: "Đánh giá các cơ chế giao tiếp liên module nhằm bảo toàn tính đóng gói (encapsulation) và tránh truy cập thẳng vào repository/bảng của module khác: gọi qua Public API/Service Facade đồng bộ, sao chép dữ liệu cục bộ theo sự kiện (event-driven/read replica), hoặc truyền định danh thay vì đối tượng domain đầy đủ; cân nhắc giữa độ trễ, tính nhất quán dữ liệu và mức độ ghép nối."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối không cho phép module A truy vấn thẳng vào `Repository` hay bảng DB nội bộ của module B; thay vào đó ta chọn một trong ba cơ chế giao tiếp tôn trọng ranh giới — **gọi đồng bộ qua Public API/Facade (kèm DTO)**, **nhân bản dữ liệu cục bộ qua Domain Event**, hoặc **chỉ truyền ID và tra cứu ở lớp tổng hợp** — dựa trên sự đánh đổi giữa độ trễ, tính nhất quán và mức ghép nối.
+
+          **2. So sánh các phương án giao tiếp liên module**
+          | Cơ chế giao tiếp | Tính nhất quán & Độ trễ | Mức ghép nối & Rủi ro | Khi nào nên chọn |
+          | :--- | :--- | :--- | :--- |
+          | **1. Gọi Public Facade/API đồng bộ (`B.api`)** | Nhất quán tức thì (Strong consistency) | Ghép nối thời gian chạy (temporal coupling) nếu B chậm/lỗi | Cần kiểm tra điều kiện tức thời (vd: kiểm tra số dư ví trước khi trừ tiền) |
+          | **2. Event-Driven + Read Projection cục bộ** | Nhất quán cuối cùng (*Eventual consistency*) | **Ghép nối thấp nhất**; A vẫn hoạt động kể cả khi B bận | Hiển thị tên/hạng khách hàng, tổng hợp báo cáo, thông báo sau giao dịch |
+          | **3. Truyền ID + Composition ở tầng ngoài** | Nhất quán theo từng lệnh đọc | Giữ lõi `A` và `B` độc lập hoàn toàn với nhau | Màn hình tổng hợp UI cần ghép thông tin của cả `Order` lẫn `Shipping` |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Module `Shipping` cần biết địa chỉ giao hàng từ Module `Customer`:
+          - SAI: Shipping tiêm `CustomerJpaRepository` hoặc `JOIN` thẳng vào bảng `customers` của module Customer.
+          - ĐÚNG (Đồng bộ): Shipping gọi `CustomerQueryApi.getShippingAddress(customerId)` -> nhận về `ShippingAddressDto` tối giản (chỉ 3 trường, không lộ cả `CustomerEntity`).
+          - ĐÚNG (Bất đồng bộ): Customer phát `CustomerAddressUpdatedEvent` -> Shipping lưu bản đọc tối giản `shipping_address_cache` của riêng mình.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chỉ truyền ID thay vì ôm cả object Domain của module khác:** Trong dữ liệu của `Order`, chỉ lưu `customerId` (Value Object/UUID) chứ không giữ tham chiếu JPA `@ManyToOne CustomerEntity` xuyên qua ranh giới module.
+          - **Bẫy follow-up (*Không lạm dụng Eventual Consistency cho nghiệp vụ cần kiểm chứng tức thời*):** Nếu nghiệp vụ yêu cầu không được phép bán vượt tồn kho thực tại lúc đặt đơn, gọi đồng bộ qua `InventoryApi` (hoặc giữ chỗ rõ ràng) an toàn hơn đọc từ bản sao trễ vài giây.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định thư viện bên thứ ba nào có thể xuất hiện trong từng tầng kiến trúc dựa trên tiêu chí gì?"
+        knowledge: "Tiêu chí phân tầng cho thư viện bên thứ ba: tính ổn định API, mức độ gắn với chi tiết I/O hoặc framework hạ tầng, khả năng thay thế và tác động tới tính kiểm thử của domain; phân biệt thư viện mang tính hợp đồng/ngôn ngữ thuần (như SLF4J API hoặc annotation chuẩn ở mức tối thiểu nếu có chủ đích) với thư viện hạ tầng nặng (ORM, web framework, message broker client) chỉ nên nằm ở tầng adapter/infrastructure."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân tầng thư viện bên thứ ba dựa trên 4 tiêu chí: **(1) Có gắn với I/O, mạng, DB hay framework vòng đời không**, **(2) Độ ổn định và chi phí thay thế**, **(3) Ảnh hưởng tới khả năng chạy Unit Test thuần**, và **(4) Vai trò hợp đồng ngôn ngữ thuần** — từ đó khóa chặt Whitelist thư viện cho từng tầng trong ArchUnit.
+
+          **2. Ma trận phân loại thư viện theo tầng**
+          | Nhóm thư viện bên thứ ba | Được phép ở Domain? | Được phép ở Application? | Được phép ở Adapter/Infra? | Lý do |
+          | :--- | :---: | :---: | :---: | :--- |
+          | **JDK chuẩn (`java.lang`, `java.time`, `java.math`)** | **Có** | **Có** | **Có** | Chuẩn ngôn ngữ, bất biến, 0 rủi ro lock-in |
+          | **Annotation hợp đồng nhẹ (`jspecify`, `jakarta.annotation` nếu duyệt)** | **Có (cân nhắc)** | **Có** | **Có** | Chỉ mang ngữ nghĩa kiểm tra tĩnh/nullness, không kéo I/O |
+          | **Logging API (`org.slf4j`) / Transaction abstraction** | Thường **Không** (giữ Domain thuần) | **Có** (tùy chuẩn đội) | **Có** | Application cần điều phối log/transaction nhưng vẫn tránh gắn chặt vendor |
+          | **ORM, Web, HTTP Client, Kafka, Redis (`hibernate`, `spring-web`, `jackson`)** | **CẤM tuyệt đối** | **CẤM** (trừ ngoại lệ có kiểm soát) | **Có** | Gắn chặt chi tiết I/O, làm chậm test và dễ đổi công nghệ |
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule domainLibraryWhitelist =
+              classes().that().resideInAPackage("..domain..")
+                  .should().onlyDependOnClassesThat()
+                  .resideInAnyPackage("..domain..", "java..", "org.jspecify.annotations..")
+                  .because("Domain layer may only use JDK and approved nullness annotations");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cẩn thận với thư viện tiện ích "nhẹ nhưng kéo theo cả thế giới" (Guava, Apache Commons vs Spring Core):** Đôi khi một class tiện ích như `org.springframework.util.StringUtils` nằm chung gói `org.springframework` -> nếu dùng nó trong Domain, lập trình viên kế tiếp dễ kéo tiếp cả `org.springframework.stereotype.Service` vào Domain.
+          - **Bẫy follow-up (*Ghi lại quyết định vào ADR*):** Nếu cả nhóm thống nhất cho phép dùng `org.slf4j` hoặc `jakarta.validation` ở Domain/Application, hãy ghi rõ vào **ADR** và Whitelist tường minh trong ArchUnit để mọi thành viên hiểu ranh giới thống nhất.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý Ngoại lệ, Baseline, Chẩn đoán Vi phạm & Tài liệu hóa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý danh sách ngoại lệ cho các vi phạm kiến trúc hiện hữu mà không biến chúng thành quy tắc chung như thế nào?"
+        knowledge: "Cơ chế khoanh vùng ngoại lệ cụ thể thay vì nới lỏng toàn bộ luật kiến trúc: sử dụng `FreezingArchRule` kết hợp `ViolationStore` của ArchUnit hoặc `IgnoreDependency`/predicate nhắm chính xác cặp lớp nguồn–đích đang vi phạm; hiểu nguyên lý khóa trạng thái hiện tại để ngăn vi phạm mới phát sinh trong khi vẫn giữ nguyên tính chặt chẽ của quy tắc gốc."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì nới lỏng quy tắc gốc cho cả codebase, ta dùng **cơ chế đóng băng vi phạm hiện hữu (`FreezingArchRule` + `ViolationStore`)** hoặc **lọc ngoại lệ chính xác từng cặp `(nguồn, đích)`** qua `ignoreDependency(...)` — khóa chặt không cho thêm bất kỳ vi phạm mới nào phát sinh trong khi giữ nguyên toàn bộ tiêu chuẩn cho mã mới.
+
+          **2. Hai kỹ thuật khoanh vùng ngoại lệ chuẩn trong ArchUnit**
+          | Kỹ thuật | Cách hoạt động | Khi nào nên dùng |
+          | :--- | :--- | :--- |
+          | **`FreezingArchRule.freeze(rule)`** | Ghi toàn bộ vi phạm hiện có vào tệp `ViolationStore` (commit vào Git); lần chạy sau chỉ **fail nếu xuất hiện vi phạm mới** chưa có trong store, và tự động xóa mục khỏi store khi dev sửa xong | Legacy repo có **hàng chục/hàng trăm vi phạm cũ** cần áp dụng ngay quy tắc chặt cho mã mới (*Ratcheting*) |
+          | **`ignoreDependency(origin, target)`** | Bỏ qua duy nhất cạnh phụ thuộc giữa đúng cặp lớp cụ thể trong một rule | Có **1–2 ngoại lệ đặc thù có chủ đích** cần giải thích rõ ngay trong mã test kiến trúc |
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule domainPurityWithBaseline =
+              FreezingArchRule.freeze(
+                  noClasses().that().resideInAPackage("..domain..")
+                      .should().dependOnClassesThat().resideInAPackage("..infrastructure..")
+              );
+          // Cấu hình trong archunit.properties:
+          // freeze.store.default.allowStoreCreation=false (trên CI cấm tự tạo mới store!)
+          // freeze.store.default.allowStoreUpdate=true     (tự động thu gọn store khi vi phạm cũ được xóa)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cấm bật `freeze.store.default.allowStoreCreation=true` trên CI:** Nếu cho phép CI tự ghi đè/bổ sung vi phạm mới vào `ViolationStore`, `FreezingArchRule` sẽ vô nghĩa hoàn toàn — mọi chỉnh sửa lên thư mục `archunit_store/` phải qua review nghiêm ngặt (`CODEOWNERS`).
+          - **Bẫy follow-up (*Không dùng `resideOutsideOfPackage` mở rộng quá tay*):** Khi dùng `ignoreDependency`, chỉ truyền đúng tên lớp/tiền tố cụ thể chứ không loại trừ cả package rộng khiến lỗi mới lọt lưới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đặt điều kiện hết hạn và trách nhiệm xử lý cho một ngoại lệ kiến trúc theo cách nào?"
+        knowledge: "Quản trị vòng đời ngoại lệ (architecture waiver/exception governance): mỗi ngoại lệ phải gắn với lý do kỹ thuật cụ thể, người/nhóm chịu trách nhiệm (owner), mã công việc theo dõi (issue/ticket) và điều kiện hoặc mốc hết hạn (ngày, phiên bản hoặc sự kiện tái cấu trúc); tránh ngoại lệ vĩnh viễn không được rà soát định kỳ."
+        answer: |
+          **1. Trả lời trực diện**
+          Một ngoại lệ kiến trúc (*Architecture Waiver*) chỉ hợp lệ khi gắn đủ **4 siêu dữ liệu quản trị**: **Lý do kỹ thuật cụ thể, Chủ sở hữu (Owner), Mã Ticket theo dõi, và Điều kiện/Ngày hết hạn (Expiry)** — tuyệt đối tránh các ngoại lệ vô thời hạn nằm mãi trong codebase.
+
+          **2. Cơ chế quản trị vòng đời ngoại lệ (Waiver Governance)**
+          - **Chuẩn hóa cấu trúc ghi nhận ngoại lệ:** Dù ghi trong `ignoreDependency` kèm `.because(...)`, trong annotation `@ArchitectureWaiver`, hay trong file cấu hình `archunit_store/`, mọi ngoại lệ đều phải liên kết tới một ticket nợ kỹ thuật có người chịu trách nhiệm rõ ràng.
+          - **Hai loại điều kiện hết hạn thực tế:**
+            1. *Hết hạn theo thời gian / phiên bản:* Ví dụ `expiresOn = "2026-09-30"` hoặc `removeInVersion = "v3.0"`.
+            2. *Hết hạn theo sự kiện kiến trúc:* Ví dụ *"Gỡ ngay sau khi tách xong module Billing sang Event-driven (ARCH-205)"*.
+          - **Cơ chế nhắc nhở / chặn quá hạn tự động:** Trong chính test hoặc pipeline định kỳ, kiểm tra nếu `LocalDate.now().isAfter(waiver.expiresOn())` thì tự động **fail** (hoặc báo warning leo thang cho Tech Lead) để buộc nhóm quyết định: *sửa xong nợ* hoặc *gia hạn có lý do minh bạch*.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Mẫu kiểm tra hạn ngoại lệ ngay trong test kiến trúc (hoặc ghi chú chuẩn hóa):
+          @ArchTest
+          static final ArchRule legacyOrderToBillingWaiverMustNotExpire =
+              classes().that().haveSimpleName("LegacyOrderSyncJob")
+                  .should(checkWaiverExpiry("ARCH-205", LocalDate.of(2026, 9, 30)))
+                  .because("Waiver allowing LegacyOrderSyncJob -> BillingImpl expires on 2026-09-30; owner: @order-team");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đừng biến ngày hết hạn thành quả bom hẹn giờ trên CI của người khác:** Nếu để ngày hết hạn làm fail tất cả PR của mọi người đúng sáng thứ Hai mà không báo trước, đội sẽ gia hạn bừa chỉ để mở khóa CI; hãy gắn cảnh báo sớm trước `14 ngày` trong buổi rà soát kỹ thuật.
+          - **Bẫy follow-up (*Phân biệt Waiver tạm thời với Ngoại lệ vĩnh viễn có chủ đích*):** Một ngoại lệ thực sự vĩnh viễn (như lớp `Application` khởi động hoặc adapter cầu nối đặc biệt) thực chất là **một phần của thiết kế chuẩn** -> hãy mô hình hóa thẳng vào quy tắc thay vì gọi là "ngoại lệ tạm".
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi áp dụng kiểm thử kiến trúc cho repository legacy có nhiều vi phạm, bạn sẽ xây dựng baseline và kế hoạch cải thiện ra sao?"
+        knowledge: "Chiến lược áp dụng kiểm thử kiến trúc tăng dần (incremental adoption) cho mã nguồn legacy: thiết lập baseline ghi nhận các vi phạm tồn đọng (như cơ chế freeze của ArchUnit) để chặn ngay các vi phạm mới (ratcheting), phân nhóm vi phạm theo mức độ rủi ro và lập lộ trình thu hẹp baseline theo từng module hoặc mỗi đợt chỉnh sửa tính năng liên quan."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên repository legacy có hàng trăm vi phạm, ta không chặn build ngay mà triển khai theo **chiến lược 3 bước tăng dần**: **(1) Thiết lập Baseline đóng băng nợ cũ (`FreezingArchRule`)** để lập tức chặn mọi vi phạm mới (**Ratcheting**), **(2) Phân nhóm nợ theo rủi ro & hotspot**, và **(3) Thu hẹp baseline từng bước** gắn với quá trình phát triển tính năng.
+
+          **2. Lộ trình 3 giai đoạn áp dụng lên Legacy Codebase**
+          - **Giai đoạn 1 — Khóa đường biên (Stop the Bleeding):** Chạy ArchUnit một lần ở chế độ tạo store để đóng băng toàn bộ vi phạm hiện có vào Git (`archunit_store/`), đồng thời khóa chặt không cho phép thêm vi phạm mới (`allowStoreUpdate=true`, cấm thêm dòng mới vào store nếu không được Tech Lead duyệt).
+          - **Giai đoạn 2 — Phân loại & Khoanh vùng theo giá trị:** Gom nhóm các vi phạm trong store theo loại: lỗi cấu trúc dễ sửa (đặt nhầm package, thiếu annotation) dọn nhanh trong 1–2 buổi; lỗi ghép nối nặng ở lõi Domain/Cycle đưa vào backlog tái cấu trúc có kế hoạch.
+          - **Giai đoạn 3 — Thu hẹp dần (Boy Scout + Dedicated Cleanup):** Khi chạm vào một module để làm tính năng mới, đội xử lý các vi phạm nhẹ xung quanh và cập nhật store nhỏ lại; cứ mỗi quý đặt mục tiêu giảm `15–25%` kích thước baseline ở các module cốt lõi.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Ngày 1: Bật rule "Domain không gọi Infrastructure" bằng FreezingArchRule -> ghi nhận 84 vi phạm cũ vào store.
+          - Tháng 1–3: Nhờ ratchet, số vi phạm mới phát sinh = 0; khi làm tính năng mới ở Order, dev tiện tay sửa luôn 14 vi phạm cũ -> store tự co lại từ 84 xuống 70 (không cho phép tăng ngược lên 71!).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Ưu tiên bật luật mới cho từng module sạch trước:** Nếu đã có module mới viết sạch đẹp (như `payment-v2`), đừng bọc `FreezingArchRule` lên nó mà hãy chạy quy tắc gốc không ngoại lệ để giữ chuẩn `100%` ngay từ đầu.
+          - **Bẫy follow-up (*Không tạo store cho các rule quá tầm thường*):** Nếu một rule báo `5.000` vi phạm do đặt tên biến/lớp cũ không quan trọng, hãy xem lại xem rule đó có thực sự đáng kiểm tra không trước khi đóng băng một file store khổng lồ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ ưu tiên xử lý vi phạm kiến trúc nào trước khi không thể sửa tất cả cùng lúc?"
+        knowledge: "Khung đánh giá ưu tiên khắc phục nợ kiến trúc dựa trên tác động và chi phí: ưu tiên cao cho các vi phạm tạo chu trình phụ thuộc giữa module cốt lõi, rò rỉ hạ tầng vào domain trung tâm, phá vỡ ranh giới bảo mật/API công khai hoặc nằm ở vùng mã có tần suất thay đổi cao (hotspots), thay vì sửa dàn trải các vi phạm ít thay đổi hoặc chi phí tách cao nhưng lợi ích thấp."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nguồn lực có hạn, ta ưu tiên xử lý nợ kiến trúc theo giao điểm của **Rủi ro cấu trúc × Tần suất thay đổi (`Code Churn Hotspot`)**: tập trung giải quyết trước các vi phạm tạo **chu trình phụ thuộc ở lõi, rò rỉ hạ tầng vào Domain, hoặc lỗ hổng ranh giới bảo mật/API công khai** tại những module đang sửa đổi liên tục, thay vì sửa dàn trải các file ổn định ít chạm tới.
+
+          **2. Ma trận Ưu tiên Xử lý Vi phạm Kiến trúc**
+          | Mức ưu tiên | Loại vi phạm kiến trúc | Lý do phải sửa sớm |
+          | :--- | :--- | :--- |
+          | **P0 — Khẩn / Sửa ngay** | Vi phạm ranh giới bảo mật, lộ dữ liệu `internal`/Entity nhạy cảm ra public API, hoặc **tạo mới** vi phạm trên mã vừa viết | Rủi ro vận hành/bảo mật trực tiếp và phá vỡ hợp đồng với consumer |
+          | **P1 — Cao (Hotspot)** | Chu trình phụ thuộc giữa các Bounded Context chính; Domain gọi thẳng JPA/HTTP ở **vùng code thay đổi nhiều hàng tuần** | Gây tắc nghẽn phát triển, khó viết unit test và dễ sinh bug hồi quy mỗi lần sửa |
+          | **P2 — Trung bình** | Controller gọi thẳng Repository ở tính năng ít thay đổi | Nợ cục bộ, có thể sửa dần khi tính năng đó được mở lại |
+          | **P3 — Thấp (Đóng băng)** | Vi phạm quy ước đặt tên/package ở module cũ sắp thay thế hoặc không sửa suốt 1–2 năm | Chi phí đụng chạm & rủi ro test lại cao hơn nhiều so với lợi ích thu được |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Baseline có 2 vi phạm:
+          - Vi phạm A: `CheckoutDomain` phụ thuộc `JpaEntity` tại file sửa 25 lần/quý (Hotspot + Core Domain).
+          - Vi phạm B: `LegacyReportController` gọi thẳng `ReportDao` tại file không ai sửa suốt 18 tháng.
+          -> Chọn sửa Vi phạm A trước để tăng tốc phát triển và độ phủ test cho luồng Checkout; giữ Vi phạm B trong baseline đóng băng.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Kết hợp dữ liệu `git log` để tìm Hotspot:** Chạy thống kê tần suất commit theo file/package trong 6 tháng gần nhất — nợ kiến trúc nằm ở file ít chạm tới gần như không gây đau đớn, còn nợ ở Hotspot kìm hãm toàn đội mỗi ngày.
+          - **Bẫy follow-up (*Không sửa "cho đẹp" những chỗ thiếu test*):** Trước khi tái cấu trúc một vi phạm P1 ở code cũ, luôn phải bổ sung bộ **Characterization / Integration Test** quanh hành vi hiện tại để đảm bảo không làm gãy nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chọn cách diễn đạt thông báo thất bại để người mở pull request hiểu chính xác đường phụ thuộc bị cấm như thế nào?"
+        knowledge: "Nguyên tắc thiết kế thông báo lỗi thân thiện với nhà phát triển trong kiểm thử kiến trúc (sử dụng `.because(...)` trong ArchUnit và thông tin chẩn đoán cụ thể): nêu rõ quy tắc nào bị vi phạm, lý do kiến trúc đằng sau nó, chính xác lớp nguồn–lớp đích/phương thức gây vi phạm và gợi ý hướng sửa hợp lệ thay vì chỉ báo lỗi chung chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Một thông báo lỗi kiến trúc tốt phải trả lời ngay 4 câu hỏi trên log CI để người mở PR sửa được trong vài phút mà không cần đi hỏi Architect: **(1) Quy tắc nào bị vi phạm**, **(2) Tại sao quy tắc này tồn tại (`.because(...)`)**, **(3) Chính xác cặp `Nguồn -> Đích` ở dòng nào**, và **(4) Hướng sửa hợp lệ là gì**.
+
+          **2. Cấu trúc thiết kế thông báo lỗi thân thiện với Developer**
+          - **Luôn dùng `.because(...)` có thông điệp hành động được:** Tránh viết `.because("Kiến trúc cấm")` hay để mặc định chỉ in tên biến Java. Hãy nêu ngắn gọn mục đích kiến trúc (hoặc mã ADR) kèm **gợi ý giải pháp chuẩn** (ví dụ *"Hãy giao tiếp qua `OrderApi` hoặc phát Domain Event thay vì gọi trực tiếp `OrderRepository`"*).
+          - **Hiển thị đầy đủ bằng chứng bytecode của ArchUnit:** ArchUnit tự động in `Method <A.foo()> calls Method <B.bar()> in (A.java:42)` — không dùng assertion chung chung che mất danh sách vi phạm chi tiết này.
+          - **Đặt tên phương thức `@ArchTest` tự mô tả:** Tên biến/hàm phải đọc lên hiểu ngay quy tắc (`domain_must_not_depend_on_spring_framework`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule controllersMustNotAccessRepositoriesDirectly =
+              noClasses().that().resideInAPackage("..web..")
+                  .should().dependOnClassesThat().resideInAPackage("..persistence..")
+                  .because("[ADR-004] Web controllers must delegate to Application UseCases/QueryServices "
+                         + "instead of Persistence repositories to keep transaction and DTO boundaries clean.");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đừng biến thông báo lỗi thành một bài văn 20 dòng:** Giữ `.because(...)` gói gọn trong `1–2 câu` súc tích có kèm link/mã `ADR-xxx` để người đọc tra cứu sâu khi cần.
+          - **Bẫy follow-up (*Gom 10 quy tắc khác nhau vào cùng 1 `@ArchTest` method*):** Nếu gom chung vào 1 test method và assert thủ công chỉ báo `"Architecture failed"`, dev không biết lỗi thuộc luật nào và khó áp dụng `FreezingArchRule` độc lập cho từng bất biến.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt cảnh báo sai, cấu hình quy tắc sai và vi phạm kiến trúc thực sự bằng cách nào?"
+        knowledge: "Quy trình phân loại kết quả thất bại khi chạy kiểm thử kiến trúc: đối chiếu lớp vi phạm và đường phụ thuộc trong bytecode với ý định kiến trúc ban đầu; phân biệt lỗi cấu hình phạm vi quét (bao gồm nhầm lớp test, mã sinh tự động hoặc regex package quá rộng), lỗi mô hình hóa luật chưa tính đến trường hợp hợp lệ, với vi phạm kiến trúc thực sự cần sửa trong mã sản phẩm."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi bài test kiến trúc fail, ta triage theo phễu loại trừ 3 bước từ ngoài vào trong: **(1) Kiểm tra lỗi cấu hình phạm vi quét** (lọt test/mã sinh/matcher sai), **(2) Kiểm tra lỗi mô hình hóa quy tắc** (luật chưa tính tới trường hợp hợp lệ), rồi mới kết luận **(3) Vi phạm kiến trúc thực sự** cần sửa trong mã sản phẩm.
+
+          **2. Bảng phân biệt 3 nhóm nguyên nhân khi ArchUnit fail**
+          | Nhóm nguyên nhân | Dấu hiệu nhận biết điển hình | Hướng xử lý chuẩn |
+          | :--- | :--- | :--- |
+          | **1. Cấu hình phạm vi sai** | Lớp báo lỗi là `*Test`, `*Fixture`, `generated-sources`, hoặc package regex `..service..` khớp nhầm `..servicebus..` | Thêm `ImportOption.DO_NOT_INCLUDE_TESTS` / filter mã sinh; neo chặt pattern package |
+          | **2. Mô hình hóa luật thiếu thực tế (False Positive)** | Ví dụ luật chặn `..domain..` dùng mọi thư viện ngoài, nhưng chặn nhầm `org.jspecify` hoặc lớp cấu hình `AppConfig` | Cập nhật Whitelist / ngoại lệ thiết kế chính đáng của luật trong PR có review kiến trúc |
+          | **3. Vi phạm kiến trúc thật (True Positive)** | Cạnh phụ thuộc trong bytecode thật sự đi ngược thiết kế (vd: `OrderDomainService` gọi `OrderJpaRepository`) | Tác giả PR phải sửa lại mã nguồn theo đúng kiến trúc (hoặc xin Waiver có thời hạn nếu bất khả kháng) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          ArchUnit báo: "Class <com.app.order.OrderControllerTest> depends on <OrderRepository> (violates Web -> Persistence rule)"
+          -> Đối chiếu bước 1: Lớp vi phạm kết thúc bằng Test và nằm ở test-classes!
+          -> Kết luận: Lỗi cấu hình thiếu `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS` trên `@AnalyzeClasses`, KHÔNG phải lỗi thiết kế sản phẩm.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Viết unit test cho chính các Predicate/Condition tự chế:** Nếu bạn tự viết `DescribedPredicate` phức tạp trong ArchUnit, hãy test thử trên 1–2 lớp giả lập âm/dương tính để tránh luật bị sai logic (ví dụ luôn pass giả tạo vì `allowEmptyShould(true)` khi không khớp lớp nào!).
+          - **Bẫy follow-up (*ArchUnit fail với thông báo "Rule ... failed to check any classes"*):** Mặc định ArchUnit đánh fail nếu một quy tắc không khớp với bất kỳ lớp nào (rất hay gặp khi đổi tên package); đây là **lỗi cấu hình matcher sai** chứ không phải code sạch!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế bộ kiểm thử kiến trúc sao cho người khác có thể hiểu mục đích của từng quy tắc ra sao?"
+        knowledge: "Nguyên tắc viết mã kiểm thử kiến trúc như tài liệu sống (living documentation): đặt tên lớp và phương thức `@ArchTest` theo ý nghĩa nghiệp vụ/kiến trúc, sử dụng `.because(...)` giải thích động cơ thiết kế hoặc tham chiếu tới ADR, tách nhóm quy tắc theo phạm vi (tầng, module, chu trình, quy ước) và giữ mỗi quy tắc tập trung vào một bất biến rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế bộ test kiến trúc như **Tài liệu sống (Living Documentation)**: tổ chức tách lớp test theo từng chủ đề kiến trúc (`LayerArchitectureTest`, `ModuleBoundaryTest`, `CycleDetectionTest`), đặt tên mỗi `@ArchTest` rõ **bất biến cần bảo vệ**, giữ **một quy tắc – một mục tiêu**, và luôn giải thích lý do thiết kế qua `.because(...)` gắn kèm mã **ADR**.
+
+          **2. Năm quy tắc thiết kế bộ ArchUnit dễ đọc cho cả đội**
+          - **Tách file test theo chủ đề kiến trúc:** Không nhồi 40 quy tắc vào một file `ArchitectureTest.java` khổng lồ; tách thành `HexagonalBoundariesTest`, `SliceCyclesTest`, `SpringStereotypesTest`, `CodingConventionsTest`.
+          - **Một `@ArchTest` chỉ kiểm tra một bất biến rõ ràng:** Khi một test fail, tên hàm nói lên chính xác điều gì đang hỏng.
+          - **Đặt tên hàm theo ngôn ngữ miền/kiến trúc:** Ví dụ `domain_layer_must_not_depend_on_persistence_or_web` thay vì `testRule1()`.
+          - **Luôn có `.because(...)` gắn tham chiếu ADR:** Giải thích *tại sao* luật này tồn tại và chỉ đường tới tài liệu quyết định (`[ADR-012]`).
+          - **Tái sử dụng Predicate đặt tên có nghĩa:** Thay vì lặp chuỗi regex dài `..adapter.out..` ở 10 chỗ, trích thành hằng số `DOMAIN_PACKAGES`, `INFRASTRUCTURE_PACKAGES`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @AnalyzeClasses(packages = "com.company.billing", importOptions = ImportOption.DoNotIncludeTests.class)
+          class BillingBoundariesArchTest {
+              @ArchTest
+              static final ArchRule public_api_must_not_leak_internal_entities =
+                  noClasses().that().resideInAPackage("..api..")
+                      .should().dependOnClassesThat().resideInAPackage("..internal..")
+                      .because("[ADR-007] External modules only depend on stable API contracts in '..api..'");
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cân bằng tính ngắn gọn với khả năng tự giải thích:** Người mới vào dự án chỉ cần đọc thư mục `src/test/java/.../architecture/` là nắm được toàn bộ bản đồ thiết kế cốt lõi của hệ thống mà không cần tìm tài liệu rải rác.
+          - **Bẫy follow-up (*Test dùng chung `static final` field vs method*):** Trong JUnit 5 của ArchUnit, viết rule dạng `static final ArchRule` gọn hơn viết hàm nhận `JavaClasses`, nhưng nếu cần tính toán động (như kiểm tra ngày hết hạn waiver) thì dùng method `@ArchTest static void ruleName(JavaClasses classes)`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi quy tắc kiến trúc thay đổi do yêu cầu sản phẩm, bạn sẽ rà soát tác động trước khi cập nhật kiểm thử thế nào?"
+        knowledge: "Quy trình kiểm soát thay đổi kiến trúc: phân biệt nhu cầu điều chỉnh ranh giới thiết kế hợp lệ với việc nới lỏng quy tắc để né lỗi; đánh giá tác động lan truyền lên các module phụ thuộc, hợp đồng API công khai, ngoại lệ hiện có và ghi nhận quyết định qua Architecture Decision Record (ADR) trước khi cập nhật bộ kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi thay đổi đối với bộ kiểm thử kiến trúc phải đi qua **quy trình đánh giá thay đổi có kiểm soát (ADR + CODEOWNERS review)**: xác minh đó là **tiến hóa kiến trúc hợp lệ** chứ không phải "nới luật để né build đỏ", rà soát tác động lan truyền tới **module tiêu thụ, API công khai và baseline hiện có**, rồi cập nhật đồng bộ tài liệu ADR và test.
+
+          **2. Quy trình rà soát tác động 4 bước trước khi sửa ArchUnit Test**
+          - **Bước 1 — Thẩm định động cơ thay đổi:** Hỏi rõ *"Yêu cầu sản phẩm/hiệu năng mới buộc ta đổi ranh giới thiết kế (ví dụ tách CQRS read-model cho phép Controller gọi QueryDao), hay chỉ vì một lập trình viên muốn đi đường tắt nhanh cho kịp deadline?"*
+          - **Bước 2 — Đánh giá bán kính tác động (Blast Radius):**
+            - Quy tắc mới mở rộng có vô tình cho phép *tất cả* các module khác vượt rào thay vì chỉ lớp dự kiến không?
+            - Có làm vỡ hợp đồng API công khai, tăng chu trình phụ thuộc, hoặc vô hiệu hóa các ngoại lệ/baseline hiện tại không?
+          - **Bước 3 — Ghi nhận ADR trước (hoặc trong cùng PR):** Cập nhật trạng thái ADR cũ (`Superseded by ADR-xxx`), nêu rõ bối cảnh, các phương án đã cân nhắc và hệ quả chấp nhận.
+          - **Bước 4 — Thu hẹp phạm vi cập nhật test & khóa quyền duyệt:** Giữ nguyên các bất biến lõi, chỉ điều chỉnh đúng lát cắt đã thống nhất và yêu cầu chữ ký của `CODEOWNERS` (Tech Lead / Architect) trên thư mục test kiến trúc.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Yêu cầu sản phẩm: Trang Dashboard cần truy vấn tổng hợp 5 bảng nhanh < 50ms -> quyết định áp dụng CQRS Read-Side.
+          - Cách sửa SAI: Xóa luôn rule "Web không được gọi Persistence" cho toàn bộ ứng dụng.
+          - Cách sửa ĐÚNG: Viết ADR-019 định nghĩa gói `..query..` chuyên cho Read Model chỉ đọc; giữ nguyên rule cấm `Web -> Domain Repository` ở luồng Command, chỉ cho phép `Web -> ..query.QueryService`.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Luôn gán `CODEOWNERS` cho thư mục kiểm thử kiến trúc:** Nếu bất kỳ dev nào cũng có thể tự sửa file `ArchitectureTest.java` và tự merge mà không qua người giữ chuẩn kiến trúc, bộ test mất toàn bộ vai trò hàng rào bảo vệ.
+          - **Bẫy follow-up (*Quên dọn `archunit_store/` sau khi thay đổi rule*):** Khi nới hoặc đổi cấu trúc một `FreezingArchRule`, cần kiểm tra và làm mới store tương ứng để không giữ rác các vi phạm cũ không còn tồn tại.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ giữ tài liệu kiến trúc và các quy tắc được kiểm tra tự động nhất quán với nhau bằng cách nào?"
+        knowledge: "Cơ chế đồng bộ giữa tài liệu kiến trúc (sơ đồ C4/tầng, ADR) và mã kiểm thử thực thi: gắn định danh hoặc liên kết giữa điều khoản ADR với quy tắc ArchUnit tương ứng, áp dụng quy trình review bắt buộc cập nhật cả hai trong cùng pull request, và hạn chế mô tả chi tiết dễ lỗi thời bằng cách để bộ kiểm thử tự động xác thực cấu trúc thực tế của hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tài liệu kiến trúc không bị tụt hậu so với mã nguồn, ta áp dụng **Docs-as-Code kết hợp Truy vết hai chiều với ADR**: lưu tài liệu ngay trong repository, gắn mã **ADR** vào từng `@ArchTest` qua `.because("[ADR-xxx] ...")`, yêu cầu cập nhật cả hai trong **cùng một Pull Request**, và giảm mô tả thủ công dễ lỗi thời bằng cách sinh sơ đồ/báo cáo cấu trúc trực tiếp từ mã đang chạy.
+
+          **2. Ba cơ chế giữ Tài liệu và Kiểm thử đồng bộ**
+          - **Liên kết tường minh 1-1 giữa ADR và `@ArchTest`:** Trong mỗi file ADR (lưu tại `docs/adr/0004-hexagonal-layers.md`), ghi rõ tên quy tắc ArchUnit thực thi quyết định đó; ngược lại trong `.because(...)` của `@ArchTest` trỏ thẳng về mã `ADR-0004`.
+          - **Cập nhật nguyên tử trong cùng Pull Request:** Quy ước PR review (qua PR checklist / `CODEOWNERS`): không merge thay đổi kiến trúc nếu thiếu cập nhật tương ứng ở ADR và bộ ArchUnit test.
+          - **Tài liệu sinh tự động từ sự thật bytecode (Generated Architecture Views):** Sử dụng các công cụ như **Spring Modulith** (tự sinh sơ đồ PlantUML/C4 component và tài liệu module trực tiếp từ code + kiểm thử biên giới) hoặc ArchUnit plantuml integration để sơ đồ luôn phản ánh đúng thực tế hiện tại.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Trong docs/adr/0007-module-boundaries.md:
+            - Quyết định: Các module chỉ giao tiếp qua gói `..api..` hoặc Domain Event; cấm chu trình.
+            - Thực thi tự động: `ModuleBoundariesTest#no_cycles_between_modules`, `ModuleBoundariesTest#internal_packages_hidden`.
+          Trong ModuleBoundariesTest.java:
+            .because("[ADR-007] Module dependencies must remain acyclic and respect public API")
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đừng viết tài liệu kiến trúc chi tiết tới từng tên class trên Confluence ngoài repo:** Tài liệu nằm ngoài repo rất nhanh chết; chỉ giữ các quyết định ranh giới cấp cao trong `docs/adr/` của repo và để ArchUnit / Spring Modulith làm nguồn xác thực cấu trúc chi tiết.
+          - **Bẫy follow-up (*Kiểm tra định kỳ các ADR liên kết tới rule đã bị xóa*):** Thỉnh thoảng rà soát xem mọi ADR trạng thái `Accepted` có còn bộ test tương ứng đang bật trên CI hay đã bị ai đó `@Disabled` mất.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tích hợp Maven, Gradle, CI/CD & Vận hành Kiểm thử Kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tích hợp các kiểm thử ArchUnit vào vòng đời kiểm thử của Maven như thế nào?"
+        knowledge: "Cấu trúc vòng đời build Maven và cách đặt phụ thuộc `archunit-junit5` ở scope `test`; phân biệt việc chạy kiểm thử kiến trúc trong pha `test` qua `maven-surefire-plugin` (phản hồi nhanh cùng unit test) so với pha `verify`/`integration-test` qua `maven-failsafe-plugin` (khi cần đóng gói hoặc kiểm tra toàn cục), cùng cấu hình gom lớp trên classpath để ArchUnit nạp đúng phạm vi bytecode."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta khai báo `com.tngtech.archunit:archunit-junit5` với `<scope>test</scope>` để chạy ArchUnit tự động như các bài kiểm thử JUnit 5 chuẩn: đặt tên `*ArchTest.java` chạy trong pha `test` (**Surefire**) cho phản hồi nhanh ở từng module, hoặc `*ArchIT.java` ở pha `verify` (**Failsafe**) khi cần chạy trong một module tổng hợp nhìn toàn hệ thống.
+
+          **2. Lựa chọn pha Maven phù hợp (Surefire vs Failsafe)**
+          | Tiêu chí | Pha `test` (`maven-surefire-plugin`) | Pha `verify` (`maven-failsafe-plugin`) |
+          | :--- | :--- | :--- |
+          | **Tên file quy ước** | `*Test.java` / `*ArchTest.java` | `*IT.java` / `*ArchIT.java` |
+          | **Thời điểm chạy** | Ngay sau `test-compile` (nhanh, cùng unit test) | Sau `package` ở module cuối khi mọi subproject đã đóng gói |
+          | **Phù hợp với** | Ứng dụng đơn module hoặc kiểm tra tầng nội bộ từng module | Module `arch-tests` riêng trong Maven reactor kiểm tra chéo tất cả subprojects |
+
+          **3. Ví dụ minh họa (`pom.xml`)**
+          ```xml
+          <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <version>1.3.0</version>
+            <scope>test</scope>
+          </dependency>
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý ở Maven multi-module:** Nếu bạn đặt ArchUnit test ở *root POM* nhưng root là `pom` packaging (không compile/test), test sẽ không chạy — phải đặt vào từng module (qua thư viện test dùng chung) hoặc tạo một submodule riêng `architecture-tests` khai báo dependency lên toàn bộ các module nghiệp vụ cần quét.
+          - **Bẫy follow-up (*Quên đặt `includeJars` hay lọc `DO_NOT_INCLUDE_JARS`*):** Khi chạy trên một module `architecture-tests` tổng hợp nhiều JAR của các subproject nội bộ, `DO_NOT_INCLUDE_JARS` mặc định sẽ bỏ qua luôn các subproject đã đóng gói thành JAR trong reactor — hãy dùng `@AnalyzeClasses(packages = "com.company..")` (hoặc `ImportOption` chỉ giữ JAR của `com.company`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tích hợp các kiểm thử kiến trúc vào dự án Gradle nhiều module theo cách nào?"
+        knowledge: "Tổ chức kiểm thử kiến trúc trong dự án Gradle đa module: phân biệt quy tắc cục bộ của từng subproject (chia sẻ qua convention plugin hoặc `buildSrc`) với một module kiểm thử kiến trúc chuyên biệt phụ thuộc vào các subproject cần kiểm tra xuyên ranh giới; quản lý cấu hình `Test` task, cacheable inputs và thứ tự biên dịch trước khi quét bytecode."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Gradle nhiều module, ta kết hợp hai lớp tổ chức: dùng **Convention Plugin trong `buildSrc` / `build-logic`** để chạy các luật cục bộ (tầng nội bộ, coding conventions) trên từng subproject, và tạo một **subproject chuyên biệt (`:architecture-tests`)** phụ thuộc vào các module sản phẩm để kiểm tra chu trình và ranh giới xuyên module.
+
+          **2. Mô hình tổ chức Gradle Multi-Module chuẩn**
+          - **Lớp 1 — Luật nội bộ từng subproject (`buildSrc`):** Convention plugin tự thêm dependency `archunit-junit5` (`testImplementation`), tạo task `archTest` (tách bằng JUnit 5 `@Tag("architecture")` nếu muốn chạy riêng hoặc gắn vào `check`).
+          - **Lớp 2 — Luật toàn cục (`:architecture-tests` subproject):**
+            - Subproject `:architecture-tests` khai báo `testImplementation project(':order')`, `project(':billing')`, ...
+            - Nhờ đồ thị phụ thuộc task của Gradle, `:architecture-tests:test` tự động đợi tất cả subproject kia compile `.class` xong rồi mới chạy quét bytecode.
+          - **Bảo vệ Gradle Build Cache:** Khai báo `archunit_store/` và `archunit.properties` là test inputs chuẩn (thường nằm sẵn trong `src/test/resources`) để sửa baseline là Gradle tự rerun test.
+
+          **3. Ví dụ minh họa (`architecture-tests/build.gradle`)**
+          ```groovy
+          plugins { id 'java' }
+          dependencies {
+              testImplementation project(':module-order')
+              testImplementation project(':module-billing')
+              testImplementation 'com.tngtech.archunit:archunit-junit5:1.3.0'
+          }
+          test { useJUnitPlatform() }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Vấn đề `DO_NOT_INCLUDE_JARS` trong Gradle:** Khi chạy trong `:architecture-tests`, các subproject khác nằm trên classpath ở dạng thư mục `build/classes/java/main` (hoặc JAR nếu bật artifact packaging) — cần kiểm chứng bằng `assertFalse(classes.isEmpty())` (mặc định ArchUnit tự kiểm tra `allowEmptyShould = false`) để chắc chắn không quét nhầm `0` class!
+          - **Bẫy follow-up (*Không quét lại cùng một lớp nhiều lần vô ích*):** Tách rõ trách nhiệm để tránh một luật toàn cục chạy lặp lại ở 20 subprojects.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn thời điểm chạy kiểm tra kiến trúc trong CI để phản hồi nhanh mà vẫn phát hiện vi phạm ra sao?"
+        knowledge: "Chiến lược phân tầng pipeline CI/CD (fast feedback vs. full verification): chạy các kiểm thử kiến trúc nhẹ ngay trên nhánh pull request cùng bước kiểm thử đơn vị sau khi biên dịch bytecode; tối ưu thời gian bằng cách tái sử dụng tập lớp đã import (`@AnalyzeClasses` trên class suite) và tách các kiểm tra nặng toàn hệ thống sang bước kiểm tra sâu nếu cần mà không bỏ sót cổng chặn merge."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm thử kiến trúc (ArchUnit) chỉ đọc bytecode đã biên dịch nên rất nhanh nếu cấu hình đúng (`vài giây` cho hàng nghìn class); do đó ta nên **chạy ngay trên mọi Pull Request cùng bước Unit Test (sau `compile`)** làm cổng chặn merge tức thì, đồng thời tối ưu chia sẻ cache `JavaClasses` qua `@AnalyzeClasses` và tách riêng kiểm tra xuyên toàn hệ thống cực nặng (nếu có) sang bước song song trong PR.
+
+          **2. Phân tầng thời điểm chạy trong CI/CD**
+          - **Ngay khi chạy Unit Test trên PR (Fast Feedback, 5–15 giây):** Toàn bộ luật tầng, cô lập Domain, bảo vệ API `internal`, kiểm tra annotation và chu trình package chạy ngay bằng `mvn test` / `./gradlew test` -> báo kết quả nhanh để dev sửa trước khi reviewer vào đọc PR.
+          - **Chạy song song hoặc pha `verify` trên PR (Nếu repo quá lớn hàng trăm module):** Chạy trước bộ luật cục bộ ở các module bị chạm trong PR, và chạy job `:architecture-tests` toàn cục song song với integration test trước khi cho phép nhấn nút Merge.
+          - **Tối ưu tốc độ cốt lõi:** Dùng `@AnalyzeClasses` + `@ArchTest` của `archunit-junit5` để **import bytecode đúng 1 lần duy nhất** cho toàn bộ các rule trong cùng class test thay vì gọi `new ClassFileImporter().importPackages(...)` lặp đi lặp lại trong từng `@Test`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // NHANH: ArchUnit JUnit 5 cache JavaClasses dùng chung cho mọi @ArchTest bên trong class này
+          @AnalyzeClasses(packages = "com.company", importOptions = ImportOption.DoNotIncludeTests.class)
+          class CoreArchitectureSuiteTest {
+              @ArchTest static final ArchRule rule1 = ...;
+              @ArchTest static final ArchRule rule2 = ...; // Không tốn thời gian đọc lại bytecode từ đĩa!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tuyệt đối không đẩy kiểm thử kiến trúc xuống mỗi Nightly Job:** Nếu chỉ chạy ban đêm mà không chặn lúc merge PR, sáng hôm sau nhánh `main` đã bị hỏng cấu trúc và rất khó truy tìm ai phải dọn dẹp khi nhiều PR khác đã chồng lên.
+          - **Bẫy follow-up (*Cache `archunit.cache` xuyên các class `@AnalyzeClasses` khác nhau*):** Khi có nhiều class `@AnalyzeClasses` quét cùng package, bật `archunit.properties` (`resolveMissingDependenciesFromClassPath=false` nếu không cần, và dùng `cacheMode = CacheMode.FOREVER` mặc định của JUnit 5 support) để giảm mạnh lượng RAM và thời gian CPU.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu kiểm tra kiến trúc trên CI thất bại nhưng máy lập trình viên vẫn đạt, bạn sẽ điều tra nguyên nhân theo những bước nào?"
+        knowledge: "Các yếu tố gây sai lệch môi trường giữa máy cá nhân và CI khi phân tích bytecode: khác biệt phạm vi lớp được nạp vào `ClassFileImporter` (lớp cũ còn sót trong thư mục `target`/`build` chưa `clean`, build tăng dần), khác biệt phiên bản JDK/bytecode target, khác biệt đường dẫn/OS khi lưu trữ tệp baseline `FreezingArchRule`, hoặc bộ lọc branch/module bị bỏ qua khi chạy cục bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì ArchUnit phân tích trực tiếp **bytecode `.class` trên đĩa và cấu hình `ViolationStore`**, khi CI fail mà máy cá nhân vẫn pass, ta lần theo 4 nghi phạm chính: **(1) build tăng dần để lại `.class` cũ hoặc thiếu module mới compile ở local**, **(2) lệch cấu hình `FreezingArchRule` giữa local và CI**, **(3) lệch phiên bản JDK/bytecode**, và **(4) khác biệt OS/phạm vi chạy lệnh**.
+
+          **2. Checklist điều tra 4 bước theo thứ tự xác suất cao nhất**
+          1. **Kiểm tra trạng thái `clean` & tập `.class` thực tế:** Máy dev có thể chạy test từ IDE khi chưa rebuild toàn bộ module hoặc còn sót file `.class` đã xóa ở `target/`/`build/` — chạy lại `./mvnw clean test` (hoặc `./gradlew clean test --rerun-tasks`) ở local để tái hiện ngay trên build sạch.
+          2. **Kiểm tra `FreezingArchRule` & `archunit.properties`:** Local có vô tình bật `allowStoreCreation=true` hoặc quên `git add` file mới trong `archunit_store/` khiến local cập nhật ngầm trong file untracked còn CI fail không?
+          3. **Kiểm tra phiên bản JDK & Bytecode target:** CI dùng JDK 21 nhưng ArchUnit bản cũ chưa đọc được class file version mới (hoặc local chưa chạy annotation processor Lombok/MapStruct đầy đủ).
+          4. **Kiểm tra lệch lệnh chạy và biến môi trường/OS:** Local chỉ chạy 1 module (`-pl module-a`) hoặc lọc bỏ `@Tag("architecture")`, hoặc đường dẫn file store dùng dấu phân tách/case-sensitivity khác nhau giữa Windows và Linux CI.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Tình huống hay gặp nhất:
+          Dev xóa hoặc chuyển gói lớp `OldService.java`, chạy test trên IDE vẫn xanh.
+          Đẩy lên CI -> fail vì rule báo `OldService` hoặc `ViolationStore` lệch!
+          Nguyên nhân: Trên máy dev, thư mục `target/classes` vẫn còn file `OldService.class` cũ (hoặc file store mới tạo chưa commit), còn CI checkout sạch và `mvn clean test` nên phản ánh đúng sự thật.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Luôn kiểm chứng bằng lệnh CLI sạch (`clean test`) trước khi đổ lỗi cho CI.**
+          - **Bẫy follow-up (*Không tắt `clean` giả mạo ở CI để né lỗi*):** Luôn giữ quy trình build tái lập được (reproducible build) với phiên bản tool/JDK đồng nhất qua Maven/Gradle Wrapper và Docker image CI chuẩn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cân nhắc tác động của việc quét nhiều class đến thời gian kiểm thử và giới hạn phạm vi ra sao?"
+        knowledge: "Cơ chế tiêu tốn tài nguyên của ArchUnit khi đọc và phân tích bytecode toàn bộ classpath; kỹ thuật giới hạn phạm vi quét bằng root package cụ thể trong `@AnalyzeClasses`, dùng `ImportOption` loại bỏ thư viện bên thứ ba, lớp test hoặc mã không liên quan, và tận dụng cơ chế cache `JavaClasses` dùng chung giữa nhiều `@ArchTest` trong cùng một class."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu nạp toàn bộ classpath (bao gồm hàng chục nghìn class của Spring, Hibernate, Guava trong các JAR phụ thuộc), ArchUnit sẽ tốn rất nhiều RAM (`OutOfMemoryError`) và thời gian chạy chậm; ta kiểm soát bằng **3 kỹ thuật thu hẹp phạm vi**: **chỉ định root package hẹp trong `@AnalyzeClasses`**, dùng **`ImportOption` loại bỏ JAR ngoài & test**, và **dùng chung cache `JavaClasses`**.
+
+          **2. Ba kỹ thuật tối ưu thời gian và bộ nhớ cho ArchUnit**
+          - **1. Giới hạn `packages` gốc chính xác:** Luôn ghi rõ `@AnalyzeClasses(packages = "com.company.myservice")` — tuyệt đối không để trống `packages` (vốn quét toàn bộ classpath kể cả `rt.jar`/JDK và thư viện thứ ba!).
+          - **2. Lọc bằng `ImportOption`:**
+            - `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS`: Loại bỏ `test-classes` khỏi luật dành cho mã sản phẩm.
+            - `ImportOption.Predefined.DO_NOT_INCLUDE_JARS`: Chỉ đọc `.class` của dự án trong `target/classes`, không giải nén các JAR thư viện ngoài.
+            - `ImportOption` tùy biến: Loại bỏ gói mã sinh (`..generated..`).
+          - **3. Tái sử dụng `JavaClasses` qua JUnit 5 Cache & cấu hình `archunit.properties`:** Gom các rule dùng chung phạm vi vào một class `@AnalyzeClasses` (hoặc dùng chung `CacheMode.FOREVER`), và cân nhắc bật `resolveMissingDependenciesFromClassPath=false` nếu không cần giải quyết chi tiết siêu dữ liệu sâu của các lớp JDK/thư viện bên ngoài.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @AnalyzeClasses(
+              packages = "com.company.payment",
+              importOptions = {
+                  ImportOption.DoNotIncludeTests.class,
+                  ImportOption.DoNotIncludeJars.class
+              }
+          )
+          class PaymentArchitectureTest {
+              // Toàn bộ các @ArchTest bên dưới dùng chung 1 lần import bytecode Payment!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đánh đổi khi dùng `DO_NOT_INCLUDE_JARS` hoặc `resolveMissingDependenciesFromClassPath=false`:** Nếu luật của bạn cần kiểm tra xem một lớp trong `payment` có kế thừa/triển khai một class nằm trong *JAR ngoài* hay mang *meta-annotation* từ thư viện ngoài không, tắt phân giải classpath có thể làm mất thông tin cây kế thừa của lớp ngoài đó — cần đo benchmark trước khi tắt.
+          - **Bẫy follow-up (*Gọi `new ClassFileImporter().importPackages(...)` bên trong `@Test` lặp đi lặp lại*):** Mỗi lần gọi lại `importPackages()` là đọc lại toàn bộ bytecode từ đầu -> làm bộ test `10` hàm chạy chậm gấp `10` lần!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi mã sinh tự động hoặc mã kiểm thử tạo ra phụ thuộc khác quy ước, bạn sẽ điều chỉnh phạm vi kiểm tra thế nào?"
+        knowledge: "Xử lý các vùng mã đặc thù trong phân tích tĩnh: sử dụng `ImportOption.Predefined.DO_NOT_INCLUDE_TESTS`, `DO_NOT_INCLUDE_JARS` hoặc `ImportOption` tùy biến để loại trừ gói mã sinh tự động (MapStruct, OpenAPI, Protobuf, jOOQ) và nguồn test khỏi quy tắc dành cho mã sản phẩm; đồng thời tách riêng quy tắc dành riêng cho test hoặc kiểm tra ranh giới từ mã sản phẩm vào mã sinh tự động."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải **tách bạch phạm vi quét bằng `ImportOption` tùy biến**: loại trừ `test-classes` và các gói/chú thích mã sinh tự động (`MapStruct`, `OpenAPI`, `Protobuf`, `jOOQ`) khỏi các luật dành cho mã viết tay, đồng thời tạo **bộ quy tắc riêng** kiểm tra tính hợp lệ cho chính mã test hoặc chiều phụ thuộc từ mã sản phẩm tới mã sinh.
+
+          **2. Xử lý từng vùng mã đặc thù**
+          - **Mã kiểm thử (`src/test`):**
+            - Test thường xuyên cần tạo stub, fixture, gọi thẳng vào `Repository` để chuẩn bị dữ liệu và gọi lẫn nhiều tầng để viết Integration Test -> dùng `ImportOption.DoNotIncludeTests` cho quy tắc kiến trúc chính.
+            - Tách riêng một suite kiểm tra quy ước cho test (ví dụ test không được dùng `Thread.sleep()`, test tích hợp phải gắn `@Tag("integration")`).
+          - **Mã sinh tự động (OpenAPI, Protobuf, MapStruct `*Impl`, QueryDSL `Q*`):**
+            - Viết một `ImportOption` lọc theo đường dẫn/hậu tố hoặc chú thích `@Generated` (`location -> !location.contains("/generated-sources/")`), tránh để mã sinh làm sai luật đặt tên hay thiết kế.
+            - Giữ quy tắc bảo vệ ranh giới: ví dụ **cấm Domain phụ thuộc vào lớp Protobuf/OpenAPI DTO sinh ra**, chỉ cho phép tầng Adapter sử dụng các lớp sinh tự động đó!
+
+          **3. Ví dụ minh họa**
+          ```java
+          public class IgnoreGeneratedSources implements ImportOption {
+              @Override
+              public boolean includes(Location location) {
+                  return !location.contains("/generated-sources/")
+                      && !location.contains("/generated/");
+              }
+          }
+          // Gắn lên suite: @AnalyzeClasses(packages = "com.company", importOptions = {ImportOption.DoNotIncludeTests.class, IgnoreGeneratedSources.class})
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cẩn thận bẫy `location.contains(...)` trên Windows vs Linux:** Trong `Location` của ArchUnit (dạng URI/JAR path), chuẩn hóa dấu `/` hoặc kiểm tra tên package `..generated..` giúp chạy đồng nhất trên cả Windows và Linux.
+          - **Bẫy follow-up (*"Lớp `*MapperImpl` của MapStruct nằm trong `target/classes` cùng package với `Mapper` viết tay thì sao?"*):** Vì MapStruct sinh `.java` vào `target/generated-sources/annotations` rồi `javac` biên dịch chung vào `target/classes`, `location` của `.class` không chứa chữ `generated-sources`! Lúc này phải lọc bằng predicate **`.that(are(not(annotatedWith(Generated.class))))`** hoặc đặt generated DTO vào package riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ làm thế nào để tránh tạo một bộ quy tắc quá chặt khiến phát triển tính năng thường xuyên bị chặn vô ích?"
+        knowledge: "Cân bằng giữa kiểm soát thiết kế và tốc độ phát triển: phân biệt bất biến kiến trúc cốt lõi (cần chặn cứng) với quy ước phong cách cục bộ (nên linh hoạt hoặc dùng cảnh báo/review); thiết kế ranh giới luật theo hành vi kiến trúc thay vì ràng buộc cứng nhắc tên gọi vụn vặt, kiểm thử luật mới ở chế độ quan sát/thử nghiệm trước khi bật chặn PR và thu thập phản hồi từ nhóm phát triển."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh bộ quy tắc trở thành "nhà tù quy trình", ta chỉ **chặn cứng trên các bất biến kiến trúc cốt lõi** (ranh giới tầng, cô lập domain, chu trình, bảo mật API công khai), tránh viết luật ép buộc vụn vặt vào chi tiết tên gọi bên trong từng tính năng, và luôn **chạy thử luật mới ở chế độ quan sát (`trial/freeze`)** để đo độ nhiễu trước khi bật fail PR.
+
+          **2. Bốn nguyên tắc thiết kế bộ quy tắc vừa chặt vừa thực tế**
+          - **Phân tầng độ cứng (Must-have vs Nice-to-have):**
+            - *Chặn cứng:* Cấm vòng phụ thuộc giữa module, cấm Domain gọi DB/Web, cấm lộ `..internal..`.
+            - *Không chặn cứng / Linh hoạt:* Số chữ cái tên biến, cấu trúc nội bộ bên trong một tiểu gói nhỏ, hay việc một module rất nhỏ có cần tách cả DTO lẫn Mapper không.
+          - **Khẳng định theo ranh giới và vai trò thay vì áp đặt tên máy móc:** Kiểm tra xem lớp có bị gọi xuyên tầng không quan trọng hơn việc tên lớp phải kết thúc bằng `Impl` hay `Helper`.
+          - **Chạy chế độ quan sát trước khi bật chặn (Dry-run / Feedback Loop):** Khi đề xuất một rule mới, chạy thử trên lịch sử PR 1–2 tuần qua để xem số lượng *false positive* và lắng nghe phản hồi của đội phát triển trước khi biến nó thành gate.
+          - **Cung cấp thông điệp lỗi rõ đường thoát:** Kèm gợi ý cách sửa chuẩn trong `.because(...)` và quy trình cấp waiver nhanh gọn nếu có tình huống nghiệp vụ đặc biệt.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Quá chặt & vô ích: Cấm tất cả các class không phải Entity có tên kết thúc bằng "Manager", cấm mọi method public nhận quá 3 tham số ở tầng Adapter -> dev tốn công lách luật.
+          - Vừa đủ & giá trị cao: Chỉ giữ 6–8 luật cốt lõi bảo vệ ranh giới Domain, Ports & Adapters, Slice Cycles và Public API encapsulation.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Thước đo sức khỏe của bộ quy tắc:** Nếu cứ mỗi tuần lại có `> 2` PR hợp lệ phải xin miễn trừ hoặc sửa test kiến trúc chỉ vì luật quá máy móc, hãy **rà soát cắt tỉa ngay** các rule ít giá trị đó.
+          - **Bẫy follow-up (*Không copy nguyên bộ 50 rule mẫu trên mạng về ép chạy từ ngày đầu*):** Mỗi kiến trúc dự án (Modular Monolith, Hexagonal, CRUD 3-layer) có tập bất biến phù hợp riêng — bắt đầu nhỏ (`5–8` rule vàng) luôn bền vững hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kết hợp code review với kiểm thử kiến trúc để phát hiện những ràng buộc chưa thể tự động hóa ra sao?"
+        knowledge: "Phân công trách nhiệm bổ trợ giữa công cụ tự động và con người: kiểm thử tĩnh đảm nhiệm xác minh cấu trúc phụ thuộc, chu trình, ranh giới tầng và quy ước annotation; code review tập trung vào tính hợp lý của thiết kế ngữ nghĩa, chất lượng trừu tượng hóa, ranh giới bounded context, tính đúng đắn của ngoại lệ xin phép và các phụ thuộc ẩn qua cấu hình runtime."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân chia rõ ranh giới **"Máy kiểm cấu trúc, Người kiểm ngữ nghĩa"**: **ArchUnit** tự động gác cổng 100% về chiều phụ thuộc, chu trình, ranh giới API và annotation; còn **Code Review** giải phóng khỏi việc soi lỗi phân tầng lặp lại để tập trung vào **tính hợp lý của mô hình miền, chất lượng trừu tượng hóa, phụ thuộc ẩn lúc chạy và thẩm định ngoại lệ**.
+
+          **2. Phân công bổ trợ giữa ArchUnit và Human Code Review**
+          | Hạng mục kiểm soát | Tự động hóa (ArchUnit / Build) | Con người (Code Review) |
+          | :--- | :--- | :--- |
+          | **Chiều phụ thuộc, chu trình, ranh giới `api`/`internal`** | **Đảm nhiệm 100%** (khách quan, không bỏ sót) | Không cần kiểm tra tay lại những đường import này |
+          | **Đặt đúng Bounded Context / Chất lượng trừu tượng** | Không đánh giá được ngữ nghĩa | **Trọng tâm chính:** Liệu tính năng mới có nên nằm ở module `Order` hay `Billing`? Port interface có bị "rò chi tiết DB" về mặt khái niệm không? |
+          | **Phụ thuộc ẩn qua cấu hình, Reflection, SQL JOIN chéo bảng** | Điểm mù của phân tích bytecode tĩnh | **Kiểm tra kỹ:** Truy vấn SQL/Flyway có `JOIN` chéo bảng của module khác hay dùng reflection/SpEL lách luật không? |
+          | **Thẩm định Waiver / Baseline change** | Phát hiện thay đổi trên `archunit_store/` hoặc `@SuppressWarnings` | **Quyết định cuối:** Lý do xin ngoại lệ có chính đáng và có ticket hạn xử lý không? |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Trong một PR thêm tính năng xuất hóa đơn:
+          - ArchUnit đã tự xác nhận: Không vi phạm tầng, không tạo cycle, không đụng `billing.internal`.
+          - Reviewer tập trung hỏi 2 câu sâu hơn mà máy không thấy:
+            1) "Câu native SQL trong ReportAdapter này có đang JOIN thẳng vào bảng `payment_transactions` của module Payment không?"
+            2) "DTO `InvoiceEvent` trên public API có đang mang quá nhiều trường nội bộ khiến sau này khó đổi không?"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Giá trị lớn nhất cho Reviewer:** Khi đã có ArchUnit chặn ở CI, senior developer không còn phải viết đi viết lại câu *"Đừng gọi Repository từ Controller nhé"* trong hàng chục PR nữa — chất lượng thảo luận review nâng hẳn lên tầm thiết kế nghiệp vụ.
+          - **Bẫy follow-up (*Không giao phó hoàn toàn tư duy thiết kế cho ArchUnit*):** Một thiết kế vẫn có thể **Pass 100% ArchUnit** nhưng là một mớ hỗn độn (*Big Ball of Mud*) nếu mọi lớp được nhét hết vào cùng một package lớn mang tên `service` hay `core`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đo lường hiệu quả của việc đưa kiểm thử kiến trúc vào CI thông qua các tín hiệu nào?"
+        knowledge: "Các chỉ số định lượng và định tính đánh giá giá trị thực tế của kiểm thử kiến trúc: xu hướng giảm số lượng vi phạm mới và kích thước danh sách baseline/ngoại lệ theo thời gian, giảm các nhận xét lặp lại về phân tầng trong code review, thời gian thực thi kiểm thử trên CI ổn định trong ngưỡng cho phép, tỷ lệ cảnh báo sai thấp và mức độ dễ dàng khi tách/nâng cấp module."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đo hiệu quả của kiểm thử kiến trúc bằng sự kết hợp giữa **chỉ số sức khỏe cấu trúc** (số vi phạm mới bị chặn trước khi merge, xu hướng thu hẹp `ViolationStore`/waiver), **chỉ số hiệu suất quy trình** (thời gian chạy trên CI, tỷ lệ *false positive*, số comment lặp lại về tầng trong PR review giảm) và **khả năng tiến hóa thực tế** (tốc độ tách/nâng cấp module).
+
+          **2. Bộ chỉ số 4 chiều đánh giá hiệu quả thực chất**
+          - **1. Tác động ngăn hồi quy & Thu hẹp nợ kiến trúc:**
+            - Số lần ArchUnit bắt được vi phạm kiến trúc *ngay trên nhánh PR* (ngăn lọt vào `main`).
+            - Kích thước tệp baseline (`FreezingArchRule` store) và số lượng waiver giảm đều qua các quý.
+          - **2. Độ chính xác & Tín hiệu tin cậy của bộ luật:**
+            - Tỷ lệ *false positive* hoặc số lần phải sửa/nới rule vì chặn nhầm PR hợp lệ (`càng thấp càng tốt`, mục tiêu `< 5%`).
+          - **3. Hiệu năng vận hành CI:**
+            - Thời gian chạy toàn bộ suite ArchUnit (giữ ổn định dưới ngưỡng, ví dụ `< 15–30 giây` để không làm chậm vòng phản hồi PR).
+          - **4. Chất lượng Code Review & Khả năng bảo trì (Tín hiệu định tính):**
+            - Giảm rõ rệt các comment review thủ công về lỗi phân tầng/import sai; thời gian tách một module độc lập hoặc thay thế một adapter hạ tầng (ví dụ đổi driver queue/storage) diễn ra trơn tru không kéo dây chuyền.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Đánh giá sau 2 quý áp dụng ArchUnit trên Modular Monolith:
+          - Số vi phạm lọt vào main: 0 (chặn được 19 PR lệch tầng/tạo cycle ngay lúc mở PR).
+          - Baseline FreezingArchRule: giảm từ 62 xuống 18 mục (-71%).
+          - Thời gian chạy CI: 8.5 giây/lần PR; False positive rate: 1 case (lớp cấu hình test cần loại trừ).
+          - Khả năng tách module `Notification` ra thành service riêng ở Q3 chỉ mất 3 ngày do không còn phụ thuộc ẩn!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tránh KPI ngây thơ kiểu "Có bao nhiêu `@ArchTest`":** 50 rule vô nghĩa gây phiền toái không bằng 8 rule sắc bén bảo vệ đúng ranh giới sống còn của hệ thống.
+          - **Bẫy follow-up (*Không đếm số PR bị fail như lỗi của lập trình viên*):** PR fail ở ArchUnit ngay trên CI chính là **tín hiệu hệ thống đang bảo vệ thành công** (tương tự unit test bắt được bug sớm trước khi merge).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Một nhóm muốn tách ứng dụng nguyên khối thành các module độc lập, bạn sẽ dùng quy tắc phụ thuộc để dẫn dắt quá trình này thế nào?"
+        knowledge: "Chiến lược modular monolith dẫn đường cho việc tách module: định nghĩa trước các lát cắt (slices) theo domain và áp đặt quy tắc cấm phụ thuộc vòng cũng như cấm truy cập chéo vào phần nội bộ ngay trong monolith; dùng công cụ kiểm thử kiến trúc phát hiện sớm các điểm ghép nối ẩn, ép giao tiếp qua port/API công khai và thu hẹp dần danh sách ngoại lệ cho tới khi đủ điều kiện tách vật lý."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì tách vội ngay thành các microservice/module vật lý khi mã nguồn còn đan xen chằng chịt, ta áp dụng lộ trình **Modular Monolith dẫn đường bằng ArchUnit**: định nghĩa trước các **lát cắt (Slices) theo Bounded Context**, bật **`FreezingArchRule`** để khóa ngay ranh giới `..api..`/`..internal..` và cấm phụ thuộc vòng, rồi thu hẹp dần các đường nối bẩn cho tới khi baseline về `0` mới tách vật lý.
+
+          **2. Lộ trình 4 bước dùng ArchUnit dẫn dắt tách Monolith**
+          - **Bước 1 — Vẽ ranh giới logic (Logical Slices) ngay trong Monolith:** Gom hoặc ánh xạ các package theo miền nghiệp vụ (`order`, `billing`, `inventory`, `shipping`), định nghĩa rõ phần công khai (`..api..`) và phần đóng gói (`..internal..`).
+          - **Bước 2 — Chạy ArchUnit ở chế độ Freeze để chụp ảnh thực trạng (Stop Bleeding):** Bật 2 rule cốt lõi: `beFreeOfCycles()` giữa các miền và `noAccessToInternalPackagesFromOutside()` bằng `FreezingArchRule` -> ngăn mọi đường ghép nối chéo mới ngay lập tức.
+          - **Bước 3 — Tháo gỡ từng cạnh vi phạm trong Store (Decoupling):** Chuyển dần các chỗ gọi chéo vào `internal` sang gọi qua `api` Facade hoặc sự kiện miền bất đồng bộ; thay tham chiếu JPA Entity liên miền bằng ID.
+          - **Bước 4 — Tách vật lý không đau đớn (Physical Extraction):** Khi `ViolationStore` cho một module (ví dụ `billing`) đã về `0` vi phạm vào/ra, việc cắt `billing` thành một Gradle/Maven subproject riêng hoặc một microservice độc lập gần như chỉ là thao tác di chuyển thư mục và thay lời gọi interface nội bộ bằng HTTP/Messaging Adapter!
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ArchTest
+          static final ArchRule domainSlicesMustBecomeAcyclic =
+              FreezingArchRule.freeze(
+                  SlicesRuleDefinition.slices()
+                      .matching("com.company.monolith.(*)..")
+                      .should().beFreeOfCycles()
+              );
+          // Khi danh sách vi phạm của một slice trong archunit_store về 0 -> đủ điều kiện tách module vật lý an toàn!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đừng quên ranh giới dữ liệu (Database Tables) song song với ranh giới Code:** ArchUnit kiểm soát phụ thuộc Java class rất tốt, nhưng trước khi tách vật lý, phải kiểm tra thêm các câu SQL `JOIN` chéo bảng hoặc khóa ngoại DB xuyên miền (bằng quy tắc review/SQL test).
+          - **Bẫy follow-up (*"Nếu tách vật lý ngay mà không đi qua bước Modular Monolith + ArchUnit?"*):** Bạn rất dễ tạo ra một **Distributed Monolith** — vẫn giữ nguyên phụ thuộc vòng chằng chịt nhưng giờ phải giao tiếp chậm chạp và lỗi mạng qua HTTP/RPC.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Khi phát hiện vi phạm kiến trúc ở bước phát hành cuối cùng, bạn sẽ đánh giá rủi ro và quyết định xử lý ra sao?"
+        knowledge: "Khung đánh giá rủi ro tại thời điểm phát hành (release gate triage): phân loại mức độ nghiêm trọng của vi phạm (lỗi cấu hình luật, vi phạm cục bộ ít rủi ro vận hành hay phá vỡ ranh giới dữ liệu/bảo mật/chu trình nghiêm trọng); cân nhắc chi phí sửa gấp sát giờ phát hành (nguy cơ phát sinh lỗi chức năng mới) so với phương án cấp ngoại lệ tạm thời có thời hạn và ticket khắc phục ngay sau release."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi phát hiện vi phạm kiến trúc sát giờ phát hành, ta không sửa nóng mù quáng (dễ tạo bug chức năng phút chót) cũng không tắt luôn rule, mà thực hiện **Release Gate Triage**: đánh giá **tác động vận hành thực tế vs rủi ro sửa gấp**, từ đó hoặc **sửa ngay nếu phạm vi hẹp an toàn**, hoặc **chặn phát hành nếu chạm ranh giới bảo mật/dữ liệu nghiêm trọng**, hoặc **cấp Waiver tạm thời có thời hạn & ticket khắc phục ngay sau release** cho nợ thiết kế cục bộ ít rủi ro.
+
+          **2. Khung quyết định xử lý tại Cổng Phát hành (Release Triage Matrix)**
+          | Phân loại vi phạm phát hiện sát giờ release | Rủi ro vận hành / bảo mật thực tế | Quyết định tối ưu |
+          | :--- | :--- | :--- |
+          | **1. Lỗi cấu hình luật / False positive** (vd: rule quét nhầm class test/generated) | `Không có` rủi ro sản phẩm | Sửa lại matcher / `ImportOption` có peer review, chạy lại CI và phát hành |
+          | **2. Vi phạm cục bộ ít rủi ro vận hành** (vd: Controller gọi thẳng QueryRepo hoặc đặt sai package, nhưng logic & test chức năng đều đúng) | Thấp ở runtime; **rủi ro sửa gấp toàn bộ luồng sát giờ cao hơn** | Cấp **Temporary Waiver có hạn xử lý** (vd: 7–14 ngày, Tech Lead ký duyệt + tạo ticket ưu tiên Sprint kế) |
+          | **3. Vi phạm nghiêm trọng** (vd: lộ dữ liệu nhạy cảm `internal`/Entity ra public API, bỏ qua tầng kiểm soát quyền/transaction, hoặc tạo vòng phụ thuộc gây lỗi khởi động bean) | **Cao — ảnh hưởng trực tiếp an toàn/dữ liệu thật** | **CHẶN phát hành** (hoặc roll back PR gây lỗi); vá dứt điểm và chạy lại full regression test trước khi release |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Sát giờ release 2 tiếng, nhánh tổng hợp báo lỗi ArchUnit: "ReportController gọi thẳng ReportJdbcDao".
+          - Triage: Chức năng chỉ đọc báo cáo, toàn bộ test tích hợp & bảo mật đều xanh; nếu tách lại qua UseCase + DTO lúc này phải sửa 6 file và test lại toàn bộ trong gấp gáp.
+          - Quyết định: Tech Lead phê duyệt waiver tạm `ignoreDependency(ReportController, ReportJdbcDao)` kèm `.because("Release 2.4 temporary waiver, fix in ARCH-309 by 2026-05-15")` -> Release an toàn, sửa sạch ngay đầu Sprint sau, đồng thời rà soát vì sao test không chạy sớm ở PR nhánh con!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Hậu kiểm quy trình sau khi xử lý xong:** Câu hỏi quan trọng nhất sau release là *"Tại sao vi phạm này lại lọt qua cổng PR để tới tận bước phát hành cuối cùng mới phát hiện?"* (thường do tắt check ở nhánh con hoặc thiếu job tổng hợp trước merge).
+          - **Bẫy follow-up (*Không biến "Waiver sát giờ release" thành thói quen thường xuyên*):** Nếu liên tục phải xin waiver vào phút chót, cần đưa vào Retrospective để bật bắt buộc chạy ArchUnit ngay tại mọi PR vào nhánh phát triển chính.
+        readmeRelated:
+          anchorList: []

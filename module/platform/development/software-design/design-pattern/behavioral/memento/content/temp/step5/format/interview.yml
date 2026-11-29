@@ -1,0 +1,1444 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, Originator – Memento – Caretaker và Bảo toàn đóng gói"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục đích của mẫu Memento khi cần chụp và khôi phục trạng thái đối tượng mà vẫn bảo toàn tính đóng gói như thế nào?"
+        knowledge: "Nguyên lý cốt lõi của mẫu Memento: tách việc lưu giữ và quản lý lịch sử snapshot ra khỏi đối tượng sở hữu trạng thái mà không phải công khai các trường nội bộ (private state) qua getter/setter, giúp bảo toàn tính đóng gói (encapsulation) và ngăn bên ngoài can thiệp trực tiếp vào trạng thái nội tại khi hỗ trợ undo hoặc checkpoint."
+        answer: |
+          **Trả lời trực diện:**
+          Mẫu **Memento** cho phép chụp và khôi phục trạng thái nội tại của một đối tượng về các mốc trước đó (phục vụ undo, rollback, checkpoint) mà **không cần mở public getter/setter** cho các trường private, nhờ đó bảo toàn hoàn toàn tính đóng gói (encapsulation).
+
+          **Cơ chế bảo toàn đóng gói:**
+          - **Ủy quyền tự chụp & tự khôi phục:** Chỉ đối tượng sở hữu dữ liệu (`Originator`) mới biết cấu trúc nội bộ để đóng gói trạng thái vào một bản chụp (`Memento`) và tự đọc lại bản chụp đó khi `restore()`.
+          - **Tách quản lý lịch sử ra ngoài:** Lớp quản lý lịch sử (`Caretaker`) chỉ lưu giữ danh sách `Memento` như những "hộp đen" bất biến, không đọc và không sửa được chi tiết bên trong.
+          - **Cô lập bất biến nghiệp vụ:** Ngăn các thành phần bên ngoài lợi dụng getter/setter để sửa từng phần trạng thái khiến đối tượng rơi vào trạng thái không hợp lệ.
+
+          **Ví dụ minh họa:**
+          ```java
+          public class Editor {
+              private String content = "";
+              private int cursor = 0; // private, không cần public setCursor()
+              public Snapshot save() { return new Snapshot(content, cursor); }
+              public void restore(Snapshot s) { this.content = s.text(); this.cursor = s.cursor(); }
+              public record Snapshot(String text, int cursor) {}
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Nhiều ứng viên nhầm lẫn việc tạo DTO công khai có đầy đủ setter là Memento — điều đó phá vỡ encapsulation nếu bên ngoài tự tạo hoặc sửa đổi dữ liệu trước khi nạp lại.
+          - *Trade-off:* Đổi lại sự sạch sẽ về đóng gói và tách trách nhiệm (SRP), việc chụp toàn bộ trạng thái nhiều lần có thể tiêu tốn bộ nhớ nếu đối tượng lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt trách nhiệm của Originator, Memento và Caretaker trong một quy trình lưu và khôi phục trạng thái ra sao?"
+        knowledge: "Ranh giới trách nhiệm của 3 vai trò trong Memento: Originator nắm trạng thái nghiệp vụ, tự tạo Memento chứa snapshot hiện tại và tự khôi phục từ Memento đó; Memento đóng gói bản chụp trạng thái dưới dạng bất biến và mờ đục với bên ngoài; Caretaker quản lý lịch sử các Memento (lưu, xếp stack, trao lại cho Originator) mà không đọc hay sửa nội dung bên trong."
+        answer: |
+          **Trả lời trực diện:**
+          Quy trình Memento phân tách rõ ba vai trò: **`Originator`** sở hữu và thao tác trạng thái, **`Memento`** đóng gói bản chụp bất biến mờ đục, và **`Caretaker`** giữ/điều phối lịch sử các bản chụp mà không can thiệp vào nội dung bên trong.
+
+          **Bảng phân biệt trách nhiệm:**
+          | Thành phần | Trách nhiệm chính | Quyền truy cập trạng thái |
+          | --- | --- | --- |
+          | **Originator** | Giữ trạng thái nghiệp vụ; cung cấp `save()` và `restore(m)` | Đọc/ghi toàn bộ trường `private` của chính mình |
+          | **Memento** | Lưu ảnh chụp bất biến tại một thời điểm (có thể kèm metadata nhãn/thời gian) | Chỉ cung cấp trạng thái cho `Originator`, mờ đục với bên ngoài |
+          | **Caretaker** | Giữ stack/danh sách lịch sử, điều phối `undo`/`redo` | Không đọc, không sửa nội dung trạng thái trong `Memento` |
+
+          **Ví dụ minh họa (luồng tương tác):**
+          ```java
+          history.push(editor.save()); // Caretaker yêu cầu Originator chụp Memento
+          editor.type("Hello");        // Originator đổi trạng thái
+          editor.restore(history.pop()); // Caretaker trả lại Memento cho Originator tự khôi phục
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi thiết kế phổ biến:* Đẩy `Deque<Memento>` vào bên trong `Originator` khiến `Originator` gánh luôn vai trò `Caretaker` (vi phạm SRP), hoặc để `Caretaker` đọc trực tiếp trường bên trong `Memento` để tự gán lại cho `Originator`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dựa trên những tiêu chí nào để chọn Memento thay vì chỉ sao chép dữ liệu và lưu ở một nơi khác?"
+        knowledge: "Tiêu chí ưu tiên Memento thay cho sao chép công khai (clone hoặc DTO lộ thiên): đối tượng có trường nội bộ nhạy cảm với bất biến nghiệp vụ không nên phơi bày qua public API, cấu trúc đóng gói có thể tiến hóa mà không muốn làm gãy lớp quản lý lịch sử, và cần tách biệt rạch ròi giữa nghiệp vụ cốt lõi (Originator) với quản trị vòng đời lịch sử (Caretaker)."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn **Memento** thay vì sao chép công khai (`clone()` hoặc copy sang DTO lộ thiên) khi trạng thái nội bộ cần **bảo vệ bất biến nghiệp vụ** khỏi sửa đổi bên ngoài và khi bạn muốn tách rời quản trị lịch sử khỏi cách biểu diễn dữ liệu bên trong của đối tượng.
+
+          **Các tiêu chí quyết định:**
+          - **Bảo vệ bất biến (Invariant protection):** Nếu mở getter/setter để lớp ngoài tự copy và tự set lại từng trường, bất kỳ caller nào cũng có thể gán sai tổ hợp trường (ví dụ `balance` và `version` lệch nhau). Memento buộc quá trình khôi phục phải đi qua `Originator.restore()`.
+          - **Độc lập tiến hóa cấu trúc:** Khi `Originator` đổi cách lưu dữ liệu nội bộ (ví dụ từ `List` sang `Rope` hoặc thêm trường nội bộ), `Caretaker` vẫn không phải sửa vì chỉ làm việc với giao diện mờ đục `Memento`.
+          - **Chọn lọc phạm vi trạng thái:** Khác với `clone()` sao chép máy móc cả tài nguyên sống hoặc cache tạm, Memento cho phép chụp chính xác tập trạng thái nghiệp vụ tối thiểu cần khôi phục.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tránh mở public setInternalBuffer() / setCursor() ra ngoài:
+          // Caretaker chỉ giữ giao diện đánh dấu mờ đục HistoryEntry
+          HistoryEntry checkpoint = document.createMemento("Truoc khi xoa doan");
+          document.restore(checkpoint);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Khi nào không cần Memento:* Nếu đối tượng chỉ là một bản ghi dữ liệu phẳng không có bất biến phức tạp (như DTO cấu hình thuần), giữ một bản sao bất biến hoặc dùng `record` trực tiếp sẽ gọn hơn nhiều so với dựng đầy đủ 3 lớp của Memento.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế ví dụ trình soạn thảo văn bản có thể undo để minh họa các đối tượng tham gia Memento ra sao?"
+        knowledge: "Ánh xạ các thành phần Memento vào trình soạn thảo văn bản: Editor (Originator) giữ nội dung văn bản, vị trí con trỏ và định dạng, cung cấp save() và restore(); EditorMemento (Memento) lưu bản chụp bất biến của văn bản và con trỏ; HistoryManager (Caretaker) giữ ngăn xếp các EditorMemento để điều phối undo/redo mà không cần đọc cấu trúc bên trong của snapshot."
+        answer: |
+          **Trả lời trực diện:**
+          Trong bài toán trình soạn thảo văn bản, ta ánh xạ: **`TextEditor`** làm `Originator`, lớp lồng bất biến **`EditorMemento`** làm `Memento`, và **`HistoryManager`** giữ `Deque<EditorMemento>` làm `Caretaker`.
+
+          **Vai trò cụ thể từng lớp:**
+          - **`TextEditor` (Originator):** Chứa `content`, `cursorPos`; có `save()` đóng gói snapshot hiện tại và `restore(memento)` phục hồi cả nội dung lẫn vị trí con trỏ.
+          - **`EditorMemento` (Memento):** Khai báo `public static final class` bên trong `TextEditor` với constructor `private` và các trường `final` (nội dung + con trỏ) để chỉ `TextEditor` tạo/đọc được dữ liệu chi tiết.
+          - **`HistoryManager` (Caretaker):** Cung cấp `backup(editor)` và `undo(editor)` dùng ngăn xếp LIFO, hoàn toàn không biết đến `content` hay `cursorPos`.
+
+          **Ví dụ minh họa:**
+          ```java
+          public class TextEditor {
+              private String text = "";
+              private int cursor = 0;
+              public EditorMemento save() { return new EditorMemento(text, cursor); }
+              public void restore(EditorMemento m) { this.text = m.text; this.cursor = m.cursor; }
+              public static final class EditorMemento {
+                  private final String text; private final int cursor;
+                  private EditorMemento(String t, int c) { this.text = t; this.cursor = c; }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Quên lưu `cursor` hoặc vùng chọn (`selectionRange`) trong `EditorMemento` khiến sau khi `undo`, chữ quay lại đúng nhưng con trỏ nhảy sai về cuối dòng.
+          - *Mở rộng:* Nếu `HistoryManager` cần hiển thị tên bước trên menu ("Undo: Gõ 'Hello'"), chỉ cần mở một phương thức metadata an toàn trên Memento như `getLabel()`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn những trường dữ liệu nào của Originator phải được chụp để khôi phục đầy đủ một trạng thái hợp lệ như thế nào?"
+        knowledge: "Nguyên tắc xác định tập trạng thái tối thiểu nhưng đầy đủ (minimal complete state): chụp mọi trường cấu thành trạng thái nghiệp vụ và ngữ cảnh tương tác không thể suy diễn lại (như dữ liệu chính, vị trí con trỏ, lựa chọn hiện tại), đảm bảo khi khôi phục toàn bộ bất biến của Originator vẫn nhất quán với nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc chọn lọc là chụp **tập trạng thái tối thiểu nhưng đầy đủ (minimal complete state)**: bao gồm toàn bộ dữ liệu nghiệp vụ gốc và ngữ cảnh tương tác không thể suy diễn lại, đồng thời loại bỏ dữ liệu dẫn xuất có thể tính lại và tài nguyên hạ tầng.
+
+          **Phân loại trường dữ liệu khi thiết kế snapshot:**
+          | Nhóm trường | Có chụp vào Memento? | Ví dụ cụ thể |
+          | --- | --- | --- |
+          | **Trạng thái nghiệp vụ gốc** | **Bắt buộc** | Nội dung văn bản, danh sách dòng hàng, chiết khấu đã áp |
+          | **Ngữ cảnh tương tác không suy diễn được** | **Bắt buộc** | Vị trí con trỏ, tab đang chọn, chế độ chỉnh sửa |
+          | **Trạng thái dẫn xuất / Cache** | **Không** (tính lại sau restore) | Số lượng từ (`wordCount`), tổng tiền đã cache, chỉ mục tìm kiếm |
+          | **Tài nguyên sống / Hạ tầng** | **Không** | Logger, DB connection, UI listener, thread pool |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Trong OrderEditor: lưu items + discountRate (trạng thái gốc)
+          // Không lưu cachedTotal (tính lại từ items & discountRate khi restore)
+          public Memento save() {
+              return new Memento(List.copyOf(items), this.discountRate);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Kiểm tra tính nhất quán:* Sau khi khôi phục tập trường đã chụp, mọi **bất biến chéo giữa các trường** phải khớp hoàn toàn (ví dụ nếu chụp `text` và `cursorPos`, phải đảm bảo `0 <= cursorPos <= text.length()`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích vì sao Caretaker không nên hiểu hoặc chỉnh sửa cấu trúc nội bộ của snapshot như thế nào?"
+        knowledge: "Lý do giữ tính mờ đục (opacity) của Memento đối với Caretaker: tránh ghép nối chặt (tight coupling) giữa bộ quản lý lịch sử và biểu diễn dữ liệu nội bộ của Originator; nếu Caretaker đọc hoặc sửa snapshot, mọi thay đổi cấu trúc bên trong Originator sẽ làm hỏng Caretaker và phá vỡ các bất biến an toàn của bản chụp."
+        answer: |
+          **Trả lời trực diện:**
+          `Caretaker` không được hiểu hay chỉnh sửa nội dung bên trong `Memento` vì làm vậy sẽ phá vỡ tính đóng gói, tạo ghép nối chặt (**tight coupling**) với cấu trúc nội bộ của `Originator` và có thể làm sai lệch điểm khôi phục lịch sử.
+
+          **Ba hệ quả nếu Caretaker đọc/sửa snapshot:**
+          - **Mất khả năng tái sử dụng Caretaker:** Một `HistoryManager` tốt có thể quản lý lịch sử cho nhiều loại tài liệu qua giao diện chung; nếu nó đụng tới trường cụ thể (`text`, `items`), nó bị khóa chặt vào một lớp duy nhất.
+          - **Gãy khi refactor Originator:** Chỉ cần đổi cách lưu dữ liệu nội bộ trong `Originator` (ví dụ đổi `String` thành `StringBuilder` hoặc `List<Line>`), code của `Caretaker` cũng hỏng theo.
+          - **Phá vỡ độ tin cậy của lịch sử:** Nếu `Caretaker` sửa được snapshot trước khi trả lại `Originator`, trạng thái được khôi phục không còn là trạng thái thực sự từng tồn tại trong quá khứ (mất tính toàn vẹn lịch sử).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Caretaker chỉ giao tiếp với marker interface mờ đục SnapshotToken
+          public interface SnapshotToken { String label(); }
+          public class HistoryCaretaker {
+              private final Deque<SnapshotToken> stack = new ArrayDeque<>();
+              public void push(SnapshotToken token) { stack.push(token); }
+              public SnapshotToken pop() { return stack.pop(); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Ngoại lệ có kiểm soát:* `Caretaker` chỉ nên biết **siêu dữ liệu hiển thị hoặc quản trị** (như `timestamp`, `stepLabel`, `estimatedBytes`) thông qua giao diện hẹp (narrow interface), tuyệt đối không đụng tới payload nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế giao diện Memento để Originator có thể khôi phục trạng thái nhưng Caretaker chỉ được lưu giữ và trao lại ra sao?"
+        knowledge: "Kỹ thuật thiết kế hai giao diện (Wide & Narrow Interfaces): cung cấp narrow interface công khai cho Caretaker (chỉ có siêu dữ liệu như tên bước hoặc thời gian tạo, không có phương thức truy cập trạng thái) và wide interface hoặc lớp nội bộ lồng nhau (private static class hoặc package-private trong Java) chỉ Originator mới truy cập được dữ liệu snapshot."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Java, kỹ thuật chuẩn là áp dụng **mô hình hai giao diện (Narrow & Wide Interface)** bằng cách cho `Caretaker` giữ một `interface` công khai không có phương thức dữ liệu (narrow), còn dữ liệu thật nằm trong lớp `private static` lồng bên trong `Originator` (wide).
+
+          **So sánh hai cách triển khai phổ biến trong Java:**
+          | Cách thiết kế | Cơ chế kiểm soát truy cập | Ưu / Nhược điểm |
+          | --- | --- | --- |
+          | **Inner private class + Public Marker Interface** | `Caretaker` chỉ thấy `interface Memento {}`; `Originator` ép kiểu nội bộ sang `PrivateMemento` | Che giấu 100% ở mức biên dịch; `Originator` cần kiểm tra `instanceof` khi `restore()` |
+          | **Package-private class + Public narrow interface** | `MementoImpl` đặt cùng package với `Originator`, constructor/getter là package-private | Tách được file riêng khỏi `Originator`, nhưng lớp khác trong cùng package vẫn thấy được |
+
+          **Ví dụ minh họa:**
+          ```java
+          public interface Memento { String getDescription(); } // Narrow interface cho Caretaker
+
+          public class Account {
+              private int balance;
+              public Memento save() { return new AccountMemento(balance); }
+              public void restore(Memento m) {
+                  if (!(m instanceof AccountMemento am)) throw new IllegalArgumentException("Invalid memento");
+                  this.balance = am.balance; // Truy cập private field của inner class!
+              }
+              private static final class AccountMemento implements Memento {
+                  private final int balance;
+                  private AccountMemento(int balance) { this.balance = balance; }
+                  @Override public String getDescription() { return "Snapshot"; }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi dùng `private static class` + ép kiểu trong `restore(Memento m)`, luôn kiểm tra `m instanceof AccountMemento` (và đối chiếu `originatorId` nếu có nhiều instance `Account`) để tránh nhận nhầm Memento từ một `Account` khác.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Snapshot bất biến, Sao chép sâu và Phạm vi trạng thái cần lưu"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt snapshot bất biến với một đối tượng tham chiếu có thể bị thay đổi sau thời điểm lưu như thế nào?"
+        knowledge: "Khác biệt giữa snapshot bất biến (immutable snapshot — mọi trường dữ liệu độc lập, không setter và được khóa cứng tại thời điểm chụp) với bản ghi chỉ giữ tham chiếu tới thực thể khả biến (mutable reference — giá trị nhìn thấy qua snapshot tiếp tục biến đổi theo Originator làm mất ý nghĩa điểm khôi phục)."
+        answer: |
+          **Trả lời trực diện:**
+          **Snapshot bất biến** đóng băng giá trị trạng thái tại đúng thời điểm chụp và tách biệt hoàn toàn khỏi các thay đổi tương lai của `Originator`; ngược lại, lưu **tham chiếu tới đối tượng khả biến (mutable)** khiến snapshot bị biến đổi theo `Originator` và làm mất tác dụng quay lui.
+
+          **Bảng so sánh:**
+          | Tiêu chí | Snapshot bất biến (Immutable) | Bản ghi giữ tham chiếu khả biến (Mutable Ref) |
+          | --- | --- | --- |
+          | **Giá trị sau khi Originator sửa** | Giữ nguyên trạng thái lịch sử tại lúc chụp | Bị thay đổi ngầm theo Originator (aliasing) |
+          | **An toàn khi chia sẻ/redo** | An toàn tuyệt đối, không bị caller sửa chui | Dễ sinh lỗi khó truy vết khi undo/redo nhiều bước |
+          | **Chi phí tạo** | Tốn chi phí copy hoặc structural sharing | Rẻ lúc chụp nhưng sai về mặt ngữ nghĩa |
+
+          **Ví dụ minh họa:**
+          ```java
+          // SAI: giữ thẳng tham chiếu List mutable của Originator
+          record BadMemento(List<String> items) {}
+          // ĐÚNG: khóa bản sao bất biến độc lập tại thời điểm chụp
+          record GoodMemento(List<String> items) {
+              GoodMemento { items = List.copyOf(items); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Điểm dễ nhầm:* Khai báo trường là `private final List<String> items` chỉ khóa **tham chiếu biến `items`** (không gán lại list khác), chứ **không khóa nội dung bên trong list** nếu không gọi `List.copyOf()` hoặc sao chép mới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những hậu quả nào xảy ra nếu Memento giữ tham chiếu tới một danh sách mutable do Originator tiếp tục sửa đổi?"
+        knowledge: "Rủi ro aliasing (shared mutable reference) trong Memento: mọi thao tác thêm, xóa hoặc sửa phần tử của Originator trên danh sách dùng chung sẽ âm thầm làm biến dạng cả các Memento đã lưu trước đó, khiến thao tác undo trả về trạng thái hiện tại sai lệch thay vì trạng thái lịch sử và tạo lỗi khó tái hiện."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu `Memento` giữ cùng tham chiếu tới `List` mà `Originator` tiếp tục chỉnh sửa (**aliasing**), mọi thao tác thêm/xóa trên `Originator` sẽ **âm thầm sửa luôn các Memento đã lưu trước đó**, biến thao tác `undo()` thành vô nghĩa.
+
+          **Các hậu quả nghiêm trọng:**
+          - **Mất toàn bộ lịch sử thực sự:** Tất cả các Memento trong stack đều trỏ tới cùng một `List`, nên dù `undo()` về bất kỳ bước nào cũng chỉ thấy dữ liệu hiện tại mới nhất.
+          - **Hỏng cả `restore()` lẫn tương lai:** Nếu `restore()` gán lại chính tham chiếu `List` đó mà không copy ra bản làm việc mới, các sửa đổi tiếp theo lại tiếp tục làm hỏng bản snapshot đang nằm trong lịch sử.
+          - **Lỗi khó debug (Heisenbug):** Khi chạy đơn lẻ một bước có thể khó thấy ngay, nhưng chạy chuỗi `edit -> save -> edit -> undo` mới lộ ra lịch sử bị ghi đè chéo.
+
+          **Ví dụ minh họa:**
+          ```java
+          List<String> active = new ArrayList<>(List.of("A"));
+          BadMemento m1 = new BadMemento(active); // giữ chung tham chiếu active
+          active.add("B");                        // m1.items() giờ cũng chứa ["A", "B"]!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nguyên tắc kép:* Phải sao chép phòng vệ ở **cả hai chiều** — lúc `save()` (copy từ `Originator` vào `Memento`) và lúc `restore()` (copy từ `Memento` trả lại vùng nhớ làm việc của `Originator` nếu `Originator` dùng collection mutable).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn shallow copy hay deep copy khi trạng thái chứa nhiều đối tượng lồng nhau dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí chọn shallow copy (chỉ an toàn cho kiểu nguyên thủy và đối tượng bất biến thực sự) so với deep copy/defensive copy (bắt buộc với đồ thị đối tượng lồng nhau khả biến để cắt đứt aliasing), kết hợp kỹ thuật cấu trúc dữ liệu bền vững (copy-on-write hoặc structural sharing) khi sao chép sâu toàn bộ quá tốn kém."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ chọn **shallow copy** khi toàn bộ các trường và phần tử con bên trong đều là kiểu nguyên thủy hoặc **đối tượng bất biến thực sự** (như `String`, `BigDecimal`, `record` không chứa list mutable); ngược lại, bắt buộc dùng **deep copy** (hoặc cấu trúc dữ liệu chia sẻ bất biến) nếu có bất kỳ đối tượng lồng nhau nào còn khả biến.
+
+          **Tiêu chí lựa chọn cụ thể:**
+          | Tình huống đồ thị đối tượng | Chiến lược chọn | Lý do |
+          | --- | --- | --- |
+          | Chỉ chứa primitive / `String` / immutable VO | **Shallow copy** | Không thể phát sinh aliasing vì phần tử con không đổi được |
+          | Chứa `List<MutableItem>`, cây/đồ thị node tự sửa | **Deep copy** | Cắt đứt tham chiếu tới từng node con khả biến |
+          | Đồ thị rất lớn nhưng mỗi bước chỉ sửa một nhánh nhỏ | **Copy-on-Write / Structural Sharing** | Chỉ tạo bản sao cho nhánh thay đổi, chia sẻ các nhánh bất biến còn lại |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Deep copy cho danh sách đối tượng OrderLine có thể thay đổi số lượng:
+          List<OrderLine> snapshotLines = this.lines.stream()
+              .map(line -> new OrderLine(line.getSku(), line.getQty()))
+              .toList(); // Trả về danh sách không đổi chứa các bản sao độc lập
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* `List.copyOf(lines)` chỉ là **shallow copy cho cấu trúc danh sách** — nếu phần tử `OrderLine` bên trong vẫn có setter `line.setQty(99)`, snapshot vẫn bị hỏng thông qua tham chiếu tới từng phần tử!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn bảo đảm các value object hoặc collection trong snapshot không thể bị thay đổi ngoài ý muốn như thế nào?"
+        knowledge: "Kỹ thuật phòng vệ tính bất biến (defensive immutability) trong Java: dùng final cho lớp và trường, tạo bản sao phòng vệ khi khởi tạo snapshot (List.copyOf(), Map.copyOf(), Collections.unmodifiableList trên bản đã copy), sao chép sâu từng phần tử nếu phần tử còn khả biến và không trả ra tham chiếu collection nội bộ."
+        answer: |
+          **Trả lời trực diện:**
+          Để khóa chặt tính bất biến cho snapshot trong Java, cần kết hợp: khai báo **`final` cho lớp và các trường**, **sao chép phòng vệ khi nhận dữ liệu đầu vào** (`List.copyOf`, `Map.copyOf`), chuyển phần tử con thành immutable Value Object và không bao giờ trả trực tiếp collection mutable ra ngoài.
+
+          **Checklist 4 bước phòng vệ trong Java:**
+          - **Khóa kế thừa & gán lại trường:** Khai báo `public final class` (hoặc `record`) với mọi trường `private final`.
+          - **Phòng vệ đầu vào:** Trong constructor của Memento, luôn tạo bản copy mới (`List.copyOf(input)` thay vì giữ nguyên `Collections.unmodifiableList(input)` — vì nếu dùng `unmodifiableList` bọc quanh `ArrayList` gốc, chủ sở hữu `ArrayList` gốc vẫn sửa được!).
+          - **Bất biến hóa phần tử con:** Dùng `record` hoặc class immutable cho mọi Value Object nằm trong collection.
+          - **Không để lộ tham chiếu thô:** Các getter nội bộ của Memento chỉ trả về kiểu bất biến hoặc bản copy mới.
+
+          **Ví dụ minh họa:**
+          ```java
+          public record CartSnapshot(List<CartItemVo> items, Map<String, String> coupons) {
+              public CartSnapshot {
+                  items = List.copyOf(items);     // Cắt đứt hoàn toàn với ArrayList truyền vào
+                  coupons = Map.copyOf(coupons);  // Không chấp nhận null và không cho phép put/remove
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy `Collections.unmodifiableList(list)`:* Nó chỉ tạo một **view chỉ đọc** bọc trên `list` gốc; ai còn giữ tham chiếu tới `list` gốc vẫn gọi `list.add(...)` làm đổi snapshot. Dùng `List.copyOf(...)` an toàn hơn hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế thao tác createMemento và restore để trách nhiệm kiểm tra bất biến vẫn thuộc Originator ra sao?"
+        knowledge: "Giữ quyền kiểm soát bất biến tại Originator: createMemento() đóng gói bản chụp nhất quán trực tiếp từ trạng thái nội bộ đang hợp lệ, còn restore(memento) xác thực tính hợp lệ, tương thích và các ràng buộc nghiệp vụ trước khi ghi đè lên trường nội bộ của Originator (hoặc khôi phục nguyên tử) thay vì để Caretaker tự gán từng trường."
+        answer: |
+          **Trả lời trực diện:**
+          Để quyền kiểm tra bất biến luôn nằm ở `Originator`, mọi tạo lập snapshot phải đi qua `Originator.createMemento()` (đóng gói từ trạng thái đã hợp lệ) và mọi phục hồi phải đi qua `Originator.restore(memento)` với bước **xác thực tiền điều kiện và ghi đè nguyên tử** trước khi cập nhật các trường.
+
+          **Quy trình chuẩn trong `createMemento()` và `restore()`:**
+          - **Trong `createMemento()`:** Kiểm tra `Originator` không ở trạng thái dở dang, đóng gói toàn bộ nhóm trường ràng buộc lẫn nhau vào một snapshot đồng nhất.
+          - **Trong `restore(Memento m)`:**
+            1. Kiểm tra `m != null`, đúng kiểu Memento nội bộ, đúng `originatorId` và `schemaVersion`.
+            2. Xác thực các bất biến nghiệp vụ của dữ liệu trong Memento (ví dụ `balance >= 0`, `cursor <= text.length()`).
+            3. Chỉ khi mọi kiểm tra đều đạt mới gán toàn bộ trường mới vào `Originator` (tránh gán nửa chừng nếu bước kiểm tra sau ném lỗi).
+
+          **Ví dụ minh họa:**
+          ```java
+          public void restore(Memento m) {
+              if (!(m instanceof State s) || !this.id.equals(s.originatorId))
+                  throw new IllegalArgumentException("Snapshot khong hop le hoac sai doi tuong");
+              if (s.cursor < 0 || s.cursor > s.text.length())
+                  throw new IllegalStateException("Vi pham bat bien con tro");
+              this.text = s.text;
+              this.cursor = s.cursor;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao không gán từng trường ngoài Originator?* Vì `Caretaker` không biết quy tắc liên hệ giữa `text` và `cursor`, hay giữa `items` và `discountCode`; giao toàn bộ `restore()` cho `Originator` giúp bảo vệ tính hợp lệ ở một điểm duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi trạng thái chụp chứa dữ liệu tạm hoặc cache có thể tính lại, bạn quyết định loại trừ chúng bằng những tiêu chí nào?"
+        knowledge: "Tiêu chí phân tách trạng thái gốc (essential/canonical state) và trạng thái dẫn xuất (derived/cached state): loại bỏ các bộ đệm, chỉ mục tra cứu phụ hoặc kết quả tổng hợp có thể tính lại tất định từ trạng thái gốc để giảm kích thước Memento, thay vào đó đánh dấu làm mất hiệu lực (invalidate) hoặc tính lại sau khi restore()."
+        answer: |
+          **Trả lời trực diện:**
+          Ta loại trừ dữ liệu khỏi `Memento` nếu nó là **trạng thái dẫn xuất (derived/cached state)** có thể tính lại tất định từ trạng thái gốc, và khi `restore()` chỉ cần **xóa/vô hiệu hóa cache** để tính lại theo nhu cầu.
+
+          **Tiêu chí phân tách cụ thể:**
+          - **Tính tất định từ nguồn gốc:** Nếu trường B luôn suy ra 100% từ trường A (ví dụ `wordCount`, `renderedHtml`, `totalAmount`, `searchIndex`), **không chụp B**.
+          - **Đánh đổi dung lượng vs chi phí tái tính:** Chỉ cân nhắc lưu kèm dữ liệu dẫn xuất nếu việc tính lại cực kỳ đắt đỏ (mất nhiều giây CPU) và kích thước cache nhỏ hơn nhiều so với lợi ích tiết kiệm thời gian lúc `undo`.
+          - **An toàn đồng bộ sau `restore()`:** Trong `restore()`, bắt buộc gọi `invalidateCaches()` hoặc `recomputeDerivedFields()` để tránh trường hợp dữ liệu gốc quay về `S1` nhưng cache dẫn xuất vẫn giữ kết quả của `S2`!
+
+          **Ví dụ minh họa:**
+          ```java
+          public void restore(Memento m) {
+              State s = (State) m;
+              this.lines = new ArrayList<>(s.lines); // Chỉ chụp danh sách dòng gốc
+              this.cachedWordCount = null;           // Vô hiệu hóa cache dẫn xuất -> tự tính lại khi cần
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy kinh điển:* Quên vô hiệu hóa `cachedWordCount` trong `restore()` là lỗi hay gặp nhất khiến giao diện sau khi Undo hiển thị văn bản cũ nhưng bộ đếm từ vẫn là số cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt trạng thái có ý nghĩa nghiệp vụ với chi tiết hạ tầng không nên đưa vào Memento như thế nào?"
+        knowledge: "Phân ranh giới giữa trạng thái miền (domain state — dữ liệu người dùng và ngữ cảnh nghiệp vụ cần hoàn tác) với trạng thái hạ tầng hoặc vòng đời (logger, kết nối mạng, thread, listener giao diện, bộ đếm metric), tránh đưa chi tiết kỹ thuật gắn với phiên chạy hiện tại vào Memento gây rò rỉ tài nguyên hoặc lỗi khi khôi phục."
+        answer: |
+          **Trả lời trực diện:**
+          **Trạng thái nghiệp vụ (domain state)** là dữ liệu và lựa chọn người dùng cần quay lui về quá khứ; còn **chi tiết hạ tầng/vòng đời** (kết nối DB, socket, logger, UI event listener, thread pool) gắn với môi trường chạy hiện tại và **tuyệt đối không đưa vào Memento**.
+
+          **Bảng phân ranh giới:**
+          | Khía cạnh | Đưa vào Memento (Domain State) | Loại khỏi Memento (Infrastructure / Runtime) |
+          | --- | --- | --- |
+          | **Ví dụ** | Nội dung tài liệu, bộ lọc đã chọn, bước quy trình | `Connection`, `Socket`, `Logger`, `Observer/Listener` |
+          | **Khi `restore()`** | Phải quay về đúng giá trị tại thời điểm chụp | Phải giữ nguyên thực thể đang hoạt động của tiến trình hiện tại |
+          | **Rủi ro nếu chụp nhầm** | Thiếu dữ liệu khôi phục nghiệp vụ | Rò rỉ tài nguyên, dùng lại kết nối đã đóng, lỗi `NotSerializableException` |
+
+          **Ví dụ minh họa:**
+          ```java
+          public class DocumentSession {
+              private String content;                     // CHỤP: trạng thái nghiệp vụ
+              private transient List<Listener> listeners; // KHÔNG CHỤP: gắn với UI phiên hiện tại
+              private transient DataSource dataSource;    // KHÔNG CHỤP: hạ tầng kết nối
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi hay gặp với Event Listener:* Nếu lỡ lưu và ghi đè `listeners` trong `restore()`, các thành phần UI mới đăng ký sau thời điểm chụp sẽ bị mất kết nối sự kiện khi người dùng nhấn Undo.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Caretaker và Thiết kế lịch sử Undo/Redo"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức Caretaker lưu lịch sử nhiều Memento mà không phải biết ý nghĩa của các trường trạng thái ra sao?"
+        knowledge: "Thiết kế Caretaker độc lập ngữ nghĩa: Caretaker chỉ làm việc qua giao diện mờ đục Memento (hoặc kèm siêu dữ liệu hiển thị như nhãn thao tác và timestamp), điều phối quy trình gọi originator.save() và originator.restore(memento) mà không cần kiểm tra kiểu hay đọc bất kỳ trường nghiệp vụ nào."
+        answer: |
+          **Trả lời trực diện:**
+          `Caretaker` chỉ cần giữ danh sách hoặc ngăn xếp các đối tượng thuộc **giao diện hẹp mờ đục** (ví dụ `Memento` chỉ cung cấp `label()` và `createdAt()`) và điều phối `originator.save()` / `originator.restore(m)` mà không bao giờ ép kiểu hay đọc trường nghiệp vụ bên trong.
+
+          **Cấu trúc tổ chức tách bạch:**
+          - **Hợp đồng `HistoryTarget` (hoặc truyền thẳng `Originator`):** Cung cấp đúng hai phương thức `save()` và `restore(Memento)`.
+          - **Lưu trữ mờ đục:** `Caretaker` chứa `Deque<Memento>` (hoặc `List<Memento>`), có thể dùng chung cho `TextEditor`, `CanvasBoard`, hay `FormWizard` mà không phải sửa code khi các lớp đó thêm/bớt trường.
+          - **Metadata hiển thị tách biệt:** Nếu UI cần hiện danh sách lịch sử ("14:02 - Đổi tiêu đề"), `Memento` chỉ trả về chuỗi mô tả ngắn, không lộ payload trạng thái.
+
+          **Ví dụ minh họa:**
+          ```java
+          public interface Memento { String label(); }
+          public interface Restorable { Memento save(String label); void restore(Memento m); }
+
+          public class UndoManager {
+              private final Deque<Memento> history = new ArrayDeque<>();
+              public void checkpoint(Restorable target, String label) { history.push(target.save(label)); }
+              public void undo(Restorable target) { if (!history.isEmpty()) target.restore(history.pop()); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý:* Nếu một `UndoManager` quản lý nhiều `Originator` khác nhau cùng lúc, cần đảm bảo không truyền nhầm Memento của `EditorA` sang `restore()` của `EditorB` bằng định danh nguồn gốc hoặc tách `Caretaker` theo từng thực thể.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng stack hoặc cấu trúc có con trỏ lịch sử để xây dựng thao tác undo và redo như thế nào?"
+        knowledge: "Hai cách tổ chức cấu trúc lịch sử trong Caretaker: mô hình hai ngăn xếp (Undo Stack lưu trạng thái trước đó, Redo Stack lưu trạng thái vừa hoàn tác) hoặc danh sách tuần tự kết hợp con trỏ vị trí hiện tại (currentIndex), trong đó mọi thao tác undo/redo đều dịch chuyển đồng bộ trạng thái hiện tại của Originator và con trỏ lịch sử."
+        answer: |
+          **Trả lời trực diện:**
+          Có hai mô hình chuẩn trong `Caretaker`: dùng **hai ngăn xếp (`undoStack` + `redoStack`)** để đẩy qua lại giữa hai đầu, hoặc dùng **một `List<Memento>` kèm con trỏ `currentIndex`** trỏ tới trạng thái đang hoạt động.
+
+          **Bảng so sánh hai mô hình:**
+          | Tiêu chí | Hai Stack (`undoStack` + `redoStack`) | List + Con trỏ (`currentIndex`) |
+          | --- | --- | --- |
+          | **Thao tác Undo** | Đẩy trạng thái hiện tại vào `redoStack`, pop `undoStack` để `restore()` | Giảm `currentIndex--`, lấy `history.get(currentIndex)` để `restore()` |
+          | **Thao tác Redo** | Đẩy trạng thái hiện tại vào `undoStack`, pop `redoStack` để `restore()` | Tăng `currentIndex++`, lấy `history.get(currentIndex)` để `restore()` |
+          | **Hiển thị timeline UI** | Cần ghép 2 stack lại nếu muốn liệt kê toàn bộ | Duyệt thẳng `List` và đánh dấu vị trí `currentIndex` |
+
+          **Ví dụ minh họa (List + Con trỏ):**
+          ```java
+          // Khởi tạo: history = [S0], currentIndex = 0
+          // Sau 2 lần sửa: history = [S0, S1, S2], currentIndex = 2
+          public void undo(Editor ed) {
+              if (currentIndex > 0) ed.restore(history.get(--currentIndex));
+          }
+          public void redo(Editor ed) {
+              if (currentIndex + 1 < history.size()) ed.restore(history.get(++currentIndex));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy kinh điển với mô hình 2 Stack:* Nhiều người quên đẩy snapshot của **trạng thái hiện tại** vào `redoStack` trước khi pop `undoStack` -> kết quả là nhấn `Undo` được nhưng nhấn `Redo` bị mất bước vừa hoàn tác!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý lịch sử redo ra sao nếu người dùng undo vài bước rồi tạo một thay đổi mới?"
+        knowledge: "Quy tắc duy trì lịch sử tuyến tính (linear history truncation): khi người dùng thực hiện thay đổi mới sau khi đã undo, phải xóa bỏ toàn bộ nhánh tương lai trong Redo Stack (hoặc các phần tử phía sau con trỏ hiện tại) trước khi ghi nhận snapshot mới để tránh mâu thuẫn trình tự trạng thái (trừ thiết kế lịch sử rẽ nhánh dạng cây)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong mô hình lịch sử tuyến tính chuẩn, ngay khi người dùng thực hiện một **thay đổi mới sau khi đã `undo`**, `Caretaker` bắt buộc phải **xóa sạch toàn bộ nhánh tương lai** (`redoStack.clear()` hoặc cắt bỏ mọi phần tử có `index > currentIndex`) trước khi lưu snapshot mới.
+
+          **Vì sao phải cắt bỏ nhánh Redo cũ?**
+          - **Tránh mâu thuẫn trạng thái:** Các snapshot trong `redoStack` được sinh ra dựa trên nhánh lịch sử cũ; nếu giữ lại rồi cho người dùng `redo` sau khi đã rẽ sang chỉnh sửa mới, trình tự trạng thái sẽ nhảy cóc phi logic.
+          - **Giải phóng bộ nhớ sớm:** Các Memento thuộc nhánh bị hủy không còn dùng tới sẽ được Garbage Collector thu hồi ngay.
+
+          **Ví dụ minh họa (List + Con trỏ):**
+          ```java
+          // history = [S0, S1, S2, S3], người dùng undo 2 lần -> currentIndex = 1 (đang ở S1)
+          public void recordNewState(Memento next) {
+              while (history.size() - 1 > currentIndex) {
+                  history.remove(history.size() - 1); // Xóa S2, S3
+              }
+              history.add(next);
+              currentIndex = history.size() - 1;      // history = [S0, S1, S_new], currentIndex = 2
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Follow-up thường gặp:* Nếu sản phẩm yêu cầu **không mất nhánh cũ** (như Undo Tree trong Vim/Emacs hoặc phần mềm đồ họa chuyên nghiệp), ta thay `List` tuyến tính bằng cấu trúc **cây lịch sử (History Tree)** nơi mỗi nút giữ `parent` và danh sách `children`, nhưng giao diện và bộ nhớ sẽ phức tạp hơn đáng kể.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định thời điểm tạo snapshot trước hay sau một thay đổi để undo luôn quay về trạng thái mong đợi như thế nào?"
+        knowledge: "Kỷ luật thời điểm chụp snapshot (Pre-change vs Post-change Snapshot): với mô hình lưu trạng thái trước thay đổi, phải chụp ngay trước khi biến đổi thành công (và giữ snapshot trạng thái hiện tại vào Redo khi undo); với mô hình danh sách trạng thái hoàn chỉnh kèm con trỏ, chụp trạng thái khởi tạo ban đầu và chụp sau mỗi thao tác thành công để tránh lệch một bước (off-by-one) hoặc mất trạng thái mới nhất khi redo."
+        answer: |
+          **Trả lời trực diện:**
+          Thời điểm chụp phải nhất quán theo mô hình cấu trúc lịch sử bạn chọn: **chụp ngay trước khi thay đổi (Pre-change)** với mô hình 2 stack, hoặc **chụp trạng thái gốc ban đầu + chụp ngay sau mỗi thao tác thành công (Post-change)** với mô hình `List + currentIndex`.
+
+          **So sánh hai kỷ luật thời điểm chụp:**
+          | Mô hình | Thời điểm gọi `save()` | Rủi ro nếu làm sai |
+          | --- | --- | --- |
+          | **Pre-change (2 Stack)** | Trước khi áp dụng thay đổi (chỉ đẩy vào `undoStack` nếu thao tác thành công) | Nếu thao tác thất bại giữa chừng mà đã push trước -> tạo snapshot rác trùng trạng thái hiện tại |
+          | **Post-change (List + Index)** | Chụp `S0` lúc khởi tạo; sau mỗi thao tác thành công, cắt nhánh redo và thêm `S_i` | Quên chụp `S0` ban đầu -> không thể undo về trạng thái gốc; hoặc chụp trước khi đổi -> lệch 1 bước (`off-by-one`) |
+
+          **Ví dụ minh họa (Pre-change an toàn khi thao tác có thể lỗi):**
+          ```java
+          Memento before = editor.save(); // Chụp tạm trước khi sửa
+          editor.applyChange(input);      // Nếu ném lỗi, dòng dưới không chạy -> không làm bẩn history!
+          undoStack.push(before);
+          redoStack.clear();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy lệch một bước (off-by-one):* Trộn lẫn Pre-change và Post-change làm lần nhấn `Ctrl+Z` đầu tiên trả về chính trạng thái hiện tại (không có gì thay đổi), buộc người dùng phải bấm `Ctrl+Z` hai lần mới lùi được 1 bước.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định khi nào nhiều thao tác nhỏ nên được gom thành một bước undo duy nhất theo tiêu chí trải nghiệm người dùng nào?"
+        knowledge: "Kỹ thuật gom nhóm snapshot (Snapshot Coalescing / Transaction Grouping): hợp nhất các thay đổi liên tiếp cùng loại trong khoảng thời gian ngắn (như gõ liên tiếp một từ hoặc kéo thanh trượt) dựa trên khoảng lặng thời gian (debounce), ranh giới từ/ngữ nghĩa hoặc khối giao dịch người dùng để undo không quá vụn vặt nhưng cũng không làm mất quá nhiều công sức."
+        answer: |
+          **Trả lời trực diện:**
+          Ta gom nhiều thao tác nhỏ thành **một bước undo duy nhất (Snapshot Coalescing)** khi các thao tác đó cùng bản chất, xảy ra liên tục trong một khoảng thời gian ngắn hoặc thuộc về một thao tác kéo/nhập liên hoàn (như gõ một từ, kéo thanh trượt màu).
+
+          **Ba tiêu chí UX để gom nhóm:**
+          - **Ngưỡng thời gian lặng (Debounce / Time window):** Các phím gõ liên tiếp cách nhau `< 500ms–1000ms` gộp chung một bước; khi người dùng dừng tay quá ngưỡng mới chốt một Memento mới.
+          - **Ranh giới ngữ nghĩa (Semantic boundary):** Tách bước mới khi gặp dấu cách, dấu chấm câu, xuống dòng, hoặc khi người dùng chuyển từ gõ chữ sang xóa/dán.
+          - **Ranh giới tương tác kéo thả (Gesture transaction):** Khi kéo thanh trượt kích thước hay kéo thả hình khối trên canvas, chỉ chụp **1 Memento lúc `mouseDown`** (thay vì hàng trăm bước trong `mouseMove`) và chốt vào lịch sử lúc `mouseUp`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Khi nhận phím mới: nếu cùng loại INSERT và cách lần trước < 800ms -> giữ nguyên snapshot cũ ở đỉnh
+          if (sameActionType && (nowMs - lastEditMs) < 800 && !isWordBoundary(ch)) {
+              editor.typeChar(ch); // Không tạo thêm Memento mới
+          } else {
+              undoStack.push(editor.save());
+              editor.typeChar(ch);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cân bằng UX:* Gom quá thưa (ví dụ 30 giây mới chụp 1 lần) khiến 1 lần Undo làm mất cả đoạn văn; gom quá dày (mỗi ký tự 1 bước) khiến người dùng phải nhấn `Ctrl+Z` hàng chục lần và phình bộ nhớ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo đảm undo một chuỗi thay đổi có phụ thuộc lẫn nhau không để Originator ở trạng thái trung gian sai như thế nào?"
+        knowledge: "Mô hình gộp bước nguyên tử (Composite/Batch Snapshot Boundary): khi nhiều biến đổi nhỏ thuộc cùng một hành động nghiệp vụ có ràng buộc liên đới, chỉ chụp một Memento duy nhất trước khi bắt đầu toàn bộ chuỗi (hoặc gắn thẻ nhóm nguyên tử) để một lần undo đưa Originator về thẳng trạng thái hợp lệ ban đầu, không dừng ở giữa chừng."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều thay đổi nhỏ gắn với nhau bởi một ràng buộc nghiệp vụ (ví dụ "Di chuyển nút A + cập nhật lại các cạnh nối tới A", hoặc "Xóa dòng hàng + tính lại khuyến mãi đơn"), ta phải bọc chúng trong một **ranh giới giao dịch undo nguyên tử (Batch/Transaction Boundary)** và chỉ ghi nhận **1 Memento duy nhất** trước toàn bộ chuỗi.
+
+          **Cơ chế thực hiện:**
+          - **Transaction Scope (`beginTransaction()` / `commitTransaction()`):** Khi bắt đầu thao tác phức hợp, `Caretaker` chụp `initialSnapshot` và bật cờ `inBatch = true` (hoặc tăng biến đếm `batchDepth++` để hỗ trợ lồng nhau).
+          - **Bỏ qua snapshot trung gian:** Mọi thao tác con gọi bên trong khối batch không được đẩy snapshot vào stack chính.
+          - **Chốt hoặc hoàn nguyên:** Khi `commitTransaction()`, chỉ push `initialSnapshot` một lần duy nhất; nếu batch lỗi giữa chừng (`rollbackTransaction()`), gọi `restore(initialSnapshot)` để `Originator` không bao giờ kẹt ở trạng thái nửa vời.
+
+          **Ví dụ minh họa:**
+          ```java
+          history.beginBatch(canvas); // Chụp 1 Memento duy nhất trước khi di chuyển nhóm
+          try {
+              canvas.moveShape("Node1", 10, 20);
+              canvas.rerouteConnectedEdges("Node1");
+              history.commitBatch();
+          } catch (RuntimeException ex) {
+              history.rollbackBatch(canvas); // Quay ngay về trạng thái hợp lệ ban đầu
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lồng nhau (Nested batches):* Dùng biến đếm độ sâu `batchDepth` thay vì boolean đơn lẻ, để nếu một hàm batch gọi lồng một hàm batch con khác thì chỉ khi `batchDepth` giảm về `0` mới thực sự chốt vào stack lịch sử.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế xử lý khi không còn snapshot để undo hoặc không còn bước để redo mà không làm hỏng lịch sử ra sao?"
+        knowledge: "Xử lý điều kiện biên an toàn của lịch sử (Boundary Guarding): kiểm tra rỗng hoặc biên trước khi thao tác stack hay dịch con trỏ, trả về kết quả no-op (hoặc trạng thái boolean báo không thể thực hiện) kết hợp cung cấp thuộc tính canUndo()/canRedo() cho giao diện vô hiệu hóa nút bấm mà không làm thay đổi trạng thái Originator hay hỏng cấu trúc con trỏ."
+        answer: |
+          **Trả lời trực diện:**
+          Ở hai đầu biên lịch sử (`undo` khi ở gốc, `redo` khi ở đỉnh mới nhất), `Caretaker` phải xử lý theo kiểu **phòng vệ an toàn (no-op hoặc trả `false`)**, không ném lỗi crash luồng UI, không dịch chuyển con trỏ vượt biên và cung cấp `canUndo()` / `canRedo()` cho giao diện.
+
+          **Các nguyên tắc xử lý biên:**
+          - **Kiểm tra ranh giới trước khi thay đổi chỉ số:** Với `List + currentIndex`, chỉ undo khi `currentIndex > 0` và chỉ redo khi `currentIndex < history.size() - 1`; tuyệt đối không để `currentIndex` thành `-1` hoặc `>= size()`.
+          - **Không tạo tác dụng phụ giả:** Khi không thể undo/redo, không được gọi `originator.restore(...)`, không được sửa stack đối ứng (`redoStack`/`undoStack`).
+          - **API phản hồi trạng thái rõ ràng:** Trả về `boolean` (`true` nếu có thay đổi, `false` nếu chạm biên) và cung cấp `canUndo()` / `canRedo()` để UI tự động disable nút bấm.
+
+          **Ví dụ minh họa:**
+          ```java
+          public boolean canUndo() { return !undoStack.isEmpty(); }
+          public boolean undo(Editor editor) {
+              if (!canUndo()) return false; // No-op an toàn, giữ nguyên Originator và stack
+              redoStack.push(editor.save());
+              editor.restore(undoStack.pop());
+              return true;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao không ném `EmptyStackException`?* Vì người dùng bấm giữ `Ctrl+Z` vượt quá lịch sử là thao tác tương tác bình thường trên UI — ném unchecked exception sẽ làm sập trình lắng nghe sự kiện bàn phím nếu caller không lường trước.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định điều gì xảy ra với lịch sử khi người dùng nạp một tài liệu mới hoặc đặt lại phiên làm việc như thế nào?"
+        knowledge: "Quản trị vòng đời lịch sử gắn với phiên tài liệu (Session/Document Lifecycle Reset): khi nạp tài liệu mới hoặc reset phiên làm việc, phải xóa sạch lịch sử undo/redo cũ (kèm giải phóng tham chiếu Memento) và khởi tạo lại trạng thái gốc mới nếu mô hình con trỏ yêu cầu, tránh khôi phục nhầm snapshot của tài liệu trước sang tài liệu mới."
+        answer: |
+          **Trả lời trực diện:**
+          Lịch sử Memento gắn chặt với vòng đời của một tài liệu/phiên cụ thể; khi người dùng mở tài liệu mới hoặc reset phiên, `Caretaker` phải **xóa sạch toàn bộ `undoStack`/`redoStack` cũ**, giải phóng bộ nhớ và đặt lại mốc gốc mới (nếu cần).
+
+          **Những việc bắt buộc làm khi đổi/nạp tài liệu mới:**
+          - **Xóa sạch lịch sử cũ (`clear()`):** Tránh tình huống người dùng mở `FileB.txt`, bấm `Ctrl+Z` và `Editor` khôi phục lại nội dung của `FileA.txt` vừa đóng trước đó!
+          - **Gắn định danh tài liệu (`documentId`) vào Memento:** Như một lớp phòng vệ thứ hai, nếu vô tình còn giữ một Memento của `FileA`, `FileB.restore(m)` sẽ từ chối ngay vì không khớp `documentId`.
+          - **Giải phóng heap & chốt gốc mới:** Clear stack giúp GC thu hồi toàn bộ snapshot nặng của tài liệu cũ; với mô hình `List + currentIndex`, gọi ngay `history.add(editor.save())` để thiết lập `S0` mới tại `index = 0`.
+
+          **Ví dụ minh họa:**
+          ```java
+          public void onDocumentLoaded(Editor newDocEditor) {
+              history.clear();                  // Giải phóng toàn bộ Memento của tài liệu trước
+              history.add(newDocEditor.save()); // Đặt lại mốc S0 cho tài liệu mới
+              currentIndex = 0;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Ngoại lệ "Clear/Reset Document" do người dùng bấm trong cùng tài liệu:* Phân biệt rõ **mở tài liệu khác** (phải xóa lịch sử cũ) với **hành động "Xóa trắng nội dung" của người dùng trong cùng tài liệu** (vẫn là một thao tác chỉnh sửa bình thường, cần lưu Memento để người dùng có thể Undo lại nếu bấm nhầm).
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Chi phí bộ nhớ, Chiến lược Snapshot và Hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế Memento cho đối tượng có trạng thái lớn để tránh giữ toàn bộ bản sao sau mỗi lần gõ phím như thế nào?"
+        knowledge: "Các kỹ thuật tối ưu hóa bộ nhớ cho trạng thái kích thước lớn: lưu phần chênh lệch (delta/patch) thay cho bản sao toàn phần ở mỗi bước nhỏ, gom nhiều lần gõ liên tiếp trước khi chụp, chia sẻ cấu trúc dữ liệu bất biến (structural sharing / rope / persistent tree) hoặc nén dữ liệu lịch sử ít dùng."
+        answer: |
+          **Trả lời trực diện:**
+          Với đối tượng lớn (như tài liệu hàng MB hoặc canvas hàng nghìn phần tử), không chụp bản sao toàn phần sau mỗi lần gõ phím mà kết hợp 4 kỹ thuật: **Delta/Patch snapshot**, **Coalescing (gom phím)**, **Structural Sharing** và **nén/đẩy xuống đĩa các mốc cũ**.
+
+          **Bốn hướng tối ưu hóa cụ thể:**
+          - **Lưu Delta/Diff thay vì Full Copy:** Thay vì copy 10MB văn bản mỗi lần gõ 1 chữ, Memento chỉ lưu vị trí và đoạn chênh lệch nhỏ (`insert(pos=120, "a")`), giảm chi phí từ `O(N)` xuống `O(1)` cho mỗi bước.
+          - **Gom thao tác (Coalescing):** Nhóm một chuỗi phím gõ liên tục thành một bước logic thay vì chụp từng ký tự đơn lẻ.
+          - **Structural Sharing (Persistent Data Structure):** Tổ chức tài liệu dạng các khối/dòng bất biến (ví dụ cấu trúc Rope hoặc mảng dòng); khi sửa dòng 50 trên 10.000 dòng, Memento mới chỉ tạo lại dòng 50 và chia sẻ tham chiếu tới 9.999 dòng còn lại.
+          - **Nén (Compression) hoặc Offload lịch sử xa:** Các Memento nằm sâu ở đáy stack ít được undo có thể nén bằng GZIP/LZ4 trong RAM hoặc ghi tạm xuống đĩa.
+
+          **Ví dụ minh họa (Structural sharing theo dòng):**
+          ```java
+          // Originator giữ List<String> immutable lines (String trong Java vốn bất biến!)
+          // Khi sửa dòng thứ idx, chỉ tạo mảng mới chứa tham chiếu mới ở vị trí idx, chia sẻ mọi dòng khác
+          List<String> nextLines = new ArrayList<>(currentLines);
+          nextLines.set(idx, editedLine); // 99.9% đối tượng String cũ được dùng chung an toàn
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý:* Nếu dùng `Delta`, độ trễ khôi phục tăng theo số bước delta cần áp dụng ngược — vì vậy luôn cần chèn **Full Checkpoint định kỳ** sau mỗi `K` bước delta.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích chi phí bộ nhớ theo kích thước trạng thái và số bước undo để lựa chọn giới hạn lịch sử ra sao?"
+        knowledge: "Ước lượng ngân sách bộ nhớ lịch sử theo công thức tỷ lệ giữa số bước lưu trữ và kích thước trung bình mỗi snapshot (cộng chi phí cấu trúc bọc và tỷ lệ dữ liệu chia sẻ): đối chiếu kích thước đối tượng thực tế, tần suất thao tác và giới hạn RAM khả dụng để quyết định giới hạn số bước tối đa (bounded capacity) hay ngưỡng byte tối đa."
+        answer: |
+          **Trả lời trực diện:**
+          Ta ước lượng ngân sách bộ nhớ theo công thức tổng quát: **`Total_RAM ≈ Max_Steps × Avg_Unique_State_Bytes + Wrapper_Overhead`**, từ đó đối chiếu với quỹ RAM cho phép để chọn giới hạn theo **số bước (`maxSteps`)** hoặc chính xác hơn là **ngân sách byte (`maxHistoryBytes`)**.
+
+          **Cách phân tích và đặt giới hạn hợp lý:**
+          - **Định lượng kích thước một bước:**
+            - Nếu dùng Full Copy với trạng thái trung bình `500 KB` và muốn giữ `100` bước -> tốn ~`50 MB` cho **mỗi tab/phiên** (nếu mở 10 tab sẽ thành `500 MB`!).
+            - Nếu có Structural Sharing (chỉ thay đổi `5%` mỗi bước) -> kích thước thực tăng thêm chỉ ~`25 KB/bước` (`100` bước chỉ tốn ~`3 MB`).
+          - **Giới hạn theo Byte thay vì chỉ đếm số bước:** Khi kích thước tài liệu dao động mạnh (file `10 KB` vs file `20 MB`), giới hạn cứng `100 bước` có thể quá ít với file nhỏ hoặc gây OOM với file lớn; tốt nhất giới hạn bằng `min(MAX_STEPS, byteBudget)` (ước lượng `estimatedBytes()` trong metadata của Memento).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Caretaker theo dõi tổng ngân sách byte thay vì chỉ đếm số phần tử stack
+          while ((totalEstimatedBytes + next.estimatedBytes() > MAX_BUDGET_BYTES || history.size() >= MAX_STEPS)
+                  && !history.isEmpty()) {
+              Memento oldest = history.removeFirst();
+              totalEstimatedBytes -= oldest.estimatedBytes();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Điểm mù phổ biến:* Chỉ tính kích thước payload dữ liệu mà quên **object header, mảng tham chiếu và phần dữ liệu lớn bị giữ sống (retained heap)** bởi một Memento cũ ở đáy stack khiến GC không thu hồi được.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn snapshot toàn phần, snapshot gia tăng hoặc lưu phần chênh lệch dựa trên độ phức tạp khôi phục như thế nào?"
+        knowledge: "Đánh đổi không gian và thời gian giữa các chiến lược lưu trạng thái: Full snapshot khôi phục O(1) đơn giản nhưng tốn RAM; Incremental hoặc Delta snapshot tiết kiệm bộ nhớ đáng kể cho đối tượng lớn với thay đổi nhỏ nhưng làm tăng độ phức tạp khi áp dụng ngược delta và tăng thời gian khôi phục tỷ lệ với độ dài chuỗi delta."
+        answer: |
+          **Trả lời trực diện:**
+          Việc chọn **Full Snapshot** hay **Incremental / Delta Snapshot** là sự đánh đổi trực tiếp giữa **Bộ nhớ (Space)** với **Độ phức tạp & Thời gian khôi phục (Time/Complexity)**.
+
+          **Bảng so sánh 3 chiến lược:**
+          | Chiến lược | Chi phí bộ nhớ mỗi bước | Thời gian `restore()` | Độ phức tạp cài đặt | Khi nào nên chọn |
+          | --- | --- | --- | --- | --- |
+          | **Full Snapshot** | `O(S)` (toàn bộ trạng thái) | **`O(1)`** (gán lại trực tiếp) | Thấp, ít bug nhất | Trạng thái nhỏ/trung bình (`< vài trăm KB`), ít bước undo |
+          | **Delta / Patch** | `O(Δ)` (chỉ phần thay đổi) | `O(K × Δ)` (replay `K` bước) | Cao (cần áp dụng xuôi & ngược chính xác) | Trạng thái rất lớn, mỗi bước chỉ sửa một phần nhỏ |
+          | **Hybrid (Checkpoint + Delta)** | `O(Δ)` + định kỳ `O(S)` | Giới hạn ở `O(K_max × Δ)` | Trung bình-Cao | Tài liệu lớn nhưng cần tốc độ `undo()` ổn định, dự đoán được |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Full snapshot: O(1) restore -> chỉ cần gán lại trạng thái
+          // Delta snapshot: cần replay từ checkpoint gần nhất (hoặc áp nghịch đảo từng delta từ hiện tại)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi hay gặp ở Delta:* Một bước delta bị áp dụng sai (hoặc mất một mắt xích ở giữa do eviction) sẽ làm hỏng toàn bộ chuỗi các bước phía sau nó, trong khi Full Snapshot độc lập từng bản nên không có hiệu ứng domino.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định lúc nào nên tạo checkpoint đầy đủ nếu lịch sử chủ yếu được lưu bằng các thay đổi gia tăng ra sao?"
+        knowledge: "Chiến lược Checkpoint định kỳ (Periodic Full Checkpoint + Delta Chain): đặt ngưỡng số lượng bước delta tối đa hoặc giới hạn độ trễ khôi phục cho phép (K bước hoặc tỷ lệ phình kích thước delta so với snapshot gốc) để chèn một snapshot toàn phần, chặn độ phức tạp thời gian khôi phục ở mức O(K) có kiểm soát."
+        answer: |
+          **Trả lời trực diện:**
+          Trong chuỗi lịch sử lưu bằng **Delta**, ta tạo **Full Checkpoint định kỳ** dựa trên 3 ngưỡng kích hoạt: **số bước delta tối đa `K`**, **tổng kích thước delta tích lũy vượt tỷ lệ kích thước bản gốc**, hoặc **ngưỡng độ trễ khôi phục tối đa cho phép**.
+
+          **Các tiêu chí kích hoạt Checkpoint cụ thể:**
+          - **Theo độ dài chuỗi (`deltaCount >= K`):** Ví dụ cứ sau `20–50` bước delta thì chụp 1 Full Checkpoint để đảm bảo mọi thao tác nhảy/khôi phục từ checkpoint không bao giờ phải replay quá `K` bước (`O(K)` bị chặn trên).
+          - **Theo tỷ lệ kích thước (`sum(deltaBytes) >= 0.5 × fullStateBytes`):** Khi người dùng sửa đổi dồn dập làm tổng dung lượng các mảnh delta phình gần bằng một bản chụp đầy đủ, tạo Full Checkpoint sẽ gọn hơn và giúp cắt bỏ chuỗi delta cũ.
+          - **Trước thao tác phá hủy lớn hoặc chuyển pha:** Trước khi chạy thao tác hàng loạt (như "Find & Replace All" hay xóa cả trang), chụp sẵn một checkpoint đầy đủ.
+
+          **Ví dụ minh họa:**
+          ```java
+          if (deltasSinceCheckpoint >= MAX_DELTAS || accumulatedDeltaBytes >= fullBytesEstimate * 0.5) {
+              history.add(originator.saveFullCheckpoint());
+              deltasSinceCheckpoint = 0;
+              accumulatedDeltaBytes = 0;
+          } else {
+              history.add(originator.saveDelta());
+              deltasSinceCheckpoint++;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý khi dọn dẹp (Eviction):* Khi xóa lịch sử cũ vượt ngân sách, **chỉ được xóa các đoạn nằm trước một Full Checkpoint** (xóa trọn khối từ đầu tới ngay trước Checkpoint kế tiếp), tuyệt đối không xóa một Full Checkpoint mà vẫn giữ các delta phụ thuộc vào nó!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân nhắc cơ chế chia sẻ các phần dữ liệu bất biến giữa nhiều Memento để giảm cấp phát bộ nhớ như thế nào?"
+        knowledge: "Kỹ thuật Structural Sharing và Flyweight trên cấu trúc dữ liệu bất biến (Persistent Data Structures): khi Originator được tổ chức thành các phân đoạn hoặc nút bất biến, mỗi Memento mới chỉ cấp phát phần nhánh hay đoạn thực sự thay đổi và tái sử dụng tham chiếu tới các phần không đổi của Memento trước mà vẫn đảm bảo an toàn tuyệt đối."
+        answer: |
+          **Trả lời trực diện:**
+          Khi `Originator` được cấu trúc từ các **đối tượng/phân đoạn bất biến (Persistent Data Structures / Flyweight)**, mỗi `Memento` mới chỉ cần cấp phát phần nhánh dữ liệu thực sự thay đổi và **chia sẻ trực tiếp tham chiếu tới toàn bộ các phần không đổi** của các `Memento` trước đó.
+
+          **Cơ chế & Lợi ích của Structural Sharing:**
+          - **Không bị lỗi aliasing:** Khác với chia sẻ tham chiếu mutable, vì từng khối con (như `ImmutableParagraph`, `ImmutableLayer`, hoặc node trong cây B-tree/Trie) đều bất biến hoàn toàn, việc nhiều Memento cùng trỏ vào một khối là **an toàn tuyệt đối**.
+          - **Giảm cấp phát từ `O(N)` xuống `O(log N)` hoặc `O(1)`:** Nếu một văn bản có 1000 đoạn và người dùng sửa đoạn thứ 10, chỉ cần tạo lại 1 đối tượng `Paragraph` mới và 1 danh sách tham chiếu mới trỏ tới 999 đoạn cũ.
+          - **Tốc độ chụp cực nhanh:** Thời gian `save()` giảm mạnh vì không phải `deepCopy` toàn bộ cây đối tượng.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Paragraph là record bất biến: chỉ thay 1 phần tử trong danh sách tham chiếu
+          public Memento saveWithStructuralSharing(int changedIdx, Paragraph newPara) {
+              List<Paragraph> nextView = new ArrayList<>(this.paragraphs);
+              nextView.set(changedIdx, newPara); // Các Paragraph khác chia sẻ cùng tham chiếu bất biến!
+              return new SharedMemento(List.copyOf(nextView));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Điều kiện tiên quyết:* Mọi thành phần được chia sẻ **bắt buộc phải bất biến sâu (deeply immutable)**; chỉ cần lọt 1 field khả biến bên trong phần được chia sẻ là toàn bộ lịch sử bị hỏng dây chuyền.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế chính sách loại bỏ những snapshot cũ khi vượt ngân sách bộ nhớ mà vẫn giữ trải nghiệm undo có thể dự đoán ra sao?"
+        knowledge: "Chính sách thu hồi dung lượng có dự đoán (Predictable Eviction Policy): áp dụng bộ đệm vòng FIFO (loại bỏ các bước cũ nhất ở đáy stack khi vượt ngưỡng số lượng hoặc tổng byte) hoặc giảm độ chi tiết lịch sử xa (thinning/gộp bước cũ), thông báo giới hạn nhất quán thay vì xóa ngẫu nhiên giữa lịch sử gây đứt quãng undo."
+        answer: |
+          **Trả lời trực diện:**
+          Để giải phóng bộ nhớ khi vượt ngân sách mà vẫn giữ trải nghiệm undo dễ đoán, chính sách chuẩn là **FIFO Eviction ở đáy lịch sử (Circular Buffer / Bounded Deque)** — luôn loại bỏ các bước xa nhất trong quá khứ (hoặc gộp thưa các bước rất cũ), không bao giờ xóa lủng lỗ ở giữa lịch sử.
+
+          **Hai chính sách thu hồi có thể dự đoán:**
+          - **Bounded FIFO (Circular Buffer):** Lưu tối đa `N` bước gần nhất hoặc `B` MB gần nhất; khi thêm bước mới vượt ngưỡng, đẩy bước cũ nhất (`removeFirst()`) ra khỏi đáy. Người dùng luôn biết chắc mình có thể Undo liên tục mọi bước gần nhất không bị đứt quãng.
+          - **History Thinning (Nén thưa lịch sử xa):** Giữ chi tiết 100% cho `30` bước gần nhất; các bước xa hơn có thể gộp 5–10 bước thành 1 mốc đại diện.
+          - **Thận trọng khi dùng Delta:** Nếu có chuỗi Delta, phải cắt bỏ theo **cụm từ đầu đến ngay trước Full Checkpoint kế tiếp** để không làm mồ côi các bước delta còn lại.
+
+          **Ví dụ minh họa (Bounded Deque):**
+          ```java
+          public void pushBounded(Memento m) {
+              if (undoDeque.size() >= maxCapacity) {
+                  undoDeque.removeLast(); // Loại bỏ phần tử cũ nhất ở đáy stack, giữ nguyên các bước mới
+              }
+              undoDeque.addFirst(m);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy `java.util.Stack` / `ArrayDeque.push()`:* `ArrayDeque.push()` thêm vào đầu (`First`) và `pop()` lấy ở đầu (`First`); vì vậy phần tử cũ nhất nằm ở **cuối (`Last`)**, phải gọi `removeLast()` để xóa đúng đáy lịch sử!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá ảnh hưởng của tần suất tạo Memento đến độ trễ giao diện và hoạt động thu gom rác như thế nào?"
+        knowledge: "Tác động hiệu năng thời gian chạy (Allocation Rate & GC Pressure): chụp snapshot đồng bộ với sao chép sâu trên luồng UI với tần suất cao làm tăng độ trễ phản hồi (frame drop) và tạo nhiều đối tượng ngắn hạn/trung hạn gây áp lực lên Garbage Collector; cần đo allocation rate, giảm tần suất qua coalescing và tránh copy thừa trong đường dẫn nóng."
+        answer: |
+          **Trả lời trực diện:**
+          Tạo `Memento` bằng **sao chép sâu đồng bộ với tần suất cao** ngay trên luồng UI/request sẽ trực tiếp làm **tăng độ trễ phản hồi (frame drop / latency spike)** và đẩy mạnh **áp lực thu gom rác (GC pressure)** do tốc độ cấp phát đối tượng (`allocation rate`) tăng vọt.
+
+          **Cơ chế tác động tới hiệu năng & GC:**
+          - **Tắc nghẽn luồng nóng (Hot-path blocking):** Nếu chụp full deep copy `5MB` mỗi phím gõ (`10` lần/giây), luồng UI mất hàng chục mili-giây cho mỗi lần copy -> vượt khung `16.6ms` (`60 FPS`) gây giật lag rõ rệt.
+          - **Thăng cấp lên Old Gen (Tenuring / Old-Gen Pressure):** Các Memento không chết ngay trong vài mili-giây mà sống xuyên suốt phiên làm việc nên dễ bị đẩy từ Young Gen sang Old Gen, gây ra các đợt **Major GC / Stop-the-World pause** dài khi lịch sử phình to.
+
+          **Cách giảm thiểu thực tế:**
+          - Giảm tần suất chụp bằng **Snapshot Coalescing** (debounce / gom theo thao tác hoàn chỉnh).
+          - Thay sao chép toàn phần bằng **Structural Sharing** hoặc **Delta Snapshot** để cấp phát tối thiểu.
+          - Nếu cần tuần tự hóa xuống đĩa (Persistent Memento), thực hiện **nén/ghi I/O trên background thread** từ một ảnh chụp bất biến gọn nhẹ, không chặn luồng chính.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tránh: gọi deepCopy() trên mỗi sự kiện mouseMove (60-120 lần/giây)
+          // Nên: chỉ chụp 1 lần ở onDragStart() và hoàn tất ở onDragEnd()
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Chỉ số cần theo dõi:* Khi review hiệu năng, đo đồng thời **Allocation Rate (MB/s)**, **p99 latency của `save()`**, và tần suất **GC pause** chứ không chỉ đo trường hợp đơn lẻ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Lưu trữ bền vững, Tiến hóa phiên bản, Bảo mật và Tài nguyên ngoài"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt việc lưu snapshot trong RAM với việc lưu xuống tệp hoặc cơ sở dữ liệu về mục tiêu khôi phục ra sao?"
+        knowledge: "Phân biệt Transient Memento (lưu trong RAM để undo/redo tức thời trong một phiên làm việc, tốc độ cao nhưng mất khi đóng ứng dụng) và Persistent Memento (tuần tự hóa lưu xuống đĩa hoặc DB để khôi phục sau sự cố sập tiến trình, chuyển phiên giữa các lần mở lại hoặc chia sẻ xuyên nút)."
+        answer: |
+          **Trả lời trực diện:**
+          **Transient Memento (lưu trong RAM)** phục vụ nhu cầu undo/redo tức thời trong một phiên làm việc với độ trễ nano-giây và mất khi tắt tiến trình; trong khi **Persistent Memento (lưu đĩa/DB)** phục vụ khôi phục sau crash, nối tiếp phiên làm việc giữa các lần mở lại hoặc chia sẻ giữa nhiều nút.
+
+          **Bảng so sánh hai hình thức lưu trữ:**
+          | Khía cạnh | Transient Memento (RAM) | Persistent Memento (Disk / DB) |
+          | --- | --- | --- |
+          | **Mục tiêu chính** | Undo/Redo tức thời trong phiên | Crash recovery, khôi phục xuyên phiên, checkpoint tác vụ dài |
+          | **Tốc độ & Chi phí** | Cực nhanh (không I/O, không serialize) | Chậm hơn (phải serialize JSON/Protobuf/binary và ghi đĩa/DB) |
+          | **Rủi ro tiến hóa cấu trúc** | Không có (cùng một phiên bản code chạy) | Cao — cần quản lý `schemaVersion` và migration |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Transient: lưu trực tiếp trong ArrayDeque<Memento> trên heap
+          // Persistent: tuần tự hóa kèm schemaVersion = 2 xuống DB/File
+          record PersistedSnapshot(int schemaVersion, String payloadJson, Instant savedAt) {}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý:* Không nên mặc định dùng Java `ObjectOutputStream` (`Serializable`) cho Persistent Memento lưu lâu dài vì nó rất giòn khi đổi tên/thêm trường lớp Java và tiềm ẩn rủi ro bảo mật deserialization; ưu tiên định dạng tường minh như JSON hoặc Protobuf kèm `schemaVersion`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý snapshot không tương thích sau khi cấu trúc trạng thái của Originator thay đổi giữa các phiên bản ứng dụng như thế nào?"
+        knowledge: "Quản lý tiến hóa phiên bản cho Persistent Memento (Schema Evolution & Migration): gắn schemaVersion vào snapshot khi lưu trữ, thiết kế bộ chuyển đổi nâng cấp (upcaster/migrator) cho các thay đổi tương thích ngược, cung cấp giá trị mặc định cho trường mới và phát hiện từ chối rõ ràng các snapshot quá cũ không thể chuyển đổi an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Để xử lý snapshot cũ khi `Originator` thay đổi cấu trúc giữa các bản phát hành, cần gắn **`schemaVersion`** vào mọi Persistent Memento và xây dựng chuỗi **`Upcaster` (bộ nâng cấp schema)** để chuyển đổi tuần tự bản cũ lên phiên bản hiện tại, hoặc từ chối rõ ràng nếu quá cũ.
+
+          **Quy trình xử lý tương thích phiên bản:**
+          - **Gắn thẻ phiên bản bắt buộc:** Mọi snapshot lưu ra ngoài phải có trường `schemaVersion` (ví dụ `1, 2, 3`).
+          - **Nâng cấp từng bước (Chain of Upcasters):** Viết các hàm chuyển đổi thuần `v1 -> v2`, `v2 -> v3` (gán giá trị mặc định hợp lý cho trường mới, đổi tên hoặc tách trường cũ).
+          - **Giới hạn hỗ trợ tối thiểu (`MIN_SUPPORTED_VERSION`):** Nếu nhận snapshot thấp hơn ngưỡng hỗ trợ hoặc thiếu trường bắt buộc không thể suy ra mặc định, ném lỗi tương thích rõ ràng thay vì nạp nửa vời làm sai lệch dữ liệu.
+
+          **Ví dụ minh họa:**
+          ```java
+          if (snapshot.schemaVersion() < MIN_SUPPORTED) {
+              throw new IncompatibleSnapshotException("Phien ban snapshot qua cu: " + snapshot.schemaVersion());
+          }
+          SnapshotData upgraded = upcasterRegistry.upgradeToLatest(snapshot);
+          originator.restoreFromLatest(upgraded);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Cho trường mới nhận giá trị `null` mặc định từ thư viện parse JSON rồi ném `NullPointerException` ở một bước nghiệp vụ rất xa sau khi `restore()`. Luôn kiểm tra và chuẩn hóa giá trị mặc định ngay tại tầng Upcaster!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn bảo vệ thông tin bí mật nằm trong snapshot hoặc lịch sử undo nếu dữ liệu được lưu lâu dài như thế nào?"
+        knowledge: "Bảo mật dữ liệu nhạy cảm (Secret/PII Protection) trong snapshot: loại bỏ các bí mật ngắn hạn (mật khẩu nhập liệu, OTP, token phiên) khỏi phạm vi chụp Memento, mã hóa dữ liệu snapshot khi lưu xuống đĩa hoặc DB kèm quản lý khóa tách biệt, và hạn chế quyền truy cập tệp tạm hay nhật ký lịch sử."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc đầu tiên là **không chụp các bí mật ngắn hạn** (mật khẩu, mã PIN, OTP, CVV) vào lịch sử undo ngay từ đầu; nếu dữ liệu nhạy cảm/PII bắt buộc phải khôi phục khi lưu lâu dài, phải **mã hóa ở tầng lưu trữ (Encryption at Rest)** với khóa quản lý tách biệt và khóa chặt quyền truy cập.
+
+          **Ba lớp bảo vệ thông tin nhạy cảm trong Memento:**
+          - **Loại trừ khỏi phạm vi chụp (Exclusion):** Form nhập mật khẩu, số CVV thẻ hoặc token xác thực không bao giờ được lưu vào lịch sử Memento.
+          - **Mã hóa & Tách khóa:** Khi lưu Persistent Memento xuống DB/file, mã hóa payload bằng khóa KMS/KeyStore (không lưu khóa cạnh file snapshot) và xóa sạch mảng byte nhạy cảm trên RAM sau khi dùng xong.
+          - **Kiểm soát vòng đời lưu trữ:** Đặt TTL tự hủy cho lịch sử tạm và không ghi nguyên văn nội dung Memento vào log ứng dụng (`toString()` của Memento chỉ in metadata, không in payload).
+
+          **Ví dụ minh họa:**
+          ```java
+          @Override
+          public String toString() {
+              // Không bao giờ in PII/secret ra log khi debug Caretaker!
+              return "AccountMemento[stepId=" + stepId + ", createdAt=" + createdAt + "]";
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy hay quên:* Dù Memento có trường `private`, nếu IDE tự sinh `toString()` hoặc thư viện logging/JSON serializer tự động dump đối tượng khi có ngoại lệ, dữ liệu nhạy cảm trong lịch sử vẫn bị rò rỉ ra log vận hành.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế việc xóa hoặc ẩn dữ liệu nhạy cảm trong lịch sử Memento khi người dùng yêu cầu không lưu lại dữ liệu đó ra sao?"
+        knowledge: "Cơ chế thanh lọc lịch sử (History Scrubbing / Redaction): gắn thẻ trường hoặc bước thao tác nhạy cảm, cung cấp thao tác xóa bỏ các Memento liên quan (hoặc thay thế, ẩn danh hóa trường nhạy cảm nếu cho phép) kèm cắt đứt khả năng redo để dữ liệu đã yêu cầu xóa không thể tái xuất hiện qua thao tác hoàn tác hay làm lại."
+        answer: |
+          **Trả lời trực diện:**
+          Khi người dùng yêu cầu xóa hoặc quên dữ liệu nhạy cảm, `Caretaker` phải thực hiện **thanh lọc toàn bộ lịch sử (History Scrubbing)** ở cả `undoStack` lẫn `redoStack` — bằng cách **loại bỏ hoặc thay thế/ẩn danh hóa** mọi Memento chứa dữ liệu đó — để nó không bao giờ hồi sinh qua thao tác Undo hoặc Redo.
+
+          **Cơ chế thực hiện an toàn:**
+          - **Gắn nhãn/phạm vi nhạy cảm (`containsSensitiveField` hoặc `sensitivityTag`):** Để `Caretaker` nhận biết được những mốc nào cần thanh lọc mà vẫn không phải đọc trực tiếp dữ liệu nghiệp vụ.
+          - **Thanh lọc hai đầu (Undo + Redo):** Xóa hoặc redact trường nhạy cảm trên **toàn bộ các Memento có liên quan trong cả hai stack** (hoặc dùng phương thức `originator.redactMemento(m, fieldKey)` để tạo bản Memento mới đã thay bằng `"[REDACTED]"`).
+          - **Nếu dùng Delta/Event:** Không chỉ xóa bước mới nhất mà phải **ghi đè/nén lại chuỗi lịch sử** (compaction) từ mốc chứa dữ liệu nhạy cảm để cắt sạch dấu vết cũ.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Caretaker ủy quyền redact cho Originator hoặc cắt bỏ nhánh lịch sử nhạy cảm ở cả Undo & Redo
+          undoList.replaceAll(m -> m.hasTag(SENSITIVE_TAG) ? originator.redact(m) : m);
+          redoStack.clear(); // Cắt đứt khả năng redo làm lộ lại dữ liệu vừa xóa
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy tuân thủ (GDPR / Right to be Forgotten):* Người dùng xóa dữ liệu trên màn hình chính, nhưng quên không scrub `undoStack`/`redoStack` khiến chỉ cần nhấn `Ctrl+Z` (hoặc khôi phục bản nháp) là dữ liệu mật lại hiện ra đầy đủ!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Vì sao đối tượng chứa kết nối mạng, khóa hoặc luồng xử lý cần cách chụp trạng thái khác với việc sao chép toàn bộ đối tượng?"
+        knowledge: "Tính không thể tuần tự hóa và gắn kết ngữ cảnh hệ điều hành của tài nguyên sống (Live Resource Handles): socket, file descriptor, lock hay thread mang trạng thái tiến trình và định danh hệ thống nhất thời không thể nhân bản ý nghĩa; việc sao chép nguyên xi gây rò rỉ tài nguyên, giữ khóa chết hoặc dùng lại kết nối đã đóng khi khôi phục."
+        answer: |
+          **Trả lời trực diện:**
+          Kết nối mạng (`Socket`), luồng I/O (`InputStream`), `Lock` hay `Thread` là **tài nguyên sống (Live Resource Handles)** gắn chặt với file descriptor của hệ điều hành và ngữ cảnh tiến trình hiện tại, nên **không thể sao chép giá trị hay tuần tự hóa có ý nghĩa** như dữ liệu thuần túy.
+
+          **Ba sự cố khi cố tình chụp nguyên tài nguyên sống vào Memento:**
+          - **Dùng lại kết nối đã đóng hoặc hết hạn:** Vào lúc `restore()` (có thể sau vài phút hoặc sau khi restart), socket hoặc file stream cũ đã bị đóng, gây `IOException` hoặc trạng thái giao thức bị lệch pha.
+          - **Rò rỉ tài nguyên (Resource Leak):** Nếu mở kết nối mới trong mỗi lần `save()` hoặc `restore()` mà không đóng kết nối cũ, ứng dụng nhanh chóng cạn kiệt file descriptor / connection pool.
+          - **Deadlock / Hỏng trạng thái đồng bộ:** Sao chép một `ReentrantLock` hoặc `Thread` không sao chép được quyền sở hữu khóa thực sự của JVM, dễ dẫn đến `IllegalMonitorStateException` hoặc deadlock.
+
+          **Ví dụ minh họa:**
+          ```java
+          // SAI: lưu Socket / Connection vào Memento
+          // ĐÚNG: chỉ lưu cấu hình kết nối (host, port, logicalState) để tái kết nối khi cần
+          record ChannelMemento(String host, int port, boolean desiredConnected) {}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Quy tắc vàng:* Tài nguyên hệ điều hành được **quản lý vòng đời (open/close/pool)** chứ không được **chụp ảnh lịch sử (snapshot)**; Memento chỉ lưu dữ liệu mô tả trạng thái logic của chúng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cách khôi phục các tham chiếu phụ thuộc vào tài nguyên ngoài mà không cố gắng lưu nguyên đối tượng tài nguyên đó ra sao?"
+        knowledge: "Nguyên tắc tách đặc tả cấu hình khỏi thực thể tài nguyên sống (Configuration/Handle Separation): Memento chỉ lưu thông tin định danh hoặc cấu hình tái tạo tài nguyên (như URI, đường dẫn, ID kết nối, trạng thái logic mở/đóng), và khi restore() Originator tự giữ tài nguyên hợp lệ hiện tại hoặc tái kết nối thông qua factory hay dependency injection."
+        answer: |
+          **Trả lời trực diện:**
+          Ta tách bạch **đặc tả/định danh cấu hình** (lưu trong Memento) khỏi **thực thể tài nguyên sống** (giữ bởi `Originator` hoặc cấp lại qua Factory/DI), để khi `restore()` đối tượng tự giữ nguyên tài nguyên đang dùng hoặc tái tạo kết nối mới theo đúng cấu hình đã khôi phục.
+
+          **Hai chiến lược khôi phục phụ thuộc tài nguyên ngoài:**
+          - **Giữ nguyên phụ thuộc hạ tầng (Injected Services):** Các service stateless hoặc pool dùng chung (`DataSource`, `Clock`, `EventBus`) không thuộc trạng thái biến đổi nên `Originator` giữ nguyên tham chiếu `final` của chúng, `restore()` chỉ cập nhật dữ liệu nghiệp vụ.
+          - **Lưu đặc tả cấu hình (Resource Descriptor):** Nếu cấu hình kết nối chính là thứ người dùng thay đổi được (ví dụ chuyển từ `Endpoint A` sang `Endpoint B`), Memento chỉ lưu `EndpointConfig(url, timeoutMs)`; khi `restore()`, `Originator` đóng kết nối cũ (nếu endpoint thay đổi) và gọi `connectionFactory.connect(restoredConfig)`.
+
+          **Ví dụ minh họa:**
+          ```java
+          public void restore(Memento m) {
+              ChannelMemento cm = (ChannelMemento) m;
+              if (!this.currentConfig.equals(cm.config())) {
+                  this.liveClient.closeQuietly();
+                  this.currentConfig = cm.config();
+                  this.liveClient = clientFactory.open(cm.config()); // Tái tạo tài nguyên sạch sẽ
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý sau deserialization:* Nếu khôi phục Persistent Memento trên một tiến trình mới vừa khởi động, luôn dùng **Dependency Injection / Service Locator** để gắn lại các phụ thuộc `transient` ngay khi dựng lại `Originator`, trước khi gọi `restore()`.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Tính nhất quán, Kiểm tra hợp lệ và Đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn xử lý trạng thái của Originator khi việc khôi phục Memento thất bại ở giữa quá trình như thế nào?"
+        knowledge: "Tính an toàn ngoại lệ mạnh (Strong Exception Safety / Atomic Restore): chuẩn bị và xác thực toàn bộ dữ liệu từ Memento trước khi thay đổi trạng thái Originator, hoặc giữ bản chụp dự phòng tạm của trạng thái hiện tại để rollback nguyên tử nếu phát sinh lỗi giữa chừng, tránh để Originator rơi vào trạng thái nửa cũ nửa mới."
+        answer: |
+          **Trả lời trực diện:**
+          Để bảo đảm **Strong Exception Safety (an toàn ngoại lệ mạnh)** trong `restore()`, `Originator` phải thực hiện theo nguyên tắc **Validate & Prepare trước, Commit sau** (hoặc giữ bản chụp tạm để rollback), tuyệt đối không để trạng thái rơi vào cảnh nửa cũ nửa mới nếu gặp lỗi giữa chừng.
+
+          **Hai kỹ thuật triển khai Atomic Restore:**
+          - **Copy-and-Swap (Ưu tiên):** Giải mã, sao chép sâu và kiểm tra toàn bộ bất biến của dữ liệu từ Memento vào các biến cục bộ; chỉ khi mọi bước có thể ném lỗi (I/O, validation, parsing) đã hoàn tất thành công mới thực hiện các phép gán tham chiếu không ném lỗi (`this.field = preparedField`).
+          - **Rollback trên bản chụp dự phòng tạm:** Nếu bắt buộc phải gọi các bước đột biến có khả năng lỗi ở giữa (như tái tạo tài nguyên ngoài), chụp nhanh một `backup = this.save()` ở đầu `restore()`; nếu lỗi xảy ra giữa chừng, khôi phục lại `backup` trong khối `catch` trước khi ném tiếp ngoại lệ.
+
+          **Ví dụ minh họa (Copy-and-Swap):**
+          ```java
+          public void restore(Memento m) {
+              EditorState target = validateAndCopy(m); // Có thể ném lỗi, chưa đụng vào `this`
+              // Chỉ khi validate xong xuôi mới commit đồng bộ các tham chiếu (không thể ném lỗi)
+              this.lines = target.lines();
+              this.cursor = target.cursor();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Gán `this.lines = s.lines` xong mới kiểm tra `if (s.cursor > ...) throw ...` làm `lines` đã đổi về quá khứ còn `cursor` vẫn giữ ở tương lai — gây hỏng bất biến nghiêm trọng!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra tính tương thích và tính hợp lệ của một Memento trước khi áp dụng vào Originator ra sao?"
+        knowledge: "Xác thực tiền điều kiện khi restore(memento): kiểm tra đối tượng Memento khác null và đúng kiểu thực thi nội bộ mong đợi, đối chiếu phiên bản schema, xác minh tính toàn vẹn cấu trúc (checksum hoặc ràng buộc giá trị các trường bắt buộc) trước khi cho phép ghi đè vào trạng thái nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi áp dụng vào `Originator`, phương thức `restore(memento)` phải thực thi một chuỗi **kiểm tra tiền điều kiện phòng vệ (Defensive Preconditions)**: kiểm tra khác `null`, đúng kiểu cài đặt nội bộ, khớp `schemaVersion`, toàn vẹn dữ liệu và hợp lệ bất biến miền.
+
+          **Các tầng xác thực khi `restore()`:**
+          - **Tầng kiểu & danh tính:** Kiểm tra `Objects.requireNonNull(m)`, ép kiểu an toàn (`m instanceof ConcreteMemento`), kiểm tra `originatorId` nếu có.
+          - **Tầng phiên bản & toàn vẹn (với Persistent Memento):** Đối chiếu `schemaVersion` (hoặc chạy upcaster nếu hỗ trợ) và xác minh checksum/chữ ký (HMAC/SHA-256) nếu snapshot đi qua lưu trữ ngoài không tin cậy để phát hiện file bị cắt cụt hoặc sửa đổi.
+          - **Tầng bất biến nghiệp vụ:** Kiểm tra ràng buộc không null của các trường bắt buộc và quan hệ hợp lệ giữa các trường (ví dụ `startDate <= endDate`, `total >= 0`).
+
+          **Ví dụ minh họa:**
+          ```java
+          public void restore(Memento m) {
+              if (!(m instanceof OrderMemento om))
+                  throw new IllegalArgumentException("Khong dung loai OrderMemento");
+              if (om.schemaVersion() != CURRENT_VERSION)
+                  throw new IllegalStateException("Khong tuong thich schema: " + om.schemaVersion());
+              if (om.items().isEmpty() && om.discount().signum() > 0)
+                  throw new IllegalStateException("Du lieu snapshot vi pham bat bien nghiep vu");
+              applyAtomically(om);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý bảo mật:* Nếu dùng Persistent Memento đọc từ trình duyệt/client (như cookie hoặc local file có thể bị người dùng sửa), tuyệt đối không tin tưởng dữ liệu sau giải mã mà không có chữ ký MAC và validation miền đầy đủ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn cách đánh dấu phiên bản hoặc định danh nguồn gốc để ngăn khôi phục snapshot thuộc đối tượng khác như thế nào?"
+        knowledge: "Gắn định danh nguồn gốc (Originator Identity Binding / Version Tag): nhúng originatorId (hoặc kiểu/instance token) và số phiên bản vào trong Memento lúc khởi tạo; trong restore(), Originator đối chiếu định danh này để từ chối ngay nếu Caretaker truyền nhầm snapshot thuộc một đối tượng khác."
+        answer: |
+          **Trả lời trực diện:**
+          Để ngăn `Caretaker` truyền nhầm snapshot của đối tượng A vào `restore()` của đối tượng B (dù cả hai cùng lớp `TextEditor`), mỗi `Originator` nên giữ một **`originatorId` duy nhất** (UUID hoặc instance token) và nhúng nó kèm `revision` vào mọi `Memento` lúc `save()`.
+
+          **Cách cài đặt và lợi ích:**
+          - **Identity Binding (`originatorId`):** Khi `Originator` tạo Memento, gán `this.instanceId` vào trường `final` của Memento. Trong `restore(m)`, kiểm tra `!this.instanceId.equals(m.originatorId())` -> ném ngay `IllegalArgumentException`.
+          - **Gắn Revision/Epoch:** Ngoài danh tính đối tượng, gắn thêm `revision` (tăng dần) giúp biết snapshot thuộc đời nào và phát hiện tình huống khôi phục đè lên phiên bản mới hơn một cách vô ý.
+          - **Xử lý trường hợp tái tạo đối tượng từ DB (Persistent):** Khi khôi phục sau restart, dùng **business entity ID** ổn định (như `documentId = "DOC-42"`) thay vì tham chiếu bộ nhớ JVM hay UUID ngẫu nhiên mỗi lần khởi tạo.
+
+          **Ví dụ minh họa:**
+          ```java
+          public void restore(Memento m) {
+              EditorMemento em = (EditorMemento) m;
+              if (!this.documentId.equals(em.documentId())) {
+                  throw new IllegalArgumentException("Snapshot thuoc tai lieu khac: " + em.documentId());
+              }
+              this.content = em.content();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy so sánh tham chiếu `==`:* Nếu dùng `WeakReference<Originator>` hoặc so sánh tham chiếu bộ nhớ `m.owner == this`, nó sẽ thất bại ngay khi bạn tắt ứng dụng và mở lại đối tượng mới cho cùng `documentId` từ đĩa. Hãy phân biệt lúc nào cần **instance token** (RAM) và lúc nào cần **entity ID** (Persistent).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt tính nhất quán của snapshot với việc chỉ sao chép nhiều trường độc lập khi một đối tượng đang được cập nhật như thế nào?"
+        knowledge: "Khái niệm Snapshot nhất quán (Consistent Point-in-Time Snapshot) so với đọc rời rạc (Torn Read): sao chép từng trường riêng lẻ trong lúc một cập nhật đa trường đang diễn ra có thể thu được trạng thái lai không bao giờ tồn tại hợp lệ (ví dụ tổng tiền không khớp danh sách dòng hàng); snapshot phải được chụp tại ranh giới ổn định sau khi hoàn tất biến đổi hoặc được bảo vệ đồng bộ."
+        answer: |
+          **Trả lời trực diện:**
+          **Snapshot nhất quán (Point-in-Time Consistent)** phản ánh một trạng thái hoàn chỉnh tại ranh giới ổn định của đối tượng, nơi mọi trường liên quan khớp với nhau; ngược lại, sao chép từng trường rời rạc trong lúc cập nhật đang diễn ra gây ra **Torn Read (đọc xé lẻ)** — tạo ra một bản chụp lai tạp chưa từng tồn tại hợp lệ.
+
+          **So sánh Snapshot nhất quán vs Đọc rời rạc:**
+          | Khía cạnh | Consistent Snapshot | Torn Read (Sao chép từng trường rời rạc) |
+          | --- | --- | --- |
+          | **Thời điểm chụp** | Tại ranh giới sau khi hoàn tất biến đổi, dưới khóa đồng bộ hoặc đọc 1 tham chiếu bất biến | Đọc lần lượt `fieldA` trước khi ghi `fieldB`, hoặc ở giữa một thao tác nhiều bước |
+          | **Tính toàn vẹn bất biến** | Mọi ràng buộc liên trường (`items` khớp `subtotal`) luôn đúng | `items` của trạng thái mới nhưng `discount`/`total` vẫn của trạng thái cũ |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Luồng 1 đang chuyển trạng thái: xóa hết items VÀ đặt discount = 0
+          // Luồng 2 chụp rời rạc: đọc được items = [] (mới) nhưng discount = 50_000 (cũ) -> tổng tiền âm!
+          // Giải pháp: bọc toàn bộ biến đổi đa trường và save() trong cùng 1 lock hoặc 1 immutable state swap
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Không chỉ do đa luồng:* Ngay cả trong **đơn luồng**, nếu một callback/listener gọi `editor.save()` ở *giữa* một phương thức đang cập nhật 3 trường chưa xong, snapshot thu được cũng bị xé lẻ! Do đó luôn chỉ chụp khi thao tác cập nhật đã hoàn tất hoặc ở ranh giới transaction.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế thao tác chụp snapshot an toàn nếu nhiều luồng có thể thay đổi Originator cùng lúc ra sao?"
+        knowledge: "Đồng bộ hóa việc tạo Memento trong môi trường đa luồng (Thread-safe Snapshotting): sử dụng khóa đọc-ghi hoặc khóa tuần tự quanh cả thao tác ghi đa trường và thao tác createMemento(), hoặc tổ chức Originator giữ tham chiếu nguyên tử tới một cấu trúc trạng thái bất biến (atomic reference swap) để luồng chụp luôn lấy được ảnh chụp nhất quán."
+        answer: |
+          **Trả lời trực diện:**
+          Để `createMemento()` an toàn trong môi trường đa luồng và không bị torn read, có hai thiết kế chuẩn: **khóa đồng bộ (`ReadWriteLock` / `synchronized`)** quanh mọi thao tác đọc/ghi trạng thái, hoặc **gom toàn bộ trạng thái vào một đối tượng bất biến giữ bởi `AtomicReference`**.
+
+          **Hai cơ chế đồng bộ hóa:**
+          - **Dùng `ReentrantReadWriteLock` (khi Originator giữ nhiều trường mutable):**
+            - Mọi thao tác cập nhật (`edit`, `restore`) giữ `writeLock`.
+            - `createMemento()` chỉ cần giữ `readLock` (hoặc `synchronized` nếu đơn giản) để sao chép nhất quán toàn bộ trường mà nhiều luồng đọc không chặn nhau, chỉ loại trừ lúc đang ghi.
+          - **Dùng `AtomicReference<ImmutableState>` (Lock-free snapshotting):**
+            - Toàn bộ trường nghiệp vụ gói trong một `record State(...)` bất biến.
+            - Cập nhật bằng CAS (`updateAndGet`) tạo `State` mới; khi đó `createMemento()` chỉ cần đọc đúng 1 dòng `stateRef.get()` là lập tức có snapshot nhất quán 100% không cần khóa!
+
+          **Ví dụ minh họa (Lock-free với `AtomicReference`):**
+          ```java
+          private final AtomicReference<EditorState> stateRef = new AtomicReference<>(new EditorState("", 0));
+          public void append(String s) {
+              stateRef.updateAndGet(cur -> new EditorState(cur.text() + s, cur.cursor() + s.length()));
+          }
+          public Memento save() { return new EditorMemento(stateRef.get()); } // 100% nhất quán, không cần lock!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Chỉ gắn `volatile` cho từng trường riêng lẻ (`volatile String text; volatile int cursor;`) **không đảm bảo** chụp nhất quán cả hai trường cùng lúc — vẫn bị torn read giữa hai lần đọc `text` và `cursor`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn ngăn một thao tác undo từ luồng này ghi đè mất cập nhật đồng thời từ luồng khác bằng cơ chế nào?"
+        knowledge: "Kiểm soát xung đột khi khôi phục đồng thời (Optimistic Concurrency Control on Restore): gắn số phiên bản/revision tăng dần cho trạng thái Originator và lưu expectedVersion (hoặc trạng thái hậu điều kiện) vào Memento; khi thực hiện undo, nếu phiên bản hiện tại của Originator đã bị luồng khác thay đổi vượt qua mốc mong đợi thì từ chối ghi đè mù quáng (lost update) và yêu cầu xử lý xung đột."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh một thao tác `undo()` từ luồng/người dùng này âm thầm ghi đè mất cập nhật của luồng khác (**Lost Update**), ta áp dụng **Kiểm soát đồng thời lạc quan (OCC - Optimistic Concurrency Control)**: gắn `revision` tăng dần vào trạng thái, lưu `expectedRevision` vào Memento, và chỉ cho phép `restore()` khi `currentRevision == expectedRevision`.
+
+          **Cơ chế hoạt động:**
+          - Khi tạo thay đổi `S1 (rev=1) -> S2 (rev=2)`, Memento khôi phục về `S1` ghi nhận `postChangeRevision = 2` (hoặc `Originator` chỉ cho undo nếu trạng thái hiện tại vẫn là `rev=2`).
+          - Nếu trước khi Luồng A kịp bấm `undo()`, Luồng B đã cập nhật `Originator` lên `S3 (rev=3)`, lúc Luồng A gọi `restore(memento, expectedRev=2)`:
+            - Hệ thống phát hiện `currentRev (3) != expectedRev (2)`.
+            - **Từ chối ghi đè mù quáng** bằng `ConcurrentModificationException` (hoặc kích hoạt bước hòa giải/merge).
+
+          **Ví dụ minh họa:**
+          ```java
+          public synchronized void undoWithOcc(EditorMemento target, long expectedCurrentRevision) {
+              if (this.revision != expectedCurrentRevision) {
+                  throw new IllegalStateException("Xung dot: trang thai da bi luong khac sua len rev=" + this.revision);
+              }
+              this.content = target.content();
+              this.revision++; // Tăng revision mới sau khi undo thành công
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý khi `undo` thành công:* Phải **tăng `this.revision++`** chứ không quay ngược `revision` về số cũ (ví dụ `2 -> 1`), vì nếu quay ngược số cũ, một luồng thứ ba đang giữ `expectedRev = 1` sẽ tưởng nhầm trạng thái chưa hề thay đổi (ABA problem)!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá khi nào việc tạo Memento cần khóa và khi nào dùng trạng thái bất biến có thể giảm tranh chấp ra sao?"
+        knowledge: "Đánh đổi giữa Locking và Immutable State Reference (Copy-on-Write): khi Originator lưu trạng thái ở nhiều trường khả biến và có ghi đồng thời, cần khóa để tránh torn read gây nghẽn; ngược lại, nếu gom trạng thái nghiệp vụ vào một đối tượng gốc bất biến (persistent immutable state) cập nhật qua CAS hoặc atomic reference, việc tạo Memento chỉ là đọc một tham chiếu bất biến hoàn toàn không cần khóa chặn."
+        answer: |
+          **Trả lời trực diện:**
+          Ta **bắt buộc dùng khóa (Locking)** khi `Originator` có nhiều trường mutable cập nhật tại chỗ và việc tạo bản sao bất biến cho mỗi thay đổi quá đắt; ngược lại, nên dùng **tham chiếu trạng thái bất biến (`AtomicReference<ImmutableState>`)** khi tần suất đọc/chụp cao và cấu trúc dữ liệu hỗ trợ copy-on-write gọn nhẹ nhằm loại bỏ tranh chấp khóa.
+
+          **Bảng đánh đổi Locking vs Immutable State Reference:**
+          | Tiêu chí | Dùng Khóa (`ReadWriteLock` / `synchronized`) | Tham chiếu Trạng thái Bất biến (`AtomicReference` + CAS) |
+          | --- | --- | --- |
+          | **Tác động lúc `save()`** | Phải chờ nếu có luồng đang ghi (`writeLock`) | **Lock-free `O(1)`**: chỉ đọc 1 tham chiếu bất biến |
+          | **Tác động lúc ghi (`edit()`)** | Cập nhật tại chỗ nhanh với dữ liệu lớn | Phải tạo `ImmutableState` mới (tốn copy nếu không có structural sharing); có thể phải retry CAS nếu tranh chấp ghi cao |
+          | **Phù hợp nhất khi** | Trạng thái lớn phức tạp, ít luồng chụp đồng thời, ghi tại chỗ nhiều | Nhiều luồng đọc/chụp song song, trạng thái nhỏ hoặc có structural sharing |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Khi trạng thái là một ImmutableState duy nhất:
+          // save() không bao giờ chặn edit(), và ngược lại!
+          public Memento save() { return new Snapshot(atomicState.get()); }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy hiệu năng của CAS:* Nếu `100` luồng cùng ghi dồn dập vào một `AtomicReference` và mỗi lần copy mất `1ms`, các luồng sẽ quay vòng retry CAS gây tốn CPU (**CAS spin contention**) — trong trường hợp ghi tranh chấp cực cao trên cấu trúc lớn, một khóa công bằng (`ReentrantLock`) lại ổn định hơn!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "So sánh và Kết hợp Memento với Command, Event Sourcing"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Memento với Command pattern khi xây dựng undo dựa trên lưu trạng thái so với thực hiện thao tác nghịch đảo như thế nào?"
+        knowledge: "So sánh hai cách tiếp cận undo: Memento khôi phục trực tiếp trạng thái trước đó (đơn giản với phép biến đổi phức tạp không có nghịch đảo rõ ràng nhưng tốn bộ nhớ theo kích thước trạng thái); Command chạy thao tác nghịch đảo (gọn nhẹ về bộ nhớ khi chỉ lưu delta/tham số đảo nhưng đòi hỏi mọi hành động đều có phép đảo chính xác và xử lý tốt trường hợp mất thông tin)."
+        answer: |
+          **Trả lời trực diện:**
+          **Memento** xây dựng `undo` bằng cách **lưu và nạp lại bản chụp trạng thái trước đó**, còn **Command** xây dựng `undo` bằng cách **thực thi phép toán nghịch đảo (`unexecute()`)** dựa trên các tham số thay đổi nhỏ của chính lệnh đó.
+
+          **Bảng so sánh Memento vs Command cho Undo/Redo:**
+          | Tiêu chí | Memento Pattern (State-based) | Command Pattern (Operation-based) |
+          | --- | --- | --- |
+          | **Cách khôi phục** | Nạp lại ảnh chụp trạng thái cũ | Chạy thao tác đảo ngược (`+10` <-> `-10`) |
+          | **Độ khó khi phép biến đổi phức tạp** | Rất dễ (không cần công thức nghịch đảo cho làm tròn/xóa hàng loạt/lọc) | Khó hoặc bất khả thi nếu thao tác làm mất thông tin (ví dụ: `clamp(0..100)`, `clear()`) |
+          | **Chi phí bộ nhớ** | Tốn bộ nhớ tỷ lệ kích thước trạng thái (nếu không tối ưu delta/sharing) | Rất nhẹ: chỉ lưu tên lệnh và tham số nhỏ |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Command dễ đảo: account.deposit(100) <-> account.withdraw(100)
+          // Khó đảo bằng công thức: canvas.applyBlurFilter() -> dùng Memento chụp lại pixel trước khi làm mờ!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy Command thuần:* Nhiều thao tác tưởng đơn giản nhưng **không có nghịch đảo chính xác** (như `setPrice(0)` hoặc `normalize()` làm mất giá trị cũ, hay phép nhân chia số thực gây sai số làm tròn) -> bắt buộc phải lưu giá trị cũ trước khi thực hiện (chính là kỹ thuật Memento).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh Memento với event sourcing về mục tiêu ghi lịch sử, khả năng khôi phục và tính diễn giải của dữ liệu như thế nào?"
+        knowledge: "So sánh Memento (lưu ảnh chụp trạng thái theo thời điểm để quay lui trực tiếp nhưng không tự giải thích lý do trạng thái thay đổi) với Event Sourcing (lưu chuỗi sự kiện nghiệp vụ bất biến có ý nghĩa kiểm toán, diễn giải cao và tái tạo được trạng thái ở mọi thời điểm bằng replay, thường kết hợp snapshot kiểu Memento định kỳ để tăng tốc khôi phục)."
+        answer: |
+          **Trả lời trực diện:**
+          **Memento** lưu **ảnh chụp trạng thái** tại các thời điểm để quay lui trực tiếp (nhưng không giải thích *tại sao* trạng thái đổi); trong khi **Event Sourcing** lưu **nhật ký bất biến các sự kiện nghiệp vụ** đã xảy ra để vừa kiểm toán đầy đủ, vừa tái tạo được trạng thái bằng replay.
+
+          **Bảng so sánh chi tiết:**
+          | Khía cạnh | Memento | Event Sourcing |
+          | --- | --- | --- |
+          | **Dữ liệu lưu trữ** | Trạng thái (`State` tại mốc `T`) | Chuỗi sự kiện miền (`OrderPaid`, `ItemRemoved`) |
+          | **Tính diễn giải / Audit** | Thấp: biết trạng thái trước/sau nhưng không rõ nguyên nhân/nghiệp vụ nào tạo ra | Rất cao: đọc được toàn bộ lịch sử hành vi, lý do và ai thực hiện |
+          | **Tốc độ khôi phục** | Nhanh `O(1)` nếu là Full Snapshot | Chậm dần theo độ dài log (`O(N)` replay), nên thường phải kèm **Snapshot kiểu Memento định kỳ** để rút ngắn replay! |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Kết hợp thực tế: Event Store giữ toàn bộ sự kiện, mỗi 1000 sự kiện chụp 1 Snapshot kiểu Memento
+          State current = snapshotAtEvent1000.toState();
+          for (Event e : eventsAfter1000) current = current.apply(e);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Quan hệ bổ trợ:* Event Sourcing không loại bỏ Memento — trái lại, cơ chế **Snapshotting trong Event Sourcing** chính là ứng dụng trực tiếp của Memento để giữ độ trễ khởi tạo aggregate luôn nằm trong ngưỡng cho phép.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chọn phối hợp Memento và Command trong tình huống nào để cân bằng hiệu quả bộ nhớ và tính chính xác của undo ra sao?"
+        knowledge: "Mô hình kết hợp Command và Memento: dùng Command làm đơn vị điều phối hàng đợi, gom nhóm thao tác và lịch sử tổng quát, đồng thời chỉ dùng Memento bên trong những Command có phép biến đổi phá hủy hoặc không thể đảo ngược bằng công thức (như xóa đoạn phức tạp, thay đổi hàng loạt thuộc tính), còn các lệnh đơn giản tự dùng phép nghịch đảo nhẹ."
+        answer: |
+          **Trả lời trực diện:**
+          Mô hình tối ưu cho các ứng dụng lớn (IDE, Photoshop, CAD) là **dùng `Command` làm khung điều phối lịch sử thống nhất** (`undo`/`redo` queue), và **chỉ nhúng `Memento` bên trong những `Command` nào thực hiện phép biến đổi phức tạp hoặc làm mất thông tin cũ**.
+
+          **Cách phân bổ trách nhiệm khi phối hợp:**
+          - **`HistoryCaretaker` quản lý `Deque<UndoableCommand>`:** Giữ chung một ngăn xếp lịch sử, hỗ trợ macro/batch command và ghi nhãn hiển thị.
+          - **Lệnh đơn giản / hoàn nghịch tự nhiên:** `MoveNodeCommand(dx, dy)` tự đảo bằng `(-dx, -dy)` — tốn đúng vài byte bộ nhớ.
+          - **Lệnh phá hủy / khó đảo ngược:** `BulkFormatCommand` hoặc `DeleteLayerCommand` tự chụp một `Memento` cục bộ trước khi `execute()`, và gọi `restore(backup)` trong `undo()`.
+
+          **Ví dụ minh họa:**
+          ```java
+          public class BulkReplaceCommand implements UndoableCommand {
+              private final Editor editor;
+              private Editor.Memento beforeBackup; // Chỉ lệnh nặng/khó đảo mới dùng Memento cục bộ
+              public void execute() { beforeBackup = editor.save(); editor.replaceAll(pattern, rep); }
+              public void undo()    { editor.restore(beforeBackup); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý tối ưu:* Thay vì chụp Memento của *toàn bộ* tài liệu cho một lệnh xóa 1 lớp layer, hãy chụp **Memento cục bộ của riêng phần tử bị tác động** (ví dụ chỉ `LayerMemento` + chỉ số vị trí `layerIndex`) để tiết kiệm tối đa RAM.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 8
+    groupName: "Kiểm thử, Đo lường và Đánh giá thiết kế Memento"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức kiểm thử round-trip để xác minh chụp snapshot, thay đổi trạng thái rồi restore trả về đúng trạng thái trước đó như thế nào?"
+        knowledge: "Kiểm thử Round-Trip (Snapshot -> Mutate -> Restore Equivalence): thiết lập Originator ở trạng thái hợp lệ S1, chụp Memento M1, thực hiện nhiều biến đổi sang S2, gọi restore(M1) và kiểm chứng toàn bộ trạng thái quan sát được lẫn hành vi tiếp theo của Originator khớp hoàn toàn với S1."
+        answer: |
+          **Trả lời trực diện:**
+          Bài kiểm thử **Round-Trip** xác minh tính tương đương trọn vẹn theo chu trình: thiết lập `Originator` ở `S1` -> chụp `M1 = save()` -> thực hiện nhiều biến đổi sang `S2` -> gọi `restore(M1)` -> kiểm chứng cả **trạng thái quan sát được lẫn hành vi tiếp theo** đều khớp tuyệt đối với `S1`.
+
+          **Những điểm kiểm tra bắt buộc trong Round-Trip Test:**
+          - **Khớp toàn bộ đầu ra quan sát được (Observables):** Không chỉ kiểm tra trường chính (như `getText()`), mà kiểm tra cả ngữ cảnh đi kèm (`getCursor()`, `getSelection()`, `calculateTotal()`).
+          - **Kiểm tra trạng thái dẫn xuất/cache sau khôi phục:** Đảm bảo các hàm tính toán (như `getWordCount()`) trả về kết quả của `S1`, không bị kẹt cache của `S2`.
+          - **Kiểm tra hành vi tiếp nối (Post-restore behavior):** Sau khi `restore(M1)`, thực hiện thêm một thao tác `op()` và đối chiếu xem kết quả có giống hệt khi gọi `op()` trực tiếp trên một bản sao sạch của `S1` hay không.
+
+          **Ví dụ minh họa:**
+          ```java
+          Editor ed = new Editor();
+          ed.type("Hello"); // Trạng thái S1
+          Memento m1 = ed.save();
+          ed.type(" World"); ed.moveCursor(0); // Biến đổi sang S2
+          ed.restore(m1);
+          assertEquals("Hello", ed.getText());
+          assertEquals(5, ed.getCursor());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tránh kiểm thử nửa vời:* Nếu test chỉ so sánh `ed.getText()` mà bỏ qua `ed.getCursor()` hoặc các trường dẫn xuất, lỗi quên lưu con trỏ hoặc quên xóa cache sẽ lọt qua dễ dàng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm thử tính bất biến của Memento khi Originator thay đổi nhiều lần sau khi chụp snapshot như thế nào?"
+        knowledge: "Kiểm thử cô lập aliasing (Immutability & Alias Isolation Test): chụp Memento M1 từ Originator chứa các collection hoặc đối tượng lồng nhau, sau đó sửa đổi trực tiếp các phần tử và cấu trúc bên trong Originator (cũng như thử sửa qua dữ liệu đầu vào ban đầu), rồi kiểm chứng khi restore(M1) không bị ảnh hưởng bởi các thay đổi sau thời điểm chụp."
+        answer: |
+          **Trả lời trực diện:**
+          Để phát hiện lỗi rò rỉ tham chiếu (**aliasing**), ta viết bài test **Immutability & Alias Isolation**: chụp `M1` khi `Originator` đang chứa collection hoặc đối tượng con khả biến, sau đó cố tình **thêm/xóa phần tử lẫn sửa trực tiếp thuộc tính phần tử con** trên `Originator` (và dữ liệu đầu vào gốc), rồi chứng minh `restore(M1)` vẫn nguyên vẹn không bị biến dạng.
+
+          **Ba mũi tấn công cần có trong bài test:**
+          - **Sửa collection của Originator sau khi `save()`:** Thêm/xóa phần tử khỏi danh sách trên `Originator` -> kiểm tra `M1` không đổi.
+          - **Sửa thuộc tính bên trong phần tử con (Deep mutation):** Nếu `Originator` chứa `List<OrderLine>`, gọi `line.setQuantity(999)` sau khi `save()` -> `restore(M1)` vẫn phải giữ `quantity` cũ.
+          - **Sửa ngược vào dữ liệu truyền từ ngoài lúc khởi tạo:** Nếu truyền `ArrayList` vào constructor, gọi `inputList.clear()` sau khi `save()` và `restore()` -> kiểm tra dữ liệu đã khôi phục không bị xóa theo.
+
+          **Ví dụ minh họa:**
+          ```java
+          Cart cart = new Cart();
+          cart.addItem(new MutableItem("SKU-1", 2));
+          Memento m1 = cart.save();
+          cart.getItemsInternalForTest().get(0).setQty(99); // Đột biến phần tử con sau khi chụp!
+          cart.restore(m1);
+          assertEquals(2, cart.getQuantityOf("SKU-1")); // Phải vẫn là 2, không bị thành 99!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy test phổ biến:* Chỉ test với `String` và `int` (vốn đã bất biến sẵn trong Java) sẽ không bao giờ phát hiện được lỗi thiếu `deep copy` trên `List` hoặc object lồng nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng test cho chuỗi undo, redo và tạo nhánh lịch sử mới để phát hiện lỗi con trỏ hoặc thứ tự như thế nào?"
+        knowledge: "Kiểm thử chuỗi chuyển trạng thái lịch sử (Undo/Redo Sequence & Branch Truncation Test): thiết kế kịch bản đa bước gồm chuỗi thao tác, undo một phần, redo một phần, thực hiện thay đổi mới (xác minh nhánh redo cũ biến mất), rồi undo tới đáy và redo tới đỉnh để bắt lỗi off-by-one của con trỏ hoặc thứ tự stack."
+        answer: |
+          **Trả lời trực diện:**
+          Để bắt các lỗi **off-by-one** của con trỏ hoặc sai thứ tự stack, cần viết bài test đa bước theo kịch bản: **Thực hiện `S0 -> S1 -> S2 -> S3` -> Undo 2 lần về `S1` -> Redo 1 lần lên `S2` -> Thực hiện nhánh mới `S4` -> Kiểm tra `canRedo() == false` -> Undo liên tiếp tới đáy `S0` và Redo tới đỉnh `S4`**.
+
+          **Các điểm kiểm chứng (Assertions) quan trọng:**
+          - **Chuyển trạng thái chính xác từng bước:** Mỗi lần `undo()` / `redo()` phải trả về đúng chuỗi `S3 -> S2 -> S1 -> S2` không nhảy cóc và không lặp lại chính bước hiện tại.
+          - **Xác minh cắt nhánh (Branch Truncation):** Ngay sau khi tạo `S4` từ `S2`, khẳng định `canRedo()` là `false` và gọi `redo()` trả `false` (no-op), `S3` cũ không bao giờ quay lại.
+          - **Kiểm tra hai đầu biên (Boundary tests):** Gọi `undo()` thêm 2 lần khi đã ở `S0` và `redo()` thêm 2 lần khi đã ở `S4` -> trạng thái không đổi, con trỏ không âm hay vượt biên.
+
+          **Ví dụ minh họa:**
+          ```java
+          // S0("") -> "A" -> "AB" -> "ABC"
+          history.undo(ed); history.undo(ed); // Về "A"
+          history.redo(ed);                   // Lên "AB"
+          history.recordEdit(ed, () -> ed.type("X")); // Thành "ABX" -> nhánh "ABC" bị cắt
+          assertFalse(history.canRedo());
+          assertTrue(history.undo(ed) && "AB".equals(ed.getText()));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Mẹo test nâng cao:* Với `Property-based Testing` (sinh ngẫu nhiên chuỗi lệnh `EDIT`, `UNDO`, `REDO`), luôn đối chiếu kết quả của `Caretaker` với một mô hình tham chiếu đơn giản (`List` + `index`) để phát hiện lỗi góc cạnh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm chứng việc khôi phục luôn giữ các bất biến nghiệp vụ kể cả khi snapshot thiếu dữ liệu hoặc không hợp lệ ra sao?"
+        knowledge: "Kiểm thử phòng vệ khi khôi phục lỗi (Invalid Snapshot & Invariant Preservation Test): truyền snapshot null, snapshot từ đối tượng khác, snapshot sai phiên bản hoặc bị thiếu trường bắt buộc vào restore(), xác minh hệ thống từ chối có kiểm soát (ném ngoại lệ rõ ràng) và trạng thái hiện tại của Originator vẫn giữ nguyên vẹn các bất biến trước đó."
+        answer: |
+          **Trả lời trực diện:**
+          Ta viết bộ **Negative & Atomic-Failure Tests**: truyền các snapshot đầu vào hỏng (`null`, sai đối tượng, sai `schemaVersion`, thiếu trường bắt buộc, hoặc vi phạm bất biến) vào `restore()`, sau đó khẳng định cả hai điều: **hệ thống từ chối bằng ngoại lệ rõ ràng** và **trạng thái hiện tại của `Originator` không bị thay đổi nửa vời**.
+
+          **Các ca test phòng vệ cần phủ:**
+          - `restore(null)` -> ném `NullPointerException` hoặc `IllegalArgumentException`.
+          - `restore(mementoFromAnotherInstance)` -> bị chặn bởi kiểm tra `originatorId`.
+          - `restore(corruptedOrIncompatibleVersionMemento)` -> bị chặn trước khi ghi đè bất kỳ trường nào của `Originator`.
+          - **Kiểm chứng Atomic:** Trước khi gọi `restore(badMemento)`, ghi nhận trạng thái hợp lệ `S_current`; trong khối `catch`, kiểm tra lại `Originator` vẫn giữ nguyên `100%` giá trị của `S_current`.
+
+          **Ví dụ minh họa:**
+          ```java
+          Account acc = new Account("A1", 500);
+          Account other = new Account("A2", 100);
+          Memento foreignMemento = other.save();
+          assertThrows(IllegalArgumentException.class, () -> acc.restore(foreignMemento));
+          assertEquals(500, acc.getBalance()); // Bất biến & trạng thái cũ nguyên vẹn!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Điểm cốt lõi:* Kiểm tra ngoại lệ thôi chưa đủ — **bắt buộc phải assert trạng thái sau khi bắt ngoại lệ** để chắc chắn không có trường nào bị ghi đè trước khi ngoại lệ xảy ra.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đo lượng bộ nhớ tiêu thụ và thời gian chụp/khôi phục để lựa chọn chiến lược snapshot phù hợp như thế nào?"
+        knowledge: "Phương pháp benchmark định lượng cho chiến lược Memento: đo kích thước retained heap trên mỗi snapshot (qua profiler hoặc memory analyzer), độ trễ p95/p99 của createMemento() và restore(), cùng áp lực GC dưới tải thao tác thực tế với các kích thước dữ liệu khác nhau để chọn giữa full snapshot, delta hay structural sharing."
+        answer: |
+          **Trả lời trực diện:**
+          Để chọn đúng giữa Full Snapshot, Delta và Structural Sharing dựa trên số liệu thật, cần đo đồng thời **Retained Heap trên mỗi snapshot**, **độ trễ p95/p99 của `save()`/`restore()`**, và **tỷ lệ cấp phát/GC pause** theo các kích thước dữ liệu tăng dần (`1KB`, `100KB`, `10MB`).
+
+          **Quy trình benchmark định lượng:**
+          - **Đo bộ nhớ thực chiếm giữ (Retained Heap):** Không chỉ tính kích thước logic, dùng heap dump (Eclipse MAT / JFR / `jcmd`) sau khi chụp `100` snapshot để đo đúng lượng bộ nhớ bị giữ sống (đặc biệt để kiểm chứng tỷ lệ chia sẻ khi dùng Structural Sharing).
+          - **Đo độ trễ p95/p99 với JMH (có warm-up JIT):** Chạy kịch bản trộn thao tác sửa nhỏ + `save()` + `undo()` nhiều bước để đo cả chi phí `save()` (Full nặng hơn Delta) lẫn chi phí `restore()` (Delta replay nhiều bước chậm hơn Full `O(1)`).
+          - **Quan sát GC & Allocation Rate:** Dùng JDK Flight Recorder (JFR) xem MB/s cấp phát để phát hiện sớm ngưỡng mà Full Deep Copy bắt đầu gây giật UI.
+
+          **Ví dụ minh họa (kịch bản đối chiếu):**
+          ```java
+          // So sánh cùng 500 bước chỉnh sửa trên tài liệu 1MB:
+          // - Full copy: ~500MB retained heap, restore p99 < 0.01ms
+          // - Delta + Checkpoint mỗi 25 bước: ~22MB retained heap, restore p99 < 1.5ms
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy `Runtime.getRuntime().totalMemory() - freeMemory()` thô:* Kết quả rất nhiễu nếu không có warm-up JIT và không kiểm soát GC; cần dùng **JMH** cho thời gian và **JFR / Heap Histogram** cho bộ nhớ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện khi nào logic lưu lịch sử đang làm Originator gánh trách nhiệm của Caretaker và đề xuất cách tách ra sao?"
+        knowledge: "Dấu hiệu rò rỉ trách nhiệm (SRP Violation) giữa Originator và Caretaker: Originator tự giữ Stack<Memento>, tự quản lý giới hạn lịch sử, con trỏ redo hay chính sách gom bước; cách khắc phục là thu gọn Originator về đúng hai khả năng save()/restore() và chuyển toàn bộ cấu trúc lịch sử sang lớp Caretaker riêng biệt."
+        answer: |
+          **Trả lời trực diện:**
+          Ta nhận diện `Originator` đang ôm việc của `Caretaker` khi thấy bên trong lớp nghiệp vụ (như `Document`, `Order`, `Canvas`) xuất hiện `Deque<Memento>`, biến `currentHistoryIndex`, logic giới hạn kích thước lịch sử, hoặc các phương thức `undo()`/`redo()` công khai.
+
+          **Các dấu hiệu vi phạm SRP & Cách tái cấu trúc:**
+          - **Dấu hiệu 1 — Phình to trường quản trị lịch sử:** `Originator` chứa `undoStack`, `redoStack`, `maxHistorySize`, `lastSnapshotTimestamp`.
+          - **Dấu hiệu 2 — Khó thay đổi chính sách undo:** Muốn đổi từ undo tuyến tính sang bounded FIFO hay gộp bước theo thời gian lại phải sửa mã nguồn lớp nghiệp vụ cốt lõi.
+          - **Cách tách ra sạch sẽ:**
+            1. Thu gọn `Originator` chỉ giữ trạng thái nghiệp vụ và đúng 2 phương thức `save()` / `restore(Memento)`.
+            2. Chuyển toàn bộ `undoStack`, `redoStack`, `maxCapacity`, `coalescing` sang lớp `HistoryManager` (`Caretaker`) độc lập.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Trước: class Document { private String text; private Deque<String> undoStack; public void undo()... }
+          // Sau:   Document chỉ có save()/restore(); HistoryManager giữ Deque<Memento> và gọi doc.restore(...)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Khi nào có thể chấp nhận ngoại lệ nhẹ?* Ở các widget rất nhỏ không dùng lại lịch sử ở nơi khác, một số team dùng wrapper facade bọc ngoài `Document` + `HistoryManager` để caller gọi `session.undo()` tiện lợi, nhưng bên dưới `Document` vẫn tách rời hoàn toàn khỏi `HistoryManager`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá độ phức tạp thêm vào từ Memento so với lợi ích khôi phục trạng thái trong ứng dụng ít có yêu cầu undo như thế nào?"
+        knowledge: "Đánh giá chi phí kiến trúc (Over-engineering vs Need): cân nhắc chi phí thêm lớp Memento, sao chép sâu, quản lý bộ nhớ và kiểm thử bất biến khi ứng dụng hầu như không cần undo hoặc chỉ cần reset đơn giản từ nguồn dữ liệu gốc/DB; áp dụng YAGNI khi việc đọc lại trạng thái hoặc giữ một bản sao đơn giản là đủ."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu ứng dụng **hầu như không cần undo nhiều bước** hoặc chỉ cần nút "Hủy thay đổi / Reset về dữ liệu đã lưu", việc dựng đầy đủ kiến trúc Memento (`Originator` + `Memento` + `Caretaker` + deep copy + eviction) là **over-engineering** trái với nguyên lý **YAGNI**.
+
+          **Đánh giá chi phí vs lựa chọn thay thế gọn nhẹ:**
+          - **Chi phí ẩn của Memento:** Phát sinh thêm các lớp snapshot, bảo trì logic `deep copy` mỗi khi thêm trường mới cho `Originator`, quản lý bộ nhớ lịch sử và viết test chống aliasing.
+          - **Thay thế đơn giản hơn khi ít nhu cầu undo:**
+            - *Form chỉnh sửa chuẩn:* Chỉ cần nút **"Cancel"** nạp lại dữ liệu gốc từ Database/API (`reloadFromSource()`), không cần stack lịch sử.
+            - *Chỉnh sửa trong một bước ngắn:* Dùng bản sao cục bộ trước khi sửa hoặc mô hình dữ liệu bất biến (immutable state) thuần túy ở frontend/backend.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Thay vì dựng Memento + Caretaker chỉ để có nút "Hủy bỏ chỉnh sửa form":
+          // Chỉ giữ bản gốc fetchedFromDb và khi bấm Cancel thì nạp lại từ fetchedFromDb.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Câu hỏi chốt phỏng vấn:* Hãy chỉ ra ranh giới rõ ràng: **Memento chỉ xứng đáng khi cần quay lui nhiều bước tại chỗ (multi-step undo/redo), checkpoint trung gian, hoặc giữ trạng thái đóng gói không thể lấy lại từ DB**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cách kiểm tra chức năng undo/redo sau refactor để bảo đảm người dùng nhận được cùng hành vi dù cấu trúc nội bộ đã thay đổi như thế nào?"
+        knowledge: "Kiểm thử hồi quy hướng hành vi (Black-box Characterization Tests): kiểm chứng undo/redo thông qua hành vi công khai và kết quả quan sát được của Originator thay vì kiểm tra trực tiếp cấu trúc trường nội bộ của Memento, kết hợp kiểm thử tương thích dữ liệu nếu ứng dụng lưu persistent memento qua các bản phát hành."
+        answer: |
+          **Trả lời trực diện:**
+          Để tự tin refactor cấu trúc nội bộ của `Originator` và `Memento` (ví dụ chuyển từ Full Copy sang Structural Sharing hay đổi `String` sang `Rope`) mà không làm gãy undo/redo, bộ test hồi quy phải là **Black-box Characterization Tests** — chỉ kiểm chứng qua **API công khai và hành vi quan sát được**.
+
+          **Nguyên tắc viết bộ test chịu được refactor:**
+          - **Không inspect trường nội bộ của Memento:** Test không được ép kiểu hoặc phản chiếu vào các trường `private` của Memento; chỉ coi Memento là hộp đen chuyển qua lại giữa `save()` và `restore()`.
+          - **Xác minh chuỗi kịch bản người dùng (Scenario-based Regression):** Chạy cùng một bộ kịch bản đầu vào (`edit -> undo -> redo -> branch -> boundary`) và đối chiếu kết quả quan sát được (`getText()`, `getCursor()`, `exportOutput()`).
+          - **Nếu có Persistent Memento:** Giữ một bộ **Golden Snapshot Fixtures** từ các phiên bản phát hành cũ (`v1.json`, `v2.json`) để chắc chắn code sau refactor vẫn nạp và `restore()` thành công dữ liệu người dùng cũ.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Test không quan tâm Memento lưu String, byte[] nén hay Rope bên trong:
+          // Chỉ verify: chạy đúng chuỗi thao tác -> undo -> redo cho ra cùng đầu ra quan sát được!
+          assertEquals(expectedRenderedView, editor.renderView());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Giá trị thực sự của Memento:* Nếu test cũ bị gãy mỗi khi đổi biểu diễn dữ liệu trong Memento, nghĩa là bài test đó đang bị **coupled vào chi tiết cài đặt** giống hệt một `Caretaker` tồi.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn những tín hiệu nào về tốc độ khôi phục, bộ nhớ và độ ổn định để quyết định cơ chế Memento cần được cải tiến?"
+        knowledge: "Bộ chỉ báo vận hành cần tái cấu trúc Memento: mức dùng heap của lịch sử tiến sát giới hạn gây OOM hoặc GC pause kéo dài, độ trễ save()/restore() làm giật luồng tương tác người dùng, lỗi khôi phục không khớp dữ liệu sau nâng cấp phiên bản hoặc tỷ lệ lỗi xung đột khi khôi phục đồng thời tăng cao."
+        answer: |
+          **Trả lời trực diện:**
+          Ta quyết định nâng cấp hoặc tái cấu trúc cơ chế Memento khi các **tín hiệu đo lường vận hành** cho thấy một trong 4 ngưỡng cảnh báo: **Heap/GC quá tải**, **độ trễ `save()`/`restore()` làm giật luồng chính**, **lỗi tương thích schema** hoặc **tỷ lệ xung đột/hỏng bất biến khi khôi phục**.
+
+          **Bộ 4 tín hiệu định lượng cần theo dõi:**
+          - **Bộ nhớ & GC:** Retained heap của `HistoryCaretaker` chiếm tỷ lệ lớn kéo dài trong Old Gen, tần suất Full GC tăng hoặc xuất hiện `OutOfMemoryError` khi mở nhiều tài liệu lớn -> chuyển từ Full Copy sang **Delta/Structural Sharing** và đặt **byte-bounded eviction**.
+          - **Độ trễ tương tác (Latency):** Thời gian `save()` vượt quá ngân sách khung hình UI (`> 16ms`) -> áp dụng **Coalescing** hoặc tách bước nén/ghi bất đồng bộ; ngược lại, nếu `restore()` chậm (`> 100ms`) do chuỗi delta quá dài -> chèn **Full Checkpoint định kỳ** dày hơn.
+          - **Độ ổn định sau phát hành:** Tăng lỗi giải mã hoặc mất trường sau khi nâng cấp phiên bản ứng dụng -> chuẩn hóa **`schemaVersion` + Upcaster + Golden Fixture Tests**.
+          - **Độ tin cậy đồng thời:** Xuất hiện báo cáo lỗi trạng thái lệch sau Undo trong môi trường nhiều luồng/cộng tác -> bổ sung **AtomicReference / ReadWriteLock** và **OCC revision check**.
+
+          **Ví dụ minh họa (Ngưỡng hành động):**
+          ```java
+          // Tín hiệu thực tế:
+          // - save() p99 > 20ms -> giảm tần suất chụp (coalesce) hoặc structural sharing
+          // - restore() p99 > 150ms -> giảm khoảng cách giữa các Full Checkpoint (K)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nguyên tắc tối ưu:* Không tự ý cài đặt Delta + Compression + Structural Sharing phức tạp ngay từ ngày đầu nếu Full Copy đang chạy dưới `1ms` và tốn vài trăm KB; hãy đo đạc các tín hiệu trên để nâng cấp đúng lúc.
+        readmeRelated:
+          anchorList: []

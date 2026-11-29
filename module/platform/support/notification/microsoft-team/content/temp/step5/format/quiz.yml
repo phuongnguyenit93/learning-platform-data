@@ -1,0 +1,595 @@
+quiz:
+  - groupID: 1
+    groupName: "Lựa chọn cơ chế tích hợp Microsoft Teams"
+    questions:
+      - index: 0
+        question: "Ứng dụng Spring chỉ cần đẩy cảnh báo một chiều vào kênh Teams đã cấu hình; cách tích hợp nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Graph đọc hồ sơ người dùng để tự gửi cảnh báo tới kênh"
+            explanation: "Sai vì đọc hồ sơ người dùng qua Microsoft Graph không phải cơ chế đăng tin một chiều đơn giản và đòi hỏi đăng ký ứng dụng Entra ID cùng quyền API."
+          - id: B
+            answer: "Bot Teams theo dõi hội thoại để xử lý mọi lệnh gửi tin"
+            explanation: "Sai vì triển khai Bot Framework kèm endpoint nhận tin hai chiều quá cồng kềnh khi ứng dụng chỉ cần gửi thông báo một chiều."
+          - id: C
+            answer: "Adaptive Card tự chuyển tin mà không có dịch vụ vận chuyển"
+            explanation: "Sai vì Adaptive Card chỉ là định dạng JSON mô tả giao diện thẻ chứ không phải cơ chế mạng hay giao thức truyền tin vào Teams."
+          - id: D
+            answer: "Workflows nhận webhook để đăng cảnh báo vào kênh"
+            explanation: "Đúng vì luồng Power Automate Workflows với trigger webhook (thay thế Office 365 Connectors cũ) cho phép ứng dụng POST JSON/Adaptive Card một chiều thẳng vào kênh đã cấu hình."
+        correctAnswerId: D
+      - index: 1
+        question: "Hệ thống cần thao tác với tài nguyên Teams dưới quyền được cấp và chính sách Microsoft 365; hướng tích hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng webhook không gắn quyền người dùng để gọi tài nguyên"
+            explanation: "Sai vì webhook chỉ đẩy payload vào một luồng định sẵn, không cung cấp API quản lý kênh, thành viên hay kiểm soát phạm vi quyền Microsoft 365."
+          - id: B
+            answer: "Microsoft Graph với quyền truy cập thích hợp"
+            explanation: "Đúng vì Microsoft Graph API tích hợp trực tiếp với Entra ID (OAuth 2.0 delegated hoặc application permissions) để thao tác kênh, chat, nhóm theo đúng chính sách tenant."
+          - id: C
+            answer: "Gửi Adaptive Card thông qua luồng không kiểm tra danh tính"
+            explanation: "Sai vì luồng không kiểm tra danh tính không đáp ứng yêu cầu phân quyền tài nguyên và kiểm toán truy cập Microsoft 365."
+          - id: D
+            answer: "Dùng bot đăng tin rồi xem như đã được cấp quyền Graph"
+            explanation: "Sai vì đăng ký bot không tự động cấp các phạm vi quyền Microsoft Graph như `ChannelMessage.Send` hay quản lý nhóm."
+        correctAnswerId: B
+      - index: 2
+        question: "Cảnh báo Teams cần bố cục mức độ, thời gian và liên kết xử lý rõ ràng; thành phần nào chủ yếu phục vụ trình bày?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Adaptive Card mô tả cấu trúc thẻ cảnh báo"
+            explanation: "Đúng vì Adaptive Card dùng JSON chuẩn (`TextBlock`, `FactSet`, `Action.OpenUrl`, màu sắc/cỡ chữ) để trình bày trực quan mức độ, thời điểm và nút mở liên kết sự cố."
+          - id: B
+            answer: "Dùng Graph để thiết lập quyền truy cập các trường dữ liệu"
+            explanation: "Sai vì Microsoft Graph đóng vai trò lớp API và phân quyền vận chuyển chứ không thiết kế bố cục giao diện thẻ."
+          - id: C
+            answer: "Cấu hình Workflows để phân nhánh luồng theo mức cảnh báo"
+            explanation: "Sai vì Workflows điều phối luồng chạy và đích nhận, không phải chuẩn mô tả giao diện từng thành phần hiển thị bên trong thẻ."
+          - id: D
+            answer: "Dùng bot tạo chuỗi văn bản theo mẫu cho từng sự cố"
+            explanation: "Sai vì chuỗi văn bản thuần thiếu cấu trúc phân cấp khối, bảng FactSet và nút hành động rõ ràng như Adaptive Card."
+        correctAnswerId: A
+      - index: 3
+        question: "Người trực cần bấm nút và gửi phản hồi trong Teams để ứng dụng tiếp tục xử lý; cách tích hợp nào nên cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bot xử lý tương tác theo ngữ cảnh hội thoại"
+            explanation: "Đúng vì Teams Bot nhận sự kiện tương tác hai chiều (như `Action.Submit` hoặc `Action.Execute`, tin nhắn trả lời) kèm ngữ cảnh người bấm và cuộc hội thoại để gọi tiếp luồng xử lý."
+          - id: B
+            answer: "Webhook một chiều chỉ chuyển chuỗi cảnh báo đã tạo sẵn"
+            explanation: "Sai vì webhook đẩy tin một chiều không thiết lập kênh callback hai chiều từ hành động bấm nút trên Teams về ứng dụng Spring."
+          - id: C
+            answer: "Dùng thẻ tĩnh có nút mà không có handler xử lý phản hồi"
+            explanation: "Sai vì thiếu endpoint xử lý callback ở backend thì hành động bấm nút của người trực sẽ báo lỗi hoặc không kích hoạt tác vụ tiếp theo."
+          - id: D
+            answer: "Chạy luồng theo lịch đọc sự kiện và đăng câu trả lời"
+            explanation: "Sai vì quét định kỳ làm phản hồi chậm trễ và không xử lý được phiên tương tác trực tiếp từ nút bấm thẻ."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "Bảo mật tích hợp, quyền sở hữu và định tuyến kênh"
+    questions:
+      - index: 0
+        question: "URL Workflows webhook vô tình xuất hiện trong log triển khai; rủi ro trực tiếp nào cần đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Người biết URL có thể lấy quyền quản trị toàn tenant"
+            explanation: "Sai vì URL webhook của luồng Workflows chỉ kích hoạt riêng luồng nhận tin đó, không cấp quyền quản trị tenant Microsoft 365."
+          - id: B
+            answer: "Người biết URL có thể đọc lịch sử nội dung của kênh"
+            explanation: "Sai vì endpoint webhook là điểm nhận HTTP POST một chiều, không cung cấp API truy vấn đọc tin nhắn cũ trong kênh."
+          - id: C
+            answer: "Người có URL có thể thử gửi nội dung vào đích nhận"
+            explanation: "Đúng vì URL webhook thường chứa chữ ký/token truy cập nhúng sẵn (`sig`), nên bất kỳ ai có URL đều có thể POST thông báo giả mạo hoặc spam vào kênh đích cho tới khi URL bị thu hồi/tạo lại."
+          - id: D
+            answer: "Người biết URL có thể đổi thành viên trong luồng"
+            explanation: "Sai vì URL kích hoạt webhook không cho phép chỉnh sửa danh sách thành viên hay cấu hình phân quyền của nhóm Teams."
+        correctAnswerId: C
+      - index: 1
+        question: "Ứng dụng dùng Microsoft Graph nhưng yêu cầu quyền cao hơn nhiệm vụ gửi tin; nguyên tắc nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cấp quyền cần cho tác vụ và tài nguyên"
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) và giới hạn phạm vi kênh/nhóm (như Resource-Specific Consent nếu phù hợp) giảm tối đa thiệt hại nếu bí mật ứng dụng bị lộ."
+          - id: B
+            answer: "Cấp quyền quản trị cao nhất để hạn chế lỗi gửi tin"
+            explanation: "Sai vì cấp dư quyền biến một lỗ hổng nhỏ ở dịch vụ thông báo thành nguy cơ xâm nhập toàn bộ dữ liệu và tài nguyên Microsoft 365."
+          - id: C
+            answer: "Dùng một danh tính toàn quyền cho mọi môi trường chạy"
+            explanation: "Sai vì dùng chung danh tính toàn quyền giữa dev/staging/prod khiến sai sót ở môi trường thử ảnh hưởng trực tiếp tới dữ liệu thật."
+          - id: D
+            answer: "Để token dùng chung rồi kiểm tra quyền ở màn hình người dùng"
+            explanation: "Sai vì kiểm tra ở giao diện người dùng không bảo vệ được API backend hoặc token đặc quyền cao khi bị đánh cắp."
+        correctAnswerId: A
+      - index: 2
+        question: "Luồng Workflows do một nhân viên sở hữu ngừng chạy khi người đó rời công ty; nên đánh giá vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Token Graph của ứng dụng bị thu hồi ở lần triển khai mới"
+            explanation: "Sai vì luồng Workflows phụ thuộc tài khoản sở hữu và kết nối (connection) bên trong Power Automate chứ không phải token Graph của ứng dụng Spring."
+          - id: B
+            answer: "Quyền sở hữu và cơ chế bàn giao kết nối của luồng"
+            explanation: "Đúng vì khi tài khoản cá nhân bị vô hiệu hóa, các connection Teams gắn với người đó mất hiệu lực; cần dùng tài khoản dịch vụ/co-owner và quy trình bàn giao luồng."
+          - id: C
+            answer: "Mẫu Adaptive Card đã thay đổi cách hiển thị trên Teams"
+            explanation: "Sai vì thay đổi giao diện thẻ không làm luồng Workflows ngừng chạy do nhân sự nghỉ việc."
+          - id: D
+            answer: "Kết nối tới Microsoft 365 bị gián đoạn ở giờ cao điểm"
+            explanation: "Sai vì sự cố trùng khớp thời điểm nhân viên rời công ty bắt nguồn từ quyền sở hữu và connection gắn với tài khoản cá nhân đó."
+        correctAnswerId: B
+      - index: 3
+        question: "Cảnh báo thanh toán nghiêm trọng liên tục được gửi nhầm vào kênh marketing; cần xem xét yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy tắc ánh xạ sự cố tới đúng nhóm và kênh"
+            explanation: "Đúng vì bảng cấu hình định tuyến (ánh xạ dịch vụ/loại sự cố/mức độ tới webhook hoặc `teamId`/`channelId`) đang trỏ nhầm hoặc thiếu kiểm tra ở môi trường chạy."
+          - id: B
+            answer: "Cấu hình retry làm cảnh báo được gửi tới nhiều đích"
+            explanation: "Sai vì cơ chế retry chỉ gửi lại tới cùng đích nhận đã cấu hình chứ không tự đổi kênh sang marketing."
+          - id: C
+            answer: "Quyền gửi tin ở kênh trực chưa được gán cho luồng"
+            explanation: "Sai vì thiếu quyền ở kênh trực sẽ gây lỗi gửi (403/401) chứ không tự chuyển hướng cảnh báo sang kênh marketing."
+          - id: D
+            answer: "Thứ tự xử lý hàng đợi làm cảnh báo đến trễ hơn"
+            explanation: "Sai vì thứ tự hàng đợi chỉ ảnh hưởng thời gian trễ chứ không làm sai địa chỉ kênh đích."
+        correctAnswerId: A
+      - index: 4
+        question: "Staging và production cùng sử dụng URL Workflows nhận cảnh báo; vấn đề nào dễ xảy ra nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luồng ở staging có thể mất quyền khi đổi cấu hình"
+            explanation: "Sai vì dùng chung URL không tự làm mất quyền riêng của môi trường staging mà gây lẫn lộn dữ liệu giữa hai môi trường."
+          - id: B
+            answer: "Tin ở production có thể bị gửi trùng do retry"
+            explanation: "Sai vì gửi trùng do retry là vấn đề idempotency của client, không phải hệ quả trực tiếp của việc staging và prod dùng chung URL đích."
+          - id: C
+            answer: "Tin thử nghiệm bị lẫn vào kênh cảnh báo thực"
+            explanation: "Đúng vì khi staging gửi cảnh báo giả lập tới cùng URL kênh thật, người trực dễ phản ứng nhầm hoặc mất tin cậy vào cảnh báo production (alert fatigue); cần tách riêng kênh/URL và gắn nhãn môi trường rõ ràng."
+          - id: D
+            answer: "Giới hạn tốc độ có thể làm một môi trường chậm"
+            explanation: "Sai vì tác hại nghiêm trọng và trực tiếp nhất là trộn lẫn cảnh báo thử nghiệm với sự cố thật trên kênh vận hành."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "Rate limit, retry, hàng đợi và giảm nhiễu cảnh báo"
+    questions:
+      - index: 0
+        question: "Microsoft Graph phản hồi tín hiệu giới hạn tốc độ trong đợt gửi lớn; hành động nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi lại ngay các tin lỗi bằng nhiều luồng kết nối hơn"
+            explanation: "Sai vì tăng luồng và bắn lại ngay khi nhận `429 Too Many Requests` sẽ làm tình trạng nghẽn nặng hơn và kéo dài thời gian bị chặn."
+          - id: B
+            answer: "Giảm kích thước thẻ nhưng không đổi nhịp gọi Graph"
+            explanation: "Sai vì rate limit tính theo tần suất yêu cầu gọi API trong cửa sổ thời gian nên giảm vài byte JSON không giải quyết việc vượt ngưỡng request."
+          - id: C
+            answer: "Điều tiết gửi và tôn trọng thời gian chờ phản hồi"
+            explanation: "Đúng vì khi gặp HTTP `429`, client cần đọc header `Retry-After` để tạm dừng đúng thời gian yêu cầu, kết hợp exponential backoff + jitter và rate limiter ở worker."
+          - id: D
+            answer: "Chia yêu cầu sang nhiều worker để giữ nguyên thông lượng"
+            explanation: "Sai vì Microsoft Graph áp dụng giới hạn theo ứng dụng/tenant/kênh đích nên chia nhiều worker mà giữ nguyên tốc độ vẫn bị chặn như cũ."
+        correctAnswerId: C
+      - index: 1
+        question: "Yêu cầu gửi cảnh báo bị timeout khi Teams có thể đã nhận; nguy cơ nào có thể phát sinh khi retry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một cảnh báo có thể bị gửi nhiều lần vào kênh"
+            explanation: "Đúng vì timeout ở phía client chỉ cho biết chưa nhận được phản hồi kịp thời chứ không đảm bảo server chưa xử lý; nếu gửi lại không có cơ chế chống trùng thì tin nhắn sẽ bị đăng lặp."
+          - id: B
+            answer: "Webhook sẽ tự hợp nhất tin có cùng nội dung cảnh báo"
+            explanation: "Sai vì mỗi HTTP POST hợp lệ tới webhook sẽ kích hoạt luồng tạo một tin nhắn mới độc lập."
+          - id: C
+            answer: "Graph sẽ tự hủy giao dịch nếu client gặp timeout"
+            explanation: "Sai vì một khi server đã tiếp nhận và thực thi yêu cầu đăng tin thì việc client ngắt kết nối do read timeout không thu hồi tin đã đăng."
+          - id: D
+            answer: "Teams sẽ luôn sửa tin đã gửi thay vì tạo bản mới"
+            explanation: "Sai vì tạo tin mới hay sửa tin cũ (`PATCH`) là hai API khác nhau; retry lệnh POST mặc định sẽ tạo thêm tin mới."
+        correctAnswerId: A
+      - index: 2
+        question: "Worker gửi tin thất bại khi Teams gián đoạn; dữ liệu nào cần lưu để có thể gửi lại có kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lưu nội dung tin không kèm ID và thông tin nhận"
+            explanation: "Sai vì thiếu ID sự cố và thông tin kênh đích thì worker không biết gửi lại vào đâu hoặc theo dõi trùng lặp."
+          - id: B
+            answer: "Chỉ lưu tổng số lỗi theo ngày của các worker gửi tin"
+            explanation: "Sai vì số liệu thống kê tổng hợp không chứa dữ liệu chi tiết để khôi phục từng cảnh báo bị thất bại."
+          - id: C
+            answer: "Định danh cảnh báo, đích nhận và trạng thái gửi"
+            explanation: "Đúng vì lưu `alertId`/khóa chống trùng, đích nhận (kênh/nhóm), payload hoặc tham chiếu, số lần thử và trạng thái giúp retry có giới hạn, đẩy sang DLQ khi hết lượt và tránh gửi trùng."
+          - id: D
+            answer: "Chỉ lưu tên kênh cuối cùng mà worker đã xử lý"
+            explanation: "Sai vì tên kênh đơn lẻ không đủ thông tin sự cố, số lần retry và nội dung cần gửi lại."
+        correctAnswerId: C
+      - index: 3
+        question: "Nhóm trực nhận hàng trăm tin trùng từ một lỗi kéo dài; chính sách nào giúp giảm nhiễu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gộp cảnh báo lặp theo khóa sự cố và thời gian"
+            explanation: "Đúng vì áp dụng deduplication/throttling (gom theo `fingerprint`/khóa sự cố trong cửa sổ thời gian và chỉ cập nhật hoặc tóm tắt số lần lặp) giúp kênh trực tập trung xử lý thay vì bị trôi tin."
+          - id: B
+            answer: "Tăng tốc worker để đẩy hết hàng đợi cảnh báo hiện có"
+            explanation: "Sai vì đẩy nhanh hơn chỉ làm hàng trăm tin trùng tràn vào kênh Teams dồn dập hơn."
+          - id: C
+            answer: "Kèm thêm log chi tiết vào mỗi lần lặp cảnh báo"
+            explanation: "Sai vì nhồi thêm stacktrace dài vào hàng trăm tin lặp càng làm kênh Teams khó đọc và nhanh chạm giới hạn kích thước thẻ."
+          - id: D
+            answer: "Gửi cảnh báo giống nhau tới các kênh dự phòng"
+            explanation: "Sai vì phát tán bản sao sang nhiều kênh khác chỉ nhân rộng tình trạng nhiễu cảnh báo cho nhiều người hơn."
+        correctAnswerId: A
+      - index: 4
+        question: "Cảnh báo Teams cần giúp người trực mở đúng log nhanh chóng; nội dung nào có ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã HTTP của request mà không liên kết ID sự cố gốc"
+            explanation: "Sai vì chỉ có mã HTTP (như 500) mà thiếu mã truy vết và liên kết thì người trực vẫn phải tự dò thủ công qua hàng loạt log."
+          - id: B
+            answer: "Tên tài khoản bot và số phiên bản của connector"
+            explanation: "Sai vì thông tin phiên bản công cụ gửi tin không giúp định vị sự cố nghiệp vụ trong hệ thống log."
+          - id: C
+            answer: "Mã tương quan, thời điểm và liên kết sự cố"
+            explanation: "Đúng vì `correlationId`/`traceId`, timestamp chính xác, tên dịch vụ/môi trường và nút liên kết trực tiếp tới dashboard/log cho phép người trực mở ngay đúng ngữ cảnh lỗi."
+          - id: D
+            answer: "Tổng số tin được gửi mà thiếu thời điểm phát sinh"
+            explanation: "Sai vì thiếu thời điểm và mã truy vết làm người trực không khoanh vùng được khung thời gian log cần kiểm tra."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Ngữ cảnh người nhận, Adaptive Card và phạm vi chia sẻ"
+    questions:
+      - index: 0
+        question: "Bot gửi tin vào Teams nhưng người trực không được nhắc đích danh; cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt dấu @ trước bất kỳ chuỗi tên người dùng nào"
+            explanation: "Sai vì chỉ gõ chữ `@TenNguoiDung` dạng văn bản thường không tạo đối tượng mention nên Teams sẽ không bắn thông báo nhắc tên."
+          - id: B
+            answer: "Mention gắn với danh tính người nhận hợp lệ"
+            explanation: "Đúng vì Teams yêu cầu khai báo khối `entities` (kiểu `mention`) trong payload/Adaptive Card (`msteams.entities`) ánh xạ chính xác `<at>Tên</at>` với `id` (Azure AD/Teams user ID) và `name` hợp lệ."
+          - id: C
+            answer: "Đặt tên thẻ bằng tên người trực mà không gắn danh tính"
+            explanation: "Sai vì tiêu đề thẻ chỉ là văn bản hiển thị bình thường, không kích hoạt cơ chế mention của Teams."
+          - id: D
+            answer: "Dùng thông tin hiển thị của người nhận thay cho mention"
+            explanation: "Sai vì thiếu cấu trúc `mention` gắn mã định danh người dùng thì client Teams không hiểu đó là lời nhắc cá nhân."
+        correctAnswerId: B
+      - index: 1
+        question: "Hệ thống chèn mô tả lỗi do người dùng nhập vào Adaptive Card; cần kiểm soát yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giới hạn số ký tự trong mô tả trước khi nhúng thẻ"
+            explanation: "Sai vì chuỗi ngắn vẫn có thể phá vỡ cấu trúc JSON hoặc chèn cú pháp Markdown/liên kết ngoài ý muốn nếu không serialize và làm sạch đúng cách."
+          - id: B
+            answer: "Dữ liệu động phải được xử lý an toàn khi hiển thị"
+            explanation: "Đúng vì cần xây dựng payload qua thư viện JSON chuẩn (tránh nối chuỗi thô gây JSON injection), lọc/escape ký tự Markdown hoặc liên kết độc hại và cắt độ dài hợp lý theo giới hạn thẻ."
+          - id: C
+            answer: "Đổi sang Markdown nhưng vẫn ghép trực tiếp giá trị thô"
+            explanation: "Sai vì ghép giá trị thô vào Markdown vẫn cho phép người dùng chèn liên kết lừa đảo (`[click](url)`) hoặc phá bố cục thẻ."
+          - id: D
+            answer: "Chỉ xác thực URL webhook rồi tin vào phần nội dung thẻ"
+            explanation: "Sai vì URL webhook đúng đích không ngăn được dữ liệu đầu vào không đáng tin cậy làm hỏng JSON hoặc hiển thị nội dung gây hại bên trong thẻ."
+        correctAnswerId: B
+      - index: 2
+        question: "Thẻ hiển thị đủ trường trên một client Teams nhưng thiếu ở client khác; giả định nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền nhận tin có thể khác nhau theo thành viên kênh"
+            explanation: "Sai vì một khi thẻ đã được đăng vào kênh thì mọi thành viên kênh đều nhận cùng một payload JSON của tin nhắn đó."
+          - id: B
+            answer: "Bộ nhớ đệm của từng client có thể làm chậm cập nhật"
+            explanation: "Sai vì bộ nhớ đệm không tự cắt bớt từng trường bên trong cùng một Adaptive Card vừa gửi."
+          - id: C
+            answer: "Mức hỗ trợ phần tử và phiên bản Adaptive Card"
+            explanation: "Đúng vì các phiên bản Teams Desktop, Web và Mobile hỗ trợ schema Adaptive Cards khác nhau (thường an toàn nhất ở bản `1.2`–`1.4`), nên phần tử hoặc `version` quá mới có thể bị bỏ qua trên client cũ."
+          - id: D
+            answer: "Cài đặt ngôn ngữ người dùng có thể làm đổi nhãn hiển thị"
+            explanation: "Sai vì cài đặt ngôn ngữ giao diện Teams không tự dịch hay ẩn bớt các trường dữ liệu JSON do ứng dụng gửi."
+        correctAnswerId: C
+      - index: 3
+        question: "Ứng dụng cần nhận và đáp lời những câu hỏi trực tiếp của nhân viên trong Teams; phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bot xử lý hội thoại theo ngữ cảnh người gửi"
+            explanation: "Đúng vì Teams Bot cung cấp endpoint nhận tin nhắn người dùng theo ngữ cảnh kênh, nhóm chat hoặc chat 1-1 và trả lời lại đúng luồng hội thoại."
+          - id: B
+            answer: "Webhook Workflows chỉ đăng các cảnh báo một chiều"
+            explanation: "Sai vì webhook đẩy tin một chiều không hỗ trợ lắng nghe câu hỏi trực tiếp của nhân viên để đối đáp theo phiên hội thoại."
+          - id: C
+            answer: "Dùng mẫu thẻ tĩnh rồi lưu phản hồi ở client người dùng"
+            explanation: "Sai vì phản hồi cần gửi về backend xử lý nghiệp vụ và trả lời lại trong Teams, không chỉ lưu cục bộ ở client."
+          - id: D
+            answer: "Gửi câu hỏi qua Graph nhưng không nhận sự kiện trả lời"
+            explanation: "Sai vì không có cơ chế nhận sự kiện trả lời thì ứng dụng không thể tiếp nhận và đáp lại câu hỏi của nhân viên."
+        correctAnswerId: A
+      - index: 4
+        question: "Một kênh Teams có khách mời bên ngoài nhưng ứng dụng định gửi thông tin khách hàng; cần kiểm tra gì trước tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ phận trực có được phép nhắc tên khách trong nhóm"
+            explanation: "Sai vì vấn đề cốt lõi là rò rỉ dữ liệu nhạy cảm cho thành viên ngoài tổ chức chứ không phải thao tác nhắc tên."
+          - id: B
+            answer: "Mẫu thẻ gửi tin có phù hợp giới hạn trường dữ liệu"
+            explanation: "Sai vì kích thước thẻ không giải quyết rủi ro lộ thông tin khách hàng (PII) ra ngoài công ty."
+          - id: C
+            answer: "Luồng Workflows có quyền phát thông báo trong kênh"
+            explanation: "Sai vì kể cả khi luồng có quyền kỹ thuật gửi vào kênh, việc đẩy dữ liệu khách hàng vào kênh có guest bên ngoài vẫn vi phạm bảo mật."
+          - id: D
+            answer: "Phạm vi người xem và chính sách chia sẻ dữ liệu"
+            explanation: "Đúng vì phải kiểm tra thành viên kênh (có guest/external user hay không), phân loại dữ liệu (PII/tài chính) và chuyển hướng sang kênh nội bộ riêng tư hoặc ẩn bớt thông tin nhạy cảm."
+        correctAnswerId: D
+      - index: 5
+        question: "Ứng dụng gửi báo cáo nhóm và nhắc việc riêng từng nhân viên; tiêu chí nào quyết định đích gửi phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Người cần hành động và quyền xem của họ"
+            explanation: "Đúng vì báo cáo dùng chung cho cả nhóm phù hợp đăng ở kênh chung (channel), còn nhắc việc cá nhân hoặc dữ liệu riêng tư nên gửi qua chat riêng (1-1/bot) đúng người có thẩm quyền để tránh lộ thông tin và gây nhiễu kênh."
+          - id: B
+            answer: "Chọn theo ứng dụng có sẵn webhook cho từng môi trường"
+            explanation: "Sai vì sự sẵn có kỹ thuật của webhook không quyết định ai được phép xem nội dung riêng tư hay chung."
+          - id: C
+            answer: "Chọn theo thứ tự sự kiện đã vào hàng đợi gửi tin"
+            explanation: "Sai vì thứ tự hàng đợi không phản ánh đối tượng nhận và phạm vi bảo mật của thông báo."
+          - id: D
+            answer: "Chọn theo loại thẻ mà từng kênh đang hỗ trợ"
+            explanation: "Sai vì khả năng hiển thị thẻ không phải tiêu chí phân định tin nhắn nhóm và nhắc việc cá nhân."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Chẩn đoán sự cố, tách giao dịch, ưu tiên và đa ngôn ngữ"
+    questions:
+      - index: 0
+        question: "Webhook có URL hợp lệ nhưng Teams không hiển thị tin; dữ liệu nào hữu ích nhất để điều tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra mẫu thẻ trên máy dev trước khi gửi"
+            explanation: "Sai vì mẫu hiển thị ổn trên máy dev không giải thích vì sao yêu cầu HTTP thực tế bị từ chối hoặc luồng Workflows thất bại."
+          - id: B
+            answer: "Phản hồi luồng, thời gian và mã yêu cầu gửi"
+            explanation: "Đúng vì kiểm tra HTTP status/response body trả về từ endpoint Workflows, `requestId`/`correlationId`, dấu thời gian và lịch sử chạy (Run History) trong Power Automate sẽ chỉ ra lỗi schema JSON, vượt kích thước thẻ hay lỗi action đăng tin."
+          - id: C
+            answer: "Chỉ xác nhận token hợp lệ mà không đọc kết quả luồng"
+            explanation: "Sai vì HTTP 202/200 từ trigger webhook vẫn có thể kéo theo bước đăng Adaptive Card vào kênh bị lỗi bên trong Power Automate."
+          - id: D
+            answer: "Chỉ so sánh nội dung tin ở các lần thử nghiệm"
+            explanation: "Sai vì thiếu log phản hồi, mã yêu cầu và lịch sử chạy luồng thì không xác định được bước nào đang chặn tin nhắn."
+        correctAnswerId: B
+      - index: 1
+        question: "Kênh Teams có nhiều cuộc thảo luận sự cố; khi phản hồi cần giữ ngữ cảnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng tin mới rồi gắn mã sự cố vào phần tiêu đề"
+            explanation: "Sai vì đăng thành bài viết gốc mới mỗi lần cập nhật sẽ làm trôi dòng thảo luận của kênh và tách rời các phản hồi của người trực."
+          - id: B
+            answer: "Tạo một chủ đề mới cho mọi cập nhật cùng sự cố"
+            explanation: "Sai vì tạo chủ đề mới liên tục làm kênh đầy tin rời rạc, khó theo dõi tiến trình từ lúc mở tới khi đóng một sự cố."
+          - id: C
+            answer: "Đổi nhãn thẻ trong khi không tham chiếu hội thoại"
+            explanation: "Sai vì đổi nhãn thẻ không gom các tin nhắn về cùng một luồng trả lời (thread)."
+          - id: D
+            answer: "Gắn phản hồi với cuộc hội thoại hoặc sự cố gốc"
+            explanation: "Đúng vì lưu lại `messageId`/`replyToId` (hoặc `conversationId`) của thông báo gốc để gửi phản hồi vào đúng thread sự cố giúp tập trung toàn bộ cập nhật và trao đổi tại một chỗ."
+        correctAnswerId: D
+      - index: 2
+        question: "Graph nhận token hợp lệ nhưng thao tác với kênh Teams vẫn bị từ chối; cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thời gian sống của token đang còn hiệu lực"
+            explanation: "Sai vì token còn hạn nhưng vẫn bị từ chối (`403 Forbidden`) nghĩa là thiếu quyền chứ không phải lỗi hết hạn (`401`)."
+          - id: B
+            answer: "Đổi nội dung từ Markdown sang HTML khi gửi Graph"
+            explanation: "Sai vì định dạng thân tin nhắn không khắc phục lỗi bị từ chối quyền truy cập tài nguyên Teams."
+          - id: C
+            answer: "Quyền API và chính sách truy cập ở đích nhận"
+            explanation: "Đúng vì token hợp lệ vẫn có thể thiếu scope/role cần thiết (như `ChannelMessage.Send`), chưa được admin consent, hoặc tài khoản/ứng dụng chưa là thành viên kênh riêng tư hay bị chặn bởi chính sách Conditional Access."
+          - id: D
+            answer: "Giảm số trường trong Adaptive Card của tin gửi"
+            explanation: "Sai vì số lượng trường trong thẻ không phải nguyên nhân bị từ chối quyền thao tác với kênh."
+        correctAnswerId: C
+      - index: 3
+        question: "Teams tạm không nhận cảnh báo trong lúc xác nhận thanh toán; nguyên tắc xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ Teams phản hồi xong mới commit việc thanh toán"
+            explanation: "Sai vì buộc giao dịch thanh toán chờ dịch vụ thông báo bên ngoài sẽ làm chậm phản hồi và dễ gây hỏng thanh toán khi Teams gián đoạn."
+          - id: B
+            answer: "Tách gửi tin khỏi giao dịch thanh toán cốt lõi"
+            explanation: "Đúng vì thông báo Teams là tác vụ phụ (non-critical side effect): nên ghi nhận sự kiện (qua Transactional Outbox hoặc message queue bất đồng bộ) sau khi commit thanh toán để gửi bù khi Teams phục hồi."
+          - id: C
+            answer: "Hủy thanh toán nếu API Teams chưa phản hồi ngay"
+            explanation: "Sai vì không nên rollback hay hủy giao dịch tài chính hợp lệ của khách hàng chỉ vì kênh thông báo nội bộ tạm thời chậm."
+          - id: D
+            answer: "Lưu cấu hình URL Teams trong bản ghi thanh toán"
+            explanation: "Sai vì lưu URL webhook vào dữ liệu thanh toán không giải quyết việc tách luồng gửi tin bất đồng bộ và trộn lẫn cấu hình hạ tầng vào dữ liệu nghiệp vụ."
+        correctAnswerId: B
+      - index: 4
+        question: "Thông báo cùng một sự kiện đơn hàng xuất hiện nhiều lần vì worker retry; dữ liệu nào hỗ trợ chống trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã ngẫu nhiên mới tạo cho mỗi lần thử gửi lại"
+            explanation: "Sai vì mỗi lần retry sinh một UUID mới sẽ làm hệ thống coi đó là các yêu cầu khác nhau và không phát hiện được trùng lặp."
+          - id: B
+            answer: "Tên máy chủ hiện tại đang chạy worker gửi tin"
+            explanation: "Sai vì tên máy chủ chỉ xác định node thực thi, hơn nữa khi worker khác nhận retry thì tên máy chủ cũng thay đổi."
+          - id: C
+            answer: "Dùng mã thông báo của worker làm khóa chống trùng"
+            explanation: "Sai vì định danh tạm của worker không đại diện cho sự kiện nghiệp vụ cần chống trùng."
+          - id: D
+            answer: "Mã sự kiện hoặc khóa nghiệp vụ ổn định"
+            explanation: "Đúng vì dùng một khóa idempotency cố định gắn với bản chất sự kiện (như `eventId` hoặc cặp `orderId + eventType + version`) cho phép kiểm tra trạng thái đã gửi trước khi gọi lại API Teams."
+        correctAnswerId: D
+      - index: 5
+        question: "Flash sale tạo nhiều tin thống kê khiến cảnh báo lỗi nghiêm trọng bị chậm; cần ưu tiên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên một tốc độ cho mọi tin không phân loại"
+            explanation: "Sai vì xếp chung hàng đợi FIFO không phân mức độ khiến hàng nghìn tin thống kê chặn đường các cảnh báo lỗi P1/nghiêm trọng."
+          - id: B
+            answer: "Gộp mọi lỗi không liên quan vào một cảnh báo lớn"
+            explanation: "Sai vì trộn lẫn các lỗi không liên quan làm khó phân công xử lý và vẫn không tách được lưu lượng thống kê thông thường."
+          - id: C
+            answer: "Tắt toàn bộ thông báo từ các dịch vụ không lỗi"
+            explanation: "Sai vì tắt toàn bộ gây mất thông tin vận hành bình thường; thay vào đó nên phân luồng ưu tiên và điều tiết tin ít khẩn cấp."
+          - id: D
+            answer: "Phân mức độ và điều tiết gửi theo độ khẩn cấp"
+            explanation: "Đúng vì tách hàng đợi ưu tiên (priority queue) hoặc kênh riêng cho cảnh báo khẩn cấp và giới hạn nhịp/gom nhóm tin thống kê giúp cảnh báo sự cố tới người trực ngay lập tức."
+        correctAnswerId: D
+      - index: 6
+        question: "Người nhận ở nhiều quốc gia gặp thông báo Teams sai ngôn ngữ; nên xem xét thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ngôn ngữ hệ điều hành của worker để tạo tin"
+            explanation: "Sai vì worker thường chạy trên máy chủ chuẩn tiếng Anh/UTC nên phụ thuộc locale OS sẽ gửi sai ngôn ngữ cho người nhận quốc tế."
+          - id: B
+            answer: "Dùng ngôn ngữ mặc định của kênh cho mọi người"
+            explanation: "Sai nếu không cấu hình rõ bản địa hóa theo từng kênh vùng hoặc tùy chọn ngôn ngữ của người nhận riêng."
+          - id: C
+            answer: "Mẫu nội dung và ngôn ngữ được chọn theo đích"
+            explanation: "Đúng vì cần chuẩn hóa mã ngôn ngữ (locale) và múi giờ gắn với từng kênh vùng hoặc người nhận để nạp đúng mẫu thông báo/Adaptive Card đã bản địa hóa."
+          - id: D
+            answer: "Đổi kiểu chữ của thẻ theo thiết bị người xem"
+            explanation: "Sai vì Adaptive Card không dùng đổi font để dịch ngôn ngữ nội dung thông báo."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Quản trị bí mật, kiểm thử thực tế và vận hành bền vững"
+    questions:
+      - index: 0
+        question: "Bí mật tích hợp Teams bị nghi ngờ lộ; hành động nào cần ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ URL cũ nhưng giảm giới hạn tin gửi mỗi phút"
+            explanation: "Sai vì giảm tần suất gửi vẫn cho phép kẻ nắm giữ URL hoặc token cũ tiếp tục gọi và giả mạo thông báo."
+          - id: B
+            answer: "Thay endpoint mới nhưng vẫn cho phép token cũ"
+            explanation: "Sai vì không thu hồi bí mật cũ thì lỗ hổng truy cập trái phép vẫn chưa được đóng triệt để."
+          - id: C
+            answer: "Ngừng ghi log lỗi để không lưu thêm thông tin"
+            explanation: "Sai vì tắt log lỗi làm mất khả năng điều tra phạm vi xâm nhập mà không vô hiệu hóa bí mật đã bị lộ."
+          - id: D
+            answer: "Thay hoặc thu hồi bí mật và đánh giá phạm vi lộ"
+            explanation: "Đúng vì cần xoay vòng/thu hồi ngay URL webhook, client secret hoặc bot secret bị lộ, rà soát log gửi bất thường và kiểm tra nơi cấu hình/log đã làm rò rỉ bí mật."
+        correctAnswerId: D
+      - index: 1
+        question: "Đội chỉ kiểm thử gửi tin với mô phỏng, không kiểm tra kênh và quyền thật; nguy cơ chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mẫu thẻ có thể khác giữa ứng dụng Teams thực tế"
+            explanation: "Sai vì khác biệt giao diện thẻ chỉ là một khía cạnh nhỏ so với nguy cơ tin bị từ chối hoàn toàn ở đích thực."
+          - id: B
+            answer: "Token thử nghiệm có thể khác token ở môi trường thật"
+            explanation: "Sai vì dĩ nhiên hai môi trường dùng token khác nhau, nhưng điều đáng ngại là giả lập không kiểm chứng được quyền, luồng Workflows và ràng buộc thật của Microsoft 365."
+          - id: C
+            answer: "Cách xử lý lỗi mạng có thể khác khi triển khai thật"
+            explanation: "Sai vì mô phỏng dễ bỏ qua chính sách đích nhận khiến khi triển khai thật tin nhắn không được phép đi vào kênh."
+          - id: D
+            answer: "Tin có thể không được chấp nhận tại đích thực"
+            explanation: "Đúng vì mock HTTP 200 ở local không kiểm chứng được quyền API Graph, chính sách tenant, schema thực của Workflows hay giới hạn kích thước thẻ trên kênh Teams thật."
+        correctAnswerId: D
+      - index: 2
+        question: "Sau sự cố thiếu cảnh báo, dữ liệu nào giúp truy vết đường đi của tin nhắn tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ lưu nội dung đã gửi nhưng không giữ mã sự cố"
+            explanation: "Sai vì thiếu mã sự cố và trạng thái thì không đối chiếu được cảnh báo nào bị rớt ở bước hàng đợi hay API Teams."
+          - id: B
+            answer: "Trạng thái, mã tương quan và nguyên nhân lỗi"
+            explanation: "Đúng vì ghi nhận đầy đủ trạng thái vòng đời gửi (`PENDING`, `SENT`, `FAILED`), `correlationId`/`eventId`, mã phản hồi HTTP và nguyên nhân lỗi (đã che bí mật) giúp truy vết nhanh nơi tin bị nghẽn hoặc rơi."
+          - id: C
+            answer: "Chỉ lưu tổng số yêu cầu mà không ghi trạng thái"
+            explanation: "Sai vì bộ đếm tổng không chỉ ra được cảnh báo cụ thể nào bị mất và vì lý do gì."
+          - id: D
+            answer: "Chỉ xem lịch sử ở client mà không kiểm tra log"
+            explanation: "Sai vì nếu tin chưa bao giờ tới được Teams thì lịch sử trên ứng dụng Teams client sẽ không có bất kỳ dấu vết nào."
+        correctAnswerId: B
+      - index: 3
+        question: "Các bản tin thống kê định kỳ làm nhóm trực bỏ qua cảnh báo lỗi thật; nhóm cần đánh giá điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng giới hạn gửi nhưng giữ tất cả tin ở một kênh"
+            explanation: "Sai vì giữ chung một kênh càng làm tin thống kê chôn vùi các cảnh báo lỗi khẩn cấp."
+          - id: B
+            answer: "Gửi tin tổng hợp định kỳ với cùng mức ưu tiên"
+            explanation: "Sai vì để tin thông tin thường ngang mức ưu tiên với sự cố nghiêm trọng vẫn duy trì tình trạng chai lì cảnh báo."
+          - id: C
+            answer: "Chuyển toàn bộ thống kê thành thông báo có mention"
+            explanation: "Sai vì lạm dụng mention cho tin không khẩn cấp sẽ làm người trực tắt thông báo kênh và bỏ sót lỗi thật."
+          - id: D
+            answer: "Định tuyến và giảm nhiễu theo loại, mức độ tin"
+            explanation: "Đúng vì tách kênh thông tin định kỳ khỏi kênh cảnh báo sự cố trực, phân loại mức độ nghiêm trọng (severity) và gộp tin ít khẩn cấp giúp cảnh báo thật luôn nổi bật."
+        correctAnswerId: D
+      - index: 4
+        question: "Hệ thống Java/Spring gửi Teams tới nhiều đơn vị, đôi khi cần tương tác hai chiều; tiêu chí chọn tích hợp nào đúng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xét loại công cụ đã có sẵn trên server"
+            explanation: "Sai vì chỉ nhìn hạ tầng sẵn có mà bỏ qua yêu cầu tương tác, phân quyền và quản trị kênh sẽ dẫn tới chọn sai cơ chế tích hợp."
+          - id: B
+            answer: "Nhu cầu tương tác, quyền, đích nhận và vận hành"
+            explanation: "Đúng vì kiến trúc bền vững phải cân đối giữa nhu cầu một chiều hay hai chiều (Workflows vs Graph vs Bot), mô hình cấp quyền Microsoft 365, quản lý đa kênh và chi phí bảo trì/giám sát vận hành."
+          - id: C
+            answer: "Chỉ xét tên thư viện Java triển khai luồng gửi"
+            explanation: "Sai vì thư viện HTTP hay SDK chỉ là chi tiết cài đặt, không quyết định mô hình tích hợp Teams phù hợp."
+          - id: D
+            answer: "Chỉ xét số URL webhook đang được cấu hình"
+            explanation: "Sai vì số lượng webhook hiện tại không phản ánh nhu cầu tương tác hai chiều, quyền Graph hay yêu cầu vận hành lâu dài."
+        correctAnswerId: B

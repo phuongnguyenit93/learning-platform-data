@@ -1,0 +1,1482 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phạm vi kiểm thử tích hợp và cấu hình Spring TestContext"
+    questions:
+      - index: 0
+        question: "Bạn xác định những tương tác nào giữa controller, service và database cần được kiểm chứng bằng integration test thay vì unit test?"
+        knowledge: "Phân định ranh giới kiểm thử theo tháp kiểm thử: unit test xác minh logic miền cô lập bằng mock, còn integration test tập trung vào điểm ghép nối thật như ánh xạ HTTP/serialization, bộ lọc bảo mật, cấu hình DI, ranh giới transaction, truy vấn SQL/ORM và giao tiếp hạ tầng."
+        answer: |
+          **Trả lời trực diện:**
+          Unit test nên giữ lại cho các quy tắc nghiệp vụ thuần túy trong domain/service (chạy nhanh bằng mock), còn integration test chỉ tập trung vào các **điểm ghép nối thật (integration boundaries)** nơi lỗi chỉ bộc lộ khi các lớp và hạ tầng chạy cùng nhau.
+
+          **Cơ chế & Phân định ranh giới:**
+          | Ranh giới cần Integration Test | Vì sao Unit Test (Mock) bỏ lọt? |
+          |---|---|
+          | **HTTP / Jackson / Validation** | Mock không kiểm tra được `@RequestMapping`, `@Valid`, `ObjectMapper`, hay `@ControllerAdvice`. |
+          | **Security Filter & DI Wiring** | Unit test gọi thẳng method Java sẽ bỏ qua `SecurityFilterChain` và lỗi thiếu/xung đột bean. |
+          | **Transaction & Locking** | Mock repository không chạy được `@Transactional` proxy, `flush`, `rollback` hay khóa DB. |
+          | **SQL / ORM / Migration** | Chỉ DB thật mới bắt được sai tên cột, cú pháp dialect, N+1 hay vi phạm `UNIQUE`/`FK`. |
+
+          **Ví dụ minh họa:**
+          ```java
+          @SpringBootTest(webEnvironment = RANDOM_PORT)
+          class OrderBoundaryIT {
+              // Kiểm tra toàn bộ đường đi: JSON -> @Valid -> @Transactional -> PostgreSQL -> HTTP 201
+              @Test void createOrderPersistsAndCommits(@Autowired TestRestTemplate rest) { ... }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Đừng viết lại hàng chục kịch bản nhánh `if/else` của thuật toán tính giá vào integration test — hãy để unit test lo tổ hợp logic, còn integration test xác minh vài luồng tiêu biểu đi xuyên ranh giới thật.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi một API trả HTTP 201, bạn thu thập bằng chứng gì để xác nhận dữ liệu đã được lưu đúng chứ không chỉ phản hồi thành công?"
+        knowledge: "Nguyên lý kiểm chứng tác dụng phụ bền vững (state verification): kết hợp kiểm tra mã phản hồi `201`, header `Location` và payload trả về với truy vấn đọc lại qua API `GET` hoặc kiểm tra trực tiếp trạng thái bản ghi trong cơ sở dữ liệu sau giao dịch."
+        answer: |
+          **Trả lời trực diện:**
+          HTTP `201 Created` chỉ chứng minh controller đã trả response, chưa chứng minh dữ liệu đã commit bền vững xuống DB. Cần kết hợp kiểm tra **response (`201`, `Location`, body)** với **state verification**: đọc lại qua `GET` hoặc truy vấn trực tiếp DB ở một phiên/giao dịch độc lập.
+
+          **Các lớp bằng chứng cần thu thập:**
+          - **Mức HTTP Contract:** Khẳng định status `201`, header `Location` chứa ID hợp lệ, và các trường quan trọng trong JSON response.
+          - **Mức End-to-End API:** Gọi `GET` theo chính URI trong header `Location` (hoặc `ID` trả về) để xác nhận tài nguyên truy xuất được từ bên ngoài.
+          - **Mức Database bền vững:** Đọc lại bằng `JdbcTemplate` hoặc `EntityManager` (sau `flush()` + `clear()`, hoặc không bọc `@Transactional` ở hàm test) để kiểm tra cột nghiệp vụ, giá trị mặc định, FK và timestamp.
+
+          **Ví dụ minh họa:**
+          ```java
+          ResponseEntity<OrderDto> res = rest.postForEntity("/api/orders", req, OrderDto.class);
+          assertThat(res.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+          assertThat(res.getHeaders().getLocation()).isNotNull();
+
+          // Đọc lại bằng JdbcTemplate độc lập -> chứng minh transaction đã COMMIT thật xuống DB
+          String status = jdbc.queryForObject(
+              "SELECT status FROM orders WHERE id = ?", String.class, res.getBody().id());
+          assertThat(status).isEqualTo("CONFIRMED");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy Persistence Context:** Nếu test bọc `@Transactional` và chỉ gọi `repo.findById(id)` ngay sau `MockMvc.perform(...)`, JPA có thể trả về đối tượng từ **L1 cache trong RAM** dù lệnh `INSERT` chưa từng commit xuống DB! Luôn verify qua `JdbcTemplate` hoặc `TestRestTemplate` với transaction thật.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn @SpringBootTest, @WebMvcTest hoặc @DataJpaTest theo tương tác thực tế cần kiểm chứng ra sao?"
+        knowledge: "Cơ chế Test Slices trong Spring Boot: `@WebMvcTest` chỉ nạp tầng web (controller, filter, JSON converter, validation), `@DataJpaTest` tập trung vào entity/repository/SQL, còn `@SpringBootTest` dựng toàn bộ `ApplicationContext` để kiểm tra luồng ghép nối đa tầng."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn annotation theo **độ rộng ranh giới cần kiểm chứng** để tối ưu tốc độ: dùng `@WebMvcTest` cho hợp đồng web, `@DataJpaTest` cho lớp persistence/SQL, và chỉ dùng `@SpringBootTest` khi cần kiểm tra luồng đi xuyên từ HTTP qua Service, Transaction xuống DB/Broker.
+
+          **So sánh 3 cơ chế trong Spring Boot:**
+          | Annotation | Bean được nạp | Mục tiêu kiểm chứng chính | Tốc độ |
+          |---|---|---|---|
+          | `@WebMvcTest(OrderController.class)` | Controller, Filter, Jackson, `@ControllerAdvice`, Security (service phải `@MockitoBean`) | Routing, `@Valid`, status code, serialize JSON, auth filter | Rất nhanh |
+          | `@DataJpaTest` | `@Entity`, Repository, `EntityManager`, Flyway/Liquibase, `DataSource` | JPQL/Native SQL, mapping entity, constraint, index/migration | Nhanh |
+          | `@SpringBootTest` | Toàn bộ `ApplicationContext` | Ghép nối đa tầng, `@Transactional`, AOP, Kafka/WireMock E2E | Chậm nhất |
+
+          **Ví dụ minh họa:**
+          ```java
+          @WebMvcTest(OrderController.class) // Chỉ test DTO validation & HTTP 400
+          class OrderControllerSliceTest {
+              @Autowired MockMvc mvc;
+              @MockitoBean OrderService orderService;
+          }
+
+          @DataJpaTest // Chỉ test query repository trên PostgreSQL Testcontainers
+          @AutoConfigureTestDatabase(replace = NONE)
+          class OrderRepositorySliceTest { ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Mặc định của `@DataJpaTest`:** Spring Boot tự động thay thế `DataSource` thật bằng H2 nhúng nếu không có `@AutoConfigureTestDatabase(replace = Replace.NONE)`.
+          - **Context Cache:** Đừng lạm dụng `@MockitoBean` quá nhiều cấu hình khác nhau trên `@SpringBootTest` vì mỗi tổ hợp mock tạo ra một `ApplicationContext` mới rất tốn RAM và thời gian.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn tổ chức Spring TestContext và test profile để chỉ khởi tạo những bean cần thiết mà vẫn phản ánh cấu hình production như thế nào?"
+        knowledge: "Nguyên lý giữ độ tương đồng cấu hình (`@ActiveProfiles`, file `application-test.yml`, `@TestConfiguration`) mà không làm lệch bean chính; tránh lạm dụng profile tắt hoàn toàn bảo mật, validation hay migration khiến test không phản ánh hành vi vận hành thật."
+        answer: |
+          **Trả lời trực diện:**
+          Tổ chức `TestContext` bằng cách giữ nguyên các cấu hình cốt lõi của production (Security, Validation, Flyway/Liquibase, Jackson) và chỉ ghi đè ở `application-test.yml` hoặc `@TestConfiguration` các thông số hạ tầng cục bộ (endpoint stub, Testcontainers, số retry/timeout nhỏ hơn).
+
+          **Nguyên tắc giữ độ tương đồng với Production:**
+          - **Chỉ tách biệt đầu nối hạ tầng:** Đổi URL đối tác sang WireMock, giảm `backoff` retry xuống `10ms`, tắt các scheduler nền không liên quan (`spring.task.scheduling.enabled=false`).
+          - **Không tắt tính năng bảo vệ trong test chung:** Tuyệt đối tránh đặt `spring.flyway.enabled=false`, `ddl-auto: create-drop` thay migration, hay `permitAll()` toàn bộ API trong `application-test.yml`.
+          - **Dùng `@TestConfiguration` đúng cách:** Đặt các bean phụ trợ kiểm thử (ví dụ `Clock.fixed` hoặc `TestConsumer`) trong `@TestConfiguration` ở `src/test/java` để không bị `@ComponentScan` của ứng dụng quét nhầm ra ngoài ý muốn.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          # src/test/resources/application-test.yml
+          spring:
+            jpa:
+              hibernate:
+                ddl-auto: validate   # Giữ nguyên validate như production, để Flyway tạo schema
+          external:
+            payment-gateway:
+              base-url: http://localhost:${wiremock.server.port}
+              retry-delay-ms: 10     # Rút ngắn delay khi test retry
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Nếu đặt một `@Configuration` thường (không phải `@TestConfiguration`) trong `src/test/java`, mọi `@SpringBootTest` cùng package sẽ tự động quét và nạp nó, dễ gây xung đột bean ngoài dự kiến. Luôn dùng `@TestConfiguration` và `@Import(...)` tường minh khi cần.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu một integration test xanh trên máy cá nhân nhưng thiếu bean trên CI, bạn truy tìm sự khác biệt cấu hình từ đâu?"
+        knowledge: "Các yếu tố điều kiện hóa cấu hình Spring (`@ConditionalOnProperty`, `@Profile`, biến môi trường, đường dẫn quét component, thứ tự auto-configuration và khác biệt phiên bản/cache Docker trên CI) cùng cách đối chiếu log khởi động `ConditionEvaluationReport`."
+        answer: |
+          **Trả lời trực diện:**
+          Khi test chạy xanh ở local nhưng thiếu bean (`NoSuchBeanDefinitionException`) trên CI, nguyên nhân hầu như luôn nằm ở **biến môi trường/profile kích hoạt điều kiện `@Conditional*`**, **thứ tự tải classpath**, hoặc **tệp cấu hình cục bộ chưa commit**. Công cụ chẩn đoán nhanh nhất là bật `ConditionEvaluationReport` (`--debug`).
+
+          **Checklist 4 bước truy vết trên CI:**
+          1. **Kiểm tra `ConditionEvaluationReport`:** Bật `logging.level.org.springframework.boot.autoconfigure=DEBUG` (hoặc `-Ddebug`) để xem chính xác bean bị thiếu đã bị bỏ qua bởi điều kiện nào (`@ConditionalOnProperty`, `@ConditionalOnBean`, `@Profile`).
+          2. **Đối chiếu biến môi trường & profile:** Kiểm tra `SPRING_PROFILES_ACTIVE`, biến env hệ thống (local thường có file `.env` hoặc config IDE còn CI thì không).
+          3. **Kiểm tra `@ComponentScan` / Packaging:** Tên file phân biệt hoa thường trên Linux CI (Windows/macOS không phân biệt hoa thường cho `application-Test.yml` hoặc đường dẫn XML).
+          4. **Kiểm tra cache & Docker:** CI có thể đang dùng Docker image / Maven local cache cũ hoặc thiếu service container khiến auto-configuration không kích hoạt.
+
+          **Ví dụ minh họa:**
+          ```bash
+          # Chạy riêng test lỗi trên CI với log đánh giá điều kiện Spring Boot
+          mvn -B test -Dtest=OrderFlowIT -Dspring-boot.run.arguments=--debug \
+            -Dlogging.level.org.springframework.boot.autoconfigure=DEBUG
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy OS case-sensitivity:** Rất nhiều lỗi "works on my machine" đến từ việc trên Windows đường dẫn `classpath:Mapper/Order.xml` vẫn tìm thấy `mapper/order.xml`, nhưng sang Linux CI thì mất hẳn bean/mapper. Luôn giữ chuẩn chữ thường nhất quán.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định khi nào tái sử dụng ApplicationContext và khi nào dùng @DirtiesContext để tránh rò rỉ trạng thái giữa các test?"
+        knowledge: "Cơ chế Spring TestContext Caching (khóa cache dựa trên tập cấu hình, profile, `@MockBean`/`@MockitoBean`, `@DynamicPropertySource`): tái sử dụng context giúp suite chạy nhanh, chỉ dùng `@DirtiesContext` khi test bắt buộc làm biến đổi trạng thái singleton không thể hoàn tác."
+        answer: |
+          **Trả lời trực diện:**
+          Mặc định luôn **tái sử dụng `ApplicationContext`** qua cơ chế TestContext Cache của Spring để giữ suite chạy nhanh; chỉ gắn `@DirtiesContext` ở những tình huống hiếm hoi khi test làm thay đổi **trạng thái nội bộ không thể hoàn tác** của singleton bean hoặc môi trường tĩnh.
+
+          **Cơ chế Spring TestContext Cache & Khi nào dùng `@DirtiesContext`:**
+          - **Cache Key:** Spring tạo key cache từ tổ hợp `classes`, `activeProfiles`, `@DynamicPropertySource`, `@MockitoBean`/`@SpyBean`, `ContextInitializer`. Nếu hai test class có cùng key -> dùng chung 1 `ApplicationContext`.
+          - **Thay thế `@DirtiesContext` bằng dọn dẹp nhẹ:** Nếu test chỉ ghi dữ liệu DB, cache Redis/Caffeine hoặc WireMock stub -> dùng `TRUNCATE`, `cacheManager.clear()` hoặc `wireMock.resetAll()` trong `@BeforeEach`, **không** dùng `@DirtiesContext`.
+          - **Chỉ dùng `@DirtiesContext` khi:** Test thay đổi cấu hình `Logback`/JVM system property runtime, làm hỏng connection pool nội bộ hoặc thay đổi state bất biến của một third-party singleton không có API reset.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Nên làm: Base class chung cấu hình -> 10 test class dùng chung 1 ApplicationContext
+          @SpringBootTest
+          @ActiveProfiles("test")
+          public abstract class BaseIntegrationTest {
+              @ServiceConnection static PostgreSQLContainer<?> pg = ...;
+          }
+
+          // Chỉ dùng hạn chế khi test làm hỏng state singleton không thể reset:
+          @DirtiesContext(classMode = ClassMode.AFTER_CLASS)
+          class LegacyStaticSingletonMutationIT { ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy hiệu năng trên CI:** Đặt `@DirtiesContext(methodMode = BEFORE_METHOD)` hoặc thêm `@MockitoBean` khác nhau ở mỗi lớp test sẽ phá vỡ cache, buộc Spring khởi động lại toàn bộ context + Hibernate + Flyway hàng chục lần và đẩy thời gian CI lên gấp 5–10 lần!
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Testcontainers, Database và dữ liệu thử"
+    questions:
+      - index: 0
+        question: "Bạn cấu hình Testcontainers với cùng loại và phiên bản database sử dụng ở môi trường vận hành như thế nào?"
+        knowledge: "Nguyên tắc ghim đúng image và version tag của database (ví dụ `PostgreSQLContainer(\"postgres:16-alpine\")` thay vì `latest`), tái hiện đúng dialect SQL, collation/encoding và chạy đầy đủ công cụ migration như Flyway hoặc Liquibase khi khởi tạo schema."
+        answer: |
+          **Trả lời trực diện:**
+          Luôn ghim **đúng image, major/minor tag cụ thể** (cấm dùng `:latest`) khớp với phiên bản DB vận hành trên production, kèm cùng tham số encoding/timezone/extension và để Flyway hoặc Liquibase tự chạy migration tạo schema thay cho `ddl-auto`.
+
+          **Cơ chế & Thực hành chuẩn:**
+          - **Image & Version Tag:** Ví dụ `postgres:16.4-alpine` hoặc `mysql:8.0.36` — tránh lệch hành vi query planner, hàm mới hay default auth giữa các bản.
+          - **Môi trường & Extension:** Truyền `.withEnv("TZ", "UTC")` hoặc `withInitScript(...)` để cài extension (`uuid-ossp`, `pg_trgm`) hay collation (`en_US.UTF-8` / `C.UTF-8`) giống production.
+          - **Schema qua Migration:** Giữ `spring.flyway.enabled=true` và `spring.jpa.hibernate.ddl-auto=validate` để kiểm chứng đồng bộ cả script migration lẫn mapping entity.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Container
+          @ServiceConnection
+          static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>(
+              DockerImageName.parse("postgres:16.4-alpine"))
+              .withDatabaseName("orders_test")
+              .withEnv("TZ", "UTC");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng tag `:latest`:** Hôm nay CI kéo bản 16, tháng sau kéo bản 17 có thể làm test bỗng dưng gãy dù không ai sửa code, phá vỡ tính tái lập (reproducibility) của bộ test.
+          - **Bẫy private registry:** Trong doanh nghiệp, đọc tên image từ `testcontainers.properties` hoặc prefix registry nội bộ để tránh chạm Docker Hub rate limit.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn chọn database chạy trong Testcontainers hay database nhúng dựa trên loại lỗi tích hợp cần phát hiện ra sao?"
+        knowledge: "Hạn chế của database nhúng như H2 (khác biệt cú pháp SQL bản địa, JSONB, lock/isolation level, kiểu dữ liệu và hành vi trigger/constraint) so với chạy đúng engine thật trong Testcontainers khi mục tiêu là phát hiện lỗi tương thích truy vấn và migration."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn **Testcontainers (engine thật)** cho gần như toàn bộ integration test DB nhằm bắt đúng lỗi SQL dialect, migration, locking và kiểu dữ liệu; chỉ cân nhắc **H2 nhúng** cho bài test thuần ORM rất đơn giản hoặc môi trường không có Docker nhưng vẫn không thay thế được cổng xác minh trên DB thật.
+
+          **So sánh H2 nhúng vs Testcontainers DB thật:**
+          | Tiêu chí | Database nhúng (H2 / HSQLDB) | Testcontainers (PostgreSQL / MySQL thật) |
+          |---|---|---|
+          | **Cú pháp & Kiểu dữ liệu** | Giả lập `MODE=PostgreSQL` vẫn thiếu `JSONB`, `ILIKE`, `UPSERT ON CONFLICT`, `RETURNING`, `ARRAY` | Chính xác 100% engine production |
+          | **Migration (Flyway/Liquibase)** | Nhiều script DDL production không chạy được trên H2 | Chạy nguyên bản 100% script migration |
+          | **Locking & Isolation** | `SELECT ... FOR UPDATE`, MVCC, deadlock hoàn toàn khác DB thật | Kiểm chứng chính xác race condition & isolation |
+          | **Tốc độ & Hạ tầng** | Khởi động < 0.5s, không cần Docker | Khởi động 2–5s (rất nhanh nếu tái sử dụng container), cần Docker |
+
+          **Ví dụ minh họa:**
+          ```java
+          @DataJpaTest
+          @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE) // Tắt thay thế bằng H2!
+          class PostgresNativeQueryIT {
+              @Container @ServiceConnection
+              static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
+              // Test câu SQL dùng JSONB (->>) và ON CONFLICT DO NOTHING chuẩn Postgres
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Chế độ `MODE=PostgreSQL` của H2 **không** biến H2 thành PostgreSQL thật — nó chỉ chấp nhận một phần cú pháp cơ bản, vẫn tạo ra "tín hiệu xanh giả" (false confidence) khi test xong nhưng lên production vẫn nổ lỗi SQL.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn truyền địa chỉ kết nối và credential sinh động của container vào Spring TestContext bằng cơ chế nào?"
+        knowledge: "Cơ chế cấp port ngẫu nhiên của Testcontainers để tránh xung đột, và cách nạp động URL/username/password vào Spring Environment thông qua `@DynamicPropertySource` hoặc `@ServiceConnection` (Spring Boot 3.1+)."
+        answer: |
+          **Trả lời trực diện:**
+          Testcontainers ánh xạ cổng dịch vụ ra một **cổng ngẫu nhiên trên host** (ephemeral port) để tránh đụng độ giữa các job CI, sau đó ta truyền động `jdbcUrl`, `username`, `password` vào Spring `Environment` bằng **`@ServiceConnection`** (Spring Boot 3.1+) hoặc **`@DynamicPropertySource`**.
+
+          **So sánh hai cơ chế truyền cấu hình động:**
+          - **`@ServiceConnection` (Spring Boot 3.1+):** Tự động nhận diện `PostgreSQLContainer`, `KafkaContainer`, `GenericContainer`... và tiêm `ConnectionDetails` vào auto-configuration mà không cần viết thủ công tên property `spring.datasource.*`.
+          - **`@DynamicPropertySource`:** Linh hoạt cho mọi phiên bản Spring Boot hoặc khi cần gán các thuộc tính tùy chỉnh (ví dụ `app.wiremock.url`, `spring.kafka.bootstrap-servers`, tham số JDBC bổ sung).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Cách 1 (Spring Boot 3.1+ gọn nhất):
+          @Container @ServiceConnection
+          static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+          // Cách 2 (Linh hoạt cho mọi property tùy chỉnh):
+          @DynamicPropertySource
+          static void registerProps(DynamicPropertyRegistry registry) {
+              registry.add("spring.datasource.url", postgres::getJdbcUrl);
+              registry.add("spring.datasource.username", postgres::getUsername);
+              registry.add("spring.datasource.password", postgres::getPassword);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy vòng đời:** `@DynamicPropertySource` chỉ chạy **sau khi** container đã start (nếu container là `static @Container` với `@Testcontainers`, hoặc tự gọi `container.start()` trong `static {}`). Gọi `postgres.getJdbcUrl()` trước khi start sẽ ném `IllegalStateException: Mapped port can only be obtained after the container is started`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế health check và readiness cho container để tránh chạy truy vấn khi dịch vụ chưa khởi động hoàn chỉnh ra sao?"
+        knowledge: "Cơ chế `WaitStrategy` trong Testcontainers (`Wait.forListeningPort()`, `forHttp(...)`, `forLogMessage(...)`, `forHealthcheck()`) bảo đảm container thực sự sẵn sàng nhận kết nối và truy vấn trước khi Spring DataSource/broker client khởi tạo."
+        answer: |
+          **Trả lời trực diện:**
+          Không dựa vào `Thread.sleep()`, mà cấu hình **`WaitStrategy`** của Testcontainers (`forLogMessage`, `forHttp`, `forHealthcheck`, hoặc `forListeningPort`) để chặn quá trình khởi tạo Spring cho đến khi tiến trình bên trong container thực sự sẵn sàng nhận kết nối.
+
+          **Các chiến lược WaitStrategy phổ biến:**
+          - **`Wait.forListeningPort()`:** Chỉ kiểm tra TCP port mở — chưa đủ nếu dịch vụ mở port sớm trước khi nạp xong dữ liệu/schema.
+          - **`Wait.forLogMessage(regex, times)`:** Chờ thông điệp sẵn sàng cụ thể trong stdout/stderr (chú ý PostgreSQL in `"database system is ready to accept connections"` **2 lần** trong quá trình init: 1 lần tạm cho initdb, lần 2 mới sẵn sàng thật!).
+          - **`Wait.forHttp("/health").forStatusCode(200)`:** Phù hợp cho service HTTP/WireMock/Keycloak có endpoint health.
+          - **`Wait.forHealthcheck()`:** Tận dụng `HEALTHCHECK` khai báo sẵn trong Dockerfile của image.
+
+          **Ví dụ minh họa:**
+          ```java
+          static GenericContainer<?> wiremock = new GenericContainer<>("wiremock/wiremock:3.5.4")
+              .withExposedPorts(8080)
+              .waitingFor(Wait.forHttp("/__admin/health")
+                  .forStatusCode(200)
+                  .withStartupTimeout(Duration.ofSeconds(30)));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy khởi động chậm trên CI:** Mặc định `startupTimeout` là 60s; với container nặng như Kafka/LocalStack hoặc runner CI yếu, cần nâng `withStartupTimeout(Duration.ofSeconds(90))` để tránh flaky timeout giả.
+          - Các container chuyên biệt (`PostgreSQLContainer`, `KafkaContainer`) đã cấu hình sẵn `WaitStrategy` tối ưu (như đếm 2 lần log của Postgres); chỉ tùy biến khi dùng `GenericContainer`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn giữ các bài test độc lập về dữ liệu trong khi tái sử dụng container để giảm thời gian khởi động bằng cách nào?"
+        knowledge: "Mô hình chia sẻ container vòng đời lớp/suite (`@Container` tĩnh hoặc singleton container) kết hợp cô lập dữ liệu từng ca test bằng dọn bảng có thứ tự/TRUNCATE, `@Sql`, rollback giao dịch hoặc tạo khóa định danh duy nhất theo test."
+        answer: |
+          **Trả lời trực diện:**
+          Tách biệt **vòng đời container (dùng chung ở mức suite/class qua Singleton Container)** khỏi **vòng đời dữ liệu (cô lập sạch sẽ cho từng test method)** để vừa khởi động DB một lần duy nhất, vừa bảo đảm các test không ảnh hưởng lẫn nhau.
+
+          **So sánh các chiến lược cô lập dữ liệu khi tái sử dụng container:**
+          - **Singleton Container Pattern:** Khai báo container trong `static {}` ở base class (gọi `.start()` một lần, để Ryuk tự dọn khi JVM kết thúc) giúp **toàn bộ suite** dùng chung 1 container và 1 Spring `ApplicationContext`.
+          - **Cô lập dữ liệu mỗi ca test:**
+            1. `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` trong `@BeforeEach` / `@Sql(executionPhase = BEFORE_TEST_METHOD)` (rất sạch, test được cả HTTP commit thật).
+            2. Rollback `@Transactional` (chỉ áp dụng khi test chạy cùng thread với code ứng dụng).
+            3. Phân vùng dữ liệu bằng `UUID` duy nhất cho mỗi test (phù hợp khi chạy song song).
+
+          **Ví dụ minh họa:**
+          ```java
+          public abstract class SharedPostgresBaseIT {
+              static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+              static { POSTGRES.start(); } // Khởi động đúng 1 lần cho toàn bộ test suite
+
+              @DynamicPropertySource
+              static void props(DynamicPropertyRegistry r) { r.add("spring.datasource.url", POSTGRES::getJdbcUrl); }
+
+              @BeforeEach
+              void cleanDatabase(@Autowired JdbcTemplate jdbc) {
+                  jdbc.execute("TRUNCATE TABLE order_items, orders RESTART IDENTITY CASCADE");
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `@Container` non-static:** Nếu quên từ khóa `static` trên `@Container`, Testcontainers sẽ tắt và tạo mới container sau **mỗi test method**, làm suite chậm gấp 20 lần và làm hỏng Spring TestContext cache (vì port DB đổi liên tục)!
+          - **Bẫy dọn bảng trong `@BeforeEach` vs `@AfterEach`:** Dọn ở `@BeforeEach` an toàn hơn vì nếu test trước fail đột ngột, ta vẫn giữ được dữ liệu để debug và test sau vẫn luôn bắt đầu với DB sạch.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn kiểm tra một migration database bằng dữ liệu có từ phiên bản trước để phát hiện lỗi tương thích như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử tiến hóa schema (migration testing): nạp schema và dữ liệu đại diện ở phiên bản cũ (kể cả dữ liệu biên/null/trùng khóa tiềm ẩn) trước khi áp dụng script migration mới để xác minh script không gãy và không làm hỏng dữ liệu cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Đừng chỉ chạy migration trên bảng trống rỗng; hãy chạy quy trình **2 bước trên Testcontainers**: (1) migrate tới phiên bản `N - 1` và chèn dữ liệu đại diện (gồm cả `NULL`, giá trị biên, bản ghi cũ), sau đó (2) chạy migration phiên bản `N` rồi kiểm tra dữ liệu sau chuyển đổi và khả năng đọc từ entity/mapper mới.
+
+          **Cơ chế kiểm thử tiến hóa Schema (Migration Evolution Test):**
+          - **Bước 1 (Thiết lập quá khứ):** Dùng API `Flyway.configure().target("N-1").load().migrate()` trên DB trống -> bảng ở đúng trạng thái trước release.
+          - **Bước 2 (Nạp dữ liệu mẫu cũ):** Chèn các dòng dữ liệu đại diện lịch sử (ví dụ cột chuẩn bị thêm `NOT NULL`, cột sắp tách/đổi kiểu hoặc `enum` cũ).
+          - **Bước 3 (Chạy migration mới & Assert):** Gọi `.target(MigrationVersion.LATEST).migrate()` -> xác nhận không lỗi DDL/constraint, số lượng bản ghi giữ nguyên và dữ liệu đã được backfill đúng.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void migrationV12ShouldBackfillStatusWithoutFailingOnLegacyRows() {
+              Flyway.configure().dataSource(ds).target("11").load().migrate();
+              jdbc.update("INSERT INTO orders(id, legacy_state) VALUES (1, 1), (2, 0)");
+
+              Flyway.configure().dataSource(ds).load().migrate(); // Chạy V12 trên dữ liệu cũ
+              assertThat(jdbc.queryForObject("SELECT status FROM orders WHERE id = 1", String.class))
+                  .isEqualTo("PAID");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy bảng trống:** Rất nhiều script `ALTER TABLE ADD COLUMN ... NOT NULL` hoặc `CREATE UNIQUE INDEX` chạy xanh trên DB test trống trơn, nhưng nổ ngay trên production vì dữ liệu cũ có `NULL` hoặc bản ghi trùng. Luôn test với dữ liệu lịch sử đại diện!
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn tạo fixture có quan hệ khóa ngoại phức tạp mà vẫn dễ đọc và dễ bảo trì bằng cách nào?"
+        knowledge: "Mẫu thiết kế Test Data Builder / Object Mother kết hợp trình trợ giúp lưu trữ có thứ tự cha-con: tập trung các trường mặc định hợp lệ vào builder và chỉ truyền tường minh các thuộc tính liên quan tới tình huống kiểm thử."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng mẫu **Test Data Builder / Object Mother** kết hợp hàm trợ giúp lưu trữ (persistence helper) tự động tạo và lưu các thực thể cha bắt buộc theo đúng thứ tự khóa ngoại, để mỗi bài test chỉ cần chỉ định **duy nhất các trường liên quan tới kịch bản đang kiểm tra**.
+
+          **Cơ chế tổ chức Fixture dễ bảo trì:**
+          - **Giá trị mặc định hợp lệ:** Builder tự điền sẵn các cột `NOT NULL` không quan trọng với ca test (tên mặc định, email unique tự sinh).
+          - **Giải quyết chuỗi FK cha-con:** Helper `OrderFixture.persistedOrder(builder -> builder.status(PAID))` tự động kiểm tra nếu chưa truyền `Customer` thì tạo và lưu sẵn một `Customer` hợp lệ rồi gắn FK trước khi lưu `Order`.
+          - **Dễ đọc (Expressive Test):** Người đọc test nhìn ngay ra điểm đặc biệt của ca test (ví dụ `totalAmount = 0`) thay vì bị chìm trong 40 dòng khởi tạo `Address`, `Merchant`, `Currency`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Trong bài test chỉ lộ đúng thông tin cần kiểm chứng, mọi FK cha (Tenant, Customer) được Builder tự lo
+          Order order = testData.aConfirmedOrder(o -> o
+              .withAmount("150000")
+              .withDiscountCode("VIP10"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy file `data.sql` khổng lồ dùng chung:** Dùng chung một `test-data.sql` 500 dòng cho mọi test tạo ra sự phụ thuộc ngầm — sửa 1 dòng cho test A có thể làm vỡ 15 test khác. Hãy tạo fixture tối thiểu riêng cho từng ca thông qua Builder.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn lựa chọn seed bằng SQL, factory Java hoặc gọi API thiết lập dữ liệu tùy theo mục tiêu xác minh như thế nào?"
+        knowledge: "Đánh đổi giữa ba cách tạo dữ liệu: SQL seed (`@Sql`) nhanh cho cấu trúc tĩnh, factory Java tận dụng domain model/ORM để kiểm tra kiểu an toàn, và gọi API phù hợp khi cần chuẩn bị dữ liệu đúng mọi invariant nghiệp vụ qua nhiều dịch vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Lựa chọn kỹ thuật seed theo **mục tiêu xác minh và tốc độ**: dùng **SQL (`@Sql`)** cho dữ liệu tham chiếu tĩnh hoặc test read-only nhanh, dùng **Java Factory/Repository** cho test có cấu trúc phức tạp cần type-safety, và chỉ **gọi API** khi phải kiểm tra toàn trình E2E hoặc không thể dựng trạng thái hợp lệ bằng DB trực tiếp.
+
+          **Bảng so sánh 3 cách thiết lập dữ liệu thử:**
+          | Cách tạo dữ liệu | Ưu điểm | Nhược điểm | Khi nào chọn? |
+          |---|---|---|---|
+          | **SQL Seed (`@Sql`)** | Rất nhanh, độc lập code ứng dụng (tạo được cả dữ liệu cũ/bẩn để test đọc) | Dễ gãy khi đổi tên cột, thiếu kiểm tra kiểu tĩnh | Test query báo cáo, test đọc/migration, danh mục tĩnh |
+          | **Java Factory / Repository** | An toàn kiểu khi refactor, dùng lại Builder, rõ ràng | Bị phụ thuộc vào entity/ORM mapping hiện tại | Đa số integration test service & HTTP API |
+          | **Gọi API (`POST`)** | Bảo đảm 100% đúng invariant, event & side-effect nghiệp vụ | Chậm nhất, tạo ghép nối giữa API tạo và API cần test | Luồng E2E multi-step (Tạo đơn -> Thanh toán -> Hủy đơn) |
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          @Sql("/sql/seed-legacy-products.sql") // Nạp nhanh danh mục tĩnh hoặc dữ liệu cũ
+          void shouldFilterActiveProducts() { ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy vòng lặp phụ thuộc API:** Đừng để test của API `GET /orders/{id}` bị fail chỉ vì API `POST /orders` đang lỗi khi chuẩn bị dữ liệu — hãy seed trực tiếp qua Factory/SQL cho các bài test không kiểm tra bước `POST`.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xử lý các cột unique và khóa sinh tự động để các integration test chạy song song không va chạm dữ liệu ra sao?"
+        knowledge: "Kỹ thuật sinh định danh phân vùng theo từng test (UUID, sequence từ DB hoặc tiền tố riêng cho mỗi ca) thay cho hằng số cố định trên cột `UNIQUE`, đồng thời không gán cứng giá trị khóa tự tăng (`IDENTITY`/`SEQUENCE`) trong assertion."
+        answer: |
+          **Trả lời trực diện:**
+          Không dùng hằng số cố định cho các cột `UNIQUE` (như `"test@example.com"`, `"SKU-1"`) và không assert giá trị khóa tự tăng cố định (như `id == 1L`); thay vào đó sinh định danh phân vùng theo từng ca test bằng **`UUID` / `AtomicLong` / tiền tố tên test** và giữ lại ID do DB trả về để đối chiếu.
+
+          **Cơ chế tránh va chạm khi chạy song song hoặc tái sử dụng DB:**
+          - **Cột `UNIQUE` (email, orderCode, sku):** Dùng trình sinh dữ liệu có hậu tố ngẫu nhiên/tuần tự (`"user-" + UUID.randomUUID() + "@test.local"`).
+          - **Khóa tự tăng (`IDENTITY`/`SEQUENCE`):** Luôn đọc `createdId` từ kết quả `save()` hoặc response JSON để dùng trong các bước `GET`/`DELETE` và assertion tiếp theo, thay vì giả định `id == 1`.
+          - **Khi seed SQL có gán sẵn ID:** Nếu buộc phải chèn hàng với `id` cứng (ví dụ `id = 100`), hãy dùng dải ID âm hoặc đồng bộ lại sequence (`SELECT setval(...)`), nếu không lệnh `INSERT` kế tiếp sẽ đụng khóa!
+
+          **Ví dụ minh họa:**
+          ```java
+          String uniqueEmail = "buyer-" + UUID.randomUUID() + "@example.com";
+          Long createdId = createCustomerViaApi(uniqueEmail);
+
+          // Assert theo ID thực tế sinh ra từ DB thay vì hardcoded 1L
+          Customer saved = customerRepo.findById(createdId).orElseThrow();
+          assertThat(saved.getEmail()).isEqualTo(uniqueEmail);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy tái sử dụng sequence sau `TRUNCATE`:** Nếu không kèm `RESTART IDENTITY` hoặc test chạy song song dùng chung bảng, giả định `id == 1` sẽ thất bại ngẫu nhiên theo thứ tự chạy test. Hãy coi khóa surrogate là giá trị mờ (opaque ID).
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Transaction, Locking, ràng buộc dữ liệu và vòng đời JUnit"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt rollback transaction của test với transaction do request HTTP thực hiện trên thread khác như thế nào?"
+        knowledge: "Cơ chế gắn kết transaction theo `ThreadLocal` trong Spring: `@Transactional` trên phương thức test chỉ bao bọc luồng chạy test (với `MockMvc` cùng luồng); khi dùng `TestRestTemplate`/`WebTestClient` gọi server thật trên cổng HTTP, controller chạy trên thread servlet riêng nên dữ liệu được commit thật và không tự rollback theo test."
+        answer: |
+          **Trả lời trực diện:**
+          Spring gắn transaction vào `ThreadLocal` của luồng hiện tại: `@Transactional` trên method test chỉ kiểm soát luồng test (nên `MockMvc` chạy cùng thread sẽ ăn theo và rollback), còn khi gọi qua HTTP thật (`TestRestTemplate`/`WebTestClient` với `RANDOM_PORT`), servlet handler chạy trên **thread riêng** nên luôn tự commit và **không rollback theo test**.
+
+          **So sánh hành vi Transaction giữa MockMvc và Real HTTP Client:**
+          | Đặc điểm | `@Transactional` + `MockMvc` | `@Transactional` + `TestRestTemplate` (`RANDOM_PORT`) |
+          |---|---|---|
+          | **Thread thực thi** | Cùng 1 thread với method test | Khác thread (Tomcat/Netty worker pool) |
+          | **Dữ liệu seed trong test** | Thấy được ngay (cùng TX chưa commit) | Controller **không thấy** dữ liệu chưa commit từ test! |
+          | **Dữ liệu do API ghi** | Tự rollback sau test | **Commit thật** xuống DB, phải dọn bằng `TRUNCATE`/cleanup |
+
+          **Ví dụ minh họa:**
+          ```java
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          class RealHttpCommitIT {
+              // KHÔNG gắn @Transactional ở đây vì TestRestTemplate chạy trên servlet thread riêng!
+              @Test
+              void shouldCommitOrderCreatedViaHttp(@Autowired TestRestTemplate rest, @Autowired JdbcTemplate jdbc) {
+                  rest.postForEntity("/api/orders", req, Void.class);
+                  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class)).isEqualTo(1);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Gắn `@Transactional` lên test rồi dùng `TestRestTemplate` -> test lưu `Customer` bằng `repo.save()` trước khi gọi `POST /api/orders`, server báo `404 Customer not found` vì `Customer` đang nằm trong transaction chưa commit của test thread! Hãy dùng `TransactionTemplate` hoặc bỏ `@Transactional` kết hợp cleanup.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Trong tình huống controller gọi service và repository rồi lỗi giữa chừng, bạn kiểm tra rollback thực sự bằng cách nào?"
+        knowledge: "Cách kiểm chứng rollback thật ở tầng tích hợp: kích hoạt ngoại lệ sau khi đã ghi bước trung gian (chạy không bọc `@Transactional` ở hàm test hoặc truy vấn trên transaction mới), rồi kiểm tra cơ sở dữ liệu xác nhận không có bản ghi dở dang nào được lưu."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng rollback thật sự hoạt động, không bọc `@Transactional` ở phương thức test (để transaction thật của service tự mở và đóng), kích hoạt lỗi ngay sau bước ghi đầu tiên (qua `@MockitoSpyBean` hoặc input lỗi ở bước 2), rồi truy vấn lại DB để xác nhận **cả bản ghi ở bước 1 đều biến mất**.
+
+          **Quy trình kiểm chứng Rollback đáng tin cậy:**
+          1. **Tách ranh giới:** Đảm bảo hàm test chạy **không có `@Transactional`** (hoặc dùng `TestRestTemplate` qua `RANDOM_PORT`).
+          2. **Tiêm lỗi ở bước giữa/cuối:** Dùng `@MockitoBean`/`@MockitoSpyBean` giả lập bước trừ tồn kho hoặc gọi cổng trung gian ném `RuntimeException` sau khi bước 1 (`INSERT order`) đã gọi `flush()`.
+          3. **Assert DB sau khi ngoại lệ thoát ra:** Dùng `JdbcTemplate` (hoặc `TransactionTemplate` `REQUIRES_NEW`) đếm số hàng trong bảng `orders` -> phải bằng `0`.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test // Không gắn @Transactional lên test method
+          void shouldRollbackOrderWhenStockDeductionThrowsException() {
+              doThrow(new IllegalStateException("DB error")).when(stockClient).deduct(any());
+
+              assertThatThrownBy(() -> checkoutService.placeOrder(validReq))
+                  .isInstanceOf(IllegalStateException.class);
+
+              // Xác nhận bảng orders không còn bản ghi mồ côi nào
+              assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class)).isZero();
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kiểm tra checked exception:** Mặc định Spring `@Transactional` **không rollback** với checked exception (`Exception`) trừ khi khai báo `rollbackFor = Exception.class`. Test cả trường hợp checked exception nếu luồng nghiệp vụ có ném ra chúng!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm thử các ranh giới transaction khi một service gọi phương thức khác với propagation mới như thế nào?"
+        knowledge: "Cơ chế Spring AOP proxy cho `@Transactional` (self-invocation bỏ qua proxy, `REQUIRES_NEW` mở transaction vật lý độc lập, quy tắc rollback mặc định cho unchecked exception) và cách kiểm tra trực tiếp trạng thái DB để xác nhận phần `REQUIRES_NEW` vẫn được commit khi transaction ngoài rollback."
+        answer: |
+          **Trả lời trực diện:**
+          Kiểm thử `Propagation.REQUIRES_NEW` bằng cách chạy kịch bản **không bọc `@Transactional` trên method test**, gọi service ngoài để ghi ở bước `REQUIRES_NEW` rồi ép service ngoài ném `RuntimeException` rollback, sau đó truy vấn DB để xác minh **dữ liệu của `REQUIRES_NEW` vẫn tồn tại trong khi dữ liệu của transaction ngoài đã biến mất**.
+
+          **Cơ chế & Các điểm cần xác minh:**
+          - **Proxy boundary (chống self-invocation):** Nếu method B (`REQUIRES_NEW`) nằm trong cùng class với method A và gọi qua `this.methodB()`, Spring proxy bị bỏ qua -> B chạy chung transaction với A và bị rollback theo! Test tích hợp sẽ phát hiện ngay lỗi này.
+          - **Mức cô lập kết nối:** `REQUIRES_NEW` mượn thêm kết nối vật lý thứ hai từ HikariCP pool trong khi transaction ngoài tạm treo (cần pool size >= 2).
+          - **Phản chiếu trạng thái sau rollback:** Chỉ khi transaction ngoài rollback thật sự mới phân biệt được `REQUIRED` (rollback chung) với `REQUIRES_NEW` (commit độc lập).
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void auditLogInRequiresNewShouldPersistEvenWhenOuterOrderTxRollsBack() {
+              assertThatThrownBy(() -> orderFacade.createOrderAndFailAfterAudit(req))
+                  .isInstanceOf(RuntimeException.class);
+
+              assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class)).isZero();
+              assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs", Integer.class)).isEqualTo(1);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy gắn `@Transactional` lên test:** Nếu method test tự bọc `@Transactional` và test chỉ đọc trong cùng session hoặc dùng mock, bạn sẽ không phát hiện được lỗi self-invocation hay deadlock pool khi `maximum-pool-size = 1`!
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế tình huống hai giao dịch cập nhật đồng thời để xác minh optimistic locking mà không phụ thuộc lịch thực thi ngẫu nhiên ra sao?"
+        knowledge: "Kỹ thuật điều phối đồng thời tất định (deterministic concurrency testing): đọc cùng một bản ghi (cùng `@Version`) ở hai transaction/bước tách biệt hoặc dùng `CountDownLatch`/`CyclicBarrier` đồng bộ hai luồng trước khi cập nhật để chắc chắn một bên commit thành công và bên còn lại gặp `OptimisticLockingFailureException`."
+        answer: |
+          **Trả lời trực diện:**
+          Không dùng `Thread.sleep()` để hy vọng hai thread đụng nhau; hãy điều phối tất định bằng **`CyclicBarrier` / `CountDownLatch` trên 2 thread** (cùng đọc xong bản ghi có `version = 0` rồi mới cùng thả cửa ghi), hoặc dùng **2 `TransactionTemplate` tuần tự** kiểm chứng thông qua `expectedVersion` từ DTO.
+
+          **Hai kỹ thuật kiểm thử Optimistic Locking tất định:**
+          - **Kỹ thuật 1 — Đồng bộ 2 luồng thật bằng `CyclicBarrier(2)`:**
+            - Thread 1 và Thread 2 mở transaction riêng, cùng `findById(id)` -> cả hai đều dừng tại `barrier.await()` (đảm bảo chắc chắn cả 2 đều đã đọc cùng `version = 0`).
+            - Sau khi `barrier` mở, cả hai cùng sửa field và commit -> chính xác **1 thread thành công (`version = 1`)** và **1 thread văng `ObjectOptimisticLockingFailureException`**.
+          - **Kỹ thuật 2 — Kiểm tra qua API `expectedVersion`:** Gửi 2 request tuần tự với cùng `version = 0` -> request 1 HTTP `200`, request 2 HTTP `409 Conflict`.
+
+          **Ví dụ minh họa:**
+          ```java
+          CyclicBarrier bothRead = new CyclicBarrier(2);
+          ExecutorService pool = Executors.newFixedThreadPool(2);
+          Future<Boolean> f1 = pool.submit(() -> tryUpdateWithBarrier(id, bothRead));
+          Future<Boolean> f2 = pool.submit(() -> tryUpdateWithBarrier(id, bothRead));
+
+          // Đúng 1 bên commit thành công, 1 bên dính OptimisticLockingFailureException
+          assertThat(f1.get() ^ f2.get()).isTrue();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đặt `@Transactional` ở method test:** Nếu test đang giữ transaction cha mở và khóa bản ghi vừa seed, hai thread con gọi từ `ExecutorService` có thể bị block chờ vô thời hạn hoặc không thấy bản ghi vừa seed. Luôn seed và commit trước khi chạy 2 thread.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi một bài test luôn rollback, bạn làm thế nào để phát hiện lỗi chỉ xuất hiện tại thời điểm flush hoặc commit?"
+        knowledge: "Bẫy `PersistenceContext` cache của JPA/Hibernate khi dùng `@Transactional` trong test (SQL INSERT/UPDATE hoặc kiểm tra ràng buộc trễ có thể chưa chạy trước khi rollback); cách xử lý bằng gọi `flush()`/`clear()` tường minh hoặc chạy ca kiểm thử không auto-rollback với bước cleanup riêng."
+        answer: |
+          **Trả lời trực diện:**
+          Trong bài test có `@Transactional` (tự rollback cuối hàm), JPA thường trì hoãn câu SQL `INSERT`/`UPDATE` cho đến khi commit — nếu bị rollback ngay lúc kết thúc test, **Hibernate có thể không bao giờ `flush()`**, làm bỏ sót toàn bộ lỗi ràng buộc DB (`NOT NULL`, `UNIQUE`, `FK`, `CHECK`, độ dài `VARCHAR`).
+
+          **Cách khắc phục triệt để để bắt lỗi lúc Flush/Commit:**
+          - **Cách 1 (Trong `@DataJpaTest` / `@Transactional`):** Gọi `entityManager.flush(); entityManager.clear();` (hoặc `repo.saveAndFlush(...)`) ngay sau thao tác ghi để ép SQL chạy xuống DB và xóa L1 cache trước khi assert đọc lại.
+          - **Cách 2 (Tốt nhất cho luồng service/API):** Không gắn `@Transactional` lên method test (hoặc dùng `TransactionTemplate`), để code sản phẩm tự thực hiện vòng đời `flush + commit` thật, sau đó tự cleanup bằng `TRUNCATE` ở `@BeforeEach`.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void shouldFailOnTooLongCodeDuringFlush() {
+              repo.save(new Product("CODE_LONGER_THAN_COLUMN_LIMIT"));
+              // Nếu thiếu flush(), test @Transactional sẽ rollback mà chưa từng bắn INSERT xuống PostgreSQL!
+              assertThatThrownBy(() -> entityManager.flush())
+                  .isInstanceOf(PersistenceException.class);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy deferred constraints:** Với các constraint khai báo `DEFERRABLE INITIALLY DEFERRED` trên PostgreSQL, ngay cả `em.flush()` vẫn chưa kiểm tra — lỗi chỉ nổ lúc `COMMIT`! Những ca đó **bắt buộc** chạy không auto-rollback (dùng `TransactionTemplate` commit thật).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn kiểm tra ràng buộc database như unique, not-null và foreign key để chắc chắn exception được dịch đúng ở tầng service như thế nào?"
+        knowledge: "Cơ chế chuyển dịch ngoại lệ của Spring (`DataIntegrityViolationException` hoặc mã SQLState/constraint từ driver DB thật) sang exception nghiệp vụ có ý nghĩa (như HTTP `409`/`400`), cần kiểm chứng trên DB thật với commit/flush thực tế thay vì mock repository."
+        answer: |
+          **Trả lời trực diện:**
+          Không mock repository ném giả `DataIntegrityViolationException`; hãy chạy trên **DB thật (Testcontainers)** với thao tác commit/flush thực tế để kích hoạt đúng ràng buộc `UNIQUE`, `NOT NULL`, `FK` ở SQL, sau đó kiểm chứng service/controller dịch chuẩn xác sang exception nghiệp vụ và HTTP status (`409` / `400`).
+
+          **Cơ chế kiểm chứng Exception Translation:**
+          - **Lý do không mock:** Lỗi `UNIQUE` hay `FK` thực tế xảy ra ở tầng JDBC lúc `flush()`/`commit()`, và từng DB engine trả mã `SQLState` khác nhau (`23505` unique violation, `23503` FK violation, `23502` not-null).
+          - **Kiểm tra hai tầng:**
+            1. Seed dữ liệu gây đụng độ (VD: tài khoản có cùng email) hoặc truyền FK không tồn tại.
+            2. Gọi API/service thực sự commit và khẳng định trả về ngoại lệ domain (`DuplicateEmailException`) hoặc HTTP `409 Conflict` / `400 Bad Request` (không để lọt `500` hay thông báo SQL thô).
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void shouldReturn409ConflictWhenDuplicateEmailHitsDatabaseUniqueConstraint() {
+              rest.postForEntity("/api/users", new CreateUserReq("a@b.com"), Void.class);
+
+              ResponseEntity<ProblemDetail> dupRes =
+                  rest.postForEntity("/api/users", new CreateUserReq("a@b.com"), ProblemDetail.class);
+              assertThat(dupRes.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+              assertThat(dupRes.getBody().getDetail()).doesNotContain("uk_users_email"); // Không lộ tên constraint DB
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng lại Hibernate Session sau lỗi constraint:** Nếu bắt `DataIntegrityViolationException` bên trong cùng một `@Transactional` và tiếp tục query trên cùng `EntityManager`, Hibernate đánh dấu session là `rollback-only` và nổ `UnexpectedRollbackException`. Luôn bắt lỗi constraint ở **bên ngoài** ranh giới `@Transactional`.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sử dụng JUnit Jupiter lifecycle để quản lý fixture, cleanup và tài nguyên container theo phạm vi từng ca kiểm thử ra sao?"
+        knowledge: "Phạm vi vòng đời trong JUnit 5 (`@BeforeAll`/`@AfterAll` ở mức lớp, `@BeforeEach`/`@AfterEach` ở mức từng ca, hoặc Extension API): gắn tài nguyên nặng như container ở phạm vi lớp/suite và gắn dọn dữ liệu/reset stub ở phạm vi từng ca kiểm thử."
+        answer: |
+          **Trả lời trực diện:**
+          Phân tầng vòng đời JUnit Jupiter theo chi phí khởi tạo: **tài nguyên nặng** (Testcontainers, WireMock server, schema migration) đặt ở phạm vi **suite/lớp (`static` / `@BeforeAll`)**, còn **trạng thái nhẹ** (dọn bảng DB, reset stub, tạo fixture) đặt ở phạm vi **từng ca (`@BeforeEach` / `@AfterEach` / Extension)**.
+
+          **Bảng ánh xạ vòng đời JUnit 5 cho Integration Test:**
+          | Phạm vi | JUnit 5 Hook | Đối tượng quản lý |
+          |---|---|---|
+          | **Toàn Suite / JVM** | `static {}` singleton + `BeforeAllCallback` / `Extension` | Container PostgreSQL/Kafka, khởi động WireMock server |
+          | **Mức Class** | `@BeforeAll` / `@AfterAll` | Nạp dữ liệu danh mục tĩnh dùng chung read-only cho cả lớp test |
+          | **Mức từng Method** | `@BeforeEach` / `@AfterEach` | `TRUNCATE` bảng dữ liệu biến đổi, `wireMock.resetAll()`, xóa cache, tạo fixture mới |
+
+          **Ví dụ minh họa:**
+          ```java
+          @ExtendWith(WireMockResetExtension.class) // Extension tái sử dụng cho nhiều lớp test
+          class PaymentFlowIT extends SharedContainersBaseIT {
+              @BeforeEach
+              void resetState(@Autowired JdbcTemplate jdbc, @Autowired CacheManager caches) {
+                  jdbc.execute("TRUNCATE TABLE payments, orders RESTART IDENTITY CASCADE");
+                  caches.getCacheNames().forEach(n -> caches.getCache(n).clear());
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `@TestInstance(PER_CLASS)`:** Chỉ dùng `PER_CLASS` khi cần `@BeforeAll` không `static`; lưu ý nếu dùng `PER_CLASS`, các field instance của lớp test sẽ bị **giữ lại giữa các `@Test` method** — rất dễ gây rò rỉ trạng thái nếu quên reset trong `@BeforeEach`!
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế @ParameterizedTest để bao phủ nhiều tổ hợp dữ liệu đầu vào mà mỗi ca thất bại vẫn có thông báo rõ ràng như thế nào?"
+        knowledge: "Cấu hình `@ParameterizedTest` với nguồn dữ liệu phù hợp (`@MethodSource`, `@CsvSource`, `@EnumSource`) kết hợp `name` mô tả động (`{index}`, `{0}`) và thông điệp assertion giàu ngữ cảnh để nhận diện ngay tổ hợp đầu vào bị lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế `@ParameterizedTest` sao cho khi một dòng dữ liệu fail trên CI, nhìn vào tên test và thông điệp assertion là biết ngay **đúng trường hợp nào và lý do gì**, bằng cách đặt `name = "[{index}] {0}"`, dùng `@MethodSource` với `Arguments.of(Named.of(...))` cho dữ liệu phức tạp và gắn `.as(...)` vào AssertJ.
+
+          **Thực hành tốt giúp `@ParameterizedTest` dễ đọc & chẩn đoán:**
+          - **Nguồn dữ liệu rõ nghĩa:** Dùng `@CsvSource` cho giá trị nguyên thủy đơn giản; dùng `@MethodSource` trả về `Stream<Arguments>` kèm `Named.of("tên ca kiểm thử", dto)` khi tham số là object phức tạp (tránh log in ra `OrderReq@5f184fc6`).
+          - **Tùy biến `name`:** Gắn `@ParameterizedTest(name = "{index} => scenario={0}, expectedStatus={1}")`.
+          - **Ngữ cảnh Assertion & Cleanup:** Trong integration test dùng DB thật, nhớ đảm bảo mỗi lần lặp vẫn chạy qua vòng đời `@BeforeEach` sạch dữ liệu (JUnit 5 tự chạy `@BeforeEach`/`@AfterEach` cho từng invocation của `@ParameterizedTest`).
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest(name = "[{index}] {0} -> HTTP {1}")
+          @MethodSource("invalidOrderPayloads")
+          void shouldRejectInvalidOrderPayloads(Named<String> jsonBody, HttpStatus expected) {
+              ResponseEntity<String> res = rest.postForEntity("/api/orders", jsonEntity(jsonBody.getPayload()), String.class);
+              assertThat(res.getStatusCode())
+                  .as("Payload '%s' should fail with %s", jsonBody.getName(), expected)
+                  .isEqualTo(expected);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy số lượng invocation quá lớn ở Integration Test:** Đừng nhồi 50 tổ hợp toán học vào `@ParameterizedTest` chạy qua HTTP + DB; hãy giữ 3–5 tổ hợp ranh giới đại diện cho integration test và đẩy toàn bộ ma trận 50 ca về unit test để suite chạy nhanh.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Kiểm thử tầng HTTP, bảo mật và đối chiếu trạng thái"
+    questions:
+      - index: 0
+        question: "Bạn chọn MockMvc, WebTestClient hoặc client HTTP thật dựa trên phần của HTTP stack phải được kiểm thử như thế nào?"
+        knowledge: "Sự khác biệt về độ sâu HTTP stack: `MockMvc` giả lập tầng servlet trong tiến trình (nhanh, không qua TCP/embedded server thật), `WebTestClient` hỗ trợ cả mock lẫn server thật (đặc biệt cho WebFlux/reactive), còn `TestRestTemplate`/`RestClient` qua `RANDOM_PORT` kiểm chứng trọn vẹn servlet container, filter và kết nối mạng."
+        answer: |
+          **Trả lời trực diện:**
+          Chọn client theo **độ sâu của HTTP stack cần kiểm chứng**: dùng **`MockMvc`** khi chỉ cần test nhanh routing/validation/JSON/controller trong tiến trình; dùng **`WebTestClient`** cho ứng dụng WebFlux/reactive (hoặc fluent test cả mock lẫn real server); và dùng **`TestRestTemplate` / `RestClient`** với `RANDOM_PORT` khi cần đi qua servlet container, network stack và thread pool thật.
+
+          **Bảng so sánh 3 HTTP Test Client:**
+          | Công cụ | Cách thức chạy | Phần HTTP stack được kiểm chứng | Phù hợp nhất cho |
+          |---|---|---|---|
+          | `MockMvc` | Giả lập `DispatcherServlet` trong bộ nhớ, **không mở TCP port** | Controller, `@Valid`, Jackson, Spring Security filter | `@WebMvcTest` hoặc test nhanh cùng transaction thread |
+          | `WebTestClient` | Hỗ trợ cả bind mock lẫn kết nối HTTP thật (`RANDOM_PORT`) | Reactive WebFlux pipeline hoặc HTTP thật với API fluent | WebFlux, SSE/streaming hoặc API contract gọn đẹp |
+          | `TestRestTemplate` / `RestClient` | Gửi request TCP/HTTP thật tới Tomcat/Jetty nhúng (`RANDOM_PORT`) | Toàn bộ: Tomcat connector, timeout, compression, header, thread riêng | E2E integration test, kiểm tra rollback/async thực tế |
+
+          **Ví dụ minh họa:**
+          ```java
+          @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+          class OrderApiHttpIT {
+              @Autowired TestRestTemplate rest; // Đi qua Tomcat + Servlet Filter + Thread riêng
+
+              @Test void shouldReturn404FromRealServletStack() {
+                  var res = rest.getForEntity("/api/orders/99999", ProblemDetail.class);
+                  assertThat(res.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy Tomcat/Container-level behavior:** `MockMvc` không chạy các cấu hình ở mức servlet container (như `server.tomcat.max-http-form-post-size`, nén GZIP, CORS cấp connector hay giới hạn header size). Khi test những cấu hình đó, bắt buộc dùng `RANDOM_PORT` + HTTP client thật.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn kiểm chứng security filter, xác thực và phân quyền khi gọi API thật bằng Spring Test như thế nào?"
+        knowledge: "Kiểm thử chuỗi Spring Security (`SecurityFilterChain`): phân biệt giả lập ngữ cảnh xác thực ở slice test (`@WithMockUser` / `SecurityMockMvcRequestPostProcessors`) với gửi token/header xác thực thật qua HTTP đầy đủ để kiểm chứng giải mã JWT, `401 Unauthorized` và `403 Forbidden`."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng thật sự chuỗi `SecurityFilterChain`, hãy kiểm tra **cả 3 trạng thái (`401` thiếu/sai token, `403` thiếu quyền, `200` đủ quyền)** bằng token/header thật đi qua filter xác thực — chỉ dùng `@WithMockUser` hoặc `.with(jwt())` trong `@WebMvcTest` khi muốn bỏ qua bước giải mã token để test nhanh phân quyền `@PreAuthorize`.
+
+          **So sánh hai mức độ kiểm thử Security:**
+          - **Slice test (`@WebMvcTest` + `MockMvc`):** Dùng `mockMvc.perform(get(...).with(jwt().authorities(...)))` hoặc `@WithMockUser(roles = "ADMIN")` — nhanh, kiểm tra được rule `requestMatchers` và `@PreAuthorize`, nhưng **bỏ qua** `JwtDecoder` / filter xác thực thật.
+          - **Full Integration Test (`RANDOM_PORT` + Token thật):** Sinh JWT ký bằng key test (hoặc lấy token từ Keycloak Testcontainer / WireMock JWKS endpoint) rồi gửi qua header `Authorization: Bearer <token>` để kiểm tra toàn bộ filter chain từ giải mã chữ ký tới claim mapping.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void shouldEnforce401And403And200ThroughRealSecurityFilters() {
+              assertThat(rest.getForEntity("/api/admin/audit", String.class).getStatusCode())
+                  .isEqualTo(HttpStatus.UNAUTHORIZED);
+
+              HttpHeaders userHeaders = bearerHeaders(mintTestJwt("user1", List.of("ROLE_USER")));
+              assertThat(rest.exchange("/api/admin/audit", GET, new HttpEntity<>(userHeaders), String.class).getStatusCode())
+                  .isEqualTo(HttpStatus.FORBIDDEN);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `@WithMockUser` đánh lừa:** Nhiều lỗi thực tế như sai prefix `ROLE_` trong `JwtGrantedAuthoritiesConverter` hoặc filter custom chạy sai thứ tự vẫn **xanh** khi dùng `@WithMockUser` (vì nó nhét thẳng `Authentication` vào `SecurityContextHolder` sau filter!). Luôn giữ ít nhất một bộ test gửi `Bearer` token thật.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn bảo đảm một truy vấn có tenant ID không vô tình trả dữ liệu của tenant khác qua API như thế nào?"
+        knowledge: "Thiết kế kịch bản cô lập đa khách hàng (multi-tenant isolation test): tạo dữ liệu thuộc ít nhất hai tenant khác nhau trong DB, gọi API với thông tin xác thực của tenant A cố truy cập/liệt kê/cập nhật tài nguyên của tenant B và xác nhận bị lọc bỏ hoặc từ chối."
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế **cross-tenant isolation test** bằng cách luôn seed dữ liệu cho **ít nhất 2 tenant (Tenant A và Tenant B)**, rồi dùng token/context của Tenant A thực hiện đủ bộ `LIST`, `GET /{id}`, `PUT/PATCH /{id}`, `DELETE /{id}` nhắm vào tài nguyên của Tenant B để xác nhận rò rỉ bằng `0`.
+
+          **Các kịch bản bắt buộc phải kiểm chứng trong Multi-Tenant Test:**
+          - **Truy vấn danh sách (`GET /api/orders`):** Token Tenant A chỉ thấy các đơn của Tenant A, không lẫn đơn của Tenant B (kể cả khi truyền query param giả mạo `?tenantId=tenant-B`).
+          - **Truy cập trực tiếp theo ID (`GET/PATCH/DELETE /api/orders/{idOfTenantB}`):** Phải trả `404 Not Found` (hoặc `403 Forbidden`) và bản ghi của Tenant B trong DB **không bị thay đổi**.
+          - **Mối nguy ở mức DB/Cache:** Kiểm tra cả cache key (Redis/Caffeine) và Hibernate filter/RLS nếu dùng để chắc chắn Tenant A không đọc trúng cache của Tenant B.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void tenantAShouldNotReadOrModifyTenantBOrder() {
+              Long orderBId = seedOrderForTenant("tenant-B", "ORD-B-1");
+              HttpHeaders headersA = bearerHeaders(mintJwtForTenant("tenant-A"));
+
+              var getRes = rest.exchange("/api/orders/" + orderBId, GET, new HttpEntity<>(headersA), String.class);
+              assertThat(getRes.getStatusCode()).isIn(HttpStatus.NOT_FOUND, HttpStatus.FORBIDDEN);
+
+              var listRes = rest.exchange("/api/orders?tenantId=tenant-B", GET, new HttpEntity<>(headersA), OrderList.class);
+              assertThat(listRes.getBody().items()).noneMatch(o -> o.id().equals(orderBId));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy chỉ test với 1 tenant:** Nếu DB test chỉ có dữ liệu của `tenant-A`, câu truy vấn quên điều kiện `WHERE tenant_id = :tenantId` vẫn trả về đúng kết quả và pass 100%! Luôn seed tối thiểu 2 tenant trong mọi test cô lập dữ liệu.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kiểm tra việc ánh xạ JSON sang DTO, validation và xử lý lỗi HTTP trong cùng một integration test ra sao?"
+        knowledge: "Chuỗi xử lý Spring MVC từ JSON payload thô (`HttpMessageConverter`/Jackson) qua Bean Validation (`@Valid`) đến `@RestControllerAdvice` (`ProblemDetail` / mã `400 Bad Request`): cần gửi chuỗi JSON thật chứa kiểu dữ liệu sai, trường thiếu hoặc định dạng ngày lệch thay vì truyền object Java đã dựng sẵn."
+        answer: |
+          **Trả lời trực diện:**
+          Để test trọn vẹn chuỗi **JSON -> Jackson -> `@Valid` -> `@RestControllerAdvice`**, bắt buộc phải gửi **chuỗi JSON thô (raw JSON String)** với `Content-Type: application/json`, thay vì dựng một Java DTO object rồi nhờ test client serialize (vì object Java không thể biểu diễn sai kiểu dữ liệu hoặc định dạng ngày sai).
+
+          **Các lớp lỗi cần kiểm chứng qua Raw JSON:**
+          - **Lỗi parse Jackson (`HttpMessageNotReadableException`):** Gửi chuỗi cho trường số (`"quantity": "abc"`), sai định dạng ISO-8601 (`"expiresAt": "29/11/2026"`), hoặc enum không tồn tại -> phải trả `400` sạch qua `@RestControllerAdvice`, không lộ stacktrace/tên class Java.
+          - **Lỗi Bean Validation (`MethodArgumentNotValidException`):** Thiếu trường `@NotBlank`, số âm vi phạm `@Positive`, hoặc object lồng nhau thiếu `@Valid` -> kiểm tra từng tên field lỗi trong `ProblemDetail`/response body.
+          - **Ranh giới chuẩn hóa:** Kiểm tra cắt khoảng trắng, timezone UTC hoặc bỏ qua/từ chối trường lạ (`FAIL_ON_UNKNOWN_PROPERTIES`).
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void shouldReturnStructured400ForInvalidJsonTypeAndBeanValidationFailure() throws Exception {
+              String badJson = """
+                  { "sku": "", "quantity": -2, "orderDate": "not-a-date" }
+                  """;
+              mockMvc.perform(post("/api/orders").contentType(APPLICATION_JSON).content(badJson))
+                  .andExpect(status().isBadRequest())
+                  .andExpect(jsonPath("$.status").value(400));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy quên `@Valid` lồng nhau:** Khi DTO cha chứa `@NotNull List<OrderItemDto> items` nhưng quên gắn `@Valid` lên field `items`, mọi `@Positive` bên trong `OrderItemDto` bị bỏ qua hoàn toàn! Integration test gửi JSON thô có item âm sẽ bắt ngay lỗi này.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế assertions trên bản ghi database sau khi API xử lý để phát hiện sai lệch do mapping hoặc trigger như thế nào?"
+        knowledge: "Kiểm chứng bền vững ở DB sau lời gọi HTTP: xóa cache persistence context (hoặc đọc qua kết nối/repository độc lập) để xác minh giá trị cột thực tế, chuyển đổi enum/múi giờ, giá trị mặc định và tác động của trigger hay audit column."
+        answer: |
+          **Trả lời trực diện:**
+          Sau khi API hoàn tất xử lý, không nên tin tưởng hoàn toàn vào đối tượng đang giữ trong `PersistenceContext` của JPA; hãy đọc trực tiếp từ **bảng DB vật lý bằng `JdbcTemplate`** (hoặc xóa L1 cache bằng `entityManager.clear()`) để kiểm tra chính xác giá trị thô của các cột sau ánh xạ, trigger và audit.
+
+          **Những sai lệch mà DB-level Assertion phát hiện được:**
+          - **Ánh xạ kiểu & Enum:** Kiểm tra cột `status` có thực sự lưu chuỗi ổn định (`"PAID"`) chứ không phải ordinal (`1`).
+          - **Múi giờ (UTC):** Kiểm tra `TIMESTAMPTZ` bằng SQL thuần để chắc chắn không bị dịch lệch 7 tiếng theo timezone JVM.
+          - **Trigger, Default & Audit:** Xác minh `created_at`, `created_by`, `version`, hoặc cột tính toán từ trigger DB đã được điền đúng.
+
+          **Ví dụ minh họa:**
+          ```java
+          rest.postForEntity("/api/payments", req, Void.class);
+
+          Map<String, Object> row = jdbc.queryForMap(
+              "SELECT status, amount, created_at FROM payments WHERE order_code = ?", "ORD-99");
+          assertThat(row.get("status")).isEqualTo("PAID"); // Xác nhận không lưu ordinal '1'
+          assertThat((BigDecimal) row.get("amount")).isEqualByComparingTo("150000.00");
+          assertThat(row.get("created_at")).isNotNull();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đọc qua ORM entity để test chính ORM mapping:** Nếu một `AttributeConverter` hoặc `@Enumerated` bị cấu hình nhầm ở cả chiều ghi lẫn chiều đọc (cùng lệch 1 kiểu), đọc lại qua JPA repository vẫn thấy "đúng", nhưng dữ liệu vật lý trong DB đã sai bét! `JdbcTemplate` đọc giá trị thô giúp phá vỡ vòng tròn tự kiểm chứng này.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn chọn kiểm tra trạng thái nghiệp vụ nào để tránh test phụ thuộc vào thứ tự cột hoặc cách triển khai SQL ra sao?"
+        knowledge: "Nguyên tắc kiểm chứng theo bất biến miền và kết quả nghiệp vụ (trạng thái thực thể, số lượng bản ghi, các cột mang ý nghĩa hợp đồng) thay vì khẳng định chuỗi câu lệnh SQL sinh ra hay thứ tự hàng ngẫu nhiên chưa có `ORDER BY`."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ assert trên **bất biến nghiệp vụ và hợp đồng đầu ra quan sát được** (trạng thái thực thể, tổng số lượng, số tiền, khóa ngoại liên kết), tránh tuyệt đối việc assert chuỗi câu lệnh SQL nội bộ, số thứ tự cột, hay thứ tự phần tử khi API/SQL không cam kết sắp xếp.
+
+          **Cách phân biệt Assertion bền vững vs Assertion dễ gãy (Brittle):**
+          - **Nên assert:** `status == CONFIRMED`, tổng tiền sau giảm giá, số dòng chi tiết thuộc đơn hàng, danh sách mã sản phẩm khớp bằng `containsExactlyInAnyOrder(...)` (khi không có `ORDER BY`), và các cột audit thuộc yêu cầu hợp đồng.
+          - **Tránh assert:** Đọ chuỗi SQL Hibernate/MyBatis sinh ra, đọ toàn bộ JSON snapshot cứng chứa `id` tự tăng hay `timestamp` hiện tại, hoặc dùng `containsExactly(...)` trên kết quả `SELECT` không có `ORDER BY`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tốt: kiểm tra bất biến miền & không phụ thuộc thứ tự hàng ngẫu nhiên hoặc surrogate ID
+          List<String> skus = jdbc.queryForList(
+              "SELECT sku FROM order_items WHERE order_id = ?", String.class, orderId);
+          assertThat(skus).containsExactlyInAnyOrder("SKU-A", "SKU-B");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy không có `ORDER BY` trên PostgreSQL:** PostgreSQL có thể trả về thứ tự hàng khác nhau giữa hai lần chạy (do heap scan / synchronized scan / autovacuum). Nếu test dùng `containsExactly(...)`, hoặc API phải có `ORDER BY` tường minh, hoặc test phải dùng `containsExactlyInAnyOrder(...)`.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Kiểm thử giao tiếp bất đồng bộ và Message Broker"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra việc ghi dữ liệu và phát message qua broker khi hai thao tác không nằm trong cùng một transaction như thế nào?"
+        knowledge: "Bài toán ghi kép (dual-write) và mẫu Outbox / `@TransactionalEventListener(phase = AFTER_COMMIT)`: kiểm chứng trường hợp transaction DB rollback thì không phát message, và trường hợp gửi message lỗi sau khi lưu DB thì bản ghi outbox hoặc cơ chế bù trừ vẫn bảo toàn nhất quán."
+        answer: |
+          **Trả lời trực diện:**
+          Vì DB và message broker không chia sẻ chung 1 transaction 2PC, test phải chứng minh cả **hai mặt của bài toán dual-write**: (1) khi DB rollback thì **không có message nào lọt ra broker**, và (2) khi broker gặp sự cố sau lúc DB commit thì **bản ghi Outbox vẫn giữ trạng thái chờ gửi lại**.
+
+          **Kịch bản kiểm thử bắt buộc cho Dual-Write / Outbox:**
+          - **Kịch bản A (DB Rollback -> Zero Message):** Tiêm lỗi ở cuối transaction DB -> assert bảng nghiệp vụ `0` dòng, bảng `outbox_events` `0` dòng, và test consumer trên broker không nhận được message nào.
+          - **Kịch bản B (Broker lỗi sau DB Commit -> Outbox bảo toàn):** Dùng `@TransactionalEventListener(AFTER_COMMIT)` hoặc Outbox relay, giả lập broker timeout -> assert đơn hàng đã commit và `outbox_events` giữ trạng thái `PENDING` để worker gửi lại sau khi broker hồi phục.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void shouldNotPublishKafkaEventWhenOrderTransactionRollsBack() {
+              doThrow(new IllegalStateException("Validation failed late")).when(postCheck).verify(any());
+              assertThatThrownBy(() -> orderService.placeOrder(req)).isInstanceOf(IllegalStateException.class);
+
+              // Chờ ngắn hoặc kiểm tra consumer records trong 500ms -> 0 message phát ra!
+              assertThat(testKafkaConsumer.pollRecords(Duration.ofMillis(500))).isEmpty();
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đặt `kafkaTemplate.send()` trực tiếp trong `@Transactional`:** Nếu gửi trước khi transaction kết thúc, khi DB rollback thì message đã bay sang consumer khác rồi! Integration test tiêm lỗi ngay sau dòng `send()` sẽ phanh phui ngay lỗi kiến trúc này.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn dùng Testcontainers để chạy broker thật và xác minh routing key, header cùng payload phát ra ra sao?"
+        knowledge: "Tích hợp `KafkaContainer` hoặc `RabbitMQContainer` qua Testcontainers kết hợp consumer kiểm thử độc lập (test listener/consumer group riêng) để đọc trực tiếp message thật trên broker và kiểm chứng routing key/topic, header (correlation ID, content-type) cùng cấu trúc payload."
+        answer: |
+          **Trả lời trực diện:**
+          Chạy **`KafkaContainer` hoặc `RabbitMQContainer`** qua Testcontainers kèm `@ServiceConnection` / `@DynamicPropertySource`, rồi gắn một **test consumer độc lập** (dùng `KafkaConsumer` / `RabbitTemplate.receive` hoặc `@KafkaListener` riêng) để đọc thẳng message thật từ broker và assert topic/routing key, header và JSON payload.
+
+          **Quy trình xác minh đầu ra trên Broker thật:**
+          1. **Khởi tạo container & tạo topic/exchange:** Đảm bảo khai báo exchange, queue, binding hoặc topic giống cấu hình production.
+          2. **Kích hoạt producer:** Gọi API/service thực hiện nghiệp vụ phát sự kiện.
+          3. **Đọc & Assert message thật:** Dùng `Awaitility` chờ test consumer nhận được `ConsumerRecord` / `Message`, sau đó kiểm tra:
+             - Đúng `topic` / `routingKey`
+             - Đủ `headers` (`X-Correlation-Id`, `eventType`, `contentType`)
+             - Cấu trúc payload JSON bằng `JsonPath` hoặc deserialization.
+
+          **Ví dụ minh họa:**
+          ```java
+          ConsumerRecord<String, String> rec = KafkaTestUtils.getSingleRecord(testConsumer, "order.events", Duration.ofSeconds(5));
+          assertThat(rec.key()).isEqualTo(orderId.toString());
+          assertThat(new String(rec.headers().lastHeader("X-Correlation-Id").value())).isNotBlank();
+          assertThat(JsonPath.<String>read(rec.value(), "$.status")).isEqualTo("CREATED");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy offset `auto.offset.reset=latest`:** Nếu test consumer subscribe topic **sau khi** producer đã gửi message, với `latest` consumer sẽ bỏ lỡ message và timeout! Luôn đặt `auto.offset.reset=earliest` hoặc subscribe xong trước khi kích hoạt producer.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn quyết định khi nào thay broker bằng fake và khi nào phải dùng broker thật để kiểm tra ack, retry hoặc phân phối thông điệp?"
+        knowledge: "Phân định phạm vi kiểm chứng: dùng fake/in-memory binder khi chỉ kiểm tra logic chuyển đổi sự kiện ở tầng ứng dụng; bắt buộc dùng broker thật qua Testcontainers khi kiểm chứng serialization, cấu hình exchange/topic, manual ack/nack, cơ chế retry và phân vùng."
+        answer: |
+          **Trả lời trực diện:**
+          Dùng **fake / in-memory publisher** khi chỉ cần kiểm tra logic ứng dụng (có tạo đúng event object hay không), và bắt buộc dùng **broker thật qua Testcontainers** khi kiểm chứng cấu hình topology, serialization, **manual ack/nack**, cơ chế **retry/DLQ** và thứ tự phân vùng (partition/routing).
+
+          **Bảng quyết định Fake vs Broker thật:**
+          | Mục tiêu kiểm chứng | Fake / In-Memory | Broker thật (Testcontainers) |
+          |---|---|---|
+          | Mapping domain entity -> Event DTO | Đủ & rất nhanh | Không cần thiết nếu đã test riêng |
+          | Routing key, Exchange, Partition key | Không kiểm chứng được | Bắt buộc dùng broker thật |
+          | Manual `ack`/`nack`, requeue, DLQ, backoff | Rất dễ sai lệch hành vi thật | Bắt buộc dùng broker thật |
+          | Serialization JSON / Avro + Header encoding | Bỏ qua wire format | Bắt buộc dùng broker thật |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Fake in-memory: test nhanh logic service tạo đúng Event DTO
+          class InMemoryEventBus implements DomainEventPublisher { List<Object> events = new ArrayList<>(); ... }
+
+          // Broker thật (RabbitMQContainer): kiểm tra nack(requeue=false) đẩy đúng vào Dead Letter Exchange
+          @Container @ServiceConnection static RabbitMQContainer rabbit = new RabbitMQContainer("rabbitmq:3.13-alpine");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng mock `KafkaTemplate`:** Mock `KafkaTemplate` giúp test chạy nhanh nhưng hoàn toàn không phát hiện được lỗi `JsonSerializer` thiếu `NoArgsConstructor`, sai tên `topic`, hay consumer dính poison pill lặp vô tận vì quên cấu hình `DeadLetterPublishingRecoverer`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xây dựng consumer test để xác nhận một message bị gửi trùng không tạo tác động nghiệp vụ trùng lặp như thế nào?"
+        knowledge: "Nguyên lý xử lý lũy đẳng phía consumer (idempotent consumer / bảng `processed_messages` hoặc khóa duy nhất theo `messageId`/event ID): thiết kế test phát cùng một message hai lần liên tiếp và kiểm chứng lần hai không làm thay đổi trạng thái hay tạo bản ghi kép."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng consumer là lũy đẳng (idempotent) trong môi trường at-least-once delivery, hãy **gửi chính xác cùng một message (cùng `eventId`/`messageId`) hai lần liên tiếp** vào broker/consumer và xác minh trạng thái DB nghiệp vụ chỉ thay đổi **đúng 1 lần**, không sinh bản ghi kép hay trừ tiền hai lần.
+
+          **Cơ chế thiết kế Test Idempotent Consumer:**
+          - **Thiết kế phía ứng dụng:** Consumer ghi `event_id` vào bảng `processed_events(event_id PRIMARY KEY)` trong cùng transaction với cập nhật nghiệp vụ (hoặc `INSERT ... ON CONFLICT DO NOTHING`).
+          - **Kịch bản kiểm thử:**
+            1. Gửi `OrderPaidEvent(eventId = "evt-123", amount = 500_000)` lần 1 -> `Awaitility` chờ số dư/trạng thái đơn cập nhật thành `PAID`.
+            2. Gửi lại chính `OrderPaidEvent(eventId = "evt-123", amount = 500_000)` lần 2 (hoặc đẩy song song 2 bản sao) -> chờ consumer xử lý xong (ack sạch, không đẩy vào DLQ!) và assert số dư, số dòng lịch sử giao dịch vẫn giữ nguyên như sau lần 1.
+
+          **Ví dụ minh họa:**
+          ```java
+          kafkaTemplate.send("payment.events", "key-1", sameEventJson).get();
+          kafkaTemplate.send("payment.events", "key-1", sameEventJson).get(); // Gửi trùng lần 2
+
+          await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+              assertThat(jdbc.queryForObject("SELECT balance FROM wallets WHERE id = 1", BigDecimal.class))
+                  .isEqualByComparingTo("500000.00"); // Chỉ cộng đúng 1 lần!
+              assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM processed_events", Integer.class)).isEqualTo(1);
+          });
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy xử lý trùng bằng ném lỗi đẩy sang DLQ:** Với duplicate message hợp lệ (do broker redeliver), consumer phải **ack thành công và bỏ qua an toàn** sau khi kiểm tra `processed_events`, chứ không phải ném exception làm đầy DLQ và kẹt retry!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế kiểm thử dead-letter queue và số lần retry mà không dùng Thread.sleep cố định ra sao?"
+        knowledge: "Cấu hình số lần retry nhỏ và thời gian backoff ngắn trong profile test, kết hợp thăm dò có giới hạn (ví dụ `Awaitility`) trên hàng đợi DLQ/topic chết và bộ đếm số lần consumer thử xử lý để kiểm chứng chính xác hành vi chuyển sang DLQ."
+        answer: |
+          **Trả lời trực diện:**
+          Không dùng `Thread.sleep()` cố định; hãy cấu hình **số lần retry + backoff ngắn** trong profile test (ví dụ 2 lần retry, 50ms backoff), gắn bộ đếm `AtomicInteger` (hoặc `@MockitoSpyBean`) vào consumer ném lỗi có chủ đích, và dùng **`Awaitility`** thăm dò hàng đợi/topic DLQ cho đến khi nhận được đúng message chết.
+
+          **Cơ chế kiểm chứng Retry & DLQ nhanh và tất định:**
+          - **Rút ngắn backoff ở `application-test.yml`:** Nếu production backoff 5s–30s, test profile chỉnh xuống `50ms` để tổng chu kỳ retry + DLQ kết thúc trong < 1 giây.
+          - **Kiểm chứng 2 điều kiện:**
+            1. Tổng số lần consumer bị gọi đúng bằng `1 (lần đầu) + maxRetries` (chứng minh không retry thừa hay thiếu).
+            2. Message xuất hiện đúng 1 bản trên topic `.DLT` / Dead-Letter Queue kèm header lỗi gốc (`x-exception-message`).
+
+          **Ví dụ minh họa:**
+          ```java
+          AtomicInteger attempts = new AtomicInteger();
+          doAnswer(inv -> { attempts.incrementAndGet(); throw new RuntimeException("Transient fail"); })
+              .when(orderEventHandler).handle(any());
+
+          kafkaTemplate.send("order.events", payload);
+
+          await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+              assertThat(attempts.get()).isEqualTo(3); // 1 initial + 2 retries
+              assertThat(dlqTestConsumer.pollRecords(Duration.ofMillis(100))).hasSize(1);
+          });
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kiểm tra non-retryable exception:** Ngoài lỗi tạm thời, nên kiểm thử thêm 1 ca **poison pill** (lỗi deserialize JSON hoặc `IllegalArgumentException` được cấu hình `NotRetryableException`) đi thẳng vào DLQ ngay ở lần 1 (`attempts == 1`) mà không làm tắc partition.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn chờ một trạng thái bất đồng bộ xuất hiện trong database với timeout và điều kiện quan sát được như thế nào?"
+        knowledge: "Kỹ thuật bounded polling với `Awaitility` (`await().atMost(...).pollInterval(...).untilAsserted(...)`) truy vấn trạng thái đích trong DB ở giao dịch mới cho tới khi consumer hoàn tất xử lý hoặc hết hạn chờ, thay thế cho chờ cứng dễ gây chậm hoặc flaky."
+        answer: |
+          **Trả lời trực diện:**
+          Sử dụng **bounded polling bằng `Awaitility`** (`await().atMost(...).pollInterval(...).untilAsserted(...)`) để liên tục kiểm tra trạng thái mong đợi trong DB qua một truy vấn đọc mới cho tới khi consumer hoàn tất xử lý (thoát sớm ngay khi xong) hoặc fail rõ ràng khi hết timeout.
+
+          **Vì sao `Awaitility` vượt trội `Thread.sleep()`:**
+          - **`Thread.sleep(2000)`:** Nếu xử lý xong trong 50ms vẫn lãng phí 1950ms; nếu CI chậm mất 2200ms thì test fail ngẫu nhiên (flaky).
+          - **`Awaitility`:** Thăm dò định kỳ (ví dụ mỗi `100ms`, tối đa `5s`). Xong sau 80ms là pass ngay; chậm bất thường quá 5s mới fail kèm đúng thông điệp assertion cuối cùng.
+
+          **Ví dụ minh họa:**
+          ```java
+          eventPublisher.publish(new InvoicePaidEvent("INV-88"));
+
+          await().atMost(Duration.ofSeconds(5))
+              .pollInterval(Duration.ofMillis(100))
+              .untilAsserted(() -> {
+                  String status = jdbc.queryForObject(
+                      "SELECT status FROM invoices WHERE code = ?", String.class, "INV-88");
+                  assertThat(status).isEqualTo("PAID");
+              });
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy cache L1 khi poll trong `Awaitility`:** Tuyệt đối không dùng chung `EntityManager` / `@Transactional` ở method test khi poll bằng JPA `repo.findById()`, vì L1 cache sẽ lặp đi lặp lại giá trị cũ mãi đến hết timeout! Hãy poll bằng `JdbcTemplate` hoặc `TransactionTemplate` mở TX đọc mới mỗi lần poll.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn mô phỏng sự cố broker không khả dụng giữa một luồng xử lý và kiểm tra chính sách phục hồi bằng cách nào?"
+        knowledge: "Kỹ thuật tiêm lỗi hạ tầng có kiểm soát (tạm dừng/dừng container broker hoặc dùng proxy lỗi như Toxiproxy) để kiểm chứng ứng dụng ghi nhận lỗi đúng, lưu trạng thái chờ gửi lại (outbox) hoặc kích hoạt retry/circuit breaker khi broker phục hồi."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng khả năng phục hồi khi broker mất kết nối giữa chừng, ta dùng **ToxiproxyContainer** (chặn/cắt TCP hoặc bơm latency có kiểm soát) hoặc tạm dừng container broker qua Docker client (`pause`/`unpause` container riêng của bài test đó), rồi quan sát hành vi ghi Outbox/retry và tự hồi phục khi nối lại mạng.
+
+          **So sánh hai cách tiêm lỗi hạ tầng Broker:**
+          - **Dùng `ToxiproxyContainer` (Khuyến nghị):** Đặt Toxiproxy làm cầu nối giữa ứng dụng và `KafkaContainer`/`RabbitMQContainer`. Có thể bật/tắt `toxic.cutConnection()` hoặc `latency(5000)` trong vài mili-giây mà **không cần khởi động lại container broker**.
+          - **Dừng/tạm dừng container broker (`stop`/`pause`):** Thật ở mức tiến trình Docker, nhưng chậm và nếu dùng chung singleton container cho cả suite sẽ làm gãy các test khác — phải đặt ở test class tách riêng container.
+
+          **Ví dụ minh họa:**
+          ```java
+          // 1. Cắt kết nối tới broker qua Toxiproxy
+          var cut = brokerProxy.toxics().bandwidth("cut-down", ToxicDirection.DOWNSTREAM, 0);
+          orderService.placeOrder(req); // Phải commit Order + Outbox(PENDING) mà không sập API
+
+          // 2. Khôi phục kết nối và kiểm chứng Outbox relay gửi lại thành công
+          cut.remove();
+          await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+              assertThat(outboxRepo.findStatusByOrder(orderId)).isEqualTo("PUBLISHED"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy chặn vô tận ở Producer:** Nếu `KafkaTemplate` cấu hình `max.block.ms = 60000` mặc định mà API gọi `.get()` đồng bộ khi broker sập, HTTP request sẽ treo 60 giây! Integration test với Toxiproxy giúp bắt ngay lỗi timeout cấu hình producer này.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Kiểm thử tích hợp dịch vụ bên ngoài, Contract và tương thích Schema"
+    questions:
+      - index: 0
+        question: "Bạn tích hợp HTTP stub server để điều khiển response, timeout và lỗi kết nối của dịch vụ bên ngoài như thế nào?"
+        knowledge: "Sử dụng HTTP stub server cục bộ như WireMock hoặc MockWebServer kết hợp `@DynamicPropertySource` trỏ `baseUrl` của client về stub để kiểm soát mã phản hồi, độ trễ vượt read-timeout, ngắt kết nối đột ngột và reset stub giữa các ca test."
+        answer: |
+          **Trả lời trực diện:**
+          Chạy **WireMock** (hoặc `MockWebServer`) trên cổng động cục bộ rồi gán `baseUrl` của HTTP client về `http://localhost:{port}` qua **`@DynamicPropertySource`**, cho phép giả lập chính xác mã lỗi, `fixedDelay` vượt read-timeout, lỗi reset TCP (`Fault.CONNECTION_RESET_BY_PEER`) và gọi `resetAll()` sau mỗi test.
+
+          **Lợi ích so với mock Java HTTP client (`@MockitoBean RestClient`):**
+          - **Kiểm chứng cấu hình thật:** Đọc qua cấu hình `connectTimeout`, `readTimeout`, `ObjectMapper`, SSL/TLS, interceptor gắn header và bộ giải mã lỗi `HttpStatusCodeException` thật sự.
+          - **Mô phỏng lỗi mạng cấp socket:** Có thể trả JSON hỏng (`MALFORMED_RESPONSE_CHUNK`), cắt kết nối nửa chừng hoặc trễ response lâu hơn `readTimeout` của client.
+
+          **Ví dụ minh họa:**
+          ```java
+          @RegisterExtension
+          static WireMockExtension wm = WireMockExtension.newInstance().options(wireMockConfig().dynamicPort()).build();
+
+          @DynamicPropertySource
+          static void props(DynamicPropertyRegistry r) { r.add("partner.payment.base-url", wm::baseUrl); }
+
+          @Test void shouldHandlePartnerReadTimeout() {
+              wm.stubFor(post("/v1/charge").willReturn(aResponse().withFixedDelay(2000).withStatus(200)));
+              assertThatThrownBy(() -> paymentClient.charge(req)).isInstanceOf(PartnerTimeoutException.class);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy giữ stub thừa giữa các test:** Luôn gọi `wm.resetAll()` trong `@BeforeEach` và kiểm tra `wm.findUnmatchedRequests()` nếu test fail để thấy ngay client đã gửi nhầm path hoặc thiếu header.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xác minh client gửi đúng method, path, headers và body mà không gắn test vào chi tiết serialization không cần thiết ra sao?"
+        knowledge: "Kỹ thuật khớp yêu cầu ngữ nghĩa trên WireMock/stub server (`equalToJson` bỏ qua thứ tự trường hoặc `matchingJsonPath` kiểm tra khóa hợp đồng quan trọng, kết hợp khớp HTTP method, path và header xác thực/content-type)."
+        answer: |
+          **Trả lời trực diện:**
+          Sử dụng các bộ so khớp ngữ nghĩa của WireMock (**`equalToJson(..., ignoreArrayOrder, ignoreExtraElements)`** hoặc **`matchingJsonPath`**) kết hợp `urlPathEqualTo`, `withHeader` trên `verify(...)`, tránh so sánh chuỗi JSON thô vốn dễ vỡ khi thay đổi thứ tự key hoặc khoảng trắng.
+
+          **Cách xác minh Request Contract bền vững:**
+          - **Method & Path/Query:** Dùng `postRequestedFor(urlPathEqualTo("/v1/charges"))` kèm `.withQueryParam(...)` tách riêng khỏi body.
+          - **Headers hợp đồng:** Kiểm tra `Authorization`, `Content-Type`, `Idempotency-Key` hoặc `X-Correlation-Id`.
+          - **Body ngữ nghĩa:** Dùng `equalToJson(expected, true, true)` khi muốn bỏ qua thứ tự key và trường phụ, hoặc `withRequestBody(matchingJsonPath("$.amount", equalTo("150000")))` khi chỉ khóa những trường hợp đồng cốt lõi.
+
+          **Ví dụ minh họa:**
+          ```java
+          wm.verify(postRequestedFor(urlPathEqualTo("/v1/charges"))
+              .withHeader("Content-Type", containing("application/json"))
+              .withHeader("Idempotency-Key", matching(".+"))
+              .withRequestBody(matchingJsonPath("$.currency", equalTo("VND")))
+              .withRequestBody(matchingJsonPath("$.amount", equalTo("250000"))));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy stub lỏng `anyUrl()`:** Nếu bạn stub `post(anyUrl())` rồi không gọi `wm.verify(...)`, một bug làm client gọi sai đường dẫn `/v2/charge` hoặc mất header `Authorization` vẫn sẽ pass test bình thường! Luôn stub cụ thể path hoặc verify tường minh sau khi gọi.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn chọn dữ liệu thử cho các phản hồi 4xx, 5xx và timeout của đối tác nhằm kiểm tra hành vi fallback như thế nào?"
+        knowledge: "Phân biệt ngữ nghĩa xử lý lỗi của HTTP client: lỗi `4xx` (lỗi dữ liệu/quyền phía gọi, thường không retry và ánh xạ thành lỗi nghiệp vụ rõ ràng) với `5xx` và socket/read timeout (lỗi tạm thời kích hoạt retry, circuit breaker hoặc giá trị fallback an toàn)."
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế bộ dữ liệu thử tách rạch ròi **lỗi `4xx` (fail-fast, không retry)** với **lỗi `5xx` / Timeout / Connection Reset (kích hoạt retry, circuit breaker và fallback)**, kiểm tra đồng thời số lần request thực tế gửi tới WireMock và phản ứng cuối cùng của ứng dụng.
+
+          **Phân nhóm kịch bản lỗi đối tác cần kiểm chứng:**
+          | Nhóm lỗi từ đối tác | Kỳ vọng ứng dụng | Cách assert trên WireMock & Service |
+          |---|---|---|
+          | **`400` / `422` / `401` / `403`** | **Không retry** (ngoại trừ `401` refresh token hoặc `429`), dịch thành lỗi nghiệp vụ rõ | `wm.verify(1, ...)` + ném `InvalidPartnerPayloadException` |
+          | **`500` / `502` / `503` / `504`** | Kích hoạt retry có giới hạn + Circuit Breaker / Fallback | `wm.verify(maxAttempts, ...)` + trả fallback hoặc `503` |
+          | **Read Timeout / Socket Close** | Giải phóng thread đúng `readTimeout`, không treo pool | Kiểm tra thời gian hoàn tất & đếm số lần gọi |
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @CsvSource({"400, 1", "422, 1", "503, 3"})
+          void shouldNotRetryOn4xxButRetryOn5xx(int status, int expectedCalls) {
+              wm.stubFor(get("/v1/rates").willReturn(aResponse().withStatus(status)));
+              assertThatThrownBy(() -> rateClient.fetchRates());
+              wm.verify(expectedCalls, getRequestedFor(urlEqualTo("/v1/rates")));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy retry mù trên `400 Bad Request`:** Nhiều đội cấu hình retry bắt chung `RestClientException` hoặc `WebClientResponseException` khiến cả lỗi `400` / `404` cũng bị gọi lại 3 lần vô ích. Test `wm.verify(1, ...)` cho `4xx` sẽ chặn ngay lỗi cấu hình này.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kiểm tra retry có backoff của HTTP client để tránh tình huống thử lại vô hạn hoặc gửi trùng tác vụ không idempotent ra sao?"
+        knowledge: "Cơ chế kịch bản trạng thái theo chuỗi (WireMock Scenarios: lần 1-2 trả `503`, lần 3 trả `200`) để kiểm chứng chính xác số lần retry tối đa, cấu hình chỉ retry cho phương thức/lỗi an toàn hoặc có `Idempotency-Key` và thời gian chờ test hợp lý."
+        answer: |
+          **Trả lời trực diện:**
+          Dùng **WireMock Scenarios (state machine)** để trả về chuỗi phản hồi có thứ tự (lần 1 `503` -> lần 2 `503` -> lần 3 `200`), kết hợp `wm.verify(expectedAttempts, ...)` và kiểm tra `Idempotency-Key` giữ nguyên qua các lần thử lại (với backoff rút ngắn trong profile test).
+
+          **Ba điều cần xác minh khi test Retry & Backoff:**
+          1. **Khôi phục sau lỗi tạm thời:** Lần 1–2 trả `503`, lần 3 trả `200` -> client thành công và tổng số request tới stub đúng bằng `3`.
+          2. **Chặn retry vô hạn (Max Attempts):** Luôn trả `503` -> client dừng đúng tại `maxAttempts` (ví dụ `3` lần), không lặp vô tận.
+          3. **An toàn Idempotency:** Với `POST` (thanh toán/tạo đơn), kiểm tra hoặc không retry nếu không có `Idempotency-Key`, hoặc mọi lần retry phải gửi **cùng một giá trị `Idempotency-Key`**.
+
+          **Ví dụ minh họa:**
+          ```java
+          wm.stubFor(post("/v1/pay").inScenario("RetryFlow").whenScenarioStateIs(STARTED)
+              .willReturn(serviceUnavailable()).willSetStateTo("ATTEMPT_2"));
+          wm.stubFor(post("/v1/pay").inScenario("RetryFlow").whenScenarioStateIs("ATTEMPT_2")
+              .willReturn(okJson("{\"paid\":true}")));
+
+          assertThat(payClient.pay("idem-key-1")).isTrue();
+          wm.verify(2, postRequestedFor(urlEqualTo("/v1/pay")).withHeader("Idempotency-Key", equalTo("idem-key-1")));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy giữ `backoff = 5s` trong test:** Nếu test retry 4 lần với exponential backoff thật (`5s + 10s + 20s`), một bài test mất hơn 35 giây! Hãy đọc thông số backoff từ `@ConfigurationProperties` để hạ xuống `20ms` trong `application-test.yml`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn so sánh contract test và integration test chạy với sandbox thật khi muốn phát hiện thay đổi API từ nhà cung cấp như thế nào?"
+        knowledge: "Sự đánh đổi giữa Consumer-Driven Contract Test (như Pact/Spring Cloud Contract: nhanh, chạy ngoại tuyến trong CI, phát hiện lệch hợp đồng cấu trúc giữa hai nhóm) với kiểm thử trên sandbox thật (chậm, phụ thuộc hạ tầng ngoài nhưng bắt được thay đổi hành vi thực tế chưa cập nhật vào contract)."
+        answer: |
+          **Trả lời trực diện:**
+          **Contract Test** (Pact / Spring Cloud Contract) dùng để phát hiện nhanh, ổn định và ngoại tuyến sự lệch pha **schema/request-response hợp đồng giữa các team nội bộ** ngay trong CI; còn **Sandbox Integration Test** chạy định kỳ để xác minh **hành vi thực tế của đối tác bên ngoài** (nơi ta không thể cài provider verification vào CI của họ).
+
+          **Bảng so sánh Contract Test vs Sandbox Integration Test:**
+          | Tiêu chí | Contract Test (Pact / SCC) | Sandbox Integration Test |
+          |---|---|---|
+          | **Độ tin cậy trên CI PR** | Rất cao, nhanh, không phụ thuộc mạng ngoài | Dễ flaky do mạng, rate-limit, dữ liệu sandbox bị reset |
+          | **Đối tượng phù hợp** | Microservices nội bộ cùng tổ chức | Đối tác thứ 3 (Stripe, VNPay, ngân hàng, vận chuyển) |
+          | **Khả năng phát hiện lỗi** | Đổi tên field, đổi kiểu, thiếu status code (nếu cả 2 bên chạy contract) | Bắt được lỗi đối tác âm thầm đổi hành vi mà không báo trước |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Pact Consumer Test: sinh ra file contract JSON (order-payment-pact.json) cho Provider verify độc lập
+          @Pact(consumer = "order-service")
+          public V4Pact createChargeContract(PactDslWithProvider builder) {
+              return builder.uponReceiving("charge request").path("/v1/charges").method("POST")
+                  .willRespondWith().status(200).body(new PactDslJsonBody().stringType("txId")).toPact(V4Pact.class);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng WireMock tĩnh cho API đối tác:** WireMock chỉ phản ánh *những gì bạn nghĩ* đối tác trả về tại thời điểm viết stub — nếu đối tác đổi API, WireMock vẫn xanh! Cần kết hợp kiểm tra định kỳ với Sandbox (hoặc ghi lại traffic thực tế làm contract/stub mới).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn đảm bảo các test không kết nối nhầm tới hệ thống production dù biến môi trường CI bị cấu hình sai như thế nào?"
+        knowledge: "Lớp phòng vệ nhiều tầng trong cấu hình test: ghi đè bắt buộc mọi URL/host dịch vụ ngoài trong profile test trỏ về localhost/stub hoặc Testcontainers, không cấp credential thật cho môi trường test và cô lập mạng/fail-fast nếu thiếu cấu hình giả lập."
+        answer: |
+          **Trả lời trực diện:**
+          Thiết lập **phòng vệ đa tầng (defense-in-depth)**: ép mọi URL/endpoint trong `application-test.yml` về `localhost`/WireMock, không gán giá trị mặc định trỏ tới production trong `application.yml`, không cấp secret production cho CI test job, và thêm chốt chặn **fail-fast khi khởi động test** nếu phát hiện host không thuộc localhost/private test.
+
+          **Các lớp bảo vệ chống bắn nhầm Production:**
+          1. **Cấu hình không default tới prod:** Trong `application.yml` chung, không đặt `base-url: https://api.prod.company.com` làm giá trị mặc định; bắt buộc phải truyền ở env riêng của từng môi trường.
+          2. **Ghi đè cứng trong profile test:** Mọi `base-url`, `bootstrap-servers`, `datasource.url` đều được gán từ `@DynamicPropertySource` / WireMock / Testcontainers (độ ưu tiên cao hơn env var!).
+          3. **Guard kiểm tra khởi động + Cô lập mạng:** Viết một `@BeforeAll` hoặc test guard assert toàn bộ URL ngoài đều là `localhost`/`127.0.0.1`, kết hợp runner CI không có route mạng tới VPC production.
+
+          **Ví dụ minh họa:**
+          ```java
+          @BeforeAll
+          static void verifyNoProductionEndpoints(@Autowired Environment env) {
+              String partnerUrl = env.getRequiredProperty("partner.payment.base-url");
+              assertThat(URI.create(partnerUrl).getHost())
+                  .as("Test must never point to non-local host!")
+                  .isIn("localhost", "127.0.0.1");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Thứ tự ưu tiên Spring PropertySource:** `@DynamicPropertySource` có độ ưu tiên **cao nhất** (cao hơn cả biến môi trường OS `PARTNER_PAYMENT_BASE_URL`), nên dùng `@DynamicPropertySource` hoặc `TestPropertySource` an toàn hơn hẳn việc chỉ dựa vào `application-test.yml`.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn kiểm tra cách ứng dụng xử lý sự kiện có schema cũ khi producer và consumer được triển khai ở thời điểm khác nhau ra sao?"
+        knowledge: "Nguyên tắc tương thích tiến/lùi của schema (backward & forward compatibility): lưu giữ các mẫu payload sự kiện phiên bản cũ (golden fixtures) để test deserialization trên consumer mới (xử lý trường mới thiếu/tùy chọn và bỏ qua trường lạ an toàn)."
+        answer: |
+          **Trả lời trực diện:**
+          Lưu trữ các **golden JSON/Avro fixtures** của mọi phiên bản sự kiện cũ (`v1`, `v2`) trong `src/test/resources/events/` và chạy test deserialization + xử lý nghiệp vụ trên consumer mới nhất để chứng minh khả năng **tương thích ngược (backward compatibility)** khi deploy lệch nhịp.
+
+          **Kịch bản cần kiểm chứng cho Schema Evolution:**
+          - **Consumer mới đọc event Producer cũ (Backward Compatibility):**
+            - Trường mới thêm trên event v2 bị thiếu (`null`) trong payload v1 -> consumer không văng `NullPointerException`, áp dụng giá trị mặc định hợp lệ.
+          - **Consumer cũ hoặc mới đọc event có trường lạ (Forward Compatibility):**
+            - Producer mới thêm trường mới -> consumer bật `FAIL_ON_UNKNOWN_PROPERTIES = false` (hoặc `@JsonIgnoreProperties(ignoreUnknown = true)`) để đọc mượt mà không crash pipeline.
+          - **Kiểm chứng trên Broker thật / Schema Registry:** Nếu dùng Avro/Protobuf + Schema Registry, kiểm tra chế độ `BACKWARD_TRANSITIVE` trong CI.
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {"/events/order-created-v1.json", "/events/order-created-v2.json"})
+          void consumerShouldProcessBothLegacyAndCurrentEventSchemas(String fixturePath) throws Exception {
+              String legacyPayload = Files.readString(Path.of(getClass().getResource(fixturePath).toURI()));
+              kafkaTemplate.send("order.events", legacyPayload).get();
+
+              await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                  assertThat(orderViewRepo.count()).isEqualTo(1));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy sửa lại fixture cũ cho khớp code mới:** Tuyệt đối **không sửa** nội dung file `order-created-v1.json` một khi v1 đã từng phát hành trên production! Phải giữ nguyên bản chụp lịch sử để làm rào chắn tương thích thực sự.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Chẩn đoán log, bảo mật dữ liệu log và khắc phục sự cố môi trường CI"
+    questions:
+      - index: 0
+        question: "Bạn ghi nhận log SQL, HTTP và message correlation ID thế nào để lần theo một bài test thất bại qua nhiều thành phần?"
+        knowledge: "Cơ chế lan truyền ngữ cảnh truy vết (MDC / correlation ID / trace ID) xuyên suốt request HTTP, câu lệnh SQL (log SQL/bind parameter có kiểm soát trong profile test) và header message broker để ghép chuỗi nguyên nhân khi test fail."
+        answer: |
+          **Trả lời trực diện:**
+          Lan truyền một **`correlationId` / `traceId`** duy nhất qua **SLF4J MDC**, HTTP header (`X-Correlation-Id`), và Kafka/RabbitMQ message header, kết hợp bật log SQL + bind parameter trong `application-test.yml` (ở mức hợp lý) để lần theo trọn vẹn chuỗi `HTTP -> SQL -> Broker` khi test fail.
+
+          **Cách thiết lập truy vết đa thành phần trong Integration Test:**
+          - **HTTP & MDC:** Sinh `X-Correlation-Id` cho từng test (hoặc lấy từ TestInfo/UUID) đưa vào header request và filter đọc vào `MDC.put("corrId", ...)` để mọi dòng log của Tomcat thread đều gắn cùng ID.
+          - **SQL & Bind Parameters:** Dùng `datasource-proxy` / `p6spy` hoặc bật `org.hibernate.SQL=DEBUG` + `org.hibernate.orm.jdbc.bind=TRACE` trong test profile để thấy giá trị thật chạy xuống DB.
+          - **Async & Broker:** Sao chép `MDC` qua `TaskDecorator` cho thread nền và đính kèm vào message header khi gửi/nhận trên Kafka/RabbitMQ.
+
+          **Ví dụ minh họa:**
+          ```yaml
+          # application-test.yml: hiển thị SQL + giá trị tham số và correlationId trong pattern log
+          logging:
+            pattern:
+              console: "%d{HH:mm:ss.SSS} [%thread] %-5level [corr=%X{corrId}] %logger{30} - %msg%n"
+            level:
+              org.hibernate.SQL: DEBUG
+              org.hibernate.orm.jdbc.bind: TRACE
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy rò rỉ MDC giữa các request/thread:** Luôn gọi `MDC.clear()` trong `finally` của Servlet Filter và `TaskDecorator` để tránh thread tái sử dụng trong pool mang theo `corrId` của test trước đó.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thu thập log từ container thất bại mà vẫn ẩn password, token và dữ liệu riêng tư bằng cách nào?"
+        knowledge: "Cách gắn `Slf4jLogConsumer` hoặc thu thập log container khi test fail trong Testcontainers, kết hợp bộ lọc/che giấu dữ liệu nhạy cảm (masking trường mật khẩu, token, PII) và tránh in biến môi trường bí mật ra console log CI."
+        answer: |
+          **Trả lời trực diện:**
+          Thu thập log container bằng **`container.getLogs()`** khi test thất bại (qua JUnit `TestWatcher`) hoặc gắn **`Slf4jLogConsumer`**, đồng thời đi qua bộ lọc **masking regex/Logback converter** để che toàn bộ `password`, `token`, `Authorization` và PII trước khi đẩy ra console log CI.
+
+          **Thực hành an toàn khi thu thập Log Container trên CI:**
+          - **Chỉ dump log khi test fail (On-Failure):** Tránh stream hàng MB log container vào console CI khi test xanh; dùng `TestWatcher.testFailed(...)` gọi `container.getLogs(OutputType.STDERR)` khi có lỗi.
+          - **Che giấu bí mật (Secret Masking):** Không truyền secret production vào container test; với token/key test hoặc PII, áp dụng masking pattern trong Logback hoặc hàm `sanitizeLog(String raw)` trước khi in.
+          - **Hạn chế in `env`:** Tuyệt đối không chạy `printenv` hoặc log `container.getEnvMap()` thô ra CI stdout.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Gắn Logback/helper che giấu Bearer token và password khi thu thập log container khi fail
+          static String sanitize(String rawLogs) {
+              return rawLogs
+                  .replaceAll("(?i)(password|secret|token)\\s*[=:]\\s*\\S+", "$1=***MASKED***")
+                  .replaceAll("Bearer\\s+[A-Za-z0-9\\-._~+/]+=*", "Bearer ***MASKED***");
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy log JDBC bind parameters:** Bật `org.hibernate.orm.jdbc.bind=TRACE` hay `Slf4jLogConsumer` có thể vô tình in cả mật khẩu hash, số thẻ hay email thật nếu dùng dữ liệu sao chép từ production! Chỉ dùng dữ liệu tổng hợp giả và giới hạn số dòng log (`tail -n 200`).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn phân biệt một lỗi do business logic với lỗi do image container, DNS hoặc network isolation dựa trên những dấu hiệu gì?"
+        knowledge: "Dấu hiệu phân tầng khi đọc stacktrace và log CI: lỗi kéo image/Docker daemon/bind port/tên host không phân giải hoặc `Connection refused` trước khi vào ứng dụng thuộc về hạ tầng container/mạng; còn lỗi HTTP 4xx/5xx hay sai trạng thái DB sau khi ứng dụng xử lý thuộc về logic hoặc cấu hình ứng dụng."
+        answer: |
+          **Trả lời trực diện:**
+          Đọc theo **thời điểm và tầng xảy ra lỗi trong stacktrace**: lỗi xuất hiện **trước khi Spring xử lý request** (Docker daemon, kéo image, DNS, timeout wait strategy, `Connection refused`) là lỗi hạ tầng container/mạng; lỗi xảy ra **sau khi request/message đã tới handler ứng dụng** (HTTP 4xx/5xx, sai assertion DB) là lỗi cấu hình hoặc business logic.
+
+          **Bảng dấu hiệu phân biệt nhanh trên CI:**
+          | Nhóm nguyên nhân | Dấu hiệu điển hình trong Log / Stacktrace |
+          |---|---|
+          | **Image / Docker Daemon** | `Could not find a valid Docker environment`, `pull access denied`, `ContainerLaunchException`, `OOMKilled (exit code 137)` |
+          | **DNS / Network Isolation** | `UnknownHostException`, `Network ... not found`, container trong bridge network không nhìn thấy `localhost` của host |
+          | **Readiness / Port Binding** | `Timed out waiting for container`, `Connection refused: localhost:32768` |
+          | **Business Logic / Config App** | `MethodArgumentNotValidException`, `DataIntegrityViolationException`, `AssertionError: expected PAID but was PENDING` |
+
+          **Ví dụ minh họa:**
+          ```text
+          # Dấu hiệu lỗi mạng Docker (Testcontainer app gọi container khác qua localhost thay vì Network alias):
+          org.testcontainers.containers.ContainerLaunchException: Timed out waiting for URL to be accessible
+          # vs Lỗi Logic ứng dụng:
+          AssertionFailedError: expected: <201 CREATED> but was: <409 CONFLICT>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `localhost` giữa hai container:** Nếu container A cần gọi container B trong cùng Docker `Network`, gọi `localhost:8080` sẽ trỏ vào chính container A! Phải nối chung `Network.newNetwork()` và dùng `withNetworkAliases("wiremock")` cho giao tiếp nội bộ giữa các container.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn chuẩn bị cấu hình Docker và tài nguyên CI nào để bộ Testcontainers không bị flaky do thiếu bộ nhớ hoặc timeout?"
+        knowledge: "Các yêu cầu hạ tầng CI cho Testcontainers: cấp đủ RAM/CPU và `/dev/shm` cho Docker daemon (tránh OOM kill container DB/broker), cấu hình timeout khởi động hợp lý cho môi trường CI chậm, cache image registry và thiết lập Ryuk/dọn container sạch."
+        answer: |
+          **Trả lời trực diện:**
+          Để Testcontainers không bị flaky trên CI, cần bảo đảm **3 yếu tố hạ tầng**: (1) đủ **RAM + `/dev/shm`** (tránh container DB/Kafka/Browser bị OOM kill), (2) **image registry cache / mirror** để không timeout lúc `docker pull`, và (3) cấu hình đúng **Docker socket + Ryuk cleanup** cùng `startupTimeout` phù hợp runner CI.
+
+          **Checklist cấu hình Docker & CI cho Testcontainers ổn định:**
+          - **Bộ nhớ & `/dev/shm`:** Cấp đủ RAM cho Docker daemon (tối thiểu 4–8GB cho JVM + PostgreSQL + Kafka) và nâng `shm-size` (ví dụ `256m–1g`) nếu dùng DB/Selenium.
+          - **Pull Image Cache & Registry Mirror:** Dùng registry mirror nội bộ hoặc cache Docker layers để tránh lỗi mạng và Docker Hub rate-limit 429.
+          - **Startup Timeout & Ryuk:** Với Kafka/LocalStack trên runner CI dùng chung CPU, tăng `withStartupTimeout(Duration.ofSeconds(90))` và giữ container Ryuk hoạt động bình thường để dọn container mồ côi sau build (tránh đầy đĩa `/var/lib/docker`).
+
+          **Ví dụ minh họa:**
+          ```yaml
+          # Cấu hình GitHub Actions / CI env cho Testcontainers ổn định
+          env:
+            TESTCONTAINERS_RYUK_CONTAINER_PRIVILEGED: "false"
+            TESTCONTAINERS_CHECKS_DISABLE: "false"
+          jobs:
+            integration-test:
+              runs-on: ubuntu-latest # Đủ 7GB+ RAM mặc định, tránh runner 2GB cho multi-container
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy Docker-in-Docker (DinD) mount volume:** Trong CI dùng Kubernetes/GitLab DinD với `DOCKER_HOST=tcp://docker:2375`, `testcontainers` phải biết `TESTCONTAINERS_HOST_OVERRIDE` (hoặc tránh `withClasspathResourceMapping` bind mount từ pod sang remote daemon, thay bằng `withCopyFileToContainer`!).
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Chiến lược thực thi, độ cô lập và đánh giá chất lượng integration suite"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn chạy tuần tự hay song song các integration test khi nhiều ca chia sẻ database hoặc broker như thế nào?"
+        knowledge: "Cơ chế thực thi song song trong JUnit 5 (`@Execution(CONCURRENT)` / `@ResourceLock`): chỉ chạy song song khi dữ liệu, topic/queue và Spring context được cô lập an toàn theo từng ca hoặc phân vùng theo worker, ngược lại phải khóa tài nguyên chia sẻ hoặc chạy tuần tự."
+        answer: |
+          **Trả lời trực diện:**
+          Mặc định giữ các integration test dùng chung 1 DB/broker ở chế độ **tuần tự (`SAME_THREAD`)** (hoặc phân vùng riêng container/schema cho từng Maven Surefire/Failsafe fork); chỉ bật **song song (`CONCURRENT`)** khi dữ liệu, queue/topic, cache và WireMock đều được cô lập hoàn toàn theo từng test hoặc bảo vệ bằng `@ResourceLock`.
+
+          **So sánh khi nào chạy Song song vs Tuần tự:**
+          - **Chạy tuần tự trong cùng 1 JVM + 1 Singleton Container:** An toàn cho `TRUNCATE TABLE`, `WireMock.resetAll()`, đếm `SELECT COUNT(*)` và `KafkaTestUtils` đọc chung topic. Tốc độ vẫn rất nhanh nhờ tái sử dụng 1 `ApplicationContext`.
+          - **Chạy song song ở mức Process (Failsafe `forkCount = 2`):** Mỗi JVM fork tự khởi động một Testcontainer riêng cô lập 100% — tốn thêm RAM nhưng không bao giờ đụng dữ liệu giữa hai fork.
+          - **Chạy song song trong cùng JVM (`CONCURRENT`):** Bắt buộc phân vùng dữ liệu theo `tenantId`/`UUID` (cấm `TRUNCATE`, cấm `COUNT(*)`) và gắn `@ResourceLock` cho những test chạm vào tài nguyên chia sẻ.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Execution(ExecutionMode.SAME_THREAD) // An toàn cho nhóm test dùng TRUNCATE & WireMock chung
+          class SharedStateIntegrationSuite { ... }
+
+          @ResourceLock("SYSTEM_TIMEZONE") // Khóa tài nguyên toàn cục nếu test thay đổi TimeZone.setDefault
+          class TimezoneSensitiveIT { ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy Spring `@MockitoBean` với JUnit parallel execution:** Dùng song song trong cùng JVM khi hai class chia sẻ `ApplicationContext` có `@MockitoBean` sẽ làm hai thread **stub đè lẫn nhau** trên cùng mock bean! Khi dùng `@MockitoBean`, luôn chạy tuần tự hoặc cô lập process fork.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân bổ bộ integration test nhanh cho pull request và bộ kiểm thử mở rộng chạy định kỳ dựa trên rủi ro nào?"
+        knowledge: "Chiến lược phân tầng pipeline theo tốc độ phản hồi và rủi ro: dùng `@Tag` (hoặc plugin Maven Failsafe/Surefire) tách nhóm integration test trọng yếu (slice, DB/API cốt lõi) chạy trên mọi PR và đẩy các suite nặng đa container/tải dài sang lịch định kỳ hoặc trước phát hành."
+        answer: |
+          **Trả lời trực diện:**
+          Phân tầng bằng **JUnit `@Tag`** (và tách Surefire `*Test` với Failsafe `*IT`): mọi **Pull Request** chạy 100% unit test + slice test + các integration test cốt lõi (mỗi PR < 3–5 phút), còn các suite đa container phức tạp, kiểm thử phục hồi Toxiproxy hoặc migration lịch sử nặng chạy ở **nhánh `main` / Nightly / Pre-release**.
+
+          **Tiêu chí phân bổ theo Rủi ro & Tốc độ phản hồi:**
+          | Nhóm kiểm thử | Tần suất chạy | Tiêu chí rủi ro |
+          |---|---|---|
+          | **Fast Integration (`@Tag("fast-it")`)** | Mọi Pull Request | Slice (`@WebMvcTest`, `@DataJpaTest`), luồng API/TX/constraint cốt lõi trên 1 DB container |
+          | **Heavy / Multi-container (`@Tag("heavy-it")`)** | Merge vào `main` / Nightly | Đa container (DB + Kafka + Keycloak + Toxiproxy), retry backoff, volume lớn, migration đa phiên bản |
+          | **Sandbox / Smoke E2E (`@Tag("sandbox")`)** | Pre-release / Định kỳ | Kết nối sandbox đối tác ngoài (dễ trễ/rate-limit) |
+
+          **Ví dụ minh họa:**
+          ```xml
+          <!-- Maven Surefire chạy unit test; Failsafe chạy *IT, trên PR lọc nhóm fast-it -->
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-failsafe-plugin</artifactId>
+              <configuration>
+                  <groups>${it.groups}</groups> <!-- PR truyền -Dit.groups=fast-it; nightly chạy all -->
+              </configuration>
+          </plugin>
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy đẩy hết sang Nightly:** Nếu tách cả `@DataJpaTest` hay kiểm tra Flyway migration sang Nightly, lỗi SQL sẽ lọt vào `main` làm vỡ build của cả team sáng hôm sau! Mọi bài test bắt lỗi migration, bảo mật và hợp đồng API chính phải nằm ở cổng PR.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn đo thời gian tải Spring context, khởi động container và thực thi query để xác định điểm tốn thời gian trong suite như thế nào?"
+        knowledge: "Phân tích hồ sơ thời gian bộ integration test: đếm số lần Spring TestContext bị khởi tạo lại (cache miss do khác `@MockBean`/`@DynamicPropertySource`), đo thời gian kéo/khởi động container vs tái sử dụng singleton container và nhận diện các bài test dựng dữ liệu thừa."
+        answer: |
+          **Trả lời trực diện:**
+          Để tìm nút thắt cổ chai của integration suite, đừng chỉ nhìn tổng thời gian build; hãy đo riêng **3 chỉ số**: (1) **số lần Spring `ApplicationContext` bị khởi tạo lại** (context cache miss), (2) **thời gian pull + start Testcontainers**, và (3) **thời gian chạy từng test method** (query/seed thừa).
+
+          **Cách đo & chẩn đoán từng điểm nghẽn:**
+          - **Đếm Context Cache Miss:** Bật log `org.springframework.test.context.cache=DEBUG` (hoặc đếm dòng `Started ...Application in X seconds` trong log CI). Nếu 20 lớp test mà Spring boot lại 12 lần -> nguyên nhân do mỗi lớp dùng `@MockitoBean`, `@ActiveProfiles` hoặc `@DynamicPropertySource` riêng!
+          - **Đo Container Startup:** Theo dõi log `org.testcontainers` (`Container ... started in X.XXs`). Nếu khởi động lặp lại, chuyển sang Singleton Container pattern.
+          - **Đo thời gian từng test & SQL:** Xuất báo cáo Surefire/Failsafe XML (`TEST-*.xml`) sắp xếp theo `time` giảm dần và bật Hibernate `generate_statistics=true` để tìm test sinh quá nhiều query hoặc seed thừa.
+
+          **Ví dụ minh họa:**
+          ```bash
+          # Đếm số lần Spring TestContext bị khởi động lại trong một lượt chạy integration test:
+          mvn verify | grep -c "Started .* in .* seconds"
+          # Lý tưởng: chỉ 1-2 lần cho toàn suite thay vì hàng chục lần!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy `@MockBean`/`@MockitoBean` phá vỡ cache:** Mỗi khi một lớp test thêm `@MockitoBean` mới, Spring tạo một `ContextConfigurationAttributes` mới và **không** tái sử dụng context cũ (đến ngưỡng mặc định `maxSize = 32` thì context cũ bị evict khỏi cache!). Hãy gom cấu hình chung vào ít `BaseIntegrationTest` nhất có thể.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Nếu một test chỉ chạy đúng khi theo sau test khác, bạn truy tìm trạng thái nào chưa được dọn dẹp ra sao?"
+        knowledge: "Kỹ thuật phát hiện rò rỉ trạng thái (state pollution) bằng chạy cô lập từng ca và chạy đảo ngẫu nhiên thứ tự (`junit.jupiter.testmethod.order.default` / random order): kiểm tra bảng DB chưa dọn, queue còn message tồn, cache in-memory/Redis hoặc biến tĩnh giữ lại từ test trước."
+        answer: |
+          **Trả lời trực diện:**
+          Một bài test chỉ pass khi chạy sau test khác là dấu hiệu chắc chắn của **rò rỉ trạng thái (state pollution / test interdependence)**. Cách truy tìm nhanh nhất là **chạy cô lập đúng ca test đó** và **chạy đảo ngẫu nhiên thứ tự** để tái hiện lỗi, rồi rà soát 4 kho trạng thái dùng chung: DB, Broker, Cache và Static/Stub.
+
+          **Quy trình 3 bước khoanh vùng State Pollution:**
+          1. **Tái hiện ngay lỗi phụ thuộc thứ tự:** Chạy riêng `mvn verify -Dit.test=OrderIT#failingMethod` (nếu fail ngay -> test bị thiếu dữ liệu tự seed mà đang ăn ké test trước!) và bật `MethodOrderer.Random` trong `junit-platform.properties`.
+          2. **Dùng phương pháp chia đôi (Bisection):** Chạy cặp `(suspectTest, affectedTest)` để tìm chính xác test nào đã để lại hoặc tạo sẵn trạng thái.
+          3. **Kiểm tra 4 điểm rò rỉ phổ biến:**
+             - **Database:** Thiếu bảng trong lệnh `TRUNCATE` (nhất là bảng mới thêm qua migration) hoặc seed data dùng chung không reset.
+             - **Broker:** Message tồn đọng trong topic/queue từ test trước bị consumer của test sau đọc nhầm.
+             - **Cache & Static:** Caffeine/Redis cache chưa `clear()`, `Clock` hoặc `SecurityContextHolder` / `MDC` không reset.
+             - **WireMock:** Stub ưu tiên cao chưa `resetAll()` sau test trước.
+
+          **Ví dụ minh họa:**
+          ```properties
+          # src/test/resources/junit-platform.properties
+          junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random
+          junit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "test pass khi chạy cả suite nhưng fail khi chạy lẻ":** Đây là bug ẩn nguy hiểm nhất vì chỉ cần thêm một test mới làm đổi thứ tự thực thi ngầm của JUnit/OS là CI bỗng dưng đỏ hàng loạt. Bật random order trên CI định kỳ sẽ chặn triệt để tình trạng này.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế negative test cho database hoặc broker để kiểm chứng thông báo lỗi ứng dụng mà không phụ thuộc vào chuỗi lỗi nhà cung cấp như thế nào?"
+        knowledge: "Nguyên tắc kiểm chứng xử lý lỗi theo hợp đồng ứng dụng: kích hoạt lỗi ràng buộc hoặc mất kết nối có kiểm soát rồi khẳng định kiểu exception miền, mã lỗi chuẩn hóa (HTTP status/error code) và bất biến rollback của ứng dụng thay vì so khớp nguyên văn thông báo nội bộ của driver DB/broker."
+        answer: |
+          **Trả lời trực diện:**
+          Thiết kế negative test bằng cách **kích hoạt nguyên nhân gốc có kiểm soát** (vi phạm ràng buộc DB thật, cắt mạng bằng Toxiproxy), rồi **assert trên hợp đồng lỗi của ứng dụng** (kiểu exception miền, HTTP `409`/`503`, `errorCode` chuẩn hóa và dữ liệu sạch không rò rỉ), **không** so khớp chuỗi message thô của driver JDBC hay Kafka.
+
+          **Vì sao không nên assert chuỗi lỗi của nhà cung cấp:**
+          - **Dễ gãy khi nâng cấp driver/DB:** Chỉ cần nâng PostgreSQL 15 -> 16 hoặc đổi ngôn ngữ locale của container, chuỗi `"ERROR: duplicate key value..."` có thể đổi dấu câu hoặc định dạng.
+          - **Vi phạm đóng gói bảo mật:** API tốt không bao giờ lộ tên bảng/constraint hay chi tiết broker nội bộ ra ngoài, nên test cũng phải khẳng định các trường `ProblemDetail` (`status`, `code`, `title`) và bất biến rollback.
+
+          **Ví dụ minh họa:**
+          ```java
+          var res = rest.postForEntity("/api/accounts", duplicateEmailReq, ProblemDetail.class);
+          assertThat(res.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+          assertThat(res.getBody().getProperties()).containsEntry("errorCode", "EMAIL_ALREADY_EXISTS");
+          // Đảm bảo không rò rỉ tên constraint hay tên bảng DB trong thông báo trả về
+          assertThat(res.getBody().getDetail()).doesNotContain("uk_accounts_email", "PSQLException");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy test quá dễ dãi chỉ kiểm tra `status >= 400`:** Nếu code ném lỗi `500 NullPointerException` do bug mapping thì `status >= 400` vẫn pass! Luôn assert chính xác status (`409` vs `503`) và `errorCode` cụ thể.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác minh một luồng API cập nhật nhiều bảng rồi phát sự kiện có giữ các bất biến nghiệp vụ sau khi thất bại ở bước cuối như thế nào?"
+        knowledge: "Kiểm thử tính nguyên tử và cơ chế bù trừ trong luồng đa bước: tiêm lỗi ngay tại bước lưu bảng cuối hoặc phát sự kiện để xác nhận các bảng cập nhật trước đó đã rollback hoàn toàn (nếu chung transaction) hoặc chuyển sang trạng thái chờ bù trừ/outbox nhất quán."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng bất biến nghiệp vụ của luồng cập nhật nhiều bảng + phát sự kiện, ta **tiêm lỗi có kiểm soát ngay tại bước cuối** (qua `@MockitoSpyBean`, ràng buộc DB ở bảng cuối hoặc ngắt broker), rồi kiểm tra **cả hai trường hợp**: rollback trọn vẹn nếu chung 1 DB transaction, hoặc nhất quán trạng thái Outbox/Saga bù trừ nếu tách rời hạ tầng.
+
+          **Hai mẫu bất biến cần kiểm chứng:**
+          - **Chung 1 DB Transaction (Ví dụ: `orders` + `order_items` + `outbox_events`):**
+            - Tiêm lỗi ngay tại bước ghi `outbox_events` hoặc sau khi ghi `order_items` -> khẳng định cả `orders`, `order_items` lẫn `outbox_events` đều quay về `0` dòng (không có đơn hàng mồ côi thiếu chi tiết hoặc thiếu event).
+          - **Luồng Saga / Dịch vụ tách rời (Ví dụ: Tạo đơn `PENDING` -> Gọi dịch vụ Kho giữ hàng thất bại):**
+            - Stub dịch vụ Kho trả `409` / timeout -> chờ bất đồng bộ/bù trừ xong và assert trạng thái đơn đã chuyển thành `CANCELLED` (hoặc tồn kho đã được hoàn trả), kèm `OrderCancelledEvent` phát ra đầy đủ.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void shouldPreserveInvariantsAcrossOrdersInventoryAndOutboxWhenLastStepFails() {
+              doThrow(new RuntimeException("Outbox write error")).when(outboxRepo).save(any());
+
+              var res = rest.postForEntity("/api/checkout", validCheckoutReq, String.class);
+              assertThat(res.getStatusCode().is5xxServerError()).isTrue();
+
+              // Mọi bảng cập nhật ở các bước trước đều phải rollback sạch sẽ
+              assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM orders", Integer.class)).isZero();
+              assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM inventory_reservations", Integer.class)).isZero();
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy kiểm chứng từng bảng riêng lẻ bằng unit test:** Một dịch vụ có thể pass unit test cho từng hàm `saveOrder()` và `reserveStock()`, nhưng khi ghép lại lại quên đặt `@Transactional` ở tầng điều phối hoặc dùng `REQUIRES_NEW` sai chỗ khiến bảng `orders` vẫn lưu khi bước cuối sập. Chỉ integration test đa bước không bọc `@Transactional` ở test mới bắt được lỗi này.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đánh giá chất lượng integration suite qua khả năng phát hiện lỗi cấu hình, migration, transaction và hợp đồng giao tiếp thay vì chỉ đếm test pass như thế nào?"
+        knowledge: "Tiêu chí đánh giá giá trị thực chất của integration suite: kiểm toán độ phủ các ranh giới tích hợp rủi ro cao (cấu hình bean/profile, script migration trên engine thật, rollback/locking, serialization/contract với broker và đối tác) và mức độ tái lập ổn định trong CI."
+        answer: |
+          **Trả lời trực diện:**
+          Số lượng test pass hay code coverage cao **không** phản ánh chất lượng integration suite; đánh giá đúng phải dựa vào **độ phủ các ranh giới rủi ro cao (Boundary Coverage)**, **tỷ lệ lỗi cấu hình/migration/contract được bắt trước khi lên production**, và **tính tái lập ổn định (zero flakiness) trên CI**.
+
+          **Bộ tiêu chí 4 trụ cột để kiểm toán Integration Suite:**
+          - **1. Độ phủ Ranh giới (Boundary Coverage):** Đã có test thật cho: (a) Startup + Flyway migration trên engine giống production, (b) Security filter + Multi-tenant isolation, (c) Transaction rollback + Optimistic/Pessimistic locking, (d) Broker serialization/DLQ/idempotency và (e) WireMock 4xx/5xx/timeout/retry chưa?
+          - **2. Tính chân thực của hạ tầng (Fidelity):** Suite đang chạy trên PostgreSQL/Kafka thật qua Testcontainers hay vẫn tự lừa mình bằng H2, `@WithMockUser`, và `ddl-auto: create-drop`?
+          - **3. Độ tin cậy & Tái lập (Determinism):** Có test nào flaky, phụ thuộc `Thread.sleep()`, thứ tự chạy hay biến môi trường local không?
+          - **4. Chi phí phản hồi (Feedback Speed):** Tầng `fast-it` trên PR có chạy đủ nhanh (< 5 phút) nhờ TestContext caching và singleton container không?
+
+          **Ví dụ minh họa:**
+          ```markdown
+          # Checklist kiểm toán nhanh trước release cho một microservice mới:
+          - [x] Khởi động Context + Flyway từ V1->Latest + `ddl-auto=validate` trên Postgres 16 Testcontainers
+          - [x] Ít nhất 1 test 401/403 token thật + 1 test cross-tenant isolation
+          - [x] Ít nhất 1 test rollback thật + 1 test concurrent `@Version` conflict (409)
+          - [x] Ít nhất 1 test Kafka/WireMock timeout/retry/idempotency dùng Awaitility (0 Thread.sleep)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "100% pass nhưng vẫn cháy production":** Khi phỏng vấn, hãy chỉ ra rõ rằng nếu integration test dùng H2 thay Postgres, tắt Security bằng profile test, hoặc bọc `@Transactional` che giấu lỗi commit — thì dù 500 integration test đều xanh, giá trị bảo vệ thực tế vẫn gần bằng không.
+        readmeRelated: {anchorList: []}

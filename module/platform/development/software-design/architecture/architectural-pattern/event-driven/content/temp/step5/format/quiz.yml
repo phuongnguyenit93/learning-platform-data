@@ -1,0 +1,452 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng Kiến trúc Hướng sự kiện và Pub/Sub"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc hướng sự kiện, producer thường có trách nhiệm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát sự kiện mô tả thay đổi đã xảy ra trong miền"
+            explanation: "Đúng: Producer ghi nhận trạng thái thay đổi xong và phát event mang sự kiện nghiệp vụ đã xảy ra lên broker mà không cần biết những consumer nào sẽ lắng nghe."
+          - id: B
+            answer: "Chờ consumer đồng ý rồi mới tạo request đồng bộ"
+            explanation: "Sai: Mô hình hướng sự kiện tách rời producer và consumer theo hướng bất đồng bộ, producer không chờ consumer phản hồi mới ghi nhận sự kiện."
+          - id: C
+            answer: "Chỉnh sửa trực tiếp trạng thái nội bộ của consumer"
+            explanation: "Sai: Mỗi dịch vụ tự sở hữu trạng thái riêng và cập nhật thông qua việc tiêu thụ event chứ producer không can thiệp trực tiếp."
+          - id: D
+            answer: "Đọc dữ liệu từ mọi broker để cập nhật giao diện"
+            explanation: "Sai: Đọc event để cập nhật view/giao diện là nhiệm vụ của consumer hoặc projection service, không phải trách nhiệm phát sự kiện của producer."
+        correctAnswerId: A
+      - index: 1
+        question: "Vai trò chính của message broker giữa producer và consumer là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế toàn bộ quy tắc nghiệp vụ của từng dịch vụ"
+            explanation: "Sai: Broker chỉ định tuyến, lưu đệm và phân phối thông điệp; logic nghiệp vụ vẫn nằm trong các dịch vụ producer và consumer."
+          - id: B
+            answer: "Buộc các consumer chạy trong cùng một transaction DB"
+            explanation: "Sai: Các consumer xử lý độc lập và bất đồng bộ sau khi event đã được phát, không dùng chung một giao dịch cơ sở dữ liệu."
+          - id: C
+            answer: "Lưu session của giao diện người dùng giữa các node"
+            explanation: "Sai: Lưu trữ session người dùng là vai trò của session store/cache (như Redis), không phải mục đích chính của message broker."
+          - id: D
+            answer: "Phân phối message để các bên không cần gọi trực tiếp"
+            explanation: "Đúng: Message broker đóng vai trò trung gian lưu trữ tạm và định tuyến event, giúp giảm coupling về thời gian và kết nối mạng giữa producer với consumer."
+        correctAnswerId: D
+      - index: 2
+        question: "Điều gì phân biệt event 'OrderPlaced' với command 'PlaceOrder'?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Event buộc consumer phải trả lời đồng bộ cho producer"
+            explanation: "Sai: Event mang tính thông báo một chiều sau khi sự việc đã xảy ra, không đòi hỏi consumer trả lời đồng bộ."
+          - id: B
+            answer: "Command chỉ được gửi sau khi trạng thái đã commit"
+            explanation: "Sai: Command là yêu cầu thực hiện một hành động ở tương lai nên được gửi trước khi hành động đó hoàn tất và commit."
+          - id: C
+            answer: "Command không thể mang định danh thực thể nghiệp vụ"
+            explanation: "Sai: Command thường chứa đầy đủ định danh đối tượng mục tiêu và tham số cần thiết để thực thi hành động."
+          - id: D
+            answer: "Event báo việc đã xảy ra; command yêu cầu thực hiện"
+            explanation: "Đúng: `OrderPlaced` (thì quá khứ) thông báo sự kiện bất biến đã diễn ra, còn `PlaceOrder` (mệnh lệnh) yêu cầu một dịch vụ cụ thể thực thi hành động có thể bị từ chối."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong mô hình publish/subscribe, nhiều consumer độc lập có thể làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cùng nhận một event và xử lý cho nhu cầu riêng"
+            explanation: "Đúng: Với pub/sub, nhiều subscriber khác nhau (ví dụ Kho, Thanh toán, Thông báo) cùng đăng ký một topic và đều nhận được bản sao của event để xử lý độc lập."
+          - id: B
+            answer: "Buộc chỉ một consumer toàn hệ thống thấy mỗi event"
+            explanation: "Sai: Chỉ cho phép một consumer duy nhất nhận mỗi thông điệp là mô hình point-to-point queue, không phải pub/sub đa subscriber."
+          - id: C
+            answer: "Cùng chia sẻ một bảng nghiệp vụ để khóa trạng thái"
+            explanation: "Sai: Kiến trúc hướng sự kiện hướng tới tách rời dữ liệu giữa các dịch vụ thay vì chia sẻ và khóa chung một bảng."
+          - id: D
+            answer: "Phải gửi response trực tiếp đến producer trước khi ack"
+            explanation: "Sai: Consumer chỉ ack với broker khi xử lý xong thông điệp, không gửi phản hồi trực tiếp về producer."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Thiết kế Hợp đồng Event và Phân vùng"
+    questions:
+      - index: 0
+        question: "Khi thiết kế hợp đồng event, trường nào giúp nhận diện một lần phát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Event ID ổn định dùng nhận diện sự kiện đã phát"
+            explanation: "Đúng: Trường `eventId` duy nhất (như UUID) được giữ nguyên khi gửi lại giúp truy vết sự kiện và giúp consumer khử trùng lặp (deduplicate) an toàn."
+          - id: B
+            answer: "Tên thread Java đang chạy ở thời điểm publish"
+            explanation: "Sai: Tên thread có thể tái sử dụng giữa các request khác nhau và hoàn toàn không phân biệt được hai sự kiện riêng biệt."
+          - id: C
+            answer: "Địa chỉ IP ngẫu nhiên của máy phát sự kiện"
+            explanation: "Sai: Địa chỉ IP chỉ xác định node mạng, nhiều sự kiện phát từ cùng một pod/container sẽ có cùng IP."
+          - id: D
+            answer: "Số connection pool đang mở của ứng dụng"
+            explanation: "Sai: Số kết nối pool là chỉ số vận hành tài nguyên cục bộ, không định danh cho sự kiện."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao event nên thể hiện sự kiện nghiệp vụ thay vì hình dạng bảng DB?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp consumer tự sửa schema bảng của producer"
+            explanation: "Sai: Consumer không có quyền và không nên can thiệp vào schema lưu trữ nội bộ của producer."
+          - id: B
+            answer: "Cho phép mỗi event thay thế cơ chế phân quyền"
+            explanation: "Sai: Hợp đồng dữ liệu sự kiện không thay thế xác thực và phân quyền trong hệ thống."
+          - id: C
+            answer: "Bảo đảm mọi bản tin luôn vừa đúng một phân vùng"
+            explanation: "Sai: Kích thước hay việc phân vùng phụ thuộc khóa định tuyến và cấu hình topic, không tự quyết định bởi việc đặt tên theo bảng DB."
+          - id: D
+            answer: "Giảm phụ thuộc vào schema lưu trữ của producer"
+            explanation: "Đúng: Thiết kế event theo ngôn ngữ miền (domain event) che giấu cấu trúc bảng nội bộ, cho phép producer tái cấu trúc DB mà không làm gãy consumer."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong pub/sub, khác biệt giữa hai consumer độc lập và một consumer group là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi subscription dùng chung một hàng đợi nhận duy nhất"
+            explanation: "Sai: Nếu hai consumer độc lập dùng chung một hàng đợi cạnh tranh thì chúng chia nhau thông điệp chứ không cùng nhận đủ mọi event."
+          - id: B
+            answer: "Một consumer group bắt buộc phát nhiều bản sao event"
+            explanation: "Sai: Trong cùng một consumer group, mỗi event/partition được phân cho một thành viên xử lý để chia tải chứ không phát trùng cho cả nhóm."
+          - id: C
+            answer: "Mỗi subscription nhận riêng; group chia việc xử lý"
+            explanation: "Đúng: Các subscription/consumer group khác nhau nhận bản sao độc lập (fan-out), còn các instance trong cùng một consumer group chia nhau partition để mở rộng song song."
+          - id: D
+            answer: "Mọi consumer độc lập luôn cùng sửa một record DB"
+            explanation: "Sai: Các consumer độc lập quản lý dữ liệu và trạng thái riêng theo ngữ cảnh dịch vụ của mình."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong broker phân vùng, chọn partition key theo orderId giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm thứ tự tuyệt đối của mọi event trên toàn broker"
+            explanation: "Sai: Broker chỉ giữ thứ tự trong phạm vi từng partition riêng lẻ, không đảm bảo thứ tự toàn cục giữa các partition khác nhau."
+          - id: B
+            answer: "Giữ thứ tự event cùng orderId trong một partition"
+            explanation: "Đúng: Các sự kiện có cùng `orderId` sẽ được băm vào cùng một partition nên giữ đúng thứ tự tuần tự (ví dụ `OrderCreated` luôn trước `OrderCancelled`)."
+          - id: C
+            answer: "Tự loại bỏ tất cả event trùng sau mỗi lần consumer lỗi"
+            explanation: "Sai: Partition key chỉ quyết định định tuyến phân vùng, không khử trùng lặp thông điệp khi consumer lỗi và nhận lại."
+          - id: D
+            answer: "Bảo đảm mọi consumer luôn nhận event trong cùng mili giây"
+            explanation: "Sai: Thời điểm xử lý phụ thuộc độ trễ mạng và tốc độ từng consumer, không thể cố định tới mili giây bằng partition key."
+        correctAnswerId: B
+
+  - groupID: 3
+    groupName: "Giao nhận tin cậy, Xử lý trùng lặp, Retry và Giám sát Consumer"
+    questions:
+      - index: 0
+        question: "Với delivery at-least-once, consumer cần chấp nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một thông điệp có thể được giao lại nhiều lần"
+            explanation: "Đúng: At-least-once bảo đảm không mất thông điệp khi có lỗi mạng hoặc restart trước khi ack, đồng nghĩa consumer phải sẵn sàng nhận bản tin trùng và xử lý idempotent."
+          - id: B
+            answer: "Mọi thông điệp chỉ được giao chính xác một lần"
+            explanation: "Sai: Giao chính xác một lần là ngữ nghĩa exactly-once (rất đắt đỏ và thường chỉ có trong phạm vi cục bộ của một số broker/engine)."
+          - id: C
+            answer: "Mọi thông điệp sẽ được giao trước khi được tạo"
+            explanation: "Sai: Thông điệp chỉ có thể được phân phối sau khi producer phát lên broker."
+          - id: D
+            answer: "Broker sẽ loại bỏ tự động mọi thao tác ghi trùng"
+            explanation: "Sai: Broker không kiểm soát được tác dụng phụ ghi DB hay gọi API bên ngoài của consumer nếu consumer xử lý lại cùng thông điệp."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi event thanh toán bị giao lặp, biện pháp nào ngăn ghi tiền hai lần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số lần retry để event thứ hai hoàn thành sớm"
+            explanation: "Sai: Tăng số lần retry chỉ khiến thông điệp lặp được chạy lại nhiều hơn chứ không ngăn ghi đúp dữ liệu."
+          - id: B
+            answer: "Dùng timestamp của consumer thay cho mã giao dịch"
+            explanation: "Sai: Thời điểm consumer nhận bản tin lặp sẽ khác với lần đầu nên dùng timestamp làm khóa sẽ coi thành hai giao dịch khác nhau."
+          - id: C
+            answer: "Dedupe event ID trước khi ghi nhận giao dịch lặp"
+            explanation: "Đúng: Lưu `eventId` hoặc idempotency key với ràng buộc duy nhất (unique constraint) trong cùng giao dịch DB giúp phát hiện và bỏ qua an toàn lần giao lặp."
+          - id: D
+            answer: "Bỏ mọi kiểm tra nghiệp vụ nếu payload có đủ field"
+            explanation: "Sai: Payload đủ trường vẫn có thể là bản sao của một giao dịch đã xử lý trước đó."
+        correctAnswerId: C
+      - index: 2
+        question: "Retry với backoff và jitter chủ yếu giảm tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các event được lưu cùng timestamp trên một topic"
+            explanation: "Sai: Backoff và jitter điều chỉnh thời gian chờ giữa các lần thử lại ở consumer, không thay đổi timestamp lưu trên topic."
+          - id: B
+            answer: "Tình huống nhiều consumer gọi lại dependency cùng một lúc"
+            explanation: "Đúng: Exponential backoff giãn khoảng chờ khi lỗi tạm thời, còn jitter thêm độ lệch ngẫu nhiên để tránh hiệu ứng thundering herd đánh sập dependency vừa hồi phục."
+          - id: C
+            answer: "Các message không được đánh số thứ tự ở broker"
+            explanation: "Sai: Cơ chế retry không cấp thêm số thứ tự (offset/sequence) cho thông điệp trên broker."
+          - id: D
+            answer: "Các consumer dùng nhiều version payload cùng lúc"
+            explanation: "Sai: Khác biệt version payload cần tương thích schema, không thể giải quyết bằng độ trễ retry."
+        correctAnswerId: B
+      - index: 3
+        question: "Một event liên tục không xử lý được do dữ liệu lỗi nên được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry vô hạn trên cùng một luồng mà không có giới hạn"
+            explanation: "Sai: Retry vô hạn poison pill message sẽ làm nghẽn toàn bộ partition/consumer phía sau."
+          - id: B
+            answer: "Đánh dấu thành công rồi bỏ mọi dấu vết của event"
+            explanation: "Sai: Bỏ qua âm thầm làm mất dữ liệu sự kiện quan trọng và không có cách phát hiện để khắc phục."
+          - id: C
+            answer: "Xóa toàn bộ event trong topic trước thời điểm bị lỗi"
+            explanation: "Sai: Xóa hàng loạt các event hợp lệ trước đó gây mất dữ liệu nghiêm trọng trên toàn hệ thống."
+          - id: D
+            answer: "Đưa vào DLQ để điều tra và xử lý lại có kiểm soát"
+            explanation: "Đúng: Sau số lần retry giới hạn, chuyển poison pill sang Dead Letter Queue (DLQ) kèm metadata lỗi giúp luồng chính thông suốt và đội ngũ có thể kiểm tra, sửa lỗi rồi replay."
+        correctAnswerId: D
+      - index: 4
+        question: "Consumer lag tăng dù broker vẫn nhận đều cho thấy vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Producer đã tự động dừng gửi mọi bản tin mới"
+            explanation: "Sai: Đề bài nêu broker vẫn nhận đều nên producer vẫn đang phát sự kiện bình thường."
+          - id: B
+            answer: "Consumer xử lý chậm hơn tốc độ event mới đến"
+            explanation: "Đúng: Consumer lag là khoảng chênh giữa offset mới nhất trên broker và offset consumer đã commit; lag tăng liên tục cho thấy tốc độ tiêu thụ không theo kịp lưu lượng đến."
+          - id: C
+            answer: "Tất cả event đã được consumer xử lý trước hạn"
+            explanation: "Sai: Nếu đã xử lý kịp thì lag sẽ giữ ở mức thấp gần bằng 0 chứ không tăng lên."
+          - id: D
+            answer: "Broker chắc chắn hết dung lượng lưu trữ ngay lập tức"
+            explanation: "Sai: Lag tăng phản ánh tắc nghẽn tiêu thụ phía consumer (hoặc consumer bị treo/lỗi), chưa đồng nghĩa ngay lập tức là broker cạn đĩa."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Transactional Outbox và Mẫu Saga"
+    questions:
+      - index: 0
+        question: "Khi gửi event ngay sau ghi DB bằng hai thao tác độc lập, rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DB tự động phát lại event chưa đến consumer"
+            explanation: "Sai: Cơ sở dữ liệu quan hệ thông thường không tự biết việc gọi broker phía sau bị lỗi để tự phát lại sự kiện."
+          - id: B
+            answer: "Broker luôn rollback transaction của DB khi bị lỗi"
+            explanation: "Sai: Nếu giao dịch DB đã commit trước khi gọi broker (hoặc hai hệ thống không nằm trong một giao dịch phân tán), broker lỗi không thể hoàn tác DB."
+          - id: C
+            answer: "Ghi DB thành công nhưng phát event thất bại"
+            explanation: "Đúng: Đây là vấn đề dual-write: ứng dụng crash hoặc mất mạng giữa hai bước khiến trạng thái DB đã lưu nhưng các dịch vụ khác không bao giờ nhận được event (hoặc ngược lại)."
+          - id: D
+            answer: "Mọi consumer đều nhận trạng thái mới trước commit"
+            explanation: "Sai: Nếu phát event trước khi commit mà DB rollback sau đó thì có rủi ro phát sự kiện ma, còn phát sau commit có rủi ro mất sự kiện."
+        correctAnswerId: C
+      - index: 1
+        question: "Transactional outbox giúp đồng bộ dữ liệu và event bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi thay đổi và outbox record trong cùng transaction"
+            explanation: "Đúng: Lưu thực thể nghiệp vụ và bản ghi sự kiện vào bảng `outbox` trong cùng một ACID local transaction bảo đảm cả hai cùng thành công hoặc cùng rollback, rồi tiến trình relay mới đẩy ra broker."
+          - id: B
+            answer: "Bắt mọi consumer khóa bảng outbox trong suốt thời gian đọc"
+            explanation: "Sai: Consumer đọc từ message broker chứ không truy cập trực tiếp vào bảng outbox nội bộ của producer."
+          - id: C
+            answer: "Đổi tất cả request HTTP thành event mà không lưu trạng thái"
+            explanation: "Sai: Transactional outbox vẫn lưu trạng thái nghiệp vụ vào cơ sở dữ liệu như bình thường."
+          - id: D
+            answer: "Bỏ kiểm tra tính hợp lệ của command để tăng tốc publish"
+            explanation: "Sai: Mọi quy tắc nghiệp vụ và validation vẫn phải thực hiện trước khi commit transaction."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao relay đọc outbox vẫn cần khả năng gửi lặp an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Relay có thể publish rồi lỗi trước khi đánh dấu đã gửi"
+            explanation: "Đúng: Nếu relay đẩy event lên broker thành công nhưng crash trước khi cập nhật cờ `sent`/offset checkpoint, lần khởi động lại sau nó sẽ gửi lại bản ghi đó (at-least-once), nên cần giữ nguyên `eventId` cho consumer dedupe."
+          - id: B
+            answer: "Ghi outbox luôn bảo đảm broker chỉ nhận một bản tin"
+            explanation: "Sai: Outbox bảo đảm không mất sự kiện so với DB (at-least-once), không tự bảo đảm exactly-once tới broker nếu relay gặp sự cố giữa bước gửi và đánh dấu."
+          - id: C
+            answer: "Consumer không thể đọc message có chung mã định danh"
+            explanation: "Sai: Consumer hoàn toàn đọc được và dùng chính mã định danh ổn định đó để nhận diện bản tin trùng."
+          - id: D
+            answer: "Broker tự biến mọi event trùng thành một transaction mới"
+            explanation: "Sai: Broker không tự gộp logic nghiệp vụ của các sự kiện trùng trừ khi bật idempotency/deduplication ở phạm vi phù hợp."
+        correctAnswerId: A
+      - index: 3
+        question: "Saga phù hợp khi xử lý quy trình qua nhiều dịch vụ vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một ACID transaction trải qua mọi DB khác nhau"
+            explanation: "Sai: Saga không dùng khóa phân tán 2PC để tạo một giao dịch ACID toàn cục mà chấp nhận tính nhất quán cuối cùng."
+          - id: B
+            answer: "Yêu cầu mọi dịch vụ viết trên một bảng khóa duy nhất"
+            explanation: "Sai: Mỗi dịch vụ trong Saga vẫn duy trì cơ sở dữ liệu riêng độc lập."
+          - id: C
+            answer: "Loại bỏ hoàn toàn sự kiện và cơ chế xác nhận từng bước"
+            explanation: "Sai: Saga phụ thuộc chặt chẽ vào các sự kiện/lệnh hoàn thành hoặc thất bại ở từng bước để quyết định đi tiếp hay hoàn bù."
+          - id: D
+            answer: "Điều phối local transaction và bước bù qua dịch vụ"
+            explanation: "Đúng: Saga chia quy trình liên dịch vụ thành chuỗi local transaction nối tiếp nhau qua event/command và định nghĩa hành động bù khi có bước thất bại."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong Saga, compensation thường có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quay ngược mọi transaction DB như chưa từng commit"
+            explanation: "Sai: Do mỗi bước trước đã commit cục bộ và có thể đã hiển thị với nơi khác, compensation tạo một giao dịch mới để đảo ngược tác động nghiệp vụ chứ không rollback lịch sử DB."
+          - id: B
+            answer: "Xóa toàn bộ lịch sử event của quy trình đã bị lỗi"
+            explanation: "Sai: Lịch sử sự kiện vẫn cần giữ lại để kiểm toán (audit) và quan sát nguyên nhân lỗi."
+          - id: C
+            answer: "Dừng mọi consumer vĩnh viễn khi một dịch vụ thất bại"
+            explanation: "Sai: Hệ thống phải tiếp tục xử lý luồng khác và thực hiện các bước hoàn tác cần thiết cho riêng Saga bị lỗi."
+          - id: D
+            answer: "Thực hiện thao tác bù cho bước đã hoàn thành"
+            explanation: "Đúng: Ví dụ khi bước thanh toán thất bại sau bước giữ hàng, dịch vụ kho sẽ chạy hành động bù (như `ReleaseInventory`) để đưa trạng thái nghiệp vụ về cân bằng."
+        correctAnswerId: D
+      - index: 5
+        question: "Khác biệt nổi bật giữa Saga choreography và orchestration là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Choreography chỉ dùng REST; orchestration chỉ dùng SQL"
+            explanation: "Sai: Cả hai biến thể Saga đều thường vận hành qua message broker/event hoặc kết hợp lời gọi dịch vụ chứ không bị giới hạn vào REST hay SQL."
+          - id: B
+            answer: "Choreography buộc có một DB chung cho mọi dịch vụ"
+            explanation: "Sai: Mỗi dịch vụ trong cả choreography và orchestration đều sở hữu database riêng."
+          - id: C
+            answer: "Choreography theo event; orchestration có bộ điều phối"
+            explanation: "Đúng: Trong choreography, các dịch vụ tự lắng nghe event và phản ứng phi tập trung; trong orchestration, một orchestrator trung tâm gửi command điều khiển từng bước và kích hoạt bù khi lỗi."
+          - id: D
+            answer: "Orchestration không thể thực hiện bước bù khi có lỗi"
+            explanation: "Sai: Orchestrator quản lý rõ trạng thái quy trình nên thực hiện gọi các lệnh bù theo trình tự ngược rất mạch lạc."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "Eventual Consistency, Observability, Schema Evolution và Trade-off"
+    questions:
+      - index: 0
+        question: "Eventual consistency trong hệ thống hướng sự kiện nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi consumer phải commit cùng thời điểm với producer"
+            explanation: "Sai: Do phân phối bất đồng bộ qua broker, các consumer luôn có độ trễ cập nhật so với lúc producer commit."
+          - id: B
+            answer: "Các bản sao có thể lệch tạm rồi hội tụ về sau"
+            explanation: "Đúng: Trong khoảng thời gian thông điệp đang di chuyển và xử lý, dữ liệu giữa các dịch vụ/read-model có thể khác nhau tạm thời, rồi sẽ đồng bộ khớp nhau khi không còn cập nhật mới."
+          - id: C
+            answer: "Lượt đọc luôn thấy bản ghi mới nhất trên tất cả dịch vụ"
+            explanation: "Sai: Thấy ngay bản ghi mới nhất trên mọi nút tại mọi thời điểm là strong consistency (linearizability), không phải eventual consistency."
+          - id: D
+            answer: "Mọi message sẽ biến mất ngay khi bất kỳ consumer đọc"
+            explanation: "Sai: Nhiều broker theo mô hình log (như Kafka) lưu lại event theo thời gian giữ (retention) và chỉ tiến offset chứ không xóa ngay khi một consumer đọc."
+        correctAnswerId: B
+      - index: 1
+        question: "Vì sao cần correlation ID xuyên qua một luồng event?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế event ID để ngăn mọi message trùng lặp"
+            explanation: "Sai: Nhiều event khác nhau trong cùng một luồng nghiệp vụ sẽ dùng chung một `correlationId`, nên không dùng nó để dedupe từng event riêng lẻ."
+          - id: B
+            answer: "Gắn log và trace của các bước trong cùng luồng"
+            explanation: "Đúng: Truyền `correlationId` (cùng `causationId` / trace context) qua metadata của mọi event giúp nối toàn bộ log và distributed trace từ yêu cầu gốc qua các dịch vụ."
+          - id: C
+            answer: "Đảm bảo broker tự duy trì thứ tự toàn bộ request"
+            explanation: "Sai: Broker giữ thứ tự dựa vào partition key chứ không dựa vào `correlationId` dùng cho quan sát."
+          - id: D
+            answer: "Tự xác định thời hạn lưu trữ của mỗi partition"
+            explanation: "Sai: Thời hạn lưu trữ (retention) là cấu hình cấp topic/broker, không phụ thuộc metadata `correlationId`."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi thay đổi schema event, cách nào an toàn hơn cho consumer cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa field mà mọi consumer đang dùng không cần thông báo"
+            explanation: "Sai: Xóa trường đang được sử dụng là breaking change khiến các consumer cũ lỗi parse hoặc sai nghiệp vụ."
+          - id: B
+            answer: "Đổi ý nghĩa của field cũ nhưng giữ nguyên tên và type"
+            explanation: "Sai: Đổi ngữ nghĩa ngầm (ví dụ đổi đơn vị tiền từ đồng sang xu) phá vỡ tính đúng đắn dù không gây lỗi cú pháp schema."
+          - id: C
+            answer: "Thêm field tùy chọn và kiểm tra tương thích ngược"
+            explanation: "Đúng: Bổ sung trường tùy chọn (có giá trị mặc định) kèm xác minh bằng schema registry/contract test giúp consumer cũ tiếp tục chạy bình thường."
+          - id: D
+            answer: "Buộc mọi consumer cập nhật cùng một thời điểm bất kỳ"
+            explanation: "Sai: Ép nâng cấp đồng loạt mọi dịch vụ (big-bang deployment) làm mất tính triển khai độc lập của kiến trúc microservices/event-driven."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi replay event cho projection, cần tránh rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer nhận thông điệp theo trình tự đã lưu"
+            explanation: "Sai: Nhận theo đúng trình tự đã lưu là điều kiện bình thường giúp dựng lại trạng thái read-model chính xác."
+          - id: B
+            answer: "Projection tự tạo trạng thái từ chuỗi event đầu vào"
+            explanation: "Sai: Dựng lại trạng thái read-model từ dòng sự kiện chính là mục đích của việc replay projection."
+          - id: C
+            answer: "Gây lại tác động ngoài như gửi email hoặc thu tiền"
+            explanation: "Đúng: Nếu consumer vừa cập nhật projection vừa kích hoạt side-effect ra bên ngoài (gửi email, gọi cổng thanh toán, phát event mới) không có cơ chế tắt/kiểm soát khi replay, hệ thống sẽ lặp lại các tác động nguy hiểm đó."
+          - id: D
+            answer: "Nhật ký replay chứa số event đã được xử lý"
+            explanation: "Sai: Ghi nhận số lượng event đã replay là thông tin giám sát hữu ích giúp kiểm tra tiến độ."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi nào event-driven có thể kém phù hợp hơn lời gọi đồng bộ đơn giản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhiều hệ thống cần phản ứng độc lập với cùng một thay đổi"
+            explanation: "Sai: Khi cần fan-out tới nhiều bên phản ứng độc lập, event-driven phát huy ưu thế tách rời rất tốt."
+          - id: B
+            answer: "Luồng nhỏ cần đáp ứng tức thì, event tăng chi phí vận hành"
+            explanation: "Đúng: Với nghiệp vụ đơn giản cần kết quả đồng bộ ngay trong một request-response, đưa thêm broker, outbox, xử lý trùng lặp và eventual consistency sẽ làm tăng độ phức tạp không cần thiết."
+          - id: C
+            answer: "Quy trình cần hấp thụ lưu lượng đột biến qua hàng đợi"
+            explanation: "Sai: Làm phẳng đỉnh tải (load leveling) qua hàng đợi bất đồng bộ là điểm mạnh điển hình của kiến trúc hướng sự kiện."
+          - id: D
+            answer: "Các consumer có nhịp xử lý và vòng đời triển khai khác nhau"
+            explanation: "Sai: Khi các bên có tốc độ xử lý và lịch phát hành khác nhau, broker bất đồng bộ giúp đệm và giảm phụ thuộc lẫn nhau."
+        correctAnswerId: B

@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Nhận diện nợ kỹ thuật, điểm nóng và tác động chi phí"
+    questions:
+      - index: 0
+        question: "Nợ kỹ thuật trong thiết kế phần mềm được hiểu chính xác nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi chi phí hạ tầng phải trả theo tháng"
+            explanation: "Sai: Chi phí server hay cloud hằng tháng là chi phí vận hành hạ tầng, không phải khoản nợ phát sinh từ quyết định thiết kế phần mềm."
+          - id: "B"
+            answer: "Số lượng lỗi mà nhóm chưa báo cáo với khách hàng"
+            explanation: "Sai: Lỗi (bug) chưa sửa là khiếm khuyết chức năng hiện hữu; nợ kỹ thuật là vấn đề cấu trúc/thiết kế làm chậm và tăng chi phí cho các thay đổi về sau."
+          - id: "C"
+            answer: "Phần ngân sách đã dùng cho thư viện bên thứ ba"
+            explanation: "Sai: Chi phí mua bản quyền thư viện là khoản chi thương mại, không phản ánh mức độ khó bảo trì của mã nguồn."
+          - id: "D"
+            answer: "Chi phí thay đổi tăng do giải pháp khó duy trì"
+            explanation: "Đúng: Nợ kỹ thuật mô tả hậu quả của các đánh đổi hoặc thiết kế kém tối ưu (code, kiến trúc, test, dữ liệu) khiến việc sửa đổi và mở rộng về sau tốn kém hơn."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong phép ẩn dụ nợ kỹ thuật, “lãi” của khoản nợ thể hiện qua điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chi phí đầu tư phần cứng ban đầu của sản phẩm"
+            explanation: "Sai: Mua sắm phần cứng ban đầu là chi phí cố định lúc khởi tạo, không lặp lại theo mỗi lần chỉnh sửa phần mềm."
+          - id: "B"
+            answer: "Công sức phát sinh mỗi lần sửa hoặc mở rộng"
+            explanation: "Đúng: Khi chưa tái cấu trúc ('trả gốc'), mỗi tính năng mới hay sửa lỗi chạm tới vùng code rối đều tốn thêm thời gian đọc hiểu, né tránh tác dụng phụ và kiểm thử lại."
+          - id: "C"
+            answer: "Số dòng code đã được kiểm thử ở lần phát hành"
+            explanation: "Sai: Dòng code được kiểm thử tốt giúp giảm rủi ro hồi quy chứ không phải 'lãi suất' đè nặng lên tiến độ."
+          - id: "D"
+            answer: "Thời gian trả phí đăng ký công cụ phân tích"
+            explanation: "Sai: Gia hạn công cụ là chi phí hành chính, không phải gánh nặng kỹ thuật phát sinh trong quy trình phát triển."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Đội chủ động chọn giải pháp tạm để kịp thử nghiệm thị trường; cách quản trị nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi rõ đánh đổi, hạn xử lý và người sở hữu"
+            explanation: "Đúng: Đây là nợ kỹ thuật có chủ đích (deliberate debt); ghi nhận rõ lý do đánh đổi, điểm cần sửa, mốc xem xét lại và người chịu trách nhiệm giúp không bị quên nợ khi sản phẩm tăng trưởng."
+          - id: "B"
+            answer: "Coi mọi lựa chọn tạm là lỗi phải xóa trước release"
+            explanation: "Sai: Ép xóa mọi giải pháp tạm trước release sẽ triệt tiêu lợi ích kiểm chứng thị trường nhanh mà đội đang cần."
+          - id: "C"
+            answer: "Ẩn quyết định vì sau này có thể không cần sửa"
+            explanation: "Sai: Giấu nhẹm quyết định tạm làm mất ngữ cảnh thiết kế, khiến người sau dễ sửa nhầm hoặc tiếp tục xây chồng lên nền tảng thiếu ổn định."
+          - id: "D"
+            answer: "Dùng giải pháp tạm cho mọi module để đồng nhất"
+            explanation: "Sai: Nhân rộng giải pháp tạm sang các module không cần gấp chỉ làm phình nợ kỹ thuật trên toàn hệ thống một cách vô ích."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một hàm dài có nhiều nhánh có luôn là nợ kỹ thuật cần ưu tiên cao không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, vì số dòng code quyết định toàn bộ rủi ro"
+            explanation: "Sai: Số dòng code chỉ là một tín hiệu bề mặt; một hàm dài ở vùng ổn định ít đụng tới thường gây ít chi phí thực tế hơn vùng cốt lõi đổi hằng tuần."
+          - id: "B"
+            answer: "Không; cần xem tác động, tần suất đổi và độ khó"
+            explanation: "Đúng: Nếu hàm đó ổn định, chạy đúng và hiếm khi phải sửa hay gây lỗi, 'lãi' trả thực tế rất thấp; ưu tiên phải dựa trên tần suất thay đổi, rủi ro sự cố và mức độ cản trở phát triển."
+          - id: "C"
+            answer: "Có, vì hàm dài luôn gây lỗi khi chạy production"
+            explanation: "Sai: Độ dài hàm ảnh hưởng khả năng đọc hiểu và bảo trì chứ không tự động gây lỗi thực thi trên production."
+          - id: "D"
+            answer: "Không; chỉ nợ kiến trúc mới có chi phí đáng kể"
+            explanation: "Sai: Nợ ở cấp độ code, kiểm thử hay dữ liệu tại các điểm nóng vẫn có thể gây tốn kém rất lớn nếu chạm vào hằng ngày."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi tìm “điểm nóng” (hotspot) trong codebase, tín hiệu kết hợp nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dung lượng file lớn nhưng không có lịch sử thay đổi"
+            explanation: "Sai: File lớn nhưng hầu như không đổi (tần suất sửa gần bằng 0) ít sinh ra lãi nợ hằng ngày so với file bị sửa liên tục."
+          - id: "B"
+            answer: "Số lần build thành công và số lượng file cấu hình"
+            explanation: "Sai: Số lần build thành công hay số file cấu hình không chỉ ra vùng mã nào đang vừa phức tạp vừa biến động mạnh."
+          - id: "C"
+            answer: "Thay đổi thường xuyên cùng độ phức tạp cao"
+            explanation: "Đúng: Phân tích hotspot kết hợp lịch sử commit (churn/tần suất sửa) với độ phức tạp mã (complexity) giúp phát hiện đúng nơi đội ngũ phải trả lãi nợ nhiều nhất."
+          - id: "D"
+            answer: "Những class có tên dài và nhiều dòng import"
+            explanation: "Sai: Độ dài tên class hay số dòng import chỉ phản ánh quy ước đặt tên hoặc số phụ thuộc bề mặt, chưa đủ kết hợp với nhịp thay đổi thực tế."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao thiếu test hồi quy ở vùng thường xuyên sửa có thể là khoản nợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng chi phí xác nhận và rủi ro phát sinh lỗi"
+            explanation: "Đúng: Không có test tự động ở vùng hay đổi buộc đội phải kiểm thử thủ công tốn thời gian sau mỗi chỉnh sửa và dễ lọt lỗi hồi quy ra production."
+          - id: "B"
+            answer: "Làm mỗi class buộc phải có nhiều constructor"
+            explanation: "Sai: Số lượng constructor phụ thuộc thiết kế khởi tạo đối tượng, không liên quan trực tiếp đến việc thiếu test hồi quy."
+          - id: "C"
+            answer: "Khiến mọi thao tác đọc dữ liệu thành bất đồng bộ"
+            explanation: "Sai: Thiếu test không làm thay đổi mô hình thực thi đồng bộ hay bất đồng bộ của truy xuất dữ liệu."
+          - id: "D"
+            answer: "Làm bộ biên dịch tự động bỏ qua logic nghiệp vụ"
+            explanation: "Sai: Trình biên dịch vẫn dịch bình thường phần mã nghiệp vụ dù dự án có hay không có test hồi quy."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Ưu tiên khoản nợ, refactor an toàn và quản lý workaround"
+    questions:
+      - index: 0
+        question: "Hai khoản nợ: A gây lỗi giao dịch hằng tuần, B chỉ làm chậm module hiếm sửa. Nên ưu tiên thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xử lý B trước vì ít ai biết logic của nó"
+            explanation: "Sai: Sự ít quen thuộc ở module hiếm sửa không khẩn cấp bằng việc khắc phục lỗi giao dịch đang xảy ra hằng tuần cho người dùng."
+          - id: "B"
+            answer: "Ưu tiên khoản có số dòng code cần sửa ít hơn"
+            explanation: "Sai: Chỉ chọn việc dễ/ít dòng mà bỏ qua mức độ nghiêm trọng của sự cố khiến rủi ro kinh doanh tiếp tục kéo dài."
+          - id: "C"
+            answer: "Xử lý cả hai bằng một lần viết lại toàn hệ thống"
+            explanation: "Sai: Viết lại toàn hệ thống tốn chi phí lớn, chậm thu hồi giá trị và tạo thêm rủi ro không cần thiết cho cả phần đang chạy tốt."
+          - id: "D"
+            answer: "Ưu tiên A theo tác động và tần suất phát sinh"
+            explanation: "Đúng: Khoản nợ A tác động trực tiếp đến luồng giao dịch quan trọng và lặp lại hằng tuần nên có chi phí cơ hội và rủi ro cao nhất, cần xử lý trước."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một nhóm muốn nâng chất lượng module nhưng chưa có test bao phủ; bước an toàn ban đầu nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa module cũ rồi yêu cầu người dùng kiểm thử"
+            explanation: "Sai: Xóa mã đang chạy và đẩy việc kiểm thử sang người dùng cuối gây gián đoạn dịch vụ và mất lưới an toàn hoàn toàn."
+          - id: "B"
+            answer: "Đổi toàn bộ tên class và package để dễ quản lý"
+            explanation: "Sai: Đổi tên hàng loạt khi chưa có test có thể phá vỡ cấu hình, reflection hoặc đường dẫn phụ thuộc mà không phát hiện kịp."
+          - id: "C"
+            answer: "Viết characterization tests ghi lại hành vi hiện tại"
+            explanation: "Đúng: Characterization tests đóng vai trò lưới an toàn ghi nhận chính xác đầu ra thực tế hiện nay của module, giúp phát hiện ngay nếu bước refactor làm sai lệch hành vi."
+          - id: "D"
+            answer: "Chuyển module sang microservice trước khi có test"
+            explanation: "Sai: Tách sang microservice khi chưa hiểu rõ và chưa có test hành vi chỉ biến lỗi cục bộ thành lỗi phân tán khó kiểm soát."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khác biệt trọng tâm của refactoring so với thêm tính năng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cải thiện cấu trúc mà giữ hành vi quan sát được"
+            explanation: "Đúng: Refactoring tái tổ chức thiết kế bên trong để mã dễ hiểu, dễ mở rộng hơn nhưng vẫn bảo toàn hành vi quan sát được từ bên ngoài (inputs/outputs không đổi)."
+          - id: "B"
+            answer: "Luôn thay đổi kết quả API theo yêu cầu người dùng"
+            explanation: "Sai: Thay đổi kết quả API theo yêu cầu mới là phát triển hoặc chỉnh sửa tính năng, không phải refactoring thuần túy."
+          - id: "C"
+            answer: "Loại bỏ mọi dependency ngoài mà không cần kiểm thử"
+            explanation: "Sai: Refactoring không bắt buộc xóa bỏ mọi thư viện ngoài và càng không thể bỏ qua bước kiểm thử xác nhận hành vi."
+          - id: "D"
+            answer: "Bắt buộc di chuyển dữ liệu sang database mới"
+            explanation: "Sai: Di chuyển cơ sở dữ liệu là nâng cấp/chuyển đổi hạ tầng dữ liệu chứ không phải định nghĩa của refactoring."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một refactor lớn ảnh hưởng nhiều luồng nghiệp vụ; cách nào giảm rủi ro khi triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực hiện một commit duy nhất để dễ duyệt mã"
+            explanation: "Sai: Một commit khổng lồ chạm nhiều luồng làm code review quá tải, khó phát hiện sai sót và rất khó rollback từng phần."
+          - id: "B"
+            answer: "Bỏ test integration để giảm thời gian pipeline"
+            explanation: "Sai: Cắt bỏ integration test trong đợt refactor đa luồng làm mất cơ chế phát hiện lỗi tương tác giữa các thành phần."
+          - id: "C"
+            answer: "Đổi tất cả interface cùng lúc rồi mới chạy build"
+            explanation: "Sai: Sửa đồng loạt mọi interface trước khi build dễ dẫn tới hàng loạt lỗi dây chuyền khó gỡ và kéo dài trạng thái code hỏng."
+          - id: "D"
+            answer: "Chia thay đổi nhỏ, chạy test và kiểm tra hồi quy"
+            explanation: "Đúng: Chia nhỏ thành từng bước giữ cho code luôn biên dịch và xanh test (như Strangler Fig / Branch by Abstraction) giúp khoanh vùng rủi ro và rollback an toàn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để tránh tái phát nợ kỹ thuật sau khi xử lý một module, cơ chế nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đo số lượng file còn lại của module"
+            explanation: "Sai: Số lượng file không phản ánh chất lượng thiết kế hay sự tuân thủ ranh giới và kiểm thử sau này."
+          - id: "B"
+            answer: "Đặt quality gate và quy ước review phù hợp"
+            explanation: "Đúng: Kết hợp kiểm tra tự động trong CI (lint, static analysis, độ phủ test, kiến trúc) với checklist code review giúp chặn sớm nợ mới quay lại."
+          - id: "C"
+            answer: "Đưa toàn bộ code vào một class tiện truy cập"
+            explanation: "Sai: Gom mọi mã vào một lớp duy nhất (God Class) tự nó tạo ra một khoản nợ thiết kế mới nghiêm trọng hơn."
+          - id: "D"
+            answer: "Khóa cứng mọi thay đổi ở module trong sáu tháng"
+            explanation: "Sai: Đóng băng module lâu dài ngăn cản sản phẩm thích nghi với yêu cầu kinh doanh, đi ngược mục tiêu cải thiện khả năng thay đổi."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một workaround khẩn cấp đã phát hành; thông tin nào nên lưu để có thể trả nợ đúng lúc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lý do, phạm vi, rủi ro và điều kiện tháo gỡ"
+            explanation: "Đúng: Ghi rõ bối cảnh buộc phải dùng giải pháp tạm, phạm vi ảnh hưởng, rủi ro tồn đọng và tiêu chí kích hoạt việc gỡ bỏ giúp đội chủ động lên kế hoạch trả nợ."
+          - id: "B"
+            answer: "Chỉ tên người viết workaround ở lần đầu"
+            explanation: "Sai: Chỉ biết tên tác giả không cho biết workaround ảnh hưởng tới đâu, rủi ro gì và khi nào cần dọn dẹp."
+          - id: "C"
+            answer: "Chỉ đường dẫn tệp mà không cần mô tả đánh đổi"
+            explanation: "Sai: Thiếu mô tả đánh đổi và rủi ro khiến người bảo trì sau này không dám sửa vì không rõ tại sao đoạn mã đó tồn tại."
+          - id: "D"
+            answer: "Chỉ ngày phát hành mà không có kế hoạch theo dõi"
+            explanation: "Sai: Ngày phát hành đơn lẻ không tạo cơ chế nhắc việc hay tiêu chí để xử lý dứt điểm workaround."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Phân loại nợ dữ liệu, kiến trúc, thư viện và đo lường kiểm thử"
+    questions:
+      - index: 0
+        question: "Schema có nhiều cột chứa dữ liệu trùng khiến cập nhật dễ lệch nhau; loại nợ đáng chú ý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nợ ở cách đặt tên phương thức kiểm thử"
+            explanation: "Sai: Vấn đề nằm ở cấu trúc lưu trữ dữ liệu trùng lặp trong bảng, không phải quy ước đặt tên trong test."
+          - id: "B"
+            answer: "Nợ phát sinh từ mã Java không có interface"
+            explanation: "Sai: Sự sai lệch giữa các cột dữ liệu trùng thuộc thiết kế schema cơ sở dữ liệu chứ không do thiếu interface trong Java."
+          - id: "C"
+            answer: "Nợ mô hình dữ liệu và quy tắc đồng bộ"
+            explanation: "Đúng: Dữ liệu trùng lặp thiếu chuẩn hóa hoặc thiếu nguồn chân lý duy nhất (Single Source of Truth) gây bất nhất quán khi cập nhật, điển hình của nợ dữ liệu."
+          - id: "D"
+            answer: "Nợ giao diện người dùng không có responsive layout"
+            explanation: "Sai: Bố cục hiển thị giao diện thuộc tầng trình bày, không liên quan đến cấu trúc cột trùng lặp trong schema."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi một module domain import trực tiếp nhiều chi tiết framework, khó thay công nghệ, nợ nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ở tốc độ network của môi trường triển khai"
+            explanation: "Sai: Khó thay công nghệ vì code nghiệp vụ bị cột chặt vào framework là vấn đề phụ thuộc cấu trúc, không phải băng thông mạng."
+          - id: "B"
+            answer: "Phụ thuộc kiến trúc làm giảm khả năng thay đổi"
+            explanation: "Đúng: Khi lõi nghiệp vụ (domain) phụ thuộc trực tiếp vào chi tiết framework thay vì trừu tượng hóa qua cổng/hợp đồng, đó là nợ kiến trúc làm tăng chi phí nâng cấp hoặc chuyển đổi công nghệ."
+          - id: "C"
+            answer: "Chỉ ở tên bảng SQL dùng để lưu cấu hình"
+            explanation: "Sai: Tên bảng SQL lưu cấu hình không phải nguyên nhân khiến toàn bộ module domain dính chặt với framework."
+          - id: "D"
+            answer: "Chỉ ở việc thiếu mô tả trên màn hình quản trị"
+            explanation: "Sai: Văn bản mô tả trên giao diện quản trị không gây ra sự phụ thuộc mã nguồn giữa domain và framework."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một chỉ số nào hữu ích để đo xem việc giảm nợ có cải thiện hiệu quả thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số file tăng thêm trong repository mỗi ngày"
+            explanation: "Sai: Số file tăng thêm không đo lường được việc thay đổi phần mềm có nhanh hơn hay ít lỗi hơn hay không."
+          - id: "B"
+            answer: "Số comment mới nằm trên từng lớp đã sửa"
+            explanation: "Sai: Số lượng comment không phản ánh hiệu quả giao hàng hay tốc độ xử lý yêu cầu thay đổi."
+          - id: "C"
+            answer: "Số giờ mở IDE trung bình mỗi lập trình viên"
+            explanation: "Sai: Thời gian mở IDE chỉ là thời lượng công cụ hoạt động, không chứng minh chất lượng kiến trúc hay tốc độ hoàn thành thay đổi."
+          - id: "D"
+            answer: "Thời gian hoàn thành thay đổi sau cải tiến"
+            explanation: "Đúng: Đo lead time / cycle time cho các thay đổi chạm vào module đó trước và sau refactor phản ánh trực tiếp xem chi phí 'lãi nợ' đã giảm hay chưa."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Thư viện nền tảng cũ hết hỗ trợ và có lỗ hổng; nên đánh giá khoản nợ theo tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ độ dài tên của dependency trong build"
+            explanation: "Sai: Tên dependency trong file cấu hình build hoàn toàn không liên quan đến mức độ nguy hiểm hay chi phí bảo trì."
+          - id: "B"
+            answer: "Rủi ro bảo mật, ảnh hưởng và chi phí nâng cấp"
+            explanation: "Đúng: Cần đánh giá khả năng bị khai thác lỗ hổng, phạm vi sử dụng trong hệ thống (blast radius) và nỗ lực nâng cấp hoặc thay thế thư viện hết vòng đời hỗ trợ."
+          - id: "C"
+            answer: "Chỉ số lần thư viện được import trong test"
+            explanation: "Sai: Số lần import trong test bỏ qua tác động bảo mật trên môi trường production và các breaking change khi nâng cấp."
+          - id: "D"
+            answer: "Chỉ mức độ quen thuộc với cú pháp API cũ"
+            explanation: "Sai: Sự quen thuộc của lập trình viên không bù đắp được rủi ro lỗ hổng bảo mật từ thư viện đã ngừng vá lỗi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Tại sao coverage đạt 90% chưa chứng minh đã trả hết nợ kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coverage không phản ánh đầy đủ chất lượng assertion"
+            explanation: "Đúng: Độ phủ dòng/nhánh chỉ cho biết mã có được chạy qua lúc test hay không; test vẫn có thể thiếu assertion kiểm tra kết quả đúng, bỏ sót điều kiện biên hoặc phụ thuộc dữ liệu mong manh."
+          - id: "B"
+            answer: "Coverage luôn bằng tỷ lệ lỗi đã sửa thành công"
+            explanation: "Sai: Độ phủ mã nguồn là tỉ lệ phần trăm mã được thực thi khi chạy test, không phải tỉ lệ lỗi được khắc phục."
+          - id: "C"
+            answer: "Coverage chỉ có thể đo trên lớp giao diện web"
+            explanation: "Sai: Công cụ coverage (như JaCoCo trong Java) đo trên toàn bộ bytecode của dự án, bao gồm cả domain và persistence."
+          - id: "D"
+            answer: "Coverage bảo đảm mọi nhánh lỗi đã được kiểm thử"
+            explanation: "Sai: 90% coverage vẫn còn 10% mã chưa chạm tới, và ngay trong 90% đó các kịch bản ngoại lệ/biên có thể chưa được kiểm chứng thực sự."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nhóm đã refactor, nhưng thời gian sửa lỗi không đổi; bước đánh giá nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi dự án đã thành công chỉ vì class ngắn hơn"
+            explanation: "Sai: Class ngắn hơn chỉ là kết quả hình thức; nếu mục tiêu là giảm thời gian sửa lỗi mà không đạt thì chưa thể kết luận thành công."
+          - id: "B"
+            answer: "Chỉ đánh giá bằng tổng số dòng code đã xóa"
+            explanation: "Sai: Số dòng code đã xóa không lý giải được vì sao điểm nghẽn khi sửa lỗi vẫn tồn tại."
+          - id: "C"
+            answer: "So lại baseline và nguyên nhân cản trở hiện tại"
+            explanation: "Đúng: Cần đối chiếu với số liệu trước khi cải tiến và tìm đúng nút thắt còn sót (như thiếu test, quy trình review chậm, môi trường hoặc vùng nợ khác) để điều chỉnh hướng xử lý."
+          - id: "D"
+            answer: "Bỏ chỉ số vận hành vì không liên quan đến thiết kế"
+            explanation: "Sai: Chỉ số vận hành và tốc độ sửa lỗi là thước đo thực tế để kiểm chứng giá trị của các thay đổi thiết kế."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Quản trị backlog nợ, cân đối rủi ro và đánh giá hiệu quả cải tiến"
+    questions:
+      - index: 0
+        question: "Một khoản nợ nhỏ nhưng nằm trên đường xử lý thanh toán nhạy cảm nên được xem xét ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dựa vào kích thước của phần mã cần thay"
+            explanation: "Sai: Đánh giá thuần theo số dòng mã bỏ qua mức độ nghiêm trọng của luồng nghiệp vụ thanh toán."
+          - id: "B"
+            answer: "Chỉ trả khi hệ thống đã ngừng thêm tính năng"
+            explanation: "Sai: Chờ đến khi ngừng phát triển tính năng có thể khiến sự cố thanh toán xảy ra trong thời gian sản phẩm đang tăng trưởng."
+          - id: "C"
+            answer: "Tự động hoãn đến cuối năm vì code có ít dòng"
+            explanation: "Sai: Hoãn máy móc theo kích thước mã mà không xét rủi ro tài chính dễ gây tổn thất lớn nếu có sự cố."
+          - id: "D"
+            answer: "Ưu tiên theo rủi ro dù kích thước mã nhỏ"
+            explanation: "Đúng: Luồng thanh toán có tác động trực tiếp đến tiền bạc và uy tín; khoản nợ tuy nhỏ nhưng rủi ro cao hoặc dễ sửa cần được ưu tiên xử lý sớm."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Viết lại toàn bộ hệ thống để loại nợ có thể gây hại vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn mất mọi dữ liệu kể cả khi đã backup"
+            explanation: "Sai: Viết lại phần mềm không tự động làm mất dữ liệu nếu có kế hoạch di chuyển và sao lưu đúng; rủi ro chính nằm ở độ tin cậy hành vi và chi phí cơ hội."
+          - id: "B"
+            answer: "Không thể triển khai cải tiến theo từng giai đoạn"
+            explanation: "Sai: Hệ thống vẫn có thể cải tiến từng phần theo giai đoạn bằng các chiến lược như Strangler Fig; đây là phương án thay thế cho viết lại toàn bộ (Big Bang rewrite)."
+          - id: "C"
+            answer: "Tăng rủi ro đổi hành vi và làm mất hiểu biết cũ"
+            explanation: "Đúng: Hệ thống cũ tích lũy nhiều xử lý ngoại lệ và tri thức nghiệp vụ qua nhiều năm; viết lại từ đầu dễ bỏ sót các ca biên đó, chậm ra tính năng mới và tạo ra nợ mới."
+          - id: "D"
+            answer: "Bắt buộc chuyển toàn bộ ứng dụng sang ngôn ngữ khác"
+            explanation: "Sai: Big Bang rewrite có thể dùng cùng ngôn ngữ hoặc khác ngôn ngữ, không bắt buộc phải đổi sang ngôn ngữ khác."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một interface nội bộ có quá nhiều consumer khiến sửa nhỏ phải đổi hàng loạt module; dấu hiệu nợ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiếu tối ưu kích thước artifact khi build"
+            explanation: "Sai: Hiệu ứng lan truyền thay đổi (shotgun surgery) qua nhiều module là vấn đề phụ thuộc thiết kế, không phải dung lượng file build."
+          - id: "B"
+            answer: "Liên kết chặt và ranh giới module không ổn định"
+            explanation: "Đúng: Interface ôm quá nhiều trách nhiệm hoặc rò rỉ chi tiết thay đổi thường xuyên khiến mọi consumer bị ràng buộc chặt, vi phạm tách biệt ranh giới."
+          - id: "C"
+            answer: "Thiếu theme màu cho các màn hình quản trị"
+            explanation: "Sai: Giao diện hiển thị không liên quan tới thiết kế hợp đồng interface nội bộ giữa các module."
+          - id: "D"
+            answer: "Bộ test có quá nhiều dữ liệu đầu vào hợp lệ"
+            explanation: "Sai: Dữ liệu test đa dạng là điểm tốt của kiểm thử, không phải nguyên nhân khiến các module phụ thuộc chặt vào nhau."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Backlog nợ kỹ thuật minh bạch nên ghi nhận điều gì cho từng mục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lời phàn nàn chung là code khó đọc"
+            explanation: "Sai: Mô tả cảm tính chung chung không giúp đội đánh giá chi phí, mức độ khẩn cấp hay phạm vi cần xử lý."
+          - id: "B"
+            answer: "Chỉ tên nhánh Git chứa phần code có vấn đề"
+            explanation: "Sai: Nhánh Git có thể bị xóa hoặc gộp sau thời gian ngắn và không thể hiện tác động hay thứ tự ưu tiên."
+          - id: "C"
+            answer: "Chỉ số lượng câu lệnh SQL trong module đó"
+            explanation: "Sai: Đếm số câu SQL không cho biết giá trị kinh doanh, rủi ro hay người phụ trách xử lý khoản nợ."
+          - id: "D"
+            answer: "Tác động, độ ưu tiên, người chịu trách nhiệm"
+            explanation: "Đúng: Ghi rõ tác động tới tốc độ/rủi ro, mức độ ưu tiên, phạm vi và người sở hữu giúp backlog nợ kỹ thuật được so sánh công bằng với tính năng sản phẩm."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi chọn giữa trả nợ và triển khai tính năng mới, thông tin nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ sở thích kỹ thuật của người viết code"
+            explanation: "Sai: Quyết định đầu tư thời gian kỹ thuật cần dựa trên giá trị và rủi ro tổng thể của sản phẩm thay vì sở thích cá nhân."
+          - id: "B"
+            answer: "Chỉ số lượng thư viện sẽ được cập nhật"
+            explanation: "Sai: Số thư viện cập nhật chỉ là chi tiết kỹ thuật nhỏ, không phản ánh lợi ích kinh doanh hay chi phí trì hoãn."
+          - id: "C"
+            answer: "Chi phí trì hoãn, giá trị và rủi ro tương ứng"
+            explanation: "Đúng: Đặt lên bàn cân giá trị tính năng mới, lãi nợ phải trả nếu trì hoãn refactor và rủi ro sự cố giúp đội kỹ thuật và sản phẩm thống nhất phân bổ nguồn lực hợp lý."
+          - id: "D"
+            answer: "Chỉ số lượng comment trong yêu cầu nghiệp vụ"
+            explanation: "Sai: Số bình luận trên ticket không phải căn cứ kinh tế hay kỹ thuật để ưu tiên công việc."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Sau khi trả nợ ở module thường thay đổi, cách chứng minh tác dụng tốt nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh lead time, lỗi và công sức trước–sau"
+            explanation: "Đúng: Các chỉ số thực tế như thời gian đưa thay đổi ra sản phẩm, tỉ lệ lỗi phát sinh/hồi quy và công sức triển khai tính năng trên module đó cho thấy hiệu quả cải tiến rõ ràng nhất."
+          - id: "B"
+            answer: "Chỉ đếm số method bị đổi tên thành ngắn hơn"
+            explanation: "Sai: Độ dài tên method ngắn hơn không chứng minh được khả năng bảo trì hay chất lượng phát hành đã tốt lên."
+          - id: "C"
+            answer: "Chỉ kiểm tra phiên bản Java vẫn biên dịch được"
+            explanation: "Sai: Biên dịch thành công là điều kiện tối thiểu, không nói lên cải thiện về tốc độ phát triển hay độ ổn định."
+          - id: "D"
+            answer: "Chỉ thu thập cảm nhận tích cực của một người"
+            explanation: "Sai: Ý kiến chủ quan của một cá nhân thiếu dữ liệu đối chứng không đủ thuyết phục để đánh giá hiệu quả cải tiến."
+        correctAnswerId: "A"

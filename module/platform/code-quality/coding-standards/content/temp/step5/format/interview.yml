@@ -1,0 +1,1191 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Mục tiêu, phân loại quy tắc và đánh giá chuẩn mã"
+    questions:
+      - index: 0
+        question: "Theo bạn, một bộ coding standards Java cần giải quyết những vấn đề gì và có thể đánh giá hiệu quả áp dụng bằng những tín hiệu nào?"
+        knowledge: "Mục tiêu của coding standards: tăng tính nhất quán, giảm tải nhận thức khi đọc mã, ngăn ngừa lỗi phổ biến (null, rò rỉ tài nguyên, bất biến kém) và giảm tranh luận hình thức trong review; đánh giá hiệu quả qua tốc độ onboarding thành viên mới, tỷ lệ bình luận kiểu style trong PR, thời gian review và mật độ lỗi hồi quy."
+        answer: |
+          **1. Trả lời trực diện**
+          Một bộ Coding Standards Java hiệu quả không chỉ làm code "nhìn đều mắt" mà giải quyết 3 vấn đề cốt lõi: **giảm tải nhận thức (cognitive load) khi đọc mã**, **ngăn chặn sớm các bug kinh điển của Java** (null, rò rỉ tài nguyên, mutation bất ngờ), và **loại bỏ tranh luận hình thức trong Code Review**. Hiệu quả được đo bằng thời gian review PR, tỷ lệ comment style và tốc độ onboarding người mới.
+
+          **2. Vấn đề cần giải quyết & Tín hiệu đo lường hiệu quả**
+          - **Vấn đề giải quyết:**
+            - *Nhất quán để đọc lướt nhanh:* Bất kỳ ai mở file mới đều đoán được cấu trúc class, cách đặt tên và cách xử lý lỗi.
+            - *Phòng ngừa bug ngôn ngữ Java:* Bắt buộc `try-with-resources`, ưu tiên bất biến, không trả `null` cho `Collection`, dùng `BigDecimal` cho tiền tệ.
+            - *Giải phóng thời gian Reviewer:* Giao formatter/linter lo 100% cú pháp bề mặt để reviewer tập trung vào nghiệp vụ và kiến trúc.
+          - **Tín hiệu đánh giá hiệu quả thực tế:**
+            - Tỷ lệ bình luận `nit/style` trong PR giảm mạnh về gần 0.
+            - Thời gian chờ duyệt PR và thời gian thành viên mới tự đẩy PR chuẩn đầu tiên rút ngắn.
+            - Giảm tần suất lỗi lặp lại cùng kiểu (như NPE, resource leak) trên staging/production.
+
+          **3. Ví dụ tác động trước và sau khi có chuẩn mã tự động**
+          ```text
+          Trước: PR mất 40 phút tranh luận thụt lề, wildcard import và trả null vs Optional.
+          Sau:   Spotless + Checkstyle/Error Prone tự chặn khi compile -> PR review mất 10 phút soi đúng logic!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tài liệu Wiki dài 80 trang không ai đọc":** Một bộ chuẩn mã chỉ thực sự sống khi phần lớn quy tắc được **mã hóa vào formatter/linter/CI**, phần còn lại ngắn gọn đủ nhớ cho code review.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt quy tắc bắt buộc, khuyến nghị và sở thích cá nhân như thế nào khi xây dựng chuẩn mã cho một nhóm?"
+        knowledge: "Phân tầng mức độ quy tắc theo rủi ro và chi phí: quy tắc bắt buộc gắn với tính đúng đắn, an toàn, bảo mật hoặc nhất quán tự động hóa được (format/lint CI); khuyến nghị cho hướng dẫn thiết kế cần linh hoạt theo ngữ cảnh; và loại bỏ sở thích cá nhân khỏi tranh luận bằng chuẩn mặc định dùng chung của đội."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi phân loại quy tắc thành 3 tầng rõ ràng dựa trên **rủi ro kỹ thuật và khả năng tự động hóa**: **Bắt buộc (Must)** cho những thứ liên quan tính đúng/bảo mật/format tự động, **Khuyến nghị (Should)** cho hướng dẫn thiết kế cần xét ngữ cảnh, và **Sở thích cá nhân (Preference)** thì chốt một mặc định chung bằng formatter hoặc không đưa vào rào cản PR.
+
+          **2. Bảng phân tầng 3 mức quy tắc chuẩn mã**
+
+          | Phân loại | Tiêu chí đưa vào nhóm | Ví dụ trong Java | Cơ chế thực thi |
+          |---|---|---|---|
+          | **Bắt buộc (Mandatory)** | Sai là có nguy cơ bug/bảo mật/rò rỉ tài nguyên, hoặc tự động format 100% không cần suy nghĩ | Đóng resource bằng `try-with-resources`, không hard-code secret, không trả `null` cho `List`, format `google-java-format` | Chặn cứng ở CI Gate / Error Prone `ERROR` |
+          | **Khuyến nghị (Guideline)** | Tốt trong 90% trường hợp nhưng có ngoại lệ thiết kế hợp lý | Hàm dài <= 40 dòng, dùng Stream thay vòng lặp, ưu tiên `record` | Cảnh báo `WARN` + thảo luận trong Code Review |
+          | **Sở thích cá nhân (Preference)** | Hai cách viết tương đương về đúng đắn, hiệu năng và độ rõ | Đặt tên `req` vs `request`, dùng `var` cho biến cục bộ rõ kiểu vs ghi rõ kiểu | Chọn 1 mặc định chung (hoặc tùy tác giả), **cấm chặn PR** |
+
+          **3. Ví dụ phân định rõ khi xây chuẩn nhóm**
+          - *"Dùng `StandardCharsets.UTF_8` thay cho `getBytes()` mặc định"* -> **Bắt buộc** (tránh hỏng dữ liệu đa nền tảng).
+          - *"Có nên dùng `var` ở dòng `var orders = repo.findAll()`?"* -> **Sở thích/Khuyến nghị** (chỉ yêu cầu không làm mất rõ ràng kiểu, không gây tranh cãi kéo dài).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy biến sở thích cá nhân thành luật bắt buộc:** Nếu người trưởng nhóm áp đặt quá nhiều quy tắc cảm tính không có lý do kỹ thuật rõ ràng vào cổng chặn CI, đội ngũ sẽ cảm thấy gò bó và tìm cách đối phó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Đặt tên, cấu trúc mã nguồn và kiểm soát truy cập"
+    questions:
+      - index: 0
+        question: "Bạn thiết lập quy tắc đặt tên package, class, interface, method, biến và hằng số trong Java như thế nào để mã dễ hiểu và nhất quán?"
+        knowledge: "Quy ước chuẩn Java naming: `package` chữ thường hoàn toàn theo miền; `Class`/`Interface` dùng PascalCase danh từ rõ nghĩa; `method` dùng camelCase động từ thể hiện hành vi hoặc tiền tố `is`/`has`/`can` cho boolean; biến cục bộ tránh tên đơn ký tự trừ vòng lặp ngắn; hằng số `static final` bất biến dùng `UPPER_SNAKE_CASE`."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi bám sát chuẩn đặt tên chính thống của Java (Google Java Style / Effective Java) sao cho **chỉ nhìn định dạng tên là phân biệt được ngay loại phần tử**, đồng thời đặt tên theo **ngữ nghĩa nghiệp vụ rõ ràng** thay vì viết tắt tối nghĩa.
+
+          **2. Bảng quy chuẩn đặt tên từng phần tử trong Java**
+
+          | Thành phần | Quy ước Casing | Quy tắc ngữ nghĩa & Ví dụ chuẩn | Tránh |
+          |---|---|---|---|
+          | **Package** | `lowercase` không gạch dưới | Theo miền đảo ngược: `com.acme.billing.invoice` | `com.acme.Billing_Invoice` |
+          | **Class / Record / Enum** | `PascalCase` | Danh từ/cụm danh từ: `PaymentGateway`, `OrderStatus` | Động từ `ProcessOrder`, hậu tố `Helper`/`Util` bừa bãi |
+          | **Interface** | `PascalCase` | Danh từ hoặc tính từ năng lực: `NotificationSender`, `Closeable` | Tiền tố kiểu C# như `INotificationSender` |
+          | **Method** | `camelCase` | Động từ (`calculateTax`), hoặc `is`/`has`/`can` cho `boolean` (`isExpired`) | `get...` có tác dụng phụ ghi DB |
+          | **Biến & Tham số** | `camelCase` | Danh từ rõ nghĩa + đơn vị nếu có (`timeoutMs`) | Viết tắt (`usrMgr`, `dt`), 1 ký tự (`a`, `x`) ngoài vòng `for (int i)` |
+          | **Hằng số `static final`** | `UPPER_SNAKE_CASE` | Chỉ cho hằng số thực sự bất biến (`MAX_RETRY_COUNT = 3`) | Dùng `UPPER_SNAKE_CASE` cho biến `static final Logger log` hay collection thay đổi được |
+
+          **3. Ví dụ đặt tên tự mô tả kèm đơn vị**
+          ```java
+          private static final int DEFAULT_CONNECT_TIMEOUT_MS = 3_000;
+          public boolean canCancelOrder(Order order, Instant requestedAt) { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy `static final Logger`:** `Logger` hay `ObjectMapper` là biến `static final` tham chiếu đối tượng dịch vụ chứ không phải hằng giá trị bất biến thuần túy — nhiều chuẩn Java hiện đại (như Google Java Style) giữ `log` hoặc `logger` ở `camelCase` thay vì `LOG` nếu không coi là constant value; quan trọng là **chốt nhất quán 1 kiểu cho toàn team**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi tên miền nghiệp vụ chứa từ viết tắt hoặc thuật ngữ dễ gây hiểu nhầm, bạn chọn tên trong mã Java ra sao?"
+        knowledge: "Quy tắc nhất quán thuật ngữ (Ubiquitous Language): ưu tiên viết đầy đủ tên có nghĩa thay vì viết tắt tùy hứng; với từ viết tắt chuẩn hóa (như `HttpClient`, `UserId`, `XmlParser`), thống nhất casing camelCase (`Id` thay vì `ID` lẫn lộn) và duy trì từ điển thuật ngữ chung để tránh dùng nhiều tên cho cùng một khái niệm."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi tuân thủ **Ubiquitous Language (Ngôn ngữ chung thống nhất với nghiệp vụ)** và **CamelCase hóa các từ viết tắt phổ thông** (`UserId`, `HttpClient`, `XmlParser` thay vì `UserID`, `HTTPClient`, `XMLParser`), đồng thời cấm tự bịa từ viết tắt nội bộ khó hiểu và duy trì một từ điển thuật ngữ dùng chung để không gọi cùng một khái niệm bằng 3 tên khác nhau.
+
+          **2. Ba quy tắc xử lý thuật ngữ và từ viết tắt trong Java**
+          - **Thống nhất viết hoa chữ cái đầu cho Acronym (`CamelCase`):** Viết `HtmlParser`, `OrderId`, `OtpToken` giúp ranh giới từ rõ ràng và khớp chuẩn thư viện chuẩn JDK hiện đại (`HttpClient`, `JsonNode`) thay vì trộn `ID` và `Id` khắp codebase.
+          - **Không tự viết tắt tùy tiện:** Tránh `custAddr`, `txnAmt`, `ordMgr`; dùng đầy đủ `customerAddress`, `transactionAmount` (IDE hỗ trợ autocomplete nên viết dài rõ nghĩa không tốn công gõ).
+          - **Một khái niệm — Một tên duy nhất (One Concept per Word):** Nếu nghiệp vụ gọi đối tượng mua hàng là `Buyer` hoặc `Customer`, thống nhất dùng một từ xuyên suốt từ DB, Service, DTO đến API thay vì chỗ gọi `Client`, chỗ gọi `User`, chỗ gọi `Account`.
+
+          **3. Ví dụ chuẩn hóa tên chứa acronym và thuật ngữ**
+          ```java
+          // Tránh: getCustIDByHTTPUrl() / XMLDTOParser
+          // Chuẩn: findCustomerIdByHttpUrl() / XmlPayloadParser
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Dịch nửa Việt nửa Anh hoặc phiên âm không dấu":** Trong dự án tại Việt Nam, tránh tuyệt đối đặt tên kiểu `tinhTienDonHang()` hay trộn `SoDuAccount` — thống nhất viết bằng tiếng Anh kỹ thuật chuẩn kèm bảng ánh xạ thuật ngữ nghiệp vụ trong README/Glossary khi thuật ngữ đặc thù (ví dụ `CitizenId` cho CCCD).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những dấu hiệu nào cho thấy một class hoặc method đang đảm nhận quá nhiều trách nhiệm và bạn sẽ cải thiện cấu trúc như thế nào?"
+        knowledge: "Nhận diện God Class / Long Method qua các chỉ dấu: số dòng dài, quá nhiều dependency tiêm vào constructor, nhiều tham số, độ phức tạp nhánh cao hoặc lý do thay đổi trùng chéo (vi phạm SRP); cải thiện bằng tách nhỏ phương thức (Extract Method), tách lớp theo vai trò nghiệp vụ hoặc rút thành helper/domain object riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Một class hoặc method đang ôm quá nhiều trách nhiệm (vi phạm **Single Responsibility Principle**) thường bộc lộ qua **constructor cần quá nhiều dependency (> 5–7 bean)**, **tên gọi chung chung kiểu `Manager`/`Processor`/`Helper`**, **lẫn nhiều mức trừu tượng trong một hàm dài**, hoặc **unit test cần hàng tá mock chỉ để kiểm tra một nhánh nhỏ**. Tôi khắc phục bằng **Extract Method** và **tách lớp theo trục thay đổi nghiệp vụ**.
+
+          **2. Dấu hiệu nhận diện & Kỹ thuật tái cấu trúc tương ứng**
+
+          | Dấu hiệu nhận diện (Smell) | Nguyên nhân thiết kế | Cách cải thiện cấu trúc |
+          |---|---|---|
+          | Constructor tiêm 8–12 dependency; liên tục merge conflict | **God Class:** gộp validate, tính toán, DB, gửi mail/push vào 1 service | Tách thành các collaborator theo vai trò (`PricingEngine`, `OrderNotifier`), dùng composition/facade |
+          | Method dài có 3–4 comment chia đoạn (`// 1. Validate...`) | Trộn lẫn mức trừu tượng trong **Long Method** | **Extract Method** đặt tên đúng ý định từng bước |
+          | Method nhận 6–7 tham số hoặc cờ `boolean` rẽ nhánh | Gom nhiều hành vi vào chung 1 hàm | Tách thành 2 hàm rõ tên hoặc gom thành `Parameter Object / Record` |
+          | Lịch sử Git cho thấy class đổi vì nhiều bộ phận khác nhau | Nhiều lý do thay đổi cùng nằm 1 chỗ | Tách theo từng domain capability độc lập |
+
+          **3. Ví dụ tách trách nhiệm rõ ràng**
+          ```java
+          // Trước: OrderService(orderRepo, taxRepo, mailClient, s3Client, kafkaTemplate, pdfGenerator, ...)
+          // Sau:   OrderService chỉ điều phối OrderRepository + DomainEventPublisher;
+          //        Email/PDF/S3 lắng nghe sự kiện sau commit ở listener riêng!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Sau khi tách lớp từ một God Class, hãy kiểm tra xem các lớp mới có thực sự **độc lập để viết unit test gọn hơn** không; nếu chúng vẫn gọi chéo qua lại chằng chịt, nghĩa là bạn mới "cắt ngang file" chứ chưa tách đúng ranh giới trách nhiệm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn tổ chức package theo tầng kỹ thuật hay theo tính năng trong một dự án Java nhiều module dựa trên tiêu chí nào?"
+        knowledge: "Đánh đổi `package-by-layer` (dễ nhìn theo framework nhưng phân tán một tính năng qua nhiều package và buộc mở rộng `public` quá mức) vs `package-by-feature` (tính gắn kết cao, cho phép đóng gói chi tiết nội bộ bằng `package-private`, dễ tách module); kết hợp phân tầng gọn bên trong từng feature package khi dự án lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          Với các dự án Java cỡ vừa và lớn, tôi ưu tiên **Package-by-Feature (hoặc kết hợp phân tầng gọn bên trong mỗi feature)** thay vì `Package-by-Layer` thuần túy, vì gom theo tính năng giúp **tăng tính gắn kết (cohesion)**, **giữ chi tiết nội bộ ở mức `package-private`** và dễ tách thành module/service riêng khi hệ thống phình to.
+
+          **2. Bảng so sánh Package-by-Layer vs Package-by-Feature**
+
+          | Tiêu chí | Package-by-Layer (`controller/`, `service/`, `repo/`) | Package-by-Feature (`order/`, `payment/`, `shipping/`) |
+          |---|---|---|
+          | **Tính gắn kết & Điều hướng** | Thêm 1 tính năng phải mở 4–5 package xa nhau | Mọi thứ phục vụ 1 nghiệp vụ nằm gọn trong 1 thư mục |
+          | **Đóng gói (`Encapsulation`)** | Buộc phải để mọi `Service` / `Repository` là `public` | Cho phép giấu `Repository` & helper nội bộ bằng **`package-private`** |
+          | **Ngăn phụ thuộc chéo bẩn** | Mọi service dễ tiêm thẳng repository của domain khác | Chỉ lộ cổng API công khai của feature; dễ kiểm soát bằng ArchUnit/Spring Modulith |
+          | **Khi nào phù hợp?** | Ứng dụng CRUD rất nhỏ (3–5 entity) | Hệ thống có nhiều miền nghiệp vụ, phát triển dài hạn |
+
+          **3. Ví dụ cấu trúc kết hợp gọn cho dự án Spring Boot**
+          ```text
+          com.acme.shop/
+          ├── order/    (OrderController, OrderService, package-private OrderRepository, OrderMapper)
+          └── payment/  (PaymentGateway [public API], package-private VnpayClient, PaymentRepo)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy mất cân bằng:** Nếu bên trong một feature package lại có 40 class phẳng lì, có thể chia tiếp các sub-package hợp lý hoặc dùng **Spring Modulith** (cho phép ẩn internal sub-package khỏi các module khác).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định mức truy cập public, protected, package-private hay private của các thành phần Java như thế nào?"
+        knowledge: "Nguyên tắc tối thiểu hóa phạm vi hiển thị (Effective Java — Minimize accessibility): mặc định để `private` cho trường và helper nội bộ; ưu tiên `package-private` cho các lớp/hàm hợp tác nội bộ trong cùng feature package; chỉ mở `protected` khi thiết kế rõ cho kế thừa và `public` cho đúng hợp đồng API ổn định bên ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc *"Minimize the accessibility of classes and members"* (Effective Java), tôi luôn bắt đầu từ **mức truy cập hẹp nhất có thể**: `private` cho mọi field và helper nội bộ, **`package-private` (mặc định không từ khóa)** cho các lớp/hàm hợp tác nội bộ trong cùng feature package, chỉ mở `protected` khi thực sự thiết kế cho kế thừa, và giữ `public` cho đúng hợp đồng API công khai.
+
+          **2. Quy tắc chọn từng mức truy cập trong Java**
+          - **`private`:** Mọi trường dữ liệu (field), helper nội bộ trong class và constructor của factory/utility class.
+          - **`package-private` (bị nhiều dev Java quên dùng!):** Các lớp implementation, repository nội bộ, mapper, hoặc phương thức chỉ mở để các lớp anh em cùng package (và **unit test cùng package**) gọi tới.
+          - **`protected`:** Rất hạn chế — vì `protected` cũng là một phần của hợp đồng công khai với subclass bên ngoài; chỉ dùng khi thiết kế lớp cha có tài liệu rõ ràng cho kế thừa.
+          - **`public`:** Chỉ gắn cho DTO, Port/Service interface, Exception miền hoặc Entry point đại diện cho ranh giới module.
+
+          **3. Ví dụ tận dụng `package-private` giấu chi tiết cài đặt**
+          ```java
+          package com.acme.payment;
+          public interface PaymentService { void charge(String orderId); }
+          class VnpayPaymentService implements PaymentService { ... } // package-private: bên ngoài không thể ép kiểu/phụ thuộc trực tiếp!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy mở `public` chỉ để viết Unit Test:** Nhiều dev chuyển phương thức `private` hoặc class nội bộ sang `public` chỉ để class test ở package khác gọi được -> thay vì phá vỡ đóng gói, hãy đặt test trong **cùng package** dưới `src/test/java` và để mức `package-private` (hoặc test thông qua public behavior).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sử dụng final và đối tượng bất biến như thế nào để giảm trạng thái khó kiểm soát trong ứng dụng Java?"
+        knowledge: "Thực hành immutability: khai báo trường `private final`, truyền bản sao phòng vệ (defensive copy / `List.copyOf`) cho collection đầu vào và đầu ra, tránh setter không cần thiết, dùng `final` cho tham số/biến cục bộ khi giúp rõ ý định bất biến và ưu tiên `record`/immutable class để an toàn với đa luồng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để loại bỏ lỗi thay đổi trạng thái ngầm và tăng an toàn đa luồng, tôi ưu tiên thiết kế **đối tượng bất biến (immutable)** bằng `record` hoặc class có trường `private final` không có setter, kết hợp **bản sao phòng vệ (`List.copyOf` / `Map.copyOf`)** cho mọi collection đi qua ranh giới constructor và getter.
+
+          **2. Bốn thực hành bất biến cốt lõi trong Java**
+          - **Dùng `private final` cho toàn bộ field dữ liệu:** Đảm bảo giá trị được gán hoàn chỉnh ngay khi khởi tạo và không bị sửa lén giữa chừng.
+          - **Defensive Copy cho Collection/Date có thể thay đổi:** Một field `private final List<Item> items` vẫn bị sửa nội dung nếu caller giữ tham chiếu `ArrayList` gốc và gọi `list.add(...)`! Phải dùng `List.copyOf(items)` trong constructor (hoặc compact constructor của `record`).
+          - **Tránh Setter tràn lan:** Thay bằng constructor/factory method kiểm tra hợp lệ toàn bộ bất biến ngay lúc tạo, hoặc trả về bản sao mới khi cần cập nhật (`withDiscount(...)`).
+          - **Dùng `final` cho biến cục bộ/tham số:** Hữu ích khi giúp tránh gán lại biến tham chiếu ngoài ý muốn (và bắt buộc ngầm nếu dùng trong lambda/anonymous class — effectively final).
+
+          **3. Ví dụ `record` kết hợp `List.copyOf` bảo vệ bất biến tuyệt đối**
+          ```java
+          public record OrderSummary(String orderId, List<String> itemSkus) {
+              public OrderSummary {
+                  Objects.requireNonNull(orderId);
+                  itemSkus = List.copyOf(itemSkus); // Vừa sao chép phòng vệ vừa trả về Unmodifiable List!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy kinh điển:** Khai báo `private final List<String> tags = new ArrayList<>();` **không** làm cho `tags` bất biến — từ khóa `final` chỉ khóa tham chiếu biến không trỏ sang object khác, còn phần tử bên trong `ArrayList` vẫn bị `add`/`remove` bình thường!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế API, xử lý lỗi và ghi log"
+    questions:
+      - index: 0
+        question: "Khi thiết kế API cho một method, bạn lựa chọn tên, tham số, kiểu trả về và hợp đồng sử dụng như thế nào?"
+        knowledge: "Nguyên tắc thiết kế method signature: tên ngắn gọn thể hiện đúng tác động/kết quả; hạn chế số lượng tham số (gom nhóm thành parameter object nếu >3-4); tránh tham số boolean cờ rẽ nhánh (tách thành 2 hàm riêng); kiểm tra precondition sớm (`Objects.requireNonNull`) và trả về kiểu trừu tượng phù hợp (`List`/`Set` thay vì `ArrayList`)."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế chữ ký method tốt phải giúp người gọi hiểu đúng hành vi ngay khi đọc tên hàm và tham số mà không cần mở xem thân hàm, đồng thời khóa chặt các bất biến đầu vào từ sớm. Quy tắc cốt lõi là tên phản ánh đúng ý định, tham số ít và rõ ngữ nghĩa, kiểu trả về dùng abstraction phù hợp và hợp đồng fail-fast rõ ràng.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Đặt tên theo tác động & side effect**: Dùng động từ cụ thể (`calculateTotal`, `findActiveUsers`) cho biết rõ hàm là truy vấn thuần (trả kết quả, không đổi trạng thái) hay lệnh thay đổi dữ liệu.
+          - **Kiểm soát danh sách tham số**:
+            - Giới hạn tối đa khoảng 3 tham số; nếu nhiều hơn hoặc luôn đi cùng nhau thì gom thành Parameter Object (`SearchCriteria`, `TransferCommand`).
+            - Không nhận cờ `boolean` điều khiển rẽ nhánh vì ở điểm gọi rất khó đọc (`createOrder(req, true)`), thay bằng hai hàm riêng hoặc `enum` tường minh.
+          - **Kiểu trả về & hợp đồng precondition**:
+            - Kiểm tra `null` và điều kiện biên ngay đầu hàm bằng `Objects.requireNonNull` hoặc validation tường minh (fail-fast).
+            - Nhận vào và trả ra interface (`Collection`, `List`, `Map`) thay vì implementation cụ thể (`ArrayList`, `HashMap`) để giữ tự do thay đổi nội bộ.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // Tránh: nhiều tham số + boolean flag + trả implementation cụ thể
+          public ArrayList<Order> getOrders(String userId, Instant from, Instant to, boolean includeCancelled) { ... }
+
+          // Nên: gom tiêu chí, tách hành vi rõ nghĩa, kiểm tra precondition sớm
+          public List<Order> findActiveOrders(OrderFilter filter) {
+              Objects.requireNonNull(filter, "filter must not be null");
+              return orderRepository.findByFilter(filter);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi thiết kế public API của thư viện hoặc module dùng chung, thay đổi chữ ký hàm là breaking change; hãy cân nhắc khả năng mở rộng bằng Parameter Object ngay từ đầu.
+          - Bẫy phổ biến là "làm hàm đa năng" nhận nhiều tham số tùy chọn khiến mỗi nhánh nghiệp vụ đều rẽ `if`, làm tăng độ phức tạp và dễ sót test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng quy ước sử dụng null, Optional và collection rỗng như thế nào để tránh hành vi bất ngờ?"
+        knowledge: "Quy ước chống `NullPointerException`: không bao giờ trả `null` cho Collection/Map/Array (luôn trả `List.of()`/`Collections.emptyList()`); chỉ dùng `Optional<T>` làm kiểu trả về cho giá trị đơn có thể vắng mặt (không dùng làm tham số, trường class hay bọc Collection); và ghi rõ `@Nullable`/`@NonNull` nếu biên API chấp nhận null."
+        answer: |
+          **1. Trả lời trực diện**
+          Để loại bỏ `NullPointerException` âm thầm, cần thống nhất ba nguyên tắc: không bao giờ trả `null` cho collection/mảng, chỉ dùng `Optional<T>` cho kiểu trả về đơn trị có thể vắng mặt, và đánh dấu rõ ràng `@Nullable`/`@NonNull` tại ranh giới API có thể nhận `null`.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Collection, Map và Array**: Luôn trả `List.of()`, `Set.of()`, `Map.of()` hoặc mảng độ dài 0 thay vì `null`, giúp người gọi duyệt `for-each` hoặc `.stream()` trực tiếp mà không phải kiểm tra `!= null`.
+          - **Quy tắc dùng `Optional<T>`**:
+
+          | Ngữ cảnh | Nên dùng `Optional<T>`? | Lý do |
+          |---|---|---|
+          | Return type cho hàm tìm kiếm đơn trị | **Có** | Ép người gọi xử lý rõ trường hợp không tìm thấy |
+          | Return type bọc `List<T>` (`Optional<List<T>>`) | **Không** | Dư thừa hai lớp rỗng; hãy trả `List.of()` |
+          | Tham số method hoặc field của class/DTO | **Không** | Không `Serializable`, gây rối chữ ký; dùng overloading hoặc `@Nullable` |
+
+          - **Annotation nullability**: Kết hợp `@NonNull` mặc định ở mức package (như JSpecify/NullAway/Spring) và gắn `@Nullable` tường minh cho trường hợp được phép vắng mặt để IDE và static analysis bắt lỗi ngay lúc biên dịch.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          public Optional<User> findByEmail(String email) {
+              Objects.requireNonNull(email, "email must not be null");
+              return userRepository.findOneByEmail(email);
+          }
+
+          public List<Role> findRolesByUserId(UUID userId) {
+              List<Role> roles = roleRepository.findAllByUserId(userId);
+              return roles.isEmpty() ? List.of() : List.copyOf(roles);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Tránh thói quen gọi `optional.get()` trực tiếp vì vẫn ném `NoSuchElementException`; hãy ưu tiên `orElseThrow`, `orElse`, `orElseGet` hoặc `map`.
+          - Bẫy phỏng vấn thường gặp: hỏi có nên dùng `Optional` làm field JPA Entity hoặc tham số controller không — câu trả lời là không, vì phá serialization và không giải quyết được trường hợp caller truyền thẳng `null`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt checked exception và unchecked exception trong các tình huống nghiệp vụ và hạ tầng như thế nào?"
+        knowledge: "Nguyên tắc chọn ngoại lệ trong Java: dùng unchecked (`RuntimeException` và các lớp con nghiệp vụ cụ thể) cho lỗi lập trình/precondition và lỗi hạ tầng hoặc nghiệp vụ tại đa số ứng dụng hiện đại để tránh chữ ký `throws` lan tràn; chỉ cân nhắc checked exception ở thư viện/API khi người gọi thật sự có thể và bắt buộc phải khôi phục ngay tại chỗ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong phát triển Java hiện đại, unchecked exception (`RuntimeException` và các lớp con nghiệp vụ cụ thể) là lựa chọn mặc định cho cả lỗi lập trình, lỗi nghiệp vụ và lỗi hạ tầng ở tầng ứng dụng. Checked exception chỉ nên cân nhắc ở API thư viện mức thấp khi người gọi trực tiếp có khả năng và nghĩa vụ xử lý phục hồi ngay tại điểm gọi.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Unchecked Exception (`RuntimeException`)**:
+            - Không ép mọi tầng trung gian phải khai báo `throws`, giữ chữ ký interface/lambda/Stream API sạch sẽ.
+            - Phù hợp cho lỗi vi phạm điều kiện gọi (`IllegalArgumentException`, `IllegalStateException`), lỗi nghiệp vụ (`InsufficientBalanceException`) và lỗi hạ tầng khó phục hồi tại chỗ (mất kết nối DB), để tầng biên tập trung (như `@RestControllerAdvice`) xử lý đồng nhất.
+          - **Checked Exception (`Exception`)**:
+            - Trình biên dịch bắt buộc caller `try/catch` hoặc `throws` tiếp.
+            - Hữu ích khi xây dựng SDK/library mà lỗi là một kịch bản dự kiến có phương án thay thế rõ ràng (ví dụ đọc cache dự phòng khi file cấu hình tùy chọn chưa tồn tại).
+          - **Điểm cân bằng**: Nếu caller nhận checked exception nhưng chỉ biết bọc lại thành `RuntimeException` rồi ném tiếp thì checked exception đó đang tạo nhiễu thay vì giá trị bảo vệ.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // Domain exception kế thừa RuntimeException -> rõ ràng mà không làm bẩn chữ ký nhiều tầng
+          public class OrderCancellationException extends RuntimeException {
+              public OrderCancellationException(String message) {
+                  super(message);
+              }
+          }
+
+          public void cancelOrder(Order order) {
+              if (!order.isCancellable()) {
+                  throw new OrderCancellationException("Cannot cancel shipped order: " + order.getId());
+              }
+              order.markCancelled();
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Trong Spring, mặc định `@Transactional` chỉ tự rollback với `RuntimeException` và `Error`, không rollback với checked exception nếu không khai báo `rollbackFor` — đây là nguồn lỗi dữ liệu rất phổ biến khi dùng checked exception tùy tiện.
+          - Tránh ném `RuntimeException` hoặc `Exception` chung chung; hãy định nghĩa nhóm domain exception có tên và ngữ cảnh rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi xử lý lỗi qua nhiều tầng ứng dụng, bạn tổ chức bắt lỗi, bổ sung ngữ cảnh và chuyển đổi exception ra sao?"
+        knowledge: "Quy tắc Exception Handling xuyên tầng: không nuốt lỗi (`catch` rỗng) hoặc chỉ log rồi trả `null`; không log trùng lặp ở mọi tầng (chỉ log đầy đủ tại biên xử lý tập trung); bọc và dịch lỗi hạ tầng (như `SQLException`/timeout) sang exception miền ở tầng repository/client kèm giữ `cause` gốc và ngữ cảnh ID liên quan."
+        answer: |
+          **1. Trả lời trực diện**
+          Nguyên tắc xử lý lỗi xuyên tầng là **bắt ở nơi có thể dịch nghĩa hoặc phục hồi, bổ sung ngữ cảnh nghiệp vụ, giữ nguyên `cause` gốc và chỉ log đầy đủ một lần tại biên xử lý tập trung**. Tuyệt đối không nuốt exception hoặc log lặp lại cùng một stack trace ở mọi tầng.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Dịch exception tại ranh giới tầng (Exception Translation)**:
+            - Tầng repository/external client không để lọt `SQLException`, `HttpClientErrorException` lên tầng nghiệp vụ; thay vào đó bọc sang domain/infrastructure exception mang ý nghĩa hệ thống (ví dụ `PaymentGatewayException`), truyền `cause` vào constructor để không mất stack trace gốc.
+          - **Tránh hai anti-pattern phổ biến**:
+            - *Log-and-rethrow* ở mọi tầng: tạo hàng loạt bản ghi log trùng lặp làm nhiễu công cụ tìm kiếm log.
+            - *Swallow exception* (`catch (Exception e) { return null; }`): che giấu sự cố khiến lỗi bùng phát ở chỗ khác dưới dạng `NullPointerException`.
+          - **Bổ sung ngữ cảnh an toàn**: Đính kèm ID định danh (`orderId`, `paymentRef`) vào thông điệp hoặc trường của exception để phục vụ truy vết.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          public PaymentReceipt charge(String orderId, Money amount) {
+              try {
+                  return gatewayClient.submitCharge(orderId, amount);
+              } catch (TimeoutException ex) {
+                  // Dịch lỗi hạ tầng sang lỗi miền, giữ cause và ngữ cảnh orderId, không log lặp tại đây
+                  throw new PaymentUnavailableException("Gateway timeout for orderId=" + orderId, ex);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi tạo custom exception có chuỗi nguyên nhân, luôn cung cấp constructor nhận `(String message, Throwable cause)` để không bao giờ làm đứt `getCause()`.
+          - Tại biên xử lý tập trung (`@RestControllerAdvice`, worker error handler), phân biệt lỗi người dùng 4xx (log `WARN` gọn) và lỗi hệ thống 5xx (log `ERROR` kèm stack trace đầy đủ).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quy định cấu trúc log và các mức log thế nào để hỗ trợ điều tra lỗi mà vẫn bảo vệ dữ liệu nhạy cảm?"
+        knowledge: "Quy chuẩn Structured Logging: phân định rõ `ERROR` (sự cố cần can thiệp), `WARN` (bất thường có thể tự phục hồi/fallback), `INFO` (mốc nghiệp vụ/vòng đời chính), `DEBUG/TRACE` (chi tiết gỡ lỗi tắt mặc định ở prod); gắn MDC `traceId`/`requestId` và nghiêm cấm log token, mật khẩu hay PII thô."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy chuẩn log hiệu quả dựa trên ba trụ cột: chuẩn hóa định dạng có cấu trúc (structured logging) gắn `traceId`, dùng đúng ngữ nghĩa từng mức log để tránh nhiễu cảnh báo, và chặn tuyệt đối việc ghi dữ liệu nhạy cảm (PII, token, mật khẩu) ra log.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Phân định mức log nhất quán**:
+
+          | Mức log | Khi nào dùng | Có kích hoạt cảnh báo prod? |
+          |---|---|---|
+          | `ERROR` | Lỗi ngoài dự kiến làm tác vụ thất bại, cần điều tra/can thiệp | **Có** |
+          | `WARN` | Bất thường đã xử lý/fallback được, hoặc lỗi đầu vào phía client đáng chú ý | Theo ngưỡng |
+          | `INFO` | Mốc vòng đời ứng dụng và sự kiện nghiệp vụ chính (không log trong vòng lặp lớn) | Không |
+          | `DEBUG`/`TRACE` | Chi tiết luồng thực thi phục vụ chẩn đoán, tắt mặc định ở production | Không |
+
+          - **Truy vết & cấu trúc**: Ghi theo dạng key-value/JSON thông qua SLF4J parameterized logging (`log.info("Order created orderId={}", orderId)`), đồng thời đẩy `traceId`, `requestId` qua MDC để gom toàn bộ log của một request.
+          - **Bảo vệ dữ liệu nhạy cảm**: Che (mask) hoặc lược bỏ số thẻ, mật khẩu, JWT, số điện thoại/CCCD trong log và cấu hình `toString()` của DTO/Entity không in trường nhạy cảm.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          MDC.put("traceId", requestContext.traceId());
+          try {
+              log.info("Starting payout batchId={} itemCount={}", batchId, items.size());
+              payoutService.execute(batchId, items);
+          } catch (GatewayTimeoutException ex) {
+              log.error("Payout failed after retries batchId={}", batchId, ex);
+              throw ex;
+          } finally {
+              MDC.clear();
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Luôn dùng placeholder `{}` thay vì nối chuỗi `+` trong lời gọi log để tránh tốn chi phí dựng chuỗi khi mức `DEBUG` đang tắt.
+          - Với thread pool/async (`CompletableFuture`, `@Async`), MDC gắn với `ThreadLocal` sẽ không tự truyền sang luồng con nếu không bọc `TaskDecorator` — đây là chi tiết hay bị hỏi khi phỏng vấn về logging phân tán.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Với REST API viết bằng Java, bạn thống nhất cách đặt endpoint, mã trạng thái và nội dung phản hồi lỗi như thế nào?"
+        knowledge: "Chuẩn hóa REST API trong hệ Java: dùng danh từ số nhiều nhất quán cho URI tài nguyên, ánh xạ đúng HTTP method và status code (200/201/204, 400/401/403/404/409/422, 5xx), xử lý tập trung bằng `@RestControllerAdvice` trả cấu trúc lỗi thống nhất (như RFC 9457 Problem Details có mã lỗi ổn định và `traceId`, ẩn stack trace ở prod)."
+        answer: |
+          **1. Trả lời trực diện**
+          REST API chuẩn hóa cần thống nhất đặt URI theo danh từ tài nguyên số nhiều, phản ánh đúng ngữ nghĩa HTTP method và status code, đồng thời xử lý mọi ngoại lệ qua một `@RestControllerAdvice` duy nhất để trả cấu trúc lỗi đồng nhất (ưu tiên RFC 9457 Problem Details) và tuyệt đối không lộ stack trace ở production.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Quy ước URI & HTTP Method**:
+            - Dùng danh từ số nhiều, chữ thường phân tách gạch nối (`/api/v1/purchase-orders/{orderId}/items`), tránh nhét động từ như `/getOrder` vào URI; hành động đặc thù chuyển thành sub-resource hoặc trạng thái (`POST /orders/{id}/cancellations`).
+            - Phân biệt đúng `PUT` (thay thế toàn bộ, idempotent) và `PATCH` (cập nhật một phần).
+          - **Ánh xạ HTTP Status Code rõ ràng**:
+            - `200 OK`, `201 Created` (kèm header `Location`), `204 No Content`.
+            - `400 Bad Request` (sai cú pháp/tham số), `401 Unauthorized` (chưa xác thực), `403 Forbidden` (không đủ quyền), `404 Not Found`, `409 Conflict` (xung đột trạng thái/version), `422 Unprocessable Content` (lỗi ràng buộc nghiệp vụ), `500/503` (lỗi hệ thống).
+          - **Cấu trúc lỗi tập trung**: Mọi phản hồi lỗi đều chứa `type`/`errorCode` ổn định cho client xử lý tự động, `detail` dễ hiểu, `traceId` để đối chiếu log và danh sách `errors` theo từng field khi validation thất bại.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          @RestControllerAdvice
+          public class GlobalExceptionHandler {
+              @ExceptionHandler(OrderConflictException.class)
+              public ProblemDetail handleConflict(OrderConflictException ex) {
+                  ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+                  problem.setTitle("Order state conflict");
+                  problem.setProperty("errorCode", "ORDER_STATE_CONFLICT");
+                  problem.setProperty("traceId", MDC.get("traceId"));
+                  return problem;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không trả `200 OK` kèm `{ "success": false, "error": ... }` cho lỗi nghiệp vụ/hệ thống vì làm hỏng cơ chế HTTP client, gateway metrics và retry chuẩn.
+          - Giữ `errorCode` ổn định tách biệt với `detail` (văn bản có thể thay đổi/đa ngôn ngữ) để frontend hoặc partner không phụ thuộc vào so sánh chuỗi thông báo.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mô hình dữ liệu, độ phức tạp, định dạng và tài liệu"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn record, class bất biến hay DTO có thể thay đổi trong từng trường hợp thiết kế dữ liệu như thế nào?"
+        knowledge: "Tiêu chí chọn cấu trúc dữ liệu Java: dùng `record` cho data carrier/DTO/value object phẳng bất biến với thành phần công khai cố định (kiểm chứng trong compact constructor); dùng immutable class thông thường khi cần ẩn trạng thái nội bộ, kế thừa hoặc logic phức tạp; chỉ dùng mutable class/POJO khi yêu cầu bởi framework (như JPA Entity) hoặc builder lắp ghép từng bước."
+        answer: |
+          **1. Trả lời trực diện**
+          Nguyên tắc ưu tiên là **bất biến trước, thay đổi sau**: mặc định dùng `record` cho DTO và Value Object phẳng, dùng immutable class chuẩn khi cần đóng gói trạng thái nội bộ hoặc kế thừa, và chỉ giữ mutable class khi framework (như JPA Entity) hoặc đặc thù lắp ghép phức tạp bắt buộc.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+
+          | Kiểu cấu trúc | Khi nào chọn | Đặc điểm nổi bật |
+          |---|---|---|
+          | Java `record` | Request/Response DTO, Event payload, Value Object phẳng | Tự sinh constructor, getter, `equals/hashCode`, `toString`; không có setter |
+          | Immutable `final class` | Domain object cần che giấu field nội bộ, kế thừa hoặc nhiều biến thể | Kiểm soát hoàn toàn visibility, hỗ trợ Builder cho nhiều thuộc tính |
+          | Mutable Class / POJO | JPA `@Entity`, cấu hình binding cũ yêu cầu no-arg constructor + setter | Đáp ứng proxy/dirty-checking của ORM, nhưng không an toàn chia sẻ đa luồng |
+
+          - Khi dùng `record` chứa `List`/`Map` hoặc mảng, cần sao chép phòng thủ (`List.copyOf`) trong compact constructor để đảm bảo bất biến thật sự (deep immutability ở tầng tham chiếu).
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          public record CreateOrderRequest(
+                  String customerId,
+                  List<OrderItemDto> items) {
+              public CreateOrderRequest {
+                  Objects.requireNonNull(customerId, "customerId must not be null");
+                  items = items == null ? List.of() : List.copyOf(items);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - `record` không phù hợp làm JPA `@Entity` vì JPA yêu cầu class không `final`, có no-arg constructor và quản lý proxy/lazy-loading qua thay đổi trạng thái.
+          - Cẩn thận khi `record` chứa trường `byte[]` hoặc `Date` khả biến: JVM không tự clone mảng, nên nếu công khai accessor trực tiếp người gọi vẫn có thể sửa phần tử bên trong.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện và thay thế magic number, chuỗi lặp lại hoặc cờ boolean khó hiểu trong mã Java ra sao?"
+        knowledge: "Loại bỏ hằng số trần (magic literals): trích xuất số/chuỗi có ý nghĩa nghiệp vụ thành hằng số đặt tên rõ ràng kèm đơn vị (như `MAX_RETRY_COUNT`, `TIMEOUT_SECONDS`) hoặc `enum` định kiểu an toàn; thay cờ boolean truyền vào hàm (`process(true, false)`) bằng `enum` hoặc tách thành các phương thức đặt tên tường minh."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi con số trần (trừ `0`, `1` hiển nhiên trong ngữ cảnh đếm), chuỗi lặp lại nhiều nơi hoặc tham số `boolean` làm mờ ý nghĩa đều cần được thay thế bằng hằng số có tên kèm đơn vị, `enum` định kiểu an toàn hoặc các phương thức đặt tên tường minh.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Magic number & chuỗi lặp lại**:
+            - Trích xuất thành `static final` đặt tên theo **ý nghĩa nghiệp vụ và đơn vị đo** (`CONNECT_TIMEOUT_MS`, `MAX_LOGIN_ATTEMPTS`) hoặc dùng `Duration.ofSeconds(30)` để kiểu dữ liệu tự mang đơn vị.
+            - Chuỗi trạng thái lặp lại (`"PENDING"`, `"APPROVED"`) chuyển thành `enum` để trình biên dịch kiểm tra chính tả và tính đầy đủ trong `switch`.
+          - **Loại bỏ cờ `boolean` (Flag Argument)**:
+            - Lời gọi `generateReport(order, true, false)` buộc người đọc phải mở định nghĩa hàm mới hiểu nghĩa của `true`/`false`.
+            - Giải pháp: tách thành hai hàm riêng (`generateDetailedReport`, `generateSummaryReport`) hoặc truyền `enum ReportDetailLevel`.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // Tránh: magic number không đơn vị + boolean flag
+          // retryClient.execute(req, 3, 5000, true);
+
+          // Nên: hằng số rõ đơn vị + enum tường minh
+          private static final int MAX_RETRY_ATTEMPTS = 3;
+          private static final Duration RETRY_BACKOFF = Duration.ofSeconds(5);
+
+          public enum IdempotencyMode { ENFORCE_IDEMPOTENT, ALLOW_DUPLICATE }
+
+          retryClient.execute(req, MAX_RETRY_ATTEMPTS, RETRY_BACKOFF, IdempotencyMode.ENFORCE_IDEMPOTENT);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Đừng trích xuất hằng số một cách máy móc kiểu `private static final int THREE = 3;` — tên hằng số phải diễn đạt *vai trò nghiệp vụ* chứ không lặp lại giá trị số.
+          - Nếu một hằng số chỉ mang ý nghĩa ở đúng một lớp nghiệp vụ, hãy giữ phạm vi `private` tại lớp đó thay vì gom tất cả vào một class `Constants` khổng lồ gây phụ thuộc chéo toàn dự án.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một method có nhiều nhánh và mức lồng nhau, bạn đánh giá độ phức tạp và lên phương án refactor như thế nào?"
+        knowledge: "Kiểm soát Cyclomatic & Cognitive Complexity: phát hiện kim tự tháp `if/else` lồng sâu, vòng lặp lồng vòng lặp và điều kiện ghép phức tạp; refactor bằng kỹ thuật Guard Clause (return/throw sớm), trích xuất hàm điều kiện có tên rõ nghĩa, dùng `switch` expression hoặc mẫu Strategy/Map thay cho chuỗi `if-else` dài."
+        answer: |
+          **1. Trả lời trực diện**
+          Độ phức tạp của method được đánh giá qua hai góc độ: **Cyclomatic Complexity** (số đường thực thi độc lập, quyết định số test case tối thiểu) và **Cognitive Complexity** (mức độ khó hiểu cho người đọc do lồng ghép nhánh/vòng lặp sâu). Khi hai chỉ số này tăng cao, cần refactor bằng Guard Clause, tách hàm con có nghĩa và chuyển nhánh rẽ dài sang `switch` expression hoặc Strategy/Map.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Bước 1 — Làm phẳng luồng (Guard Clause)**: Đảo ngược điều kiện lỗi/ngoại lệ để `return` hoặc `throw` sớm ở đầu hàm, loại bỏ "kim tự tháp `if/else`" lồng nhau 3–4 tầng.
+          - **Bước 2 — Nâng cấp mức trừu tượng**: Gói điều kiện boolean dài (`user.isActive() && !user.isLocked() && ...`) thành một hàm `private boolean isEligibleForDiscount(...)` để luồng chính đọc như văn xuôi.
+          - **Bước 3 — Thay chuỗi `if-else` phình to**: Dùng `switch` expression (Java 17+) khi ánh xạ enum/sealed type, hoặc bảng tra cứu `Map<RuleType, Handler>` / Strategy pattern khi số nhánh nghiệp vụ có xu hướng tăng thêm.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          public Discount calculateDiscount(Order order) {
+              if (order == null || order.isEmpty()) {
+                  return Discount.NONE;
+              }
+              if (!order.customer().isVerified()) {
+                  throw new IllegalStateException("Customer must be verified");
+              }
+              return switch (order.tier()) {
+                  case GOLD -> Discount.percent(15);
+                  case SILVER -> Discount.percent(8);
+                  case STANDARD -> Discount.NONE;
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Phân biệt rõ hai chỉ số: một `switch` 10 nhánh phẳng có Cyclomatic Complexity cao nhưng Cognitive Complexity thấp (rất dễ đọc), ngược lại 3 vòng `if` lồng nhau có Cognitive Complexity rất cao.
+          - Không tách hàm vụn vặt đến mức mỗi hàm 1 dòng vô nghĩa làm người đọc phải nhảy qua lại quá nhiều file; mỗi hàm tách ra phải đại diện một khái niệm hoàn chỉnh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thống nhất quy tắc import, thứ tự khai báo thành viên và định dạng mã nguồn để giảm nhiễu trong code review ra sao?"
+        knowledge: "Chuẩn hóa bố cục mã nguồn: cấm wildcard import (`import java.util.*;`) và loại bỏ unused import; thống nhất thứ tự thành viên trong class (hằng số -> trường -> constructor -> method public -> method private theo trình tự đọc từ trên xuống); giao hoàn toàn định dạng khoảng trắng/xuống dòng/thụt lề cho auto-formatter (như Spotless/google-java-format)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để loại bỏ hoàn toàn các nhận xét vụn vặt về khoảng trắng, xuống dòng trong code review, nhóm cần tách biệt hai phần: **giao 100% formatting và import cho công cụ tự động** (như Spotless kết hợp `google-java-format` hoặc Palantir Java Format), và **thống nhất quy tắc bố cục đọc từ trên xuống** cho thứ tự thành viên trong class.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Quy tắc Import**:
+            - Cấm wildcard import (`import java.util.*;`) vì dễ gây xung đột tên âm thầm khi thêm class mới ở package khác (như `java.util.Date` vs `java.sql.Date`).
+            - Xóa toàn bộ unused import và nhóm import theo thứ tự cố định (thư viện chuẩn, thư viện ngoài, nội bộ) bằng IDE/formatter.
+          - **Thứ tự thành viên trong Class (Stepdown Rule)**:
+            1. Hằng số (`static final`)
+            2. Trường dữ liệu (`fields`)
+            3. Constructor / static factory method
+            4. Method `public` (giao diện chính của class)
+            5. Method `private` đặt ngay dưới method `public` gọi nó để đọc liền mạch từ trên xuống như một bài báo.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          public class InvoiceService {
+              private static final BigDecimal VAT_RATE = new BigDecimal("0.10");
+
+              private final InvoiceRepository repository;
+
+              public InvoiceService(InvoiceRepository repository) {
+                  this.repository = repository;
+              }
+
+              public Invoice issue(Order order) {
+                  BigDecimal totalWithVat = applyVat(order.subtotal());
+                  return repository.save(Invoice.of(order.id(), totalWithVat));
+              }
+
+              private BigDecimal applyVat(BigDecimal amount) {
+                  return amount.multiply(BigDecimal.ONE.add(VAT_RATE));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Tuyệt đối không cấu hình định dạng kiểu "ai thích IDE nào dùng formatter mặc định của IDE đó", vì chỉ cần một lập trình viên bật auto-format toàn file là diff của PR sẽ nát và che mất logic thật sự.
+          - Chốt chuẩn bằng file cấu hình dùng chung trong Git (`.editorconfig` + plugin build) thay vì tài liệu Wiki chỉ để đọc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định phần nào cần JavaDoc, comment hay README và cách viết tài liệu để giải thích ý định thiết kế như thế nào?"
+        knowledge: "Nguyên tắc viết tài liệu theo giá trị: để tên biến/hàm tự giải thích cái gì (`what`), chỉ viết inline comment để giải thích lý do (`why` — đánh đổi kiến trúc, workaround, bất biến không hiển nhiên); viết JavaDoc cho public API/contract dùng chung (mô tả điều kiện biên, nullability, ngoại lệ); và dùng README/ADR ghi kiến trúc tổng thể cùng hướng dẫn chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy tắc cốt lõi là **mã nguồn tự giải thích "cái gì" (`What`) và "như thế nào" (`How`), còn tài liệu chỉ tập trung giải thích "tại sao" (`Why`) và các hợp đồng không hiển nhiên**. Mỗi loại tài liệu (JavaDoc, inline comment, README/ADR) đảm nhận một tầng thông tin khác nhau để tránh trùng lặp và lỗi thời.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+
+          | Hình thức | Đối tượng & Mục đích | Nội dung nên viết |
+          |---|---|---|
+          | **JavaDoc** | Public API, interface dùng chung giữa module, SDK | Hợp đồng sử dụng: điều kiện biên, giá trị trả về khi rỗng, ngoại lệ ném ra, thread-safety |
+          | **Inline comment** | Đoạn logic cục bộ có lý do đặc biệt | Giải thích *tại sao* chọn giải pháp lạ, workaround bug thư viện (kèm mã ticket), bất biến cần giữ |
+          | **README / ADR** | Cả repository hoặc quyết định kiến trúc liên module | Mục tiêu dịch vụ, cách chạy local/test, cấu hình môi trường và đánh đổi kiến trúc (ADR) |
+
+          - Tuyệt đối tránh comment thừa lặp lại câu lệnh (`// tăng counter lên 1` ngay trên `counter++`) vì chỉ làm tăng gánh nặng bảo trì.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          /**
+           * Reserves inventory units for an order without committing final stock deduction.
+           *
+           * @throws InsufficientStockException if available quantity is smaller than requested
+           */
+          public ReservationId reserveStock(UUID sku, int quantity) {
+              // Acquire pessimistic lock in sorted SKU order to prevent circular deadlocks across items
+              return stockRepository.lockAndReserve(sku, quantity);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi review PR, nếu thấy một khối code phải viết 5 dòng comment để giải thích *nó đang làm gì*, đó là dấu hiệu cần tách hàm đặt tên rõ nghĩa thay vì giữ comment.
+          - ADR (Architecture Decision Record) rất hiệu quả để trả lời câu hỏi "tại sao hồi đó nhóm không chọn thư viện X" cho người mới gia nhập sau 1–2 năm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi comment hoặc tài liệu không còn khớp với mã sau một lần refactor, bạn phát hiện và xử lý sự lệch nhau như thế nào?"
+        knowledge: "Phòng chống stale comments/docs: bắt buộc kiểm tra và cập nhật JavaDoc/comment/README trong cùng PR sửa mã; kiểm tra JavaDoc link/param bằng công cụ build (`javadoc` lint/Werror), xóa ngay comment mã nguồn đã chú thích (commented-out code — tin vào Git) và thay comment giải thích logic rối bằng việc tách hàm rõ nghĩa."
+        answer: |
+          **1. Trả lời trực diện**
+          Comment sai lệch nguy hiểm hơn không có comment vì nó đánh lừa người đọc và dẫn đến sửa lỗi sai hướng. Cách xử lý bền vững là kết hợp **quy trình review đồng bộ trong cùng PR**, **kiểm tra tự động ở bước build** (`javadoc` lint) và **chủ động xóa bỏ mã chú thích thừa hoặc comment lỗi thời**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Ngăn chặn ngay tại PR (Definition of Done)**: Reviewer phải coi JavaDoc, inline comment và README là một phần của phạm vi thay đổi; PR sửa hành vi hoặc tham số nhưng bỏ quên tài liệu không được merge.
+          - **Phát hiện tự động bằng công cụ**:
+            - Bật `Xdoclint` / fail-on-error cho `maven-javadoc-plugin` (hoặc plugin IDE/Checkstyle) để bắt ngay `@param`, `@return`, `@throws` hoặc `{@link ...}` trỏ tới tham số/lớp đã đổi tên hoặc bị xóa.
+          - **Xử lý khi phát hiện lệch pha trong codebase cũ**:
+            - Kiểm chứng lại bằng code thực tế, git history (`git log -S` / `git blame`) và unit test để biết ý định đúng hiện tại.
+            - Xóa ngay các đoạn mã đã comment (`// oldMethod();`) vì lịch sử đã được Git lưu trữ; nếu comment diễn tả logic rối, hãy refactor tách hàm rồi xóa comment đó.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```xml
+          <!-- Maven tự động fail build nếu JavaDoc @param/@return lệch chữ ký method -->
+          <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-javadoc-plugin</artifactId>
+              <configuration>
+                  <doclint>all</doclint>
+                  <failOnError>true</failOnError>
+              </configuration>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Một nguồn gây lệch tài liệu thầm lặng khác là câu mô tả sai về cấu hình mặc định trong `README.md` (ví dụ đổi timeout trong `application.yml` nhưng quên sửa README); nên dẫn chiếu thẳng về khóa cấu hình chuẩn hoặc sinh tài liệu API tự động (OpenAPI từ code/test).
+          - Khi thấy comment `TODO` không gắn mã ticket hoặc bối cảnh ngày tạo, hãy xác minh và dọn dẹp hoặc tạo issue theo dõi cụ thể thay để trôi nổi vô thời hạn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thực hành ngôn ngữ Java, quản lý tài nguyên và thư viện"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn giữa Stream API và vòng lặp thông thường thế nào để ưu tiên mã dễ đọc, dễ gỡ lỗi và hiệu năng phù hợp?"
+        knowledge: "Cân bằng Stream API vs vòng lặp truyền thống: dùng Stream cho chuỗi biến đổi tuyến tính ngắn gọn (`filter`, `map`, `collect`) không có tác dụng phụ; ưu tiên vòng lặp `for` khi có nhiều biến trạng thái tích lũy, logic rẽ nhánh phức tạp, cần xử lý checked exception, `break`/`continue` sớm hoặc tối ưu vòng nóng tránh cấp phát đối tượng."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn Stream API cho các phép biến đổi dữ liệu tuyến tính, ngắn gọn và không tạo tác dụng phụ; chọn vòng lặp `for` truyền thống khi logic có nhiều biến tích lũy, rẽ nhánh phức tạp, cần dừng sớm (`break`/`return`), xử lý checked exception hoặc nằm trong đường dẫn nóng cần tối ưu cấp phát bộ nhớ.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+
+          | Tiêu chí | Stream API | Vòng lặp `for` / `while` |
+          |---|---|---|
+          | Biến đổi tuyến tính (`filter`/`map`/`collect`) | Rất súc tích, khai báo rõ ý định | Dài dòng hơn với biến danh sách tạm |
+          | Nhiều biến trạng thái / cần `break` | Khó viết, dễ lạm dụng `AtomicReference` | Tự nhiên, rõ ràng, thoát sớm trực tiếp |
+          | Debug & Stack trace | Khó đặt breakpoint từng bước, stack sâu | Đặt breakpoint từng dòng và inspect biến dễ |
+          | Checked exception & vòng nóng | Cần wrapper lambda; cấp phát pipeline | Xử lý `try/catch` thẳng; không tốn overhead |
+
+          - Quy tắc thực chiến: mỗi pipeline Stream tối đa 3–5 bước đơn giản và tuyệt đối không thay đổi trạng thái bên ngoài (`side-effect`) bên trong `forEach`/`map`.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // Nên dùng Stream: lọc + ánh xạ tuyến tính không side-effect
+          List<String> activeEmails = users.stream()
+                  .filter(User::isActive)
+                  .map(User::email)
+                  .toList();
+
+          // Nên dùng for-loop: cần kiểm tra điều kiện dừng sớm và ném checked exception
+          for (Path configFile : candidatePaths) {
+              if (Files.exists(configFile)) {
+                  return parseConfig(configFile);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không dùng `.parallelStream()` bừa bãi trong ứng dụng web/Spring vì nó dùng chung `ForkJoinPool.commonPool()`, dễ gây nghẽn toàn bộ hệ thống khi tác vụ có I/O blocking.
+          - Đừng cố nhồi nhiều vòng `flatMap` lồng ghép và biểu thức 3 ngôi vào một chuỗi Stream dài hàng chục dòng chỉ để "trông hiện đại" — mã khó đọc hơn vòng lặp thuần rất nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế equals, hashCode và toString cho value object so với entity được quản lý bởi ORM như thế nào?"
+        knowledge: "Hai quy tắc khác biệt hoàn toàn: Value Object so sánh theo giá trị tất cả thuộc tính bất biến (tự động với `record`); ngược lại JPA/ORM Entity có định danh thay đổi trước/sau khi persist và proxy lazy-loading nên tuyệt đối không dùng các trường thay đổi hay quan hệ `@OneToMany` trong `equals`/`hashCode`/`toString`, mà bám theo natural key bất biến hoặc chiến lược ID hợp lý tránh đệ quy vô hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Value Object và ORM Entity có bản chất đồng nhất hoàn toàn khác nhau: Value Object so sánh theo toàn bộ thuộc tính giá trị bất biến (lý tưởng với Java `record`), còn JPA/ORM Entity đại diện cho thực thể có vòng đời thay đổi nên không được đưa các trường mutable hay quan hệ lazy vào `equals`, `hashCode` và `toString`.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Value Object (`Money`, `EmailAddress`)**:
+            - Hai đối tượng bằng nhau khi mọi thuộc tính bên trong bằng nhau; khi dùng `record`, compiler tự sinh `equals`, `hashCode`, `toString` chuẩn xác.
+          - **JPA / Hibernate Entity**:
+            - Nếu đưa ID tự tăng (`@GeneratedValue`) vào `hashCode`, hash của entity sẽ đổi sau khi `persist` (từ `null` thành `1L`), khiến entity biến mất nếu nằm trong `HashSet`/`HashMap`.
+            - Nếu đưa quan hệ `@OneToMany` / `@ManyToOne` lazy vào `equals`/`toString`, dễ gây `LazyInitializationException` ngoài session, kích hoạt truy vấn N+1 hoặc `StackOverflowError` do tham chiếu hai chiều.
+            - Giải pháp chuẩn: dùng natural key bất biến (UUID sinh sẵn phía ứng dụng trước khi persist) hoặc dùng `getClass().hashCode()` ổn định khi so sánh ID khác null, và loại trừ toàn bộ quan hệ lazy khỏi `toString()`.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // Value Object: so sánh theo giá trị bất biến
+          public record Money(BigDecimal amount, Currency currency) {}
+
+          // JPA Entity: chỉ giữ định danh/trường cơ bản, tránh trường quan hệ trong equals/hashCode/toString
+          @Entity
+          public class OrderEntity {
+              @Id
+              private UUID id = UUID.randomUUID();
+
+              @Override
+              public boolean equals(Object o) {
+                  return this == o || (o instanceof OrderEntity other && Objects.equals(id, other.id));
+              }
+
+              @Override
+              public int hashCode() { return Objects.hashCode(id); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Cẩn thận khi dùng Lombok `@Data` trên JPA `@Entity` — đây là lỗi kinh điển vì `@Data` tự sinh `equals`/`hashCode`/`toString` trên *tất cả* các field kể cả collection quan hệ lazy.
+          - Khi viết `equals` cho Entity có khả năng bị Hibernate tạo subclass proxy, dùng `instanceof` hoặc `Hibernate.getClass(this) == Hibernate.getClass(o)` thay vì `getClass() == o.getClass()`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đặt ranh giới và quy ước chuyển đổi giữa entity, DTO và model nghiệp vụ để tránh phụ thuộc sai tầng ra sao?"
+        knowledge: "Tách biệt mô hình theo tầng (Boundary Isolation): không trả trực tiếp JPA Entity ra Controller/REST API (tránh lộ cấu trúc bảng, lỗi lazy-loading ngoài session và lỗ hổng mass assignment); đặt mapper rõ ràng tại ranh giới tầng (MapStruct hoặc hàm chuyển đổi tường minh) để Domain Model không phụ thuộc Jackson/JPA annotation."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi tầng nên có mô hình dữ liệu đúng vai trò của nó: DTO ở tầng giao tiếp ngoài (API/message), Domain Model ở tầng nghiệp vụ và Entity ở tầng lưu trữ, với bộ chuyển đổi (mapper) đặt rõ ràng tại ranh giới tầng để tuyệt đối không làm rò rỉ JPA Entity ra REST API hay kéo annotation hạ tầng vào logic nghiệp vụ.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Vì sao cấm trả/nhận trực tiếp JPA Entity tại Controller**:
+            - Dễ gặp lỗ hổng **Mass Assignment** (client gửi thêm field như `role=ADMIN` hoặc `balance` để ghi đè vào entity).
+            - Gây `LazyInitializationException` hoặc lộ thông tin nhạy cảm (`passwordHash`, cột audit nội bộ) khi Jackson serialize.
+            - Trói chặt hợp đồng API bên ngoài với schema bảng CSDL, khiến việc tách/gộp cột DB làm vỡ API client.
+          - **Quy ước đặt Mapper**:
+            - Đặt Mapper ở tầng adapter/web hoặc persistence (như MapStruct compile-time hoặc static factory/mapper class riêng), tránh dùng reflection runtime (`BeanUtils.copyProperties`) âm thầm bỏ qua field sai tên.
+            - Với các CRUD đơn giản có thể gom Domain Model và Entity nếu đội nhỏ, nhưng ranh giới **Entity <-> API DTO** luôn phải tách biệt dứt khoát.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // Web Adapter chuyển Request DTO -> Command và Domain -> Response DTO
+          @PostMapping("/orders")
+          public OrderResponse create(@Valid @RequestBody CreateOrderRequest request) {
+              CreateOrderCommand command = orderWebMapper.toCommand(request);
+              Order created = orderService.createOrder(command);
+              return orderWebMapper.toResponse(created);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Tránh dùng `BeanUtils.copyProperties` trong mã sản phẩm vì mất an toàn kiểu lúc biên dịch và dễ bỏ sót mapping khi refactor đổi tên field DTO.
+          - Tách biệt mô hình không có nghĩa là tạo 4 lớp DTO giống hệt nhau một cách hình thức cho mọi truy vấn đọc; có thể dùng projection DTO thẳng ở tầng query cho các màn hình danh sách chỉ đọc (CQRS nhẹ).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong mã đa luồng, bạn thiết lập quy tắc về shared state, thread safety và vòng đời tài nguyên như thế nào?"
+        knowledge: "An toàn đồng thời trong Java: ưu tiên trạng thái bất biến và cô lập luồng thay vì chia sẻ biến thay đổi được; nếu bắt buộc chia sẻ, dùng cấu trúc thread-safe chuẩn (`ConcurrentHashMap`, `Atomic*`) hoặc đồng bộ hóa với phạm vi khóa nhỏ nhất; đặt tên rõ cho `ExecutorService`/thread pool có giới hạn hàng đợi và đóng tài nguyên khi tắt ứng dụng."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy tắc vàng cho mã đa luồng là **hạn chế tối đa trạng thái chia sẻ có thể thay đổi (mutable shared state)**: ưu tiên dữ liệu bất biến và biến cục bộ theo luồng; khi bắt buộc chia sẻ thì dùng công cụ chuẩn của `java.util.concurrent`, đồng thời luôn giới hạn dung lượng và quản lý vòng đời đóng sạch cho mọi thread pool.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Thiết kế trạng thái an toàn đồng thời**:
+            - Giữ bean service/controller ở trạng thái **stateless** (không chứa field mutable lưu dữ liệu theo request).
+            - Nếu cần bộ đếm hay bảng cache chia sẻ, dùng `AtomicInteger`, `LongAdder`, `ConcurrentHashMap` (chú ý các thao tác tổ hợp như `computeIfAbsent` để bảo đảm nguyên tử thay vì `get` rồi `put`).
+            - Khi phải dùng `synchronized` hoặc `ReentrantLock`, giữ vùng khóa cực nhỏ và không thực hiện I/O mạng bên trong vùng khóa.
+          - **Quản trị Thread Pool & ExecutorService**:
+            - Tránh `Executors.newFixedThreadPool` hoặc `newCachedThreadPool` mặc định (vì hàng đợi không giới hạn hoặc số thread không giới hạn dễ gây `OutOfMemoryError`).
+            - Dùng `ThreadPoolExecutor` (hoặc cấu hình `ThreadPoolTaskExecutor`) có tên thread rõ ràng (`payout-worker-%d`), giới hạn queue, chính sách `RejectedExecutionHandler` và gọi `shutdown()`/`awaitTermination()` khi tắt ứng dụng.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // Thao tác nguyên tử trên ConcurrentHashMap thay vì check-then-act rời rạc
+          rateCounters.computeIfAbsent(clientId, key -> new LongAdder()).increment();
+
+          // Thread pool có giới hạn và tên thread phục vụ thread dump
+          ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                  4, 8, 60L, TimeUnit.SECONDS,
+                  new ArrayBlockingQueue<>(200),
+                  Thread.ofPlatform().name("webhook-worker-", 0).factory(),
+                  new ThreadPoolExecutor.CallerRunsPolicy());
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - `ConcurrentHashMap` bảo đảm từng lời gọi đơn lẻ an toàn luồng, nhưng chuỗi `if (!map.containsKey(k)) map.put(k, v)` vẫn bị race condition — đây là câu hỏi phỏng vấn kinh điển.
+          - Với `ThreadLocal` (kể cả `SimpleDateFormat` cũ hoặc context tự tạo), luôn gọi `.remove()` trong khối `finally` khi chạy trên thread pool để tránh rò rỉ dữ liệu sang request sau và rò rỉ bộ nhớ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn áp dụng try-with-resources, quản lý transaction và dọn dẹp tài nguyên trong Java theo quy ước nào?"
+        knowledge: "Quản lý tài nguyên không rò rỉ: mọi đối tượng `AutoCloseable` (stream I/O, JDBC connection, HTTP response body) bắt buộc đóng bằng `try-with-resources`; giữ phạm vi `@Transactional` ngắn gọn ở tầng service, không thực hiện lời gọi mạng chậm bên trong transaction CSDL và tách rõ transaction đọc (`readOnly = true`) với ghi."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi tài nguyên `AutoCloseable` (file stream, JDBC connection, HTTP response stream) phải luôn nằm trong `try-with-resources` để bảo đảm đóng ngay kể cả khi có ngoại lệ; song song đó, transaction CSDL phải được giữ ngắn gọn ở tầng service, tách rõ luồng đọc/ghi và tuyệt đối không ôm lời gọi mạng chậm bên trong.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Dọn dẹp tài nguyên bằng `try-with-resources`**:
+            - Tự động sinh khối đóng theo thứ tự ngược lại lúc khai báo và giữ lại *suppressed exception* nếu cả thân `try` lẫn `close()` đều ném lỗi (vượt trội hơn `try/finally` thủ công).
+            - Chú ý với `Files.lines(path)` hoặc `Stream` dữ liệu từ DB: `Stream` cũng triển khai `AutoCloseable` và giữ file descriptor/cursor mở nếu không bọc `try-with-resources`.
+          - **Quy ước quản lý Transaction (`@Transactional`)**:
+            - Đặt ranh giới transaction ở tầng UseCase/Service, không đặt ở Controller hay trong từng method Repository nhỏ lẻ dễ tạo nhiều transaction rời rạc.
+            - Gắn `@Transactional(readOnly = true)` cho các hàm truy vấn để bỏ qua dirty-checking của Hibernate và cho phép định tuyến sang read-replica nếu có.
+            - Đẩy lời gọi REST/gRPC bên ngoài ra khỏi transaction CSDL để tránh giữ connection pool và row lock khi mạng chậm gây cạn pool.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          public long countErrorLines(Path logFile) throws IOException {
+              try (Stream<String> lines = Files.lines(logFile, StandardCharsets.UTF_8)) {
+                  return lines.filter(line -> line.contains("ERROR")).count();
+              }
+          }
+
+          @Transactional(readOnly = true)
+          public OrderSummary getOrderSummary(UUID orderId) {
+              return orderRepository.findSummaryById(orderId)
+                      .orElseThrow(() -> new OrderNotFoundException(orderId));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Một bẫy Spring kinh điển là **self-invocation**: gọi một method có `@Transactional` từ một method khác *trong cùng class* sẽ đi qua `this` thay vì proxy nên transaction không được kích hoạt.
+          - Nếu cần phát sự kiện sang Kafka/Email sau khi cập nhật DB, hãy dùng `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` hoặc Outbox Pattern thay vì gửi tin nhắn ngay giữa transaction.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi thêm thư viện bên thứ ba, bạn đánh giá tính cần thiết, khả năng bảo trì và ảnh hưởng đến API công khai như thế nào?"
+        knowledge: "Quy chuẩn quản trị dependency: cân nhắc tự viết vài dòng chuẩn Java JDK thay vì kéo cả thư viện lớn cho một hàm nhỏ; đánh giá cộng đồng duy trì, lịch sử lỗ hổng CVE, giấy phép (license) và kích thước transitive dependencies; đồng thời bao bọc (wrap) thư viện sau interface nội bộ để không làm rò rỉ kiểu của thư viện ra public API của module."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc thêm thư viện bên thứ ba là quyết định kỹ thuật có chi phí dài hạn, không chỉ là tiện ích nhất thời. Cần đánh giá tính cần thiết so với JDK chuẩn, kiểm tra sức khỏe bảo trì/bảo mật/license, và bao bọc thư viện sau abstraction nội bộ để không làm rò rỉ kiểu ngoài vào public API của hệ thống.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Bước 1 — Tính cần thiết**: Nếu chỉ cần thao tác nhỏ như kiểm tra chuỗi rỗng, sao chép stream hay JSON đơn giản mà JDK chuẩn (Java 17/21 `String.isBlank`, `InputStream.transferTo`, `List.of`) đã hỗ trợ tốt, không kéo cả thư viện nặng như Apache Commons hay Guava.
+          - **Bước 2 — Đánh giá rủi ro chuỗi cung ứng**:
+            - Tần suất release, cộng đồng bảo trì còn hoạt động không, có lịch sử vá CVE nhanh không.
+            - Giấy phép mã nguồn mở tương thích (MIT/Apache-2.0 an toàn; cảnh giác GPL/AGPL có tính lây lan vào mã thương mại).
+            - Số lượng *transitive dependencies* kéo theo có gây xung đột phiên bản (dependency hell) không.
+          - **Bước 3 — Cô lập khỏi Public API**:
+            - Không để tham số hay kiểu trả về của thư viện ngoài (như `com.fasterxml.jackson.databind.JsonNode` hay `okhttp3.Response`) xuất hiện ở signature của service/domain interface; hãy bọc sau Adapter/Port nội bộ.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // Domain/Application định nghĩa Port trung lập, không lộ kiểu của thư viện PDF/HTTP ngoài
+          public interface DocumentRenderer {
+              byte[] renderPdf(InvoiceDocument document);
+          }
+
+          // Adapter mới phụ thuộc thư viện bên thứ ba cụ thể
+          final class OpenHtmlToPdfRenderer implements DocumentRenderer {
+              @Override
+              public byte[] renderPdf(InvoiceDocument document) { /* gọi thư viện ngoài */ return new byte[0]; }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Luôn kiểm tra tự động lỗ hổng dependency trong CI (như OWASP Dependency-Check, Trivy hoặc Dependabot) và khóa phiên bản tập trung qua `dependencyManagement` / Gradle Version Catalog (`libs.versions.toml`).
+          - Đừng chọn hai thư viện làm cùng một việc trong cùng repository (ví dụ vừa dùng Gson vừa dùng Jackson, hoặc vừa Log4j vừa Logback API trực tiếp) vì làm phình artifact và khó thống nhất cấu hình.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quy chuẩn kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn đặt tên và tổ chức unit test ra sao để người đọc hiểu hành vi được kiểm chứng và nguyên nhân khi test thất bại?"
+        knowledge: "Chuẩn viết Unit Test dễ đọc: đặt tên theo hành vi và kỳ vọng (như `shouldThrowExceptionWhenBalanceInsufficient` hoặc `@DisplayName` rõ ràng), cấu trúc nhất quán theo 3 phần `Arrange-Act-Assert` (`Given-When-Then`), mỗi test tập trung xác minh một kịch bản logic và dùng assertion có thông điệp rõ ràng (như AssertJ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Unit test là tài liệu sống mô tả hành vi hệ thống, vì vậy mỗi test phải đọc hiểu ngay **điều kiện đầu vào, hành động thực hiện và kết quả kỳ vọng** thông qua tên test mô tả hành vi, cấu trúc 3 bước `Arrange-Act-Assert` tách bạch và thông điệp assertion rõ ràng khi thất bại.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Quy ước đặt tên theo hành vi**: Tránh đặt tên chung chung kiểu `testCalculate1` hay `testOrderService`; hãy nêu rõ kịch bản và kết quả (`shouldRejectOrderWhenStockInsufficient` hoặc `calculateDiscount_goldCustomer_returnsFifteenPercent`, kết hợp `@DisplayName` tiếng Việt/Anh súc tích nếu nhóm thống nhất).
+          - **Cấu trúc 3 phần `Arrange - Act - Assert` (Given - When - Then)**:
+            - *Arrange*: Chuẩn bị dữ liệu và stub tối thiểu chỉ cho test case này.
+            - *Act*: Thực thi đúng một hành vi/phương thức cần kiểm chứng.
+            - *Assert*: Kiểm tra kết quả với AssertJ (`assertThat(...).isEqualTo(...)`) để khi fail báo rõ giá trị thực tế vs kỳ vọng thay vì `assertTrue(a == b)` chỉ báo `expected true but was false`.
+          - **Cô lập từng kịch bản**: Mỗi method test một hành vi logic duy nhất (hoặc dùng `@ParameterizedTest` cho nhiều bộ input cùng một quy tắc) để khi test đỏ biết ngay nhánh nào hỏng.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          @Test
+          void shouldThrowInsufficientBalanceWhenWithdrawExceedsAvailableFunds() {
+              // Arrange
+              Account account = Account.withBalance(Money.vnd(100_000));
+
+              // Act & Assert
+              assertThatThrownBy(() -> account.withdraw(Money.vnd(150_000)))
+                      .isInstanceOf(InsufficientBalanceException.class)
+                      .hasMessageContaining("150000");
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không dùng `assertTrue(list.size() == 2)` hay `try/catch` thủ công để kiểm tra exception; dùng `assertThat(list).hasSize(2)` và `assertThatThrownBy(...)` giúp log lỗi trong CI chẩn đoán ngay lập tức.
+          - Tránh viết logic `if/for` phức tạp bên trong hàm test vì bản thân code test cũng có thể chứa bug — test phải thẳng và dễ kiểm chứng bằng mắt thường.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế dữ liệu kiểm thử, fixture và mock như thế nào để test độc lập, ổn định và dễ bảo trì?"
+        knowledge: "Chống test giòn (flaky) và khó bảo trì: tạo fixture tối giản theo từng test bằng Test Data Builder (tránh file dữ liệu khổng lồ dùng chung bị sửa chéo); không phụ thuộc đồng hồ thực (`Clock` tiêm vào), thứ tự chạy hay trạng thái tĩnh; chỉ mock ở ranh giới hệ thống ngoài/I/O thay vì mock mọi lớp nội bộ gây gắn chặt với cài đặt."
+        answer: |
+          **1. Trả lời trực diện**
+          Test ổn định và dễ bảo trì đòi hỏi ba nguyên tắc: **dữ liệu khởi tạo tối giản và cô lập theo từng test** (qua Test Data Builder), **loại bỏ phụ thuộc môi trường không xác định** (đồng hồ, ngẫu nhiên, thứ tự chạy), và **chỉ mock tại ranh giới phụ thuộc ngoài/I/O** thay vì mock chằng chịt mọi lớp nội bộ.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Dữ liệu kiểm thử (Fixture & Builder)**:
+            - Dùng Test Data Builder với giá trị mặc định hợp lệ, từng test chỉ override đúng field liên quan đến kịch bản mình kiểm tra.
+            - Tránh file SQL/JSON fixture khổng lồ dùng chung cho hàng trăm test, vì sửa một dòng để thêm test mới rất dễ làm vỡ hàng loạt test cũ.
+          - **Loại bỏ nguyên nhân flaky test**:
+            - Tiêm `java.time.Clock` vào service thay vì gọi `Instant.now()` trực tiếp để đóng băng thời gian trong test.
+            - Không dùng biến `static` mutable dùng chung giữa các test và bảo đảm mỗi test chạy độc lập theo mọi thứ tự.
+          - **Chiến lược Mock hợp lý**:
+            - Giữ các domain object/value object dùng bản thật; chỉ mock/stub các cổng ra ngoài như HTTP client, Payment gateway, Queue hoặc Repository (trong pure unit test).
+            - Ưu tiên kiểm chứng **kết quả/trạng thái đầu ra** hơn là `verify(...)` từng lời gọi nội bộ quá chi tiết khiến test gãy mỗi lần refactor.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // Tiêm Clock cố định để kiểm tra hết hạn token chính xác tuyệt đối
+          Clock fixedClock = Clock.fixed(Instant.parse("2026-01-01T10:00:00Z"), ZoneOffset.UTC);
+          TokenService service = new TokenService(fixedClock, tokenRepository);
+
+          Order order = OrderTestBuilder.anOrder()
+                  .withStatus(OrderStatus.PAID)
+                  .build();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không gọi `Thread.sleep(...)` để chờ xử lý bất đồng bộ trong test vì lúc máy CI bận dễ fail ngẫu nhiên (flaky); hãy dùng `Awaitility` với timeout hợp lý hoặc tách logic xử lý ra chạy đồng bộ trong unit test.
+          - Nếu một test cần đến 7–8 mock mới khởi tạo được class cần test, đó là tín hiệu thiết kế class đang vi phạm Single Responsibility chứ không phải vấn đề của công cụ mock.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân chia trách nhiệm của unit test, integration test và contract test như thế nào để bảo vệ các hợp đồng quan trọng?"
+        knowledge: "Phân tầng Test Pyramid trong dự án Java: Unit Test kiểm chứng nhanh logic nghiệp vụ và nhánh biên hoàn toàn cô lập; Integration Test (như Testcontainers) kiểm chứng truy vấn SQL, serialization, transaction và cấu hình Spring/framework thật; Contract Test bảo vệ tính tương thích schema/API giữa provider và consumer."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba tầng kiểm thử đảm nhận các vùng rủi ro bổ sung cho nhau theo mô hình Test Pyramid: **Unit Test** bảo vệ logic nghiệp vụ thuần túy với tốc độ cao; **Integration Test** xác minh sự phối hợp với cơ sở dữ liệu, framework và broker thật; còn **Contract Test** khóa chặt hợp đồng giao tiếp giữa các dịch vụ tách rời.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+
+          | Loại kiểm thử | Phạm vi xác minh chính | Đặc trưng môi trường & Tần suất |
+          |---|---|---|
+          | **Unit Test** | Quy tắc nghiệp vụ, nhánh biên, tính toán trong domain/service | Thuần JVM, không I/O thật, chạy dưới vài giây ở mọi lần lưu/build |
+          | **Integration Test** | Câu lệnh SQL/ORM, migration, `@Transactional`, JSON serialization, security filter | Dùng Testcontainers (PostgreSQL/Kafka thật) hoặc Spring slice test ở PR/CI |
+          | **Contract Test** | Schema REST API / Event message giữa Consumer và Provider | Spring Cloud Contract / Pact / OpenAPI schema validation trước khi deploy độc lập |
+
+          - Phân chia rõ giúp tránh hai cực đoan: chỉ viết unit test mock hết DB nên query SQL sai vẫn pass xanh, hoặc cái gì cũng dựng cả Spring Context làm bộ test chạy mất 30 phút.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          @DataJpaTest
+          @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+          @Testcontainers
+          class OrderRepositoryIT {
+              @Container
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Test
+              void shouldFindOnlyExpiredPendingOrders() { /* chạy query thật trên PostgreSQL */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không dùng H2 in-memory để giả lập PostgreSQL/MySQL cho Integration Test nếu câu SQL dùng hàm/kiểu đặc thù (như `JSONB`, `ON CONFLICT`, CTE), vì H2 có thể chạy sai hành vi hoặc không bắt được lỗi cú pháp thật; hãy dùng Testcontainers.
+          - Giữ Contract Test tập trung vào *cấu trúc, kiểu dữ liệu và ngữ nghĩa hợp đồng* (tương thích ngược khi thêm/xóa trường), không biến Contract Test thành bài test trùng lặp hết logic nghiệp vụ của provider.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Code review, công cụ kiểm tra, CI và quản trị ngoại lệ"
+    questions:
+      - index: 0
+        question: "Khi review một pull request hoạt động đúng nhưng khó đọc, bạn đưa phản hồi cụ thể và thống nhất hướng sửa như thế nào?"
+        knowledge: "Kỹ năng Code Review mang tính xây dựng: phân biệt mức độ góp ý rõ ràng (`[blocker]` vs `[nit]`/`suggestion`), góp ý thẳng vào mã nguồn chứ không công kích cá nhân, giải thích lý do kỹ thuật/bảo trì đằng sau đề xuất, đưa ví dụ đoạn mã cải thiện ngắn gọn và giữ các chỉnh sửa thuần format cho công cụ tự động."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi review một PR chạy đúng nhưng khó đọc, cần tách biệt rõ nhận xét bắt buộc sửa để giữ khả năng bảo trì với góp ý mang tính tùy chọn, tập trung hoàn toàn vào mã nguồn thay vì cá nhân tác giả, giải thích tác động kỹ thuật cụ thể và đề xuất luôn đoạn mã minh họa dễ hiểu hơn.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Phân loại mức độ phản hồi (Conventional Comments)**:
+            - `[blocker]` / `[must-fix]`: Nút thắt bảo trì thật sự (hàm lồng sâu 4 tầng, tên gây hiểu nhầm nghiệp vụ, thiếu xử lý lỗi).
+            - `[suggestion]`: Đề xuất refactor để gọn hơn, có thể làm ngay hoặc mở follow-up.
+            - `[nit]`: Chỉnh sửa nhỏ không bắt buộc, không chặn merge PR.
+          - **Cấu trúc một comment chất lượng**:
+            1. *Vấn đề ở đâu*: Đoạn code hiện tại làm người đọc khó theo dõi trạng thái hoặc dễ hiểu nhầm khi bảo trì sau này.
+            2. *Lý do kỹ thuật*: Giải thích rủi ro (ví dụ tăng cognitive load, dễ bỏ sót nhánh biên khi thêm trạng thái mới).
+            3. *Đề xuất cụ thể*: Đưa snippet ngắn 3–5 dòng để tác giả hình dung ngay hướng cải thiện.
+          - **Không review lỗi format bằng tay**: Mọi vấn đề thụt lề, xuống dòng, import order giao hoàn toàn cho formatter/linter tự động.
+
+          **3. Ví dụ minh họa cụ thể**
+          > `[suggestion]` Đảo điều kiện bằng Guard Clause ở đầu vòng lặp sẽ giúp giảm 2 cấp lồng `if` và làm luồng xử lý chính phẳng hơn:
+
+          ```java
+          if (!item.isActive()) {
+              continue;
+          }
+          applyDiscount(item);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Tránh nhận xét mơ hồ kiểu *"đoạn này viết rối quá, sửa lại đi"* vì vừa thiếu tính xây dựng vừa khiến tác giả không biết phải sửa tới mức nào mới đạt.
+          - Nếu một PR có quá nhiều vấn đề cấu trúc lớn, hãy chủ động gọi trao đổi nhanh 5–10 phút thay vì thả 30 comment rải rác dễ tạo căng thẳng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý bất đồng trong code review về quy tắc đặt tên hoặc cấu trúc mã bằng cơ chế ra quyết định nào?"
+        knowledge: "Cơ chế giải quyết bất đồng không bế tắc: đối chiếu trước với bộ coding standards/ADR đã thống nhất của nhóm; nếu chưa có quy tắc, thảo luận ngắn dựa trên tính dễ đọc và chi phí thay đổi, trao quyền quyết định cuối cùng theo cơ chế Tech Lead/Code Owner khi bất phân thắng bại, rồi ghi lại quyết định vào chuẩn chung để tránh tranh luận lặp lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Bất đồng trong code review được giải quyết theo thứ bậc rõ ràng: **đối chiếu chuẩn/ADR sẵn có trước, thảo luận dựa trên chi phí bảo trì nếu là trường hợp mới, trao quyền chốt cho Code Owner/Tech Lead để không làm tắc PR, rồi chuẩn hóa kết quả thành quy tắc chung**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Bước 1 — Tra cứu chuẩn đã thống nhất**: Nếu đã có trong Coding Standards, linter rule hoặc ADR thì tuân theo chuẩn chung, không tranh luận lại sở thích cá nhân trên PR.
+          - **Bước 2 — Thảo luận nhanh dựa trên tiêu chí khách quan (Time-boxed)**:
+            - So sánh các phương án theo mức độ dễ đọc cho người mới, tính nhất quán với mã xung quanh và chi phí refactor sau này (quyết định *two-way door* dễ sửa sau không đáng kẹt PR nhiều ngày).
+          - **Bước 3 — Cơ chế chốt quyết định (Disagree and Commit)**:
+            - Nếu hai bên ngang tài ngang sức về mặt kỹ thuật, Code Owner của module hoặc Tech Lead đưa ra quyết định cuối cùng để mở khóa luồng giao hàng.
+            - Cập nhật quy tắc vừa chốt vào tài liệu chuẩn hoặc rule linter để các PR sau không lặp lại cùng một cuộc tranh luận.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```markdown
+          Quy trình xử lý tranh luận trên PR (tránh "bikeshedding"):
+          1. Kiểm tra `docs/coding-standards.md` / Checkstyle rule -> Nếu có: áp dụng ngay.
+          2. Chưa có quy tắc -> Trao đổi tối đa 15 phút dựa trên tính nhất quán module hiện tại.
+          3. Còn bất đồng -> Code Owner chốt phương án cho PR + mở PR nhỏ cập nhật `coding-standards.md` / ADR.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Bẫy lớn nhất trong review là **bikeshedding** (tranh luận hàng giờ về tên biến phụ hay phong cách nhỏ nhặt trong khi bỏ qua lỗi thiết kế/concurrency quan trọng).
+          - Luôn phân biệt giữa *chuẩn bắt buộc* (nên tự động hóa bằng Checkstyle/Error Prone) và *phong cách ưu tiên*; những gì không định lượng được rõ ràng thì không nên biến thành rào cản cứng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quy trình ghi nhận, phê duyệt và rà soát ngoại lệ đối với coding standards trong trường hợp đặc biệt như thế nào?"
+        knowledge: "Quản trị ngoại lệ minh bạch (Exception Governance): cho phép dùng `@SuppressWarnings` hoặc chú thích bỏ qua cục bộ ở mức hẹp nhất (từng dòng/method chứ không tắt cả module), bắt buộc ghi rõ lý do kỹ thuật + mã ticket theo dõi ngay tại chỗ, yêu cầu Tech Lead phê duyệt trong PR và rà soát định kỳ để dọn nợ kỹ thuật."
+        answer: |
+          **1. Trả lời trực diện**
+          Coding standards cần đủ chặt để bảo vệ chất lượng nhưng phải có cơ chế ngoại lệ minh bạch cho tình huống đặc thù (tối ưu hiệu năng vòng nóng, tương thích thư viện cũ, xử lý khẩn cấp): **chỉ miễn trừ ở phạm vi hẹp nhất, bắt buộc gắn lý do kỹ thuật + mã ticket ngay tại chỗ, phải được phê duyệt trên PR và có lịch rà soát dọn nợ định kỳ**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Giới hạn phạm vi miễn trừ**:
+            - Chỉ gắn `@SuppressWarnings("...")` hoặc comment ignore của Checkstyle/PMD ở đúng dòng hoặc method cụ thể, cấm tắt rule cho cả class hoặc toàn module.
+          - **Yêu cầu minh bạch bắt buộc**:
+            - Mọi annotation miễn trừ phải kèm comment giải thích *vì sao không thể tuân thủ ngay lúc này* và mã ticket (như `TECH-412`) để theo dõi khắc phục.
+          - **Phê duyệt & rà soát định kỳ**:
+            - PR chứa ngoại lệ bắt buộc có approve từ Tech Lead/Code Owner.
+            - Hàng quý/sprint kỹ thuật, CI hoặc script thống kê số lượng annotation ngoại lệ theo module để ưu tiên trả nợ kỹ thuật khi có điều kiện.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```java
+          // TECH-412: Tạm giữ 6 tham số để tương thích legacy payment bridge trước khi tách Command object ở Q3
+          @SuppressWarnings("checkstyle:ParameterNumber")
+          public LegacyReceipt submitLegacyPayment(
+                  String merchantId, String orderId, long amountCents,
+                  String currency, String channel, String signature) {
+              return legacyGateway.send(merchantId, orderId, amountCents, currency, channel, signature);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Tuyệt đối không dùng `@SuppressWarnings("all")` vì nó bịt miệng cả những cảnh báo lỗi nghiêm trọng phát sinh thêm về sau trong cùng method.
+          - Nếu một rule bị xin ngoại lệ liên tục ở nhiều PR hợp lệ, hãy xem xét điều chỉnh lại chính rule đó thay vì ép cả đội gắn annotation khắp nơi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tích hợp formatter, Checkstyle, PMD hoặc công cụ tương đương vào IDE, pull request và CI như thế nào?"
+        knowledge: "Tự động hóa chuẩn mã nhiều lớp: chia sẻ cấu hình formatter/EditorConfig/Checkstyle trong Git để IDE của mọi lập trình viên đồng bộ ngay khi gõ; gắn kiểm tra nhanh ở pre-commit hoặc Maven/Gradle verify (`spotless:check`, `checkstyle`, `spotbugs`/`pmd`) và chạy làm cổng bắt buộc (required status check) trên mỗi PR trong CI."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chuẩn mã được tuân thủ tự nhiên mà không tạo gánh nặng cho reviewer, cần triển khai tự động hóa theo mô hình **nhiều lớp từ IDE đến CI**: dùng chung cấu hình trong Git để đồng bộ ngay lúc gõ, cung cấp lệnh kiểm tra/sửa nhanh ở máy cá nhân, và khóa cứng bằng cổng bắt buộc trên mỗi Pull Request.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+
+          | Lớp kiểm tra | Công cụ / Cơ chế tiêu biểu | Mục tiêu |
+          |---|---|---|
+          | **IDE & Git config** | `.editorconfig`, file cấu hình Checkstyle/Spotless trong repo | Hiển thị cảnh báo và auto-format đúng chuẩn ngay khi lập trình viên lưu file |
+          | **Local build / Hook** | `./mvnw spotless:apply checkstyle:check` hoặc pre-commit hook nhẹ | Phát hiện và tự sửa lỗi format/import chỉ trong vài giây trước khi push |
+          | **CI Pull Request Gate** | `mvn verify` chạy Spotless, Checkstyle, PMD/SpotBugs/Error Prone | Làm `required status check` chặn merge nếu còn vi phạm |
+
+          - **Nguyên tắc cấu hình**: Rule file (`checkstyle.xml`, `pmd-ruleset.xml`) phải nằm trong Git của dự án (hoặc artifact versioned nội bộ) để mọi thành viên và CI dùng cùng một nguồn chân lý.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```yaml
+          # Trích GitHub Actions workflow làm cổng kiểm tra chuẩn mã trên mọi PR
+          - name: Verify formatting and static checks
+            run: ./mvnw --batch-mode spotless:check checkstyle:check pmd:check test
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không biến *pre-commit hook* ở local thành tác vụ chạy nặng mất vài phút (như chạy full integration test hoặc toàn bộ PMD), vì lập trình viên sẽ tìm cách bypass bằng `git commit --no-verify`; chỉ nên chạy format/staged check nhanh ở local và để phân tích đầy đủ trên CI.
+          - Tránh bật đồng thời hàng trăm rule mặc định của Checkstyle/PMD khi mới áp dụng vì cảnh báo giả nhiều sẽ khiến đội ngũ chán nản; hãy chọn tập rule có giá trị cao rồi mở rộng dần.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu kiểm tra chuẩn mã trên CI thất bại nhưng trên máy lập trình viên lại thành công, bạn điều tra và khắc phục sự khác biệt ra sao?"
+        knowledge: "Khắc phục lệch môi trường Local vs CI: kiểm tra phiên bản JDK, phiên bản plugin Maven/Gradle (dùng Wrapper `./mvnw` hoặc `./gradlew`), cấu hình rule file có đang trỏ ra file ngoài repo hay cache cũ không, khác biệt ký tự kết thúc dòng LF/CRLF (`.gitattributes`), và bảo đảm CI chạy build sạch không phụ thuộc cấu hình riêng trên máy cá nhân."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi CI báo fail chuẩn mã còn máy local lại xanh, nguyên nhân gần như luôn nằm ở **sự sai khác giữa hai môi trường build**: phiên bản JDK/build tool, cấu hình plugin hoặc rule file chưa đồng bộ trong Git, cache cũ ở local, hoặc khác biệt ký tự xuống dòng (CRLF/LF) giữa Windows và Linux.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Checklist điều tra theo thứ tự ưu tiên**:
+            1. **JDK & Build Tool Wrapper**: Kiểm tra `java -version` và bắt buộc dùng `./mvnw` / `./gradlew` để khóa đúng phiên bản Maven/Gradle và plugin (ví dụ `google-java-format` phụ thuộc chặt phiên bản JDK).
+            2. **Rule file & đường dẫn ngoài repo**: Xem Checkstyle/Spotless có đang đọc nhầm file cấu hình ở `~/.m2` hoặc cấu hình riêng của IDE thay vì file trong repo không.
+            3. **Ký tự kết thúc dòng & Encoding**: Máy Windows để CRLF trong khi CI Linux kiểm tra LF (Spotless thường fail vì điều này); cần khóa bằng `.gitattributes` (`* text=auto eol=lf`).
+            4. **File chưa commit hoặc cache Gradle/Maven**: Kiểm tra `git status` xem local còn file chưa push hoặc build cache cũ (`./gradlew clean check --no-build-cache`).
+
+          **3. Ví dụ minh họa cụ thể**
+          ```gitattributes
+          # .gitattributes: chuẩn hóa LF và UTF-8 trên cả Windows/macOS/CI Linux
+          * text=auto eol=lf
+          *.bat text eol=crlf
+          ```
+
+          ```powershell
+          # Tái hiện gần đúng môi trường CI tại máy cá nhân trước khi push
+          ./mvnw clean verify -Dspotless.check.skip=false
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Một nguyên nhân tinh vi khác là **merge conflict hoặc code mới ở nhánh đích (`main`)**: CI thường chạy kiểm tra trên *merge commit tạm* giữa PR và `main` mới nhất (ví dụ một PR khác vừa đổi rule Checkstyle hoặc xóa method gây unused import sau rebase).
+          - Luôn ghim (pin) rõ `version` của mọi plugin static analysis trong `pom.xml`/`build.gradle` thay vì để mặc định, tránh việc build tự tải bản mới làm gãy CI bất ngờ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi áp dụng chuẩn mới cho codebase Java hiện hữu, bạn phân chia phạm vi, xử lý baseline và tránh gây nhiễu lịch sử Git như thế nào?"
+        knowledge: "Chiến lược áp dụng chuẩn trên Legacy Codebase: dùng công cụ hỗ trợ baseline/ratchet (như Diff-only lint hoặc baseline file chỉ chặn vi phạm mới trên code chạm tới/file mới); nếu format hàng loạt, tách thành một commit chuyên biệt riêng và đăng ký hash commit đó vào `.git-blame-ignore-revs` để không làm mất dấu `git blame`."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ sửa hàng loạt toàn bộ codebase cũ lẫn lộn vào các PR tính năng vì sẽ tạo xung đột merge và phá hỏng `git blame`. Chiến lược đúng là **khóa chuẩn mới trên phần mã mới hoặc phần được chạm tới (ratchet/baseline)**, và nếu cần format toàn repo thì tách thành **commit chuyên biệt khai báo trong `.git-blame-ignore-revs`**.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Áp dụng tăng tiến (Baseline & Ratcheting)**:
+            - Dùng cơ chế *ratchet* của Spotless (chỉ kiểm tra file thay đổi so với nhánh gốc) hoặc *baseline* của Checkstyle/PMD/SonarQube ("Clean as You Code") để chặn 100% vi phạm mới mà không làm tắc việc phát triển trên code cũ.
+            - Lên kế hoạch dọn nợ kỹ thuật dần theo từng module khi có cơ hội chạm tới.
+          - **Xử lý khi buộc phải auto-format toàn bộ codebase**:
+            - Đóng băng PR đang mở hoặc thông báo trước cho cả nhóm để tránh conflict diện rộng.
+            - Tạo **duy nhất một commit chỉ chứa thay đổi format** (không sửa một dòng logic nào), chạy full test suite rồi mới merge.
+            - Thêm SHA của commit đó vào file `.git-blame-ignore-revs` để GitHub/GitLab và `git blame` bỏ qua commit format đó khi truy vết tác giả thật sự của logic.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```text
+          # .git-blame-ignore-revs
+          # Bulk apply google-java-format across core-service
+          4a8f19c2e7b51d09f34a62c1e8b0d9a123456789
+          ```
+
+          ```bash
+          # Cấu hình git local tự động bỏ qua commit format trong file trên
+          git config blame.ignoreRevsFile .git-blame-ignore-revs
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Nếu vừa reformat vừa rename biến hoặc refactor logic trong cùng một commit, bạn không thể đưa commit đó vào `.git-blame-ignore-revs` vì sẽ che mất lịch sử thay đổi hành vi thật sự.
+          - Với legacy codebase có hàng nghìn warning cũ, việc đặt ngưỡng fail cứng `maxErrors = 0` ngay ngày đầu tiên là sai lầm chiến lược; nên đặt ngưỡng giảm dần theo thời gian (*ratchet*) để số lỗi chỉ đi xuống.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn theo dõi và điều chỉnh coding standards theo phản hồi code review, lỗi sản phẩm và trải nghiệm thành viên mới như thế nào?"
+        knowledge: "Vòng lặp cải tiến chuẩn mã (Living Standards): định kỳ tổng hợp các comment lặp lại trong code review, phân tích nguyên nhân gốc từ sự cố production (postmortem) và khảo sát khó khăn của thành viên mới để bổ sung rule tự động hóa phù hợp, đồng thời mạnh dạn gỡ bỏ các rule rườm rà không còn mang lại giá trị."
+        answer: |
+          **1. Trả lời trực diện**
+          Coding standards là một **tài liệu sống (living standard)** chứ không phải bộ luật bất biến: nhóm cần vận hành vòng lặp phản hồi định kỳ dựa trên ba nguồn tín hiệu thực tế — **comment lặp lại trong code review, bài học sau sự cố production (postmortem) và phản hồi onboarding của thành viên mới** — để tự động hóa thêm rule hữu ích và loại bỏ các quy tắc gây ma sát vô ích.
+
+          **2. Giải thích cơ chế / so sánh rõ ràng**
+          - **Ba nguồn đầu vào để tiến hóa chuẩn mã**:
+            1. *Dữ liệu Code Review*: Nếu một góp ý xuất hiện lặp lại từ 3 lần trở lên (ví dụ quên `try-with-resources`, truyền `null` vào collection), hãy chuyển từ "nhắc bằng tay" thành quy tắc tự động (Checkstyle/Error Prone/ArchUnit).
+            2. *Postmortem sự cố Production*: Khi lỗi xảy ra do thiếu timeout mặc định, log thiếu `traceId` hay `@Transactional` sai ranh giới, bổ sung ngay vào checklist và rule kiểm tra để lỗi tương tự không tái diễn.
+            3. *Trải nghiệm thành viên mới*: Ghi nhận mọi điểm mơ hồ khi người mới đọc tài liệu chuẩn hoặc setup IDE để làm rõ ví dụ `Nên / Tránh` và đơn giản hóa quy trình thiết lập.
+          - **Cắt tỉa rule lỗi thời**: Định kỳ mỗi quý/nửa năm rà soát các rule thường xuyên bị xin ngoại lệ hoặc bị Java phiên bản mới làm dư thừa để mạnh dạn gỡ bỏ.
+
+          **3. Ví dụ minh họa cụ thể**
+          ```markdown
+          ## Chu kỳ cập nhật Coding Standards (mỗi cuối quý)
+          - Tự động hóa mới: Bổ sung rule Error Prone cấm `new RestTemplate()` không cấu hình timeout (từ sự cố INC-204).
+          - Làm rõ tài liệu: Thêm ví dụ chuẩn dùng `ProblemDetail` cho REST 422 (từ 5 comment lặp lại trên PR).
+          - Gỡ bỏ: Bỏ quy tắc giới hạn độ dài dòng 100 ký tự bằng Checkstyle vì Spotless đã tự wrap ở 100 ký tự.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Đừng viết một bản Coding Standards dài 50 trang ngay từ ngày đầu vì không ai đọc hết và khó bảo trì; hãy bắt đầu từ 10–15 quy tắc tác động lớn nhất, tự động hóa được và phát triển dần theo nhu cầu thật của dự án.
+          - Mọi thay đổi chuẩn mã mới đều phải được thông báo ngắn gọn kèm lý do ("tại sao") để cả đội đồng thuận thay vì âm thầm thêm rule làm fail PR đột ngột.
+        readmeRelated:
+          anchorList: []

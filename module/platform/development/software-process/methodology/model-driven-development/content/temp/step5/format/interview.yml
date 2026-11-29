@@ -1,0 +1,1302 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Model-Driven Development, phân tầng mô hình và ranh giới trừu tượng"
+    questions:
+      - index: 0
+        question: "Model-Driven Development thay đổi vai trò của mô hình trong vòng đời phát triển phần mềm so với cách dùng sơ đồ chỉ để trao đổi như thế nào?"
+        knowledge: "Cần phân biệt cách dùng sơ đồ phác thảo trao đổi (dễ lỗi thời so với mã nguồn) với vai trò trung tâm của mô hình trong Model-Driven Development (MDD): mô hình có ngữ nghĩa hình thức tuân theo metamodel, đóng vai trò nguồn chân lý dùng để kiểm chứng tự động, chuyển đổi và sinh mã thực thi, nhờ đó mã nguồn bám theo mô hình thay vì tách rời."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong cách làm truyền thống, sơ đồ chỉ là tài liệu minh họa rời rạc nên nhanh chóng lỗi thời khi code thay đổi; ngược lại, trong **Model-Driven Development (MDD)**, mô hình là **hiện vật trung tâm (first-class artifact)** có ngữ nghĩa hình thức tuân theo metamodel, đóng vai trò nguồn chân lý để kiểm chứng tự động và sinh mã thực thi.
+
+          **2. So sánh vai trò của mô hình**
+
+          | Tiêu chí | Sơ đồ trao đổi (Model-as-Sketch) | Model-Driven Development (MDD) |
+          | :--- | :--- | :--- |
+          | **Ngữ nghĩa** | Không hình thức, tùy ý vẽ trên bảng/draw.io | Tuân thủ chặt chẽ Metamodel / DSL |
+          | **Mối quan hệ với code** | Tách rời, dễ bị *drift* sau vài sprint | Mô hình dẫn xuất ra code/schema qua generator |
+          | **Kiểm chứng tự động** | Chỉ đọc bằng mắt người | Chạy validator, mô phỏng và build trong CI |
+
+          **3. Ví dụ minh họa**
+          ```text
+          // Thay vì vẽ sơ đồ trạng thái rồi viết tay 5 lớp Java rời rạc:
+          workflow OrderApproval { state Draft -> Pending [role=Buyer]; state Pending -> Approved [role=Manager]; }
+          // -> Generator sinh tự động Enum trạng thái, bảng chuyển tiếp và kiểm tra quyền trong CI!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* MDD **không có nghĩa là vẽ UML khổng lồ (Big Design Up Front)** hay không viết code tay; thực tế hiện đại dùng các **textual DSL nhỏ gọn** (OpenAPI, Protobuf, State Machine DSL) chỉ mô hình hóa phần cấu trúc lặp đi lặp lại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định những phần nào của hệ thống phù hợp để mô tả bằng mô hình trước khi viết mã dựa trên tiêu chí nào?"
+        knowledge: "Cần đánh giá theo mức độ lặp cấu trúc, tính ổn định của khái niệm miền và lợi ích trừu tượng hóa: các phần giàu quy luật lặp (như hợp đồng API, DTO, máy trạng thái, luồng phê duyệt, định nghĩa schema) rất phù hợp mô hình hóa và sinh mã; trong khi thuật toán đặc thù một lần, tối ưu hiệu năng cấp thấp hay logic tương tác tùy biến sâu thường hiệu quả hơn khi viết mã trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn mô hình hóa những phần có **cấu trúc lặp lại cao**, **khái niệm miền ổn định** và cần **đồng bộ nhất quán xuyên nhiều tầng/dịch vụ** (như API contract, DTO, máy trạng thái, luồng phê duyệt, schema); còn thuật toán đặc thù một lần hoặc tối ưu hiệu năng cấp thấp nên viết mã trực tiếp.
+
+          **2. Tiêu chí phân loại: Khi nào mô hình hóa vs viết mã tay**
+
+          | Tiêu chí | Phù hợp Mô hình hóa & Sinh mã | Nên Viết mã trực tiếp |
+          | :--- | :--- | :--- |
+          | **Tính lặp lại** | Lặp nhiều lần trên hàng chục thực thể/endpoint | Logic riêng biệt chỉ xuất hiện 1–2 chỗ |
+          | **Khả năng chuẩn hóa** | Diễn đạt gọn bằng khái niệm miền/bảng/đồ thị | Đòi hỏi biểu thức phức tạp, nhánh rẽ tinh vi |
+          | **Nhu cầu đồng bộ đa tầng** | Cần khớp giữa Backend, Frontend, Docs, DB Migration | Nội bộ thuần túy trong 1 hàm/module |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Mô hình hóa + sinh mã: OpenAPI YAML -> sinh DTO + Controller interface + TypeScript client + API docs.
+          - Viết mã tay: Thuật toán định giá động theo giỏ hàng phức tạp hoặc tối ưu lock-free queue.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Cố ép 100% logic vào mô hình sẽ biến DSL thành một ngôn ngữ lập trình nửa vời rất khó debug — nguyên tắc thực dụng là **80% khung lặp sinh từ mô hình, 20% logic đặc thù viết tay qua extension point**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một quy tắc nghiệp vụ chỉ xuất hiện trong code mà không nằm trong mô hình, bạn đánh giá hệ quả đối với cách làm model-driven ra sao?"
+        knowledge: "Cần nhận diện rủi ro trôi lệch giữa mô hình và mã nguồn (model-code drift): mô hình mất tính nguồn sự thật duy nhất, các bước kiểm chứng và mô phỏng trên mô hình không còn phản ánh đúng hệ thống thật, người đọc hiểu nhầm quy tắc nghiệp vụ và lần sinh mã sau có nguy cơ xung đột. Cần phân biệt chi tiết cài đặt kỹ thuật (hợp lý nằm ở extension code) với quy tắc miền cốt lõi (cần đưa về mô hình)."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu một **quy tắc nghiệp vụ cốt lõi** nằm lén trong code mà vắng mặt ở mô hình, hệ thống rơi vào trạng thái **trôi lệch mô hình – mã nguồn (model-code drift)**: mô hình mất vai trò nguồn sự thật duy nhất, kết quả kiểm chứng/mô phỏng trên mô hình bị sai lệch và nhóm dễ hiểu sai hành vi thật của sản phẩm.
+
+          **2. Phân tích hệ quả & Cách phân loại**
+          - **Hệ quả trực tiếp:**
+            - Validator và mô phỏng trên mô hình báo "hợp lệ", nhưng khi chạy thật code lại chặn hoặc rẽ hướng khác.
+            - Lập trình viên mới đọc mô hình để hiểu nghiệp vụ bị dẫn dắt sai; khi tái sinh mã dễ đụng độ logic ẩn.
+          - **Phân biệt để xử lý đúng:**
+            - *Chi tiết kỹ thuật thuần túy* (cách retry HTTP, truy vấn tối ưu cache): hợp lý khi nằm trong lớp extension code viết tay.
+            - *Quy tắc miền cốt lõi* (điều kiện duyệt đơn `amount > 100M` cần Giám đốc): bắt buộc đưa ngược lên mô hình hoặc đánh dấu hook tường minh trong mô hình.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Mô hình ghi: Pending -> Approved [role=Manager]
+          Nhưng trong Java service lại viết ngầm: if (amount > 100_000_000) throw new AccessDeniedException();
+          -> Chuyên gia nghiệp vụ xem mô hình tưởng Manager duyệt được mọi đơn, gây lỗi vận hành thực tế!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu quy tắc đó chưa thể diễn đạt bằng DSL hiện tại nhưng bắt buộc thuộc phần mở rộng viết tay, hãy **khai báo một guard/policy hook có tên tường minh ngay trong mô hình** (ví dụ `guard = HighValueApprovalPolicy`) để mô hình vẫn phản ánh đúng cấu trúc quyết định.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt mô hình miền, mô hình kiến trúc và mô hình triển khai theo mục đích và mức trừu tượng như thế nào?"
+        knowledge: "Cần phân định theo góc nhìn và đối tượng sử dụng: Domain Model mô tả thực thể, bất biến, trạng thái và quy tắc nghiệp vụ bằng ngôn ngữ chuyên gia miền; Architecture Model mô tả cấu trúc thành phần, ranh giới module, hợp đồng giao tiếp và thuộc tính chất lượng; Deployment Model mô tả nút hạ tầng, mạng, cấu hình môi trường và đóng gói vận hành ở mức sát nền tảng chạy thật."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba loại mô hình này đại diện cho **ba góc nhìn và mức trừu tượng khác nhau**: **Domain Model** trả lời *"nghiệp vụ làm gì và tuân theo luật gì"*, **Architecture Model** trả lời *"hệ thống chia thành những thành phần nào và giao tiếp ra sao"*, còn **Deployment Model** trả lời *"chạy trên hạ tầng và cấu hình nào"*.
+
+          **2. Bảng đối chiếu mục đích, đối tượng & mức trừu tượng**
+
+          | Loại mô hình | Mục đích & Nội dung chính | Mức trừu tượng | Người dùng chính |
+          | :--- | :--- | :--- | :--- |
+          | **Domain Model** | Thực thể, giá trị, máy trạng thái, bất biến nghiệp vụ | Cao (ngôn ngữ miền, phi công nghệ) | Chuyên gia miền, BA, Dev |
+          | **Architecture Model** | Bounded context, service/module, API contract, SLA/chất lượng | Trung bình (cấu trúc phần mềm) | Architect, Tech Lead |
+          | **Deployment Model** | Container, K8s Pod, DB cluster, mạng, Secret, resource limit | Thấp (sát hạ tầng chạy thật) | DevOps, SRE, Platform |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Domain Model: Order(id, items, status), rule "Tổng tiền >= 0", transition Paid -> Shipped.
+          - Architecture Model: OrderService --(gRPC/Kafka)--> PaymentService & NotificationService.
+          - Deployment Model: order-service Deployment (3 replicas, 512Mi RAM, PostgreSQL RDS, region ap-southeast-1).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Nhét khái niệm hạ tầng (như tên bảng DB `varchar(255)`, annotation `@RestController` hay tên topic Kafka) vào Domain Model — điều này làm chuyên gia nghiệp vụ không đọc hiểu được và khóa chặt mô hình miền vào một công nghệ cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn làm rõ ranh giới giữa mô hình độc lập nền tảng và mô hình gắn với một công nghệ triển khai bằng cách nào?"
+        knowledge: "Cần vận dụng phân tầng PIM và PSM trong kiến trúc hướng mô hình (MDA): PIM (Platform-Independent Model) diễn đạt cấu trúc và hành vi nghiệp vụ thuần túy, không chứa tên framework, annotation hay kiểu dữ liệu đặc thù công nghệ; PSM (Platform-Specific Model) bổ sung ánh xạ kỹ thuật, kiểu vật lý và cấu hình nền tảng đích, giúp tái sử dụng cùng một PIM khi đổi công nghệ triển khai."
+        answer: |
+          **1. Trả lời trực diện**
+          Ranh giới này được tách bạch theo chuẩn MDA bằng cặp **PIM (Platform-Independent Model)** và **PSM (Platform-Specific Model)**: PIM chỉ chứa khái niệm nghiệp vụ thuần túy không phụ thuộc framework/CSDL, còn PSM bổ sung ánh xạ kiểu vật lý, annotation và cấu hình riêng của nền tảng đích.
+
+          **2. Cách phân tách PIM và PSM trong thực tế**
+
+          | Tầng mô hình | Nội dung được phép chứa | Ví dụ |
+          | :--- | :--- | :--- |
+          | **PIM (Độc lập nền tảng)** | Thực thể, kiểu miền (`Money`, `Decimal`), quan hệ, ràng buộc, trạng thái | `Order { total: Money; status: OrderStatus }` |
+          | **PSM (Gắn công nghệ)** | Kiểu SQL (`BIGINT`/`NUMERIC(19,2)`), annotation JPA/Spring, HTTP path, Protobuf field tag | `@Entity @Table(name="orders") private BigDecimal total;` |
+
+          - **Cơ chế chuyển đổi:** Dùng phép chuyển đổi **M2M (PIM + Mapping Rules → PSM)** trước khi chạy **M2T (PSM → Java/SQL/OpenAPI)**, nhờ đó có thể đổi nền tảng đích (ví dụ từ REST/JPA sang gRPC/MongoDB) mà không phải viết lại mô hình miền.
+
+          **3. Ví dụ minh họa**
+          ```text
+          PIM:    entity Invoice { amount: Money; issuedAt: DateTime; }
+          PSM-1:  Spring Boot + PostgreSQL (amount_minor BIGINT, currency CHAR(3), issued_at TIMESTAMPTZ)
+          PSM-2:  TypeScript Frontend DTO  (amount: number, currency: string, issuedAt: string)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Trade-off thực tế:* Trong dự án nhỏ chỉ nhắm đúng 1 tech stack (chỉ Spring Boot + Postgres), tách thêm một bước PSM trung gian rõ rệt đôi khi cồng kềnh; khi đó có thể giữ PIM thuần sạch và ánh xạ trực tiếp sang code đích qua generator template, miễn là **không để tên thư viện/SQL rò rỉ ngược vào file PIM**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Metamodel và ngôn ngữ đặc tả miền (DSL)"
+    questions:
+      - index: 0
+        question: "Một metamodel mô tả những khái niệm và quan hệ nào để các mô hình cụ thể có thể tuân thủ cùng một ngôn ngữ?"
+        knowledge: "Cần hiểu vai trò lược đồ ngôn ngữ của metamodel: định nghĩa tập metaclass (các khái niệm được phép dùng), thuộc tính và kiểu dữ liệu của chúng, các quan hệ (liên kết, chứa/composition, kế thừa kèm bội số cardinality) và các ràng buộc cấu trúc hợp lệ (well-formedness rules), làm chuẩn để mọi mô hình cụ thể tuân thủ và được kiểm tra tự động."
+        answer: |
+          **1. Trả lời trực diện**
+          Metamodel đóng vai trò **"lược đồ ngữ pháp & cấu trúc" của ngôn ngữ mô hình hóa**: nó định nghĩa các **metaclass** (khái niệm được phép dùng), **thuộc tính & kiểu dữ liệu**, **các quan hệ** (kế thừa, liên kết, chứa kèm bội số) và **ràng buộc cấu trúc hợp lệ (well-formedness rules)** để mọi mô hình cụ thể đều tuân thủ thống nhất.
+
+          **2. Bốn thành phần cốt lõi trong một Metamodel**
+          - **Metaclass & Abstract Metaclass:** Các loại phần tử tồn tại trong ngôn ngữ (ví dụ `State`, `Transition`, `Role`).
+          - **Attributes & DataTypes:** Thuộc tính gắn với từng metaclass (`name: String`, `isInitial: boolean`, `timeoutHours: int`).
+          - **References & Containment + Cardinality:** Phân biệt quan hệ chứa/sở hữu (*composition* — xóa cha thì xóa con, như `Workflow` chứa `1..* State`) với quan hệ tham chiếu chéo (`Transition` trỏ tới `source: State [1]`, `target: State [1]`) kèm bội số (`0..1`, `1`, `*`).
+          - **Well-formedness Constraints (OCL/Validator):** Quy tắc cấu trúc không thể diễn đạt hết bằng bội số đơn thuần (ví dụ không có tự chuyển tiếp vô nghĩa hoặc tên duy nhất trong phạm vi).
+
+          **3. Ví dụ minh họa**
+          ```text
+          metaclass Workflow { name: String; contains states: State[1..*]; contains transitions: Transition[*]; }
+          metaclass State    { name: String; initial: Boolean; terminal: Boolean; }
+          metaclass Transition { name: String; ref from: State[1]; ref to: State[1]; ref allowedRoles: Role[1..*]; }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phân biệt quan hệ:* Nhầm giữa **containment** (sở hữu vòng đời — `Workflow` sở hữu `State`) và **non-containment reference** (`Transition` chỉ tham chiếu `from`/`to` tới `State` đã định nghĩa trong `Workflow`) sẽ làm cây AST bị trùng lặp định nghĩa hoặc đứt gãy khi xóa nút.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế metamodel cho quy trình phê duyệt với trạng thái, chuyển tiếp và vai trò người dùng như thế nào?"
+        knowledge: "Cần biết cách trừu tượng hóa các phần tử và ràng buộc cốt lõi cho quy trình: định nghĩa các khái niệm Workflow, State (có đánh dấu trạng thái khởi đầu/kết thúc), Transition (cạnh có hướng nối sourceState tới targetState kèm điều kiện guard và hành động), và Role gắn với quyền thực thi Transition, kèm ràng buộc bội số và phạm vi (ví dụ mỗi workflow có đúng một trạng thái bắt đầu)."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế metamodel quy trình phê duyệt gồm 4 khái niệm cốt lõi: **`Workflow`** (chứa toàn bộ định nghĩa), **`State`** (đánh dấu khởi đầu/kết thúc), **`Transition`** (cạnh có hướng `source -> target` kèm `guard` và `action`), và **`Role`** (liên kết với `Transition` để kiểm soát ai được phép kích hoạt chuyển trạng thái), đi kèm ràng buộc bội số và đồ thị.
+
+          **2. Cấu trúc các phần tử & Ràng buộc bắt buộc**
+          - **`Role`:** Định danh vai trò nghiệp vụ (`Requester`, `Manager`, `FinanceDirector`).
+          - **`State`:** Thuộc tính `name`, cờ `isInitial`, `isTerminal`.
+          - **`Transition`:** Tham chiếu `sourceState [1]`, `targetState [1]`, `allowedRoles [1..*]`, tùy chọn `guardExpression` và `actions [*]`.
+          - **Ràng buộc bất biến (Invariants):**
+            1. Mỗi `Workflow` có **đúng 1** trạng thái `isInitial = true` và ít nhất 1 trạng thái `isTerminal = true`.
+            2. Không được phép có `Transition` xuất phát từ trạng thái `isTerminal = true` (trừ trường hợp re-open có chủ đích).
+            3. Mọi `State` đều phải truy cập được từ trạng thái khởi đầu.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Workflow ExpenseApproval {
+            roles: [Employee, LineManager, CFO]
+            state Draft (initial) -> PendingReview on Submit by [Employee]
+            state PendingReview -> Approved on Approve by [LineManager] when "amount <= 50_000_000"
+            state PendingReview -> Approved on ApproveByCfo by [CFO] when "amount > 50_000_000"
+            state Approved (terminal)
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Câu hỏi follow-up hay gặp:* Nếu hai vai trò cùng duyệt một bước (`Manager` VÀ `Compliance`), metamodel cần hỗ trợ **phê duyệt song song / nhiều chữ ký** (tách khái niệm `ApprovalRequirement: ALL_OF | ANY_OF` trên `Transition` hoặc dùng trạng thái trung gian) ngay từ thiết kế ban đầu nếu nghiệp vụ yêu cầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt metamodel với một mô hình được tạo ra theo metamodel đó qua ví dụ nào?"
+        knowledge: "Cần làm rõ quan hệ instance-of/conforms-to giữa tầng ngôn ngữ và tầng đặc tả ứng dụng: metamodel định nghĩa các khái niệm trừu tượng như State, Transition, Role (đóng vai trò ngữ pháp/lược đồ), còn mô hình cụ thể tuân theo metamodel đó khai báo các thực thể nghiệp vụ cụ thể như quy trình duyệt đơn với trạng thái Draft, Pending, Approved và chuyển tiếp Submit gắn vai trò Requester."
+        answer: |
+          **1. Trả lời trực diện**
+          **Metamodel** nằm ở tầng định nghĩa ngôn ngữ (giống như *ngữ pháp / class diagram của ngôn ngữ*), còn **Model** nằm ở tầng đặc tả ứng dụng cụ thể và có quan hệ **`conforms-to` (tuân thủ)** với metamodel đó (tương tự như một *instance* tuân theo *schema*).
+
+          **2. Phân tầng khái niệm theo tháp mô hình (M2 -> M1 -> M0)**
+
+          | Tầng (OMG MOF) | Vai trò | Ví dụ cụ thể |
+          | :--- | :--- | :--- |
+          | **M2: Metamodel** | Định nghĩa các khái niệm của ngôn ngữ DSL | `Workflow`, `State`, `Transition`, `Role` |
+          | **M1: Model** | Đặc tả một quy trình nghiệp vụ cụ thể tuân theo M2 | `LeaveRequestFlow` gồm `Draft`, `Pending`, `Approved`, `Submit(Requester)` |
+          | **M0: Runtime Data** | Dữ liệu thực thi lúc chạy của ứng dụng | Đơn nghỉ phép `#LV-2026-09` đang ở trạng thái `Pending` |
+
+          **3. Ví dụ minh họa**
+          ```text
+          // Tầng Metamodel (M2): định nghĩa quy tắc "Mỗi Transition phải có source và target là State"
+          // Tầng Model (M1 - conforms-to M2):
+          workflow PurchaseOrder {
+              state Draft, Submitted, Approved
+              transition Submit: Draft -> Submitted [role = Buyer]
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy nhầm lẫn:* Người mới hay nhầm **Domain Model của ứng dụng** (ví dụ lớp `Order`, `Customer`) là Metamodel. Thực chất `Order` và `Customer` vẫn là **Model (M1)** được viết ra dựa trên một Metamodel (M2) có tên là `EntityModel` (chứa khái niệm `Entity`, `Attribute`, `Relationship`)!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi định nghĩa DSL cho một lĩnh vực, bạn lựa chọn các khái niệm và thuật ngữ từ chuyên gia nghiệp vụ ra sao?"
+        knowledge: "Cần kết hợp tư duy Ubiquitous Language và phân tích miền: trích xuất trực tiếp từ vựng chuẩn mà chuyên gia nghiệp vụ sử dụng trong tài liệu và quy trình thật, rà soát để loại bỏ từ đồng nghĩa gây nhập nhằng và tránh đưa thuật ngữ cài đặt kỹ thuật (như table, DTO, controller) vào DSL, đồng thời thử nghiệm bằng các mẫu đặc tả thực tế để chuyên gia đọc hiểu trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng bộ từ vựng của DSL dựa trên **Ubiquitous Language (Ngôn ngữ chung)** của miền nghiệp vụ: thu thập trực tiếp danh từ/động từ mà chuyên gia miền dùng hằng ngày, loại bỏ từ đồng nghĩa nhập nhằng, loại trừ thuật ngữ kỹ thuật thuần túy và kiểm chứng bằng bài test *"chuyên gia nghiệp vụ đọc đặc tả DSL có hiểu ngay không?"*.
+
+          **2. Quy trình trích xuất & tinh lọc thuật ngữ DSL**
+          - **Khai thác từ hiện vật thật:** Đọc quy chế nghiệp vụ, biểu mẫu, bảng tính Excel, biên bản họp của chuyên gia để tìm các khái niệm cốt lõi (ví dụ trong bảo hiểm: `Policy`, `Coverage`, `Deductible`, `Claim` thay vì `Entity`, `DTO`).
+          - **Chuẩn hóa 1 khái niệm – 1 thuật ngữ:** Tránh dùng lẫn 2 từ cho 1 ý nghĩa (ví dụ lúc gọi `Customer`, lúc gọi `Client` hay `Buyer`).
+          - **Loại bỏ rò rỉ kỹ thuật:** Không đưa `RestEndpoint`, `SqlColumn`, `Bean` vào DSL miền.
+          - **Đồng thiết kế bằng ví dụ (Example-driven):** Viết 2–3 mô hình mẫu bằng DSL dự kiến và nhờ chuyên gia miền tự đọc và chỉnh sửa trước khi chốt ngữ pháp.
+
+          **3. Ví dụ minh họa**
+          ```text
+          // TỆ (nhiễm thuật ngữ kỹ thuật): table promo_rules { col min_amt; endpoint_post /apply; }
+          // TỐT (ngôn ngữ miền cho chuyên gia đọc hiểu):
+          promotion "VIP Holiday" { when order.total >= 500_000 VND apply discount 15% }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Sai lầm phổ biến:* Nhóm kỹ sư tự đóng cửa thiết kế DSL theo thói quen lập trình Java/JSON rồi mới đưa chuyên gia xem — kết quả là chuyên gia không dùng được và kỹ sư phải viết lại cả đặc tả lẫn code.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh DSL dạng văn bản và dạng đồ họa về khả năng đọc, kiểm tra khác biệt và bảo trì như thế nào?"
+        knowledge: "Cần đối chiếu hai hình thức biểu diễn DSL: dạng văn bản giúp nhập liệu nhanh, dễ so sánh khác biệt (diff/merge) trên Git, tìm kiếm/sửa hàng loạt và tích hợp CI gọn nhẹ; dạng đồ họa giúp người không chuyên kỹ thuật nắm bắt trực quan mạng lưới quan hệ và luồng trạng thái, nhưng thường lưu dưới định dạng chứa thông tin bố cục gây khó diff/merge và tốn công bảo trì công cụ dựng hình."
+        answer: |
+          **1. Trả lời trực diện**
+          **Textual DSL (dạng văn bản)** vượt trội về tốc độ nhập liệu, khả năng **diff/merge trên Git**, tìm kiếm hàng loạt và chạy nhẹ trong CI; còn **Graphical DSL (dạng đồ họa)** giúp người không chuyên kỹ thuật nắm bắt trực quan mạng lưới quan hệ/luồng, nhưng lại khó diff/merge khi lưu kèm tọa độ và tốn chi phí bảo trì editor.
+
+          **2. Bảng so sánh chi tiết**
+
+          | Tiêu chí | Textual DSL (Văn bản) | Graphical DSL (Đồ họa) |
+          | :--- | :--- | :--- |
+          | **Khả năng đọc nhanh** | Rất tốt với cấu trúc phân cấp, quy tắc, biểu thức | Rất tốt với sơ đồ luồng, đồ thị trạng thái, topology |
+          | **Git Diff / Merge / PR Review** | Mượt mà, hiển thị từng dòng thay đổi rõ ràng | Khó diff (JSON/XML bị lẫn tọa độ `(x,y)`, màu sắc); dễ xung đột merge |
+          | **Tốc độ nhập & Refactor** | Gõ phím nhanh, có autocomplete, find-and-replace | Kéo-thả chậm hơn khi mô hình lớn (> 50 nút) |
+          | **Chi phí công cụ (Toolchain)** | Nhẹ (Xtext/ANTLR/Tree-sitter + LSP) | Nặng (canvas editor, layout engine, sync diagram) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          // Textual DSL cho Git diff cực rõ:
+          - transition Approve: Pending -> Approved [role=Manager]
+          + transition Approve: Pending -> Approved [role=Director]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Giải pháp lai tốt nhất (Best of both worlds):* Lưu nguồn sự thật bằng **Textual DSL** trong Git (dễ review, diff, merge), và tự động render ra sơ đồ **PlantUML / Mermaid** chỉ để đọc (read-only visualization) cho chuyên gia nghiệp vụ xem trên tài liệu/PR!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế cú pháp trừu tượng và cú pháp cụ thể của DSL để tránh trộn hình thức biểu diễn với ý nghĩa miền ra sao?"
+        knowledge: "Cần tách biệt Abstract Syntax (cấu trúc AST và quan hệ ngữ nghĩa cốt lõi trong metamodel) khỏi Concrete Syntax (từ khóa văn bản, dấu phân cách, tọa độ và kiểu dáng đồ họa): giữ thông tin trình bày, vị trí hiển thị tách riêng khỏi mô hình ngữ nghĩa để có thể thay đổi cách hiển thị hoặc hỗ trợ nhiều góc nhìn mà không ảnh hưởng bộ kiểm tra và generator."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách triệt để **Abstract Syntax** (cây AST / đồ thị khái niệm ngữ nghĩa thuần túy theo metamodel) khỏi **Concrete Syntax** (từ khóa, dấu ngoặc, màu sắc, tọa độ `(x, y)` hiển thị), để bộ validator và generator chỉ làm việc trên Abstract Syntax và mọi thay đổi hình thức trình bày không phá vỡ logic sinh mã.
+
+          **2. Cơ chế phân tách hai tầng cú pháp**
+          - **Abstract Syntax (Semantic Model):** Chỉ lưu nút, thuộc tính nghiệp vụ và tham chiếu (`State`, `Transition`, `guard`). Không chứa `x`, `y`, `color`, `indentation`, `commentFormatting`.
+          - **Concrete Syntax (Notation / Presentation):** Quy định cách con người đọc/viết mô hình đó — có thể là từ khóa tiếng Anh (`state X -> Y`), định dạng YAML/JSON, hoặc tọa độ hình hộp trên canvas đồ họa (lưu ở file `.diagram` tách riêng nếu cần).
+          - **Lợi ích:** Có thể nâng cấp cú pháp từ khóa DSL hoặc thêm góc nhìn đồ họa thứ hai mà không phải viết lại validator hay generator phía sau.
+
+          **3. Ví dụ minh họa**
+          ```text
+          // Hai Concrete Syntax khác nhau có thể ánh xạ về CÙNG một Abstract Syntax (AST):
+          // Cú pháp 1 (Keyword DSL): state Pending -> Approved on Approve
+          // Cú pháp 2 (YAML DSL):    { from: Pending, to: Approved, event: Approve }
+          // Abstract Syntax chung:   Transition(source=State("Pending"), target=State("Approved"), event="Approve")
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lỗi thiết kế hay gặp:* Nhét trường `diagramX`, `diagramY` hoặc `uiTabOrder` vào cùng metaclass `Entity` trong metamodel gốc — hậu quả là mỗi lần người dùng kéo dịch một hộp hình trên màn hình 5 pixel, Git báo thay đổi cả tệp mô hình miền và kích hoạt CI sinh lại mã không cần thiết!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm chứng tính hợp lệ, mô phỏng và xác nhận mô hình"
+    questions:
+      - index: 0
+        question: "Nếu người dùng DSL có thể mô tả hai trạng thái trùng tên, bạn sẽ xác định ràng buộc hợp lệ ở lớp nào?"
+        knowledge: "Cần phân tầng kiểm tra giữa ngữ pháp cú pháp và ngữ nghĩa tĩnh: bộ phân tích cú pháp (grammar/parser) chỉ kiểm tra cấu trúc cục bộ của từng khai báo nên không phát hiện trùng tên theo phạm vi; ràng buộc tính duy nhất tên trạng thái trong một quy trình phải đặt ở tầng kiểm chứng ngữ nghĩa tĩnh trên metamodel/AST (static semantic validator) kèm thông báo lỗi trỏ đúng vị trí trùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ràng buộc cấm hai trạng thái trùng tên trong cùng một quy trình không thể kiểm tra bằng ngữ pháp cú pháp (grammar/parser), mà bắt buộc đặt ở lớp **kiểm chứng ngữ nghĩa tĩnh (Static Semantic Validator)** chạy trên AST/metamodel theo phạm vi (`scope`) của từng `Workflow`.
+
+          **2. Phân tầng Parser vs Static Semantic Validator**
+
+          | Tầng kiểm tra | Nhiệm vụ & Khả năng | Ví dụ |
+          | :--- | :--- | :--- |
+          | **Parser (Cú pháp phi ngữ cảnh)** | Kiểm tra từng câu khai báo có đúng từ khóa, dấu ngoặc, định danh hợp lệ không | Đọc được `state Pending; state Pending;` vì từng dòng đều đúng cú pháp |
+          | **Static Semantic Validator** | Duyệt bảng ký hiệu theo phạm vi (`Workflow`), kiểm tra tính duy nhất, độ phân giải tham chiếu chéo, kiểu | Phát hiện `"Duplicate state name 'Pending' in Workflow 'OrderFlow'"` ở dòng 2 và dòng 5 |
+
+          **3. Ví dụ minh họa**
+          ```java
+          Set<String> seen = new HashSet<>();
+          for (StateDef s : workflow.states()) {
+              if (!seen.add(s.name())) {
+                  diagnostics.error(s.location(), "Trạng thái '" + s.name() + "' bị khai báo trùng trong cùng quy trình");
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý phạm vi (Scope):* Trạng thái `Pending` có thể xuất hiện ở hai `Workflow` khác nhau (`OrderFlow.Pending` và `RefundFlow.Pending`), nhưng không được phép trùng trong cùng một `Workflow` — vì vậy validator phải gom nhóm kiểm tra theo đúng scope chứa nó.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm chứng tính đúng đắn về cấu trúc và ngữ nghĩa của mô hình bằng các quy tắc nào?"
+        knowledge: "Cần phân biệt hai tầng kiểm chứng mô hình: kiểm tra cấu trúc (well-formedness theo metamodel: đủ thuộc tính bắt buộc, đúng kiểu và bội số quan hệ, không tham chiếu lơ lửng) và kiểm tra ngữ nghĩa tĩnh (static semantics: duy nhất định danh trong scope, tương thích kiểu trong biểu thức điều kiện, không mâu thuẫn quy tắc và thỏa mãn các bất biến miền trước khi chuyển sang sinh mã)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tính đúng đắn của mô hình được kiểm chứng qua hai lớp rule kế tiếp nhau trước khi cho phép sinh mã: **kiểm tra cấu trúc (Structural Well-Formedness)** theo lược đồ metamodel và **kiểm tra ngữ nghĩa tĩnh (Static Semantics)** theo phạm vi, kiểu dữ liệu và bất biến miền.
+
+          **2. Hai tầng quy tắc kiểm chứng mô hình**
+          - **Tầng 1 — Cấu trúc (Well-Formedness / Schema):**
+            - Đầy đủ thuộc tính bắt buộc (tên quy trình không rỗng).
+            - Đúng bội số quan hệ (cardinality, ví dụ mỗi `Transition` phải có đúng `1 source` và `1 target`).
+            - Toàn vẹn tham chiếu (không có `dangling reference` trỏ tới `Role` hoặc `State` không tồn tại).
+          - **Tầng 2 — Ngữ nghĩa tĩnh (Static Semantics & Invariants):**
+            - Tính duy nhất tên trong cùng phạm vi (`Workflow`, `Entity`).
+            - Tương thích kiểu trong biểu thức guard (ví dụ `amount > "abc"` là lỗi kiểu).
+            - Tính chất đồ thị & miền (có đúng 1 trạng thái đầu, không có trạng thái cô lập, không xung đột chuyển tiếp).
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Lỗi cấu trúc:   transition Submit: -> Submitted      (thiếu sourceState bắt buộc!)
+          - Lỗi tham chiếu: transition Submit: Draft -> Unknown  (target 'Unknown' không tồn tại!)
+          - Lỗi ngữ nghĩa:  guard "order.total > 'invalid'"      (sai kiểu Money vs String!)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nên tách **Errors (chặn sinh mã & fail CI)** khỏi **Warnings (cảnh báo thiết kế như thiếu mô tả hoặc state chưa dùng nhưng không phá vỡ thực thi)** để tránh làm tắc luồng làm việc khi đang phác thảo mô hình.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một trạng thái không thể truy cập từ trạng thái bắt đầu, bạn sẽ phát hiện lỗi mô hình bằng cách nào?"
+        knowledge: "Cần áp dụng phân tích đồ thị (graph reachability) trên biểu diễn AST của mô hình: coi các trạng thái là đỉnh và các chuyển tiếp là cạnh có hướng, chạy thuật toán duyệt đồ thị (BFS/DFS) từ trạng thái bắt đầu để phát hiện các đỉnh không tới được (unreachable states), đồng thời kiểm tra các đỉnh không có lối ra nhưng không phải trạng thái kết thúc (dead-end states)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chuyển mô hình quy trình thành **đồ thị có hướng** (đỉnh là `State`, cạnh có hướng là `Transition`) rồi chạy thuật toán duyệt **BFS/DFS từ trạng thái khởi đầu**: mọi đỉnh không nằm trong tập `visited` sau khi duyệt xong chính là **trạng thái không thể truy cập (unreachable state)**.
+
+          **2. Quy trình phân tích đồ thị cho Validator**
+          - **Phát hiện Unreachable States:** Khởi chạy BFS từ `initialState`; tập `allStates - visited` là các trạng thái cô lập hoặc bị cắt đứt đường vào.
+          - **Phát hiện Dead-End States (Bế tắc):** Tiện thể kiểm tra mọi đỉnh `s` có `outDegree(s) == 0` mà `s.isTerminal() == false` -> đó là trạng thái kẹt không thể đi tiếp cũng không phải điểm kết thúc hợp lệ!
+          - **Phát hiện Không tới được Terminal:** Duyệt ngược (reverse graph) từ các trạng thái `terminal` để chắc chắn mọi trạng thái đều có ít nhất một đường đi tới điểm kết thúc.
+
+          **3. Ví dụ minh họa**
+          ```java
+          Set<String> visited = new HashSet<>();
+          Deque<String> queue = new ArrayDeque<>(List.of(initialState));
+          while (!queue.isEmpty()) {
+              String cur = queue.poll();
+              if (visited.add(cur)) queue.addAll(adjacency.getOrDefault(cur, List.of()));
+          }
+          // Mọi state không thuộc visited -> báo lỗi unreachable state!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Một trạng thái có cạnh nối với một vòng lặp cô lập khác (`A <-> B` nhưng không có đường từ `Start` tới `A` hay `B`) vẫn có `inDegree > 0`! Vì vậy không thể chỉ kiểm tra `inDegree == 0` — bắt buộc phải chạy **BFS/DFS từ nút gốc `initialState`**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn ví dụ hợp lệ và phản ví dụ nào để kiểm thử bộ kiểm tra mô hình trước khi áp dụng cho nhóm phát triển?"
+        knowledge: "Cần xây dựng bộ test cho chính validator gồm cả positive và negative cases: chuẩn bị mô hình hợp lệ tối thiểu và mô hình phức tạp sát thực tế (tránh báo lỗi giả chặn người dùng), kết hợp các phản ví dụ vi phạm từng quy tắc riêng lẻ lẫn trường hợp biên (trùng tên cùng/khác phạm vi, thiếu trạng thái khởi đầu, trạng thái cô lập, vòng lặp thiếu điều kiện thoát) để kiểm chứng thông báo lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Cũng như kiểm thử compiler, validator mô hình phải có bộ unit test gồm **Positive Suite** (mô hình hợp lệ từ tối giản đến phức tạp thực tế để chặn false positive) và **Negative Suite** (mỗi phản ví dụ cô lập đúng một lỗi cấu trúc/ngữ nghĩa kèm trường hợp biên để kiểm chứng đúng mã lỗi và vị trí).
+
+          **2. Bộ test chuẩn cho Validator**
+          - **Positive Cases (Phải pass sạch):**
+            - Mô hình tối giản: `1 initial -> 1 terminal`.
+            - Mô hình thực tế phức tạp: có nhánh rẽ điều kiện (`guard`), vòng lặp hợp lệ (`Pending -> NeedsInfo -> Pending`), và 2 quy trình khác nhau dùng trùng tên `Pending` (hợp lệ vì khác scope).
+          - **Negative Cases (Phải báo đúng lỗi & đúng vị trí):**
+            - Thiếu trạng thái khởi đầu hoặc có 2 trạng thái khởi đầu.
+            - Trùng tên trạng thái trong cùng 1 quy trình.
+            - Tham chiếu tới trạng thái không tồn tại, trạng thái `unreachable`, hoặc `dead-end` non-terminal.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void shouldRejectTwoInitialStatesWithClearLocation() {
+              var model = parse("workflow F { state A(initial); state B(initial); }");
+              assertThat(validator.validate(model)).singleElement()
+                      .satisfies(err -> assertThat(err.code()).isEqualTo("MULTIPLE_INITIAL_STATES"));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Kinh nghiệm thực tế:* Trước khi phát hành bộ rule mới cho cả nhóm, luôn chạy thử validator lên toàn bộ mô hình đang có của dự án để bảo đảm không vô tình khóa nhầm các mẫu thiết kế hợp lệ hiện hành.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt kiểm tra tĩnh trên mô hình với mô phỏng hành vi mô hình bằng những loại lỗi có thể phát hiện?"
+        knowledge: "Cần đối chiếu phạm vi phát hiện lỗi của hai phương pháp: kiểm tra tĩnh phát hiện lỗi cấu trúc và ngữ nghĩa không cần chạy (thiếu trường, sai kiểu, tham chiếu gãy, trạng thái không truy cập được); mô phỏng hành vi (chạy thử kịch bản đầu vào trên mô hình) phát hiện lỗi động như điều kiện chuyển tiếp xung đột hoặc bỏ sót nhánh, bế tắc luồng (deadlock) hay chuỗi trạng thái sai ý đồ nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          **Kiểm tra tĩnh** phát hiện nhanh lỗi cấu trúc, kiểu và đồ thị mà không cần dữ liệu chạy thử; trong khi **mô phỏng hành vi (model simulation)** chạy từng bước các kịch bản sự kiện và dữ liệu mẫu trên mô hình để tìm ra **lỗi động** như điều kiện chuyển tiếp chồng chéo, thiếu nhánh xử lý (stuck case) hoặc chuỗi trạng thái sai ý đồ nghiệp vụ.
+
+          **2. Bảng đối chiếu hai phương pháp kiểm chứng**
+
+          | Phương pháp | Cơ chế | Loại lỗi phát hiện được |
+          | :--- | :--- | :--- |
+          | **Kiểm tra tĩnh (Static Validation)** | Duyệt AST, kiểm tra bảng ký hiệu, kiểu, BFS/DFS đồ thị | Thiếu thuộc tính, sai kiểu guard, trùng tên, tham chiếu gãy, `unreachable state` |
+          | **Mô phỏng hành vi (Model Simulation)** | Cho kịch bản input chạy qua trạng thái & guard theo từng bước | Hai transition cùng khớp một input (non-determinism), lỗ hổng điều kiện (`amount == 50M` không nhánh nào khớp), sai thứ tự luồng nghiệp vụ |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Static check thấy hợp lệ 100%, nhưng mô phỏng input (event=Approve, amount=50_000_000) phát hiện:
+          - Transition 1: when amount < 50_000_000
+          - Transition 2: when amount > 50_000_000
+          -> Bỏ sót đúng mốc biên 50_000_000! Chỉ mô phỏng kịch bản mới lộ ra nhanh.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Kiểm tra tĩnh rẻ và chạy tức thì ở mỗi lần lưu file/CI, còn mô phỏng đóng vai trò **kiểm thử chấp nhận mức mô hình** cùng chuyên gia nghiệp vụ trước khi tốn công sinh code và viết UI.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi hai quy tắc trong mô hình mâu thuẫn, bạn tổ chức trao đổi với chuyên gia để xác nhận ý định nghiệp vụ như thế nào?"
+        knowledge: "Cần cụ thể hóa xung đột thành ví dụ tình huống để chuyên gia dễ phán đoán: chỉ ra chính xác hai quy tắc đang xung đột trong mô hình, dựng một bộ dữ liệu đầu vào mẫu cho thấy cả hai quy tắc cùng kích hoạt tạo kết quả trái ngược, nêu hệ quả của từng hướng giải quyết để chuyên gia chốt mức ưu tiên hoặc điều kiện phân tách rồi cập nhật mô hình kèm rule kiểm tra xung đột."
+        answer: |
+          **1. Trả lời trực diện**
+          Không hỏi chuyên gia bằng thuật ngữ trừu tượng như *"hai transition bị non-deterministic"*; thay vào đó hãy **cụ thể hóa xung đột bằng một bộ dữ liệu ví dụ thực tế**, cho thấy cả hai quy tắc cùng kích hoạt ra hai kết quả trái ngược, trình bày các phương án ưu tiên để chuyên gia chốt ý định nghiệp vụ.
+
+          **2. Quy trình 4 bước giải quyết xung đột với chuyên gia**
+          1. **Chỉ rõ cặp quy tắc xung đột:** Nêu tên hai quy tắc/transition ngay trong ngôn ngữ miền.
+          2. **Dựng Counter-example cụ thể:** Đưa 1 đơn hàng/hồ sơ mẫu rơi đồng thời vào cả hai điều kiện.
+          3. **Đề xuất các phương án rõ ràng:** (a) Phân tách điều kiện loại trừ nhau hoàn toàn, (b) Đặt thứ tự ưu tiên tường minh (rule nào thắng), hoặc (c) Kết hợp cả hai (ví dụ lấy mức nghiêm ngặt hơn).
+          4. **Chốt vào mô hình + thêm Test hồi quy:** Cập nhật mô hình, thêm bài mô phỏng cho đúng ca biên đó và bổ sung rule cảnh báo chồng chéo nếu ngôn ngữ hỗ trợ.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Ví dụ mang ra họp với chuyên gia:
+          - Luật A: "Đơn của khách VIP được tự động duyệt (AutoApprove)"
+          - Luật B: "Đơn > 100 triệu phải qua Giám đốc tài chính (RequireCFO)"
+          -> Hỏi chuyên gia: "Với đơn 150 triệu của khách VIP, hệ thống tự động duyệt hay vẫn chờ CFO?"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Trong buổi họp với chuyên gia miền, luôn ghi lại quyết định trực tiếp vào mô hình dưới dạng **điều kiện rõ ràng (`priority` hoặc điều kiện loại trừ `&& !isHighValue`)** chứ không để ngầm định theo thứ tự khai báo dòng trong file!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Chuyển đổi mô hình và sinh mã nhất quán từ mô hình"
+    questions:
+      - index: 0
+        question: "Bạn xác định đầu vào, đầu ra và các quy tắc ánh xạ của một phép chuyển đổi mô hình sang mô hình khác ra sao?"
+        knowledge: "Cần nắm cấu trúc đặc tả của phép chuyển đổi Model-to-Model (M2M): xác định rõ metamodel nguồn và metamodel đích, thiết lập bảng quy tắc ánh xạ từ phần tử/quan hệ nguồn sang phần tử/quan hệ đích, điều kiện hợp lệ bắt buộc của mô hình đầu vào, cách giải quyết tham chiếu chéo giữa các phần tử mới tạo và việc lưu vết liên kết (traceability links)."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặc tả một phép chuyển đổi **Model-to-Model (M2M)** gồm 4 yếu tố bắt buộc: **hợp đồng đầu vào/đầu ra** (metamodel nguồn & đích kèm tiền điều kiện hợp lệ), **bảng ánh xạ phần tử** (`1->1`, `1->N`), **cơ chế phân giải tham chiếu chéo**, và **bảng lưu vết (traceability links)** nối phần tử nguồn tới phần tử đích vừa sinh.
+
+          **2. Cơ chế thiết kế phép chuyển đổi M2M**
+          - **Tiền điều kiện đầu vào:** Chỉ nhận mô hình nguồn đã qua bước Static Semantic Validator (không xử lý đầu vào gãy tham chiếu).
+          - **Hai pha chuyển đổi (Two-pass transformation):**
+            - *Pha 1 (Tạo nút & Trace Map):* Tạo đối tượng đích tương ứng cho từng phần tử nguồn và lưu ánh xạ `trace.put(sourceElem, targetElem)`.
+            - *Pha 2 (Nối tham chiếu chéo):* Tra bảng `trace` để nối các cạnh/tham chiếu (ví dụ `Transition` đích trỏ tới `targetState` mới tạo, tránh tạo bản sao trùng hay `null`).
+          - **Tách quy tắc ánh xạ rõ ràng:** Định nghĩa thành bảng ánh xạ thuần túy (pure functions) dễ unit test.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Nguồn (PIM): Entity("Order", attrs=[id: ID, total: Money])
+          Ánh xạ M2M:  Entity -> Table("orders") + JpaClass("OrderEntity")
+                       Money  -> 2 cột (total_minor BIGINT, total_currency CHAR(3))
+          Trace Link:  PIM:Order.total  --->  PSM:OrderEntity.[totalMinor, totalCurrency]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Viết M2M một lượt (single-pass) khi đồ thị có chu trình tham chiếu qua lại giữa `Entity A <-> Entity B` sẽ dẫn tới đệ quy vô hạn hoặc tham chiếu đích chưa được khởi tạo; luôn dùng **bảng `trace` hai pha** (`resolve` sau khi `create`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả quá trình chuyển một mô hình nghiệp vụ thành mô hình thiết kế chi tiết mà vẫn giữ các ràng buộc quan trọng như thế nào?"
+        knowledge: "Cần nắm nguyên tắc tinh chế bảo toàn ràng buộc (constraint-preserving refinement): mọi bất biến miền, điều kiện chuyển trạng thái và quy tắc phân quyền trong mô hình nghiệp vụ phải được ánh xạ tường minh sang cơ chế tương ứng ở mô hình thiết kế (validation, guard trong service, kiểm tra trạng thái hoặc ràng buộc schema), kết hợp truy vết và test hợp đồng để chắc chắn bước chi tiết hóa không làm rơi ràng buộc."
+        answer: |
+          **1. Trả lời trực diện**
+          Quá trình này tuân theo nguyên lý **tinh chế bảo toàn ràng buộc (Constraint-Preserving Refinement)**: mọi bất biến miền, điều kiện chuyển trạng thái và phân quyền từ mô hình nghiệp vụ phải được **ánh xạ tường minh sang cơ chế thực thi cụ thể** ở mô hình thiết kế (validator, guard, DB constraint) kèm truy vết và test hợp đồng kiểm chứng không bị rơi rớt.
+
+          **2. Bảng ánh xạ bảo toàn ràng buộc**
+
+          | Ràng buộc ở Mô hình nghiệp vụ | Ánh xạ sang Mô hình thiết kế / Code |
+          | :--- | :--- |
+          | Duy nhất định danh (`unique orderCode`) | `UNIQUE` constraint trong DB schema + kiểm tra nghiệp vụ |
+          | Bất biến giá trị (`amount > 0`) | Bean Validation (`@Positive`) + guard trong Domain Constructor |
+          | Quyền chuyển trạng thái (`Approve by [Manager]`) | Authorization check trước transition trong Service / State Machine |
+          | Bắt buộc trường (`1..1`) | `NOT NULL` cột DB + `Objects.requireNonNull` / `@NotNull` |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Mô hình nghiệp vụ: transition Approve: Pending -> Approved by [Manager] when "amount <= 50M"
+          -> Mô hình thiết kế: Java Service method approve(actor, order) sinh sẵn:
+             1) checkRole(actor, "Manager"); 2) assertState(order, PENDING); 3) assertGuard(order.amount <= 50_000_000);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Chỉ chuyển cấu trúc dữ liệu (tên lớp, tên trường) mà **quên chuyển các bất biến và guard** sang tầng thiết kế/DB, khiến mô hình viết rất chặt nhưng hệ thống chạy thật vẫn cho phép lưu dữ liệu sai luật!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi phép chuyển đổi làm mất thông tin, bạn sẽ chỉ ra giới hạn và cách kiểm chứng thông tin bị mất ra sao?"
+        knowledge: "Cần phân biệt chuyển đổi bảo toàn thông tin với chuyển đổi mất thông tin (lossy transformation — như gộp thuộc tính, lược bỏ ghi chú miền hoặc hạ cấp ràng buộc phức tạp mà nền tảng đích không hỗ trợ trực tiếp). Cần tài liệu hóa rõ phần thông tin bị loại bỏ, không cố suy ngược mô hình nguồn từ đầu ra đã mất dữ liệu, và kiểm chứng bằng bài test bảo đảm mọi thông tin thiết yếu cho thực thi đều còn nguyên."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hạ cấp từ mô hình giàu ngữ nghĩa xuống nền tảng đích hạn chế (ví dụ hạ cấp bất biến định lượng phức tạp sang SQL DDL), phép chuyển đổi trở thành **lossy transformation (mất thông tin)**: ta phải **tài liệu hóa rõ phần bị lược bỏ**, **cấm suy ngược mô hình nguồn từ đầu ra**, và viết test xác minh mọi thông tin cần thiết cho runtime vẫn được bảo toàn ở tầng khác.
+
+          **2. Nhận diện & Kiểm soát Lossy Transformation**
+          - **Ví dụ mất thông tin tự nhiên:**
+            - Chú thích nghiệp vụ/tác giả trong mô hình miền không cần chuyển vào SQL table.
+            - Kiểu quan hệ kế thừa hoặc `ValueObject` (`Money`) bị làm phẳng (*flatten*) thành các cột rời trong bảng quan hệ.
+            - Biểu thức quy tắc chéo nhiều thực thể (không thể biểu diễn bằng `CHECK` constraint đơn giản của SQL) bị bỏ qua ở tầng DDL.
+          - **Cách kiểm chứng & bù đắp:**
+            - Lập bảng kiểm kê (*Information Loss Matrix*): phần tử nào bị bỏ qua có chủ đích, phần tử nào bắt buộc chuyển hướng sang tầng Application Service/Validator để không mất hành vi thực thi.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Lossy: PIM có "Order.status: Enum{DRAFT, PAID}" -> SQLite không có native ENUM -> hạ xuống TEXT.
+          Bù đắp: Ghi rõ giới hạn trong spec M2M + sinh thêm SQL CHECK(status IN ('DRAFT','PAID')) hoặc Java Enum validator.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu dùng một mô hình đích đã bị *lossy* để reverse-engineer ngược lại mô hình nguồn (round-trip), các thông tin miền phong phú trước đó sẽ bị xóa sạch — đây là lý do sinh mã một chiều an toàn hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt chuyển đổi model-to-model với model-to-text trong một chuỗi tạo mã như thế nào?"
+        knowledge: "Cần phân biệt hai công đoạn trong chuỗi sinh mã: Model-to-Model (M2M) biến đổi đồ thị mô hình trừu tượng (ví dụ PIM sang PSM hoặc làm giàu cấu trúc trung gian) để xử lý chuẩn hóa kiểu, tên và quan hệ ở mức ngữ nghĩa; Model-to-Text (M2T) sử dụng template nhận mô hình đã chuẩn hóa để xuất ra tệp mã nguồn Java, cấu hình hoặc script cụ thể theo cú pháp văn bản."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong một pipeline sinh mã chuẩn, **Model-to-Model (M2M)** biến đổi cấu trúc dữ liệu đồ thị/cây ở mức ngữ nghĩa (ví dụ chuẩn hóa kiểu, gán tên bảng, tách DTO), còn **Model-to-Text (M2T)** đứng ở bước cuối dùng template để định dạng mô hình đã chuẩn hóa đó thành **chuỗi văn bản** (tệp `.java`, `.sql`, `.yml`).
+
+          **2. Bảng phân biệt M2M và M2T**
+
+          | Tiêu chí | Model-to-Model (M2M) | Model-to-Text (M2T) |
+          | :--- | :--- | :--- |
+          | **Đầu vào -> Đầu ra** | Mô hình (AST/Graph) -> Mô hình đích (AST/Graph) | Mô hình đã chuẩn hóa -> Tệp văn bản (Code, SQL, Config) |
+          | **Trách nhiệm chính** | Suy diễn kiểu, đặt tên chuẩn, làm giàu thông tin nền tảng, phân giải quan hệ | Render cú pháp ngôn ngữ đích, thụt lề, import, format văn bản |
+          | **Khả năng kiểm thử** | Dễ assert trực tiếp trên cấu trúc đối tượng | Kiểm thử bằng golden file / biên dịch mã sinh ra |
+
+          **3. Ví dụ minh họa**
+          ```text
+          [PIM: Order(total: Money)]
+             -- M2M --> [PSM: JavaClass("OrderEntity", fields=[BigDecimal totalAmount, String totalCurrency])]
+             -- M2T (Template) --> file "OrderEntity.java" với package, imports, @Column annotations!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Anti-pattern phổ biến:* Nhồi toàn bộ logic phức tạp (suy diễn tên, giải quyết tham chiếu chéo, tách quan hệ N-N) vào bên trong template M2T (Velocity/Freemarker/StringBuilder) — làm template rối rắm không test được! Hãy đẩy mọi logic suy diễn vào pha **M2M** để template M2T thật mỏng và chỉ lo trình bày văn bản.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế quy tắc sinh interface, lớp và cấu hình từ mô hình để tên gọi và cấu trúc được nhất quán ra sao?"
+        knowledge: "Cần chuẩn hóa các quy ước đặt tên và cấu trúc trong generator: tập trung quy tắc chuyển đổi định danh (naming convention, tránh từ khóa ngôn ngữ đích, quy đổi quy ước đặt tên lớp/package/bảng) vào helper dùng chung cho mọi template thay vì lặp lại rời rạc, và tách rõ cấu trúc gói/thư mục theo từng vai trò kiến trúc để interface, lớp cài đặt và cấu hình luôn khớp nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Để mọi interface, class, bảng DB và config sinh ra khớp nhau 100%, ta phải tập trung toàn bộ quy tắc chuyển đổi tên vào **một Naming/Mapping Helper dùng chung** (tránh mỗi template tự ghép chuỗi riêng) và định nghĩa rõ **quy ước bố cục package/thư mục** theo từng vai trò kiến trúc.
+
+          **2. Nguyên tắc thiết kế nhất quán trong Generator**
+          - **Single Naming Helper:** Tạo hàm chuẩn hóa dùng chung cho mọi template: `toClassName()` (PascalCase), `toFieldName()` (camelCase), `toSqlColumn()` (snake_case), `toPackagePath()`.
+          - **Xử lý từ khóa ngôn ngữ đích (Reserved Keyword Escaping):** Nếu mô hình có trường tên `order`, `class`, `default`, helper tự động đổi tên cột SQL/biến Java an toàn (hoặc chặn ngay ở validator).
+          - **Cấu trúc thư mục theo vai trò:** Quy hoạch cố định `...api` (interface), `...model` (DTO/Entity), `...generated` (base class), `resources/db/migration` (SQL) để các file sinh luôn nằm đúng vị trí dự đoán được.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Dùng chung NamingPolicy giữa các template Java, SQL và OpenAPI:
+          String baseName = naming.toPascalCase(entity.name());       // "PurchaseOrder"
+          String apiIface = baseName + "Repository";                  // "PurchaseOrderRepository"
+          String sqlTable = naming.toSnakeCasePlural(entity.name());  // "purchase_orders"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Template sinh SQL chuyển `"UserStatus"` thành `user_status`, nhưng template sinh JPA lại tự viết logic khác ra `userstatus` -> chạy lên là lỗi bảng không tồn tại! Luôn sinh tên bảng/cột từ **cùng một hàm M2M/NamingHelper**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi mô hình thay đổi một tên thuộc tính, bạn xác định những tệp mã và hợp đồng cần sinh lại như thế nào?"
+        knowledge: "Cần dựa vào bản đồ phụ thuộc từ phần tử mô hình tới các sản phẩm sinh (model-to-artifact traceability): truy vết xem thuộc tính đó đi qua những quy tắc M2M và template M2T nào (entity, DTO, mapper, API schema, migration, test fixture) để tái sinh đồng bộ toàn bộ vùng bị ảnh hưởng, đồng thời dựa vào trình biên dịch phát hiện các điểm gọi tên cũ trong mã viết tay."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhờ **bản đồ truy vết phần tử mô hình -> sản phẩm sinh (Model-to-Artifact Traceability)** và quy trình **tái sinh toàn phần theo build (clean regeneration)**, mọi tệp mã sinh liên quan (Entity, DTO, OpenAPI, Client SDK) được cập nhật đồng bộ ngay lập tức, sau đó trình biên dịch sẽ chỉ thẳng các dòng gọi tên cũ trong mã viết tay.
+
+          **2. Cơ chế xác định & xử lý vùng ảnh hưởng khi đổi tên thuộc tính**
+          - **Tái sinh sạch thư mục `generated-sources`:** Xóa sạch thư mục mã sinh trước khi chạy generator giúp tránh để lại tệp rác mang tên cũ (*stale generated files*).
+          - **Truy vết đa tầng:** Một thuộc tính đổi tên trong mô hình có thể ảnh hưởng tới:
+            1. Tầng ứng dụng (Entity, DTO, Mapper, Validator).
+            2. Tầng hợp đồng ngoài (OpenAPI YAML, Protobuf, TypeScript SDK).
+            3. Tầng lưu trữ (lưu ý DB Migration phải tạo lệnh `ALTER TABLE ... RENAME COLUMN` chứ không ghi đè file SQL cũ đã chạy ở production!).
+          - **Phản hồi từ Compiler & Test:** Sau khi sinh lại, `javac` và bộ test hợp đồng tự động báo lỗi mọi chỗ viết tay còn gọi `getOldName()`.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Đổi Order.customerPhone -> Order.contactPhone trong mô hình:
+          -> Tự động tái sinh: OrderDto.java, OrderEntity.java, openapi.yaml, OrderClient.ts
+          -> javac báo lỗi tại HandWrittenOrderService.java:42 ("cannot find symbol: method customerPhone()")
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy cực kỳ quan trọng:* Không bao giờ để generator sửa trực tiếp vào file DB migration cũ hoặc xóa bỏ trường trên Public API đã phát hành mà không qua lộ trình `deprecated`/migration — đổi tên trong mô hình chỉ sinh mới an toàn cho code trong repo, còn **DB và External API phải tuân thủ nguyên tắc tiến hóa tương thích ngược**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tách mã sinh với mã viết tay, điểm mở rộng và quản lý Generator"
+    questions:
+      - index: 0
+        question: "Bạn tổ chức phần mã sinh tự động và phần mã viết tay để tránh ghi đè chỉnh sửa của lập trình viên ra sao?"
+        knowledge: "Cần áp dụng nguyên tắc tách biệt vật lý hai vùng mã: không sửa trực tiếp tệp được sinh và hạn chế phụ thuộc vào các vùng comment dễ hỏng; thay vào đó xuất mã sinh vào thư mục riêng (như target/generated-sources gắn đánh dấu @Generated) tách khỏi thư mục src/main/java viết tay, giúp generator tái tạo sạch hoàn toàn mã sinh bất cứ lúc nào mà không ghi đè công sức lập trình viên."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **tách biệt vật lý hai vùng mã**: toàn bộ mã sinh được xuất ra thư mục riêng (như `target/generated-sources` hoặc `build/generated`) gắn `@Generated` và xóa/tái sinh sạch mỗi lần build, tách hoàn toàn khỏi thư mục `src/main/java` viết tay — tuyệt đối tránh sửa trực tiếp trong file sinh hoặc dùng vùng comment `// BEGIN USER CODE` dễ hỏng.
+
+          **2. So sánh hai cách tổ chức vùng mã**
+
+          | Tiêu chí | Protected Regions (`// BEGIN USER CODE`) | Tách biệt thư mục (`generated-sources` vs `src/main`) |
+          | :--- | :--- | :--- |
+          | **Độ an toàn khi tái sinh** | Mong manh: sửa nhầm marker comment là bị generator ghi đè mất code! | Tuyệt đối an toàn: xóa sạch và sinh lại toàn bộ mã sinh bất cứ lúc nào |
+          | **Quản lý Git** | Bắt buộc commit mã sinh lẫn mã tay vào chung file | Có thể `.gitignore` hoàn toàn mã sinh, chỉ commit mô hình và code tay |
+          | **Tích hợp IDE/Checkstyle** | Khó tách rule quét tĩnh giữa phần sinh và phần tay | Dễ cấu hình IDE/Checkstyle/JaCoCo bỏ qua thư mục mã sinh |
+
+          **3. Ví dụ minh họa**
+          ```text
+          src/main/models/order-flow.dsl          (Nguồn sự thật - commit Git)
+          target/generated-sources/mdd/...Base.java (Mã sinh - @Generated, tái sinh lúc build)
+          src/main/java/com/example/OrderFlowExt.java (Mã viết tay - commit Git)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu bất đắc dĩ phải commit mã sinh vào Git (ví dụ repo không chạy được generator ở môi trường downstream), vẫn phải đặt ở thư mục riêng biệt kèm chú thích đầu file `"DO NOT EDIT - GENERATED FILE"` và kiểm tra CI không cho phép sửa tay trực tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn extension point hoặc partial implementation để giữ logic tùy biến ngoài vùng mã được sinh như thế nào?"
+        knowledge: "Cần nắm các mẫu thiết kế mở rộng trong Java như Generation Gap (lớp cơ sở được sinh chứa khung chuẩn, lớp con viết tay kế thừa để ghi đè phần tùy biến), Interface + Delegation/Strategy (mã sinh ủy quyền phần nghiệp vụ đặc thù sang bean/interface viết tay) hoặc Hook/Event listener. Cách chọn phụ thuộc vào mức độ cần kiểm soát đa hình hay giữ tách rời để dễ test độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Java, hai mẫu chuẩn nhất để giữ logic tùy biến ngoài vùng mã sinh là **Generation Gap** (lớp cơ sở được sinh, lớp con viết tay kế thừa) và **Interface + Delegation / Strategy** (mã sinh định nghĩa interface/port hoặc gọi ủy quyền tới bean viết tay). Chọn mẫu nào tùy thuộc vào mức độ ghép nối kế thừa và nhu cầu test độc lập.
+
+          **2. So sánh các mẫu Extension Point**
+
+          | Mẫu mở rộng | Cơ chế hoạt động | Khi nào nên chọn |
+          | :--- | :--- | :--- |
+          | **Generation Gap** | Sinh `abstract class OrderFlowBase`, lập trình viên viết `class OrderFlow extends OrderFlowBase` | Khi cần khung template method sẵn sàng, ít phụ thuộc ngoài |
+          | **Interface + Delegation** | Sinh `interface PricingHook` và lớp điều phối gọi `pricingHook.compute(...)`; dev implement `PricingHook` | **Ưu tiên trong Spring/DI:** tách rời hẳn mã sinh khỏi code tay, dễ mock unit test |
+          | **Hook / Domain Event** | Mã sinh phát sự kiện (`OrderApprovedEvent`), dev viết `@EventListener` độc lập | Khi cần gắn thêm tác dụng phụ (gửi mail, log, sync) mà không chạm luồng chính |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Mã sinh (trong generated-sources):
+          public interface DiscountPolicyHook { long calculateDiscount(Order order); }
+          // Mã viết tay (trong src/main/java):
+          @Component public class VipDiscountPolicy implements DiscountPolicyHook { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến với Generation Gap:* Khi mô hình đổi tên hoặc thêm phương thức trừu tượng ở `OrderFlowBase`, lớp con viết tay sẽ báo lỗi biên dịch ngay (rất tốt để phát hiện sớm), nhưng cẩn thận tránh để `Base` và lớp con chia sẻ quá nhiều biến `protected` gây rối đóng gói — thường **Interface + Delegation** sạch và dễ bảo trì hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu sinh mã nhiều lần từ cùng một mô hình, bạn kiểm chứng kết quả có tính xác định và tái lập bằng cách nào?"
+        knowledge: "Cần bảo đảm tính tất định (deterministic generation) của generator: loại bỏ mọi dữ liệu biến động khỏi đầu ra (như timestamp sinh tệp, UUID ngẫu nhiên, thứ tự duyệt HashSet/HashMap không cố định), sắp xếp tập phần tử theo khóa ổn định trước khi xuất template, và kiểm chứng bằng bài test chạy sinh mã nhiều lần trên môi trường sạch rồi so sánh khớp từng byte."
+        answer: |
+          **1. Trả lời trực diện**
+          Để generator có **tính tất định (deterministic)**, cần loại bỏ mọi dữ liệu biến động theo thời điểm chạy (như timestamp, `UUID.randomUUID()`), sắp xếp tất cả tập hợp theo **khóa ổn định** trước khi render template (tránh thứ tự ngẫu nhiên của `HashSet`/`HashMap`), và kiểm chứng bằng cách chạy sinh mã hai lần độc lập rồi đối chiếu checksum/diff khớp từng byte.
+
+          **2. Các nguồn gây mất tính tất định thường gặp**
+          - **Thứ tự duyệt không ổn định:** Duyệt `Set`/`Map` bằng `HashSet`/`HashMap` làm thứ tự các trường, method hoặc import nhảy loạn giữa các lần chạy JVM. Giải pháp: dùng `LinkedHashMap` hoặc `.sorted(Comparator.comparing(...))`.
+          - **Metadata động:** In `@Generated(date = "2026-11-29T10:00:00")` hoặc ngày hiện tại vào comment đầu file. Nếu cần ghi vết, chỉ ghi version của generator hoặc hash của mô hình đầu vào!
+          - **Ký tự xuống dòng (`\n` vs `\r\n`):** Chuẩn hóa `LF` và encoding `UTF-8` cố định bất kể OS Windows hay Linux.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Kiểm thử tính tái lập trong CI: sinh mã vào 2 thư mục sạch khác nhau và diff -r
+          java -jar generator.jar model.dsl -o /tmp/gen1
+          java -jar generator.jar model.dsl -o /tmp/gen2
+          diff -ru /tmp/gen1 /tmp/gen2  # Exit code phải bằng 0 (0 byte khác biệt!)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu dự án commit mã sinh vào Git hoặc bật Build Cache trên Gradle/Maven, chỉ một dòng timestamp thay đổi trong file sinh cũng làm hỏng toàn bộ cache hit và tạo Git diff rác ở mọi Pull Request.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn quản lý phiên bản của generator để hai nhóm dùng cùng mô hình không tạo ra kết quả khác biệt ra sao?"
+        knowledge: "Cần đóng gói và phát hành generator như một thư viện/plugin có phiên bản rõ ràng (Semantic Versioning), đồng thời khóa chặt phiên bản (version pinning) trong tệp cấu hình build của dự án thay vì dùng công cụ cài cục bộ không đồng nhất. Khi hai nhóm cùng ghim một phiên bản generator và cùng mô hình đầu vào, kết quả sinh mã sẽ đồng nhất trên mọi máy và CI."
+        answer: |
+          **1. Trả lời trực diện**
+          Không phân phối generator qua script rời hay công cụ cài tay trên máy từng lập trình viên; hãy **đóng gói generator thành artifact có Semantic Versioning**, phát hành lên repository nội bộ (Nexus/Artifactory/Docker registry), và **khóa cứng (pin) đúng version** đó trong `pom.xml`/`build.gradle` của mọi dự án.
+
+          **2. Cơ chế quản trị phiên bản Generator**
+          - **Version Pinning trong Build Tool:** Nhờ khai báo phiên bản cố định trong `pom.xml` / `gradle/libs.versions.toml`, cả máy dev lẫn mọi runner CI đều tự động tải về chính xác cùng một bản generator.
+          - **Semantic Versioning cho Generator:**
+            - *PATCH:* Sửa lỗi format/import, không đổi API sinh ra.
+            - *MINOR:* Thêm tính năng/template tùy chọn, tương thích ngược với extension code viết tay.
+            - *MAJOR:* Đổi chữ ký `Base` class/interface sinh ra làm cần sửa code mở rộng viết tay.
+          - **Cấm dùng `LATEST` hoặc `SNAPSHOT`** cho các nhánh phát hành ổn định.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- Khóa cứng phiên bản generator plugin trong pom.xml dùng chung -->
+          <plugin>
+              <groupId>com.example.mdd</groupId>
+              <artifactId>workflow-generator-maven-plugin</artifactId>
+              <version>2.3.1</version>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Tương tự Checkstyle hay compiler, nếu generator chạy dựa vào phiên bản JDK hoặc formatter bên ngoài, cũng cần khóa version JDK/formatter đi kèm (ví dụ qua Maven Wrapper `./mvnw` hoặc Gradle Toolchain).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cập nhật template sinh mã, bạn đánh giá phạm vi tác động lên các mô hình hiện có và cách kiểm thử hồi quy như thế nào?"
+        knowledge: "Cần áp dụng kiểm thử hồi quy cho generator (golden-file & sample project testing): duy trì tập mô hình mẫu bao phủ các tính năng và trường hợp biên của DSL, chạy sinh mã trước và sau khi cập nhật template để xem diff toàn bộ mã sinh, rồi biên dịch và chạy test tích hợp cùng lớp mã viết tay mở rộng mẫu để phát hiện sớm thay đổi chữ ký gây gãy."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi thay đổi nhỏ trong template sinh mã sẽ nhân bản ra hàng trăm tệp đích, nên trước khi phát hành cần chạy **Golden-File Snapshot Testing** (so sánh diff mã sinh trên tập mô hình mẫu) kết hợp **Compilation & Integration Test** cùng các lớp mở rộng viết tay giả lập để phát hiện sớm breaking changes.
+
+          **2. Quy trình kiểm thử hồi quy cho Generator**
+          - **Tập mô hình mẫu chuẩn (Representative Corpus):** Duy trì bộ 5–10 mô hình phủ đủ trường hợp đơn giản, phức tạp và biên (tên dài, quan hệ vòng, optional field, guard expression).
+          - **Golden-File Diff:** Lưu kết quả mã sinh kỳ vọng của phiên bản trước; khi sửa template, chạy so sánh diff để kiểm chứng chỉ những phần dự kiến mới thay đổi (không làm hỏng thụt lề, import hay annotation ở chỗ khác).
+          - **End-to-End Compile & Behavior Test:** Biên dịch mã mới sinh cùng các file `Extension` viết tay mẫu và chạy test JUnit để chắc chắn không làm gãy chữ ký API hay hành vi runtime.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void generatedOutputMatchesGoldenSnapshotAndCompiles() throws Exception {
+              Path actual = generator.generate(loadModel("samples/complex-order-flow.dsl"));
+              assertDirectoriesEqual(Path.of("src/test/resources/golden/complex-order-flow"), actual);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Chỉ kiểm thử chuỗi text của một hàm template đơn lẻ mà quên test biên dịch (`javac`) toàn bộ mã sinh — dễ lọt lỗi thiếu `import`, trùng tên biến cục bộ hoặc sai dấu ngoặc khi nhiều template ghép lại!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đồng bộ mô hình - mã nguồn, tiến hóa phiên bản và quản lý thay đổi"
+    questions:
+      - index: 0
+        question: "Bạn xác định mô hình hay mã nguồn là nguồn sự thật khi cả hai đều có thể được chỉnh sửa bằng cách nào?"
+        knowledge: "Cần thiết lập ranh giới nguồn sự thật duy nhất (Single Source of Truth) theo từng lớp trách nhiệm: tránh để cùng một cấu trúc vừa sửa được ở mô hình vừa sửa tự do trong mã sinh; quy định rõ mô hình làm nguồn sự thật cho phần đặc tả miền/hợp đồng (sinh một chiều ra mã khung), còn mã viết tay làm nguồn sự thật cho logic tùy biến nằm sau các extension point tách biệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ để cùng một thông tin có **hai nguồn sự thật (dual source of truth)** cạnh tranh nhau; phải phân chia rạch ròi theo lớp trách nhiệm: **Mô hình** là nguồn sự thật duy nhất cho cấu trúc miền, hợp đồng và luồng trạng thái (sinh một chiều), còn **Mã viết tay** là nguồn sự thật duy nhất cho phần logic tùy biến nằm sau các extension point tách biệt.
+
+          **2. Cơ chế phân định Single Source of Truth**
+
+          | Thành phần | Nguồn sự thật (SSOT) | Quyền chỉnh sửa |
+          | :--- | :--- | :--- |
+          | Thực thể, API contract, máy trạng thái | **Tệp Mô hình (`.dsl` / `.yaml`)** | Sửa mô hình -> chạy generator sinh lại |
+          | Mã khung (`generated-sources`) | *Derived artifact (không phải SSOT)* | **Cấm sửa tay**, luôn tái sinh từ mô hình |
+          | Logic tính toán đặc thù, tích hợp I/O | **Mã viết tay (`src/main/java`)** | Sửa trực tiếp sau interface/hook được sinh |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Thêm trạng thái "OnHold" vào quy trình: BẮT BUỘC sửa ở `order-flow.dsl` (không sửa tay `OrderStatus.java` sinh ra).
+          - Sửa công thức tính thuế trong `TaxCalculatorImpl`: sửa trực tiếp ở `src/main/java/.../TaxCalculatorImpl.java`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu một thành viên sửa tay trực tiếp trên mã sinh vì "đang vội", lần chạy generator kế tiếp (hoặc CI) sẽ xóa sạch thay đổi đó — vì vậy cần khóa quyền/chặn CI nếu phát hiện drift.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong trường hợp cần round-trip engineering, bạn xử lý những thay đổi thủ công trong mã mà mô hình chưa biểu diễn được ra sao?"
+        knowledge: "Cần hiểu giới hạn ngữ nghĩa của đồng bộ hai chiều (Round-Trip Engineering): khi phân tích ngược mã nguồn lên mô hình, các chi tiết thuần cài đặt (tối ưu cục bộ, biểu thức phức tạp, helper nội bộ) không có khái niệm tương ứng trong metamodel sẽ bị mất hoặc làm rối mô hình. Vì vậy cần giới hạn phạm vi đồng bộ hai chiều ở tầng chữ ký/cấu trúc hợp đồng và tách thân logic chi tiết ra vùng mã viết tay."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi buộc phải làm **Round-Trip Engineering (đồng bộ hai chiều)**, không cố ép reverse-engineer các chi tiết thuật toán hay tối ưu cài đặt cục bộ ngược vào mô hình miền; thay vào đó chỉ đồng bộ **tầng cấu trúc và chữ ký hợp đồng** mà metamodel biểu diễn được, còn phần thân logic chi tiết tách ra lớp/phương thức viết tay ngoài vùng sinh.
+
+          **2. Cơ chế xử lý phần mã ngoài khả năng biểu diễn của mô hình**
+          - **Khoanh vùng đồng bộ (Structural Sync Only):** Parser ngược từ code chỉ đọc tên class, field, quan hệ, chữ ký method và annotation chuẩn để cập nhật mô hình cấu trúc.
+          - **Tách thân cài đặt (Method Body Isolation):** Thân hàm phức tạp, biểu thức stream, cache nội bộ không đưa lên metamodel (tránh làm mô hình phình to thành AST Java thứ hai).
+          - **Ghi chú không gian phụ (Preserved Metadata / Escape Hatch):** Chỉ giữ định danh tham chiếu tới hook cài đặt thay vì lưu mã chi tiết trong mô hình.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Round-trip chỉ đồng bộ chữ ký lớp & trường giữa mô hình <-> code:
+          public class OrderSummary { private String orderId; private BigDecimal total; }
+          // Còn hàm helper nội bộ tối ưu formatting hoặc cache giữ ở lớp Delegate viết tay tách riêng!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi được hỏi *"Round-trip engineering hoàn hảo có khả thi không?"*, câu trả lời chuẩn là **không hoàn hảo cho mọi tầng trừu tượng**, vì ánh xạ từ mô hình trừu tượng xuống code luôn là ánh xạ *một-nhiều* (nhiều cách cài đặt khác nhau cho cùng 1 mô hình), nên chuyển đổi ngược thường bị mất ngữ cảnh.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá rủi ro của việc cố đồng bộ hai chiều giữa mô hình và code trong một dự án nhiều người tham gia như thế nào?"
+        knowledge: "Cần đánh giá chi phí và độ mong manh của round-trip trong môi trường nhiều người sửa song song: dễ xảy ra vòng lặp ghi đè lẫn nhau, thất thoát ngữ nghĩa khi hạ cấp/nâng cấp mức trừu tượng, xung đột merge phức tạp giữa hai định dạng và sự phụ thuộc chặt của parser vào cách viết code. Vì vậy đa số đội ngũ ưu tiên sinh mã một chiều kết hợp điểm mở rộng thay vì đồng bộ hai chiều toàn phần."
+        answer: |
+          **1. Trả lời trực diện**
+          Đồng bộ hai chiều toàn phần (full round-trip) trong nhóm nhiều người cùng sửa song song có rủi ro rất cao — dễ gây **xung đột merge chéo giữa mô hình và code**, **vòng lặp ghi đè lẫn nhau**, và **chi phí bảo trì reverse-parser đắt đỏ** — nên đa số dự án thực tế chọn **sinh mã một chiều kết hợp extension point**.
+
+          **2. Bốn rủi ro lớn trong nhóm nhiều người**
+          - **Xung đột song song khó giải quyết:** Người A sửa tên thuộc tính trên mô hình, người B sửa tay trực tiếp ở file Java; khi merge trên Git, cả hai phía cùng thay đổi không khớp nhau.
+          - **Thất thoát ngữ nghĩa (Semantic Erosion):** Công cụ reverse-engineering hạ cấp cấu trúc miền cấp cao thành các quan hệ thô trong mô hình.
+          - **Độ mong manh của Parser:** Chỉ cần lập trình viên đổi cú pháp Java mới (như dùng `record`, `var`, lambda) mà reverse-parser chưa hỗ trợ là toàn bộ đồng bộ bị gãy.
+          - **Vòng lặp nhiễu diff (Ping-pong formatting):** Formatter code và generator định dạng khác nhau gây diff qua lại liên tục.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Dev A sửa mô hình -> sinh lại code (thay đổi format/annotation)
+          Dev B sửa code tay + chạy IDE formatter -> reverse-sync ngược lại làm đổi thứ tự phần tử trong file mô hình!
+          -> Hai PR liên tục tạo noise diff qua lại dù nghiệp vụ không đổi.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu bắt buộc cần mô hình khớp code mà chưa sẵn sàng dùng MDD sinh một chiều, phương án ít rủi ro hơn round-trip là **Code-first + trích xuất tài liệu/lược đồ tự động** (ví dụ Springdoc sinh OpenAPI từ code) thay vì đồng bộ hai chiều.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế cơ chế phát hiện mô hình và mã sinh đã lệch nhau trong quá trình review như thế nào?"
+        knowledge: "Cần tích hợp kiểm tra lệch pha tự động (drift detection) vào CI và review: nếu dự án có commit mã sinh vào kho mã nguồn, bước CI phải tái sinh mã và kiểm tra trạng thái sạch (không có diff) để chặn mọi ca sửa tay mã sinh hoặc sửa mô hình mà quên sinh lại; phương án triệt để hơn là chỉ sinh mã trong quá trình build và không lưu mã sinh vào Git."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách triệt để nhất là **không commit mã sinh vào Git** (luôn sinh mới lúc build vào `target/generated-sources`); nếu bắt buộc phải commit mã sinh, ta đặt một **bước Drift Detection trong CI** chạy lại generator rồi kiểm tra `git diff --exit-code` để fail ngay PR nếu có sự lệch pha giữa mô hình và mã sinh.
+
+          **2. Hai cơ chế chống lệch pha (Model-Code Drift)**
+          - **Phương án 1 (Khuyến nghị — Build-time Generation):** Thêm thư mục mã sinh vào `.gitignore`; mọi build local và CI đều chạy `generate-sources` trước `compile` -> về mặt cấu trúc không thể tồn tại chuyện sửa mô hình mà quên sinh mã!
+          - **Phương án 2 (Khi phải commit mã sinh):** Trong pipeline CI chạy lại generator vào thư mục đã commit, sau đó chạy `git status --porcelain` / `git diff --exit-code`. Nếu khác 0 -> phát hiện ngay lỗi "sửa mô hình quên chạy generate" hoặc "sửa tay trực tiếp vào file sinh".
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # GitHub Actions Drift Check khi repo có lưu mã sinh
+          - name: Regenerate from models and fail on drift
+            run: |
+              ./mvnw -B generate-sources
+              git diff --exit-code src/generated/ || (echo "ERROR: Model and generated code are out of sync!" && exit 1)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Để `git diff --exit-code` hoạt động chính xác trên CI, điều kiện tiên quyết là generator phải **tất định 100%** (không chứa timestamp/UUID) và **phiên bản generator được ghim chặt** trong build file.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi metamodel bổ sung một thuộc tính bắt buộc, bạn sẽ chuyển đổi các mô hình phiên bản cũ an toàn ra sao?"
+        knowledge: "Cần vận dụng chiến lược tiến hóa song hành giữa metamodel và model (Model Co-evolution): tránh làm hỏng ngay lập tức toàn bộ mô hình cũ bằng cách cung cấp giá trị mặc định trong giai đoạn chuyển tiếp, viết công cụ chuyển đổi tự động (model migrator) nâng cấp mô hình cũ lên lược đồ mới kèm kiểm tra hợp lệ, và áp dụng lộ trình cảnh báo trước khi chuyển ràng buộc sang bắt buộc."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng chiến lược **Model Co-evolution (tiến hóa song hành) theo 3 bước chuyển tiếp**: (1) thêm thuộc tính mới dưới dạng *tùy chọn kèm giá trị mặc định* hoặc cảnh báo (`warning`) trước, (2) chạy **Model Migrator** nâng cấp tự động toàn bộ mô hình cũ lên schema mới, rồi (3) mới khóa thành `required (error)`.
+
+          **2. Lộ trình nâng cấp Metamodel không gây đứt gãy**
+          - **Bước 1 — Tương thích ngược tạm thời:** Khai báo thuộc tính mới ở trạng thái optional (hoặc gán default suy diễn từ ngữ cảnh) để các mô hình cũ không bị gãy build ngay lập tức.
+          - **Bước 2 — Tự động hóa di trú (Automated Migrator):** Viết script/tool đọc AST mô hình cũ, điền thuộc tính mới hợp lý (hoặc gắn placeholder `#MIGRATE_TODO` cần review) và lưu lại theo đúng chuẩn formatter của DSL.
+          - **Bước 3 — Kiểm chứng & Siết ràng buộc:** Chạy validator xác nhận 100% mô hình đã có giá trị hợp lệ, sau đó nâng ràng buộc lên bắt buộc trong metamodel mới.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Metamodel v2 thêm bắt buộc `auditLevel` cho mỗi Transition:
+          - v1.9 (Deprecation): Nếu thiếu `auditLevel`, validator cảnh báo WARN và mặc định coi là `BASIC`.
+          - Chạy `mdd-migrate --to 2.0`: Tự chèn `auditLevel = BASIC` vào các file `.dsl` cũ rồi mở PR.
+          - v2.0 (Strict): Chuyển `auditLevel` thành bắt buộc (`ERROR` nếu thiếu).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu nhiều team ở các repository khác nhau dùng chung metamodel, không bao giờ nhảy thẳng từ chưa có field sang bắt buộc trong một bản phát hành duy nhất — luôn có giai đoạn chuyển tiếp hoặc công cụ migration đi kèm release note.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn cách đánh số phiên bản và quy tắc tương thích của DSL để không làm hỏng mô hình đang sử dụng như thế nào?"
+        knowledge: "Cần áp dụng Semantic Versioning và kỷ luật tương thích ngược cho DSL: tách rõ thay đổi tương thích ngược (thêm từ khóa hoặc thuộc tính tùy chọn — minor), sửa lỗi validator/generator giữ nguyên cú pháp (patch) và thay đổi phá vỡ mô hình cũ (major). Ghi phiên bản ngôn ngữ trong mô hình, cảnh báo deprecation trước khi gỡ bỏ cú pháp cũ và cung cấp công cụ migrate khi nâng major."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Semantic Versioning (`MAJOR.MINOR.PATCH`)** trực tiếp cho DSL và khai báo phiên bản ngôn ngữ ngay trong header của từng tệp mô hình, kèm kỷ luật *deprecation trước khi gỡ bỏ* và công cụ migration cho mỗi bản nâng `MAJOR`.
+
+          **2. Quy ước Semantic Versioning cho DSL**
+
+          | Thay đổi của DSL / Toolchain | Mức tăng Version | Tương thích với mô hình cũ |
+          | :--- | :--- | :--- |
+          | Sửa bug validator/generator không đổi cú pháp hay API sinh | **PATCH** (`1.2.1`) | Tương thích 100% |
+          | Thêm từ khóa mới, thuộc tính tùy chọn, rule warning mới | **MINOR** (`1.3.0`) | Tương thích ngược với các mô hình `1.x` cũ |
+          | Đổi/xóa từ khóa cũ, thêm thuộc tính bắt buộc không default, đổi chữ ký mã sinh | **MAJOR** (`2.0.0`) | Breaking change — cần `migrator` hoặc khai báo version tường minh |
+
+          **3. Ví dụ minh họa**
+          ```text
+          // Khai báo dslVersion ở đầu file mô hình giúp công cụ kiểm tra tương thích ngay lúc parse:
+          dslVersion "1.3"
+          workflow OrderFlow { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Một thay đổi tưởng vô hại như thêm một **từ khóa (reserved keyword)** mới vào grammar (ví dụ thêm từ khóa `timeout`) có thể phá vỡ mô hình cũ nếu người dùng trước đó đặt tên biến/trạng thái là `timeout`! Do đó thêm reserved keyword không có escape chính là **breaking change (MAJOR)**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lưu trữ và review mô hình trong quản lý phiên bản để người đọc nhận biết thay đổi ngữ nghĩa thay vì chỉ thay đổi định dạng ra sao?"
+        knowledge: "Cần tối ưu khả năng diff và review mô hình trong VCS: ưu tiên lưu mô hình bằng textual DSL hoặc định dạng văn bản được chuẩn hóa thứ tự phần tử và định dạng tự động (formatter), tách riêng tệp tọa độ/bố cục đồ họa khỏi tệp ngữ nghĩa miền, và dùng công cụ so sánh theo mức phần tử mô hình (semantic diff) để reviewer tập trung vào thay đổi nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để Git diff/PR review phản ánh đúng **thay đổi ngữ nghĩa nghiệp vụ** thay vì nhiễu định dạng, ta lưu mô hình dưới dạng **Textual DSL** có formatter chuẩn hóa thứ tự ổn định, tách biệt hoàn toàn dữ liệu bố cục đồ họa (nếu có) khỏi file ngữ nghĩa, và có thể bổ sung công cụ **Semantic Diff** tóm tắt thay đổi theo phần tử mô hình.
+
+          **2. Các kỹ thuật giúp mô hình dễ review trên Git**
+          - **Tách File Ngữ nghĩa vs Bố cục:** File `.dsl` chỉ chứa các khối logic; nếu có công cụ vẽ đồ họa đi kèm, tọa độ `(x, y)` lưu ở file `.layout.json` riêng hoặc tự động render lúc xem.
+          - **Canonical Ordering & Auto-Formatter:** Formatter của DSL sắp xếp và căn lề nhất quán (mỗi phần tử một dòng riêng, không viết dồn) để khi thêm 1 transition chỉ tạo đúng 1 dòng `+` trên Git diff.
+          - **Semantic Diff Summary:** Trong CI PR comment, tóm tắt thay đổi cấp mô hình (`+ State 'Paused'`, `~ Transition 'Approve': role Manager -> Director`).
+
+          **3. Ví dụ minh họa**
+          ```diff
+          -  transition Approve: Pending -> Approved [role=Manager]
+          +  transition Approve: Pending -> Approved [role=Director, audit=STRICT]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lỗi phổ biến:* Lưu mô hình dưới dạng XMI/XML xuất từ công cụ GUI vốn sinh lại `xmi:id` ngẫu nhiên hoặc đổi thứ tự thẻ XML mỗi lần Save -> một thay đổi nhỏ khiến Git diff báo sửa 500 dòng không thể review nổi!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm soát tình trạng xung đột khi hai thành viên cùng sửa các thành phần liên quan trong một mô hình như thế nào?"
+        knowledge: "Cần áp dụng mô-đun hóa mô hình (model modularization): chia mô hình lớn thành nhiều tệp nhỏ gắn theo bounded context hoặc phân hệ với cơ chế tham chiếu/import rõ ràng thay vì dồn mọi thứ vào một tệp duy nhất. Kết hợp textual DSL có thứ tự ổn định giúp Git gộp thay đổi độc lập dễ dàng, kèm chạy validator toàn cục sau khi merge để bắt xung đột tham chiếu chéo."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì dồn toàn bộ hệ thống vào một "God Model file", ta phải **mô-đun hóa mô hình** thành nhiều tệp nhỏ theo từng bounded context/phân hệ có cơ chế `import` tường minh, dùng textual DSL dễ merge, và luôn chạy **cross-file validator** sau khi merge để bắt xung đột ngữ nghĩa chéo.
+
+          **2. Cơ chế giảm xung đột khi làm việc song song**
+          - **Chia nhỏ theo Bounded Context / Feature:** Ví dụ tách `common-types.dsl`, `order-workflow.dsl`, `payment-workflow.dsl` -> hai dev làm hai tính năng khác nhau ít đụng cùng tệp.
+          - **Định danh ổn định & Không dùng danh sách tập trung dễ đụng:** Khai báo phần tử theo từng khối độc lập thay vì dồn toàn bộ cấu hình vào một mảng/dòng duy nhất.
+          - **Post-merge Semantic Validation:** Git merge thành công về mặt văn bản chưa chắc đúng ngữ nghĩa (ví dụ Dev A xóa trạng thái `Verified` ở file 1 trong khi Dev B vừa thêm `transition` trỏ tới `Verified` ở file 2) — validator toàn cục trong CI sẽ chặn ngay xung đột tham chiếu này.
+
+          **3. Ví dụ minh họa**
+          ```text
+          // File common-roles.dsl:   role FinanceManager;
+          // File invoice-flow.dsl:   import "common-roles.dsl"; transition Pay: Approved -> Paid by [FinanceManager];
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nghĩ rằng "Git báo không có merge conflict" đồng nghĩa mô hình đã hợp lệ sau khi gộp nhánh — luôn phải chạy **full-project semantic validator** trên nhánh merge (CI PR merge-commit) để phát hiện xung đột logic chéo giữa hai file hoặc hai vùng trong cùng mô hình.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tích hợp CI, kiểm thử mã sinh, truy vết và kiểm soát phạm vi DSL"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tích hợp bước validate mô hình và sinh mã vào pipeline CI ở các điểm kiểm soát nào?"
+        knowledge: "Cần sắp xếp các cổng kiểm soát trên CI theo thứ tự từ sớm đến muộn: đầu tiên chạy parser và static semantic validator trên mọi thay đổi mô hình để chặn lỗi đặc tả ngay lập tức; tiếp theo chạy generator với phiên bản đã ghim (kèm kiểm tra chống drift nếu lưu mã sinh); sau đó biên dịch cả mã sinh lẫn mã viết tay và chạy kiểm thử hành vi cùng test hồi quy của generator."
+        answer: |
+          **1. Trả lời trực diện**
+          Cổng kiểm soát MDD trong CI phải xếp theo thứ tự **từ phản hồi nhanh đến kiểm chứng sâu**: (1) **Validate mô hình** (parser + semantic/graph checks), (2) **Sinh mã & Drift Check** (bằng generator đã ghim version), (3) **Compile & Static Analysis** cả mã sinh lẫn extension code, và (4) **Behavioral/Contract Tests**.
+
+          **2. Chuỗi Quality Gates chuẩn trong Pipeline CI**
+          - **Gate 1 — Model Validation (Vài giây):** Chạy parser + static semantic validator (bắt lỗi trùng tên, thiếu trạng thái đầu, unreachable state) ngay khi mở PR -> fail nhanh nhất nếu đặc tả sai.
+          - **Gate 2 — Deterministic Generation & Drift Check:** Chạy generator với phiên bản ghim trong build file; nếu repo lưu mã sinh, chạy `git diff --exit-code` chặn sửa tay hoặc quên sinh lại.
+          - **Gate 3 — Compilation & Static Checks:** Biên dịch đồng thời `generated-sources` và `src/main/java` để bắt đứt gãy hợp đồng giữa mã sinh và extension code viết tay.
+          - **Gate 4 — Behavioral & Generator Regression Tests:** Chạy JUnit/integration tests kiểm chứng hành vi thực thi và golden-file test nếu sửa chính generator.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          steps:
+            - run: ./mvnw -B mdd:validate-models        # Gate 1: Fail-fast lỗi ngữ nghĩa mô hình
+            - run: ./mvnw -B generate-sources           # Gate 2: Sinh mã bằng plugin version đã ghim
+            - run: ./mvnw -B test-compile verify        # Gate 3 & 4: Compile + Behavioral Tests
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Đặt `generate-sources` chạy sau hoặc tách rời hoàn toàn khỏi `compile`, khiến lỗi mô hình chỉ bị phát hiện muộn ở môi trường staging thay vì chặn ngay ở Gate 1 trên Pull Request.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi bước sinh mã thất bại ở CI nhưng chạy được trên máy cá nhân, bạn kiểm tra dependency và môi trường thực thi như thế nào?"
+        knowledge: "Cần kiểm tra các yếu tố sai khác môi trường (environment parity) trong chuỗi công cụ MDD: đối chiếu phiên bản JDK, phiên bản plugin generator và cache dependency (chưa ghim chặt version), sự khác biệt phân biệt chữ hoa-thường tên tệp giữa Windows/macOS và Linux CI, bộ mã UTF-8 hay ký tự xuống dòng, cũng như các tệp mô hình hoặc cấu hình chưa được commit trên máy cá nhân."
+        answer: |
+          **1. Trả lời trực diện**
+          Sự lệch pha giữa máy cá nhân và CI khi sinh mã thường xuất phát từ **thiếu đồng nhất môi trường (environment parity)**: phiên bản JDK/generator khác nhau, dependency chưa commit hoặc còn kẹt trong `.m2` cache local, khác biệt phân biệt hoa-thường tên file trên Linux, hoặc khác encoding UTF-8 / `CRLF` vs `LF`.
+
+          **2. Checklist 5 điểm kiểm tra nhanh**
+          - **File chưa commit / `.gitignore` nhầm:** Kiểm tra `git status` trên máy dev — có tệp mô hình `.dsl` mới hoặc file config cục bộ nào chưa đẩy lên Git hay không.
+          - **Phiên bản Generator & JDK:** Kiểm tra đã dùng `./mvnw` / `./gradlew` và ghim cứng version generator chưa (hay local đang chạy CLI cài tay / bản `SNAPSHOT` trong cache `.m2`).
+          - **Case-sensitivity (Windows/macOS vs Linux):** Đường dẫn `import "Common-Types.dsl"` chạy trên Windows vẫn mở được `common-types.dsl`, nhưng sang runner Linux sẽ báo `FileNotFoundException`.
+          - **Charset & Line Separator:** Ép `UTF-8` tường minh khi đọc mô hình có mô tả tiếng Việt/Unicode và xuất file bằng `\n` chuẩn.
+          - **Thứ tự pha Build:** Kiểm tra xem plugin sinh mã có phụ thuộc một dependency hoặc module anh em chưa được build trước trên CI sạch.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Chạy tái hiện môi trường CI sạch ngay tại máy cá nhân bằng container Linux + UTF-8:
+          docker run --rm -v "$PWD":/ws -w /ws eclipse-temurin:21-jdk ./mvnw -B -Dfile.encoding=UTF-8 generate-sources
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp nhất ở Windows -> Linux:* Không chỉ sai hoa-thường tên file, mà dùng dấu phân cách đường dẫn `\` cứng trong template/import mô hình sẽ hỏng hoàn toàn khi chạy trên runner Linux.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế kiểm thử cho mã được sinh để xác nhận hành vi đúng chứ không chỉ bảo đảm mã biên dịch thành công ra sao?"
+        knowledge: "Cần nhận thức rằng biên dịch thành công chỉ chứng minh đúng cú pháp, chưa chứng minh đúng ngữ nghĩa vận hành: phải xây dựng bộ kiểm thử hành vi và hợp đồng (contract/behavioral tests) chạy trên mã sinh từ các mô hình mẫu — kiểm tra chuyển trạng thái hợp lệ/từ chối, kiểm chứng giá trị biên, xử lý ngoại lệ, serialization và tương tác thực tế với extension point viết tay."
+        answer: |
+          **1. Trả lời trực diện**
+          "Sinh ra biên dịch không lỗi" mới chỉ chứng minh **đúng cú pháp**; để bảo đảm **đúng hành vi runtime**, ta phải viết **Behavioral & Contract Tests** thực thi trực tiếp trên mã sinh (kiểm tra chuyển trạng thái hợp lệ và bị từ chối, giá trị biên guard, serialization JSON/DB và tương tác thực với extension point viết tay).
+
+          **2. Các tầng kiểm thử hành vi cho mã sinh**
+          - **State & Guard Behavioral Tests:** Với máy trạng thái sinh ra, test cả đường hợp lệ (`Draft -> Pending`) lẫn đường cấm (`Approved -> Draft` phải ném ngoại lệ), và kiểm tra ranh giới điều kiện `guard` (`amount = 50M` vs `50M + 1`).
+          - **Authorization & Invariant Tests:** Xác minh vai trò không được phép bị chặn thực sự lúc chạy chứ không chỉ tồn tại tên role trong enum.
+          - **Serialization & DB Mapping Tests:** Chạy test với Jackson/JPA thật để phát hiện lỗi mất field, sai tên cột `@Column`, hoặc constructor thiếu `@JsonCreator`.
+          - **End-to-End Integration với Extension Point:** Gắn một hook viết tay thật vào mã sinh để kiểm chứng luồng gọi qua lại giữa phần sinh và phần tay.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void generatedStateMachineEnforcesGuardAndRoleAtRuntime() {
+              var machine = new ExpenseApprovalFlow(new DefaultApprovalHooks());
+              assertThatThrownBy(() -> machine.approve(employeeRole, expenseOf(10_000_000)))
+                      .isInstanceOf(AccessDeniedException.class); // Đúng vai trò mới được duyệt!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Bỏ qua test mã sinh với lý do *"mã do máy sinh chắc chắn đúng"* — thực tế generator rất dễ sinh sai điều kiện phủ định (`&&` vs `||`), sai thứ tự tham số hoặc thiếu annotation Jackson/JPA khiến runtime hỏng hoàn toàn dù compile vẫn xanh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sử dụng truy vết giữa yêu cầu, phần tử mô hình, mã sinh và ca kiểm thử để phân tích ảnh hưởng thay đổi như thế nào?"
+        knowledge: "Cần thiết lập chuỗi truy vết xuyên suốt (End-to-End Traceability): gắn định danh yêu cầu vào phần tử mô hình, để generator ghi nhận liên kết từ phần tử mô hình tới tệp mã/hợp đồng sinh ra và nối với các ca kiểm thử tương ứng. Nhờ đó khi một yêu cầu hoặc phần tử mô hình đổi, nhóm xác định ngay toàn bộ extension point viết tay, API và test cần rà soát."
+        answer: |
+          **1. Trả lời trực diện**
+          Bằng cách thiết lập **chuỗi truy vết đầu-cuối (`Requirement ID <-> Model Element <-> Generated Artifacts <-> Test Cases`)**, khi một yêu cầu nghiệp vụ hoặc phần tử mô hình thay đổi, ta có thể truy ngược/truy xuôi chính xác mọi API, extension code viết tay và ca kiểm thử bị ảnh hưởng để đánh giá rủi ro và chạy lại đúng bộ test cần thiết.
+
+          **2. Cơ chế thiết lập Traceability trong MDD**
+          - **Requirement -> Model:** Gắn tag hoặc metadata `@req("REQ-204")` trên thực thể/transition trong DSL.
+          - **Model -> Generated Artifacts:** Generator tự động xuất một tệp manifest truy vết (ví dụ `traceability-manifest.json`) ghi rõ phần tử mô hình nào sinh ra lớp/method/bảng nào, hoặc gắn annotation `@Generated(modelRef = "OrderFlow.Approve")`.
+          - **Artifact -> Tests:** Gắn nhãn test (`@Tag("REQ-204")` hoặc tham chiếu trực tiếp lớp sinh) để biết thay đổi trên `OrderFlow.Approve` cần rà soát những test và hook viết tay nào.
+
+          **3. Ví dụ minh họa**
+          ```text
+          REQ-204 ("Thêm bước kiểm tra tín dụng trước khi duyệt")
+           -> Model:   OrderFlow.transition Approve [req="REQ-204", hook="CreditCheckHook"]
+           -> Code:    OrderFlowBase.java + CreditCheckHook.java + openapi.yaml
+           -> Tests:   OrderFlowApproveTest.java, CreditCheckHookIT.java
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Không quản lý bảng truy vết bằng file Excel viết tay (rất nhanh lỗi thời!) — hãy để **generator tự động phát sinh báo cáo truy vết** mỗi lần build từ metadata trong mô hình và mã nguồn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một tính năng vượt khả năng biểu đạt của DSL, bạn đánh giá mở rộng ngôn ngữ hay xử lý bằng mã viết tay ra sao?"
+        knowledge: "Cần đánh giá dựa trên tần suất tái sử dụng và tính phù hợp với ngôn ngữ miền: chỉ mở rộng DSL/metamodel khi nhu cầu đó mang tính phổ quát, lặp lại ở nhiều mô hình tương lai và diễn đạt tự nhiên bằng khái niệm miền; ngược lại với các yêu cầu đặc thù hiếm gặp hoặc thuật toán phức tạp, giữ DSL tinh gọn và giải quyết thông qua extension point viết tay (escape hatch)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta quyết định dựa trên **tần suất lặp lại và tính miền tự nhiên**: chỉ mở rộng DSL/metamodel khi tính năng đó có tính **phổ quát, lặp lại ở nhiều mô hình** và diễn đạt gọn bằng khái niệm nghiệp vụ; còn với yêu cầu **đặc thù một lần hoặc thuật toán phức tạp**, giữ DSL tinh gọn và xử lý qua **extension point viết tay (escape hatch)**.
+
+          **2. Khung quyết định: Mở rộng DSL vs Extension Point viết tay**
+
+          | Tiêu chí | Mở rộng DSL & Generator | Xử lý qua Extension Point (Code tay) |
+          | :--- | :--- | :--- |
+          | **Tần suất xuất hiện** | Lặp lại ở >= 3–5 quy trình/module | Chỉ xuất hiện ở 1–2 trường hợp cá biệt |
+          | **Bản chất logic** | Khai báo cấu trúc, luật rõ ràng, kiểm chứng tĩnh được | Thuật toán phức tạp, tích hợp API ngoài nhiều bước |
+          | **Chi phí bảo trì** | Sửa metamodel + validator + generator + docs | Chỉ viết và test 1 lớp Java triển khai hook |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Cần hỗ trợ "SLA timeout 48h tự chuyển cấp" cho 15 quy trình -> ĐÁNG mở rộng DSL: `timeout 48h -> Escalate`.
+          - Cần thuật toán tính điểm gian lận riêng cho 1 đối tác ngân hàng -> Dùng hook `customGuard = FraudScoreHook` viết bằng Java!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Quy tắc Rule of Three:* Không mở rộng metamodel chỉ vì một yêu cầu đầu tiên chưa rõ có lặp lại hay không — cho phép nó đi qua escape hatch trước; khi thấy mẫu đó lặp lại ở nơi thứ 2–3 mới trừu tượng hóa đưa vào DSL.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện dấu hiệu một DSL quá tổng quát khiến chuyên gia nghiệp vụ khó đọc và khó xác minh bằng cách nào?"
+        knowledge: "Cần nhận diện các dấu hiệu DSL đang trượt thành ngôn ngữ lập trình đa năng kém chất lượng: cú pháp xuất hiện nhiều biến tạm, vòng lặp, điều kiện lồng sâu hay chi tiết kỹ thuật (SQL, HTTP, thread), chuyên gia nghiệp vụ không thể tự đọc hoặc kiểm chứng mô hình nếu thiếu lập trình viên giải thích, và mô hình trở nên dài dòng, khó sửa hơn cả mã Java viết tay."
+        answer: |
+          **1. Trả lời trực diện**
+          Dấu hiệu rõ nhất là khi DSL bắt đầu mang hình hài của một **ngôn ngữ lập trình đa năng (general-purpose language) kém chất lượng**: xuất hiện biến tạm, vòng lặp `for/while`, điều kiện lồng sâu, từ khóa kỹ thuật (SQL/HTTP/JSON) và **chuyên gia nghiệp vụ không thể tự đọc hiểu mô hình nếu không có lập trình viên ngồi dịch giúp**.
+
+          **2. Năm dấu hiệu cảnh báo DSL bị phình to quá tổng quát**
+          1. **Xuất hiện cấu trúc điều khiển cấp thấp:** `var`, `for`, `while`, `try/catch`, `null` check tràn ngập trong file mô hình.
+          2. **Rò rỉ chi tiết công nghệ:** Mô hình chứa `httpStatus`, `varchar`, `async`, `redisKey`.
+          3. **Độ dài mô hình tiệm cận hoặc dài hơn code Java:** Mất hoàn toàn lợi thế cô đọng, khai báo (*declarative*).
+          4. **Khó debug:** Khi sai phải đọc mã Java sinh ra mới hiểu file DSL đang làm gì.
+          5. **Chuyên gia miền ngừng review mô hình:** Họ bỏ qua file `.dsl` và yêu cầu viết tài liệu Word riêng để đọc lại!
+
+          **3. Ví dụ minh họa**
+          ```text
+          // DẤU HIỆU DSL BỊ HỎNG (quá tổng quát, giống code Java):
+          rule CheckDiscount { var sum = 0; for (item in order.items) { if (item.qty > 2) sum += item.price * 0.1; } return sum; }
+          // NÊN giữ khai báo cấp miền:
+          discount BulkItem { when item.quantity > 2 apply 10% }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bài test nhanh khi thiết kế DSL:* Một DSL tốt phải mang tính **khai báo (declarative — nói *cái gì*, không nói *như thế nào*)**. Hễ thấy mình đang thêm vòng lặp và biến tạm vào DSL, hãy dừng lại và đẩy phần xử lý đó xuống helper/extension Java.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn hạt nhân khái niệm tối thiểu cho metamodel nhằm giảm độ phức tạp nhưng vẫn hỗ trợ nhu cầu thực tế như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc thiết kế hạt nhân tối giản (Minimal Core Metamodel): chỉ đưa vào metamodel những khái niệm cốt lõi, có ngữ nghĩa sắc nét và lặp lại thường xuyên qua 2–3 mô hình thực tế; ưu tiên khả năng ghép nối các khối nhỏ thay vì thêm nhiều thuộc tính đặc biệt ít dùng, và chừa sẵn điểm mở rộng viết tay cho các ngoại lệ ngoài quy chuẩn."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Minimal Core Metamodel (Hạt nhân khái niệm tối giản)**: chỉ đưa vào metamodel những khái niệm trực giao, xuất hiện ổn định qua **ít nhất 2–3 mô hình thực tế**, ưu tiên **tổ hợp các khối nhỏ (composition)** thay vì thêm hàng chục cờ đặc biệt, và luôn chừa sẵn điểm mở rộng (hook) cho ngoại lệ.
+
+          **2. Nguyên tắc tinh giản Metamodel**
+          - **Kiểm tra bằng 3 mô hình thật:** Bất kỳ metaclass hay attribute nào chỉ phục vụ đúng 1 mô hình duy nhất thì chưa đưa vào hạt nhân.
+          - **Orthogonality (Tính trực giao):** Tách các khái niệm độc lập thay vì gộp cờ rối rắm (ví dụ thay vì tạo 4 loại state `ApprovedByManagerState`, `ApprovedByCfoState`..., chỉ giữ 1 khái niệm `State` + `Role` trên `Transition`).
+          - **Cung cấp Escape Hatch ngay từ v1:** Một thuộc tính `hookName` cho phép xử lý mọi ca đặc biệt bằng code Java mà không làm phình metamodel.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Hạt nhân tối giản cho Workflow DSL chỉ cần 4 khái niệm:
+          1) Workflow  2) State (initial/terminal)  3) Role  4) Transition (from, to, role, guardHook?)
+          -> Đã đủ mô hình hóa >85% quy trình phê duyệt thực tế!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Chi phí của một khái niệm đưa nhầm vào metamodel rất đắt (phải duy trì parser, validator, generator, migration và tài liệu cho mọi bản sau) — **thêm sau khi cần luôn rẻ hơn nhiều so với xóa bỏ một khái niệm thừa**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đo lường hiệu quả, kiểm soát rủi ro và áp dụng MDD trong tổ chức"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng một thử nghiệm nhỏ để so sánh thời gian phát triển theo mô hình với lập trình trực tiếp ra sao?"
+        knowledge: "Cần thiết kế thí điểm có đối chứng sát thực tế (controlled pilot): chọn một phân hệ đại diện có tính lặp vừa đủ, thực hiện trọn vẹn vòng đời gồm mô hình hóa, viết/chỉnh generator, cài đặt extension point và thử nghiệm vài yêu cầu thay đổi nối tiếp, rồi so sánh tổng thời gian, công sức bảo trì, số lỗi nhất quán và trải nghiệm sửa lỗi với phương án viết mã trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Thiết kế một **Controlled Pilot** trên một phân hệ đại diện có tính lặp vừa đủ (ví dụ 3–5 quy trình phê duyệt hoặc 5–10 API CRUD phức tạp), đo trọn vẹn từ lúc dựng mô hình + generator đến lúc xử lý **2–3 đợt thay đổi nghiệp vụ liên tiếp**, rồi đối chiếu thời gian, số lỗi đồng bộ và trải nghiệm debug với nhánh viết mã trực tiếp.
+
+          **2. Cách thiết kế thí điểm công bằng**
+          - **Không chỉ đo lúc viết mới (Day 1):** Ngày đầu viết generator luôn chậm hơn code tay; giá trị thật của MDD bộc lộ ở **Day 2+ (khi thêm thực thể thứ 3, thứ 4 hoặc đổi quy tắc đồng loạt)**.
+          - **Thử nghiệm 3 kịch bản thực tế:**
+            1. Thêm một thực thể/quy trình mới hoàn toàn.
+            2. Đổi tên một trường hoặc thêm điều kiện bảo mật xuyên suốt mọi endpoint.
+            3. Một tính năng ngoại lệ cần viết extension code + gỡ lỗi khi có exception.
+          - **Đo lường cả chi phí ẩn:** Thời gian học công cụ của dev mới, thời gian thiết lập CI và thời gian xử lý lỗi khi validator/generator báo sai.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chỉ số so sánh Pilot (2 tuần):
+          - Viết mới 1 quy trình đầu tiên: Code tay = 4h | MDD (cả viết generator) = 18h
+          - Thêm 4 quy trình tiếp + đổi audit rule toàn bộ: Code tay = 20h + 3 lỗi lệch quyền | MDD = 5h + 0 lỗi lệch
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy đánh giá sai:* Chọn bài toán thử nghiệm quá tầm thường ("Hello World CRUD") khiến MDD nhìn có vẻ thần kỳ, đến khi gặp yêu cầu thật có xác thực, lỗi lồng nhau và migration DB thì toolchain bị gãy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đo chi phí tạo và bảo trì metamodel, DSL, generator và tài liệu hướng dẫn bằng những chỉ số nào?"
+        knowledge: "Cần tính toán Tổng chi phí sở hữu (TCO) của nền tảng MDD thay vì chỉ tính công sức viết mô hình: theo dõi giờ công xây dựng ban đầu và bảo trì định kỳ cho metamodel/DSL, bộ validator, template generator, tích hợp IDE/CI, kiểm thử hồi quy generator và tài liệu hướng dẫn, rồi đối chiếu với giờ công tiết kiệm được nhờ giảm boilerplate và lỗi đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá chi phí MDD phải tính theo **Total Cost of Ownership (TCO)** — cộng toàn bộ giờ công tạo và bảo trì **Metamodel/DSL, Validator, Generator Templates, IDE/CI plugin, Regression Tests và Tài liệu**, rồi so sánh với công sức tiết kiệm được từ việc giảm boilerplate và lỗi lệch hợp đồng.
+
+          **2. Bốn nhóm chỉ số đo TCO của Toolchain MDD**
+
+          | Nhóm chi phí | Chỉ số theo dõi cụ thể |
+          | :--- | :--- |
+          | **1. Build & Maintenance Effort** | Số giờ công/story point bỏ ra để sửa metamodel, parser, validator, template mỗi sprint |
+          | **2. Tooling & CI Overhead** | Thời gian chạy thêm trong CI pipeline; công sức bảo trì IDE syntax/autocomplete & migrator |
+          | **3. Onboarding & Support Friction** | Thời gian dev mới làm quen DSL; số ticket hỗ trợ nội bộ về lỗi generator/template |
+          | **4. Net Value Gained (Lợi ích ròng)** | Số giờ giảm được ở viết boilerplate + số bug lệch schema/API giảm sau nhiều sprint |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Công thức hoàn vốn (Break-even):
+          Tổng giờ tiết kiệm mỗi lần tái sử dụng * Số mô hình/tính năng  >  Chi phí dựng ban đầu + (Bảo trì toolchain/sprint * Số sprint)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Điểm mù phổ biến:* Chỉ tính chi phí viết mô hình của BA/Dev sử dụng mà **quên tính chi phí đội Platform bảo trì generator qua nhiều lần nâng cấp JDK/Spring Boot** — nếu số lượng mô hình thực tế quá ít (< 3–5 dịch vụ), TCO sẽ âm!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi quy tắc nghiệp vụ thay đổi thường xuyên, bạn đánh giá MDD giúp giảm công sức hay chỉ chuyển chi phí sang sửa generator như thế nào?"
+        knowledge: "Cần phân biệt giữa thay đổi trong phạm vi biểu đạt sẵn của DSL và thay đổi cấu trúc ngôn ngữ/kỹ thuật: nếu các biến động nghiệp vụ chỉ thêm trạng thái, luật hoặc thực thể mới mà DSL đã hỗ trợ thì MDD giảm đáng kể thời gian và lỗi nhất quán; nhưng nếu mỗi thay đổi lại đòi hỏi sửa metamodel, ngữ pháp DSL và template thì chi phí bị chuyển thành gánh nặng bảo trì toolchain."
+        answer: |
+          **1. Trả lời trực diện**
+          MDD **giảm mạnh công sức** nếu các thay đổi thường xuyên nằm *bên trong khả năng biểu đạt sẵn của DSL* (chỉ sửa mô hình rồi tái sinh); ngược lại, nếu hầu hết yêu cầu mới đều buộc phải **sửa metamodel, parser và template**, thì MDD chỉ đang **dịch chuyển chi phí từ sửa code ứng dụng sang bảo trì toolchain đắt đỏ hơn**.
+
+          **2. Phân biệt hai loại biến động nghiệp vụ**
+
+          | Loại thay đổi thường xuyên | Tác động với MDD | Kết luận |
+          | :--- | :--- | :--- |
+          | **Thay đổi trong cấu trúc DSL sẵn có** (thêm trạng thái duyệt, đổi vai trò, thêm trường hợp đồng) | Chỉ sửa file mô hình + chạy CI; không đụng generator | **Hiệu quả rất cao** (tiết kiệm công sức & zero drift) |
+          | **Thay đổi cấu trúc khái niệm/kiến trúc liên tục** (mỗi tính năng cần khái niệm DSL mới) | Phải sửa metamodel + validator + template + migration | **Lỗ TCO** (tăng nút thắt cổ chai ở nhóm viết generator) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - TỐT: Ngân hàng có 40 sản phẩm vay thường xuyên đổi bảng lãi suất/hạn mức trong DSL -> sửa 1 dòng DSL, sinh lại toàn bộ!
+          - XẤU: Startup giai đoạn tìm PMF tuần nào cũng đổi hoàn toàn mô hình kinh doanh & luồng tương tác -> sửa metamodel chậm hơn viết code trực tiếp.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Khi thấy dev sản phẩm phải liên tục gửi yêu cầu nhờ team Platform *"thêm tính năng vào DSL/generator giúp tôi làm sprint này"*, đó là dấu hiệu **nút thắt toolchain** — cần chuyển các biến thể đó sang extension point Java thay vì nhét vào generator.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định những loại lỗi do generator có thể lan rộng trên nhiều sản phẩm và xây dựng cơ chế phát hiện sớm ra sao?"
+        knowledge: "Cần kiểm soát rủi ro khuếch đại lỗi (bug amplification) của generator: một lỗi logic, lỗ hổng bảo mật, quên giải phóng tài nguyên hoặc sai cấu hình trong template sẽ bị nhân bản hàng loạt ra mọi lớp và sản phẩm sử dụng nó. Cần phòng ngừa bằng bộ kiểm thử tự động đa tầng cho mã sinh (static analysis, security scan, contract tests trên mô hình mẫu) và phát hành generator từng bước."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì một template lỗi sẽ **khuếch đại lỗi (bug amplification)** ra hàng trăm lớp và nhiều sản phẩm cùng lúc (như lỗi SQL injection, NPE, rò rỉ kết nối hoặc sai cấu hình bảo mật), ta phải áp dụng **kiểm thử đa tầng trên chính đầu ra của generator** (static analysis, security scan, behavioral tests) và **phát hành canary từng bước**.
+
+          **2. Các loại lỗi khuếch đại nguy hiểm & Hàng rào phát hiện sớm**
+          - **Lỗi bảo mật hệ thống:** Template sinh SQL nối chuỗi, endpoint thiếu annotation kiểm tra quyền, hoặc log dữ liệu nhạy cảm -> **Chạy SpotBugs/Semgrep/Checkstyle trực tiếp lên mã sinh mẫu** trong CI của repo generator!
+          - **Lỗi tài nguyên/hiệu năng:** Template quên `try-with-resources`, sinh vòng lặp N+1 query JPA -> **Chạy integration & static leak tests** trên sample project.
+          - **Lỗi tương thích & Breaking Change:** **Chạy Golden-file diff + Canary rollout** (nâng version generator trên 1 service thí điểm trước khi áp dụng cho toàn bộ 20 service).
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # Trong CI của chính repo Generator: sinh mã từ tập mô hình mẫu rồi quét tĩnh ngay mã vừa sinh!
+          - run: ./mvnw test                           # Chạy golden-file + behavioral tests trên mã sinh
+          - run: ./mvnw spotbugs:check pmd:check       # Bắt bug logic / bảo mật trong template trước khi publish!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Bỏ qua bước chạy SpotBugs/Checkstyle/Security Scanner trên mã sinh ở downstream repo với lý do "tránh nhiễu" — đúng là không bắt dev app tự sửa tay, nhưng **chính CI của repo Generator bắt buộc phải quét sạch 100% mã sinh mẫu trước khi phát hành version mới**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế thông báo lỗi sinh mã ra sao để chỉ rõ phần tử mô hình không hợp lệ và cách khắc phục?"
+        knowledge: "Cần áp dụng nguyên tắc chẩn đoán thân thiện với người dùng DSL: tránh để validator hoặc template ném stack trace nội bộ khó hiểu; thông báo lỗi phải chỉ rõ tệp mô hình, vị trí dòng/cột hoặc định danh phần tử vi phạm, nêu rõ quy tắc miền nào chưa thỏa mãn và gợi ý cách khắc phục bằng chính ngôn ngữ khái niệm của DSL."
+        answer: |
+          **1. Trả lời trực diện**
+          Thông báo lỗi của validator/generator tuyệt đối không được ném stack trace Java thô (như `NullPointerException at TemplateEngine.java:214`); phải thiết kế thông điệp chẩn đoán rõ **vị trí trong file mô hình**, **phần tử DSL vi phạm**, **luật miền nào bị phá** và **gợi ý cách sửa bằng ngôn ngữ của DSL**.
+
+          **2. Cấu trúc một thông báo lỗi chuẩn cho người dùng DSL**
+          1. **Vị trí chính xác:** `<tên-file>:<dòng>:<cột>` và tên phần tử miền (ví dụ `Workflow 'OrderApproval' -> Transition 'Submit'`).
+          2. **Nguyên nhân bằng từ vựng DSL:** Giải thích theo khái niệm của người viết mô hình, không nhắc tới tên class nội bộ của generator (`PsiElement`, `EObject`).
+          3. **Hướng dẫn khắc phục cụ thể:** Đưa ra câu lệnh hoặc thuộc tính mẫu cần bổ sung.
+
+          **3. Ví dụ minh họa**
+          ```text
+          // TỆ:  NullPointerException at M2TJavaEmitter.java:88 (targetState is null)
+          // TỐT:
+          [ERROR] order-approval.dsl:14:5 [MISSING_INITIAL_STATE]
+            Workflow 'OrderApproval' chưa có trạng thái khởi đầu (initial).
+            Gợi ý: Đánh dấu đúng một state là `(initial)`, ví dụ: `state Draft (initial)`
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu phát hiện lỗi ở pha template M2T (tức là validator trước đó đã bỏ lọt!), hãy coi đó là bug của bộ validator và **bổ sung rule kiểm tra tương ứng ở tầng Static Semantic Validator** để bắt lỗi sớm với thông điệp thân thiện trước khi chạy tới template.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi chuyển một nhóm từ cách viết code trực tiếp sang Model-Driven Development, bạn chuẩn bị đào tạo và quy trình review nào?"
+        knowledge: "Cần chuẩn bị đồng bộ cả năng lực kỹ thuật lẫn quy trình phối hợp: đào tạo tư duy mô hình hóa, ranh giới giữa vùng mô hình/mã sinh và extension point viết tay, cũng như cách đọc lỗi validator/generator; đồng thời cập nhật quy trình review để duyệt mô hình và hợp đồng miền trước khi duyệt mã mở rộng, kèm quy ước không chỉnh sửa tay mã sinh."
+        answer: |
+          **1. Trả lời trực diện**
+          Chuyển sang MDD là thay đổi cả **công cụ lẫn thói quen kỹ thuật**, nên cần đào tạo nhóm về **ranh giới mô hình – mã sinh – extension point**, cách đọc lỗi validator/generator, đồng thời cập nhật **quy trình PR review theo hai bước**: duyệt thay đổi mô hình/hợp đồng miền trước rồi mới duyệt mã mở rộng viết tay.
+
+          **2. Kế hoạch đào tạo & Quy trình Review thực tế**
+          - **Đào tạo thực hành (Hands-on Onboarding):**
+            - Phân biệt rạch ròi file nào là SSOT (`.dsl`), file nào sinh ra (`generated-sources` — cấm sửa tay), và nơi viết logic tùy biến (`extension points`).
+            - Hướng dẫn đọc thông báo lỗi của model validator, chạy tái sinh cục bộ và debug qua code sinh (đọc interface/contract sinh ra).
+          - **Cập nhật Quy trình Code Review:**
+            1. **Model-First Review:** Reviewer (gồm Tech Lead hoặc Domain Expert) kiểm tra file mô hình trước — đúng tên miền, đúng ràng buộc, không lọt chi tiết kỹ thuật.
+            2. **Extension Review:** Kiểm tra phần code viết tay bám đúng interface sinh ra, không nhân bản rule đã có trong mô hình.
+            3. **CI Enforcement:** Tự động chặn commit chạm tay vào mã sinh (nếu có lưu) và bắt buộc pass model validator.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Checklist PR Review trong dự án MDD:
+          [ ] Thay đổi quy tắc miền đã được phản ánh trong file `.dsl` (không giấu ngầm trong Java)?
+          [ ] Không có chỉnh sửa thủ công nào trong thư mục mã sinh?
+          [ ] Đã có Behavioral Test cho phần extension code viết tay mới?
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Rủi ro văn hóa phổ biến:* Lập trình viên giỏi thường thấy bị "trói tay" nếu generator đóng kín như hộp đen khó debug; cần công khai mã nguồn generator trong nội bộ, viết docs rõ ràng và cho phép dev đóng góp cải tiến template.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quyết định có tiếp tục đầu tư tự động hóa từ mô hình dựa trên chất lượng, tốc độ thay đổi và chi phí sở hữu dài hạn ra sao?"
+        knowledge: "Cần ra quyết định dựa trên bằng chứng thực nghiệm dài hạn: đánh giá xem MDD có thực sự rút ngắn lead time khi thay đổi nghiệp vụ, giảm tỷ lệ lỗi lệch hợp đồng giữa các tầng và giữ tỷ lệ bảo trì toolchain thấp hơn lợi ích tiết kiệm mã lặp hay không; nếu chi phí duy trì DSL/generator và ma sát gỡ lỗi vượt lợi ích thực tế, cần thu hẹp phạm vi sinh mã hoặc quay về framework thuần."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định tiếp tục, thu hẹp hay dừng MDD phải dựa trên **bằng chứng định lượng dài hạn** qua ba trục: **tốc độ giao tính năng (lead time)**, **tỷ lệ lỗi nhất quán hợp đồng** và **tỷ trọng chi phí bảo trì toolchain trên tổng TCO** — nếu chi phí duy trì DSL/generator và ma sát gỡ lỗi vượt lợi ích tiết kiệm code lặp, cần thu hẹp phạm vi sinh mã hoặc quay về code thuần.
+
+          **2. Khung đánh giá định kỳ (Keep / Narrow / Exit Criteria)**
+
+          | Tín hiệu thực tế sau nhiều quý | Quyết định đề xuất |
+          | :--- | :--- |
+          | Lead time ra tính năng lặp giảm rõ; lỗi lệch schema/API gần bằng 0; chi phí bảo trì toolchain < 15–20% tổng công sức | **Tiếp tục mở rộng có chọn lọc** cho các phân hệ giàu quy luật lặp tương tự |
+          | Sinh DTO/API rất hiệu quả nhưng sinh luôn UI/business logic phức tạp gây kẹt tiến độ | **Thu hẹp phạm vi (Right-sizing):** Giữ sinh mã ở tầng Contract/Schema/State skeleton, trả phần phức tạp về code tay |
+          | Toolchain thường xuyên gãy khi nâng framework; dev liên tục dùng escape hatch; thời gian sửa generator > thời gian viết thẳng | **Dừng đầu tư mới & Thoái lui an toàn:** Freeze generator, materialize mã sạch ra `src/main` và bảo trì bằng Java thuần |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Quyết định thực dụng thường gặp:
+          - Dừng custom GUI workflow generator nặng nề khó debug;
+          - GIỮ LẠI phần tự động hóa mang ROI cao nhất: OpenAPI/Protobuf Contract -> sinh DTO + Client SDK + Validation!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Tránh Sunk Cost Fallacy (Ngụy biện chi phí chìm):* MDD là **công cụ tối ưu kỹ thuật**, không phải tôn giáo; một kỹ sư trưởng thành biết lúc nào nên **thu hẹp phạm vi sinh mã** hoặc ngừng một DSL không mang lại giá trị ròng thay vì cố bảo vệ công cụ đã lỡ xây.
+        readmeRelated:
+          anchorList: []

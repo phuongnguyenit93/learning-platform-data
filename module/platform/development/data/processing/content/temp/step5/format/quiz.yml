@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Chuẩn hóa, biến đổi và gom nhóm với Java Stream"
+    questions:
+      - index: 0
+        question: "Khi mã khách hàng có khoảng trắng thừa và khác biệt chữ hoa, bước nào giúp gom nhóm nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuẩn hóa trim và kiểu chữ theo quy tắc"
+            explanation: "Đúng vì cắt khoảng trắng hai đầu (`trim()`/`strip()`) và đưa về cùng dạng chữ hoa hoặc chữ thường trước khi làm khóa giúp các biến thể của cùng một mã khách hàng quy về một khóa duy nhất."
+          - id: "B"
+            answer: "Chuyển mọi mã khách hàng thành số nguyên"
+            explanation: "Sai vì mã khách hàng có thể chứa chữ cái, dấu gạch ngang hoặc số 0 ở đầu mà ép sang số nguyên sẽ thất bại hoặc làm mất định dạng gốc."
+          - id: "C"
+            answer: "Chỉ sắp xếp các mã theo thứ tự nhập liệu"
+            explanation: "Sai vì sắp xếp không làm thay đổi chuỗi khóa nên hai mã chỉ khác khoảng trắng hoặc chữ hoa thường vẫn tách thành các nhóm riêng."
+          - id: "D"
+            answer: "Xóa tất cả mã xuất hiện nhiều hơn một lần"
+            explanation: "Sai vì xóa các mã lặp lại sẽ làm mất dữ liệu giao dịch hợp lệ của khách hàng thay vì gom nhóm chúng lại."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong pipeline tính doanh thu từ các giao dịch hợp lệ, filter nên thực hiện nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến tất cả giá trị doanh thu thành một hằng số"
+            explanation: "Sai vì biến đổi giá trị phần tử là việc của `map()`, còn gán hằng số sẽ phá hỏng tổng doanh thu thực tế."
+          - id: "B"
+            answer: "Giữ bản ghi thỏa điều kiện hợp lệ đã nêu"
+            explanation: "Đúng vì phép `filter(Predicate)` giữ lại đúng các giao dịch đạt tiêu chuẩn (ví dụ đã thanh toán, số tiền dương) và loại bỏ bản ghi nhiễu trước khi tổng hợp."
+          - id: "C"
+            answer: "Tạo kết quả gộp cho toàn bộ trường doanh thu"
+            explanation: "Sai vì gộp toàn bộ thành một giá trị tổng là terminal operation như `reduce()` hoặc `collect()`, không phải nhiệm vụ của `filter()`."
+          - id: "D"
+            answer: "Sắp xếp kết quả cuối mà không loại bản ghi"
+            explanation: "Sai vì sắp xếp là chức năng của `sorted()`, còn `filter()` dùng để sàng lọc dữ liệu theo điều kiện vị từ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với Stream<List<Item>>, muốn tạo Stream<Item> gồm các phần tử bên trong, chọn phép nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "map(List::size) để lấy từng độ dài danh sách"
+            explanation: "Sai vì `map(List::size)` tạo ra `Stream<Integer>` chứa số lượng phần tử của mỗi list con chứ không phải `Stream<Item>`."
+          - id: "B"
+            answer: "filter(List::isEmpty) để bỏ danh sách không rỗng"
+            explanation: "Sai vì `filter(List::isEmpty)` chỉ giữ lại các list rỗng và vẫn giữ nguyên kiểu `Stream<List<Item>>`."
+          - id: "C"
+            answer: "distinct() để loại toàn bộ danh sách trùng nhau"
+            explanation: "Sai vì `distinct()` loại bỏ các `List<Item>` trùng lặp mà không trải phẳng các phần tử `Item` bên trong ra ngoài."
+          - id: "D"
+            answer: "flatMap(List::stream) để trải các phần tử"
+            explanation: "Đúng vì `flatMap(List::stream)` ánh xạ mỗi `List<Item>` thành một stream con rồi ghép phẳng tất cả thành một `Stream<Item>` duy nhất."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong Java Stream API, điều gì xảy ra khi chạy hai terminal operation trên cùng một stream?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stream đã tiêu thụ không thể chạy lần nữa"
+            explanation: "Đúng vì một đối tượng `Stream` chỉ được tiêu thụ một lần; gọi terminal operation thứ hai sẽ ném `IllegalStateException` (stream has already been operated upon or closed)."
+          - id: "B"
+            answer: "Stream tự tính lại nguồn dữ liệu ở lần thứ hai"
+            explanation: "Sai vì `Stream` không lưu trữ bản sao nguồn để tự phát lại; muốn duyệt lại phải tạo một `Stream` mới từ collection/nguồn gốc."
+          - id: "C"
+            answer: "Hai terminal operation luôn tự chạy song song"
+            explanation: "Sai vì gọi hai terminal operation tuần tự trên cùng tham chiếu stream sẽ ném ngoại lệ ở lần gọi thứ hai, không chạy song song."
+          - id: "D"
+            answer: "Stream được sao chép sâu cho thao tác lần sau"
+            explanation: "Sai vì `Stream` là luồng xử lý một lần chứ không tự sao chép sâu trạng thái cho lần dùng kế tiếp."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn đếm số đơn hàng theo trạng thái bằng Java Stream, collector nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "mapping() để đổi mỗi trạng thái thành đối tượng"
+            explanation: "Sai vì `Collectors.mapping()` chỉ chuyển đổi giá trị phần tử trước khi đưa vào downstream collector, tự nó không gom nhóm hay đếm theo trạng thái."
+          - id: "B"
+            answer: "joining() để nối mọi trạng thái thành một chuỗi"
+            explanation: "Sai vì `Collectors.joining()` ghép các `CharSequence` thành một `String` duy nhất chứ không thống kê số lượng theo từng nhóm."
+          - id: "C"
+            answer: "groupingBy(status, counting()) để nhóm và đếm"
+            explanation: "Đúng vì `Collectors.groupingBy(Order::getStatus, Collectors.counting())` phân nhóm đơn hàng theo trạng thái và dùng downstream collector `counting()` để trả về `Map<Status, Long>`."
+          - id: "D"
+            answer: "averagingInt() để lấy trung bình mã trạng thái"
+            explanation: "Sai vì `averagingInt()` tính trung bình cộng của giá trị số nguyên chứ không đếm tần suất từng trạng thái."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Dùng Collectors.toMap(keyFn, valueFn) khi hai phần tử có cùng khóa, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Java luôn giữ giá trị đến sau mà không báo lỗi"
+            explanation: "Sai vì phiên bản `toMap` 2 tham số không tự ghi đè âm thầm khi gặp khóa trùng."
+          - id: "B"
+            answer: "Mặc định có thể lỗi, cần xác định hàm gộp"
+            explanation: "Đúng vì `Collectors.toMap(keyFn, valueFn)` ném `IllegalStateException` (Duplicate key) khi trùng khóa; cần truyền thêm `BinaryOperator` mergeFunction ở tham số thứ ba để giải quyết xung đột."
+          - id: "C"
+            answer: "Java luôn tự tạo một danh sách cho mỗi khóa"
+            explanation: "Sai vì muốn gom các phần tử trùng khóa thành danh sách `Map<K, List<V>>` phải dùng `Collectors.groupingBy()`, không phải `toMap()`."
+          - id: "D"
+            answer: "Hai phần tử tự động được loại khi trùng khóa"
+            explanation: "Sai vì `toMap` không âm thầm bỏ qua phần tử trùng mà ném ngoại lệ ngay nếu thiếu merge function."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Join dữ liệu và phép gộp Reduce"
+    questions:
+      - index: 0
+        question: "Với phép inner join giữa bảng A và B theo mã, bản ghi nào xuất hiện trong kết quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi bản ghi A, kể cả mã không có trong B"
+            explanation: "Sai vì giữ mọi bản ghi của bảng A bất kể có khớp ở B hay không là hành vi của `LEFT JOIN`."
+          - id: "B"
+            answer: "Mọi bản ghi B, kể cả mã không có trong A"
+            explanation: "Sai vì giữ mọi bản ghi của bảng B kể cả khi không khớp ở A là hành vi của `RIGHT JOIN`."
+          - id: "C"
+            answer: "Chỉ các cặp bản ghi khớp điều kiện join"
+            explanation: "Đúng vì `INNER JOIN` trả về phần giao: chỉ những cặp (a, b) có giá trị khóa bằng nhau (không null) và thỏa điều kiện nối mới được giữ lại."
+          - id: "D"
+            answer: "Mỗi bản ghi có mã null ở một trong hai bảng"
+            explanation: "Sai vì giá trị khóa `NULL` không khớp với bất kỳ giá trị nào trong phép so sánh bằng chuẩn nên bị loại khỏi `INNER JOIN`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với left join từ bảng A sang B, chuyện gì xảy ra khi một mã của A không có ở B?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản ghi A bị loại khỏi kết quả giống inner join"
+            explanation: "Sai vì `LEFT JOIN` luôn bảo toàn toàn bộ các bản ghi từ bảng bên trái A ngay cả khi không có bản ghi tương ứng bên B."
+          - id: "B"
+            answer: "Bản ghi B được tạo từ mã gần giống nhất trong A"
+            explanation: "Sai vì phép join quan hệ đối chiếu khóa chính xác (hoặc điều kiện logic tường minh) chứ không tự suy đoán theo mã gần giống."
+          - id: "C"
+            answer: "Cả hai bảng bị loại phần tử có mã không khớp"
+            explanation: "Sai vì loại bỏ mọi phần tử không khớp ở cả hai phía là hành vi của `INNER JOIN`, không phải `LEFT JOIN`."
+          - id: "D"
+            answer: "Bản ghi A vẫn có, phần thông tin B bị thiếu"
+            explanation: "Đúng vì `LEFT JOIN` giữ nguyên hàng của A và điền `null` (hoặc giá trị trống/mặc định khi map) cho các cột thuộc về B."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi join dữ liệu hai nguồn, vấn đề nào có thể làm số bản ghi kết quả tăng ngoài dự kiến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực hiện phép lọc trước khi join dữ liệu"
+            explanation: "Sai vì lọc bớt bản ghi không cần thiết trước khi join làm giảm số lượng hàng tham gia nối chứ không làm bùng nổ kết quả."
+          - id: "B"
+            answer: "Khóa join không duy nhất ở cả hai nguồn"
+            explanation: "Đúng vì nếu một khóa xuất hiện `m` lần ở nguồn A và `n` lần ở nguồn B, phép join tạo ra tích Đề-các cục bộ gồm `m * n` bản ghi (quan hệ nhiều-nhiều), khiến dữ liệu phình to và dễ tính trùng khi tổng hợp."
+          - id: "C"
+            answer: "Chuẩn hóa khoảng trắng của khóa theo quy tắc"
+            explanation: "Sai vì chuẩn hóa khoảng trắng giúp khóa khớp đúng thay vì bỏ sót, không gây nhân bản hàng bất thường như khóa trùng lặp."
+          - id: "D"
+            answer: "Đánh dấu rõ kiểu dữ liệu của từng cột đầu vào"
+            explanation: "Sai vì khai báo kiểu dữ liệu rõ ràng giúp tránh lỗi chuyển đổi và hiểu nhầm khóa chứ không làm tăng số bản ghi."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với reduce() trong parallel stream, tính chất nào của hàm kết hợp là quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phép gộp cần có tính kết hợp (associative)"
+            explanation: "Đúng vì parallel stream chia dữ liệu thành nhiều phân đoạn để gộp cục bộ rồi hợp nhất các kết quả trung gian theo thứ tự ngoặc bất kỳ; nếu phép toán không có tính kết hợp `(a op b) op c == a op (b op c)` thì kết quả sẽ sai lệch."
+          - id: "B"
+            answer: "Hàm kết hợp phải thay đổi phần tử đầu vào"
+            explanation: "Sai vì hàm truyền vào `reduce()` phải không có tác dụng phụ (stateless, non-interfering), không được biến đổi phần tử nguồn."
+          - id: "C"
+            answer: "Hàm kết hợp phải dùng một biến đếm global"
+            explanation: "Sai vì phụ thuộc trạng thái dùng chung toàn cục trong parallel stream gây race condition và phá vỡ tính đúng đắn."
+          - id: "D"
+            answer: "Hàm kết hợp chỉ được gọi đúng một lần duy nhất"
+            explanation: "Sai vì hàm kết hợp (`accumulator` / `combiner`) được gọi lặp lại cho các cặp phần tử và các nhánh con song song."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Trạng thái, Lazy Evaluation và Parallel Stream"
+    questions:
+      - index: 0
+        question: "Trong Java Stream, cặp thao tác nào có thể cần ghi nhớ trạng thái của nhiều phần tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "map() và filter() trên từng phần tử nguồn"
+            explanation: "Sai vì cả `map()` và `filter()` đều là thao tác không trạng thái (stateless), xử lý độc lập từng phần tử đi qua."
+          - id: "B"
+            answer: "peek() và map() trên từng phần tử nguồn"
+            explanation: "Sai vì `peek()` và `map()` đều vận hành trên từng phần tử riêng lẻ mà không cần biết các phần tử khác trong stream."
+          - id: "C"
+            answer: "filter() và map() với hàm biến đổi thuần"
+            explanation: "Sai vì các phép biến đổi và lọc thuần đều là stateless operation, không lưu bộ đệm nhiều phần tử."
+          - id: "D"
+            answer: "sorted() và distinct() trên tập phần tử nguồn"
+            explanation: "Đúng vì `sorted()` phải thu thập toàn bộ phần tử trước khi sắp xếp và `distinct()` phải ghi nhớ các phần tử đã gặp qua một tập trạng thái, nên đều là stateful intermediate operation."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với pipeline stream chỉ gồm map() và filter(), khi nào các phép này thường được thực thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi terminal operation tiêu thụ luồng"
+            explanation: "Đúng vì các thao tác trung gian như `map()` và `filter()` có tính lazy: chúng chỉ dựng cấu trúc pipeline và thực sự chạy từng phần tử theo nhu cầu khi một terminal operation (như `collect`, `count`, `findFirst`) được gọi."
+          - id: "B"
+            answer: "Ngay khi gọi map() dù không có terminal operation"
+            explanation: "Sai vì nếu chưa có terminal operation thì lambda bên trong `map()` và `filter()` hoàn toàn chưa được thực thi."
+          - id: "C"
+            answer: "Chỉ khi toàn bộ collection nguồn được sửa đổi"
+            explanation: "Sai vì không được sửa cấu trúc collection nguồn trong lúc tiêu thụ stream và việc sửa collection không phải yếu tố kích hoạt stream."
+          - id: "D"
+            answer: "Khi tạo đối tượng stream nhưng chưa gọi terminal"
+            explanation: "Sai vì lúc mới gọi `.stream()` thì hệ thống chỉ khởi tạo `Spliterator` và pipeline rỗng, chưa kéo bất kỳ phần tử nào."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Dùng parallelStream().forEach() để ghi kết quả vào danh sách, nguy cơ nào cần tính đến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "forEach tự bảo đảm thứ tự như nguồn đầu vào"
+            explanation: "Sai vì trên parallel stream, `forEach()` cố tình bỏ qua thứ tự gặp (encounter order) để tối đa hóa song song; muốn giữ thứ tự phải dùng `forEachOrdered()` hoặc `collect()`."
+          - id: "B"
+            answer: "forEach mặc định biến danh sách thành immutable"
+            explanation: "Sai vì `forEach()` không biến đổi cấu trúc danh sách đích thành bất biến; ngược lại chính việc nhiều luồng cùng `add()` vào list thường không an toàn mới gây lỗi."
+          - id: "C"
+            answer: "Thứ tự không đảm bảo và đích ghi phải an toàn"
+            explanation: "Đúng vì nhiều worker thread trong `ForkJoinPool` chạy đồng thời không theo thứ tự, nên nếu cùng ghi vào một `ArrayList` không thread-safe sẽ gây race condition hoặc mất phần tử; nên dùng `collect()` thay thế."
+          - id: "D"
+            answer: "Mỗi phần tử luôn được xử lý trong một thread riêng"
+            explanation: "Sai vì parallel stream chia công việc cho một pool hữu hạn worker thread (thường theo số lõi CPU) chứ không tạo một thread mới cho từng phần tử."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trường hợp nào khiến chuyển stream sang parallel có thể chậm hơn sequential?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tác vụ tính nặng và dữ liệu có đủ nhiều phần tử"
+            explanation: "Sai vì khối lượng tính toán CPU lớn trên tập dữ liệu đủ lớn lại là điều kiện lý tưởng để parallel stream phát huy tốc độ."
+          - id: "B"
+            answer: "Dữ liệu quá ít so với chi phí chia và gộp"
+            explanation: "Đúng vì parallel stream tốn chi phí tách `Spliterator`, điều phối tác vụ trên `ForkJoinPool` và gộp kết quả; với tập dữ liệu nhỏ hoặc nguồn khó tách (như `LinkedList`), chi phí quản lý này lớn hơn lợi ích song song."
+          - id: "C"
+            answer: "Hàm xử lý thuần và chia đều giữa các worker"
+            explanation: "Sai vì hàm thuần không tranh chấp khóa và tải được chia đều sẽ giúp xử lý song song mở rộng tốt chứ không làm chậm đi."
+          - id: "D"
+            answer: "Tổng hợp dữ liệu dùng phép gộp có tính kết hợp"
+            explanation: "Sai vì tính kết hợp là điều kiện để các worker gộp cục bộ chính xác và hiệu quả khi chạy song song."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Batch, Streaming, Event Time và Cửa sổ thời gian"
+    questions:
+      - index: 0
+        question: "Điểm khác biệt đặc trưng giữa batch processing và streaming là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Batch không thể biến đổi dữ liệu sau khi đã lọc"
+            explanation: "Sai vì batch pipeline thực hiện đầy đủ các bước lọc, biến đổi, join và tổng hợp trên tập dữ liệu đã chốt."
+          - id: "B"
+            answer: "Streaming chỉ xử lý dữ liệu sau khi kết thúc ngày"
+            explanation: "Sai vì gom dữ liệu rồi chạy cuối ngày là đặc trưng của xử lý theo lô (batch), còn streaming xử lý liên tục khi sự kiện đến."
+          - id: "C"
+            answer: "Batch xử lý tập hữu hạn, streaming nhận dòng liên tục"
+            explanation: "Đúng vì batch vận hành trên tập dữ liệu tĩnh có điểm đầu và điểm kết thúc xác định (bounded), trong khi streaming xử lý luồng sự kiện vô hạn phát sinh liên tục (unbounded)."
+          - id: "D"
+            answer: "Streaming không cần cơ chế phục hồi khi xử lý lỗi"
+            explanation: "Sai vì streaming chạy liên tục dài hạn nên càng cần checkpoint, offset replay và cơ chế xử lý lỗi để phục hồi nhất quán."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Event time khác processing time ở điểm nào trong pipeline sự kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Event time là thời điểm máy xử lý nhận bản ghi"
+            explanation: "Sai vì thời điểm hệ thống xử lý tiếp nhận và thực thi bản ghi chính là processing time, không phải event time."
+          - id: "B"
+            answer: "Event time là lúc hệ thống ghi kết quả ra đích"
+            explanation: "Sai vì thời điểm ghi ra sink cũng thuộc trục thời gian xử lý của hệ thống, không phải thời điểm sự kiện thực sự xảy ra tại nguồn."
+          - id: "C"
+            answer: "Processing time là lúc sự kiện phát sinh tại nguồn"
+            explanation: "Sai vì định nghĩa bị đảo ngược: thời điểm sự kiện phát sinh ở nguồn (như trên thiết bị hay ứng dụng gốc) mới là event time."
+          - id: "D"
+            answer: "Event time là thời điểm sự kiện tại nguồn"
+            explanation: "Đúng vì event time được gắn trong bản thân dữ liệu tại thời điểm sự kiện xảy ra ở nguồn, giúp kết quả cửa sổ nhất quán bất chấp độ trễ mạng hay xử lý lại dữ liệu cũ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong xử lý cửa sổ theo event time, watermark biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi sự kiện sau watermark sẽ không bao giờ bị trễ"
+            explanation: "Sai vì thực tế vẫn có thể xuất hiện sự kiện đến trễ mang event time nhỏ hơn watermark (late data) do nghẽn mạng hoặc thiết bị ngoại tuyến."
+          - id: "B"
+            answer: "Tất cả bản ghi trước watermark chắc chắn được lưu"
+            explanation: "Sai vì watermark là tín hiệu tiến độ thời gian của dữ liệu đến, không phải cam kết lưu trữ vĩnh viễn mọi bản ghi trước đó."
+          - id: "C"
+            answer: "Mức sử dụng bộ nhớ tối đa của mỗi cửa sổ trạng thái"
+            explanation: "Sai vì watermark đo tiến độ theo trục event time chứ không phải thông số dung lượng RAM của state."
+          - id: "D"
+            answer: "Ngưỡng event time hệ thống ước lượng đã qua"
+            explanation: "Đúng vì watermark `W(t)` là dấu mốc heuristic cho biết hệ thống kỳ vọng không còn (hoặc rất ít) sự kiện có `event_time <= t` chưa tới nữa, từ đó quyết định thời điểm đóng và xuất kết quả cửa sổ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Cửa sổ tumbling dài 5 phút có đặc trưng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi sự kiện luôn nằm đồng thời ở hai cửa sổ"
+            explanation: "Sai vì nằm trong nhiều cửa sổ chồng lấp là đặc trưng của sliding (hopping) window, không phải tumbling window."
+          - id: "B"
+            answer: "Các cửa sổ chạy theo từng phiên người dùng"
+            explanation: "Sai vì cửa sổ mở theo khoảng hoạt động và khép lại sau khoảng nghỉ không có sự kiện là đặc trưng của session window."
+          - id: "C"
+            answer: "Cửa sổ cố định liên tiếp và không chồng lấp"
+            explanation: "Đúng vì tumbling window chia trục thời gian thành các khoảng bằng nhau 5 phút nối tiếp nhau sát cạnh (ví dụ 00-05, 05-10) nên mỗi sự kiện chỉ thuộc đúng một cửa sổ."
+          - id: "D"
+            answer: "Mỗi cửa sổ chỉ kết thúc khi có sự kiện kết phiên"
+            explanation: "Sai vì tumbling window khép lại theo độ dài thời gian cố định 5 phút chứ không phụ thuộc sự kiện đóng phiên."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với sliding window dài 10 phút, bước trượt 2 phút, nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các cửa sổ không thể chứa chung một sự kiện"
+            explanation: "Sai vì khi độ dài cửa sổ (10 phút) lớn hơn bước trượt (2 phút), các cửa sổ liên tiếp chồng lấp lên nhau và cùng bao phủ chung các sự kiện."
+          - id: "B"
+            answer: "Một sự kiện có thể nằm trong nhiều cửa sổ"
+            explanation: "Đúng vì với kích thước 10 phút và bước trượt 2 phút, mỗi sự kiện thường thuộc đồng thời 5 cửa sổ chồng lấp (10 / 2 = 5)."
+          - id: "C"
+            answer: "Mỗi cửa sổ chỉ chứa các sự kiện đúng 2 phút"
+            explanation: "Sai vì 2 phút là chu kỳ tạo/trượt cửa sổ mới, còn phạm vi gom dữ liệu của mỗi cửa sổ vẫn kéo dài đủ 10 phút."
+          - id: "D"
+            answer: "Mỗi sự kiện được tự động gộp thành một bản ghi"
+            explanation: "Sai vì sliding window không hợp nhất toàn bộ các sự kiện trên toàn luồng thành một bản ghi duy nhất mà xuất kết quả tổng hợp cho từng khung 10 phút."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một event đến sau khi cửa sổ đã đóng theo watermark; pipeline cần quyết định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi event là hợp lệ và luôn thay lại mọi kết quả"
+            explanation: "Sai vì cập nhật lại kết quả đã đóng mãi mãi đòi hỏi giữ state cửa sổ vô hạn, gây cạn bộ nhớ và không phù hợp với nhiều hệ thống đích."
+          - id: "B"
+            answer: "Bỏ kiểm tra thời gian và chuyển sang batch mode"
+            explanation: "Sai vì gặp dữ liệu đến trễ là tình huống chuẩn của streaming cần cấu hình chính sách xử lý chứ không phải tự chuyển sang batch."
+          - id: "C"
+            answer: "Chọn chính sách xử lý dữ liệu đến trễ"
+            explanation: "Đúng vì pipeline cần quy định rõ: loại bỏ (drop), mở rộng ngưỡng `allowedLateness` để tính cập nhật lại kết quả, hoặc đẩy sang luồng phụ (side output / dead-letter) để xử lý riêng."
+          - id: "D"
+            answer: "Đổi event time thành thời điểm ghi file đầu tiên"
+            explanation: "Sai vì ghi đè event time gốc sẽ làm sai lệch thống kê thực tế theo thời gian phát sinh sự kiện."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Điều tiết tải, lỗi, trạng thái và kiểm chứng"
+    questions:
+      - index: 0
+        question: "Trong streaming, backpressure được dùng để xử lý tình trạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phía tiêu thụ chậm hơn tốc độ phía phát dữ liệu"
+            explanation: "Đúng vì khi consumer hoặc toán tử phía sau xử lý không kịp tốc độ đẩy dữ liệu của producer/upstream, cơ chế backpressure truyền tín hiệu hãm tốc độ phát hoặc điều tiết bộ đệm để tránh tràn bộ nhớ (OOM)."
+          - id: "B"
+            answer: "Khóa join bị trùng giữa hai nguồn dữ liệu nhỏ"
+            explanation: "Sai vì khóa join trùng làm tăng kích thước tập nối theo quan hệ nhiều-nhiều, không phải bài toán điều tiết lưu lượng giữa tốc độ phát và tốc độ tiêu thụ."
+          - id: "C"
+            answer: "Cửa sổ event time có số phút là số nguyên lẻ"
+            explanation: "Sai vì độ dài cửa sổ chẵn hay lẻ không liên quan đến áp lực lưu lượng trong pipeline."
+          - id: "D"
+            answer: "Phép reduce có hàm kết hợp không mang tính thuần"
+            explanation: "Sai vì hàm kết hợp không thuần gây sai lệch tính toán hoặc race condition chứ không phải lý do sinh ra cơ chế backpressure."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Pipeline có cơ chế at-least-once, khi ghi sang hệ thống ngoài cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi event chắc chắn chỉ được ghi đúng một lần"
+            explanation: "Sai vì bảo đảm xử lý đúng một lần là đặc trưng của exactly-once; trong at-least-once một sự kiện có thể được phát lại sau lỗi hoặc retry."
+          - id: "B"
+            answer: "Mọi sink đều tự xử lý trùng lặp dù không cấu hình"
+            explanation: "Sai vì nhiều hệ thống đích như API thanh toán, hàng đợi hay bảng log nối tiếp sẽ ghi thành bản ghi trùng nếu không có cơ chế chống lặp."
+          - id: "C"
+            answer: "Retry luôn bảo đảm không tạo tác dụng phụ mới"
+            explanation: "Sai vì chính việc retry khi gói tin đã thực thi ở đích nhưng mất phản hồi ACK là nguyên nhân gây tác dụng phụ lặp lại."
+          - id: "D"
+            answer: "Dùng khóa idempotency để hạn chế ghi lặp"
+            explanation: "Đúng vì gắn khóa định danh duy nhất (idempotency key) cho mỗi sự kiện để thực hiện upsert hoặc kiểm tra đã xử lý giúp kết quả cuối không bị nhân đôi khi retry."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để khôi phục aggregate state sau worker bị lỗi, cơ chế nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu kết quả trong biến local của thread"
+            explanation: "Sai vì trạng thái trong bộ nhớ cục bộ của thread sẽ mất trắng ngay khi tiến trình hoặc worker gặp sự cố."
+          - id: "B"
+            answer: "Checkpoint state và tiến độ nguồn nhất quán"
+            explanation: "Đúng vì lưu ảnh chụp trạng thái tổng hợp định kỳ (checkpoint) đồng bộ với vị trí offset đã đọc từ nguồn cho phép khởi động lại worker tại đúng điểm nhất quán mà không mất dữ liệu tổng hợp."
+          - id: "C"
+            answer: "Tắt mọi retry và bỏ các event chưa được xử lý"
+            explanation: "Sai vì bỏ qua dữ liệu chưa xử lý sẽ làm mất dữ liệu và sai lệch kết quả tổng hợp sau sự cố."
+          - id: "D"
+            answer: "Xóa khóa partition trước khi khởi động lại job"
+            explanation: "Sai vì xóa khóa phân vùng không khôi phục được trạng thái tích lũy trước đó mà còn phá hỏng sự phân bổ dữ liệu theo khóa."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Sau khi chuyển pipeline từ batch sang streaming, cách kiểm chứng kết quả nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối chiếu tổng hợp trên cùng bộ dữ liệu kiểm thử"
+            explanation: "Đúng vì chạy song song cả batch pipeline chuẩn và streaming pipeline mới trên cùng tập dữ liệu đầu vào (có cả trường hợp biên, trễ, trùng) rồi so sánh kết quả tổng hợp giúp xác nhận tính đúng đắn tương đương."
+          - id: "B"
+            answer: "Chỉ đếm số dòng code của pipeline mới và cũ"
+            explanation: "Sai vì số dòng code không phản ánh tính chính xác về mặt dữ liệu hay logic nghiệp vụ giữa hai mô hình."
+          - id: "C"
+            answer: "Bỏ qua bản ghi đến trễ để mọi thống kê dễ tính"
+            explanation: "Sai vì bỏ qua dữ liệu đến trễ che giấu sai lệch thực tế giữa streaming với kết quả batch đầy đủ."
+          - id: "D"
+            answer: "Chỉ so độ trễ một event thay cho toàn bộ kết quả"
+            explanation: "Sai vì độ trễ một bản ghi chỉ đo tốc độ chứ không kiểm chứng tính đúng đắn của các phép lọc, join, cửa sổ và tổng hợp trên toàn bộ dữ liệu."
+        correctAnswerId: "A"

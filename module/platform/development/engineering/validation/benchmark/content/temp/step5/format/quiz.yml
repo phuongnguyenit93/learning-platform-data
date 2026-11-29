@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "Thiết kế Benchmark, Warmup và Microbenchmark JMH"
+    questions:
+      - index: 0
+        question: "Khi thiết kế workload benchmark, tiêu chí quan trọng nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn đầu vào tối giản nhất để rút ngắn thời gian chạy"
+            explanation: "Sai vì đầu vào quá nhỏ hoặc đơn giản bất thường có thể nằm gọn trong CPU cache, không kích hoạt nhánh xử lý thực tế và cho kết quả sai lệch so với sản phẩm."
+          - id: "B"
+            answer: "Phản ánh kiểu dữ liệu và tần suất thao tác cần đánh giá"
+            explanation: "Đúng vì giá trị của benchmark chỉ có ý nghĩa khi phân phối kích thước dữ liệu, độ lệch khóa và tỷ lệ các thao tác mô phỏng sát tải thực tế cần ra quyết định."
+          - id: "C"
+            answer: "Chọn kịch bản nhanh nhất để giảm biến thiên phép đo"
+            explanation: "Sai vì tối ưu kịch bản cho dễ đo sẽ tạo bức tranh lạc quan giả tạo, bỏ sót các trường hợp chậm hoặc tranh chấp tài nguyên thực tế."
+          - id: "D"
+            answer: "Cố định một loại yêu cầu chung cho mọi loại hệ thống"
+            explanation: "Sai vì hệ thống đọc nhiều, ghi nhiều hay xử lý luồng sự kiện có đặc thù hoàn toàn khác nhau, không thể dùng chung một khuôn mẫu workload duy nhất."
+        correctAnswerId: "B"
+      - index: 1
+        question: "JMH microbenchmark thích hợp nhất cho mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo trải nghiệm người dùng trên toàn mạng nhiều vùng"
+            explanation: "Sai vì trải nghiệm đa vùng chịu chi phối của định tuyến mạng, CDN và trình duyệt, nằm ngoài phạm vi của microbenchmark ở mức JVM."
+          - id: "B"
+            answer: "Đo toàn bộ giao dịch web qua trình duyệt và database"
+            explanation: "Sai vì đo luồng giao dịch hoàn chỉnh qua nhiều tầng hạ tầng là nhiệm vụ của load test hoặc end-to-end performance test, không phải JMH microbenchmark."
+          - id: "C"
+            answer: "Đo chi phí một thao tác Java nhỏ được cô lập"
+            explanation: "Đúng vì JMH được thiết kế chuyên biệt để đo chính xác các phương thức, cấu trúc dữ liệu hoặc thuật toán Java nhỏ trong JVM đồng thời kiểm soát warmup và tối ưu JIT."
+          - id: "D"
+            answer: "Đo khả năng phục hồi của cụm server sau mất điện"
+            explanation: "Sai vì kiểm chứng phục hồi sau sự cố hạ tầng là lĩnh vực chaos engineering và resilience testing chứ không phải microbenchmark."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao cần warmup trước khi đo code Java trên JVM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho JVM tối ưu bằng JIT và ổn định trạng thái chạy"
+            explanation: "Đúng vì các lượt chạy đầu ở chế độ thông dịch và biên dịch C1/C2 có chi phí khởi tạo, nạp lớp và biên dịch JIT cao; chỉ sau giai đoạn warmup hiệu năng mới phản ánh trạng thái ổn định."
+          - id: "B"
+            answer: "Cho JVM xóa toàn bộ bytecode của các phương thức"
+            explanation: "Sai vì JVM biên dịch các đoạn mã nóng sang mã máy bản địa bên cạnh thông tin bytecode chứ không xóa bytecode để tránh đo."
+          - id: "C"
+            answer: "Cho JVM vô hiệu hóa garbage collector trong lần đo"
+            explanation: "Sai vì warmup không tắt garbage collector (trừ khi cố tình chọn Epsilon GC lúc chạy JVM); các chu kỳ GC vẫn có thể diễn ra trong quá trình đo."
+          - id: "D"
+            answer: "Cho JVM dùng chính xác một core CPU cho mọi phép đo"
+            explanation: "Sai vì số luồng benchmark do cấu hình `@Threads` của JMH hoặc bộ lập lịch OS quyết định chứ warmup không tự khóa JVM về một lõi CPU."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong JMH, annotation nào đánh dấu phương thức cần đo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@Setup trên phương thức thực hiện tác vụ"
+            explanation: "Sai vì `@Setup` đánh dấu phương thức chuẩn bị dữ liệu/trạng thái trên lớp `@State`, không phải phương thức được đo hiệu năng."
+          - id: "B"
+            answer: "@State trên phương thức thực hiện tác vụ"
+            explanation: "Sai vì `@State` gắn ở cấp lớp (class) để định nghĩa vòng đời và phạm vi chia sẻ dữ liệu trạng thái cho benchmark."
+          - id: "C"
+            answer: "@Benchmark trên phương thức thực hiện tác vụ"
+            explanation: "Đúng vì JMH dựa vào annotation `@Benchmark` trên phương thức để sinh mã harness đo lặp và thống kê hiệu năng cho phương thức đó."
+          - id: "D"
+            answer: "@Fork trên phương thức thực hiện tác vụ"
+            explanation: "Sai vì `@Fork` cấu hình số tiến trình JVM độc lập sẽ chạy cho benchmark, không phải annotation nhận diện hàm cần đo."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Vì sao kết quả benchmark có thể sai nếu giá trị tính ra không được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JIT bỏ qua biên dịch đối với mọi phương thức không trả về"
+            explanation: "Sai vì JIT vẫn biên dịch phương thức trả `void` nếu nó thực hiện công việc có quan sát được; vấn đề chỉ xảy ra khi phần tính toán không tạo hiệu ứng nào."
+          - id: "B"
+            answer: "JIT có thể loại bỏ phần tính toán không ảnh hưởng kết quả"
+            explanation: "Đúng vì kỹ thuật Dead-Code Elimination (DCE) cho phép JIT xóa sạch phép tính nếu đầu ra không được trả về hoặc tiêu thụ, khiến phép đo chạy nhanh giả tạo gần như 0 ns."
+          - id: "C"
+            answer: "JVM ghi lại các giá trị chưa tiêu thụ vào log benchmark"
+            explanation: "Sai vì JVM không tự động log các giá trị cục bộ bị bỏ đi trong lúc thực thi."
+          - id: "D"
+            answer: "JVM tự nhân bản số luồng để tính lại cùng một biểu thức"
+            explanation: "Sai vì tối ưu DCE loại bỏ phép tính dư thừa chứ không nhân bản thêm luồng để chạy lại."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Blackhole trong JMH giúp giảm nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ kết nối mạng giữa các tiến trình load test"
+            explanation: "Sai vì `Blackhole` là tiện ích trong JMH chạy nội bộ trong JVM, không phải cơ chế điều phối mạng cho load test."
+          - id: "B"
+            answer: "Bỏ qua bước warmup dù code có nhánh được JIT tối ưu"
+            explanation: "Sai vì `Blackhole` không bỏ qua giai đoạn warmup; benchmark vẫn cần warmup để JIT biên dịch ổn định."
+          - id: "C"
+            answer: "Tối ưu loại bỏ kết quả tính toán khi không được tiêu thụ"
+            explanation: "Đúng vì gọi `blackhole.consume(value)` (hoặc trả giá trị về từ `@Benchmark`) đánh lừa bộ tối ưu JIT rằng giá trị được sử dụng, ngăn Dead-Code Elimination xóa phép tính cần đo."
+          - id: "D"
+            answer: "Tự phân phối request đến nhiều vùng của hệ thống"
+            explanation: "Sai vì `Blackhole` chỉ tiêu thụ giá trị trả về trong phương thức `@Benchmark`, không liên quan đến phân phối request đa vùng."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Cấu hình JMH: Fork, State, Setup, Param và Mode"
+    questions:
+      - index: 0
+        question: "Trong JMH, vì sao dùng nhiều @Fork hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số thread trong cùng JVM mà không cần cấu hình"
+            explanation: "Sai vì số lượng luồng chạy đồng thời trong một tiến trình JVM được cấu hình qua `@Threads`, không phải `@Fork`."
+          - id: "B"
+            answer: "Thay đổi source của phương thức trước mỗi lượt đo"
+            explanation: "Sai vì mã nguồn đã biên dịch không thay đổi giữa các fork; mỗi fork chỉ chạy lại trên một tiến trình JVM mới."
+          - id: "C"
+            answer: "Lặp thao tác trong cùng iteration mà không reset state"
+            explanation: "Sai vì mục tiêu của `@Fork` là tách hẳn tiến trình JVM mới hoàn toàn chứ không phải giữ nguyên trạng thái cũ trong cùng iteration."
+          - id: "D"
+            answer: "Có các lần đo trên JVM riêng để giảm lệch do trạng thái"
+            explanation: "Đúng vì mỗi lần chạy một tiến trình JVM mới có thể tạo hồ sơ JIT, bố trí bộ nhớ và tải lớp hơi khác nhau; nhiều `@Fork` giúp phân tách và đo lường độ dao động giữa các JVM độc lập."
+        correctAnswerId: "D"
+      - index: 1
+        question: "@Measurement trong JMH khác @Warmup ở mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biên dịch lại mọi class để chuẩn bị chạy application"
+            explanation: "Sai vì `@Measurement` không phải bước biên dịch lại toàn bộ dự án mà là giai đoạn thu thập số liệu thực tế trong JMH."
+          - id: "B"
+            answer: "Ghi các lượt dùng làm số liệu sau giai đoạn làm nóng"
+            explanation: "Đúng vì các iteration trong `@Warmup` chỉ dùng để làm nóng JIT và bộ nhớ đệm rồi bị loại bỏ khỏi thống kê, còn các iteration trong `@Measurement` mới được ghi nhận tính điểm benchmark."
+          - id: "C"
+            answer: "Xóa mọi object còn sống trước khi chạy mỗi iteration"
+            explanation: "Sai vì `@Measurement` chỉ cấu hình số lần lặp và thời lượng đo, không có tác dụng tự dọn sạch mọi đối tượng đang sống."
+          - id: "D"
+            answer: "Thay thế tất cả JVM fork bằng vòng đo duy nhất"
+            explanation: "Sai vì mỗi fork đều chạy tuần tự chuỗi `@Warmup` rồi tới `@Measurement`, hai cấu hình này bổ sung cho `@Fork` chứ không thay thế."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Dùng @State(Scope.Thread) trong JMH có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi thread benchmark nhận trạng thái riêng của nó"
+            explanation: "Đúng vì `Scope.Thread` cấp phát một thể hiện đối tượng `@State` riêng biệt cho từng worker thread chạy benchmark, tránh tranh chấp đồng bộ giả tạo giữa các luồng."
+          - id: "B"
+            answer: "Mọi thread dùng chung một object trạng thái toàn cục"
+            explanation: "Sai vì dùng chung một thể hiện `@State` cho tất cả các luồng trong benchmark là hành vi của `Scope.Benchmark`."
+          - id: "C"
+            answer: "Mỗi invocation tự sinh thread và gọi phép đo một lần"
+            explanation: "Sai vì `Scope.Thread` kiểm soát phạm vi chia sẻ thể hiện trạng thái theo từng luồng chứ không tạo thread mới ở mỗi lời gọi."
+          - id: "D"
+            answer: "Mỗi benchmark khởi chạy tiến trình JVM riêng cho state"
+            explanation: "Sai vì khởi chạy tiến trình JVM riêng do `@Fork` điều khiển, không phải `Scope.Thread`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu dùng @Setup(Level.Trial), thiết lập được gọi khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần gọi phương thức @Benchmark trên cùng trial"
+            explanation: "Sai vì chạy trước mỗi lần gọi hàm `@Benchmark` là `Level.Invocation`, thường gây nhiễu phép đo với các tác vụ cực ngắn."
+          - id: "B"
+            answer: "Một lần cho mỗi trial của trạng thái tương ứng"
+            explanation: "Đúng vì `Level.Trial` chạy một lần duy nhất trước khi toàn bộ chuỗi warmup và measurement của một trial (trong một fork) bắt đầu."
+          - id: "C"
+            answer: "Sau mỗi measurement iteration của cùng trial"
+            explanation: "Sai vì chạy sau khi kết thúc là annotation `@TearDown`, và mức từng iteration là `Level.Iteration`."
+          - id: "D"
+            answer: "Sau khi tất cả trial đã kết thúc hoàn toàn"
+            explanation: "Sai vì `@Setup` luôn chạy trước để khởi tạo dữ liệu chứ không chạy sau khi toàn bộ trial đã kết thúc."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong JMH, @Param thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi kết quả tính toán của phép đo thành một hằng số"
+            explanation: "Sai vì `@Param` thay đổi đầu vào thử nghiệm chứ không biến đổi kết quả đầu ra thành hằng số."
+          - id: "B"
+            answer: "Tự thay đổi tốc độ CPU trước từng JVM fork"
+            explanation: "Sai vì JMH không điều chỉnh tần số phần cứng CPU thông qua `@Param`."
+          - id: "C"
+            answer: "Chạy phép đo với nhiều cấu hình giá trị đầu vào"
+            explanation: "Đúng vì gắn `@Param({'100', '1000', '10000'})` trên trường của lớp `@State` giúp JMH tự động chạy ma trận benchmark qua từng giá trị để khảo sát độ nhạy theo kích thước hay cấu hình."
+          - id: "D"
+            answer: "Ghi toàn bộ log ứng dụng vào file báo cáo kết quả"
+            explanation: "Sai vì xuất kết quả ra tệp báo cáo (JSON/CSV) dùng tùy chọn `-rf` và `-rff`, không phải `@Param`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trong JMH, Mode.Throughput thể hiện đại lượng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số thao tác hoàn thành trên một đơn vị thời gian"
+            explanation: "Đúng vì `Mode.Throughput` đo số lượng lời gọi `@Benchmark` thực hiện được trên một giây (hoặc đơn vị thời gian chọn ở `@OutputTimeUnit`), giá trị càng cao càng nhanh."
+          - id: "B"
+            answer: "Thời gian trung bình của mỗi thao tác đã hoàn thành"
+            explanation: "Sai vì thời gian trung bình trên một thao tác là đại lượng của `Mode.AverageTime`, nghịch đảo của throughput."
+          - id: "C"
+            answer: "Dung lượng bộ nhớ lớn nhất của toàn bộ JVM"
+            explanation: "Sai vì JMH `Mode` đo hiệu năng thời gian thực thi hoặc thông lượng thao tác chứ không đo dung lượng tối đa của JVM."
+          - id: "D"
+            answer: "Tỷ lệ lỗi của mọi request trong một lượt phát tải"
+            explanation: "Sai vì `Mode.Throughput` không đo tỷ lệ lỗi HTTP hay tải mạng."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Chỉ số đo lường JMH và Phạm vi phép đo"
+    questions:
+      - index: 0
+        question: "Với cùng workload, AvgTime nhỏ hơn thường thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ trễ p99 của mọi lần chạy cũng giảm theo cùng tỷ lệ"
+            explanation: "Sai vì giá trị trung bình có thể giảm nhưng độ trễ đuôi p99 vẫn cao hoặc tăng do đột biến GC hay tranh chấp khóa cục bộ."
+          - id: "B"
+            answer: "Tỷ lệ lỗi của hệ thống trong lượt đo giảm xuống bằng không"
+            explanation: "Sai vì thời gian trung bình không chứng minh được không có lỗi xảy ra trong quá trình chạy (thậm chí request lỗi nhanh còn kéo trung bình xuống)."
+          - id: "C"
+            answer: "Lượng bộ nhớ heap được cấp phát cho tác vụ giảm tương ứng"
+            explanation: "Sai vì một thuật toán có thể chạy nhanh hơn nhờ dùng thêm bộ nhớ đệm (đánh đổi không gian lấy thời gian) nên heap không nhất thiết giảm."
+          - id: "D"
+            answer: "Thời gian trung bình để hoàn thành thao tác thấp hơn"
+            explanation: "Đúng vì `Mode.AverageTime` báo cáo thời gian thực thi trung bình trên một thao tác, nên chỉ số nhỏ hơn trực tiếp nghĩa là mỗi thao tác hoàn tất nhanh hơn trung bình."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi cần xem phân bố độ trễ thao tác, JMH có chế độ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mode.SampleTime lấy mẫu thời gian thực hiện thao tác"
+            explanation: "Đúng vì `Mode.SampleTime` ghi nhận các mẫu thời gian thực thi riêng lẻ và tính ra các phân vị (percentiles như p50, p90, p99, p99.9) để quan sát phân bố độ trễ."
+          - id: "B"
+            answer: "Mode.Throughput lấy mẫu kích thước heap mỗi giây"
+            explanation: "Sai vì `Mode.Throughput` chỉ tính tốc độ số thao tác hoàn thành theo đơn vị thời gian, không lấy mẫu heap."
+          - id: "C"
+            answer: "Mode.SingleShotTime tự xuất ra phân phối request"
+            explanation: "Sai vì `Mode.SingleShotTime` đo thời gian chạy đúng một lần duy nhất mỗi batch (thường dùng đo cold start), không vẽ phân phối hàng loạt mẫu."
+          - id: "D"
+            answer: "Mode.AverageTime tự lưu lịch sử mọi request"
+            explanation: "Sai vì `Mode.AverageTime` chỉ gom tổng thời gian chia cho tổng số lời gọi trong iteration để ra giá trị trung bình chứ không giữ phân bố phân vị."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong JMH, @OutputTimeUnit dùng để điều chỉnh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đơn vị hiển thị của kết quả thời gian đo"
+            explanation: "Đúng vì `@OutputTimeUnit(TimeUnit.MICROSECONDS)` hay `NANOSECONDS` quy định đơn vị thời gian khi báo cáo điểm benchmark (ví dụ `ns/op` hay `ops/ms`)."
+          - id: "B"
+            answer: "Đơn vị tính chính xác tuyệt đối của bộ hẹn giờ"
+            explanation: "Sai vì độ phân giải đồng hồ thực tế phụ thuộc vào phần cứng và OS (`System.nanoTime()`), còn `@OutputTimeUnit` chỉ quy đổi đơn vị trình bày kết quả."
+          - id: "C"
+            answer: "Đơn vị kích thước bộ nhớ của phương thức được đo"
+            explanation: "Sai vì `@OutputTimeUnit` nhận hằng số `java.util.concurrent.TimeUnit` cho thời gian chứ không đo byte hay megabyte bộ nhớ."
+          - id: "D"
+            answer: "Đơn vị nhiệt độ CPU trong báo cáo benchmark"
+            explanation: "Sai vì JMH không đo hay cấu hình đơn vị nhiệt độ phần cứng qua `@OutputTimeUnit`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu phương thức đo có truy cập file hay network ngoài mục tiêu đo, rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian đo luôn giảm vì hệ điều hành cache mọi I/O"
+            explanation: "Sai vì ngay cả khi có cache hay không có cache, độ trễ và dao động của hệ thống tệp hoặc mạng hoàn toàn có thể lớn gấp hàng nghìn lần thao tác CPU đang muốn đo."
+          - id: "B"
+            answer: "JIT luôn thay mọi thao tác I/O bằng giá trị cố định"
+            explanation: "Sai vì lời gọi I/O là tác dụng phụ bên ngoài (native/system call) nên trình biên dịch JIT không thể tự loại bỏ hay thay bằng hằng số."
+          - id: "C"
+            answer: "Benchmark tự đổi sang kiểm tra chức năng khi có I/O"
+            explanation: "Sai vì benchmark vẫn đo thời gian toàn bộ thân phương thức như cũ nhưng kết quả không còn phản ánh đúng đối tượng mục tiêu."
+          - id: "D"
+            answer: "Chi phí I/O che khuất chi phí thao tác đang cần đo"
+            explanation: "Đúng vì thời gian chờ đĩa hoặc mạng lớn và dao động mạnh hơn nhiều so với logic xử lý trong bộ nhớ, làm lu mờ sự khác biệt hiệu năng của thuật toán cần đánh giá."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Muốn đánh giá thời gian đáp ứng API gồm cả tầng database, nên chọn phép đo nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Microbenchmark một hàm chuyển đổi chuỗi không gọi DB"
+            explanation: "Sai vì hàm cô lập không đi qua mạng, serialization, connection pool hay thực thi truy vấn DB nên không phản ánh độ trễ API thực tế."
+          - id: "B"
+            answer: "Bài kiểm tra linter của repository không chạy API"
+            explanation: "Sai vì linter chỉ kiểm tra tĩnh quy tắc viết mã mà không thực thi hệ thống để đo thời gian phản hồi."
+          - id: "C"
+            answer: "Bài kiểm tra end-to-end với tải và dữ liệu đại diện"
+            explanation: "Đúng vì đo tích hợp toàn luồng từ HTTP endpoint tới cơ sở dữ liệu với kích thước bảng, chỉ mục và mức tải tương tự thực tế mới phản ánh đúng thời gian đáp ứng thực."
+          - id: "D"
+            answer: "Phép đo riêng tốc độ vòng lặp trong compiler JIT"
+            explanation: "Sai vì đo vòng lặp CPU nhỏ bỏ qua toàn bộ nút thắt I/O, truy vấn SQL và khóa tranh chấp của tầng database."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Công cụ phát tải, Open/Closed-loop và Độ trễ đuôi"
+    questions:
+      - index: 0
+        question: "Với workload open-loop của công cụ phát tải, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu được lên lịch theo tốc độ đến độc lập phản hồi"
+            explanation: "Đúng vì mô hình open-loop phát request theo nhịp độ đến (arrival rate như req/s) đã định trước, bất kể hệ thống đang đo phản hồi nhanh hay chậm, phản ánh hành vi người dùng thực bên ngoài."
+          - id: "B"
+            answer: "Yêu cầu mới chỉ gửi khi yêu cầu trước đã hoàn tất"
+            explanation: "Sai vì gửi yêu cầu mới sau khi yêu cầu trước kết thúc là đặc trưng của mô hình closed-loop."
+          - id: "C"
+            answer: "Số yêu cầu đến bằng số thread hoàn thành trong mọi giây"
+            explanation: "Sai vì khi server chậm hơn nhịp độ đến trong open-loop, số request hoàn thành nhỏ hơn số request gửi vào và hàng đợi sẽ phình to."
+          - id: "D"
+            answer: "Tốc độ đến tự giảm về không khi server đáp ứng chậm"
+            explanation: "Sai vì open-loop giữ lịch phát tải độc lập với độ trễ của server thay vì tự hãm tốc độ phát."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với workload closed-loop, lưu lượng mới phụ thuộc vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số client đang chờ phản hồi và thời gian xử lý"
+            explanation: "Đúng vì trong closed-loop có một số lượng user/client ảo cố định gửi request rồi đợi phản hồi (và think time nếu có) trước khi gửi lượt tiếp theo, nên tốc độ phát bị giới hạn bởi `concurrency / latency`."
+          - id: "B"
+            answer: "Lịch đến độc lập mọi phản hồi của service đang đo"
+            explanation: "Sai vì lịch đến độc lập với thời gian phản hồi của server là định nghĩa của mô hình open-loop."
+          - id: "C"
+            answer: "Băng thông tải lên chỉ do cấu hình DNS quyết định"
+            explanation: "Sai vì DNS chỉ phân giải tên miền sang IP chứ không quy định nhịp độ tạo request của mô hình closed-loop."
+          - id: "D"
+            answer: "Kích thước heap của load generator sau warmup"
+            explanation: "Sai vì dung lượng heap của công cụ phát tải chỉ tránh OOM chứ không phải quy luật điều khiển lưu lượng của closed-loop."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Coordinated omission khi phát tải có thể gây sai lệch nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi nhận quá nhiều lỗi compile của mã trong IDE"
+            explanation: "Sai vì coordinated omission là sai lệch thống kê trong bài đo phát tải runtime, không liên quan lỗi biên dịch trong IDE."
+          - id: "B"
+            answer: "Tự thêm khoảng thời gian JIT không thuộc workload"
+            explanation: "Sai vì vấn đề của coordinated omission là đo thiếu thời gian chờ chứ không phải cộng thừa thời gian JIT."
+          - id: "C"
+            answer: "Ghi số lượng request lớn hơn số request thực gửi"
+            explanation: "Sai vì coordinated omission làm thiếu mẫu chờ khi bộ phát tải bị khựng theo server chứ không làm tăng khống số request."
+          - id: "D"
+            answer: "Không ghi nhận đủ các chờ đợi khi hệ thống ngừng đáp ứng"
+            explanation: "Đúng vì khi server bị treo tạm thời (như GC pause), bộ phát tải closed-loop ngừng gửi thêm request mới nên bỏ sót hàng loạt request lẽ ra đã phải xếp hàng đợi, khiến p99 đo được thấp giả tạo."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi báo cáo p99 latency, giá trị đó thường có nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khoảng 99% CPU core luôn bận trong thời gian đo"
+            explanation: "Sai vì p99 latency là phân vị của độ trễ phản hồi request theo thời gian, không phải phần trăm mức sử dụng CPU."
+          - id: "B"
+            answer: "Khoảng 99% bộ nhớ heap đã được cấp phát"
+            explanation: "Sai vì p99 latency không đo tỷ lệ chiếm dụng bộ nhớ heap."
+          - id: "C"
+            answer: "Khoảng 99% request đều có độ trễ bằng giá trị đó"
+            explanation: "Sai vì đa số request nhanh có độ trễ nhỏ hơn p99 rất nhiều; p99 chỉ là mốc chặn trên của 99% mẫu nhanh nhất."
+          - id: "D"
+            answer: "Khoảng 99% request có độ trễ không vượt quá ngưỡng"
+            explanation: "Đúng vì phân vị thứ 99 (p99) biểu thị rằng 99% số yêu cầu hoàn tất trong thời gian nhỏ hơn hoặc bằng giá trị đó, còn 1% chậm nhất vượt ngưỡng đó."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao kết quả phát tải cần báo cả tỷ lệ lỗi bên cạnh latency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ lỗi luôn bằng tỷ lệ cache miss trong mọi trường hợp"
+            explanation: "Sai vì cache miss là chuyện thường gặp dẫn tới truy vấn nguồn chậm hơn chứ không phải lỗi HTTP hay lỗi request."
+          - id: "B"
+            answer: "Tỷ lệ lỗi quyết định trực tiếp phiên bản JDK được dùng"
+            explanation: "Sai vì tỷ lệ lỗi phản ánh độ ổn định dưới tải của hệ thống đang thử nghiệm, không quy định phiên bản JDK."
+          - id: "C"
+            answer: "Độ trễ thấp có thể do request lỗi hoặc bị từ chối"
+            explanation: "Đúng vì khi hệ thống quá tải và trả ngay lỗi 500/503 hoặc ngắt kết nối sớm, thời gian phản hồi của các request thất bại rất nhanh và kéo tụt latency báo cáo xuống giả tạo."
+          - id: "D"
+            answer: "Độ trễ đã tự biểu thị toàn bộ số request không thành công"
+            explanation: "Sai vì chỉ nhìn con số độ trễ (như p50, p99) mà tách khỏi tỷ lệ lỗi không thể biết bao nhiêu phần trăm request bị fail."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi tăng concurrent clients, vì sao throughput có thể không tăng tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số client luôn làm CPU tự vô hiệu hóa JIT optimization"
+            explanation: "Sai vì tăng số client không khiến JVM tắt biên dịch JIT."
+          - id: "B"
+            answer: "Nút thắt tài nguyên làm hệ thống bão hòa và tăng chờ"
+            explanation: "Đúng vì khi chạm giới hạn CPU, I/O đĩa, băng thông mạng, connection pool hay tranh chấp khóa (lock contention), thêm client chỉ làm tăng hàng đợi và độ trễ chứ không tăng thêm thông lượng."
+          - id: "C"
+            answer: "Throughput được cố định bởi số lượng source file Java"
+            explanation: "Sai vì số lượng tệp mã nguồn không quy định giới hạn thông lượng runtime của hệ thống."
+          - id: "D"
+            answer: "Các request mới luôn chạy song song mà không tranh chấp"
+            explanation: "Sai vì tài nguyên phần cứng và dữ liệu dùng chung đều hữu hạn nên khi concurrency vượt điểm bão hòa sẽ phát sinh tranh chấp mạnh."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "So sánh Baseline, Kiểm soát nhiễu và Nhận diện Regression"
+    questions:
+      - index: 0
+        question: "Muốn so sánh baseline với bản code mới, điều kiện nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi cả phần cứng lẫn dataset để thử nhiều tình huống"
+            explanation: "Sai vì thay đổi đồng thời nhiều biến số khiến không thể phân biệt chênh lệch đo được là do mã nguồn mới hay do phần cứng và dữ liệu khác."
+          - id: "B"
+            answer: "Chỉ đo nhánh mới với tải thấp hơn baseline"
+            explanation: "Sai vì đo ở mức tải thấp hơn hiển nhiên tạo độ trễ nhỏ hơn và không thể kết luận bản mới nhanh hơn baseline."
+          - id: "C"
+            answer: "Chỉ chọn lần chạy nhanh nhất của mỗi phiên bản"
+            explanation: "Sai vì chọn mỗi giá trị cực tiểu (cherry-picking) bỏ qua phân bố độ ổn định, mức dao động và độ trễ đuôi của hai phiên bản."
+          - id: "D"
+            answer: "Giữ tải, dữ liệu và cấu hình môi trường tương đương"
+            explanation: "Đúng vì phép so sánh A/B chỉ có giá trị khi cố định cấu hình phần cứng, tham số JVM, dữ liệu đầu vào và kịch bản tải để thay đổi mã là biến độc lập duy nhất."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao nên đo nhiều fork hoặc nhiều lần chạy độc lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ hoàn toàn jitter từ scheduler và GC ở mọi lần"
+            explanation: "Sai vì bộ lập lịch OS và GC vẫn tồn tại ở mỗi lần chạy chứ nhiều fork không làm chúng biến mất hoàn toàn."
+          - id: "B"
+            answer: "Ước lượng dao động và giảm lệ thuộc một kết quả đơn"
+            explanation: "Đúng vì đo lặp trên nhiều lần chạy độc lập cho phép tính độ lệch chuẩn, khoảng tin cậy và tránh đưa ra kết luận sai từ một lần chạy gặp nhiễu ngẫu nhiên."
+          - id: "C"
+            answer: "Bảo đảm mọi lần chạy luôn có chính xác cùng latency"
+            explanation: "Sai vì hệ thống thực luôn có biến thiên tự nhiên giữa các lần đo; mục đích là đo lường biên độ biến thiên đó chứ không ép các số giống hệt nhau."
+          - id: "D"
+            answer: "Làm JVM tối ưu code giống nhau bất kể phần cứng"
+            explanation: "Sai vì quyết định tối ưu của JIT vẫn phụ thuộc vào thông tin hồ sơ chạy (profiling) và kiến trúc phần cứng thực tế."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nguồn nhiễu nào thường khiến benchmark JVM thiếu ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên thư mục mã nguồn và số commit trong Git log"
+            explanation: "Sai vì lịch sử Git hay tên thư mục mã nguồn không ảnh hưởng trực tiếp tới tốc độ thực thi bytecode khi benchmark chạy."
+          - id: "B"
+            answer: "Định dạng file README và màu giao diện IDE"
+            explanation: "Sai vì tài liệu markdown hay giao diện trình soạn thảo không tác động lên hiệu năng tiến trình JVM đang đo."
+          - id: "C"
+            answer: "Độ dài tên package và thứ tự các import Java"
+            explanation: "Sai vì lệnh `import` chỉ phục vụ biên dịch cú pháp và tên package không gây dao động giữa các lần đo."
+          - id: "D"
+            answer: "JIT, GC và thay đổi xung CPU hoặc tải nền"
+            explanation: "Đúng vì biên dịch JIT bất đồng bộ, chu kỳ thu gom rác (GC), cơ chế giảm xung do nhiệt (thermal throttling) và tiến trình nền chia sẻ CPU là các nguyên nhân chính gây nhiễu phép đo."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để đo tác động cấp phát object, phép đo bổ sung nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm số file source được thêm trong nhánh hiện tại"
+            explanation: "Sai vì số lượng tệp mã nguồn không cho biết tần suất cấp phát bộ nhớ trên heap lúc chạy."
+          - id: "B"
+            answer: "Theo dõi allocation rate và thời gian GC khi đo"
+            explanation: "Đúng vì đo tốc độ cấp phát (như dùng JMH `-prof gc` để xem `gc.alloc.rate.norm`) cùng thời gian tạm dừng GC giúp phát hiện mã tuy nhanh trên luồng đơn nhưng xả nhiều rác gây nghẽn ở quy mô lớn."
+          - id: "C"
+            answer: "Đếm số mục TODO trong các bài unit test"
+            explanation: "Sai vì các ghi chú `TODO` trong test không liên quan đến hành vi cấp phát bộ nhớ."
+          - id: "D"
+            answer: "Đếm số ký tự đã đổi trong Git diff trước release"
+            explanation: "Sai vì kích thước Git diff không phản ánh số byte bộ nhớ được cấp phát mỗi thao tác."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi phát hiện regression nhỏ hơn dao động giữa các lần đo, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết luận đã chậm dù các phép đo chưa phân biệt được"
+            explanation: "Sai vì sự chênh lệch nằm trong biên độ nhiễu thống kê có thể chỉ là dao động ngẫu nhiên chứ chưa đủ bằng chứng xác nhận suy giảm thật."
+          - id: "B"
+            answer: "Bỏ mọi kết quả chậm và giữ lần chạy nhanh nhất"
+            explanation: "Sai vì lọc bỏ có chọn lọc các mẫu chậm làm mất tính trung thực thống kê và dễ bỏ lọt suy giảm độ trễ thực sự."
+          - id: "C"
+            answer: "Thu thêm mẫu và xét độ bất định trước khi kết luận"
+            explanation: "Đúng vì cần kiểm soát lại nhiễu nền, tăng số fork/lần lặp để thu hẹp khoảng tin cậy (hoặc dùng kiểm định thống kê) nhằm phân biệt suy giảm thực sự với nhiễu."
+          - id: "D"
+            answer: "Tăng concurrency tùy ý rồi thay baseline cũ"
+            explanation: "Sai vì đổi tham số tải rồi ghi đè baseline làm mất chuẩn đối chiếu công bằng giữa hai phiên bản."
+        correctAnswerId: "C"

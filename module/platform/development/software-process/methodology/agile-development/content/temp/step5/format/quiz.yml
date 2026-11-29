@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "Giá trị, nguyên tắc Agile và giao sản phẩm tăng dần"
+    questions:
+      - index: 0
+        question: "Giá trị Agile nào trực tiếp nhấn mạnh hiệu quả phối hợp con người?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hợp tác khách hàng hơn thương lượng hợp đồng"
+            explanation: "Sai. Giá trị này nhấn mạnh cách làm việc chung với khách hàng thay vì giữ chặt hợp đồng cứng nhắc, không nói trực tiếp về tương tác nội bộ so với quy trình và công cụ."
+          - id: B
+            answer: "Cá nhân và tương tác hơn quy trình, công cụ"
+            explanation: "Đúng. Tuyên ngôn Agile đặt con người và giao tiếp trực tiếp lên trên việc tuân thủ máy móc quy trình hay công cụ."
+          - id: C
+            answer: "Phần mềm chạy được hơn tài liệu toàn diện"
+            explanation: "Sai. Giá trị này tập trung vào sản phẩm hoạt động thực tế làm thước đo tiến độ thay cho tài liệu dày đặc."
+          - id: D
+            answer: "Đáp ứng thay đổi hơn bám theo kế hoạch"
+            explanation: "Sai. Giá trị này nói về sự linh hoạt thích nghi khi yêu cầu thay đổi thay vì bám cứng kế hoạch ban đầu."
+        correctAnswerId: B
+      - index: 1
+        question: "Agile coi phần mềm hoạt động được quan trọng hơn yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ tài liệu toàn diện chưa có sản phẩm chạy"
+            explanation: "Đúng. Theo Tuyên ngôn Agile, thước đo chính của tiến độ là phần mềm chạy được đem lại giá trị chứ không phải hàng trăm trang đặc tả nằm trên giấy."
+          - id: B
+            answer: "Khả năng phản hồi theo yêu cầu thay đổi"
+            explanation: "Sai. Đáp ứng thay đổi cũng là một trong bốn giá trị cốt lõi được Agile đề cao."
+          - id: C
+            answer: "Mức độ tương tác giữa các thành viên"
+            explanation: "Sai. Cá nhân và tương tác là giá trị được Agile ưu tiên hàng đầu chứ không bị xếp thấp hơn."
+          - id: D
+            answer: "Việc cộng tác trực tiếp với người dùng"
+            explanation: "Sai. Hợp tác khách hàng là giá trị Agile đề cao song hành cùng phần mềm chạy được."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi Agile đề cao phản hồi thay đổi, kế hoạch nên được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Là cam kết không được sửa sau khi duyệt"
+            explanation: "Sai. Xem kế hoạch là bất biến là tư duy dự án truyền thống, dễ dẫn đến làm sai nhu cầu thực tế khi thị trường đổi."
+          - id: B
+            answer: "Là danh sách cố định của mọi chức năng"
+            explanation: "Sai. Trong môi trường biến động, danh sách tính năng luôn được tinh chỉnh theo độ ưu tiên và phản hồi mới."
+          - id: C
+            answer: "Là tài liệu thay thế trao đổi với khách hàng"
+            explanation: "Sai. Kế hoạch không thể thay thế đối thoại liên tục với khách hàng và người dùng."
+          - id: D
+            answer: "Là giả định có thể điều chỉnh khi học thêm"
+            explanation: "Đúng. Agile vẫn lập kế hoạch, nhưng coi đó là phương án tốt nhất tại thời điểm hiện tại và sẵn sàng cập nhật khi có dữ liệu phản hồi mới."
+        correctAnswerId: D
+      - index: 3
+        question: "Làm việc Agile có đồng nghĩa loại bỏ hoàn toàn tài liệu không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không, tài liệu cần thiết vẫn phục vụ giá trị"
+            explanation: "Đúng. Agile vẫn viết tài liệu gọn nhẹ, đúng mục đích (quyết định kiến trúc, vận hành, API) khi nó mang lại giá trị thực cho đội ngũ hoặc người dùng."
+          - id: B
+            answer: "Có, tài liệu làm giảm nhịp giao sản phẩm"
+            explanation: "Sai. Bỏ sạch tài liệu khiến tri thức hệ thống thất thoát và gây khó khăn lớn khi bảo trì hoặc tiếp nhận người mới."
+          - id: C
+            answer: "Không, phải hoàn chỉnh mọi tài liệu trước code"
+            explanation: "Sai. Hoàn tất toàn bộ tài liệu trước khi lập trình là cách tiếp cận tuần tự kiểu Waterfall, không phải Agile."
+          - id: D
+            answer: "Có, mọi thông tin phải truyền bằng lời"
+            explanation: "Sai. Truyền miệng hoàn toàn không lưu vết được các quy ước hợp đồng, kiến trúc hay vận hành lâu dài."
+        correctAnswerId: A
+      - index: 4
+        question: "Tại sao giao sản phẩm tăng dần giúp giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi phần giúp khóa toàn bộ phạm vi còn lại"
+            explanation: "Sai. Mục tiêu của giao tăng dần là mở cơ hội điều chỉnh phạm vi theo giá trị, không phải khóa cứng phần còn lại."
+          - id: B
+            answer: "Mỗi phần bảo đảm không phát sinh lỗi hồi quy"
+            explanation: "Sai. Kiểm soát lỗi hồi quy đòi hỏi kiểm thử tự động và kỷ luật kỹ thuật, không tự động có chỉ nhờ chia nhỏ đợt giao."
+          - id: C
+            answer: "Mỗi phần loại bỏ yêu cầu kiểm thử tích hợp"
+            explanation: "Sai. Mỗi phần tăng dần vẫn phải được tích hợp và kiểm thử đầy đủ để bảo đảm sản phẩm dùng được."
+          - id: D
+            answer: "Mỗi phần tạo cơ hội kiểm chứng giả định sớm"
+            explanation: "Đúng. Đưa phần chạy được tới người dùng sớm giúp phát hiện sai lệch về giá trị sản phẩm, kỹ thuật hoặc hiệu năng khi chi phí sửa còn thấp."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi phản hồi người dùng phủ định giả định ban đầu, nhóm Agile nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem lại thứ tự ưu tiên dựa trên bằng chứng"
+            explanation: "Đúng. Phản hồi thực tế có giá trị hơn giả định cũ; nhóm và Product Owner cần đánh giá lại backlog để đầu tư vào tính năng thực sự hữu ích."
+          - id: B
+            answer: "Giữ nguyên backlog vì kế hoạch đã chốt"
+            explanation: "Sai. Cố làm theo kế hoạch dù biết không tạo giá trị là lãng phí nguồn lực."
+          - id: C
+            answer: "Tăng số người làm mà không xét mục tiêu"
+            explanation: "Sai. Đổ thêm nhân lực khi hướng đi đang sai chỉ làm tạo ra sản phẩm không phù hợp nhanh hơn."
+          - id: D
+            answer: "Đợi tới cuối sản phẩm mới đánh giá lại"
+            explanation: "Sai. Trì hoãn điều chỉnh tới cuối dự án làm mất toàn bộ lợi thế thích ứng sớm của Agile."
+        correctAnswerId: A
+      - index: 6
+        question: "Một nhóm họp Scrum đủ lễ nhưng ít phản hồi người dùng thiếu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một danh mục vai trò ngoài Scrum Team"
+            explanation: "Sai. Vấn đề không nằm ở việc thiếu thêm chức danh ngoài Scrum Team."
+          - id: B
+            answer: "Học hỏi và thích ứng theo kết quả thực"
+            explanation: "Đúng. Vòng lặp kiểm tra và thích ứng (empiricism) chỉ có ý nghĩa khi sản phẩm được kiểm chứng bởi người dùng/stakeholder thực tế để điều chỉnh hướng đi."
+          - id: C
+            answer: "Cách tính story point thống nhất toàn công ty"
+            explanation: "Sai. Story point chỉ dùng hỗ trợ lập kế hoạch nội bộ từng đội, không thay thế được vòng phản hồi người dùng."
+          - id: D
+            answer: "Số lượng cuộc họp chính thức cho mỗi Sprint"
+            explanation: "Sai. Nhóm đã họp đủ nghi thức, thứ họ thiếu là thực chất phản hồi từ người sử dụng."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi nhóm có backlog lớn, cách nào giúp nhận phản hồi sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tích lũy đủ yêu cầu rồi mới bàn giao"
+            explanation: "Sai. Gom lô lớn khiến thời gian chờ phản hồi kéo dài và tăng rủi ro làm sai hàng loạt."
+          - id: B
+            answer: "Ưu tiên viết toàn bộ tài liệu ban đầu"
+            explanation: "Sai. Viết hết tài liệu trước không tạo ra sản phẩm chạy để người dùng trải nghiệm và góp ý."
+          - id: C
+            answer: "Chờ tất cả module hoàn tất tích hợp"
+            explanation: "Sai. Đợi mọi module hoàn tất mới đưa ra thử nghiệm làm chậm vòng lặp phản hồi."
+          - id: D
+            answer: "Giao Increment nhỏ để nhận góp ý"
+            explanation: "Đúng. Cắt lát dọc (vertical slice) thành các Increment nhỏ có giá trị hoàn chỉnh giúp người dùng thử nghiệm sớm và định hướng các bước tiếp theo."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Scrum: Vai trò, tạo tác và sự kiện"
+    questions:
+      - index: 0
+        question: "Ai chịu trách nhiệm tối đa hóa giá trị Product Backlog trong Scrum?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Product Owner chịu trách nhiệm về giá trị"
+            explanation: "Đúng. Theo Scrum Guide, Product Owner là người duy nhất chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý, sắp xếp Product Backlog."
+          - id: B
+            answer: "Scrum Master phê duyệt mọi tính năng mới"
+            explanation: "Sai. Scrum Master hỗ trợ quy trình và loại bỏ trở ngại chứ không nắm quyền quyết định tính năng sản phẩm."
+          - id: C
+            answer: "Developers thay thế quyết định kinh doanh"
+            explanation: "Sai. Developers quyết định cách thực hiện kỹ thuật và kế hoạch Sprint, còn ưu tiên giá trị kinh doanh thuộc về Product Owner."
+          - id: D
+            answer: "Stakeholder tự sắp xếp mọi hạng mục"
+            explanation: "Sai. Stakeholder đóng góp phản hồi và yêu cầu, nhưng Product Owner mới là người tổng hợp và quyết định thứ tự trong Product Backlog."
+        correctAnswerId: A
+      - index: 1
+        question: "Scrum Master hỗ trợ đội Scrum bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay Product Owner sắp xếp Product Backlog"
+            explanation: "Sai. Việc sắp xếp Product Backlog là trách nhiệm của Product Owner."
+          - id: B
+            answer: "Phê duyệt tất cả thay đổi trong Sprint"
+            explanation: "Sai. Scrum Master không đóng vai trò người phê duyệt mệnh lệnh hay kiểm soát kỹ thuật."
+          - id: C
+            answer: "Thúc đẩy hiểu và áp dụng Scrum hiệu quả"
+            explanation: "Đúng. Scrum Master đóng vai trò lãnh đạo phục vụ, huấn luyện đội ngũ và tổ chức hiểu đúng Scrum, gỡ bỏ rào cản và cải thiện hiệu quả cộng tác."
+          - id: D
+            answer: "Giao việc chi tiết mỗi ngày cho Developers"
+            explanation: "Sai. Developers là nhóm tự quản lý (self-managing), tự phân chia công việc trong Sprint Backlog."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong Scrum, Developers chịu trách nhiệm trực tiếp về điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm soát riêng mục tiêu dài hạn sản phẩm"
+            explanation: "Sai. Tầm nhìn và mục tiêu sản phẩm dài hạn (Product Goal) thuộc trách nhiệm chính của Product Owner."
+          - id: B
+            answer: "Thay Scrum Master hướng dẫn tổ chức"
+            explanation: "Sai. Huấn luyện tổ chức áp dụng Scrum là trách nhiệm của Scrum Master."
+          - id: C
+            answer: "Chốt hợp đồng kinh doanh với stakeholder"
+            explanation: "Sai. Làm việc về hợp đồng thương mại không phải trách nhiệm của Developers trong khung Scrum."
+          - id: D
+            answer: "Tạo Increment đáp ứng Definition of Done"
+            explanation: "Đúng. Developers chịu trách nhiệm lập kế hoạch Sprint Backlog, xây dựng và kiểm định chất lượng để mỗi Sprint tạo ra Increment đạt chuẩn Definition of Done."
+        correctAnswerId: D
+      - index: 3
+        question: "Sprint Goal có chức năng chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quy định số lượng story point bắt buộc"
+            explanation: "Sai. Sprint Goal nêu mục đích và giá trị cần đạt, không phải chỉ tiêu ép buộc về số điểm."
+          - id: B
+            answer: "Đóng băng mọi thay đổi trong kế hoạch năm"
+            explanation: "Sai. Sprint Goal chỉ định hướng trong phạm vi một Sprint ngắn hạn."
+          - id: C
+            answer: "Tạo mục tiêu chung dẫn hướng Sprint Backlog"
+            explanation: "Đúng. Sprint Goal giúp cả đội tập trung vào một kết quả thống nhất thay vì chạy theo danh sách việc rời rạc, đồng thời tạo độ linh hoạt khi thương lượng phạm vi."
+          - id: D
+            answer: "Thay cho tiêu chí chất lượng từng Increment"
+            explanation: "Sai. Tiêu chí chất lượng của Increment được quy định bởi Definition of Done, không phải Sprint Goal."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong Scrum, Sprint Backlog gồm những thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dự báo ngân sách của Sprint hiện tại"
+            explanation: "Sai. Sprint Backlog là kế hoạch thực thi của Developers chứ không phải bảng dự toán tài chính."
+          - id: B
+            answer: "Sprint Goal, các mục chọn và kế hoạch làm"
+            explanation: "Đúng. Theo Scrum Guide, Sprint Backlog gồm Sprint Goal (tại sao), tập các mục Product Backlog được chọn (cái gì) và kế hoạch hành động để tạo Increment (như thế nào)."
+          - id: C
+            answer: "Chỉ danh sách lỗi của phiên bản production"
+            explanation: "Sai. Lỗi production có thể nằm trong Product Backlog và được chọn vào Sprint nếu ưu tiên, nhưng không phải toàn bộ cấu trúc của Sprint Backlog."
+          - id: D
+            answer: "Mọi ý tưởng còn nằm trong Product Backlog"
+            explanation: "Sai. Sprint Backlog chỉ chứa những hạng mục đã được chọn cho Sprint hiện tại."
+        correctAnswerId: B
+      - index: 5
+        question: "Product Backlog được quản lý như thế nào trong sản phẩm biến động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều chỉnh theo giá trị và phản hồi mới"
+            explanation: "Đúng. Product Backlog là danh sách sống luôn tiến hóa (emergent): thêm, bỏ, chia nhỏ hoặc đổi thứ tự ưu tiên dựa trên học hỏi từ thị trường và Sprint Review."
+          - id: B
+            answer: "Được chuyển toàn bộ sang Sprint Backlog"
+            explanation: "Sai. Chỉ một phần hạng mục ưu tiên cao phù hợp năng lực một Sprint mới được kéo vào Sprint Backlog."
+          - id: C
+            answer: "Được viết chi tiết trước mọi thử nghiệm"
+            explanation: "Sai. Chỉ các mục sắp làm ở đầu backlog mới cần làm rõ chi tiết; các mục xa hơn giữ ở mức thô để tránh lãng phí."
+          - id: D
+            answer: "Được khóa cố định sau Sprint đầu tiên"
+            explanation: "Sai. Khóa cứng Product Backlog làm mất khả năng thích nghi của Scrum."
+        correctAnswerId: A
+      - index: 6
+        question: "Mục tiêu chính của Daily Scrum là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra tiến độ tới Sprint Goal và thích ứng"
+            explanation: "Đúng. Daily Scrum là buổi họp 15 phút của Developers để đồng bộ hiện trạng tiến tới Sprint Goal, nhận diện trở ngại và điều chỉnh kế hoạch cho ngày làm việc tiếp theo."
+          - id: B
+            answer: "Đánh giá hiệu năng cá nhân của Developers"
+            explanation: "Sai. Biến Daily Scrum thành buổi chấm điểm cá nhân tạo tâm lý đối phó và làm mất tính cởi mở."
+          - id: C
+            answer: "Phê duyệt nội dung Product Backlog dài hạn"
+            explanation: "Sai. Quản lý Product Backlog dài hạn không phải mục đích của Daily Scrum."
+          - id: D
+            answer: "Báo cáo giờ làm của từng người cho quản lý"
+            explanation: "Sai. Daily Scrum dành cho Developers tự phối hợp công việc, không phải buổi điểm danh báo cáo cho cấp trên."
+        correctAnswerId: A
+      - index: 7
+        question: "Sprint Review tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuẩn hóa kỹ thuật viết unit test của nhóm"
+            explanation: "Sai. Thực hành kỹ thuật nội bộ thường được bàn trong nhóm hoặc Sprint Retrospective, không phải trọng tâm của Sprint Review."
+          - id: B
+            answer: "Phân tích hiệu quả làm việc của từng người"
+            explanation: "Sai. Sprint Review đánh giá sản phẩm và định hướng backlog cùng stakeholder, không đánh giá cá nhân."
+          - id: C
+            answer: "Xem kết quả Sprint và điều chỉnh hướng đi"
+            explanation: "Đúng. Scrum Team và các bên liên quan cùng kiểm tra Increment vừa tạo ra, trao đổi thay đổi môi trường và cập nhật Product Backlog cho các bước tiếp theo."
+          - id: D
+            answer: "Thực hiện mọi thao tác phát hành production"
+            explanation: "Sai. Increment có thể được phát hành bất kỳ lúc nào đạt chuẩn DoD, không phải chờ tới Sprint Review để thao tác triển khai."
+        correctAnswerId: C
+      - index: 8
+        question: "Sprint Retrospective nhằm cải thiện khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kế hoạch quảng bá sản phẩm của stakeholder"
+            explanation: "Sai. Chiến dịch marketing thuộc phía kinh doanh/stakeholder, không phải nội dung cải tiến quy trình của Scrum Team."
+          - id: B
+            answer: "Kiến trúc tổng thể của mọi dự án trong công ty"
+            explanation: "Sai. Retrospective tập trung vào trải nghiệm và cách làm việc của chính Scrum Team trong Sprint vừa qua."
+          - id: C
+            answer: "Thứ tự ưu tiên mọi hạng mục của sản phẩm"
+            explanation: "Sai. Sắp xếp ưu tiên sản phẩm là trọng tâm của Sprint Review và Backlog Refinement."
+          - id: D
+            answer: "Cách làm việc và hiệu quả của Scrum Team"
+            explanation: "Đúng. Đội cùng nhìn lại con người, tương tác, quy trình, công cụ và Definition of Done để chọn hành động cải tiến cụ thể cho Sprint kế tiếp."
+        correctAnswerId: D
+      - index: 9
+        question: "Definition of Done có vai trò nào trong Scrum?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định ai được tham dự Sprint Review"
+            explanation: "Sai. Thành phần tham dự Sprint Review do Scrum Team và stakeholder mời phối hợp, không do DoD quyết định."
+          - id: B
+            answer: "Xếp thứ tự giá trị các yêu cầu mới trong backlog"
+            explanation: "Sai. Sắp xếp giá trị backlog là nhiệm vụ của Product Owner."
+          - id: C
+            answer: "Cam kết chính xác lượng công việc mỗi thành viên"
+            explanation: "Sai. DoD là tiêu chuẩn chất lượng chung của sản phẩm, không phải chỉ tiêu giao việc cá nhân."
+          - id: D
+            answer: "Minh bạch tiêu chuẩn chất lượng của Increment"
+            explanation: "Đúng. Definition of Done mô tả chính thức các điều kiện chất lượng (test, review, bảo mật, tích hợp...) mà sản phẩm phải thỏa mãn để được coi là Increment hoàn chỉnh."
+        correctAnswerId: D
+      - index: 10
+        question: "Khi một hạng mục chưa đạt Definition of Done, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hạng mục chuyển thành giá trị không cần test"
+            explanation: "Sai. Không được bỏ qua tiêu chuẩn kiểm thử chỉ để ép tính là hoàn thành."
+          - id: B
+            answer: "Hạng mục chưa thuộc Increment hoàn thành"
+            explanation: "Đúng. Theo Scrum, công việc chưa đạt DoD không được trình diễn như một phần hoàn tất trong Sprint Review và sẽ quay lại Product Backlog để xem xét tiếp."
+          - id: C
+            answer: "Hạng mục tự động hoàn thành nếu đã demo"
+            explanation: "Sai. Trình diễn giao diện tạm thời mà chưa đạt DoD (như thiếu test hay tích hợp) vẫn chưa phải Increment hoàn thành."
+          - id: D
+            answer: "Hạng mục được công nhận theo số giờ đã làm"
+            explanation: "Sai. Scrum đo tiến độ bằng Increment đạt chuẩn chứ không tính theo số giờ công đã bỏ ra."
+        correctAnswerId: B
+      - index: 11
+        question: "Trong Sprint Planning, đội cần thống nhất điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lịch phát hành toàn năm không thể thay đổi"
+            explanation: "Sai. Sprint Planning chỉ lập kế hoạch cho một Sprint sắp tới."
+          - id: B
+            answer: "Vì sao Sprint có giá trị, làm gì và làm thế nào"
+            explanation: "Đúng. Ba chủ đề cốt lõi của Sprint Planning là: Sprint Goal (Why), các hạng mục Product Backlog chọn được (What) và kế hoạch triển khai thành Increment (How)."
+          - id: C
+            answer: "Cách đánh giá cá nhân để tính mức thưởng"
+            explanation: "Sai. Đánh giá nhân sự không phải mục tiêu của sự kiện Sprint Planning."
+          - id: D
+            answer: "Phạm vi tất cả Sprint còn lại của sản phẩm"
+            explanation: "Sai. Lập kế hoạch chi tiết trước cho mọi Sprint còn lại trái với tính thích ứng của Scrum."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Backlog, User Story, Acceptance Criteria và dự báo"
+    questions:
+      - index: 0
+        question: "Backlog Refinement giúp nhóm đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ hoàn toàn nhu cầu ước lượng công việc"
+            explanation: "Sai. Trong quá trình làm mịn backlog, nhóm thường ước lượng kích thước tương đối để dự báo khả năng chọn việc vào Sprint."
+          - id: B
+            answer: "Cố định mọi đặc tả đến hết vòng đời sản phẩm"
+            explanation: "Sai. Refinement làm rõ dần các mục sắp triển khai trong khi vẫn giữ phần còn lại linh hoạt."
+          - id: C
+            answer: "Làm rõ và chia nhỏ hạng mục trước khi chọn"
+            explanation: "Đúng. Nhóm cùng bổ sung chi tiết, tiêu chí nghiệm thu, phát hiện phụ thuộc và tách các hạng mục lớn thành lát nhỏ sẵn sàng cho Sprint Planning."
+          - id: D
+            answer: "Thay thế việc xác định Sprint Goal hằng kỳ"
+            explanation: "Sai. Sprint Goal vẫn được thống nhất trong Sprint Planning dựa trên các hạng mục ưu tiên đã làm rõ."
+        correctAnswerId: C
+      - index: 1
+        question: "Một user story tốt giúp truyền đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiết kế bảng dữ liệu và tất cả khóa ngoại"
+            explanation: "Sai. Chi tiết thiết kế bảng CSDL thuộc giải pháp kỹ thuật do đội phát triển quyết định sau khi hiểu nhu cầu."
+          - id: B
+            answer: "Người dùng, mục tiêu và giá trị kỳ vọng"
+            explanation: "Đúng. Cấu trúc Who – What – Why giúp cả nhóm hiểu rõ ai hưởng lợi, họ muốn làm gì và tại sao việc đó mang lại giá trị."
+          - id: C
+            answer: "Danh mục thư viện của lớp giao tiếp"
+            explanation: "Sai. Thư viện lập trình là chi tiết triển khai, không nằm trong mục đích giao tiếp nghiệp vụ của user story."
+          - id: D
+            answer: "Kế hoạch triển khai môi trường production"
+            explanation: "Sai. Kế hoạch phát hành hạ tầng nằm ngoài nội dung mô tả nhu cầu của một user story."
+        correctAnswerId: B
+      - index: 2
+        question: "Acceptance criteria cần giải quyết vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay trách nhiệm kiểm thử của Developers"
+            explanation: "Sai. Tiêu chí nghiệm thu định nghĩa ranh giới đúng/sai của câu chuyện, còn đội ngũ vẫn phải thực hiện kiểm thử đầy đủ."
+          - id: B
+            answer: "Ấn định số story point đúng cho công việc"
+            explanation: "Sai. Story point phản ánh độ phức tạp và công sức ước lượng, không phải do acceptance criteria áp đặt."
+          - id: C
+            answer: "Làm rõ điều kiện đánh giá hạng mục đã đạt"
+            explanation: "Đúng. Acceptance criteria liệt kê các điều kiện hành vi và ngoại lệ cụ thể giúp PO, dev và QA thống nhất phạm vi trước khi làm và kiểm chứng khi hoàn tất."
+          - id: D
+            answer: "Xác định toàn bộ kế hoạch vận hành dài hạn"
+            explanation: "Sai. Acceptance criteria gắn với từng hạng mục backlog cụ thể chứ không phải kế hoạch vận hành toàn hệ thống."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi ưu tiên backlog, tín hiệu nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị, rủi ro và phản hồi gần đây"
+            explanation: "Đúng. Sắp xếp backlog dựa trên giá trị kinh doanh, mức độ giảm rủi ro/chi phí trì hoãn và dữ liệu phản hồi mới nhất giúp tối ưu hiệu quả đầu tư."
+          - id: B
+            answer: "Thời gian làm ở công ty của người đề xuất"
+            explanation: "Sai. Ưu tiên theo thâm niên cá nhân (HiPPO) dễ làm lệch nguồn lực khỏi giá trị thực của sản phẩm."
+          - id: C
+            answer: "Thứ tự hạng mục xuất hiện lúc ban đầu"
+            explanation: "Sai. Giữ thứ tự FIFO cứng nhắc bỏ qua thông tin mới học được trong quá trình phát triển."
+          - id: D
+            answer: "Số dòng mã dự kiến cho mỗi hạng mục"
+            explanation: "Sai. Số dòng mã không phản ánh giá trị người dùng hay độ khẩn cấp nghiệp vụ."
+        correctAnswerId: A
+      - index: 4
+        question: "Vận tốc nhóm (velocity) phù hợp nhất cho mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dự báo theo dữ liệu của chính nhóm"
+            explanation: "Đúng. Velocity phản ánh tốc độ hoàn thành trung bình theo thang ước lượng riêng của một đội, giúp chính đội đó dự báo phạm vi cho các Sprint sau."
+          - id: B
+            answer: "Cam kết không bao giờ đổi lịch phát hành"
+            explanation: "Sai. Velocity là dữ liệu tham khảo để dự báo xác suất, không phải cam kết cứng bất biến."
+          - id: C
+            answer: "So sánh trực tiếp hiệu suất giữa hai đội"
+            explanation: "Sai. Mỗi đội có cách ước lượng story point và ngữ cảnh kỹ thuật khác nhau nên so sánh velocity giữa hai đội là vô nghĩa và gây méo mó ước lượng."
+          - id: D
+            answer: "Đánh giá cá nhân nào đã làm việc nhiều hơn"
+            explanation: "Sai. Velocity đo đầu ra tập thể của cả đội ở cấp độ Increment, không đo năng suất từng cá nhân."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Kanban và đo lường dòng công việc"
+    questions:
+      - index: 0
+        question: "Trong Kanban, việc trực quan hóa công việc giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua chính sách chuyển việc giữa các cột"
+            explanation: "Sai. Kanban yêu cầu làm rõ chính sách chuyển cột (explicit policies) chứ không bỏ qua."
+          - id: B
+            answer: "Chốt thời lượng Sprint cho mọi nhóm phát triển"
+            explanation: "Sai. Kanban vận hành theo dòng chảy liên tục và không bắt buộc chia theo khung thời gian Sprint cố định."
+          - id: C
+            answer: "Thay thế toàn bộ hoạt động phản hồi người dùng"
+            explanation: "Sai. Bảng Kanban trực quan hóa quy trình thực thi nội bộ chứ không thay thế giao tiếp lấy phản hồi từ người dùng."
+          - id: D
+            answer: "Nhìn thấy trạng thái và điểm tắc trong luồng"
+            explanation: "Đúng. Đưa toàn bộ hạng mục lên bảng theo từng giai đoạn giúp cả đội nhìn rõ công việc đang ở đâu, cột nào bị ùn ứ và cần hỗ trợ."
+        correctAnswerId: D
+      - index: 1
+        question: "Mục đích của giới hạn WIP trong Kanban là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu mọi thành viên bắt đầu việc cùng lúc"
+            explanation: "Sai. Ngược lại, WIP limit khuyến khích tập trung hoàn tất việc đang làm (stop starting, start finishing) thay vì mở thêm nhiều đầu việc mới."
+          - id: B
+            answer: "Ngăn tạo bất kỳ hạng mục mới trong tuần"
+            explanation: "Sai. WIP limit giới hạn số việc đang xử lý đồng thời trong quy trình, không cấm ghi nhận ý tưởng mới vào backlog chờ."
+          - id: C
+            answer: "Giảm việc dở dang để tăng hiệu quả dòng chảy"
+            explanation: "Đúng. Theo định luật Little, kiểm soát lượng công việc dở dang (WIP) giúp giảm chuyển ngữ cảnh, rút ngắn thời gian hoàn thành và phơi bày điểm nghẽn sớm."
+          - id: D
+            answer: "Đặt số lượng hạng mục cố định trong Product Backlog"
+            explanation: "Sai. WIP limit áp dụng cho các cột thực thi trên bảng Kanban, không khóa kích thước Product Backlog."
+        correctAnswerId: C
+      - index: 2
+        question: "Cycle time thường được đo từ thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi có ý tưởng đến lúc backlog được sắp xếp"
+            explanation: "Sai. Khoảng thời gian ý tưởng nằm chờ trong backlog trước khi bắt tay vào làm chưa tính vào cycle time thực thi."
+          - id: B
+            answer: "Khi lập kế hoạch quý đến khi phê duyệt ngân sách"
+            explanation: "Sai. Thời gian phê duyệt ngân sách thuộc quy trình quản trị đầu tư, không phải cycle time của dòng phát triển."
+          - id: C
+            answer: "Khi phát hành đến khi nhận phản hồi khách hàng"
+            explanation: "Sai. Đây là thời gian thu thập phản hồi sau phát hành, không phải thời gian xử lý hạng mục trên bảng."
+          - id: D
+            answer: "Khi bắt đầu làm đến khi công việc hoàn thành"
+            explanation: "Đúng. Cycle time đo thời gian thực tế một hạng mục đi qua các bước thực thi chủ động (từ In Progress tới Done)."
+        correctAnswerId: D
+      - index: 3
+        question: "Lead time của một yêu cầu phản ánh khoảng thời gian nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ lúc yêu cầu được tiếp nhận đến hoàn thành"
+            explanation: "Đúng. Lead time tính cả thời gian nằm chờ trong hàng đợi lẫn thời gian xử lý thực tế (Cycle time), phản ánh trải nghiệm chờ đợi của người yêu cầu."
+          - id: B
+            answer: "Từ khi kiểm thử tích hợp bắt đầu đến khi kết thúc"
+            explanation: "Sai. Đây chỉ là thời lượng riêng của giai đoạn kiểm thử tích hợp."
+          - id: C
+            answer: "Từ khi code review bắt đầu đến khi được duyệt"
+            explanation: "Sai. Đây chỉ là thời gian chờ/xử lý bước code review."
+          - id: D
+            answer: "Từ lúc triển khai production đến khi có lỗi mới"
+            explanation: "Sai. Khoảng thời gian giữa hai lần sự cố thường liên quan đến MTBF chứ không phải lead time."
+        correctAnswerId: A
+      - index: 4
+        question: "Throughput trong quản lý dòng công việc thường chỉ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số story point dự kiến trong toàn bộ Product Backlog"
+            explanation: "Sai. Tổng điểm dự kiến của backlog chưa hoàn thành không phải throughput."
+          - id: B
+            answer: "Số người tham gia các cuộc họp trong một Sprint"
+            explanation: "Sai. Số người họp không đo lường lượng công việc được giao xong."
+          - id: C
+            answer: "Số hạng mục hoàn thành theo thời gian"
+            explanation: "Đúng. Throughput (thông lượng) đo số đầu việc đạt trạng thái hoàn thành trong một đơn vị thời gian như mỗi tuần hoặc mỗi Sprint."
+          - id: D
+            answer: "Số thay đổi chưa hoàn thành ở từng cột Kanban"
+            explanation: "Sai. Số việc đang nằm dở dang ở các cột là WIP, không phải throughput."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi một cột Kanban thường xuyên tích việc, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo thêm velocity rồi bỏ qua hàng chờ"
+            explanation: "Sai. Bỏ qua hàng chờ ùn ứ sẽ làm lead time tăng vọt và che giấu nút thắt cổ chai."
+          - id: B
+            answer: "Chuyển mọi công việc sang trạng thái hoàn thành"
+            explanation: "Sai. Đẩy trạng thái giả sang Done không giải quyết thực chất công việc chưa xong."
+          - id: C
+            answer: "Tăng WIP ở mọi cột để nhận thêm việc mới"
+            explanation: "Sai. Nới rộng giới hạn WIP để nhét thêm việc mới càng làm tắc nghẽn nặng hơn."
+          - id: D
+            answer: "Tìm nguyên nhân nghẽn và điều chỉnh năng lực"
+            explanation: "Đúng. Cả đội cần phân tích vì sao cột đó tắc (ví dụ thiếu người review, kiểm thử thủ công chậm, thẻ quá lớn) để hỗ trợ giải tỏa nút thắt."
+        correctAnswerId: D
+      - index: 6
+        question: "Cumulative Flow Diagram giúp quan sát thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự ưu tiên các yêu cầu nghiệp vụ mới"
+            explanation: "Sai. CFD không hiển thị thứ tự ưu tiên chi tiết của từng thẻ."
+          - id: B
+            answer: "Lượng việc ở từng trạng thái theo thời gian"
+            explanation: "Đúng. Các dải màu chồng nhau trên biểu đồ CFD giúp nhận ra trực quan xu hướng WIP, tốc độ hoàn thành và trạng thái nào đang phình to gây nghẽn."
+          - id: C
+            answer: "Độ phức tạp thuật toán của từng thay đổi"
+            explanation: "Sai. CFD là biểu đồ quản trị dòng công việc, không đo độ phức tạp thuật toán của mã."
+          - id: D
+            answer: "Danh sách các phụ thuộc kỹ thuật của module"
+            explanation: "Sai. CFD không vẽ đồ thị phụ thuộc giữa các module phần mềm."
+        correctAnswerId: B
+      - index: 7
+        question: "Explicit policies trong Kanban hữu ích vì điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ sự cần thiết phải đo thời gian chờ"
+            explanation: "Sai. Chính sách rõ ràng giúp quy trình minh bạch nhưng đội vẫn cần đo lead/cycle time để cải tiến dòng chảy."
+          - id: B
+            answer: "Rõ điều kiện chuyển việc và phối hợp"
+            explanation: "Đúng. Khi mọi thành viên thống nhất rõ tiêu chuẩn kéo thẻ vào mỗi cột (như điều kiện sẵn sàng test hay tiêu chuẩn Done), phối hợp ít hiểu nhầm và chất lượng đồng đều hơn."
+          - id: C
+            answer: "Quy định chính xác số dòng code trong ngày"
+            explanation: "Sai. Kanban không đặt chỉ tiêu số dòng code mỗi ngày."
+          - id: D
+            answer: "Thay mọi tiêu chí nghiệm thu của từng story"
+            explanation: "Sai. Chính sách bảng quy định quy tắc vận hành chung của luồng, không thay thế acceptance criteria riêng của từng story."
+        correctAnswerId: B
+      - index: 8
+        question: "Pull system trong Kanban hoạt động theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân chia sẵn việc cho tất cả thành viên"
+            explanation: "Sai. Chia trước đồng loạt không tính đến trạng thái đầy hay rỗng của từng bước phía sau."
+          - id: B
+            answer: "Đẩy mọi việc sang bước sau ngay khi giao"
+            explanation: "Sai. Đẩy sang bước sau bất kể họ có đang quá tải hay không là Push system, dễ tạo tồn đọng."
+          - id: C
+            answer: "Bắt đầu mọi hạng mục khi nhận yêu cầu"
+            explanation: "Sai. Nhận việc không kiểm soát làm vượt quá WIP và giảm tốc độ hoàn tất."
+          - id: D
+            answer: "Nhận việc theo năng lực ở bước kế"
+            explanation: "Đúng. Trong Pull system, bước tiếp theo chỉ kéo công việc mới vào khi còn chỗ trống trong giới hạn WIP, giúp cân bằng tải toàn hệ thống."
+        correctAnswerId: D
+      - index: 9
+        question: "Khi nào nên cân nhắc dùng Kanban thay Scrum cho một luồng việc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi sản phẩm chỉ có một đợt nghiệm thu cuối"
+            explanation: "Sai. Một đợt nghiệm thu duy nhất ở cuối mang đặc trưng mô hình tuần tự hơn là dòng công việc liên tục."
+          - id: B
+            answer: "Khi luồng việc liên tục và ưu tiên thường đổi"
+            explanation: "Đúng. Với đội vận hành, xử lý sự cố (support/maintenance) hoặc phát hành liên tục nơi việc mới vào bất ngờ và khó khóa phạm vi theo Sprint, Kanban phù hợp hơn."
+          - id: C
+            answer: "Khi không cần quản lý chất lượng công việc"
+            explanation: "Sai. Kanban vẫn đòi hỏi chính sách chất lượng rõ ràng ở từng giai đoạn, không hề bỏ qua chất lượng."
+          - id: D
+            answer: "Khi cần cố định Sprint Goal cho mỗi vòng lặp"
+            explanation: "Sai. Nhu cầu chốt mục tiêu theo nhịp Sprint cố định phù hợp với Scrum."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Thực hành kỹ thuật XP: TDD, CI, Pair Programming và Refactoring"
+    questions:
+      - index: 0
+        question: "Pair programming trong XP thường mang lại lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cam kết tăng gấp đôi số dòng code"
+            explanation: "Sai. Lập trình cặp không nhằm viết nhiều dòng code hơn mà nhằm nâng cao chất lượng thiết kế và giảm lỗi."
+          - id: B
+            answer: "Loại bỏ nhu cầu kiểm thử tự động"
+            explanation: "Sai. XP kết hợp chặt Pair Programming với TDD và kiểm thử tự động, không thay thế lẫn nhau."
+          - id: C
+            answer: "Phản hồi kỹ thuật và chia sẻ hiểu biết"
+            explanation: "Đúng. Hai người cùng làm việc trên một bài toán giúp phát hiện lỗi sớm ngay lúc gõ, review thiết kế liên tục và tránh rủi ro tri thức tập trung vào một cá nhân."
+          - id: D
+            answer: "Thay mọi hoạt động tích hợp liên tục"
+            explanation: "Sai. Pair Programming không thay thế việc tích hợp và kiểm chứng mã nguồn tự động trên nhánh chung (CI)."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong TDD, vòng lặp cốt lõi diễn ra theo trình tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy test xanh, xóa test rồi viết code"
+            explanation: "Sai. Không xóa test đi; bộ test là lưới bảo vệ được giữ lại xuyên suốt quá trình phát triển."
+          - id: B
+            answer: "Viết mã xong, tối ưu rồi mới tạo test"
+            explanation: "Sai. Viết test sau khi đã viết xong toàn bộ mã là test-after, không phải chu trình TDD."
+          - id: C
+            answer: "Viết test đỏ, làm xanh rồi refactor"
+            explanation: "Đúng. Chu trình Red – Green – Refactor bắt đầu bằng một test thất bại xác định hành vi mong muốn, viết mã tối giản để pass, rồi làm sạch thiết kế mà vẫn giữ test xanh."
+          - id: D
+            answer: "Thiết kế toàn bộ, phát hành rồi sửa test"
+            explanation: "Sai. TDD thúc đẩy thiết kế tiến hóa theo từng bước nhỏ thay vì thiết kế trọn vẹn từ đầu và sửa test sau phát hành."
+        correctAnswerId: C
+      - index: 2
+        question: "Continuous Integration trong XP/Agile chủ yếu giảm nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu kinh doanh không có giá trị"
+            explanation: "Sai. Kiểm chứng giá trị kinh doanh dựa vào phản hồi người dùng và Product Owner chứ không chỉ nhờ CI build."
+          - id: B
+            answer: "Lỗi tích hợp tích lũy giữa các thay đổi"
+            explanation: "Đúng. Việc hợp nhất mã thường xuyên lên nhánh chung kèm build và test tự động giúp phát hiện xung đột và gãy tương thích ngay khi thay đổi còn nhỏ."
+          - id: C
+            answer: "Sản phẩm thiếu một tài liệu hướng dẫn"
+            explanation: "Sai. CI không tự tạo tài liệu hướng dẫn sử dụng sản phẩm."
+          - id: D
+            answer: "Người dùng thay đổi kỳ vọng sản phẩm"
+            explanation: "Sai. CI giải quyết vấn đề tích hợp kỹ thuật giữa các lập trình viên, không ngăn được việc người dùng đổi kỳ vọng."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao refactoring liên tục phù hợp với XP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cải tiến thiết kế mà giữ nguyên hành vi"
+            explanation: "Đúng. Nhờ có bộ kiểm thử tự động từ TDD làm lưới an toàn, nhóm XP liên tục cải thiện cấu trúc mã cho rõ ràng, dễ mở rộng cho các thay đổi tiếp theo mà không làm hỏng tính năng cũ."
+          - id: B
+            answer: "Đảm bảo mọi tính năng phải có subclass"
+            explanation: "Sai. Refactoring không ép tạo subclass; nhiều khi refactoring lại loại bỏ thừa kế không cần thiết."
+          - id: C
+            answer: "Giữ cấu trúc ban đầu không bao giờ sửa"
+            explanation: "Sai. Refactoring chính là chủ động sửa đổi cấu trúc mã nội bộ để chống mục ruỗng thiết kế."
+          - id: D
+            answer: "Loại bỏ trách nhiệm kiểm tra tích hợp"
+            explanation: "Sai. Sau mỗi bước refactoring đều cần chạy lại test và kiểm tra tích hợp để bảo toàn hành vi."
+        correctAnswerId: A
+      - index: 4
+        question: "Collective code ownership hỗ trợ nhóm XP theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi quyết định do Scrum Master phê duyệt"
+            explanation: "Sai. Quyền sở hữu mã nguồn tập thể trao quyền cho các thành viên kỹ thuật cùng cải thiện mã, không tập trung phê duyệt vào một người."
+          - id: B
+            answer: "Chỉ người tạo module mới được review"
+            explanation: "Sai. Tư duy sở hữu tập thể khuyến khích bất kỳ ai trong đội cũng có thể sửa và góp ý trên toàn bộ codebase."
+          - id: C
+            answer: "Cùng chịu trách nhiệm cải thiện mã nguồn"
+            explanation: "Đúng. Khi không có rào cản sở hữu cá nhân (code silo), mọi thành viên đều có quyền và trách nhiệm sửa lỗi, refactor hoặc bổ sung tính năng ở bất kỳ phần nào với sự hỗ trợ của bộ test chung."
+          - id: D
+            answer: "Mỗi lớp chỉ có một người được phép sửa"
+            explanation: "Sai. Giới hạn mỗi file cho một người tạo nút thắt cổ chai khi người đó bận hoặc nghỉ việc, ngược hoàn toàn với Collective Code Ownership."
+        correctAnswerId: C

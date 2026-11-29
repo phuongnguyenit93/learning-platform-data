@@ -1,0 +1,3037 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nhận diện bug patterns về so sánh, hợp đồng và phép gán"
+    cases:
+      - index: 0
+        situation: "Trong dịch vụ xác thực Java, lập trình viên so sánh hai chuỗi mã phiên bằng tham chiếu và kiểm thử chỉ thành công với các chuỗi được intern; Error Prone cảnh báo khi biên dịch và nhóm cần đánh giá những đường thực thi có thể trả kết quả sai."
+        resolve: "Chuyển mọi phép so sánh chuỗi mã phiên từ ==/!= sang Objects.equals(a, b) hoặc MessageDigest.isEqual (nếu cần so sánh hằng thời gian cho token bảo mật), rà soát toàn bộ nhánh kiểm tra token đọc từ HTTP header, cookie hay database, và viết test với chuỗi mới tạo ngoài string pool. Chỉ chấp nhận so sánh tham chiếu nếu đối tượng là enum hoặc sentinel reference đã quy ước danh tính."
+        knowledge: "Checker ReferenceEquality của Error Prone phát hiện việc dùng == trên các kiểu giá trị như String (không mang ngữ nghĩa danh tính riêng). Chuỗi literal được JVM intern nên dễ cho kết quả đúng giả tạo khi test cục bộ, nhưng chuỗi tạo qua I/O, JSON hay network là các thực thể riêng biệt trên heap khiến == trả về false."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Error Prone kích hoạt checker **`ReferenceEquality`** khi phát hiện phép toán `==` hoặc `!=` trên kiểu giá trị như `String`. Trong test đơn vị cục bộ, hai chuỗi literal `"sess-abc-123"` cùng trỏ về một đối tượng trong **JVM String Pool** nên `expectedToken == actualToken` trả `true` một cách giả tạo. Tuy nhiên trên đường thực thi thực tế:
+          - Token đọc từ HTTP header, cookie, JSON parser hoặc JDBC `ResultSet` được cấp phát thành đối tượng `String` mới trên heap (không tự động intern).
+          - Khi đó `expectedToken == actualToken` trả `false` dù nội dung chuỗi giống hệt nhau, khiến người dùng hợp lệ bị từ chối xác thực (401).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+          import java.util.Objects;
+
+          public class SessionTokenComparisonDemo {
+
+              // ===== BEFORE: Bi ReferenceEquality canh bao, chi dung voi chuoi intern =====
+              static boolean legacyValidateSession(String expectedToken, String incomingHeaderToken) {
+                  return expectedToken == incomingHeaderToken; // BUG: so sanh tham chieu!
+              }
+
+              // ===== AFTER: So sanh gia tri an toan + hang thoi gian cho token bao mat =====
+              static boolean isTokenTextEqual(String expectedToken, String incomingHeaderToken) {
+                  return Objects.equals(expectedToken, incomingHeaderToken);
+              }
+
+              static boolean verifySensitiveSessionToken(String expectedToken, String incomingHeaderToken) {
+                  if (expectedToken == null || incomingHeaderToken == null) {
+                      return false;
+                  }
+                  byte[] expectedBytes = expectedToken.getBytes(StandardCharsets.UTF_8);
+                  byte[] incomingBytes = incomingHeaderToken.getBytes(StandardCharsets.UTF_8);
+                  // MessageDigest.isEqual giup tranh timing side-channel attack cho token xac thuc
+                  return MessageDigest.isEqual(expectedBytes, incomingBytes);
+              }
+
+              public static void main(String[] args) {
+                  String internedExpected = "sess-998877";
+                  String internedActual = "sess-998877";
+                  // Mo phong chuoi doc tu HTTP header / JSON parser (khong nam trong String Pool)
+                  String heapActual = new StringBuilder("sess-").append("998877").toString();
+
+                  // 1. Tai hien ao giac dung voi interned string nhung sai voi heap string
+                  if (!legacyValidateSession(internedExpected, internedActual)) {
+                      throw new AssertionError("Expected interned reference comparison to pass");
+                  }
+                  if (legacyValidateSession(internedExpected, heapActual)) {
+                      throw new AssertionError("Expected heap string == comparison to fail");
+                  }
+
+                  // 2. Kiem chung logic sua loi voi Objects.equals va MessageDigest.isEqual
+                  if (!isTokenTextEqual(internedExpected, heapActual)) {
+                      throw new AssertionError("Objects.equals must accept equal heap token");
+                  }
+                  if (!verifySensitiveSessionToken(internedExpected, heapActual)) {
+                      throw new AssertionError("Constant-time comparison must accept equal heap token");
+                  }
+                  if (verifySensitiveSessionToken(internedExpected, "sess-000000")) {
+                      throw new AssertionError("Mismatched token must be rejected");
+                  }
+
+                  System.out.println("SessionTokenComparisonDemo PASSED: heap token verified safely");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng với chuỗi ngoài String Pool:**
+            ```bash
+            javac SessionTokenComparisonDemo.java && java SessionTokenComparisonDemo
+            ```
+          - **Bật chặn cứng trên Error Prone trong Gradle/Maven:** thêm cờ `-Xep:ReferenceEquality:ERROR` vào cấu hình compiler.
+          - **Case biên tự thực hành:**
+            1. Kiểm thử truyền `null` cho một trong hai tham số hoặc cả hai để nắm rõ khác biệt: `Objects.equals(null, null)` trả `true`, còn `verifySensitiveSessionToken(null, null)` chủ động trả `false` để không xác thực token rỗng.
+            2. Chỉ giữ `==` cho `enum` hoặc hằng sentinel nội bộ (`private static final Object UNSET = new Object();`), tuyệt đối không dùng cho `String`, `Integer` (vì cache chỉ từ `-128..127`), hay `BigDecimal`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng xử lý đơn hàng có class override phương thức equals nhưng không giữ hợp đồng với hashCode, khiến việc tìm phần tử trong HashMap thất thường; nhóm cần phân tích bug pattern mà Error Prone phát hiện và phạm vi ảnh hưởng khi sửa."
+        resolve: "Bổ sung hashCode() sử dụng đúng các trường tham gia equals() (hoặc chuyển sang record/AutoValue), kiểm tra các lớp liên quan hoặc lớp con có dùng trong HashMap/HashSet xem có vi phạm tương tự không, và viết unit test kiểm tra HashMap.get() với hai thực thể khác tham chiếu nhưng bằng nhau theo equals(). Đảm bảo các trường dùng để băm không bị thay đổi khi làm khóa."
+        knowledge: "Checker EqualsHashCode của Error Prone thực thi hợp đồng Java rằng hai đối tượng bằng nhau theo equals() bắt buộc phải có cùng hashCode(). HashMap dùng hashCode() để định vị bucket trước khi gọi equals(); thiếu hashCode() khiến đối tượng rơi vào bucket theo hash danh tính mặc định nên không thể tra cứu lại dù logic equals() khớp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Error Prone phát hiện mẫu lỗi qua checker **`EqualsHashCode`** khi một lớp ghi đè `equals(Object)` nhưng không ghi đè `hashCode()`. Khi dùng lớp đó làm khóa của `HashMap` hoặc phần tử của `HashSet`:
+          1. `map.put(new LegacyOrderKey("TENANT-1", "ORD-42"), "PAID")` tính bucket dựa trên `Object.hashCode()` (mã băm theo địa chỉ/danh tính đối tượng thứ nhất).
+          2. `map.get(new LegacyOrderKey("TENANT-1", "ORD-42"))` tạo đối tượng thứ hai có **mã băm danh tính khác**, nên `HashMap` tìm vào bucket khác và trả về `null` dù `key1.equals(key2)` là `true`.
+
+          Phạm vi ảnh hưởng khi sửa cần rà soát cả các lớp con kế thừa và đảm bảo mọi trường nằm trong `equals`/`hashCode` đều bất biến (`final`).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class OrderKeyHashContractDemo {
+
+              // ===== BEFORE: Override equals() nhung thieu hashCode() -> bi EqualsHashCode chan =====
+              static final class BrokenOrderKey {
+                  private final String tenantId;
+                  private final String orderId;
+
+                  BrokenOrderKey(String tenantId, String orderId) {
+                      this.tenantId = tenantId;
+                      this.orderId = orderId;
+                  }
+
+                  @Override
+                  public boolean equals(Object o) {
+                      if (this == o) return true;
+                      if (!(o instanceof BrokenOrderKey other)) return false;
+                      return Objects.equals(tenantId, other.tenantId)
+                              && Objects.equals(orderId, other.orderId);
+                  }
+                  // Thieu hashCode()!
+              }
+
+              // ===== AFTER (Cach 1): Class bat bien voi equals + hashCode dung cung tap truong =====
+              static final class SafeOrderKey {
+                  private final String tenantId;
+                  private final String orderId;
+
+                  SafeOrderKey(String tenantId, String orderId) {
+                      this.tenantId = Objects.requireNonNull(tenantId, "tenantId required");
+                      this.orderId = Objects.requireNonNull(orderId, "orderId required");
+                  }
+
+                  @Override
+                  public boolean equals(Object o) {
+                      if (this == o) return true;
+                      if (!(o instanceof SafeOrderKey other)) return false;
+                      return tenantId.equals(other.tenantId) && orderId.equals(other.orderId);
+                  }
+
+                  @Override
+                  public int hashCode() {
+                      return Objects.hash(tenantId, orderId);
+                  }
+              }
+
+              // ===== AFTER (Cach 2 - Java 16+): Dung record tu sinh dung hop dong equals/hashCode =====
+              public record OrderKeyRecord(String tenantId, String orderId) {
+                  public OrderKeyRecord {
+                      Objects.requireNonNull(tenantId, "tenantId required");
+                      Objects.requireNonNull(orderId, "orderId required");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Tai hien that bai tra cuu HashMap o Before
+                  Map<BrokenOrderKey, String> brokenMap = new HashMap<>();
+                  brokenMap.put(new BrokenOrderKey("T1", "ORD-100"), "CONFIRMED");
+                  if (brokenMap.get(new BrokenOrderKey("T1", "ORD-100")) != null) {
+                      throw new AssertionError("Expected lookup miss when hashCode() is missing");
+                  }
+
+                  // 2. Kiem chung After voi SafeOrderKey va OrderKeyRecord
+                  Map<SafeOrderKey, String> safeMap = new HashMap<>();
+                  safeMap.put(new SafeOrderKey("T1", "ORD-100"), "CONFIRMED");
+                  if (!"CONFIRMED".equals(safeMap.get(new SafeOrderKey("T1", "ORD-100")))) {
+                      throw new AssertionError("SafeOrderKey lookup failed in HashMap");
+                  }
+
+                  Map<OrderKeyRecord, String> recordMap = new HashMap<>();
+                  recordMap.put(new OrderKeyRecord("T1", "ORD-100"), "CONFIRMED");
+                  if (!"CONFIRMED".equals(recordMap.get(new OrderKeyRecord("T1", "ORD-100")))) {
+                      throw new AssertionError("OrderKeyRecord lookup failed in HashMap");
+                  }
+
+                  System.out.println("OrderKeyHashContractDemo PASSED: HashMap lookup verified");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng hợp đồng `equals`/`hashCode`:**
+            ```bash
+            javac OrderKeyHashContractDemo.java && java OrderKeyHashContractDemo
+            ```
+          - **Cưỡng chế mức lỗi trong Error Prone:** `-Xep:EqualsHashCode:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Thử tạo một khóa khả biến có setter `setOrderId(...)`, đưa vào `HashMap` rồi gọi `setOrderId` đổi giá trị: quan sát `map.get(key)` thất lạc ngay cả khi đã cài đặt đủ `equals`/`hashCode`.
+            2. Với lớp có kế thừa, kiểm tra thêm checker `EqualsGetClass` / `CanIgnoreReturnValue` để tránh phá vỡ tính đối xứng `a.equals(b) == b.equals(a)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Dự án fintech bỏ qua kết quả Future từ một thao tác gửi thông báo bất đồng bộ, dẫn đến lỗi gửi bị thất lạc; công cụ báo giá trị trả về bị bỏ qua và nhóm cần xác định vị trí nào là lỗi thực sự trong nhiều lời gọi tương tự."
+        resolve: "Rà từng điểm gọi bị FutureReturnValueIgnored báo để phân loại: với tác vụ gửi thông báo quan trọng cần đồng bộ hoặc xử lý lỗi, gắn callback trên CompletableFuture (whenComplete/exceptionally) để log, tăng metric và retry hoặc cảnh báo; nếu là fire-and-forget có chủ đích, vẫn phải gắn xử lý ngoại lệ ở tầng bao bọc thay vì bỏ rơi Future. Kiểm chứng bằng test mô phỏng executor ném lỗi."
+        knowledge: "Checker FutureReturnValueIgnored của Error Prone cảnh báo khi giá trị kiểu Future không được gán, chờ hoặc kiểm tra. Vì ngoại lệ phát sinh trong tác vụ bất đồng bộ được đóng gói vào Future chứ không ném ra luồng gọi, việc bỏ qua giá trị trả về làm lỗi gửi thông báo biến mất âm thầm dù luồng chính vẫn hoàn tất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi gọi `executor.submit(() -> sendPaymentAlert(txId))` mà không lưu hay xử lý đối tượng `Future<?>` trả về, Error Prone báo **`FutureReturnValueIgnored`**. Khác với `Executor.execute(Runnable)` (ném lỗi ra `UncaughtExceptionHandler`), `ExecutorService.submit(...)` bắt mọi `RuntimeException` và đóng gói vào `Future`. Nếu không có code gọi `future.get()` hoặc gắn callback xử lý lỗi, thông báo giao dịch thất bại sẽ bị nuốt mất hoàn toàn không một dòng log.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.List;
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.CopyOnWriteArrayList;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Future;
+          import java.util.concurrent.TimeUnit;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class FutureErrorHandlingDemo {
+
+              static void sendAlert(String txId, boolean fail) {
+                  if (fail) {
+                      throw new IllegalStateException("SMTP gateway timeout for " + txId);
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  List<String> capturedErrors = new CopyOnWriteArrayList<>();
+                  AtomicInteger failedCount = new AtomicInteger(0);
+
+                  try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                      // ===== BEFORE: Bo qua Future -> ngoai le bi nuot am tham =====
+                      // Vi du minh hoa hanh vi bi FutureReturnValueIgnored canh bao:
+                      Future<?> ignoredFuture = pool.submit(() -> sendAlert("TX-LOST", true));
+                      // Neu khong bao gio kiem tra ignoredFuture, luong chinh van tiep tuc nhu thanh cong!
+                      Thread.sleep(30);
+
+                      // ===== AFTER (Cach 1 - Fire-and-forget co kiem soat): CompletableFuture + whenComplete =====
+                      CompletableFuture<Void> asyncNotification = CompletableFuture
+                              .runAsync(() -> sendAlert("TX-TRACKED", true), pool)
+                              .whenComplete((unused, ex) -> {
+                                  if (ex != null) {
+                                      failedCount.incrementAndGet();
+                                      capturedErrors.add(ex.getCause() != null ? ex.getCause().getMessage() : ex.getMessage());
+                                  }
+                              });
+                      asyncNotification.get(2, TimeUnit.SECONDS);
+
+                      // ===== AFTER (Cach 2 - Can xac nhan ket qua): Cho Future co timeout =====
+                      Future<String> confirmed = pool.submit(() -> {
+                          sendAlert("TX-OK", false);
+                          return "SENT";
+                      });
+                      String status = confirmed.get(2, TimeUnit.SECONDS);
+                      if (!"SENT".equals(status)) {
+                          throw new AssertionError("Expected SENT");
+                      }
+
+                      // Don dep task minh hoa truoc khi dong pool
+                      if (ignoredFuture.isDone()) {
+                          // Co tinh khong xu ly trong Before de chung minh su khac biet
+                      }
+                  }
+
+                  if (failedCount.get() != 1 || capturedErrors.isEmpty()) {
+                      throw new AssertionError("Expected async failure to be captured and counted");
+                  }
+
+                  System.out.println("FutureErrorHandlingDemo PASSED: capturedErrors=" + capturedErrors);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng xử lý lỗi bất đồng bộ:**
+            ```bash
+            javac FutureErrorHandlingDemo.java && java FutureErrorHandlingDemo
+            ```
+          - **Cấu hình Error Prone:** `-Xep:FutureReturnValueIgnored:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Phân loại các cảnh báo trong repo: điểm gọi `CompletableFuture.runAsync(...)` thực sự muốn fire-and-forget vẫn phải gắn `.exceptionally(ex -> { log.error(...); alertMetric.inc(); return null; })`, không tắt cảnh báo bằng `@SuppressWarnings("FutureReturnValueIgnored")` nếu chưa có handler lỗi.
+            2. Kiểm tra xử lý `InterruptedException` khi gọi `future.get(timeout, unit)` bằng cách khôi phục `Thread.currentThread().interrupt();` trong khối `catch`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong module quản lý kho, hai collection có kiểu phần tử không tương thích được đem so sánh hoặc tra cứu và luôn cho kết quả sai; Error Prone báo vấn đề ở compile time dù generic type vẫn hợp lệ và nhóm cần truy ra dụng ý nghiệp vụ."
+        resolve: "Truy ngược kiểu phần tử thực sự của hai collection và ý định nghiệp vụ tại điểm tra cứu (contains, remove, Map.get, equals): nếu đang truyền sai kiểu khóa (ví dụ truyền String vào Set<Long> hoặc Map<OrderId, ...>), chuyển đổi sang đúng kiểu khóa trước khi tra cứu; nếu cần đối chiếu hai tập khác kiểu theo thuộc tính chung, trích xuất khóa chung rồi mới so sánh. Viết test xác nhận tra cứu trả đúng kết quả với dữ liệu thật."
+        knowledge: "Các phương thức như Collection.contains(Object), Map.get(Object) và Collection.equals(Object) nhận tham số Object để tương thích ngược nên javac chuẩn không báo lỗi khi truyền sai kiểu. Checker CollectionIncompatibleType của Error Prone phân tích kiểu generic tại compile time để phát hiện lời gọi chắc chắn luôn trả về false hoặc null."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Java, `Map<K, V>.get(Object key)` và `Collection<E>.contains(Object o)` nhận `Object` thay vì `K`/`E`. Do đó:
+          ```java
+          Set<Long> activeWarehouseIds = Set.of(101L, 102L);
+          String rawIdFromCsv = "101";
+          boolean exists = activeWarehouseIds.contains(rawIdFromCsv); // javac van OK, luon tra false!
+          ```
+          Error Prone kích hoạt checker **`CollectionIncompatibleType`** vì phân tích kiểu generic cho thấy `String` và `Long` không tương thích, nên phép tra cứu hoặc `remove(...)` chắc chắn thất bại 100% ở runtime.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+          import java.util.Set;
+          import java.util.stream.Collectors;
+
+          public class IncompatibleCollectionLookupDemo {
+
+              public record SkuCode(String value) {
+                  public SkuCode {
+                      Objects.requireNonNull(value, "sku required");
+                  }
+              }
+
+              public record InventoryItem(SkuCode sku, long warehouseId, int availableQty) {}
+
+              public static void main(String[] args) {
+                  Set<Long> allowedWarehouses = Set.of(101L, 102L);
+                  Map<SkuCode, InventoryItem> stockBySku = Map.of(
+                          new SkuCode("SKU-AX1"), new InventoryItem(new SkuCode("SKU-AX1"), 101L, 50)
+                  );
+
+                  // ===== BEFORE (bi CollectionIncompatibleType chan tai compile time) =====
+                  // allowedWarehouses.contains("101") -> luon false vi String != Long
+                  // stockBySku.get("SKU-AX1") -> luon null vi String != SkuCode
+
+                  // ===== AFTER (Cach 1): Chuyen doi dung kieu khoa truoc khi tra cuu =====
+                  String rawWarehouseId = "101";
+                  Long parsedWarehouseId = Long.valueOf(rawWarehouseId);
+                  if (!allowedWarehouses.contains(parsedWarehouseId)) {
+                      throw new AssertionError("Expected warehouse 101L to be allowed");
+                  }
+
+                  String rawSku = "SKU-AX1";
+                  InventoryItem found = stockBySku.get(new SkuCode(rawSku));
+                  if (found == null || found.availableQty() != 50) {
+                      throw new AssertionError("Expected InventoryItem for SKU-AX1");
+                  }
+
+                  // ===== AFTER (Cach 2): Doi chieu hai tap khac kieu bang cach trich xuat thuoc tinh chung =====
+                  Set<String> requestedRawSkus = Set.of("SKU-AX1", "SKU-MISSING");
+                  Set<String> availableSkuValues = stockBySku.keySet().stream()
+                          .map(SkuCode::value)
+                          .collect(Collectors.toSet());
+                  Set<String> matchedSkus = requestedRawSkus.stream()
+                          .filter(availableSkuValues::contains)
+                          .collect(Collectors.toSet());
+
+                  if (!Set.of("SKU-AX1").equals(matchedSkus)) {
+                      throw new AssertionError("Expected SKU-AX1 match, got " + matchedSkus);
+                  }
+
+                  System.out.println("IncompatibleCollectionLookupDemo PASSED: matched=" + matchedSkus);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng tra cứu đúng kiểu:**
+            ```bash
+            javac IncompatibleCollectionLookupDemo.java && java IncompatibleCollectionLookupDemo
+            ```
+          - **Cấu hình Error Prone:** `-Xep:CollectionIncompatibleType:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Thử kiểm tra trường hợp `Set<Integer>` nhận `Long` (`Integer.valueOf(1).equals(Long.valueOf(1L))` trả `false`): ép kiểu tường minh hoặc thống nhất dùng `Long` cho mọi ID kho.
+            2. Tránh dùng `Collection.equals` giữa `List` và `Set` (vốn luôn trả `false` theo hợp đồng `Collection`) bằng cách quy chuẩn cả hai về `Set` trước khi đối chiếu.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm viết phép so sánh mảng để đối chiếu chữ ký giao dịch nhưng thực tế chỉ so sánh danh tính hai đối tượng; cảnh báo của Error Prone khiến họ phải đánh giá đường sử dụng dữ liệu nhạy cảm và tác động của thay đổi."
+        resolve: "Thay phép so sánh tham chiếu mảng bằng Arrays.equals(a, b) cho dữ liệu thường hoặc MessageDigest.isEqual(a, b) cho chữ ký/MAC nhằm tránh rò rỉ thời gian so sánh (timing side-channel); rà lại toàn bộ luồng xác thực chữ ký và viết test với hai mảng mới cấp phát có cùng nội dung byte để xác nhận khớp đúng. Không dùng a.equals(b) hay == trên mảng Java."
+        knowledge: "Trong Java, kiểu mảng không ghi đè Object.equals(), nên cả arr1 == arr2 lẫn arr1.equals(arr2) đều chỉ so sánh địa chỉ tham chiếu (bị Error Prone ArrayEquals hoặc ReferenceEquality phát hiện tại compile time). Với đối chiếu chữ ký giao dịch, sai sót này khiến hai buffer chứa cùng byte chữ ký vẫn bị đánh giá là khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Java, mảng là đối tượng nhưng **không ghi đè `Object.equals()`**. Vì vậy:
+          ```java
+          byte[] expectedSig = computeHmac(payload);
+          byte[] providedSig = Base64.getDecoder().decode(headerSig);
+          return expectedSig.equals(providedSig); // Error Prone: ArrayEquals! Luon false vi 2 mang khac vung nho
+          ```
+          Dù hai mảng chứa chính xác từng byte chữ ký giống nhau, `expectedSig.equals(providedSig)` và `expectedSig == providedSig` đều trả về `false`, làm mọi giao dịch hợp lệ từ đối tác bị từ chối.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+          import java.util.Arrays;
+
+          public class SignatureArrayComparisonDemo {
+
+              // ===== BEFORE: Bi ArrayEquals / ReferenceEquality canh bao =====
+              static boolean legacyCompareSignature(byte[] expected, byte[] provided) {
+                  return expected != null && expected.equals(provided); // BUG: chi so sanh dia chi!
+              }
+
+              // ===== AFTER (Chu ky / MAC nhay cam): MessageDigest.isEqual (constant-time) =====
+              static boolean verifySignatureConstantTime(byte[] expected, byte[] provided) {
+                  if (expected == null || provided == null) {
+                      return false;
+                  }
+                  return MessageDigest.isEqual(expected, provided);
+              }
+
+              // ===== AFTER (Du lieu thuong khong nhay cam): Arrays.equals =====
+              static boolean arePayloadsIdentical(byte[] left, byte[] right) {
+                  return Arrays.equals(left, right);
+              }
+
+              public static void main(String[] args) {
+                  byte[] sig1 = "hmac-sha256-valid".getBytes(StandardCharsets.UTF_8);
+                  byte[] sig2 = "hmac-sha256-valid".getBytes(StandardCharsets.UTF_8); // Mang moi tren heap
+                  byte[] sigWrong = "hmac-sha256-wrong".getBytes(StandardCharsets.UTF_8);
+
+                  // 1. Tai hien loi: cung noi dung byte nhung .equals() tra false
+                  if (legacyCompareSignature(sig1, sig2)) {
+                      throw new AssertionError("Expected array.equals() to return false for distinct instances");
+                  }
+
+                  // 2. Kiem chung MessageDigest.isEqual va Arrays.equals
+                  if (!verifySignatureConstantTime(sig1, sig2)) {
+                      throw new AssertionError("Signature with identical bytes must verify true");
+                  }
+                  if (verifySignatureConstantTime(sig1, sigWrong)) {
+                      throw new AssertionError("Tampered signature must be rejected");
+                  }
+                  if (!arePayloadsIdentical(sig1, sig2)) {
+                      throw new AssertionError("Arrays.equals must match identical byte contents");
+                  }
+
+                  System.out.println("SignatureArrayComparisonDemo PASSED: array content & constant-time checks verified");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng đối chiếu chữ ký mảng:**
+            ```bash
+            javac SignatureArrayComparisonDemo.java && java SignatureArrayComparisonDemo
+            ```
+          - **Cấu hình Error Prone:** `-Xep:ArrayEquals:ERROR -Xep:ArrayHashCode:ERROR -Xep:ArrayToString:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Thử truyền `verifySignatureConstantTime(null, null)`: lưu ý `MessageDigest.isEqual(null, null)` mặc định trả `true`, nên hàm bao bọc bắt buộc phải chặn `null` trước khi gọi để không chấp nhận chữ ký rỗng.
+            2. Với mảng lồng nhau (`byte[][]`), phải dùng `Arrays.deepEquals` thay cho `Arrays.equals`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong service định giá, một biến trạng thái vô tình được gán lại cho chính nó sau thao tác refactor; build Java vẫn thành công nhưng Error Prone báo self-assignment và nhóm cần kiểm tra logic mà phép gán vốn phải cập nhật."
+        resolve: "Kiểm tra lịch sử thay đổi của đoạn refactor để xác định phép gán ban đầu định gán từ tham số hay biến mới sang trường trạng thái (ví dụ this.status = status bị viết thành status = status hoặc this.status = this.status), sửa lại đúng biến nguồn và đích rồi rà xem có lỗi che khuất tên biến (shadowing) hay không. Bổ sung unit test xác nhận trạng thái thực sự thay đổi sau lời gọi."
+        knowledge: "Checker SelfAssignment của Error Prone phát hiện các biểu thức như x = x hoặc this.f = this.f vốn hợp lệ với javac nhưng vô nghĩa về logic. Nguyên nhân phổ biến là trùng tên giữa tham số và trường khi thiếu từ khóa this., hoặc chỉnh sửa nhầm khi refactor làm mất bước cập nhật trạng thái."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sau khi đổi tên hoặc dùng IDE autocomplete khi refactor service định giá:
+          ```java
+          public void applyPricingTier(PricingTier tier) {
+              tier = tier; // Thieu `this.` khi field trung ten -> SelfAssignment!
+          }
+          ```
+          hoặc `this.pricingStatus = this.pricingStatus;` (quên gán `newStatus`). Trình biên dịch `javac` biên dịch thành công không một lời cảnh báo, khiến `this.tier` giữ nguyên trạng thái cũ và tính sai giá bán. Error Prone bắt chính xác lỗi này qua checker **`SelfAssignment`**.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.math.BigDecimal;
+          import java.util.Objects;
+
+          public class SelfAssignmentFixDemo {
+
+              public enum PricingStatus { DRAFT, ACTIVE, SUSPENDED }
+
+              // ===== BEFORE: Shadowing tham so -> SelfAssignment khien trang thai khong doi =====
+              static final class BrokenPricingRule {
+                  private PricingStatus status = PricingStatus.DRAFT;
+
+                  void updateStatus(PricingStatus status) {
+                      status = status; // BUG: tu gan tham so cho chinh no, field this.status van la DRAFT!
+                  }
+
+                  PricingStatus status() { return status; }
+              }
+
+              // ===== AFTER: Giam shadowing + gan dung this.field + bat bien gia tri =====
+              static final class PricingRule {
+                  private PricingStatus status;
+                  private BigDecimal rate;
+
+                  PricingRule(PricingStatus initialStatus, BigDecimal initialRate) {
+                      this.status = Objects.requireNonNull(initialStatus, "initialStatus required");
+                      this.rate = Objects.requireNonNull(initialRate, "initialRate required");
+                  }
+
+                  void transitionTo(PricingStatus nextStatus, BigDecimal nextRate) {
+                      this.status = Objects.requireNonNull(nextStatus, "nextStatus required");
+                      this.rate = Objects.requireNonNull(nextRate, "nextRate required");
+                  }
+
+                  PricingStatus status() { return status; }
+                  BigDecimal rate() { return rate; }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Tai hien loi SelfAssignment o Before
+                  BrokenPricingRule broken = new BrokenPricingRule();
+                  broken.updateStatus(PricingStatus.ACTIVE);
+                  if (broken.status() != PricingStatus.DRAFT) {
+                      throw new AssertionError("Expected BrokenPricingRule status to remain stuck at DRAFT");
+                  }
+
+                  // 2. Kiem chung After cap nhat dung trang thai va ty le
+                  PricingRule fixed = new PricingRule(PricingStatus.DRAFT, new BigDecimal("1.00"));
+                  fixed.transitionTo(PricingStatus.ACTIVE, new BigDecimal("1.15"));
+                  if (fixed.status() != PricingStatus.ACTIVE || fixed.rate().compareTo(new BigDecimal("1.15")) != 0) {
+                      throw new AssertionError("PricingRule failed to update state after transitionTo");
+                  }
+
+                  System.out.println("SelfAssignmentFixDemo PASSED: status=" + fixed.status() + ", rate=" + fixed.rate());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng cập nhật trạng thái:**
+            ```bash
+            javac SelfAssignmentFixDemo.java && java SelfAssignmentFixDemo
+            ```
+          - **Cấu hình Error Prone & Checkstyle hỗ trợ:** bật `-Xep:SelfAssignment:ERROR` và cân nhắc bật Checkstyle `HiddenField` (trừ constructor/setter) để ngăn tham số che khuất tên trường ngay từ đầu.
+          - **Case biên tự thực hành:**
+            1. Thử kiểm tra constructor nhận 2 tham số cùng kiểu (`BigDecimal minPrice, BigDecimal maxPrice`) xem có vô tình viết `this.minPrice = minPrice; this.maxPrice = minPrice;` không — kết hợp unit test với hai giá trị khác nhau sẽ phát hiện ngay.
+            2. Khi có thể, chuyển đối tượng cấu hình giá sang `record` bất biến trả về phiên bản mới thay vì setter thay đổi trạng thái tại chỗ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Cấu hình Error Prone trong Maven và Gradle"
+    cases:
+      - index: 0
+        situation: "Một dự án Java chuyển từ compiler mặc định sang Error Prone qua Maven, sau đó plugin không chạy trên module test dù chạy ở module main; đội nền tảng cần xác định vị trí cấu hình compiler và phạm vi nguồn được phân tích."
+        resolve: "Kiểm tra cấu hình maven-compiler-plugin trong pom.xml: xác nhận phần tử <compilerArgs> (-Xplugin:ErrorProne) và <annotationProcessorPaths> chứa error_prone_core được đặt ở cấu hình chung của plugin chứ không chỉ nằm trong execution default-compile; kiểm tra liệu execution default-testCompile hoặc module test có ghi đè compilerArgs riêng hay dùng -XepExcludedPaths loại nhầm thư mục test. Chạy mvn test-compile -X để xác minh cờ truyền cho javac."
+        knowledge: "Error Prone tích hợp vào Maven thông qua maven-compiler-plugin bằng cờ -Xplugin:ErrorProne và annotationProcessorPaths (cùng các cờ --add-exports khi dùng JDK 16+). Trong Maven, compile và testCompile là hai execution tách biệt; nếu cấu hình compilerArgs bị giới hạn trong một execution hoặc bị override ở module test, mã kiểm thử sẽ không được phân tích."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Maven, pha biên dịch mã chính (`default-compile`) và pha biên dịch mã kiểm thử (`default-testCompile`) là hai execution riêng của `maven-compiler-plugin`. Lỗi thường gặp khiến Error Prone chạy ở `main` nhưng bỏ qua `test`:
+          1. `<compilerArgs>` chứa `-Xplugin:ErrorProne` bị đặt bên trong `<execution><id>default-compile</id>...</execution>` thay vì ở `<configuration>` cấp plugin.
+          2. Hoặc module `test`/execution `default-testCompile` khai báo lại `<compilerArgs>` (ví dụ thêm tham số `-parameters`) mà không có `combine.children="append"`, làm ghi đè mất `-Xplugin:ErrorProne` và `--add-exports`.
+          3. Hoặc cấu hình có `-XepExcludedPaths:.*/src/test/.*` loại trừ nhầm mã test.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Cấu hình `pom.xml` chuẩn áp dụng đồng nhất cho cả `compile` và `testCompile` (JDK 17/21)
+
+          ```xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.acme</groupId>
+              <artifactId>billing-parent</artifactId>
+              <version>1.0.0</version>
+
+              <properties>
+                  <maven.compiler.release>21</maven.compiler.release>
+                  <errorprone.version>2.32.0</errorprone.version>
+              </properties>
+
+              <build>
+                  <pluginManagement>
+                      <plugins>
+                          <plugin>
+                              <groupId>org.apache.maven.plugins</groupId>
+                              <artifactId>maven-compiler-plugin</artifactId>
+                              <version>3.13.0</version>
+                              <!-- Dat o cap plugin chung de ap dung cho CA default-compile LAN default-testCompile -->
+                              <configuration>
+                                  <fork>true</fork>
+                                  <compilerArgs combine.children="append">
+                                      <arg>-XDcompilePolicy=simple</arg>
+                                      <arg>--should-stop=ifError=FLOW</arg>
+                                      <arg>-Xplugin:ErrorProne -Xep:ReferenceEquality:ERROR -Xep:FutureReturnValueIgnored:ERROR</arg>
+                                      <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>
+                                      <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED</arg>
+                                      <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED</arg>
+                                      <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED</arg>
+                                      <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED</arg>
+                                      <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED</arg>
+                                      <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED</arg>
+                                      <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED</arg>
+                                      <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED</arg>
+                                      <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED</arg>
+                                  </compilerArgs>
+                                  <annotationProcessorPaths>
+                                      <path>
+                                          <groupId>com.google.errorprone</groupId>
+                                          <artifactId>error_prone_core</artifactId>
+                                          <version>${errorprone.version}</version>
+                                      </path>
+                                  </annotationProcessorPaths>
+                              </configuration>
+                          </plugin>
+                      </plugins>
+                  </pluginManagement>
+              </build>
+          </project>
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Xác minh cờ thực tế truyền cho `javac` trong cả `compile` và `testCompile`:**
+            ```bash
+            mvn clean test-compile -X | grep -E "default-testCompile|ErrorProne"
+            ```
+          - **Kiểm tra cấu hình tổng hợp (effective POM) tại module con:**
+            ```bash
+            mvn help:effective-pom -pl :your-test-module
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đặt một lỗi `ReferenceEquality` (`new String("a") == new String("b")`) vào file trong `src/test/java` để xác nhận `mvn test-compile` fail ngay lập tức.
+            2. Nếu một module con cần bổ sung Lombok hoặc MapStruct vào `<annotationProcessorPaths>`, nhớ khai báo đầy đủ cả `error_prone_core` trong danh sách (hoặc dùng `combine.children="append"`) vì ghi đè `<annotationProcessorPaths>` sẽ làm mất Error Prone.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một monorepo Gradle có các module dùng Java 17 và Java 21, nhưng chỉ một nhánh gặp lỗi tương thích giữa Error Prone và javac; nhóm cần đánh giá phiên bản compiler, toolchain và thư viện plugin của từng module."
+        resolve: "Đối chiếu ma trận tương thích giữa phiên bản error_prone_core, plugin net.ltgt.errorprone và phiên bản JDK javac đang chạy ở từng module; nâng error_prone_core lên bản hỗ trợ Java 21, đồng thời kiểm tra cấu hình JVM args (--add-exports=jdk.compiler/... cho quá trình fork của JDK 16+) và chuẩn hóa java.toolchain cho từng subproject. Chạy build kiểm chứng độc lập cho cả module Java 17 và Java 21."
+        knowledge: "Error Prone truy cập trực tiếp các API nội bộ của javac (com.sun.tools.javac.*) nên phụ thuộc chặt chẽ vào phiên bản javac thực thi và đòi hỏi mở các package nội bộ của jdk.compiler từ Java 16 trở lên. Trong monorepo đa phiên bản Java, dùng error_prone_core quá cũ với javac Java 21 hoặc thiếu --add-exports trên toolchain mới sẽ gây lỗi tương thích khi biên dịch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi monorepo dùng Gradle daemon chạy trên JDK 17 nhưng nhánh module mới cấu hình `JavaLanguageVersion.of(21)`:
+          1. Gradle tự động **fork** trình biên dịch `javac` từ JDK 21 cho module đó.
+          2. Nếu `error_prone_core` đang ghim ở bản cũ (ví dụ `2.18.0`, chưa hỗ trợ API nội bộ `com.sun.tools.javac.*` của JDK 21) hoặc thiếu các cờ `--add-exports`/`--add-opens` trong tiến trình fork của JDK 21, build của nhánh Java 21 sẽ nổ `IllegalAccessError` hoặc `NoSuchMethodError` trong khi module Java 17 vẫn biên dịch bình thường.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Cấu hình `build.gradle` chuẩn hóa cho monorepo đa toolchain (Java 17 & Java 21)
+
+          ```groovy
+          plugins {
+              id 'net.ltgt.errorprone' version '4.0.1' apply false
+          }
+
+          subprojects {
+              apply plugin: 'java'
+              apply plugin: 'net.ltgt.errorprone'
+
+              dependencies {
+                  // Chon phien ban error_prone_core ho tro day du ca JDK 17 lan JDK 21
+                  errorprone 'com.google.errorprone:error_prone_core:2.32.0'
+              }
+
+              tasks.withType(JavaCompile).configureEach {
+                  // Plugin net.ltgt.errorprone >= 4.0 tu dong them --add-exports khi can,
+                  // nhung khi fork voi toolchain khac daemon van can dam bao khop phien ban va cau hinh ro rang
+                  options.errorprone {
+                      disableWarningsInGeneratedCode = true
+                      error('ReferenceEquality', 'FutureReturnValueIgnored', 'EqualsHashCode')
+                  }
+              }
+          }
+          ```
+
+          #### b) Khai báo toolchain riêng theo từng module (`services/legacy-j17/build.gradle` và `services/modern-j21/build.gradle`)
+
+          ```groovy
+          // services/legacy-j17/build.gradle
+          java {
+              toolchain {
+                  languageVersion = JavaLanguageVersion.of(17)
+              }
+          }
+          ```
+
+          ```groovy
+          // services/modern-j21/build.gradle
+          java {
+              toolchain {
+                  languageVersion = JavaLanguageVersion.of(21)
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch kiểm chứng độc lập trên cả hai toolchain và in thông tin tiến trình javac:**
+            ```bash
+            ./gradlew :services:legacy-j17:compileJava :services:modern-j21:compileJava --rerun-tasks --info
+            ```
+          - **Kiểm tra phiên bản plugin và JDK daemon đang chạy Gradle:**
+            ```bash
+            ./gradlew --version
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử hạ `net.ltgt.errorprone` xuống bản cũ hơn hoặc bỏ qua đồng bộ version trong monorepo để quan sát lỗi `NoSuchFieldError` / `IllegalAccessError` khi compile với JDK 21 toolchain.
+            2. Đưa phiên bản `errorProneCore` và `net.ltgt.errorprone` vào `gradle/libs.versions.toml` để toàn bộ subproject dùng chung một ma trận tương thích duy nhất.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm soát hợp đồng trả về, bật checker nghiêm ngặt và mã sinh"
+    cases:
+      - index: 0
+        situation: "Trong ứng dụng phân tích dữ liệu, nhiều getter thuần được gọi mà kết quả không được dùng do lập trình viên tưởng chúng có side effect; nhóm cần đánh giá cảnh báo kết quả trả về bị bỏ qua và phân biệt với API có tác dụng phụ."
+        resolve: "Rà soát từng điểm gọi bị cảnh báo để phân biệt xem lập trình viên đang nhầm tưởng hàm thuần hay đối tượng bất biến tự biến đổi tại chỗ (như BigDecimal.add, String.trim, LocalDate.plusDays) hay gọi nhầm getter vô ích; lưu và sử dụng giá trị trả về đúng chỗ hoặc xóa lời gọi thừa, kèm unit test kiểm tra trạng thái sau xử lý. Không gắn @CanIgnoreReturnValue cho các hàm thuần không có side effect."
+        knowledge: "Error Prone dùng các checker như ReturnValueIgnored và CheckReturnValue để phát hiện lời gọi phương thức thuần hoặc trả đối tượng bất biến mà kết quả không được sử dụng. Việc bỏ qua giá trị trả về của những API này gần như chắc chắn là lỗi logic vì phép tính không làm thay đổi trạng thái đối tượng gốc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong Java, các kiểu bất biến (`BigDecimal`, `String`, `LocalDate`, `Stream`) và các getter thuần không làm thay đổi trạng thái đối tượng gốc mà trả về **một thực thể mới**. Khi lập trình viên viết:
+          ```java
+          totalRevenue.add(bonus);   // ReturnValueIgnored! totalRevenue khong he tang
+          rawCategory.trim();        // ReturnValueIgnored! rawCategory van giu khoang trang
+          reportDate.plusDays(1);    // ReturnValueIgnored! reportDate van la ngay cu
+          ```
+          Error Prone phát hiện ngay qua **`ReturnValueIgnored`** / **`CheckReturnValue`**. Tuyệt đối không gắn `@CanIgnoreReturnValue` để dập tắt cảnh báo cho các hàm thuần này vì bản thân lời gọi đó đang là lỗi nghiệp vụ.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.math.BigDecimal;
+          import java.time.LocalDate;
+
+          public class ImmutableReturnValueDemo {
+
+              public record DailyMetrics(String category, BigDecimal revenue, LocalDate reportDate) {}
+
+              // ===== BEFORE: Bo qua gia tri tra ve cua doi tuong bat bien va goi getter vo ich =====
+              static DailyMetrics legacyBrokenTransform(String rawCategory, BigDecimal baseRevenue, BigDecimal bonus, LocalDate date) {
+                  rawCategory.trim();             // Bi ReturnValueIgnored canh bao: khong gan ket qua!
+                  baseRevenue.add(bonus);         // Bi ReturnValueIgnored canh bao: baseRevenue khong doi!
+                  date.plusDays(1);               // Bi ReturnValueIgnored canh bao: date khong doi!
+                  return new DailyMetrics(rawCategory, baseRevenue, date);
+              }
+
+              // ===== AFTER: Luu va su dung dung gia tri tra ve cua cac ham thuan =====
+              static DailyMetrics normalizedNextDayMetrics(String rawCategory, BigDecimal baseRevenue, BigDecimal bonus, LocalDate date) {
+                  String normalizedCategory = rawCategory.trim();
+                  BigDecimal updatedRevenue = baseRevenue.add(bonus);
+                  LocalDate nextReportDate = date.plusDays(1);
+                  return new DailyMetrics(normalizedCategory, updatedRevenue, nextReportDate);
+              }
+
+              public static void main(String[] args) {
+                  LocalDate day = LocalDate.of(2026, 11, 29);
+                  DailyMetrics broken = legacyBrokenTransform("  RETAIL  ", new BigDecimal("1000"), new BigDecimal("250"), day);
+                  if (!"  RETAIL  ".equals(broken.category()) || broken.revenue().compareTo(new BigDecimal("1000")) != 0) {
+                      throw new AssertionError("Expected legacy broken method to drop all transformations");
+                  }
+
+                  DailyMetrics fixed = normalizedNextDayMetrics("  RETAIL  ", new BigDecimal("1000"), new BigDecimal("250"), day);
+                  if (!"RETAIL".equals(fixed.category())
+                          || fixed.revenue().compareTo(new BigDecimal("1250")) != 0
+                          || !LocalDate.of(2026, 11, 30).equals(fixed.reportDate())) {
+                      throw new AssertionError("Fixed transformation produced wrong metrics: " + fixed);
+                  }
+
+                  System.out.println("ImmutableReturnValueDemo PASSED: " + fixed);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac ImmutableReturnValueDemo.java && java ImmutableReturnValueDemo
+            ```
+          - **Cưỡng chế Error Prone:** `-Xep:ReturnValueIgnored:ERROR -Xep:CheckReturnValue:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Phân biệt với API thực sự có side effect trên builder như `StringBuilder.append("x")` (tạo side effect lên `this` và chỉ trả về `this` để chain) so với `String.concat("x")` (bất biến, bắt buộc nhận kết quả).
+            2. Kiểm tra các lời gọi `stream.map(...)` hoặc `list.stream().filter(...)` không có terminal operation (`.toList()`, `.forEach(...)`) — Error Prone bắt tương tự qua `StreamToString` / `ReturnValueIgnored`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án dùng annotation đánh dấu phương thức phải kiểm tra kết quả, nhưng một số call site bỏ qua giá trị trả về để tối ưu hiệu năng; kỹ sư cần xác định hợp đồng API nào được Error Prone thực thi và mức rủi ro của vi phạm."
+        resolve: "Kiểm tra hợp đồng tại định nghĩa phương thức gắn @CheckReturnValue: nếu giá trị trả về biểu thị kết quả thành công/lỗi, bản ghi cập nhật hoặc tài nguyên cần xử lý, buộc mọi call site kiểm tra đầy đủ và không bỏ qua vì lý do hiệu năng; chỉ chuyển sang @CanIgnoreReturnValue ở phía khai báo API nếu phương thức có side effect chính và giá trị trả về chỉ là thông tin phụ trợ. Xác minh lại bằng test với cả trường hợp thất bại."
+        knowledge: "Annotation @CheckReturnValue (và phạm vi package/class tương ứng) là hợp đồng tĩnh mà checker CheckReturnValue của Error Prone cưỡng chế tại mọi điểm gọi, trừ các hàm gắn @CanIgnoreReturnValue. Tự ý bỏ qua giá trị trả về bắt buộc kiểm tra dẫn đến sót lỗi nghiệp vụ, trạng thái không đồng nhất hoặc rò rỉ tài nguyên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi phương thức hoặc cả package được gắn `@CheckReturnValue`, Error Prone biến mọi lời gọi bỏ rơi giá trị trả về thành vi phạm hợp đồng tĩnh:
+          ```java
+          @CheckReturnValue
+          boolean tryReserveInventory(String sku, int qty);
+
+          // Call site co tinh bo qua de "do ton nhanh re":
+          inventoryService.tryReserveInventory(sku, qty); // BUG: khong he biet giu hang thanh cong hay that bai!
+          ```
+          Một nhánh `if (!reserved)` chỉ tốn vài nano giây rẽ nhánh trên CPU, không phải nút thắt hiệu năng; việc bỏ qua kết quả `boolean` hoặc `Optional` này làm đơn hàng tiếp tục xác nhận dù kho đã hết hàng. Chỉ những phương thức có tác dụng phụ chính (như `Map.put` hay `AuditLog.append` trả về giá trị cũ/ID tham khảo) mới hợp lệ để gắn `@CanIgnoreReturnValue` tại định nghĩa API.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Minh họa phân định `@CheckReturnValue` vs `@CanIgnoreReturnValue` (Java thuần tự chạy)
+
+          ```java
+          import java.lang.annotation.ElementType;
+          import java.lang.annotation.Retention;
+          import java.lang.annotation.RetentionPolicy;
+          import java.lang.annotation.Target;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class CheckReturnValueContractDemo {
+
+              // Trong du an that su dung com.google.errorprone.annotations.CheckReturnValue / CanIgnoreReturnValue
+              @Target({ElementType.METHOD, ElementType.TYPE, ElementType.PACKAGE})
+              @Retention(RetentionPolicy.CLASS)
+              public @interface CheckReturnValue {}
+
+              @Target(ElementType.METHOD)
+              @Retention(RetentionPolicy.CLASS)
+              public @interface CanIgnoreReturnValue {}
+
+              static final class InventoryReservationService {
+                  private int availableStock;
+                  private final List<String> auditLog = new ArrayList<>();
+
+                  InventoryReservationService(int initialStock) {
+                      this.availableStock = initialStock;
+                  }
+
+                  // Hop dong BAT BUOC kiem tra ket qua: tra false neu khong du ton kho
+                  @CheckReturnValue
+                  public boolean tryReserve(int quantity) {
+                      if (quantity <= 0 || quantity > availableStock) {
+                          return false;
+                      }
+                      availableStock -= quantity;
+                      return true;
+                  }
+
+                  // Phuong thuc co side effect chinh la ghi log; so thu tu tra ve chi mang tinh tham khao
+                  @CanIgnoreReturnValue
+                  public int appendAuditTrail(String message) {
+                      auditLog.add(message);
+                      return auditLog.size();
+                  }
+
+                  public int availableStock() { return availableStock; }
+                  public List<String> auditLog() { return List.copyOf(auditLog); }
+              }
+
+              public static void main(String[] args) {
+                  InventoryReservationService service = new InventoryReservationService(5);
+
+                  // Dung hop dong: bat buoc kiem tra ket qua tryReserve
+                  boolean firstOk = service.tryReserve(3);
+                  if (!firstOk || service.availableStock() != 2) {
+                      throw new AssertionError("Expected first reservation to succeed");
+                  }
+
+                  boolean secondOk = service.tryReserve(4); // Vuot ton kho con lai (2)
+                  if (secondOk) {
+                      throw new AssertionError("Expected reservation of 4 to fail when stock is 2");
+                  }
+
+                  // Hop le de bo qua gia tri tra ve vi API gan @CanIgnoreReturnValue
+                  service.appendAuditTrail("Rejected reservation of 4 units");
+                  if (service.auditLog().size() != 1) {
+                      throw new AssertionError("Expected audit log to record side effect");
+                  }
+
+                  System.out.println("CheckReturnValueContractDemo PASSED: remainingStock=" + service.availableStock());
+              }
+          }
+          ```
+
+          #### b) Bật `@CheckReturnValue` mặc định ở mức package trong `package-info.java`
+
+          ```java
+          @com.google.errorprone.annotations.CheckReturnValue
+          package com.acme.inventory;
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac CheckReturnValueContractDemo.java && java CheckReturnValueContractDemo
+            ```
+          - **Bật chế độ `CheckReturnValue` nghiêm ngặt trên Error Prone:** `-Xep:CheckReturnValue:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Thử bỏ qua kết quả `BlockingQueue.offer(item)` (trả `false` khi hàng đợi đầy) hoặc `File.delete()` — kiểm tra hậu quả mất thông điệp hoặc rò rỉ tệp tạm và thay bằng `Files.delete(path)` (ném `IOException` rõ ràng thay vì trả `boolean`).
+            2. Rà soát xem trong codebase có phương thức `Builder.setX(...)` nào đang bị gắn `@CheckReturnValue` nhầm không: các phương thức builder fluent cần trả `this` nên phải được gắn `@CanIgnoreReturnValue` (hoặc đặt trên class/interface Builder).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một team bật thêm các checker nghiêm ngặt trong CI và hơn 200 lỗi mới xuất hiện tại mã legacy, khiến bản phát hành bị chặn; người quản lý cần phân loại bug pattern và lên tiêu chí ưu tiên thay đổi mà vẫn giữ đường kiểm soát lỗi mới."
+        resolve: "Phân loại 200 phát hiện theo rủi ro (nhóm lỗi correctness, bảo mật, đồng thời, rò rỉ tài nguyên sửa trước khi phát hành; nhóm cảnh báo phong cách hoặc phạm vi legacy rộng tạm đặt mức WARN hoặc cô lập bằng @SuppressWarnings/baseline theo đường dẫn cũ có ticket theo dõi), đồng thời giữ mức ERROR cho toàn bộ mã mới hoặc file vừa chỉnh sửa trong PR. Triển khai kế hoạch giảm nợ kỹ thuật theo từng đợt nhỏ."
+        knowledge: "Khi bật thêm các checker mới hoặc nâng mức kiểm tra, mã legacy tích tụ lâu năm thường phát sinh số lượng lớn cảnh báo đồng loạt. Nếu bật chặn cứng ngay toàn repo sẽ làm tê liệt phát hành, còn cách kết hợp phân tầng rủi ro và cơ chế ratchet (chặn lỗi mới trên mã chạm tới) giúp giữ chất lượng CI mà không phá vỡ tiến độ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi thêm một loạt checker mới (ví dụ chuyển toàn bộ Error Prone `CheckReturnValue`, `MissingOverride`, `UnnecessaryParentheses`, `JavaTimeDefaultTimeZone` lên `ERROR`), build CI ngay lập tức nổ >200 lỗi trải khắp mã legacy. Nếu giữ nguyên cấu hình chặn cứng toàn repo, bản phát hành tuần này bị đứng bánh; còn nếu tắt sạch các checker mới vừa bật, nhóm lại mất toàn bộ lá chắn chống bug cho mã mới viết.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Ma trận phân loại 200 phát hiện theo rủi ro & ngưỡng xử lý
+
+          | Nhóm ưu tiên | Ví dụ Checker Error Prone | Hành động ngay |
+          |---|---|---|
+          | **P0 — Bắt buộc sửa trước phát hành (`ERROR`)** | `ReferenceEquality`, `EqualsHashCode`, `CollectionIncompatibleType`, `FutureReturnValueIgnored`, `SelfAssignment`, `SelfComparison` | Sửa dứt điểm toàn bộ vì khả năng cao là bug thật trên production |
+          | **P1 — Rủi ro trung bình / API rộng** | `CheckReturnValue`, `JavaTimeDefaultTimeZone`, `ImmutableEnumChecker` | Giữ `ERROR` cho module mới/file sửa trong PR; mã cũ cô lập bằng `@SuppressWarnings` gắn ticket |
+          | **P2 — Vệ sinh mã / Phong cách** | `MissingOverride`, `UnnecessaryParentheses`, `Var` | Để `WARN` trên build tổng hoặc áp dụng `SuggestedFix` tự động theo từng module riêng |
+
+          #### b) Cấu hình `build.gradle` phân tầng Severity + Ratchet cho file thay đổi trong PR
+
+          ```groovy
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  // P0: Luon chan cung o muc ERROR tren toan bo codebase
+                  error(
+                      'ReferenceEquality',
+                      'EqualsHashCode',
+                      'CollectionIncompatibleType',
+                      'FutureReturnValueIgnored',
+                      'SelfAssignment',
+                      'SelfComparison'
+                  )
+                  // P1/P2: Ha ve WARN tren build chung de khong chan release, nhung van giu hien thi
+                  warn('MissingOverride', 'UnnecessaryParentheses', 'CheckReturnValue')
+              }
+          }
+
+          // Mode strict cho PR gate: khi chay -PstrictPrCheck=true (hoac tren nhanh PR cho file moi),
+          // bat tat ca nhom P1 thanh ERROR
+          if (project.hasProperty('strictPrCheck')) {
+              tasks.withType(JavaCompile).configureEach {
+                  options.errorprone {
+                      error('CheckReturnValue', 'MissingOverride')
+                  }
+              }
+          }
+          ```
+
+          #### c) Script thống kê số lượng từng loại checker từ log build để lập backlog sprint
+
+          ```bash
+          ./gradlew clean compileJava --continue 2>&1 \
+            | grep -oE '\[[A-Z][A-Za-z0-9]+\]' \
+            | sort | uniq -c | sort -nr
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy phân tích thống kê 200 phát hiện trên máy cục bộ:**
+            ```bash
+            ./gradlew clean compileJava --continue
+            ```
+          - **Kiểm chứng cổng nghiêm ngặt trên PR mới:**
+            ```bash
+            ./gradlew compileJava -PstrictPrCheck=true
+            ```
+          - **Case biên tự thực hành:**
+            1. Với file legacy cũ chưa sửa xong hết P1 trong đợt này nhưng cần thêm một phương thức mới: bắt buộc phương thức mới sạch 100%, còn phương thức cũ tạm gắn `@SuppressWarnings("CheckReturnValue")` kèm `// DEBT(JIRA-1204): fix in next sprint`.
+            2. Đặt mục tiêu mỗi sprint xử lý top 1–2 checker trong bảng `uniq -c` cho đến khi chuyển được checker đó từ `warn(...)` lên `error(...)` toàn repo.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng Java dùng annotation processor sinh mapper và một số cảnh báo Error Prone chỉ xuất hiện trên class được generate; nhóm cần xác định thời điểm code được đưa vào javac và trách nhiệm xử lý cảnh báo ở nguồn sinh hay nguồn viết tay."
+        resolve: "Xác định cấu hình mapping hoặc phiên bản annotation processor (như MapStruct) đang tạo ra mẫu mã gây cảnh báo để khắc phục ở lớp viết tay hoặc nâng cấp generator trước; nếu không kiểm soát được mã sinh, cấu hình cờ -XepDisableWarningsInGeneratedCode (khi class sinh có annotation @Generated chuẩn) hoặc loại trừ đường dẫn thư mục generated bằng -XepExcludedPaths. Tuyệt đối không sửa tay trực tiếp vào tệp sinh vì sẽ mất khi rebuild."
+        knowledge: "Annotation processor sinh các tệp Java mới trong các round xử lý của javac và Error Prone kiểm tra cả mã sinh lẫn mã viết tay trong cùng pha biên dịch. Error Prone hỗ trợ cờ -XepDisableWarningsInGeneratedCode để tắt cảnh báo mức warning trên mã có @Generated, giúp tách bạch trách nhiệm giữa mã tự viết và mã do công cụ tạo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong vòng đời biên dịch `javac`:
+          1. **Round 1:** Annotation processor (như MapStruct, Immutables, AutoValue) đọc interface viết tay và sinh ra `OrderMapperImpl.java` vào `build/generated/sources/annotationProcessor/...` (hoặc `target/generated-sources/annotations/...`).
+          2. **Round 2:** `javac` biên dịch tệp `.java` mới sinh cùng toàn bộ mã viết tay; Error Prone chạy trên AST của **cả hai**.
+
+          Nếu lập trình viên sửa trực tiếp `OrderMapperImpl.java` để dập cảnh báo Error Prone, mọi sửa đổi sẽ bị ghi đè mất trắng ở lần `./gradlew clean build` tiếp theo.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Cấu hình Gradle & Maven tách bạch mã sinh khỏi cảnh báo Error Prone
+
+          ```groovy
+          // build.gradle (Gradle)
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  // 1. Tat cac canh bao muc WARN tren class co annotation @Generated
+                  disableWarningsInGeneratedCode = true
+                  // 2. Loai tru thu muc ma sinh khoi bao cao (ke ca khi generator cu khong gan @Generated hoac sinh ERROR)
+                  excludedPaths = '.*/build/generated/.*'
+              }
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml (Maven compilerArgs) -->
+          <compilerArgs combine.children="append">
+              <arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/target/generated-sources/.*</arg>
+          </compilerArgs>
+          ```
+
+          #### b) Minh họa cách `javac` và Error Prone nhận diện mã sinh qua `@Generated` (Java thuần tự chạy)
+
+          ```java
+          import javax.annotation.processing.Generated;
+
+          public class GeneratedCodeBoundaryDemo {
+
+              // Lop viet tay: chiu kiem tra day du 100% tu Error Prone
+              public interface OrderMapper {
+                  OrderDto toDto(OrderEntity entity);
+              }
+
+              public record OrderEntity(String id, long amount) {}
+              public record OrderDto(String id, long amount) {}
+
+              // Lop mo phong ket qua sinh tu dong boi annotation processor trong target/generated-sources
+              // Error Prone kiem tra annotation @Generated (tu javax/jakarta.annotation.processing.Generated)
+              // de ap dung -XepDisableWarningsInGeneratedCode
+              @Generated(value = "org.mapstruct.ap.MappingProcessor", date = "2026-11-29T13:00:00Z")
+              public static final class OrderMapperImpl implements OrderMapper {
+                  @Override
+                  public OrderDto toDto(OrderEntity entity) {
+                      if (entity == null) {
+                          return null;
+                      }
+                      return new OrderDto(entity.id(), entity.amount());
+                  }
+              }
+
+              public static void main(String[] args) {
+                  OrderMapper mapper = new OrderMapperImpl();
+                  OrderDto dto = mapper.toDto(new OrderEntity("ORD-9", 50000L));
+                  if (dto == null || !"ORD-9".equals(dto.id())) {
+                      throw new AssertionError("Mapper output mismatch: " + dto);
+                  }
+                  System.out.println("GeneratedCodeBoundaryDemo PASSED: " + dto);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy minh họa hợp đồng `@Generated`:**
+            ```bash
+            javac GeneratedCodeBoundaryDemo.java && java GeneratedCodeBoundaryDemo
+            ```
+          - **Kiểm tra xem generator thực tế có gắn `@Generated` và nằm đúng thư mục không:**
+            ```bash
+            ./gradlew clean compileJava --info
+            ```
+          - **Case biên tự thực hành:**
+            1. Với MapStruct trên dự án tắt `@Generated` (`suppressGeneratorTimestamp` hoặc `disableBuilder`), kiểm tra tùy chọn `@Mapper` / `-Amapstruct.suppressGeneratorTimestamp=true` để đảm bảo `@Generated` vẫn hiện diện cho `-XepDisableWarningsInGeneratedCode` nhận biết.
+            2. Nếu Error Prone báo `ERROR` thực sự trên mã sinh do mapping sai kiểu (ví dụ ánh xạ nhầm `String` sang `Object` dẫn tới lỗi so sánh), sửa ở `@Mapping` trên interface viết tay hoặc nâng cấp processor chứ không che giấu lỗi thiết kế.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đánh giá an toàn khi áp dụng bản sửa tự động"
+    cases:
+      - index: 0
+        situation: "Trong dự án thương mại điện tử, Error Prone và công cụ formatter cùng đề xuất thay đổi cú pháp trên một phương thức, nhưng bản sửa tự động làm khác hành vi null; nhóm cần đánh giá độ an toàn của patch trước khi áp dụng cho hàng loạt file."
+        resolve: "Tạm dừng áp dụng patch hàng loạt qua -XepPatchChecks; rà soát từng diff của bản sửa tự động đối với các trường hợp biên liên quan đến null (như unboxing, String.valueOf, Optional hoặc rút gọn biểu thức điều kiện), giữ lại kiểm tra null tường minh tại nhánh có thể nhận null, rồi chạy formatter và bộ test bao phủ đầu vào null trước khi gộp. Chỉ tự động hóa theo từng checker đã kiểm chứng an toàn ngữ nghĩa."
+        knowledge: "Error Prone có thể xuất SuggestedFix thành file patch qua -XepPatchLocation và -XepPatchChecks. Tuy nhiên một số bản sửa tự động dựa trên giả định cấu trúc hoặc hợp đồng phổ thông vẫn có thể làm thay đổi ngữ nghĩa trong ca biên (như phát sinh NullPointerException khi unboxing), nên bắt buộc phải review diff và chạy kiểm thử hồi quy trước khi áp hàng loạt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chạy `-XepPatchChecks` hàng loạt kết hợp với công cụ formatter/refactor tự động, một số bản vá giả định sai về khả năng `null`:
+          - Ví dụ rút gọn `Boolean.TRUE.equals(order.isExpress())` hoặc `Integer.valueOf(count) == 0` thành `order.isExpress()` / `count == 0` (unboxing `Boolean`/`Integer` có thể `null` -> nổ `NullPointerException`).
+          - Hoặc đổi `Objects.toString(note, "")` / kiểm tra `note == null ? "" : note.toString()` thành `String.valueOf(note)` -> biến `null` thành chuỗi `"null"` in ra hóa đơn khách hàng.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Tái hiện thay đổi ngữ nghĩa `null` khi áp patch thiếu kiểm tra (Java thuần tự chạy)
+
+          ```java
+          import java.util.Objects;
+
+          public class SafePatchNullSemanticsDemo {
+
+              // ===== BEFORE (An toan voi null) =====
+              static boolean isExpressShippingSafe(Boolean expressFlag) {
+                  return Boolean.TRUE.equals(expressFlag);
+              }
+
+              static String formatGiftNoteSafe(Object rawNote) {
+                  return rawNote == null ? "" : rawNote.toString();
+              }
+
+              // ===== PHAN VI DU: Patch tu dong rut gon qua muc gay sai hanh vi null =====
+              static boolean unsafeUnboxedPatch(Boolean expressFlag) {
+                  return expressFlag; // NPE neu expressFlag == null!
+              }
+
+              static String unsafeStringValueOfPatch(Object rawNote) {
+                  return String.valueOf(rawNote); // Tra ve "null" thay vi ""!
+              }
+
+              public static void main(String[] args) {
+                  // 1. Chung minh hanh vi an toan ban dau voi null
+                  if (isExpressShippingSafe(null)) {
+                      throw new AssertionError("Expected false when expressFlag is null");
+                  }
+                  if (!"".equals(formatGiftNoteSafe(null))) {
+                      throw new AssertionError("Expected empty string when rawNote is null");
+                  }
+
+                  // 2. Chung minh patch sai lam no NPE hoac doi chuoi "null"
+                  boolean npeHappened = false;
+                  try {
+                      unsafeUnboxedPatch(null);
+                  } catch (NullPointerException expected) {
+                      npeHappened = true;
+                  }
+                  if (!npeHappened) {
+                      throw new AssertionError("Expected NPE from unsafe unboxing patch");
+                  }
+                  if (!"null".equals(unsafeStringValueOfPatch(null))) {
+                      throw new AssertionError("Expected 'null' literal bug");
+                  }
+
+                  // 3. Cach rut gon an toan giu nguyen ngu nghia null
+                  String safeNote = Objects.toString(null, "");
+                  if (!"".equals(safeNote)) {
+                      throw new AssertionError("Objects.toString(null, \"\") must preserve empty string");
+                  }
+
+                  System.out.println("SafePatchNullSemanticsDemo PASSED: null semantics preserved");
+              }
+          }
+          ```
+
+          #### b) Quy trình xuất patch ra file để kiểm duyệt trước khi áp dụng (thay vì `IN_PLACE` mù quáng)
+
+          ```groovy
+          // build.gradle: chi xuat patch cho danh sach checker da kiem chung an toan
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  errorproneArgs.addAll(
+                      '-XepPatchChecks:MissingOverride,UnnecessaryParentheses',
+                      "-XepPatchLocation:${layout.buildDirectory.file('errorprone.patch').get().asFile.absolutePath}"
+                  )
+              }
+          }
+          ```
+
+          ```bash
+          # 1. Sinh file patch ma khong sua truc tiep ma nguon
+          ./gradlew clean compileJava
+
+          # 2. Xem truoc diff va kiem tra co xung dot / thay doi hanh vi null khong
+          git apply --stat build/errorprone.patch
+          git apply --check build/errorprone.patch
+
+          # 3. Ap dung patch -> chay formatter -> chay toan bo test bao phu bien null
+          git apply build/errorprone.patch
+          ./gradlew spotlessApply test
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng ngữ nghĩa `null`:**
+            ```bash
+            javac SafePatchNullSemanticsDemo.java && java SafePatchNullSemanticsDemo
+            ```
+          - **Case biên tự thực hành:**
+            1. Chạy `-XepPatchChecks` tách riêng **từng checker một** (commit riêng cho từng checker) thay vì gộp 10 checker cùng lúc để dễ `git diff` và `git revert` nếu phát hiện sai lệch ngữ nghĩa.
+            2. Bắt buộc bổ sung unit test với đầu vào `null` cho mọi hàm bị chỉnh sửa bởi autofix trước khi merge PR.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm áp dụng bản sửa tự động do Error Prone đề xuất cho toàn kho mã và phát hiện vài tệp bị sửa trong khu vực sinh code; trưởng nhóm cần kiểm tra phạm vi patch, loại checker và tác động tới quy trình tái sinh nguồn."
+        resolve: "Hoàn tác ngay các thay đổi trên tệp sinh tự động, kiểm tra lại danh sách checker trong -XepPatchChecks và bổ sung -XepExcludedPaths để loại trừ thư mục chứa mã sinh khỏi bước tạo và áp patch, bảo đảm patch chỉ tác động lên mã nguồn viết tay. Sau đó kiểm tra lại template/generator gốc nếu cần sửa tận gốc và chạy clean build để xác nhận tái sinh nguồn không bị ghi đè hay xung đột."
+        knowledge: "Khi cấu hình xuất và áp dụng SuggestedFix trong lần biên dịch toàn repo, mọi tệp Java đưa vào javac (kể cả mã sinh lưu trong repo hoặc thư mục build) đều có thể nhận patch. Sửa trực tiếp trên tệp sinh sẽ bị mất ở lần tái sinh tiếp theo và dễ gây nhiễu lịch sử phiên bản."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chạy `-XepPatchLocation:IN_PLACE` trên toàn bộ repo (ví dụ gồm cả thư mục `src/main/generated/` chứa mã sinh từ OpenAPI/Protobuf/WSDL hoặc `build/generated/`), Error Prone tạo `SuggestedFix` cho **mọi tệp `.java` được đưa vào `javac`**. Hậu quả:
+          1. PR chứa hàng loạt diff trong tệp sinh tự động, làm phình PR và gây xung đột merge.
+          2. Ngay lần chạy code generator kế tiếp (`./gradlew openApiGenerate` hoặc `mvn generate-sources`), toàn bộ bản vá trên tệp sinh bị ghi đè biến mất hoàn toàn.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Các bước hoàn tác và cô lập phạm vi patch ngay lập tức
+
+          ```bash
+          # 1. Hoan tac ngay cac thay doi bi patch nham vao thu muc ma sinh
+          git checkout -- src/main/generated/ build/generated/
+
+          # 2. Kiem tra lai chi con cac tep ma viet tay trong git status
+          git status --short
+          ```
+
+          #### b) Cấu hình `build.gradle` khóa chặt phạm vi `-XepExcludedPaths` cho cả phân tích và patch
+
+          ```groovy
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  disableWarningsInGeneratedCode = true
+                  // Loai tru ca thu muc ma sinh trong build/ lan thu muc ma sinh commit trong src/
+                  excludedPaths = '.*/(build/generated|target/generated-sources|src/main/generated)/.*'
+              }
+          }
+          ```
+
+          #### c) Bước kiểm tra tự động sau khi áp patch để chặn chạm vào mã sinh
+
+          ```bash
+          # Kiem tra patch truoc khi commit: that bai neu patch cham vao thu muc generated
+          if git diff --name-only | grep -E '^(src/main/generated|build/generated|target/generated-sources)/'; then
+              echo "ERROR: Automated patch touched generated code! Reverting generated paths."
+              exit 1
+          fi
+
+          # Xac nhan quy trinh tai sinh nguon + build sach khong loi
+          ./gradlew clean generateProto compileJava test
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm chứng cấu hình loại trừ thư mục sinh code hoạt động đúng:**
+            ```bash
+            ./gradlew clean compileJava --rerun-tasks --info | grep -E "XepExcludedPaths|ErrorProne"
+            ```
+          - **Case biên tự thực hành:**
+            1. Nếu mã sinh từ OpenAPI Generator thực sự chứa bug pattern nghiêm trọng (ví dụ dùng API cũ bị deprecated), hãy sửa bằng cách nâng cấp phiên bản generator hoặc tùy biến Mustache template gốc của generator chứ không vá vào file kết quả.
+            2. Với repository dùng thư mục tên đặc thù (như `gen-src/`), kiểm tra biểu thức regex trong `excludedPaths` trên cả Windows (`\\`) và Linux (`/`) bằng mẫu `.*[\\/](generated|gen-src)[\\/].*`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Phát hiện lỗi hợp đồng API, định dạng log và logic điều kiện"
+    cases:
+      - index: 0
+        situation: "Trình biên dịch bắt được việc dùng comparator thiếu tính nhất quán khi sắp xếp giao dịch, nhưng nhóm chỉ thấy lỗi khi dữ liệu có giá trị trùng; kỹ sư cần đánh giá vì sao cảnh báo tại compile time có thể chỉ biểu hiện trên dữ liệu cụ thể."
+        resolve: "Rà soát hàm compare(a, b) tại vị trí cảnh báo (ví dụ luôn trả 1/-1 mà thiếu nhánh trả 0 khi bằng nhau, hoặc so sánh không phản đối xứng), thay bằng Comparator.comparing(...) hay Integer.compare/Long.compare để đảm bảo khi hai phần tử bằng nhau trả về 0 và compare(a, b) == -compare(b, a). Bổ sung unit test có nhiều phần tử trùng khóa và kích thước danh sách lớn."
+        knowledge: "Các checker kiểm tra hợp đồng so sánh trên AST phát hiện vi phạm tính phản xạ hoặc phản đối xứng ngay lúc compile time. Tuy nhiên lỗi runtime (như IllegalArgumentException từ TimSort) thường chỉ bộc lộ khi dữ liệu thực tế có phần tử trùng lặp hoặc vượt ngưỡng độ dài kích hoạt trộn run."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Một lỗi kinh điển khiến unit test nhỏ vẫn xanh nhưng production sập với `IllegalArgumentException: Comparison method violates its general contract!`:
+          ```java
+          transactions.sort((a, b) -> a.amount() >= b.amount() ? -1 : 1); // Thieu nhanh tra 0 khi bang nhau!
+          ```
+          1. **Vi phạm tính phản đối xứng:** Khi `a.amount() == b.amount()`, cả `compare(a, b)` lẫn `compare(b, a)` đều trả `-1`, vi phạm hợp đồng `sgn(compare(x, y)) == -sgn(compare(y, x))`.
+          2. **Vì sao test nhỏ không lộ:** Với danh sách nhỏ (`< 32` phần tử) dùng BinaryInsertionSort trong `TimSort`, hoặc dữ liệu test không có giá trị trùng, phép trộn run phức tạp của `TimSort` không chạm vào nhánh kiểm tra tính bắc cầu, nên lỗi chỉ nổ trên tập dữ liệu thực lớn hơn có các giao dịch trùng số tiền.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Comparator;
+          import java.util.List;
+
+          public class ComparatorContractDemo {
+
+              public record Transaction(String txId, long amount) {}
+
+              // ===== BEFORE: Thieu nhanh 0 khi bang nhau -> TimSort nem IllegalArgumentException voi du lieu lon co trung =====
+              static final Comparator<Transaction> BROKEN_COMPARATOR =
+                      (a, b) -> a.amount() >= b.amount() ? -1 : 1;
+
+              // ===== AFTER: Dung Comparator.comparing + thenComparing dam bao phan xa, phan doi xung, bac cau =====
+              static final Comparator<Transaction> SAFE_COMPARATOR =
+                      Comparator.comparingLong(Transaction::amount)
+                              .reversed()
+                              .thenComparing(Transaction::txId);
+
+              private static List<Transaction> buildTransactionsWithDuplicates(int size) {
+                  List<Transaction> list = new ArrayList<>(size);
+                  for (int i = 0; i < size; i++) {
+                      // Nhieu giao dich trung amount (0, 100, 200) de kich hoat TimSort run merge
+                      long amount = (i % 3) * 100L;
+                      list.add(new Transaction("TX-" + String.format("%03d", i), amount));
+                  }
+                  return list;
+              }
+
+              public static void main(String[] args) {
+                  // 1. Tai hien TimSort fail tren 64 phan tu co gia tri trung
+                  List<Transaction> brokenList = buildTransactionsWithDuplicates(64);
+                  boolean contractViolated = false;
+                  try {
+                      brokenList.sort(BROKEN_COMPARATOR);
+                  } catch (IllegalArgumentException expected) {
+                      contractViolated = true;
+                  }
+                  if (!contractViolated) {
+                      throw new AssertionError("Expected TimSort IllegalArgumentException on broken comparator");
+                  }
+
+                  // 2. Kiem chung SAFE_COMPARATOR tren tap lon co trung lap + kiem tra hop dong toan hoc
+                  List<Transaction> safeList = buildTransactionsWithDuplicates(64);
+                  safeList.sort(SAFE_COMPARATOR);
+
+                  Transaction same1 = new Transaction("TX-1", 500L);
+                  Transaction same2 = new Transaction("TX-1", 500L);
+                  if (SAFE_COMPARATOR.compare(same1, same2) != 0) {
+                      throw new AssertionError("Equal elements must compare to 0");
+                  }
+                  if (safeList.getFirst().amount() != 200L || safeList.getLast().amount() != 0L) {
+                      throw new AssertionError("Unexpected sort order: first=" + safeList.getFirst());
+                  }
+
+                  System.out.println("ComparatorContractDemo PASSED: sorted " + safeList.size() + " transactions safely");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy tái hiện lỗi TimSort + bản sửa chuẩn:**
+            ```bash
+            javac ComparatorContractDemo.java && java ComparatorContractDemo
+            ```
+          - **Checker Error Prone liên quan:** bật `-Xep:SelfComparison:ERROR -Xep:CompareToZero:ERROR` và tránh viết comparator bằng phép trừ `(int) (a.amount() - b.amount())` (gây tràn số âm/dương).
+          - **Case biên tự thực hành:**
+            1. Thử chạy `brokenList` với chỉ `10` phần tử trùng nhau rồi tăng lên `64` phần tử để thấy rõ ngưỡng `MIN_MERGE = 32` của `TimSort` che giấu bug ở các unit test quá nhỏ.
+            2. Nếu `Transaction.txId()` có thể `null`, bọc `.thenComparing(Transaction::txId, Comparator.nullsLast(Comparator.naturalOrder()))`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong thư viện SDK, người viết API quên annotation override cho phương thức tưởng đang ghi đè, nhưng thay đổi chữ ký của superclass khiến phương thức trở thành overload; Error Prone cảnh báo và nhóm cần đánh giá nguy cơ đổi hành vi tại runtime."
+        resolve: "Kiểm tra danh sách phương thức bị checker MissingOverride báo trong SDK: bổ sung @Override cho mọi phương thức có chủ đích ghi đè lớp cha hoặc interface, giúp javac báo lỗi compile ngay nếu chữ ký bị lệch thành overload; khôi phục chữ ký đúng (hoặc tạo bridge deprecated nếu cần tương thích nhị phân) và viết test gọi đa hình qua kiểu lớp cha."
+        knowledge: "Thiếu @Override làm trình biên dịch không phát hiện được khi chữ ký phương thức lớp cha thay đổi, khiến phương thức lớp con âm thầm biến thành overload mới và bị bỏ qua trong lời gọi đa hình tại runtime. Checker MissingOverride của Error Prone cưỡng chế khai báo @Override để biến rủi ro lệch hành vi runtime thành lỗi biên dịch tức thì."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi lớp cha trong SDK nâng cấp chữ ký từ `handleEvent(String payload)` lên `handleEvent(CharSequence payload)` (hoặc `int code` lên `long code`):
+          - Lớp con `CustomAuditHandler` quên gắn `@Override` trên `public void handleEvent(String payload)`.
+          - `javac` không báo lỗi mà coi đây là **phương thức overload mới**.
+          - Tại runtime, khi SDK gọi đa hình qua biến kiểu `BaseEventHandler.handleEvent(CharSequence)`, Java điều phối vào phương thức mặc định của lớp cha và **bỏ qua hoàn toàn** cài đặt ở `CustomAuditHandler`.
+
+          Error Prone phát hiện thiếu sót này qua checker **`MissingOverride`**.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class MissingOverrideRiskDemo {
+
+              static class BaseSdkEventHandler {
+                  final List<String> trace = new ArrayList<>();
+
+                  // Phien ban SDK moi doi tham so tu String -> CharSequence
+                  public void handleEvent(CharSequence payload) {
+                      trace.add("BASE_DEFAULT:" + payload);
+                  }
+              }
+
+              // ===== BEFORE: Quen @Override -> thanh overload ngam, bi bo qua khi goi da hinh =====
+              static final class SilentBrokenHandler extends BaseSdkEventHandler {
+                  // Thieu @Override! Khong con override handleEvent(CharSequence)
+                  public void handleEvent(String payload) {
+                      trace.add("CUSTOM_SUBCLASS:" + payload);
+                  }
+              }
+
+              // ===== AFTER: Gan @Override bat buoc de javac bat ngay neu lech chu ky =====
+              static final class SafeAuditHandler extends BaseSdkEventHandler {
+                  @Override
+                  public void handleEvent(CharSequence payload) {
+                      trace.add("CUSTOM_SUBCLASS:" + payload);
+                  }
+
+                  // Bridge deprecated giu tuong thich ma nguon neu ben ngoai goi truc tiep kieu String
+                  @Deprecated(since = "2.0.0", forRemoval = true)
+                  public void handleEvent(String payload) {
+                      handleEvent((CharSequence) payload);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Goi da hinh qua kieu lop cha BaseSdkEventHandler
+                  BaseSdkEventHandler broken = new SilentBrokenHandler();
+                  broken.handleEvent("ORDER_PAID");
+                  if (!List.of("BASE_DEFAULT:ORDER_PAID").equals(broken.trace)) {
+                      throw new AssertionError("Expected SilentBrokenHandler to fall back to base method");
+                  }
+
+                  // 2. Goi da hinh voi SafeAuditHandler co @Override dung hop dong
+                  BaseSdkEventHandler safe = new SafeAuditHandler();
+                  safe.handleEvent("ORDER_PAID");
+                  if (!List.of("CUSTOM_SUBCLASS:ORDER_PAID").equals(safe.trace)) {
+                      throw new AssertionError("SafeAuditHandler did not intercept polymorphic call: " + safe.trace);
+                  }
+
+                  System.out.println("MissingOverrideRiskDemo PASSED: before=" + broken.trace + ", after=" + safe.trace);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng lệch đa hình:**
+            ```bash
+            javac MissingOverrideRiskDemo.java && java MissingOverrideRiskDemo
+            ```
+          - **Bật chặn cứng trên Error Prone:** `-Xep:MissingOverride:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Thử thêm `@Override` lên `SilentBrokenHandler.handleEvent(String payload)` và biên dịch lại bằng `javac`: trình biên dịch sẽ báo ngay lỗi `method does not override or implement a method from a supertype`.
+            2. Dùng `-XepPatchChecks:MissingOverride -XepPatchLocation:IN_PLACE` trên module SDK sạch để Error Prone tự bổ sung `@Override` cho toàn bộ các phương thức ghi đè hợp lệ bị thiếu annotation.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng dùng format string để ghi log giao dịch và truyền sai số lượng tham số, khiến nội dung log thiếu dữ liệu khi xảy ra sự cố; nhóm cần phân tích loại lỗi mà checker có thể phát hiện trước khi triển khai."
+        resolve: "Đối chiếu và sửa chuỗi định dạng cùng danh sách đối số tại các điểm ghi log để khớp chính xác số lượng và kiểu placeholder, bật checker FormatString và FormatStringAnnotation ở mức ERROR trong CI, và gắn @FormatMethod/@FormatString cho các helper log tự viết nếu cần kiểm tra tĩnh. Bổ sung test kiểm tra chuỗi log đầu ra cho các nhánh lỗi giao dịch."
+        knowledge: "Trình biên dịch javac mặc định không kiểm tra sự khớp nhau giữa chuỗi định dạng và tham số varargs Object..., nên thiếu hoặc sai kiểu tham số chỉ phát sinh MissingFormatArgumentException hay mất dữ liệu log lúc runtime. Error Prone cung cấp FormatString và @FormatMethod để xác minh tĩnh số lượng lẫn kiểu đối số ngay khi compile."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Với `String.format` hoặc logger wrapper nhận `(String pattern, Object... args)`:
+          ```java
+          // Truyen 2 doi so nhung chuoi format co 3 placeholder (%s, %d, %s):
+          String msg = String.format("Payment failed tx=%s amount=%d reason=%s", txId, amount);
+          ```
+          `javac` chấp nhận hoàn toàn vì tham số cuối là `Object...`. Khi sự cố thật xảy ra trên production, chính câu lệnh ghi log trong khối `catch` này ném `MissingFormatArgumentException: Format specifier '%s'`, làm che khuất ngoại lệ gốc cần điều tra. Error Prone phát hiện lỗi này ngay lúc biên dịch bằng **`FormatString`** và **`FormatStringAnnotation`** (`@FormatMethod`).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.lang.annotation.ElementType;
+          import java.lang.annotation.Retention;
+          import java.lang.annotation.RetentionPolicy;
+          import java.lang.annotation.Target;
+          import java.util.MissingFormatArgumentException;
+
+          public class FormatStringValidationDemo {
+
+              // Trong du an that su dung com.google.errorprone.annotations.FormatMethod / FormatString
+              @Target(ElementType.METHOD)
+              @Retention(RetentionPolicy.CLASS)
+              public @interface FormatMethod {}
+
+              @Target(ElementType.PARAMETER)
+              @Retention(RetentionPolicy.CLASS)
+              public @interface FormatString {}
+
+              static final class TransactionAuditLogger {
+                  // Gan @FormatMethod de Error Prone kiem tra tinh ca cac helper tu viet!
+                  @FormatMethod
+                  static String formatEvent(@FormatString String pattern, Object... args) {
+                      return String.format(pattern, args);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phan vi du bi FormatString bat tai compile time: thieu doi so thu 3
+                  boolean runtimeFormatFailed = false;
+                  try {
+                      String.format("Payment failed tx=%s amount=%d reason=%s", "TX-901", 150000L);
+                  } catch (MissingFormatArgumentException expected) {
+                      runtimeFormatFailed = true;
+                  }
+                  if (!runtimeFormatFailed) {
+                      throw new AssertionError("Expected MissingFormatArgumentException on missing argument");
+                  }
+
+                  // 2. Sau khi sua: khop chinh xac so luong va kieu (%s, %d, %s)
+                  String formatted = TransactionAuditLogger.formatEvent(
+                          "Payment failed tx=%s amount=%d reason=%s",
+                          "TX-901", 150000L, "GATEWAY_TIMEOUT");
+
+                  if (!"Payment failed tx=TX-901 amount=150000 reason=GATEWAY_TIMEOUT".equals(formatted)) {
+                      throw new AssertionError("Unexpected formatted log: " + formatted);
+                  }
+
+                  System.out.println("FormatStringValidationDemo PASSED: " + formatted);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng định dạng log:**
+            ```bash
+            javac FormatStringValidationDemo.java && java FormatStringValidationDemo
+            ```
+          - **Cấu hình Error Prone:** `-Xep:FormatString:ERROR -Xep:FormatStringAnnotation:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Thử truyền `String` vào placeholder `%d` (`String.format("amount=%d", "150000")`): checker `FormatString` bắt lỗi ngay tại compile time thay vì để nổ `IllegalFormatConversionException` ở runtime.
+            2. Khi chuỗi log chứa ký tự phần trăm thực (ví dụ `"discount=10%"`), phải viết `"discount=10%%"` khi đi qua `String.format` để không bị hiểu nhầm là format specifier.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong module báo cáo, một biểu thức điều kiện luôn so sánh cùng biến sau thao tác copy-paste, khiến nhánh phát hiện dữ liệu sai không bao giờ chạy; nhóm cần đối chiếu cảnh báo Error Prone với yêu cầu kiểm tra gốc."
+        resolve: "Đối chiếu biểu thức bị Error Prone cảnh báo (như SelfComparison, SelfEquals hoặc IdentityBinaryExpression) với yêu cầu kiểm tra dữ liệu gốc để xác định đúng hai biến cần so sánh (ví dụ expected với actual hoặc old với new), sửa lại toán hạng bị lặp và bổ sung test âm tính với dữ liệu sai lệch để chứng minh nhánh kiểm tra kích hoạt đúng."
+        knowledge: "Lỗi copy-paste tạo biểu thức so sánh chính nó (x == x, a.equals(a) hay lặp điều kiện ở hai vế &&/||) luôn trả kết quả hằng nên làm vô hiệu hóa logic kiểm tra mà vẫn hợp lệ về cú pháp javac. Phân tích AST của Error Prone phát hiện hai vế đồng nhất cấu trúc ngay tại thời điểm biên dịch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi sao chép dòng kiểm tra đối soát báo cáo:
+          ```java
+          if (reportedTotal.compareTo(reportedTotal) != 0) { // Copy-paste quen sua ve phai thanh expectedTotal!
+              throw new ReconciliationException("Mismatch detected");
+          }
+          ```
+          hoặc `if (actualStatus.equals(actualStatus))`, biểu thức luôn đánh giá thành `false` (với `!= 0`) hoặc `true` (với `.equals()`). Nhánh phát hiện chênh lệch báo cáo bị vô hiệu hóa hoàn toàn cho tới khi khách hàng phản ánh sai số liệu. Error Prone bắt chính xác lỗi này qua **`SelfComparison`**, **`SelfEquals`** và **`IdentityBinaryExpression`**.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.math.BigDecimal;
+          import java.util.Objects;
+
+          public class SelfComparisonFixDemo {
+
+              public record LedgerSnapshot(BigDecimal expectedTotal, BigDecimal reportedTotal) {}
+
+              // ===== BEFORE: Copy-paste so sanh cung bien -> nhanh phat hien sai lech khong bao gio chay =====
+              static boolean legacyHasDiscrepancy(LedgerSnapshot snapshot) {
+                  return snapshot.reportedTotal().compareTo(snapshot.reportedTotal()) != 0; // SelfComparison!
+              }
+
+              // ===== AFTER: Doi chieu dung hai toan hang expectedTotal va reportedTotal =====
+              static boolean hasDiscrepancy(LedgerSnapshot snapshot) {
+                  Objects.requireNonNull(snapshot, "snapshot required");
+                  return snapshot.expectedTotal().compareTo(snapshot.reportedTotal()) != 0;
+              }
+
+              public static void main(String[] args) {
+                  LedgerSnapshot mismatched = new LedgerSnapshot(
+                          new BigDecimal("1000000.00"),
+                          new BigDecimal("950000.00"));
+                  LedgerSnapshot matched = new LedgerSnapshot(
+                          new BigDecimal("1000000.00"),
+                          new BigDecimal("1000000.0")); // Scale khac nhung gia tri bang nhau
+
+                  // 1. Tai hien loi: du lech 50.000 nhung legacyHasDiscrepancy van tra false
+                  if (legacyHasDiscrepancy(mismatched)) {
+                      throw new AssertionError("Expected legacy self-comparison bug to miss discrepancy");
+                  }
+
+                  // 2. Kiem chung After voi ca negative case (lech) va positive case (khop khac scale)
+                  if (!hasDiscrepancy(mismatched)) {
+                      throw new AssertionError("Discrepancy of 50000 must be detected");
+                  }
+                  if (hasDiscrepancy(matched)) {
+                      throw new AssertionError("Numerically equal BigDecimals must match via compareTo");
+                  }
+
+                  System.out.println("SelfComparisonFixDemo PASSED: discrepancy check works accurately");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng phát hiện sai lệch báo cáo:**
+            ```bash
+            javac SelfComparisonFixDemo.java && java SelfComparisonFixDemo
+            ```
+          - **Cấu hình Error Prone:** `-Xep:SelfComparison:ERROR -Xep:SelfEquals:ERROR -Xep:IdentityBinaryExpression:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Kiểm tra trường hợp copy-paste trong biểu thức logic kép như `if (order.isPaid() && order.isPaid())` (bị `IdentityBinaryExpression` bắt): đối chiếu lại yêu cầu gốc xem điều kiện thứ hai vốn là `order.isVerified()` hay `invoice.isIssued()`.
+            2. Nếu từng dùng `x != x` để kiểm tra `NaN` trên số thực, thay bằng `Double.isNaN(x)` để vừa rõ ý định vừa sạch cảnh báo `SelfComparison`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống phân quyền dùng enum trong cấu trúc dữ liệu có thể thay đổi từ nhiều nơi và Error Prone báo mẫu sử dụng không an toàn; nhóm cần xem xét điều kiện bất biến của dữ liệu và hậu quả với quyền truy cập."
+        resolve: "Xác định vị trí dữ liệu mutable: nếu hằng số enum chứa trường hoặc collection có thể thay đổi (vi phạm ImmutableEnumChecker), tách dữ liệu động ra khỏi enum sang service/bộ cấu trúc bất biến riêng; nếu là collection tĩnh hoặc cấu trúc phân quyền chứa enum bị chia sẻ, chuyển sang tập bất biến (ImmutableSet, Set.copyOf hoặc Collections.unmodifiableSet(EnumSet...)) và trả bản sao phòng vệ. Viết test đảm bảo thao tác sửa đổi từ bên ngoài bị từ chối."
+        knowledge: "Trong Java, các hằng enum là singleton tồn tại suốt vòng đời ClassLoader nên bất kỳ trường mutable nào gắn trên enum đều tạo trạng thái chia sẻ toàn cục thiếu an toàn (Error Prone ImmutableEnumChecker). Với hệ thống phân quyền, thay đổi trái ý muốn lên tập quyền chia sẻ có thể làm rò rỉ hoặc mất quyền truy cập trên toàn bộ request đồng thời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi hệ thống phân quyền khai báo:
+          ```java
+          public enum SystemRole {
+              VIEWER(EnumSet.of(Permission.READ_ORDER)); // EnumSet la mutable!
+              private final Set<Permission> permissions;
+              public Set<Permission> permissions() { return permissions; }
+          }
+          ```
+          Error Prone báo **`ImmutableEnumChecker`** vì `SystemRole.VIEWER` là singleton toàn cục trong JVM nhưng lại chứa `EnumSet` khả biến và phơi bày ra ngoài. Chỉ cần một đoạn code vô tình gọi `SystemRole.VIEWER.permissions().add(Permission.DELETE_ORDER)` cho một yêu cầu tạm thời, **toàn bộ người dùng có vai trò `VIEWER` trên server đều bị leo thang đặc quyền** và gây `ConcurrentModificationException` khi nhiều thread cùng đọc.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          import java.util.Collections;
+          import java.util.EnumSet;
+          import java.util.Set;
+
+          public class ImmutableEnumAuthorizationDemo {
+
+              public enum Permission {
+                  READ_ORDER,
+                  APPROVE_REFUND,
+                  DELETE_ORDER
+              }
+
+              // ===== AFTER: Enum hoan toan bat bien (thoa man ImmutableEnumChecker) =====
+              public enum SystemRole {
+                  VIEWER(EnumSet.of(Permission.READ_ORDER)),
+                  AUDITOR(EnumSet.of(Permission.READ_ORDER, Permission.APPROVE_REFUND));
+
+                  // Collections.unmodifiableSet + sao chep EnumSet rieng trong constructor dam bao bat bien
+                  private final Set<Permission> permissions;
+
+                  SystemRole(EnumSet<Permission> initialPermissions) {
+                      this.permissions = Collections.unmodifiableSet(EnumSet.copyOf(initialPermissions));
+                  }
+
+                  public Set<Permission> permissions() {
+                      return permissions; // Da la unmodifiableSet -> khong the mutate tu ben ngoai
+                  }
+
+                  public boolean hasPermission(Permission permission) {
+                      return permissions.contains(permission);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Kiem tra quyen mac dinh cua VIEWER
+                  if (!SystemRole.VIEWER.hasPermission(Permission.READ_ORDER)
+                          || SystemRole.VIEWER.hasPermission(Permission.DELETE_ORDER)) {
+                      throw new AssertionError("Unexpected default VIEWER permissions");
+                  }
+
+                  // 2. Chung minh moi thao tac sua doi tap quyen tren enum deu bi tu choi
+                  boolean rejectedMutation = false;
+                  try {
+                      SystemRole.VIEWER.permissions().add(Permission.DELETE_ORDER);
+                  } catch (UnsupportedOperationException expected) {
+                      rejectedMutation = true;
+                  }
+                  if (!rejectedMutation) {
+                      throw new AssertionError("Mutating enum permissions must throw UnsupportedOperationException");
+                  }
+
+                  // 3. Khi can tinh toan tap quyen mo rong rieng cho 1 request, tao ban sao cuc bo (khong dung vao enum)
+                  EnumSet<Permission> requestEffective = EnumSet.copyOf(SystemRole.VIEWER.permissions());
+                  requestEffective.add(Permission.APPROVE_REFUND);
+                  if (SystemRole.VIEWER.hasPermission(Permission.APPROVE_REFUND)) {
+                      throw new AssertionError("Local copy mutation must never leak back to SystemRole.VIEWER");
+                  }
+
+                  System.out.println("ImmutableEnumAuthorizationDemo PASSED: enum roles remain immutable");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng tính bất biến của enum phân quyền:**
+            ```bash
+            javac ImmutableEnumAuthorizationDemo.java && java ImmutableEnumAuthorizationDemo
+            ```
+          - **Cấu hình Error Prone:** `-Xep:ImmutableEnumChecker:ERROR`.
+          - **Case biên tự thực hành:**
+            1. Kiểm tra nếu `SystemRole` chứa trường kiểu mảng (như `Permission[]`) hoặc `Date`: mảng trong Java luôn khả biến phần tử nên `ImmutableEnumChecker` cũng báo lỗi — phải đổi sang `Set.copyOf(...)` / `List.of(...)` hoặc `Instant`.
+            2. Nếu quyền thay đổi động theo tenant trong DB, không lưu danh sách quyền vào `enum` mà chỉ dùng `enum SystemRole` làm khóa định danh và tra cứu bảng chính sách bất biến theo từng phiên/tenant.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phát triển custom checker trên AST javac và SuggestedFix"
+    cases:
+      - index: 0
+        situation: "Một dự án Java dùng thư viện tự viết có API kiểm tra điều kiện nhưng checker mặc định không hiểu hợp đồng trả về; đội phát triển muốn mở rộng phân tích và cần xác định bug pattern đủ ổn định để xây custom checker."
+        resolve: "Đánh giá tính ổn định và chi phí bảo trì trước khi viết BugChecker mới: chỉ đầu tư custom checker khi bug pattern lặp lại trên nhiều service, hợp đồng API đã cố định và không thể giải quyết đơn giản hơn bằng annotation chuẩn (@CheckReturnValue, @Nullable) hay chỉnh chữ ký API. Quy định rõ phạm vi mẫu lỗi, ngoại lệ hợp lệ, triển khai thử ở mức WARNING và kiểm chứng bằng CompilationTestHelper."
+        knowledge: "Error Prone cho phép viết custom checker (kế thừa BugChecker, đăng ký SPI qua @AutoService(BugChecker.class)) để kiểm tra quy tắc nội bộ trên AST javac. Tuy nhiên custom checker gắn với API nội bộ của javac và Error Prone nên có chi phí nâng cấp theo JDK; chỉ các quy ước ổn định, rủi ro cao mới xứng đáng duy trì checker riêng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Custom `BugChecker` truy cập trực tiếp `com.sun.tools.javac.*` và `com.sun.source.tree.*`, nên mỗi lần nâng cấp JDK hoặc `error_prone_core` đều có chi phí bảo trì. Sai lầm phổ biến là viết ngay custom checker cho những vấn đề vốn giải quyết gọn hơn bằng:
+          - Gắn `@CheckReturnValue` của Error Prone cho hàm kiểm tra điều kiện trả về `boolean`/`Result`.
+          - Gắn `@FormatMethod` cho hàm định dạng log.
+          - Hoặc sửa chữ ký API thành kiểu an toàn hơn.
+
+          Chỉ nên đầu tư custom `BugChecker` khi mẫu lỗi lặp lại trên nhiều service, hợp đồng API nội bộ đã ổn định, và không thể diễn đạt bằng annotation sẵn có (ví dụ: ép hàm `Validator.check(...)` phải được gọi kèm xử lý `ValidationResult` theo đúng quy ước nội bộ).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Cấu hình module riêng `custom-checks/build.gradle`
+
+          ```groovy
+          plugins {
+              id 'java-library'
+          }
+
+          dependencies {
+              implementation 'com.google.errorprone:error_prone_check_api:2.32.0'
+              compileOnly 'com.google.auto.service:auto-service-annotations:1.1.1'
+              annotationProcessor 'com.google.auto.service:auto-service:1.1.1'
+
+              testImplementation 'com.google.errorprone:error_prone_test_helpers:2.32.0'
+              testImplementation 'junit:junit:4.13.2'
+          }
+
+          tasks.withType(Test).configureEach {
+              jvmArgs(
+                  '--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED',
+                  '--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED',
+                  '--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED',
+                  '--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED',
+                  '--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED',
+                  '--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED',
+                  '--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED'
+              )
+          }
+          ```
+
+          #### b) Khung `BugChecker` triển khai ở mức `WARNING` kèm `CompilationTestHelper`
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.auto.service.AutoService;
+          import com.google.errorprone.BugPattern;
+          import com.google.errorprone.VisitorState;
+          import com.google.errorprone.bugpatterns.BugChecker;
+          import com.google.errorprone.bugpatterns.BugChecker.MethodInvocationTreeMatcher;
+          import com.google.errorprone.matchers.Description;
+          import com.google.errorprone.matchers.Matcher;
+          import com.google.errorprone.matchers.method.MethodMatchers;
+          import com.sun.source.tree.ExpressionStatementTree;
+          import com.sun.source.tree.ExpressionTree;
+          import com.sun.source.tree.MethodInvocationTree;
+
+          @AutoService(BugChecker.class)
+          @BugPattern(
+              summary = "ValidationResult returned by internal RuleChecker must be inspected",
+              severity = BugPattern.SeverityLevel.WARNING
+          )
+          public final class InternalRuleResultIgnoredChecker extends BugChecker
+                  implements MethodInvocationTreeMatcher {
+
+              private static final Matcher<ExpressionTree> RULE_CHECK_CALL =
+                      MethodMatchers.instanceMethod()
+                              .onDescendantOf("com.acme.validation.RuleChecker")
+                              .named("evaluate");
+
+              @Override
+              public Description matchMethodInvocation(MethodInvocationTree tree, VisitorState state) {
+                  if (!RULE_CHECK_CALL.matches(tree, state)) {
+                      return Description.NO_MATCH;
+                  }
+                  if (state.getPath().getParentPath().getLeaf() instanceof ExpressionStatementTree) {
+                      return buildDescription(tree)
+                              .setMessage("Ket qua cua RuleChecker.evaluate() bi bo qua; hay kiem tra isValid().")
+                              .build();
+                  }
+                  return Description.NO_MATCH;
+              }
+          }
+          ```
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.errorprone.CompilationTestHelper;
+          import org.junit.Test;
+
+          public class InternalRuleResultIgnoredCheckerTest {
+              @Test
+              public void flagsIgnoredEvaluateCall() {
+                  CompilationTestHelper.newInstance(InternalRuleResultIgnoredChecker.class, getClass())
+                          .addSourceLines(
+                              "com/acme/validation/RuleChecker.java",
+                              "package com.acme.validation;",
+                              "public interface RuleChecker { boolean evaluate(String input); }")
+                          .addSourceLines(
+                              "TestCaller.java",
+                              "import com.acme.validation.RuleChecker;",
+                              "class TestCaller {",
+                              "  void run(RuleChecker checker) {",
+                              "    // BUG: Diagnostic contains: Ket qua cua RuleChecker.evaluate() bi bo qua",
+                              "    checker.evaluate(\"abc\");",
+                              "    boolean ok = checker.evaluate(\"abc\");",
+                              "  }",
+                              "}")
+                          .doTest();
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy test kiểm chứng custom checker:**
+            ```bash
+            ./gradlew :custom-checks:test
+            ```
+          - **Tích hợp vào các module ứng dụng (chỉ ở compile time, không lộ vào runtime jar):**
+            ```groovy
+            dependencies {
+                errorprone project(':custom-checks')
+            }
+            ```
+          - **Case biên tự thực hành:**
+            1. Trước khi viết `InternalRuleResultIgnoredChecker`, kiểm chứng xem chỉ cần gắn `@com.google.errorprone.annotations.CheckReturnValue` lên interface `RuleChecker` có giải quyết được 100% yêu cầu mà không cần viết thêm 1 dòng code checker nào không.
+            2. Giữ `SeverityLevel.WARNING` trong 2 tuần rollout đầu tiên để thu thập false positive trước khi nâng lên `ERROR` trong convention plugin.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Khi phát triển custom Error Prone checker trên cây cú pháp javac, một nhóm phát hiện phương thức trùng tên ở các lớp khác nhau đều bị báo lỗi; họ cần đánh giá cách matcher phân biệt biểu tượng phương thức và kiểu khai báo."
+        resolve: "Thay việc khớp chuỗi tên hàm đơn thuần bằng MethodMatchers (như instanceMethod().onDescendantOf(...) hoặc staticMethod().onClass(...) kết hợp .named(...) và .withParameters(...)) để ràng buộc chính xác lớp khai báo, quan hệ kế thừa và danh sách tham số thông qua thông tin symbol. Viết test bằng CompilationTestHelper chứa các lớp khác nhau có phương thức trùng tên để xác nhận không báo nhầm."
+        knowledge: "Trong AST javac sau pha type attribution, MethodInvocationTree gắn kèm MethodSymbol chứa thông tin lớp sở hữu, kiểu trả về và chữ ký tham số (truy xuất qua ASTHelpers.getSymbol). Bộ MethodMatchers của Error Prone tận dụng thông tin symbol và phân cấp kiểu này để tránh nhầm lẫn các phương thức trùng tên ở những lớp khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nếu matcher viết bằng cách kiểm tra chuỗi tên AST thô:
+          ```java
+          // SAI: Chi nhin ten ham "verify" -> bat nham ca UserForm.verify(), InputValidator.verify()!
+          if (tree.getMethodSelect().toString().endsWith("verify")) {
+              return describeMatch(tree);
+          }
+          ```
+          cách làm này hoàn toàn bỏ qua thông tin kiểu và symbol sau pha type attribution của `javac`, khiến mọi phương thức tên `verify` ở bất kỳ lớp nào đều bị gắn lỗi giả.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.auto.service.AutoService;
+          import com.google.errorprone.BugPattern;
+          import com.google.errorprone.VisitorState;
+          import com.google.errorprone.bugpatterns.BugChecker;
+          import com.google.errorprone.bugpatterns.BugChecker.MethodInvocationTreeMatcher;
+          import com.google.errorprone.matchers.Description;
+          import com.google.errorprone.matchers.Matcher;
+          import com.google.errorprone.matchers.method.MethodMatchers;
+          import com.sun.source.tree.ExpressionTree;
+          import com.sun.source.tree.MethodInvocationTree;
+
+          @AutoService(BugChecker.class)
+          @BugPattern(
+              summary = "Disallow calling legacy TokenVerifier.verify(String) overload",
+              severity = BugPattern.SeverityLevel.ERROR
+          )
+          public final class LegacyTokenVerifyMatcherChecker extends BugChecker
+                  implements MethodInvocationTreeMatcher {
+
+              // Rang buoc chinh xac: instance method tren phan cap TokenVerifier + ten verify + dung 1 tham so String
+              private static final Matcher<ExpressionTree> LEGACY_VERIFY_MATCHER =
+                      MethodMatchers.instanceMethod()
+                              .onDescendantOf("com.acme.auth.TokenVerifier")
+                              .named("verify")
+                              .withParameters("java.lang.String");
+
+              @Override
+              public Description matchMethodInvocation(MethodInvocationTree tree, VisitorState state) {
+                  if (LEGACY_VERIFY_MATCHER.matches(tree, state)) {
+                      return buildDescription(tree)
+                              .setMessage("Khong dung TokenVerifier.verify(String) cu; hay dung verify(SignedToken).")
+                              .build();
+                  }
+                  return Description.NO_MATCH;
+              }
+          }
+          ```
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.errorprone.CompilationTestHelper;
+          import org.junit.Test;
+
+          public class LegacyTokenVerifyMatcherCheckerTest {
+              @Test
+              public void distinguishesMethodsByOwningTypeAndParameters() {
+                  CompilationTestHelper.newInstance(LegacyTokenVerifyMatcherChecker.class, getClass())
+                          .addSourceLines(
+                              "com/acme/auth/TokenVerifier.java",
+                              "package com.acme.auth;",
+                              "public class TokenVerifier {",
+                              "  public boolean verify(String raw) { return false; }",
+                              "  public boolean verify(Object signedToken) { return true; }",
+                              "}")
+                          .addSourceLines(
+                              "com/acme/ui/UserForm.java",
+                              "package com.acme.ui;",
+                              "public class UserForm {",
+                              "  public boolean verify(String input) { return true; }",
+                              "}")
+                          .addSourceLines(
+                              "TestUsage.java",
+                              "import com.acme.auth.TokenVerifier;",
+                              "import com.acme.ui.UserForm;",
+                              "class TestUsage {",
+                              "  void check(TokenVerifier tv, UserForm form) {",
+                              "    // BUG: Diagnostic contains: Khong dung TokenVerifier.verify(String)",
+                              "    tv.verify(\"raw\");",
+                              "    tv.verify(new Object());",
+                              "    form.verify(\"raw\");",
+                              "  }",
+                              "}")
+                          .doTest();
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy test kiểm chứng phân biệt symbol & tham số:**
+            ```bash
+            ./gradlew :custom-checks:test --tests "*LegacyTokenVerifyMatcherCheckerTest"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử tạo lớp con `JwtTokenVerifier extends TokenVerifier` gọi `jwtVerifier.verify("raw")`: kiểm chứng `onDescendantOf(...)` bắt chính xác cả lớp con nhờ duyệt symbol hierarchy, khác với `onExactClass(...)`.
+            2. Với lời gọi tĩnh như `AuthUtils.verify(str)`, chuyển sang `MethodMatchers.staticMethod().onClass(...)` vì `instanceMethod()` sẽ không khớp phương thức `static`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một custom checker nhằm cấm lời gọi API ghi dữ liệu nhạy cảm, nhưng các đoạn mã trong test giả lập cũng bị báo như production; nhóm cần xem xét ngữ cảnh AST, annotation và phạm vi source để giảm false positive."
+        resolve: "Loại trừ ngữ cảnh kiểm thử ngay trong logic checker hoặc cấu hình: kiểm tra state.errorproneOptions().isTestOnlyTarget(), kiểm tra các annotation test trên lớp/phương thức bao quanh (như @Test, @BeforeEach) hoặc đường dẫn nguồn test qua compilation unit URI, đồng thời hỗ trợ cơ chế @SuppressWarnings chuẩn cho ngoại lệ được duyệt. Bổ sung cả bộ test positive cho mã production và negative cho mã test giả lập."
+        knowledge: "Custom BugChecker mặc định phân tích toàn bộ compilation unit đưa vào javac kể cả nguồn kiểm thử. Tận dụng tùy chọn isTestOnlyTarget(), kiểm tra ngữ cảnh annotation trên cây AST và cơ chế suppressionAnnotations chuẩn của Error Prone giúp giảm false positive mà không cần tắt checker trên toàn dự án."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi `DisallowSensitiveDumpChecker` quét mọi `MethodInvocationTree` trên toàn bộ source đưa vào `javac`:
+          - Mã production gọi `SensitiveVault.dumpRawKeys()` bị chặn đúng.
+          - Nhưng các bài kiểm thử trong `src/test/java` dùng helper giả lập gọi `SensitiveVault.dumpRawKeys()` để assert dữ liệu fixture cũng bị chặn, khiến lập trình viên phải tắt checker ở cả dự án.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.auto.service.AutoService;
+          import com.google.errorprone.BugPattern;
+          import com.google.errorprone.VisitorState;
+          import com.google.errorprone.bugpatterns.BugChecker;
+          import com.google.errorprone.bugpatterns.BugChecker.MethodInvocationTreeMatcher;
+          import com.google.errorprone.matchers.Description;
+          import com.google.errorprone.matchers.Matcher;
+          import com.google.errorprone.matchers.method.MethodMatchers;
+          import com.google.errorprone.util.ASTHelpers;
+          import com.sun.source.tree.ClassTree;
+          import com.sun.source.tree.ExpressionTree;
+          import com.sun.source.tree.MethodInvocationTree;
+          import com.sun.source.tree.MethodTree;
+
+          @AutoService(BugChecker.class)
+          @BugPattern(
+              summary = "Disallow dumping sensitive raw keys in production code",
+              severity = BugPattern.SeverityLevel.ERROR
+          )
+          public final class DisallowSensitiveDumpChecker extends BugChecker
+                  implements MethodInvocationTreeMatcher {
+
+              private static final Matcher<ExpressionTree> SENSITIVE_DUMP_CALL =
+                      MethodMatchers.staticMethod()
+                              .onClass("com.acme.security.SensitiveVault")
+                              .named("dumpRawKeys");
+
+              @Override
+              public Description matchMethodInvocation(MethodInvocationTree tree, VisitorState state) {
+                  if (!SENSITIVE_DUMP_CALL.matches(tree, state)) {
+                      return Description.NO_MATCH;
+                  }
+                  if (isTestContext(state)) {
+                      return Description.NO_MATCH;
+                  }
+                  return buildDescription(tree)
+                          .setMessage("Khong goi SensitiveVault.dumpRawKeys() trong ma production.")
+                          .build();
+              }
+
+              private boolean isTestContext(VisitorState state) {
+                  // 1. Co chuan cua Error Prone khi bien dich test target (-XepCompilingTestOnlyCode)
+                  if (state.errorproneOptions().isTestOnlyTarget()) {
+                      return true;
+                  }
+                  // 2. Kiem tra duong dan file thuoc src/test/
+                  String uri = state.getPath().getCompilationUnit().getSourceFile().toUri().toString();
+                  if (uri.contains("/src/test/") || uri.contains("\\src\\test\\")) {
+                      return true;
+                  }
+                  // 3. Kiem tra annotation @Test / @BeforeEach tren phuong thuc hoac lop bao quanh
+                  MethodTree enclosingMethod = ASTHelpers.findEnclosingNode(state.getPath(), MethodTree.class);
+                  if (enclosingMethod != null && (ASTHelpers.hasAnnotation(enclosingMethod, "org.junit.jupiter.api.Test", state)
+                          || ASTHelpers.hasAnnotation(enclosingMethod, "org.junit.Test", state))) {
+                      return true;
+                  }
+                  ClassTree enclosingClass = ASTHelpers.findEnclosingNode(state.getPath(), ClassTree.class);
+                  return enclosingClass != null && ASTHelpers.hasAnnotation(enclosingClass, "org.junit.runner.RunWith", state);
+              }
+          }
+          ```
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.errorprone.CompilationTestHelper;
+          import org.junit.Test;
+
+          public class DisallowSensitiveDumpCheckerTest {
+              @Test
+              public void allowsTestContextAndBlocksProduction() {
+                  CompilationTestHelper helper = CompilationTestHelper
+                          .newInstance(DisallowSensitiveDumpChecker.class, getClass())
+                          .addSourceLines(
+                              "com/acme/security/SensitiveVault.java",
+                              "package com.acme.security;",
+                              "public class SensitiveVault { public static String dumpRawKeys() { return \"k\"; } }")
+                          .addSourceLines(
+                              "org/junit/jupiter/api/Test.java",
+                              "package org.junit.jupiter.api;",
+                              "public @interface Test {}");
+
+                  helper.addSourceLines(
+                          "ProdService.java",
+                          "import com.acme.security.SensitiveVault;",
+                          "class ProdService {",
+                          "  void export() {",
+                          "    // BUG: Diagnostic contains: Khong goi SensitiveVault.dumpRawKeys()",
+                          "    SensitiveVault.dumpRawKeys();",
+                          "  }",
+                          "}")
+                      .addSourceLines(
+                          "FixtureTest.java",
+                          "import com.acme.security.SensitiveVault;",
+                          "import org.junit.jupiter.api.Test;",
+                          "class FixtureTest {",
+                          "  @Test void verifyFixture() {",
+                          "    SensitiveVault.dumpRawKeys();",
+                          "  }",
+                          "}")
+                      .doTest();
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Bật cờ chuẩn cho task biên dịch test trong `build.gradle`:**
+            ```groovy
+            tasks.named('compileTestJava', JavaCompile).configure {
+                options.errorprone.compilingTestOnlyCode = true
+            }
+            ```
+          - **Chạy test kiểm chứng cả hai ngữ cảnh:**
+            ```bash
+            ./gradlew :custom-checks:test --tests "*DisallowSensitiveDumpCheckerTest"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm case test sử dụng `CompilationTestHelper...setArgs("-XepCompilingTestOnlyCode")` để xác nhận `isTestOnlyTarget()` trả `true` mà không cần annotation `@Test` trên hàm helper phụ trợ.
+            2. Cho một trường hợp ngoại lệ có chủ đích trong production (ví dụ CLI tool nội bộ), kiểm chứng `@SuppressWarnings("DisallowSensitiveDump")` tắt đúng cảnh báo cục bộ vì `BugChecker` tự hỗ trợ `@SuppressWarnings` theo tên đơn giản của class checker.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dự án dịch vụ công đang chuẩn hóa sử dụng thời gian UTC, và nhóm muốn custom checker bắt việc tạo thời điểm theo múi giờ mặc định; họ cần đánh giá cách phát hiện lời gọi nguy hiểm qua overload và factory method."
+        resolve: "Liệt kê đầy đủ các factory method và overload phụ thuộc múi giờ mặc định (như LocalDate.now(), LocalDateTime.now(), ZonedDateTime.now(), Clock.systemDefaultZone(), TimeZone.getDefault()) và dùng MethodMatchers.anyOf(...) khớp chính xác từng chữ ký overload không truyền ZoneId hoặc Clock (ví dụ .withParameters() rỗng). Đưa các lời gọi hợp lệ dùng Clock.systemUTC() hoặc ZoneOffset.UTC vào test âm tính để tránh báo nhầm."
+        knowledge: "Các API java.time cung cấp nhiều factory method trùng tên nhưng khác overload: bản không tham số ngầm đọc ZoneId.systemDefault(), còn bản nhận Clock hoặc ZoneId cho phép ép UTC tường minh. Matcher phải ràng buộc đồng thời lớp, tên hàm và danh sách kiểu tham số (withParameters) mới phân biệt được overload an toàn với overload mặc định."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chuẩn hóa UTC trên toàn bộ dịch vụ công, các lời gọi như:
+          - `LocalDate.now()`
+          - `LocalDateTime.now()`
+          - `ZonedDateTime.now()`
+          - `Clock.systemDefaultZone()`
+          - `ZoneId.systemDefault()`
+
+          ngầm đọc múi giờ hệ điều hành của container/JVM. Nếu chỉ khớp tên hàm `.named("now")` mà quên ràng buộc `.withNoParameters()`, checker sẽ **báo nhầm cả lời gọi hợp lệ** như `LocalDateTime.now(ZoneOffset.UTC)` hoặc `LocalDate.now(clock)`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.auto.service.AutoService;
+          import com.google.errorprone.BugPattern;
+          import com.google.errorprone.VisitorState;
+          import com.google.errorprone.bugpatterns.BugChecker;
+          import com.google.errorprone.bugpatterns.BugChecker.MethodInvocationTreeMatcher;
+          import com.google.errorprone.fixes.SuggestedFix;
+          import com.google.errorprone.matchers.Description;
+          import com.google.errorprone.matchers.Matcher;
+          import com.google.errorprone.matchers.Matchers;
+          import com.google.errorprone.matchers.method.MethodMatchers;
+          import com.sun.source.tree.ExpressionTree;
+          import com.sun.source.tree.MethodInvocationTree;
+
+          @AutoService(BugChecker.class)
+          @BugPattern(
+              summary = "Avoid java.time factory calls that implicitly rely on system default timezone",
+              severity = BugPattern.SeverityLevel.ERROR
+          )
+          public final class BanImplicitDefaultTimezoneChecker extends BugChecker
+                  implements MethodInvocationTreeMatcher {
+
+              private static final Matcher<ExpressionTree> IMPLICIT_NOW_OR_DEFAULT_TZ = Matchers.anyOf(
+                      MethodMatchers.staticMethod().onClass("java.time.LocalDate").named("now").withNoParameters(),
+                      MethodMatchers.staticMethod().onClass("java.time.LocalDateTime").named("now").withNoParameters(),
+                      MethodMatchers.staticMethod().onClass("java.time.ZonedDateTime").named("now").withNoParameters(),
+                      MethodMatchers.staticMethod().onClass("java.time.OffsetDateTime").named("now").withNoParameters(),
+                      MethodMatchers.staticMethod().onClass("java.time.Clock").named("systemDefaultZone").withNoParameters(),
+                      MethodMatchers.staticMethod().onClass("java.time.ZoneId").named("systemDefault").withNoParameters()
+              );
+
+              @Override
+              public Description matchMethodInvocation(MethodInvocationTree tree, VisitorState state) {
+                  if (!IMPLICIT_NOW_OR_DEFAULT_TZ.matches(tree, state)) {
+                      return Description.NO_MATCH;
+                  }
+                  SuggestedFix fix = SuggestedFix.builder()
+                          .addImport("java.time.Clock")
+                          .replace(tree, "/* Pass explicit Clock.systemUTC() or ZoneOffset.UTC */ " + tree)
+                          .build();
+                  return buildDescription(tree)
+                          .setMessage("Khong goi API thoi gian doc mui gio he thong ngam; hay truyen Clock.systemUTC() hoac ZoneOffset.UTC.")
+                          .addFix(fix)
+                          .build();
+              }
+          }
+          ```
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.errorprone.CompilationTestHelper;
+          import org.junit.Test;
+
+          public class BanImplicitDefaultTimezoneCheckerTest {
+              @Test
+              public void flagsOnlyNoArgDefaultTimezoneOverloads() {
+                  CompilationTestHelper.newInstance(BanImplicitDefaultTimezoneChecker.class, getClass())
+                          .addSourceLines(
+                              "TimeUsage.java",
+                              "import java.time.*;",
+                              "class TimeUsage {",
+                              "  void check(Clock injectedClock) {",
+                              "    // BUG: Diagnostic contains: Khong goi API thoi gian doc mui gio he thong ngam",
+                              "    LocalDate.now();",
+                              "    // BUG: Diagnostic contains: Khong goi API thoi gian doc mui gio he thong ngam",
+                              "    Clock.systemDefaultZone();",
+                              "    LocalDate.now(ZoneOffset.UTC);",
+                              "    LocalDateTime.now(injectedClock);",
+                              "    Instant.now();",
+                              "  }",
+                              "}")
+                          .doTest();
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy test kiểm chứng overload matching:**
+            ```bash
+            ./gradlew :custom-checks:test --tests "*BanImplicitDefaultTimezoneCheckerTest"
+            ```
+          - **Lưu ý checker có sẵn:** Error Prone cũng có checker built-in `JavaTimeDefaultTimeZone` (thuộc nhóm warning/optional); bạn có thể bật `-Xep:JavaTimeDefaultTimeZone:ERROR` trước khi quyết định viết thêm custom rule cho các API đặc thù khác (như `Calendar.getInstance()` hay `TimeZone.getDefault()`).
+          - **Case biên tự thực hành:**
+            1. Kiểm chứng `Instant.now()` (luôn là UTC, không phụ thuộc múi giờ) không bị báo lỗi trong test âm tính.
+            2. Bổ sung matcher `MethodMatchers.constructor().forClass("java.util.Date").withNoParameters()` nếu muốn chặn luôn khởi tạo `new Date()` truyền thống.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một bộ checker nội bộ cần cung cấp thông điệp chẩn đoán chỉ rõ vị trí lỗi và gợi ý sửa, nhưng báo cáo hiện trỏ vào toàn method; kỹ sư cần xác định phạm vi node AST và mức thông tin đủ để lập trình viên xử lý."
+        resolve: "Truyền đúng node AST con gây lỗi (ví dụ MethodInvocationTree, VariableTree hoặc ExpressionTree cụ thể) vào describeMatch(node, fix) hoặc buildDescription(node) thay vì MethodTree bao ngoài, đồng thời viết thông điệp ngắn gọn nêu rõ rủi ro và hướng khắc phục cụ thể. Kiểm tra vị trí diagnostic bằng comment // BUG: Diagnostic contains: trong CompilationTestHelper để xác nhận trỏ chính xác tới dòng vi phạm."
+        knowledge: "Error Prone định vị dòng và cột của thông báo lỗi theo node Tree được truyền vào describeMatch hoặc buildDescription. Nếu trỏ vào node bao quá rộng như MethodTree, IDE và báo cáo CI không đánh dấu đúng biểu thức cần sửa, làm tăng thời gian xử lý của lập trình viên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi checker implement `MethodTreeMatcher` rồi duyệt tìm node con bên trong nhưng lại gọi:
+          ```java
+          // SAI: Truyen methodTree bao ngoai thay vi node con `invocation`
+          return buildDescription(methodTree).setMessage("Detected unsafe call").build();
+          ```
+          báo cáo compiler và IDE sẽ gạch chân đỏ ngay dòng khai báo `public void processOrder(...)` ở đầu hàm dài 50 dòng, không chỉ ra được dòng biểu thức thực sự sai và khiến `// BUG: Diagnostic contains:` không nằm đúng vị trí mong đợi.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.auto.service.AutoService;
+          import com.google.errorprone.BugPattern;
+          import com.google.errorprone.VisitorState;
+          import com.google.errorprone.bugpatterns.BugChecker;
+          import com.google.errorprone.bugpatterns.BugChecker.MethodInvocationTreeMatcher;
+          import com.google.errorprone.fixes.SuggestedFix;
+          import com.google.errorprone.matchers.Description;
+          import com.google.errorprone.matchers.Matcher;
+          import com.google.errorprone.matchers.method.MethodMatchers;
+          import com.sun.source.tree.ExpressionTree;
+          import com.sun.source.tree.MethodInvocationTree;
+
+          @AutoService(BugChecker.class)
+          @BugPattern(
+              summary = "Use BigDecimal.valueOf(double) instead of new BigDecimal(double) to avoid binary precision drift",
+              severity = BugPattern.SeverityLevel.ERROR
+          )
+          public final class PreciseBigDecimalConstructorChecker extends BugChecker
+                  implements MethodInvocationTreeMatcher {
+
+              // Demo dung MethodInvocationTree / NewClassTree: o day dung Tree node cu the cua bieu thuc loi
+              private static final Matcher<ExpressionTree> UNSAFE_STRING_TO_UPPER =
+                      MethodMatchers.instanceMethod()
+                              .onExactClass("java.lang.String")
+                              .named("toUpperCase")
+                              .withNoParameters();
+
+              @Override
+              public Description matchMethodInvocation(MethodInvocationTree invocationTree, VisitorState state) {
+                  if (!UNSAFE_STRING_TO_UPPER.matches(invocationTree, state)) {
+                      return Description.NO_MATCH;
+                  }
+                  // DUNG: Truyen chinh xac node `invocationTree` thay vi `enclosingMethod`
+                  ExpressionTree receiver = com.google.errorprone.util.ASTHelpers.getReceiver(invocationTree);
+                  if (receiver == null) {
+                      return Description.NO_MATCH;
+                  }
+                  SuggestedFix fix = SuggestedFix.builder()
+                          .addImport("java.util.Locale")
+                          .replace(invocationTree, state.getSourceForNode(receiver) + ".toUpperCase(Locale.ROOT)")
+                          .build();
+
+                  return buildDescription(invocationTree)
+                          .setMessage("String.toUpperCase() phu thuoc Locale he thong (loi tieng Tho Nhi Ky 'i'); "
+                                  + "hay truyen Locale.ROOT.")
+                          .addFix(fix)
+                          .build();
+              }
+          }
+          ```
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.errorprone.CompilationTestHelper;
+          import org.junit.Test;
+
+          public class PreciseBigDecimalConstructorCheckerTest {
+              @Test
+              public void pointsDirectlyToOffendingExpressionLine() {
+                  CompilationTestHelper.newInstance(PreciseBigDecimalConstructorChecker.class, getClass())
+                          .addSourceLines(
+                              "LocaleBug.java",
+                              "import java.util.Locale;",
+                              "class LocaleBug {",
+                              "  String normalize(String code) {",
+                              "    String trimmed = code.trim();",
+                              "    // BUG: Diagnostic contains: Locale.ROOT",
+                              "    return trimmed.toUpperCase();",
+                              "  }",
+                              "}")
+                          .doTest();
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy test xác nhận vị trí diagnostic trỏ đúng dòng `return trimmed.toUpperCase();`:**
+            ```bash
+            ./gradlew :custom-checks:test --tests "*PreciseBigDecimalConstructorCheckerTest"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử chuyển comment `// BUG: Diagnostic contains:` lên dòng `String normalize(String code)` trong test: `CompilationTestHelper` sẽ fail ngay, chứng minh độ chính xác của vị trí AST node.
+            2. Giữ nội dung thông điệp dưới 2 câu: nêu rõ *vấn đề*, *hậu quả* và *cách thay thế cụ thể* (kèm `SuggestedFix` nếu có thể).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm muốn dùng SuggestedFix tự động thay lời gọi API cũ bằng API mới, nhưng các import và kiểu generic có thể thay đổi; họ cần đánh giá các trường hợp cần sửa đồng thời để tránh lỗi compile sau patch."
+        resolve: "Xây dựng SuggestedFix.builder() kết hợp addImport(...), kiểm tra khả năng xóa import cũ chỉ khi không còn tham chiếu khác trong tệp, và đọc thông tin kiểu qua ASTHelpers.getType(...) để bảo toàn type arguments hoặc ép kiểu khi chữ ký generic thay đổi. Kiểm chứng mọi tình huống (static import, wildcard, nested generic, xung đột tên lớp) bằng BugCheckerRefactoringTestHelper và chỉ sinh SuggestedFix tự động ở các ca bảo đảm compile sạch."
+        knowledge: "SuggestedFix thực hiện thay thế mã nguồn theo vị trí ký tự của node AST nên không tự động giải quyết xung đột tên lớp hay điều chỉnh tham số generic nếu checker không bổ sung. Vì vậy việc dùng BugCheckerRefactoringTestHelper kiểm tra mã sau patch biên dịch thành công là bước bắt buộc trước khi phát hành checker có autofix."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          `SuggestedFix` hoạt động dựa trên **thay thế đoạn văn bản (source-span replacement)**, không tự động viết lại import hay tái cấu trúc generic type arguments:
+          1. Nếu thay `LegacyCollections.emptyMutable()` bằng `List.of()` nhưng quên `addImport("java.util.List")`, file sau patch gãy compile.
+          2. Nếu vội vàng gọi `.removeImport("com.acme.LegacyCollections")` trong khi một phương thức khác trong cùng file vẫn gọi `LegacyCollections.otherHelper()`, file sau patch cũng gãy compile.
+          3. Nếu thay lời gọi có type witness `LegacyJson.<OrderDto>parse(str)` mà không giữ lại `tree.getTypeArguments()`, trình biên dịch có thể suy luận sai kiểu hoặc mất thông tin generic lồng nhau.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.auto.service.AutoService;
+          import com.google.errorprone.BugPattern;
+          import com.google.errorprone.VisitorState;
+          import com.google.errorprone.bugpatterns.BugChecker;
+          import com.google.errorprone.bugpatterns.BugChecker.MethodInvocationTreeMatcher;
+          import com.google.errorprone.fixes.SuggestedFix;
+          import com.google.errorprone.matchers.Description;
+          import com.google.errorprone.matchers.Matcher;
+          import com.google.errorprone.matchers.method.MethodMatchers;
+          import com.sun.source.tree.ExpressionTree;
+          import com.sun.source.tree.MethodInvocationTree;
+
+          @AutoService(BugChecker.class)
+          @BugPattern(
+              summary = "Migrate LegacyJson.parse(json, Class<T>) to ModernJson.readValue(json, Class<T>)",
+              severity = BugPattern.SeverityLevel.WARNING
+          )
+          public final class SafeJsonApiMigrationChecker extends BugChecker
+                  implements MethodInvocationTreeMatcher {
+
+              private static final Matcher<ExpressionTree> LEGACY_PARSE =
+                      MethodMatchers.staticMethod()
+                              .onClass("com.acme.legacy.LegacyJson")
+                              .named("parse")
+                              .withParameters("java.lang.String", "java.lang.Class");
+
+              @Override
+              public Description matchMethodInvocation(MethodInvocationTree tree, VisitorState state) {
+                  if (!LEGACY_PARSE.matches(tree, state) || tree.getArguments().size() != 2) {
+                      return Description.NO_MATCH;
+                  }
+                  String arg0 = state.getSourceForNode(tree.getArguments().get(0));
+                  String arg1 = state.getSourceForNode(tree.getArguments().get(1));
+
+                  // Bao toan explicit type arguments (vi du ModernJson.<OrderDto>readValue(...)) neu co
+                  String typeArgs = "";
+                  if (!tree.getTypeArguments().isEmpty()) {
+                      String joined = tree.getTypeArguments().stream()
+                              .map(state::getSourceForNode)
+                              .collect(java.util.stream.Collectors.joining(", "));
+                      typeArgs = "<" + joined + ">";
+                  }
+
+                  // Them import moi an toan; KHONG xoa mu import cu neu co the con noi khac dung trong file
+                  SuggestedFix fix = SuggestedFix.builder()
+                          .addImport("com.acme.modern.ModernJson")
+                          .replace(tree, "ModernJson." + typeArgs + "readValue(" + arg0 + ", " + arg1 + ")")
+                          .build();
+
+                  return describeMatch(tree, fix);
+              }
+          }
+          ```
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.errorprone.BugCheckerRefactoringTestHelper;
+          import org.junit.Test;
+
+          public class SafeJsonApiMigrationCheckerTest {
+              @Test
+              public void migratesAndPreservesOtherReferencesAndGenerics() {
+                  BugCheckerRefactoringTestHelper.newInstance(SafeJsonApiMigrationChecker.class, getClass())
+                          .addInputLines(
+                              "com/acme/legacy/LegacyJson.java",
+                              "package com.acme.legacy;",
+                              "public class LegacyJson {",
+                              "  public static <T> T parse(String raw, Class<T> type) { return null; }",
+                              "  public static String version() { return \"1\"; }",
+                              "}")
+                          .expectUnchanged()
+                          .addInputLines(
+                              "com/acme/modern/ModernJson.java",
+                              "package com.acme.modern;",
+                              "public class ModernJson {",
+                              "  public static <T> T readValue(String raw, Class<T> type) { return null; }",
+                              "}")
+                          .expectUnchanged()
+                          .addInputLines(
+                              "Caller.java",
+                              "import com.acme.legacy.LegacyJson;",
+                              "class Caller {",
+                              "  String test(String raw) {",
+                              "    String v = LegacyJson.version();",
+                              "    return LegacyJson.<String>parse(raw, String.class) + v;",
+                              "  }",
+                              "}")
+                          .addOutputLines(
+                              "Caller.java",
+                              "import com.acme.legacy.LegacyJson;",
+                              "import com.acme.modern.ModernJson;",
+                              "class Caller {",
+                              "  String test(String raw) {",
+                              "    String v = LegacyJson.version();",
+                              "    return ModernJson.<String>readValue(raw, String.class) + v;",
+                              "  }",
+                              "}")
+                          .doTest();
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy `BugCheckerRefactoringTestHelper` (tự động kiểm tra mã sau patch compile thành công):**
+            ```bash
+            ./gradlew :custom-checks:test --tests "*SafeJsonApiMigrationCheckerTest"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử thêm ca test khi file gốc đã có sẵn `import com.other.ModernJson;` (xung đột simple name): kiểm tra xem `SuggestedFix.builder().addImport(...)` xử lý thế nào và cân nhắc dùng tên đầy đủ `com.acme.modern.ModernJson` khi phát hiện đụng độ import.
+            2. Để Spotless (`removeUnusedImports()`) dọn import cũ sau khi chạy patch trên repo thay vì gọi `removeImport` dễ gây gãy biên dịch khi còn lời gọi khác như `LegacyJson.version()`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Trong dự án sử dụng Java 21 với cú pháp mới, custom checker vốn viết cho AST Java 11 không nhận diện đúng một số biểu thức switch; nhóm cần đánh giá khả năng tương thích theo phiên bản ngôn ngữ và bộ thử matcher."
+        resolve: "Cập nhật checker để xử lý thêm các node AST mới của Java 14–21 như SwitchExpressionTree, YieldTree và các PatternTree trong CaseTree bên cạnh SwitchTree truyền thống, nâng phụ thuộc error_prone_core tương thích JDK 21 và bổ sung test chạy trên JDK 21 với đầy đủ mẫu switch expression và pattern matching trong CompilationTestHelper."
+        knowledge: "Từ Java 11 lên Java 21, cây cú pháp javac bổ sung các giao diện AST mới như SwitchExpressionTree và pattern matching trong com.sun.source.tree. Một custom BugChecker chỉ implement SwitchTreeMatcher sẽ bỏ sót các switch expression mới vì chúng thuộc loại node AST khác biệt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trên Java 11, mọi cấu trúc `switch` đều là câu lệnh `SwitchTree`. Từ Java 14–21:
+          - `String label = switch (status) { case PAID -> "OK"; ... };` là **`SwitchExpressionTree`** (không phải `SwitchTree`!).
+          - Nhánh `case String s when !s.isBlank() -> ...` sử dụng `CaseLabelTree` / `PatternCaseLabelTree` và `guard` thay vì chỉ `getExpression()` cũ.
+
+          Vì vậy, một custom checker cũ chỉ implement `SwitchTreeMatcher` sẽ **im lặng bỏ qua toàn bộ `switch` expression** viết theo cú pháp Java 21 mới.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.auto.service.AutoService;
+          import com.google.errorprone.BugPattern;
+          import com.google.errorprone.VisitorState;
+          import com.google.errorprone.bugpatterns.BugChecker;
+          import com.google.errorprone.bugpatterns.BugChecker.SwitchExpressionTreeMatcher;
+          import com.google.errorprone.bugpatterns.BugChecker.SwitchTreeMatcher;
+          import com.google.errorprone.matchers.Description;
+          import com.sun.source.tree.CaseTree;
+          import com.sun.source.tree.SwitchExpressionTree;
+          import com.sun.source.tree.SwitchTree;
+          import java.util.List;
+
+          @AutoService(BugChecker.class)
+          @BugPattern(
+              summary = "Inspect both legacy SwitchTree statements and Java 14+ SwitchExpressionTree nodes",
+              severity = BugPattern.SeverityLevel.WARNING
+          )
+          public final class Java21SwitchAuditChecker extends BugChecker
+                  implements SwitchTreeMatcher, SwitchExpressionTreeMatcher {
+
+              @Override
+              public Description matchSwitch(SwitchTree tree, VisitorState state) {
+                  return inspectCases(tree.getCases());
+              }
+
+              @Override
+              public Description matchSwitchExpression(SwitchExpressionTree tree, VisitorState state) {
+                  return inspectCases(tree.getCases());
+              }
+
+              // Logic kiem tra chung cho ca SwitchTree va SwitchExpressionTree:
+              // Vi du: canh bao nhanh `default:` chua xu ly im lang khong nem loi ro rang (hoac thieu nhanh fallback)
+              private Description inspectCases(List<? extends CaseTree> cases) {
+                  for (CaseTree caseTree : cases) {
+                      boolean isDefault = caseTree.getLabels().stream()
+                              .anyMatch(label -> label.toString().equals("default"));
+                      if (isDefault && caseTree.getBody() == null
+                              && (caseTree.getStatements() == null || caseTree.getStatements().isEmpty())) {
+                          return buildDescription(caseTree)
+                                  .setMessage("Nhanh default trong switch khong duoc de trong.")
+                                  .build();
+                      }
+                  }
+                  return Description.NO_MATCH;
+              }
+          }
+          ```
+
+          ```java
+          package com.acme.checks;
+
+          import com.google.errorprone.CompilationTestHelper;
+          import org.junit.Test;
+
+          public class Java21SwitchAuditCheckerTest {
+              @Test
+              public void inspectsBothStatementAndJava21ExpressionSwitch() {
+                  CompilationTestHelper.newInstance(Java21SwitchAuditChecker.class, getClass())
+                          .addSourceLines(
+                              "SwitchSamples.java",
+                              "class SwitchSamples {",
+                              "  void legacySwitch(int code) {",
+                              "    switch (code) {",
+                              "      case 1: break;",
+                              "      // BUG: Diagnostic contains: Nhanh default trong switch khong duoc de trong",
+                              "      default:",
+                              "    }",
+                              "  }",
+                              "  String modernPatternSwitch(Object obj) {",
+                              "    return switch (obj) {",
+                              "      case String s when !s.isEmpty() -> s;",
+                              "      case Integer i -> String.valueOf(i);",
+                              "      default -> \"unknown\";",
+                              "    };",
+                              "  }",
+                              "}")
+                          .doTest();
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Chạy bộ test trên toolchain JDK 21:**
+            ```bash
+            ./gradlew :custom-checks:test --tests "*Java21SwitchAuditCheckerTest"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử viết một `SwitchExpressionTree` trả về giá trị từ block có câu lệnh `yield`: duyệt thêm `YieldTree` nếu checker cần phân tích giá trị trả về của từng nhánh `case`.
+            2. Với `switch` trên `enum` hoặc `sealed interface` có đầy đủ nhánh (exhaustive switch), không ép buộc phải có `default` vì trình biên dịch `javac` đã đảm bảo an toàn khi thêm hằng số mới; ngược lại thêm `default` rỗng sẽ che mất lỗi biên dịch khi mở rộng `enum`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tích hợp Error Prone vào CI, toolchain và quản trị ngoại lệ"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng chuyển từ javac trực tiếp sang Gradle toolchain và mọi cảnh báo Error Prone biến mất dù build vẫn thành công; đội nền tảng cần điều tra cơ chế gắn compiler plugin và các task compile thực tế được chạy."
+        resolve: "Kiểm tra cấu hình tất cả task JavaCompile (compileJava, compileTestJava): xác nhận options.errorprone.enabled = true, kiểm tra phiên bản JDK của toolchain có tương thích với net.ltgt.errorprone và error_prone_core không, truyền đầy đủ --add-exports vào options.forkOptions.jvmArgs nếu toolchain dùng JDK 16+ ở chế độ fork, và chạy ./gradlew compileJava --rerun-tasks --info để xác minh cờ -Xplugin:ErrorProne thực sự được truyền tới javac của toolchain."
+        knowledge: "Khi cấu hình Gradle Java Toolchain khác với JVM đang chạy Gradle daemon, task JavaCompile khởi chạy javac trong tiến trình fork riêng. Nếu cấu hình plugin chưa gắn vào toàn bộ task JavaCompile, thiếu jvmArgs khi fork hoặc Gradle dùng lại kết quả build cache cũ, Error Prone sẽ không thực thi mà build vẫn báo thành công."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi chuyển sang Gradle Java Toolchain, cảnh báo Error Prone thường biến mất âm thầm do 1 trong 3 nguyên nhân:
+          1. **Task chưa chạy thật:** Gradle lấy kết quả `FROM-CACHE` hoặc `UP-TO-DATE` trước khi cấu hình Error Prone được áp đúng.
+          2. **Cấu hình không phủ hết `JavaCompile`:** chỉ cấu hình `compileJava` mà bỏ sót `compileTestJava` hoặc custom sourceSet (`integrationTest`).
+          3. **Forked toolchain JVM thiếu cấu hình:** khi toolchain (ví dụ JDK 21) khác JVM chạy Gradle daemon (ví dụ JDK 17), `JavaCompile` chạy trong tiến trình fork riêng; nếu cấu hình thủ công compiler args mà thiếu `forkOptions.jvmArgs` chứa `--add-exports` hoặc tắt nhầm `options.errorprone.enabled`, Error Prone không kích hoạt.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Cấu hình `build.gradle` bảo đảm Error Prone gắn chặt vào mọi `JavaCompile` trên Gradle Toolchain
+
+          ```groovy
+          plugins {
+              id 'java'
+              id 'net.ltgt.errorprone' version '4.0.1'
+          }
+
+          java {
+              toolchain {
+                  languageVersion = JavaLanguageVersion.of(21)
+              }
+          }
+
+          dependencies {
+              errorprone 'com.google.errorprone:error_prone_core:2.32.0'
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  enabled = true
+                  error('ReferenceEquality', 'EqualsHashCode', 'FutureReturnValueIgnored')
+              }
+          }
+          ```
+
+          #### b) Bộ lệnh điều tra xác minh `javac` của toolchain thực sự nhận `-Xplugin:ErrorProne`
+
+          ```bash
+          # 1. Bo qua cache (--rerun-tasks) va xem chi tiet dong lenh javac (--info)
+          ./gradlew compileJava compileTestJava --rerun-tasks --info | grep -E "Compiling with toolchain|ErrorProne|Xep"
+
+          # 2. Smoke test nhanh: tam dat mot dong `new String("a") == new String("b")` de kiem chung build PHAI fail
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Xác minh đầu ra `--info`:** phải nhìn thấy cả đường dẫn JDK toolchain mong muốn (`Compiling with toolchain '...'`) lẫn tham số `-Xplugin:ErrorProne` trong log của `compileJava` và `compileTestJava`.
+          - **Case biên tự thực hành:**
+            1. Nếu dự án dùng custom compiler fork hoặc plugin `net.ltgt.errorprone` phiên bản cũ trên JDK 17/21, kiểm tra `options.forkOptions.jvmArgs` đã mở đủ `--add-exports=jdk.compiler/com.sun.tools.javac.*=ALL-UNNAMED` chưa.
+            2. Đảm bảo CI chạy `compileJava` và `compileTestJava` không bị bỏ qua bởi cấu hình `onlyIf` tùy chỉnh nào.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Pipeline CI của nhiều service dùng các flag khác nhau để tắt một số Error Prone checker, dẫn đến cùng đoạn mã có kết quả khác nhau; người phụ trách cần xác định nguồn cấu hình, mức severity và quy trình phê duyệt ngoại lệ."
+        resolve: "Chuẩn hóa cấu hình Error Prone tập trung qua parent POM hoặc Gradle convention plugin dùng chung giữa các service, khóa danh sách checker bắt buộc ở mức ERROR để các repo không tự ý tắt qua flag build. Mọi ngoại lệ cục bộ phải dùng @SuppressWarnings kèm bình luận lý do, còn thay đổi severity cấp cấu hình phải qua review và phê duyệt tập trung của nhóm kiến trúc/nền tảng."
+        knowledge: "Error Prone cho phép điều chỉnh mức kiểm tra từng rule qua cờ -Xep:<CheckerName>:OFF|WARN|ERROR. Khi mỗi pipeline hoặc service tự chỉnh flag rời rạc, tiêu chuẩn kiểm soát lỗi bị phân mảnh khiến cùng một bug pattern bị chặn ở service này nhưng lại lọt qua ở service khác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi mỗi repository tự viết cấu hình Gradle/Maven và pipeline CI riêng:
+          - Service A chạy `-Xep:ReferenceEquality:ERROR -Xep:FutureReturnValueIgnored:ERROR`.
+          - Service B thêm `-Xep:ReferenceEquality:OFF` trong file CI YAML để pass nhanh một lần nâng cấp và giữ nguyên cờ đó suốt nhiều tháng.
+
+          Cùng một đoạn mã lỗi copy giữa hai service lại cho kết quả build khác nhau, làm mất tính nhất quán của tiêu chuẩn chất lượng tổ chức.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Gradle Convention Plugin dùng chung (`build-logic/src/main/groovy/acme.java-standards.gradle`)
+
+          ```groovy
+          plugins {
+              id 'java'
+              id 'net.ltgt.errorprone'
+          }
+
+          dependencies {
+              errorprone 'com.google.errorprone:error_prone_core:2.32.0'
+          }
+
+          // Nguon cau hinh tap trung duy nhat cho tat ca microservices
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  enabled = true
+                  disableWarningsInGeneratedCode = true
+                  error(
+                      'ReferenceEquality',
+                      'EqualsHashCode',
+                      'CollectionIncompatibleType',
+                      'FutureReturnValueIgnored',
+                      'ArrayEquals',
+                      'SelfAssignment',
+                      'MissingOverride',
+                      'FormatString'
+                  )
+              }
+          }
+          ```
+
+          #### b) Kiểm tra chống ghi đè cờ `-Xep:...:OFF` trên CI của các service con (`.github/workflows/policy-guard.yml`)
+
+          ```yaml
+          name: Error Prone Policy Guard
+          on: [pull_request]
+          jobs:
+            block-local-errorprone-overrides:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Forbid turning off mandatory Error Prone checks in service repo
+                  run: |
+                    if grep -rnE "(-Xep:[A-Za-z0-9]+:(OFF|WARN)|disable\(|warn\()" build.gradle* pom.xml .github/workflows/; then
+                      echo "ERROR: Service repos cannot downgrade mandatory Error Prone checks. Use @SuppressWarnings with ticket or open PR to platform build-logic."
+                      exit 1
+                    fi
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Áp dụng convention plugin tại service con (`orders-service/build.gradle`):** chỉ khai báo `id 'acme.java-standards'` mà không lặp lại cấu hình Error Prone riêng.
+          - **Quy trình ngoại lệ chuẩn:**
+            1. Ngoại lệ 1 điểm gọi -> dùng `@SuppressWarnings("CheckerName")` kèm comment lý do + mã ticket, được Tech Lead duyệt trong PR.
+            2. Thay đổi severity toàn cục -> mở PR vào repo `build-logic` / `parent-pom` bắt buộc nhóm Platform/Architecture phê duyệt qua `CODEOWNERS`.
+          - **Case biên tự thực hành:**
+            Kiểm tra trường hợp Maven module con khai báo `<compilerArgs>` mới làm ghi đè `<compilerArgs>` của Parent POM; luôn dùng `combine.children="append"` trên Parent POM và quét `effective-pom` trong CI để phát hiện ghi đè trái phép.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án gặp cảnh báo Error Prone phát sinh ở thư viện Java vendor được chép source vào repository, trong khi hợp đồng bảo trì không cho phép sửa; nhóm cần đánh giá cách cô lập phạm vi cảnh báo mà vẫn kiểm soát mã ứng dụng."
+        resolve: "Cô lập phạm vi phân tích bằng cờ -XepExcludedPaths với regex khớp chính xác thư mục mã vendor (hoặc tách mã vendor sang module Maven/Gradle riêng và chỉ tắt Error Prone ở module đó), giữ nguyên toàn bộ bộ checker nghiêm ngặt cho mã nguồn ứng dụng tự phát triển. Ghi nhận rõ ngoại lệ đường dẫn vendor trong tài liệu quản trị để rà soát khi nâng cấp thư viện."
+        knowledge: "Error Prone hỗ trợ tùy chọn -XepExcludedPaths nhận biểu thức chính quy khớp đường dẫn tệp nguồn để loại bỏ khỏi báo cáo phân tích. Giải pháp này giúp bỏ qua mã vendor không được phép chỉnh sửa mà không làm suy yếu kiểm tra trên mã nghiệp vụ chính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi dự án chép mã nguồn Java từ đối tác vào `src/main/java/com/vendor/sdk/...` (không được phép chỉnh sửa theo hợp đồng bảo hành), Error Prone vẫn phân tích các tệp này và báo hàng chục lỗi như `MissingOverride` hay `ReferenceEquality`. Nếu tắt các checker đó ở cấp build, toàn bộ mã nghiệp vụ tự viết cũng bị mất kiểm soát theo.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Cách 1: Cô lập chính xác đường dẫn vendor bằng `-XepExcludedPaths` trong `build.gradle` / `pom.xml`
+
+          ```groovy
+          // build.gradle (Gradle)
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  // Regex khop ca dau '/' (Linux/macOS) lan '\' (Windows), kem cac thu muc generated neu co
+                  excludedPaths = '.*[\\\\/](com[\\\\/]vendor[\\\\/]sdk|build[\\\\/]generated)[\\\\/].*'
+                  error('ReferenceEquality', 'EqualsHashCode', 'FutureReturnValueIgnored', 'MissingOverride')
+              }
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml (Maven compilerArgs) -->
+          <arg>-Xplugin:ErrorProne -XepExcludedPaths:.*[\\/](com[\\/]vendor[\\/]sdk|target[\\/]generated-sources)[\\/].*</arg>
+          ```
+
+          #### b) Cách 2 (Sạch nhất cho dự án đa module): Tách mã vendor sang module riêng
+
+          ```groovy
+          // vendor-sdk/build.gradle
+          plugins {
+              id 'java-library'
+          }
+          // Khong ap dung net.ltgt.errorprone (hoac dat options.errorprone.enabled = false) chi rieng trong :vendor-sdk
+
+          // app-core/build.gradle
+          dependencies {
+              implementation project(':vendor-sdk') // Ma goi vendor van duoc kiem tra chat che trong :app-core
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Kiểm chứng đường dẫn loại trừ hoạt động chính xác trên cả Linux và Windows:**
+            ```bash
+            ./gradlew clean compileJava --rerun-tasks --info | grep -E "XepExcludedPaths|ErrorProne"
+            ```
+          - **Case biên tự thực hành:**
+            1. Thử đặt cố ý một lỗi `ReferenceEquality` trong mã ứng dụng `com/acme/order/...` gọi vào API của `com/vendor/sdk/...`: xác minh Error Prone vẫn chặn lỗi ở phía mã ứng dụng tự viết dù đã loại trừ thư mục `com/vendor/sdk`.
+            2. Bổ sung rule `CODEOWNERS` khóa quyền sửa đổi thư mục `com/vendor/sdk/` và ghi rõ phiên bản vendor + ngày rà soát lại vào `docs/vendor-exclusions.md`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Khi bật Error Prone cùng annotation processor kiểm tra nullness, thời gian compile tăng đáng kể và một số diagnostics trùng nhau; nhóm cần đánh giá công dụng của từng checker và chi phí duy trì báo cáo trong CI."
+        resolve: "Đo thời gian biên dịch theo từng pha và đối chiếu ma trận rule giữa Error Prone (kể cả plugin như NullAway nếu đang dùng) với annotation processor bên ngoài để loại bỏ các kiểm tra trùng lặp; giữ lại một cơ chế nullness phù hợp nhất với mục tiêu dự án, tinh chỉnh các checker tốn nhiều thời gian không cần thiết ở bước compile cục bộ hoặc tách kiểm tra nặng sang job CI chuyên biệt."
+        knowledge: "Chạy song song Error Prone plugin và annotation processor phân tích nullness trên cùng pha javac làm tăng chi phí duyệt AST/phân tích luồng dữ liệu và tạo các cảnh báo trùng vị trí với mã lỗi khác nhau. Quản trị rõ vai trò từng công cụ giúp tối ưu thời gian phản hồi compile và giữ báo cáo CI gọn sạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi cấu hình cùng lúc hai hệ thống phân tích tĩnh trong `javac`:
+          - **Error Prone + NullAway** (plugin chạy trong AST `javac`)
+          - **Checker Framework `NullnessChecker`** (hoặc một annotation processor nullness khác)
+
+          cả hai đều phân tích luồng dữ liệu trên toàn bộ AST ở mỗi lần biên dịch. Hậu quả là thời gian `compileJava` tăng gấp 2–3 lần và cùng một vị trí có thể xuất hiện 2 thông báo lỗi trùng nhau với cú pháp mã lỗi khác nhau, gây nhiễu báo cáo PR.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Ma trận hợp lý hóa công cụ để loại bỏ trùng lặp
+
+          | Mục tiêu kiểm tra | Công cụ giữ lại mặc định (Fast local + PR) | Công cụ loại bỏ / tách riêng |
+          |---|---|---|
+          | Bug patterns Java + Nullness nhanh | **Error Prone + NullAway** (chạy chung trong 1 lần duyệt javac) | Gỡ bỏ annotation processor nullness trùng lặp trên build mặc định |
+          | Kiểm chứng formal soundness sâu (module crypto/core) | Chạy **Checker Framework** theo profile riêng `-PdeepNullness` trên CI nightly | Không chạy đồng thời hàng ngày trên mọi service CRUD |
+
+          #### b) Cấu hình `build.gradle` hợp nhất Error Prone + NullAway (tắt processor trùng lặp)
+
+          ```groovy
+          plugins {
+              id 'java'
+              id 'net.ltgt.errorprone' version '4.0.1'
+          }
+
+          dependencies {
+              implementation 'org.jspecify:jspecify:1.0.0'
+              errorprone 'com.google.errorprone:error_prone_core:2.32.0'
+              errorprone 'com.uber.nullaway:nullaway:0.12.1'
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.errorprone {
+                  check('NullAway', net.ltgt.gradle.errorprone.CheckSeverity.ERROR)
+                  option('NullAway:AnnotatedPackages', 'com.acme')
+                  // Tat checker du thua hoac khong can thiet khi compile cuc bo
+                  if (!project.hasProperty('fullCiChecks')) {
+                      disable('MissingSummary')
+                  }
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Đo chi tiết thời gian task biên dịch trước và sau khi bỏ processor trùng lặp:**
+            ```bash
+            ./gradlew clean compileJava --rerun-tasks --profile
+            ```
+            Mở báo cáo tại `build/reports/profile/profile-*.html` để so sánh thời gian `compileJava`.
+          - **Case biên tự thực hành:**
+            1. Thử chạy một lỗi truyền `null` vào tham số không gắn `@Nullable`: xác nhận chỉ xuất hiện **duy nhất 1 diagnostic** gọn rõ từ `[NullAway]` thay vì 2 thông báo chồng chéo.
+            2. Đánh dấu `@NullMarked` ở `package-info.java` theo chuẩn JSpecify để giảm số lượng annotation phải viết tay nhưng vẫn giữ NullAway phân tích nhanh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một build Maven cấu hình compilation cho Java 11 nhưng máy CI chạy JDK mới hơn, khiến plugin Error Prone hoạt động khác máy phát triển; kỹ sư cần phân tích quan hệ giữa target bytecode, JDK thực thi và khả năng tương thích của plugin."
+        resolve: "Đồng bộ chính xác phiên bản JDK thực thi javac trên CI và máy phát triển bằng Maven Toolchains (maven-toolchains-plugin) hoặc cố định image JDK trong CI, ghim phiên bản error_prone_core và cấu hình --add-exports phù hợp với đúng phiên bản JDK thực thi đó thay vì chỉ dựa vào --release 11. Kiểm tra log phiên bản javac đầu ra trên CI để xác nhận môi trường đồng nhất."
+        knowledge: "Cờ --release 11 hoặc source/target 11 chỉ quy định API chuẩn và định dạng bytecode đầu ra, trong khi Error Prone chạy trực tiếp bên trong trình biên dịch javac của JDK đang thực thi trên máy. Do đó chạy cùng cấu hình target Java 11 trên hai JDK thực thi khác nhau sẽ tương tác với hai phiên bản javac nội bộ khác nhau và dẫn tới khác biệt hành vi hoặc lỗi plugin."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cấu hình `<maven.compiler.release>11</maven.compiler.release>` **chỉ quy định API chuẩn và phiên bản bytecode đầu ra**, không thay đổi trình biên dịch `javac` đang chạy:
+          - Máy lập trình viên chạy Maven trên **JDK 17**.
+          - Máy CI chạy Maven trên **JDK 21** (hoặc JDK 22).
+
+          Vì Error Prone chạy bên trong tiến trình `javac` và truy cập API nội bộ `com.sun.tools.javac.*` của chính JDK chủ nhà, sự lệch phiên bản JDK thực thi giữa máy dev và CI khiến một số checker hoặc cờ `--add-opens`/`--add-exports` hoạt động khác nhau hoặc báo lỗi biên dịch trên CI dù local xanh.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### a) Ghim môi trường JDK thực thi đồng bộ qua `maven-toolchains-plugin` (`pom.xml`) + CI workflow
+
+          ```xml
+          <build>
+              <plugins>
+                  <plugin>
+                      <groupId>org.apache.maven.plugins</groupId>
+                      <artifactId>maven-toolchains-plugin</artifactId>
+                      <version>3.2.0</version>
+                      <executions>
+                          <execution>
+                              <goals>
+                                  <goal>toolchain</goal>
+                              </goals>
+                          </execution>
+                      </executions>
+                      <configuration>
+                          <toolchains>
+                              <jdk>
+                                  <version>17</version>
+                                  <vendor>temurin</vendor>
+                              </jdk>
+                          </toolchains>
+                      </configuration>
+                  </plugin>
+                  <plugin>
+                      <groupId>org.apache.maven.plugins</groupId>
+                      <artifactId>maven-compiler-plugin</artifactId>
+                      <version>3.13.0</version>
+                      <configuration>
+                          <release>11</release>
+                          <fork>true</fork>
+                          <compilerArgs combine.children="append">
+                              <arg>-XDcompilePolicy=simple</arg>
+                              <arg>--should-stop=ifError=FLOW</arg>
+                              <arg>-Xplugin:ErrorProne</arg>
+                              <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>
+                              <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED</arg>
+                              <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED</arg>
+                              <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED</arg>
+                              <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED</arg>
+                              <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED</arg>
+                              <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED</arg>
+                              <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED</arg>
+                              <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED</arg>
+                              <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED</arg>
+                          </compilerArgs>
+                          <annotationProcessorPaths>
+                              <path>
+                                  <groupId>com.google.errorprone</groupId>
+                                  <artifactId>error_prone_core</artifactId>
+                                  <version>2.32.0</version>
+                              </path>
+                          </annotationProcessorPaths>
+                      </configuration>
+                  </plugin>
+              </plugins>
+          </build>
+          ```
+
+          ```yaml
+          # .github/workflows/maven-ci.yml - Co dinh chinh xac JDK 17 khop voi may dev
+          steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-java@v4
+              with:
+                distribution: temurin
+                java-version: '17'
+            - name: Print exact javac & Maven runtime versions
+              run: mvn -version && javac -version
+            - name: Compile and verify Error Prone
+              run: mvn clean test-compile -B
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Xác minh đúng toolchain `javac` đang chạy trên local lẫn CI:**
+            ```bash
+            mvn clean test-compile -X | grep -E "Toolchain in maven-compiler-plugin|javac|ErrorProne"
+            ```
+          - **Case biên tự thực hành:**
+            1. Kiểm tra nếu quên `<fork>true</fork>` trong `maven-compiler-plugin`: các cờ `-J--add-exports=...` sẽ bị bỏ qua vì `javac` chạy chung trong JVM của Maven (lúc đó phải cấu hình trong `.mvn/jvm.config`).
+            2. Khi nâng host JDK của CI từ 17 lên 21 để chuẩn bị nâng cấp, chạy thử nghiệm trên một nhánh riêng và cập nhật `error_prone_core` trước khi đổi JDK mặc định của pipeline chính.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong đợt nâng cấp thư viện nội bộ, Error Prone phát hiện lời gọi API có hành vi nguy hiểm nhưng nhóm muốn giảm mức cảnh báo để giữ tiến độ release; người phụ trách cần đánh giá bằng chứng lỗi, khả năng khai thác và ảnh hưởng của việc thay đổi severity."
+        resolve: "Không hạ severity của checker trên toàn build chỉ để vượt cổng release: kiểm chứng ngay bằng chứng lỗi tại từng call site bị báo (tái hiện kịch bản đầu vào hoặc tải thực tế để đánh giá rủi ro hỏng dữ liệu hay khai thác), bắt buộc sửa ngay các điểm rủi ro cao; chỉ cho phép @SuppressWarnings cục bộ ở điểm đã xác minh an toàn trong ngữ cảnh hiện tại kèm ticket khắc phục có hạn định."
+        knowledge: "Việc đổi severity từ ERROR xuống WARN hoặc OFF trong cấu hình build có hiệu lực trên toàn bộ mã nguồn và thường bị bỏ quên sau khi release, làm mất hàng rào bảo vệ cho mọi thay đổi tương lai. Quản trị ngoại lệ đúng chuẩn yêu cầu đánh giá bằng chứng cụ thể và thu hẹp miễn trừ về mức từng điểm gọi có kiểm soát."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi nâng cấp thư viện nội bộ làm lộ ra 4 điểm gọi API nguy hiểm (ví dụ `new BigDecimal(double)` gây sai số nhị phân tiền tệ hoặc bỏ qua kết quả `Future` ở luồng thanh toán), việc đổi `-Xep:<Checker>:ERROR` thành `WARN` trong `build.gradle` để kịp release sẽ tạo hai hệ quả:
+          1. **Vô hiệu hóa lá chắn toàn repo:** mọi PR sau ngày release viết thêm bug pattern tương tự đều lọt qua CI.
+          2. **Thả trôi lỗi thật:** điểm gọi thực sự làm sai số tiền vẫn lên production cùng với các điểm gọi vô hại.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### Phân loại bằng chứng tại từng call site -> Sửa ngay rủi ro cao, chỉ cô lập cục bộ điểm an toàn (`SeverityGovernanceDemo.java`)
+
+          ```java
+          import java.math.BigDecimal;
+
+          public class SeverityGovernanceDemo {
+
+              // Call site 1 (RUI RO CAO - TIEN TE): new BigDecimal(double) gay sai so nhi phan!
+              // Khong duoc phep ha severity; BAT BUOC sua truoc khi release.
+              static BigDecimal legacyBrokenFee() {
+                  return new BigDecimal(0.1); // Ket qua thuc te: 0.1000000000000000055511151231257827021181583404541015625!
+              }
+
+              static BigDecimal fixedExactFee() {
+                  return new BigDecimal("0.1"); // Hoac BigDecimal.valueOf(0.1)
+              }
+
+              // Call site 2 (DA CHUNG MINH AN TOAN TRONG NGU CANH HEP): chi hien thi uoc luong % CPU khong dung tinh tien
+              // Chi cap ngoai le cuc bo tai dung phuong thuc nay kem ticket + han ra soat, GIU NGUYEN ERROR toan repo.
+              @SuppressWarnings("BigDecimalLiteralDouble")
+              // EXCEPTION-APPROVED(ticket=REL-404, owner=@platform-lead, reviewBy=2026-12-15):
+              // Chi dung tinh nguong canh bao CPU uoc luong, khong anh huong so lieu tai chinh; refactor sau release.
+              static BigDecimal approximateCpuThreshold() {
+                  return BigDecimal.valueOf(0.85);
+              }
+
+              public static void main(String[] args) {
+                  BigDecimal broken = legacyBrokenFee();
+                  BigDecimal exact = fixedExactFee();
+
+                  if (broken.compareTo(exact) == 0) {
+                      throw new AssertionError("Expected new BigDecimal(0.1) binary representation drift");
+                  }
+                  if (exact.compareTo(new BigDecimal("0.1")) != 0) {
+                      throw new AssertionError("Exact BigDecimal must equal 0.1");
+                  }
+
+                  System.out.println("SeverityGovernanceDemo PASSED: broken=" + broken + " | exact=" + exact
+                          + " | threshold=" + approximateCpuThreshold());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng bằng chứng sai số thực tế:**
+            ```bash
+            javac SeverityGovernanceDemo.java && java SeverityGovernanceDemo
+            ```
+          - **Hàng rào CI:** giữ nguyên cấu hình `ERROR` toàn repo trong `build.gradle`/`pom.xml` và thiết lập `CODEOWNERS` chặn PR tự ý hạ severity trong file build; chỉ chấp nhận `@SuppressWarnings` cục bộ có ticket và `reviewBy`.
+          - **Case biên tự thực hành:**
+            1. Nếu thư viện nội bộ mới nâng cấp đổi hợp đồng (ví dụ thêm `@CheckReturnValue` làm gãy 20 call site trong app): đánh giá từng nhóm call site — sửa ngay luồng ghi DB/thanh toán, gắn `@SuppressWarnings` cục bộ có ticket cho luồng log phụ nếu cần kịp mốc release.
+            2. Đặt lịch rà soát định kỳ các annotation có `reviewBy` đã quá hạn sau ngày release để thu hồi ngoại lệ tạm thời.
+        readmeRelated:
+          anchorList: []

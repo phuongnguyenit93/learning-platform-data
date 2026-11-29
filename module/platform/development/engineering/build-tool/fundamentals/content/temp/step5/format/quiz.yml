@@ -1,0 +1,451 @@
+quiz:
+  - groupID: 1
+    groupName: "Task, Đồ thị phụ thuộc và Vòng đời Build"
+    questions:
+      - index: 0
+        question: "Trong dự án Java, build tool thường tự động hóa chuỗi hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Soạn mã nguồn và mở trình gỡ lỗi cục bộ trên IDE"
+            explanation: "Sai. Soạn thảo mã và gỡ lỗi tương tác là vai trò của trình soạn thảo/IDE; build tool tập trung vào chuỗi chuyển mã nguồn thành sản phẩm có thể kiểm tra và phát hành."
+          - id: "B"
+            answer: "Quản lý pool kết nối và schema database ở runtime"
+            explanation: "Sai. Pool kết nối (như HikariCP) và quản trị runtime thuộc tầng hạ tầng/ứng dụng khi chạy, không phải nhiệm vụ tự động hóa chính của build tool."
+          - id: "C"
+            answer: "Theo dõi mức tiêu thụ CPU và RAM trên production"
+            explanation: "Sai. Giám sát CPU/RAM trên production là công việc của hệ thống observability/APM như Prometheus hay Micrometer, không phải của build tool."
+          - id: "D"
+            answer: "Biên dịch, kiểm thử, đóng gói và phát hành"
+            explanation: "Đúng. Build tool (như Maven hay Gradle) điều phối vòng đời chuẩn hóa từ giải quyết dependency, biên dịch bytecode, chạy test, đóng gói JAR/WAR đến publish artifact lên repository."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong đồ thị task của build tool, cạnh phụ thuộc có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai task phải được gọi đồng thời trong mọi lần build"
+            explanation: "Sai. Cạnh phụ thuộc thể hiện thứ tự trước-sau; chỉ các nhánh task độc lập không phụ thuộc nhau mới có thể chạy song song."
+          - id: "B"
+            answer: "Task tiền đề phải hoàn thành trước task phụ thuộc"
+            explanation: "Đúng. Trong đồ thị có hướng không chu trình (DAG) của build tool, cạnh A -> B bảo đảm task tiền đề phải thực thi xong (thành công hoặc up-to-date) trước khi task phụ thuộc bắt đầu."
+          - id: "C"
+            answer: "Task sau tự động thay đổi version của task trước"
+            explanation: "Sai. Quan hệ phụ thuộc giữa task điều phối thứ tự thực thi và luồng dữ liệu output -> input, không tự sửa đổi metadata version của task trước."
+          - id: "D"
+            answer: "Hai task bắt buộc dùng chung thư mục output đã tạo"
+            explanation: "Sai. Ngược lại, trong build hiện đại các task thường tách riêng thư mục output để tránh ghi đè xung đột và hỗ trợ build tăng dần/cache chính xác."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao cùng lệnh build có thể chỉ chạy một phần task?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Build tool chỉ chọn task cho mục tiêu được yêu cầu"
+            explanation: "Đúng. Khi người dùng gọi một task hoặc phase cụ thể (như test thay vì build hoặc package), build tool chỉ tính toán đồ thị con gồm mục tiêu đó và các task tiền đề của nó."
+          - id: "B"
+            answer: "Build tool luôn chạy tất cả task khai báo trong dự án"
+            explanation: "Sai. Chạy toàn bộ mọi task (kể cả javadoc, publish hay kiểm tra không liên quan) sẽ làm lãng phí thời gian lớn khi người dùng chỉ muốn compile hoặc test."
+          - id: "C"
+            answer: "Build tool chỉ chạy task có tên theo thứ tự chữ cái"
+            explanation: "Sai. Thứ tự và phạm vi thực thi được quyết định bởi đồ thị phụ thuộc/vòng đời phase, hoàn toàn không sắp theo bảng chữ cái tên task."
+          - id: "D"
+            answer: "Build tool bỏ qua toàn bộ task của plugin được áp dụng"
+            explanation: "Sai. Các plugin chính là nơi cung cấp hầu hết các task chuẩn (compileJava, test, jar...); build tool luôn đưa chúng vào đồ thị nếu nằm trên đường dẫn tới mục tiêu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Điều gì phân biệt dependency artifact với task dependency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cả hai chỉ là cách khai báo thứ tự biên dịch class"
+            explanation: "Sai. Task dependency xác định thứ tự chạy công việc trong build, còn artifact dependency khai báo gói thư viện bên ngoài hoặc module cần nạp vào classpath."
+          - id: "B"
+            answer: "Cả hai chỉ định nơi xuất bản gói thư viện hoàn chỉnh"
+            explanation: "Sai. Địa chỉ xuất bản artifact thuộc cấu hình repository publishing, không phải định nghĩa của hai khái niệm này."
+          - id: "C"
+            answer: "Một bên là thư viện, bên kia là quan hệ giữa task"
+            explanation: "Đúng. Artifact dependency là thư viện/module được kéo về làm thành phần phụ thuộc (compile/runtime/test), còn task dependency là ràng buộc thứ tự thực thi giữa các bước build."
+          - id: "D"
+            answer: "Một bên dùng cho CI; bên kia chỉ dùng khi mở IDE"
+            explanation: "Sai. Cả hai khái niệm đều hoạt động xuyên suốt ở cả máy phát triển cục bộ lẫn môi trường CI."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Source Set, Packaging và Plugin"
+    questions:
+      - index: 0
+        question: "Vì sao tách source chính và source test thành các tập riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc test được đóng chung vào artifact production"
+            explanation: "Sai. Mục đích của việc tách src/main và src/test chính là để KHÔNG đóng gói mã test và thư viện test vào artifact phát hành production."
+          - id: "B"
+            answer: "Giúp runtime tự gọi mọi unit test khi chạy chương trình"
+            explanation: "Sai. Unit test chỉ được chạy trong giai đoạn kiểm thử của build, không tự kích hoạt khi vận hành ứng dụng."
+          - id: "C"
+            answer: "Làm cho kiểm thử không cần thêm bất kỳ dependency nào"
+            explanation: "Sai. Kiểm thử vẫn cần các thư viện như JUnit hay Mockito; tách source set giúp cô lập các thư viện này vào test classpath."
+          - id: "D"
+            answer: "Cho phép chọn classpath và bước biên dịch phù hợp"
+            explanation: "Đúng. Tách source set (main vs test) cho phép mã test nhìn thấy mã main cộng thêm thư viện kiểm thử, trong khi artifact sản phẩm chỉ biên dịch và đóng gói từ tập main."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong quy trình build, packaging diễn ra để đạt mục tiêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến mọi warning compiler thành lỗi runtime bắt buộc"
+            explanation: "Sai. Chuyển warning biên dịch thành lỗi biên dịch là cờ của compiler (như -Werror), không phải mục tiêu của bước đóng gói."
+          - id: "B"
+            answer: "Tự động nâng version của các dependency bắc cầu"
+            explanation: "Sai. Giải quyết và chốt phiên bản dependency diễn ra ở pha dependency resolution trước khi biên dịch và đóng gói."
+          - id: "C"
+            answer: "Thay thế toàn bộ bước kiểm thử tích hợp bằng unit test"
+            explanation: "Sai. Packaging tạo ra tệp phát hành; nó không thay thế bất kỳ cấp độ kiểm thử nào."
+          - id: "D"
+            answer: "Đóng gói class và tài nguyên thành artifact phát hành"
+            explanation: "Đúng. Bước packaging tập hợp tệp .class đã biên dịch, tài nguyên cấu hình (resources) và manifest/metadata vào định dạng phân phối chuẩn như JAR, WAR hoặc fat JAR."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Build plugin thường cung cấp chức năng gì cho build script?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế hoàn toàn source Java của toàn bộ dự án"
+            explanation: "Sai. Plugin mở rộng năng lực của công cụ build chứ không thay thế mã nguồn nghiệp vụ Java của ứng dụng."
+          - id: "B"
+            answer: "Thêm task và quy ước build theo mục tiêu dự án"
+            explanation: "Đúng. Plugin đóng gói logic tái sử dụng (như java, application, spring-boot hay maven-surefire), bổ sung tập task, cấu trúc thư mục quy ước và khối cấu hình DSL vào build script."
+          - id: "C"
+            answer: "Chỉ lưu kết quả chạy thực tế của sản phẩm production"
+            explanation: "Sai. Plugin chạy trong thời gian build để tự động hóa kiểm tra, sinh mã hoặc đóng gói, không lưu telemetry từ production."
+          - id: "D"
+            answer: "Chỉ định dung lượng tối đa của heap cho mọi class"
+            explanation: "Sai. Giới hạn heap (-Xmx) là tham số JVM lúc thực thi, không phải chức năng cốt lõi chung của mọi build plugin."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Dependency, Repository và Phiên bản Artifact"
+    questions:
+      - index: 0
+        question: "Repository trong quản lý dependency thường chứa những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã nguồn thô chưa biên dịch và chưa đưa lên Git"
+            explanation: "Sai. Quản lý mã nguồn là chức năng của Git/VCS; artifact repository lưu các gói đã đóng gói sẵn để tái sử dụng."
+          - id: "B"
+            answer: "Báo cáo kiểm thử cục bộ của một lần chạy trên IDE"
+            explanation: "Sai. Báo cáo test cục bộ nằm trong thư mục build/target tạm thời, không phải nội dung lưu trữ của artifact repository."
+          - id: "C"
+            answer: "Artifact và metadata để tải về hoặc xuất bản"
+            explanation: "Đúng. Artifact repository (như Maven Central, Nexus hay Artifactory) lưu trữ tệp đóng gói (.jar, .war), file mô tả phụ thuộc (.pom/.module), checksum và metadata phiên bản."
+          - id: "D"
+            answer: "Tập tin cấu hình biến môi trường riêng của máy local"
+            explanation: "Sai. Biến môi trường cục bộ không được lưu trong artifact repository dùng chung."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Để tránh tải thư viện không cần thiết vào runtime, cần phân loại gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng dòng comment của từng module trong repository"
+            explanation: "Sai. Comment không ảnh hưởng đến classpath biên dịch hay đóng gói runtime."
+          - id: "B"
+            answer: "Tên file source theo chữ cái đầu của package Java"
+            explanation: "Sai. Cách đặt tên package không quyết định thư viện nào được đưa vào gói phát hành runtime."
+          - id: "C"
+            answer: "Phạm vi dependency cho compile, runtime và test"
+            explanation: "Đúng. Phân rõ scope/configuration (như implementation/compileOnly/runtimeOnly/testImplementation trong Gradle hoặc compile/provided/runtime/test trong Maven) giúp loại bỏ thư viện test hoặc công cụ build khỏi gói chạy thật."
+          - id: "D"
+            answer: "Thứ tự task theo thời điểm chúng được khai báo"
+            explanation: "Sai. Thứ tự khai báo task không kiểm soát thành phần thư viện trên classpath runtime."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao cần phân biệt dependency trực tiếp và bắc cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thư viện trực tiếp không bao giờ có version rõ ràng"
+            explanation: "Sai. Dependency trực tiếp do chính dự án khai báo thường phải có version rõ ràng (hoặc được quản lý qua BOM/version catalog)."
+          - id: "B"
+            answer: "Thư viện bắc cầu luôn là source nằm trong dự án"
+            explanation: "Sai. Transitive dependency là các thư viện bên ngoài mà dependency trực tiếp phụ thuộc vào, không phải mã nguồn nằm sẵn trong dự án."
+          - id: "C"
+            answer: "Thư viện bắc cầu chỉ được sử dụng khi chạy IDE"
+            explanation: "Sai. Các thư viện bắc cầu tham gia thực sự vào classpath biên dịch/runtime của ứng dụng trên mọi môi trường."
+          - id: "D"
+            answer: "Thư viện trực tiếp có thể kéo theo thư viện khác"
+            explanation: "Đúng. Một thư viện trực tiếp thường kéo theo nhiều dependency bắc cầu (transitive), dễ gây xung đột phiên bản (version conflict) hoặc kéo theo lỗ hổng bảo mật cần kiểm soát và loại trừ (exclude) khi cần."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Với lỗi thiếu artifact trong repository, bước chẩn đoán nào nên làm đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng RAM của JVM mà không cần kiểm tra log"
+            explanation: "Sai. Lỗi không tìm thấy artifact (404/401/could not resolve) là vấn đề tọa độ, mạng hoặc kho lưu trữ, tăng RAM không giải quyết được."
+          - id: "B"
+            answer: "Xem tọa độ, version, repo và quyền truy cập"
+            explanation: "Đúng. Bước đầu tiên cần kiểm tra chính xác groupId:artifactId:version trong thông báo lỗi, danh sách URL repository đã khai báo (kể cả repo nội bộ) và thông tin xác thực/mạng."
+          - id: "C"
+            answer: "Đổi mọi dependency từ compile sang test runtime"
+            explanation: "Sai. Đổi scope sang test vẫn cần tải được artifact từ repository và sẽ làm hỏng biên dịch mã chính."
+          - id: "D"
+            answer: "Xóa toàn bộ source Java rồi thử tạo lại module"
+            explanation: "Sai. Xóa mã nguồn không sửa được cấu hình khai báo dependency hay kết nối tới repository."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Tại sao cần phân biệt version release và snapshot trong pipeline?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Release luôn được tải từ máy local; snapshot luôn từ CI"
+            explanation: "Sai. Cả bản release và bản snapshot đều thường được phát hành từ pipeline CI lên kho artifact tập trung."
+          - id: "B"
+            answer: "Release chỉ dùng để chạy test; snapshot chỉ để publish"
+            explanation: "Sai. Bản release chính là bản ổn định dùng để phát hành production, còn snapshot dùng để tích hợp thử nghiệm khi đang phát triển."
+          - id: "C"
+            answer: "Release ổn định; snapshot có thể thay đổi theo bản build"
+            explanation: "Đúng. Phiên bản release mang tính bất biến (immutable) bảo đảm build tái lập cho phát hành, trong khi SNAPSHOT là bản đang phát triển có thể bị ghi đè nội dung mới qua từng lần build."
+          - id: "D"
+            answer: "Release không có metadata; snapshot không có tọa độ"
+            explanation: "Sai. Cả hai đều phải có tọa độ GAV đầy đủ và đi kèm metadata trong repository."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Tổ chức Dự án Đa module"
+    questions:
+      - index: 0
+        question: "Một dự án đa module thường chia sẻ bước build nào tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhân bản cấu hình thủ công cho từng module không liên quan"
+            explanation: "Sai. Sao chép cấu hình rời rạc sang từng module con làm khó đồng bộ phiên bản Java, plugin và quy tắc kiểm tra chất lượng."
+          - id: "B"
+            answer: "Tái sử dụng cấu hình chung và khai báo quan hệ module"
+            explanation: "Đúng. Khai báo tập trung cấu hình dùng chung (như phiên bản JDK, BOM quản lý version, quy tắc lint/test qua parent POM hoặc convention plugins) và liên kết quan hệ giữa các module giúp nhất quán và dễ bảo trì."
+          - id: "C"
+            answer: "Buộc mọi module có cùng tên và đường dẫn của artifact"
+            explanation: "Sai. Mỗi module con phải có tọa độ artifactId riêng biệt để không ghi đè lẫn nhau khi đóng gói hoặc publish."
+          - id: "D"
+            answer: "Gộp toàn bộ source của các module vào một thư mục"
+            explanation: "Sai. Gộp chung mã nguồn xóa bỏ ranh giới kiến trúc và làm mất khả năng biên dịch tăng dần độc lập từng module."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong build đa module, khai báo project dependency giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa đầu ra của module phụ thuộc vào classpath cần dùng"
+            explanation: "Đúng. Khai báo phụ thuộc vào một module anh em (project dependency) khiến build tool sắp xếp build module nguồn trước rồi đưa class/JAR đầu ra của nó vào classpath module tiêu thụ."
+          - id: "B"
+            answer: "Buộc các module con phát hành cùng một artifact duy nhất"
+            explanation: "Sai. Mỗi module vẫn có thể đóng gói thành artifact riêng biệt hoặc được gộp có chủ đích ở module ứng dụng cuối."
+          - id: "C"
+            answer: "Bỏ qua mọi bước kiểm thử của module cung cấp thư viện"
+            explanation: "Sai. Khi chạy check/test toàn dự án, các bài test của module cung cấp thư viện vẫn được thực thi bình thường để bảo đảm tính đúng đắn."
+          - id: "D"
+            answer: "Chuyển mã Java của module nguồn thành script build"
+            explanation: "Sai. Project dependency liên kết kết quả biên dịch Java giữa các module, không chuyển đổi mã Java thành script."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi thay đổi API thư viện dùng chung, điều gì cần kiểm tra trong build đa module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy task định dạng mã cho các module không liên quan"
+            explanation: "Sai. Định dạng mã ở các module không phụ thuộc không phát hiện được lỗi phá vỡ chữ ký hàm (breaking change) ở nơi gọi API."
+          - id: "B"
+            answer: "Biên dịch và kiểm thử các module đang phụ thuộc vào API"
+            explanation: "Đúng. Thay đổi chữ ký hoặc hành vi API dùng chung có thể làm lỗi biên dịch hoặc sai logic ở các module tiêu thụ, vì vậy cần chạy compile và test trên toàn bộ tập module phụ thuộc ngược (downstream)."
+          - id: "C"
+            answer: "Kiểm tra riêng task đóng gói trong một module UI độc lập"
+            explanation: "Sai. Một module độc lập không phụ thuộc vào thư viện vừa sửa sẽ không phản ánh được lỗi tương thích API."
+          - id: "D"
+            answer: "Đếm lại số lượng commit gần đây của module chứa thư viện"
+            explanation: "Sai. Số lượng commit không kiểm chứng được tính tương thích biên dịch hay hành vi runtime của API."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Build tăng dần, Cache, Tái lập và Bảo mật Chuỗi cung ứng"
+    questions:
+      - index: 0
+        question: "Build tăng dần dựa vào điều kiện nào để bỏ qua task an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đầu vào và đầu ra không đổi so với trạng thái đã ghi"
+            explanation: "Đúng. Incremental build đối chiếu snapshot/hash của toàn bộ tập input (source, classpath, cấu hình) và output từ lần chạy trước; nếu khớp hoàn toàn thì đánh dấu UP-TO-DATE và bỏ qua task an toàn."
+          - id: "B"
+            answer: "Task đã từng chạy thành công trên bất kỳ máy nào"
+            explanation: "Sai. Kết quả từ máy khác không thể tự áp dụng cho trạng thái cục bộ nếu không so khớp đúng hash đầu vào và cơ chế build cache chuẩn xác."
+          - id: "C"
+            answer: "Tất cả file trong repository vẫn có cùng dung lượng byte"
+            explanation: "Sai. Sửa một vài ký tự (ví dụ đổi giá trị hằng số) có thể giữ nguyên kích thước byte của file nhưng làm thay đổi hoàn toàn kết quả biên dịch, nên phải kiểm tra nội dung/hash."
+          - id: "D"
+            answer: "Thời gian bắt đầu build gần với lần chạy trước"
+            explanation: "Sai. Khoảng thời gian giữa hai lần chạy không đảm bảo mã nguồn hay cấu hình chưa bị chỉnh sửa."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Cách nào giúp build cache tái sử dụng kết quả đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa duy nhất vào tên task dù đầu vào đã thay đổi"
+            explanation: "Sai. Nếu chỉ khóa cache theo tên task thì khi sửa source hoặc đổi phiên bản JDK, cache sẽ trả nhầm sản phẩm cũ bị lỗi thời."
+          - id: "B"
+            answer: "Băm đầu vào và cấu hình có ảnh hưởng đến output"
+            explanation: "Đúng. Build cache tạo cache key từ hàm băm của mọi đầu vào thực sự (tệp nguồn, dependency classpath, tham số compiler, phiên bản plugin/JDK) để chỉ tái sử dụng output khi ngữ cảnh tạo ra nó giống hệt."
+          - id: "C"
+            answer: "Lưu mọi output vào một thư mục có thể ghi đè tùy ý"
+            explanation: "Sai. Thư mục dùng chung bị ghi đè tùy tiện dễ gây nhiễm bẩn chéo kết quả giữa các nhánh code hoặc lần build khác nhau."
+          - id: "D"
+            answer: "Chỉ so sánh số lượng source file của hai lần build"
+            explanation: "Sai. Cùng số lượng tệp nhưng nội dung bên trong khác nhau vẫn tạo ra bytecode hoàn toàn khác."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nguyên tắc nào giúp build tái lập trên máy CI khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn lấy phiên bản dependency mới nhất từ repository"
+            explanation: "Sai. Dùng phiên bản động (như + hoặc LATEST) khiến cùng một commit có thể kéo bản thư viện mới khác nhau vào hôm sau và làm gãy tính tái lập."
+          - id: "B"
+            answer: "Luôn dùng mọi cài đặt IDE riêng của từng người"
+            explanation: "Sai. Cấu hình riêng lẻ trên IDE mỗi lập trình viên làm môi trường build lệch nhau và không chạy được tự động trên máy chủ CI."
+          - id: "C"
+            answer: "Cố định toolchain, version thư viện và dữ liệu vào"
+            explanation: "Đúng. Khóa chặt phiên bản build tool, JDK toolchain, dependency lock/version cố định và loại bỏ dữ liệu ngẫu nhiên/phụ thuộc môi trường giúp tạo ra kết quả build giống hệt trên mọi máy CI."
+          - id: "D"
+            answer: "Cho phép script phụ thuộc thời gian hệ thống hiện tại"
+            explanation: "Sai. Ghi timestamp thời gian thực vào tài nguyên hoặc manifest khiến hai lần build trên cùng mã nguồn cho ra artifact có checksum khác nhau."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao nên dùng Wrapper của build tool trong repository?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng đúng phiên bản build tool đã chốt sẵn"
+            explanation: "Đúng. Wrapper (như gradlew hoặc mvnw) tự động tải và thực thi đúng phiên bản build tool được cấu hình trong repo, giúp lập trình viên mới và máy CI không bị lệch phiên bản."
+          - id: "B"
+            answer: "Giúp build bỏ qua bước tải dependency của dự án"
+            explanation: "Sai. Wrapper chỉ quản lý phiên bản của bản thân công cụ build, dự án vẫn cần tải các dependency thư viện theo cấu hình."
+          - id: "C"
+            answer: "Giúp JVM tự tải code Java trước khi đóng gói"
+            explanation: "Sai. Mã nguồn Java đã nằm sẵn trong repository Git, không phải do JVM tải qua wrapper."
+          - id: "D"
+            answer: "Giúp mọi module tự động chuyển sang cùng group ID"
+            explanation: "Sai. Group ID của từng module do file cấu hình build định nghĩa, không liên quan đến wrapper."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với artifact từ repository công cộng, kiểm tra checksum hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự phát hiện tất cả license không tương thích"
+            explanation: "Sai. Kiểm tra giấy phép mã nguồn mở đòi hỏi đọc metadata license hoặc công cụ quét SBOM, không phải nhiệm vụ của checksum tệp."
+          - id: "B"
+            answer: "Tự tạo dependency graph chính xác từ source code"
+            explanation: "Sai. Cây phụ thuộc được dựng từ metadata POM/Module của artifact chứ không suy ra từ mã băm checksum."
+          - id: "C"
+            answer: "Thay đổi thuật toán biên dịch khi artifact trùng tên"
+            explanation: "Sai. Checksum không can thiệp vào thuật toán của trình biên dịch javac."
+          - id: "D"
+            answer: "Phát hiện nội dung tải về khác với giá trị mong đợi"
+            explanation: "Đúng. So khớp mã băm (SHA-256/SHA-512) hoặc chữ ký giúp phát hiện gói tải về bị hỏng đường truyền hoặc bị can thiệp giả mạo (dependency tampering) so với giá trị đã tin cậy."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Kiểm thử, Vận hành CI và Truy vết Phát hành"
+    questions:
+      - index: 0
+        question: "Trong CI, thứ tự kiểm tra phù hợp trước khi phát hành là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biên dịch và test đạt rồi mới publish artifact"
+            explanation: "Đúng. Pipeline CI chuẩn phải thực hiện biên dịch, kiểm tra tĩnh và chạy bộ test đạt yêu cầu trước khi đóng gói phát hành lên kho artifact để tránh lan truyền bản build lỗi."
+          - id: "B"
+            answer: "Publish artifact trước rồi mới quyết định có cần test"
+            explanation: "Sai. Đưa sản phẩm chưa kiểm thử lên repository có thể khiến các dịch vụ hoặc đội nhóm khác kéo nhầm bản lỗi về dùng."
+          - id: "C"
+            answer: "Bỏ qua test nếu source được lưu trong Git thành công"
+            explanation: "Sai. Lưu trữ trên Git chỉ xác nhận quản lý phiên bản, hoàn toàn không chứng minh mã biên dịch được hay chạy đúng logic."
+          - id: "D"
+            answer: "Chỉ phân tích log production rồi mới chạy compile"
+            explanation: "Sai. Log production phản ánh phiên bản đang chạy trước đó chứ không thể kiểm tra mã nguồn mới thay cho bước compile và test."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Sự khác nhau giữa unit test và integration test trong build là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một loại kiểm thử đơn vị; loại kia kiểm tra tương tác"
+            explanation: "Đúng. Unit test kiểm tra cô lập từng lớp/hàm nhỏ với tốc độ rất nhanh (chạy sớm mỗi lần build), còn integration test kiểm tra sự phối hợp giữa nhiều module hoặc với DB/dịch vụ ngoài (thường tách phase hoặc task riêng)."
+          - id: "B"
+            answer: "Cả hai luôn cần kết nối database thật ở mọi trường hợp"
+            explanation: "Sai. Unit test chuẩn thường cô lập không phụ thuộc cơ sở dữ liệu thật (dùng mock/stub hoặc hàm thuần), chỉ integration test mới hay cần kết nối hạ tầng thật hoặc Testcontainers."
+          - id: "C"
+            answer: "Integration test chỉ kiểm tra định dạng tên file source"
+            explanation: "Sai. Kiểm tra quy ước đặt tên hoặc định dạng mã là nhiệm vụ của linter/static analysis, không phải integration test."
+          - id: "D"
+            answer: "Unit test chỉ chạy khi artifact đã được đưa lên repository"
+            explanation: "Sai. Unit test chạy rất sớm ngay trong quá trình build trước khi đóng gói và publish artifact."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi tạo artifact cho môi trường production, yếu tố nào hỗ trợ truy vết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên artifact theo tên người chạy build thủ công"
+            explanation: "Sai. Build phát hành production nên chạy tự động trên CI; tên người chạy thủ công không giúp xác định phiên bản mã nguồn nào tạo ra artifact."
+          - id: "B"
+            answer: "Xóa toàn bộ thông tin dependency để giảm metadata"
+            explanation: "Sai. Xóa metadata phụ thuộc (như POM hoặc SBOM) làm mất khả năng kiểm toán phiên bản thư viện và rà soát lỗ hổng bảo mật sau này."
+          - id: "C"
+            answer: "Chỉ lưu timestamp máy local trong tên gói output"
+            explanation: "Sai. Một mốc thời gian máy cục bộ không liên kết được tới commit Git chính xác hay pipeline CI đã tạo ra bản build."
+          - id: "D"
+            answer: "Ghi version, commit và provenance của bản build"
+            explanation: "Đúng. Lưu kèm phiên bản ngữ nghĩa (version), mã commit Git, mã lần chạy CI và thông tin provenance/SBOM giúp truy ngược chính xác nguồn gốc mã nguồn và thành phần tạo nên artifact đang chạy."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Để kiểm soát thời gian build tăng cao, bước đo lường nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số core của máy CI mà không xem các task chạy chậm"
+            explanation: "Sai. Tăng phần cứng mù quáng vừa tốn chi phí vừa không giải quyết được nếu nút thắt cổ chai nằm ở các task tuần tự, thiếu cache hoặc cấu hình plugin kém hiệu quả."
+          - id: "B"
+            answer: "Xóa bỏ báo cáo test để giảm kích thước gói artifact"
+            explanation: "Sai. Xóa báo cáo test làm mất khả năng phân tích lỗi mà không rút ngắn thời gian chạy của các task biên dịch hay kiểm thử."
+          - id: "C"
+            answer: "Đo từng task, cache hit và phạm vi thay đổi"
+            explanation: "Đúng. Sử dụng profiling/build scan để đo thời gian từng task, tỷ lệ cache hit/UP-TO-DATE và số module bị kích hoạt lại giúp xác định đúng điểm nghẽn để tối ưu."
+          - id: "D"
+            answer: "So sánh thời gian tải trang quản trị trên trình duyệt"
+            explanation: "Sai. Tốc độ tải trang web trên trình duyệt là hiệu năng frontend/runtime của ứng dụng, không đo được hiệu năng pipeline build."
+        correctAnswerId: "C"

@@ -1,0 +1,452 @@
+quiz:
+  - groupID: 1
+    groupName: "Ranh giới Nghiệp vụ, Triển khai Độc lập và Sở hữu Dữ liệu"
+    questions:
+      - index: 0
+        question: "Khi chia một hệ thống thành microservices, tiêu chí ranh giới nào đáng ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Năng lực nghiệp vụ có quy tắc và vòng đời riêng"
+            explanation: "Đúng. Chia dịch vụ theo năng lực nghiệp vụ (bounded context) có quy tắc và vòng đời riêng giúp các thay đổi nghiệp vụ cô lập trong một dịch vụ."
+          - id: B
+            answer: "Mỗi bảng quan hệ cần một dịch vụ độc lập riêng"
+            explanation: "Sai. Tách mỗi bảng thành một dịch vụ biến microservice thành lớp CRUD phân tán, làm tăng gọi mạng chéo và coupling dữ liệu."
+          - id: C
+            answer: "Từng REST endpoint được triển khai như một dịch vụ riêng"
+            explanation: "Sai. Một năng lực nghiệp vụ thường gồm nhiều endpoint liên quan chặt chẽ; tách từng endpoint thành dịch vụ riêng gây phân mảnh quá mức."
+          - id: D
+            answer: "Mỗi class Java được tách ra một container riêng"
+            explanation: "Sai. Tách từng class Java thành một container (nanoservice) làm bùng nổ chi phí mạng, vận hành và độ phức tạp giao tiếp."
+        correctAnswerId: A
+      - index: 1
+        question: "Ý nghĩa của triển khai độc lập giữa các microservice là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi dịch vụ phải nâng version đồng thời trong mỗi lần sửa"
+            explanation: "Sai. Nếu mỗi lần sửa đều phải nâng version và phát hành đồng thời mọi dịch vụ thì hệ thống đã trở thành monolith phân tán."
+          - id: B
+            answer: "Mọi dịch vụ dùng chung cùng một pipeline triển khai duy nhất"
+            explanation: "Sai. Dùng chung một pipeline bắt buộc phát hành cùng lúc làm mất khả năng giải phóng nhịp độ deploy riêng cho từng dịch vụ."
+          - id: C
+            answer: "Không dịch vụ nào được gọi API của dịch vụ khác"
+            explanation: "Sai. Các microservice vẫn giao tiếp qua API hoặc sự kiện; triển khai độc lập đòi hỏi hợp đồng tương thích chứ không cấm gọi lẫn nhau."
+          - id: D
+            answer: "Sửa một dịch vụ không buộc phát hành các dịch vụ khác"
+            explanation: "Đúng. Nhờ ranh giới rõ ràng và hợp đồng ổn định, đội ngũ có thể build, test và deploy một microservice riêng lẻ mà không kéo theo phát hành các dịch vụ khác."
+        correctAnswerId: D
+      - index: 2
+        question: "Đối với dữ liệu nghiệp vụ của mỗi microservice, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi dịch vụ có thể cập nhật bảng của nhau theo nhu cầu"
+            explanation: "Sai. Cho phép nhiều dịch vụ tự cập nhật chéo bảng của nhau phá vỡ ranh giới dữ liệu, bỏ qua quy tắc bất biến nghiệp vụ và gây coupling chặt."
+          - id: B
+            answer: "Một dịch vụ quản lý toàn bộ schema của các miền khác"
+            explanation: "Sai. Dồn quyền quản lý schema của nhiều miền vào một dịch vụ tạo điểm nghẽn và làm các dịch vụ khác mất quyền tự chủ."
+          - id: C
+            answer: "Mọi consumer được tự quyết định schema của producer"
+            explanation: "Sai. Consumer chỉ tiêu thụ hợp đồng công khai; để mọi consumer tự quyết định schema lưu trữ của producer sẽ tạo xung đột liên tục."
+          - id: D
+            answer: "Sở hữu dữ liệu và kiểm soát quyền ghi theo miền"
+            explanation: "Đúng. Mỗi microservice sở hữu dữ liệu thuộc miền nghiệp vụ của mình (database-per-service/schema riêng) và chỉ cho phép thay đổi qua API hoặc command do chính nó kiểm soát."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao truy cập trực tiếp database của service khác là rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn kết hai dịch vụ với schema nội bộ của nhau"
+            explanation: "Đúng. Truy cập thẳng vào bảng của dịch vụ khác khiến hai bên gắn chặt vào cấu trúc schema nội bộ, làm hỏng khả năng tự do refactor hoặc nâng cấp độc lập."
+          - id: B
+            answer: "Giúp bỏ qua API nên mọi lần ghi đều được xác thực"
+            explanation: "Sai. Bỏ qua API thực chất bỏ qua lớp xác thực, kiểm tra quyền và invariant nghiệp vụ mà service chủ sở hữu bảo vệ."
+          - id: C
+            answer: "Bảo đảm mọi thay đổi schema đều tương thích ngược"
+            explanation: "Sai. Truy cập trực tiếp schema nội bộ khiến mọi thay đổi cột hoặc bảng thông thường có thể phá vỡ dịch vụ khác thay vì tương thích ngược."
+          - id: D
+            answer: "Tăng tính độc lập triển khai nhờ dùng khóa ngoại"
+            explanation: "Sai. Dùng khóa ngoại chéo giữa các dịch vụ làm tăng phụ thuộc cứng ở tầng dữ liệu và cản trở triển khai hay tách database độc lập."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Giao tiếp API Đồng bộ và Messaging Bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Khi thay đổi response API, điều kiện nào giúp bảo vệ consumer cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ tương thích hoặc quản lý phiên bản API"
+            explanation: "Đúng. Giữ thay đổi tương thích ngược (như chỉ thêm trường tùy chọn) hoặc đánh phiên bản API (versioning) giúp consumer cũ tiếp tục phân tích response bình thường."
+          - id: B
+            answer: "Chỉ tăng số field mà bỏ mọi kiểm tra hợp đồng"
+            explanation: "Sai. Thêm trường không kiểm tra hợp đồng vẫn có thể làm gãy consumer nếu consumer dùng parser nghiêm ngặt hoặc có xung đột cấu trúc."
+          - id: C
+            answer: "Đổi ý nghĩa field cũ mà vẫn giữ nguyên tên và type"
+            explanation: "Sai. Giữ nguyên tên và kiểu nhưng đổi ngữ nghĩa trường dữ liệu tạo ra lỗi logic ngầm rất khó phát hiện ở phía consumer."
+          - id: D
+            answer: "Cho mọi consumer đọc trực tiếp bảng dữ liệu nguồn"
+            explanation: "Sai. Đẩy consumer sang đọc trực tiếp bảng dữ liệu nguồn chỉ thay thế coupling API bằng coupling schema vật lý tệ hại hơn."
+        correctAnswerId: A
+      - index: 1
+        question: "Với gọi HTTP đồng bộ giữa hai dịch vụ, biện pháp nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn chờ vô hạn để tránh bỏ mất response thành công"
+            explanation: "Sai. Chờ vô hạn khi dịch vụ đích treo sẽ giữ kẹt thread và connection pool, nhanh chóng làm sập cả dịch vụ gọi."
+          - id: B
+            answer: "Tự retry vô hạn với tất cả thao tác ghi nhạy cảm"
+            explanation: "Sai. Retry vô hạn với thao tác ghi không idempotent dễ gây nhân bản giao dịch và tạo bão lưu lượng (retry storm) lên dịch vụ đang suy yếu."
+          - id: C
+            answer: "Bỏ kiểm tra status lỗi để tăng số request hoàn tất"
+            explanation: "Sai. Bỏ qua mã lỗi HTTP để cố xem như hoàn tất sẽ che giấu thất bại và gây sai lệch dữ liệu nghiệp vụ."
+          - id: D
+            answer: "Đặt timeout, deadline và xử lý khi phụ thuộc lỗi"
+            explanation: "Đúng. Lời gọi mạng luôn có thể treo hoặc lỗi, nên cần cấu hình timeout/deadline hợp lý cùng cơ chế fallback, retry có giới hạn hoặc xử lý lỗi rõ ràng."
+        correctAnswerId: D
+      - index: 2
+        question: "Một API gọi đồng bộ liên tiếp nhiều dịch vụ có thể chịu rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi dịch vụ tự đồng bộ dữ liệu theo một transaction"
+            explanation: "Sai. Chuỗi gọi HTTP đồng bộ không tự gom các dịch vụ vào chung một transaction ACID."
+          - id: B
+            answer: "Mọi API con luôn trả về nhanh hơn API gốc"
+            explanation: "Sai. Tổng thời gian xử lý của chuỗi gọi tuần tự luôn lớn hơn hoặc bằng tổng độ trễ các lời gọi con cộng thêm chi phí mạng."
+          - id: C
+            answer: "Độ trễ cộng dồn và một phụ thuộc chậm kéo theo"
+            explanation: "Đúng. Chuỗi gọi đồng bộ làm độ trễ cộng dồn theo từng bước và tạo hiệu ứng dây chuyền: một phụ thuộc chậm hoặc lỗi có thể kéo sập toàn bộ luồng."
+          - id: D
+            answer: "Sự cố một service không thể ảnh hưởng request"
+            explanation: "Sai. Trong chuỗi gọi đồng bộ bắt buộc, sự cố ở một dịch vụ mắt xích hoàn toàn có thể làm thất bại hoặc chậm cả request gốc."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi nào messaging bất đồng bộ đặc biệt phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một thao tác buộc trả kết quả xác nhận tức thời"
+            explanation: "Sai. Khi người dùng hoặc quy trình cần kết quả xác nhận tức thời ngay trong phiên gọi, giao tiếp đồng bộ thường trực tiếp và phù hợp hơn."
+          - id: B
+            answer: "Tách nhịp tải khi không cần phản hồi ngay"
+            explanation: "Đúng. Messaging bất đồng bộ phát huy thế mạnh khi cần tách nhịp tải (load leveling) giữa bên gửi và bên xử lý cho các tác vụ không cần phản hồi ngay lập tức."
+          - id: C
+            answer: "Lệnh phải được commit cùng transaction ở mọi DB"
+            explanation: "Sai. Messaging bất đồng bộ xử lý qua hàng đợi theo mô hình nhất quán cuối cùng, không dùng để ép commit chung một transaction trên mọi DB."
+          - id: D
+            answer: "Người dùng cần thấy trạng thái mới nhất ngay lập tức"
+            explanation: "Sai. Do có độ trễ truyền và tiêu thụ thông điệp qua broker, mô hình bất đồng bộ không bảo đảm trạng thái cập nhật hiển thị ngay tức thì ở mọi nơi."
+        correctAnswerId: B
+      - index: 4
+        question: "Sau khi cập nhật dữ liệu qua event, read model có thể cũ tạm thời. Điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần quản lý eventual consistency và thông báo phù hợp"
+            explanation: "Đúng. Cập nhật read model qua event tạo ra eventual consistency; hệ thống cần thiết kế UX, trạng thái chờ hoặc cơ chế thông báo phù hợp trong khoảng trễ đồng bộ."
+          - id: B
+            answer: "Lệnh ghi chắc chắn chưa được commit nếu read model cũ"
+            explanation: "Sai. Lệnh ghi ở phía write model có thể đã commit thành công, chỉ là event cập nhật read model đang trên đường xử lý."
+          - id: C
+            answer: "Mọi client phải retry ghi cho tới khi query thay đổi"
+            explanation: "Sai. Gửi lại lệnh ghi chỉ vì read model chưa kịp cập nhật sẽ tạo ra nhiều bản ghi hoặc thao tác ghi trùng lặp ngoài ý muốn."
+          - id: D
+            answer: "Broker sẽ tự rollback thay đổi nếu consumer xử lý trễ"
+            explanation: "Sai. Message broker không có cơ chế tự rollback dữ liệu đã commit ở write service khi consumer xử lý trễ."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "Tin cậy Dữ liệu: Dual-Write, Transactional Outbox, Saga và Idempotency"
+    questions:
+      - index: 0
+        question: "Trong mô hình vừa ghi DB vừa publish message, lỗi dual-write xảy ra khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer xử lý một message thành công đúng một lần"
+            explanation: "Sai. Consumer xử lý thành công đúng một lần là trạng thái mong muốn, không phải lỗi dual-write."
+          - id: B
+            answer: "Cả DB và broker cùng rollback theo một transaction"
+            explanation: "Sai. Nếu cả hai đều rollback đồng bộ thì dữ liệu và sự kiện vẫn nhất quán, không phát sinh sai lệch."
+          - id: C
+            answer: "Dữ liệu đã commit nhưng message không được công bố"
+            explanation: "Đúng. Vì DB cục bộ và message broker không nằm chung một transaction nguyên tử, sự cố mạng hoặc crash giữa hai bước khiến DB đã commit nhưng message bị mất không được phát (hoặc ngược lại)."
+          - id: D
+            answer: "Mọi event mới đều được query đọc ngay lập tức"
+            explanation: "Sai. Nếu mọi event đều phản ánh ngay lên query tức thì thì không xảy ra tình trạng mất đồng bộ dual-write."
+        correctAnswerId: C
+      - index: 1
+        question: "Transactional outbox hỗ trợ độ tin cậy bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Publish vào broker trước rồi mới cập nhật DB bất kỳ"
+            explanation: "Sai. Publish vào broker trước rồi mới ghi DB vẫn là dual-write: nếu ghi DB thất bại sau đó, broker đã phát sự kiện ma cho dữ liệu chưa từng tồn tại."
+          - id: B
+            answer: "Lưu dữ liệu nghiệp vụ và outbox chung transaction"
+            explanation: "Đúng. Ghi dữ liệu nghiệp vụ và bản ghi sự kiện vào bảng outbox trong cùng một local ACID transaction bảo đảm có dữ liệu là có event để relay đẩy ra broker tin cậy."
+          - id: C
+            answer: "Bắt consumer đồng bộ hoàn tất trước khi commit DB"
+            explanation: "Sai. Đợi consumer đồng bộ hoàn tất trước khi commit DB làm mất tính bất đồng bộ và gây treo giao dịch nếu consumer tạm ngưng."
+          - id: D
+            answer: "Ghi event trực tiếp vào database của các consumer"
+            explanation: "Sai. Ghi thẳng vào database của consumer vi phạm ranh giới sở hữu dữ liệu và tái tạo lại bài toán coupling."
+        correctAnswerId: B
+      - index: 2
+        question: "Saga có giá trị khi phối hợp giao dịch giữa nhiều dịch vụ vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một giao dịch ACID chung cho mọi database độc lập"
+            explanation: "Sai. Saga không tạo giao dịch ACID khóa chéo nhiều database độc lập; mỗi dịch vụ chỉ dùng local transaction của riêng mình."
+          - id: B
+            answer: "Bảo đảm mọi bước luôn thành công mà không có retry"
+            explanation: "Sai. Lỗi nghiệp vụ hoặc lỗi tạm thời vẫn xảy ra trong hệ thống phân tán; Saga điều phối cách xử lý khi bước sau thất bại chứ không xóa bỏ lỗi."
+          - id: C
+            answer: "Thay thế toàn bộ kiểm tra quy tắc nghiệp vụ tại service"
+            explanation: "Sai. Mỗi dịch vụ tham gia Saga vẫn phải tự kiểm tra và bảo vệ toàn bộ quy tắc nghiệp vụ cục bộ của mình."
+          - id: D
+            answer: "Local transaction phối hợp với bước bù khi lỗi"
+            explanation: "Đúng. Saga chia quy trình phân tán thành chuỗi local transaction liên tiếp và định nghĩa sẵn các hành động bù trừ (compensating transaction) để khắc phục khi một bước sau thất bại."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong Saga, một bước bù được hiểu đúng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Rollback trực tiếp tất cả DB từng commit của quy trình"
+            explanation: "Sai. Dữ liệu đã commit ở các local transaction trước đó không thể rollback trực tiếp bằng lệnh ROLLBACK của DB nữa."
+          - id: B
+            answer: "Một hành động nghiệp vụ khắc phục bước đã hoàn tất"
+            explanation: "Đúng. Bước bù là một giao dịch nghiệp vụ mới (như hoàn tiền thanh toán hoặc nhả tồn kho đã giữ) nhằm đảo ngược tác động ngữ nghĩa của bước đã commit trước đó."
+          - id: C
+            answer: "Xóa toàn bộ message trên broker để hủy lịch sử"
+            explanation: "Sai. Xóa message trên broker không hoàn tác được các thay đổi trạng thái đã ghi vào database của các dịch vụ trước đó."
+          - id: D
+            answer: "Ghi đè dữ liệu của dịch vụ khác bằng SQL từ client"
+            explanation: "Sai. Client hoặc orchestrator không ghi đè SQL trực tiếp vào DB dịch vụ khác mà phải gọi thao tác bù thông qua hợp đồng dịch vụ đó."
+        correctAnswerId: B
+      - index: 4
+        question: "Tại sao idempotency quan trọng khi retry command tạo thanh toán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi retry phải tạo một mã giao dịch mới cho an toàn"
+            explanation: "Sai. Tạo mã giao dịch mới cho mỗi lần retry chính là nguyên nhân khiến hệ thống ghi nhận nhiều giao dịch thanh toán khác nhau cho cùng một đơn hàng."
+          - id: B
+            answer: "Mỗi retry phải gọi một instance khác để tránh lỗi"
+            explanation: "Sai. Gọi sang instance khác không ngăn được việc trừ tiền lặp nếu các instance cùng dùng chung dữ liệu hoặc không kiểm tra khóa idempotency."
+          - id: C
+            answer: "Gửi lại cùng yêu cầu không làm thu tiền nhiều lần"
+            explanation: "Đúng. Khi kết nối đứt lúc nhận phản hồi, client retry với cùng idempotency key giúp dịch vụ thanh toán nhận ra yêu cầu trùng và chỉ thực thi trừ tiền đúng một lần."
+          - id: D
+            answer: "Tăng timeout là đủ để bảo đảm không tạo thanh toán lặp"
+            explanation: "Sai. Tăng timeout chỉ giảm tần suất cắt kết nối sớm chứ không loại bỏ khả năng đứt mạng và retry gây thanh toán lặp."
+        correctAnswerId: C
+      - index: 5
+        question: "Với cơ chế giao message at-least-once, consumer cần chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khả năng gặp event trùng và xử lý an toàn khi lặp"
+            explanation: "Đúng. At-least-once đảm bảo không mất message nhưng có thể giao lặp lại khi mất ACK hoặc rebalance; consumer phải thiết kế idempotent (hoặc khử trùng theo message ID)."
+          - id: B
+            answer: "Bảo đảm mọi message chỉ được gửi đúng một lần duy nhất"
+            explanation: "Sai. At-least-once không đảm bảo mỗi message chỉ đến đúng một lần; trùng lặp là trường hợp bình thường cần xử lý."
+          - id: C
+            answer: "Giả định mọi message đến theo thứ tự tuyệt đối toàn broker"
+            explanation: "Sai. Hầu hết broker không đảm bảo thứ tự toàn cục trên toàn hệ thống, và cơ chế retry còn có thể làm xáo trộn thứ tự giữa các message."
+          - id: D
+            answer: "Giả định broker đã giao thì không thể bị mất kết nối"
+            explanation: "Sai. Kết nối giữa broker và consumer luôn có thể gián đoạn trong lúc xử lý hoặc gửi xác nhận (ACK)."
+        correctAnswerId: A
+
+  - groupID: 4
+    groupName: "Chịu lỗi, Hạ tầng Tích hợp và Quan sát Phân tán"
+    questions:
+      - index: 0
+        question: "Circuit breaker thường bảo vệ dịch vụ gọi như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạm ngừng gọi dependency lỗi nhiều để tránh quá tải"
+            explanation: "Đúng. Khi tỷ lệ lỗi hoặc timeout vượt ngưỡng, circuit breaker chuyển sang trạng thái Open để ngắt mạch nhanh (fail fast), tránh dồn thread chờ vào dependency đang suy yếu."
+          - id: B
+            answer: "Tăng số request vào dependency để thử hồi nhanh hơn"
+            explanation: "Sai. Đẩy thêm request vào dependency đang lỗi chỉ làm tình trạng quá tải nghiêm trọng hơn và kéo dài thời gian hồi phục."
+          - id: C
+            answer: "Cho mọi request vượt qua timeout khi backend đã chậm"
+            explanation: "Sai. Bỏ qua timeout khi backend chậm sẽ làm cạn kiệt luồng xử lý của chính dịch vụ gọi."
+          - id: D
+            answer: "Buộc mọi lỗi chuyển thành response thành công 200"
+            explanation: "Sai. Tự động trả 200 cho mọi lỗi làm sai lệch trạng thái thực tế và đánh lừa người gọi rằng thao tác đã thành công."
+        correctAnswerId: A
+      - index: 1
+        question: "Mẫu bulkhead hạn chế sự cố lan truyền bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho mọi request chia sẻ một pool không giới hạn"
+            explanation: "Sai. Dùng chung một pool không giới hạn khiến một dependency chậm có thể chiếm sạch toàn bộ luồng hoặc kết nối của cả dịch vụ."
+          - id: B
+            answer: "Cho các service dùng chung một transaction khổng lồ"
+            explanation: "Sai. Gom mọi dịch vụ vào một transaction khổng lồ làm tăng khóa tài nguyên và lan truyền lỗi rộng hơn."
+          - id: C
+            answer: "Loại bỏ mọi giới hạn đồng thời của tiến trình gọi"
+            explanation: "Sai. Bỏ giới hạn đồng thời khiến lưu lượng tăng đột biến làm sập dịch vụ thay vì cô lập thiệt hại."
+          - id: D
+            answer: "Cách ly pool hoặc tài nguyên của từng nhóm công việc"
+            explanation: "Đúng. Bulkhead phân chia thread pool, connection pool hoặc semaphore riêng cho từng phụ thuộc/nhóm tác vụ để sự cố ở một nhánh không làm cạn tài nguyên của các nhánh khác."
+        correctAnswerId: D
+      - index: 2
+        question: "Service discovery giải quyết nhu cầu nào khi instance thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đồng bộ toàn bộ dữ liệu của các database độc lập"
+            explanation: "Sai. Service discovery chỉ quản lý danh bạ địa chỉ mạng của các phiên bản dịch vụ đang chạy, không thực hiện đồng bộ dữ liệu giữa các DB."
+          - id: B
+            answer: "Thay thế API contract bằng kết nối SQL trực tiếp"
+            explanation: "Sai. Service discovery phục vụ định vị endpoint dịch vụ chứ không thay thế API contract bằng truy vấn SQL."
+          - id: C
+            answer: "Bảo đảm thông điệp được xử lý theo đúng một thứ tự"
+            explanation: "Sai. Thứ tự xử lý thông điệp là bài toán của messaging/partitioning, không phải nhiệm vụ của service discovery."
+          - id: D
+            answer: "Tìm địa chỉ các instance đang phục vụ"
+            explanation: "Đúng. Trong môi trường cloud/container tự động scale hoặc thay thế instance liên tục, service discovery giúp cập nhật và tra cứu danh sách địa chỉ IP/port khỏe mạnh theo thời gian thực."
+        correctAnswerId: D
+      - index: 3
+        question: "API gateway trong microservices có thể đảm nhiệm vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nắm mọi invariant nghiệp vụ của toàn bộ hệ thống"
+            explanation: "Sai. Invariant nghiệp vụ phải nằm trong từng microservice sở hữu miền tương ứng, không dồn vào API gateway để tránh biến gateway thành điểm nghẽn logic."
+          - id: B
+            answer: "Ghi trực tiếp vào mọi database của các service"
+            explanation: "Sai. API gateway làm việc qua giao thức dịch vụ, không ghi trực tiếp vào database nội bộ của các microservice."
+          - id: C
+            answer: "Định tuyến và kiểm soát truy cập chung ở lớp rìa"
+            explanation: "Đúng. API gateway đóng vai trò điểm vào thống nhất ở lớp rìa để xử lý định tuyến yêu cầu, xác thực/ủy quyền sơ bộ, rate limiting và tổng hợp phản hồi."
+          - id: D
+            answer: "Đảm nhiệm mọi local transaction trong quy trình Saga"
+            explanation: "Sai. Các local transaction trong Saga thuộc trách nhiệm của từng dịch vụ nghiệp vụ, không do API gateway thực thi."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn chẩn đoán một request qua nhiều dịch vụ, tín hiệu nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng dòng code trên từng module nguồn"
+            explanation: "Sai. Số lượng dòng code là số đo tĩnh, không giúp lần theo đường đi thực tế của một request đang gặp lỗi ở runtime."
+          - id: B
+            answer: "Trace ID nối span và lỗi trong luồng gọi"
+            explanation: "Đúng. Trace ID (cùng parent/span ID) được truyền xuyên suốt header hoặc metadata giúp liên kết toàn bộ log và độ trễ các chặng gọi trong một bức tranh end-to-end."
+          - id: C
+            answer: "Danh sách thư viện có trong Docker image"
+            explanation: "Sai. Danh sách thư viện trong Docker image chỉ cho biết thành phần đóng gói chứ không truy vết được nguyên nhân chậm hoặc lỗi của từng request."
+          - id: D
+            answer: "Số lần cập nhật version ở mỗi service"
+            explanation: "Sai. Số lần cập nhật version không liên kết được các lời gọi liên dịch vụ phát sinh từ cùng một yêu cầu người dùng."
+        correctAnswerId: B
+
+  - groupID: 5
+    groupName: "Kiểm thử Phân tán, Phát hành An toàn và Đánh đổi Microservices"
+    questions:
+      - index: 0
+        question: "Consumer-driven contract test giúp xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer có thể bỏ qua mọi version của response mới"
+            explanation: "Sai. Contract test xác minh tính tương thích của các trường và định dạng đã cam kết chứ không cho phép consumer bỏ qua tùy ý mọi thay đổi phá vỡ hợp đồng."
+          - id: B
+            answer: "Provider còn đáp ứng các tương tác consumer cần"
+            explanation: "Đúng. Consumer xuất bản bộ kỳ vọng về request/response dưới dạng contract để provider tự động kiểm chứng trong pipeline, phát hiện sớm thay đổi làm gãy consumer."
+          - id: C
+            answer: "API đang chạy nhanh hơn mức p95 đã được đặt"
+            explanation: "Sai. Hiệu năng p95 thuộc về kiểm thử tải/hiệu năng (load/performance test), không phải mục tiêu của contract test."
+          - id: D
+            answer: "Mọi database đã tự động chia sẻ schema giống nhau"
+            explanation: "Sai. Contract test chỉ kiểm tra giao tiếp qua API/event ở ranh giới dịch vụ, không liên quan đến đồng nhất schema DB."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong kiểm thử chịu lỗi phân tán, kịch bản nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm thử từng hàm thuần bằng một bộ dữ liệu nhỏ"
+            explanation: "Sai. Unit test hàm thuần chạy trong bộ nhớ không mô phỏng được lỗi mạng, timeout hay ngắt kết nối giữa các dịch vụ."
+          - id: B
+            answer: "Kiểm tra formatter và cấu trúc package của từng module"
+            explanation: "Sai. Kiểm tra formatter và package chỉ bảo đảm quy chuẩn mã nguồn, không kiểm chứng khả năng chịu lỗi khi vận hành phân tán."
+          - id: C
+            answer: "Cho dependency timeout có kiểm soát và đo khôi phục"
+            explanation: "Đúng. Tiêm lỗi có kiểm soát (fault injection/chaos testing) như ép dependency timeout hoặc trả 503 giúp xác minh timeout, retry, circuit breaker và khả năng tự phục hồi hoạt động đúng."
+          - id: D
+            answer: "Đếm số lượng nhãn endpoint trên tài liệu API"
+            explanation: "Sai. Đếm nhãn endpoint trên tài liệu không phản ánh hành vi thực tế của hệ thống khi phụ thuộc gặp sự cố."
+        correctAnswerId: C
+      - index: 2
+        question: "Phát hành canary cho một microservice nên được đánh giá bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa ngay toàn bộ request vào bản mới để rút ngắn test"
+            explanation: "Sai. Chuyển ngay 100% lưu lượng vào bản mới là triển khai all-at-once, làm mất tác dụng khoanh vùng rủi ro của canary release."
+          - id: B
+            answer: "Chỉ xác nhận container mới bắt đầu là phát hành thành công"
+            explanation: "Sai. Container khởi động thành công chỉ chứng tỏ tiến trình sống, chưa chứng minh bản mới xử lý đúng nghiệp vụ và không tăng lỗi hay độ trễ."
+          - id: C
+            answer: "Tăng dần lưu lượng dựa trên lỗi và độ trễ quan sát"
+            explanation: "Đúng. Canary release định tuyến một phần nhỏ lưu lượng thực sang bản mới, theo dõi sát tỷ lệ lỗi, độ trễ và chỉ số nghiệp vụ trước khi mở rộng dần hoặc rollback."
+          - id: D
+            answer: "Giữ hai phiên bản cùng ghi chung một DB không kiểm chứng"
+            explanation: "Sai. Hai phiên bản cùng ghi vào một DB mà không kiểm tra tương thích schema dễ làm hỏng dữ liệu hoặc gây lỗi cho phiên bản cũ khi cần rollback."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi nào lợi ích microservices có thể không đáng chi phí?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi có nhiều nhóm cần triển khai theo lịch độc lập"
+            explanation: "Sai. Nhiều đội cần lịch phát hành độc lập là một trong những động lực tổ chức hợp lý để cân nhắc microservices."
+          - id: B
+            answer: "Khi nhu cầu triển khai độc lập chưa bù chi phí phân tán"
+            explanation: "Đúng. Microservices kéo theo chi phí mạng, nhất quán dữ liệu phân tán, giám sát và vận hành CI/CD; nếu đội nhỏ hoặc chưa thực sự cần triển khai/mở rộng độc lập thì modular monolith thường hiệu quả hơn."
+          - id: C
+            answer: "Khi miền có ranh giới rõ và mỗi nhóm sở hữu dữ liệu"
+            explanation: "Sai. Ranh giới miền rõ ràng và sở hữu dữ liệu tách biệt là điều kiện thuận lợi giúp tách microservices sạch sẽ."
+          - id: D
+            answer: "Khi nhiều phần cần mở rộng ở mức tải khác nhau"
+            explanation: "Sai. Nhu cầu scale độc lập theo mức tải khác nhau là lợi thế thực tế mà microservices mang lại."
+        correctAnswerId: B

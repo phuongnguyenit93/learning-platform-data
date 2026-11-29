@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Protocol Buffers và Sinh mã gRPC Java"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc gRPC Java thông dụng, RPC thường chạy trên giao thức và định dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP/1.1 kết hợp XML làm định dạng bắt buộc."
+            explanation: "HTTP/1.1 với XML là phong cách truyền thống như SOAP, không hỗ trợ multiplexing hay binary framing mặc định của gRPC."
+          - id: B
+            answer: "HTTP/2 kết hợp Protocol Buffers để mã hóa message."
+            explanation: "gRPC sử dụng HTTP/2 làm lớp truyền tải (hỗ trợ multiplexing nhiều stream trên một kết nối TCP và nén header) kết hợp Protocol Buffers để tuần tự hóa nhị phân nhỏ gọn và nhanh."
+          - id: C
+            answer: "WebSocket kết hợp Java Serialization làm định dạng chuẩn."
+            explanation: "WebSocket và Java Serialization không phải chuẩn truyền tải hay định dạng hợp đồng của gRPC."
+          - id: D
+            answer: "AMQP kết hợp JSON Schema làm hợp đồng RPC mặc định."
+            explanation: "AMQP là giao thức message broker (như RabbitMQ), không phải giao thức RPC mặc định của gRPC."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong file `.proto` dùng cú pháp Proto3, khai báo nào đặt phiên bản cú pháp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo `syntax = \"proto3\";` trong file `.proto`."
+            explanation: "Trong file `.proto`, dòng `syntax = \"proto3\";` ở đầu file chỉ định cho trình biên dịch `protoc` dùng cú pháp Proto3."
+          - id: B
+            answer: "Viết `version = \"protobuf3\";` ở đầu message."
+            explanation: "Không có từ khóa `version = \"protobuf3\";` đặt ở đầu `message` trong ngôn ngữ Protocol Buffers."
+          - id: C
+            answer: "Viết `language = \"java\";` trên từng service."
+            explanation: "Không có khai báo `language = \"java\";` trên từng `service` (tùy chọn sinh mã Java dùng `option java_package` hoặc `java_multiple_files`)."
+          - id: D
+            answer: "Viết `proto = 3;` bên trong mọi method RPC."
+            explanation: "Không có câu lệnh `proto = 3;` bên trong các method `rpc`."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi đổi tên một field Protobuf nhưng giữ ý nghĩa và tag number, điều nào quan trọng cho wire format?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Field tag number định danh giá trị trên wire."
+            explanation: "Trong định dạng nhị phân (wire format) của Protobuf, mỗi giá trị được mã hóa theo `field tag number` (kèm wire type) chứ không gửi tên field văn bản; nên giữ nguyên tag number giúp duy trì tương thích giữa các phiên bản."
+          - id: B
+            answer: "Tên field Java là định danh mã hóa trên wire."
+            explanation: "Tên field Java sinh ra từ file `.proto` chỉ tồn tại ở tầng mã nguồn/API chứ không được truyền trên wire nhị phân của Protobuf."
+          - id: C
+            answer: "Namespace Java là thành phần bắt buộc của wire tag."
+            explanation: "Namespace Java (`java_package`) chỉ ảnh hưởng đến package của class Java sinh ra, không tham gia vào wire tag của message."
+          - id: D
+            answer: "Thứ tự field trong file quyết định việc giải mã."
+            explanation: "Thứ tự viết field trong file `.proto` không quyết định việc giải mã; trình giải mã đối chiếu hoàn toàn theo số tag của từng field."
+        correctAnswerId: A
+      - index: 3
+        question: "Đã xóa field tag 4 khỏi message `.proto`; biện pháp nào tránh dùng lại tag sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi toàn bộ tag hiện tại thành chuỗi bắt đầu từ 1."
+            explanation: "Đổi lại toàn bộ số tag từ 1 sẽ làm hỏng tương thích wire format với tất cả dữ liệu cũ và client/server đang dùng tag cũ."
+          - id: B
+            answer: "Đặt `deprecated = true` trên service chứa message."
+            explanation: "`deprecated = true` đặt ở mức service hoặc field không ngăn lập trình viên tương lai vô tình tái sử dụng tag number 4 cho một field mới khác kiểu."
+          - id: C
+            answer: "Khai báo `reserved 4;` trong message tương ứng."
+            explanation: "Từ khóa `reserved 4;` (nên kèm `reserved \"old_field\";`) khiến trình biên dịch `protoc` báo lỗi ngay lúc build nếu có ai vô tình dùng lại tag số 4 trong tương lai."
+          - id: D
+            answer: "Giữ tag 4 cho field mới với tên Java khác."
+            explanation: "Tái sử dụng tag 4 cho một field mới với kiểu/ý nghĩa khác sẽ khiến bản cũ và bản mới giải mã sai dữ liệu của nhau trên wire."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong Proto3, `oneof` phù hợp để mô tả yêu cầu có nhiều biến thể loại trừ nhau như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển các trường trong nhóm thành metadata của RPC."
+            explanation: "`oneof` định nghĩa các trường dữ liệu bên trong `message` Protobuf, không chuyển trường thành gRPC `Metadata` header."
+          - id: B
+            answer: "Nhóm có tối đa một field được đặt tại một thời điểm."
+            explanation: "Khối `oneof` bảo đảm tại một thời điểm có tối đa một field trong nhóm được thiết lập giá trị; khi gán một field mới trong nhóm `oneof`, các field khác trong cùng nhóm tự động bị xóa."
+          - id: C
+            answer: "Tạo danh sách chứa đồng thời mọi trường trong nhóm."
+            explanation: "Cấu trúc chứa danh sách đồng thời nhiều phần tử phải dùng `repeated`, không phải `oneof`."
+          - id: D
+            answer: "Yêu cầu client luôn cung cấp đủ các trường của nhóm."
+            explanation: "`oneof` mang ngữ nghĩa loại trừ lẫn nhau (nhiều nhất 1 field được đặt), không bắt buộc client cung cấp đủ tất cả các field."
+        correctAnswerId: B
+      - index: 5
+        question: "Field Protobuf `repeated string tags = 3;` biểu diễn dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một chuỗi chỉ được phép xuất hiện đúng ba lần."
+            explanation: "Từ khóa `repeated` cho phép xuất hiện 0, 1 hoặc nhiều lần (không giới hạn đúng 3 lần; số `3` ở đây là field tag number)."
+          - id: B
+            answer: "Một danh sách có thể chứa nhiều giá trị chuỗi."
+            explanation: "`repeated string tags = 3;` biểu diễn một danh sách có thứ tự chứa 0 hoặc nhiều phần tử `string` (ánh xạ sang `ProtocolStringList` / `List<String>` trong Java)."
+          - id: C
+            answer: "Một chuỗi sẽ bị lặp lại ba lần khi sinh Java."
+            explanation: "Số `3` là field tag định danh trên wire chứ không phải số lần lặp chuỗi khi sinh mã Java."
+          - id: D
+            answer: "Một map từ số nguyên sang giá trị chuỗi duy nhất."
+            explanation: "Kiểu map trong Protobuf được khai báo bằng `map<KeyType, ValueType>`, không dùng `repeated string`."
+        correctAnswerId: B
+      - index: 6
+        question: "Cần biết client có thực sự gửi field scalar `priority` trong Proto3; thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `repeated int32 priority = 2;` để đo presence."
+            explanation: "Dùng `repeated` làm biến đổi ngữ nghĩa hợp đồng thành một mảng nhiều giá trị thay vì một giá trị scalar đơn lẻ."
+          - id: B
+            answer: "Dùng `int32 priority = 2;` và coi số 0 là đã gửi."
+            explanation: "Field scalar thường (`int32 priority = 2;`) trong Proto3 không lưu thông tin presence: nếu client không gửi hoặc gửi giá trị mặc định `0`, phía server đều đọc ra `0` như nhau nên không phân biệt được."
+          - id: C
+            answer: "Dùng `optional int32 priority = 2;` để biết presence."
+            explanation: "Khai báo `optional int32 priority = 2;` (explicit field presence trong Proto3) làm `protoc` sinh ra phương thức `hasPriority()`, giúp server kiểm tra chính xác client có thực sự truyền field hay không."
+          - id: D
+            answer: "Đổi tên field thành `hasPriority` để có hàm presence."
+            explanation: "Đặt tên field là `hasPriority` chỉ tạo thêm một trường dữ liệu bình thường, không tự sinh cơ chế kiểm tra presence cho field `priority`."
+        correctAnswerId: C
+      - index: 7
+        question: "Muốn từ `.proto` sinh message Java và client/server stub gRPC, cần các thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng Spring MVC annotation processor thay plugin gRPC."
+            explanation: "Spring MVC annotation processor xử lý controller/web chứ không biên dịch hợp đồng `.proto` sang mã gRPC."
+          - id: B
+            answer: "Dùng `protoc` cùng Java generator và plugin gRPC Java."
+            explanation: "Cần trình biên dịch `protoc` kết hợp bộ sinh mã Java chuẩn (tạo các class message/builder) và plugin `protoc-gen-grpc-java` (thường cấu hình qua plugin Maven/Gradle) để sinh các lớp `*Grpc` chứa stub và `ImplBase`."
+          - id: C
+            answer: "Dùng Jackson schema generator để tạo Java gRPC stub."
+            explanation: "Jackson schema generator làm việc với JSON Schema/POJO, không sinh được gRPC stub và Protobuf binary message."
+          - id: D
+            answer: "Dùng Java compiler trực tiếp để biên dịch file `.proto`."
+            explanation: "Trình biên dịch `javac` chỉ biên dịch mã nguồn `.java`, không đọc hiểu hay sinh mã từ file `.proto`."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Hợp đồng RPC, Unary, Streaming và Server/Client"
+    questions:
+      - index: 0
+        question: "Khai báo nào mô tả unary RPC hợp lệ trong service Protobuf?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`service GetBook (BookRequest) returns BookReply;`."
+            explanation: "Bên trong khối `service`, mỗi phương thức RPC phải dùng từ khóa `rpc` (không phải `service`) và kiểu trả về phải đặt trong ngoặc đơn `(BookReply)`."
+          - id: B
+            answer: "`rpc GetBook (stream BookRequest) returns (stream BookReply);`."
+            explanation: "`(stream BookRequest) returns (stream BookReply)` khai báo bidirectional streaming RPC chứ không phải unary RPC."
+          - id: C
+            answer: "`method GetBook: BookRequest -> BookReply;`."
+            explanation: "`method ... -> ...` không phải cú pháp hợp lệ của ngôn ngữ IDL Protocol Buffers."
+          - id: D
+            answer: "`rpc GetBook (BookRequest) returns (BookReply);`."
+            explanation: "Cú pháp chuẩn cho unary RPC trong `service` Protobuf là `rpc MethodName (RequestType) returns (ResponseType);` không có từ khóa `stream`."
+        correctAnswerId: D
+      - index: 1
+        question: "Một unary RPC có dạng trao đổi nào khi hoàn thành thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luồng request message và một response message."
+            explanation: "Luồng request và một response là mô hình client-streaming RPC."
+          - id: B
+            answer: "Một request message và luồng response liên tục."
+            explanation: "Một request và luồng response liên tục là mô hình server-streaming RPC."
+          - id: C
+            answer: "Một request message và một response message."
+            explanation: "Unary RPC tương tự lời gọi hàm request-response truyền thống: client gửi đúng một request message và nhận lại đúng một response message từ server."
+          - id: D
+            answer: "Luồng request message và luồng response message."
+            explanation: "Luồng request và luồng response là mô hình bidirectional streaming RPC."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi server gửi nhiều `BookReply` cho một `BookRequest`, method `.proto` nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`rpc ListBooks (BookRequest) returns (BookReply);`."
+            explanation: "Không có từ khóa `stream` là unary RPC, chỉ trả một `BookReply`."
+          - id: B
+            answer: "`rpc ListBooks (stream BookRequest) returns (stream BookReply);`."
+            explanation: "Đặt `stream` ở cả request và response là bidirectional streaming RPC."
+          - id: C
+            answer: "`rpc ListBooks (stream BookRequest) returns (BookReply);`."
+            explanation: "Đặt `stream` ở request và không đặt ở response là client-streaming RPC."
+          - id: D
+            answer: "`rpc ListBooks (BookRequest) returns (stream BookReply);`."
+            explanation: "Server-streaming RPC được khai báo bằng cách chỉ đặt `stream` ở kiểu trả về: `rpc ListBooks (BookRequest) returns (stream BookReply);`."
+        correctAnswerId: D
+      - index: 3
+        question: "RPC tải nhiều `Chunk` từ client và trả một `UploadSummary` phù hợp với khai báo nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`rpc Upload (Chunk) returns (UploadSummary);`."
+            explanation: "Không có `stream` ở request thì client chỉ gửi được một `Chunk` duy nhất (unary RPC)."
+          - id: B
+            answer: "`rpc Upload (stream Chunk) returns (UploadSummary);`."
+            explanation: "Client-streaming RPC đặt `stream` trước kiểu request (`stream Chunk`) và không đặt trước kiểu response (`UploadSummary`), cho phép client gửi nhiều chunk rồi nhận một bản tổng kết cuối cùng."
+          - id: C
+            answer: "`rpc Upload (Chunk) returns (stream UploadSummary);`."
+            explanation: "Đặt `stream` ở kiểu trả về là server-streaming RPC, không khớp yêu cầu client gửi nhiều chunk."
+          - id: D
+            answer: "`rpc Upload (stream Chunk) returns (stream UploadSummary);`."
+            explanation: "Đặt `stream` ở cả hai vế là bidirectional streaming RPC."
+        correctAnswerId: B
+      - index: 4
+        question: "Ứng dụng chat hai chiều cần client/server phát nhiều message độc lập; khai báo nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`rpc Chat (ClientMsg) returns (ServerMsg);`."
+            explanation: "Cả hai phía không có `stream` chỉ thực hiện trao đổi 1-1 (unary RPC)."
+          - id: B
+            answer: "`rpc Chat (stream ClientMsg) returns (ServerMsg);`."
+            explanation: "Chỉ đặt `stream` ở phía client chỉ cho phép client gửi nhiều message và server trả về đúng 1 lần sau cùng."
+          - id: C
+            answer: "`rpc Chat (ClientMsg) returns (stream ServerMsg);`."
+            explanation: "Chỉ đặt `stream` ở phía server chỉ cho phép client gửi 1 message và server trả nhiều message."
+          - id: D
+            answer: "`rpc Chat (stream ClientMsg) returns (stream ServerMsg);`."
+            explanation: "Bidirectional streaming RPC đặt `stream` ở cả request và response (`rpc Chat (stream ClientMsg) returns (stream ServerMsg);`), cho phép hai luồng đọc/ghi hoạt động độc lập trên cùng một HTTP/2 stream."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong Java gRPC server, lớp implementation thường kế thừa thành phần nào từ mã được sinh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Generated `BookServiceGrpc.BookServiceImplBase` để override RPC."
+            explanation: "Plugin `protoc-gen-grpc-java` sinh ra lớp trừu tượng `BookServiceGrpc.BookServiceImplBase` (triển khai `BindableService`), chứa các method để server override xử lý từng RPC."
+          - id: B
+            answer: "Generated `BookServiceGrpc.BookServiceStub` để nhận incoming RPC."
+            explanation: "`BookServiceStub` là client stub bất đồng bộ dùng để gọi đi, không phải lớp nền để triển khai server."
+          - id: C
+            answer: "Generated `BookServiceGrpc.BookServiceBlockingStub` để override RPC."
+            explanation: "`BookServiceBlockingStub` là client stub đồng bộ dùng ở phía client để gọi RPC."
+          - id: D
+            answer: "Generated `BookServiceGrpc.BookServiceFutureStub` để bind RPC."
+            explanation: "`BookServiceFutureStub` là client stub trả về `ListenableFuture` của Guava dùng ở phía client."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong dự án Spring gRPC đã cấu hình server, tích hợp implementation server nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một `@RestController` riêng cho từng Protobuf message."
+            explanation: "`@RestController` phục vụ REST/HTTP truyền thống của Spring MVC, không đăng ký gRPC service lên gRPC server."
+          - id: B
+            answer: "Đưa blocking client stub vào registry server như service."
+            explanation: "Blocking client stub dùng để gọi sang server khác chứ không phải service implementation để đăng ký lên gRPC server."
+          - id: C
+            answer: "Khai báo `RowMapper` để bind Protobuf schema thành service."
+            explanation: "`RowMapper` thuộc Spring JDBC dùng để ánh xạ kết quả SQL `ResultSet`, không liên quan đến đăng ký gRPC service."
+          - id: D
+            answer: "Đăng ký bean `BindableService` với Spring context."
+            explanation: "Trong Spring gRPC, các lớp kế thừa `*ImplBase` đều triển khai `io.grpc.BindableService`; khi đăng ký chúng thành Spring bean, Spring gRPC auto-configuration tự động thu thập và bind vào gRPC server."
+        correctAnswerId: D
+      - index: 7
+        question: "Với unary RPC thành công, cách kết thúc `responseObserver` trong server handler nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `onNext(reply)` rồi `onError(null)` để complete."
+            explanation: "`onError(...)` dùng để báo lỗi và kết thúc RPC thất bại (truyền `null` vào `onError` không phải cách báo thành công)."
+          - id: B
+            answer: "Gọi `onCompleted()` trước rồi mới `onNext(reply)`."
+            explanation: "Theo hợp đồng của `StreamObserver`, sau khi gọi `onCompleted()` thì stream đã đóng nên không được phép gọi `onNext(reply)` nữa."
+          - id: C
+            answer: "Gọi `onError(null)` rồi `onNext(reply)` khi không lỗi."
+            explanation: "Gọi `onError(null)` trước `onNext(reply)` vừa sai quy trình kết thúc luồng vừa không hợp lệ khi xử lý thành công."
+          - id: D
+            answer: "Gọi `onNext(reply)` rồi `onCompleted()` cho response."
+            explanation: "Với unary RPC thành công trên server handler, chuẩn xác là gọi `responseObserver.onNext(reply)` để gửi đúng một message phản hồi rồi gọi `responseObserver.onCompleted()` để đóng stream với status `OK`."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi server gặp request không hợp lệ, cách trả gRPC status nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `onError(Status.INVALID_ARGUMENT.asRuntimeException())`."
+            explanation: "Gọi `responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(...).asRuntimeException())` gửi mã lỗi chuẩn `INVALID_ARGUMENT` qua HTTP/2 trailers về cho client."
+          - id: B
+            answer: "Gọi `onError(Status.OK.asRuntimeException())` cho lỗi input."
+            explanation: "`Status.OK` biểu thị RPC thành công, không dùng để truyền vào `onError(...)` báo lỗi đầu vào không hợp lệ."
+          - id: C
+            answer: "Gọi `onNext(null)` để gRPC tự suy luận lỗi validation."
+            explanation: "Trong gRPC Java/Protobuf, không được truyền `null` vào `onNext(...)` và gRPC cũng không tự suy luận lỗi validation từ `null`."
+          - id: D
+            answer: "Gọi `onCompleted()` rồi ghi HTTP status 400 trong body."
+            explanation: "gRPC dùng tập mã `io.grpc.Status.Code` riêng qua trailers thay vì dựa vào HTTP 400 trong body phản hồi thành công `onCompleted()`."
+        correctAnswerId: A
+      - index: 9
+        question: "Client Java cần gọi unary RPC đồng bộ để nhận `BookReply`, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng generated server `ImplBase` rồi gọi trực tiếp RPC."
+            explanation: "`ImplBase` là lớp cơ sở phía server để viết handler, không phải stub phía client để gọi RPC đi."
+          - id: B
+            answer: "Dùng generated async stub và gọi `.block()` của Reactor."
+            explanation: "Async stub (`BookServiceStub`) dùng `StreamObserver` callback bất đồng bộ chứ không tự trả về Reactor `Mono` có hàm `.block()`."
+          - id: C
+            answer: "Gọi unary RPC bằng generated blocking stub của Java."
+            explanation: "`BookServiceGrpc.newBlockingStub(channel)` tạo `BookServiceBlockingStub` hỗ trợ gọi trực tiếp các unary RPC một cách đồng bộ và nhận thẳng `BookReply`."
+          - id: D
+            answer: "Dùng `MBeanServer` lấy client stub theo service name."
+            explanation: "`MBeanServer` dùng cho quản trị JMX, không phải cơ chế lấy gRPC client stub."
+        correctAnswerId: C
+      - index: 10
+        question: "Khi nhiều RPC cùng dùng một backend, cách quản lý `ManagedChannel` nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng channel ngay trước khi gọi RPC để giải phóng socket."
+            explanation: "Đóng `ManagedChannel` trước khi gọi RPC sẽ khiến lời gọi thất bại ngay vì channel đã shutdown."
+          - id: B
+            answer: "Chia sẻ một `StreamObserver` request cho mọi unary RPC."
+            explanation: "Mỗi lời gọi RPC cần `StreamObserver` riêng gắn với vòng đời của lời gọi đó, không thể dùng chung một `StreamObserver` cho nhiều unary RPC khác nhau."
+          - id: C
+            answer: "Tạo channel mỗi RPC rồi không shutdown."
+            explanation: "Tạo `ManagedChannel` mới cho từng RPC gây tốn kém chi phí TCP/TLS handshake và không shutdown sẽ gây rò rỉ socket/thread nặng nề."
+          - id: D
+            answer: "Tái sử dụng channel, đóng khi ứng dụng ngừng."
+            explanation: "`ManagedChannel` có cơ chế quản lý kết nối HTTP/2, multiplexing và thread-safe; thông lệ chuẩn trong Spring là tái sử dụng một `ManagedChannel` (bean singleton) cho mỗi backend và gọi `shutdown()` khi ứng dụng dừng."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Deadline, Cancellation, Status và Metadata"
+    questions:
+      - index: 0
+        question: "Để giới hạn thời gian chờ riêng cho lời gọi RPC trên client stub, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `stub.withCompression(timeout)` để giới hạn thời gian."
+            explanation: "`withCompression(...)` chỉ định thuật toán nén message (như `\"gzip\"`), không đặt thời hạn chờ cho RPC."
+          - id: B
+            answer: "Dùng `Metadata.Key.of(timeout)` để đặt thời gian chờ."
+            explanation: "`Metadata.Key.of(...)` dùng để định nghĩa khóa header/metadata tùy chỉnh, không phải API cấu hình deadline trên stub."
+          - id: C
+            answer: "Dùng `stub.withDeadlineAfter(timeout, unit)` cho lời gọi."
+            explanation: "`stub.withDeadlineAfter(timeout, TimeUnit)` tạo một bản stub mới mang deadline cho riêng lời gọi RPC đó (cần gọi mới trước mỗi RPC vì deadline tính từ thời điểm tạo)."
+          - id: D
+            answer: "Dùng `channel.shutdownNow()` ngay trước khi gọi RPC."
+            explanation: "`channel.shutdownNow()` đóng toàn bộ channel chứ không đặt timeout cho một RPC."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi RPC vượt deadline phía client, gRPC thường báo status nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DEADLINE_EXCEEDED` khi hết thời hạn của RPC."
+            explanation: "Khi quá thời gian chờ đã đặt qua `withDeadlineAfter`, cả phía client lẫn server (qua header `grpc-timeout`) đều kết thúc RPC với mã `Status.Code.DEADLINE_EXCEEDED`."
+          - id: B
+            answer: "`ALREADY_EXISTS` khi resource đã tồn tại."
+            explanation: "`ALREADY_EXISTS` báo lỗi khi cố tạo một thực thể đã tồn tại trên hệ thống."
+          - id: C
+            answer: "`FAILED_PRECONDITION` khi server chặn thao tác."
+            explanation: "`FAILED_PRECONDITION` biểu thị hệ thống không ở trạng thái cho phép thực thi thao tác."
+          - id: D
+            answer: "`INVALID_ARGUMENT` khi một message không hợp lệ."
+            explanation: "`INVALID_ARGUMENT` biểu thị tham số đầu vào từ client sai định dạng/giá trị."
+        correctAnswerId: A
+      - index: 2
+        question: "RPC bị hủy ở client trong lúc server vẫn xử lý; logic server cần quan tâm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi thêm response trước khi thực hiện kiểm tra cancellation."
+            explanation: "Tiếp tục gửi thêm response trên stream đã bị hủy vừa vô ích vừa có thể gây lỗi trên `StreamObserver`."
+          - id: B
+            answer: "Kiểm tra cancellation của gRPC Context để dừng việc."
+            explanation: "Server handler nên kiểm tra `Context.current().isCancelled()` (hoặc đăng ký `CancellationListener`) trong các tác vụ dài để dừng xử lý sớm, giải phóng CPU/DB/IO thay vì làm tiếp công việc không còn ai nhận."
+          - id: C
+            answer: "Giả định server luôn chạy xong vì client không thể hủy RPC."
+            explanation: "gRPC truyền tín hiệu hủy qua HTTP/2 `RST_STREAM` về server; nếu server không kiểm tra `Context` thì code xử lý nặng phía dưới vẫn tiếp tục chạy gây lãng phí tài nguyên."
+          - id: D
+            answer: "Đổi cancellation thành status OK để client nhận response."
+            explanation: "Server không thể biến một RPC đã bị client hủy thành `OK` để ép client nhận response."
+        correctAnswerId: B
+      - index: 3
+        question: "Backend gRPC bị ngắt kết nối tạm thời; status nào thường phản ánh lỗi khả dụng dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`OUT_OF_RANGE` cho tham số vượt giới hạn hợp lệ."
+            explanation: "`OUT_OF_RANGE` dùng khi tham số nằm ngoài khoảng hợp lệ."
+          - id: B
+            answer: "`UNAVAILABLE` khi mất kết nối hoặc backend gián đoạn."
+            explanation: "`Status.Code.UNAVAILABLE` biểu thị dịch vụ tạm thời không truy cập được (mất kết nối, server restart, mạng gián đoạn) — đây cũng là mã lỗi đặc trưng có thể cân nhắc retry kèm backoff."
+          - id: C
+            answer: "`NOT_FOUND` cho thiếu đối tượng theo identifier."
+            explanation: "`NOT_FOUND` dùng khi không tìm thấy tài nguyên cụ thể (như ID sách không tồn tại), dù kết nối tới server vẫn thông suốt."
+          - id: D
+            answer: "`INVALID_ARGUMENT` cho lỗi cú pháp nội dung request."
+            explanation: "`INVALID_ARGUMENT` dùng cho dữ liệu yêu cầu không hợp lệ, không phải sự cố kết nối backend."
+        correctAnswerId: B
+      - index: 4
+        question: "Server xác thực được danh tính nhưng client thiếu quyền gọi method; status nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`UNAUTHENTICATED` cho client đã đăng nhập hợp lệ."
+            explanation: "`UNAUTHENTICATED` dùng khi client chưa có thông tin xác thực hợp lệ (thiếu hoặc sai token/credentials), không dùng khi đã xác thực xong danh tính."
+          - id: B
+            answer: "`CANCELLED` cho server từ chối quyền theo ACL."
+            explanation: "`CANCELLED` biểu thị thao tác bị hủy (thường từ phía caller hoặc hủy stream), không biểu thị lỗi phân quyền ACL."
+          - id: C
+            answer: "`DEADLINE_EXCEEDED` cho client thiếu role truy cập."
+            explanation: "`DEADLINE_EXCEEDED` biểu thị hết thời gian chờ của RPC, không liên quan đến phân quyền role."
+          - id: D
+            answer: "`PERMISSION_DENIED` cho yêu cầu không đủ quyền."
+            explanation: "`Status.Code.PERMISSION_DENIED` biểu thị danh tính đã được xác thực nhưng tài khoản không có đủ quyền thực thi RPC hoặc truy cập tài nguyên này (tương đương HTTP 403)."
+        correctAnswerId: D
+      - index: 5
+        question: "Client muốn gửi trace ID dạng chuỗi trong gRPC metadata; API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo `Metadata.Key` dùng `ASCII_STRING_MARSHALLER`."
+            explanation: "Với giá trị văn bản ASCII, tạo khóa qua `Metadata.Key.of(\"x-trace-id\", Metadata.ASCII_STRING_MARSHALLER)` và gắn vào `Metadata` bằng `metadata.put(key, traceId)`."
+          - id: B
+            answer: "Dùng `Status` description làm metadata request cố định."
+            explanation: "`Status` description dùng để mô tả thông báo lỗi khi kết thúc RPC từ server, không phải cơ chế truyền request metadata từ client."
+          - id: C
+            answer: "Tạo `Metadata.Key` với `BINARY_BYTE_MARSHALLER` cho ASCII key."
+            explanation: "`BINARY_BYTE_MARSHALLER` yêu cầu tên key kết thúc bằng `-bin` và kiểu dữ liệu `byte[]`, không dùng cho ASCII string key thông thường."
+          - id: D
+            answer: "Đưa trace ID vào field number 0 của Protobuf message."
+            explanation: "Trong Protocol Buffers, field tag bắt đầu từ `1` (field number `0` là bất hợp pháp), và metadata vận chuyển tách biệt khỏi payload Protobuf."
+        correctAnswerId: A
+      - index: 6
+        question: "Muốn gửi metadata dạng bytes qua gRPC, tên key phải tuân theo quy tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Key binary metadata có hậu tố `-bin` theo quy ước."
+            explanation: "Theo đặc tả HTTP/2 transport của gRPC, mọi binary metadata key bắt buộc phải kết thúc bằng hậu tố `-bin` (ví dụ `trace-token-bin`) để gRPC tự động mã hóa/giải mã Base64 an toàn trên HTTP/2 header."
+          - id: B
+            answer: "Key binary metadata bắt đầu bằng tiền tố `grpc-ascii-`."
+            explanation: "Không có quy ước tiền tố `grpc-ascii-` cho binary metadata (hơn nữa tiền tố `grpc-` được dành riêng cho giao thức gRPC)."
+          - id: C
+            answer: "Key binary metadata không được chứa dấu nối trong tên."
+            explanation: "Tên key binary metadata bắt buộc có dấu nối trong hậu tố `-bin` chứ không phải cấm dấu nối."
+          - id: D
+            answer: "Key binary metadata phải chứa tên đầy đủ Java service."
+            explanation: "Tên key metadata là chuỗi chữ thường hợp lệ theo HTTP/2 header, không bắt buộc phải chứa tên đầy đủ của Java service."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Interceptor, TLS, Độ tin cậy và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Cần đọc credential từ metadata trước khi chạy method RPC trên server, thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `ClientInterceptor` trên server để nhận HTTP response."
+            explanation: "`ClientInterceptor` chạy ở phía client khi gửi RPC đi, không chạy trên server để chặn request đến."
+          - id: B
+            answer: "Dùng `RowMapper` chuyển metadata thành entity và bind RPC."
+            explanation: "`RowMapper` thuộc Spring JDBC để ánh xạ `ResultSet`, không liên quan đến xử lý gRPC metadata."
+          - id: C
+            answer: "Dùng `ServerInterceptor` để kiểm tra call trước handler."
+            explanation: "`ServerInterceptor` (`interceptCall(ServerCall, Metadata, ServerCallHandler)`) chặn mọi lời gọi đến trên gRPC server trước khi chuyển vào handler, rất phù hợp để trích xuất token từ `Metadata`, xác thực và gắn vào gRPC `Context`."
+          - id: D
+            answer: "Dùng `StreamObserver.onNext()` để thay mọi bước xác thực."
+            explanation: "`StreamObserver.onNext()` nhận message payload trong thân handler chứ không chạy trước handler để kiểm tra metadata header."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn gắn authorization header cho nhiều lời gọi từ Java client, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt bearer token vào `Status.OK` của response observer."
+            explanation: "`Status.OK` thuộc kết quả trả về từ server khi kết thúc RPC, không phải nơi client gắn bearer token cho request gửi đi."
+          - id: B
+            answer: "Ghi authorization vào `ObjectName` của server MBean."
+            explanation: "`ObjectName` của MBean thuộc hệ thống giám sát JMX, không truyền header qua gRPC."
+          - id: C
+            answer: "Dùng `ClientInterceptor` đính kèm metadata cho RPC."
+            explanation: "`ClientInterceptor` (kết hợp `ForwardingClientCall.SimpleForwardingClientCall` ghi đè `start(responseListener, headers)`) cho phép tự động chèn bearer token vào `Metadata` cho mọi RPC đi qua `ManagedChannel` hoặc stub."
+          - id: D
+            answer: "Gắn metadata qua `ServerInterceptor` bên client nhận response."
+            explanation: "`ServerInterceptor` nằm ở phía server nhận call, không phải thành phần chèn header ở phía Java client."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi triển khai gRPC production, TLS chủ yếu giải quyết vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự cấp quyền truy cập mọi RPC sau khi bắt tay HTTP/2."
+            explanation: "TLS thực hiện mã hóa kênh truyền và xác thực ở tầng transport, không tự động cấp quyền (authorization) cho mọi RPC ở tầng ứng dụng."
+          - id: B
+            answer: "Làm Protobuf message không thể bị đọc bởi ứng dụng server."
+            explanation: "Ứng dụng server đích vẫn giải mã và đọc được Protobuf message sau khi kết thúc TLS; TLS chỉ bảo vệ dữ liệu trên đường truyền khỏi nghe lén/chỉnh sửa giữa đường."
+          - id: C
+            answer: "Bảo đảm RPC không thể lặp khi kết nối mạng bị gián đoạn."
+            explanation: "TLS không ngăn việc mạng bị ngắt hay ứng dụng gửi lặp khi retry; tính chống ghi lặp thuộc về idempotency ở tầng ứng dụng."
+          - id: D
+            answer: "Mã hóa kết nối và xác minh certificate của server."
+            explanation: "TLS mã hóa toàn bộ lưu lượng HTTP/2 giữa client và server và giúp client xác minh danh tính máy chủ đích thông qua chứng chỉ số (certificate) đáng tin cậy."
+        correctAnswerId: D
+      - index: 3
+        question: "Với mTLS giữa hai service gRPC, cơ chế xác thực nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client và server xác minh certificate của nhau."
+            explanation: "Mutual TLS (mTLS) yêu cầu xác thực hai chiều ngay trong bắt tay TLS: client kiểm tra certificate của server và server cũng yêu cầu xác minh certificate hợp lệ của client."
+          - id: B
+            answer: "Server xác minh client bằng tên DNS không cần certificate."
+            explanation: "mTLS xác minh danh tính client dựa trên client certificate được ký bởi CA tin cậy chứ không chỉ dựa vào tên DNS không có certificate."
+          - id: C
+            answer: "Server kiểm tra mật khẩu client còn client bỏ xác minh server."
+            explanation: "Trong mTLS chuẩn, cả hai phía đều xác minh certificate của nhau thay vì server kiểm tra mật khẩu còn client bỏ qua xác minh server."
+          - id: D
+            answer: "Client gửi API key trong protobuf rồi bỏ TLS cho transport."
+            explanation: "Bỏ TLS và gửi API key dạng thô sẽ làm lộ thông tin xác thực trên mạng, hoàn toàn trái ngược với mTLS."
+        correctAnswerId: A
+      - index: 4
+        question: "Ứng dụng muốn retry unary RPC có side effect, cần thiết kế gì để hạn chế ghi lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ thêm deadline dài để bảo đảm retry sẽ không phát sinh."
+            explanation: "Deadline dài chỉ giảm khả năng timeout chứ không ngăn được retry khi kết nối đứt giữa chừng hoặc `UNAVAILABLE`, cũng không bảo đảm chống ghi trùng."
+          - id: B
+            answer: "Retry mọi status với cùng payload vì gRPC tự rollback side effect."
+            explanation: "gRPC là giao thức truyền thông stateless ở tầng RPC, hoàn toàn không có cơ chế tự động rollback các side effect (như ghi DB) đã thực hiện trên server."
+          - id: C
+            answer: "Đặt idempotency key hoặc cơ chế deduplication cho thao tác ghi."
+            explanation: "Vì client có thể gặp timeout hoặc lỗi mạng sau khi server đã xử lý xong thao tác ghi, cần gửi kèm `idempotency key` kết hợp cơ chế kiểm tra/chống trùng (deduplication) phía server để retry an toàn."
+          - id: D
+            answer: "Đổi unary RPC sang server-streaming để không thể ghi trùng."
+            explanation: "Đổi sang server-streaming không làm mất side effect của request và không giải quyết bài toán chống trùng khi client gửi lại request."
+        correctAnswerId: C
+      - index: 5
+        question: "Muốn kiểm thử lỗi status, deadline và response thực từ gRPC service trong Spring, cách nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra file `.proto` mà không chạy implementation RPC."
+            explanation: "Chỉ kiểm tra file `.proto` không kiểm chứng được logic xử lý trong `*ImplBase`, `ServerInterceptor` hay mã `Status` trả về lúc chạy."
+          - id: B
+            answer: "Dùng generated stub gọi test server và assert status."
+            explanation: "Khởi chạy server kiểm thử (ví dụ `InProcessServerBuilder` hoặc test server với Spring context) rồi dùng chính generated client stub gọi qua `Channel` để assert response, `StatusRuntimeException` (mã `Status`), metadata và deadline mang lại độ tin cậy cao nhất."
+          - id: C
+            answer: "Mock generated DTO rồi suy ra interceptor server hoạt động."
+            explanation: "Mock generated DTO không chạy qua gRPC pipeline nên bỏ sót toàn bộ lỗi ở `ServerInterceptor`, chuyển đổi `Status` và serialization."
+          - id: D
+            answer: "Gọi HTTP JSON endpoint và coi như đã kiểm tra HTTP/2 gRPC."
+            explanation: "Gọi HTTP JSON endpoint không đi qua gRPC transport HTTP/2 hay hợp đồng Protobuf của service."
+        correctAnswerId: B

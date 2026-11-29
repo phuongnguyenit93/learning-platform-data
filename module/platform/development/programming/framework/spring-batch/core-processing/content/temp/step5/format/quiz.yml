@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Job, Step và Chunk-Oriented Processing"
+    questions:
+      - index: 0
+        question: "Trong Spring Batch, quan hệ đúng giữa Job và Step là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một Step dùng chung JobParameters cho nhiều Job khác"
+            explanation: "Sai vì Step là thành phần nằm bên trong Job, không dùng chung một bộ JobParameters độc lập tách khỏi JobExecution để điều phối nhiều Job khác nhau."
+          - id: B
+            answer: "Một Step quản lý nhiều JobInstance ở cùng thời điểm"
+            explanation: "Sai vì một JobInstance tương ứng với một lần thực thi logic của cả Job (gồm nhiều JobExecution/StepExecution), không phải đối tượng do một Step quản lý."
+          - id: C
+            answer: "Một JobExecution tự tạo Step mà không cần cấu hình"
+            explanation: "Sai vì cấu trúc các Step trong một Job phải được định nghĩa tường minh qua JobBuilder (như start(), next(), flow) chứ JobExecution không tự sinh Step."
+          - id: D
+            answer: "Một Job tổ chức luồng thực thi của các Step"
+            explanation: "Đúng vì Job là đơn vị đóng gói toàn bộ quy trình batch, điều phối thứ tự, phân nhánh điều kiện và luồng thực thi của một hoặc nhiều Step."
+        correctAnswerId: D
+      - index: 1
+        question: "Yếu tố nào nhận diện một `JobInstance` trong Spring Batch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ID của JobExecution vừa chạy và thời gian kết thúc"
+            explanation: "Sai vì JobExecution ID và thời gian kết thúc là thuộc tính của từng lượt chạy cụ thể (JobExecution), trong khi nhiều lượt chạy restart có thể thuộc cùng một JobInstance."
+          - id: B
+            answer: "Số lần retry và số record mà ItemReader đã đọc"
+            explanation: "Sai vì số lần retry hay số bản ghi đã đọc là thông số vận hành/thống kê trong StepExecution, không dùng để định danh JobInstance."
+          - id: C
+            answer: "Tên Step cùng thời gian khởi tạo của batch worker"
+            explanation: "Sai vì danh tính JobInstance gắn với cấp độ Job và tham số đầu vào của Job chứ không dựa vào tên Step hay thời gian tạo worker."
+          - id: D
+            answer: "Tên Job cùng các JobParameters được đánh dấu identifying"
+            explanation: "Đúng vì Spring Batch nhận diện một JobInstance duy nhất thông qua cặp tên Job (Job name) và tập hợp các JobParameters được đánh dấu là identifying."
+        correctAnswerId: D
+      - index: 2
+        question: "Job thất bại rồi được restart với cùng tham số định danh; quan hệ các lần chạy thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi lần restart tạo JobInstance với tên khác nhau"
+            explanation: "Sai vì khi restart với cùng tên Job và cùng identifying JobParameters, Spring Batch tái sử dụng đúng JobInstance cũ chứ không tạo JobInstance mới."
+          - id: B
+            answer: "Một JobInstance có thể có nhiều JobExecution"
+            explanation: "Đúng vì một JobInstance đại diện cho một thực thể chạy logic của Job với bộ tham số định danh; mỗi lần khởi chạy lại (restart) sau lỗi sẽ sinh thêm một JobExecution mới gắn với JobInstance đó."
+          - id: C
+            answer: "Một JobExecution cũ được tái sử dụng để ghi lại kết quả"
+            explanation: "Sai vì Spring Batch luôn giữ nguyên bản ghi JobExecution thất bại trước đó để lưu vết lịch sử và tạo một JobExecution mới cho lượt chạy lại."
+          - id: D
+            answer: "Các StepExecution được nối sang JobInstance mới"
+            explanation: "Sai vì StepExecution luôn thuộc về một JobExecution cụ thể nằm trong cùng JobInstance gốc, không tách sang JobInstance mới."
+        correctAnswerId: B
+      - index: 3
+        question: "Một JobParameters được đánh dấu non-identifying có tác động gì tới danh tính JobInstance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó khiến tất cả JobExecution dùng chung một transaction"
+            explanation: "Sai vì cờ identifying trên JobParameter chỉ kiểm soát việc tham gia khóa nhận diện JobInstance, không gộp transaction giữa các JobExecution."
+          - id: B
+            answer: "Nó trở thành khóa nhận diện StepExecution trong Job"
+            explanation: "Sai vì StepExecution được nhận diện theo Step name và JobExecution chứa nó, không dùng tham số non-identifying làm khóa."
+          - id: C
+            answer: "Nó được tự chuyển thành dữ liệu của ExecutionContext"
+            explanation: "Sai vì JobParameters và ExecutionContext là hai khái niệm tách biệt; tham số non-identifying vẫn nằm trong JobParameters chứ không tự biến thành ExecutionContext."
+          - id: D
+            answer: "Nó không tham gia xác định danh tính của JobInstance"
+            explanation: "Đúng vì tham số non-identifying (identifying=false) cho phép truyền thêm thông tin phụ (như timestamp hoặc correlation id) mà không làm thay đổi danh tính JobInstance khi đối chiếu trùng lặp hay restart."
+        correctAnswerId: D
+      - index: 4
+        question: "Vai trò quan trọng của `JobRepository` khi chạy Spring Batch là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Duy trì kết nối tới ItemReader xuyên các lần chạy"
+            explanation: "Sai vì kết nối vật lý tới nguồn dữ liệu của ItemReader do DataSource hoặc tài nguyên I/O của từng Step quản lý trong phạm vi lần chạy, không phải do JobRepository giữ xuyên suốt."
+          - id: B
+            answer: "Thực thi thao tác ghi dữ liệu thay cho ItemWriter"
+            explanation: "Sai vì việc ghi dữ liệu nghiệp vụ đầu ra thuộc trách nhiệm của ItemWriter, còn JobRepository lưu trữ siêu dữ liệu điều hành của batch."
+          - id: C
+            answer: "Lưu metadata các lần chạy và trạng thái để restart"
+            explanation: "Đúng vì JobRepository lưu bền vững JobInstance, JobExecution, StepExecution và ExecutionContext xuống DB, giúp theo dõi lịch sử chạy, ngăn chạy trùng và hỗ trợ restart từ checkpoint."
+          - id: D
+            answer: "Lưu payload nghiệp vụ thay cho các bảng của hệ thống"
+            explanation: "Sai vì JobRepository chỉ lưu trạng thái và thông số metadata của tiến trình batch (các bảng BATCH_*), không lưu toàn bộ dữ liệu payload nghiệp vụ thay cho bảng ứng dụng."
+        correctAnswerId: C
+      - index: 5
+        question: "Một bước chỉ gọi API dọn dữ liệu rồi kết thúc, không đọc từng item; kiểu Step nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chunk Step cần ItemReader để nhận từng record đầu vào"
+            explanation: "Sai vì Chunk Step phù hợp với mô hình đọc-xử lý-ghi theo từng item qua ItemReader/ItemProcessor/ItemWriter, sẽ cồng kềnh nếu tác vụ chỉ thực hiện một lệnh gọi API đơn lẻ."
+          - id: B
+            answer: "Tasklet Step thực thi công việc tùy biến theo lượt"
+            explanation: "Đúng vì Tasklet Step thực thi một công việc đơn giản hoặc tùy biến theo từng lần gọi execute() (trả về RepeatStatus.FINISHED khi xong), rất phù hợp cho dọn dẹp dữ liệu, gọi API hoặc chạy script."
+          - id: C
+            answer: "Partition Step chia task thành các dải khóa theo offset"
+            explanation: "Sai vì Partition Step dùng để chia nhỏ tập dữ liệu lớn theo dải khóa cho nhiều worker xử lý song song chứ không dành cho một bước gọi API dọn dẹp đơn lẻ."
+          - id: D
+            answer: "Flow Step cần ItemProcessor để điều hướng dữ liệu"
+            explanation: "Sai vì Flow Step dùng để nhóm và điều phối luồng các Step lồng nhau, không sử dụng ItemProcessor."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong chunk-oriented processing, thành phần nào xử lý biến đổi từng item trước khi ghi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ItemProcessor` biến đổi item sau khi Reader cung cấp"
+            explanation: "Đúng vì trong chu trình chunk-oriented, ItemReader đọc từng item, sau đó ItemProcessor nhận item để kiểm tra, làm giàu, chuyển đổi kiểu hoặc lọc (trả null) trước khi gom vào chunk cho ItemWriter."
+          - id: B
+            answer: "`JobLauncher` xác thực từng item trước khi commit"
+            explanation: "Sai vì JobLauncher chỉ chịu trách nhiệm khởi chạy Job với JobParameters, không tham gia xử lý từng item trong chunk."
+          - id: C
+            answer: "`ItemReader` thực hiện toàn bộ ghi batch khi đọc xong"
+            explanation: "Sai vì ItemReader chỉ có trách nhiệm đọc và trả về từng item đầu vào qua read(), không thực hiện việc ghi batch."
+          - id: D
+            answer: "`ItemWriter` lựa chọn chunk kế tiếp của JobRepository"
+            explanation: "Sai vì ItemWriter nhận Chunk kết quả đã xử lý để ghi ra đích (DB, file, API), không chọn chunk từ JobRepository."
+        correctAnswerId: A
+      - index: 7
+        question: "Một Step dùng chunk size 100; ý nghĩa gần đúng của thông số này là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xử lý rồi commit theo nhóm tối đa 100 item trong chunk"
+            explanation: "Đúng vì chunk size (commit-interval) quy định số lượng item tối đa được ItemReader đọc và ItemProcessor xử lý trong một transaction trước khi gom gửi cho ItemWriter ghi và commit."
+          - id: B
+            answer: "Quy định mỗi ItemReader trả về một List gồm 100 phần tử"
+            explanation: "Sai vì ItemReader.read() vẫn trả về từng item đơn lẻ T sau mỗi lần gọi; chính khung xử lý chunk của Step gọi read() lặp lại tối đa 100 lần để gom đủ chunk."
+          - id: C
+            answer: "Giới hạn JobRepository lưu tối đa 100 lần JobExecution"
+            explanation: "Sai vì JobRepository không giới hạn số JobExecution theo tham số chunk size của Step."
+          - id: D
+            answer: "Đặt tổng số item của toàn Job bằng đúng 100 record"
+            explanation: "Sai vì tổng số item của cả Job có thể lớn hơn hoặc nhỏ hơn 100 rất nhiều; Job sẽ xử lý qua nhiều chu kỳ chunk kế tiếp nhau cho đến khi ItemReader trả null."
+        correctAnswerId: A
+      - index: 8
+        question: "Với `ItemReader<T>`, giá trị trả về nào thường báo nguồn đã hết dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một item rỗng được truyền tới ItemProcessor tiếp theo"
+            explanation: "Sai vì trả về một đối tượng rỗng không báo hiệu hết dữ liệu; đối tượng đó vẫn bị đưa vào ItemProcessor và ItemWriter như một item hợp lệ."
+          - id: B
+            answer: "`null` từ `read()` biểu thị không còn item để đọc"
+            explanation: "Đúng vì theo hợp đồng của ItemReader<T>.read(), giá trị trả về null là tín hiệu chuẩn báo nguồn dữ liệu đã cạn để Step kết thúc vòng lặp đọc sau khi commit chunk hiện tại."
+          - id: C
+            answer: "Một `RepeatStatus.FINISHED` được trả từ `read()`"
+            explanation: "Sai vì RepeatStatus.FINISHED là kiểu trả về của Tasklet.execute(), không phải kiểu trả về của ItemReader.read()."
+          - id: D
+            answer: "Một `Chunk.empty()` được ghi ngay vào ItemWriter"
+            explanation: "Sai vì ItemReader.read() trả về từng phần tử kiểu T (hoặc null khi hết), không trả về đối tượng Chunk."
+        correctAnswerId: B
+      - index: 9
+        question: "Trong chunk step, `ItemProcessor` trả về `null` cho một item; điều gì diễn ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Item đó bị lọc khỏi dữ liệu đưa sang ItemWriter"
+            explanation: "Đúng vì theo hợp đồng của ItemProcessor, trả về null có nghĩa là item đó được lọc bỏ (filtered), không đưa vào danh sách đầu ra cho ItemWriter và sẽ được cộng vào bộ đếm filterCount của StepExecution."
+          - id: B
+            answer: "Item đó được chuyển thành item null khi gọi ItemWriter"
+            explanation: "Sai vì Spring Batch loại bỏ các kết quả null từ ItemProcessor nên ItemWriter sẽ không nhận phần tử null trong Chunk."
+          - id: C
+            answer: "Item đó được tính là lỗi retry và đọc lại từ đầu"
+            explanation: "Sai vì trả về null là hành vi lọc hợp lệ theo thiết kế chứ không ném exception nên không kích hoạt cơ chế retry."
+          - id: D
+            answer: "Item đó làm chunk rollback rồi kết thúc StepExecution"
+            explanation: "Sai vì việc lọc item không phải lỗi nên không làm rollback transaction chunk hay dừng StepExecution."
+        correctAnswerId: A
+      - index: 10
+        question: "Trong Spring Batch 5, phương thức `ItemWriter.write` nhận đối số kiểu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một JobParameters chứa định danh lần chạy cần ghi"
+            explanation: "Sai vì JobParameters được truyền khi khởi chạy Job qua JobLauncher, không phải tham số của phương thức ItemWriter.write."
+          - id: B
+            answer: "Một StepContribution chứa thông số cấu hình ItemReader"
+            explanation: "Sai vì StepContribution được dùng trong Tasklet.execute() để cập nhật bộ đếm và trạng thái bước, không phải đối số của ItemWriter.write."
+          - id: C
+            answer: "Một JobExecution để cập nhật metadata của JobRepository"
+            explanation: "Sai vì cập nhật metadata của JobExecution là nhiệm vụ của framework với JobRepository, không truyền vào ItemWriter.write."
+          - id: D
+            answer: "Một `Chunk` chứa các item đầu ra cần được ghi"
+            explanation: "Đúng vì từ Spring Batch 5, chữ ký phương thức của ItemWriter<T> đổi từ write(List<? extends T>) sang write(Chunk<? extends T> chunk) để truyền cả tập item lẫn thông tin liên quan đến chunk."
+        correctAnswerId: D
+      - index: 11
+        question: "Điều nào phân biệt item bị filter với item bị skip trong Spring Batch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Filter là reader lỗi; skip là processor trả về null"
+            explanation: "Sai vì filter xảy ra khi ItemProcessor trả về null có chủ đích; ngược lại, skip kích hoạt khi gặp exception được cấu hình cho phép bỏ qua ở Reader, Processor hoặc Writer."
+          - id: B
+            answer: "Filter là writer rollback; skip là writer commit bù"
+            explanation: "Sai vì filter không phải lỗi ghi của Writer và không gây rollback transaction chunk như cơ chế skip khi gặp lỗi."
+          - id: C
+            answer: "Filter là processor trả null; skip đi qua cơ chế lỗi"
+            explanation: "Đúng vì item bị filter là kết quả hợp lệ khi ItemProcessor trả null (tăng filterCount), còn item bị skip là do ném exception thuộc danh sách skippable và được xử lý qua cơ chế fault tolerance (rollback chunk, thử lại từng item và tăng skipCount)."
+          - id: D
+            answer: "Filter là commit lỗi; skip là reader kết thúc dữ liệu"
+            explanation: "Sai vì filter không phải lỗi commit, và reader trả null báo kết thúc nguồn dữ liệu chứ không phải skip."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Transaction, Retry, Skip và Idempotency"
+    questions:
+      - index: 0
+        question: "ItemWriter ghi dữ liệu DB trong transaction chunk rồi ném exception chưa xử lý; kết quả thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Writer commit phần đã ghi rồi chuyển sang chunk tiếp"
+            explanation: "Sai vì toàn bộ thao tác đọc/xử lý/ghi của một chunk nằm trong ranh giới một PlatformTransactionManager transaction; ngoại lệ chưa xử lý sẽ ngăn commit."
+          - id: B
+            answer: "Reader được coi đã hoàn tất và bỏ qua toàn bộ chunk"
+            explanation: "Sai vì khi gặp exception chưa xử lý ở Writer, chunk hiện tại bị xem là thất bại (khiến Step thất bại nếu không skip/retry) chứ không bỏ qua âm thầm."
+          - id: C
+            answer: "JobRepository đổi JobParameters để tạo JobInstance mới"
+            explanation: "Sai vì lỗi runtime trong Step không làm JobRepository tự đổi JobParameters để sinh JobInstance mới."
+          - id: D
+            answer: "Transaction của chunk hiện tại bị rollback khi xảy ra lỗi"
+            explanation: "Đúng vì theo mặc định, mỗi chunk chạy trong một transaction; nếu ItemWriter ném exception không được bắt/skip/retry, transaction của chunk hiện tại sẽ rollback toàn bộ thay đổi DB trong chunk đó."
+        correctAnswerId: D
+      - index: 1
+        question: "Gọi dịch vụ ngoài nhận HTTP 503 tạm thời khi xử lý item; chiến lược fault tolerance nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng chunk size để dịch vụ ngoài xử lý nhanh hơn"
+            explanation: "Sai vì tăng chunk size khiến mỗi chunk chứa nhiều item hơn, nếu gặp HTTP 503 ở cuối chunk sẽ phải rollback và xử lý lại phạm vi lớn hơn chứ không khắc phục lỗi tạm thời."
+          - id: B
+            answer: "Retry có backoff và giới hạn lượt cho lỗi tạm thời"
+            explanation: "Đúng vì HTTP 503 là lỗi tạm thời (transient fault); cấu hình retry với số lần tối đa (retryLimit) và BackOffPolicy (như exponential backoff) cho phép dịch vụ ngoài có thời gian hồi phục mà không treo vô hạn."
+          - id: C
+            answer: "Chuyển lỗi 503 thành giá trị `null` trong ItemReader"
+            explanation: "Sai vì biến lỗi 503 thành null trong ItemReader sẽ khiến Step hiểu nhầm là hết dữ liệu và dừng sớm, làm mất toàn bộ phần dữ liệu còn lại."
+          - id: D
+            answer: "Skip dữ liệu và ghi nhận là thành công ngay lần đầu"
+            explanation: "Sai vì skip ngay ở lần đầu gặp lỗi tạm thời 503 có thể bỏ sót các bản ghi hoàn toàn hợp lệ chỉ vì mạng hoặc dịch vụ đích bận nhất thời."
+        correctAnswerId: B
+      - index: 2
+        question: "Dữ liệu đầu vào sai định dạng cố hữu, retry không thể sửa được; xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Skip item theo chính sách và ghi thông tin để rà soát"
+            explanation: "Đúng vì lỗi dữ liệu hỏng định dạng là lỗi cố hữu (non-transient) mà retry cũng thất bại; cấu hình skip theo loại exception (như FlatFileParseException) kèm SkipListener để ghi log/bảng lỗi giúp job tiếp tục chạy các bản ghi sạch và có dữ liệu đối soát."
+          - id: B
+            answer: "Retry item liên tục để chờ dữ liệu tự đổi định dạng"
+            explanation: "Sai vì retry liên tục một bản ghi sai cú pháp chỉ lãng phí tài nguyên, chạm ngưỡng retryLimit rồi làm sập Step."
+          - id: C
+            answer: "Tăng số partition để biến lỗi parse thành dữ liệu hợp lệ"
+            explanation: "Sai vì chia nhỏ partition chỉ phân bổ lại dữ liệu cho nhiều luồng/worker chứ không tự sửa được bản ghi sai định dạng."
+          - id: D
+            answer: "Bật restart để lần chạy mới tự tạo schema khác"
+            explanation: "Sai vì restart chỉ chạy lại JobExecution từ checkpoint với cùng logic Step, không tự thay đổi schema hay làm dữ liệu sai trở thành hợp lệ."
+        correctAnswerId: A
+      - index: 3
+        question: "`skipLimit` trong Step fault-tolerant được dùng để quản lý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn số Step được khởi động trong một JobInstance"
+            explanation: "Sai vì số lượng Step trong một Job được cố định bởi cấu hình Job flow chứ không bị giới hạn bởi skipLimit."
+          - id: B
+            answer: "Giới hạn số commit thành công của mỗi JobExecution"
+            explanation: "Sai vì skipLimit không đếm số lần commit thành công của JobExecution."
+          - id: C
+            answer: "Giới hạn số lỗi item được phép skip trong Step"
+            explanation: "Đúng vì skipLimit xác định tổng số lượng item lỗi tối đa được phép bỏ qua trong phạm vi một StepExecution; nếu vượt quá ngưỡng này, Step sẽ dừng và đánh dấu FAILED."
+          - id: D
+            answer: "Giới hạn thời gian chờ xử lý lỗi của một ItemReader"
+            explanation: "Sai vì skipLimit đếm số lượng bản ghi bị bỏ qua do exception skippable, không phải thời gian timeout của ItemReader."
+        correctAnswerId: C
+      - index: 4
+        question: "Một lỗi được cấu hình cả retry lẫn skip; khi các lượt retry đã cạn, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JobRepository tự tạo JobInstance mới để thử lại item"
+            explanation: "Sai vì khi hết retry, framework vẫn xử lý ngay trong lần chạy Step hiện tại bằng skip hoặc fail Step, không tạo JobInstance mới."
+          - id: B
+            answer: "ItemProcessor được bỏ qua cho các chunk còn lại"
+            explanation: "Sai vì Step vẫn tiếp tục chạy ItemProcessor cho các chunk hợp lệ còn lại nếu item lỗi được skip thành công."
+          - id: C
+            answer: "Item được commit thành công dù Writer vẫn báo lỗi"
+            explanation: "Sai vì không thể commit một item khi Writer vẫn ném lỗi; nếu không skip được thì transaction sẽ rollback và Step thất bại."
+          - id: D
+            answer: "Item có thể được skip nếu còn trong chính sách skip"
+            explanation: "Đúng vì trong fault-tolerant Step, nếu exception thuộc cả retryable và skippable, khi đã dùng hết số lượt retry mà vẫn lỗi thì Spring Batch sẽ chuyển sang kiểm tra SkipPolicy/skipLimit để skip item đó nếu còn hạn mức."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong processor có lời gọi trừ tiền qua HTTP ngoài DB transaction; rủi ro khi rollback rồi retry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giao dịch HTTP được rollback cùng transaction JDBC"
+            explanation: "Sai vì giao dịch HTTP tới dịch vụ bên ngoài không nằm trong phạm vi quản lý của JDBC/DB PlatformTransactionManager nên không tự động rollback khi DB rollback."
+          - id: B
+            answer: "JobRepository sẽ tự hoàn tiền khi chunk thất bại"
+            explanation: "Sai vì JobRepository chỉ lưu siêu dữ liệu trạng thái batch, không biết gì về nghiệp vụ trừ tiền để tự thực hiện bù trừ/hoàn tiền."
+          - id: C
+            answer: "Spring Batch hủy HTTP request đã gửi trước lượt retry"
+            explanation: "Sai vì HTTP request đã hoàn thành ở phía server đối tác trước khi chunk rollback nên không thể thu hồi bằng cách hủy request."
+          - id: D
+            answer: "Tác động ngoài DB có thể lặp và cần khóa idempotency"
+            explanation: "Đúng vì khi chunk rollback và Spring Batch đọc/xử lý lại các item trong chunk đó hoặc retry item, lời gọi HTTP trừ tiền có thể bị gửi lại lần thứ hai; do đó cần khóa idempotency ở dịch vụ đích hoặc tách thành mô hình outbox/hai pha an toàn."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi cần quyết định skip theo loại và nội dung exception, thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JobParameters` định nghĩa cách skip từng hàng lỗi"
+            explanation: "Sai vì JobParameters chứa tham số đầu vào lúc khởi chạy Job, không phải nơi cài đặt logic đánh giá exception."
+          - id: B
+            answer: "`RetryPolicy` tự ghi item hợp lệ khi Reader bị lỗi"
+            explanation: "Sai vì RetryPolicy quyết định có thử lại thao tác lỗi hay không, không quyết định chính sách skip cũng như không tự ghi item."
+          - id: C
+            answer: "`SkipPolicy` xác định có cho phép skip lỗi cụ thể"
+            explanation: "Đúng vì SkipPolicy (với phương thức shouldSkip(Throwable t, long skipCount)) cho phép tùy biến logic kiểm tra cả kiểu ngoại lệ, thông điệp/nguyên nhân gốc và bộ đếm skip hiện tại."
+          - id: D
+            answer: "`ItemStream` chỉ định nhóm exception để rollback"
+            explanation: "Sai vì ItemStream quản lý vòng đời mở/cập nhật checkpoint/đóng tài nguyên trạng thái của Reader/Writer, không quyết định chính sách skip hay rollback."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "ExecutionContext, Restart và Flow điều kiện"
+    questions:
+      - index: 0
+        question: "Một Step phải restart từ điểm đã checkpoint sau lỗi; ItemReader có state nên hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu vị trí đọc vào ExecutionContext ở checkpoint"
+            explanation: "Đúng vì các stateful ItemReader (như FlatFileItemReader hay JdbcCursorItemReader kế thừa ItemStreamSupport) lưu vị trí/offset đã đọc vào ExecutionContext tại mỗi lần commit chunk để restart đúng điểm dừng."
+          - id: B
+            answer: "Chỉ dựa vào bộ nhớ của ItemReader trong JVM trước"
+            explanation: "Sai vì dữ liệu trong bộ nhớ JVM sẽ bị xóa sạch nếu tiến trình batch sập hoặc khởi động lại trên node khác."
+          - id: C
+            answer: "Đổi tên Job để dữ liệu bắt đầu từ offset mới"
+            explanation: "Sai vì đổi tên Job tạo ra một JobInstance hoàn toàn khác chứ không tiếp tục tiến trình checkpoint của lần chạy cũ."
+          - id: D
+            answer: "Đặt vị trí đọc trong ThreadLocal của worker đang chạy"
+            explanation: "Sai vì ThreadLocal chỉ tồn tại trong bộ nhớ của thread đang chạy, không được lưu bền vững vào JobRepository để khôi phục sau sự cố."
+        correctAnswerId: A
+      - index: 1
+        question: "`ExecutionContext` của Spring Batch được sử dụng chủ yếu cho mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu transaction đang mở giữa nhiều ItemWriter"
+            explanation: "Sai vì quản lý kết nối/transaction đang mở thuộc về PlatformTransactionManager và DataSource, không phải ExecutionContext."
+          - id: B
+            answer: "Thay thế các tham số identifying của JobInstance"
+            explanation: "Sai vì ExecutionContext lưu trạng thái tiến độ nội bộ trong quá trình chạy, không thay thế các tham số đầu vào identifying dùng để định danh JobInstance."
+          - id: C
+            answer: "Lưu state dạng key-value phục vụ khôi phục tiến độ"
+            explanation: "Đúng vì ExecutionContext là cấu trúc bản đồ key-value được JobRepository serialize và lưu bền vững theo từng JobExecution/StepExecution để chia sẻ dữ liệu và khôi phục tiến độ khi restart."
+          - id: D
+            answer: "Định nghĩa kiểu dữ liệu Java đầu vào của ItemReader"
+            explanation: "Sai vì kiểu dữ liệu đầu vào của ItemReader<T> do generic type Java quyết định tại thời điểm biên dịch."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong hợp đồng `ItemStream`, phương thức nào thường lưu checkpoint state khi xử lý chunk?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`read()` ghi trực tiếp trạng thái của JobRepository"
+            explanation: "Sai vì read() chỉ có trách nhiệm đọc và trả về item tiếp theo; việc lưu checkpoint đồng bộ theo chu kỳ commit được thực hiện qua ItemStream."
+          - id: B
+            answer: "`update(ExecutionContext)` cập nhật state cần lưu"
+            explanation: "Đúng vì framework gọi ItemStream.update(ExecutionContext) trước khi commit transaction chunk để thành phần có state ghi các khóa tiến độ mới nhất vào ExecutionContext."
+          - id: C
+            answer: "`close()` chuyển offset vào JobParameters identifying"
+            explanation: "Sai vì close() chỉ giải phóng tài nguyên (file handle, cursor) khi Step kết thúc, và không sửa được JobParameters vốn bất biến."
+          - id: D
+            answer: "`open(ExecutionContext)` ghi các dữ liệu vừa commit"
+            explanation: "Sai vì open(ExecutionContext) dùng để mở tài nguyên và đọc lại state đã lưu khi bắt đầu hoặc restart Step, không phải nơi ghi checkpoint sau từng chunk."
+        correctAnswerId: B
+      - index: 3
+        question: "Một Job đã `COMPLETED`; chạy lại tên Job và identifying parameters cũ bằng JobLauncher thường ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JobInstance hoàn tất nên launcher từ chối chạy lại"
+            explanation: "Đúng vì một JobInstance chỉ chạy thành công tối đa một lần; khi gọi JobLauncher với tên Job và identifying JobParameters của JobInstance đã COMPLETED, launcher sẽ ném JobInstanceAlreadyCompleteException."
+          - id: B
+            answer: "JobParameters cũ tự tăng một đơn vị ở mỗi lần launcher"
+            explanation: "Sai vì Spring Batch chỉ tự tăng tham số nếu ứng dụng cấu hình và gọi JobParametersIncrementer (như RunIdIncrementer) một cách tường minh trước khi launch."
+          - id: C
+            answer: "JobExecution trước đó bị reset để chạy lại từ đầu"
+            explanation: "Sai vì JobExecution đã COMPLETED là bản ghi lịch sử bất biến trong JobRepository, không bị reset để chạy lại."
+          - id: D
+            answer: "JobInstance cũ tạo StepExecution mới với status STARTED"
+            explanation: "Sai vì không thể tạo thêm JobExecution/StepExecution mới cho một JobInstance đã đạt trạng thái COMPLETED."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn xử lý ngày mới như một JobInstance khác, cách dùng JobParameters nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ ngày cũ và đổi giá trị một tham số non-identifying"
+            explanation: "Sai vì tham số non-identifying không tham gia xác định danh tính JobInstance nên giữ ngày cũ sẽ khiến JobLauncher nhận diện là cùng một JobInstance cũ."
+          - id: B
+            answer: "Truyền tham số ngày identifying với giá trị khác"
+            explanation: "Đúng vì thay đổi giá trị của một tham số identifying (ví dụ businessDate=2026-11-28) tạo ra tổ hợp khóa định danh mới, khiến Spring Batch khởi tạo JobInstance riêng cho ngày mới."
+          - id: C
+            answer: "Chỉ đổi tên ItemReader bên trong cấu hình Step"
+            explanation: "Sai vì tên bean ItemReader không thuộc về khóa nhận diện JobInstance trong JobRepository."
+          - id: D
+            answer: "Chỉ chỉnh timeout của JobLauncher trước khi chạy"
+            explanation: "Sai vì cấu hình timeout của JobLauncher chỉ ảnh hưởng hành vi chờ, không làm thay đổi danh tính JobInstance."
+        correctAnswerId: B
+      - index: 5
+        question: "Để lấy JobParameters vào cấu hình ItemReader theo từng lần chạy, bean nên dùng scope nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Prototype` để sao chép JobInstance khi mỗi item tới"
+            explanation: "Sai vì @Prototype tạo instance mới mỗi lần được gọi từ container chứ không gắn vòng đời với từng StepExecution và không hỗ trợ late-binding biểu thức #{jobParameters[...]} mặc định."
+          - id: B
+            answer: "`@Singleton` để giữ tham số của JobExecution đầu tiên"
+            explanation: "Sai vì @Singleton khởi tạo bean một lần khi ứng dụng bật, lúc đó chưa có JobParameters hoặc sẽ giữ cứng tham số của lần chạy đầu tiên."
+          - id: C
+            answer: "`@Configuration` để truyền tham số qua field static"
+            explanation: "Sai vì gán tham số vào field static trên lớp @Configuration gây xung đột dữ liệu giữa các lần chạy đồng thời và mất tính cách ly theo Step."
+          - id: D
+            answer: "`@StepScope` để late-bind giá trị tham số khi Step chạy"
+            explanation: "Đúng vì @StepScope tạo bean trễ (lazy/proxy) riêng cho mỗi StepExecution, cho phép inject trực tiếp giá trị động từ #{jobParameters['...']} hoặc #{stepExecutionContext['...']}."
+        correctAnswerId: D
+      - index: 6
+        question: "Step đang restart và ItemReader cần đọc lại checkpoint đã lưu; bước nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng ExitStatus để suy ra offset từ tên Job"
+            explanation: "Sai vì ExitStatus chỉ mô tả mã kết thúc của Step/Job, không chứa vị trí hay con trỏ đọc dữ liệu của ItemReader."
+          - id: B
+            answer: "Khôi phục state từ ExecutionContext khi `open`"
+            explanation: "Đúng vì khi restart, Step nạp ExecutionContext từ lần chạy trước và truyền vào ItemStream.open(ExecutionContext) để ItemReader đọc lại vị trí/offset và nhảy tới đúng bản ghi tiếp theo."
+          - id: C
+            answer: "Tạo `JobInstance` mới để reset checkpoint"
+            explanation: "Sai vì tạo JobInstance mới sẽ chạy lại từ đầu như một thực thể độc lập thay vì khôi phục checkpoint của lần chạy lỗi."
+          - id: D
+            answer: "Đặt lại `readCount` về 0 trước khi chạy tiếp"
+            explanation: "Sai vì reset readCount về 0 làm mất thông tin tiến độ và có nguy cơ đọc lại từ bản ghi đầu tiên."
+        correctAnswerId: B
+      - index: 7
+        question: "Trong `StepExecution`, thống kê nào phản ánh tiến độ xử lý item?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`gridSize`, `chunkSize` và tên JobParameters"
+            explanation: "Sai vì gridSize, chunkSize và JobParameters là tham số cấu hình đầu vào, không phản ánh số liệu tiến độ thực tế đã xử lý."
+          - id: B
+            answer: "`poolSize`, `threadPriority` và số consumer"
+            explanation: "Sai vì poolSize hay threadPriority là thông số cấu hình luồng thực thi chứ không phải bộ đếm item trong StepExecution."
+          - id: C
+            answer: "`readCount`, `writeCount` và số lượng skip"
+            explanation: "Đúng vì StepExecution lưu trực tiếp các bộ đếm tiến độ gồm readCount, writeCount, filterCount, commitCount, rollbackCount và readSkipCount/processSkipCount/writeSkipCount."
+          - id: D
+            answer: "`exitCode`, `cronExpression` và tên scheduler"
+            explanation: "Sai vì cronExpression hay tên scheduler thuộc tầng lập lịch kích hoạt Job, không nằm trong thống kê item của StepExecution."
+        correctAnswerId: C
+      - index: 8
+        question: "Sự khác biệt giữa `BatchStatus` và `ExitStatus` trong Spring Batch là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "BatchStatus mô tả trạng thái chạy; ExitStatus dùng cho flow"
+            explanation: "Đúng vì BatchStatus là enum phản ánh trạng thái vận hành của framework (STARTED, COMPLETED, FAILED, STOPPED), còn ExitStatus là chuỗi mã kết thúc có thể tùy biến dùng để điều hướng luồng chuyển tiếp giữa các Step trong Job flow."
+          - id: B
+            answer: "BatchStatus lưu checkpoint; ExitStatus quyết định số retry"
+            explanation: "Sai vì checkpoint được lưu trong ExecutionContext, còn số lần retry do RetryPolicy quản lý."
+          - id: C
+            answer: "BatchStatus chọn Reader; ExitStatus giữ tất cả JobParameters"
+            explanation: "Sai vì BatchStatus không chọn ItemReader và ExitStatus không lưu trữ danh sách JobParameters."
+          - id: D
+            answer: "BatchStatus xác định chunk size; ExitStatus là transaction ID"
+            explanation: "Sai vì chunk size là cấu hình Step và transaction ID thuộc tầng quản lý giao dịch CSDL, không phải BatchStatus/ExitStatus."
+        correctAnswerId: A
+      - index: 9
+        question: "Muốn chạy Step B chỉ khi Step A trả exit code `COMPLETED WITH SKIPS`, nên dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi JobParameters để mỗi Step tự khởi chạy Step B"
+            explanation: "Sai vì JobParameters chỉ xác định danh tính và tham số đầu vào khi khởi chạy Job, không dùng để rẽ nhánh giữa Step A và Step B đang chạy."
+          - id: B
+            answer: "Điều kiện chuyển luồng dựa trên ExitStatus của Step A"
+            explanation: "Đúng vì Spring Batch Job flow dùng cú pháp on(\"COMPLETED WITH SKIPS\").to(stepB) để đối chiếu ExitStatus (exitCode) trả về từ Step A và quyết định có chuyển sang Step B hay không."
+          - id: C
+            answer: "Chuyển flow theo tên ItemWriter đã chạy trong Step A"
+            explanation: "Sai vì cấu trúc điều hướng flow trong JobBuilder đối chiếu trên ExitStatus của Step hoặc JobExecutionDecider, không dựa vào tên lớp ItemWriter."
+          - id: D
+            answer: "Kiểm giá trị chunkSize của Step A trước khi tạo Job"
+            explanation: "Sai vì chunkSize là hằng số cấu hình trước khi chạy, không phản ánh kết quả có skip hay không sau khi Step A thực thi."
+        correctAnswerId: B
+      - index: 10
+        question: "Với Step A thành công rồi Step B thất bại, restart Job thường xử lý Step A thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lại Step A trong một JobInstance vừa tạo mới"
+            explanation: "Sai vì restart Job sử dụng lại chính JobInstance cũ (nơi Step A đã có trạng thái COMPLETED) chứ không tạo JobInstance mới."
+          - id: B
+            answer: "Rollback các commit của Step A ở lần chạy trước"
+            explanation: "Sai vì các chunk của Step A đã commit bền vững vào DB ở lần chạy trước, Spring Batch không rollback ngược những Step đã COMPLETED."
+          - id: C
+            answer: "Bỏ qua Step A đã hoàn tất nếu không bật chạy lại"
+            explanation: "Đúng vì khi restart một JobInstance, JobRepository nhận thấy Step A đã COMPLETED và bỏ qua nó (trừ khi cấu hình allowStartIfComplete(true)), bắt đầu thực thi tiếp từ Step B."
+          - id: D
+            answer: "Đổi Step A thành Tasklet trước khi thực thi Step B"
+            explanation: "Sai vì restart giữ nguyên cấu trúc định nghĩa các Step trong Job, không tự biến đổi loại Step."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Song song hóa, Vận hành, Kiểm thử và Giám sát"
+    questions:
+      - index: 0
+        question: "Trong partitioned Step, `Partitioner` cung cấp gì cho các worker?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một ItemWriter đồng bộ ghi cho tất cả partition từ xa"
+            explanation: "Sai vì Partitioner chỉ chia siêu dữ liệu phân hoạch trước khi chạy, không tạo ItemWriter dùng chung cho tất cả worker."
+          - id: B
+            answer: "Một JobInstance mới cho từng record dữ liệu vừa nhận"
+            explanation: "Sai vì mọi worker partition cùng chạy bên trong một JobInstance và một JobExecution duy nhất, mỗi partition tạo một StepExecution con."
+          - id: C
+            answer: "Các ExecutionContext riêng mô tả phần dữ liệu mỗi partition"
+            explanation: "Đúng vì Partitioner.partition(gridSize) trả về Map các ExecutionContext chứa thông tin ranh giới dữ liệu (như minId, maxId hoặc tên file) cho từng worker StepExecution."
+          - id: D
+            answer: "Một transaction dùng chung cho tất cả các StepExecution"
+            explanation: "Sai vì mỗi worker StepExecution tự quản lý ranh giới transaction chunk độc lập với các partition khác."
+        correctAnswerId: C
+      - index: 1
+        question: "Chia xử lý theo `customerId` range, làm gì để tránh ghi/đọc trùng giữa partition?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gán các dải dữ liệu không chồng nhau cho từng partition"
+            explanation: "Đúng vì chia theo các khoảng khóa rời nhau (disjoint ranges, ví dụ [1..1000], [1001..2000]) bảo đảm mỗi bản ghi chỉ thuộc về đúng một partition, tránh xử lý lặp hoặc xung đột ghi."
+          - id: B
+            answer: "Ghi trực tiếp chung vào cùng vùng file không có khóa"
+            explanation: "Sai vì nhiều luồng/worker ghi đồng thời không khóa vào cùng một vùng file sẽ gây trộn lẫn byte, hỏng định dạng hoặc mất dữ liệu."
+          - id: C
+            answer: "Đổi executionId sau mỗi chunk để bỏ kiểm tra dải"
+            explanation: "Sai vì executionId chỉ là mã định danh nội bộ của JobRepository, không phân tách phạm vi dữ liệu mà ItemReader đọc."
+          - id: D
+            answer: "Để các partition đọc chung toàn bộ bảng rồi tự lọc sau"
+            explanation: "Sai vì để mọi partition đọc toàn bộ bảng rồi tự lọc gây lãng phí I/O gấp N lần và dễ sai sót nếu logic lọc không nhất quán."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi tăng xử lý song song bằng multi-threaded Step, rủi ro cần kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Reader và Writer chia sẻ state có thể không thread-safe"
+            explanation: "Đúng vì trong multi-threaded Step, nhiều luồng cùng gọi một instance ItemReader/ItemWriter; các reader giữ con trỏ trạng thái (như FlatFileItemReader hay JdbcCursorItemReader) không thread-safe nếu không bọc đồng bộ hóa hoặc dùng reader an toàn luồng."
+          - id: B
+            answer: "JobRepository sẽ mất khả năng tạo StepExecution mới"
+            explanation: "Sai vì JobRepository hỗ trợ cập nhật metadata cho StepExecution bình thường miễn là DataSource/cấu hình đồng bộ phù hợp."
+          - id: C
+            answer: "BatchStatus không còn được lưu sau Step hoàn tất"
+            explanation: "Sai vì framework vẫn cập nhật BatchStatus của StepExecution khi Step đa luồng hoàn tất hoặc thất bại."
+          - id: D
+            answer: "JobParameters identifying tự đổi giữa các thread"
+            explanation: "Sai vì JobParameters là bất biến (immutable) trong suốt vòng đời JobExecution, không tự thay đổi giữa các thread."
+        correctAnswerId: A
+      - index: 3
+        question: "So với partitioning, split flow chủ yếu song song ở cấp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lại một ItemReader ở nhiều transaction lồng nhau"
+            explanation: "Sai vì split flow không chia nhỏ một ItemReader vào các transaction lồng nhau."
+          - id: B
+            answer: "Chia bản ghi của một chunk theo khóa partition"
+            explanation: "Sai vì chia bản ghi theo khóa dữ liệu trong cùng một loại Step là cơ chế của partitioning, không phải split flow."
+          - id: C
+            answer: "Chạy đồng thời các nhánh flow/Step độc lập"
+            explanation: "Đúng vì split flow (split(taskExecutor).add(flow1, flow2)) chạy song song ở cấp độ các nhánh Flow hoặc Step độc lập về nghiệp vụ trên nhiều thread."
+          - id: D
+            answer: "Tạo lại metadata của mỗi JobInstance khi commit"
+            explanation: "Sai vì split flow điều phối thực thi song song các nhánh bước xử lý, không tạo lại metadata JobInstance mỗi lần commit."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi Step ghi file và DB qua hai hệ tài nguyên không cùng transaction, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Writer file đồng bộ commit với transaction JDBC"
+            explanation: "Sai vì file hệ điều hành không tham gia giao dịch JDBC thông thường; ItemWriter ghi file có cơ chế buffer riêng nhưng không phải commit 2-phase chuẩn với DB."
+          - id: B
+            answer: "JobRepository bảo đảm atomicity giữa file và DB"
+            explanation: "Sai vì JobRepository chỉ lưu trạng thái batch trong DB của nó, không cung cấp giao dịch phân tán (XA/2PC) giữa hệ thống file và cơ sở dữ liệu."
+          - id: C
+            answer: "Transaction JDBC sẽ tự rollback nội dung đã ghi ra file"
+            explanation: "Sai vì khi transaction JDBC rollback, nội dung đã flush ra file trên đĩa không tự động biến mất nếu không có cơ chế dọn bù hoặc ghi tạm."
+          - id: D
+            answer: "Rollback một bên không bảo đảm đảo ngược bên còn lại"
+            explanation: "Đúng vì ghi file và DB qua hai resource manager không nằm trong cùng transaction nguyên tử; nếu một bên lỗi và rollback, bên kia có thể đã ghi xong nên cần thiết kế file tạm/rename sau commit hoặc cơ chế bù trừ idempotent."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi cần dừng Job đang chạy qua `JobOperator.stop`, kỳ vọng hợp lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu dừng để job kết thúc ở điểm an toàn phù hợp"
+            explanation: "Đúng vì JobOperator.stop(executionId) gửi tín hiệu dừng hợp tác (set trạng thái STOPPING) để Step hoàn tất chunk/bước hiện tại, lưu checkpoint và dừng ở trạng thái STOPPED an toàn để có thể restart sau."
+          - id: B
+            answer: "Buộc JVM dừng và hủy dữ liệu tại transaction hiện tại"
+            explanation: "Sai vì dừng qua JobOperator là dừng có kiểm soát (graceful stop) ở ranh giới chunk/tasklet, không giết đột ngột tiến trình JVM."
+          - id: C
+            answer: "Xóa metadata JobExecution ngay khi có lệnh dừng"
+            explanation: "Sai vì metadata JobExecution được giữ nguyên với trạng thái STOPPED và ExecutionContext checkpoint nhằm phục vụ truy vết và restart."
+          - id: D
+            answer: "Bắt đầu JobInstance mới rồi chuyển toàn bộ state sang"
+            explanation: "Sai vì lệnh stop chỉ dừng JobExecution hiện tại, không tự tạo JobInstance mới."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong test Spring Batch, `@SpringBatchTest` hỗ trợ chủ yếu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển các Step chunk thành Tasklet trước khi chạy"
+            explanation: "Sai vì @SpringBatchTest giữ nguyên cấu hình thật của các Step (chunk hoặc tasklet), không tự chuyển đổi loại Step."
+          - id: B
+            answer: "Thay tất cả ItemReader bằng một bộ dữ liệu ngẫu nhiên"
+            explanation: "Sai vì @SpringBatchTest không thay thế ItemReader bằng dữ liệu ngẫu nhiên; việc chuẩn bị dữ liệu đầu vào thuộc phần fixture test."
+          - id: C
+            answer: "Cung cấp tiện ích để chạy Job hoặc Step khi kiểm thử"
+            explanation: "Đúng vì annotation @SpringBatchTest tự động đăng ký các bean tiện ích như JobLauncherTestUtils và JobRepositoryTestUtils giúp khởi chạy riêng từng Job/Step và dọn metadata khi test."
+          - id: D
+            answer: "Tạo fixture và reset DB ngay cả khi thiếu cấu hình"
+            explanation: "Sai vì test vẫn cần cấu hình DataSource/JobRepository và schema hợp lệ để các tiện ích test hoạt động."
+        correctAnswerId: C
+      - index: 7
+        question: "Muốn kiểm riêng một Step của Job trong integration test, tiện ích nào có thể sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`StepExecution.getStepName` để chạy Step đích"
+            explanation: "Sai vì StepExecution.getStepName() chỉ là getter trả về chuỗi tên của một đối tượng StepExecution đã tồn tại, không khởi chạy Step."
+          - id: B
+            answer: "`JobLauncherTestUtils.launchStep` để chạy Step đích"
+            explanation: "Đúng vì JobLauncherTestUtils cung cấp phương thức launchStep(stepName, ...) cho phép chạy cô lập một Step cụ thể trong Job và trả về JobExecution chứa StepExecution để kiểm chứng."
+          - id: C
+            answer: "`ItemWriter.writeStep` để chạy Step đích"
+            explanation: "Sai vì ItemWriter không có phương thức writeStep để chạy độc lập một Step."
+          - id: D
+            answer: "`JobRepositoryTestUtils.launchStep` để chạy Step đích"
+            explanation: "Sai vì JobRepositoryTestUtils dùng để tạo hoặc xóa dữ liệu metadata JobExecution trong DB test, không dùng để khởi chạy Step."
+        correctAnswerId: B
+      - index: 8
+        question: "Một bài test restart cho Job cần chứng minh điều gì để bắt lỗi duplicate processing?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số CPU của lần chạy lại thấp hơn lần chạy ban đầu"
+            explanation: "Sai vì mức CPU cao hay thấp không chứng minh dữ liệu đầu ra có bị nhân đôi hay bỏ sót sau khi restart hay không."
+          - id: B
+            answer: "JobInstance mới được tạo sau mỗi lần fail của một Step"
+            explanation: "Sai vì khi restart thành công trên cùng bộ tham số định danh, hệ thống phải tái sử dụng JobInstance cũ chứ không tạo JobInstance mới."
+          - id: C
+            answer: "Chunk size thay đổi sau restart để tránh dữ liệu cũ"
+            explanation: "Sai vì thay đổi chunk size không phải cách kiểm chứng tính đúng đắn của restart và không tự ngăn trùng lặp nếu checkpoint hoặc writer không idempotent."
+          - id: D
+            answer: "Dữ liệu cuối đúng và không bị ghi trùng sau lần chạy lại"
+            explanation: "Đúng vì bài test restart phải giả lập lỗi giữa chừng rồi chạy lại và đối chiếu bảng đích/output cuối để chắc chắn tổng số bản ghi, giá trị cộng dồn đúng và không có bản ghi nào bị xử lý/ghi trùng."
+        correctAnswerId: D
+      - index: 9
+        question: "Theo dõi batch production nên kết hợp nhóm chỉ số nào để phát hiện suy giảm hiệu năng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mức sử dụng heap, CPU của JVM và số lượng worker đang mở"
+            explanation: "Sai vì chỉ xem heap, CPU và số worker ở mức hạ tầng mà thiếu chỉ số tiến độ item và thời gian xử lý sẽ không biết batch đang chậm ở bước đọc, xử lý, ghi hay do tỷ lệ skip/retry tăng."
+          - id: B
+            answer: "Throughput, read/write/skip, retry, lỗi và thời gian Step"
+            explanation: "Đúng vì kết hợp thông lượng (items/giây), bộ đếm read/write/skip/retry, tỷ lệ lỗi và thời gian thực thi từng Step (như qua Micrometer batch metrics) giúp phát hiện sớm điểm nghẽn và bất thường dữ liệu."
+          - id: C
+            answer: "Số JobInstance, số Step cấu hình và lịch chạy Job"
+            explanation: "Sai vì số lượng JobInstance hay lịch cấu hình chỉ là thông tin thống kê tĩnh, không phản ánh suy giảm hiệu năng lúc xử lý dữ liệu."
+          - id: D
+            answer: "Số commit dự kiến, số partition và kích thước chunk"
+            explanation: "Sai vì số partition và chunk size là tham số cấu hình đầu vào chứ không phải chỉ số đo lường sức khỏe vận hành thực tế."
+        correctAnswerId: B

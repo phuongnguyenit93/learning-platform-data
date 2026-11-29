@@ -1,0 +1,1335 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Framework và Vòng đời Test"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của test framework đối với vòng đời kiểm thử và báo cáo kết quả trong một dự án Java như thế nào?"
+        knowledge: "Hiểu ba trách nhiệm cốt lõi của Test Framework trong Java: Discovery (tự động phát hiện test qua annotation/engine), Lifecycle & Execution (cô lập fixture qua hook setup/teardown, kiểm soát điều kiện bỏ qua, song song hóa) và Reporting (phân tách Pass/Fail/Error/Skipped và xuất định dạng chuẩn như JUnit XML cho IDE và CI)."
+        answer: |
+          **Trả lời trực diện:**
+          Test framework đảm nhận 3 trụ cột cốt lõi cho kiểm thử Java: **Discovery** (tự động phát hiện các bài test qua annotation/engine), **Lifecycle & Execution** (khởi tạo/dọn dẹp fixture cô lập, chạy tham số hóa/song song), và **Reporting** (phân loại rõ `Pass`/`Fail`/`Error`/`Skipped` và xuất JUnit XML chuẩn cho IDE cùng CI/CD).
+
+          **Chi tiết 3 trách nhiệm trong dự án Java:**
+          1. **Discovery:** Quét classpath tìm `@Test`, `@ParameterizedTest`, `@TestFactory` (hoặc cấu hình suite XML) mà không cần lập trình viên phải viết hàm `main()` liệt kê thủ công từng ca test.
+          2. **Lifecycle & Execution:** Quản lý vòng đời tạo instance, chạy hook setup/teardown (`@BeforeEach`/`@AfterEach`), kiểm soát assumption bỏ qua có điều kiện và phân phối thực thi song song.
+          3. **Reporting & CI Integration:** Tách bạch **Failure** (sai assertion) với **Error** (lỗi khởi tạo/runtime bất ngờ) và xuất báo cáo `TEST-*.xml` để Jenkins/GitHub Actions dựng biểu đồ xu hướng và chặn merge khi đỏ.
+
+          **Ví dụ minh họa ngắn (Luồng thực thi chuẩn của Framework):**
+          ```text
+          Discovery (@Test, @Tag) -> Lifecycle (@BeforeAll -> [@BeforeEach -> @Test -> @AfterEach] -> @AfterAll)
+          -> Reporting (TEST-*.xml: tests="42" failures="1" errors="0" skipped="2")
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều người nghĩ test framework chỉ cung cấp `assertEquals(...)` — thực tế assertion có thể thay bằng thư viện ngoài (AssertJ/Hamcrest), giá trị lớn nhất của framework là **mô hình vòng đời cô lập và kiến trúc Discovery/Extension**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh JUnit Jupiter và TestNG theo khả năng tổ chức, mở rộng và thực thi bộ kiểm thử dựa trên tiêu chí nào?"
+        knowledge: "Đối chiếu tiêu chí kiến trúc giữa JUnit Jupiter (mô hình Extension phi kế thừa mạnh mẽ, `@Nested`, hệ sinh thái Spring Boot/IDE mặc định, JUnit Platform chuẩn hóa) và TestNG (cấu hình suite linh hoạt qua `testng.xml`, `@BeforeSuite`/`@BeforeGroups`, `@DataProvider`, hỗ trợ `dependsOnMethods` và song song hóa tích hợp sẵn từ đầu)."
+        answer: |
+          **Trả lời trực diện:**
+          **JUnit Jupiter (JUnit 5)** nổi bật nhờ **kiến trúc Extension phi kế thừa (`@ExtendWith`)**, hỗ trợ **`@Nested`**, và tích hợp mặc định trong Spring Boot/IDE; còn **TestNG** mạnh ở **cấu hình suite XML (`testng.xml`)**, **hook cấp suite/group (`@BeforeSuite`, `@BeforeGroups`)**, **`dependsOnMethods`** và song song hóa tích hợp sớm.
+
+          **Bảng so sánh JUnit Jupiter vs TestNG:**
+          - | Tiêu chí | JUnit Jupiter (JUnit 5) | TestNG |
+            | :--- | :--- | :--- |
+            | **Mô hình mở rộng** | **Composition qua `Extension` API** (tránh kế thừa đa tầng cứng nhắc) | Inheritance / Listeners (`ITestListener`, `ISuiteListener`) |
+            | **Tổ chức ngữ cảnh & cấp độ** | `@Nested` phân cấp BDD rất tự nhiên + `@Tag` | `testng.xml` rất mạnh cho `<suite>`, `<test>`, `groups`, `@BeforeSuite` |
+            | **Kiểm thử tham số** | `@ParameterizedTest` (`@CsvSource`, `@MethodSource`, `@EnumSource`) | `@DataProvider` (hỗ trợ `parallel = true` trực tiếp trên provider) |
+            | **Phụ thuộc giữa các test** | Không khuyến khích (chủ trương độc lập tuyệt đối) | Có `dependsOnMethods` / `dependsOnGroups` (tiện cho chuỗi E2E) |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - Dự án Spring Boot / Microservice mới (ưu tiên unit + slice test + Extension): Chọn JUnit Jupiter.
+          - Bộ E2E Selenium/API suite cần phối hợp <suite>, tham số XML đa trình duyệt & phụ thuộc chuỗi: TestNG rất linh hoạt.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - JUnit Jupiter vẫn có thể chạy song song mạnh qua `junit-platform.properties`, và trên cùng một dự án Gradle/Maven lớn hai engine có thể chạy song song qua **JUnit Platform** trong giai đoạn chuyển đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt JUnit Platform, Jupiter và công cụ chạy test khi phân tích cách một bài test được phát hiện như thế nào?"
+        knowledge: "Nắm kiến trúc 3 tầng của JUnit 5: JUnit Platform làm nền tảng điều phối và cung cấp `TestEngine` API + `Launcher` cho IDE/Maven/Gradle; JUnit Jupiter là mô hình lập trình mới (`@Test`, Extension) đi kèm `JupiterTestEngine`; còn Vintage Engine (hoặc TestNG engine) chạy test cũ trên cùng Platform."
+        answer: |
+          **Trả lời trực diện:**
+          Kiến trúc JUnit 5 tách làm 3 phần rõ rệt: **JUnit Platform** là tầng nền điều phối cung cấp `Launcher` và `TestEngine` API cho IDE/Maven/Gradle; **JUnit Jupiter** là bộ API lập trình mới (`@Test`, Extension) đi kèm `JupiterTestEngine`; còn các công cụ chạy test (**Surefire/Failsafe/Gradle**) gọi `Platform Launcher` để phát hiện và chạy các engine tương ứng.
+
+          **Sơ đồ kiến trúc 3 tầng & Quá trình Discovery:**
+          - **1. Build Tool / IDE (Runner Client):** Maven Surefire, Gradle `Test` task hoặc IntelliJ gọi **JUnit Platform `Launcher`**.
+          - **2. JUnit Platform (`junit-platform-launcher`, `junit-platform-engine`):** Tìm mọi `TestEngine` đã đăng ký trên classpath qua Java `ServiceLoader`, gửi yêu cầu Discovery (lọc package, class name, `@Tag`).
+          - **3. Test Engines cụ thể:**
+            - **`JupiterTestEngine`:** Khám phá và chạy test viết bằng `org.junit.jupiter.api.*` (JUnit 5).
+            - **`VintageTestEngine`:** Chạy test cũ viết bằng JUnit 3/4 (`org.junit.Test`).
+            - **`TestNG Engine` (bên thứ ba):** Cho phép chạy TestNG ngay trên JUnit Platform.
+
+          **Ví dụ minh họa ngắn (Cấu hình Gradle kết nối JUnit Platform):**
+          ```kotlin
+          tasks.test {
+              useJUnitPlatform() // Kích hoạt JUnit Platform Launcher để tự động tìm JupiterTestEngine trên classpath
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy cấu hình kinh điển:** Chỉ thêm `junit-jupiter-api` (compile) mà quên `junit-jupiter-engine` (testRuntimeOnly) hoặc quên `useJUnitPlatform()` -> test biên dịch xanh nhưng khi chạy không phát hiện được bài test nào (`0 tests run`)!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế một lớp test JUnit Jupiter sao cho tên phương thức thể hiện hành vi cần xác minh rõ ràng ra sao?"
+        knowledge: "Áp dụng quy ước đặt tên theo hành vi (`methodName_condition_expectedResult` hoặc `should...When...`) kết hợp `@DisplayName` (hoặc `@DisplayNameGeneration`) của JUnit Jupiter để tên hiển thị trong báo cáo đọc như câu đặc tả nghiệp vụ mà không phụ thuộc vào việc mở mã nguồn bên trong."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi đặt tên phương thức test theo mẫu hành vi **Given–When–Then / `should...When...`** (hoặc `method_condition_expected`) để chỉ rõ hành vi cần kiểm chứng, kết hợp **`@DisplayName`** / **`@DisplayNameGeneration`** trong JUnit Jupiter nhằm biến báo cáo test thành tài liệu sống đọc như đặc tả nghiệp vụ.
+
+          **Quy ước đặt tên lớp & phương thức test rõ nghĩa:**
+          1. **Tên phương thức nhất quán:** Không đặt `test1()`, `testCalculate()` chung chung; hãy nêu rõ **điều kiện đầu vào** và **kết quả kỳ vọng** (ví dụ `shouldApplyTenPercentDiscountWhenTotalExceedsThreshold`).
+          2. **`@DisplayName` / `@DisplayNameGeneration`:** Dùng `@DisplayName("Hợp đồng hết hạn phải ném BusinessException")` hoặc `@DisplayNameGeneration(DisplayNameGenerator.ReplaceUnderscores.class)` cho tên hàm dùng dấu gạch dưới dễ đọc trên CI/IDE.
+          3. **Đồng bộ với `@Nested`:** Gom các kịch bản theo ngữ cảnh giúp tên hàm con ngắn gọn mà vẫn đủ nghĩa.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @DisplayName("Chính sách tính phí giao hàng")
+          class ShippingFeePolicyTest {
+              @Test
+              @DisplayName("Miễn phí giao hàng khi tổng đơn đạt đúng ngưỡng 500.000đ")
+              void shouldWaiveShippingFeeWhenOrderReachesThreshold() { ... }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt tên gắn chặt implementation:** Tránh đặt tên kiểu `testCallRepositorySaveTwice` trừ khi verify hợp đồng port là bắt buộc — nên đặt tên theo **kết quả nghiệp vụ quan sát được** để khi refactor nội bộ không làm tên test trở nên sai sự thật.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt mục đích của các hook chạy trước và sau mỗi test với các hook chạy một lần cho cả lớp như thế nào?"
+        knowledge: "Phân biệt phạm vi vòng đời giữa `@BeforeEach`/`@AfterEach` (chạy lặp lại quanh từng phương thức `@Test` để bảo đảm trạng thái sạch và dọn tài nguyên riêng mỗi ca) với `@BeforeAll`/`@AfterAll` (chạy duy nhất một lần cho toàn lớp test, yêu cầu `static` ở chế độ mặc định, phù hợp cho tài nguyên bất biến tốn chi phí khởi tạo)."
+        answer: |
+          **Trả lời trực diện:**
+          **`@BeforeEach` / `@AfterEach`** chạy lặp lại quanh **từng phương thức `@Test`** để cấp fixture mới sạch và dọn tác dụng phụ riêng cho mỗi ca, còn **`@BeforeAll` / `@AfterAll`** chạy **duy nhất một lần cho toàn bộ lớp test** (mặc định phải là `static`) để khởi tạo và đóng các tài nguyên đắt đỏ nhưng bất biến dùng chung.
+
+          **Bảng so sánh phạm vi vòng đời Hook trong JUnit Jupiter:**
+          - | Hook | Tần suất chạy | Yêu cầu `static` (ở `PER_METHOD`) | Mục đích chuẩn mực |
+            | :--- | :--- | :--- | :--- |
+            | **`@BeforeAll` / `@AfterAll`** | 1 lần trước test đầu / 1 lần sau test cuối | **Bắt buộc `static`** | Khởi tạo & đóng Testcontainer, WireMock server, load dữ liệu tĩnh dùng chung |
+            | **`@BeforeEach` / `@AfterEach`** | Trước / sau **mỗi** phương thức `@Test` | Không (instance method) | Tạo mới SUT & dữ liệu mutable sạch; reset mock, xóa dữ liệu thay đổi ở mỗi ca |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class InvoiceRepoTest {
+              static PostgreSQLContainer<?> db;
+              @BeforeAll static void startContainer() { db = new PostgreSQLContainer<>("postgres:16"); db.start(); }
+              @BeforeEach void cleanTables() { jdbc.execute("TRUNCATE TABLE invoices"); } // Cô lập từng ca test
+              @AfterAll static void stopContainer() { db.stop(); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Dùng `@BeforeAll` khởi tạo một danh sách/đối tượng **mutable** dùng chung (như `List` hay `Cart` giả) mà không reset lại trong `@BeforeEach` -> ca test sau sẽ thấy dữ liệu rác của ca test trước, gây lỗi phụ thuộc thứ tự chạy (*order-dependent flaky test*).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn vòng đời tạo instance của lớp test dựa trên yêu cầu cô lập trạng thái và chi phí khởi tạo ra sao?"
+        knowledge: "Hiểu đánh đổi giữa `@TestInstance(Lifecycle.PER_METHOD)` (mặc định: tạo instance mới cho mỗi method test để cô lập tối đa các field instance) và `Lifecycle.PER_CLASS` (tạo một instance dùng chung giúp `@BeforeAll`/`@AfterAll` không cần `static` và giữ trạng thái dùng chung khi cố ý chia sẻ tài nguyên nặng, nhưng đòi hỏi tự reset state giữa các test)."
+        answer: |
+          **Trả lời trực diện:**
+          JUnit Jupiter mặc định dùng **`Lifecycle.PER_METHOD`** (tạo instance lớp test mới cho từng `@Test`) để cô lập tối đa trạng thái field giữa các ca; chỉ chuyển sang **`Lifecycle.PER_CLASS`** (tạo một instance dùng chung) khi cần `@BeforeAll`/`@AfterAll` không `static` (như trong `@Nested` hoặc giữ tài nguyên nặng dùng chung) và bạn cam kết **tự reset sạch trạng thái** giữa các ca.
+
+          **So sánh `PER_METHOD` vs `PER_CLASS`:**
+          - | Tiêu chí | `@TestInstance(Lifecycle.PER_METHOD)` (Mặc định) | `@TestInstance(Lifecycle.PER_CLASS)` |
+            | :--- | :--- | :--- |
+            | **Số lượng instance tạo ra** | Mỗi `@Test` (hoặc mỗi lần lặp parameterized) 1 instance mới | Duy nhất 1 instance cho cả lớp test |
+            | **Cô lập instance field** | Tự động sạch hoàn toàn giữa các test | **Không tự reset** — field thay đổi ở test 1 sẽ rò sang test 2! |
+            | **`@BeforeAll` / `@AfterAll`** | Bắt buộc `static` (không dùng được trực tiếp trong `@Nested`) | Có thể là instance method không `static` (rất tiện trong `@Nested` / Kotlin) |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+          class ExpensiveClientIntegrationTest {
+              private final ApiClient sharedClient = ApiClient.connectOnce();
+              @AfterEach void resetUserQuota() { sharedClient.resetTestState(); } // Bắt buộc tự reset!
+              @AfterAll void close() { sharedClient.close(); } // Không cần static
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy khi kết hợp `PER_CLASS` với chạy song song (`CONCURRENT`):** Nhiều luồng sẽ chạy đồng thời các method trên **cùng một instance** — mọi instance field không an toàn luồng (*thread-unsafe*) sẽ nổ race condition ngay lập tức!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi nhiều bài test dùng chung một fixture có thể thay đổi, bạn sẽ ngăn chúng ảnh hưởng lẫn nhau bằng cách nào?"
+        knowledge: "Áp dụng nguyên tắc Fresh Fixture & Test Isolation: khởi tạo lại bản sao sạch của đối tượng mutable trong `@BeforeEach`, sử dụng bất biến (immutable data), reset/rollback dữ liệu ngoài trong `@AfterEach` (hoặc `finally`), và tránh lưu trữ trạng thái thay đổi vào biến `static` hay instance field khi chạy `PER_CLASS`."
+        answer: |
+          **Trả lời trực diện:**
+          Để ngăn các ca test dùng chung fixture mutable làm bẩn trạng thái của nhau (*test pollution*), tôi áp dụng nguyên tắc **Fresh Fixture**: **khởi tạo bản sao mới sạch cho mỗi ca trong `@BeforeEach`**, dùng **dữ liệu bất biến (immutable)** cho phần dùng chung, dọn trạng thái ngoài trong **`@AfterEach`**, và loại bỏ biến `static` có thể thay đổi.
+
+          **4 kỹ thuật bảo đảm cô lập giữa các bài test:**
+          1. **Fresh Fixture trong `@BeforeEach`:** Mỗi `@Test` nhận một instance `Order` hoặc `Mock` mới tinh thay vì dùng chung một `static Order SHARED_ORDER`.
+          2. **Ưu tiên dữ liệu bất biến:** Dùng `List.of(...)`, Java `record`, hoặc factory method `TestFixtures.validOrder()` trả về object mới mỗi lần gọi thay vì hằng số `static List`.
+          3. **Dọn dẹp chắc chắn trong `@AfterEach` (hoặc `try-finally`):** Xóa file tạm (ưu tiên `@TempDir`), `MDC.clear()`, `SecurityContextHolder.clearContext()`, `TRUNCATE` DB hoặc rollback transaction test.
+          4. **Kiểm chứng chống rò rỉ:** Bật chạy ngẫu nhiên thứ tự phương thức test (`MethodOrderer.Random`) để phát hiện sớm test nào đang âm thầm phụ thuộc trạng thái còn sót lại.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // SAI: private static final List<Item> CART = new ArrayList<>(); -> test1.add() làm hỏng test2!
+          // ĐÚNG: Factory tạo bản sao độc lập cho từng ca test:
+          private Cart cart;
+          @BeforeEach void setUp() { cart = new Cart(new ArrayList<>()); }
+          @AfterEach void tearDown() { SecurityContextHolder.clearContext(); }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `@AfterEach` không chạy đủ khi lỗi:** Nếu bên trong `@AfterEach` có nhiều lệnh dọn (đóng DB, xóa `SecurityContext`, xóa file) mà lệnh đầu ném ngoại lệ, các lệnh sau sẽ bị bỏ qua -> nên tách thành nhiều `@AfterEach` nhỏ độc lập hoặc dùng Extension.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Assertion, Ngoại lệ, Assumption và Tổ chức Test"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết assertion để mô tả đúng kết quả nghiệp vụ thay vì chỉ kiểm tra một giá trị không null như thế nào?"
+        knowledge: "Nâng cao chất lượng Test Oracle bằng assertion ngữ nghĩa: thay kiểm tra tồn tại chung chung (`assertNotNull`/`assertTrue`) bằng kiểm chứng giá trị cụ thể, trạng thái sau chuyển đổi và bất biến nghiệp vụ (kết hợp fluent assertions như AssertJ để thông điệp lỗi tự giải thích rõ sai khác)."
+        answer: |
+          **Trả lời trực diện:**
+          Để test đóng vai trò **Test Oracle** tin cậy thay vì kiểm tra tồn tại qua loa (`assertNotNull`/`assertTrue`), tôi viết assertion **kiểm chứng đúng giá trị, trạng thái chuyển đổi và bất biến nghiệp vụ kỳ vọng**, ưu tiên dùng **fluent assertions (như AssertJ)** để vừa diễn đạt rõ ngữ nghĩa vừa tự sinh thông điệp sai khác chi tiết khi fail.
+
+          **Nâng cấp Test Oracle từ yếu sang mạnh:**
+          - **Tránh Oracle yếu:** `assertNotNull(receipt)`, `assertTrue(list.size() > 0)` — chỉ biết hàm có chạy qua nhưng sai số tiền hay sai phần tử vẫn pass (tạo tỷ lệ `SURVIVED` cao khi chạy mutation testing!).
+          - **Dùng Oracle ngữ nghĩa:** Kiểm tra chính xác kết quả tính toán từ đặc tả (`isEqualByComparingTo("180000")`), trạng thái mới của đối tượng (`Status.CONFIRMED`), và các trường quan trọng thay đổi đúng mục tiêu.
+
+          **Ví dụ minh họa ngắn (Before yếu -> After AssertJ ngữ nghĩa):**
+          ```java
+          // YẾU: assertNotNull(invoice); assertTrue(invoice.getTotal() > 0);
+          // MẠNH (AssertJ):
+          assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.ISSUED);
+          assertThat(invoice.getTotalAmount()).isEqualByComparingTo("220000"); // BigDecimal không lệch scale 220000 vs 220000.00
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `BigDecimal.equals` với JUnit `assertEquals`:** Trong Java, `new BigDecimal("10.0").equals(new BigDecimal("10.00"))` trả về **`false`** (vì khác scale)! Dùng AssertJ `isEqualByComparingTo(...)` hoặc `compareTo(...) == 0` tránh lỗi false negative rất khó chịu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn giữa so sánh bằng, so sánh danh sách và kiểm tra các điều kiện đối tượng sao cho thông báo thất bại hữu ích ra sao?"
+        knowledge: "Chọn đúng loại assertion theo cấu trúc dữ liệu: dùng `assertEquals`/`isEqualTo` cho giá trị vô hướng hoặc value object có `equals` chuẩn; dùng assertion tập hợp phân biệt có/không thứ tự (`containsExactly` vs `containsExactlyInAnyOrder`); dùng kiểm tra từng trường/recursive comparison theo thuộc tính cho DTO phức tạp để thấy rõ trường nào lệch thay vì dump `toString()` khó đọc."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn loại assertion theo đúng cấu trúc dữ liệu để thông báo lỗi khi fail chỉ thẳng ra điểm lệch: dùng **`isEqualTo` (`assertEquals`)** cho giá trị đơn/value object, dùng **assertion tập hợp phân biệt có/không thứ tự** (`containsExactly` vs `containsExactlyInAnyOrder`) cho danh sách, và dùng **so sánh theo trường hoặc `usingRecursiveComparison`** cho DTO phức tạp thay vì so chuỗi `toString()`.
+
+          **Bảng chọn Assertion giúp Failure Message rõ ràng nhất:**
+          - | Kiểu dữ liệu cần kiểm tra | Assertion khuyến nghị (JUnit / AssertJ) | Lợi ích khi test fail |
+            | :--- | :--- | :--- |
+            | **Số, chuỗi, `record` nhỏ** | `assertEquals(expected, actual)` / `isEqualTo(...)` | In rõ `Expected <X> but was <Y>` |
+            | **List có thứ tự quan trọng** | `assertIterableEquals` / `containsExactly(...)` | Chỉ rõ phần tử thiếu, dư hoặc sai vị trí index |
+            | **Set / List không quan trọng thứ tự** | `containsExactlyInAnyOrder(...)` | Tránh test giòn khi DB trả về không `ORDER BY` |
+            | **DTO nhiều field / nested object** | `extracting(...)` hoặc `usingRecursiveComparison().ignoringFields("createdAt")` | Chỉ ra chính xác **tên trường con nào lệch**, không bắt DTO implement `equals` giả tạo |
+
+          **Ví dụ minh họa ngắn (AssertJ cho tập hợp & DTO):**
+          ```java
+          assertThat(orderDtos)
+              .extracting(OrderDto::code, OrderDto::status)
+              .containsExactlyInAnyOrder(tuple("ORD-1", "PAID"), tuple("ORD-2", "PENDING"));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đừng bao giờ override `equals()` trên lớp sản phẩm chỉ để phục vụ so sánh trong test nếu nghiệp vụ lớp đó vốn dùng identity equality — hãy dùng `usingRecursiveComparison()` hoặc kiểm tra theo trường ngay trong test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng nhóm assertion để thu được nhiều sai khác độc lập mà không làm mất ngữ cảnh kiểm thử như thế nào?"
+        knowledge: "Vận dụng `Assertions.assertAll(...)` trong JUnit Jupiter (hoặc `SoftAssertions` của AssertJ / `SoftAssert` của TestNG): gom các kiểm tra độc lập thuộc cùng một hành vi logic để runner đánh giá toàn bộ và báo cáo đầy đủ mọi thuộc tính sai trong một lần chạy, tránh tình trạng fail ở dòng đầu làm che khuất các lỗi khác."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cần xác minh nhiều thuộc tính độc lập của cùng một hành vi mà không muốn test dừng ngay ở dòng lỗi đầu tiên, tôi dùng **`Assertions.assertAll(...)`** trong JUnit Jupiter (hoặc **`SoftAssertions`** của AssertJ / **`SoftAssert`** của TestNG) để gom toàn bộ kiểm tra và báo cáo trọn vẹn mọi sai khác trong một lần chạy.
+
+          **Cơ chế & Khi nào nên dùng Grouped Assertions:**
+          - **Assertion tuần tự bình thường:** Dòng 1 fail -> ném `AssertionFailedError` ngay -> dòng 2, 3, 4 không chạy -> trên CI phải sửa rồi chạy lại nhiều vòng mới thấy hết các trường bị sai.
+          - **`assertAll(...)`:** Chạy hết toàn bộ các lambda bên trong bất kể có lỗi ở giữa, thu thập tất cả `AssertionError` thành `MultipleFailuresError` và in đầy đủ danh sách trường lệch.
+          - **Giới hạn hợp lý:** Chỉ gom các kiểm tra **cùng một kịch bản/kết quả đầu ra** (ví dụ kiểm tra 4 trường của một `InvoiceDto`); không dùng `assertAll` nếu kiểm tra sau phụ thuộc điều kiện an toàn của kiểm tra trước (như kiểm tra `list` không rỗng trước khi lấy `list.get(0)`).
+
+          **Ví dụ minh họa ngắn (JUnit Jupiter `assertAll`):**
+          ```java
+          assertAll("Thông tin hóa đơn sau chiết khấu",
+              () -> assertEquals(Status.ISSUED, invoice.status()),
+              () -> assertEquals(90_000L, invoice.finalAmount()),
+              () -> assertEquals(10_000L, invoice.discountAmount())
+          );
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với TestNG `SoftAssert`:** Nếu quên gọi `softAssert.assertAll()` ở cuối hàm test (hoặc tạo `SoftAssert` dùng chung làm field class giữa các test), toàn bộ lỗi ghi nhận trước đó sẽ bị **nuốt mất và test vẫn báo PASS**! Dùng `assertAll` của JUnit 5 hoặc `AutoCloseableSoftAssertions` an toàn hơn hẳn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra ngoại lệ được ném ra đúng loại và có thông tin phù hợp mà không khóa chặt test vào thông điệp mong manh như thế nào?"
+        knowledge: "Sử dụng `assertThrows(ExpectedException.class, () -> ...)` trong JUnit Jupiter (hoặc `assertThatThrownBy` của AssertJ): thu hẹp biểu thức lambda chỉ chứa đúng lời gọi Act, kiểm chứng đúng lớp ngoại lệ và thuộc tính cấu trúc (mã lỗi nghiệp vụ, cause, tham số ngữ cảnh quan trọng) thay vì so khớp toàn văn câu thông báo lỗi dễ thay đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **`assertThrows(ExpectedException.class, () -> ...)`** (hoặc AssertJ `assertThatThrownBy`) với khối lambda **thu hẹp chỉ chứa đúng lời gọi Act**, rồi khẳng định **kiểu ngoại lệ và thuộc tính cấu trúc** (mã lỗi nghiệp vụ `errorCode`, `cause`, trường ngữ cảnh) thay vì khóa cứng test vào toàn văn thông báo chuỗi dễ thay đổi.
+
+          **3 nguyên tắc kiểm thử ngoại lệ bền vững:**
+          1. **Thu hẹp phạm vi lambda (`Executable`):** Tuyệt đối không nhồi phần Arrange (chuẩn bị dữ liệu, gọi builder/repository giả lập) vào bên trong `assertThrows(...)` — nếu phần Arrange ném nhầm cùng loại ngoại lệ (ví dụ `IllegalArgumentException`), test sẽ pass giả!
+          2. **Kiểm tra cấu trúc thay vì câu chữ dài:** Assert `ex.getErrorCode() == ErrorCode.INSUFFICIENT_FUNDS` hoặc chứa từ khóa cốt lõi (`contains("ORD-42")`) thay vì `assertEquals("Số dư tài khoản không đủ để thực hiện giao dịch này lúc này.", ex.getMessage())`.
+          3. **Tránh `@Test(expectedExceptions = ...)` của TestNG / JUnit 4:** Không biết được dòng nào trong method đã ném lỗi và không kiểm tra được nội dung ngoại lệ sau đó.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          OrderRequest invalidReq = new OrderRequest("SKU-1", -5); // Arrange ở NGOÀI assertThrows
+          BusinessException ex = assertThrows(BusinessException.class,
+              () -> orderService.placeOrder(invalidReq)); // Chỉ đúng lời gọi Act
+          assertEquals(ErrorCode.INVALID_QUANTITY, ex.getErrorCode());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhầm lẫn `assertThrows` (chấp nhận cả lớp con kế thừa của exception truyền vào) với `assertThrowsExactly` (chỉ khớp đúng chính xác lớp đó) — nên dùng `assertThrows` cho ngoại lệ miền cụ thể, tránh truyền `Exception.class` hay `RuntimeException.class` quá rộng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt kiểm thử thời gian thực thi với việc kiểm tra một tác vụ bất đồng bộ đã hoàn tất đúng kết quả ra sao?"
+        knowledge: "Phân biệt `assertTimeout`/`assertTimeoutPreemptively` (đo giới hạn thời gian chạy đồng bộ hoặc bảo vệ chống treo) với cơ chế đồng bộ bất đồng bộ (`CompletableFuture`, `CountDownLatch`, Awaitility): kiểm tra tác vụ bất đồng bộ phải chờ theo sự kiện/điều kiện hoàn tất có upper-bound timeout rồi mới assert kết quả, không dùng `Thread.sleep` cố định."
+        answer: |
+          **Trả lời trực diện:**
+          **`assertTimeout` / `assertTimeoutPreemptively`** dùng để áp đặt ngưỡng thời gian tối đa cho một tác vụ đồng bộ (bảo vệ chống treo/hiệu năng chậm), còn kiểm thử **tác vụ bất đồng bộ** phải dùng cơ chế **đồng bộ theo sự kiện hoặc polling điều kiện hoàn tất có upper-bound timeout** (như `CompletableFuture.get(timeout)`, `CountDownLatch`, hoặc **Awaitility**) rồi mới assert kết quả, tuyệt đối không dùng `Thread.sleep` cố định.
+
+          **Bảng phân biệt Kiểm thử Thời gian vs Kiểm thử Bất đồng bộ:**
+          - | Khía cạnh | `assertTimeout` (JUnit 5) | Đồng bộ Bất đồng bộ (`Awaitility` / `CountDownLatch` / `Future`) |
+            | :--- | :--- | :--- |
+            | **Mục đích** | Khẳng định tác vụ hoàn thành **không quá** `T` giây | Đợi kết quả từ thread khác/queue/event **đến khi sẵn sàng** rồi mới assert |
+            | **Hành vi khi xong sớm** | Trả kết quả ngay (nhưng nếu test logic chạy 10ms, chưa chắc luồng async khác đã xong!) | Đánh thức ngay khi điều kiện đúng (nhanh), chỉ chờ tối đa tới timeout nếu lỗi |
+            | **Rủi ro** | `assertTimeoutPreemptively` ngắt ngang thread khác, làm mất `ThreadLocal` (Spring TX/Security) | Dùng `Thread.sleep(2000)` cố định gây vừa chậm vừa flaky trên CI chậm tải |
+
+          **Ví dụ minh họa ngắn (Awaitility kiểm thử tác vụ bất đồng bộ):**
+          ```java
+          asyncProcessor.submitJob("JOB-9");
+          await().atMost(Duration.ofSeconds(3))
+                 .pollInterval(Duration.ofMillis(50))
+                 .untilAsserted(() -> assertEquals(JobStatus.DONE, repo.findStatus("JOB-9")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy của `assertTimeoutPreemptively`:** Vì JUnit chạy lambda trên một thread executor riêng để có thể ngắt cưỡng bức khi quá giờ, mọi dữ liệu gắn `ThreadLocal` (như Spring `@Transactional` test rollback hay `SecurityContext`) sẽ **không truyền sang thread đó** — ưu tiên `assertTimeout` bình thường hoặc cấu hình timeout ở tầng ứng dụng/Awaitility.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng assumption để bỏ qua bài test khi điều kiện môi trường không thỏa mà không che giấu lỗi sản phẩm như thế nào?"
+        knowledge: "Hiểu ngữ nghĩa `Assumptions.assumeTrue`/`assumingThat` (JUnit) hoặc `SkipException` (TestNG): dùng để đánh dấu `ABORTED`/`SKIPPED` khi tiền điều kiện hạ tầng ngoài tầm kiểm soát không thỏa (như OS, biến môi trường đặc thù), và phải giám sát số lượng test bị skip trên CI để không biến điều kiện skip thành vùng mù che lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **`Assumptions.assumeTrue(...)` / `assumingThat(...)`** (hoặc `SkipException` trong TestNG) chỉ khi **tiền điều kiện hạ tầng ngoài tầm kiểm soát của test** không đáp ứng (ví dụ test riêng cho Windows/Docker daemon), đánh dấu test là `ABORTED/SKIPPED` thay vì fail giả; đồng thời phải **giám sát tỷ lệ skip trên CI** để không biến assumption thành cái bẫy che giấu lỗi thật.
+
+          **Nguyên tắc dùng Assumption an toàn:**
+          1. **Phạm vi hợp lý:** Kiểm tra biến môi trường đặc thù (ví dụ chỉ chạy trên Linux, chỉ chạy khi có Docker socket, hoặc bỏ qua một nhánh nhỏ bằng `assumingThat`).
+          2. **Không dùng để che giấu lỗi logic hoặc thay cho mock:** Tuyệt đối không viết `assumeTrue(apiServer.isUp())` cho integration test bắt buộc trên CI — nếu server test sập, CI phải **FAIL** để báo động chứ không được im lặng chuyển toàn bộ suite thành màu xám `SKIPPED`!
+          3. **Giám sát trên CI:** Theo dõi số lượng `skipped` trong JUnit XML; nếu một test quan trọng bị skip bất ngờ trên CI chính, cổng CI cần cảnh báo.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Test void shouldReadPosixFilePermissions() {
+              assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"),
+                         "Test only applies to POSIX filesystems");
+              // ... kiểm thử quyền POSIX trên Linux/macOS
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Sự khác biệt tinh tế của `assumingThat`:** Khác với `assumeTrue` (hủy toàn bộ hàm test ngay lập tức khi điều kiện sai), `assumingThat(cond, () -> ...)` chỉ bỏ qua khối assertion bên trong nếu `cond` sai và **vẫn chạy tiếp phần còn lại** của test.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khi nào nên vô hiệu hóa tạm một test và cần ghi lại những thông tin gì để không bỏ quên nó?"
+        knowledge: "Áp dụng kỷ luật sử dụng `@Disabled('...')` (JUnit) / `@Test(enabled = false)` (TestNG): chỉ tạm tắt khi có blocker đã biết (không dùng để giấu test hỏng khi refactor), bắt buộc ghi rõ lý do và mã issue/ticket theo dõi trong chuỗi mô tả, kết hợp kiểm tra định kỳ hoặc dùng `@DisabledIf...` theo điều kiện môi trường cụ thể."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chỉ vô hiệu hóa tạm một test bằng **`@Disabled`** (JUnit) hoặc **`@Test(enabled = false)`** (TestNG) khi có **blocker kỹ thuật đã xác nhận** (tuyệt đối không dùng để giấu test bị vỡ do sửa code), và bắt buộc ghi rõ **lý do + mã ticket/issue theo dõi + ngày rà soát** trong mô tả để không bao giờ bị bỏ quên vĩnh viễn.
+
+          **Kỷ luật quản trị Disabled Test trong dự án:**
+          1. **Gắn lý do & Ticket ID bắt buộc:** Không bao giờ viết `@Disabled` trần không tham số; luôn ghi `@Disabled("Blocked by BUG-1042: upstream sandbox timeout, re-enable after fix")`.
+          2. **Ưu tiên điều kiện động khi phụ thuộc môi trường:** Nếu test chỉ tắt trên Windows hoặc thiếu biến môi trường, dùng `@DisabledOnOs(OS.WINDOWS)` / `@EnabledIfEnvironmentVariable` thay vì `@Disabled` cứng vĩnh viễn.
+          3. **Kiểm toán định kỳ:** Rà soát số lượng `skipped` trên dashboard CI mỗi sprint và tạo quy tắc review không cho merge PR tắt test hiện có mà không có issue ID kèm phê duyệt.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Test
+          @Disabled("TICKET-884: Tạm tắt chờ nâng cấp driver DB bản 42.7.4 sửa lỗi timezone")
+          void shouldPreserveNanosecondOffsetOnLegacyDriver() { ... }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Khi gặp một test fail sau refactor, tuyệt đối không "chữa cháy" bằng cách gắn `@Disabled` để cho xanh CI — hoặc sửa code sản phẩm cho đúng hợp đồng, hoặc cập nhật lại test nếu yêu cầu nghiệp vụ đã chủ đích thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ sử dụng tên hiển thị và nhãn phân loại để người đọc báo cáo hiểu mục tiêu từng nhóm test như thế nào?"
+        knowledge: "Kết hợp `@DisplayName` (mô tả tự nhiên mục tiêu ca test) với cơ chế phân loại `@Tag` (JUnit) / `groups` (TestNG) theo loại kiểm thử (`unit`, `integration`, `smoke`, `slow`) hoặc miền chức năng: giúp báo cáo test rõ nghĩa cho cả đội và cho phép lọc chạy chọn lọc theo nhóm trong Maven/Gradle/CI."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi kết hợp **`@DisplayName`** để diễn đạt mục tiêu nghiệp vụ bằng ngôn ngữ tự nhiên cho người đọc báo cáo, với **`@Tag`** (JUnit Jupiter) hoặc **`groups`** (TestNG) để gắn nhãn phân loại theo **tốc độ/tầng kiểm thử (`unit`, `integration`, `smoke`)** hoặc **miền chức năng**, giúp lọc chạy linh hoạt trong Maven/Gradle/CI.
+
+          **Chiến lược phối hợp `@DisplayName` và `@Tag` / `groups`:**
+          - **`@DisplayName`:** Hiển thị tiêu đề tiếng Việt/Anh rõ ràng trong cây kết quả IDE và báo cáo HTML/Allure (hỗ trợ cả `@Nested` tạo cấu trúc câu hoàn chỉnh).
+          - **`@Tag` / `groups`:** Tạo thành các tập cắt ngang độc lập với cấu trúc thư mục (`@Tag("smoke")`, `@Tag("slow")`, `@Tag("security")`). Nên khai báo thành **custom meta-annotation** (ví dụ `@SmokeTest` bọc sẵn `@Test @Tag("smoke")`) để tránh gõ sai chính tả chuỗi `"smok"`!
+
+          **Ví dụ minh họa ngắn (Custom Meta-Annotation kết hợp `@Tag` + `@DisplayName`):**
+          ```java
+          @Target(ElementType.METHOD) @Retention(RetentionPolicy.RUNTIME)
+          @Test @Tag("smoke")
+          public @interface SmokeTest {}
+
+          @DisplayName("Thanh toán đơn hàng")
+          class CheckoutTest {
+              @SmokeTest @DisplayName("Thanh toán thành công qua ví nội bộ")
+              void shouldPayWithWallet() { ... }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy gõ sai chuỗi Tag:** Dùng `@Tag("Integration")` một nơi và `@Tag("integration")` ở nơi khác sẽ làm bộ lọc Gradle `includeTags("integration")` bỏ sót test âm thầm (JUnit Tag có phân biệt hoa-thường!) — tạo custom meta-annotation giải quyết triệt để lỗi này.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tổ chức các test lồng nhau để diễn đạt những ngữ cảnh nghiệp vụ khác nhau mà vẫn tránh trùng lặp dữ liệu ra sao?"
+        knowledge: "Áp dụng `@Nested` trong JUnit Jupiter theo mô hình phân cấp Given-When-Then: đặt thiết lập dùng chung và SUT ở lớp ngoài, mỗi lớp `@Nested` mô tả một trạng thái đầu vào hoặc điều kiện nghiệp vụ cụ thể với `@BeforeEach` bổ sung riêng, giúp vừa tái sử dụng fixture hợp lý vừa giữ từng nhánh test gọn và dễ đọc."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng **`@Nested`** trong JUnit Jupiter để tổ chức lớp test theo cây ngữ cảnh **Given–When–Then**: đặt SUT và thiết lập chung ở lớp ngoài, mỗi inner class `@Nested` (non-static) đại diện cho một trạng thái đầu vào/điều kiện nghiệp vụ với `@BeforeEach` bổ sung riêng, giúp tránh lặp lại code setup mà mỗi kịch bản vẫn đọc rất mạch lạc.
+
+          **Cơ chế & Lợi ích của `@Nested`:**
+          - **Kế thừa ngữ cảnh từ ngoài vào trong:** Khi chạy một test trong `@Nested`, JUnit chạy `@BeforeEach` của **lớp ngoài trước**, rồi mới chạy `@BeforeEach` của **lớp `@Nested` bên trong** (và `@AfterEach` chạy theo thứ tự ngược lại).
+          - **Tránh tạo class test phình to 1.000 dòng:** Chia các nhánh trạng thái của cùng một lớp (vd *Khi giỏ hàng trống*, *Khi có mã giảm giá*, *Khi hết tồn kho*) thành các nhóm rõ ràng trong báo cáo.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @DisplayName("OrderService.cancel()")
+          class OrderCancelTest {
+              Order order;
+              @BeforeEach void initBase() { order = new Order("ORD-1", 100_000); }
+
+              @Nested @DisplayName("Khi đơn đang PENDING")
+              class WhenPending {
+                  @Test void shouldCancelWithoutPenalty() { assertTrue(order.cancel().isCancelled()); }
+              }
+              @Nested @DisplayName("Khi đơn đã DELIVERED")
+              class WhenDelivered {
+                  @BeforeEach void deliver() { order.markDelivered(); }
+                  @Test void shouldThrowException() { assertThrows(IllegalStateException.class, order::cancel); }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Quên bỏ từ khóa `static` ở lớp con -> trong JUnit 5, lớp `@Nested` **bắt buộc phải là inner class không `static`** (`class WhenPending`, không phải `static class`), và mặc định không thể chứa `@BeforeAll` `static` nếu không bật `@TestInstance(Lifecycle.PER_CLASS)`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm thử Tham số hóa và Extension trong JUnit Jupiter"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chuyển nhiều bài test gần giống nhau thành kiểm thử tham số hóa và quyết định tham số nào đại diện cho trường hợp biên như thế nào?"
+        knowledge: "Áp dụng `@ParameterizedTest` khi nhiều ca test có cùng cấu trúc Arrange-Act-Assert và chỉ khác bộ dữ liệu đầu vào - kết quả kỳ vọng: chọn đại diện cho từng lớp tương đương kèm đầy đủ các điểm biên, nhưng giữ tách riêng test độc lập cho các nhánh có tiền điều kiện hoặc hành vi hoàn toàn khác nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chỉ gom nhiều bài test thành **`@ParameterizedTest`** khi chúng có **cùng cấu trúc Arrange–Act–Assert và cùng quy tắc kiểm chứng**, chỉ khác bộ dữ liệu đầu vào–kết quả kỳ vọng; trong bảng tham số, tôi chọn giá trị đại diện cho từng **lớp tương đương** kèm đầy đủ **các điểm ranh giới (biên dưới, đúng biên, biên trên)**, và giữ tách riêng `@Test` cho các nhánh có hành vi hoặc tiền điều kiện hoàn toàn khác nhau.
+
+          **Tiêu chí gom nhóm & Chọn tham số biên:**
+          - **Khi nên dùng `@ParameterizedTest`:** Kiểm tra quy tắc tính thuế theo bậc, kiểm tra validate email/tuổi, chuyển đổi trạng thái hợp lệ/không hợp lệ.
+          - **Khi KHÔNG nên gộp chung:** Hai ca đòi hỏi setup mock khác hẳn nhau hoặc phải viết `if (isErrorCase) assertThrows(...) else assertEquals(...)` bên trong thân test — lúc đó tách thành 2 hàm test (1 hàm cho happy path tham số hóa, 1 hàm cho error path tham số hóa) sẽ sạch hơn nhiều.
+          - **Chọn bộ tham số:** Áp dụng *Equivalence Partitioning + Boundary Value Analysis* (ví dụ biên ngưỡng `18`: `17`, `18`, `19`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @ParameterizedTest
+          @CsvSource({"17, false", "18, true", "19, true", "0, false"})
+          void shouldCheckAdultEligibility(int age, boolean expected) {
+              assertEquals(expected, policy.isAdult(age));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đưa cờ boolean `shouldThrow` vào `@ParameterizedTest` khiến thân hàm test chứa `if/else` rẽ nhánh — vừa khó đọc vừa dễ tạo bug ngay trong chính logic test!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn nguồn dữ liệu từ danh sách giá trị, tệp CSV hoặc phương thức sinh dữ liệu theo tiêu chí nào?"
+        knowledge: "Lựa chọn source annotation phù hợp độ phức tạp của dữ liệu: `@ValueSource`/`@EnumSource` cho một tham số đơn giản; `@CsvSource`/`@CsvFileSource` cho bảng nhiều cột nguyên thủy dễ đọc hoặc dữ liệu lớn tách ngoài; `@MethodSource`/`ArgumentsProvider` khi cần đối tượng Java phức tạp, collection hoặc dữ liệu sinh theo logic."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn nguồn dữ liệu của `@ParameterizedTest` theo **độ phức tạp kiểu dữ liệu và quy mô bảng test**: dùng **`@ValueSource`/`@EnumSource`** cho một tham số đơn giản, **`@CsvSource`/`@CsvFileSource`** cho bảng nhiều cột nguyên thủy hoặc dữ liệu lớn tách file, và **`@MethodSource`/`ArgumentsProvider`** khi cần đối tượng Java phức tạp hoặc dữ liệu tính toán động.
+
+          **Bảng so sánh các nguồn dữ liệu JUnit Jupiter:**
+          - | Source Annotation | Đầu vào phù hợp nhất | Ưu / Nhược điểm |
+            | :--- | :--- | :--- |
+            | **`@ValueSource` / `@EnumSource`** | 1 tham số nguyên thủy, `String`, `Class`, `Enum` | Cực gọn; `@EnumSource(mode=EXCLUDE)` giúp kiểm tra không sót hằng số Enum mới |
+            | **`@CsvSource` / `@CsvFileSource`** | Nhiều cột nguyên thủy/`String`/`BigDecimal` (bảng input -> expected) | Rất dễ đọc thành bảng; `CsvFileSource` dùng khi dữ liệu nhiều chục dòng |
+            | **`@MethodSource` / `@ArgumentsSource`** | Domain object, `List`, `Map`, dữ liệu tính theo ngày động | Mạnh nhất và an toàn kiểu qua `Arguments.of(...)`, hỗ trợ tái sử dụng qua class ngoài |
+
+          **Ví dụ minh họa ngắn (`@MethodSource` cho object phức tạp):**
+          ```java
+          @ParameterizedTest
+          @MethodSource("shippingCases")
+          void shouldCalculateShipping(Order order, long expectedFee) {
+              assertEquals(expectedFee, service.fee(order));
+          }
+          static Stream<Arguments> shippingCases() {
+              return Stream.of(Arguments.of(new Order(1, 500_000), 0L), Arguments.of(new Order(2, 100_000), 30_000L));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `@MethodSource`:** Phương thức nguồn mặc định phải là **`static`** (trừ khi lớp test bật `@TestInstance(Lifecycle.PER_CLASS)`), và nếu đặt trong `@Nested` không bật `PER_CLASS`, Java < 16 không cho static method trong inner class (phải trỏ `com.example.OuterTest#sourceMethod`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một test tham số hóa thất bại, bạn sẽ cấu hình tên lần chạy để xác định chính xác bộ dữ liệu lỗi ra sao?"
+        knowledge: "Cấu hình thuộc tính `name` trong `@ParameterizedTest(name = '[{index}] {argumentsWithNames}')` (hoặc `Named.of('mô tả ca', data)` trong `MethodSource`): hiển thị rõ chỉ số dòng, nhãn kịch bản và giá trị từng đối số ngay trên báo cáo CI để người sửa nhận diện tức thì bộ dữ liệu gây lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một lần lặp trong `@ParameterizedTest` bị lỗi, tôi cấu hình thuộc tính **`name`** (như **`[{index}] {argumentsWithNames}`**) kết hợp **`Named.of("mô tả kịch bản", payload)`** trong `@MethodSource` để báo cáo CI và IDE hiển thị chính xác **chỉ số dòng, nhãn kịch bản và giá trị đối số** gây lỗi ngay tức thì.
+
+          **Cách định dạng tên hiển thị rõ ràng trong báo cáo:**
+          - **Placeholders có sẵn của JUnit Jupiter:**
+            - `{index}`: Số thứ tự lần chạy (bắt đầu từ `1`).
+            - `{argumentsWithNames}`: In `tênThamSố=giáTrị` (rất dễ đọc khi compiled với `-parameters`).
+            - `{0}`, `{1}`: Giá trị từng cột cụ thể để đặt câu mô tả tự nhiên.
+          - **`Named.of(...)` (JUnit 5.8+):** Khi truyền object lớn có `toString()` dài dòng, bọc bằng `Named.of("Khách VIP hết hạn", customer)` để tên ca test trên báo cáo cực kỳ gọn gàng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @ParameterizedTest(name = "[{index}] hạng={0}, tổng={1} -> chiết khấu={2}")
+          @CsvSource({"VIP, 100000, 20000", "STANDARD, 100000, 0"})
+          void shouldComputeDiscount(String tier, long total, long expectedDiscount) {
+              assertEquals(expectedDiscount, calculator.discount(tier, total));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu không cấu hình `name` và truyền một `List` hoặc DTO nặng làm đối số, báo cáo CI mặc định gọi `toString()` dài hàng nghìn ký tự hoặc in địa chỉ bộ nhớ `com.example.Order@6f2b...`, khiến việc khoanh vùng ca lỗi trên log CI rất mất thời gian.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm tra các trường hợp null, chuỗi rỗng và ký tự đặc biệt bằng kiểm thử tham số hóa như thế nào?"
+        knowledge: "Sử dụng `@NullSource`, `@EmptySource`, `@NullAndEmptySource` kết hợp với `@ValueSource` (hoặc biểu diễn chuỗi rỗng `''` và `nullValues` cấu hình riêng trong `@CsvSource`): kiểm thử có hệ thống xử lý biên chuỗi, khoảng trắng (`'   '`) và ký tự Unicode/đặc biệt mà không phải viết nhiều test rời rạc."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm thử có hệ thống các đầu vào biên dễ gây lỗi như **`null`**, **chuỗi rỗng `""`**, **khoảng trắng `"   "`** và **ký tự đặc biệt/Unicode**, tôi kết hợp **`@NullSource`**, **`@EmptySource`**, **`@NullAndEmptySource`** với **`@ValueSource(strings = ...)`** (hoặc dùng `''` và `nullValues` trong `@CsvSource`).
+
+          **Cơ chế xử lý các biên chuỗi & null trong JUnit Jupiter:**
+          - **`@NullSource`:** Truyền `null` (chỉ áp dụng cho 1 tham số kiểu tham chiếu).
+          - **`@EmptySource`:** Truyền chuỗi rỗng `""`, mảng rỗng hoặc collection rỗng (`List.of()`, `Set.of()`, `Map.of()`).
+          - **`@NullAndEmptySource`:** Gộp cả 2 annotation trên chỉ trong 1 dòng.
+          - **Kết hợp khoảng trắng & Unicode:** Nối thêm `@ValueSource(strings = {" ", "\t\n", "Nguyễn Văn Ánh", "<script>"})` để chạy chung 1 test gọn gàng.
+          - **Trong `@CsvSource`:** Chuỗi `''` đại diện chuỗi rỗng, còn giá trị trống không có nháy hoặc chuỗi được liệt kê trong `nullValues = {"N/A", "NULL"}` sẽ chuyển thành `null`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @ParameterizedTest
+          @NullAndEmptySource
+          @ValueSource(strings = {" ", "   \t", "abc@"})
+          void shouldRejectBlankOrMalformedUsername(String candidate) {
+              assertFalse(validator.isValidUsername(candidate));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `@CsvSource`:** Trong `@CsvSource({" , 0"})` (giá trị trống trước dấu phẩy), JUnit mặc định hiểu tham số đầu là **`null`** chứ **không** phải chuỗi rỗng `""`! Muốn truyền chuỗi rỗng trong `@CsvSource` phải viết rõ `{'', 0}`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá khi nào dữ liệu kiểm thử cần được xây dựng động thay vì lưu cố định trong annotation ra sao?"
+        knowledge: "Phân biệt dữ liệu tĩnh hằng số trong annotation (`@CsvSource`/`@ValueSource`) với dữ liệu cần sinh động qua `@MethodSource`/`ArgumentsProvider`: chọn xây dựng động khi tham số là đối tượng domain nhiều trường, phụ thuộc tính toán tương đối (như ngày tương lai/quá khứ), cần đọc từ tài nguyên động hoặc cần tạo mới instance mutable cho mỗi lần chạy."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi dùng dữ liệu tĩnh trong annotation (`@ValueSource`, `@CsvSource`) cho **hằng số nguyên thủy/chuỗi cố định**, và chuyển sang xây dựng dữ liệu động (`@MethodSource` / `ArgumentsProvider`) khi tham số là **đối tượng domain phức tạp**, **phụ thuộc tính toán thời gian tương đối**, **đọc từ tài nguyên ngoài**, hoặc **phải tạo instance mutable mới cho mỗi lần chạy**.
+
+          **4 tiêu chí bắt buộc chuyển sang dữ liệu động:**
+          1. **Kiểu dữ liệu phức tạp:** Domain object lồng nhau, `List`, `Map`, hoặc biểu thức lambda (annotation Java chỉ cho phép constant expression).
+          2. **Dữ liệu tương đối theo ngữ cảnh:** Mốc ngày quá khứ/tương lai (`LocalDate.now().plusDays(7)`), dữ liệu sinh theo công thức biên (`Integer.MAX_VALUE`).
+          3. **Tính cô lập với đối tượng mutable:** Nếu truyền một `List` hay entity có thể bị hàm test thay đổi, `@MethodSource` tạo instance mới hoàn toàn cho mỗi lần chạy.
+          4. **Quy mô lớn / Cấu trúc từ file JSON/YAML:** Đọc trực tiếp trong `ArgumentsProvider` để không làm phình code test.
+
+          **Ví dụ minh họa ngắn (`@ArgumentsSource` tái sử dụng được nhiều nơi):**
+          ```java
+          static Stream<Arguments> futureAndPastInvoices() {
+              LocalDate today = LocalDate.of(2026, 11, 29);
+              return Stream.of(
+                  Arguments.of(Named.of("Quá hạn 1 ngày", new Invoice(today.minusDays(1))), true),
+                  Arguments.of(Named.of("Đúng hạn hôm nay", new Invoice(today)), false));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong `@MethodSource` tạo dữ liệu động, **vẫn phải giữ tính tất định**: dùng ngày/seed cố định thay vì `LocalDate.now()` hay `Math.random()` trôi nổi, tránh làm test flaky khi chạy lúc nửa đêm giao ngày.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng extension JUnit Jupiter để đóng gói việc thiết lập môi trường kiểm thử dùng chung như thế nào?"
+        knowledge: "Vận dụng JUnit 5 Extension Model (cấu trúc Composition qua `@ExtendWith` hoặc `@RegisterExtension`, thay thế cơ chế kế thừa lớp cha cứng nhắc và `@Rule` của JUnit 4): đóng gói logic khởi tạo/dọn dẹp hạ tầng (mock server, container, temp DB, test clock) thành thành phần tái sử dụng độc lập."
+        answer: |
+          **Trả lời trực diện:**
+          JUnit Jupiter sử dụng **Extension Model theo mô hình Composition (`@ExtendWith` / `@RegisterExtension`)** thay thế hoàn toàn sự kế thừa lớp cha cứng nhắc (`BaseIntegrationTest`) và `@Rule` của JUnit 4, cho phép đóng gói độc lập các hạ tầng dùng chung (mock server, Testcontainer, temp DB, test clock) và gắn ghép linh hoạt nhiều extension vào cùng một lớp test.
+
+          **Vì sao Extension Model vượt trội hơn Base Test Class kế thừa:**
+          - **Tránh "BaseClass Phình To" (God Base Class):** Trong JUnit 4, dự án hay có `AbstractBaseTest` khởi tạo đủ thứ (Redis, Postgres, Kafka, WireMock) dù lớp test con chỉ cần mỗi WireMock. Với JUnit 5 Extension, lớp test chỉ khai báo đúng `@ExtendWith({WireMockExtension.class})` mà mình cần.
+          - **Hai cách đăng ký Extension:**
+            - `@ExtendWith(MyExt.class)`: Khai báo gọn bằng annotation trên class hoặc method.
+            - `@RegisterExtension`: Khai báo như một field trong class test -> truyền được tham số cấu hình (port, dữ liệu seed) qua constructor/builder!
+
+          **Ví dụ minh họa ngắn (`@RegisterExtension` có cấu hình linh hoạt):**
+          ```java
+          class PaymentClientTest {
+              @RegisterExtension
+              static final WireMockExtension gatewayMock = WireMockExtension.newInstance().port(0).build();
+              // Khởi động trước @BeforeAll và tự tắt sau @AfterAll, không cần kế thừa BaseClass!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều extension bên thứ ba (như `MockitoExtension`) được thiết kế để quản lý field/mock theo từng test method; nếu kết hợp nhiều extension trên field `static` vs non-static cần chú ý vòng đời khởi tạo trước hay sau `@BeforeAll`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ giải thích vai trò của callback trong extension và cách lựa chọn thời điểm cấp, dọn tài nguyên ra sao?"
+        knowledge: "Hiểu hệ thống Lifecycle Callbacks của JUnit Jupiter (`BeforeAllCallback`/`AfterAllCallback`, `BeforeEachCallback`/`AfterEachCallback`, `TestExecutionExceptionHandler`) và `ExtensionContext.Store`: chọn cấp tài nguyên tốn kém ở mức lớp/root store (kèm `CloseableResource` tự đóng) và dọn trạng thái biến đổi ở mức từng method để vừa nhanh vừa an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Hệ thống callback của JUnit Jupiter Extension gồm các móc vòng đời từ lớp tới method (**`BeforeAllCallback`/`AfterAllCallback`**, **`BeforeEachCallback`/`AfterEachCallback`**, **`TestExecutionExceptionHandler`**) kết hợp **`ExtensionContext.Store`**: tôi cấp phát tài nguyên tốn chi phí ở mức **Root/Class Store** (tự đóng qua `CloseableResource`) và dọn dẹp trạng thái biến đổi ở mức **Method Callback**.
+
+          **Cơ chế Lifecycle Callbacks & `ExtensionContext.Store`:**
+          - **Cấp phát & Dọn dẹp theo phạm vi:**
+            - *Mức Toàn cục / Class (`BeforeAllCallback` + `ExtensionContext.Store` ở `getRoot()`):* Lưu kết nối DB container hoặc mock server; nếu object implement `ExtensionContext.Store.CloseableResource`, JUnit tự động gọi `close()` khi kết thúc toàn bộ test run!
+            - *Mức từng Test (`BeforeEachCallback` / `AfterEachCallback`):* Reset dữ liệu bảng, xóa stub mock, dọn `ThreadLocal` để đảm bảo mỗi `@Test` độc lập tuyệt đối.
+          - **Xử lý ngoại lệ (`TestExecutionExceptionHandler`):** Chặn chụp ảnh màn hình, lưu log lỗi hoặc chuyển đổi exception trước khi test fail.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public class TimingExtension implements BeforeTestExecutionCallback, AfterTestExecutionCallback {
+              private static final Namespace NS = Namespace.create(TimingExtension.class);
+              @Override public void beforeTestExecution(ExtensionContext ctx) {
+                  ctx.getStore(NS).put("start", System.nanoTime());
+              }
+              @Override public void afterTestExecution(ExtensionContext ctx) {
+                  long ms = (System.nanoTime() - ctx.getStore(NS).remove("start", long.class)) / 1_000_000;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `ExtensionContext.Store` không thread-safe nếu tự lưu vào field của Extension:** Một instance Extension có thể được JUnit tái sử dụng qua nhiều lớp/luồng khi chạy song song -> **tuyệt đối không lưu trạng thái test vào instance field của lớp Extension**, mà phải lưu vào `ExtensionContext.getStore(namespace)`!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế một cơ chế cung cấp tham số cho test mà không khiến mã test phụ thuộc trực tiếp vào cấu hình hạ tầng như thế nào?"
+        knowledge: "Triển khai `ParameterResolver` trong JUnit Jupiter: kiểm tra kiểu/annotation của tham số ở `supportsParameter(...)` và tiêm đối tượng đã cấu hình (như client trỏ tới cổng động, user test, temp directory) ở `resolveParameter(...)`, giúp phương thức `@Test` chỉ khai báo những gì mình cần qua chữ ký hàm."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi triển khai interface **`ParameterResolver`** trong JUnit Jupiter: kiểm tra điều kiện tham số tại **`supportsParameter(...)`** và khởi tạo/trích xuất đối tượng đã cấu hình sẵn tại **`resolveParameter(...)`**, giúp hàm `@Test` chỉ cần khai báo tham số mình muốn nhận (như `ApiClient`, `TestUser`, `Clock`) mà không phụ thuộc chi tiết cài đặt hạ tầng.
+
+          **Cơ chế & Lợi ích của `ParameterResolver`:**
+          - JUnit Jupiter vốn tích hợp sẵn một số resolver chuẩn (như `TestInfo`, `TestReporter`, `@TempDir`).
+          - Khi tạo resolver tùy biến, bạn tách hoàn toàn phần *"làm sao dựng được `ApiClient` trỏ tới dynamic port của container"* ra khỏi thân bài test.
+          - Có thể kết hợp thêm custom annotation (như `@ActiveTestUser`) trên tham số để phân biệt nhiều loại đối tượng cùng kiểu dữ liệu (`User` admin vs `User` customer).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public class FixedClockExtension implements ParameterResolver {
+              @Override public boolean supportsParameter(ParameterContext p, ExtensionContext e) {
+                  return p.getParameter().getType() == Clock.class;
+              }
+              @Override public Object resolveParameter(ParameterContext p, ExtensionContext e) {
+                  return Clock.fixed(Instant.parse("2026-11-29T00:00:00Z"), ZoneOffset.UTC);
+              }
+          }
+          // Trong lớp test: @Test void shouldExpireCorrectly(Clock clock) { ... }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy xung đột ParameterResolver:** Nếu hai extension cùng đăng ký hỗ trợ tiêm cùng một kiểu tham số (vd cùng resolve kiểu `String`) mà không phân biệt bằng annotation riêng trên tham số, JUnit sẽ ném `ParameterResolutionException: Discovered multiple competing ParameterResolvers`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quyết định khi nào nên viết extension riêng và khi nào một helper thông thường là đủ như thế nào?"
+        knowledge: "Đánh giá chi phí trừu tượng hóa giữa Extension và Test Helper/Factory: chỉ viết JUnit Extension khi cần can thiệp vòng đời test tự động (before/after hooks, exception handling, `ParameterResolver`, điều kiện chạy `ExecutionCondition`) dùng chung rộng rãi qua nhiều lớp; còn việc tạo dữ liệu hay assertion thuần thì một helper/builder tường minh sẽ dễ đọc và dễ debug hơn."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chỉ viết **JUnit Extension** khi cần **can thiệp tự động vào vòng đời thực thi test** (before/after hook dùng chung rộng rãi, `ParameterResolver`, `ExecutionCondition`, exception capture), còn với việc **tạo dữ liệu test, dựng builder hay assertion chuyên biệt**, một **Helper/Factory tĩnh thông thường** luôn dễ đọc, dễ debug và minh bạch hơn.
+
+          **Bảng quyết định viết Extension vs Helper thông thường:**
+          - | Nhu cầu | Chọn JUnit Extension | Chọn Helper / Builder thông thường |
+            | :--- | :--- | :--- |
+            | **Can thiệp hook Before/After tự động ở 30+ class** | **Có** (quản lý container, reset DB, dọn `MDC`) | Dễ quên gọi `tearDown()` ở một vài class |
+            | **Điều kiện chạy test động (`ExecutionCondition`)** | **Có** (vd `@EnabledIfDockerAvailable`) | Không phù hợp bằng |
+            | **Tạo dữ liệu test (`anOrder().withItems(...)`)** | Không nên (ẩn luồng khởi tạo quá mức) | **Có** (tường minh ngay tại chỗ đọc Arrange) |
+            | **Assertion miền nghiệp vụ tái sử dụng** | Không cần | **Có** (custom AssertJ `AbstractAssert` hoặc helper method) |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Dùng Helper tường minh cho dữ liệu (đọc là hiểu ngay):
+          Order order = TestOrders.paidOrderWithTotal(500_000);
+          // Chỉ dùng Extension cho hạ tầng vòng đời (bắt buộc chạy quanh mọi test tích hợp):
+          @ExtendWith(DatabaseCleanupExtension.class)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Lạm dụng "Extension thần kỳ" làm mọi thứ ẩn sau annotation `@ExtendWith` (tiêm dữ liệu ngầm, biến đổi static state ngầm) khiến người mới đọc một hàm `@Test` không hiểu dữ liệu từ đâu chui ra và rất khó debug khi fail.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm soát thứ tự hoặc xung đột giữa nhiều extension áp dụng cho cùng một lớp test ra sao?"
+        knowledge: "Hiểu quy tắc thứ tự thực thi Extension trong JUnit Jupiter: extension khai báo bằng `@ExtendWith` chạy theo thứ tự khai báo (before chạy xuôi, after chạy ngược kiểu stack), còn `@RegisterExtension` kết hợp `@Order` cho phép kiểm soát thứ tự tường minh; lưu ý dùng namespace riêng trong `ExtensionContext.Store` để tránh ghi đè khóa giữa các extension."
+        answer: |
+          **Trả lời trực diện:**
+          Trong JUnit Jupiter, các extension gắn bằng **`@ExtendWith`** thực thi theo **đúng thứ tự khai báo** (callback *before* chạy xuôi, callback *after* chạy ngược kiểu stack LIFO), còn khi cần kiểm soát thứ tự chặt chẽ hơn hoặc giữa nhiều nguồn khai báo, tôi dùng **`@RegisterExtension` kết hợp `@Order`**, đồng thời cô lập dữ liệu qua **Namespace riêng** trong `ExtensionContext.Store`.
+
+          **Quy tắc thứ tự & Phòng tránh xung đột Extension:**
+          1. **Thứ tự Stack (Onion model):** Nếu khai báo `@ExtendWith({ExtA.class, ExtB.class})`, thứ tự chạy là `ExtA.before -> ExtB.before -> Test -> ExtB.after -> ExtA.after`.
+          2. **Kiểm soát tường minh bằng `@Order`:** Khi kết hợp nhiều `@RegisterExtension` (ví dụ `DatabaseContainerExtension` ở `@Order(1)` phải khởi động *trước* `FlywayMigrationExtension` ở `@Order(2)`), `@Order` bảo đảm thứ tự tất định không phụ thuộc thứ tự phản xạ field của JVM!
+          3. **Cô lập State bằng Namespace:** Luôn dùng `Namespace.create(MyExtension.class)` thay cho `Namespace.GLOBAL` để không ghi đè key của extension khác trong `Store`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class FullStackIntegrationTest {
+              @Order(1) @RegisterExtension static PostgresExtension pg = new PostgresExtension();
+              @Order(2) @RegisterExtension static SchemaMigrationExtension flyway = new SchemaMigrationExtension(pg);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy trên JVM Reflection:** Thứ tự các field trong một class Java không được JVM đảm bảo thứ tự liệt kê cố định qua mọi phiên bản JDK — do đó nếu các `@RegisterExtension` phụ thuộc nhau (như Container -> Migration -> Seed), **bắt buộc phải gắn `@Order(...)`**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "TestNG và Thực thi Song song"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt các annotation vòng đời của TestNG với những khái niệm tương ứng trong JUnit Jupiter như thế nào?"
+        knowledge: "Ánh xạ hệ thống phân cấp vòng đời của TestNG (`@BeforeSuite` -> `@BeforeTest` -> `@BeforeGroups` -> `@BeforeClass` -> `@BeforeMethod`) với JUnit Jupiter (`@BeforeAll` ở mức lớp và `@BeforeEach` ở mức method, kèm Extension callbacks cho phạm vi toàn suite): nhận diện tầng `Suite` và `<test>` trong `testng.xml` mà JUnit Jupiter không có annotation tương đương trực tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          TestNG có hệ thống hook phân tầng rộng tới **5 cấp độ** (**Suite -> Test tag XML -> Groups -> Class -> Method**), trong khi JUnit Jupiter chỉ có **2 cấp độ annotation chuẩn (`@BeforeAll` cấp lớp và `@BeforeEach` cấp method)** còn cấp toàn suite được xử lý thông qua **Extension (`BeforeAllCallback` + Root Store / `LauncherSessionListener`)**.
+
+          **Bảng ánh xạ Vòng đời TestNG vs JUnit Jupiter:**
+          - | Phạm vi vòng đời | TestNG | JUnit Jupiter (JUnit 5) |
+            | :--- | :--- | :--- |
+            | **Toàn bộ Suite (`<suite>`)** | `@BeforeSuite` / `@AfterSuite` | Không có annotation tương đương trực tiếp -> dùng `Extension` + Root `Store` hoặc `LauncherSessionListener` |
+            | **Cụm `<test>` trong XML** | `@BeforeTest` / `@AfterTest` | Không có khái niệm `<test>` XML -> tổ chức theo module/class/tag |
+            | **Nhóm phân loại** | `@BeforeGroups` / `@AfterGroups` | Dùng `@Tag` kết hợp Extension kiểm tra `context.getTags()` |
+            | **Một Class test** | `@BeforeClass` / `@AfterClass` | `@BeforeAll` / `@AfterAll` |
+            | **Mỗi phương thức test** | `@BeforeMethod` / `@AfterMethod` | `@BeforeEach` / `@AfterEach` |
+
+          **Ví dụ minh họa ngắn (TestNG nhiều tầng):**
+          ```java
+          @BeforeSuite void startGlobalEnv() { ... }
+          @BeforeClass void initClassClient() { ... }
+          @BeforeMethod void resetData() { ... }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay quên ở TestNG:** Khi chạy TestNG có lọc `-Dgroups=smoke`, các hàm `@BeforeClass`/`@BeforeMethod` **không gắn group `smoke` sẽ bị bỏ qua** trừ khi bạn khai báo thêm **`alwaysRun = true`** (`@BeforeMethod(alwaysRun = true)`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức một bộ test TestNG sử dụng DataProvider để chạy nhiều đầu vào như thế nào?"
+        knowledge: "Sử dụng `@DataProvider` trả về `Object[][]` hoặc `Iterator<Object[]>` kết hợp `@Test(dataProvider = '...')`: hỗ trợ tách nguồn dữ liệu sang lớp riêng (`dataProviderClass`), bật `parallel = true` cho từng bộ dữ liệu độc lập và ghi đè `ITest` / tên kịch bản để dễ theo dõi trên báo cáo TestNG."
+        answer: |
+          **Trả lời trực diện:**
+          Trong TestNG, tôi dùng **`@DataProvider`** trả về `Object[][]` hoặc `Iterator<Object[]>` gắn vào `@Test(dataProvider = "...")`: có thể tách nguồn dữ liệu sang class riêng qua `dataProviderClass`, bật **`parallel = true`** để chạy song song từng bộ dữ liệu độc lập, và implement **`ITest`** để hiển thị rõ tên kịch bản trên báo cáo.
+
+          **Thiết kế bộ test `@DataProvider` sạch và dễ mở rộng:**
+          1. **Tách nguồn dữ liệu lớn:** Đặt `@DataProvider` ở class riêng (như `PricingTestData.class`) với method `static` rồi khai báo `@Test(dataProvider = "cases", dataProviderClass = PricingTestData.class)`.
+          2. **Dùng `Iterator<Object[]>` (Lazy Loading):** Tối ưu bộ nhớ khi đọc hàng nghìn dòng dữ liệu từ CSV/JSON thay vì nạp hết vào `Object[][]`.
+          3. **Song song hóa theo dữ liệu:** Thêm `@DataProvider(name = "...", parallel = true)` khi các hàng dữ liệu độc lập nhau (chú ý giới hạn thread pool `data-provider-thread-count`).
+
+          **Ví dụ minh họa ngắn (TestNG DataProvider):**
+          ```java
+          @DataProvider(name = "discountCases", parallel = true)
+          public static Object[][] discountCases() {
+              return new Object[][] { {"VIP", 100_000L, 20_000L}, {"BASIC", 100_000L, 0L} };
+          }
+
+          @Test(dataProvider = "discountCases")
+          public void shouldComputeDiscount(String tier, long total, long expected) {
+              Assert.assertEquals(calculator.discount(tier, total), expected);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `parallel = true` trên `@DataProvider`:** Nếu phương thức `@Test` dùng chung instance field mutable của lớp test (vì TestNG mặc định dùng chung một instance class cho các lần gọi!), chạy song song các hàng dữ liệu sẽ gây **race condition ngay trên các field của lớp test**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng groups trong TestNG để phân chia bài kiểm thử theo mục đích mà không phụ thuộc vào cấu trúc thư mục ra sao?"
+        knowledge: "Gắn `@Test(groups = {'smoke', 'regression', 'api'})` trong TestNG và cấu hình `<groups><run><include>/<exclude>` trong `testng.xml` (hoặc tham số Maven Surefire `-Dgroups`): tách rời phân loại chức năng/tốc độ khỏi cấu trúc package vật lý, lưu ý khai báo `alwaysRun = true` cho `@BeforeClass`/`@BeforeMethod` nếu cần chạy bất kể group lọc."
+        answer: |
+          **Trả lời trực diện:**
+          Trong TestNG, tôi gắn **`@Test(groups = {"smoke", "api"})`** để phân loại test theo chức năng hoặc tốc độ hoàn toàn độc lập với cây thư mục package, rồi cấu hình `<groups><run><include>/<exclude>` trong **`testng.xml`** (hoặc truyền `-Dgroups=...` qua Maven/Gradle) để chạy chọn lọc từng bộ suite trên CI.
+
+          **Ưu điểm và Lưu ý quan trọng khi dùng TestNG `groups`:**
+          - Một phương thức test có thể mang **nhiều group** cùng lúc (vd `{"smoke", "checkout", "fast"}`), hoặc đặt `groups` ở mức class để áp dụng cho toàn bộ method trong class đó.
+          - Cho phép định nghĩa **Meta-group (`<define name="pr-gate">`)** trong `testng.xml` gom nhiều group con lại rất linh hoạt.
+          - **Quy tắc sống còn với `@Before*`/`@After*`:** Khi lọc chạy theo group, nhớ đặt **`alwaysRun = true`** trên các hook thiết lập/dọn dẹp (`@BeforeClass(alwaysRun = true)`) nếu hook đó không liệt kê đầy đủ tên mọi group.
+
+          **Ví dụ minh họa ngắn (`testng.xml` lọc theo groups):**
+          ```xml
+          <suite name="CI-Fast-Gate">
+            <test name="SmokeTests">
+              <groups>
+                <run><include name="smoke"/><exclude name="slow"/></run>
+              </groups>
+              <packages><package name="com.example.shop.*"/></packages>
+            </test>
+          </suite>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi dự án có hàng chục tên group gõ tay bằng chuỗi tự do (`"Smoke"` vs `"smoke"`), rất dễ sót bài test khi chạy CI — nên quy định toàn bộ tên group thành hằng số `public static final String` trong một interface/class `TestGroups` dùng chung.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một test được khai báo phụ thuộc vào test khác trong TestNG, bạn sẽ phân tích ảnh hưởng đến khả năng cô lập và chạy lại như thế nào?"
+        knowledge: "Đánh giá đánh đổi của `dependsOnMethods` / `dependsOnGroups` trong TestNG: giúp tránh chạy thừa khi bước tiền điều kiện fail (hữu ích cho chuỗi E2E có trạng thái tuần tự), nhưng phá vỡ tính độc lập của unit test, gây khó khăn khi chạy đơn lẻ từng test hoặc chạy song song và dễ tạo hiệu ứng dây chuyền `SKIP` hàng loạt."
+        answer: |
+          **Trả lời trực diện:**
+          Khai báo phụ thuộc trong TestNG bằng **`dependsOnMethods` / `dependsOnGroups`** giúp bỏ qua các bước sau khi bước tiền điều kiện đã hỏng (hữu ích cho chuỗi E2E có trạng thái), nhưng nó **phá vỡ tính độc lập của unit test**, khiến **không thể chạy đơn lẻ từng test**, cản trở song song hóa và gây hiệu ứng **`SKIP` dây chuyền hàng loạt**.
+
+          **Đánh giá đánh đổi & Khi nào dùng vs tránh:**
+          - **Hậu quả tiêu cực ở Unit/Component Test:**
+            - Nếu `testCreateOrder` lỗi, toàn bộ `testPayOrder`, `testShipOrder` bị `SKIP` hết dù bản thân logic thanh toán vẫn chạy đúng -> mất khả năng khoanh vùng nhiều lỗi cùng lúc.
+            - Khó chạy song song nhiều luồng và không đảm bảo chạy ngẫu nhiên thứ tự.
+          - **Khi nào chấp nhận dùng:** Chỉ ở chuỗi kiểm thử E2E/Smoke tốn chi phí tạo dữ liệu thật tuần tự (ví dụ *Login -> Create -> Verify -> Cleanup* trên một môi trường staging dùng chung, kèm `alwaysRun = true` cho bước cleanup nếu cần).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Test public void step1CreateUser() { /* tạo userId */ }
+          @Test(dependsOnMethods = "step1CreateUser")
+          public void step2UpdateUser() { /* nếu step1 fail, TestNG đánh dấu step2 là SKIPPED thay vì fail dây chuyền */ }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Không bao giờ dùng `dependsOnMethods` để truyền trạng thái ngầm trong unit test — mỗi unit test phải tự lo phần Arrange của riêng mình để chạy đơn lẻ lúc nào cũng xanh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những test nào nên chạy tuần tự và những test nào đủ điều kiện chạy song song dựa trên tài nguyên nào?"
+        knowledge: "Phân tích Shared Mutable State trước khi bật song song hóa (`junit.jupiter.execution.parallel.enabled` với `@Execution(CONCURRENT)`/`SAME_THREAD` hoặc TestNG `parallel='methods|classes'`): các test cô lập hoàn toàn bộ nhớ/DB theo worker chạy song song được, còn các test chạm biến static, `System.setProperty`, file cố định hoặc port cố định phải khóa bằng `@ResourceLock` hoặc chạy tuần tự."
+        answer: |
+          **Trả lời trực diện:**
+          Tiêu chí quyết định chạy song song hay tuần tự là **Shared Mutable State (trạng thái dùng chung có thể thay đổi)**: các test cô lập hoàn toàn bộ nhớ/dữ liệu riêng theo worker thì chạy **song song (`CONCURRENT`)**; còn bất kỳ test nào chạm vào **biến `static` mutable, `System.setProperty`, `TimeZone/Locale.setDefault`, tệp đường dẫn cố định hoặc cổng mạng cố định** phải chạy tuần tự hoặc khóa bằng **`@ResourceLock`**.
+
+          **Bảng phân loại tài nguyên khi bật Parallel Execution:**
+          - | Loại tài nguyên test chạm tới | Có an toàn chạy song song? | Cách xử lý |
+            | :--- | :--- | :--- |
+            | **Local variables / Fresh mocks / `@TempDir`** | **Có (`CONCURRENT`)** | Chạy song song tối đa theo CPU worker |
+            | **`System.setProperty`, `TimeZone.setDefault`, `System.out`** | Không (dùng chung toàn JVM) | Đặt `@ResourceLock(Resources.SYSTEM_PROPERTIES)` hoặc `@Isolated` |
+            | **File cố định / Port cứng (`8080`) / Bảng DB dùng chung** | Không nếu chia sẻ chung | Chuyển sang `@TempDir`, random port (`0`), hoặc tách schema/dữ liệu theo thread |
+
+          **Ví dụ minh họa ngắn (JUnit Jupiter `@Execution` + `@ResourceLock`):**
+          ```java
+          @Execution(ExecutionMode.CONCURRENT)
+          class GlobalConfigTest {
+              @Test @ResourceLock(Resources.SYSTEM_PROPERTIES)
+              void testWithTempSystemProp() { System.setProperty("feature.x", "true"); ... }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong TestNG, `parallel="methods"` chạy các method trên **cùng một instance class** (trừ khi dùng factory), nên mọi field instance của class test đều trở thành Shared Mutable State — với TestNG hay ưu tiên `parallel="classes"` hoặc làm class test hoàn toàn stateless.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi nhiều test ghi vào cùng một tệp hoặc cơ sở dữ liệu, bạn sẽ xác định và loại bỏ race condition trong bộ test ra sao?"
+        knowledge: "Xử lý xung đột tài nguyên chia sẻ khi chạy song song: dùng `@TempDir` (JUnit 5) tạo thư mục tạm riêng cho từng test thay cho đường dẫn file cứng, tách schema/prefix dữ liệu riêng theo thread/test ID trong DB, hoặc dùng `@ResourceLock` đọc/ghi trên JUnit Jupiter để tuần tự hóa riêng các ca chia sẻ cùng tài nguyên."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều test song song đụng nhau trên cùng tệp tin hoặc cơ sở dữ liệu, tôi loại bỏ race condition theo nguyên tắc **Cô lập tài nguyên trước, Khóa tài nguyên sau**: dùng **`@TempDir` riêng cho từng test** thay vì đường dẫn file cứng, **phân tách dữ liệu DB theo tenant/thread ID duy nhất** (hoặc container riêng), và chỉ dùng **`@ResourceLock(mode = READ/READ_WRITE)`** cho tài nguyên bất khả phân tách.
+
+          **3 kỹ thuật triệt tiêu Race Condition trong bộ test song song:**
+          1. **Hệ thống tệp (`@TempDir`):** Thay đường dẫn cố định `"build/tmp/out.csv"` bằng `@TempDir Path tempDir` (JUnit tự tạo thư mục duy nhất cho mỗi test và dọn sạch sau khi xong).
+          2. **Cơ sở dữ liệu:**
+             - Tạo bản ghi test với **ID ngẫu nhiên/duy nhất** (`UUID` hoặc `AtomicLong` sequence) thay vì hardcode `customerId = 1` và chạy `TRUNCATE` toàn bảng ở mọi test (vì test A `TRUNCATE` sẽ xóa sạch dữ liệu test B đang chạy song song!).
+             - Hoặc tách hẳn schema/Testcontainer theo worker JVM fork (`maxParallelForks` trong Gradle).
+          3. **Read/Write Resource Lock:** Nếu buộc phải dùng chung 1 tài nguyên, dùng `@ResourceLock(value = "SHARED_DB", mode = ResourceAccessMode.READ_WRITE)` cho test ghi và `READ` cho test chỉ đọc.
+
+          **Ví dụ minh họa ngắn (`@TempDir` cô lập tệp cho từng ca song song):**
+          ```java
+          @Test
+          void shouldExportCsvSafelyInParallel(@TempDir Path isolatedDir) throws IOException {
+              Path target = isolatedDir.resolve("report.csv"); // Tuyệt đối không đụng test khác!
+              exporter.write(target, sampleRows);
+              assertTrue(Files.exists(target));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Rất nhiều đội bật `junit.jupiter.execution.parallel.enabled=true` trên bộ `@DataJpaTest` có script `@Sql("cleanup.sql")` chạy `DELETE FROM orders;` trước mỗi test — khi chạy song song, 2 thread xóa dữ liệu của nhau gây fail cực kỳ khó hiểu! Phải tách JVM fork (`forkEvery`/`maxParallelForks`) hoặc tắt parallel trên nhóm `@DataJpaTest` dùng chung DB.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ bảo đảm dữ liệu ngẫu nhiên và thời gian hệ thống không khiến kết quả test thay đổi theo thứ tự chạy như thế nào?"
+        knowledge: "Loại bỏ tính bất định phụ thuộc ngữ cảnh toàn cục: tiêm `Clock` cố định và nguồn `Random`/ID có seed kiểm soát theo từng test, tránh đổi `TimeZone.setDefault`/`Locale.setDefault` toàn JVM khi chạy song song, và kiểm tra bằng cách bật `TestMethodOrderer.Random` để chắc chắn mọi thứ tự chạy đều cho kết quả như nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Để dữ liệu ngẫu nhiên và đồng hồ hệ thống không gây lỗi phụ thuộc thứ tự hay thời gian chạy, tôi **cấm gọi trực tiếp `LocalDateTime.now()`, `Instant.now()`, `UUID.randomUUID()` hoặc `Random` không seed** trong logic cần kiểm thử xác định; thay vào đó tôi **tiêm `Clock` cố định và nguồn `Random`/ID có seed** theo từng test, không thay đổi `TimeZone.setDefault` toàn JVM, và kiểm chứng bằng **`MethodOrderer.Random`**.
+
+          **4 quy tắc giữ bộ test hoàn toàn tất định (Deterministic):**
+          1. **Tiêm `java.time.Clock`:** Trong code sản phẩm nhận `Clock`, trong unit test truyền `Clock.fixed(Instant.parse("2026-11-29T10:00:00Z"), ZoneOffset.UTC)` -> test chạy lúc 23:59 đêm giao thừa vẫn ra kết quả y hệt.
+          2. **Kiểm soát Seed ngẫu nhiên:** Nếu dùng dữ liệu giả (Faker/Random), khởi tạo `new Random(12345L)` cục bộ bên trong từng test (hoặc in ra `seed` trong thông báo lỗi nếu sinh ngẫu nhiên để tái hiện lại được).
+          3. **Không đổi cấu hình toàn cục JVM:** Không gọi `Locale.setDefault(...)` hay `TimeZone.setDefault(...)` làm ảnh hưởng các test song song khác — truyền `Locale`/`ZoneId` tường minh qua tham số.
+          4. **Kiểm tra chống phụ thuộc thứ tự:** Cấu hình chạy thử `junit.jupiter.testmethod.order.default = org.junit.jupiter.api.MethodOrderer$Random`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trong service nhận Clock; trong test cố định thời gian tại đúng mốc chuyển ngày:
+          Clock fixed = Clock.fixed(Instant.parse("2026-11-29T23:59:59Z"), ZoneOffset.UTC);
+          SubscriptionService svc = new SubscriptionService(fixed);
+          assertTrue(svc.isActiveOn(LocalDate.of(2026, 11, 29)));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Dùng `Instant.now().plusSeconds(60)` ở Arrange rồi ngay dòng Act bên dưới so sánh `isEqualTo(Instant.now().plusSeconds(60))` — nếu CPU bị lag 2ms giữa 2 dòng, `Instant.now()` lệch 2ms làm test fail ngẫu nhiên!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tổ chức Suite, Tích hợp Maven/Gradle và Báo cáo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế cấu trúc package và class test để phân biệt kiểm thử đơn vị, tích hợp và kiểm thử chậm như thế nào?"
+        knowledge: "Thiết kế quy ước phân tách bộ test theo tầng tốc độ và phạm vi: theo quy ước đặt tên (`*Test` cho unit test nhanh vs `*IT` cho integration test), sử dụng `@Tag` (JUnit) / `groups` (TestNG) hoặc tách source set riêng trong Gradle (`src/integrationTest/java`) để chạy nhanh trên local và tách pha rõ trong CI."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi phân tách bộ test theo **tốc độ phản hồi và mức phụ thuộc hạ tầng** bằng kết hợp **quy ước đặt tên (`*Test` vs `*IT`)**, **siêu dữ liệu phân loại (`@Tag` ở JUnit Jupiter / `groups` ở TestNG)** và khi cần cô lập triệt để trong Gradle thì tách thêm **`sourceSet` riêng (`src/integrationTest/java`)** để lập trình viên chạy unit test tức thì trên local còn CI chạy tách pha rõ ràng.
+
+          **Ba lớp phân tách thực tế:**
+          - **Quy ước tên lớp (`*Test` vs `*IT`):** Phối hợp trực tiếp với mặc định của Maven Surefire (`*Test`) và Maven Failsafe (`*IT`) mà không cần cấu hình rườm rà.
+          - **Nhãn `@Tag` / `groups`:** Gắn `@Tag("slow")`, `@Tag("integration")`, `@Tag("smoke")` ở mức class hoặc method để lọc linh hoạt ngay trong cùng package hoặc across module.
+          - **Tách `sourceSet` (Gradle):** Dùng `src/test/java` cho unit test thuần không Docker/DB và `src/integrationTest/java` cho test nặng (Testcontainers, DB thật) để tránh chạy nhầm khi gõ `./gradlew test`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Unit test nhanh: src/test/java/.../PricingServiceTest.java
+          class PricingServiceTest { ... }
+
+          // Integration test chậm: src/integrationTest/java/.../OrderRepositoryIT.java
+          @Tag("integration")
+          class OrderRepositoryIT { ... }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Gom toàn bộ test DB/Docker vào thư mục `src/test/java` với đuôi `*Test` khiến `./mvnw test` trên máy dev chạy mất 10 phút, dẫn tới thói quen bỏ chạy test trước khi commit.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đặt quy ước tên test và fixture để người bảo trì dễ tìm bài test liên quan đến một yêu cầu nghiệp vụ ra sao?"
+        knowledge: "Áp dụng nguyên tắc đối xứng cấu trúc và truy vết ngữ nghĩa: đặt test trong cùng package với lớp sản phẩm (`<ClassName>Test`), nhóm bằng `@Nested` theo từng hàm/nghiệp vụ, đặt tên fixture/builder theo ngôn ngữ miền (Ubiquitous Language) và có thể gắn `@Tag` hoặc ghi chú tham chiếu mã yêu cầu khi cần truy vết."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng nguyên tắc **đối xứng cấu trúc package và truy vết theo ngôn ngữ miền**: đặt lớp test cùng package với lớp sản phẩm (`<ClassName>Test`), nhóm các tình huống bằng **`@Nested`** theo từng phương thức hoặc luồng nghiệp vụ, đặt tên test/fixture theo **Ubiquitous Language**, và gắn `@Tag` hoặc tham chiếu mã yêu cầu khi cần truy vết kiểm toán.
+
+          **Quy ước tổ chức để bảo trì nhanh:**
+          - **Đối xứng package:** `com.acme.billing.InvoiceCalculator` luôn đi kèm `src/test/java/com/acme/billing/InvoiceCalculatorTest` — mở file là tìm thấy test tương ứng ngay.
+          - **Nhóm `@Nested` theo hành vi:** Gom theo nhóm nghiệp vụ (`@Nested class CancelOrderRules`) thay vì gom theo technical type (`PositiveTests`, `NegativeTests`).
+          - **Fixture & Builder theo miền:** Dùng Test Data Builder (`OrderFixtures.paidOrderWithCoupon(...)`) thay cho constructor 10 tham số vô nghĩa; chỉ gắn mã ticket/requirement (như `@Tag("REQ-402")` hoặc comment ngắn) ở các ca quy tắc đặc thù dễ quên ngữ cảnh.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class RefundPolicyTest {
+              @Nested
+              class WhenOrderAlreadyShipped {
+                  @Test
+                  void shouldDeductReturnShippingFeeFromRefund() {
+                      var order = OrderFixtures.shippedOrder(500_000);
+                      assertEquals(470_000, policy.calculateRefund(order));
+                  }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đặt tên hàm test chỉ là `test1()`, `testError()` hoặc mã Jira trần trụi `testJIRA1234()` — sau 6 tháng không ai biết ca kiểm thử đó đang bảo vệ hành vi nghiệp vụ nào.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cấu hình Maven để phát hiện đúng các test và phân biệt vòng kiểm thử đơn vị với kiểm thử tích hợp như thế nào?"
+        knowledge: "Phân biệt hai plugin chuẩn trong Maven Lifecycle: maven-surefire-plugin gắn ở pha `test` mặc định quét `*Test` (unit test nhanh), còn maven-failsafe-plugin gắn ở các pha `pre-integration-test`, `integration-test`, `post-integration-test` và `verify` quét `*IT` để bảo đảm dọn môi trường ngay cả khi test fail trước khi làm fail build."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Maven Lifecycle chuẩn, tôi tách rạch ròi **`maven-surefire-plugin`** chạy ở pha **`test`** cho unit test nhanh (`*Test`) và **`maven-failsafe-plugin`** gắn ở chuỗi pha **`pre-integration-test` -> `integration-test` -> `post-integration-test` -> `verify`** cho integration test (`*IT`), nhờ đó môi trường luôn được dọn dẹp kể cả khi bài test thất bại.
+
+          **Bảng đối chiếu Surefire vs Failsafe:**
+          - | Tiêu chí | `maven-surefire-plugin` | `maven-failsafe-plugin` |
+            | :--- | :--- | :--- |
+            | **Pha Maven** | `test` | `integration-test` + `verify` |
+            | **Pattern mặc định** | `**/Test*.java`, `**/*Test.java`, `**/*Tests.java`, `**/*TestCase.java` | `**/IT*.java`, `**/*IT.java`, `**/*ITCase.java` |
+            | **Hành vi khi fail** | Fail build ngay tại pha `test` | Ghi nhận lỗi ở `integration-test`, chạy xong `post-integration-test` rồi mới fail ở `verify` |
+
+          **Ví dụ minh họa ngắn (`pom.xml` Failsafe):**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-failsafe-plugin</artifactId>
+            <version>3.2.5</version>
+            <executions>
+              <execution>
+                <goals><goal>integration-test</goal><goal>verify</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Quên khai báo goal `verify` cho `maven-failsafe-plugin` — khi đó `mvn verify` chạy toàn bộ `*IT`, dù có test fail vẫn báo **`BUILD SUCCESS`** giả tạo!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cấu hình Gradle Test task để chạy một nhóm test cụ thể và xuất báo cáo tương ứng ra sao?"
+        knowledge: "Cấu hình `Test` task trong Gradle (`build.gradle` / `build.gradle.kts`): kích hoạt `useJUnitPlatform { includeTags ...; excludeTags ... }` (hoặc `useTestNG { includeGroups ... }`), tạo thêm task riêng kiểu `Test` (như `integrationTest`) với `reports.html` và `reports.junitXml` tách biệt thư mục đầu ra để không ghi đè báo cáo."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Gradle, tôi cấu hình khối **`useJUnitPlatform { includeTags ...; excludeTags ... }`** (hoặc **`useTestNG { includeGroups ... }`**) trên task `Test`, đồng thời khai báo một **task `Test` riêng** (như `integrationTest`) với thư mục `reports.html` và `reports.junitXml` tách biệt hoàn toàn để không ghi đè báo cáo của unit test.
+
+          **Các cấu hình cốt lõi trong `build.gradle.kts`:**
+          - **Lọc theo nhóm trên task `test` mặc định:** Dùng `excludeTags("integration", "slow")` hoặc truyền tham số động (`-PincludeTags=...`) cho lệnh CI.
+          - **Tạo task `integrationTest` kiểu `Test`:** Chỉ định `testClassesDirs` và `classpath` từ `sourceSets["integrationTest"]`, đặt `shouldRunAfter(tasks.test)`.
+          - **Tách thư mục báo cáo:** Cấu hình `reports.junitXml.outputLocation` và `reports.html.outputLocation` riêng cho từng task để CI thu thập đủ XML của cả hai tầng.
+
+          **Ví dụ minh họa ngắn (`build.gradle.kts`):**
+          ```kotlin
+          tasks.test {
+              useJUnitPlatform { excludeTags("integration") }
+          }
+          val integrationTest by tasks.registering(Test::class) {
+              useJUnitPlatform { includeTags("integration") }
+              shouldRunAfter(tasks.test)
+              reports.junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/integrationTest"))
+              reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/integrationTest"))
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Tạo thêm task `Test` nhưng quên đổi `reports.junitXml.outputLocation` khiến hai task ghi chung hoặc ghi đè cùng thư mục, làm CI hiển thị thiếu kết quả.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi test chạy qua IDE nhưng không được Maven hoặc Gradle phát hiện, bạn sẽ kiểm tra những khác biệt nào về runner và cấu hình?"
+        knowledge: "Checklist chẩn đoán sự cố Test Discovery lệch giữa IDE và Build Tool: kiểm tra quy ước tên file (`*Test` vs `*IT` của Surefire/Failsafe), độ tương thích phiên bản plugin với JUnit Platform/TestNG, phương thức/lớp bị đặt `private` (JUnit 5 không cho `private`), thiếu `junit-jupiter-engine` hoặc bị bộ lọc `groups`/`tags` loại nhầm."
+        answer: |
+          **Trả lời trực diện:**
+          Khi test chạy xanh trong IDE nhưng build tool không phát hiện hoặc chạy thiếu, tôi kiểm tra tuần tự 5 điểm khác biệt giữa IDE runner và Maven/Gradle: **quy ước đặt tên file**, **visibility `private`**, **thiếu `testRuntimeOnly` engine**, **bộ lọc `tags`/`groups`**, và **phiên bản plugin build quá cũ so với JUnit Platform**.
+
+          **Checklist chẩn đoán Test Discovery:**
+          - **Tên file không khớp pattern mặc định:** IDE chạy bất kỳ lớp nào có `@Test`, nhưng Surefire mặc định chỉ quét `*Test` / `*Tests` (lớp đặt tên `InvoiceCheck.java` hoặc `*IT` sẽ bị `mvn test` bỏ qua).
+          - **Visibility hoặc constructor sai:** JUnit Jupiter bỏ qua lớp/phương thức **`private`** (chỉ cần package-private), trong khi một số IDE cũ hoặc thói quen TestNG dễ gây nhầm lẫn.
+          - **Thiếu engine runtime hoặc lệch phiên bản plugin:** Gradle thiếu `testRuntimeOnly("org.junit.platform:junit-platform-launcher")` / `junit-jupiter-engine`, hoặc `maven-surefire-plugin` quá cũ (< 2.22.0 / < 3.0) không tự kích hoạt JUnit Platform.
+          - **Bộ lọc `includeTags`/`groups`:** Cấu hình `pom.xml` hoặc `build.gradle` đang bật filter loại trừ nhầm tag của lớp mới.
+
+          **Ví dụ minh họa ngắn (kiểm tra danh sách test thực chạy qua Maven):**
+          ```bash
+          ./mvnw test -Dtest=OrderCheck -Dsurefire.failIfNoSpecifiedTests=true
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Thấy IDE báo pass 1 bài test duy nhất mà không kiểm tra log CI ghi **`Tests run: 0`** — build tool không hề chạy test đó nhưng vẫn báo xanh nếu không bật kiểm tra số lượng test.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt thất bại do assertion với lỗi khởi tạo môi trường hoặc lỗi discovery trong báo cáo test như thế nào?"
+        knowledge: "Phân loại các trạng thái thất bại trong báo cáo JUnit XML/Surefire: Failure (`<failure>`, `AssertionError`) là sai lệch kết quả kỳ vọng của logic được test; Error (`<error>`, exception ngoài assertion như lỗi Spring context, kết nối DB ở `@BeforeAll`/`@BeforeEach`) là lỗi hạ tầng/thiết lập; còn Discovery/Suite error xảy ra khi engine không tải được lớp test hoặc chạy 0 test."
+        answer: |
+          **Trả lời trực diện:**
+          Trong chuẩn báo cáo **JUnit XML / Surefire**, tôi phân biệt rạch ròi 3 loại sự cố: **Failure (`<failure>`, `AssertionError`)** là sai lệch kết quả nghiệp vụ của mã được kiểm thử; **Error (`<error>`, exception ngoài assertion)** là lỗi hạ tầng/khởi tạo ở `@BeforeAll`/`@BeforeEach` hoặc lỗi runtime không mong đợi; còn **Discovery/Suite error** xảy ra khi engine không tải được class test hoặc chạy **0 test**.
+
+          **Bảng phân loại trạng thái trong báo cáo XML:**
+          - | Trạng thái | Thẻ XML & Nguyên nhân điển hình | Hướng xử lý ưu tiên |
+            | :--- | :--- | :--- |
+            | **Failure** | `<failure>`: `assertEquals` / `assertThrows` sai kỳ vọng | Kiểm tra bug logic nghiệp vụ hoặc assertion lỗi thời |
+            | **Error** | `<error>`: `NullPointerException`, lỗi kết nối DB/Docker, lỗi `SpringExtension` khởi tạo context ở `@BeforeAll` | Kiểm tra fixture, cấu hình môi trường test, container/port |
+            | **Discovery / 0-Test** | `Suite` lỗi tải `Extension`, `@MethodSource` sai tên, hoặc `tests="0"` | Kiểm tra annotation, classpath, engine và quy tắc fail khi 0 test |
+
+          **Ví dụ minh họa ngắn (trích đoạn JUnit XML phân biệt Failure vs Error):**
+          ```xml
+          <testsuite name="OrderIT" tests="2" failures="1" errors="1" skipped="0">
+            <testcase name="shouldRejectNegativeAmount"><failure message="expected: &lt;true&gt; but was: &lt;false&gt;"/></testcase>
+            <testcase name="shouldSaveOrder"><error message="Could not start PostgreSQLContainer" type="java.lang.IllegalStateException"/></testcase>
+          </testsuite>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Gom chung `Failure` và `Error` rồi đổ lỗi cho "bug code" khiến cả nhóm mất nhiều giờ debug logic trong khi nguyên nhân chỉ là container Docker hết dung lượng ở `@BeforeAll`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ cấu hình dữ liệu báo cáo XML hoặc HTML để CI hiển thị rõ số test đã chạy, thất bại và bị bỏ qua ra sao?"
+        knowledge: "Chuẩn hóa cấu hình xuất báo cáo `TEST-*.xml` (JUnit XML schema tiêu chuẩn của Surefire/Failsafe/Gradle) và HTML report (hoặc Allure/ExtentReports cho thông tin phong phú): bảo đảm CI parser đọc đúng đường dẫn thư mục báo cáo kể cả khi build fail (`always` publish step), hiển thị đầy đủ tổng số `tests`, `failures`, `errors`, `skipped` và thời gian chạy."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chuẩn hóa việc xuất tệp **`TEST-*.xml`** theo schema JUnit XML chuẩn từ Surefire/Failsafe hoặc Gradle `reports.junitXml`, kết hợp HTML report (hoặc Allure khi cần đính kèm log/bước chi tiết), và cấu hình bước **publish test results trong CI chạy ở điều kiện `always()`** để parser đọc đủ các trường **`tests`, `failures`, `errors`, `skipped`, `time`** ngay cả khi build bị fail.
+
+          **Yếu tố cần cấu hình để CI hiển thị đầy đủ:**
+          - **Đường dẫn report đồng nhất:** Gom đúng pattern đường dẫn XML (ví dụ `**/target/surefire-reports/*.xml`, `**/target/failsafe-reports/*.xml` hoặc `**/build/test-results/**/*.xml`).
+          - **Luôn thu thập kể cả khi fail:** Trong GitHub Actions/GitLab CI/Jenkins, nếu bước test fail (exit code != 0), pipeline mặc định dừng ngay các bước sau trừ khi bước publish report được đánh dấu `if: always()` / `when: always`.
+          - **Hiển thị rõ Test bị bỏ qua (`skipped`):** Đảm bảo plugin test giữ nguyên `<skipped message="..."/>` kèm lý do của `@Disabled("reason")` để team rà soát nợ kỹ thuật.
+
+          **Ví dụ minh họa ngắn (GitHub Actions publish báo cáo luôn chạy):**
+          ```yaml
+          - name: Run unit and integration tests
+            run: ./mvnw verify
+          - name: Publish JUnit Test Report
+            if: always()
+            uses: dorny/test-reporter@v1
+            with:
+              path: '**/target/*-reports/TEST-*.xml'
+              reporter: java-junit
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Quên `if: always()` khiến đúng lúc build đỏ nhất (lúc kỹ sư cần xem report nhất) thì CI lại KHÔNG đăng tải báo cáo và không lưu artifact HTML.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế đầu ra log và thông tin assertion để truy ra nguyên nhân thất bại mà không làm rò rỉ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cân bằng giữa Khả năng Chẩn đoán và Bảo mật Log: ghi ngữ cảnh đầu vào tối giản, correlation ID và diff expected/actual trong thông điệp assertion/log chỉ xuất khi lỗi, đồng thời masking/ẩn tự động token, mật khẩu, PII khỏi log fixture và cấu hình báo cáo CI."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng nguyên tắc **Log tối giản khi xanh – Ngữ cảnh đủ để chẩn đoán khi đỏ – Che giấu tuyệt đối bí mật**: chỉ in **correlation ID, tham số đầu vào đã khử nhạy cảm và diff `expected` vs `actual`** trong thông điệp assertion/log, đồng thời **masking/redaction** toàn bộ token, mật khẩu, PII khỏi log fixture, log HTTP client và báo cáo XML/HTML trước khi đẩy lên CI.
+
+          **Các biện pháp kỹ thuật cụ thể:**
+          - **Lazy failure message trong assertion:** Dùng `Supplier<String>` (`assertEquals(exp, act, () -> "orderId=" + id)`) để tránh tạo chuỗi log tốn kém khi test pass, nhưng có đủ ID truy vết khi fail.
+          - **Masking ở lớp logging & `toString()`:** Che trường nhạy cảm (`password`, `authorization`, `cardNumber`) bằng `***` trong `toString()` của domain/DTO và trong HTTP/SQL logger của môi trường test.
+          - **Không dump toàn bộ env/headers lên stdout:** Đặc biệt khi test gọi dịch vụ sandbox trong CI, tránh in biến môi trường hoặc `Authorization: Bearer ...` vào log để không bị lưu vĩnh viễn trong CI log/XML report.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          assertEquals(OrderStatus.PAID, result.status(),
+              () -> "Mismatch for orderId=%s, correlationId=%s".formatted(order.id(), ctx.correlationId()));
+          // Lưu ý: KHÔNG in token/secret/raw payload PII trong message assertion
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** In toàn bộ `HttpRequest` hoặc JSON user profile vào `System.out` hoặc thông điệp assertion để debug nhanh, vô tình làm rò rỉ API key test hoặc dữ liệu PII vào artifact CI công khai cho nhiều người xem.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Vận hành CI, Độ ổn định, Nâng cấp và Chuyển đổi"
+    questions:
+      - index: 0
+        question: "Khi bộ test có nhiều bài chậm, bạn sẽ đo thời gian chạy và chọn cách giảm chi phí thiết lập phù hợp như thế nào?"
+        knowledge: "Áp dụng profiling thời gian từng lớp/phương thức test từ báo cáo XML/Gradle build scan để tìm điểm nghẽn: phân biệt thời gian thiết lập (khởi tạo Spring context nhiều lần làm mất cache `ContextCache`, nạp DB quá nặng) với thời gian thực thi test, từ đó tái sử dụng cấu hình context, tách unit test thuần khỏi framework hoặc song song hóa."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi không đoán mò mà **profile thời gian từng class/method test** trực tiếp từ tệp **JUnit XML (`time="..."`) hoặc Gradle Build Scan**, tách bạch **thời gian khởi tạo hạ tầng (setup cost)** với **thời gian thực thi logic test**, sau đó xử lý đúng nút thắt cổ chai: tái sử dụng **`ApplicationContext` cache**, bỏ framework khỏi unit test thuần, thu gọn dữ liệu seed DB và chỉ song song hóa sau khi đã sạch shared state.
+
+          **Quy trình tối ưu chi phí thiết lập theo thứ tự ưu tiên:**
+          - **Đo lường trước khi sửa:** Tổng hợp top 10 lớp test tốn thời gian nhất từ `TEST-*.xml` để phân biệt lỗi "chạy 100 test hết 1 giây nhưng dựng Spring Context + Container hết 25 giây".
+          - **Tránh làm vỡ `ContextCache` (Spring Test):** Hạn chế lạm dụng `@DirtiesContext`, `@MockBean` lộn xộn ở từng lớp test vì mỗi tổ hợp mock/profile khác nhau sẽ ép Spring khởi tạo lại cả `ApplicationContext` từ đầu.
+          - **Dùng đúng tầng test:** Chuyển các test nghiệp vụ thuần đang gắn `@SpringBootTest` về JUnit + mock nhẹ; tái dùng container DB theo vòng đời suite (Singleton container pattern) kèm dọn dữ liệu nhanh bằng `TRUNCATE` thay vì dựng lại container mỗi class.
+
+          **Ví dụ minh họa ngắn (tìm top class test chậm từ báo cáo Surefire XML):**
+          ```bash
+          grep -h "<testsuite " target/surefire-reports/TEST-*.xml | sort -t'"' -k6 -nr | head -n 10
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Bật chạy song song ngay lập tức khi chưa sửa việc khởi tạo lại DB/Spring Context liên tục — CPU và RAM bị quá tải còn làm tổng thời gian chạy **chậm hơn** và phát sinh thêm flaky test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cân nhắc việc chạy lại test thất bại tự động trên CI để không che lấp lỗi không ổn định như thế nào?"
+        knowledge: "Thiết lập chính sách Retry có kiểm soát (như Surefire `rerunFailingTestsCount` hoặc Gradle Test Retry plugin): chỉ áp dụng số lần retry nhỏ ở tầng integration/E2E dễ nhiễu hạ tầng chứ không dùng cho unit test thuần, bắt buộc đánh dấu trạng thái flaky/rerun trong báo cáo CI và lưu log lần fail đầu tiên để theo dõi sửa triệt để."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chỉ cho phép **chạy lại tự động với số lần nhỏ (1–2 lần)** ở tầng **integration/E2E dễ chịu nhiễu mạng hoặc hạ tầng**, **tuyệt đối không bật retry cho unit test thuần**, và bắt buộc phải **gắn nhãn trạng thái `flaky`/rerun trong báo cáo CI kèm lưu đầy đủ log lần thất bại đầu tiên** để không biến retry thành tấm bình phong che giấu lỗi thật.
+
+          **Nguyên tắc kiểm soát Retry trên CI:**
+          - **Khoanh vùng áp dụng:** Cấu hình `rerunFailingTestsCount` (Maven Surefire/Failsafe) hoặc **Gradle Test Retry plugin** tách riêng cho suite integration/UI, giữ `0` retry ở suite unit test vì unit test phải tất định 100%.
+          - **Minh bạch hóa bằng chứng:** Nếu lần 1 fail và lần 2 pass, báo cáo XML (`<flakyFailure>`) và dashboard CI phải ghi nhận là **Flaky**, không được tô xanh im lặng.
+          - **Có ngưỡng chặn & SLA sửa lỗi:** Đẩy cảnh báo flaky test vào backlog và đặt ngưỡng tối đa (ví dụ quá 3 flaky test sẽ fail hoặc khóa cơ chế retry nếu kéo dài).
+
+          **Ví dụ minh họa ngắn (`build.gradle.kts` với Gradle Test Retry cho integrationTest):**
+          ```kotlin
+          tasks.named<Test>("integrationTest") {
+              retry {
+                  maxRetries.set(1)
+                  maxFailures.set(5)
+                  failOnPassedAfterRetry.set(false) // vẫn ghi nhận flaky trên Gradle Build Scan / XML
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Bật `rerunFailingTestsCount=3` cho toàn bộ dự án để "cho pipeline xanh" — hệ quả là race condition thật trong code sản phẩm bị che lấp cho đến khi nổ lỗi trên production.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định nguyên nhân flaky test do thời gian, dữ liệu dùng chung hoặc chạy song song bằng cách nào?"
+        knowledge: "Áp dụng phương pháp cô lập nguyên nhân Flaky Test có hệ thống: chạy lặp N lần với `@RepeatedTest` hoặc stress run trên cùng commit, bật đảo ngẫu nhiên thứ tự chạy (`MethodOrderer.Random`/`ClassOrderer.Random`), so sánh kết quả giữa chạy tuần tự đơn lẻ với chạy song song để khoanh vùng nguồn gây bất định (timing, shared state, clock/random)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi cô lập nguyên nhân **flaky test** bằng quy trình loại trừ có kiểm soát trên cùng một commit: **chạy lặp nhiều lần (`@RepeatedTest` / stress run)** để tái hiện lỗi phụ thuộc **thời gian (`Thread.sleep`, clock, async timeout)**, bật **đảo ngẫu nhiên thứ tự chạy (`MethodOrderer.Random` / `ClassOrderer.Random`)** để bắt **dữ liệu dùng chung giữa các test**, và **đối chiếu chạy đơn lẻ tuần tự với chạy song song** để phát hiện race condition.
+
+          **Bảng khoanh vùng 3 nhóm nguyên nhân Flaky phổ biến:**
+          - | Dấu hiệu tái hiện | Nguyên nhân nghi ngờ | Cách xác nhận & Sửa |
+            | :--- | :--- | :--- |
+            | Chạy 1 mình 100 lần lúc pass lúc fail | **Timing / Async / Clock / Random** (`Instant.now()`, `Thread.sleep`) | Dùng `@RepeatedTest(50)`, thay bằng injected `Clock` và `Awaitility` |
+            | Chạy riêng 1 lớp luôn pass, chạy cả suite mới fail | **Shared state / Order dependency** (biến `static`, DB chưa rollback/xóa) | Bật `junit.jupiter.testclass.order.default=...Random` & `MethodOrderer.Random` |
+            | Tuần tự luôn pass, bật parallel mới fail | **Thread-safety / Tranh chấp port, file, schema DB** | Giữ parallel, chạy riêng 1 nhánh song song và cách ly thư mục/schema/port động |
+
+          **Ví dụ minh họa ngắn (`junit-platform.properties` kiểm tra rò rỉ thứ tự):**
+          ```properties
+          junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random
+          junit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random
+          junit.jupiter.execution.order.random.seed=42
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Gặp flaky test liền tăng `Thread.sleep(500)` thành `Thread.sleep(5000)` — vừa làm suite chậm gấp 10 lần vừa vẫn fail khi CI tải cao!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức suite smoke, regression và integration theo mức rủi ro và thời gian phản hồi của CI như thế nào?"
+        knowledge: "Xây dựng chiến lược Phân tầng Thực thi bằng `@Tag`/`groups`: chạy bộ unit test + smoke test cốt lõi cực nhanh (dưới vài phút) làm cổng bắt buộc trên mỗi Pull Request; chạy integration test vừa phải khi merge vào nhánh chính; và lên lịch full regression/E2E nặng định kỳ (nightly) hoặc trước khi cắt bản release."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi thiết kế chiến lược thực thi phân tầng bằng **`@Tag` / `groups`** gắn trực tiếp với **mức rủi ro và ngân sách thời gian phản hồi của CI**: **unit test + smoke test cốt lõi (< 2–5 phút)** làm cổng chặn bắt buộc trên mọi Pull Request; **integration test vừa phải** chạy khi merge vào nhánh chính; và **full regression / E2E nặng** chạy theo lịch định kỳ (nightly) hoặc trước khi cắt bản phát hành.
+
+          **Ma trận phân tầng Suite trên CI:**
+          - | Tầng Suite | `@Tag` / Mục tiêu | Thời điểm kích hoạt | Ngân sách thời gian |
+            | :--- | :--- | :--- | :--- |
+            | **Unit + Smoke** | Logic thuần + luồng sống còn (đăng nhập, thanh toán lõi) | Mọi commit / Pull Request | Rất nhanh (1–5 phút) |
+            | **Integration** | Phối hợp DB, Queue, Contract API module | Merge vào `main` / PR chạm vùng nhạy cảm | Trung bình (5–15 phút) |
+            | **Full Regression / E2E** | Kịch bản đa dịch vụ, tải nặng, trình duyệt | Nightly schedule / Pre-release gate | Dài (20–60 phút) |
+
+          **Ví dụ minh họa ngắn (lệnh CI chạy cổng PR nhanh vs full nightly):**
+          ```bash
+          # Cổng PR nhanh: chạy toàn bộ test trừ integration/e2e chậm
+          ./mvnw test -Dgroups="!integration & !e2e"
+          # Nightly full regression: chạy cả unit và integration
+          ./mvnw verify
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Ép toàn bộ E2E browser/Docker chạy chặn từng commit PR mất 45 phút, làm nghẽn merge queue và khiến developer gom commit khổng lồ rất khó review.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết lập quy tắc build thất bại khi bài kiểm thử quan trọng thất bại nhưng vẫn giữ đầy đủ báo cáo ra sao?"
+        knowledge: "Tách bước thực thi kiểm thử khỏi bước thu thập artifact trong CI pipeline: cấu hình runner/Maven/Gradle không bỏ qua lỗi ở cổng cuối cùng (không dùng `testFailureIgnore` vĩnh viễn cho suite chính) nhưng đảm bảo bước `publish test results` / lưu report XML-HTML luôn chạy ở điều kiện `always()` kể cả khi bước test trả về mã lỗi khác 0."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi **tách bước thực thi kiểm thử khỏi bước thu thập báo cáo** trong cấu hình CI pipeline: **không bật `testFailureIgnore=true` (Maven) hay `ignoreFailures = true` (Gradle)** cho suite cổng chất lượng để build vẫn trả exit code thất bại và chặn merge khi test trọng yếu đỏ, nhưng đánh dấu bước **thu thập XML / upload HTML report luôn chạy ở điều kiện `always()`**.
+
+          **Cơ chế vận hành an toàn trong CI:**
+          - **Fail-fast ở cổng chất lượng:** Lệnh `./mvnw verify` hoặc `./gradlew check` phải trả mã lỗi khác 0 nếu có bất kỳ test nào thuộc suite bắt buộc thất bại (`failure`, `error`, hoặc `failIfNoTests`).
+          - **Tách bước Artifact & Summary:** Step đăng tải JUnit XML summary và nén HTML report (hoặc Allure report) phải dùng điều kiện `if: always()` (GitHub Actions) / `when: always` (GitLab CI) / `post { always { junit ... } }` (Jenkins).
+          - **Trường hợp chia nhiều shard song song:** Gom artifact XML từ các runner con trước khi đánh giá tổng hợp nếu chạy matrix.
+
+          **Ví dụ minh họa ngắn (Jenkins Declarative Pipeline):**
+          ```groovy
+          stage('Verify') {
+              steps { sh './mvnw verify' }
+              post {
+                  always { junit '**/target/*-reports/TEST-*.xml' }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Bật `ignoreFailures = true` để bước tiếp theo vẫn chạy tạo báo cáo mà quên kiểm tra lại kết quả — kết quả là test fail nhưng pipeline vẫn báo xanh!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát phiên bản framework, engine và plugin build để kết quả chạy test nhất quán giữa máy cá nhân và CI như thế nào?"
+        knowledge: "Áp dụng Dependency & Tooling Lock: sử dụng Maven Wrapper/Gradle Wrapper cố định phiên bản build tool, quản lý tập trung phiên bản JUnit/TestNG qua BOM (`junit-bom`) trong `dependencyManagement`/version catalog (`libs.versions.toml`), ghim JDK toolchain và phiên bản Surefire/Failsafe để tránh lệch hành vi discovery hoặc execution."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi cố định toàn bộ chuỗi công cụ và thư viện kiểm thử bằng **4 lớp khóa phiên bản**: dùng **Maven/Gradle Wrapper (`mvnw`/`gradlew`)** để khóa phiên bản build tool, dùng **`junit-bom`** (trong `dependencyManagement` hoặc Gradle `platform(...)` / `libs.versions.toml`) để đồng bộ version API–Engine–Launcher, ghim **JDK Toolchain**, và khóa phiên bản **Surefire/Failsafe plugin** trong `pom.xml`.
+
+          **Các điểm dễ lệch giữa máy cá nhân và CI cần khóa chặt:**
+          - **Build Tool & JDK:** Developer chạy Gradle 8.10 trên JDK 21 còn CI chạy Gradle 8.5 trên JDK 17 dễ sinh khác biệt hành vi compiler hoặc parallel fork — giải quyết bằng Wrapper + Java Toolchain (`languageVersion = 21`).
+          - **Xung đột nội bộ JUnit (`API` vs `Engine` vs `Launcher`):** Nếu chỉ nâng `junit-jupiter-api` mà quên `junit-jupiter-engine` hoặc `junit-platform-commons` có thể gây `NoSuchMethodError` lúc chạy; dùng **`junit-bom`** khóa đồng nhất cả họ thư viện.
+          - **Plugin Test Runner:** Ghim rõ phiên bản `maven-surefire-plugin` và `maven-failsafe-plugin` thay vì phụ thuộc Maven Super POM mặc định.
+
+          **Ví dụ minh họa ngắn (khóa đồng bộ qua `junit-bom` trong Gradle `build.gradle.kts`):**
+          ```kotlin
+          dependencies {
+              testImplementation(platform("org.junit:junit-bom:5.11.4"))
+              testImplementation("org.junit.jupiter:junit-jupiter")
+              testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Một thư viện bên thứ ba (như Spring Boot Starter Test hoặc Selenium) kéo transitive version `junit-platform-*` khác với version khai báo trực tiếp — nếu không dùng BOM/dependency alignment rất dễ sập lỗi discovery trên CI.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xây dựng chiến lược kiểm tra khả năng tương thích khi nâng phiên bản JUnit Jupiter hoặc TestNG như thế nào?"
+        knowledge: "Thực hiện quy trình nâng cấp an toàn: đọc release notes về breaking changes và API deprecated (đặc biệt các callback Extension hoặc hành vi `@CsvSource`/parallel), chạy song song cả bộ unit/integration trên nhánh thử nghiệm bằng `junit-bom` mới, kiểm tra tổng số test phát hiện được (không bị âm thầm rớt discovery) và độ ổn định trước khi merge."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nâng cấp JUnit Jupiter hoặc TestNG, tôi áp dụng quy trình 4 bước trên một nhánh tách biệt: **đọc kỹ release notes (breaking changes, API deprecated, thay đổi `@CsvSource`/Extension/parallel)**, **nâng tập trung qua `junit-bom`**, **chạy đầy đủ cả unit lẫn integration test kèm đối chiếu tổng số ca test được phát hiện**, và **theo dõi độ ổn định nhiều lần chạy liên tiếp trước khi merge**.
+
+          **Checklist kiểm tra tương thích khi nâng cấp:**
+          - **Rà soát Breaking Changes & Deprecation:** Kiểm tra các Extension tự viết (`BeforeEachCallback`, `TestExecutionExceptionHandler`), cách phân giải tham số null/chuỗi rỗng của `@CsvSource`, hoặc thay đổi mặc định về thread-pool song song.
+          - **Đối chiếu số lượng test thực thi (Test Count Audit):** So sánh tổng `tests` trong XML báo cáo trước và sau nâng cấp — bảo đảm không xảy ra tình trạng engine mới bỏ qua lặng lẽ một nhóm annotation cũ (ví dụ còn sót test JUnit 4 nhưng quên `junit-vintage-engine`).
+          - **Kiểm tra tương thích ngược với IDE & Build Plugin:** Bảo đảm `maven-surefire-plugin` / `Gradle` hiện tại tương thích với `junit-platform-launcher` mới.
+
+          **Ví dụ minh họa ngắn (kiểm tra tổng số test phát hiện trước và sau nâng cấp):**
+          ```bash
+          # Đọc nhanh tổng số tests/skipped ở bản cũ và nhánh nâng cấp để phát hiện rớt discovery
+          python -c "import glob,xml.etree.ElementTree as ET; print(sum(int(ET.parse(f).getroot().attrib['tests']) for f in glob.glob('target/surefire-reports/TEST-*.xml')))"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Thấy build xanh sau khi nâng cấp BOM là merge ngay mà không phát hiện việc mất `junit-vintage-engine` khiến hàng trăm test JUnit 4 cũ không còn được chạy nữa.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá hiệu quả của một test framework qua khả năng tìm lỗi, độ ổn định và chi phí bảo trì thay vì chỉ số lượng test ra sao?"
+        knowledge: "Đo lường chất lượng hạ tầng kiểm thử theo giá trị thực tế: theo dõi khả năng phát hiện lỗi hồi quy trước khi lên production (defect escape rate) và sức mạnh oracle (mutation score), tỷ lệ flaky test gây nhiễu CI, thời gian phản hồi trung bình trên PR, và mức độ dễ đọc/ít vỡ giả khi refactor mã sản phẩm."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi đánh giá chất lượng hạ tầng kiểm thử dựa trên **4 thước đo giá trị thực tế** thay vì đếm số lượng test: **năng lực phát hiện lỗi (defect escape rate & mutation score)**, **độ tin cậy tín hiệu (tỷ lệ flaky test)**, **tốc độ phản hồi trên Pull Request**, và **chi phí bảo trì khi refactor mã sản phẩm**.
+
+          **Bộ chỉ số đánh giá toàn diện thay cho "số lượng test":**
+          - **Khả năng phát hiện lỗi (Oracle Strength):** Không chỉ nhìn coverage dòng lệnh; kết hợp theo dõi số lỗi lọt ra staging/production và dùng mutation testing trên các module nghiệp vụ lõi xem assertion có thực sự bắt được sai lệch hay không.
+          - **Độ ổn định (Flaky Rate):** Tỷ lệ build đỏ giả làm mất lòng tin của kỹ sư; một bộ 5.000 test có 2% flaky sẽ làm CI hỏng gần như mọi PR.
+          - **Chi phí bảo trì & Khả năng chống vỡ giả:** Test kiểm chứng hành vi công khai thay vì chi tiết triển khai nội bộ (`verifyNoMoreInteractions` quá chặt), giúp đổi cấu trúc nội bộ mà không phải sửa hàng trăm test giả vỡ.
+
+          **Ví dụ minh họa ngắn (tiêu chí scorecard đánh giá suite hàng tháng):**
+          ```text
+          PR Feedback Time (Unit+Smoke): <= 5 phút   | Flaky Rate: < 0.5% lần chạy
+          Defect Escape (Regressions):   0 lỗi P1/P2 | Mutation Score (Core): >= 80%
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Dùng KPI "mỗi developer phải viết thêm X unit test" — sinh ra hàng loạt test rỗng không assertion (`assertNotNull`) vừa tăng thời gian CI vừa tạo cảm giác an toàn giả tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi chuyển bộ test hiện có giữa JUnit và TestNG, bạn sẽ lập kế hoạch giữ nguyên hành vi, cấu hình suite và bằng chứng kiểm thử như thế nào?"
+        knowledge: "Áp dụng lộ trình Di trú Từng bước (Incremental Migration) dựa trên JUnit Platform: chạy song song tạm thời cả hai engine trong quá trình chuyển đổi (hoặc chuyển đổi theo từng module/nhóm), lập bảng ánh xạ chính xác vòng đời hook, `DataProvider` -> `@MethodSource`, `groups` -> `@Tag`, đối chiếu số lượng test thực thi và báo cáo XML trước-sau để bảo đảm không rơi sót ca kiểm thử nào."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi thực hiện di trú giữa **JUnit** và **TestNG** theo lộ trình **từng bước (Incremental Migration) trên nền JUnit Platform** thay vì viết lại một lần: **tạm chạy song song hai engine theo module hoặc nhóm suite**, lập **bảng ánh xạ tương đương 1-1 cho lifecycle, data-driven, groups và dependency**, và **đối chiếu chặt chẽ số lượng test thực thi cùng báo cáo XML trước–sau** để đảm bảo không rơi sót bằng chứng kiểm thử nào.
+
+          **Bảng ánh xạ chuyển đổi cốt lõi (TestNG <-> JUnit Jupiter):**
+          - | Khái niệm | TestNG | JUnit Jupiter |
+            | :--- | :--- | :--- |
+            | **Lifecycle lớp** | `@BeforeClass` / `@AfterClass` | `@BeforeAll` / `@AfterAll` (hoặc `@TestInstance(PER_CLASS)`) |
+            | **Lifecycle ca test** | `@BeforeMethod` / `@AfterMethod` | `@BeforeEach` / `@AfterEach` |
+            | **Phân nhóm & Dữ liệu** | `groups = {"smoke"}` / `@DataProvider` | `@Tag("smoke")` / `@MethodSource` |
+            | **Thứ tự / Phụ thuộc** | `dependsOnMethods` / `testng.xml` | Tách dữ liệu độc lập (hoặc `@TestMethodOrder` tạm thời) |
+
+          **Ví dụ minh họa ngắn (cấu hình Gradle tạm chạy song song TestNG + JUnit Jupiter khi chuyển dần):**
+          ```kotlin
+          tasks.register<Test>("legacyTestNgTest") {
+              useTestNG()
+              include("**/legacy/**")
+          }
+          tasks.test {
+              useJUnitPlatform()
+              exclude("**/legacy/**")
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Quên rằng TestNG mặc định dùng chung một instance lớp test (`PER_CLASS` semantics) còn JUnit Jupiter mặc định tạo instance mới cho mỗi `@Test` (`PER_METHOD`), dẫn đến test sau khi chuyển mất trạng thái trường dùng chung nếu chưa tách state sạch sẽ.
+        readmeRelated:
+          anchorList: []

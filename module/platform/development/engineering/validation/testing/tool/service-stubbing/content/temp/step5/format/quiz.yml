@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Ghép request, ưu tiên stub và tránh fallback quá rộng"
+    questions:
+      - index: 0
+        question: "Khi stub GET /users/{id}, matcher nào giúp không trả nhầm dữ liệu giữa hai người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép tất cả GET bất kể đường dẫn và query"
+            explanation: "Sai. Ghép mọi yêu cầu GET bất kể đường dẫn sẽ trả cùng một dữ liệu cho cả hai người dùng khác nhau."
+          - id: "B"
+            answer: "Chỉ so HTTP method rồi trả response mặc định"
+            explanation: "Sai. Chỉ so sánh HTTP method bỏ qua tham số định danh người dùng trong đường dẫn và query, gây nhầm lẫn dữ liệu."
+          - id: "C"
+            answer: "Khớp phương thức, đường dẫn và tham số cần thiết"
+            explanation: "Đúng. Ghép chính xác phương thức GET kèm đường dẫn cụ thể và tham số query liên quan đảm bảo mỗi người dùng nhận đúng phản hồi tương ứng."
+          - id: "D"
+            answer: "Chỉ so độ dài của body trong mỗi request GET"
+            explanation: "Sai. Yêu cầu GET thông thường không dùng body để định danh tài nguyên, nên kiểm tra độ dài body không phân biệt được hai người dùng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Hai stub WireMock cùng khớp một request; cách nào giúp quy định stub cụ thể được ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gán priority rõ ràng cho các stub có thể chồng nhau"
+            explanation: "Đúng. WireMock hỗ trợ thuộc tính priority (số nhỏ hơn có độ ưu tiên cao hơn) để stub chuyên biệt luôn thắng stub tổng quát khi cùng khớp một request."
+          - id: "B"
+            answer: "Để thứ tự khởi chạy test quyết định stub được chọn"
+            explanation: "Sai. Dựa vào thứ tự khai báo hoặc thứ tự chạy test dễ gây nhiễu khi chạy song song hoặc thay đổi thứ tự test."
+          - id: "C"
+            answer: "Tăng timeout của client cho đến khi hết trùng khớp"
+            explanation: "Sai. Timeout của client chỉ ảnh hưởng thời gian chờ mạng, không điều chỉnh quy tắc ưu tiên khớp stub trên server."
+          - id: "D"
+            answer: "Dùng một response giống nhau cho mọi endpoint"
+            explanation: "Sai. Trả một response giống nhau cho mọi endpoint làm mất khả năng mô phỏng từng tình huống cụ thể."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Request JSON có thứ tự property thay đổi; kiểm tra body nào phù hợp với nội dung JSON?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So chuỗi body từng ký tự kể cả dấu cách"
+            explanation: "Sai. So sánh chuỗi nguyên văn từng ký tự rất mong manh vì thay đổi thứ tự khóa JSON hoặc định dạng khoảng trắng sẽ khiến stub không khớp."
+          - id: "B"
+            answer: "Chỉ kiểm tra tổng số byte của payload JSON"
+            explanation: "Sai. Hai payload JSON hoàn toàn khác giá trị vẫn có thể có cùng số byte, không kiểm chứng được nội dung."
+          - id: "C"
+            answer: "Chỉ xét Content-Length của request gửi đến"
+            explanation: "Sai. Content-Length chỉ phản ánh kích thước gói tin, không phân biệt được giá trị trường bên trong JSON."
+          - id: "D"
+            answer: "So cấu trúc JSON theo trường và giá trị cần có"
+            explanation: "Đúng. Sử dụng bộ ghép JSON (như equalToJson trong WireMock hoặc JsonBody trong MockServer) so sánh theo ngữ nghĩa cây JSON nên bỏ qua thứ tự thuộc tính và khoảng trắng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Request có nhiều trường động, nhưng test chỉ cần xác nhận accountId; cách ghép nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng JSONPath hoặc matcher cho trường quan trọng"
+            explanation: "Đúng. Sử dụng matcher theo JSONPath nhắm thẳng vào trường accountId giúp bỏ qua các trường sinh động như timestamp hay requestId."
+          - id: "B"
+            answer: "So nguyên body với timestamp cố định của lần trước"
+            explanation: "Sai. So sánh nguyên body chứa timestamp cũ sẽ fail liên tục ở mọi lần chạy mới."
+          - id: "C"
+            answer: "Chỉ khớp độ lớn request mà bỏ qua toàn bộ giá trị"
+            explanation: "Sai. Bỏ qua toàn bộ giá trị sẽ không xác nhận được client có gửi đúng accountId hay không."
+          - id: "D"
+            answer: "So đúng thứ tự mọi trường trong chuỗi JSON đầu vào"
+            explanation: "Sai. Ràng buộc cứng thứ tự và toàn bộ trường khiến stub vỡ mỗi khi các trường động thay đổi."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Request cần Bearer token; matcher nào giảm nguy cơ chấp nhận sai request?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra header Authorization theo mẫu mong đợi"
+            explanation: "Đúng. Dùng header matcher kiểm tra header Authorization theo mẫu Bearer token mong đợi giúp ngăn các request thiếu hoặc sai xác thực lọt qua."
+          - id: "B"
+            answer: "Chỉ so Content-Type của body mà không xét token"
+            explanation: "Sai. Content-Type chỉ cho biết định dạng payload, không kiểm tra thông tin xác thực Bearer token."
+          - id: "C"
+            answer: "Chỉ xác nhận rằng URL có chứa chữ authentication"
+            explanation: "Sai. Kiểm tra từ khóa trong URL không chứng minh request mang theo header Authorization hợp lệ."
+          - id: "D"
+            answer: "Để stub luôn chấp nhận mọi giá trị header gửi lên"
+            explanation: "Sai. Bỏ qua kiểm tra header khiến lỗi thiếu token hoặc truyền sai token từ client không bao giờ bị phát hiện."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Stub có quy tắc fallback quá rộng; test nhầm endpoint vẫn nhận phản hồi hợp lệ. Cách sửa nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng thời gian đợi response cho cả bộ test"
+            explanation: "Sai. Tăng thời gian đợi không ngăn được request gọi sai endpoint khớp vào fallback quá rộng."
+          - id: "B"
+            answer: "Giữ fallback vì mã 200 giúp tránh flaky test"
+            explanation: "Sai. Trả mã 200 cho request sai URL hoặc sai phương thức sẽ tạo ra test pass giả, che giấu lỗi thực tế."
+          - id: "C"
+            answer: "Thu hẹp matcher và kiểm tra unmatched requests"
+            explanation: "Đúng. Thu hẹp điều kiện khớp theo đúng endpoint và method cần thiết, kết hợp kiểm tra unmatched requests giúp phát hiện ngay lỗi gọi sai đường dẫn."
+          - id: "D"
+            answer: "Cho phép lặp request nhiều lần cho đến khi thành công"
+            explanation: "Sai. Lặp lại một request đang gọi nhầm endpoint chỉ che giấu lỗi định tuyến chứ không sửa quy tắc stub."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Kịch bản có trạng thái, mô phỏng độ trễ, lỗi và retry"
+    questions:
+      - index: 0
+        question: "Trong MockServer, expectation thường ghép những thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số lần JVM thực hiện garbage collection"
+            explanation: "Sai. MockServer là công cụ giả lập HTTP, không ghép luật theo chỉ số garbage collection của JVM."
+          - id: "B"
+            answer: "Điều kiện request và phản hồi hoặc hành động dự kiến"
+            explanation: "Đúng. Một expectation trong MockServer gồm bộ điều kiện khớp request gắn với response, forward, callback hoặc lỗi trả về dự kiến."
+          - id: "C"
+            answer: "Tên lớp Java nội bộ của hệ thống được kiểm thử"
+            explanation: "Sai. MockServer giao tiếp qua giao thức HTTP nên chỉ khớp dựa trên thông tin HTTP request, không phụ thuộc tên lớp nội bộ."
+          - id: "D"
+            answer: "Số câu lệnh SQL có trong ứng dụng gọi tới"
+            explanation: "Sai. MockServer đứng ở ranh giới HTTP ngoài ứng dụng, không nhận biết các câu lệnh SQL nội bộ."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với luồng trả 202 ở lần gọi đầu và 200 ở lần sau, công cụ stub cần khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả ngẫu nhiên status từ danh sách đã định"
+            explanation: "Sai. Trả ngẫu nhiên status khiến bài test không xác định, lúc pass lúc fail tùy kết quả ngẫu nhiên."
+          - id: "B"
+            answer: "Giữ chung response bất kể số lần client gọi"
+            explanation: "Sai. Nếu luôn trả cùng một response thì không mô phỏng được quá trình chuyển trạng thái từ 202 đang xử lý sang 200 hoàn tất."
+          - id: "C"
+            answer: "Theo dõi trạng thái kịch bản giữa các request"
+            explanation: "Đúng. Cơ chế kịch bản có trạng thái (như WireMock Scenarios hoặc giới hạn số lần times trong MockServer) cho phép chuyển từ 202 ở lần đầu sang 200 ở lần sau."
+          - id: "D"
+            answer: "Chỉ xác minh body của request đầu tiên"
+            explanation: "Sai. Chỉ kiểm tra request đầu không giúp stub tự đổi phản hồi ở các lần gọi tiếp theo."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Để kiểm tra client có timeout khi dịch vụ chậm, stub nên mô phỏng yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi tên host của dịch vụ ở mỗi request"
+            explanation: "Sai. Đổi tên host gây lỗi phân giải tên miền hoặc kết nối sai địa chỉ, không kiểm chứng được cơ chế read timeout khi server xử lý chậm."
+          - id: "B"
+            answer: "Tăng số trường JSON mà không thay đổi thời gian"
+            explanation: "Sai. Thêm trường JSON không kéo dài thời gian phản hồi đủ lâu để chạm ngưỡng timeout của client."
+          - id: "C"
+            answer: "Độ trễ phản hồi vượt cấu hình timeout của client"
+            explanation: "Đúng. Cấu hình độ trễ phản hồi trên stub lớn hơn timeout của HTTP client giúp kích hoạt đúng nhánh xử lý timeout một cách lặp lại được."
+          - id: "D"
+            answer: "Giảm status code từ 200 xuống 201 khi gọi"
+            explanation: "Sai. Status 200 và 201 đều là phản hồi thành công tức thì, không mô phỏng được độ trễ mạng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn phân biệt xử lý HTTP 503 với lỗi kết nối bị ngắt, test cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ trả HTTP 200 với một body thông báo lỗi"
+            explanation: "Sai. HTTP 200 không kích hoạt các nhánh xử lý status 5xx hay ngoại lệ kết nối mạng của HTTP client."
+          - id: "B"
+            answer: "Tạo kịch bản status 503 và fault mạng tách biệt"
+            explanation: "Đúng. HTTP 503 vẫn là phản hồi HTTP hợp lệ, còn fault mạng gây lỗi tầng truyền tải như IOException; tách hai kịch bản giúp kiểm chứng đúng cả hai nhánh."
+          - id: "C"
+            answer: "Dùng chung response JSON và bỏ kiểm tra retry"
+            explanation: "Sai. Dùng chung một response JSON và bỏ qua retry khiến test không phân biệt được cách client ứng xử với từng loại sự cố."
+          - id: "D"
+            answer: "Thay tên endpoint nhưng giữ kết quả mặc định"
+            explanation: "Sai. Đổi tên endpoint chỉ gây lỗi 404 hoặc không khớp stub, không mô phỏng được lỗi kết nối tầng truyền tải."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong test retry khi kết nối bị đóng trước phản hồi, stub cần hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả HTTP 201 với mã giao dịch vừa được tạo"
+            explanation: "Sai. HTTP 201 là phản hồi thành công hoàn chỉnh, không kích hoạt đường lỗi mất kết nối."
+          - id: "B"
+            answer: "Trả HTTP 400 với dữ liệu xác thực không hợp lệ"
+            explanation: "Sai. HTTP 400 là lỗi phía client do dữ liệu sai, khác hoàn toàn lỗi đóng kết nối mạng."
+          - id: "C"
+            answer: "Trả HTTP 200 sau khi ghi một bản log mới"
+            explanation: "Sai. HTTP 200 báo hiệu giao dịch thành công nên client sẽ không thực hiện retry."
+          - id: "D"
+            answer: "Mô phỏng lỗi truyền tải thay vì response HTTP"
+            explanation: "Đúng. Dùng cơ chế fault injection đóng socket trước khi gửi phản hồi mô phỏng đúng tình huống kết nối bị ngắt giữa chừng."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Client gọi lại khi gặp 503; test nào xác minh đúng retry policy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi một request 200 rồi chỉ kiểm tra payload trả về"
+            explanation: "Sai. Chỉ thử luồng 200 thành công ngay lần đầu sẽ không bao giờ kích hoạt cơ chế retry."
+          - id: "B"
+            answer: "Để stub trả 503 mãi và không kiểm số lần gọi"
+            explanation: "Sai. Không kiểm tra số lần gọi thì không biết client có thực sự thử lại đúng số lần tối đa theo chính sách hay không."
+          - id: "C"
+            answer: "Bỏ kiểm tra thời gian chờ giữa những lần thử lại"
+            explanation: "Sai. Thiếu xác minh phản hồi thành công sau lỗi tạm thời và số lần thử lại sẽ không chứng minh được retry policy hoạt động trọn vẹn."
+          - id: "D"
+            answer: "Trả 503 rồi 200, xác minh số lần và kết quả cuối"
+            explanation: "Đúng. Dùng kịch bản có trạng thái trả 503 ở lần đầu rồi 200 ở lần gọi lại, đồng thời verify đúng tổng số lần gọi giúp chứng minh client biết retry và phục hồi thành công."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Xác minh tương tác, contract stub và giới hạn giả lập"
+    questions:
+      - index: 0
+        question: "Phân biệt stub response và verify request interaction như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stub định nghĩa phản hồi, verify xác nhận lời gọi"
+            explanation: "Đúng. Stubbing thiết lập câu trả lời giả lập mà server trả về cho client, còn verification kiểm tra lại sau khi chạy xem client có gửi đúng số lần, đường dẫn và nội dung mong đợi hay không."
+          - id: "B"
+            answer: "Stub chỉ đếm request, verify tự tạo body phản hồi"
+            explanation: "Sai. Vai trò bị đảo ngược; stub mới là nơi định nghĩa phản hồi còn verify kiểm tra lịch sử request đã nhận."
+          - id: "C"
+            answer: "Stub luôn gọi API thật, verify thay thế phía server"
+            explanation: "Sai. Cả stub và verify đều chạy trên máy chủ giả lập cục bộ nhằm tránh gọi API thật bên ngoài."
+          - id: "D"
+            answer: "Stub thiết lập JDK, verify khởi động Docker image"
+            explanation: "Sai. Stub và verify là các thao tác kiểm thử giao tiếp HTTP trong công cụ giả lập, không phải tác vụ cài đặt JDK hay khởi chạy Docker image."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi test cho phép mọi request không khớp nhận HTTP 200 mặc định, rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi test đều tự động phát hiện endpoint viết sai"
+            explanation: "Sai. Ngược lại, khi mọi request sai đều nhận về HTTP 200 mặc định thì lỗi gõ nhầm endpoint sẽ trôi qua lặng lẽ."
+          - id: "B"
+            answer: "Sai phương thức hoặc URL có thể bị che giấu"
+            explanation: "Đúng. Nếu fallback trả 200 cho bất kỳ request không khớp nào, client gọi nhầm phương thức hoặc sai đường dẫn vẫn nhận mã thành công giả tạo."
+          - id: "C"
+            answer: "HTTP client luôn bỏ qua nội dung response mới"
+            explanation: "Sai. Vấn đề nằm ở quy tắc định tuyến quá rộng trên stub server, không phải do HTTP client tự bỏ qua response."
+          - id: "D"
+            answer: "Stub không còn hỗ trợ kịch bản trả về lỗi 500"
+            explanation: "Sai. Sự tồn tại của fallback 200 không vô hiệu hóa các stub lỗi 500 khác nếu chúng khớp trước, mà rủi ro là che lấp request gọi sai."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Client chỉ được gọi POST /payments một lần; cách xác minh tương tác phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra số lời gọi POST khớp đúng bằng một"
+            explanation: "Đúng. Dùng verification với ràng buộc chính xác một lần cho POST /payments giúp bắt ngay lỗi gửi trùng yêu cầu thanh toán."
+          - id: "B"
+            answer: "Chỉ kiểm tra stub đã được khai báo trước test"
+            explanation: "Sai. Khai báo stub trước khi chạy không chứng minh được client thực tế đã gọi endpoint đó đúng một lần hay nhiều lần."
+          - id: "C"
+            answer: "Kiểm tra số lần GET dù endpoint cần kiểm là POST"
+            explanation: "Sai. Kiểm tra sai phương thức HTTP sẽ không xác nhận được yêu cầu POST /payments."
+          - id: "D"
+            answer: "Chỉ so mã HTTP cuối cùng của ứng dụng client"
+            explanation: "Sai. Kết quả cuối của client vẫn có thể hợp lệ ngay cả khi bên dưới nó vô tình gọi POST /payments hai lần liên tiếp."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để stub phản ánh contract của provider, lựa chọn nào là phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng response 200 mà không có body cho mọi ca"
+            explanation: "Sai. Trả 200 rỗng cho mọi trường hợp bỏ qua cấu trúc dữ liệu thật, header bắt buộc và các mã lỗi hợp đồng của provider."
+          - id: "B"
+            answer: "Mô phỏng status, header và cấu trúc dữ liệu đã cam kết"
+            explanation: "Đúng. Stub bám sát status code, header và cấu trúc dữ liệu theo đặc tả hoặc contract với provider giúp kiểm chứng đúng logic parse và xử lý của client."
+          - id: "C"
+            answer: "Chỉ ghi log request nhưng không trả trường bắt buộc"
+            explanation: "Sai. Thiếu các trường bắt buộc trong response khiến serializer hoặc lớp nghiệp vụ của client bị kiểm thử sai lệch với thực tế."
+          - id: "D"
+            answer: "Trả dữ liệu ngẫu nhiên để mọi test thay đổi mỗi lần"
+            explanation: "Sai. Dữ liệu thay đổi ngẫu nhiên không có kiểm soát làm bài test thiếu tính lặp lại và dễ fail bất định."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi giả lập hệ thống thanh toán bên ngoài, điều gì cần lưu ý về kết quả test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stub bảo đảm toàn bộ API thật đáp ứng mọi hợp đồng"
+            explanation: "Sai. Stub do nhóm kiểm thử tự cấu hình, không thể tự chứng minh hệ thống thanh toán thật bên ngoài tuân thủ đúng hợp đồng."
+          - id: "B"
+            answer: "Stub thay thế hoàn toàn kiểm thử tích hợp với đối tác"
+            explanation: "Sai. Vẫn cần kiểm thử trên môi trường sandbox hoặc kiểm tra contract định kỳ để phát hiện thay đổi từ phía đối tác."
+          - id: "C"
+            answer: "Stub kiểm chứng được cấu hình sản xuất của đối tác"
+            explanation: "Sai. Cấu hình tài khoản, khóa API và firewall trên môi trường thật của đối tác không nằm trong phạm vi giả lập của stub."
+          - id: "D"
+            answer: "Stub kiểm tra logic client theo phản hồi mô phỏng"
+            explanation: "Đúng. Kết quả test xanh với stub chỉ xác nhận ứng dụng của ta tạo request đúng và xử lý đúng các kịch bản phản hồi mà ta đã giả lập."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Vì sao nên có kiểm thử với provider thật dù unit/integration test dùng stubs đều đạt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stub kiểm tra được cấu hình TLS và schema thực ở mọi lúc"
+            explanation: "Sai. Stub cục bộ không kiểm chứng được chứng chỉ TLS thật, xác thực thực tế hay schema mới nhất trên máy chủ đối tác."
+          - id: "B"
+            answer: "Stub luôn phát hiện thay đổi provider ngay sau khi triển khai"
+            explanation: "Sai. Stub tĩnh không tự cập nhật hay báo động khi API bên ngoài thay đổi trường dữ liệu."
+          - id: "C"
+            answer: "Stub có thể lệch hành vi thực tế khi contract thay đổi"
+            explanation: "Đúng. Theo thời gian, provider thật có thể đổi tên trường, mã lỗi hoặc quy tắc xác thực làm stub bị lỗi thời; kiểm thử với sandbox hoặc provider thật giúp phát hiện độ lệch này."
+          - id: "D"
+            answer: "Stub chứng minh được chất lượng mạng của bên thứ ba"
+            explanation: "Sai. Stub chạy cục bộ nên không phản ánh băng thông, độ trễ hay tính ổn định mạng của dịch vụ bên thứ ba."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Tích hợp CI, cô lập trạng thái và kiểm thử ổn định"
+    questions:
+      - index: 0
+        question: "Test dùng kịch bản stub có trạng thái; điều gì giúp lần chạy sau độc lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cổng mạng ngẫu nhiên nhưng giữ state cũ"
+            explanation: "Sai. Nếu giữ lại state cũ và nhật ký request trước đó trên cùng stub server, bài test sau vẫn bị nhiễm chéo trạng thái."
+          - id: "B"
+            answer: "Reset trạng thái kịch bản và lịch sử lời gọi"
+            explanation: "Đúng. Reset mapping, trạng thái kịch bản và xóa lịch sử request trước hoặc sau mỗi ca test đảm bảo mỗi bài test bắt đầu từ trạng thái sạch."
+          - id: "C"
+            answer: "Chỉ kiểm tra status cuối mà không reset request"
+            explanation: "Sai. Không reset lịch sử request làm các phép verify số lần gọi ở bài test tiếp theo đếm nhầm cả lời gọi cũ."
+          - id: "D"
+            answer: "Tái sử dụng mọi expectation từ test trước"
+            explanation: "Sai. Tái sử dụng expectation và bộ đếm của test trước gây rò rỉ dữ liệu giữa các kịch bản."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Stub chạy cổng động trên CI; ứng dụng đang kiểm thử nên biết địa chỉ stub thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi cứng cổng 8080 trong mọi file cấu hình"
+            explanation: "Sai. Cổng 8080 có thể bị tiến trình khác chiếm dụng hoặc xung đột khi nhiều job CI chạy đồng thời, không khớp với cổng động."
+          - id: "B"
+            answer: "Chỉ đổi DNS ở hệ điều hành của máy chạy test"
+            explanation: "Sai. Đổi DNS hệ điều hành đòi hỏi quyền quản trị và không giải quyết được vấn đề cổng TCP được cấp phát động."
+          - id: "C"
+            answer: "Tự tìm cổng bằng cách thử toàn bộ các cổng TCP"
+            explanation: "Sai. Quét toàn bộ dải cổng TCP chậm, thiếu an toàn và dễ kết nối nhầm dịch vụ khác."
+          - id: "D"
+            answer: "Tiêm base URL thực tế qua cấu hình lúc chạy"
+            explanation: "Đúng. Đọc cổng động sau khi stub server khởi động và truyền vào ứng dụng qua thuộc tính cấu hình động hoặc biến môi trường lúc chạy test."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn test không vô tình gọi hệ thống ngoài thật, nên thiết kế dependency HTTP ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn gọi URL production rồi chặn ở trình duyệt"
+            explanation: "Sai. Các dịch vụ backend gọi HTTP trực tiếp từ JVM chứ không đi qua trình duyệt, nên chặn ở trình duyệt không ngăn được lời gọi thật."
+          - id: "B"
+            answer: "Tạo HTTP client trong từng method không có cấu hình"
+            explanation: "Sai. Khởi tạo cứng URL hoặc HTTP client bên trong method khiến test không thể chuyển hướng sang địa chỉ stub cục bộ."
+          - id: "C"
+            answer: "Cho phép thay endpoint hoặc client bằng cấu hình"
+            explanation: "Đúng. Tách base URL ra cấu hình tiêm ngoài để môi trường test trỏ toàn bộ lưu lượng về stub server thay vì Internet."
+          - id: "D"
+            answer: "Chỉ chuyển toàn bộ test sang môi trường production"
+            explanation: "Sai. Chạy test tự động trực tiếp trên môi trường production làm hỏng dữ liệu thật và gây mất ổn định hệ thống."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hai test chạy song song dùng chung một stub server có state; rủi ro nào cần giải quyết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các expectation và nhật ký lời gọi có thể ảnh hưởng nhau"
+            explanation: "Đúng. Hai luồng chạy song song trên cùng một stub server có trạng thái sẽ ghi đè mapping, làm nhảy trạng thái kịch bản của nhau và đếm lẫn nhật ký request khi verify."
+          - id: "B"
+            answer: "Port của server luôn tự động tăng sau mỗi request"
+            explanation: "Sai. Cổng lắng nghe của stub server được cố định sau khi khởi động, không tự tăng theo từng request."
+          - id: "C"
+            answer: "Thread test không thể đọc được JSON từ stub server"
+            explanation: "Sai. Các luồng song song vẫn đọc được JSON qua HTTP bình thường, vấn đề chính là xung đột trạng thái dùng chung."
+          - id: "D"
+            answer: "Tên package của các class Java sẽ thay đổi khi chạy"
+            explanation: "Sai. Tên package Java được xác định lúc biên dịch, hoàn toàn không thay đổi khi chạy test song song."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi response stub có transactionId tạo ngẫu nhiên, cách giúp assertion ổn định là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để response thay đổi rồi chỉ assert có HTTP 200"
+            explanation: "Sai. Chỉ assert HTTP 200 bỏ qua hoàn toàn việc kiểm chứng logic xử lý transactionId của ứng dụng."
+          - id: "B"
+            answer: "Sinh lại transactionId cho mỗi lần replay kịch bản"
+            explanation: "Sai. Tự sinh ngẫu nhiên mỗi lần chạy càng làm giá trị không dự đoán trước được khi so sánh trực tiếp."
+          - id: "C"
+            answer: "Chỉ dùng dữ liệu từ giao dịch thật trong production"
+            explanation: "Sai. Lấy dữ liệu thật từ production vào bài test stub gây rò rỉ thông tin nhạy cảm và phụ thuộc dữ liệu ngoài."
+          - id: "D"
+            answer: "Dùng dữ liệu kiểm thử cố định hoặc matcher phù hợp"
+            explanation: "Đúng. Dùng giá trị giả lập xác định trong stub response hoặc dùng assertion khớp định dạng thay vì so sánh một chuỗi ngẫu nhiên."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong CI, test cần dùng stub server chạy riêng; điều kiện nào nên được kiểm tra trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết quả chạy build giao diện của ứng dụng đối tác"
+            explanation: "Sai. Build giao diện của đối tác không liên quan đến trạng thái sẵn sàng của stub server cục bộ trong CI."
+          - id: "B"
+            answer: "Server stub đã lắng nghe và sẵn sàng nhận request"
+            explanation: "Đúng. Kiểm tra cổng hoặc endpoint kiểm tra sức khỏe của stub server trước khi chạy suite giúp tránh lỗi từ chối kết nối ngay đầu pipeline."
+          - id: "C"
+            answer: "Mọi request đã được gửi trước khi server khởi động"
+            explanation: "Sai. Gửi request trước khi stub server khởi động chắc chắn gây lỗi kết nối thất bại."
+          - id: "D"
+            answer: "Tất cả test phụ thuộc đều đã chạy một lượt thành công"
+            explanation: "Sai. Không thể yêu cầu các bài test phụ thuộc chạy thành công trước khi máy chủ stub mà chúng dùng kịp sẵn sàng."
+        correctAnswerId: "B"

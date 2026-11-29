@@ -1,0 +1,1300 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Thiết lập Bot, Quản lý chat_id, Quyền & Định tuyến Người nhận"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của Telegram Bot API trong một kênh thông báo của ứng dụng Java/Spring như thế nào?"
+        knowledge: "Kiến trúc giao tiếp qua HTTP/HTTPS JSON của Telegram Bot API (`https://api.telegram.org/bot<token>/<method>`): đóng vai trò cổng vận chuyển tin nhắn thời gian thực tới cá nhân, nhóm hoặc kênh với chi phí thấp, hỗ trợ văn bản có định dạng, tệp đính kèm và tương tác nút bấm mà ứng dụng Java/Spring tích hợp trực tiếp qua HTTP client hoặc thư viện wrapper."
+        answer: |
+          **1. Trả lời trực diện**
+          Telegram Bot API đóng vai trò là **cổng giao tiếp HTTP/HTTPS JSON** giúp ứng dụng Java/Spring gửi thông báo thời gian thực (văn bản định dạng, tệp đính kèm, nút tương tác) tới cá nhân, nhóm vận hành hoặc kênh phát sóng với chi phí bằng 0 và không cần xây dựng hạ tầng push di động phức tạp.
+
+          **2. Cơ chế hoạt động trong kiến trúc Java/Spring**
+          - **Điểm cuối chuẩn hóa:** Ứng dụng gọi các phương thức REST tới `https://api.telegram.org/bot<token>/<method>` (như `sendMessage`, `sendDocument`, `getUpdates`).
+          - **Đa dạng chế độ giao tiếp:** Hỗ trợ vừa **đẩy thông báo một chiều (outbound)** vừa **nhận tương tác hai chiều (inbound)** qua Webhook hoặc Long Polling (ví dụ bấm nút xác nhận/từ chối phê duyệt).
+          - **Tích hợp linh hoạt:** Java/Spring có thể gọi trực tiếp qua `RestClient`/`WebClient` (nhẹ, kiểm soát chặt timeout/logging) hoặc dùng wrapper như `telegrambots`.
+
+          **3. Ví dụ gọi `sendMessage` qua `RestClient` của Spring**
+          ```java
+          restClient.post()
+              .uri("/bot{token}/sendMessage", botToken)
+              .body(Map.of("chat_id", chatId, "text", "<b>ALERT:</b> DB CPU > 90%", "parse_mode", "HTML"))
+              .retrieve()
+              .toBodilessEntity();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy kiến trúc:** Telegram Bot API là dịch vụ bên thứ ba qua Internet nên luôn có độ trễ mạng và rate limit; tuyệt đối không gọi đồng bộ trực tiếp bên trong DB transaction chính, và cũng không dùng Telegram thay thế cho kênh pháp lý/OTP bắt buộc như SMS/Email chính thức.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả quy trình tạo bot và lấy thông tin xác thực ban đầu bằng BotFather mà không làm lộ token ra sao?"
+        knowledge: "Quy trình khởi tạo bot qua `@BotFather` (lệnh `/newbot`, đặt tên hiển thị và username kết thúc bằng `bot`), nhận chuỗi HTTP API token bí mật và cấu hình cơ bản (`/setdescription`, `/setcommands`); nguyên tắc bảo mật ngay từ lúc tạo: nạp trực tiếp token vào secret manager/biến môi trường, không dán vào mã nguồn, chat công khai hay tệp cấu hình lưu trên Git."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi khởi tạo bot thông qua bot chính thức **`@BotFather`** bằng lệnh `/newbot` (đặt tên hiển thị và username kết thúc bằng `bot`), sau đó nạp ngay chuỗi **HTTP API token** nhận được vào Secret Manager/Vault hoặc biến môi trường — tuyệt đối không sao chép vào mã nguồn, file `application.yml` trên Git hay nhóm chat chung.
+
+          **2. Quy trình tạo và bảo mật token từ bước đầu**
+          - **Bước 1 — Khởi tạo qua `@BotFather`:** Gửi `/newbot`, nhập tên hiển thị (ví dụ `Order Alert Bot`) và username duy nhất kết thúc bằng `bot` (ví dụ `acme_order_prod_bot`).
+          - **Bước 2 — Cấu hình hồ sơ tối thiểu:** Dùng `/setdescription`, `/setcommands` (khai báo các lệnh như `start`, `stop`, `help`) và `/setjoingroups` (tắt nếu là bot chỉ nhắn riêng để tránh bị kéo vào nhóm lạ).
+          - **Bước 3 — Lưu trữ an toàn:** Đưa thẳng token dạng `<bot_id>:<secret>` vào AWS Secrets Manager / Vault / K8s Secret và tiêm vào Spring qua `${TELEGRAM_BOT_TOKEN}`.
+
+          **3. Ví dụ cấu hình tiêm token an toàn trong `application.yml`**
+          ```yaml
+          app:
+            telegram:
+              bot-token: ${TELEGRAM_BOT_TOKEN} # Không gán giá trị mặc định thực vào file YAML commit lên Git
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy lộ lịch sử Git:** Nếu lỡ commit token lên Git rồi xóa ở commit sau thì token vẫn bị coi là đã lộ; bắt buộc gọi ngay lệnh **`/revoke`** trong `@BotFather` để vô hiệu hóa token cũ và cấp token mới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt bot token, định danh bot và chat_id theo mục đích sử dụng và rủi ro bảo mật như thế nào?"
+        knowledge: "Phân tách ba thông tin nhận dạng trong Telegram: `bot token` là khóa xác thực bí mật cho phép toàn quyền điều khiển bot (rủi ro cao nhất nếu lộ); `bot username`/`bot_id` là danh tính công khai để người dùng tìm và thêm bot vào nhóm; `chat_id` là định danh đích nhận tin (số nguyên dương với user, số âm với group/supergroup/channel, hoặc `@public_channel`) mang mức nhạy cảm trung bình cần kiểm soát phạm vi cấp phép gửi tin."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba giá trị này phục vụ ba mục đích hoàn toàn khác nhau: **`bot token`** là bí mật xác thực tối cao điều khiển bot, **`bot username`/`bot_id`** là danh tính công khai của bot, còn **`chat_id`** là địa chỉ định tuyến đích nhận tin cần được kiểm soát phân quyền gửi tin.
+
+          **2. Bảng phân biệt Bot Token, Bot Identity và `chat_id`**
+
+          | Thành phần | Ví dụ định dạng | Vai trò | Mức độ nhạy cảm & Rủi ro khi lộ |
+          |---|---|---|---|
+          | **`bot token`** | `7123456789:AAF9x...` | Khóa API xác thực mọi lệnh Bot API | **Cực cao:** Kẻ tấn công chiếm quyền đọc update, giả mạo tin nhắn, cướp webhook |
+          | **`bot username` / `bot_id`** | `@acme_alert_bot` | Danh tính công khai để user tìm, bấm Start hoặc thêm vào nhóm | **Thấp (Công khai):** Ai cũng nhìn thấy, không dùng để gửi tin được |
+          | **`chat_id`** | `123456` (user), `-100198...` (supergroup/channel) | Địa chỉ đích để gửi tin nhắn | **Trung bình:** Lộ cấu trúc nhóm/ID nội bộ, hoặc cho phép gửi nhầm nếu kiểm soát đích yếu |
+
+          **3. Ví dụ nhận biết loại đích qua giá trị `chat_id`**
+          ```text
+          chat_id > 0            -> Cuộc trò chuyện riêng (Private chat với 1 user)
+          chat_id < 0 (ngắn)    -> Nhóm thường (Basic Group)
+          chat_id bắt đầu -100   -> Supergroup hoặc Channel (lưu dưới kiểu long 64-bit!)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy kiểu dữ liệu `int` vs `long`:** Nhiều `chat_id` và `user_id` mới của Telegram vượt quá giới hạn `Integer.MAX_VALUE` (`2^31 - 1`), đặc biệt dạng `-100...` — trong Java và SQL **bắt buộc dùng `long` / `BIGINT`** (hoặc `String`), tuyệt đối không dùng `int`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định chat_id của cuộc trò chuyện riêng với một người dùng sau khi họ chủ động tương tác với bot ra sao?"
+        knowledge: "Cơ chế thu nhận `chat_id` cá nhân từ đối tượng `Update` do Telegram trả về qua `getUpdates` hoặc webhook: trích xuất trường `message.chat.id` (hoặc `my_chat_member`/`callback_query.message.chat.id`) khi người dùng nhấn `/start` hoặc nhắn tin cho bot, đối chiếu người dùng Telegram với tài khoản ứng dụng nội bộ trước khi lưu ánh xạ vào CSDL."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi người dùng chủ động nhấn **Start (`/start`)** hoặc gửi tin nhắn cho bot, Telegram gửi về một đối tượng **`Update`** (qua Webhook hoặc `getUpdates`); ứng dụng trích xuất trường `message.chat.id` (hoặc `callback_query.message.chat.id`), xác thực danh tính với tài khoản nội bộ rồi lưu ánh xạ `(userId -> chatId)` vào cơ sở dữ liệu.
+
+          **2. Cơ chế thu nhận `chat_id` cá nhân an toàn**
+          - **Nguồn trích xuất:** Kiểm tra `update.message().chat().id()` khi `chat.type()` là `"private"`. (Nếu user từng xóa lịch sử và bấm Start lại hoặc block/unblock, có thể dùng thêm sự kiện `my_chat_member`).
+          - **Ánh xạ với tài khoản ứng dụng:** Không tin vào `username` Telegram (vì user có thể đổi `@username` bất kỳ lúc nào hoặc để trống); luôn dùng một token liên kết một lần hoặc OTP ngắn hạn để gắn đúng `userId` nội bộ với `chat_id`.
+          - **Lưu trữ bền vững:** Lưu `chat_id` kiểu `BIGINT` (hoặc `String`), trạng thái `active = true` và `linkedAt`.
+
+          **3. Ví dụ trích xuất từ JSON `Update` của Telegram**
+          ```json
+          {
+            "update_id": 100451,
+            "message": {
+              "chat": { "id": 5918273645, "type": "private" },
+              "text": "/start link_9f8a7b"
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Không thể tìm `chat_id` của một người dùng chỉ từ số điện thoại hay `@username` qua Bot API (vì lý do chống spam và quyền riêng tư của Telegram); người dùng *bắt buộc* phải khởi tạo tương tác với bot trước.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế quy trình đăng ký nhận thông báo khi bot không thể tự mở cuộc hội thoại riêng với người dùng chưa tương tác như thế nào?"
+        knowledge: "Ràng buộc chống spam của Telegram Bot API: bot không được phép chủ động nhắn tin cho người dùng nếu họ chưa từng nhấn Start (`/start`) hoặc chưa khởi tạo hội thoại với bot; thiết kế luồng liên kết tài khoản an toàn dùng Deep Link (`https://t.me/<bot>?start=<oneTimeToken>`) sinh từ ứng dụng web, khi người dùng bấm Start, bot nhận token đó trong `/start <payload>` để xác thực và lưu `chat_id`."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Telegram cấm bot chủ động nhắn tin cho người dùng chưa từng bấm Start, giải pháp chuẩn là thiết kế **luồng liên kết tài khoản bằng Deep Link chứa token một lần**: web app sinh liên kết `https://t.me/<bot_username>?start=<oneTimeToken>`, khi người dùng nhấn Start, bot nhận `/start <oneTimeToken>` để xác thực và lưu `chat_id`.
+
+          **2. Luồng 4 bước liên kết tài khoản an toàn (Account Linking Flow)**
+          1. **Sinh token liên kết:** Trên trang Cài đặt tài khoản web (đã đăng nhập), người dùng bấm *"Kết nối Telegram"*. Backend sinh `oneTimeToken` ngẫu nhiên (CSPRNG, TTL 5–10 phút) lưu vào Redis/DB gắn với `internalUserId`.
+          2. **Mở Deep Link:** Hiển thị nút/QR trỏ tới `https://t.me/acme_alert_bot?start=<oneTimeToken>`.
+          3. **Người dùng bấm Start trong Telegram:** Client Telegram tự gửi tin nhắn `/start <oneTimeToken>` tới bot.
+          4. **Xác thực & Kích hoạt:** Backend nhận update `/start <oneTimeToken>`, kiểm tra token hợp lệ và chưa dùng -> đánh dấu token đã tiêu thụ, lưu `(internalUserId, chat_id)` và phản hồi tin chào xác nhận thành công.
+
+          **3. Ví dụ xử lý payload `/start` trong Java**
+          ```java
+          if (text.startsWith("/start ")) {
+              String oneTimeToken = text.substring("/start ".length()).trim();
+              linkingService.consumeTokenAndBindChatId(oneTimeToken, chatId);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy bảo mật:** Tuyệt đối không đặt thẳng `userId` hoặc `email` làm payload trong `?start=user_123` (vì bất kỳ ai đoán được ID đều có thể gửi `/start user_123` để chiếm quyền nhận thông báo của người khác); bắt buộc dùng **token ngẫu nhiên khó đoán, một lần và có TTL ngắn**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định chat_id của nhóm Telegram và kiểm chứng bot đã được thêm vào đúng nhóm như thế nào?"
+        knowledge: "Cách nhận biết và xác minh `chat_id` nhóm (số âm, thường bắt đầu bằng `-100...` với supergroup): bắt sự kiện `my_chat_member` (hoặc tin nhắn có chứa bot) khi bot được thêm vào nhóm, gọi `getChat` hoặc `getChatMember` kiểm tra trạng thái `member`/`administrator` và xác nhận tên/ID nhóm khớp với cấu hình hệ thống trước khi kích hoạt định tuyến."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thêm bot vào nhóm, Telegram gửi cập nhật **`my_chat_member`** chứa `chat.id` âm (dạng `-...` hoặc `-100...` với supergroup); ứng dụng ghi nhận ID này và gọi API **`getChat`** / **`getChatMember`** để xác minh tên nhóm, loại nhóm và trạng thái `member`/`administrator` trước khi kích hoạt gửi thông báo.
+
+          **2. Quy trình lấy và kiểm chứng `chat_id` của nhóm**
+          - **Lấy `chat_id` tự động hoặc qua cấu hình:** Lắng nghe sự kiện `my_chat_member` (khi `new_chat_member.status` chuyển sang `member` hoặc `administrator`) hoặc xem trong phản hồi `getUpdates`.
+          - **Xác minh quyền và danh tính nhóm:** Gọi `POST /getChat` (`{"chat_id": -100198...}`) để đối chiếu `title` và `type` (`group`/`supergroup`), và gọi `POST /getChatMember` (`{"chat_id": ..., "user_id": botId}`) kiểm tra xem bot còn ở trong nhóm và không bị hạn chế quyền `can_send_messages`.
+          - **Xác thực chống thêm nhầm nhóm lạ:** Nếu ai đó tự kéo bot vào nhóm cá nhân ngoài công ty, chỉ kích hoạt định tuyến khi quản trị viên xác nhận cặp `(groupChatId, purpose)` bằng mã ghép nối hoặc danh sách cho phép (allowlist).
+
+          **3. Ví dụ JSON `my_chat_member` khi bot được thêm vào supergroup**
+          ```json
+          "my_chat_member": {
+            "chat": { "id": -1001987654321, "title": "Ops Incident Room", "type": "supergroup" },
+            "new_chat_member": { "user": { "id": 7123456789 }, "status": "administrator" }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy Group Privacy Mode:** Nếu nhóm chỉ thêm bot bình thường (không phải admin) và Privacy Mode đang bật, bot không thấy tin nhắn chat thường nên cách chắc chắn nhất để lấy `chat_id` nhóm là bắt sự kiện `my_chat_member` hoặc gửi lệnh `/register@bot_name`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết lập quyền phù hợp cho bot khi cần đăng thông báo vào kênh Telegram ra sao?"
+        knowledge: "Cơ chế phân quyền trên Telegram Channel (khác với Group thông thường): bot bắt buộc phải được thêm làm Administrator của kênh và được cấp quyền `can_post_messages` (chỉ bật thêm `can_edit_messages`/`can_delete_messages` nếu cần cập nhật tin nhắn cảnh báo), dùng `chat_id` dạng `-100...` (cho private channel) hoặc `@channelusername` (cho public channel) và kiểm chứng bằng `getChatMember`."
+        answer: |
+          **1. Trả lời trực diện**
+          Khác với nhóm thông thường, trên Telegram Channel thành viên thường không thể đăng bài, nên bot **bắt buộc phải được thêm làm Administrator của kênh** với quyền tối thiểu **`can_post_messages`**, và dùng `chat_id` dạng `-100...` (private channel) hoặc `@channel_username` (public channel).
+
+          **2. Quy trình thiết lập & nguyên tắc quyền tối thiểu (Least Privilege)**
+          - **Thêm làm Admin kênh:** Vào *Channel Info -> Administrators -> Add Admin*, tìm username bot.
+          - **Cấp đúng quyền cần thiết:**
+            - Bật `Post Messages` (`can_post_messages = true`).
+            - Chỉ bật `Edit Messages` / `Delete Messages` nếu ứng dụng có nhu cầu cập nhật trạng thái cảnh báo tại chỗ hoặc thu hồi tin lỗi.
+            - Tắt toàn bộ quyền dư thừa (`Add Admins`, `Ban Users`, `Change Channel Info`).
+          - **Kiểm chứng tự động từ Java:** Gọi `getChatMember` với `user_id = botId`, kiểm tra `status == "administrator"` và `can_post_messages == true` trước khi bật kênh trong cấu hình.
+
+          **3. Ví dụ xác minh quyền Channel qua Bot API**
+          ```json
+          POST /bot<token>/getChatMember
+          { "chat_id": -1002233445566, "user_id": 7123456789 }
+          // Kiểm tra kết quả: result.status == "administrator" && result.can_post_messages == true
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy Private Channel:** Với kênh riêng tư không có `@username`, không thể đoán ID mà phải chuyển tiếp một tin từ kênh đó sang bot đọc `forward_origin.chat.id` (hoặc bắt `my_chat_member` khi thêm bot làm admin), lưu ý tiền tố luôn là `-100...`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt yêu cầu gửi thông báo đến người dùng, nhóm và kênh khi thiết kế chức năng định tuyến như thế nào?"
+        knowledge: "Phân loại đích nhận theo ngữ nghĩa thông báo: thông báo cá nhân/OTP/phê duyệt riêng gửi tới private chat (`user -> chat_id`); cảnh báo vận hành cần trao đổi nhóm gửi tới group/supergroup (có thể hỗ trợ `message_thread_id` cho Forum Topics); bản tin thông báo một chiều hoặc phát sóng diện rộng gửi tới channel; từ đó thiết kế bảng định tuyến theo loại sự kiện và mức độ bảo mật."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thiết kế bộ định tuyến (Notification Router), tôi ánh xạ loại sự kiện và mức độ nhạy cảm tới đúng loại đích nhận của Telegram: **Private Chat** cho thông báo riêng tư/cần hành động cá nhân, **Group/Supergroup** cho cảnh báo cần thảo luận đội ngũ, và **Channel** cho bản tin một chiều diện rộng.
+
+          **2. Bảng phân loại định tuyến theo loại đích Telegram**
+
+          | Loại đích | Khi nào dùng? | Đặc điểm thiết kế & Bảo mật |
+          |---|---|---|
+          | **Private Chat (`user -> chat_id`)** | Duyệt đơn cá nhân, cảnh báo tài khoản riêng, thông tin có PII hạn chế | Phải opt-in qua `/start`, cần xác thực liên kết tài khoản |
+          | **Group / Supergroup (`-100...`)** | Cảnh báo sự cố vận hành, CI/CD build, review PR cần team thảo luận trực tiếp | Hỗ trợ `message_thread_id` để chia luồng theo Topic trong Forum Supergroup |
+          | **Channel (`-100...` hoặc `@name`)** | Nhật ký phát hành (Release Notes), bản tin trạng thái hệ thống một chiều | Bot phải là Admin có `can_post_messages`; giữ luồng tin sạch, không bị chat nhiễu |
+
+          **3. Ví dụ mô hình cấu hình bảng định tuyến sự kiện**
+          ```yaml
+          routing:
+            PAYMENT_INCIDENT_CRITICAL: { targetType: GROUP, chatId: -100111222, threadId: 45 }
+            RELEASE_ANNOUNCEMENT:      { targetType: CHANNEL, chatId: -100333444 }
+            APPROVAL_REQUEST:          { targetType: PRIVATE_USER, resolveBy: userId }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy bảo mật:** Tuyệt đối không định tuyến sự kiện chứa dữ liệu cá nhân (SĐT, email khách, thông tin riêng) vào Group hay Channel dùng chung; chỉ gửi tóm tắt không chứa PII kèm link vào hệ thống nội bộ có phân quyền.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm tra ảnh hưởng của quyền bot và chế độ riêng tư trong nhóm đến khả năng nhận các update như thế nào?"
+        knowledge: "Tác động của Group Privacy Mode (bật mặc định ở BotFather qua `/setprivacy`): khi bật, bot không phải admin chỉ nhận được lệnh `/command`, tin nhắn nhắc `@bot`, tin nhắn trả lời bot và sự kiện dịch vụ (như `my_chat_member`), không nhận tin nhắn thường của thành viên; chỉ tắt privacy mode hoặc cấp quyền admin khi bot thực sự cần đọc ngữ cảnh hội thoại nhóm."
+        answer: |
+          **1. Trả lời trực diện**
+          Mặc định mọi bot tạo mới đều bật **Group Privacy Mode**, khiến bot (khi không phải Admin nhóm) chỉ nhận được lệnh bắt đầu bằng `/`, tin nhắn tag `@bot`, tin trả lời bot và sự kiện hệ thống — hoàn toàn **không nhận tin nhắn chat thường**; ta cần kiểm tra cả cờ `can_read_all_group_messages` từ `getMe` lẫn vai trò Admin của bot trong nhóm.
+
+          **2. Tác động của Privacy Mode & Vai trò trong nhóm**
+          - **Privacy Mode BẬT (Mặc định) + Bot là Member thường:** Chỉ thấy `/cmd`, `@bot_name ...`, reply lại tin của bot, và service updates (`my_chat_member`). Phù hợp cho bot gửi cảnh báo và nhận lệnh `/ack`, vừa nhẹ server vừa bảo vệ quyền riêng tư thành viên nhóm.
+          - **Privacy Mode TẮT (`/setprivacy -> Disable`) HOẶC Bot là Admin:** Bot nhận toàn bộ mọi tin nhắn trong nhóm (tăng tải webhook/polling và trách nhiệm bảo mật dữ liệu hội thoại).
+
+          **3. Ví dụ kiểm tra nhanh cấu hình bot bằng `getMe`**
+          ```json
+          GET /bot<token>/getMe
+          // Kết quả: "result": { "id": 7123..., "is_bot": true, "can_read_all_group_messages": false }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy sau khi đổi `/setprivacy`:** Nếu đổi trạng thái Privacy Mode ở `@BotFather` khi bot đã nằm sẵn trong nhóm, **bot phải rời nhóm và được thêm lại (hoặc nâng lên Admin)** thì thay đổi quyền đọc tin mới có hiệu lực!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý việc một nhóm thay đổi loại hoặc định danh khiến chat_id cấu hình trước đó không còn phù hợp ra sao?"
+        knowledge: "Xử lý hiện tượng di chuyển nhóm thường sang Supergroup trong Telegram (`migrate_to_chat_id` / `migrate_from_chat_id`): khi nhóm nâng cấp lên supergroup, `chat_id` cũ thay đổi thành dạng `-100...` và API trả lỗi kèm `parameters.migrate_to_chat_id` hoặc phát update di chuyển; ứng dụng cần bắt tín hiệu này để tự động cập nhật `chat_id` mới vào cấu hình/CSDL (hoặc báo cảnh quản trị) thay vì gửi lỗi liên tục."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một Basic Group trong Telegram được nâng cấp thành Supergroup (ví dụ khi đổi quyền lịch sử tin nhắn hoặc bật Topics), `chat_id` cũ (như `-987654`) bị hủy và chuyển sang `chat_id` mới dạng `-100...`; ứng dụng cần tự động bắt trường **`migrate_to_chat_id`** từ update hoặc từ JSON lỗi của Bot API để cập nhật lại `chat_id` mới và gửi lại tin.
+
+          **2. Hai điểm bắt tín hiệu di chuyển nhóm (`migrate_to_chat_id`)**
+          - **Điểm 1 — Qua luồng nhận Update:** Khi nhóm vừa nâng cấp, Telegram phát `Message` chứa `message.migrate_to_chat_id` (trên ID cũ) và `message.migrate_from_chat_id` (trên ID mới).
+          - **Điểm 2 — Qua phản hồi lỗi lúc gửi `sendMessage`:** Nếu gửi nhầm vào ID cũ sau khi nâng cấp, Bot API trả HTTP `400 Bad Request` kèm `"parameters": { "migrate_to_chat_id": -1001987654321 }`.
+          - **Hành động chuẩn:** Cập nhật atomically `oldChatId -> newChatId` trong bảng định tuyến DB, ghi log audit sự kiện chuyển đổi và retry ngay bản tin hiện tại bằng `newChatId`.
+
+          **3. Ví dụ JSON lỗi chứa `migrate_to_chat_id` và logic cập nhật**
+          ```json
+          { "ok": false, "error_code": 400,
+            "description": "Bad Request: group chat was upgraded to a supergroup chat",
+            "parameters": { "migrate_to_chat_id": -1001987654321 } }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Nếu `chat_id` nhóm đang được hard-code trong biến môi trường hoặc ConfigMap thay vì lưu trong DB, ứng dụng không thể tự cập nhật runtime -> ít nhất phải phát cảnh báo khẩn cho vận hành biết ID mới `-100...` thay vì rơi vào vòng lặp retry vô ích vào ID cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ quản lý danh sách chat_id theo môi trường và mục đích thông báo để không gửi dữ liệu thử nghiệm đến nơi nhận thực tế như thế nào?"
+        knowledge: "Cô lập cấu hình đích theo môi trường (`dev`, `staging`, `prod`) và mục đích (`incident`, `audit`, `deploy`): dùng bot riêng biệt cho non-prod và prod (tránh dùng chung bot token lẫn danh sách `chat_id`), tách bảng cấu hình/Spring profiles theo môi trường và thêm bước kiểm tra chặn gửi tới kênh production từ môi trường thử nghiệm."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không bao giờ gửi nhầm cảnh báo giả từ `dev`/`staging` vào nhóm trực sự cố production, tôi áp dụng **cô lập kép ở cả hai tầng**: dùng **bot riêng biệt** cho non-prod và prod (không dùng chung token), kết hợp **tách cấu hình `chat_id` theo Spring Profile** và gắn **prefix môi trường + allowlist kiểm tra** trước khi gửi.
+
+          **2. Kiến trúc cô lập môi trường 3 lớp**
+          - **Lớp 1 — Tách Bot Token theo môi trường:** Tạo bot riêng `@acme_alert_dev_bot` (cho local/staging) và `@acme_alert_prod_bot` (cho production), không bao giờ đưa bot dev vào nhóm prod (và ngược lại).
+          - **Lớp 2 — Tách Profile & Database:** Nạp `chat_id` từ `application-staging.yml` / `application-prod.yml` hoặc DB riêng từng môi trường, không có giá trị mặc định trỏ vào nhóm prod.
+          - **Lớp 3 — Guardrail & Nhãn nhận diện:** Gắn prefix `[STAGING]` tự động vào mọi tiêu đề tin nhắn ngoài prod, và cấu hình danh sách `allowed-chat-ids` để chặn sớm nếu phát hiện cố gửi vào ID ngoài phạm vi môi trường.
+
+          **3. Ví dụ cấu hình tách biệt Profile trong Spring**
+          ```yaml
+          # application-staging.yml
+          app:
+            telegram:
+              bot-token: ${STAGING_TG_BOT_TOKEN}
+              environment-tag: "STAGING"
+              routes:
+                ops-critical: -100999000111 # Nhóm QA/Staging riêng biệt
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy restore DB Prod về Staging:** Khi đội QA/Ops sao chép snapshot DB Production về Staging để test, bảng `user_telegram_bindings` vẫn chứa `chat_id` thật của nhân viên/khách hàng -> bắt buộc chạy bước xóa/thay thế `chat_id` thật trong script làm sạch dữ liệu Staging để tránh spam người dùng thật khi test!
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ thiết kế quy trình xác nhận và hủy đăng ký một chat_id để tránh gửi thông báo cho người nhận không mong muốn ra sao?"
+        knowledge: "Quản trị vòng đời đăng ký người nhận (opt-in/opt-out): xác thực chủ sở hữu khi liên kết `chat_id` bằng mã xác nhận ngắn hạn (tránh người khác gán nhầm `chat_id` của mình cho người khác), cung cấp lệnh `/stop` hoặc thao tác hủy liên kết trên giao diện web, và tự động vô hiệu hóa `chat_id` khi API trả lỗi `403 Forbidden: bot was blocked by the user` hoặc bị xóa khỏi nhóm."
+        answer: |
+          **1. Trả lời trực diện**
+          Quản trị vòng đời đăng ký `chat_id` phải khép kín cả 3 đầu: **xác thực chủ sở hữu lúc liên kết (opt-in)**, **cho phép người nhận chủ động hủy đăng ký bất kỳ lúc nào (opt-out qua `/stop` hoặc web)**, và **tự động vô hiệu hóa `chat_id` khi Telegram báo bị block hoặc bị kick khỏi nhóm**.
+
+          **2. Chu trình Opt-in, Opt-out và Tự dọn dẹp**
+          - **Đăng ký xác thực (Verified Opt-in):** Chỉ gắn `chat_id` qua Deep Link `?start=<oneTimeToken>` (hoặc nhập mã OTP gửi từ web vào bot) để ngăn một người nhập tay `chat_id` của đồng nghiệp vào tài khoản mình.
+          - **Hủy chủ động (Self-service Opt-out):** Hỗ trợ lệnh `/stop` (hoặc nút *"Ngắt kết nối"* trên web) để đánh dấu `active = false` ngay lập tức và trả tin xác nhận đã ngừng gửi.
+          - **Vô hiệu hóa tự động (Feedback Cleanup):**
+            - Khi `sendMessage` nhận `403 Forbidden: bot was blocked by the user` hoặc `bot was kicked from the group chat` -> đánh dấu `active = false`, dừng gửi vĩnh viễn.
+            - Lắng nghe sự kiện `my_chat_member` khi `status` chuyển thành `kicked` hoặc `left` để thu hồi ngay lập tức trước lần gửi tiếp theo.
+
+          **3. Ví dụ xử lý phản hồi `403` và lệnh `/stop`**
+          ```java
+          case 403 -> subscriptionRepository.deactivateByChatId(chatId, "BOT_BLOCKED_OR_KICKED");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không xóa cứng bản ghi liên kết nếu cần giữ audit trail (lịch sử ai đã hủy lúc nào); chỉ đặt `active = false` và chỉ kích hoạt lại nếu chính người dùng thực hiện lại luồng liên kết `/start`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiến trúc Tích hợp Java/Spring & Giao tiếp Bot API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tạo một cổng thông báo trong ứng dụng Java để nghiệp vụ không phụ thuộc trực tiếp vào Telegram Bot API như thế nào?"
+        knowledge: "Áp dụng Dependency Inversion / Ports & Adapters: định nghĩa giao diện miền (ví dụ `NotificationSender` hoặc `AlertGateway`) làm việc với đối tượng thông báo trung lập (người nhận logic, tiêu đề, nội dung, mức ưu tiên, tệp đính kèm), đặt cài đặt gọi Telegram ở lớp adapter tách biệt để domain không nhập khẩu model hay ngoại lệ của Telegram Bot API."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi áp dụng kiến trúc **Ports & Adapters (Dependency Inversion)**: tầng nghiệp vụ định nghĩa một interface cổng trung lập (ví dụ `AlertPort` hoặc `NotificationGateway`) chỉ dùng các khái niệm miền (`recipientId`, `severity`, `title`, `body`), còn toàn bộ giao thức HTTP, `chat_id` và DTO của Telegram nằm hoàn toàn trong lớp `TelegramNotificationAdapter`.
+
+          **2. Cấu trúc phân lớp tách phụ thuộc**
+          - **Domain / Application Layer (Port):** Khai báo `DeliveryResult send(AlertMessage message);` — không import `RestClient`, không biết `chat_id`, không biết `parse_mode` hay `RestClientException`.
+          - **Infrastructure Layer (Adapter):** Cài đặt `TelegramNotificationAdapter implements AlertPort`, ánh xạ `AlertMessage.recipientKey` sang `chat_id` và gọi Telegram Bot API.
+          - **Lợi ích trực tiếp:** Dễ dàng viết unit test cho nghiệp vụ bằng fake/mock `AlertPort`, và sẵn sàng bổ sung hoặc chuyển sang Slack/Email/Microsoft Teams mà không sửa dòng code nghiệp vụ nào.
+
+          **3. Ví dụ Port trung lập & Adapter tách biệt**
+          ```java
+          // Tầng Domain (Port):
+          public interface AlertGateway {
+              DeliveryOutcome publish(DomainAlert alert);
+          }
+          // Tầng Infrastructure (Adapter):
+          @Component
+          class TelegramAlertAdapter implements AlertGateway { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy rò rỉ trừu tượng (Leaky Abstraction):** Nếu phương thức trong Port lại nhận tham số `String parseMode` hay `long telegramChatId` hoặc ném `TelegramApiException`, lớp domain vẫn bị trói chặt vào Telegram — hãy chuyển toàn bộ đặc thù kênh xuống tầng adapter.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế adapter gọi phương thức sendMessage và chuyển nội dung nghiệp vụ thành request Telegram phù hợp ra sao?"
+        knowledge: "Trách nhiệm của `TelegramNotificationAdapter`: ánh xạ định danh người nhận logic sang `chat_id` (và `message_thread_id` nếu dùng topic), định dạng nội dung sang HTML/MarkdownV2 hợp lệ, cấu hình các tùy chọn như `parse_mode`, `link_preview_options` (`disable_web_page_preview`), `disable_notification` (gửi im lặng cho cảnh báo thấp) và gọi endpoint `/sendMessage`."
+        answer: |
+          **1. Trả lời trực diện**
+          `TelegramNotificationAdapter` chịu trách nhiệm chuyển đối tượng thông báo miền thành JSON payload chuẩn của `/sendMessage`: ánh xạ `chat_id` (kèm `message_thread_id` nếu gửi vào Forum Topic), gắn `parse_mode = "HTML"`, thiết lập `link_preview_options` tắt preview gây nhiễu và bật `disable_notification` cho cảnh báo mức thấp.
+
+          **2. Các trường quan trọng khi dựng payload `/sendMessage`**
+          - **`chat_id` & `message_thread_id`:** Xác định đúng đích nhận hoặc phân luồng vào chủ đề (topic) cụ thể trong supergroup.
+          - **`text` & `parse_mode`:** Render qua formatter đã escape an toàn (ưu tiên `HTML`), kiểm soát dưới ngưỡng `4096` ký tự.
+          - **`link_preview_options` (Bot API mới thay `disable_web_page_preview`):** Đặt `{"is_disabled": true}` với cảnh báo kỹ thuật chứa link Grafana/Jira để không chiếm nửa màn hình bằng ảnh preview.
+          - **`disable_notification`:** Đặt `true` cho thông báo thông tin/ban đêm để máy người dùng nhận tin im lặng, chỉ phát chuông với `CRITICAL`.
+
+          **3. Ví dụ dựng DTO request cho `/sendMessage` bằng Java Record**
+          ```java
+          record LinkPreviewOptions(boolean is_disabled) {}
+          record SendMessageRequest(
+              long chat_id, Integer message_thread_id, String text,
+              String parse_mode, LinkPreviewOptions link_preview_options, boolean disable_notification) {}
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không đặt tên biến Java bằng camelCase rồi quên cấu hình Jackson `@JsonProperty("chat_id")` hoặc snake_case naming strategy — Telegram Bot API dùng hoàn toàn `snake_case` (`chat_id`, `parse_mode`, `disable_notification`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tổ chức cấu hình HTTP client, timeout và kết nối khi một ứng dụng Spring cần gửi nhiều thông báo như thế nào?"
+        knowledge: "Cấu hình HTTP client bền vững trong Spring (`RestClient`/`WebClient` dựa trên Apache HttpClient/Reactor Netty hoặc `java.net.http.HttpClient`): thiết lập rõ `connectTimeout`, `responseTimeout`/`readTimeout` (tránh treo thread vô hạn khi mạng chậm), cấu hình connection pool tái sử dụng kết nối TLS keep-alive tới `api.telegram.org`, và tách riêng pool hoặc cấu hình timeout dài hơn cho luồng upload tệp/long polling."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi cấu hình một **HTTP client singleton dùng chung Connection Pool** (ví dụ `RestClient` bọc Apache HttpClient 5 hoặc `java.net.http.HttpClient`), thiết lập chặt `connectTimeout` và `readTimeout`, tái sử dụng kết nối TLS keep-alive tới `api.telegram.org`, và **tách riêng cấu hình timeout** cho gửi tin ngắn, upload tệp và long polling.
+
+          **2. Bốn nguyên tắc cấu hình HTTP Client cho Telegram**
+          - **Dùng Connection Pool, cấm tạo client mới mỗi lần gửi:** Giảm chi phí bắt tay TLS tới `api.telegram.org` và tránh cạn socket `TIME_WAIT`.
+          - **Timeout phân tách theo loại tác vụ:**
+            - `sendMessage`: `connectTimeout = 3s`, `readTimeout = 5–10s`.
+            - `sendDocument` / `sendPhoto` (upload multipart): `readTimeout = 30–60s`.
+            - `getUpdates` (long polling với `timeout=30`): `readTimeout` bắt buộc **lớn hơn** tham số `timeout` của Telegram (ví dụ `35–40s`) để client không tự ngắt trước khi Telegram trả lời.
+          - **Giới hạn `maxConnPerRoute`:** Khớp số worker để tránh mở quá nhiều socket tới một host `api.telegram.org`.
+
+          **3. Ví dụ cấu hình `RestClient` + `HttpClient` chuẩn JDK 21**
+          ```java
+          HttpClient jdkClient = HttpClient.newBuilder()
+              .connectTimeout(Duration.ofSeconds(3))
+              .build(); // Dùng chung pool kết nối HTTP/2 & TLS keep-alive
+          JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(jdkClient);
+          factory.setReadTimeout(Duration.ofSeconds(8));
+          RestClient telegramClient = RestClient.builder().baseUrl("https://api.telegram.org").requestFactory(factory).build();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy chia sẻ chung pool giữa `getUpdates` và `sendMessage`:** Nếu luồng long polling treo giữ kết nối 30–50 giây trên một pool quá nhỏ, nó có thể làm nghẽn hoặc hết timeout cho các lệnh `sendMessage` khẩn cấp -> nên tách client/pool riêng cho long polling!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt trách nhiệm của service tạo nội dung, service định tuyến và adapter giao tiếp Telegram ra sao?"
+        knowledge: "Phân tách Single Responsibility trong module thông báo: Content Formatter/Renderer chịu trách nhiệm dựng thông điệp có ngữ cảnh, mask dữ liệu nhạy cảm và escape ký tự theo `parse_mode`; Routing Service ánh xạ loại sự kiện/severity/tenant sang danh sách đích nhận và chính sách lọc nhiễu; Telegram Adapter chỉ lo giao thức HTTP, serializing request và ánh xạ mã lỗi API."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Single Responsibility (SRP)**, tôi chia luồng xử lý thành 3 thành phần tách biệt rõ ràng: **Formatter** (dựng & làm sạch nội dung), **Router** (chọn đích nhận & chính sách), và **Telegram Adapter** (giao tiếp HTTP & phân loại mã lỗi API).
+
+          **2. Bảng phân tách trách nhiệm 3 tầng**
+
+          | Thành phần | Trách nhiệm chính | Không được phép làm |
+          |---|---|---|
+          | **Content Formatter** | Render template theo locale/severity, che PII, escape ký tự `<>&` (HTML), chia nhỏ tin > 4096 ký tự | Không tra DB tìm `chat_id`, không gọi HTTP |
+          | **Routing Service** | Ánh xạ `(eventType, severity, env, tenant)` -> danh sách đích + kiểm tra quiet hours/chống trùng | Không biết cú pháp thẻ HTML của Telegram |
+          | **Telegram Adapter** | Build JSON/multipart payload, gọi `api.telegram.org`, parse `{ok, error_code, parameters}` | Không chứa logic nghiệp vụ hay quyết định quy tắc ai được nhận tin |
+
+          **3. Ví dụ dòng chảy phối hợp giữa 3 thành phần**
+          ```text
+          DomainEvent -> RoutingService (ra danh sách TargetChats)
+                      -> ContentFormatter (tạo SafeHtmlMessage <= 4096 chars)
+                      -> TelegramAdapter (POST /sendMessage -> DeliveryOutcome)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Lợi ích lớn nhất khi tách 3 lớp này là **test cực kỳ dễ và sạch**: bạn test escape HTML và cắt đoạn 4096 ký tự ở `ContentFormatter` bằng pure unit test trong 1ms, test bảng định tuyến ở `RoutingService`, và chỉ cần WireMock ở `TelegramAdapter`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ chuyển đổi phản hồi thành công và thất bại của Bot API thành kết quả có ý nghĩa với ứng dụng như thế nào?"
+        knowledge: "Phân tích cấu trúc JSON phản hồi chuẩn của Telegram Bot API (`{ ok: boolean, result: ..., error_code: int, description: string, parameters?: { retry_after, migrate_to_chat_id } }`): bọc kết quả thành đối tượng trạng thái miền rõ ràng (như `Sent(messageId)`, `RateLimited(retryAfter)`, `PermanentFailure(reason)`, `MigratedChat(newChatId)`, `TransientFailure`) thay vì để rò rỉ HTTP client exception thô lên tầng trên."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi parse cấu trúc JSON chuẩn của Bot API (`ok`, `result`, `error_code`, `description`, `parameters`) ngay bên trong `TelegramAdapter` và ánh xạ thành một **kiểu kết quả miền tường minh (`sealed interface TelegramSendResult`)** như `Sent`, `RateLimited(retryAfter)`, `ChatMigrated(newChatId)`, `PermanentFailure`, hay `TransientFailure` — tuyệt đối không để `RestClientResponseException` thô lọt lên tầng nghiệp vụ.
+
+          **2. Bảng ánh xạ phản hồi Bot API sang kết quả miền**
+
+          | Phản hồi Telegram | Dấu hiệu JSON | Trạng thái miền trả về |
+          |---|---|---|
+          | `200 OK` (`ok=true`) | `result.message_id` | `Sent(messageId)` |
+          | `429 Too Many Requests` | `parameters.retry_after = N` | `RateLimited(Duration.ofSeconds(N))` |
+          | `400` nâng cấp nhóm | `parameters.migrate_to_chat_id` | `ChatMigrated(newChatId)` |
+          | `400` / `401` / `403` khác | `chat not found`, `blocked by the user`, `Unauthorized` | `PermanentFailure(code, reason)` |
+          | `5xx` hoặc I/O Timeout | `SocketTimeoutException`, `502/503` | `TransientFailure(reason)` |
+
+          **3. Ví dụ mô hình hóa kết quả bằng `sealed interface` (Java 17+)**
+          ```java
+          public sealed interface TelegramSendResult {
+              record Sent(long messageId) implements TelegramSendResult {}
+              record RateLimited(int retryAfterSeconds) implements TelegramSendResult {}
+              record ChatMigrated(long newChatId) implements TelegramSendResult {}
+              record PermanentFailure(int errorCode, String reason) implements TelegramSendResult {}
+              record TransientFailure(String reason) implements TelegramSendResult {}
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy với `RestClient`/`WebClient`:** Mặc định khi nhận `4xx`/`5xx`, Spring `RestClient` ném exception chứ không deserialize body lỗi — nhớ dùng `.onStatus(...)` hoặc `try/catch RestClientResponseException` để đọc được trường `parameters.retry_after` và `migrate_to_chat_id` từ response body!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân loại lỗi chat_id không hợp lệ, bot thiếu quyền và lỗi mạng để quyết định hành động xử lý phù hợp ra sao?"
+        knowledge: "Bảng phân loại lỗi Telegram Bot API theo khả năng phục hồi: lỗi tạm thời do mạng hoặc `5xx` (có thể retry với backoff); `429 Too Many Requests` (trì hoãn theo `parameters.retry_after`); lỗi cấu hình/đích vĩnh viễn như `400 Bad Request: chat not found`, `403 Forbidden: bot was blocked by the user` hoặc không đủ quyền admin ở channel (không retry, vô hiệu hóa đích hoặc báo quản trị); `401 Unauthorized` (token sai/bị thu hồi -> cảnh báo khẩn)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi phân loại mọi lỗi Telegram thành 4 nhóm hành động dứt khoát dựa trên khả năng tự phục hồi: **Lỗi tạm thời (`5xx`/mạng)** -> retry có backoff; **Quá tải (`429`)** -> lùi lịch theo `retry_after`; **Lỗi đích/quyền vĩnh viễn (`400`/`403`)** -> không retry và vô hiệu hóa/báo cấu hình; **Lỗi xác thực (`401`)** -> cảnh báo khẩn toàn hệ thống.
+
+          **2. Ma trận phân loại lỗi và hành động xử lý**
+
+          | Nhóm lỗi | Mã / Thông điệp điển hình | Có Retry? | Hành động xử lý chuẩn |
+          |---|---|---|---|
+          | **Lỗi mạng / Máy chủ Telegram** | Timeout, `500`, `502`, `503` | **Có** | Exponential backoff + jitter (tối đa 3–5 lần) |
+          | **Giới hạn tốc độ** | `429` (`parameters.retry_after`) | **Có (trì hoãn)** | Dời lịch gửi sau `retry_after + jitter`, hãm rate limiter |
+          | **Đích không tồn tại / Payload sai** | `400 chat not found`, `can't parse entities` | **Không** | Vô hiệu `chat_id` (nếu not found) hoặc đẩy DLQ (nếu sai format) |
+          | **Bị chặn / Thiếu quyền** | `403 bot was blocked`, `need administrator rights` | **Không** | Vô hiệu hóa `chat_id` user; nếu là kênh nội bộ -> cảnh báo Admin |
+          | **Token sai / Bị thu hồi** | `401 Unauthorized` | **Không** | Bắn alert P1 qua kênh dự phòng để kiểm tra/cập nhật token |
+
+          **3. Ví dụ nhánh quyết định trong Worker gửi tin**
+          ```java
+          switch (result) {
+              case Sent s -> outbox.markSent(jobId, s.messageId());
+              case RateLimited rl -> queue.requeueAfter(jobId, Duration.ofSeconds(rl.retryAfterSeconds()));
+              case ChatMigrated cm -> { router.migrateChatId(oldId, cm.newChatId()); queue.requeueImmediate(jobId); }
+              case PermanentFailure pf -> outbox.markFailedAndNotifyAdminIfAuthOrChannel(jobId, pf);
+              case TransientFailure tf -> retryPolicy.scheduleBackoff(jobId);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Phân biệt **`403 bot was blocked by the user`** (hành vi bình thường của user cá nhân -> âm thầm hủy đăng ký `chat_id` đó) với **`403 not enough rights to send text messages`** ở kênh trực sự cố công ty -> phải báo động qua email/kênh phụ vì cả đội Ops đang mất kênh nhận cảnh báo!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Định dạng Tin nhắn & Tệp Đính kèm"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn giữa định dạng HTML và MarkdownV2 khi cần nhấn mạnh nội dung thông báo như thế nào?"
+        knowledge: "So sánh `parse_mode='HTML'` và `parse_mode='MarkdownV2'` trong Telegram Bot API: HTML chỉ dùng tập thẻ an toàn gọn nhẹ (`<b>`, `<i>`, `<code>`, `<pre>`, `<a href='...'>`, `<blockquote>`) và chỉ cần escape 3 ký tự (`<`, `>`, `&`), rất ổn định cho dữ liệu động từ Java; trong khi MarkdownV2 yêu cầu escape tới 18 ký tự đặc biệt (`_`, `*`, `[`, `]`, `(`, `)`, `.`, `-`, `!`...) nên dễ lỗi `400 Bad Request: can't parse entities` nếu xử lý sót."
+        answer: |
+          **1. Trả lời trực diện**
+          Với các ứng dụng Java/Spring sinh thông báo chứa dữ liệu động (tên dịch vụ, stack trace, URL, số phiên bản), tôi **gần như luôn chọn `parse_mode="HTML"`** thay vì `MarkdownV2`, vì HTML chỉ cần escape 3 ký tự (`<`, `>`, `&`) nên cực kỳ ổn định và ít lỗi `400 can't parse entities`.
+
+          **2. Bảng so sánh `HTML` vs `MarkdownV2` trong Telegram Bot API**
+
+          | Tiêu chí | `parse_mode = "HTML"` | `parse_mode = "MarkdownV2"` |
+          |---|---|---|
+          | **Số ký tự cần escape trong text thường** | Chỉ 3 ký tự: `<`, `>`, `&` | **18 ký tự:** `_ * [ ] ( ) ~ \` > # + - = \| { } . !` |
+          | **Rủi ro với dữ liệu động (`v1.2.3`, `user_id`, `a-b`)** | Rất thấp (dấu `.`, `-`, `_` không bị hiểu nhầm) | Rất cao — quên escape 1 dấu `.` hay `_` là API trả `400` |
+          | **Khả năng trình bày** | Đủ thẻ: `<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<pre>`, `<a>`, `<blockquote>`, `<tg-spoiler>` | Tương đương nhưng quy tắc lồng nhau và escape trong code block phức tạp |
+          | **Khi nào nên chọn?** | Mặc định cho thông báo tự động từ hệ thống | Chỉ khi nguồn nội dung đã chuẩn MarkdownV2 hoặc template tĩnh đơn giản |
+
+          **3. Ví dụ minh họa cùng một cảnh báo**
+          ```html
+          <b>[CRITICAL]</b> Service <code>order-api-v1.2</code>: lỗi <i>Timeout &gt; 5s</i>
+          ```
+          *(Với `MarkdownV2`, mọi dấu `[`, `]`, `-`, `.`, `>` đều phải thêm `\` đứng trước rất dễ gãy.)*
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy hiểu lầm về `HTML` của Telegram:** Telegram chỉ hỗ trợ tập con thẻ HTML cố định (không hỗ trợ `<br>`, `<div>`, `<table>`, `<p>`); dùng `\n` để xuống dòng thay cho `<br/>`, nếu chèn `<br>` API sẽ báo lỗi `400 Unsupported start tag "br"`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ escape nội dung động do người dùng cung cấp để các ký tự đặc biệt không phá vỡ định dạng tin nhắn ra sao?"
+        knowledge: "Nguyên tắc escape theo đúng `parse_mode` trước khi ghép vào template tin nhắn: với `HTML`, chuyển `&` -> `&amp;`, `<` -> `&lt;`, `>` -> `&gt;` (và dấu ngoặc kép trong thuộc tính `href` của thẻ `<a>`); với `MarkdownV2`, escape toàn bộ tập ký tự dành riêng bằng ký tự gạch chéo ngược; tuyệt đối chỉ escape phần giá trị dữ liệu động, không escape thẻ định dạng của template."
+        answer: |
+          **1. Trả lời trực diện**
+          Nguyên tắc bất di bất dịch là **escape từng biến dữ liệu động trước khi nội suy vào template**, tuyệt đối không escape cả chuỗi sau khi đã ghép thẻ định dạng (`<b>`, `<a>`). Với `parse_mode="HTML"`, chỉ cần thay `&`, `<`, `>` (và `"` trong `href`) là đủ an toàn.
+
+          **2. Quy tắc Escape chuẩn theo từng ngữ cảnh**
+          - **Văn bản thường trong `HTML`:** Chuyển `&` -> `&amp;`, `<` -> `&lt;`, `>` -> `&gt;` theo đúng thứ tự (`&` đầu tiên để không escape đúp!).
+          - **Bên trong thuộc tính `<a href="...">`:** Escape thêm `"` -> `&quot;` (và kiểm tra scheme `http://`/`https://`).
+          - **Bên trong `MarkdownV2`:** Escape toàn bộ 18 ký tự đặc biệt bằng `\`, riêng bên trong khối `` `...` `` chỉ cần escape `` ` `` và `\`.
+          - **Phòng vệ dự phòng:** Nếu chuỗi quá phức tạp hoặc không may bị Telegram trả `400 can't parse entities`, cân nhắc fallback gửi lại không đặt `parse_mode` (plain text) đối với cảnh báo khẩn cấp để không mất tin.
+
+          **3. Ví dụ hàm `escapeHtml` đúng thứ tự trong Java**
+          ```java
+          static String escapeTelegramHtml(String raw) {
+              if (raw == null) return "";
+              return raw.replace("&", "&amp;")
+                        .replace("<", "&lt;")
+                        .replace(">", "&gt;");
+          }
+          String msg = "<b>Error:</b> <code>" + escapeTelegramHtml("x < y && z > 0") + "</code>";
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy đảo thứ tự `replace`:** Nếu chạy `.replace("<", "&lt;")` rồi mới `.replace("&", "&amp;")`, chuỗi kết quả sẽ biến thành `&amp;lt;` hiển thị xấu trên màn hình người dùng — luôn replace `&` đầu tiên!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý thông báo quá dài bằng cách tóm tắt hoặc chia nhỏ mà vẫn giữ nguyên ngữ cảnh và thứ tự nội dung như thế nào?"
+        knowledge: "Tuân thủ giới hạn độ dài văn bản của Telegram Bot API (tối đa 4096 ký tự UTF-16 cho `sendMessage` và 1024 ký tự cho `caption` của ảnh/tài liệu): áp dụng cắt gọn thông minh giữ tiêu đề/mã lỗi/link ở đầu, hoặc tách thành nhiều tin nhắn tuần tự theo ranh giới dòng/đoạn hoàn chỉnh (không cắt giữa thẻ HTML đang mở `<pre>`/`<b>`) kèm đánh số phần `[1/N]`."
+        answer: |
+          **1. Trả lời trực diện**
+          Telegram giới hạn **`4096` ký tự cho `sendMessage`** và **`1024` ký tự cho `caption`**, nếu vượt quá sẽ bị từ chối `400 message is too long`. Với thông báo cảnh báo dài (như stack trace), tôi **ưu tiên tóm tắt + giữ thông tin quan trọng ở đầu + đính kèm file `.txt`/link log**, hoặc **chia nhỏ tuần tự theo ranh giới dòng/thẻ HTML đóng kín** kèm đánh số `[1/N]`.
+
+          **2. Hai chiến lược xử lý tin nhắn vượt giới hạn**
+          - **Chiến lược 1 — Tóm tắt & Đính kèm (Khuyến nghị cho stack trace/báo cáo):** Đặt tiêu đề, `traceId`, nguyên nhân gốc ở 10 dòng đầu (< 1000 ký tự), còn toàn bộ log dài gửi kèm qua `sendDocument` (tệp `.log`/`.txt`) hoặc gắn link Grafana/Kibana.
+          - **Chiến lược 2 — Chia lô tuần tự an toàn (`[1/N]`, `[2/N]`):**
+            - Tách theo ranh giới `\n` dưới ngưỡng an toàn (ví dụ `3800` ký tự để chừa chỗ cho tiêu đề `[1/3]` và thẻ đóng).
+            - Đảm bảo **không cắt giữa thẻ HTML đang mở** (ví dụ mỗi phần tự đóng `</pre>` rồi phần sau mở lại `<pre>`) và gửi tuần tự (`await` từng phần để giữ đúng thứ tự).
+
+          **3. Ví dụ kiểm tra ngưỡng độ dài an toàn trong Java**
+          ```java
+          // Giới hạn 4096 của Telegram tính sau khi đã gỡ các thẻ HTML (entities) hoặc tốt nhất kiểm soát tổng chuỗi <= 4000
+          if (formatted.length() > 4000) {
+              String summary = formatted.substring(0, 3500) + "...\n<i>(Xem chi tiết trong file đính kèm)</i>";
+              sendDocumentWithCaption(chatId, summary, fullLogBytes, "stacktrace.txt");
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy cắt chuỗi làm hỏng cặp surrogate emoji hoặc thẻ HTML:** Nếu dùng `substring(0, 4096)` trực tiếp trên chuỗi HTML đang mở `<pre>...`, Telegram trả ngay `400 Can't find end tag corresponding to start tag "pre"`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế mẫu tin nhắn có mức độ ưu tiên, nguồn sự kiện và liên kết liên quan nhưng không làm người nhận quá tải ra sao?"
+        knowledge: "Cấu trúc hóa mẫu tin nhắn thông báo gọn và dễ quét nhanh trên màn hình điện thoại: dòng đầu nổi bật mức độ và tiêu đề ngắn (`[CRITICAL] ...`), phần thân dùng danh sách key–value súc tích trong khối `<code>` hoặc in đậm nhãn (dịch vụ, môi trường, thời gian, `traceId`, mô tả ngắn tác động) và đặt liên kết chi tiết qua thẻ `<a>` hoặc `InlineKeyboardMarkup` URL button."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên màn hình điện thoại, người trực chỉ mất **3–5 giây** để quyết định mức độ khẩn của cảnh báo; do đó mẫu tin nhắn phải tuân theo bố cục phân cấp rõ ràng: **Dòng đầu là Mức độ + Tiêu đề ngắn**, **Thân tin là các cặp Key–Value súc tích**, và **Chân tin là Link/Nút hành động** — ẩn toàn bộ dữ liệu phụ chi tiết sang link ngoài.
+
+          **2. Bố cục mẫu tin nhắn chống quá tải thông tin**
+          - **Header (1 dòng):** Icon/Nhãn mức độ (`[CRITICAL]` / `[WARN]` / `[INFO]`) + Tên sự cố súc tích.
+          - **Context Metadata (3–5 dòng ngắn):** Dịch vụ, Môi trường (`PROD`), Thời điểm, `traceId` (bọc trong `<code>` để bấm 1 chạm là copy được trên Telegram!).
+          - **Impact & Action (1–2 câu):** Tác động ngắn gọn (ví dụ *"5xx tăng 12% trong 3 phút"*).
+          - **Action Link / Inline Button:** Đặt đường dẫn Dashboard/Runbook gọn trong thẻ `<a href="...">Xem Grafana</a>` hoặc `InlineKeyboardMarkup` (kèm tắt `link_preview_options` để không hiện hộp preview cồng kềnh).
+
+          **3. Ví dụ mẫu tin nhắn HTML chuẩn vận hành**
+          ```html
+          🔴 <b>[CRITICAL] Payment Timeout Spike</b>
+          • <b>Service:</b> <code>payment-gateway</code> (<code>PROD</code>)
+          • <b>Trace:</b> <code>9f8a7b6c5d</code>
+          • <b>Impact:</b> 18% requests timed out in last 3m
+          👉 <a href="https://grafana.internal/d/pay">Dashboard</a> | <a href="https://runbook.internal/pay">Runbook</a>
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Đặt `<code>...</code>` cho `traceId` hoặc `orderId` là mẹo UX cực hay trên Telegram vì người nhận chỉ cần chạm nhẹ vào phần chữ monospace là Telegram tự copy vào clipboard để dán tra cứu ngay!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định khi nào nên gửi ảnh, tài liệu hoặc nội dung văn bản dựa trên mục đích của thông báo như thế nào?"
+        knowledge: "Lựa chọn đúng phương thức Bot API theo loại thông tin: `sendMessage` cho cảnh báo văn bản nhanh dễ tìm kiếm và sao chép; `sendPhoto` (kèm caption ngắn) cho biểu đồ giám sát hoặc ảnh chụp nhanh cần xem trực quan ngay trong luồng chat (lưu ý ảnh có thể bị nén); `sendDocument` cho file log, báo cáo PDF/CSV/Excel cần giữ nguyên từng byte dữ liệu gốc không bị nén."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chọn `sendMessage`, `sendPhoto` hay `sendDocument` dựa trực tiếp vào mục đích sử dụng của người nhận: **văn bản cảnh báo cần tìm kiếm/copy nhanh** dùng `sendMessage`; **biểu đồ/ảnh chụp xem ngay** dùng `sendPhoto`; còn **file log hoặc báo cáo cần giữ nguyên từng byte không bị nén** bắt buộc dùng `sendDocument`.
+
+          **2. Bảng lựa chọn phương thức Bot API theo mục đích**
+
+          | Phương thức | Khi nào sử dụng? | Ưu điểm & Giới hạn cần nhớ |
+          |---|---|---|
+          | **`sendMessage`** | Cảnh báo sự cố, OTP/duyệt, trạng thái build, tóm tắt số liệu | Nhẹ, tìm kiếm full-text được trong Telegram, tối đa `4096` ký tự |
+          | **`sendPhoto`** | Biểu đồ Grafana, ảnh hóa đơn/QR xem trực tiếp trong khung chat | Hiển thị đẹp ngay trong chat; **Telegram nén ảnh** và giới hạn caption `1024` ký tự, ảnh <= `10 MB` |
+          | **`sendDocument`** | Báo cáo PDF/Excel/CSV, file `.log`/`.json`, ảnh độ phân giải gốc cần zoom soi chữ | **Giữ nguyên 100% file gốc không nén**, giới hạn `50 MB` qua API chuẩn, caption <= `1024` ký tự |
+
+          **3. Ví dụ kết hợp thực tế trong kênh vận hành**
+          - Khi có cảnh báo độ trễ tăng cao: gửi `sendPhoto` ảnh chụp biểu đồ 30 phút gần nhất kèm caption 3 dòng tóm tắt; khi xuất báo cáo đối soát cuối ngày gửi `sendDocument` với `reconcile-2026-05-12.csv`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy dùng `sendPhoto` cho ảnh chứa chữ/số nhỏ hoặc mã QR chi tiết:** Thuật toán nén JPEG của `sendPhoto` có thể làm mờ chữ nhỏ; nếu cần giữ độ nét tuyệt đối, hãy gửi ảnh qua `sendDocument` (gửi dưới dạng file gốc).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức gửi tệp đính kèm từ Java sao cho kiểm soát được dung lượng, kiểu dữ liệu và việc đóng tài nguyên ra sao?"
+        knowledge: "Gửi tệp qua `multipart/form-data` tới `/sendDocument` hoặc `/sendPhoto`: kiểm tra kích thước tệp trước khi gửi (Telegram Bot API chuẩn giới hạn 50 MB upload qua HTTP multipart và 10 MB cho ảnh), xác thực MIME type/đuôi tệp hợp lệ, dùng streaming `InputStreamResource`/`Resource` đóng đúng trong `try-with-resources` và tránh nạp tệp quá lớn vào mảng `byte[]` trên heap."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gửi tệp qua `multipart/form-data` tới `/sendDocument` hoặc `/sendPhoto`, tôi luôn **kiểm tra giới hạn dung lượng (50 MB cho document, 10 MB cho photo) và whitelist định dạng trước khi mở stream**, đồng thời dùng **`FileSystemResource` / `InputStreamResource` streaming** quản lý trong `try-with-resources` để không làm tràn RAM heap hay rò rỉ file descriptor.
+
+          **2. Bốn bước kiểm soát an toàn khi gửi tệp từ Java/Spring**
+          - **Kiểm tra kích thước sớm:** Từ chối hoặc chuyển sang gửi link tải nội bộ (pre-signed URL) nếu tệp vượt ngưỡng Bot API chuẩn (`50 MB` với document, `10 MB` với photo).
+          - **Xác thực định dạng & MIME:** Chỉ cho phép các định dạng hợp lệ của báo cáo (`.pdf`, `.csv`, `.xlsx`, `.txt`, `.png`), tránh gửi tệp thực thi nguy hiểm.
+          - **Streaming thay vì `byte[]`:** Dùng `FileSystemResource(path)` (Spring tự mở và đóng stream mỗi lần đọc) hoặc stream có đóng sạch sẽ thay vì `Files.readAllBytes()` với file 30–40 MB khi nhiều luồng gửi song song.
+          - **Đảm bảo `getFilename()` và dọn tệp tạm:** Khi dùng `InputStreamResource`/`ByteArrayResource`, bắt buộc override `getFilename()` (nếu trả về `null`, multipart không gửi được filename cho Telegram) và xóa file tạm trong khối `finally`.
+
+          **3. Ví dụ gửi `sendDocument` bằng `RestClient` + `FileSystemResource`**
+          ```java
+          if (Files.size(reportPath) > 50L * 1024 * 1024) throw new IllegalArgumentException("Exceeds 50MB Telegram limit");
+          MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+          body.add("chat_id", String.valueOf(chatId));
+          body.add("document", new FileSystemResource(reportPath));
+          restClient.post().uri("/bot{token}/sendDocument", token)
+              .contentType(MediaType.MULTIPART_FORM_DATA).body(body).retrieve().toBodilessEntity();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy với `InputStreamResource` khi retry:** Một `InputStream` thô chỉ đọc được 1 lần; nếu tích hợp cơ chế retry HTTP, dùng `FileSystemResource` (mở lại stream từ đĩa mỗi lần retry) hoặc `Path`, không giữ `InputStream` mở một lần cho nhiều vòng retry!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định khi nào tái sử dụng định danh tệp do Telegram cấp thay vì tải lại cùng một tệp như thế nào?"
+        knowledge: "Cơ chế `file_id` trong Telegram Bot API: sau lần upload tệp đầu tiên thành công, phản hồi `Message` trả về `document.file_id` hoặc `photo[...].file_id`; khi cần gửi cùng một tài liệu/ảnh tĩnh đó tới nhiều người nhận hoặc gửi lặp lại, truyền trực tiếp chuỗi `file_id` thay cho luồng file nhị phân để tiết kiệm băng thông, thời gian tải lên và tài nguyên máy chủ (lưu ý `file_id` gắn với bot cụ thể)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi phải gửi **cùng một tệp tĩnh hoặc ảnh giống nhau tới nhiều người nhận/nhiều lần** (ví dụ tài liệu hướng dẫn, bản tin PDF tuần, biểu đồ chung cho 500 user), tôi tải tệp lên Telegram **duy nhất 1 lần** để lấy chuỗi **`file_id`** trả về, sau đó truyền trực tiếp `file_id` qua JSON ở tất cả các lần gửi tiếp theo thay vì upload lại file nhị phân.
+
+          **2. Cơ chế hoạt động và điều kiện áp dụng `file_id`**
+          - **Cách lấy `file_id`:** Phản hồi của `sendDocument` trả về `result.document.file_id`; với `sendPhoto` trả về mảng `result.photo[]` nhiều kích thước (lấy phần tử cuối có độ phân giải cao nhất).
+          - **Cách tái sử dụng:** Gọi `POST /sendDocument` dưới dạng JSON nhẹ nhàng `{ "chat_id": ..., "document": "<file_id>" }` — tốc độ gần như tức thì và không tốn băng thông upload.
+          - **Khi nào KHÔNG tái sử dụng:** Các báo cáo cá nhân hóa chứa dữ liệu riêng cho từng người nhận, hoặc ảnh động/tệp vừa cập nhật nội dung mới (hash thay đổi).
+
+          **3. Ví dụ gửi lại bằng `file_id` sau lần upload đầu tiên**
+          ```java
+          // Lần 1: upload multipart -> nhận fileId = response.result().document().fileId(); lưu cache theo sha256(file)
+          // Lần 2..500: gửi JSON nhẹ chỉ chứa fileId
+          restClient.post().uri("/bot{token}/sendDocument", token)
+              .body(Map.of("chat_id", targetChatId, "document", cachedFileId))
+              .retrieve().toBodilessEntity();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Hai bẫy kinh điển của `file_id`:**
+            1. `file_id` **gắn chặt với từng con bot riêng lẻ** — không thể lấy `file_id` do `@dev_bot` upload để gửi bằng `@prod_bot`.
+            2. Khác với `file_unique_id` (chỉ dùng để so sánh định danh tệp), chỉ `file_id` mới dùng để gửi lại được; nếu sau này đổi token mới nhưng *cùng một bot* (qua `/revoke`) thì `file_id` vẫn dùng lại được, còn nếu tạo bot mới thì phải upload lại.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm soát tên tệp, dữ liệu nhạy cảm và quyền truy cập khi gửi báo cáo dưới dạng tài liệu đính kèm ra sao?"
+        knowledge: "An toàn thông tin với tệp đính kèm qua Telegram: làm sạch tên tệp (loại bỏ ký tự path traversal `../` và thông tin nội bộ nhạy cảm), rà soát/ẩn dữ liệu PII trước khi đưa vào báo cáo gửi qua kênh chat chung, phân biệt dữ liệu chỉ nên gửi tóm tắt kèm link vào hệ thống có xác thực phân quyền thay vì đính kèm nguyên dữ liệu thô ra ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Tệp đính kèm gửi qua Telegram được lưu trên máy chủ Telegram và có thể bị thành viên nhóm tải về, chuyển tiếp không kiểm soát; do đó tôi **làm sạch tên tệp**, **loại bỏ/ẩn PII trước khi xuất báo cáo**, và **chỉ gửi tóm tắt kèm liên kết về cổng nội bộ có xác thực/RBAC** đối với dữ liệu nhạy cảm.
+
+          **2. Ba lớp kiểm soát an toàn cho tài liệu đính kèm**
+          - **Làm sạch tên tệp (`Filename Sanitization`):** Loại bỏ ký tự điều hướng đường dẫn (`../`, `\`), khoảng trắng lạ hoặc tên chứa thông tin nhạy cảm (ví dụ đổi `vip-customer-nguyen-van-a-salary.xlsx` thành `daily-summary-20260512.xlsx`).
+          - **Phân loại dữ liệu trước khi đính kèm (Data Classification):**
+            - *Dữ liệu PII / Tài chính chi tiết / Bí mật thương mại:* **Không đính kèm file thô qua Telegram**; chỉ gửi thống kê tổng hợp + link dẫn về hệ thống BI/Admin nội bộ yêu cầu SSO/VPN.
+            - *Báo cáo kỹ thuật / Log:* Chạy bộ lọc xóa `Authorization`, token, số thẻ, CCCD trước khi đóng gói `.log`/`.csv`.
+          - **Kiểm soát kênh nhận:** Định tuyến báo cáo nội bộ đúng private group/channel đã duyệt, bật tính năng *Protect Content* (`protect_content: true`) khi muốn hạn chế chuyển tiếp/lưu file trong Telegram client.
+
+          **3. Ví dụ bật `protect_content` và làm sạch tên tệp**
+          ```java
+          String safeName = rawName.replaceAll("[^A-Za-z0-9._-]", "_");
+          // Khi gửi tài liệu nội bộ nhạy cảm có kiểm soát:
+          body.add("protect_content", "true"); // Hạn chế forward/save trực tiếp trên app Telegram
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - `protect_content: true` chỉ chặn thao tác chuyển tiếp/lưu cơ bản trên giao diện Telegram chính thức (người dùng vẫn có thể chụp màn hình), nên **không thay thế được quy tắc cốt lõi**: dữ liệu tối mật không đưa lên chat bên thứ ba.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Nhận Update với Long Polling & Webhook"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của long polling trong việc nhận update và vì sao gửi thông báo một chiều có thể không cần nhận update như thế nào?"
+        knowledge: "Phân biệt chiều gửi (outbound `sendMessage`) và chiều nhận tương tác người dùng (`getUpdates` long polling): ứng dụng chỉ đẩy cảnh báo một chiều tới `chat_id` đã biết sẵn hoàn toàn không cần chạy vòng lặp `getUpdates`; long polling chỉ cần thiết khi bot phải lắng nghe lệnh `/start`, `/help`, bấm nút `callback_query` hoặc cập nhật thành viên trong môi trường không mở được cổng HTTPS công khai."
+        answer: |
+          **1. Trả lời trực diện**
+          **Long polling (`getUpdates`)** chỉ phục vụ chiều **nhận sự kiện từ người dùng về bot** (như lệnh `/start`, tin nhắn trả lời hay bấm nút inline); nếu ứng dụng của bạn chỉ **đẩy thông báo một chiều** tới các `chat_id` đã biết sẵn (như nhóm trực sự cố cố định), hệ thống hoàn toàn **không cần** mở vòng lặp `getUpdates` hay webhook.
+
+          **2. Phân tách hai chiều giao tiếp của Bot**
+          - **Chiều gửi (Outbound — `sendMessage`, `sendDocument`):** Hoạt động độc lập chỉ cần `bot token` và `chat_id`; phù hợp khi `chat_id` nhóm/kênh đã được cấu hình sẵn.
+          - **Chiều nhận (Inbound — `getUpdates` / `setWebhook`):** Chỉ cần khi ứng dụng phải lắng nghe `/start` (để liên kết `chat_id` cá nhân), nhận nút xác nhận (`callback_query`), hoặc theo dõi `my_chat_member` khi bot bị xóa khỏi nhóm.
+          - **Vai trò của Long Polling:** Phù hợp cho môi trường local dev, mạng nội bộ sau NAT/firewall không mở được endpoint HTTPS công khai ra Internet cho Telegram gọi vào.
+
+          **3. Ví dụ ứng dụng đẩy cảnh báo một chiều không cần inbound**
+          ```java
+          // Chỉ gọi POST /sendMessage khi có sự cố; không tốn thread hay kết nối chờ getUpdates
+          telegramClient.post().uri("/bot{t}/sendMessage", token)
+              .body(Map.of("chat_id", opsGroupChatId, "text", alertText)).retrieve();
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy mở thừa polling:** Đừng bật `TelegramBotsLongPollingApplication` mặc định nếu dịch vụ chỉ gửi thông báo một chiều tới 1 nhóm cố định — vừa tốn 1 thread giữ kết nối liên tục, vừa gây xung đột `409 Conflict` nếu lỡ chạy 2 replica!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế vòng lặp lấy update bằng long polling để tránh xử lý lại những update đã xác nhận như thế nào?"
+        knowledge: "Cơ chế `offset` của phương thức `getUpdates(offset, timeout)`: Telegram chỉ xóa các update cũ và trả về update mới khi gọi `getUpdates` với `offset = max(update_id) + 1` từ lô trước; vòng lặp cần truyền `timeout` hợp lý (ví dụ 20–50 giây) để giảm request rỗng, xử lý lỗi mạng tạm thời trong vòng lặp và chỉ nâng `offset` sau khi đã xử lý/lưu update thành công."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong `getUpdates`, Telegram chỉ xác nhận bạn đã nhận các sự kiện cũ khi lần gọi kế tiếp truyền **`offset = max(update_id) + 1`**; do đó vòng lặp long polling phải truyền `timeout` hợp lý (20–50s), bắt lỗi mạng tạm thời mà không làm chết vòng lặp, và **chỉ tăng `offset` sau khi đã xử lý hoặc lưu bền vững lô update hiện tại**.
+
+          **2. Cơ chế `offset` và luồng thực thi an toàn**
+          - **Xác nhận lô cũ (`Acknowledge`):** Khi nhận danh sách `[update_10, update_11]`, lần gọi sau gửi `offset = 12` để Telegram xóa `10, 11` khỏi hàng đợi server.
+          - **Giảm tải request rỗng:** Truyền `timeout = 30` (giây) để Telegram giữ kết nối chờ có tin mới mới trả về ngay, tránh vòng lặp spin 100 request/giây.
+          - **Thứ tự cập nhật `offset`:** Chỉ gán `offset = u.updateId() + 1` *sau khi* đã xử lý xong (hoặc đã ghi nhận vào DB/queue); nếu bước xử lý văng exception, giữ nguyên `offset` cũ và nghỉ backoff vài giây trước khi thử lại.
+
+          **3. Ví dụ vòng lặp `getUpdates` đúng chuẩn**
+          ```java
+          long nextOffset = offsetStore.loadLastOffset();
+          while (running) {
+              List<Update> updates = api.getUpdates(nextOffset, 30); // readTimeout HTTP >= 35s
+              for (Update u : updates) {
+                  processIdempotently(u);
+                  nextOffset = u.updateId() + 1;
+                  offsetStore.saveOffset(nextOffset);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy 1 update lỗi làm kẹt cả lô:** Nếu `update_10` có dữ liệu dị thường gây exception mãi mãi và bạn không tăng `offset`, vòng lặp sẽ kẹt vĩnh viễn ở `update_10` -> cần đặt giới hạn retry cho 1 `update_id`, đẩy sang DLQ nếu quá ngưỡng rồi tăng `nextOffset` để không nghẽn các user khác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ quản lý offset hoặc trạng thái tiến độ khi tiến trình long polling khởi động lại giữa lúc đang xử lý update ra sao?"
+        knowledge: "Đảm bảo độ tin cậy khi restart tiến trình long polling: vì `offset` chỉ giữ trong bộ nhớ sẽ mất nếu ứng dụng tắt giữa chừng (khi đó Telegram vẫn giao lại update cũ trong cửa sổ lưu giữ 24h hoặc lỡ mất nếu đã xác nhận trước khi xử lý xong), cần lưu bền vững `last_processed_update_id` trong CSDL/Redis sau khi xử lý xong và kết hợp xử lý idempotent."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu chỉ giữ `offset` trong biến bộ nhớ, khi pod khởi động lại giữa chừng, ứng dụng sẽ quay về `offset = 0` và nhận lại toàn bộ update trong 24 giờ gần nhất (hoặc mất hẳn update nếu đã ack trước khi xử lý); giải pháp là **lưu bền vững `next_offset` trong DB/Redis sau khi xử lý xong** kết hợp **xử lý lũy đẳng (idempotent) theo `update_id`**.
+
+          **2. Hai cơ chế phối hợp khi khởi động lại tiến trình**
+          - **Bền vững hóa tiến độ (`Checkpoint`):** Lưu `next_offset` (hoặc `last_processed_update_id + 1`) vào PostgreSQL/Redis sau mỗi update (hoặc cuối mỗi lô nhỏ) để khi khởi động lại, worker gọi `getUpdates(offset = savedNextOffset, ...)`.
+          - **Idempotency theo `update_id`:** Đề phòng trường hợp ứng dụng đã xử lý xong nghiệp vụ ở `update_15` nhưng crash *trước khi* kịp lưu `next_offset = 16` -> lần sau Telegram gửi lại `update_15`, ứng dụng kiểm tra thấy `update_15` đã tồn tại trong bảng `processed_updates` nên bỏ qua an toàn.
+          - **Graceful Shutdown (`@PreDestroy`):** Khi nhận SIGTERM, đặt cờ `running = false`, đợi update đang xử lý dở kết thúc trước khi tắt.
+
+          **3. Ví dụ xử lý trong 1 Transaction DB**
+          ```java
+          @Transactional
+          public void handleUpdateOnce(Update u) {
+              if (!processedUpdateRepo.insertIfAbsent(u.updateId())) return; // Chống trùng
+              domainHandler.apply(u);
+              offsetRepo.upsertNextOffset(u.updateId() + 1);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Telegram chỉ lưu giữ các `Update` chưa xác nhận trên server trong **tối đa 24 giờ**; nếu dịch vụ long polling chết quá 24 giờ, các update cũ hơn sẽ bị Telegram tự xóa.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định khi nào webhook phù hợp hơn long polling dựa trên hạ tầng, độ trễ và khả năng vận hành như thế nào?"
+        knowledge: "So sánh Webhook và Long Polling: chọn Webhook trong môi trường production có domain HTTPS hợp lệ (reverse proxy/load balancer) vì phản hồi tức thì theo push, không tốn vòng lặp polling khi nhàn rỗi và dễ scale ngang nhiều instance stateless sau load balancer (trong khi long polling chỉ cho phép một consumer chạy tại một thời điểm trên cùng bot token nếu không muốn xung đột `409 Conflict`)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Webhook** phù hợp hơn hẳn cho môi trường **production có domain HTTPS công khai** vì phản hồi tức thì theo mô hình push, không lãng phí kết nối khi nhàn rỗi, và **scale ngang nhiều pod stateless sau Load Balancer dễ dàng** — trong khi Long Polling chỉ cho phép đúng 1 consumer hoạt động cho mỗi bot token.
+
+          **2. Bảng so sánh Webhook vs Long Polling**
+
+          | Tiêu chí | Webhook (`setWebhook`) | Long Polling (`getUpdates`) |
+          |---|---|---|
+          | **Yêu cầu hạ tầng** | Bắt buộc có URL HTTPS công khai, TLS hợp lệ | Không cần mở port inbound (chạy tốt sau NAT/local dev) |
+          | **Độ trễ & Tài nguyên** | Push tức thì, 0 tốn CPU/kết nối lúc rảnh | Mở kết nối liên tục theo chu kỳ timeout |
+          | **Scale ngang (Multi-pod)** | **Rất dễ:** Đặt sau Load Balancer nhận đồng thời trên nhiều replica | **Khó:** Chỉ 1 instance được gọi `getUpdates`, replica thứ 2 bị `409 Conflict` |
+          | **Hành vi khi downtime** | Telegram retry theo backoff về endpoint webhook | Telegram giữ update trong 24h để client kéo về khi sống lại |
+
+          **3. Ví dụ chọn theo môi trường triển khai**
+          - **Local Dev / Tool nội bộ sau Firewall:** Dùng Long Polling (tắt webhook).
+          - **Production Kubernetes (2+ replicas sau Ingress HTTPS):** Bắt buộc dùng Webhook kết hợp `X-Telegram-Bot-Api-Secret-Token`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy scale ngang Long Polling:** Nếu deploy Spring Boot chứa bot Long Polling lên Kubernetes với `replicas: 2` mà không có Distributed Lock (ShedLock/Leader Election), hai pod cùng gọi `getUpdates` sẽ đánh nhau liên tục với mã lỗi `409 Conflict: terminated by other getUpdates request`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng endpoint webhook trong Spring để nhận và xác thực request từ Telegram trước khi xử lý nội dung ra sao?"
+        knowledge: "Thiết kế controller Spring nhận `POST` JSON `Update` từ `setWebhook`: đăng ký URL đầy đủ với chứng chỉ TLS tin cậy (hoặc tự ký hợp lệ nếu upload public key), giới hạn `allowed_updates` chỉ nhận các loại sự kiện cần thiết, xác thực tính hợp lệ của request ngay ở lớp filter/interceptor trước khi parse payload và đưa vào tầng xử lý nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi đăng ký Webhook qua `setWebhook`, tôi chỉ định rõ danh sách `allowed_updates` tối thiểu và `secret_token`, rồi thiết kế endpoint `POST` trên Spring Boot với **Filter/Interceptor xác thực token ngay trước tầng controller**, sau đó parse tối thiểu `Update` JSON và đẩy vào xử lý bất đồng bộ.
+
+          **2. Các bước thiết kế Webhook Endpoint chuẩn trong Spring**
+          - **Bước 1 — Đăng ký `setWebhook` chặt chẽ:** Truyền `url` HTTPS đầy đủ (cổng hợp lệ `443`, `80`, `88`, `8443`), `secret_token` mạnh, `max_connections` phù hợp năng lực server và `allowed_updates` (ví dụ chỉ `["message", "callback_query", "my_chat_member"]`) để tránh nhận traffic thừa.
+          - **Bước 2 — Xác thực sớm ở Servlet Filter / HandlerInterceptor:** Kiểm tra header `X-Telegram-Bot-Api-Secret-Token` trước khi deserialize JSON hay đụng vào DB/logic.
+          - **Bước 3 — Controller nhận payload gọn:** Kiểm tra `update_id` hợp lệ, khử trùng lặp và giao việc cho worker bất đồng bộ rồi trả `200 OK`.
+
+          **3. Ví dụ Spring `@RestController` nhận Telegram Webhook**
+          ```java
+          @PostMapping("/webhooks/telegram")
+          public ResponseEntity<Void> onUpdate(
+                  @RequestHeader(value = "X-Telegram-Bot-Api-Secret-Token", required = false) String secret,
+                  @RequestBody TelegramUpdateDto update) {
+              if (!secretValidator.isValid(secret)) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+              updateQueue.enqueueIfNew(update);
+              return ResponseEntity.ok().build();
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy chứng chỉ TLS thiếu Intermediate CA:** Telegram kiểm tra rất gắt chuỗi chứng chỉ TLS khi gọi webhook; nếu Nginx/Ingress thiếu intermediate certificate (trình duyệt vẫn mở được nhưng Telegram bot không gọi được), hãy kiểm tra bằng `getWebhookInfo` để đọc trường `last_error_message`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ bảo vệ endpoint webhook bằng HTTPS và kiểm tra secret token cấu hình để hạn chế request giả mạo như thế nào?"
+        knowledge: "Cơ chế xác thực nguồn gọi webhook chính thức của Telegram (`setWebhook` với tham số `secret_token`): Telegram sẽ đính kèm header `X-Telegram-Bot-Api-Secret-Token` trong mọi request gửi tới endpoint; backend Spring phải so sánh bằng thuật toán hằng thời gian (constant-time comparison) với secret cấu hình qua HTTPS bắt buộc và từ chối ngay mã `401`/`403` nếu thiếu hoặc sai token (có thể kết hợp allowlist dải IP chính thức của Telegram ở firewall nếu phù hợp)."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì endpoint webhook phải mở công khai trên Internet để Telegram gọi vào, lớp bảo vệ bắt buộc gồm: **HTTPS bắt buộc** để chống nghe lén, cấu hình **`secret_token` trong `setWebhook`** và kiểm tra header **`X-Telegram-Bot-Api-Secret-Token` bằng so sánh hằng thời gian (`MessageDigest.isEqual`)** ở backend, kết hợp allowlist dải IP của Telegram ở tầng WAF/Firewall nếu hạ tầng hỗ trợ.
+
+          **2. Cơ chế phòng thủ nhiều lớp cho Webhook**
+          - **HTTPS bắt buộc:** Telegram chỉ gửi webhook tới URL `https://` để bảo vệ header `X-Telegram-Bot-Api-Secret-Token` trên đường truyền.
+          - **Secret Token mạnh & So sánh hằng thời gian:** Sinh chuỗi ngẫu nhiên (1–256 ký tự gồm `A-Za-z0-9_-`) truyền vào `setWebhook(secret_token=...)`. Tại Spring Filter/Controller, dùng `MessageDigest.isEqual(...)` (constant-time) để chống timing side-channel attack, từ chối `401`/`403` ngay khi sai/thiếu.
+          - **Defense-in-Depth (IP Allowlist & Rate Limit):** Có thể chặn ở Ingress/WAF chỉ cho phép dải CIDR chính thức của Telegram (`149.154.160.0/20`, `91.108.4.0/22`), nhưng lưu ý phải theo dõi cập nhật IP từ Telegram.
+
+          **3. Ví dụ so sánh hằng thời gian trong Java**
+          ```java
+          boolean valid = presentedSecret != null && MessageDigest.isEqual(
+              expectedSecret.getBytes(StandardCharsets.UTF_8),
+              presentedSecret.getBytes(StandardCharsets.UTF_8)
+          );
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy đặt `<bot_token>` vào chính URL webhook (`/webhooks/telegram/<bot_token>`):** Dù cách cũ này từng được dùng, nếu lộ access log của Nginx/Load Balancer/APM thì `bot_token` bị lộ toàn bộ! Luôn giữ URL sạch (`/webhooks/telegram`) và dùng `X-Telegram-Bot-Api-Secret-Token` tách biệt với `bot_token`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chuyển đổi an toàn giữa webhook và long polling mà không để hai cơ chế cùng tranh nhận update như thế nào?"
+        knowledge: "Ràng buộc loại trừ lẫn nhau trong Telegram Bot API: không thể dùng `getUpdates` khi đang có webhook hoạt động (API sẽ trả lỗi `409 Conflict`); khi chuyển từ webhook sang long polling (ví dụ về local dev) phải gọi `deleteWebhook` (chú ý `drop_pending_updates=false` nếu muốn giữ update tồn đọng), và khi triển khai webhook lên production phải tắt hoàn toàn tiến trình polling trước khi gọi `setWebhook`."
+        answer: |
+          **1. Trả lời trực diện**
+          Telegram **cấm chạy song song** Webhook và Long Polling trên cùng một bot token (gọi `getUpdates` khi đang có webhook sẽ nhận `409 Conflict`); vì vậy khi chuyển đổi phải thực hiện theo thứ tự **ngắt cơ chế cũ trước rồi mới bật cơ chế mới**, đồng thời chọn đúng cờ `drop_pending_updates` để không mất sự kiện tồn đọng.
+
+          **2. Quy trình chuyển đổi an toàn theo hai chiều**
+          - **Chuyển từ Webhook -> Long Polling:**
+            1. Gọi `POST /deleteWebhook` với `drop_pending_updates=false` (mặc định, giữ lại các update đang chờ để polling kéo về tiếp, không bị mất tin).
+            2. Khởi chạy duy nhất 1 tiến trình `getUpdates` (trên đúng bot dev riêng, tuyệt đối không dùng chung bot prod về máy local!).
+          - **Chuyển từ Long Polling -> Webhook:**
+            1. Tắt hoàn toàn toàn bộ tiến trình đang chạy vòng lặp `getUpdates`.
+            2. Triển khai sẵn endpoint webhook HTTPS lên production và xác minh phản hồi `200`/`401` hoạt động.
+            3. Gọi `POST /setWebhook` (nếu gọi `setWebhook`, Telegram tự gỡ cơ chế polling, nhưng tắt worker polling trước là bắt buộc để tránh `409`).
+
+          **3. Ví dụ lệnh kiểm tra & chuyển đổi bằng `curl`**
+          ```bash
+          curl -s "https://api.telegram.org/bot${BOT_TOKEN}/getWebhookInfo"
+          curl -X POST "https://api.telegram.org/bot${BOT_TOKEN}/deleteWebhook" -d "drop_pending_updates=false"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy lấy nhầm bot production chạy thử Long Polling ở máy cá nhân:** Một dev chỉ cần chạy `deleteWebhook` bằng token prod ở máy local để test là toàn bộ hệ thống webhook production ngừng nhận update ngay lập tức! Tách bot riêng cho dev và prod là biện pháp phòng vệ tối thượng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế xử lý update lặp từ webhook hoặc sau khi khởi động lại để hành động nghiệp vụ không bị thực hiện nhiều lần ra sao?"
+        knowledge: "Idempotency cho chiều nhận Update của Telegram: Telegram có thể gửi lại cùng một `update_id` khi kết nối timeout hoặc khởi động lại; ứng dụng cần dùng `update_id` làm khóa chống trùng duy nhất (unique constraint trong DB hoặc `SETNX` ngắn hạn trong Redis) để bỏ qua các bản sao đã xử lý mà vẫn trả về HTTP `200 OK` cho Telegram."
+        answer: |
+          **1. Trả lời trực diện**
+          Telegram giao nhận webhook theo ngữ nghĩa **ít-nhất-một-lần (at-least-once)** — nếu phản hồi chậm hoặc mất mạng, cùng một `update_id` sẽ bị gửi lặp lại; để hành động nghiệp vụ (như duyệt đơn/tạo ticket) chỉ chạy đúng 1 lần, tôi dùng **`update_id` làm khóa chống trùng duy nhất (Idempotency Key)** trong DB hoặc Redis và luôn trả `200 OK` cho bản sao trùng.
+
+          **2. Cơ chế Idempotency cho Webhook & Long Polling**
+          - **Khóa duy nhất ở DB (`INSERT ... ON CONFLICT DO NOTHING`):** Tạo bảng `telegram_processed_updates (update_id BIGINT PRIMARY KEY, processed_at TIMESTAMPTZ)`. Chỉ thực thi nghiệp vụ khi câu `INSERT` thành công (ảnh hưởng `1` dòng).
+          - **Hoặc kết hợp Redis `SETNX` + TTL:** Dùng `SET tg:upd:{update_id} 1 NX EX 86400` cho tốc độ cao (đặc biệt khi kết hợp với fast-ack trước khi đẩy queue), có DB constraint bảo vệ ở tầng nghiệp vụ cuối cùng.
+          - **Luôn trả `200 OK` cho bản trùng:** Nếu trả `500` hoặc `409` khi thấy `update_id` trùng, Telegram sẽ hiểu là gửi lỗi và tiếp tục retry lặp lại!
+
+          **3. Ví dụ khử trùng lặp nguyên tử bằng Redis / SQL**
+          ```java
+          boolean isFirstTime = Boolean.TRUE.equals(
+              redisTemplate.opsForValue().setIfAbsent("tg:upd:" + update.updateId(), "1", Duration.ofHours(24))
+          );
+          if (!isFirstTime) return ResponseEntity.ok().build(); // Đã nhận trước đó -> ack 200 ngay
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Với nút bấm `InlineKeyboard` (`callback_query`), người dùng cũng có thể bấm liên tiếp 2 lần tạo 2 `update_id` khác nhau cho cùng một lệnh duyệt đơn -> ngoài chống trùng theo `update_id`, tầng nghiệp vụ (ví dụ duyệt đơn `APPROVE_ORDER_123`) cũng phải lũy đẳng và gọi `answerCallbackQuery` kèm cập nhật/xóa nút trên tin nhắn gốc (`editMessageReplyMarkup`).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ quyết định phản hồi webhook ở thời điểm nào để tránh việc xử lý lâu khiến yêu cầu bị gửi lại như thế nào?"
+        knowledge: "Kỹ thuật ack nhanh (fast-ack) cho webhook Telegram: nếu endpoint xử lý đồng bộ quá lâu (vượt ngưỡng timeout của Telegram), Telegram coi như thất bại và liên tục gửi lại tạo bão request và chậm hàng đợi; giải pháp là xác thực `secret_token` + ghi nhận `update_id` vào hàng đợi xử lý nền ngay lập tức rồi trả về `200 OK`, còn việc xử lý nặng và gọi `sendMessage` phản hồi thực hiện bất đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Webhook controller phải phản hồi **`200 OK` ngay lập tức (Fast-Ack trong vài chục mili-giây)** ngay sau khi xác thực `secret_token` và đẩy `Update` vào hàng đợi bền vững (hoặc executor nền), **tuyệt đối không chờ gọi API nghiệp vụ hay gọi ngược `sendMessage` xong mới trả response**.
+
+          **2. Vì sao Fast-Ack là bắt buộc với Telegram Webhook?**
+          - **Ngăn bão retry từ Telegram:** Nếu endpoint xử lý đồng bộ mất > vài chục giây (vượt timeout của Telegram), Telegram xem như delivery thất bại, giữ update trong hàng đợi và bắn lại nhiều lần, làm tắc `pending_update_count` và chặn các update phía sau.
+          - **Tách luồng nhận (Ingestion) và luồng xử lý (Execution):**
+            1. Validate `X-Telegram-Bot-Api-Secret-Token`.
+            2. Đẩy sự kiện vào Kafka/RabbitMQ/Executor (hoặc ghi bảng inbox DB).
+            3. Trả ngay HTTP `200 OK` (body rỗng).
+            4. Worker nền đọc từ hàng đợi để thực thi nghiệp vụ và gọi `sendMessage` / `answerCallbackQuery` trả lời người dùng.
+
+          **3. Ví dụ Fast-Ack trong Spring Boot Controller**
+          ```java
+          @PostMapping("/webhooks/telegram")
+          public ResponseEntity<Void> receive(@RequestHeader("X-Telegram-Bot-Api-Secret-Token") String token,
+                                              @RequestBody String rawUpdateJson) {
+              if (!tokenValidator.matches(token)) return ResponseEntity.status(401).build();
+              inboundQueue.publishAsync(rawUpdateJson); // Ghi nhận nhanh (< 10ms)
+              return ResponseEntity.ok().build();       // Trả 200 ngay cho Telegram
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy đặt toàn bộ logic `RestClient` gọi DB chậm + gọi lại Telegram ngay trong request webhook:** Khi Telegram hơi chậm hoặc DB lock, thread pool Tomcat của chính endpoint webhook bị nghẽn cạn kiệt, làm sập cả việc nhận các webhook mới!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hàng đợi, Retry, Rate Limit & Độ tin cậy Gửi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý hàng đợi gửi thông báo để yêu cầu nghiệp vụ không phải chờ phản hồi của Telegram trong giao dịch chính ra sao?"
+        knowledge: "Kiến trúc phát thông báo bất đồng bộ (async decoupling): thay vì gọi trực tiếp `RestClient` tới Telegram ngay trong HTTP request hoặc transaction nghiệp vụ, service đẩy sự kiện sang hàng đợi (`@Async` có executor riêng cho trường hợp nhẹ, hoặc message broker Kafka/RabbitMQ cho độ tin cậy cao) để tách biệt độ trễ mạng ngoài khỏi SLA của luồng chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Để độ trễ mạng hay sự cố của `api.telegram.org` không làm chậm hoặc đánh sập giao dịch nghiệp vụ chính, tôi **tách hoàn toàn việc gửi Telegram sang xử lý bất đồng bộ (async decoupling)**: luồng chính chỉ phát sự kiện hoặc ghi hàng đợi, còn **worker nền** chuyên trách tiêu thụ và gọi Bot API.
+
+          **2. Hai mô hình tách hàng đợi theo mức độ tin cậy**
+          - **Mức nhẹ (`@Async` + Executor cô lập):** Dùng `ThreadPoolTaskExecutor` riêng (không dùng `ForkJoinPool.commonPool()` mặc định) kích hoạt qua `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` cho thông báo ít trọng yếu. Nhược điểm: mất dữ liệu trong RAM nếu pod tắt đột ngột.
+          - **Mức tin cậy cao (Message Broker Kafka / RabbitMQ / DB Outbox):** Dùng hàng đợi bền vững ngoài bộ nhớ JVM kết hợp consumer worker có kiểm soát tốc độ và retry — bảo đảm không mất thông báo khi restart hay tăng tải đột biến.
+
+          **3. Ví dụ tách bất đồng bộ sau khi DB commit**
+          ```java
+          @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+          @Async("telegramAlertExecutor") // Executor giới hạn queueCapacity + CallerRunsPolicy hoặc fallback
+          public void onOrderAlert(OrderAlertEvent event) {
+              telegramSender.send(event);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy gọi Telegram bên trong `@Transactional`:** Nếu gọi HTTP tới Telegram ngay trong transaction DB, kết nối DB bị giữ suốt thời gian chờ mạng, và nếu transaction rollback sau đó thì tin nhắn Telegram không thể thu hồi lại được!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng outbox hoặc cơ chế ghi nhận bền vững để giảm nguy cơ mất thông báo khi hệ thống lỗi sau khi cập nhật dữ liệu như thế nào?"
+        knowledge: "Transactional Outbox Pattern: ghi bản ghi thông báo cần gửi vào bảng `outbox` trong cùng transaction CSDL với thay đổi nghiệp vụ (đảm bảo nguyên tử: dữ liệu đã lưu thì thông báo chắc chắn được ghi nhận), sau đó một worker nền/CDC đọc bảng outbox để gửi tới Telegram và đánh dấu trạng thái hoàn tất, tránh tình huống DB commit thành công nhưng app crash trước khi đẩy vào queue."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu cập nhật DB xong rồi mới đẩy sang RabbitMQ/Kafka, luôn tồn tại cửa sổ rủi ro app crash giữa hai bước làm mất thông báo; giải pháp chuẩn là **Transactional Outbox Pattern**: ghi bản ghi thông báo vào bảng `notification_outbox` **trong cùng DB transaction** với dữ liệu nghiệp vụ để bảo đảm tính nguyên tử, rồi để worker nền đọc và gửi tới Telegram.
+
+          **2. Cơ chế hoạt động của Transactional Outbox**
+          - **Bước 1 (Atomic Write):** Trong 1 `@Transactional`, vừa `INSERT/UPDATE` bảng nghiệp vụ (ví dụ `orders`), vừa `INSERT` vào `notification_outbox (id, payload, status='PENDING', expires_at)`. Nếu transaction rollback -> cả hai cùng rollback.
+          - **Bước 2 (Relay Worker):** Một poller định kỳ (dùng `SELECT ... FOR UPDATE SKIP LOCKED` để nhiều pod chạy song song không đụng nhau) hoặc Debezium CDC đọc các dòng `PENDING` và gọi Telegram.
+          - **Bước 3 (Cập nhật trạng thái):** Khi Telegram trả `200 OK`, cập nhật `status='SENT'`, `provider_message_id` và `sent_at`.
+
+          **3. Ví dụ ghi outbox nguyên tử trong Spring**
+          ```java
+          @Transactional
+          public void approveWithdraw(String withdrawId) {
+              withdrawRepo.markApproved(withdrawId);
+              outboxRepo.insertPending("TELEGRAM", adminChatId, "Rut tien " + withdrawId + " da duyet");
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi dùng nhiều replica đọc bảng `notification_outbox` bằng SQL polling, nhớ thêm **`FOR UPDATE SKIP LOCKED`** (trên PostgreSQL/MySQL 8+) và đặt chỉ số `(status, next_attempt_at)` để hai pod không lấy trùng cùng một bản ghi outbox gửi 2 lần!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý tình huống gửi thành công nhưng ứng dụng mất kết nối trước khi nhận phản hồi để hạn chế thông báo bị lặp ra sao?"
+        knowledge: "Đánh đổi at-least-once delivery với kết nối mạng không chắc chắn: khi `readTimeout` xảy ra sau khi Telegram đã nhận và phát tin nhắn, ứng dụng không có `message_id` trả về; biện pháp giảm lặp gồm đặt `readTimeout` đủ hợp lý tránh ngắt non, ghi nhật ký/trạng thái gửi đang xử lý gắn khóa idempotency theo sự kiện, và cân nhắc chỉ retry lại cho các cảnh báo quan trọng kèm đánh dấu hoặc chấp nhận rủi ro lặp thấp hơn mất tin."
+        answer: |
+          **1. Trả lời trực diện**
+          Telegram `sendMessage` không hỗ trợ tham số `idempotency_key` ở phía server nên một `SocketTimeoutException` khi đọc response là trạng thái bất định (tin có thể đã gửi rồi); vì vậy tôi tối ưu **đặt `readTimeout` hợp lý để tránh ngắt non**, **gắn mã sự kiện/traceId vào nội dung để người nhận nhận ra tin trùng**, và **giới hạn retry riêng cho timeout** dựa trên đánh đổi giữa mất tin và lặp tin.
+
+          **2. Bốn biện pháp giảm thiểu lặp tin khi mạng bất ổn**
+          - **Đặt `readTimeout` đủ rộng (ví dụ 8–10s thay vì 1s):** Giảm mạnh trường hợp client tự cắt kết nối ngay trước khi Telegram kịp trả `200 OK`.
+          - **Nhúng mã định danh sự kiện (`eventId` / `alertId`) vào nội dung tin:** Để nếu buộc phải retry và người nhận thấy 2 tin giống nhau, họ nhận biết ngay đó là cùng một sự kiện (`#EVT-991`) chứ không phải hai sự cố mới.
+          - **Phân loại theo mức quan trọng:** Với cảnh báo `CRITICAL` (chọn *at-least-once*: thà lặp còn hơn mất), retry tối đa 1–2 lần khi timeout; với thông báo `INFO`/thống kê (chọn *at-most-once*), ghi log bất định thay vì retry để tránh spam.
+          - **Khóa outbox theo `event_id`:** Đảm bảo tầng ứng dụng không tự sinh 2 tác vụ cho cùng 1 sự kiện nội bộ.
+
+          **3. Ví dụ ghi nhận trạng thái bất định cho timeout**
+          ```java
+          // Đính kèm eventId vào tin nhắn + giới hạn retry timeout thấp (max 1 lần retry) cho critical alert
+          String body = escapeHtml(msg) + "\n<code>Ref: " + eventId + "</code>";
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Câu hỏi xoáy:** *"Tại sao không hỏi Telegram xem tin đó gửi chưa rồi mới retry?"* -> Thực tế Bot API *không* có endpoint truy vấn tin nhắn vừa gửi theo custom ID (trừ khi bạn đã nhận được `message_id` từ phản hồi `200`), nên mọi cơ chế mạng ở đây đều xoay quanh đánh đổi giữa **at-least-once** và **at-most-once**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng chính sách retry phân biệt lỗi tạm thời, lỗi vĩnh viễn và lỗi do vượt giới hạn tốc độ như thế nào?"
+        knowledge: "Ma trận quyết định retry cho Telegram Bot API: lỗi mạng/timeout/`5xx` -> retry với exponential backoff; lỗi `429` -> trì hoãn theo `retry_after` không tính hoặc tách khỏi ngân sách lỗi mạng thông thường; lỗi `400` (sai cú pháp HTML/MarkdownV2, tin quá dài, `chat not found`), `401` (sai token), `403` (bị chặn/thiếu quyền) -> không retry mà chuyển sang DLQ hoặc kích hoạt xử lý sửa đích/cảnh báo nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Chính sách retry phải tách rạch ròi 3 nhóm: **Lỗi tạm thời (`5xx`/I/O)** -> retry theo exponential backoff; **Vượt giới hạn tốc độ (`429`)** -> dời lịch đúng theo `retry_after` (tách khỏi đếm lỗi hỏng); **Lỗi vĩnh viễn (`400`/`401`/`403`)** -> **tuyệt đối không retry**, chuyển sang xử lý đích hoặc DLQ ngay.
+
+          **2. Bảng chính sách Retry theo mã lỗi Telegram**
+
+          | Loại lỗi | Chính sách Retry | Ngân sách & Hành động tiếp theo |
+          |---|---|---|
+          | **Lỗi mạng / `500`, `502`, `503`** | **Retry ngay có giãn cách** | Exponential backoff + jitter, tối đa 3–5 lần -> quá ngưỡng đẩy DLQ |
+          | **`429 Too Many Requests`** | **Delayed Retry theo `retry_after`** | Không đốt hết lượt retry nhanh; đợi `retry_after + jitter` và giảm tốc worker |
+          | **`400` (`chat not found`, `can't parse entities`)** | **Không Retry** (trừ `migrate_to_chat_id`!) | Vô hiệu hóa chat hoặc đẩy DLQ / fallback gửi plain text nếu lỗi parse |
+          | **`403` (bị block / thiếu quyền)** | **Không Retry** | Hủy kích hoạt `chat_id` user hoặc bắn alert Admin nếu là kênh vận hành |
+          | **`401 Unauthorized`** | **Không Retry** | Mở Circuit Breaker + cảnh báo P1 kiểm tra Bot Token |
+
+          **3. Ví dụ ngoại lệ duy nhất trong nhóm `400` vẫn cho phép gửi lại**
+          - Khi HTTP `400` kèm `parameters.migrate_to_chat_id`: cập nhật sang `newChatId` mới rồi **gửi lại 1 lần ngay lập tức** vào ID mới!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy đếm chung lỗi `429` vào ngân sách retry lỗi mạng:** Nếu `maxAttempts = 3` và worker gửi ồ ạt bị 3 lần `429` trong vòng vài giây rồi vứt tin nhắn quan trọng vào DLQ là sai thiết kế — `429` cần hàng đợi trễ theo `retry_after` kết hợp rate limiter.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng thông tin retry_after khi Bot API báo giới hạn tốc độ để điều chỉnh thời điểm thử lại ra sao?"
+        knowledge: "Xử lý phản hồi `429 Too Many Requests` của Telegram: trích xuất chính xác giá trị số giây từ `parameters.retry_after` trong JSON body (hoặc header `Retry-After`), đặt lịch phát lại thông điệp (delayed queue / scheduled retry) sau ít nhất `retry_after` giây cộng thêm khoảng đệm nhỏ (jitter), đồng thời tạm hãm các worker khác đang gửi vào cùng `chat_id` hoặc cùng bot."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Telegram trả `429 Too Many Requests`, tôi đọc giá trị `parameters.retry_after` (tính bằng giây) trong JSON body, tính mốc `nextAttemptAt = now + retry_after + randomJitter`, đẩy bản ghi vào **hàng đợi trễ (không dùng `Thread.sleep` giữ thread)**, và cập nhật trạng thái **tạm dừng gửi (cooldown)** trên đúng `chat_id` (hoặc toàn bot) cho đến qua mốc đó.
+
+          **2. Cơ chế xử lý `retry_after` tránh lãng phí và bão gọi lại**
+          - **Đọc đúng nguồn `retry_after`:** Parse `responseBody.parameters.retry_after` (Telegram luôn trả trong JSON, đôi khi kèm header HTTP `Retry-After`).
+          - **Cộng thêm khoảng đệm ngẫu nhiên (Jitter 0.5–2s):** Tránh nhiều tin nhắn cùng nhận `retry_after: 15` cùng thức dậy bắn đồng loạt ở đúng giây thứ 15.
+          - **Cooldown theo phạm vi (`chat_id` cooldown):** Nếu `429` xảy ra trên một nhóm đang nhận nhiều tin, đặt `chatCooldownUntil.put(chatId, nextTime)` trong Redis/memory để các bản tin khác sắp gửi cho nhóm đó cũng chờ qua mốc cooldown thay vì tiếp tục đâm đầu vào `429`.
+
+          **3. Ví dụ đọc `retry_after` và tính lịch gửi lại**
+          ```json
+          // Response 429 từ Telegram:
+          { "ok": false, "error_code": 429, "description": "Too Many Requests: retry after 28", "parameters": { "retry_after": 28 } }
+          ```
+          ```java
+          Instant nextAttempt = Instant.now().plusSeconds(retryAfter).plusMillis(ThreadLocalRandom.current().nextLong(500, 2000));
+          outboxRepo.reschedule(jobId, nextAttempt);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy dùng `Thread.sleep(retryAfter * 1000)`:** Nếu `retry_after = 60` giây mà 20 worker cùng ngủ `Thread.sleep(60_000)`, toàn bộ thread pool của ứng dụng bị đóng băng suốt 1 phút -> bắt buộc dùng **delayed queue / DB `next_attempt_at`**!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ áp dụng backoff có jitter và giới hạn số lần thử để tránh nhiều worker đồng loạt gửi lại thông báo như thế nào?"
+        knowledge: "Exponential Backoff with Full Jitter và Max Retries: công thức tăng thời gian chờ theo lũy thừa `min(cap, base * 2^attempt)` nhân hệ số ngẫu nhiên để phân tán tải các worker khi hồi phục, kết hợp giới hạn `maxAttempts` (ví dụ 3–5 lần) để tránh tắc nghẽn hàng đợi kéo dài khi Telegram gặp sự cố diện rộng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn hàng chục worker đồng loạt gửi lại cùng một nhịp (thundering herd) khi mạng hoặc Telegram vừa hồi phục, tôi áp dụng **Exponential Backoff with Full Jitter** (`random(0, min(cap, base * 2^attempt))`) kết hợp trần chờ tối đa (`cap`) và **giới hạn `maxAttempts`** (thường 3–5 lần) trước khi đẩy sang Dead-Letter Queue.
+
+          **2. Công thức và tác dụng của từng tham số**
+          - **Lũy thừa (`base * 2^attempt`):** Lần 1 chờ khoảng `2s`, lần 2 `4s`, lần 3 `8s`, lần 4 `16s` — giảm nhanh áp lực lên hệ thống đang gặp sự cố.
+          - **Full Jitter (`ThreadLocalRandom.nextLong(0, capDelay)`):** Trải đều thời điểm thử lại của 100 bản tin lỗi ra khắp cửa sổ thời gian thay vì chập thành một đỉnh nhọn ở đúng giây thứ 4 hay giây thứ 8.
+          - **Cap & Max Retries:** Đặt trần `maxDelay` (ví dụ `60s`–`5 phút`) và `maxAttempts = 5`; vượt quá số lần này thì dừng retry, đưa vào DLQ để tránh hàng đợi bị nghẽn vĩnh viễn bởi tin lỗi.
+
+          **3. Ví dụ hàm tính thời gian trễ Exponential Backoff + Full Jitter**
+          ```java
+          long exp = baseMillis * (1L << Math.min(attempt, 10));
+          long cap = Math.min(maxDelayMillis, exp);
+          long delayWithJitter = ThreadLocalRandom.current().nextLong(cap / 2, cap + 1);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi chạy nhiều replica, kết hợp thêm **Circuit Breaker** (Resilience4j): nếu tỷ lệ lỗi `5xx`/timeout vượt 50% trong cửa sổ 20 request, tạm mở mạch (Open State) 15–30s để ngừng đốt tài nguyên vô ích cho cả cụm worker.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế giới hạn tốc độ theo nơi nhận và theo bot để giảm nguy cơ bị chặn khi phát sinh nhiều sự kiện cùng lúc ra sao?"
+        knowledge: "Tuân thủ các ngưỡng rate limit đặc thù của Telegram Bot API (tham khảo ngưỡng phổ biến: khoảng 1 tin/giây cho một chat cá nhân, tối đa ~20 tin/phút trong cùng một nhóm và ~30 tin/giây tổng trên toàn bot): cài đặt bộ điều tiết lưu lượng (Token Bucket / Leaky Bucket, ví dụ Resilience4j RateLimiter hoặc Redis rate limiter) phân tầng cả cấp độ `bot` và từng `chat_id` trước khi gọi HTTP."
+        answer: |
+          **1. Trả lời trực diện**
+          Telegram áp dụng giới hạn tốc độ ở **hai cấp độ đồng thời** — tổng lưu lượng trên **toàn bộ bot** (~30 tin/giây) và lưu lượng trên **từng `chat_id`** (~1 tin/giây cho user riêng, ~20 tin/phút cho một group/supergroup); vì vậy tôi thiết kế **Rate Limiter phân tầng 2 lớp (Bot-level + Per-chat-id Token Bucket)** trước khi gửi HTTP request.
+
+          **2. Kiến trúc Rate Limiter 2 tầng**
+          - **Tầng 1 — Global Bot Limiter:** Giới hạn tổng request của cả bot (ví dụ 25 req/giây an toàn dưới ngưỡng ~30/s) để tránh ảnh hưởng chéo giữa các kênh khi broadcast hàng loạt.
+          - **Tầng 2 — Per-`chat_id` Limiter:**
+            - Với `private chat`: tối đa ~1 tin/giây.
+            - Với `group/supergroup`: tối đa ~20 tin/phút (tránh kích hoạt `429 retry after 30s` làm nghẽn nhóm trực sự cố!).
+          - **Phân tán nhiều replica:** Dùng Redis Token Bucket (`Bucket4j` + Redis hoặc Lua script) để mọi pod worker chia sẻ chung một hạn mức cho cùng `bot_token` và cùng `chat_id`.
+
+          **3. Ví dụ cấu hình hạn mức an toàn phân tầng**
+          ```yaml
+          app.telegram.rate-limit:
+            global-bot-permits-per-sec: 25
+            private-chat-permits-per-sec: 1
+            group-chat-permits-per-min: 18   # Thấp hơn mức ~20/phút của Telegram để có biên an toàn
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy hay gặp nhất:** Chỉ giới hạn tốc độ tổng của bot (`25 tin/giây`) mà quên giới hạn theo từng `chat_id`! Khi có bão sự cố DB đổ 50 cảnh báo liên tiếp vào *cùng một nhóm Ops*, chỉ trong 2 giây nhóm đó lập tức ăn `429`!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ ưu tiên thông báo quan trọng và gom các thông báo trùng lặp khi hàng đợi bị dồn quá nhiều công việc như thế nào?"
+        knowledge: "Quản lý hàng đợi khi tăng đột biến (backpressure & prioritization): phân tách hàng đợi ưu tiên (`critical-alerts` vs `normal-notifications`) để cảnh báo khẩn cấp không bị nghẽn sau hàng nghìn tin thông thường; kết hợp gộp nhóm (coalescing/digest) các thông báo cùng loại hoặc cùng lỗi trong cửa sổ thời gian thành một bản tin tổng hợp trước khi gửi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để cảnh báo khẩn cấp (`CRITICAL`) không bị kẹt sau hàng nghìn tin thông báo thường khi có bão sự kiện, tôi kết hợp hai kỹ thuật: **tách hàng đợi ưu tiên (Priority Queues)** và **gom nhóm/khử trùng lặp theo cửa sổ thời gian (Coalescing/Digest)**.
+
+          **2. Cơ chế Ưu tiên và Gom nhóm thông minh**
+          - **Tách làn ưu tiên (`Priority Queues`):** Tách tối thiểu 2 queue/topic (`tg.alerts.critical` và `tg.notifications.normal`) với worker pool riêng (hoặc consumer đọc hết queue `critical` trước rồi mới sang `normal`).
+          - **Gom nhóm & Chống bão cảnh báo (Alert Coalescing):** Khi 500 request liên tiếp cùng ném lỗi `DB_CONNECTION_TIMEOUT` trong 30 giây vào cùng nhóm Ops, gom theo khóa `(alertType, serviceName, chatId)` trong cửa sổ 30–60s rồi gửi **1 tin tổng hợp** (*"DB Timeout xảy ra 500 lần trong 60s qua"*) — vừa tránh `429` của Telegram, vừa giúp người trực không bị trôi tin quan trọng.
+
+          **3. Ví dụ tách luồng ưu tiên & gom nhóm**
+          ```text
+          500 sự kiện lỗi giống nhau trong 30s -> Coalescer gom thành 1 bản tin tổng hợp (giảm 500x request!)
+          Queue [CRITICAL] -> Worker ưu tiên gửi ngay (chiếm quota ưu tiên)
+          Queue [NORMAL]   -> Worker chạy nền khi rảnh hoặc gộp digest cuối giờ
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Đừng gom nhóm làm **trễ quá mức cảnh báo `CRITICAL` đầu tiên**: thực hành chuẩn là **gửi ngay sự kiện đầu tiên (`Leading Edge`)**, sau đó bật cửa sổ gom (`Trailing Digest`) cho các bản sao lặp lại trong 1–5 phút kế tiếp!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định chính sách xử lý thông báo hết hạn hoặc không thể gửi sau nhiều lần retry để tránh tồn đọng vô hạn ra sao?"
+        knowledge: "Cơ chế TTL (Time-To-Live) và Dead-Letter Queue (DLQ): gán thời điểm hết hạn cho các thông báo nhạy cảm theo thời gian (ví dụ cảnh báo tức thời hoặc OTP quá 5 phút không còn giá trị thì hủy bỏ và ghi log/metric thay vì gửi muộn gây hiểu nhầm); các thông báo quan trọng vượt quá số lần retry được chuyển vào DLQ để kiểm tra thủ công hoặc replay có kiểm soát."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh hàng đợi phình to vô hạn hoặc gửi những thông báo đã lỗi thời gây hiểu lầm, tôi gắn **`expiresAt` (TTL nghiệp vụ)** cho mọi thông báo nhạy cảm theo thời gian để tự hủy khi quá hạn, và chuyển các thông báo quan trọng thất bại quá `maxAttempts` sang **Dead-Letter Queue (DLQ)** kèm cảnh báo vận hành.
+
+          **2. Phân định chính sách TTL vs DLQ**
+          - **Kiểm tra TTL trước khi gửi & trước mỗi vòng retry:** Nếu `Instant.now().isAfter(msg.expiresAt())` (ví dụ thông báo OTP quá 3 phút hoặc cảnh báo spike CPU từ 2 giờ trước khi mạng đứt), **hủy bỏ (`EXPIRED_DROPPED`)**, ghi metric/audit log chứ không gửi muộn khiến người trực hiểu nhầm đang có sự cố mới.
+          - **Đẩy vào DLQ cho tin cần kiểm toán/không được mất:** Với các thông báo nghiệp vụ quan trọng (như thông báo đối soát/phê duyệt) khi hết lượt retry kỹ thuật (`5xx`), chuyển sang DLQ kèm lý do lỗi (`lastErrorCode`, `attempts`) để kỹ sư kiểm tra và replay có chọn lọc (nhớ bỏ qua các lỗi `403 blocked` khỏi replay!).
+
+          **3. Ví dụ kiểm tra TTL và điều hướng DLQ trong Worker**
+          ```java
+          if (Instant.now().isAfter(job.expiresAt())) {
+              outbox.markExpired(job.id());
+              return; // Không gửi tin lỗi thời
+          }
+          if (job.attempts() >= MAX_RETRIES) {
+              dlq.move(job, lastError);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy replay toàn bộ DLQ mù quáng:** Nếu một thông báo đã nằm trong DLQ 6 tiếng (như cảnh báo *"Disk full"* lúc 2h sáng đã được xử lý lúc 3h), tuyệt đối không bấm nút replay toàn bộ DLQ lúc 9h sáng gây hoảng loạn giả cho đội trực!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo vệ Token, Giám sát, Kiểm thử & Khắc phục Sự cố"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ bot token bằng cấu hình bí mật, phân quyền truy cập và quy trình xoay vòng khi nghi ngờ lộ token như thế nào?"
+        knowledge: "Quản trị vòng đời bí mật bot token: lưu token trong Vault/Secrets Manager/KMS và tiêm qua biến môi trường lúc chạy (tách riêng theo môi trường, không lưu trong `application.yml` trên Git); khi nghi ngờ lộ token, thực hiện thu hồi và cấp token mới ngay lập tức qua lệnh `/revoke` của `@BotFather`, cập nhật secret manager và khởi động lại/reload dịch vụ phát hành."
+        answer: |
+          **1. Trả lời trực diện**
+          Bot token phải được lưu trữ tách biệt hoàn toàn khỏi mã nguồn trong **Secret Manager/Vault/KMS** và tiêm qua biến môi trường riêng theo từng môi trường (`dev`, `staging`, `prod`); khi nghi ngờ lộ token, lập tức gọi lệnh **`/revoke`** trên `@BotFather` để vô hiệu hóa token cũ và xoay vòng token mới cho toàn cụm dịch vụ.
+
+          **2. Quy chuẩn bảo vệ và quy trình xoay vòng (Rotation) khi sự cố**
+          - **Lưu trữ & Phân quyền (Least Privilege):** Chỉ service notification production có IAM role đọc secret `prod/telegram/bot-token`; lập trình viên chỉ dùng token bot dev riêng trên môi trường cá nhân.
+          - **Không lưu trong Git / Docker Image / `ConfigMap` thường:** Nạp qua Kubernetes External Secrets / Vault CSI driver hoặc env var lúc runtime.
+          - **Quy trình xoay vòng khẩn cấp (Revoke & Rotate):**
+            1. Mở `@BotFather` -> `/mybots` -> chọn bot -> *API Token* -> **`Revoke current token`** (vô hiệu hóa ngay token bị lộ).
+            2. Cập nhật token mới vào Secret Manager -> kích hoạt rolling restart các pod notification.
+            3. Xác minh lại `getWebhookInfo` (cài lại `setWebhook` kèm `secret_token` mới nếu cần phòng ngừa) và rà soát log kiểm tra dấu hiệu gửi/nhận bất thường.
+
+          **3. Ví dụ tiêm Secret từ Kubernetes Secret vào Spring**
+          ```yaml
+          env:
+            - name: TELEGRAM_BOT_TOKEN
+              valueFrom:
+                secretKeyRef: { name: telegram-prod-secrets, key: bot-token }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy quên kiểm tra `git history`:** Nếu token lộ do lỡ commit vào Git, chỉ sửa commit mới nhất là chưa đủ — phải **`/revoke` trên `@BotFather` trước**, rồi mới dọn lịch sử Git (`git filter-repo`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm soát nội dung log và dữ liệu theo dõi để không ghi bot token, chat_id nhạy cảm hoặc nội dung tin nhắn riêng tư ra sao?"
+        knowledge: "Chống rò rỉ dữ liệu bí mật trong observability: chú ý đặc thù URL của Telegram Bot API chứa trực tiếp token (`/bot<TOKEN>/sendMessage`), nên mọi log lỗi HTTP client (`RestClient`/`WebClient`/stack trace chứa URL) BẮT BUỘC phải mask phần `/bot<TOKEN>/` thành `/bot***/`; đồng thời tránh log nguyên văn nội dung tin nhắn cá nhân hoặc `chat_id` người dùng ở mức INFO trong hệ thống tập trung."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặc thù nguy hiểm nhất của Telegram Bot API là **bot token nằm ngay trong đường dẫn URL** (`/bot<TOKEN>/sendMessage`); vì vậy mọi HTTP client exception, wire log hay APM trace chứa URL đều có nguy cơ làm rò rỉ token ra hệ thống log tập trung — bắt buộc phải **mask `/bot<TOKEN>/` thành `/bot***/`**, tắt wire/URL logging mặc định và **không ghi nội dung tin nhắn riêng tư hay PII** vào log.
+
+          **2. Ba lớp kiểm soát Log & Observability an toàn**
+          - **Lớp 1 — Masking URL chứa `/bot<TOKEN>/`:** Viết `ClientHttpRequestInterceptor` / Logback `MaskingPatternLayout` tự động thay thế mẫu `bot\d+:[A-Za-z0-9_-]+` thành `bot***`, đồng thời không bao giờ ghép URL đầy đủ vào `Exception.getMessage()`.
+          - **Lớp 2 — Cấu hình HTTP Client:** Tắt log mức `DEBUG`/`TRACE` cho `org.springframework.web.client` và `org.apache.hc.client5.http.wire` trên staging/production.
+          - **Lớp 3 — Log metadata thay vì payload:** Chỉ log `correlationId`, `eventType`, `targetType`, `httpStatus`, `messageLength` và `providerMessageId`; không log nguyên văn `text` tin nhắn cá nhân hay số điện thoại/CCCD.
+
+          **3. Ví dụ Logback regex masking chặn lộ Bot Token ở mọi stack trace**
+          ```xml
+          <conversionRule conversionWord="maskedMsg" ... />
+          <!-- Regex cốt lõi che mọi Bot API Token nếu vô tình lọt vào URL hoặc stack trace: -->
+          <!-- pattern: (bot\d+:[A-Za-z0-9_-]{20,}) -> bot*** -->
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy APM / Distributed Tracing (OpenTelemetry/Datadog):** Các thư viện HTTP instrumentation tự động gắn tag `url.full` hoặc `http.url` vào span trace! Phải cấu hình sanitizer/span processor xóa token khỏi URL trước khi gửi trace lên Jaeger/Datadog.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng các chỉ số tỷ lệ gửi thành công, độ trễ, lỗi và độ sâu hàng đợi để phát hiện vấn đề vận hành như thế nào?"
+        knowledge: "Thiết lập giám sát và cảnh báo cho chính kênh thông báo (meta-monitoring): đo lường counter gửi theo `status` và `error_code` (`400`, `401`, `403`, `429`, `5xx`), timer độ trễ gọi `api.telegram.org`, độ sâu và độ trễ tuổi bản tin trong outbox/queue, số lượng bản tin vào DLQ, và dùng một kênh dự phòng (email/dashboard alert) báo động khi chính kênh Telegram gặp lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu dùng Telegram để gửi cảnh báo sự cố hệ thống, chính kênh Telegram cần **giám sát độc lập (meta-monitoring)** với 4 bộ metric cốt lõi (**tỷ lệ kết quả theo `error_code`**, **độ trễ API**, **độ sâu/tuổi hàng đợi**, **tốc độ vào DLQ**) và bắt buộc phải có **kênh cảnh báo dự phòng ngoài Telegram** (Email/PagerDuty) khi chính kênh Telegram bị lỗi!
+
+          **2. Bộ metric vận hành chuẩn (Micrometer / Prometheus)**
+          - **`telegram.send.outcomes` (Counter):** Gắn tag `outcome` (`sent`, `rate_limited`, `blocked_403`, `bad_request_400`, `auth_401`, `server_5xx`) và `priority` (`critical`, `normal`) — chú ý KHÔNG gắn `chat_id` làm tag Prometheus nếu có hàng nghìn user để tránh high cardinality!
+          - **`telegram.api.duration` (Timer/Histogram):** Đo `p50`/`p95`/`p99` thời gian gọi `api.telegram.org` theo `method` (`sendMessage`, `sendDocument`).
+          - **`telegram.outbox.pending.count` & `oldest.age.seconds` (Gauge):** Phát hiện ngay hàng đợi đang bị nghẽn hoặc tồn đọng quá ngưỡng SLA.
+          - **`telegram.dlq.count` (Counter):** Báo động khi có bản tin quan trọng rớt sang DLQ.
+
+          **3. Ví dụ quy tắc cảnh báo PromQL phát hiện kênh Telegram có vấn đề**
+          ```yaml
+          - alert: TelegramCriticalChannelDegraded
+            expr: sum(rate(telegram_send_outcomes_total{outcome=~"auth_401|server_5xx"}[5m])) > 0
+                  or telegram_outbox_oldest_age_seconds{priority="critical"} > 60
+            # Gửi cảnh báo này qua Email/Slack/PagerDuty — không gửi qua chính Telegram đang hỏng!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "gửi cảnh báo Telegram bị hỏng... lên Telegram":** Đừng quên nguyên tắc tối thiểu của meta-monitoring là **kênh dự phòng độc lập** (ít nhất là Email hoặc Dashboard/PagerDuty) cho alert của chính module notification.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ viết unit test cho lớp tạo nội dung, định tuyến chat_id và xử lý lỗi mà không thực sự gửi tin Telegram ra sao?"
+        knowledge: "Chiến lược unit test cô lập mạng: mock cổng `NotificationSender` khi test dịch vụ nghiệp vụ; test riêng bộ định dạng HTML/MarkdownV2 với chuỗi chứa ký tự đặc biệt (`<`, `>`, `&`, tiếng Việt, tin dài trên 4096 ký tự), test bộ định tuyến chọn đúng `chat_id` theo môi trường/severity và test logic phân loại lỗi từ DTO phản hồi giả lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhờ thiết kế tách biệt theo Ports & Adapters, tôi viết unit test **chạy trong vài mili-giây không cần mạng** bằng cách mock cổng `AlertGateway` ở tầng nghiệp vụ, và test trực tiếp từng lớp thuần logic: **Formatter** (escape & chia đoạn), **Router** (chọn đích theo môi trường/severity), và **Error Classifier** (ánh xạ phản hồi lỗi).
+
+          **2. Phạm vi Unit Test không chạm mạng**
+          - **Business Service:** Mock `AlertGateway`, xác minh sự kiện nghiệp vụ đúng tạo ra `DomainAlert` đúng nội dung (và *không* gọi `AlertGateway` nếu DB transaction rollback).
+          - **Content Formatter:** Test chuỗi có `<script>`, `&`, `>`, tiếng Việt có dấu, emoji và tin dài > `4096` ký tự để chứng minh escape hợp lệ và chia lô không làm rách thẻ `<b>`/`<pre>`.
+          - **Routing Service:** Test chọn đúng `chat_id` cho `CRITICAL` vs `INFO`, kiểm chứng chặn gửi sang ID production khi chạy profile `staging`.
+          - **Error Classifier:** Đưa vào DTO lỗi giả lập (`429 retry_after=15`, `400 migrate_to_chat_id`, `403 blocked`) và xác nhận trả đúng trạng thái miền tương ứng.
+
+          **3. Ví dụ unit test cho Formatter bảo vệ thẻ HTML**
+          ```java
+          @Test
+          void shouldEscapeDynamicErrorMessageWithoutCorruptingHtmlTags() {
+              String html = formatter.formatAlert("order-api", "Null <value> & timeout");
+              assertTrue(html.startsWith("<b>"));
+              assertTrue(html.contains("Null &lt;value&gt; &amp; timeout"));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Tuyệt đối không dùng bot token thật hoặc gọi `api.telegram.org` trong bộ unit test tự động CI — chỉ dùng tài khoản sandbox cho kiểm thử thủ công có kiểm soát nếu cần xác minh giao diện hiển thị trên app Telegram thật.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế integration test cho adapter Bot API bằng HTTP stub để kiểm chứng request, parse_mode, tệp và các phản hồi lỗi như thế nào?"
+        knowledge: "Kiểm thử tích hợp bằng WireMock hoặc MockWebServer trỏ `baseUrl` của Telegram adapter về server giả lập cục bộ: kiểm chứng đường dẫn URL chứa token đúng, payload JSON (`chat_id`, `text`, `parse_mode`), cấu trúc `multipart/form-data` khi gửi tệp, kiểm tra header `X-Telegram-Bot-Api-Secret-Token` cho webhook, và mô phỏng phản hồi `429` (`retry_after`), `400`, `403`, `500` cùng timeout."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm chứng toàn bộ tầng HTTP/JSON serialization, multipart upload và xử lý mã lỗi của adapter mà không gọi ra Internet, tôi dùng **WireMock (hoặc `MockWebServer` / `MockRestServiceServer`)** làm máy chủ HTTP giả lập cục bộ bằng cách cấu hình `app.telegram.base-url` trỏ về server test này.
+
+          **2. Các kịch bản Integration Test bắt buộc phải có với HTTP Stub**
+          - **Kiểm tra hợp đồng `sendMessage`:** Xác nhận URL `/bot<test-token>/sendMessage`, `Content-Type: application/json`, các trường `chat_id`, `text`, `parse_mode: "HTML"`, `link_preview_options.is_disabled: true`.
+          - **Kiểm tra `sendDocument` Multipart:** Xác nhận `Content-Type: multipart/form-data`, có part `file` kèm `filename` hợp lệ và nội dung byte khớp nguồn.
+          - **Kiểm tra bảo mật Webhook (`MockMvc`):** Gửi `POST /webhooks/telegram` thiếu/sai header `X-Telegram-Bot-Api-Secret-Token` -> kỳ vọng `401`; đúng secret -> `200` nhanh và chống trùng `update_id`.
+          - **Mô phỏng lỗi Bot API thật:** Stub trả `429` (`parameters.retry_after: 12`), `400` (`migrate_to_chat_id`), `403` (`bot was blocked`), `503` và độ trễ vượt `readTimeout` -> xác nhận adapter phân loại đúng kết quả miền và **không làm lộ token vào log**.
+
+          **3. Ví dụ test `429 retry_after` với `MockRestServiceServer` / WireMock**
+          ```java
+          mockServer.expect(requestTo("http://localhost/botTEST_TOKEN/sendMessage"))
+              .andExpect(jsonPath("$.parse_mode").value("HTML"))
+              .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).contentType(APPLICATION_JSON)
+                  .body("{\"ok\":false,\"error_code\":429,\"parameters\":{\"retry_after\":12}}"));
+          TelegramSendResult res = adapter.sendText(12345L, "<b>Hi</b>");
+          assertEquals(new TelegramSendResult.RateLimited(12), res);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy cứng hóa URL trong code:** Nếu adapter ghép cứng `"https://api.telegram.org/bot..."` thay vì đọc `baseUrl` từ cấu hình `app.telegram.base-url`, bạn sẽ không thể tiêm URL của WireMock/MockWebServer vào integration test!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ điều tra và khôi phục dịch vụ khi một đợt thông báo lớn bị chậm, một số chat bị chặn và nhiều yêu cầu nhận phản hồi giới hạn tốc độ ra sao?"
+        knowledge: "Quy trình ứng cứu sự cố nghẽn kênh Telegram: phân tích log/metric tách riêng nhóm lỗi `403` (vô hiệu hóa ngay các `chat_id` đã block bot để tránh lãng phí năng lực worker), kiểm tra nguyên nhân bão sự kiện nguồn gây nghẽn hàng đợi, bật/siết ngưỡng gom cảnh báo và rate limiter theo bot/chat, tạm dừng hoặc dọn tin hết hạn (TTL) cho thông báo không khẩn cấp để ưu tiên giải tỏa hàng đợi tin `CRITICAL`."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi kênh Telegram bị nghẽn hàng loạt (chậm trễ, nhiều `429` và `403`), tôi xử lý theo thứ tự ưu tiên từ giải tỏa tắc nghẽn đến ổn định dài hạn: **tách lọc lỗi `403` để ngưng bắn vào đích đã block**, **siết rate limiter + bật coalescing chặn bão sự kiện**, và **xả/tạm dừng tin hết hạn/ưu tiên thấp để mở đường cho tin `CRITICAL`**.
+
+          **2. Quy trình 4 bước ứng cứu sự cố (Incident Runbook)**
+          1. **Chẩn đoán nhanh qua Metric & Log (T+0 -> T+5m):** Phân tách tỷ lệ lỗi `403` (user block/bot bị kick), `429` (vượt ngưỡng bot/chat), và độ sâu/tuổi queue theo mức ưu tiên (`critical` vs `normal`).
+          2. **Cắt nguồn lãng phí (`403` & Retry bão):** Bảo đảm mọi phản hồi `403` vô hiệu hóa `chat_id` ngay lập tức (không đưa vào vòng retry), tạm dừng replay DLQ nếu đang chạy.
+          3. **Bảo vệ luồng khẩn cấp (`Triage Queue`):**
+             - Dọn bỏ hoặc tạm hoãn các bản tin `NORMAL` đã quá hạn `expiresAt` (TTL).
+             - Tạm giảm tốc độ hoặc tạm dừng consumer queue `NORMAL` để dồn 100% quota global (`~25-30 msg/s`) cho queue `CRITICAL`.
+          4. **Chặn cơn bão ở nguồn & phục hồi:** Nếu có một lỗi lặp lại bắn hàng nghìn alert vào cùng một nhóm gây `429`, bật/siết **alert coalescing** (gom theo cửa sổ 60s) và điều chỉnh `per-chat-id` rate limiter trước khi mở lại luồng `NORMAL`.
+
+          **3. Ví dụ thứ tự ưu tiên xử lý trong lúc tắc nghẽn**
+          ```text
+          [1] Vô hiệu 403 chat_id -> [2] Drop tin hết hạn TTL -> [3] Dồn quota cho CRITICAL -> [4] Mở lại NORMAL từ từ
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phản tác dụng khi thấy hàng đợi dài:** Đừng tăng gấp 5 lần số lượng worker thread gửi Telegram khi đang bị nghẽn `429`! Việc tăng worker chỉ khiến lượng request đâm vào `429` tăng lên và `retry_after` bị Telegram kéo dài thêm — phải làm ngược lại: **giảm concurrency, siết rate limiter và gom nhóm thông báo**.
+        readmeRelated:
+          anchorList: []

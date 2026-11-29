@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm, cấu trúc Handler và cơ chế chuyển tiếp"
+    questions:
+      - index: 0
+        question: "Mục đích chính của Chain of Responsibility là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để nhiều handler có cơ hội xử lý cùng yêu cầu"
+            explanation: "Đúng vì Chain of Responsibility tách người gửi khỏi người nhận bằng cách nối các handler thành chuỗi để lần lượt có cơ hội xử lý hoặc chuyển tiếp yêu cầu."
+          - id: "B"
+            answer: "Để client chọn trực tiếp một handler cụ thể"
+            explanation: "Sai vì nếu client tự chọn trực tiếp handler cụ thể thì đã ghép chặt vào lớp triển khai và không còn cần chuỗi chuyển tiếp."
+          - id: "C"
+            answer: "Để request luôn chạy qua mọi handler không điều kiện"
+            explanation: "Sai vì các handler trong chuỗi có thể tự quyết định dừng lại sau khi xử lý thay vì bắt buộc lúc nào cũng đi hết mọi mắt xích."
+          - id: "D"
+            answer: "Để mỗi handler tự tạo bản sao yêu cầu trước khi chạy"
+            explanation: "Sai vì mục đích của mẫu thiết kế là phân tách trách nhiệm xử lý theo chuỗi, không phải nhân bản đối tượng yêu cầu ở từng bước."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Chain of Responsibility, client nên biết thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ lớp handler và thứ tự gọi nội bộ"
+            explanation: "Sai vì client không nên phụ thuộc vào danh sách lớp cụ thể hay thứ tự liên kết bên trong chuỗi, tránh phải sửa client khi thay đổi chuỗi."
+          - id: "B"
+            answer: "Điểm đầu của chuỗi qua một hợp đồng xử lý"
+            explanation: "Đúng vì client chỉ cần gửi yêu cầu vào handler đầu tiên thông qua interface chung, phần chuyển tiếp tiếp theo do chuỗi tự đảm nhận."
+          - id: "C"
+            answer: "Handler cuối cùng và trạng thái từng bước"
+            explanation: "Sai vì việc ẩn cấu trúc nội bộ chuỗi giúp client không cần biết chuỗi dài bao nhiêu bước hay mắt xích cuối là lớp nào."
+          - id: "D"
+            answer: "Mỗi nhánh điều kiện của các concrete handler"
+            explanation: "Sai vì điều kiện quyết định có xử lý hay không nằm đóng gói trong từng concrete handler chứ không phơi bày ra phía client."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một Handler interface trong Java thường quy định nội dung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu trúc bảng dữ liệu lưu lịch sử request"
+            explanation: "Sai vì cấu trúc bảng lưu trữ thuộc tầng persistence, không phải hợp đồng hành vi của Handler interface."
+          - id: "B"
+            answer: "Thuật toán cụ thể của từng bước xử lý riêng"
+            explanation: "Sai vì chi tiết thuật toán của từng bước thuộc về các concrete handler cài đặt interface, không nằm trong bản thân interface chung."
+          - id: "C"
+            answer: "Cách tiếp nhận request và chuyển tiếp khi cần"
+            explanation: "Đúng vì Handler interface (hoặc base abstract class đi kèm) định nghĩa phương thức xử lý yêu cầu và cơ chế liên kết sang handler kế tiếp."
+          - id: "D"
+            answer: "Định dạng hiển thị kết quả trong giao diện"
+            explanation: "Sai vì định dạng hiển thị UI là trách nhiệm của tầng trình bày, không thuộc hợp đồng xử lý chuỗi."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Handler hiện tại không đáp ứng điều kiện xử lý thì nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dừng chuỗi với kết quả thành công giả định"
+            explanation: "Sai vì trả thành công khi yêu cầu chưa thực sự được xử lý sẽ làm sai lệch kết quả nghiệp vụ và bỏ sót các handler phía sau."
+          - id: "B"
+            answer: "Chuyển request cho successor theo hợp đồng"
+            explanation: "Đúng vì khi không đủ điều kiện xử lý, handler hiện tại chuyển tiếp yêu cầu sang mắt xích kế tiếp (successor) qua tham chiếu trừu tượng."
+          - id: "C"
+            answer: "Gọi lại chính mình để thử điều kiện lần nữa"
+            explanation: "Sai vì gọi lại chính mình với cùng trạng thái yêu cầu sẽ tạo vòng lặp vô tận gây tràn ngăn xếp."
+          - id: "D"
+            answer: "Chọn một concrete handler bằng tên lớp"
+            explanation: "Sai vì tham chiếu cứng theo tên lớp cụ thể phá vỡ tính lỏng lẻo và khả năng sắp xếp linh hoạt của chuỗi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nếu hết chuỗi mà không handler nào nhận yêu cầu, thiết kế cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự mặc định request đã được xử lý thành công"
+            explanation: "Sai vì âm thầm coi là thành công khi chưa ai xử lý sẽ che giấu lỗi thiết kế hoặc yêu cầu không hợp lệ."
+          - id: "B"
+            answer: "Kết quả chưa xử lý hoặc handler dự phòng rõ ràng"
+            explanation: "Đúng vì chuỗi phải xử lý tường minh trường hợp cuối chuỗi (terminal/fallback handler, trả trạng thái chưa xử lý hoặc ném ngoại lệ phù hợp)."
+          - id: "C"
+            answer: "Thực thi lại chuỗi từ đầu mà không giới hạn"
+            explanation: "Sai vì lặp lại từ đầu khi không đổi ngữ cảnh sẽ dẫn tới vòng lặp vô hạn."
+          - id: "D"
+            answer: "Giấu trạng thái và không trả kết quả cho client"
+            explanation: "Sai vì im lặng bỏ qua khiến client không biết yêu cầu đã bị rơi ở cuối chuỗi hay chưa."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong chuỗi phân cấp hỗ trợ, handler cấp thấp nên làm gì khi vượt thẩm quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả thành công dù chưa xử lý hết yêu cầu"
+            explanation: "Sai vì phản hồi thành công khi chưa giải quyết vấn đề làm mất tính đúng đắn của quy trình hỗ trợ."
+          - id: "B"
+            answer: "Thay đổi yêu cầu thành loại luôn được chấp thuận"
+            explanation: "Sai vì tự ý biến đổi bản chất yêu cầu để vượt kiểm tra là sai quy tắc phân cấp xử lý."
+          - id: "C"
+            answer: "Chuyển tiếp đến handler có khả năng giải quyết"
+            explanation: "Đúng vì khi vượt ngưỡng thẩm quyền (như mức duyệt chi hay cấp hỗ trợ), handler cấp thấp chuyển tiếp yêu cầu lên cấp kế tiếp trong chuỗi."
+          - id: "D"
+            answer: "Tạo thêm nhiều request không liên quan"
+            explanation: "Sai vì sinh thêm request dư thừa không giải quyết được yêu cầu gốc và gây nhiễu hệ thống."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Biến thể First-Match, Pipeline Middleware và thứ tự chuỗi"
+    questions:
+      - index: 0
+        question: "Trong chuỗi kiểu first-match, khi một handler xử lý xong thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn gửi tiếp request sang successor còn lại"
+            explanation: "Sai vì gửi tiếp sau khi đã xử lý xong là đặc trưng của pipeline/intercepting filter chứ không phải first-match."
+          - id: "B"
+            answer: "Luôn khởi động lại chuỗi từ handler đầu"
+            explanation: "Sai vì quay lại handler đầu sau khi xử lý xong sẽ khiến request bị lặp lại không dừng."
+          - id: "C"
+            answer: "Chuyển sang mọi handler trước đó để xác nhận"
+            explanation: "Sai vì chuỗi đi theo một chiều từ đầu tới cuối, không quay ngược lại hỏi các handler trước để xác nhận."
+          - id: "D"
+            answer: "Ngừng chuyển tiếp để tránh xử lý request hai lần"
+            explanation: "Đúng vì trong mô hình first-match cổ điển, ngay khi có một handler nhận và hoàn tất xử lý, chuỗi dừng lại và trả kết quả."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một pipeline middleware khác first-match ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi handler có thể thực hiện rồi vẫn chuyển tiếp"
+            explanation: "Đúng vì trong pipeline middleware (như ghi log, nén, xác thực), mỗi bước thường thực hiện phần việc của mình rồi tiếp tục gọi bước kế tiếp."
+          - id: "B"
+            answer: "Mọi handler bắt buộc cùng loại điều kiện xử lý"
+            explanation: "Sai vì các middleware trong pipeline thường đảm nhận những mối quan tâm khác nhau như CORS, logging, auth và rate limit."
+          - id: "C"
+            answer: "Chỉ handler cuối cùng được phép đọc request"
+            explanation: "Sai vì mọi middleware dọc pipeline đều có thể đọc và thậm chí làm giàu dữ liệu hoặc header của request."
+          - id: "D"
+            answer: "Client phải gọi riêng từng handler trong chuỗi"
+            explanation: "Sai vì cả pipeline lẫn first-match đều cho phép client gọi vào một điểm đầu duy nhất thay vì gọi rời rạc từng handler."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với chuỗi validation cần thu thập mọi lỗi, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dừng ngay khi validator đầu tiên trả về thành công"
+            explanation: "Sai vì dừng sớm khi một rule hợp lệ sẽ bỏ sót toàn bộ các lỗi ở những validator đứng phía sau."
+          - id: "B"
+            answer: "Mỗi validator chuyển tiếp và bổ sung lỗi vào kết quả"
+            explanation: "Đúng vì khi muốn gom đủ mọi lỗi thay vì fail-fast, mỗi validator kiểm tra quy tắc của mình, ghi lỗi vào danh sách chung rồi gọi successor."
+          - id: "C"
+            answer: "Chỉ chạy validator cuối cùng để tránh trùng lỗi"
+            explanation: "Sai vì bỏ qua các validator trước đó làm mất kiểm tra nhiều quy tắc quan trọng của dữ liệu đầu vào."
+          - id: "D"
+            answer: "Client tự gọi riêng mọi concrete validator"
+            explanation: "Sai vì để client gọi từng lớp cụ thể làm mất lợi ích đóng gói và khả năng mở rộng của chuỗi validator."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong chuỗi kiểm tra quyền rồi mới thực hiện tác vụ, thứ tự nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi dữ liệu trước rồi mới kiểm tra quyền của user"
+            explanation: "Sai vì ghi dữ liệu trước khi kiểm tra quyền tạo lỗ hổng bảo mật cho phép người dùng không có quyền làm thay đổi trạng thái hệ thống."
+          - id: "B"
+            answer: "Báo thành công trước khi chạy bước xác thực"
+            explanation: "Sai vì phản hồi thành công trước khi xác thực làm mất ý nghĩa kiểm soát truy cập và gây sai lệch kết quả trả về."
+          - id: "C"
+            answer: "Xác thực và phân quyền trước bước có tác dụng phụ"
+            explanation: "Đúng vì đặt bước authentication và authorization ở đầu chuỗi giúp chặn sớm request trái phép trước khi chạm tới logic ghi hoặc xử lý tốn tài nguyên."
+          - id: "D"
+            answer: "Bỏ bước kiểm tra quyền ở request lặp lại"
+            explanation: "Sai vì mọi request mới đi vào chuỗi đều phải được xác minh quyền hợp lệ, không được tin cậy ngầm chỉ vì lặp lại."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Vì sao thứ tự các handler có thể ảnh hưởng kết quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các handler được JVM tự đảo thứ tự mỗi lần"
+            explanation: "Sai vì thứ tự chuỗi do lập trình viên hoặc cấu hình lắp ráp quyết định một cách xác định, JVM không tự ý đảo thứ tự."
+          - id: "B"
+            answer: "Handler sớm có thể chặn hoặc biến đổi request"
+            explanation: "Đúng vì một handler đứng trước có quyền ngắt mạch chuỗi, xử lý dứt điểm hoặc thay đổi dữ liệu/ngữ cảnh mà các handler sau nhận được."
+          - id: "C"
+            answer: "Mọi handler luôn độc lập với dữ liệu request"
+            explanation: "Sai vì các handler hoạt động dựa trên chính dữ liệu và ngữ cảnh của request nên mọi biến đổi ở bước trước đều tác động tới bước sau."
+          - id: "D"
+            answer: "Thứ tự chỉ ảnh hưởng tốc độ biên dịch Java"
+            explanation: "Sai vì thứ tự liên kết chuỗi được lắp ở runtime và quyết định trực tiếp hành vi thực thi chứ không chỉ là vấn đề biên dịch."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Nếu nhiều handler cùng đủ điều kiện xử lý trong chuỗi first-match, yếu tố nào quyết định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Handler có tên lớp dài nhất được ưu tiên"
+            explanation: "Sai vì độ dài tên lớp không có bất kỳ vai trò nào trong cơ chế điều phối của Chain of Responsibility."
+          - id: "B"
+            answer: "JVM tự chọn handler ngẫu nhiên theo thread"
+            explanation: "Sai vì chuỗi chạy tuần tự theo danh sách liên kết đã cấu hình, không phải chọn ngẫu nhiên theo luồng."
+          - id: "C"
+            answer: "Handler cuối cùng luôn thắng mọi handler trước"
+            explanation: "Sai vì trong first-match, handler đứng trước hợp lệ sẽ xử lý và dừng chuỗi trước khi yêu cầu kịp đi đến handler cuối."
+          - id: "D"
+            answer: "Thứ tự chuỗi và quy tắc dừng sau khi nhận"
+            explanation: "Đúng vì handler nào gặp trước trong thứ tự lắp đặt chuỗi và áp dụng quy tắc dừng sẽ xử lý yêu cầu đầu tiên."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Cấu hình, tái sử dụng, ngoại lệ và tối ưu chuỗi dài"
+    questions:
+      - index: 0
+        question: "Cách nào giúp mở rộng chuỗi mà không sửa lớp client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lắp thêm handler thông qua cấu hình khởi tạo"
+            explanation: "Đúng vì tách phần lắp ráp chuỗi ra composition root hoặc file/bean cấu hình giúp thêm bớt handler mà không chạm vào mã nguồn của client."
+          - id: "B"
+            answer: "Thêm if cho mỗi handler vào mọi client gọi"
+            explanation: "Sai vì nhồi nhánh `if` vào client vi phạm nguyên tắc Open/Closed và buộc phải sửa mọi điểm gọi khi thêm handler mới."
+          - id: "C"
+            answer: "Cho client new từng concrete handler ở mỗi request"
+            explanation: "Sai vì khởi tạo trực tiếp từng concrete handler ngay trong client làm client phụ thuộc chặt vào cấu trúc đầy đủ của chuỗi."
+          - id: "D"
+            answer: "Chuyển toàn bộ logic handler vào một switch lớn"
+            explanation: "Sai vì dồn tất cả vào một khối `switch` phá bỏ hoàn toàn mô hình chuỗi hướng đối tượng và làm hàm phình to khó bảo trì."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi xây chuỗi bằng successor reference, rủi ro cấu hình nào cần phát hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai handler có cùng kiểu dữ liệu return"
+            explanation: "Sai vì các handler cùng chuỗi vốn tuân theo cùng interface nên việc có cùng kiểu trả về là hoàn toàn bình thường."
+          - id: "B"
+            answer: "Một handler được khởi tạo bởi dependency injection"
+            explanation: "Sai vì dùng DI để tạo và tiêm handler là thực hành tốt giúp cấu hình chuỗi sạch và tách biệt."
+          - id: "C"
+            answer: "Liên kết vòng khiến request chuyển tiếp vô hạn"
+            explanation: "Đúng vì nếu cấu hình nhầm sao cho successor của một handler trỏ ngược về chính nó hoặc mắt xích trước đó, chuỗi sẽ lặp vô tận."
+          - id: "D"
+            answer: "Client chỉ giữ tham chiếu handler đầu"
+            explanation: "Sai vì giữ tham chiếu tới mỗi handler đầu tiên là thiết kế chuẩn mực, không phải rủi ro cấu hình."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Điều gì giúp handler tái sử dụng tốt giữa nhiều chuỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy cập trực tiếp mọi concrete handler trong dự án"
+            explanation: "Sai vì phụ thuộc trực tiếp vào các concrete handler khác làm handler bị đóng khung vào một chuỗi cố định và không thể tái sử dụng."
+          - id: "B"
+            answer: "Phụ thuộc hợp đồng request và successor trừu tượng"
+            explanation: "Đúng vì khi chỉ giao tiếp qua interface của request và successor, handler không biết ai đứng trước hay sau mình nên lắp vào nhiều chuỗi khác nhau rất dễ."
+          - id: "C"
+            answer: "Đọc cấu hình từ biến global có thể bị đổi bất kỳ lúc"
+            explanation: "Sai vì dựa vào biến toàn cục dễ thay đổi làm handler mất tính tự chủ, khó kiểm thử và gây lỗi ẩn khi dùng lại."
+          - id: "D"
+            answer: "Dùng tên package của client để chọn xử lý"
+            explanation: "Sai vì gắn logic vào tên package của người gọi tạo ghép nối ngầm mong manh và cản trở tái sử dụng ở nơi khác."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi một handler ném ngoại lệ trong chuỗi, cần quy định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi lỗi đều được tự động xem là đã xử lý"
+            explanation: "Sai vì coi mọi ngoại lệ là xử lý xong sẽ nuốt lỗi và làm hỏng tính toàn vẹn của luồng nghiệp vụ."
+          - id: "B"
+            answer: "Mọi lỗi đều buộc JVM gọi lại request từ đầu"
+            explanation: "Sai vì JVM không tự động chạy lại request từ đầu khi phát sinh exception mà sẽ ném lên call stack."
+          - id: "C"
+            answer: "Successor luôn chạy trước khi exception được kiểm tra"
+            explanation: "Sai vì khi ngoại lệ được ném ra trước lệnh chuyển tiếp, successor sẽ không được gọi nếu không có cơ chế xử lý lỗi riêng."
+          - id: "D"
+            answer: "Cách dừng, chuyển tiếp hoặc chuyển lỗi nhất quán"
+            explanation: "Đúng vì chuỗi cần quy ước rõ lỗi nào ngắt mạch ngay, lỗi nào được bọc thành kết quả lỗi chuẩn hoặc do một error-handling middleware bắt."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Nếu chuỗi hàng nghìn handler dùng đệ quy để forward, rủi ro nào tăng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngăn xếp lời gọi sâu gây StackOverflowError"
+            explanation: "Đúng vì mỗi lần handler gọi lồng `next.handle(...)` sẽ đẩy thêm một stack frame mới; với hàng nghìn mắt xích, call stack có thể vượt giới hạn và gây `StackOverflowError`."
+          - id: "B"
+            answer: "Tất cả handler sẽ tự động chạy trên thread khác"
+            explanation: "Sai vì lời gọi phương thức đệ quy thông thường vẫn thực thi đồng bộ trên cùng một thread hiện tại."
+          - id: "C"
+            answer: "Dữ liệu request được JVM tự serialize thành JSON"
+            explanation: "Sai vì JVM không bao giờ tự serialize đối tượng Java sang JSON chỉ vì chuỗi gọi sâu."
+          - id: "D"
+            answer: "Mỗi handler sẽ phải tạo một ClassLoader mới"
+            explanation: "Sai vì gọi đệ quy phương thức không liên quan đến việc cấp phát `ClassLoader` mới."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Cách nào giảm độ sâu ngăn xếp khi chuyển qua chuỗi rất dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi đệ quy hai lần trên mỗi successor"
+            explanation: "Sai vì gọi đệ quy nhiều hơn chỉ làm ngăn xếp sâu thêm nhanh chóng và nhân bản số lần chạy sai."
+          - id: "B"
+            answer: "Đổi tên method handle thành execute"
+            explanation: "Sai vì đổi tên phương thức không làm giảm số lượng stack frame được tạo ra khi gọi lồng nhau."
+          - id: "C"
+            answer: "Điều phối duyệt handler theo vòng lặp"
+            explanation: "Đúng vì dùng một bộ điều phối duyệt danh sách handler bằng vòng lặp giữ độ sâu ngăn xếp ở mức hằng số $O(1)$ thay vì tăng tuyến tính theo độ dài chuỗi."
+          - id: "D"
+            answer: "Tăng số lớp kế thừa của concrete handler"
+            explanation: "Sai vì chiều sâu cây kế thừa không giúp giảm số khung gọi lồng nhau lúc thực thi chuỗi."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Ứng dụng Servlet Filter, đồng thời và so sánh mẫu"
+    questions:
+      - index: 0
+        question: "Trong service xử lý nhiều request song song, handler dùng chung nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu request gần nhất vào field shared có thể sửa"
+            explanation: "Sai vì lưu trạng thái từng request vào field dùng chung giữa các luồng sẽ gây race condition và trộn lẫn dữ liệu giữa các người dùng."
+          - id: "B"
+            answer: "Tạo cache tạm từ request mà không đồng bộ"
+            explanation: "Sai vì cấu trúc cache chia sẻ không đồng bộ an toàn sẽ gây lỗi truy cập đồng thời hoặc rò rỉ dữ liệu sai."
+          - id: "C"
+            answer: "Tránh lưu trạng thái thay đổi theo từng request"
+            explanation: "Đúng vì giữ handler phi trạng thái (stateless) và truyền dữ liệu riêng theo tham số/ngữ cảnh request bảo đảm an toàn khi xử lý song song."
+          - id: "D"
+            answer: "Dùng biến static để giữ user hiện đang xác thực"
+            explanation: "Sai vì biến `static` dùng chung cho toàn bộ lớp trên JVM nên hai request đồng thời sẽ ghi đè thông tin user của nhau."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong Java Servlet Filter, thao tác nào đưa request tiếp theo trong chuỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi FilterChain.doFilter(request, response)"
+            explanation: "Đúng vì `FilterChain.doFilter(request, response)` báo cho servlet container chuyển tiếp request và response sang filter tiếp theo hoặc servlet đích."
+          - id: "B"
+            answer: "Gọi HttpServletResponse.sendRedirect tới chính URL"
+            explanation: "Sai vì `sendRedirect` trả mã HTTP 302 yêu cầu trình duyệt tạo request mới chứ không chuyển tiếp trong filter chain hiện tại, thậm chí dễ gây vòng lặp redirect."
+          - id: "C"
+            answer: "Gọi ServletContext.getAttribute bằng tên filter"
+            explanation: "Sai vì `getAttribute` chỉ đọc thuộc tính lưu trong ngữ cảnh ứng dụng, không kích hoạt mắt xích kế tiếp."
+          - id: "D"
+            answer: "Gọi HttpServletRequest.getSession để tiếp tục"
+            explanation: "Sai vì `getSession` chỉ lấy hoặc tạo phiên làm việc HTTP, không có tác dụng điều phối chuỗi filter."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong bộ lọc HTTP, nếu handler đã từ chối truy cập, thường nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi chain rồi mới gửi status bị từ chối"
+            explanation: "Sai vì nếu gọi `doFilter` trước thì servlet hoặc các filter sau đã thực thi logic nghiệp vụ và có thể đã ghi response."
+          - id: "B"
+            answer: "Đưa request vào queue và coi như đã xác thực"
+            explanation: "Sai vì yêu cầu bị từ chối truy cập không được phép bỏ qua xác thực hoặc đẩy tiếp vào luồng xử lý hợp lệ."
+          - id: "C"
+            answer: "Chuyển request sang controller rồi ghi lỗi vào log"
+            explanation: "Sai vì cho request đi qua controller là đã để lọt yêu cầu trái phép vào tầng xử lý nghiệp vụ."
+          - id: "D"
+            answer: "Trả lỗi thích hợp và không gọi tiếp filter chain"
+            explanation: "Đúng vì bộ lọc cần ngắt mạch ngay bằng cách thiết lập HTTP status phù hợp (như 401 hoặc 403) và return mà không gọi `doFilter`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Chain of Responsibility khác Strategy chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client trực tiếp chọn một thuật toán cố định để chạy"
+            explanation: "Sai vì mô tả này thuộc về cách dùng Strategy (hoặc truyền strategy vào context), không phải điểm nhấn của Chain of Responsibility."
+          - id: "B"
+            answer: "Một đối tượng chỉ có một implementation tại runtime"
+            explanation: "Sai vì Chain of Responsibility thường ghép nhiều handler khác nhau nối tiếp nhau tại runtime chứ không chỉ một implementation đơn lẻ."
+          - id: "C"
+            answer: "Không có điều kiện xử lý trước khi thực thi thuật toán"
+            explanation: "Sai vì các handler trong chuỗi thường kiểm tra điều kiện trước khi quyết định xử lý hoặc chuyển tiếp."
+          - id: "D"
+            answer: "Request được xét bởi chuỗi handler có thể chuyển tiếp"
+            explanation: "Đúng vì Strategy chọn một chiến lược thực thi trực tiếp, còn Chain of Responsibility chuyển yêu cầu dọc theo nhiều handler để từng mắt xích tự quyết định xử lý hoặc chuyển tiếp."
+        correctAnswerId: "D"
+      - index: 4
+        question: "So với Decorator, điểm nhấn của Chain of Responsibility là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi handler nhất thiết bọc thêm một hành vi cho object"
+            explanation: "Sai vì bọc chồng hành vi lên cùng một giao diện đối tượng cốt lõi là bản chất của Decorator, không phải trọng tâm của Chain."
+          - id: "B"
+            answer: "Handler có thể nhận xử lý hoặc nhường cho mắt xích sau"
+            explanation: "Đúng vì ở Chain of Responsibility, mỗi mắt xích có quyền tự quyết định xử lý rồi dừng chuỗi hoặc bỏ qua/chuyển tiếp cho mắt xích kế tiếp."
+          - id: "C"
+            answer: "Cấu trúc đối tượng chỉ cần kế thừa một abstract class"
+            explanation: "Sai vì cả Decorator và Chain of Responsibility đều có thể triển khai bằng interface hoặc abstract class, đây không phải khác biệt cốt lõi."
+          - id: "D"
+            answer: "Mỗi handler luôn phải gọi successor sau khi đã xử lý"
+            explanation: "Sai vì Decorator thường ủy quyền tiếp cho thành phần được bọc, còn trong Chain nhiều biến thể (như first-match) sẽ dừng hẳn khi xử lý xong."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Kiểm thử chuỗi Handler và khả năng quan sát"
+    questions:
+      - index: 0
+        question: "Khi test handler quyết định xử lý và dừng, cần xác nhận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết quả đúng và successor không được gọi"
+            explanation: "Đúng vì hành vi ngắt mạch đòi hỏi đồng thời hai điều kiện: trả về kết quả kỳ vọng và bảo đảm successor phía sau không bị kích hoạt."
+          - id: "B"
+            answer: "Kết quả đúng và successor luôn được gọi hai lần"
+            explanation: "Sai vì khi handler đã dừng chuỗi thì successor không được gọi bất kỳ lần nào."
+          - id: "C"
+            answer: "Chỉ handler được tạo bằng constructor public"
+            explanation: "Sai vì phạm vi truy cập constructor không xác minh được logic xử lý hay hành vi dừng chuỗi của handler."
+          - id: "D"
+            answer: "Chỉ không có lỗi compiler trong file handler"
+            explanation: "Sai vì biên dịch thành công chưa chứng minh logic nghiệp vụ và quy tắc ngắt chuyển tiếp hoạt động đúng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi test handler bỏ qua request, cần xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Handler tự ghi kết quả thành công trước chuyển"
+            explanation: "Sai vì khi bỏ qua request, handler không được tự ý đánh dấu thành công giả mà phải để successor quyết định."
+          - id: "B"
+            answer: "Client phải biết tên đầy đủ của successor"
+            explanation: "Sai vì trong kiểm thử hay thực tế, client chỉ tương tác với đầu chuỗi chứ không phụ thuộc vào tên lớp cụ thể của successor."
+          - id: "C"
+            answer: "Request bị hủy trước khi handler kế tiếp nhận"
+            explanation: "Sai vì bỏ qua ở mắt xích hiện tại nghĩa là chuyển nguyên yêu cầu sang mắt xích kế tiếp chứ không hủy request."
+          - id: "D"
+            answer: "Successor nhận cùng ngữ cảnh xử lý dự kiến"
+            explanation: "Đúng vì unit test cần xác nhận handler đã ủy quyền cho successor với đúng request và trạng thái ngữ cảnh mong đợi."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để kiểm tra toàn chuỗi thay vì một handler, test nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra một constructor của handler đầu"
+            explanation: "Sai vì kiểm tra constructor của handler đầu không thể phủ các bước chuyển tiếp và tương tác giữa nhiều mắt xích."
+          - id: "B"
+            answer: "Đếm tổng số lớp implements Handler"
+            explanation: "Sai vì số lượng lớp trong codebase không kiểm chứng được thứ tự lắp chuỗi hay hành vi chạy thực tế."
+          - id: "C"
+            answer: "Kiểm tra danh sách phụ thuộc của Maven"
+            explanation: "Sai vì file cấu hình phụ thuộc Maven không kiểm tra logic định tuyến và xử lý của chuỗi handler."
+          - id: "D"
+            answer: "Tình huống đi qua nhiều mắt xích và điểm dừng"
+            explanation: "Đúng vì integration test với các kịch bản thực đi qua nhiều handler, điểm dừng giữa chừng và trường hợp cuối chuỗi giúp xác minh cấu hình ghép chuỗi đúng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong chuỗi ghi log/tracing, cách bảo toàn quan hệ request là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh ID khác nhau mà không giữ liên kết ở mỗi bước"
+            explanation: "Sai vì tạo mã độc lập không liên kết qua từng handler sẽ làm đứt mạch truy vết và không gom được log của cùng một request."
+          - id: "B"
+            answer: "Dùng số dòng source Java làm mã giao dịch"
+            explanation: "Sai vì số dòng mã nguồn giống nhau cho mọi request đồng thời và thay đổi khi sửa code nên không thể định danh giao dịch."
+          - id: "C"
+            answer: "Truyền correlation ID qua ngữ cảnh các handler"
+            explanation: "Đúng vì mang cùng correlation ID xuyên suốt ngữ cảnh xử lý (hoặc MDC) giúp liên kết tất cả log và span thuộc cùng một request qua mọi handler."
+          - id: "D"
+            answer: "Chỉ ghi log từ handler cuối, bỏ các bước trước"
+            explanation: "Sai vì nếu một handler ở giữa dừng chuỗi hoặc biến đổi dữ liệu, việc chỉ log ở handler cuối sẽ làm mất dấu nguyên nhân."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi chain bắt đầu gây khó theo dõi, biện pháp nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi nhận thứ tự handler và nguyên nhân dừng"
+            explanation: "Đúng vì log hoặc trace rõ chuỗi handler đã đi qua và lý do ngắt mạch tại mắt xích nào giúp chẩn đoán luồng thực thi nhanh và minh bạch."
+          - id: "B"
+            answer: "Ẩn toàn bộ đường chuyển tiếp sau một method static"
+            explanation: "Sai vì che giấu luồng chuyển tiếp sau hàm static chỉ làm việc gỡ lỗi và kiểm thử càng khó quan sát hơn."
+          - id: "C"
+            answer: "Bỏ hết test vì thứ tự có thể đổi theo config"
+            explanation: "Sai vì xóa test làm mất lưới an toàn khi thay đổi thứ tự cấu hình; ngược lại cần giữ test cho các kịch bản quan trọng."
+          - id: "D"
+            answer: "Cho mỗi handler tự đổi vị trí trong chain"
+            explanation: "Sai vì để handler tự thay đổi vị trí động tùy ý sẽ tạo hành vi khó đoán và gây khó khăn gấp bội khi theo dõi."
+        correctAnswerId: "A"

@@ -1,0 +1,1290 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Interpreter, Grammar và Cây Biểu thức AST"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích của mẫu Interpreter khi cần mô tả và thực thi một ngôn ngữ quy tắc nhỏ như thế nào?"
+        knowledge: "Bản chất của Interpreter Pattern (GoF): ánh xạ từng quy tắc trong văn phạm (grammar) của một Domain-Specific Language (DSL) nhỏ thành một cấu trúc cây đối tượng (Abstract Syntax Tree - AST) và định nghĩa thao tác diễn giải (`interpret`) để đánh giá biểu thức theo ngữ cảnh runtime."
+        answer: |
+          ### 1. Trả lời trực diện
+          Mẫu **Interpreter** cho phép ta định nghĩa một **ngữ pháp (grammar)** cho ngôn ngữ quy tắc nhỏ (DSL) và ánh xạ mỗi luật ngữ pháp thành một lớp nút trong **cây cú pháp trừu tượng (AST)**, từ đó đánh giá biểu thức theo dữ liệu runtime truyền vào qua `Context`.
+
+          ### 2. Cơ chế hoạt động cốt lõi của Interpreter
+          - **Xây dựng Grammar nhỏ gọn:** Mô tả các phép toán và toán hạng được phép dùng (như `AND`, `OR`, `>`, hằng số, biến).
+          - **Biểu diễn bằng cây AST:** Mỗi quy tắc ngữ pháp tương ứng một lớp triển khai giao diện chung `Expression` (nút lá Terminal và nút nhánh Nonterminal).
+          - **Diễn giải theo Context:** Khi gọi `rootExpression.interpret(context)`, các nút đánh giá đệ quy từ gốc xuống lá và kết hợp kết quả trả về.
+          - **Lợi ích chính:** Người vận hành có thể cấu hình công thức hoặc điều kiện nghiệp vụ động mà không phải sửa code và build lại ứng dụng Java.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Biểu diễn quy tắc: (total >= 500000 AND tier == "VIP")
+          Expression rule = new AndExpr(
+              new GreaterOrEqualExpr(new VarExpr("total"), new LiteralExpr(500_000)),
+              new EqualsExpr(new VarExpr("tier"), new LiteralExpr("VIP"))
+          );
+          boolean eligible = rule.interpret(context).asBoolean();
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Giới hạn quy mô văn phạm:** Interpreter phù hợp với DSL nhỏ, ít quy tắc; nếu văn phạm lên tới hàng chục toán tử, vòng lặp hoặc hàm phức tạp, số lượng lớp sẽ bùng nổ — lúc đó nên dùng Parser Generator (ANTLR) hoặc Rule Engine chuyên dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định tình huống nào phù hợp với Interpreter thay vì viết trực tiếp nhiều điều kiện nghiệp vụ ra sao?"
+        knowledge: "Tiêu chí áp dụng Interpreter: quy tắc nghiệp vụ thay đổi linh hoạt theo cấu hình/người dùng ngoài chu kỳ phát hành mã nguồn, văn phạm tương đối nhỏ và ổn định, cần cấu trúc hóa biểu thức động; ngược lại nếu văn phạm quá phức tạp hoặc thay đổi liên tục thì viết code trực tiếp hoặc dùng rule engine sẽ dễ bảo trì hơn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chỉ nên chọn **Interpreter** khi các biểu thức/quy tắc **thay đổi thường xuyên bởi cấu hình hoặc người dùng nghiệp vụ ngoài chu kỳ deploy code**, đồng thời ngữ pháp đủ nhỏ và ổn định; nếu quy tắc cố định hoặc chỉ thay đổi trong code, viết trực tiếp điều kiện Java hoặc dùng Strategy/Specification sẽ gọn và nhanh hơn nhiều.
+
+          ### 2. Bảng so sánh: Viết code trực tiếp vs Interpreter vs Rule Engine
+          | Tiêu chí | Code Java trực tiếp (`if/Strategy`) | Mẫu Interpreter (tự xây DSL nhỏ) | Rule Engine (Drools) / Script Engine |
+          | :--- | :--- | :--- | :--- |
+          | **Ai thay đổi quy tắc?** | Lập trình viên (cần build & deploy) | Chuyên gia nghiệp vụ / Admin qua chuỗi cấu hình | Đội nghiệp vụ với hàng trăm quy tắc liên kết |
+          | **Độ phức tạp văn phạm** | Mọi loại logic Java | Nhỏ, ổn định (lọc, tính giá, điều kiện thưởng) | Lớn, nhiều chuỗi suy diễn/xung đột (Rete) |
+          | **Hiệu năng & An toàn** | Nhanh nhất, an toàn compile-time | Trung bình, dễ kiểm soát sandbox theo allowlist | Tốn bộ nhớ/khởi tạo, cần kiểm soát sandbox kỹ |
+
+          ### 3. Ví dụ minh họa tình huống
+          - **Nên dùng Interpreter:** Hệ thống khuyến mãi cho phép Marketing tự nhập biểu thức lọc đối tượng (`age >= 18 && city == "HN"`) lưu trong DB.
+          - **Không nên dùng Interpreter:** Quy trình tính thuế thu nhập cố định theo luật năm hiện hành -> viết thẳng hàm Java thuần để trình biên dịch kiểm tra kiểu và chạy ở tốc độ tối đa.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Over-engineering:** Đừng tự xây một ngôn ngữ DSL và Parser chỉ vì muốn tránh viết 5 hàm `Specification` bằng Java khi không hề có yêu cầu người dùng cuối tự soạn công thức.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt câu lệnh trong ngôn ngữ miền nghiệp vụ với cấu trúc biểu thức được dùng để biểu diễn nó như thế nào?"
+        knowledge: "Phân tách Surface Syntax (câu chữ quy tắc hướng người dùng miền nghiệp vụ viết, như chuỗi điều kiện khuyến mãi) với Abstract Representation (cấu trúc cây biểu thức AST gồm các nút phép toán và toán hạng trừu tượng loại bỏ chi tiết ký tự phân tách thừa để máy dễ đánh giá)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Câu lệnh trong ngôn ngữ miền (Surface Syntax)** là chuỗi văn bản thân thiện với con người có chứa dấu ngoặc, khoảng trắng, từ khóa; còn **cấu trúc biểu thức (AST)** là dạng biểu diễn cây phân cấp thuần túy bên trong bộ nhớ đã loại bỏ ký tự cú pháp thừa để máy tính đánh giá trực tiếp.
+
+          ### 2. Bảng phân biệt Surface Syntax vs Abstract Syntax Tree (AST)
+          | Khía cạnh | Ngôn ngữ miền (Surface Syntax) | Cây biểu thức (AST) |
+          | :--- | :--- | :--- |
+          | **Mục đích** | Dễ đọc, dễ viết cho người dùng/chuyên gia nghiệp vụ | Dễ duyệt, kiểm tra kiểu và đánh giá đệ quy cho máy |
+          | **Hình thức** | Chuỗi tuyến tính (`"(a + b) * 2"`) | Đồ thị cây đối tượng (`Multiply(Add(a, b), 2)`) |
+          | **Dấu ngoặc & Khoảng trắng** | Bắt buộc có để thể hiện ưu tiên và tách từ | Không cần giữ nút dấu ngoặc — thứ tự lồng nhau trong cây đã thể hiện ưu tiên |
+          | **Tính tiến hóa** | Có thể đổi từ khóa (`&&` thành `AND`) ở Parser | Cấu trúc nút AST giữ nguyên ổn định |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Surface Syntax: `"orderTotal > 1000000 AND (isVip OR hasCoupon)"`
+          - AST tương ứng: `AndExpr(GtExpr(Var("orderTotal"), Lit(1_000_000)), OrExpr(Var("isVip"), Var("hasCoupon")))` — dấu ngoặc biến mất hoàn toàn vì nhánh `OrExpr` đã nằm dưới nhánh phải của `AndExpr`.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lợi ích tách biệt:** Một AST có thể được tạo ra từ nhiều giao diện nhập liệu khác nhau (từ chuỗi DSL gõ tay **hoặc** từ giao diện kéo-thả JSON rule builder trên Web UI) mà phần Evaluator không cần thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng grammar đơn giản cho biểu thức số học có phép cộng, nhân và dấu ngoặc như thế nào?"
+        knowledge: "Biểu diễn văn phạm phi ngữ cảnh (CFG/BNF/EBNF) phân tầng theo độ ưu tiên toán tử để loại bỏ nhập nhằng và đệ quy trái: tách các quy tắc `Expr` (cộng/trừ), `Term` (nhân/chia) và `Factor` (hằng số, biến hoặc biểu thức trong ngoặc `(...)`)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để xây dựng grammar không nhập nhằng cho số học (`+`, `-`, `*`, `/`, `(...)`), ta **phân tầng quy tắc từ độ ưu tiên thấp lên cao** (`Expr -> Term -> Factor`) và viết dưới dạng **lặp (EBNF)** để loại bỏ đệ quy trái (*left-recursion*) cho Recursive Descent Parser.
+
+          ### 2. Văn phạm EBNF phân tầng độ ưu tiên chuẩn
+          ```text
+          Expr   := Term   ( ('+' | '-') Term )*     // Độ ưu tiên thấp nhất, kết hợp trái
+          Term   := Factor ( ('*' | '/') Factor )*   // Độ ưu tiên cao hơn (+, -)
+          Factor := NUMBER | IDENTIFIER | '(' Expr ')' // Nguyên tử & ngoặc có ưu tiên cao nhất
+          ```
+          - **Tại sao phân tầng `Expr -> Term -> Factor`?** Khi gặp `2 + 3 * 4`, `Expr` gọi `Term` cho `2`, thấy `+`, rồi gọi `Term` cho `3 * 4` — buộc phép nhân `3 * 4` kết hợp thành một cây con trước khi cộng với `2`.
+          - **Tại sao viết `Term ('+' Term)*` thay vì `Expr '+' Term`?** Dạng `Expr := Expr '+' Term` bị **đệ quy trái**, khiến Recursive Descent Parser gọi hàm `parseExpr()` vô tận dẫn đến `StackOverflowError`.
+
+          ### 3. Ví dụ minh họa luồng parse `2 + 3 * (4 + 1)`
+          - `parseExpr()` -> `parseTerm()` lấy `2` -> gặp `+` -> gọi `parseTerm()` -> `parseFactor()` lấy `3` -> gặp `*` -> gọi `parseFactor()` gặp `(` -> gọi đệ quy `parseExpr()` cho `4 + 1` -> đóng `)` -> kết quả AST: `Add(2, Mul(3, Add(4, 1)))`.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Câu hỏi follow-up hay gặp:** *"Nếu muốn thêm phép trừ một ngôi (`-x`) thì đặt vào đâu?"* -> Đặt giữa `Term` và `Factor` (tạo tầng `Unary := '-' Unary | Factor`) để `-3 * 4` được hiểu đúng là `(-3) * 4`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vai trò của terminal expression và nonterminal expression trong một cây diễn giải ra sao?"
+        knowledge: "Cấu trúc thành phần của mẫu Interpreter: TerminalExpression đại diện cho nút lá nguyên tử không chứa biểu thức con (như hằng số, biến định danh) tự trả giá trị trực tiếp; NonterminalExpression đại diện cho nút nhánh (như phép cộng, AND, NOT) giữ tham chiếu đến một hoặc nhiều biểu thức con và kết hợp kết quả của chúng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong cây AST của mẫu Interpreter, **TerminalExpression** là các **nút lá nguyên tử** tự trả giá trị ngay (hằng số, biến), còn **NonterminalExpression** là các **nút nhánh tổ hợp** giữ tham chiếu tới một hoặc nhiều biểu thức con để gọi `interpret` đệ quy và kết hợp kết quả theo phép toán.
+
+          ### 2. Bảng so sánh TerminalExpression vs NonterminalExpression
+          | Đặc điểm | TerminalExpression (Nút lá) | NonterminalExpression (Nút nhánh) |
+          | :--- | :--- | :--- |
+          | **Số biểu thức con** | `0` — không chứa `Expression` nào bên trong | `>= 1` (1 cho `NOT`/`UnaryMinus`, 2 cho `Add`/`And`, N cho `InList`) |
+          | **Vai trò trong Grammar** | Đại diện cho token tận cùng (Literal, Variable) | Đại diện cho luật kết hợp toán tử / cú pháp lồng nhau |
+          | **Cách thực thi `interpret`** | Trả hằng số hoặc tra cứu biến trong `Context` | Gọi `child.interpret(ctx)` trên các nút con rồi áp dụng phép toán |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          record LiteralExpr(int value) implements Expr { public int interpret(Context c) { return value; } } // Terminal
+          record VarExpr(String name) implements Expr { public int interpret(Context c) { return c.get(name); } } // Terminal
+          record AddExpr(Expr left, Expr right) implements Expr { // Nonterminal
+              public int interpret(Context c) { return left.interpret(c) + right.interpret(c); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thiết kế Flyweight trên cây:** Nhiều nút Terminal (`LiteralExpr(0)`) và Nonterminal hoàn toàn bất biến — không chứa trạng thái phiên đánh giá nào bên trong, giúp cả cây AST có thể chia sẻ dùng lại cho nhiều thread.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế interface Expression để các nút trong AST có thể đánh giá theo cách nhất quán như thế nào?"
+        knowledge: "Thiết kế hợp đồng trừu tượng `Expression` (hoặc `@FunctionalInterface` / `sealed interface` trong Java hiện đại): định nghĩa phương thức thống nhất như `interpret(Context context)` trả về kiểu giá trị kết quả (hoặc wrapper typed value), bảo đảm tính đa hình để mọi nút lá và nút nhánh được xử lý đồng nhất."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta định nghĩa một **`sealed interface Expression`** (Java hiện đại) với phương thức đa hình duy nhất `Value interpret(EvaluationContext context)`, giúp mọi nút Terminal lẫn Nonterminal đều được đánh giá đồng nhất mà vẫn hỗ trợ pattern matching an toàn khi cần duyệt AST.
+
+          ### 2. Các yếu tố cần cân nhắc khi thiết kế interface `Expression`
+          - **Kiểu trả về tường minh (`Value` thay vì `Object`):** Nếu ngôn ngữ chỉ trả về một kiểu (ví dụ `boolean` cho Specification) có thể dùng `boolean interpret(Context)` hoặc `BigDecimal interpret(Context)`; nếu đa kiểu (số, chuỗi, boolean), dùng `sealed interface Value` thay cho `Object` thô để tránh `ClassCastException`.
+          - **`sealed interface` kết hợp `record`:** Liệt kê rõ các loại nút được phép (`LiteralExpr`, `VarExpr`, `AddExpr`, `AndExpr`...) giúp các bước kiểm tra kiểu tĩnh hoặc pretty-printer dùng `switch` exhaustiveness mà không sợ sót nhánh.
+          - **Bất biến & Không ném checked exception rườm rà:** Giữ chữ ký gọn, ném Runtime Domain Exception có cấu trúc (`EvaluationException`) kèm thông tin nút/vị trí lỗi.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          public sealed interface Expression permits LiteralExpr, VariableExpr, AddExpr, CompareExpr, AndExpr {
+              Value interpret(EvaluationContext context);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Mở rộng nhiều phép duyệt lên AST:** Nếu sau này cần thêm `validateTypes()`, `toPrettyString()`, `countNodes()`, dùng `sealed interface` kết hợp `switch` (hoặc Visitor Pattern) cho phép thêm hành vi mới mà không làm phình interface `Expression` với hàng loạt phương thức mới.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ biểu diễn hằng số, biến và phép cộng thành các lớp expression Java độc lập ra sao?"
+        knowledge: "Áp dụng mô hình hóa hướng đối tượng cho từng luật sinh: `LiteralExpression` đóng gói giá trị hằng bất biến, `VariableExpression` giữ tên biến để tra cứu trong `Context` lúc chạy, và `AddExpression` nhận hai `Expression` con (trái, phải) rồi cộng giá trị trả về từ hai nút con trong `interpret`."
+        answer: |
+          ### 1. Trả lời trực diện
+          Mỗi thành phần ngữ pháp được mô hình hóa thành một **Java `record` bất biến** triển khai `Expression`: `LiteralExpression` giữ giá trị cố định, `VariableExpression` giữ tên biến để tra cứu trong `Context`, và `AddExpression` giữ hai nhánh con `(left, right)` để cộng kết quả đệ quy.
+
+          ### 2. Chi tiết thiết kế từng lớp Expression
+          - **`LiteralExpression` (Terminal):** Kiểm tra khác `null` ngay trong compact constructor, lưu hằng số bất biến và trả về trực tiếp trong `interpret()`.
+          - **`VariableExpression` (Terminal):** Lưu `String name` bất biến; khi `interpret(ctx)` chạy, gọi `ctx.resolve(name)` để lấy giá trị runtime (ném lỗi rõ ràng nếu thiếu biến).
+          - **`AddExpression` (Nonterminal):** Lưu `Expression left` và `Expression right`; trong `interpret(ctx)`, đánh giá `left.interpret(ctx)` và `right.interpret(ctx)`, kiểm tra đúng kiểu số rồi thực hiện phép cộng.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          record LiteralExpr(BigDecimal value) implements Expression {
+              public BigDecimal interpret(Context ctx) { return value; }
+          }
+          record VariableExpr(String name) implements Expression {
+              public BigDecimal interpret(Context ctx) { return ctx.getNumber(name); }
+          }
+          record AddExpr(Expression left, Expression right) implements Expression {
+              public BigDecimal interpret(Context ctx) { return left.interpret(ctx).add(right.interpret(ctx)); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Cảnh giác tràn số nguyên (`int` overflow) hoặc sai số dấu phẩy động (`double`):** Với tính toán tài chính/thưởng điểm, luôn dùng `BigDecimal` hoặc `Math.addExact` trong `AddExpression` thay vì `double` (`0.1 + 0.2 != 0.3`).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ mô tả cách một biểu thức lồng nhau được đánh giá đệ quy từ nút gốc đến các nút con như thế nào?"
+        knowledge: "Cơ chế duyệt cây theo chiều sâu (post-order recursive evaluation): lời gọi `interpret(context)` tại nút gốc ủy quyền xuống các nút con trái/phải cho đến khi chạm tới các nút lá terminal lấy giá trị cụ thể, rồi kết hợp dần kết quả ngược lên các nút cha."
+        answer: |
+          ### 1. Trả lời trực diện
+          Biểu thức lồng nhau được đánh giá theo cơ chế **duyệt cây hậu thứ tự (post-order recursive evaluation)**: lời gọi `interpret(ctx)` đi từ nút gốc xuống các nút con trái/phải cho tới các nút lá Terminal, thu giá trị cụ thể rồi tính ngược dần lên tới nút gốc.
+
+          ### 2. Minh họa từng bước thực thi trên cây `(price + tax) * qty`
+          Cây AST: `Mul(Add(Var("price"), Var("tax")), Var("qty"))` với `Context = {price: 100, tax: 10, qty: 3}`:
+          1. Gọi `Mul.interpret(ctx)` -> ủy quyền tính nhánh trái `Add.interpret(ctx)`.
+          2. `Add.interpret(ctx)` gọi `Var("price").interpret(ctx)` -> trả `100`, rồi `Var("tax").interpret(ctx)` -> trả `10`.
+          3. `Add` cộng hai kết quả con -> trả `110` lên cho `Mul`.
+          4. `Mul` tiếp tục gọi nhánh phải `Var("qty").interpret(ctx)` -> trả `3`.
+          5. `Mul` nhân `110 * 3` -> trả kết quả cuối `330`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Đánh giá lồng nhau:
+          Expression expr = new MulExpr(new AddExpr(new VarExpr("price"), new VarExpr("tax")), new VarExpr("qty"));
+          BigDecimal total = expr.interpret(ctx); // 330
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Ngoại lệ của duyệt post-order — Short-circuit (`AND`/`OR`):** Với `AndExpr` / `OrExpr`, nhánh phải **chỉ được gọi** khi nhánh trái chưa đủ quyết định kết quả (không luôn luôn đánh giá cả hai con trước).
+          - **Rủi ro tràn call-stack:** Nếu cây lồng sâu hàng nghìn tầng, đệ quy JVM sẽ ném `StackOverflowError` -> phải giới hạn độ sâu khi parse hoặc chuyển sang vòng lặp dùng stack trên heap.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt cây cú pháp trừu tượng với chuỗi token đầu vào và kết quả cuối cùng của evaluator ra sao?"
+        knowledge: "Ba tầng biểu diễn trong pipeline thực thi ngôn ngữ: Token Stream là dãy đơn vị từ vựng tuyến tính chưa mang cấu trúc phân cấp; AST là biểu diễn cây phân cấp thể hiện quan hệ toán tử-toán hạng sau khi phân tích cú pháp; Evaluation Result là giá trị đầu ra sau khi thực thi AST trên một `Context` cụ thể."
+        answer: |
+          ### 1. Trả lời trực diện
+          Đây là **3 dạng biểu diễn ở 3 pha khác nhau** trong vòng đời thực thi một biểu thức: **Token Stream** là danh sách từ vựng phẳng do Lexer tách ra, **AST** là cấu trúc cây phân cấp thể hiện ngữ pháp do Parser dựng, còn **Evaluation Result** là giá trị cụ thể khi chạy AST trên một `Context`.
+
+          ### 2. Bảng so sánh 3 biểu diễn
+          | Biểu diễn | Pha sinh ra | Cấu trúc dữ liệu | Phụ thuộc `Context` runtime? | Ví dụ cho `"2 + x * 3"` (với `x=4`) |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Token Stream** | Tokenizer / Lexer | Danh sách tuyến tính `[Token]` | Không | `[NUM(2), PLUS, ID(x), STAR, NUM(3)]` |
+          | **AST** | Parser | Cây phân cấp `Expression` | Không (parse 1 lần, dùng lại nhiều lần) | `Add(Lit(2), Mul(Var("x"), Lit(3)))` |
+          | **Evaluation Result** | Evaluator (`interpret`) | Giá trị `Value` đầu ra | Có (thay đổi theo từng `Context`) | `14` |
+
+          ### 3. Ví dụ minh họa luồng biến đổi
+          ```text
+          String ("2 + x * 3") --[Lexer]--> List<Token> --[Parser]--> AST (tái sử dụng) --[Evaluator + Context{x=4}]--> 14
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lợi ích hiệu năng từ sự tách biệt này:** Bạn có thể chạy `Lexer + Parser` **đúng 1 lần** khi người dùng lưu công thức, cache lại **AST bất biến**, và ở runtime chỉ chạy pha cuối `ast.interpret(context)` hàng triệu lần cho các đơn hàng khác nhau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Context, Kiểu dữ liệu và Đánh giá Biểu thức"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế context chứa giá trị biến và các tham số cần thiết cho quá trình đánh giá như thế nào?"
+        knowledge: "Vai trò và thiết kế của `Context` (EvaluationContext): cung cấp ánh xạ tra cứu biến (như `Map<String, Value>` hoặc getter chuyên biệt theo miền), tham số môi trường/ngữ cảnh chạy (như thời gian hiện tại, cấu hình đánh giá) với giao diện tra cứu rõ ràng tách khỏi nút AST."
+        answer: |
+          ### 1. Trả lời trực diện
+          `EvaluationContext` đóng vai trò **kho tra cứu trạng thái động** cho một lượt đánh giá AST, chứa bảng ánh xạ biến (`Map<String, Value>`), các tham số môi trường cố định (như `Instant evaluatedAt` thay cho đồng hồ hệ thống) và bộ đếm ngân sách thực thi (step budget).
+
+          ### 2. Bốn thành phần chuẩn trong thiết kế `EvaluationContext`
+          - **Bảng biến đã lọc (Scoped Variable Map):** Chỉ nạp những thuộc tính miền được phép đọc (`orderTotal`, `customerTier`), bọc bằng `Map.copyOf(...)` để bất biến khi không có phép gán.
+          - **Hàm an toàn được phê duyệt (Function Registry):** Có thể đặt hàm thuần ở `Evaluator`/`Context` để `CallExpr` tra cứu theo tên.
+          - **Tham số môi trường tất định:** Truyền `Instant now` vào `Context` thay vì để nút AST gọi `Instant.now()`.
+          - **Execution Budget Counter:** Biến đếm `stepsRemaining` theo dõi số nút đã duyệt trong lượt chạy hiện tại để chống biểu thức tiêu tốn CPU vô hạn.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          public final class EvaluationContext {
+              private final Map<String, Value> variables;
+              private final Instant evaluatedAt;
+              private int remainingSteps = 1000;
+              public Value resolve(String name) { ... }
+              public void consumeStep() { if (--remainingSteps < 0) throw new BudgetExceededException(); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Không truyền thẳng đối tượng Domain Entity hoặc Service Repository vào `Context`:** Làm lộ phương thức nhạy cảm hoặc gây side-effect đọc DB giữa lúc đánh giá biểu thức.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định dữ liệu nào nên thuộc context và dữ liệu nào nên là trạng thái riêng của từng nút expression ra sao?"
+        knowledge: "Phân tách dữ liệu tĩnh của biểu thức và dữ liệu động theo phiên đánh giá (tương tự Flyweight): cấu trúc AST, hằng số định sẵn và tên biến/toán tử nằm bất biến trong từng nút Expression; giá trị biến thay đổi theo từng đầu vào, bộ đếm tài nguyên hoặc dữ liệu yêu cầu nằm trong `Context`."
+        answer: |
+          ### 1. Trả lời trực diện
+          Nguyên tắc phân chia giống mẫu **Flyweight**: mọi dữ liệu **tĩnh, bất biến gắn với cấu trúc câu lệnh** (hằng số, tên biến, toán tử, vị trí token) nằm trên **nút AST**; còn mọi dữ liệu **động thay đổi theo từng yêu cầu hoặc trạng thái chạy** (giá trị biến, thời điểm đánh giá, bước đếm ngân sách) nằm trong **`Context`**.
+
+          ### 2. Bảng phân tách Dữ liệu AST vs Dữ liệu Context
+          | Thuộc tính dữ liệu | Nơi lưu giữ | Lý do |
+          | :--- | :--- | :--- |
+          | Hằng số (`500_000`, `"VIP"`), tên biến (`"orderTotal"`), cấu trúc con `(left, right)` | **Nút `Expression` (AST)** | Bất biến, chỉ phụ thuộc chuỗi quy tắc đã parse -> tái sử dụng & cache đa luồng |
+          | Giá trị thực tế của `orderTotal`, `tier`, `evaluatedAt`, `stepCounter` | **`EvaluationContext`** | Thay đổi theo từng đơn hàng/request, mỗi lượt `interpret(ctx)` có một `Context` riêng |
+
+          ### 3. Ví dụ minh họa ngắn
+          - `VariableExpr("discountRate")` giữ tên biến `"discountRate"` bất biến trong AST.
+          - Lượt 1 truyền `Context{discountRate=0.1}`, lượt 2 truyền `Context{discountRate=0.2}` vào **cùng một instance AST** chạy song song trên 2 thread -> kết quả hoàn toàn độc lập, không đụng độ.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lưu kết quả tạm (`cachedValue`) ngay trên field khả biến của nút AST:** Chỉ một dòng `this.lastResult = ...` trên nút AST sẽ phá hủy thread-safety ngay lập tức khi cache AST giữa nhiều request.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát việc một biểu thức làm thay đổi context và ảnh hưởng đến phép đánh giá khác như thế nào?"
+        knowledge: "Kiểm soát tác dụng phụ (Side-effect & Isolation): ưu tiên thiết kế biểu thức thuần (pure evaluation) với `Context` chỉ đọc hoặc bất biến; nếu ngôn ngữ cho phép gán biến/scope cục bộ thì cô lập bằng bản sao context, lexical scope stack hoặc sandbox để tránh ô nhiễm trạng thái giữa các lần chạy."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để một biểu thức không làm ô nhiễm các phép đánh giá khác, mặc định ta thiết kế ngôn ngữ quy tắc **thuần khiết không tác dụng phụ (read-only `Context`)**; nếu DSL có biến cục bộ (`let x = ...`), ta phải cô lập mỗi lượt đánh giá bằng **Context mới hoặc Scope Stack (Lexical Scoping)**.
+
+          ### 2. Hai mức kiểm soát biến đổi Context
+          - **Mức 1 — Pure Expression DSL (Khuyến nghị cho rule nghiệp vụ):** Không hỗ trợ toán tử gán (`=`) vào `Context`; bảng biến trong `Context` là `Collections.unmodifiableMap(...)` nên biểu thức chỉ có thể đọc, không thể sửa dữ liệu của chính nó hay quy tắc kế tiếp.
+          - **Mức 2 — Ngôn ngữ có `let` / biến cục bộ:** Dùng chuỗi scope lồng nhau (**Parent–Child Scope Stack**): ghi biến mới vào frame cục bộ trên cùng, không bao giờ ghi đè lên `Map` biến đầu vào dùng chung; khi thoát khối hoặc kết thúc lượt chạy, frame cục bộ tự bị hủy.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Cô lập phạm vi: mỗi lượt evaluate tạo EvaluationContext mới từ Map bất biến
+          EvaluationContext ctx = EvaluationContext.readOnly(Map.of("total", new NumberValue(500)));
+          // Hoặc khi cần scope con: EvaluationContext child = ctx.pushLocalScope();
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tái sử dụng một `MutableContext` xuyên nhiều quy tắc trong vòng lặp:** Quy tắc 1 lỡ thêm biến tạm `tmp = 10`, quy tắc 2 vô tình đọc trúng `tmp` đó gây lỗi phụ thuộc thứ tự chạy quy tắc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn cách biểu diễn giá trị boolean, số và chuỗi khi một ngôn ngữ có nhiều kiểu dữ liệu ra sao?"
+        knowledge: "Thiết kế hệ thống kiểu giá trị runtime trong Java: thay vì dùng `Object` thô dễ gây `ClassCastException`, sử dụng sealed interface/tagged union (`Value` với `NumberValue`, `BooleanValue`, `StringValue`), `BigDecimal` cho tính toán tiền tệ/chính xác và phương thức truy xuất kiểu an toàn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Thay vì để `interpret()` trả về `Object` thô đầy rủi ro `ClassCastException`, ta mô hình hóa hệ thống giá trị bằng **`sealed interface Value`** (Tagged Union) với các `record` cụ thể (`NumberValue`, `BoolValue`, `TextValue`), dùng `BigDecimal` cho số và cung cấp helper ép kiểu an toàn có thông báo lỗi rõ.
+
+          ### 2. Thiết kế hệ thống kiểu runtime an toàn (Typed Value Hierarchy)
+          - **`NumberValue(BigDecimal value)`:** Dùng `BigDecimal` tránh sai số `double` khi tính tiền/phần trăm.
+          - **`BoolValue(boolean value)`:** Chỉ dùng cho `AND`, `OR`, `NOT` và kết quả so sánh (`>`, `==`).
+          - **`TextValue(String value)`:** Hỗ trợ so sánh chuỗi hoặc kiểm tra tiền tố/hậu tố.
+          - **Truy xuất kiểu tường minh:** Phương thức `asNumber()`, `asBoolean()`, `asText()` ném `TypeMismatchException` với tên kiểu mong đợi vs kiểu thực tế thay vì lỗi JVM thô.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          public sealed interface Value permits NumberValue, BoolValue, TextValue {
+              default BigDecimal asNumber() {
+                  if (this instanceof NumberValue n) return n.value();
+                  throw new TypeMismatchException("Expected NUMBER, got " + getClass().getSimpleName());
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tại sao không dùng `Object` + `instanceof` rời rạc?** `sealed interface` cho phép compiler Java kiểm tra exhaustiveness trong `switch (value)` khi thêm một kiểu mới (như `DateValue` hoặc `ListValue`), không bao giờ quên nhánh xử lý.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tham chiếu đến một biến không tồn tại trong context bằng quy tắc lỗi nào?"
+        knowledge: "Chính sách xử lý biến chưa định nghĩa (Missing Variable Policy): lựa chọn rõ ràng giữa fail-fast (ném ngoại lệ có ngữ cảnh như `UndefinedVariableException` kèm tên biến thay vì trả `null` ngầm) hoặc đánh giá ba giá trị/giá trị mặc định tường minh tùy hợp đồng ngôn ngữ quy tắc."
+        answer: |
+          ### 1. Trả lời trực diện
+          Không bao giờ âm thầm trả `null` (gây `NullPointerException` khó hiểu ở nút cha); mặc định nên áp dụng **Fail-Fast (`UndefinedVariableException` kèm tên biến và vị trí token)**, hoặc dùng **giá trị mặc định tường minh** (`coalesce(x, 0)`) nếu nghiệp vụ cho phép trường tùy chọn.
+
+          ### 2. Bảng lựa chọn chính sách khi biến thiếu trong `Context`
+          | Chính sách | Cơ chế | Khi nào phù hợp |
+          | :--- | :--- | :--- |
+          | **Fail-Fast (Khuyến nghị mặc định)** | Ném `UndefinedVariableException("Biến 'vipLevel' chưa được khai báo")` + kiểm tra tên biến trước từ bảng schema | Quy tắc tính giá, phê duyệt tín dụng, cấu hình admin (dễ phát hiện lỗi gõ nhầm tên biến `totall`) |
+          | **Giá trị mặc định tường minh** | Cho phép cú pháp `default(couponCode, "")` hoặc khai báo schema biến optional | Thuộc tính hồ sơ khách hàng không bắt buộc |
+          | **Logic 3 giá trị (`TRUE/FALSE/UNKNOWN`)** | Biến thiếu tạo kết quả `UNKNOWN` lan truyền qua `AND/OR` | Truy vấn lọc dữ liệu có giá trị khuyết kiểu SQL NULL |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          public Value resolve(String name) {
+              Value v = variables.get(name);
+              if (v == null) throw new UndefinedVariableException("Biến chưa được định nghĩa: " + name);
+              return v;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đánh sai tên biến âm thầm thành `false`:** Nếu thiếu biến `isVip` mà hệ thống tự coi là `false` hoặc `0`, một lỗi chính tả `isVipp == false` trong quy tắc sẽ luôn trả về `true` và gây thiệt hại tài chính âm thầm!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tokenizer, Parser và Mở rộng Ngữ pháp"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tách quá trình phân tích cú pháp khỏi quá trình đánh giá để mỗi phần có thể được kiểm thử riêng như thế nào?"
+        knowledge: "Phân tách trách nhiệm (Separation of Concerns) thành ba pha độc lập: Lexer/Tokenizer (chuỗi -> tokens), Parser (tokens -> AST) và Evaluator (AST + Context -> kết quả); mỗi pha giao tiếp qua cấu trúc dữ liệu rõ ràng nên có thể viết unit test riêng mà không cần dựng toàn bộ luồng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta tách pipeline xử lý ngôn ngữ thành **ba thành phần độc lập có hợp đồng dữ liệu riêng**: `Tokenizer` (`String -> List<Token>`), `Parser` (`List<Token> -> Expression AST`) và `Evaluator` (`Expression + Context -> Value`), để kiểm thử từng phần hoàn toàn tách biệt.
+
+          ### 2. Kiến trúc 3 pha và cách kiểm thử từng pha
+          | Pha | Đầu vào | Đầu ra | Cách unit test độc lập |
+          | :--- | :--- | :--- | :--- |
+          | **1. Tokenizer (Lexer)** | Chuỗi văn bản thô | `List<Token>` (kèm vị trí) | Test tách từ, toán tử kép (`>=`), chuỗi escape, lỗi ký tự lạ mà không cần Parser |
+          | **2. Parser** | `List<Token>` | Cây `Expression` (AST) | Test độ ưu tiên toán tử, dấu ngoặc, lỗi thiếu toán hạng mà không cần `Context` |
+          | **3. Evaluator** | `Expression` + `Context` | `Value` kết quả | Dựng AST bằng tay (hoặc từ Parser), truyền `Context` giả lập để test logic tính toán |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          List<Token> tokens = new Tokenizer("(a + 2) * 3").tokenize(); // Pha 1
+          Expression ast = new Parser(tokens).parse();                   // Pha 2 (test được mà chưa cần giá trị a!)
+          Value result = ast.interpret(EvaluationContext.of("a", 4));    // Pha 3 -> 18
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy vừa đọc chuỗi vừa tính ngay (One-pass string evaluation):** Trộn lẫn parse và evaluate làm mất khả năng validate cú pháp lúc lưu cấu hình, không cache được AST và phải lặp lại việc quét chuỗi ở mỗi lần chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xây dựng tokenizer để nhận diện tên biến, toán tử, hằng số và dấu ngoặc trong một biểu thức ra sao?"
+        knowledge: "Nguyên lý phân tích từ vựng (Lexical Analysis): quét tuần tự chuỗi ký tự, bỏ qua khoảng trắng, nhận diện token theo quy tắc ưu tiên khớp dài nhất (maximal munch, ví dụ `>=` trước `>`), xử lý chuỗi trích dẫn/escape, số thập phân và lưu `Token(type, lexeme, position)`."
+        answer: |
+          ### 1. Trả lời trực diện
+          `Tokenizer` quét chuỗi đầu vào tuần tự từ trái sang phải theo con trỏ chỉ số `pos`, bỏ qua khoảng trắng, áp dụng nguyên tắc **khớp dài nhất (maximal munch)** cho toán tử 2 ký tự (`>=`, `==`, `&&`), phân tích số/chuỗi/định danh và trả về danh sách `Token(type, lexeme, position)`.
+
+          ### 2. Các quy tắc cốt lõi khi thiết kế Tokenizer
+          - **Bỏ qua khoảng trắng nhưng vẫn cập nhật vị trí (`line`, `column`, `offset`):** Để thông báo lỗi chính xác.
+          - **Maximal Munch cho toán tử đa ký tự:** Khi gặp `>`, kiểm tra ký tự kế tiếp (`peek`) có phải `=` không để tạo `GTE (>=)` thay vì `GT (>)` + `ASSIGN (=)`.
+          - **Nhận diện số (`123`, `45.67`):** Đọc liên tiếp chữ số và tối đa một dấu chấm thập phân theo sau bởi chữ số.
+          - **Nhận diện định danh & từ khóa:** Đọc chữ cái/gạch dưới/số -> đối chiếu bảng từ khóa (`AND`, `OR`, `NOT`, `true`, `false`); nếu không trùng thì là `IDENTIFIER` (tên biến).
+          - **Chuỗi trích dẫn (`"..."`):** Xử lý escape (`\"`, `\\`) và báo lỗi ngay nếu chạm cuối chuỗi mà chưa thấy dấu ngoặc kép đóng.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          record Token(TokenType type, String lexeme, int pos) {}
+          // Trong vòng quét ký tự:
+          if (c == '>' && matchNext('=')) emit(TokenType.GTE, ">=", startPos);
+          else if (c == '>') emit(TokenType.GT, ">", startPos);
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy kết thúc luồng không có `EOF` token:** Luôn thêm một `Token(EOF, "", length)` ở cuối danh sách để Parser kiểm tra hết biểu thức sạch sẽ mà không cần kiểm tra `index < tokens.size()` rải rác khắp nơi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt lỗi token không hợp lệ với lỗi cấu trúc grammar khi đọc dữ liệu đầu vào như thế nào?"
+        knowledge: "Phân biệt hai tầng lỗi biên dịch: Lexical Error xảy ra ở pha Tokenizer khi gặp ký tự lạ hoặc chuỗi chưa đóng ngoặc kép (`\"abc`); Syntax/Parse Error xảy ra ở pha Parser khi token hợp lệ nhưng sắp xếp sai trật tự văn phạm (như thiếu toán hạng, ngoặc không khớp)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Lexical Error (Lỗi từ vựng)** xảy ra ở pha `Tokenizer` khi ký tự đầu vào không thể ghép thành bất kỳ token hợp lệ nào của ngôn ngữ; còn **Syntax / Parse Error (Lỗi cú pháp)** xảy ra ở pha `Parser` khi từng token đều hợp lệ nhưng thứ tự sắp xếp vi phạm luật văn phạm.
+
+          ### 2. Bảng phân biệt Lexical Error vs Syntax Error
+          | Loại lỗi | Pha phát hiện | Nguyên nhân điển hình | Ví dụ minh họa |
+          | :--- | :--- | :--- | :--- |
+          | **Lexical Error** | `Tokenizer` | Ký tự không thuộc bảng chữ cái DSL, chuỗi chưa đóng `"`, số sai định dạng `12.3.4` | `"total > 100 @ VIP"` (ký tự `@` lạ), `"tier == \"VIP"` (thiếu `"` đóng) |
+          | **Syntax / Parse Error** | `Parser` | Token hợp lệ nhưng sai cấu trúc ngữ pháp: thiếu toán hạng, thiếu ngoặc đóng, 2 toán tử liền nhau | `"total > * 100"`, `"(a + b"`, `"10 20"` |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // LexicalError("Ký tự không hợp lệ '@' tại vị trí 12") -> ném ở Tokenizer
+          // ParseException("Kỳ vọng biểu thức sau '+', gặp ')' tại vị trí 7") -> ném ở Parser
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đừng trộn hai ngoại lệ thành một thông báo chung `"Invalid rule"`:** Phân tách rõ `LexicalException` và `SyntaxException` (kèm `position` và `expectedToken`) giúp người dùng phân biệt ngay họ gõ nhầm ký tự lạ hay quên đóng ngoặc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế parser để tạo AST từ chuỗi biểu thức có nhiều cấp ưu tiên toán tử như thế nào?"
+        knowledge: "Kỹ thuật xây dựng parser tôn trọng độ ưu tiên toán tử: dùng Recursive Descent Parser phân tầng hàm theo từng mức ưu tiên (từ thấp đến cao: OR -> AND -> so sánh -> cộng/trừ -> nhân/chia -> một ngôi -> biểu thức nguyên tử/ngoặc) hoặc thuật toán Shunting-Yard / Pratt Parsing."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta sử dụng **Recursive Descent Parser phân tầng hàm theo thứ tự ưu tiên từ thấp đến cao** (hoặc **Pratt Parser / Shunting-Yard**): mỗi cấp ưu tiên là một phương thức riêng, trong đó hàm cấp thấp hơn luôn gọi hàm cấp cao hơn để lấy toán hạng.
+
+          ### 2. Thang ưu tiên toán tử chuẩn trong Recursive Descent Parser
+          Từ thấp nhất (ở trên, gần gốc cây AST) đến cao nhất (ở dưới, gần lá):
+          1. `parseOr()` -> xử lý `OR` / `||`
+          2. `parseAnd()` -> xử lý `AND` / `&&`
+          3. `parseComparison()` -> xử lý `==`, `!=`, `>`, `>=`, `<`, `<=`
+          4. `parseAdditive()` -> xử lý `+`, `-`
+          5. `parseMultiplicative()` -> xử lý `*`, `/`
+          6. `parseUnary()` -> xử lý `!`, `-` một ngôi
+          7. `parsePrimary()` -> số, chuỗi, biến hoặc `'(' parseOr() ')'`
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          Expression parseAdditive() {
+              Expression expr = parseMultiplicative(); // Nhân/chia được ưu tiên gom trước!
+              while (match(PLUS, MINUS)) {
+                  Token op = previous();
+                  expr = new BinaryExpr(expr, op.type(), parseMultiplicative());
+              }
+              return expr;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên kiểm tra token dư sau khi `parseOr()` xong:** Nếu input là `"1 + 2 )"`, `parseOr()` dừng ở `1 + 2` và trả thành công nếu bạn quên khẳng định `expect(TokenType.EOF)` ở cuối phương thức `parse()`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý tính kết hợp trái hoặc phải của toán tử khi tạo cây cú pháp ra sao?"
+        knowledge: "Cơ chế kiểm soát Associativity trong parser: phép toán kết hợp trái (như `-`, `/`) dùng vòng lặp `while` nối các nút con bên trái để xây cây nghiêng trái; phép toán kết hợp phải (như lũy thừa `^` hay gán) dùng lời gọi đệ quy cho nhánh phải."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong Recursive Descent Parser, **kết hợp trái (left-associative)** như `-`, `/`, `+` được cài bằng **vòng lặp `while`** nối nút vừa tạo làm con trái; còn **kết hợp phải (right-associative)** như lũy thừa `^` được cài bằng **lời gọi đệ quy chính hàm đó** cho nhánh phải.
+
+          ### 2. So sánh Kết hợp Trái vs Kết hợp Phải
+          | Tính chất | Toán tử điển hình | Cách viết trong Parser | Cây AST tạo ra cho `a op b op c` |
+          | :--- | :--- | :--- | :--- |
+          | **Kết hợp trái (Left)** | `+`, `-`, `*`, `/`, `&&`, `||` | Vòng lặp `while (match(OP)) { expr = Node(expr, op, nextLevel()); }` | `Op(Op(a, b), c)` -> `(10 - 3) - 2 = 5` |
+          | **Kết hợp phải (Right)** | `^` (lũy thừa), toán tử gán `=` | Lệnh `if (match(OP)) { return Node(left, op, sameLevel()); }` | `Op(a, Op(b, c))` -> `2 ^ (3 ^ 2) = 512` |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Left-associative: 10 - 3 - 2 => Sub(Sub(10, 3), 2) = 5
+          Expression left = parseMul();
+          while (match(MINUS)) { left = new SubExpr(left, parseMul()); }
+
+          // Right-associative: 2 ^ 3 ^ 2 => Pow(2, Pow(3, 2)) = 512
+          Expression base = parseUnary();
+          if (match(CARET)) { return new PowExpr(base, parsePower()); } // Gọi đệ quy chính parsePower()!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lỗi kinh điển với phép trừ:** Nếu dùng đệ quy nhánh phải cho `-`, biểu thức `10 - 3 - 2` sẽ bị hiểu thành `10 - (3 - 2) = 9` thay vì `5`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt phương pháp phân tích đệ quy xuống với việc dùng thư viện parser cho một ngôn ngữ nhỏ như thế nào?"
+        knowledge: "Đánh đổi giữa hand-written Recursive Descent Parser (không phụ thuộc thư viện ngoài, dễ kiểm soát thông báo lỗi và tùy biến cho DSL nhỏ) và Parser Generator (như ANTLR: sinh mã từ file grammar, phù hợp ngôn ngữ phức tạp, tránh lỗi thủ công nhưng thêm bước build và phụ thuộc runtime)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Với một DSL nhỏ gọn (< 15–20 luật ngữ pháp), **Recursive Descent Parser viết tay** nhẹ nhàng, không kéo thêm thư viện ngoài và dễ tùy biến thông báo lỗi tiếng Việt/nghiệp vụ; còn **Parser Generator (như ANTLR)** phù hợp khi ngôn ngữ lớn, phức tạp và thay đổi ngữ pháp thường xuyên.
+
+          ### 2. Bảng so sánh Hand-written Parser vs Parser Generator (ANTLR)
+          | Tiêu chí | Recursive Descent viết tay | Parser Generator (ANTLR / JavaCC) |
+          | :--- | :--- | :--- |
+          | **Phụ thuộc & Build** | 0 thư viện ngoài, compile trực tiếp cùng Java core | Thêm plugin sinh code trong Maven/Gradle + runtime dependency |
+          | **Thông báo lỗi cho người dùng** | Tùy biến cực dễ theo ngữ cảnh nghiệp vụ | Cần viết ErrorListener tùy chỉnh để làm thân thiện hơn |
+          | **Độ phức tạp ngữ pháp** | Tốt cho biểu thức, điều kiện, công thức nhỏ | Xử lý trơn tru hàng trăm quy tắc, câu lệnh phức tạp, đệ quy trái tự động |
+          | **Chi phí bảo trì** | Dễ đọc với dev Java bình thường nếu giữ nhỏ | Cần biết cú pháp `.g4` và quy trình Visitor/Listener của ANTLR |
+
+          ### 3. Ví dụ minh họa lựa chọn
+          - **Dùng Recursive Descent viết tay:** Ngôn ngữ lọc điều kiện khuyến mãi (`amount > 100 AND tier == "GOLD"`).
+          - **Dùng ANTLR:** Xây bộ biên dịch mini-SQL hỗ trợ `SELECT ... JOIN ... GROUP BY ... HAVING ... WINDOW`.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý bảo mật phụ thuộc:** Trong lõi ứng dụng Hexagonal/DDD, Recursive Descent viết tay bằng Java thuần giúp giữ module `core` không phụ thuộc bất kỳ thư viện bên thứ ba nào.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm tra cú pháp của biểu thức mà không thực thi các thao tác nghiệp vụ bên trong ra sao?"
+        knowledge: "Tách pha Parse/Validate khỏi pha Execute: chạy Tokenizer và Parser (cộng kiểm tra ngữ nghĩa tĩnh nếu có) để dựng AST và xác nhận hợp lệ cú pháp ngay khi người dùng lưu cấu hình, hoàn toàn không gọi `interpret(context)` nên không kích hoạt đánh giá hay tác dụng phụ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Vì **Parsing** và **Evaluation** được tách thành hai pha độc lập, khi người dùng nhập và bấm Lưu quy tắc, ta chỉ chạy **`Tokenizer -> Parser -> StaticSemanticValidator`** để dựng và kiểm tra cây AST, **tuyệt đối không gọi `interpret(context)`**.
+
+          ### 2. Các bước xác thực quy tắc trước khi lưu (Dry Validation)
+          1. **Lexical & Syntax Parse:** Chạy `new Parser(new Tokenizer(rawRule).tokenize()).parse()` -> bắt mọi lỗi ký tự lạ, thiếu ngoặc, sai toán tử.
+          2. **Static Semantic Check (Duyệt AST không cần giá trị thật):**
+             - Kiểm tra tên biến trong `VariableExpr` có nằm trong danh sách schema cho phép (`allowedVariables`) hay không.
+             - Kiểm tra tên hàm trong `CallExpr` có thuộc whitelist hay không.
+             - Kiểm tra độ sâu AST `<= maxDepth` và tương thích kiểu tĩnh (ví dụ không cộng `Text` với `Boolean`).
+          3. **Lưu ý không chạm `Context` runtime:** Toàn bộ kiểm tra trên chỉ đọc cấu trúc cây AST tĩnh, không gọi hàm nghiệp vụ hay đọc DB dữ liệu khách hàng.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Khi Admin lưu cấu hình rule:
+          Expression ast = parser.parse(ruleText);     // Kiểm tra cú pháp
+          staticValidator.validate(ast, ruleSchema);   // Kiểm tra biến/kiểu/độ sâu -> KHÔNG gọi interpret()!
+          ruleRepository.save(ruleText);
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Test cú pháp bằng cách chạy `interpret` với Context rỗng":** Cách làm này vừa có thể bỏ sót nhánh `short-circuit` bên phải (không được kiểm tra nếu nhánh trái đã quyết định kết quả), vừa nguy hiểm nếu biểu thức có hàm phát tác dụng phụ.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế thông báo lỗi có vị trí ký tự hoặc token để người viết quy tắc sửa cú pháp dễ dàng như thế nào?"
+        knowledge: "Gắn metadata vị trí (line, column, offset, length) vào từng `Token` và nút AST ngay từ Tokenizer; khi parser hoặc validator gặp lỗi, báo rõ vị trí chính xác, token gặp phải và token kỳ vọng (kèm trích đoạn dòng lỗi) để chẩn đoán nhanh."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta lưu **tọa độ vị trí (`line`, `column`, `offset`, `length`)** ngay trong mỗi `Token` do `Tokenizer` tạo ra và truyền xuống các nút AST; khi `Parser` hoặc `Validator` phát hiện lỗi, nó dựng thông báo chứa **vị trí chính xác, token thực tế gặp phải, token kỳ vọng và đoạn trích dòng lỗi**.
+
+          ### 2. Cấu trúc thông báo lỗi thân thiện cho người viết quy tắc
+          - **Lưu vị trí ở cấp `Token` & `AST Node`:** `record Token(TokenType type, String lexeme, int line, int col, int offset)`.
+          - **Thông tin bắt buộc khi ném `RuleSyntaxException`:**
+            - Tọa độ (`line`, `col`) hoặc chỉ mục ký tự (`offset`).
+            - Trích đoạn chuỗi quanh điểm lỗi kèm dấu chỉ `^`.
+            - Lý do cụ thể: *"Tại vị trí cột 18: kỳ vọng ')' hoặc toán tử, nhưng gặp 'VIP'"*.
+          - **Bảo toàn vị trí lên AST:** Ngay cả lỗi ở pha sau (như `TypeMismatch` hay `DivideByZero` ở pha kiểm tra kiểu/đánh giá) cũng chỉ ra được chính xác vị trí phép chia hoặc toán hạng sai trong chuỗi gốc.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Lỗi cấu trúc thân thiện:
+          // Parse error at line 1, col 15: expected ')' before 'AND'
+          //   (total > 100 AND tier == "VIP"
+          //                ^^^
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy báo lỗi chỉ theo `tokenIndex` nội bộ:** Người dùng viết chuỗi văn bản không biết "token số 7" là ở đâu — luôn quy đổi ra `column`/`offset` trên chuỗi gốc mà người dùng đã nhập.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định khi nào cần bước kiểm tra kiểu dữ liệu trước khi evaluator chạy như thế nào?"
+        knowledge: "Phân biệt Static Type Checking (duyệt AST đối chiếu bảng khai báo kiểu biến và chữ ký toán tử trước khi lưu/chạy) với Dynamic Checking lúc thực thi: cần kiểm tra kiểu trước khi chạy khi quy tắc được cấu hình lâu dài để phát hiện lỗi sớm (như cộng chuỗi với boolean) thay vì đợi đến lúc giao dịch thật."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta cần bổ sung bước **Static Type Checking (duyệt AST trước khi đánh giá)** bất cứ khi nào quy tắc được **lưu cấu hình lâu dài hoặc có nhánh điều kiện `if/OR/AND` ít khi chạy tới**, để phát hiện lỗi sai kiểu (`"abc" + true`, `age > "VIP"`) ngay lúc lưu thay vì chờ nổ lỗi trên giao dịch thật của khách hàng.
+
+          ### 2. So sánh Static Type Checking vs Dynamic Runtime Checking
+          | Tiêu chí | Kiểm tra kiểu tĩnh (Pre-eval Type Checker) | Kiểm tra kiểu động (Dynamic trong `interpret`) |
+          | :--- | :--- | :--- |
+          | **Thời điểm bắt lỗi** | Ngay lúc Admin bấm Lưu quy tắc (compile/validate time) | Chỉ khi giao dịch thật đi đúng vào nhánh AST đó |
+          | **Bao phủ nhánh short-circuit** | Kiểm tra **100% mọi nhánh** kể cả nhánh phải của `false AND (...)` | Dễ bỏ sót lỗi trong nhánh không được đánh giá |
+          | **Điều kiện cần** | Phải biết trước bảng kiểu của biến (`Schema: {age: NUMBER, tier: TEXT}`) | Không cần khai báo schema biến trước |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Quy tắc: (isVip == true) OR (total > "1000")
+          // Nếu chỉ check động lúc chạy: khách VIP luôn short-circuit bỏ qua nhánh phải nên không phát hiện lỗi!
+          // Static TypeChecker duyệt toàn cây AST -> bắt ngay lỗi: `>` không nhận (NUMBER, TEXT).
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lệ thuộc vào Dynamic Checking với `short-circuit`:** Rất nhiều lỗi sai kiểu ở nhánh `OR` phải nằm im hàng tháng trời cho tới một ngày dữ liệu khách hàng làm nhánh trái trả về `false` mới kích hoạt lỗi trên production.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý phép so sánh giữa các giá trị khác kiểu mà không tự động chuyển đổi gây sai nghĩa nghiệp vụ ra sao?"
+        knowledge: "Nguyên tắc Strong Typing trong Evaluator: từ chối ép kiểu ngầm (implicit coercion như so sánh chuỗi `'10'` với số `2` hay boolean với số) bằng cách kiểm tra tương thích kiểu tường minh tại nút so sánh và ném lỗi kiểu dữ liệu rõ ràng, hoặc buộc viết hàm chuyển đổi tường minh."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng **Strong Typing (kiểm tra kiểu chặt chẽ)** và **từ chối tuyệt đối ép kiểu ngầm (no implicit coercion)**: các toán tử so sánh (`>`, `<`, `==`) phải kiểm tra hai vế cùng kiểu tương thích và ném `TypeMismatchException` nếu khác kiểu, buộc người viết quy tắc dùng hàm chuyển đổi tường minh nếu thực sự cần.
+
+          ### 2. Tại sao ép kiểu ngầm gây tai họa nghiệp vụ?
+          - **So sánh chuỗi vs số:** Nếu tự ép số thành chuỗi để so sánh, `"100" < "20"` trả về `true` (theo thứ tự từ điển `'1' < '2'`) -> khách mua đơn `100.000đ` bị xếp thấp hơn `20.000đ`!
+          - **So sánh `==` giữa `"0"` và `false` hay `""`:** Dễ khiến điều kiện kiểm tra khuyến mãi khớp nhầm một cách khó hiểu (tương tự bẫy `==` trong JS/PHP).
+          - **Giải pháp chuẩn:**
+            - `>`, `>=`, `<`, `<=`: chỉ chấp nhận `NumberValue` với `NumberValue` (hoặc `DateValue` với `DateValue`).
+            - `==`, `!=`: chỉ so sánh khi hai vế cùng kiểu (`TextValue` với `TextValue`, `NumberValue` với `NumberValue` dùng `compareTo() == 0` cho `BigDecimal`).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Trong CompareExpr.interpret(ctx):
+          if (left instanceof NumberValue l && right instanceof NumberValue r) {
+              return new BoolValue(l.value().compareTo(r.value()) > 0);
+          }
+          throw new TypeMismatchException("Không thể so sánh '>' giữa " + left.type() + " và " + right.type());
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy `BigDecimal.equals()` trong Java:** `new BigDecimal("10.0").equals(new BigDecimal("10"))` trả về `false` vì khác scale -> luôn dùng `compareTo() == 0` khi hiện thực `==` cho số thập phân!
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế các phép toán AND và OR có cơ chế short-circuit mà vẫn bảo toàn ngữ nghĩa biểu thức như thế nào?"
+        knowledge: "Cơ chế Lazy/Short-circuit Evaluation trong `AndExpression` và `OrExpression`: đánh giá nhánh trái trước, chỉ gọi `right.interpret(context)` khi nhánh trái chưa đủ quyết định kết quả cuối cùng, đồng thời kiểm tra hợp lệ kiểu boolean của nhánh được đánh giá (hoặc kiểm tra kiểu tĩnh trước đó)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trong `AndExpression` và `OrExpression`, ta chỉ gọi `left.interpret(ctx)` trước: nếu nhánh trái đã đủ kết luận (`false` với `AND`, `true` với `OR`), **không gọi `right.interpret(ctx)`** (short-circuit), đồng thời kết hợp **kiểm tra kiểu tĩnh** trước khi chạy để nhánh phải dù không chạy vẫn đảm bảo đúng kiểu boolean.
+
+          ### 2. Cơ chế Short-Circuit chuẩn trong AST
+          - **`AndExpr(left, right)`:**
+            1. Đánh giá `boolean l = left.interpret(ctx).asBoolean();` (đảm bảo kiểm tra kiểu boolean của vế trái).
+            2. Nếu `!l` -> trả ngay `BoolValue.FALSE` (bỏ qua vế phải).
+            3. Nếu `l` -> trả về `new BoolValue(right.interpret(ctx).asBoolean())`.
+          - **`OrExpr(left, right)`:**
+            1. Đánh giá `boolean l = left.interpret(ctx).asBoolean();`.
+            2. Nếu `l` -> trả ngay `BoolValue.TRUE`.
+            3. Nếu `!l` -> trả về `new BoolValue(right.interpret(ctx).asBoolean())`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Short-circuit giúp tránh lỗi chia cho 0 hoặc tiết kiệm chi phí đánh giá nhánh phải:
+          // "qty > 0 AND (total / qty) >= 50000"
+          public Value interpret(EvaluationContext ctx) {
+              if (!left.interpret(ctx).asBoolean()) return BoolValue.FALSE; // qty == 0 -> dừng ngay!
+              return new BoolValue(right.interpret(ctx).asBoolean());
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý không tính trước cả hai tham số:** Một lỗi phổ biến là viết `boolean l = ...; boolean r = ...; return l && r;` — viết như vậy đánh giá hăng hái cả `right` trước khi xét `&&`, làm mất hoàn toàn cơ chế short-circuit (và nổ lỗi chia 0 ở ví dụ trên!).
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ bổ sung phép phủ định và so sánh vào grammar mà không phá vỡ các biểu thức hợp lệ cũ ra sao?"
+        knowledge: "Mở rộng grammar tương thích ngược: chèn tầng ưu tiên mới đúng vị trí (phủ định một ngôi `!` ở mức cao hơn phép so sánh, phép so sánh `==`, `>`, `<` nằm giữa logic AND/OR và số học), kiểm tra không đụng độ ký tự với tên định danh hiện có và chạy bộ test hồi quy cho toàn bộ quy tắc cũ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để bổ sung phép phủ định (`!` / `NOT`) và so sánh (`==`, `>`, `<`) mà giữ nguyên tương thích ngược, ta **chèn các tầng ưu tiên mới vào đúng vị trí chuẩn trong Grammar**, kiểm tra xung đột từ khóa trong `Tokenizer` và chạy bộ **Golden Regression Test** trên toàn bộ quy tắc cũ.
+
+          ### 2. Quy tắc chèn tầng ưu tiên đúng chuẩn tương thích ngược
+          - **Thang ưu tiên chuẩn sau khi mở rộng:** `OR` < `AND` < `Comparison (==, !=, >, >=, <, <=)` < `Additive (+, -)` < `Multiplicative (*, /)` < `Unary (!, NOT, -)` < `Primary`.
+          - **Lưu ý vị trí của `!` (Unary):** Đặt cao hơn so sánh hoặc tách rõ `NOT` logic (`NOT (a > 5)`) tùy thiết kế, tránh trường hợp `!a > 5` bị hiểu nhầm thành `(!a) > 5` gây lỗi kiểu nếu người dùng quên ngoặc — giải pháp an toàn nhất là để `NOT` có thể nằm ở tầng giữa `AND` và `Comparison` (như SQL: `NOT a > 5` là `NOT (a > 5)`) hoặc quy định rõ trong tài liệu DSL!
+          - **Không chiếm dụng tên biến đang dùng làm từ khóa mới:** Nếu các rule cũ đang có biến tên là `not` (chữ thường), chỉ coi `NOT` (hoặc giữ case-sensitive / cú pháp `!`) là toán tử để không làm gãy rule cũ.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```text
+          OrExpr   := AndExpr ( 'OR' AndExpr )*
+          AndExpr  := NotExpr ( 'AND' NotExpr )*
+          NotExpr  := 'NOT' NotExpr | CompareExpr   // Giúp `NOT a > 5` hiểu là `NOT (a > 5)` tự nhiên!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy thay đổi độ ưu tiên làm thay đổi kết quả rule cũ:** Luôn trích xuất toàn bộ rule cũ đang lưu trong DB chạy qua bộ test so sánh trước/sau nâng cấp grammar để bảo đảm `0` hồi quy.
+        readmeRelated:
+          anchorList: []
+      - index: 12
+        question: "Bạn sẽ thiết kế một quy tắc kiểm tra điều kiện giảm giá bằng cách kết hợp các biểu thức nhỏ như thế nào?"
+        knowledge: "Nguyên lý Compositional Design của Interpreter (tương tự Specification Pattern): xây các biểu thức điều kiện nhỏ độc lập (so sánh hạng thành viên, tổng giá trị đơn hàng, mã chiến dịch) rồi kết hợp bằng các NonterminalExpression logic (`AND`, `OR`, `NOT`) thành cây quy tắc giảm giá linh hoạt."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng **thiết kế tổ hợp (Compositional Design)** kết hợp giữa **Interpreter** và **Specification Pattern**: chia điều kiện giảm giá thành các biểu thức lá nguyên tử nhỏ (`TierEquals`, `MinOrderTotal`, `CategoryIn`) rồi ghép lại bằng các nút tổ hợp `AndExpr`, `OrExpr`, `NotExpr`.
+
+          ### 2. Cách tổ chức hệ thống biểu thức điều kiện giảm giá
+          - **Các nút điều kiện nhỏ (Terminal / Domain Predicates):**
+            - `CompareExpr(Var("orderTotal"), GTE, Lit(500_000))`
+            - `CompareExpr(Var("memberTier"), EQ, Lit("GOLD"))`
+            - `InListExpr(Var("category"), List.of("ELECTRONICS", "BOOKS"))`
+          - **Các nút kết hợp logic (Nonterminal):** `AndExpr`, `OrExpr`, `NotExpr` cho phép tạo ra mọi tổ hợp phức tạp từ các khối xây dựng cơ bản.
+          - **Đánh giá trên `OrderContext`:** Mỗi chiến dịch giảm giá giữ một cây AST đã parse sẵn, khi tính giỏ hàng chỉ gọi `discountRuleAst.interpret(orderContext)`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Quy tắc: (memberTier == "GOLD" OR orderTotal >= 1_000_000) AND NOT isBlacklisted
+          Expression promoRule = new AndExpr(
+              new OrExpr(eq("memberTier", "GOLD"), gte("orderTotal", 1_000_000)),
+              new NotExpr(varBool("isBlacklisted"))
+          );
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Giải thích nguyên nhân không được giảm giá:** Có thể thêm phương thức phụ trợ (hoặc Visitor) chỉ ra nhánh nào trong cây AST đã trả về `false` để CSKH giải thích rõ lý do cho khách hàng.
+        readmeRelated:
+          anchorList: []
+      - index: 13
+        question: "Bạn sẽ phân biệt ngữ nghĩa của ngôn ngữ biểu thức với cách parser sắp xếp các nút trong cây ra sao?"
+        knowledge: "Phân tách cấu trúc cú pháp (Syntax/AST shape do parser quyết định thứ tự kết hợp và ưu tiên toán tử) với ngữ nghĩa thực thi (Semantics do evaluator định nghĩa ý nghĩa phép toán, xử lý làm tròn, short-circuit, xử lý null và quy tắc miền trên cây đó)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Cấu trúc cú pháp (Syntax / AST shape)** do `Parser` quyết định — nó chỉ sắp xếp *cây con nào nhóm với cây con nào* (ưu tiên và kết hợp toán tử); còn **Ngữ nghĩa (Semantics)** do `Evaluator` quyết định — định nghĩa *cây đó tính toán thế nào* (short-circuit, làm tròn tiền, kiểm tra kiểu, xử lý chia cho 0).
+
+          ### 2. Bảng phân tách Syntax vs Semantics
+          | Khía cạnh | Cấu trúc cây (Syntax — do Parser lo) | Ngữ nghĩa thực thi (Semantics — do Evaluator lo) |
+          | :--- | :--- | :--- |
+          | **Câu hỏi trả lời** | *"Toán tử nào gắn với toán hạng nào?"* | *"Phép toán này tính ra giá trị gì và tuân theo luật nào?"* |
+          | **Ví dụ cụ thể** | `2 + 3 * 4` -> `Add(2, Mul(3, 4))` | Phép `/` chia theo `RoundingMode.HALF_UP`, `scale=2`; `AND` chạy short-circuit |
+          | **Khi thay đổi** | Đổi ký hiệu cú pháp (`&&` thành `AND`) chỉ sửa Lexer/Parser | Đổi luật làm tròn hay xử lý thiếu biến chỉ sửa Evaluator, AST giữ nguyên |
+
+          ### 3. Ví dụ minh họa ngắn
+          - Cùng một cây AST `DivExpr(Var("a"), Var("b"))`:
+            - Parser chỉ tạo nút `Div(a, b)` (Syntax).
+            - Evaluator quyết định `b == 0` thì ném lỗi, và kết quả làm tròn `BigDecimal` với `RoundingMode.HALF_UP` (Semantics).
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nguyên tắc thiết kế sạch:** Không nhét logic tính toán nghiệp vụ (như làm tròn hay gọi hàm rút gọn hằng số) vào lúc `Parser` đang dựng nút nếu chưa tách riêng pha tối ưu; giữ Parser chỉ làm nhiệm vụ dựng đúng cấu trúc cây.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "An toàn Thực thi, Giới hạn Tài nguyên và Hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý một biểu thức có nhiều dấu ngoặc và độ sâu lồng nhau lớn mà vẫn tránh tràn ngăn xếp như thế nào?"
+        knowledge: "Phòng ngừa `StackOverflowError` khi parse và evaluate cây sâu: đặt giới hạn độ sâu lồng ngoặc/AST tối đa ngay từ pha parse, hoặc chuyển đổi đánh giá từ đệ quy call-stack sang duyệt lặp dùng stack tường minh trên heap (iterative AST evaluation / bytecode VM)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để chống `StackOverflowError` khi biểu thức lồng hàng nghìn dấu ngoặc, ta kết hợp **giới hạn độ sâu tối đa (`maxDepth`) ngay trong Parser** để chặn đầu vào độc hại từ sớm, và khi cần hỗ trợ biểu thức rất sâu thì chuyển cả Parser/Evaluator sang **duyệt lặp dùng `Deque` trên Heap** thay cho đệ quy call-stack của JVM.
+
+          ### 2. Hai giải pháp chống tràn Stack
+          - **Biện pháp 1 — Giới hạn độ sâu AST (`maxAstDepth`, ví dụ `64` tầng):**
+            - Truyền biến `depth` tăng mỗi khi vào `'('` hoặc toán tử một ngôi đệ quy trong Parser; nếu `depth > maxDepth`, ném `ExpressionTooDeepException` ngay lập tức.
+          - **Biện pháp 2 — Đánh giá lặp trên Heap (Shunting-Yard -> RPN Stack VM):**
+            - Chuyển AST (hoặc token) thành dạng hậu tố (**Reverse Polish Notation - RPN**) bằng thuật toán Shunting-Yard rồi đánh giá bằng vòng lặp `for` với `Deque<Value>` trên Heap -> hoàn toàn không dùng đệ quy JVM!
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Giới hạn độ sâu trong Recursive Descent Parser:
+          Expression parsePrimary(int depth) {
+              if (depth > MAX_AST_DEPTH) throw new ExpressionTooDeepException("Vượt quá độ sâu " + MAX_AST_DEPTH);
+              if (match(LPAREN)) { Expression inner = parseOr(depth + 1); expect(RPAREN); return inner; }
+              ...
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ giới hạn ở Evaluator mà quên Parser:** Một chuỗi `"((((... (10.000 ngoặc) ...))))"` sẽ làm tràn stack ngay ở pha `Parser` trước khi kịp chạy tới `Evaluator` -> bắt buộc phải kiểm soát độ sâu ở **cả Parser lẫn Evaluator**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giới hạn độ dài chuỗi, số token và độ sâu AST khi nhận quy tắc từ nguồn không tin cậy ra sao?"
+        knowledge: "Cơ chế Defense-in-Depth chống tấn công DoS đầu vào: kiểm tra kích thước chuỗi đầu vào trước khi tokenize, đặt ngưỡng tối đa cho số lượng token trong Lexer và theo dõi biến `depth` tăng/giảm trong Parser để ngắt sớm (fail-fast) trước khi cấp phát AST quá lớn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng phòng thủ nhiều lớp (**Defense-in-Depth**) theo thứ tự từ ngoài vào trong: giới hạn **độ dài chuỗi (`maxLength`)** trước khi tokenize, giới hạn **số lượng token (`maxTokens`)** trong Lexer, và giới hạn **độ sâu/tổng số nút AST** trong Parser để ngắt sớm trước khi tiêu tốn RAM hay CPU.
+
+          ### 2. Ba lớp rào chắn chống DoS đầu vào
+          | Tầng kiểm soát | Ngưỡng điển hình cho rule nghiệp vụ | Mục đích bảo vệ |
+          | :--- | :--- | :--- |
+          | **1. Trước Tokenizer** (`raw.length()`) | Tối đa `2.048` – `4.096` ký tự | Chặn cấp phát mảng chuỗi/token khổng lồ ngay tại cửa ngõ |
+          | **2. Trong Tokenizer** (`tokens.size()`) | Tối đa `256` – `512` token | Ngăn đầu vào `"a+a+a+..."` dày đặc làm phình bộ nhớ AST |
+          | **3. Trong Parser** (`depth` & `nodeCount`) | `maxDepth <= 32..64`, `maxNodes <= 500` | Chặn `StackOverflowError` và biểu thức quá phức tạp |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          if (rawInput == null || rawInput.length() > 2048) {
+              throw new RuleLimitExceededException("Biểu thức vượt quá 2048 ký tự");
+          }
+          // Trong Tokenizer: if (tokens.size() >= MAX_TOKENS) throw new RuleLimitExceededException(...);
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng Regex phức tạp để parse thay cho Tokenizer viết tay:** Các biểu thức chính quy có *catastrophic backtracking* (ReDoS) có thể làm treo 100% CPU trên một chuỗi đầu vào nhỏ chỉ dài vài chục ký tự -> Tokenizer quét tuyến tính `O(N)` hoàn toàn miễn nhiễm ReDoS.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định những phép toán hoặc hàm nào được phép xuất hiện trong ngôn ngữ để giảm nguy cơ thực thi ngoài ý muốn như thế nào?"
+        knowledge: "Nguyên tắc Allowlist (Whitelist-only grammar & function registry): chỉ cho phép tập toán tử và hàm nghiệp vụ đã được phê duyệt tường minh trong từ điển của DSL; từ chối mọi định danh hàm hoặc phép toán không nằm trong allowlist ngay từ pha parse/validate."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng nghiêm ngặt nguyên tắc **Allowlist (Whitelist-only)**: chỉ những toán tử có mặt trong `TokenType` của Grammar và những hàm thuần túy được đăng ký tường minh trong **`SafeFunctionRegistry`** mới được phép phân tích và thực thi; mọi tên hàm hoặc ký hiệu lạ đều bị từ chối ngay từ pha parse/validate.
+
+          ### 2. Quy trình kiểm soát toán tử & hàm được phép
+          - **Đóng kín tập toán tử trong Grammar:** Không mở toán tử truy cập thuộc tính phản chiếu tùy ý (`.getClass()`, `new ...`, `T(java.lang.Runtime)`).
+          - **Đăng ký hàm theo Registry cố định:** Dùng `Map<String, SafeFunction>` chứa các hàm nghiệp vụ an toàn đã kiểm duyệt (như `min`, `max`, `round`, `daysBetween`, `startsWith`) kèm kiểm tra số lượng & kiểu tham số (arity + signature check).
+          - **Từ chối mọi hàm chưa đăng ký lúc Validate:** Không đợi đến lúc đánh giá mới phát hiện hàm lạ.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          Map<String, SafeFunction> ALLOWED_FUNCTIONS = Map.of(
+              "round", (args) -> new NumberValue(args.get(0).asNumber().setScale(0, RoundingMode.HALF_UP)),
+              "upper", (args) -> new TextValue(args.get(0).asText().toUpperCase(Locale.ROOT))
+          );
+          // Nếu gặp hàm "exec" hoặc "exit" -> ném UnknownFunctionException ngay ở pha Validate!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Blacklist" thay vì "Whitelist":** Cấm một danh sách các từ khóa nguy hiểm (`Runtime`, `ProcessBuilder`, `System`) luôn có kẽ hở bị qua mặt bằng reflection/encoding -> luôn dùng **Whitelist đóng kín**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế evaluator không cho phép gọi trực tiếp các API Java tùy ý từ biểu thức do người dùng nhập ra sao?"
+        knowledge: "Cô lập môi trường thực thi khỏi JVM Reflection/Code Injection: không dùng script engine tổng quát hay SpEL/OGNL mở mặc định; chỉ diễn giải các nút AST tự định nghĩa trong phạm vi khép kín và ánh xạ hàm qua bảng đăng ký hàm an toàn cố định."
+        answer: |
+          ### 1. Trả lời trực diện
+          Cách an toàn tuyệt đối để ngăn biểu thức gọi API Java tùy ý (RCE / Expression Injection) là **tự cài đặt Interpreter khép kín trên tập nút AST tự định nghĩa**, hoàn toàn **không dùng `ScriptEngine` (Nashorn/GraalJS)**, `OGNL` hay **`SpEL StandardEvaluationContext`** mở rộng mặc định.
+
+          ### 2. Tại sao Interpreter tự xây an toàn hơn dùng Script/SpEL mở?
+          - **SpEL mặc định (`StandardEvaluationContext`):** Cho phép truy cập `T(java.lang.Runtime).getRuntime().exec(...)`, đọc biến môi trường, gọi getter/setter bất kỳ qua reflection -> nguy cơ **Remote Code Execution (RCE)** cực cao nếu input đến từ người dùng.
+          - **Custom AST Interpreter:**
+            - Không có cơ chế gọi method (`obj.method()`), không có reflection (`Class.forName`), không có toán tử `new`.
+            - Nút `VariableExpr` chỉ tra cứu chuỗi tên biến trong một `Map<String, Value>` phẳng.
+            - Nút `CallExpr` chỉ tra cứu tên hàm trong bảng `ALLOWED_FUNCTIONS` viết bằng tay.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // NGUY HIỂM: parser.parseExpression(userRule).getValue(new StandardEvaluationContext(order));
+          // AN TOÀN: Custom AST chỉ tra cứu biến từ Map tĩnh & hàm trong Allowlist:
+          Value v = ast.interpret(EvaluationContext.of(Map.of("total", new NumberValue(order.total()))));
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Nếu bắt buộc dùng SpEL trong dự án Spring:** Phải cấu hình `SimpleEvaluationContext.forReadOnlyDataBinding().build()` (tắt hoàn toàn `T(...)`, constructor `new`, bean reference `@...`), hoặc tốt nhất vẫn là dùng custom DSL nhỏ gọn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát việc đọc dữ liệu nhạy cảm từ context để một quy tắc không truy cập vượt phạm vi được cấp phép như thế nào?"
+        knowledge: "Áp dụng Principle of Least Privilege trên `Context`: chỉ nạp vào context tập thuộc tính DTO đã lọc theo ngữ cảnh nghiệp vụ được phép dùng (allowed variable schema), kiểm tra tên biến hợp lệ khi validate và tuyệt đối không truyền thẳng đối tượng domain chứa dữ liệu nhạy cảm hay dịch vụ hệ thống."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng **Nguyên tắc Đặc quyền Tối thiểu (Least Privilege)**: chỉ trích xuất và nạp vào `EvaluationContext` **đúng tập biến phẳng đã được phê duyệt trong Schema của loại quy tắc đó**, đồng thời chặn mọi biến nằm ngoài schema ngay từ pha validation tĩnh.
+
+          ### 2. Ba lớp kiểm soát truy cập dữ liệu trên `Context`
+          - **Làm phẳng & Lọc đầu vào (Projection DTO):** Trước khi chạy Evaluator, tạo `Map<String, Value>` chỉ chứa đúng các trường cần thiết (`orderTotal`, `itemCount`, `customerTier`); **không** nạp `passwordHash`, `nationalId`, `email`, hay đối tượng `ApplicationContext`.
+          - **Khai báo Variable Schema theo ngữ cảnh:** Quy tắc khuyến mãi chỉ thấy biến của giỏ hàng; quy tắc xét duyệt tín dụng chỉ thấy biến hồ sơ tín dụng.
+          - **Kiểm tra tên biến lúc Validate:** Duyệt tất cả `VariableExpr` trong AST đối chiếu với `allowedVariables` -> nếu biểu thức cố đọc `user.secretToken`, từ chối ngay lúc cấu hình.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          Set<String> PROMO_ALLOWED_VARS = Set.of("orderTotal", "customerTier", "itemCount");
+          // Validator: if (!PROMO_ALLOWED_VARS.contains(varExpr.name())) throw new UnauthorizedVariableException(...);
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Tiện tay truyền cả đối tượng `User` hoặc `Map` toàn bộ request":** Nếu dùng `BeanWrapper` hoặc reflection đọc property lồng nhau (`user.account.pinHash`), kẻ viết quy tắc có thể dò ra các trường nội bộ không mong muốn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đặt giới hạn thời gian và tài nguyên để đánh giá những biểu thức rất lớn hoặc tốn nhiều phép tính như thế nào?"
+        knowledge: "Kiểm soát ngân sách thực thi (Execution Budget): đếm số bước/nút đã duyệt (step/instruction counter) trong `Context` để ngắt ngay khi vượt ngưỡng, giới hạn độ dài chuỗi/tập hợp kết quả và đặt timeout (kiểm tra `Thread.interrupted()` hoặc deadline) nếu biểu thức phức tạp."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta gắn **Ngân sách Thực thi (Execution Budget)** vào `EvaluationContext`: mỗi nút AST khi thực thi đều tiêu thụ 1 bước (`context.consumeStep()`) và kiểm tra mốc thời gian kết thúc (`deadlineNanos`), kèm giới hạn kích thước đầu ra (chuỗi/danh sách) để ngắt ngay khi biểu thức tiêu tốn quá tài nguyên cho phép.
+
+          ### 2. Bốn chốt chặn tài nguyên trong Evaluator
+          - **Step / Instruction Counter:** Đặt `maxSteps` (ví dụ `1.000` bước) trong `Context`; mọi nút trong `interpret(ctx)` gọi `ctx.consumeStep()`, vượt ngưỡng ném `ExecutionBudgetExceededException`.
+          - **Deadline / Timeout kiểm tra định kỳ:** Lưu `long deadlineNanos = System.nanoTime() + budgetNanos;` trong `Context` và kiểm tra sau mỗi `N` bước (hoặc kiểm tra `Thread.currentThread().isInterrupted()`).
+          - **Giới hạn kích thước dữ liệu sinh ra:** Với hàm nối chuỗi hoặc tạo danh sách (`repeat`, `concat`, `range`), chặn `result.length() <= MAX_STRING_LEN` để chống bùng nổ RAM.
+          - **Giới hạn tập dữ liệu kiểm tra:** Nếu có phép toán trên mảng (`IN`, `ANY`), giới hạn số phần tử tối đa của mảng.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          public void consumeStep() {
+              if (++stepsUsed > maxSteps || System.nanoTime() > deadlineNanos) {
+                  throw new ExecutionBudgetExceededException("Biểu thức vượt ngân sách thực thi");
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng `Future.get(timeout)` mà không có kiểm tra hủy hợp tác bên trong:** `Future.get()` ném timeout ra ngoài nhưng thread thực thi bên trong vẫn chạy ngầm đốt 100% CPU cho tới khi xong -> cơ chế `consumeStep()` + `deadlineNanos` bên trong Evaluator mới thực sự dừng được tính toán ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý các phép toán sai như chia cho không hoặc vượt miền giá trị trong evaluator ra sao?"
+        knowledge: "Xử lý lỗi số học và miền giá trị có kiểm soát: kiểm tra mẫu số bằng 0 trước khi chia, dùng phép toán chống tràn số (`Math.addExact`/`BigDecimal` với `MathContext` giới hạn scale/precision) và ném ngoại lệ miền có cấu trúc kèm vị trí nút AST gây lỗi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Evaluator phải **kiểm tra điều kiện toán học trước khi tính** (chặn chia cho 0, giới hạn số mũ lũy thừa), sử dụng **`BigDecimal` với `MathContext` giới hạn độ chính xác** (hoặc `Math.addExact` cho số nguyên) và ném ngoại lệ miền có cấu trúc kèm vị trí nút AST khi vượt miền.
+
+          ### 2. Các lỗi số học cần chặn trong Evaluator
+          - **Chia cho 0 (`a / b` hoặc `a % b`):** Kiểm tra `divisor.compareTo(BigDecimal.ZERO) == 0` trước khi chia -> ném `EvaluationArithmeticException("Division by zero", node.location())` thay vì trả `Infinity`/`NaN` như `double`.
+          - **Tràn số / Bùng nổ số chữ số (`9 ^ 9999999`):** Với `BigDecimal.pow(n)` hay chia vô hạn (`1 / 3`), **luôn truyền `MathContext`** (ví dụ `DECIMAL64` hoặc `precision = 16, RoundingMode.HALF_UP`) và chặn số mũ nằm trong khoảng an toàn (ví dụ `0 <= exp <= 100`), tránh `ArithmeticException: Non-terminating decimal expansion` hoặc treo CPU tính số hàng triệu chữ số!
+          - **Tràn số nguyên:** Nếu dùng `long`, dùng `Math.addExact`, `Math.multiplyExact` để phát hiện tràn số thay vì quay vòng âm thầm.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          if (right.compareTo(BigDecimal.ZERO) == 0) {
+              throw new EvaluationArithmeticException("Lỗi chia cho 0 tại cột " + location.col());
+          }
+          return left.divide(right, MathContext.DECIMAL64); // An toàn cho 1 / 3 = 0.3333333333333333
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy kinh điển của `BigDecimal.divide(other)` không có `MathContext`/`RoundingMode`:** `new BigDecimal("1").divide(new BigDecimal("3"))` sẽ ném `ArithmeticException` ở runtime! Luôn chỉ định rõ `MathContext` hoặc `scale + RoundingMode`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định yêu cầu về tính xác định khi cùng một AST và context phải luôn cho ra cùng kết quả như thế nào?"
+        knowledge: "Tính tất định (Determinism) của ngôn ngữ quy tắc: loại bỏ nguồn không xác định (ngẫu nhiên, đồng hồ hệ thống gọi trực tiếp trong nút AST, thứ tự duyệt `HashSet` không ổn định); mọi giá trị thời gian/môi trường phải được cố định và truyền vào qua `Context`."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để cùng một AST và cùng một `Context` luôn trả về **cùng một kết quả 100% (Determinism)** phục vụ kiểm toán và replay, ta phải **loại bỏ mọi nguồn phi tất định** (như `Instant.now()`, `Math.random()`, thứ tự ngẫu nhiên của `HashSet`) ra khỏi các nút Expression và truyền cố định qua `Context`.
+
+          ### 2. Bốn nguồn gây mất tính tất định cần loại bỏ
+          - **Đồng hồ hệ thống (`Instant.now()`):** Nếu hàm `isAfterToday(expiryDate)` tự gọi `LocalDate.now()`, chạy lại quy tắc hôm qua vào ngày hôm nay sẽ ra kết quả khác -> bắt buộc lấy `ctx.evaluatedAt()` truyền vào từ `Context`.
+          - **Số ngẫu nhiên (`Random`):** Không đưa hàm `rand()` vào DSL quy tắc nghiệp vụ; nếu cần phân nhóm A/B, dùng hàm băm tất định từ `userId`.
+          - **Thứ tự bộ sưu tập không ổn định:** Nếu DSL có phép toán trên tập hợp hay `Map`, luôn dùng `LinkedHashMap`/`LinkedHashSet` hoặc sắp xếp trước để kết quả chuỗi/phần tử đầu không nhảy ngẫu nhiên.
+          - **Locale/TimeZone mặc định của JVM:** Luôn cố định `ZoneOffset.UTC` và `Locale.ROOT` trong các hàm định dạng chuỗi/ngày.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // SAI: return LocalDate.now().isAfter(expiry); // Phụ thuộc thời điểm chạy thật!
+          // ĐÚNG: lấy thời điểm tham chiếu từ Context:
+          return ctx.evaluatedDate().isAfter(expiry); // Replay bất kỳ lúc nào cũng ra đúng kết quả cũ
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Ý nghĩa thực tế với kiểm toán (Auditability):** Khi khách hàng khiếu nại *"Tại sao tuần trước đơn của tôi không được áp mã?"*, tính tất định cho phép bạn chạy lại đúng `ruleAst` + `orderSnapshotContext` ngày hôm đó và tái lập y nguyên kết quả để giải trình.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế các nút expression bất biến để một AST có thể được tái sử dụng giữa nhiều lần đánh giá ra sao?"
+        knowledge: "Áp dụng Immutability & Thread-safety cho AST (tương tự Flyweight): toàn bộ trường trong các lớp `Expression` là `final`, không lưu kết quả trung gian hay trạng thái biến đổi trên nút AST mà truyền toàn bộ trạng thái động qua `Context` cục bộ cho mỗi lần gọi `interpret`."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta thiết kế mọi nút AST là **đối tượng bất biến hoàn toàn (Immutable Value / Flyweight)**: tất cả các trường đều `final` (dùng Java `record`), danh sách con bọc bằng `List.copyOf(...)`, và **tuyệt đối không lưu kết quả tạm hay trạng thái đánh giá** trên nút AST — mọi thứ thay đổi đều nằm ở `Context` cục bộ của từng lần gọi.
+
+          ### 2. Ba quy tắc đảm bảo AST Thread-Safe & Tái sử dụng được
+          - **Tất cả trường đều `final` và chỉ đọc:** Không có setter, không có biến đếm hay biến `lastEvaluatedValue` bên trong nút Expression.
+          - **Bảo vệ collection lồng bên trong:** Với nút `InListExpr(Expression target, List<Value> options)`, dùng `List.copyOf(options)` trong constructor để caller không sửa được danh sách sau khi dựng AST.
+          - **Hàm `interpret(ctx)` chỉ dùng biến cục bộ trên stack:** Không mutate trạng thái của bất kỳ nút nào trong quá trình duyệt cây.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          public record InListExpr(Expression target, Set<Value> candidates) implements Expression {
+              public InListExpr { candidates = Set.copyOf(candidates); } // Bất biến hoàn toàn!
+              public Value interpret(EvaluationContext ctx) {
+                  return new BoolValue(candidates.contains(target.interpret(ctx)));
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tối ưu hóa sai cách (Memoization trên nút AST):** Có người thêm trường `private Value cachedResult;` ngay trong `Expression` -> khi 2 thread chạy cùng AST với 2 đơn hàng khác nhau sẽ đọc nhầm kết quả của nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ cân nhắc cache AST sau khi parse nhiều lần cùng một quy tắc và chính sách loại bỏ cache như thế nào?"
+        knowledge: "Chiến lược caching AST đã biên dịch/parse: chỉ cache khi nút AST bất biến và thread-safe, khóa cache theo chuỗi quy tắc + phiên bản grammar, giới hạn kích thước tối đa bằng chính sách LRU/LFU hoặc TTL để tránh rò rỉ bộ nhớ khi quy tắc động thay đổi liên tục."
+        answer: |
+          ### 1. Trả lời trực diện
+          Vì `Tokenizer + Parser` tốn chi phí cấp phát lớn hơn nhiều so với `interpret`, ta nên **cache AST bất biến theo khóa `(grammarVersion, ruleTextHash/ruleId)`**, đồng thời bắt buộc đặt **giới hạn kích thước tối đa (LRU/W-TinyLFU) + TTL** để tránh tràn bộ nhớ heap khi quy tắc thay đổi liên tục.
+
+          ### 2. Chiến lược thiết kế AST Cache an toàn
+          - **Điều kiện tiên quyết:** 100% nút AST phải bất biến và thread-safe; nếu không, cache AST sẽ gây lỗi sai dữ liệu đa luồng.
+          - **Khóa cache (Cache Key):** Gắn kèm `grammarVersion` (ví dụ `v2:hash(ruleText)`), để khi nâng cấp parser/ngữ nghĩa không lấy nhầm AST của phiên bản grammar cũ.
+          - **Chống Memory Leak bằng Bounded Cache:** Không dùng `ConcurrentHashMap` không giới hạn làm cache vô tận -> dùng cache có trần kích thước (ví dụ tối đa `1.000`–`5.000` AST, eviction theo **LRU/LFU**) hoặc TTL cho quy tắc ít dùng.
+          - **Bắt lỗi ngay ở lần parse đầu (Negative Cache hoặc không cache lỗi):** Chỉ cache các AST đã parse & validate thành công.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Khóa cache gắn grammarVersion + ruleString; dùng cấu trúc LRU có giới hạn kích thước maxEntries
+          Expression ast = astCache.get(new CacheKey(GRAMMAR_V2, ruleExpression),
+              key -> validator.validate(parser.parse(key.ruleText())));
+          return ast.interpret(context);
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy hash collision hoặc key quá dài:** Nếu dùng hash (như SHA-256) làm key rút gọn, vẫn nên kiểm tra khớp chuỗi gốc hoặc dùng thẳng `String` (vì rule text đã bị chặn trần `<= 2048` ký tự).
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ phân tích chi phí tạo nhiều đối tượng nút và duyệt AST đối với hiệu năng khi số lượng quy tắc tăng ra sao?"
+        knowledge: "Đánh giá chi phí của Interpreter thuần: mỗi nút là một object riêng trên heap gây tốn bộ nhớ, phân mảnh cache CPU và nhiều lời gọi đa hình ảo (virtual dispatch) đệ quy; chi phí cấp phát lớn nếu parse lặp lại liên tục ở thông lượng cao (giảm được một phần nhờ tái sử dụng AST bất biến)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **AST Interpreter thuần** có nhược điểm về hiệu năng khi quy mô quy tắc lớn ở thông lượng cao: mỗi nút biểu thức là một **object riêng trên Heap** gây tăng áp lực bộ nhớ, **CPU cache miss (pointer chasing)** và chi phí **gọi hàm đa hình đệ quy (virtual dispatch)** ở từng nút.
+
+          ### 2. Phân tích 4 nguồn chi phí hiệu năng của AST Interpreter
+          - **Chi phí cấp phát (Allocation & GC):** Nếu parse lại ở mỗi request, mỗi biểu thức 20 toán tử sinh hàng chục `Token` và `Expression` object ngắn hạn -> giải quyết bằng **cache AST bất biến**.
+          - **Pointer Chasing & CPU Cache Miss:** Các nút `Expression` nằm rải rác trên Heap thay vì nằm liên tiếp trong một mảng phẳng, làm giảm hiệu quả bộ đệm L1/L2 CPU.
+          - **Polymorphic Dispatch & Call Stack:** Mỗi phép cộng/so sánh đều là lời gọi đệ quy đa hình `node.interpret(ctx)` và cấp phát wrapper `NumberValue`/`BoolValue` trung gian.
+          - **Đánh giá tuần tự từng quy tắc (`O(R)`):** Nếu có 1.000 quy tắc khuyến mãi độc lập phải chạy cho mỗi đơn hàng, chạy lần lượt 1.000 cây AST sẽ chậm hơn nhiều so với đánh giá chỉ mục điều kiện chung (như thuật toán Rete).
+
+          ### 3. Ví dụ minh họa ngắn
+          - Với `10` quy tắc đơn giản chạy `1.000 req/s` và AST được cache: AST Interpreter chỉ tốn vài micro-giây/request -> hoàn toàn đủ nhanh.
+          - Với `5.000` quy tắc chạy `50.000 req/s`: hàng triệu lời gọi `interpret` + boxing `Value` mỗi giây sẽ biến Evaluator thành nút nghẽn CPU.
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Đo trước khi tối ưu (Profile first):** Đừng vội viết trình biên dịch bytecode khi hệ thống chỉ chạy vài trăm quy tắc nhẹ — chỉ cần **cache AST bất biến** là đã giải quyết 80% chi phí ban đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ quyết định khi nào cần chuyển từ Interpreter sang cách biên dịch biểu thức hoặc dùng engine chuyên dụng như thế nào?"
+        knowledge: "Ngưỡng chuyển dịch kiến trúc: khi DSL phát triển nhiều câu lệnh điều khiển/vòng lặp, số quy tắc lớn cần tối ưu xung đột (như thuật toán Rete trong Drools), hoặc độ trễ duyệt AST trở thành nút cổ chai ở thông lượng cao cần biên dịch sang bytecode/lambda/stack-based VM."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta chuyển từ AST Interpreter thuần sang **Stack-based Bytecode VM / biên dịch sang Lambda Java** khi **độ trễ duyệt cây AST ở thông lượng cao trở thành nút cổ chai**, và chuyển sang **Rule Engine chuyên dụng (như Drools/Rete)** khi có **hàng trăm quy tắc phụ thuộc chéo, suy diễn dây chuyền hoặc cần giải quyết xung đột thứ tự**.
+
+          ### 2. Bảng quyết định lộ trình nâng cấp kiến trúc
+          | Tình huống thực tế | Kiến trúc phù hợp | Lý do |
+          | :--- | :--- | :--- |
+          | DSL nhỏ (< 20 toán tử), `<= vài trăm` rule, tải vừa | **AST Interpreter + AST Cache** | Code gọn, dễ hiểu, 0 phụ thuộc ngoài, kiểm soát bảo mật chặt |
+          | Biểu thức toán học/lọc chạy hàng chục nghìn req/s | **Bytecode VM mảng phẳng (RPN) hoặc biên dịch Lambda/MethodHandle** | Loại bỏ đệ quy & pointer chasing, giảm boxing object trung gian |
+          | Hàng trăm/nghìn rule đan xen (`Rule A` sửa dữ liệu kích hoạt `Rule B`), ưu tiên độ ưu tiên xung đột | **Rule Engine (Drools / Rete)** | Chia sẻ điều kiện chung giữa hàng nghìn rule, xử lý suy diễn tiến (forward chaining) hiệu quả |
+
+          ### 3. Ví dụ minh họa ngắn (Biên dịch AST thành Java Lambda)
+          ```java
+          // Thay vì duyệt cây object ở runtime, compile AST 1 lần thành hàm ghép nối:
+          ToDoubleFunction<OrderCtx> compiled = switch (ast) {
+              case AddExpr(var l, var r) -> { var fl = compile(l); var fr = compile(r); yield ctx -> fl.applyAsDouble(ctx) + fr.applyAsDouble(ctx); } ...
+          };
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý khi chuyển sang Drools/Groovy:** Đừng quên đánh đổi về **khả năng sandbox bảo mật** và **bộ nhớ khởi tạo** — một Rule Engine lớn mở quyền gọi Java có thể tạo lỗ hổng RCE nếu không khóa chặt quyền truy cập lớp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm thử, Quản trị Phiên bản và So sánh Thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử riêng từng terminal expression với hằng số, biến hợp lệ và biến không tồn tại ra sao?"
+        knowledge: "Kiểm thử đơn vị cho nút lá: xác minh `LiteralExpression` giữ đúng giá trị/kiểu, `VariableExpression` tra cứu đúng từ `Context` với các giá trị biên và ném ngoại lệ hoặc áp dụng đúng chính sách lỗi quy định khi biến vắng mặt hoặc null."
+        answer: |
+          ### 1. Trả lời trực diện
+          Kiểm thử đơn vị cho các nút lá (**TerminalExpression**) rất gọn nhẹ vì không cần Parser: ta khởi tạo trực tiếp `LiteralExpr` và `VariableExpr`, truyền vào `EvaluationContext` chứa các giá trị hợp lệ, giá trị biên (`0`, âm, chuỗi rỗng) và trường hợp thiếu biến để xác minh đúng kết quả hoặc ngoại lệ `UndefinedVariableException`.
+
+          ### 2. Các ca kiểm thử bắt buộc cho Terminal Expressions
+          - **`LiteralExpression`:** Kiểm tra bảo toàn đúng giá trị và kiểu (`NumberValue`, `BoolValue`, `TextValue`), bao gồm số thập phân chính xác (`BigDecimal`), số âm và chuỗi có ký tự Unicode/đặc biệt.
+          - **`VariableExpression` với biến hợp lệ:** Tra cứu đúng giá trị trong `Context`, thử biến mang giá trị biên (`0`, `""`, `false`) để chắc chắn không bị nhầm thành "biến thiếu".
+          - **`VariableExpression` khi thiếu biến:** Khẳng định ném đúng `UndefinedVariableException` kèm tên biến bị thiếu thay vì trả `null`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          @Test
+          void variableExprShouldFailFastWhenMissing() {
+              var expr = new VariableExpr("vipDiscount");
+              var ctx = EvaluationContext.of(Map.of("total", new NumberValue(100)));
+              var ex = assertThrows(UndefinedVariableException.class, () -> expr.interpret(ctx));
+              assertTrue(ex.getMessage().contains("vipDiscount"));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy kiểm tra bằng `assertNotNull` chung chung:** Hãy khẳng định chính xác cả **kiểu dữ liệu và giá trị** (`BigDecimal.compareTo() == 0`), đồng thời kiểm tra thông báo ngoại lệ có chứa tên biến sai để phục vụ chẩn đoán.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế kiểm thử cho nonterminal expression khi có nhiều lớp lồng nhau và độ ưu tiên toán tử như thế nào?"
+        knowledge: "Kiểm thử kết hợp Parser và NonterminalExpression: kiểm tra cả đánh giá trực tiếp cây AST dựng tay lẫn parse từ chuỗi có nhiều tầng ưu tiên (nhân trước cộng, ngoặc đổi ưu tiên, kết hợp trái/phải, phủ định lồng nhau và short-circuit)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta kiểm thử **NonterminalExpression** ở hai mức: dựng **AST bằng tay** để test thuần logic kết hợp của nút nhánh (bao gồm short-circuit và kiểm tra kiểu), và **parse từ chuỗi lồng nhiều cấp ưu tiên** để kiểm chứng `Parser` dựng đúng hình dạng cây trước khi đánh giá.
+
+          ### 2. Bộ ca kiểm thử chuẩn cho biểu thức lồng nhau & ưu tiên
+          - **Thứ tự ưu tiên toán tử:** `"2 + 3 * 4"` phải ra `14` (không phải `20`); `"(2 + 3) * 4"` phải ra `20`.
+          - **Tính kết hợp trái/phải:** `"10 - 3 - 2"` ra `5` (kết hợp trái); `"2 ^ 3 ^ 2"` ra `512` (kết hợp phải).
+          - **Kết hợp đa tầng logic–so sánh–số học:** `"NOT (a + b * 2 > 10) AND c == 1"` kiểm tra toàn bộ thang ưu tiên từ số học -> so sánh -> phủ định -> AND.
+          - **Short-circuit evaluation:** Test `"false AND (10 / 0 > 1)"` và `"true OR (10 / 0 > 1)"` phải không ném lỗi chia 0 vì nhánh phải không được đánh giá.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          @Test
+          void shouldRespectOperatorPrecedenceAndParentheses() {
+              assertEquals(new BigDecimal("14"), eval("2 + 3 * 4"));
+              assertEquals(new BigDecimal("20"), eval("(2 + 3) * 4"));
+              assertEquals(new BigDecimal("5"), eval("10 - 3 - 2"));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Tại sao phải test cả "hình dạng AST" lẫn "giá trị kết quả"?** Đôi khi `"2 + 2 * 2"` cho ra `6` dù parser kết hợp sai (`(2+2)*2` là `8` nhưng `"1 + 2 * 1"` có thể trùng kết quả!) -> luôn chọn bộ số test không trùng hợp (như `2 + 3 * 4`) và assert cả cấu trúc `ast.toString()` nếu cần.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng các biểu thức tương đương về mặt toán học để kiểm tra tính nhất quán của evaluator ra sao?"
+        knowledge: "Kỹ thuật Property-based / Metamorphic Testing cho evaluator: kiểm chứng các định luật đại số và logic (giao hoán, kết hợp, phân phối, De Morgan, phần tử đơn vị `x + 0 == x`, phủ định kép `!!p == p`) trên nhiều tập đầu vào ngẫu nhiên để phát hiện lỗi ngữ nghĩa ẩn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng **Property-Based / Metamorphic Testing**: thay vì chỉ viết vài ví dụ số cứng, ta tạo ngẫu nhiên hàng trăm giá trị đầu vào trong `Context` và khẳng định `Evaluator` luôn thỏa mãn các **đồng nhất thức đại số và logic** (giao hoán, phân phối, De Morgan, phần tử đơn vị).
+
+          ### 2. Các bất biến tương đương nên dùng làm Oracle kiểm thử
+          - **Phép toán số học:**
+            - Phần tử đơn vị: `eval("x + 0", ctx) == eval("x", ctx)` và `eval("x * 1", ctx) == eval("x", ctx)`.
+            - Giao hoán & Phân phối: `eval("a * (b + c)", ctx) == eval("a * b + a * c", ctx)` (với độ chính xác `BigDecimal` không làm tròn giữa chừng).
+            - Đổi dấu: `eval("a - b", ctx) == eval("a + (-b)", ctx)`.
+          - **Phép toán logic (Định luật De Morgan & Phủ định kép):**
+            - `eval("NOT (NOT p)", ctx) == eval("p", ctx)`.
+            - `eval("NOT (p AND q)", ctx) == eval("(NOT p) OR (NOT q)", ctx)`.
+            - `eval("NOT (p OR q)", ctx) == eval("(NOT p) AND (NOT q)", ctx)`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Metamorphic test trên 200 bộ (p, q) ngẫu nhiên kiểm tra luật De Morgan:
+          for (boolean p : List.of(true, false)) for (boolean q : List.of(true, false)) {
+              var ctx = EvaluationContext.of(Map.of("p", new BoolValue(p), "q", new BoolValue(q)));
+              assertEquals(eval("NOT (p AND q)", ctx), eval("(NOT p) OR (NOT q)", ctx));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Giới hạn của đồng nhất thức khi có ngoại lệ:** Với short-circuit, `"p AND q"` và `"q AND p"` không tương đương khi `q` có thể gây lỗi chia cho 0 (`x != 0 AND 10/x > 1` an toàn hơn đảo ngược) -> chỉ test giao hoán trên các biểu thức không lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác minh parser báo lỗi đúng khi có dấu ngoặc thiếu, toán tử liên tiếp hoặc ký tự không được hỗ trợ như thế nào?"
+        knowledge: "Negative Testing có kiểm soát cho Tokenizer và Parser: lập bộ test đầu vào lỗi đa dạng (chuỗi rỗng, ngoặc mở thiếu đóng, ngoặc dư, hai toán tử nhị phân liền nhau, thiếu toán hạng cuối, ký tự lạ) và kiểm chứng đúng loại ngoại lệ cùng vị trí ký tự/token báo lỗi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta xây dựng bộ **Negative Parameterized Tests** bao phủ toàn bộ các mẫu cú pháp sai phổ biến và khẳng định hệ thống không bao giờ ném `NullPointerException` hay `IndexOutOfBoundsException` khó hiểu, mà phải ném đúng `LexicalException` hoặc `SyntaxException` kèm **vị trí lỗi chính xác**.
+
+          ### 2. Danh mục các ca đầu vào sai cần kiểm chứng
+          | Nhóm lỗi | Ví dụ đầu vào sai | Kỳ vọng kiểm chứng |
+          | :--- | :--- | :--- |
+          | **Chuỗi rỗng / Chỉ khoảng trắng** | `""`, `"   "` | Ném `SyntaxException` báo biểu thức rỗng |
+          | **Lỗi ngoặc** | `"(a + b"`, `"a + b)"`, `"()"` | Báo thiếu `)` / dư `)` / ngoặc rỗng kèm cột vị trí |
+          | **Toán tử sai vị trí** | `"a + * b"`, `"a +"`, `"+ a"`, `"a b"` | Báo thiếu toán hạng hoặc thiếu toán tử giữa 2 biểu thức |
+          | **Lỗi từ vựng (Lexer)** | `"a @ b"`, `"\"chưa đóng"`, `"12.3.4"` | Ném `LexicalException` tại đúng cột ký tự lỗi |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          @ParameterizedTest
+          @CsvSource({ "'(a + b', 6", "'a + * b', 4", "'a + b)', 5" })
+          void shouldReportAccurateSyntaxErrorPosition(String badExpr, int expectedPos) {
+              var ex = assertThrows(RuleSyntaxException.class, () -> parser.parse(badExpr));
+              assertEquals(expectedPos, ex.position());
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Nuốt lỗi ở cuối chuỗi":** Input `"1 + 2 )"` hoặc `"1 + 2 3"` phải bị test chặt vì nhiều parser viết tay quên kiểm tra `expect(EOF)` sau khi parse xong biểu thức đầu tiên!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế kiểm thử bảo mật với biểu thức cố ý rất dài hoặc có cấu trúc bất thường như thế nào?"
+        knowledge: "Kiểm thử độ bền và bảo mật (Fuzzing & Adversarial Input Testing): tạo các chuỗi hàng nghìn dấu ngoặc lồng nhau, biểu thức cực dài, số cực lớn/chia 0, tên biến nhạy cảm không nằm trong allowlist hoặc ký tự điều khiển để xác nhận giới hạn độ sâu, step budget và không lộ stack/API hệ thống."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta tạo bộ **Adversarial & Fuzz Testing** giả lập kẻ tấn công nhập chuỗi độc hại (ngoặc lồng `5.000` tầng, chuỗi dài `100 KB`, lũy thừa cực lớn, tên biến/hàm trái phép, payload SpEL/Java injection) để chứng minh hệ thống **từ chối nhanh với chi phí thấp** và **không bao giờ sập `StackOverflowError`, treo CPU hay lộ API Java**.
+
+          ### 2. Năm bài test tấn công (Adversarial Test Cases) bắt buộc
+          - **Stack Bomb (Deep Nesting):** `"(".repeat(5000) + "1" + ")".repeat(5000)` -> phải ném `ExpressionTooDeepException` trước khi nổ `StackOverflowError`.
+          - **Length / Token Flood:** Chuỗi dài `100.000` ký tự hoặc `"1+".repeat(5000) + "1"` -> bị chặn ngay tại ngưỡng `maxLength` / `maxTokens` trong `< 5ms`.
+          - **Arithmetic DoS:** `"9 ^ 9999999"` hoặc `"1 / 0"` -> bị chặn bởi giới hạn số mũ/chia 0, không treo CPU.
+          - **Code/Reflection Injection:** `"T(java.lang.Runtime).getRuntime().exec('ls')"` hoặc `"user.getClass()"` -> bị Lexer/Parser từ chối thẳng vì không nằm trong ngữ pháp.
+          - **Unauthorized Variable Access:** `"customer.passwordHash == 'x'"` -> bị Static Validator chặn vì ngoài Variable Schema allowlist.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          @Test
+          void shouldRejectDeeplyNestedExpressionWithoutStackOverflow() {
+              String bomb = "(".repeat(2000) + "1" + ")".repeat(2000);
+              assertThrows(RuleLimitExceededException.class, () -> parser.parse(bomb));
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Kiểm tra thông báo lỗi trả về client:** Đảm bảo test kiểm tra thông báo lỗi trả ra API không chứa tên lớp Java nội bộ hay stack trace đầy đủ (tránh lộ thông tin cấu trúc hệ thống).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức bộ quy tắc ví dụ làm tài liệu về ngữ nghĩa của ngôn ngữ và tránh khác biệt giữa tài liệu và thực thi ra sao?"
+        knowledge: "Kỹ thuật Living Documentation / Golden Specification Tests: dùng chính tập biểu thức mẫu kèm đầu vào `Context` và kết quả kỳ vọng làm bộ test tự động chạy trong CI, giúp đặc tả ngữ nghĩa ngôn ngữ luôn đồng bộ tuyệt đối với hành vi thực thi của evaluator."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta áp dụng mô hình **Living Documentation (Golden Specification Tests)**: lưu bộ biểu thức ví dụ chính thức của DSL (kèm `Context` đầu vào và kết quả/lỗi kỳ vọng) trong một tệp đặc tả có cấu trúc (JSON/YAML/Markdown table) và để CI tự động chạy bộ test thực thi trực tiếp trên tệp đó.
+
+          ### 2. Cách tổ chức Tài liệu sống (Living Documentation)
+          - **Single Source of Truth:** Tệp đặc tả ngôn ngữ quy tắc chứa các mục rõ ràng: tên quy tắc/tính năng, cú pháp DSL mẫu, đầu vào `Context`, kết quả kỳ vọng (hoặc mã lỗi kỳ vọng).
+          - **Test Runner đọc trực tiếp từ tệp đặc tả:** Mỗi ví dụ trong tài liệu trở thành một test case trong `@ParameterizedTest`.
+          - **Đồng bộ tự động trên CI:** Nếu lập trình viên sửa hành vi của toán tử trong `Evaluator` hoặc đổi cú pháp trong `Parser` làm kết quả lệch khỏi tài liệu ví dụ -> build CI thất bại ngay lập tức, ép phải cập nhật cả tài liệu lẫn đánh giá tác động tương thích.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```yaml
+          # spec-examples.yml (vừa là tài liệu cho team CSKH/PO, vừa là input cho CI Test)
+          - expr: "total >= 500000 AND tier == 'GOLD'"
+            context: { total: 500000, tier: "GOLD" }
+            expected: true
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lợi ích cho đội không chuyên kỹ thuật:** Chuyên gia nghiệp vụ có thể đọc thẳng bảng ví dụ chuẩn để biết chính xác `>=`, làm tròn, hay phân biệt hoa thường hoạt động ra sao mà không phải đọc mã nguồn Java.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ ghi nhận lỗi đánh giá và cây biểu thức liên quan để chẩn đoán sự cố mà không làm lộ giá trị nhạy cảm như thế nào?"
+        knowledge: "Kỹ thuật chẩn đoán an toàn (Safe Diagnostics): ghi log mã định danh quy tắc, phiên bản grammar, vị trí/nút AST gây lỗi và thông điệp cấu trúc; ẩn hoặc mask giá trị thực tế của các biến nhạy cảm trong `Context` khi xuất thông báo lỗi hay trace."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi đánh giá quy tắc thất bại, ta ghi nhận **chẩn đoán có cấu trúc (Safe Diagnostics)** gồm `ruleId`, `grammarVersion`, `nodeLocation` (vị trí/loại nút AST gây lỗi) và tên biến liên quan, nhưng **che hoặc không in giá trị thực tế của các biến nhạy cảm** trong `Context` ra log hay response.
+
+          ### 2. Quy tắc xuất log và giải thích lỗi an toàn
+          - **Thông tin kỹ thuật được phép log:** `ruleId`, `ruleVersion`, `grammarVersion`, chuỗi quy tắc cấu hình (vốn không chứa dữ liệu cá nhân của khách), tên nút AST lỗi (`DivExpr at col 14`), `errorCode`.
+          - **Bảo vệ giá trị biến trong `Context`:** Phân loại biến trong schema là `SENSITIVE` (như `income`, `nationalId`, `creditScore`) vs `NON_SENSITIVE` (`tier`, `itemCount`). Khi báo lỗi, chỉ in `[REDACTED]` hoặc tên biến (`"Chia cho 0 tại biến 'qty' ở cột 18"`) thay vì dump nguyên `Map` của `Context`.
+          - **Pretty-Print AST có kiểm soát:** Có thể dựng lại nhánh cây con bị lỗi để kỹ sư biết toán tử nào sai mà không phơi bày dữ liệu khách hàng.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Log an toàn:
+          // [EVAL_ERROR] ruleId=PROMO_2026_Q4 grammar=v2 node=DivExpr(col=22) code=DIVIDE_BY_ZERO vars=[itemCount=0, income=[REDACTED]]
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy in `context.toString()` trong `catch (Exception e)`:** Chỉ một dòng `log.error("Failed expr {} with ctx {}", expr, ctx, e)` là đủ làm rò rỉ toàn bộ thông tin tài chính/PII của khách hàng ra hệ thống log tập trung!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý phiên bản grammar và thay đổi ý nghĩa toán tử khi các quy tắc cũ vẫn đang được sử dụng như thế nào?"
+        knowledge: "Quản trị tiến hóa DSL (Grammar Versioning): gắn trường `grammarVersion` kèm theo chuỗi quy tắc khi lưu trữ, duy trì bộ parser/evaluator tương thích hoặc viết bộ chuyển đổi AST/cú pháp tự động (migration) cho quy tắc cũ thay vì âm thầm đổi ngữ nghĩa làm sai lệch kết quả hiện hành."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta phải gắn trường **`grammarVersion`** (ví dụ `v1`, `v2`) lưu kèm với mỗi quy tắc trong cơ sở dữ liệu; khi thay đổi cú pháp hoặc ngữ nghĩa toán tử, tuyệt đối không âm thầm sửa đè lên `v1` đang chạy mà **duy trì song song Evaluator theo phiên bản** hoặc chạy **script chuyển đổi (AST migration)** có kiểm chứng trước khi nâng cấp.
+
+          ### 2. Hai chiến lược quản trị tiến hóa Grammar an toàn
+          - **Chiến lược 1 — Đa phiên bản (Multi-version Evaluator Registry):**
+            - Quy tắc lưu trong DB kèm `grammarVersion = 1` tiếp tục chạy qua `EvaluatorV1`; quy tắc mới tạo dùng `grammarVersion = 2` chạy qua `EvaluatorV2`.
+            - Đảm bảo 0 quy tắc đang chạy bị đổi kết quả đột ngột khi deploy phiên bản mới.
+          - **Chiến lược 2 — Di trú có kiểm soát (Syntax/AST Migration):**
+            - Nếu muốn bỏ `v1`, viết công cụ parse toàn bộ rule `v1` -> biến đổi AST (ví dụ đổi phép chia nguyên `/` sang `div_floor(...)`) -> sinh lại chuỗi `v2` -> chạy so sánh đối chiếu 100% kết quả cũ và mới trước khi lưu bản `v2`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          record StoredRule(String ruleId, int grammarVersion, String expressionText) {}
+          ExpressionEngine engine = engineRegistry.forVersion(rule.grammarVersion());
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy thay đổi ngữ nghĩa "nhỏ" như làm tròn hay phân biệt hoa-thường:** Đổi `==` từ phân biệt hoa-thường sang không phân biệt hoa-thường trên toàn hệ thống mà không đánh phiên bản có thể vô tình mở khóa khuyến mãi cho hàng loạt mã sai quy tắc cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ so sánh mẫu Interpreter với Composite hoặc Visitor khi thiết kế và duyệt cây biểu thức như thế nào?"
+        knowledge: "Mối quan hệ giữa ba mẫu GoF trên cấu trúc cây: Interpreter sử dụng cấu trúc đệ quy tương tự Composite để biểu diễn grammar và gắn hành vi `interpret` trực tiếp vào nút; khi cần bổ sung nhiều phép duyệt mới lên AST (in đẹp, kiểm tra kiểu, tối ưu cây, sinh mã) mà không sửa các lớp nút, kết hợp thêm Visitor Pattern."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Interpreter** dùng chung cấu trúc cây đệ quy với **Composite** (nhưng mang ngữ nghĩa luật văn phạm và tập trung vào phép diễn giải `interpret`), còn **Visitor** thường được **kết hợp thêm vào Interpreter** khi ta cần bổ sung nhiều thao tác duyệt AST khác nhau (type-check, pretty-print, tối ưu cây, biên dịch bytecode) mà không sửa các lớp nút Expression.
+
+          ### 2. Bảng so sánh và mối quan hệ giữa Composite, Interpreter và Visitor
+          | Mẫu thiết kế | Vai trò trên cây AST | Điểm mạnh khi mở rộng | Khi nào kết hợp |
+          | :--- | :--- | :--- | :--- |
+          | **Composite** | Cấu trúc cây phân cấp chung (Leaf / Composite) | Tổ chức đối tượng đồng nhất theo cấu trúc bộ phận–toàn thể | Là nền tảng cấu trúc của cây AST |
+          | **Interpreter** | Gán ngữ nghĩa văn phạm + phương thức `interpret(ctx)` trực tiếp vào từng nút | Dễ thêm loại nút/toán tử mới mà không sửa các nút khác | Dùng khi thao tác chính trên cây chỉ là diễn giải `interpret` |
+          | **Visitor** (hoặc `switch` trên `sealed interface`) | Tách các thuật toán duyệt cây ra khỏi lớp nút AST | Rất dễ thêm phép duyệt mới (`TypeCheck`, `PrettyPrint`, `BytecodeCompile`) mà không đụng vào lớp nút | Kết hợp khi cần nhiều phép phân tích/biến đổi trên cùng một AST |
+
+          ### 3. Ví dụ minh họa ngắn (Java hiện đại dùng `sealed interface` thay Visitor kinh điển)
+          ```java
+          // Nút AST chỉ tập trung cấu trúc (hoặc interpret), phép duyệt phụ tách bằng switch pattern matching:
+          String prettyPrint(Expression e) {
+              return switch (e) {
+                  case LiteralExpr l -> l.value().toString();
+                  case AddExpr(var l, var r) -> "(" + prettyPrint(l) + " + " + prettyPrint(r) + ")"; ...
+              };
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý phỏng vấn về Java 17/21+:** Nếu phỏng vấn viên hỏi *"Ngoài Visitor GoF truyền thống có cách nào tách hành vi khỏi nút AST gọn hơn không?"*, hãy trả lời: dùng **`sealed interface` + `record` + Pattern Matching `switch`** (vừa đảm bảo compiler kiểm tra đủ nhánh, vừa tránh boilerplate `accept(Visitor)`).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý tình huống một quy tắc nghiệp vụ vừa được chỉnh sửa khiến evaluator trả kết quả khác dù cú pháp vẫn hợp lệ như thế nào?"
+        knowledge: "Kiểm soát tác động thay đổi quy tắc (Semantic Regression & Shadow Evaluation): áp dụng quy trình kiểm thử hồi quy với bộ test case nghiệp vụ đi kèm quy tắc, lưu lịch sử phiên bản quy tắc để so sánh diff/rollback và chạy đánh giá song song (shadow mode) trên dữ liệu thực trước khi bật chính thức."
+        answer: |
+          ### 1. Trả lời trực diện
+          Lỗi sai ngữ nghĩa sau khi sửa quy tắc (cú pháp vẫn xanh nhưng kết quả kinh doanh sai) phải được kiểm soát bằng quy trình **Quản trị Vòng đời Quy tắc**: bắt buộc chạy **bộ test case nghiệp vụ gắn kèm quy tắc**, lưu **phiên bản lịch sử để rollback tức thì**, và chạy **Shadow Evaluation (đánh giá song song)** trên dữ liệu thực trước khi kích hoạt.
+
+          ### 2. Quy trình 4 bước ngăn thảm họa khi sửa quy tắc nghiệp vụ
+          - **Bước 1 — Bắt buộc Test Cases đính kèm quy tắc (Rule Unit Tests):** Mỗi quy tắc khi sửa phải vượt qua các ca mẫu tối thiểu (VD: đơn thường -> `false`, đơn VIP `1tr` -> `true`) do người tạo cấu hình định nghĩa.
+          - **Bước 2 — Versioning & Diff Impact Preview:** Không ghi đè trực tiếp bản đang chạy; tạo bản nháp `version N+1` và chạy mô phỏng trên `1.000` giao dịch lịch sử gần nhất để báo cáo cho quản trị viên: *"Quy tắc mới làm thay đổi kết quả của X% giao dịch so với bản cũ"*.
+          - **Bước 3 — Shadow Mode / Canary Rollout:** Đánh giá song song bản mới và bản cũ ở chế độ ghi nhận (chỉ áp dụng bản cũ cho khách thật) để kiểm chứng không có sai lệch bất thường.
+          - **Bước 4 — One-Click Rollback:** Lưu đủ các phiên bản trước (`v1, v2, v3...`) để hoàn tác về `v_prev` trong vài giây nếu phát hiện sai sót trên production.
+
+          ### 3. Ví dụ minh họa ngắn
+          - Sửa nhầm `"total >= 500000 AND isVip"` thành `"total >= 500000 OR isVip"`: cú pháp hợp lệ 100%, nhưng bước **Impact Preview trên 1.000 đơn lịch sử** lập tức cảnh báo tỷ lệ hưởng khuyến mãi nhảy vọt từ `8%` lên `65%` -> chặn được lỗi trước khi bật thật!
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Tưởng pass Parser là an toàn":** Kiểm tra cú pháp và kiểm tra kiểu chỉ bảo đảm biểu thức *chạy được*, không bảo đảm nó *đúng ý định kinh doanh* -> luôn cần Impact Preview / Shadow Evaluation và cơ chế Rollback phiên bản quy tắc.
+        readmeRelated:
+          anchorList: []

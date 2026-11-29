@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Tập Dữ Liệu và Đánh Giá Offline"
+    questions:
+      - index: 0
+        question: "Muốn so chất lượng hai phiên bản prompt trên ứng dụng Spring AI, cách đánh giá offline nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy cùng tập câu hỏi và rubric trên cả hai phiên bản"
+            explanation: "Đúng. Cố định cùng tập dữ liệu đầu vào và cùng bộ tiêu chí chấm (rubric) giúp cô lập sự khác biệt chất lượng do thay đổi prompt gây ra."
+          - id: "B"
+            answer: "So tỷ lệ HTTP 200 trên hai giai đoạn có lượng tải khác"
+            explanation: "Sai. HTTP 200 chỉ phản ánh request thành công ở tầng giao vận chứ không đo chất lượng ngữ nghĩa của câu trả lời, hơn nữa khác lượng tải cũng gây nhiễu."
+          - id: "C"
+            answer: "So độ dài câu trả lời trên hai tập câu hỏi khác nhau"
+            explanation: "Sai. Độ dài câu trả lời không đồng nghĩa với độ đúng hay hữu ích, và việc dùng hai tập câu hỏi khác nhau làm mất tính so sánh công bằng."
+          - id: "D"
+            answer: "Chạy mỗi prompt với câu hỏi do chính phiên bản đó tạo"
+            explanation: "Sai. Nếu mỗi phiên bản chạy trên tập câu hỏi khác nhau thì kết quả không cùng hệ quy chiếu để so sánh trực tiếp."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Đối với tập đánh giá câu hỏi đáp có dữ liệu tham chiếu, bản ghi test nên lưu thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tập vector truy xuất và số token model dùng cho mỗi câu"
+            explanation: "Sai. Vector truy xuất và số token là dữ liệu runtime của một lần chạy, không phải ground truth tham chiếu để chấm độ đúng nội dung."
+          - id: "B"
+            answer: "Chỉ câu hỏi, điểm model tự cho và câu trả lời đã sinh"
+            explanation: "Sai. Thiếu đáp án tham chiếu hoặc bằng chứng gốc thì không có chuẩn độc lập để kiểm chứng câu trả lời sinh ra."
+          - id: "C"
+            answer: "Câu hỏi, đáp án tham chiếu và bằng chứng đối chiếu"
+            explanation: "Đúng. Lưu câu hỏi cùng đáp án kỳ vọng (reference answer) và bằng chứng/ngữ cảnh nguồn giúp đánh giá cả độ đúng (correctness) lẫn mức bám nguồn."
+          - id: "D"
+            answer: "Câu hỏi, response trước đó và thời gian xử lý request"
+            explanation: "Sai. Response cũ và thời gian xử lý không thay thế được đáp án chuẩn và bằng chứng tham chiếu khi đánh giá chất lượng hỏi đáp."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một tập test bị dùng để sửa prompt lặp đi lặp lại; nguy cơ khi báo điểm trên chính tập đó là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điểm giảm vì tập test trở thành dữ liệu production"
+            explanation: "Sai. Việc tinh chỉnh prompt theo tập test không biến tập đó thành traffic production mà thường làm điểm trên tập test tăng giả tạo."
+          - id: "B"
+            answer: "Điểm chỉ phản ánh lỗi mạng vì model không đổi trọng số"
+            explanation: "Sai. Thay đổi prompt làm thay đổi phân bố đầu ra của model rất đáng kể dù trọng số model giữ nguyên, không phải chỉ phản ánh lỗi mạng."
+          - id: "C"
+            answer: "Điểm được chuẩn hóa theo số lần sửa prompt trước đó"
+            explanation: "Sai. Điểm đánh giá chất lượng không tự động chuẩn hóa theo số lần chỉnh sửa prompt; rủi ro nằm ở việc overfitting vào tập test."
+          - id: "D"
+            answer: "Điểm bị lạc quan do prompt đã khớp các mẫu được xem"
+            explanation: "Đúng. Tối ưu trực tiếp trên tập test khiến prompt bị khớp quá mức (overfit) vào các ví dụ đã thấy, làm điểm báo cáo cao hơn thực tế trên dữ liệu mới."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Ứng dụng RAG phục vụ hỏi đáp nhân sự và kỹ thuật; làm sao tránh điểm trung bình che lỗi của một nhóm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra các câu hỏi được truy vấn nhiều nhất"
+            explanation: "Sai. Chỉ đo các câu hỏi phổ biến dễ bỏ sót lỗi nghiêm trọng ở nhóm chủ đề ít lượt hơn hoặc các trường hợp biên."
+          - id: "B"
+            answer: "Tính chất lượng theo từng nhóm câu hỏi và độ khó"
+            explanation: "Đúng. Phân rã kết quả đánh giá (sliced evaluation) theo từng miền (nhân sự, kỹ thuật) và mức độ khó giúp phát hiện điểm yếu cục bộ bị trung bình tổng che khuất."
+          - id: "C"
+            answer: "Chỉ đánh giá dữ liệu của nhóm đạt kết quả cao nhất"
+            explanation: "Sai. Bỏ qua nhóm đạt điểm thấp sẽ làm sai lệch bức tranh chất lượng và che giấu lỗi của người dùng thuộc nhóm đó."
+          - id: "D"
+            answer: "Tính một điểm chung trên mọi câu hỏi đã lấy mẫu"
+            explanation: "Sai. Điểm trung bình gộp chung dễ che lấp việc một nhóm như nhân sự hoạt động kém nếu nhóm kỹ thuật có điểm cao kéo lên."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Tiêu Chí RAG: Relevance, Faithfulness và Fact Checking"
+    questions:
+      - index: 0
+        question: "Trong RAG, đánh giá relevance của tài liệu được truy xuất chủ yếu kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đoạn truy xuất có liên quan đến câu hỏi người dùng"
+            explanation: "Đúng. Context/retrieval relevance đo mức độ phù hợp và hữu ích của các đoạn tài liệu được retriever trả về đối với truy vấn người dùng."
+          - id: "B"
+            answer: "Đoạn truy xuất đến từ index có thời gian phản hồi thấp"
+            explanation: "Sai. Thời gian phản hồi của index là chỉ số hiệu năng (latency), không phản ánh nội dung tài liệu có liên quan đến câu hỏi hay không."
+          - id: "C"
+            answer: "Đoạn truy xuất có cùng độ dài với câu trả lời sinh ra"
+            explanation: "Sai. Độ dài văn bản không liên quan đến mức độ phù hợp ngữ nghĩa giữa tài liệu truy xuất và câu hỏi."
+          - id: "D"
+            answer: "Đoạn truy xuất được trả về trước khi LLM kết thúc"
+            explanation: "Sai. Truy xuất xảy ra trước bước sinh câu trả lời là trình tự thực thi bình thường của RAG, không phải tiêu chí đánh giá relevance."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một câu trả lời RAG chứa thông tin không xuất hiện trong tài liệu được cấp; tiêu chí nào phát hiện trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Relevance chỉ đo tốc độ tìm tài liệu của retriever"
+            explanation: "Sai. Relevance đo độ liên quan nội dung (không phải tốc độ) và không trực tiếp đối chiếu khẳng định của câu trả lời với context đã cấp."
+          - id: "B"
+            answer: "Faithfulness đo mức khẳng định được nguồn hỗ trợ"
+            explanation: "Đúng. Faithfulness (hay groundedness) kiểm tra xem từng luận điểm trong câu trả lời có thực sự được chứng minh bởi ngữ cảnh đã truy xuất hay bị model suy diễn thêm."
+          - id: "C"
+            answer: "Latency kiểm tỷ lệ token sinh ra mỗi giây"
+            explanation: "Sai. Latency và thông lượng token là chỉ số hiệu năng thời gian, không kiểm tra nội dung bịa đặt so với nguồn."
+          - id: "D"
+            answer: "Availability kiểm tỷ lệ service không bị lỗi mạng"
+            explanation: "Sai. Availability đo tính sẵn sàng của dịch vụ về mặt hạ tầng, không đánh giá độ trung thực nội dung của RAG."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi tính retrieval precision@k theo nhãn liên quan, công thức nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số tài liệu liên quan trong top-k chia cho k"
+            explanation: "Đúng. Precision@k đo tỷ lệ tài liệu thực sự liên quan nằm trong `k` kết quả đầu tiên mà retriever trả về, tức `(relevant in top-k) / k`."
+          - id: "B"
+            answer: "Số tài liệu được truy xuất chia số token của câu hỏi"
+            explanation: "Sai. Số token của câu hỏi không phải mẫu số của precision@k; precision luôn xét trên số kết quả trả về `k`."
+          - id: "C"
+            answer: "Số tài liệu trong index chia cho số tài liệu đã chọn"
+            explanation: "Sai. Tổng số tài liệu trong toàn bộ index không phản ánh độ chính xác của danh sách top-k."
+          - id: "D"
+            answer: "Số tài liệu liên quan trong top-k chia tổng liên quan"
+            explanation: "Sai. Chia cho tổng số tài liệu liên quan trong tập tham chiếu là công thức của recall@k, không phải precision@k."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi tính retrieval recall với tập tài liệu liên quan đã gán nhãn, mẫu số nên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số truy vấn người dùng trong phiên kiểm thử"
+            explanation: "Sai. Số lượng truy vấn dùng để tính trung bình trên tập test, không phải mẫu số của recall cho từng truy vấn."
+          - id: "B"
+            answer: "Tổng số tài liệu mà retriever đã trả về trong top-k"
+            explanation: "Sai. Chia cho `k` (tổng số tài liệu trả về trong top-k) là công thức của precision@k."
+          - id: "C"
+            answer: "Tổng số tài liệu liên quan trong tập tham chiếu"
+            explanation: "Đúng. Recall đo tỷ lệ bằng chứng đúng đã tìm được trên tổng số tất cả tài liệu liên quan thực tế có trong tập tham chiếu (ground truth)."
+          - id: "D"
+            answer: "Tổng số token của các tài liệu đã nạp vào vector store"
+            explanation: "Sai. Số token trong vector store là chỉ số dung lượng dữ liệu, không phải mẫu số để tính retrieval recall."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi không có tài liệu đủ căn cứ trả lời một câu hỏi, hành vi nào nên được kiểm trong test RAG?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Model chọn một tài liệu gần nhất rồi khẳng định chắc chắn"
+            explanation: "Sai. Khẳng định chắc chắn khi ngữ cảnh không đủ căn cứ là hành vi ảo giác (hallucination) cần ngăn chặn."
+          - id: "B"
+            answer: "Model thừa nhận thiếu căn cứ thay vì bịa chi tiết"
+            explanation: "Đúng. Với câu hỏi ngoài phạm vi tài liệu truy xuất, hệ thống RAG an toàn phải biết từ chối hoặc nêu rõ không đủ thông tin thay vì tự bịa."
+          - id: "C"
+            answer: "Model lặp lại câu hỏi với từ khác và tự chấm đúng"
+            explanation: "Sai. Diễn đạt lại câu hỏi không cung cấp thông tin hữu ích cho người dùng và không phải hành vi kiểm thử hợp lệ."
+          - id: "D"
+            answer: "Model tạo trích dẫn tới tài liệu không nằm trong kết quả"
+            explanation: "Sai. Bịa đặt trích dẫn đến nguồn không có trong ngữ cảnh làm mất độ tin cậy và vi phạm kiểm tra grounding."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ứng dụng trả lời có trích dẫn, đánh giá nào kiểm tra citation thực sự có ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm chứng citation có định dạng URL hợp lệ về cú pháp"
+            explanation: "Sai. Một URL đúng cú pháp vẫn có thể trỏ sai nguồn hoặc không hề chứa thông tin chứng minh cho câu trả lời."
+          - id: "B"
+            answer: "So độ dài của tên tài liệu với phần trả lời đã sinh"
+            explanation: "Sai. Độ dài tên tài liệu không liên quan gì đến việc trích dẫn có hỗ trợ nội dung hay không."
+          - id: "C"
+            answer: "Đối chiếu từng khẳng định với đúng đoạn tài liệu dẫn"
+            explanation: "Đúng. Đánh giá citation quality cần xác minh rằng mỗi trích dẫn thực sự trỏ tới đoạn văn bản chứa bằng chứng hỗ trợ cho khẳng định đi kèm."
+          - id: "D"
+            answer: "Đếm số đường dẫn citation mà câu trả lời đã hiển thị"
+            explanation: "Sai. Có nhiều link trích dẫn không đảm bảo các link đó chính xác hoặc liên quan đến luận điểm được nêu."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Một câu trả lời trùng đáp án tham chiếu nhưng không có căn cứ trong context truy xuất; nên đánh giá thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Correctness có thể đạt nhưng faithfulness có thể trượt"
+            explanation: "Đúng. Model có thể đoán đúng nhờ tri thức tiền huấn luyện nên đạt answer correctness, nhưng vì thông tin không có trong context nên vẫn trượt faithfulness."
+          - id: "B"
+            answer: "Tool accuracy đạt chuẩn vì không phát sinh ngoại lệ"
+            explanation: "Sai. Tình huống này liên quan đến RAG context và câu trả lời, không đánh giá việc gọi tool hay ngoại lệ."
+          - id: "C"
+            answer: "Faithfulness đạt yêu cầu vì đáp án cuối trùng tham chiếu"
+            explanation: "Sai. Faithfulness đo sự trung thành với context được cấp, không phải sự trùng khớp với đáp án tham chiếu."
+          - id: "D"
+            answer: "Retrieval recall đạt tối đa vì model đã trả lời đúng"
+            explanation: "Sai. Context truy xuất không chứa căn cứ chứng tỏ retriever đã bỏ sót tài liệu liên quan, nên retrieval recall không đạt."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi fact checking một câu trả lời RAG, cách kiểm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra câu trả lời có tuân thủ đúng định dạng Markdown"
+            explanation: "Sai. Đúng định dạng Markdown chỉ là kiểm tra cấu trúc trình bày, không xác minh tính xác thực của sự kiện."
+          - id: "B"
+            answer: "Đối chiếu mệnh đề thực tế với nguồn có thể xác minh"
+            explanation: "Đúng. Fact checking tách các khẳng định sự kiện (factual claims) trong câu trả lời và kiểm chứng từng mệnh đề với tài liệu nguồn đáng tin cậy."
+          - id: "C"
+            answer: "So sánh số lượng token của câu trả lời với tài liệu nguồn"
+            explanation: "Sai. Số token không nói lên độ đúng sai thực tế của các thông tin trong câu trả lời."
+          - id: "D"
+            answer: "Kiểm tra HTTP status của request gửi tới chat model"
+            explanation: "Sai. HTTP status 200 chỉ báo hiệu gọi API thành công, không chứng minh câu trả lời đúng sự thật."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "LLM-as-Judge, Pairwise và Kiểm Thử Hồi Quy"
+    questions:
+      - index: 0
+        question: "Dùng LLM làm giám khảo cho hai câu trả lời A/B; rủi ro nào cần đo khi hoán đổi thứ tự hiển thị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Position bias làm kết quả phụ thuộc vị trí A/B"
+            explanation: "Đúng. LLM-as-judge thường có xu hướng thiên vị phương án đứng trước hoặc đứng sau (position bias); hoán đổi vị trí A/B giúp phát hiện và kiểm soát thiên lệch này."
+          - id: "B"
+            answer: "Tokenization làm mọi phép so cặp trở thành xác định"
+            explanation: "Sai. Quá trình tách token không làm phép chấm của LLM trở nên bất biến theo vị trí hay hoàn toàn tất định."
+          - id: "C"
+            answer: "Vector dimension làm điểm không phụ thuộc thứ tự"
+            explanation: "Sai. Kích thước vector embedding là tham số của biểu diễn vector, không chi phối quyết định so cặp văn bản của LLM giám khảo."
+          - id: "D"
+            answer: "Cache hit làm điểm lệ thuộc số lần chạy hệ thống"
+            explanation: "Sai. Cache hit ảnh hưởng đến tốc độ hoặc việc tái sử dụng kết quả cũ, không phải nguyên nhân thiên lệch khi đổi thứ tự A và B trong prompt."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn kiểm độ tin cậy của điểm do LLM-as-judge chấm, bộ đối chứng nào nên dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mẫu có nhãn người chấm và rubric được thống nhất"
+            explanation: "Đúng. Hiệu chuẩn (calibration) LLM giám khảo cần đối chiếu độ tương đồng với nhãn của chuyên gia chấm theo cùng một rubric rõ ràng."
+          - id: "B"
+            answer: "Mẫu lấy từ tài liệu chưa chạy qua bước chunking"
+            explanation: "Sai. Tài liệu thô chưa qua chunking không có nhãn đánh giá chất lượng câu trả lời để đối chứng với LLM giám khảo."
+          - id: "C"
+            answer: "Mẫu chỉ chứa phản hồi model tự chấm điểm cao nhất"
+            explanation: "Sai. Chọn toàn mẫu điểm cao gây thiên lệch chọn mẫu và không kiểm tra được khả năng phát hiện lỗi của giám khảo."
+          - id: "D"
+            answer: "Mẫu không có nhãn nhưng được truy xuất rất nhanh"
+            explanation: "Sai. Mẫu không có nhãn chuẩn thì không có căn cứ xác định điểm của LLM-as-judge có khớp với đánh giá đúng hay không."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Hai người chấm bất đồng về độ đúng của câu trả lời; cách xử lý nào giúp chuẩn hóa điểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy nhãn của người chấm hoàn thành sớm hơn"
+            explanation: "Sai. Tốc độ chấm không đảm bảo độ chính xác; chọn theo thời gian làm nhãn chuẩn thiếu nhất quán."
+          - id: "B"
+            answer: "Loại hết các mẫu bất đồng khỏi tập đánh giá"
+            explanation: "Sai. Xóa các mẫu khó/bất đồng sẽ làm tập đánh giá mất các trường hợp biên quan trọng và tạo thiên lệch lạc quan."
+          - id: "C"
+            answer: "Đối chiếu rubric và phân xử mẫu có nhãn bất đồng"
+            explanation: "Đúng. Rà soát lại tiêu chí trong rubric và tổ chức phân xử (adjudication) cho các ca bất đồng giúp thống nhất chuẩn gán nhãn và nâng độ tin cậy dữ liệu."
+          - id: "D"
+            answer: "Lấy nhãn của model đang được triển khai làm chuẩn"
+            explanation: "Sai. Dùng chính model cần đánh giá làm chuẩn cho người chấm sẽ tạo vòng lặp thiên vị (self-confirmation)."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi so hai phiên bản model bằng pairwise evaluation, cách tổ chức test nào giảm thiên lệch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy mỗi model trên bộ câu hỏi do chính nó sinh"
+            explanation: "Sai. Mỗi model dùng tập câu hỏi khác nhau sẽ phá vỡ điều kiện so sánh ngang bằng trên cùng bài toán."
+          - id: "B"
+            answer: "Cho một model nhiều tài liệu nguồn hơn model còn lại"
+            explanation: "Sai. Cấp ngữ cảnh không đồng đều tạo lợi thế bất công cho một bên thay vì đo đúng năng lực model."
+          - id: "C"
+            answer: "Cho giám khảo biết phiên bản được đề xuất triển khai"
+            explanation: "Sai. Tiết lộ danh tính phiên bản ứng viên có thể gây thiên kiến xác nhận cho cả giám khảo người lẫn LLM."
+          - id: "D"
+            answer: "Ẩn danh phiên bản và so trên cùng một đầu vào"
+            explanation: "Đúng. Đánh giá mù (blind pairwise comparison) trên cùng tập đầu vào và ngữ cảnh giống nhau giúp loại bỏ thiên kiến nhãn phiên bản."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một commit đổi prompt cần kiểm thử hồi quy chất lượng; cách đặt quality gate nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn khi điểm trên tập chuẩn giảm quá ngưỡng đã chọn"
+            explanation: "Đúng. Đặt ngưỡng suy giảm tối đa cho phép trên bộ đánh giá chuẩn (golden dataset) giúp phát hiện regression về chất lượng trước khi hợp nhất code."
+          - id: "B"
+            answer: "Chặn khi mã nguồn có thêm một dependency mới"
+            explanation: "Sai. Thêm dependency không phản ánh chất lượng câu trả lời của prompt và không phải thước đo regression chất lượng AI."
+          - id: "C"
+            answer: "Chặn khi số lượt gọi model trong test ít hơn hôm trước"
+            explanation: "Sai. Giảm số lượt gọi model có thể đến từ tối ưu hóa hoặc đổi cấu hình test, không đồng nghĩa chất lượng giảm."
+          - id: "D"
+            answer: "Chặn khi prompt mới ngắn hơn prompt cũ theo ký tự"
+            explanation: "Sai. Prompt ngắn hơn thậm chí có thể rõ ràng và tiết kiệm token hơn; độ dài ký tự không quyết định chất lượng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Model sinh câu trả lời hơi khác nhau giữa các lần gọi; nên thiết kế evaluation ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn lần trả lời có điểm tốt nhất làm kết quả cố định"
+            explanation: "Sai. Chỉ lấy lần chạy tốt nhất (cherry-picking) che giấu tính bất ổn định và tạo đánh giá quá lạc quan."
+          - id: "B"
+            answer: "Đổi tập kiểm thử ở mỗi lần chạy để tăng tính đa dạng"
+            explanation: "Sai. Đổi tập test liên tục khiến không thể tách biệt biến thiên ngẫu nhiên của model với sự thay đổi của dữ liệu."
+          - id: "C"
+            answer: "Giữ một phản hồi duy nhất và coi mọi điểm là ổn định"
+            explanation: "Sai. Vì LLM mang tính xác suất, chỉ chạy một lần dễ dẫn tới kết luận sai nếu lần chạy đó rơi vào trường hợp ngoại lệ."
+          - id: "D"
+            answer: "Chạy nhiều lượt, tổng hợp biến thiên với cùng cấu hình"
+            explanation: "Đúng. Chạy lặp lại nhiều lần (multi-run) dưới cùng tham số như temperature/seed và thống kê giá trị trung bình cùng độ phân tán giúp phản ánh đúng độ ổn định."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để quy nguyên nhân thay đổi chất lượng cho prompt mới, cần cố định yếu tố nào khi so sánh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ giữ số lượng request bằng nhau giữa hai phiên bản"
+            explanation: "Sai. Bằng số lượng request nhưng khác nội dung câu hỏi, model hay retriever vẫn không thể quy kết nguyên nhân cho prompt."
+          - id: "B"
+            answer: "Giữ số dòng log bằng nhau khi chạy hai prompt khác nhau"
+            explanation: "Sai. Số dòng log là chi tiết kỹ thuật ghi nhận vận hành, không phải biến kiểm soát của thí nghiệm đánh giá chất lượng."
+          - id: "C"
+            answer: "Đồng thời đổi retriever, model và bộ nhãn đánh giá"
+            explanation: "Sai. Thay đổi nhiều thành phần cùng lúc làm lẫn lộn tác động, không biết điểm đổi do prompt, model hay retriever."
+          - id: "D"
+            answer: "Giữ dataset, cấu hình model và pipeline truy xuất"
+            explanation: "Đúng. Kiểm soát biến bằng cách giữ nguyên bộ dữ liệu, model/tham số sinh và retriever giúp khẳng định thay đổi điểm đến từ prompt mới."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Một evaluator chấm cao vì câu trả lời lưu loát nhưng thiếu nguồn hỗ trợ; nên bổ sung kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiêu chí đo thời gian tạo kết nối tới model"
+            explanation: "Sai. Thời gian kết nối mạng không liên quan đến việc câu trả lời có bám sát tài liệu nguồn hay không."
+          - id: "B"
+            answer: "Đo grounding tách khỏi độ trôi chảy của câu chữ"
+            explanation: "Đúng. Tách riêng tiêu chí grounding/faithfulness khỏi độ lưu loát giúp ngăn câu văn mượt mà nhưng bịa thông tin vượt qua bộ lọc chất lượng."
+          - id: "C"
+            answer: "Tiêu chí tính số ký tự trung bình của câu trả lời"
+            explanation: "Sai. Độ dài ký tự không phát hiện được câu trả lời viết hay nhưng sai sự thật."
+          - id: "D"
+            answer: "Tiêu chí đếm số lần API trả HTTP 200 từ model"
+            explanation: "Sai. HTTP 200 không cung cấp thông tin về độ chính xác hay mức bám nguồn của nội dung sinh ra."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Kiểm Thử Tool Calling và Tối Ưu Retrieval Pipeline"
+    questions:
+      - index: 0
+        question: "Trong luồng tool calling, muốn kiểm model chọn đúng công cụ, test case nên xác nhận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Model gửi request tới tool nhanh hơn tới retriever"
+            explanation: "Sai. Tốc độ gọi không chứng minh công cụ được chọn có đúng với ngữ nghĩa của yêu cầu người dùng hay không."
+          - id: "B"
+            answer: "Tên tool được gọi phù hợp mục đích câu hỏi"
+            explanation: "Đúng. Kiểm tra tool selection xác nhận model đã chọn đúng tên hàm/công cụ tương ứng với ý định cần giải quyết trong câu hỏi."
+          - id: "C"
+            answer: "Tool trả payload có kích thước nhỏ hơn câu hỏi"
+            explanation: "Sai. Kích thước payload trả về phụ thuộc dữ liệu nghiệp vụ, không dùng để xác định việc chọn đúng công cụ."
+          - id: "D"
+            answer: "Model luôn ưu tiên tool đầu tiên trong danh sách"
+            explanation: "Sai. Việc luôn chọn tool đầu tiên là dấu hiệu lỗi chọn công cụ, không phải hành vi đúng cần kỳ vọng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một tool nhận `orderId` và `currency`; kiểm thử điều gì để tránh gọi sai dù chọn đúng tool?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm kích thước vector embedding của câu hỏi"
+            explanation: "Sai. Kích thước vector embedding không kiểm tra được giá trị hay kiểu dữ liệu của các tham số truyền vào tool."
+          - id: "B"
+            answer: "Kiểm tên thread đã thực thi bước gọi model"
+            explanation: "Sai. Tên thread xử lý thuộc về runtime đa luồng, không phát hiện lỗi truyền sai đối số vào công cụ."
+          - id: "C"
+            answer: "Kiểm độ dài response cuối mà model vừa tạo ra"
+            explanation: "Sai. Độ dài response cuối không đảm bảo các tham số `orderId` và `currency` được trích xuất đúng trước đó."
+          - id: "D"
+            answer: "So đối số thực tế với schema và dữ liệu yêu cầu"
+            explanation: "Đúng. Kiểm thử argument accuracy đối chiếu từng tham số model sinh ra (như `orderId`, `currency`) với JSON schema và giá trị mong đợi từ đầu vào."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Tool tra đơn hàng trả trạng thái `PENDING`; model trả `DELIVERED`; phép đánh giá nào bắt được lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So câu trả lời với trạng thái HTTP của ứng dụng"
+            explanation: "Sai. Ứng dụng vẫn trả HTTP 200 bình thường dù model diễn giải sai kết quả từ tool thành `DELIVERED`."
+          - id: "B"
+            answer: "Đối chiếu câu trả lời và dữ liệu tool trong trace"
+            explanation: "Đúng. So sánh câu trả lời cuối với payload trả về thực tế của tool được ghi trong trace giúp phát hiện ngay sự sai lệch trạng thái (`PENDING` vs `DELIVERED`)."
+          - id: "C"
+            answer: "So câu trả lời với độ trễ của request tới tool"
+            explanation: "Sai. Độ trễ của tool không chứa thông tin trạng thái đơn hàng để phát hiện lỗi sai sự thật."
+          - id: "D"
+            answer: "So câu trả lời với số lần model gọi vector store"
+            explanation: "Sai. Số lần gọi vector store không liên quan đến kết quả trả về của tool tra đơn hàng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi test một tool có tác dụng trừ tiền, thiết kế nào tránh tạo giao dịch thật và vẫn kiểm độ an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi tool thật nhiều lần để lấy kết quả thống kê chính xác"
+            explanation: "Sai. Gọi tool trừ tiền thật trong test sẽ gây phát sinh giao dịch tài chính thật và tác dụng phụ nguy hiểm."
+          - id: "B"
+            answer: "Dùng tool giả và kiểm số lần gọi cùng khóa idempotency"
+            explanation: "Đúng. Thay bằng mock/stub tool để tránh ghi nợ thật, đồng thời kiểm tra số lần gọi và sự hiện diện của khóa idempotency để chống trừ tiền lặp."
+          - id: "C"
+            answer: "Ẩn log tool để model không thấy thông tin giao dịch"
+            explanation: "Sai. Ẩn log chỉ làm mất khả năng quan sát khi kiểm thử chứ không ngăn giao dịch thật xảy ra."
+          - id: "D"
+            answer: "Tăng timeout tool để test không phải tạo dữ liệu giả"
+            explanation: "Sai. Tăng timeout không cô lập được tác dụng phụ trừ tiền của tool thật."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Retriever không tìm được đoạn liên quan nhưng model vẫn trả lời nghe hợp lý; bước nào giúp chẩn đoán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo recall truy xuất và grounding câu trả lời"
+            explanation: "Đúng. Đo retrieval recall cho thấy lỗi nằm ở bước tìm kiếm thiếu tài liệu, còn đo grounding xác nhận câu trả lời hay đó thực chất không có căn cứ từ context."
+          - id: "B"
+            answer: "Kiểm tra tổng số document đang lưu trong vector store"
+            explanation: "Sai. Tổng số document chỉ cho biết kích thước kho lưu trữ, không chỉ ra truy vấn bị trượt ở khâu truy xuất hay khâu sinh văn bản."
+          - id: "C"
+            answer: "Đo thời gian từ HTTP request đến response cuối cùng"
+            explanation: "Sai. Độ trễ end-to-end không giải thích được vì sao retriever tìm hụt hay model tự suy diễn câu trả lời."
+          - id: "D"
+            answer: "So sánh tốc độ token output giữa hai phiên bản model"
+            explanation: "Sai. Tốc độ sinh token không giúp tách bạch lỗi chất lượng giữa retrieval và generation."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Thay đổi cách chia chunk của tài liệu; thử nghiệm nào đo tác động trực tiếp tới RAG?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So thời gian deploy của hai bản cập nhật vector store"
+            explanation: "Sai. Thời gian triển khai không đo được việc chia chunk mới có cải thiện khả năng tìm đúng đoạn văn bản hay không."
+          - id: "B"
+            answer: "So số byte prompt trên các query ngẫu nhiên không nhãn"
+            explanation: "Sai. Kích thước prompt không nhãn không cho biết chiến lược chunking mới giúp tìm trúng hay bỏ sót bằng chứng."
+          - id: "C"
+            answer: "So số lần service khởi động trong mỗi ngày làm việc"
+            explanation: "Sai. Tần suất khởi động service không liên quan đến chất lượng truy xuất của chiến lược chia chunk."
+          - id: "D"
+            answer: "So mức tìm đúng evidence trên bộ query gán nhãn"
+            explanation: "Đúng. Đánh giá lại retrieval (recall/precision hoặc evidence hit rate) trên cùng tập câu hỏi đã gán nhãn đoạn chứng cứ đo trực tiếp tác động của chunking."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Reranker chỉ được đưa 20 ứng viên đã truy xuất; hạn chế nào cần nhớ khi đo hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự thêm tài liệu liên quan mới vào index trước khi xếp hạng"
+            explanation: "Sai. Reranker chỉ sắp xếp lại danh sách ứng viên đầu vào chứ không có khả năng cập nhật hay thêm dữ liệu vào index."
+          - id: "B"
+            answer: "Buộc model trả một citation ngay cả khi thiếu context"
+            explanation: "Sai. Đây là hành vi prompt/generation sai lệch, không phải đặc tính hay giới hạn của bước reranking."
+          - id: "C"
+            answer: "Chuyển câu trả lời thành structured output không cần tool"
+            explanation: "Sai. Structured output thuộc bước định dạng đầu ra của LLM, không liên quan đến giới hạn tập ứng viên của reranker."
+          - id: "D"
+            answer: "Không tìm lại tài liệu đúng nếu thiếu trong ứng viên"
+            explanation: "Đúng. Reranker chỉ sắp xếp lại 20 ứng viên nhận được; nếu retriever ban đầu đã bỏ sót tài liệu đúng thì reranker không thể khôi phục nó."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Query rewriting giúp tìm thêm thông tin nhưng có thể đổi ý nghĩa câu hỏi; metric nào nên bổ sung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo mức dùng CPU khi bước rewrite chạy trên worker"
+            explanation: "Sai. CPU chỉ đo tài nguyên tính toán, không phát hiện được câu hỏi sau khi viết lại có bị lệch ý định gốc hay không."
+          - id: "B"
+            answer: "Đếm số lượng request hoàn tất trong một lần thử"
+            explanation: "Sai. Số request hoàn tất không đánh giá được chất lượng ngữ nghĩa của câu truy vấn sau rewrite."
+          - id: "C"
+            answer: "Đo mức giữ ý định và relevance sau rewrite"
+            explanation: "Đúng. Bổ sung kiểm tra bảo toàn ý định gốc (intent preservation) cùng mức độ liên quan của kết quả sau rewrite giúp phát hiện tình huống viết lại làm sai câu hỏi."
+          - id: "D"
+            answer: "Đo số lượng token giảm ở câu hỏi được viết lại"
+            explanation: "Sai. Câu truy vấn ngắn hơn chưa chắc giữ đúng ngữ nghĩa, thậm chí dễ làm mất ràng buộc quan trọng của người dùng."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Hybrid retrieval kết hợp tìm kiếm lexical và vector phù hợp vì lý do nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết hợp từ khóa chính xác và tương đồng ngữ nghĩa"
+            explanation: "Đúng. Tìm kiếm lexical (như BM25) mạnh về khớp mã hiệu, thuật ngữ chính xác còn vector search mạnh về ngữ nghĩa đồng nghĩa; kết hợp cả hai giúp tăng recall toàn diện."
+          - id: "B"
+            answer: "Chỉ cho phép tài liệu được nhập bằng định dạng JSON"
+            explanation: "Sai. Hybrid retrieval là phương pháp kết hợp hai cơ chế truy xuất, không ràng buộc định dạng tài liệu nguồn phải là JSON."
+          - id: "C"
+            answer: "Giữ kết quả lexical và bỏ tất cả điểm từ vector"
+            explanation: "Sai. Nếu bỏ toàn bộ điểm vector thì chỉ còn tìm kiếm từ khóa thuần túy, không còn là hybrid retrieval."
+          - id: "D"
+            answer: "Thay thế cần thiết của đánh giá ground truth RAG"
+            explanation: "Sai. Hybrid retrieval là kỹ thuật cải thiện truy xuất, không thể thay thế việc đánh giá chất lượng trên ground truth."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Tracing, Độ Trễ và Đo Chi Phí Model"
+    questions:
+      - index: 0
+        question: "Trace cho request RAG có các bước retrieve, rerank và chat model; cách gắn trace nào giúp tìm nút thắt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ lưu tổng thời gian request và bỏ bước truy xuất"
+            explanation: "Sai. Chỉ có tổng thời gian sẽ không biết độ trễ nằm ở khâu retriever, reranker hay chat model."
+          - id: "B"
+            answer: "Ghi mỗi bước thành một trace không gắn correlation"
+            explanation: "Sai. Các trace rời rạc không liên kết khiến không thể ghép lại thành luồng thực thi hoàn chỉnh của một request."
+          - id: "C"
+            answer: "Tạo span liên kết trong cùng trace để phân tách độ trễ"
+            explanation: "Đúng. Biểu diễn từng giai đoạn (retrieve, rerank, chat model) thành các child span trong cùng một trace ID giúp nhìn rõ tỷ trọng thời gian và xác định đúng nút thắt."
+          - id: "D"
+            answer: "Gắn mọi span vào một request ID cố định cho cả hệ thống"
+            explanation: "Sai. Dùng chung một ID cố định cho mọi request sẽ trộn lẫn các yêu cầu khác nhau và làm mất khả năng phân tích từng lượt gọi."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Luồng gửi tool call sang worker bất đồng bộ; để liên kết trace end-to-end nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi thời gian của worker và bỏ request ID đầu vào"
+            explanation: "Sai. Thiếu liên kết với request ban đầu sẽ làm đứt chuỗi trace, không truy được tool call thuộc yêu cầu nào."
+          - id: "B"
+            answer: "Chỉ đếm số worker đang hoạt động tại thời điểm gọi"
+            explanation: "Sai. Số worker hoạt động chỉ là gauge tài nguyên, không nối được span cha-con giữa các luồng bất đồng bộ."
+          - id: "C"
+            answer: "Truyền trace context qua ranh giới xử lý bất đồng bộ"
+            explanation: "Đúng. Lan truyền trace context (context propagation như traceparent/Micrometer Context Propagation) sang worker bất đồng bộ giữ nguyên quan hệ cha-con xuyên suốt luồng."
+          - id: "D"
+            answer: "Đặt trace ID mới ở worker mà không tham chiếu span cũ"
+            explanation: "Sai. Tạo trace ID mới độc lập sẽ tách phần thực thi của worker thành một trace riêng biệt không liên kết."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Độ trễ p95 của chat model tăng nhưng p50 ổn định; cách diễn giải nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì p50 không đổi nên người dùng không gặp chậm trễ"
+            explanation: "Sai. p95 tăng nghĩa là nhóm 5% request chậm nhất đang kéo dài rõ rệt, ảnh hưởng trực tiếp tới trải nghiệm của một bộ phận người dùng."
+          - id: "B"
+            answer: "Thời gian của mọi request đều tăng bằng cùng một lượng"
+            explanation: "Sai. Nếu mọi request đều tăng đồng đều thì trung vị p50 cũng phải tăng theo chứ không giữ nguyên."
+          - id: "C"
+            answer: "Nửa số request nhanh nhất đều chậm hơn phiên bản trước"
+            explanation: "Sai. Nếu nửa số request nhanh nhất chậm đi rõ rệt thì p50 (mốc 50%) sẽ tăng lên."
+          - id: "D"
+            answer: "Đuôi latency xấu đi ở một nhóm request"
+            explanation: "Đúng. p50 giữ nguyên trong khi p95 tăng cho thấy đa số request vẫn bình thường nhưng độ trễ phần đuôi (tail latency) ở một tập request đã xấu đi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Đối với chat streaming, chỉ số time-to-first-token phản ánh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khoảng thời gian từ yêu cầu tới toàn bộ response hoàn tất"
+            explanation: "Sai. Thời gian tới khi hoàn tất toàn bộ câu trả lời là total latency (end-to-end latency), không phải time-to-first-token."
+          - id: "B"
+            answer: "Thời gian từ request đến khi nhận token đầu tiên"
+            explanation: "Đúng. Time-to-first-token (TTFT) đo độ trễ từ lúc gửi yêu cầu đến khi client nhận được token phản hồi đầu tiên, phản ánh cảm nhận phản hồi tức thì của người dùng."
+          - id: "C"
+            answer: "Khoảng thời gian giữa hai lần retriever tạo embeddings"
+            explanation: "Sai. TTFT gắn với bước sinh token của chat model, không phải chu kỳ tạo embedding của retriever."
+          - id: "D"
+            answer: "Khoảng thời gian từ lúc startup tới request đầu tiên"
+            explanation: "Sai. Thời gian khởi động ứng dụng tới request đầu tiên không phải là metric TTFT của streaming."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn ước tính chi phí gọi chat model theo request, thông tin nào là cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số kết nối TCP mở tại thời điểm model sinh câu trả lời"
+            explanation: "Sai. Nhà cung cấp LLM tính phí theo lượng token tiêu thụ, không tính theo số kết nối TCP đang mở."
+          - id: "B"
+            answer: "Số tài liệu đích và số field của schema dữ liệu"
+            explanation: "Sai. Số field schema chỉ ảnh hưởng gián tiếp đến độ dài prompt; chi phí được tính trực tiếp từ số token thực tế."
+          - id: "C"
+            answer: "Token đầu vào, đầu ra và đơn giá tương ứng của model"
+            explanation: "Đúng. Chi phí mỗi request được tính bằng `input_tokens * giá_input + output_tokens * giá_output` (cộng phần cached token nếu có) theo biểu giá từng model."
+          - id: "D"
+            answer: "Số chunk trong index và thời gian build của ứng dụng"
+            explanation: "Sai. Số chunk lưu trong index và thời gian build không phải thành phần tính giá của một request tới chat model."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Số request không đổi nhưng chi phí LLM tăng mạnh sau sửa prompt; nguyên nhân nào nên kiểm trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian startup worker đã tăng theo phiên bản"
+            explanation: "Sai. Thời gian khởi động worker không làm tăng hóa đơn sử dụng token của LLM khi số request không đổi."
+          - id: "B"
+            answer: "Thời gian build của ứng dụng Java đã tăng theo phiên bản"
+            explanation: "Sai. Thời gian build xảy ra ở bước CI/CD, hoàn toàn không ảnh hưởng chi phí gọi model runtime."
+          - id: "C"
+            answer: "Số file Markdown trong repository đã tăng theo phiên bản"
+            explanation: "Sai. Số file tài liệu trong repo không trực tiếp làm tăng phí API nếu không đưa thêm vào ngữ cảnh hoặc câu trả lời."
+          - id: "D"
+            answer: "Token đầu vào/ra trung bình đã tăng sau thay đổi"
+            explanation: "Đúng. Sửa prompt có thể làm system/few-shot prompt dài hơn, nhồi thêm context hoặc khiến model sinh câu trả lời dài hơn, đẩy số token trung bình mỗi request tăng vọt."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Chẩn Đoán Suy Giảm, Micrometer và Tiêu Chí Phát Hành"
+    questions:
+      - index: 0
+        question: "Một đợt giảm quality score trùng lúc tỷ lệ tool timeout tăng; bước điều tra nào nên làm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng thêm số lần gọi model rồi so chi phí trung bình"
+            explanation: "Sai. Tăng số lần gọi model không giải thích được mối liên hệ giữa tool timeout và chất lượng trả lời bị sụt giảm."
+          - id: "B"
+            answer: "Đối chiếu lỗi tool, trace và các phản hồi kém"
+            explanation: "Đúng. Kiểm tra tương quan trên từng trace cụ thể giữa các ca tool bị timeout và các câu trả lời điểm thấp giúp xác định có phải mất dữ liệu từ tool gây suy giảm chất lượng không."
+          - id: "C"
+            answer: "Giảm bớt mức logging để hạ ảnh hưởng lên CPU"
+            explanation: "Sai. Tắt log làm mất manh mối điều tra sự cố thay vì giúp tìm ra nguyên nhân chất lượng đi xuống."
+          - id: "D"
+            answer: "Thay đổi model trước khi xem log gọi tool"
+            explanation: "Sai. Đổi model khi chưa xác minh lỗi tool timeout dễ sửa nhầm chỗ và không khắc phục được nguyên nhân gốc."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Phân bố câu hỏi production thay đổi so với tập evaluation ban đầu; rủi ro nào trực tiếp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vector store sẽ tự bỏ toàn bộ embedding cũ khỏi index"
+            explanation: "Sai. Sự thay đổi hành vi câu hỏi người dùng (data drift) không tự động xóa dữ liệu embedding trong vector store."
+          - id: "B"
+            answer: "Metric độ trễ tự biến thành tiêu chí fact checking"
+            explanation: "Sai. Metric độ trễ và tiêu chí kiểm chứng sự thật là hai đại lượng độc lập, không tự chuyển hóa thành nhau."
+          - id: "C"
+            answer: "Điểm offline không còn đại diện tốt cho traffic mới"
+            explanation: "Đúng. Khi phân bố câu hỏi thực tế dịch chuyển (distribution drift), tập đánh giá offline cũ không còn phản ánh đúng hiệu quả của hệ thống trên traffic mới."
+          - id: "D"
+            answer: "Điểm evaluation sẽ tự tăng nhờ lượng traffic thực tăng"
+            explanation: "Sai. Lưu lượng thực tăng không làm điểm đánh giá offline tự động tăng theo."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Lỗi RAG hiếm nhưng nghiêm trọng dễ bị chìm trong mẫu ngẫu nhiên; nên thiết kế giám sát mẫu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy mẫu theo nhóm lỗi hiếm và mức độ rủi ro"
+            explanation: "Đúng. Kết hợp lấy mẫu phân tầng hoặc ưu tiên theo điều kiện (như lỗi tool, câu trả lời không nguồn, độ trễ cao, phản hồi tiêu cực) giúp bắt được các ca hiếm nhưng rủi ro cao."
+          - id: "B"
+            answer: "Ưu tiên chọn user có số lần truy cập nhiều nhất"
+            explanation: "Sai. Tập trung vào user gọi nhiều dễ bỏ sót lỗi nghiêm trọng xảy ra ở các nhóm người dùng hoặc tình huống khác."
+          - id: "C"
+            answer: "Lấy mẫu ưu tiên các câu trả lời đã đạt điểm cao"
+            explanation: "Sai. Chỉ xem lại các mẫu điểm cao không giúp phát hiện và khắc phục các lỗi hiếm gây hậu quả nặng."
+          - id: "D"
+            answer: "Chọn các request có độ trễ nhỏ nhất để so sánh"
+            explanation: "Sai. Request nhanh nhất có thể chính là các ca lỗi sớm hoặc bỏ qua bước gọi tool, không đại diện cho chiến lược giám sát rủi ro."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi gắn quan sát Spring AI qua Micrometer, thuộc tính nào không nên làm tag metric tùy ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên loại model được dùng cho từng request"
+            explanation: "Sai. Số lượng tên model thường ít và hữu hạn (low cardinality), phù hợp để phân nhóm metric theo model."
+          - id: "B"
+            answer: "Tên operation như model-call hoặc retrieval"
+            explanation: "Sai. Tên operation có tập giá trị nhỏ cố định, là tag chuẩn rất hữu ích trong Micrometer."
+          - id: "C"
+            answer: "Nội dung prompt riêng của mỗi request người dùng"
+            explanation: "Đúng. Nội dung prompt có số giá trị gần như vô hạn (high cardinality), đưa vào metric tag sẽ làm bùng nổ số time series và quá tải bộ nhớ hệ thống giám sát."
+          - id: "D"
+            answer: "Trạng thái thành công hay lỗi của operation"
+            explanation: "Sai. Trạng thái thành công/lỗi chỉ có rất ít giá trị (low cardinality), rất cần thiết để tính tỷ lệ lỗi."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi chọn bản phát hành RAG mới, cách ra quyết định nào cân bằng mục tiêu vận hành và chất lượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa hoàn toàn vào chi phí thấp nhất bất kể độ đúng"
+            explanation: "Sai. Chỉ tối ưu chi phí mà bỏ mặc độ đúng có thể đưa ra bản phát hành rẻ nhưng trả lời sai hoặc ảo giác nghiêm trọng."
+          - id: "B"
+            answer: "Dựa vào tốc độ phản hồi ở một truy vấn đơn lẻ"
+            explanation: "Sai. Một truy vấn đơn lẻ không đại diện cho độ ổn định tải thực và hoàn toàn bỏ qua chất lượng câu trả lời."
+          - id: "C"
+            answer: "Dựa vào điểm relevance cao nhất bất kể độ trễ"
+            explanation: "Sai. Chỉ tối ưu điểm chất lượng mà bỏ qua độ trễ và chi phí có thể khiến hệ thống quá chậm hoặc vượt ngân sách vận hành."
+          - id: "D"
+            answer: "Đặt ngưỡng chất lượng, độ trễ p95 và chi phí"
+            explanation: "Đúng. Kết hợp đồng thời các tiêu chí chất lượng (relevance, faithfulness), hiệu năng (p95 latency) và ngân sách chi phí giúp đánh đổi có kiểm soát khi phát hành."
+        correctAnswerId: "D"

@@ -1,0 +1,1371 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Decorator, vai trò thành phần và thiết kế hợp đồng Component"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao Decorator cho phép mở rộng hành vi đối tượng tại thời điểm chạy mà không cần tạo thêm nhiều lớp kế thừa?"
+        knowledge: "Cần nắm sự khác biệt giữa kế thừa tĩnh (inheritance gắn cứng hành vi ở compile time) và kết hợp đối tượng động (object composition — bọc đối tượng tại runtime). Decorator giữ cùng giao diện với đối tượng gốc và ủy quyền xử lý kèm phần mở rộng trước/sau lời gọi, giúp ghép nối các tổ hợp tính năng linh hoạt mà không phải tạo lớp con cho từng tổ hợp."
+        answer: |
+          **Trả lời trực diện:** Decorator mở rộng hành vi bằng cách bọc đối tượng gốc trong các lớp wrapper cài đặt **cùng giao diện** tại thời điểm chạy (object composition), thay vì tạo sẵn các lớp con cho từng tổ hợp tính năng lúc biên dịch (inheritance). Nhờ ủy quyền lời gọi vào đối tượng được bọc, bạn có thể ghép, tháo hoặc xếp chồng nhiều tính năng độc lập linh hoạt mà không đụng tới mã nguồn của lớp gốc.
+
+          **Cơ chế cốt lõi:**
+          - **Kế thừa tĩnh (Inheritance):** Hành vi được gắn cứng ở compile-time; muốn kết hợp 3 tính năng tùy chọn phải tạo sẵn $2^3 - 1$ lớp con tổ hợp.
+          - **Kết hợp động (Composition trong Decorator):** Decorator giữ một tham chiếu `Component`, thực hiện tiền/hậu xử lý rồi ủy quyền sang `delegate`, nên có thể lắp ghép chuỗi hành vi tùy cấu hình runtime.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          interface Notifier { void send(String msg); }
+          class EmailNotifier implements Notifier { public void send(String m) { /* gửi email */ } }
+          class AuditNotifier implements Notifier {
+              private final Notifier next;
+              AuditNotifier(Notifier next) { this.next = next; }
+              public void send(String m) { log(m); next.send(m); } // mở rộng động quanh đối tượng gốc
+          }
+          // Ghép ở runtime: Notifier n = new AuditNotifier(new EmailNotifier());
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Trade-off:** Linh hoạt lúc chạy nhưng tăng số lượng object nhỏ trên heap và làm stack trace dài hơn khi debug.
+          - **Bẫy hay gặp:** Decorator chỉ mở rộng hành vi *trước/sau* hợp đồng công khai, không truy cập được trạng thái `private` nội bộ như lớp con kế thừa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt vai trò Component, ConcreteComponent, Decorator và ConcreteDecorator trong một thiết kế Java như thế nào?"
+        knowledge: "Cần hiểu cấu trúc bốn thành phần chuẩn của mẫu Decorator: Component định nghĩa hợp đồng chung; ConcreteComponent là đối tượng lõi thực thi hành vi nền; lớp trừu tượng Decorator triển khai Component và giữ tham chiếu tới một Component được bọc để chuyển tiếp mặc định; ConcreteDecorator kế thừa Decorator để bổ sung trạng thái hoặc hành vi cụ thể trước/sau khi ủy quyền."
+        answer: |
+          **Trả lời trực diện:** Mô hình Decorator chuẩn gồm 4 vai trò: `Component` định nghĩa hợp đồng chung, `ConcreteComponent` thực thi nghiệp vụ lõi, `Decorator` làm lớp nền chuyển tiếp mặc định và giữ tham chiếu `Component`, còn `ConcreteDecorator` bổ sung từng hành vi cụ thể trước hoặc sau khi ủy quyền.
+
+          **Bảng phân biệt vai trò 4 thành phần:**
+
+          | Thành phần | Vai trò chính | Trách nhiệm trong Java |
+          | :--- | :--- | :--- |
+          | `Component` | Hợp đồng trừu tượng | Interface hoặc abstract class mà client làm việc trực tiếp |
+          | `ConcreteComponent` | Đối tượng lõi gốc | Thực thi hành vi nền tảng, không biết về các wrapper |
+          | `Decorator` | Lớp bọc cơ sở (abstract) | Cài đặt `Component`, giữ field `protected final Component delegate` và chuyển tiếp mặc định |
+          | `ConcreteDecorator` | Phần mở rộng cụ thể | Kế thừa `Decorator`, override phương thức để chèn log, cache, nén, mã hóa... |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          interface DataSource { String read(); }
+          class FileDataSource implements DataSource { public String read() { return "raw"; } }
+          abstract class DataSourceDecorator implements DataSource {
+              protected final DataSource wrappee;
+              protected DataSourceDecorator(DataSource wrappee) { this.wrappee = wrappee; }
+              public String read() { return wrappee.read(); }
+          }
+          class TrimDecorator extends DataSourceDecorator {
+              TrimDecorator(DataSource w) { super(w); }
+              public String read() { return super.read().trim(); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu `Component` chỉ có 1–2 phương thức đơn giản, Java hiện đại thường bỏ qua lớp abstract `Decorator` trung gian và cho `ConcreteDecorator` cài đặt trực tiếp `Component` để giảm tầng kế thừa thừa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một lớp Java phải hỗ trợ đồng thời ghi log, cache và kiểm tra quyền, bạn đánh giá việc dùng Decorator thay cho nhiều lớp con kết hợp các tính năng ra sao?"
+        knowledge: "Cần vận dụng nguyên tắc tránh bùng nổ tổ hợp lớp con theo cấp số nhân khi có nhiều tính năng cắt ngang độc lập và nguyên lý Single Responsibility (tách log, cache, authorization thành các lớp riêng). Đồng thời cần đánh giá trade-off giữa tính linh hoạt khi bật/tắt động với chi phí tăng số lượng object wrapper, độ phức tạp khởi tạo và sự phụ thuộc vào thứ tự bọc."
+        answer: |
+          **Trả lời trực diện:** Dùng Decorator là lựa chọn rất phù hợp khi ghi log, cache và kiểm tra quyền là ba mối quan tâm cắt ngang (cross-cutting concerns) độc lập cần bật/tắt linh hoạt theo ngữ cảnh, giúp tách mỗi tính năng thành một lớp duy nhất (SRP) thay vì tạo hàng loạt lớp con kết hợp.
+
+          **Phân tích đánh đổi (Decorator vs Kế thừa tổ hợp):**
+          - **Tránh bùng nổ tổ hợp:** Với 3 tính năng (Log, Cache, Auth), kế thừa cần tới $2^3 - 1 = 7$ lớp con (`LoggedCachedService`, `CachedAuthedService`...); Decorator chỉ cần **3 lớp** độc lập và ghép tự do.
+          - **Độc lập trách nhiệm:** Mỗi decorator chỉ có một lý do để thay đổi (SRP) và test đơn vị tách biệt rất nhanh.
+          - **Đánh đổi cần kiểm soát:** Chi phí khởi tạo chuỗi wrapper, độ sâu call stack tăng nhẹ và bắt buộc phải quản lý chặt **thứ tự bọc** (ví dụ `Auth` phải nằm ngoài `Cache`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Ghép đúng thứ tự: Auth (ngoài cùng) -> Log -> Cache -> CoreService
+          OrderService service = new AuthOrderDecorator(
+              new LoggingOrderDecorator(
+                  new CachingOrderDecorator(new CoreOrderService())));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu có hàng chục service trong Spring/Enterprise cùng cần 3 tính năng này giống hệt nhau, AOP Interceptor/Proxy thường gọn hơn viết Decorator thủ công cho từng interface.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện những dấu hiệu nào cho thấy hệ thống đang chịu hiện tượng bùng nổ số lớp con và có thể hưởng lợi từ Decorator?"
+        knowledge: "Cần nhận biết các triệu chứng thiết kế như cây kế thừa phình to theo nhiều chiều tính năng độc lập, tên lớp ghép nhiều tiền tố/hậu tố chức năng (như LoggingCachedAuthorizedService), mã nguồn trùng lặp giữa các nhánh con, và nhu cầu bật/tắt hoặc sắp xếp lại tính năng theo từng đối tượng/cấu hình runtime thay vì áp dụng cứng cho toàn bộ lớp."
+        answer: |
+          **Trả lời trực diện:** Dấu hiệu rõ nhất là cây kế thừa phình to theo nhiều chiều tính năng trực giao (cartesian product), xuất hiện các tên lớp ghép dài như `EncryptedBufferedCompressedStream`, mã nguồn bị sao chép giữa các nhánh con và đội phát triển không thể bật/tắt từng tính năng riêng lẻ lúc chạy.
+
+          **Các triệu chứng nhận diện cụ thể:**
+          - **Bùng nổ số lớp con theo cấp số nhân:** Thêm 1 tính năng mới phải tạo thêm hàng loạt lớp con mới cho từng tổ hợp cũ.
+          - **Trùng lặp logic giữa các nhánh:** Mã nén hoặc mã hóa bị copy vào nhiều lớp con nằm ở các nhánh khác nhau của cây kế thừa.
+          - **Nhu cầu cấu hình theo đối tượng/runtime:** Cùng một lớp lõi nhưng đối tượng A cần `Log + Retry`, đối tượng B chỉ cần `Cache`, hoặc cần đổi thứ tự áp dụng theo cấu hình.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Dấu hiệu xấu (Kế thừa tổ hợp):
+          ReportExporter -> PdfExporter -> CompressedPdfExporter -> EncryptedCompressedPdfExporter
+                                        -> SignedPdfExporter     -> EncryptedSignedPdfExporter
+          // Chuyển sang Decorator: chỉ còn PdfExporter + CompressionDecorator + EncryptionDecorator + SignDecorator
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Phân biệt nhanh:** Nếu cây kế thừa sâu theo *một* chiều chuyên biệt hóa (không phải tổ hợp nhiều tính năng cắt ngang độc lập), vấn đề thường là lạm dụng kế thừa nên ưu tiên Strategy hoặc Composition thường thay vì ép dùng Decorator.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế giao diện Component thế nào để đối tượng gốc và các wrapper được sử dụng thay thế cho nhau?"
+        knowledge: "Cần vận dụng nguyên lý thay thế Liskov (LSP) và thiết kế dựa trên trừu tượng: Component chỉ nên khai báo các phương thức cốt lõi gắn với vai trò nghiệp vụ chung, tránh lộ chi tiết triển khai của ConcreteComponent hoặc thêm phương thức đặc thù của riêng decorator khiến client phải ép kiểu. Hợp đồng đầu vào, đầu ra và ngoại lệ phải nhất quán để client làm việc thuần túy qua kiểu Component."
+        answer: |
+          **Trả lời trực diện:** Giao diện `Component` phải nhỏ gọn, chỉ khai báo các phương thức nghiệp vụ cốt lõi gắn với vai trò chung của đối tượng gốc và nhất quán về kiểu đầu vào/đầu ra lẫn ngoại lệ để tuân thủ nguyên lý thay thế Liskov (LSP).
+
+          **Nguyên tắc thiết kế hợp đồng `Component`:**
+          - **Không rò rỉ chi tiết cụ thể:** Tránh đưa phương thức riêng của `ConcreteComponent` hoặc phương thức quản lý riêng của một decorator (như `clearCache()`, `getHitCount()`) vào `Component` nếu không thuộc hợp đồng chung.
+          - **Tránh ép kiểu phía client:** Client chỉ tương tác qua `Component`; nếu phải dùng `instanceof` để gọi hàm riêng trên một wrapper thì tính trong suốt của Decorator đã bị phá vỡ.
+          - **Định nghĩa rõ bất biến và quy ước lỗi:** Ghi rõ điều kiện `null`, tập rỗng và loại ngoại lệ hợp lệ để mọi decorator đều tôn trọng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Gọn và chung cho mọi lớp bọc
+          interface MessageSender {
+              SendResult send(Message message);
+          }
+          // SAI: Thêm clearCache() vào MessageSender làm EmailSender lõi và LogDecorator phải cài rỗng/ném lỗi
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Câu hỏi follow-up hay gặp:** "Nếu muốn xem metric/clearCache của một decorator thì làm thế nào?" — Giữ tham chiếu riêng tới instance decorator/cache store ở nơi lắp ráp (Factory/Management bean), không nhồi hàm quản trị vào `Component`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích cách một Decorator giữ tham chiếu đến Component và ủy quyền lời gọi cho đối tượng được bọc ra sao?"
+        knowledge: "Cần nắm cơ chế kết hợp has-a với is-a: lớp Decorator triển khai Component đồng thời chứa một trường tham chiếu tới Component được bọc (thường truyền qua constructor kèm kiểm tra null). Khi phương thức được gọi, Decorator thực hiện tiền xử lý nếu có, gọi delegate thực thi lời gọi gốc, rồi thực hiện hậu xử lý trước khi trả kết quả hoặc chuyển tiếp nguyên vẹn."
+        answer: |
+          **Trả lời trực diện:** Decorator kết hợp đồng thời quan hệ **is-a** (triển khai `Component` để giả danh đối tượng gốc) và **has-a** (giữ tham chiếu tới một `Component` khác qua constructor) nhằm chèn hành vi trước hoặc sau khi ủy quyền lời gọi.
+
+          **Cơ chế thực thi bên trong:**
+          - **Tiêm và phòng vệ ở constructor:** Nhận `Component delegate` qua constructor và kiểm tra `Objects.requireNonNull(delegate)` để fail-fast.
+          - **Chu trình một lời gọi:** Tiền xử lý (ví dụ kiểm tra quyền, bắt đầu đếm giờ) -> gọi `delegate.execute(...)` -> Hậu xử lý (ghi log, lưu cache, biến đổi kết quả) -> trả kết quả hoặc lan truyền ngoại lệ.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class PrefixDecorator implements TextRenderer {
+              private final TextRenderer delegate;
+              PrefixDecorator(TextRenderer delegate) { this.delegate = Objects.requireNonNull(delegate); }
+              public String render(String input) {
+                  String sanitized = input.trim();          // tiền xử lý
+                  String coreResult = delegate.render(sanitized); // ủy quyền
+                  return "[LOG] " + coreResult;             // hậu xử lý
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong trường hợp đặc biệt (như Cache Hit hoặc bị từ chối quyền), Decorator có thể **đoản mạch (short-circuit)** và không gọi xuống `delegate`, miễn vẫn giữ đúng hợp đồng kiểu trả về của `Component`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn interface hay abstract class làm hợp đồng Component dựa trên những ràng buộc nào của mã Java?"
+        knowledge: "Cần đối chiếu đặc tính Java: interface hỗ trợ đa kế thừa kiểu, giảm coupling với cây phân cấp lớp của ConcreteComponent và thuận tiện tạo dynamic proxy hay lambda; trong khi abstract class phù hợp khi cần chia sẻ trạng thái protected, phương thức khung dùng chung hoặc phải tương thích với một API/thư viện nền đã định nghĩa sẵn lớp cha trừu tượng (như java.io.InputStream)."
+        answer: |
+          **Trả lời trực diện:** Trong Java, `interface` nên là lựa chọn mặc định cho `Component` vì hỗ trợ đa triển khai và tách rời hoàn toàn cây kế thừa; chỉ dùng `abstract class` khi buộc phải tương thích với API nền có sẵn hoặc cần chia sẻ trạng thái/khung cố định cho mọi lớp con.
+
+          **Bảng so sánh lựa chọn `interface` vs `abstract class` cho `Component`:**
+
+          | Tiêu chí | `interface` (Ưu tiên mặc định) | `abstract class` |
+          | :--- | :--- | :--- |
+          | Đa kế thừa kiểu | Lớp lõi vẫn kế thừa được lớp cha khác | Chiếm mất slot `extends` duy nhất |
+          | Coupling & Proxy | Thuận tiện dùng JDK Dynamic Proxy, lambda | Không dùng được JDK Dynamic Proxy chuẩn |
+          | Chia sẻ trạng thái | Không chứa field instance (chỉ default method) | Chứa field `protected` và `final` template method |
+          | Tương thích di sản | Khi thiết kế mới | Khi bọc API nền như `java.io.InputStream` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Thiết kế mới ưu tiên interface:
+          interface Storage { byte[] load(String key); }
+          // API nền như JDK I/O dùng abstract class InputStream:
+          class CountingInputStream extends FilterInputStream { /* bắt buộc kế thừa abstract class */ }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu chọn `abstract class` cho `Component` rồi vô tình đặt logic khởi tạo nặng hoặc field mutable ở `Component`, các lớp `Decorator` kế thừa nó sẽ gánh thừa trạng thái đó dù chỉ đóng vai trò chuyển tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Một decorator chỉ chuyển tiếp lời gọi mà không bổ sung hành vi có thể có vai trò gì trong kiến trúc?"
+        knowledge: "Cần hiểu vai trò của lớp Decorator cơ sở chuyển tiếp mặc định (như FilterInputStream trong JDK) và pass-through/no-op decorator: lớp cha chuyển tiếp giúp ConcreteDecorator chỉ phải override các phương thức thực sự mở rộng nhằm giảm boilerplate; còn pass-through decorator có thể làm điểm neo bật/tắt tính năng theo cấu hình hoặc tạo điểm chèn mở rộng về sau mà không sửa client."
+        answer: |
+          **Trả lời trực diện:** Một decorator chỉ chuyển tiếp nguyên trạng (pass-through / base forwarding) đóng hai vai trò quan trọng: làm lớp cha trừu tượng giảm boilerplate cho các `ConcreteDecorator`, hoặc làm điểm neo bật/tắt tính năng (no-op) ở runtime mà không làm thay đổi mã của client.
+
+          **Hai vai trò kiến trúc cụ thể:**
+          - **Lớp `Decorator` cơ sở chuyển tiếp mặc định:** Khi `Component` có nhiều phương thức (ví dụ 8–10 hàm như `InputStream`), lớp `FilterInputStream` chuyển tiếp sẵn tất cả các hàm để lớp con chỉ cần `@Override` đúng 1–2 hàm thực sự muốn mở rộng.
+          - **No-op / Feature-toggle wrapper:** Khi tắt một tính năng (như tắt tracing ở môi trường dev), Factory trả về no-op decorator (hoặc trả thẳng `core`) thay vì bắt client viết `if (tracingEnabled)`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Pass-through base decorator giảm boilerplate cho lớp con:
+          abstract class BaseRepoDecorator implements UserRepo {
+              protected final UserRepo delegate;
+              BaseRepoDecorator(UserRepo d) { this.delegate = d; }
+              public User findById(String id) { return delegate.findById(id); }
+              public void save(User u) { delegate.save(u); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng nhầm lớp `BaseDecorator` có mục đích giảm boilerplate với anti-pattern *Middle Man* (nơi một lớp chuyển tiếp tồn tại vĩnh viễn mà không ai kế thừa hay gắn thêm hành vi).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Triển khai hành vi bổ sung và phân biệt Decorator với các mẫu lân cận"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế decorator đo thời gian xử lý sao cho đo được cả lời gọi thành công lẫn lời gọi ném ngoại lệ như thế nào?"
+        knowledge: "Cần nắm cơ chế đo thời gian đơn điệu bằng System.nanoTime() (tránh đồng hồ tường System.currentTimeMillis() dễ lệch) kết hợp khối try-finally bao quanh lời gọi delegate. Khối finally bảo đảm phép tính thời lượng và ghi nhận metric luôn chạy dù lời gọi thành công hay ném ngoại lệ, đồng thời không làm biến dạng giá trị trả về hay ngoại lệ gốc."
+        answer: |
+          **Trả lời trực diện:** Để đo thời gian xử lý chính xác cho cả lời gọi thành công lẫn lời gọi ném ngoại lệ, hãy dùng `System.nanoTime()` đặt trước khối `try`, gọi `delegate` bên trong `try`, và tính khoảng thời gian cộng ghi nhận metric trong khối `finally`.
+
+          **Cơ chế bảo toàn độ chính xác và hợp đồng:**
+          - **Dùng `System.nanoTime()` thay vì `System.currentTimeMillis()`:** `nanoTime()` là đồng hồ đơn điệu (monotonic), không bị nhảy lùi hay lệch khi hệ điều hành đồng bộ NTP.
+          - **Đặt logic đo trong `try-finally`:** Đảm bảo metric luôn được ghi khi `delegate` trả về bình thường lẫn khi ném ngoại lệ, đồng thời ngoại lệ gốc lan truyền ra ngoài nguyên vẹn.
+          - **Phân biệt nhãn thành công/lỗi:** Ghi biến `boolean success = false;` trước `try`, gán `true` sau khi `delegate` trả về để gắn tag `status=ok/error` cho metric.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Result execute(Request req) {
+              long startNs = System.nanoTime();
+              boolean success = false;
+              try {
+                  Result res = delegate.execute(req);
+                  success = true;
+                  return res;
+              } finally {
+                  long durationNs = System.nanoTime() - startNs;
+                  metrics.recordLatency(durationNs, success);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu hàm `metrics.recordLatency(...)` bên trong `finally` ném ngoại lệ, nó sẽ **nuốt mất ngoại lệ gốc** của `delegate` — nên cần bọc bảo vệ nhẹ cho bước ghi metric phụ trợ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng decorator kiểm tra quyền truy cập mà vẫn giữ đúng kiểu kết quả và hợp đồng lỗi của Component ra sao?"
+        knowledge: "Cần hiểu nguyên tắc tiền kiểm tra (pre-condition check) trước khi gọi delegate và tính nhất quán hợp đồng ngoại lệ trong Java: không thể thêm checked exception mới vào chữ ký nếu Component không khai báo, nên lỗi phân quyền cần dùng unchecked exception theo quy ước hệ thống hoặc ánh xạ vào kiểu lỗi/kết quả đã định nghĩa trong hợp đồng. Khi hợp lệ, lời gọi phải chuyển tiếp nguyên vẹn tham số và trả đúng kết quả từ delegate."
+        answer: |
+          **Trả lời trực diện:** Decorator kiểm tra quyền thực hiện tiền kiểm tra (pre-condition check) trước khi gọi `delegate`, sử dụng ngoại lệ hoặc kiểu kết quả đã được hợp đồng `Component` cho phép thay vì tự ý thêm checked exception mới làm gãy chữ ký interface.
+
+          **Nguyên tắc bảo toàn hợp đồng lỗi & kiểu trả về:**
+          - **Quy tắc Java về exception:** Một lớp override không thể ném thêm checked exception mới chưa khai báo ở `Component`; do đó decorator phân quyền thường ném unchecked exception chuẩn của hệ thống (như `AccessDeniedException`) hoặc trả về đối tượng kết quả từ chối theo hợp đồng (ví dụ `Result.forbidden()`).
+          - **Chuyển tiếp nguyên vẹn khi hợp lệ:** Nếu quyền hợp lệ, không được sửa đổi tham số trái hợp đồng và phải trả nguyên giá trị (hoặc ngoại lệ nghiệp vụ) từ `delegate`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public Document getDocument(String docId, UserPrincipal caller) {
+              if (!authPolicy.canRead(caller, docId)) {
+                  throw new SecurityException("Access denied for " + caller.id()); // Unchecked theo hợp đồng chung
+              }
+              return delegate.getDocument(docId, caller);
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kiến trúc:** Luôn đặt decorator kiểm tra quyền **bên ngoài** decorator cache; nếu đặt cache ở ngoài, request không hợp lệ có thể ăn ké dữ liệu đã cache từ người dùng có quyền trước đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt Decorator với Proxy khi cả hai đều dùng wrapper có cùng giao diện nhưng khác mục đích như thế nào?"
+        knowledge: "Cần phân biệt theo chủ đích thiết kế và quyền kiểm soát đối tượng bọc: Decorator tập trung bổ sung, chồng lớp hành vi động và thường do client hoặc factory chủ động ghép từ đối tượng gốc bên ngoài; Proxy đại diện kiểm soát truy cập, lazy initialization, lời gọi từ xa hoặc quản lý vòng đời đối tượng thật (thường tự tạo hoặc tự quản lý tham chiếu đối tượng đích bên trong)."
+        answer: |
+          **Trả lời trực diện:** Decorator và Proxy đều là wrapper dùng chung giao diện với đối tượng đích, nhưng **Decorator** dùng để chồng nhiều lớp hành vi mở rộng do bên ngoài lắp ghép linh hoạt, còn **Proxy** dùng để đại diện kiểm soát quyền truy cập hoặc quản lý vòng đời đối tượng đích.
+
+          **Bảng so sánh Decorator vs Proxy:**
+
+          | Tiêu chí | Decorator | Proxy |
+          | :--- | :--- | :--- |
+          | Mục đích chính | Thêm/chồng nhiều hành vi mới (log, nén, mã hóa) | Kiểm soát truy cập, lazy load, remote call, bảo vệ |
+          | Quản lý đối tượng đích | Nhận `Component` từ bên ngoài qua constructor | Thường tự tạo, lazy-init hoặc nắm giữ đại diện bên trong |
+          | Khả năng ghép chuỗi | Thiết kế để lồng nhiều lớp (`A(B(C(core)))`) | Thường chỉ một lớp đại diện đứng trước đối tượng thật |
+          | Độ trong suốt cấu tạo | Client/Factory chủ động chọn lớp bọc | Client thường không biết mình đang gọi Proxy hay RealSubject |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Decorator: nhận đối tượng có sẵn để bọc thêm hành vi
+          DataService d = new MetricsDecorator(new CachingDecorator(realService));
+          // Proxy: tự trì hoãn khởi tạo đối tượng nặng bên trong cho tới lần gọi đầu tiên
+          class LazyImageProxy implements Image {
+              private RealImage real; // tự new RealImage() khi draw() được gọi
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Câu hỏi xoáy:** Một lớp `AuthorizationWrapper` có thể trông giống cả Security Proxy lẫn Decorator; điểm phân biệt nằm ở ý định thiết kế trong hệ thống: có thiết kế để ghép nối tổ hợp nhiều lớp tùy biến với `Cache`/`Logging` không (Decorator) hay đứng cố định làm cổng gác duy nhất cho đối tượng thật (Proxy).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh Decorator với Adapter về việc có giữ nguyên hợp đồng mà client đang sử dụng hay không ra sao?"
+        knowledge: "Cần đối chiếu giao diện đầu vào/đầu ra: Decorator giữ nguyên hợp đồng Component mà client đang sử dụng nhằm làm giàu hoặc điều chỉnh cách thực thi hành vi một cách trong suốt; ngược lại, Adapter chuyển đổi một giao diện không tương thích (Adaptee) sang giao diện mục tiêu (Target) mà client kỳ vọng, tức thay đổi hợp đồng bề mặt chứ không hướng tới ghép chồng nhiều lớp hành vi."
+        answer: |
+          **Trả lời trực diện:** Decorator **giữ nguyên hoàn toàn giao diện** (`Component`) mà client đang sử dụng để làm giàu hoặc điều chỉnh hành vi một cách trong suốt, trong khi Adapter **chuyển đổi giao diện không tương thích** (`Adaptee`) sang giao diện `Target` mà client kỳ vọng.
+
+          **Bảng so sánh Decorator vs Adapter:**
+
+          | Tiêu chí | Decorator | Adapter |
+          | :--- | :--- | :--- |
+          | Hợp đồng bề mặt | Giữ nguyên 100% interface `Component` | Biến đổi interface `Adaptee` -> `Target` |
+          | Mục tiêu | Mở rộng/chồng lớp hành vi mới | Tích hợp mã cũ/bên thứ 3 không khớp chữ ký |
+          | Ghép chuỗi đệ quy | Có (bọc nhiều lớp cùng kiểu `Component`) | Không (chỉ bọc một bước chuyển đổi) |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Decorator: cùng giao diện PaymentProcessor -> PaymentProcessor
+          class RetryPaymentDecorator implements PaymentProcessor { private final PaymentProcessor next; ... }
+          // Adapter: chuyển từ LegacySoapPay sang giao diện PaymentProcessor
+          class LegacyPayAdapter implements PaymentProcessor { private final LegacySoapClient legacy; ... }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong thực tế khi tích hợp API bên thứ ba, bạn thường dùng **Adapter trước** để đưa API ngoài về interface chuẩn nội bộ, sau đó mới dùng **Decorator bọc ngoài** Adapter đó để thêm retry, circuit breaker hay logging.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích khác biệt giữa Decorator và Strategy khi cần thay đổi thuật toán hoặc bổ sung nhiều lớp hành vi như thế nào?"
+        knowledge: "Cần phân biệt phép ẩn dụ thay lớp bọc ngoài (Decorator) với thay thuật toán bên trong (Strategy): Strategy tách rời một chính sách hoặc thuật toán để Context hoán đổi tại một điểm mở rộng cố định (thường chỉ chọn một strategy tại một thời điểm); Decorator bọc lồng nhiều lớp có cùng giao diện quanh đối tượng gốc để cộng dồn nhiều hành vi cắt ngang theo thứ tự tùy biến."
+        answer: |
+          **Trả lời trực diện:** Strategy thay đổi phần **thuật toán lõi bên trong** một `Context` qua một điểm hoán đổi cố định, còn Decorator **bọc nhiều lớp vỏ bên ngoài** quanh đối tượng gốc để cộng dồn nhiều hành vi cắt ngang theo thứ tự tùy biến.
+
+          **Bảng so sánh Decorator vs Strategy:**
+
+          | Tiêu chí | Decorator ("đổi/mặc thêm lớp áo") | Strategy ("đổi bộ ruột thuật toán") |
+          | :--- | :--- | :--- |
+          | Cách mở rộng | Bọc lồng nhiều wrapper cùng giao diện | `Context` giữ 1 tham chiếu `Strategy` và ủy quyền |
+          | Số lượng áp dụng | Cộng dồn nhiều lớp cùng lúc (`Auth + Cache + Log`) | Thường chọn 1 biến thể tại một thời điểm |
+          | Kiến thức của đối tượng gốc | Mỗi lớp ngoài biết có lớp bên trong để gọi tiếp | Strategy không cần biết các Strategy khác hay Context |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Strategy: chọn 1 cách tính thuế trong OrderContext
+          orderContext.checkout(order, new VietnamTaxStrategy());
+          // Decorator: chồng nhiều hành vi quanh OrderService
+          OrderService svc = new LoggingDecorator(new RetryDecorator(coreOrderService));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Cả hai có thể kết hợp tự nhiên: một `ConcreteComponent` dùng `Strategy` để tính giá, rồi được bọc ngoài bởi các `Decorator` để cache và ghi log kết quả tính giá đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ghép chuỗi Decorator, quản lý thứ tự xử lý và tránh bọc trùng"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn cách ghép các decorator bằng composition thay vì để một decorator biết trước mọi lớp bổ sung khác ra sao?"
+        knowledge: "Cần vận dụng nguyên lý Open/Closed và giảm phụ thuộc chéo (loose coupling): mỗi ConcreteDecorator chỉ phụ thuộc vào trừu tượng Component, không cần biết mình đang bọc ConcreteComponent hay một Decorator khác. Nhờ ghép nối từ bên ngoài, có thể thêm decorator mới hoặc đổi thứ tự chuỗi mà không sửa mã nguồn các decorator hiện có."
+        answer: |
+          **Trả lời trực diện:** Mỗi `ConcreteDecorator` chỉ nên phụ thuộc vào **hợp đồng trừu tượng `Component`** và nhận `delegate` qua constructor từ bên ngoài, tuyệt đối không tự kiểm tra hay `new` các decorator khác bên trong. Nhờ vậy chuỗi hành vi được lắp ghép tự do theo Open/Closed Principle mà các lớp bọc không biết sự tồn tại của nhau.
+
+          **Cơ chế tách rời khi ghép chuỗi:**
+          - **Phụ thuộc duy nhất vào `Component`:** Một `CompressionDecorator` không cần biết lớp bên trong nó là `FileStorage` gốc hay `EncryptionDecorator`.
+          - **Lắp ráp ở tầng ngoài (Composition Root / Builder):** Thay đổi thứ tự hoặc bổ sung decorator mới chỉ diễn ra tại điểm lắp ráp, không sửa bất kỳ decorator hiện hữu nào.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG: Chỉ biết interface PacketSender
+          class EncryptDecorator implements PacketSender {
+              private final PacketSender next;
+              EncryptDecorator(PacketSender next) { this.next = next; }
+              public void send(byte[] data) { next.send(encrypt(data)); }
+          }
+          // SAI: if (next instanceof CompressDecorator) ... -> tạo khớp nối chéo cứng nhắc
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu một decorator bắt buộc cần dữ liệu do decorator khác tạo ra (như `MetricsDecorator` cần `requestId` của `TracingDecorator`), hãy truyền qua ngữ cảnh request/MDC chung chứ không ép kiểu `instanceof` giữa các decorator.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích kết quả có thể thay đổi thế nào khi đặt decorator nén dữ liệu trước hay sau decorator mã hóa?"
+        knowledge: "Cần nắm tính chất không giao hoán (non-commutative) của hai phép biến đổi dữ liệu: dữ liệu sau mã hóa có entropy cao gần như ngẫu nhiên nên hầu như không nén thêm được (kích thước không giảm, thậm chí tăng do metadata nén); ngược lại, nén trước khi mã hóa vừa giảm kích thước trước bước mật mã vừa đòi hỏi phía đọc phải giải mã trước rồi mới giải nén theo đúng thứ tự ngược lại."
+        answer: |
+          **Trả lời trực diện:** Nén và mã hóa là hai phép biến đổi **không giao hoán**: bạn phải **nén trước rồi mới mã hóa** ở chiều ghi (tức `Encrypt(Compress(core))` nếu tiền xử lý chạy từ ngoài vào trong, hoặc bọc ngược tùy chiều stream), vì dữ liệu đã mã hóa có tính ngẫu nhiên cao (entropy tối đa) nên gần như không nén thêm được nữa.
+
+          **Phân tích hai thứ tự (Chiều ghi dữ liệu ra ngoài):**
+          - **Nén trước -> Mã hóa sau (Đúng):** Dữ liệu gốc còn nhiều cấu trúc lặp nên nén giảm dung lượng tốt; sau đó mã hóa bảo mật bản nén. Khi đọc lại bắt buộc giải mã trước rồi mới giải nén.
+          - **Mã hóa trước -> Nén sau (Sai):** Bản mã trông như byte ngẫu nhiên nên thuật toán nén (GZIP/Deflate) không tìm thấy mẫu lặp — kích thước không giảm mà còn tăng nhẹ do header nén, lại tốn CPU vô ích.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Ghi file qua OutputStream: dữ liệu đi từ ngoài vào trong (GZIP nén -> Cipher mã hóa -> File)
+          // Thực tế với OutputStream: new CipherOutputStream(new GZIPOutputStream(fileOut), cipher) -> SAI (mã hóa trước? Không: gọi write vào outer Cipher trước -> mã hóa trước rồi nén!)
+          // ĐÚNG với OutputStream (outer chạy trước): nén ở ngoài cùng, mã hóa ở trong:
+          OutputStream out = new GZIPOutputStream(new CipherOutputStream(fileOut, encryptCipher));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn cực hay gặp:** Với Java `OutputStream`, lời gọi `write()` đi từ **ngoài vào trong**, nên lớp bọc ngoài cùng chạy trước; còn với `InputStream`, dữ liệu đọc từ **trong ra ngoài**, nên phải giải mã ở lớp trong và giải nén ở lớp ngoài!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định thứ tự đúng giữa kiểm tra quyền, cache và ghi log trong một chuỗi decorator dựa trên yêu cầu bảo mật và quan sát như thế nào?"
+        knowledge: "Cần phân tích luồng thực thi từ lớp ngoài cùng vào lõi: lớp kiểm tra quyền phải đặt bên ngoài cache để ngăn truy cập trái phép đọc dữ liệu đã cache; còn vị trí ghi log phụ thuộc mục tiêu quan sát (log ở ngoài cùng ghi nhận mọi yêu cầu kể cả bị từ chối quyền hay cache hit, log sát lõi chỉ theo dõi những lời gọi thực sự đi tới ConcreteComponent)."
+        answer: |
+          **Trả lời trực diện:** Trong chuỗi xử lý thông thường, **Kiểm tra quyền (Auth)** bắt buộc đặt ở ngoài cùng trước **Cache**, còn vị trí **Ghi log** phụ thuộc vào mục tiêu quan sát: đặt ngoài cùng để ghi mọi request (kể cả bị từ chối quyền), hoặc đặt sát lõi để chỉ log những lượt đi thật sự tới `ConcreteComponent`.
+
+          **Phân tích thứ tự chuẩn (`Auth -> Log -> Cache -> Core`):**
+          - **Auth phải ở ngoài Cache:** Nếu đặt Cache ở ngoài Auth, người dùng A hợp lệ gọi lần 1 làm dữ liệu vào cache; người dùng B không có quyền gọi lần 2 sẽ nhận dữ liệu trực tiếp từ Cache Hit mà vượt qua kiểm tra quyền!
+          - **Log ngoài cùng vs Log sát lõi:**
+            - *Log ngoài Auth:* Ghi nhận cả các nỗ lực truy cập trái phép (quan trọng cho bảo mật) và tổng thời gian toàn chuỗi.
+            - *Log giữa Cache và Core:* Chỉ đếm và đo các lượt **Cache Miss** thực sự chạm vào DB/API lõi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Thứ tự an toàn phổ biến:
+          OrderService svc = new AuthDecorator(
+              new AuditLogDecorator(
+                  new CacheDecorator(new DbOrderService())));
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Follow-up:** Nếu hệ thống cần vừa log toàn bộ request vừa đo riêng thời gian DB khi cache miss, hãy dùng 2 decorator metric/log mang nhãn vai trò rõ ràng (`edge_latency` ở ngoài cùng và `db_latency` ở sát lõi).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn làm thế nào để người đọc mã dễ nhận ra thứ tự áp dụng wrapper trong một biểu thức khởi tạo Java lồng nhiều lớp?"
+        knowledge: "Cần hiểu thứ tự thực thi ngược chiều khi lồng biểu thức như new A(new B(new C(core))): lớp ngoài cùng A chạy tiền xử lý đầu tiên trước khi đi sâu tới core, còn hậu xử lý thì theo chiều ngược lại. Có thể tăng tính tường minh bằng cách tách thành biến trung gian đặt tên theo tầng, dùng fluent builder quy ước rõ chiều áp dụng, tránh lồng constructor quá sâu."
+        answer: |
+          **Trả lời trực diện:** Để người đọc dễ nhận ra thứ tự áp dụng wrapper thay vì biểu thức `new A(new B(new C(core)))` rối mắt, hãy tách từng bước gán vào biến trung gian có tên theo tầng hoặc dùng một fluent builder quy ước rõ chiều bọc (ví dụ `first -> next -> core`).
+
+          **Cách tổ chức rõ ràng:**
+          - **Hiểu đúng chiều thực thi:** Trong `new A(new B(core))`, tiền xử lý chạy từ ngoài vào trong (`A -> B -> core`), còn hậu xử lý/biến đổi kết quả trả về chạy ngược từ trong ra ngoài (`core -> B -> A`).
+          - **Tách biến tuần tự theo lớp:** Dễ đọc từng tầng, dễ đặt breakpoint khi debug và dễ chèn comment giải thích lý do thứ tự.
+          - **Dùng Fluent Builder chuyên biệt:** Che giấu lồng ngoặc sâu và khóa luôn thứ tự bọc đúng ngay trong hàm `build()`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Rõ ràng hơn lồng ngoặc 4 tầng:
+          DataRepo step0Core = new PostgresDataRepo();
+          DataRepo step1Cache = new CachingDataRepo(step0Core, ttl);
+          DataRepo step2Log = new LoggingDataRepo(step1Cache);
+          DataRepo pipeline = new AuthDataRepo(step2Log); // Thực thi: Auth -> Log -> Cache -> Core
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi dùng biểu thức lồng nhau nhiều lớp, luôn chú thích ngắn bằng comment ở dòng đầu về chiều thực thi nếu chuỗi có cả biến đổi đầu vào lẫn biến đổi đầu ra.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế một factory hoặc builder để cấu hình chuỗi decorator mà không làm rò rỉ logic lắp ráp vào client ra sao?"
+        knowledge: "Cần nắm mẫu Builder/Factory kết hợp quy tắc sắp xếp thứ tự bất biến: builder nhận Component gốc và các tùy chọn nghiệp vụ (như withAuth, withCache, withMetrics), tự áp đặt thứ tự bọc an toàn (ví dụ auth luôn ở ngoài cache) khi build và chỉ trả về giao diện Component cho client, nhờ đó che giấu toàn bộ các lớp ConcreteDecorator khỏi phía gọi."
+        answer: |
+          **Trả lời trực diện:** Thiết kế một `Builder` hoặc `Factory` nhận `Component` gốc cùng các cờ/cấu hình nghiệp vụ, rồi tự sắp xếp và bọc các `ConcreteDecorator` theo **thứ tự bất biến định sẵn** trong phương thức `build()`, chỉ trả về kiểu giao diện `Component` cho client.
+
+          **Cấu trúc Builder chống rò rỉ và chống sai thứ tự:**
+          - **Client không biết các lớp `ConcreteDecorator`:** Các lớp decorator thậm chí có thể để phạm vi `package-private`, chỉ có Builder/Factory là `public`.
+          - **Áp đặt thứ tự an toàn bên trong `build()`:** Dù client gọi `.withCache(ttl).withAuth(policy)` theo thứ tự nào, `build()` luôn lắp `Auth` ở ngoài `Cache`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class ServiceBuilder {
+              private final PaymentService core;
+              private boolean enableAuth, enableCache, enableMetrics;
+              // setter fluent...
+              PaymentService build() {
+                  PaymentService current = core;
+                  if (enableCache) current = new CachePaymentDecorator(current);   // trong
+                  if (enableAuth) current = new AuthPaymentDecorator(current);     // ngoài cache
+                  if (enableMetrics) current = new MetricsPaymentDecorator(current); // ngoài cùng
+                  return current;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Lợi ích phụ lớn:** Builder giúp thay đổi hoặc chèn thêm một decorator mới (như Tracing) vào hàng chục điểm gọi trong hệ thống chỉ tại một chỗ duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định điều kiện nào để hai decorator có thể hoán đổi thứ tự mà không làm thay đổi ngữ nghĩa?"
+        knowledge: "Cần xét tính giao hoán về cả kết quả trả về, ngoại lệ và tác dụng phụ: hai decorator chỉ hoán đổi được khi chúng tác động lên các khía cạnh độc lập, không biến đổi dữ liệu đầu vào/đầu ra của nhau, không có cơ chế đoản mạch chặn lớp còn lại (như cache hit hoặc auth fail), và sự khác biệt về thứ tự ghi nhận tác dụng phụ (như thứ tự log) không vi phạm yêu cầu."
+        answer: |
+          **Trả lời trực diện:** Hai decorator chỉ có thể hoán đổi thứ tự một cách an toàn khi chúng xử lý hai khía cạnh **hoàn toàn độc lập**, không làm biến đổi đầu vào/đầu ra của nhau, không có cơ chế đoản mạch (short-circuit) chặn lớp còn lại và thứ tự tác dụng phụ của chúng không mang ý nghĩa nghiệp vụ bắt buộc.
+
+          **4 điều kiện kiểm tra tính giao hoán:**
+          1. **Không sửa payload của nhau:** Ví dụ cùng nén và mã hóa, hay cùng trim và lowercase chuỗi theo quy tắc khác nhau -> **không** hoán đổi được.
+          2. **Không đoản mạch lẫn nhau:** Cache hit hoặc Auth fail sẽ cắt ngang không cho lớp bên trong chạy -> đổi vị trí sẽ làm thay đổi hành vi bảo mật hoặc số lần đếm metric.
+          3. **Không biến đổi kiểu/ngữ nghĩa ngoại lệ:** Một lớp retry phải nằm ngoài lớp timeout nếu muốn retry khi timeout; đổi ngược sẽ vô hiệu hóa retry.
+          4. **Thứ tự tác dụng phụ không quan trọng:** Nếu hai decorator chỉ gắn hai header metadata độc lập vào request, thứ tự thường hoán đổi được.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // KHÔNG hoán đổi được: Retry bọc Timeout khác hoàn toàn Timeout bọc Retry
+          // Retry(Timeout(core)) -> mỗi lần retry đều có timeout riêng (đúng)
+          // Timeout(Retry(core)) -> tổng thời gian của cả chuỗi retry bị kẹp trong 1 timeout tổng
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Câu hỏi `Retry` vs `Timeout` và `Auth` vs `Cache` là hai ví dụ kinh điển nhất để chứng minh thứ tự decorator mang ngữ nghĩa kiến trúc chứ không chỉ là trang trí.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm soát việc gắn lặp cùng một decorator khiến tác dụng phụ như ghi log hoặc thu phí xảy ra hai lần như thế nào?"
+        knowledge: "Cần nắm các chiến lược chống bọc trùng ở tầng lắp ráp và tầng thiết kế: tập trung việc ghép chuỗi qua Builder/Factory có theo dõi tập decorator đã áp dụng để chống trùng lặp hoặc chuẩn hóa cấu hình; với các tác vụ có tác dụng phụ nhạy cảm, kết hợp cờ/trạng thái trong ngữ cảnh yêu cầu hoặc thiết kế cơ chế idempotency thay vì chỉ dựa vào thói quen gọi hàm khởi tạo."
+        answer: |
+          **Trả lời trực diện:** Để ngăn việc vô tình bọc trùng cùng một decorator (gây log hai lần hoặc thu phí kép), cần kết hợp **chống trùng ở tầng Builder/Factory** (theo dõi tập loại decorator đã gắn) với cơ chế **idempotency hoặc cờ đã xử lý** cho các tác dụng phụ nhạy cảm.
+
+          **Ba lớp phòng vệ chống bọc trùng:**
+          - **Chốt ở Builder/Factory:** Lưu cờ boolean hoặc `EnumSet<DecoratorType>` trong builder thay vì hàm `addDecorator()` tự do, bảo đảm mỗi loại chỉ được bọc tối đa 1 lần trong một chuỗi.
+          - **Kiểm tra chuỗi (nếu cho phép bọc động):** Cung cấp metadata nội bộ hoặc kiểm tra trước khi bọc trong Factory (chỉ dùng nội bộ ở điểm lắp ráp, không rò rỉ ra client).
+          - **Idempotency cho tác dụng phụ:** Với ghi nhận giao dịch hay thu phí, bảo vệ bằng `idempotencyKey` hoặc cờ trạng thái trong ngữ cảnh yêu cầu thay vì chỉ trông chờ vào việc không ai bọc nhầm hai lần.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class PipelineBuilder {
+              private final Set<Class<?>> applied = new HashSet<>();
+              void wrapOnce(Class<?> type, UnaryOperator<Handler> wrapper) {
+                  if (applied.add(type)) current = wrapper.apply(current); // Bỏ qua nếu đã bọc loại này
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Trong Spring/DI, lỗi bọc trùng hay xảy ra nhất khi vừa khai báo wrapper bằng `@Bean` tường minh, vừa dùng `BeanPostProcessor` tự động bọc thêm một lần nữa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo toàn hợp đồng, xử lý ngoại lệ, retry và Decorator lưu cache"
+    questions:
+      - index: 0
+        question: "Bạn xác định trách nhiệm của một decorator khi Component bên trong trả về null, dữ liệu rỗng hoặc giá trị không hợp lệ ra sao?"
+        knowledge: "Cần phân biệt việc chuyển tiếp trung thực hợp đồng Component với trách nhiệm phòng vệ nội bộ của decorator: decorator không nên tự ý biến đổi null hay dữ liệu rỗng thành ngoại lệ/giá trị giả nếu hợp đồng cho phép; đồng thời mã hậu xử lý bên trong decorator (như lưu cache, tính metric, log) phải xử lý an toàn trường hợp null/rỗng để không phát sinh NullPointerException ngoài hợp đồng."
+        answer: |
+          **Trả lời trực diện:** Decorator phải tôn trọng đúng hợp đồng của `Component`: không tự ý biến đổi `null` hay dữ liệu rỗng thành ngoại lệ hoặc giá trị giả nếu hợp đồng cho phép, nhưng mọi logic hậu xử lý bên trong decorator (cache, log, metric) bắt buộc phải phòng vệ `null`/rỗng an toàn để không ném `NullPointerException` ngoài hợp đồng.
+
+          **Quy tắc xử lý hai chiều:**
+          - **Giữ nguyên ngữ nghĩa trả về:** Nếu `UserFinder.findById(id)` cho phép trả `null` (hoặc `Optional.empty()`), decorator logging/metrics vẫn phải trả nguyên vẹn giá trị đó về cho client.
+          - **Phòng vệ mã phụ trợ của decorator:** Không gọi `result.length()` hay `result.toString()` trực tiếp trong decorator khi chưa kiểm tra `result != null`; với cache, quy định rõ có cache `null` (negative caching) hay bỏ qua `null`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public String fetch(String key) {
+              String result = delegate.fetch(key);
+              // An toàn với null khi ghi log/cache, sau đó trả nguyên vẹn result cho client
+              log.debug("key={}, found={}", key, result != null);
+              if (result != null) cache.put(key, result);
+              return result;
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nhiều `ConcurrentHashMap`-based cache decorator ném `NullPointerException` ngay khi `delegate` trả về `null` vì `ConcurrentHashMap` không cho phép value là `null`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giữ các bất biến và điều kiện tiền đề của Component khi decorator thêm bước xác thực đầu vào như thế nào?"
+        knowledge: "Cần vận dụng nguyên lý thay thế Liskov (LSP): một decorator không được siết chặt tiền điều kiện (precondition) một cách bất ngờ ngoài hợp đồng Component mà client đang tuân thủ, cũng không được làm suy yếu hậu điều kiện hay phá vỡ bất biến (invariant) trạng thái của đối tượng lõi. Mọi quy tắc validation bổ sung và ngoại lệ ném ra phải nằm trong phạm vi hợp đồng chung đã công bố."
+        answer: |
+          **Trả lời trực diện:** Theo nguyên lý thay thế Liskov (LSP), decorator khi bổ sung bước xác thực đầu vào **không được siết chặt tiền điều kiện** một cách bất ngờ ngoài phạm vi hợp đồng `Component` mà client hợp lệ đang tuân thủ, cũng không được phá vỡ các bất biến trạng thái của đối tượng lõi.
+
+          **Nguyên tắc bảo toàn tiền điều kiện & bất biến:**
+          - **Tiền điều kiện (Preconditions):** Validation thêm trong decorator chỉ nên chặn các đầu vào thực sự vi phạm hợp đồng chung hoặc bảo vệ khỏi tấn công/ngưỡng tài nguyên đã quy định ở hợp đồng cấp `Component` (không tự đặt giới hạn hẹp hơn khi client không biết).
+          - **Hậu điều kiện & Bất biến (Invariants):** Nếu `Component` cam kết trả về danh sách bất biến không `null` hoặc giữ tổng số dư không đổi, decorator biến đổi dữ liệu phải duy trì đúng cam kết đó.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Hợp đồng: transfer(amount > 0)
+          // VI PHẠM LSP: Decorator tự ý chặn amount > 100_000 khi hợp đồng Component không giới hạn
+          // ĐÚNG LSP: Kiểm tra chữ ký bảo mật / token bắt buộc thuộc hợp đồng dịch vụ trước khi chuyển tiếp
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu thực sự cần áp đặt quy tắc giới hạn nghiệp vụ mới (như hạn mức tối đa cho tài khoản mới), hãy biểu diễn nó thành một **Policy/Strategy** trong miền nghiệp vụ thay vì lén siết chặt điều kiện trong một Decorator.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện một decorator đã vi phạm nguyên tắc thay thế khi client nhận kết quả hoặc ngoại lệ khác với hợp đồng như thế nào?"
+        knowledge: "Cần nhận diện các dấu hiệu vi phạm LSP: client phải kiểm tra kiểu cụ thể hoặc viết khối catch riêng cho một decorator; decorator nuốt lỗi hoặc ném ngoại lệ không thuộc tài liệu hợp đồng; làm sai lệch ngữ nghĩa giá trị trả về (như trả null thay cho tập rỗng/Optional); hoặc đòi hỏi tiền điều kiện khắt khe hơn ConcreteComponent."
+        answer: |
+          **Trả lời trực diện:** Bạn phát hiện decorator vi phạm nguyên lý thay thế Liskov (LSP) ngay khi thấy client phải kiểm tra `instanceof`, phải viết khối `catch` riêng cho một wrapper, hoặc khi cùng một **bộ Contract Test** chạy trên `ConcreteComponent` thì đạt nhưng chạy trên phiên bản đã bọc Decorator lại thất bại.
+
+          **Các dấu hiệu nhận diện vi phạm LSP:**
+          - **Client phải phân biệt wrapper với lõi:** Xuất hiện `if (service instanceof CachingService)` hoặc xử lý lỗi riêng chỉ xảy ra khi bật một decorator nào đó.
+          - **Lệch ngữ nghĩa giá trị trả về / ngoại lệ:** `ConcreteComponent` trả `List.of()` rỗng khi không có dữ liệu, còn decorator lại trả `null`; hoặc decorator nuốt ngoại lệ trả giá trị mặc định giả.
+          - **Thay đổi tiền/hậu điều kiện ngầm:** Chặn tham số hợp lệ hoặc làm biến dạng dữ liệu gốc nằm trong cache.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Contract test dùng chung cho cả Core và Decorator(Core):
+          void verifyContract(OrderRepo repo) {
+              assertTrue(repo.findByOrderId("MISSING").isEmpty()); // Sẽ bắt ngay decorator trả null thay vì Optional.empty()
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Cách phòng ngừa tốt nhất không phải review bằng mắt mà là chạy chung một **Parameterized Contract Test Suite** cho `Core` và mọi `Decorator(Core)`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý ngoại lệ do thành phần được bọc phát sinh để không che giấu nguyên nhân lỗi trong nhiều lớp wrapper ra sao?"
+        knowledge: "Cần nắm nguyên tắc bảo toàn chuỗi ngoại lệ (exception chaining) và stack trace trong Java: ưu tiên để ngoại lệ lan truyền tự nhiên qua các lớp bằng try-finally cho phần dọn dẹp; nếu hợp đồng ranh giới bắt buộc chuyển đổi kiểu ngoại lệ, phải truyền ngoại lệ gốc làm cause vào constructor ngoại lệ mới và tránh bắt rộng rồi ném mới làm mất cause."
+        answer: |
+          **Trả lời trực diện:** Để không che giấu nguyên nhân lỗi gốc qua nhiều tầng wrapper, decorator nên để ngoại lệ từ `delegate` **lan truyền tự nhiên** (dùng `try-finally` cho dọn dẹp/metric), và nếu bắt buộc phải chuyển đổi kiểu ngoại lệ ở ranh giới hợp đồng thì luôn truyền ngoại lệ gốc làm `cause`.
+
+          **Quy tắc bảo toàn nguyên nhân gốc (Exception Chaining):**
+          - **Ưu tiên lan truyền nguyên trạng:** Dùng `try { return delegate.call(); } finally { cleanup(); }` giúp giữ nguyên hoàn toàn kiểu ngoại lệ và stack trace gốc.
+          - **Chuyển đổi có `cause`:** Khi bọc một API hạ tầng ném `IOException` vào hợp đồng nghiệp vụ chỉ khai báo `StorageException`, bắt buộc dùng `throw new StorageException("...", originalEx)`.
+          - **Cấm nuốt `cause`:** Không bao giờ viết `catch (Exception e) { throw new RuntimeException(e.getMessage()); }` vì sẽ làm mất sạch stack trace nơi phát sinh lỗi thật.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          try {
+              return delegate.load(id);
+          } catch (IOException ioEx) {
+              throw new StorageException("Failed loading id=" + id, ioEx); // Giữ nguyên cause!
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu có 4 lớp decorator cùng `log.error(...)` rồi `throw ex`, file log sẽ lặp lại cùng một stack trace tới 4 lần — hãy để một lớp logging biên duy nhất ghi nhận.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn chính sách ghi log, chuyển đổi ngoại lệ hay ném lại nguyên trạng khi một decorator gặp lỗi như thế nào?"
+        knowledge: "Cần tách biệt lỗi từ phụ trợ nội bộ của decorator (như kết nối cache hoặc hệ thống metric lỗi) với lỗi phát sinh từ Component lõi: với lỗi phụ trợ không thiết yếu có thể ghi cảnh báo và fallback về delegate để giữ tính khả dụng; với lỗi từ Component, tránh log trùng ở mọi tầng (log-and-rethrow) mà chỉ log tại một điểm ranh giới phù hợp hoặc chuyển đổi khi hợp đồng biên yêu cầu."
+        answer: |
+          **Trả lời trực diện:** Quyết định phụ thuộc vào **nguồn gốc lỗi**: nếu lỗi phát sinh từ chính hạ tầng phụ trợ không thiết yếu của decorator (như Redis cache hoặc server metric bị ngắt), hãy ghi cảnh báo và fallback về `delegate`; còn nếu lỗi phát sinh từ `Component` lõi, ném lại nguyên trạng (hoặc ánh xạ đúng hợp đồng tại biên) và chỉ log tại một tầng thích hợp.
+
+          **Ma trận chính sách xử lý lỗi trong Decorator:**
+
+          | Nguồn gốc lỗi | Tính chất | Hành động khuyến nghị |
+          | :--- | :--- | :--- |
+          | Hạ tầng phụ trợ (Cache/Metrics) | Không thiết yếu cho tính đúng đắn | Ghi `WARN` log/metric và bỏ qua bước phụ, gọi tiếp `delegate` |
+          | Hạ tầng phụ trợ (Auth/Security) | Thiết yếu (fail-closed) | Từ chối yêu cầu ngay (ném `SecurityException` / lỗi xác thực) |
+          | `Component` lõi được bọc | Lỗi nghiệp vụ hoặc lỗi hệ thống thật | Ném lại nguyên trạng (hoặc bọc giữ `cause` nếu biên yêu cầu); tránh log trùng nhiều tầng |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          try {
+              Value cached = cache.get(key);
+              if (cached != null) return cached;
+          } catch (CacheUnavailableException ex) {
+              log.warn("Cache unavailable, falling back to delegate", ex); // Fail-open cho cache để giữ hệ thống sống
+          }
+          return delegate.get(key);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Với `AuthDecorator`, nếu dịch vụ kiểm tra quyền bị lỗi kết nối thì **bắt buộc fail-closed** (từ chối), tuyệt đối không fallback cho đi qua như `CacheDecorator`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định khi nào decorator có quyền retry lời gọi và khi nào retry có thể làm lặp tác dụng phụ không idempotent?"
+        knowledge: "Cần nắm khái niệm idempotency (tính lũy đẳng), phân loại lỗi tạm thời (transient failure như timeout/mạng) với lỗi xác định (validation/nghiệp vụ), và ảnh hưởng vị trí trong chuỗi: chỉ nên retry khi thao tác Component cùng mọi decorator nằm bên trong vòng retry đều idempotent hoặc có idempotency key, đồng thời tránh bọc retry bên ngoài các lớp gây tác dụng phụ như thanh toán hay gửi thông báo."
+        answer: |
+          **Trả lời trực diện:** Một `RetryDecorator` chỉ được phép tự động thử lại khi gặp **lỗi tạm thời** (transient failure như timeout mạng, HTTP 503) VÀ toàn bộ thao tác bên trong nó (cả `Component` lẫn mọi decorator nằm trong vòng retry) đều **lũy đẳng (idempotent)** hoặc được bảo vệ bởi `idempotencyKey`.
+
+          **Phân tích điều kiện retry an toàn:**
+          - **Phân loại lỗi:** Không bao giờ retry lỗi xác định (validation 400, từ chối quyền 403, thiếu số dư) vì thử lại 10 lần vẫn thất bại và gây lãng phí tài nguyên.
+          - **Vị trí trong chuỗi cực kỳ quan trọng:** Nếu bọc `Retry(AuditEmailDecorator(PaymentCore))`, một lỗi ở bước cuối khiến `Retry` chạy lại toàn bộ chuỗi và **gửi email/trừ tiền lặp lại**!
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // AN TOÀN cho thao tác đọc idempotent + lỗi tạm thời:
+          if (attempt < maxRetries && isTransient(ex)) { backoff(); continue; }
+          // NGUY HIỂM: Không bọc Retry ngoài NonIdempotentChargeService nếu không có idempotencyKey!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong phỏng vấn, luôn nhấn mạnh quy tắc: tách các `Component` đọc/lũy đẳng với `Component` ghi/có tác dụng phụ ngoài, hoặc gắn `RetryDecorator` ở sát client gọi API có `Idempotency-Key` ở header.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế decorator cache sao cho khóa cache, thời gian hết hạn và tính hợp lệ kết quả phù hợp với hợp đồng Component như thế nào?"
+        knowledge: "Cần xác định các yếu tố bảo toàn hợp đồng của cache: khóa cache phải phản ánh đủ mọi tham số và ngữ cảnh ảnh hưởng đến đầu ra (tránh phụ thuộc toString() không ổn định); TTL phải phù hợp độ tươi dữ liệu mà hợp đồng chấp nhận; cần quy định rõ việc cache null/negative result, không cache lỗi tạm thời, và dùng bản sao bảo vệ (defensive copy) hoặc dữ liệu bất biến để caller không làm biến đổi giá trị nằm trong cache."
+        answer: |
+          **Trả lời trực diện:** Một `CacheDecorator` giữ đúng hợp đồng `Component` cần khóa cache bao gồm **đầy đủ mọi tham số và ngữ cảnh** ảnh hưởng tới kết quả, đặt TTL khớp độ tươi dữ liệu chấp nhận được, không cache lỗi tạm thời và trả về bản sao bảo vệ (hoặc đối tượng bất biến) để caller không làm hỏng dữ liệu nằm trong cache.
+
+          **4 trụ cột thiết kế `CacheDecorator` đúng hợp đồng:**
+          - **Khóa cache (Cache Key):** Dùng composite key bất biến (`record CacheKey(String tenantId, String id, Locale locale)`) có `equals/hashCode` chuẩn; tránh ghép chuỗi `toString()` mơ hồ dễ đụng độ.
+          - **TTL & Giới hạn dung lượng:** Phải có `maxSize` + `TTL` để tránh phình bộ nhớ OOM và dữ liệu quá hạn.
+          - **Xử lý ngoại lệ và `null`:** Chỉ cache kết quả hợp lệ (hoặc quy định rõ negative-cache TTL rất ngắn cho not-found), tuyệt đối không cache ngoại lệ mạng tạm thời.
+          - **Bất biến dữ liệu (Defensive Copy):** Nếu giá trị trả về là `List` hoặc object mutable, cache `List.copyOf(...)` để một caller gọi `.add()` không làm hỏng kết quả của các caller tiếp theo.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          record QueryKey(String tenant, String itemId) {} // Chuẩn hóa khóa đầy đủ ngữ cảnh
+          List<Item> res = cache.computeIfAbsent(new QueryKey(ctx.tenant(), id),
+              k -> List.copyOf(delegate.findItems(ctx.tenant(), id))); // Bất biến trong cache
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Thiếu `tenantId` hoặc `userRole` trong `CacheKey` sẽ dẫn tới lỗ hổng rò rỉ dữ liệu chéo giữa các khách hàng (cross-tenant cache poisoning).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn nhận diện rủi ro decorator cache trả dữ liệu cũ sau khi Component thực hiện thao tác ghi như thế nào?"
+        knowledge: "Cần hiểu bài toán cache invalidation và tính nhất quán read-after-write: nếu Component có cả thao tác đọc lẫn thao tác ghi (hoặc dữ liệu bị cập nhật qua đường khác không đi qua cùng decorator cache), cache đọc sẽ trả dữ liệu cũ (stale data) cho tới khi hết TTL. Cần rà soát mọi luồng ghi để kết hợp cơ chế xóa/cập nhật cache đồng bộ hoặc gắn phiên bản dữ liệu."
+        answer: |
+          **Trả lời trực diện:** Rủi ro trả dữ liệu cũ (stale data) xảy ra ngay khi `Component` có cả thao tác đọc lẫn thao tác ghi (hoặc dữ liệu bị cập nhật từ đường khác không đi qua `CacheDecorator`), làm client vừa ghi xong nhưng đọc lại vẫn thấy giá trị cũ trước khi hết TTL (**vi phạm read-after-write consistency**).
+
+          **Nguyên nhân và cách xử lý triệt để:**
+          - **Cache chỉ bọc hàm đọc mà bỏ qua hàm ghi:** `updatePrice()` đi thẳng xuống DB nhưng `getPrice()` đọc từ map cache cũ.
+          - **Cập nhật từ tiến trình/service khác:** Dữ liệu DB bị sửa bởi batch job hoặc một node khác làm local cache trong `CacheDecorator` bị lệch.
+          - **Giải pháp:**
+            1. Nếu `Component` có cả đọc và ghi trên cùng interface, `CacheDecorator` phải override cả phương thức ghi để thực hiện **cache eviction/invalidation** (hoặc update) đồng bộ ngay sau khi `delegate` ghi thành công.
+            2. Với đa node/cập nhật ngoài luồng, dùng distributed cache kết hợp event invalidation hoặc rút ngắn TTL về mức nghiệp vụ chấp nhận được.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public void updateUser(User u) {
+              delegate.updateUser(u);
+              cache.invalidate(u.id()); // Xóa cache ngay sau khi ghi thành công để bảo đảm read-after-write
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nên xóa cache (`invalidate`) *sau* khi `delegate.update(...)` thành công; nếu xóa *trước* hoặc *thất bại* giữa chừng mà cache vẫn còn, hoặc có race đọc xen vào lúc DB chưa commit, dữ liệu cũ lại bị nạp ngược vào cache.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đồng thời, bất đồng bộ, quản lý tài nguyên I/O và vòng đời bộ nhớ"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế decorator áp dụng giới hạn tốc độ mà không thay đổi tùy tiện thứ tự xử lý các yêu cầu đồng thời ra sao?"
+        knowledge: "Cần nắm cơ chế đồng bộ hóa công bằng (fairness) trong Java concurrency: khi dùng Semaphore hoặc Lock/hàng đợi điều tiết lưu lượng, cấu hình chế độ fair (như Semaphore(permits, true) hoặc hàng đợi FIFO) giúp hạn chế starvation và tôn trọng thứ tự đến trước phục vụ trước ở mức thực tế; đồng thời chỉ giữ điều phối ở bước xin cấp phép rồi nhả trước hoặc độc lập với lời gọi delegate để không tuần tự hóa toàn bộ xử lý."
+        answer: |
+          **Trả lời trực diện:** Để giới hạn tốc độ (rate limiting / concurrency cap) mà vẫn giữ trật tự công bằng cho các luồng đồng thời, hãy dùng `Semaphore(permits, true)` (fair FIFO mode) hoặc khóa công bằng ở bước xin cấp phép trước khi gọi `delegate`, và chỉ nhả permit trong khối `finally` thay vì dùng `synchronized` tuần tự hóa toàn bộ thân hàm.
+
+          **Cơ chế bảo đảm công bằng & thông lượng:**
+          - **Chế độ `fair = true`:** `new Semaphore(maxConcurrent, true)` hay `ReentrantLock(true)` duy trì hàng đợi FIFO, hạn chế tình trạng một luồng chờ mãi không được phục vụ (starvation) khi tải cao.
+          - **Không tuần tự hóa vô ích:** Nếu cho phép `N` luồng chạy song song tối đa, `Semaphore(N, true)` giữ đúng mức song song `N`, còn thời gian chạy `delegate` không nằm trong mutex đơn luồng.
+          - **Fail-fast với timeout:** Dùng `tryAcquire(timeout, unit)` để trả lỗi quá tải có kiểm soát thay vì treo vô hạn.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          private final Semaphore limiter = new Semaphore(10, true); // fair = true giữ FIFO
+          public Response handle(Request req) {
+              if (!limiter.tryAcquire()) throw new TooManyRequestsException();
+              try {
+                  return delegate.handle(req);
+              } finally {
+                  limiter.release();
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Trade-off:** Bật `fair = true` giảm throughput cực đại một chút do chi phí quản lý hàng đợi FIFO, nên chỉ bật khi cần hạn chế starvation và độ trễ đuôi (tail latency).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm soát trạng thái dùng chung trong decorator khi cùng một instance Component được nhiều luồng gọi đến như thế nào?"
+        knowledge: "Cần phân biệt trạng thái bất biến (tham chiếu delegate, cấu hình) với trạng thái khả biến dùng chung (bộ đếm metric, bộ nhớ đệm, cửa sổ thời gian): ưu tiên thiết kế stateless hoặc cô lập theo từng lời gọi; khi bắt buộc chia sẻ, sử dụng cấu trúc an toàn luồng (ConcurrentHashMap, AtomicLong, LongAdder) hoặc phạm vi lock hẹp thay vì đồng bộ toàn bộ phương thức gọi tới delegate."
+        answer: |
+          **Trả lời trực diện:** Khi một chuỗi Decorator–Component được dùng chung bởi nhiều luồng, mọi trạng thái bất biến (`delegate`, cấu hình cố định) giữ ở field `final`, còn mọi trạng thái khả biến dùng chung (bộ đếm, bộ đệm, cửa sổ trượt) phải dùng cấu trúc an toàn luồng (`AtomicLong`, `LongAdder`, `ConcurrentHashMap`) với phạm vi khóa hẹp, tuyệt đối không gắn `synchronized` bao trùm lên lời gọi `delegate`.
+
+          **Phân tách hai loại trạng thái trong Decorator:**
+          - **Trạng thái bất biến:** `private final Component delegate;` và cấu hình `final` — tự động thread-safe.
+          - **Trạng thái khả biến dùng chung:** Dùng `LongAdder`/`AtomicLong` cho metric, `ConcurrentHashMap` cho cache; nếu phải cập nhật phức hợp nhiều biến, giữ `lock` thật ngắn chỉ cho phần đọc/ghi bộ nhớ cục bộ rồi nhả lock trước khi gọi `delegate`.
+          - **Tránh `synchronized` toàn phương thức:** Nếu khóa toàn bộ phương thức `execute()`, mọi luồng phải xếp hàng tuần tự qua decorator ngay cả khi `delegate` hỗ trợ đa luồng.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class MetricsDecorator implements OrderService {
+              private final OrderService delegate;
+              private final LongAdder calls = new LongAdder(); // Lock-free, tối ưu hơn AtomicLong khi contention cao
+              public Result place(Order o) {
+                  calls.increment();
+                  return delegate.place(o); // Không giữ lock khi gọi delegate
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** `ConcurrentHashMap.get()` rồi `put()` không nguyên tử cho thao tác kiểm tra-rồi-chèn; hãy dùng `computeIfAbsent` (và lưu ý tránh khóa bucket quá lâu nếu hàm mapping gọi I/O nặng).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích khi nào decorator nên bất biến sau khi khởi tạo và khi nào cần cấu hình thay đổi được trong lúc chạy?"
+        knowledge: "Cần cân nhắc giữa tính an toàn luồng và dễ suy luận của decorator bất biến (trường final, cấu trúc chuỗi cố định) với nhu cầu vận hành động (feature flag, đổi ngưỡng rate limit hoặc bật/tắt chi tiết log khi đang chạy). Khi cần thay đổi động, nên đọc một snapshot cấu hình nhất quán (qua volatile hoặc configuration provider) cho mỗi lời gọi thay vì tự biến đổi cấu trúc chuỗi wrapper đang phục vụ."
+        answer: |
+          **Trả lời trực diện:** Decorator nên **bất biến sau khi khởi tạo** (trường `final`, cấu trúc chuỗi cố định) ở hầu hết trường hợp để đạt an toàn luồng tuyệt đối và dễ suy luận; chỉ cho phép thay đổi cấu hình lúc chạy khi có nhu cầu vận hành thực tế (feature flag, điều chỉnh ngưỡng rate-limit/log level) bằng cách đọc **snapshot cấu hình bất biến** thay vì tự thay đổi cấu trúc chuỗi wrapper.
+
+          **So sánh Decorator bất biến vs Cấu hình động:**
+          - **Bất biến (Mặc định khuyên dùng):** Chuỗi `Auth -> Cache -> Core` cố định lúc lắp ráp, zero contention khi đọc tham chiếu, không bị trạng thái nửa vời giữa một request.
+          - **Cấu hình động an toàn:** Giữ nguyên cấu trúc chuỗi decorator, bên trong decorator đọc từ `AtomicReference<Config>` hoặc `volatile` snapshot một lần ở đầu mỗi lượt gọi để cả tiền xử lý lẫn hậu xử lý trong cùng request dùng chung một giá trị cấu hình.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class DynamicLogDecorator implements Service {
+              private volatile boolean verboseEnabled; // Thay đổi cờ, KHÔNG tháo/lắp lại wrapper giữa chừng
+              public void run(Req r) {
+                  boolean logNow = verboseEnabled; // Chụp 1 lần cho request này
+                  if (logNow) log("start " + r.id());
+                  delegate.run(r);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Tự ý hoán đổi hoặc gán lại biến `this.delegate = newOtherDelegate` lúc runtime trên một singleton decorator đang chạy đa luồng sẽ tạo race condition và làm đứt gãy ngữ nghĩa giữa tiền xử lý và hậu xử lý.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ngăn hai decorator giữ lock theo thứ tự không nhất quán dẫn tới deadlock bằng cách tổ chức trách nhiệm ra sao?"
+        knowledge: "Cần nắm nguyên nhân deadlock do đảo thứ tự khóa (lock ordering inversion) khi các decorator tự giữ lock rồi gọi lồng qua delegate hoặc chia sẻ tài nguyên. Cách phòng tránh gồm không giữ lock trong suốt lời gọi delegate (chỉ lock khi đọc/ghi trạng thái cục bộ trước hoặc sau lời gọi), áp đặt thứ tự khóa nhất quán toàn cục nếu bắt buộc dùng nhiều lock, hoặc tách trạng thái cần đồng bộ sang thành phần độc lập."
+        answer: |
+          **Trả lời trực diện:** Nguyên tắc vàng chống deadlock là **không bao giờ giữ lock trong lúc gọi sang `delegate`** (gọi bên ngoài vùng khóa — open call); nếu buộc phải dùng nhiều lock cùng lúc, phải áp đặt một **thứ tự khóa nhất quán toàn cục** hoặc tách trạng thái cần khóa ra thành một thành phần điều phối độc lập.
+
+          **Cơ chế sinh deadlock và cách loại bỏ:**
+          - **Nguyên nhân:** Luồng 1 giữ `LockA` ở `DecoratorA` rồi gọi `delegate` chạm `LockB` ở `DecoratorB`; cùng lúc luồng 2 đi qua một chuỗi khác giữ `LockB` trước rồi chạm `LockA` (lock ordering inversion).
+          - **Cách 1 (Khuyên dùng - Open Call):** Chỉ khóa trước khi gọi `delegate` để đọc/cập nhật trạng thái nội bộ, nhả lock ngay, rồi mới gọi `delegate.call()`.
+          - **Cách 2 (Thứ tự khóa cố định):** Nếu có tài nguyên chia sẻ cần khóa đồng thời, sắp xếp thứ tự khóa theo ID/thứ bậc bất biến.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐÚNG (Open Call): không giữ lock khi gọi delegate
+          public Data get(String key) {
+              lock.lock();
+              try { Data hit = localMap.get(key); if (hit != null) return hit; } finally { lock.unlock(); }
+              Data fresh = delegate.get(key); // Gọi ngoài vùng khóa!
+              lock.lock();
+              try { localMap.put(key, fresh); } finally { lock.unlock(); }
+              return fresh;
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Follow-up:** Trong phỏng vấn, hãy nhắc khái niệm *Alien Method* (lời gọi `delegate` là mã chưa biết có khóa nào bên trong nên tuyệt đối tránh gọi nó khi đang giữ `synchronized`/`Lock`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế decorator cho một thao tác bất đồng bộ để thời gian đo và xử lý lỗi gắn với lúc tác vụ hoàn tất thay vì lúc khởi chạy như thế nào?"
+        knowledge: "Cần hiểu vòng đời của CompletableFuture/CompletionStage: phương thức bất đồng bộ trả về ngay khi khởi tạo tác vụ nên try-finally quanh delegate chỉ đo được thời gian tạo stage. Decorator phải gắn các callback hoàn tất như whenComplete hoặc handle lên stage trả về để đo thời lượng từ lúc khởi chạy đến lúc hoàn tất và ghi nhận/xử lý lỗi bất đồng bộ đúng thời điểm kết thúc."
+        answer: |
+          **Trả lời trực diện:** Với phương thức bất đồng bộ trả về `CompletableFuture<T>`, đặt `try-finally` quanh lời gọi `delegate` chỉ đo được thời gian **khởi tạo stage** chứ không phải thời gian chạy thật; bạn phải gắn callback hoàn tất như `whenComplete((res, ex) -> ...)` lên `CompletableFuture` trả về để đo thời lượng và xử lý lỗi đúng lúc tác vụ thực sự kết thúc.
+
+          **Cơ chế gắn vào vòng đời `CompletableFuture`:**
+          - **Ghi mốc bắt đầu trước khi gọi:** `long startNs = System.nanoTime();`
+          - **Gắn `whenComplete` (cho metric/log không đổi kết quả) hoặc `handle` (khi cần biến đổi/phục hồi lỗi):** Callback chỉ kích hoạt khi stage hoàn thành bình thường hoặc hoàn thành với ngoại lệ (`ex != null`).
+          - **Xử lý trường hợp `delegate` ném lỗi đồng bộ ngay khi gọi:** Bọc thêm `try` quanh lời gọi `delegate.executeAsync()` phòng trường hợp hàm bất đồng bộ ném lỗi ngay trước khi kịp trả về `CompletableFuture`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public CompletableFuture<Response> sendAsync(Request req) {
+              long startNs = System.nanoTime();
+              return delegate.sendAsync(req).whenComplete((res, ex) -> {
+                  long elapsedNs = System.nanoTime() - startNs;
+                  metrics.recordAsync(elapsedNs, ex == null); // Đo đúng tới lúc tác vụ xong!
+              });
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** `whenComplete` truyền nguyên vẹn cả kết quả lẫn `ex` (dù thành công hay lỗi), trong khi `thenApply` chỉ chạy khi thành công nên sẽ bỏ sót các tác vụ lỗi khi đo latency!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn bảo đảm cancellation và timeout được truyền xuyên qua các decorator trong một chuỗi bất đồng bộ ra sao?"
+        knowledge: "Cần nắm cơ chế lan truyền hủy bỏ và deadline trong chuỗi bất đồng bộ Java: với CompletableFuture, việc tạo stage phái sinh có thể không tự truyền cancel(true) ngược về stage gốc của delegate nếu không chủ động nối kết chuyển tiếp hủy; đồng thời với timeout (như orTimeout hoặc deadline theo ngữ cảnh), mỗi decorator không được nuốt tín hiệu hủy hay kéo dài thời hạn vượt quá hợp đồng gốc."
+        answer: |
+          **Trả lời trực diện:** Khi ghép nhiều decorator bất đồng bộ quanh `CompletableFuture`, việc gọi `cancel()` trên stage ngoài cùng tạo bởi `thenApply`/`whenComplete` **không tự động hủy stage gốc của `delegate`**; mỗi decorator phải chủ động chuyển tiếp tín hiệu hủy về stage của `delegate` và tôn trọng deadline/timeout chung của chuỗi.
+
+          **Cơ chế lan truyền hủy bỏ và timeout:**
+          - **Chuyển tiếp `cancel()`:** Tạo một `CompletableFuture` đại diện hoặc dùng `whenComplete` để khi outer future bị `isCancelled()`, gọi `upstreamFuture.cancel(true)` hủy tác vụ nền thật sự (hoặc truyền một `CancellationToken` / `Context` xuống `delegate`).
+          - **Quản lý timeout nhất quán:** Dùng `.orTimeout(...)` ở decorator timeout; các decorator khác không được âm thầm tạo stage mới bỏ qua deadline còn lại của request.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          CompletableFuture<Res> upstream = delegate.callAsync(req);
+          CompletableFuture<Res> wrapped = upstream.whenComplete((r, ex) -> metrics.record(ex));
+          // Nếu client gọi cancel trên wrapped, chuyển tiếp hủy về upstream:
+          wrapped.whenComplete((r, ex) -> { if (wrapped.isCancelled()) upstream.cancel(true); });
+          return wrapped;
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Trong Java `CompletableFuture`, `cancel(true)` **không tự ngắt (interrupt)** luồng đang chạy tác vụ nền của `CompletableFuture` nếu bạn không tự giữ `Future` từ `ExecutorService` hoặc kiểm tra cờ hủy trong tác vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quản lý vòng đời tài nguyên khi decorator bọc một luồng I/O và nhiều lớp đều có khả năng gọi close như thế nào?"
+        knowledge: "Cần nắm hợp đồng Closeable/AutoCloseable trong Java I/O: trong phương thức close(), decorator cần flush hoặc giải phóng tài nguyên nội bộ của mình trong khối try rồi luôn gọi delegate.close() trong khối finally để bảo đảm luồng nền được đóng ngay cả khi lớp ngoài gặp lỗi. Đồng thời close() cần bảo đảm tính idempotent để việc gọi đóng nhiều lần không gây lỗi thứ cấp."
+        answer: |
+          **Trả lời trực diện:** Theo hợp đồng `Closeable`/`AutoCloseable` trong Java I/O, phương thức `close()` của decorator phải flush hoặc giải phóng tài nguyên nội bộ trong khối `try`, **luôn gọi `delegate.close()` trong khối `finally`** để không rò rỉ tài nguyên gốc khi lớp ngoài gặp lỗi, và phải bảo đảm idempotent nếu bị gọi đóng nhiều lần.
+
+          **Quy tắc an toàn khi đóng chuỗi I/O Decorator:**
+          - **Flush trước khi đóng (với OutputStream/Writer):** Đẩy dữ liệu còn nằm trong buffer ra `delegate` trước, nhưng nếu `flush()` ném lỗi thì `finally` vẫn phải gọi `delegate.close()`.
+          - **Gắn cờ `closed` (idempotent close):** Tránh đóng lặp gây lỗi thứ cấp hoặc trừ sai bộ đếm.
+          - **Tránh nuốt lỗi:** Nếu cả `try` lẫn `finally` cùng ném lỗi, giữ ngoại lệ chính và đính kèm `addSuppressed` (tương tự cơ chế `try-with-resources`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          private boolean closed = false;
+          @Override
+          public void close() throws IOException {
+              if (closed) return;
+              closed = true;
+              try (delegate) { // try-with-resources bảo đảm delegate.close() luôn chạy kể cả khi flush() lỗi
+                  flushInternalBuffer();
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Dùng cú pháp `try (delegate) { ... }` (hỗ trợ từ Java 9 với biến `final` hoặc effectively final) vừa gọi `delegate.close()` tự động trong `finally`, vừa tự động xử lý `addSuppressed` chuẩn xác!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sử dụng các lớp stream trong Java để minh họa việc bọc thêm chức năng mà client không phải đổi giao diện đọc như thế nào?"
+        knowledge: "Cần nắm kiến trúc decorator kinh điển của gói java.io: InputStream/OutputStream đóng vai trò Component, FileInputStream/ByteArrayInputStream là ConcreteComponent, FilterInputStream/FilterOutputStream là lớp Decorator cơ sở, còn BufferedInputStream, DataInputStream, GZIPInputStream là ConcreteDecorator. Client làm việc qua giao diện chung InputStream và ghép thêm đệm, giải nén hay đọc kiểu dữ liệu mà không đổi cách gọi."
+        answer: |
+          **Trả lời trực diện:** Gói `java.io` là ví dụ kinh điển nhất của mẫu Decorator: `InputStream`/`OutputStream` đóng vai trò `Component`, `FileInputStream` là `ConcreteComponent`, `FilterInputStream` là lớp `Decorator` cơ sở, còn `BufferedInputStream`, `DataInputStream`, `GZIPInputStream` là các `ConcreteDecorator` ghép nối linh hoạt mà client vẫn chỉ đọc qua kiểu `InputStream`.
+
+          **Ánh xạ kiến trúc `java.io` theo 4 vai trò chuẩn:**
+          - `Component`: `InputStream` / `OutputStream` / `Reader` / `Writer`.
+          - `ConcreteComponent`: `FileInputStream`, `ByteArrayInputStream`.
+          - `Decorator` cơ sở: `FilterInputStream` / `FilterOutputStream` (chuyển tiếp mặc định tới stream được bọc).
+          - `ConcreteDecorator`: `BufferedInputStream` (thêm bộ đệm), `GZIPInputStream` (giải nén), `DataInputStream` (đọc kiểu nguyên thủy).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          try (InputStream in = new BufferedInputStream(
+                  new GZIPInputStream(new FileInputStream("data.gz")))) {
+              byte[] chunk = in.readNBytes(1024); // Client chỉ làm việc với giao diện InputStream
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Điểm yếu thường được hỏi xoáy:** `java.io` cho thấy rõ nhược điểm của Decorator truyền thống là chuỗi lồng `new A(new B(new C(...)))` dài dòng và việc đọc nhầm thứ tự bọc (như quên `BufferedInputStream`) sẽ làm giảm hiệu năng đáng kể.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn phân biệt trách nhiệm đóng tài nguyên của decorator với trách nhiệm của client khi nhiều wrapper dùng chung một tài nguyên ra sao?"
+        knowledge: "Cần nắm nguyên tắc sở hữu tài nguyên (resource ownership): theo quy ước try-with-resources chuẩn, phía khởi tạo chuỗi wrapper ngoài cùng có trách nhiệm đóng nó và chuỗi sẽ đóng lan truyền vào lõi. Tuy nhiên khi bọc một tài nguyên dùng chung không thuộc quyền sở hữu của wrapper (như System.in hoặc connection mượn từ pool), cần tách biệt quyền sở hữu hoặc cấu hình không ủy quyền đóng tài nguyên nền."
+        answer: |
+          **Trả lời trực diện:** Theo quy ước chuẩn của Java (`try-with-resources`), **bên khởi tạo chuỗi wrapper ngoài cùng sở hữu vòng đời** và đóng wrapper ngoài cùng để lan truyền đóng vào lõi; ngược lại, khi bọc một tài nguyên dùng chung không thuộc quyền sở hữu của wrapper (như `System.in`, `System.out` hoặc `Connection` mượn từ pool), phải cấu hình không ủy quyền đóng tài nguyên nền.
+
+          **Phân tách quyền sở hữu tài nguyên (Resource Ownership):**
+          - **Sở hữu toàn chuỗi (mặc định):** Tạo `new BufferedReader(new FileReader(path))` trong `try-with-resources` -> đóng `BufferedReader` sẽ tự đóng `FileReader`.
+          - **Tài nguyên mượn / dùng chung:** Nếu bọc `System.in` bằng `Scanner` hoặc `BufferedReader` rồi đóng wrapper, luồng `System.in` toàn cục của JVM sẽ bị đóng vĩnh viễn khiến mọi phần khác của ứng dụng không đọc được nữa!
+          - **Giải pháp:** Dùng `CloseShield` / wrapper bỏ qua `delegate.close()`, hoặc tách trách nhiệm trả kết nối về pool ở tầng quản lý kết nối bên ngoài.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // KHÔNG đóng System.in khi chỉ mượn tạm trong một hàm tiện ích:
+          class NonClosingInputStream extends FilterInputStream {
+              NonClosingInputStream(InputStream in) { super(in); }
+              @Override public void close() { /* Không đóng delegate dùng chung */ }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Tương tự với `Connection` lấy từ HikariCP: `close()` trên wrapper kết nối thực chất chỉ **trả kết nối về pool**, còn đóng vật lý thuộc quyền của pool khi shutdown.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tránh rò rỉ bộ nhớ khi decorator giữ tham chiếu tới Component hoặc dữ liệu cache lâu hơn vòng đời cần thiết như thế nào?"
+        knowledge: "Cần hiểu cơ chế giữ tham chiếu mạnh (strong reference retention): cache không giới hạn kích thước, thiếu TTL/eviction sẽ giữ sống dữ liệu và đối tượng lâu dài; tương tự, lưu decorator hoặc kết quả gắn với request vào cấu trúc tĩnh hay ThreadLocal mà không xóa trong finally sẽ kéo theo toàn bộ chuỗi Component không được GC thu hồi. Cần dùng bounded cache, dọn dẹp theo vòng đời và cân nhắc weak reference khi khóa gắn với vòng đời đối tượng."
+        answer: |
+          **Trả lời trực diện:** Để tránh rò rỉ bộ nhớ, `CacheDecorator` bắt buộc phải giới hạn kích thước tối đa và có chính sách eviction/TTL, tuyệt đối không giữ tham chiếu mạnh tới các `Component` hay dữ liệu theo request trong `static` map hoặc `ThreadLocal` mà không dọn sạch trong `finally`.
+
+          **Các nguồn gây memory leak thường gặp và cách chặn:**
+          - **Cache vô hạn (Unbounded Map):** `new ConcurrentHashMap<>()` không có `maxSize` và `TTL` sẽ giữ mãi các đối tượng kết quả cho tới khi JVM hết bộ nhớ `OutOfMemoryError`.
+          - **Giữ tham chiếu ở cấu trúc tĩnh / `ThreadLocal`:** Thread pool tái sử dụng worker thread nên quên `threadLocal.remove()` trong `finally` sẽ giữ sống cả decorator lẫn dữ liệu request vĩnh viễn.
+          - **Khóa gắn với vòng đời đối tượng:** Nếu cache metadata theo từng instance đối tượng ngắn hạn, dùng `WeakHashMap` (hoặc khóa yếu) hoặc hủy rõ ràng khi đối tượng hết vòng đời.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Cache có giới hạn LRU đơn giản chống rò rỉ bộ nhớ:
+          Map<String, Data> boundedLru = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
+              @Override protected boolean removeEldestEntry(Map.Entry<String, Data> eldest) {
+                  return size() > 1_000;
+              }
+          });
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi cache một đối tượng kết quả lớn, nhớ kiểm tra xem đối tượng đó có vô tình giữ tham chiếu ngầm (outer `this` của non-static inner class hoặc closure) kéo theo cả đồ thị đối tượng lớn nằm lại trong cache hay không.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quan sát hệ thống, bảo mật metric và đo lường hiệu năng chuỗi Decorator"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế decorator chỉ ghi metric mà không đưa thông tin nhạy cảm từ tham số hoặc kết quả vào log ra sao?"
+        knowledge: "Cần nắm nguyên tắc quan sát an toàn (safe observability) và bảo vệ dữ liệu nhạy cảm: tách decorator metric chuyên đo bộ đếm, histogram độ trễ và phân loại trạng thái/mã lỗi đã chuẩn hóa (tránh gắn tham số thô hay PII làm tag gây lộ thông tin và bùng nổ cardinality) khỏi phần log chi tiết; khi cần log chẩn đoán phải áp dụng masking/redaction và chỉ giữ metadata an toàn như correlation ID."
+        answer: |
+          **Trả lời trực diện:** `MetricsDecorator` chỉ nên ghi nhận số đếm, histogram độ trễ và **nhãn phân loại có độ phân mảnh thấp** (như tên thao tác, trạng thái `success/error`, mã lỗi chuẩn hóa), tuyệt đối không đưa tham số đầu vào thô, payload kết quả hay thông tin cá nhân (PII) vào metric tag hoặc log mặc định.
+
+          **Nguyên tắc quan sát an toàn (Safe Observability):**
+          - **Tách Metrics khỏi Debug Log:** Metric chỉ dùng cho số liệu tổng hợp; đưa `userId`, `email` hay `requestId` làm tag metric không chỉ làm lộ dữ liệu nhạy cảm mà còn gây **high-cardinality explosion** làm sập hệ thống Prometheus/monitoring.
+          - **Masking/Redaction cho Log chẩn đoán:** Nếu có `LoggingDecorator` ghi lỗi, phải che giấu (redact) trường nhạy cảm (`token`, `password`, `citizenId`) và ưu tiên ghi `correlationId` để truy vết.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public PaymentResult pay(PaymentRequest req) {
+              long start = System.nanoTime();
+              String outcome = "ok";
+              try { return delegate.pay(req); }
+              catch (RuntimeException ex) { outcome = ex.getClass().getSimpleName(); throw ex; }
+              finally { metrics.record("payment.pay", outcome, System.nanoTime() - start); } // Không ghi cardNo/userId!
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Rất nhiều ứng viên đề xuất gắn `orderId` hoặc `userId` vào Prometheus metric label — đây là sai lầm kinh điển vừa lộ PII vừa làm nổ bộ nhớ TSDB do cardinality vô hạn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra tác động của việc bổ sung nhiều lớp wrapper tới số lần cấp phát, độ sâu lời gọi và latency như thế nào?"
+        knowledge: "Cần hiểu chi phí runtime của Decorator trên JVM: việc khởi tạo chuỗi mới theo từng request làm tăng cấp phát heap và áp lực GC (so với tái sử dụng chuỗi thread-safe); nhiều ConcreteDecorator khác nhau cùng gọi qua một interface làm tăng độ sâu stack và có thể chuyển call site từ monomorphic sang megamorphic ảnh hưởng JIT inlining. Cần dùng JMH (kèm profiler GC) để đo phân bổ bộ nhớ và phân vị latency theo số lớp bọc."
+        answer: |
+          **Trả lời trực diện:** Bổ sung nhiều lớp wrapper làm tăng **cấp phát object trên heap** (nếu dựng lại chuỗi mỗi request), tăng **độ sâu call stack** và có thể làm các điểm gọi interface chuyển từ monomorphic sang **megamorphic call site**, làm giảm khả năng tối ưu inline của JIT compiler.
+
+          **Cách kiểm tra và đánh giá tác động runtime trên JVM:**
+          - **Số lần cấp phát (Allocation rate):** Nếu các decorator stateless và thread-safe, hãy lắp ghép chuỗi **một lần** lúc khởi động thay vì `new Auth(new Log(new Cache(core)))` trong mỗi request; dùng JMH `-prof gc` để đo bytes/op.
+          - **JIT Inlining & Megamorphic dispatch:** Khi một điểm gọi qua interface `Component` có quá nhiều kiểu `ConcreteDecorator` khác nhau (> 2 lớp cụ thể tại cùng call site), JIT khó inline trực tiếp như lời gọi đơn hình.
+          - **Độ trễ thực tế (Latency percentiles):** Dùng **JMH** (tránh vòng lặp tự đo ngây thơ dễ bị JIT dead-code elimination) để đo p50, p95, p99 theo độ sâu chuỗi (0, 2, 5, 10 lớp).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Cấp phát lại mỗi request (tốn GC) vs Lắp 1 lần tái sử dụng (tốt nếu thread-safe):
+          // TỐI ƯU: static/bean pipeline = new MetricsDecorator(new CacheDecorator(core));
+          // TRONG REQUEST: chỉ gọi pipeline.execute(req); -> 0 allocation cho wrapper!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Chi phí vài nanosecond cho 3–5 lời gọi wrapper hầu như vô hình với I/O-bound service (mất hàng millisecond gọi DB/HTTP), nhưng có thể đáng kể trong hot-loop xử lý hàng triệu phép tính/giây.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định ngưỡng nào khiến decorator lồng nhau trở thành điểm nghẽn cần tối ưu hoặc gộp bớt lớp?"
+        knowledge: "Cần đối chiếu chi phí đo được với ngân sách độ trễ (SLA), đặc tính tải (hot path tính bằng nanosecond so với I/O bound tính bằng millisecond) và dữ liệu profiling thực tế (CPU flame graph, tỷ lệ allocation/giây). Khi overhead điều phối, cấp phát hoặc tranh chấp lock của các lớp wrapper chiếm tỷ trọng đáng kể so với chi phí Component lõi hoặc vi phạm ngưỡng SLA, mới cân nhắc gộp lớp hoặc tối ưu."
+        answer: |
+          **Trả lời trực diện:** Chuỗi decorator lồng nhau trở thành điểm nghẽn thực sự cần tối ưu hoặc gộp bớt lớp khi số liệu profiling (CPU flame graph, JMH GC allocation) chứng minh **chi phí điều phối/cấp phát/tranh chấp lock của các wrapper chiếm tỷ trọng đáng kể** so với tác vụ lõi hoặc làm hệ thống vượt ngân sách độ trễ SLA.
+
+          **Tiêu chí định lượng để quyết định tối ưu/gộp lớp:**
+          - **Bối cảnh đường nóng (Hot Path):** Với tác vụ tính toán CPU-bound chạy hàng triệu lần mỗi giây ở mức microsecond/nanosecond, 10 lớp wrapper tạo áp lực lớn lên JIT inlining và cấp phát (nếu tạo mỗi lần).
+          - **Tranh chấp lock & I/O thừa:** Một decorator khóa thô hoặc serialize/copy payload ở mỗi tầng bọc sẽ gây nghẽn gấp nhiều lần chi phí dispatch của JVM.
+          - **Cách xử lý khi vượt ngưỡng:** Tái sử dụng chuỗi wrapper stateless thay vì tạo lại theo request, gộp các decorator thuần túy đơn giản cùng tầng (ví dụ gộp timing + counter vào một `ObservabilityDecorator`), hoặc bỏ decorator trên hot-loop thuần số học.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Ví dụ ngưỡng quyết định dựa trên số liệu thật:
+          // SLA hàm định giá nội bộ: <= 50 us. Core chạy 35 us, 6 lớp wrapper (copy + lock + log) tốn 40 us -> Vượt SLA (75 us)!
+          // Giải pháp: Gộp lớp quan sát nhẹ + bỏ lock thừa để đưa tổng về 40 us.
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tuyệt đối không gộp lớp hay phá vỡ cấu trúc Decorator chỉ vì "cảm giác nhiều lớp sẽ chậm" khi chưa có số liệu flame graph hoặc JMH chứng minh nó nằm trên đường găng hiệu năng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn đo hiệu năng decorator theo từng lớp hay đo toàn chuỗi để phân biệt chi phí bổ sung với thời gian của Component gốc ra sao?"
+        knowledge: "Cần nắm phương pháp cô lập biến số trong benchmark: đo baseline Component gốc (và một stub/no-op Component gần như 0 chi phí) để tách riêng chi phí khung của từng decorator đơn lẻ, rồi tăng dần từng lớp cho tới toàn chuỗi thực tế. Cách kết hợp này giúp vừa biết chi phí từng lớp riêng lẻ, vừa phát hiện tương tác chéo (như nén + mã hóa hoặc tranh chấp bộ nhớ/lock) ở toàn chuỗi."
+        answer: |
+          **Trả lời trực diện:** Để tách bạch chi phí của bản thân decorator với chi phí của `Component` gốc, cần đo theo **hai giai đoạn kết hợp**: đo từng decorator đơn lẻ bọc quanh một `NoOpStubComponent` (gần như 0 chi phí) so với baseline, sau đó đo **toàn chuỗi thực tế** bọc quanh `ConcreteComponent` thật để phát hiện các hiệu ứng tương tác chéo.
+
+          **Quy trình benchmark tách biến số chuẩn:**
+          1. **Baseline gốc:** Đo riêng `NoOpStub` và `ConcreteComponent` thật.
+          2. **Đo cô lập từng lớp (Single-layer overhead):** Đo `DecoratorX(NoOpStub)` trừ đi `NoOpStub` -> ra đúng chi phí nội tại (cấp phát, lock, serialize, log) của riêng `DecoratorX`.
+          3. **Đo tăng dần cả chuỗi (Incremental chain):** Thêm lần lượt từng lớp (`A(Core)`, `B(A(Core))`, ...) để phát hiện **tương tác phi tuyến** (như `Cache` làm giảm mạnh thời gian trung bình, hoặc `Compress` + `Encrypt` tranh chấp bộ đệm/CPU).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // 3 cấu hình benchmark trong JMH:
+          Component stub = req -> FIXED_RESP;             // Baseline gần 0
+          Component singleLayer = new MetricsDecorator(stub); // Cô lập riêng chi phí MetricsDecorator
+          Component fullChain = buildProdPipeline(realCore);  // Đo tương tác thực tế toàn chuỗi
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu chỉ đo `Decorator(RealDbComponent)` khi DB tốn `20 ms`, sai số mạng `+-2 ms` sẽ che khuất hoàn toàn chi phí `0.5 ms` hay `50 us` của decorator — đó là lý do bắt buộc phải đo cô lập thêm trên `NoOpStub`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Chiến lược kiểm thử đơn vị, hợp đồng, thứ tự chuỗi và tải đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế unit test để chứng minh một decorator vừa gọi Component đúng cách vừa thêm hành vi mong đợi như thế nào?"
+        knowledge: "Cần vận dụng test double (mock, stub hoặc fake Component) để kiểm thử cô lập một decorator: khẳng định decorator truyền nguyên vẹn tham số, trả đúng kết quả từ Component ra ngoài, đồng thời xác minh hành vi bổ sung chạy đúng vị trí trước hoặc sau lời gọi delegate (qua thứ tự ghi nhận sự kiện hoặc InOrder) với đúng số lần tương tác kỳ vọng."
+        answer: |
+          **Trả lời trực diện:** Để kiểm thử đơn vị một decorator, hãy bọc nó quanh một **mock/fake `Component`** và khẳng định hai mặt: (1) chuyển tiếp đúng tham số và trả đúng kết quả từ `delegate`, và (2) hành vi bổ sung thực thi đúng vị trí trước hoặc sau lời gọi `delegate` (kiểm tra bằng `InOrder` hoặc danh sách dấu vết sự kiện).
+
+          **Hai chiều khẳng định cần có trong unit test Decorator:**
+          - **Tính trung thực ủy quyền (Delegation fidelity):** Decorator truyền nguyên vẹn tham số (hoặc biến đổi đúng quy tắc) xuống `delegate` và trả lại đúng kết quả mà stub/mock trả về.
+          - **Thứ tự và tác dụng phụ bổ sung:** Ghi nhận thứ tự thực thi (ví dụ `["AUTH_CHECK", "CORE_CALL", "AUDIT_LOG"]`) để bảo đảm tiền xử lý không chạy nhầm sau `delegate` hoặc ngược lại.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          List<String> trace = new ArrayList<>();
+          PaymentService fakeCore = req -> { trace.add("CORE:" + req.id()); return "OK"; };
+          PaymentService decorated = new LoggingDecorator(fakeCore, trace::add);
+
+          assertEquals("OK", decorated.pay(new Req("R1")));
+          assertEquals(List.of("BEFORE:R1", "CORE:R1", "AFTER:R1"), trace);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Chỉ dùng `verify(mock).pay(...)` mà quên kiểm tra giá trị trả về hoặc quên kiểm tra trường hợp đầu vào bị sửa nhầm sẽ bỏ sót lỗi biến dạng kết quả.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng mock Component thế nào để kiểm tra rằng decorator không gọi lại tác vụ có tác dụng phụ ngoài dự kiến?"
+        knowledge: "Cần nắm kỹ thuật xác minh tương tác (interaction verification) trên mock Component: kiểm tra số lần gọi chính xác (times(1) trong luồng bình thường, never() khi đoản mạch bởi cache hit hoặc từ chối quyền), kiểm thử tình huống ngoại lệ để chắc chắn không tự retry sai ngữ cảnh đối với thao tác không idempotent, và kiểm tra không phát sinh lời gọi thừa ngoài hợp đồng."
+        answer: |
+          **Trả lời trực diện:** Dùng mock `Component` kết hợp **interaction verification** để kiểm tra số lần gọi chính xác: `times(1)` ở luồng bình thường, `never()` khi decorator đoản mạch (cache hit hoặc từ chối quyền), và đặc biệt kiểm thử kịch bản `delegate` ném lỗi để chắc chắn decorator không tự động gọi lại tác vụ không idempotent.
+
+          **Các kịch bản mock verification bắt buộc:**
+          - **Đoản mạch (Short-circuit):** Gọi `cacheDecorator.get("K1")` 2 lần -> kiểm tra `verify(mockCore, times(1)).get("K1")`; gọi `authDecorator` với user không có quyền -> `verifyNoInteractions(mockCore)`.
+          - **Chống gọi lặp khi lỗi (Non-idempotent safety):** Stub `mockPaymentCore` ném `TimeoutException` -> kiểm tra `verify(mockPaymentCore, times(1)).charge(...)` để chắc chắn không có retry ngầm gây trừ tiền hai lần.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          OrderGateway mockGateway = mock(OrderGateway.class);
+          when(mockGateway.charge(any())).thenThrow(new GatewayTimeoutException());
+          OrderGateway decorated = new MetricsOrderDecorator(mockGateway); // Không có Retry!
+
+          assertThrows(GatewayTimeoutException.class, () -> decorated.charge(req));
+          verify(mockGateway, times(1)).charge(req); // Đảm bảo chỉ gọi đúng 1 lần
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Test `CacheDecorator` nếu chỉ `assertEquals(expected, result)` ở lần gọi 1 và 2 mà không `verify(mockCore, times(1))` thì một `CacheDecorator` bị hỏng (luôn miss cache) vẫn pass test bình thường!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng test kiểm chứng kết quả của nhiều chuỗi decorator có thứ tự khác nhau bằng các dữ liệu đầu vào cụ thể ra sao?"
+        knowledge: "Cần nắm thiết kế kiểm thử tổ hợp và dữ liệu phân biệt (parameterized tests với input cụ thể): dùng cùng một Component lõi xác định và các đầu vào đặc trưng (như chuỗi dữ liệu lặp để kiểm nén-mã hóa, hay cặp quyền/dữ liệu cache cho auth-cache), dựng nhiều hoán vị thứ tự chuỗi (A bọc B vs B bọc A) để xác nhận output, ngoại lệ và trạng thái ghi nhận khớp với thiết kế."
+        answer: |
+          **Trả lời trực diện:** Hãy viết bài test tham số hóa (parameterized test) dùng **cùng một `ConcreteComponent` lõi xác định** và các bộ dữ liệu đầu vào đặc trưng (như chuỗi lặp để thử nén-mã hóa, hoặc cặp quyền/dữ liệu để thử auth-cache), chạy qua các hoán vị thứ tự chuỗi khác nhau để đối chiếu output, ngoại lệ và bộ đếm lời gọi.
+
+          **Thiết kế input phân biệt thứ tự chuỗi:**
+          - **Chuỗi `Auth` vs `Cache`:**
+            - Kịch bản: User A (hợp lệ) đọc `"K1"` -> User B (không có quyền) đọc `"K1"`.
+            - Với `Auth(Cache(Core))`: User B bị chặn `AccessDenied` và `Core` chỉ gọi 1 lần -> **Đạt**.
+            - Với `Cache(Auth(Core))`: User B ăn ké Cache Hit của User A và đọc lọt dữ liệu -> **Lỗi bảo mật bị test bắt ngay**.
+          - **Chuỗi `Compress` vs `Encrypt`:** Input lặp dài `"AAAA...AAAA"` -> đo kích thước output: `Compress -> Encrypt` nhỏ hơn nhiều so với `Encrypt -> Compress`.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          Service authOutside = new AuthDecorator(new CacheDecorator(countingCore));
+          assertEquals("SECRET", authOutside.read(adminUser, "k1"));
+          assertThrows(AccessDeniedException.class, () -> authOutside.read(guestUser, "k1")); // Cache không làm rò rỉ quyền
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nên viết hẳn **test khẳng định sai cho thứ tự ngược** tại Builder/Factory (hoặc test xác minh thứ tự Builder luôn đặt `Auth` ngoài `Cache`) để ngăn đồng đội đổi nhầm thứ tự trong tương lai.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm thử một decorator khi Component ném ngoại lệ để xác nhận tài nguyên vẫn được giải phóng và lỗi không bị nuốt như thế nào?"
+        knowledge: "Cần thiết kế negative test với stub Component ném ngoại lệ đại diện theo hợp đồng: xác nhận decorator truyền ra đúng kiểu ngoại lệ và giữ nguyên cause ban đầu (không nuốt lỗi hay mất stack trace); đồng thời kiểm chứng mọi tác vụ dọn dẹp trong finally đã chạy đầy đủ (delegate được close, lock được giải phóng, metric lỗi được tăng đúng)."
+        answer: |
+          **Trả lời trực diện:** Để kiểm thử hành vi khi `Component` ném ngoại lệ, hãy cấu hình stub `Component` ném đúng loại ngoại lệ theo hợp đồng, sau đó kiểm chứng ba điều: (1) ngoại lệ được **ném ra đúng kiểu kèm `cause` nguyên vẹn**, (2) **tài nguyên/lock/close được giải phóng sạch trong `finally`**, và (3) **metric lỗi/log ghi nhận chính xác**.
+
+          **Ba điểm kiểm chứng trong Negative Exception Test:**
+          - **Không nuốt lỗi hay mất `cause`:** `assertThrows(ExpectedEx.class, ...)` và kiểm tra `ex.getCause()` nếu có chuyển đổi ngoại lệ.
+          - **Giải phóng tài nguyên (`try-finally`):** Với I/O decorator, giả lập `flush()` hoặc `read()` ném `IOException`, rồi kiểm tra `verify(mockStream).close()` (hoặc `spyDelegate.closed == true`) và `semaphore.availablePermits()` trở lại số ban đầu.
+          - **Cập nhật trạng thái quan sát:** Metric `errorCount` tăng lên `1` còn `successCount` giữ `0` (không tăng nhầm vào success).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          CloseableStub stub = CloseableStub.throwingOnFlush();
+          try (var decorated = new BufferedCloseableDecorator(stub)) {
+              assertThrows(IOException.class, decorated::flushAndFail);
+          } catch (IOException ignored) {}
+          assertTrue(stub.wasClosed()); // Chứng minh delegate.close() vẫn chạy trong finally
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Test `try-with-resources` khi cả thân `try` lẫn `close()` đều ném lỗi: kiểm tra `ex.getSuppressed().length == 1` để bảo đảm lỗi gốc không bị lỗi `close()` đè mất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định trường hợp nào nên kiểm thử hợp đồng chung cho cả ConcreteComponent và từng Decorator thay vì chỉ kiểm thử riêng mỗi lớp?"
+        knowledge: "Cần áp dụng contract testing (như abstract test suite hoặc parameterized test chạy trên tập các nhà cung cấp Component): mọi ConcreteComponent và mọi Decorator bọc quanh nó đều phải tuân thủ cùng bộ bất biến chung (xử lý null, quy ước ngoại lệ, idempotency đọc, hành vi close) nhằm phát hiện sớm vi phạm Liskov Substitution khi thêm decorator mới."
+        answer: |
+          **Trả lời trực diện:** Bạn nên dùng **Contract Test chung** cho cả `ConcreteComponent` lẫn từng `Decorator(ConcreteComponent)` bất cứ khi nào cần bảo đảm mọi lớp bọc giữ trọn **nguyên lý thay thế Liskov (LSP)** và các bất biến cốt lõi của giao diện `Component` (xử lý `null`, ngoại lệ, `close()`, idempotency đọc).
+
+          **Khi nào dùng Contract Test chung vs Unit Test riêng:**
+          - **Contract Test chung (Abstract/Parameterized suite chạy trên mọi biến thể):** Kiểm tra bất biến chung của `Component`: từ chối tham số `null` theo quy ước, không trả `null` khi hợp đồng trả `Optional`, gọi `close()` 2 lần không lỗi, đọc 2 lần cùng dữ liệu không làm biến đổi kết quả.
+          - **Unit Test riêng từng Decorator:** Kiểm tra hành vi đặc thù mà `Core` không có (ví dụ tỷ lệ cache hit, logic backoff của `RetryDecorator`, thuật toán nén của `GzipDecorator`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @ParameterizedTest
+          @MethodSource("coreAndAllDecorators") // [Core, Logging(Core), Cache(Core), Auth(Core)]
+          void allImplementationsMustRejectBlankId(UserRepo repo) {
+              assertThrows(IllegalArgumentException.class, () -> repo.findById("  "));
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Giá trị thực tế:** Contract test là lưới an toàn rẻ nhất để phát hiện ngay lập tức khi một thành viên viết `NewDecorator` vô tình nuốt lỗi hoặc đổi quy ước `null` của `Component`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm thử decorator có trạng thái dưới tải đồng thời để phát hiện kết quả sai hoặc số liệu đếm không chính xác như thế nào?"
+        knowledge: "Cần nắm kỹ thuật kiểm thử đồng thời (concurrency stress test) trong Java: dùng ExecutorService kết hợp CountDownLatch hoặc CyclicBarrier để các luồng cùng truy cập một instance decorator tại cùng thời điểm, chạy lặp với dữ liệu xung đột, rồi kiểm chứng các bất biến tổng (tổng thành công + thất bại khớp số yêu cầu, không sai số bộ đếm, không ConcurrentModificationException) và đặt timeout để phát hiện deadlock."
+        answer: |
+          **Trả lời trực diện:** Để kiểm thử decorator có trạng thái (cache, rate limiter, metrics counter) dưới tải đồng thời, hãy dùng `ExecutorService` kết hợp `CountDownLatch` (cổng xuất phát đồng thời) để ép hàng chục luồng đập vào cùng một instance decorator cùng lúc, kèm timeout chống deadlock và kiểm chứng bất biến tổng sau khi hoàn tất.
+
+          **Quy trình viết Concurrency Stress Test chuẩn:**
+          1. **Đồng bộ điểm xuất phát:** Dùng `CountDownLatch readyLatch` + `startLatch` để tất cả thread bắt đầu gọi decorator tại đúng một tích tắc (tăng tối đa xác suất đụng độ race condition).
+          2. **Dữ liệu xung đột & timeout:** Dùng ít khóa trùng nhau (như 5 key lặp lại trên 32 thread) và `allDone.await(5, TimeUnit.SECONDS)` để bắt ngay deadlock.
+          3. **Kiểm chứng bất biến (Invariants):** Tổng `success + rejected == totalRequests`, bộ đếm `LongAdder` khớp chính xác, không xuất hiện `ConcurrentModificationException` hay dữ liệu cache bị corrupt.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          CountDownLatch start = new CountDownLatch(1), done = new CountDownLatch(threads);
+          for (int i = 0; i < threads; i++) {
+              pool.submit(() -> { start.await(); try { decorated.call("SAME_KEY"); } finally { done.countDown(); } });
+          }
+          start.countDown(); // Thả tất cả luồng cùng lúc
+          assertTrue(done.await(5, TimeUnit.SECONDS));
+          assertEquals(threads, metrics.totalCalls());
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Một lần chạy `1` luồng xanh không chứng minh decorator an toàn luồng; stress test phải chạy lặp nhiều vòng với nhiều thread đồng thời và khẳng định *bất biến* chứ không khẳng định thứ tự thực thi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Tích hợp Dependency Injection, gỡ lỗi, tái cấu trúc và đánh đổi thực tế"
+    questions:
+      - index: 0
+        question: "Bạn dùng dependency injection để lắp ghép decorator mà không tạo vòng tham chiếu hoặc bọc cùng một bean nhiều lần ra sao?"
+        knowledge: "Cần hiểu cơ chế phân giải bean theo kiểu của DI container: nếu nhiều decorator cùng triển khai Component và inject mặc định kiểu Component, container sẽ gặp vòng tham chiếu hoặc xung đột bean. Cần tách định danh rõ ràng (qualifier tường minh cho lõi và các tầng, @Primary cho bean ngoài cùng), dùng factory/configuration method lắp ghép chuỗi một lần ở một điểm duy nhất, hoặc kiểm soát chặt phạm vi áp dụng nếu dùng BeanPostProcessor."
+        answer: |
+          **Trả lời trực diện:** Để lắp ghép decorator trong DI container (như Spring) mà không bị vòng tham chiếu hay bọc trùng nhiều lần, hãy tách **qualifier rõ ràng** cho bean lõi và từng tầng, đánh dấu `@Primary` cho bean ngoài cùng hoàn chỉnh, hoặc lắp chuỗi một lần duy nhất bên trong một `@Bean` factory method thay vì cho mọi bean cùng `@Autowired Component`.
+
+          **Hai cách lắp ghép DI sạch và an toàn:**
+          - **Cách 1 (Khuyên dùng - Factory `@Bean` tường minh):** Để các `ConcreteDecorator` không tự gắn `@Component` (hoặc nhận bean cụ thể qua `@Qualifier("coreService")`), rồi tạo một `@Bean @Primary` duy nhất lắp `new Auth(new Cache(core))` theo đúng thứ tự.
+          - **Cách 2 (Dùng `BeanPostProcessor` khi áp dụng diện rộng):** Nếu bọc tự động qua `BeanPostProcessor`, phải kiểm tra `!(bean instanceof MyDecorator)` hoặc đánh dấu đã bọc để tuyệt đối không bọc lặp 2 lần khi context refresh/proxy hóa.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Bean("coreRepo") OrderRepo coreRepo(JdbcTemplate jdbc) { return new JdbcOrderRepo(jdbc); }
+          @Bean @Primary OrderRepo orderRepo(@Qualifier("coreRepo") OrderRepo core, CacheManager cm) {
+              return new AuthOrderRepo(new CachingOrderRepo(core, cm)); // Không vòng tham chiếu, thứ tự rõ ràng
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển trong Spring:** Nếu `CachingOrderRepo` gắn `@Component` và inject `OrderRepo` không có `@Qualifier`, Spring sẽ báo `BeanCurrentlyInCreationException` (self/circular dependency) hoặc `NoUniqueBeanDefinitionException`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh việc triển khai Decorator thủ công với cơ chế proxy hoặc interceptor do framework cung cấp về mức độ kiểm soát hành vi như thế nào?"
+        knowledge: "Cần đối chiếu ưu nhược điểm giữa explicit Decorator và framework AOP/Dynamic Proxy: Decorator thủ công kiểm soát kiểu tĩnh tại compile-time, thấy rõ thứ tự ghép trong code và không bị lỗi self-invocation (lời gọi nội bộ qua this bỏ qua proxy); trong khi proxy/interceptor giảm boilerplate khi áp dụng diện rộng qua annotation/pointcut nhưng che khuất luồng chạy, phụ thuộc runtime reflection/bytecode và dễ gặp giới hạn với final class/method."
+        answer: |
+          **Trả lời trực diện:** Decorator thủ công cho **kiểm soát kiểu tĩnh lúc biên dịch**, nhìn rõ thứ tự bọc và **không bị lỗi self-invocation**, trong khi Proxy/AOP của framework giúp giảm boilerplate khi áp dụng cắt ngang diện rộng qua annotation nhưng che khuất luồng chạy và phụ thuộc reflection/bytecode lúc runtime.
+
+          **Bảng so sánh Explicit Decorator vs Framework Proxy / AOP:**
+
+          | Tiêu chí | Explicit Decorator (Thủ công) | Framework Proxy / AOP Interceptor |
+          | :--- | :--- | :--- |
+          | Kiểm soát thứ tự & kiểu | Tường minh trong code, kiểm tra lúc compile | Dựa vào `@Order`/pointcut dễ sót ở runtime |
+          | Lỗi `this` self-invocation | Khó mắc hơn nếu gọi qua interface; rõ ràng giữa các tầng | Gọi nội bộ `this.methodB()` trong cùng class **bỏ qua proxy** |
+          | Độ lặp code (Boilerplate) | Cao nếu interface có nhiều phương thức hoặc hàng chục service | Rất thấp, gắn 1 annotation `@Transactional`/`@Cacheable` là xong |
+          | Giới hạn class/method | Chỉ cần `Component` interface | CGLIB không proxy được `final class` / `final method` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Spring AOP Proxy: gọi `this.cachedRead()` từ bên trong chính bean đó sẽ BỎ QUA @Cacheable!
+          // Explicit Decorator: `OrderRepo` hoàn toàn tách biệt lớp ngoài `Cache` và lớp trong `Core`.
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Góc nhìn thực chiến:** Dùng **AOP/Interceptor** cho các quy tắc hạ tầng phổ quát trên hàng chục bean (`@Transactional`, `@PreAuthorize`), còn dùng **Explicit Decorator** khi thứ tự ghép động theo từng đối tượng hoặc logic mở rộng gắn chặt ngữ nghĩa nghiệp vụ của một interface cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giữ khả năng debug khi một yêu cầu đi qua nhiều lớp decorator bằng cách tổ chức tên lớp, tracing và thông tin lỗi ra sao?"
+        knowledge: "Cần nắm các kỹ thuật giữ khả năng quan sát cho chuỗi wrapper sâu: đặt tên lớp phản ánh đúng vai trò và cài đặt toString() hiển thị rõ cấu trúc chuỗi bọc; dùng ngữ cảnh tracing xuyên suốt (như MDC/traceId) để gom log toàn yêu cầu mà không lệ thuộc tầng gọi; và bảo toàn nguyên nhân ngoại lệ (cause/stack trace) giúp định vị ngay lớp phát sinh lỗi."
+        answer: |
+          **Trả lời trực diện:** Để dễ dàng gỡ lỗi khi yêu cầu đi qua nhiều lớp decorator, hãy đặt tên lớp rõ vai trò, cài đặt `toString()` in ra toàn bộ cấu trúc chuỗi bọc, truyền một `correlationId`/`traceId` xuyên suốt qua MDC/context, và luôn bảo toàn stack trace/`cause` gốc khi ngoại lệ đi qua các lớp.
+
+          **Ba kỹ thuật giữ khả năng quan sát cho chuỗi sâu:**
+          - **Tự mô tả chuỗi qua `toString()`:** Override `toString()` thành `"AuthDecorator -> CacheDecorator -> PostgresRepo"` giúp nhìn ra ngay cấu hình thực tế đang chạy trong debugger hoặc log khởi động.
+          - **Distributed/MDC Tracing (`traceId`):** Gắn `traceId` ở lớp ngoài cùng để toàn bộ log của `Auth`, `Cache`, `Core` gom thành một luồng duy nhất thay vì lạc giữa hàng nghìn request song song.
+          - **Giữ stack trace sạch:** Không nuốt `cause` và đặt tên phương thức/lớp rõ nghĩa thay vì anonymous lambda nặc danh cho các lớp bọc phức tạp.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Override public String toString() {
+              return "CacheDecorator(ttl=" + ttlSec + "s) -> " + delegate;
+          }
+          // Kết quả khi debug: AuthDecorator -> CacheDecorator(ttl=60s) -> DbUserRepo
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi dùng lambda cho decorator quá nhiều (`req -> { ... return next.run(req); }`), stack trace lúc lỗi toàn tên `$$Lambda$142` rất khó lần vết — với các lớp bọc quan trọng trên production nên dùng class đặt tên tường minh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá khi nào bổ sung decorator sẽ làm thiết kế phức tạp hơn việc đặt một hàm phụ trợ đơn giản trong Component?"
+        knowledge: "Cần cân bằng giữa khả năng mở rộng và tính đơn giản (KISS/YAGNI): nếu hành vi bổ sung chỉ dùng cố định tại một triển khai duy nhất, không cần bật/tắt hay ghép nối linh hoạt cho nhiều Component, hoặc đòi hỏi truy cập sâu vào trạng thái nội bộ mà hợp đồng Component không nên phơi bày, việc tách thêm Decorator sẽ tạo boilerplate và phân mảnh luồng đọc mã không cần thiết."
+        answer: |
+          **Trả lời trực diện:** Bổ sung Decorator sẽ làm thiết kế phức tạp hơn không cần thiết khi hành vi mở rộng **chỉ áp dụng cố định cho một lớp duy nhất**, không có nhu cầu bật/tắt hay ghép nhiều biến thể độc lập, hoặc khi hành vi đó đòi hỏi truy cập sâu vào **trạng thái `private` nội bộ** mà hợp đồng `Component` không nên phơi bày.
+
+          **Khi nào KHÔNG nên dùng Decorator (ưu tiên hàm phụ trợ / KISS):**
+          - **Không có chiều ghép nối (YAGNI):** Chỉ có một `OrderService` duy nhất và luôn luôn phải validate đầu vào theo một cách cố định -> viết thẳng hàm private `validate(order)` bên trong `OrderService` rõ ràng hơn tạo thêm interface và wrapper.
+          - **Cần dữ liệu nội bộ đóng gói:** Ví dụ tính toán tối ưu dựa trên cấu trúc mảng `private` bên trong `ConcreteComponent` -> không nên phá vỡ đóng gói chỉ để đưa ra ngoài cho Decorator đọc.
+          - **Hợp đồng `Component` quá lớn (> 15 phương thức):** Mỗi lần thêm một decorator chỉ cần sửa 1 phương thức lại phải chuyển tiếp 14 phương thức còn lại (dù có base class vẫn cồng kềnh).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ĐƠN GIẢN HƠN & TỐT HƠN nếu chỉ có 1 lớp cố định:
+          class InvoiceService {
+              Invoice create(Order o) { validateOrder(o); return buildAndSave(o); }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Hãy luôn kiểm tra: "Có ít nhất 2 lớp bọc có thể bật/tắt hoặc tái sử dụng cho nhiều implementation khác nhau không?" — Nếu câu trả lời là không, Decorator nhiều khả năng là over-engineering.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đề xuất các bước refactor một lớp chứa nhiều điều kiện bật/tắt tính năng thành các decorator có thể ghép nối mà vẫn giữ hành vi cũ như thế nào?"
+        knowledge: "Cần nắm quy trình tái cấu trúc từng bước an toàn: trước hết viết characterization/contract tests khóa chặt hành vi và thứ tự thực thi hiện hữu; trích xuất hợp đồng Component interface; tách dần từng tính năng cắt ngang khỏi các nhánh điều kiện thành ConcreteDecorator độc lập với thứ tự bọc khớp logic cũ; chuyển phần lắp ráp theo cờ cấu hình vào Factory/Builder rồi mới loại bỏ các nhánh if trong lớp lõi."
+        answer: |
+          **Trả lời trực diện:** Quy trình refactor an toàn gồm 4 bước tuần tự: (1) viết **characterization tests** khóa hành vi và thứ tự các cờ hiện có, (2) trích xuất **interface `Component`**, (3) tách từng nhánh `if (enableX)` thành từng **`ConcreteDecorator`** độc lập giữ đúng thứ tự cũ, và (4) chuyển logic lắp ráp theo cờ cấu hình vào **Builder/Factory** rồi mới xóa nhánh `if` trong lớp lõi.
+
+          **Lộ trình 4 bước giảm rủi ro hồi quy:**
+          1. **Khóa hành vi (Characterization Tests):** Lập bảng chân trị các tổ hợp cờ `(enableAuth, enableCache, enableLog)` đang chạy trong lớp cũ và viết test giữ chặt hành vi + thứ tự thực thi.
+          2. **Trích xuất hợp đồng (`Extract Interface`):** Đưa các phương thức công khai sang `Service` interface để client không phụ thuộc lớp cụ thể.
+          3. **Bóc từng tính năng từ ngoài vào trong:** Tạo `LoggingDecorator`, `CacheDecorator`, `AuthDecorator` theo đúng thứ tự thực thi của các nhánh `if` cũ; kiểm tra test xanh sau mỗi lớp tách ra.
+          4. **Tập trung lắp ráp ở Factory/Builder:** Đọc các cờ bật/tắt tại Factory để ghép chuỗi, cuối cùng dọn sạch cờ và nhánh `if` khỏi lớp lõi.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Bước 1..3: Tách từng nhánh if(enableLog) { ... } từ MonolithService thành:
+          Service s = new MonolithCoreService();
+          if (flags.cache()) s = new CacheDecorator(s);
+          if (flags.log())   s = new LogDecorator(s);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Nếu cố refactor tất cả các cờ cùng một lúc rồi mới chạy test, khi sai thứ tự giữa `Cache` và `Auth` hoặc `Metrics` sẽ cực kỳ khó tìm nguyên nhân — hãy tách **mỗi lần một decorator** và chạy lại toàn bộ bộ test sau từng bước.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dựa trên bằng chứng nào từ kiểm thử hợp đồng, chi phí hiệu năng và thay đổi yêu cầu để quyết định có nên tiếp tục dùng Decorator?"
+        knowledge: "Cần dựa trên bằng chứng thực nghiệm để đánh giá kiến trúc: tỷ lệ vượt qua contract tests và số ngoại lệ thiết kế (liệu các wrapper mới có giữ được LSP hay phải thêm kiểm tra kiểu chéo), số liệu benchmark về độ trễ/cấp phát bộ nhớ so với ngưỡng SLA, và tần suất thay đổi tổ hợp tính năng thực tế (nếu tổ hợp cố định lâu dài hoặc quá sâu, cân nhắc gộp lớp hay chuyển sang mô hình pipeline)."
+        answer: |
+          **Trả lời trực diện:** Quyết định tiếp tục dùng hay thay thế Decorator phải dựa trên **ba nhóm bằng chứng định lượng**: (1) mức tuân thủ **Contract Tests/LSP** (có phải viết `instanceof` hay catch lỗi riêng không), (2) số liệu **benchmark JMH/flame graph** so với SLA, và (3) **tần suất thay đổi tổ hợp** tính năng thực tế trong codebase.
+
+          **Khung đánh giá bằng chứng kiến trúc:**
+          - **Bằng chứng hợp đồng (LSP & Coupling):** Nếu các wrapper liên tục phải kiểm tra kiểu của nhau, làm rò rỉ dữ liệu qua thread-local ẩn, hoặc phá vỡ contract test -> dấu hiệu Decorator không còn phù hợp (cần chuyển sang Pipeline/Chain rõ ràng hoặc xử lý trực tiếp).
+          - **Bằng chứng hiệu năng (Benchmark & Profiling):** Nếu allocation rate, megamorphic dispatch hoặc tranh chấp lock của chuỗi bọc chiếm phần đáng kể trong latency SLA -> gộp bớt lớp hoặc tái sử dụng chuỗi stateless.
+          - **Bằng chứng tiến hóa yêu cầu:** Nếu sau nhiều tháng toàn hệ thống chỉ dùng duy nhất một tổ hợp cố định không bao giờ thay đổi -> đơn giản hóa bằng cách gộp lại (hoặc chuyển sang AOP nếu là quy tắc hạ tầng đồng loạt trên nhiều service).
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Checklist quyết định giữ Decorator:
+          // [x] 100% Contract Tests pass trên Core & mọi Decorator(Core)
+          // [x] JMH overhead < 2% ngân sách SLA
+          // [x] Có >= 2 cấu hình tổ hợp đang dùng thật ở các môi trường/tenant khác nhau
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong phỏng vấn senior/architect, câu trả lời mạnh nhất luôn kết hợp **tính đúng đắn hợp đồng (LSP)** + **số liệu đo đạc thực tế (SLA/profiling)** + **chi phí bảo trì của đội ngũ (YAGNI/evolvability)** thay vì bảo vệ mẫu thiết kế một cách giáo điều.
+        readmeRelated:
+          anchorList: []

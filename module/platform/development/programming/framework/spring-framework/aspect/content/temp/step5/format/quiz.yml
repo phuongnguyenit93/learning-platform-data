@@ -1,0 +1,892 @@
+quiz:
+  - groupID: 1
+    groupName: "Cấu hình Spring Aspect và Đăng ký Bean"
+    questions:
+      - index: 0
+        question: "Một lớp có @Aspect nhưng không được đăng ký thành bean Spring sẽ có kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring tự quét mọi lớp @Aspect ngoài ApplicationContext"
+            explanation: "Spring AOP chỉ xử lý các `@Aspect` được đăng ký là bean trong `ApplicationContext`; Spring không tự quét và áp dụng các lớp `@Aspect` nằm ngoài container."
+          - id: B
+            answer: "Advice của lớp đó không được Spring áp dụng qua proxy"
+            explanation: "Trong Spring AOP, `AnnotationAwareAspectJAutoProxyCreator` chỉ tìm advisor từ những bean mang `@Aspect` đã được quản lý trong `ApplicationContext`, nên lớp không phải bean sẽ không được áp dụng qua proxy."
+          - id: C
+            answer: "Proxy sẽ tự sinh khi gọi constructor của lớp Aspect"
+            explanation: "Gọi `new` constructor trực tiếp không kích hoạt cơ chế auto-proxy của Spring; proxy chỉ được tạo thông qua `BeanPostProcessor` trong vòng đời bean của Spring."
+          - id: D
+            answer: "Advice chỉ chạy với bean có cùng tên class với Aspect"
+            explanation: "Spring khớp advisor dựa trên biểu thức pointcut chứ không dựa trên việc trùng tên class với `@Aspect`, và nếu `@Aspect` không phải bean thì hoàn toàn không tham gia tạo proxy."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong cấu hình Spring thuần dùng AspectJ annotation, @EnableAspectJAutoProxy có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay cơ chế proxy bằng bytecode weaving khi biên dịch"
+            explanation: "`@EnableAspectJAutoProxy` không thực hiện bytecode weaving lúc biên dịch; Spring AOP vẫn hoạt động theo cơ chế runtime proxy (JDK/CGLIB)."
+          - id: B
+            answer: "Tạo pointcut tự động cho mọi public method của bean"
+            explanation: "`@EnableAspectJAutoProxy` chỉ kích hoạt hạ tầng xử lý `@Aspect`; việc chọn method nào để chặn phụ thuộc vào biểu thức pointcut trong từng aspect chứ không tự tạo pointcut cho mọi public method."
+          - id: C
+            answer: "Đăng ký mọi @Aspect trong classpath thành bean độc lập"
+            explanation: "`@EnableAspectJAutoProxy` không tự quét hay đăng ký mọi lớp `@Aspect` thành bean; các lớp `@Aspect` vẫn cần được đăng ký bằng `@Component`, `@Bean` hoặc cấu hình tương đương."
+          - id: D
+            answer: "Bật xử lý aspect thành proxy cho bean do Spring quản lý"
+            explanation: "`@EnableAspectJAutoProxy` đăng ký `AnnotationAwareAspectJAutoProxyCreator` vào `ApplicationContext` để biến các bean `@Aspect` thành advisor và bọc proxy cho các Spring bean khớp pointcut."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi ứng dụng Spring Boot có starter AOP phù hợp, nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi lần gọi nội bộ this.method đều được intercept"
+            explanation: "Lời gọi nội bộ `this.method()` đi trực tiếp trên instance target chứ không qua proxy, dù ứng dụng đã bật `spring-boot-starter-aop`."
+          - id: B
+            answer: "AspectJ weaving luôn bắt buộc khi khai báo @Aspect"
+            explanation: "`spring-boot-starter-aop` mặc định dùng Spring AOP proxy-based (`AopAutoConfiguration`), không bắt buộc cấu hình AspectJ compile-time hay load-time weaving."
+          - id: C
+            answer: "Starter AOP có thể bật proxy qua auto-configuration"
+            explanation: "`AopAutoConfiguration` trong Spring Boot tự động bật auto-proxy (tương đương `@EnableAspectJAutoProxy`) khi có thư viện AspectJ weaver và cấu hình phù hợp trên classpath."
+          - id: D
+            answer: "Mọi lớp khởi tạo với new đều thành Spring proxy"
+            explanation: "Đối tượng khởi tạo bằng `new` nằm ngoài vòng đời quản lý của `ApplicationContext` nên không được Spring bọc proxy."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn @Aspect được quét qua component scanning, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt @Component cho lớp @Aspect trong vùng được scan"
+            explanation: "`@Aspect` tự thân không phải stereotype annotation (`@Component`), nên cần gắn thêm `@Component` (hoặc `@Service`,...) trong package được component scan để Spring tạo bean cho aspect."
+          - id: B
+            answer: "Chỉ khai @Pointcut mà không cần bean aspect trong context"
+            explanation: "Chỉ khai báo `@Pointcut` không đăng ký lớp thành Spring bean, nên `ApplicationContext` không nhìn thấy và không áp dụng aspect này."
+          - id: C
+            answer: "Dùng @Autowired trên advice để tự đăng ký cả lớp aspect"
+            explanation: "`@Autowired` dùng để tiêm dependency, không có tác dụng đăng ký lớp `@Aspect` thành bean trong container."
+          - id: D
+            answer: "Đặt @Primary lên target bean để Spring quét aspect"
+            explanation: "`@Primary` trên target bean chỉ giải quyết ưu tiên khi inject nhiều bean cùng kiểu, không liên quan đến việc quét và đăng ký bean `@Aspect`."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Các loại Advice và JoinPoint API"
+    questions:
+      - index: 0
+        question: "Khi một method target sắp chạy qua Spring proxy, @Before advice làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực thi trước method target khi pointcut khớp"
+            explanation: "`@Before` chạy ngay trước khi lời gọi đi tiếp tới method target nếu join point khớp biểu thức pointcut."
+          - id: B
+            answer: "Chỉ chạy khi method target đã return bình thường"
+            explanation: "Chạy sau khi method target return bình thường là nhiệm vụ của `@AfterReturning`, không phải `@Before`."
+          - id: C
+            answer: "Chạy sau khi target phát ra một exception phù hợp"
+            explanation: "Chạy sau khi target phát ra exception là nhiệm vụ của `@AfterThrowing`, không phải `@Before`."
+          - id: D
+            answer: "Bao quanh target và tự quyết định có gọi proceed"
+            explanation: "Bao quanh target và tự gọi `proceed()` là đặc trưng của `@Around`, còn `@Before` không cần gọi `proceed()` (trừ trường hợp `@Before` ném exception làm ngắt luồng)."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi muốn ghi log kết quả sau lời gọi thành công, advice nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@AfterThrowing chạy khi method trả về một kết quả"
+            explanation: "`@AfterThrowing` chỉ chạy khi method ném ra exception chứ không chạy khi method trả về kết quả bình thường."
+          - id: B
+            answer: "@After chạy riêng khi method trả kết quả hợp lệ"
+            explanation: "`@After` luôn chạy ở cả hai trường hợp thành công lẫn ném exception (giống khối `finally`), không chạy riêng cho trường hợp trả kết quả hợp lệ."
+          - id: C
+            answer: "@Before có thể nhận trực tiếp return value đã tạo"
+            explanation: "`@Before` thực thi trước khi method target chạy nên tại thời điểm đó chưa tồn tại return value để nhận."
+          - id: D
+            answer: "@AfterReturning chạy khi target trả về bình thường"
+            explanation: "`@AfterReturning` chỉ được gọi khi method target kết thúc bình thường mà không ném exception, và có thể bind giá trị trả về qua thuộc tính `returning`."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi method target ném exception ra ngoài, advice chuyên xử lý trường hợp này là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@AfterReturning với tham số returning trỏ tới lỗi"
+            explanation: "`@AfterReturning` chỉ chạy khi method kết thúc bình thường và không hỗ trợ thuộc tính `throwing` để bắt lỗi."
+          - id: B
+            answer: "@Before với tham số throwing để nhận exception"
+            explanation: "`@Before` chạy trước method target và không có thuộc tính `throwing` để nhận exception phát sinh từ thân method."
+          - id: C
+            answer: "@AfterThrowing với pointcut và điều kiện lỗi phù hợp"
+            explanation: "`@AfterThrowing` là advice chuyên biệt chạy khi lời gọi qua proxy ném ra exception khớp với kiểu ngoại lệ khai báo trong `throwing`."
+          - id: D
+            answer: "@Around mà không gọi proceed vẫn thấy lỗi từ target"
+            explanation: "Trong `@Around`, nếu không gọi `proceed()` thì method target không được thực thi nên không thể phát sinh hay bắt lỗi từ target."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong Spring AOP, @After advice thường chạy ở trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ sau lời gọi thành công có giá trị trả về"
+            explanation: "Chỉ chạy sau lời gọi thành công là hành vi của `@AfterReturning`, không phải `@After`."
+          - id: B
+            answer: "Chỉ khi method bị chặn bởi security interceptor"
+            explanation: "`@After` không giới hạn ở tình huống bị security interceptor chặn; nó chạy cho mọi lời gọi khớp pointcut khi kết thúc."
+          - id: C
+            answer: "Trước khi phần body của target method được gọi"
+            explanation: "Chạy trước body target method là vai trò của `@Before`, không phải `@After`."
+          - id: D
+            answer: "Sau khi method kết thúc, kể cả ném exception"
+            explanation: "`@After` (finally advice) trong Spring AOP luôn được thực thi sau khi method target kết thúc, bất kể trả về bình thường hay ném exception."
+        correctAnswerId: D
+      - index: 4
+        question: "Điều nào khiến @Around phù hợp để đo thời lượng method qua proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận return value mà không thể chạy code trước"
+            explanation: "Ngược lại, `@Around` chạy được logic cả trước khi gọi `proceed()` lẫn sau khi `proceed()` hoàn tất (trong khối `try/finally`)."
+          - id: B
+            answer: "Đo trước và sau proceed trong cùng advice"
+            explanation: "Vì `@Around` bao bọc toàn bộ lời gọi `ProceedingJoinPoint.proceed()`, developer có thể lấy mốc thời gian ngay trước `proceed()` và tính thời lượng sau khi `proceed()` trả về hoặc ném lỗi."
+          - id: C
+            answer: "Tự làm bytecode weaving vào body target method"
+            explanation: "Spring AOP `@Around` hoạt động thông qua interceptor chain trên proxy lúc runtime, không thực hiện bytecode weaving vào thân method gốc."
+          - id: D
+            answer: "Chỉ phát sự kiện khi bean vừa khởi tạo trong context"
+            explanation: "`@Around` thực thi tại mỗi lần gọi method qua proxy chứ không phải listener chỉ phát sự kiện lúc bean khởi tạo."
+        correctAnswerId: B
+      - index: 5
+        question: "Với @Around advice, lệnh nào gọi tiếp chuỗi interceptor rồi tới method đích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JoinPoint.getArgs() tự thực thi lại method target"
+            explanation: "`JoinPoint.getArgs()` chỉ trả về mảng tham số truyền vào method, không thực thi tiếp chuỗi advice hay method target."
+          - id: B
+            answer: "MethodSignature.getMethod() tự gọi lại Java method"
+            explanation: "`MethodSignature.getMethod()` chỉ trả về metadata `java.lang.reflect.Method`, không tiếp tục chuỗi AOP interceptor."
+          - id: C
+            answer: "ProceedingJoinPoint.proceed() gọi tiếp chuỗi advice"
+            explanation: "`ProceedingJoinPoint.proceed()` chuyển quyền điều khiển sang advice kế tiếp trong `MethodInvocation` chain của Spring proxy và cuối cùng gọi method trên target bean."
+          - id: D
+            answer: "AspectJExpressionPointcut.matches() chạy phần body"
+            explanation: "`AspectJExpressionPointcut.matches()` chỉ kiểm tra pointcut có khớp class/method hay không, không dùng để thực thi thân method."
+        correctAnswerId: C
+      - index: 6
+        question: "Nếu @Around trả kết quả mà không gọi proceed(), điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring buộc thực thi target sau khi advice trả về"
+            explanation: "Spring proxy không tự động gọi method target sau khi `@Around` đã return mà không `proceed()`."
+          - id: B
+            answer: "Proxy luôn tự gọi proceed() một lần lúc kết thúc"
+            explanation: "Proxy ủy quyền hoàn toàn việc đi tiếp chuỗi interceptor cho `@Around`; nếu không gọi `proceed()`, phần còn lại của chain sẽ không chạy."
+          - id: C
+            answer: "Chỉ @Before advice được bỏ qua, target vẫn chạy"
+            explanation: "Khi không gọi `proceed()`, toàn bộ các advice phía sau trong chuỗi (kể cả `@Before` có precedence thấp hơn) và chính method target đều không được thực thi."
+          - id: D
+            answer: "Lời gọi target bên dưới có thể bị bỏ qua"
+            explanation: "`@Around` có toàn quyền kiểm soát luồng thực thi: trả kết quả trực tiếp (ví dụ từ cache hoặc short-circuit) mà không gọi `proceed()` sẽ bỏ qua luôn lời gọi tới target bên dưới."
+        correctAnswerId: D
+      - index: 7
+        question: "Để thay đổi kết quả trả về từ lời gọi được advice, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Around có thể thay giá trị trả về từ proceed()"
+            explanation: "`@Around` nhận giá trị từ `proceed()` và có thể biến đổi hoặc thay thế bằng một giá trị trả về mới trước khi trả lại cho caller."
+          - id: B
+            answer: "@AfterReturning tự thay mọi giá trị bằng đối số returning"
+            explanation: "Trong `@AfterReturning`, tham số `returning` chỉ cho phép đọc kết quả (hoặc thay đổi trạng thái nội bộ nếu là mutable object), không thể thay thế reference trả về cho caller bằng phép gán biến tham số."
+          - id: C
+            answer: "@Before đọc ReturnValue trước khi body được thực thi"
+            explanation: "`@Before` chạy trước target method nên chưa có giá trị trả về nào để đọc hay sửa."
+          - id: D
+            answer: "@AfterThrowing gán kết quả mới dù không có exception"
+            explanation: "`@AfterThrowing` chỉ chạy khi có exception ném ra và không dùng để thay thế giá trị trả về khi hàm không có lỗi."
+        correctAnswerId: A
+      - index: 8
+        question: "Muốn đọc tham số đầu vào method khi advice chạy, API nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JoinPoint.getArgs() trả mảng đối số tại join point"
+            explanation: "`JoinPoint.getArgs()` trả về mảng `Object[]` chứa các đối số thực tế đã truyền vào method tại join point hiện tại."
+          - id: B
+            answer: "JoinPoint.getTarget() trả mảng argument của request"
+            explanation: "`JoinPoint.getTarget()` trả về đối tượng target bean gốc đang được bọc proxy, không phải mảng argument."
+          - id: C
+            answer: "MethodSignature.getReturnType() trả các input argument"
+            explanation: "`MethodSignature.getReturnType()` trả về kiểu dữ liệu trả về (`Class<?>`) của method, không phải danh sách tham số đầu vào."
+          - id: D
+            answer: "ProceedingJoinPoint.proceed() chỉ để đọc danh sách argument"
+            explanation: "`ProceedingJoinPoint.proceed()` dùng để thực thi tiếp chuỗi interceptor và target method (và trả về kết quả của target), không phải API đọc danh sách argument."
+        correctAnswerId: A
+      - index: 9
+        question: "Tham số ProceedingJoinPoint phù hợp nhất với advice nào trong Spring AOP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Before vì có thể thay body của method gốc"
+            explanation: "`@Before` chỉ nhận `JoinPoint` (không phải `ProceedingJoinPoint`) vì Spring AOP không cho phép `@Before` tự điều khiển `proceed()`."
+          - id: B
+            answer: "@AfterThrowing vì có thể gọi lại method khi lỗi"
+            explanation: "`@AfterThrowing` chỉ nhận `JoinPoint` và exception được bind; nó không dùng `ProceedingJoinPoint` để gọi lại method."
+          - id: C
+            answer: "@AfterReturning vì có thể điều khiển return type"
+            explanation: "`@AfterReturning` chỉ nhận `JoinPoint` và giá trị trả về, không dùng `ProceedingJoinPoint`."
+          - id: D
+            answer: "@Around vì có thể chủ động gọi proceed()"
+            explanation: "`ProceedingJoinPoint` (kế thừa `JoinPoint` và bổ sung `proceed()`) chỉ được Spring AOP hỗ trợ tiêm cho `@Around` advice để điều phối việc gọi tiếp method đích."
+        correctAnswerId: D
+
+  - groupID: 3
+    groupName: "Pointcut Expressions và Giới hạn Join Point"
+    questions:
+      - index: 0
+        question: "Pointcut execution(* com.acme.service..*(..)) tập trung khớp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các lần đọc field được khai báo trong service package"
+            explanation: "Spring AOP proxy-based không hỗ trợ join point đọc/ghi field, và `execution(...)` chỉ áp dụng cho việc thực thi method."
+          - id: B
+            answer: "Các lời gọi constructor tạo lớp bên ngoài Spring context"
+            explanation: "Spring AOP không intercept lời gọi constructor của lớp ngoài Spring context; ký hiệu `..*(..)` ở đây khớp mọi method của các type trong package `com.acme.service` và subpackage."
+          - id: C
+            answer: "Các lần thực thi method thuộc các type trong service package"
+            explanation: "Biểu thức `execution(* com.acme.service..*(..))` khớp mọi lần thực thi method (bất kỳ kiểu trả về và tham số nào) nằm trong các class/interface thuộc `com.acme.service` và các subpackage của nó."
+          - id: D
+            answer: "Các dòng code tạo annotation trong package service"
+            explanation: "`execution(...)` là biểu thức khớp lúc chạy method trên Spring bean, không phải khớp dòng code khai báo annotation."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong Spring AOP, within(com.acme.service..*) thường dùng để chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bean mang tên service bất kể class ở package nào"
+            explanation: "Khớp theo tên bean là chức năng của designator `bean(...)`, không phải `within(...)` (vốn dựa theo package/type)."
+          - id: B
+            answer: "Khớp method trong những type thuộc package đã chọn"
+            explanation: "`within(com.acme.service..*)` giới hạn các join point (trong Spring AOP là method execution) nằm bên trong bất kỳ type nào thuộc package `com.acme.service` và các package con."
+          - id: C
+            answer: "Chỉ những method có annotation @Service trực tiếp"
+            explanation: "Việc chọn theo annotation trên class dùng `@within` hoặc `@target`, còn `within(...)` khớp theo tên package/kiểu lớp chứ không kiểm tra annotation `@Service`."
+          - id: D
+            answer: "Các target object đang ở trong một HTTP request scope"
+            explanation: "`within(...)` không kiểm tra bean scope như HTTP request scope mà khớp tĩnh theo cấu trúc package/type của class."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn advice chỉ method có annotation @Audited, pointcut nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@within(com.acme.Audited) cho từng method mang annotation"
+            explanation: "`@within(com.acme.Audited)` khớp các method thuộc class có gắn annotation `@Audited` ở mức class, không khớp theo annotation gắn riêng trên từng method."
+          - id: B
+            answer: "@annotation(com.acme.Audited) trên method thực thi"
+            explanation: "`@annotation(com.acme.Audited)` khớp trực tiếp những method đang thực thi có gắn annotation `@Audited` (với JDK proxy cần lưu ý vị trí annotation trên interface/class theo cách giải quyết method)."
+          - id: C
+            answer: "args(com.acme.Audited) cho method có annotation"
+            explanation: "`args(com.acme.Audited)` khớp theo kiểu của tham số truyền vào method chứ không phải annotation gắn trên chữ ký method."
+          - id: D
+            answer: "target(com.acme.Audited) cho annotation trên method"
+            explanation: "`target(com.acme.Audited)` khớp theo kiểu của đối tượng target bean chứ không phải annotation trên method."
+        correctAnswerId: B
+      - index: 3
+        question: "Designator bean(paymentService) có ý nghĩa gì trong Spring AOP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khớp mọi method trả object có class PaymentService"
+            explanation: "`bean(...)` không kiểm tra kiểu trả về `PaymentService` của method mà kiểm tra ID/tên bean trong `ApplicationContext`."
+          - id: B
+            answer: "Chỉ khớp method mang annotation @Bean với giá trị đó"
+            explanation: "`bean(...)` là designator riêng của Spring AOP đối chiếu theo tên bean đã đăng ký trong container (dù đăng ký qua `@Service`, `@Component` hay `@Bean`), không chỉ lọc annotation `@Bean`."
+          - id: C
+            answer: "Khớp join point của bean có tên paymentService"
+            explanation: "`bean(paymentService)` là pointcut designator đặc thù của Spring AOP dùng để khớp toàn bộ method join point trên Spring bean có tên (ID) là `paymentService`."
+          - id: D
+            answer: "Khớp mọi constructor tạo biến có tên paymentService"
+            explanation: "Spring AOP không intercept constructor dựa trên tên biến cục bộ; `bean(...)` chỉ áp dụng cho tên bean trong `ApplicationContext`."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi viết args(java.lang.String) trong pointcut Spring AOP, mục tiêu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khớp theo kiểu trả về của method target"
+            explanation: "Kiểu trả về được khớp ở phần đầu của `execution(<return-type> ...)`, không phải trong `args(...)`."
+          - id: B
+            answer: "Khớp theo kiểu tham số tại lời gọi method"
+            explanation: "`args(java.lang.String)` khớp các lời gọi method nhận đúng 1 đối số có kiểu runtime là `java.lang.String`."
+          - id: C
+            answer: "Khớp theo type của proxy chứa method"
+            explanation: "Khớp kiểu của proxy là chức năng của `this(...)`, không phải `args(...)`."
+          - id: D
+            answer: "Khớp bean name được đặt theo kiểu String"
+            explanation: "Tên bean được lọc bằng `bean(...)`, còn `args(...)` hoàn toàn dựa trên danh sách kiểu tham số của lời gọi method."
+        correctAnswerId: B
+      - index: 5
+        question: "Điểm khác nhau giữa this(T) và target(T) trong Spring AOP là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "this xét proxy, còn target xét object đích"
+            explanation: "`this(T)` kiểm tra kiểu của đối tượng proxy do Spring tạo ra (ví dụ JDK proxy chỉ implement interface chứ không kế thừa class gốc), còn `target(T)` kiểm tra kiểu của bean target thực sự phía sau proxy."
+          - id: B
+            answer: "this luôn xét target; target xét interface của proxy"
+            explanation: "Diễn giải này bị đảo ngược: `this` xét proxy còn `target` xét đối tượng đích."
+          - id: C
+            answer: "Cả hai chỉ xét kiểu trả về của method target"
+            explanation: "Cả `this(T)` và `target(T)` đều đối chiếu kiểu đối tượng (proxy/target) chứ không xét kiểu trả về của method."
+          - id: D
+            answer: "Cả hai chỉ dùng để chọn constructor join point"
+            explanation: "Spring AOP là proxy-based nên chủ yếu xử lý method execution trên bean, không dùng `this`/`target` để chọn constructor join point."
+        correctAnswerId: A
+      - index: 6
+        question: "Giới hạn join point cốt lõi của Spring AOP proxy-based là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chủ yếu hỗ trợ method execution trên Spring bean"
+            explanation: "Do dựa trên dynamic proxy (JDK/CGLIB), Spring AOP chỉ hỗ trợ join point ở mức thực thi method (`method execution`) trên các bean do Spring `ApplicationContext` quản lý."
+          - id: B
+            answer: "Can thiệp mọi field access trong object thuộc classpath"
+            explanation: "Truy cập field (`get`/`set`) trong Java không đi qua phương thức ảo của proxy nên Spring AOP proxy-based không chặn được."
+          - id: C
+            answer: "Can thiệp constructor call của mọi class Java trong JVM"
+            explanation: "Lời gọi constructor (`new`) xảy ra trước khi có đối tượng proxy và trên mọi class ngoài container nên Spring AOP proxy-based không intercept được."
+          - id: D
+            answer: "Can thiệp static initializer mà không cần cấu hình khác"
+            explanation: "Static initializer chạy ở mức class loading trước khi Spring proxy tồn tại, không thuộc phạm vi hỗ trợ của Spring AOP proxy-based."
+        correctAnswerId: A
+      - index: 7
+        question: "Một pointcut AspectJ nhắm field get/set không kích hoạt như kỳ vọng khi chỉ bật Spring AOP vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring AOP chỉ cho phép pointcut khai báo bằng annotation"
+            explanation: "Spring AOP hỗ trợ biểu thức pointcut AspectJ qua chuỗi expression trong `@Pointcut` (hoặc XML/API), không giới hạn chỉ khai báo bằng annotation thuần."
+          - id: B
+            answer: "Proxy Spring không chặn trực tiếp field get/set"
+            explanation: "Spring AOP chỉ bọc proxy quanh method invocation của bean; thao tác đọc/ghi field trực tiếp không đi qua cơ chế dispatch của proxy nên các pointcut `get`/`set` không được kích hoạt."
+          - id: C
+            answer: "Mọi field access phải khai báo @Transactional mới khớp"
+            explanation: "`@Transactional` là một advisor dùng chính hạ tầng Spring proxy cho method, không phải điều kiện để bật intercept field access."
+          - id: D
+            answer: "Pointcut chỉ hoạt động khi field chứa giá trị null"
+            explanation: "Giá trị `null` hay khác `null` của field không làm proxy Spring có khả năng chặn truy cập field."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "JDK Dynamic Proxy và CGLIB Proxy"
+    questions:
+      - index: 0
+        question: "Khi proxyTargetClass=false và bean triển khai interface, Spring AOP thường chọn proxy nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CGLIB subclass proxy dù không có cấu hình bổ sung"
+            explanation: "CGLIB subclass proxy chỉ được dùng tự động khi `proxyTargetClass=true` hoặc khi bean không triển khai bất kỳ interface nào."
+          - id: B
+            answer: "JDK dynamic proxy dựa trên interface của bean"
+            explanation: "Theo mặc định của `DefaultAopProxyFactory` trong Spring Framework khi `proxyTargetClass=false`, nếu target bean có ít nhất một interface hợp lệ, Spring sẽ dùng JDK dynamic proxy."
+          - id: C
+            answer: "ByteBuddy agent weaving vào class tại thời điểm load"
+            explanation: "Spring AOP không dùng ByteBuddy agent weaving tại thời điểm class load để tạo proxy mặc định."
+          - id: D
+            answer: "AspectJ compile-time woven type thay cho Spring bean"
+            explanation: "Spring AOP không tự thực hiện compile-time AspectJ weaving; nó tạo runtime proxy bọc quanh bean."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi cấu hình @EnableAspectJAutoProxy(proxyTargetClass=true), tác động dự kiến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc advice chỉ được khai báo trên interface public"
+            explanation: "`proxyTargetClass=true` cho phép proxy trên chính concrete class chứ không ép advice chỉ khai báo trên interface public."
+          - id: B
+            answer: "Tắt việc tạo proxy đối với bean có interface"
+            explanation: "Tùy chọn này không tắt việc tạo proxy; ngược lại nó thay đổi chiến lược tạo proxy cho cả bean có interface."
+          - id: C
+            answer: "Ưu tiên proxy dựa trên subclass của target bằng CGLIB"
+            explanation: "`proxyTargetClass=true` chỉ thị cho Spring AOP sử dụng CGLIB tạo proxy dạng subclass kế thừa từ class target thay vì JDK dynamic proxy dựa trên interface."
+          - id: D
+            answer: "Bật aspect weaving cho constructor của target class"
+            explanation: "CGLIB vẫn chỉ tạo proxy cho lời gọi method trên bean, không kích hoạt AspectJ weaving cho constructor của class."
+        correctAnswerId: C
+      - index: 2
+        question: "Nếu một bean dùng JDK dynamic proxy, kiểu khai báo dependency nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Inject qua concrete class dù proxy không kế thừa class"
+            explanation: "JDK dynamic proxy chỉ implement các interface của bean chứ không kế thừa concrete class, nên inject bằng kiểu concrete class sẽ gây lỗi `BeanNotOfRequiredTypeException` khi khởi tạo context."
+          - id: B
+            answer: "Inject qua interface mà proxy thực thi"
+            explanation: "Vì JDK dynamic proxy triển khai cùng các interface với target bean, inject dependency theo kiểu interface sẽ khớp đúng kiểu của proxy do `ApplicationContext` cung cấp."
+          - id: C
+            answer: "Ép proxy thành class gốc trước khi gọi public method"
+            explanation: "Ép kiểu proxy sang class gốc sẽ ném `ClassCastException` tại runtime vì JDK proxy không phải là subclass của implementation class."
+          - id: D
+            answer: "Inject class gốc và bỏ qua ApplicationContext để lấy bean"
+            explanation: "Lấy đối tượng bằng `new` bỏ qua `ApplicationContext` sẽ làm mất toàn bộ dependency injection và các AOP proxy/advice của Spring."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi cast JDK dynamic proxy của một bean sang class triển khai cụ thể, chuyện gì dễ xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cast thành công vì proxy kế thừa class triển khai"
+            explanation: "JDK dynamic proxy kế thừa `java.lang.reflect.Proxy` và chỉ implement interface, không kế thừa class triển khai của target."
+          - id: B
+            answer: "JDK proxy không kế thừa class target nên cast lỗi"
+            explanation: "Do chỉ implement interface mà không mở rộng class target, việc ép kiểu JDK dynamic proxy sang concrete implementation class sẽ ném `ClassCastException`."
+          - id: C
+            answer: "Proxy tự chuyển sang CGLIB mỗi khi bị ép kiểu"
+            explanation: "Loại proxy được quyết định khi tạo bean trong `ApplicationContext`; runtime cast không tự động chuyển đổi từ JDK proxy sang CGLIB proxy."
+          - id: D
+            answer: "Spring tạo thêm bản sao class mới khi chạy cast"
+            explanation: "Thao tác ép kiểu Java không kích hoạt Spring tạo bản sao class mới lúc runtime."
+        correctAnswerId: B
+      - index: 4
+        question: "Với target class là final nhưng có interface, cơ chế nào vẫn có thể dùng để advice method interface?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CGLIB subclass proxy override method của final class"
+            explanation: "Java không cho phép kế thừa `final` class nên CGLIB không thể tạo subclass proxy để override method của class đó."
+          - id: B
+            answer: "AspectJ weaving luôn được Spring tự bật cho target"
+            explanation: "Spring không tự động bật AspectJ weaving khi gặp `final` class."
+          - id: C
+            answer: "Proxy class-based tạo subclass dù class được đánh final"
+            explanation: "Mọi cơ chế proxy dựa trên subclass (như CGLIB) đều bị JVM cấm kế thừa `final` class."
+          - id: D
+            answer: "JDK proxy trên interface, nếu bean được cấu hình phù hợp"
+            explanation: "JDK dynamic proxy chỉ cần tạo lớp `Proxy` implement interface của bean (với `proxyTargetClass=false`), nên không cần subclass target class `final` và vẫn advice được các method khai báo trên interface."
+        correctAnswerId: D
+      - index: 5
+        question: "Vì sao CGLIB class-based proxy gặp hạn chế với final class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Final class không cho phép implement bất kỳ interface"
+            explanation: "Một `final` class trong Java vẫn hoàn toàn có thể `implements` một hoặc nhiều interface bình thường."
+          - id: B
+            answer: "Final class làm mọi method thành static khi chạy"
+            explanation: "Từ khóa `final` ở mức class chỉ cấm việc kế thừa (`extends`), không biến các method của class thành `static`."
+          - id: C
+            answer: "Final class không cho phép tạo subclass để proxy"
+            explanation: "CGLIB hoạt động bằng cách sinh ra một lớp con (`subclass`) kế thừa target class lúc runtime; vì Java cấm `extends` một `final` class nên CGLIB không thể tạo proxy."
+          - id: D
+            answer: "Final class ngăn Spring đọc annotation của bean"
+            explanation: "`final` class không ngăn cơ chế reflection của Spring đọc các annotation trên class hay method."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi class-based proxy gặp một final method, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Advice vẫn luôn chạy vì proxy trực tiếp sửa bytecode"
+            explanation: "CGLIB proxy không sửa bytecode thân method của class gốc mà dùng cơ chế kế thừa/override; khi method là `final`, proxy không thể override nó để chèn interceptor."
+          - id: B
+            answer: "Final method chỉ bị bỏ qua với JDK dynamic proxy"
+            explanation: "`final` method trên implementation class không ảnh hưởng đến JDK dynamic proxy nếu method đó thuộc interface (vì JDK proxy implement interface, không kế thừa class); hạn chế nằm chính ở CGLIB subclass proxy."
+          - id: C
+            answer: "Spring tự bỏ final modifier khi bean được đăng ký"
+            explanation: "Spring không tự ý xóa bỏ từ khóa `final` khỏi bytecode của bean khi đăng ký vào container."
+          - id: D
+            answer: "CGLIB không thể override final method để áp advice"
+            explanation: "Trong subclass được CGLIB sinh ra, không thể override một `final` method của lớp cha, nên lời gọi tới `final` method sẽ đi thẳng tới code lớp cha mà không chạy advice."
+        correctAnswerId: D
+      - index: 7
+        question: "Một private method của target có được Spring AOP proxy intercept trực tiếp không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có nếu method private có annotation @Before trực tiếp"
+            explanation: "Annotation `@Before` chỉ khai báo ở lớp `@Aspect` chứ không đặt trên method target, và kể cả có annotation custom trên `private` method thì proxy cũng không gọi được."
+          - id: B
+            answer: "Không; private method không được proxy override"
+            explanation: "Cả JDK proxy (chỉ proxy method trên interface) và CGLIB subclass proxy (không thể override `private` method của lớp cha) đều không thể chặn trực tiếp lời gọi tới `private` method."
+          - id: C
+            answer: "Có nếu @EnableAspectJAutoProxy được đặt trên cùng class"
+            explanation: "`@EnableAspectJAutoProxy` chỉ bật proxy-based AOP, không thay đổi khả năng hiển thị và override của `private` method trong Java."
+          - id: D
+            answer: "Có khi @Pointcut dùng execution(private * *(..))"
+            explanation: "Dù pointcut viết `execution(private * *(..))`, Spring AOP proxy-based vẫn không tạo được điểm chặn cho `private` method (chỉ AspectJ weaving mới làm được việc này)."
+        correctAnswerId: B
+
+  - groupID: 5
+    groupName: "Vòng đời Proxy, Self-invocation và ApplicationContext"
+    questions:
+      - index: 0
+        question: "Tình huống nào đảm bảo lời gọi đi qua Spring AOP proxy để advice có cơ hội chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một bean khác gọi public method qua bean proxy lấy từ Spring"
+            explanation: "Khi một bean khác nhận dependency qua DI (hoặc lấy từ `ApplicationContext`) và gọi public method trên tham chiếu proxy đó, lời gọi đi qua `MethodInterceptor` chain nên advice có cơ hội thực thi."
+          - id: B
+            answer: "Target trực tiếp dùng this.someMethod() trong class"
+            explanation: "Gọi `this.someMethod()` bên trong chính instance target là self-invocation, bỏ qua hoàn toàn proxy bên ngoài."
+          - id: C
+            answer: "Constructor của target gọi method cùng instance khi tạo"
+            explanation: "Trong lúc constructor chạy, bản thân object còn chưa khởi tạo xong và proxy chưa được tạo/bọc bởi `BeanPostProcessor`, nên lời gọi trong constructor không qua proxy."
+          - id: D
+            answer: "Static method trong target tự gọi method không qua bean"
+            explanation: "Method `static` gắn với class chứ không thuộc instance proxy nào nên không đi qua Spring AOP proxy."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi method A của target gọi this.methodB(), dù methodB khớp pointcut, điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring tạo một JDK proxy tạm để intercept methodB"
+            explanation: "Spring không tạo JDK proxy tạm thời cho mỗi lời gọi nội bộ `this.methodB()`."
+          - id: B
+            answer: "Advice B chạy do proxy được giữ trong field this"
+            explanation: "Từ khóa `this` bên trong thân method của target bean trỏ trực tiếp tới chính target object thô (raw target), không phải proxy đang bọc nó."
+          - id: C
+            answer: "CGLIB luôn intercept self invocation nhờ subclass"
+            explanation: "Ngay cả khi dùng CGLIB subclass proxy, bên trong target instance lời gọi `this.methodB()` vẫn bỏ qua proxy interceptor của `methodB`."
+          - id: D
+            answer: "Lời gọi nội bộ bỏ qua proxy nên advice B không chạy"
+            explanation: "Hiện tượng self-invocation: vì `this` là tham chiếu trực tiếp tới target object chứ không phải proxy bean, lời gọi `this.methodB()` đi thẳng vào code gốc và bỏ qua toàn bộ advice gắn cho `methodB`."
+        correctAnswerId: D
+      - index: 2
+        question: "Để xử lý self-invocation không được intercept, cách thiết kế nào thường tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi this.methodB() thành super.methodB() trong cùng class"
+            explanation: "`super.methodB()` gọi lên lớp cha trực tiếp chứ không đi qua proxy bean trong `ApplicationContext`."
+          - id: B
+            answer: "Thêm @Component trên methodB để tạo proxy riêng"
+            explanation: "`@Component` là annotation mức class để đăng ký bean, không dùng trên method để biến một method thành bean proxy riêng."
+          - id: C
+            answer: "Dùng final cho methodB để Spring nhận diện điểm cắt"
+            explanation: "Đặt `final` cho `methodB` còn làm CGLIB proxy không thể override được method đó chứ không giúp intercept self-invocation."
+          - id: D
+            answer: "Tách method cần advice sang bean khác và gọi qua proxy"
+            explanation: "Tách `methodB` sang một Spring bean riêng (collaborator bean) rồi inject proxy bean đó vào bean ban đầu để lời gọi đi qua `ApplicationContext` proxy một cách tự nhiên và sạch sẽ."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu muốn dùng AopContext.currentProxy() từ target, yêu cầu nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần có @Aspect trên class target là lấy được proxy"
+            explanation: "Mặc định `exposeProxy` là `false`; nếu không bật `exposeProxy=true` thì `AopContext.currentProxy()` sẽ ném `IllegalStateException` vì proxy không được gắn vào `ThreadLocal`."
+          - id: B
+            answer: "Chỉ cần bật component scan mà không cần proxy invocation"
+            explanation: "Chỉ bật component scan không cấu hình `exposeProxy=true` và cũng không bảo đảm luồng thực thi hiện tại đang đi qua proxy."
+          - id: C
+            answer: "Cần exposeProxy=true và lời gọi đang đi qua AOP proxy"
+            explanation: "Cần cấu hình `@EnableAspectJAutoProxy(exposeProxy = true)` để Spring lưu proxy hiện tại vào `ThreadLocal`, đồng thời lời gọi ban đầu vào bean phải đi qua AOP proxy thì `AopContext.currentProxy()` mới trả về proxy hợp lệ."
+          - id: D
+            answer: "Bất kỳ constructor nào đều có thể lấy proxy trước startup"
+            explanation: "Trong constructor trước khi bean hoàn tất khởi tạo và trước khi `BeanPostProcessor` bọc proxy, chưa hề tồn tại AOP proxy trong `AopContext`."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao advice quanh method @PostConstruct không nên được giả định sẽ chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Initialization thường xảy ra trên target trước khi proxy sẵn sàng"
+            explanation: "Trong vòng đời bean của Spring, các callback khởi tạo như `@PostConstruct` thường được `CommonAnnotationBeanPostProcessor` gọi trên target instance trước khi `AnnotationAwareAspectJAutoProxyCreator` tạo và trả về AOP proxy ở bước post-initialization."
+          - id: B
+            answer: "Method @PostConstruct luôn là static và không có proxy"
+            explanation: "Method `@PostConstruct` phải là non-static (không phải static); lý do chính không có advice là thứ tự khởi tạo trong vòng đời bean diễn ra trước khi proxy bọc hoàn chỉnh."
+          - id: C
+            answer: "Spring AOP tự bỏ qua toàn bộ bean được inject trong constructor"
+            explanation: "Constructor injection không khiến Spring AOP bỏ qua bean; các lời gọi từ bean khác qua proxy sau khi startup vẫn được advice bình thường."
+          - id: D
+            answer: "@PostConstruct buộc transaction manager chưa được đăng ký"
+            explanation: "Vấn đề nằm ở thứ tự tạo proxy trong vòng đời `BeanPostProcessor`, không phải do `@PostConstruct` bắt buộc `TransactionManager` chưa được đăng ký."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi tạo object bằng new thay vì lấy bean từ ApplicationContext, điều gì xảy ra với advice Spring AOP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object luôn được CGLIB tự phát hiện và chuyển thành bean"
+            explanation: "CGLIB proxy chỉ được Spring tạo trong quá trình khởi tạo bean bởi `BeanFactory`/`ApplicationContext`, không tự quét và chuyển đổi các object tạo bằng `new`."
+          - id: B
+            answer: "Aspect bean tự đăng ký object vào mọi ApplicationContext"
+            explanation: "Bean `@Aspect` không có cơ chế tự động đăng ký các đối tượng tạo bằng `new` vào `ApplicationContext`."
+          - id: C
+            answer: "Object đó không tự nhận proxy do Spring quản lý"
+            explanation: "Đối tượng khởi tạo bằng toán tử `new` không qua `BeanPostProcessor` của Spring nên không được bọc AOP proxy và mọi advice đều không chạy."
+          - id: D
+            answer: "Mọi method của object vẫn được weave như AspectJ"
+            explanation: "Spring AOP không tự thực hiện bytecode weaving kiểu AspectJ lên mọi đối tượng tạo bằng `new` nếu không cấu hình riêng AspectJ LTW/CTW với `@Configurable`."
+        correctAnswerId: C
+      - index: 6
+        question: "Nếu lớp @Aspect nằm ngoài vùng component scan và không được @Bean đăng ký, xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt @Pointcut static để Spring tự phát hiện advice"
+            explanation: "`@Pointcut` chỉ định nghĩa biểu thức tái sử dụng; đặt `static` không giúp Spring phát hiện một class không phải bean nằm ngoài component scan."
+          - id: B
+            answer: "Đổi advice thành private để Spring tự quét classpath"
+            explanation: "Đổi advice thành `private` không giúp Spring quét classpath, thậm chí còn làm giảm tính rõ ràng và khả năng gọi."
+          - id: C
+            answer: "Đăng ký aspect bean vào context có AOP infrastructure"
+            explanation: "Muốn Spring AOP áp dụng aspect đó, bắt buộc phải đăng ký nó thành một bean trong `ApplicationContext` đã bật AOP infrastructure (ví dụ dùng `@Bean` trong `@Configuration`, `@Import` hoặc mở rộng phạm vi component scan)."
+          - id: D
+            answer: "Gắn @Order lên class aspect để kích hoạt component scan"
+            explanation: "`@Order` chỉ xác định thứ tự ưu tiên giữa các bean/aspect đã được container quản lý, không có tác dụng kích hoạt component scan."
+        correctAnswerId: C
+
+  - groupID: 6
+    groupName: "Thứ tự Precedence và Xử lý Kết quả/Ngoại lệ"
+    questions:
+      - index: 0
+        question: "Giữa hai aspect có @Order(1) và @Order(5), advice vào method thường có quan hệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Aspect order 5 luôn chạy trước vì có giá trị lớn hơn"
+            explanation: "Trong mô hình `Ordered` của Spring, giá trị số càng nhỏ thì mức độ ưu tiên (precedence) càng cao, nên `@Order(5)` chạy sau `@Order(1)` khi đi vào chain."
+          - id: B
+            answer: "Hai aspect luôn có thứ tự ngẫu nhiên dù có @Order"
+            explanation: "Khi có `@Order` với giá trị khác nhau, Spring sắp xếp advisor theo thứ tự xác định chứ không ngẫu nhiên."
+          - id: C
+            answer: "@Order chỉ sắp xếp constructor, không tác động advice"
+            explanation: "`@Order` trên `@Aspect` tác động trực tiếp đến thứ tự sắp xếp các `Advisor` trong interceptor chain khi gọi method, không phải sắp xếp constructor."
+          - id: D
+            answer: "Aspect order 1 có precedence cao hơn khi đi vào chain"
+            explanation: "Theo `Ordered` của Spring, số nhỏ hơn mang precedence cao hơn: `@Order(1)` đứng ở vòng ngoài và chạy trước `@Order(5)` ở chiều đi vào lời gọi method."
+        correctAnswerId: D
+      - index: 1
+        question: "Với hai @Around advice có precedence khác nhau, thứ tự kết thúc thường thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Advice vào trước luôn thoát trước dù có proceed()"
+            explanation: "Do mô hình lồng nhau (nested invocation stack) quanh `proceed()`, advice đi vào trước phải chờ advice bên trong hoàn tất `proceed()` rồi mới tiếp tục chạy phần sau của nó và thoát ra sau cùng."
+          - id: B
+            answer: "Tất cả advice kết thúc theo thứ tự khai báo trong class"
+            explanation: "Thứ tự thực thi của các `@Around` thuộc các aspect khác nhau được quyết định bởi precedence (`@Order`/`Ordered`) và cấu trúc gọi lồng nhau, không phải thứ tự khai báo tuyến tính đơn thuần."
+          - id: C
+            answer: "@Around không tham gia tính precedence giữa các aspect"
+            explanation: "`@Around` tham gia đầy đủ vào cơ chế tính precedence giữa các aspect như mọi loại advice khác."
+          - id: D
+            answer: "Advice vào trước thoát sau do các lời gọi lồng nhau"
+            explanation: "Với hai `@Around` lồng nhau (aspect A precedence cao hơn aspect B), luồng chạy là A(trước) -> B(trước) -> target -> B(sau) -> A(sau), nên advice vào trước sẽ thoát sau."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi một aspect định nghĩa nhiều @Before advice cùng khớp và cùng precedence, giả định nào không an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào thứ tự khai báo source code để quyết định thứ tự chạy"
+            explanation: "Khi nhiều advice nằm trong cùng một lớp `@Aspect` (hoặc hai aspect có cùng precedence) cùng khớp một join point, thứ tự thực thi không được bảo đảm ổn định theo vị trí viết trong file nguồn, nên dựa vào thứ tự dòng code là không an toàn."
+          - id: B
+            answer: "Dùng @Order giữa các aspect khác nhau để xác định precedence"
+            explanation: "Dùng `@Order` giữa các `@Aspect` tách biệt chính là cách chuẩn để quy định precedence rõ ràng giữa các aspect."
+          - id: C
+            answer: "Tách thứ tự bắt buộc sang một advice duy nhất"
+            explanation: "Gộp các bước phụ thuộc thứ tự vào một advice duy nhất (hoặc tách thành các aspect có `@Order` khác nhau) là giải pháp an toàn được khuyến nghị."
+          - id: D
+            answer: "Viết test xác minh các callback quan trọng khi có nhiều aspect"
+            explanation: "Viết test tích hợp kiểm chứng thứ tự callback là thói quen kiểm thử an toàn và đáng tin cậy."
+        correctAnswerId: A
+      - index: 3
+        question: "Muốn @AfterThrowing nhận exception bằng tên tham số ex, cần cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo returning=\"ex\" để nhận exception từ method"
+            explanation: "Thuộc tính `returning` thuộc về `@AfterReturning` để bind giá trị trả về bình thường, không dùng trong `@AfterThrowing`."
+          - id: B
+            answer: "Truyền ex qua JoinPoint.getArgs() trước khi target chạy"
+            explanation: "`JoinPoint.getArgs()` chỉ chứa các đối số đầu vào của target method, không chứa exception ném ra sau khi method chạy."
+          - id: C
+            answer: "Khai báo throwing=\"ex\" khớp tham số advice có thể bind"
+            explanation: "Cần khai báo `@AfterThrowing(pointcut = ..., throwing = \"ex\")` với tên `\"ex\"` khớp chính xác tên tham số trong phương thức advice và kiểu tham số tương thích với exception cần bắt."
+          - id: D
+            answer: "Đổi @AfterThrowing thành @AfterReturning để bind exception"
+            explanation: "`@AfterReturning` chỉ chạy khi method không ném lỗi và không thể bind exception."
+        correctAnswerId: C
+      - index: 4
+        question: "Nếu method target bắt và xử lý exception nội bộ rồi trả bình thường, @AfterThrowing sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không chạy khi exception đã được method xử lý"
+            explanation: "`@AfterThrowing` chỉ kích hoạt khi có exception thoát ra khỏi method target truyền qua proxy; nếu method đã `try/catch` và xử lý hoàn toàn rồi return bình thường thì proxy không thấy lỗi nên `@AfterThrowing` không chạy."
+          - id: B
+            answer: "Luôn chạy khi có một catch block bên trong method"
+            explanation: "Việc có khối `catch` bên trong thân method mà không ném lại exception thực chất ngăn `@AfterThrowing` được gọi."
+          - id: C
+            answer: "Chạy trước @Before khi lời gọi đi qua interface"
+            explanation: "`@AfterThrowing` không bao giờ chạy trước `@Before`, và trong trường hợp đã xử lý hết lỗi thì nó cũng không chạy."
+          - id: D
+            answer: "Tự đọc error log để suy ra exception đã bị xử lý"
+            explanation: "Spring AOP theo dõi luồng ngoại lệ thoát ra từ lời gọi proxy chứ không phân tích error log để kích hoạt `@AfterThrowing`."
+        correctAnswerId: A
+      - index: 5
+        question: "Trong @AfterReturning(returning=\"result\"), tham số result dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi giá trị trả về qua việc gán lại biến advice parameter"
+            explanation: "Gán lại biến tham số `result` trong method `@AfterReturning` chỉ thay đổi biến cục bộ của advice, không thay được giá trị trả về cho caller (muốn thay thế giá trị trả về cần dùng `@Around`)."
+          - id: B
+            answer: "Bind giá trị return khi target kết thúc bình thường"
+            explanation: "Thuộc tính `returning=\"result\"` yêu cầu Spring bind giá trị return của target method vào tham số `result` của advice khi method kết thúc bình thường (và đồng thời lọc theo kiểu tương thích với `result`)."
+          - id: C
+            answer: "Bắt exception đã được method target chuyển thành log"
+            explanation: "`@AfterReturning` không bắt exception; lỗi thoát ra từ target sẽ chuyển sang `@AfterThrowing` (hoặc `@After`)."
+          - id: D
+            answer: "Thay arguments của method trước khi proceed()"
+            explanation: "`@AfterReturning` chạy sau khi target đã thực thi xong, không dùng để thay đổi input arguments trước `proceed()`."
+        correctAnswerId: B
+      - index: 6
+        question: "Với @After advice, trường hợp nào sẽ kích hoạt callback này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi lời gọi proxy kết thúc thành công hoặc lỗi"
+            explanation: "`@After` hoạt động tương tự khối `finally` của proxy: luôn được kích hoạt sau khi lời gọi method qua proxy kết thúc, dù trả về bình thường hay phát sinh exception."
+          - id: B
+            answer: "Chỉ lời gọi qua proxy trả về giá trị không null"
+            explanation: "`@After` vẫn chạy cả khi method trả về `void`, `null` hoặc ném exception, không giới hạn ở giá trị khác `null`."
+          - id: C
+            answer: "Chỉ method thực thi dưới @Transactional commit thành công"
+            explanation: "`@After` không phụ thuộc vào `@Transactional` hay trạng thái commit; nó gắn với bất kỳ lời gọi proxy nào khớp pointcut."
+          - id: D
+            answer: "Chỉ method không có @Around advice trong chain"
+            explanation: "`@After` vẫn hoạt động bình thường ngay cả khi có `@Around` advice cùng tham gia trong interceptor chain."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi muốn xử lý exception trong @Around nhưng vẫn giữ semantics lỗi cho caller, làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt mọi exception và trả null để proxy luôn hoàn tất thành công"
+            explanation: "Nuốt exception và trả về `null` sẽ che giấu lỗi, làm caller và các lớp phía trên (như `@Transactional` hoặc controller advice) tưởng thao tác thành công."
+          - id: B
+            answer: "Gọi proceed lần hai trong mọi lỗi mà không xem side effect"
+            explanation: "Tự ý gọi `proceed()` lần hai khi gặp lỗi mà không đánh giá tính idempotent có thể gây ghi trùng dữ liệu hoặc side effect nguy hiểm."
+          - id: C
+            answer: "Chuyển exception thành @AfterReturning để caller nhận nguyên lỗi"
+            explanation: "Không thể tự chuyển một ngoại lệ thành `@AfterReturning` để caller nhận nguyên lỗi; nếu đã return bình thường thì caller không nhận được exception."
+          - id: D
+            answer: "Ghi nhận lỗi rồi ném lại exception nếu không có chính sách phục hồi"
+            explanation: "Trong `@Around`, nếu chỉ ghi log/metrics khi bắt lỗi từ `proceed()` mà không có chiến lược phục hồi hợp lệ thì phải `throw` lại exception đó để giữ nguyên ngữ nghĩa lỗi cho caller và transaction rollback."
+        correctAnswerId: D
+
+  - groupID: 7
+    groupName: "Kiểm chứng Proxy, Kiểm thử và Hiệu năng"
+    questions:
+      - index: 0
+        question: "Để kiểm chứng object lấy từ Spring đã được AOP proxy, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "bean.getClass().getName() luôn kết thúc bằng Proxy"
+            explanation: "Với CGLIB proxy, tên class thường có dạng `...$$SpringCGLIB$$...` chứ không kết thúc bằng `Proxy`; chỉ kiểm tra đuôi tên class là không đáng tin cậy."
+          - id: B
+            answer: "ApplicationContext.getBeanNamesForType() trả loại proxy"
+            explanation: "`ApplicationContext.getBeanNamesForType()` chỉ trả về mảng tên các bean khớp kiểu, không cho biết bean đó đã được bọc loại proxy nào."
+          - id: C
+            answer: "AopUtils.isAopProxy(bean) để kiểm tra object proxy"
+            explanation: "`org.springframework.aop.support.AopUtils.isAopProxy(bean)` là API chuẩn của Spring kiểm tra chính xác xem instance có phải là Spring AOP proxy (bao gồm cả JDK dynamic proxy lẫn CGLIB proxy) hay không."
+          - id: D
+            answer: "BeanFactory.containsBean() xác nhận bean được advice"
+            explanation: "`BeanFactory.containsBean()` chỉ xác nhận bean có đăng ký trong container, không chứng minh bean đó đã được bọc AOP proxy hay được áp advice."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi kiểm thử một @Before advice trên service, cách gọi nào thực sự kiểm chứng wiring Spring AOP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi bean lấy từ Spring context và xác nhận advice được thực thi"
+            explanation: "Lấy bean từ `ApplicationContext` (ví dụ trong `@SpringBootTest` hoặc `AnnotationConfigApplicationContext`) rồi gọi method trên bean proxy đó mới kiểm chứng được pointcut, đăng ký bean aspect, auto-proxy và advice cùng hoạt động thực tế."
+          - id: B
+            answer: "new service rồi gọi method và coi advice luôn chạy"
+            explanation: "Tạo instance service bằng `new` nằm ngoài Spring container nên proxy và advice hoàn toàn không tồn tại."
+          - id: C
+            answer: "Chỉ tạo instance của aspect rồi gọi advice method trực tiếp"
+            explanation: "Gọi trực tiếp method trên object aspect như unit test thuần chỉ kiểm tra logic bên trong hàm advice, bỏ qua hoàn toàn kiểm chứng biểu thức pointcut và cơ chế wiring proxy của Spring."
+          - id: D
+            answer: "Mock toàn bộ ApplicationContext và kiểm tra @Aspect có tồn tại"
+            explanation: "Mock toàn bộ `ApplicationContext` và chỉ kiểm tra annotation `@Aspect` không chứng minh được pointcut có khớp đúng method hay proxy có được tạo lúc runtime hay không."
+        correctAnswerId: A
+      - index: 2
+        question: "Nếu một pointcut khớp quá rộng khiến latency tăng, hướng kiểm soát nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng @Order để loại bỏ overhead của mọi advice"
+            explanation: "Thay đổi `@Order` chỉ sắp xếp lại thứ tự giữa các aspect chứ không làm giảm số lượng bean/method bị chặn hay bỏ đi chi phí gọi advice."
+          - id: B
+            answer: "Thu hẹp expression và đo overhead trên lời gọi qua proxy"
+            explanation: "Thu hẹp biểu thức pointcut (giới hạn package/annotation/type cụ thể thay vì wildcard quá rộng) giúp giảm số bean phải bọc proxy và số lời gọi bị intercept, đồng thời đo đạc overhead thực tế trên lời gọi qua proxy để tối ưu đúng chỗ."
+          - id: C
+            answer: "Đổi mọi bean thành prototype để proxy bỏ qua pointcut"
+            explanation: "Đổi bean sang scope `prototype` không giúp proxy bỏ qua pointcut; mỗi lần tạo bean prototype khớp pointcut vẫn phải qua kiểm tra và tạo proxy, thậm chí tốn thêm chi phí khởi tạo."
+          - id: D
+            answer: "Chỉ dùng CGLIB để advice không còn chi phí interception"
+            explanation: "Dù dùng CGLIB hay JDK dynamic proxy, chi phí interceptor chain và logic bên trong advice vẫn phát sinh trên mỗi lời gọi khớp pointcut."
+        correctAnswerId: B

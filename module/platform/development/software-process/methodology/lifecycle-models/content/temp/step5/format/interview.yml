@@ -1,0 +1,1156 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan mô hình vòng đời và mô hình Waterfall"
+    questions:
+      - index: 0
+        question: "Một mô hình vòng đời phát triển phần mềm giúp nhóm ra quyết định về thứ tự công việc và bằng chứng hoàn thành như thế nào?"
+        knowledge: "Vai trò khung quản trị của SDLC model: quy định trình tự các pha/chu kỳ, ranh giới chuyển giao (entry/exit criteria), hiện vật (artifacts) cần nghiệm thu và cơ chế kiểm soát rủi ro trong quá trình phát triển."
+        answer: |
+          **Trả lời trực diện:** Một mô hình vòng đời phát triển phần mềm (SDLC model) đóng vai trò là **khung quản trị chung** giúp cả đội trả lời nhất quán hai câu hỏi: *"Làm việc gì trước, việc gì sau?"* (trình tự các pha/chu kỳ) và *"Làm thế nào để chứng minh một công việc thực sự hoàn thành?"* (hiện vật bàn giao + tiêu chí nghiệm thu ở từng cổng kiểm soát).
+
+          **Cơ chế giúp nhóm ra quyết định:**
+          - **Quy định trình tự pha & điểm chuyển giao:** Xác định rõ pha trước kết thúc với **Exit Criteria** nào và pha sau bắt đầu với **Entry Criteria** nào (ví dụ: không viết code khi kiến trúc cốt lõi chưa qua review, hoặc không merge tính năng khi chưa đạt Definition of Done).
+          - **Chuẩn hóa bằng chứng hoàn thành (Artifacts):** Thay vì báo cáo cảm tính *"xong khoảng 90%"*, mỗi pha/chu kỳ gắn với hiện vật kiểm chứng được: đặc tả có tiêu chí chấp nhận, ADR kiến trúc, bộ test tự động đạt chuẩn trên CI hay bản chạy thử đã nghiệm thu.
+          - **Kiểm soát rủi ro theo thời điểm:** Cho biết rủi ro nào phải triệt tiêu sớm (bằng prototype/spike) và lúc nào được phép đóng băng phạm vi để tránh làm lại dây chuyền.
+
+          **Ví dụ minh họa ngắn (một lát cắt quy trình có Entry/Exit Criteria):**
+          - *Pha Phân tích -> Thiết kế:* chỉ chuyển giao khi SRS/User Story có đủ Acceptance Criteria đo được và đã qua review 3 bên (BA, Dev, QA).
+          - *Pha Lập trình -> Phát hành:* chỉ coi là hoàn thành khi code pass unit/integration test trên CI, có tài liệu cấu hình thay đổi và được PO xác nhận trên staging.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hình thức hóa (Process Theater):** Chọn SDLC model không phải để sinh thật nhiều biểu mẫu chữ ký, mà để **giảm bất định và sai sót chuyển giao** phù hợp với bối cảnh dự án.
+          - **Follow-up:** Không có mô hình nào tốt tuyệt đối cho mọi dự án; cùng một tổ chức có thể dùng V-Model cho hệ thống y tế nhúng và Adaptive/Iterative cho ứng dụng web.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thu thập những thông tin nào về rủi ro, tính ổn định của yêu cầu và quy mô nhóm trước khi chọn mô hình vòng đời?"
+        knowledge: "Các biến đầu vào chọn mô hình quy trình: độ bất định của yêu cầu nghiệp vụ và công nghệ, chi phí sửa sai muộn, ràng buộc pháp lý/kiểm toán, nhịp độ sẵn sàng phản hồi của khách hàng và mức độ phụ thuộc liên nhóm."
+        answer: |
+          **Trả lời trực diện:** Trước khi chọn mô hình SDLC, cần thu thập và đánh giá **5 nhóm thông số cốt lõi**: mức độ bất định của **yêu cầu nghiệp vụ**, độ mới của **công nghệ**, **chi phí sửa sai muộn / rủi ro an toàn**, **tần suất sẵn sàng phản hồi** của khách hàng và **quy mô – độ phụ thuộc liên nhóm**.
+
+          **Bảng tiêu chí đầu vào định hướng chọn mô hình:**
+
+          | Biến đầu vào cần thu thập | Nếu thấp / ổn định | Nếu cao / biến động mạnh |
+          | :--- | :--- | :--- |
+          | **Biến động yêu cầu nghiệp vụ** | Thiên về kế hoạch dự báo (Waterfall / V-Model) | Thiên về Iterative / Incremental / Adaptive |
+          | **Rủi ro công nghệ mới** | Triển khai thẳng theo kế hoạch chuẩn | Dùng Spiral / Spike Prototype kiểm chứng sớm |
+          | **Ràng buộc pháp lý / an toàn / kiểm toán** | Yêu cầu cổng phê duyệt & truy vết chặt (V-Model / Hybrid) | Vẫn phải giữ truy vết & Definition of Done nghiêm ngặt |
+          | **Khả năng tham gia của khách hàng** | Chỉ duyệt ở vài mốc hợp đồng cố định | Tham gia demo và sắp xếp lại backlog sau mỗi chu kỳ ngắn |
+          | **Quy mô & phụ thuộc nhiều nhóm** | Cần chốt hợp đồng giao diện (API contract) & mốc tích hợp rõ | Nhóm nhỏ tự chủ chạy chu kỳ ngắn linh hoạt hơn |
+
+          **Ví dụ tình huống chọn lựa thực tế:**
+          - *Dự án cổng thông tin nội bộ thay thế hệ thống cũ ổn định, hợp đồng nhà nước chốt giá/mốc:* Yêu cầu ít đổi + bắt buộc biên bản từng pha → chọn **Waterfall/V-Model** hoặc **Hybrid Stage-Gate**.
+          - *Startup xây app tài chính cá nhân chưa chắc tính năng nào giữ chân người dùng:* Bất định thị trường cực cao → chọn **Iterative/Adaptive** chu kỳ 1–2 tuần để kiểm chứng nhanh.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đừng chỉ hỏi *"khách hàng có thích Agile không?"* — nếu khách hàng nói thích Agile nhưng **6 tháng mới họp nghiệm thu 1 lần** và hợp đồng phạt nặng nếu đổi scope, áp dụng Agile thuần sẽ gãy ngay ở khâu phản hồi.
+          - Cần đánh giá cả **chi phí đảo ngược quyết định**: quyết định sai về schema dữ liệu lõi hay phần cứng đắt hơn rất nhiều so với sai màu nút UI.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả luồng công việc và sản phẩm bàn giao điển hình giữa các giai đoạn trong Waterfall như thế nào?"
+        knowledge: "Cấu trúc tuần tự theo thác nước (Requirements -> Design -> Implementation -> Verification -> Deployment/Maintenance): mỗi pha đóng băng đầu ra (SRS, tài liệu thiết kế kiến trúc, mã nguồn, biên bản test) qua stage-gate trước khi sang pha kế."
+        answer: |
+          **Trả lời trực diện:** Waterfall tổ chức dự án theo **chuỗi các giai đoạn tuần tự nối tiếp nhau** (Requirements → System Design → Implementation → Verification → Deployment & Maintenance), trong đó mỗi giai đoạn chỉ bắt đầu khi đầu ra của giai đoạn trước đã được đóng băng và phê duyệt qua một cổng kiểm soát (**Stage-Gate**).
+
+          **Luồng công việc và hiện vật bàn giao qua từng pha:**
+          1. **Requirements (Phân tích yêu cầu):** Thu thập, làm rõ toàn bộ phạm vi; bàn giao **SRS (Software Requirements Specification)** kèm quy tắc nghiệp vụ và tiêu chí nghiệm thu.
+          2. **Design (Thiết kế kiến trúc & chi tiết):** Chuyển yêu cầu thành **HLD/LLD (High-Level & Low-Level Design)**, mô hình dữ liệu ERD, đặc tả API và cấu trúc mô-đun.
+          3. **Implementation (Xây dựng):** Lập trình từng mô-đun theo thiết kế đã duyệt; bàn giao **mã nguồn** và kết quả kiểm tra đơn vị cơ bản.
+          4. **Verification (Kiểm thử tích hợp & hệ thống):** Kiểm thử toàn bộ hệ thống đối chiếu với SRS (System Test, UAT); bàn giao **biên bản kiểm thử & báo cáo lỗi**.
+          5. **Deployment & Maintenance (Triển khai & Bảo trì):** Đưa lên production, bàn giao **tài liệu vận hành, hướng dẫn sử dụng** và chuyển sang quy trình vá lỗi/bảo trì.
+
+          **Ví dụ minh họa ngắn một Stage-Gate chuyển pha:**
+          ```text
+          [Requirements] --(SRS đã ký duyệt + 100% yêu cầu kiểm thử được)--> [Design]
+          [Design]       --(ERD + API Spec + Peer Review đạt)-->            [Implementation]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiểu nhầm phổ biến:** Nhiều người nghĩ Waterfall cấm tuyệt đối việc quay lại pha trước — thực tế Waterfall **cho phép quay lại nhưng rất tốn kém** vì phải mở quy trình kiểm soát thay đổi chính thức (Change Request) để sửa cả tài liệu thiết kế lẫn kế hoạch test đã ký.
+          - Vì khâu chạy thử thực tế dồn về cuối, mọi sai sót hiểu nhầm ở pha Requirements sẽ ẩn suốt thời gian code cho tới pha Verification.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Trong điều kiện nào việc làm rõ và chốt phần lớn yêu cầu sớm tạo lợi thế cho dự án dùng Waterfall?"
+        knowledge: "Bối cảnh phù hợp với kế hoạch dự báo (predictive): miền nghiệp vụ ổn định ít đổi, công nghệ đã thuần thục, hợp đồng phạm vi/chi phí cố định hoặc dự án phần cứng–phần mềm gắn chặt mốc nghiệm thu chính thức."
+        answer: |
+          **Trả lời trực diện:** Việc làm rõ và chốt phần lớn yêu cầu từ sớm trong Waterfall chỉ tạo lợi thế thực sự khi **miền nghiệp vụ đã ổn định, ít biến động**, **công nghệ đã thuần thục** và dự án bị ràng buộc bởi **hợp đồng phạm vi/chi phí cố định** hoặc phải đồng bộ lịch trình chặt chẽ với **phần cứng/đối tác pháp lý**.
+
+          **4 điều kiện giúp chốt yêu cầu sớm phát huy hiệu quả:**
+          - **Miền bài toán rõ ràng và ít rủi ro khám phá:** Các quy tắc đã có chuẩn mực rõ (ví dụ phần mềm tính lương theo thông tư thuế hiện hành, hoặc chuyển đổi một hệ thống đã biết rõ mọi màn hình và nghiệp vụ).
+          - **Ngăn ngừa "scope creep" (phình phạm vi) dưới hợp đồng cố định:** Bản đặc tả đã ký làm cơ sở minh bạch để ước lượng nguồn lực, chốt ngân sách và tránh các bên tự ý thêm tính năng làm vỡ tiến độ.
+          - **Tối ưu chi phí thiết kế tổng thể một lần:** Với hệ thống có kiến trúc lõi ít đổi hoặc tích hợp phần cứng nhúng (thiết bị y tế, POS, viễn thông), chốt đặc tả giao diện phần cứng–phần mềm từ sớm tránh phải sản xuất lại bo mạch hay chứng nhận lại.
+          - **Đáp ứng kiểm toán / đấu thầu chính phủ:** Bắt buộc nghiệm thu và giải ngân từng đợt theo hồ sơ đặc tả, hồ sơ thiết kế được phê duyệt trước khi lập trình.
+
+          **Ví dụ bối cảnh thực tế phù hợp:**
+          - *Hệ thống phần mềm điều khiển trạm thu phí tự động ETC:* Giao thức với barrier, camera đọc biển số và quy chuẩn pháp lý đã định sẵn từ đầu; chốt đặc tả sớm giúp đội phần cứng, mạng và phần mềm thi công song song đúng hạn nghiệm thu.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy giả định sai:** Rất nhiều dự án ép khách hàng ký chốt yêu cầu thật nhanh trên giấy rồi gọi đó là "ổn định", nhưng thực tế khách hàng chưa hình dung nổi sản phẩm. Khi đó việc đóng băng sớm không tạo lợi thế mà chỉ **đẩy xung đột sang giai đoạn UAT cuối dự án**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi yêu cầu thay đổi sau khi thiết kế đã được phê duyệt trong Waterfall, bạn sẽ phân tích chi phí điều chỉnh ra sao?"
+        knowledge: "Đường cong chi phí thay đổi theo thời gian (Cost of Change) và quy trình Change Control Board (CCB): đánh giá tác động dây chuyền lên tài liệu kiến trúc, mã nguồn, ca kiểm thử, tiến độ và hợp đồng."
+        answer: |
+          **Trả lời trực diện:** Khi yêu cầu thay đổi sau khi thiết kế đã duyệt trong Waterfall, không sửa chắp vá trực tiếp vào code; cần thực hiện **phân tích tác động toàn diện (Impact Analysis)** theo đường cong **Cost of Change** rồi đưa qua **Change Control Board (CCB)** để đánh đổi minh bạch về chi phí, tiến độ và phạm vi.
+
+          **Quy trình phân tích chi phí điều chỉnh 4 bước:**
+          1. **Đánh giá tác động dây chuyền (Ripple-effect Analysis):** Rà soát sự thay đổi lên tất cả hiện vật đã đóng băng: SRS, thiết kế kiến trúc/DB schema, mã nguồn đang viết, ca kiểm thử tích hợp/UAT và tài liệu vận hành.
+          2. **Định lượng chi phí làm lại (Rework Cost):** Tính giờ công cập nhật tài liệu + hủy bỏ/viết lại code cũ + tái kiểm thử hồi quy (bao gồm cả chi phí trễ mốc bàn giao của các nhóm phụ thuộc).
+          3. **Đề xuất phương án đánh đổi qua CCB:** Đưa ra 2–3 lựa chọn rõ ràng cho các bên quyết định: *(a) Làm ngay và dời mốc + tăng ngân sách*, *(b) Đổi ngang bằng cách bỏ một tính năng tương đương chi phí*, hoặc *(c) Đưa sang Phase 2 sau Go-Live*.
+          4. **Cập nhật Baseline & Truy vết:** Chỉ khi Change Request được phê duyệt mới cập nhật lại phiên bản SRS/Design/Test Plan rồi mới sửa code.
+
+          **Ví dụ minh họa ma trận đánh giá tác động một Change Request:**
+          - *Yêu cầu mới:* Thêm hỗ trợ thanh toán chia nhiều kỳ sau khi đã duyệt LLD & bắt đầu code.
+          - *Tác động:* Sửa 3 bảng DB (`orders`, `payments`, `installments`) + sửa 4 API + thêm 12 test case UAT → ước tính +8 ngày công và lùi mốc UAT 1 tuần → trình CCB quyết định dời sang Phase 2 để giữ ngày Go-Live.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đường cong *Cost of Change* trong Waterfall tăng theo cấp số nhân qua các pha (sửa ở pha Design tốn 1x, sang pha Coding tốn 5–10x, sang Verification/Production tốn 30–100x).
+          - Từ chối thay đổi mù quáng hay âm thầm "làm giúp khách hàng" ngoài Change Request đều sai: một bên làm mất giá trị kinh doanh, bên kia phá vỡ ước lượng và chất lượng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế điểm kiểm tra giữa các giai đoạn Waterfall để tránh chuyển giao tài liệu chưa đủ chất lượng như thế nào?"
+        knowledge: "Thiết kế Phase/Stage Gate dựa trên tiêu chí thoát định lượng (khả năng kiểm thử của yêu cầu, độ phủ truy vết thiết kế, peer review checklist và biên bản phê duyệt đa bên) thay vì ký duyệt hình thức."
+        answer: |
+          **Trả lời trực diện:** Để các điểm kiểm tra (Stage-Gate) giữa các pha Waterfall không biến thành thủ tục ký duyệt hình thức, phải thiết kế cổng kiểm tra dựa trên **tiêu chí thoát định lượng (Objective Exit Criteria)** gắn với bằng chứng chất lượng thực chất thay vì chỉ kiểm đếm "đã nộp đủ file".
+
+          **Bộ tiêu chí thiết kế Stage-Gate thực chất:**
+          - **Cổng Requirements → Design:**
+            - 100% yêu cầu có ID duy nhất, mô tả rõ quy tắc biên/lỗi và **có thể kiểm thử được** (không dùng từ mơ hồ như *"hệ thống phải chạy nhanh"*, phải ghi *"p95 < 300ms ở 500 req/s"*).
+            - Có **peer review** chéo giữa BA, Tech Lead và QA Lead (tìm ra thiếu sót trước khi thiết kế).
+          - **Cổng Design → Implementation:**
+            - **100% yêu cầu trong SRS được ánh xạ** vào thành phần thiết kế (truy vết hai chiều).
+            - Kiểm chứng các rủi ro kỹ thuật trọng yếu (schema DB, bảo mật phân quyền, giới hạn tích hợp bên thứ ba) đã có phương án rõ ràng.
+          - **Cổng Implementation → Verification:**
+            - Code qua static analysis, đạt độ phủ unit test tối thiểu và chạy thông luồng chính trên môi trường tích hợp nội bộ (không bàn giao bản build vỡ cho QA).
+
+          **Ví dụ bảng Checklist Exit Criteria ngắn cho cổng Design Gate:**
+          ```text
+          [x] 100% Use Case có luồng ngoại lệ (timeout, lỗi dữ liệu, quyền hạn)
+          [x] Toàn bộ ID yêu cầu SRS được gán tới ít nhất 1 API/module trong HLD
+          [x] Đã xác nhận hợp đồng API với đội tích hợp thanh toán bên thứ ba
+          [x] Đã qua buổi Architecture Review có biên bản đóng các điểm blocker
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Water-Scrum" hoặc ký duyệt hình thức:** Nhiều dự án có Stage-Gate nhưng quản lý dự án vẫn ép "ký nợ" (*conditional sign-off*) cho qua cổng để kịp lịch -> hệ quả là lỗi SRS tràn xuống pha code và bùng nổ ở pha test cuối.
+          - Cần tách rõ thẩm quyền ở cổng: Tech Lead/QA kiểm tra chất lượng kỹ thuật, Sponsor/PO duyệt phạm vi nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý giả định sai được phát hiện muộn mà không coi mô hình tuần tự là lý do từ chối phản hồi như thế nào?"
+        knowledge: "Cơ chế phản hồi có kiểm soát trong quy trình tuần tự: dùng spike/prototype làm rõ giả định rủi ro sớm, áp dụng quy trình quản lý thay đổi minh bạch (đánh đổi phạm vi/mốc) thay vì giấu lỗi tới lúc nghiệm thu cuối."
+        answer: |
+          **Trả lời trực diện:** Dùng mô hình tuần tự không đồng nghĩa với việc bịt mắt trước thực tế cho tới ngày nghiệm thu; khi phát hiện một giả định sai muộn (hoặc nghi ngờ giả định ngay trong pha thiết kế), cần **kích hoạt cơ chế kiểm chứng sớm (spike/prototype)** và **xử lý phản hồi minh bạch qua quy trình quản lý thay đổi** để sửa lỗi ở mức ít tốn kém nhất.
+
+          **Cơ chế xử lý giả định sai trong quy trình tuần tự:**
+          - **Phát hiện & chặn sớm ngay ở pha đầu:** Với bất kỳ giả định rủi ro cao nào (ví dụ *"API đối tác hỗ trợ batch 1.000 bản ghi/lần"* hay *"người dùng quen thao tác nhập liệu 1 màn hình"*), yêu cầu làm **Prototype hoặc Technical Spike ngắn 2–3 ngày** ngay trước khi đóng băng thiết kế thay vì tin vào tài liệu giấy.
+          - **Khi giả định sai đã lọt sang pha Code / Test:**
+            1. Dừng mở rộng các mô-đun đang phụ thuộc trực tiếp vào giả định sai đó để cắt lỗ.
+            2. Đo lường tác động thực tế (nếu giữ nguyên thiết kế sai thì hậu quả vận hành/pháp lý là gì) và lập phương án sửa đổi tối thiểu.
+            3. Đưa ra quyết định minh bạch với khách hàng/CCB về phương án điều chỉnh đặc tả, phân bổ lại ưu tiên hoặc bổ sung thời gian.
+
+          **Ví dụ tình huống cụ thể:**
+          - *Tình huống:* Tới tuần 3 của pha lập trình mới phát hiện cổng thanh toán đối tác không hỗ trợ hoàn tiền tự động qua API như giả định trong SRS.
+          - *Xử lý:* Không đợi tới tháng thứ 4 lúc UAT mới báo; lập tức thông báo, bổ sung luồng đối soát hoàn tiền bán tự động vào Change Request, cập nhật thiết kế và test case tương ứng.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tâm lý "Sunk Cost Fallacy" (Ngụy biện chi phí chìm):** Nhóm cố bám theo bản SRS/Design đã ký dù biết chắc sai thực tế chỉ vì sợ làm thủ tục Change Request; hậu quả là giao một sản phẩm đúng 100% đặc tả nhưng **vô dụng khi vận hành**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Mô hình V-Model và so sánh với Waterfall"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mối quan hệ giữa các hoạt động phát triển và mức kiểm thử tương ứng trong V-Model ra sao?"
+        knowledge: "Cấu trúc đối xứng chữ V giữa nhánh trái (đặc tả và phân rã thiết kế) và nhánh phải (các cấp kiểm thử tương ứng: Unit ↔ Low-level Design, Integration ↔ Architecture, System ↔ System Spec, Acceptance ↔ Business Requirements)."
+        answer: |
+          **Trả lời trực diện:** V-Model mở rộng Waterfall theo hình **chữ V đối xứng**, trong đó mỗi pha phân rã đặc tả/thiết kế ở **nhánh trái** gắn trực tiếp với một cấp kiểm thử tương ứng ở **nhánh phải** — hoạt động thiết kế kế hoạch và kịch bản test được chuẩn bị ngay từ nhánh trái chứ không đợi code xong mới nghĩ cách kiểm thử.
+
+          **Cấu trúc đối xứng 4 cặp kinh điển của V-Model:**
+
+          | Nhánh trái (Phát triển / Đặc tả) | Nhánh phải (Kiểm thử tương ứng) | Mục tiêu kiểm chứng |
+          | :--- | :--- | :--- |
+          | **Business Requirements** (Yêu cầu nghiệp vụ) | **Acceptance Testing (UAT)** | Xác nhận hệ thống đáp ứng nhu cầu nghiệp vụ & hợp đồng (*Validation*) |
+          | **System Specification / HLD** (Đặc tả hệ thống) | **System Testing** | Kiểm thử toàn hệ thống đầu-cuối (chức năng, hiệu năng, bảo mật) |
+          | **Architecture / Component Design** (Thiết kế kiến trúc) | **Integration Testing** | Kiểm chứng giao tiếp, hợp đồng API và luồng dữ liệu giữa các mô-đun |
+          | **Low-Level / Module Design** (Thiết kế chi tiết) | **Unit Testing** | Kiểm chứng logic từng hàm/lớp bên trong mô-đun (*Verification*) |
+
+          *(Ở đáy chữ V nối hai nhánh là bước **Implementation / Coding**.)*
+
+          **Ví dụ minh họa ngắn:**
+          - Khi viết tài liệu **Architecture Design** mô tả `OrderService` gọi `InventoryService` qua REST/Kafka → QA & Tech Lead lập luôn **Integration Test Plan** (kịch bản Inventory timeout, hết hàng, retry idempotency) song song ngay ở nhánh trái.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn hay nhầm:** Nhiều ứng viên nghĩ V-Model **chạy test sớm hơn** Waterfall! Thực tế ở V-Model, **việc *thiết kế* test làm sớm ở nhánh trái**, nhưng **việc *thực thi* test nhánh phải vẫn chỉ diễn ra sau khi Coding xong ở đáy chữ V** (trừ unit test trong lúc code).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong V-Model, bạn sẽ liên kết yêu cầu nghiệp vụ với kiểm thử chấp nhận để bảo đảm có bằng chứng xác nhận như thế nào?"
+        knowledge: "Kỹ thuật truy vết hai chiều (Requirements Traceability Matrix - RTM) nối từng yêu cầu nghiệp vụ/tiêu chí chấp nhận với kịch bản UAT được thiết kế ngay từ pha phân tích và biên bản kết quả thực thi."
+        answer: |
+          **Trả lời trực diện:** Trong V-Model, để bảo đảm có đầy đủ bằng chứng xác nhận yêu cầu nghiệp vụ khi nghiệm thu, cần xây dựng **Ma trận truy vết yêu cầu hai chiều (Requirements Traceability Matrix – RTM)** nối trực tiếp từng mã yêu cầu nghiệp vụ với kịch bản **Acceptance Test (UAT)** được thiết kế ngay từ pha phân tích và biên bản kết quả thực thi ở nhánh phải.
+
+          **Cơ chế thiết lập truy vết 2 chiều (Forward & Backward Traceability):**
+          - **Truy vết xuôi (Forward):** Từ mỗi mã yêu cầu `REQ-xxx` → ánh xạ sang thiết kế (`DES-xxx`) → mô-đun code → mã kịch bản kiểm thử chấp nhận (`UAT-xxx`) → kết quả thực thi (`PASS/FAIL` + bằng chứng ảnh/log). Đảm bảo **không có yêu cầu nào bị bỏ sót không kiểm thử**.
+          - **Truy vết ngược (Backward):** Từ mỗi kịch bản UAT hoặc lỗi phát hiện ở UAT → truy ngược được chính xác về mã yêu cầu gốc. Đảm bảo **không phát sinh công việc dư thừa** ngoài phạm vi và đánh giá nhanh phạm vi ảnh hưởng khi một yêu cầu thay đổi.
+
+          **Ví dụ minh họa bảng RTM ngắn cho quy trình đặt hàng:**
+
+          | Req ID | Tiêu chí chấp nhận (Pha Requirements) | Test Case UAT | Trạng thái & Bằng chứng |
+          | :--- | :--- | :--- | :--- |
+          | `REQ-01` | Hủy đơn trước khi giao hoàn tiền 100% trong 24h | `UAT-01`, `UAT-02` (quá hạn giao) | `PASS` – Biên bản UAT #12, Log GD #884 |
+          | `REQ-02` | Áp mã giảm giá không vượt 50% giá trị đơn | `UAT-03`, `UAT-04` (mã hết hạn) | `PASS` – Biên bản UAT #15 |
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kiểm thử không đo được:** Nếu viết yêu cầu chung chung (*"Giao diện thân thiện"*) thì không thể ánh xạ thành kịch bản UAT có kết quả Pass/Fail khách quan — việc viết kịch bản UAT song song ở nhánh trái giúp phát hiện ngay các yêu cầu mơ hồ này trước khi lập trình.
+          - Trong dự án hiện đại dùng Jira/Azure DevOps, nên tự động hóa liên kết `Req ID -> Test Case -> Test Run` thay vì bảo trì bảng Excel thủ công dễ lỗi thời.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ liên hệ thiết kế kiến trúc với kiểm thử tích hợp khi lập kế hoạch chất lượng theo V-Model ra sao?"
+        knowledge: "Sử dụng ranh giới thành phần, giao diện và luồng dữ liệu trong tài liệu kiến trúc làm đầu vào lập kế hoạch Integration Test (chiến lược top-down/bottom-up, stub/driver và kiểm chứng hợp đồng giao tiếp giữa mô-đun)."
+        answer: |
+          **Trả lời trực diện:** Trong V-Model, tài liệu **Thiết kế kiến trúc (Architecture / High-Level Design)** ở nhánh trái là đầu vào trực tiếp để xây dựng **Kế hoạch Kiểm thử Tích hợp (Integration Test Plan)** ở nhánh phải: mọi ranh giới thành phần, hợp đồng giao tiếp (API/event schema), luồng dữ liệu liên mô-đun và chế độ lỗi phụ thuộc đều phải được chuyển hóa thành ca kiểm thử tích hợp tương ứng.
+
+          **Cách chuyển hóa từ Kiến trúc sang Integration Test Plan:**
+          1. **Xác định ranh giới tích hợp (Integration Boundaries):** Liệt kê toàn bộ kết nối giữa các thành phần trong HLD (ví dụ `PaymentService <-> BankGateway`, `OrderService <-> Kafka <-> NotificationService`, `App <-> Redis/PostgreSQL`).
+          2. **Chọn chiến lược tích hợp & giả lập (Stub/Driver):**
+             - *Top-down:* Dùng **Stub** giả lập các mô-đun tầng dưới chưa làm xong để kiểm chứng luồng điều phối tầng trên sớm.
+             - *Bottom-up:* Dùng **Driver** gọi thử các mô-đun lõi tầng dưới trước khi có UI/API tầng trên.
+          3. **Kiểm chứng cả luồng thành công lẫn luồng lỗi phụ thuộc:** Không chỉ test happy-path; đối chiếu kiến trúc để test timeout, retry, circuit breaker, sai schema JSON và transaction rollback giữa các thành phần.
+
+          **Ví dụ ánh xạ ngắn từ HLD sang Integration Test:**
+          ```text
+          Thành phần HLD: CheckoutService --(gRPC timeout 2s, retry 2 lần)--> InventoryService
+          Integration Test Cases thiết kế ngay từ pha HLD:
+            - IT-01: Inventory trả còn hàng -> Checkout trừ kho & tạo đơn thành công.
+            - IT-02: Inventory trễ 3s -> Checkout ngắt timeout sau 2s, retry đúng 2 lần rồi báo lỗi sạch.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tích hợp Big-Bang:** Nếu để toàn bộ các mô-đun code xong hết mới ghép lại test một lần ở nhánh phải, việc khoanh vùng lỗi (do module A gửi sai hay module B đọc sai) sẽ cực kỳ chậm; hãy kết hợp **Contract Test** hoặc tích hợp tăng dần từng cặp mô-đun theo thứ tự hoàn thành.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Vì sao việc chuẩn bị chiến lược kiểm thử sớm là ưu điểm của V-Model và còn có những giới hạn nào?"
+        knowledge: "Ưu điểm Shift-Left trong thiết kế test (phát hiện yêu cầu mơ hồ/không kiểm thử được từ sớm) so với giới hạn cố hữu: thực thi chạy phần mềm vẫn bị dồn về cuối, ít phản hồi sản phẩm sớm và cứng nhắc khi yêu cầu biến động."
+        answer: |
+          **Trả lời trực diện:** Ưu điểm lớn nhất của V-Model là tư duy **Shift-Left trong thiết kế kiểm thử** — buộc nhóm định nghĩa cách kiểm chứng ngay khi phân tích và thiết kế nên phát hiện sớm yêu cầu mơ hồ hoặc mâu thuẫn; tuy nhiên giới hạn cố hữu là **thực thi chạy phần mềm vẫn bị dồn về cuối**, ít phản hồi sản phẩm chạy thật cho người dùng và rất cứng nhắc khi yêu cầu biến động.
+
+          **Phân tích hai mặt của V-Model:**
+          - **Ưu điểm của việc chuẩn bị test sớm:**
+            - *Phát hiện lỗi sớm trên giấy (Defect Prevention):* Khi QA viết ca test UAT/System ngay lúc đọc SRS, mọi lỗ hổng logic, thiếu trường hợp biên hay yêu cầu không kiểm thử được bị phát hiện trước khi tốn công code.
+            - *Chủ động môi trường & dữ liệu test:* Có đủ thời gian chuẩn bị dữ liệu giả lập, môi trường phần cứng hoặc tài khoản sandbox đối tác trước ngày code xong.
+          - **Giới hạn cố hữu của V-Model:**
+            - *Phản hồi muộn từ phần mềm chạy thật:* Khách hàng chỉ thấy sản phẩm thực tế ở giai đoạn cuối (UAT); nếu giả định nghiệp vụ sai ngay từ đầu, toàn bộ mã nguồn và test case nhánh trái–phải đều phải sửa lại.
+            - *Không phù hợp sản phẩm đổi mới liên tục:* Chi phí cập nhật đồng bộ hai nhánh chữ V rất nặng nề nếu backlog thay đổi hằng tuần.
+
+          **Ví dụ minh họa ngắn:**
+          - *Điểm mạnh:* Khi thiết kế `REQ-10: Khóa tài khoản sau 5 lần sai mật khẩu`, việc viết UAT sớm giúp phát hiện ngay câu hỏi bị thiếu: *"Khóa trong bao lâu? Admin có mở khóa thủ công được không?"* trước khi lập trình.
+          - *Giới hạn:* Nếu tới pha UAT khách hàng đổi sang xác thực OTP không dùng mật khẩu, cả SRS, HLD, LLD, code lẫn 4 tầng test case đều phải làm lại.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đừng nói V-Model là "lỗi thời hoàn toàn" — trong lĩnh vực **y tế, hàng không, ô tô (ISO 26262), ngân hàng lõi**, khả năng truy vết kiểm chứng chặt chẽ của V-Model vẫn là yêu cầu bắt buộc (thường được kết hợp thêm mô phỏng/tích hợp sớm để giảm nhược điểm phản hồi muộn).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh Waterfall và V-Model về sự chú trọng truy vết yêu cầu, chuẩn bị kiểm thử và xử lý thay đổi như thế nào?"
+        knowledge: "Đối chiếu Waterfall và V-Model: cùng thuộc dòng tuần tự tuyến tính kém linh hoạt với thay đổi muộn, nhưng V-Model ràng buộc chặt việc lập kế hoạch test song song từng cấp thiết kế và nhấn mạnh truy vết xác minh/xác nhận."
+        answer: |
+          **Trả lời trực diện:** Waterfall và V-Model cùng thuộc họ **mô hình tuần tự dự báo (predictive/sequential)** và đều kém linh hoạt trước thay đổi muộn, nhưng **V-Model nâng cấp kiểm soát chất lượng** bằng cách ràng buộc lập kế hoạch kiểm thử song song với từng pha thiết kế và nhấn mạnh **ma trận truy vết xác minh/xác nhận (Verification & Validation)**.
+
+          **Bảng so sánh Waterfall vs V-Model:**
+
+          | Tiêu chí | Waterfall | V-Model |
+          | :--- | :--- | :--- |
+          | **Vị trí hoạt động Test** | Một pha riêng biệt nằm sau pha Coding; kế hoạch test thường lập muộn hơn | Chuẩn bị kế hoạch & ca test **song song** ở nhánh trái ứng với từng cấp thiết kế |
+          | **Truy vết yêu cầu (Traceability)** | Có thể có ở mức tổng quát qua tài liệu | **Ràng buộc chặt qua RTM** (nối từng yêu cầu/kiến trúc tới từng cấp Unit/Integration/System/UAT) |
+          | **Phân biệt Verification & Validation** | Thường gộp chung vào pha Verification | Tách rõ từng cấp kiểm chứng kỹ thuật (Unit/Integration/System) và xác nhận nghiệp vụ (UAT) |
+          | **Khả năng xử lý thay đổi muộn** | Kém — phải qua CCB sửa hàng loạt pha | Kém tương đương (thậm chí tốn công sửa thêm bộ test case đi kèm nếu đổi đặc tả) |
+          | **Phù hợp tốt nhất** | Dự án ổn định, yêu cầu rõ, độ phức tạp kiểm thử trung bình | Hệ thống **an toàn trọng yếu / tuân thủ kiểm toán cao** cần bằng chứng test đầy đủ |
+
+          **Ví dụ quyết định thực tế:**
+          - *Website giới thiệu sự kiện nội bộ 3 tháng, yêu cầu cố định:* Waterfall nhẹ nhàng là đủ.
+          - *Phần mềm thiết bị đo lường y tế hoặc lõi thanh toán liên ngân hàng:* Chọn **V-Model** vì cơ quan kiểm định yêu cầu bằng chứng truy vết từng yêu cầu tới từng biên bản test.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Khi được hỏi điểm giống nhau, hãy nhấn mạnh cả hai đều **giả định yêu cầu có thể chốt sớm** và **bàn giao giá trị chạy được cho người dùng cuối ở cuối dự án** — đó là lý do cả hai đều gặp rủi ro nếu yêu cầu thị trường thay đổi nhanh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phát triển Lặp (Iterative) và Tăng dần (Incremental)"
+    questions:
+      - index: 0
+        question: "Khi dùng mô hình iterative, bạn sẽ xác định mục tiêu học hỏi và phần giải pháp cần cải tiến ở mỗi vòng lặp ra sao?"
+        knowledge: "Bản chất tinh chỉnh dần của Iterative Development: mỗi vòng lặp đặt câu hỏi/giả thuyết cần kiểm chứng (trải nghiệm người dùng, hiệu năng, kiến trúc) và thu thập phản hồi từ bản chạy thử để sửa đổi giải pháp ở vòng sau."
+        answer: |
+          **Trả lời trực diện:** Trong mô hình **Iterative (Lặp)**, mỗi vòng lặp không chỉ là "chia nhỏ việc để làm tuần tự" mà phải bắt đầu bằng một **mục tiêu học hỏi (learning goal / giả thuyết rủi ro)** cụ thể — dựng bản chạy thử có chủ đích, thu thập phản hồi thực tế và xác định rõ **phần giải pháp nào cần sửa đổi/tinh chỉnh** ở vòng kế tiếp.
+
+          **Cách xác định mục tiêu học hỏi cho từng Iteration:**
+          - **Đặt giả thuyết cần kiểm chứng sớm:** Xác định câu hỏi chưa chắc chắn nhất ở thời điểm hiện tại (ví dụ: *luồng tìm kiếm mới có dễ dùng không? Thuật toán gợi ý có đạt p95 < 200ms không? Kiến trúc event-driven có xử lý được trùng lặp không?*).
+          - **Khoanh vùng độ trung thực (Fidelity) phù hợp:** Vòng đầu chỉ cần bản thô (wireframe chạy được / dữ liệu mẫu) để kiểm chứng luồng nghiệp vụ; các vòng sau mới tinh chỉnh giao diện, tối ưu hiệu năng và xử lý trường hợp biên.
+          - **Xác định rõ đầu ra để đánh giá:** Trước khi bắt đầu vòng lặp, định nghĩa rõ điều kiện để đánh giá sau vòng lặp (kịch bản demo với người dùng, chỉ số benchmark hoặc lỗi kiến trúc cần triệt tiêu).
+
+          **Ví dụ minh họa chuỗi 3 vòng lặp tinh chỉnh tính năng tìm kiếm:**
+          - *Iteration 1 (Khả dụng luồng):* Chạy tìm kiếm cơ bản `LIKE` trên 1 bộ lọc → Người dùng thử phản hồi thiếu lọc theo khoảng giá và từ khóa không dấu.
+          - *Iteration 2 (Đúng hướng & Tốc độ):* Chuyển sang bộ lọc đa điều kiện + Elasticsearch tiếng Việt → Đo thấy p95 = 120ms, kết quả sát nhu cầu.
+          - *Iteration 3 (Hoàn thiện sản phẩm):* Tinh chỉnh UI gợi ý tự động, cache truy vấn nóng và xử lý lỗi biên.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều nhóm gọi quy trình của mình là Iterative nhưng mỗi vòng lặp chỉ code phần việc mới mà **không bao giờ quay lại sửa/tinh chỉnh phần đã làm ở vòng trước** dựa trên phản hồi — đó chỉ là chia nhỏ việc, không phải Iterative thực thụ!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá kết quả một iteration để quyết định giữ, thay đổi hay bỏ một giả định thiết kế như thế nào?"
+        knowledge: "Cơ chế review cuối vòng lặp dựa trên bằng chứng đo lường (benchmark, phản hồi người dùng thử, tỷ lệ lỗi/độ phức tạp bảo trì) so sánh với tiêu chí thành công đặt ra để pivot hay tiếp tục mở rộng."
+        answer: |
+          **Trả lời trực diện:** Cuối mỗi iteration, việc quyết định **giữ nguyên, điều chỉnh hay loại bỏ (pivot)** một giả định thiết kế phải dựa trên **bằng chứng đo lường khách quan** (chỉ số hiệu năng/sử dụng, phản hồi người dùng thực tế, tỷ lệ lỗi và độ phức tạp bảo trì) đối chiếu với **tiêu chí thành công đã đặt ra trước khi bắt đầu vòng lặp**, thay vì bảo vệ theo cảm tính.
+
+          **Khung ra quyết định 3 lựa chọn (Persevere – Refine – Pivot):**
+          - **Giữ nguyên (Persevere):** Giả định thiết kế đạt hoặc vượt ngưỡng mục tiêu (ví dụ thông lượng đạt ≥ 2.000 msg/s, người dùng hoàn thành tác vụ trong < 30 giây mà không cần hướng dẫn, code dễ mở rộng).
+          - **Tinh chỉnh (Refine):** Hướng kiến trúc/UX đúng bản chất nhưng còn vướng điểm nghẽn cục bộ (ví dụ thêm index/cache để hạ độ trễ, hoặc sửa vị trí nút bấm dựa trên góp ý review).
+          - **Thay đổi / Loại bỏ (Pivot):** Bằng chứng thực nghiệm chứng minh giả định ban đầu sai hoặc chi phí sửa chữa quá cao (ví dụ thử dùng đồng bộ 2-phase commit qua nhiều microservice gây nghẽn toàn cục → loại bỏ chuyển sang Saga bất đồng bộ).
+
+          **Ví dụ minh họa ngắn bảng đánh giá cuối Iteration:**
+          ```text
+          Giả định vòng 2: Dùng SQL JOIN trực tiếp trên 50 triệu bản ghi cho báo cáo real-time (Mục tiêu: p95 <= 500ms).
+          Kết quả đo thực tế: p95 = 4.2s, CPU DB chạm 95% -> VI PHẠM NGƯỠNG!
+          Quyết định: BỎ giả định query trực tiếp -> Pivot sang Read Model tổng hợp trước (Materialized View / CQRS) ở vòng 3.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thiên kiến xác nhận (Confirmation Bias):** Nếu không đặt trước ngưỡng thành công (pass/fail criteria) trước khi chạy thử, nhóm thường có xu hướng "châm chước" cho thiết kế mình tự làm dù số liệu cho thấy nó không ổn.
+          - Không xem việc loại bỏ một thiết kế thử nghiệm ở Iteration 1–2 là "thất bại lãng phí" — đó chính là giá trị tiết kiệm của Iterative trước khi xây toàn hệ thống trên nền móng sai.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt iterative development với incremental development qua cách hệ thống được hoàn thiện và chuyển giao như thế nào?"
+        knowledge: "Phân biệt hai trục tiến hóa: Iterative là làm lại/tinh chỉnh nhiều lần một giải pháp từ thô tới hoàn hảo để giảm rủi ro đúng hướng, còn Incremental là chia sản phẩm thành từng phần hoàn chỉnh nối tiếp nhau để giao giá trị sớm."
+        answer: |
+          **Trả lời trực diện:** **Iterative** phát triển bằng cách **tinh chỉnh lại nhiều lần** một giải pháp tổng thể từ bản thô tới bản hoàn thiện nhằm **giảm rủi ro làm sai hướng**; trong khi **Incremental** phát triển bằng cách **chia sản phẩm thành các phần hoàn chỉnh nối tiếp nhau** để **giao giá trị sử dụng sớm** cho người dùng sau mỗi phần.
+
+          **Bảng so sánh trực diện hai trục tiến hóa:**
+
+          | Tiêu chí | Iterative Development (Lặp tinh chỉnh) | Incremental Development (Tăng dần từng phần) |
+          | :--- | :--- | :--- |
+          | **Cách hoàn thiện sản phẩm** | Phác thảo cả bức tranh từ thô → sửa/nâng cấp chi tiết qua từng vòng | Hoàn thiện từng mảnh ghép (mảnh 1 chạy xong → ghép thêm mảnh 2, mảnh 3) |
+          | **Mục tiêu trọng tâm** | **Học hỏi & giảm rủi ro sai giải pháp** ("build the right thing") | **Giao giá trị sớm & thu hồi vốn nhanh** ("deliver value early") |
+          | **Cách chuyển giao** | Mỗi vòng là một phiên bản tinh chỉnh tốt hơn của bản trước | Mỗi phần (increment) bổ sung thêm năng lực mới hoàn chỉnh |
+          | **Ví dụ ẩn dụ (Vẽ tranh)** | Phác nét chì toàn bộ → lên màu thô → tô chi tiết ánh sáng | Vẽ xong hoàn hảo phần đầu → vẽ tiếp phần thân → vẽ nền |
+
+          **Ví dụ minh họa trên dự án E-commerce:**
+          - *Thuần Iterative:* Dựng toàn bộ luồng mua hàng mức thô ở vòng 1 (chỉ 1 sản phẩm, chưa đẹp) → vòng 2 sửa UX giỏ hàng & tìm kiếm → vòng 3 tối ưu thanh toán và giao diện hoàn chỉnh.
+          - *Thuần Incremental:* Increment 1 ra mắt trọn vẹn tính năng Xem danh mục sản phẩm (chưa có mua); Increment 2 thêm trọn vẹn Giỏ hàng + Thanh toán; Increment 3 thêm Quản lý hoàn trả.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Trên thực tế, các quy trình hiện đại (như Scrum, XP, Unified Process) thường **kết hợp cả hai** (*Iterative & Incremental*): vừa giao từng phần giá trị nhỏ chạy được (Incremental), vừa cải tiến/tinh chỉnh lại phần đã giao dựa trên phản hồi người dùng ở các vòng sau (Iterative).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi giao một increment nhỏ, bạn sẽ xác định những chức năng tối thiểu nào tạo ra giá trị dùng được cho người nhận?"
+        knowledge: "Kỹ thuật cắt lát cắt dọc (Vertical Slice / Minimum Viable Increment): chọn luồng nghiệp vụ khép kín từ giao diện đến lưu trữ đáp ứng một mục tiêu người dùng hoàn chỉnh thay vì bàn giao từng tầng kỹ thuật rời rạc."
+        answer: |
+          **Trả lời trực diện:** Để một increment nhỏ tạo ra giá trị thực sự dùng được cho người nhận, phải chọn chức năng theo kỹ thuật **cắt lát cắt dọc (Vertical Slice / Minimum Viable Increment)** — đi xuyên qua đủ mọi tầng kỹ thuật (UI → API → Logic → Database) cho **một luồng nghiệp vụ khép kín** thay vì bàn giao từng tầng ngang rời rạc (chỉ xong DB hoặc chỉ xong màn hình).
+
+          **Tiêu chí xác định lát cắt dọc tạo giá trị (INVEST / Walking Slice):**
+          1. **End-to-End Usable:** Người dùng thực hiện được trọn vẹn ít nhất một hành động nghiệp vụ có ý nghĩa (ví dụ: tạo và xem lại được một đơn nghỉ phép) chứ không phải "đã xong 100% bảng CSDL".
+          2. **Độc lập kiểm chứng được:** Có dữ liệu đầu vào/đầu ra thật, chạy qua được acceptance test và có thể demo ngay với khách hàng.
+          3. **Loại bỏ râu ria ở Increment đầu:** Chừa lại các tính năng phụ trợ (xuất Excel, lọc nâng cao, gửi email đẹp) sang các increment tiếp theo.
+
+          **Ví dụ cắt lát cắt dọc vs lát cắt ngang cho tính năng Thanh toán:**
+          - *Cắt ngang (SAI — không có giá trị dùng được):* Increment 1 làm xong toàn bộ UI các cổng thanh toán (chưa lưu DB); Increment 2 làm toàn bộ API + DB (khách hàng vẫn chưa dùng được gì ở Increment 1!).
+          - *Cắt dọc (ĐÚNG):*
+            - **Increment 1:** Thanh toán thành công bằng **1 phương thức (Thẻ nội địa)** từ màn hình checkout → gọi cổng → lưu DB → hiện trang xác nhận.
+            - **Increment 2:** Bổ sung **Ví MoMo & mã giảm giá** trên cùng luồng đó.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kỹ thuật phổ biến:** Nhóm kỹ sư backend hay thích bàn giao "Increment 1: Xây xong toàn bộ Microservice A + Kafka", nhưng dưới góc độ người nhận nghiệp vụ, đó vẫn là **0% giá trị sử dụng** cho tới khi nối thông ít nhất một luồng nghiệp vụ end-to-end.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lập kế hoạch kiến trúc để các increment có thể mở rộng dần mà không phải viết lại toàn bộ nền tảng ra sao?"
+        knowledge: "Nguyên lý Evolutionary Architecture và Walking Skeleton: dựng khung xương kiến trúc tối thiểu với ranh giới mô-đun rõ ràng, hợp đồng mở rộng được và tái cấu trúc liên tục thay vì thiết kế cứng toàn bộ trước hoặc bỏ qua kiến trúc."
+        answer: |
+          **Trả lời trực diện:** Để các increment mở rộng mượt mà mà không phải đập đi xây lại nền tảng, cần kết hợp thiết kế **Walking Skeleton (khung xương chạy xuyên suốt tối thiểu)** ngay từ đầu với **Kiến trúc tiến hóa (Evolutionary Architecture)**: khóa chặt ranh giới mô-đun/API contract, trì hoãn chi tiết cài đặt cụ thể và **tái cấu trúc liên tục (continuous refactoring)** kèm bộ test tự động.
+
+          **4 nguyên tắc kiến trúc cho phát triển tăng dần:**
+          - **1. Dựng Walking Skeleton ở Increment đầu:** Triển khai ngay bộ khung mỏng nhất nối từ UI → API → DB → CI/CD → Monitoring để kiểm chứng sớm hạ tầng, bảo mật và luồng tích hợp tổng thể trước khi nhồi tính năng.
+          - **2. Modularity & Interface Contract:** Giấu chi tiết cài đặt bên sau interface/port rõ ràng (ví dụ tách `PaymentPort`, giữ schema API tương thích ngược) để increment sau mở rộng hoặc thay thế thành phần bên trong mà không làm gãy phần đã chạy.
+          - **3. Trì hoãn quyết định chưa cần thiết (Last Responsible Moment):** Không thiết kế quá đà (over-engineering, ví dụ tách 10 microservice khi mới có 100 user) nhưng vẫn giữ ranh giới module sạch trong Monolith (Modular Monolith) để tách khi cần.
+          - **4. Refactoring liên tục được bảo vệ bởi Test Suite:** Mỗi increment bổ sung tính năng mới phải dọn dẹp cấu trúc code cũ thay vì chắp vá chồng chéo.
+
+          **Ví dụ minh họa ngắn:**
+          - *Increment 1:* Dựng `Modular Monolith` với module `billing` và `order` giao tiếp qua interface Java nội bộ + Flyway migration + CI test.
+          - *Increment 4 (tải tăng riêng cho billing):* Nhờ ranh giới module và interface sạch từ đầu, chỉ cần bóc module `billing` ra service riêng mà không phải viết lại `order`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hai thái cực:** Một bên là **Big Design Up Front (BDUF)** vẽ cứng mọi chi tiết 6 tháng trước khi code (dễ sai khi yêu cầu đổi); bên kia là **"No Design"** code đại không kiến trúc (tới Increment 5 thì rối như tơ vò phải viết lại từ đầu). Điểm cân bằng chính là *Just-Enough Architecture + Continuous Refactoring*.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi mỗi increment phụ thuộc dữ liệu từ increment trước, bạn sẽ xác định thứ tự tích hợp và các kiểm thử cần thiết như thế nào?"
+        knowledge: "Lập lịch ưu tiên theo đồ thị phụ thuộc dữ liệu/luồng nghiệp vụ kết hợp Contract Test và Regression Test tự động (cùng chiến lược di chuyển schema tương thích ngược) để increment mới tích hợp không phá vỡ increment cũ."
+        answer: |
+          **Trả lời trực diện:** Khi các increment phụ thuộc dữ liệu từ increment trước, cần **lập lịch triển khai theo đồ thị phụ thuộc (topological order)** từ luồng sinh dữ liệu gốc tới luồng tiêu thụ, kết hợp **Contract Test**, **Regression Test tự động** và **chiến lược di chuyển schema tương thích ngược (Expand–Contract)** để increment mới tích hợp không phá vỡ dữ liệu hay chức năng cũ.
+
+          **Cơ chế kiểm soát tích hợp theo chuỗi phụ thuộc:**
+          - **1. Sắp xếp thứ tự ưu tiên theo luồng dữ liệu:** Increment tạo dữ liệu gốc/master data (ví dụ Tạo hồ sơ khách hàng) đi trước, increment tiêu thụ dữ liệu đó (ví dụ Cấp hạn mức tín dụng, Lập hóa đơn) đi sau; nếu cần làm song song thì dùng **Mock/Seed data đúng schema hợp đồng**.
+          - **2. Di chuyển Schema an toàn (Backward-compatible DB Migration):** Dùng Flyway/Liquibase theo mẫu **Expand → Migrate → Contract** (chỉ thêm cột/bảng mới nullable hoặc giữ cột cũ song song trong giai đoạn chuyển tiếp, tuyệt đối không đổi tên/xóa thẳng cột mà increment trước đang đọc).
+          - **3. Bảo vệ bằng 2 tầng Test tự động:**
+            - **Contract Test:** Xác nhận payload dữ liệu mà Increment 1 xuất ra vẫn khớp đúng kỳ vọng của Increment 2.
+            - **Automated Regression Suite:** Chạy lại toàn bộ test của các increment trước trên dữ liệu đã migrate mỗi khi ghép increment mới.
+
+          **Ví dụ minh họa ngắn (Increment 1: Orders → Increment 2: Loyalty Points):**
+          ```sql
+          -- Increment 2 cần thêm cột points_earned vào bảng orders của Increment 1:
+          -- ĐÚNG (tương thích ngược): thêm cột mới có DEFAULT 0 để code Increment 1 chưa biết cột này vẫn chạy bình thường!
+          ALTER TABLE orders ADD COLUMN points_earned INT NOT NULL DEFAULT 0;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phụ thuộc vòng (Circular Dependency):** Nếu Increment A cần dữ liệu B và B lại cần dữ liệu A ở trạng thái chưa hoàn chỉnh, phải tách chung một thực thể lõi tối thiểu ở Increment 0 (Walking Skeleton) hoặc dùng event bất đồng bộ tách rời phụ thuộc trực tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt hoàn thành một increment đã kiểm thử với việc đưa increment ấy ra môi trường sử dụng thực tế ra sao?"
+        knowledge: "Phân biệt Potentially Shippable Increment (đạt Definition of Done ở môi trường staging/test) với Release/Deployment thực tế (kèm yếu tố sẵn sàng vận hành, đào tạo người dùng, migration dữ liệu, feature flag và kế hoạch rollback)."
+        answer: |
+          **Trả lời trực diện:** Hoàn thành một increment đã kiểm thử (**Potentially Shippable Increment**) mới chỉ chứng minh phần mềm đạt chuẩn chất lượng kỹ thuật trên môi trường test/staging; còn đưa ra **môi trường sử dụng thực tế (Production Release)** đòi hỏi thêm yếu tố **sẵn sàng vận hành, chuyển đổi dữ liệu thật, đào tạo người dùng, kế hoạch rollback và kiểm soát rủi ro phát hành**.
+
+          **Bảng phân biệt Potentially Shippable Increment vs Production Release:**
+
+          | Tiêu chí | Hoàn thành Increment (Đạt DoD / Staging) | Đưa vào sử dụng thực tế (Production Release) |
+          | :--- | :--- | :--- |
+          | **Chất lượng mã & Test** | Pass Unit, Integration, UAT trên dữ liệu test | Đã kiểm chứng cả **load/security** và tương thích dữ liệu thật |
+          | **Dữ liệu & Hạ tầng** | Chạy trên DB thử nghiệm nhỏ | Có kịch bản **migration dữ liệu production**, backup, scaling & alerting |
+          | **Sẵn sàng nghiệp vụ** | PO duyệt màn hình demo | Có **tài liệu hướng dẫn, đào tạo CSKH/người dùng**, truyền thông thay đổi |
+          | **An toàn phát hành** | Không cần bật/tắt tính năng cho user thật | Có **Feature Flag / Canary Rollout** và **kế hoạch Rollback** trong < 5 phút |
+
+          **Ví dụ tình huống thực tế:**
+          - Đội phát triển hoàn thành trọn vẹn và kiểm thử xong Increment *"Giao diện thanh toán mới"* vào tuần thứ 4 (đạt trạng thái Potentially Shippable), nhưng bộ phận vận hành quyết định **chưa release ngay** vào dịp Black Friday mà giữ sau Feature Flag để bật dần cho 5% người dùng vào tuần sau khi đã sẵn sàng đội hỗ trợ.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn (Release vs Deployment):** Ngay cả khi đã deploy code lên server production (nằm sau Feature Flag chưa bật), sản phẩm vẫn chưa thực sự "release" tới người dùng cuối — tách bạch **Deployment (kỹ thuật)** và **Release (nghiệp vụ)** giúp giảm cực mạnh áp lực ngày phát hành.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Mô hình Spiral và đánh đổi quản lý rủi ro"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao Spiral được xem là mô hình hướng rủi ro thay vì chỉ là nhiều vòng lặp lặp lại như thế nào?"
+        knowledge: "Đặc trưng cốt lõi của Spiral (Barry Boehm): mỗi vòng xoắn ốc được dẫn dắt bởi bước đánh giá và triệt tiêu các rủi ro lớn nhất bằng phương án kiểm chứng phù hợp (prototype, mô phỏng, phân tích) trước khi cam kết nguồn lực."
+        answer: |
+          **Trả lời trực diện:** Khác với mô hình lặp thông thường vốn xoay vòng theo danh sách tính năng, mô hình **Spiral (Xoắn ốc – Barry Boehm)** đặt **quản lý rủi ro làm trục điều hướng trung tâm**: ở đầu mỗi vòng xoắn ốc, nhóm phải nhận diện rủi ro lớn nhất hiện tại (kỹ thuật, hiệu năng, chi phí, yêu cầu) và thực hiện biện pháp triệt tiêu (prototype, mô phỏng, benchmark) trước khi cam kết nguồn lực phát triển tiếp.
+
+          **Tại sao Spiral là "Risk-Driven" chứ không phải "Feature-Driven Loop":**
+          - **Ưu tiên theo mức độ rủi ro:** Ở mô hình Iterative/Agile thông thường, nhóm thường chọn việc theo *giá trị kinh doanh cao nhất*; trong Spiral, nếu có một rủi ro kỹ thuật có thể làm sập cả dự án (ví dụ công nghệ xử lý ảnh y tế chưa rõ độ chính xác), vòng xoắn ốc tiếp theo **bắt buộc giải quyết rủi ro đó trước** bất kể chưa có giao diện người dùng hoàn chỉnh.
+          - **Chiến lược giải pháp linh hoạt theo từng vòng:** Nhờ phân tích rủi ro ở mỗi vòng, Spiral có thể chọn dựng **throwaway prototype** ở vòng 1 (khi rủi ro UX cao), chạy **benchmark/simulation** ở vòng 2 (khi rủi ro hiệu năng cao), rồi áp dụng **Waterfall/V-Model** ở vòng 3–4 khi mọi rủi ro lớn đã được triệt tiêu.
+
+          **Ví dụ minh họa ngắn:**
+          - *Vòng 1 (Rủi ro pháp lý & hiệu năng mã hóa):* Không viết UI; chỉ làm mô phỏng benchmark thuật toán mã hóa trên dữ liệu 1 triệu bản ghi để chứng minh đáp ứng quy định kiểm định.
+          - *Vòng 2 (Rủi ro trải nghiệm bác sĩ):* Làm UI prototype click thử cho bác sĩ đánh giá trước khi code thật.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiểu nhầm:** Nhiều người nhầm Spiral chỉ đơn giản là *"Waterfall lặp lại nhiều lần"* — điểm cốt lõi biến nó thành Spiral là **góc phần tư đánh giá & triệt tiêu rủi ro tường minh** và **cam kết đi tiếp (Go/No-Go)** ở cuối mỗi vòng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong một vòng Spiral, bạn sẽ xác định mục tiêu, phương án, rủi ro và bước kiểm chứng trước khi quyết định vòng tiếp theo ra sao?"
+        knowledge: "Bốn góc phần tư của một vòng Spiral: (1) Xác định mục tiêu/ràng buộc/phương án thay thế; (2) Đánh giá rủi ro và thực hiện kiểm chứng/prototype; (3) Phát triển và xác minh sản phẩm của vòng; (4) Đánh giá kết quả với các bên và lập kế hoạch vòng kế."
+        answer: |
+          **Trả lời trực diện:** Mỗi vòng trong mô hình Spiral đi qua đúng **4 góc phần tư (quadrants)** tuần tự theo chiều xoắn ốc mở rộng: **(1) Xác định mục tiêu & phương án → (2) Đánh giá & giảm thiểu rủi ro → (3) Phát triển & kiểm chứng → (4) Đánh giá kết quả và lập kế hoạch vòng kế tiếp**.
+
+          **Chi tiết hành động trong 4 góc phần tư của một vòng Spiral:**
+          1. **Quadrant 1 — Xác định mục tiêu, ràng buộc & phương án (Determine Objectives, Alternatives, Constraints):** Chốt mục tiêu riêng của vòng này (chức năng, hiệu năng, chi phí), các ràng buộc bắt buộc và liệt kê các phương án thiết kế/công nghệ thay thế.
+          2. **Quadrant 2 — Đánh giá & Triệt tiêu rủi ro (Evaluate Alternatives, Identify & Resolve Risks):** Phân tích rủi ro của từng phương án và chọn kỹ thuật kiểm chứng rẻ nhất để dập rủi ro đó (làm **Prototype**, mô phỏng tải, POC, phân tích chi phí).
+          3. **Quadrant 3 — Phát triển & Xác minh sản phẩm vòng hiện tại (Develop & Verify Next-Level Product):** Sau khi rủi ro chính đã được kiểm soát, xây dựng và kiểm thử phần sản phẩm tương ứng (từ kiến trúc khung tới các mô-đun hoàn chỉnh).
+          4. **Quadrant 4 — Review & Lập kế hoạch vòng kế (Review & Plan Next Phase):** Các bên liên quan nghiệm thu kết quả vòng hiện tại, ra quyết định **Go / Pivot / Stop** và chốt phạm vi cho vòng xoắn ốc tiếp theo.
+
+          **Ví dụ minh họa nhanh 1 vòng Spiral cho hệ thống IoT thu thập dữ liệu xe:**
+          - *Q1:* Mục tiêu xử lý 50.000 msg/giây; 2 phương án: Kafka vs MQTT Broker trực tiếp vào DB.
+          - *Q2:* Rủi ro nghẽn ghi DB → làm POC load test 2 ngày xác nhận MQTT ghi thẳng DB chết nghẽn, Kafka + batch insert chịu tải tốt.
+          - *Q3:* Code pipeline ingest bằng Kafka và viết integration test xác minh không mất gói tin.
+          - *Q4:* Stakeholder duyệt kết quả load test → quyết định mở vòng kế tiếp cho module cảnh báo sự cố.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy vận hành:** Nếu bỏ qua bước **Q4 (Review & Go/No-Go)** và mặc định luôn đi tiếp vòng sau dù rủi ro chưa giải quyết xong, dự án vẫn trượt dài và cháy ngân sách như thường.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi lựa chọn công nghệ mới chưa được kiểm chứng, bạn sẽ dùng prototype trong Spiral để giảm rủi ro cụ thể nào?"
+        knowledge: "Mục tiêu của Architectural/Technical Spike Prototype trong Spiral: kiểm chứng sớm tính khả thi tích hợp, thông lượng/độ trễ dưới tải, giới hạn bản quyền/bảo mật hoặc năng lực đội ngũ trước khi đưa vào kiến trúc chính."
+        answer: |
+          **Trả lời trực diện:** Khi đứng trước một công nghệ mới chưa được kiểm chứng, **Technical / Architectural Spike Prototype** trong vòng Spiral được dùng để **kiểm chứng thực nghiệm các rủi ro kỹ thuật định lượng** — như tính khả thi tích hợp, thông lượng/độ trễ dưới tải thật, giới hạn bản quyền/chi phí ẩn, và đường cong học tập của đội ngũ — trước khi đưa công nghệ đó vào kiến trúc chính thức.
+
+          **4 nhóm rủi ro cụ thể cần dùng Prototype kiểm chứng:**
+          1. **Rủi ro hiệu năng & khả năng mở rộng:** Liệu thư viện/CSDL mới (ví dụ chuyển từ PostgreSQL sang Vector DB hay dùng thư viện xuất PDF mới) có đạt độ trễ SLA dưới kích thước dữ liệu thật không?
+          2. **Rủi ro tích hợp & tương thích:** Công nghệ mới có chạy ổn với hệ thống xác thực, mạng nội bộ/proxy, phiên bản JDK và pipeline CI hiện có của doanh nghiệp không?
+          3. **Rủi ro tính năng biên & lỗi ẩn:** Các trường hợp khó nhất (ví dụ file tiếng Việt có dấu nặng, dữ liệu Unicode, giao dịch lỗi nửa chừng) có bị thư viện mới xử lý hỏng không?
+          4. **Rủi ro chi phí & năng lực đội:** Chi phí cấp phép/API thực tế khi chạy tải cao ra sao và đội ngũ mất bao lâu để làm chủ công nghệ?
+
+          **Ví dụ minh họa ngắn một Spike Prototype có kiểm chứng:**
+          - *Rủi ro:* Đội dự định dùng thư viện mới để chuyển DOCX → PDF trên server Linux thay vì LibreOffice.
+          - *Spike Prototype (3 ngày):* Chạy thử đúng 20 mẫu hợp đồng phức tạp nhất (có bảng lồng, font tiếng Việt, chữ ký) → phát hiện thư viện mới mất font tiếng Việt và vỡ bảng gộp ô → **loại bỏ ngay ở vòng 1** trước khi viết hệ thống xung quanh nó!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Prototype thành Code Production" (Throwaway vs Evolutionary):** Spike Prototype được viết nhanh để **học hỏi và kiểm chứng rủi ro** (thường bỏ qua xử lý lỗi đầy đủ, bảo mật, code sạch). Bẫy nguy hiểm nhất là sếp thấy prototype chạy được liền ép đưa thẳng lên production thay vì viết lại tử tế trên kiến trúc chính!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đặt tiêu chí nào để biết một rủi ro trọng yếu đã được giảm đủ trước khi cam kết triển khai quy mô lớn?"
+        knowledge: "Khái niệm ngưỡng chấp nhận rủi ro (risk threshold / exit condition): xác định bằng chứng định lượng (ví dụ kết quả load test đạt SLA, POC chạy qua kịch bản biên thực tế) để chuyển sang giai đoạn xây dựng toàn diện."
+        answer: |
+          **Trả lời trực diện:** Để biết một rủi ro trọng yếu đã giảm đủ trước khi cam kết triển khai quy mô lớn, phải định nghĩa từ đầu **ngưỡng chấp nhận rủi ro bằng bằng chứng định lượng (Quantitative Exit Condition / Risk Threshold)** gắn với kịch bản thực tế cao hơn tải dự kiến, thay vì kết luận cảm tính *"chạy thử trên máy dev thấy ổn"*.
+
+          **Cách thiết lập tiêu chí "rủi ro đã được triệt tiêu đủ":**
+          - **Rủi ro hiệu năng/tải:** Đạt mục tiêu SLA kèm hệ số an toàn trên dữ liệu tương đương production (ví dụ: không chỉ test 100 bản ghi, phải chạy soak test với `2x` tải đỉnh trong 2 giờ mà `p99 < 400ms`, không memory leak, error rate `< 0.1%`).
+          - **Rủi ro tích hợp đối tác:** Chạy thông suốt các kịch bản lỗi thật trên môi trường sandbox của đối tác (timeout, retry trùng lặp idempotency, sai chữ ký webhook), không chỉ chạy happy-path.
+          - **Rủi ro nghiệp vụ/UX:** Tỷ lệ người dùng thật hoàn thành tác vụ chính trong thử nghiệm đạt ≥ ngưỡng mục tiêu (ví dụ ≥ 90% không cần hỗ trợ).
+          - **Rủi ro bảo mật/tuân thủ:** Vượt qua rà soát threat model / pentest sơ bộ với 0 lỗ hổng Critical/High chưa có phương án khắc phục.
+
+          **Ví dụ minh họa ngắn tiêu chí thoát rủi ro cho hệ thống thanh toán:**
+          ```text
+          Rủi ro: Cổng thanh toán mới không chịu được lưu lượng giờ cao điểm Flash Sale.
+          Tiêu chí thoát (Exit Condition): Chạy Load Test mô phỏng 1.500 TPS liên tục trong 30 phút:
+            [x] Tỷ lệ giao dịch thành công >= 99.9%
+            [x] p95 response time <= 800ms
+            [x] Không có double-charge khi mô phỏng ngắt mạng giữa chừng
+          -> Đạt cả 3 điều kiện mới ký duyệt cam kết chuyển sang xây dựng quy mô lớn!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đánh giá rủi ro trên "dữ liệu đồ chơi":** Một POC chạy mượt trên 50 dòng dữ liệu giả thường sụp đổ hoàn toàn khi đưa vào 5 triệu dòng có phân bố dữ liệu lệch (data skew) của production.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh chi phí quản lý rủi ro của Spiral với lợi ích kỳ vọng cho một dự án nhỏ, ít bất định như thế nào?"
+        knowledge: "Overhead quản trị của Spiral (đòi hỏi chuyên gia phân tích rủi ro, tài liệu đánh giá qua từng vòng xoắn ốc và review chính thức): dễ gây lãng phí thời gian/chi phí với dự án nhỏ, rủi ro thấp và phạm vi đã quen thuộc."
+        answer: |
+          **Trả lời trực diện:** Mô hình Spiral mang theo **chi phí quản trị (overhead) rất cao** — đòi hỏi chuyên gia đánh giá rủi ro, lập tài liệu phân tích phương án, dựng prototype và họp review cổng qua từng vòng — nên với **dự án nhỏ, ít bất định và đã quen thuộc công nghệ**, chi phí quản lý rủi ro này sẽ vượt xa lợi ích mang lại và làm chậm tiến độ một cách lãng phí.
+
+          **So sánh chi phí quản trị vs lợi ích kỳ vọng:**
+
+          | Tiêu chí | Dự án lớn, rủi ro cực cao (Phù hợp Spiral) | Dự án nhỏ, ít bất định (Không hợp Spiral) |
+          | :--- | :--- | :--- |
+          | **Thiệt hại nếu chọn sai kiến trúc** | Hàng trăm nghìn USD, hủy hợp đồng, nguy cơ an toàn | Thấp — sửa mất vài ngày công |
+          | **Chi phí chuyên gia & hồ sơ rủi ro** | Chiếm tỷ lệ nhỏ (~5–10%) so với tổng ngân sách lớn | Chiếm tỷ lệ quá lớn (~30–50% thời gian), đội làm tài liệu nhiều hơn code |
+          | **Tính cần thiết của prototype nhiều vòng** | Rất cần vì công nghệ/nghiệp vụ chưa từng làm | Thừa thãi vì bài toán CRUD/nghiệp vụ đã quá quen thuộc |
+
+          **Ví dụ tình huống thực tế:**
+          - *Xây ứng dụng quản lý đặt phòng họp nội bộ cho công ty 100 người (dùng stack Spring Boot + React đã thuần thục):* Áp dụng Spiral 4 góc phần tư cho từng vòng sẽ tốn vài tuần họp phân tích rủi ro cho những thứ không có rủi ro! Thay vào đó chỉ cần **Iterative/Incremental nhẹ (Scrum 2 tuần)** hoặc **Waterfall ngắn gọn**.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Spiral ra đời trong bối cảnh các dự án quốc phòng/hàng không/hệ thống doanh nghiệp khổng lồ (TRW/NASA); trong phỏng vấn, luôn nhấn mạnh nguyên tắc **chi phí kiểm soát rủi ro phải nhỏ hơn giá trị rủi ro nó giúp phòng tránh** (*Risk mitigation cost < Expected risk loss*).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lựa chọn giữa iterative, incremental và Spiral khi mức bất định của giải pháp cao nhưng nhu cầu giao giá trị sớm cũng lớn ra sao?"
+        knowledge: "Chiến lược kết hợp quản lý rủi ro kiểu Spiral ở các vòng đầu (spike/prototype giải tỏa rủi ro kiến trúc) rồi chuyển sang nhịp Incremental/Iterative ngắn để liên tục giao tính năng sử dụng được cho người dùng."
+        answer: |
+          **Trả lời trực diện:** Khi dự án vừa có **độ bất định kỹ thuật/giải pháp cao** (đặc trưng của Spiral) vừa cần **giao giá trị sử dụng sớm cho người dùng** (đặc trưng của Incremental), giải pháp tối ưu là **kết hợp Spiral ở các vòng đầu tiên** để giải tỏa các rủi ro kiến trúc/công nghệ lớn nhất bằng Spike/Prototype, sau đó **chuyển sang nhịp Iterative + Incremental ngắn** để liên tục giao từng lát cắt giá trị thật.
+
+          **Lộ trình chuyển pha kết hợp 2 giai đoạn:**
+          1. **Giai đoạn 1 — Khởi tạo hướng rủi ro (Spiral-style Inception / Walking Skeleton, 1–3 vòng ngắn):**
+             - Liệt kê top 2–3 rủi ro chí mạng (ví dụ chọn AI model, cơ chế đồng bộ offline-first, giới hạn băng thông).
+             - Thực hiện Prototype/Spike kiểm chứng nhanh + dựng xong **Walking Skeleton** chạy được luồng cốt lõi đầu tiên.
+          2. **Giai đoạn 2 — Giao giá trị tăng dần & tinh chỉnh (Incremental + Iterative Delivery):**
+             - Khi kiến trúc nền đã vững, chia tính năng thành các **Vertical Slice** ưu tiên theo giá trị kinh doanh.
+             - Mỗi chu kỳ 1–2 tuần đều giao được tính năng chạy thật trên môi trường sử dụng, thu thập phản hồi người dùng để tinh chỉnh ở chu kỳ kế tiếp.
+
+          **Ví dụ minh họa trên dự án Nền tảng Dịch tài liệu AI cho doanh nghiệp:**
+          - *Vòng 1–2 (Spiral):* Giải tỏa 2 rủi ro lớn nhất — độ chính xác giữ bố cục PDF/DOCX và chi phí xử lý đồng thời qua hàng đợi — bằng POC đo thực tế.
+          - *Vòng 3+ (Incremental + Iterative):* Giao ngay tính năng dịch 1 file DOCX ở v1.0 cho nhóm pilot dùng thử → v1.1 thêm Glossary → v1.2 thêm dịch theo lô & dashboard chi phí.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Không để giai đoạn Spiral/Spike kéo dài vô tận (*Analysis Paralysis*); luôn gắn giới hạn timebox cho các spike và buộc phải chạm tới bản chạy thử có người dùng thật nhìn thấy càng sớm càng tốt.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cách tiếp cận thích ứng, phản hồi ngắn và yêu cầu kiểm toán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cách tiếp cận thích ứng khác kế hoạch tuần tự về thời điểm xác nhận giả định và điều chỉnh ưu tiên như thế nào?"
+        knowledge: "Sự khác biệt giữa Adaptive (empirical process control: lập kế hoạch cuốn chiếu, kiểm chứng liên tục trên phần mềm chạy được để sắp xếp lại backlog) và Predictive (dựa vào giả định đóng băng sớm ở đầu dự án)."
+        answer: |
+          **Trả lời trực diện:** Cách tiếp cận **Thích ứng (Adaptive)** dựa trên **kiểm soát quy trình thực nghiệm (empirical process control)** — lập kế hoạch cuốn chiếu (rolling-wave), kiểm chứng giả định sớm trên **phần mềm chạy được** rồi mới sắp xếp lại ưu tiên backlog; trong khi kế hoạch **Tuần tự dự báo (Predictive)** cố gắng xác nhận giả định trên tài liệu và đóng băng ưu tiên ngay từ đầu dự án.
+
+          **Bảng so sánh Adaptive vs Predictive:**
+
+          | Tiêu chí | Kế hoạch tuần tự (Predictive / Waterfall) | Tiếp cận thích ứng (Adaptive / Agile) |
+          | :--- | :--- | :--- |
+          | **Thời điểm xác nhận giả định** | Chủ yếu ở cuối dự án (UAT) hoặc qua tài liệu giấy ở đầu dự án | **Liên tục** sau mỗi chu kỳ ngắn (1–2 tuần) trên sản phẩm chạy thật |
+          | **Cơ chế điều chỉnh ưu tiên** | Qua thủ tục Change Request (CCB) vì coi phạm vi là cố định | **Mặc định sắp xếp lại backlog** mỗi chu kỳ dựa trên phản hồi mới nhất |
+          | **Định hướng kế hoạch** | Chi tiết toàn bộ WBS từ đầu tới cuối (*Plan-driven*) | Chi tiết cho chu kỳ gần nhất, thô dần cho tương lai (*Rolling-wave*) |
+          | **Chỉ số thành công cốt lõi** | Bám sát kế hoạch/chi phí/phạm vi đã ký ban đầu | Giá trị kinh doanh & mức độ khớp nhu cầu người dùng thực tế |
+
+          **Ví dụ minh họa ngắn:**
+          - *Predictive:* Thiết kế xong toàn bộ 40 màn hình trong 2 tháng đầu, tới tháng thứ 6 chạy UAT mới biết khách hàng hầu như chỉ dùng 5 màn hình báo cáo.
+          - *Adaptive:* Tuần 2 demo 2 màn hình báo cáo đầu tiên → phát hiện nhu cầu xuất biểu đồ trực tiếp → sắp xếp lại ưu tiên backlog ngay tuần 3, bỏ các màn hình ít giá trị.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** *"Adaptive là không cần lập kế hoạch phải không?"* → **Sai!** Adaptive lập kế hoạch **rất thường xuyên và nhiều tầng** (tầm nhìn sản phẩm, roadmap theo quý, kế hoạch sprint/chu kỳ và điều chỉnh hằng ngày), chỉ khác là không đóng băng kế hoạch chi tiết xa xôi trước thực tế thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế vòng phản hồi khách hàng ngắn trong mô hình thích ứng mà vẫn giữ kiểm soát chất lượng như thế nào?"
+        knowledge: "Cân bằng tốc độ phản hồi và kỷ luật chất lượng: kết hợp demo đều đặn theo chu kỳ ngắn với Definition of Done nghiêm ngặt, CI/CD tự động hóa test hồi quy và kiểm soát nợ kỹ thuật liên tục."
+        answer: |
+          **Trả lời trực diện:** Để giữ vòng phản hồi khách hàng ngắn (1–2 tuần) mà chất lượng kỹ thuật không bị trượt dốc thành "làm ẩu cho kịp demo", cần kết hợp **demo đều đặn cuối chu kỳ** với **Definition of Done (DoD) nghiêm ngặt**, **CI/CD tự động hóa test hồi quy** và dành quỹ thời gian cố định cho **tái cấu trúc & kiểm soát nợ kỹ thuật**.
+
+          **4 trụ cột giữ vững chất lượng trong nhịp phản hồi ngắn:**
+          - **1. Definition of Done (DoD) không thỏa hiệp:** Một hạng mục chỉ được tính là xong để demo/chuyển tiếp khi đã qua **code review, unit/integration test tự động, quét bảo mật tĩnh (SAST/lint)** và chạy ổn định trên môi trường staging (chứ không demo từ máy cá nhân lập trình viên).
+          - **2. Test Automation & CI/CD Gate:** Vì chu kỳ lặp lại liên tục, không thể test hồi quy thủ công toàn bộ mỗi 2 tuần; mọi PR phải chạy test tự động nhanh trên CI để phát hiện lỗi phá vỡ tính năng cũ ngay lập tức.
+          - **3. Demo trên phần mềm tích hợp thật:** Khách hàng trải nghiệm bản chạy thật với dữ liệu thực tế chứ không xem slide hay bản mock giả, nhờ đó phản hồi chính xác hơn.
+          - **4. Kiểm soát nợ kỹ thuật liên tục:** Trích 15–20% năng lực hoặc lồng refactoring vào chính từng task thay vì tích tụ nợ kỹ thuật qua nhiều sprint rồi sụp đổ ở sprint cuối.
+
+          **Ví dụ quy trình một Sprint 2 tuần chuẩn chất lượng:**
+          ```text
+          Thứ 2 (Tuần 1): Tinh chỉnh tiêu chí chấp nhận (Three Amigos) -> Viết code + Test tự động song song
+          Mỗi PR:         CI chạy Checkstyle/Spotless + Unit Test + Contract Test (< 5 phút)
+          Thứ 6 (Tuần 2): Staging tự động cập nhật -> Demo sản phẩm chạy thật cho khách hàng -> Thu thập feedback vào Backlog
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Demo-driven Shortcut":** Nhóm chịu áp lực phải có gì đó để demo mỗi 2 tuần nên thường hard-code dữ liệu hoặc tắt bớt test để kịp giờ họp. Phải kiên quyết: thà demo một lát cắt nhỏ **chạy thật và sạch sẽ** còn hơn demo nhiều màn hình giả đầy bug.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi ưu tiên nghiệp vụ thay đổi liên tục, bạn sẽ tổ chức phạm vi của từng chu kỳ để tránh công việc dở dang tích lũy như thế nào?"
+        knowledge: "Bảo vệ tính ổn định trong ngắn hạn (timebox/WIP limit): chốt phạm vi trong một chu kỳ ngắn hoặc giới hạn công việc đang dở (WIP), đưa thay đổi mới vào hàng đợi chu kỳ kế tiếp và hoàn thành trọn vẹn lát cắt trước khi nhận việc mới."
+        answer: |
+          **Trả lời trực diện:** Khi ưu tiên nghiệp vụ thay đổi liên tục, phải bảo vệ sự tập trung trong ngắn hạn bằng cơ chế **Timebox (chốt phạm vi bên trong một chu kỳ ngắn 1–2 tuần)** hoặc **WIP Limit (giới hạn số việc đang làm đồng thời)** — mọi thay đổi mới chỉ được đưa vào hàng đợi chu kỳ kế tiếp (hoặc phải rút bớt một việc chưa làm tương ứng) và bắt buộc hoàn tất dứt điểm việc đang làm trước khi kéo việc mới.
+
+          **Cơ chế ngăn tích lũy công việc dở dang (Work-In-Progress):**
+          - **Nếu dùng Timebox (Scrum / Fixed Iteration):**
+            - Khoảng thời gian ngắn (1–2 tuần) tạo sự ổn định đủ để đội hoàn thành trọn vẹn một increment, còn bên nghiệp vụ cũng không phải chờ lâu để đổi ưu tiên ở chu kỳ kế tiếp.
+            - Nếu có thay đổi khẩn cấp giữa chu kỳ (sự cố production), áp dụng nguyên tắc **đổi ngang hoặc hủy bớt mục tiêu tương đương**, không nhồi thêm vào cùng dung lượng.
+          - **Nếu dùng Flow-based (Kanban với WIP Limit):**
+            - Khi ưu tiên đổi hằng ngày (như đội hỗ trợ vận hành/tăng trưởng), đặt **WIP Limit** chặt cho từng cột (ví dụ cột `In Progress <= 3`, `In Review <= 2`).
+            - Quy tắc *"Stop starting, start finishing"*: chưa đẩy xong thẻ ở cột Review/Test thì không được kéo thêm thẻ mới vào làm, dù bên nghiệp vụ có đưa ra yêu cầu mới hấp dẫn đến đâu.
+
+          **Ví dụ minh họa ngắn trên bảng Kanban có WIP Limit:**
+          ```text
+          [Backlog (Đổi ưu tiên tự do)] -> [In Progress (WIP max=3)] -> [Testing (WIP max=2)] -> [Done]
+                                                ^ Đã đủ 3 thẻ -> KHÓA, làm xong mới kéo tiếp!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Agile = Đổi yêu cầu giữa lúc đang code":** Đổi ưu tiên liên tục trên **Product Backlog** là lành mạnh, nhưng liên tục giật ngang công việc đang làm dở ở tầng kỹ sư sẽ tạo ra hàng loạt nhánh code dang dở, merge conflict và kiệt sức do context-switching.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn mô hình nào cho hệ thống có mức độ an toàn nghiêm ngặt và cần bằng chứng kiểm thử đầy đủ, dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí chọn quy trình cho hệ thống an toàn trọng yếu (safety/regulated systems): yêu cầu truy vết đầy đủ từ nguy cơ/đặc tả tới bằng chứng kiểm chứng (V-Model hoặc lặp có kiểm soát cổng tuân thủ) và quản lý cấu hình chặt chẽ."
+        answer: |
+          **Trả lời trực diện:** Với hệ thống an toàn trọng yếu hoặc chịu sự quản lý nghiêm ngặt (y tế, hàng không, ngân hàng lõi, ô tô), nên chọn **V-Model** hoặc **mô hình lặp có cổng kiểm soát tuân thủ (Regulated Iterative / Hybrid V-Model)** — tiêu chí quyết định nằm ở yêu cầu **truy vết đầy đủ từ phân tích nguy cơ tới bằng chứng kiểm thử**, **quản lý cấu hình/phiên bản bất biến** và **phân tách độc lập giữa người xây dựng và người thẩm định**.
+
+          **5 tiêu chí quyết định chọn quy trình cho hệ thống Safety-Critical / Regulated:**
+          1. **Truy vết hai chiều bắt buộc (End-to-End Traceability):** Mọi dòng yêu cầu an toàn/tuân thủ phải truy vết được tới thiết kế, mã nguồn, từng ca kiểm thử và biên bản kết quả thực thi.
+          2. **Phân tích mối nguy & rủi ro an toàn (Hazard & Risk Analysis):** Áp đặt đánh giá rủi ro (tương tự Spiral/FMEA) trước khi chọn kiến trúc và phân loại mức độ kiểm chứng theo mức nghiêm trọng (ví dụ SIL/ASIL).
+          3. **Kiểm chứng & Xác nhận độc lập (Independent V&V):** Có cổng phê duyệt khách quan từ bộ phận QA/Compliance độc lập với nhóm lập trình.
+          4. **Quản lý cấu hình & tái lập bản dựng (Configuration & Reproducible Build):** Khóa chặt phiên bản thư viện, công cụ biên dịch, cấu hình hạ tầng và lưu trữ bất biến mọi bằng chứng build/test.
+          5. **Khả năng lặp có kiểm soát (nếu dùng Agile trong môi trường chuẩn):** Cho phép chạy các sprint ngắn nội bộ để tăng tốc phát hiện lỗi kỹ thuật, nhưng chỉ nghiệm thu/phát hành qua các **Release Compliance Gate** có đầy đủ hồ sơ thẩm định.
+
+          **Ví dụ đối chiếu chuẩn ngành thực tế:**
+          - *Phần mềm bơm tiêm điện tử y tế (chuẩn IEC 62304):* Chọn **V-Model** (hoặc Iterative-within-V) vì cơ quan cấp phép FDA/CE yêu cầu hồ sơ Design History File (DHF) với RTM đầy đủ từ Risk Control Measure tới System Test Protocol.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Các quy chuẩn an toàn quốc tế hiện đại (như IEC 62304 hay ISO 26262) **không cấm lặp/Agile**, chúng chỉ cấm **thiếu bằng chứng truy vết và bỏ qua bước phân tích rủi ro an toàn** — vì vậy câu trả lời xuất sắc là chỉ rõ cách giữ kỷ luật truy vết/V&V kể cả khi tổ chức chạy lặp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Với dự án cần phê duyệt và kiểm toán, bạn sẽ ghi lại sự truy vết yêu cầu đến kết quả xác minh trong từng mô hình ra sao?"
+        knowledge: "Cơ chế truy vết (Auditability & Traceability): lập ma trận RTM ở mô hình tuần tự/V-Model, hoặc tự động hóa liên kết issue/ticket – commit/PR – biên bản test/pipeline artifact trong mô hình lặp/thích ứng."
+        answer: |
+          **Trả lời trực diện:** Khả năng kiểm toán (Auditability) và truy vết (Traceability) không chỉ thuộc về Waterfall: trong mô hình tuần tự/V-Model, ta dùng **Ma trận truy vết (RTM)** và biên bản ký duyệt từng pha; còn trong mô hình lặp/thích ứng, ta **tự động hóa chuỗi liên kết từ Ticket/Requirement → Commit/PR → Build/Test Artifact trên CI** để mọi phát hành đều có hồ sơ kiểm toán đầy đủ mà không tốn công nhập liệu tay.
+
+          **So sánh cơ chế lưu vết giữa hai nhóm mô hình:**
+
+          | Thành phần truy vết | Trong Waterfall / V-Model | Trong Iterative / Adaptive (Automated Audit Trail) |
+          | :--- | :--- | :--- |
+          | **Nguồn yêu cầu** | Mã `REQ-xxx` trong tài liệu SRS đã ký baseline | Mã Issue/Story (`JIRA-123`) kèm lịch sử sửa đổi & phê duyệt |
+          | **Liên kết tới Code** | Bảng ánh xạ `REQ-xxx -> Module/File` cập nhật thủ công | Bắt buộc prefix `JIRA-123` trong commit message / PR title -> Git tự liên kết |
+          | **Bằng chứng kiểm chứng** | Biên bản test Word/Excel có chữ ký QA & khách hàng | Báo cáo Test Run trên CI (JUnit XML, coverage, SAST scan) gắn với Commit SHA |
+          | **Phê duyệt phát hành** | Biên bản Stage-Gate / UAT Sign-off bản cứng hoặc PDF | PR Approval (bắt buộc ≥ 1 reviewer độc lập) + Release Gate approval log |
+
+          **Ví dụ minh họa ngắn chuỗi truy vết tự động trong quy trình thích ứng:**
+          ```text
+          [JIRA-452: Tính thuế VAT mới]
+             └── linked PR #189 (Approved by TechLead + QALead)
+                   └── Git Commit 7a9c2f (CI Build #1042: 420 Unit/IT Tests PASSED, SAST 0 High)
+                         └── Deploy Ticket CHG-991 -> Production Release v2.14.0
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kiểm toán phổ biến ở Agile:** Đội ngũ làm Agile hay quên **khóa cấu hình nhánh chính (Branch Protection)** cho phép merge code không gắn mã ticket hoặc tự approve PR của chính mình — khi kiểm toán viên vào kiểm tra, toàn bộ quy trình bị đánh lỗi *thiếu kiểm soát thay đổi (Change Control)* dù code rất tốt!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Điều chỉnh theo mốc bàn giao, mô hình kết hợp và tài liệu hóa"
+    questions:
+      - index: 0
+        question: "Khi bên đặt hàng chỉ có thể tham gia nghiệm thu ở vài mốc cố định, bạn sẽ cân nhắc nhịp bàn giao và phản hồi như thế nào?"
+        knowledge: "Tách nhịp tích hợp nội bộ khỏi nhịp nghiệm thu chính thức (release cadence vs delivery cadence): đội vẫn phát triển lặp ngắn và kiểm thử nội bộ liên tục, đồng thời gom gói nghiệm thu rõ ràng khớp với các mốc tham gia của khách hàng."
+        answer: |
+          **Trả lời trực diện:** Khi bên đặt hàng chỉ có thể tham gia nghiệm thu ở vài mốc cố định (ví dụ cuối mỗi tháng hoặc cuối quý), giải pháp chuẩn là **tách nhịp phát triển – tích hợp nội bộ (Development/Integration Cadence)** khỏi **nhịp bàn giao nghiệm thu chính thức (Delivery/Acceptance Cadence)**: đội vẫn chạy lặp ngắn 1–2 tuần và kiểm thử nội bộ liên tục, rồi gom thành từng gói ổn định khớp với các mốc tham gia của khách hàng.
+
+          **Cơ chế vận hành 2 nhịp (Dual Cadence):**
+          - **Nhịp nội bộ ngắn (1–2 tuần):** Đội kỹ thuật vẫn chia nhỏ tính năng theo Vertical Slice, chạy CI/CD lên môi trường `staging` nội bộ, tổ chức review nội bộ với PO/BA nội bộ để phát hiện sớm lỗi kiến trúc và tích hợp.
+          - **Nhịp nghiệm thu với khách hàng (theo mốc cố định):** Trước mỗi mốc nghiệm thu 3–5 ngày, đóng gói một **Release Candidate (RC)** đã qua test hồi quy hoàn chỉnh, kèm ghi chú phát hành (Release Notes) và kịch bản hướng dẫn nghiệm thu (UAT script) để khách hàng kiểm tra hiệu quả nhất trong thời gian họ có mặt.
+          - **Giảm rủi ro sai lệch giữa hai mốc dài:** Gửi bản video demo ngắn hoặc link staging tùy chọn giữa chu kỳ để khách hàng góp ý nhẹ nếu rảnh, tránh đợi tới mốc nghiệm thu chính thức mới thấy bất ngờ lớn.
+
+          **Ví dụ lịch trình 2 nhịp cho dự án 12 tuần (khách hàng chỉ họp nghiệm thu ở Tuần 4, Tuần 8, Tuần 12):**
+          ```text
+          Nội bộ:   [Sprint 1] -> [Sprint 2] -> [Sprint 3] -> [Sprint 4] -> [Sprint 5] -> [Sprint 6]
+          Khách:                    ^ Mốc 1 (UAT)               ^ Mốc 2 (UAT)               ^ Mốc 3 (Go-Live)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Thấy khách hàng 1 tháng mới họp 1 lần nên cả đội cũng chuyển sang làm 1 cục to đùng 1 tháng mới tích hợp/test -> kết quả là dồn lỗi tới ngày 28 mới phát hiện không kịp bàn giao cho buổi nghiệm thu ngày 30.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá mô hình vòng đời nào phù hợp khi nhiều nhà thầu phải bàn giao các thành phần theo hợp đồng phụ thuộc nhau ra sao?"
+        knowledge: "Quản trị phụ thuộc liên nhà cung cấp: chốt hợp đồng giao diện (interface/API contract) và mốc tích hợp đồng bộ sớm (mô hình V-Model/Stage-Gate kết hợp tích hợp tăng dần qua mock/contract test ở các mốc trung gian)."
+        answer: |
+          **Trả lời trực diện:** Khi nhiều nhà thầu độc lập phải bàn giao các thành phần phụ thuộc nhau theo hợp đồng, mô hình phù hợp nhất là **V-Model / Stage-Gate ở cấp chương trình liên nhà thầu** để khóa chặt **hợp đồng giao diện (API/Event Contract)** và **các mốc tích hợp đồng bộ (Integration Milestones)**, trong khi từng nhà thầu có thể phát triển lặp bên trong phạm vi của mình và kiểm chứng liên tục qua mock/contract test.
+
+          **4 nguyên tắc quản trị phụ thuộc liên nhà thầu:**
+          1. **Chốt Interface Contract trước khi chia đi code:** Đóng băng sớm OpenAPI spec, Protobuf/Avro schema, cơ chế xác thực (OAuth2/mTLS) và mã lỗi chuẩn qua cổng kiểm soát chung (tương tự nhánh trái V-Model).
+          2. **Đặt các mốc tích hợp trung gian (Incremental Integration Gates):** Không đợi ngày cuối cùng tất cả mới nối dây; chia thành mốc *M1 (Mock/Sandbox Contract Pass)* → *M2 (End-to-End Core Flow)* → *M3 (Load & Failover Test)*.
+          3. **Consumer-Driven Contract Testing & Mock Server:** Nhà thầu A không phải ngồi chờ Nhà thầu B xong mới test được; dựng mock server theo đúng OpenAPI/Pact contract đã ký để cả hai tích hợp sớm song song.
+          4. **Phân định rõ trách nhiệm lỗi (RACI tích hợp):** Có bộ công cụ trace ID xuyên hệ thống (`traceparent` / correlation ID) và quy chuẩn kiểm chứng payload để không đùn đẩy trách nhiệm khi giao tiếp lỗi.
+
+          **Ví dụ minh họa ngắn:**
+          - *Nhà thầu X làm Core Banking API, Nhà thầu Y làm Mobile App:* Tuần 2 ký chốt OpenAPI v1.0 + dựng Sandbox Mock → Tuần 3 App chạy tích hợp trên Mock → Tuần 6 nối thử môi trường SIT thật cho 3 luồng chính → Tuần 10 UAT tổng thể.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Để mỗi nhà thầu chạy Agile tự do đổi API theo ý mình mà không qua kiểm soát phiên bản hợp đồng chung sẽ khiến hệ thống tan vỡ ở pha tích hợp cuối (*Integration Hell*).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thời hạn phát hành đã cố định nhưng phạm vi có thể thương lượng, bạn sẽ điều chỉnh cách chia increment hoặc chu kỳ như thế nào?"
+        knowledge: "Kỹ thuật quản lý theo tam giác ràng buộc (Fixed Date – Variable Scope): áp dụng phân loại ưu tiên MoSCoW, cắt increment theo giá trị cốt lõi sớm và hoàn thiện từng phần hoàn chỉnh thay vì để mọi tính năng dở dang tới sát hạn."
+        answer: |
+          **Trả lời trực diện:** Khi **thời hạn phát hành là cố định** nhưng **phạm vi có thể thương lượng** (Fixed Date – Variable Scope), cần áp dụng quy trình **tăng dần ưu tiên giá trị (Incremental Delivery)** kết hợp khung phân loại **MoSCoW** và nguyên tắc **hoàn thành dứt điểm từng lát cắt giá trị cao nhất trước**, để bất cứ thời điểm nào chạm hạn chót cũng có một sản phẩm chạy hoàn chỉnh phát hành được.
+
+          **Kỹ thuật điều phối phạm vi theo thời hạn cứng:**
+          - **Phân tầng ưu tiên MoSCoW ngay từ đầu:**
+            - **Must-have (Bắt buộc ~60% dung lượng):** Không có thì sản phẩm không vận hành được — cam kết làm xong trước tiên.
+            - **Should-have (~20%):** Quan trọng nhưng có phương án thay thế tạm thời.
+            - **Could-have (~20%):** Tiện ích cộng thêm — làm vùng đệm (scope buffer) sẵn sàng cắt bỏ đầu tiên nếu tiến độ chậm.
+            - **Won't-have (Kỳ này):** Loại khỏi phạm vi ngay để tránh nhiễu.
+          - **Lát cắt nhỏ và luôn ở trạng thái "Shippable":** Mỗi tuần đều hợp nhất, test và giữ nhánh phát hành luôn xanh cho các tính năng Must-have đã xong, tuyệt đối không làm dàn trải cả Must lẫn Could cùng lúc khiến tới sát deadline không tính năng nào hoàn chỉnh.
+
+          **Ví dụ minh họa cho chiến dịch khuyến mãi Tết (ngày mở bán cố định 01/02):**
+          - *Must-have:* Áp mã giảm giá giỏ hàng + giới hạn lượt dùng (xong ở Tuần 2).
+          - *Should-have:* Hiển thị đồng hồ đếm ngược Flash Sale (xong ở Tuần 3).
+          - *Could-have:* Chia sẻ link nhận thêm lượt quay thưởng → Phát hiện phát sinh rủi ro bảo mật ở Tuần 3.5 → **cắt bỏ ngay Could-have** để kịp Go-Live an toàn đúng 01/02!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Nhồi 100% dung lượng đội ngũ vào chỉ nhóm `Must-have` mà không chừa đệm `Should/Could` — khi có một sự cố bất ngờ, dự án không còn gì để thương lượng cắt giảm ngoài việc cắt giảm chất lượng test (rất nguy hiểm)!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng một cách tiếp cận kết hợp mốc phê duyệt theo giai đoạn với phát triển tăng dần mà không tạo hai luồng quản lý mâu thuẫn ra sao?"
+        knowledge: "Thiết kế mô hình lai (Hybrid Water-Scrum-Fall / Stage-Gate + Iterative): dùng stage-gate ở cấp danh mục đầu tư/phê duyệt ngân sách và tuân thủ, còn bên trong triển khai lặp ngắn tạo hiện vật chạy được làm bằng chứng cho chính các cổng phê duyệt đó."
+        answer: |
+          **Trả lời trực diện:** Để kết hợp **mốc phê duyệt theo giai đoạn (Stage-Gate)** của ban lãnh đạo/kiểm toán với **phát triển lặp tăng dần (Iterative/Incremental)** của đội kỹ thuật mà không tạo hai bộ máy quan liêu mâu thuẫn nhau, hãy áp dụng mô hình lai (**Hybrid Stage-Gate + Iterative**): dùng Stage-Gate ở cấp **đầu tư & tuân thủ (Macro)** và dùng Iterative ngắn ở cấp **thực thi kỹ thuật (Micro)**, lấy chính phần mềm chạy được làm bằng chứng nghiệm thu tại cổng.
+
+          **Cách thiết kế mô hình Lai hài hòa (Không thành "Water-Scrum-Fall" tiêu cực):**
+          - **Tầng Macro (Quản trị ngân sách & Tuân thủ — 3–4 cổng lớn):**
+            - *Gate 1 (Khởi động/Kiến trúc):* Duyệt bài toán kinh doanh, ngân sách và kiểm chứng xong rủi ro kiến trúc cốt lõi (bằng Walking Skeleton/Spike chứ không chỉ bằng tập slide dày).
+            - *Gate 2 (Sẵn sàng UAT/Beta):* Xác nhận các tính năng Must-have đã chạy ổn định trên staging.
+            - *Gate 3 (Phê duyệt Go-Live):* Kiểm tra an toàn vận hành, bảo mật, đào tạo trước khi mở cho toàn bộ người dùng.
+          - **Tầng Micro (Thực thi lặp 2 tuần bên trong mỗi pha):**
+            - Đội ngũ chạy chu kỳ 2 tuần, tự động hóa kiểm thử CI/CD và tích hợp liên tục.
+            - **Loại bỏ tài liệu trùng lặp:** Hiện vật xuất ra tự động từ Jira/Git/CI (lịch sử ticket, test report tự động, release notes) được dùng trực tiếp làm hồ sơ cho Stage-Gate thay vì bắt lập trình viên viết lại báo cáo Word thủ công.
+
+          **Ví dụ minh họa dòng chảy Hybrid thực tế:**
+          ```text
+          [Gate 1: Duyệt Đầu tư + Spike Kiến trúc]
+             ==> { Sprint 1 -> Sprint 2 -> Sprint 3 (Demo mỗi 2 tuần, CI tự động) }
+          ==> [Gate 2: Nghiệm thu Staging & Security Audit]
+             ==> { Sprint 4 (Hardening & Migration Run) }
+          ==> [Gate 3: Go-Live Approval]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Phân biệt với "Water-Scrum-Fall" lỗi:** Water-Scrum-Fall là khi giữ nguyên Waterfall đóng băng 100% đặc tả đầu dự án và dồn 100% testing vào cuối, chỉ gắn mác "Scrum" cho mỗi khâu coding. Hybrid đúng nghĩa phải giữ được **phản hồi lặp thực sự và chất lượng hoàn chỉnh ở từng chu kỳ nhỏ**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những hoạt động nào có thể thực hiện chồng lấn giữa phân tích, thiết kế, lập trình và kiểm thử để rút ngắn thời gian chờ?"
+        knowledge: "Nguyên lý Concurrent Engineering / Pipeline chồng lấn (just-in-time analysis & shift-left testing): viết tiêu chí chấp nhận và ca test song song với thiết kế chi tiết cho từng lát cắt, thay vì đợi đóng băng 100% tài liệu toàn hệ thống."
+        answer: |
+          **Trả lời trực diện:** Để rút ngắn thời gian chờ mà không làm giảm chất lượng, thay vì đợi đóng băng 100% tài liệu toàn hệ thống mới bắt đầu thiết kế hay lập trình, ta áp dụng **kỹ thuật gối đầu theo lát cắt (Concurrent Engineering / Just-in-Time Pipeline)**: khi lát cắt N đang ở bước lập trình và viết test, BA/Tech Lead làm rõ đặc tả cho lát cắt N+1, đồng thời QA viết tiêu chí kiểm thử song song ngay lúc thiết kế lát cắt hiện tại.
+
+          **Các cặp hoạt động có thể chồng lấn hiệu quả:**
+          - **Phân tích yêu cầu ↔ Thiết kế ca kiểm thử (Shift-Left):** BA, Dev và QA (Three Amigos) viết luôn kịch bản chấp nhận (Given–When–Then) ngay trong lúc làm rõ yêu cầu từng tính năng.
+          - **Thiết kế chi tiết Backend ↔ Thiết kế Frontend & Mock Contract:** Ngay khi chốt API schema (OpenAPI) của lát cắt, đội Frontend code giao diện dựa trên mock server song song với đội Backend cài đặt API thật.
+          - **Lập trình ↔ Kiểm thử tự động & Chuẩn bị hạ tầng:** Dev viết Unit/Component test ngay khi code; QA hoàn thiện script test tự động E2E/Performance và DevOps dựng môi trường song song.
+          - **Hoàn thiện tính năng A ↔ Tinh chỉnh yêu cầu tính năng B (Dual-Track Discovery & Delivery):** Tránh để cả đội ngồi chờ một pha phân tích kéo dài nhiều tuần.
+
+          **Ví dụ minh họa sơ đồ gối đầu rút ngắn thời gian chờ:**
+          ```text
+          Tuần 1: [Phân tích Tính năng A + Chốt API]
+          Tuần 2: [Code BE + FE Tính năng A + Viết Test A]  ||  [Phân tích Tính năng B]
+          Tuần 3: [Tích hợp & QA Tính năng A]               ||  [Code BE + FE Tính năng B]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chồng lấn sai chỗ:** Không được cho lập trình viên **code mù khi hợp đồng API/quy tắc nghiệp vụ lõi của chính lát cắt đó chưa thống nhất**, vì làm sai phải đập đi viết lại tốn gấp nhiều lần thời gian chờ làm rõ. Chỉ gối đầu **giữa các lát cắt khác nhau** hoặc khi **interface contract đã chốt**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi lựa chọn mô hình cho sản phẩm mới chưa rõ thị trường, bạn sẽ đặt câu hỏi nào về khả năng nhận phản hồi và chi phí sai giả định?"
+        knowledge: "Khung đánh giá cho sản phẩm bất định cao (Lean/Build-Measure-Learn): đo chi phí kiểm chứng giả định (cost of learning), thời gian chu kỳ đưa ra người dùng thật và mức độ đảo ngược quyết định (reversible vs irreversible decisions)."
+        answer: |
+          **Trả lời trực diện:** Khi làm sản phẩm mới chưa rõ nhu cầu thị trường, việc chọn mô hình phải đặt trọng tâm vào **tối thiểu hóa chi phí học hỏi (Cost of Learning)** và **tính đảo ngược của quyết định** — ưu tiên quy trình thích ứng/thử nghiệm nhanh (Lean / Iterative) để kiểm chứng giả định trên người dùng thật sớm nhất trước khi đầu tư quy mô lớn.
+
+          **5 câu hỏi cốt lõi cần đặt trước khi chọn mô hình cho sản phẩm mới:**
+          1. **Thời gian vòng lặp kiểm chứng (Build–Measure–Learn) mất bao lâu?** Có thể đưa bản thử nghiệm tối giản tới nhóm người dùng thật trong 1–2 tuần thay vì 6 tháng không?
+          2. **Chi phí nếu giả định sản phẩm sai là bao nhiêu?** Nếu xây xong mà người dùng không cần, tổn thất là 2 tuần công hay 1 năm ngân sách?
+          3. **Cách nào kiểm chứng giả định rẻ hơn viết code đầy đủ?** Có thể dùng clickable prototype, landing page, Wizard-of-Oz (xử lý thủ công phía sau) hoặc Feature Flag thử nghiệm A/B cho 5% người dùng trước không?
+          4. **Quyết định nào khó đảo ngược (One-way door) vs dễ đảo ngược (Two-way door)?** Chỉ cần thiết kế cẩn thận các quyết định khó đảo ngược (bảo mật dữ liệu, hợp đồng pháp lý), còn giao diện/luồng tính năng dùng quy trình thử nghiệm nhanh.
+          5. **Tín hiệu đo lường thành công là gì?** Định nghĩa rõ chỉ số hành vi thật (tỷ lệ giữ chân, tỷ lệ chuyển đổi) thay vì chỉ hỏi *"khách hàng khen đẹp"*.
+
+          **Ví dụ tình huống thực tế:**
+          - *Ý tưởng sản phẩm:* Nền tảng tóm tắt và phân tích hợp đồng tự động cho văn phòng luật.
+          - *Thay vì xây 6 tháng đủ phân quyền, thanh toán, quản lý đội nhóm:* Dùng quy trình **Lean Iterative 2 tuần** — tuần 1 tạo bản thử upload 1 PDF trả về bản tóm tắt cho 5 luật sư dùng thử miễn phí → phát hiện họ cần **trích xuất điều khoản rủi ro + đối chiếu mẫu chuẩn** chứ không cần tóm tắt chung chung!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kỹ sư hay mắc:** Tập trung tối ưu hạ tầng chịu tải hàng triệu người dùng (K8s đa vùng, microservice phức tạp) cho một sản phẩm **chưa chứng minh được Product-Market Fit** — đó là tối ưu hóa sớm (*premature optimization*) ở cấp độ vòng đời sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định mức độ tài liệu hóa cần thiết ở từng chu kỳ dựa trên rủi ro chuyển giao và bảo trì như thế nào?"
+        knowledge: "Nguyên tắc Just-Enough / Living Documentation: căn cứ vào độ ổn định thiết kế, quy định kiểm toán, tỷ lệ luân chuyển nhân sự và độ phức tạp vận hành để ghi ADR, sơ đồ kiến trúc và runbook thay cho tài liệu hình thức nhanh lỗi thời."
+        answer: |
+          **Trả lời trực diện:** Áp dụng nguyên tắc **Just-Enough / Living Documentation**: không viết tài liệu dài dòng theo mẫu hình thức để rồi bỏ mặc lỗi thời, mà quyết định mức độ tài liệu hóa ở từng chu kỳ dựa trên **4 rủi ro thực tế**: độ ổn định thiết kế, yêu cầu kiểm toán pháp lý, tỷ lệ luân chuyển nhân sự và độ phức tạp vận hành/chuyển giao.
+
+          **Bảng quyết định mức tài liệu hóa theo ngữ cảnh:**
+
+          | Rủi ro chuyển giao & bảo trì | Mức tài liệu hóa nên áp dụng | Hiện vật ưu tiên (Living Docs) |
+          | :--- | :--- | :--- |
+          | **Thấp** (Nhóm nhỏ ổn định, sản phẩm thay đổi nhanh) | Nhẹ — code sạch, test tự làm rõ hành vi | `README.md`, OpenAPI sinh từ code, comment *"Why"* |
+          | **Trung bình** (Nhiều nhóm tích hợp, có nhân sự mới vào liên tục) | Vừa đủ — lưu quyết định kiến trúc & giao tiếp | **ADR (Architecture Decision Records)**, sơ đồ C4/Sequence cập nhật trong Git, Swagger |
+          | **Cao** (Hệ thống tài chính/y tế, chuyển giao vận hành cho bên thứ 3) | Chặt chẽ — đầy đủ truy vết & vận hành | **RTM**, Runbook xử lý sự cố, tài liệu kiến trúc tổng thể, hướng dẫn bảo mật & kiểm toán |
+
+          **Ví dụ bộ tài liệu tối giản mà hiệu quả cho một chu kỳ Iterative:**
+          ```text
+          docs/
+          ├── adr/0012-choose-outbox-pattern.md   # Giải thích TẠI SAO chọn kiến trúc này (1 trang)
+          ├── runbooks/payment-timeout.md         # Hướng dẫn trực chiến on-call khi sự cố
+          └── api/openapi.yaml                    # Sinh tự động / kiểm chứng qua CI mỗi PR
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiểu sai Tuyên ngôn Agile:** *"Working software over comprehensive documentation"* **không có nghĩa là 0 tài liệu** — nó có nghĩa là ưu tiên tài liệu **ngắn gọn, sát mã nguồn (docs-as-code), giải thích lý do thiết kế (ADR) và quy trình vận hành**, tránh tài liệu đồ sộ 200 trang vừa viết xong đã sai khác với code.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm chứng chất lượng, Verification/Validation và quản lý thay đổi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tổ chức việc thiết kế test cùng lúc với phân tích yêu cầu, ngay cả khi dùng quy trình tăng dần, ra sao?"
+        knowledge: "Thực hành BDD / Three Amigos / Acceptance Test-Driven Development: biến yêu cầu từng increment thành ví dụ cụ thể và tiêu chí kiểm thử thực thi được ngay trong lúc tinh chỉnh backlog trước khi lập trình."
+        answer: |
+          **Trả lời trực diện:** Ngay cả trong quy trình tăng dần ngắn (1–2 tuần), ta vẫn áp dụng được tư duy *Shift-Left* của V-Model bằng kỹ thuật **Three Amigos + BDD / ATDD**: trước khi lập trình mỗi lát cắt, BA, Dev và QA ngồi cùng nhau 15–30 phút để chuyển hóa yêu cầu thành **các ví dụ đầu vào–đầu ra cụ thể (`Given–When–Then`)**, dùng trực tiếp làm hợp đồng kiểm thử tự động song song với việc code.
+
+          **Quy trình thiết kế test cùng lúc với phân tích yêu cầu:**
+          1. **Buổi tinh chỉnh Three Amigos (BA + Dev + QA):** Làm rõ luồng chính, các trường hợp biên (boundary), lỗi mạng/dữ liệu và quyền truy cập của User Story/Increment sắp làm.
+          2. **Viết Acceptance Criteria dạng thực thi được (Specification by Example):** Biến câu mô tả chung chung thành ví dụ cụ thể — nếu ví dụ có chỗ nhập nhằng thì phát hiện và chốt ngay lúc đó.
+          3. **Phát triển song song (ATDD):** Dev cài đặt tính năng + Unit Test, đồng thời QA (hoặc chính Dev) viết Acceptance/API Test tự động dựa trên đúng bộ ví dụ đã chốt trước khi chức năng hoàn tất.
+
+          **Ví dụ minh họa ngắn (chốt ca kiểm thử ngay lúc phân tích User Story):**
+          ```gherkin
+          Scenario: Áp mã giảm giá hết lượt sử dụng
+            Given Mã "SALE50" có giới hạn 100 lượt và đã dùng 100 lượt
+            When Khách hàng áp mã "SALE50" tại màn hình thanh toán
+            Then Hệ thống từ chối với mã lỗi "VOUCHER_EXHAUSTED" và giữ nguyên tổng tiền
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tách rời QA sang cuối chu kỳ:** Nếu đợi Dev code xong hết ngày thứ 7 của Sprint 10 ngày mới đưa cho QA đọc yêu cầu và thiết kế test case, chắc chắn sẽ phát hiện hiểu lệch yêu cầu quá muộn và dồn nợ test sang Sprint sau.
+          - Không cần viết hàng trăm trang kịch bản Word; vài ví dụ biên sắc nét theo BDD hiệu quả hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn những tiêu chí thoát giai đoạn hoặc hoàn thành increment nào để không đánh đồng tiến độ với chất lượng?"
+        knowledge: "Phân biệt hoàn tất đầu việc (code xong) với tiêu chí chất lượng thực chất (Exit Criteria / Definition of Done: tỷ lệ ca kiểm thử đạt, không còn lỗi nghiêm trọng mở, kiểm tra bảo mật/hiệu năng, tài liệu vận hành và chạy được trên môi trường tích hợp)."
+        answer: |
+          **Trả lời trực diện:** Để không đánh đồng *"đã code xong trên máy dev"* với *"hoàn thành chất lượng"*, tiêu chí thoát pha hoặc hoàn thành increment (**Exit Criteria / Definition of Done**) phải bao gồm **bằng chứng kiểm chứng đa chiều**: tỷ lệ kiểm thử tự động đạt trên môi trường tích hợp, **0 lỗi nghiêm trọng mở**, vượt qua kiểm tra bảo mật/hiệu năng cơ bản và có đủ cấu hình vận hành.
+
+          **Bộ tiêu chí chất lượng thực chất (không phải chỉ tiêu đếm đầu việc):**
+          - **Chất lượng mã & Build:** Biên dịch sạch, pass static analysis / formatting / code review độc lập.
+          - **Kiểm thử chức năng & hồi quy:** Pass 100% unit test, integration test và bộ hồi quy tự động trên môi trường staging giống thật; **0 bug mức Critical/Blocker đang mở**.
+          - **Thuộc tính phi chức năng (NFR):** Đạt ngưỡng độ trễ/tải mục tiêu (hoặc ít nhất không tụt hiệu năng so với baseline), 0 lỗ hổng bảo mật High/Critical mới.
+          - **Sẵn sàng vận hành (Operational Readiness):** Đã có script migration DB kiểm thử rollback được, log/metric/alert cơ bản và tài liệu phát hành/runbook cập nhật.
+
+          **Ví dụ bảng Definition of Done cho một Increment:**
+          ```text
+          [x] Code review >= 1 approval & CI pipeline xanh hoàn toàn
+          [x] Pass 100% Integration & Acceptance Tests trên Staging
+          [x] Migration DB chạy thành công + đã thử script rollback
+          [x] Không còn bug Blocker/Critical; các bug Minor (nếu chấp nhận hoãn) có ticket theo dõi rõ
+          [x] PO / Đại diện nghiệp vụ nghiệm thu trên bản chạy thật
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "99% Done" (Watermelon Status):** Tiến độ báo cáo xanh (9/10 task đã code xong) nhưng 0 task nào qua được test tích hợp và chưa có môi trường chạy thật — luôn đo tiến độ bằng số increment **đạt trọn vẹn DoD**, không đo bằng số dòng code hay % task đang mở.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định ai có thẩm quyền chấp nhận kết quả ở từng cột mốc để tránh chờ đợi hoặc trách nhiệm không rõ ràng như thế nào?"
+        knowledge: "Ma trận trách nhiệm phê duyệt (RACI / Sign-off authority): phân tách rõ người kiểm chứng kỹ thuật (QA/Tech Lead) và người nghiệm thu giá trị nghiệp vụ (Product Owner/Khách hàng) kèm SLA thời gian phản hồi tại mỗi mốc."
+        answer: |
+          **Trả lời trực diện:** Để tránh đùn đẩy trách nhiệm hoặc chờ đợi ký duyệt kéo dài tại các cột mốc, cần thiết lập **Ma trận phân quyền phê duyệt (RACI / Sign-off Authority)** tách bạch rõ **người thẩm định chất lượng kỹ thuật** (Tech Lead / QA Lead / Security) với **người nghiệm thu giá trị nghiệp vụ** (Product Owner / Đại diện khách hàng), kèm **SLA thời gian phản hồi** và quy tắc mặc định tại mỗi cổng.
+
+          **Phân tách thẩm quyền nghiệm thu theo loại cột mốc:**
+
+          | Loại cột mốc / Cổng | Người thực hiện & Trình (R) | Người phê duyệt chính (A) | Tham vấn (C) | SLA phản hồi |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Cổng Kiến trúc / Thiết kế** | Tech Lead / Architect | Chief Architect / Engineering Manager | Security, DevOps | 2 ngày làm việc |
+          | **Cổng Sẵn sàng chất lượng (QA Gate)** | QA / Dev | QA Lead (kết quả CI/Test/NFR) | Tech Lead | 1 ngày làm việc |
+          | **Cổng Nghiệm thu nghiệp vụ (UAT / Sprint Review)** | Product Owner + QA | Product Owner / Đại diện khách hàng | BA, Support | 3–5 ngày làm việc |
+          | **Cổng Phát hành Production (Go-Live)** | Release Manager / DevOps | Service Owner + Change Approver | Ops/On-call | Trong cửa sổ phát hành |
+
+          **Ví dụ quy định cơ chế chống tắc nghẽn trong hợp đồng UAT:**
+          - *Vấn đề cũ:* Khách hàng giữ bản UAT 3 tuần không phản hồi, sau đó chê không đạt làm lỡ lịch.
+          - *Giải pháp RACI + SLA:* Quy định rõ tên duy nhất 1 **Business Sign-off Owner** phía khách hàng và SLA nghiệm thu là **5 ngày làm việc** sau mỗi mốc bàn giao (kèm tiêu chí rõ: chỉ lỗi mức Critical/Major sai tiêu chí chấp nhận đã chốt mới chặn sign-off; góp ý mới đưa vào backlog kỳ sau).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Nhiều người cùng A (Accountable)":** Trong ma trận RACI, mỗi cột mốc chỉ được có **duy nhất 1 người giữ vai trò `A` (người ra quyết định chốt cuối cùng)** — nếu 3 trưởng phòng cùng có quyền phủ quyết không có người chốt, mọi cột mốc sẽ bị kẹt vô thời hạn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi yêu cầu thực tế khác đặc tả ban đầu, bạn sẽ phân biệt hoạt động verification và validation để đưa ra quyết định như thế nào?"
+        knowledge: "Phân biệt Verification (Are we building the product right? — khớp đặc tả kỹ thuật) và Validation (Are we building the right product? — đáp ứng đúng nhu cầu thực tế của người dùng) để ưu tiên sửa đặc tả thay vì cố làm đúng theo tài liệu sai."
+        answer: |
+          **Trả lời trực diện:** Khi phát hiện yêu cầu thực tế của người dùng khác với tài liệu đặc tả ban đầu, cần phân biệt rõ **Verification** (*"Ta có đang xây đúng theo đặc tả kỹ thuật không?"*) và **Validation** (*"Ta có đang xây đúng thứ người dùng thực sự cần không?"*) — và luôn **ưu tiên cập nhật đặc tả theo Validation** thay vì cố chấp hoàn thiện một sản phẩm đúng 100% tài liệu sai.
+
+          **So sánh Verification vs Validation và hướng xử lý xung đột:**
+
+          | Khái niệm | Câu hỏi cốt lõi | Bằng chứng đối chiếu | Khi đặc tả mâu thuẫn thực tế |
+          | :--- | :--- | :--- | :--- |
+          | **Verification** (Xác minh) | *"Are we building the product right?"* | Đối chiếu với SRS, HLD, API Spec, Unit/Integration Test | Code khớp đặc tả vẫn có thể **sai thực tế** nếu đặc tả sai! |
+          | **Validation** (Xác nhận) | *"Are we building the right product?"* | Đối chiếu với nhu cầu thực tế, UAT với người dùng cuối, dữ liệu thị trường | Phát hiện đặc tả sai/lỗi thời -> **phải sửa đặc tả/backlog**, không cố làm theo đặc tả cũ |
+
+          **Ví dụ tình huống cụ thể:**
+          - *Tình huống:* SRS ghi *"Nhân viên kho chỉ nhập từng mã sản phẩm bằng bàn phím"*, code chạy đúng 100% SRS (**Verification PASS**). Khi đưa xuống kho chạy thử, nhân viên đeo găng tay dày không gõ phím nổi, họ cần quét mã vạch liên tục (**Validation FAIL**).
+          - *Quyết định đúng:* Không ép nhân viên kho dùng màn hình gõ tay vì "đã ký SRS"; lập tức ghi nhận thay đổi ở cổng Validation, cập nhật đặc tả hỗ trợ máy quét barcode và điều chỉnh kế hoạch vòng kế tiếp.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Có những dự án đạt 100% Verification (pass hết test theo SRS, đúng hạn, đúng ngân sách) nhưng **thất bại hoàn toàn về mặt kinh doanh** vì không làm Validation sớm với người dùng thật. Đây chính là lý do phải có demo/prototype sớm kể cả trong các mô hình quy củ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đưa phản hồi từ vận hành và bảo trì vào kế hoạch các vòng phát triển tiếp theo bằng cơ chế nào?"
+        knowledge: "Khép kín vòng phản hồi DevOps (post-incident review, telemetry/error rate, ticket hỗ trợ người dùng): chuyển hóa dữ liệu vận hành và bài học sự cố thành hạng mục ưu tiên chính thức trong backlog vòng lặp kế tiếp."
+        answer: |
+          **Trả lời trực diện:** Để phản hồi từ vận hành và bảo trì thực sự cải thiện chất lượng các vòng phát triển tiếp theo, phải thiết lập **vòng lặp DevOps khép kín (Closed-loop Feedback)**: chuẩn hóa dữ liệu từ **telemetry/error budget**, **báo cáo sau sự cố (Post-incident Review)** và **ticket hỗ trợ người dùng** thành các hạng mục có độ ưu tiên rõ ràng trong Product Backlog định kỳ.
+
+          **3 kênh chuyển hóa dữ liệu vận hành thành hành động phát triển:**
+          1. **Giám sát chủ động (Observability & Error Budget):** Đo tỷ lệ lỗi 5xx, độ trễ p95, lỗi dữ liệu và độ ổn định SLA; khi **Error Budget** bị tiêu hao quá ngưỡng (ví dụ vượt 50% ngân sách lỗi tháng), quy trình tự động chuyển ưu tiên vòng tới từ "thêm tính năng mới" sang "gia cố độ tin cậy & sửa nợ kỹ thuật".
+          2. **Blameless Post-Mortem → Action Items bắt buộc:** Sau mỗi sự cố nghiêm trọng trên production, biên bản phân tích nguyên nhân gốc (RCA) phải sinh ra ít nhất 1–2 task phòng ngừa cụ thể (ví dụ thêm test hồi quy cho case biên đó, thêm alert hoặc circuit breaker) đưa thẳng vào chu kỳ tiếp theo.
+          3. **Phân tích Ticket hỗ trợ / Log hành vi:** Thống kê top 5 lỗi thao tác hoặc câu hỏi lặp lại từ CSKH để sửa UX hoặc thông báo lỗi ngay trong phần mềm thay vì chỉ xử lý thủ công bằng ticket.
+
+          **Ví dụ minh họa ngắn vòng lặp sự cố -> backlog:**
+          ```text
+          Production Incident: Batch xuất hóa đơn lỗi OOM khi file > 500 trang.
+            ├── Khắc phục nóng: Tăng RAM tạm thời + chạy lại job cho khách.
+            └── Backlog vòng kế tiếp (High Priority):
+                  1. Nén ảnh trước khi nhúng DOCX + giới hạn Semaphore concurrency.
+                  2. Thêm test tải 500 trang vào CI Regression Suite.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tổ chức (Conway's Law / Silo):** Nếu đội Phát triển (Dev) chỉ được thưởng khi ra tính năng mới, còn đội Vận hành (Ops/Maintenance) tự chịu trận khi production sập, phản hồi từ vận hành sẽ bị bỏ xó mãi ở cuối backlog. Giải pháp là áp dụng cơ chế **"You build it, you run it"** hoặc KPI chung về **Change Failure Rate / MTTR**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Trong dự án thay thế hệ thống cũ, bạn sẽ lựa chọn phát hành từng phần hay chuyển đổi một lần dựa trên rủi ro dữ liệu và tích hợp ra sao?"
+        knowledge: "Đánh đổi giữa Big-Bang Cutover và Strangler Fig / Parallel Run: xét độ phức tạp đồng bộ dữ liệu hai chiều, khả năng rollback tức thời và mức chịu đựng gián đoạn nghiệp vụ để chọn chiến lược chuyển đổi."
+        answer: |
+          **Trả lời trực diện:** Khi thay thế một hệ thống cũ, việc chọn **phát hành từng phần (Strangler Fig / Parallel Run)** hay **chuyển đổi một lần (Big-Bang Cutover)** phụ thuộc vào **độ phức tạp đồng bộ dữ liệu hai chiều**, **mức chịu đựng thời gian gián đoạn (downtime)** và **khả năng quay lui (rollback)** nếu hệ thống mới gặp sự cố.
+
+          **Bảng so sánh chiến lược chuyển đổi hệ thống cũ:**
+
+          | Tiêu chí quyết định | Phát hành từng phần (Strangler Fig / Canary) | Chuyển đổi một lần (Big-Bang Cutover) |
+          | :--- | :--- | :--- |
+          | **Rủi ro gián đoạn toàn hệ thống** | **Thấp** — chuyển từng phân hệ hoặc 5%→20%→100% lưu lượng | **Rất cao** — một lỗi lớn làm tê liệt toàn bộ nghiệp vụ |
+          | **Khả năng Rollback** | Dễ — điều hướng router/proxy quay lại hệ thống cũ theo phân hệ | Khó — nếu đã ghi dữ liệu mới hàng loạt phải khôi phục snapshot |
+          | **Chi phí đồng bộ dữ liệu & cầu nối** | **Cao** — phải duy trì lớp đồng bộ/CDC hai chiều tạm thời giữa cũ & mới | **Thấp** — cắt hẳn hệ thống cũ, chạy 1 lần script ETL migration |
+          | **Khi nào nên chọn** | Hệ thống lớn, sống còn 24/7 (ngân hàng, thương mại điện tử) | Hệ thống nhỏ/nội bộ, dữ liệu gắn chặt khó tách lẻ, chấp nhận downtime cuối tuần |
+
+          **Ví dụ tình huống cụ thể:**
+          - *Thay thế hệ thống Quản lý Đơn hàng cũ 10 năm tuổi đang chạy 24/7:* Dùng **Strangler Fig** — đặt API Gateway phía trước, chuyển trước luồng *Xem lịch sử đơn (Read-only)* sang hệ thống mới (kèm chạy song song đối chiếu kết quả – **Shadow/Parallel Run**), sau khi khớp 100% mới chuyển luồng *Tạo/Thanh toán đơn* và cuối cùng tắt hẳn hệ thống cũ.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đồng bộ dữ liệu khi chạy song song:** Sai lầm lớn nhất khi chọn Strangler Fig là để **cả hệ thống cũ và mới cùng ghi vào cùng 1 bảng/hai DB khác nhau mà không xác định rõ Source of Truth** → sinh xung đột dữ liệu cực khó sửa. Mỗi thực thể dữ liệu tại một thời điểm chỉ nên có **1 hệ thống làm chủ quyền ghi**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức quản lý thay đổi yêu cầu sao cho quyết định, tác động và phiên bản phạm vi được thể hiện rõ trong mô hình đã chọn như thế nào?"
+        knowledge: "Kỷ luật Change Management & Baseline Control: ghi nhận lý do thay đổi, phân tích tác động chi phí/rủi ro, lưu vết phiên bản đặc tả hoặc lịch sử ưu tiên backlog để mọi thành viên thấy rõ phạm vi hiệu lực hiện hành."
+        answer: |
+          **Trả lời trực diện:** Để mọi thành viên thấy rõ phạm vi đang có hiệu lực sau mỗi lần thay đổi yêu cầu, quy trình quản lý thay đổi phải đảm bảo **3 yếu tố minh bạch**: **Baseline có phiên bản** (biết bản nào đang hiệu lực), **nhật ký quyết định & lý do thay đổi** (Change Log / Decision Record) và **phân tích tác động rõ ràng** tới tiến độ, kiểm thử và chi phí — bất kể dùng Waterfall hay Agile.
+
+          **Cơ chế kiểm soát thay đổi theo từng dòng mô hình:**
+          - **Trong mô hình tuần tự / V-Model (Baseline & CCB):**
+            - Đánh số phiên bản rõ ràng cho SRS/Design (`v1.0` -> `v1.1`).
+            - Mọi thay đổi sau khi đóng băng đều lập phiếu Change Request ghi rõ: *Người đề xuất, Lý do nghiệp vụ, Chi phí/Thời gian phát sinh, Ca kiểm thử cần bổ sung/sửa, Người phê duyệt*.
+          - **Trong mô hình lặp / thích ứng (Backlog Baseline & Scope History):**
+            - Không thay đổi âm thầm nội dung một User Story đang làm trong Sprint; nếu thay đổi lớn, tạo story mới hoặc đánh dấu revision kèm comment lý do.
+            - Theo dõi **Release Burn-up / Scope Change Log** để thấy rõ phạm vi của mốc phát hành hiện tại đã tăng/giảm bao nhiêu so với cam kết ban đầu.
+
+          **Ví dụ cấu trúc một bản ghi thay đổi phạm vi gọn nhẹ (Change Log):**
+          ```text
+          CR-2026-07 (29/11) | Trạng thái: Approved | Phiên bản hiệu lực: Scope v1.2
+          - Thay đổi: Bổ sung xuất báo cáo định dạng PDF/A bên cạnh DOCX.
+          - Tác động: +3 ngày công, thêm 4 test case xác thực PDF/A; đổi ngang bằng cách dời tính năng "Gửi lịch tự động" sang v1.3.
+          - Phê duyệt bởi: Product Owner + Tech Lead.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Thay đổi truyền miệng" (Hallway Change Request):** Khách hàng nhắn qua chat đổi một quy tắc tính phí, dev sửa luôn trong code mà không cập nhật ticket/SRS/test case → kết quả là QA báo lỗi vì không giống tài liệu, còn 3 tháng sau không ai hiểu tại sao code lại tính như vậy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Giảm rủi ro tích hợp, đo lường tiến độ và thích nghi mô hình"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giảm rủi ro phát hiện lỗi tích hợp muộn khi mô hình có các giai đoạn bàn giao tương đối dài bằng cách nào?"
+        knowledge: "Thực hành Continuous Integration sớm bên trong quy trình dài hạn: chuẩn hóa hợp đồng API trước, dùng môi trường tích hợp định kỳ/mock contract test và thực hiện kiểm thử tích hợp gia tăng từng cặp mô-đun thay vì đợi pha cuối."
+        answer: |
+          **Trả lời trực diện:** Khi quy trình bắt buộc có các mốc bàn giao cho khách hàng tương đối dài (ví dụ 1–3 tháng mới nghiệm thu một đợt), cách tốt nhất để không bị dồn lỗi tích hợp vào tuần cuối là **chạy Tích hợp Liên tục (Continuous Integration) và kiểm thử tích hợp gia tăng từ sớm ở nội bộ**, tách biệt với lịch bàn giao chính thức bên ngoài.
+
+          **4 thực hành kỹ thuật chống "Integration Hell" trong chu kỳ dài:**
+          1. **Chốt hợp đồng giao diện (API/Schema Contract) sớm:** Ngay đầu giai đoạn, các nhóm/mô-đun thống nhất OpenAPI/Protobuf/Event Schema và đưa vào kho lưu trữ dùng chung.
+          2. **Trunk-Based Development & Tích hợp hằng ngày:** Tránh để lập trình viên giữ nhánh code riêng suốt 4–6 tuần mới merge; hợp nhất nhánh nhỏ thường xuyên vào nhánh tích hợp chính kèm CI chạy unit + contract test mỗi PR.
+          3. **Consumer-Driven Contract Test & Mock Sandbox:** Khi mô-đun B chưa hoàn thiện, mô-đun A chạy kiểm thử tự động dựa trên hợp đồng giả lập (WireMock/Pact) đã ký để đảm bảo không lệch cấu trúc dữ liệu.
+          4. **Môi trường tích hợp định kỳ (Nightly/Weekly Integrated Build):** Ít nhất mỗi tuần chạy luồng end-to-end ghép các phần đã xong lên môi trường staging chung, phát hiện ngay sai lệch cấu hình, phân quyền hay dữ liệu giữa các mô-đun.
+
+          **Ví dụ minh họa ngắn:**
+          - *Dự án 3 tháng bàn giao 1 lần:* Thay vì tháng 1–2 mỗi nhóm code một nhánh riêng và tháng 3 mới ghép lại, ngay từ **Tuần 2** đã có pipeline CI tự động chạy Contract Test giữa `OrderService` và `PaymentService`, và **mỗi thứ 6** có bản chạy tích hợp đầy đủ trên staging.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Đừng đánh đồng *"mốc bàn giao cho khách hàng dài"* với *"nhịp tích hợp code nội bộ dài"* — hợp đồng có thể nghiệm thu theo quý, nhưng code nội bộ vẫn phải tích hợp hàng ngày/hàng tuần.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá tiến độ bằng những bằng chứng nào ngoài tỷ lệ tài liệu hoặc đầu việc đã hoàn thành ở mỗi mô hình?"
+        knowledge: "Đo lường tiến độ dựa trên giá trị thực chứng (Working Software, rủi ro đã được triệt tiêu, tỷ lệ ca kiểm thử đầu cuối đạt trên môi trường giống thật và thời gian chu kỳ từ code đến kiểm chứng) thay cho chỉ số hoạt động bề mặt."
+        answer: |
+          **Trả lời trực diện:** Ngoài tỷ lệ tài liệu đã viết hay số task đánh dấu "Done" trên bảng công việc (chỉ phản ánh *hoạt động*, dễ tạo ảo giác tiến độ), tiến độ thực chất phải được đo bằng **bằng chứng giá trị đã kiểm chứng**: **phần mềm chạy ổn định trên môi trường giống thật**, **số rủi ro trọng yếu đã triệt tiêu**, **tỷ lệ ca kiểm thử đầu-cuối đạt** và **thời gian chu kỳ thực tế**.
+
+          **So sánh Chỉ số Bề mặt vs Bằng chứng Thực chất theo từng mô hình:**
+
+          | Mô hình | Chỉ số bề mặt dễ gây ảo giác | Bằng chứng tiến độ thực chất nên đo |
+          | :--- | :--- | :--- |
+          | **Waterfall / V-Model** | % trang tài liệu SRS/Design đã gõ; % task coding "xong" | Số yêu cầu qua được **Gate có peer review**; số cặp mô-đun đã tích hợp chạy thông qua smoke/contract test |
+          | **Spiral** | Số cuộc họp đánh giá rủi ro | Số **rủi ro trọng yếu đã giảm xuống dưới ngưỡng chấp nhận** bằng POC/benchmark có số liệu |
+          | **Iterative / Incremental / Adaptive** | Velocity (story points) tự tăng; số commit | **Working Software đạt DoD** trên staging, **Lead Time** (từ lúc bắt đầu tới lúc chạy được), tỷ lệ ca E2E pass |
+
+          **Ví dụ tình huống phát hiện "Ảo giác 90% hoàn thành":**
+          - Báo cáo tuần ghi *"Đã xong 90% công việc"* vì 9/10 microservice đã code xong trên nhánh riêng, nhưng **0 luồng nghiệp vụ nào chạy thông từ đầu đến cuối** qua API Gateway và Database thật. Đo theo bằng chứng thực chất (số luồng E2E xanh trên staging) sẽ cho thấy tiến độ thực sự mới đạt ~30% vì toàn bộ rủi ro tích hợp còn nằm nguyên phía trước.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chỉ số (Goodhart's Law):** Nếu sếp đánh giá đội ngũ bằng *Story Points* hay *số dòng tài liệu*, đội ngũ sẽ tối ưu bằng cách ước lượng phồng điểm hoặc viết tài liệu dài lê thê. Chỉ có **phần mềm chạy được qua kiểm thử độc lập** mới khó làm giả.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi kiểm thử hồi quy ngày càng tốn thời gian sau nhiều increment, bạn sẽ điều chỉnh hoạt động tự động hóa và kế hoạch phát hành ra sao?"
+        knowledge: "Tái cân bằng Test Pyramid và chiến lược hồi quy: tự động hóa kiểm thử đơn vị/hợp đồng cốt lõi chạy trong CI, chọn lọc phạm vi hồi quy theo vùng ảnh hưởng và tách chu kỳ ổn định hóa (hardening) nếu nợ kiểm thử tích tụ."
+        answer: |
+          **Trả lời trực diện:** Khi bộ kiểm thử hồi quy phình to khiến thời gian chạy kéo dài qua mỗi increment, không được cắt bớt kiểm thử một cách mù quáng; cần **tái cân bằng theo Test Pyramid** (đẩy logic về Unit/Component Test tốc độ cao), **chạy phân tầng theo pipeline** (PR chỉ chạy test nhanh + vùng ảnh hưởng, nightly chạy full E2E), kết hợp **chạy song song** và dọn dẹp các test E2E trùng lặp/chập chờn.
+
+          **4 giải pháp kỹ thuật xử lý bài toán Regression phình to:**
+          1. **Tái cân bằng Test Pyramid:** Rà soát các kịch bản UI/E2E chậm (mất vài phút mỗi luồng) — nếu thực chất chỉ kiểm tra logic tính toán hay validation, chuyển xuống **Unit Test / API Integration Test** (chạy trong vài mili-giây).
+          2. **Phân tầng thực thi trên CI (Tiered Test Execution):**
+             - *Mỗi PR (Fast Gate < 5–10 phút):* Build + Unit Test + Contract Test + Smoke E2E lõi + kiểm thử chọn lọc theo module thay đổi.
+             - *Trước khi Release / Nightly:* Chạy trọn bộ E2E regression, Performance và Security scan trên nhiều worker song song.
+          3. **Song song hóa (Test Sharding) & Tái sử dụng môi trường:** Chia bộ test dài 60 phút thành 6 shard chạy song song còn 10 phút; dùng Testcontainers tái sử dụng container thay vì khởi tạo lại cho từng test class.
+          4. **Dành nhịp ổn định hóa (Hardening / Maintenance) có kiểm soát:** Nếu nợ tự động hóa test đã tích tụ quá lớn làm chậm mọi phát hành, dành một chu kỳ ngắn dọn dẹp flaky test và tối ưu suite thay vì bỏ qua lỗi đỏ.
+
+          **Ví dụ cấu trúc phân tầng Regression trong CI:**
+          ```text
+          PR Check (~6 phút):    Unit Tests (2.000 cases, 40s) + API/Contract Tests (3m) + Core Smoke E2E (2m)
+          Nightly / Pre-Release: Full E2E Matrix (chạy song song 6 runners = 12m) + Load Test
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đừng đề xuất *"tạo hẳn một Sprint Hardening lặp đi lặp lại sau mỗi 2 Sprint"* làm thói quen cố định — như vậy sẽ quay lại thành mini-Waterfall dồn nợ test. Hardening chỉ là biện pháp chữa cháy tạm thời; mục tiêu chuẩn là **hồi quy tự động đủ nhanh để chạy ngay trong mỗi chu kỳ**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn mô hình vòng đời khác nhau cho một nhóm nhỏ tự chủ và một chương trình nhiều nhóm dựa trên sự phụ thuộc nào?"
+        knowledge: "Yếu tố quy mô và điều phối phụ thuộc: nhóm nhỏ tự chủ ưu tiên quy trình thích ứng nhẹ giảm nghi thức, còn chương trình đa nhóm cần thêm nhịp đồng bộ liên nhóm, quản lý giao diện/mốc tích hợp và kiểm soát cấu hình thống nhất."
+        answer: |
+          **Trả lời trực diện:** Sự khác biệt cốt lõi khi chọn mô hình cho **nhóm nhỏ tự chủ** vs **chương trình nhiều nhóm** nằm ở **mật độ phụ thuộc liên nhóm (cross-team dependencies)**: nhóm nhỏ tự chủ dùng quy trình thích ứng nhẹ (ít nghi thức, phản hồi tức thì), còn chương trình nhiều nhóm bắt buộc bổ sung **cơ chế đồng bộ kiến trúc, khóa hợp đồng giao diện và nhịp tích hợp chung** để tránh các nhóm chạy lệch pha nhau.
+
+          **So sánh thiết kế quy trình theo quy mô và phụ thuộc:**
+
+          | Tiêu chí | Nhóm nhỏ tự chủ (5–9 người, ít phụ thuộc) | Chương trình nhiều nhóm (5+ nhóm, phụ thuộc cao) |
+          | :--- | :--- | :--- |
+          | **Mô hình phù hợp** | Adaptive / Scrum / Kanban nhẹ nhàng | Scaled Hybrid: đồng bộ nhịp chung + **Contract-first** + cổng tích hợp liên nhóm |
+          | **Cách quản lý giao diện** | Trao đổi trực tiếp trong ngày, refactor nhanh | Phải có **API/Event Contract versioning**, Architecture Guild duyệt thay đổi breaking |
+          | **Nhịp tích hợp & phát hành** | Triển khai độc lập bất cứ lúc nào (CD) | Cần **System Demo / Integrated Test chung** định kỳ (hoặc tách decouple qua Feature Flag/Event) |
+          | **Chi phí điều phối** | Rất thấp (giao tiếp trực tiếp) | Cao — cần quản trị đường găng (critical path) phụ thuộc giữa các nhóm |
+
+          **Ví dụ tình huống thực tế:**
+          - *Nhóm nhỏ 6 người làm ứng dụng nội bộ:* Chạy Kanban/Scrum 1–2 tuần, đẩy thẳng lên production qua CI/CD.
+          - *Chương trình 6 nhóm cùng xây Hệ thống Thanh toán Quốc gia (Core, Gateway, Fraud, Mobile, Đối soát, Hạ tầng):* Mỗi nhóm chạy lặp 2 tuần bên trong, nhưng toàn chương trình có **nhịp đồng bộ PI/Release mỗi 6–8 tuần**, khóa OpenAPI/Event schema trước khi code và có môi trường tích hợp chung kiểm chứng luồng xuyên 6 nhóm.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Áp nguyên mô hình cồng kềnh nhiều tầng họp (như SAFe nặng nề) cho một nhóm 7 người làm giảm năng suất thảm hại; ngược lại, thả 8 nhóm phụ thuộc nhau tự chạy Agile mạnh ai nấy làm không có kiến trúc chung và contract test sẽ dẫn đến hỗn loạn tích hợp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi dự án gặp sự cố khiến rủi ro và yêu cầu thay đổi lớn, bạn sẽ đánh giá lại mô hình hiện tại mà không làm gián đoạn trách nhiệm bàn giao như thế nào?"
+        knowledge: "Cơ chế chuyển đổi quy trình có kiểm soát (Process Tailoring / Pivot): chốt trạng thái các cam kết đang chạy, lập vùng đệm điều tra rủi ro ngắn hạn và thống nhất lại nhịp bàn giao/cổng kiểm soát mới với các bên liên quan."
+        answer: |
+          **Trả lời trực diện:** Khi dự án gặp sự cố lớn làm thay đổi căn bản rủi ro hoặc phạm vi, không chuyển đổi quy trình một cách đột ngột hay bỏ mặc các cam kết đang chạy; cần thực hiện **đánh giá và chuyển đổi quy trình có kiểm soát (Controlled Process Pivot)**: đóng băng/chốt an toàn các hạng mục đang dở, mở một **vùng đệm điều tra rủi ro ngắn hạn**, rồi thống nhất công khai mô hình và nhịp bàn giao mới với tất cả các bên liên quan.
+
+          **Quy trình 4 bước chuyển đổi mô hình giữa chừng không gây hỗn loạn:**
+          1. **Ổn định phần đang chạy (Contain & Baseline):** Rà soát các đầu việc đang dở; những phần sắp xong và có giá trị độc lập thì hoàn tất gọn hoặc đóng gói an toàn (tắt qua Feature Flag), tránh bỏ dở nửa chừng gây lỗi hệ thống.
+          2. **Mở vùng đệm khám phá rủi ro (Timeboxed Stabilization / Spiral Spike):** Tạm dừng cam kết tính năng mới trong 1–2 tuần để tập trung điều tra nguyên nhân gốc sự cố, kiểm chứng kiến trúc thay thế hoặc chốt lại yêu cầu mới với khách hàng.
+          3. **Chọn lại mô hình phù hợp với bối cảnh mới:** Ví dụ dự án đang chạy Waterfall nhưng sau sự cố bảo mật/thị trường yêu cầu đổi liên tục → chuyển sang **Iterative/Spiral ngắn**; hoặc dự án Agile phát hiện yêu cầu kiểm toán pháp lý bắt buộc → bổ sung cổng **V-Model/RTM**.
+          4. **Tái cam kết minh bạch với Stakeholders:** Cập nhật lại hợp đồng mốc bàn giao, tiêu chí nghiệm thu và phân công RACI mới để không bên nào bị bất ngờ.
+
+          **Ví dụ tình huống thực tế:**
+          - Dự án đang chạy theo kế hoạch Waterfall 6 tháng thì đối tác thay đổi toàn bộ kiến trúc API ở tháng thứ 2 và phát sinh lỗi hiệu năng lớn.
+          - *Hành động:* Tạm dừng lập trình các màn hình phụ theo thiết kế cũ → chạy 2 tuần **Spiral Spike** kiểm chứng thông lượng API đối tác mới → chuyển phần còn lại sang **lịch bàn giao tăng dần từng 3 tuần** thay vì chờ tới tháng thứ 6 mới nghiệm thu.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quản trị:** Lãnh đạo thường ngại thừa nhận mô hình ban đầu không còn phù hợp vì sợ mất uy tín, dẫn tới cố chạy tiếp quy trình cũ cho tới khi trễ hạn hoàn toàn — dũng cảm *tailor* quy trình sớm dựa trên bằng chứng rủi ro mới là năng lực của kỹ sư/quản lý trưởng thành.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Sau một số chu kỳ, bạn sẽ dùng dữ liệu phản hồi, chất lượng, thời gian giao hàng và chi phí thay đổi để quyết định giữ hay điều chỉnh mô hình như thế nào?"
+        knowledge: "Cải tiến quy trình dựa trên bằng chứng (Retrospective & Flow Metrics: Lead Time, Defect Escape Rate, Change Failure Rate, Rework Ratio): điều chỉnh độ dài chu kỳ, tiêu chí cổng hoặc mức tài liệu hóa theo nút thắt đo được."
+        answer: |
+          **Trả lời trực diện:** Sau 3–4 chu kỳ vận hành, việc quyết định giữ nguyên hay tinh chỉnh mô hình phải dựa trên **dữ liệu đo lường thực chứng (Flow & Quality Metrics)** kết hợp **Retrospective định kỳ** — xem xét đồng thời 4 nhóm chỉ số: **Thời gian giao hàng (Lead Time)**, **Chất lượng sau phát hành (Defect Escape / Change Failure Rate)**, **Chi phí làm lại (Rework Ratio)** và **Mức độ hài lòng của phản hồi khách hàng**.
+
+          **Khung ra quyết định điều chỉnh quy trình dựa trên số liệu:**
+
+          | Dấu hiệu số liệu đo được sau vài chu kỳ | Nút thắt quy trình tiềm ẩn | Điều chỉnh mô hình cụ thể nên thực hiện |
+          | :--- | :--- | :--- |
+          | **Lead Time dài**, nhiều việc kẹt ở bước chờ duyệt/QA | Cổng phê duyệt quá nặng hoặc làm lô quá to (batch size lớn) | Giảm kích thước increment, tự động hóa kiểm tra cổng, tăng chồng lấn (Three Amigos) |
+          | **Defect Escape Rate / Change Failure Rate cao** | Thiếu kiểm thử tự động, bỏ qua DoD vì chạy theo tiến độ demo | Siết chặt **Definition of Done**, tăng mức kiểm chứng V-Model/Contract Test |
+          | **Rework Ratio cao** (> 20–30% công sức sửa lại code cũ) | Chốt yêu cầu quá vội khi rủi ro còn cao, thiếu prototype kiểm chứng | Chèn bước **Spiral Spike / Prototype** kiểm chứng giả định trước khi code |
+          | **Không thấy phản hồi giá trị sử dụng** dù giao đều đặn | Chia increment theo lát ngang kỹ thuật thay vì giá trị nghiệp vụ | Cắt lại theo **Vertical Slice**, mời đúng người dùng cuối dự Review |
+
+          **Ví dụ minh họa thực tế một vòng tinh chỉnh quy trình:**
+          - *Dữ liệu sau 3 Sprint (2 tuần):* Lead time trung bình 14 ngày, tỷ lệ bug UAT/Production tăng từ 5% lên 18%, Rework 25% do BA viết spec ngay sát ngày code và QA phải test tay dồn vào 2 ngày cuối Sprint.
+          - *Điều chỉnh:* Áp dụng **Refinement trước 1 chu kỳ** (làm rõ + chốt ví dụ BDD trước khi vào Sprint), bắt buộc **API Integration Test tự động** trong DoD, giữ nguyên chu kỳ 2 tuần rồi đo lại sau 2 chu kỳ tiếp theo.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thay đổi quy trình theo phong trào:** Không sửa quy trình chỉ sau 1 sự cố đơn lẻ hoặc mỗi tuần đổi một kiểu khiến đội ngũ mất ổn định; mỗi thay đổi quy trình phải giống một **thí nghiệm có giả thuyết và số liệu đối chiếu** trước–sau rõ ràng.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,1806 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Cấu hình Build, Phạm vi Module và Báo cáo Coverage"
+    cases:
+      - index: 0
+        situation: "Một dự án Java dùng Maven chạy kiểm thử thành công nhưng lần phân tích SonarQube trên CI báo thiếu thông tin mã đã biên dịch; người phụ trách cần điều tra thứ tự build, cấu hình phân tích và khác biệt giữa máy cá nhân với runner."
+        resolve: "Chạy lệnh biên dịch/kiểm thử và phân tích SonarQube trong cùng một phiên hoặc chia sẻ đúng thư mục `target/classes` trên runner CI (ví dụ `mvn clean verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar`), kiểm tra không chạy bước `mvn clean` giữa stage build và stage quét SonarQube, đồng thời xác minh `sonar.java.binaries` trỏ đúng vào thư mục chứa file `.class` của từng module (khác với máy cá nhân vốn thường có sẵn `target/classes` từ các lần build trước)."
+        knowledge: "Bộ phân tích Java của SonarQube (SonarJava) thực hiện phân tích dựa trên cả mã nguồn lẫn **bytecode đã biên dịch** (`.class` và classpath phụ thuộc) để suy luận kiểu dữ liệu, kiểm tra luồng tài nguyên và phân tích taint chính xác. Nếu CI chạy quét trên workspace sạch chưa biên dịch hoặc bị xóa `target/` giữa các job, phân tích sẽ thiếu bytecode hoặc báo lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Trên máy cá nhân, thư mục `target/classes` đã tồn tại sẵn từ các lần biên dịch trước nên `mvn sonar:sonar` đọc được bytecode. Trên CI runner sạch (ephemeral container), pipeline thường tách hai job riêng (`Job 1: mvn test`, `Job 2: mvn sonar:sonar` không truyền artifact `target/`) hoặc gọi nhầm `mvn clean sonar:sonar` khiến `target/classes` bị xóa trước khi SonarJava chạy -> xuất hiện lỗi `Your project contains .java files, please provide compiled classes with sonar.java.binaries property`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình `pom.xml` khóa phiên bản plugin & thuộc tính Java binaries
+          ```xml
+          <properties>
+            <java.version>21</java.version>
+            <sonar.java.binaries>target/classes</sonar.java.binaries>
+          </properties>
+          <build>
+            <pluginManagement>
+              <plugins>
+                <plugin>
+                  <groupId>org.sonarsource.scanner.maven</groupId>
+                  <artifactId>sonar-maven-plugin</artifactId>
+                  <version>4.0.0.4121</version>
+                </plugin>
+              </plugins>
+            </pluginManagement>
+          </build>
+          ```
+
+          #### B. Workflow CI GitHub Actions chạy biên dịch + kiểm thử + phân tích trong cùng phiên
+          ```yaml
+          name: Maven Build & SonarQube Inspection
+          on:
+            push:
+              branches: [main]
+            pull_request: {}
+
+          jobs:
+            sonar-analysis:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: 21
+                    cache: maven
+                - name: Build, Test and Analyze in Single Session
+                  env:
+                    SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+                  run: |
+                    mvn -B clean verify \
+                      org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+                      -Dsonar.host.url=${{ vars.SONAR_HOST_URL }} \
+                      -Dsonar.qualitygate.wait=true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng đường dẫn bytecode & classpath trên log Maven:**
+            ```bash
+            mvn -B clean verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -X \
+              | grep -E "Java bytecode|sonar\.java\.binaries|Sensor JavaSensor"
+            ```
+          - **Tiêu chí nghiệm thu:** Log CI hiển thị `Sensor JavaSensor` hoàn tất không có cảnh báo thiếu `.class`, đồng thời số lượng issue phân tích luồng dữ liệu (nullability/resource leak) khớp với môi trường local.
+          - **Case biên tự thử:**
+            1. Nếu bắt buộc tách stage Build và stage Sonar ở hai container khác nhau (ví dụ GitLab CI), cấu hình `artifacts: paths: ["**/target/classes/", "**/target/site/jacoco/"]` để giữ nguyên thư mục đã biên dịch sang stage sau.
+            2. Dự án đa module có module đóng gói kiểu `pom` (aggregator) không có `target/classes` -> chỉ cấu hình `sonar.java.binaries` ở module chứa mã Java hoặc để plugin Maven tự suy luận.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong một monorepo Gradle có nhiều module Java, SonarQube chỉ hiển thị vấn đề ở module ứng dụng mà bỏ sót thư viện nội bộ; nhóm cần xác minh phạm vi source, test và kết quả phân tích cho từng module."
+        resolve: "Áp dụng plugin `org.sonarqube` tại root `build.gradle` và kiểm tra cấu hình `subprojects`: bảo đảm các module thư viện nội bộ đều áp dụng plugin `java` / `java-library` để SonarQube tự động phát hiện `src/main/java`, `src/test/java` và `build/classes/java/main`, không bị đặt `sonar.skipProject = true` hoặc bị loại trừ nhầm qua `sonar.exclusions`. Chạy `./gradlew sonar` từ dự án gốc (root project) sau khi tất cả subproject đã compile và xem log tác vụ `sonar` để xác nhận từng subproject đều được quét."
+        knowledge: "Gradle SonarScanner plugin dựa vào mô hình cấu trúc `JavaPlugin` của từng subproject để tự động ánh xạ `sonar.sources`, `sonar.tests` và `sonar.java.binaries`. Nếu chạy task phân tích riêng trong một module hoặc cấu hình `skipProject` / `exclusions` ở root không chuẩn xác, các module thư viện phụ thuộc sẽ bị bỏ qua."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Trong monorepo gồm `:app`, `:core-lib`, `:shared-dto`:
+            1. Pipeline chạy `./gradlew :app:sonar` (chỉ quét `:app` thay vì root `./gradlew sonar`), hoặc plugin `org.sonarqube` chỉ khai báo trong `app/build.gradle`.
+            2. Module `:core-lib` thiếu plugin `java-library` hoặc vô tình đặt `sonar { skipProject = true }` / `sonar.exclusions = "**/lib/**"` khiến SonarScanner bỏ qua toàn bộ thư viện nội bộ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình Root `build.gradle` chuẩn cho Monorepo đa module
+          ```groovy
+          plugins {
+              id 'org.sonarqube' version '5.1.0.4882'
+          }
+
+          sonar {
+              properties {
+                  property 'sonar.projectKey', 'company:order-monorepo'
+                  property 'sonar.projectName', 'Order Monorepo'
+                  // Chỉ loại trừ mã sinh tự động, KHÔNG loại trừ module thư viện nội bộ
+                  property 'sonar.exclusions', '**/build/generated/**'
+              }
+          }
+
+          subprojects {
+              // Bắt buộc áp dụng java-library hoặc java để Sonar plugin tự ánh xạ sources/tests/binaries
+              if (name != 'bom-platform') {
+                  apply plugin: 'java-library'
+                  apply plugin: 'jacoco'
+
+                  sonar {
+                      properties {
+                          property 'sonar.skipProject', 'false'
+                          property 'sonar.coverage.jacoco.xmlReportPaths',
+                                  "${buildDir}/reports/jacoco/test/jacocoTestReport.xml"
+                      }
+                  }
+              }
+          }
+
+          // Nếu có module BOM thuần (java-platform), chỉ skip riêng module không có code đó
+          project(':bom-platform') {
+              sonar {
+                  skipProject = true
+              }
+          }
+          ```
+
+          #### B. Lệnh chạy & kiểm tra phạm vi từng subproject trên log Gradle
+          ```bash
+          ./gradlew clean check jacocoTestReport sonar --info \
+            | grep -E "Indexing files of module|Project '.*' skipped|Sensor JavaSensor"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Trên giao diện SonarQube mục `Code`, hiển thị đầy đủ thư mục gốc của cả `app/`, `core-lib/`, `shared-dto/` cùng tách bạch hai thư mục `src/main/java` và `src/test/java` cho từng module.
+          - **Case biên tự thử:**
+            1. Một thư viện nội bộ đặt mã nguồn ở thư mục phi chuẩn `src/api/java` -> cấu hình `sourceSets.main.java.srcDirs` hoặc `sonar.sources` riêng cho subproject đó.
+            2. Kiểm tra `settings.gradle` bảo đảm tất cả thư mục thư viện đều được `include(...)` vào cùng Gradle build tree.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một nhóm đã bật JaCoCo và thấy báo cáo coverage trong pipeline Maven nhưng dự án SonarQube vẫn hiển thị độ bao phủ bằng không; nhóm phải truy nguyên việc tạo báo cáo, định dạng dữ liệu và đường dẫn mà bộ phân tích sử dụng."
+        resolve: "Cấu hình `jacoco-maven-plugin` chạy goal `report` (hoặc `report-aggregate` cho dự án đa module) trong pha `verify` để sinh tệp **XML** (`target/site/jacoco/jacoco.xml`), rồi trỏ thuộc tính `sonar.coverage.jacoco.xmlReportPaths` về đúng đường dẫn tệp XML này (hỗ trợ wildcard hoặc danh sách phân cách dấu phẩy trên đa module). Kiểm tra log Maven bước `sonar` xem có thông báo tìm thấy và import thành công báo cáo XML hay báo không tìm thấy đường dẫn trên CI runner."
+        knowledge: "Các phiên bản SonarQube hiện đại không còn đọc định dạng nhị phân `jacoco.exec` mà bắt buộc nhập báo cáo chuẩn **JaCoCo XML** thông qua thuộc tính `sonar.coverage.jacoco.xmlReportPaths`. Việc chỉ sinh `.exec` hoặc cấu hình sai đường dẫn tương đối/tuyệt đối giữa môi trường build và phân tích khiến SonarQube hiển thị 0% coverage."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** `pom.xml` cũ chỉ có `<goal>prepare-agent</goal>` sinh file nhị phân `target/jacoco.exec` (hoặc dùng thuộc tính cũ `sonar.jacoco.reportPaths` đã bị xóa từ SonarQube 8.x+), hoặc chỉ sinh báo cáo HTML mà thiếu định dạng **XML**. Khi đó log SonarScanner in `Sensor JaCoCo XML Report Importer [jacoco] - No report imported, no coverage information will be imported by JaCoCo XML Report Importer` -> SonarQube hiển thị `0.0%` coverage dù pipeline vẫn thấy báo cáo HTML.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình `pom.xml` sinh báo cáo XML và trỏ đúng đường dẫn cho SonarQube
+          ```xml
+          <properties>
+            <jacoco.version>0.8.12</jacoco.version>
+            <!-- Hỗ trợ wildcard đa module hoặc đường dẫn trực tiếp tới jacoco.xml -->
+            <sonar.coverage.jacoco.xmlReportPaths>
+              ${project.basedir}/target/site/jacoco/jacoco.xml,${project.basedir}/**/target/site/jacoco-aggregate/jacoco.xml
+            </sonar.coverage.jacoco.xmlReportPaths>
+          </properties>
+
+          <build>
+            <plugins>
+              <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <executions>
+                  <execution>
+                    <id>prepare-agent</id>
+                    <goals>
+                      <goal>prepare-agent</goal>
+                    </goals>
+                  </execution>
+                  <execution>
+                    <id>generate-xml-report</id>
+                    <phase>verify</phase>
+                    <goals>
+                      <goal>report</goal>
+                    </goals>
+                  </execution>
+                </executions>
+              </plugin>
+            </plugins>
+          </build>
+          ```
+
+          #### B. Lệnh kiểm chứng sinh XML và import thành công vào SonarQube
+          ```bash
+          mvn -B clean verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            | grep -E "JaCoCo XML Report Importer|Importing [0-9]+ report"
+          ls -lh target/site/jacoco/jacoco.xml
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Tệp `target/site/jacoco/jacoco.xml` tồn tại (kích thước > 0 byte), và log SonarQube xuất hiện dòng `Importing 1 report(s). Turn your logs in debug mode in order to see the exhaustive list.` kèm chỉ số `Coverage` > `0%` trên dashboard.
+          - **Case biên tự thử:**
+            1. Dự án Maven đa module trong đó test ở module `integration-tests` phủ code của module `core-domain` -> tạo thêm một submodule `coverage-report` dùng `<goal>report-aggregate</goal>` để gộp coverage chéo module vào một file XML duy nhất.
+            2. Đường dẫn thư mục runner CI khác đường dẫn tuyệt đối cấu hình cứng trong `pom.xml` -> luôn dùng `${project.basedir}` hoặc đường dẫn tương đối.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Sau khi chuyển một dự án Gradle sang bộ kiểm thử mới, SonarQube nhận báo cáo của vài module nhưng không nhận module có kiểm thử tích hợp; dashboard khiến nhóm hiểu sai phần mã mới đã được kiểm thử."
+        resolve: "Cấu hình plugin JaCoCo trên Gradle để thu thập execution data từ cả task `test` lẫn các task kiểm thử tích hợp mới (như `integrationTest` tạo bằng `JvmTestSuite`): gộp toàn bộ file `.exec` vào task `jacocoTestReport` (hoặc dùng plugin `jacoco-report-aggregation` tạo báo cáo XML tổng hợp ở root/subproject) và truyền đầy đủ đường dẫn XML vào `sonar.coverage.jacoco.xmlReportPaths` trước khi chạy `./gradlew sonar`."
+        knowledge: "Theo mặc định trên Gradle, task `jacocoTestReport` chỉ gắn với task `test` tiêu chuẩn nên sẽ bỏ qua dữ liệu phủ mã của các source set/test suite bổ sung như `integrationTest`. Để SonarQube phản ánh đúng tổng độ bao phủ của mã mới, phải kết hợp hoặc xuất riêng báo cáo JaCoCo XML cho mọi bộ kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Khi nâng cấp lên `JvmTestSuite` với suite mới `integrationTest`, Gradle mặc định chỉ gắn `jacocoTestReport` với task `test` (`build/jacoco/test.exec`). Dữ liệu phủ mã của `build/jacoco/integrationTest.exec` không bao giờ được chuyển đổi sang XML -> các module chỉ có `integrationTest` hiện `0%` coverage trên SonarQube, làm sai lệch hoàn toàn trạng thái Quality Gate của mã mới.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình Gradle gộp cả `test` và `integrationTest` vào một báo cáo JaCoCo XML (`build.gradle`)
+          ```groovy
+          plugins {
+              id 'java'
+              id 'jacoco'
+              id 'jvm-test-suite'
+              id 'org.sonarqube' version '5.1.0.4882'
+          }
+
+          testing {
+              suites {
+                  test {
+                      useJUnitJupiter()
+                  }
+                  integrationTest(JvmTestSuite) {
+                      useJUnitJupiter()
+                      dependencies {
+                          implementation project()
+                      }
+                      targets {
+                          all {
+                              testTask.configure {
+                                  shouldRunAfter(tasks.named('test'))
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          tasks.named('check') {
+              dependsOn testing.suites.integrationTest
+          }
+
+          // Gộp dữ liệu thực thi của CẢ unit test và integrationTest vào jacocoTestReport
+          tasks.named('jacocoTestReport', JacocoReport) {
+              dependsOn tasks.named('test'), tasks.named('integrationTest')
+              executionData.setFrom(fileTree(layout.buildDirectory).include('jacoco/*.exec'))
+              reports {
+                  xml.required = true
+                  html.required = true
+              }
+          }
+
+          sonar {
+              properties {
+                  property 'sonar.coverage.jacoco.xmlReportPaths',
+                          layout.buildDirectory.file('reports/jacoco/test/jacocoTestReport.xml').get().asFile.absolutePath
+              }
+          }
+
+          tasks.named('sonar') {
+              dependsOn tasks.named('jacocoTestReport')
+          }
+          ```
+
+          #### B. Lệnh chạy và kiểm tra cả hai file `.exec` đã được gộp
+          ```bash
+          ./gradlew clean check jacocoTestReport sonar --info \
+            | grep -E "integrationTest\.exec|test\.exec|JaCoCo XML Report Importer"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Trong `build/jacoco/` có đủ cả `test.exec` và `integrationTest.exec`; file `jacocoTestReport.xml` phản ánh các lớp chỉ được gọi từ `integrationTest`, và giao diện SonarQube hiển thị đúng dòng đã phủ (`Covered lines`) cho các module tích hợp.
+          - **Case biên tự thử:**
+            1. Trong monorepo đa module nơi module `:e2e-tests` chạy kiểm thử tích hợp cho code nằm ở `:order-service` -> dùng plugin `jacoco-report-aggregation` tạo task `testCodeCoverageReport` tổng hợp chéo subproject.
+            2. Đảm bảo `tasks.named('sonar')` có `dependsOn jacocoTestReport` để CI không chạy `sonar` trước khi XML được ghi xong.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Quality Gate, New Code và Quality Profile"
+    cases:
+      - index: 0
+        situation: "Một PR Java chỉ thay đổi logic ở hai lớp nhưng Quality Gate trên SonarQube thất bại vì các vấn đề cũ tồn tại trên nhánh chính; nhóm cần làm rõ tiêu chí New Code và cách lựa chọn điều kiện đánh giá cho thay đổi mới."
+        resolve: "Điều chỉnh cấu hình Quality Gate theo phương pháp **Clean as You Code**: đặt toàn bộ các điều kiện chặn (conditions) trên phạm vi **New Code** (ví dụ `Issues on New Code = 0` hoặc `New Bugs/Vulnerabilities = 0`, `Coverage on New Code >= 80%`, `Duplicated Lines on New Code <= 3%`), không đặt điều kiện chặn trên `Overall Code` cho các PR thường ngày. Đồng thời bảo đảm CI truyền đúng `sonar.pullrequest.key`, `sonar.pullrequest.branch`, `sonar.pullrequest.base` kèm lịch sử Git đầy đủ để SonarQube cô lập chính xác phần thay đổi trong PR."
+        knowledge: "Triết lý **Clean as You Code** của SonarQube phân tách rõ nợ kỹ thuật tích lũy (`Overall Code`) với chất lượng của phần mã mới sửa đổi (`New Code`). Kiểm tra Quality Gate trên `New Code` giúp PR chỉ chịu trách nhiệm về mã do mình tạo ra/sửa đổi thay vì bị chặn bởi lỗi cũ tồn tại trên nhánh chính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Quality Gate tùy chỉnh của tổ chức đang chứa điều kiện trên `Overall Code` (ví dụ `Bugs > 0`, `Code Smells > 50`, `Coverage < 80%`). Khi lập trình viên chỉ sửa 2 lớp trong PR, nhánh `main` vốn đang có sẵn `142` Code Smells cũ và `54%` coverage -> Quality Gate của PR lập tức báo đỏ dù 2 lớp mới sửa đạt `100%` test và `0` issue.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Kịch bản SonarQube Web API tạo Quality Gate chuẩn `Clean as You Code`
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # 1. Tạo Quality Gate mới tập trung hoàn toàn vào New Code
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/qualitygates/create?name=CleanAsYouCode-Java"
+
+          # 2. Lấy gateId vừa tạo và gắn 4 điều kiện chặn chuẩn trên New Code (thay GATE_ID thực tế)
+          GATE_ID=$(curl -sf -u "${SONAR_ADMIN_TOKEN}:" "${SONAR_URL}/api/qualitygates/show?name=CleanAsYouCode-Java" | jq -r '.id')
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/qualitygates/create_condition?gateId=${GATE_ID}&metric=new_violations&op=GT&error=0"
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/qualitygates/create_condition?gateId=${GATE_ID}&metric=new_coverage&op=LT&error=80"
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_ADMIN_TOKEN}:" "${SONAR_URL}/api/qualitygates/create_condition?gateId=${GATE_ID}&metric=new_duplicated_lines_density&op=GT&error=3"
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/qualitygates/create_condition?gateId=${GATE_ID}&metric=new_security_hotspots_reviewed&op=LT&error=100"
+          ```
+          *(Lưu ý: loại bỏ mọi điều kiện đánh giá trên `Overall Code` khỏi gate dùng cho PR hằng ngày.)*
+
+          #### B. Tham số Scanner PR bắt buộc trên CI để cô lập đúng 2 lớp thay đổi
+          ```bash
+          mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            -Dsonar.pullrequest.key="${PR_NUMBER}" \
+            -Dsonar.pullrequest.branch="${PR_HEAD_REF}" \
+            -Dsonar.pullrequest.base="${PR_BASE_REF}" \
+            -Dsonar.qualitygate.wait=true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chạy lại phân tích PR sau khi chuyển sang `CleanAsYouCode-Java`: tab `Summary -> New Code` chỉ đếm số dòng thay đổi ở đúng 2 lớp trong PR, và Quality Gate chuyển xanh nếu 2 lớp này sạch issue & đạt >= 80% coverage.
+          - **Case biên tự thử:**
+            1. Trong câu lệnh `create_condition` thứ 3 ở ví dụ thực tế cần truyền đúng cờ `-X POST` và token một lần; kiểm tra lại qua `GET /api/qualitygates/show?name=CleanAsYouCode-Java` để xác nhận đủ 4 điều kiện trên `new_*`.
+            2. Nếu PR sửa 1 dòng trong hàm cũ dài 100 dòng có bug tiềm ẩn mới lộ ra do thay đổi kiểu dữ liệu -> issue đó vẫn được tính vào New Code để lập trình viên xử lý phần bị tác động.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dự án SonarQube đổi nhánh tham chiếu sau khi tách nhánh phát hành dài hạn, khiến lượng New Code tăng bất thường; quản trị viên cần kiểm tra định nghĩa mã mới và tác động đến lịch sử đo lường chất lượng."
+        resolve: "Kiểm tra lại cài đặt **New Code Definition** ở cấp nhánh hoặc cấp dự án (`Project Settings -> New Code`): khi tách nhánh phát hành dài hạn và đổi `Reference Branch` sang một nhánh khác mốc lịch sử ban đầu, toàn bộ sai khác tích lũy giữa hai nhánh bị tính thành `New Code`. Cần chọn mốc `New Code` phù hợp cho nhánh phát hành mới (như `Previous Version` hoặc chỉ định đúng nhánh cơ sở phát hành tương ứng), thiết lập baseline mới rõ ràng và giải thích sự dịch chuyển số liệu cho đội ngũ."
+        knowledge: "Định nghĩa `New Code` (`Previous Version`, `Number of days`, `Reference Branch`, `Specific analysis`) quyết định toàn bộ tập dòng mã được tính vào Quality Gate. Thay đổi `Reference Branch` làm thay đổi tập đối chiếu Git diff, trực tiếp khiến số lượng dòng mới, issues và coverage mới biến động đột ngột."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Nhánh phát hành dài hạn `release/2.4` trước đây lấy `Reference Branch = main` lúc mới tách. Sau 3 tháng `main` phát triển tính năng mới và quản trị viên đổi nhầm `Reference Branch` của nhánh `release/2.4` sang `release/2.3` (hoặc `develop`), khiến phép `git diff` tính toàn bộ hàng chục nghìn dòng khác biệt giữa hai nhánh thành `New Code` -> Quality Gate đỏ rực do `New Coverage` sụt và hàng trăm `New Issues` xuất hiện đột ngột.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận lựa chọn `New Code Definition` theo loại nhánh
+          | Loại nhánh | Định nghĩa New Code khuyến nghị | Lý do & Cách hoạt động |
+          | :--- | :--- | :--- |
+          | **`main` / `trunk`** | `Previous Version` (gắn `sonar.projectVersion`) | Mỗi khi cắt phiên bản phát hành mới (`2.4.0 -> 2.5.0`), baseline tự động đặt lại về 0 |
+          | **Nhánh phát hành dài hạn (`release/2.4`)** | `Previous Version` (hoặc `Specific analysis` tại commit tách nhánh) | Chỉ đo các bản vá hotfix thêm vào sau khi tách nhánh `2.4.0`, không bị kéo theo biến động của `main` |
+          | **Nhánh tính năng / PR (`feature/*`)** | Tự động dùng PR target branch (`Reference Branch`) | So sánh đúng các commit trong PR với nhánh đích chuẩn bị merge |
+
+          #### B. Lệnh API kiểm tra & đặt lại `New Code Definition` cho nhánh `release/2.4`
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          PROJECT="company:billing-service"
+
+          # 1. Kiểm tra cài đặt New Code hiện tại của nhánh
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" \
+            "${SONAR_URL}/api/new_code_periods/show?project=${PROJECT}&branch=release/2.4"
+
+          # 2. Chuyển nhánh release/2.4 sang dùng PREVIOUS_VERSION
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST \
+            "${SONAR_URL}/api/new_code_periods/set" \
+            -d "project=${PROJECT}&branch=release/2.4&type=PREVIOUS_VERSION"
+          ```
+          Và truyền phiên bản rõ ràng khi quét từ Maven/Gradle:
+          ```bash
+          ./gradlew sonar -Dsonar.branch.name=release/2.4 -Dsonar.projectVersion=2.4.1
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chạy lại phân tích trên `release/2.4` với `sonar.projectVersion=2.4.1` (sau baseline `2.4.0`), xác nhận số dòng `New Code` chỉ còn đúng các dòng vá lỗi kể từ mốc `2.4.0`.
+          - **Case biên tự thử:**
+            1. Dự án dùng phiên bản cố định `1.0-SNAPSHOT` không bao giờ đổi chuỗi `projectVersion` -> `PREVIOUS_VERSION` sẽ không bao giờ reset mốc mới; phải tích hợp bước tăng version tự động hoặc dùng `NUMBER_OF_DAYS` (ví dụ `30` ngày).
+            2. Đổi `New Code Definition` ngay giữa chu kỳ kiểm thử PR phát hành -> cần thông báo đội ngũ hiểu rằng lịch sử Quality Gate trước mốc đổi không so sánh trực tiếp ngang hàng với sau khi đổi.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Hai nhóm Java dùng hai Quality Profile khác nhau dù cùng phát triển một thư viện dùng chung; một nhóm không gặp lỗi còn nhóm kia bị chặn bởi rule không thống nhất, buộc người quản trị rà soát kế thừa và phạm vi profile."
+        resolve: "Kiểm tra và chuẩn hóa phân công **Quality Profile** cho dự án thư viện dùng chung trên SonarQube (`Project Settings -> Quality Profiles`): gán một Quality Profile Java thống nhất (nên kế thừa từ profile chuẩn `Sonar way` và chỉ bổ sung rule chung của tổ chức ở profile cha) cho thư viện đó, không để cấu hình cá nhân hay hai project key tách rời dùng profile khác nhau. Đồng thời yêu cầu lập trình viên hai nhóm bật **SonarLint Connected Mode** gắn vào đúng dự án SonarQube để áp dụng đồng nhất một bộ rule ngay trên IDE."
+        knowledge: "Quality Profile là tập hợp các quy tắc phân tích cho từng ngôn ngữ được áp dụng ở cấp dự án trên máy chủ SonarQube. Sử dụng kiến trúc kế thừa profile (Profile Inheritance) kết hợp Connected Mode giúp duy trì tiêu chuẩn đồng nhất giữa nhiều nhóm cùng đóng góp vào một codebase."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Nhóm A phân tích thư viện qua `projectKey = teamA:shared-sdk` (gắn profile `Java-Strict`), còn Nhóm B đẩy nhánh của mình lên `projectKey = teamB:shared-sdk` (gắn profile mặc định `Sonar way`), hoặc cả hai dùng cùng `projectKey` nhưng IDE Nhóm A dùng rule mặc định của SonarLint chưa kết nối server nên không thấy rule bổ sung của Nhóm B cho tới khi push lên CI mới bị chặn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Thiết lập kế thừa Quality Profile & gán thống nhất qua SonarQube API
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # 1. Tạo profile tổ chức kế thừa trực tiếp từ built-in "Sonar way" (không sửa trực tiếp Sonar way)
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST \
+            "${SONAR_URL}/api/qualityprofiles/create?language=java&name=Org-Java-SharedLib"
+
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST \
+            "${SONAR_URL}/api/qualityprofiles/change_parent" \
+            -d "language=java&qualityProfile=Org-Java-SharedLib&parentQualityProfile=Sonar%20way"
+
+          # 2. Gán DUY NHẤT profile này cho dự án thư viện dùng chung
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST \
+            "${SONAR_URL}/api/qualityprofiles/add_project" \
+            -d "language=java&qualityProfile=Org-Java-SharedLib&project=company:shared-sdk"
+          ```
+
+          #### B. Cấu hình SonarLint Connected Mode lưu ngay trong repo (`.sonarlint/connectedMode.json`)
+          ```json
+          {
+            "sonarQubeUri": "https://sonarqube.example.com",
+            "projectKey": "company:shared-sdk"
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Truy vấn `GET /api/qualityprofiles/search?project=company:shared-sdk` chỉ trả về đúng một Java profile `Org-Java-SharedLib` cho mọi nhánh/PR của thư viện; cả hai nhóm đồng bộ SonarLint Connected Mode đều thấy cảnh báo giống hệt nhau ngay trên IDE trước khi commit.
+          - **Case biên tự thử:**
+            1. Một nhánh thử nghiệm cũ vẫn đang cấu hình override `-Dsonar.projectKey` khác trong script local -> xóa cứng `projectKey` khỏi script cá nhân, chỉ dùng cấu hình chuẩn trong `pom.xml`/`build.gradle`.
+            2. Khi bật thêm 1 rule mới trên profile cha `Org-Java-Base`, kiểm tra trang `Profile Inheritance` xác nhận rule đã tự kế thừa xuống `Org-Java-SharedLib`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Sau lần nâng cấp máy chủ SonarQube, một số quy tắc trong Quality Profile Java đổi hành vi và phát sinh hàng trăm issues mới; nhóm cần xác định cách xác minh thay đổi trước khi điều chỉnh quality gate."
+        resolve: "Trước hết kiểm tra danh sách issues mới phát sinh rơi vào `Overall Code` hay `New Code` (nếu nằm ở code cũ chưa đụng tới và Quality Gate đặt chuẩn `New Code`, các PR mới vẫn không bị chặn hàng loạt). Tiếp theo, dùng trang `Changelog` của Quality Profile và chạy thử nghiệm phân tích trên môi trường staging với dữ liệu mẫu để phân loại rule nào phát hiện lỗi thật cần lên kế hoạch sửa dần, rule nào quá khắt khe/lệch chuẩn đội ngũ thì mới tắt hoặc hạ mức độ trong custom Quality Profile kế thừa từ `Sonar way` thay vì nới lỏng Quality Gate chung."
+        knowledge: "Mỗi phiên bản SonarQube và bộ phân tích Java mới thường bổ sung rule hoặc cải thiện độ chính xác phát hiện lỗi (new rule implementations), làm số issues trên mã cũ tăng lên sau nâng cấp. Không nên hạ tiêu chuẩn Quality Gate để né lỗi cũ; cần đánh giá trên cấp độ Quality Profile và xử lý dần theo nguyên tắc Clean as You Code."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Sau khi nâng cấp từ SonarQube `9.9 LTS` lên `10.x / 2025.x`, bộ phân tích SonarJava kích hoạt các rule mới trong `Sonar way` hoặc nâng độ chính xác kiểm tra luồng đóng tài nguyên (`java:S2095`), dẫn tới `340` issues mới xuất hiện trên `Overall Code`. Sai lầm thường gặp là vội vàng nới lỏng Quality Gate (ví dụ tăng ngưỡng `New Bugs > 50`) khiến chất lượng mã mới tụt dốc.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Quy trình 4 bước xác minh thay đổi Rule trước khi đụng vào Quality Gate
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # 1. Xem Changelog của Quality Profile sau nâng cấp để biết rule nào vừa thêm/thay đổi
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" \
+            "${SONAR_URL}/api/qualityprofiles/changelog?language=java&qualityProfile=Sonar%20way" | jq '.events[:10]'
+
+          # 2. Thống kê issues mới theo từng rule trên Overall Code vs New Code
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" \
+            "${SONAR_URL}/api/issues/search?componentKeys=company:core-api&facets=rules&inNewCodePeriod=false" | jq '.facets[0].values[:10]'
+          ```
+
+          #### B. Ví dụ Java minh họa rule mới phát hiện lỗi thật (`java:S2095` - Before -> After)
+          ```java
+          import java.io.*;
+          import java.nio.charset.StandardCharsets;
+
+          public class UpgradeRuleVerificationDemo {
+              // BEFORE: Code cũ bị analyzer bản mới phát hiện rò rỉ tài nguyên nếu readLine() ném IOException
+              static String readFirstLineUnsafe(File file) throws IOException {
+                  BufferedReader reader = new BufferedReader(
+                          new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8));
+                  String line = reader.readLine();
+                  reader.close();
+                  return line;
+              }
+
+              // AFTER: Sửa theo rule chuẩn bằng try-with-resources khi chạm vào file theo Clean as You Code
+              static String readFirstLineSafe(File file) throws IOException {
+                  try (BufferedReader reader = new BufferedReader(
+                          new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+                      return reader.readLine();
+                  }
+              }
+
+              public static void main(String[] args) throws IOException {
+                  File tmp = File.createTempFile("sonar-rule-check", ".txt");
+                  tmp.deleteOnExit();
+                  try (Writer w = new OutputStreamWriter(new FileOutputStream(tmp), StandardCharsets.UTF_8)) {
+                      w.write("OK_LINE\n");
+                  }
+                  if (!"OK_LINE".equals(readFirstLineSafe(tmp))) {
+                      throw new AssertionError("Expected OK_LINE");
+                  }
+                  System.out.println("JAVA RULE FIX VERIFIED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac UpgradeRuleVerificationDemo.java && java UpgradeRuleVerificationDemo
+            ```
+          - **Tiêu chí nghiệm thu:** `Quality Gate` giữ nguyên ngưỡng `0` issue trên `New Code`; toàn bộ rule gây ồn không phù hợp chuẩn code (ví dụ rule phong cách mới xung đột Spotless) được tắt có chọn lọc trong profile con kế thừa `Sonar way`, còn lỗi thật như `java:S2095` được lập backlog sửa dần.
+          - **Case biên tự thử:**
+            1. Một rule mới phân tích sai trên pattern framework nội bộ của công ty -> tái hiện trên môi trường staging trước khi tắt rule trên production.
+            2. Đảm bảo không sửa trực tiếp vào profile `Sonar way` tích hợp (vốn ở chế độ read-only), luôn tạo custom child profile.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một công ty tự thêm rule nghiêm ngặt vào profile cho dịch vụ thanh toán nhưng áp dụng đồng loạt cả vào các công cụ thử nghiệm; các nhóm yêu cầu giải thích tiêu chí phân loại dự án và cơ chế ngoại lệ có kiểm soát."
+        resolve: "Phân tầng Quality Profile và Quality Gate theo mức độ rủi ro nghiệp vụ (ví dụ nhóm `Critical/Payment` dùng profile nghiêm ngặt và gate cao, còn nhóm `Internal Tools/POC` dùng `Sonar way` tiêu chuẩn), gán profile rõ ràng cho từng dự án trên SonarQube thay vì gắn một profile siêu chặt làm mặc định toàn công ty. Với ngoại lệ hẹp bên trong một dự án quan trọng, áp dụng `sonar.issue.ignore.multicriteria` (giới hạn đúng rule và đường dẫn tệp) hoặc quy trình đánh dấu ngoại lệ có lý do kiểm toán thay vì tắt rule toàn cục."
+        knowledge: "Áp đặt cùng một mức kiểm soát nghiêm ngặt lên mọi loại dự án (từ thanh toán lõi tới script thử nghiệm) gây phản ứng chống đối và dẫn tới thói quen lách luật (`//NOSONAR` tràn lan). Phân cấp Quality Profile theo phân loại rủi ro (risk-based governance) cân bằng giữa an toàn và tốc độ phát triển."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Nhóm hạ tầng đặt profile `Payment-Zero-Tolerance` (chặn cả độ phức tạp hàm `> 8`, bắt buộc comment Javadoc mọi public class, coverage `>= 90%`) làm **Default Quality Profile** cho toàn máy chủ SonarQube. Kết quả là dự án `internal-csv-migrator` (công cụ nội bộ chạy 1 lần) bị chặn merge liên tục, dẫn tới dev chèn `//NOSONAR` khắp nơi để qua cửa.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận Phân Tầng Quản Trị Theo Rủi Ro (Risk-Based Governance)
+          | Tầng rủi ro dự án | Ví dụ dự án | Quality Profile | Quality Gate (`New Code`) |
+          | :--- | :--- | :--- | :--- |
+          | **Tier 1 — Critical / Payment** | `payment-core`, `ledger-service` | `Org-Java-Critical` (kế thừa `Sonar way` + rule bảo mật/concurrency nghiêm ngặt) | `0` issues, Coverage `>= 85%`, Hotspots `100%` |
+          | **Tier 2 — Standard Business** | `catalog-api`, `notification-svc` | `Sonar way` (hoặc `Org-Java-Standard`) | `0` issues, Coverage `>= 80%`, Hotspots `100%` |
+          | **Tier 3 — Internal Tools / POC** | `csv-migrator`, `benchmark-cli` | `Org-Java-Lightweight` (tắt rule phong cách, giữ nguyên Bug & Security!) | `0` New Bugs/Vulnerabilities, Coverage không bắt buộc |
+
+          #### B. Cơ chế ngoại lệ hẹp có kiểm soát trong `pom.xml` (thay cho `//NOSONAR` mù quáng)
+          ```xml
+          <properties>
+            <!-- Chỉ miễn trừ đúng rule S1172 (unused param) cho adapter legacy cụ thể, giữ nguyên các rule bảo mật khác -->
+            <sonar.issue.ignore.multicriteria>e1</sonar.issue.ignore.multicriteria>
+            <sonar.issue.ignore.multicriteria.e1.ruleKey>java:S1172</sonar.issue.ignore.multicriteria.e1.ruleKey>
+            <sonar.issue.ignore.multicriteria.e1.resourceKey>src/main/java/com/company/payment/legacy/*Adapter.java</sonar.issue.ignore.multicriteria.e1.resourceKey>
+          </properties>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm toán rà soát lạm dụng `//NOSONAR` trong codebase:**
+            ```bash
+            grep -rn "//NOSONAR" src/
+            ```
+          - **Tiêu chí nghiệm thu:** `Default` profile của server trả về `Sonar way` tiêu chuẩn; các dịch vụ `Tier 1` được gán tường minh qua `api/qualityprofiles/add_project`; số lượng `//NOSONAR` mới trong PR = `0`.
+          - **Case biên tự thử:**
+            1. Một công cụ `Tier 3 (POC)` được giữ lại chạy chính thức phục vụ khách hàng -> quy trình Production Readiness Review bắt buộc nâng hạng lên `Tier 2` trước khi go-live.
+            2. Cấu hình `multicriteria` viết nhầm `resourceKey=**/*.java` làm vô hiệu hóa rule cho cả dự án -> kiểm tra review bắt buộc phạm vi đường dẫn phải hẹp tới từng gói/tệp cụ thể.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Quality Gate của SonarQube báo không đạt vì coverage trên mã mới thấp, trong khi phần thay đổi là mã cấu hình và đối tượng chuyển dữ liệu; reviewer cần đánh giá rủi ro và cách sử dụng số liệu thay vì chỉ nhìn màu trạng thái."
+        resolve: "Reviewer cần xem chi tiết tab `Measures -> New Code` và danh sách dòng chưa được phủ trên PR để phân biệt mã cấu hình/DTO thuần dữ liệu (không chứa nhánh logic) với mã chuyển đổi/ràng buộc có điều kiện: nếu dự án thống nhất không viết unit test cho POJO/DTO thuần túy hay lớp khởi động ứng dụng, cấu hình `sonar.coverage.exclusions` chuẩn hóa ở cấp dự án (hoặc dùng `@Generated`/Lombok có cấu hình loại trừ); nếu mã cấu hình chứa logic rẽ nhánh hoặc ánh xạ quan trọng, yêu cầu bổ sung test tích hợp/unit test thay vì bỏ qua Quality Gate theo cảm tính."
+        knowledge: "Chỉ số coverage là công cụ hỗ trợ đánh giá rủi ro chứ không phải mục tiêu hình thức tuyệt đối: kiểm tra mã cấu hình có logic hay DTO thuần giúp áp dụng ngoại lệ `coverage.exclusions` hợp lý tại cấu hình dự án, giữ cho tín hiệu Quality Gate phản ánh đúng chất lượng kiểm thử hành vi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** PR thêm 3 file `PaymentConfigProperties.java`, `InvoiceRequestDto.java`, và `InvoiceMapper.java`, đạt `New Coverage = 35%` (< `80%`). Nếu reviewer chỉ nhìn màu đỏ rồi bắt dev viết unit test kiểm tra `getId()/setId()` thì vô ích; ngược lại nếu bấm "ignore" cho qua hết trong khi `PaymentConfigProperties` chứa điều kiện `if (timeoutMs < 100) ...` thì lại bỏ lọt bug cấu hình.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Minh họa Java phân biệt DTO thuần vs Lớp cấu hình có nhánh logic (`DtoVsLogicCoverageRiskDemo.java`)
+          ```java
+          public class DtoVsLogicCoverageRiskDemo {
+              // 1. Record / DTO thuần dữ liệu: KHÔNG có nhánh logic -> có thể loại trừ coverage bằng lombok/record hoặc exclusion chuẩn
+              public record PureOrderDto(String orderId, long amountVnd) {}
+
+              // 2. Lớp cấu hình CHỨA logic chuẩn hóa/validation -> BẮT BUỘC phải có unit test, KHÔNG được loại trừ
+              public static class GatewayConfig {
+                  private final int timeoutMs;
+                  public GatewayConfig(int configuredTimeoutMs) {
+                      if (configuredTimeoutMs <= 0) {
+                          throw new IllegalArgumentException("timeoutMs must be positive");
+                      }
+                      this.timeoutMs = Math.min(configuredTimeoutMs, 30_000);
+                  }
+                  public int effectiveTimeoutMs() { return timeoutMs; }
+              }
+
+              public static void main(String[] args) {
+                  // Kiểm thử hành vi cho logic cấu hình (bắt buộc phủ cả nhánh ném lỗi và nhánh giới hạn trần 30s)
+                  GatewayConfig capped = new GatewayConfig(60_000);
+                  if (capped.effectiveTimeoutMs() != 30_000) {
+                      throw new AssertionError("Expected timeout cap at 30,000 ms");
+                  }
+                  boolean rejected = false;
+                  try {
+                      new GatewayConfig(0);
+                  } catch (IllegalArgumentException expected) {
+                      rejected = true;
+                  }
+                  if (!rejected) {
+                      throw new AssertionError("Expected 0 timeout to be rejected");
+                  }
+                  System.out.println("CONFIG LOGIC COVERAGE VERIFIED");
+              }
+          }
+          ```
+
+          #### B. Cấu hình loại trừ coverage có kỷ luật (`pom.xml` + `lombok.config`)
+          ```ini
+          # lombok.config đặt tại root repo để JaCoCo tự bỏ qua boilerplate @Data/@Getter/@Builder
+          lombok.addLombokGeneratedAnnotation = true
+          ```
+          ```xml
+          <properties>
+            <!-- Chỉ loại trừ file Application bootstrap và pure DTO marker, KHÔNG loại trừ **/config/** bừa bãi -->
+            <sonar.coverage.exclusions>src/main/java/**/Application.java,src/main/java/**/dto/*Dto.java</sonar.coverage.exclusions>
+          </properties>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac DtoVsLogicCoverageRiskDemo.java && java DtoVsLogicCoverageRiskDemo
+            ```
+          - **Tiêu chí nghiệm thu:** Khi PR đỏ do `new_coverage`, reviewer mở mục `Measures -> New Code -> Uncovered Lines`: mọi dòng có `if/switch/validation/mapping` đều phải được viết test phủ đủ trước khi merge; boilerplate thuần túy được xử lý nhất quán qua `@Generated` hoặc `sonar.coverage.exclusions` chuẩn hóa.
+          - **Case biên tự thử:**
+            1. Ai đó viết logic tính chiết khấu ngay trong `OrderDto.getFinalTotal()` nhưng file nằm trong `**/dto/*Dto.java` bị loại trừ coverage -> quy tắc code review cấm đặt nghiệp vụ trong package `dto`.
+            2. File `SecurityConfig.java` chứa quy tắc phân quyền URL -> tuyệt đối không đưa vào `coverage.exclusions`, phải phủ bằng integration test.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Phân tích Issues, Duplication, Cảnh báo nhầm và Security Hotspot"
+    cases:
+      - index: 0
+        situation: "Một lần phân tích SonarQube báo duplication tăng đột biến sau khi công cụ sinh client Java được cập nhật; quản trị viên phải quyết định phạm vi đánh giá mã sinh tự động và cách chứng minh cấu hình loại trừ là hợp lý."
+        resolve: "Loại trừ các thư mục chứa mã sinh tự động từ đặc tả (như `target/generated-sources/**`, `build/generated/**`) khỏi phân tích hoặc khỏi phép đo trùng lặp bằng `sonar.exclusions` (hoặc `sonar.cpd.exclusions` nếu vẫn muốn kiểm tra các lỗ hổng bảo mật trên mã sinh). Để chứng minh cấu hình loại trừ là hợp lý khi kiểm toán, kiểm tra chính xác đường dẫn thư mục do build tool tạo ra (chỉ loại trừ mã sinh máy không sửa tay), đối chiếu báo cáo duplication trước và sau cập nhật chỉ riêng phần mã viết tay của lập trình viên."
+        knowledge: "Mã nguồn sinh tự động (generated code từ OpenAPI, gRPC, MapStruct) thường chứa cấu trúc lặp lại có chủ đích và không được chỉnh sửa trực tiếp; đưa mã sinh vào đo lường làm sai lệch chỉ số duplication và nợ kỹ thuật của mã nguồn thực do đội ngũ viết (`sonar.cpd.exclusions` tắt riêng kiểm tra copy-paste)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Sau khi nâng cấp `openapi-generator` từ `6.x` lên `7.x`, công cụ sinh hàng loạt lớp `*ApiClient.java` và `*Model.java` vào `target/generated-sources/openapi/` với các phương thức `equals/hashCode/builder` cấu trúc giống hệt nhau. Vì chưa loại trừ đường dẫn sinh mã, tỷ lệ `Duplication` trên SonarQube vọt từ `1.8%` lên `19.4%`, làm đỏ Quality Gate dù lập trình viên không copy-paste một dòng nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình loại trừ có kiểm soát trong `pom.xml` (Maven) & `build.gradle` (Gradle)
+          ```xml
+          <!-- Maven pom.xml: dùng sonar.cpd.exclusions nếu vẫn muốn quét bảo mật trên code sinh,
+               hoặc sonar.exclusions nếu loại bỏ hoàn toàn mã sinh từ đặc tả ngoài -->
+          <properties>
+            <sonar.cpd.exclusions>target/generated-sources/**,**/generated/**</sonar.cpd.exclusions>
+            <sonar.coverage.exclusions>target/generated-sources/**</sonar.coverage.exclusions>
+          </properties>
+          ```
+          ```groovy
+          // Gradle build.gradle
+          sonar {
+              properties {
+                  property 'sonar.cpd.exclusions', 'build/generated/**'
+                  property 'sonar.coverage.exclusions', 'build/generated/**'
+              }
+          }
+          ```
+
+          #### B. Lệnh kiểm toán chứng minh ngoại trừ chỉ áp dụng cho mã máy sinh
+          ```bash
+          # 1. Xác nhận 100% file trong thư mục loại trừ có marker @Generated của generator và không nằm dưới src/main/java viết tay
+          grep -rnL "@javax.annotation.processing.Generated\|@jakarta.annotation.Generated" target/generated-sources/
+
+          # 2. Kiểm tra lại số liệu Duplication thực tế của mã viết tay qua SonarQube API
+          curl -sf -u "${SONAR_TOKEN}:" \
+            "https://sonarqube.example.com/api/measures/component?component=company:client-app&metricKeys=duplicated_lines_density,ncloc"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chạy lại quét sau khi thêm `sonar.cpd.exclusions`: `duplicated_lines_density` trở về mức thực của mã viết tay (`< 3%`), đồng thời `ncloc` phản ánh đúng kích thước mã nguồn đội ngũ duy trì.
+          - **Case biên tự thử:**
+            1. Công cụ sinh code đổ file thẳng vào `src/main/java/com/company/generated/` (thay vì `target/generated-sources/`) -> phải đặt tiền tố/package riêng rõ ràng và đưa cấu hình generator về thư mục `target/` hoặc `build/`.
+            2. Đề phòng lập trình viên vô tình tạo package tên `generated` để né quét trùng lặp -> kiểm tra regex đường dẫn phải khớp đúng thư mục build (`target/generated-sources/**` / `build/generated/**`).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một dịch vụ Java tích lũy nhiều phương thức có complexity cao nhưng dashboard tổng thể vẫn xanh; trưởng nhóm cần tìm cách dùng dữ liệu issues và xu hướng phức tạp để lập kế hoạch cải thiện mà không gây gián đoạn phát hành."
+        resolve: "Sử dụng trang `Issues` lọc theo rule độ phức tạp (như Cognitive Complexity `java:S3776`) kết hợp trang `Measures -> Complexity` và biểu đồ `Activity` để xác định các lớp/hàm có độ phức tạp cao nhất nằm trong vùng hay thay đổi gần đây (hotspots thay đổi thường xuyên). Lập kế hoạch tái cấu trúc tăng dần theo lộ trình (áp dụng quy tắc chỉ tách nhỏ phương thức khi có PR chạm vào tệp đó, hoặc thêm rule độ phức tạp với ngưỡng hợp lý vào `New Code` Quality Profile) để cải thiện dần mà không đóng băng phát hành."
+        knowledge: "Dashboard tổng thể xanh khi dùng Quality Gate theo `New Code` vẫn có thể che giấu nợ kỹ thuật phức tạp tích tụ trong `Overall Code`. Kết hợp số liệu Cognitive Complexity với tần suất thay đổi mã nguồn giúp ưu tiên tái cấu trúc đúng những module mang lại giá trị bảo trì cao nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Quality Gate theo `Clean as You Code` giữ các PR nhỏ luôn xanh, nhưng trên `Overall Code` của `pricing-service`, hàm `PricingEngine.computeDiscount()` tích lũy **Cognitive Complexity = 38** (vượt xa ngưỡng `15` của rule `java:S3776`) qua 2 năm vá nối tiếp `if/else` lồng nhau, khiến mỗi lần sửa giá mới mất nhiều ngày test hồi quy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Truy vấn API tìm Top Hotspot Phức Tạp trong `Overall Code`
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # Liệt kê các issues java:S3776 (Cognitive Complexity) sắp xếp theo effort/severity
+          curl -sf -u "${SONAR_TOKEN}:" \
+            "${SONAR_URL}/api/issues/search?componentKeys=company:pricing-service&rules=java:S3776&statuses=OPEN&ps=20" \
+            | jq '.issues[] | {component, line, message, effort}'
+
+          # Kết hợp lịch sử Git tìm file vừa phức tạp vừa thay đổi nhiều nhất trong 90 ngày qua
+          git log --since="90 days ago" --name-only --pretty=format: | sort | uniq -c | sort -rn | head -n 10
+          ```
+
+          #### B. Refactoring Java giảm Cognitive Complexity (`java:S3776` Before -> After) (`ComplexityHotspotRefactorDemo.java`)
+          ```java
+          public class ComplexityHotspotRefactorDemo {
+              record OrderContext(boolean vip, boolean international, int itemCount, long subtotal, String coupon) {}
+
+              // BEFORE: lồng 4 tầng if/else -> Cognitive Complexity cao, khó đọc và dễ sót nhánh
+              static long calculateDiscountLegacy(OrderContext ctx) {
+                  long discount = 0;
+                  if (ctx.subtotal() > 0) {
+                      if (ctx.vip()) {
+                          if (!ctx.international()) {
+                              if (ctx.itemCount() >= 5) {
+                                  discount = Math.round(ctx.subtotal() * 0.15);
+                              } else {
+                                  discount = Math.round(ctx.subtotal() * 0.10);
+                              }
+                          } else {
+                              discount = Math.round(ctx.subtotal() * 0.05);
+                          }
+                      } else if ("SAVE10".equals(ctx.coupon()) && ctx.subtotal() >= 200_000L) {
+                          discount = 20_000L;
+                      }
+                  }
+                  return discount;
+              }
+
+              // AFTER: dùng Guard Clauses (early return) + tách helper theo vai trò -> Complexity <= 4
+              static long calculateDiscountRefactored(OrderContext ctx) {
+                  if (ctx.subtotal() <= 0) {
+                      return 0L;
+                  }
+                  if (ctx.vip()) {
+                      return calculateVipDiscount(ctx);
+                  }
+                  if ("SAVE10".equals(ctx.coupon()) && ctx.subtotal() >= 200_000L) {
+                      return 20_000L;
+                  }
+                  return 0L;
+              }
+
+              private static long calculateVipDiscount(OrderContext ctx) {
+                  if (ctx.international()) {
+                      return Math.round(ctx.subtotal() * 0.05);
+                  }
+                  double rate = (ctx.itemCount() >= 5) ? 0.15 : 0.10;
+                  return Math.round(ctx.subtotal() * rate);
+              }
+
+              public static void main(String[] args) {
+                  OrderContext[] samples = {
+                          new OrderContext(true, false, 6, 1_000_000L, null),
+                          new OrderContext(true, false, 2, 1_000_000L, null),
+                          new OrderContext(true, true, 10, 1_000_000L, null),
+                          new OrderContext(false, false, 1, 300_000L, "SAVE10"),
+                          new OrderContext(false, false, 1, 100_000L, "SAVE10")
+                  };
+                  for (OrderContext s : samples) {
+                      long before = calculateDiscountLegacy(s);
+                      long after = calculateDiscountRefactored(s);
+                      if (before != after) {
+                          throw new AssertionError("Behavior diverged on " + s + ": before=" + before + ", after=" + after);
+                      }
+                  }
+                  System.out.println("COMPLEXITY REFACTORING PARITY PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac ComplexityHotspotRefactorDemo.java && java ComplexityHotspotRefactorDemo
+            ```
+          - **Tiêu chí nghiệm thu:** Áp dụng "Boy Scout Rule" có kiểm soát (chỉ refactor hàm vượt ngưỡng `java:S3776` khi hàm đó nằm trong top 5 file đổi nhiều nhất hoặc có PR chạm tới) để biểu đồ `Measures -> Activity -> Complexity` đi xuống đều qua từng tháng mà không cần đóng băng phát hành.
+          - **Case biên tự thử:**
+            1. Hàm phức tạp cao nhưng không có bất kỳ unit test nào -> phải viết characterization tests trước khi tách phương thức.
+            2. Đảm bảo `java:S3776` trong Quality Profile đặt ngưỡng hợp lý (`15` mặc định) thay vì `5` quá chặt gây tách hàm vụn vặt.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Khi mở một issue trong SonarQube, lập trình viên thấy vị trí được đánh dấu thuộc mã đã thay đổi từ phiên bản trước; họ cần đối chiếu commit, nhánh và ngữ cảnh phân tích trước khi sửa nhầm đoạn không liên quan."
+        resolve: "Kiểm tra thông tin commit SHA, nhánh đang xem (`Branch`/`PR`) và dữ liệu `SCM blame` hiển thị ngay cạnh dòng mã trong SonarQube, đồng thời đối chiếu với `git diff` giữa nhánh hiện tại và nhánh tham chiếu: xác minh xem issue có phải phát sinh gián tiếp do thay đổi mới ở chỗ khác (như đổi kiểu trả về/khả năng null khiến đoạn mã cũ phát sinh cảnh báo) hay do checkout nông trên CI làm mất lịch sử Git blame khiến đoạn mã cũ bị nhận nhầm là mã mới."
+        knowledge: "SonarQube gắn ngày tạo issue và tác giả dựa trên dữ liệu `git blame` tại thời điểm phân tích, đồng thời một thay đổi ở phương thức được gọi có thể làm lộ issue luồng dữ liệu tại vị trí gọi có từ trước. Đối chiếu SHA commit, nhánh phân tích và bối cảnh diff giúp xác định chính xác nguyên nhân trước khi sửa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Trong PR #318, SonarQube báo `java:S2259 (NullPointerException)` tại dòng `42` của `InvoiceService.java` (một đoạn code có từ 4 tháng trước). Hai nguyên nhân phổ biến gây hiện tượng này:
+            1. **Tác động gián tiếp (Dataflow Ripple):** PR #318 sửa `CustomerRepo.findTier()` có thể trả về `null`, làm lời gọi cũ `repo.findTier().toUpperCase()` ở dòng `42` trở thành lỗi thật mới phát sinh.
+            2. **Sai ngữ cảnh nhánh / Shallow clone:** CI dùng `fetch-depth: 1` khiến `git blame` gắn toàn bộ file sang commit của PR #318, hoặc developer đang mở tab nhánh `main` thay vì view `PR #318`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ lệnh Git & SonarQube đối chiếu ngữ cảnh trước khi sửa code
+          ```bash
+          # 1. Kiểm tra dòng 42 thực sự được sửa ở commit nào (xác nhận không phải shallow clone)
+          git rev-list --count HEAD
+          git blame -L 38,48 src/main/java/com/company/InvoiceService.java
+
+          # 2. Đối chiếu các phương thức được gọi tại dòng 42 có nằm trong diff của PR hiện tại không
+          git diff origin/main...HEAD -- src/main/java/
+          ```
+
+          #### B. Ví dụ Java minh họa thay đổi ở hàm được gọi làm phát sinh issue ở đoạn mã cũ (`IndirectIssueContextDemo.java`)
+          ```java
+          import java.util.Optional;
+
+          public class IndirectIssueContextDemo {
+              // PR mới sửa hàm này trả về Optional.empty() / null thay vì chuỗi mặc định "STANDARD"
+              static String findCustomerTier(String customerId) {
+                  return "VIP-1".equals(customerId) ? "GOLD" : null;
+              }
+
+              // Đoạn mã cũ ở vị trí khác (không sửa trong PR) giờ phát sinh NPE thật nếu không bảo vệ null
+              static String formatTierUnsafe(String customerId) {
+                  return findCustomerTier(customerId).toUpperCase();
+              }
+
+              // Sửa đúng điểm gọi hoặc trả về Optional để khôi phục an toàn
+              static Optional<String> findCustomerTierSafe(String customerId) {
+                  return Optional.ofNullable(findCustomerTier(customerId));
+              }
+
+              static String formatTierSafe(String customerId) {
+                  return findCustomerTierSafe(customerId)
+                          .map(String::toUpperCase)
+                          .orElse("STANDARD");
+              }
+
+              public static void main(String[] args) {
+                  boolean crashed = false;
+                  try {
+                      formatTierUnsafe("GUEST-9");
+                  } catch (NullPointerException expected) {
+                      crashed = true;
+                  }
+                  if (!crashed) {
+                      throw new AssertionError("Expected unsafe legacy call site to crash after callee change");
+                  }
+                  if (!"STANDARD".equals(formatTierSafe("GUEST-9"))) {
+                      throw new AssertionError("Expected safe fallback STANDARD");
+                  }
+                  System.out.println("INDIRECT ISSUE CONTEXT CHECK PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac IndirectIssueContextDemo.java && java IndirectIssueContextDemo
+            ```
+          - **Tiêu chí nghiệm thu:** Trước khi sửa đoạn mã cũ, lập trình viên kiểm tra đủ 3 thông tin trên giao diện SonarQube: (1) đúng ngữ cảnh `PR` hay `Branch`, (2) commit SHA gần nhất của phân tích khớp `HEAD`, (3) `git blame` hiển thị đúng tác giả/ngày lịch sử.
+          - **Case biên tự thử:**
+            1. PR dùng `rebase` hoặc `squash` làm thay đổi commit SHA -> đối chiếu theo nội dung `git diff origin/main...HEAD` thay vì chỉ nhìn hash commit cũ.
+            2. Nếu xác định là lỗi gián tiếp do hàm mới trả về `null`, ưu tiên đổi kiểu trả về thành `Optional<T>` hoặc kiểm tra null ở đúng ranh giới gọi bị ảnh hưởng.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một issue về tài nguyên chưa đóng xuất hiện trong lớp Java có cơ chế quản lý vòng đời của framework; tác giả cho rằng SonarQube cảnh báo nhầm nhưng không có bằng chứng hoặc người chịu trách nhiệm xác nhận."
+        resolve: "Yêu cầu tác giả kiểm tra mã nguồn/tài liệu của framework để xác minh tài nguyên có thực sự được đóng an toàn trong mọi kịch bản (kể cả khi phát sinh ngoại lệ) hay không; nếu đúng là cảnh báo nhầm (false positive) do công cụ phân tích tĩnh không suy luận được vòng đời framework, đánh dấu trạng thái `False Positive` trên giao diện SonarQube kèm bình luận ghi rõ bằng chứng kỹ thuật và giao cho Tech Lead/Reviewer độc lập có quyền `Administer Issues` phê duyệt, tuyệt đối không tự ý chèn `//NOSONAR` vốn tắt mọi rule khác trên cùng dòng."
+        knowledge: "Phân tích tĩnh (SAST) có giới hạn trước các mẫu đảo ngược điều khiển (IoC) và vòng đời quản lý bởi framework bên ngoài nên có thể sinh False Positive. Quy trình xử lý chuẩn đòi hỏi bằng chứng kỹ thuật, người xác nhận độc lập và lưu vết ngay trên máy chủ SonarQube."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Trong một lớp tích hợp framework (ví dụ hàm factory trả về `InputStream` hoặc `DataSource` để Spring/container tự quản lý đóng qua `@Bean(destroyMethod = "close")` hoặc `DisposableBean`), SonarJava (`java:S2095`) thấy `new FileInputStream(...)` không nằm trong `try-with-resources` tại phương thức đó nên báo lỗi. Nếu dev tự ý dán `//NOSONAR` vào dòng đó, mọi cảnh báo bảo mật (như Path Traversal) trên cùng dòng cũng bị tắt âm thầm và không có ai kiểm chứng lại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Mẫu bình luận bắt buộc khi đề xuất `False Positive` trên SonarQube UI
+          ```markdown
+          - **Rule:** `java:S2095` (Resources should be closed)
+          - **Lý do phân tích tĩnh báo nhầm:** Phương thức `createExportStream()` đóng vai trò factory chuyển quyền sở hữu stream cho `FrameworkContainerLifecycle` (`destroyMethod = "close"`).
+          - **Bằng chứng xác minh:** Đã kiểm tra mã nguồn/tài liệu `FrameworkContainerLifecycle.java:142` xác nhận `close()` được gọi trong khối `finally` ngay cả khi handler ném exception; đã kiểm thử tích hợp không tăng `open_fds`.
+          - **Người xác nhận độc lập (`Administer Issues`):** @tech-lead-java
+          ```
+
+          #### B. Ví dụ Java minh họa quyền sở hữu vòng đời rõ ràng vs rò rỉ thật (`ResourceLifecycleEvidenceDemo.java`)
+          ```java
+          import java.io.*;
+
+          public class ResourceLifecycleEvidenceDemo {
+              // Mô phỏng container của framework quản lý vòng đời AutoCloseable
+              static class ManagedContainer implements AutoCloseable {
+                  private Closeable managedResource;
+                  private boolean closed = false;
+
+                  void register(Closeable resource) { this.managedResource = resource; }
+
+                  @Override
+                  public void close() throws IOException {
+                      if (managedResource != null) {
+                          managedResource.close();
+                          closed = true;
+                      }
+                  }
+                  boolean isClosed() { return closed; }
+              }
+
+              static InputStream createManagedStream(ManagedContainer container) {
+                  ByteArrayInputStream stream = new ByteArrayInputStream("data".getBytes());
+                  container.register(stream);
+                  return stream;
+              }
+
+              public static void main(String[] args) throws IOException {
+                  ManagedContainer container = new ManagedContainer();
+                  try (container) {
+                      InputStream s = createManagedStream(container);
+                      if (s.readAllBytes().length != 4) {
+                          throw new AssertionError("Expected 4 bytes");
+                      }
+                  }
+                  if (!container.isClosed()) {
+                      throw new AssertionError("Container failed to close managed resource on exit");
+                  }
+                  System.out.println("RESOURCE LIFECYCLE EVIDENCE VERIFIED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng & truy vấn kiểm toán trên SonarQube:**
+            ```bash
+            javac ResourceLifecycleEvidenceDemo.java && java ResourceLifecycleEvidenceDemo
+            curl -sf -u "${SONAR_TOKEN}:" \
+              "https://sonarqube.example.com/api/issues/search?componentKeys=company:app&statuses=FALSE_POSITIVE" \
+              | jq '.issues[] | {key, rule, author, comments}'
+            ```
+          - **Tiêu chí nghiệm thu:** Không có `//NOSONAR` mới trong PR; 100% issue đánh dấu `False Positive` đều có comment bằng chứng kỹ thuật và được reviewer khác tác giả phê duyệt.
+          - **Case biên tự thử:**
+            1. Trường hợp phương thức ném ngoại lệ **trước** khi gọi `container.register(stream)` -> thực chất vẫn là **rò rỉ thật**, không phải false positive!
+            2. Khi nâng cấp phiên bản framework mới, rà soát lại danh sách `FALSE_POSITIVE` xem lifecycle contract có thay đổi hay không.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một lỗi có thật được đánh dấu false positive để kịp phát hành, sau đó tái xuất hiện ở bản phân tích tiếp theo; nhóm cần rà soát quy trình phân loại, quyền chỉnh trạng thái và dấu vết quyết định trên SonarQube."
+        resolve: "Chấn chỉnh ngay quyền hạn và quy trình phân loại issue: thu hẹp quyền `Administer Issues` chỉ cấp cho Tech Lead/Security Reviewer (không cấp rộng cho mọi developer tự đóng issue của chính mình), cấm dùng `False Positive` cho lỗi có thật (khi cần phát hành gấp có kiểm soát rủi ro, dùng trạng thái `Accepted`/`Won't Fix` kèm bình luận bắt buộc và link ticket sửa nợ kỹ thuật). Đồng thời lưu ý SonarQube khớp lại issue qua các lần chạy bằng vị trí/hash ngữ pháp nên nếu mã xung quanh thay đổi mạnh, issue bị đóng sai có thể xuất hiện lại; cần sửa dứt điểm lỗi thật ở sprint kế tiếp."
+        knowledge: "Trạng thái `False Positive` chỉ dành cho cảnh báo sai về mặt kỹ thuật, không phải nút bỏ qua tạm thời để vượt Quality Gate. Thiết lập phân tách nhiệm vụ (Separation of Duties) trên quyền `Administer Issues` và theo dõi lịch sử trạng thái issue giúp duy trì tính liêm chính của Quality Gate."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Nhóm cấp quyền `Administer Issues` mặc định cho toàn bộ nhóm `Developers`. Khi gấp release, lập trình viên tự đánh dấu một lỗi `NullPointerException` có thật (`java:S2259`) thành `False Positive` để Quality Gate chuyển xanh. Ở bản phân tích sau khi một đồng nghiệp tái cấu trúc hàm đó làm thay đổi hash cú pháp/dòng mã, SonarQube nhận diện thành issue mới -> lỗi tái xuất hiện bất ngờ trên PR của người khác.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Chính sách phân quyền & trạng thái chuẩn trên SonarQube
+          | Trạng thái trên SonarQube | Ý nghĩa đúng | Ai được phép đặt | Bắt buộc đi kèm |
+          | :--- | :--- | :--- | :--- |
+          | **`False Positive`** | Công cụ phân tích tĩnh báo sai về mặt kỹ thuật | Tech Lead / Security Reviewer (`Administer Issues`) | Bằng chứng kỹ thuật chứng minh code an toàn |
+          | **`Accepted` / `Won't Fix`** | Lỗi có thật nhưng chấp nhận hoãn có kiểm soát rủi ro | Tech Lead / Engineering Manager (`Administer Issues`) | Comment lý do nghiệp vụ + **Link Jira Tech-Debt Ticket** |
+          | **`Open` (Sửa trong PR)** | Lỗi có thật trong `New Code` | Developer sửa code | Commit sửa + test xác minh |
+
+          #### B. Script Web API kiểm toán & tách quyền `Administer Issues` (Separation of Duties)
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          TEMPLATE_NAME="Standard-Project-Template"
+
+          # 1. Gỡ quyền issueadmin khỏi nhóm developers thường
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST \
+            "${SONAR_URL}/api/permissions/remove_group_from_template" \
+            -d "templateName=${TEMPLATE_NAME}&groupName=sonar-developers&permission=issueadmin"
+
+          # 2. Chỉ cấp quyền issueadmin cho nhóm Tech Lead / Security Reviewers
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST \
+            "${SONAR_URL}/api/permissions/add_group_to_template" \
+            -d "templateName=${TEMPLATE_NAME}&groupName=tech-leads&permission=issueadmin"
+
+          # 3. Kiểm toán định kỳ các issue đang đóng dưới dạng FALSE_POSITIVE hoặc ACCEPTED (WONTFIX)
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" \
+            "${SONAR_URL}/api/issues/search?componentKeys=company:core-app&issueStatuses=FALSE_POSITIVE,ACCEPTED" \
+            | jq '.issues[] | {key, rule, issueStatus, message, updateDate}'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Kiểm tra `GET /api/permissions/template_groups?templateName=Standard-Project-Template` xác nhận nhóm `developers` chỉ có quyền `user`/`codeviewer`, không còn `issueadmin`; mọi issue `ACCEPTED` đều liên kết tới một ticket nợ kỹ thuật có hạn xử lý trong backlog.
+          - **Case biên tự thử:**
+            1. Áp dụng template quyền mới cho **các dự án đã tồn tại** bằng API `POST /api/permissions/apply_template` (vì sửa template chỉ ảnh hưởng dự án mới tạo nếu không apply lại).
+            2. Đảm bảo không ai tự phê duyệt `issueadmin` trên chính PR do mình viết (nguyên tắc 4 mắt).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "SonarQube hiển thị Security Hotspot ở đoạn xử lý đường dẫn tệp của một ứng dụng nội bộ; reviewer tự động coi đó là lỗ hổng đã xác nhận dù chưa đánh giá bối cảnh dữ liệu đầu vào và quyền truy cập."
+        resolve: "Thực hiện quy trình đánh giá **Security Hotspot** đúng chuẩn trên SonarQube: đọc mô tả rủi ro (`What's the risk?`) và kiểm tra luồng dữ liệu tại đoạn xử lý tệp xem tên tệp/đường dẫn có chịu tác động từ đầu vào bên ngoài không, ứng dụng đã chuẩn hóa đường dẫn (`Path.normalize()` + kiểm tra `startsWith(baseDir)`) và kiểm tra quyền người dùng chưa. Nếu đoạn mã thực sự an toàn theo ngữ cảnh nội bộ, chuyển Hotspot sang `Safe` kèm lý do rõ ràng; chỉ chuyển sang `Fixed` (sau khi sửa code) hoặc đánh giá thành lỗ hổng khi xác nhận tồn tại khả năng tấn công Path Traversal."
+        knowledge: "Trong SonarQube, **Security Hotspot** không phải là lỗ hổng đã khẳng định (như **Vulnerability**), mà là đoạn mã nhạy cảm về bảo mật cần con người kiểm tra bối cảnh sử dụng để quyết định `Safe` hoặc `Fixed`. Đánh đồng Hotspot với Vulnerability làm lãng phí công sức sửa nhầm mã an toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** SonarQube đánh dấu dòng `Path target = baseDir.resolve(userFileName)` bằng Security Hotspot `javasecurity:S2083` / `java:S2083` (`TO_REVIEW`). Reviewer nhầm tưởng Hotspot = Confirmed Vulnerability nên chặn PR ngay lập tức dù chưa kiểm tra liệu `userFileName` đến từ tham số HTTP chưa kiểm soát hay đã qua chuẩn hóa & kiểm tra ranh giới thư mục.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Minh họa Java: Phản ví dụ Path Traversal vs Chuẩn hóa an toàn (`FilePathHotspotReviewDemo.java`)
+          ```java
+          import java.nio.file.Path;
+
+          public class FilePathHotspotReviewDemo {
+              // VULNERABLE: Không normalize & kiểm tra ranh giới -> "../../etc/passwd" thoát khỏi baseDir
+              static Path resolveUnsafe(Path baseDir, String requestedFile) {
+                  return baseDir.resolve(requestedFile);
+              }
+
+              // FIXED / SAFE: Normalize tuyệt đối và khẳng định đường dẫn kết quả vẫn nằm trong baseDir
+              static Path resolveSafely(Path baseDir, String requestedFile) {
+                  if (requestedFile == null || requestedFile.isBlank()) {
+                      throw new IllegalArgumentException("Empty filename");
+                  }
+                  Path normalizedBase = baseDir.toAbsolutePath().normalize();
+                  Path resolved = normalizedBase.resolve(requestedFile).normalize();
+                  if (!resolved.startsWith(normalizedBase)) {
+                      throw new SecurityException("Path traversal attempt blocked: " + requestedFile);
+                  }
+                  return resolved;
+              }
+
+              public static void main(String[] args) {
+                  Path base = Path.of("/var/app/exports");
+
+                  // 1. Tái hiện phản ví dụ bị thoát khỏi thư mục gốc
+                  Path escaped = resolveUnsafe(base, "../../etc/passwd").normalize();
+                  if (escaped.startsWith(base)) {
+                      throw new AssertionError("Expected unsafe resolution to escape base directory");
+                  }
+
+                  // 2. Xác minh bản an toàn chặn "../../etc/passwd" và cho phép tệp hợp lệ
+                  boolean blocked = false;
+                  try {
+                      resolveSafely(base, "../../etc/passwd");
+                  } catch (SecurityException expected) {
+                      blocked = true;
+                  }
+                  if (!blocked) {
+                      throw new AssertionError("Path traversal was not blocked!");
+                  }
+                  Path valid = resolveSafely(base, "2026/report.csv");
+                  if (!valid.startsWith(base.toAbsolutePath().normalize())) {
+                      throw new AssertionError("Valid relative path failed");
+                  }
+                  System.out.println("SECURITY HOTSPOT PATH CHECK PASSED: valid=" + valid);
+              }
+          }
+          ```
+
+          #### B. Lệnh cập nhật trạng thái đánh giá Hotspot sau khi review ngữ cảnh
+          ```bash
+          # Sau khi reviewer xác nhận code an toàn (SAFE) hoặc đã sửa bằng resolveSafely (FIXED)
+          curl -sf -u "${SONAR_REVIEWER_TOKEN}:" -X POST \
+            "https://sonarqube.example.com/api/hotspots/change_status" \
+            -d "hotspot=AYxyz123HotspotKey&status=REVIEWED&resolution=SAFE&comment=Input%20validated%20via%20Path.normalize%20and%20startsWith"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac FilePathHotspotReviewDemo.java && java FilePathHotspotReviewDemo
+            ```
+          - **Tiêu chí nghiệm thu:** Quality Gate kiểm tra `Security Hotspots Reviewed = 100%`; reviewer phân biệt rạch ròi giữa Hotspot cần đánh giá ngữ cảnh (`SAFE` vs `FIXED`) với `Vulnerability` đã khẳng định.
+          - **Case biên tự thử:**
+            1. Thư mục gốc có chứa **symlink** trỏ ra ngoài `/var/app/exports` -> dùng `toRealPath()` khi file tồn tại thực trên đĩa để giải quyết symlink trước khi kiểm tra `startsWith`.
+            2. Đường dẫn chứa ký tự backslash `..\..\etc\passwd` trên hệ thống đa nền tảng -> từ chối trực tiếp ký tự `\` hoặc kiểm tra tên file theo allowlist `[a-zA-Z0-9._-/]`.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        situation: "Trong báo cáo SonarQube, một vulnerability liên quan truy vấn dữ liệu có mức ưu tiên cao nhưng bị lẫn giữa nhiều code smells; đội bảo mật cần phối hợp với người sở hữu module để xác minh rủi ro và theo dõi việc xử lý."
+        resolve: "Thiết lập bộ lọc và quy trình phân loại ưu tiên riêng cho bảo mật trên SonarQube: lọc theo `Type = Vulnerability` (hoặc khía cạnh chất lượng `Security`) và mức độ `Blocker`/`High`, tách biệt hoàn toàn khỏi danh sách `Maintainability / Code Smell`; gán trực tiếp issue (Issue Assignment qua tài khoản SCM/SonarQube) cho người sở hữu module kèm đánh giá dữ liệu taint (`Taint Analysis` trace từ source tới sink), đặt Quality Gate chặn `New Security Rating > A` và theo dõi tiến độ vá lỗi tới khi bản phân tích xác nhận `Fixed`."
+        knowledge: "SonarQube phân tách rõ các khía cạnh chất lượng (`Security`, `Reliability`, `Maintainability`) và cung cấp đồ thị luồng dữ liệu bẩn (Taint Analysis: Source -> Sanitizer -> Sink) cho các Vulnerability như SQL Injection. Lọc và quản trị riêng hàng đợi Security giúp lỗ hổng nghiêm trọng không bị chìm giữa hàng trăm Code Smell."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Dự án có `420` `Code Smells` (`Maintainability`) khiến 1 `Vulnerability` mức `BLOCKER` về SQL Injection (`java:S3649` / `java:S2077`) bị chìm trong danh sách issue mặc định. Nếu chỉ nhìn tổng số issue, đội bảo mật và chủ module không nhận ra dữ liệu từ tham số tìm kiếm HTTP đi thẳng vào chuỗi nối SQL.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Truy vấn API lọc riêng hàng đợi Security & gán trực tiếp cho chủ module
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # 1. Tách riêng các Vulnerability (Software Quality: SECURITY) mức Blocker/Critical/High đang OPEN
+          curl -sf -u "${SONAR_SEC_TOKEN}:" \
+            "${SONAR_URL}/api/issues/search?componentKeys=company:order-api&impactSoftwareQualities=SECURITY&impactSeverities=BLOCKER,HIGH&statuses=OPEN" \
+            | jq '.issues[] | {key, rule, severity, component, line, assignee, message}'
+
+          # 2. Gán trực tiếp cho người sở hữu module để theo dõi SLA vá lỗi
+          curl -sf -u "${SONAR_SEC_TOKEN}:" -X POST "${SONAR_URL}/api/issues/assign" \
+            -d "issue=AY_VULN_KEY_01&assignee=module.owner.dev"
+          ```
+
+          #### B. Ví dụ Java minh họa khắc phục SQL Injection từ Source -> Sink (`SqlTaintVulnerabilityFixDemo.java`)
+          ```java
+          import java.util.*;
+
+          public class SqlTaintVulnerabilityFixDemo {
+              // Mô phỏng database đơn giản để minh họa sự khác biệt giữa ghép chuỗi (SQLi) và bind tham số
+              static String buildUnsafeSql(String userKeywordInput) {
+                  // VULNERABLE (Taint Sink): Nối thẳng input "' OR '1'='1" vào câu SQL
+                  return "SELECT id, email FROM users WHERE username = '" + userKeywordInput + "'";
+              }
+
+              record ParameterizedQuery(String sqlTemplate, List<Object> bindParams) {}
+
+              static ParameterizedQuery buildSafeParameterizedQuery(String userKeywordInput) {
+                  // FIXED: Dùng PreparedStatement placeholder '?' tách mã lệnh SQL khỏi dữ liệu người dùng
+                  return new ParameterizedQuery(
+                          "SELECT id, email FROM users WHERE username = ?",
+                          List.of(Objects.requireNonNull(userKeywordInput))
+                  );
+              }
+
+              public static void main(String[] args) {
+                  String attackPayload = "' OR '1'='1";
+                  String unsafe = buildUnsafeSql(attackPayload);
+                  if (!unsafe.contains("OR '1'='1'")) {
+                      throw new AssertionError("Expected unsafe query to be injectable");
+                  }
+
+                  ParameterizedQuery safe = buildSafeParameterizedQuery(attackPayload);
+                  if (!safe.sqlTemplate().equals("SELECT id, email FROM users WHERE username = ?")
+                          || !attackPayload.equals(safe.bindParams().get(0))) {
+                      throw new AssertionError("Expected parameterized binding to isolate payload as literal data");
+                  }
+                  System.out.println("SQL TAINT VULNERABILITY FIX VERIFIED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac SqlTaintVulnerabilityFixDemo.java && java SqlTaintVulnerabilityFixDemo
+            ```
+          - **Tiêu chí nghiệm thu:** Quality Gate bật điều kiện `New Security Rating worse than A` (`new_security_rating > 1`); dashboard đội bảo mật có bộ lọc lưu sẵn `Security + Blocker/High`; sau khi merge PR sửa bằng `PreparedStatement`, SonarQube tự động chuyển trạng thái issue sang `Fixed`.
+          - **Case biên tự thử:**
+            1. Trường hợp tên cột trong mệnh đề `ORDER BY` không dùng được bind parameter `?` -> phải ánh xạ qua `Map<String, String>` allowlist cứng trên server thay vì nhận chuỗi thô từ client.
+            2. Đảm bảo nếu sử dụng MyBatis dùng `#{param}` (prepared binding) thay vì `${param}` (string substitution).
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Tích hợp CI/CD, PR Decoration và Định danh Dự án"
+    cases:
+      - index: 0
+        situation: "Một nhóm muốn tự động chặn merge theo Quality Gate, nhưng pipeline CI hiện chỉ kiểm tra job gửi phân tích thành công mà không biết kết quả đánh giá cuối cùng trên SonarQube; PR vẫn được merge khi gate đỏ."
+        resolve: "Bật tham số chờ kết quả Quality Gate trên scanner (`-Dsonar.qualitygate.wait=true` kèm `-Dsonar.qualitygate.timeout=300`) trong bước CI (hoặc gọi API `/api/ce/task` + `/api/qualitygates/project_status` sau khi nộp báo cáo), để job CI trả mã thoát lỗi (`exit != 0`) ngay khi Quality Gate thất bại. Đồng thời bật quy tắc Branch Protection / Merge Check trên GitHub/GitLab bắt buộc status check từ SonarQube phải đạt mới cho phép merge."
+        knowledge: "Mặc định lệnh `sonar:sonar` / `./gradlew sonar` chỉ đẩy báo cáo phân tích lên Compute Engine rồi kết thúc thành công (exit code 0) trước khi server tính xong Quality Gate. Bật `sonar.qualitygate.wait=true` buộc scanner thăm dò trạng thái Compute Engine và trả về kết quả đánh giá Quality Gate cho CI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Pipeline chỉ chạy `./gradlew sonar` không có `sonar.qualitygate.wait=true`. Lệnh này chỉ đóng gói dữ liệu gửi lên `POST /api/ce/submit` rồi thoát với `exit code = 0` trong khi Compute Engine trên SonarQube mới bắt đầu xếp hàng tính toán. Khi 10 giây sau SonarQube đánh giá Quality Gate `ERROR` (đỏ), GitHub/GitLab vẫn thấy check CI xanh và cho phép bấm Merge PR.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình CI chờ Quality Gate + Chặn Merge (`github-pr-gate.yml`)
+          ```yaml
+          name: PR Quality Gate Check
+          on:
+            pull_request:
+              branches: [main, release/*]
+
+          jobs:
+            sonarqube-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: 21
+                    cache: gradle
+                - name: Build, Coverage & Block on Quality Gate
+                  env:
+                    SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+                  run: |
+                    ./gradlew clean check jacocoTestReport sonar \
+                      -Dsonar.host.url=${{ vars.SONAR_HOST_URL }} \
+                      -Dsonar.pullrequest.key=${{ github.event.pull_request.number }} \
+                      -Dsonar.pullrequest.branch=${{ github.head_ref }} \
+                      -Dsonar.pullrequest.base=${{ github.base_ref }} \
+                      -Dsonar.qualitygate.wait=true \
+                      -Dsonar.qualitygate.timeout=300
+          ```
+
+          #### B. Script kiểm tra trạng thái Quality Gate qua Web API (dùng khi cần kiểm chứng hoặc tích hợp tùy biến)
+          ```bash
+          # Đọc ceTaskId từ target/sonar/report-task.txt (hoặc build/sonar/report-task.txt)
+          source build/sonar/report-task.txt
+          ANALYSIS_ID=$(curl -sf -u "${SONAR_TOKEN}:" "${ceTaskUrl}" | jq -r '.task.analysisId')
+          QG_STATUS=$(curl -sf -u "${SONAR_TOKEN}:" \
+            "${serverUrl}/api/qualitygates/project_status?analysisId=${ANALYSIS_ID}" | jq -r '.projectStatus.status')
+          echo "Quality Gate Status: ${QG_STATUS}"
+          [ "${QG_STATUS}" = "OK" ] || exit 1
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Tạo một PR thử nghiệm cố tình chứa 1 lỗi `NullPointerException` hoặc thiếu unit test trên mã mới -> job `sonarqube-gate` phải trả `exit code != 0` và nút Merge trên GitHub/GitLab bị khóa do Branch Protection yêu cầu check `sonarqube-gate`.
+          - **Case biên tự thử:**
+            1. Hàng đợi Compute Engine bận khiến thời gian chờ vượt `300s` -> tăng `sonar.qualitygate.timeout` hoặc dùng SonarQube Webhook đẩy kết quả trực tiếp về ALM.
+            2. Tên status check khai báo trong Branch Protection Rule của GitHub phải khớp chính xác với tên job trong workflow YAML (`sonarqube-gate`).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Một pipeline GitLab hiển thị trạng thái Quality Gate nhưng không có nhận xét SonarQube trong merge request; nhóm cần kiểm tra quyền truy cập dự án, ánh xạ nhánh và tích hợp hiển thị kết quả review."
+        resolve: "Kiểm tra cấu hình **DevOps Platform Integration** (GitLab ALM) trên SonarQube: xác minh Personal Access Token/Project Access Token của GitLab có đủ scope `api` (để đăng MR notes/discussions), kiểm tra tham số `sonar.pullrequest.key` (`CI_MERGE_REQUEST_IID`), `sonar.pullrequest.branch` và `sonar.pullrequest.base` được truyền đúng khi job chạy trên ngữ cảnh `merge_request_event` (chú ý các bản SonarQube hỗ trợ PR analysis/decoration theo edition hoặc plugin tương ứng), và xác nhận kết nối mạng chiều từ server SonarQube gọi được API GitLab."
+        knowledge: "Trạng thái pass/fail trên pipeline CI có thể đến từ exit code của `sonar.qualitygate.wait=true`, còn **PR/MR Decoration** (hiển thị tóm tắt Quality Gate và inline comments trong Merge Request) do máy chủ SonarQube chủ động gọi ngược lại GitLab API bằng ALM token và thông tin định danh MR."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Pipeline GitLab vẫn báo pass/fail nhờ `-Dsonar.qualitygate.wait=true`, nhưng phần tóm tắt Quality Gate và comment từng dòng trên Merge Request biến mất vì một trong 3 lỗi:
+            1. Job chạy ở sự kiện branch push thay vì `merge_request_event` (nên không có `CI_MERGE_REQUEST_IID`), hoặc thiếu `sonar.pullrequest.key`.
+            2. GitLab Token cấu hình trong SonarQube (`Administration -> DevOps Platform Integrations -> GitLab`) chỉ có scope `read_api` thay vì `api` nên bị GitLab trả `403 Forbidden` khi SonarQube gọi `POST /api/v4/projects/:id/merge_requests/:iid/notes`.
+            3. Firewall chặn chiều gọi ra từ **SonarQube Server -> GitLab API**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình `.gitlab-ci.yml` chuẩn cho Merge Request Decoration
+          ```yaml
+          sonarqube-mr-check:
+            stage: test
+            image: eclipse-temurin:21-jdk
+            variables:
+              GIT_DEPTH: "0"
+            rules:
+              - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+            script:
+              - |
+                ./gradlew check jacocoTestReport sonar \
+                  -Dsonar.host.url="${SONAR_HOST_URL}" \
+                  -Dsonar.token="${SONAR_TOKEN}" \
+                  -Dsonar.pullrequest.key="${CI_MERGE_REQUEST_IID}" \
+                  -Dsonar.pullrequest.branch="${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME}" \
+                  -Dsonar.pullrequest.base="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" \
+                  -Dsonar.qualitygate.wait=true
+          ```
+
+          #### B. Lệnh kiểm tra cấu hình GitLab ALM Binding & kết nối ngược từ SonarQube
+          ```bash
+          # 1. Kiểm tra dự án đã gắn GitLab ALM binding đúng project ID chưa
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" \
+            "https://sonarqube.example.com/api/alm_settings/get_binding?project=company:billing-api"
+
+          # 2. Chạy từ máy chủ SonarQube để xác minh kết nối mạng + quyền ghi MR note của GitLab token (scope: api)
+          curl -sf -H "PRIVATE-TOKEN: ${GITLAB_ALM_TOKEN}" \
+            "https://gitlab.example.com/api/v4/projects/${GITLAB_PROJECT_ID}/merge_requests/${MR_IID}" | jq '.iid, .state'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Mở Merge Request trên GitLab có 1 issue mẫu -> sau khi Compute Engine hoàn tất, trong tab `Overview` của MR xuất hiện khung `SonarQube Quality Gate` kèm link chi tiết và comment inline ngay tại dòng lỗi; kiểm tra `ce.log` của SonarQube không có lỗi `401/403` hay `SSLHandshakeException` khi gọi GitLab.
+          - **Case biên tự thử:**
+            1. GitLab nội bộ dùng chứng chỉ SSL tự ký (self-signed CA) -> phải import root CA vào truststore JVM của máy chủ SonarQube (`$JAVA_HOME/lib/security/cacerts`), nếu không MR decoration sẽ lỗi SSL âm thầm.
+            2. Lưu ý khả năng PR/MR decoration có sẵn trên Developer Edition+ (hoặc plugin cộng đồng nếu dùng Community Edition).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một runner CI chạy phân tích được trên nhánh chính nhưng thất bại với pull request từ fork do thiếu token; đội DevOps phải xử lý nhu cầu review thay đổi từ bên ngoài và rủi ro lộ thông tin xác thực."
+        resolve: "Tuyệt đối không truyền `SONAR_TOKEN` trực tiếp vào workflow `pull_request` chạy mã nguồn chưa tin cậy từ fork bên ngoài (vì attacker có thể sửa `pom.xml`/`build.gradle` để in token ra log hoặc gửi ra ngoài). Áp dụng mô hình an toàn hai giai đoạn (build & test không có secret ở workflow `pull_request`, hoặc chỉ kích hoạt phân tích có `SONAR_TOKEN` trên nhánh nội bộ / `pull_request_target` sau khi maintainer kiểm tra mã build và gắn nhãn phê duyệt) kèm dùng **Project Analysis Token** giới hạn quyền tối thiểu chỉ cho đúng dự án đó."
+        knowledge: "Nền tảng CI/CD (GitHub Actions, GitLab CI) mặc định ẩn secrets đối với Pull Request từ fork để phòng chống tấn công đánh cắp token qua sửa đổi script build (CI secret exfiltration). Quản lý phân tích PR từ cộng tác viên ngoài đòi hỏi tách ranh giới tin cậy (trust boundary) trước khi cấp quyền gọi token."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc & Rủi ro bảo mật:** Trên GitHub Actions, workflow `on: pull_request` tự động đặt `secrets.SONAR_TOKEN = ""` cho PR từ fork ngoài, làm bước `sonar` thất bại với `401 Unauthorized`. Nếu DevOps ngây thơ đổi sang `on: pull_request_target` và checkout code của fork kèm truyền `SONAR_TOKEN`, kẻ tấn công chỉ cần sửa `build.gradle` thêm dòng `println System.getenv("SONAR_TOKEN")` để đánh cắp token ngay trên PR mở công khai.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Kiến trúc Workflow 2 Giai Đoạn Chống Lộ Secret trên Fork PR (`fork-safe-sonar.yml`)
+          ```yaml
+          name: Safe Fork PR Build & Approved Sonar Scan
+          on:
+            pull_request:
+              branches: [main]
+
+          jobs:
+            # Giai đoạn 1: Luôn chạy ngay trên mã từ fork, KHÔNG có bất kỳ secret/token nào
+            untrusted-build-test:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: 21
+                - name: Compile and Test (No Secrets)
+                  run: ./gradlew clean check jacocoTestReport
+
+            # Giai đoạn 2: Tùy chọn chạy ở workflow riêng hoặc sau khi Maintainer kiểm tra diff build script & gắn label phê duyệt
+            approved-sonar-check:
+              if: github.event.pull_request.head.repo.full_name == github.repository
+              needs: untrusted-build-test
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with:
+                    fetch-depth: 0
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: 21
+                - name: Run Sonar with Least-Privilege Project Token
+                  env:
+                    SONAR_TOKEN: ${{ secrets.SONAR_PROJECT_TOKEN }}
+                  run: ./gradlew check jacocoTestReport sonar -Dsonar.qualitygate.wait=true
+          ```
+
+          #### B. Chính sách cấp Project Analysis Token tối thiểu cho pipeline
+          ```bash
+          # Chỉ cấp loại PROJECT_ANALYSIS_TOKEN (không dùng USER_TOKEN hay GLOBAL_ANALYSIS_TOKEN)
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST \
+            "https://sonarqube.example.com/api/user_tokens/generate" \
+            -d "name=ci-oss-repo-scan&type=PROJECT_ANALYSIS_TOKEN&projectKey=company:oss-lib&expirationDate=2027-03-01"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Mở một fork PR thử nghiệm: job `untrusted-build-test` chạy thành công và không thể đọc bất kỳ biến `secrets.*` nào; các PR từ fork muốn quét SonarQube đều phải qua bước maintainer review diff `pom.xml`/`build.gradle`/`.github/workflows` trước khi đẩy vào nhánh staging nội bộ hoặc gắn nhãn phê duyệt thủ công.
+          - **Case biên tự thử:**
+            1. Fork PR sửa đổi tệp `.github/workflows/*.yml` -> kiểm tra cơ chế `pull_request_target` chỉ thực thi file workflow trên nhánh cơ sở (`main`), không chạy workflow sửa từ fork.
+            2. Nếu sử dụng SonarCloud cho repo public, cân nhắc bật chế độ Automatic Analysis cho fork PR để không cần truyền token qua runner build.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Trong quá trình chuyển từ Maven sang Gradle, hai job cùng quét một dự án SonarQube với cùng project key ở các thời điểm khác nhau; kết quả dashboard dao động và khó xác định commit nào đang được hiển thị."
+        resolve: "Không để hai pipeline khác công cụ build cùng đẩy kết quả lên cùng một `sonar.projectKey` trong thời gian chuyển đổi: trong giai đoạn đối chiếu kết quả Maven và Gradle, hãy cho pipeline Gradle tạm đẩy sang một `sonar.projectKey` thử nghiệm riêng (hoặc một nhánh phân tích tạm) để kiểm chứng đủ module, đường dẫn file và báo cáo JaCoCo XML. Chỉ khi xác nhận Gradle quét hoàn chỉnh mới tắt hẳn job Maven và chuyển duy nhất job Gradle về `projectKey` chính thức."
+        knowledge: "SonarQube định danh toàn bộ lịch sử phân tích, đường dẫn tương đối tệp và trạng thái issue theo cặp `(projectKey, branch)`. Khi hai hệ thống build (Maven vs Gradle) có cách gom module/path hơi khác nhau cùng ghi đè lên một `projectKey`, dữ liệu phân tích bị giật cục và mất ổn định đối chiếu commit."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Trong giai đoạn chuyển đổi, nhánh `main` chạy song song cả Jenkins Maven job lẫn GitHub Actions Gradle job, cùng đẩy về `sonar.projectKey=company:core-ledger`. Vì cấu trúc module hoặc cấu hình `coverage.xml` giữa Maven và Gradle lệch nhau (Gradle mới cấu hình 1 module còn Maven 3 module), mỗi lần job này chạy xong lại ghi đè lịch sử snapshot của job kia khiến số lượng issue, LoC và coverage nhảy qua lại liên tục.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình Sandbox Tạm Thời trong `build.gradle` khi đối chiếu song song
+          ```groovy
+          sonar {
+              properties {
+                  // Trong pha đối chiếu, dùng projectKey tạm hoặc biến môi trường để KHÔNG ghi đè dự án chính thức
+                  property 'sonar.projectKey',
+                          System.getenv('SONAR_PROJECT_KEY_OVERRIDE') ?: 'company:core-ledger-gradle-shadow'
+              }
+          }
+          ```
+
+          #### B. Script đối chiếu Parity giữa Dự án Maven chính vs Gradle Shadow trước khi Cutover
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          METRICS="ncloc,files,bugs,vulnerabilities,code_smells,coverage,duplicated_lines_density"
+
+          echo "=== MAVEN OFFICIAL ==="
+          curl -sf -u "${SONAR_TOKEN}:" \
+            "${SONAR_URL}/api/measures/component?component=company:core-ledger&metricKeys=${METRICS}" \
+            | jq '.component.measures'
+
+          echo "=== GRADLE SHADOW ==="
+          curl -sf -u "${SONAR_TOKEN}:" \
+            "${SONAR_URL}/api/measures/component?component=company:core-ledger-gradle-shadow&metricKeys=${METRICS}" \
+            | jq '.component.measures'
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Chênh lệch `ncloc`, `files` và `coverage` giữa `core-ledger` (Maven) và `core-ledger-gradle-shadow` (Gradle) < `1%`; chỉ sau khi đạt parity mới tắt hẳn job Maven, xóa dự án shadow và chuyển `sonar.projectKey` của Gradle về `company:core-ledger` chính thức để giữ nguyên lịch sử dài hạn.
+          - **Case biên tự thử:**
+            1. Kiểm tra commit SHA của lần phân tích mới nhất trên dashboard (`GET /api/project_analyses/search?project=company:core-ledger`) để xác nhận chỉ duy nhất 1 nguồn CI được phép ghi.
+            2. Nếu có nhánh feature cũ còn giữ file `Jenkinsfile` chạy Maven, tắt quyền `Execute Analysis` cho token cũ của Jenkins ngay lúc cutover.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Hai ứng dụng nội bộ có tên tương tự dùng nhầm cùng project key trong cấu hình SonarQube, khiến báo cáo của dự án này thay thế lịch sử phân tích dự án kia; quản trị viên phải điều tra cách đặt định danh dự án và phân quyền chỉnh cấu hình."
+        resolve: "Đặt quy chuẩn định danh `sonar.projectKey` duy nhất toàn tổ chức gắn liền với repository hoặc tọa độ duy nhất (ví dụ `<org>:<groupId>:<artifactId>` hoặc `<domain>-<repo-slug>`), tách ngay dự án bị trùng sang một `projectKey` mới cho ứng dụng thứ hai và cấu hình lại lịch sử nhánh chính cho ứng dụng bị ghi đè. Về phân quyền, thu hồi `Global Analysis` / `Project Creation` khỏi các pipeline chung, cấp **Project Analysis Token** gắn cố định cho từng `projectKey` để pipeline của app A không bao giờ ghi đè được dữ liệu của app B."
+        knowledge: "`sonar.projectKey` là khóa chính duy nhất của dự án trong SonarQube; mọi lần phân tích cùng `projectKey` đều ghi đè trạng thái nhánh hiện tại của dự án đó bất kể tên `sonar.projectName` hay repository nguồn khác nhau. Phân quyền token theo từng dự án là rào chắn ngăn ghi đè chéo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Dự án `hr-portal-web` và `hr-portal-api` đều sao chép mẫu cấu hình có sẵn `sonar.projectKey=hr-portal`, lại dùng chung một `Global Analysis Token` có quyền ghi toàn hệ thống. Khi `hr-portal-api` chạy CI sau, toàn bộ cây thư mục, issues và lịch sử chất lượng của `hr-portal-web` bị thay thế hoàn toàn bởi mã nguồn của `hr-portal-api`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Quy chuẩn đặt `sonar.projectKey` & Cấu hình cô lập hai ứng dụng
+          ```properties
+          # Repo 1: github.com/company/hr-portal-web
+          sonar.projectKey=company:hr:hr-portal-web
+          sonar.projectName=HR Portal Web
+
+          # Repo 2: github.com/company/hr-portal-api
+          sonar.projectKey=company:hr:hr-portal-api
+          sonar.projectName=HR Portal API
+          ```
+
+          #### B. Script tạo Project mới, cấp Project Analysis Token cô lập & chặn ghi đè chéo
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # 1. Tạo dự án tách riêng cho hr-portal-api
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/projects/create" \
+            -d "project=company:hr:hr-portal-api&name=HR%20Portal%20API&mainBranch=main"
+
+          # 2. Cấp Project Analysis Token riêng cho TỪNG app (chỉ được phép quét đúng projectKey đó)
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/user_tokens/generate" \
+            -d "name=ci-hr-portal-api&type=PROJECT_ANALYSIS_TOKEN&projectKey=company:hr:hr-portal-api"
+
+          # 3. Nếu cần đổi projectKey của app cũ về chuẩn mới mà vẫn giữ lịch sử:
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/projects/update_key" \
+            -d "from=hr-portal&to=company:hr:hr-portal-web"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Thử dùng token của `hr-portal-api` chạy quét với `-Dsonar.projectKey=company:hr:hr-portal-web` -> SonarQube phải từ chối ngay với `HTTP 403 / You're not authorized to run analysis` do bị khóa phạm vi theo `PROJECT_ANALYSIS_TOKEN`.
+          - **Case biên tự thử:**
+            1. Thu hồi quyền `Create Projects` của nhóm tài khoản CI chung để tránh việc gõ nhầm `projectKey` tự động đẻ ra dự án rác trên server.
+            2. Chạy lại phân tích trên nhánh `main` của `hr-portal-web` ngay sau khi tách để khôi phục ngay trạng thái hiện tại trên dashboard.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        situation: "Một bản cập nhật JDK khiến bước build Java chạy bình thường, nhưng job phân tích SonarQube thất bại trên runner cũ; nhóm cần kiểm tra tính tương thích của máy chủ, scanner, môi trường thực thi và phiên bản Java."
+        resolve: "Kiểm tra ma trận tương thích giữa JDK dùng để **chạy SonarScanner** với phiên bản máy chủ SonarQube và plugin scanner: các bản SonarQube/SonarScanner mới yêu cầu JRE/JDK 17+ để chạy chính tiến trình phân tích (ngay cả khi mã nguồn dự án biên dịch ở Java 8 hoặc 11). Cập nhật runner CI cài sẵn JDK 17+ làm `JAVA_HOME` khi chạy bước `sonar` (kết hợp Maven/Gradle Toolchains để vẫn compile/test mã nguồn trên JDK đích nếu khác phiên bản scanner), đồng thời nâng cấp `sonar-maven-plugin` / `org.sonarqube` Gradle plugin lên bản tương thích."
+        knowledge: "Trong quy trình phân tích Java, tồn tại hai ngữ cảnh JDK tách biệt: phiên bản JDK dùng để biên dịch mã nguồn dự án (`source/target` hoặc Java Toolchains) và phiên bản JDK dùng để thực thi bản thân **SonarScanner JVM** (vốn phải đáp ứng yêu cầu runtime của SonarQube server)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Dự án biên dịch ở Java 11 (hoặc mới nâng lên Java 21), nhưng trên CI runner cũ, biến `JAVA_HOME` chạy bước `sonar` vẫn trỏ vào JDK 11 trong khi SonarQube server mới tải plugin SonarJava biên dịch cho JVM 17 -> scanner văng `java.lang.UnsupportedClassVersionError: org/sonar/batch/bootstrapper/EnvironmentInformation has been compiled by a more recent version of the Java Runtime (class file version 61.0)`. Ngược lại, nếu dự án lên Java 21 mà `sonar-maven-plugin` / SonarQube server quá cũ (ví dụ 8.9 LTS) thì parser không hiểu cú pháp Java 21 (`record patterns` / `switch pattern matching`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Ma trận tách biệt JDK Biên dịch (Toolchain) vs JDK Chạy Scanner
+          | Vai trò | Phiên bản yêu cầu | Cách cấu hình đúng |
+          | :--- | :--- | :--- |
+          | **JDK chạy SonarScanner JVM** | **JDK 17 hoặc 21** (theo yêu cầu SonarQube Server 9.9+/10.x+) | Đặt `JAVA_HOME` của bước chạy `sonar` trên CI lên JDK 17/21 |
+          | **JDK biên dịch & test mã nguồn app** | Java 8 / 11 / 17 / 21 (tùy ứng dụng) | Dùng **Gradle Java Toolchains** hoặc **Maven Toolchains** |
+
+          #### B. Cấu hình Gradle Toolchains + CI chạy Sonar trên JDK 21 (`build.gradle` + `ci.yml`)
+          ```groovy
+          // build.gradle: Biên dịch và test ứng dụng đúng chuẩn Java 11 (hoặc 17/21)
+          java {
+              toolchain {
+                  languageVersion = JavaLanguageVersion.of(11)
+              }
+          }
+          ```
+          ```yaml
+          # CI Workflow: Chạy Gradle & SonarScanner trên JVM 21, trong khi Gradle Toolchain tự tải/dùng JDK 11 để compile & test app
+          steps:
+            - uses: actions/checkout@v4
+              with: { fetch-depth: 0 }
+            - uses: actions/setup-java@v4
+              with:
+                distribution: temurin
+                java-version: 21
+            - name: Compile with Java 11 Toolchain, Run SonarScanner on Java 21
+              env:
+                SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+              run: ./gradlew clean check jacocoTestReport sonar --no-daemon
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng phiên bản JVM thực thi scanner và `sonar.java.source`:**
+            ```bash
+            ./gradlew sonar --info | grep -E "Java [0-9]+|sonar\.java\.source|SonarScanner"
+            ```
+          - **Tiêu chí nghiệm thu:** Log CI xác nhận tiến trình SonarScanner chạy trên JDK 17/21 không lỗi `UnsupportedClassVersionError`, đồng thời bytecode đầu ra của ứng dụng vẫn đúng `sonar.java.source` / `target` mục tiêu.
+          - **Case biên tự thử:**
+            1. Runner có sẵn Gradle Daemon đang chạy bằng JDK 11 từ job trước -> dùng `--no-daemon` hoặc đặt `org.gradle.java.home` trỏ tới JDK 17/21 để tránh tái sử dụng daemon sai phiên bản JVM.
+            2. Khi nâng cấp dự án lên JDK 21 dùng `switch` pattern matching, nâng cấp SonarQube server lên bản LTA/mới hỗ trợ cú pháp Java 21 trước khi chạy phân tích.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Vận hành Máy chủ, Hiệu năng, Nâng cấp và Bảo mật Token"
+    cases:
+      - index: 0
+        situation: "Sau khi tăng số lượng dự án, tác vụ phân tích SonarQube xếp hàng quá lâu, khiến quality gate của nhiều PR trả kết quả chậm; nhóm vận hành cần chẩn đoán hàng đợi xử lý, giới hạn tài nguyên và tác động lên CI."
+        resolve: "Kiểm tra `Administration -> Projects -> Background Tasks` để đo thời gian chờ (`Pending` time) và thời gian xử lý (`Execution` time) của **Compute Engine (CE)**: tăng số lượng CE worker (nếu sử dụng phiên bản Enterprise/Data Center hỗ trợ `sonar.ce.workerCount`, hoặc ở bản Community chỉ có 1 worker CE thì tăng tốc CPU/RAM heap cho tiến trình CE và tối ưu I/O DB PostgreSQL), đồng thời giảm tải rác cho CE bằng cách loại trừ thư mục không cần thiết (`sonar.exclusions`) và tránh chạy phân tích SonarQube cho các commit nháp chưa mở PR."
+        knowledge: "Tất cả báo cáo phân tích từ CI được gửi vào hàng đợi xử lý nền của **Compute Engine (CE)** trên máy chủ SonarQube (bản Community Edition giới hạn 1 CE worker tuần tự). Khi tốc độ nộp báo cáo vượt năng lực xử lý của CE hoặc DB chậm, hàng đợi kéo dài khiến bước `sonar.qualitygate.wait=true` trên CI bị nghẽn hoặc timeout."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Compute Engine Bottleneck):** Sau khi onboard thêm `80` dịch vụ mới, vào giờ cao điểm `16:00–17:30`, hàng đợi Compute Engine tồn `45` tác vụ `PENDING`. Nếu chạy bản Community Edition (cố định `1` CE worker tuần tự) hoặc cấu hình `sonar.ce.javaOpts` chỉ có `-Xmx512m`, thời gian chờ mỗi PR lên tới `18 phút`, làm job CI gắn `sonar.qualitygate.timeout=300` đồng loạt bị timeout.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Script chẩn đoán hàng đợi Compute Engine qua Web API
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # 1. Xem số lượng task đang chờ (pending) và đang chạy (inProgress)
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" "${SONAR_URL}/api/ce/activity_status"
+
+          # 2. Liệt kê 20 tác vụ gần nhất để tách Pending Time vs Execution Time
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" "${SONAR_URL}/api/ce/activity?status=PENDING,IN_PROGRESS,SUCCESS&ps=20" \
+            | jq '.tasks[] | {componentKey, status, submittedAt, executionTimeMs}'
+          ```
+
+          #### B. Tinh chỉnh `sonar.properties` & Tối ưu Trigger trên CI (`ci-trigger.yml`)
+          ```properties
+          # conf/sonar.properties: Tăng RAM heap cho Compute Engine và DB connection pool
+          sonar.ce.javaOpts=-Xmx2G -Xms512m -XX:+HeapDumpOnOutOfMemoryError
+          # Chỉ áp dụng trên Enterprise / Data Center Edition (Community mặc định là 1 worker):
+          # sonar.ce.workerCount=4
+          ```
+          ```yaml
+          # Giảm tải rác cho CE trên CI: bỏ qua commit chỉ sửa tài liệu, dùng concurrency hủy run cũ trên cùng PR
+          on:
+            pull_request:
+              paths-ignore: ['docs/**', '**/*.md']
+          concurrency:
+            group: sonar-${{ github.ref }}
+            cancel-in-progress: true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Kiểm tra `GET /api/ce/activity_status` vào khung giờ cao điểm cho thấy `pending` < `5` tác vụ, `executionTimeMs` trung bình giảm xuống `< 30s`, và không còn job CI bị timeout ở `sonar.qualitygate.wait=true`.
+          - **Case biên tự thử:**
+            1. Một dự án nộp file report zip nặng `60 MB` vì quên loại trừ thư mục `node_modules/**` hoặc `dist/**` -> cấu hình `sonar.exclusions` để giảm dung lượng report cho CE.
+            2. Thời gian chờ `Pending` thấp nhưng `ExecutionTimeMs` kéo dài > 2 phút -> kiểm tra slow query PostgreSQL và chạy `ANALYZE` trên bảng `ce_activity`, `measures`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Máy chủ SonarQube bị đầy dung lượng sau nhiều tháng phân tích nhánh ngắn hạn; quản trị viên phải cân nhắc chính sách lưu giữ dữ liệu, kiểm tra dung lượng cơ sở dữ liệu và tính sẵn sàng của hệ thống."
+        resolve: "Thiết lập và siết chặt chính sách **Housekeeping** tự động (`Administration -> Configuration -> Housekeeping`): giảm `sonar.dbcleaner.daysBeforeDeletingInactiveBranchesAndPRs` (ví dụ xóa nhánh/PR không hoạt động sau 14–30 ngày), giữ `sonar.dbcleaner.daysBeforeDeletingClosedIssues` hợp lý, và chỉ giữ số snapshot lịch sử cần thiết theo tuần/tháng. Chạy bảo trì dọn dẹp DB (`VACUUM FULL` / kiểm tra bloat trên PostgreSQL nếu cần), kiểm tra kích thước thư mục chỉ mục Elasticsearch (`data/es8`) và `logs/`, sau đó mở rộng ổ đĩa kèm cảnh báo dung lượng sớm."
+        knowledge: "Mỗi lần quét nhánh ngắn hạn hay PR đều sinh thêm dữ liệu snapshot, metrics và bản ghi issue trong database lẫn chỉ mục Elasticsearch của SonarQube. Nếu không cấu hình tự động dọn nhánh/PR cũ (inactive branch pruning), dung lượng lưu trữ tăng tuyến tính theo số PR và có thể làm sập máy chủ khi đầy đĩa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Unbounded Branch/PR & ES Index Growth):** Hàng trăm PR mỗi tuần tạo hàng nghìn nhánh ngắn hạn lưu vĩnh viễn trên PostgreSQL và thư mục chỉ mục Elasticsearch (`$SONARQUBE_HOME/data/es8`). Khi ổ đĩa chạm ngưỡng `95%` (Elasticsearch flood-stage watermark), ES tự động khóa các index sang chế độ `read-only` -> mọi tác vụ Compute Engine mới thất bại dây chuyền.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Script cấu hình Housekeeping tự động qua SonarQube Web API
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # 1. Tự động xóa nhánh/PR không hoạt động sau 14 ngày (trừ main/nhánh được đánh dấu Keep when inactive)
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/settings/set" \
+            -d "key=sonar.dbcleaner.daysBeforeDeletingInactiveBranchesAndPRs&value=14"
+
+          # 2. Xóa các issue đã đóng sau 30 ngày để thu gọn bảng issues & ES index
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/settings/set" \
+            -d "key=sonar.dbcleaner.daysBeforeDeletingClosedIssues&value=30"
+
+          # 3. Giữ 1 snapshot/tuần sau 4 tuần
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/settings/set" \
+            -d "key=sonar.dbcleaner.weeksBeforeKeepingOnlyOneSnapshotByWeek&value=4"
+          ```
+
+          #### B. Lệnh kiểm tra dung lượng đĩa, Elasticsearch & bảo trì PostgreSQL
+          ```bash
+          # 1. Kiểm tra thư mục chiếm dung lượng lớn trên máy chủ SonarQube
+          du -sh /opt/sonarqube/data/es8 /opt/sonarqube/logs /opt/sonarqube/temp
+
+          # 2. Kiểm tra các bảng phình to (bloat) trong PostgreSQL và thu hồi dung lượng sau khi Housekeeping chạy
+          psql -U sonar -d sonarqube -c "
+            SELECT relname, pg_size_pretty(pg_total_relation_size(relid)) AS total_size
+            FROM pg_catalog.pg_statio_user_tables
+            ORDER BY pg_total_relation_size(relid) DESC LIMIT 10;"
+          psql -U sonar -d sonarqube -c "VACUUM (VERBOSE, ANALYZE);"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Kiểm tra `GET /api/settings/values?keys=sonar.dbcleaner.daysBeforeDeletingInactiveBranchesAndPRs` trả về `14`; sau chu kỳ chạy Housekeeping, số lượng nhánh/PR cũ giảm rõ rệt, dung lượng đĩa trống `> 30%`, và trạng thái ES cluster trở về bình thường.
+          - **Case biên tự thử:**
+            1. Các nhánh phát hành dài hạn ít commit nhưng cần giữ lịch sử lâu dài (như `release/2.4`) -> bật tùy chọn **Keep when inactive** trên từng nhánh đó để không bị Housekeeping xóa sau 14 ngày.
+            2. Nếu ES đã bị khóa `read_only_allow_delete` do từng chạm 95% đĩa, sau khi dọn đĩa cần gỡ block trên ES hoặc restart SonarQube (kèm mở rộng volume).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Sau bảo trì, giao diện SonarQube truy cập được nhưng một số dự án không cập nhật kết quả phân tích mới; đội vận hành cần đối chiếu log scanner, tác vụ nền và kết nối cơ sở dữ liệu để khoanh vùng sự cố."
+        resolve: "Khoanh vùng theo ba lớp: (1) Xem log CI của scanner xem bước nộp báo cáo lên `/api/ce/submit` có thành công và trả về `ceTaskId` hay bị chặn bởi proxy/timeout/token; (2) Kiểm tra trạng thái `ceTaskId` trong `Background Tasks` của SonarQube xem tác vụ đang ở `PENDING` (Compute Engine chưa chạy hoặc kẹt), `FAILED` (xem thông báo lỗi chi tiết như hết DB connection/disk/Elasticsearch) hay `SUCCESS`; (3) Đối chiếu trực tiếp `ce.log`, `web.log` và `es.log` trên máy chủ SonarQube (nếu chỉ mục Elasticsearch lệch sau bảo trì, dừng server, xóa `data/es8` và khởi động lại để rebuild index)."
+        knowledge: "Kiến trúc SonarQube tách thành ba tiến trình chính: **Web Server** (giao diện/API), **Compute Engine** (xử lý báo cáo nền ghi DB) và **Elasticsearch** (tìm kiếm/dashboard). Do đó Web UI vẫn truy cập được không đồng nghĩa Compute Engine và chỉ mục tìm kiếm đang hoạt động bình thường."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Sự cố tách lớp Web vs CE vs ES):** Sau đợt bảo trì mạng/DB, Web UI vẫn mở được bình thường (`HTTP 200`), nhưng `ce.log` báo `Connection refused` tới PostgreSQL hoặc `es.log` bị mất đồng bộ chỉ mục Elasticsearch sau khi khôi phục snapshot không đồng bộ. Do đó báo cáo CI nộp lên không được ghi nhận vào dashboard dự án.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Runbook Khoanh Vùng 3 Lớp (T+0 đến T+15 phút)
+          ```bash
+          # LỚP 1 (CI Scanner): Kiểm tra scanner có nộp thành công report lên /api/ce/submit không
+          cat target/sonar/report-task.txt
+          # Xác minh ceTaskId và ceTaskUrl; nếu bước submit bị HTTP 413 -> tăng client_max_body_size trên Nginx/Reverse Proxy
+
+          # LỚP 2 (Compute Engine API): Kiểm tra trạng thái xử lý của ceTaskId vừa lấy
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" "https://sonarqube.example.com/api/ce/task?id=${CE_TASK_ID}" \
+            | jq '.task | {status, errorMessage, submittedAt, executedAt}'
+
+          # LỚP 3 (Server Logs): Đối chiếu lỗi tại 3 tiến trình độc lập trên máy chủ SonarQube
+          tail -n 100 /opt/sonarqube/logs/ce.log | grep -E "ERROR|WARN|Failed"
+          tail -n 100 /opt/sonarqube/logs/es.log | grep -E "ERROR|WARN|read-only"
+          tail -n 100 /opt/sonarqube/logs/web.log | grep -E "ERROR|JDBC"
+          ```
+
+          #### B. Quy trình Rebuild Chỉ Mục Elasticsearch An Toàn (nếu `ceTask` báo `SUCCESS` nhưng UI không hiện dữ liệu mới)
+          ```bash
+          systemctl stop sonarqube
+          rm -rf /opt/sonarqube/data/es8/*
+          systemctl start sonarqube
+          # Theo dõi es.log & web.log cho đến khi /api/system/status trả về "status": "UP"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** `GET /api/system/status` trả `{"status":"UP"}`; chạy lại 1 job CI mẫu, `ceTask` chuyển sang `SUCCESS`, và giao diện `Overview` của dự án hiển thị đúng thời gian & commit SHA mới nhất.
+          - **Case biên tự thử:**
+            1. Reverse proxy (Nginx/ALB) đặt giới hạn body `1 MB` khiến các dự án lớn bị lỗi `HTTP 413 Request Entity Too Large` ngay lúc scanner upload zip -> nâng `client_max_body_size 64m`.
+            2. Sau khi failover PostgreSQL, `sonar.jdbc.url` trỏ nhầm vào read-only replica khiến Web đọc được nhưng CE không ghi được vào DB.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Một đơn vị cần nâng cấp SonarQube và plugin trước khi triển khai JDK mới, nhưng sợ thay đổi rule và lịch sử đo lường; quản trị viên phải lập kịch bản kiểm tra tương thích, sao lưu và khôi phục."
+        resolve: "Thực hiện nâng cấp theo lộ trình chuẩn: (1) Xác định đường đi nâng cấp qua các phiên bản **LTA/LTS** theo tài liệu chính thức và kiểm tra tương thích toàn bộ plugin bên thứ ba (gỡ bỏ hoặc nâng cấp plugin lỗi thời trước khi upgrade); (2) Sao lưu đầy đủ database (snapshot PostgreSQL) và cấu hình `conf/` trước khi thực hiện; (3) Khôi phục bản sao DB sang môi trường **staging**, nâng cấp thử, kích hoạt DB schema migration rồi chạy phân tích kiểm thử các dự án Java mẫu để thống kê chênh lệch rule/Quality Profile; (4) Chỉ nâng cấp production sau khi staging đạt chuẩn và giữ sẵn phương án khôi phục snapshot DB + bản cài cũ."
+        knowledge: "Nâng cấp SonarQube thay đổi cấu trúc bảng cơ sở dữ liệu (DB migration không hỗ trợ hạ cấp ngược trực tiếp nếu không có backup DB) và cập nhật bộ phân tích ngôn ngữ. Kiểm thử nâng cấp trước trên bản sao dữ liệu staging và sao lưu DB là điều kiện bắt buộc để bảo toàn lịch sử đo lường."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Irreversible DB Migration & Plugin Incompatibility):** Nâng cấp nhảy cóc trực tiếp trên production (ví dụ `8.9 LTS -> 2025.x LTA` bỏ qua bước LTA trung gian `9.9 LTA`) hoặc để nguyên file `.jar` plugin cũ trong `extensions/plugins/` làm SonarQube sập khi khởi động. Vì migration đã thay đổi schema database, không thể chạy ngược bản cài đặt cũ vào DB đã migrate nếu không có bản backup trước đó.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Kịch bản Nâng Cấp An Toàn qua Staging & Rollback Runbook
+          ```bash
+          # BƯỚC 1: Sao lưu đầy đủ Production trước khi chạm vào bất kỳ thành phần nào
+          pg_dump -Fc -U sonar sonarqube > /backups/sonarqube-pre-upgrade-$(date +%F).dump
+          tar -czf /backups/sonarqube-conf-plugins-$(date +%F).tar.gz /opt/sonarqube/conf /opt/sonarqube/extensions/plugins
+
+          # BƯỚC 2: Dựng Staging từ bản sao dữ liệu thật & kiểm tra đường đi LTA hợp lệ (ví dụ 8.9 -> 9.9 LTA -> 2025.1 LTA)
+          pg_restore -U sonar -d sonarqube_staging /backups/sonarqube-pre-upgrade-*.dump
+          # Nâng cấp bản SonarQube mới trên staging -> truy cập https://sonar-staging.example.com/setup để chạy DB migration
+
+          # BƯỚC 3: Chạy quét thử 3 dự án Java đại diện trên Staging và thống kê chênh lệch issues/Quality Profile
+          curl -sf -u "${STAGING_TOKEN}:" \
+            "https://sonar-staging.example.com/api/qualityprofiles/changelog?language=java&qualityProfile=Sonar%20way" \
+            | jq '.events[:15]'
+          ```
+
+          #### B. Checklist Cổng Chấp Nhận & Phương Án Rollback
+          ```markdown
+          - [ ] Đã kiểm tra toàn bộ plugin trong `extensions/plugins/` tương thích với bản SonarQube đích (gỡ plugin không còn hỗ trợ).
+          - [ ] Đã test thành công DB migration và phân tích Java (kể cả JDK mới) trên Staging bằng bản sao DB thật.
+          - [ ] **Kế hoạch Rollback Production (nếu gặp lỗi nghiêm trọng):**
+            1. Dừng bản SonarQube mới.
+            2. Khôi phục PostgreSQL từ `/backups/sonarqube-pre-upgrade-*.dump` (do DB migration không hạ cấp ngược được).
+            3. Khởi động lại thư mục SonarQube + `conf/` + `plugins/` cũ.
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Staging hoàn tất migration với `0` lỗi plugin trong `web.log`/`ce.log`; lịch sử `Measures -> Activity` nhiều năm của các dự án cũ còn nguyên vẹn; báo cáo chênh lệch rule mới đã được các Tech Lead rà soát trước ngày nâng cấp production.
+          - **Case biên tự thử:**
+            1. Quên dừng các pipeline CI trong lúc chạy `/setup` DB migration trên production -> bật chế độ bảo trì / tạm dừng webhook CI trong cửa sổ nâng cấp.
+            2. Đừng quên xóa thư mục `data/es8` cũ khi nâng cấp qua major version có thay đổi định dạng Elasticsearch để server tự build lại index sạch sẽ.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        situation: "Một nhóm cấp cùng một token có quyền rộng cho nhiều pipeline Java, và giá trị token xuất hiện trong log job lỗi; người vận hành cần đánh giá phạm vi ảnh hưởng và cách quản lý thông tin xác thực phân tích an toàn."
+        resolve: "Thu hồi ngay token bị lộ trên SonarQube (`My Account / Administration -> Security`), kiểm tra nhật ký `Background Tasks` và access log xem có phân tích lạ nào chạy bằng token đó trên các dự án khác hay không. Thay thế mô hình một token chung bằng **Project Analysis Token** cấp riêng cho từng dự án (chỉ mang quyền `Execute Analysis` trên đúng một `projectKey`, có thời hạn hết hạn rõ ràng), lưu vào Secret Manager của CI có che mờ giá trị (secret masking) và truyền qua biến môi trường `SONAR_TOKEN` thay vì in lệnh `-Dsonar.token=...` hoặc bật log debug `-X` ra console."
+        knowledge: "`User Token` hoặc `Global Analysis Token` mang phạm vi quyền rộng trên nhiều/mọi dự án nên khi lộ qua console log lỗi sẽ tạo bán kính ảnh hưởng lớn (rủi ro giả mạo kết quả Quality Gate hoặc xóa dữ liệu). Nguyên tắc đặc quyền tối thiểu yêu cầu cô lập bằng Project Analysis Token theo từng repository."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Over-Privileged Shared Token Leak):** Toàn bộ `15` pipeline dùng chung 1 `User Token` (mang quyền admin/phân tích toàn hệ thống) và truyền qua dòng lệnh `mvn sonar:sonar -Dsonar.token=squ_9f8a... -X`. Khi job lỗi, log CI công khai in nguyên câu lệnh chứa token rõ (cleartext). Kẻ có quyền đọc log CI hoàn toàn có thể gọi SonarQube API để đổi Quality Gate, xóa dự án hoặc đẩy báo cáo giả mạo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Quy trình Ứng Cứu Thu Hồi & Chuyển Sang Project Analysis Token Cô Lập
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # 1. Thu hồi NGAY LẬP TỨC token bị lộ
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/user_tokens/revoke" \
+            -d "name=shared-ci-legacy-token"
+
+          # 2. Kiểm tra nhật ký Background Tasks & Audit logs xem có phân tích bất thường trong khoảng thời gian lộ không
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" "${SONAR_URL}/api/ce/activity?ps=50" \
+            | jq '.tasks[] | {componentKey, submitterLogin, submittedAt, status}'
+
+          # 3. Cấp Project Analysis Token riêng cho TỪNG repo (quyền tối thiểu + có hạn hết hạn)
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" -X POST "${SONAR_URL}/api/user_tokens/generate" \
+            -d "name=ci-order-service-2026&type=PROJECT_ANALYSIS_TOKEN&projectKey=company:order-service&expirationDate=2027-05-01"
+          ```
+
+          #### B. Cách truyền token an toàn trên CI (không in ra CLI arguments hay `-X`)
+          ```yaml
+          - name: Run SonarQube Safely via Env Var
+            env:
+              SONAR_TOKEN: ${{ secrets.SONAR_PROJECT_TOKEN }} # Được CI secret masking tự động che mờ
+            run: mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+          ```
+          *(Không viết `-Dsonar.token=...` trên dòng lệnh shell và không dùng `-X` trong pipeline thông thường.)*
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Gọi thử API bằng token cũ vừa thu hồi phải trả `HTTP 401 Unauthorized`; mỗi repo sở hữu một `PROJECT_ANALYSIS_TOKEN` riêng có `expirationDate <= 180–365 ngày` và không còn chuỗi `squ_` / `sqp_` xuất hiện trong log CI.
+          - **Case biên tự thử:**
+            1. Khi bật debug tạm thời để chẩn đoán lỗi CI (`-X` hoặc `curl -v`), phải tắt ngay sau khi sửa xong và kiểm tra lại log không chứa `Authorization: Bearer`.
+            2. Thiết lập lịch nhắc xoay vòng token (token rotation) trước ngày `expirationDate` 14 ngày để tránh làm đứt pipeline đồng loạt.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Tối ưu Phạm vi Quét, Git Blame và Đánh giá Hiệu quả Chất lượng"
+    cases:
+      - index: 0
+        situation: "Một dự án mới thêm các thư mục test vào danh sách source của SonarQube, làm số dòng mã và duplication thay đổi bất thường; nhóm cần phân biệt nguồn sản xuất, kiểm thử, mã sinh và các tệp cần loại trừ."
+        resolve: "Khôi phục cấu hình tách bạch rõ ràng: đặt `sonar.sources` chỉ trỏ tới mã nguồn sản xuất (`src/main/java`), đặt `sonar.tests` trỏ tới thư mục kiểm thử (`src/test/java`) để SonarQube chỉ áp dụng các rule dành riêng cho test thay vì tính LoC sản xuất, coverage hay duplication lên mã test; đồng thời dùng `sonar.exclusions` loại trừ các thư mục mã sinh tự động (`target/generated-sources/**`, `build/generated/**`) và tài nguyên không cần phân tích. Trong Maven/Gradle chuẩn, bỏ ghi đè `sonar.sources=.` để plugin tự động lấy đúng cấu hình build."
+        knowledge: "SonarQube phân tích `sonar.sources` và `sonar.tests` bằng hai bộ quy tắc khác nhau và chỉ tính chỉ số Lines of Code, Coverage, Duplication chính thức trên `sonar.sources`. Đưa nhầm mã test vào `sonar.sources` làm phình sai số liệu chất lượng và cảnh báo trùng lặp giả trên các fixture test."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Dự án cấu hình thủ công `sonar.sources=src` (hoặc `.`) trong `sonar-project.properties` / `pom.xml`, gộp cả `src/test/java` vào danh sách mã nguồn sản xuất. Hệ quả:
+            1. Hàng chục test fixture lặp dữ liệu làm `Duplication` tăng vọt lên `22%`.
+            2. Các tệp `*Test.java` bị tính vào `ncloc` cần độ phủ test -> kéo tụt `Coverage` xuống dưới `40%`.
+            3. Các rule mã sản xuất (như không được dùng `Thread.sleep` hay hardcode password test) báo lỗi hàng loạt lên file test.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bảng phân định đúng Phạm vi Source, Test & Exclusions
+          | Thuộc tính SonarQube | Đường dẫn đúng (Maven / Gradle chuẩn) | Mục đích & Bộ rule áp dụng |
+          | :--- | :--- | :--- |
+          | `sonar.sources` | `src/main/java` (hoặc để plugin Maven/Gradle tự nhận) | Tính `ncloc`, `Coverage`, `Duplication`, chạy toàn bộ Java product rules |
+          | `sonar.tests` | `src/test/java,src/integrationTest/java` | Không tính vào `ncloc`/coverage/duplication; chạy test-specific rules (như `java:S2699` thiếu assertion) |
+          | `sonar.exclusions` | `**/target/generated-sources/**,**/build/generated/**` | Bỏ qua mã máy sinh tự động |
+
+          #### B. Cấu hình `sonar-project.properties` / `pom.xml` chuẩn sau khi sửa
+          ```properties
+          # ĐÚNG: Tách bạch hoàn toàn mã sản xuất và mã kiểm thử (hoặc xóa ghi đè để Maven/Gradle tự suy luận)
+          sonar.sources=src/main/java
+          sonar.tests=src/test/java
+          sonar.exclusions=target/generated-sources/**,build/generated/**
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng đường dẫn SonarScanner thực tế đã index:**
+            ```bash
+            mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+              | grep -E "Source paths:|Test paths:|Excluded sources:"
+            ```
+          - **Tiêu chí nghiệm thu:** Tab `Code` trên SonarQube chỉ hiển thị `src/main/java` trong thống kê `Lines of Code`; thư mục `src/test/java` mang biểu tượng test riêng và tỷ lệ `Duplication` / `Coverage` phản ánh đúng mã sản xuất.
+          - **Case biên tự thử:**
+            1. Dự án có thêm thư mục kiểm thử tích hợp `src/it/java` -> thêm vào `sonar.tests` (tuyệt đối không thêm vào `sonar.sources`).
+            2. Dùng `sonar.test.exclusions` nếu muốn loại trừ tệp fixture JSON/dữ liệu mẫu lớn trong `src/test/resources` làm chậm scanner.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        situation: "Trong monorepo Gradle, một PR chỉ sửa một module nhưng pipeline quét mọi dự án con và vượt quá thời gian giới hạn; trưởng nhóm cần cân nhắc tính đầy đủ của phân tích với chi phí chạy và tính chính xác của kết quả."
+        resolve: "Tối ưu hóa hiệu năng quét monorepo mà vẫn giữ tính đúng đắn liên module: tận dụng Gradle Build Cache + song song hóa test để rút ngắn thời gian build; giữ quét toàn bộ monorepo định kỳ hoặc trên nhánh chính; còn đối với PR, chỉ cấu hình loại trừ (`sonar.skipProject = true`) cho các module độc lập hoàn toàn không bị sửa và không phụ thuộc ngược vào module vừa sửa — luôn giữ lại phân tích cho module thay đổi cùng các module phụ thuộc nó (affected + downstream dependents) để không bỏ sót lỗi tương thích API và taint liên module."
+        knowledge: "Quét chọn lọc (partial scanning) giúp giảm mạnh chi phí CI trong monorepo lớn, nhưng nếu chỉ quét đúng 1 module bị sửa mà bỏ qua các module tiêu thụ nó thì sẽ đánh mất phân tích luồng liên module (cross-module references) và có thể làm sai lệch ngữ cảnh `Overall Code` nếu không cô lập ở cấp PR decoration."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Monorepo có `32` module Java; mỗi PR sửa một file trong `:common-pricing` đều chạy `./gradlew clean check sonar` mất `26 phút` (vượt ngưỡng timeout `20 phút` của runner). Nhưng nếu cắt cụt chỉ quét riêng `:common-pricing`, SonarQube sẽ bỏ sót lỗi gọi hàm sai hoặc lỗi nullability ở module tiêu thụ `:checkout-api` (vốn phụ thuộc vào `:common-pricing`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình Gradle tối ưu Build Cache + Chọn lọc Subproject an toàn cho PR (`build.gradle` + script CI)
+          ```groovy
+          // gradle.properties: Bật Build Cache và song song hóa để tăng tốc đáng kể trước khi cần skip module
+          org.gradle.caching=true
+          org.gradle.parallel=true
+          ```
+          ```groovy
+          // build.gradle: Cho phép CI PR truyền danh sách các module bị ảnh hưởng (modified + downstream dependents)
+          def affectedCsv = System.getenv('SONAR_INCLUDED_MODULES') // ví dụ ":common-pricing,:checkout-api"
+          def includedSet = affectedCsv ? affectedCsv.split(',').collect { it.trim() } as Set : null
+
+          subprojects {
+              sonar {
+                  skipProject = (includedSet != null && !includedSet.contains(project.path))
+              }
+          }
+          ```
+
+          #### B. Script CI tính `affected + downstream dependents` & Chính sách hai tốc độ (PR vs Main)
+          ```bash
+          # 1. Trên nhánh main / nightly: BẮT BUỘC quét 100% monorepo (SONAR_INCLUDED_MODULES để trống)
+          # 2. Trên PR: Tính các file thay đổi qua git diff, tìm module chứa file đó + các module phụ thuộc nó
+          CHANGED_FILES=$(git diff --name-only "origin/${PR_BASE_REF}...HEAD")
+          if echo "$CHANGED_FILES" | grep -qE "^(build\.gradle|settings\.gradle|gradle/libs\.versions\.toml)$"; then
+            unset SONAR_INCLUDED_MODULES # Sửa cấu hình build gốc -> bắt buộc quét toàn bộ
+          else
+            export SONAR_INCLUDED_MODULES=$(./scripts/find-affected-and-dependents.sh "$CHANGED_FILES")
+          fi
+          ./gradlew check jacocoTestReport sonar --parallel --build-cache
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** Khi PR sửa `:common-pricing`, log `./gradlew sonar --info` cho thấy `:common-pricing` và các downstream dependents (`:checkout-api`) được phân tích đầy đủ trong `< 10 phút`, còn các module độc lập như `:hr-payroll` hiển thị `Project ':hr-payroll' skipped`; đồng thời nhánh `main` vẫn quét toàn phần 100%.
+          - **Case biên tự thử:**
+            1. PR sửa tệp dùng chung gốc (`libs.versions.toml` hoặc `buildSrc/`) -> phải tự động fallback về quét toàn bộ monorepo.
+            2. Đảm bảo tính nhất quán báo cáo PR trên SonarQube (nên tách project theo từng service hoặc dùng monorepo feature trên Enterprise Edition để không làm lệch `Overall Code` khi nhánh chính và PR có phạm vi module khác nhau).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        situation: "Một lập trình viên phản ánh SonarQube đánh dấu issue ở đoạn mã chưa thay đổi vì dữ liệu blame thiếu sau thao tác checkout nông trên CI; nhóm cần xác minh dữ liệu Git và cách phân tích xác định tác giả, thời điểm thay đổi."
+        resolve: "Tắt thao tác shallow clone tại bước checkout của pipeline CI chạy SonarQube (ví dụ đặt `fetch-depth: 0` trong GitHub Actions `actions/checkout` hoặc `GIT_DEPTH: 0` trong GitLab CI) và bảo đảm nhánh mục tiêu của PR đã được fetch đầy đủ (`git fetch origin <baseBranch>`). Khi lịch sử commit đầy đủ có mặt trên runner, `sonar-scm-git` đọc chính xác thông tin `git blame` để gán đúng ngày tạo issue cũ và đúng tác giả thực sự sửa dòng mã đó."
+        knowledge: "SonarQube dùng thông tin `SCM blame` (Git) để xác định từng dòng mã được sửa lần cuối bởi ai và vào thời điểm nào nhằm phân loại `New Code` và tự động gán issue. Khi CI dùng shallow clone (`depth=1`), mọi dòng mã đều mang dấu thời gian của commit cuối cùng khiến mã cũ bị nhận nhầm thành `New Code`."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Shallow Clone Corrupts Git Blame):** Mặc định `actions/checkout@v4` chỉ tải đúng `1` commit gần nhất (`fetch-depth: 1`), còn GitLab Runner mặc định `GIT_DEPTH: 20`. Khi `sonar-scm-git` chạy lệnh tương đương `git blame` trên shallow repo, toàn bộ các dòng mã lịch sử (dù viết từ 2 năm trước) đều bị gắn về commit biên trên cùng của shallow clone với ngày hôm nay -> toàn bộ file bị coi là `New Code` và gán nhầm cho tác giả commit mới nhất!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình Checkout Đầy Đủ Lịch Sử Git trên GitHub Actions & GitLab CI
+          ```yaml
+          # GitHub Actions
+          steps:
+            - uses: actions/checkout@v4
+              with:
+                fetch-depth: 0 # Bắt buộc: tắt shallow clone để sonar-scm-git đọc đủ git blame & diff
+          ```
+          ```yaml
+          # GitLab CI
+          variables:
+            GIT_DEPTH: "0"
+          before_script:
+            - git fetch origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-main}" --depth=0 || true
+          ```
+
+          #### B. Bộ lệnh kiểm chứng môi trường Git trên CI Runner trước khi chạy `sonar`
+          ```bash
+          # 1. Xác nhận repo KHÔNG còn ở trạng thái shallow clone (phải trả về "false")
+          git rev-parse --is-shallow-repository
+
+          # 2. Kiểm tra log scanner không có cảnh báo "Shallow clone detected"
+          ./gradlew sonar --info | grep -iE "shallow|scm|blame"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Tiêu chí nghiệm thu:** `git rev-parse --is-shallow-repository` trả `false`; log SonarScanner hết cảnh báo `Shallow clone detected during the analysis`; mở PR trên SonarQube thấy tác giả và ngày tạo của các dòng cũ hiển thị đúng lịch sử gốc, không bị tính vào `New Code`.
+          - **Case biên tự thử:**
+            1. Repo quá nặng (nhiều GB file nhị phân lịch sử) khiến `fetch-depth: 0` tải quá chậm -> dùng partial clone (`git clone --filter=blob:none`) vốn tải đủ toàn bộ commit/tree lịch sử để `git blame` chạy nhanh mà không tải hết blob cũ.
+            2. Trên PR dùng detached `HEAD`, đảm bảo nhánh gốc `sonar.pullrequest.base` đã được fetch về local ref để `git merge-base` hoạt động chính xác.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        situation: "Sau ba tháng triển khai SonarQube, Quality Gate của các PR hầu hết xanh nhưng số lỗi vận hành vẫn tăng; lãnh đạo muốn đối chiếu New Code, issues, coverage, duplication, Security Hotspots và dữ liệu sự cố để đánh giá hiệu quả chính sách."
+        resolve: "Thực hiện rà soát hiệu quả chất lượng định kỳ bằng cách đối chiếu nguyên nhân gốc của các sự cố vận hành (post-mortem) với cấu hình SonarQube hiện tại: kiểm tra xem Quality Gate có đang bỏ qua `Security Hotspots Reviewed = 100%` hoặc mức độ `New Issues` còn lỏng lẻo; kiểm tra danh sách `sonar.exclusions` / `sonar.coverage.exclusions` có bị mở rộng quá tay làm che khuất module nghiệp vụ quan trọng; đánh giá chất lượng assertion của test thay vì chỉ nhìn tỷ lệ phần trăm coverage; và bổ sung rule tùy chỉnh hoặc kiểm thử tích hợp/hợp đồng cho các dạng lỗi nghiệp vụ/concurrency mà phân tích tĩnh SAST vốn không thể tự phát hiện."
+        knowledge: "SonarQube là công cụ phân tích tĩnh (SAST) và tổng hợp chỉ số kiểm thử, rất mạnh trong phát hiện lỗi kỹ thuật phổ biến, lỗ hổng taint và nợ bảo trì, nhưng **không** thay thế được kiểm thử nghiệp vụ, kiểm thử tích hợp và kiểm soát thiết kế kiến trúc. Quality Gate xanh chỉ có ý nghĩa thực chất khi tiêu chí New Code, độ phủ kiểm thử hành vi và đánh giá Security Hotspot được cấu hình đúng đắn và không bị lách qua ngoại lệ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Green Gate Illusion):** Sau 3 tháng, `96%` PR có Quality Gate xanh, nhưng số sự cố production tăng từ `4` lên `11` ca/tháng. Khi đối chiếu hồ sơ post-mortem với SonarQube, lộ ra 3 lỗ hổng chính sách:
+            1. `sonar.coverage.exclusions` bị mở rộng thành `**/service/**,**/config/**` để dễ đạt `80%`, che khuất đúng các module tính tiền quan trọng.
+            2. Unit test chạy qua code để đạt coverage `85%` nhưng thiếu assertion kiểm chứng kết quả (assertion-less tests) hoặc không kiểm thử đồng thời/tích hợp.
+            3. Quality Gate thiếu điều kiện `new_security_hotspots_reviewed = 100%` hoặc lỗi production là lỗi logic nghiệp vụ/race condition nằm ngoài tầm SAST.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Minh họa Java: Bẫy Coverage cao nhưng Test rỗng Assertion (`AssertionlessCoverageTrapDemo.java`)
+          ```java
+          public class AssertionlessCoverageTrapDemo {
+              static long applyRefundFee(long refundAmountVnd) {
+                  // Bug thật: trừ nhầm dấu '+' thay vì '-' khiến tiền hoàn bị cộng thêm phí!
+                  return refundAmountVnd + 15_000L;
+              }
+
+              // TEST XẤU (đạt 100% line coverage trên JaCoCo/SonarQube nhưng KHÔNG BẮT ĐƯỢC BUG)
+              static void badCoverageOnlyTest() {
+                  long result = applyRefundFee(200_000L);
+                  if (result <= 0) { // Assertion yếu ớt chỉ kiểm tra > 0
+                      throw new AssertionError("Should be positive");
+                  }
+              }
+
+              // TEST CHUẨN (kiểm chứng bất biến nghiệp vụ thực tế)
+              static void strongBehavioralTest() {
+                  long expected = 185_000L; // 200,000 - 15,000
+                  long actual = applyRefundFee(200_000L);
+                  if (actual != expected) {
+                      throw new AssertionError("Caught real business bug: expected=" + expected + ", actual=" + actual);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  badCoverageOnlyTest(); // Vẫn PASS dù hàm tính sai!
+                  boolean caught = false;
+                  try {
+                      strongBehavioralTest();
+                  } catch (AssertionError expected) {
+                      caught = true;
+                  }
+                  if (!caught) {
+                      throw new AssertionError("Strong assertion should have caught the refund bug");
+                  }
+                  System.out.println("QUALITY AUDIT DEMO PASSED: Weak coverage test fooled gate, strong assertion caught bug");
+              }
+          }
+          ```
+
+          #### B. Script Kiểm Toán Chính Sách SonarQube & Ma Trận Đối Chiếu Sự Cố Hàng Quý
+          ```bash
+          SONAR_URL="https://sonarqube.example.com"
+          # 1. Kiểm toán các dự án đang đặt exclusions / coverage.exclusions quá rộng
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" \
+            "${SONAR_URL}/api/settings/values?component=company:payment-core&keys=sonar.exclusions,sonar.coverage.exclusions,sonar.cpd.exclusions"
+
+          # 2. Kiểm tra điều kiện Quality Gate thực sự có chặn New Security Hotspots & New Violations không
+          curl -sf -u "${SONAR_ADMIN_TOKEN}:" "${SONAR_URL}/api/qualitygates/show?name=CleanAsYouCode-Java"
+          ```
+
+          | Nguồn sự cố Production (Post-mortem) | SonarQube SAST có bắt được không? | Điều chỉnh chính sách tương ứng |
+          | :--- | :--- | :--- |
+          | **SQLi / NPE / Resource Leak trong module bị exclude** | Có, nhưng bị `sonar.exclusions` che khuất | Thu hẹp `exclusions`, khóa sửa file cấu hình qua `CODEOWNERS` |
+          | **Tính sai công thức / Thiếu assert dù 85% coverage** | Không (chỉ đo dòng chạy qua) | Code review chất lượng test + chạy Mutation Testing (PITest) trên module lõi |
+          | **Race condition / Timeout giữa 2 microservice** | Hạn chế | Bắt buộc integration/concurrency test trên staging (ngoài phạm vi SAST) |
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            javac AssertionlessCoverageTrapDemo.java && java AssertionlessCoverageTrapDemo
+            ```
+          - **Tiêu chí nghiệm thu:** Có biên bản đối chiếu hàng quý giữa Top 5 sự cố production với cấu hình Quality Gate/Exclusions; khóa quyền sửa `sonar.exclusions` qua `CODEOWNERS`; bổ sung kiểm thử hành vi/tích hợp cho các nhóm lỗi ngoài phạm vi phân tích tĩnh.
+          - **Case biên tự thử:**
+            1. Nhóm lách Quality Gate bằng cách tạo `1` file test giả gọi qua các hàm để đẩy `new_coverage` lên `85%` -> bật review chéo kiểm tra `java:S2699` (Tests should include assertions) và chạy PITest mutation score trên module tài chính.
+            2. Đảm bảo `New Security Hotspots Reviewed = 100%` được bật bắt buộc trong Quality Gate thay vì chỉ đặt điều kiện Coverage.
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,595 @@
+quiz:
+  - groupID: 1
+    groupName: "Hợp đồng Supplier, Function, Consumer và đăng ký Bean"
+    questions:
+      - index: 0
+        question: "Khi muốn tái sử dụng một phép biến đổi dữ liệu cho HTTP và message broker, nên tổ chức logic thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt logic trong filter HTTP để dùng chung giữa các hệ thống."
+            explanation: "Sai vì HTTP filter gắn chặt với vòng đời servlet/web request, không thể tái sử dụng trực tiếp cho luồng xử lý message từ broker."
+          - id: B
+            answer: "Đặt logic trong listener rồi gọi listener qua HTTP nội bộ."
+            explanation: "Sai vì đặt logic trong listener rồi gọi vòng qua HTTP nội bộ làm tăng độ trễ, phụ thuộc mạng và tạo ghép nối chéo giữa các giao thức."
+          - id: C
+            answer: "Đặt logic ở controller và gọi từ consumer message."
+            explanation: "Sai vì controller phụ thuộc tầng web và hợp đồng HTTP, buộc consumer message phải phụ thuộc ngữ cảnh web không cần thiết."
+          - id: D
+            answer: "Đặt logic trong bean `Function` tách khỏi giao thức gọi."
+            explanation: "Đúng vì Spring Cloud Function tách logic nghiệp vụ vào bean `java.util.function.Function`, để adapter HTTP hoặc message broker tự gọi mà không sửa code nghiệp vụ."
+        correctAnswerId: D
+      - index: 1
+        question: "Một bean `Supplier<String>` trong Spring Cloud Function có hợp đồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`get(String)` nhận key rồi lấy dữ liệu theo key."
+            explanation: "Sai vì giao diện `java.util.function.Supplier<T>` chỉ có phương thức `get()` không tham số, không tồn tại chữ ký `get(String)`."
+          - id: B
+            answer: "`apply(String)` nhận chuỗi rồi tạo một chuỗi mới."
+            explanation: "Sai vì `apply(T)` là phương thức trừu tượng duy nhất của `Function<T, R>`, không phải của `Supplier<T>`."
+          - id: C
+            answer: "`get()` sinh đầu ra mà không có tham số đầu vào."
+            explanation: "Đúng vì `Supplier<String>` đại diện cho nguồn sinh dữ liệu không nhận tham số đầu vào và trả về một `String` qua phương thức `get()`."
+          - id: D
+            answer: "`accept(String)` nhận dữ liệu và trả về chuỗi."
+            explanation: "Sai vì `accept(T)` thuộc về `Consumer<T>` dùng để tiêu thụ dữ liệu với kiểu trả về `void`, không trả về chuỗi."
+        correctAnswerId: C
+      - index: 2
+        question: "Khai báo `Function<Order, Invoice>` thể hiện hợp đồng nghiệp vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận `Order`, xử lý side effect và trả `void` bằng `accept`."
+            explanation: "Sai vì hành vi nhận đầu vào qua `accept` và trả về `void` là hợp đồng của `Consumer<Order>`, không phải `Function`."
+          - id: B
+            answer: "Không nhận input và tạo `Invoice` khi gọi phương thức `get`."
+            explanation: "Sai vì không nhận đầu vào và tạo giá trị qua `get()` là hợp đồng của `Supplier<Invoice>`, không phải `Function<Order, Invoice>`."
+          - id: C
+            answer: "Nhận một `Order` và tạo ra một `Invoice` khi gọi `apply`."
+            explanation: "Đúng vì trong `Function<T, R>`, tham số kiểu đầu tiên `Order` là đầu vào và tham số thứ hai `Invoice` là đầu ra của phương thức `apply(Order)`."
+          - id: D
+            answer: "Nhận một `Invoice` và tạo ra một `Order` khi gọi `accept`."
+            explanation: "Sai vì thứ tự generic bị đảo ngược (input là `Order`, output là `Invoice`) và `Function` dùng `apply` chứ không phải `accept`."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi chọn `Consumer<Event>`, đặc điểm nào phân biệt nó với `Function`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo sự kiện từ `get` mà không có bất kỳ đầu vào nào."
+            explanation: "Sai vì tạo dữ liệu không cần đầu vào qua `get()` là đặc trưng của `Supplier<Event>`, không phải `Consumer<Event>`."
+          - id: B
+            answer: "Nhận sự kiện qua `accept` và không trả dữ liệu."
+            explanation: "Đúng vì `Consumer<Event>` định nghĩa phương thức `void accept(Event)` để xử lý tác vụ cuối chuỗi hoặc side effect mà không trả dữ liệu đầu ra như `Function`."
+          - id: C
+            answer: "Ánh xạ sự kiện qua `apply` và trả về một sự kiện khác."
+            explanation: "Sai vì ánh xạ đầu vào sang đầu ra qua `apply` chính là hợp đồng của `Function`, không phải điểm phân biệt của `Consumer`."
+          - id: D
+            answer: "Tự phản hồi HTTP response chứa dữ liệu từ handler."
+            explanation: "Sai vì bản thân `Consumer<Event>` độc lập với giao thức và không tự tạo HTTP response; việc trả mã trạng thái HTTP do web adapter đảm nhiệm."
+        correctAnswerId: B
+      - index: 4
+        question: "Cách đăng ký một `Function<String,String>` để Spring quản lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khai báo method `@Bean` trả về `Function<String,String>`."
+            explanation: "Đúng vì khai báo `@Bean` trả về `Function<String, String>` giúp Spring đưa hàm vào ApplicationContext để `FunctionCatalog` tự động phát hiện và đăng ký."
+          - id: B
+            answer: "Khai báo method `@EventListener` trả về `Function<String,String>`."
+            explanation: "Sai vì `@EventListener` dùng để lắng nghe Spring `ApplicationEvent`, không đăng ký functional bean vào `FunctionCatalog`."
+          - id: C
+            answer: "Khai báo method `@Scheduled` trả về `Function<String,String>`."
+            explanation: "Sai vì `@Scheduled` dùng để lập lịch thực thi định kỳ cho method `void`, không dùng để định nghĩa và xuất bean `Function`."
+          - id: D
+            answer: "Khai báo method `@PostConstruct` trả về `Function<String,String>`."
+            explanation: "Sai vì `@PostConstruct` chỉ là callback khởi tạo chạy một lần sau khi tiêm phụ thuộc, không tạo bean `Function` trong container."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "FunctionCatalog và Composition"
+    questions:
+      - index: 0
+        question: "`FunctionCatalog` của Spring Cloud Function được dùng trực tiếp để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm và lấy function đã đăng ký theo tên hoặc định nghĩa."
+            explanation: "Đúng vì `FunctionCatalog` là registry trung tâm cho phép tra cứu (`lookup`) các `Supplier`, `Function`, `Consumer` hoặc chuỗi composition đã đăng ký theo tên/định nghĩa."
+          - id: B
+            answer: "Quản lý offset consumer và xác nhận message từ broker."
+            explanation: "Sai vì quản lý offset và xác nhận (ack) message là trách nhiệm của message broker client và Spring Cloud Stream binder, không thuộc `FunctionCatalog`."
+          - id: C
+            answer: "Tìm bean chưa đăng ký bằng cách quét classpath theo tên."
+            explanation: "Sai vì `FunctionCatalog` quản lý các functional bean đã được đăng ký hoặc quét cấu hình vào ngữ cảnh Spring chứ không quét trực tiếp class chưa đăng ký."
+          - id: D
+            answer: "Thiết lập cổng HTTP dành riêng cho từng function đã đăng ký."
+            explanation: "Sai vì cổng HTTP do web server cấu hình chung ở tầng ứng dụng, `FunctionCatalog` không mở cổng riêng cho từng function."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi ứng dụng có nhiều bean chức năng và muốn chọn một hàm mặc định, property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `spring.application.name` để xác định hàm mặc định."
+            explanation: "Sai vì `spring.application.name` chỉ đặt tên định danh cho ứng dụng Spring Boot, không chỉ định function mặc định trong catalog."
+          - id: B
+            answer: "Dùng `spring.cloud.function.definition` để xác định hàm."
+            explanation: "Đúng vì `spring.cloud.function.definition` là thuộc tính chuẩn để chỉ định tên function hoặc chuỗi composition cần kích hoạt làm hàm mặc định."
+          - id: C
+            answer: "Dùng `server.servlet.context-path` để chọn hàm trong catalog."
+            explanation: "Sai vì `server.servlet.context-path` thiết lập tiền tố đường dẫn gốc cho Servlet container, không dùng để chọn function trong `FunctionCatalog`."
+          - id: D
+            answer: "Dùng `spring.cloud.stream.bindings` như tên property duy nhất."
+            explanation: "Sai vì `spring.cloud.stream.bindings` cấu hình đích đến và thuộc tính kênh cho Spring Cloud Stream, không phải property chọn hàm mặc định của Spring Cloud Function."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong `spring.cloud.function.definition`, ký hiệu nào thể hiện composition hai function?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `normalize+enrich` để gọi hai function theo thứ tự."
+            explanation: "Sai vì toán tử `+` không phải cú pháp composition được `spring.cloud.function.definition` hỗ trợ."
+          - id: B
+            answer: "Dùng `normalize;enrich` để nối kết quả giữa hai function."
+            explanation: "Sai vì dấu `;` dùng để phân tách nhiều định nghĩa hàm độc lập, không nối đầu ra hàm này sang đầu vào hàm kia."
+          - id: C
+            answer: "Dùng `normalize|enrich` để nối hai function theo thứ tự."
+            explanation: "Đúng vì Spring Cloud Function dùng ký hiệu pipe `|` (như `normalize|enrich`) trong `spring.cloud.function.definition` để nối đầu ra của hàm trước làm đầu vào cho hàm sau."
+          - id: D
+            answer: "Dùng `normalize:enrich` để khai báo pipeline function."
+            explanation: "Sai vì dấu `:` không phải toán tử khai báo pipeline composition trong `spring.cloud.function.definition`."
+        correctAnswerId: C
+      - index: 3
+        question: "Với chuỗi composition `trim|uppercase`, thứ tự xử lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy `trim` trước, rồi truyền kết quả cho `uppercase`."
+            explanation: "Đúng vì chuỗi composition dùng dấu `|` thực thi từ trái sang phải: gọi `trim` trước rồi chuyển kết quả làm đầu vào cho `uppercase`."
+          - id: B
+            answer: "Chạy hai hàm đồng thời và chỉ lấy output của `trim`."
+            explanation: "Sai vì composition dạng pipe là xử lý tuần tự nối tiếp nhau, không chạy song song hai hàm hay bỏ qua kết quả của `uppercase`."
+          - id: C
+            answer: "Thực hiện `uppercase` trước rồi truyền vào `trim`."
+            explanation: "Sai vì chiều thực thi là từ trái sang phải (`trim` trước, `uppercase` sau), không phải từ phải sang trái."
+          - id: D
+            answer: "Chọn một trong hai hàm dựa trên type của HTTP request."
+            explanation: "Sai vì `trim|uppercase` là pipeline kết hợp cả hai hàm nối tiếp, không phải cơ chế rẽ nhánh chọn một hàm theo kiểu HTTP request."
+        correctAnswerId: A
+      - index: 4
+        question: "Hai function `Function<A,B>` và `Function<B,C>` có thể compose hợp lý vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai bean phải khai báo cùng một tên trong catalog."
+            explanation: "Sai vì hai bean phải có tên phân biệt để tham chiếu trong chuỗi composition; đặt trùng tên sẽ gây xung đột định danh bean."
+          - id: B
+            answer: "Output loại `B` của hàm trước phù hợp input hàm sau."
+            explanation: "Đúng vì đầu ra kiểu `B` của `Function<A, B>` khớp với kiểu đầu vào `B` của `Function<B, C>`, tạo thành pipeline `A -> B -> C` hợp lệ."
+          - id: C
+            answer: "Hai hàm phải dùng chung `Consumer` làm điểm kết thúc."
+            explanation: "Sai vì hai `Function` ghép lại vẫn tạo thành một `Function<A, C>`, không bắt buộc kết thúc bằng `Consumer`."
+          - id: D
+            answer: "Đầu vào loại `A` phải trùng hoàn toàn đầu ra `C`."
+            explanation: "Sai vì kiểu đầu vào `A` và đầu ra cuối `C` hoàn toàn có thể khác nhau; điều kiện nối chuỗi nằm ở kiểu trung gian `B` giữa hai hàm."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi compose `Supplier<T>` với một `Function<T,R>`, cấu trúc hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt Supplier ở cuối pipeline để nhận output của Function."
+            explanation: "Sai vì `Supplier<T>` không nhận tham số đầu vào nên không thể đứng sau `Function<T, R>` để tiếp nhận kết quả kiểu `R`."
+          - id: B
+            answer: "Đặt Supplier ở giữa hai Consumer để xử lý output."
+            explanation: "Sai vì `Consumer` không trả về dữ liệu để truyền tiếp, và `Supplier` cũng không nhận đầu vào từ bước trước."
+          - id: C
+            answer: "Đặt Supplier sau Router để bắt buộc nhận một Message."
+            explanation: "Sai vì `Supplier` có phương thức `get()` không tham số nên không thể nhận `Message` sau Router."
+          - id: D
+            answer: "Đặt Supplier ở đầu pipeline để cấp input cho Function."
+            explanation: "Đúng vì `Supplier<T>` sinh dữ liệu kiểu `T` ở đầu pipeline rồi truyền sang `Function<T, R>`, tạo thành một `Supplier<R>` tổng hợp."
+        correctAnswerId: D
+      - index: 6
+        question: "Trong composition kết thúc bằng `Consumer<T>`, điều gì xảy ra với output nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer tạo thêm giá trị cho chặng sau bằng `get`."
+            explanation: "Sai vì phương thức của `Consumer` là `accept(T)` trả về `void`, không phải `get()` để sinh giá trị cho bước sau."
+          - id: B
+            answer: "Consumer trả về một `Mono<T>` theo hợp đồng `accept`."
+            explanation: "Sai vì `accept(T)` của `Consumer<T>` có kiểu trả về `void`, không trả về `Mono<T>`."
+          - id: C
+            answer: "Consumer chuyển dữ liệu sang bước kế bằng `apply`."
+            explanation: "Sai vì `Consumer` dùng `accept(T)` để tiêu thụ dữ liệu cuối chuỗi chứ không có phương thức `apply` để chuyển tiếp dữ liệu."
+          - id: D
+            answer: "Consumer nhận dữ liệu cuối chuỗi và không trả giá trị."
+            explanation: "Đúng vì `Consumer<T>` đóng vai trò điểm kết thúc của pipeline: nhận dữ liệu đầu vào kiểu `T` qua `accept` và không trả về giá trị nghiệp vụ."
+        correctAnswerId: D
+      - index: 7
+        question: "Muốn lấy một pipeline đã compose từ catalog, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đăng ký HTTP controller cho mỗi bước để gọi qua localhost."
+            explanation: "Sai vì gọi nối tiếp qua controller localhost làm mất tính độc lập giao thức và không sử dụng cơ chế composition của `FunctionCatalog`."
+          - id: B
+            answer: "Lookup định nghĩa `validate|transform` trong catalog."
+            explanation: "Đúng vì `FunctionCatalog.lookup` với định nghĩa `validate|transform` tự động ghép hai bean `validate` và `transform` thành một hàm tổng hợp trả về cho caller."
+          - id: C
+            answer: "Tạo `Supplier` mới chứa danh sách tên function theo thứ tự."
+            explanation: "Sai vì `Supplier` chỉ là hàm sinh dữ liệu nghiệp vụ, không phải cơ chế khai báo hay tra cứu chuỗi composition trong catalog."
+          - id: D
+            answer: "Gọi một `Function` riêng rồi tự đổi tên bean lúc runtime."
+            explanation: "Sai vì tự gọi riêng lẻ và đổi tên bean lúc runtime không tận dụng được `FunctionCatalog` và phá vỡ cấu trúc quản lý bean của Spring."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Chuyển đổi thông điệp, Message Header và Tra cứu hàm"
+    questions:
+      - index: 0
+        question: "Vì sao khai báo generic type cụ thể cho `Function<Input,Output>` hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp framework xác định kiểu dữ liệu để chuyển đổi payload."
+            explanation: "Đúng vì Spring Cloud Function dùng thông tin generic `Input` và `Output` (kết hợp `MessageConverter`) để deserialize payload đầu vào và serialize đầu ra chính xác."
+          - id: B
+            answer: "Chọn `String` làm kiểu trung gian cho mọi input và output."
+            explanation: "Sai vì framework không ép mọi input/output qua trung gian `String` mà chuyển đổi trực tiếp theo kiểu generic đã khai báo và content type."
+          - id: C
+            answer: "Quy định kết nối RabbitMQ cần được mở trước HTTP request."
+            explanation: "Sai vì generic type chỉ mô tả kiểu dữ liệu của hàm, không kiểm soát thứ tự mở kết nối RabbitMQ hay vòng đời mạng."
+          - id: D
+            answer: "Tự cấu hình HTTP retry và transaction cho mọi adapter."
+            explanation: "Sai vì cơ chế HTTP retry hay transaction do cấu hình adapter/client hoặc `@Transactional` quản lý, không phải do khai báo generic của `Function`."
+        correctAnswerId: A
+      - index: 1
+        question: "Với `Function<Message<Order>, Message<Result>>`, vì sao sử dụng `Message`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để tránh phải định nghĩa kiểu dữ liệu của payload."
+            explanation: "Sai vì `Message<Order>` vẫn khai báo rõ kiểu payload là `Order` trong generic chứ không bỏ qua việc định nghĩa kiểu dữ liệu."
+          - id: B
+            answer: "Để thay đổi consumer group chỉ qua method `apply`."
+            explanation: "Sai vì consumer group được cấu hình ở tầng binder/broker (như Spring Cloud Stream), không thể thay đổi động thông qua `Message` trong `apply`."
+          - id: C
+            answer: "Để lưu message vào database trước khi xử lý function."
+            explanation: "Sai vì `org.springframework.messaging.Message` là vỏ bọc mang payload và headers trên bộ nhớ, không tự động lưu thông điệp vào database."
+          - id: D
+            answer: "Để đọc hoặc tạo payload cùng header của thông điệp."
+            explanation: "Đúng vì `Message<T>` cung cấp cả payload lẫn `MessageHeaders`, cho phép hàm đọc header đến (như correlation ID, partition key) hoặc gắn header cho thông điệp trả về."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi HTTP adapter nhận JSON cho `Function<Order,Receipt>`, điều kiện nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phải khởi động một Kafka binder trước khi parse body."
+            explanation: "Sai vì HTTP adapter (`spring-cloud-function-web`) xử lý request độc lập, không cần Kafka binder để parse JSON body."
+          - id: B
+            answer: "Phải đặt method HTTP là GET để parser nhận `Order`."
+            explanation: "Sai vì để gửi JSON body ánh xạ thành `Order`, thao tác chuẩn là HTTP POST chứ không phải HTTP GET."
+          - id: C
+            answer: "Phải đổi generic input thành `Object` để tránh lỗi."
+            explanation: "Sai vì đổi thành `Object` làm mất thông tin kiểu `Order`, khiến converter không biết cần deserialize JSON sang class mục tiêu nào."
+          - id: D
+            answer: "Cần converter để tạo `Order` từ JSON body."
+            explanation: "Đúng vì framework cần `MessageConverter` phù hợp (thường là converter JSON như Jackson) để chuyển JSON body thành đối tượng `Order`."
+        correctAnswerId: D
+      - index: 3
+        question: "Header `contentType` trong message thường ảnh hưởng đến việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác định Kafka partition cho mọi message đầu vào."
+            explanation: "Sai vì phân vùng (partition) Kafka được quyết định bởi partition key hoặc partitioner của producer chứ không phải header `contentType`."
+          - id: B
+            answer: "Chọn kiểu chuyển đổi payload theo định dạng dữ liệu."
+            explanation: "Đúng vì `MessageConverter` dựa vào header `contentType` (như `application/json`, `text/plain`) để chọn chiến lược giải mã/mã hóa payload phù hợp."
+          - id: C
+            answer: "Xác định tên function sẽ được gọi theo hash header."
+            explanation: "Sai vì định tuyến hàm dựa trên cấu hình `spring.cloud.function.definition` hoặc header định tuyến chuyên biệt, không băm từ `contentType`."
+          - id: D
+            answer: "Quyết định HTTP port của ứng dụng khi khởi động."
+            explanation: "Sai vì cổng HTTP của ứng dụng được quyết định bởi cấu hình `server.port` khi khởi động, không liên quan đến `contentType` của từng message."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi `FunctionCatalog` có các hàm tên khác nhau, làm sao gọi đúng hàm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lookup theo tên đăng ký hoặc tên composition phù hợp."
+            explanation: "Đúng vì có thể gọi `FunctionCatalog.lookup` với tên bean đã đăng ký hoặc chuỗi composition (hoặc cấu hình `spring.cloud.function.definition` / routing)."
+          - id: B
+            answer: "Tra tên class domain của input rồi tạo bean mới tự động."
+            explanation: "Sai vì `FunctionCatalog` tra cứu theo tên hàm/định nghĩa chứ không tự tạo bean mới dựa trên tên class của tham số input."
+          - id: C
+            answer: "Chọn bean có tên dài nhất để đảm bảo type tương thích."
+            explanation: "Sai vì catalog không dùng quy tắc độ dài tên bean để chọn hàm; chọn hàm phải khớp tên định nghĩa hoặc cấu hình rõ ràng."
+          - id: D
+            answer: "Tra tên bean bằng HTTP path trước khi catalog khởi tạo."
+            explanation: "Sai vì `FunctionCatalog` phải được khởi tạo cùng các bean trước khi tiếp nhận tra cứu, và tra cứu bên trong dùng tên đăng ký/definition."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Triển khai qua HTTP với Web Adapter"
+    questions:
+      - index: 0
+        question: "Thành phần nào đưa Spring Cloud Function ra HTTP endpoint?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm adapter `spring-cloud-function-web` cho HTTP."
+            explanation: "Đúng vì module `spring-cloud-function-web` cung cấp tầng web adapter tự động ánh xạ các bean trong `FunctionCatalog` thành HTTP endpoint."
+          - id: B
+            answer: "Thêm starter JDBC cùng Spring Data repository."
+            explanation: "Sai vì starter JDBC và Spring Data repository chỉ phục vụ truy cập cơ sở dữ liệu quan hệ, không expose function ra HTTP."
+          - id: C
+            answer: "Thêm Spring Cloud Config Server làm HTTP facade."
+            explanation: "Sai vì Spring Cloud Config Server dùng để quản lý cấu hình tập trung, không phải adapter expose function thành HTTP endpoint."
+          - id: D
+            answer: "Thêm Kafka driver để expose HTTP handler."
+            explanation: "Sai vì driver Kafka chỉ kết nối tới Kafka broker, không tự động tạo HTTP handler cho các bean function."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi web adapter expose `Function<String,String>` tên `uppercase`, thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi HTTP DELETE để trả kết quả transform."
+            explanation: "Sai vì HTTP DELETE theo ngữ nghĩa REST dùng để xóa tài nguyên và không phải phương thức chuẩn để gửi payload biến đổi qua `Function`."
+          - id: B
+            answer: "Gửi HTTP HEAD để framework đọc và chuyển đổi body."
+            explanation: "Sai vì HTTP HEAD chỉ lấy metadata/headers mà không trả response body và không mang request body đầu vào."
+          - id: C
+            answer: "Gửi HTTP TRACE để kích hoạt hàm từ tên function."
+            explanation: "Sai vì HTTP TRACE dùng cho mục đích chẩn đoán vòng lặp request, không được web adapter dùng để kích hoạt `Function`."
+          - id: D
+            answer: "Gửi HTTP POST mang input tới endpoint function."
+            explanation: "Đúng vì `spring-cloud-function-web` ánh xạ `Function` với HTTP POST tại đường dẫn theo tên hàm (ví dụ `/uppercase`), truyền input trong request body và trả kết quả trong response."
+        correctAnswerId: D
+      - index: 2
+        question: "Với `Supplier<String>` được expose qua web adapter, cách gọi thường phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi HTTP PATCH để ghi payload thành một message mới."
+            explanation: "Sai vì HTTP PATCH dùng để cập nhật một phần tài nguyên kèm payload, không phù hợp với `Supplier` vốn không nhận input."
+          - id: B
+            answer: "Gửi HTTP POST có body `String` để kích hoạt `apply`."
+            explanation: "Sai vì `Supplier<String>` dùng `get()` không có tham số đầu vào nên không nhận body để chạy `apply` như `Function`."
+          - id: C
+            answer: "Gửi HTTP PUT chứa dữ liệu đầu vào cho method `accept`."
+            explanation: "Sai vì `Supplier` không có phương thức `accept` và không nhận dữ liệu đầu vào; `accept` là hợp đồng của `Consumer`."
+          - id: D
+            answer: "Gửi HTTP GET tới endpoint Supplier để lấy giá trị."
+            explanation: "Đúng vì `Supplier<String>` chỉ sinh dữ liệu mà không cần request body, nên `spring-cloud-function-web` cho phép gọi bằng HTTP GET tới endpoint của nó."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi expose `Consumer<Event>` qua adapter HTTP, cần lưu ý điều nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer đòi response JSON `Event` để coi là xử lý xong."
+            explanation: "Sai vì `Consumer<Event>` có kiểu trả về `void`, nên không sinh payload `Event` trong response body."
+          - id: B
+            answer: "Consumer tạo output từ dữ liệu cũ bằng phương thức `get`."
+            explanation: "Sai vì `Consumer` thực thi qua `accept(Event)` và không trả output; phương thức `get()` là của `Supplier`."
+          - id: C
+            answer: "Consumer xử lý input nhưng không có kết quả nghiệp vụ trả về."
+            explanation: "Đúng vì `Consumer<Event>` chỉ tiêu thụ đầu vào (`void accept(Event)`) nên HTTP endpoint tiếp nhận request nhưng không có nội dung kết quả nghiệp vụ trả về (thường trả mã trạng thái như 202 Accepted)."
+          - id: D
+            answer: "Consumer chỉ chạy được khi HTTP method mang tên function."
+            explanation: "Sai vì HTTP method sử dụng là các method chuẩn như POST, còn tên function nằm ở đường dẫn URL hoặc header định tuyến, không nằm ở tên HTTP method."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Triển khai hướng sự kiện với Spring Cloud Stream và Reactive"
+    questions:
+      - index: 0
+        question: "Muốn dùng function làm processor trên Kafka/RabbitMQ, thường cần bổ sung gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm Spring Cloud Stream và binder của broker tương ứng."
+            explanation: "Đúng vì Spring Cloud Stream tích hợp trực tiếp với Spring Cloud Function qua functional binding, kết hợp binder Kafka hoặc RabbitMQ để nối topic/queue với function."
+          - id: B
+            answer: "Spring Cloud Config Server để tự đọc message từ broker."
+            explanation: "Sai vì Spring Cloud Config Server chỉ phân phối cấu hình cho dịch vụ, không đọc/ghi message từ Kafka hay RabbitMQ."
+          - id: C
+            answer: "Spring Data JPA để tạo consumer group trên từng queue."
+            explanation: "Sai vì Spring Data JPA làm việc với cơ sở dữ liệu quan hệ thông qua ORM, không tạo consumer group trên broker."
+          - id: D
+            answer: "Spring Boot Actuator để tự ánh xạ topic vào function."
+            explanation: "Sai vì Spring Boot Actuator cung cấp endpoint giám sát/quản trị ứng dụng, không làm nhiệm vụ binding topic vào function."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong Spring Cloud Stream, tên binding đầu vào của function `uppercase` theo quy ước là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `uppercase-input` cho mọi phiên bản binder hiện đại."
+            explanation: "Sai vì `-input` là quy ước của mô hình lập trình cũ dựa trên `@Input`/`@StreamListener`, không phải quy ước mặc định hiện đại cho functional binding."
+          - id: B
+            answer: "Dùng `uppercase-inbound` do catalog tự đặt theo kiểu dữ liệu."
+            explanation: "Sai vì Spring Cloud Stream không dùng hậu tố `-inbound` cho tên binding tự động tạo từ bean function."
+          - id: C
+            answer: "Dùng `uppercase-in-0` cho binding input đầu tiên của hàm."
+            explanation: "Đúng vì theo quy ước đặt tên functional binding `<functionName>-in-<index>`, binding đầu vào đầu tiên của `uppercase` là `uppercase-in-0`."
+          - id: D
+            answer: "Dùng `uppercase-out-0` để chỉ binding input của hàm."
+            explanation: "Sai vì `uppercase-out-0` là tên binding đầu ra (output) đầu tiên của function `uppercase`, không phải binding đầu vào."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi một `Supplier` phát message định kỳ qua Spring Cloud Stream, thành phần nào quyết định lịch poll?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình `FunctionCatalog.lookup` làm bộ lập lịch thời gian."
+            explanation: "Sai vì `FunctionCatalog.lookup` chỉ trả về tham chiếu hàm để thực thi, không có vai trò lập lịch thời gian."
+          - id: B
+            answer: "Dùng poller của Stream cho Supplier không reactive."
+            explanation: "Đúng vì đối với `Supplier` không reactive (trả về kiểu thông thường thay vì `Flux`), Spring Cloud Stream dùng cơ chế poller (cấu hình qua `spring.integration.poller.*`) để gọi `get()` định kỳ và gửi message."
+          - id: C
+            answer: "Cấu hình HTTP connection pool để thực hiện `get` định kỳ."
+            explanation: "Sai vì kết nối tới message broker qua Spring Cloud Stream không dùng HTTP connection pool để gọi `get()`."
+          - id: D
+            answer: "Dùng `@Scheduled` trên catalog để gọi Supplier theo chu kỳ."
+            explanation: "Sai vì poller của Spring Cloud Stream/Spring Integration tự động gọi `Supplier` đã bind; không gắn `@Scheduled` lên `FunctionCatalog`."
+        correctAnswerId: B
+      - index: 3
+        question: "Với `Function<Flux<Order>,Flux<Result>>`, ý nghĩa kỹ thuật nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hàm tự gửi kết quả vào queue mà không cần bất kỳ adapter."
+            explanation: "Sai vì bản thân `Function` vẫn độc lập với hạ tầng; cần adapter/binder (như Spring Cloud Stream) subscribe `Flux` và gửi dữ liệu ra queue."
+          - id: B
+            answer: "Hàm có thể bỏ subscribe do Flux tự sinh response HTTP."
+            explanation: "Sai vì luồng dữ liệu reactive (`Flux`) mang tính lazy, bắt buộc phải được adapter hoặc caller subscribe thì quá trình xử lý mới thực sự chạy."
+          - id: C
+            answer: "Hàm nhận publisher dữ liệu và trả publisher kết quả."
+            explanation: "Đúng vì `Flux` là Reactive Streams publisher (Project Reactor), nên hàm nhận một luồng bất đồng bộ các `Order` và biến đổi thành một luồng bất đồng bộ các `Result`."
+          - id: D
+            answer: "Hàm chỉ nhận một `Order` rồi trả một `Result` trực tiếp."
+            explanation: "Sai vì xử lý một `Order` trả một `Result` trực tiếp là chữ ký imperative `Function<Order, Result>`, khác với luồng publisher `Flux`."
+        correctAnswerId: C
+      - index: 4
+        question: "Lỗi xảy ra trong một function dùng với broker. Ai quyết định retry hoặc DLQ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JSON converter cấu hình số lần retry trên consumer."
+            explanation: "Sai vì JSON converter chỉ chịu trách nhiệm chuyển đổi định dạng payload, không điều phối chính sách retry hay gửi message lỗi."
+          - id: B
+            answer: "Chính lambda Java tự cấu hình dead-letter exchange."
+            explanation: "Sai vì code nghiệp vụ bên trong hàm thuần túy không cấu hình hạ tầng dead-letter exchange của broker."
+          - id: C
+            answer: "Binder/adapter và cấu hình quyết định retry hoặc DLQ."
+            explanation: "Đúng vì cơ chế retry (số lần thử lại, backoff) và định tuyến sang Dead-Letter Queue (DLQ) do Spring Cloud Stream binder/adapter và cấu hình binding quyết định."
+          - id: D
+            answer: "Chính `FunctionCatalog` quyết định requeue trên broker."
+            explanation: "Sai vì `FunctionCatalog` chỉ quản lý đăng ký và tra cứu hàm, không can thiệp vào giao thức requeue của message broker."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Triển khai Serverless, Idempotency, Kiểm thử và Truy vết"
+    questions:
+      - index: 0
+        question: "Để triển khai cùng một `Function` lên môi trường serverless, hướng tiếp cận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển `Function` thành `Controller` gắn endpoint cố định."
+            explanation: "Sai vì chuyển thành `Controller` gắn liền với mô hình web server truyền thống và mất tính di động qua các nền tảng FaaS thuần sự kiện."
+          - id: B
+            answer: "Chuyển dữ liệu đầu vào qua JDBC trước mỗi invocation."
+            explanation: "Sai vì ép dữ liệu đầu vào qua JDBC trước mỗi lần gọi không phải cơ chế tích hợp serverless và làm tăng mạnh độ trễ cũng như phụ thuộc DB."
+          - id: C
+            answer: "Tự đóng gói broker trong cùng process của từng invocation."
+            explanation: "Sai vì các hàm serverless có vòng đời ngắn và tách biệt; nhúng nguyên message broker trong mỗi invocation là không khả thi về tài nguyên và kiến trúc."
+          - id: D
+            answer: "Dùng adapter serverless để gọi function từ catalog."
+            explanation: "Đúng vì Spring Cloud Function cung cấp các adapter serverless (như AWS Lambda, Azure Functions, GCP) để nhận sự kiện từ nền tảng FaaS và tra cứu thực thi hàm từ `FunctionCatalog`."
+        correctAnswerId: D
+      - index: 1
+        question: "Tại sao không nên dựa vào bộ nhớ JVM của function serverless để giữ trạng thái lâu dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Instance có thể bị thu hồi; trạng thái cần kho lưu bền vững."
+            explanation: "Đúng vì nền tảng serverless tự động scale-to-zero, tái sử dụng hoặc thu hồi container/JVM instance bất kỳ lúc nào, nên trạng thái bền vững phải lưu ở kho ngoài như database hoặc distributed cache."
+          - id: B
+            answer: "Serverless adapter tự xóa các local variable ở mỗi dòng code."
+            explanation: "Sai vì JVM và adapter không xóa biến cục bộ ở từng dòng code; vấn đề là vòng đời của instance có thể kết thúc giữa các lần gọi hoặc chạy trên nhiều instance khác nhau."
+          - id: C
+            answer: "FunctionCatalog chỉ cho phép chạy một invocation mỗi lúc."
+            explanation: "Sai vì `FunctionCatalog` không giới hạn chỉ một invocation chạy toàn cục; nguyên nhân nằm ở bản chất stateless và vòng đời ngắn của instance serverless."
+          - id: D
+            answer: "JVM tự ghi bộ nhớ heap xuống object storage giữa mọi lần gọi."
+            explanation: "Sai vì JVM không tự động snapshot bộ nhớ heap lên object storage giữa các lần gọi hàm serverless."
+        correctAnswerId: A
+      - index: 2
+        question: "Một `Consumer<Event>` có thể nhận lại cùng sự kiện sau retry. Cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giả định mỗi message chỉ được broker giao đúng một lần."
+            explanation: "Sai vì hệ thống phân tán và message broker thường đảm bảo at-least-once delivery, nên sự kiện hoàn toàn có thể bị gửi trùng khi có retry hoặc lỗi mạng."
+          - id: B
+            answer: "Thiết kế idempotent theo event ID hoặc khóa nghiệp vụ."
+            explanation: "Đúng vì thiết kế hàm theo tính chất idempotent (dựa vào `eventId` hoặc khóa nghiệp vụ đã xử lý) đảm bảo việc nhận lại cùng sự kiện nhiều lần không gây sai lệch dữ liệu."
+          - id: C
+            answer: "Gắn hàm với một topic mới sau mỗi lần xử lý thất bại."
+            explanation: "Sai vì tạo topic mới mỗi khi thất bại làm phân mảnh luồng sự kiện và không xử lý được trùng lặp từ lần giao trước."
+          - id: D
+            answer: "Tắt kiểm tra event ID để tránh chậm tốc độ tiêu thụ."
+            explanation: "Sai vì bỏ qua kiểm tra `eventId` sẽ khiến `Consumer` thực hiện lặp lại các side effect (như trừ tiền, tạo bản ghi trùng) khi broker retry."
+        correctAnswerId: B
+      - index: 3
+        question: "Muốn unit test một `Function<Order,Receipt>` mà không phụ thuộc HTTP, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi động image serverless và kiểm tra log thay vì kết quả."
+            explanation: "Sai vì dựng image serverless chỉ phù hợp cho integration/end-to-end test, quá nặng cho unit test và việc chỉ xem log không kiểm chứng trực tiếp giá trị `Receipt` trả về."
+          - id: B
+            answer: "Tạo function và assert kết quả `apply` với input xác định."
+            explanation: "Đúng vì logic nghiệp vụ nằm trong `Function<Order, Receipt>` hoàn toàn tách biệt khỏi giao thức, nên unit test chỉ cần khởi tạo hàm, gọi trực tiếp `apply(order)` và assert kết quả `Receipt`."
+          - id: C
+            answer: "Khởi chạy server web và gọi endpoint qua network mỗi lần."
+            explanation: "Sai vì khởi chạy web server và gọi qua mạng biến bài kiểm tra thành HTTP integration test, vi phạm mục tiêu unit test không phụ thuộc HTTP."
+          - id: D
+            answer: "Khởi tạo broker rồi consume topic để lấy kết quả tính toán."
+            explanation: "Sai vì khởi tạo message broker để chạy test làm chậm, phức tạp môi trường và không cần thiết khi kiểm thử đơn vị logic của `Function`."
+        correctAnswerId: B
+      - index: 4
+        question: "Để truy vết sự kiện qua HTTP adapter và broker adapter, nên lưu gì ở boundary?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng HTTP port của service để thay correlation ID."
+            explanation: "Sai vì HTTP port chỉ xác định cổng lắng nghe của một tiến trình, không phải định danh duy nhất cho từng request hay chuỗi sự kiện."
+          - id: B
+            answer: "Ghi kích thước payload để nối trace giữa các hop."
+            explanation: "Sai vì kích thước payload không mang tính duy nhất và thay đổi qua các bước biến đổi, không thể dùng để liên kết các hop trong trace."
+          - id: C
+            answer: "Truyền correlation ID qua header và trace giữa các adapter."
+            explanation: "Đúng vì truyền `correlationId` (hoặc trace context) qua message/HTTP headers giúp liên kết cùng một luồng nghiệp vụ xuyên suốt từ HTTP boundary sang broker."
+          - id: D
+            answer: "Ghi tên bean function như một request ID dùng chung."
+            explanation: "Sai vì tên bean function là hằng số dùng chung cho mọi request nên không thể phân biệt hay truy vết từng giao dịch cụ thể."
+        correctAnswerId: C

@@ -1,0 +1,1243 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan phát hành JDK 27, biên dịch và cờ Preview"
+    questions:
+      - index: 0
+        question: "JDK 27 được phát hành chính thức vào ngày nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngày 15 tháng 3 năm 2027 theo lịch Java."
+            explanation: "Sai vì lịch phát hành tháng 3 năm 2027 dành cho JDK 28 theo chu kỳ 6 tháng của Java SE."
+          - id: "B"
+            answer: "Ngày 16 tháng 9 năm 2025 theo lịch Java."
+            explanation: "Sai vì ngày 16 tháng 9 năm 2025 là thời điểm phát hành JDK 25 LTS."
+          - id: "C"
+            answer: "Ngày 15 tháng 9 năm 2026 theo lịch Java."
+            explanation: "Đúng vì theo chu kỳ phát hành 6 tháng vào tháng 3 và tháng 9 của OpenJDK/Java SE, JDK 27 (GA) được phát hành vào ngày 15 tháng 9 năm 2026."
+          - id: "D"
+            answer: "Ngày 17 tháng 3 năm 2026 theo lịch Java."
+            explanation: "Sai vì tháng 3 năm 2026 là kỳ phát hành của JDK 26, trước JDK 27 một chu kỳ 6 tháng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong chu kỳ Java SE, JDK 27 thuộc nhóm phát hành nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản LTS mới, thay thế nhánh Java 25."
+            explanation: "Sai vì theo chu kỳ LTS 2 năm (Java 17, 21, 25, 29), Java 25 là bản LTS gần nhất còn nhánh LTS tiếp theo sau 25 là Java 29, không phải Java 27."
+          - id: "B"
+            answer: "Bản thử nghiệm nội bộ trước Java 25."
+            explanation: "Sai vì JDK 27 là bản phát hành chính thức (GA) ra sau Java 25 và Java 26."
+          - id: "C"
+            answer: "Bản vá CPU cho Java 26 đã ra mắt."
+            explanation: "Sai vì các bản vá bảo mật CPU của JDK 26 là bản cập nhật 26.0.x, không tăng số phiên bản chính lên JDK 27."
+          - id: "D"
+            answer: "Một feature release không phải LTS."
+            explanation: "Đúng vì JDK 27 là bản phát hành tính năng định kỳ 6 tháng (non-LTS feature release) nằm giữa Java 25 LTS và bản LTS kế tiếp."
+        correctAnswerId: "D"
+      - index: 2
+        question: "JDK 27 gồm bao nhiêu JEP, với phân loại preview/incubator ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "9 JEP: bốn preview và một incubator."
+            explanation: "Đúng vì JDK 27 có tổng cộng 9 JEP: 4 tính năng ổn định/mặc định (G1 default, Hybrid TLS 1.3, Compact Object Headers, JFR Redaction), 4 preview (Lazy Constants, Primitive Patterns, Structured Concurrency, PEM Encodings) và 1 incubator (Vector API)."
+          - id: "B"
+            answer: "8 JEP: ba preview và hai incubator."
+            explanation: "Sai vì JDK 27 có 9 JEP với đúng 1 incubator duy nhất là Vector API (Twelfth Incubator) và 4 JEP preview."
+          - id: "C"
+            answer: "9 JEP: một preview và bốn incubator."
+            explanation: "Sai vì tỉ lệ bị đảo ngược: chỉ có 1 incubator (Vector API) còn lại 4 tính năng đang ở giai đoạn preview."
+          - id: "D"
+            answer: "10 JEP: hai preview và ba incubator."
+            explanation: "Sai về cả tổng số JEP (9 chứ không phải 10) lẫn số lượng preview và incubator."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi cần xem chính xác patch build JDK 27 đang dùng, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xem file manifest trong thư viện ứng dụng."
+            explanation: "Sai vì manifest của một thư viện JAR chỉ ghi phiên bản hoặc thuộc tính đóng gói của thư viện đó (hoặc JDK lúc build trước đây), không phản ánh bản vá runtime JDK 27 hiện đang chạy."
+          - id: "B"
+            answer: "Chạy java -version trên JDK thực tế đang chạy."
+            explanation: "Đúng vì lệnh java -version (hoặc thuộc tính hệ thống java.runtime.version) báo chính xác phiên bản chính, bản vá bảo mật (ví dụ 27.0.x) và số build của JVM đang thực thi."
+          - id: "C"
+            answer: "Đọc giá trị sourceCompatibility trong build script."
+            explanation: "Sai vì sourceCompatibility chỉ là cấu hình mức cú pháp biên dịch trong Gradle, không cho biết phiên bản patch build JDK đang chạy."
+          - id: "D"
+            answer: "Dùng javac -help trên máy của nhà phát triển."
+            explanation: "Sai vì javac -help chỉ in danh sách tùy chọn dòng lệnh của trình biên dịch trên máy cá nhân chứ không hiển thị patch build runtime mục tiêu."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Biên dịch bằng JDK 27 với --release 25 có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép dùng trực tiếp các API mới của Java 27."
+            explanation: "Sai vì --release 25 khóa bề mặt API về đúng thư viện chuẩn của Java 25, nên mã gọi API mới của Java 26 hoặc 27 sẽ báo lỗi biên dịch."
+          - id: "B"
+            answer: "Tự bật các tính năng preview của Java 27."
+            explanation: "Sai vì tính năng preview của JDK 27 bắt buộc phải dùng --release 27 kèm cờ --enable-preview; không thể dùng kèm --release 25."
+          - id: "C"
+            answer: "Giới hạn API và class file theo Java 25."
+            explanation: "Đúng vì cờ --release 25 buộc javac của JDK 27 biên dịch theo cú pháp ngôn ngữ Java 25, xuất bytecode định dạng Java 25 và chỉ cho phép sử dụng API công khai có trong Java 25."
+          - id: "D"
+            answer: "Tự hạ runtime đang chạy về phiên bản 25."
+            explanation: "Sai vì --release 25 là tùy chọn của trình biên dịch javac để tạo artifact tương thích Java 25, không hạ cấp bản JDK/JRE cài trên hệ thống."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Class file được javac tạo theo target Java 27 có major version nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Major version 71 theo quy tắc class file Java."
+            explanation: "Đúng vì từ Java 11 (major 55) trở đi, mỗi bản phát hành chính tăng major version lên 1 (JDK 25 là 69, JDK 26 là 70, nên JDK 27 tương ứng major version 71)."
+          - id: "B"
+            answer: "Major version 70 theo quy tắc class file Java."
+            explanation: "Sai vì major version 70 tương ứng với bytecode của JDK 26."
+          - id: "C"
+            answer: "Major version 69 theo quy tắc class file Java."
+            explanation: "Sai vì major version 69 tương ứng với bytecode của JDK 25 LTS."
+          - id: "D"
+            answer: "Major version 67 theo quy tắc class file Java."
+            explanation: "Sai vì major version 67 tương ứng với bytecode của JDK 23."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Để biên dịch mã dùng preview ngôn ngữ của JDK 27 cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm module jdk.incubator.vector vào cấu hình build."
+            explanation: "Sai vì jdk.incubator.vector là module incubator dành riêng cho Vector API, không mở khóa các tính năng preview của ngôn ngữ Java."
+          - id: "B"
+            answer: "Bật --enable-preview cùng mức release 27."
+            explanation: "Đúng vì theo JEP 12, mọi tính năng preview của JDK 27 chỉ được biên dịch khi truyền --enable-preview kết hợp với mức phát hành khớp đúng phiên bản JDK là --release 27 (hoặc --source 27)."
+          - id: "C"
+            answer: "Dùng target bytecode 26 mà không thêm cờ."
+            explanation: "Sai vì tính năng preview của JDK 27 không có trong target 26 và luôn bị khóa mặc định nếu thiếu --enable-preview."
+          - id: "D"
+            answer: "Đặt cờ --source 25 để trình biên dịch tự hiểu."
+            explanation: "Sai vì --source 25 chỉ bật cú pháp của Java 25 và không kích hoạt được tính năng preview của JDK 27."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Chạy class dùng preview của JDK 27 cần xử lý điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc khai báo các package là open."
+            explanation: "Sai vì từ khóa open trong JPMS dùng cho reflection chứ không phải điều kiện chạy bytecode preview."
+          - id: "B"
+            answer: "Runtime phù hợp và bật --enable-preview."
+            explanation: "Đúng vì class file biên dịch ở chế độ preview (minor version 65535) chỉ được JVM chấp nhận khi chạy trên đúng JDK 27 tương ứng kèm cờ --enable-preview."
+          - id: "C"
+            answer: "Chọn G1 làm garbage collector mặc định."
+            explanation: "Sai vì bộ thu gom rác G1 không liên quan đến việc cho phép nạp các class biên dịch với tính năng preview."
+          - id: "D"
+            answer: "JVM tự chạy preview trên các bản Java cũ."
+            explanation: "Sai vì các JVM phiên bản cũ hơn sẽ từ chối nạp class file có major version 71 và minor version 65535 (UnsupportedClassVersionError)."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "JEP 523: G1 làm Garbage Collector mặc định"
+    questions:
+      - index: 0
+        question: "JEP 523 thay đổi lựa chọn GC mặc định của HotSpot theo hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "G1 được chọn khi không chỉ định collector."
+            explanation: "Đúng vì JEP 523 thống nhất chọn G1 GC làm bộ thu gom rác mặc định trên mọi cấu hình khi người dùng không chỉ định rõ GC khác, chấm dứt việc tự động chuyển sang Serial GC trên các máy/container nhỏ."
+          - id: "B"
+            answer: "Parallel được chọn cố định trong các container."
+            explanation: "Sai vì Parallel GC không phải collector mặc định của JDK 27; muốn dùng Parallel cần truyền tường minh -XX:+UseParallelGC."
+          - id: "C"
+            answer: "ZGC được chọn thay G1 cho các ứng dụng."
+            explanation: "Sai vì ZGC vẫn phải bật tường minh bằng -XX:+UseZGC, không phải collector mặc định của HotSpot."
+          - id: "D"
+            answer: "Serial được chọn ở các môi trường mặc định."
+            explanation: "Sai vì JEP 523 chính là thay đổi loại bỏ cơ chế ergonomic tự chọn Serial GC ở môi trường nhỏ để chuyển sang dùng G1 làm mặc định."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Điểm mới của G1 default trong JDK 27 ảnh hưởng tới môi trường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các tiến trình chạy trên máy có GPU rời."
+            explanation: "Sai vì tiêu chí chọn GC mặc định trước JEP 523 không dựa vào việc máy có GPU rời hay không."
+          - id: "B"
+            answer: "Cả nơi trước kia HotSpot có thể chọn Serial."
+            explanation: "Đúng vì trước JDK 27, trên các hệ thống/container dưới ngưỡng tài nguyên (như 1 CPU hoặc RAM nhỏ dưới ngưỡng server-class), HotSpot tự chọn Serial GC; từ JEP 523, các môi trường này cũng mặc định dùng G1."
+          - id: "C"
+            answer: "Các ứng dụng có module-info.java riêng."
+            explanation: "Sai vì lựa chọn GC mặc định của HotSpot hoàn toàn độc lập với việc ứng dụng có sử dụng module-info.java hay không."
+          - id: "D"
+            answer: "Các chương trình dùng Project Reactor và Netty."
+            explanation: "Sai vì thay đổi của JEP 523 áp dụng ở tầng VM ergonomic cho mọi ứng dụng Java chứ không giới hạn ở framework reactive."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nếu ứng dụng đã đặt -XX:+UseSerialGC thì JEP 523 quyết định thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "G1 buộc thay Serial dù đã chỉ định flag."
+            explanation: "Sai vì JEP 523 chỉ thay đổi hành vi khi không có collector nào được chỉ định rõ ràng."
+          - id: "B"
+            answer: "Giữ SerialGC nếu đã chọn bằng flag."
+            explanation: "Đúng vì Serial GC vẫn tồn tại trong HotSpot và khi người dùng truyền tường minh -XX:+UseSerialGC, JVM vẫn tôn trọng lựa chọn đó."
+          - id: "C"
+            answer: "JVM từ chối khởi động vì cờ GC cũ."
+            explanation: "Sai vì -XX:+UseSerialGC vẫn là tùy chọn hợp lệ trên JDK 27 chứ không bị xóa bỏ."
+          - id: "D"
+            answer: "JDK tự đổi sang ZGC khi heap đủ nhỏ."
+            explanation: "Sai vì JVM không tự chuyển từ cờ -XX:+UseSerialGC sang ZGC."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn chọn G1 tường minh trên HotSpot, cờ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "-XX:+UseG1GC để chọn G1 làm collector."
+            explanation: "Đúng vì -XX:+UseG1GC là cờ HotSpot chuẩn để chỉ định rõ ràng việc sử dụng Garbage-First (G1) collector."
+          - id: "B"
+            answer: "-XX:+UseSerialGC để chọn G1 làm collector."
+            explanation: "Sai vì -XX:+UseSerialGC kích hoạt Serial GC (một luồng)."
+          - id: "C"
+            answer: "-XX:+UseParallelGC để chọn G1 làm collector."
+            explanation: "Sai vì -XX:+UseParallelGC kích hoạt Parallel GC (ưu tiên throughput)."
+          - id: "D"
+            answer: "-XX:+UseZGC để chọn G1 làm collector."
+            explanation: "Sai vì -XX:+UseZGC kích hoạt Z Garbage Collector (độ trễ cực thấp)."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi nâng cấp lên JDK 27, cách nào xác nhận collector thực tế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo số dòng import của ứng dụng Java."
+            explanation: "Sai vì lệnh import trong mã nguồn không liên quan đến bộ thu gom rác được JVM chọn lúc chạy."
+          - id: "B"
+            answer: "Xem log -Xlog:gc hoặc thông tin VM GC."
+            explanation: "Đúng vì khởi chạy với -Xlog:gc (hoặc kiểm tra qua jcmd <pid> VM.flags / GC.heap_info / JFR) hiển thị trực tiếp tên collector thực tế mà JVM đang sử dụng."
+          - id: "C"
+            answer: "Đếm số class nằm trong runtime image."
+            explanation: "Sai vì số lượng class trong runtime image không cho biết JVM đang chạy collector nào."
+          - id: "D"
+            answer: "Xem nội dung pom.xml mà không chạy JVM."
+            explanation: "Sai vì pom.xml chỉ quản lý build và dependency, không phản ánh lựa chọn GC thực tế của JVM trên môi trường chạy."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi so sánh G1 với ZGC trên cùng ứng dụng, nên đo những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian tạo HTML từ Javadoc."
+            explanation: "Sai vì việc sinh tài liệu Javadoc không đại diện cho hành vi cấp phát và thu gom bộ nhớ của ứng dụng đang phục vụ."
+          - id: "B"
+            answer: "Độ trễ, throughput, CPU và bộ nhớ thực."
+            explanation: "Đúng vì G1 cân bằng giữa throughput và pause vừa phải còn ZGC tối ưu độ trễ cực thấp với chi phí CPU/overhead nhất định; cần đo p95/p99 latency, throughput, CPU và RSS/heap thực tế trên tải giống production."
+          - id: "C"
+            answer: "Số lượng class trong Java source code."
+            explanation: "Sai vì số lượng class nguồn không đo được hiệu năng runtime của bộ thu gom rác."
+          - id: "D"
+            answer: "Số lượng dependency trong Gradle."
+            explanation: "Sai vì số dependency trong Gradle không thể hiện đặc tính độ trễ, thông lượng hay mức dùng RAM giữa G1 và ZGC."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một JVM container trước kia tự chọn Serial, nay chạy JDK 27; điều gì cần thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo lại startup, footprint và độ trễ với G1."
+            explanation: "Đúng vì khi container nhỏ chuyển từ Serial sang G1 mặc định ở JDK 27, cấu trúc bộ nhớ (như remembered sets, GC threads) và thời gian khởi động có thể thay đổi; cần đo lại startup, memory footprint và latency để xem có cần tinh chỉnh hoặc giữ -XX:+UseSerialGC."
+          - id: "B"
+            answer: "Giữ nguyên các giả định Serial mà không đo."
+            explanation: "Sai vì G1 có mô hình bộ nhớ và luồng nền khác với Serial, đặc biệt trong container giới hạn RAM/CPU."
+          - id: "C"
+            answer: "Bỏ bộ nhớ heap để dùng hoàn toàn native."
+            explanation: "Sai vì mọi ứng dụng Java chuẩn vẫn cấp phát đối tượng trên Java heap do GC quản lý."
+          - id: "D"
+            answer: "Buộc đổi sang ZGC cho các workload nhỏ."
+            explanation: "Sai vì ZGC thường có chi phí native memory và concurrent thread overhead cao hơn đối với các container cực nhỏ nếu chưa đo đạc."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Phát biểu nào đúng về phạm vi tính năng G1 default của JDK 27?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay mặc định HotSpot, không đổi ngôn ngữ."
+            explanation: "Đúng vì JEP 523 chỉ thay đổi chính sách chọn GC mặc định bên trong HotSpot VM, không thêm cú pháp hay API mới nào vào ngôn ngữ Java."
+          - id: "B"
+            answer: "Là lớp mới trong java.lang.classfile."
+            explanation: "Sai vì java.lang.classfile là gói của Class-File API (chuẩn hóa từ JDK 24), không liên quan đến G1 GC."
+          - id: "C"
+            answer: "Là từ khóa mới thay cho biểu thức switch."
+            explanation: "Sai vì JEP 523 hoàn toàn là cải tiến ở tầng máy ảo HotSpot chứ không thay đổi ngữ pháp switch."
+          - id: "D"
+            answer: "Là API preview phải bật khi biên dịch source."
+            explanation: "Sai vì G1 mặc định là thay đổi ổn định của JVM runtime, không cần cờ --enable-preview lúc biên dịch hay chạy."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "JEP 534: Compact Object Headers mặc định"
+    questions:
+      - index: 0
+        question: "JEP 534 làm compact object headers thành mặc định nhằm mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ nhu cầu garbage collection trong JVM."
+            explanation: "Sai vì Compact Object Headers chỉ thu gọn phần đầu (header) của mỗi object trên heap, không thay thế hay loại bỏ garbage collector."
+          - id: "B"
+            answer: "Giảm chi phí header và cải thiện mật độ heap."
+            explanation: "Đúng vì JEP 534 bật mặc định Compact Object Headers (từng là tính năng thử nghiệm ở JDK 24 và product feature từ JDK 25) để giảm kích thước object header, giảm dung lượng heap và tăng hiệu quả CPU cache."
+          - id: "C"
+            answer: "Đổi các đối tượng thành bản ghi bất biến."
+            explanation: "Sai vì object thông thường vẫn giữ nguyên khả năng thay đổi trạng thái (mutability); compact header chỉ tối ưu bố cục bộ nhớ mức JVM."
+          - id: "D"
+            answer: "Thay các object Java bằng primitive value."
+            explanation: "Sai vì các object trên heap vẫn mang đầy đủ danh tính (identity), khóa đồng bộ và thông tin kiểu lớp chứ không biến thành primitive."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trên hệ 64 bit, compact object header của HotSpot giảm từ mức nào xuống mức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từ 256 bit xuống 128 bit cho header đối tượng."
+            explanation: "Sai vì HotSpot 64-bit thông thường dùng object header 96 bit (với compressed class pointer) hoặc 128 bit, không phải 256 bit."
+          - id: "B"
+            answer: "Từ 128 bit xuống 16 bit cho header đối tượng."
+            explanation: "Sai vì header 16 bit không đủ chứa mark word, thông tin GC, trạng thái khóa và compressed class metadata của HotSpot 64-bit."
+          - id: "C"
+            answer: "Từ 96 bit xuống 64 bit cho header đối tượng."
+            explanation: "Đúng vì trên HotSpot 64-bit (với compressed class pointers), kích thước object header giảm từ 96 bit (12 byte: 64-bit mark word + 32-bit klass word) xuống còn 64 bit (8 byte)."
+          - id: "D"
+            answer: "Từ 64 bit xuống 32 bit cho header đối tượng."
+            explanation: "Sai vì mục tiêu của Compact Object Headers (Project Lilliput / JEP 450, 519, 534) là thu gọn header xuống 64 bit (8 byte), không phải 32 bit."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Compact object headers mặc định của JDK 27 tác động trực tiếp phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bố cục header của object do HotSpot quản lý."
+            explanation: "Đúng vì cơ chế này gộp compressed class word vào bên trong 64-bit mark word của mỗi object trên heap trong HotSpot VM, hoàn toàn trong suốt với mã Java."
+          - id: "B"
+            answer: "Tên method và kiểu trả về trong Java source."
+            explanation: "Sai vì tối ưu bố cục object header diễn ra hoàn toàn ở tầng runtime HotSpot, không thay đổi chữ ký hay tên gọi trong mã nguồn Java."
+          - id: "C"
+            answer: "Mã hóa UTF-8 của nội dung Java String."
+            explanation: "Sai vì Compact Strings (đã có từ JDK 9) mới tối ưu mã hóa Latin-1/UTF-16 bên trong mảng byte của String, còn JEP 534 tối ưu object header chung."
+          - id: "D"
+            answer: "Định dạng thông điệp TCP của HttpClient."
+            explanation: "Sai vì JEP 534 tối ưu biểu diễn bộ nhớ của đối tượng JVM chứ không liên quan tới giao thức mạng TCP/HTTP."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một lớp Java có nhiều object nhỏ sau khi bật compact headers có thể hưởng lợi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm footprint và tăng locality trong heap."
+            explanation: "Đúng vì với các ứng dụng tạo rất nhiều object nhỏ (nơi header chiếm tỷ lệ đáng kể), thu gọn header giúp giảm tổng dung lượng cấp phát trên heap, giảm áp lực GC và đưa nhiều object hơn vào cùng CPU cache line."
+          - id: "B"
+            answer: "Tự loại bỏ các lần gọi equals lúc runtime."
+            explanation: "Sai vì các lời gọi equals() trong code Java vẫn thực thi bình thường theo hợp đồng ngôn ngữ."
+          - id: "C"
+            answer: "Tự nén các byte array xuống còn một byte."
+            explanation: "Sai vì dữ liệu phần tử bên trong byte[] không bị nén lại thành 1 byte; chỉ phần header của đối tượng mảng được thu gọn."
+          - id: "D"
+            answer: "Tự biến class thường thành Java record."
+            explanation: "Sai vì compact object headers là tối ưu ở tầng JVM cho mọi object, không thay đổi ngữ nghĩa hay loại kiểu class thành record."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Tính năng compact headers mặc định được mô tả cho kiến trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các JVM nhúng 8 bit phổ biến."
+            explanation: "Sai vì HotSpot VM hiện đại hướng tới các nền tảng 64-bit, không nhắm tới vi điều khiển 8-bit."
+          - id: "B"
+            answer: "JVM có GPU để xử lý vector dữ liệu."
+            explanation: "Sai vì JEP 534 áp dụng cho bộ nhớ heap CPU của HotSpot 64-bit, không yêu cầu GPU."
+          - id: "C"
+            answer: "Các JVM chạy bằng kiến trúc JavaScript."
+            explanation: "Sai vì đây là thay đổi nội bộ của HotSpot 64-bit VM chứ không phải runtime JavaScript."
+          - id: "D"
+            answer: "HotSpot 64 bit theo phạm vi của JEP 534."
+            explanation: "Đúng vì JEP 534 chuyển Compact Object Headers thành mặc định trên các nền tảng HotSpot 64-bit được hỗ trợ."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Nếu header gọn hơn 32 bit, có thể kết luận mọi object giảm đúng bốn byte RAM không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, các object giảm đúng bốn byte heap."
+            explanation: "Sai vì HotSpot căn chỉnh kích thước đối tượng theo bội số alignment (mặc định 8 byte); có trường hợp tiết kiệm 8 byte hoặc 0 byte tùy phần padding dư trước đó."
+          - id: "B"
+            answer: "Không, vì các object đều ở native memory."
+            explanation: "Sai vì các Java object thông thường được cấp phát trên Java heap chứ không phải native memory; lý do không luôn giảm đúng 4 byte là do object alignment và field layout."
+          - id: "C"
+            answer: "Có, kích thước heap sẽ giảm đúng 33 phần trăm."
+            explanation: "Sai vì mức giảm heap thực tế phụ thuộc vào tỷ lệ giữa kích thước dữ liệu trường (fields/arrays) và header của từng loại workload."
+          - id: "D"
+            answer: "Không, còn alignment và bố cục từng object."
+            explanation: "Đúng vì HotSpot áp dụng object alignment (thường 8 byte) và sắp xếp lại vị trí các trường (field layout); nếu 4 byte tiết kiệm được lấp vào phần padding sẵn có hoặc cộng với field 4 byte, kích thước thực tế có thể giảm 8 byte hoặc không đổi."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Compact headers có làm thay đổi hợp đồng equals và hashCode của object không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; ngữ nghĩa API vẫn theo hợp đồng Java."
+            explanation: "Đúng vì mọi tối ưu bố cục header bên trong HotSpot đều hoàn toàn trong suốt đối với ngôn ngữ Java; identity hashCode, đồng bộ hóa synchronized và equals/hashCode vẫn giữ nguyên hợp đồng."
+          - id: "B"
+            answer: "Có; hashCode được đổi thành địa chỉ vật lý."
+            explanation: "Sai vì một số GC di chuyển object trên heap (compacting/evacuating GC) nên identity hashCode vẫn phải ổn định suốt vòng đời object và không thể chỉ là địa chỉ vật lý."
+          - id: "C"
+            answer: "Không; JVM cấm gọi equals khi GC hoạt động."
+            explanation: "Sai vì ứng dụng gọi equals() bình thường và không bị JVM cấm khi GC chạy."
+          - id: "D"
+            answer: "Có; hai object có chung header sẽ bằng nhau."
+            explanation: "Sai vì equals() mặc định của Object so sánh tham chiếu (==), hoàn toàn không so sánh bit header nội bộ."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Muốn đo hiệu quả compact headers ở ứng dụng nhiều object nhỏ, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi kích thước mã nguồn trong JAR."
+            explanation: "Sai vì kích thước tệp JAR chứa bytecode không phản ánh mức sử dụng Java heap lúc chạy."
+          - id: "B"
+            answer: "Benchmark heap, allocation và GC thực tế."
+            explanation: "Đúng vì cần đo dung lượng live set trên heap, tốc độ cấp phát (allocation rate), tần suất/thời gian GC và thông lượng thực tế khi chạy workload mẫu (có thể đối chiếu bật/tắt cờ tương ứng)."
+          - id: "C"
+            answer: "Chạy doclint để suy ra mức sử dụng heap."
+            explanation: "Sai vì doclint chỉ kiểm tra lỗi cú pháp và liên kết trong tài liệu Javadoc."
+          - id: "D"
+            answer: "Đếm số dòng thuộc các file Java source."
+            explanation: "Sai vì số dòng mã nguồn không đo được hiệu quả tiết kiệm RAM trên heap."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khẳng định nào về compact headers và G1 ở Java 27 là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm thay đổi tên GC trong startup log."
+            explanation: "Sai vì Compact Object Headers không đổi tên hay loại bộ thu gom rác được hiển thị trong log GC."
+          - id: "B"
+            answer: "Đây là cùng một JEP và cùng một cơ chế."
+            explanation: "Sai vì G1 default là JEP 523 (chọn bộ thu gom rác mặc định), còn Compact Object Headers là JEP 534 (thu gọn header đối tượng)."
+          - id: "C"
+            answer: "G1 và compact headers là hai thay đổi riêng."
+            explanation: "Đúng vì đây là hai JEP độc lập trong JDK 27 (JEP 523 cho bộ thu gom rác mặc định và JEP 534 cho kích thước header đối tượng), cùng bổ trợ nhau về hiệu năng và bộ nhớ."
+          - id: "D"
+            answer: "Hoạt động khi ứng dụng bật preview compiler."
+            explanation: "Sai vì cả JEP 523 lẫn JEP 534 đều là tính năng JVM mặc định ổn định, không cần cờ --enable-preview."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "JEP 527: Trao đổi khóa Hybrid cho TLS 1.3"
+    questions:
+      - index: 0
+        question: "JEP 527 đưa khả năng nào vào bảo mật kết nối TLS 1.3?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trao đổi khóa hybrid trong TLS 1.3."
+            explanation: "Đúng vì JEP 527 tích hợp hỗ trợ cơ chế trao đổi khóa lai (hybrid key exchange) kết hợp ECDHE cổ điển và ML-KEM hậu lượng tử vào triển khai TLS 1.3 của SunJSSE."
+          - id: "B"
+            answer: "Thay TLS 1.3 bằng giao thức TCP mới."
+            explanation: "Sai vì JEP 527 hoạt động ngay bên trong quá trình bắt tay TLS 1.3, không thay thế TLS 1.3 hay tầng vận chuyển TCP."
+          - id: "C"
+            answer: "Chỉ hỗ trợ chữ ký số RSA cổ điển."
+            explanation: "Sai vì JEP 527 xử lý trao đổi khóa (key exchange) chứ không giới hạn thuật toán chữ ký chứng chỉ về riêng RSA."
+          - id: "D"
+            answer: "Bỏ các thuật toán xác thực chứng chỉ TLS."
+            explanation: "Sai vì xác thực danh tính máy chủ/máy khách bằng chứng chỉ X.509 vẫn giữ nguyên trong bắt tay TLS 1.3."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trao đổi khóa hybrid trong JDK 27 kết hợp hai họ cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ECDHE cổ điển được kết hợp với ML-KEM."
+            explanation: "Đúng vì hybrid key exchange của JEP 527 ghép một thuật toán trao đổi khóa đường cong elliptic cổ điển (như X25519 hoặc secp256r1/secp384r1) với cơ chế đóng gói khóa hậu lượng tử chuẩn NIST ML-KEM (như ML-KEM-768 hoặc ML-KEM-1024)."
+          - id: "B"
+            answer: "AES-GCM với thuật toán băm SHA-256."
+            explanation: "Sai vì AES-GCM và SHA-256 thuộc bộ mã hóa đối xứng/hàm băm của cipher suite sau khi có khóa phiên, không phải hai cơ chế trao đổi khóa bất đối xứng được kết hợp."
+          - id: "C"
+            answer: "ECDSA và RSA như hai chữ ký chứng thư."
+            explanation: "Sai vì ECDSA và RSA dùng để ký xác thực chứng thư số, không phải cặp thuật toán trao đổi khóa lai."
+          - id: "D"
+            answer: "RSA-PSS cùng thuật toán băm SHA-512."
+            explanation: "Sai vì RSA-PSS là lược đồ chữ ký số chứ không phải giao thức trao đổi khóa hybrid hậu lượng tử."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tính năng hybrid key exchange của JDK 27 áp dụng cho TLS phiên bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "TLS 1.1 là giao thức duy nhất có hiệu lực."
+            explanation: "Sai vì TLS 1.1 đã bị vô hiệu hóa mặc định từ lâu trong JDK do lỗ hổng bảo mật và không hỗ trợ mở rộng key_share của TLS 1.3."
+          - id: "B"
+            answer: "TLS 1.0 được bật lại theo mặc định."
+            explanation: "Sai vì TLS 1.0 là giao thức lỗi thời đã bị tắt mặc định và không có cơ chế hybrid key exchange."
+          - id: "C"
+            answer: "SSL 3.0 được Java 27 phục hồi hỗ trợ."
+            explanation: "Sai vì SSL 3.0 đã bị loại bỏ/vô hiệu hóa hoàn toàn vì không an toàn."
+          - id: "D"
+            answer: "TLS 1.3 được tích hợp trong SunJSSE."
+            explanation: "Đúng vì chuẩn trao đổi khóa lai X25519MLKEM768 và các nhóm SecP*MLKEM* chỉ định nghĩa cho phần mở rộng key_share trong bắt tay TLS 1.3 và được tích hợp trực tiếp vào SunJSSE."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Named group hybrid nào được SunJSSE ưu tiên mặc định trên JDK 27?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SecP384r1MLKEM1024 mặc định đứng đầu."
+            explanation: "Sai vì SecP384r1MLKEM1024 có chi phí kích thước khóa/tính toán lớn hơn và đứng sau X25519MLKEM768 trong danh sách ưu tiên mặc định."
+          - id: "B"
+            answer: "ffdhe2048MLKEM256 mặc định đứng đầu."
+            explanation: "Sai vì SunJSSE không dùng tên nhóm ffdhe2048MLKEM256 làm mặc định; các nhóm hybrid của JEP 527 dựa trên X25519 và đường cong NIST secp256r1/secp384r1 cùng ML-KEM-768/1024."
+          - id: "C"
+            answer: "X25519MLKEM768 được ưu tiên mặc định."
+            explanation: "Đúng vì X25519MLKEM768 là nhóm trao đổi khóa lai phổ biến nhất hiện nay (kết hợp tốc độ cao của X25519 với ML-KEM-768) và được SunJSSE xếp ưu tiên hàng đầu trong danh sách named groups mặc định."
+          - id: "D"
+            answer: "SecP256r1MLKEM768 mặc định đứng đầu."
+            explanation: "Sai vì SecP256r1MLKEM768 được hỗ trợ như một phương án dự phòng/lựa chọn thêm phía sau X25519MLKEM768 trong cấu hình mặc định."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Named group nào khác X25519MLKEM768 cũng được hỗ trợ trong JDK 27?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AES256MLKEM512 là nhóm trao đổi khóa chuẩn."
+            explanation: "Sai vì AES-256 là thuật toán mã hóa đối xứng, không phải nhóm ECDHE dùng để ghép thành named group trao đổi khóa TLS."
+          - id: "B"
+            answer: "X448MLKEM256 là nhóm mặc định bắt buộc."
+            explanation: "Sai vì ML-KEM chuẩn hóa ở các mức 512, 768, 1024 (không có MLKEM256) và X448MLKEM256 không nằm trong ba nhóm của JEP 527."
+          - id: "C"
+            answer: "RSA2048MLKEM256 là nhóm được hỗ trợ sẵn."
+            explanation: "Sai vì RSA không phải named group trong TLS 1.3 key_share."
+          - id: "D"
+            answer: "SecP256r1MLKEM768 là một nhóm được hỗ trợ."
+            explanation: "Đúng vì ngoài X25519MLKEM768, JDK 27 (JEP 527) còn hỗ trợ các nhóm dựa trên đường cong NIST là SecP256r1MLKEM768 và SecP384r1MLKEM1024."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Named group nào kết hợp secp384r1 với ML-KEM-1024?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SecP384r1MLKEM768 là nhóm đã được bật sẵn."
+            explanation: "Sai vì bản đặc tả JEP 527 ghép secp384r1 với mức bảo mật tương ứng cao hơn là ML-KEM-1024 chứ không phải 768."
+          - id: "B"
+            answer: "SecP384r1MLKEM1024 thuộc nhóm hybrid hỗ trợ."
+            explanation: "Đúng vì tên nhóm phản ánh trực tiếp hai thành phần ghép nối: đường cong secp384r1 và ML-KEM-1024, dành cho các kịch bản yêu cầu mức an toàn cao."
+          - id: "C"
+            answer: "X25519MLKEM768 là nhóm có đường cong này."
+            explanation: "Sai vì X25519MLKEM768 kết hợp X25519 và ML-KEM-768."
+          - id: "D"
+            answer: "SecP256r1MLKEM768 là nhóm có cấu hình này."
+            explanation: "Sai vì SecP256r1MLKEM768 kết hợp secp256r1 và ML-KEM-768."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi ứng dụng Java 27 kết nối peer không hỗ trợ nhóm hybrid, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các kết nối TLS 1.3 đều buộc dùng hybrid."
+            explanation: "Sai vì thương lượng named group trong TLS 1.3 phụ thuộc vào cả hai phía (client và server); nếu đối tác chỉ hỗ trợ x25519 hoặc secp256r1 cổ điển, phiên vẫn có thể hạ về nhóm cổ điển đó (qua HelloRetryRequest hoặc danh sách hỗ trợ)."
+          - id: "B"
+            answer: "SunJSSE sẽ tự bật lại giao thức SSL 3.0."
+            explanation: "Sai vì SunJSSE không bao giờ hạ cấp về giao thức lỗi thời SSL 3.0 đã bị vô hiệu hóa."
+          - id: "C"
+            answer: "JVM tự thay chữ ký số bằng giao thức UDP."
+            explanation: "Sai vì giao thức vận chuyển của TLS vẫn là TCP và chữ ký chứng chỉ không bị thay bằng UDP."
+          - id: "D"
+            answer: "Không thể khẳng định handshake dùng hybrid."
+            explanation: "Đúng vì dùng JDK 27 chỉ cung cấp năng lực từ phía JVM; kết nối thực tế chỉ dùng trao đổi khóa hybrid khi peer (server/client/proxy/load balancer) cũng hỗ trợ và chọn nhóm hybrid trong handshake."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Ứng dụng dùng javax.net.ssl trên JDK 27 hưởng cải tiến nào mà không đổi code?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể thương lượng hybrid nếu peer hỗ trợ."
+            explanation: "Đúng vì X25519MLKEM768 (và các nhóm hybrid của JEP 527) được tích hợp vào cấu hình mặc định của SunJSSE provider, nên ứng dụng dùng SSLSocket, SSLEngine hoặc HttpClient chuẩn tự động tham gia thương lượng hybrid khi đối tác hỗ trợ."
+          - id: "B"
+            answer: "Bắt buộc bỏ các cấu hình TLS named group."
+            explanation: "Sai vì các API và cấu hình TLS named group vẫn giữ nguyên khả năng tùy chỉnh khi cần."
+          - id: "C"
+            answer: "Tự chuyển các chứng thư sang ML-DSA ngay."
+            explanation: "Sai vì chứng thư số (X.509 certificate) do CA cấp phát; JEP 527 chỉ nâng cấp phần trao đổi khóa (key exchange), không tự thay đổi chứng chỉ của ứng dụng."
+          - id: "D"
+            answer: "Tự ngừng xác minh certificate của đối tác."
+            explanation: "Sai vì mọi cơ chế kiểm tra chuỗi tin cậy và hostname certificate vẫn được thực thi nghiêm ngặt như trước."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Thuộc tính hệ thống nào được dùng cấu hình TLS named groups trong Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "java.net.useSystemProxies cho danh sách nhóm."
+            explanation: "Sai vì java.net.useSystemProxies chỉ điều khiển việc đọc cấu hình HTTP/HTTPS proxy từ hệ điều hành."
+          - id: "B"
+            answer: "jdk.tls.namedGroups cho cấu hình named groups."
+            explanation: "Đúng vì thuộc tính hệ thống jdk.tls.namedGroups cho phép chỉ định danh sách và thứ tự ưu tiên các named group TLS (bao gồm cả các nhóm hybrid như X25519MLKEM768) ở cấp JVM."
+          - id: "C"
+            answer: "java.security.namedPackages cho danh sách nhóm."
+            explanation: "Sai vì JDK không dùng thuộc tính java.security.namedPackages để cấu hình nhóm trao đổi khóa TLS."
+          - id: "D"
+            answer: "jdk.http.auth.tunneling cho danh sách nhóm."
+            explanation: "Sai vì jdk.http.auth.tunneling liên quan tới cơ chế xác thực qua HTTP proxy tunnel của HttpClient."
+        correctAnswerId: "B"
+      - index: 9
+        question: "API nào cho phép đặt named groups theo từng cấu hình kết nối TLS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SSLEngine.setRemoteTypes với danh sách nhóm."
+            explanation: "Sai vì SSLEngine không có phương thức setRemoteTypes."
+          - id: "B"
+            answer: "SSLParameters.setNamedGroups(...) với danh sách nhóm."
+            explanation: "Đúng vì từ Java 20+, javax.net.ssl.SSLParameters cung cấp setNamedGroups(String[]) để tùy biến danh sách named group cho từng SSLSocket, SSLEngine hoặc HttpClient.Builder.sslParameters(...)."
+          - id: "C"
+            answer: "KeyStore.setTlsGroups với danh sách nhóm."
+            explanation: "Sai vì java.security.KeyStore dùng để lưu trữ khóa và chứng thư, không cấu hình tham số TLS handshake."
+          - id: "D"
+            answer: "SSLContext.setDefaultGroups với danh sách nhóm."
+            explanation: "Sai vì SSLContext không có phương thức setDefaultGroups; việc tùy chỉnh tham số từng phiên kết nối đi qua SSLParameters."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Muốn kiểm tra handshake thực sự đã chọn nhóm hybrid, cách nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc header HTTP Content-Type từ client."
+            explanation: "Sai vì header HTTP tầng ứng dụng không chứa thông tin thuật toán trao đổi khóa của tầng TLS."
+          - id: "B"
+            answer: "Kiểm tra biến JAVA_HOME trên server."
+            explanation: "Sai vì JAVA_HOME chỉ cho biết đường dẫn cài đặt JDK, không chứng minh phiên TLS thực tế với đối tác đã thương lượng thành công nhóm hybrid."
+          - id: "C"
+            answer: "Xem key_share trong JSSE handshake debug."
+            explanation: "Đúng vì bật nhật ký debug của SunJSSE (như -Djavax.net.debug=ssl,handshake) hoặc đọc thông tin gói ClientHello/ServerHello cho phép thấy rõ extension key_share đã chọn X25519MLKEM768 hay rơi về nhóm cổ điển."
+          - id: "D"
+            answer: "Nhìn đuôi .pem của chứng thư máy chủ."
+            explanation: "Sai vì phần mở rộng .pem chỉ thể hiện định dạng mã hóa văn bản của tệp chứng chỉ/khóa, không thể hiện thuật toán trao đổi khóa TLS đã thương lượng."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Hybrid key exchange của JDK 27 có tự thay đổi xác thực chứng chỉ số không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không, vì TLS 1.3 không dùng chứng chỉ."
+            explanation: "Sai vì bắt tay TLS 1.3 chuẩn trên Web/API vẫn sử dụng chứng chỉ X.509 và chữ ký số (Certificate / CertificateVerify) để xác thực danh tính server."
+          - id: "B"
+            answer: "Có, các chứng chỉ RSA bị tự động xóa."
+            explanation: "Sai vì chứng chỉ RSA/ECDSA hiện có vẫn tiếp tục được sử dụng để xác thực danh tính mà không bị xóa bỏ."
+          - id: "C"
+            answer: "Không, key exchange khác xác thực chứng chỉ."
+            explanation: "Đúng vì trong TLS 1.3, trao đổi khóa (key exchange qua key_share để thiết lập bí mật chung) tách biệt với xác thực danh tính qua chữ ký của chứng chỉ số X.509."
+          - id: "D"
+            answer: "Có, các certificate phải chuyển sang ML-KEM."
+            explanation: "Sai vì ML-KEM là thuật toán đóng gói khóa (KEM) dùng cho trao đổi khóa, không phải thuật toán chữ ký số dùng để ký chứng chỉ."
+        correctAnswerId: "C"
+      - index: 12
+        question: "Lợi ích bảo mật chính của hybrid TLS key exchange là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngăn chặn các tấn công mật khẩu và mã độc runtime."
+            explanation: "Sai vì bảo vệ kênh truyền TLS không thay thế xác thực người dùng hay ngăn chặn lỗ hổng thực thi mã độc trong ứng dụng."
+          - id: "B"
+            answer: "Loại bỏ các lỗ hổng tấn công ứng dụng web."
+            explanation: "Sai vì các lỗ hổng tầng ứng dụng như SQL injection hay XSS vẫn tồn tại độc lập với thuật toán trao đổi khóa TLS."
+          - id: "C"
+            answer: "Thay thế quyền phân quyền của Java SecurityManager."
+            explanation: "Sai vì SecurityManager là cơ chế kiểm soát quyền nội bộ JVM đã bị loại bỏ trong Java hiện đại, không liên quan đến trao đổi khóa mạng TLS."
+          - id: "D"
+            answer: "Giảm rủi ro giải mã dữ liệu thu hôm nay về sau."
+            explanation: "Đúng vì kết hợp ECDHE cổ điển với ML-KEM giúp chống lại chiến lược tấn công \"harvest now, decrypt later\" (thu thập lưu lượng mã hóa hôm nay để chờ máy tính lượng tử giải mã trong tương lai), đồng thời vẫn giữ an toàn nếu một trong hai thuật toán có điểm yếu."
+        correctAnswerId: "D"
+      - index: 13
+        question: "Nếu dùng JSSE provider tùy biến, cần kiểm tra gì khi nâng JDK 27?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra provider và peer hỗ trợ hybrid."
+            explanation: "Đúng vì nếu ứng dụng cài provider bảo mật bên thứ ba (như BouncyCastle JSSE hoặc FIPS provider) thay cho SunJSSE mặc định, cần xác minh provider đó và hệ thống đối tác (proxy/gateway/peer) có hỗ trợ nhóm hybrid mong muốn và xử lý tốt kích thước ClientHello lớn hơn của ML-KEM hay không."
+          - id: "B"
+            answer: "Chỉnh lại -Xmx rồi đo kích thước heap."
+            explanation: "Sai vì -Xmx cấu hình bộ nhớ heap JVM, không kiểm tra được khả năng hỗ trợ thuật toán hybrid TLS của provider tùy biến."
+          - id: "C"
+            answer: "Sửa tên module-info để bật TLS 1.3."
+            explanation: "Sai vì tên module trong module-info.java không bật/tắt TLS 1.3 hay hỗ trợ ML-KEM trong JSSE provider."
+          - id: "D"
+            answer: "Kiểm tra chuỗi phiên bản Java trên IDE."
+            explanation: "Sai vì phiên bản hiển thị trên IDE không bảo đảm JSSE provider bên thứ ba hoặc thiết bị mạng đối tác tương thích với handshake hybrid."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "JEP 536: Che dữ liệu JFR, chẩn đoán JDK 27 và FFM API"
+    questions:
+      - index: 0
+        question: "JEP 536 tăng cường JFR bằng khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa các sự kiện JFR ngay sau một giây."
+            explanation: "Sai vì JFR không tự xóa toàn bộ sự kiện sau 1 giây; JEP 536 giữ lại sự kiện chẩn đoán nhưng che bớt (redact) phần giá trị nhạy cảm."
+          - id: "B"
+            answer: "Mã hóa các file log ứng dụng bằng mật khẩu JVM."
+            explanation: "Sai vì JEP 536 áp dụng cho sự kiện của Java Flight Recorder trong JVM, không phải mã hóa file log ứng dụng thông thường."
+          - id: "C"
+            answer: "JFR che dữ liệu nhạy cảm ngay trong JVM."
+            explanation: "Đúng vì JEP 536 bổ sung cơ chế che (redaction) ngay bên trong tiến trình JVM để ẩn thông tin nhạy cảm trước khi dữ liệu JFR được ghi vào bản ghi hoặc truyền ra ngoài."
+          - id: "D"
+            answer: "Chuyển các thread dump thành file PDF."
+            explanation: "Sai vì JFR xuất bản ghi nhị phân .jfr chứ không chuyển thread dump thành PDF."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Những loại dữ liệu nào nằm trong phạm vi redaction được JEP 536 nhắc tới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nội dung response HTTP của ứng dụng."
+            explanation: "Sai vì nội dung response HTTP không nằm trong các sự kiện JVM chuẩn mà JEP 536 nhắm tới để redaction."
+          - id: "B"
+            answer: "Mã nguồn và bytecode được JVM tải."
+            explanation: "Sai vì bytecode lớp hoặc mã nguồn không phải đối tượng bị JEP 536 che giấu."
+          - id: "C"
+            answer: "Các bản ghi giao dịch trong cơ sở dữ liệu."
+            explanation: "Sai vì JEP 536 bảo vệ dữ liệu khởi tạo/cấu hình của tiến trình JVM trong sự kiện JFR chứ không can thiệp vào bản ghi cơ sở dữ liệu."
+          - id: "D"
+            answer: "Đối số lệnh và giá trị khởi tạo env và properties."
+            explanation: "Đúng vì JEP 536 tập trung che thông tin nhạy cảm thường bị rò rỉ trong các sự kiện JFR khởi tạo tiến trình như đối số dòng lệnh JVM/ứng dụng (JVMInformation) và giá trị khởi tạo của biến môi trường (InitialEnvironmentVariable) cũng như system properties (InitialSystemProperty)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Thời điểm thực hiện JFR in-process redaction của Java 27 là khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trước khi dữ liệu JFR rời khỏi tiến trình."
+            explanation: "Đúng vì cơ chế JEP 536 thực hiện che dữ liệu ngay trong tiến trình JVM (in-process) trước khi ghi ra đĩa (.jfr) hoặc truyền qua JFR Event Streaming, giúp không bao giờ lộ bí mật thô ra khỏi JVM."
+          - id: "B"
+            answer: "Sau khi file đã được gửi lên dịch vụ cloud."
+            explanation: "Sai vì nếu gửi lên cloud rồi mới che thì dữ liệu nhạy cảm đã rời khỏi tiến trình và lưu trên đĩa/mạng rồi; điểm mạnh của JEP 536 là che ngay in-process."
+          - id: "C"
+            answer: "Sau khi người dùng tải file JFR về máy."
+            explanation: "Sai vì dùng công cụ hậu xử lý trên máy cá nhân (như jfr scrub trước đây) vẫn khiến dữ liệu nhạy cảm tồn tại trên file gốc trước khi tải về."
+          - id: "D"
+            answer: "Chỉ khi dashboard bên ngoài mở recording."
+            explanation: "Sai vì dữ liệu đã được che sẵn trước khi phát ra khỏi JVM chứ không đợi tới lúc dashboard đọc."
+        correctAnswerId: "A"
+      - index: 3
+        question: "JFR redaction mặc định có nghĩa tất cả sự kiện tùy biến cũng được lọc không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, các trường String đều bị thay bằng dấu sao."
+            explanation: "Sai vì JFR không quét và thay thế mọi trường String trong tất cả sự kiện tùy biến (custom JFR events) của ứng dụng."
+          - id: "B"
+            answer: "Có, JFR tự dò tìm thông tin bí mật trong heap."
+            explanation: "Sai vì redaction của JFR không quét heap tìm chuỗi bí mật mà chỉ lọc theo quy tắc trên các sự kiện cấu hình/đối số được hỗ trợ."
+          - id: "C"
+            answer: "Không; phạm vi lọc bị giới hạn theo event."
+            explanation: "Đúng vì cơ chế JFR redaction mặc định chỉ áp dụng cho tập event cụ thể được hỗ trợ (như InitialSystemProperty, InitialEnvironmentVariable, JVMInformation/command-line arguments), không tự động che mọi trường của custom event."
+          - id: "D"
+            answer: "Không, vì redaction chỉ dành cho TLS socket."
+            explanation: "Sai vì đối tượng lọc của JEP 536 là các sự kiện JFR chứa properties, biến môi trường và đối số dòng lệnh chứ không phải gói tin TLS socket."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn xem các bộ lọc JFR redaction đang có, tùy chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng -XX:+UseZGC để xem bộ lọc dữ liệu."
+            explanation: "Sai vì -XX:+UseZGC là cờ bật bộ thu gom rác ZGC."
+          - id: "B"
+            answer: "Dùng -Xdoclint để xem bộ lọc môi trường."
+            explanation: "Sai vì -Xdoclint là tùy chọn kiểm tra tài liệu Javadoc của javac/javadoc."
+          - id: "C"
+            answer: "Dùng --enable-preview để xem thiết lập JFR."
+            explanation: "Sai vì --enable-preview dùng để bật tính năng preview ngôn ngữ/API chứ không in danh sách tùy chọn JFR."
+          - id: "D"
+            answer: "Dùng -XX:FlightRecorderOptions:help để liệt kê thiết lập."
+            explanation: "Đúng vì cờ -XX:FlightRecorderOptions:help in ra toàn bộ các tùy chọn cấu hình của JFR (bao gồm các khóa redaction mặc định và cú pháp bộ lọc hiện có)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi tên biến môi trường nhạy cảm chưa khớp mặc định, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật trace SQL để tìm lại biến môi trường."
+            explanation: "Sai vì trace SQL không liên quan đến bộ lọc sự kiện InitialEnvironmentVariable của JFR."
+          - id: "B"
+            answer: "Tắt các JFR event để bỏ qua thao tác giám sát."
+            explanation: "Sai vì tắt toàn bộ sự kiện JFR sẽ làm mất khả năng chẩn đoán, trong khi chỉ cần bổ sung tên khóa vào bộ lọc redact."
+          - id: "C"
+            answer: "Bổ sung redact-key filter cho biến nhạy cảm."
+            explanation: "Đúng vì tùy chọn redact-key trong FlightRecorderOptions (hoặc qua jcmd JFR.configure) cho phép thêm mẫu/tên khóa nhạy cảm đặc thù của ứng dụng để JFR che giá trị của biến môi trường hoặc property tương ứng."
+          - id: "D"
+            answer: "Chuyển dữ liệu cấu hình sang Unicode UTF-16."
+            explanation: "Sai vì thay đổi bảng mã ký tự không làm JFR nhận diện và che giá trị của biến nhạy cảm."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Thuộc tính che dữ liệu đối số dòng lệnh JFR có tên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "redact-argument trong FlightRecorderOptions."
+            explanation: "Đúng vì tùy chọn redact-argument (truyền trong -XX:FlightRecorderOptions hoặc lệnh cấu hình JFR) dùng để chỉ định các mẫu đối số dòng lệnh cần được che giá trị khi ghi vào sự kiện JFR."
+          - id: "B"
+            answer: "redact-source trong FlightRecorderOptions."
+            explanation: "Sai vì không tồn tại tùy chọn redact-source trong FlightRecorderOptions."
+          - id: "C"
+            answer: "redact-memory trong FlightRecorderOptions."
+            explanation: "Sai vì không có tùy chọn redact-memory; việc che đối số dòng lệnh dùng redact-argument."
+          - id: "D"
+            answer: "redact-threads trong FlightRecorderOptions."
+            explanation: "Sai vì FlightRecorderOptions không có tùy chọn redact-threads."
+        correctAnswerId: "A"
+      - index: 7
+        question: "JFR redaction có thay thế quản lý quyền truy cập recording không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, JVM tự mã hóa các file JFR trước khi xuất."
+            explanation: "Sai vì tệp .jfr do JFR ghi ra vẫn ở định dạng sự kiện chuẩn để phân tích chẩn đoán, không được mã hóa tự động thành tệp khóa mật khẩu."
+          - id: "B"
+            answer: "Có, bản ghi đã che thì công khai an toàn tuyệt đối."
+            explanation: "Sai vì bản ghi JFR vẫn chứa nhiều dữ liệu nhạy cảm khác về kiến trúc nội bộ, tên lớp/phương thức, giá trị ngoại lệ hoặc sự kiện ứng dụng ngoài phạm vi bộ lọc mặc định."
+          - id: "C"
+            answer: "Không, JFR không có dữ liệu gì về tiến trình."
+            explanation: "Sai vì JFR ghi rất nhiều thông tin chi tiết về tiến trình (CPU, stack trace, cấu hình JVM, I/O, class loading), nên mới cần kiểm soát truy cập chặt chẽ."
+          - id: "D"
+            answer: "Không, file JFR vẫn cần bảo vệ truy cập."
+            explanation: "Đúng vì redaction chỉ là lớp phòng vệ giảm thiểu lộ thông tin bí mật theo cấu hình khóa/đối số; tệp .jfr vẫn chứa thông tin vận hành nhạy cảm nên luôn cần phân quyền lưu trữ và truyền tải an toàn."
+        correctAnswerId: "D"
+      - index: 8
+        question: "JEP 536 cho phép bảo vệ dữ liệu nào liên quan JVM system properties?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các tệp properties được đóng gói trong JAR."
+            explanation: "Sai vì tệp .properties bên trong JAR do code ứng dụng tự đọc chứ không tự động nằm trong sự kiện InitialSystemProperty của JVM."
+          - id: "B"
+            answer: "Các thay đổi sau khởi động trong event tùy biến."
+            explanation: "Sai vì sự kiện chuẩn InitialSystemProperty ghi lại các system property khởi tạo ban đầu, còn event tùy biến của ứng dụng không nằm trong phạm vi tự động redaction."
+          - id: "C"
+            answer: "Giá trị ban đầu phù hợp bộ lọc nhạy cảm của JFR."
+            explanation: "Đúng vì JEP 536 che giá trị của các system property ban đầu (trong sự kiện InitialSystemProperty) khi tên property khớp với bộ lọc khóa nhạy cảm của JFR."
+          - id: "D"
+            answer: "Các chuỗi xuất ra System.out của tiến trình."
+            explanation: "Sai vì System.out là luồng xuất chuẩn của tiến trình, không phải hệ thống sự kiện system property của JFR."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Dùng JFR redaction để bảo vệ log ứng dụng thông thường có đúng không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có, JFR tự thay nội dung response HTTP."
+            explanation: "Sai vì JFR chỉ thu thập dữ liệu chẩn đoán JVM chứ không chặn sửa luồng HTTP response hay tệp log ứng dụng."
+          - id: "B"
+            answer: "Không, log ứng dụng cần cơ chế lọc riêng biệt."
+            explanation: "Đúng vì JFR redaction chỉ tác động lên các sự kiện của Java Flight Recorder, hoàn toàn không lọc dữ liệu ghi ra SLF4J/Logback/Log4j2 hay stdout của ứng dụng."
+          - id: "C"
+            answer: "Có, logger buộc đọc cấu hình JFR trước khi ghi."
+            explanation: "Sai vì các thư viện logging Java không đọc cấu hình FlightRecorderOptions để che log ứng dụng."
+          - id: "D"
+            answer: "Có, JFR tự viết lại các file log4j ngoài JVM."
+            explanation: "Sai vì JFR không có cơ chế can thiệp hay ghi đè các tệp log do framework logging bên ngoài tạo ra."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Công cụ chẩn đoán nào trên JDK 27 có lệnh VM.security_properties?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "javadoc cho phép sửa thuộc tính bảo mật của JVM."
+            explanation: "Sai vì javadoc là công cụ tạo tài liệu HTML từ mã nguồn chứ không kiểm tra JVM đang chạy."
+          - id: "B"
+            answer: "jshell cho phép tạo các recording JFR tự động."
+            explanation: "Sai vì jshell là REPL tương tác để thử nghiệm biểu thức Java, không phải công cụ chẩn đoán với lệnh VM.security_properties."
+          - id: "C"
+            answer: "jcmd có lệnh VM.security_properties để xem."
+            explanation: "Đúng vì từ JDK 27, tiện ích jcmd bổ sung lệnh chẩn đoán VM.security_properties giúp kiểm tra trực tiếp các java.security properties hiệu lực của một tiến trình JVM đang chạy."
+          - id: "D"
+            answer: "jlink cho phép tải tên miền qua TLS 1.3."
+            explanation: "Sai vì jlink dùng để tạo custom runtime image từ các module."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Thay đổi định dạng JSON thread dump được nhắc đến trên JDK 27 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các định danh và bộ đếm chính được xuất dạng số JSON."
+            explanation: "Đúng vì trên JDK 27, định dạng thread dump JSON (qua jcmd Thread.dump_to_file -format=json) xuất các trường như tid/pid/threadCount/line dưới dạng kiểu số JSON chuẩn thay vì chuỗi ký tự, giúp các công cụ phân tích tự động xử lý chính xác hơn."
+          - id: "B"
+            answer: "Tên thread được ghi thành đối tượng bytecode."
+            explanation: "Sai vì tên thread vẫn là chuỗi ký tự đọc được chứ không chuyển thành đối tượng bytecode."
+          - id: "C"
+            answer: "Các số đếm được đổi thành chuỗi bất kể loại."
+            explanation: "Sai vì thay đổi của JDK 27 đi theo hướng ngược lại: chuẩn hóa các định danh số và bộ đếm sang kiểu JSON number thay vì string."
+          - id: "D"
+            answer: "Stack trace được chuyển thành binary JFR."
+            explanation: "Sai vì Thread.dump_to_file -format=json vẫn xuất tài liệu JSON đọc được dạng văn bản."
+        correctAnswerId: "A"
+      - index: 12
+        question: "Bash completion cho jcmd từ JDK 27 giúp ích điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự thực thi lệnh jcmd ở cấp quyền administrator."
+            explanation: "Sai vì shell completion chỉ hỗ trợ hoàn thành câu lệnh khi gõ phím Tab chứ không tự chạy lệnh hay leo thang đặc quyền."
+          - id: "B"
+            answer: "Tự thay đổi mức log GC trong runtime."
+            explanation: "Sai vì completion không tự động chỉnh sửa cấu hình JVM đang chạy."
+          - id: "C"
+            answer: "Gợi ý lệnh và tham số jcmd trong Bash shell."
+            explanation: "Đúng vì script bash completion đi kèm cho phép nhấn Tab trong Bash để tự động gợi ý tên lệnh con của jcmd (như JFR.start, VM.security_properties) và các tham số tương ứng, giảm sai sót khi vận hành."
+          - id: "D"
+            answer: "Tự chuyển thread dump thành file HTML."
+            explanation: "Sai vì bash completion là tiện ích hỗ trợ nhập lệnh trên dòng lệnh, không chuyển đổi định dạng tệp dump."
+        correctAnswerId: "C"
+      - index: 13
+        question: "Java 27 cập nhật FFM API để hỗ trợ gì trước native downcall?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự đóng các MemorySegment trước downcall."
+            explanation: "Sai vì MemorySegment được quản lý vòng đời qua Arena; đóng segment trước khi gọi hàm C sẽ khiến con trỏ truyền vào downcall không còn hợp lệ."
+          - id: "B"
+            answer: "Đặt execution state trước native downcall."
+            explanation: "Đúng vì JDK 27 bổ sung tùy chọn trong Foreign Function & Memory (FFM) API cho phép thiết lập trạng thái thực thi native (như biến lỗi hệ thống errno/GetLastError thông qua capture state) ngay trước khi thực hiện native downcall."
+          - id: "C"
+            answer: "Tự tải tên hàm C qua DNS lookup runtime."
+            explanation: "Sai vì FFM API tìm ký hiệu hàm C trong thư viện chia sẻ qua SymbolLookup chứ không thực hiện DNS lookup."
+          - id: "D"
+            answer: "Tự sinh Java source từ thư viện native."
+            explanation: "Sai vì việc sinh mã Java wrapper từ tệp header C là công việc của công cụ ngoài như jextract, không phải cập nhật runtime của FFM API."
+        correctAnswerId: "B"
+  - groupID: 6
+    groupName: "Tính năng Preview, Incubator và lộ trình nâng cấp JDK 27"
+    questions:
+      - index: 0
+        question: "Lazy Constants trong JDK 27 hiện có trạng thái gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Incubator module đầu tiên của JDK 27."
+            explanation: "Sai vì Lazy Constants là preview API (từng đổi tên từ Stable Values ở JDK 25 sang Lazy Constants từ JDK 26), không phải incubator module."
+          - id: "B"
+            answer: "Bị gỡ khỏi JDK trong bản 27 chính thức."
+            explanation: "Sai vì tính năng này tiếp tục được phát triển trong JDK 27 ở vòng Third Preview."
+          - id: "C"
+            answer: "Đã chuẩn hóa và không cần preview khi biên dịch."
+            explanation: "Sai vì Lazy Constants ở JDK 27 vẫn đang ở trạng thái preview nên bắt buộc phải bật --enable-preview khi biên dịch và chạy."
+          - id: "D"
+            answer: "Third Preview của Lazy Constants ở JDK 27."
+            explanation: "Đúng vì sau First Preview (Stable Values ở JDK 25) và Second Preview (Lazy Constants ở JDK 26), JDK 27 tiếp tục cung cấp Lazy Constants ở trạng thái Third Preview."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với LazyConstant.of và get, hành vi nào được API preview mô tả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị được đặt lại khi tăng số thread."
+            explanation: "Sai vì LazyConstant bảo đảm an toàn đa luồng (thread-safe) với khởi tạo đúng một lần chứ không reset giá trị theo số luồng."
+          - id: "B"
+            answer: "Giá trị được tạo ngay lúc gọi factory of."
+            explanation: "Sai vì LazyConstant.of(Supplier) chỉ lưu hàm cung cấp để trì hoãn việc khởi tạo (lazy initialization) tới khi giá trị thật sự được yêu cầu lần đầu."
+          - id: "C"
+            answer: "Giá trị được tính lại khi mỗi lần gọi get."
+            explanation: "Sai vì đặc tính cốt lõi của LazyConstant là chỉ tính toán tối đa một lần và cho phép JIT tối ưu constant folding sau khi đã khởi tạo."
+          - id: "D"
+            answer: "Giá trị được tính khi get đầu tiên và giữ bất biến."
+            explanation: "Đúng vì LazyConstant trì hoãn thực thi Supplier cho tới lần gọi get() đầu tiên, bảo đảm tính toán đúng một lần dù đa luồng và giữ giá trị bất biến từ đó về sau."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Tính năng Primitive Types in Patterns của JDK 27 đang ở trạng thái nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Twelfth Incubator trong module Vector API."
+            explanation: "Sai vì Twelfth Incubator là trạng thái của Vector API (jdk.incubator.vector), không phải Primitive Types in Patterns."
+          - id: "B"
+            answer: "Chỉ là công cụ phân tích Javadoc Markdown."
+            explanation: "Sai vì đây là tính năng mở rộng cú pháp pattern matching của ngôn ngữ Java, không phải công cụ Javadoc."
+          - id: "C"
+            answer: "Fifth Preview trong JDK 27 cho patterns."
+            explanation: "Đúng vì Primitive Types in Patterns (instanceof và switch) bắt đầu preview từ JDK 23 và tiếp tục tinh chỉnh tới Fifth Preview trong JDK 27 (cần cờ --enable-preview)."
+          - id: "D"
+            answer: "Đã ổn định hoàn toàn kể từ Java 21 LTS."
+            explanation: "Sai vì Java 21 LTS chỉ chuẩn hóa Pattern Matching cho switch và Record Patterns với reference type, chưa hỗ trợ kiểu primitive trong patterns."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Mục tiêu của primitive patterns preview là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự boxing các phép toán số học theo mặc định."
+            explanation: "Sai vì mục tiêu của tính năng này là làm pattern matching hoạt động tự nhiên với kiểu nguyên thủy (int, long, double...) mà không cần boxing."
+          - id: "B"
+            answer: "Hỗ trợ primitive trong instanceof và switch."
+            explanation: "Đúng vì Primitive Types in Patterns cho phép kiểm tra tính an toàn chuyển đổi kiểu không mất mát dữ liệu bằng instanceof và đối khớp case trên kiểu nguyên thủy trong switch (kể cả switch trên long, float, double, boolean)."
+          - id: "C"
+            answer: "Thay enum và record bằng chuỗi ký tự."
+            explanation: "Sai vì tính năng này mở rộng pattern matching cho các kiểu nguyên thủy chứ không thay thế enum hay record."
+          - id: "D"
+            answer: "Bỏ hoàn toàn các kiểu primitive của ngôn ngữ."
+            explanation: "Sai vì ngôn ngữ Java vẫn giữ đầy đủ 8 kiểu dữ liệu primitive và giúp chúng tích hợp đồng bộ với pattern matching."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Structured Concurrency ở Java 27 thuộc giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "API đã ổn định trong java.base từ Java 17."
+            explanation: "Sai vì Structured Concurrency đi cùng định hướng Project Loom sau Java 17 và qua nhiều kỳ incubator/preview vẫn chưa ổn định."
+          - id: "B"
+            answer: "Tính năng chỉ bật qua ứng dụng HTTP server."
+            explanation: "Sai vì Structured Concurrency là API điều phối tác vụ đồng thời tổng quát trong java.util.concurrent, không phụ thuộc HTTP server."
+          - id: "C"
+            answer: "Incubator đời đầu của một module JVM."
+            explanation: "Sai vì Structured Concurrency đã rời giai đoạn incubator từ lâu và chuyển sang chuỗi JEP preview trong java.util.concurrent."
+          - id: "D"
+            answer: "Seventh Preview, chưa phải API ổn định cuối cùng."
+            explanation: "Đúng vì Structured Concurrency tiếp tục tinh chỉnh API (StructuredTaskScope) qua nhiều bản phát hành tới Seventh Preview ở JDK 27, nên vẫn phải dùng --enable-preview và chưa cam kết bất biến chữ ký API."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Ý tưởng chính của Structured Concurrency preview là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc các task đều chạy ở cùng một CPU core."
+            explanation: "Sai vì các subtask thường chạy trên các virtual thread độc lập và được bộ lập lịch phân phối đa nhân bình thường."
+          - id: "B"
+            answer: "Bỏ khả năng chạy đồng thời trong JVM."
+            explanation: "Sai vì Structured Concurrency giúp lập trình đồng thời an toàn và dễ quản lý vòng đời hơn chứ không loại bỏ concurrency."
+          - id: "C"
+            answer: "Quản lý các task liên quan như một đơn vị công việc."
+            explanation: "Đúng vì Structured Concurrency coi nhóm tác vụ con sinh ra trong một phạm vi (StructuredTaskScope) là một đơn vị công việc gắn kết, giúp quản lý lỗi, hủy tác vụ thừa và tránh rò rỉ thread."
+          - id: "D"
+            answer: "Tạo thread riêng không có cơ chế hủy hoặc join."
+            explanation: "Sai vì điểm cốt lõi của StructuredTaskScope là ràng buộc mọi subtask phải hoàn tất hoặc bị hủy trước khi thoát khỏi phạm vi đóng (try-with-resources)."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Vector API thuộc trạng thái nào trong bản phát hành Java 27?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ thư viện bị xóa khỏi JDK từ Java 26."
+            explanation: "Sai vì Vector API vẫn tiếp tục được duy trì và cải tiến trong JDK 27."
+          - id: "B"
+            answer: "API ổn định đã vào java.base từ Java 23."
+            explanation: "Sai vì Vector API vẫn đang chờ các nền tảng của Project Valhalla để hoàn thiện biểu diễn value/flat trước khi chuẩn hóa."
+          - id: "C"
+            answer: "Incubator lần thứ mười hai, chưa là API ổn định."
+            explanation: "Đúng vì trong JDK 27, Vector API bước vào Twelfth Incubator trong module jdk.incubator.vector, chưa trở thành API chuẩn cố định."
+          - id: "D"
+            answer: "Preview cú pháp switch của ngôn ngữ Java."
+            explanation: "Sai vì Vector API là thư viện tính toán vector SIMD chứ không phải thay đổi cú pháp switch."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Module của Vector API trong JDK 27 có tên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "jdk.crypto.vector chuyên mã hóa khóa TLS."
+            explanation: "Sai vì không tồn tại module jdk.crypto.vector trong JDK."
+          - id: "B"
+            answer: "java.lang.vector chứa các mẫu dữ liệu."
+            explanation: "Sai vì Vector API đang ở trạng thái incubator nên sử dụng tiền tố jdk.incubator chứ chưa đặt dưới java.lang."
+          - id: "C"
+            answer: "java.nio.gpu là module vector mặc định."
+            explanation: "Sai vì không có module java.nio.gpu trong Java SE/JDK."
+          - id: "D"
+            answer: "jdk.incubator.vector dùng cho phép toán vector."
+            explanation: "Đúng vì module jdk.incubator.vector chứa gói jdk.incubator.vector cung cấp các lớp tính toán vector SIMD (IntVector, FloatVector, VectorSpecies...)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Vector API trên CPU khác nhau được dùng theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chạy trên một hệ điều hành cụ thể."
+            explanation: "Sai vì Vector API mang tính đa nền tảng trên Linux, Windows và macOS (x86_64 và AArch64)."
+          - id: "B"
+            answer: "Bắt JVM chuyển phép tính toán sang GPU."
+            explanation: "Sai vì Vector API biên dịch sang các tập lệnh vector SIMD của CPU (như AVX2, AVX-512 hoặc ARM NEON/SVE), không chạy trên GPU."
+          - id: "C"
+            answer: "Buộc các CPU phải có cùng độ rộng SIMD."
+            explanation: "Sai vì thiết kế VectorSpecies (như SPECIES_PREFERRED) giúp mã Java viết một lần nhưng tự thích nghi độ rộng thanh ghi thực tế của từng CPU."
+          - id: "D"
+            answer: "Dựa vào khả năng vector của CPU và tối ưu JIT."
+            explanation: "Đúng vì trình biên dịch JIT của HotSpot ánh xạ các phép toán Vector API sang lệnh SIMD tối ưu nhất mà CPU hiện tại hỗ trợ (hoặc fallback an toàn nếu không có)."
+        correctAnswerId: "D"
+      - index: 9
+        question: "PEM Encodings of Cryptographic Objects ở JDK 27 thuộc giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Twelfth Incubator chung module Vector API."
+            explanation: "Sai vì Twelfth Incubator là của Vector API, còn PEM Encodings là JEP preview độc lập."
+          - id: "B"
+            answer: "Third Preview, chưa phải API ổn định vĩnh viễn."
+            explanation: "Đúng vì API mã hóa/giải mã định dạng PEM (PEMEncoder, PEMDecoder) tiếp tục nằm ở giai đoạn Third Preview trong JDK 27, yêu cầu --enable-preview."
+          - id: "C"
+            answer: "Tính năng hoàn chỉnh lần đầu từ Java 17."
+            explanation: "Sai vì Java 17 chưa có API chuẩn tích hợp sẵn để đọc/ghi khóa và chứng chỉ dạng PEM như PEMEncoder/PEMDecoder."
+          - id: "D"
+            answer: "Tính năng bị loại bỏ trước khi Java 27 phát hành."
+            explanation: "Sai vì tính năng này không bị gỡ bỏ mà tiếp tục có mặt ở dạng Third Preview trong JDK 27."
+        correctAnswerId: "B"
+      - index: 10
+        question: "API PEM preview ở JDK 27 nhắm tới những đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Object heap, thread dump và luồng thực thi."
+            explanation: "Sai vì định dạng PEM (Privacy-Enhanced Mail) là chuẩn văn bản Base64 có header/footer dùng trong mật mã học, không dùng cho heap hay thread dump."
+          - id: "B"
+            answer: "Khóa mật mã, chứng chỉ và danh sách thu hồi chứng chỉ."
+            explanation: "Đúng vì API PEM cho phép chuyển đổi thuận tiện giữa các đối tượng bảo mật Java (PublicKey, PrivateKey, KeyPair, X509Certificate, X509CRL, EncryptedPrivateKeyInfo) và biểu diễn văn bản PEM."
+          - id: "C"
+            answer: "Class file, module descriptor và Java package."
+            explanation: "Sai vì xử lý cấu trúc tệp .class thuộc về Class-File API (java.lang.classfile), không phải PEM API."
+          - id: "D"
+            answer: "Giao dịch SQL, bảng dữ liệu và chỉ mục."
+            explanation: "Sai vì API PEM thuộc hệ thống bảo mật java.security chứ không liên quan tới cơ sở dữ liệu SQL."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Nhóm nào gồm đúng các tính năng preview trong chín JEP Java 27?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lazy, primitive patterns, structured concurrency, PEM."
+            explanation: "Đúng vì đúng bốn JEP preview của JDK 27 là Lazy Constants (Third Preview), Primitive Types in Patterns (Fifth Preview), Structured Concurrency (Seventh Preview) và PEM Encodings of Cryptographic Objects (Third Preview)."
+          - id: "B"
+            answer: "G1 default, Vector API, compact headers, PEM."
+            explanation: "Sai vì G1 default và Compact Object Headers là tính năng ổn định/mặc định, còn Vector API là incubator."
+          - id: "C"
+            answer: "TLS hybrid, Class-File API, Javadoc Markdown, ZGC."
+            explanation: "Sai vì Class-File API (JDK 24), Javadoc Markdown và Generational ZGC (JDK 23) thuộc các bản JDK trước và TLS hybrid là tính năng ổn định."
+          - id: "D"
+            answer: "G1 default, compact headers, TLS hybrid, JFR redaction."
+            explanation: "Sai vì đó là nhóm 4 JEP ổn định/mặc định của JDK 27, không phải nhóm 4 JEP preview."
+        correctAnswerId: "A"
+      - index: 12
+        question: "Trong số chín JEP của Java 27, tính năng nào là incubator?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "TLS 1.3 hỗ trợ trao đổi khóa hybrid."
+            explanation: "Sai vì JEP 527 (Hybrid Key Exchange cho TLS 1.3) là tính năng chuẩn ổn định trong SunJSSE."
+          - id: "B"
+            answer: "JFR redaction chạy ngay trong tiến trình."
+            explanation: "Sai vì JEP 536 (JFR Redaction) là tính năng chẩn đoán chuẩn ổn định, không phải incubator."
+          - id: "C"
+            answer: "G1 làm collector mặc định cho HotSpot."
+            explanation: "Sai vì JEP 523 là thay đổi mặc định ổn định của HotSpot VM."
+          - id: "D"
+            answer: "Vector API tiếp tục giai đoạn ươm tạo API."
+            explanation: "Đúng vì Vector API (Twelfth Incubator) là JEP incubator duy nhất trong danh sách 9 JEP của JDK 27."
+        correctAnswerId: "D"
+      - index: 13
+        question: "Đội nâng cấp từ Java 25 LTS lên 27 nên xác minh điểm nào trước khi deploy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số comment của source và tài liệu."
+            explanation: "Sai vì số lượng comment không phản ánh rủi ro tương thích hay thay đổi hành vi runtime khi nâng cấp JDK."
+          - id: "B"
+            answer: "Lượng file JAR được sao chép sang server."
+            explanation: "Sai vì chỉ đếm số lượng JAR không kiểm tra được thay đổi GC mặc định, Compact Object Headers, TLS hybrid hay API lỗi thời."
+          - id: "C"
+            answer: "Phiên bản IDE và định dạng tên lớp Java."
+            explanation: "Sai vì tên lớp Java và phiên bản IDE không đại diện cho tác động vận hành trên môi trường production."
+          - id: "D"
+            answer: "Ma trận API, GC, TLS, JFR và hiệu năng trên tải thật."
+            explanation: "Đúng vì khi nâng lên JDK 27 cần rà soát tương thích thư viện/API, đánh giá tác động của G1 default (nhất là container nhỏ) và Compact Object Headers trên tải thật, kiểm tra tương thích hybrid TLS với peer/proxy và cấu hình JFR redaction."
+        correctAnswerId: "D"
+      - index: 14
+        question: "Muốn sử dụng module Vector API incubator ở JDK 27, điều kiện nào cần xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật cờ -Xlog:gc mà không cần module tương ứng."
+            explanation: "Sai vì -Xlog:gc chỉ bật nhật ký GC và các module incubator không nằm trong đồ thị module gốc mặc định nếu không khai báo."
+          - id: "B"
+            answer: "Thêm chú thích Markdown vào source của project."
+            explanation: "Sai vì Javadoc Markdown không liên quan đến việc phân giải module incubator khi biên dịch và chạy."
+          - id: "C"
+            answer: "Thêm module jdk.incubator.vector khi build và chạy."
+            explanation: "Đúng vì module incubator không được tự động phân giải mặc định; cần truyền --add-modules jdk.incubator.vector (hoặc khai báo phụ thuộc module phù hợp) ở cả lúc biên dịch và chạy, đồng thời lưu ý API incubator có thể thay đổi giữa các bản JDK."
+          - id: "D"
+            answer: "Đổi giao thức TLS 1.3 sang HTTP/2 khi khởi động."
+            explanation: "Sai vì giao thức mạng TLS/HTTP không liên quan tới việc nạp module tính toán vector jdk.incubator.vector."
+        correctAnswerId: "C"

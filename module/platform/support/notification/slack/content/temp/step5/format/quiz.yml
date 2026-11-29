@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Webhook, Web API, quyền hạn và bảo mật token"
+    questions:
+      - index: 0
+        question: "Ứng dụng Spring chỉ cần gửi thông báo một chiều vào một kênh Slack cố định; phương án nào thường đơn giản nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Incoming Webhook đã cấu hình cho đích gửi phù hợp"
+            explanation: "Đúng vì Incoming Webhook được Slack gắn cố định với một channel mục tiêu và chỉ cần gửi HTTP POST JSON (hỗ trợ cả `text` và `blocks`), không cần quản lý bot scope hay tra cứu `channelId` khi chỉ bắn thông báo một chiều đơn giản."
+          - id: "B"
+            answer: "Web API với bot và nhiều quyền đọc lịch sử kênh"
+            explanation: "Sai vì gửi thông báo một chiều không cần cấp quyền đọc lịch sử kênh (`channels:history`), việc xin dư scope và quản lý bot token phức tạp hơn cần thiết."
+          - id: "C"
+            answer: "Slack SDK dùng tài khoản cá nhân để mở phiên chat"
+            explanation: "Sai vì ứng dụng backend không nên mạo danh tài khoản cá nhân để gửi cảnh báo hệ thống và càng không cần mở phiên tương tác."
+          - id: "D"
+            answer: "Block Kit tự đăng tin mà không có kênh truyền tải"
+            explanation: "Sai vì Block Kit chỉ là định dạng JSON mô tả bố cục giao diện tin nhắn, vẫn phải gửi qua Incoming Webhook hoặc Web API (`chat.postMessage`)."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Hệ thống phải chọn nhiều channel và trả lời theo thread từ backend Java; lựa chọn nào linh hoạt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Incoming Webhook cố định tự chọn mọi workspace đích"
+            explanation: "Sai vì mỗi Incoming Webhook URL bị khóa vào một channel duy nhất trong một workspace và không trả về cấu trúc `ts` thuận tiện như Web API để quản lý thread đa kênh."
+          - id: "B"
+            answer: "Block Kit tự xác định channel theo tiêu đề của thẻ"
+            explanation: "Sai vì Block Kit chỉ định nghĩa nội dung hiển thị của khối tin nhắn chứ không thực hiện định tuyến tới channel hay thread."
+          - id: "C"
+            answer: "Mẫu JSON trên ứng dụng client không có xác thực"
+            explanation: "Sai vì gửi trực tiếp từ client không xác thực vừa mất kiểm soát quyền gửi vừa không thể gọi Slack Web API bảo mật."
+          - id: "D"
+            answer: "Web API với token và quyền gửi tin phù hợp"
+            explanation: "Đúng vì Slack Web API (như `chat.postMessage` qua Slack Java SDK) dùng bot token (`chat:write`) cho phép truyền động tham số `channel` cho nhiều kênh, lấy về `ts` của tin gốc và gửi phản hồi vào đúng thread qua `thread_ts`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một nhân viên dán URL Incoming Webhook vào issue công khai; rủi ro nào cần xử lý trước tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bên thứ ba được cấp mọi quyền đọc của workspace"
+            explanation: "Sai vì Incoming Webhook URL chỉ là đường dẫn đẩy tin nhắn một chiều vào một kênh cố định, không cấp quyền đọc tin nhắn hay danh sách kênh của workspace."
+          - id: "B"
+            answer: "Bên thứ ba có thể dùng URL thử đăng tin vào kênh"
+            explanation: "Đúng vì URL Incoming Webhook hoạt động như một bearer secret; bất kỳ ai có URL này đều có thể gửi HTTP POST giả mạo cảnh báo, spam hoặc lừa đảo vào kênh đích cho tới khi URL bị thu hồi."
+          - id: "C"
+            answer: "Mọi thành viên Slack đều tự trở thành chủ sở hữu bot"
+            explanation: "Sai vì lộ webhook URL không thay đổi quyền quản trị Slack App hay vai trò thành viên trong workspace."
+          - id: "D"
+            answer: "Slack tự xóa toàn bộ lịch sử channel sau khi URL lộ"
+            explanation: "Sai vì Slack không tự xóa lịch sử tin nhắn của kênh khi webhook URL bị lộ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một bot token chỉ cần gửi cảnh báo nhưng được cấp nhiều quyền quản trị workspace; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ toàn bộ quyền để tránh lỗi khi đổi tên channel"
+            explanation: "Sai vì giữ thừa quyền quản trị làm mở rộng hậu quả nghiêm trọng nếu bot token bị rò rỉ, trong khi việc đổi tên channel không đòi hỏi quyền admin khi gửi theo channel ID."
+          - id: "B"
+            answer: "Dùng token cá nhân của quản trị viên cho mọi service"
+            explanation: "Sai vì user token gắn với quyền cá nhân admin sẽ gây rủi ro lớn hơn và gắn chặt vòng đời service với tài khoản nhân sự."
+          - id: "C"
+            answer: "Đưa token vào nội dung cảnh báo để người trực kiểm tra"
+            explanation: "Sai vì in bot token ra kênh chat làm lộ bí mật cho toàn bộ thành viên kênh và lịch sử tin nhắn."
+          - id: "D"
+            answer: "Giảm quyền về phạm vi cần cho hành động gửi"
+            explanation: "Đúng vì theo nguyên tắc đặc quyền tối thiểu (least privilege), chỉ cấp OAuth scope vừa đủ (như `chat:write` hoặc `chat:write.public` nếu cần đăng kênh public mà không join) và thu hồi các admin scope thừa."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Bản tin Slack chứa thông tin khách hàng cá nhân nhưng channel có nhiều đối tác; trước khi gửi cần đánh giá gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng blocks hiển thị trong nội dung hiện tại"
+            explanation: "Sai vì giới hạn số block chỉ ảnh hưởng bố cục hiển thị, không giải quyết rủi ro lộ dữ liệu cá nhân (PII) cho đối tác bên ngoài."
+          - id: "B"
+            answer: "Phạm vi người nhận và chính sách bảo vệ dữ liệu"
+            explanation: "Đúng vì kênh Slack có thành viên bên ngoài (Slack Connect hoặc guest) không được phép nhận PII/dữ liệu nhạy cảm; cần rà soát lại kênh đích, ẩn/rút gọn PII (chỉ gửi mã ID tham chiếu nội bộ) theo chính sách bảo mật dữ liệu."
+          - id: "C"
+            answer: "Chế độ sáng tối đang bật ở ứng dụng Slack desktop"
+            explanation: "Sai vì giao diện sáng/tối trên client người dùng không liên quan đến kiểm soát truy cập dữ liệu."
+          - id: "D"
+            answer: "Độ dài username của người sở hữu ứng dụng webhook"
+            explanation: "Sai vì tên người tạo app không quyết định phạm vi bảo mật của nội dung gửi vào kênh chia sẻ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một bot được thêm vào workspace nhưng chưa có quyền đăng một channel cụ thể; rủi ro nào thực tế nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bot có thể tự thêm mình vào mọi channel riêng tư"
+            explanation: "Sai vì trong mô hình phân quyền của Slack, bot không thể tự ý tham gia private channel mà bắt buộc phải được thành viên trong kênh mời (`/invite`) vào."
+          - id: "B"
+            answer: "Có thể gặp lỗi khi đăng dù xác thực bot thành công"
+            explanation: "Đúng vì token xác thực với workspace hợp lệ nhưng Slack Web API vẫn trả về `ok: false` kèm lỗi như `not_in_channel` hoặc `channel_not_found` (với kênh private mà bot chưa được mời) hoặc `missing_scope`."
+          - id: "C"
+            answer: "Token sẽ tự chuyển thành quyền quản trị của workspace"
+            explanation: "Sai vì Slack không tự nâng cấp quyền của bot token khi thiếu quyền trên một channel."
+          - id: "D"
+            answer: "Mọi channel khác cũng không nhận được tin từ người dùng"
+            explanation: "Sai vì thiếu quyền bot trên một channel cụ thể chỉ làm lệnh gửi tới kênh đó thất bại, không khóa khả năng nhắn tin của người dùng ở các kênh khác."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Webhook mới hoạt động trong staging nhưng production không gửi được vì cấu hình đích khác nhau; cần quản lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một webhook dùng chung để không cần kiểm tra quyền"
+            explanation: "Sai vì dùng chung một webhook giữa staging và production làm trộn lẫn cảnh báo thử nghiệm với sự cố thật."
+          - id: "B"
+            answer: "Bí mật và cấu hình đích nhận theo từng môi trường"
+            explanation: "Đúng vì mỗi môi trường (`dev`, `staging`, `prod`) cần tách biệt webhook URL / bot token (nạp từ secret store/biến môi trường) và bảng ánh xạ `channelId` đích, kèm kiểm tra cấu hình trước khi phát hành."
+          - id: "C"
+            answer: "Chỉ thay màu Block Kit mà không đổi URL tích hợp"
+            explanation: "Sai vì màu hiển thị không thay đổi workspace hay channel đích mà webhook URL đang trỏ tới."
+          - id: "D"
+            answer: "Dựa vào tên chi nhánh trong log để chọn mọi workspace"
+            explanation: "Sai vì thông tin nhánh trong log không thay thế được cấu hình secret và channel đích tách bạch theo môi trường."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một webhook Slack bị nghi lộ trên kho mã; thao tác phản ứng nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên người gửi nhưng giữ nguyên webhook URL cũ"
+            explanation: "Sai vì đổi tên hiển thị không làm vô hiệu hóa đường dẫn webhook cũ; người giữ URL vẫn gửi được tin vào kênh."
+          - id: "B"
+            answer: "Tăng số lần retry để phát hiện tin không hợp lệ"
+            explanation: "Sai vì tăng retry không ngăn chặn được việc bên thứ ba lạm dụng webhook URL bị lộ."
+          - id: "C"
+            answer: "Chỉ chỉnh nội dung Block Kit mà không thay secret"
+            explanation: "Sai vì thay đổi mẫu tin nhắn của ứng dụng không thu hồi quyền gọi từ URL đã rò rỉ."
+          - id: "D"
+            answer: "Thu hồi hoặc thay bí mật rồi kiểm tra phạm vi lộ"
+            explanation: "Đúng vì cần lập tức vô hiệu hóa/tạo lại webhook URL hoặc xoay vòng bot token trong Slack App settings, cập nhật secret mới cho môi trường chạy, đồng thời rà soát lịch sử kênh và log để đánh giá tác động và dọn lịch sử Git."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Định tuyến channel, thread, đa tenant và chống nhiễu"
+    questions:
+      - index: 0
+        question: "Sau khi gọi API đăng tin vào Slack, backend muốn trả lời vào cùng chuỗi thảo luận; nên giữ dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên hiển thị của người trực trong workspace Slack"
+            explanation: "Sai vì tên hiển thị người trực không xác định được tin nhắn gốc trong kênh để gắn phản hồi vào thread."
+          - id: "B"
+            answer: "Mã của block cuối cùng trong nội dung tin đã gửi"
+            explanation: "Sai vì `block_id` chỉ định danh một khối bố cục bên trong bản tin chứ không phải định danh thread của Slack."
+          - id: "C"
+            answer: "Timestamp của tin gốc để dùng làm thread reference"
+            explanation: "Đúng vì Slack Web API (`chat.postMessage`) trả về trường `ts` (và `channel`); khi gửi các cập nhật tiếp theo, truyền `thread_ts = ts` sẽ gom mọi phản hồi vào đúng thread dưới tin nhắn gốc."
+          - id: "D"
+            answer: "Đường dẫn tệp log của server trong lần gọi đầu"
+            explanation: "Sai vì đường dẫn file log nội bộ không được Slack API nhận diện làm tham chiếu thread."
+        correctAnswerId: "C"
+      - index: 1
+        question: "API Slack trả lỗi không thể gửi vào channel riêng dù token hợp lệ; cần kiểm tra giả định nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ dài tên máy chủ chạy service trong mạng nội bộ"
+            explanation: "Sai vì tên host nội bộ không ảnh hưởng tới quyền gửi tin vào private channel trên Slack."
+          - id: "B"
+            answer: "Số lượng lớp Java gọi Slack SDK trong ứng dụng"
+            explanation: "Sai vì cấu trúc lớp Java bên phía client không liên quan đến quyền truy cập channel."
+          - id: "C"
+            answer: "Kích thước tiêu đề của từng Block Kit notification"
+            explanation: "Sai vì lỗi vượt giới hạn ký tự Block Kit sẽ trả lỗi `invalid_blocks`, khác với lỗi không truy cập được channel riêng (`channel_not_found` / `not_in_channel`)."
+          - id: "D"
+            answer: "Quyền truy cập và tư cách thành viên tại channel"
+            explanation: "Đúng vì để đăng vào private channel, bot phải được cấp scope phù hợp và bắt buộc phải được mời làm thành viên của kênh riêng đó (hoặc kiểm tra lại `channelId` chính xác)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một tenant dùng chung service gửi tin cho nhiều workspace Slack; điều gì cần ràng buộc khi định tuyến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ phân loại theo mức độ lỗi mà bỏ qua workspace"
+            explanation: "Sai vì bỏ qua định danh workspace sẽ dễ gửi cảnh báo của khách hàng này sang workspace của khách hàng khác."
+          - id: "B"
+            answer: "Giữ một webhook chung cho mọi tenant trong hệ thống"
+            explanation: "Sai vì một webhook chỉ trỏ tới một kênh trong một workspace, không thể dùng chung cho nhiều tenant tách biệt."
+          - id: "C"
+            answer: "Workspace, token và đích nhận theo đúng tenant"
+            explanation: "Đúng vì hệ thống đa tenant phải khóa chặt bộ ba `tenantId -> (workspaceId, credential/token, channelId)` để cô lập hoàn toàn quyền truy cập và bảo đảm thông báo không rò rỉ chéo workspace."
+          - id: "D"
+            answer: "Dùng email người gửi làm ID channel của mọi workspace"
+            explanation: "Sai vì email không phải là Slack channel ID (`C...`/`G...`) và mỗi workspace có các channel ID riêng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đội vận hành muốn mỗi sự cố có một thread riêng thay vì nhiều tin rời; thiết kế nào đáp ứng tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Duy trì ID sự cố gắn với timestamp tin cha"
+            explanation: "Đúng vì khi sự cố xuất hiện lần đầu, backend đăng tin gốc lên kênh, lưu ánh xạ `incidentKey -> (channelId, parentTs)` bền vững trong DB/cache; các cập nhật tiến trình và trạng thái resolved về sau đều gửi kèm `thread_ts = parentTs`."
+          - id: "B"
+            answer: "Tạo channel mới cho từng sự kiện log trong hệ thống"
+            explanation: "Sai vì tạo channel mới cho mỗi sự kiện gây phình số lượng kênh, chạm giới hạn workspace và làm phân tán lịch sử theo dõi."
+          - id: "C"
+            answer: "Đổi tên người gửi theo mã sự cố ở mỗi lần retry"
+            explanation: "Sai vì đổi username chỉ thay đổi chữ hiển thị trên các tin nhắn rời rạc chứ không gom chúng thành thread."
+          - id: "D"
+            answer: "Gửi tin nhắn định kỳ và không lưu liên kết thread"
+            explanation: "Sai vì không lưu `ts` của tin cha thì các lần gửi sau đều tạo thành tin nhắn mới ngoài kênh."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một incident nghiêm trọng bị trộn giữa hàng trăm bản tin thống kê; cần ưu tiên điều gì trong thiết kế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc, gộp và định tuyến theo mức độ khẩn cấp"
+            explanation: "Đúng vì cần tách kênh theo mức độ nghiêm trọng (ví dụ kênh `#alerts-critical` riêng với `#metrics-digest`), áp dụng deduplication/aggregation cho sự kiện lặp và lọc nhiễu để tránh alert fatigue khiến người trực bỏ sót sự cố nghiêm trọng."
+          - id: "B"
+            answer: "Dùng thêm màu sắc nhưng giữ nguyên mọi kênh nhận"
+            explanation: "Sai vì hàng trăm bản tin thống kê vẫn trôi mất cảnh báo đỏ trong cùng một kênh."
+          - id: "C"
+            answer: "Phát mọi sự kiện cùng mức ưu tiên để tránh thiên lệch"
+            explanation: "Sai vì đánh đồng tin khẩn cấp với tin thống kê định kỳ làm mất khả năng phản ứng nhanh khi có sự cố."
+          - id: "D"
+            answer: "Tăng số thông báo định kỳ để người trực quan tâm hơn"
+            explanation: "Sai vì tăng tần suất thông báo càng làm kênh thêm nhiễu và khiến người trực tắt thông báo."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một channel được đổi tên nhưng service đang dùng ID channel ổn định; lựa chọn nào thường ít phụ thuộc hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định tuyến bằng ID channel thay vì tên hiển thị"
+            explanation: "Đúng vì Slack channel ID (như `C012AB3CD`) bất biến suốt vòng đời kênh dù người dùng đổi tên hiển thị kênh bao nhiêu lần, tránh đứt gãy định tuyến khi đổi tên `#ops-alerts`."
+          - id: "B"
+            answer: "Định tuyến bằng thứ tự alphabet của các tên channel"
+            explanation: "Sai vì thứ tự bảng chữ cái thay đổi ngay khi có kênh mới được tạo hoặc đổi tên."
+          - id: "C"
+            answer: "Dùng tên của người gửi làm đích gửi thay cho channel"
+            explanation: "Sai vì tên người gửi không xác định kênh Slack đích cần nhận cảnh báo."
+          - id: "D"
+            answer: "Đổi token bot mỗi lần channel đổi tên hiển thị"
+            explanation: "Sai vì bot token gắn với Slack App/workspace và không bị vô hiệu khi tên kênh thay đổi."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một nhóm cần nhận cảnh báo đúng kênh nhưng thỉnh thoảng webhook được cấu hình trỏ sai nơi; nên kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ kênh cuối cùng từng gửi thành công cho mọi loại lỗi"
+            explanation: "Sai vì dùng một kênh thành công gần nhất cho mọi loại cảnh báo sẽ gửi sai nhóm phụ trách."
+          - id: "B"
+            answer: "Cho mọi ứng dụng chọn tên channel từ nội dung người dùng"
+            explanation: "Sai vì tin tưởng chuỗi người dùng nhập làm đích gửi dễ dẫn tới định tuyến sai hoặc lạm dụng gửi tin ra kênh không mong muốn."
+          - id: "C"
+            answer: "Ánh xạ nguồn sự kiện với workspace và channel đích"
+            explanation: "Đúng vì quản lý bảng routing rõ ràng (từ `service/eventType/severity` sang `workspaceId` và `channelId`) kèm kiểm tra hợp lệ khi cấu hình và test định tuyến giúp bảo đảm mỗi cảnh báo luôn tới đúng kênh sở hữu."
+          - id: "D"
+            answer: "Dùng một thread cho tất cả sự cố của mọi workspace"
+            explanation: "Sai vì mỗi `thread_ts` chỉ tồn tại trong một tin nhắn thuộc một kênh của một workspace duy nhất."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Một hệ thống Spring gửi cảnh báo Slack cho nhiều nhóm với ràng buộc bảo mật và độ tin cậy; tiêu chí thiết kế nào bao quát nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn công cụ theo tên package Java ngắn nhất"
+            explanation: "Sai vì độ dài tên package Java không phản ánh yêu cầu kiến trúc, bảo mật hay độ tin cậy."
+          - id: "B"
+            answer: "Chọn workflow theo số trường của Block Kit"
+            explanation: "Sai vì số trường giao diện Block Kit chỉ là chi tiết trình bày, không giải quyết định tuyến, xác thực và chịu lỗi."
+          - id: "C"
+            answer: "Chọn API theo quyền, đích, ngữ cảnh và hành vi lỗi"
+            explanation: "Đúng vì quyết định kiến trúc (Incoming Webhook vs Web API/SDK, cấu trúc định tuyến channel/thread, tách hàng đợi bất đồng bộ, xử lý rate limit/retry và bảo vệ secret/PII) phải xuất phát từ yêu cầu bảo mật, đích nhận, ngữ cảnh sử dụng và cơ chế xử lý lỗi."
+          - id: "D"
+            answer: "Chọn channel có số tin đăng cao nhất trong ngày"
+            explanation: "Sai vì đẩy vào kênh đang đông tin nhất làm cảnh báo quan trọng bị chìm giữa nhiễu."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Block Kit, định dạng Slack và nội dung cảnh báo"
+    questions:
+      - index: 0
+        question: "Nhóm muốn cảnh báo có tiêu đề, mức độ, thời gian và nút điều hướng rõ ràng; khả năng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Block Kit thiết kế các phần bố cục có cấu trúc"
+            explanation: "Đúng vì Slack Block Kit cung cấp các khối (`header`, `section` với `fields`, `context`, `actions` với nút bấm `button` mở URL runbook/dashboard) giúp cảnh báo trực quan và chuẩn hóa."
+          - id: "B"
+            answer: "Slack Web API tự chuyển mọi stack trace thành giao diện"
+            explanation: "Sai vì Web API chỉ nhận cấu trúc JSON (`text`, `blocks`) do ứng dụng gửi lên chứ không tự phân tích stack trace để tạo layout."
+          - id: "C"
+            answer: "Incoming Webhook tự tạo sơ đồ sự cố từ log máy chủ"
+            explanation: "Sai vì Incoming Webhook chỉ tiếp nhận payload JSON để đăng tin lên kênh, không đọc log hay tự dựng sơ đồ."
+          - id: "D"
+            answer: "Slack SDK tự thêm các nút điều khiển từ JSON bất kỳ"
+            explanation: "Sai vì Slack SDK chỉ cung cấp builder/model Java giúp serialize đúng schema Block Kit do lập trình viên tự cấu hình."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một thông báo dùng chuỗi từ lỗi hệ thống để dựng nội dung Slack và bị hiển thị sai ký tự đặc biệt; cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cách thay tất cả dữ liệu thành tên channel mặc định"
+            explanation: "Sai vì thay nội dung lỗi bằng tên kênh sẽ làm mất toàn bộ thông tin chẩn đoán sự cố."
+          - id: "B"
+            answer: "Cách tăng tần suất retry nhưng giữ nguyên payload"
+            explanation: "Sai vì gửi lại y nguyên payload bị lỗi định dạng chỉ tạo thêm các tin nhắn hiển thị sai giống hệt."
+          - id: "C"
+            answer: "Cách escape nội dung cho định dạng Slack sử dụng"
+            explanation: "Đúng vì định dạng `mrkdwn` của Slack quy định phải escape `&` thành `&amp;`, `<` thành `&lt;` và `>` thành `&gt;` (cùng escape JSON hợp lệ hoặc cắt gọn độ dài block) để chuỗi lỗi không bị hiểu nhầm là cú pháp link/mention của Slack."
+          - id: "D"
+            answer: "Cách lưu token bot trong phần mô tả của tin nhắn"
+            explanation: "Sai vì không bao giờ được nhúng bot token vào nội dung tin nhắn và việc đó không sửa lỗi hiển thị ký tự."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Bot đăng tin có tên người trực trong nội dung nhưng không tạo mention đúng người; cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay tên hiển thị bot bằng tên của người trực cần nhắc"
+            explanation: "Sai vì đổi tên hiển thị của bot không tạo thông báo mention tới tài khoản người trực."
+          - id: "B"
+            answer: "Định danh người dùng và cú pháp mention của Slack"
+            explanation: "Đúng vì trong `mrkdwn` của Slack, ghi `@username` thường không đủ để trigger mention qua API mà phải dùng đúng `userId` dạng `<@U12345678>` (hoặc `<!subteam^ID>` cho user group) và đảm bảo chế độ `mrkdwn` đang bật."
+          - id: "C"
+            answer: "Gửi lại nội dung với mức ưu tiên cao hơn mặc định"
+            explanation: "Sai vì Slack API không có cờ độ ưu tiên tự biến văn bản thường thành mention người dùng."
+          - id: "D"
+            answer: "Tăng số lượng block chứa tên người dùng được nhập"
+            explanation: "Sai vì lặp lại chuỗi tên thường ở nhiều block vẫn không tạo thành thẻ mention hợp lệ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Bản tin Block Kit hiển thị đầy đủ trong kênh nhưng bản xem trước không rõ nội dung; nên xem xét thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số luồng worker đang chờ gọi tới Slack Web API"
+            explanation: "Sai vì số thread worker phía server không ảnh hưởng tới văn bản preview trên desktop/mobile notification của Slack."
+          - id: "B"
+            answer: "Mã định danh máy chủ database của dịch vụ thông báo"
+            explanation: "Sai vì ID máy chủ database không phải trường nội dung xem trước của Slack payload."
+          - id: "C"
+            answer: "Tên của từng package Java dùng dựng đối tượng JSON"
+            explanation: "Sai vì cấu trúc package Java không được gửi sang Slack."
+          - id: "D"
+            answer: "Văn bản dự phòng dễ hiểu bên cạnh các blocks"
+            explanation: "Đúng vì Slack dùng trường `text` cấp cao nhất bên cạnh mảng `blocks` làm văn bản fallback cho thông báo đẩy (push notification), bản xem trước (preview) và trình đọc màn hình; thiếu hoặc ghi sơ sài trường `text` khiến notification khó hiểu."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Ứng dụng gắn một correlation ID vào mỗi sự cố trước khi gửi Slack; mục đích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế quyền của bot khi gửi tới channel riêng tư"
+            explanation: "Sai vì correlation ID là mã truy vết nghiệp vụ/kỹ thuật, không phải credential hay quyền truy cập kênh."
+          - id: "B"
+            answer: "Cho phép Block Kit tự tạo được các hình ảnh động"
+            explanation: "Sai vì correlation ID là chuỗi định danh văn bản dùng cho quan sát hệ thống, không tạo hiệu ứng đồ họa."
+          - id: "C"
+            answer: "Liên kết thông báo với log và kết quả xử lý gốc"
+            explanation: "Đúng vì khi người trực thấy cảnh báo trên Slack, họ có thể lấy `correlationId` / `traceId` để tra cứu ngay log chi tiết, distributed trace và lịch sử gửi/retry tương ứng trong hệ thống."
+          - id: "D"
+            answer: "Bỏ qua giới hạn số request tại Slack Web API"
+            explanation: "Sai vì Slack luôn áp rate limit theo phương thức/kênh/workspace bất kể payload có trường ID nào."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một workflow gửi thông báo vào channel và thread khác nhau nhưng bản tin thiếu mã vụ việc; nhóm cần thêm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm tất cả stack trace bất kể kích thước của tin"
+            explanation: "Sai vì nhồi toàn bộ stack trace dài có thể vượt giới hạn ký tự block (3.000 ký tự cho `section.text`) và làm kênh rối mắt."
+          - id: "B"
+            answer: "Chỉ thêm tên bot rồi dựa vào thời gian đăng để tìm"
+            explanation: "Sai vì dựa vào tên bot và dấu thời gian không xác định chính xác vụ việc nào đang xảy ra khi nhiều cảnh báo phát đồng thời."
+          - id: "C"
+            answer: "Thông tin sự cố và liên kết hành động trong nội dung"
+            explanation: "Đúng vì bản tin cảnh báo có ích cần kèm mã sự cố/vụ việc, dịch vụ bị ảnh hưởng, mức độ nghiêm trọng, tóm tắt lỗi và liên kết trực tiếp tới dashboard/runbook/ticket để người trực xử lý ngay."
+          - id: "D"
+            answer: "Đổi mỗi block thành một tin nhắn không kèm ngữ cảnh"
+            explanation: "Sai vì tách rời các phần thông tin thành nhiều tin nhắn rời rạc vừa gây nhiễu vừa tốn rate limit."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Xử lý lỗi, rate limit, retry bền vững và kiểm thử"
+    questions:
+      - index: 0
+        question: "Một ứng dụng gửi thông báo vào nhiều channel và thấy lỗi rate limit; cách xử lý nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi lại cùng request ngay với số lượng worker gấp đôi"
+            explanation: "Sai vì tăng gấp đôi luồng gửi ngay lập tức khi gặp HTTP 429 chỉ làm tình trạng quá tải giới hạn nặng thêm."
+          - id: "B"
+            answer: "Thêm nhiều token để bỏ qua giới hạn workspace"
+            explanation: "Sai vì hạn mức đăng tin thường tính theo channel (ví dụ 1 tin/giây cho `chat.postMessage`) hoặc theo app/workspace, tạo nhiều token để lách rate limit là sai thiết kế và có thể bị Slack chặn."
+          - id: "C"
+            answer: "Đổi Block Kit sang văn bản để vô hiệu hóa rate limit"
+            explanation: "Sai vì rate limit áp dụng theo endpoint API/channel/webhook chứ không miễn trừ cho plain text."
+          - id: "D"
+            answer: "Điều tiết tốc độ và tuân thủ thời gian chờ trả về"
+            explanation: "Đúng vì khi nhận HTTP 429, backend phải đọc header `Retry-After` để tạm dừng đủ số giây Slack yêu cầu và áp dụng rate limiter theo channel/workspace kết hợp gộp tin tránh vượt ngưỡng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Slack Web API trả HTTP thành công nhưng body báo thao tác không thành công; backend cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra mã HTTP status rồi xem như đã gửi xong"
+            explanation: "Sai vì Slack Web API thường trả HTTP 200 OK ngay cả với lỗi nghiệp vụ như `{\"ok\": false, \"error\": \"channel_not_found\"}`."
+          - id: "B"
+            answer: "Nội dung phản hồi API và trạng thái nghiệp vụ trả về"
+            explanation: "Đúng vì cần kiểm tra cả mã HTTP (như 429/5xx) lẫn trường `ok` (phải `true`) và trường `error`/`warning` trong JSON response của Slack (ví dụ `isOk()` trong Slack SDK) để phát hiện đúng lỗi quyền, kênh hoặc payload."
+          - id: "C"
+            answer: "Kiểm tra đường truyền HTTPS có chứng chỉ hợp lệ"
+            explanation: "Sai vì kết nối TLS đã thành công khi nhận được HTTP 200 và body JSON lỗi nghiệp vụ từ Slack."
+          - id: "D"
+            answer: "Ghi thời gian thực hiện mà bỏ qua dữ liệu phản hồi"
+            explanation: "Sai vì bỏ qua nội dung JSON trả về sẽ làm hệ thống nuốt mất lỗi gửi và không lấy được `ts` của tin nhắn."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Backend mất kết nối ngay sau lần gọi đăng tin, chưa biết Slack đã nhận chưa; retry có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cùng cảnh báo có thể được đăng hai lần trong kênh"
+            explanation: "Đúng vì `chat.postMessage` và Incoming Webhook không tự khử trùng lặp phía Slack khi gọi lại sau timeout mạng; nếu Slack đã kịp xử lý yêu cầu đầu tiên, retry sẽ tạo bản tin thứ hai gây nhiễu."
+          - id: "B"
+            answer: "Slack sẽ luôn hợp nhất nội dung khi có retry liên tiếp"
+            explanation: "Sai vì Slack xem mỗi lời gọi `chat.postMessage` hay webhook POST hợp lệ là một tin nhắn mới độc lập."
+          - id: "C"
+            answer: "Tin đầu tiên tự bị xóa khi client gặp lỗi timeout"
+            explanation: "Sai vì khi client đứt kết nối sau khi server Slack đã nhận đủ request và đăng tin, tin nhắn đầu tiên vẫn tồn tại trong kênh."
+          - id: "D"
+            answer: "Mọi request lặp sẽ được đổi thành tin nhắn thread"
+            explanation: "Sai vì nếu không truyền `thread_ts`, mỗi lần retry đều đăng một tin nhắn mới ngay ngoài kênh chính."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Đội Java dùng Slack SDK nhưng thử nghiệm nghiệp vụ vẫn gọi Internet thật; cách kiểm thử nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng token production trong mọi kiểm thử để dễ tái hiện"
+            explanation: "Sai vì chạy test với token production sẽ bắn tin rác vào kênh thật của đội vận hành và làm lộ token trong môi trường CI/test."
+          - id: "B"
+            answer: "Tách lớp gọi Slack để giả lập phản hồi khi unit test"
+            explanation: "Đúng vì gói lời gọi Slack SDK sau một client/gateway interface (hoặc mock HTTP server như WireMock cho integration test) giúp test nhanh, không phụ thuộc mạng, và giả lập chính xác các ca biên như HTTP 429 `Retry-After`, `ok: false`, hay timeout."
+          - id: "C"
+            answer: "Chỉ test nội dung khởi tạo mà không kiểm tra lỗi gửi"
+            explanation: "Sai vì bỏ qua kịch bản lỗi khiến logic retry, backoff và cảnh báo dự phòng không được kiểm chứng."
+          - id: "D"
+            answer: "Bỏ kiểm thử retry vì đó là trách nhiệm của SDK"
+            explanation: "Sai vì chính sách retry theo nghiệp vụ, lưu trạng thái bền vững và dead-letter thuộc trách nhiệm thiết kế của ứng dụng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Đội sử dụng retry không giới hạn cho lỗi gửi Slack do token bị thu hồi; hậu quả nào dễ xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Token sẽ tự hợp lệ lại nếu request được gửi đủ lần"
+            explanation: "Sai vì lỗi `invalid_auth` hay `token_revoked` là lỗi cấu hình vĩnh viễn (non-retryable), không thể tự hết bằng cách thử lại."
+          - id: "B"
+            answer: "Hàng đợi tích lũy lỗi không thể hồi phục bằng retry"
+            explanation: "Đúng vì retry vô hạn các lỗi vĩnh viễn (`invalid_auth`, `channel_not_found`, `invalid_blocks`) sẽ làm tắc nghẽn worker, đốt CPU/I/O vô ích và chôn vùi các thông báo hợp lệ phía sau; cần phân loại lỗi non-retryable để đẩy ngay vào DLQ và phát cảnh báo."
+          - id: "C"
+            answer: "Kênh sẽ tự chuyển sang webhook khác có quyền cao hơn"
+            explanation: "Sai vì ứng dụng không tự chuyển đổi sang webhook khác trừ khi có cơ chế fallback được lập trình rõ."
+          - id: "D"
+            answer: "Slack SDK tự lấy lại token đã thu hồi từ browser"
+            explanation: "Sai vì Slack SDK phía backend không tự sinh lại token đã bị thu hồi từ trình duyệt người dùng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ứng dụng Java gửi tin trực tiếp ngay trong transaction thanh toán; khi Slack chậm đơn hàng cũng timeout; nên đánh giá gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng timeout giao dịch để đợi Slack phản hồi xong"
+            explanation: "Sai vì kéo dài DB transaction để chờ I/O mạng bên ngoài làm giữ lock database lâu hơn, dễ sập connection pool khi Slack chậm."
+          - id: "B"
+            answer: "Hủy thanh toán nếu channel trực đang giới hạn tốc độ"
+            explanation: "Sai vì lỗi hoặc độ trễ của kênh thông báo phụ trợ không nên làm thất bại giao dịch thanh toán cốt lõi của khách hàng."
+          - id: "C"
+            answer: "Tạo thêm Block Kit để kéo dài thời gian gửi thông báo"
+            explanation: "Sai vì làm nặng payload không giải quyết vấn đề ghép chặt (tight coupling) giữa transaction nghiệp vụ và API ngoài."
+          - id: "D"
+            answer: "Tách giao dịch nghiệp vụ khỏi chuyển phát thông báo"
+            explanation: "Đúng vì áp dụng mô hình bất đồng bộ (như Transactional Outbox + message queue/worker riêng): lưu sự kiện thông báo cùng transaction thanh toán, commit nhanh rồi để worker gửi Slack độc lập ở hậu cảnh."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trong thời gian Slack gián đoạn, worker khởi động lại và mất toàn bộ thông báo chưa gửi; cần cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ mọi thông báo chỉ trong bộ nhớ worker hiện tại"
+            explanation: "Sai vì dữ liệu in-memory sẽ mất sạch mỗi khi tiến trình Java restart, deploy hoặc crash."
+          - id: "B"
+            answer: "Tăng số thread tạo nội dung mà không lưu hàng đợi"
+            explanation: "Sai vì thêm thread xử lý trong RAM vẫn không giúp bảo toàn công việc qua lần khởi động lại."
+          - id: "C"
+            answer: "Chỉ lưu tổng số tin phát sinh ở mỗi lần triển khai"
+            explanation: "Sai vì chỉ lưu bộ đếm tổng số tin không thể khôi phục nội dung và đích gửi của từng cảnh báo bị mất."
+          - id: "D"
+            answer: "Lưu công việc gửi bền vững cùng trạng thái retry"
+            explanation: "Đúng vì dùng hàng đợi bền vững hoặc bảng outbox trong cơ sở dữ liệu lưu payload, kênh đích, số lần retry và `nextRetryAt` giúp worker mới khởi động lại tiếp tục gửi nốt mà không làm rơi cảnh báo."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Một request Slack bị giới hạn tốc độ và trả thời gian chờ; xử lý nào phù hợp trước khi thử lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi tên channel nhưng tiếp tục gửi ngay lập tức"
+            explanation: "Sai vì đổi tên kênh vừa gửi sai đích vừa không tuân thủ thời gian chờ hạn mức."
+          - id: "B"
+            answer: "Thay token bằng token có quyền đọc lịch sử rộng hơn"
+            explanation: "Sai vì scope đọc lịch sử không làm tăng hạn mức gửi tin và vi phạm nguyên tắc ít đặc quyền."
+          - id: "C"
+            answer: "Đợi theo chỉ dẫn hạn mức và áp dụng backoff"
+            explanation: "Đúng vì cần trì hoãn đúng khoảng `Retry-After` mà Slack trả về (cộng thêm backoff/jitter nếu tiếp tục bị giới hạn) trước khi cho worker thực hiện lại request."
+          - id: "D"
+            answer: "Cắt bỏ timestamp của sự cố rồi gửi lại liên tục"
+            explanation: "Sai vì xóa trường thời gian trong nội dung cảnh báo và gửi liên tục không giúp vượt qua HTTP 429."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Nhóm muốn tránh đăng lặp thông báo khi hàng đợi gửi lại cùng một sự kiện; dữ liệu nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa nghiệp vụ ổn định cho mỗi lần phát cảnh báo"
+            explanation: "Đúng vì gắn một khóa khử trùng lặp ổn định (idempotency/deduplication key, ví dụ từ `eventId` hoặc `incidentId + stateVersion`) và kiểm tra trạng thái đã gửi trong DB/cache trước khi gọi Slack giúp tránh gửi lặp khi queue retry."
+          - id: "B"
+            answer: "Token mới tạo ngẫu nhiên cho mỗi request retry"
+            explanation: "Sai vì tạo khóa ngẫu nhiên ở mỗi lần retry sẽ khiến mọi lần thử lại trông như một sự kiện mới, không thể phát hiện trùng lặp."
+          - id: "C"
+            answer: "Thời gian máy chủ khởi chạy dịch vụ lần gần nhất"
+            explanation: "Sai vì thời gian khởi động server không phân biệt được hai thông báo khác nhau hay hai lần retry của cùng một sự kiện."
+          - id: "D"
+            answer: "Tên file cấu hình được lưu trên ứng dụng Spring"
+            explanation: "Sai vì tên file cấu hình cố định không định danh được từng sự kiện cảnh báo cụ thể."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Đội chỉ kiểm tra mã HTTP mà không lưu lỗi của Slack Web API; hậu quả nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khó phân biệt lỗi quyền, hạn mức và nội dung gửi"
+            explanation: "Đúng vì Slack Web API trả mã lỗi chi tiết trong JSON body (`error: 'missing_scope'`, `'not_in_channel'`, `'invalid_blocks'`, `'ratelimited'`, v.v.) ngay cả trên HTTP 200; không lưu trường lỗi này khiến việc chẩn đoán và phân loại retry/non-retry gần như bất khả thi."
+          - id: "B"
+            answer: "Không thể kiểm tra màu sắc của thẻ trong ứng dụng"
+            explanation: "Sai vì màu sắc hiển thị của thông báo do cấu hình phía ứng dụng đặt ra chứ không nằm ở mã lỗi trả về."
+          - id: "C"
+            answer: "Không thể biết thứ tự tệp nguồn được Java biên dịch"
+            explanation: "Sai vì phản hồi Slack API không liên quan tới quá trình biên dịch mã nguồn Java."
+          - id: "D"
+            answer: "Không thể thay đổi tên của channel trong hệ thống"
+            explanation: "Sai vì việc đổi tên kênh trong Slack workspace không phụ thuộc vào log lỗi phía backend."
+        correctAnswerId: "A"

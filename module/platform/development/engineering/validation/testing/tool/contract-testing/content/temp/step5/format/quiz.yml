@@ -1,0 +1,524 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý Contract Testing và Pact cơ bản"
+    questions:
+      - index: 0
+        question: "Trong consumer-driven contract testing, ai xác định tương tác cần được bảo đảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Provider tự chọn tất cả trường trả ra cho mọi client"
+            explanation: "Sai: Nếu provider tự định nghĩa toàn bộ trường, hợp đồng không phản ánh chính xác những trường và hành vi thực tế mà từng consumer đang tiêu thụ."
+          - id: B
+            answer: "API gateway tự suy hợp đồng từ request ở production"
+            explanation: "Sai: Gateway chỉ chuyển tiếp lưu lượng HTTP chứ không đóng vai trò định nghĩa kỳ vọng kiểm thử của consumer."
+          - id: C
+            answer: "Database tự tạo hợp đồng từ các bảng đang lưu trữ"
+            explanation: "Sai: Cấu trúc bảng database là lưu trữ nội bộ của provider, không phải giao ước API giữa các dịch vụ."
+          - id: D
+            answer: "Consumer mô tả request/response mà nó phụ thuộc"
+            explanation: "Đúng: Trong consumer-driven contract testing, phía consumer xuất phát từ mã gọi API của mình để xác định chính xác request gửi đi và response kỳ vọng."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Pact, consumer test thường tương tác với thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mock provider mô phỏng các tương tác đã mô tả"
+            explanation: "Đúng: Pact khởi chạy một mock HTTP server cục bộ đóng vai trò provider dựa trên DSL tương tác consumer đã khai báo, rồi ghi nhận thành file pact sau khi test pass."
+          - id: B
+            answer: "Provider production qua kết nối công khai Internet"
+            explanation: "Sai: Consumer test của Pact chạy cô lập nhanh chóng với mock cục bộ, không gọi thẳng provider trên production."
+          - id: C
+            answer: "Cơ sở dữ liệu provider mà không gọi HTTP"
+            explanation: "Sai: Consumer không truy cập trực tiếp cơ sở dữ liệu của provider mà giao tiếp qua ranh giới API hoặc message."
+          - id: D
+            answer: "Pact Broker thay provider trả dữ liệu nghiệp vụ"
+            explanation: "Sai: Pact Broker chỉ lưu trữ, chia sẻ file pact và kết quả verification chứ không đóng vai trò mock server xử lý request trong consumer test."
+        correctAnswerId: A
+      - index: 2
+        question: "Một pact file cho tương tác HTTP thường chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ bytecode của consumer và provider"
+            explanation: "Sai: File pact là tài liệu JSON mô tả hợp đồng giao tiếp, không đóng gói bytecode Java của các dịch vụ."
+          - id: B
+            answer: "Mật khẩu gọi API đã dùng trong môi trường thật"
+            explanation: "Sai: Không lưu thông tin xác thực thật hay bí mật vận hành vào file hợp đồng pact."
+          - id: C
+            answer: "Các request mong đợi và response tương ứng"
+            explanation: "Đúng: File pact JSON lưu danh sách tương tác gồm provider state, request kỳ vọng (method, path, header, query, body), response tương ứng và các matching rules."
+          - id: D
+            answer: "Bản snapshot database tại thời điểm phát hành"
+            explanation: "Sai: Pact chỉ mô tả điều kiện dữ liệu trừu tượng qua tên `providerStates`, không chứa bản sao lưu database."
+        correctAnswerId: C
+      - index: 3
+        question: "Provider verification của Pact dùng để xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Provider hiện tại đáp ứng các tương tác trong pact"
+            explanation: "Đúng: Pact runner phát lại từng request trong pact tới ứng dụng provider thực (hoặc controller test) và kiểm tra response khớp trạng thái, header, body cùng matching rules."
+          - id: B
+            answer: "Consumer thực hiện tất cả thao tác giao diện thành công"
+            explanation: "Sai: Provider verification chạy ở phía mã nguồn provider, không kiểm thử giao diện người dùng của consumer."
+          - id: C
+            answer: "Mọi service của hệ thống đều đạt SLA về hiệu năng"
+            explanation: "Sai: Xác minh pact kiểm tra tính đúng đắn của hợp đồng giao tiếp, không đo tải hay cam kết hiệu năng SLA."
+          - id: D
+            answer: "Provider đã triển khai tới mọi môi trường production"
+            explanation: "Sai: Verification thường chạy trong pipeline build/test của provider trước khi triển khai lên môi trường thực."
+        correctAnswerId: A
+      - index: 4
+        question: "Provider state trong Pact được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn commit Git lên request khi gửi từ mock provider"
+            explanation: "Sai: Commit Git được gắn ở bước publish/verify metadata với Pact Broker, không phải chức năng của provider state."
+          - id: B
+            answer: "Chuẩn bị dữ liệu để thử đúng tương tác được mô tả"
+            explanation: "Đúng: Hook `@State` ở phía provider dựng trạng thái dữ liệu tiên quyết (như tạo đơn hàng hoặc xóa dữ liệu) trước khi phát lại tương tác tương ứng."
+          - id: C
+            answer: "Tự tăng phiên bản hợp đồng sau một lần verification"
+            explanation: "Sai: Provider state chỉ thiết lập dữ liệu cho từng kịch bản test, không quản lý việc đánh số phiên bản."
+          - id: D
+            answer: "Thay mọi matcher của consumer thành giá trị cố định"
+            explanation: "Sai: Matching rules trong pact vẫn được giữ nguyên để kiểm tra kiểu dữ liệu và định dạng khi provider trả về."
+        correctAnswerId: B
+
+  - groupID: 2
+    groupName: "Thiết kế tương tác, Matcher và Cô lập dữ liệu"
+    questions:
+      - index: 0
+        question: "Vì sao response có ID sinh động nên dùng matcher phù hợp trong Pact?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ kiểm tra toàn bộ JSON response của provider"
+            explanation: "Sai: Dùng matcher vẫn kiểm tra cấu trúc và kiểu của các trường JSON chứ không bỏ kiểm tra toàn bộ response."
+          - id: B
+            answer: "Ép provider luôn phát lại ID từ lần chạy đầu tiên"
+            explanation: "Sai: Với UUID hoặc ID tự tăng, việc ép giá trị cứng dễ gây brittle test khi dữ liệu nền thay đổi hoặc chạy song song."
+          - id: C
+            answer: "Đặt mọi trường trong response bằng giá trị null"
+            explanation: "Sai: Đặt null làm mất ý nghĩa kiểm tra kiểu dữ liệu hợp lệ của trường ID sinh động."
+          - id: D
+            answer: "Kiểm kiểu dữ liệu thay vì khóa cứng ID cụ thể"
+            explanation: "Đúng: Dùng `PactDslJsonBody` với matcher kiểu (như `uuid`, `stringType`, `integerType`) giúp xác minh đúng định dạng ID mà không gãy khi ID thay đổi theo lượt chạy."
+        correctAnswerId: D
+      - index: 1
+        question: "Nếu consumer chỉ đọc field status từ JSON response, hợp đồng nên nhấn mạnh gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trường status và ràng buộc giá trị mà consumer cần"
+            explanation: "Đúng: Consumer chỉ nên đưa các trường mình thực sự sử dụng (`status` cùng kiểu/giá trị hợp lệ) vào pact để tránh tạo ràng buộc thừa cản trở provider mở rộng API."
+          - id: B
+            answer: "Mọi field provider trả về dù consumer không sử dụng"
+            explanation: "Sai: Khóa chặt cả các trường không dùng khiến provider không thể xóa hoặc đổi tên trường thừa của consumer khác mà không làm fail pact."
+          - id: C
+            answer: "Toàn bộ schema database mà provider đang quản lý"
+            explanation: "Sai: Schema database không phải hợp đồng HTTP giữa consumer và provider."
+          - id: D
+            answer: "Mọi HTTP header do reverse proxy tự thêm vào"
+            explanation: "Sai: Header hạ tầng do proxy chèn thêm không thuộc phần nghiệp vụ consumer phụ thuộc và thường không có khi test trực tiếp ứng dụng."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi request chứa query parameter ảnh hưởng lựa chọn dữ liệu, pact cần thể hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hostname môi trường kiểm thử của consumer"
+            explanation: "Sai: Hostname là thông số hạ tầng thay đổi theo môi trường, không nằm trong mô tả tương tác pact."
+          - id: B
+            answer: "Method, path và query cần cho hành vi đó"
+            explanation: "Đúng: Pact cần ghi rõ HTTP method, đường dẫn và query parameter tương ứng để mock provider khớp đúng kịch bản và provider verify gửi đúng tham số lọc."
+          - id: C
+            answer: "Content length của body ở request đầu tiên"
+            explanation: "Sai: `Content-Length` do HTTP client tự tính khi truyền tải, không phải tiêu chí định nghĩa hành vi lọc dữ liệu theo query."
+          - id: D
+            answer: "Số lần retry của client khi gặp lỗi mạng"
+            explanation: "Sai: Chính sách retry thuộc cấu hình resilience phía client, không mô tả query parameter của tương tác."
+        correctAnswerId: B
+      - index: 3
+        question: "Một Pact consumer test pass nhưng provider chưa chạy verification nói lên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer đúng với mock, provider chưa được xác minh"
+            explanation: "Đúng: Consumer test chỉ chứng minh client giao tiếp đúng với mock sinh từ giả định của chính nó; tính tương thích thực chỉ được xác nhận sau khi provider chạy verification."
+          - id: B
+            answer: "Provider thật đã thực hiện đầy đủ tất cả tương tác pact"
+            explanation: "Sai: Chưa chạy provider verification thì hoàn toàn chưa có bằng chứng provider thật đáp ứng hợp đồng."
+          - id: C
+            answer: "Mọi môi trường triển khai provider đã được xác minh"
+            explanation: "Sai: Kết quả ở phía consumer với mock không xác minh bất kỳ môi trường triển khai nào của provider."
+          - id: D
+            answer: "Hợp đồng có thể xóa vì không còn phụ thuộc bên ngoài"
+            explanation: "Sai: File pact vừa sinh ra chính là đầu vào bắt buộc để gửi lên Pact Broker cho provider xác minh."
+        correctAnswerId: A
+      - index: 4
+        question: "Vì sao phải cô lập dữ liệu giữa các provider-state test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để tránh lệ thuộc dữ liệu và thứ tự của test trước"
+            explanation: "Đúng: Nếu trạng thái dữ liệu từ tương tác trước rò sang tương tác sau (hoặc dùng chung ID khi chạy song song), kết quả verify sẽ dao động theo thứ tự chạy."
+          - id: B
+            answer: "Để tất cả test dùng chung ID rồi tránh phải setup"
+            explanation: "Sai: Dùng chung một ID dễ gây xung đột khóa chính, ghi đè hoặc sai lệch kỳ vọng giữa kịch bản có dữ liệu và kịch bản 404."
+          - id: C
+            answer: "Để không cần reset cơ sở dữ liệu sau khi kiểm tra"
+            explanation: "Sai: Không dọn dẹp hoặc rollback dữ liệu làm trạng thái tồn dư tích tụ qua các lần xác minh."
+          - id: D
+            answer: "Để chỉ chạy một test mỗi lần và bỏ thử song song"
+            explanation: "Sai: Cô lập dữ liệu giúp bộ verify chạy ổn định kể cả khi đảo thứ tự hay chạy song song, không phải để hạn chế chạy đơn lẻ."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "Pact Broker và Quản lý phiên bản hợp đồng"
+    questions:
+      - index: 0
+        question: "Pact Broker chủ yếu hỗ trợ công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu toàn bộ payload production để làm traffic replay"
+            explanation: "Sai: Pact Broker lưu bản hợp đồng và kết quả kiểm thử, không thu thập hay phát lại lưu lượng production."
+          - id: B
+            answer: "Lưu pact và kết quả verification giữa các phiên bản"
+            explanation: "Đúng: Pact Broker là kho trung tâm lưu trữ các file pact theo phiên bản consumer/provider, ghi nhận trạng thái verification và dựng ma trận tương thích."
+          - id: C
+            answer: "Triển khai source Java trực tiếp tới các server đích"
+            explanation: "Sai: Việc deploy ứng dụng do công cụ CI/CD (GitHub Actions, Jenkins, ArgoCD...) thực hiện chứ không phải Pact Broker."
+          - id: D
+            answer: "Thay thế hoàn toàn gateway của tất cả HTTP API"
+            explanation: "Sai: Pact Broker không tham gia định tuyến lưu lượng runtime của hệ thống production."
+        correctAnswerId: B
+      - index: 1
+        question: "Tính năng can-i-deploy của Pact Broker giúp quyết định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng có đủ dung lượng RAM để chạy production"
+            explanation: "Sai: Kiểm tra tài nguyên RAM thuộc cấu hình hạ tầng/Kubernetes, không nằm trong phạm vi Pact Broker."
+          - id: B
+            answer: "Mỗi build đã chạy đủ số lượng unit test bắt buộc"
+            explanation: "Sai: Số lượng unit test được kiểm tra bởi build tool/coverage gate, còn `can-i-deploy` kiểm tra ma trận hợp đồng."
+          - id: C
+            answer: "Máy chủ đã cập nhật hệ điều hành lên bản mới nhất"
+            explanation: "Sai: Trạng thái bản vá hệ điều hành nằm ngoài dữ liệu hợp đồng của Pact Broker."
+          - id: D
+            answer: "Kiểm tra tương thích bản phát hành tại môi trường đích"
+            explanation: "Đúng: Lệnh `can-i-deploy` truy vấn ma trận verification trên Pact Broker để xác nhận phiên bản dịch vụ sắp deploy tương thích với tất cả đối tác đang chạy ở môi trường đó."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao cần gắn đúng phiên bản consumer khi publish pact?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để Pact Broker đổi mã nguồn consumer tự động"
+            explanation: "Sai: Pact Broker chỉ lưu metadata và tài liệu hợp đồng, không chỉnh sửa mã nguồn của consumer."
+          - id: B
+            answer: "Để provider không cần xác minh pact ở lần kế tiếp"
+            explanation: "Sai: Provider vẫn phải xác minh pact khi có thay đổi ở bất kỳ bên nào; version giúp theo dõi chính xác bản nào đã được xác minh."
+          - id: C
+            answer: "Để truy vết hợp đồng về bản consumer đã tạo nó"
+            explanation: "Đúng: Gắn phiên bản (thường theo Git SHA) cùng nhánh/tag giúp biết chính xác commit consumer nào sinh ra pact và phục vụ kiểm tra `can-i-deploy`."
+          - id: D
+            answer: "Để tất cả hợp đồng cũ bị xóa mỗi khi CI chạy"
+            explanation: "Sai: Pact Broker cần lưu giữ lịch sử phiên bản hợp đồng đang triển khai ở các môi trường chứ không xóa sạch mỗi lần CI chạy."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi provider phát hành bản mới, bước nào giúp phát hiện phá vỡ tương thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy unit test nội bộ không phụ thuộc consumer"
+            explanation: "Sai: Unit test nội bộ không biết kỳ vọng thực tế của các consumer bên ngoài nên dễ bỏ lọt breaking change ở API."
+          - id: B
+            answer: "Verify pact của các consumer với phiên bản provider mới"
+            explanation: "Đúng: Kéo các pact mới nhất/đang triển khai của mọi consumer từ Pact Broker để chạy verification trên bản provider mới giúp phát hiện ngay thay đổi không tương thích."
+          - id: C
+            answer: "So sánh timestamp của hai bản container image"
+            explanation: "Sai: Timestamp build image không cho biết nội dung API có giữ tương thích với consumer hay không."
+          - id: D
+            answer: "Cập nhật OpenAPI title mà không chạy verification"
+            explanation: "Sai: Sửa tiêu đề tài liệu OpenAPI không kiểm chứng hành vi thực thi của provider với các hợp đồng đã cam kết."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Tiến hóa hợp đồng, Webhook CI và Message Contract"
+    questions:
+      - index: 0
+        question: "Với hợp đồng response JSON, thêm field tùy chọn thường có hệ quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể tương thích nếu consumer không cần field mới"
+            explanation: "Đúng: Trong Pact, mặc định response matcher cho phép có thêm thuộc tính ngoài danh sách consumer mong đợi, nên thêm field mới thường tương thích ngược."
+          - id: B
+            answer: "Luôn phá vỡ mọi consumer dù không ai đọc field mới"
+            explanation: "Sai: Theo nguyên tắc tolerant reader trong Pact, các field bổ sung không làm vỡ hợp đồng hiện có của consumer."
+          - id: C
+            answer: "Luôn khiến Pact Broker xóa kết quả verification cũ"
+            explanation: "Sai: Việc thêm field không tự động xóa lịch sử kết quả verification trên Broker."
+          - id: D
+            answer: "Tự động thay đổi HTTP method trên toàn bộ endpoint"
+            explanation: "Sai: Thêm một thuộc tính vào JSON body không làm thay đổi HTTP method của endpoint."
+        correctAnswerId: A
+      - index: 1
+        question: "Đổi tên field JSON bắt buộc mà consumer đang dùng gây rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer có thể không đọc được dữ liệu như hợp đồng"
+            explanation: "Đúng: Đổi tên key JSON bắt buộc làm provider verification fail và khiến consumer đang chờ tên cũ đọc thiếu dữ liệu hoặc lỗi deserialize."
+          - id: B
+            answer: "Provider tự chèn lại tên cũ khi trả response HTTP"
+            explanation: "Sai: Provider không tự động giữ tên cũ trừ khi lập trình viên chủ động duy trì cả hai trường trong giai đoạn chuyển tiếp."
+          - id: C
+            answer: "Pact tự sửa mã nguồn Java của consumer đã triển khai"
+            explanation: "Sai: Pact là công cụ kiểm thử hợp đồng, không can thiệp sửa mã nguồn của dịch vụ đã triển khai."
+          - id: D
+            answer: "Gateway tự đổi tên JSON key trong mọi response"
+            explanation: "Sai: API gateway thông thường không tự suy đoán và viết lại tên key bên trong payload JSON."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi provider có trạng thái dữ liệu không tồn tại, nên mô tả tương tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mô tả request thành công và bỏ các tình huống không có dữ liệu"
+            explanation: "Sai: Bỏ qua ca không tìm thấy dữ liệu khiến hợp đồng xử lý lỗi (như 404 và body lỗi) không được xác minh giữa hai bên."
+          - id: B
+            answer: "Mock timeout thay cho mọi phản hồi lỗi nghiệp vụ"
+            explanation: "Sai: Timeout là lỗi mạng/độ trễ hạ tầng, không mô tả đúng phản hồi nghiệp vụ khi không có bản ghi."
+          - id: C
+            answer: "Request tương ứng và response lỗi như HTTP 404"
+            explanation: "Đúng: Khai báo một tương tác riêng kèm provider state dữ liệu không tồn tại, mô tả request và phản hồi 404 cùng cấu trúc lỗi để hai bên thống nhất cách xử lý."
+          - id: D
+            answer: "Kiểm tra log database mà không cần phản hồi HTTP"
+            explanation: "Sai: Consumer chỉ nhận phản hồi HTTP từ provider chứ không đọc log database."
+        correctAnswerId: C
+      - index: 3
+        question: "Vì sao không nên khóa cứng timestamp biến đổi vào kỳ vọng contract?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm Pact không thể kiểm tra các field JSON số nguyên"
+            explanation: "Sai: Pact vẫn kiểm tra các trường số nguyên độc lập bình thường."
+          - id: B
+            answer: "Làm test mong manh khi provider trả thời điểm mới"
+            explanation: "Đúng: Giá trị thời gian thực thay đổi theo mỗi lần thực thi; nếu so khớp chuỗi chính xác từng mili-giây sẽ khiến provider verification fail liên tục."
+          - id: C
+            answer: "Làm provider luôn ghi đè timezone của mọi consumer"
+            explanation: "Sai: Khóa cứng giá trị mẫu trong pact không làm thay đổi cấu hình timezone của provider."
+          - id: D
+            answer: "Làm test mất khả năng xác minh HTTP status code"
+            explanation: "Sai: HTTP status code vẫn được kiểm tra riêng biệt với định dạng trường timestamp."
+        correctAnswerId: B
+      - index: 4
+        question: "Pact dùng matching rule cho một field số nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay phần verify provider bằng phép đo tốc độ xử lý"
+            explanation: "Sai: Matching rule chỉ quy định cách so khớp dữ liệu trong verification, không phải đo hiệu năng."
+          - id: B
+            answer: "Bỏ kiểm tra field đó khỏi response mặc định"
+            explanation: "Sai: Dùng matcher vẫn bắt buộc field tồn tại và thỏa kiểu/điều kiện (như integer, decimal hoặc regex) chứ không bỏ qua."
+          - id: C
+            answer: "Ép provider sinh đúng số thứ tự của request"
+            explanation: "Sai: Matching rule nới lỏng so khớp theo kiểu hoặc mẫu thay vì ép cứng một số cố định."
+          - id: D
+            answer: "Kiểm kiểu hoặc điều kiện thay vì giá trị cố định"
+            explanation: "Đúng: Matcher cho phép consumer kiểm tra trường số phải là integer/decimal hoặc khớp regex hợp lệ mà không phụ thuộc con số ví dụ cụ thể."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong luồng CI, webhook của Pact Broker có thể hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự sửa lỗi tương thích API trong source code Java"
+            explanation: "Sai: Webhook chỉ gửi sự kiện kích hoạt pipeline CI chứ không tự động sửa code."
+          - id: B
+            answer: "Khởi tạo database production cho mỗi consumer mới"
+            explanation: "Sai: Pact Broker webhook phục vụ kích hoạt kiểm thử hợp đồng, không cấp phát database production."
+          - id: C
+            answer: "Tự cấp quyền admin cho mọi thành viên release"
+            explanation: "Sai: Webhook không liên quan tới quản lý phân quyền người dùng."
+          - id: D
+            answer: "Kích hoạt verify khi hợp đồng Pact được cập nhật"
+            explanation: "Đúng: Khi consumer publish một nội dung pact mới hoặc thay đổi, webhook gọi CI của provider chạy ngay job verification và cập nhật kết quả lại Broker."
+        correctAnswerId: D
+      - index: 6
+        question: "Kiểm thử hợp đồng message/event khác HTTP ở đối tượng được kiểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Status code của HTTP gateway trung gian"
+            explanation: "Sai: Giao tiếp qua message broker (Kafka, RabbitMQ) không dùng HTTP status code của gateway."
+          - id: B
+            answer: "Class exception nội bộ của Java publisher"
+            explanation: "Sai: Hợp đồng message kiểm tra dữ liệu trao đổi công khai trên kênh thông điệp, không kiểm tra lớp ngoại lệ nội bộ."
+          - id: C
+            answer: "Payload và metadata của message mà bên nhận sử dụng"
+            explanation: "Đúng: Với asynchronous message pact, hợp đồng tập trung xác minh cấu trúc payload và metadata (headers, content type, topic) giữa publisher và listener."
+          - id: D
+            answer: "Thời gian giữ kết nối TCP giữa hai service"
+            explanation: "Sai: Tham số kết nối mạng TCP nằm ở tầng hạ tầng vận chuyển chứ không thuộc hợp đồng nội dung message."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "Spring Cloud Contract, Stub và Tích hợp CI/CD"
+    questions:
+      - index: 0
+        question: "Trong Spring Cloud Contract, bản hợp đồng thường mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phương thức getter của mọi entity trong database"
+            explanation: "Sai: Contract mô tả giao tiếp API/message ở biên dịch vụ, không mô tả các entity JPA bên trong."
+          - id: B
+            answer: "Thứ tự build tất cả service trong một hệ thống"
+            explanation: "Sai: Thứ tự build được cấu hình trong Maven/Gradle hoặc CI pipeline, không phải nội dung của file contract DSL."
+          - id: C
+            answer: "Đầu vào yêu cầu và đầu ra mong đợi của provider"
+            explanation: "Đúng: File contract (Groovy/YAML/Kotlin DSL) định nghĩa phần `request` (hoặc `input` message) và `response` (hoặc `outputMessage`) mong đợi từ provider."
+          - id: D
+            answer: "Số thread tối đa của ứng dụng khi phát tải"
+            explanation: "Sai: Cấu hình thread pool là thông số hiệu năng runtime, không thuộc định nghĩa hợp đồng Spring Cloud Contract."
+        correctAnswerId: C
+      - index: 1
+        question: "Spring Cloud Contract có thể sinh loại kiểm thử nào cho provider?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Benchmark JMH đo tốc độ từng phương thức nội bộ"
+            explanation: "Sai: Spring Cloud Contract không sinh benchmark JMH để đo hiệu năng vi mô."
+          - id: B
+            answer: "Test xác minh provider thực thi đúng contract"
+            explanation: "Đúng: Plugin Spring Cloud Contract Verifier tự động sinh các lớp JUnit/MockMvc/RestAssured test dựa trên contract để kiểm tra controller hoặc message producer của provider."
+          - id: C
+            answer: "Kiểm thử trình duyệt tự sinh cho mọi màn hình UI"
+            explanation: "Sai: Công cụ này kiểm thử API và messaging ở tầng backend, không sinh UI browser test."
+          - id: D
+            answer: "Migration SQL tự sinh theo schema của database"
+            explanation: "Sai: Migration SQL do công cụ như Flyway/Liquibase quản lý, không phải sản phẩm của Spring Cloud Contract."
+        correctAnswerId: B
+      - index: 2
+        question: "Stub của Spring Cloud Contract có ích gì với consumer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay provider production trong tất cả request thật"
+            explanation: "Sai: Stub Runner chỉ dùng trong môi trường test của consumer, không thay thế provider ở production."
+          - id: B
+            answer: "Chứng minh provider hiện tại đã vượt mọi test khi stub chạy"
+            explanation: "Sai: Stub chỉ mô phỏng theo file contract đã đóng gói thành artifact; nó không tự kiểm chứng mã nguồn mới của provider nếu provider chưa chạy verifier."
+          - id: C
+            answer: "Mô phỏng hành vi provider để consumer test độc lập"
+            explanation: "Đúng: Stub Runner nạp artifact `-stubs.jar` (dựa trên WireMock) để giả lập đúng các hợp đồng đã xác minh, giúp consumer chạy integration test không cần dựng provider thật."
+          - id: D
+            answer: "Tự lưu tất cả giao dịch HTTP vào database của consumer"
+            explanation: "Sai: Stub chỉ phục vụ trả về response giả lập theo hợp đồng, không ghi nhật ký giao dịch vào database consumer."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu consumer test dùng stub thuộc phiên bản provider đã cũ, nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Test tự cập nhật stub mới nhất bất kể cấu hình version"
+            explanation: "Sai: Nếu cấu hình cố định phiên bản stub cũ, Maven/Stub Runner sẽ tiếp tục dùng đúng artifact cũ đó."
+          - id: B
+            answer: "Test pass dù hợp đồng provider hiện tại đã thay đổi"
+            explanation: "Đúng: Stub cũ phản ánh hành vi lỗi thời, tạo ra kết quả xanh giả ở consumer trong khi tích hợp thực tế với provider mới sẽ thất bại."
+          - id: C
+            answer: "Provider hiện tại sẽ tự chỉnh response để giống stub cũ"
+            explanation: "Sai: Mã nguồn provider không tự thay đổi theo stub cũ đang nằm trong test của consumer."
+          - id: D
+            answer: "Pact Broker sẽ chạy lại toàn bộ unit test ở consumer"
+            explanation: "Sai: Pact Broker không quản lý việc chạy lại unit test bên trong Spring Cloud Contract stub."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi dùng Spring Cloud Contract, vì sao cần chạy test sinh ra trên provider thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để thay toàn bộ kiểm thử unit trước khi merge code"
+            explanation: "Sai: Contract test sinh ra chỉ kiểm tra ranh giới hợp đồng, không thay thế unit test cho các nhánh logic nghiệp vụ chi tiết bên trong."
+          - id: B
+            answer: "Để đo CPU của provider dưới mọi mức tải đồng thời"
+            explanation: "Sai: Các test sinh ra kiểm tra tính đúng đắn chức năng theo hợp đồng chứ không đo tải CPU."
+          - id: C
+            answer: "Để xác nhận implementation thực đáp ứng contract"
+            explanation: "Đúng: Chạy các bài test tự sinh trên provider bảo đảm rằng mã nguồn thực tế thực sự tuân thủ contract trước khi xuất bản `-stubs.jar` cho consumer dùng."
+          - id: D
+            answer: "Để loại bỏ mọi nhu cầu tích hợp service thật sau này"
+            explanation: "Sai: Các kiểm thử tích hợp hoặc E2E ở mức luồng nghiệp vụ vẫn cần thiết dù contract test đã đạt."
+        correctAnswerId: C
+      - index: 5
+        question: "Hợp đồng consumer/provider có thể thay thế hoàn toàn E2E test không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, vì kiểm tra pact đồng nghĩa test đầy đủ hệ thống"
+            explanation: "Sai: Contract test chỉ xác minh từng cặp giao tiếp tách biệt, không kiểm tra toàn bộ hành trình người dùng qua nhiều dịch vụ."
+          - id: B
+            answer: "Có, vì pact cũng đo tải và toàn bộ security policy"
+            explanation: "Sai: Pact không thay thế kiểm thử hiệu năng hay kiểm thử bảo mật toàn hệ thống."
+          - id: C
+            answer: "Có, vì mock provider luôn có đúng trạng thái production"
+            explanation: "Sai: Mock chỉ mô phỏng từng tương tác rời rạc theo kịch bản định nghĩa sẵn chứ không tái tạo hạ tầng production."
+          - id: D
+            answer: "Không, hợp đồng không bao quát mọi luồng tích hợp thực"
+            explanation: "Đúng: Contract test chỉ đảm bảo các dịch vụ nói cùng một ngôn ngữ giao tiếp; vẫn cần một tập gọn E2E/integration test để kiểm chứng luồng nghiệp vụ xuyên suốt và hạ tầng thực."
+        correctAnswerId: D
+      - index: 6
+        question: "Quy trình CI hợp lý khi consumer thay đổi yêu cầu API là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đẩy mã consumer lên kho lưu trữ và bỏ qua verification của provider"
+            explanation: "Sai: Bỏ qua verification ở provider khiến không ai phát hiện nếu provider chưa hỗ trợ yêu cầu mới của consumer."
+          - id: B
+            answer: "Publish pact mới lên broker mà không chạy các bài consumer test"
+            explanation: "Sai: Không chạy consumer test thì không sinh ra và không kiểm chứng được bản pact mới khớp với mã nguồn consumer."
+          - id: C
+            answer: "Thay đổi tag release rồi coi tương thích đã được xác nhận"
+            explanation: "Sai: Gắn tag chỉ là nhãn phiên bản; thiếu bước chạy verification thực tế thì tương thích vẫn chưa được chứng minh."
+          - id: D
+            answer: "Chạy consumer test, publish pact và verify provider"
+            explanation: "Đúng: Consumer chạy test để sinh pact mới và publish lên Broker, kích hoạt verification ở phía provider, rồi kiểm tra `can-i-deploy` trước khi phát hành."
+        correctAnswerId: D

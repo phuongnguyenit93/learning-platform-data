@@ -1,0 +1,298 @@
+quiz:
+  - groupID: 1
+    groupName: "Chỉ số hiệu năng và các loại kiểm thử tải"
+    questions:
+      - index: 0
+        question: "Báo cáo latency ghi p95 = 800 ms; cách hiểu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trung bình mọi yêu cầu có thời gian đáp ứng đúng 800 ms"
+            explanation: "Sai. p95 là phân vị thứ 95 chứ không phải giá trị trung bình cộng (mean); giá trị trung bình thường khác p95 và bị kéo lệch bởi các đuôi rất chậm."
+          - id: "B"
+            answer: "Khoảng 95% yêu cầu có độ trễ không quá 800 ms"
+            explanation: "Đúng. Phân vị thứ 95 (p95) = 800 ms nghĩa là 95% số request đo được hoàn tất trong thời gian từ 800 ms trở xuống, chỉ 5% chậm nhất vượt mốc này."
+          - id: "C"
+            answer: "Khoảng 95% yêu cầu mất thời gian nhiều hơn 800 ms"
+            explanation: "Sai. Đây là cách hiểu bị đảo ngược; chỉ có 5% yêu cầu chậm nhất có độ trễ lớn hơn hoặc bằng 800 ms."
+          - id: "D"
+            answer: "Thời gian của mọi yêu cầu đều nhỏ hơn 800 ms"
+            explanation: "Sai. Mọi yêu cầu nằm dưới một ngưỡng là giá trị cực đại (max/p100), còn p95 vẫn còn 5% request chậm hơn 800 ms."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong kiểm thử hiệu năng, throughput thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số user đã đăng ký tài khoản trong hệ thống"
+            explanation: "Sai. Tổng số tài khoản lưu trong cơ sở dữ liệu là quy mô dữ liệu tĩnh chứ không phải tốc độ xử lý tải của hệ thống."
+          - id: "B"
+            answer: "Mức dùng CPU trung bình khi không có request"
+            explanation: "Sai. Mức CPU lúc nhàn rỗi là chỉ số tài nguyên nền (baseline resource utilization), không phải throughput."
+          - id: "C"
+            answer: "Độ trễ lớn nhất của một request trong quá trình đo"
+            explanation: "Sai. Độ trễ lớn nhất là chỉ số latency cực đại (max latency), phản ánh thời gian đáp ứng chứ không phải lưu lượng hoàn tất."
+          - id: "D"
+            answer: "Số thao tác hoàn tất trên một đơn vị thời gian"
+            explanation: "Đúng. Throughput đo năng lực thông lượng thực tế của hệ thống, thường biểu thị bằng số request, transaction hoặc bản ghi xử lý xong mỗi giây (RPS/TPS)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Thêm tải khiến latency tăng nhưng throughput gần như không đổi; suy luận nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể hệ thống đã tiến gần giới hạn năng lực xử lý"
+            explanation: "Đúng. Khi hệ thống chạm điểm bão hòa (saturation), thêm yêu cầu mới không tăng được số tác vụ xong mỗi giây mà chỉ làm hàng đợi dài ra, khiến latency tăng vọt."
+          - id: "B"
+            answer: "Tỷ lệ lỗi chắc chắn đã giảm theo số request"
+            explanation: "Sai. Khi tiến gần bão hòa và hàng đợi phình to, tỷ lệ timeout và lỗi thường có xu hướng giữ nguyên hoặc tăng lên chứ không giảm."
+          - id: "C"
+            answer: "Độ trễ tăng chứng tỏ hệ thống tự động mở rộng tốt"
+            explanation: "Sai. Nếu mở rộng (auto-scaling) đáp ứng kịp thời thì throughput phải tăng theo tải trong khi latency ổn định."
+          - id: "D"
+            answer: "Throughput không đổi chứng minh chưa phát sinh hàng đợi"
+            explanation: "Sai. Chính vì đã phát sinh hàng đợi chờ xử lý tại nút thắt nên latency mới tăng trong lúc thông lượng đi ngang."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Load test ở mức tải dự kiến nhằm trả lời câu hỏi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hệ thống đáp ứng chỉ tiêu chất lượng ở tải kỳ vọng?"
+            explanation: "Đúng. Load test mô phỏng lưu lượng bình thường hoặc giờ cao điểm dự kiến (SLO/SLA) để kiểm chứng latency, throughput và tỷ lệ lỗi có đạt ngưỡng cho phép hay không."
+          - id: "B"
+            answer: "Khi nào hệ thống hoàn toàn ngừng phản hồi dưới tải cực đại?"
+            explanation: "Sai. Tìm điểm gãy (breaking point) khi đẩy tải vượt xa mức dự kiến là mục tiêu của stress test."
+          - id: "C"
+            answer: "Bộ nhớ rò rỉ thế nào sau nhiều ngày liên tục?"
+            explanation: "Sai. Theo dõi rò rỉ tài nguyên và suy giảm hiệu năng dài hạn thuộc mục tiêu của soak/endurance test."
+          - id: "D"
+            answer: "Phản ứng tức thời ra sao khi lưu lượng tăng đột biến?"
+            explanation: "Sai. Kiểm tra cú sốc lưu lượng tăng vọt trong thời gian cực ngắn là mục tiêu của spike test."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một spike test được thiết kế chủ yếu để quan sát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian chạy unit test của một method không có I/O"
+            explanation: "Sai. Đo tốc độ một method thuần trong bộ nhớ là micro-benchmarking, không phải spike test hệ thống."
+          - id: "B"
+            answer: "Chi phí duy trì một virtual user khi không gửi request"
+            explanation: "Sai. Mức tiêu tốn bộ nhớ của virtual user nhàn rỗi chỉ liên quan đến cấu hình máy phát tải."
+          - id: "C"
+            answer: "Độ ổn định khi lưu lượng tăng đột biến"
+            explanation: "Đúng. Spike test tạo cú tăng tải đột ngột (như flash sale hoặc mở bán vé) để quan sát auto-scaling, rate limiter, connection pool, tỷ lệ lỗi và khả năng tự phục hồi sau đỉnh tải."
+          - id: "D"
+            answer: "Rò rỉ bộ nhớ sau nhiều giờ chạy tại tải ổn định"
+            explanation: "Sai. Chạy bền nhiều giờ ở tải đều để tìm memory leak là soak test, không phải spike test."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Soak test khác bài đo ngắn ở mục tiêu nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đo thời gian khởi động của công cụ phát tải"
+            explanation: "Sai. Thời gian khởi động công cụ phát tải không phản ánh độ bền vận hành của hệ thống đích."
+          - id: "B"
+            answer: "Duy trì tải lâu để lộ rò rỉ và suy giảm dần"
+            explanation: "Đúng. Soak (endurance) test giữ tải liên tục trong nhiều giờ hoặc nhiều ngày để phát hiện vấn đề tích lũy theo thời gian như memory leak, cạn connection pool, đầy ổ đĩa log hoặc phân mảnh GC."
+          - id: "C"
+            answer: "Dồn mọi user vào một giây để tạo đỉnh rất cao"
+            explanation: "Sai. Tạo xung tải cực đại trong thời gian rất ngắn là đặc trưng của spike test."
+          - id: "D"
+            answer: "Đổi tất cả request thành truy vấn read-only"
+            explanation: "Sai. Soak test vẫn phải giữ đúng hỗn hợp đọc/ghi thực tế (nhất là thao tác ghi, tạo cache, sinh log) mới làm lộ suy giảm dần."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Thiết kế kịch bản, dữ liệu thử và thu thập số liệu"
+    questions:
+      - index: 0
+        question: "Muốn mô phỏng hành vi người dùng thật, kịch bản phát tải nên dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ một API GET với payload nhỏ cho toàn bộ lượt"
+            explanation: "Sai. Bắn lặp duy nhất một API GET nhẹ sẽ làm cache hit 100% và bỏ sót chi phí ghi DB, khóa bản ghi hoặc xử lý payload lớn ngoài thực tế."
+          - id: "B"
+            answer: "Mọi user luôn gửi request cùng một mili giây"
+            explanation: "Sai. Ép tất cả user đồng bộ cứng vào cùng 1 ms tạo xung giả tạo không phản ánh phân bố ngẫu nhiên (think time, pacing) của người dùng thật trừ trường hợp kiểm tra kịch bản đếm ngược cụ thể."
+          - id: "C"
+            answer: "Chỉ số thread tối đa của máy phát tải"
+            explanation: "Sai. Số thread của máy phát tải là giới hạn công cụ, không phải mô hình lưu lượng nghiệp vụ của người dùng."
+          - id: "D"
+            answer: "Tỷ lệ tác vụ, cỡ dữ liệu và nhịp thao tác"
+            explanation: "Đúng. Mô hình tải sát thực tế (workload model) cần phản ánh đúng tỷ trọng giữa các luồng đọc/tìm kiếm/đặt hàng, kích thước dữ liệu và khoảng nghỉ thao tác (think time / arrival rate)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Chỉ cấu hình 100 virtual users đã đủ xác định throughput hay chưa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đủ; mỗi virtual user luôn phát một request mỗi giây"
+            explanation: "Sai. Một virtual user chỉ gửi request tiếp theo sau khi nhận xong phản hồi của request trước (trừ mô hình open-loop) và chờ hết think time, nên tốc độ phát phụ thuộc rất mạnh vào latency và cấu hình nghỉ."
+          - id: "B"
+            answer: "Chưa; cần chia 100 virtual users lên 100 máy phát tải riêng"
+            explanation: "Sai. Số lượng máy phát tải chỉ nhằm tránh nghẽn máy phát tải; vấn đề thiếu thông tin nằm ở nhịp phát request và thời gian xử lý."
+          - id: "C"
+            answer: "Chưa; còn tùy nhịp yêu cầu và thời gian xử lý"
+            explanation: "Đúng. Theo định luật Little (Concurrency = Throughput * Response Time + Think Time), cùng 100 virtual users nhưng think time hoặc response time khác nhau sẽ cho throughput hoàn toàn khác nhau."
+          - id: "D"
+            answer: "Đủ; throughput bằng đúng số connection đang mở"
+            explanation: "Sai. Số kết nối TCP đang mở (concurrency) là đại lượng tức thời, không bằng số request hoàn tất mỗi giây (throughput)."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao cần đo CPU, RAM và I/O đồng thời với latency khi phát tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Liên hệ độ trễ với điểm nghẽn tài nguyên"
+            explanation: "Đúng. Kết hợp chỉ số phía client (latency, throughput, error) với telemetry hệ thống (CPU, RAM/GC, disk I/O, network, DB pool) giúp xác định chính xác vì sao độ trễ tăng và tài nguyên nào bị bão hòa trước."
+          - id: "B"
+            answer: "Loại bỏ nhu cầu đo throughput của hệ thống"
+            explanation: "Sai. Tài nguyên phần cứng không thay thế cho throughput nghiệp vụ vì một hệ thống có thể CPU thấp nhưng vẫn nghẽn khóa DB làm throughput tụt."
+          - id: "C"
+            answer: "Suy ra mọi lỗi đều đến từ thiếu bộ nhớ"
+            explanation: "Sai. Lỗi dưới tải có thể bắt nguồn từ CPU, băng thông mạng, deadlock, cạn thread pool hay giới hạn I/O chứ không chỉ thiếu RAM."
+          - id: "D"
+            answer: "Thay thế hoàn toàn việc thống kê tỷ lệ lỗi"
+            explanation: "Sai. Máy chủ có thể dùng CPU/RAM rất ổn định nhưng vẫn trả 500 hoặc timeout do lỗi cấu hình hoặc giới hạn kết nối ngoài, nên vẫn phải đo error rate."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Vì sao nên nhìn p99 ngoài giá trị latency trung bình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "p99 luôn bằng median nếu lượng request đủ lớn"
+            explanation: "Sai. Phân bố latency web thực tế thường lệch phải mạnh (long-tail), nên p99 thường lớn hơn rất nhiều so với median (p50)."
+          - id: "B"
+            answer: "p99 là tổng thời gian xử lý của mọi request"
+            explanation: "Sai. p99 là giá trị ngưỡng tại phân vị 99%, không phải phép cộng dồn tổng thời gian."
+          - id: "C"
+            answer: "p99 giúp phát hiện đuôi chậm bị trung bình che lấp"
+            explanation: "Đúng. Giá trị trung bình dễ che mất 1% lượt gọi bị chậm bất thường (tail latency do GC pause, lock contention hoặc cold query), vốn ảnh hưởng nghiêm trọng đến người dùng ở các chuỗi gọi nhiều dịch vụ."
+          - id: "D"
+            answer: "p99 đo tỷ lệ lỗi HTTP chứ không phải thời gian"
+            explanation: "Sai. p99 vẫn là chỉ số thời gian đáp ứng (ms/s), không phải tỷ lệ phần trăm mã lỗi HTTP."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi đánh giá error rate dưới tải, cách tính nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy số user ảo chia cho số luồng xử lý của server"
+            explanation: "Sai. Tỷ lệ giữa virtual user và worker thread không cho biết bao nhiêu request bị thất bại thực sự."
+          - id: "B"
+            answer: "Lấy yêu cầu lỗi và timeout chia cho tổng yêu cầu"
+            explanation: "Đúng. Cần gộp đầy đủ phản hồi HTTP 4xx/5xx ngoài dự kiến, lỗi assertion nội dung, lỗi kết nối mạng và timeout chia cho tổng số request đã phát để không bỏ sót sự cố ẩn."
+          - id: "C"
+            answer: "Chỉ đếm lỗi có stack trace trong log ứng dụng"
+            explanation: "Sai. Nhiều lỗi như bị load balancer từ chối (502/503), rớt kết nối hoặc timeout phía client không hề ghi stack trace trong log ứng dụng."
+          - id: "D"
+            answer: "Chỉ lấy số phản hồi 500 mà bỏ lỗi mạng và timeout"
+            explanation: "Sai. Bỏ qua timeout và lỗi socket sẽ làm báo cáo error rate thấp giả tạo khi hệ thống thực chất đang nghẽn cổ chai."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Dữ liệu thử cho performance test cần có đặc điểm nào để kết quả đáng tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DB luôn rỗng nên chỉ mục không phải hoạt động"
+            explanation: "Sai. Bảng rỗng hoặc quá ít dòng khiến DB quét rất nhanh trong RAM và che giấu toàn bộ vấn đề thiếu index hoặc câu query chậm trên dữ liệu lớn."
+          - id: "B"
+            answer: "Dữ liệu đại diện về kích thước và phân phối khóa"
+            explanation: "Đúng. Dung lượng bảng, kích thước payload và độ phân tán/lệch khóa (cardinality & skew) sát thực tế giúp hành vi cache, index, phân trang và lock phản ánh đúng môi trường thật."
+          - id: "C"
+            answer: "Cùng một khóa duy nhất để mọi request dùng chung"
+            explanation: "Sai. Dùng một khóa duy nhất làm tỷ lệ cache hit cao bất thường ở luồng đọc hoặc gây nghẽn lock giả tạo ở luồng ghi so với thực tế đa dạng người dùng."
+          - id: "D"
+            answer: "Mọi payload chỉ có một field để phản hồi nhanh"
+            explanation: "Sai. Payload quá nhỏ làm giảm giả tạo chi phí serialize/deserialize JSON, truyền mạng và bộ nhớ đệm."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Warm-up, phân tích nút thắt và kiểm chứng lặp lại"
+    questions:
+      - index: 0
+        question: "Trước khi đo giai đoạn steady state trên Java, warm-up có ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt garbage collector để giảm biến động của kết quả"
+            explanation: "Sai. Warm-up không tắt GC; ngược lại nó giúp kích hoạt nạp lớp, biên dịch JIT và ổn định vùng nhớ trước khi bắt đầu tính số liệu chính."
+          - id: "B"
+            answer: "Buộc mọi request tiếp theo bỏ qua bước xác thực"
+            explanation: "Sai. Warm-up vẫn chạy qua đầy đủ luồng nghiệp vụ và bảo mật của hệ thống, không bỏ qua xác thực."
+          - id: "C"
+            answer: "Biến tất cả lần chạy thành cùng một kết quả latency"
+            explanation: "Sai. Độ trễ vẫn có dao động tự nhiên do mạng, hệ điều hành và GC; warm-up chỉ loại bỏ nhiễu khởi động ban đầu (cold start)."
+          - id: "D"
+            answer: "Để JIT và cache ổn định trước khi đo"
+            explanation: "Đúng. Trên JVM, các request đầu tiên tốn thêm thời gian nạp class, biên dịch bytecode bởi JIT compiler, mở connection pool và làm nóng cache; tách pha warm-up giúp số liệu steady state phản ánh đúng năng lực vận hành ổn định."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để kiểm chứng một tối ưu SQL làm latency tốt hơn, cách so sánh nào đáng tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tải, môi trường và cách đo giống nhau trước-sau"
+            explanation: "Đúng. Kiểm chứng tối ưu hiệu năng yêu cầu kiểm soát biến (controlled comparison): giữ nguyên phần cứng, tập dữ liệu, kịch bản tải, thời gian warm-up và phương pháp đo, chỉ thay đổi đúng phần tối ưu SQL."
+          - id: "B"
+            answer: "Chỉ so số request giữa các lần có dữ liệu khác nhau"
+            explanation: "Sai. Khác dữ liệu hoặc khác số lượng request làm mất tính công bằng giữa hai lần đo (apple-to-orange comparison)."
+          - id: "C"
+            answer: "Chỉ đo lần chạy nhanh nhất rồi loại mọi kết quả còn lại"
+            explanation: "Sai. Chọn một điểm chạy nhanh nhất (cherry-picking) bỏ qua độ ổn định phân bố p95/p99 và dễ do cache ngẫu nhiên."
+          - id: "D"
+            answer: "Tăng cả sức mạnh máy chủ và số client ở lần đo sau"
+            explanation: "Sai. Thay đổi đồng thời cấu hình phần cứng lẫn tải khiến không thể tách biệt phần cải thiện nào đến từ câu SQL."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Máy phát tải đạt 100% CPU trong khi server còn rảnh; điều này gợi ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần quan sát gì ngoài latency của server"
+            explanation: "Sai. Nếu không giám sát tài nguyên của chính máy phát tải (load generator), nhóm rất dễ đọc sai số liệu hiệu năng của server."
+          - id: "B"
+            answer: "Server chắc chắn đã đạt công suất xử lý cực đại"
+            explanation: "Sai. Server vẫn còn rảnh tài nguyên cho thấy nó chưa chạm ngưỡng tối đa; điểm nghẽn đang nằm ở phía phát tải."
+          - id: "C"
+            answer: "Máy phát tải có thể giới hạn kết quả đo"
+            explanation: "Đúng. Khi load generator chạm 100% CPU (hoặc cạn port/băng thông), nó không phát kịp tốc độ tải mong muốn và làm sai lệch luôn cả số đo latency phía client (coordinated omission), cần nâng cấp hoặc phân tán nhiều máy phát tải."
+          - id: "D"
+            answer: "Database chắc chắn đã bị khóa toàn bộ các bảng"
+            explanation: "Sai. CPU máy phát tải chạm trần không chứng minh database phía server bị khóa bảng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi tải tăng, DB lock wait và latency cùng tăng, nên điều tra gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng thread ứng dụng mà không xem thời gian chờ SQL"
+            explanation: "Sai. Tăng thêm thread ứng dụng chỉ tạo thêm nhiều truy vấn xếp hàng chờ cùng một lock trong DB, làm tranh chấp nặng hơn."
+          - id: "B"
+            answer: "Bỏ hết timeout để request có thể chờ vô hạn"
+            explanation: "Sai. Bỏ timeout khiến các kết nối bị treo vô hạn và làm sập dây chuyền toàn bộ connection pool."
+          - id: "C"
+            answer: "Giảm số assertion của unit test để hạ độ trễ"
+            explanation: "Sai. Unit test chạy lúc build/CI, hoàn toàn không ảnh hưởng tới tranh chấp khóa DB khi hệ thống chạy tải."
+          - id: "D"
+            answer: "Rà query, transaction và tranh chấp khóa"
+            explanation: "Đúng. Khi DB lock wait tăng song hành cùng latency, cần kiểm tra phạm vi transaction quá dài, truy vấn thiếu index dẫn đến khóa diện rộng, hoặc cập nhật đồng thời vào cùng bản ghi nóng (hot row)."
+        correctAnswerId: "D"

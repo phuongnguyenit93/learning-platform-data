@@ -1,0 +1,997 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, thành phần UML và tách hai chiều biến thể"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu của mẫu Bridge khi một hệ thống có hai chiều thay đổi độc lập như thế nào?"
+        knowledge: "Cần nắm bản chất mẫu cấu trúc Bridge: tách biệt phần trừu tượng (Abstraction) khỏi phần triển khai (Implementation) thành hai cây phân cấp độc lập liên kết qua composition, giúp mỗi chiều mở rộng riêng lẻ mà không tạo phụ thuộc chéo hay bùng nổ lớp con."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Mục tiêu của **Bridge Pattern** là tách phần trừu tượng cấp cao (**Abstraction**) khỏi phần triển khai kỹ thuật bên dưới (**Implementation**) thành hai cây phân cấp độc lập, kết nối với nhau bằng **composition** thay vì kế thừa, để mỗi chiều có thể tiến hóa và mở rộng riêng lẻ mà không làm bùng nổ số lượng lớp con.
+
+          **2. Phân tích cơ chế & nguyên lý thiết kế:**
+          - Khi một thực thể vừa thay đổi theo chiều khái niệm/nghiệp vụ (trục A) vừa thay đổi theo chiều nền tảng/cách thực thi (trục B), việc gộp chung bằng kế thừa sẽ trói chặt hai chiều vào một cây phân cấp duy nhất.
+          - Bridge phá vỡ sự gắn kết chặt đó bằng cách để `Abstraction` giữ một tham chiếu tới giao diện `Implementor` và ủy quyền các thao tác nền tảng qua tham chiếu này. Nhờ vậy, thêm biến thể ở trục A không cần chạm vào trục B và ngược lại.
+
+          **3. Minh họa ngữ cảnh thực tế:**
+          Chẳng hạn hệ thống điều khiển từ xa (`RemoteControl` -> `BasicRemote`, `AdvancedRemote`) cần làm việc với nhiều loại thiết bị (`Device` -> `TV`, `Radio`). Thay vì tạo `BasicTVRemote`, `AdvancedTVRemote`, `BasicRadioRemote`, `AdvancedRadioRemote`, ta tách cây phân cấp điều khiển giữ tham chiếu tới interface `Device`, giúp mở rộng thêm `Projector` hay `VoiceRemote` hoàn toàn độc lập.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tránh nhầm Bridge với việc chỉ tách interface cho một chiều biến đổi; Bridge chỉ thực sự phát huy giá trị khi **cả hai chiều** đều có khả năng mở rộng thành phân cấp riêng.
+          - Cần giữ ranh giới giữa giao diện cấp cao và thao tác nguyên thủy sạch sẽ để không kéo chi tiết kỹ thuật ngược lên `Abstraction`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ nhận diện sự bùng nổ lớp con khi kết hợp nhiều loại abstraction với nhiều cách triển khai ra sao?"
+        knowledge: "Cần hiểu bài toán tích Descartes khi dùng kế thừa đơn hoặc đa tầng để ghép M loại abstraction với N cách triển khai dẫn đến M×N lớp con; dấu hiệu nhận biết là mã bị nhân bản theo ma trận và khó mở rộng một chiều mà không chạm tới chiều còn lại."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Sự bùng nổ lớp con được nhận diện khi hệ thống dùng kế thừa để ghép **M loại abstraction** với **N cách triển khai**, tạo thành ma trận **M × N lớp con** tăng theo tích Descartes và kéo theo trùng lặp mã nguồn trên cả hai chiều.
+
+          **2. Dấu hiệu nhận biết trong mã nguồn:**
+          - Tên lớp con thường ghép hai yếu tố lại với nhau (ví dụ `UrgentEmailNotification`, `UrgentSmsNotification`, `ScheduledEmailNotification`, `ScheduledSmsNotification`).
+          - Cùng một logic nghiệp vụ của một abstraction bị sao chép qua nhiều lớp triển khai khác nhau, hoặc cùng một đoạn kết nối kỹ thuật bị lặp lại qua nhiều loại abstraction.
+          - Thêm 1 kênh gửi mới buộc phải tạo thêm M lớp con mới; sửa 1 quy tắc gửi khẩn cấp phải rà sửa N lớp con tương ứng.
+
+          **3. Minh họa quy mô tăng trưởng:**
+          Nếu ban đầu có 2 loại thông báo × 2 kênh gửi = 4 lớp con, nhìn còn kiểm soát được; nhưng khi lên tới 5 loại thông báo × 4 kênh gửi = 20 lớp con (chưa kể tầng trung gian), cây kế thừa trở nên cồng kềnh, khó đặt tên và dễ sai sót khi bảo trì.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nhiều nhóm cố dùng kế thừa đa tầng (chia nhánh theo kênh trước rồi chia tiếp theo loại, hoặc ngược lại), nhưng cách nào cũng vẫn giữ nguyên tích `M × N` ở tầng lá.
+          - Khi thấy mẫu đặt tên dạng `<ChiềuA><ChiềuB><Base>` xuất hiện lặp lại, đó là tín hiệu rõ ràng cần refactor sang composition (Bridge).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phân biệt vai trò Abstraction, RefinedAbstraction, Implementor và ConcreteImplementor trong một sơ đồ UML như thế nào?"
+        knowledge: "Cần phân biệt rõ 4 thành phần UML của Bridge: Abstraction giữ tham chiếu tới Implementor và định nghĩa giao diện cấp cao; RefinedAbstraction mở rộng hành vi nghiệp vụ dựa trên Abstraction; Implementor khai báo giao diện thao tác nền tảng; ConcreteImplementor cài đặt chi tiết cụ thể cho từng nền tảng hoặc nhà cung cấp."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Trong sơ đồ UML của Bridge, 4 thành phần chia thành 2 cặp nằm ở hai phía của cầu nối composition: **`Abstraction` – `RefinedAbstraction`** (phía trừu tượng cấp cao mà client gọi) và **`Implementor` – `ConcreteImplementor`** (phía triển khai kỹ thuật nền tảng).
+
+          **2. Vai trò từng thành phần trên sơ đồ:**
+          - **`Abstraction`**: Lớp trừu tượng (hoặc lớp cơ sở) định nghĩa giao diện nghiệp vụ cấp cao cho client và **giữ trường tham chiếu** (`has-a`, mũi tên association/aggregation) trỏ tới `Implementor`.
+          - **`RefinedAbstraction`**: Lớp con kế thừa `Abstraction` để mở rộng hoặc tùy biến quy trình nghiệp vụ dựa trên các thao tác mà `Implementor` cung cấp.
+          - **`Implementor`**: Interface (hoặc abstract class) khai báo các **thao tác nguyên thủy** (primitive operations); không nhất thiết phải khớp 1-1 với các phương thức cấp cao của `Abstraction`.
+          - **`ConcreteImplementor`**: Lớp cụ thể cài đặt `Implementor` cho từng nền tảng, thiết bị hoặc nhà cung cấp dịch vụ thực tế.
+
+          **3. Minh họa luồng tương tác:**
+          Client chỉ phụ thuộc vào `Abstraction`. Khi client gọi một phương thức cấp cao trên `RefinedAbstraction`, đối tượng này xử lý logic điều phối rồi gọi một hoặc nhiều phương thức nền tảng trên tham chiếu `Implementor`, tại runtime sẽ điều phối đa hình tới đúng `ConcreteImplementor`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng nhầm mũi tên kế thừa (`RefinedAbstraction` -> `Abstraction`, `ConcreteImplementor` -> `Implementor`) với đường nối **composition** từ `Abstraction` sang `Implementor`.
+          - `Implementor` chỉ nên đóng vai trò hợp đồng cấp thấp cho `Abstraction` sử dụng, tránh để client gọi trực tiếp vào `ConcreteImplementor`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ mô tả mối quan hệ giữa Abstraction và Implementor thông qua composition thay vì kế thừa như thế nào?"
+        knowledge: "Cần nắm nguyên lý 'favor composition over inheritance': Abstraction sở hữu trường tham chiếu kiểu Implementor (thường truyền qua constructor) và ủy quyền (delegate) thao tác cấp thấp sang đối tượng đó, thay thế quan hệ is-a cứng nhắc bằng quan hệ has-a linh hoạt."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Quan hệ giữa `Abstraction` và `Implementor` là quan hệ **`has-a` (composition/aggregation)** kết hợp với **ủy quyền (delegation)**: `Abstraction` giữ một trường dữ liệu kiểu `Implementor` (thường tiêm qua constructor) và chuyển các thao tác nền tảng cho trường này thực hiện thay vì kế thừa trực tiếp từ lớp triển khai.
+
+          **2. Cơ chế hoạt động so với kế thừa (`is-a`):**
+          - Với kế thừa, hành vi triển khai bị đóng cứng tại thời điểm biên dịch vào từng lớp con cụ thể; một lớp con không thể dùng chung cho nhiều backend khác nhau.
+          - Với composition, `Abstraction` chỉ biết giao diện `Implementor`, nhận thể hiện cụ thể lúc khởi tạo đối tượng. Khi một phương thức nghiệp vụ chạy, `Abstraction` điều phối luồng và gọi `implementor.primitiveOp(...)`.
+
+          **3. Minh họa bằng mã giả/Java:**
+          ```java
+          public abstract class Notification {
+              protected final MessageSender sender; // Cầu nối composition
+              protected Notification(MessageSender sender) {
+                  this.sender = sender;
+              }
+              public abstract void notifyUser(String recipient, String content);
+          }
+          ```
+          Ở đây `UrgentNotification` kế thừa `Notification`, gọi `sender.send(...)` mà không quan tâm `sender` là `EmailSender` hay `SmsSender`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Cần kiểm tra null ngay tại constructor của `Abstraction` (fail-fast) để tránh `NullPointerException` khi ủy quyền.
+          - Tránh biến trường `Implementor` thành `public` cho client truy cập tự do, vì điều đó phá vỡ tính đóng gói và khiến client phụ thuộc trực tiếp vào tầng triển khai.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế ví dụ ứng dụng có nhiều loại thông báo và nhiều kênh gửi để minh họa hai chiều biến thể ra sao?"
+        knowledge: "Cần biết cách phân tách hai trục độc lập trong bài toán thực tế: trục loại thông báo (khẩn cấp, định kỳ, xác thực) nằm ở Abstraction/RefinedAbstraction định dạng nội dung và quy tắc gửi; trục kênh gửi (Email, SMS, Push) nằm ở Implementor/ConcreteImplementor thực thi giao thức truyền tải."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta tách bài toán thành hai trục độc lập: **trục loại thông báo** (quy định mức ưu tiên, cách định dạng nội dung, quy tắc gửi) làm phân cấp `Abstraction/RefinedAbstraction`, và **trục kênh truyền tải** (Email, SMS, Push) làm phân cấp `Implementor/ConcreteImplementor`.
+
+          **2. Thiết kế chi tiết hai phân cấp:**
+          - **`Implementor` (`NotificationChannel`)**: Khai báo thao tác nguyên thủy chuẩn hóa như `deliver(Recipient target, FormattedPayload payload)`.
+          - **`ConcreteImplementor`**: `EmailChannel` (dùng SMTP/API gửi HTML), `SmsChannel` (gọi nhà mạng gửi plain text giới hạn ký tự), `PushChannel` (gửi qua FCM/APNs).
+          - **`Abstraction` (`Notification`)**: Giữ `NotificationChannel`, khai báo `send(User user, NotificationContext ctx)`.
+          - **`RefinedAbstraction`**:
+            - `UrgentAlertNotification`: Thêm tiền tố khẩn cấp, gắn cờ ưu tiên cao, có thể lặp gửi hoặc xác nhận trạng thái.
+            - `OtpVerificationNotification`: Sinh nội dung mã OTP ngắn gọn kèm thời hạn hiệu lực.
+            - `DigestNotification`: Tổng hợp nhiều mục sự kiện thành một bản tin tóm tắt trước khi gọi kênh gửi.
+
+          **3. Lợi ích khi mở rộng:**
+          Khi sản phẩm cần thêm kênh **Zalo OA** hoặc **Slack**, chỉ cần viết thêm một `ConcreteImplementor`; lập tức cả `UrgentAlertNotification`, `OtpVerificationNotification` lẫn `DigestNotification` đều gửi được qua kênh mới mà không sửa bất kỳ lớp thông báo nào.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng đặt logic đặc thù của loại thông báo (như format riêng cho OTP hay Digest) vào trong `EmailChannel` hay `SmsChannel`; hãy để `RefinedAbstraction` tạo `FormattedPayload` trung lập rồi mới giao cho kênh xử lý giao thức.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định chiều nào là abstraction và chiều nào là implementation dựa trên nhu cầu của client như thế nào?"
+        knowledge: "Cần nắm tiêu chí phân định hai chiều: chiều Abstraction là góc nhìn nghiệp vụ hoặc tập thao tác cấp cao mà client trực tiếp tương tác và gọi hàm; chiều Implementation là các biến thể kỹ thuật, nền tảng hoặc cơ chế thực thi bên dưới phục vụ cho các thao tác cấp cao đó."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Chiều **Abstraction** là chiều mà **client trực tiếp tương tác, gọi hàm và biểu đạt ý định nghiệp vụ**; chiều **Implementation** là các **biến thể kỹ thuật, nền tảng hoặc cơ chế thực thi cấp thấp** đứng sau phục vụ cho các lời gọi cấp cao đó.
+
+          **2. Bộ tiêu chí phân định khi phân tích yêu cầu:**
+          - **Ai là người khởi phát lời gọi?** Client gọi theo khái niệm gì (ví dụ: gửi cảnh báo, xuất báo cáo tài chính, vẽ hình khối) thì khái niệm đó thuộc `Abstraction`.
+          - **Mức độ trừu tượng hóa:** Chiều mang quy tắc nghiệp vụ, luồng điều phối nhiều bước nằm ở `Abstraction`; chiều thao tác với I/O, phần cứng, SDK nhà cung cấp hoặc định dạng vật lý nằm ở `Implementor`.
+          - **Hướng phụ thuộc:** Nếu thay đổi một khái niệm làm thay đổi hợp đồng public với client thì đó là `Abstraction`; nếu đổi một thư viện/nhà cung cấp mà chữ ký API phía client không nên đổi thì đó là `Implementation`.
+
+          **3. Minh họa trường hợp ranh giới dễ nhầm:**
+          Với module xuất báo cáo có 2 trục: loại báo cáo (Doanh thu, Tồn kho) và định dạng tệp (PDF, Excel). Vì nghiệp vụ gọi `revenueReport.export()`, loại báo cáo là `Abstraction` (tổng hợp dữ liệu, định nghĩa cấu trúc bảng), còn `ReportRenderer` (PDF/Excel) là `Implementor` chịu trách nhiệm vẽ tiêu đề, dòng và xuất byte.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Chọn ngược hai chiều sẽ khiến `Implementor` bị gánh logic nghiệp vụ còn `Abstraction` biến thành vỏ rỗng chỉ chuyển tiếp 1-1.
+          - Nếu cả hai chiều đều có vẻ là "dịch vụ ngang hàng", hãy xem chiều nào ổn định hơn về mặt giao tiếp với client để làm `Abstraction`.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ đưa những phương thức nào vào Implementor interface để các triển khai có thể được thay thế mà không lộ chi tiết kỹ thuật ra sao?"
+        knowledge: "Cần vận dụng nguyên tắc thiết kế giao diện tối giản ở cấp nguyên thủy (primitive operations): Implementor chỉ khai báo các thao tác nền tảng cần thiết, trung lập về công nghệ và không mang kiểu dữ liệu hay tham số đặc thù của một thư viện hoặc nhà cung cấp cụ thể."
+        answer: |-
+          **1. Trả lời trực diện:**
+          `Implementor` interface chỉ nên chứa **tập tối giản các thao tác nguyên thủy (primitive operations)** có tên gọi và tham số **trung lập về công nghệ**, đủ để `Abstraction` ghép nối thành hành vi cấp cao mà không làm lộ chi tiết thư viện hay nhà cung cấp cụ thể.
+
+          **2. Nguyên tắc thiết kế phương thức trong `Implementor`:**
+          - **Độ hạt vừa đủ (granular primitives):** Ví dụ thay vì một hàm khổng lồ mang tham số của từng hãng, hãy tách thành các bước nền tảng chung như `openSession()`, `writeHeader(...)`, `writeRow(...)`, `flush()` hoặc một thao tác gửi chuẩn hóa nhận đối tượng giá trị chung.
+          - **Kiểu dữ liệu trung lập:** Tham số và giá trị trả về chỉ dùng kiểu chuẩn của ngôn ngữ hoặc domain value object (như `Recipient`, `Payload`, `Receipt`), tuyệt đối không dùng `MimeMessage`, `S3Object` hay `HttpServletResponse`.
+          - **Ít mà chất:** Giữ số phương thức ít nhất có thể để mọi `ConcreteImplementor` đều cài đặt trọn vẹn dễ dàng.
+
+          **3. Minh họa đối chiếu:**
+          Thay vì đặt `sendHtmlEmailWithSmtpHeaders(String from, String subject, String html, Map<String, String> smtpHeaders)` vào `MessageSender`, hãy định nghĩa `DeliveryReceipt send(MessageEnvelope envelope)`, trong đó `MessageEnvelope` chỉ mang người nhận, tiêu đề, nội dung chuẩn và mức độ ưu tiên.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đưa các hàm quá đặc thù chỉ dùng cho 1 backend vào `Implementor` sẽ ép các backend còn lại cài đặt rỗng hoặc ném `UnsupportedOperationException`.
+          - Ngược lại, tách quá vụn thành hàng chục hàm gọi qua mạng từng dòng sẽ gây tốn chi phí giao tiếp (chatty interface).
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ giữ trách nhiệm nghiệp vụ của Abstraction tách khỏi chi tiết giao tiếp của Implementor như thế nào?"
+        knowledge: "Cần nắm nguyên tắc phân tách trách nhiệm (SRP) và đóng gói: Abstraction điều phối luồng xử lý, kiểm tra điều kiện nghiệp vụ và kết hợp các lời gọi vào Implementor, còn mọi chi tiết kết nối mạng, xác thực giao thức hay định dạng bản tin đều cô lập trong ConcreteImplementor."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta áp dụng **Single Responsibility Principle (SRP)** tại ranh giới cầu nối: `Abstraction` chỉ chịu trách nhiệm kiểm tra điều kiện nghiệp vụ, chuẩn bị dữ liệu miền và điều phối trình tự gọi; còn mọi chi tiết về giao thức, xác thực, kết nối và chuyển đổi định dạng bản tin đều cô lập bên trong `ConcreteImplementor`.
+
+          **2. Phân chia trách nhiệm cụ thể giữa hai phía:**
+          - **Trong `Abstraction` / `RefinedAbstraction`:** Kiểm tra quyền gửi, áp dụng chính sách chống spam/rate-limit nghiệp vụ, dựng nội dung theo ngữ cảnh nghiệp vụ, rồi ủy quyền thực thi xuống `Implementor`.
+          - **Trong `ConcreteImplementor`:** Quản lý API key/OAuth token, ánh xạ đối tượng miền sang JSON/XML của nhà cung cấp, thực hiện lời gọi HTTP/SMTP/gRPC, xử lý mã phản hồi kỹ thuật và đóng gói kết quả chuẩn trả lên.
+
+          **3. Minh họa quy trình tách bạch:**
+          Khi gửi cảnh báo gian lận giao dịch, `FraudAlertNotification` (`RefinedAbstraction`) kiểm tra ngưỡng rủi ro, ẩn bớt số thẻ theo quy tắc bảo mật dữ liệu (data masking) và chọn mức khẩn cấp. Sau đó `WebhookChannel` (`ConcreteImplementor`) mới ký HMAC vào header HTTP và POST payload tới endpoint đối tác.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Dấu hiệu vi phạm phân tách thường là thấy `if/else` theo loại kênh gửi nằm trong `Abstraction` (ví dụ cắt ngắn chuỗi 160 ký tự riêng cho SMS ngay trong `Notification`). Việc điều chỉnh theo giới hạn kỹ thuật của kênh phải thuộc về `ConcreteImplementor`.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ giải thích vì sao tên gọi abstraction và implementation trong Bridge không nhất thiết đồng nghĩa với interface và class cụ thể trong Java ra sao?"
+        knowledge: "Cần hiểu ngữ nghĩa kiến trúc của GoF: trong Bridge, Abstraction thường là lớp trừu tượng hoặc lớp thường giữ tham chiếu tới Implementor (có thể là interface hoặc abstract class), khác với cặp từ khóa Java nơi một class implements một interface; vai trò được xác định theo cấp độ khái niệm chứ không phải cú pháp ngôn ngữ."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Trong mẫu Bridge của GoF, **Abstraction** và **Implementation** là hai **vai trò kiến trúc theo cấp độ khái niệm**, không đồng nhất với cặp cú pháp `interface` – `class implements interface` trong Java.
+
+          **2. Lý giải sự khác biệt giữa GoF và cú pháp Java:**
+          - Ở mức ngôn ngữ Java, một `class EmailSender implements MessageSender` chỉ biểu thị quan hệ giữa lớp cài đặt và hợp đồng giao diện của chính nó (một chiều duy nhất).
+          - Ở mức mẫu Bridge, `Abstraction` **không hề kế thừa hay implements `Implementor`**! Thực tế `Abstraction` thường là một `abstract class` (hoặc `class` cụ thể) nắm giữ trường tham chiếu kiểu `Implementor` (vốn có thể là một `interface` hoặc `abstract class` khác).
+          - Vì vậy có đến **hai phân cấp độc lập**: bên `Abstraction` có `Abstraction` -> `RefinedAbstraction` (dùng `extends`), và bên `Implementor` có `Implementor` -> `ConcreteImplementor` (dùng `implements` hoặc `extends`).
+
+          **3. Minh họa để tránh hiểu lầm trong phỏng vấn:**
+          Nếu ai đó nói "tôi tách `PaymentService` thành interface và `StripePaymentService` implements nó, thế là đã dùng Bridge", điều đó chưa đúng — đó mới là **Program to an interface / Dependency Inversion** cho 1 chiều. Bridge chỉ xuất hiện khi phía gọi cũng có cây phân cấp riêng (ví dụ `OneTimePayment`, `SubscriptionPayment`) giữ tham chiếu sang `PaymentGateway` (`StripeGateway`, `VNPayGateway`).
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Khi giải thích bằng Java, nên gọi rõ "lớp cơ sở trừu tượng phía nghiệp vụ (`Abstraction`)" và "giao diện nền tảng (`Implementor`)" để người nghe không bị rối bởi thuật ngữ `implements`.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ quyết định khi nào nên tạo RefinedAbstraction để thêm biến thể chức năng trên cơ sở abstraction ban đầu như thế nào?"
+        knowledge: "Cần xác định điều kiện tạo RefinedAbstraction: chỉ tách lớp con mới khi biến thể cần bổ sung quy trình nghiệp vụ, trạng thái điều phối hoặc làm giàu thao tác cấp cao dựa trên tập nguyên thủy có sẵn của Implementor, mà không thay đổi hợp đồng nền tảng của Implementor."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Chỉ nên tạo một **`RefinedAbstraction`** mới khi biến thể cần **bổ sung hoặc thay đổi quy trình điều phối, trạng thái nghiệp vụ hoặc thao tác cấp cao** được lắp ghép từ chính tập nguyên thủy sẵn có của `Implementor`, mà không làm biến dạng hợp đồng của `Implementor`.
+
+          **2. Các tiêu chí quyết định tạo `RefinedAbstraction`:**
+          - **Khác biệt nằm ở luồng nghiệp vụ phía trên:** Ví dụ cùng dùng `Device` (`turnOn`, `setVolume`, `setChannel`), `AdvancedRemote` bổ sung thêm nút `mute()`, chuyển kênh theo danh sách yêu thích hoặc hẹn giờ tắt mà vẫn chỉ dùng các hàm gốc của `Device`.
+          - **Cần thêm trạng thái điều phối riêng:** Ví dụ lưu lịch sử kênh vừa xem hoặc bộ đếm lần thử xác nhận phía `Abstraction`.
+          - **Không đòi hỏi đổi `Implementor`:** Nếu mọi `ConcreteImplementor` hiện hữu có thể phục vụ được biến thể mới mà không phải thêm hàm đặc thù theo từng loại, đó là tín hiệu chuẩn để tạo `RefinedAbstraction`.
+
+          **3. Khi nào KHÔNG nên tạo `RefinedAbstraction`:**
+          - Nếu sự khác biệt chỉ là đổi vài giá trị cấu hình tĩnh (như tiêu đề mẫu hay màu sắc), dùng tham số hoặc Builder/Factory cho lớp `Abstraction` sẵn có sẽ gọn hơn nhiều thay vì tạo thêm lớp con.
+          - Nếu biến thể thực chất là thay đổi thuật toán nhỏ bên trong một bước đơn lẻ, cân nhắc phối hợp thêm Strategy thay vì nhân bản lớp con `RefinedAbstraction`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tránh để `RefinedAbstraction` ép kiểu `Implementor` về một `ConcreteImplementor` cụ thể để gọi hàm riêng, vì làm vậy sẽ phá vỡ tính độc lập hai chiều của Bridge.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Khả năng mở rộng, đánh đổi chi phí và thời điểm áp dụng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bổ sung một ConcreteImplementor mới mà không sửa các lớp abstraction hiện hữu ra sao?"
+        knowledge: "Cần vận dụng nguyên lý Open/Closed (OCP) và đa hình qua Implementor interface: chỉ cần tạo lớp mới cài đặt đầy đủ hợp đồng Implementor rồi truyền vào Abstraction tại điểm lắp ghép, không cần chỉnh sửa mã nguồn của Abstraction hay các RefinedAbstraction."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để bổ sung một `ConcreteImplementor` mới mà không sửa phía `Abstraction`, ta vận dụng **Open/Closed Principle (OCP)** và tính đa hình qua giao diện `Implementor`: tạo lớp mới cài đặt đầy đủ hợp đồng `Implementor` rồi truyền thể hiện mới vào `Abstraction` tại điểm lắp ghép (Composition Root/DI).
+
+          **2. Quy trình mở rộng không xâm lấn:**
+          - **Bước 1:** Tạo lớp `ConcreteImplementor` mới (ví dụ `ZaloChannel implements NotificationChannel`), cài đặt trọn vẹn các thao tác nguyên thủy, tự đóng gói cấu hình SDK, chuyển đổi dữ liệu và ánh xạ ngoại lệ về chuẩn chung.
+          - **Bước 2:** Đưa lớp mới vào cấu hình khởi tạo hoặc container DI (thay thế hoặc đăng ký bean mới).
+          - **Bước 3:** Giữ nguyên 100% mã nguồn của `Abstraction` và tất cả các `RefinedAbstraction`, vì chúng chỉ làm việc qua hợp đồng trừu tượng `Implementor`.
+
+          **3. Minh họa ngữ cảnh thực tế:**
+          Nếu hệ thống thông báo đang có `UrgentNotification`, `DigestNotification` chạy trên `EmailSender` và `SmsSender`, việc thêm `PushSender` chỉ gói gọn trong gói hạ tầng của `PushSender` và cấu hình lắp ghép. Mọi quy tắc ưu tiên hay gom nhóm ở các lớp `Notification` tự động hoạt động với kênh Push ngay lập tức.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Điều kiện tiên quyết để không phải sửa `Abstraction` là bên trong `Abstraction` tuyệt đối không chứa câu lệnh `instanceof`, `switch` theo tên kênh hay phụ thuộc trực tiếp vào lớp cụ thể cũ.
+          - Cần chạy bộ contract test chung của `Implementor` cho lớp mới để bảo đảm nó tuân thủ mọi bất biến như các triển khai trước đó.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ thêm một dạng RefinedAbstraction mới mà không nhân bản triển khai cho từng backend như thế nào?"
+        knowledge: "Cần nắm cách kế thừa lớp Abstraction để tạo RefinedAbstraction mới và tái sử dụng lại toàn bộ các phương thức nguyên thủy thông qua tham chiếu Implementor sẵn có, giúp biến thể nghiệp vụ mới hoạt động ngay trên mọi ConcreteImplementor hiện tại."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta chỉ cần tạo một lớp con kế thừa `Abstraction` để làm `RefinedAbstraction` mới và xây dựng hành vi nghiệp vụ mới bằng cách gọi lại các **thao tác nguyên thủy** trên tham chiếu `Implementor` sẵn có, nhờ đó chạy được ngay trên mọi backend hiện hành mà không nhân bản lớp triển khai.
+
+          **2. Cơ chế tái sử dụng hai chiều:**
+          - `Abstraction` đã nắm giữ trường `protected final Implementor implementor`.
+          - `RefinedAbstraction` mới chỉ tập trung vào logic bổ sung ở tầng trên (tiền xử lý dữ liệu, vòng lặp kiểm tra, lịch gửi hoặc định dạng thông điệp), rồi chuyển kết quả xuống `implementor`.
+          - Vì mọi `ConcreteImplementor` đều tuân theo cùng một giao diện `Implementor`, biến thể mới tự động tương thích với toàn bộ các backend đã có.
+
+          **3. Minh họa bằng bài toán thông báo:**
+          Muốn bổ sung `RetryableNotification` (tự động thử lại theo lịch hoặc fallback nội dung tóm tắt khi quá ngưỡng nghiệp vụ) hoặc `ScheduledNotification`, ta chỉ viết **1 lớp** kế thừa `Notification`. Lớp này dùng lại `channel.send(...)` sẵn có và hoạt động ngay trên cả Email, SMS lẫn Push mà không cần tạo `ScheduledEmailNotification`, `ScheduledSmsNotification`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu thấy khi thêm `RefinedAbstraction` mới lại phải thêm phương thức mới vào `Implementor` cho riêng nó, hãy rà lại xem phần mới có thực sự là thao tác nền tảng chung hay đang kéo chi tiết nghiệp vụ xuống backend.
+          - Chú ý giữ constructor của `RefinedAbstraction` nhận `Implementor` và truyền `super(implementor)` để không khóa cứng vào một backend nào.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ so sánh số lượng lớp cần thiết khi dùng kế thừa kết hợp với khi sử dụng Bridge cho nhiều biến thể ra sao?"
+        knowledge: "Cần phân tích độ phức tạp tăng trưởng lớp: kế thừa kết hợp tạo ra M×N lớp cụ thể (tăng theo cấp số nhân khi cả hai chiều mở rộng), trong khi Bridge chỉ cần khoảng M + N lớp thuộc hai phân cấp riêng biệt cộng thêm hai lớp hoặc interface gốc, giảm mạnh mã lặp khi M và N lớn."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Khi có **M** biến thể abstraction và **N** biến thể implementation, kế thừa kết hợp tạo ra **M × N** lớp cụ thể (chưa kể lớp cha), trong khi Bridge giảm xuống chỉ còn tuyến tính khoảng **M + N** lớp con (cộng 2 thành phần gốc `Abstraction` và `Implementor`).
+
+          **2. Phân tích tốc độ tăng trưởng lớp và chi phí bảo trì:**
+          - **Mở rộng quy mô:**
+            - Với M = 2, N = 2: kế thừa cần 4 lớp lá (thêm gốc thành ~5–7 lớp); Bridge cần `2 + 2 + 2 = 6` thành phần. Ở quy mô rất nhỏ, số tệp gần tương đương.
+            - Với M = 5, N = 4: kế thừa bùng nổ lên **20 lớp con tổ hợp**; Bridge chỉ cần `5 + 4 + 2 = 11` thành phần — giảm gần một nửa số lớp và quan trọng hơn là **không có một dòng mã lặp theo cặp nào**.
+          - **Độ lan tỏa thay đổi:** Khi thêm chiều thứ nhất (+1), kế thừa phải viết thêm **N lớp**; Bridge chỉ viết **1 lớp**. Khi thêm chiều thứ hai (+1), kế thừa phải viết thêm **M lớp**; Bridge chỉ viết **1 lớp**.
+
+          **3. Minh họa bảng so sánh nhanh:**
+          - Trường hợp `5 loại báo cáo × 4 định dạng xuất`:
+            - Kế thừa thuần: 20 lớp tổ hợp (`SalesPdfReport`, `SalesExcelReport`, `InventoryPdfReport`...).
+            - Bridge: 1 `Report` + 5 lớp con báo cáo + 1 `ReportExporter` + 4 lớp xuất định dạng = **11 tệp độc lập**.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng chỉ đếm số tệp ở trạng thái tĩnh; yếu tố quyết định của Bridge là **tỷ lệ trùng lặp mã** và **chi phí kiểm thử tổ hợp**: với Bridge, bạn test riêng M lớp nghiệp vụ và N lớp kỹ thuật (`O(M + N)`) thay vì phải bảo trì `M × N` nhánh mã lặp.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ đánh giá chi phí tăng thêm của một lớp gián tiếp khi chỉ có một abstraction và một implementation như thế nào?"
+        knowledge: "Cần cân nhắc đánh đổi về độ phức tạp thiết kế (over-engineering): thêm tầng trung gian làm tăng số lượng tệp, chi phí chuyển tiếp lời gọi (indirection) và độ khó đọc hiểu luồng thực thi, vốn không mang lại lợi ích tương xứng nếu hệ thống chỉ có một abstraction và một implementation ổn định."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Nếu hệ thống chỉ có **1 abstraction và 1 implementation ổn định**, việc dựng sẵn Bridge là **over-engineering**: chi phí tăng số tệp, tầng gián tiếp (indirection) và độ phức tạp đọc hiểu không đem lại lợi ích tương xứng vì chưa có chiều biến thể thực tế nào để tách.
+
+          **2. Các loại chi phí phát sinh khi áp dụng sớm quá mức:**
+          - **Độ phức tạp nhận thức (Cognitive load):** Lập trình viên khi đọc code hoặc trace bug phải nhảy qua thêm tối thiểu 1 interface/abstract class và điểm tiêm phụ thuộc trước khi tới mã thực thi thật.
+          - **Chi phí hợp đồng và boilerplate:** Phải thiết kế trước một `Implementor` interface, DTO trung gian và cấu hình lắp ghép dù mới có một cài đặt duy nhất — dễ đoán sai phương thức nguyên thủy vì chưa có trường hợp đối chứng thứ hai.
+          - **Chi phí bảo trì thay đổi:** Mỗi lần sửa một chức năng đơn giản lại phải sửa đồng thời cả `Abstraction`, `Implementor` và `ConcreteImplementor`.
+
+          **3. Cách xử lý phù hợp khi chỉ có 1–1:**
+          Nếu thực sự chỉ cần cô lập hạ tầng ngoài để dễ unit test (mocking), một interface đơn giản cho dependency (`Gateway`) là đủ (**Dependency Inversion** cho 1 chiều), không cần tách thêm phân cấp `Abstraction/RefinedAbstraction` trừ khi xuất hiện biến thể hành vi ở phía gọi.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Áp dụng mẫu thiết kế theo kiểu "để sẵn cho tương lai biết đâu dùng" thường tạo ra những `Implementor` interface rập khuôn 1-1 với lớp cài đặt duy nhất, vừa cồng kềnh vừa khó refactor sau này.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định thời điểm dùng Bridge ngay từ đầu hoặc chờ đến khi xuất hiện hai chiều thay đổi thực sự ra sao?"
+        knowledge: "Cần áp dụng tư duy thiết kế tiến hóa (YAGNI so với kiến trúc dự phòng): chỉ nên dựng Bridge sớm khi yêu cầu đã chỉ rõ hai trục thay đổi độc lập như đa nền tảng hoặc nhiều nhà cung cấp; nếu mới có một chiều hoặc chưa rõ biến thể, nên giữ đơn giản rồi refactor sang Bridge khi chiều thứ hai xuất hiện."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta cân bằng giữa **YAGNI** và **kiến trúc dự phòng**: chỉ dựng Bridge ngay từ đầu khi yêu cầu nghiệp vụ đã xác định rõ **hai trục biến đổi độc lập** (ví dụ đa nền tảng hoặc nhiều nhà cung cấp có hợp đồng rõ ràng); nếu chưa chắc chắn, hãy giữ thiết kế đơn giản với một chiều và chỉ refactor sang Bridge khi chiều thứ hai thực sự xuất hiện.
+
+          **2. Khi nào nên áp dụng Bridge ngay từ đầu:**
+          - Yêu cầu sản phẩm đã liệt kê sẵn tổ hợp đa dạng trên cả hai trục ngay trong roadmap gần (ví dụ: nhiều loại giao dịch thanh toán chạy qua nhiều cổng thanh toán khác nhau, hoặc UI/driver đa hệ điều hành).
+          - Đội ngũ đã hiểu rõ tập thao tác nền tảng ổn định của `Implementor` và có ranh giới module/team tách biệt giữa phần nghiệp vụ và phần tích hợp.
+
+          **3. Khi nào nên trì hoãn (áp dụng YAGNI):**
+          - Dự án mới có 1 hoặc 2 tính năng tuyến tính, chưa rõ chiều thứ hai có mở rộng hay sẽ thay đổi theo hướng hoàn toàn khác.
+          - Chỉ cần chuẩn bị thiết kế sạch sẽ (đóng gói tốt, tránh phụ thuộc vòng) để khi yêu cầu thứ hai xuất hiện ở trục vuông góc, việc trích xuất interface và đổi kế thừa sang ủy quyền diễn ra nhanh gọn trong một lần refactor nhỏ.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Chờ quá muộn đến khi đã đẻ ra 10–15 lớp con tổ hợp mới refactor sẽ tốn rất nhiều công sức viết test khóa hành vi; mốc hợp lý nhất để chuyển sang Bridge là ngay tại **Rule of Three** (khi sắp tạo tổ hợp thứ ba hoặc khi vừa xuất hiện trục thay đổi độc lập thứ hai).
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Phân biệt Bridge với các mẫu thiết kế liên quan"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt Bridge với Adapter khi cả hai đều sử dụng đối tượng bọc và chuyển lời gọi như thế nào?"
+        knowledge: "Cần phân biệt theo mục đích và thời điểm thiết kế: Bridge được chủ động thiết kế từ đầu để tách hai phân cấp cùng phát triển độc lập, trong khi Adapter thường được thêm vào sau để bắc cầu giữa hai giao diện không tương thích của mã hiện có hoặc thư viện bên ngoài."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Dù đều dùng **composition và ủy quyền lời gọi**, **Bridge** được thiết kế chủ động để **tách hai phân cấp mở rộng độc lập**, còn **Adapter** thường được bổ sung sau để **chuyển đổi giao diện không tương thích** giữa mã hiện có và một thành phần/thư viện bên ngoài.
+
+          **2. So sánh trọng tâm giữa Bridge và Adapter:**
+          - **Mục đích (Intent):** Bridge giải bài toán kiến trúc `M × N` bằng cách tách `Abstraction` và `Implementor`; Adapter giải bài toán tương thích hợp đồng (`Target` vs `Adaptee`) mà không sửa mã nguồn gốc của hai bên.
+          - **Thời điểm áp dụng:** Bridge xuất hiện ở giai đoạn thiết kế cấu trúc nhằm định hình hai cây phân cấp song song; Adapter thường là miếng vá tích hợp khi lắp ghép legacy code hoặc third-party SDK có chữ ký hàm khác biệt.
+          - **Số chiều biến thể:** Bridge quản lý hai phân cấp đều có thể kế thừa và mở rộng độc lập (`RefinedAbstraction` và `ConcreteImplementor`); Adapter chủ yếu bọc một `Adaptee` cụ thể để khớp với một `Target` interface sẵn có.
+
+          **3. Cách hai mẫu phối hợp trong thực tế:**
+          Rất thường gặp trường hợp `Abstraction` gọi tới `Implementor` của Bridge, và một trong các `ConcreteImplementor` bên dưới lại chính là một **Adapter** dùng để chuyển đổi hợp đồng `Implementor` sang SDK có sẵn của nhà cung cấp (như `TwilioSmsAdapter implements SmsImplementor`).
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng gọi một lớp bọc đơn thuần chuyển đổi SDK thành interface của hệ thống là Bridge; nếu phía gọi không có phân cấp `Abstraction` độc lập mà chỉ gọi thẳng qua một interface cố định, bản chất lớp bọc đó là **Adapter**.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ so sánh Bridge với Strategy trong tình huống cùng truyền một đối tượng triển khai qua constructor ra sao?"
+        knowledge: "Cần phân biệt cấu trúc và phạm vi biến thiên dù giống nhau ở việc tiêm phụ thuộc qua constructor: trong Bridge cả hai phía Abstraction (kèm RefinedAbstraction) và Implementor đều là những phân cấp mở rộng song song cho một thực thể, còn Strategy thường chỉ có một Context cố định thay đổi một thuật toán hoán đổi được."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Dù sơ đồ phụ thuộc lúc chạy đều giống nhau ở chỗ **tiêm một interface qua constructor và ủy quyền**, trong **Bridge** cả hai phía (`Abstraction/RefinedAbstraction` lẫn `Implementor/ConcreteImplementor`) đều là **hai phân cấp mở rộng song song cho toàn bộ biểu diễn/nền tảng thực thể**, còn trong **Strategy** thường chỉ có **một `Context` cố định** thay thế linh hoạt một **thuật toán** cụ thể.
+
+          **2. Điểm khác nhau về cấu trúc và vòng đời:**
+          - **Phạm vi phân cấp:** Bridge thiết kế cho hai trục tiến hóa song song (`RefinedAbstraction` thay đổi giao diện/nghiệp vụ, `ConcreteImplementor` thay đổi nền tảng). Strategy chủ yếu biến thiên ở trục thuật toán (`ConcreteStrategy`), còn `Context` ít khi phát triển thành một cây kế thừa nhiều tầng riêng.
+          - **Mối quan hệ gắn kết:** Trong Bridge, cặp `Abstraction – Implementor` thường gắn kết chặt theo vòng đời hoặc nền tảng của đối tượng (ví dụ điều khiển với thiết bị, cửa sổ với hệ điều hành). Trong Strategy, thuật toán thường mang tính hành vi hoán đổi dễ dàng theo từng ngữ cảnh/lần gọi (ví dụ chiến lược giảm giá, thuật toán sắp xếp).
+
+          **3. Minh họa đối chiếu cùng cấu trúc constructor:**
+          - `new PricingContext(new BlackFridayDiscountStrategy())`: `PricingContext` là duy nhất, chỉ thay đổi công thức tính giá -> **Strategy**.
+          - `new UrgentNotification(new EmailChannel())` bên cạnh `DigestNotification` và `SmsChannel`: có hai cây phân cấp độc lập ghép nối qua constructor -> **Bridge**.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Về mặt cài đặt cú pháp (structural wiring), Bridge và Strategy rất giống nhau; khi giải thích trong phỏng vấn, hãy nhấn mạnh vào **hai trục kế thừa song song** và **bản chất tách abstraction khỏi nền tảng** của Bridge thay vì chỉ nhìn vào constructor injection.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ giải thích điểm khác nhau giữa mục tiêu tách cấu trúc của Bridge và mục tiêu thay đổi thuật toán của Strategy như thế nào?"
+        knowledge: "Cần nắm sự khác biệt về bản chất bài toán (intent): Bridge thuộc nhóm Structural nhằm tách rời phần giao diện cấp cao và nền tảng triển khai để tránh bùng nổ kế thừa; Strategy thuộc nhóm Behavioral nhằm đóng gói các thuật toán thực hiện cùng một nhiệm vụ để linh hoạt thay đổi cách xử lý."
+        answer: |-
+          **1. Trả lời trực diện:**
+          **Bridge (nhóm Structural)** giải quyết vấn đề **tổ chức cấu trúc lớp** để tách giao diện cấp cao khỏi nền tảng triển khai nhằm tránh bùng nổ kế thừa `M × N`; trong khi **Strategy (nhóm Behavioral)** giải quyết vấn đề **hành vi động** bằng cách đóng gói họ các thuật toán thay thế nhau cho cùng một bước xử lý.
+
+          **2. Phân biệt theo bản chất bài toán (Intent):**
+          - **Bridge trả lời câu hỏi "Thực thể này gồm khái niệm gì và chạy trên nền tảng nào?":** Nó chia cắt bản chất của đối tượng thành phần trừu tượng (`Abstraction`) và phần thực thi nền (`Implementor`) để cả hai độc lập về mặt cấu trúc và không kéo theo phụ thuộc công nghệ.
+          - **Strategy trả lời câu hỏi "Bước này thực hiện theo cách tính/chiến lược nào?":** Nó loại bỏ các nhánh `if/switch` chọn thuật toán bên trong `Context`, giúp thay đổi cách thực thi cùng một nhiệm vụ (có thể đổi ngay cả giữa các bước xử lý).
+
+          **3. Minh họa trong cùng một hệ thống:**
+          Trong hệ thống xuất báo cáo: dùng **Bridge** để tách `SalesReport`/`InventoryReport` khỏi `PdfRenderer`/`ExcelRenderer` (hai chiều cấu trúc). Đồng thời bên trong `SalesReport`, ta có thể dùng **Strategy** (`TaxCalculationStrategy`) để chọn cách tính thuế theo từng quốc gia (hành vi thuật toán).
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Một lỗi phổ biến là đánh đồng mọi interface truyền vào lớp cha đều là Strategy. Nếu `Abstraction` đóng vai trò định nghĩa cả một họ đối tượng nghiệp vụ mở rộng qua kế thừa dựa trên nền tảng bên dưới, mục tiêu thiết kế lúc này là **Bridge**.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phân biệt Bridge với Abstract Factory khi một giải pháp tạo họ đối tượng còn giải pháp kia tổ chức quan hệ giữa hai chiều biến thể ra sao?"
+        knowledge: "Cần phân biệt nhóm Creational và Structural cũng như cách phối hợp: Abstract Factory chịu trách nhiệm khởi tạo các bộ đối tượng tương thích với nhau, còn Bridge tổ chức quan hệ ủy quyền giữa Abstraction và Implementor; trong thực tế Abstract Factory có thể dùng để tạo và ghép đúng ConcreteImplementor cho Abstraction."
+        answer: |-
+          **1. Trả lời trực diện:**
+          **Abstract Factory (nhóm Creational)** lo việc **tạo ra một họ các đối tượng liên quan tương thích nhau** mà không chỉ rõ lớp cụ thể, còn **Bridge (nhóm Structural)** lo việc **tổ chức quan hệ ủy quyền giữa hai phân cấp `Abstraction` và `Implementor`** sau khi đối tượng đã tồn tại.
+
+          **2. So sánh vai trò và cách phối hợp:**
+          - **Phạm vi trách nhiệm:** Abstract Factory tập trung ở thời điểm **khởi tạo (creation time)** — bảo đảm các thành phần cùng nền tảng (ví dụ `WindowsButton`, `WindowsCheckbox`) đi khớp bộ với nhau. Bridge tập trung ở thời điểm **vận hành và cấu trúc (composition & delegation)** — tách biến thể nghiệp vụ khỏi biến thể nền tảng.
+          - **Phối hợp hai mẫu:** Abstract Factory thường được dùng làm **nhà máy lắp ghép cho Bridge**. Khi khởi tạo hệ thống, Abstract Factory chọn và tạo đúng `ConcreteImplementor` phù hợp với môi trường hiện tại rồi tiêm vào `Abstraction` (hoặc tạo luôn cặp tương thích), giúp client không phải tự biết `ConcreteImplementor` nào cần khởi tạo.
+
+          **3. Minh họa sự kết hợp thực tế:**
+          Trong ứng dụng đa đám mây, `CloudPlatformFactory` (Abstract Factory: `AwsFactory`, `GcpFactory`) tạo ra bộ `StorageImplementor` và `QueueImplementor` đồng bộ của từng hãng. Sau đó các `RefinedAbstraction` như `ArchiveBackupJob`, `RealtimeSyncJob` giữ tham chiếu tới `StorageImplementor` theo mẫu Bridge để thực hiện nghiệp vụ sao lưu.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Abstract Factory chỉ giải quyết bài toán tạo đúng bộ sản phẩm cho từng họ chứ không tự nó tổ chức phân cấp `RefinedAbstraction`; ngược lại Bridge không định nghĩa cơ chế tự động chọn đúng `ConcreteImplementor`, nên cần Factory hoặc DI container hỗ trợ ở tầng lắp ghép.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ nhận diện khi nào sử dụng Decorator bên ngoài Bridge giúp bổ sung hành vi mà không thay đổi mối nối abstraction–implementation như thế nào?"
+        knowledge: "Cần nắm cách kết hợp Decorator với Bridge: khi cần gắn thêm hành vi xuyên suốt hoặc tùy chọn theo lớp vỏ (như logging, caching, kiểm tra quyền) quanh lời gọi của Abstraction mà không muốn làm phình to phân cấp RefinedAbstraction hay làm bẩn hợp đồng Implementor."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta đặt **Decorator bọc bên ngoài Bridge** khi cần gắn thêm các hành vi xuyên suốt hoặc tùy chọn theo từng lớp vỏ (như logging, caching, kiểm tra quyền, đo thời gian) quanh lời gọi `Abstraction` (hoặc quanh `Implementor`), mà **không muốn làm phình to cây kế thừa `RefinedAbstraction` hay làm bẩn hợp đồng `Implementor`**.
+
+          **2. Tiêu chí nhận diện nên dùng Decorator thay vì thêm `RefinedAbstraction`:**
+          - Hành vi mới có tính **chồng lớp và tổ hợp tùy ý** (ví dụ vừa cần ghi audit log, vừa cần caching, vừa cần mã hóa đầu vào). Nếu tạo `RefinedAbstraction` cho mọi tổ hợp sẽ lại rơi vào bùng nổ lớp con.
+          - Hành vi đó mang tính kỹ thuật/chính sách bọc quanh lời gọi (`cross-cutting concerns`), có thể áp dụng đồng đều cho **mọi** `RefinedAbstraction` hiện có mà không thay đổi bản chất nghiệp vụ lõi của chúng.
+
+          **3. Hai vị trí gắn Decorator phổ biến với Bridge:**
+          - **Bọc ngoài `Abstraction`:** Ví dụ `AuditedNotificationDecorator` bọc lấy `UrgentNotification` hoặc `DigestNotification` để ghi nhận lịch sử gửi và kiểm tra quyền trước khi ủy quyền tiếp.
+          - **Bọc ngoài `Implementor`:** Ví dụ `RetryingChannelDecorator` hoặc `MetricsChannelDecorator` bọc lấy `EmailChannel`/`SmsChannel` để đo độ trễ và retry ở tầng kênh mà `Abstraction` hoàn toàn không biết.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Cần giữ giao diện chung (ví dụ `Notification` hoặc `NotificationChannel`) sạch sẽ để Decorator và đối tượng lõi có thể bọc lồng nhau trong suốt mà client không phân biệt được.
+          - Nếu đặt quá nhiều lớp Decorator lồng nhau, cần chú ý thứ tự bọc (ví dụ kiểm tra quyền phải ở ngoài logging/caching) và hỗ trợ theo dõi stack trace dễ hiểu.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Triển khai thực tế: DI, vòng đời, lỗi, capability và chuyển đổi dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng dependency injection của Java hoặc Spring để chọn Implementor phù hợp tại thời điểm khởi tạo như thế nào?"
+        knowledge: "Cần nắm cơ chế Constructor Injection kết hợp cấu hình bean hoặc qualifier (như @Qualifier, @Profile, @ConditionalOnProperty trong Spring) để IoC container tự động cung cấp đúng ConcreteImplementor vào Abstraction lúc khởi tạo ứng dụng mà client không cần biết lớp cụ thể."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta sử dụng **Constructor Injection** trên `Abstraction` (và các `RefinedAbstraction`) để nhận vào giao diện `Implementor`, kết hợp với cơ chế chọn bean của Spring như **`@ConditionalOnProperty`**, **`@Profile`** hoặc **`@Qualifier`/`@Bean` factory** nhằm tiêm đúng `ConcreteImplementor` tại thời điểm khởi tạo mà mã gọi hoàn toàn không biết lớp cụ thể.
+
+          **2. Cơ chế lắp ghép trong Java/Spring:**
+          - **Chỉ định theo cấu hình (`@ConditionalOnProperty` / `@Profile`):** Mỗi `ConcreteImplementor` được đăng ký thành bean có điều kiện (ví dụ `notification.channel.provider=sendgrid` hoặc `ses`), đảm bảo chỉ một bean thỏa điều kiện được kích hoạt cho ngữ cảnh đó.
+          - **Nhiều implementation cùng tồn tại:** Nếu một `RefinedAbstraction` cần kênh SMS trong khi một `RefinedAbstraction` khác cần kênh Email, ta khai báo `@Bean` rõ ràng trong `@Configuration` hoặc dùng `@Qualifier("smsChannel")` ngay tại constructor của bean lắp ghép.
+          - **Registry/Factory theo khóa:** Khi có nhiều `RefinedAbstraction` ghép động theo tham số khởi tạo, tạo một `@Configuration` hoặc Factory nhận `List<Implementor>` hoặc `Map<String, Implementor>` do Spring inject sẵn.
+
+          **3. Minh họa cấu hình Spring Boot:**
+          ```java
+          @Configuration
+          public class NotificationBridgeConfig {
+              @Bean
+              @ConditionalOnProperty(name = "mail.provider", havingValue = "ses", matchIfMissing = true)
+              public MessageSender sesSender(SesClient client) { return new SesMessageSender(client); }
+
+              @Bean
+              public UrgentNotification urgentNotification(MessageSender sender) {
+                  return new UrgentNotification(sender);
+              }
+          }
+          ```
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tránh inject trực tiếp kiểu lớp cụ thể (`SesMessageSender`) hoặc dùng `ApplicationContext.getBean(...)` rải rác trong `Abstraction`, vì làm mất tính trong suốt và biến DI thành Service Locator phản mẫu.
+          - Kiểm tra kỹ tránh xung đột `NoUniqueBeanDefinitionException` khi có nhiều `ConcreteImplementor` cùng kích hoạt mà thiếu `@Primary` hoặc `@Qualifier`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ tổ chức cấu hình để triển khai thực tế có thể chuyển đổi giữa hai nhà cung cấp dịch vụ ra sao?"
+        knowledge: "Cần biết cách tách tham số cấu hình đặc thù theo từng nhà cung cấp (endpoint, credential, timeout) ra tệp properties/YAML và dùng khóa cấu hình để chọn bean hoặc factory tạo ConcreteImplementor tương ứng, đảm bảo chỉ cần đổi cấu hình khi chuyển nhà cung cấp."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta tách biệt toàn bộ tham số đặc thù của từng nhà cung cấp (`endpoint`, `apiKey`, `timeout`, `retry`) thành các khối cấu hình riêng trong `application.yml` và dùng một **khóa chọn nhà cung cấp** (ví dụ `provider: twilio | vonage`) để DI container hoặc Factory khởi tạo `ConcreteImplementor` tương ứng mà không cần sửa mã nguồn.
+
+          **2. Tổ chức cấu hình an toàn và sạch sẽ:**
+          - **Namespace cấu hình tách bạch:** Mỗi nhà cung cấp có prefix `@ConfigurationProperties` riêng (như `sms.twilio.*` và `sms.vonage.*`), giúp kiểm tra tính hợp lệ (`@Validated`) độc lập cho từng hãng và tránh lẫn tham số.
+          - **Khóa chuyển đổi tập trung:** Dùng một thuộc tính chung (ví dụ `sms.active-provider`) để quyết định bean `SmsImplementor` nào được kích hoạt lúc boot hoặc dùng **Feature Flag / Router Implementor** nếu cần chuyển dần theo tỷ lệ phần trăm lưu lượng.
+          - **Quản lý bí mật (Secrets):** Thông tin nhạy cảm như API secret không hardcode trong YAML mà tham chiếu qua biến môi trường hoặc Vault/Secrets Manager.
+
+          **3. Minh họa tệp cấu hình YAML:**
+          ```yaml
+          sms:
+            active-provider: vonage
+            twilio:
+              base-url: https://api.twilio.com
+              timeout-ms: 3000
+            vonage:
+              base-url: https://rest.nexmo.com
+              timeout-ms: 2500
+          ```
+          Khi đổi `active-provider` từ `twilio` sang `vonage` và khởi động lại (hoặc reload config có kiểm soát), toàn bộ các `RefinedAbstraction` phía trên tự động chạy qua nhà cung cấp mới.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng cố ép hai nhà cung cấp có bộ tham số khác hẳn nhau dùng chung một lớp properties phẳng đầy trường `nullable`, vì sẽ gây nhầm lẫn cấu hình khi kiểm tra khởi động.
+          - Trước khi bật chuyển đổi trên production, phải có bước kiểm thử cấu hình kết nối (health check / smoke test) cho nhà cung cấp dự phòng.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ xác định khi nào có thể thay Implementor tại runtime và khi nào sự thay đổi đó gây mất nhất quán trạng thái như thế nào?"
+        knowledge: "Cần phân tích tính phi trạng thái (stateless) so với có trạng thái (stateful) của Implementor: chỉ an toàn hoán đổi Implementor lúc chạy nếu hợp đồng hoàn toàn stateless hoặc ranh giới giao dịch đã khép kín; nếu Implementor đang giữ phiên kết nối, bộ đệm hay trạng thái dở dang của Abstraction thì việc đổi đột ngột sẽ gây hỏng dữ liệu."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Chỉ an toàn thay `Implementor` tại runtime khi cả hợp đồng `Implementor` lẫn chuỗi thao tác trên `Abstraction` đang ở **trạng thái phi trạng thái (stateless)** hoặc **đứng tại ranh giới giao dịch đã khép kín**; ngược lại, nếu `Implementor` giữ phiên làm việc, bộ đệm chưa xả hoặc giao dịch dở dang thì việc hoán đổi giữa chừng sẽ gây mất nhất quán trạng thái.
+
+          **2. Tiêu chí đánh giá an toàn khi hoán đổi runtime:**
+          - **Trường hợp an toàn:** Mỗi lời gọi của `Abstraction` xuống `Implementor` là một thao tác độc lập, tự đủ ngữ cảnh (idempotent hoặc request-response đơn lẻ, ví dụ `send(message)`), không giữ session hay state liên kết giữa hai lời gọi liên tiếp. Ngoài ra, tham chiếu tới `Implementor` phải an toàn luồng (ví dụ dùng `volatile` hoặc `AtomicReference` hoặc tạo instance `Abstraction` mới cho request mới).
+          - **Trường hợp mất nhất quán nghiêm trọng:**
+            - `Abstraction` đang thực hiện quy trình nhiều bước theo phiên (`beginTransaction()`, `writeChunk()`, `commit()`): nếu đổi sang `Implementor` B sau bước `writeChunk()`, B không có dữ liệu chunk trước đó còn A bị rò rỉ tài nguyên chưa `commit/close`.
+            - `Implementor` cũ đang giữ cache cục bộ, bộ đếm sequence hoặc cursor đọc dữ liệu mà `Implementor` mới không kế thừa được.
+
+          **3. Cách thiết kế nếu thực sự cần chuyển đổi runtime:**
+          Ưu tiên mô hình **bất biến theo phiên/request** (gắn cố định 1 `Implementor` trong suốt một tác vụ hoặc một phiên làm việc, chỉ áp dụng `Implementor` mới cho các phiên khởi tạo sau) hoặc bọc một lớp điều phối trung gian thực hiện chuyển đổi có khóa đồng bộ tại điểm rỗi.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng mở hàm `setImplementor(...)` công khai trên `Abstraction` một cách mặc định nếu chưa phân tích kỹ tính đa luồng và các bước phụ thuộc trạng thái bên trong.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ kiểm soát vòng đời và tài nguyên của Implementor nếu nhiều Abstraction cùng sử dụng một instance ra sao?"
+        knowledge: "Cần nắm nguyên tắc quản lý tài nguyên dùng chung (connection pool, client SDK, AutoCloseable): phân định rõ quyền sở hữu vòng đời để container hoặc factory quản lý việc khởi tạo và đóng tài nguyên thay vì từng Abstraction tự ý giải phóng, tránh rò rỉ tài nguyên hoặc đóng sớm khi đối tượng khác vẫn đang dùng."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Khi nhiều `Abstraction` dùng chung một thể hiện `Implementor` (chứa connection pool, HTTP client hoặc SDK client nặng), **quyền sở hữu vòng đời (lifecycle ownership)** phải thuộc về **IoC container hoặc Factory trung tâm**, tuyệt đối không để từng `Abstraction` tự ý khởi tạo hoặc đóng (`close()`) tài nguyên dùng chung đó.
+
+          **2. Nguyên tắc quản lý vòng đời dùng chung:**
+          - **Tách quyền sử dụng khỏi quyền sở hữu:** `Abstraction` chỉ **mượn** tham chiếu `Implementor` (borrowed dependency) để gọi hàm nghiệp vụ; container (như Spring `@PreDestroy`) hoặc `Composition Root` chịu trách nhiệm khởi tạo lúc bật ứng dụng và gọi `close()` / `shutdown()` lúc tắt ứng dụng.
+          - **Dùng chung ở mức singleton an toàn:** Các tài nguyên đắt đỏ như `OkHttpClient`, `SmtpTransportPool`, `DataSource` được giữ làm bean singleton dùng chung bên trong `ConcreteImplementor`, đảm bảo tối ưu kết nối TCP và bộ nhớ.
+          - **Phạm vi theo phiên khi cần `AutoCloseable` per-task:** Nếu bản thân thao tác đòi hỏi một handle riêng cho mỗi tác vụ (như file stream, transaction session), `Implementor` nên giữ nhà máy/pool và trả về một handle ngắn hạn theo từng lần gọi thay vì giữ handle đó làm trường của singleton `Implementor`.
+
+          **3. Minh họa hậu quả nếu phân định sai quyền sở hữu:**
+          Nếu `UrgentNotification` triển khai `AutoCloseable` và trong `close()` gọi `sender.close()`, ngay khi `UrgentNotification` kết thúc trong khối `try-with-resources`, các `DigestNotification` khác đang dùng chung cùng `EmailSender` sẽ lập tức gặp lỗi `Connection pool shut down`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Không để `ConcreteImplementor` mở kết nối mới trong mỗi hàm gọi rồi quên đóng ở khối `finally`, gây rò rỉ socket và file descriptor dưới tải cao.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phân tích rủi ro cạnh tranh giữa nhiều luồng khi triển khai của Implementor giữ trạng thái có thể thay đổi như thế nào?"
+        knowledge: "Cần nắm các vấn đề đồng thời (race condition, visibility, state corruption) khi một ConcreteImplementor có trạng thái mutable được chia sẻ cho nhiều Abstraction trên các luồng khác nhau; từ đó biết áp dụng thiết kế stateless, đồng bộ hóa, ThreadLocal hoặc tách instance theo phạm vi yêu cầu."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Nếu một `ConcreteImplementor` giữ **trạng thái có thể thay đổi (mutable state)** như bộ đệm tạm, biến cấu hình request, token đang làm mới dở hoặc bộ đếm mà lại được chia sẻ cho nhiều `Abstraction` chạy trên nhiều luồng đồng thời, hệ thống sẽ gặp **race condition**, **lỗi hiển thị bộ nhớ (memory visibility)** và **hỏng dữ liệu chéo giữa các yêu cầu**.
+
+          **2. Phân tích cụ thể các rủi ro đồng thời (concurrency hazards):**
+          - **Trộn lẫn dữ liệu giữa các request (State corruption):** Ví dụ `Implementor` lưu trường `this.currentRecipient` hoặc `SimpleDateFormat` (không thread-safe) làm biến thực thể rồi hai luồng ghi đè lên nhau dẫn đến gửi nhầm nội dung cho sai người nhận.
+          - **Double-refresh hoặc cạn kiệt tài nguyên:** Hai luồng cùng thấy OAuth token hết hạn và cùng gọi API xin token mới đè lên nhau nếu thiếu cơ chế đồng bộ hóa.
+          - **Visibility issue:** Một luồng cập nhật trạng thái nội bộ trong `Implementor` nhưng luồng khác vẫn đọc giá trị cũ từ CPU cache do thiếu `volatile` hoặc khóa đồng bộ.
+
+          **3. Chiến lược khắc phục theo mức độ ưu tiên:**
+          - **Ưu tiên 1 — Thiết kế `ConcreteImplementor` hoàn toàn stateless:** Đưa mọi dữ liệu biến thiên theo yêu cầu vào tham số phương thức hoặc biến cục bộ trên stack; giữ cấu hình khởi tạo ở dạng `final` bất biến.
+          - **Ưu tiên 2 — Bảo vệ trạng thái bắt buộc phải chia sẻ:** Với trạng thái dùng chung hợp lệ (như bộ đếm metrics, OAuth token cache, circuit breaker state), dùng `Atomic*`, `ConcurrentHashMap`, `ReentrantLock` hoặc `ReadWriteLock` gọn nhẹ.
+          - **Ưu tiên 3 — Thu hẹp phạm vi sống (Scope):** Nếu SDK bên dưới vốn stateful và không thread-safe, cấu hình factory tạo mới `ConcreteImplementor` theo từng tác vụ/request (`prototype` scope) hoặc tách pool đối tượng.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đặt `synchronized` lên toàn bộ phương thức gửi I/O của `ConcreteImplementor` sẽ tạo nút thắt cổ chai nghiêm trọng làm nghẽn toàn bộ các luồng nghiệp vụ; chỉ nên đồng bộ hóa quanh vùng cập nhật trạng thái nhỏ nhất hoặc làm cho lớp stateless hoàn toàn.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế hợp đồng lỗi chung để Abstraction không phụ thuộc vào exception cụ thể của từng backend ra sao?"
+        knowledge: "Cần nắm kỹ thuật chuẩn hóa ngoại lệ tại ranh giới tầng (exception translation): định nghĩa hệ thống phân cấp exception ở mức miền hoặc Implementor (phân biệt lỗi tạm thời có thể thử lại và lỗi vĩnh viễn) để ConcreteImplementor ánh xạ lỗi SDK hay mạng sang hợp đồng chung trước khi trả về Abstraction."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta định nghĩa một **hệ thống phân cấp ngoại lệ chung ở tầng `Implementor`/miền nghiệp vụ** (exception translation at the boundary), phân loại rõ theo khả năng xử lý như **lỗi tạm thời có thể thử lại (transient)** và **lỗi vĩnh viễn (permanent)**, buộc mọi `ConcreteImplementor` phải bắt và ánh xạ lỗi đặc thù của SDK/mạng sang hợp đồng chung trước khi trả về `Abstraction`.
+
+          **2. Thiết kế phân cấp ngoại lệ chuẩn:**
+          - Tạo lớp gốc ví dụ `DeliveryException` (unchecked hoặc checked tùy quy ước dự án) gắn với hợp đồng `Implementor`.
+          - Chia nhánh theo **hành động khôi phục mà `Abstraction` hiểu được**, không chia theo tên nhà cung cấp:
+            - `TransientDeliveryException`: timeout mạng, 429 rate-limit, 503 service unavailable -> tầng trên có thể lên lịch retry hoặc fallback kênh khác.
+            - `PermanentDeliveryException`: địa chỉ người nhận không hợp lệ, nội dung vi phạm chính sách, thiếu quyền xác thực (401/403) -> không retry vô ích, báo lỗi ngay hoặc chuyển kênh dự phòng.
+            - `InvalidConfigurationException`: lỗi cấu hình hệ thống thiếu key.
+
+          **3. Minh họa ánh xạ tại biên `ConcreteImplementor`:**
+          Trong `SmtpEmailSender`, `MailSendException` hoặc `SocketTimeoutException` được bắt và chuyển thành `TransientDeliveryException`; còn `InvalidAddressException` chuyển thành `PermanentDeliveryException`. Phía `UrgentNotification` chỉ `catch (TransientDeliveryException)` để quyết định fallback sang SMS mà không cần `import` bất kỳ lớp nào của JavaMail hay AWS SDK.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Không để `Implementor` khai báo `throws Exception` quá chung chung (khiến `Abstraction` không biết nên retry hay dừng) hoặc làm rò rỉ `SQLException`, `SdkClientException` lên API cấp cao.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ chuyển lỗi từ ConcreteImplementor lên Abstraction mà vẫn giữ thông tin cần thiết để chẩn đoán như thế nào?"
+        knowledge: "Cần biết nguyên tắc exception chaining (bọc cause gốc khi ném domain exception), bổ sung ngữ cảnh chẩn đoán an toàn (tên nhà cung cấp, mã lỗi chuẩn hóa, correlation ID) và ghi log chi tiết tại lớp triển khai mà không làm rò rỉ kiểu ngoại lệ đặc thù ra API của Abstraction."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta áp dụng **Exception Chaining** (giữ nguyên ngoại lệ gốc làm `cause` khi ném ngoại lệ miền của `Implementor`), đính kèm **siêu dữ liệu chẩn đoán chuẩn hóa** (tên nhà cung cấp, mã lỗi chuẩn hóa, `retryable`, `correlationId`) và ghi log chi tiết kỹ thuật ngay tại ranh giới `ConcreteImplementor` trước khi chuyển lên `Abstraction`.
+
+          **2. Các thành phần cần bảo toàn khi dịch lỗi:**
+          - **Chuỗi nguyên nhân gốc (`cause`):** Luôn truyền exception gốc vào constructor `new TransientDeliveryException(msg, providerCode, originalEx)` để stack trace đầy đủ phục vụ điều tra sâu trên log tập trung.
+          - **Ngữ cảnh có cấu trúc nhưng trung lập:** Gắn các trường an toàn như `providerName` ("sendgrid"), `normalizedErrorCode` ("RATE_LIMITED"), `httpStatus` hoặc `providerRequestId` vào đối tượng exception chung hoặc MDC logging context.
+          - **Che giấu dữ liệu nhạy cảm:** Tuyệt đối lọc bỏ API key, token, mật khẩu hay PII nhạy cảm khỏi thông điệp ngoại lệ và log trước khi truyền lên trên.
+
+          **3. Minh họa luồng xử lý tại biên:**
+          Khi SendGrid trả mã HTTP 429 kèm header `X-Message-Id`, `SendGridChannel` log đầy đủ chi tiết ở mức `WARN/ERROR` kèm `correlationId`, sau đó ném `TransientDeliveryException("Rate limited by provider", "sendgrid", "RATE_LIMITED", cause)` lên `Abstraction`. `Abstraction` không phụ thuộc kiểu exception của SendGrid nhưng kỹ sư vận hành vẫn truy vết được chính xác nguyên nhân gốc từ log và `cause`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tuyệt đối tránh "nuốt" `cause` (`catch (SdkException e) { throw new DeliveryException(e.getMessage()); }`) vì làm mất toàn bộ stack trace gốc nơi lỗi xảy ra.
+          - Tránh lặp lại log cùng một lỗi ở cả `ConcreteImplementor`, `Abstraction` và Controller gây rác log (log-and-rethrow antipattern).
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ thiết kế cơ chế retry và timeout khi một Implementor làm việc với dịch vụ ngoài mà không thay đổi quy tắc nghiệp vụ của Abstraction ra sao?"
+        knowledge: "Cần nắm cách cô lập chính sách phục hồi hạ tầng (network timeout, exponential backoff, circuit breaker) bên trong ConcreteImplementor hoặc một decorator bọc Implementor, dựa trên phân loại lỗi idempotent và hợp đồng thời gian chờ mà không làm lẫn logic kỹ thuật vào Abstraction."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Các chính sách phục hồi hạ tầng như **connect/read timeout**, **retry với exponential backoff + jitter** và **circuit breaker** phải được cô lập hoàn toàn bên trong **`ConcreteImplementor`** hoặc một **Decorator bọc quanh `Implementor`** (ví dụ `ResilientImplementorDecorator`), để `Abstraction` giữ nguyên sự thuần khiết của quy tắc nghiệp vụ.
+
+          **2. Phân tách rõ hai tầng resilient:**
+          - **Ở tầng hạ tầng (`Implementor` / Decorator của nó):** Xử lý lỗi mạng nhất thời (socket timeout, HTTP 502/503/429), đặt cấu hình timeout riêng theo đặc tính từng nhà cung cấp, thực hiện retry ngắn có giới hạn khi thao tác bảo đảm **idempotency** (ví dụ gửi kèm `idempotencyKey`), và ngắt mạch khi backend sập.
+          - **Ở tầng nghiệp vụ (`Abstraction`):** Chỉ nắm ngân sách thời gian tổng thể (overall deadline) hoặc chính sách fallback cấp nghiệp vụ (ví dụ nếu kênh Email thất bại sau tất cả nỗ lực hạ tầng, `UrgentNotification` chủ động chuyển sang kênh SMS).
+
+          **3. Minh họa kiến trúc bọc Decorator cho `Implementor`:**
+          Với thư viện như Resilience4j, ta có thể giữ `SesEmailChannel` chỉ làm việc gọi AWS SES thuần túy, rồi bọc nó trong `ResilientChannelDecorator implements NotificationChannel` chứa cấu hình `Retry` và `CircuitBreaker` lấy từ file YAML. Mọi `RefinedAbstraction` chỉ thấy một `NotificationChannel` đáng tin cậy hơn.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tránh "retry storm" (bão retry): nếu tầng `Implementor` đã retry 3 lần mà tầng `Abstraction` lại retry thêm 3 lần nữa thì tổng số request gửi ra tăng thành `3 × 3 = 9` lần, dễ đánh sập backend đối tác. Cần quy ước rõ tầng nào chịu trách nhiệm retry kỹ thuật và kiểm tra tính idempotent trước khi retry.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ ngăn Abstraction kiểm tra kiểu ConcreteImplementor bằng instanceof rồi đi theo những nhánh đặc thù như thế nào?"
+        knowledge: "Cần nhận diện đây là vi phạm nguyên lý Liskov (LSP) và phá vỡ tính đóng gói của Bridge; cách khắc phục là đưa hành vi cần thiết thành phương thức trừu tượng có ý nghĩa nghiệp vụ trong Implementor, dùng mẫu Null Object hoặc chiến lược mặc định, hoặc tách capability interface rõ ràng thay cho ép kiểu."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Kiểm tra `if (implementor instanceof ConcreteX)` trong `Abstraction` là dấu hiệu vi phạm **Liskov Substitution Principle (LSP)** và **Open/Closed Principle (OCP)**, phá vỡ tính độc lập của Bridge. Để triệt tiêu, ta chuyển phần hành vi đang rẽ nhánh vào **đa hình trên `Implementor`**, chuẩn hóa hợp đồng bằng **mẫu mặc định / Null Object**, hoặc tách thành **capability interface** rõ ràng.
+
+          **2. Ba kỹ thuật loại bỏ `instanceof` tùy theo nguyên nhân gốc:**
+          - **Trường hợp 1 — Hành vi thực chất thuộc mọi triển khai nhưng làm khác nhau:** Đưa thành phương thức trừu tượng có ý nghĩa chuẩn trên `Implementor` (ví dụ `normalizeContent(payload)` thay vì `if (channel instanceof SmsChannel) truncate(160)`).
+          - **Trường hợp 2 — Chỉ một vài backend có hành vi bổ sung trước/sau thao tác chính:** Khai báo một hook có cài đặt mặc định (empty/no-op hoặc Null Object) trong `Implementor` hoặc để `ConcreteImplementor` tự xử lý nội bộ trong quy trình `send(...)`.
+          - **Trường hợp 3 — Tính năng mở rộng thực sự không đồng đều:** Khai báo capability interface nhỏ tách biệt (ví dụ `AttachmentCapable`) và truy vấn qua cơ chế an toàn thay vì phụ thuộc tên lớp cụ thể `EmailChannel`.
+
+          **3. Minh họa refactor:**
+          Thay vì viết trong `Abstraction`:
+          `if (sender instanceof EmailSender) { ((EmailSender) sender).sendWithSubject(subject, body); } else { sender.send(body); }`
+          Ta thống nhất truyền một `MessageContent(subject, body)` vào `sender.send(content)`; `EmailSender` dùng cả `subject` lẫn `body`, còn `SmsSender` tự ghép `subject + ": " + body` hoặc bỏ qua phần không dùng mà `Abstraction` không cần rẽ nhánh.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Chỉ cần một lệnh `instanceof ConcreteClass` trong `Abstraction` là mỗi khi thêm một `ConcreteImplementor` mới, bạn đều có nguy cơ phải quay lại sửa `Abstraction` — làm mất hoàn toàn lợi ích của Bridge.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ xử lý tình huống một backend không hỗ trợ một thao tác bắt buộc trong hợp đồng Implementor như thế nào?"
+        knowledge: "Cần xem xét thiết kế lại hợp đồng Implementor theo nguyên lý Interface Segregation (ISP) nếu thao tác đó thực chất không phổ quát cho mọi backend; trường hợp bất khả kháng cần chuẩn hóa cơ chế báo lỗi không hỗ trợ rõ ràng hoặc mô phỏng tương đương ở tầng triển khai thay vì âm thầm bỏ qua."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Trước hết cần rà soát lại hợp đồng `Implementor` theo **Interface Segregation Principle (ISP)**: nếu thao tác đó không phổ quát cho mọi backend thì không nên ép nó là phương thức bắt buộc của `Implementor` cốt lõi. Trong trường hợp bất khả kháng (hợp đồng công khai chưa thể phá vỡ ngay), cần **mô phỏng (emulate) tương đương** ở lớp triển khai hoặc **báo lỗi không hỗ trợ tường minh theo hợp đồng**, tuyệt đối không âm thầm bỏ qua (silent no-op).
+
+          **2. Các hướng xử lý theo thứ tự ưu tiên:**
+          - **Tách nhỏ giao diện (Ưu tiên cao nhất):** Đưa các thao tác không phổ quát (như `recallMessage()`, `sendRichAttachment()`) ra khỏi `Implementor` lõi sang interface mở rộng riêng, giữ hợp đồng cốt lõi chỉ gồm những thao tác mọi backend đều bảo đảm thực hiện được.
+          - **Mô phỏng hành vi tương đương (Emulation):** Nếu backend không hỗ trợ trực tiếp thao tác batch (`sendBatch`) nhưng hỗ trợ gửi đơn, `ConcreteImplementor` có thể tự lặp gửi tuần tự hoặc bất đồng bộ có giới hạn để đáp ứng đúng cam kết hợp đồng.
+          - **Fail explicitly (Từ chối minh bạch):** Nếu không thể mô phỏng (ví dụ SMS không thể gửi file PDF đính kèm), ném ngoại lệ chuẩn hóa như `UnsupportedCapabilityException` (nhánh lỗi vĩnh viễn) hoặc trả trạng thái thất bại rõ ràng để `Abstraction` xử lý fallback (như gửi link tải tài liệu thay vì đính kèm).
+
+          **3. Minh họa tác hại của silent failure:**
+          Nếu `SmsChannel.sendWithAttachment()` chỉ ghi một dòng `log.warn` rồi return bình thường, `Abstraction` và người dùng cuối đều tưởng báo cáo đã được gửi kèm hóa đơn, gây mất dữ liệu nghiệp vụ âm thầm.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu thấy quá nhiều lớp `ConcreteImplementor` phải ném `UnsupportedOperationException`, đó là bằng chứng rõ nhất rằng `Implementor` đang bị thiết kế quá phình to và vi phạm LSP/ISP.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ phân biệt capability tùy chọn với sự vi phạm hợp đồng khi nhiều backend cung cấp tính năng không đồng đều ra sao?"
+        knowledge: "Cần nắm ranh giới giữa lõi bắt buộc và tính năng mở rộng: mọi ConcreteImplementor phải đáp ứng trọn vẹn hợp đồng lõi không ngoại lệ; các tính năng chỉ một số backend có nên được khai báo qua capability query hoặc interface phụ tách biệt để Abstraction chủ động thích ứng hoặc fallback an toàn."
+        answer: |-
+          **1. Trả lời trực diện:**
+          **Vi phạm hợp đồng** xảy ra khi một `ConcreteImplementor` không đáp ứng đúng cam kết của giao diện lõi bắt buộc (ném lỗi bất ngờ, bỏ qua dữ liệu đầu vào hoặc làm sai bất biến); còn **capability tùy chọn** là những năng lực bổ sung được **khai báo tường minh thông qua capability query hoặc interface phụ tách biệt**, giúp `Abstraction` biết trước để tận dụng hoặc chủ động fallback an toàn.
+
+          **2. Cách tổ chức ranh giới giữa lõi bắt buộc và capability tùy chọn:**
+          - **Hợp đồng lõi (`Implementor`):** Mọi triển khai 100% phải tuân thủ đầy đủ cả về hành vi lẫn ngoại lệ chuẩn (LSP).
+          - **Cơ chế Capability Query / Role Interface:**
+            - Cách A (Type-safe Capability Interface): Tách interface phụ như `ScheduleCapable`, `ReadReceiptCapable`. `Implementor` cung cấp hàm `Optional<T> asCapability(Class<T> type)` (hoặc `capabilities()`), tránh ép kiểu mù quáng sang lớp cụ thể.
+            - Cách B (Capability Descriptor): `Implementor` trả về đối tượng `Set<ChannelCapability>` hoặc `ChannelCapabilities` (`supportsHtml()`, `maxPayloadBytes()`, `supportsScheduling()`).
+
+          **3. Minh họa thích ứng chủ động của `Abstraction`:**
+          Khi gửi chiến dịch hẹn giờ (`ScheduledNotification`), `Abstraction` kiểm tra `channel.supports(SCHEDULING)`: nếu backend hỗ trợ gốc (như SendGrid), nó gửi kèm tham số `sendAt` để nhà cung cấp giữ lịch; nếu backend không có capability đó (như cổng SMS nội bộ), `Abstraction` chủ động chuyển qua hàng đợi nội bộ (`DelayedJobScheduler`) để tự canh giờ rồi mới gọi `channel.send()`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng gắn nhãn "tùy chọn" cho các chức năng cốt lõi mà mọi kịch bản nghiệp vụ chính đều kỳ vọng phải chạy được; nếu mọi nhánh gọi đều cần tính năng đó mà không có fallback thì nó thuộc về hợp đồng bắt buộc (hoặc backend đó không đủ điều kiện tham gia).
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ xác định nơi chuyển đổi dữ liệu giữa biểu diễn nghiệp vụ và định dạng riêng của backend như thế nào?"
+        knowledge: "Cần nắm nguyên tắc anti-corruption layer trong Bridge: Abstraction chỉ làm việc với mô hình nghiệp vụ (domain model) thống nhất, còn việc chuyển đổi (mapping) sang payload JSON/XML, header hay tham số đặc thù của từng nhà cung cấp phải đặt hoàn toàn trong ConcreteImplementor."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Theo nguyên tắc **Anti-Corruption Layer (ACL)** tại cầu nối Bridge, toàn bộ việc chuyển đổi dữ liệu (mapping) từ **biểu diễn nghiệp vụ thống nhất (domain model / canonical model)** sang định dạng JSON, XML, form-data hay tham số riêng của từng backend phải được đặt **hoàn toàn bên trong `ConcreteImplementor`** (hoặc lớp mapper nội bộ đi kèm nó).
+
+          **2. Ranh giới luồng dữ liệu chuẩn:**
+          - **Phía `Abstraction` -> `Implementor`:** `Abstraction` chỉ dựng và truyền các **Domain Object / Value Object trung lập** (ví dụ `DispatchCommand` chứa `Recipient`, `MessageBody`, `Priority`, `Metadata`). `Abstraction` không biết JSON field name của Twilio là `To` hay của Vonage là `to_number`.
+          - **Bên trong `ConcreteImplementor`:** Lớp triển khai (hoặc `PayloadMapper` package-private của nó) chuyển `DispatchCommand` thành request DTO riêng của SDK/HTTP API và chuyển response JSON trả về thành `DeliveryReceipt` chuẩn của miền trước khi trả ngược lên.
+
+          **3. Lợi ích khi đặt mapping ở `ConcreteImplementor`:**
+          - Khi một nhà cung cấp nâng cấp phiên bản API và đổi tên trường JSON (ví dụ từ `user_id` sang `recipient_id`), bạn chỉ sửa duy nhất lớp mapper trong `ConcreteImplementor` tương ứng; toàn bộ `Abstraction` và các `ConcreteImplementor` khác hoàn toàn bất biến.
+          - Dễ viết unit test thuần cho từng mapper theo từng nhà cung cấp.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tránh truyền `Map<String, Object>` chung chung hoặc chuỗi JSON đã dựng sẵn từ `Abstraction` xuống `Implementor`, vì làm như vậy thực chất đã đẩy tri thức định dạng riêng của backend ngược lên tầng nghiệp vụ.
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ ngăn DTO của nhà cung cấp thâm nhập vào API chung của Abstraction ra sao?"
+        knowledge: "Cần biết cách kiểm soát ranh giới package/module và kiểu dữ liệu đầu vào/đầu ra: chữ ký của Abstraction và Implementor chỉ nhận hoặc trả đối tượng giá trị hay domain model nội bộ, giữ các lớp DTO và kiểu của SDK bên thứ ba ở phạm vi đóng gói cục bộ bên trong ConcreteImplementor."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Để ngăn DTO hay kiểu SDK của nhà cung cấp thâm nhập vào API chung của `Abstraction`, ta thiết lập **ranh giới kiểu dữ liệu và module chặt chẽ**: mọi chữ ký public của `Abstraction` và `Implementor` chỉ dùng **domain model / value object nội bộ**, còn toàn bộ DTO và thư viện bên thứ ba bị **đóng gói cục bộ** bên trong package/module chứa `ConcreteImplementor`.
+
+          **2. Các biện pháp kỹ thuật thực thi ranh giới này:**
+          - **Thiết kế hợp đồng trung lập:** Đầu vào/đầu ra của `Abstraction` và `Implementor` chỉ sử dụng các kiểu miền bất biến do chính hệ thống làm chủ (`MessageRequest`, `DeliveryResult`), tuyệt đối không dùng kiểu từ package `com.twilio.*`, `software.amazon.awssdk.*` hay `javax.mail.*`.
+          - **Phân tách Module / Package + Công cụ kiểm tra kiến trúc:**
+            - Trong kiến trúc đa module (Maven/Gradle hoặc Java JPMS), đặt `Abstraction` và `Implementor` ở module `core/domain`, đặt từng `ConcreteImplementor` ở module `infrastructure` phụ thuộc ngược vào `core`. Khi đó module `core` thậm chí **không khai báo dependency** tới SDK nhà cung cấp — trình biên dịch tự động chặn mọi sự rò rỉ DTO!
+            - Nếu ở chung một module, dùng **ArchUnit** trong test tự động để khẳng định các lớp trong gói `abstraction` và `implementor` không được `import` bất kỳ lớp nào từ gói SDK hay gói `concrete`.
+
+          **3. Minh họa quy tắc kiểm tra bằng ArchUnit:**
+          Viết rule CI/CD: `noClasses().that().resideInAPackage("..notification.core..").should().dependOnClassesThat().resideInAnyPackage("..sdk..", "..provider..")`. Nhờ vậy ngay lúc PR mới mở, việc vô tình để lộ DTO của hãng thứ ba sẽ bị chặn ngay tại bước build.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Một lỗ hổng tinh vi là bọc lớp DTO của hãng vào trường `Object rawProviderResponse` trên kết quả trả về cho client của `Abstraction` — điều này vẫn tạo phụ thuộc ngầm nếu client ép kiểu để đọc dữ liệu bên trong. Hãy trích xuất các trường nghiệp vụ cần thiết (như `externalTrackingId`, `sentAt`) sang thuộc tính chuẩn của domain model.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Kiểm thử, hiệu năng và quan sát hệ thống"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế đơn vị kiểm thử cho RefinedAbstraction bằng Implementor giả lập để xác minh hành vi và lời gọi ra sao?"
+        knowledge: "Cần nắm kỹ thuật cô lập unit test thông qua dependency injection: truyền stub, fake hoặc mock của Implementor vào RefinedAbstraction để kiểm chứng đầu ra nghiệp vụ, trình tự và số lần ủy quyền lời gọi cũng như cách xử lý khi Implementor trả về lỗi."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta cô lập unit test cho từng `RefinedAbstraction` bằng cách tiêm **test double** (Stub, Fake hoặc Mock) của giao diện `Implementor` qua constructor, từ đó kiểm chứng cả **trạng thái/kết quả nghiệp vụ đầu ra**, **trình tự và nội dung ủy quyền xuống `Implementor`**, lẫn **phản ứng khi `Implementor` ném ngoại lệ**.
+
+          **2. Phân vai từng loại test double cho `Implementor`:**
+          - **Fake / In-memory Implementor:** Dùng một `InMemoryChannel` lưu danh sách tin nhắn đã gửi vào list để kiểm tra dữ liệu thực tế (`assertEquals`) khi luồng nghiệp vụ có nhiều bước ghép nối, ít phụ thuộc chặt vào chi tiết gọi hàm.
+          - **Mock (ví dụ Mockito):** Dùng khi cần xác minh **hành vi tương tác** như thứ tự gọi (`InOrder`: mở phiên -> ghi dòng -> đóng), số lần gọi chính xác (`verify(channel, times(1)).deliver(...)`) hoặc kiểm tra điều kiện không gọi kênh khi validate nghiệp vụ thất bại (`verifyNoInteractions(channel)`).
+          - **Stub:** Trả về kết quả cố định hoặc ném `TransientDeliveryException` để kiểm thử logic fallback/xử lý lỗi ở `RefinedAbstraction`.
+
+          **3. Minh họa bộ test case chuẩn cho `RefinedAbstraction`:**
+          - Test hợp lệ: kiểm tra `UrgentNotification` gắn mức ưu tiên `HIGH`, định dạng tiêu đề đúng quy ước rồi chuyển đúng đối tượng `MessageEnvelope` xuống mock `channel`.
+          - Test vi phạm nghiệp vụ (nội dung rỗng/thiếu quyền): khẳng định ném lỗi validate và không hề gọi `channel.deliver(...)`.
+          - Test lỗi hạ tầng: giả lập `channel.deliver(...)` ném `TransientDeliveryException` để xác minh `RefinedAbstraction` có phản ứng đúng (như chuyển kênh dự phòng hoặc chuyển tiếp lỗi đúng hợp đồng).
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng mock quá chi tiết các bước nội bộ không quan trọng khiến test giòn (brittle test) mỗi lần refactor `RefinedAbstraction`; ưu tiên kiểm tra qua Fake hoặc kiểm chứng đối số đầu vào tại ranh giới `Implementor`.
+          - Không cần khởi động cả Spring context hay server mạng chỉ để unit test logic điều phối của `RefinedAbstraction`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ viết contract test bảo đảm tất cả ConcreteImplementor tuân thủ cùng những giả định của abstraction như thế nào?"
+        knowledge: "Cần biết thiết kế bộ abstract contract test (test suite dùng chung nhận factory tạo từng ConcreteImplementor) để xác minh các bất biến chung: xử lý dữ liệu biên, chuẩn hóa ngoại lệ, hành vi idempotency và hợp đồng dữ liệu trả về đồng nhất giữa mọi triển khai."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta xây dựng một **bộ Abstract Contract Test (test suite dùng chung)** định nghĩa toàn bộ các bất biến của hợp đồng `Implementor`; mỗi `ConcreteImplementor` sẽ kế thừa (hoặc đăng ký vào `@ParameterizedTest`) và cung cấp factory tạo instance cụ thể để buộc **mọi backend đều phải pass cùng một tập bài kiểm tra hành vi**.
+
+          **2. Các nhóm bất biến cần kiểm tra trong Contract Test:**
+          - **Kiểm tra đầu vào hợp lệ và dữ liệu biên:** Payload tối thiểu, ký tự Unicode/emoji, nội dung dài chạm ngưỡng, thiếu trường tùy chọn.
+          - **Chuẩn hóa ngoại lệ (Exception Contract):** Khi gặp dữ liệu lỗi (địa chỉ sai định dạng) phải ném `PermanentDeliveryException`; khi backend quá tải hoặc timeout phải ném `TransientDeliveryException` — tuyệt đối không lọt exception gốc của SDK ra ngoài.
+          - **Hợp đồng giá trị trả về:** Không trả về `null` bất ngờ; `DeliveryReceipt` luôn có `providerName`, `status`, `timestamp` hợp lệ.
+          - **Idempotency & Thread-safety cơ bản:** Nếu hợp đồng cam kết an toàn với cùng `idempotencyKey` hoặc gọi đồng thời từ nhiều thread, contract test phải chạy xác minh trực tiếp.
+
+          **3. Minh họa cấu trúc JUnit 5:**
+          Tạo `abstract class MessageSenderContractTest { protected abstract MessageSender createSender(); @Test void shouldRejectInvalidRecipientWithPermanentException() { ... } }`. Sau đó `SmtpSenderContractTest` (dùng GreenMail/Mock SMTP) và `WebhookSenderContractTest` (dùng WireMock) chỉ việc `extends MessageSenderContractTest` và cung cấp môi trường giả lập tương ứng.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu chỉ test đơn lẻ từng `ConcreteImplementor` bằng các file test viết rời rạc, rất dễ xảy ra tình trạng hãng A ném `IllegalArgumentException` còn hãng B trả `null` khi gặp cùng một lỗi đầu vào — chỉ có Contract Test dùng chung mới chặn được sự lệch pha ngầm này.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ kiểm thử việc thay hai Implementor khác nhau mà client vẫn nhận được hành vi được cam kết như thế nào?"
+        knowledge: "Cần nắm cách viết parameterized test hoặc kiểm thử tích hợp cấp Abstraction chạy cùng tập kịch bản nghiệp vụ với từng ConcreteImplementor khác nhau, khẳng định kết quả cấp cao và trạng thái cuối cùng ở phía client tương đương nhau theo hợp đồng."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta viết **Parameterized Test (hoặc Test Suite ma trận ở cấp `Abstraction`)** chạy cùng một tập kịch bản người dùng cuối (use-case end-to-end) với lần lượt từng `ConcreteImplementor` được lắp vào, rồi đối chiếu **kết quả cấp cao và trạng thái nghiệp vụ cuối cùng** mà client quan sát được phải tương đương nhau theo cam kết hợp đồng.
+
+          **2. Thiết kế bài kiểm thử hoán đổi (Substitutability Testing):**
+          - **Cố định kịch bản phía `Abstraction`:** Ví dụ chạy `UrgentNotification` và `DigestNotification` trên cùng bộ dữ liệu đầu vào (`User`, `AlertPayload`).
+          - **Biến thiên phía `Implementor`:** Truyền danh sách các nhà cung cấp hoặc nền tảng được dựng bằng Testcontainers / WireMock / local emulator (ví dụ `@MethodSource("allChannels")` gồm `EmailChannel`, `SmsChannel`, `WebhookChannel`).
+          - **Khẳng định theo cam kết nghiệp vụ (Outcome assertions):** Thay vì khẳng định chi tiết giao thức riêng của từng kênh, kiểm tra các hệ quả cam kết với client: trạng thái trả về là `SENT`, ID theo dõi khác rỗng, log/audit record được ghi nhận đúng, và khi giả lập backend sập thì client đều nhận cùng loại domain exception đã cam kết.
+
+          **3. Minh họa tình huống kiểm thử thay thế giữa hai nhà cung cấp:**
+          Khi chuyển nhà cung cấp lưu trữ từ `LocalDiskStorageImplementor` sang `S3StorageImplementor` dưới lớp `EncryptedDocumentAbstraction`, bộ test parameterized chạy cùng kịch bản upload -> kiểm tra metadata -> download -> giải mã cho cả hai triển khai, bảo đảm nội dung byte thu được phía client trùng khớp 100%.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng viết assertion phụ thuộc vào chuỗi thông báo riêng của một hãng (ví dụ kiểm tra message chứa `"Sent via SendGrid"`); hãy assert trên các thuộc tính chuẩn hóa trong hợp đồng `Abstraction`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định những trường hợp lỗi biên của một Implementor có thể làm lộ giả định sai trong Abstraction ra sao?"
+        knowledge: "Cần chú ý các tình huống biên thường bị bỏ sót khi thiết kế Abstraction: giá trị null hoặc rỗng, phản hồi chậm/timeout, lỗi mạng ngắt quãng, giới hạn kích thước gói tin hoặc mã trạng thái đặc thù của backend có thể khiến logic điều phối trong Abstraction bị sập hoặc rò rỉ trạng thái."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta rà soát các **giả định ngầm (implicit assumptions)** của `Abstraction` bằng cách phân tích các ca biên thực tế của hạ tầng: giá trị `null`/rỗng trả về, độ trễ kéo dài tới timeout, lỗi mạng ngắt quãng giữa chừng, giới hạn kích thước payload và phản hồi thành công cục bộ (partial failure), rồi đưa chúng vào kiểm thử chaos/edge-case.
+
+          **2. Những giả định sai phổ biến ở `Abstraction` dễ bị lộ khi gặp lỗi biên:**
+          - **Giả định mọi thao tác `Implementor` đều tức thì và thành công tuyệt đối:** Khi backend chậm 10 giây hoặc timeout, `Abstraction` không có deadline hoặc giữ database transaction mở quá lâu trong khi chờ lời gọi HTTP từ `Implementor`, gây cạn kiệt connection pool.
+          - **Giả định dữ liệu trả về luôn đầy đủ:** Một backend mới trả về `trackingId == null` hoặc chuỗi rỗng dù trạng thái là thành công (ví dụ gửi qua giao thức fire-and-forget); nếu `Abstraction` gọi `receipt.getTrackingId().trim()` hoặc lưu cột `NOT NULL` sẽ sập `NullPointerException`.
+          - **Giả định mọi backend nhận mọi độ dài/encoding:** Backend mới giới hạn 1KB hoặc không hỗ trợ Unicode, khiến lời gọi thất bại ở bước cuối của chuỗi nhiều bước trong `Abstraction` và làm rò rỉ trạng thái đã cập nhật trước đó.
+          - **Giả định thứ tự/lỗi một phần (Partial batch failure):** `Abstraction` gửi danh sách 10 mục và mặc định hoặc tất cả thành công hoặc tất cả thất bại, trong khi backend thực tế gửi được 6 mục và lỗi 4 mục.
+
+          **3. Phương pháp phát hiện sớm:**
+          Áp dụng **fault injection** (dùng WireMock/Toxiproxy để chèn trễ ngẫu nhiên, cắt kết nối giữa chừng, trả JSON thiếu trường tùy chọn) trong bộ test chạy trên `Abstraction` kết hợp với `ConcreteImplementor` thực tế.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Mock quá lý tưởng trong unit test (luôn trả về object hoàn hảo trong 0ms) là nguyên nhân hàng đầu khiến các giả định mong manh của `Abstraction` chỉ bị lộ khi lên production.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ lựa chọn các test tích hợp cần chạy cho từng backend để phát hiện khác biệt cấu hình hoặc giao thức như thế nào?"
+        knowledge: "Cần nắm chiến lược kiểm thử phân tầng kết hợp test container hoặc môi trường sandbox của từng backend cho các điểm nhạy cảm về giao thức: xác thực, serialization, mã hóa ký tự, giới hạn tần suất gọi và ánh xạ mã lỗi thực tế từ nhà cung cấp."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Theo chiến lược **kiểm thử phân tầng (Testing Pyramid)**, ta không cần chạy lại toàn bộ logic nghiệp vụ `M × N` lần trên backend thật, mà chỉ chọn **tập test tích hợp mỏng nhưng sắc bén (narrow integration tests)** cho từng `ConcreteImplementor`, tập trung vào những điểm nhạy cảm về giao thức và cấu hình thực tế.
+
+          **2. Danh sách các điểm cần kiểm chứng riêng cho từng backend:**
+          - **Xác thực và TLS/Header:** Kiểm tra cơ chế ký chữ ký HMAC, OAuth2 refresh token, chứng chỉ TLS hoặc API key sai/hết hạn.
+          - **Serialization và Encoding:** Kiểm tra format ngày giờ (ISO-8601/timezone), tên trường JSON/XML, ký tự tiếng Việt UTF-8, ký tự đặc biệt hoặc file nhị phân khi đi qua Wire format thực tế.
+          - **Giới hạn kỹ thuật & Rate Limit:** Hành vi khi gặp HTTP 429 (`Retry-After`), vượt giới hạn kích thước bản tin hoặc timeout đọc/kết nối thực tế.
+          - **Ánh xạ mã lỗi thật của hãng:** Xác minh payload lỗi thực sự của nhà cung cấp (hoặc sandbox/Testcontainer tương ứng như LocalStack cho AWS, GreenMail cho SMTP, Redis container) được dịch chính xác thành `TransientDeliveryException` hay `PermanentDeliveryException`.
+
+          **3. Tổ chức môi trường chạy test tích hợp:**
+          - **Trên CI mỗi commit:** Chạy nhanh bằng **Testcontainers** hoặc **WireMock replay** (dựa trên HTTP snapshot thật đã thu từ sandbox nhà cung cấp).
+          - **Trên pipeline staging/nightly:** Chạy một vài smoke test trực tiếp tới **Sandbox API chính thức** của từng nhà cung cấp để phát hiện kịp thời khi đối tác thay đổi cấu hình hoặc schema ngoài dự kiến.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu chỉ dùng Mockito mock client SDK bên trong test của `ConcreteImplementor`, bạn sẽ không bao giờ phát hiện được lỗi sai URL endpoint, sai tên header hay lỗi serialize JSON khi nâng cấp phiên bản SDK.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ phân tích độ trễ và chi phí của việc chuyển tiếp lời gọi qua Bridge so với gọi trực tiếp như thế nào?"
+        knowledge: "Cần phân biệt chi phí phân phối phương thức ảo (virtual dispatch) rất nhỏ trong JVM (thường được JIT tối ưu inline) với chi phí thực sự đáng kể như chuyển đổi dữ liệu (mapping) hay cấp phát đối tượng trung gian, đồng thời biết đo benchmark thực tế trước khi tối ưu."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Chi phí **chuyển tiếp lời gọi qua Bridge** (thêm 1 bước ủy quyền và virtual dispatch trên interface) trong hầu hết ứng dụng doanh nghiệp là **không đáng kể (cỡ nanosecond)** vì JVM JIT compiler có thể tối ưu **inlining/devirtualization**; thứ thực sự có thể tạo độ trễ là **chi phí chuyển đổi dữ liệu (DTO mapping), cấp phát đối tượng trung gian hoặc số lượt gọi I/O qua mạng bị nhân lên** nếu thiết kế `Implementor` quá vụn.
+
+          **2. Bóc tách hai nhóm chi phí khi đánh giá hiệu năng:**
+          - **Chi phí CPU thuần (Dispatch indirection):**
+            - Chỉ tốn thêm một lần giải tham chiếu con trỏ và gọi hàm qua bảng vtable/itable. Nếu tại runtime chỉ có 1–2 `ConcreteImplementor` nóng, JIT của JVM thường áp dụng *monomorphic/bimorphic inline caching* nên gần như bằng 0.
+          - **Chi phí thực tế đáng lưu ý (Allocation, Mapping & Choppiness):**
+            - **Data Mapping & Allocation:** Chuyển đổi qua lại giữa domain model lớn và provider DTO trên mỗi request làm tăng áp lực Garbage Collector trong vòng lặp tần suất cực cao (high-throughput hot path).
+            - **Chatty Interface over Network:** Nếu `Abstraction` chia một tác vụ thành 10 lần gọi nguyên thủy nhỏ xuống `Implementor` và mỗi lần gọi đó là một HTTP/RPC call riêng lẻ, độ trễ mạng (`10 × RTT`) sẽ lớn hơn rất nhiều so với gọi gộp 1 lần.
+
+          **3. Cách đo và tối ưu có cơ sở:**
+          - Không tối ưu mù quáng bằng cách xóa bỏ Bridge khi chưa có số liệu; dùng **JMH (Java Microbenchmark Harness)** hoặc profiler (Async-Profiler/JFR) để đo xem nút cổ chai nằm ở tầng mapping/GC hay ở I/O backend.
+          - Nếu phát hiện `Implementor` quá chatty cho tác vụ hàng loạt, bổ sung thao tác batch ở `Implementor` hoặc dùng cấu trúc dữ liệu nhẹ (`record`/zero-copy view) thay vì copy sâu nhiều tầng.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đổ lỗi hiệu năng chậm cho mẫu Bridge trong khi nguyên nhân thật là lời gọi HTTP đồng bộ không dùng connection pool hoặc mapping JSON lặp lại không cần thiết.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ thiết kế logging hoặc tracing để biết lỗi xuất phát từ Abstraction hay một Implementor cụ thể ra sao?"
+        knowledge: "Cần nắm cách gắn ngữ cảnh quan sát nhất quán qua các tầng: sử dụng correlation/trace ID xuyên suốt, tạo span hoặc log có cấu trúc ghi rõ tên lớp Abstraction và định danh ConcreteImplementor tại ranh giới chuyển tiếp để phân biệt lỗi logic nghiệp vụ với lỗi giao tiếp hạ tầng."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta áp dụng **quan sát hệ thống có cấu trúc (Structured Logging & Distributed Tracing)** xuyên suốt hai đầu cầu nối: duy trì cùng một **`traceId` / `correlationId`**, tạo **child span riêng cho bước thực thi của `Implementor`** (hoặc Decorator bọc quanh nó) và gắn rõ nhãn **`abstraction.type`**, **`implementor.provider`** cùng **`error.layer`** để phân biệt tức thì lỗi nghiệp vụ ở `Abstraction` với lỗi kỹ thuật từ một `ConcreteImplementor`.
+
+          **2. Thiết kế ngữ cảnh log và trace qua ranh giới Bridge:**
+          - **Trong `Abstraction` (tầng nghiệp vụ):** Log sự kiện bắt đầu/kết thúc điều phối nghiệp vụ kèm `abstractionType` (ví dụ `UrgentNotification`), `businessId` (`orderId`), và `selectedChannel`. Nếu fail ngay ở validate nghiệp vụ (trước khi gọi `Implementor`), đánh dấu `layer=abstraction` / `errorCategory=business_rule`.
+          - **Tại ranh giới ủy quyền sang `Implementor`:** Dùng **Metrics/Tracing Decorator** (hoặc interceptor) tạo một span riêng (ví dụ `channel.deliver`) với tag `provider=ses` hoặc `provider=twilio`, đo latency thực của backend và ghi nhận `retryCount`, `httpStatus`.
+          - **Trong `ConcreteImplementor` (tầng tích hợp):** Khi lỗi xảy ra, log mã lỗi gốc của hãng, request ID trả về từ hãng kèm `traceId` từ MDC, rồi gắn cờ `layer=implementor` khi ném `DeliveryException`.
+
+          **3. Minh họa giá trị khi debug sự cố production:**
+          Khi cảnh báo tỷ lệ gửi tin nhắn lỗi tăng vọt, kỹ sư mở dashboard/trace chỉ cần lọc theo `implementor.provider`:
+          - Nếu lỗi tập trung ở `provider=vonage` với span `channel.deliver` báo HTTP 503 -> lỗi nhà cung cấp hạ tầng, chuyển cấu hình sang dự phòng ngay.
+          - Nếu lỗi phân bố đều qua mọi provider trước khi mở span `channel.deliver` với `errorCategory=validation` -> lỗi dữ liệu hoặc quy tắc ở `RefinedAbstraction`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Không log lặp lại cùng một ngoại lệ ở cả `ConcreteImplementor` và `Abstraction` dẫn đến nhân đôi cảnh báo giả; nên để tầng biên/decorator ghi nhận metric + structured log một lần thống nhất.
+          - Nhớ xóa hoặc khôi phục MDC context nếu `Implementor` chạy trên thread pool bất đồng bộ (dùng context propagation), tránh `traceId` bị lẫn giữa các request.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Tiến hóa thiết kế, refactor mã nguồn và đánh giá hiệu quả"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện dấu hiệu hai chiều biến thể chưa thật sự độc lập và đang phải cập nhật đồng thời ở nhiều lớp như thế nào?"
+        knowledge: "Cần nhận diện triệu chứng shotgun surgery và rò rỉ trừu tượng: mỗi khi thêm một tính năng ở Abstraction lại phải thêm phương thức vào Implementor và sửa hàng loạt ConcreteImplementor, hoặc xuất hiện cờ điều kiện và nhánh rẽ theo tên nhà cung cấp ở lớp cấp cao."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Hai chiều biến thể chưa thật sự độc lập khi hệ thống biểu hiện triệu chứng **Shotgun Surgery** và **Leaky Abstraction**: mỗi lần thêm hoặc sửa một biến thể ở phía `Abstraction` lại kéo theo hàng loạt thay đổi ở `Implementor` và toàn bộ `ConcreteImplementor`, hoặc ngược lại phía `Abstraction` phải rẽ nhánh theo tên hay đặc thù của nhà cung cấp bên dưới.
+
+          **2. Dấu hiệu cụ thể trên mã nguồn và lịch sử commit:**
+          - **Sửa đồng loạt trên hai phía (Co-change coupling):** Một PR thêm loại thông báo mới (như `RichCardNotification`) buộc phải bổ sung thêm phương thức mới vào interface `NotificationChannel` và cập nhật cả 4 lớp `EmailChannel`, `SmsChannel`, `PushChannel`, `SlackChannel`.
+          - **Rò rỉ điều kiện backend lên `Abstraction`:** Xuất hiện cờ kiểu `if (channel.isHtmlSupported())` trộn cùng logic nghiệp vụ, hoặc `switch (channelType)` để cắt chuỗi, thêm header riêng ngay trong `RefinedAbstraction`.
+          - **Hợp đồng `Implementor` bị gắn tên nghiệp vụ:** Trong `Implementor` lại có những hàm như `sendUrgentAlert(...)`, `sendOtp(...)` thay vì thao tác gửi nguyên thủy trung lập — khiến mọi kênh mới đều phải học từng loại nghiệp vụ.
+
+          **3. Cách xử lý khi phát hiện coupling chéo:**
+          Đẩy các hàm mang ngữ nghĩa nghiệp vụ ngược lên `Abstraction` dưới dạng quy trình tổng quát hóa dữ liệu, đồng thời hạ `Implementor` xuống mức các thao tác nền tảng trung lập (như `deliver(CanonicalMessage)`).
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu sau nhiều tháng phát triển bạn thấy cứ sửa file trong gói `abstraction` là file trong gói `implementor` gần như luôn đi cùng trong cùng một commit, hãy dừng lại rà soát lại đường biên phân tách trước khi nó đông cứng thành Big Ball of Mud.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ đánh giá tình huống một thay đổi API của Implementor interface bắt buộc sửa mọi ConcreteImplementor như thế nào?"
+        knowledge: "Cần phân tích rủi ro tính dễ vỡ của giao diện nền tảng: nguyên nhân thường do Implementor bị rò rỉ chi tiết nghiệp vụ hoặc thiết kế chưa đủ ổn định; cần cân nhắc dùng default method, adapter tương thích, đối tượng tham số (parameter object) hoặc tách interface nhỏ hơn."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Việc một thay đổi nhỏ trên `Implementor` interface buộc phải sửa toàn bộ `ConcreteImplementor` phản ánh **tính dễ vỡ của hợp đồng nền tảng (Fragile Base Interface)** — thường do danh sách tham số rời rạc thiếu tính mở rộng, rò rỉ chi tiết nghiệp vụ xuống dưới, hoặc giao diện chưa được trừu tượng hóa đủ ổn định trước khi chia nhánh.
+
+          **2. Phân tích nguyên nhân và hướng giảm tác động lan tỏa:**
+          - **Dùng Parameter Object thay vì danh sách tham số phẳng:** Nếu hiện tại hàm là `send(String to, String body)`, khi cần thêm `priority` hay `traceId` sẽ phá vỡ chữ ký toàn bộ lớp con. Gom thành `send(MessageCommand cmd)` giúp thêm trường tùy chọn vào `MessageCommand` mà không làm gãy mã triển khai cũ chưa cần dùng tới trường đó.
+          - **Tận dụng `default` method trong Java để tiến hóa mượt (Backward-compatible evolution):** Khi bổ sung thao tác mới có thể quy đổi qua hàm cũ, viết cài đặt mặc định ngay trên `Implementor` để các backend hiện hữu tiếp tục biên dịch và chạy được trong giai đoạn chuyển tiếp.
+          - **Tách nhỏ giao diện (ISP) hoặc dùng Adapter tương thích:** Nếu thay đổi chỉ phục vụ một nhóm kịch bản mới, tách sang capability interface mở rộng thay vì sửa giao diện gốc bắt buộc mọi backend phải gánh.
+
+          **3. Minh họa quy trình nâng cấp an toàn:**
+          Thay vì đổi thẳng chữ ký `deliver(String, String)` làm đỏ build cả 5 module backend, ta thêm overload `deliver(DeliveryEnvelope)` dưới dạng `default` gọi về hàm cũ (đánh dấu `@Deprecated`), di chuyển dần từng backend sang chữ ký mới qua nhiều sprint rồi mới gỡ hàm cũ.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Lạm dụng `default` method ném `UnsupportedOperationException` chỉ che giấu lỗi biên dịch tới lúc runtime; `default` method chỉ nên ủy quyền an toàn hoặc trả kết quả mặc định hợp lệ theo hợp đồng.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ cân nhắc tách một Implementor interface quá lớn thành các hợp đồng hẹp để tránh buộc backend cài đặt thao tác không dùng đến ra sao?"
+        knowledge: "Cần vận dụng nguyên lý Interface Segregation (ISP) và Role Interface: chia Implementor phình to thành các giao diện nhỏ gắn kết theo năng lực cụ thể hoặc kết hợp nhiều Implementor trong Abstraction, loại bỏ các phương thức ném UnsupportedOperationException."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta áp dụng **Interface Segregation Principle (ISP)** và mô hình **Role Interface** để tách `Implementor` phình to thành một **hợp đồng lõi tối giản** cùng các **giao diện vai trò hẹp (narrow role interfaces)** gắn kết theo từng năng lực cụ thể; từ đó `Abstraction` có thể giữ nhiều tham chiếu hẹp hoặc truy vấn đúng năng lực mà không ép các backend khác phải cài đặt hàm rỗng hay ném `UnsupportedOperationException`.
+
+          **2. Quy trình tái cấu trúc `Fat Implementor`:**
+          - **Bước 1 — Phân loại phương thức hiện hữu:** Gom các phương thức của `Implementor` theo lý do thay đổi và theo tập backend thực sự hỗ trợ (ví dụ nhóm gửi tin cơ bản `MessageSender`, nhóm kiểm tra trạng thái `DeliveryStatusTracker`, nhóm đính kèm tệp `AttachmentUploader`).
+          - **Bước 2 — Giữ lõi chung tối giản:** `MessageSender` chỉ giữ những gì 100% backend thực thi được.
+          - **Bước 3 — Ghép hợp đồng hẹp vào `Abstraction` phù hợp:** Những `RefinedAbstraction` chỉ cần gửi tin chỉ phụ thuộc `MessageSender`; những `RefinedAbstraction` chuyên biệt (như `TrackedDocumentNotification`) có thể nhận thêm `DeliveryStatusTracker` qua constructor hoặc kiểm tra capability an toàn.
+
+          **3. Minh họa cải thiện rõ rệt sau khi tách:**
+          Trước đây `NotificationChannel` có 8 phương thức khiến `SmsChannel` phải ném `UnsupportedOperationException` ở 4 phương thức (như `sendHtml`, `attachPdf`, `scheduleAt`, `recall`). Sau khi tách theo ISP, `SmsChannel` chỉ cần cài đặt duy nhất `MessageSender` với 1–2 phương thức sạch sẽ, đảm bảo 100% Liskov Substitution.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Tránh thái cực ngược lại là tách quá vụn thành hàng chục interface chỉ có 1 phương thức rời rạc không có ý nghĩa gắn kết (interface explosion), làm constructor của `Abstraction` phải nhận quá nhiều tham số.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ giữ khả năng tương thích khi thay phiên bản một thư viện triển khai ở dưới Bridge như thế nào?"
+        knowledge: "Cần biết tận dụng lớp đệm của ConcreteImplementor để cô lập sự thay đổi SDK: viết ConcreteImplementor mới hoặc nâng cấp nội bộ sao cho tuân thủ nguyên vẹn hợp đồng Implementor hiện hữu, giữ nguyên Abstraction và cho phép chuyển đổi dần qua cấu hình hoặc feature flag."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta tận dụng chính lớp đệm **`ConcreteImplementor`** làm **vùng cách ly nâng cấp (isolation layer)**: giữ nguyên hợp đồng `Implementor` và toàn bộ `Abstraction`, rồi nâng cấp nội bộ `ConcreteImplementor` (hoặc viết song song một `ConcreteImplementorV2` dùng SDK mới) để chuyển đổi lưu lượng dần qua cấu hình hay feature flag.
+
+          **2. Chiến lược nâng cấp SDK dưới Bridge không gián đoạn:**
+          - **Cách 1 — Nâng cấp tại chỗ (In-place upgrade):** Khi API SDK thay đổi không quá lớn và vẫn tương thích ngữ nghĩa, chỉ sửa nội bộ lớp `ConcreteImplementor` và mapper đi kèm; giữ nguyên đầu vào/đầu ra chuẩn và bộ ngoại lệ của `Implementor`.
+          - **Cách 2 — Chạy song song V1 và V2 (Strangler / Canary Switch):** Tạo `ConcreteImplementorV2` (ví dụ `AwsSesV2Channel` song song `AwsSesV1Channel`) cùng cài đặt `NotificationChannel`. Chạy lại toàn bộ **Contract Test** trên V2, sau đó dùng cấu hình hoặc **Routing Implementor** định tuyến 5% -> 25% -> 100% traffic sang V2.
+          - **Rollback tức thì:** Nếu phát hiện lỗi tương thích ngầm trên production, chỉ cần lật lại khóa cấu hình về V1 trong vài giây mà không phải sửa hay deploy lại code nghiệp vụ.
+
+          **3. Minh họa lợi ích kiến trúc:**
+          Khi AWS SDK v1 kết thúc hỗ trợ và chuyển sang AWS SDK v2 (thay đổi toàn bộ tên class, builder và cơ chế bất đồng bộ), toàn bộ hàng chục lớp `RefinedAbstraction` và test nghiệp vụ hoàn toàn không đổi một dòng code nào nhờ được chắn bởi hợp đồng `NotificationChannel`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Điều kiện để nâng cấp êm là không để bất kỳ kiểu dữ liệu hay exception nào của SDK v1 lọt ra chữ ký của `Implementor` hoặc `Abstraction` trước đó.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xây dựng kế hoạch refactor một cây kế thừa gồm loại thiết bị và hệ điều hành thành Bridge trong Java ra sao?"
+        knowledge: "Cần nắm quy trình refactor 'Replace Inheritance with Delegation' từng bước an toàn: xác định hai chiều (Device là Abstraction, OS/Platform là Implementor), trích xuất interface Platform, ủy quyền thao tác hệ điều hành từ Device sang Platform, di chuyển mã đặc thù vào các lớp Platform cụ thể rồi xóa dần các lớp con tổ hợp."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta thực hiện refactor theo từng bước nhỏ giữ build luôn xanh dựa trên kỹ thuật **Replace Inheritance with Delegation**: định vị hai trục (`Device` làm `Abstraction`, `OperatingSystem`/`Platform` làm `Implementor`), trích xuất interface nền tảng, chèn cầu nối ủy quyền vào lớp cha `Device`, chuyển mã đặc thù hệ điều hành xuống các `ConcreteImplementor`, rồi thu gọn và xóa bỏ các lớp con tổ hợp `Device × OS`.
+
+          **2. Kế hoạch refactor 5 bước an toàn trong Java:**
+          - **Bước 1 — Khóa hành vi hiện tại:** Đảm bảo có bộ kiểm thử bao phủ đầy đủ các tổ hợp lớp con hiện có (`LaptopWindows`, `LaptopLinux`, `PhoneAndroid`, `PhoneIOS`...).
+          - **Bước 2 — Xác định hai trục và trích xuất `Implementor` (`Platform`):** Lọc tất cả các thao tác phụ thuộc hệ điều hành (như cấp phát cửa sổ, đọc cảm biến, phát âm thanh hệ thống) ra thành interface `Platform` với các cài đặt `WindowsPlatform`, `LinuxPlatform`, `AndroidPlatform`, `IosPlatform`.
+          - **Bước 3 — Tiêm `Platform` vào `Device` (`Abstraction`):** Thêm trường `protected final Platform platform;` vào `Device` và constructor nhận `Platform` (ban đầu có thể giữ constructor cũ tạm thời gọi sang `this(...)` để tránh gãy toàn bộ điểm khởi tạo ngay lập tức).
+          - **Bước 4 — Chuyển dần phần cài đặt ở lớp con tổ hợp sang ủy quyền:** Chuyển logic loại thiết bị (`Laptop`, `Phone`) vào `RefinedAbstraction` dùng `this.platform.op(...)`; chuyển logic hệ điều hành vào lớp `Platform` tương ứng.
+          - **Bước 5 — Dọn dẹp:** Chuyển các điểm gọi (`Factory`/DI) sang lắp ghép cặp `new Laptop(new LinuxPlatform())`, rồi xóa toàn bộ các lớp con tổ hợp cũ và constructor chuyển tiếp.
+
+          **3. Kết quả kiến trúc sau refactor:**
+          Từ `M × N` lớp tổ hợp dễ trùng lặp, cây kế thừa tách gọn thành phân cấp `Device` (`Laptop`, `Phone`) và phân cấp `Platform` (`Windows`, `Linux`, `Android`, `iOS`), chạy bộ test bước 1 để khẳng định hành vi không đổi.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Không nên xóa hết tất cả lớp con ngay trong một commit khổng lồ trước khi di chuyển xong từng phương thức, vì rất dễ gây lỗi biên dịch diện rộng và khó tìm nguyên nhân nếu test fail.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ xác định bộ kiểm thử cần có trước khi thay kế thừa bằng composition để không làm thay đổi hành vi như thế nào?"
+        knowledge: "Cần nắm kỹ thuật characterization test (kiểm thử khóa hành vi hiện tại): viết đầy đủ kiểm thử đơn vị và tích hợp bao phủ mọi tổ hợp lớp con cũ, đầu ra bình thường và các nhánh ngoại lệ để làm lưới an toàn xác minh hành vi giữ nguyên sau mỗi bước tách lớp."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Trước khi đụng vào cấu trúc lớp, ta cần dựng một bộ **Characterization Tests (Kiểm thử khóa hành vi hiện tại)** bao phủ **mọi tổ hợp lớp con cũ**, từ luồng thực thi chuẩn, thứ tự thay đổi trạng thái cho tới nhánh lỗi và điều kiện biên, đóng vai trò lưới an toàn xác minh **100% tương đương hành vi** qua từng bước refactor sang composition.
+
+          **2. Các nhóm test bắt buộc phải có trước khi refactor:**
+          - **Test ma trận các tổ hợp hiện hữu (`M × N` cũ):** Với mỗi lớp con tổ hợp (ví dụ `UrgentEmailNotification`, `UrgentSmsNotification`, `DigestEmailNotification`...), viết test kiểm tra kết quả đầu ra và side-effect qua giao diện công khai mà client đang gọi.
+          - **Test thứ tự gọi và tương tác nền tảng:** Nếu thứ tự thực thi quan trọng (như khởi tạo kết nối -> định dạng -> gửi -> đóng phiên), ghi nhận rõ trình tự kỳ vọng đó để sau khi chuyển sang ủy quyền `Abstraction -> Implementor` không bị đảo thứ tự.
+          - **Test trường hợp biên và ngoại lệ:** Đầu vào `null`/rỗng, vượt giới hạn độ dài, backend báo lỗi hoặc timeout — bảo đảm mã sau refactor ném đúng loại lỗi hoặc fallback y như trước.
+          - **Test điểm lắp ghép / Factory hiện tại:** Đảm bảo cơ chế tạo đối tượng cho caller bên ngoài vẫn trả về đúng hành vi tương ứng sau khi đổi sang lắp ghép Bridge.
+
+          **3. Nguyên tắc vận hành lưới an toàn khi refactor:**
+          Viết test ở mức **hợp đồng hành vi công khai (black-box theo API mà client gọi)** thay vì test phụ thuộc vào tên lớp con cụ thể hay biến `protected` nội bộ. Khi chạy refactor từng bước, bộ test này phải chạy xanh liên tục mà không cần sửa lại kỳ vọng (assertions).
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Sai lầm phổ biến là viết unit test gắn chặt vào cấu trúc kế thừa cũ (ví dụ assert `obj instanceof UrgentEmailNotification` hoặc dùng reflection đọc field private), khiến chính bộ test bị gãy khi đổi sang composition dù hành vi nghiệp vụ không hề sai.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ giải quyết việc chuyển trạng thái từ các lớp con cũ sang Abstraction và Implementor mới trong quá trình refactor ra sao?"
+        knowledge: "Cần phân loại rõ từng trường dữ liệu thuộc trạng thái nghiệp vụ của thiết bị hoặc thực thể (giữ lại ở Abstraction) hay thuộc phiên kết nối và tài nguyên nền tảng (chuyển vào ConcreteImplementor), đồng thời đồng bộ cách khởi tạo và vòng đời để tránh giữ bản sao trạng thái trùng lặp gây lệch pha."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Khi tách trạng thái từ các lớp con tổ hợp cũ, ta phải **phân loại rõ quyền sở hữu của từng trường dữ liệu**: trạng thái mang ngữ nghĩa **nghiệp vụ/thực thể** giữ lại ở `Abstraction`/`RefinedAbstraction`, còn trạng thái thuộc về **tài nguyên, phiên kết nối hoặc cấu hình kỹ thuật** chuyển hẳn vào `ConcreteImplementor`, đảm bảo **một nguồn chân lý duy nhất (Single Source of Truth)** cho mỗi biến trạng thái.
+
+          **2. Quy tắc phân bổ trạng thái giữa hai phía:**
+          - **Giữ ở `Abstraction` / `RefinedAbstraction`:**
+            - Thuộc tính nghiệp vụ của đối tượng (ví dụ `deviceId`, `currentVolumeLevel`, `notificationPriority`, `retryPolicyState`, `activeMode`).
+            - Khi khởi tạo hoặc thay đổi trạng thái nghiệp vụ, `Abstraction` đẩy giá trị cần thiết xuống `Implementor` qua tham số phương thức (ví dụ `platform.applyVolume(level)`).
+          - **Chuyển vào `ConcreteImplementor`:**
+            - Tài nguyên hệ thống và trạng thái phiên kỹ thuật (ví dụ `socketHandle`, `nativeWindowPointer`, `oauthAccessToken`, `sdkClient`, `bufferStream`).
+            - Tuyệt đối không lưu bản sao song song của `sdkClient` hay `connectionState` ở phía `Abstraction`.
+
+          **3. Xử lý các trường hợp trạng thái giao thoa khi refactor:**
+          Nếu trước đây lớp con tổ hợp giữ trạng thái dùng chung cho cả hai việc (như `isEnabled` vừa kiểm tra quyền nghiệp vụ vừa dùng để bật/tắt phần cứng), ta tách thành trạng thái logic ở `Abstraction` và trạng thái phần cứng đọc trực tiếp qua phương thức truy vấn trên `Implementor` (hoặc đồng bộ một chiều từ `Abstraction` xuống `Implementor` tại một điểm kiểm soát duy nhất).
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Giữ bản sao trùng lặp của cùng một trạng thái ở cả `Abstraction` lẫn `ConcreteImplementor` (ví dụ cả hai cùng lưu `isMuted` hay `isConnected`) rất dễ dẫn đến **state drift (lệch pha trạng thái)** khi một bên thay đổi mà bên kia chưa cập nhật.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ quyết định chỗ tạo đối tượng và ghép Abstraction với Implementor để client không phải biết quá nhiều lớp triển khai như thế nào?"
+        knowledge: "Cần nắm vai trò của lớp lắp ghép (Composition Root, Factory, Builder hoặc DI container): tập trung logic khởi tạo cặp Abstraction–Implementor tại một điểm cấu hình trung tâm để client chỉ làm việc với giao diện Abstraction thay vì tự khởi tạo ConcreteImplementor."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Ta tập trung toàn bộ việc khởi tạo và lắp ghép cặp **`Abstraction` – `Implementor`** tại **Composition Root** thông qua **DI container, Factory hoặc Abstract Factory / Builder**, để mã client nghiệp vụ chỉ làm việc thuần túy với kiểu `Abstraction` mà hoàn toàn không biết tới sự tồn tại của các lớp `ConcreteImplementor`.
+
+          **2. Các mô hình lắp ghép phổ biến tùy ngữ cảnh:**
+          - **DI Container / `@Configuration` (Ứng dụng Spring/backend tiêu chuẩn):** Các bean `ConcreteImplementor` được container quản lý theo cấu hình môi trường; tầng lắp ghép tiêm đúng `Implementor` vào từng `RefinedAbstraction` bean hoặc service sử dụng.
+          - **Factory / Abstract Factory (Khi cần tạo động theo tham số runtime hoặc không dùng DI framework):** Ví dụ `NotificationFactory.create(NotificationType type, ChannelType channel)` nhận enum nghiệp vụ hoặc đọc từ cấu hình người dùng, tự tra cứu `Implementor` từ registry và trả về thể hiện `Abstraction` hoàn chỉnh.
+          - **Builder (Khi `Abstraction` có nhiều tùy chọn phức tạp):** `NotificationBuilder` ẩn việc chọn `ConcreteImplementor` mặc định hoặc cho phép cấu hình qua mô tả cấp cao thay vì `new UrgentNotification(new TwilioSmsImplementor(new OkHttpClient(), ...))` rải rác khắp codebase.
+
+          **3. Minh họa nguyên tắc che giấu lớp cụ thể khỏi Client:**
+          Mã nghiệp vụ đặt hàng chỉ nên gọi `notificationFactory.urgentFor(Channel.SMS).notifyUser(...)` hoặc gọi bean `UrgentNotification` đã được wire sẵn — không có bất kỳ lệnh `import` nào tới `TwilioSmsChannel` hay `SesEmailChannel`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Nếu áp dụng Bridge đẹp ở phần lõi nhưng lại bắt mọi caller tự viết `new ConcreteRefinedAbstraction(new ConcreteImplementor(...))` ở khắp 30 nơi trong ứng dụng, thì hệ thống vẫn bị phụ thuộc chéo và vi phạm tính đóng gói triển khai.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ đánh giá thành công của Bridge dựa trên mức độ giảm lặp mã, khả năng thêm biến thể và chi phí bảo trì ra sao?"
+        knowledge: "Cần thiết lập tiêu chí đánh giá thực chứng sau áp dụng Bridge: số lượng lớp giảm từ tích M×N xuống tổng M+N, tỷ lệ mã lặp giảm, phạm vi tệp phải sửa khi thêm một Abstraction hoặc ConcreteImplementor mới đạt mức cô lập cao mà không làm phức tạp quá mức luồng đọc hiểu."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Thành công của Bridge được đánh giá bằng các chỉ số thực chứng sau refactor: **tổng số lớp giảm từ bậc `M × N` về `M + N`**, **loại bỏ trùng lặp mã giữa các tổ hợp**, **phạm vi tệp phải chạm tới (change blast radius)** khi thêm biến thể mới chỉ gói gọn trong một chiều, và **chi phí đọc hiểu/bảo trì** không bị đội lên quá mức.
+
+          **2. Bộ tiêu chí định lượng và định tính để đánh giá:**
+          - **Giảm độ phức tạp tổ hợp và lặp mã:** Kiểm tra tỷ lệ code duplication (qua SonarQube/static analysis) giảm mạnh; không còn các cụm lớp con có tên ghép hai chiều hoặc logic sao chép giữa các backend.
+          - **Khả năng mở rộng độc lập (Change Isolation):** Đo thử bằng một bài toán giả định hoặc thực tế gần nhất:
+            - Thêm 1 nhà cung cấp mới mất bao nhiêu tệp sửa đổi? Kỳ vọng: **chỉ thêm 1 `ConcreteImplementor` + 1 dòng cấu hình/wiring** (0 sửa đổi ở `Abstraction` hay `RefinedAbstraction`).
+            - Thêm 1 loại thông báo mới mất bao nhiêu tệp sửa đổi? Kỳ vọng: **chỉ thêm 1 `RefinedAbstraction`** (0 sửa đổi ở các backend).
+          - **Chi phí kiểm thử:** Số lượng test logic nghiệp vụ giữ ở mức `O(M)` (mock `Implementor`) cộng `O(N)` contract/integration test cho từng backend thay vì phải bảo trì `M × N` test tích hợp nặng nề.
+          - **Tính dễ hiểu (Readability):** Kỹ sư mới có thể hiểu luồng chính chỉ bằng cách đọc `Abstraction` mà không phải nhảy qua quá nhiều tầng wrapper vô nghĩa.
+
+          **3. Khi nào đánh giá Bridge là phản tác dụng:**
+          Nếu sau khi áp dụng mà mỗi thay đổi vẫn phải sửa cả `Abstraction`, `Implementor` và toàn bộ `ConcreteImplementor`, hoặc cả năm trời hệ thống chỉ có đúng 1 `Abstraction` và 1 `ConcreteImplementor`, thì thiết kế hiện tại chưa đạt mục tiêu và cần đơn giản hóa hoặc chỉnh lại ranh giới.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng đo thành công chỉ bằng việc "code có dùng đúng tên pattern GoF hay không"; thước đo cuối cùng luôn là **tốc độ thêm tính năng mới an toàn** và **số lỗi hồi quy (regression)** phát sinh khi thay đổi từng chiều.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ điều tra tình huống bổ sung một loại thông báo mới lại buộc sửa tất cả backend dù thiết kế đã tuyên bố dùng Bridge như thế nào?"
+        knowledge: "Cần biết phương pháp rà soát lỗi thiết kế kiến trúc: kiểm tra xem đường biên abstraction–implementation có đang đặt sai cấp độ (Implementor chứa nghiệp vụ theo từng loại thông báo thay vì thao tác gửi nguyên thủy), hay Abstraction đang thiếu khả năng tổng quát hóa dữ liệu gửi dẫn đến khớp nối chặt giữa hai chiều."
+        answer: |-
+          **1. Trả lời trực diện:**
+          Tình huống thêm một loại thông báo mới mà buộc phải sửa tất cả backend chứng tỏ **Bridge chỉ tồn tại trên hình thức** — đường biên giữa `Abstraction` và `Implementor` đã bị đặt sai cấp độ khiến tri thức của trục loại thông báo (nghiệp vụ) bị rò rỉ hoặc đóng cứng vào `Implementor`.
+
+          **2. Quy trình điều tra từng bước để tìm nguyên nhân gốc:**
+          - **Bước 1 — Kiểm tra chữ ký của `Implementor`:** Xem `Implementor` có đang khai báo các phương thức gắn theo từng loại thông báo không (ví dụ `sendOtp()`, `sendOrderReceipt()`, `sendMarketingDigest()`), hay có nhận `enum NotificationType` để từng backend tự `switch/case` bên trong không. Nếu có, mỗi loại thông báo mới dĩ nhiên bắt buộc mọi backend phải thêm case/method mới!
+          - **Bước 2 — Kiểm tra mô hình dữ liệu truyền qua cầu nối:** Xem `Abstraction` có đẩy dữ liệu thô chưa tổng quát (hoặc truyền từng trường rời rạc của từng nghiệp vụ) xuống khiến backend phải tự hiểu cách dựng nội dung thông báo thay vì nhận một **`CanonicalMessage` / `FormattedPayload`** trung lập hay không.
+          - **Bước 3 — Kiểm tra sự đảo ngược vai trò:** Xem `Abstraction` hiện tại có bị biến thành một lớp chuyển tiếp rỗng còn mọi quyết định định dạng, chọn template hay chính sách ưu tiên lại nằm trong `ConcreteImplementor` hay không.
+          - **Bước 4 — Phân loại capability thật sự vs giả tạo:** Nếu loại thông báo mới đòi hỏi một năng lực kỹ thuật thực sự mới (ví dụ gửi kèm file nhị phân mà trước đây chưa backend nào hỗ trợ), kiểm tra xem có nên tách thành capability riêng thay vì bắt buộc tất cả backend hiện hữu cùng cài đặt hay không.
+
+          **3. Hướng khắc phục sau điều tra:**
+          Đưa toàn bộ logic biến đổi ngữ cảnh nghiệp vụ thành cấu trúc thông điệp chuẩn (tiêu đề, khối nội dung trung lập, mức ưu tiên, metadata) lên `RefinedAbstraction`; thu gọn `Implementor` về thao tác truyền tải nguyên thủy duy nhất như `deliver(CanonicalEnvelope envelope)`.
+
+          **4. Lưu ý & sai lầm thường gặp:**
+          - Đừng vá lỗi bằng cách thêm `default` rỗng vào `Implementor` để đỡ phải sửa backend — điều đó chỉ làm loại thông báo mới im lặng không chạy được trên các kênh cũ thay vì giải quyết lỗi ranh giới kiến trúc.
+        readmeRelated: {anchorList: []}

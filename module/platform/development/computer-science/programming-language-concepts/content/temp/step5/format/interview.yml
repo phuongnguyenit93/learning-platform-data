@@ -1,0 +1,1359 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Cú pháp, Ngữ nghĩa & Phân tích mã nguồn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt cú pháp và ngữ nghĩa của một ngôn ngữ lập trình bằng ví dụ nào?"
+        knowledge: "Phân biệt cú pháp (syntax - quy tắc cấu trúc hợp lệ của chuỗi ký tự theo văn phạm) với ngữ nghĩa (semantics - ý nghĩa thực thi, quan hệ kiểu và trạng thái khi chạy); phân biệt thêm ngữ nghĩa tĩnh kiểm tra trước khi chạy với ngữ nghĩa động tại runtime."
+        answer: |
+          **Trả lời trực diện:**
+          **Cú pháp (syntax)** quy định chuỗi ký tự có viết đúng hình thức văn phạm của ngôn ngữ hay không, còn **ngữ nghĩa (semantics)** quy định chương trình hợp lệ về cú pháp đó *có ý nghĩa gì* (kiểu dữ liệu có khớp không và khi chạy sẽ tạo ra kết quả/trạng thái nào).
+
+          **Cơ chế & so sánh:**
+          | Tiêu chí | Cú pháp (Syntax) | Ngữ nghĩa tĩnh (Static Semantics) | Ngữ nghĩa động (Dynamic Semantics) |
+          | :--- | :--- | :--- | :--- |
+          | **Câu hỏi trả lời** | Viết đúng quy tắc văn phạm chưa? | Ý nghĩa cấu trúc có hợp lệ trước khi chạy? | Khi thực thi tạo ra trạng thái/giá trị gì? |
+          | **Thời điểm kiểm tra** | Lexer & Parser | Bộ kiểm tra kiểu / phân tích tên (compile-time) | Runtime |
+          | **Ví dụ lỗi điển hình** | Thiếu dấu `;`, ngoặc không khớp | Cộng `int` với `String`, dùng biến chưa khai báo | Chia cho `0`, tràn số, null dereference |
+
+          **Ví dụ minh họa:**
+          ```java
+          int x = "hello"; // Đúng cú pháp (khai báo biến = literal;), nhưng SAI ngữ nghĩa tĩnh (kiểu int vs String)
+          int y = 10 / 0;  // Đúng cả cú pháp lẫn kiểu tĩnh, nhưng SAI ngữ nghĩa động khi chia cho 0
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Câu hỏi follow-up hay gặp: *"Câu `Colorless green ideas sleep furiously` trong ngôn ngữ học tương ứng với gì trong lập trình?"* -> Tương ứng mã đúng **cú pháp** nhưng vô nghĩa hoặc sai về **ngữ nghĩa**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vai trò của phân tích từ vựng và phân tích cú pháp trong việc xử lý mã nguồn như thế nào?"
+        knowledge: "Hai giai đoạn đầu của front-end trình biên dịch/thông dịch: lexer (scanner) gom ký tự thành token theo biểu thức chính quy, và parser kiểm tra cấu trúc token theo văn phạm phi ngữ cảnh (CFG) để dựng cây cú pháp và báo lỗi cấu trúc sớm."
+        answer: |
+          **Trả lời trực diện:**
+          **Phân tích từ vựng (Lexer/Scanner)** biến dòng ký tự thô thành chuỗi các *token* có nghĩa dựa trên ngôn ngữ chính quy, còn **phân tích cú pháp (Parser)** kiểm tra trật tự lồng nhau của chuỗi token đó theo văn phạm phi ngữ cảnh (CFG) để dựng cây cú pháp và báo lỗi cấu trúc sớm.
+
+          **Cơ chế hoạt động theo hai pha:**
+          - **Lexer (Lexical Analysis):** Quét ký tự từ trái sang phải bằng DFA/biểu thức chính quy, loại bỏ khoảng trắng/chú thích thừa và gắn nhãn từng từ tố (như `IDENT`, `NUMBER`, `IF`, `+`).
+          - **Parser (Syntax Analysis):** Nhận luồng token để đối chiếu với quy tắc văn phạm phi ngữ cảnh (ví dụ khớp ngoặc lồng nhau `(...)`, cấu trúc `if-else`, độ ưu tiên toán tử) và báo lỗi vị trí cú pháp nếu không hợp lệ.
+          - **Lý do tách hai pha:** Tách Lexer (DFA `O(n)`) khỏi Parser (CFG) giúp văn phạm đơn giản hơn nhiều, dễ bảo trì và tránh xử lý khoảng trắng/comment rải khắp các quy tắc ngữ pháp.
+
+          **Ví dụ minh họa:**
+          ```text
+          Input:  "total = price + 10;"
+          Lexer:  [IDENT("total"), ASSIGN("="), IDENT("price"), PLUS("+"), NUM(10), SEMI(";")]
+          Parser: AssignStmt(target="total", value=BinaryAdd(Var("price"), Literal(10)))
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Không thể dùng thuần Regex/Lexer để kiểm tra cặp ngoặc lồng nhau ở độ sâu tùy ý (vì ngôn ngữ ngoặc cân bằng thuộc lớp phi ngữ cảnh, vượt quá sức mạnh DFA).
+          - Một số ngôn ngữ có cú pháp phụ thuộc ngữ cảnh (như `>>` trong template lồng nhau của C++ hay `typedef` làm token loại khác trong C) buộc Lexer và Parser phải trao đổi thông tin nhẹ với nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Cây cú pháp trừu tượng giúp các công cụ biên dịch và phân tích mã khác với chuỗi ký tự đầu vào ra sao?"
+        knowledge: "So sánh biểu diễn văn bản tuyến tính (chứa khoảng trắng, dấu phân tách, mơ hồ ưu tiên) với Abstract Syntax Tree (cấu trúc cây phân cấp loại bỏ chi tiết cú pháp thừa, phản ánh đúng cấu trúc phân lồng và thứ tự toán tử để phục vụ kiểm tra kiểu, tối ưu hóa và sinh mã)."
+        answer: |
+          **Trả lời trực diện:**
+          **Cây cú pháp trừu tượng (AST)** loại bỏ các chi tiết cú pháp bề mặt (khoảng trắng, dấu ngoặc đơn thuần túy, dấu chấm phẩy) để biểu diễn trực tiếp cấu trúc phân cấp và ý nghĩa toán tử của chương trình, giúp các bước kiểm tra kiểu, tối ưu hóa và sinh mã thao tác dễ dàng hơn nhiều so với chuỗi văn bản phẳng.
+
+          **So sánh chuỗi văn bản / CST với AST:**
+          | Đặc điểm | Chuỗi ký tự / Parse Tree (CST) | Abstract Syntax Tree (AST) |
+          | :--- | :--- | :--- |
+          | **Chi tiết bề mặt** | Chứa khoảng trắng, dấu `;`, cặp ngoặc `( )` | Đã loại bỏ; ngoặc được thể hiện qua cấu trúc cây |
+          | **Mơ hồ ưu tiên** | Chuỗi `a + b * c` phẳng, dễ hiểu nhầm | Nút `+` làm cha của `a` và nút con `* (b, c)` |
+          | **Ứng dụng chính** | Đầu vào từ file hoặc định dạng lại mã nguồn | Kiểm tra kiểu, tối ưu hóa IR, phân tích tĩnh (linter) |
+
+          **Ví dụ minh họa:**
+          ```text
+          Chuỗi: "(1 + 2) * 3"
+          AST:
+                [*]
+               /   \
+             [+]    3
+            /   \
+           1     2
+          ```
+          Khi duyệt hậu thứ tự (post-order) trên AST, máy tính trực tiếp được `(1 + 2) * 3 = 9` mà không cần đọc lại dấu ngoặc.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Phân biệt CST (Concrete Syntax Tree) và AST:** CST giữ nguyên mọi nút trung gian và dấu câu của văn phạm để tái tạo nguyên văn mã nguồn (hữu ích cho formatter), còn AST tinh gọn để phân tích ngữ nghĩa.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một đoạn mã hợp lệ về cú pháp nhưng cho kết quả sai, bạn sẽ xác định vấn đề ngữ nghĩa bằng cách nào?"
+        knowledge: "Phân tách nguyên nhân ngữ nghĩa tĩnh (ràng buộc phạm vi tên biến, suy luận/ép kiểu ngầm định, độ ưu tiên/kết hợp toán tử) và ngữ nghĩa động (thứ tự đánh giá biểu thức, tác dụng phụ, trạng thái bộ nhớ hoặc hiểu sai hợp đồng phép toán) qua kiểm tra AST và truy vết giá trị."
+        answer: |
+          **Trả lời trực diện:**
+          Khi mã chạy được (đúng cú pháp) nhưng ra kết quả sai, cần khoanh vùng theo hai tầng: kiểm tra **ngữ nghĩa tĩnh** (lỗi phạm vi/che khuất biến, ép kiểu ngầm, ưu tiên toán tử) trước, rồi mới truy vết **ngữ nghĩa động** (thứ tự đánh giá, tác dụng phụ/aliasing, sai bất biến trạng thái).
+
+          **Quy trình chẩn đoán từng bước:**
+          1. **Kiểm tra cấu trúc AST & ngữ nghĩa tĩnh:**
+             - Độ ưu tiên và tính kết hợp toán tử có khớp ý định không (ví dụ `a || b && c` hay `x & 1 == 0`)?
+             - Có hiện tượng *variable shadowing* hoặc ép kiểu ngầm định (cắt thập phân, tràn số, chuyển đổi kiểu yếu trong JS/C) không?
+          2. **Truy vết ngữ nghĩa động tại runtime:**
+             - Theo dõi thứ tự đánh giá biểu thức khi có *side effect* (`f(x++) + g(x)`).
+             - Kiểm tra *aliasing* (hai biến cùng trỏ một vùng nhớ mutable) và điều kiện biên của vòng lặp/hợp đồng hàm.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đúng cú pháp, đúng kiểu, nhưng sai ngữ nghĩa ưu tiên toán tử & làm tròn số nguyên:
+          int halfSum = 3 + 4 / 2;       // Ra 5 thay vì (3 + 4) / 2 = 3
+          double ratio = 1 / 2;          // Ra 0.0 do chia nguyên trước rồi mới gán sang double!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ nhìn mã nguồn bằng mắt thường dạng văn bản; bật cảnh báo trình biên dịch/linter (`-Wall`, shadowing, implicit narrowing) hoặc in AST/giá trị trung gian giúp phát hiện ngay lỗi ngữ nghĩa ẩn sau cú pháp tưởng chừng hiển nhiên.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh ngữ nghĩa thao tác và ngữ nghĩa khai báo khi mô tả một biểu thức như thế nào?"
+        knowledge: "Đối chiếu operational semantics (mô tả ý nghĩa bằng các bước chuyển trạng thái trên máy trừu tượng) với denotational/declarative semantics (ánh xạ biểu thức sang đối tượng toán học hoặc quy tắc quan hệ không phụ thuộc bước thực thi cụ thể)."
+        answer: |
+          **Trả lời trực diện:**
+          **Ngữ nghĩa thao tác (Operational Semantics)** mô tả ý nghĩa chương trình bằng từng bước chuyển trạng thái trên một máy trừu tượng, còn **ngữ nghĩa khai báo / biểu thị (Declarative / Denotational Semantics)** ánh xạ trực tiếp biểu thức sang giá trị hoặc quan hệ toán học mà không phụ thuộc trình tự thực thi cụ thể.
+
+          **So sánh hai cách tiếp cận:**
+          | Khía cạnh | Ngữ nghĩa thao tác (Operational) | Ngữ nghĩa biểu thị / khai báo (Denotational / Declarative) |
+          | :--- | :--- | :--- |
+          | **Cách định nghĩa** | Chuỗi quy tắc suy diễn chuyển cấu hình `(expr, state) -> (expr', state')` | Hàm toán học `[[expr]] : Env -> Value` |
+          | **Trọng tâm** | *Làm thế nào* máy thực thi từng bước | Biểu thức *có nghĩa là gì* về mặt toán học |
+          | **Thế mạnh** | Tự nhiên cho ngôn ngữ mệnh lệnh, con trỏ, đồng thời, ngoại lệ | Thuận lợi chứng minh tương đương, tối ưu compiler, ngôn ngữ hàm/logic |
+
+          **Ví dụ minh họa:**
+          ```text
+          Biểu thức: "let x = 2 in x + 3"
+          - Operational: <let x=2 in x+3, env={}>  -->  <x+3, env={x->2}>  -->  <2+3, env={x->2}>  -->  5
+          - Denotational: [[let x=e1 in e2]](env) = [[e2]](env[x -> [[e1]](env)]) = 2 + 3 = 5
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Operational semantics còn chia thành *small-step* (từng bước nhỏ, rất mạnh để mô hình hóa xen kẽ đa luồng) và *big-step / natural* (đi thẳng từ biểu thức tới kết quả cuối).
+          - Để chứng minh trình biên dịch giữ đúng nghĩa (soundness), người ta thường chứng minh cả hai mô tả cho cùng kết quả.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Hệ kiểu, Kiểm tra kiểu & Kiểu đại số"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích khác biệt giữa kiểm tra lỗi ở thời điểm biên dịch và ở thời điểm chạy bằng tình huống nào?"
+        knowledge: "Phân biệt static type checking (phát hiện sai lệch kiểu và hợp đồng trên toàn bộ nhánh mã trước khi thực thi) với dynamic type checking (gắn thẻ kiểu cho giá trị và kiểm tra khi nhánh lệnh thực sự được gọi tại runtime, dễ bỏ sót lỗi ở nhánh ít chạy)."
+        answer: |
+          **Trả lời trực diện:**
+          **Kiểm tra tĩnh (compile-time)** quét và xác minh kiểu trên toàn bộ mã nguồn trước khi chạy (kể cả nhánh hiếm), còn **kiểm tra động (runtime)** gắn thẻ kiểu vào từng giá trị và chỉ phát hiện lỗi khi luồng thực thi thực sự đi vào đúng dòng lệnh sai đó.
+
+          **So sánh qua tình huống thực tế:**
+          - **Compile-time (Static):** Trình biên dịch kiểm tra mọi nhánh `if/else` và mọi lời gọi hàm trước khi tạo file chạy; lỗi không tương thích kiểu bị chặn ngay cả khi nhánh đó 1 năm mới chạy một lần.
+          - **Runtime (Dynamic):** Thông dịch viên chỉ kiểm tra khi biểu thức đó được đánh giá; nếu nhánh lỗi nằm sau một điều kiện ít xảy ra (như xử lý lỗi ngày 29/02), bộ test thông thường không đi qua sẽ bỏ lọt lỗi lên production.
+
+          **Ví dụ minh họa:**
+          ```python
+          # Ngôn ngữ kiểu động (Python): chỉ lỗi khi condition == True lúc chạy!
+          def notify(condition, count):
+              if condition:
+                  return "Items: " + count  # TypeError chỉ nổ khi condition=True tại runtime
+              return "OK"
+          ```
+          Trong Java/Rust/TypeScript, `"Items: " + count` (hoặc hàm không khớp chữ ký) bị kiểm tra ngay lúc biên dịch bất kể `condition` là `true` hay `false`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Ngôn ngữ kiểu tĩnh (như Java) vẫn có một số kiểm tra lúc chạy như ép kiểu downcast `(SubClass) obj` hoặc ghi phần tử vào mảng hiệp biến (`Object[] arr = new String[2]; arr[0] = 1;` -> `ArrayStoreException`), nên ranh giới không phải lúc nào cũng 100% tĩnh.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá ưu điểm và giới hạn của hệ kiểu tĩnh so với hệ kiểu động như thế nào?"
+        knowledge: "Đánh đổi giữa kiểm chứng bất biến sớm, hỗ trợ tái cấu trúc/tối ưu hóa máy hiệu quả và độ dài/độ cứng nhắc của đặc tả kiểu ở hệ kiểu tĩnh với tốc độ thử nghiệm linh hoạt, ít mã mẫu nhưng tốn chi phí kiểm tra runtime và rủi ro lỗi kiểu muộn ở hệ kiểu động."
+        answer: |
+          **Trả lời trực diện:**
+          **Hệ kiểu tĩnh** đánh đổi sự dài dòng và độ cứng nhắc ban đầu để lấy an toàn kiểu sớm trên toàn dự án, hiệu năng tối ưu và công cụ tái cấu trúc chính xác; ngược lại, **hệ kiểu động** ưu tiên tốc độ thử nghiệm nhanh và linh hoạt nhưng đẩy chi phí kiểm tra và rủi ro lỗi kiểu sang runtime.
+
+          **Bảng đánh đổi cốt lõi:**
+          | Tiêu chí | Hệ kiểu tĩnh (Java, Rust, Go, TS) | Hệ kiểu động (Python, Ruby, JS) |
+          | :--- | :--- | :--- |
+          | **Phát hiện lỗi kiểu** | Sớm lúc biên dịch, phủ mọi nhánh code | Muộn lúc chạy, phụ thuộc độ phủ test |
+          | **Tốc độ viết / thử nghiệm** | Cần khai báo hợp đồng kiểu rõ ràng | Nhanh, ít boilerplate, dễ biến đổi cấu trúc |
+          | **Hiệu năng & bộ nhớ** | Bỏ qua type tag lúc chạy, tối ưu hóa máy tốt | Tốn tag kiểm kiểu runtime, khó tối ưu trước |
+          | **Tái cấu trúc (Refactoring)** | IDE đổi tên/kiểu an toàn trên quy mô lớn | Dễ sót chỗ gọi ngầm nếu thiếu test bao phủ |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Kiểu tĩnh: đổi kiểu trả về của UserId từ int sang UUID -> trình biên dịch chỉ ra 100% điểm cần sửa
+          record UserId(java.util.UUID value) {}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhiều hệ sinh thái hiện đại kết hợp cả hai qua **Gradual Typing** (TypeScript trên JS, mypy/pyright trên Python): giữ tính linh hoạt cho script nhỏ và bật kiểm tra tĩnh nghiêm ngặt cho hệ thống lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Vì sao khả năng suy luận kiểu không đồng nghĩa với việc ngôn ngữ đó có kiểu động?"
+        knowledge: "Phân biệt thời điểm xác định kiểu (compile-time vs runtime) với cách ghi chú kiểu (explicit type annotation vs type inference); trình biên dịch giải ràng buộc kiểu tĩnh (như Hindley-Milner) để gán kiểu cố định ngay khi biên dịch mà vẫn không cho phép đổi kiểu tùy ý lúc chạy."
+        answer: |
+          **Trả lời trực diện:**
+          **Suy luận kiểu (type inference)** chỉ là việc trình biên dịch *tự động suy ra* kiểu tĩnh mà lập trình viên không cần viết tường minh, hoàn toàn không phải **kiểu động (dynamic typing)**; một biến sau khi được suy luận vẫn có một kiểu tĩnh cố định tại compile-time và không thể đổi sang kiểu khác lúc chạy.
+
+          **Phân biệt hai trục khái niệm độc lập:**
+          - **Thời điểm kiểm kiểu (Static vs Dynamic):** Kiểu được gắn và kiểm tra trước khi chạy (Static) hay gắn vào giá trị lúc chạy (Dynamic).
+          - **Cách ghi chú kiểu (Explicit vs Inferred):** Lập trình viên gõ tay (`int x = 5`) hay trình biên dịch suy luận từ ngữ cảnh (`var x = 5` trong Java, `let x = 5` trong Rust/OCaml/Haskell).
+          - **Cơ chế:** Trình biên dịch giải hệ ràng buộc kiểu (như thuật toán Hindley-Milner) ngay khi biên dịch; nếu suy ra xung đột kiểu thì báo lỗi biên dịch ngay.
+
+          **Ví dụ minh họa:**
+          ```java
+          var count = 10;       // Trình biên dịch Java suy luận tĩnh count có kiểu int
+          // count = "ten";     // LỖI BIÊN DỊCH ngay lập tức! Nếu là kiểu động (Python/JS) thì dòng này hợp lệ.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Nhầm `var` (Java/C#), `auto` (C++) hay `let` (Rust) với `var`/`let` trong JavaScript hoặc `dynamic` trong C#. Trong Java/C#/Rust, `var`/`auto` 100% là kiểu tĩnh có suy luận cục bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt tính an toàn kiểu với việc một chương trình không thể gặp bất kỳ lỗi nào như thế nào?"
+        knowledge: "Khái niệm type safety (ngăn diễn giải sai vùng nhớ và các lỗi kiểu không xác định, tiến trình progress và preservation) khác với tính đúng đắn toàn phần: hệ kiểu thông thường không tự chặn được lỗi logic nghiệp vụ, chia cho 0, tràn bộ đệm ngoài kiểm tra tĩnh hay vòng lặp vô hạn."
+        answer: |
+          **Trả lời trực diện:**
+          **Tính an toàn kiểu (Type Safety)** chỉ bảo đảm chương trình không diễn giải sai vùng nhớ hay thực hiện phép toán phi nghĩa giữa các kiểu dữ liệu (gồm hai tính chất *Progress* và *Preservation*), chứ **không** bảo đảm chương trình đúng hoàn toàn về logic nghiệp vụ hay không bao giờ gặp lỗi runtime.
+
+          **Phân biệt Type Safety với Total Correctness:**
+          - **Những gì Type Safety ngăn được:** Đọc một vùng nhớ `String` như một số `float`, gọi phương thức không tồn tại trên kiểu dữ liệu, hay lỗi bộ nhớ không xác định (như trong C/C++).
+          - **Những gì hệ kiểu thông thường KHÔNG tự ngăn được:**
+            - Lỗi logic nghiệp vụ (trừ nhầm phí, sai công thức tính thuế).
+            - Lỗi giá trị miền động (chia cho `0`, truy cập chỉ số ngoài mảng `arr[100]`, tham chiếu `null` ở ngôn ngữ có nullable).
+            - Lỗi hiệu năng và kết thúc (vòng lặp vô hạn, deadlock, cạn kiệt bộ nhớ).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Chương trình 100% an toàn kiểu (biên dịch sạch), nhưng vẫn sai logic và nổ lỗi runtime:
+          int total = 100;
+          int count = 0;
+          int avg = total / count; // ArithmeticException (/ by zero) dù kiểu int / int hoàn toàn hợp lệ!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Hai định lý nền tảng (Wright & Felleisen):** *Preservation* (sau mỗi bước đánh giá, kiểu của biểu thức vẫn được bảo toàn) và *Progress* (một biểu thức đúng kiểu hoặc đã là giá trị cuối, hoặc đi tiếp được bước hợp lệ chứ không bị kẹt ở trạng thái phi nghĩa).
+          - Muốn hệ kiểu kiểm chứng sâu hơn (như chỉ số mảng không vượt biên), cần hệ kiểu nâng cao hơn như *Dependent Types* hoặc *Refinement Types*.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ áp dụng kiểu tổng và kiểu tích để mô hình hóa các trạng thái hợp lệ của một đối tượng ra sao?"
+        knowledge: "Nguyên lý Algebraic Data Types: product type (struct/tuple biểu diễn tổ hợp đồng thời các trường dữ liệu) và sum type / tagged union (biểu diễn các trường hợp loại trừ lẫn nhau), giúp thiết kế để các trạng thái bất hợp lệ không thể biểu diễn được trong hệ kiểu."
+        answer: |
+          **Trả lời trực diện:**
+          **Kiểu tích (Product Type)** biểu diễn các thành phần tồn tại *đồng thời* (`AND` — như `struct`/`record`/`tuple`), còn **kiểu tổng (Sum Type / Tagged Union)** biểu diễn các biến thể *loại trừ lẫn nhau* (`OR` — như `sealed interface` hoặc `enum` có dữ liệu). Kết hợp cả hai giúp thiết kế để *trạng thái bất hợp lệ không thể biểu diễn được* trong hệ kiểu.
+
+          **Cách mô hình hóa chuẩn:**
+          - **Tránh dùng chung một struct nhiều trường nullable + cờ boolean** (tạo ra `2^N` tổ hợp mà nhiều tổ hợp vô nghĩa, ví dụ vừa `isLoading = true` vừa `errorMessage != null`).
+          - **Dùng Sum Type cho vòng đời trạng thái loại trừ** và **Product Type để gói đúng dữ liệu hợp lệ riêng của từng trạng thái**.
+
+          **Ví dụ minh họa (Java `sealed interface` + `record`):**
+          ```java
+          sealed interface PaymentState permits Pending, Paid, Failed {}
+          record Pending(String checkoutUrl) implements PaymentState {}               // Product type: chỉ có URL
+          record Paid(String txId, long paidAmount) implements PaymentState {}       // Chỉ có khi đã trả
+          record Failed(String errorCode, String reason) implements PaymentState {}  // Chỉ có khi lỗi
+          ```
+          Không bao giờ tồn tại đối tượng vừa mang `txId` của `Paid` vừa mang `errorCode` của `Failed`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Vì sao gọi là "kiểu tích" và "kiểu tổng"?** Số giá trị có thể của Product Type `(A, B)` là `|A| * |B|`, còn của Sum Type `A | B` là `|A| + |B|`.
+          - Khi bổ sung thêm một biến thể mới vào `permits` của `sealed interface`, trình biên dịch buộc phải cập nhật mọi `switch` liên quan (exhaustiveness).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đa hình, Generic, Biến thiên & Mô hình hóa dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của kiểu generic trong việc tái sử dụng thuật toán mà vẫn giữ kiểm tra kiểu như thế nào?"
+        knowledge: "Cơ chế tham số hóa kiểu (parametric polymorphism) cho phép viết thuật toán/cấu trúc dữ liệu độc lập với kiểu cụ thể mà không cần ép kiểu chung kiểu Object/void*, kết hợp với cơ chế cài đặt như monomorphization hoặc type erasure và giới hạn kiểu (type bounds)."
+        answer: |
+          **Trả lời trực diện:**
+          **Kiểu generic (đa hình tham số)** cho phép viết thuật toán và cấu trúc dữ liệu tổng quát độc lập với kiểu cụ thể mà không cần ép kiểu chung về `Object`/`void*`, nhờ đó giữ trọn kiểm tra kiểu tĩnh ở thời điểm biên dịch và tránh lỗi ép kiểu runtime.
+
+          **Cơ chế hoạt động & cách cài đặt phổ biến:**
+          - **Kiểm tra kiểu tĩnh & Type Bounds:** Tham số kiểu `<T>` (hoặc `<T extends Comparable<T>>`) ràng buộc tính nhất quán giữa đầu vào và đầu ra (ví dụ `List<String>` chỉ nhận `String` và trả `String`).
+          - **Hai chiến lược biên dịch đối lập:**
+            - *Type Erasure (Java):* Xóa bỏ tham số kiểu ở bytecode thành `Object`/bound và tự chèn cast ngầm -> 1 bản mã bytecode gọn, nhưng không `new T()` hay `T.class` trực tiếp tại runtime.
+            - *Monomorphization (Rust, C++ templates):* Sinh bản mã máy riêng cho từng kiểu cụ thể (`Vec<i32>`, `Vec<String>`) -> không boxing và tốc độ tối đa, nhưng tăng kích thước nhị phân và thời gian biên dịch.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dùng generic có giới hạn (type bound): giữ an toàn kiểu cho mọi kiểu so sánh được
+          public static <T extends Comparable<T>> T maxOf(T a, T b) {
+              return (a.compareTo(b) >= 0) ? a : b;
+          }
+          // maxOf(10, 20) -> int/Integer; maxOf(10, "20") -> LỖI BIÊN DỊCH ngay!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Trade-off cần nhớ:** Type erasure của Java bảo đảm tương thích ngược với mã cũ nhưng làm mất thông tin kiểu generic lúc chạy (`instanceof List<String>` bị cấm); còn C#/Go áp dụng mô hình lai chuyên biệt hóa kiểu nguyên thủy và chia sẻ mã cho kiểu tham chiếu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt đa hình tham số và đa hình theo kiểu con thông qua một API cụ thể ra sao?"
+        knowledge: "So sánh parametric polymorphism (một đoạn mã tổng quát chạy đồng nhất trên mọi kiểu T, bảo toàn kiểu đầu ra theo T) với subtype polymorphism (dùng chung giao diện cha và dispatch hành vi khác nhau theo từng lớp con cụ thể)."
+        answer: |
+          **Trả lời trực diện:**
+          **Đa hình tham số (Parametric Polymorphism)** dùng *một thuật toán đồng nhất* cho mọi kiểu `T` và bảo toàn chính xác kiểu `T` ở đầu ra, còn **đa hình kiểu con (Subtype Polymorphism)** dùng *chung giao diện cha* và điều phối (dispatch) sang các hành vi cài đặt khác nhau tùy theo kiểu con cụ thể lúc chạy.
+
+          **Bảng so sánh qua API:**
+          | Tiêu chí | Đa hình tham số (Generics) | Đa hình kiểu con (Inheritance / Interface) |
+          | :--- | :--- | :--- |
+          | **Cách xử lý dữ liệu** | Cùng một logic bất chấp `T` là gì (`List<T>`, `identity(T)`) | Mỗi lớp con tự cài đặt hành vi khác nhau (`Shape.area()`) |
+          | **Thông tin kiểu đầu ra** | Giữ nguyên kiểu cụ thể `T` (không mất kiểu) | Trả về kiểu cha chung (`Shape`), mất thông tin lớp con |
+          | **Cơ chế gắn kết** | Thường giải quyết tĩnh lúc biên dịch | Dynamic dispatch (vtable) tại runtime |
+
+          **Ví dụ minh họa:**
+          ```java
+          // 1. Parametric: biết rõ T, trả về đúng Dog nếu truyền Dog
+          <T> T firstOrDefault(List<T> items, T fallback) {
+              return items.isEmpty() ? fallback : items.get(0);
+          }
+
+          // 2. Subtype: gọi cùng giao diện PaymentMethod, mỗi lớp con thực thi khác nhau
+          void checkout(PaymentMethod method, long amount) {
+              method.pay(amount); // Runtime gọi CardPayment.pay hoặc WalletPayment.pay
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hai cơ chế này thường **kết hợp** với nhau qua *Bounded Parametric Polymorphism* (`<T extends PaymentMethod>`): vừa chạy đa hình theo giao diện `PaymentMethod`, vừa giữ lại kiểu chính xác `T` sau khi gọi hàm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thiết kế một collection chỉ đọc và một collection có thể ghi, bạn sẽ xem xét hiệp biến và nghịch biến như thế nào?"
+        knowledge: "Quy tắc phương sai (variance) bảo đảm an toàn kiểu theo chiều dữ liệu: vị trí chỉ xuất dữ liệu (producer/read-only) hỗ trợ hiệp biến (covariance), vị trí chỉ nhận dữ liệu (consumer/write-only) hỗ trợ nghịch biến (contravariance), còn vừa đọc vừa ghi bắt buộc bất biến (invariance)."
+        answer: |
+          **Trả lời trực diện:**
+          Theo quy tắc phương sai (variance), collection **chỉ đọc (producer)** hỗ trợ **hiệp biến (covariance)**, collection **chỉ ghi (consumer)** hỗ trợ **nghịch biến (contravariance)**, còn collection **vừa đọc vừa ghi** bắt buộc phải **bất biến (invariance)** để không làm hỏng an toàn kiểu.
+
+          **Cơ chế PECS (Producer Extends, Consumer Super):**
+          - **Hiệp biến (Covariance - `List<? extends Animal>`):** Chỉ đọc ra an toàn (`Animal a = list.get(0)`) vì dù danh sách thật là `List<Dog>` hay `List<Cat>`, phần tử lấy ra chắc chắn là `Animal`. Không được ghi `new Cat()` vào vì có thể danh sách thật là `List<Dog>`.
+          - **Nghịch biến (Contravariance - `List<? super Dog>`):** Chỉ ghi `Dog` vào an toàn (`list.add(new Dog())`) vì danh sách thật là `List<Dog>`, `List<Animal>` hoặc `List<Object>` đều chứa được `Dog`. Khi đọc ra chỉ biết chắc là `Object`.
+          - **Bất biến (Invariance - `List<Dog>`):** Vừa đọc `Dog` vừa ghi `Dog`, nên `List<Dog>` **không** phải kiểu con của `List<Animal>`.
+
+          **Ví dụ minh họa (Java):**
+          ```java
+          // Copy từ producer (chỉ đọc: extends) sang consumer (chỉ ghi: super)
+          public static <T> void copyAll(List<? extends T> src, List<? super T> dest) {
+              for (T item : src) {
+                  dest.add(item);
+              }
+          }
+          // Hợp lệ: copyAll(List<Integer>, List<Number>)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Mảng Java (`Dog[]`) được thiết kế **hiệp biến** (`Animal[] a = new Dog[2];`) từ trước khi có Generic, dẫn tới phải kiểm tra kiểu lúc chạy và ném `ArrayStoreException` khi gán `a[0] = new Cat();`! Generic của Java khắc phục lỗ hổng này bằng tính bất biến mặc định.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh hệ kiểu dựa trên tên và hệ kiểu dựa trên cấu trúc trong việc tương thích API ra sao?"
+        knowledge: "Đối chiếu nominal typing (tương thích dựa trên khai báo tên kiểu và quan hệ kế thừa tường minh, tránh trùng khớp ngẫu nhiên) với structural typing (tương thích dựa trên tập thuộc tính/phương thức có cùng hình dạng, linh hoạt cho tích hợp nhưng dễ ngẫu nhiên khớp sai ngữ nghĩa)."
+        answer: |
+          **Trả lời trực diện:**
+          **Hệ kiểu theo tên (Nominal Typing)** xác định tương thích dựa trên tên khai báo và quan hệ `implements`/`extends` tường minh, còn **hệ kiểu theo cấu trúc (Structural Typing)** xác định tương thích dựa trên hình dạng (tập thuộc tính và chữ ký phương thức giống nhau).
+
+          **Bảng so sánh:**
+          | Tiêu chí | Nominal Typing (Java, C#, Rust) | Structural Typing (TypeScript, Go interfaces) |
+          | :--- | :--- | :--- |
+          | **Điều kiện tương thích** | Khai báo kế thừa/triển khai tên kiểu tường minh | Có đủ trường/phương thức khớp chữ ký ("duck typing tĩnh") |
+          | **An toàn ngữ nghĩa** | Cao: tránh khớp nhầm hai khái niệm trùng hình dạng | Có thể khớp ngẫu nhiên hai kiểu khác nghĩa |
+          | **Tích hợp & linh hoạt** | Khó gắn interface vào lớp thư viện ngoài không sửa được | Rất linh hoạt, tách rời producer và consumer |
+
+          **Ví dụ minh họa (TypeScript - Structural vs Java - Nominal):**
+          ```ts
+          // TypeScript (Structural): Meter và Second có cùng cấu trúc { value: number } -> gán lẫn được!
+          type Meter = { value: number };
+          type Second = { value: number };
+          const dist: Meter = { value: 10 };
+          const time: Second = dist; // Hợp lệ trong structural typing dù sai đơn vị vật lý!
+          ```
+          Trong Java (Nominal), `class Meter` và `class Second` có trường giống hệt nhau vẫn không thể gán cho nhau.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để tránh trùng khớp ngẫu nhiên trong Structural Typing (như TypeScript), người ta thường dùng kỹ thuật **Branded Types** (thêm một thuộc tính thẻ phantom để mô phỏng Nominal Typing).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi dữ liệu có thể vắng mặt, bạn sẽ chọn cách mô hình hóa bằng kiểu tùy chọn hoặc giá trị null theo những tiêu chí nào?"
+        knowledge: "Đánh giá tính tường minh trong chữ ký hàm của kiểu Option/Maybe (ép buộc người gọi xử lý nhánh rỗng ngay tại compile-time) so với tham chiếu null ngầm định (dễ gây lỗi tham chiếu rỗng và lẫn lộn giữa chưa khởi tạo với không tồn tại), kèm chi phí bao gói bộ nhớ."
+        answer: |
+          **Trả lời trực diện:**
+          Nên ưu tiên kiểu **`Option`/`Maybe`** (hoặc non-nullable + `T?` trong Kotlin/Swift/Rust) khi sự vắng mặt là một trạng thái nghiệp vụ có ý nghĩa cần ép người gọi xử lý ngay lúc biên dịch; chỉ cân nhắc **tham chiếu `null`** khi ở ranh giới hiệu năng cực đoan cần tránh cấp phát/wrapping (hoặc tương tác với API cũ).
+
+          **Tiêu chí đánh giá chi tiết:**
+          - **Tính tường minh trong chữ ký API:** `Optional<User>` tuyên bố ngay khả năng "không có kết quả", buộc caller xử lý nhánh rỗng thay vì quên kiểm tra và dính `NullPointerException`.
+          - **Phân biệt ngữ nghĩa:** `null` dễ làm lẫn lộn giữa "chưa khởi tạo", "không tồn tại" và "lỗi truy vấn"; một kiểu tổng như `Option` hoặc `Optional` tách bạch rõ.
+          - **Chi phí bộ nhớ & phân bổ:** `java.util.Optional<T>` là wrapper object trên heap nên tránh dùng làm trường trong DTO/entity hoặc trong vòng lặp nóng (hot loop) triệu phần tử; trái lại `Option<NonNull>` trong Rust hay `T?` trong Kotlin không tốn thêm object wrapper.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Rõ ràng hợp đồng: hàm tìm kiếm có thể không thấy -> trả Optional, ép xử lý nhánh vắng mặt
+          Optional<Customer> findByEmail(String email);
+          String name = findByEmail(email).map(Customer::name).orElse("Guest");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy trong Java:** Không nên dùng `Optional` làm kiểu tham số hàm hoặc trường serialize JSON/JPA (vì bản thân tham chiếu `Optional` cũng có thể bị truyền `null` nếu thiếu kỷ luật, và tốn thêm boxing). Dùng `Optional` chủ yếu cho **kiểu trả về** của hàm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng so khớp mẫu và kiểm tra đầy đủ các trường hợp để tránh bỏ sót trạng thái như thế nào?"
+        knowledge: "Cơ chế pattern matching (rã cấu trúc dữ liệu kết hợp kiểm tra nhánh theo biến thể kiểu) và exhaustiveness checking của trình biên dịch buộc xử lý mọi biến thể của sum type, giúp phát hiện nhánh thiếu ngay khi thêm trạng thái mới."
+        answer: |
+          **Trả lời trực diện:**
+          **So khớp mẫu (Pattern Matching)** rã cấu trúc trực tiếp từng biến thể của kiểu tổng (sum type) theo hình dạng dữ liệu, kết hợp với **kiểm tra vét cạn (Exhaustiveness Checking)** của trình biên dịch để buộc mọi biến thể đều có nhánh xử lý và lập tức báo lỗi biên dịch khi thêm trạng thái mới.
+
+          **Cơ chế & lợi ích thực tế:**
+          - **Rã cấu trúc an toàn (Destructuring + Type narrowing):** Vừa kiểm tra nhánh biến thể, vừa trích xuất thẳng các trường hợp lệ của riêng biến thể đó mà không cần ép kiểu thủ công dễ sai.
+          - **Exhaustiveness Checking:** Khi `switch`/`match` xử lý một `sealed` type hoặc `enum`, trình biên dịch kiểm chứng tập các nhánh đã phủ 100% biến thể chưa.
+          - **Quy tắc phòng vệ:** Không lạm dụng nhánh `default` / `_` bao trùm toàn bộ vì nó làm vô hiệu hóa cảnh báo thiếu nhánh của trình biên dịch khi hệ thống thêm trạng thái mới trong tương lai.
+
+          **Ví dụ minh họa (Java 21+):**
+          ```java
+          sealed interface Shape permits Circle, Rect {}
+          record Circle(double r) implements Shape {}
+          record Rect(double w, double h) implements Shape {}
+
+          double area(Shape s) {
+              return switch (s) {
+                  case Circle(double r) -> Math.PI * r * r;
+                  case Rect(double w, double h) -> w * h;
+                  // Không cần default! Nếu thêm record Triangle(...) mà quên case, trình biên dịch báo lỗi ngay.
+              };
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu bạn thêm `default -> 0;` cho an tâm, sau này đồng nghiệp thêm `Triangle` vào `Shape` thì code vẫn biên dịch trơn tru và `Triangle` âm thầm trả diện tích `0`! Chỉ dùng `default` khi thực sự muốn hành vi mặc định có chủ ý.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Biến, Phạm vi & Closure"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mối quan hệ giữa tên biến, vùng nhớ và giá trị được ràng buộc trong một chương trình ra sao?"
+        knowledge: "Mô hình định danh (identifier), tham chiếu/địa chỉ bộ nhớ (l-value / location) và giá trị lưu giữ (r-value / value) thông qua bảng ký hiệu và môi trường thực thi; phân biệt ràng buộc tên với gán giá trị (binding vs assignment) và khái niệm khả biến của biến vs giá trị."
+        answer: |
+          **Trả lời trực diện:**
+          Một biến trong chương trình liên kết ba thực thể khác nhau: **tên định danh (identifier)** ở mức mã nguồn, **vùng nhớ / vị trí (location / l-value)** chứa dữ liệu, và **giá trị (value / r-value)** nằm trong vùng nhớ đó; **ràng buộc (binding)** là gắn tên với vùng nhớ/giá trị, còn **phép gán (assignment)** là thay đổi giá trị bên trong vùng nhớ đã ràng buộc.
+
+          **Cơ chế bảng ký hiệu & môi trường thực thi:**
+          - **Compile-time (Symbol Table):** Ánh xạ tên biến -> kiểu dữ liệu và vị trí tương đối (offset trên stack frame hoặc địa chỉ tĩnh).
+          - **Runtime (Environment & Store):** Môi trường ánh xạ `tên -> địa chỉ vùng nhớ (l-value)`, còn bộ nhớ ánh xạ `địa chỉ -> giá trị (r-value)`.
+          - **Khả biến của ràng buộc vs giá trị:** Có ngôn ngữ cho phép gán lại biến trỏ chỗ khác nhưng giá trị bên trong bất biến (`final String s` ngược với `String` — ở đây `final` khóa **ràng buộc**, còn bản thân `String` khóa **giá trị**; với `final List<String> list`, ràng buộc không đổi nhưng nội dung list vẫn mutate được!).
+
+          **Ví dụ minh họa:**
+          ```java
+          final List<String> list = new ArrayList<>(); // Ràng buộc 'list' bất biến (không gán list = ... được)
+          list.add("item");                            // Nhưng giá trị vùng nhớ heap mà 'list' trỏ tới vẫn khả biến!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Follow-up phổ biến:** Phân biệt `l-value` (có địa chỉ bộ nhớ định vị được, đứng được bên trái `=`) với `r-value` (giá trị tạm thời không gắn định danh vùng nhớ lâu dài, như kết quả `a + b`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt phạm vi từ vựng và phạm vi động bằng cách theo dõi một biến qua lời gọi hàm như thế nào?"
+        knowledge: "Quy tắc phân giải biến tự do (free variable): lexical/static scoping tra cứu theo cấu trúc lồng nhau tại nơi hàm được định nghĩa trong mã nguồn, còn dynamic scoping tra cứu ngược theo ngăn xếp lời gọi hàm tại thời điểm thực thi."
+        answer: |
+          **Trả lời trực diện:**
+          **Phạm vi từ vựng (Lexical/Static Scoping)** phân giải biến tự do dựa trên *cấu trúc lồng nhau trong mã nguồn* tại nơi hàm được định nghĩa, còn **phạm vi động (Dynamic Scoping)** phân giải bằng cách lần ngược *ngăn xếp lời gọi (call stack)* tại thời điểm hàm được gọi.
+
+          **So sánh cơ chế tra cứu biến tự do:**
+          | Tiêu chí | Phạm vi từ vựng (Lexical / Static) | Phạm vi động (Dynamic) |
+          | :--- | :--- | :--- |
+          | **Cách tìm biến tự do** | Đi lên khối bao ngoài trong mã nguồn nơi khai báo hàm | Đi ngược các stack frame của hàm đã gọi ra nó lúc chạy |
+          | **Tính dự đoán** | Cao: nhìn code biết ngay biến trỏ đi đâu | Khó đoán: phụ thuộc chuỗi người gọi tại runtime |
+          | **Ngôn ngữ tiêu biểu** | Java, C, Python, JS, Rust, Haskell | Bash, Emacs Lisp (mặc định cũ), cơ chế `dynamic` đặc biệt |
+
+          **Ví dụ minh họa (giả mã):**
+          ```text
+          x = 10;                  // Biến ngoài cùng
+          function printX() { print(x); }
+          function caller() {
+              x = 99;              // Biến cục bộ của caller
+              printX();
+          }
+          caller();
+          // - Lexical scoping: printX định nghĩa ở ngoài -> in 10
+          // - Dynamic scoping: printX được gọi từ caller -> tra stack thấy x=99 -> in 99
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Cần phân biệt *phạm vi động* với cơ chế *dynamic dispatch* trong OOP hay *kiểu động (dynamic typing)* — đây là ba khái niệm hoàn toàn khác nhau!
+          - Ngay cả trong ngôn ngữ Lexical Scoping, một số cơ chế ngầm như biến môi trường hay `ThreadLocal` mô phỏng hành vi gần giống Dynamic Scoping (truyền ngữ cảnh theo luồng gọi).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một biến cục bộ che khuất biến bên ngoài, bạn sẽ xác định giá trị được truy cập theo quy tắc nào?"
+        knowledge: "Nguyên tắc variable shadowing trong phạm vi từ vựng: quy tắc tìm kiếm từ khối mã gần nhất đi ra ngoài làm tên cục bộ che mất định danh trùng tên ở phạm vi bao ngoài mà không ghi đè vùng nhớ bên ngoài, kèm giới hạn về khả năng đọc hiểu và phạm vi vòng đời."
+        answer: |
+          **Trả lời trực diện:**
+          Theo quy tắc **che khuất biến (variable shadowing)** trong phạm vi từ vựng, trình biên dịch tìm kiếm định danh từ *khối mã gần nhất bao quanh vị trí truy cập* đi ngược ra ngoài; tên cục bộ bên trong sẽ che khuất tên trùng ở phạm vi ngoài mà **không** ghi đè vùng nhớ của biến bên ngoài.
+
+          **Cơ chế phân giải & vòng đời:**
+          - Khi vào khối trong khai báo biến trùng tên, một ô nhớ (binding) mới được tạo ra cho phạm vi khối đó.
+          - Mọi phép đọc/ghi trong khối đều tác động lên biến mới bên trong; khi thoát khỏi khối, biến nội bộ biến mất và tên biến quay lại trỏ về biến bên ngoài vốn vẫn giữ nguyên giá trị cũ.
+          - Ở một số ngôn ngữ như Rust, shadowing có chủ đích cho phép đổi kiểu dữ liệu của cùng tên biến (`let x = "42"; let x = x.parse::<i32>()?;`), còn trong Java/C#, shadowing giữa hai biến cục bộ cùng hàm bị cấm (chỉ xảy ra giữa biến cục bộ với trường `this.field` của lớp).
+
+          **Ví dụ minh họa (JavaScript / C):**
+          ```javascript
+          let tax = 10;
+          if (true) {
+              let tax = 50; // Tạo binding mới che khuất 'tax' bên ngoài
+              // Tại đây tax == 50
+          }
+          // Thoát khối if: biến 'tax' bên ngoài vẫn nguyên vẹn là 10!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Rủi ro thực tế:** Shadowing vô ý giữa tham số/biến cục bộ với trường lớp (`this.status` vs `String status`) là nguồn lỗi phổ biến khi lập trình viên tưởng mình đang cập nhật trạng thái đối tượng nhưng thực chất chỉ gán vào biến tạm cục bộ rồi mất. Nên bật cảnh báo shadowing ở compiler/linter.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích closure lưu giữ môi trường khai báo và ảnh hưởng đến thời gian sống của dữ liệu ra sao?"
+        knowledge: "Cấu trúc closure gồm con trỏ mã hàm và môi trường bắt giữ (captured environment) các biến tự do; biến bị capture không thể hủy cùng stack frame mà phải kéo dài vòng đời trên heap (capture by value vs by reference) tới khi closure hết tham chiếu."
+        answer: |
+          **Trả lời trực diện:**
+          **Closure** là sự kết hợp giữa *con trỏ mã hàm* và *môi trường bắt giữ (captured environment)* chứa các biến tự do từ phạm vi bao ngoài; các biến bị bắt giữ không thể giải phóng khi stack frame của hàm cha kết thúc mà phải được chuyển lên **heap** (kéo dài vòng đời bằng vòng đời của closure).
+
+          **Cơ chế lưu giữ & tác động bộ nhớ:**
+          - **Nâng cấp từ Stack lên Heap (Escape / Boxing):** Nếu hàm cha trả về một closure còn tham chiếu tới biến cục bộ `count`, `count` phải sống tiếp trên heap sau khi hàm cha return.
+          - **Capture by Reference vs Capture by Value:**
+            - *By reference (JS, Python, C#):* Closure giữ tham chiếu tới ô nhớ biến tự do -> các closure tạo chung một phạm vi sẽ thấy thay đổi của nhau (lỗi kinh điển capture biến vòng lặp `for (var i = ...)`).
+            - *By value / effectively final (Java, C++ `[=]`, Rust `move`):* Sao chép giá trị tại thời điểm tạo closure (Java bắt buộc biến cục bộ là `final` hoặc *effectively final* để tránh hiểu nhầm ngữ nghĩa thay đổi biến gốc trên stack).
+
+          **Ví dụ minh họa (JavaScript):**
+          ```javascript
+          function makeCounter() {
+              let count = 0; // Thoát khỏi stack frame của makeCounter để sống trên heap trong closure
+              return () => ++count;
+          }
+          const c = makeCounter(); // makeCounter đã return, nhưng count vẫn sống: c() -> 1, c() -> 2
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy rò rỉ bộ nhớ:** Trong JS/Java/Swift, một closure vô tình capture nguyên cả một đối tượng lớn (hoặc `this` / `context`) dù chỉ dùng một trường nhỏ có thể giữ toàn bộ đối tượng lớn đó sống dai dẳng trên heap và gây memory leak.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chiến lược đánh giá, Truyền tham số & Đệ quy"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh cách đánh giá tham lam và đánh giá lười đối với biểu thức có chi phí tính toán lớn như thế nào?"
+        knowledge: "So sánh strict/eager evaluation (tính ngay đối số trước khi truyền vào hàm) với lazy/non-strict evaluation (trì hoãn bằng thunk và chỉ tính khi thực sự cần, hỗ trợ cấu trúc vô hạn nhưng khó dự đoán thời điểm tốn CPU/RAM và tương tác phức tạp với tác dụng phụ)."
+        answer: |
+          **Trả lời trực diện:**
+          **Đánh giá tham lam (Strict / Eager Evaluation)** tính ngay toàn bộ biểu thức đối số trước khi gọi hàm, còn **đánh giá lười (Lazy / Non-strict Evaluation)** bọc biểu thức vào một *thunk* và chỉ tính khi giá trị đó thực sự được sử dụng, giúp tránh tính thừa và hỗ trợ cấu trúc vô hạn nhưng khó dự đoán thời điểm tốn RAM/CPU.
+
+          **Bảng so sánh đánh đổi:**
+          | Tiêu chí | Đánh giá tham lam (Strict / Eager) | Đánh giá lười (Lazy / Call-by-need) |
+          | :--- | :--- | :--- |
+          | **Thời điểm tính đối số** | Ngay trước khi vào thân hàm | Trì hoãn đến khi buộc phải đọc giá trị |
+          | **Biểu thức không dùng tới** | Vẫn tốn chi phí tính (hoặc nổ lỗi nếu có chia 0) | Không bị tính nếu nhánh điều kiện bỏ qua |
+          | **Cấu trúc vô hạn** | Treo / tràn bộ nhớ nếu dựng trước | Tự nhiên (`take 5 [1..]`) |
+          | **Dự đoán bộ nhớ & side effect** | Dễ suy luận: thứ tự và chi phí rõ ràng | Khó dự đoán: tích tụ *thunk* gây *space leak*, lệch thứ tự I/O |
+
+          **Ví dụ minh họa (Java Stream / Supplier vs Eager):**
+          ```java
+          // Eager: logExpensiveDebug() chạy NGAY cả khi levelDebug == false!
+          logIf(levelDebug, buildExpensiveReport());
+
+          // Lazy bằng Supplier: chỉ gọi buildExpensiveReport() nếu levelDebug == true
+          void logIf(boolean enabled, Supplier<String> msg) {
+              if (enabled) System.out.println(msg.get());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phân biệt *Call-by-name* (mỗi lần dùng tính lại biểu thức từ đầu) với *Call-by-need* (lazy thật sự như Haskell: tính một lần rồi ghi nhớ kết quả - memoize vào thunk).
+          - Trong ngôn ngữ có tác dụng phụ (Java/Python), đánh giá lười toàn cục rất nguy hiểm vì lập trình viên không biết chính xác khi nào side effect xảy ra; do đó đa số dùng eager mặc định và chỉ opt-in lazy ở `Stream`, `Sequence`, `Supplier`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một biểu thức có tác dụng phụ, thứ tự đánh giá các toán hạng có thể gây ra những khác biệt nào?"
+        knowledge: "Ảnh hưởng của evaluation order (trái sang phải, phải sang trái, hoặc không xác định theo đặc tả ngôn ngữ) và cơ chế short-circuiting khi các toán hạng cùng đọc/ghi một trạng thái dùng chung, dẫn đến kết quả phụ thuộc thứ tự hoặc hành vi bất định."
+        answer: |
+          **Trả lời trực diện:**
+          Khi các toán hạng trong cùng một biểu thức đọc/ghi chung một trạng thái mutable, thứ tự đánh giá toán hạng (trái sang phải, phải sang trái, hoặc không xác định theo đặc tả ngôn ngữ) và cơ chế **đánh giá ngắn mạch (short-circuit)** sẽ làm thay đổi trực tiếp giá trị cuối cùng lẫn số lần xảy ra tác dụng phụ.
+
+          **Các yếu tố tạo nên sự khác biệt:**
+          - **Thứ tự đánh giá toán hạng:** Java và C# quy định chặt chẽ đánh giá từ trái sang phải; ngược lại C và C++ để *unspecified* thứ tự đánh giá đối số hàm (`f(a(), b())`) hoặc thậm chí *undefined behavior* nếu sửa cùng biến hai lần không có sequence point (`i++ + ++i`).
+          - **Đánh giá ngắn mạch (`&&`, `||`, `?:`):** Toán tử logic chỉ đánh giá vế phải khi vế trái chưa đủ quyết định kết quả. Nếu đặt lời gọi hàm có tác dụng phụ bắt buộc ở vế phải, tác dụng phụ có thể bị bỏ qua hoàn toàn.
+
+          **Ví dụ minh họa:**
+          ```java
+          int x = 1;
+          // Java đánh giá từ trái sang phải: x++ trả 1 (x thành 2), sau đó ++x trả 3 -> 1 + 3 = 4
+          int sum = (x++) + (++x);
+
+          // Ngắn mạch: hàm auditLog() KHÔNG BAO GIỜ chạy khi isValid == false!
+          boolean ok = isValid && auditLog();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Quy tắc thực hành:** Không bao giờ viết biểu thức kết hợp nhiều phép gán/tăng giảm trên cùng một biến hay đặt side effect bắt buộc trong điều kiện ngắn mạch; tách mỗi phép biến đổi thành một câu lệnh tuần tự độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng mô hình truyền tham số để giải thích vì sao sửa tham số bên trong hàm có thể hoặc không thể ảnh hưởng dữ liệu bên ngoài ra sao?"
+        knowledge: "Phân biệt call-by-value (sao chép giá trị), call-by-reference (truyền bí danh trực tiếp tới ô nhớ biến gốc cho phép gán lại biến ngoài) và call-by-sharing (truyền bản sao của tham chiếu tới đối tượng khả biến: gán lại biến tham số không đổi biến ngoài nhưng sửa nội dung đối tượng thì có)."
+        answer: |
+          **Trả lời trực diện:**
+          Tác động của phép sửa tham số bên trong hàm phụ thuộc vào mô hình truyền tham số: **call-by-value** sao chép giá trị nên biến ngoài không đổi; **call-by-reference** truyền bí danh ô nhớ gốc nên đổi trực tiếp biến ngoài; còn **call-by-sharing** (Java, Python, JS) sao chép *tham chiếu* — gán lại biến tham số không đổi biến ngoài, nhưng thay đổi thuộc tính bên trong đối tượng mutable thì biến ngoài thấy ngay.
+
+          **Bảng đối chiếu ba mô hình:**
+          | Mô hình | Cơ chế truyền | Gán lại biến tham số (`p = newObj`) | Sửa nội dung đối tượng (`p.x = 2`) |
+          | :--- | :--- | :--- | :--- |
+          | **Call-by-value** (C nguyên thủy/struct) | Sao chép toàn bộ giá trị | Không ảnh hưởng ngoài | Không ảnh hưởng ngoài (trừ khi truyền con trỏ) |
+          | **Call-by-reference** (C++ `&`, C# `ref`) | Truyền trực tiếp bí danh địa chỉ biến gốc | Đổi luôn biến gốc bên ngoài | Đổi luôn biến gốc bên ngoài |
+          | **Call-by-sharing** (Java, Python, JS) | Truyền bản sao của tham chiếu đối tượng | Không đổi biến gốc bên ngoài | **Có** đổi nội dung đối tượng gốc bên ngoài |
+
+          **Ví dụ minh họa (Java — Call-by-value của tham chiếu / Call-by-sharing):**
+          ```java
+          void mutate(List<String> list) {
+              list.add("A");              // Thấy ở bên ngoài (sửa nội dung vùng nhớ chung trên heap)
+              list = new ArrayList<>();   // KHÔNG ảnh hưởng biến ngoài (chỉ gán lại bản sao tham chiếu cục bộ)
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** *"Java có truyền theo tham chiếu (pass-by-reference) với Object không?"* -> **Không!** Java luôn là **pass-by-value** (giá trị được sao chép chính là tham chiếu tới object, tức call-by-sharing). Bằng chứng là không thể viết hàm `swap(Object a, Object b)` trong Java để hoán đổi hai biến của caller.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích sự khác nhau giữa đệ quy thường và đệ quy đuôi trong việc sử dụng ngăn xếp như thế nào?"
+        knowledge: "Khái niệm tail position (lời gọi đệ quy là phép toán cuối cùng trước khi trả về, không còn tính toán treo sau khi hàm con quay lại) và kỹ thuật Tail Call Optimization (TCO) tái sử dụng stack frame hiện tại để giữ không gian ngăn xếp O(1) thay vì O(n)."
+        answer: |
+          **Trả lời trực diện:**
+          **Đệ quy thường** vẫn còn phép toán chờ thực hiện sau khi lời gọi đệ quy con trả về nên phải giữ nguyên mọi stack frame dẫn tới tốn không gian ngăn xếp **`O(n)`**; còn **đệ quy đuôi (tail recursion)** đặt lời gọi đệ quy ở vị trí cuối cùng (*tail position*), cho phép trình biên dịch dùng **Tail Call Optimization (TCO)** tái sử dụng stack frame hiện tại để đạt không gian **`O(1)`**.
+
+          **Cơ chế ngăn xếp & TCO:**
+          - **Vị trí đuôi (Tail Position):** Kết quả của lời gọi đệ quy được trả về thẳng mà không cần cộng, nhân hay xử lý thêm gì nữa.
+          - **TCO (Tail Call Optimization):** Vì frame cha không còn việc gì phải làm sau khi hàm con xong, runtime/compiler ghi đè tham số mới lên chính stack frame hiện tại và nhảy về đầu hàm (tương đương một vòng lặp `while`).
+          - **Tác dụng thực tế:** Ngăn lỗi `StackOverflowError` trên dữ liệu sâu hàng triệu bước.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đệ quy thường (O(n) stack): vẫn còn phép nhân n * ... chờ sau khi hàm con trả về
+          long fact(int n) {
+              return (n <= 1) ? 1 : n * fact(n - 1);
+          }
+
+          // Đệ quy đuôi (O(1) stack nếu ngôn ngữ có TCO): dùng biến tích lũy acc
+          long factTail(int n, long acc) {
+              return (n <= 1) ? acc : factTail(n - 1, acc * n);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Cảnh báo thực tế theo ngôn ngữ:** Scheme, Erlang, Scala (`@tailrec`), Kotlin (`tailrec`) hỗ trợ TCO; nhưng **JVM (Java)** và **CPython** không tự động tối ưu TCO tổng quát (vì lý do bảo mật/stack trace gỡ lỗi). Do đó trong Java/Python với độ sâu lớn vẫn nên viết lại thành vòng lặp tường minh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bộ nhớ, Ownership, Aliasing & Tính bất biến"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của stack frame và heap khi hàm tạo đối tượng rồi trả kết quả như thế nào?"
+        knowledge: "Vòng đời tự động theo LIFO của stack frame (lưu biến cục bộ, tham số, địa chỉ trả về và bị thu hồi ngay khi hàm kết thúc) so với vùng nhớ heap dùng cho dữ liệu có kích thước động hoặc vòng đời vượt ra ngoài lời gọi hàm (kèm escape analysis)."
+        answer: |
+          **Trả lời trực diện:**
+          **Stack frame** quản lý biến cục bộ, tham số và địa chỉ trả về theo cơ chế LIFO tự động và bị hủy ngay khi hàm kết thúc; còn **heap** lưu các đối tượng có kích thước động hoặc vòng đời vượt ra ngoài phạm vi lời gọi hàm (ví dụ đối tượng được hàm `return` về cho caller).
+
+          **Cơ chế phân bổ & Escape Analysis:**
+          - **Stack Frame:** Cấp phát và thu hồi chỉ bằng thao tác dịch con trỏ stack (`O(1)`), cục bộ cache CPU rất tốt, nhưng kích thước nhỏ và dữ liệu mất hiệu lực ngay lúc `return`.
+          - **Heap:** Cho phép đối tượng sống sau khi hàm tạo ra nó đã thoát (nhờ trả về tham chiếu hoặc gán vào cấu trúc toàn cục), nhưng tốn chi phí quản lý bộ nhớ (allocator/GC) và nguy cơ phân mảnh.
+          - **Escape Analysis (Phân tích thoát phạm vi):** Các compiler hiện đại (JVM C2, Go) kiểm tra xem đối tượng mới tạo có "thoát" ra khỏi hàm/luồng hay không; nếu không thoát, compiler có thể cấp phát ngay trên stack hoặc tối ưu hóa tách thành biến thanh ghi (scalar replacement).
+
+          **Ví dụ minh họa:**
+          ```java
+          User createUser(String name) {
+              int localFlag = 1;               // Nằm trên stack frame, hủy ngay khi hàm return
+              User u = new User(name);         // Đối tượng thoát ra ngoài qua return -> sống trên heap
+              return u;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lỗi kinh điển ở ngôn ngữ không GC (C/C++):** Trả về con trỏ/tham chiếu tới biến cục bộ trên stack (`int* f() { int x = 5; return &x; }`) gây **dangling pointer / undefined behavior** vì stack frame đã bị thu hồi ngay sau `return`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh quản lý bộ nhớ thủ công, đếm tham chiếu và thu gom rác dựa trên những đánh đổi nào?"
+        knowledge: "Các trục đánh đổi cốt lõi: thông lượng, độ trễ đuôi (stop-the-world pause), chi phí bộ nhớ phụ, tính tất định thời điểm giải phóng (deterministic destruction/RAII), khả năng xử lý chu trình tham chiếu (reference cycles) và gánh nặng an toàn cho lập trình viên."
+        answer: |
+          **Trả lời trực diện:**
+          **Quản lý thủ công** cho độ trễ tất định và overhead thấp nhất nhưng dễ gây lỗi bộ nhớ; **đếm tham chiếu (RC)** giải phóng tức thì theo phạm vi nhưng tốn chi phí tăng/giảm bộ đếm và kẹt ở **chu trình tham chiếu**; còn **thu gom rác (Tracing GC)** tự xử lý chu trình và bảo đảm an toàn bộ nhớ nhưng tốn RAM đệm và có nguy cơ **tạm dừng (GC pause)**.
+
+          **Bảng so sánh 3 cơ chế quản lý bộ nhớ:**
+          | Tiêu chí | Thủ công (C/C++ `malloc`/`free`) | Đếm tham chiếu (Swift ARC, Python RC) | Tracing GC (JVM, Go, C#) |
+          | :--- | :--- | :--- | :--- |
+          | **Thời điểm giải phóng** | Tất định do lập trình viên (hoặc RAII) | Tức thì ngay khi refCount về `0` | Không tất định (theo chu kỳ quét GC) |
+          | **Chu trình tham chiếu** | Tự giải quyết bằng thiết kế | **Rò rỉ** nếu không có `weak` reference | Tự phát hiện và thu hồi sạch |
+          | **Độ trễ đuôi (Latency)** | Không có GC pause | Rải rác chi phí giảm ref (có thể giật khi giải phóng cây lớn) | Có thể gặp stop-the-world pause (dù ZGC/Shenandoah đã giảm <1ms) |
+          | **An toàn bộ nhớ** | Thấp (use-after-free, double-free, leak) | Cao (trừ lỗi chu trình) | Cao (không use-after-free) |
+
+          **Ví dụ minh họa (Bẫy chu trình trong Reference Counting):**
+          ```text
+          Node A -> Node B (refCount B = 1)
+          Node B -> Node A (refCount A = 1)
+          Khi biến ngoài bỏ cả A và B: refCount của A và B vẫn là 1 -> RC không thu hồi được, cần weak ref!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Thực tế nhiều hệ thống kết hợp: Python dùng RC là chính kèm bộ phát hiện chu trình Tracing GC định kỳ; C++ dùng Smart Pointers (`unique_ptr`, `shared_ptr` + `weak_ptr`) theo nguyên lý RAII.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một đối tượng còn được tham chiếu nhưng không còn hữu ích, bạn sẽ đánh giá nguy cơ giữ bộ nhớ không cần thiết ra sao?"
+        knowledge: "Phân biệt reachability (khả năng truy tới từ GC roots khiến bộ thu gom rác không thể thu hồi) với liveness (nhu cầu sử dụng thực tế trong tương lai), dẫn tới logical memory leak từ cache không giới hạn, listener chưa hủy đăng ký hoặc closure giữ tham chiếu thừa."
+        answer: |
+          **Trả lời trực diện:**
+          Một đối tượng vẫn có thể gây **rò rỉ bộ nhớ logic (logical memory leak)** ngay cả trong ngôn ngữ có GC nếu nó vẫn còn **tính khả truy (reachability)** từ một GC root (như biến `static`, cache, listener, ThreadLocal) mặc dù chương trình không bao giờ dùng đến nó nữa (**không còn liveness**).
+
+          **Phân biệt Reachability vs Liveness:**
+          - **Reachability (Khả truy):** Tồn tại đường đi tham chiếu từ gốc GC (biến `static`, biến trên stack các luồng đang chạy) tới đối tượng -> *GC bắt buộc phải giữ lại*.
+          - **Liveness (Tính sống thực dụng):** Đối tượng còn được chương trình đọc/dùng tiếp trong tương lai -> *Chỉ lập trình viên mới biết, GC không tự đoán hết được*.
+          - **Nguồn gây rò rỉ phổ biến:** `Map` cache không giới hạn kích thước hoặc không có chính sách eviction; đăng ký event listener/observer mà quên `unregister`; `ThreadLocal` không `.remove()` trong thread pool; hoặc mảng/stack tự cài đặt hạ con trỏ `size--` mà không gán `elements[size] = null`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Cache vô hạn giữ tham chiếu từ static GC root -> GC không bao giờ thu hồi được!
+          private static final Map<String, byte[]> CACHE = new HashMap<>();
+          void cachePayload(String key, byte[] bigData) {
+              CACHE.put(key, bigData); // Không có TTL, LRU hay WeakReference -> OOM dần theo thời gian!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Cách xử lý chuẩn:** Dùng bộ nhớ đệm có giới hạn dung lượng/TTL (Caffeine, Guava Cache), dùng `WeakHashMap`/`WeakReference` cho metadata gắn theo vòng đời khóa, và luôn dọn `listener` / `ThreadLocal` trong `finally`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng mô hình ownership và borrowing để giải thích cách ngăn lỗi truy cập bộ nhớ như thế nào?"
+        knowledge: "Hệ thống quản lý tài nguyên tĩnh theo quy tắc mỗi giá trị có một chủ sở hữu duy nhất (move semantics giải phóng khi hết phạm vi) và cơ chế mượn có thời hạn (nhiều tham chiếu bất biến hoặc duy nhất một tham chiếu khả biến tại một thời điểm) giúp chặn use-after-free, double-free và data race tại compile-time."
+        answer: |
+          **Trả lời trực diện:**
+          Mô hình **Ownership và Borrowing** (tiêu biểu ở Rust) gắn cho mỗi giá trị *một chủ sở hữu duy nhất* để tự giải phóng khi hết phạm vi, và áp đặt quy tắc mượn tĩnh: tại cùng thời điểm chỉ có **nhiều tham chiếu chỉ đọc (`&T`)** *hoặc* **duy nhất một tham chiếu khả biến (`&mut T`)**, nhờ đó chặn đứng *use-after-free*, *double-free* và *data race* ngay lúc biên dịch mà không cần GC.
+
+          **Cơ chế kiểm soát tại compile-time (Borrow Checker):**
+          - **Ownership & Move Semantics:** Khi gán hoặc truyền giá trị không `Copy`, quyền sở hữu bị chuyển (*move*) sang biến/hàm mới -> biến cũ không thể truy cập nữa nên không bao giờ có *double-free*.
+          - **Borrowing & Lifetimes:**
+            - Cho phép nhiều độc giả cùng lúc (`&T`) vì dữ liệu không đổi.
+            - Chỉ cho phép đúng 1 người ghi (`&mut T`) và cấm mọi độc giả khác cùng lúc -> loại bỏ xung đột đọc/ghi (*Aliasing XOR Mutability*) và vô hiệu hóa iterator.
+            - Trình biên dịch kiểm tra vòng đời tham chiếu (`lifetime`) không được sống lâu hơn chủ sở hữu -> chặn *dangling pointer / use-after-free*.
+
+          **Ví dụ minh họa (Rust):**
+          ```rust
+          let mut s = String::from("hello");
+          let r1 = &s;       // Mượn chỉ đọc 1
+          // let r2 = &mut s; // LỖI BIÊN DỊCH: không thể vừa mượn khả biến vừa giữ tham chiếu đọc r1!
+          println!("{}", r1); // r1 hết dùng ở đây -> sau dòng này mới được mượn &mut s
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Trade-off:** Đạt hiệu năng ngang C/C++ không GC pause và an toàn bộ nhớ tuyệt đối, nhưng đường cong học tập cao hơn và khó biểu diễn tự nhiên một số đồ thị có nhiều tham chiếu chéo (như doubly-linked list/graph) mà không dùng chỉ số mảng hoặc `Rc<RefCell<T>>`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi hai biến cùng tham chiếu một đối tượng có thể thay đổi, bạn sẽ phân tích nguy cơ aliasing ra sao?"
+        knowledge: "Bản chất của aliasing (nhiều tên cùng trỏ vào một vùng nhớ khả biến) kết hợp với mutation gây ra thay đổi gián tiếp khó lần vết (spooky action at a distance), phá vỡ bất biến đối tượng hoặc gây lỗi vô hiệu hóa iterator/tranh chấp đồng thời."
+        answer: |
+          **Trả lời trực diện:**
+          **Aliasing** xảy ra khi hai hoặc nhiều tên biến cùng trỏ tới một vùng nhớ khả biến duy nhất; khi kết hợp với phép thay đổi trạng thái tại chỗ (**mutation**), sửa qua biến thứ nhất âm thầm làm biến thứ hai đổi theo (*spooky action at a distance*), dễ phá vỡ bất biến, vô hiệu hóa iterator hoặc gây lỗi đồng thời.
+
+          **Các rủi ro cụ thể do Aliasing + Mutation:**
+          - **Phá vỡ bất biến dữ liệu:** Truyền danh sách cấu hình vào một hàm phụ rồi hàm phụ sửa tại chỗ làm màn hình khác dùng chung tham chiếu bị mất dữ liệu.
+          - **Vô hiệu hóa con trỏ/iterator (Iterator Invalidation):** Trong khi một vòng lặp giữ iterator đọc tập hợp, thao tác thêm/xóa qua biến alias làm `ConcurrentModificationException` (Java) hoặc trỏ vùng nhớ đã cấp phát lại (C++ `std::vector`).
+          - **Ngăn tối ưu hóa trình biên dịch:** Nếu hai con trỏ có thể là alias của nhau (như `int* a, int* b` trong C), compiler không dám giữ giá trị trong thanh ghi mà phải đọc lại từ RAM (nên C có từ khóa `restrict`).
+
+          **Ví dụ minh họa:**
+          ```java
+          List<String> primary = new ArrayList<>(List.of("A", "B"));
+          List<String> alias = primary; // Alias tới cùng một ArrayList trên heap
+          alias.clear();                // primary bây giờ cũng rỗng hoàn toàn!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Nguyên tắc phòng thủ:** Aliasing trên dữ liệu **bất biến** là hoàn toàn vô hại (thậm chí giúp chia sẻ bộ nhớ tiết kiệm `O(1)`); rắc rối chỉ xảy ra khi **Aliasing kết hợp với Mutation** (*Shared Mutable State*). Dùng *defensive copy* hoặc kiểu dữ liệu bất biến để cắt đứt rủi ro.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích vì sao tính bất biến giúp lập luận về hành vi và đồng thời dễ hơn như thế nào?"
+        knowledge: "Giá trị bất biến (immutability) loại bỏ thay đổi trạng thái tại chỗ sau khởi tạo, biến mọi phép biến đổi thành tạo giá trị mới hoặc chia sẻ an toàn không cần khóa đồng bộ (loại trừ data race), đồng thời giúp suy luận cục bộ về hành vi hàm."
+        answer: |
+          **Trả lời trực diện:**
+          **Tính bất biến (Immutability)** cấm thay đổi trạng thái vùng nhớ sau khi khởi tạo, nhờ đó biến mọi thao tác sửa đổi thành tạo bản thể mới và biến việc chia sẻ dữ liệu giữa nhiều hàm hay nhiều luồng trở nên an toàn tuyệt đối mà **không cần khóa đồng bộ**.
+
+          **Ba lợi ích lớn về suy luận và đồng thời:**
+          - **Suy luận cục bộ (Local Reasoning):** Khi đọc một hàm nhận đối tượng bất biến `Order`, bạn chắc chắn 100% các hàm con được gọi không thể âm thầm sửa đổi `Order` của bạn -> dễ đọc, dễ kiểm thử, không cần lo thứ tự gọi hàm làm hỏng dữ liệu.
+          - **An toàn đồng thời mặc định (Thread-safe without locks):** `Data race` chỉ xảy ra khi có ít nhất một luồng **ghi**. Dữ liệu bất biến chỉ cho phép đọc nên nhiều thread chia sẻ thoải mái không cần `synchronized`/`Mutex`, tránh luôn `deadlock`.
+          - **An toàn làm khóa Hash & Cache:** Khóa trong `HashMap`/`HashSet` bất biến không bao giờ đổi `hashCode()` sau khi chèn vào bảng băm.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Record bất biến trong Java: an toàn chia sẻ giữa các luồng mà không cần synchronized
+          public record Money(long amount, String currency) {
+              public Money add(long delta) {
+                  return new Money(this.amount + delta, this.currency); // Trả bản mới, bản cũ nguyên vẹn
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Trade-off cần nêu rõ:** Tạo mới đối tượng liên tục có thể tăng áp lực cấp phát/GC nếu thao tác trên cấu trúc dữ liệu lớn trong vòng lặp chặt; để giảm chi phí, các ngôn ngữ hàm dùng **Persistent Data Structures** (chia sẻ cấu trúc cây - structural sharing) hoặc chỉ dùng biến cục bộ mutable nội bộ bên trong một ranh giới an toàn rồi xuất ra bản bất biến.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Lập trình hướng đối tượng & Dispatch"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh đóng gói dữ liệu trong hướng đối tượng với việc phơi bày trực tiếp trạng thái bên trong như thế nào?"
+        knowledge: "Nguyên lý encapsulation che giấu biểu diễn nội bộ sau giao diện hành vi nhằm bảo toàn bất biến lớp và giảm ghép nối (coupling), đối lập với phơi bày trường dữ liệu công khai khiến mọi nơi phụ thuộc chi tiết cài đặt và dễ phá vỡ tính nhất quán."
+        answer: |
+          **Trả lời trực diện:**
+          **Đóng gói (Encapsulation)** che giấu biểu diễn dữ liệu nội bộ sau các phương thức có kiểm soát để bảo toàn bất biến của lớp và giảm phụ thuộc (coupling), còn **phơi bày trực tiếp trường dữ liệu** cho phép bên ngoài sửa tự do khiến mọi nơi bám chặt vào chi tiết cài đặt và dễ phá vỡ tính nhất quán.
+
+          **Bảng so sánh:**
+          | Tiêu chí | Đóng gói (Encapsulation) | Phơi bày trạng thái công khai |
+          | :--- | :--- | :--- |
+          | **Bảo vệ bất biến** | Mọi thay đổi đi qua phương thức kiểm tra tiền điều kiện | Bất kỳ đoạn mã nào cũng gán được giá trị vô nghĩa (ví dụ `balance = -500`) |
+          | **Độ ghép nối (Coupling)** | Cao tính linh hoạt: đổi kiểu lưu trữ bên trong không vỡ caller | Caller phụ thuộc thẳng tên/kiểu trường, khó thay đổi |
+          | **Gỡ lỗi & kiểm soát** | Có điểm chặn tập trung cho logging, validation, đồng bộ | Khó truy vết ai đã sửa trạng thái và sửa lúc nào |
+
+          **Ví dụ minh họa:**
+          ```java
+          class BankAccount {
+              private long balance; // Che giấu nội bộ
+              public void withdraw(long amount) {
+                  if (amount <= 0 || amount > balance) throw new IllegalArgumentException();
+                  balance -= amount; // Giữ bất biến balance >= 0
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Khai báo trường `private` rồi sinh máy móc getter và setter cho *mọi* trường (kể cả trả thẳng tham chiếu `List` mutable qua `getItems()`) thực chất **không** phải đóng gói thật sự — caller vẫn mutate trực tiếp trạng thái bên trong! Cần trả bản sao/bất biến và cung cấp hành vi nghiệp vụ thay vì setter thô.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi thiết kế một hệ phân cấp lớp, bạn sẽ chọn kế thừa hay hợp thành dựa trên tiêu chí nào?"
+        knowledge: "So sánh quan hệ is-a của inheritance (tái sử dụng và đa hình kiểu con nhưng tạo ghép nối chặt với lớp cha và rủi ro fragile base class) với quan hệ has-a của composition (ủy quyền linh hoạt qua giao diện nhỏ và thay đổi hành vi tại runtime)."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ dùng **kế thừa (Inheritance)** khi tồn tại quan hệ bản chất *"là một"* (*is-a*) bền vững tuân thủ Nguyên lý thay thế Liskov (LSP) và cần đa hình kiểu con; ưu tiên **hợp thành (Composition)** (*has-a*) trong phần lớn trường hợp để tái sử dụng hành vi linh hoạt, đổi chiến lược lúc chạy và tránh ghép nối chặt với lớp cha.
+
+          **So sánh tiêu chí lựa chọn:**
+          | Tiêu chí | Kế thừa (Inheritance - *is-a*) | Hợp thành (Composition - *has-a*) |
+          | :--- | :--- | :--- |
+          | **Mức độ ghép nối** | Cao (white-box reuse): phụ thuộc chi tiết cài đặt lớp cha | Thấp (black-box reuse): chỉ phụ thuộc vào giao diện nhỏ |
+          | **Tính linh hoạt runtime** | Cố định lúc biên dịch, không đổi lớp cha khi đang chạy | Rất cao: có thể hoán đổi dependency lúc chạy (Strategy) |
+          | **Rủi ro bảo trì** | *Fragile Base Class Problem* (sửa cha làm hỏng con ngầm) | Dễ mở rộng, dễ mock khi viết unit test |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tránh: class Stack extends Vector (lộ phương thức insertElementAt phá vỡ LIFO!)
+          // Nên dùng Composition:
+          class SafeStack<T> {
+              private final Deque<T> storage = new ArrayDeque<>(); // Ủy quyền có kiểm soát
+              public void push(T item) { storage.push(item); }
+              public T pop() { return storage.pop(); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** `Square extends Rectangle` (về toán học hình vuông là hình chữ nhật, nhưng trong OOP nếu `Rectangle` có `setWidth` và `setHeight` độc lập thì `Square` phá vỡ LSP!).
+          - Nguyên tắc vàng: *"Favor composition over inheritance"* khi mục tiêu chính chỉ là dùng lại mã nguồn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích dispatch động làm thay đổi cách xác định phương thức được gọi khi chạy chương trình như thế nào?"
+        knowledge: "Phân biệt static dispatch (gắn địa chỉ hàm theo kiểu tĩnh tại compile-time) với dynamic dispatch (tra cứu bảng phương thức ảo vtable hoặc kiểu động thực tế của đối tượng tại runtime để hỗ trợ đa hình mở rộng)."
+        answer: |
+          **Trả lời trực diện:**
+          **Static dispatch** gắn cố định địa chỉ hàm tại *thời điểm biên dịch* dựa trên kiểu tĩnh của biến, còn **dynamic dispatch** trì hoãn việc chọn phương thức đến *thời điểm chạy* dựa trên kiểu động thực tế của đối tượng (thường qua bảng phương thức ảo **vtable**), cho phép mở rộng lớp con mới mà không cần sửa mã gọi.
+
+          **Cơ chế vtable & đánh đổi hiệu năng:**
+          - **Static dispatch:** Compiler biết chính xác đích nhảy -> gọi trực tiếp (`call addr`), thậm chí có thể **inline** hoàn toàn (không tốn chi phí gọi hàm).
+          - **Dynamic dispatch:** Mỗi đối tượng mang con trỏ tới `vtable` (hoặc metadata lớp) chứa bảng địa chỉ các phương thức ảo. Lúc chạy, CPU đọc `vtable` theo slot phương thức rồi mới nhảy gián tiếp (`indirect call`), tốn thêm một bước truy cập bộ nhớ và cản trở inline tĩnh.
+          - **Tối ưu của JIT hiện đại:** JVM HotSpot dùng *devirtualization* và *inline caching* (monomorphic/bimorphic call site) để biến các điểm gọi động trong thực tế thành gọi tĩnh/inline khi chỉ thấy 1–2 lớp con hoạt động.
+
+          **Ví dụ minh họa:**
+          ```java
+          Animal pet = new Dog(); // Kiểu tĩnh: Animal | Kiểu động thực tế: Dog
+          pet.speak();            // Dynamic dispatch tra cứu vtable của Dog -> gọi Dog.speak()!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Phân biệt Single vs Multiple Dispatch:** Java/C++/Python dùng *single dispatch* (chỉ chọn theo kiểu động của `this`/receiver, các tham số khác chọn tĩnh); một số ngôn ngữ như Julia hay CLOS hỗ trợ *multiple dispatch* (chọn theo kiểu động của mọi đối số).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt nạp chồng phương thức và ghi đè phương thức theo thời điểm lựa chọn hành vi ra sao?"
+        knowledge: "Phân biệt overloading (ad-hoc polymorphism chọn chữ ký hàm tại thời điểm biên dịch dựa trên kiểu tĩnh và số lượng tham số) với overriding (subtype polymorphism chọn cài đặt phương thức tại thời điểm chạy dựa trên kiểu động của đối tượng nhận thông điệp)."
+        answer: |
+          **Trả lời trực diện:**
+          **Nạp chồng (Overloading)** là đa hình đặc biệt (*ad-hoc*) chọn hàm ở **thời điểm biên dịch** dựa trên *kiểu tĩnh và danh sách tham số*; còn **ghi đè (Overriding)** là đa hình kiểu con (*subtype*) chọn cài đặt ở **thời điểm chạy** dựa trên *kiểu động thực tế* của đối tượng nhận thông điệp.
+
+          **Bảng phân biệt chi tiết:**
+          | Tiêu chí | Nạp chồng (Overloading) | Ghi đè (Overriding) |
+          | :--- | :--- | :--- |
+          | **Thời điểm quyết định** | Compile-time (Static binding) | Runtime (Dynamic dispatch) |
+          | **Căn cứ lựa chọn** | Kiểu tĩnh, số lượng, thứ tự tham số | Kiểu thực tế của đối tượng (`this`) |
+          | **Chữ ký phương thức** | Tên giống nhau, tham số **khác nhau** | Tên và tham số **giống nhau** (trong lớp con) |
+
+          **Ví dụ minh họa (Bẫy kết hợp Overloading + Overriding trong Java):**
+          ```java
+          class Printer {
+              void print(Object o) { System.out.println("Object"); }
+              void print(String s) { System.out.println("String"); }
+          }
+          Object x = "hello"; // Kiểu tĩnh là Object, kiểu động là String
+          new Printer().print(x); // In ra "Object"! Vì Overloading chọn theo kiểu TĨNH của tham số x.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Đừng nhầm với *Override*! Với ví dụ trên (`Object x = "hello"`), gần như mọi ứng viên vội vàng trả lời `"String"` nếu quên rằng quá tải tham số (overloading) được trình biên dịch chốt cứng tại **compile-time**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Lập trình hàm, Khai báo, Logic & Xử lý lỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng tính thuần khiết và tính thay thế được của biểu thức để giải thích một phép biến đổi chương trình an toàn như thế nào?"
+        knowledge: "Khái niệm pure function (không đọc/ghi trạng thái ngoài, đầu ra chỉ phụ thuộc đầu vào) và referential transparency (cho phép thay thế biểu thức bằng giá trị của nó mà không đổi ngữ nghĩa chương trình), làm nền tảng cho tái cấu trúc an toàn, memoization và đánh giá song song."
+        answer: |
+          **Trả lời trực diện:**
+          **Hàm thuần khiết (Pure Function)** không đọc/ghi trạng thái bên ngoài và luôn cho cùng đầu ra với cùng đầu vào, từ đó bảo đảm **tính thay thế được (Referential Transparency)**: mọi lời gọi biểu thức có thể thay thế thẳng bằng giá trị của nó mà không làm đổi hành vi chương trình, làm nền tảng cho tái cấu trúc an toàn, *memoization* và chạy song song.
+
+          **Cơ chế & lợi ích suy luận:**
+          - **Không có tác dụng phụ ẩn:** Gọi hàm `f(x)` 1 lần hay 10 lần đều cho kết quả như nhau và không làm biến đổi thế giới bên ngoài.
+          - **Tối ưu hóa an toàn:**
+            - *Memoization / Caching:* Lưu kết quả `f(x)` theo `x` mà không sợ dữ liệu cũ bị lệch trạng thái.
+            - *Common Subexpression Elimination & Reordering:* Trình biên dịch tự do gộp `f(x) + f(x)` thành `2 * f(x)` hoặc chạy `f(a)` và `f(b)` trên hai luồng song song.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Thuần khiết + thay thế được:
+          int square(int x) { return x * x; }
+          int a = square(4) + square(4); // Thay thế an toàn bằng: int val = 16; int a = val + val;
+
+          // KHÔNG thay thế được (có side effect tăng counter):
+          int impure(AtomicInteger c) { return c.incrementAndGet(); }
+          // impure(c) + impure(c) (= 1 + 2 = 3) KHÁC HOÀN TOÀN 2 * impure(c) (= 2 * 1 = 2)!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong thực tế, chương trình luôn cần I/O (ghi DB, mạng). Thiết kế tốt không cố loại bỏ 100% side effect, mà dùng mô hình **Functional Core, Imperative Shell**: giữ phần tính toán nghiệp vụ cốt lõi thuần khiết và đẩy toàn bộ I/O ra lớp vỏ ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích hàm bậc cao giúp tách thuật toán khỏi hành vi cụ thể trong xử lý dữ liệu ra sao?"
+        knowledge: "Nguyên lý hàm là công dân hạng nhất (first-class functions) và higher-order functions (nhận hoặc trả về hàm) cho phép tham số hóa hành vi biến đổi/lọc/gộp (như map, filter, reduce) tách khỏi khung duyệt dữ liệu dùng chung."
+        answer: |
+          **Trả lời trực diện:**
+          **Hàm bậc cao (Higher-Order Function)** là hàm có thể nhận hàm khác làm đối số hoặc trả về một hàm mới (nhờ ngôn ngữ xem hàm là *first-class citizen*), giúp tách phần **khung duyệt/điều phối dùng chung** (như `map`, `filter`, `reduce`, `retry`) khỏi **logic nghiệp vụ biến đổi cụ thể**.
+
+          **Cơ chế tách biệt & lợi ích:**
+          - **Loại bỏ mã lặp điều khiển:** Thay vì viết lặp đi lặp lại vòng `for` khởi tạo danh sách tạm và kiểm tra điều kiện ở khắp nơi, ta viết khung chuẩn một lần rồi truyền hành vi khác nhau qua lambda/hàm.
+          - **Tổ hợp hành vi (Composition):** Dễ dàng ghép nối các bước biến đổi nhỏ thành chuỗi xử lý rõ ràng, dễ đọc và dễ kiểm thử từng hàm đơn vị.
+
+          **Ví dụ minh họa (Java Stream API):**
+          ```java
+          // Tách khung duyệt/lọc/tổng hợp khỏi từng quy tắc cụ thể:
+          long vipRevenue = orders.stream()
+                  .filter(Order::isVip)         // Truyền hàm vị từ
+                  .mapToLong(Order::totalAmount) // Truyền hàm ánh xạ
+                  .sum();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Truyền lambda có *side effect* (mutate biến bên ngoài) vào trong các hàm bậc cao như `stream().parallel().map(...)` sẽ phá vỡ tính an toàn song song và tạo race condition; hàm truyền vào `map`/`filter` nên giữ thuần khiết.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh lập trình khai báo với lập trình mệnh lệnh khi giải quyết cùng một bài toán như thế nào?"
+        knowledge: "Sự khác biệt về mức độ trừu tượng: imperative lập trình theo chuỗi bước thay đổi trạng thái tường minh (kiểm soát trực tiếp luồng thực thi), còn declarative đặc tả kết quả hoặc ràng buộc mong muốn (nhường chiến lược thực thi và tối ưu hóa cho runtime/engine)."
+        answer: |
+          **Trả lời trực diện:**
+          **Lập trình mệnh lệnh (Imperative)** mô tả *từng bước làm thế nào* (*How*) thông qua chuỗi câu lệnh, vòng lặp và phép gán thay đổi trạng thái; còn **lập trình khai báo (Declarative)** mô tả *kết quả hoặc ràng buộc mong muốn là gì* (*What*), nhường chiến lược thực thi và tối ưu hóa cho runtime/engine bên dưới.
+
+          **Bảng so sánh:**
+          | Tiêu chí | Mệnh lệnh (Imperative) | Khai báo (Declarative — SQL, HTML, CSS, Prolog) |
+          | :--- | :--- | :--- |
+          | **Trọng tâm mã nguồn** | Luồng điều khiển, biến đếm, cập nhật trạng thái (`for`, `if`, `=`) | Mô tả kết quả, công thức hoặc quan hệ dữ liệu |
+          | **Tối ưu hóa** | Lập trình viên tự tối ưu từng vòng lặp/chỉ mục | Engine/Optimizer tự chọn kế hoạch thực thi (như Query Planner SQL) |
+          | **Khả năng kiểm soát chi tiết** | Rất cao (từng bước máy, cấp phát bộ nhớ) | Ít kiểm soát trực tiếp khi engine chọn kế hoạch kém |
+
+          **Ví dụ minh họa (Tìm tên khách VIP trên 18 tuổi):**
+          ```sql
+          -- Khai báo (SQL): chỉ nói "muốn gì", DB tự quyết định dùng Index Scan hay Hash Join
+          SELECT name FROM customers WHERE is_vip = TRUE AND age >= 18;
+          ```
+          ```java
+          // Mệnh lệnh: tự viết chi tiết từng bước duyệt và lọc
+          List<String> names = new ArrayList<>();
+          for (Customer c : customers) {
+              if (c.isVip() && c.age() >= 18) names.add(c.name());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không có ranh giới tuyệt đối "cái nào tốt hơn": giao diện UI (React/HTML), truy vấn dữ liệu (SQL), hạ tầng (Terraform/K8s YAML) cực kỳ hợp với *khai báo*; còn thuật toán điều khiển hiệu năng sát phần cứng hoặc state machine phức tạp cần sự tường minh của *mệnh lệnh*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả cách unification và backtracking tác động đến quá trình tìm lời giải trong lập trình logic ra sao?"
+        knowledge: "Hai cơ chế cốt lõi của logic programming: unification (đối sánh và ràng buộc biến hai chiều để khớp các điều khoản với mục tiêu) và backtracking (thử lần lượt các nhánh luật, tự động quay lui gỡ bỏ ràng buộc biến khi gặp ngõ cụt để tìm lời giải tiếp theo)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong lập trình logic (như Prolog), **unification** là cơ chế đối sánh hai biểu thức để tự động gán giá trị (ràng buộc hai chiều) cho biến chưa xác định sao cho hai vế khớp nhau, còn **backtracking** là cơ chế thử tuần tự các luật và tự động quay lui gỡ bỏ ràng buộc vừa tạo khi gặp ngõ cụt để tìm lời giải tiếp theo.
+
+          **Cơ chế phối hợp Unification + Backtracking:**
+          - **Unification (Hợp nhất):** Khác với phép gán một chiều `x = 5`, unification hoạt động hai chiều: `pair(X, 2) = pair(1, Y)` đồng thời suy ra `X = 1` và `Y = 2`.
+          - **Backtracking (Quay lui):** Khi một mục tiêu (goal) có nhiều luật thỏa mãn, engine chọn nhánh đầu tiên và ghi lại điểm lựa chọn (*choice point*). Nếu nhánh đó thất bại ở bước sau (hoặc người dùng yêu cầu nghiệm khác), engine quay lui về choice point gần nhất, *hủy toàn bộ các ràng buộc unification đã tạo trong nhánh hỏng* rồi thử luật kế tiếp.
+
+          **Ví dụ minh họa (Prolog):**
+          ```prolog
+          parent(an, binh).
+          parent(an, chi).
+          female(chi).
+
+          daughter(X, Y) :- parent(Y, X), female(X).
+          % Truy vấn ?- daughter(D, an).
+          % 1. Unify parent(an, D) với parent(an, binh) -> D = binh. Kiểm female(binh) -> FAIL!
+          % 2. Backtrack: gỡ D = binh, thử sự kiện sau -> D = chi. Kiểm female(chi) -> TRUE! Trả D = chi.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiệu năng:** Thứ tự viết các vị từ và thiếu cắt nhánh (`cut !` trong Prolog) dễ gây bùng nổ tổ hợp quay lui theo cấp số mũ hoặc đệ quy trái vô hạn nếu xếp luật đệ quy trước luật cơ sở.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt tác dụng phụ quan sát được với giá trị trả về của hàm trong thiết kế API như thế nào?"
+        knowledge: "Phân tách hàm truy vấn thuần trả về giá trị (query) với thao tác gây thay đổi trạng thái ngoài hoặc I/O (command - Command-Query Separation), cô lập tác dụng phụ ở biên hệ thống để tăng khả năng kiểm thử và dự đoán hành vi API."
+        answer: |
+          **Trả lời trực diện:**
+          **Giá trị trả về** là kết quả thuần túy hàm tính toán gửi lại cho người gọi, còn **tác dụng phụ quan sát được (observable side effect)** là mọi thay đổi trạng thái bền vững bên ngoài phạm vi hàm (sửa tham số/biến toàn cục, ghi DB, gọi mạng, in log) mà phần còn lại của hệ thống nhìn thấy được sau khi hàm kết thúc.
+
+          **Nguyên tắc Command-Query Separation (CQS) trong thiết kế API:**
+          - **Query (Hàm truy vấn):** Trả về giá trị và **không** mang tác dụng phụ quan sát được -> gọi 1 lần hay 100 lần để kiểm tra/gỡ lỗi đều an toàn.
+          - **Command (Thủ tục thực thi):** Thay đổi trạng thái hoặc thực hiện I/O và thường không trả về dữ liệu nghiệp vụ phức tạp (trả `void` hoặc trạng thái xác nhận).
+          - **Cô lập ở biên:** Đẩy tác dụng phụ ra ranh giới hệ thống thay vì giấu lén bên trong các hàm định dạng chuỗi, `getter` hay `toString()`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Vi phạm CQS: hàm get (query) lại lén ghi/tăng bộ đếm (command)!
+          int getRemainingQuotaBuggy() { return --remainingQuota; }
+
+          // Tuân thủ CQS: tách biệt rạch ròi
+          int getRemainingQuota() { return remainingQuota; } // Query thuần
+          void consumeOneQuota()  { remainingQuota--; }      // Command tường minh
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Ngoại lệ thực tế có chủ ý:** Một số API chuẩn cố ý kết hợp đọc-và-cập nhật vì tính **nguyên tử đồng thời** (như `queue.poll()`, `stack.pop()`, `AtomicInteger.getAndIncrement()`) — đây là ngoại lệ hợp lý để tránh race condition *check-then-act*, nhưng phải đặt tên rõ ràng hành vi thay đổi trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi xử lý lỗi, bạn sẽ cân nhắc giữa ngoại lệ và kiểu kết quả tường minh như thế nào?"
+        knowledge: "Đánh đổi giữa cơ chế exception (tách luồng xử lý lỗi khỏi luồng chính, tự động lan truyền qua call stack nhưng làm ẩn đường thoát khỏi chữ ký hàm) và Result/Either type (biểu diễn lỗi tường minh trong hệ kiểu, buộc kiểm tra cục bộ nhưng đòi hỏi nối chuỗi kết quả)."
+        answer: |
+          **Trả lời trực diện:**
+          **Ngoại lệ (Exception)** tách đường lỗi khỏi luồng chính và tự động lan truyền qua nhiều tầng call stack nhưng làm ẩn đường thoát khỏi chữ ký hàm; còn **kiểu kết quả tường minh (`Result<T, E>` / `Either`)** ép người gọi xử lý lỗi ngay tại chỗ bằng hệ kiểu tĩnh, đổi lại phải nối chuỗi kết quả nhiều hơn.
+
+          **Bảng đánh đổi để lựa chọn:**
+          | Tiêu chí | Ngoại lệ (Exceptions) | Kiểu kết quả (`Result<T, E>` / `Either`) |
+          | :--- | :--- | :--- |
+          | **Tính tường minh ở chữ ký** | Ẩn (trừ checked exception trong Java) | Bắt buộc hiển thị ở kiểu trả về, compiler ép kiểm tra |
+          | **Độ gọn khi lan truyền sâu** | Tự động nhảy qua các tầng trung gian lên handler chung | Phải chuyển tiếp qua từng tầng (nhưng Rust có toán tử `?` rất gọn) |
+          | **Chi phí hiệu năng** | Thu thập stack trace tốn kém nếu dùng cho lỗi nghiệp vụ thường xuyên | Chi phí thấp, chỉ trả giá trị trên stack/heap như dữ liệu thường |
+          | **Phù hợp cho** | Lỗi kỹ thuật bất thường, lỗi cấu hình/lập trình (bug) | Lỗi nghiệp vụ dự kiến được (validation, hết tồn kho, không tìm thấy) |
+
+          **Ví dụ minh họa (Java `sealed interface` Result vs Exception):**
+          ```java
+          sealed interface ParseResult permits ParseResult.Ok, ParseResult.Err {
+              record Ok(int value) implements ParseResult {}
+              record Err(String reason) implements ParseResult {}
+          }
+          // Caller buộc phải xử lý cả Ok lẫn Err trong switch, không bị sót lỗi ngầm!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Anti-pattern phổ biến:** Dùng `try-catch` làm luồng điều khiển bình thường (control flow) vừa làm code khó theo dõi vừa gây sụt giảm hiệu năng do tạo stack trace liên tục; đồng thời không nuốt ngoại lệ kiểu `catch (Exception e) { return null; }`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Đồng thời & Bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh mô hình bộ nhớ chia sẻ và trao đổi thông điệp khi thiết kế chương trình đồng thời ra sao?"
+        knowledge: "So sánh shared-memory concurrency (các luồng đọc ghi chung vùng nhớ, đòi hỏi cơ chế đồng bộ lock/atomic để giữ bất biến) với message passing/actor model (tránh chia sẻ trạng thái khả biến bằng cách gửi thông điệp qua kênh, dễ phân tán nhưng có chi phí tuần tự hóa/sao chép)."
+        answer: |
+          **Trả lời trực diện:**
+          **Bộ nhớ chia sẻ (Shared-Memory)** cho phép nhiều luồng đọc/ghi trực tiếp cùng vùng nhớ với tốc độ truyền cực nhanh nhưng đòi hỏi đồng bộ hóa chặt (lock, atomic) để tránh race condition và deadlock; ngược lại, **trao đổi thông điệp (Message Passing / Actor)** cô lập trạng thái riêng từng tác vụ và chỉ giao tiếp qua kênh gửi thông điệp, dễ phân tán nhưng tốn chi phí sao chép hoặc tuần tự hóa dữ liệu.
+
+          **Bảng so sánh:**
+          | Tiêu chí | Bộ nhớ chia sẻ (Shared-Memory) | Trao đổi thông điệp (Actor / CSP Channel) |
+          | :--- | :--- | :--- |
+          | **Cách giao tiếp** | Đọc/ghi chung biến trên heap | Gửi thông điệp qua mailbox / channel (*"Share memory by communicating"*) |
+          | **Độ an toàn đồng thời** | Dễ gặp data race, deadlock nếu thiếu/sai lock | Giảm mạnh chia sẻ trạng thái mutable; an toàn cao theo cô lập |
+          | **Chi phí truyền dữ liệu** | Rất thấp (trỏ chung con trỏ/vùng nhớ) | Tốn chi phí copy/move hoặc serialize khi dữ liệu lớn |
+          | **Khả năng mở rộng phân tán** | Bó buộc trong 1 máy (1 không gian địa chỉ) | Mở rộng tự nhiên sang nhiều node mạng |
+
+          **Ví dụ minh họa (Go CSP Channel vs Shared Lock):**
+          ```go
+          // Message passing (Go channel): không chia sẻ trực tiếp biến giữa các goroutine
+          ch := make(chan int)
+          go func() { ch <- computeResult() }()
+          res := <-ch
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy:** Mô hình Actor / Message Passing **không** tự động loại trừ 100% mọi lỗi đồng thời — vẫn có thể xảy ra *livelock*, *message loss/timeout*, *mailbox overflow* (hết bộ nhớ do producer gửi nhanh hơn consumer) hoặc *logical race* do thứ tự đến của thông điệp từ nhiều nguồn khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích rủi ro tranh chấp dữ liệu khi hai tác vụ thay đổi cùng một trạng thái như thế nào?"
+        knowledge: "Phân biệt data race (hai luồng truy cập đồng thời cùng vùng nhớ với ít nhất một thao tác ghi và không có quan hệ happens-before) với race condition (kết quả sai do xen kẽ thứ tự thao tác không nguyên tử như read-modify-write), dẫn tới yêu cầu đồng bộ hóa hoặc tính nguyên tử."
+        answer: |
+          **Trả lời trực diện:**
+          Khi hai tác vụ cùng cập nhật một trạng thái chung, có hai rủi ro liên quan nhưng khác cấp độ: **data race** (hai luồng truy cập cùng ô nhớ không có quan hệ *happens-before* và ít nhất một luồng ghi -> có thể đọc giá trị rách bit/undefined) và **race condition** (lỗi logic do các bước *read-modify-write* xen kẽ nhau làm mất cập nhật dù từng thao tác đọc/ghi riêng lẻ có đồng bộ).
+
+          **Phân biệt Data Race vs Race Condition:**
+          - **Data Race (mức bộ nhớ):** Hai luồng chạm cùng một biến mà không có lock/volatile/atomic. Trong C/C++ gây *Undefined Behavior*; trong Java có thể nhìn thấy giá trị cũ từ CPU cache hoặc đọc nửa giá trị 64-bit chưa đồng bộ.
+          - **Race Condition (mức logic thao tác):** Chuỗi nhiều bước phụ thuộc lẫn nhau (như `if (balance >= x) balance -= x` hoặc `count = count + 1`) bị xen ngang ở giữa, gây *lost update* hoặc *TOCTOU* ngay cả khi dùng biến `volatile` hay `ConcurrentHashMap` từng hàm đơn lẻ!
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dùng volatile tránh được vấn đề hiển thị bộ nhớ, NHƯNG count++ vẫn bị Race Condition (Read-Modify-Write)!
+          volatile int count = 0;
+          void incrementBuggy() { count++; } // 3 bước: đọc count -> +1 -> ghi lại (2 thread cùng đọc 0 -> ghi 1!)
+
+          // Sửa đúng: dùng phép toán nguyên tử hoặc lock bảo vệ cả khối check-and-update
+          AtomicInteger safeCount = new AtomicInteger(0);
+          void incrementSafe() { safeCount.incrementAndGet(); }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** *"Dùng `volatile` trong Java (hoặc `ConcurrentHashMap`) có đủ bảo vệ `count++` hay `if (!map.containsKey(k)) map.put(k, v)` không?"* -> **Không!** `volatile` chỉ đảm bảo tính nhìn thấy (visibility) và thứ tự lệnh, không đảm bảo tính nguyên tử cho thao tác gộp; cần `Atomic*`, `synchronized`, `Lock` hoặc `computeIfAbsent`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích khác biệt giữa lời gọi bất đồng bộ, coroutine và luồng hệ điều hành ở mức mô hình lập trình như thế nào?"
+        knowledge: "Phân biệt concurrency và parallelism thông qua OS thread (lập lịch cưỡng bức bởi kernel, có chi phí stack và context switch lớn), coroutine/fiber (đa nhiệm hợp tác mức người dùng tạm dừng tại các điểm nhường quyền với trạng thái nhẹ) và async/future (tổ hợp chuỗi tác vụ không chặn luồng qua callback hoặc event loop)."
+        answer: |
+          **Trả lời trực diện:**
+          **OS Thread** do nhân hệ điều hành lập lịch cưỡng bức với stack riêng lớn (~MB) và chuyển ngữ cảnh tốn kém; **Coroutine / Fiber** là đa nhiệm hợp tác nhẹ ở mức người dùng tạm dừng tại các điểm `suspend`/`await` với chi phí bộ nhớ tính bằng KB; còn **Async / Future** là mô hình tổ hợp chuỗi kết quả tương lai không chặn luồng qua callback hoặc event loop.
+
+          **Bảng so sánh ba mô hình thực thi đồng thời:**
+          | Tiêu chí | OS Thread (Platform Thread) | Coroutine / Virtual Thread | Async / Future (`CompletableFuture` / `Promise`) |
+          | :--- | :--- | :--- | :--- |
+          | **Ai lập lịch** | Kernel OS (Preemptive) | Runtime / Language (Cooperative tại điểm chờ I/O) | Event Loop / Executor qua callback |
+          | **Chi phí bộ nhớ & tạo mới** | Lớn (~1MB stack/thread, giới hạn vài nghìn) | Rất nhẹ (vài KB, tạo hàng trăm nghìn – triệu) | Rất nhẹ (chỉ cấp phát object Future/state machine) |
+          | **Phong cách viết mã** | Tuần tự dễ đọc (`try-catch`, vòng `for`) | Tuần tự dễ đọc như code đồng bộ | Dễ rơi vào chuỗi `.thenCompose` / callback phức tạp |
+          | **Tính song song (Parallelism)** | Chạy song song thật trên nhiều lõi CPU | Đạt đồng thời cao cho I/O; song song tùy N:M carrier thread | Kết hợp không chặn I/O trên số ít thread |
+
+          **Ví dụ minh họa (Kotlin Coroutine vs Callback Async):**
+          ```kotlin
+          // Coroutine: viết tuần tự dễ hiểu, tự nhường carrier thread khi await() mà không chặn OS thread
+          suspend fun loadDashboard(userId: String): Dashboard {
+              val profile = fetchProfileAsync(userId) // suspend point: nhường thread cho tác vụ khác
+              val orders = fetchOrdersAsync(userId)
+              return Dashboard(profile, orders)
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiệu năng:** Gọi thao tác blocking CPU nặng hoặc `Thread.sleep()`/blocking I/O trực tiếp bên trong **Event Loop** hoặc **Coroutine dispatcher ít luồng** sẽ làm nghẽn toàn bộ các tác vụ khác dùng chung carrier thread đó; cần đẩy tác vụ blocking sang pool chuyên dụng (như `Dispatchers.IO` hoặc `boundedElastic`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Mô hình thực thi, Biên dịch & Máy ảo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh trình thông dịch, trình biên dịch trước khi chạy và biên dịch JIT đối với vòng đời chương trình ra sao?"
+        knowledge: "Đánh đổi giữa thời gian khởi động, tính khả chuyển, chi phí bộ nhớ và hiệu năng đỉnh của ba mô hình: interpreter (thực thi trực tiếp AST/bytecode, khởi động nhanh), AOT compiler (sinh mã máy trước khi chạy, tối ưu tĩnh) và JIT compiler (biên dịch nóng tại runtime dựa trên profiling thực tế)."
+        answer: |
+          **Trả lời trực diện:**
+          **Trình thông dịch (Interpreter)** chạy trực tiếp mã/AST giúp khởi động nhanh nhưng tốc độ đỉnh thấp; **biên dịch AOT (Ahead-of-Time)** dịch trước sang mã máy tối ưu sẵn nhưng mất thời gian biên dịch và phụ thuộc nền tảng; còn **biên dịch JIT (Just-in-Time)** kết hợp trung gian bytecode với biên dịch nóng tại runtime dựa trên *profiling thực tế* để đạt hiệu năng đỉnh rất cao.
+
+          **Bảng so sánh vòng đời & đánh đổi:**
+          | Tiêu chí | Interpreter (CPython cũ, Ruby) | AOT Compiler (C, C++, Rust, Go) | JIT Compiler (JVM HotSpot, V8 JS) |
+          | :--- | :--- | :--- | :--- |
+          | **Khởi động (Startup)** | Nhanh (không chờ biên dịch) | Rất nhanh (đã là mã máy sẵn) | Chậm hơn lúc ấm máy (*warm-up*) |
+          | **Hiệu năng đỉnh** | Thấp (tốn vòng lặp giải mã lệnh) | Cao và ổn định ngay từ giây đầu | Rất cao (tối ưu dựa trên dữ liệu chạy thật - PGO) |
+          | **Chi phí RAM bổ sung** | Thấp | Thấp nhất | Cao hơn (lưu code cache JIT + dữ liệu profiling) |
+          | **Tính khả chuyển** | Cao (chạy trên mọi nơi có interpreter) | Cần biên dịch lại cho từng OS/CPU target | Cao qua bytecode trung gian |
+
+          **Ví dụ minh họa (Vòng đời thực thi trên JVM):**
+          ```text
+          Source (.java) --[javac AOT]--> Bytecode (.class)
+             --> JVM nạp class -> Interpreter chạy nhanh lúc khởi động
+             --> JIT phát hiện vòng lặp nóng -> Biên dịch sang mã máy tối ưu (inline, devirtualize)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Xu hướng hiện đại (Serverless / Cloud):** Vì Serverless/FaaS nhạy cảm với *cold start* và RAM, nhiều hệ sinh thái bổ sung AOT hoặc PGO (như GraalVM Native Image cho Java, CRaC snapshot) để đổi hiệu năng warm-up lấy tốc độ khởi động tính bằng mili-giây.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi ứng dụng chạy trên máy ảo ngôn ngữ, bạn sẽ giải thích vai trò của bytecode và runtime như thế nào?"
+        knowledge: "Vai trò trung gian độc lập kiến trúc của bytecode (tập lệnh trừu tượng gọn cho VM xác minh an toàn và thông dịch/JIT) và tầng runtime (cung cấp bộ nhớ quản lý/GC, cấp phát luồng, nạp động, xử lý ngoại lệ và trừu tượng hóa hệ điều hành)."
+        answer: |
+          **Trả lời trực diện:**
+          **Bytecode** đóng vai trò mã trung gian độc lập kiến trúc giúp một bản biên dịch chạy đa nền tảng và cho phép máy ảo kiểm chứng an toàn trước khi chạy; còn **Runtime (VM)** là môi trường thực thi cung cấp bộ nhớ quản lý/GC, nạp lớp động, quản lý luồng, xử lý ngoại lệ và trừu tượng hóa hệ điều hành bên dưới.
+
+          **Vai trò cụ thể của từng lớp:**
+          - **Bytecode (Lớp biểu diễn trung gian di động):**
+            - Gọn hơn mã nguồn gốc nhưng giữ đủ thông tin kiểu/cấu trúc để bộ **Bytecode Verifier** kiểm tra an toàn (không tràn ngăn xếp toán hạng, không nhảy tới địa chỉ bừa bãi, đúng kiểu tham số) trước khi cho thực thi.
+            - Làm đầu vào thống nhất cho cả trình thông dịch lẫn trình biên dịch JIT.
+          - **Runtime / Máy ảo (Lớp dịch vụ thực thi):**
+            - **Quản lý bộ nhớ & GC:** Cấp phát heap và thu gom rác tự động.
+            - **Nạp động & liên kết (Dynamic Class Loading):** Nạp mô-đun theo nhu cầu lúc chạy, hỗ trợ reflection và proxy.
+            - **Trừu tượng hóa OS & An toàn:** Quản lý thread/virtual thread, xử lý ngoại lệ có cấu trúc và cô lập sandbox bảo mật.
+
+          **Ví dụ minh họa:**
+          ```text
+          Lệnh Java: a + b
+          Bytecode JVM: iload_1, iload_2, iadd (độc lập x86 hay ARM)
+          Runtime JVM:  xác minh stack frame -> thông dịch / JIT biên dịch iadd thành lệnh ADD của x86-64 hoặc ARM64
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Phân biệt VM mức tiến trình vs VM hệ thống:** JVM/CLR/BEAM là *Process Virtual Machine* chạy một chương trình ứng dụng trên OS chủ, khác với KVM/VirtualBox (*System Virtual Machine*) ảo hóa cả phần cứng và nhân OS hoàn chỉnh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Siêu lập trình, DSL, FFI & Lựa chọn mô hình"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá ưu điểm và rủi ro của reflection khi chương trình kiểm tra kiểu hoặc gọi mã tại thời điểm chạy ra sao?"
+        knowledge: "Cơ chế introspection và dynamic invocation cho phép khung làm việc tổng quát hóa serialization/DI tại runtime, đối lập với việc mất kiểm tra kiểu tĩnh lúc biên dịch, cản trở tối ưu hóa/tree-shaking, tốn chi phí tra cứu runtime và vi phạm ranh giới đóng gói."
+        answer: |
+          **Trả lời trực diện:**
+          **Reflection** (gồm *introspection* xem metadata kiểu và *dynamic invocation* gọi phương thức/tạo đối tượng lúc chạy) giúp xây dựng các framework tổng quát như DI, ORM hay JSON serialization mà không cần viết mã lặp thủ công; nhưng đánh đổi bằng việc mất kiểm tra kiểu tĩnh lúc biên dịch, chậm hơn lời gọi trực tiếp, cản trở tối ưu hóa AOT/tree-shaking và có thể phá vỡ ranh giới đóng gói.
+
+          **Bảng đánh đổi của Reflection:**
+          | Ưu điểm | Rủi ro & chi phí |
+          | :--- | :--- |
+          | Viết thư viện tổng quát (Jackson, Spring DI, JUnit) không cần hard-code từng lớp | Mất an toàn kiểu compile-time: sai tên phương thức/tham số chỉ nổ lúc chạy |
+          | Nạp plugin, cấu hình hành vi động theo annotation/config | Chậm hơn gọi trực tiếp; cản trở JIT inline và **AOT/Native Image** (cần config reflection riêng) |
+          | Hỗ trợ công cụ debug, inspect và testing | Phá vỡ đóng gói nếu dùng `setAccessible(true)` truy cập trường `private` |
+
+          **Ví dụ minh họa (Java Reflection vs Compile-time Codegen):**
+          ```java
+          // Reflection: sai tên "getEmial" vẫn biên dịch bình thường và chỉ lỗi lúc chạy!
+          Method m = user.getClass().getMethod("getEmial");
+          Object result = m.invoke(user);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Xu hướng thay thế hiện đại:** Để vừa tiện lợi như reflection vừa giữ hiệu năng và tương thích AOT, nhiều framework chuyển sang **Compile-time Code Generation / Annotation Processing** (Dagger, MapStruct, Micronaut, Spring AOT) thay vì quét reflection nặng nề lúc khởi động.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt macro mở rộng mã với lời gọi hàm thông thường và nêu cách tránh va chạm tên như thế nào?"
+        knowledge: "Phân biệt macro hoạt động trên cú pháp/AST tại thời điểm biên dịch (không đánh giá trước đối số, sinh mã mới, có thể tạo cấu trúc điều khiển mới) với lời gọi hàm tại runtime; vấn đề variable capture và giải pháp hygienic macros (tự động đổi tên phạm vi)."
+        answer: |
+          **Trả lời trực diện:**
+          **Hàm thông thường** thực thi ở runtime trên *giá trị* đã được đánh giá xong của đối số, còn **macro** hoạt động ở compile-time trên *cú pháp/AST* chưa đánh giá để sinh mã mới (có thể tạo cấu trúc điều khiển mới hoặc tối ưu hóa trước khi chạy). Để tránh va chạm tên biến khi mở rộng mã (*variable capture*), các ngôn ngữ dùng **Hygienic Macros** tự động đổi tên/cô lập phạm vi biến nội bộ của macro.
+
+          **Bảng so sánh Macro vs Lời gọi hàm:**
+          | Tiêu chí | Macro (Rust `macro_rules!`, Lisp, C `#define`) | Lời gọi hàm thông thường |
+          | :--- | :--- | :--- |
+          | **Thời điểm & đối tượng xử lý** | Compile-time trên token/AST | Runtime trên giá trị |
+          | **Đánh giá đối số** | Không đánh giá trước (có thể đánh giá 0, 1 hoặc nhiều lần) | Eager đánh giá đối số trước (ở đa số ngôn ngữ) |
+          | **Khả năng mở rộng cú pháp** | Tạo được cấu trúc điều khiển mới (`unless`, DSL) | Bị giới hạn bởi cú pháp và kiểu trả về của hàm |
+
+          **Ví dụ minh họa (Bẫy Variable Capture ở C macro không vệ sinh vs Hygienic Macro):**
+          ```c
+          // C #define KHÔNG hygienic: nếu người gọi truyền biến tên 'tmp', macro đụng tên biến của caller!
+          #define SWAP(a, b) { int tmp = a; a = b; b = tmp; }
+          int tmp = 10, x = 20;
+          SWAP(tmp, x); // Biến 'int tmp' trong macro che khuất 'tmp' bên ngoài -> kết quả sai!
+          ```
+          Trong Rust hoặc Scheme, *Hygienic Macro* gắn thẻ ngữ cảnh phạm vi khác nhau cho `tmp` sinh bởi macro và `tmp` của người gọi nên không bao giờ đè nhau.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy C/C++ macro khác:** Không có ngoặc quanh tham số (`#define SQ(x) x*x` khi gọi `SQ(1+2)` thành `1+2*1+2 = 5`) và đánh giá lặp đối số có side effect (`MAX(i++, j++)`). Vì vậy C++ khuyến khích dùng `inline`/`constexpr`/`template` thay cho `#define`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế một DSL nhỏ cho quy tắc nghiệp vụ sao cho dễ diễn đạt mà vẫn kiểm tra được lỗi như thế nào?"
+        knowledge: "Lựa chọn giữa internal/embedded DSL (tận dụng hệ kiểu, công cụ và cú pháp ngôn ngữ chủ) và external DSL (tự định nghĩa văn phạm, parser và trình kiểm tra ngữ nghĩa riêng), tập trung vào miền khái niệm hẹp, tính kết hợp biểu thức và thông báo lỗi rõ ràng ở mức nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Để thiết kế một **DSL (Domain-Specific Language)** cho quy tắc nghiệp vụ vừa dễ đọc vừa bắt lỗi sớm, cần chọn giữa **Internal DSL** (nhúng trong ngôn ngữ chủ để tận dụng hệ kiểu & IDE sẵn có) và **External DSL** (ngôn ngữ độc lập có văn phạm/parser riêng), đồng thời giới hạn từ vựng vào đúng khái niệm nghiệp vụ, hỗ trợ tổ hợp biểu thức tự nhiên và trả thông báo lỗi ở thuật ngữ miền nghiệp vụ.
+
+          **Tiêu chí lựa chọn & nguyên tắc thiết kế:**
+          - **Internal (Embedded) DSL** (như Kotlin type-safe builder, Fluent API trong Java):
+            - *Ưu:* Không tốn công viết Lexer/Parser, tận dụng ngay kiểm tra kiểu tĩnh, autocomplete của IDE và trình gỡ lỗi.
+            - *Nhược:* Bị gò bó trong cú pháp ngôn ngữ chủ; không phù hợp nếu người dùng cuối không phải lập trình viên.
+          - **External DSL** (như SQL, regex, ngôn ngữ luật tính thuế riêng):
+            - *Ưu:* Cú pháp tự nhiên tối đa cho chuyên gia nghiệp vụ (BA/tài chính), kiểm soát chặt chẽ tính an toàn (ví dụ cấm vòng lặp vô hạn để không treo hệ thống).
+            - *Nhược:* Phải tự xây dựng Lexer, Parser, Semantic Validator và báo lỗi kèm tọa độ dòng/cột rõ ràng.
+
+          **Ví dụ minh họa (Internal Fluent DSL kiểm tra kiểu tĩnh trong Java):**
+          ```java
+          Rule discountRule = RuleBuilder.when()
+                  .customerTier(Tier.GOLD)
+                  .and(orderTotal().greaterThan(500_000))
+                  .thenApply(percentDiscount(10));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phổ biến:** Thiết kế DSL quá tham vọng biến dần thành một ngôn ngữ lập trình đa năng nửa vời thiếu công cụ gỡ lỗi. Giữ DSL nhỏ, khai báo, không Turing-complete nếu chỉ để cấu hình luật nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi chương trình gọi thư viện viết bằng ngôn ngữ khác qua FFI, bạn sẽ xét những khác biệt nào về kiểu dữ liệu và quản lý bộ nhớ?"
+        knowledge: "Các rào cản tại ranh giới Foreign Function Interface: quy ước gọi hàm (ABI/calling convention), biểu diễn bố cục bộ nhớ dữ liệu và mã hóa chuỗi (marshaling), quyền sở hữu giải phóng bộ nhớ qua ranh giới GC/thủ công, và cơ chế truyền lỗi khi không tương thích mô hình ngoại lệ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi gọi thư viện ngôn ngữ khác qua **FFI (Foreign Function Interface)**, hai rào cản nguy hiểm nhất nằm ở **biểu diễn dữ liệu/ABI** (bố cục struct, endianness, chuỗi kết thúc `\0` vs độ dài + UTF-8/UTF-16) và **quyền sở hữu bộ nhớ** (ai cấp phát, ai giải phóng, GC có vô tình di chuyển vùng nhớ khi thư viện C đang giữ con trỏ hay không).
+
+          **Bốn điểm phải kiểm soát chặt qua ranh giới FFI:**
+          1. **Quy ước gọi hàm & ABI (Calling Convention):** Hai bên phải khớp chuẩn truyền tham số qua thanh ghi/stack (thường chuẩn hóa qua C ABI: `extern "C"`).
+          2. **Bố cục bộ nhớ & Mã hóa kiểu (Marshaling):** Khác biệt `padding`/`alignment` của struct, kích thước `int`/`long` theo nền tảng, và chuẩn chuỗi (`char*` null-terminated của C vs `String` UTF-16 có độ dài của JVM hoặc UTF-8 của Rust).
+          3. **Quyền sở hữu & Di chuyển bộ nhớ (Ownership & Pinning):** Bên nào `malloc` thì bên đó `free`; nếu ngôn ngữ có **Compacting GC** (JVM, .NET, Go), bộ nhớ truyền sang C phải được **pin** (ghim cố định) hoặc cấp phát ngoài heap GC (off-heap / Java `Arena` FFM API).
+          4. **Truyền lỗi xuyên ranh giới:** Ngoại lệ C++ hoặc panic Rust **tuyệt đối không** được ném xuyên qua ranh giới C ABI sang ngôn ngữ khác (gây Undefined Behavior); phải bắt lại ở biên và chuyển thành mã lỗi/struct lỗi.
+
+          **Ví dụ minh họa (Ranh giới Java <-> C):**
+          ```text
+          Java String (UTF-16, quản lý bởi GC, có thể bị di chuyển khi GC chạy)
+             --[FFI Marshal / Arena off-heap]-->
+          C const char* (UTF-8, null-terminated '\0', địa chỉ cố định ngoài GC heap)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Hiệu năng FFI:** Bản thân bước chuyển qua ranh giới FFI (JNI/P/Invoke) có chi phí cố định; tránh gọi FFI hàng triệu lần cho từng phần tử nhỏ trong vòng lặp chặt — hãy gom dữ liệu theo lô (batching) hoặc thao tác trên vùng nhớ chia sẻ off-heap (như Java Foreign Function & Memory API).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu phải chọn giữa mô hình hướng đối tượng, hàm và logic cho một bài toán, bạn sẽ đánh giá ràng buộc nào để quyết định?"
+        knowledge: "Khung đối chiếu đa mô hình theo bản chất bài toán: sự thay đổi trạng thái và mở rộng theo thực thể mới (OOP), đường ống biến đổi dữ liệu bất biến và mở rộng phép toán mới (FP), hay bài toán tìm kiếm theo tập luật và ràng buộc (Logic), cùng năng lực đội ngũ và hệ sinh thái công cụ."
+        answer: |
+          **Trả lời trực diện:**
+          Lựa chọn mô hình phụ thuộc vào **trục biến đổi và bản chất bài toán**: chọn **OOP** khi mô hình hóa nhiều thực thể có vòng đời trạng thái và dễ mở rộng thêm *loại thực thể mới*; chọn **Hàm (FP)** cho đường ống biến đổi dữ liệu bất biến và dễ mở rộng *phép toán mới*; còn chọn **Logic** cho bài toán suy diễn/tìm kiếm nghiệm theo tập luật và ràng buộc phức tạp.
+
+          **Khung đối chiếu đa mô hình (Expression Problem & Engineering Trade-offs):**
+          | Tiêu chí | Hướng đối tượng (OOP) | Lập trình hàm (FP) | Lập trình logic (Prolog / Datalog) |
+          | :--- | :--- | :--- | :--- |
+          | **Chiều mở rộng tự nhiên** | Thêm **kiểu dữ liệu/lớp mới** dễ (thêm class con) | Thêm **hàm/phép toán mới** trên kiểu đóng dễ | Thêm **sự kiện/luật mới** vào cơ sở tri thức dễ |
+          | **Quản lý trạng thái** | Đóng gói trạng thái mutable bên trong đối tượng | Dữ liệu bất biến, cô lập tác dụng phụ ở biên | Khai báo quan hệ; engine tự tìm gán biến |
+          | **Bài toán phù hợp nhất** | Hệ thống nghiệp vụ nhiều thực thể, UI, mô phỏng | Xử lý luồng dữ liệu, compiler, phân tích tài chính, đồng thời | Lập lịch ràng buộc, phân tích tĩnh (Datalog), hệ chuyên gia |
+
+          **Ví dụ minh họa (Cùng bài toán thực tế đa mô hình):**
+          ```text
+          Hệ thống thương mại điện tử hiện đại thường kết hợp cả 3:
+          - OOP: mô hình hóa dịch vụ, cổng thanh toán có giao diện đa hình (PaymentGateway)
+          - FP:  chuỗi tính giá, lọc/gộp giỏ hàng bất biến (stream.filter.map.reduce)
+          - Logic/Solver: giải bài toán tối ưu phân tuyến giao hàng hoặc kiểm tra xung đột quyền
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Không cuồng tín một mô hình:** Bên cạnh đặc tính kỹ thuật (*Expression Problem*, tính đồng thời, độ trễ), quyết định thực tế luôn phải cân nhắc **hệ sinh thái thư viện** và **năng lực duy trì của đội ngũ** — chọn mô hình chuẩn xác về học thuật nhưng cả đội không đọc hiểu/gỡ lỗi được sẽ thất bại về mặt vận hành.
+        readmeRelated:
+          anchorList: []

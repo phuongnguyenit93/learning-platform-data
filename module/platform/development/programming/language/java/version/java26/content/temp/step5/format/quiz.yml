@@ -1,0 +1,930 @@
+quiz:
+  - groupID: 1
+    groupName: "HTTP/3 cho HttpClient (JEP 517)"
+    questions:
+      - index: 0
+        question: "Java 26 bổ sung hỗ trợ HTTP/3 trực tiếp cho API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`java.net.http.HttpClient` của JDK."
+            explanation: "Đúng vì JEP 517 bổ sung hỗ trợ giao thức HTTP/3 cho API chuẩn `java.net.http.HttpClient` (ra mắt từ Java 11), giúp ứng dụng hiện có dùng lại cùng mô hình request/response."
+          - id: B
+            answer: "`java.net.HttpURLConnection` của JDK."
+            explanation: "Sai vì `HttpURLConnection` là API HTTP/1.1 cũ (legacy), không hỗ trợ HTTP/2 và không được JEP 517 bổ sung HTTP/3."
+          - id: C
+            answer: "`java.nio.channels.SocketChannel` của JDK."
+            explanation: "Sai vì `SocketChannel` là kênh TCP ở tầng transport trong NIO, không phải HTTP client API hỗ trợ HTTP/3."
+          - id: D
+            answer: "`com.sun.net.httpserver.HttpServer` của JDK."
+            explanation: "Sai vì `HttpServer` là HTTP server nhẹ tích hợp sẵn (hỗ trợ HTTP/1.1), không phải đối tượng được JEP 517 bổ sung HTTP/3."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Trong `HttpClient.Builder`, cấu hình nào thể hiện ưu tiên dùng HTTP/3?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`version(HttpClient.Version.HTTP_1_1)`."
+            explanation: "Sai vì giá trị `HTTP_1_1` chỉ định dùng HTTP/1.1 chứ không kích hoạt HTTP/3."
+          - id: B
+            answer: "`version(HttpClient.Version.HTTP_2)`."
+            explanation: "Sai vì `HTTP_2` ưu tiên HTTP/2 qua TCP (và có thể fallback xuống HTTP/1.1), không tự động nâng cấp lên HTTP/3."
+          - id: C
+            answer: "`version(HttpClient.Version.HTTP_3)`."
+            explanation: "Đúng vì JEP 517 bổ sung hằng số `HttpClient.Version.HTTP_3` để cấu hình trên `HttpClient.Builder.version(...)` hoặc `HttpRequest.Builder.version(...)` nhằm ưu tiên HTTP/3."
+          - id: D
+            answer: "`followRedirects(HttpClient.Redirect.NORMAL)`."
+            explanation: "Sai vì `followRedirects` chỉ cấu hình chính sách xử lý mã chuyển hướng HTTP (3xx), không liên quan đến chọn phiên bản giao thức HTTP."
+        correctAnswerId: C
+
+      - index: 2
+        question: "HTTP/3 dùng cơ chế truyền tải nào dưới tầng HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TLS độc lập vận hành trên TCP."
+            explanation: "Sai vì đây là mô hình truyền tải của HTTP/1.1 (HTTPS) và HTTP/2, vẫn chịu vấn đề head-of-line blocking ở tầng TCP."
+          - id: B
+            answer: "QUIC vận hành trên nền UDP."
+            explanation: "Đúng vì HTTP/3 (RFC 9114) chạy trên giao thức truyền tải QUIC (RFC 9000) đặt trên nền UDP, tích hợp sẵn mã hóa và ghép kênh độc lập."
+          - id: C
+            answer: "WebSocket vận hành trên nền TCP."
+            explanation: "Sai vì WebSocket là giao thức song công khởi tạo qua HTTP trên TCP, không phải tầng truyền tải bên dưới HTTP/3."
+          - id: D
+            answer: "HTTP/2 vận hành trên nền TCP."
+            explanation: "Sai vì HTTP/2 là phiên bản tiền nhiệm chạy trên TCP, không phải lớp truyền tải của HTTP/3."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Để biết phiên bản HTTP thực tế của phản hồi, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`HttpRequest.version()` của yêu cầu."
+            explanation: "Sai vì `HttpRequest.version()` chỉ trả về phiên bản ưu tiên được cấu hình trên request (có thể rỗng hoặc khác phiên bản máy chủ thực sự đàm phán)."
+          - id: B
+            answer: "`HttpResponse.version()` của phản hồi."
+            explanation: "Đúng vì máy chủ có thể không hỗ trợ HTTP/3 (fallback về HTTP/2 hoặc HTTP/1.1), nên `HttpResponse.version()` mới phản ánh chính xác phiên bản giao thức đã dùng cho phản hồi đó."
+          - id: C
+            answer: "`HttpClient.version()` của client."
+            explanation: "Sai vì `HttpClient.version()` chỉ trả về cấu hình mặc định của builder chứ không cho biết phiên bản thực tế của từng response cụ thể."
+          - id: D
+            answer: "`HttpClient.proxy()` của client."
+            explanation: "Sai vì `proxy()` chỉ trả về cấu hình `ProxySelector`, không chứa thông tin phiên bản giao thức HTTP."
+        correctAnswerId: B
+
+      - index: 4
+        question: "HTTP/3 cải thiện điểm nào liên quan tới nhiều luồng yêu cầu đồng thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TCP của HTTP/3 bảo đảm không có bất kỳ mất gói."
+            explanation: "Sai vì HTTP/3 không chạy trên TCP mà chạy trên QUIC/UDP và không giao thức mạng nào đảm bảo không mất gói."
+          - id: B
+            answer: "HTTP/3 vô hiệu hóa cơ chế kiểm soát tắc nghẽn."
+            explanation: "Sai vì QUIC vẫn triển khai kiểm soát tắc nghẽn và khôi phục mất gói chặt chẽ theo chuẩn RFC 9002 để đảm bảo ổn định mạng."
+          - id: C
+            answer: "HTTP/3 gửi mỗi yêu cầu qua một kết nối TCP mới."
+            explanation: "Sai vì HTTP/3 ghép nhiều stream độc lập trong một kết nối QUIC trên UDP chứ không mở nhiều kết nối TCP."
+          - id: D
+            answer: "QUIC giảm việc một luồng mất gói chặn luồng khác."
+            explanation: "Đúng vì QUIC ghép kênh các stream độc lập ở tầng transport nên mất gói ở một stream không làm nghẽn (head-of-line blocking) các stream còn lại như TCP trong HTTP/2."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Trong JDK 26, hỗ trợ HTTP/3 của HttpClient thuộc loại nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tùy chọn thử nghiệm, phải bật cờ JVM nội bộ."
+            explanation: "Sai vì JEP 517 đưa hỗ trợ HTTP/3 vào làm tính năng chính thức của `java.net.http.HttpClient`, không yêu cầu cờ thử nghiệm JVM."
+          - id: B
+            answer: "API preview, phải bật `--enable-preview`."
+            explanation: "Sai vì HTTP/3 trong `HttpClient` ở JDK 26 không phải tính năng preview và không cần truyền `--enable-preview` lúc biên dịch hay chạy."
+          - id: C
+            answer: "Module incubator, phải bật `--add-modules`."
+            explanation: "Sai vì `java.net.http` là module chuẩn của Java SE, không nằm trong nhóm `jdk.incubator.*`."
+          - id: D
+            answer: "Tính năng chính thức, không cần bật preview."
+            explanation: "Đúng vì JEP 517 chuẩn hóa trực tiếp HTTP/3 trong `java.net.http.HttpClient` ở JDK 26, sẵn sàng sử dụng ngay không cần cờ preview hay incubator."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Khi chuyển ứng dụng `java.net.http` sang HTTP/3, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể dùng lại luồng tạo `HttpRequest` và nhận `HttpResponse`."
+            explanation: "Đúng vì HTTP/3 được tích hợp trực tiếp sau API trừu tượng `HttpClient`/`HttpRequest`/`HttpResponse` hiện có, chỉ cần cấu hình phiên bản ưu tiên `HTTP_3`."
+          - id: B
+            answer: "Phải gọi trực tiếp QUIC socket thay cho `HttpClient.send`."
+            explanation: "Sai vì JEP 517 không công khai API QUIC socket tổng quát mà xử lý QUIC bên trong `HttpClient` để giữ nguyên cách gọi `send`/`sendAsync`."
+          - id: C
+            answer: "Phải thay toàn bộ `HttpRequest` bằng request từ Servlet API."
+            explanation: "Sai vì Servlet API dùng cho phía server trong Jakarta EE, không phải client API của `java.net.http`."
+          - id: D
+            answer: "Phải chuyển toàn bộ HTTP client sang `HttpURLConnection`."
+            explanation: "Sai vì `HttpURLConnection` là API cũ không hỗ trợ HTTP/2 hay HTTP/3."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Giao thức nào bảo vệ phiên HTTP/3 trong QUIC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TLS 1.3 được tích hợp cùng QUIC."
+            explanation: "Đúng vì QUIC tích hợp trực tiếp quá trình bắt tay và mã hóa của TLS 1.3 (RFC 9001) ngay trong lớp truyền tải, giúp kết hợp handshake truyền tải và mật mã để giảm độ trễ (RTT)."
+          - id: B
+            answer: "TLS 1.3 dùng trên một kết nối TCP riêng."
+            explanation: "Sai vì QUIC chạy trên UDP và nhúng thẳng handshake TLS 1.3 vào trong gói tin QUIC chứ không mở kết nối TCP song song."
+          - id: C
+            answer: "DTLS 1.2 hoạt động thay cho QUIC."
+            explanation: "Sai vì QUIC không dùng DTLS 1.2 mà dùng trực tiếp cơ chế handshake TLS 1.3 cùng bảo vệ gói tin QUIC riêng."
+          - id: D
+            answer: "TLS 1.2 được đóng gói ở tầng HTTP."
+            explanation: "Sai vì HTTP/3 qua QUIC bắt buộc dùng TLS 1.3 trở lên và tích hợp ở tầng transport QUIC chứ không dùng TLS 1.2 ở tầng ứng dụng."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Primitive Type Patterns (JEP 530 - Preview)"
+    questions:
+      - index: 0
+        question: "Trạng thái của primitive type patterns trong JDK 26 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JEP 529, lần incubator thứ mười một."
+            explanation: "Sai vì JEP 529 là Vector API (incubator lần thứ 11), còn primitive type patterns là JEP 530."
+          - id: B
+            answer: "JEP 530, một API đã chính thức."
+            explanation: "Sai vì ở JDK 26, JEP 530 vẫn là tính năng ngôn ngữ đang ở giai đoạn preview chứ chưa chính thức hóa."
+          - id: C
+            answer: "JEP 525, lần preview thứ sáu."
+            explanation: "Sai vì JEP 525 là Structured Concurrency (preview lần thứ 6), không phải primitive type patterns."
+          - id: D
+            answer: "JEP 530, lần preview thứ tư."
+            explanation: "Đúng vì JEP 530 (Primitive Types in Patterns, instanceof, and switch) ở JDK 26 là bản preview thứ tư, cần bật `--enable-preview` khi biên dịch và chạy."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Cặp lệnh nào phù hợp để biên dịch và chạy mã dùng preview Java 26?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`javac --enable-preview --release 26`; `java` không bật preview."
+            explanation: "Sai vì bytecode dùng tính năng preview được đánh dấu minor version đặc biệt; chạy `java` thiếu `--enable-preview` sẽ bị từ chối lúc nạp lớp."
+          - id: B
+            answer: "`javac --enable-preview --release 26`; `java --enable-preview`."
+            explanation: "Đúng vì cả trình biên dịch `javac` (kèm `--release 26` hoặc `--source 26`) lẫn máy ảo `java` lúc thực thi đều bắt buộc bật cờ `--enable-preview`."
+          - id: C
+            answer: "`javac --release 26`; `java --enable-preview`."
+            explanation: "Sai vì nếu `javac` không có `--enable-preview` thì mã dùng cú pháp preview sẽ bị báo lỗi ngay ở bước biên dịch."
+          - id: D
+            answer: "`javac --enable-preview --release 25`; `java --enable-preview`."
+            explanation: "Sai vì `--release 25` chỉ định biên dịch theo đặc tả preview của JDK 25, không phải của JDK 26."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Trong preview Java 26, các kiểu nguyên thủy nào được mở rộng làm selector `switch`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`long`, `float`, `double` và `boolean`."
+            explanation: "Đúng vì trước đây `switch` chỉ nhận `byte`, `short`, `char`, `int` (cùng wrapper tương ứng, `String`, `enum` và kiểu tham chiếu); JEP 530 mở rộng hỗ trợ thêm `long`, `float`, `double` và `boolean`."
+          - id: B
+            answer: "`long`, `float`, `double` và `char`."
+            explanation: "Sai vì `char` đã được `switch` hỗ trợ từ lâu, còn nhóm kiểu mở rộng còn thiếu `boolean`."
+          - id: C
+            answer: "`long`, `float`, `short` và `boolean`."
+            explanation: "Sai vì `short` vốn đã được hỗ trợ từ trước và danh sách mở rộng của JEP 530 bao gồm `double` thay vì `short`."
+          - id: D
+            answer: "`byte`, `short`, `char` và `int`."
+            explanation: "Sai vì đây là 4 kiểu nguyên thủy truyền thống mà Java đã hỗ trợ trong `switch` từ các phiên bản đầu tiên."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Với preview Java 26, `int x = 128; x instanceof byte b` cho kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi runtime vì chuyển kiểu gây mất dữ liệu."
+            explanation: "Sai vì `instanceof` với primitive type kiểm tra an toàn (exactness check) và trả về boolean `false` chứ không ném ngoại lệ khi giá trị không vừa kiểu đích."
+          - id: B
+            answer: "`false`, vì 128 nằm ngoài miền `byte`."
+            explanation: "Đúng vì kiểu `byte` chỉ biểu diễn miền giá trị từ `-128` đến `127`; giá trị `128` bị mất thông tin nếu thu hẹp nên phép kiểm tra trả `false`."
+          - id: C
+            answer: "`true`, vì `instanceof` chỉ so sánh kiểu tĩnh."
+            explanation: "Sai vì primitive type pattern kiểm tra giá trị runtime có chuyển đổi không mất mát thông tin (exact conversion) sang kiểu pattern được hay không."
+          - id: D
+            answer: "`true`, vì Java luôn ép `int` về `byte`."
+            explanation: "Sai vì ép kiểu thủ công `(byte) 128` gây tràn thành `-128`, còn `instanceof byte b` chỉ trả `true` khi chuyển đổi bảo toàn chính xác giá trị."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Với preview Java 26, `double x = 3.5; x instanceof int n` có kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`true`, vì cả hai đều là kiểu số nguyên thủy."
+            explanation: "Sai vì giá trị `3.5` có phần thập phân sẽ bị cắt mất khi chuyển sang `int`, không thỏa điều kiện chuyển đổi chính xác."
+          - id: B
+            answer: "`false`, do phép chuyển sang `int` không chính xác."
+            explanation: "Đúng vì khi kiểm tra `x instanceof int n`, giá trị `3.5` không thể biểu diễn chính xác bằng số nguyên `int` nên biểu thức trả về `false`."
+          - id: C
+            answer: "Lỗi runtime vì `double` không thể chuyển sang `int`."
+            explanation: "Sai vì phép kiểm tra `instanceof` không ném ngoại lệ mà trả `false` khi chuyển đổi không chính xác."
+          - id: D
+            answer: "`true`, vì số thực được làm tròn trước khi so."
+            explanation: "Sai vì primitive pattern không làm tròn số thực; nếu `x = 3.0` mới là chuyển đổi chính xác (`true`), còn `3.5` trả `false`."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Với preview Java 26, `int x = 100; x instanceof byte b` có kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`true`, vì giá trị 100 biểu diễn chính xác bằng `byte`."
+            explanation: "Đúng vì `100` nằm trọn trong miền `[-128, 127]` của `byte`, nên chuyển đổi từ `int` sang `byte` bảo toàn giá trị chính xác và biến `b` nhận giá trị `100`."
+          - id: B
+            answer: "`false`, vì `instanceof` chỉ chấp nhận kiểu tham chiếu."
+            explanation: "Sai vì JEP 530 mở rộng `instanceof` để hỗ trợ cả primitive type patterns ngay trong điều kiện preview."
+          - id: C
+            answer: "Lỗi biên dịch vì không thể kết hợp `int` và `byte`."
+            explanation: "Sai vì khi bật preview JEP 530, mọi kiểu nguyên thủy đều có thể kiểm tra với pattern nguyên thủy khác thông qua quy tắc exactness."
+          - id: D
+            answer: "`false`, vì chuyển `int` xuống `byte` luôn bị từ chối."
+            explanation: "Sai vì JEP 530 kiểm tra dựa trên **giá trị cụ thể** tại runtime: `100` vừa trong `byte` nên trả `true`, khác với `128` trả `false`."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Mệnh đề `when` trong một `case` có pattern được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ép JVM tự chuyển mọi pattern sang kiểu `Object`."
+            explanation: "Sai vì `when` giữ nguyên kiểu của biến pattern đã bind từ `case`, không ép kiểu sang `Object`."
+          - id: B
+            answer: "Bỏ qua kiểm tra tính đầy đủ của mọi nhánh `switch`."
+            explanation: "Sai vì ngược lại một `case` có guard `when` được xem là không bao phủ toàn bộ miền kiểu (non-unconditional), nên compiler vẫn đòi các nhánh xử lý trường hợp còn lại."
+          - id: C
+            answer: "Cho phép mọi nhánh `case` tiếp tục chạy xuyên qua."
+            explanation: "Sai vì `when` là guard condition gắn với điều kiện khớp chứ không phải cơ chế fall-through."
+          - id: D
+            answer: "Bổ sung điều kiện boolean giới hạn pattern khớp."
+            explanation: "Đúng vì `case int i when i > 0 -> ...` dùng `when` làm guarded pattern để kiểm tra thêm biểu thức boolean trên biến vừa bind trước khi chọn nhánh đó."
+        correctAnswerId: D
+
+      - index: 7
+        question: "Kiểm tra dominance chặt hơn ở JEP 530 nhằm phát hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một biểu thức `case` bị JVM biên dịch JIT nhiều lần."
+            explanation: "Sai vì dominance check là kiểm tra tĩnh lúc biên dịch (`javac`), không liên quan đến số lần JIT biên dịch tại runtime."
+          - id: B
+            answer: "Một nhánh `case` bị nhánh trước bao phủ và không thể tới."
+            explanation: "Đúng vì JEP 530 siết chặt quy tắc dominance cho cả primitive pattern và constant `case` (ví dụ đặt `case double d` trước `case int i` hoặc `case int i` trước `case 1`), báo lỗi biên dịch các nhánh unreachable."
+          - id: C
+            answer: "Một nhánh `case` có thời gian chạy chậm hơn nhánh khác."
+            explanation: "Sai vì trình biên dịch không đo thời gian thực thi của các nhánh `case`."
+          - id: D
+            answer: "Một biến `case` làm thay đổi thứ tự khai báo trường lớp."
+            explanation: "Sai vì các nhánh `case` trong `switch` không liên quan gì đến thứ tự khai báo field của class."
+        correctAnswerId: B
+
+      - index: 8
+        question: "Khi chuyển mã dùng primitive pattern preview từ JDK 26 lên JDK mới, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ bytecode JDK 26 vì preview luôn tương thích nhị phân."
+            explanation: "Sai hoàn toàn vì Java class file dùng tính năng preview của JDK N bị JVM ở phiên bản khác từ chối chạy (preview APIs không đảm bảo tương thích nhị phân giữa các bản JDK)."
+          - id: B
+            answer: "Chỉ đổi `JAVA_HOME` vì cú pháp preview không bao giờ đổi."
+            explanation: "Sai vì các JEP preview được phép thay đổi cú pháp hoặc ngữ nghĩa (ví dụ JEP 530 đã siết lại dominance check so với các bản preview trước) trước khi chính thức hóa."
+          - id: C
+            answer: "Bỏ toàn bộ bài kiểm thử vì preview đã được chuẩn hóa."
+            explanation: "Sai vì không thể bỏ test khi nâng cấp JDK, đặc biệt với mã từng phụ thuộc tính năng preview có thể thay đổi quy tắc."
+          - id: D
+            answer: "Kiểm tra lại JEP, biên dịch và chạy thử trên JDK đích."
+            explanation: "Đúng vì khi nâng cấp từ bản JDK chứa tính năng preview sang JDK mới hơn, cần rà soát trạng thái chuẩn hóa/thay đổi của JEP, biên dịch lại mã nguồn (bỏ `--enable-preview` nếu đã chính thức) và chạy đầy đủ bộ test."
+        correctAnswerId: D
+
+  - groupID: 3
+    groupName: "Structured Concurrency (JEP 525 - Preview)"
+    questions:
+      - index: 0
+        question: "Trong JDK 26, Structured Concurrency có trạng thái nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JEP 530, preview lần thứ tư."
+            explanation: "Sai vì JEP 530 là Primitive Types in Patterns, instanceof, and switch (preview lần 4), không phải Structured Concurrency."
+          - id: B
+            answer: "JEP 525, API chính thức ổn định."
+            explanation: "Sai vì ở JDK 26, Structured Concurrency vẫn là API preview và cần `--enable-preview`, chưa chính thức hóa."
+          - id: C
+            answer: "JEP 529, incubator lần thứ mười một."
+            explanation: "Sai vì JEP 529 là Vector API (incubator lần 11), còn Structured Concurrency nằm ở preview JEP 525."
+          - id: D
+            answer: "JEP 525, preview lần thứ sáu."
+            explanation: "Đúng vì JEP 525 tiếp tục hoàn thiện Structured Concurrency ở JDK 26 với lần preview thứ sáu (tiếp nhận mô hình `StructuredTaskScope.open(...)` và `Joiner`)."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Trong API Structured Concurrency của JDK 26, cách mở scope hợp lệ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `Executors.newFixedThreadPool(4)` trong `try-with-resources`."
+            explanation: "Sai vì `ExecutorService` dùng thread pool truyền thống, không tạo cấu trúc scope cha-con chặt chẽ như `StructuredTaskScope`."
+          - id: B
+            answer: "Gọi `Executors.newSingleThreadExecutor()` trong `try-with-resources`."
+            explanation: "Sai vì đây là executor đơn luồng chạy tuần tự, không phải API của Structured Concurrency."
+          - id: C
+            answer: "Gọi `StructuredTaskScope.open()` trong `try-with-resources`."
+            explanation: "Đúng vì từ JEP 505/525, `StructuredTaskScope` được mở qua static factory `StructuredTaskScope.open()` (hoặc `open(joiner)`) trong `try-with-resources` để bảo đảm vòng đời subtask luôn đóng gói gọn trong khối `try`."
+          - id: D
+            answer: "Gọi `Executors.newVirtualThreadPerTaskExecutor()` trong `try-with-resources`."
+            explanation: "Sai vì `newVirtualThreadPerTaskExecutor()` chỉ tạo executor chạy virtual thread độc lập, không có cơ chế hủy đồng loạt theo chính sách `Joiner` và quan hệ scope cha-con."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Mặc định `StructuredTaskScope.fork(...)` tạo kiểu thread nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Virtual thread để chạy tác vụ con."
+            explanation: "Đúng vì `StructuredTaskScope` sử dụng `Thread.ofVirtual().factory()` làm mặc định để mỗi `fork(...)` tạo một virtual thread nhẹ, phù hợp tạo hàng loạt tác vụ con đồng thời."
+          - id: B
+            answer: "Daemon platform thread dùng chung toàn JVM."
+            explanation: "Sai vì mỗi subtask được cấp một thread riêng biệt cho phạm vi scope chứ không dùng chung một platform thread toàn cục."
+          - id: C
+            answer: "Platform thread trong một nhóm cố định."
+            explanation: "Sai vì mặc định dùng virtual thread không cần pool cố định (chỉ dùng platform thread nếu cấu hình `ThreadFactory` tùy chỉnh qua `Configuration`)."
+          - id: D
+            answer: "ForkJoin worker thread do common pool cấp."
+            explanation: "Sai vì `ForkJoinPool.commonPool()` dùng cho parallel stream và `CompletableFuture` mặc định, không phải loại thread mặc định của `StructuredTaskScope.fork`."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Với `StructuredTaskScope.open()` mặc định, `join()` xử lý lỗi subtask thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả danh sách mọi kết quả kể cả khi có subtask thất bại."
+            explanation: "Sai vì chính sách mặc định áp dụng fail-fast (`awaitAllSuccessfulOrThrow`), hủy các subtask còn lại và ném ngoại lệ ngay nếu có bất kỳ subtask nào thất bại."
+          - id: B
+            answer: "Trả kết quả của subtask hoàn thành nhanh nhất bất kể lỗi."
+            explanation: "Sai vì `open()` không tham số không lấy kết quả một subtask đơn lẻ; việc chờ một subtask thành công thuộc về `Joiner` race riêng."
+          - id: C
+            answer: "Trả `null` khi tất cả thành công; ném lỗi khi có subtask thất bại."
+            explanation: "Đúng vì `StructuredTaskScope.open()` không đối số dùng `Joiner.awaitAllSuccessfulOrThrow()` mặc định: `join()` trả về `Void` (`null`) khi mọi subtask đều thành công (đọc từng kết quả qua `Subtask.get()`), hoặc ném `FailedException` nếu có subtask lỗi."
+          - id: D
+            answer: "Bỏ qua mọi lỗi của subtask và luôn trả về `null`."
+            explanation: "Sai vì bỏ qua lỗi và trả `null` thuộc về chính sách `awaitAll()` chứ không phải hành vi mặc định của `open()`."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Khi đóng StructuredTaskScope mà còn subtask chưa kết thúc, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Scope bỏ qua mọi tác vụ mà không chờ hoặc hủy."
+            explanation: "Sai vì để tác vụ chạy mồ côi sau khi thoát scope sẽ phá vỡ hoàn toàn nguyên lý Structured Concurrency (rò rỉ thread)."
+          - id: B
+            answer: "Scope giữ tác vụ chạy nền và trả về ngay cho caller."
+            explanation: "Sai vì `close()` bắt buộc đợi mọi subtask dừng hẳn mới cho phép khối `try-with-resources` thoát ra ngoài."
+          - id: C
+            answer: "Scope tự chuyển mọi tác vụ còn lại sang common pool."
+            explanation: "Sai vì không có cơ chế chuyển giao tác vụ sang `ForkJoinPool.commonPool()` khi đóng scope."
+          - id: D
+            answer: "Scope hủy tác vụ còn lại và chờ các thread kết thúc."
+            explanation: "Đúng vì nếu `close()` được gọi khi chưa `join()` xong hoặc vẫn còn subtask đang chạy (chẳng hạn do ngoại lệ), scope tự động hủy (interrupt) các subtask đó và chặn chờ cho tới khi toàn bộ kết thúc sạch sẽ."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Với `Joiner.anySuccessfulOrThrow()`, `join()` trả gì nếu có tác vụ thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách kết quả của mọi subtask thành công."
+            explanation: "Sai vì chính sách `anySuccessful...` hủy ngay các subtask còn lại ngay khi có một subtask thành công đầu tiên chứ không đợi tất cả."
+          - id: B
+            answer: "Kết quả của subtask thành công đầu tiên."
+            explanation: "Đúng vì chính sách `anySuccessfulResultOrThrow()` (racer) trả về giá trị kết quả từ subtask đầu tiên hoàn thành thành công, đồng thời hủy các subtask còn lại (và chỉ ném lỗi nếu tất cả cùng thất bại)."
+          - id: C
+            answer: "Kết quả của subtask bắt đầu đầu tiên."
+            explanation: "Sai vì yếu tố quyết định là subtask **hoàn thành thành công sớm nhất**, không phụ thuộc thứ tự `fork()`."
+          - id: D
+            answer: "Giá trị `null` kể cả khi subtask thành công."
+            explanation: "Sai vì trả về `null` là hành vi của `open()` mặc định (`awaitAllSuccessfulOrThrow`), còn `Joiner` chọn kết quả đầu tiên trả thẳng giá trị kiểu `T` (trừ khi bản thân subtask đó trả `null`)."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Với `Joiner.allSuccessfulOrThrow()`, `join()` trả gì khi mọi subtask thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách kết quả từ các subtask đã hoàn tất."
+            explanation: "Đúng vì `Joiner.allSuccessfulOrThrow()` thu thập các subtask thành công theo thứ tự `fork` (trả `Stream<Subtask<T>>` chứa đầy đủ trạng thái/kết quả các subtask đã hoàn tất, hoặc ném ngoại lệ nếu có bất kỳ subtask nào thất bại)."
+          - id: B
+            answer: "Kết quả từ subtask kết thúc cuối cùng."
+            explanation: "Sai vì `allSuccessfulOrThrow()` giữ toàn bộ các subtask đã hoàn thành chứ không chỉ giữ phần tử cuối."
+          - id: C
+            answer: "Một map các tên thread đến kết quả tính toán."
+            explanation: "Sai vì API không đóng gói kết quả thành `Map` theo tên thread."
+          - id: D
+            answer: "Giá trị `null` thay cho toàn bộ các subtask."
+            explanation: "Sai vì `awaitAllSuccessfulOrThrow()` mới trả `Void` (`null`), còn `allSuccessfulOrThrow()` trả về tập các subtask thành công để xử lý tiếp."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Công cụ nào giúp xem cây phạm vi và subtask của Structured Concurrency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Heap histogram lấy bằng công cụ `jcmd`."
+            explanation: "Sai vì `GC.class_histogram` chỉ thống kê số lượng và dung lượng các đối tượng trên heap, không hiển thị phân cấp scope và thread."
+          - id: B
+            answer: "Thread dump lấy bằng công cụ `jcmd`."
+            explanation: "Đúng vì `jcmd <pid> Thread.dump_to_file -format=json ...` xuất cấu trúc JSON thread dump mới của JDK chứa rõ cây `threadContainers` thể hiện quan hệ cha-con giữa scope và từng virtual thread subtask."
+          - id: C
+            answer: "Báo cáo tối ưu JIT lấy bằng `-XX:+PrintCompilation`."
+            explanation: "Sai vì cờ này chỉ in log quá trình biên dịch JIT các phương thức sang mã máy, không ghi thông tin runtime của thread scope."
+          - id: D
+            answer: "Danh sách module lấy bằng lệnh `java --list-modules`."
+            explanation: "Sai vì `--list-modules` chỉ liệt kê các module có sẵn trong JDK image."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Vector API (JEP 529 - Incubator)"
+    questions:
+      - index: 0
+        question: "Vector API có trạng thái nào trong JDK 26?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JEP 525, lần preview thứ sáu."
+            explanation: "Sai vì JEP 525 là Structured Concurrency (preview lần 6), không phải Vector API."
+          - id: B
+            answer: "JEP 517, tính năng chuẩn HTTP/3."
+            explanation: "Sai vì JEP 517 là tính năng HTTP/3 cho `HttpClient`, không liên quan tới tính toán SIMD Vector API."
+          - id: C
+            answer: "JEP 529, lần incubator thứ mười một."
+            explanation: "Đúng vì JEP 529 tiếp tục đưa Vector API vào giai đoạn **incubator lần thứ 11** trong JDK 26 (vẫn chờ Project Valhalla hoàn thiện value types trước khi chuẩn hóa)."
+          - id: D
+            answer: "JEP 529, lần preview thứ mười một."
+            explanation: "Sai về phân loại vì JEP 529 thuộc cơ chế **incubator module** (`jdk.incubator.vector`), không phải preview feature."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Module chứa Vector API của JDK 26 tên là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`jdk.incubator.vector` trong JDK."
+            explanation: "Đúng vì các API vector như `VectorSpecies`, `FloatVector`, `IntVector`, `VectorMask` đều nằm trong module incubator `jdk.incubator.vector`."
+          - id: B
+            answer: "`java.util.concurrent` trong JDK."
+            explanation: "Sai vì `java.util.concurrent` là package thuộc module `java.base` phục vụ lập trình đồng thời, không phải module Vector API."
+          - id: C
+            answer: "`java.net.http` trong JDK."
+            explanation: "Sai vì `java.net.http` là module chứa `HttpClient` cho HTTP/1.1, HTTP/2 và HTTP/3."
+          - id: D
+            answer: "`jdk.crypto.ec` trong JDK."
+            explanation: "Sai vì `jdk.crypto.ec` là module cung cấp thuật toán mật mã Elliptic Curve."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Để ứng dụng dùng module Vector API incubator, cần cơ chế kích hoạt nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ bật `--enable-preview` không cần thêm module."
+            explanation: "Sai vì các module `jdk.incubator.*` không được resolve mặc định trên classpath/unnamed module; cần thêm module tường minh thay vì chỉ bật `--enable-preview`."
+          - id: B
+            answer: "Dùng `--add-opens java.base/java.lang=ALL-UNNAMED`."
+            explanation: "Sai vì `--add-opens` dùng để mở quyền deep reflection cho package bị đóng trong `java.base`, không thêm module incubator vào đồ thị module."
+          - id: C
+            answer: "Thêm module qua `--add-modules jdk.incubator.vector`."
+            explanation: "Đúng vì khi biên dịch và chạy ứng dụng classpath chưa có `module-info.java` yêu cầu trực tiếp, phải truyền `--add-modules jdk.incubator.vector` cho cả `javac` và `java`."
+          - id: D
+            answer: "Chỉ cấu hình `--enable-native-access=ALL-UNNAMED`."
+            explanation: "Sai vì `--enable-native-access` cấp quyền gọi mã native qua FFM/JNI, không nạp module `jdk.incubator.vector`."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Trong Vector API, `VectorSpecies` diễn tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số thread tối đa dành cho một phép toán vector."
+            explanation: "Sai vì Vector API thực thi song song mức dữ liệu (SIMD) trên các thanh ghi CPU trong một thread chứ không tạo thread pool."
+          - id: B
+            answer: "Định dạng mạng dùng để truyền dữ liệu vector."
+            explanation: "Sai vì `VectorSpecies` là khái niệm bố cục dữ liệu cho phép toán SIMD trong CPU, không phải giao thức truyền mạng."
+          - id: C
+            answer: "Cơ chế thu gom rác cho bộ đệm vector."
+            explanation: "Sai vì `VectorSpecies` không quản lý bộ nhớ hay GC."
+          - id: D
+            answer: "Kiểu phần tử và hình dạng số lane của vector."
+            explanation: "Đúng vì `VectorSpecies<E>` (như `FloatVector.SPECIES_PREFERRED` hay `IntVector.SPECIES_256`) định nghĩa cặp kiểu phần tử (`int`, `float`, `double`...) kết hợp với `VectorShape` quyết định độ rộng bit và số lane xử lý cùng lúc."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Khi độ dài mảng không chia hết số lane, `VectorMask` giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng kích thước mảng thành bội số của lane."
+            explanation: "Sai vì `VectorMask` không thay đổi kích thước hay cấp phát lại mảng đầu vào."
+          - id: B
+            answer: "Tự phân phối vector cho mọi lõi CPU hiện có."
+            explanation: "Sai vì `VectorMask` kiểm soát từng lane trong thanh ghi vector của phép toán hiện tại chứ không lập lịch đa lõi."
+          - id: C
+            answer: "Chỉ kích hoạt các lane còn phần tử hợp lệ."
+            explanation: "Đúng vì `species.indexInRange(i, array.length)` tạo một `VectorMask` chỉ bật `true` cho các lane hợp lệ ở phần đuôi mảng, giúp `fromArray`/`intoArray` và phép toán không đọc/ghi tràn ngoài mảng."
+          - id: D
+            answer: "Giữ một bản sao đầy đủ của mảng đầu vào."
+            explanation: "Sai vì `VectorMask` chỉ là mặt nạ bit/boolean nhỏ khớp số lane của vector, không sao chép mảng dữ liệu."
+        correctAnswerId: C
+
+      - index: 5
+        question: "Để quyết định dùng Vector API thay vòng lặp scalar, cần kiểm chứng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mặc định mọi phép tính scalar đều bị loại bỏ."
+            explanation: "Sai vì HotSpot JIT vốn đã tự động vector hóa (auto-vectorization) nhiều vòng lặp scalar đơn giản nên scalar không bị loại bỏ."
+          - id: B
+            answer: "Chỉ nhìn số lane mà không đo tác động bộ nhớ."
+            explanation: "Sai vì nếu thuật toán bị nghẽn băng thông bộ nhớ (memory-bound) hoặc dữ liệu quá ngắn, tăng số lane không cải thiện hiệu năng tổng thể."
+          - id: C
+            answer: "Benchmark trên CPU mục tiêu và dữ liệu thực tế."
+            explanation: "Đúng vì hiệu quả SIMD phụ thuộc vào tập lệnh phần cứng thực tế (AVX2, AVX-512, NEON), khả năng JIT intrinsic không bị fallback sang scalar và chi phí truyền dữ liệu — cần đo JMH trên đúng phần cứng triển khai."
+          - id: D
+            answer: "Giả định mọi CPU đều chạy vector nhanh như nhau."
+            explanation: "Sai vì mỗi kiến trúc CPU (x86 AVX2/AVX-512, ARM NEON/SVE) có độ rộng thanh ghi và hiệu năng lệnh vector rất khác nhau."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "PEM Encodings of Cryptographic Objects (JEP 524 - Preview)"
+    questions:
+      - index: 0
+        question: "Trạng thái PEM Encodings of Cryptographic Objects trong JDK 26 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JEP 524, bản preview thứ hai."
+            explanation: "Đúng vì JEP 524 (PEM Encodings of Cryptographic Objects) ở JDK 26 là bản preview lần thứ hai (sau lần đầu ở JDK 25 qua JEP 470)."
+          - id: B
+            answer: "JEP 500, chế độ cảnh báo reflection."
+            explanation: "Sai vì JEP 500 là 'Prepare to Make Final Mean Final' cảnh báo sửa field `final` qua deep reflection, không liên quan đến mã hóa PEM."
+          - id: C
+            answer: "JEP 529, module incubator thứ mười một."
+            explanation: "Sai vì JEP 529 là Vector API (`jdk.incubator.vector`), còn PEM Encodings là JEP 524."
+          - id: D
+            answer: "JEP 524, phiên bản API chính thức."
+            explanation: "Sai vì tại JDK 26, JEP 524 vẫn ở giai đoạn preview thứ hai nên cần `--enable-preview`."
+        correctAnswerId: A
+
+      - index: 1
+        question: "API nào được JDK 26 cung cấp để mã hóa đối tượng mật mã sang PEM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`java.security.KeyFactory` trong JDK 26."
+            explanation: "Sai vì `KeyFactory` chuyển đổi qua lại giữa `Key` và `KeySpec` (như `PKCS8EncodedKeySpec`, `X509EncodedKeySpec`) ở định dạng nhị phân DER chứ không tạo chuỗi PEM."
+          - id: B
+            answer: "`java.security.MessageDigest` trong JDK 26."
+            explanation: "Sai vì `MessageDigest` dùng để tính hàm băm mật mã (SHA-256, SHA-512...), không mã hóa khóa hay chứng chỉ sang PEM."
+          - id: C
+            answer: "`java.security.cert.CertificateFactory` trong JDK 26."
+            explanation: "Sai vì `CertificateFactory` đọc chứng chỉ X.509/CRL từ luồng byte (có hỗ trợ đọc đầu vào PEM chứng chỉ), nhưng không phải API tổng quát mã hóa khóa/chứng chỉ sang PEM của JEP 524."
+          - id: D
+            answer: "`java.security.PEMEncoder` trong JDK 26."
+            explanation: "Đúng vì JEP 524 giới thiệu lớp `java.security.PEMEncoder` (`PEMEncoder.of()`) để encode `DEREncodable` (như `PublicKey`, `PrivateKey`, `X509Certificate`, `KeyPair`, `EncryptedPrivateKeyInfo`) thành văn bản PEM chuẩn."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Trong JDK 26 preview, API nào giải mã dữ liệu PEM thành đối tượng hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`java.security.Signature` trong JDK 26."
+            explanation: "Sai vì `Signature` thực hiện ký số và xác minh chữ ký số chứ không parse định dạng văn bản PEM."
+          - id: B
+            answer: "`java.security.KeyStore` trong JDK 26."
+            explanation: "Sai vì `KeyStore` quản lý kho lưu trữ khóa/chứng chỉ dạng nhị phân (PKCS12/JKS), không phải bộ giải mã văn bản PEM đơn lẻ của JEP 524."
+          - id: C
+            answer: "`java.security.SecureRandom` trong JDK 26."
+            explanation: "Sai vì `SecureRandom` là bộ sinh số ngẫu nhiên an toàn mật mã."
+          - id: D
+            answer: "`java.security.PEMDecoder` trong JDK 26."
+            explanation: "Đúng vì JEP 524 cung cấp `java.security.PEMDecoder` (`PEMDecoder.of()`) để decode chuỗi/luồng PEM (kể cả giải mã private key có mật khẩu qua `withDecryption(...)`) thành `DEREncodable` hoặc kiểu cụ thể."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Định dạng PEM thông thường gồm những thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu Base64 giữa header và footer nhận diện loại."
+            explanation: "Đúng vì chuẩn RFC 7468 mô tả PEM là văn bản ASCII bọc dữ liệu DER đã mã hóa Base64 nằm giữa dòng mở đầu `-----BEGIN <TYPE>-----` và dòng kết thúc `-----END <TYPE>-----`."
+          - id: B
+            answer: "Chuỗi hex kèm checksum SHA-256 ở cuối mỗi dòng."
+            explanation: "Sai vì PEM dùng Base64 (chia dòng 64 ký tự) chứ không dùng hex hay checksum SHA-256 ở mỗi dòng."
+          - id: C
+            answer: "Chuỗi JSON có field `signature` và `algorithm`."
+            explanation: "Sai vì đó là mô tả gần với JWK/JWT chứ không phải định dạng PEM truyền thống."
+          - id: D
+            answer: "Byte DER thuần lưu trực tiếp không có giới hạn văn bản."
+            explanation: "Sai vì DER là định dạng nhị phân thô, còn PEM chính là lớp bọc văn bản Base64 + header/footer xung quanh byte DER đó."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Sau khi giải mã chứng chỉ từ PEM, bước nào vẫn cần thiết khi dùng để tin cậy kết nối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin tưởng mặc định vì chứng chỉ đã có định dạng PEM."
+            explanation: "Sai nghiêm trọng về bảo mật vì bất kỳ ai cũng có thể tự tạo một cặp khóa và xuất chứng chỉ tự ký dưới định dạng PEM hợp lệ."
+          - id: B
+            answer: "Bỏ kiểm tra ngày hết hạn do PEM bảo đảm tính hợp lệ."
+            explanation: "Sai vì PEM chỉ là cách đóng gói văn bản của dữ liệu chứng chỉ; chứng chỉ vẫn có thể đã hết hạn hoặc bị thu hồi (CRL/OCSP)."
+          - id: C
+            answer: "Kiểm tra chuỗi tin cậy và chính sách xác thực chứng chỉ."
+            explanation: "Đúng vì `PEMDecoder` chỉ parse cấu trúc đối tượng; trước khi tin cậy kết nối vẫn phải kiểm tra trust chain tới CA tin cậy qua `TrustManager`/`CertPathValidator`, hiệu lực thời gian, key usage và hostname."
+          - id: D
+            answer: "Tin tưởng vì dữ liệu mã hóa Base64 không bị sửa."
+            explanation: "Sai vì Base64 chỉ là phép mã hóa biểu diễn văn bản (encoding), không cung cấp tính toàn vẹn mật mã hay xác thực nguồn gốc."
+        correctAnswerId: C
+
+  - groupID: 6
+    groupName: "Lazy Constants, Tối ưu JVM (AOT, G1) và Bảo mật/Virtual Thread"
+    questions:
+      - index: 0
+        question: "Trong JDK 26, `LazyConstant` được phân loại thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JEP 500, chế độ cảnh báo final field."
+            explanation: "Sai vì JEP 500 liên quan đến việc cảnh báo thay đổi `final` field qua deep reflection, không phải `LazyConstant`."
+          - id: B
+            answer: "JEP 526, API chuẩn đã ổn định."
+            explanation: "Sai vì ở JDK 26, `LazyConstant` vẫn đang ở trạng thái preview, chưa phải API chính thức."
+          - id: C
+            answer: "JEP 529, module incubator thứ mười một."
+            explanation: "Sai vì JEP 529 là Vector API (`jdk.incubator.vector`)."
+          - id: D
+            answer: "JEP 526, API preview lần thứ hai."
+            explanation: "Đúng vì JEP 526 đổi tên và tinh chỉnh từ `StableValue` (preview 1 ở JDK 25) thành `LazyConstant` trong lần preview thứ hai tại JDK 26."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Với `LazyConstant.of(supplier)`, thời điểm nào supplier được dùng để khởi tạo giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi trình biên dịch nạp bytecode vào JVM."
+            explanation: "Sai vì nếu khởi tạo ngay lúc nạp lớp thì mất ý nghĩa khởi tạo trễ (lazy initialization)."
+          - id: B
+            answer: "Lần đầu gọi `get()` trên lazy constant."
+            explanation: "Đúng vì `LazyConstant.of(supplier)` trì hoãn việc gọi `supplier.get()` cho đến đúng lần truy cập `get()` đầu tiên, giúp giảm thời gian khởi động ứng dụng và cho phép JIT constant-folding sau khi đã khởi tạo."
+          - id: C
+            answer: "Ngay lúc gọi phương thức tĩnh `of()`."
+            explanation: "Sai vì `of(supplier)` chỉ lưu tham chiếu hàm tính toán để dùng khi thực sự cần, không tính giá trị ngay lập tức."
+          - id: D
+            answer: "Mỗi lần gọi `get()` trên lazy constant."
+            explanation: "Sai vì `LazyConstant` đảm bảo hàm tính toán chỉ chạy tối đa một lần để cố định giá trị hằng số bất biến."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Sau khi `LazyConstant.get()` khởi tạo thành công, các lần gọi tiếp theo thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đặt nội dung về `null` sau mỗi lần đọc."
+            explanation: "Sai vì `LazyConstant` giữ nguyên giá trị hằng số đã khởi tạo suốt vòng đời đối tượng (và bản thân nó cũng không chấp nhận giá trị `null`)."
+          - id: B
+            answer: "Tính lại supplier mỗi lần đọc nội dung."
+            explanation: "Sai vì `supplier` chỉ thực thi một lần duy nhất ở lần gọi `get()` đầu tiên thành công."
+          - id: C
+            answer: "Tạo đối tượng mới rồi thay nội dung cũ."
+            explanation: "Sai vì tính chất cốt lõi của `LazyConstant` là nội dung sau khi khởi tạo trở thành bất biến (constant) để JVM tối ưu như trường `@Stable`."
+          - id: D
+            answer: "Nhận lại nội dung đã thiết lập trước đó."
+            explanation: "Đúng vì mọi lần gọi `get()` sau khi đã khởi tạo thành công đều trả về ngay cùng giá trị đã tính trước đó mà không gọi lại `supplier`."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Nếu nhiều thread đồng thời gọi `get()` trên một `LazyConstant`, bảo đảm nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các thread buộc chạy supplier theo thứ tự đến."
+            explanation: "Sai vì không để nhiều thread chạy lặp lại `supplier` tuần tự; chỉ chạy một lần duy nhất."
+          - id: B
+            answer: "Mọi thread đều phải chạy computing function riêng."
+            explanation: "Sai vì điều đó thuộc về `ThreadLocal` hoặc pattern lock-free không đảm bảo tính duy nhất như `AtomicReference.updateAndGet`, trái với hợp đồng `LazyConstant`."
+          - id: C
+            answer: "Chỉ một thread được chọn chạy computing function."
+            explanation: "Đúng vì `LazyConstant` đồng bộ nội bộ bảo đảm an toàn đa luồng: chỉ một thread thắng cuộc chạy `supplier`, các thread đến cùng lúc chờ nhận chung kết quả đó."
+          - id: D
+            answer: "Các thread luôn nhận các giá trị được tính khác nhau."
+            explanation: "Sai vì mọi thread cùng chia sẻ một giá trị hằng số duy nhất sau khi `LazyConstant` được khởi tạo."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Trong API preview JDK 26, `List.ofLazy(size, function)` khởi tạo phần tử ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từng vị trí chỉ được tính khi ghi bằng `set()`."
+            explanation: "Sai vì `List.ofLazy` tạo một danh sách unmodifiable; mọi lời gọi `set()` đều ném `UnsupportedOperationException`."
+          - id: B
+            answer: "Toàn bộ phần tử được tính ngay lúc tạo list."
+            explanation: "Sai vì điều đó trái với bản chất lazy; tính toàn bộ ngay từ đầu giống `IntStream.range(0, size).mapToObj(...).toList()`."
+          - id: C
+            answer: "Mỗi vị trí được tính khi truy cập lần đầu."
+            explanation: "Đúng vì `List.ofLazy(size, computingFunction)` trì hoãn việc gọi `computingFunction.apply(index)` cho từng phần tử `index` cho tới lần gọi `get(index)` đầu tiên tại vị trí đó (và giữ kết quả cố định cho các lần đọc sau)."
+          - id: D
+            answer: "Mỗi lần truy cập đều gọi lại function cho vị trí."
+            explanation: "Sai vì kết quả sau lần tính đầu tiên ở mỗi chỉ số được lưu cố định và tái sử dụng cho mọi lần truy cập sau."
+        correctAnswerId: C
+
+      - index: 5
+        question: "JEP 516 cải tiến AOT object caching hỗ trợ bộ gom rác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ Parallel GC vì cache cần stop-the-world."
+            explanation: "Sai vì JEP 516 loại bỏ ràng buộc phụ thuộc layout bộ nhớ của từng GC cụ thể."
+          - id: B
+            answer: "Mọi GC tương thích, bao gồm cả ZGC."
+            explanation: "Đúng vì JEP 516 (Ahead-of-Time Object Caching with Any GC) cho phép AOT cache hoạt động với mọi bộ gom rác trong HotSpot, bao gồm cả ZGC vốn trước đây không tương thích với cách map trực tiếp."
+          - id: C
+            answer: "Chỉ Serial GC vì cache có cấu trúc tuyến tính."
+            explanation: "Sai vì cơ chế lưu trữ trung lập GC mới không giới hạn ở Serial GC."
+          - id: D
+            answer: "Chỉ G1 GC vì cache phụ thuộc region."
+            explanation: "Sai vì đó là hạn chế của cơ chế cũ (mapping vùng nhớ gắn với G1/non-ZGC) trước khi có JEP 516."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Khác biệt chính của AOT object caching trong JDK 26 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc tuần tự dữ liệu cache độc lập với kiểu GC."
+            explanation: "Đúng vì JEP 516 lưu các đối tượng AOT ở dạng định dạng logic độc lập với GC rồi đọc/cấp phát tuần tự (stream) trực tiếp vào heap của GC đang chọn khi khởi động."
+          - id: B
+            answer: "Memory-map trực tiếp cache có layout riêng của G1."
+            explanation: "Sai vì memory-map layout heap thô của G1 chính là cách cũ không dùng được cho ZGC và một số cấu hình khác."
+          - id: C
+            answer: "Tắt class loading để chỉ dùng snapshot heap."
+            explanation: "Sai vì AOT cache vẫn kết hợp với quá trình nạp/liên kết class và tối ưu khởi động chứ không vô hiệu hóa class loading."
+          - id: D
+            answer: "Chuyển mọi đối tượng AOT sang bytecode của ZGC."
+            explanation: "Sai vì không có khái niệm 'bytecode của ZGC'; AOT object cache lưu trạng thái đối tượng Java ở định dạng trung lập với GC."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Khi đánh giá lợi ích AOT cache, nhóm chỉ số nào sát mục tiêu nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tổng thread được tạo nhưng không đo thời gian chạy."
+            explanation: "Sai vì AOT cache nhằm tăng tốc khởi động ứng dụng chứ không nhằm đo số lượng thread được tạo."
+          - id: B
+            answer: "Dung lượng mã nguồn và số file Java được biên dịch."
+            explanation: "Sai vì đó là chỉ số tĩnh của mã nguồn, không phản ánh hiệu quả tăng tốc runtime của AOT cache."
+          - id: C
+            answer: "Thời gian startup và warmup trên workload thực."
+            explanation: "Đúng vì mục tiêu chính của Project Leyden / AOT cache (nạp sẵn class, liên kết, đối tượng khởi tạo) là rút ngắn thời gian khởi động (startup) và thời gian đạt hiệu năng đỉnh (warmup)."
+          - id: D
+            answer: "Số HTTP request thành công nhưng không đo thời gian."
+            explanation: "Sai vì chỉ đếm số request thành công không cho thấy cải thiện độ trễ khởi động hay warmup."
+        correctAnswerId: C
+
+      - index: 8
+        question: "JEP 522 cải thiện G1 GC bằng hướng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay hoàn toàn G1 bằng bộ thu gom ZGC."
+            explanation: "Sai vì JEP 522 tối ưu trực tiếp bên trong G1 GC (vốn vẫn là GC mặc định của HotSpot), không thay thế bằng ZGC."
+          - id: B
+            answer: "Chuyển mọi thread ứng dụng thành GC worker."
+            explanation: "Sai vì thread ứng dụng và GC worker có vai trò tách biệt; JEP 522 giảm chi phí đồng bộ giữa hai phía."
+          - id: C
+            answer: "Giảm đồng bộ giữa thread ứng dụng và GC."
+            explanation: "Đúng vì JEP 522 (G1 GC: Improve Throughput by Reducing Synchronization) loại bỏ card table thứ hai và cơ chế đồng bộ tốn kém khi mutator/GC truy cập refinement buffer, giúp giảm overhead barrier trên đường chạy ứng dụng."
+          - id: D
+            answer: "Dừng việc xử lý vùng nhớ thế hệ trẻ của G1."
+            explanation: "Sai vì G1 vẫn là bộ thu gom phân thế hệ (generational GC) thu gom cả young và old region."
+        correctAnswerId: C
+
+      - index: 9
+        question: "Khi bật JDK 26 với G1, nên diễn giải cải tiến JEP 522 thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bảo đảm mọi workload đều chạy nhanh gấp đôi."
+            explanation: "Sai vì mức cải thiện phụ thuộc mật độ ghi tham chiếu (write barrier/refinement) của ứng dụng, không bao giờ có mức cam kết cố định gấp đôi cho mọi workload."
+          - id: B
+            answer: "Kỳ vọng throughput tăng, nhưng cần đo trên workload."
+            explanation: "Đúng vì giảm synchronization trong write barrier giúp cải thiện throughput ở nhiều ứng dụng, nhưng mức tăng thực tế phải đo kiểm chứng trên workload và dữ liệu thật của hệ thống."
+          - id: C
+            answer: "Bảo đảm không còn cạnh tranh CPU với GC threads."
+            explanation: "Sai vì GC threads vẫn chạy đồng thời trên các nhân CPU khả dụng khi thực hiện thu gom."
+          - id: D
+            answer: "Bảo đảm mọi pause time giảm xuống bằng không."
+            explanation: "Sai vì G1 vẫn có các pha Stop-The-World pause ngắn (không thể đạt 0 ms)."
+        correctAnswerId: B
+
+      - index: 10
+        question: "JEP 500 trong JDK 26 làm gì với việc sửa field `final` qua deep reflection?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mặc định chặn mọi thao tác gán lại và ném lỗi ngay."
+            explanation: "Sai vì ở JDK 26 (JEP 500: Prepare to Make Final Mean Final), hành vi mặc định là **phát cảnh báo** (`--illegal-final-field-mutation=warn`) chứ chưa mặc định từ chối hoàn toàn (`deny`) như kế hoạch ở các JDK tương lai."
+          - id: B
+            answer: "Phát cảnh báo để chuẩn bị cho hạn chế trong tương lai."
+            explanation: "Đúng vì JEP 500 in cảnh báo khi có mã dùng reflection sửa field `final` (sau khi đã mở module), giúp các nhóm phát triển phát hiện và sửa thư viện cũ trước khi JVM mặc định cấm hẳn ở các phiên bản sau."
+          - id: C
+            answer: "Cho phép sửa field `final` hoàn toàn không cảnh báo."
+            explanation: "Sai vì mục tiêu của JEP 500 chính là chấm dứt việc cho phép âm thầm đột biến trường `final` không cảnh báo."
+          - id: D
+            answer: "Tự chuyển mọi trường `final` thành trường mutable."
+            explanation: "Sai vì JVM hướng tới bảo vệ bất biến thực sự của `final` (integrity by default) để JIT tối ưu constant folding an toàn hơn, chứ không làm các trường `final` trở nên mutable."
+        correctAnswerId: B
+
+      - index: 11
+        question: "Khi virtual thread đợi thread khác khởi tạo class trong JDK 26, thay đổi nào giúp giảm pinning?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thường unmount khỏi carrier trong lúc chờ."
+            explanation: "Đúng vì JDK 26 tiếp tục khắc phục tình huống virtual thread bị pin carrier thread khi đứng chờ một thread khác chạy `<clinit>` (class initializer) hoặc phân giải constant pool, cho phép virtual thread unmount để nhường carrier thread cho tác vụ khác."
+          - id: B
+            answer: "Tự chuyển class initializer sang tác vụ native."
+            explanation: "Sai vì khối khởi tạo tĩnh `<clinit>` là mã bytecode Java và việc chạy mã native không giúp giảm pinning."
+          - id: C
+            answer: "Thường giữ carrier bị pin cho tới khi hết chờ."
+            explanation: "Sai vì đó là nhược điểm ở các phiên bản JDK trước khi được cải tiến ở JDK 26."
+          - id: D
+            answer: "Tự tăng số carrier lên vô hạn để tránh chờ."
+            explanation: "Sai vì ForkJoinPool carrier của virtual thread có giới hạn (dù có cơ chế bù tạm thời trong giới hạn `maxPoolSize`) và giải pháp đúng ở JDK 26 là cho phép unmount thay vì giữ pin carrier."
+        correctAnswerId: A

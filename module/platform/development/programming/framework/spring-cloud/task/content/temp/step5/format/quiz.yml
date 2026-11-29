@@ -1,0 +1,886 @@
+quiz:
+  - groupID: 1
+    groupName: "Ứng dụng Task hữu hạn và @EnableTask"
+    questions:
+      - index: 0
+        question: "Trong hệ thống Spring Cloud Task, workload nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy HTTP server tiếp nhận request liên tục qua nhiều ngày"
+            explanation: "Sai vì HTTP server phục vụ request liên tục thuộc mô hình microservice dài hạn (long-running), không phải tác vụ hữu hạn."
+          - id: B
+            answer: "Duy trì WebSocket connection đến khi người dùng ngắt"
+            explanation: "Sai vì duy trì kết nối WebSocket liên tục là tiến trình phục vụ phiên kéo dài, trái với vòng đời kết thúc ngay sau khi xong việc của Spring Cloud Task."
+          - id: C
+            answer: "Chạy service discovery để theo dõi instance trong cluster"
+            explanation: "Sai vì service discovery server cần chạy thường trực 24/7 để nhận heartbeat và phục vụ tra cứu, không phải tác vụ chạy một đợt rồi dừng."
+          - id: D
+            answer: "Xử lý một đợt dữ liệu hữu hạn rồi kết thúc tiến trình"
+            explanation: "Đúng vì Spring Cloud Task được thiết kế chuyên biệt cho các ứng dụng ngắn hạn (short-lived microservices) thực hiện xong một công việc hữu hạn (như ETL, đồng bộ dữ liệu, tính toán theo lô) rồi tự đóng JVM."
+        correctAnswerId: D
+      - index: 1
+        question: "Sự khác biệt chính giữa ứng dụng Task và web service luôn chạy là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Task hoàn thành công việc rồi dừng thay vì phục vụ liên tục"
+            explanation: "Đúng vì ứng dụng Spring Cloud Task có điểm bắt đầu và kết thúc rõ ràng: thực thi xong tác vụ sẽ cập nhật metadata vào `TaskRepository` và giải phóng tài nguyên thay vì lắng nghe request vô thời hạn."
+          - id: B
+            answer: "Task tự tạo REST endpoint để giám sát từng lần thực thi"
+            explanation: "Sai vì bản thân Spring Cloud Task không mở REST endpoint giám sát; việc theo dõi lịch sử thực thi được đọc qua `TaskExplorer` hoặc bảng metadata trong cơ sở dữ liệu."
+          - id: C
+            answer: "Task không thể dùng bean Spring hoặc dependency injection"
+            explanation: "Sai vì ứng dụng Task vẫn là một ứng dụng Spring Boot đầy đủ, sử dụng `@Bean`, DI, `DataSource` và auto-configuration như bình thường."
+          - id: D
+            answer: "Task phải được triển khai thành Kubernetes Deployment dài hạn"
+            explanation: "Sai vì tác vụ chạy hữu hạn thường triển khai dưới dạng Kubernetes `Job` hoặc `CronJob` (chạy tới Completed), không phải `Deployment` giữ pod sống liên tục."
+        correctAnswerId: A
+      - index: 2
+        question: "Với ứng dụng Spring Cloud Task, @EnableTask giúp thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một JobRepository của Spring Batch không cần cấu hình"
+            explanation: "Sai vì `JobRepository` thuộc hạ tầng của Spring Batch (kích hoạt bởi Spring Batch auto-configuration/`@EnableBatchProcessing`), không phải đối tượng chính do `@EnableTask` cung cấp."
+          - id: B
+            answer: "Lập lịch Cron mặc định để chạy lại mỗi phút"
+            explanation: "Sai vì `@EnableTask` không tự tạo bộ lập lịch Cron; việc kích hoạt theo lịch do hệ thống điều phối ngoài (như Kubernetes CronJob hoặc Spring Cloud Data Flow) đảm nhiệm."
+          - id: C
+            answer: "Kích hoạt hạ tầng theo dõi vòng đời thực thi Task"
+            explanation: "Đúng vì annotation `@EnableTask` đăng ký các cấu hình cần thiết (như `SimpleTaskConfiguration`) để tạo `TaskRepository`, `TaskExplorer` và các listener ghi nhận vòng đời bắt đầu, kết thúc, lỗi của Task."
+          - id: D
+            answer: "Bật API HTTP quản trị task trên cổng actuator riêng"
+            explanation: "Sai vì `@EnableTask` không mở cổng actuator HTTP quản trị task riêng biệt."
+        correctAnswerId: C
+      - index: 3
+        question: "TaskExecution thường dùng để biểu diễn thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một định nghĩa CronJob dùng để khởi chạy theo lịch"
+            explanation: "Sai vì định nghĩa lịch chạy thuộc về cấu hình scheduler bên ngoài, không phải đối tượng `TaskExecution`."
+          - id: B
+            answer: "Một tập các StepExecution trong một Batch job"
+            explanation: "Sai vì tập hợp các `StepExecution` thuộc về `JobExecution` của Spring Batch, còn `TaskExecution` đại diện cho một lần chạy ở cấp ứng dụng Task."
+          - id: C
+            answer: "Một pool thread đang hoạt động của ứng dụng"
+            explanation: "Sai vì `TaskExecution` là thực thể domain lưu lịch sử một lần thực thi tác vụ trong cơ sở dữ liệu, không biểu diễn thread pool."
+          - id: D
+            answer: "Một lần chạy với thời điểm, trạng thái và mã kết thúc"
+            explanation: "Đúng vì `TaskExecution` ghi nhận thông tin của một lần thực thi cụ thể gồm `executionId`, `taskName`, `startTime`, `endTime`, `exitCode`, `exitMessage`, `errorMessage` và tham số truyền vào."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "TaskRepository, TaskExplorer và Cơ sở dữ liệu metadata"
+    questions:
+      - index: 0
+        question: "TaskRepository có vai trò chính nào trong Spring Cloud Task?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định tuyến request HTTP giữa các instance của dịch vụ"
+            explanation: "Sai vì `TaskRepository` làm việc với tầng lưu trữ metadata tác vụ, không phải API gateway hay bộ cân bằng tải HTTP."
+          - id: B
+            answer: "Tự retry nghiệp vụ khi một tác vụ trả exit code lỗi"
+            explanation: "Sai vì chính sách retry sau khi tác vụ thoát lỗi do nền tảng điều phối (như Kubernetes Job `backoffLimit`) thực hiện, `TaskRepository` chỉ lưu trạng thái."
+          - id: C
+            answer: "Lưu nội dung từng bản ghi input của tất cả batch step"
+            explanation: "Sai vì dữ liệu nghiệp vụ từng bản ghi thuộc về database/file nghiệp vụ của ứng dụng, không lưu trong bảng metadata `TASK_EXECUTION` của `TaskRepository`."
+          - id: D
+            answer: "Lưu và cập nhật metadata của các lần thực thi Task"
+            explanation: "Đúng vì `TaskRepository` chịu trách nhiệm khởi tạo bản ghi `TaskExecution` khi tác vụ bắt đầu, cập nhật kết quả (`endTime`, `exitCode`, `errorMessage`) khi kết thúc và lưu vào kho lưu trữ."
+        correctAnswerId: D
+      - index: 1
+        question: "Muốn truy vấn lịch sử TaskExecution để báo cáo vận hành, abstraction nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TaskScheduler tự trả danh sách TaskExecution từ Cron"
+            explanation: "Sai vì `TaskScheduler` của Spring dùng để lập lịch chạy `Runnable`/`Trigger`, không dùng để truy vấn bảng `TASK_EXECUTION`."
+          - id: B
+            answer: "TaskExplorer cung cấp thao tác đọc thông tin Task đã ghi"
+            explanation: "Đúng vì `TaskExplorer` cung cấp giao diện chỉ đọc (như `getTaskExecution`, `findAll`, `findTaskExecutionsByName`) để tra cứu lịch sử thực thi Task từ metadata store."
+          - id: C
+            answer: "JobLauncher luôn truy vấn metadata Task qua StepExecution"
+            explanation: "Sai vì `JobLauncher` của Spring Batch dùng để khởi chạy `Job`, không phải abstraction đọc lịch sử `TaskExecution`."
+          - id: D
+            answer: "ServiceRegistry cho phép lấy lịch sử theo service ID"
+            explanation: "Sai vì `ServiceRegistry` dùng để đăng ký instance trong service discovery, không lưu hay truy vấn lịch sử chạy Task."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi nhiều lần chạy Task phải được lưu qua các lần khởi động, nên chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dùng cấu trúc Map trong bộ nhớ của tiến trình Task"
+            explanation: "Sai vì dữ liệu trong `Map` bộ nhớ (in-memory) sẽ biến mất hoàn toàn ngay khi tiến trình Task kết thúc và JVM thoát."
+          - id: B
+            answer: "Đưa lịch sử Task vào biến static của ApplicationContext"
+            explanation: "Sai vì biến static chỉ tồn tại trong vòng đời một JVM đang chạy; lần chạy tiếp theo sẽ khởi tạo một JVM mới hoàn toàn."
+          - id: C
+            answer: "TaskRepository có nguồn lưu trữ bền vững và cấu hình DB"
+            explanation: "Đúng vì cấu hình `DataSource` kết nối tới cơ sở dữ liệu quan hệ bền vững (như PostgreSQL, MySQL) giúp `TaskRepository` lưu trữ lâu dài lịch sử các lần chạy xuyên suốt nhiều lần khởi động."
+          - id: D
+            answer: "Ghi TaskExecution vào cache chỉ tồn tại trong một Pod"
+            explanation: "Sai vì cache cục bộ trong một Pod sẽ mất khi Pod hoàn thành và bị thu hồi."
+        correctAnswerId: C
+      - index: 3
+        question: "Vì sao cần chuẩn bị schema database tương thích với Spring Cloud Task?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Repository phải truy cập được các bảng metadata của Task"
+            explanation: "Đúng vì `TaskRepository` và `TaskExplorer` đọc/ghi trực tiếp vào các bảng chuẩn của Spring Cloud Task (như `TASK_EXECUTION`, `TASK_EXECUTION_PARAMS`, `TASK_TASK_BATCH`, `TASK_SEQ`), nên schema phải khớp đúng tên bảng và cột."
+          - id: B
+            answer: "TaskRepository sẽ tự sinh Kubernetes Job manifest để chạy"
+            explanation: "Sai vì `TaskRepository` chỉ làm việc với metadata thực thi trong database, không sinh file cấu hình Kubernetes Job."
+          - id: C
+            answer: "TaskRunner chỉ lưu các bản ghi trong file cấu hình YAML"
+            explanation: "Sai vì metadata của Spring Cloud Task được lưu vào cơ sở dữ liệu quan hệ thông qua `TaskRepository`, không lưu vào file YAML."
+          - id: D
+            answer: "Schema Batch luôn đủ để chứa mọi trường của TaskExecution"
+            explanation: "Sai vì bảng của Spring Batch (`BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION`...) tách biệt với các bảng metadata riêng của Spring Cloud Task (`TASK_EXECUTION`...)."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi database lưu TaskExecution không truy cập được lúc startup, rủi ro nào cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Task tự tiếp tục ghi lịch sử vào mọi replica trong cluster"
+            explanation: "Sai vì khi database metadata không kết nối được, Task không có đích lưu tập trung để tự đồng bộ sang các replica khác."
+          - id: B
+            answer: "Task chuyển sang lưu metadata trong HTTP response mặc định"
+            explanation: "Sai vì ứng dụng Task chạy độc lập không có HTTP response mặc định để ghi metadata khi lỗi kết nối DB."
+          - id: C
+            answer: "TaskExplorer tự tạo một database khác để bỏ qua lỗi"
+            explanation: "Sai vì `TaskExplorer` là thành phần truy vấn chỉ đọc và không tự ý khởi tạo cơ sở dữ liệu thay thế khi cấu hình kết nối DB bị lỗi."
+          - id: D
+            answer: "Task không ghi nhận được metadata và có thể khởi động lỗi"
+            explanation: "Đúng vì khi bật `@EnableTask` cùng cấu hình DB ngoài, `TaskLifecycleListener` cần truy cập `TaskRepository` lúc khởi động để tạo `TaskExecution`; nếu DB mất kết nối, tiến trình có thể ném exception thất bại ngay lúc startup hoặc mất dấu vết thực thi."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Vòng đời TaskExecution, Exit Code, Xử lý lỗi và Listener"
+    questions:
+      - index: 0
+        question: "Một execution ID của TaskExecution nên được hiểu như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên logic giữ nguyên cho mọi lần chạy của cùng một Task"
+            explanation: "Sai vì tên logic giữ nguyên qua các lần chạy là `taskName`, còn `executionId` thay đổi duy nhất cho từng lần thực thi."
+          - id: B
+            answer: "Khóa dùng để gom mọi Batch JobInstance có chung profile"
+            explanation: "Sai vì `executionId` định danh một lần chạy Task cụ thể trong bảng `TASK_EXECUTION`, không gom các `JobInstance` theo Spring profile."
+          - id: C
+            answer: "Mã nhận diện riêng cho một lần thực thi được lưu trữ"
+            explanation: "Đúng vì mỗi lần ứng dụng Task khởi chạy, `TaskRepository` cấp một `executionId` duy nhất (thường sinh từ `TASK_SEQ`) để phân biệt bản ghi thực thi đó trong lịch sử."
+          - id: D
+            answer: "Mã phiên bản artifact được Kubernetes cấp khi deploy"
+            explanation: "Sai vì `executionId` được cấp ở tầng dữ liệu bởi `TaskRepository` mỗi lần Task chạy, không phải tag hay digest artifact do Kubernetes cấp."
+        correctAnswerId: C
+      - index: 1
+        question: "Một ứng dụng Task được gọi hai lần với cùng business parameter, điều gì thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Framework tự hợp nhất hai lần chạy thành một TaskExecution"
+            explanation: "Sai vì mỗi lần khởi chạy ứng dụng Task đều đại diện cho một lần thực thi độc lập và tạo một bản ghi `TaskExecution` mới."
+          - id: B
+            answer: "Lần chạy thứ hai bị từ chối nếu chưa bật Spring Batch"
+            explanation: "Sai vì Spring Cloud Task không chặn việc chạy lại cùng tham số như ràng buộc `JobInstanceAlreadyCompleteException` của Spring Batch."
+          - id: C
+            answer: "Hai lượt chạy được ghi thành TaskExecution riêng"
+            explanation: "Đúng vì mỗi lượt chạy ứng dụng Task sẽ tạo ra một `TaskExecution` mới với `executionId` và thời điểm bắt đầu/kết thúc riêng biệt, ngay cả khi đối số truyền vào giống hệt nhau."
+          - id: D
+            answer: "TaskRepository tự rollback dữ liệu do lần chạy đầu tạo"
+            explanation: "Sai vì `TaskRepository` chỉ ghi nhận metadata vòng đời Task, không can thiệp hay rollback dữ liệu nghiệp vụ của lần chạy trước."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi Task hoàn tất bình thường, metadata nào hữu ích để đo thời lượng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Start time và end time của từng TaskExecution"
+            explanation: "Đúng vì `TaskExecution` lưu sẵn `startTime` (lúc `taskStarted`) và `endTime` (lúc `taskEnded`), hiệu giữa hai mốc thời gian này cho biết chính xác thời lượng chạy của từng lần thực thi."
+          - id: B
+            answer: "Tên thread và lượng heap lúc compile file JAR"
+            explanation: "Sai vì thông số lúc compile JAR không phản ánh thời gian thực thi thực tế khi Task chạy ở runtime."
+          - id: C
+            answer: "Số lượng bean singleton đã đăng ký trong context"
+            explanation: "Sai vì số lượng bean trong `ApplicationContext` không cho biết tác vụ đã chạy mất bao lâu."
+          - id: D
+            answer: "Tên profile Kubernetes và số lượng ServiceInstance"
+            explanation: "Sai vì thông tin hạ tầng hay danh sách discovery không chứa mốc thời gian bắt đầu và kết thúc của một `TaskExecution`."
+        correctAnswerId: A
+      - index: 3
+        question: "Nếu tiến trình bị kill trước khi cập nhật kết quả, dữ liệu TaskExecution có thể ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TaskRepository tự tạo kết quả thành công dù JVM đã chết"
+            explanation: "Sai vì khi tiến trình nhận `SIGKILL` hoặc mất điện đột ngột, code cập nhật kết thúc trong JVM không kịp thực thi nên không thể tự ghi trạng thái thành công."
+          - id: B
+            answer: "Mọi batch step được đánh dấu COMPLETED do Pod đã dừng"
+            explanation: "Sai vì tiến trình bị kill đột ngột không chạy hook đóng hoàn tất nên không có gì đánh dấu các step đang dở là `COMPLETED`."
+          - id: C
+            answer: "Bản ghi có thể thiếu end time hoặc trạng thái kết thúc"
+            explanation: "Đúng vì `TaskLifecycleListener` ghi `startTime` khi khởi động và chỉ cập nhật `endTime` cùng `exitCode` lúc đóng context; nếu bị kill giữa chừng (như OOMKill/`SIGKILL`), bản ghi trong DB sẽ để trống `END_TIME` và `EXIT_CODE`."
+          - id: D
+            answer: "TaskExplorer tự thực thi lại lệnh chưa hoàn thành"
+            explanation: "Sai vì `TaskExplorer` chỉ là API truy vấn dữ liệu, không tự động khởi chạy lại tiến trình Task."
+        correctAnswerId: C
+      - index: 4
+        question: "Exit code của Task giúp công cụ điều phối nhận biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số instance cần tăng sau mỗi lần tác vụ hoàn thành"
+            explanation: "Sai vì exit code của tiến trình hệ điều hành không dùng để biểu thị số replica cần scale."
+          - id: B
+            answer: "Số tham số bắt buộc phải truyền tới TaskRepository"
+            explanation: "Sai vì exit code là mã trạng thái thoát của tiến trình (0 là thành công, khác 0 là lỗi), không đếm số lượng tham số."
+          - id: C
+            answer: "Kết quả thành công hay lỗi của lần chạy theo quy ước"
+            explanation: "Đúng vì theo chuẩn hệ điều hành và container orchestrator (như Kubernetes Job), exit code `0` biểu thị tác vụ hoàn thành thành công còn giá trị khác `0` báo hiệu thất bại để quyết định retry hoặc cảnh báo."
+          - id: D
+            answer: "Thời điểm scheduler cần phát lệnh chạy tiếp theo"
+            explanation: "Sai vì lịch kích hoạt tiếp theo dựa trên cron expression hoặc sự kiện điều phối, không mã hóa timestamp trong exit code."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi Task bắt được exception nhưng không báo lỗi ra ngoài, cần chú ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TaskRepository tự suy ra mọi lỗi từ log message của Java"
+            explanation: "Sai vì `TaskRepository` không phân tích file log văn bản; nó chỉ ghi nhận exception nếu exception thoát ra khỏi runner tới tầng lifecycle của Spring Cloud Task."
+          - id: B
+            answer: "Exit code có thể che lỗi nghiệp vụ đã bị bắt"
+            explanation: "Đúng vì nếu runner dùng `try/catch` nuốt exception mà không ném lại hoặc không thiết lập `ExitCodeGenerator` khác 0, Spring Boot sẽ thoát bình thường với exit code `0`, khiến `TaskRepository` và orchestrator tưởng nhầm tác vụ thành công."
+          - id: C
+            answer: "Lệnh gọi tiếp theo sẽ tự nhận lại exception đã xử lý"
+            explanation: "Sai vì mỗi lần chạy là một JVM mới hoàn toàn, exception đã bị nuốt ở lần chạy trước không tự truyền sang lần chạy sau."
+          - id: D
+            answer: "JobExplorer tự đặt exit code dựa theo số dòng ghi log"
+            explanation: "Sai vì `JobExplorer` chỉ đọc metadata Spring Batch, không đọc file log hay tự gán exit code cho tiến trình."
+        correctAnswerId: B
+      - index: 6
+        question: "TaskExecutionListener thường được dùng để giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi yêu cầu cân bằng tải đến các instance khác trong cluster"
+            explanation: "Sai vì `TaskExecutionListener` chỉ gắn với các sự kiện vòng đời của một `TaskExecution` cục bộ, không làm load balancing."
+          - id: B
+            answer: "Thay thế transaction manager của mọi Spring Batch step"
+            explanation: "Sai vì transaction manager trong Spring Batch được cấu hình cho `Step`/`Tasklet`/`Chunk`, không bị thay thế bởi `TaskExecutionListener`."
+          - id: C
+            answer: "Tự tạo retry policy cho scheduler bên ngoài ứng dụng"
+            explanation: "Sai vì listener chạy bên trong JVM của Task nên không định nghĩa chính sách retry cho scheduler bên ngoài."
+          - id: D
+            answer: "Callback tại startup, kết thúc và thất bại của Task"
+            explanation: "Đúng vì giao diện `TaskExecutionListener` cung cấp ba callback `onTaskStartup`, `onTaskEnd` và `onTaskFailed` (hoặc annotation `@BeforeTask`, `@AfterTask`, `@FailedTask`) để chèn logic theo dõi, thông báo hoặc dọn dẹp theo vòng đời Task."
+        correctAnswerId: D
+      - index: 7
+        question: "Callback onTaskFailed trong TaskExecutionListener hữu ích lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi cần xử lý bổ sung lúc Task báo một lần chạy thất bại"
+            explanation: "Đúng vì `onTaskFailed(TaskExecution, Throwable)` được gọi ngay khi runner phát sinh exception không bắt, phù hợp để ghi nhận chi tiết lỗi, gửi cảnh báo vận hành hoặc dọn tài nguyên tạm trước khi kết thúc."
+          - id: B
+            answer: "Khi cần xác định địa chỉ Pod để load balancing HTTP"
+            explanation: "Sai vì tác vụ Task hữu hạn không phục vụ định tuyến HTTP hay lấy địa chỉ Pod để cân bằng tải."
+          - id: C
+            answer: "Khi cần tạo bean DataSource cho mọi lần refresh scope"
+            explanation: "Sai vì `DataSource` được khởi tạo ngay lúc dựng `ApplicationContext` để phục vụ `TaskRepository`, không tạo trong callback thất bại."
+          - id: D
+            answer: "Khi cần khai báo Cron trigger cho một task định kỳ"
+            explanation: "Sai vì `onTaskFailed` chỉ chạy khi một lần thực thi Task gặp lỗi, không dùng để cấu hình lịch Cron."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Runner và Quản lý tham số an toàn"
+    questions:
+      - index: 0
+        question: "CommandLineRunner trong một ứng dụng Spring Boot Task dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy logic tác vụ sau khi Spring context được tạo"
+            explanation: "Đúng vì Spring Boot tự động thực thi các bean triển khai `CommandLineRunner` (qua method `run(String... args)`) ngay sau khi `ApplicationContext` khởi tạo xong và `TaskLifecycleListener` đã mở bản ghi `TaskExecution`."
+          - id: B
+            answer: "Tạo metadata Task trước khi các bean Spring được nạp"
+            explanation: "Sai vì `CommandLineRunner` chỉ được gọi sau khi toàn bộ bean và context đã sẵn sàng, không chạy trước khi nạp bean."
+          - id: C
+            answer: "Buộc TaskRepository chỉ lưu các tham số dạng số"
+            explanation: "Sai vì `CommandLineRunner` nhận mảng `String... args` và `TaskRepository` lưu tham số dưới dạng chuỗi trong `TASK_EXECUTION_PARAMS`."
+          - id: D
+            answer: "Đăng ký Task như một endpoint servlet xử lý HTTP"
+            explanation: "Sai vì `CommandLineRunner` thực thi một lần lúc khởi chạy rồi kết thúc, không mở endpoint servlet."
+        correctAnswerId: A
+      - index: 1
+        question: "ApplicationRunner khác CommandLineRunner chủ yếu ở tham số đầu vào nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận TaskExecution thay cho mọi loại tham số dòng lệnh"
+            explanation: "Sai vì cả hai runner của Spring Boot đều không nhận trực tiếp `TaskExecution` làm tham số của hàm `run`."
+          - id: B
+            answer: "Nhận JobRepository thay vì ApplicationContext khởi tạo"
+            explanation: "Sai vì `JobRepository` được tiêm qua dependency injection nếu cần, không phải tham số của method `run` trong `ApplicationRunner`."
+          - id: C
+            answer: "Nhận CronExpression thay vì các tùy chọn command line"
+            explanation: "Sai vì `ApplicationRunner` không nhận `CronExpression`."
+          - id: D
+            answer: "Nhận ApplicationArguments thay vì mảng String trực tiếp"
+            explanation: "Đúng vì `ApplicationRunner.run(ApplicationArguments args)` cung cấp đối tượng `ApplicationArguments` đã phân tách sẵn option arguments (`--key=value`) và non-option arguments, thay vì mảng `String... args` thô như `CommandLineRunner`."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi truyền --date=2026-11-26 cho một lần chạy Task, cách nào hợp lý để đọc giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc trực tiếp tên Pod từ DiscoveryClient để tìm ngày"
+            explanation: "Sai vì tên Pod từ `DiscoveryClient` không chứa tham số dòng lệnh `--date` truyền vào khi chạy Task."
+          - id: B
+            answer: "Đọc option từ ApplicationArguments hoặc Environment"
+            explanation: "Đúng vì tham số dạng `--date=2026-11-26` được Spring Boot parse thành option trong `ApplicationArguments` (`getOptionValues`) đồng thời ánh xạ vào `Environment`/`@Value(\"${date}\")`."
+          - id: C
+            answer: "Đọc JobExecutionContext bất kể tác vụ có dùng Batch"
+            explanation: "Sai vì `JobExecutionContext` chỉ tồn tại khi sử dụng Spring Batch; Task thuần không có đối tượng này."
+          - id: D
+            answer: "Đặt @Scheduled lên mọi tham số của phương thức main"
+            explanation: "Sai vì `@Scheduled` dùng cho method lập lịch chạy định kỳ trong ứng dụng dài hạn, không đặt lên tham số của `main` để đọc đối số."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi cần ghi lại tham số launch để tái hiện một Task, điểm nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu thông tin không nhạy cảm và có cách truy vết đầu vào"
+            explanation: "Đúng vì lưu lại các tham số nghiệp vụ không nhạy cảm (như ngày chạy, loại lô, nguồn dữ liệu) giúp đối chiếu và tái hiện đúng ngữ cảnh lần chạy khi cần debug hoặc chạy lại."
+          - id: B
+            answer: "In toàn bộ token xác thực vào bảng TaskExecution.arguments"
+            explanation: "Sai vì ghi token xác thực vào bảng metadata cơ sở dữ liệu làm lộ bí mật bảo mật cho mọi công cụ và tài khoản đọc bảng giám sát."
+          - id: C
+            answer: "Đặt mật khẩu database trong CLI để TaskExplorer dễ đọc"
+            explanation: "Sai vì truyền mật khẩu qua CLI khiến bí mật lưu vào `TASK_EXECUTION_PARAMS` và hiển thị rõ ràng qua `TaskExplorer`, gây rủi ro bảo mật nghiêm trọng."
+          - id: D
+            answer: "Gửi mọi giá trị raw arguments đến metric tag theo taskName"
+            explanation: "Sai vì đẩy raw arguments làm metric tag vừa có nguy cơ lộ dữ liệu nhạy cảm vừa gây bùng nổ cardinality trong hệ thống metric."
+        correctAnswerId: A
+      - index: 4
+        question: "Vì sao không nên truyền password hoặc token qua command-line arguments?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CommandLineRunner sẽ tự mã hóa mọi token trước khi sử dụng"
+            explanation: "Sai vì `CommandLineRunner` nhận chuỗi thô và không tự động mã hóa bất kỳ secret nào."
+          - id: B
+            answer: "Spring Cloud Task chỉ hỗ trợ đối số đã có trong ConfigMap"
+            explanation: "Sai vì Spring Cloud Task chấp nhận mọi CLI arguments bình thường; vấn đề nằm ở rủi ro lộ thông tin nhạy cảm, không phải giới hạn ConfigMap."
+          - id: C
+            answer: "Các tham số CLI được bảo vệ bởi transaction của TaskRepository"
+            explanation: "Sai vì database transaction chỉ đảm bảo tính toàn vẹn ghi dữ liệu, không mã hóa hay che giấu giá trị plaintext đã ghi vào bảng `TASK_EXECUTION_PARAMS`."
+          - id: D
+            answer: "CLI arguments có thể lộ trong metadata và hệ thống giám sát"
+            explanation: "Đúng vì đối số dòng lệnh dễ bị ghi lại dạng plaintext trong danh sách tiến trình (`ps`), bảng `TASK_EXECUTION_PARAMS` của `TaskRepository`, log khởi động và công cụ giám sát; secret nên truyền qua biến môi trường hoặc Secret Manager."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Kích hoạt theo yêu cầu, Lập lịch, Concurrency và Idempotency"
+    questions:
+      - index: 0
+        question: "Làm thế nào để một Task chạy theo yêu cầu của người dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TaskRepository tự tạo REST API gọi tác vụ theo tên"
+            explanation: "Sai vì `TaskRepository` chỉ là lớp truy cập dữ liệu metadata trong DB, không cung cấp REST API kích hoạt tiến trình."
+          - id: B
+            answer: "TaskExplorer mở HTTP listener để chờ lệnh khởi chạy"
+            explanation: "Sai vì `TaskExplorer` chỉ đọc lịch sử thực thi, không lắng nghe HTTP để khởi chạy Task mới."
+          - id: C
+            answer: "Hệ thống bên ngoài chạy process khi có yêu cầu"
+            explanation: "Đúng vì ứng dụng Task có vòng đời hữu hạn nên cần một nền tảng hoặc tác nhân bên ngoài (như Spring Cloud Data Flow, Kubernetes API tạo `Job`, CI/CD hoặc message-driven launcher) khởi chạy tiến trình khi có yêu cầu."
+          - id: D
+            answer: "TaskExecutionListener duy trì một scheduler đa tenant"
+            explanation: "Sai vì `TaskExecutionListener` chỉ phản hồi các sự kiện khi Task đã được khởi chạy, không đóng vai trò scheduler đa tenant."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn chạy Task mỗi đêm trong Kubernetes, thành phần nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring Cloud Task tự đăng ký CronJob khi @EnableTask"
+            explanation: "Sai vì `@EnableTask` chỉ cấu hình theo dõi vòng đời trong ứng dụng Java, không giao tiếp với Kubernetes API để tự tạo `CronJob`."
+          - id: B
+            answer: "Kubernetes CronJob điều phối việc tạo Job theo lịch"
+            explanation: "Đúng vì `CronJob` của Kubernetes tự động khởi tạo một `Job` (và Pod chạy container Task đến khi kết thúc) theo biểu thức lịch cron vào mỗi đêm."
+          - id: C
+            answer: "Spring Batch JobRepository tự lên lịch theo cron expression"
+            explanation: "Sai vì `JobRepository` của Spring Batch chỉ lưu trữ trạng thái thực thi job/step trong DB, không có bộ lập lịch theo cron."
+          - id: D
+            answer: "Kubernetes Service thực thi main class vào đúng thời điểm"
+            explanation: "Sai vì Kubernetes `Service` chỉ cung cấp địa chỉ mạng ổn định và cân bằng tải cho các Pod đang chạy, không lập lịch chạy tác vụ."
+        correctAnswerId: B
+      - index: 2
+        question: "Vì sao phải xét concurrency khi scheduler có thể chạy trùng một Task?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TaskRepository tự khóa mọi nghiệp vụ theo taskName"
+            explanation: "Sai vì `TaskRepository` cho phép nhiều tiến trình cùng `taskName` chạy song song và ghi nhận các `TaskExecution` độc lập mà không khóa dữ liệu nghiệp vụ."
+          - id: B
+            answer: "TaskExecution ID giống nhau nên database tự bỏ lần thứ hai"
+            explanation: "Sai vì mỗi tiến trình khởi chạy mới sẽ được cấp một `executionId` khác nhau, không bị database tự loại bỏ."
+          - id: C
+            answer: "Mọi Task được chạy trong cùng một JVM nếu trùng lịch"
+            explanation: "Sai vì mỗi lần scheduler (như Kubernetes CronJob) kích hoạt thường tạo một tiến trình/Pod JVM riêng biệt."
+          - id: D
+            answer: "Hai execution có thể cùng sửa dữ liệu và gây xung đột"
+            explanation: "Đúng vì nếu lượt chạy trước chưa xong mà lượt mới đã bắt đầu, hai tiến trình chạy song song có thể xử lý trùng bản ghi, tranh chấp lock DB hoặc làm sai lệch dữ liệu nếu không cấu hình `concurrencyPolicy` hoặc khóa phân tán."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong bài toán import đơn hàng chạy lại sau timeout, biện pháp nào hạn chế duplicate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo khóa nghiệp vụ mới cho mỗi lần launch Task"
+            explanation: "Sai vì sinh khóa nghiệp vụ mới ở mỗi lần chạy lại khiến hệ thống coi dữ liệu cũ và dữ liệu retry là hai thực thể khác nhau, dẫn đến nhân bản đơn hàng."
+          - id: B
+            answer: "Xóa các execution record cũ trước mỗi lần chạy lại"
+            explanation: "Sai vì xóa bản ghi lịch sử `TASK_EXECUTION` không ngăn được việc chèn trùng đơn hàng vào bảng nghiệp vụ."
+          - id: C
+            answer: "Ghi dữ liệu idempotent bằng khóa nghiệp vụ ổn định"
+            explanation: "Đúng vì dùng khóa nghiệp vụ ổn định (như `orderId` làm unique constraint hoặc upsert/deduplication table) bảo đảm dù Task chạy lại nhiều lần sau timeout, mỗi đơn hàng chỉ được ghi nhận hợp lệ một lần."
+          - id: D
+            answer: "Tăng số thread xử lý để hai lần chạy kết thúc nhanh"
+            explanation: "Sai vì tăng số thread chỉ tăng mức độ song song cục bộ chứ không giải quyết xung đột hay trùng lặp dữ liệu giữa hai lần thực thi."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi orchestrator tự retry một Task bị lỗi, điều cần quan tâm là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry luôn tiếp tục JVM cũ từ dòng code đang dở"
+            explanation: "Sai vì orchestrator khởi tạo một tiến trình/Pod JVM mới hoàn toàn cho lần retry, không phục hồi trực tiếp bộ nhớ stack của JVM đã dừng."
+          - id: B
+            answer: "Retry có thể lặp side effect của lần chạy trước"
+            explanation: "Đúng vì các tác động bên ngoài đã xảy ra trước thời điểm lỗi (như gửi email, gọi API thanh toán, ghi DB không idempotent) có thể bị thực hiện lại lần nữa trong lượt retry nếu không thiết kế idempotency hoặc checkpoint."
+          - id: C
+            answer: "TaskRepository tự hoàn tác toàn bộ HTTP side effect"
+            explanation: "Sai vì `TaskRepository` chỉ quản lý metadata của Task, không có khả năng rollback các lời gọi HTTP hay tác động ra hệ thống ngoài."
+          - id: D
+            answer: "Lần retry sẽ tự dùng chính execution ID cũ"
+            explanation: "Sai vì lần chạy retry khởi động một tiến trình Task mới sẽ tạo một bản ghi `TaskExecution` mới với `executionId` mới."
+        correctAnswerId: B
+      - index: 5
+        question: "Nếu Task gửi dữ liệu sang dịch vụ ngoài trước khi bị lỗi, cách phục hồi nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng checkpoint hoặc idempotency để tránh gửi trùng"
+            explanation: "Đúng vì lưu dấu mốc tiến độ (checkpoint) kết hợp khóa idempotency ở dịch vụ đích giúp lần phục hồi bỏ qua phần đã xử lý thành công hoặc khiến dịch vụ đích nhận diện yêu cầu trùng an toàn."
+          - id: B
+            answer: "Chạy lại toàn bộ lời gọi mà không ghi nhận tiến độ"
+            explanation: "Sai vì gửi lại toàn bộ mà không kiểm soát trùng lặp sẽ gây dữ liệu trùng hoặc side effect lặp ở dịch vụ ngoài."
+          - id: C
+            answer: "Chỉ xóa bảng TaskExecution để bắt đầu một execution mới"
+            explanation: "Sai vì xóa `TASK_EXECUTION` chỉ mất lịch sử vận hành chứ không ngăn được việc gửi trùng dữ liệu sang hệ thống ngoài."
+          - id: D
+            answer: "Tăng exit code để dịch vụ ngoài bỏ qua bản ghi cũ"
+            explanation: "Sai vì exit code chỉ báo trạng thái thoát cho hệ điều hành/orchestrator sau khi Task dừng, không giao tiếp gì với dịch vụ ngoài."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi chạy nhiều replica của cùng một Task độc lập, nên quan sát gì để phát hiện xung đột?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lượng HTTP controller đang mở trên mỗi replica"
+            explanation: "Sai vì ứng dụng Task hữu hạn thường không mở HTTP controller phục vụ request liên tục và chỉ số này không phản ánh xung đột dữ liệu."
+          - id: B
+            answer: "Tên Config Server trùng nhau giữa các ứng dụng"
+            explanation: "Sai vì nhiều instance dùng chung một Config Server là mô hình bình thường, không phải dấu hiệu xung đột thực thi."
+          - id: C
+            answer: "Số session sticky do load balancer giữ cho Pod"
+            explanation: "Sai vì Task không phục vụ lưu lượng web phiên người dùng qua load balancer sticky session."
+          - id: D
+            answer: "Theo dõi thời điểm chạy chồng lấn và khóa dữ liệu"
+            explanation: "Đúng vì đối chiếu `startTime`/`endTime` của các `TaskExecution` để phát hiện khoảng thời gian chạy chồng lấn cùng với tình trạng contention/lock ở cơ sở dữ liệu giúp nhận diện sớm xung đột giữa các replica."
+        correctAnswerId: D
+      - index: 7
+        question: "Sử dụng TaskRepository không có nghĩa framework tự bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Exactly-once cho các side effect nghiệp vụ ngoài Task"
+            explanation: "Đúng vì `TaskRepository` chỉ ghi nhận metadata các lần thực thi Task, còn đảm bảo không trùng lặp (idempotency/exactly-once) cho giao dịch DB nghiệp vụ hay lời gọi API ngoài là trách nhiệm thiết kế của ứng dụng."
+          - id: B
+            answer: "Lưu metadata cho từng TaskExecution được chạy"
+            explanation: "Sai vì lưu metadata của từng `TaskExecution` chính là chức năng cốt lõi mà `TaskRepository` thực hiện."
+          - id: C
+            answer: "Tra cứu thông tin Task đã chạy qua TaskExplorer"
+            explanation: "Sai vì tra cứu thông tin đã ghi vào `TaskRepository` thông qua `TaskExplorer` là tính năng có sẵn của framework."
+          - id: D
+            answer: "Ghi nhận mã kết thúc khi Task đóng đúng vòng đời"
+            explanation: "Sai vì khi ứng dụng đóng đúng vòng đời Spring, `TaskLifecycleListener` tự động cập nhật `exitCode` vào `TaskRepository`."
+        correctAnswerId: A
+  - groupID: 6
+    groupName: "Phối hợp với Spring Batch"
+    questions:
+      - index: 0
+        question: "Khi một Task xử lý lượng dữ liệu lớn theo từng phần, tích hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng DiscoveryClient để chia chunk dữ liệu tự động"
+            explanation: "Sai vì `DiscoveryClient` dùng để tìm địa chỉ service instance trong cluster, không có chức năng chia chunk dữ liệu."
+          - id: B
+            answer: "Dùng Spring Batch quản lý job, step và checkpoint"
+            explanation: "Đúng vì Spring Cloud Task phối hợp tự nhiên với Spring Batch: Task quản lý vòng đời tiến trình ngắn hạn ở bên ngoài, còn Spring Batch xử lý dữ liệu lớn theo `Job`/`Step` dạng chunk, commit giao dịch từng phần và hỗ trợ checkpoint/restart."
+          - id: C
+            answer: "Dùng Config Server làm kho checkpoint cho từng record"
+            explanation: "Sai vì Spring Cloud Config Server dùng để phân phối cấu hình, không phải kho lưu trạng thái checkpoint xử lý dữ liệu lớn."
+          - id: D
+            answer: "Dùng LoadBalancerClient thay transaction của Batch step"
+            explanation: "Sai vì `LoadBalancerClient` phục vụ cân bằng tải client-side cho HTTP call, không thay thế được quản lý transaction của Spring Batch step."
+        correctAnswerId: B
+      - index: 1
+        question: "TaskRepository khác JobRepository của Spring Batch ở điểm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai dùng để ghi log HTTP nhưng khác định dạng output"
+            explanation: "Sai vì không repository nào trong hai thành phần này dùng để ghi log HTTP."
+          - id: B
+            answer: "TaskRepository lưu TaskExecution; JobRepository lưu job/step"
+            explanation: "Đúng vì `TaskRepository` quản lý siêu dữ liệu cấp ứng dụng Task (`TASK_EXECUTION`), còn `JobRepository` của Spring Batch quản lý siêu dữ liệu chi tiết ở cấp `JobInstance`, `JobExecution`, `StepExecution` và `ExecutionContext`."
+          - id: C
+            answer: "TaskRepository chỉ lưu cache, JobRepository chỉ lưu metric"
+            explanation: "Sai vì cả hai đều dùng cơ sở dữ liệu bền vững (khi cấu hình `DataSource`) để lưu metadata thực thi chứ không chỉ là cache hay metric."
+          - id: D
+            answer: "JobRepository lưu Pod IP còn TaskRepository lưu Service ID"
+            explanation: "Sai vì hai repository này lưu trạng thái vòng đời tác vụ và batch job, không lưu địa chỉ Pod IP hay Service ID của discovery."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi Task khởi chạy một Spring Batch job, cần hiểu quan hệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TaskExecution có thể gắn với một Batch JobExecution"
+            explanation: "Đúng vì khi tích hợp Spring Cloud Task và Spring Batch, framework ghi nhận liên kết trong bảng `TASK_TASK_BATCH` giữa `TASK_EXECUTION_ID` và `JOB_EXECUTION_ID` để truy vết Batch job nào chạy trong lần Task nào."
+          - id: B
+            answer: "TaskExecution luôn đồng nhất với từng Batch StepExecution"
+            explanation: "Sai vì một `JobExecution` có thể chứa nhiều `StepExecution` tuần tự/song song, và `TaskExecution` ở tầng bao ngoài ứng dụng chứ không đồng nhất 1-1 với từng `StepExecution`."
+          - id: C
+            answer: "JobInstance chính là tên file JAR chứa Task và config"
+            explanation: "Sai vì `JobInstance` trong Spring Batch đại diện cho một thực thể logic của Batch job ứng với một bộ `JobParameters` xác định, không phải tên file JAR."
+          - id: D
+            answer: "Batch metadata tự thay thế TaskRepository khi job bắt đầu"
+            explanation: "Sai vì cả hai bộ metadata tồn tại song song và bổ sung cho nhau thông qua bảng liên kết `TASK_TASK_BATCH`."
+        correctAnswerId: A
+      - index: 3
+        question: "Vì sao Batch job chạy trong Task vẫn cần JobRepository riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TaskRepository tự ghi mọi chunk commit thay cho Batch"
+            explanation: "Sai vì `TaskRepository` không theo dõi số lượng item đọc/ghi, skip count hay vị trí chunk commit bên trong các step của Spring Batch."
+          - id: B
+            answer: "TaskExplorer có đủ metadata để rollback từng item"
+            explanation: "Sai vì `TaskExplorer` chỉ đọc metadata cấp Task, không lưu `ExecutionContext` hay thông tin giao dịch của từng item/chunk."
+          - id: C
+            answer: "Spring Cloud Task dùng Batch JobRepository làm exit-code mapper"
+            explanation: "Sai vì `JobRepository` lưu trạng thái thực thi Batch chứ không phải thành phần ánh xạ exit code."
+          - id: D
+            answer: "Batch cần lưu trạng thái job/step để restart và checkpoint"
+            explanation: "Đúng vì Spring Batch dựa vào `JobRepository` để lưu `StepExecution` và `ExecutionContext` sau mỗi chunk commit, nhờ đó mới có thể kiểm tra trùng lặp `JobInstance` và restart đúng từ điểm dừng."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi muốn restart Batch job thất bại, yếu tố nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay TaskExecution ID bằng tên Pod để khởi động lại job"
+            explanation: "Sai vì `JobExecution` cần khớp lại đúng `JobInstance` cũ trong `JobRepository` qua `JobParameters`, không dùng tên Pod thay cho `TaskExecution ID`."
+          - id: B
+            answer: "Xóa JobRepository trước để tránh metadata từ lần cũ"
+            explanation: "Sai vì xóa metadata của `JobRepository` sẽ làm mất toàn bộ checkpoint và `ExecutionContext`, khiến job không thể restart tiếp từ điểm đã thất bại."
+          - id: C
+            answer: "JobParameters nhận diện JobInstance và metadata restart"
+            explanation: "Đúng vì Spring Batch xác định một `JobInstance` dựa trên tên `Job` và tập `JobParameters` nhận diện (identifying parameters); truyền lại đúng `JobParameters` của lần chạy lỗi cho phép `JobLauncher` tìm lại `JobInstance` đó và tiếp tục từ checkpoint."
+          - id: D
+            answer: "Tăng service ID của JobLauncher sau mỗi lần restart"
+            explanation: "Sai vì `JobLauncher` là bean khởi chạy job cục bộ trong ứng dụng, không có thuộc tính service ID để tăng."
+        correctAnswerId: C
+      - index: 5
+        question: "Nếu cùng JobParameters nhận diện một Batch JobInstance đã COMPLETED, việc chạy lại thường có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring Batch tự khởi tạo lại mọi step dù đã COMPLETED"
+            explanation: "Sai vì mặc định Spring Batch bảo vệ không cho chạy lại một `JobInstance` đã đạt trạng thái `COMPLETED`."
+          - id: B
+            answer: "Batch có thể từ chối chạy lại JobInstance đã COMPLETED"
+            explanation: "Đúng vì theo mô hình của Spring Batch, một `JobInstance` đã hoàn thành (`COMPLETED`) với bộ `JobParameters` xác định sẽ bị từ chối bằng `JobInstanceAlreadyCompleteException` nếu cố tình khởi chạy lại y hệt."
+          - id: C
+            answer: "TaskRepository luôn biến JobParameters thành tên Task khác"
+            explanation: "Sai vì `TaskRepository` không thay đổi `taskName` dựa trên `JobParameters`."
+          - id: D
+            answer: "JobLauncher mặc định bỏ qua toàn bộ metadata lịch sử"
+            explanation: "Sai vì `JobLauncher` kiểm tra lịch sử trong `JobRepository` trước khi khởi chạy để ngăn chạy trùng `JobInstance` đã hoàn tất."
+        correctAnswerId: B
+      - index: 6
+        question: "Vì sao không nên coi exit code Task và Batch ExitStatus hoàn toàn giống nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Task và Batch có lifecycle riêng, cần đồng bộ kết quả"
+            explanation: "Đúng vì Spring Batch dùng `BatchStatus`/`ExitStatus` cho từng `JobExecution`, còn Spring Cloud Task dùng `exitCode` của tiến trình/JVM; cần cấu hình (như `spring.cloud.task.batch.fail-on-job-failure=true`) hoặc ánh xạ rõ để lỗi của Batch job phản ánh đúng ra exit code của Task."
+          - id: B
+            answer: "Mỗi Batch ExitStatus tự tạo process exit code bằng TaskRepository"
+            explanation: "Sai vì `TaskRepository` lưu lại exit code của Task, không tự động chuyển đổi mọi `ExitStatus` thành process exit code nếu không được cấu hình hoặc ném lỗi."
+          - id: C
+            answer: "Batch JobRepository không lưu kết quả đã chạy của các step"
+            explanation: "Sai vì `JobRepository` có lưu đầy đủ trạng thái và `ExitStatus` của từng `StepExecution`."
+          - id: D
+            answer: "TaskExecution ID chính là Batch ExitStatus khi hoàn tất"
+            explanation: "Sai vì `TaskExecution ID` là số định danh tự tăng của bản ghi Task, hoàn toàn không phải `ExitStatus` của Spring Batch."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi một Batch job thất bại nhưng Task wrapper vẫn trả exit code 0, hệ quả nào dễ gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Orchestrator hiểu nhầm Batch job lỗi là Task thành công"
+            explanation: "Đúng vì các hệ thống điều phối bên ngoài (như Kubernetes Job, CronJob, Airflow) chỉ nhìn vào process exit code; nếu exit code là `0`, chúng đánh dấu Pod/Job là `Completed` thành công dù bên trong Batch job đã `FAILED`."
+          - id: B
+            answer: "Batch JobRepository tự xóa trạng thái FAILED của mọi step"
+            explanation: "Sai vì `JobRepository` vẫn giữ nguyên trạng thái `FAILED` của Batch job/step trong DB dù process thoát với mã 0."
+          - id: C
+            answer: "TaskExplorer tự động gọi lại JobLauncher với tham số cũ"
+            explanation: "Sai vì `TaskExplorer` chỉ đọc dữ liệu, không tự động kích hoạt lại `JobLauncher`."
+          - id: D
+            answer: "Kubernetes CronJob tự sửa exit code trong container"
+            explanation: "Sai vì Kubernetes chỉ đọc exit code từ container sau khi tiến trình thoát chứ không sửa lại giá trị đó."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi một Batch Step commit từng chunk rồi Task bị kill, restart đúng cách cần dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dựa vào TaskExecution ID được lưu bởi TaskRepository"
+            explanation: "Sai vì `TaskExecution ID` chỉ cho biết lượt chạy Task cũ, không lưu vị trí item/chunk cuối cùng đã commit trong file hay bảng dữ liệu."
+          - id: B
+            answer: "Dùng checkpoint của Batch và xử lý lại dữ liệu an toàn"
+            explanation: "Đúng vì khi restart với cùng `JobParameters`, Spring Batch đọc `ExecutionContext` (checkpoint từ chunk đã commit gần nhất) để tiếp tục từ phần còn lại, kết hợp xử lý idempotent cho chunk đang dở lúc bị kill."
+          - id: C
+            answer: "Bỏ mọi transaction để chunk không cần trạng thái bền"
+            explanation: "Sai vì bỏ transaction khiến dữ liệu ghi dở và metadata checkpoint mất đồng bộ hoàn toàn khi có sự cố."
+          - id: D
+            answer: "Tạo mới mọi primary key và xử lý lại toàn bộ file"
+            explanation: "Sai vì tạo mới primary key và chạy lại toàn bộ file sẽ sinh dữ liệu trùng cho các chunk đã commit trước khi bị kill."
+        correctAnswerId: B
+  - groupID: 7
+    groupName: "Vận hành an toàn, Giám sát và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Để cấu hình kết nối metadata database ở production, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi mật khẩu database trực tiếp vào đối số CLI mỗi job"
+            explanation: "Sai vì truyền mật khẩu qua đối số dòng lệnh dễ làm lộ thông tin xác thực trong bảng `TASK_EXECUTION_PARAMS` và log tiến trình."
+          - id: B
+            answer: "Credential ít quyền và schema metadata nhất quán"
+            explanation: "Đúng vì tài khoản DB của Task chỉ nên được cấp quyền tối thiểu cần thiết (least privilege) trên các bảng nghiệp vụ và bảng metadata chuẩn đã được quản lý migration nhất quán (như Flyway/Liquibase)."
+          - id: C
+            answer: "Dùng database tạm theo từng Pod để dễ xóa lịch sử"
+            explanation: "Sai vì dùng DB tạm gắn với từng Pod làm mất toàn bộ lịch sử `TaskExecution` và trạng thái checkpoint Batch sau khi Pod kết thúc."
+          - id: D
+            answer: "Cấp quyền quản trị server cho mọi Task chỉ đọc metadata"
+            explanation: "Sai vì cấp quyền quản trị toàn DB server (superuser/DBA) vi phạm nguyên tắc đặc quyền tối thiểu và tăng rủi ro khi xảy ra sự cố."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi nhiều Task đồng thời truy cập bảng metadata, yêu cầu nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi Task phải dùng chung TaskExecution ID để tránh trùng"
+            explanation: "Sai vì dùng chung `TaskExecution ID` là vi phạm khóa chính trong bảng `TASK_EXECUTION`; mỗi lần chạy bắt buộc có ID riêng."
+          - id: B
+            answer: "TaskExplorer được phép xóa mọi record đang active khi lỗi"
+            explanation: "Sai vì `TaskExplorer` chỉ cung cấp thao tác đọc, không xóa bản ghi đang chạy."
+          - id: C
+            answer: "DB và transaction đáp ứng các Task chạy đồng thời"
+            explanation: "Đúng vì nhiều Task chạy song song đều cấp phát sequence ID và đọc/ghi vào các bảng `TASK_EXECUTION`, nên DB dùng chung cần hỗ trợ transaction cô lập đúng và đủ connection pool/năng lực chịu tải đồng thời."
+          - id: D
+            answer: "Tắt transaction cho bảng metadata để tăng số process"
+            explanation: "Sai vì tắt transaction dễ làm hỏng tính nhất quán giữa bảng `TASK_EXECUTION`, `TASK_EXECUTION_PARAMS` và `TASK_TASK_BATCH` khi ghi đồng thời."
+        correctAnswerId: C
+      - index: 2
+        question: "Nếu Task thường xuyên thất bại vì thiếu tài nguyên, hướng vận hành nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ tăng retry vô hạn để chắc chắn job được xử lý"
+            explanation: "Sai vì retry vô hạn khi vẫn thiếu RAM/CPU chỉ khiến tác vụ lặp lại chu kỳ lỗi (OOMKill/throttling) và tiêu tốn thêm tài nguyên cluster."
+          - id: B
+            answer: "Giới hạn concurrency, cấp CPU và memory phù hợp"
+            explanation: "Đúng vì cần cấp đủ `requests`/`limits` CPU và memory (tương ứng cấu hình JVM heap) đồng thời giới hạn số lượng Task chạy đồng thời để tránh tranh chấp tài nguyên."
+          - id: C
+            answer: "Tắt ghi nhận TaskExecution để tránh chi phí database"
+            explanation: "Sai vì tắt ghi nhận metadata làm mất khả năng theo dõi và không khắc phục được nguyên nhân thiếu CPU/memory của tác vụ."
+          - id: D
+            answer: "Đặt time limit bằng không để task không bao giờ kết thúc"
+            explanation: "Sai vì đặt thời gian giới hạn vô hạn khiến các Pod bị treo chiếm giữ tài nguyên vĩnh viễn thay vì giải quyết nút thắt CPU/RAM."
+        correctAnswerId: B
+      - index: 3
+        question: "Để theo dõi Task bị treo hoặc mất kết nối, tín hiệu nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số bean @Controller có trong ApplicationContext Task"
+            explanation: "Sai vì ứng dụng Task hữu hạn thường không sử dụng `@Controller` và số lượng bean tĩnh không phản ánh trạng thái treo ở runtime."
+          - id: B
+            answer: "Số ServiceInstance được trả bởi Eureka cho application"
+            explanation: "Sai vì Task ngắn hạn thường không đăng ký làm HTTP service trên Eureka và thông số này không phát hiện bản ghi Task bị treo."
+          - id: C
+            answer: "Thời điểm build JAR mà không đối chiếu thời gian chạy"
+            explanation: "Sai vì thời điểm build artifact là thông tin tĩnh lúc đóng gói, không cho biết tiến trình hiện tại có đang treo hay không."
+          - id: D
+            answer: "TaskExecution thiếu end time quá thời lượng kỳ vọng"
+            explanation: "Đúng vì các bản ghi `TaskExecution` đã có `startTime` nhưng vẫn có `endTime` là `null` vượt quá ngưỡng SLA dự kiến là tín hiệu rõ ràng cho thấy tác vụ đang bị treo hoặc tiến trình bị kill bất thường."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi cần tương quan log của nhiều lần chạy cùng tên Task, nên gắn trường gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Execution ID và task name trong log ngữ cảnh tác vụ"
+            explanation: "Đúng vì đưa `taskName` và `executionId` vào MDC/structured logging giúp lọc chính xác toàn bộ dòng log thuộc một lần chạy cụ thể khi cùng một Task chạy nhiều lần."
+          - id: B
+            answer: "Toàn bộ mật khẩu DB và giá trị Secret theo launch"
+            explanation: "Sai vì ghi mật khẩu và secret vào log là lỗ hổng bảo mật nghiêm trọng."
+          - id: C
+            answer: "Tên thread đầu tiên của JVM thay cho ID lần chạy"
+            explanation: "Sai vì tên thread như `main` luôn giống hệt nhau giữa mọi lần khởi chạy JVM nên không phân biệt được các lượt thực thi."
+          - id: D
+            answer: "Tên Kubernetes node làm khóa duy nhất của mỗi Task"
+            explanation: "Sai vì một Kubernetes node có thể chạy hàng trăm lần Task khác nhau theo thời gian, không phải khóa định danh cho một lần chạy."
+        correctAnswerId: A
+      - index: 5
+        question: "Để kiểm thử một Task có lỗi giữa chừng, assertion nào nên ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Assert CommandLineRunner tạo bean và không chạy nghiệp vụ"
+            explanation: "Sai vì chỉ kiểm tra tạo bean mà không chạy logic nghiệp vụ sẽ không bao giờ kiểm chứng được hành vi khi xảy ra lỗi giữa chừng."
+          - id: B
+            answer: "Đo thời gian nạp ApplicationContext lúc startup"
+            explanation: "Sai vì thời gian khởi tạo context không kiểm tra được cơ chế ghi nhận lỗi hay ngăn trùng lặp dữ liệu."
+          - id: C
+            answer: "Kiểm tra metadata lỗi và ngăn side effect lặp"
+            explanation: "Đúng vì kiểm thử tình huống lỗi giữa chừng cần xác minh `TaskExecution` ghi nhận đúng `exitCode` khác 0 / `errorMessage`, đồng thời đảm bảo nếu chạy lại thì không phát sinh side effect trùng lặp."
+          - id: D
+            answer: "Xác minh có một dòng log INFO khi Task khởi chạy"
+            explanation: "Sai vì log INFO lúc khởi động không chứng minh được Task xử lý lỗi và phục hồi an toàn."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi kiểm thử phối hợp Task với Batch, cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ số bean TaskRepository bằng số step trong một job"
+            explanation: "Sai vì trong một ứng dụng chỉ có một `TaskRepository` quản lý Task, không có chuyện số lượng bean này bằng số step."
+          - id: B
+            answer: "Tất cả batch step chạy trên cùng một thread Java"
+            explanation: "Sai vì một Batch job hoàn toàn có thể cấu hình step song song hoặc phân vùng đa luồng tùy thiết kế, đây không phải điều kiện kiểm thử phối hợp Task-Batch."
+          - id: C
+            answer: "Đối chiếu trạng thái TaskExecution và Batch JobExecution"
+            explanation: "Đúng vì bài kiểm thử tích hợp Task và Batch cần xác nhận mối liên kết giữa `TaskExecution` và `JobExecution` (qua `TaskExplorer`/`JobExplorer`), cũng như sự nhất quán giữa trạng thái kết thúc của Batch job và exit code của Task."
+          - id: D
+            answer: "CronJob luôn tạo một Pod ngay sau khi Task hoàn thành"
+            explanation: "Sai vì Kubernetes `CronJob` tạo Pod theo lịch biểu cron chứ không tự động kích hoạt ngay sau khi Task vừa xong."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi một Task nhận tín hiệu dừng sớm, mục tiêu shutdown an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hủy các bảng metadata để tránh giữ execution lỗi"
+            explanation: "Sai vì xóa bảng metadata sẽ phá hủy lịch sử vận hành và làm hỏng cơ chế khôi phục."
+          - id: B
+            answer: "Dừng nhận việc mới và ghi checkpoint trước khi thoát"
+            explanation: "Đúng vì khi nhận tín hiệu dừng (`SIGTERM` / graceful shutdown), Task cần ngừng nạp thêm lô/bản ghi mới, hoàn tất hoặc rollback sạch giao dịch đang dở, lưu checkpoint cùng trạng thái `TaskExecution` trước khi thoát."
+          - id: C
+            answer: "Chỉ đóng log exporter trước khi xử lý dữ liệu còn dở"
+            explanation: "Sai vì đóng log exporter quá sớm khiến mất dấu vết chẩn đoán phần dữ liệu đang xử lý dở lúc dừng."
+          - id: D
+            answer: "Đổi exit code về 0 dù dữ liệu đang xử lý dang dở"
+            explanation: "Sai vì trả về exit code `0` khi chưa hoàn thành công việc sẽ đánh lừa hệ thống điều phối rằng tác vụ đã thành công trọn vẹn."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi chạy một Kubernetes CronJob của Task, cách nào giúp giữ cùng phiên bản ứng dụng giữa các lần chạy đã phê duyệt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng image latest để scheduler tự chọn bản vừa xuất hiện"
+            explanation: "Sai vì tag `latest` có thể bị ghi đè bất ngờ giữa các lần pull, làm các lần chạy dùng những phiên bản code khác nhau và khó truy vết sự cố."
+          - id: B
+            answer: "Đổi tên TaskExecution ở mọi lần chạy để chọn code mới"
+            explanation: "Sai vì `TaskExecution` là bản ghi runtime trong DB chứ không quyết định container image nào được Kubernetes kéo về chạy."
+          - id: C
+            answer: "Xóa image cache trên Node mỗi khi lịch Cron được kích hoạt"
+            explanation: "Sai vì xóa cache image chỉ ép node tải lại image từ registry chứ không đảm bảo tính bất biến phiên bản nếu tag bị thay đổi."
+          - id: D
+            answer: "Ghim image tag bất biến hoặc digest theo đợt phát hành"
+            explanation: "Đúng vì chỉ định tag phiên bản cố định bất biến (hoặc SHA256 image digest) trong manifest `CronJob` đảm bảo mọi lần thực thi đều chạy đúng bản build đã kiểm thử và phê duyệt."
+        correctAnswerId: D

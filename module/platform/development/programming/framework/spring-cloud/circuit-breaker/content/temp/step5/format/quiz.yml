@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm Circuit Breaker và vòng đời CLOSED, OPEN, HALF_OPEN"
+    questions:
+      - index: 0
+        question: "Trong hệ thống gọi dịch vụ phụ thuộc, circuit breaker chủ yếu giải quyết rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân phối request tới nhiều instance theo tải CPU"
+            explanation: "Sai vì cân bằng tải phân phối request giữa các instance là nhiệm vụ của LoadBalancer, không phải circuit breaker."
+          - id: "B"
+            answer: "Chặn sớm lời gọi tới dependency lỗi để giảm lan truyền"
+            explanation: "Đúng vì circuit breaker ngắt mạch nhanh (fail fast) khi dịch vụ đích suy giảm hoặc sập, tránh giữ thread chờ lâu gây cạn kiệt tài nguyên và lan truyền lỗi dây chuyền."
+          - id: "C"
+            answer: "Tự khôi phục dữ liệu đã ghi lỗi trong database"
+            explanation: "Sai vì circuit breaker bảo vệ đường gọi mạng ở tầng ứng dụng chứ không sửa hay hoàn tác dữ liệu đã lưu trong cơ sở dữ liệu."
+          - id: "D"
+            answer: "Thực hiện lại request thất bại theo lịch backoff"
+            explanation: "Sai vì việc lặp lại yêu cầu thất bại theo khoảng nghỉ thuộc về mẫu Retry, còn circuit breaker chủ động cắt lời gọi khi ngưỡng lỗi bị vượt qua."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi circuit breaker ở trạng thái CLOSED, điều gì diễn ra với lời gọi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn các lời gọi đến dependency cho tới hết thời gian chờ"
+            explanation: "Sai vì hành vi chặn lời gọi trong khoảng thời gian chờ là đặc trưng của trạng thái OPEN."
+          - id: "B"
+            answer: "Chỉ cho một số lời gọi thử đi qua để đo phục hồi"
+            explanation: "Sai vì giới hạn một số lượng nhỏ lời gọi thăm dò phục hồi là cơ chế của trạng thái HALF_OPEN."
+          - id: "C"
+            answer: "Chuyển mọi lời gọi sang phương án fallback"
+            explanation: "Sai vì ở trạng thái CLOSED (bình thường), mọi request đi qua tới dependency; fallback chỉ chạy nếu lời gọi đó thực sự gặp lỗi hoặc breaker mở."
+          - id: "D"
+            answer: "Cho phép lời gọi đi qua và ghi nhận kết quả để đánh giá"
+            explanation: "Đúng vì khi CLOSED, lưu lượng đi thẳng tới dịch vụ phụ thuộc và mỗi kết quả thành công, lỗi hoặc gọi chậm được ghi vào sliding window để xét điều kiện mở mạch."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi circuit breaker chuyển sang OPEN, hành vi điển hình là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đợi backend hoàn tất mỗi request rồi mới trả lỗi"
+            explanation: "Sai vì mục tiêu của OPEN là trả lỗi ngay lập tức (CallNotPermittedException) chứ không chờ backend."
+          - id: "B"
+            answer: "Cho phép số lời gọi thử bằng số thread hiện tại"
+            explanation: "Sai vì ở trạng thái OPEN không có lời gọi nào được phép đi tới dependency; chỉ đến HALF_OPEN mới cho qua một số cuộc gọi thử cố định."
+          - id: "C"
+            answer: "Xóa mọi kết quả gọi đã lưu trong sliding window"
+            explanation: "Sai vì mục đích chính của OPEN là ngắn mạch yêu cầu để hệ thống đích nghỉ phục hồi; cửa sổ thống kê chỉ được đặt lại khi chuyển đổi trạng thái phù hợp."
+          - id: "D"
+            answer: "Từ chối sớm lời gọi thay vì truy cập dependency"
+            explanation: "Đúng vì trong trạng thái OPEN, circuit breaker chặn ngay mọi lời gọi trước khi chạm tới mạng/dependency (kích hoạt fallback nếu có) trong suốt waitDurationInOpenState."
+        correctAnswerId: "D"
+      - index: 3
+        question: "HALF_OPEN có mục đích chính nào trong vòng đời circuit breaker?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát lại các request đã bị từ chối trong giai đoạn OPEN"
+            explanation: "Sai vì những request đã bị từ chối nhanh ở giai đoạn OPEN không được lưu hàng đợi để phát lại sau này."
+          - id: "B"
+            answer: "Cho ít lời gọi thử để kiểm tra khả năng phục hồi"
+            explanation: "Đúng vì sau khi hết thời gian chờ ở OPEN, HALF_OPEN chỉ mở hé cho một số lượng nhỏ request thăm dò (permittedNumberOfCallsInHalfOpenState) đi qua để đánh giá backend đã khỏe lại chưa."
+          - id: "C"
+            answer: "Giữ trạng thái khóa dependency cho đến khi ứng dụng khởi động lại"
+            explanation: "Sai vì mục đích của HALF_OPEN là kiểm tra khả năng tự phục hồi để đóng mạch lại, không phải khóa cứng tới khi restart."
+          - id: "D"
+            answer: "Chuyển hướng yêu cầu sang đọc dữ liệu từ bộ nhớ đệm dự phòng"
+            explanation: "Sai vì đọc dữ liệu từ cache là chiến lược của fallback chứ không phải định nghĩa của trạng thái HALF_OPEN."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Sau các phép thử trong HALF_OPEN, khi nào breaker phù hợp để đóng lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngay khi nhận được phản hồi đầu tiên bất kể mã lỗi"
+            explanation: "Sai vì phải hoàn tất đủ số cuộc gọi thử và kiểm tra tỷ lệ lỗi/gọi chậm, không đóng bừa ngay khi nhận phản hồi đầu tiên (nhất là khi có mã lỗi)."
+          - id: "B"
+            answer: "Khi số request đồng thời bằng mức tối đa của bulkhead"
+            explanation: "Sai vì ngưỡng đồng thời của bulkhead độc lập với tiêu chí chuyển trạng thái HALF_OPEN sang CLOSED của circuit breaker."
+          - id: "C"
+            answer: "Khi timeout của mọi lời gọi được tăng thêm một lần"
+            explanation: "Sai vì tăng timeout không phải điều kiện đánh giá sự phục hồi để đóng circuit breaker."
+          - id: "D"
+            answer: "Khi kết quả thử đáp ứng ngưỡng thành công đã cấu hình"
+            explanation: "Đúng vì sau khi đủ permittedNumberOfCallsInHalfOpenState, nếu tỷ lệ lỗi và tỷ lệ gọi chậm đều thấp hơn failureRateThreshold và slowCallRateThreshold thì breaker chuyển về CLOSED."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Nếu các lời gọi thử trong HALF_OPEN tiếp tục thất bại vượt ngưỡng, chuyện gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Breaker giữ CLOSED vì đã có request thực thi được"
+            explanation: "Sai vì các cuộc gọi thử trong HALF_OPEN thất bại vượt ngưỡng chứng tỏ backend vẫn chưa hồi phục, không thể đóng mạch về CLOSED."
+          - id: "B"
+            answer: "Breaker chuyển vào một trạng thái retry vô hạn"
+            explanation: "Sai vì vòng đời chuẩn của circuit breaker không có trạng thái retry vô hạn."
+          - id: "C"
+            answer: "Breaker quay lại OPEN để tiếp tục bảo vệ dependency"
+            explanation: "Đúng vì khi tỷ lệ lỗi hoặc gọi chậm của tập mẫu thăm dò vẫn vượt ngưỡng, Resilience4j lập tức chuyển breaker quay về OPEN và bắt đầu chu kỳ chờ mới."
+          - id: "D"
+            answer: "Breaker tự tăng ngưỡng lỗi cho tới khi đạt 100 phần trăm"
+            explanation: "Sai vì failureRateThreshold là cấu hình tĩnh của breaker, không tự động nới lỏng lên 100 phần trăm khi thăm dò thất bại."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Sliding window và ngưỡng chuyển trạng thái trong Resilience4j"
+    questions:
+      - index: 0
+        question: "Count-based sliding window của Resilience4j theo dõi tập dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các lời gọi hoàn tất gần nhất theo số lượng đã đặt"
+            explanation: "Đúng vì COUNT_BASED duy trì một mảng vòng kích thước slidingWindowSize (N) lưu kết quả của N lời gọi vừa hoàn thành gần nhất để tính tỷ lệ lỗi và gọi chậm."
+          - id: "B"
+            answer: "Mọi lời gọi từ khi tiến trình Java được khởi động"
+            explanation: "Sai vì thống kê tích lũy từ lúc khởi động sẽ bị pha loãng bởi dữ liệu quá khứ; sliding window chỉ xét cửa sổ trượt kích thước N gần nhất."
+          - id: "C"
+            answer: "Mọi lời gọi trong số giây do time window quy định"
+            explanation: "Sai vì theo dõi theo khoảng thời gian tính bằng giây là đặc trưng của TIME_BASED sliding window."
+          - id: "D"
+            answer: "Chỉ các request bị từ chối ở trạng thái OPEN"
+            explanation: "Sai vì các lời gọi bị từ chối ở OPEN không chạm tới dependency nên không được tính vào cửa sổ thống kê thành công/thất bại."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Time-based sliding window trong Resilience4j hoạt động theo nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ cố định N lời gọi cuối bất kể thời điểm thực thi"
+            explanation: "Sai vì giữ đúng N lời gọi gần nhất không phụ thuộc thời gian là nguyên lý của COUNT_BASED sliding window."
+          - id: "B"
+            answer: "Tính thống kê các lời gọi trong khoảng thời gian gần đây"
+            explanation: "Đúng vì TIME_BASED gom số liệu vào các bucket từng giây trong slidingWindowSize giây gần nhất để phản ánh sức khỏe hiện tại theo thời gian."
+          - id: "C"
+            answer: "Tính số thread bị bận trong khoảng thời gian timeout"
+            explanation: "Sai vì số thread bận là cơ chế giới hạn tài nguyên của bulkhead, không phải phép thống kê của time-based sliding window."
+          - id: "D"
+            answer: "Đếm số lượt chuyển OPEN sang HALF_OPEN mỗi phút"
+            explanation: "Sai vì time-based sliding window thống kê kết quả các lời gọi tới dependency ở trạng thái CLOSED, không đếm số lần chuyển trạng thái."
+        correctAnswerId: "B"
+      - index: 2
+        question: "minimumNumberOfCalls có ý nghĩa gì đối với failure-rate threshold?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tính điều kiện mở khi đủ số lời gọi tối thiểu"
+            explanation: "Đúng vì tham số này ngăn breaker mở quá sớm khi mẫu còn quá nhỏ (ví dụ mới có 1 hoặc 2 request lỗi đầu tiên thì failure rate đã là 100%)."
+          - id: "B"
+            answer: "Giới hạn tối đa số request được gọi ở trạng thái CLOSED"
+            explanation: "Sai vì ở trạng thái CLOSED, breaker không giới hạn số lượng request tối đa đi qua như cách minimumNumberOfCalls kiểm soát ngưỡng lấy mẫu."
+          - id: "C"
+            answer: "Đặt số request thử khi breaker đang ở trạng thái HALF_OPEN"
+            explanation: "Sai vì số cuộc gọi thăm dò trong HALF_OPEN được điều chỉnh bởi permittedNumberOfCallsInHalfOpenState."
+          - id: "D"
+            answer: "Chọn số lần retry cho mỗi lời gọi thất bại"
+            explanation: "Sai vì số lần thử lại thuộc cấu hình maxAttempts của module Retry chứ không thuộc minimumNumberOfCalls của CircuitBreaker."
+        correctAnswerId: "A"
+      - index: 3
+        question: "failureRateThreshold trong Resilience4j thường biểu diễn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số mili giây tối đa mà mỗi lời gọi được phép chạy"
+            explanation: "Sai vì giới hạn thời gian chạy tối đa của một lời gọi thuộc về timeoutDuration (TimeLimiter) hoặc slowCallDurationThreshold."
+          - id: "B"
+            answer: "Số lời gọi thử được cho qua khi chuyển HALF_OPEN"
+            explanation: "Sai vì thông số giới hạn cuộc gọi thử ở HALF_OPEN là permittedNumberOfCallsInHalfOpenState."
+          - id: "C"
+            answer: "Phần trăm lời gọi lỗi dùng để quyết định mở breaker"
+            explanation: "Đúng vì failureRateThreshold là ngưỡng phần trăm (từ 0 đến 100, mặc định 50%) — khi tỷ lệ lỗi trong sliding window đạt hoặc vượt mức này (và đủ minimumNumberOfCalls), breaker sẽ chuyển OPEN."
+          - id: "D"
+            answer: "Tổng số request cần lưu trong bộ đệm fallback"
+            explanation: "Sai vì fallback chạy trực tiếp khi có lỗi, không lưu danh sách request trong bộ đệm theo failureRateThreshold."
+        correctAnswerId: "C"
+      - index: 4
+        question: "slowCallRateThreshold phục vụ mục đích gì khi bảo vệ dịch vụ chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mở breaker khi tỷ lệ lời gọi chậm vượt ngưỡng cấu hình"
+            explanation: "Đúng vì ngay cả khi backend không trả exception mà chỉ treo/chậm kéo dài, nếu tỷ lệ cuộc gọi chậm vượt slowCallRateThreshold thì breaker vẫn mở mạch để bảo vệ thread pool."
+          - id: "B"
+            answer: "Hủy ngay mọi request có độ trễ vượt giá trị timeout"
+            explanation: "Sai vì slowCallRateThreshold chỉ đánh giá thống kê trên các cuộc gọi đã hoàn tất để mở breaker, không chủ động ngắt cuộc gọi đang chạy như TimeLimiter."
+          - id: "C"
+            answer: "Tăng số worker xử lý để giảm số lời gọi đang chờ"
+            explanation: "Sai vì tham số này kích hoạt ngắt mạch bảo vệ chứ không tự mở rộng thread pool."
+          - id: "D"
+            answer: "Chỉ ghi các lời gọi trả exception vào sliding window"
+            explanation: "Sai vì slowCallRateThreshold theo dõi các lời gọi kéo dài quá slowCallDurationThreshold kể cả khi chúng trả về thành công."
+        correctAnswerId: "A"
+      - index: 5
+        question: "slowCallDurationThreshold xác định điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số giây cần đợi ở OPEN trước khi thử HALF_OPEN"
+            explanation: "Sai vì thời gian giữ trạng thái OPEN được điều khiển bởi waitDurationInOpenState."
+          - id: "B"
+            answer: "Thời gian vượt quá thì một lời gọi được phân loại là chậm"
+            explanation: "Đúng vì bất kỳ lời gọi nào có thời gian thực thi lớn hơn slowCallDurationThreshold đều bị đánh dấu là slow call để đóng góp vào slowCallRateThreshold."
+          - id: "C"
+            answer: "Thời gian tối đa cho phép của một vòng retry backoff"
+            explanation: "Sai vì lịch backoff của Retry cấu hình qua waitDuration và intervalFunction bên module Retry."
+          - id: "D"
+            answer: "Khoảng thời gian lấy mẫu cho count-based sliding window"
+            explanation: "Sai vì count-based sliding window hoạt động theo số lượng lời gọi hoàn tất chứ không lấy mẫu theo khoảng thời gian."
+        correctAnswerId: "B"
+      - index: 6
+        question: "waitDurationInOpenState thường điều chỉnh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số request tối đa được phép vào cùng một time window"
+            explanation: "Sai vì tham số này là khoảng thời gian (Duration), không phải số lượng request tối đa trong cửa sổ trượt."
+          - id: "B"
+            answer: "Thời gian ngủ giữa các lần retry của cùng request"
+            explanation: "Sai vì thời gian nghỉ giữa các lần thử lại thuộc cấu hình của Retry (waitDuration), không phải trạng thái OPEN của CircuitBreaker."
+          - id: "C"
+            answer: "Khoảng trễ bắt buộc trước mỗi lượt gọi ở CLOSED"
+            explanation: "Sai vì ở trạng thái CLOSED, request được thực thi ngay mà không bị trễ thêm bởi waitDurationInOpenState."
+          - id: "D"
+            answer: "Khoảng chờ ở OPEN trước khi được phép thăm dò lại"
+            explanation: "Đúng vì waitDurationInOpenState quy định thời lượng breaker giữ trạng thái OPEN (chặn mọi request) trước khi có thể chuyển sang HALF_OPEN để thử lại."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi không bật automatic transition từ OPEN sang HALF_OPEN, cơ chế nào thường kích hoạt thử lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi lời gọi bị từ chối sẽ tự chạy lại từ bộ nhớ"
+            explanation: "Sai vì các lời gọi đã bị từ chối khi OPEN trả lỗi/fallback ngay, không được tự chạy lại."
+          - id: "B"
+            answer: "Bộ đếm retry tự đặt lại trạng thái vào CLOSED"
+            explanation: "Sai vì breaker phải đi qua bước thăm dò HALF_OPEN trước khi đóng về CLOSED, không tự nhảy thẳng từ OPEN sang CLOSED nhờ retry."
+          - id: "C"
+            answer: "Lời gọi tiếp theo sau khi thời gian OPEN đã hết"
+            explanation: "Đúng vì mặc định automaticTransitionFromOpenToHalfOpenEnabled=false: breaker kiểm tra đồng hồ một cách lười (lazy) và chỉ chuyển sang HALF_OPEN khi có request mới đến sau lúc waitDurationInOpenState đã trôi qua."
+          - id: "D"
+            answer: "Timer của HTTP client tự đổi breaker thành HALF_OPEN"
+            explanation: "Sai vì HTTP client không quản lý hay can thiệp vào state machine của Resilience4j."
+        correctAnswerId: "C"
+      - index: 8
+        question: "permittedNumberOfCallsInHalfOpenState liên quan trực tiếp tới điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn số lời gọi thử được cho qua trong HALF_OPEN"
+            explanation: "Đúng vì tham số này định nghĩa đúng số lượng cuộc gọi thăm dò được phép đi tới dependency khi breaker ở trạng thái HALF_OPEN trước khi tính toán tỷ lệ để chuyển về CLOSED hoặc quay lại OPEN."
+          - id: "B"
+            answer: "Số lượng lỗi bị bỏ qua khi breaker đang ở CLOSED"
+            explanation: "Sai vì ở CLOSED, ngưỡng lỗi được xét bằng tỷ lệ failureRateThreshold kết hợp minimumNumberOfCalls chứ không dùng tham số này."
+          - id: "C"
+            answer: "Số bản ghi được lưu trong count-based sliding window"
+            explanation: "Sai vì kích thước cửa sổ trượt ở CLOSED được cấu hình bằng slidingWindowSize."
+          - id: "D"
+            answer: "Số thread dành riêng cho fallback khi service lỗi"
+            explanation: "Sai vì permittedNumberOfCallsInHalfOpenState chỉ giới hạn số lượt gọi thử nghiệm qua mạch, không cấp phát thread cho fallback."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Phân loại ngoại lệ và thiết kế Fallback"
+    questions:
+      - index: 0
+        question: "Khi một exception được cấu hình là recorded failure, nó tác động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bị bỏ qua hoàn toàn khỏi thống kê thành công và thất bại"
+            explanation: "Sai vì bỏ qua khỏi cả hai thống kê là hành vi của ignoreExceptions, ngược lại với recordExceptions."
+          - id: "B"
+            answer: "Được tính vào thống kê thất bại của các lời gọi được phép"
+            explanation: "Đúng vì mọi ngoại lệ khớp recordExceptions (hoặc predicate recordException) sẽ được ghi nhận là một lần thất bại trong sliding window, làm tăng failure rate của breaker."
+          - id: "C"
+            answer: "Luôn được tự retry dù chưa cấu hình cơ chế retry"
+            explanation: "Sai vì CircuitBreaker không tự động thực hiện retry nếu không phối hợp thêm module/decorator Retry."
+          - id: "D"
+            answer: "Làm breaker chuyển trực tiếp sang trạng thái DISABLED"
+            explanation: "Sai vì DISABLED là trạng thái tắt thủ công (bỏ qua bảo vệ), không tự động kích hoạt khi gặp exception lỗi."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi cấu hình ignoreExceptions trong Resilience4j, exception phù hợp sẽ được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Được tính như một thành công để kéo giảm failure rate"
+            explanation: "Sai vì Resilience4j không tính ngoại lệ bị bỏ qua là thành công; nó loại hoàn toàn cuộc gọi đó khỏi bộ đếm mẫu."
+          - id: "B"
+            answer: "Được tính như một failure nhưng không ghi vào log"
+            explanation: "Sai vì ignoreExceptions không ghi nhận là failure vào sliding window (nó vẫn ném ngoại lệ ra caller như bình thường nếu không bắt lại)."
+          - id: "C"
+            answer: "Tự làm breaker mở mà không xét minimumNumberOfCalls"
+            explanation: "Sai vì ignoreExceptions ngăn không cho ngoại lệ đó góp phần kích hoạt mở mạch."
+          - id: "D"
+            answer: "Không tính vào số call thành công hay thất bại"
+            explanation: "Đúng vì khi gặp ngoại lệ thuộc ignoreExceptions (ví dụ lỗi nghiệp vụ 400/404), cuộc gọi không bị tính là failure và cũng không tính là success trong thống kê của circuit breaker."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với HTTP 4xx do dữ liệu đầu vào của client không hợp lệ, cách phân loại nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn tính là dependency failure để tăng bảo vệ"
+            explanation: "Sai vì nếu nhiều client gửi request sai dữ liệu 400/404, tính là lỗi phụ thuộc sẽ khiến breaker mở oan và chặn cả các request hợp lệ của người dùng khác."
+          - id: "B"
+            answer: "Tự thay response 4xx thành 503 qua fallback"
+            explanation: "Sai vì che giấu lỗi validation 4xx thành 503 gây hiểu nhầm rằng hệ thống backend đang bảo trì hoặc quá tải."
+          - id: "C"
+            answer: "Bật retry không giới hạn trước khi kiểm tra input"
+            explanation: "Sai vì lỗi dữ liệu đầu vào không hợp lệ (4xx) là lỗi tất định, có retry cũng vẫn thất bại và còn làm lãng phí tài nguyên."
+          - id: "D"
+            answer: "Tránh tính lỗi validation của caller là lỗi phụ thuộc"
+            explanation: "Đúng vì lỗi 4xx từ dữ liệu người gọi sai không phản ánh sự cố sức khỏe của dịch vụ đích, nên đưa vào ignoreExceptions (khác với 5xx hoặc timeout vốn là lỗi dependency)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong Resilience4j, CallNotPermittedException thường báo hiệu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lời gọi đã vượt thời gian chờ của TimeLimiter"
+            explanation: "Sai vì khi vượt thời gian chờ của TimeLimiter, ngoại lệ phát sinh là TimeoutException."
+          - id: "B"
+            answer: "Lời gọi không được tìm thấy trong Service Registry"
+            explanation: "Sai vì lỗi không tìm thấy instance trong Service Registry thuộc về client discovery/LoadBalancer chứ không phải CallNotPermittedException."
+          - id: "C"
+            answer: "Circuit breaker chặn lời gọi trước khi chạy dependency"
+            explanation: "Đúng vì khi breaker đang ở OPEN (hoặc đã dùng hết số lượt cho phép ở HALF_OPEN), Resilience4j từ chối ngay lời gọi và ném CallNotPermittedException."
+          - id: "D"
+            answer: "Lời gọi bị từ chối bởi bộ parse của HTTP client"
+            explanation: "Sai vì lỗi giải mã phản hồi thuộc về tầng serialization/HTTP client sau khi đã nhận response, còn CallNotPermittedException xảy ra trước khi gọi mạng."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Fallback trong lời gọi có circuit breaker nên được hiểu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một cơ chế tự động ghi lại request để retry về sau"
+            explanation: "Sai vì lưu hàng đợi để xử lý lại sau là mô hình queue/outbox/retry bất đồng bộ, không phải khái niệm chung của fallback."
+          - id: "B"
+            answer: "Một cách khôi phục database transaction đã rollback"
+            explanation: "Sai vì fallback trả về phương án thay thế ở tầng gọi dịch vụ chứ không phục hồi dữ liệu transaction database đã hủy."
+          - id: "C"
+            answer: "Phương án xử lý thay thế khi dependency gặp lỗi"
+            explanation: "Đúng vì fallback là lộ trình dự phòng (như trả dữ liệu mặc định, dữ liệu cache cũ chấp nhận được hoặc báo lỗi thân thiện giảm cấp) khi lời gọi chính thất bại hoặc bị breaker chặn."
+          - id: "D"
+            answer: "Một thuật toán cân bằng tải giữa các instance backend"
+            explanation: "Sai vì điều phối giữa các instance khỏe mạnh thuộc về LoadBalancer, còn fallback chạy khi việc gọi gặp sự cố."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Fallback gọi lại chính dependency đang lỗi có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm failure-rate threshold được tính theo sliding window mới"
+            explanation: "Sai vì việc fallback tự gọi lại backend không tạo mới cấu hình sliding window của breaker."
+          - id: "B"
+            answer: "Tiếp tục gây tải và làm mất hiệu quả bảo vệ của breaker"
+            explanation: "Đúng vì mục đích của circuit breaker là giảm áp lực lên dịch vụ đích đang ốm; nếu fallback lại tiếp tục gọi vào chính dịch vụ đó thì tải vẫn dồn sang và khiến hệ thống sập nặng hơn."
+          - id: "C"
+            answer: "Tự đưa breaker trở về CLOSED sau mỗi yêu cầu thất bại"
+            explanation: "Sai vì lời gọi trong fallback nếu không đi qua breaker hoặc thất bại sẽ không thể làm breaker chuyển về CLOSED."
+          - id: "D"
+            answer: "Làm các call bị từ chối trở thành call thành công"
+            explanation: "Sai vì việc chuyển sang fallback là xử lý giảm cấp cho caller, không biến một lời gọi bị chặn lúc OPEN thành kết quả thành công của backend trong thống kê."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Phối hợp Timeout, TimeLimiter, Bulkhead và Retry"
+    questions:
+      - index: 0
+        question: "Vì sao circuit breaker không thay thế timeout của HTTP client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Breaker luôn chủ động hủy socket khi request vượt SLA"
+            explanation: "Sai vì bản thân CircuitBreaker chỉ theo dõi thời gian hoàn thành sau khi lời gọi kết thúc (hoặc ném lỗi), không tự đóng kết nối TCP/socket đang treo."
+          - id: "B"
+            answer: "Timeout chỉ áp dụng cho cache chứ không áp dụng HTTP"
+            explanation: "Sai vì mọi lời gọi mạng qua HTTP client đều bắt buộc cần connect timeout và read/response timeout để tránh treo vô hạn."
+          - id: "C"
+            answer: "Breaker không tự ngắt các HTTP request đang treo"
+            explanation: "Đúng vì khi ở trạng thái CLOSED, nếu HTTP client không có timeout và kết nối bị treo vô thời hạn, thread sẽ bị giữ kẹt mãi mãi mà breaker chưa kịp nhận kết quả kết thúc để mở mạch."
+          - id: "D"
+            answer: "Khi có breaker, dependency không còn cần giới hạn thời gian"
+            explanation: "Sai vì timeout và circuit breaker bổ trợ cho nhau: timeout giúp giải phóng thread bị treo kịp thời và cung cấp tín hiệu lỗi cho breaker."
+        correctAnswerId: "C"
+      - index: 1
+        question: "TimeLimiter trong bộ công cụ resilience chủ yếu giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn số lời gọi đồng thời được phép tới dependency"
+            explanation: "Sai vì giới hạn số lượng thực thi đồng thời là chức năng của Bulkhead."
+          - id: "B"
+            answer: "Đếm tỷ lệ lỗi qua cửa sổ N request gần nhất"
+            explanation: "Sai vì đếm tỷ lệ lỗi theo cửa sổ trượt là nhiệm vụ của CircuitBreaker."
+          - id: "C"
+            answer: "Giới hạn thời gian chờ kết quả của tác vụ bất đồng bộ"
+            explanation: "Đúng vì TimeLimiter đặt ngưỡng timeoutDuration cho Future/CompletionStage hoặc Publisher bất đồng bộ, giúp hủy chờ và trả TimeoutException nếu quá hạn."
+          - id: "D"
+            answer: "Định tuyến mọi request tới một backend dự phòng"
+            explanation: "Sai vì TimeLimiter chỉ áp đặt giới hạn thời gian chờ, không đảm nhận việc định tuyến sang backend khác."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Bulkhead khác circuit breaker chủ yếu ở khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bulkhead phân loại lỗi bằng sliding window, breaker đếm thread"
+            explanation: "Sai vì nhận định bị đảo ngược: chính circuit breaker mới dùng sliding window theo dõi lỗi/gọi chậm, còn bulkhead giới hạn số lượng đồng thời."
+          - id: "B"
+            answer: "Bulkhead giới hạn tài nguyên đồng thời, breaker chặn theo sức khỏe"
+            explanation: "Đúng vì bulkhead cô lập khoang chứa bằng cách giới hạn số lời gọi đồng thời (tránh một dependency chậm nuốt hết toàn bộ thread server), còn circuit breaker đóng/mở dựa trên tỷ lệ lỗi hoặc độ chậm."
+          - id: "C"
+            answer: "Bulkhead chỉ tạo fallback, breaker chỉ điều phối thread pool"
+            explanation: "Sai vì cả hai đều có thể kết hợp với fallback, và thread-pool bulkhead mới quản lý executor riêng chứ không phải breaker."
+          - id: "D"
+            answer: "Bulkhead chỉ áp dụng lúc OPEN, breaker chỉ áp dụng lúc CLOSED"
+            explanation: "Sai vì bulkhead kiểm soát mọi lượt gọi đi vào tài nguyên ngay cả khi hệ thống bình thường (CLOSED)."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Semaphore bulkhead thường áp dụng cách kiểm soát nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một thread pool mới cho mỗi request được nhận"
+            explanation: "Sai vì tạo thread pool mới cho mỗi request sẽ gây bùng nổ bộ nhớ và semaphore bulkhead không tạo thread pool."
+          - id: "B"
+            answer: "Tính tỷ lệ lỗi dựa trên số request đã kết thúc"
+            explanation: "Sai vì tính tỷ lệ lỗi là cơ chế của CircuitBreaker, không phải SemaphoreBulkhead."
+          - id: "C"
+            answer: "Đợi đúng thời gian OPEN trước khi cấp permit"
+            explanation: "Sai vì semaphore bulkhead chờ tối đa maxWaitDuration để lấy permit nếu đang đầy rồi từ chối (BulkheadFullException), không liên quan đến thời gian OPEN."
+          - id: "D"
+            answer: "Giới hạn số lời gọi thực thi đồng thời bằng permit"
+            explanation: "Đúng vì SemaphoreBulkhead sử dụng giấy phép (maxConcurrentCalls) chạy trực tiếp trên thread gọi (và cũng phù hợp với mô hình reactive), từ chối khi vượt quá số permit khả dụng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Thread-pool bulkhead khác semaphore bulkhead ở điểm điển hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cách ly tác vụ bằng executor và hàng đợi riêng"
+            explanation: "Đúng vì FixedThreadPoolBulkhead đẩy tác vụ (thường qua CompletableFuture) sang một thread pool tách biệt có kích thước cố định và hàng đợi riêng, cô lập hoàn toàn với thread gọi của web server."
+          - id: "B"
+            answer: "Chỉ dùng permit trên thread hiện tại của caller"
+            explanation: "Sai vì thực thi trực tiếp trên thread của caller với permit là cơ chế của semaphore bulkhead."
+          - id: "C"
+            answer: "Thay sliding window bằng số thread có sẵn"
+            explanation: "Sai vì bulkhead không thay thế cơ chế sliding window của circuit breaker."
+          - id: "D"
+            answer: "Chỉ chạy khi đã cấu hình một breaker HALF_OPEN"
+            explanation: "Sai vì thread-pool bulkhead hoạt động độc lập và bảo vệ mọi lời gọi ngay từ trạng thái bình thường."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Nếu dependency bị nghẽn vì quá nhiều lời gọi đồng thời, lựa chọn nào trực tiếp giới hạn tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt bulkhead để giới hạn concurrency tới backend"
+            explanation: "Đúng vì bulkhead khống chế trực tiếp số lượng request được phép thực thi song song tới backend tại một thời điểm (thêm RateLimiter nếu cần giới hạn theo giây)."
+          - id: "B"
+            answer: "Tăng failureRateThreshold lên mức cao hơn hiện tại"
+            explanation: "Sai vì nâng failureRateThreshold khiến breaker khó mở hơn, càng cho nhiều request tràn xuống backend đang nghẽn."
+          - id: "C"
+            answer: "Dùng timeout dài hơn để giữ thêm request đang chờ"
+            explanation: "Sai vì tăng timeout làm giữ kết nối và thread lâu hơn, khiến tình trạng nghẽn đồng thời trầm trọng thêm."
+          - id: "D"
+            answer: "Thêm cache vào kết quả retry để tránh metric đếm trùng"
+            explanation: "Sai vì việc cache không liên quan đến kiểm soát trực tiếp số lượng kết nối đồng thời tới backend."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Vì sao retry vô hạn có thể làm sự cố downstream nghiêm trọng hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm circuit breaker quên mọi kết quả lỗi đã ghi nhận"
+            explanation: "Sai vì retry không xóa bộ đếm lỗi của circuit breaker; ngược lại có thể đẩy lưu lượng lỗi tăng vọt."
+          - id: "B"
+            answer: "Retry có thể nhân tải và làm cạn connection downstream"
+            explanation: "Đúng vì mỗi request lỗi lại sinh ra nhiều request lặp lại liên tục (retry storm), nhân gấp nhiều lần lưu lượng đánh vào dịch vụ vốn đang quá tải và giữ cạn connection pool."
+          - id: "C"
+            answer: "Biến các exception network thành kết quả HTTP thành công"
+            explanation: "Sai vì retry không tự biến đổi một lỗi mạng thực sự thành thành công nếu dịch vụ đích vẫn đang hỏng."
+          - id: "D"
+            answer: "Tự tăng thời gian chờ OPEN sau mỗi lần service hồi phục"
+            explanation: "Sai vì retry không điều chỉnh tham số waitDurationInOpenState của circuit breaker."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Kết hợp retry và circuit breaker cần cân nhắc yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry và breaker luôn cùng đếm một request như nhau"
+            explanation: "Sai vì tùy thứ tự lồng nhau mà breaker sẽ thấy từng lần thử riêng lẻ hay chỉ thấy kết quả cuối cùng sau khi retry xong."
+          - id: "B"
+            answer: "Khi có retry thì breaker tự bỏ qua mọi failure rate"
+            explanation: "Sai vì breaker vẫn tính toán failure rate bình thường dựa trên kết quả nhận được từ chuỗi gọi."
+          - id: "C"
+            answer: "Thứ tự wrapper tác động số attempt được breaker tính"
+            explanation: "Đúng vì mặc định trong Resilience4j/Spring Cloud, nếu Retry bọc ngoài CircuitBreaker thì mỗi lần retry đi qua breaker được tính là một call riêng (và dừng nếu breaker mở); còn nếu CircuitBreaker bọc ngoài Retry thì cả chuỗi retry chỉ tính như một lần gọi vào breaker."
+          - id: "D"
+            answer: "Thứ tự chỉ ảnh hưởng tên metric chứ không ảnh hưởng hành vi"
+            explanation: "Sai vì thứ tự lồng quyết định trực tiếp lúc nào breaker mở, liệu retry có tiếp tục chạy khi breaker đã OPEN hay không và trải nghiệm fallback."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Với thao tác ghi có thể được retry sau timeout, thiết kế nào giúp tránh tạo đơn trùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo idempotency key mới ở từng lần retry để dễ truy vết"
+            explanation: "Sai vì đổi khóa mới ở mỗi lần retry khiến server đích tưởng đó là các giao dịch hoàn toàn khác nhau và tạo nhiều đơn trùng lặp."
+          - id: "B"
+            answer: "Tăng sliding window size để database tự loại trùng"
+            explanation: "Sai vì sliding window là cấu trúc thống kê trong bộ nhớ của circuit breaker, không liên quan đến kiểm tra trùng lặp giao dịch trong database."
+          - id: "C"
+            answer: "Giữ cùng idempotency key khi retry một yêu cầu ghi"
+            explanation: "Đúng vì khi request đầu bị timeout nhưng server đích thực chất đã xử lý xong, việc gửi lại kèm đúng idempotency key ban đầu giúp server nhận diện và trả về kết quả cũ thay vì tạo đơn mới."
+          - id: "D"
+            answer: "Giảm slow-call threshold để tự rollback yêu cầu"
+            explanation: "Sai vì slowCallDurationThreshold chỉ phân loại độ chậm phía client, không có khả năng hoàn tác tác vụ ghi đã chạy ở backend."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Tích hợp Spring Cloud Circuit Breaker và lập trình Reactive"
+    questions:
+      - index: 0
+        question: "Trong Spring Cloud Circuit Breaker, CircuitBreakerFactory thường có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo repository lưu các bản ghi metric từ Actuator"
+            explanation: "Sai vì việc thu thập và xuất metric là vai trò của Micrometer và Spring Boot Actuator, không phải CircuitBreakerFactory."
+          - id: "B"
+            answer: "Thay thế HTTP client của mọi microservice khi startup"
+            explanation: "Sai vì CircuitBreakerFactory tạo lớp trừu tượng bọc quanh lời gọi tới dịch vụ dùng WebClient, RestClient hay Feign chứ không thay thế HTTP client."
+          - id: "C"
+            answer: "Tự phát hiện các controller cần chạy fallback"
+            explanation: "Sai vì lập trình viên chủ động tạo instance breaker theo ID và gọi run(supplier, fallback) tại điểm gọi dịch vụ phụ thuộc."
+          - id: "D"
+            answer: "Tạo breaker theo tên để bao quanh lời gọi dịch vụ"
+            explanation: "Đúng vì CircuitBreakerFactory.create(id) cung cấp API trừu tượng (độc lập nhà cung cấp như Resilience4j) giúp tạo breaker theo tên và thực thi lời gọi kèm hàm fallback."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi tích hợp Spring Cloud Circuit Breaker với Resilience4j, việc đặt tên instance giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự sinh retry policy chỉ từ tên class Java"
+            explanation: "Sai vì tên instance breaker không tự sinh ra chính sách retry cho lớp Java."
+          - id: "B"
+            answer: "Gắn cấu hình và số liệu theo dependency hoặc nhóm gọi"
+            explanation: "Đúng vì mỗi dependency khác nhau (ví dụ payment-service và inventory-service) cần ngưỡng lỗi, timeout, cửa sổ trượt riêng qua cấu hình theo tên instance và tách bạch metric/trạng thái để không làm hỏng chéo."
+          - id: "C"
+            answer: "Gộp mọi backend thành một breaker không phân biệt"
+            explanation: "Sai vì dùng chung một breaker cho mọi dịch vụ sẽ khiến một dịch vụ ít quan trọng bị lỗi làm ngắt luôn các dịch vụ cốt lõi khác."
+          - id: "D"
+            answer: "Bỏ qua hoàn toàn các condition từ ứng dụng Spring Boot"
+            explanation: "Sai vì tên instance là khóa tra cứu cấu hình trong Spring Environment/Customizer, không tắt các cơ chế auto-configuration condition."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Spring Cloud, một lời gọi qua breaker được gắn fallback ở đâu là hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong phần cấu hình retry mặc định áp dụng cho mọi bean"
+            explanation: "Sai vì cấu hình retry trong file properties không định nghĩa hàm xử lý nghiệp vụ fallback riêng cho từng lời gọi."
+          - id: "B"
+            answer: "Trong cấu hình timeout của HTTP client không kèm callback"
+            explanation: "Sai vì cấu hình timeout của HTTP client chỉ đặt thời hạn kết nối/đọc, không cung cấp logic trả về thay thế."
+          - id: "C"
+            answer: "Trong các tag metric được gửi tới exporter Prometheus"
+            explanation: "Sai vì tag metric chỉ phục vụ gắn nhãn giám sát, không chạy logic dự phòng lúc runtime."
+          - id: "D"
+            answer: "Trong logic chạy qua breaker với handler nhận lỗi tương ứng"
+            explanation: "Đúng vì phương thức run(supplier, throwable -> ...) trên CircuitBreaker (hoặc fallbackFactory trong OpenFeign/Spring Cloud) nhận Throwable nguyên nhân (bao gồm CallNotPermittedException khi OPEN) để trả phương án dự phòng phù hợp."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi API trả về Mono từ một lời gọi phụ thuộc, tích hợp reactive breaker cần giữ nguyên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sự bất đồng bộ và cơ chế subscribe của publisher"
+            explanation: "Đúng vì dùng ReactiveCircuitBreaker (tạo từ ReactiveCircuitBreakerFactory) với .run(mono, fallback) sẽ gắn operator reactive bao quanh Mono/Flux mà không chặn luồng và chỉ kích hoạt khi có subscriber."
+          - id: "B"
+            answer: "Việc block thread cho đến khi mọi span được export"
+            explanation: "Sai vì gọi block() sẽ phá vỡ mô hình lập trình bất đồng bộ non-blocking của WebFlux/Reactor."
+          - id: "C"
+            answer: "Việc khởi tạo một subscription ngay lúc tạo bean"
+            explanation: "Sai vì các luồng xử lý request phải chạy lười (lazy) theo từng HTTP request khi WebFlux subscribe chứ không chạy sớm lúc khởi tạo bean."
+          - id: "D"
+            answer: "Việc chặn onError để luôn hoàn tất thành onComplete"
+            explanation: "Sai vì nếu nuốt mọi tín hiệu onError trước khi breaker thấy được thì circuit breaker sẽ không thể ghi nhận lỗi để tính failure rate."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao nên bọc công việc phụ thuộc bằng Mono.defer khi cần trì hoãn side effect?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để lời gọi chạy ngay trong constructor của controller"
+            explanation: "Sai vì chạy tác vụ mạng trong constructor là phản mẫu; Mono.defer có tác dụng ngược lại là trì hoãn thực thi tới lúc subscribe."
+          - id: "B"
+            answer: "Để circuit breaker tự tạo một thread riêng cho Mono"
+            explanation: "Sai vì Mono.defer chỉ trì hoãn việc gọi supplier tạo Mono cho từng lần subscribe chứ không tự chuyển đổi scheduler hay tạo thread riêng."
+          - id: "C"
+            answer: "Để mọi lần subscribe cùng dùng một HTTP response cũ"
+            explanation: "Sai vì Mono.defer thực thi mới supplier cho mỗi subscription độc lập, ngược lại với việc cache hay chia sẻ một kết quả cũ."
+          - id: "D"
+            answer: "Để thao tác thực sự bắt đầu khi subscriber đăng ký"
+            explanation: "Đúng vì nếu có mã imperative hoặc side effect tạo trước khi trả Mono, bọc trong Mono.defer đảm bảo công việc chỉ thực thi khi breaker thực sự cho phép subscribe (không chạy thừa khi breaker đang OPEN hoặc khi retry)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong reactive pipeline, onErrorResume có vai trò phù hợp nào khi dùng fallback?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc circuit breaker chuyển OPEN ngay sau lỗi đầu"
+            explanation: "Sai vì onErrorResume chỉ xử lý tín hiệu lỗi ở tầng Reactor để đổi luồng thay thế, không ép trạng thái breaker chuyển OPEN."
+          - id: "B"
+            answer: "Tạo một TimeLimiter mới ở mọi phần tử dữ liệu"
+            explanation: "Sai vì onErrorResume là operator xử lý lỗi của Reactor, không khởi tạo TimeLimiter trên từng phần tử."
+          - id: "C"
+            answer: "Chọn publisher dự phòng theo loại lỗi được nhận"
+            explanation: "Đúng vì onErrorResume (hoặc tham số fallback Function<Throwable, Mono<T>> của ReactiveCircuitBreaker.run) cho phép kiểm tra loại Throwable (như CallNotPermittedException hay lỗi tạm thời) để trả về Mono/Flux dự phòng tương ứng."
+          - id: "D"
+            answer: "Tự gửi lại tất cả request HTTP đã bị hủy"
+            explanation: "Sai vì phát lại sau khi bị hủy là không tự động trong onErrorResume; nó chỉ bắt tín hiệu onError đi qua chuỗi."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Dùng block() trong đường xử lý WebFlux đang chạy event loop có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm ReactiveCircuitBreakerFactory tự bỏ qua cấu hình tên"
+            explanation: "Sai vì gọi block() không làm mất hay bỏ qua khóa cấu hình tên của factory."
+          - id: "B"
+            answer: "Block chiếm event-loop thread và giảm concurrency"
+            explanation: "Đúng vì Netty event loop chỉ có rất ít thread; gọi block() giữ chặt event-loop thread chờ I/O hoặc timeout, làm nghẽn toàn bộ request khác (và Reactor có thể ném lỗi BlockHound/IllegalStateException trên non-blocking thread)."
+          - id: "C"
+            answer: "Tăng số lần timeout khi request được xử lý trong executor"
+            explanation: "Sai vì event-loop thread bị giữ sẽ không chuyển tác vụ qua executor mà gây kẹt ngay trên luồng sự kiện."
+          - id: "D"
+            answer: "Làm Retry tự chuyển thành SemaphoreBulkhead"
+            explanation: "Sai vì block() không làm thay đổi kiểu decorator resilience từ Retry sang SemaphoreBulkhead."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Trong reactive request bị timeout, điều nào cần được kiểm chứng khi retry?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi lời gọi phía server chắc chắn đã rollback transaction"
+            explanation: "Sai vì hủy subscription phía client (cancel) không đảm bảo server đích kịp dừng xử lý hay đã rollback giao dịch đang chạy."
+          - id: "B"
+            answer: "Publisher tự xóa side effect khi nhận tín hiệu cancel"
+            explanation: "Sai vì tín hiệu cancel trong Reactive Streams chỉ dừng phát tín hiệu tiếp theo chứ không tự hoàn tác các thay đổi dữ liệu đã được gửi đi."
+          - id: "C"
+            answer: "Tác vụ cũ có thể còn side effect dù subscriber đã hủy"
+            explanation: "Đúng vì khi timeout phía client hủy subscription trước lúc nhận phản hồi, request trước đó có thể đã tới server và thực thi xong tác động ghi; nếu retry không có idempotency sẽ gây trùng lặp nghiệp vụ."
+          - id: "D"
+            answer: "Circuit breaker không thể ghi nhận một tín hiệu timeout"
+            explanation: "Sai vì ngoại lệ timeout (TimeoutException) phát ra qua onError hoàn toàn được circuit breaker ghi nhận như một thất bại (hoặc chậm) nếu không nằm trong ignoreExceptions."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Giám sát, kiểm thử và đánh giá hiệu quả bảo vệ dịch vụ"
+    questions:
+      - index: 0
+        question: "Để theo dõi trạng thái breaker trong production, nhóm metric nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo dõi state, failure/slow-call rate và call bị chặn"
+            explanation: "Đúng vì hệ metric chuẩn của Resilience4j (resilience4j.circuitbreaker.state, failure.rate, slow.call.rate, not.permitted.calls, calls) cho biết mạch đang đóng hay mở, lý do mở và bao nhiêu request đã được chặn nhanh."
+          - id: "B"
+            answer: "Thông số connection pool và tổng CPU sử dụng của JVM"
+            explanation: "Sai vì các chỉ số hạ tầng JVM/connection pool không cho biết trạng thái cụ thể của từng circuit breaker hay tỷ lệ request bị từ chối."
+          - id: "C"
+            answer: "Thời lượng của lần retry nhanh nhất khi lời gọi thành công"
+            explanation: "Sai vì thời lượng tối thiểu của một lần retry không phản ánh mức độ sức khỏe tổng thể hay trạng thái đóng/mở của circuit breaker."
+          - id: "D"
+            answer: "Tổng số lần timeout không phân biệt theo instance breaker"
+            explanation: "Sai vì cộng gộp không gắn nhãn theo từng tên breaker sẽ không giúp xác định được dịch vụ phụ thuộc nào đang gặp sự cố."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao không nên dùng orderId hoặc userId làm tag metric circuit breaker?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tag dạng số làm failureRateThreshold không còn hoạt động"
+            explanation: "Sai vì giá trị tag metric của Micrometer/Prometheus không làm thay đổi logic tính toán failureRateThreshold bên trong Resilience4j."
+          - id: "B"
+            answer: "Circuit breaker chỉ nhận metric có tag kiểu boolean"
+            explanation: "Sai vì tag metric trong Micrometer là các chuỗi tên có tập giá trị hữu hạn (như name, state, kind), không bắt buộc phải là boolean."
+          - id: "C"
+            answer: "Timer tự chặn mọi lời gọi có tag không cố định"
+            explanation: "Sai vì hệ thống thu thập metric không chặn lời gọi nghiệp vụ, nhưng sẽ tiêu tốn rất nhiều bộ nhớ."
+          - id: "D"
+            answer: "Mỗi giá trị tạo nhãn mới và gây cardinality lớn"
+            explanation: "Đúng vì các định danh không giới hạn (high-cardinality) như orderId hay userId tạo ra hàng triệu chuỗi thời gian (time series) riêng lẻ, gây bùng nổ RAM của ứng dụng và làm sập Prometheus/backend giám sát."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Công cụ nào hỗ trợ nhận biết breaker chuyển CLOSED sang OPEN theo thời gian?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng số callback đã đăng ký trong bean CircuitBreakerFactory"
+            explanation: "Sai vì số lượng cấu hình customizer/callback là tĩnh lúc khởi tạo, không ghi nhận diễn biến chuyển trạng thái theo thời gian."
+          - id: "B"
+            answer: "Histogram độ trễ không theo dõi trạng thái breaker"
+            explanation: "Sai vì chỉ xem phân phối độ trễ không cho biết tại thời điểm nào circuit breaker thực sự chuyển sang OPEN."
+          - id: "C"
+            answer: "Chỉ số timeout của client không gắn state transition"
+            explanation: "Sai vì timeout có thể xảy ra đơn lẻ mà chưa đủ ngưỡng để breaker chuyển trạng thái OPEN."
+          - id: "D"
+            answer: "Event hoặc metric về state transition của breaker"
+            explanation: "Đúng vì lắng nghe OnStateTransitionEvent qua EventPublisher (ghi log/alert có ngữ cảnh) kết hợp quan sát gauge resilience4j.circuitbreaker.state và bộ đếm chuyển trạng thái giúp thấy chính xác mốc thời gian breaker mở và đóng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi nhiều replica của service dùng circuit breaker, điều nào thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi replica tự chia sẻ cùng state breaker qua JVM heap"
+            explanation: "Sai vì mỗi replica chạy trên một JVM/container tách biệt nên bộ nhớ heap hoàn toàn không chia sẻ trực tiếp với nhau."
+          - id: "B"
+            answer: "Mỗi instance breaker theo dõi trạng thái cục bộ của nó"
+            explanation: "Đúng vì mặc định Resilience4j lưu sliding window và trạng thái trong bộ nhớ cục bộ của từng pod/instance, nên ở ngưỡng chuyển đổi các replica có thể mở hoặc đóng lệch nhau vài giây tùy lưu lượng từng pod."
+          - id: "C"
+            answer: "Trạng thái breaker bắt buộc lưu trong một transaction DB"
+            explanation: "Sai vì circuit breaker cần phản hồi cực nhanh trong RAM và chính việc gọi DB đồng bộ để lưu state có thể tạo ra điểm lỗi mới."
+          - id: "D"
+            answer: "Chỉ replica đầu tiên được phép chuyển sang HALF_OPEN"
+            explanation: "Sai vì mỗi replica tự quản lý bộ đếm thời gian waitDurationInOpenState và tự chuyển sang HALF_OPEN độc lập."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi đặt slow-call threshold rất thấp so với latency bình thường, rủi ro nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Breaker chỉ ghi nhận exception mà không xét duration"
+            explanation: "Sai vì đặt slowCallDurationThreshold thấp khiến phần lớn cuộc gọi bị đánh giá là chậm dựa theo duration chứ không phải bỏ qua duration."
+          - id: "B"
+            answer: "Breaker mở nhầm vì coi request bình thường là chậm"
+            explanation: "Đúng vì nếu ngưỡng slowCallDurationThreshold thấp hơn mức p95/p99 bình thường của dependency khỏe mạnh, lưu lượng hợp lệ sẽ liên tục bị tính là slow call và kích hoạt ngắt mạch giả (false positive)."
+          - id: "C"
+            answer: "Bulkhead tự tăng số permit khi thấy nhiều slow call"
+            explanation: "Sai vì bulkhead dùng số permit cấu hình cố định, không tự động tăng lên theo thống kê slow call của breaker."
+          - id: "D"
+            answer: "Fallback tự thay đổi cấu hình TimeLimiter phù hợp"
+            explanation: "Sai vì fallback không có cơ chế tự động chỉnh sửa ngưỡng của TimeLimiter."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong HALF_OPEN, vì sao cần giới hạn số cuộc gọi kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tránh dồn tải thử nghiệm lên backend vừa phục hồi"
+            explanation: "Đúng vì khi dịch vụ đích vừa khởi động lại hoặc mới hồi phục (cold cache, pool chưa ấm), xả toàn bộ lưu lượng vào ngay sẽ đánh sập lại nó; chỉ nên cho một số lượng nhỏ cuộc gọi thăm dò đi qua."
+          - id: "B"
+            answer: "Đảm bảo mọi request chờ từ OPEN được phát lại cùng lúc"
+            explanation: "Sai vì các request bị từ chối ở giai đoạn OPEN đã kết thúc ngay từ trước, không dồn hàng đợi để phát lại ở HALF_OPEN."
+          - id: "C"
+            answer: "Để tăng số lời gọi chưa hoàn tất trong sliding window"
+            explanation: "Sai vì kích thước giới hạn ở HALF_OPEN chỉ thu thập một mẫu kiểm tra nhỏ để quyết định đóng hay mở lại mạch, không nhằm làm phình sliding window."
+          - id: "D"
+            answer: "Để reset toàn bộ số liệu thành công của service khác"
+            explanation: "Sai vì trạng thái và bộ đếm của mỗi instance breaker hoạt động cô lập với các service khác."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong thử nghiệm lỗi backend, kiểm tra nào xác nhận breaker thật sự bảo vệ hệ thống?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vượt ngưỡng thì call mới bị chặn, fallback được chạy"
+            explanation: "Đúng vì khi giả lập lỗi hoặc độ trễ vượt ngưỡng và đủ minimumNumberOfCalls, cần kiểm chứng breaker chuyển OPEN, lưu lượng không tiếp tục gọi sang backend (số call tới mock/wiremock dừng lại) và fallback trả phản hồi nhanh."
+          - id: "B"
+            answer: "Khi lỗi xảy ra, breaker vẫn luôn chuyển tiếp mọi call"
+            explanation: "Sai vì nếu vượt ngưỡng mà breaker vẫn cho tất cả call đi qua thì cấu hình ngắt mạch chưa có hiệu lực."
+          - id: "C"
+            answer: "Khi backend hỏng, retry sẽ không tạo thêm request"
+            explanation: "Sai vì kiểm tra hành vi không tạo thêm request khi vượt ngưỡng là kiểm tra breaker mở, còn nếu cấu hình retry không đúng thứ tự thì retry vẫn có thể chạy khi chưa mở."
+          - id: "D"
+            answer: "Khi lỗi một lần, tất cả replica cùng mở ngay lập tức"
+            explanation: "Sai vì breaker cần đạt minimumNumberOfCalls và failureRateThreshold chứ không mở chỉ sau một lỗi, và mỗi replica theo dõi cục bộ."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi fallback trả dữ liệu cũ từ cache, điều kiện nghiệp vụ nào cần cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi cache luôn mới nên bỏ timestamp và TTL"
+            explanation: "Sai vì bỏ TTL và mốc thời gian khiến hệ thống có thể trả dữ liệu đã quá hạn nghiêm trọng mà người dùng không hề hay biết."
+          - id: "B"
+            answer: "Dùng dữ liệu cũ cho mọi lệnh ghi mà không kiểm tra"
+            explanation: "Sai vì các tác vụ nhạy cảm như thanh toán, tồn kho hoặc lệnh ghi chuyển trạng thái tuyệt đối không thể dựa mù quáng vào dữ liệu cache cũ."
+          - id: "C"
+            answer: "Cho biết mức độ cũ và chỉ dùng khi dữ liệu chấp nhận được"
+            explanation: "Đúng vì cần đánh giá tính nhất quán nghiệp vụ: chỉ dùng cache dự phòng cho các luồng đọc chấp nhận eventual consistency (như gợi ý sản phẩm, danh mục) kèm thông tin độ cũ/cảnh báo phù hợp."
+          - id: "D"
+            answer: "Bỏ phân quyền vì breaker đã chặn dependency"
+            explanation: "Sai vì dữ liệu trả từ cache dự phòng vẫn phải tuân thủ đầy đủ kiểm soát quyền truy cập của người dùng."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Để đánh giá hiệu quả circuit breaker sau triển khai, nên quan sát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo latency, lỗi lan truyền và số call backend khi lỗi"
+            explanation: "Đúng vì giá trị thực sự của circuit breaker thể hiện ngay khi sự cố xảy ra: độ trễ p95/p99 của caller giữ ở mức thấp nhờ fail fast, không làm cạn thread pool lan sang API khác và lượng request đánh vào backend hỏng giảm rõ rệt."
+          - id: "B"
+            answer: "Tỷ lệ retry thành công khi downstream vẫn hoạt động bình thường"
+            explanation: "Sai vì khi downstream bình thường thì breaker ở trạng thái CLOSED và hầu như không kích hoạt cơ chế bảo vệ."
+          - id: "C"
+            answer: "Số lượng request thành công trong giai đoạn backend không có lỗi"
+            explanation: "Sai vì lưu lượng lúc không có lỗi không kiểm chứng được tác dụng cắt mạch và chống lan truyền sự cố của circuit breaker."
+          - id: "D"
+            answer: "Số lượng timeout ghi nhận khi circuit breaker vẫn ở trạng thái CLOSED"
+            explanation: "Sai vì chỉ nhìn số timeout lúc breaker còn CLOSED chưa cho thấy khả năng bảo vệ sau khi breaker mở mạch."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Khi breaker chuyển OPEN, hành vi của fallback nên được thiết kế thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhanh, có giới hạn tài nguyên và không tái gây nghẽn"
+            explanation: "Đúng vì khi breaker đã mở để giảm tải và giải phóng thread, fallback phải thực thi gọn nhẹ (giá trị mặc định, cache cục bộ nhanh hoặc báo giảm cấp) để giữ ổn định toàn hệ thống."
+          - id: "B"
+            answer: "Luôn đồng bộ gọi lại backend chính để chắc có dữ liệu"
+            explanation: "Sai vì gọi lại backend đang lỗi sẽ phá vỡ tác dụng cô lập của trạng thái OPEN và làm kẹt lại luồng xử lý."
+          - id: "C"
+            answer: "Chờ cho tất cả request trước đó hoàn tất mới trả"
+            explanation: "Sai vì chờ các request trước hoàn tất làm mất hoàn toàn lợi ích trả lời nhanh (fail fast) của circuit breaker."
+          - id: "D"
+            answer: "Tạo một thread riêng không giới hạn cho mỗi request"
+            explanation: "Sai vì sinh thread không giới hạn khi lưu lượng lỗi tăng vọt sẽ gây cạn kiệt bộ nhớ (OutOfMemoryError) và làm sập dịch vụ nhanh hơn."
+        correctAnswerId: "A"

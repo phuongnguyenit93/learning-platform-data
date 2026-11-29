@@ -1,0 +1,1495 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng Phân tích tĩnh, AST và Mô hình Ngữ nghĩa"
+    questions:
+      - index: 0
+        question: "Phân tích tĩnh khác kiểm thử động và kiểm tra khi chương trình chạy ở những điểm nào?"
+        knowledge: "Nguyên lý kiểm tra không thực thi chương trình (soundness, over-approximation, bao phủ mọi đường đi tiềm năng) so với chạy thử theo tập đầu vào cụ thể trong kiểm thử động và giám sát runtime (dynamic analysis, assertion, profiling); sự đánh đổi giữa phản hồi sớm trên toàn bộ mã nguồn với chi phí xử lý false positive và giới hạn biểu diễn hành vi lúc chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân tích tĩnh kiểm tra chương trình **không cần thực thi**, suy luận trên mọi đường đi tiềm năng của mã nguồn/bytecode để phát hiện lỗi sớm; ngược lại, kiểm thử động và giám sát runtime **chỉ quan sát các đường đi thực sự được chạy** theo tập đầu vào cụ thể.
+
+          **2. Cơ chế và so sánh cốt lõi**
+          | Tiêu chí | Phân tích tĩnh (Static Analysis) | Kiểm thử động (Dynamic Testing) | Giám sát Runtime (Runtime Checks / Profiling) |
+          | :--- | :--- | :--- | :--- |
+          | **Cách hoạt động** | Đọc AST/bytecode/CFG trước khi chạy | Thực thi test case với input cụ thể | Theo dõi assertion, profiler, RASP/APM lúc chạy thật |
+          | **Độ phủ đường đi** | Xấp xỉ mọi nhánh khả dĩ (over-approximation) | Chỉ nhánh mà test case chạm tới | Chỉ lưu lượng người dùng thật đi qua |
+          | **Thời điểm phản hồi** | Ngay trong IDE / lúc compile / PR | Sau khi build và chạy suite test | Trên staging hoặc production |
+          | **Đặc trưng sai số** | Có **false positive** (cảnh báo giả) | Có **false negative** nếu thiếu test case | Chính xác tại điểm xảy ra nhưng phát hiện muộn |
+
+          **3. Ví dụ minh họa**
+          ```java
+          String normalize(String input, boolean flag) {
+              String s = flag ? "OK" : null;
+              return s.trim(); // Tĩnh: báo NPE tiềm ẩn ngay vì xét cả nhánh flag=false
+          }
+          // Động: nếu unit test chỉ gọi normalize("a", true), test vẫn xanh và bỏ sót lỗi!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Không thay thế lẫn nhau:** Phân tích tĩnh kém hiệu quả với cấu hình nạp lúc chạy, reflection hay tích hợp dịch vụ thật; kiểm thử động không chứng minh được sự vắng mặt của lỗi trên toàn bộ không gian đầu vào.
+          - **Bẫy follow-up (*"Soundness nghĩa là gì?"*):** Một bộ phân tích *sound* đảm bảo **không bỏ sót lỗi thật thuộc loại đang kiểm tra (0 false negative)** bằng cách xấp xỉ dư (*over-approximation*), cái giá phải trả là xuất hiện thêm *false positive* trên các nhánh thực tế không bao giờ xảy ra.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Tại sao một bộ phân tích Java có thể cần cả mã nguồn lẫn bytecode để phát hiện lỗi?"
+        knowledge: "Sự khác biệt thông tin giữa mã nguồn Java (comment, tên biến cục bộ gốc, vị trí dòng chính xác, cấu trúc cú pháp trước khi compiler desugar) và bytecode JVM (kết quả type erasure, synthetic bridge/lambda, constant folding, mã từ thư viện bên thứ ba chỉ có file `.class`/`.jar`); lý do kết hợp cả hai lớp biểu diễn để giữ ngữ cảnh đọc cho lập trình viên và phát hiện lỗi sau biên dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Mã nguồn `.java` giữ trọn ý định thiết kế, vị trí dòng/cột và thông tin generic trước khi bị xóa kiểu, còn bytecode `.class` chứa đầy đủ cấu trúc đã giải quyết kiểu sau biên dịch và mã của thư viện bên thứ ba không có source. Kết hợp cả hai giúp công cụ vừa hiểu ngữ nghĩa JVM chính xác vừa báo lỗi đúng chỗ cho lập trình viên sửa.
+
+          **2. So sánh thông tin giữa Mã nguồn và Bytecode**
+          | Khía cạnh thông tin | Mã nguồn (`.java` / AST) | Bytecode (`.class` / JVM IR) |
+          | :--- | :--- | :--- |
+          | **Định dạng & Comment** | Có tên biến gốc, Javadoc, comment, khoảng trắng | Mất comment, biến cục bộ có thể mất nếu không compile với `-g` |
+          | **Generics & Type** | Giữ nguyên `List<String>` | Bị **type erasure** thành `List` thô (trừ signature metadata) |
+          | **Biến đổi của `javac`** | Trước desugar | Thấy rõ synthetic/bridge method, lambda, string concat, constant folding |
+          | **Thư viện ngoài (`.jar`)** | Thường không có sẵn hoặc không nằm trong repo | Luôn có `.class` trên classpath để phân tích call graph & nullness |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Mã nguồn: lập trình viên viết try-with-resources hoặc ép kiểu List<String>
+          try (var in = new FileInputStream("a.txt")) { read(in); }
+          // Bytecode sau javac: desugar thành nhiều khối try/catch/addSuppressed ẩn.
+          // Nếu chỉ quét bytecode, báo cáo khó trỏ gọn vào dòng cú pháp gốc và mất comment @SuppressWarnings(SOURCE retention);
+          // ngược lại, nếu chỉ quét .java không có .jar phụ thuộc, tool không biết phương thức của thư viện ngoài có trả null hay không.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Góc nhìn công cụ:** Checkstyle/PMD thiên về `.java` (AST), SpotBugs thiên về `.class` (bytecode), còn Error Prone/SonarJava đọc `.java` nhưng tận dụng kết quả gán kiểu và classpath `.jar` của trình biên dịch.
+          - **Bẫy follow-up:** `@SuppressWarnings` có `RetentionPolicy.SOURCE`, nên các công cụ chỉ đọc bytecode thuần không nhìn thấy annotation này trừ khi có cơ chế phân tích kèm source hoặc annotation retention `CLASS`/`RUNTIME`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Các bước từ phân tích cú pháp đến xây dựng mô hình ngữ nghĩa của mã Java diễn ra như thế nào?"
+        knowledge: "Chuỗi giai đoạn frontend của trình phân tích/trình biên dịch Java: phân tích từ vựng (lexical analysis tạo token stream), phân tích cú pháp (parsing tạo parse tree/AST), xây dựng bảng ký hiệu (symbol table), giải quyết tên và kiểu (name & type resolution), rồi chuyển sang biểu diễn trung gian (IR/CFG) phục vụ kiểm tra quy tắc ngữ nghĩa."
+        answer: |
+          **1. Trả lời trực diện**
+          Bộ phân tích tĩnh đi theo đường ống tương tự phần frontend của trình biên dịch: **Lexer -> Parser (AST) -> Symbol Table -> Name & Type Resolution -> IR/CFG**, biến văn bản thô thành mô hình có ngữ nghĩa để các rule luồng dữ liệu có thể suy luận chính xác.
+
+          **2. Các giai đoạn chuyển hóa chính**
+          - **Phân tích từ vựng (Lexical Analysis):** Tách chuỗi ký tự `.java` thành dòng token có ý nghĩa (`PUBLIC`, `CLASS`, `IDENT("Order")`, `LBRACE`, literal...).
+          - **Phân tích cú pháp (Parsing):** Đối chiếu dòng token với văn phạm Java để dựng **AST** (cây cú pháp trừu tượng) phản ánh cấu trúc lồng nhau của class, method, statement, expression.
+          - **Bảng ký hiệu & Giải quyết tên/kiểu (Symbol Table & Resolution):** Liên kết mỗi định danh sử dụng (`user.getId()`) tới đúng khai báo biến/field/method và xác định kiểu tĩnh (`String`, `Long`, generic bound) dựa trên `import`, `package` và classpath.
+          - **Dựng biểu diễn trung gian (IR / CFG):** Chuyển AST sang đồ thị luồng điều khiển (Control-Flow Graph) hoặc dạng 3-address/SSA để chạy data-flow, taint và abstract interpretation.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Input: "int x = calc(a);"
+          // 1. Tokens: [INT, IDENT("x"), ASSIGN, IDENT("calc"), LPAREN, IDENT("a"), RPAREN, SEMI]
+          // 2. AST:    VariableDecl(type=int, name=x, init=MethodCall(calc, [NameExpr(a)]))
+          // 3. Type Resolution: gắn 'a' -> local param String, 'calc(String)' -> BaseService#calc -> return int
+          // 4. CFG/IR: BasicBlock [t1 = invoke BaseService.calc(a); x = t1]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt cấp độ công cụ:** Một linter nhẹ (như quy tắc cú pháp đơn giản) có thể dừng ngay ở bước **2 (AST)** để đạt tốc độ cao; nhưng các rule phát hiện lỗi sâu (NPE, SQLi, rò rỉ tài nguyên) bắt buộc phải đi qua bước **3 (Type Resolution)** và **4 (CFG/IR)**.
+          - **Bẫy follow-up:** Nếu thiếu classpath phụ thuộc (`auxclasspath` / thư viện ngoài), bước *Type Resolution* bị gãy (unresolved symbol), làm toàn bộ phân tích liên thủ tục và data-flow phía sau giảm độ chính xác mạnh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Cây cú pháp trừu tượng AST giúp mô tả cấu trúc chương trình khác danh sách token ra sao?"
+        knowledge: "Đặc điểm biểu diễn phân cấp theo văn phạm của AST (mỗi nút là một cấu trúc ngôn ngữ như lớp, phương thức, biểu thức, câu lệnh; loại bỏ token thuần cú pháp như dấu chấm phẩy hay dấu ngoặc) so với chuỗi token tuyến tính phẳng; cách duyệt cây (Visitor pattern) và truy vấn cấu trúc lồng nhau mà token stream không thể diễn đạt trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Danh sách token chỉ là chuỗi tuyến tính phẳng các từ khóa và ký hiệu, còn **AST (Abstract Syntax Tree)** biểu diễn chương trình dưới dạng **cây phân cấp theo cấu trúc ngữ pháp**, loại bỏ dấu câu thừa và thể hiện rõ quan hệ cha–con cũng như mức độ ưu tiên toán tử.
+
+          **2. So sánh Token Stream và AST**
+          | Tiêu chí | Danh sách Token (Token Stream) | Cây cú pháp trừu tượng (AST) |
+          | :--- | :--- | :--- |
+          | **Cấu trúc** | Mảng 1 chiều tuyến tính | Cây phân cấp (lớp -> phương thức -> khối -> biểu thức) |
+          | **Ký hiệu cú pháp thừa** | Giữ nguyên `;`, `(`, `)`, `{`, `}` | Lược bỏ dấu phân cách; giữ ý nghĩa cấu trúc |
+          | **Phân biệt ngữ cảnh** | Khó phân biệt `(` của ép kiểu với `(` của gọi hàm hoặc biểu thức lồng sâu | Nút tách biệt rõ: `CastExpr`, `MethodCallExpr`, `IfStmt` |
+          | **Cách kiểm tra quy tắc** | Khớp mẫu tuyến tính / regex dễ sai khi lồng nhau | Duyệt cây bằng **Visitor Pattern** hoặc truy vấn XPath |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Mã nguồn: if (a + b * c > 0) return;
+          // Token stream: [IF, LPAREN, a, PLUS, b, MUL, c, GT, 0, RPAREN, RETURN, SEMI] (phẳng, chưa rõ b*c tính trước)
+          // AST phân cấp:
+          //   IfStmt
+          //    ├─ condition: BinaryExpr(GT, BinaryExpr(PLUS, a, BinaryExpr(MUL, b, c)), 0)
+          //    └─ thenStmt:  ReturnStmt
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao rule không dùng regex trên text/token:** Regex không xử lý tin cậy được các cặp ngoặc lồng tùy ý (`if ((a && (b || c)))`) và dễ bắt nhầm comment/chuỗi.
+          - **Giới hạn của AST thuần:** AST phản ánh **cấu trúc cú pháp** chứ chưa phản ánh **thứ tự thực thi khi chạy** (như nhảy vòng lặp, ném ngoại lệ) hay **kiểu thực tế** — vì thế vẫn cần symbol resolution và CFG bổ sung phía trên AST.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bộ phân tích cần giải quyết tên biến, kiểu và lời gọi phương thức như thế nào trước khi kiểm tra quy tắc?"
+        knowledge: "Cơ chế tầm vực (scope) và bảng ký hiệu (package, import, class hierarchy, biến cục bộ, field bị che khuất/shadowing), suy luận và gắn kết kiểu tĩnh (type binding, generics, autoboxing), cùng quy tắc phân giải overload/override để ánh xạ mỗi định danh tới đúng khai báo và chữ ký phương thức trước khi chạy rule."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi chạy các quy tắc ngữ nghĩa, bộ phân tích phải thực hiện **Name & Type Resolution** qua bảng ký hiệu phân tầng tầm vực, gắn mỗi định danh với đúng biến/field đang có hiệu lực và phân giải chữ ký chính xác của phương thức được gọi (kể cả overload và kế thừa).
+
+          **2. Cơ chế giải quyết tên, kiểu và lời gọi**
+          - **Phân giải tầm vực (Scope & Shadowing):** Tra cứu theo thứ tự từ trong ra ngoài: *biến cục bộ / tham số -> field lớp hiện tại -> field lớp cha -> static import / package*. Nếu biến cục bộ trùng tên field, bảng ký hiệu gắn tham chiếu vào biến cục bộ (trừ khi viết `this.field`).
+          - **Gắn kết kiểu tĩnh (Type Binding):** Xác định kiểu của từng biểu thức qua `import`, suy luận `var` (local variable type inference), kiểu tham số generic (`List<Order> -> get(0)` có kiểu `Order`) và quy tắc autoboxing/widening (`int -> long -> Long`).
+          - **Phân giải lời gọi (Overload & Override Resolution):**
+            - *Compile-time overload:* Chọn chữ ký phương thức khớp nhất theo kiểu tĩnh của đối số lúc gọi.
+            - *Kế thừa / Đa hình:* Liên kết tới khai báo trên interface/lớp cha và thu thập các lớp con override khả dĩ.
+
+          **3. Ví dụ minh họa**
+          ```java
+          class Processor {
+              private final Logger log = LoggerFactory.getLogger(Processor.class);
+              void run(List<String> items) {
+                  String item = items.get(0); // Type binding: items -> List<String>, suy ra item -> String
+                  log(item);                  // Overload resolution: chọn log(String) chứ không phải log(Object)
+              }
+              void log(Object o) {}
+              void log(String s) {}
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Hậu quả khi thiếu classpath:** Nếu thiếu JAR phụ thuộc trên classpath phân tích, kiểu trả về của `externalLib.fetch()` bị đánh dấu `UNKNOWN`, kéo theo mọi chuỗi lời gọi và quy tắc taint/nullness phía sau đứt gãy.
+          - **Bẫy follow-up (*Overload vs Override*):** *Overload* được chốt hoàn toàn tĩnh theo kiểu khai báo tại điểm gọi; còn *Override* phụ thuộc kiểu đối tượng thực tế lúc chạy (dynamic dispatch), nên phân tích tĩnh phải xét tập các cài đặt con có thể nhận lời gọi đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích Luồng điều khiển (CFG) và Luồng dữ liệu (Data-flow)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng đồ thị luồng điều khiển cho một phương thức có if, switch và vòng lặp ra sao?"
+        knowledge: "Khái niệm khối cơ bản (basic block — chuỗi lệnh một điểm vào, một điểm ra) và cạnh có hướng trong CFG; cách phân rã cấu trúc rẽ nhánh (`if/else`, `switch` có fall-through/`break`) và vòng lặp (`for`, `while`, `do-while`, `break`, `continue`) thành nút điều kiện, khối thân và cạnh quay lui (back edge)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để xây dựng **CFG (Control-Flow Graph)**, ta chia thân phương thức thành các **khối cơ bản (basic block)** — chuỗi lệnh tuần tự chỉ có một điểm vào ở đầu và một điểm ra ở cuối — rồi nối chúng bằng các cạnh có hướng biểu diễn mọi bước nhảy điều khiển của `if`, `switch` và vòng lặp.
+
+          **2. Quy tắc phân rã các cấu trúc điều khiển**
+          - **`if / else`:** Khối điều kiện `cond` rẽ ra 2 cạnh (`true -> thenBlock`, `false -> elseBlock`), sau đó cả hai cùng hội tụ vào khối kế tiếp (nếu không `return`/`throw`).
+          - **`switch`:** Nút điều phối rẽ ra từng khối `case` và `default`. Nếu một `case` có `break`, cạnh nối tới khối sau `switch`; nếu thiếu `break` (*fall-through*), cạnh nối thẳng sang đầu khối `case` tiếp theo.
+          - **Vòng lặp (`for`, `while`, `do-while`):**
+            - `while/for`: Khối khởi tạo -> khối điều kiện (`true -> body`, `false -> afterLoop`), cuối `body` có **cạnh quay lui (back edge)** về khối điều kiện (hoặc khối cập nhật `i++`).
+            - `continue` nối thẳng về khối điều kiện/cập nhật; `break` nối thẳng tới khối sau vòng lặp.
+
+          **3. Ví dụ minh họa**
+          ```java
+          int sumEven(int n) {
+              int s = 0;               // B1 (Entry)
+              for (int i = 0; i < n; i++) { // B2: i < n ? -> B3 (true) : B5 (Exit)
+                  if (i % 2 == 0)      // B3: cond -> B4 (true) : B2_inc (false)
+                      s += i;          // B4 -> B2_inc
+              }                        // B2_inc (i++) -> B2 (back edge)
+              return s;                // B5 (Exit)
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Xử lý biểu thức ngắn mạch (`&&`, `||`, `?:`):** Trong CFG chi tiết, `a != null && a.isValid()` phải tách thành hai nhánh kiểm tra để mô hình hóa chính xác việc `a.isValid()` chỉ chạy khi `a != null`.
+          - **Bẫy follow-up:** `do-while` đặt khối thân **trước** nút điều kiện nên luôn đi qua thân ít nhất 1 lần trước khi gặp back edge.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Các nhánh exception và finally ảnh hưởng thế nào đến đồ thị luồng điều khiển?"
+        knowledge: "Cạnh ngoại lệ tường minh và ngầm định trong CFG (mọi lệnh có thể ném checked/unchecked exception nối tới khối `catch` tương ứng hoặc nút thoát bất thường); ngữ nghĩa khối `finally` luôn thực thi trước khi thoát bình thường, `return`, hoặc truyền ngoại lệ tiếp, làm tăng số đường đi và có thể gây nhân bản khối trong đồ thị."
+        answer: |
+          **1. Trả lời trực diện**
+          Ngoại lệ và `finally` tạo thêm các **cạnh thoát bất thường (exceptional edges)** từ những lệnh có thể ném lỗi tới `catch` hoặc `finally`, làm CFG phân nhánh dày đặc hơn nhiều so với chỉ nhìn `if/else` và đòi hỏi `finally` phải nằm trên **mọi đường thoát** của khối `try`.
+
+          **2. Cơ chế tác động lên CFG**
+          - **Cạnh ngoại lệ tường minh & ngầm định:** Ngoài lệnh `throw` tường minh, mọi lời gọi phương thức, ép kiểu, chia nguyên hay giải tham chiếu trong khối `try` đều có thể phát sinh cạnh ngoại lệ nối tới `catch` khớp kiểu (hoặc trực tiếp tới `finally` / nút `ExceptionExit` của hàm).
+          - **Ngữ nghĩa bắt buộc của `finally`:** Dù khối `try`/`catch` kết thúc bình thường, chạy `return`, `break` hay ném exception chưa bắt, luồng điều khiển **luôn phải đi qua khối `finally`** trước khi rời đi.
+          - **Bùng nổ / nhân bản đường đi:** Để phân biệt hai ngữ cảnh thoát khỏi `finally` (thoát bình thường vs đang mang theo exception tiếp tục ném lên), bộ phân tích thường nhân bản hoặc tách đường đi qua `finally`, làm tăng kích thước CFG.
+
+          **3. Ví dụ minh họa**
+          ```java
+          int readCode() {
+              try {
+                  return parse(); // 1) Thành công -> chạy finally -> trả kết quả
+              } catch (IOException e) {
+                  return -1;      // 2) Bắt IOException -> chạy finally -> trả -1
+              } finally {
+                  cleanup();      // 3) RuntimeException chưa bắt trong parse() vẫn đi qua cleanup() rồi mới văng ra ngoài
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Mất thông tin nếu lược bỏ cạnh ngoại lệ ngầm định:** Nếu chỉ nối cạnh ngoại lệ cho `throw` tường minh mà bỏ qua lời gọi hàm có thể ném `RuntimeException`, phân tích rò rỉ tài nguyên hoặc nullness sẽ bỏ sót lỗi khi `close()` bị nhảy qua.
+          - **Bẫy follow-up (*`return` trong `finally`*):** Nếu `finally` tự `return` hoặc `throw`, nó sẽ **nuốt mất** giá trị trả về hoặc ngoại lệ đang chờ từ `try`/`catch`, tạo cạnh thoát mới đè lên đường thoát cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phát hiện đoạn mã không thể tới được bằng phân tích luồng điều khiển như thế nào?"
+        knowledge: "Bài toán khả đạt đồ thị (graph reachability) từ nút nhập (entry node) trên CFG để tìm unreachable block; kết hợp lan truyền hằng (constant propagation) hoặc đánh giá điều kiện luôn đúng/sai để nhận diện nhánh chết logic bên cạnh mã đứng sau `return`/`throw`/`break` không điều kiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tìm mã không thể tới được (*unreachable code*), ta chạy bài toán **khả đạt đồ thị (BFS/DFS reachability) bắt đầu từ nút Entry của CFG**; mọi khối cơ bản không nằm trong tập khả đạt là mã chết cấu trúc, và khi kết hợp với **lan truyền hằng / phân tích giá trị**, ta phát hiện thêm cả các nhánh chết về mặt logic.
+
+          **2. Hai cấp độ phát hiện mã không thể tới được**
+          | Cấp độ | Cách thực hiện | Phát hiện được gì? |
+          | :--- | :--- | :--- |
+          | **1. Khả đạt CFG thuần (Structural Reachability)** | Duyệt đồ thị từ `Entry` qua mọi cạnh có hướng | Lệnh đứng ngay sau `return`, `throw`, `break`, `continue` hoặc vòng lặp vô tận không có điểm thoát |
+          | **2. Khả đạt ngữ nghĩa (Semantic / Constant Folding)** | Chạy constant propagation / interval analysis để cắt bỏ cạnh có điều kiện luôn `false` | Nhánh `if (false)`, `if (x > 10 && x < 5)` hoặc `if (x != null)` khi `x` đã chắc chắn là `null` |
+
+          **3. Ví dụ minh họa**
+          ```java
+          void process(int status) {
+              if (status < 0) {
+                  throw new IllegalArgumentException();
+                  log("invalid"); // (1) Unreachable cấu trúc: đứng sau throw, không có cạnh vào
+              }
+              final boolean debug = false;
+              if (debug) {        // (2) Unreachable ngữ nghĩa: cạnh true bị cắt sau constant propagation
+                  dumpState();
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt *Unreachable Code* và *Dead Code*:** *Unreachable code* là mã **không có đường đi thực thi nào chạm tới**; còn *dead code* là mã **có thể chạy qua** nhưng kết quả của nó không bao giờ được sử dụng (ví dụ phép gán thừa *dead store*).
+          - **Lưu ý với trình biên dịch Java:** `javac` chặn cứng lỗi biên dịch với mã sau `return`/`throw`, nhưng cố tình cho phép `if (false) { ... }` (cơ chế conditional compilation trong JLS), nên các công cụ phân tích tĩnh mới là nơi cảnh báo nhánh chết dạng này.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Phân tích luồng dữ liệu theo hướng tiến và hướng lùi khác nhau ở mục đích nào?"
+        knowledge: "Chiều lan truyền thông tin trong phương trình luồng dữ liệu: forward analysis (từ entry xuống exit, xác định trạng thái dữ liệu hiện tại đến từ đâu, ví dụ reaching definitions, taint, nullness) và backward analysis (từ exit ngược về entry, xác định giá trị hiện tại có còn được dùng trong tương lai không, ví dụ live variables, dead store)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Phân tích hướng tiến (Forward Analysis)** lan truyền thông tin từ đầu hàm xuống để trả lời *"dữ liệu tại đây có nguồn gốc hay trạng thái gì từ quá khứ?"*; ngược lại, **phân tích hướng lùi (Backward Analysis)** lan truyền từ cuối hàm ngược lên để trả lời *"giá trị tại đây có còn được dùng ở tương lai hay không?"*.
+
+          **2. So sánh Forward Analysis và Backward Analysis**
+          | Tiêu chí | Forward Analysis (Hướng tiến) | Backward Analysis (Hướng lùi) |
+          | :--- | :--- | :--- |
+          | **Chiều lan truyền** | `Entry -> Exit` (dọc theo cạnh CFG) | `Exit -> Entry` (ngược chiều cạnh CFG) |
+          | **Câu hỏi cốt lõi** | Biến hiện tại có thể mang giá trị / nhãn nào từ các lệnh trước? | Giá trị vừa gán cho biến có được đọc trước khi bị ghi đè/thoát hàm không? |
+          | **Phương trình điển hình** | `OUT[B] = f_B(IN[B])`, `IN[B] = meet(OUT[pred])` | `IN[B] = f_B(OUT[B])`, `OUT[B] = meet(IN[succ])` |
+          | **Bài toán tiêu biểu** | Nullness, Taint analysis, Reaching definitions, Constant propagation | Live variable analysis, Dead store, Very busy expressions |
+
+          **3. Ví dụ minh họa**
+          ```java
+          int demo(boolean cond) {
+              int x = 10;      // Forward: biết x = 10 (Constant). Backward: x bị ghi đè ở dòng dưới -> DEAD STORE!
+              x = cond ? 20 : 30;
+              return x;        // Backward bắt đầu từ đây biết x là LIVE tại phép gán cond ? 20 : 30
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao không dùng chung một hướng:** Taint hay NPE phụ thuộc dữ liệu **đã đi qua** lệnh gán nào ở phía trước (bắt buộc chạy *forward*), còn phát hiện biến thừa hay cấp phát không dùng phụ thuộc việc nó có **sắp được đọc** ở phía sau hay không (bắt buộc chạy *backward*).
+          - **Bẫy follow-up:** Trong vòng lặp, cả forward lẫn backward đều cần lặp điểm bất động (*fixed-point*) vì back edge truyền ngược/tiến lặp lại qua thân vòng lặp.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi theo dõi phép gán biến, bạn mô tả trạng thái dữ liệu tại điểm vào và điểm ra của một khối như thế nào?"
+        knowledge: "Hệ phương trình truyền dữ liệu (data-flow equations) với tập trạng thái `IN[B]` và `OUT[B]`, hàm chuyển (transfer function) mô hình hóa `GEN` (thông tin mới sinh ra từ phép gán) và `KILL` (thông tin cũ bị ghi đè), cùng phép toán hợp lưu (meet/join operator) tại điểm hội tụ nhiều nhánh."
+        answer: |
+          **1. Trả lời trực diện**
+          Trạng thái dữ liệu tại mỗi khối cơ bản `B` được mô tả bằng cặp tập/trạng thái **`IN[B]` (đầu vào khối)** và **`OUT[B]` (đầu ra khối)** thông qua **hàm chuyển (transfer function)** dùng hai phép toán `GEN` (sinh thông tin mới) và `KILL` (hủy thông tin cũ bị ghi đè), kết hợp **phép hợp lưu (meet/join)** tại nơi các nhánh gặp nhau.
+
+          **2. Mô hình phương trình truyền dữ liệu (Forward Example)**
+          - **Hợp lưu tại điểm vào (`IN[B]`):** Tổng hợp trạng thái từ tất cả các khối tiền nhiệm `P` của `B`:
+            `IN[B] = ⊔_{P ∈ pred(B)} OUT[P]` (dùng phép **hội `∪`** cho bài toán *May*, hoặc phép **giao `∩`** cho bài toán *Must*).
+          - **Hàm chuyển qua khối `B` (`OUT[B]`):** Loại bỏ thông tin cũ bị ghi đè bởi `B` (`KILL[B]`), rồi bổ sung thông tin mới sinh ra trong `B` (`GEN[B]`):
+            `OUT[B] = GEN[B] ∪ (IN[B] \ KILL[B])`
+
+          **3. Ví dụ minh họa (Reaching Definitions)**
+          ```java
+          // Khối B1: d1: x = 1;  -> GEN[B1]={d1}, KILL[B1]={}
+          // Khối B2: d2: x = 2;  -> GEN[B2]={d2}, KILL[B2]={d1} (vì d2 ghi đè biến x của d1)
+          // Nếu B3 có 2 nhánh tiền nhiệm là B1 và B2 (May-analysis dùng phép hội ∪):
+          //   IN[B3] = OUT[B1] ∪ OUT[B2] = {d1, d2} (tại B3, x có thể đến từ d1 hoặc d2)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt `May` vs `Must` tại phép hợp lưu:**
+            - Nếu kiểm tra *"có khả năng lỗi không"* (Taint, May-Null) -> dùng **hội (`∪`)**: chỉ cần 1 nhánh mang nhãn nguy hiểm thì sau hội tụ vẫn nguy hiểm.
+            - Nếu kiểm tra *"chắc chắn an toàn trên mọi nhánh"* (Definite Assignment, Must-NonNull) -> dùng **giao (`∩`)**: tất cả nhánh tiền nhiệm đều phải an toàn.
+          - **Bẫy follow-up:** Thứ tự trừ `KILL` trước rồi mới hợp `GEN` rất quan trọng với lệnh tự gán `x = x + 1` (định nghĩa cũ bị kill sau khi đọc vế phải, định nghĩa mới được gen).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng phân tích nullness để phát hiện nguy cơ NullPointerException trong Java ra sao?"
+        knowledge: "Miền trạng thái nullness (ví dụ `NULL`, `NON_NULL`, `MAYBE_NULL`/`UNKNOWN`), theo dõi qua phép gán, giá trị trả về, và thu hẹp trạng thái theo điều kiện nhánh (`if (x != null)` — path/branch refinement) để phát hiện điểm giải tham chiếu (dereference như gọi phương thức, truy cập field/mảng) khi trạng thái vẫn có thể là `NULL`."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân tích nullness gán cho mỗi tham chiếu một trạng thái thuộc miền **`{NULL, NON_NULL, MAYBE_NULL}`**, chạy lan truyền hướng tiến dọc theo CFG kết hợp **thu hẹp theo điều kiện nhánh (`if (x != null)`)**, và báo lỗi bất kỳ điểm giải tham chiếu nào (`x.method()`, `x.field`, `arr[i]`) khi trạng thái của `x` chưa được chứng minh là `NON_NULL` (hoặc chắc chắn là `NULL`/`MAYBE_NULL`).
+
+          **2. Cơ chế theo dõi và thu hẹp trạng thái**
+          - **Khởi tạo & Gán:** Literal `null -> NULL`; `new Obj()`, `"abc"`, `this -> NON_NULL`; giá trị trả về của hàm có thể null (như `Map.get()`, `@Nullable`) -> `MAYBE_NULL`.
+          - **Thu hẹp theo nhánh (Branch / Path Refinement):** Khi đi qua `if (x != null)`, cạnh `true` cập nhật `x -> NON_NULL`, cạnh `false` cập nhật `x -> NULL`. Tương tự với `Objects.requireNonNull(x)`.
+          - **Hợp lưu nhánh:** Gặp nhau của `NULL` và `NON_NULL` cho ra `MAYBE_NULL` (lưới giá trị hình kim cương).
+          - **Phát hiện vi phạm tại điểm giải tham chiếu:** Nếu `x == NULL` -> báo lỗi chắc chắn (High confidence); nếu `x == MAYBE_NULL` -> cảnh báo nguy cơ NPE tiềm ẩn.
+
+          **3. Ví dụ minh họa**
+          ```java
+          int lengthOf(String s, boolean fallback) {
+              if (s == null && fallback) {
+                  s = "default";    // Nhánh true: s được nâng từ NULL -> NON_NULL
+              }
+              return s.length();    // Hợp lưu: nhánh (s == null && !fallback) đi thẳng tới đây với s = NULL -> BÁO NPE!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Vai trò của annotation (`@Nullable` / `@NonNull` / JSpecify):** Nếu không có annotation ở ranh giới phương thức, phân tích liên thủ tục phải đoán hoặc quá bảo thủ khiến false positive tăng vọt.
+          - **Bẫy follow-up (*Field vs Local*):** Biến cục bộ dễ suy luận hơn field của class, vì giữa hai dòng đọc cùng một `this.user` có thể xen giữa một lời gọi hàm hoặc luồng khác làm thay đổi giá trị field (alias / side effect).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Phân tích definite assignment hỗ trợ tìm lỗi khởi tạo và sử dụng biến như thế nào?"
+        knowledge: "Quy tắc definite assignment (theo chuẩn JLS) đảm bảo trên mọi đường đi từ khai báo biến cục bộ hoặc `blank final` field tới điểm đọc phải đi qua ít nhất một phép gán; cách dùng phép giao (intersection / must-analysis) tại điểm hợp lưu nhánh để phát hiện biến chưa chắc được khởi tạo hoặc bị gán lại trên `final`."
+        answer: |
+          **1. Trả lời trực diện**
+          **Definite assignment** là phân tích kiểu **Must-Analysis** hướng tiến, bảo đảm rằng trên **mọi đường đi khả dĩ** từ lúc khai báo biến cục bộ (hoặc `blank final` field) tới điểm đọc đều phải đi qua ít nhất một phép gán giá trị, đồng thời phát hiện việc gán lại cho biến `final`.
+
+          **2. Cơ chế hoạt động theo chuẩn JLS**
+          - **Trạng thái theo dõi:** Với mỗi biến `v`, theo dõi 2 trạng thái: *chắc chắn đã gán (`DA - Definitely Assigned`)* và *chắc chắn chưa gán (`DU - Definitely Unassigned`)*.
+          - **Phép hợp lưu tại điểm hội tụ (Intersection / `∩`):** Khi hai nhánh `if/else` nhập lại, một biến chỉ được coi là `DA` sau `if/else` nếu nó `DA` ở **tất cả các nhánh** (trừ nhánh kết thúc bằng `return`/`throw`).
+          - **Kiểm tra hai lỗi đối nghịch:**
+            - Đọc biến `v` khi `v` không ở trạng thái `DA` -> lỗi **biến có thể chưa được khởi tạo**.
+            - Gán giá trị cho biến `final v` khi `v` không ở trạng thái `DU` -> lỗi **có thể gán lại cho `final`** (ví dụ trong vòng lặp hoặc hai nhánh không loại trừ nhau).
+
+          **3. Ví dụ minh họa**
+          ```java
+          int compute(boolean a, boolean b) {
+              final int x;
+              if (a) {
+                  x = 1;           // Nhánh true: x là DA
+              } else if (b) {
+                  x = 2;           // Nhánh else-if: x là DA
+              }
+              // Nhánh else ngầm định không gán x -> giao các nhánh: x KHÔNG phải DA
+              return x;            // Lỗi: variable x might not have been initialized
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Khác biệt với biến thành viên (non-final field):** Trong Java, field thông thường tự nhận giá trị mặc định (`0`, `false`, `null`) nên `javac` chỉ cưỡng chế definite assignment trên **biến cục bộ** và **`blank final` field** (trong constructor/initializer). Tuy nhiên, bộ phân tích tĩnh vẫn áp dụng logic tương tự cho field để cảnh báo field quên khởi tạo trong một số constructor.
+          - **Bẫy follow-up:** `if (true)` hay `final boolean flag = true;` được JLS xem xét khác với biến không `final` — `javac` dùng quy tắc hằng số biên dịch (constant expression) chứ không giải bất đẳng thức số học tổng quát (`if (n > 0) x = 1; if (n <= 0) x = 2;` vẫn bị `javac` từ chối!).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân tích Lan truyền dữ liệu (Taint Analysis) và Bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn giải thích khái niệm nguồn, điểm nhận và bước làm sạch dữ liệu trong taint analysis thế nào?"
+        knowledge: "Mô hình bộ ba Source–Sink–Sanitizer trong phân tích lan truyền: source là điểm dữ liệu bên ngoài/không tin cậy đi vào hệ thống; sink là API nhạy cảm có thể gây lỗi bảo mật nếu nhận dữ liệu thô; sanitizer/validator là phép biến đổi hoặc kiểm tra làm mất nhãn `tainted` trên đường đi trước khi tới sink."
+        answer: |
+          **1. Trả lời trực diện**
+          **Taint analysis (phân tích lan truyền vết bẩn)** theo dõi dữ liệu không tin cậy từ điểm xâm nhập (**Source**) qua các phép truyền dữ liệu, để cảnh báo nếu nó chạm tới API nhạy cảm (**Sink**) mà chưa đi qua bước làm sạch hoặc kiểm tra hợp lệ phù hợp (**Sanitizer**).
+
+          **2. Bộ ba thành phần Source – Sanitizer – Sink**
+          | Thành phần | Vai trò trong đồ thị luồng dữ liệu | Ví dụ trong Java / Spring |
+          | :--- | :--- | :--- |
+          | **Source (Nguồn)** | Sinh nhãn `TAINTED` cho dữ liệu bên ngoài hoặc không tin cậy | `@RequestParam`, `HttpServletRequest.getParameter()`, đọc file upload, message Kafka ngoài |
+          | **Sanitizer / Validator** | Gỡ nhãn `TAINTED` (chuyển sang `CLEAN`) khi biến đổi/xác thực đúng ngữ cảnh | `Integer.parseInt()`, `PreparedStatement.setString()`, allowlist enum, `HtmlUtils.htmlEscape()` |
+          | **Sink (Điểm nhận)** | API nguy hiểm kiểm tra điều kiện báo lỗi nếu nhận đầu vào còn `TAINTED` | `Statement.executeQuery()`, `Runtime.exec()`, `Files.readString(Path)`, ghi HTML thô ra response |
+
+          **3. Ví dụ minh họa**
+          ```java
+          String rawId = request.getParameter("id");          // SOURCE -> rawId: TAINTED
+          int safeId = Integer.parseInt(rawId);               // SANITIZER (ép kiểu chặt) -> safeId: CLEAN
+          String query = "SELECT * FROM users WHERE name='" + rawId + "'"; // LAN TRUYỀN -> query: TAINTED
+          stmt.executeQuery(query);                           // SINK -> Báo cảnh báo SQL Injection!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Sanitizer phải khớp đúng loại Sink:** Nếu dùng `HtmlUtils.htmlEscape(input)` rồi đưa vào câu SQL hoặc lệnh shell (`ProcessBuilder`), về bản chất dữ liệu **vẫn nguy hiểm** cho SQL/OS command — một bộ taint tốt gắn nhãn theo ngữ cảnh (`TAINTED_SQL`, `TAINTED_XSS`, `TAINTED_PATH`).
+          - **Bẫy follow-up (*Implicit Flow*):** Ngoài lan truyền trực tiếp qua phép gán (*explicit flow*), dữ liệu còn có thể rò gián tiếp qua nhánh điều kiện (`if (secret == 'A') out = 'A'`), nhưng phần lớn công cụ thực tế bỏ qua *implicit flow* để tránh cảnh báo giả tràn lan.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lần theo dữ liệu đầu vào không tin cậy đến câu truy vấn SQL để phát hiện nguy cơ injection ra sao?"
+        knowledge: "Cơ chế đánh dấu và truyền nhãn taint (taint propagation) từ đầu vào người dùng (HTTP request, tham số ngoài) qua phép gán, nối chuỗi (`+`, `StringBuilder`), lời gọi hàm tới các API thực thi SQL như `Statement.executeQuery`; phân biệt truy vấn ghép chuỗi động với `PreparedStatement` tham số hóa (parameterized query)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để phát hiện SQL Injection, bộ phân tích chạy **taint analysis hướng tiến** từ đầu vào HTTP/ngoài hệ thống, truyền nhãn `TAINTED` xuyên qua các phép nối chuỗi và lời gọi hàm, rồi kiểm tra tại sink thực thi SQL xem chuỗi câu lệnh (`sql`) có còn mang nhãn `TAINTED` hay không — phân biệt rạch ròi với **`PreparedStatement` truyền tham số qua dấu `?`**.
+
+          **2. Quy trình lần vết truyền dữ liệu (Taint Propagation)**
+          - **Bước 1 — Đánh dấu Source:** Gắn nhãn `TAINTED` cho giá trị trả về từ controller parameter (`@RequestParam`, `@PathVariable`), `request.getHeader()`, hoặc DTO nhận từ client.
+          - **Bước 2 — Truyền nhãn qua biểu thức & hàm:**
+            - Gán biến: `b = a` -> `b` nhận nhãn của `a`.
+            - Ghép chuỗi: `"SELECT ... " + a`, `String.format(..., a)`, `StringBuilder.append(a)` -> chuỗi kết quả mang nhãn `TAINTED`.
+            - Liên thủ tục (interprocedural): truyền `a` làm đối số sang `UserDao.findByName(a)` -> tham số trong `findByName` nhận nhãn `TAINTED`.
+          - **Bước 3 — Kiểm tra tại Sink SQL:**
+            - `Statement.executeQuery(sql)` / `JdbcTemplate.query(sql, ...)` / `EntityManager.createNativeQuery(sql)` -> **Báo lỗi** nếu đối số `sql` còn `TAINTED`.
+            - `PreparedStatement.setString(1, a)` -> An toàn cho tham số dữ liệu, **nhưng** vẫn báo lỗi nếu `a` bị nối vào chính chuỗi SQL lúc gọi `conn.prepareStatement(sql)`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // NGUY HIỂM: ghép chuỗi tainted vào chính câu SQL (kể cả khi dùng prepareStatement!)
+          String sql = "SELECT * FROM orders WHERE code = '" + userInput + "'";
+          PreparedStatement psBad = conn.prepareStatement(sql); // SINK báo SQLi vì tham số 'sql' là TAINTED
+
+          // AN TOÀN: câu SQL là hằng tĩnh, đầu vào đi qua vị trí bind parameter (?)
+          PreparedStatement psGood = conn.prepareStatement("SELECT * FROM orders WHERE code = ?");
+          psGood.setString(1, userInput);                       // Hợp lệ: không thay đổi cấu trúc AST của SQL
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy với tên bảng / cột (`ORDER BY`):** `PreparedStatement` không bind được tên cột hay chiều `ASC/DESC`. Nếu nối trực tiếp `sortCol` từ request vào câu SQL, vẫn dính SQLi -> bắt buộc dùng **allowlist** (`Map<String, String>` hoặc `switch` ánh xạ sang hằng số).
+          - **Giới hạn chuỗi nối qua Collection/DB:** Nếu dữ liệu đi qua danh sách, JSON serialize/deserialize hoặc lưu tạm xuống DB rồi đọc lại (*second-order SQLi*), bộ phân tích thiếu mô hình hóa container hoặc mất dấu taint liên tầng sẽ dễ bỏ sót (*false negative*).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một quy tắc bảo mật có thể phân biệt dữ liệu đã kiểm tra hợp lệ và dữ liệu còn nguy hiểm bằng cách nào?"
+        knowledge: "Cập nhật trạng thái taint qua sanitizer/allowlist hoặc điều kiện kiểm soát nhánh (branch predicate như regex, parse kiểu chặt, escape đúng ngữ cảnh), phân biệt kiểm tra chỉ để log hay làm sạch sai ngữ cảnh (ví dụ escape HTML cho truy vấn SQL) với bước làm sạch đạt chuẩn cho đúng loại sink."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy tắc bảo mật phân biệt dữ liệu an toàn và nguy hiểm bằng cách **cập nhật hoặc xóa nhãn taint theo ngữ cảnh (context-sensitive sanitization)** khi dữ liệu đi qua các hàm chuyển đổi/kiểm tra được công nhận cho đúng loại sink đó, hoặc đi qua nhánh kiểm soát điều kiện (`if` allowlist / regex chặt).
+
+          **2. Cơ chế phân biệt dữ liệu sạch và dữ liệu còn nguy hiểm**
+          - **Chuyển đổi an toàn theo đúng ngữ cảnh sink (Sanitizer):**
+            - SQL sink: ép kiểu nguyên thủy (`Long.parseLong`), hoặc dùng placeholder `?`.
+            - Path Traversal sink: `path.normalize().startsWith(baseDir)` kết hợp chặn `..`.
+            - XSS sink: `HtmlUtils.htmlEscape()` / template auto-escaping.
+          - **Thu hẹp theo điều kiện nhánh (Predicate / Allowlist Sanitization):** Khi gặp nhánh `if (ALLOWED_STATUSES.contains(input))` hoặc `if (input.matches("^[A-Za-z0-9_]{1,20}$"))`, nhánh `true` gỡ nhãn nguy hiểm cho biến đó.
+          - **Loại bỏ "kiểm tra giả" (Ineffective Checks):**
+            - Kiểm tra chỉ `if (input != null && !input.isEmpty())` -> **vẫn TAINTED** (chỉ đảm bảo không rỗng, không chặn `' OR 1=1`).
+            - Làm sạch sai ngữ cảnh (dùng `htmlEscape` trước khi đưa vào `Runtime.exec`) -> **vẫn TAINTED** đối với Command Injection.
+
+          **3. Ví dụ minh họa**
+          ```java
+          void handleSort(String sortBy) {
+              if (sortBy == null || sortBy.isBlank()) return; // Chưa làm sạch -> vẫn TAINTED!
+              if (!Set.of("created_at", "price").contains(sortBy)) {
+                  throw new IllegalArgumentException("Invalid column");
+              }
+              // Sau nhánh allowlist: sortBy được phân tích tĩnh xác nhận thuộc tập an toàn -> CLEAN
+              jdbcTemplate.query("SELECT * FROM items ORDER BY " + sortBy, rowMapper);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Custom validator nội bộ gây false positive:** Nếu dự án tự viết hàm `SecurityUtils.assertSafeSlug(input)`, công cụ phân tích tĩnh không tự biết hàm đó an toàn cho tới khi ta cấu hình khai báo nó là **custom sanitizer** (hoặc dùng annotation/model của công cụ như Semgrep/CodeQL/Sonar).
+          - **Bẫy follow-up (*Blacklist vs Allowlist*):** Xóa chuỗi `--` hay `<script>` bằng `replaceAll` (blacklist) rất dễ bị qua mặt (`<scr<script>ipt>`) — không được xem là sanitizer đáng tin cậy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Diễn giải Trừu tượng (Abstract Interpretation)"
+    questions:
+      - index: 0
+        question: "Diễn giải trừu tượng biểu diễn nhiều trạng thái chạy bằng một trạng thái xấp xỉ như thế nào?"
+        knowledge: "Nền tảng lý thuyết của Abstract Interpretation: thay thế tập trạng thái cụ thể (concrete domain) bằng miền trừu tượng có cấu trúc dàn (lattice), ánh xạ qua cặp hàm trừu tượng hóa (`alpha`) và cụ thể hóa (`gamma`), và thực thi hàm chuyển trừu tượng đảm bảo tính đúng đắn xấp xỉ trên (over-approximation / soundness)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Diễn giải trừu tượng (Abstract Interpretation)** thay thế tập vô hạn các trạng thái chạy cụ thể bằng một **trạng thái trừu tượng hữu hạn/đơn giản hơn trên một dàn toán học (lattice)**, bảo đảm trạng thái trừu tượng luôn **bao trùm (over-approximate)** mọi trạng thái thực tế có thể xảy ra lúc chạy.
+
+          **2. Cơ chế ánh xạ giữa Miền Cụ thể và Miền Trừu tượng**
+          - **Miền cụ thể (Concrete Domain `C`) & Miền trừu tượng (Abstract Domain `A`):** Thay vì giữ từng giá trị thực `{1, 2, 5, 100}`, miền trừu tượng nhóm chúng thành một đại diện như dấu (`POS`), tính chẵn lẻ, hoặc khoảng (`[1, 100]`), kèm phần tử đáy `⊥` (không thể xảy ra) và đỉnh `⊤` (mọi giá trị).
+          - **Cặp hàm Galois (`α` và `γ`):**
+            - **Trừu tượng hóa `α(S)`:** Gom tập giá trị cụ thể thành một phần tử trừu tượng nhỏ nhất chứa chúng (ví dụ `α({2, 5, 9}) = [2, 9]`).
+            - **Cụ thể hóa `γ(a)`:** Giải nén phần tử trừu tượng về tập các giá trị cụ thể mà nó đại diện (`γ([2, 9]) = {2, 3, ..., 9}`).
+          - **Hàm chuyển trừu tượng & Tính đúng đắn (Soundness):** Phép toán cộng/trừ trên miền trừu tượng phải bao phủ mọi kết quả của phép toán thật (`[1, 3] + [2, 5] = [3, 8]`), đảm bảo **không bỏ sót hành vi nguy hiểm thật**.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trạng thái cụ thể có thể là x = 1, 2, 3, ..., 1000 tùy dữ liệu nhập (không thể chạy hết từng số).
+          // Dùng miền Sign {⊥, NEG, ZERO, POS, ⊤}:
+          int x = positiveInput(); // α -> POS
+          int y = x + 1;           // POS + POS -> POS (chắc chắn != 0)
+          int z = 100 / y;         // Không thể chia cho 0 -> chứng minh an toàn mà không cần chạy!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đánh đổi cốt lõi:** Miền trừu tượng càng thô (`Sign`) thì chạy càng nhanh nhưng dễ mất độ chính xác (`POS - POS = ⊤`, dẫn tới cảnh báo chia cho 0 giả); miền càng chi tiết (`Interval`, `Polyhedra`) thì ít false positive hơn nhưng tốn CPU/RAM hơn.
+          - **Bẫy follow-up (*Over-approximation vs Under-approximation*):** Phân tích tìm lỗi an toàn/chứng minh tính đúng đắn dùng *over-approximation* (có thể báo dư *false positive* nhưng không bỏ sót), trong khi một số công cụ tìm bug ưu tiên ít nhiễu dùng *under-approximation* (chấp nhận bỏ sót để không báo sai).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chọn miền trừu tượng nào để theo dõi khoảng giá trị số nguyên và vì sao?"
+        knowledge: "So sánh các miền trừu tượng số học không quan hệ (Sign, Constant Propagation, Interval `[min, max]`) và có quan hệ (Octagon, Polyhedra) cho bài toán theo dõi biên số nguyên (index mảng, chia cho 0, tràn số); sự đánh đổi giữa độ chặt (precision) và độ phức tạp tính toán."
+        answer: |
+          **1. Trả lời trực diện**
+          Với bài toán theo dõi biên số nguyên (tràn mảng, chia cho 0, integer overflow), lựa chọn phổ biến nhất là **miền Khoảng (Interval Domain `[min, max]`)** nhờ cân bằng tốt giữa độ chính xác biên và tốc độ `O(1)` trên mỗi phép toán; chỉ nâng lên **Octagon** khi cần giữ quan hệ ràng buộc giữa hai biến (như `i < n`).
+
+          **2. So sánh các miền trừu tượng số nguyên**
+          | Miền trừu tượng | Loại miền | Theo dõi được gì? | Độ phức tạp & Đánh đổi |
+          | :--- | :--- | :--- | :--- |
+          | **Sign (`NEG/ZERO/POS`)** | Không quan hệ | Dấu (`!= 0` để kiểm chia cho 0) | Cực nhanh, nhưng không biết biên mảng `[0, len - 1]` |
+          | **Constant Propagation** | Không quan hệ | Chỉ biết giá trị khi biến là 1 hằng duy nhất | Mất hết thông tin ngay khi hợp lưu 2 hằng khác nhau (`1` và `2` -> `⊤`) |
+          | **Interval (`[min, max]`)** | Không quan hệ | Cận trên/cận dưới độc lập của từng biến (`0 <= i <= 9`) | Nhanh, hiệu quả cho `array[i]`; nhưng **mất quan hệ giữa `i` và `n`** |
+          | **Octagon (`±x ± y <= c`) / Polyhedra** | Có quan hệ | Ràng buộc giữa nhiều biến (`i <= n - 1`, `len == a + b`) | Chính xác rất cao, ít false positive nhưng chi phí `O(V³)` / hàm mũ theo số biến |
+
+          **3. Ví dụ minh họa**
+          ```java
+          void copy(int[] arr, int n) {
+              // Giả sử n ∈ [1, 100], arr.length ∈ [1, 100] và có kiểm tra i < arr.length
+              for (int i = 0; i < arr.length; i++) {
+                  // Interval thuần chỉ biết i ∈ [0, +∞) và arr.length ∈ [1, 100], có thể không chứng minh được i < arr.length nếu không thu hẹp tốt;
+                  // Octagon giữ trực tiếp bất biến quan hệ: i - arr.length <= -1 -> chứng minh chắc chắn an toàn!
+                  arr[i] = 0;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao Interval hay bị chọn làm mặc định:** Trong phân tích công nghiệp (Infer, SpotBugs, Clang Static Analyzer), *Interval* (kết hợp thu hẹp ở điều kiện `if`/`for`) xử lý phần lớn lỗi chỉ số mảng/chia cho 0 ở quy mô triệu dòng code mà không bị chậm như *Polyhedra*.
+          - **Bẫy follow-up (*Tràn số nguyên Java 32-bit*):** Phép toán trên Interval phải mô hình hóa ngữ nghĩa bù-2 (wrap-around) hoặc kiểm tra tràn `Integer.MAX_VALUE + 1` thay vì giả sử số nguyên toán học vô hạn, nếu không sẽ bỏ sót lỗ hổng integer overflow dẫn tới mảng kích thước âm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Phép join và widening giúp quá trình phân tích hội tụ trên các nhánh và vòng lặp như thế nào?"
+        knowledge: "Vai trò của phép hợp cận trên nhỏ nhất (`join` / `lub`) để gộp trạng thái trừu tượng tại điểm hội tụ các nhánh rẽ, và phép mở rộng (`widening`) để ép chuỗi tăng vô hạn trên vòng lặp (như khoảng `[0, k]` tăng dần) hội tụ trong hữu hạn bước, chấp nhận mất một phần độ chặt."
+        answer: |
+          **1. Trả lời trực diện**
+          **`Join` (hợp cận trên nhỏ nhất)** tổng hợp trạng thái từ các nhánh rẽ hội tụ về một trạng thái chung bao trùm cả hai, còn **`Widening` (mở rộng)** nhảy cóc các biên đang tăng dần qua từng vòng lặp lên vô cực (`+∞`/`-∞`) để bảo đảm phân tích **dừng lại trong hữu hạn bước** thay vì lặp vô tận.
+
+          **2. Vai trò của Join và Widening**
+          - **Phép `Join (⊔)` tại điểm hội tụ nhánh `if/else`:**
+            - Mục tiêu: Tìm phần tử trừu tượng **nhỏ nhất** nhưng vẫn bao phủ trạng thái của cả hai nhánh, giữ tối đa độ chính xác.
+            - Với Interval: `[1, 3] ⊔ [5, 8] = [1, 8]`.
+          - **Phép `Widening (∇)` tại đầu vòng lặp (với miền chiều cao vô hạn như Interval):**
+            - Vấn đề: Trong vòng lặp `for (int i = 0; i < 1000000; i++)`, nếu chỉ dùng `Join`, `i` sẽ tăng dần `[0,0] -> [0,1] -> [0,2] -> ... -> [0, 1000000]` (hoặc vô hạn nếu cận là biến chưa biết `n`), khiến bộ phân tích treo hoặc quá chậm.
+            - Giải pháp `Widening`: Thấy cận trên tiếp tục tăng từ `0` lên `1` (`[0,0] ∇ [0,1]`), widening lập tức đẩy cận trên lên `+∞` -> `[0, +∞)`, buộc trạng thái hội tụ chỉ sau vài bước.
+
+          **3. Ví dụ minh họa**
+          ```java
+          int i = 0;                 // i ∈ [0, 0]
+          while (i < n) {            // Vòng 1: sau i++ có [1, 1] -> Join với [0, 0] được [0, 1]
+              i++;                   // Widening thấy cận trên tăng (1 > 0) -> nhảy thẳng lên [0, +∞)
+          }                          // Điểm bất động đạt ngay; sau đó có thể thu hẹp lại với điều kiện i < n!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Trade-off của Widening:** Widening bảo đảm **chấm dứt thuật toán (termination)** nhưng **làm mất độ chặt** (đẩy cận lên `+∞`), có thể gây false positive ngay trong thân vòng lặp nếu không có bước thu hẹp (`narrowing`) hoặc áp dụng điều kiện dừng vòng lặp.
+          - **Bẫy follow-up (*Khi nào không cần Widening?*):** Các miền hữu hạn chiều cao thấp như `Sign` hoặc `Nullness` (`⊥ < {NULL, NON_NULL} < MAYBE_NULL`) chỉ cao tối đa 2–3 bậc nên dùng `Join` thuần cũng chắc chắn hội tụ nhanh mà không cần `Widening`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi phân tích vòng lặp có điều kiện phức tạp, bạn xác định điểm bất động của trạng thái ra sao?"
+        knowledge: "Thuật toán lặp điểm bất động (fixed-point iteration — worklist algorithm) kết hợp điều kiện dừng khi trạng thái trừu tượng tại mọi nút không đổi qua các vòng lặp (`S_new == S_old`), cùng kỹ thuật narrowing hoặc unrolling có giới hạn để thu hẹp lại biên sau khi widening với điều kiện vòng lặp phức tạp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chạy **thuật toán lặp điểm bất động theo danh sách công việc (Worklist Algorithm)** trên CFG cho đến khi trạng thái trừu tượng tại mọi nút không còn thay đổi (`S_new == S_old`), sau đó áp dụng **thu hẹp (Narrowing)** hoặc **trải vòng lặp giới hạn (bounded unrolling)** để khôi phục lại biên chính xác cho các điều kiện vòng lặp phức tạp.
+
+          **2. Quy trình tìm và tinh chỉnh điểm bất động**
+          - **Bước 1 — Lặp điểm bất động (Worklist + Widening):**
+            - Khởi tạo mọi khối là `⊥` (trừ Entry). Đưa các khối vào `worklist`.
+            - Lấy khối `B` ra, tính `IN[B]` và `OUT[B]`. Nếu `OUT[B]` thay đổi so với lần trước, đẩy tất cả khối kế tiếp (`succ(B)`) vào `worklist` (áp dụng *widening* tại nút đầu vòng lặp nếu cần).
+            - Dừng khi `worklist` rỗng -> đã đạt **post-fixed point** (an toàn/sound trên mọi đường lặp).
+          - **Bước 2 — Thu hẹp (Narrowing) & Unrolling giới hạn:**
+            - Sau khi widening đẩy biên `i` lên `[0, +∞)`, chạy thêm 1–2 lượt giao lại với điều kiện vào vòng lặp (`i < 10`) để thu hẹp `i` bên trong thân vòng lặp về `[0, 9]`.
+            - Với vòng lặp có bước nhảy phức tạp hoặc điều kiện lệch ở lần chạy đầu tiên (`first-iteration effect`), tách riêng vài vòng đầu (**loop unrolling** `k=1..2`) trước khi widening.
+
+          **3. Ví dụ minh họa**
+          ```java
+          int i = 0;
+          while (i < 10) {
+              // 1. Widening tìm điểm bất động: tại đầu vòng lặp i ∈ [0, +∞)
+              // 2. Narrowing kết hợp điều kiện nhánh true (i < 10): thu hẹp thân vòng lặp về i ∈ [0, 9]
+              arr[i] = i; // Chứng minh được an toàn nếu arr.length >= 10!
+              i++;
+          }
+          // Thoát vòng lặp (nhánh false !(i < 10)): i >= 10, kết hợp widening & i++ -> i == 10
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao dùng Worklist thay vì duyệt toàn bộ CFG mỗi vòng:** Worklist chỉ tính lại các khối bị ảnh hưởng bởi thay đổi dữ liệu thực sự, giảm độ phức tạp thực tế từ `O(V²)` xuống gần tuyến tính trên CFG thưa.
+          - **Bẫy follow-up (*Không thu hẹp sau Widening*):** Nếu dừng ngay sau bước widening mà không thực hiện *narrowing* hay *branch condition refinement*, biến `i` vẫn giữ nguyên `[0, +∞)` khiến bộ phân tích báo cảnh báo tràn mảng giả ở mọi vòng `for`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Độ nhạy Phân tích, Liên thủ tục, Alias và Giới hạn Động"
+    questions:
+      - index: 0
+        question: "Phân tích có nhận biết đường đi và không nhận biết đường đi tạo ra sự khác biệt nào về cảnh báo?"
+        knowledge: "Khác biệt giữa path-insensitive (gộp trạng thái tại điểm hội tụ nên mất tương quan giữa các điều kiện nhánh, dễ tạo đường đi bất khả thi gây false positive) và path-sensitive analysis (theo dõi điều kiện đường đi / path condition để loại bỏ nhánh mâu thuẫn, nhưng tốn chi phí bùng nổ tổ hợp đường đi)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Phân tích không nhận biết đường đi (Path-insensitive)** gộp trạng thái mọi nhánh tại điểm hội tụ nên dễ tạo ra cảnh báo giả từ các cặp nhánh mâu thuẫn nhau; ngược lại, **phân tích nhận biết đường đi (Path-sensitive)** lưu điều kiện đường đi để loại bỏ đường đi bất khả thi, giảm *false positive* đáng kể nhưng tốn chi phí bùng nổ tổ hợp.
+
+          **2. So sánh Path-insensitive và Path-sensitive**
+          | Tiêu chí | Path-insensitive | Path-sensitive |
+          | :--- | :--- | :--- |
+          | **Tại điểm hội tụ `if/else`** | Gộp chung thành 1 trạng thái (mất tương quan giữa 2 khối `if`) | Giữ tách biệt trạng thái theo *path condition* hoặc giải ràng buộc SMT |
+          | **Khả năng lọc nhánh mâu thuẫn** | Không nhận ra nhánh 1 `flag=true` luôn đi cặp với nhánh 2 `flag=true` | Loại bỏ được đường đi bất khả thi (`flag && !flag`) |
+          | **Độ chính xác & Chi phí** | Chạy nhanh `O(N)`, nhiều **false positive** | Chính xác cao, nhưng số đường đi tăng theo hàm mũ `2^k` theo số nhánh |
+
+          **3. Ví dụ minh họa**
+          ```java
+          int demo(boolean valid) {
+              String s = null;
+              if (valid) s = "ok";     // Path 1: (valid=true, s="ok"), Path 2: (valid=false, s=null)
+              // Path-insensitive gộp lại: s = MAYBE_NULL (mất liên hệ với biến valid!)
+              if (valid) {
+                  return s.length();   // Path-insensitive: báo NPE giả! Path-sensitive: biết valid==true -> s="ok" -> an toàn
+              }
+              return 0;
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Giải pháp thực tế (Selective / Bounded Path Sensitivity):** Công cụ thực tế (như Facebook Infer, Clang Static Analyzer) thường giới hạn độ sâu tách đường đi hoặc chỉ theo dõi một số biến cờ boolean liên quan tới điều kiện nhánh để tránh treo máy khi hàm có nhiều `if` nối tiếp.
+          - **Bẫy follow-up (*Flow-sensitive vs Path-sensitive*):** Đừng nhầm hai khái niệm này — *Flow-sensitive* chỉ có nghĩa là **tính thứ tự trước/sau của câu lệnh** (biết `x` trước và sau phép gán khác nhau), còn *Path-sensitive* mới **giữ tương quan giữa các điều kiện nhánh** qua điểm hội tụ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh đổi độ chính xác và chi phí tính toán như thế nào khi tăng mức độ nhạy theo ngữ cảnh lời gọi?"
+        knowledge: "Khái niệm context-insensitive (gộp mọi lời gọi vào một hàm tại cùng bản tóm tắt, gây ô nhiễm ngữ cảnh chéo) so với context-sensitive (phân biệt theo call-string độ dài `k` hoặc object sensitivity); tác động cấp số nhân của `k` lên bộ nhớ, thời gian phân tích và bài toán chọn độ sâu hợp lý."
+        answer: |
+          **1. Trả lời trực diện**
+          Tăng độ nhạy ngữ cảnh (**Context-sensitivity**) giúp tách biệt dữ liệu truyền vào từ các điểm gọi khác nhau để tránh ô nhiễm chéo (*false positive*), nhưng làm số ngữ cảnh cần phân tích tăng theo **cấp số nhân với độ sâu `k`**, buộc ta phải giới hạn `k` nhỏ hoặc dùng tóm tắt hàm (*method summary*).
+
+          **2. So sánh Context-insensitive và Context-sensitive**
+          - **Context-insensitive (`k = 0`):** Toàn bộ mọi lời gọi tới hàm `id(x)` dùng chung một tập trạng thái đầu vào và đầu ra. Nếu nơi gọi A truyền `null` (hoặc dữ liệu `TAINTED`) và nơi gọi B truyền giá trị sạch, cả A và B cùng bị coi là trả về `TAINTED` -> **ô nhiễm ngữ cảnh chéo**.
+          - **Context-sensitive (`k-CFA` / `k-object-sensitive`):** Phân biệt các lần gọi dựa trên `k` khung gọi gần nhất (*call-string*) hoặc đối tượng nhận (*receiver object* trong OOP). Cho độ chính xác rất cao với helper/collection dùng chung, nhưng với `k` lớn chi phí thời gian và bộ nhớ tăng bùng nổ `O(C^k)`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          String echo(String s) { return s; }
+
+          void caller() {
+              String a = echo(request.getParameter("q")); // Gọi 1: TAINTED
+              String b = echo("constant_safe");           // Gọi 2: CLEAN
+              // Context-insensitive: hợp lưu 2 đầu vào -> echo() trả TAINTED -> báo lỗi giả trên 'b'!
+              // 1-call-site sensitive: tách 2 ngữ cảnh -> 'a' TAINTED, 'b' CLEAN
+              stmt.executeQuery("SELECT * FROM t WHERE c='" + b + "'");
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Object-sensitivity tốt hơn Call-site-sensitivity cho Java:** Trong mã hướng đối tượng Java (nhiều `List`, `HashMap`, `Builder` được tạo qua factory), phân biệt ngữ cảnh theo **đối tượng cấp phát (`allocation site` của `this`)** với `k = 1..2` thường chính xác hơn call-string thông thường.
+          - **Cách thoát bẫy `k` lớn:** Dùng **phân tích tóm tắt (Summary-based Interprocedural Analysis — IFDS/IDE)**: phân tích mỗi hàm một lần thành hàm chuyển tham số hóa theo đầu vào, rồi áp dụng lại tại mỗi call site mà không cần nhân bản lặp lại.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Phân tích liên thủ tục theo dõi dữ liệu xuyên qua các phương thức có những khó khăn nào?"
+        knowledge: "Thách thức của interprocedural analysis: xây dựng call graph chính xác, truyền tham số và giá trị trả về giữa caller–callee, xử lý side effect lên field/trạng thái dùng chung, độ sâu chuỗi gọi lớn và chi phí tính toán khi mã nguồn có nhiều lớp trừu tượng hoặc callback."
+        answer: |
+          **1. Trả lời trực diện**
+          **Phân tích liên thủ tục (Interprocedural Analysis)** khó hơn nhiều so với phân tích nội hàm vì phải dựng được **Call Graph** chính xác trước lời gọi đa hình, theo dõi dữ liệu chảy qua tham số/giá trị trả về lẫn **hiệu ứng phụ (side effects)** lên field/heap, và tránh bùng nổ chi phí trên chuỗi gọi sâu.
+
+          **2. Bốn thách thức kỹ thuật chính**
+          - **Xác định đích gọi (Call Graph Construction):** Với interface, lambda, callback hoặc thư viện ngoài, một lời gọi `service.process(x)` có thể trỏ tới nhiều cài đặt con khác nhau; call graph quá rộng gây *false positive*, thiếu cạnh gây *false negative*.
+          - **Side effect qua tham chiếu và field dùng chung:** Java truyền tham chiếu đối tượng theo giá trị; một hàm `void sanitize(Order o)` có thể sửa field `o.status` bên trong mà không có giá trị `return`.
+          - **Ranh giới mã nguồn không đầy đủ (External Libraries):** Các hàm của JDK hay thư viện `.jar` không có mã nguồn chi tiết đòi hỏi phải dùng mô hình tóm tắt sẵn (*stub/model*) để biết hàm nào truyền taint hoặc trả `null`.
+          - **Chi phí mở rộng (Scalability):** Phân tích liên thủ tục toàn chương trình tốn nhiều RAM/thời gian, khó chạy tức thì trong IDE nếu không dùng tóm tắt hàm theo từng module (*compositional/summary-based*).
+
+          **3. Ví dụ minh họa**
+          ```java
+          void handle(HttpServletRequest req, OrderRepository repo) {
+              OrderDraft draft = new OrderDraft();
+              populate(draft, req.getParameter("note")); // Side effect vào field draft.note (hàm void!)
+              repo.saveNative(draft);                    // Phải nối dữ liệu qua draft.note tới saveNative
+          }
+          void populate(OrderDraft d, String note) { d.setNote(note); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Giải pháp công nghiệp:** Chia 2 nhịp: IDE chạy **intraprocedural** + tóm tắt annotation nhẹ (`@Nullable`, `@Tainted`) để phản hồi `< 1 giây`; CI/nightly chạy **interprocedural taint/data-flow** xuyên file bằng summary caching.
+          - **Bẫy follow-up:** Nếu gặp đệ quy hỗ tương (`A -> B -> A`), bộ phân tích phải gom thành **SCC (Strongly Connected Components)** trên call graph và lặp điểm bất động thay vì mở rộng call stack vô hạn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Alias analysis giúp phát hiện hai tham chiếu Java cùng trỏ tới một đối tượng như thế nào?"
+        knowledge: "Khái niệm points-to và alias analysis (must-alias so với may-alias) trong mô hình bộ nhớ tham chiếu của Java; cách theo dõi tập đối tượng trừu tượng (allocation site) qua phép gán tham chiếu, truyền tham số và truy cập field để xác định liệu thay đổi qua biến này có thể ảnh hưởng tới biến kia hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          **Alias analysis (kết hợp Points-to analysis)** theo dõi tập **đối tượng trừu tượng (thường đại diện bằng vị trí cấp phát `new` — allocation site)** mà mỗi biến tham chiếu có thể trỏ tới; hai biến là *alias* của nhau nếu tập đối tượng trỏ tới của chúng giao nhau.
+
+          **2. Cơ chế và phân loại Alias**
+          - **Points-to Set (`pts(v)`):** Tập các vị trí cấp phát `{o1, o2}` mà tham chiếu `v` có thể trỏ tới:
+            - Cấp phát: `a = new User()` tại dòng 10 -> `pts(a) = {o10}`.
+            - Gán tham chiếu: `b = a` -> `pts(b) ⊇ pts(a)`.
+            - Truy cập field / truyền tham số: lan truyền tập điểm trỏ qua `o10.field` và ánh xạ tham số hình thức khi gọi hàm.
+          - **Phân biệt *May-Alias* và *Must-Alias*:**
+            - **May-Alias (`pts(a) ∩ pts(b) != ∅`):** `a` và `b` *có thể* trỏ cùng một đối tượng ở ít nhất một đường chạy (dùng để cảnh báo side effect tiềm ẩn).
+            - **Must-Alias:** `a` và `b` *chắc chắn* trỏ tới cùng một đối tượng duy nhất trên mọi đường chạy (dùng để thực hiện **strong update** hoặc xóa nullness an toàn).
+
+          **3. Ví dụ minh họa**
+          ```java
+          void mutate(User a, User b, boolean same) {
+              User u1 = new User();      // o1
+              User u2 = same ? u1 : new User(); // pts(u2) = {o1, o2} -> u1 và u2 là MAY-ALIAS
+              u1.role = "GUEST";
+              u2.role = "ADMIN";         // Thay đổi qua u2 có thể làm thay đổi u1.role -> không thể giả định u1.role == "GUEST"!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao không có Alias Analysis thì Data-flow trong Java bị sai:** Trong Java gần như mọi dữ liệu nghiệp vụ nằm trên Heap qua tham chiếu. Nếu không biết `u2` có thể trỏ tới `u1`, phân tích luồng dữ liệu sẽ tưởng `u1.role` không đổi sau khi gán `u2.role = "ADMIN"` (*unsound*).
+          - **Bẫy follow-up (*Andersen vs Steensgaard*):** *Andersen's analysis* có hướng (inclusion-based, `a = b` chỉ truyền từ `b` sang `a`, chính xác hơn nhưng `O(N³)`), còn *Steensgaard's* hợp nhất hai chiều (unification-based, gần tuyến tính `O(N α(N))` nhưng gộp quá mức gây nhiều *may-alias* giả).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ mô hình hóa các thay đổi trên field và đối tượng heap trong phân tích luồng dữ liệu ra sao?"
+        knowledge: "Khác biệt giữa biến cục bộ trên stack và đối tượng trên heap (field-sensitive so với field-insensitive, strong update so với weak update khi tập trỏ tới có thể chứa nhiều đối tượng hoặc bị chia sẻ), cùng tác động của flow-sensitivity và khả năng đối tượng thoát ra ngoài phạm vi phương thức (escape analysis)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khác với biến cục bộ trên stack (chỉ có 1 vị trí bộ nhớ rõ ràng), một đối tượng trên heap có nhiều field và có thể bị nhiều biến cùng trỏ tới hoặc tạo ra trong vòng lặp; do đó bộ phân tích phải phân biệt **từng field (`field-sensitive`)** và chỉ được phép ghi đè thay thế hoàn toàn (**`strong update`**) khi chắc chắn tham chiếu chỉ đại diện cho **một đối tượng cụ thể duy nhất**, ngược lại phải hợp nhất (**`weak update`**).
+
+          **2. Cơ chế mô hình hóa Heap và Field**
+          | Khía cạnh mô hình | Tùy chọn chặt (Chính xác hơn) | Tùy chọn thô (Nhanh hơn) |
+          | :--- | :--- | :--- |
+          | **Theo dõi thuộc tính** | **Field-sensitive:** Tách riêng `o.name` và `o.age` | **Field-insensitive:** Gộp mọi field của `o` chung một trạng thái -> gán `o.name = tainted` làm `o.age` cũng bị bẩn |
+          | **Cập nhật giá trị** | **Strong update:** `o.x = "safe"` **xóa** trạng thái cũ của `o.x` (chỉ hợp lệ khi `o` là singleton/must-alias) | **Weak update:** `o.x = "safe"` **gộp thêm** vào trạng thái cũ (`old ⊔ "safe"`) vì `o` có thể đại diện cho nhiều instance trong vòng lặp/collection |
+          | **Thoát phạm vi (Escape)** | **Escape analysis:** Biết đối tượng chỉ sống cục bộ trong hàm -> an toàn trước sửa đổi từ luồng/hàm ngoài | Nếu đối tượng bị lưu vào static/field hoặc truyền ra ngoài (`escaped`), mọi lời gọi không rõ có thể làm thay đổi field của nó |
+
+          **3. Ví dụ minh họa**
+          ```java
+          for (int i = 0; i < 2; i++) {
+              Box b = new Box();       // Allocation site o1 tạo RA NHIỀU thực thể qua các vòng lặp!
+              if (i == 0) b.val = null;
+              else b.val = "OK";       // Không được strong-update đè mất null của thực thể vòng 0!
+              // Weak update: o1.val = {NULL, "OK"} -> MAYBE_NULL nếu giữ tham chiếu các vòng trước trong List
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao không được Strong Update bừa bãi trên Heap:** Vì một dòng `new Box()` trong vòng lặp hoặc hàm gọi nhiều lần đại diện cho **vô số thực thể runtime** thuộc cùng một *allocation site*. Strong update trên một *summary node* như vậy sẽ làm mất trạng thái của các thực thể khác (*unsound*).
+          - **Bẫy follow-up (*Collections `List`/`Map`*):** Với `map.put(k, v)`, nhiều bộ phân tích dùng mô hình *field-insensitive/array-smashing* (gộp tất cả phần tử vào một khe `map[*]`), khiến chỉ cần 1 key bị taint thì `map.get(otherKey)` cũng bị đánh dấu taint.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Đệ quy và đa hình ảnh hưởng như thế nào đến khả năng xác định đích của lời gọi phương thức?"
+        knowledge: "Cơ chế dynamic dispatch trong Java khiến một lời gọi qua interface/lớp cha có nhiều đích khả dĩ tại runtime (cần CHA, RTA hoặc points-to để thu hẹp call graph), và vòng lặp đệ quy tạo chu trình trong call graph buộc bộ phân tích phải lặp điểm bất động hoặc tóm tắt ngữ cảnh (method summary)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Đa hình (Dynamic Dispatch)** làm một lời gọi phương thức trên interface/lớp cha phân nhánh thành **nhiều đích gọi khả dĩ** thay vì một hàm duy nhất, còn **đệ quy** tạo ra **chu trình (cycle)** trong Call Graph buộc bộ phân tích phải lặp tìm điểm bất động hoặc dựng tóm tắt hàm thay vì mở rộng tuần tự từ dưới lên.
+
+          **2. Tác động kỹ thuật và cách xử lý**
+          - **Đa hình & Thuật toán phân giải Call Graph (từ thô đến chặt):**
+            - **CHA (Class Hierarchy Analysis):** Dựa vào cây kế thừa tĩnh, nối lời gọi `Payment.pay()` tới *mọi* lớp con có `pay()` trong classpath -> nhanh nhưng dư nhiều cạnh giả.
+            - **RTA (Rapid Type Analysis):** Lọc bỏ các lớp con chưa từng được khởi tạo (`new`) trong chương trình -> thu hẹp call graph đáng kể.
+            - **Points-to / k-CFA Call Graph:** Theo dõi kiểu thực tế chảy vào biến receiver `p` tại điểm gọi -> chính xác nhất.
+          - **Đệ quy (Trực tiếp & Hỗ tương):** Tạo chu trình `f -> g -> f` trong Call Graph. Không thể dùng thứ tự topo (topological sort) thuần túy từ lá lên gốc; phải gộp thành thành phần liên thông mạnh (SCC) và chạy **lặp điểm bất động** (giống vòng lặp trong CFG) để hội tụ tập giá trị trả về/taint.
+
+          **3. Ví dụ minh họa**
+          ```java
+          interface Storage { void save(String data); }
+          class LocalStorage implements Storage { public void save(String d) { /* an toàn */ } }
+          class SqlStorage implements Storage { public void save(String d) { /* SQL sink */ } }
+
+          void process(Storage s, String tainted) {
+              s.save(tainted); // CHA nối tới cả LocalStorage và SqlStorage; nếu s chỉ nhận new LocalStorage(), RTA/Points-to loại bỏ cạnh SqlStorage!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tình huống thư viện (Open-World vs Closed-World):** Khi phân tích một **library** (như SDK) thay vì ứng dụng hoàn chỉnh, lớp con của `Storage` có thể do người dùng thư viện viết sau này nên không thể dùng RTA đóng kín hoàn toàn.
+          - **Bẫy follow-up (*Lambda & Method Reference `Function<A, B>`*):** Trong Java 8+, đa hình còn đi qua lambda/`invokedynamic`; bộ phân tích phải ánh xạ `invokedynamic` về đúng thân lambda target để không làm đứt Call Graph.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi mã dùng reflection hoặc tạo class lúc chạy, bạn giải thích giới hạn của công cụ phân tích tĩnh ra sao?"
+        knowledge: "Nguyên nhân reflection (`Class.forName`, `Method.invoke`), dynamic proxy, `invokedynamic` và nạp class/bytecode lúc chạy phá vỡ giả định thế giới đóng (closed-world assumption) của call graph tĩnh; hệ quả về missing call edge (false negative) hoặc bảo thủ quá mức (soundiness) và cách bổ sung cấu hình/mô hình phụ trợ."
+        answer: |
+          **1. Trả lời trực diện**
+          Reflection (`Class.forName`, `Method.invoke`), dynamic proxy và sinh bytecode lúc chạy phá vỡ **giả định thế giới đóng (closed-world assumption)** của phân tích tĩnh vì tên lớp/phương thức được tạo từ dữ liệu động lúc chạy, khiến Call Graph bị **đứt cạnh (missing edges -> false negative)** hoặc buộc công cụ phải đánh dấu bảo thủ quá mức.
+
+          **2. Cơ chế gây đứt gãy và cách giải quyết thực tế**
+          - **Điểm gãy trong Call Graph & Taint:**
+            - `Class.forName(name).getDeclaredMethod(m).invoke(...)`: Tên lớp/hàm là chuỗi (thậm chí đọc từ file config/DB), phân tích tĩnh không biết phương thức nào thực sự chạy.
+            - Spring DI, Jackson deserialization, Hibernate proxy, AspectJ/CGLIB: Tạo đối tượng và nối dây lời gọi bằng reflection/bytecode generation lúc khởi động.
+          - **Khái niệm *Soundiness*:** Trong thực tế, các công cụ Java chấp nhận không hoàn toàn *sound* tuyệt đối trước reflection tùy ý, mà áp dụng **soundiness** — phân tích đúng phần mã tĩnh và chỉ mô hình hóa bổ sung các điểm động phổ biến.
+          - **Biện pháp khắc phục trong dự án:**
+            - Dùng **constant string resolution** cho reflection đơn giản (`Class.forName("com.foo.Driver")`).
+            - Cung cấp **framework modeling / stubs** (ví dụ nhận diện `@RestController`, `@Autowired`, cấu hình Jackson/Spring) hoặc file khai báo điểm vào (*entry points / reflection config*) tương tự cấu hình GraalVM Native Image.
+
+          **3. Ví dụ minh họa**
+          ```java
+          String handlerName = config.getProperty("handler.class"); // Đọc lúc chạy từ file cấu hình
+          Object handler = Class.forName(handlerName).getDeclaredConstructor().newInstance();
+          handler.getClass().getMethod("execute", String.class).invoke(handler, taintedInput);
+          // Phân tích tĩnh chuẩn không thấy cạnh nối tới TargetHandler#execute() -> bỏ sót lỗ hổng (False Negative)!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Hai hệ quả trái ngược cùng xuất hiện:** Reflection vừa gây **false negative** (bỏ sót lời gọi ẩn qua `invoke` tới sink) vừa gây **false positive** (báo nhầm một phương thức/class là `unused code` dù nó được gọi qua `@PostConstruct` hay reflection).
+          - **Bẫy follow-up:** Nếu reflection nhận chuỗi đầu vào từ người dùng mà không có allowlist, bản thân lệnh `Class.forName(tainted)` / `Method.invoke` đã là một **sink bảo mật nghiêm trọng** (Remote Code Execution / Unsafe Reflection) cần chặn ngay.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Phát hiện Lỗi phổ biến và Giới hạn Mô hình Phân tích"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phát hiện lỗi ép kiểu không an toàn hoặc kiểm tra kiểu thiếu chính xác như thế nào?"
+        knowledge: "Kết hợp hệ thống kiểu tĩnh, phân cấp kế thừa (type hierarchy) và flow-sensitive type narrowing: theo dõi kiểm tra `instanceof` trước phép ép kiểu trên mọi đường đi, phát hiện điều kiện logic sai (`||`/`&&` làm mất bảo vệ kiểu), hay so sánh `equals` giữa các kiểu không tương thích."
+        answer: |
+          **1. Trả lời trực diện**
+          Bộ phân tích kết hợp **cây phân cấp kế thừa (Type Hierarchy)** với **thu hẹp kiểu theo luồng điều khiển (Flow-sensitive Type Narrowing)** để xác minh rằng trên mọi đường đi dẫn tới phép ép kiểu `(TargetType) obj`, `obj` chắc chắn đã qua bước kiểm tra `instanceof TargetType` hợp lệ, đồng thời đối chiếu tính giao nhau của kiểu trong phép gọi `equals()`.
+
+          **2. Cơ chế phát hiện ba lỗi kiểu phổ biến**
+          - **Ép kiểu thiếu kiểm tra / sai toán tử logic:** Theo dõi tập kiểu có thể có của biến qua `if (x instanceof Sub)` — nhánh `true` thu hẹp kiểu của `x` thành `Sub`, nhưng nếu viết `if (x instanceof Sub || y > 0)` thì nhánh `true` khi `y > 0` vẫn giữ kiểu rộng ban đầu -> ép kiểu `(Sub) x` gây nguy cơ `ClassCastException`.
+          - **Ép kiểu bất khả thi trên cây kế thừa:** Dựa vào type hierarchy kiểm tra hai class không có quan hệ cha–con (hoặc lớp `final` không triển khai interface đích) -> báo lỗi ngay tại compile/static check.
+          - **So sánh `equals` lệch kiểu không liên quan (`String.equals(Integer)`):** Kiểm tra kiểu tĩnh của receiver và đối số; nếu chúng thuộc hai nhánh phân cấp không giao nhau (trừ trường hợp cả hai cùng triển khai một contract chung như `List`), kết quả luôn `false` và là bug chắc chắn.
+
+          **3. Ví dụ minh họa**
+          ```java
+          void handle(Object obj, boolean bypass) {
+              if (obj instanceof String || bypass) {
+                  String s = (String) obj; // Sai logic: khi bypass==true, obj chưa chắc là String -> ClassCastException!
+              }
+              if (Integer.valueOf(1).equals("1")) { } // Lệch kiểu không giao nhau -> luôn trả false (SpotBugs EC_UNRELATED_TYPES)
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lợi ích của Pattern Matching `instanceof` (Java 16+):** Viết `if (obj instanceof String s)` gắn phạm vi của `s` chặt chẽ vào khối đã chứng minh đúng kiểu ngay từ ngôn ngữ, triệt tiêu lỗi ép kiểu nhầm biến hoặc sai toán tử `||`.
+          - **Bẫy follow-up (*Generic Erasure & Unchecked Cast*):** Với `List<Integer>` ép sang `(List<String>) (Object) list`, bytecode không giữ kiểu phần tử `Integer` lúc runtime nên lỗi `ClassCastException` bị trì hoãn đến tận lúc lấy phần tử ra dùng — công cụ nguồn (Error Prone / `javac -Xlint:unchecked`) bắt tốt hơn bytecode thuần.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Phân tích tĩnh có thể phát hiện nguy cơ rò rỉ stream, connection hoặc tài nguyên đóng muộn bằng cách nào?"
+        knowledge: "Máy trạng thái hữu hạn theo dõi vòng đời tài nguyên (typestate analysis: `OPENED` -> `CLOSED` hoặc `ESCAPED`), kiểm tra trên mọi đường đi bình thường và đường đi ném ngoại lệ trong CFG (như thiếu `try-with-resources` hoặc `finally` đóng tài nguyên) và xử lý trường hợp chuyển quyền sở hữu qua tham số hoặc giá trị trả về."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân tích tĩnh dùng **Typestate Analysis** (mô hình hóa tài nguyên như một máy trạng thái hữu hạn `{OPENED, CLOSED, ESCAPED}`) chạy trên **CFG bao gồm cả cạnh ngoại lệ**, để đảm bảo trên mọi đường thoát của phương thức (kể cả khi có exception), tài nguyên phải chuyển sang `CLOSED` hoặc được chuyển giao quyền sở hữu hợp lệ (`ESCAPED`).
+
+          **2. Cơ chế theo dõi vòng đời tài nguyên (Typestate)**
+          - **Mở tài nguyên (`-> OPENED`):** Lời gọi tới factory/constructor của `AutoCloseable`/`Closeable` (`new FileInputStream()`, `dataSource.getConnection()`).
+          - **Đóng tài nguyên (`-> CLOSED`):** Lời gọi `.close()` (hoặc khối `try-with-resources` được `javac` biên dịch thành `finally` đóng tự động).
+          - **Chuyển quyền sở hữu (`-> ESCAPED`):** Trả tài nguyên qua `return stream;`, gán vào field của đối tượng khác, hoặc truyền vào wrapper có trách nhiệm đóng (như `new BufferedReader(in)` — truyền quyền sở hữu giữa các stream).
+          - **Kiểm tra tại nút Exit (bình thường & ngoại lệ):** Nếu tài nguyên vẫn ở trạng thái `OPENED` trên bất kỳ đường thoát nào (đặc biệt là cạnh ngoại lệ giữa lệnh mở và lệnh `.close()`), công cụ báo **Resource Leak**.
+
+          **3. Ví dụ minh họa**
+          ```java
+          String readFirstLineBad(String path) throws IOException {
+              BufferedReader br = new BufferedReader(new FileReader(path)); // OPENED
+              String line = br.readLine(); // Nếu readLine() ném IOException -> nhảy qua br.close() -> LEAK trên cạnh ngoại lệ!
+              br.close();
+              return line;
+          }
+          // Khắc phục: try (var br = new BufferedReader(new FileReader(path))) { return br.readLine(); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy với `new BufferedReader(new FileReader(path))`:** Khi constructor của `BufferedReader` ném lỗi hoặc khi chỉ `br.close()` được gọi, phân tích phải biết quan hệ bọc (*resource ownership transfer*), nếu không sẽ báo giả rằng `FileReader` chưa đóng.
+          - **Bẫy follow-up (*ByteArrayOutputStream / StringReader*):** Một số `Closeable` chạy thuần trong bộ nhớ (không giữ file descriptor/socket) nên việc đóng là không bắt buộc; các công cụ tốt dùng danh sách loại trừ để tránh cảnh báo giả.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng phân tích luồng dữ liệu để nhận diện giá trị được tính nhưng không bao giờ sử dụng ra sao?"
+        knowledge: "Bài toán phân tích biến sống (live variable analysis — hướng lùi) và chuỗi định nghĩa-sử dụng (def-use chain): phát hiện phép gán hoặc phép tính tạo giá trị mà không tồn tại đường đi nào dẫn tới điểm đọc trước khi bị ghi đè hoặc thoát khỏi tầm vực (dead store / unread local variable)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chạy **phân tích biến sống (Live Variable Analysis) theo hướng lùi** trên CFG hoặc xây dựng **chuỗi định nghĩa–sử dụng (Def–Use Chain)**: một phép gán `x = expr` là **Dead Store (giá trị tính ra không bao giờ dùng)** nếu biến `x` không nằm trong tập biến sống (`LIVE`) ngay sau lệnh gán đó.
+
+          **2. Cơ chế phát hiện theo hướng lùi (Backward Analysis)**
+          - **Định nghĩa biến sống (`Live Variable`):** Một biến `v` được gọi là *live* tại điểm `p` nếu tồn tại ít nhất một đường đi từ `p` tới một điểm đọc `v` mà **không đi qua phép ghi đè lên `v`** trước khi đọc.
+          - **Phương trình tại lệnh `d: x = f(y, z)`:**
+            - `x` bị **KILL** khỏi tập biến sống ngay phía trên phép gán `d` (trừ khi vế phải cũng đọc `x`), còn `y, z` được **GEN** vào tập biến sống.
+            - Nếu ngay tại `OUT_backward` (tức tập biến sống *ngay sau* lệnh `d`), **`x` không có mặt**, nghĩa là giá trị mới gán cho `x` sẽ bị ghi đè hoặc biến mất khi ra khỏi hàm mà chưa từng được đọc -> báo **Dead Store / Unused Assignment**.
+
+          **3. Ví dụ minh họa**
+          ```java
+          int calculate(int a, boolean flag) {
+              int result = a * 2;          // Dead Store: nếu flag=true bị ghi đè ngay, nếu flag=false cũng bị ghi đè!
+              if (flag) {
+                  result = a + 10;         // Live sau nhánh này (đọc ở return)
+              } else {
+                  result = a + 20;         // Live sau nhánh này
+              }
+              return result;               // GEN {result} cho cả 2 nhánh ngược lên
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Phân biệt *Dead Store* vô hại và *Bug nghiêm trọng*:** Đôi khi người viết gán giá trị khởi tạo phòng thủ `int x = 0;` trước `if/else` (dẫn tới *dead store* nhẹ); nhưng nhiều khi *dead store* lộ ra lỗi thật như gọi `list.sort(...)` hoặc `str.replace("a", "b");` mà quên gán/dùng giá trị trả về của phương thức bất biến (`String`, `BigDecimal`)!
+          - **Bẫy follow-up (*Side effect ở vế phải*):** Không được xóa mù lệnh `int unused = saveToDb();` như dead code vì vế phải `saveToDb()` có **side effect** — phân tích chỉ cảnh báo biến nhận không dùng chứ không được tối ưu bỏ lời gọi hàm có tác dụng phụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Các mô hình phân tích tĩnh có thể bỏ sót lỗi thực tế vì những giả định hoặc giới hạn nào?"
+        knowledge: "Khái niệm soundness so với completeness và thực tế soundiness: nguyên nhân gây false negative như ranh giới thư viện ngoài/native code thiếu mã nguồn, giới hạn độ sâu phân tích (bounded unrolling/context depth), tính năng động (reflection, serialization, DI container), và mô hình hóa không đầy đủ về đa luồng/bộ nhớ."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo định lý Rice, không có bộ phân tích tĩnh tự động nào vừa **sound (không bỏ sót lỗi)** vừa **complete (không báo giả)** cho mọi tính chất không tầm thường; trong thực tế, công cụ buộc phải đánh đổi theo hướng **soundiness** và giới hạn tài nguyên nên vẫn có **false negative (bỏ sót lỗi thật)** ở các vùng động, biên thư viện ngoài hoặc đa luồng.
+
+          **2. Năm nguồn gây bỏ sót lỗi (False Negatives) phổ biến**
+          - **Thiếu mã nguồn hoặc mô hình của thư viện ngoài / Native (`JNI`):** Lời gọi tới JAR chưa có trên classpath hoặc hàm C/C++ native là "hộp đen", làm đứt luồng taint hoặc không biết giá trị trả về có thể `null`.
+          - **Tính năng động của JVM (Reflection, Proxy, DI, Deserialization):** Gọi hàm qua tên chuỗi, Spring bean wiring hay Jackson/Java serialization không tạo cạnh gọi tường minh trong Call Graph tĩnh.
+          - **Cắt ngưỡng độ sâu để đảm bảo hiệu năng (Bounded Analysis):** Giới hạn độ sâu call-string (`k-CFA`), số vòng trải lặp (`loop unrolling`), hoặc timeout mỗi hàm khiến đường đi sâu hơn bị bỏ qua.
+          - **Thiếu mô hình hóa đa luồng & Memory Model:** Hầu hết bộ phân tích chạy theo giả định đơn luồng cho từng hàm; race condition, visibility (`volatile` bị thiếu) hoặc thay đổi field giữa hai luồng rất dễ bị bỏ sót.
+          - **Khuếch tán dữ liệu qua cấu trúc bên ngoài:** Dữ liệu tainted lưu xuống database/Redis ở request 1 rồi đọc lên dùng ở request 2 (*second-order injection*) vượt ra ngoài ranh giới CFG nội bộ của chương trình.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Second-order SQLi + giới hạn mô hình hóa:
+          // Request 1: userRepo.saveUsername(req.getParameter("name")); // Lưu chuỗi độc hại an toàn qua JPA
+          // Request 2 (hàm khác):
+          String savedName = userRepo.findUsernameById(id); // Nguồn DB thường mặc định coi là CLEAN -> bỏ sót SQLi ở dòng dưới!
+          stmt.executeQuery("SELECT * FROM logs WHERE actor = '" + savedName + "'");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Nguyên tắc phòng vệ theo lớp (Defense in Depth):** Không bao giờ dùng phân tích tĩnh để thay thế hoàn toàn code review, unit/integration test và kiểm thử bảo mật động (DAST/IAST).
+          - **Bẫy follow-up (*Sound vs Soundy*):** *Soundy* nghĩa là công cụ chứng minh chặt chẽ cho phần cốt lõi tĩnh của ngôn ngữ, nhưng chấp nhận bỏ qua một số tính năng động khó lường (như reflection) để tránh biến toàn bộ kết quả thành nhiễu không dùng được.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Đọc Cảnh báo, False Positive, Suppression và Rule Tùy biến"
+    questions:
+      - index: 0
+        question: "Những nguyên nhân phổ biến nào dẫn tới false positive khi phân tích mã Java?"
+        knowledge: "Các nguồn gây cảnh báo giả điển hình: đường đi bất khả thi do bất biến nghiệp vụ mà phân tích path-insensitive không thấy, hàm kiểm tra/làm sạch tự viết chưa được mô hình hóa (missing sanitizer/assertion model), giới hạn alias/heap khiến đánh giá quá bảo thủ, hoặc mã do framework sinh ra/tiêm phụ thuộc (Lombok, Spring DI)."
+        answer: |
+          **1. Trả lời trực diện**
+          **False positive (cảnh báo giả)** xuất hiện khi bộ phân tích tĩnh xấp xỉ dư (*over-approximation*) hoặc thiếu hiểu biết về ngữ nghĩa framework/hàm nội bộ, khiến nó đánh dấu một đường đi thực tế không thể xảy ra hoặc đã được bảo vệ hợp lệ là có lỗi.
+
+          **2. Bốn nguồn gây False Positive phổ biến nhất trong Java**
+          - **Đường đi bất khả thi do thiếu Path-sensitivity / Bất biến nghiệp vụ:** Công cụ gộp nhánh tại `if/else` hoặc không biết bất biến ẩn (ví dụ *"nếu `status == PAID` thì `paidAt` luôn khác `null`"*), dẫn tới báo NPE giả.
+          - **Hàm kiểm tra/sanitizer tự viết chưa được mô hình hóa:** Nhóm viết `ValidationUtils.checkNotNull(x)` hoặc `SecurityUtil.sanitizeSqlOrder(col)` nhưng tool chỉ nhận diện `Objects.requireNonNull` hay `PreparedStatement` chuẩn.
+          - **Giới hạn Alias / Heap / Collection:** Mô hình hóa thô gộp mọi phần tử của `Map`/`List` hoặc field dùng chung, dẫn tới taint hoặc null từ phần tử này "lây" sang phần tử khác.
+          - **Mã sinh và phép màu của Framework (Lombok, Spring DI, MapStruct, JPA):** Cảnh báo `unused private field` với `@Autowired` / `@Value` / `@Getter`, hoặc báo `field not initialized` khi constructor được sinh bởi `@RequiredArgsConstructor`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Service
+          class OrderService {
+              @Autowired private PaymentClient client; // Báo giả "unused / never assigned" nếu tool không hiểu Spring DI
+              void process(Order o) {
+                  Assert.notNull(o.getId(), "missing"); // Nếu tool chưa model Spring Assert.notNull -> báo NPE ở dòng dưới!
+                  log(o.getId().toString());
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Xử lý đúng gốc thay vì tắt bừa rule:** Với framework/custom assert, ưu tiên cấu hình *model/sanitizer* hoặc loại trừ thư mục mã sinh (`generated-sources`) trước khi nghĩ tới `@SuppressWarnings`.
+          - **Bẫy follow-up:** Không được vội gán nhãn *"false positive"* chỉ vì *"code hiện tại chưa từng nhận input đó"* — nếu hàm `public` cho phép caller tương lai truyền `null`, đó là rủi ro phòng thủ thật (*true positive* ở mức hợp đồng).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt mức độ nghiêm trọng, độ tin cậy của cảnh báo và mức ưu tiên sửa như thế nào?"
+        knowledge: "Phân tách ba trục đánh giá cảnh báo: Severity (tác động kỹ thuật/bảo mật nếu lỗi xảy ra), Confidence/Likelihood (mức chắc chắn của suy luận phân tích không bị false positive), và Remediation Priority (kết hợp Severity, Confidence, mức độ phơi bày trên luồng chính/production và chi phí khắc phục)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải tách rạch ròi ba trục: **Severity** đo *hậu quả nếu lỗi xảy ra thật*, **Confidence** đo *mức chắc chắn công cụ không báo nhầm*, và **Remediation Priority** là *thứ tự hành động* dựa trên giao điểm của `Severity × Confidence × Exposure (mức phơi bày thực tế)`.
+
+          **2. Phân biệt ba trục đánh giá**
+          | Trục đánh giá | Bản chất | Ví dụ minh họa |
+          | :--- | :--- | :--- |
+          | **Severity (Mức nghiêm trọng)** | Tác động kỹ thuật / kinh doanh / bảo mật nếu lỗ hổng xảy ra | SQL Injection (`Critical`), Resource Leak (`High`), Naming style (`Info/Minor`) |
+          | **Confidence (Độ tin cậy)** | Xác suất suy luận của rule là True Positive (ít giả định mơ hồ) | `Integer.valueOf(1).equals("1")` -> `High`; `MAYBE_NULL` qua 5 tầng gọi ẩn -> `Low` |
+          | **Priority (Ưu tiên xử lý)** | Quyết định làm ngay hay để sau khi xét thêm Production exposure & chi phí sửa | `High Severity + High Confidence` trên API public -> **P0 (Chặn release)** |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Case A: High Severity + High Confidence -> P0 (Sửa ngay, chặn PR)
+          stmt.executeQuery("SELECT * FROM users WHERE name = '" + req.getParameter("q") + "'");
+
+          // Case B: High Severity + Low Confidence (ví dụ nghi ngờ NPE do thiếu annotation qua thư viện ngoài trong hàm nội bộ)
+          // -> Cần triage nhanh, bổ sung @NonNull/kiểm tra điều kiện trước khi quyết định nâng thành P1 hay bỏ qua
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lỗi thiết kế Quality Gate thường gặp:** Đem các rule **High Severity nhưng Low Confidence** (nhiều cảnh báo giả) đặt làm cổng chặn merge tự động sẽ khiến đội kỹ thuật ức chế và tìm cách tắt gate. Chỉ nên chặn cứng khi **High Confidence** (hoặc đã triage xác nhận).
+          - **Bẫy follow-up (*Exposure trong Production*):** Một lỗi SQLi tiềm ẩn nằm trong một script test cục bộ (`src/test`) không thể có cùng Priority với cùng lỗi đó nằm ở endpoint thanh toán công khai ngoài Internet.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một cảnh báo xuất hiện trong code cũ, bạn sẽ xác minh nó có thể xảy ra trên đường chạy thực tế ra sao?"
+        knowledge: "Quy trình triage cảnh báo trên legacy code: đọc vết đường đi dữ liệu/điều kiện (data-flow/path trace) từ báo cáo, lần ngược các caller thực tế để kiểm tra tính khả đạt và tiền điều kiện nghiệp vụ (preconditions/invariants), rồi đối chiếu ngữ nghĩa runtime với giả định của rule."
+        answer: |
+          **1. Trả lời trực diện**
+          Để xác minh cảnh báo trong legacy code là thật hay giả, ta lần ngược từ **bằng chứng vết đường đi (path trace)** của báo cáo lên **tất cả các caller thực tế** trong hệ thống, kiểm tra tính khả đạt, các tiền điều kiện bảo vệ ở lớp ngoài và đối chiếu với hành vi runtime thực tế.
+
+          **2. Quy trình Triage 4 bước trên Legacy Code**
+          - **Bước 1 — Đọc vết dữ liệu/điều kiện (Data-flow / Path Trace):** Xem công cụ giả định nhánh nào (`true`/`false`), nguồn dữ liệu nào hoặc giá trị `null` từ dòng nào chảy tới điểm báo lỗi (sink/dereference).
+          - **Bước 2 — Kiểm tra tính khả đạt (Call Graph & Entry Points):** Tìm toàn bộ caller (`Find Usages`) để xem hàm đó còn được gọi trong luồng sống không hay đã là mã chết.
+          - **Bước 3 — Xác minh tiền điều kiện & bất biến ở tầng ngoài (Caller Invariants):** Kiểm tra xem controller, filter, gateway hoặc annotation (`@Validated`, `@PreAuthorize`) phía trên có đã lọc sạch hoặc chặn giá trị `null`/đầu vào xấu trước khi tới hàm này chưa.
+          - **Bước 4 — Đánh giá rủi ro sửa đổi:** Nếu đường đi khả đạt thật -> viết unit test tái hiện trước khi vá để không phá vỡ hành vi ẩn của legacy code; nếu bất khả đạt chắc chắn -> đánh dấu lý do rõ ràng.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Cảnh báo tại dòng 120 của legacy helper: "Possible NPE on customer.getAddress()"
+          // Triage lần ngược lên caller duy nhất ở CheckoutService:
+          if (order.getCustomer() != null && order.getCustomer().getAddress() != null) {
+              legacyHelper.formatShipping(order.getCustomer()); // Tiền điều kiện ở caller đã đảm bảo non-null!
+          }
+          // Tuy nhiên, nếu legacyHelper là public, ta có thể thêm Objects.requireNonNull hoặc @NonNull để khóa hợp đồng.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Không dựa vào trí nhớ truyền miệng ("hàm này chắc không ai gọi"):** Luôn kiểm tra cả cấu hình Spring XML, reflection, scheduled job hoặc message consumer trước khi kết luận hàm chết.
+          - **Bẫy follow-up (*Refactoring Safety*):** Đôi khi sửa một cảnh báo cũ không hề dễ hiểu mà lại làm thay đổi thứ tự ngoại lệ hoặc giá trị trả về ngầm định mà caller cũ đang phụ thuộc — bắt buộc có test bao phủ quanh vùng chạm vào.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tạo một ví dụ Java tối thiểu để tái hiện hoặc bác bỏ một cảnh báo phân tích tĩnh như thế nào?"
+        knowledge: "Kỹ thuật cô lập vấn đề (Minimum Reproducible Example): lược bỏ phụ thuộc framework/code thừa để giữ lại cấu trúc AST, luồng điều kiện và kiểu dữ liệu cốt lõi kích hoạt rule; dùng unit test kiểm chứng hành vi thực tế hoặc quan sát phản hồi của bộ phân tích để phân biệt bug thật với giới hạn công cụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng một **Minimum Reproducible Example (MRE)** bằng cách cắt bỏ toàn bộ phụ thuộc framework, I/O và logic nghiệp vụ phụ, chỉ giữ lại **cấu trúc AST tối thiểu, kiểu dữ liệu và nhánh điều kiện cốt lõi** để kích hoạt đúng cảnh báo, rồi kiểm chứng cả trên bộ phân tích lẫn bằng một unit test thực thi.
+
+          **2. Quy trình tạo MRE 3 bước**
+          - **Bước 1 — Cô lập cấu trúc tối thiểu:** Tạo một file `.java` độc lập (không Spring, không DB) sao chép khung hàm gây cảnh báo; thay các lời gọi dịch vụ ngoài bằng stub đơn giản giữ nguyên chữ ký/kiểu trả về (`@Nullable`, generic, interface).
+          - **Bước 2 — Kiểm chứng ngưỡng kích hoạt rule:** Chạy lại chính bộ phân tích tĩnh trên MRE và rút gọn từng nhánh cho tới khi xác định chính xác dòng/cấu trúc nào làm rule bật hoặc tắt (ví dụ đổi `Map.get()` sang biến cục bộ hoặc thay `if` lồng nhau).
+          - **Bước 3 — Dùng Unit Test đối chiếu hành vi runtime:** Nếu MRE chứng minh được kịch bản đầu vào gây crash/lỗ hổng khi chạy -> xác nhận **True Positive** (và giữ luôn test đó làm regression test!). Nếu chứng minh điều kiện tiền đề loại trừ hoàn toàn kịch bản đó -> khẳng định **False Positive** (làm bằng chứng để report bug cho tool hoặc ghi nhận suppression).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // MRE gọn 8 dòng để kiểm chứng liệu SpotBugs/NullAway có báo sai sau custom assertion không:
+          class MreNullCheck {
+              static void assertPresent(Object o) { if (o == null) throw new IllegalArgumentException(); }
+              int test(String s) {
+                  assertPresent(s);
+                  return s.length(); // Nếu vẫn báo NPE ở MRE này -> kết luận chắc chắn tool thiếu model cho assertPresent!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Giá trị kép của MRE:** MRE không chỉ giúp bạn tự tin phân biệt bug thật vs false positive trong vài phút, mà còn là đầu vào chuẩn khi mở issue cho nhóm phát triển công cụ phân tích (PMD, SpotBugs, Error Prone) hoặc viết PR bổ sung custom sanitizer.
+          - **Bẫy follow-up:** Khi rút gọn MRE, cẩn thận không vô tình xóa mất chi tiết gây bệnh (ví dụ `volatile`, `synchronized`, annotation `@Nullable` trên package-info hoặc độ sâu call chain `k`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong trường hợp nào bạn chấp nhận suppression và phải ghi lại căn cứ gì để người khác kiểm tra?"
+        knowledge: "Nguyên tắc dùng cơ chế triệt tiêu cục bộ (`@SuppressWarnings`, annotation/comment ở phạm vi hẹp nhất là biến hoặc dòng thay vì cả lớp) chỉ khi đã chứng minh là false positive hoặc chấp nhận rủi ro có kiểm soát; yêu cầu ghi rõ mã rule, lý do kỹ thuật/bất biến bảo đảm an toàn, ticket/ngày rà soát lại để đồng đội kiểm tra."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chỉ chấp nhận **suppression** khi cảnh báo đã được chứng minh chắc chắn là **false positive** (do giới hạn công cụ) hoặc là **rủi ro thấp đã được chấp nhận có kiểm soát/có lộ trình khắc phục**, và bắt buộc giới hạn ở **phạm vi hẹp nhất (dòng/biến/hàm)** kèm ghi chú đầy đủ căn cứ kỹ thuật để đồng đội kiểm tra.
+
+          **2. Điều kiện áp dụng và thông tin bắt buộc phải ghi lại**
+          - **Khi nào được phép suppress:**
+            - Đã xác minh là *false positive* không thể khắc phục bằng cấu hình rule hay model sanitizer sạch hơn.
+            - Tuân thủ hợp đồng cũ bên ngoài không được sửa (ví dụ API legacy public đã ký với đối tác) hoặc nợ kỹ thuật được đóng băng tạm thời có hạn xử lý.
+          - **Nguyên tắc phạm vi hẹp (Least Scope):** Đặt `@SuppressWarnings("rule-id")` hoặc `// NOSONAR` trên **biến cục bộ hoặc phương thức cụ thể**, tuyệt đối tránh đặt ở cấp cả `class` hoặc tắt rule toàn module.
+          - **4 thông tin bắt buộc trong ghi chú cạnh suppression:**
+            1. **Mã rule cụ thể** (cấm dùng `@SuppressWarnings("all")` hay tắt không chỉ rõ rule).
+            2. **Lý do kỹ thuật / Bất biến chứng minh an toàn** (tại sao không thể xảy ra lỗi khi chạy).
+            3. **Mã Ticket / Người phê duyệt** (nếu là chấp nhận rủi ro/nợ kỹ thuật).
+            4. **Điều kiện hoặc ngày rà soát lại (Expiry / Review trigger)**.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @SuppressWarnings("java:S2077") // False positive: sortCol đã được kiểm tra chặt trong ALLOWED_COLUMNS allowlist; Reviewed in SEC-412
+          List<Order> rows = jdbcTemplate.query(
+                  "SELECT * FROM orders ORDER BY " + validatedSortColumn, rowMapper);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao không dùng `@SuppressWarnings("all")`:** Nó bịt miệng toàn bộ mọi cảnh báo khác (kể cả lỗi bảo mật hoặc bug mới phát sinh sau khi sửa hàm đó).
+          - **Bẫy follow-up (*Kiểm soát lạm dụng suppression trong team*):** Cần thiết lập review rule (như `CODEOWNERS` hoặc grep check trong CI) bắt buộc mọi commit thêm `@SuppressWarnings` / `NOSONAR` phải có lý do kèm theo và được senior/security review duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế quy trình rà soát các cảnh báo mới mà không làm nhóm bị quá tải như thế nào?"
+        knowledge: "Chiến lược quản trị cảnh báo theo tầng để tránh alert fatigue: tách baseline cũ khỏi mã mới (differential scanning), tinh chỉnh rule set loại rule nhiễu cao, gom nhóm và định tuyến theo quyền sở hữu (CODEOWNERS), và tự động phản hồi ngay tại PR trước khi hợp nhất vào nhánh chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh quá tải cảnh báo (*alert fatigue*), ta phải **tách bạch nợ kỹ thuật cũ khỏi mã mới bằng Differential Scanning (chỉ chặn lỗi mới trong PR)**, liên tục lọc bỏ rule có tỷ lệ báo sai cao, và định tuyến cảnh báo tự động theo quyền sở hữu (`CODEOWNERS`) kèm gợi ý sửa cụ thể ngay trên PR.
+
+          **2. Quy trình thiết kế 4 trụ cột chống quá tải**
+          - **Tách Baseline cũ vs Mã mới (Differential / Clean-as-You-Code):** Xuất các cảnh báo tồn đọng thành baseline cố định; trên Pull Request chỉ hiển thị và chặn các cảnh báo phát sinh trên dòng/file mới thay đổi (dùng Reviewdog, Sonar New Code, GitHub SARIF diff).
+          - **Cắt tỉa Rule Set định kỳ (Rule Hygiene):** Theo dõi tỷ lệ suppress/false positive của từng rule; rule nào có độ nhiễu cao (`> 20–30%` cảnh báo giả) mà ít giá trị thì hạ xuống `info` hoặc gỡ khỏi gate chặn.
+          - **Phân tầng phản hồi & Định tuyến theo `CODEOWNERS`:** Lỗi phong cách nhẹ -> auto-fix qua formatter/IDE; lỗi logic/bảo mật chắc chắn -> comment inline ngay trên PR và gán đúng team sở hữu module thay vì đổ chung vào 1 kênh Slack hỗn loạn.
+          - **Dọn nợ có nhịp độ (Ratcheting):** Tổ chức định kỳ (ví dụ mỗi sprint dành 10% công suất hoặc Boy Scout Rule khi sửa file cũ) hạ dần ngưỡng baseline thay vì mở chiến dịch sửa hàng nghìn lỗi một lúc.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # Luồng phản hồi PR gọn nhẹ (tránh làm ngập 1,500 lỗi cũ vào PR sửa 15 dòng):
+          # 1. Tool quét -> xuất báo cáo chuẩn SARIF/XML
+          # 2. Diff filter -> chỉ giữ cảnh báo nằm trong 'git diff origin/main...HEAD'
+          # 3. Policy -> Severity=ERROR & Confidence=HIGH => Fail PR; còn lại => Warning/Info không chặn merge
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Quy tắc vàng về lòng tin của Developer:** Chỉ cần một công cụ làm fail PR 2–3 lần liên tiếp vì cảnh báo giả hoặc lỗi ở file người khác viết, developer sẽ mất niềm tin và tìm cách bypass CI.
+          - **Bẫy follow-up:** Không nên biến báo cáo tĩnh thành KPI thưởng/phạt theo *"số dòng cảnh báo đã sửa"* thuần túy vì dễ dẫn tới sửa hình thức hoặc lạm dụng suppression để làm đẹp số liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Quy tắc tùy biến dựa trên AST có thể phát hiện một mẫu lỗi riêng của dự án như thế nào?"
+        knowledge: "Cách viết custom rule trên AST (dùng Visitor hoặc truy vấn mẫu như XPath trên cây AST của PMD / JavaParser / Error Prone BugChecker): đối chiếu cấu trúc nút cú pháp (lời gọi phương thức, annotation, kiểu trả về) kết hợp thông tin kiểu/ngữ cảnh dự án để bắt vi phạm quy ước nội bộ hoặc API cấm."
+        answer: |
+          **1. Trả lời trực diện**
+          Custom rule dựa trên AST (qua **Visitor** trong PMD/Checkstyle/Error Prone hoặc truy vấn **XPath** trên cây AST) cho phép ta khớp chính xác mẫu cấu trúc đặc thù của dự án — như gọi một API nội bộ bị cấm hoặc thiếu annotation giao dịch — kết hợp thông tin kiểu để phát hiện lỗi ngay trong build mà công cụ có sẵn không biết tới.
+
+          **2. Cách thiết kế một Custom AST Rule**
+          - **Bước 1 — Chốt mẫu cần cấm/bắt buộc:** Ví dụ: *"Mọi Controller `@RestController` không được gọi trực tiếp `JdbcTemplate` mà phải đi qua lớp `@Service`"*, hoặc *"Cấm dùng `new SimpleDateFormat(...)` / `Date` cũ, bắt buộc dùng `java.time`"* hoặc *"Cấm gọi `paymentClient.charge()` ngoài phương thức có `@Transactional`"*.
+          - **Bước 2 — Chọn cách tiếp cận phù hợp độ phức tạp:**
+            - **XPath trên AST (PMD):** Viết nhanh bằng câu truy vấn mô tả nút lồng nhau (ví dụ tìm `MethodDeclaration` không có `@Transactional` nhưng chứa `MethodCall` tên `charge`).
+            - **Visitor / `BugChecker` (Error Prone / PMD Java Rule):** Viết bằng Java khi cần kiểm tra bảng ký hiệu, kiểu trả về chính xác (`MethodInvocationTree` + `ASTHelpers.isSubtype(...)`) và đề xuất bản vá tự động (`SuggestedFix`).
+          - **Bước 3 — Kiểm thử bằng Unit Test âm/dương:** Viết ít nhất 1 mẫu code vi phạm (phải báo đúng 1 lỗi tại đúng dòng) và 1 mẫu hợp lệ / comment chứa tên giả (phải đạt 0 lỗi).
+
+          **3. Ví dụ minh họa (Error Prone `BugChecker` rút gọn)**
+          ```java
+          // Bắt chính xác lời gọi java.util.Date() dựa trên kiểu thật chứ không nhầm với java.sql.Date hay comment
+          @Override
+          public Description matchNewClass(NewClassTree tree, VisitorState state) {
+              if (ASTHelpers.isSameType(ASTHelpers.getType(tree), state.getTypeFromString("java.util.Date"), state)) {
+                  return describeMatch(tree); // Có thể đính kèm SuggestedFix thay bằng Instant.now()
+              }
+              return Description.NO_MATCH;
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Ưu tiên công cụ nhẹ trước khi code Java custom rule phức tạp:** Nếu chỉ cấm một API/annotation đơn giản, hãy cân nhắc xem cấu hình có sẵn (`IllegalImport`, `ArchUnit`, PMD XPath, Semgrep YAML) đã đủ chưa để giảm chi phí bảo trì bộ rule Java khi nâng cấp phiên bản tool.
+          - **Bẫy follow-up (*AST không tự kiểm tra qua ranh giới lời gọi*):** Nếu hàm `Controller` gọi hàm helper `doCharge()` trong cùng class rồi `doCharge()` mới gọi `JdbcTemplate`, rule AST nội hàm đơn giản có thể bỏ sót trừ khi kết hợp quy tắc tầng kiến trúc (ArchUnit) hoặc call graph.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Công cụ Phân tích Java và Tích hợp Build, IDE"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá sự khác nhau giữa công cụ phân tích mã nguồn như PMD và công cụ phân tích bytecode như SpotBugs ra sao?"
+        knowledge: "So sánh đầu vào và năng lực phân tích: PMD phân tích AST mã nguồn (bắt tốt mẫu cú pháp, độ phức tạp, quy ước cấu trúc trước biên dịch nhưng hạn chế về type resolution liên file sâu nếu thiếu auxclasspath), còn SpotBugs phân tích bytecode `.class` (có đầy đủ kiểu sau biên dịch, CFG/data-flow mức JVM, bắt lỗi logic/null/concurrency nhưng cần bước compile trước)."
+        answer: |
+          **1. Trả lời trực diện**
+          **PMD** phân tích trực tiếp **AST của mã nguồn `.java`** nên mạnh về phát hiện mẫu cú pháp dư thừa, độ phức tạp và cấu trúc viết mã trước biên dịch; trong khi **SpotBugs** phân tích **bytecode `.class` sau biên dịch**, tận dụng thông tin kiểu và luồng điều khiển JVM đầy đủ để bắt lỗi logic, nullness và đồng bộ hóa sâu hơn.
+
+          **2. So sánh PMD và SpotBugs**
+          | Tiêu chí | PMD (Source / AST-based) | SpotBugs (Bytecode-based) |
+          | :--- | :--- | :--- |
+          | **Đầu vào bắt buộc** | Mã nguồn `.java` (có thể thêm `auxclasspath`) | Tệp `.class`/`.jar` đã biên dịch thành công |
+          | **Thế mạnh phát hiện** | Code smell, hàm quá dài, độ phức tạp, try/catch rỗng, sao chép mã (CPD) | Lỗi logic JVM, `equals/hashCode` lệch, null dereference, rò rỉ stream, concurrency |
+          | **Độ phân giải kiểu** | Hạn chế hơn nếu thiếu `auxclasspath` đầy đủ | Đầy đủ thông tin kiểu và chữ ký phương thức sau `javac` |
+          | **Tác động của Lombok / `javac`** | Chỉ thấy mã nguồn trước khi annotation processor sinh code | Thấy bytecode sau khi Lombok / `javac` đã sinh code thật (đôi khi tạo cảnh báo trên code sinh) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // PMD bắt nhanh ngay trên AST nguồn: khối catch rỗng, biến cục bộ thừa, biểu thức phức tạp
+          try { parse(); } catch (Exception e) { }
+
+          // SpotBugs mạnh trên bytecode: phát hiện không nhất quán trường null hoặc lỗi đồng bộ hóa trên lock object
+          synchronized (new Object()) { count++; } // Đồng bộ trên đối tượng mới tạo cục bộ -> vô tác dụng (ESync / ML)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bổ trợ chứ không thay thế nhau:** Trong dự án Java thực tế, đội thường chạy song song bộ kiểm tra nguồn (PMD/Checkstyle) ở pha sớm và SpotBugs sau pha `compile`.
+          - **Bẫy follow-up (*`@SuppressWarnings` retention*):** `@SuppressWarnings` chuẩn của Java có retention `SOURCE` (bị `javac` vứt bỏ khỏi `.class`), nên SpotBugs cần annotation riêng `@SuppressFBWarnings` có retention `CLASS` để đọc được trên bytecode.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Checkstyle và công cụ phát hiện bug pattern phục vụ những nhu cầu khác nhau nào trong kiểm soát chất lượng?"
+        knowledge: "Phân định vai trò trong hệ sinh thái chất lượng mã Java: Checkstyle tập trung vào chuẩn định dạng, phong cách viết, quy ước đặt tên và cấu trúc trình bày nhất quán; các công cụ phát hiện bug pattern (SpotBugs, Error Prone, PMD bug rules) tập trung vào sai sót ngữ nghĩa, lỗi thực thi tiềm ẩn và hành vi sai logic."
+        answer: |
+          **1. Trả lời trực diện**
+          **Checkstyle** kiểm soát **tính nhất quán về phong cách, định dạng, quy ước đặt tên và Javadoc** để cả đội đọc và review mã dễ dàng; còn **công cụ phát hiện bug pattern** (SpotBugs, Error Prone, PMD) tìm kiếm **sai sót ngữ nghĩa và lỗi hành vi tiềm ẩn lúc chạy**.
+
+          **2. So sánh vai trò trong kiểm soát chất lượng**
+          | Khía cạnh | Checkstyle (Style & Convention) | Bug Pattern Analyzers (SpotBugs / Error Prone / PMD) |
+          | :--- | :--- | :--- |
+          | **Câu hỏi giải quyết** | *"Mã có tuân thủ quy chuẩn trình bày và đặt tên của nhóm không?"* | *"Đoạn mã này có khả năng gây crash, sai logic hay lỗ hổng khi chạy không?"* |
+          | **Ví dụ rule** | `MethodName`, `CustomImportOrder`, `LineLength`, `MissingJavadocMethod` | Quên dùng giá trị trả về của `String.trim()`, `equals` sai kiểu, NPE, rò rỉ tài nguyên |
+          | **Khả năng tự động hóa** | Thường phối hợp với Formatter (Spotless / Google Java Format) để auto-format | Cần sửa logic thật (hoặc áp dụng *SuggestedFix* cục bộ của Error Prone) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          public void normalizeCustomerName(String rawName) {
+              rawName.trim(); // Checkstyle: PASS 100% (tên đẹp, import gọn, đủ Javadoc/ngoặc chuẩn!)
+                              // SpotBugs / Error Prone: BÁO LỖI NGAY (RV_RETURN_VALUE_IGNORED — String là bất biến!)
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Đừng ép Checkstyle làm việc của Bug Finder:** Checkstyle phân tích từng file AST đơn lẻ không có call graph toàn chương trình, nên không phù hợp để tìm taint SQLi hay race condition. Ngược lại, dùng SpotBugs không thay được việc đồng bộ chuẩn code style trong PR review.
+          - **Bẫy follow-up (*Thứ tự chạy trong CI*):** Nên chạy format/style check thật nhanh đầu pipeline (fail fast trong vài giây) trước khi tốn thời gian compile và chạy phân tích bytecode nặng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Error Prone có thể tận dụng thông tin kiểu và giai đoạn biên dịch Java để phát hiện lỗi ra sao?"
+        knowledge: "Kiến trúc plugin gắn trực tiếp vào trình biên dịch `javac`: Error Prone chạy ngay sau giai đoạn gán kiểu và phân tích của `javac`, truy cập trực tiếp AST đã được giải quyết đầy đủ symbol, kiểu generic và ngữ cảnh biên dịch để bắt lỗi chính xác và đề xuất bản vá tự động (suggested fix) với độ trễ thấp."
+        answer: |
+          **1. Trả lời trực diện**
+          **Error Prone** gắn trực tiếp vào **`javac` dưới dạng compiler plugin**, chạy ngay sau pha phân tích kiểu và gán symbol của trình biên dịch nên tiếp cận được **AST đã giải quyết đầy đủ kiểu generic, overload và ngữ cảnh biên dịch**, giúp phát hiện lỗi độ chính xác rất cao và biến cảnh báo thành lỗi biên dịch tức thì.
+
+          **2. Cơ chế hoạt động bên trong `javac`**
+          - **Không phải dựng lại parser và symbol resolver:** Thay vì tự parse lại `.java` từ đầu như PMD hay mất cấu trúc nguồn như SpotBugs, Error Prone móc vào vòng đời `TaskListener` (`ANALYZE` phase) của `javac`.
+          - **Truy cập `Tree` + `Symbol` + `Type` chính xác tuyệt đối:** Mọi biểu thức đã có kiểu `com.sun.tools.javac.code.Type` thật từ `javac` (kể cả generic lồng nhau, lambda, `var`, overload), loại bỏ phần lớn lỗi đoán sai kiểu.
+          - **Phát sinh bản vá tự động (`SuggestedFix`):** Có thể xuất patch sửa mã tự động (ví dụ thay `new Date()` hay sửa `Objects.equals` sai kiểu) áp dụng hàng loạt qua cờ `-XepPatchChecks`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          Set<Long> userIds = Set.of(1L, 2L, 3L);
+          int targetId = 1;
+          // javac hợp lệ hoàn toàn vì Map/Set.contains(Object) nhận bất kỳ Object nào!
+          // Error Prone kiểm tra kiểu thật của Set<Long> vs int -> báo lỗi compile "CollectionIncompatibleType": luôn trả false!
+          boolean found = userIds.contains(targetId);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Độ trễ thấp & Tích hợp hệ sinh thái (NullAway):** Vì chạy ngay trong `mvn compile` / `gradle compileJava`, dev không cần bước phân tích tách rời; các plugin mở rộng như **NullAway** chạy trên Error Prone kiểm tra nullness cực nhanh trên codebase hàng triệu dòng.
+          - **Bẫy follow-up (*Yêu cầu cờ `--add-exports` trên JDK 16+*):** Do Error Prone truy cập các API nội bộ của `javac` (`com.sun.tools.javac.*`), khi chạy trên JDK 17/21 bắt buộc phải khai báo các cờ JVM `--add-exports jdk.compiler/...` trong cấu hình trình biên dịch Maven/Gradle.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tích hợp một công cụ phân tích tĩnh vào vòng đời Maven để chạy ổn định trên máy và CI như thế nào?"
+        knowledge: "Cơ chế lifecycle phase và plugin trong Maven (`pom.xml`): gắn plugin vào đúng phase (`validate`/`verify` cho source-based, sau `compile` cho bytecode-based), ghim phiên bản plugin/rule set (version pinning), chia sẻ cấu hình qua parent POM hoặc rule artifact dùng chung, và kiểm soát tùy chọn fail-build phù hợp giữa local và CI."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tích hợp ổn định trong Maven, ta gắn plugin vào **đúng phase của vòng đời (`validate`/`compile`/`verify`)**, **ghim cứng phiên bản plugin và ruleset**, phân phối cấu hình qua **artifact `build-tools` hoặc Parent POM**, và dùng tham số kiểm soát fail-build nhất quán giữa local với CI.
+
+          **2. Nguyên tắc cấu hình Maven đa môi trường**
+          - **Chọn đúng Lifecycle Phase:**
+            - *Source-based (Checkstyle, PMD):* Có thể gắn ở `validate` (fail fast) hoặc `verify` (để dev vẫn compile thử nghiệm được trên local khi đang dở tay, còn `mvn verify` trên CI chặn cứng).
+            - *Bytecode-based (SpotBugs):* Bắt buộc gắn ở `verify` (sau `compile`/`test-compile`) để chắc chắn đã có `.class`.
+          - **Ghim phiên bản tường minh (Version Pinning):** Khai báo rõ `<version>` của cả Maven plugin lẫn thư viện engine bên trong `<dependencies>` của plugin (tránh nâng cấp ngầm làm đổi rule mặc định).
+          - **Phân phối ruleset qua JAR dùng chung:** Đóng gói `ruleset.xml`/`suppressions.xml` vào một module JAR (`company-build-tools`) đặt trong plugin dependencies thay vì dùng đường dẫn tương đối `../../config/` dễ vỡ khi chạy `mvn -pl submodule`.
+
+          **3. Ví dụ minh họa (`pom.xml`)**
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-checkstyle-plugin</artifactId>
+            <version>3.4.0</version>
+            <dependencies>
+              <dependency><groupId>com.puppycrawl.tools</groupId><artifactId>checkstyle</artifactId><version>10.17.0</version></dependency>
+              <dependency><groupId>com.company</groupId><artifactId>build-tools</artifactId><version>1.2.0</version></dependency>
+            </dependencies>
+            <executions><execution><phase>verify</phase><goals><goal>check</goal></goals></execution></executions>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tránh bẫy lệch local vs CI:** Không đặt cấu hình chỉ trong một Maven `<profile id="ci">` mà dev không bao giờ chạy; hãy bật sẵn trong `verify` mặc định và chỉ dùng flag `-Dskip...` cho trường hợp debug khẩn cấp trên máy cá nhân.
+          - **Bẫy follow-up (*Maven Reactor với `build-tools` cùng monorepo*):** Nếu `build-tools` nằm chung repo, phải khai báo nó trong `<modules>` để reactor build xong trước khi các module nghiệp vụ chạy plugin.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ cấu hình Gradle để các task phân tích chạy cùng bộ cấu hình trong dự án nhiều module ra sao?"
+        knowledge: "Cấu trúc multi-project trong Gradle: dùng convention plugin (`buildSrc` hoặc `build-logic`) áp dụng đồng bộ plugin phân tích, phiên bản công cụ và tệp cấu hình rule tập trung cho toàn bộ subproject, quản lý phụ thuộc task (`check`, `compileJava`), và tận dụng build cache/up-to-date check để tránh cấu hình trùng lặp."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Gradle đa module, cách chuẩn nhất là đóng gói toàn bộ cấu hình phân tích tĩnh vào một **Convention Plugin trong `buildSrc` hoặc `build-logic`**, áp dụng đồng nhất `toolVersion`, đường dẫn ruleset tập trung và liên kết vào task `check`, đồng thời khai báo đầy đủ input để tương thích với **Gradle Build Cache**.
+
+          **2. Kiến trúc cấu hình Gradle Multi-Project**
+          - **Dùng `build-logic` / `buildSrc` thay vì copy-paste hay lạm dụng `allprojects`:** Tạo plugin quy ước (ví dụ `id 'company.java-quality'`) cấu hình chung Checkstyle, PMD, SpotBugs, Error Prone cho mọi subproject Java.
+          - **Liên kết chuẩn vào vòng đời `check`:** Đảm bảo cả `checkstyleMain`, `checkstyleTest`, `spotbugsMain` đều nằm trong `check` task graph và chạy đúng thứ tự sau `compileJava`.
+          - **Tối ưu hiệu năng với Build Cache & Up-to-date:** Đăng ký rõ `configDirectory` / toàn bộ tệp XML phụ (`suppressions.xml`) với `PathSensitivity.RELATIVE` để sửa XML phụ là cache tự vô hiệu hóa đúng chỗ, còn không đổi gì thì lấy `FROM-CACHE`.
+
+          **3. Ví dụ minh họa (`build-logic/src/main/groovy/company.java-quality.gradle`)**
+          ```groovy
+          plugins {
+              id 'java'
+              id 'checkstyle'
+          }
+          checkstyle {
+              toolVersion = '10.17.0'
+              configDirectory = rootProject.layout.projectDirectory.dir('config/checkstyle')
+          }
+          tasks.withType(Checkstyle).configureEach {
+              inputs.dir(checkstyle.configDirectory).withPathSensitivity(PathSensitivity.RELATIVE)
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao `build-logic` (composite build) tốt hơn `subprojects {}` truyền thống:** Tránh được hiện tượng cấu hình chéo (*cross-project configuration*) phá vỡ tính năng *Gradle Configuration Cache* và *Project Isolation*.
+          - **Bẫy follow-up (*Source set tùy biến*):** Nếu dự án có thêm source set `integrationTest`, plugin chuẩn của Gradle tự sinh `checkstyleIntegrationTest` — nhớ dùng `tasks.withType(Checkstyle).configureEach` để không bỏ sót cấu hình chung.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi IDE báo lỗi khác kết quả build, bạn sẽ kiểm tra phiên bản JDK, plugin và quy tắc như thế nào?"
+        knowledge: "Các điểm lệch thường gặp giữa môi trường IDE và CLI/CI build: phiên bản JDK/language level, phiên bản plugin phân tích (bộ cài sẵn trong IDE so với `pom.xml`/`build.gradle`), đường dẫn tệp cấu hình rule set/suppressions, scope quét (test vs main, module chưa compile bytecode mới), và cache trạng thái cũ trong IDE."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi IDE và CLI/CI báo kết quả lệch nhau, ta kiểm tra theo thứ tự 4 nguồn sai lệch phổ biến: **phiên bản engine/plugin**, **tệp cấu hình ruleset & biến đường dẫn**, **phiên bản JDK / language level**, và **trạng thái biên dịch `.class` hoặc cache của IDE** — luôn lấy kết quả CLI build (`mvn`/`gradle`) làm chuẩn quyết định.
+
+          **2. Checklist 4 điểm đối chiếu IDE vs Build CLI**
+          | Hạng mục kiểm tra | Nguyên nhân lệch ở IDE | Cách khắc phục đồng bộ |
+          | :--- | :--- | :--- |
+          | **1. Phiên bản Engine** | IDE plugin dùng engine mặc định cài sẵn (vd bản cũ/mới hơn `pom.xml`) | Chỉnh version Checkstyle/PMD/SpotBugs trong IDE settings khớp đúng `pom.xml`/`build.gradle` |
+          | **2. Ruleset & Properties** | IDE nạp profile mặc định của IDE hoặc thiếu biến `${config_loc}` nên bỏ sót `suppressions.xml` | Trỏ thẳng cấu hình IDE tới file XML trong repo và gán đủ `config_loc` |
+          | **3. JDK & Annotation Processor** | IDE Project SDK là Java 17 nhưng Maven dùng Java 21, hoặc chưa bật Annotation Processing (Lombok) | Đồng bộ Project SDK & Language Level từ `pom.xml`/`build.gradle` (Reload Maven/Gradle project) |
+          | **4. Bytecode cũ & Scope** | SpotBugs trong IDE đọc `.class` cũ chưa rebuild, hoặc IDE quét cả `src/test` với rule của `main` | Chạy build lại (`Build Project`), kiểm tra scope main/test và xóa cache IDE nếu cần |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Triệu chứng: IntelliJ báo 0 lỗi Checkstyle, nhưng CI Maven fail ở ModifierOrder và MissingJavadoc.
+          Kiểm tra:
+          1) IntelliJ CheckStyle-IDEA đang chọn "Sun Checks" mặc định thay vì "config/checkstyle/checkstyle.xml".
+          2) IntelliJ dùng engine 10.17, trong khi pom.xml vẫn ghim plugin cũ kéo engine 8.29.
+          -> Chuẩn hóa bằng file .idea/checkstyle-idea.xml chia sẻ trong repo + đồng bộ engine 10.17 ở pom.xml.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Hợp nhất nguồn chân lý:** Không duy trì cấu hình rule bằng tay trong giao diện IDE; ưu tiên chia sẻ qua `.editorconfig`, `.idea/` config hoặc dùng *Error Prone* (vốn chạy trong chính `javac` nên kết quả đồng nhất nhất).
+          - **Bẫy follow-up (*File sinh bởi OpenAPI/Protobuf/Lombok*):** Trên IDE đôi khi thư mục `target/generated-sources` chưa được đánh dấu là *Generated Sources Root*, khiến IDE phân tích nhầm cả mã sinh trong khi CLI bỏ qua.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đưa phản hồi phân tích tĩnh vào IDE theo cách nào để lập trình viên sửa sớm mà ít bị gián đoạn?"
+        knowledge: "Thiết kế vòng phản hồi tại IDE (shift-left ergonomics): đồng bộ cấu hình từ build system vào IDE plugin, phân loại hiển thị theo mức độ (inline warning/quick-fix ngay khi gõ với rule nhẹ, chạy phân tích nặng theo yêu cầu hoặc trước commit), tránh pop-up chặn luồng làm việc nhưng vẫn đồng nhất tiêu chuẩn với CI."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đưa phân tích tĩnh vào IDE hiệu quả (*shift-left*), ta cấu hình theo mô hình **hai tốc độ**: các kiểm tra nhẹ chạy **tức thì dưới dạng gạch chân inline + Quick-Fix** ngay lúc gõ, còn các phân tích liên thủ tục nặng chạy **trên file đang mở / trước lúc commit**, đồng bộ tuyệt đối ruleset với CI mà không bật hộp thoại pop-up chặn tay.
+
+          **2. Thiết kế trải nghiệm phản hồi (Developer Ergonomics)**
+          - **Tốc độ nhanh (< 200ms) khi đang gõ:** Format, naming, unused imports, rule AST nội hàm đơn giản hiển thị gạch chân nhẹ kèm **Auto-Fix / Save Action** (ví dụ tự sắp xếp import khi lưu file).
+          - **Tốc độ nặng (trước commit / on-demand):** Phân tích bytecode toàn module (SpotBugs) hoặc liên thủ tục sâu chạy theo nền (*background*) hoặc trong pre-commit hook chỉ trên các file đã sửa (`git diff --cached`), tránh làm giật máy khi đang gõ code.
+          - **Đồng nhất chuẩn nhưng phân biệt mức hiển thị:** Dùng chung `ruleset.xml` với CI; trên IDE hiển thị cảnh báo trực quan ngay tại dòng lỗi kèm mô tả *tại sao sai* và *cách sửa* thay vì ép mở cửa sổ báo cáo hàng trăm lỗi của file khác.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Chuỗi phản hồi phân tầng:
+          [Khi gõ ở IDE]       -> Checkstyle/SonarLint inline highlight + Quick-fix (0s - <1s)
+          [Khi Save / Commit]  -> Spotless auto-format + pre-commit chạy check nhanh trên staged files (2-5s)
+          [Trên PR CI]         -> Full compile + Error Prone + SpotBugs + Taint diff gate (chặn merge nếu có lỗi mới)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tránh "cưỡng ép quá mức" ở pre-commit:** Nếu pre-commit hook chạy full Maven build mất `90 giây` mỗi lần commit nháp, lập trình viên sẽ gõ `git commit --no-verify` mọi lúc — hãy giữ pre-commit cực nhanh (`< 5 giây`) và để kiểm tra nặng cho CI.
+          - **Bẫy follow-up:** Nếu IDE dùng SonarLint **không kết nối (Connected Mode)** với máy chủ SonarQube/cấu hình repo, rule mặc định của SonarLint sẽ lệch với Quality Profile của CI và làm dev sửa thừa hoặc thiếu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Vận hành CI, Quality Gate, Đo lường và Xử lý Sự cố Phát hành"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng quality gate cho CI với cảnh báo mới và nợ kỹ thuật hiện hữu như thế nào?"
+        knowledge: "Chiến lược thiết lập ngưỡng chất lượng (Quality Gate) thực tế: áp dụng nguyên tắc Clean as You Code — chặn hợp nhất (fail build) trên cảnh báo mới hoặc thay đổi trong PR (differential/new-code threshold), đồng thời giữ nợ kỹ thuật cũ ở mức theo dõi hoặc hạ dần bằng baseline/ratcheting mà không làm tắc nghẽn phát triển."
+        answer: |
+          **1. Trả lời trực diện**
+          Quality Gate hiệu quả áp dụng nguyên tắc **Clean as You Code**: **chặn cứng hợp nhất (fail PR)** đối với mọi cảnh báo mới hoặc nằm trong phần mã vừa sửa, đồng thời **đóng băng nợ kỹ thuật cũ trong một baseline cố định** và hạ dần ngưỡng đó theo thời gian (**ratcheting**) để không làm tắc nghẽn tiến độ dự án.
+
+          **2. Chiến lược 2 làn giữa Mã mới và Nợ cũ**
+          | Vùng mã nguồn | Chính sách Quality Gate | Mục tiêu vận hành |
+          | :--- | :--- | :--- |
+          | **New / Modified Code (PR Diff)** | `0` lỗi `High/Critical` hoặc lỗi mới mức `Error` -> Fail PR ngay | Ngăn nợ kỹ thuật mới chảy vào nhánh chính |
+          | **Existing Legacy Baseline** | Đóng băng danh sách cảnh báo cũ; **không tăng thêm** (ratchet cap) | Tránh ép sửa hàng nghìn file cũ cùng lúc |
+          | **Touched Legacy Files (Boy Scout)** | Khuyến khích hoặc yêu cầu dọn các lỗi mức High trong cùng hàm/file vừa sửa | Giảm dần nợ cũ tự nhiên ở các vùng hay thay đổi nhất |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Dự án legacy có 420 cảnh báo SpotBugs cũ -> lưu baseline.xml (420 mục).
+          Khi PR #108 chạy CI:
+          - Nếu phát sinh 1 cảnh báo mới ngoài baseline -> FAIL BUILD.
+          - Nếu dev sửa sạch 3 cảnh báo cũ -> PASS và tự động hạ ratchet cap từ 420 xuống 417!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao không dùng ngưỡng tổng (`total_bugs < 500`) ngay từ đầu:** Ngưỡng tổng lỏng lẻo vẫn cho phép dev nhét thêm `20` bug mới vào hệ thống chừng nào tổng chưa chạm `500`, rồi đến người thứ 21 chạm mốc `501` lại bị kẹt oan vì nợ của 20 người trước.
+          - **Bẫy follow-up (*Sửa dòng trên làm đổi số dòng của lỗi cũ phía dưới*):** Baseline nên neo theo **fingerprint ngữ nghĩa** (tên class + tên method + mã rule + hash dòng code) thay vì chỉ dựa vào số dòng tuyệt đối để tránh báo nhầm khi chèn thêm vài dòng phía trên file.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá tác động của phân tích gia tăng so với quét toàn bộ repository lên tốc độ và độ chính xác ra sao?"
+        knowledge: "Sự đánh đổi giữa incremental/PR-diff scan (rút ngắn thời gian phản hồi CI bằng cách chỉ quét file thay đổi) và full repository scan (tốn chi phí hơn nhưng cập nhật trọn vẹn ngữ cảnh liên thủ tục/call graph xuyên module khi chữ ký hàm hay cấu hình thay đổi), cùng phương án kết hợp hai nhịp (PR nhanh, nightly/release quét toàn bộ)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Phân tích gia tăng (Incremental / PR-diff scan)** rút ngắn thời gian phản hồi CI xuống vài chục giây bằng cách chỉ quét file thay đổi, nhưng có nguy cơ **mất ngữ cảnh liên thủ tục xuyên module** khi chữ ký hàm hoặc quy tắc thay đổi; do đó ta nên kết hợp **PR incremental nhanh** với **Full Repository Scan định kỳ (nightly/trước release)**.
+
+          **2. So sánh Incremental Scan và Full Repository Scan**
+          | Tiêu chí | Incremental / PR-diff Scan | Full Repository Scan |
+          | :--- | :--- | :--- |
+          | **Tốc độ phản hồi** | Rất nhanh (giây – vài phút) | Chậm (nhiều phút – hàng chục phút trên monorepo lớn) |
+          | **Độ chính xác nội hàm (Checkstyle, PMD AST)** | Gần như `100%` (vì rule chạy độc lập từng file) | `100%` |
+          | **Độ chính xác liên thủ tục (Taint, Call Graph, Dead Code)** | Có thể bỏ sót hoặc lệch nếu chỉ sửa hàm callee ở module A mà không quét lại caller ở module B | Cập nhật toàn bộ Call Graph, points-to và phụ thuộc chéo |
+          | **Khi sửa `ruleset.xml` / nâng cấp tool** | Nguy cơ bỏ sót file cũ không nằm trong PR | Bắt buộc chạy quét toàn bộ để kiểm chứng tác động |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // PR chỉ sửa Module A (không đụng Module B):
+          // Module A đổi: public String getUsername() { return rawRequestHeader; } // Giờ trả về TAINTED!
+          // Module B (không sửa trong PR này): stmt.executeQuery("... " + serviceA.getUsername());
+          // -> Nếu PR scan chỉ quét file đổi ở Module A, lỗi SQLi phát sinh ở Module B sẽ bị bỏ sót cho tới khi chạy Full Scan!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Giải pháp kết hợp thông minh:** Dùng **Dependency-aware Incremental Build** (Gradle/Bazel chỉ chạy lại các module *phụ thuộc ngược* vào module vừa sửa) ở PR, cộng thêm **Nightly Full Scan** trên nhánh `main` để bắt hết các cạnh liên module ẩn.
+          - **Bẫy follow-up:** Với bài toán phát hiện **Unused Public Method / Dead Code**, incremental scan một file đơn lẻ gần như vô nghĩa nếu không có chỉ mục tham chiếu toàn repository.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý xung đột phiên bản rule set hoặc bộ phân tích khi nâng cấp JDK như thế nào?"
+        knowledge: "Quy trình nâng cấp toolchain (JDK mới thay đổi cú pháp ngôn ngữ và định dạng bytecode class file): kiểm tra bảng tương thích phiên bản công cụ phân tích/ASM/javac, tách nhánh thử nghiệm để so sánh chênh lệch cảnh báo trước và sau nâng cấp, cập nhật dần rule bị deprecated hoặc đổi hành vi trước khi bật chặn trên CI."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nâng cấp JDK (ví dụ Java 11 -> 21), cú pháp ngôn ngữ mới (`record`, `sealed`, pattern matching) và phiên bản bytecode class file mới dễ làm gãy parser/ASM của công cụ cũ; do đó ta phải **kiểm tra ma trận tương thích, tách nhánh thử nghiệm nâng cấp toolchain trước khi gộp, đối chiếu chênh lệch cảnh báo và cập nhật rule lỗi thời** trước khi bật gate chặn trên nhánh chính.
+
+          **2. Quy trình nâng cấp Toolchain an toàn 4 bước**
+          - **Bước 1 — Kiểm tra tương thích Parser & Bytecode (ASM / `javac`):** Đảm bảo phiên bản Checkstyle/PMD/SpotBugs/Error Prone hỗ trợ đúng class file version của JDK đích (ví dụ JDK 21 = class version `65` đòi hỏi bản ASM tương thích bên trong SpotBugs/JaCoCo).
+          - **Bước 2 — Ghim phiên bản công cụ tường minh:** Khai báo cố định phiên bản mới của cả build plugin lẫn engine phân tích bên trong `pom.xml`/`build.gradle` để tránh mỗi máy dev kéo bản khác nhau.
+          - **Bước 3 — Chạy đối chiếu Dry-run trên nhánh thử nghiệm:** Chạy bộ phân tích mới ở chế độ không fail build, xuất diff báo cáo so sánh với nhánh `main`: tách riêng *lỗi cú pháp/deprecated rule*, *bug mới được engine phát hiện đúng*, và *cảnh báo giả do rule thay đổi mặc định*.
+          - **Bước 4 — Cập nhật ruleset & Bật gate:** Sửa XML/cấu hình cho các rule bị đổi tên/deprecated, bổ sung baseline tạm nếu số cảnh báo mới quá lớn, rồi mới bật chặn trên CI.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Sự cố điển hình khi lên JDK 21:
+          1) SpotBugs cũ (dùng ASM 9.2) báo "Unsupported class file major version 65" -> nâng SpotBugs lên bản kèm ASM 9.6+.
+          2) Checkstyle cũ ném ParseException khi gặp 'switch (obj) { case String s when s.length() > 0 -> ... }'
+             -> nâng com.puppycrawl.tools:checkstyle lên 10.17+ (không hạ cấp code Java 21 chỉ để chiều tool cũ!).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Không tách rời nâng cấp JDK với nâng cấp phân tích tĩnh:** Luôn xem plugin chất lượng mã là một phần của bài toán nâng cấp JDK ngay từ bước ước lượng effort.
+          - **Bẫy follow-up (*JDK runtime của CI runner vs `--release` của code*):** Đôi khi dự án vẫn biên dịch ra bytecode `--release 17`, nhưng Error Prone/SpotBugs lại chạy trên JVM 21 của CI runner (hoặc ngược lại) — phải kiểm tra tương thích cho cả **JVM chạy công cụ** lẫn **target bytecode của mã nguồn**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế báo cáo cảnh báo có đường dẫn, vị trí, bằng chứng và gợi ý khắc phục ra sao?"
+        knowledge: "Cấu trúc một báo cáo phân tích hữu ích (như định dạng chuẩn SARIF): gồm định danh rule, vị trí chính xác (file, dòng, cột), chuỗi dấu vết bước lan truyền (code flow / source-to-sink path) làm bằng chứng, giải thích nguyên nhân rủi ro và hướng dẫn khắc phục cụ thể để người đọc sửa ngay mà không cần đoán."
+        answer: |
+          **1. Trả lời trực diện**
+          Một báo cáo phân tích hữu ích (tiêu biểu là chuẩn **SARIF**) phải cung cấp đủ **4 thành phần hành động được**: định danh & mức độ rule, **tọa độ chính xác** (`file`, `line`, `column`), **chuỗi bằng chứng đường đi (`codeFlows` từ nguồn đến điểm lỗi)** và **giải thích rủi ro kèm gợi ý sửa cụ thể**.
+
+          **2. Cấu trúc thông tin bắt buộc trong một cảnh báo chuẩn**
+          | Thành phần | Mục đích với người đọc | Ví dụ cụ thể |
+          | :--- | :--- | :--- |
+          | **Rule ID, Severity, Confidence** | Nhận diện loại lỗi, tra cứu tài liệu và phân biệt ưu tiên | `SEC-SQLI-001` \| `Error` \| `High` |
+          | **Primary Location (`region`)** | Nhảy thẳng tới đúng dòng/cột gây lỗi trong IDE hoặc PR diff | `src/main/java/OrderDao.java:42:18-45` |
+          | **Evidence / Code Flow (`threadFlows`)** | Chứng minh *tại sao* dữ liệu tới được đây (Source -> bước truyền -> Sink) | `1) req.getParameter("q") [L19] -> 2) buildSql(q) [L31] -> 3) executeQuery(sql) [L42]` |
+          | **Remediation Guidance / Quick Fix** | Hướng dẫn cách sửa chuẩn hóa theo framework của dự án | *"Dùng `PreparedStatement` hoặc `JdbcTemplate` với placeholder `?` thay vì nối chuỗi"* |
+
+          **3. Ví dụ minh họa (Cấu trúc rút gọn theo chuẩn SARIF)**
+          ```json
+          {
+            "ruleId": "java/sql-injection",
+            "level": "error",
+            "message": { "text": "Untrusted input 'q' flows into raw SQL execution. Use parameterized queries." },
+            "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "OrderDao.java" }, "region": { "startLine": 42 } } }],
+            "codeFlows": [{ "threadFlows": [{ "locations": ["OrderController.java:19 (Source)", "OrderDao.java:42 (Sink)"] }] }]
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tại sao chuẩn SARIF quan trọng:** Xuất báo cáo theo chuẩn mở **SARIF (Static Analysis Results Interchange Format)** giúp cùng một pipeline CI nạp kết quả của Checkstyle, SpotBugs, Semgrep, CodeQL vào chung một giao diện (GitHub Code Scanning, VS Code SARIF Viewer, Sonar) để lọc theo PR diff.
+          - **Bẫy follow-up (*Không lộ dữ liệu bí mật trong báo cáo*):** Nếu báo cáo đính kèm snippet mã nguồn hoặc chuỗi hằng, đảm bảo không vô tình chụp lại secret/API key nếu một rule phát hiện hard-coded secret và đẩy công khai ra log CI.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đo tỉ lệ cảnh báo đúng, cảnh báo sai và xu hướng lỗi qua các lần chạy bằng cách nào?"
+        knowledge: "Hệ thống chỉ số đo lường hiệu quả phân tích tĩnh: theo dõi trạng thái xử lý cảnh báo (fixed, true positive, false positive/suppressed, reopened) để tính precision/tỉ lệ nhiễu theo từng rule, kết hợp mật độ cảnh báo mới theo thời gian (alert trend) nhằm loại bỏ hoặc hiệu chỉnh rule có chất lượng kém."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đo hiệu quả công cụ phân tích tĩnh bằng cách theo dõi **vòng đời trạng thái của từng cảnh báo (`fixed`, `false_positive/suppressed`, `accepted_risk`, `reopened`)** theo thời gian để tính **Precision từng rule (`TP / (TP + FP)`)**, **tỷ lệ nhiễu suppression** và **xu hướng phát sinh lỗi mới trên mỗi nghìn dòng code / mỗi PR**.
+
+          **2. Bộ chỉ số đo lường cốt lõi**
+          - **Rule Precision & Noise Rate (theo từng `ruleId`):**
+            - `False Positive Rate (proxy) = Số cảnh báo bị đánh dấu FP / (Tổng đã xử lý: Fixed + FP)` (lưu ý tách biệt `FP` thực sự với `Accepted Legacy Risk`).
+            - Nếu một rule có tỷ lệ `FP > 25–30%` qua 1 tháng -> ứng viên hàng đầu để tinh chỉnh config hoặc tắt bỏ.
+          - **Fix Rate & Mean Time to Remediate (MTTR):** Phần trăm cảnh báo mới trên PR được dev sửa ngay trước khi merge (thước đo mức độ tin tưởng và tính hữu ích của phản hồi).
+          - **Trend & Defect Escape Correlation:** Xu hướng cảnh báo mới trên `1,000 LOC` qua từng sprint và tỷ lệ bug/sự cố production thuộc loại đáng lẽ phân tích tĩnh phải bắt được (*False Negative signals*).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Bảng đánh giá rule cuối quý:
+          - Rule A (SpotBugs EC_UNRELATED_TYPES): 24 cảnh báo -> 23 Fixed, 1 FP -> Precision = 95.8% (Giữ cổng chặn ERROR)
+          - Rule B (Custom Complexity Check):    80 cảnh báo -> 12 Fixed, 68 Suppressed -> Precision = 15% (Quá nhiễu -> Hạ xuống INFO / Tinh chỉnh ngưỡng)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Cẩn thận bẫy "Suppression = False Positive":** Không phải mọi cảnh báo bị suppress đều là *false positive* (nhiều trường hợp dev suppress vì lười sửa hoặc chấp nhận rủi ro tạm thời) — quy trình review phải bắt buộc phân biệt rõ lý do `FP` vs `WONT_FIX/DEFERRED`.
+          - **Bẫy follow-up (*Không dùng số lượng cảnh báo làm KPI phạt cá nhân*):** Nếu chấm KPI dev theo số cảnh báo giảm, dev sẽ có xu hướng lạm dụng `@SuppressWarnings` hoặc chia nhỏ code gượng ép; chỉ nên đo ở cấp hệ thống/rule để cải thiện công cụ và sức khỏe codebase.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi công cụ báo lỗi bảo mật nghiêm trọng ngay trước release, bạn phối hợp xác minh và quyết định chặn phát hành ra sao?"
+        knowledge: "Quy trình ứng phó sự cố quality gate trước phát hành: xác minh nhanh tính khả khai thác thực tế (taint path từ bề mặt tấn công thật, mức độ tiếp xúc production) thay vì tin mù quáng hay bỏ qua vội; phối hợp dev, security và release owner để quyết định vá nóng, áp dụng biện pháp giảm thiểu (mitigation) hay chấp nhận ngoại lệ có thời hạn và phê duyệt minh bạch."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi xuất hiện cảnh báo bảo mật nghiêm trọng ngay sát giờ release, ta **tạm giữ cổng phát hành để triage khẩn trong 15–30 phút** nhằm xác minh đường đi khai thác thực tế (*taint path* và *production exposure*), rồi cùng **Dev, Security và Release Owner** chọn một trong ba hướng: **vá nóng trước release**, **áp dụng mitigation ở biên**, hoặc **ngoại lệ có thời hạn được ký duyệt minh bạch**.
+
+          **2. Quy trình phối hợp quyết định 4 bước (Release Triage)**
+          - **Bước 1 — Xác minh nhanh True Positive & Khả năng khai thác (Exploitability):**
+            - Đọc dấu vết Source-to-Sink: Source có thực sự nhận dữ liệu từ người dùng ngoài Internet hay chỉ là file cấu hình nội bộ/mã test?
+            - Kiểm tra xem WAF, API Gateway, `@PreAuthorize` hoặc sanitizer ở filter ngoài đã chặn payload nguy hiểm chưa.
+          - **Bước 2 — Nếu là False Positive đã chứng minh:** Ghi nhận bằng chứng MRE/dấu vết bảo vệ, tạo suppression cục bộ kèm ticket review bởi Security Lead để mở khóa pipeline an toàn.
+          - **Bước 3 — Nếu là True Positive nghiêm trọng (Chặn release mặc định):**
+            - *Phương án ưu tiên 1 (Hotfix):* Nếu phạm vi sửa hẹp và an toàn (ví dụ chuyển sang `PreparedStatement`), vá ngay + chạy regression test.
+            - *Phương án 2 (Mitigation tạm):* Nếu chưa kịp sửa sâu, tắt feature flag của endpoint mới đó hoặc chặn đường dẫn/payload tại API Gateway/WAF trước khi cho phần còn lại release.
+          - **Bước 4 — Ngoại lệ có kiểm soát (Exception Sign-off — rất hiếm):** Chỉ chấp nhận với lỗ hổng mức thấp hơn / chưa phơi bày ra ngoài và bắt buộc có chữ ký Release Owner + Security kèm hạn SLA vá (ví dụ `< 48h`).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Tình huống: Trước giờ release 1 giờ, công cụ báo SQLi Critical tại /api/admin/export?orderBy=...
+          - Triage: Đường dẫn có nhận input trực tiếp từ query param -> True Positive (Severity: Critical).
+          - Kiểm tra exposure: Endpoint nằm sau RBAC Admin (giảm rủi ro đại trà nhưng vẫn có nguy cơ leo thang đặc quyền).
+          - Quyết định: Không bỏ qua mù quáng; dev bổ sung allowlist 4 cột hợp lệ (5 dòng code + unit test) trong 20 phút, chạy lại CI xanh toàn bộ rồi mới bấm Release.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Tránh 2 thái cực sai lầm:** (1) *Tắt bỏ gate ngay lập tức để kịp deadline* (đưa lỗ hổng RCE/SQLi ra production), hoặc (2) *Hoãn release toàn công ty suốt 2 ngày* chỉ vì 1 cảnh báo trong thư mục test/CLI nội bộ không phơi bày ra ngoài mà chưa triage 10 phút.
+          - **Bẫy follow-up (*Hậu kiểm sau sự cố*):** Dù chọn hướng nào, sau release phải mở post-mortem ngắn hỏi tại sao cảnh báo này lọt tới phút chót (thiếu rule ở PR diff? thiếu pre-merge scan?) để dịch chuyển nó sang sớm hơn ở sprint sau.
+        readmeRelated:
+          anchorList: []

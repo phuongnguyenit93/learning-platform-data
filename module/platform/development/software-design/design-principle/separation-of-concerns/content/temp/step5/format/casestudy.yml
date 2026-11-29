@@ -1,0 +1,3326 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nhận diện ranh giới giữa giao diện, nghiệp vụ, dữ liệu và hạ tầng"
+    cases:
+      - index: 0
+        situation: "Một trang quản trị đơn hàng thực hiện truy vấn SQL ngay trong mã xử lý nút tìm kiếm, khiến mỗi lần thay đổi bảng dữ liệu nhóm giao diện phải sửa và triển khai lại màn hình; nhóm cần phân tích ranh giới giữa hiển thị và truy cập dữ liệu."
+        resolve: "Tách mã xử lý sự kiện giao diện khỏi truy vấn cơ sở dữ liệu bằng cách đưa lời gọi tìm kiếm qua một interface nghiệp vụ/truy vấn (`OrderQueryService`) và chuyển câu SQL xuống lớp repository phía backend. Giao diện chỉ gửi tham số lọc và hiển thị kết quả DTO trả về, giúp thay đổi bảng dữ liệu không còn buộc sửa mã UI."
+        knowledge: "Separation of Concerns đòi hỏi tầng trình bày (Presentation) không phụ thuộc trực tiếp vào chi tiết lưu trữ vật lý (Data Access). Khi hai mối quan tâm có tác nhân thay đổi khác nhau (thiết kế UI và lược đồ DB) nằm chung chỗ, mọi chỉnh sửa dữ liệu sẽ lan truyền rủi ro lên giao diện."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Trình xử lý sự kiện nút tìm kiếm ở tầng Giao diện (`UI`) giữ trực tiếp câu lệnh SQL và tên cột vật lý (`orders_v1.cust_name`). Hai mối quan tâm có tác nhân thay đổi độc lập (đội UI và đội dữ liệu) bị dính chặt vào nhau.
+          - **Phản ví dụ kích hoạt sự cố:** Khi DBA đổi bảng từ `orders_v1` sang `orders_v2` (đổi tên cột `cust_name` thành `buyer_full_name`), mã nút tìm kiếm trên màn hình quản trị bị lỗi truy vấn và buộc nhóm giao diện phải sửa code lẫn triển khai lại UI.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocUiDataBoundaryDemo.java`:
+
+          ```java
+          import java.util.List;
+          import java.util.Map;
+
+          // BEFORE: Mã xử lý nút tìm kiếm trên UI nhúng thẳng câu SQL và tên bảng vật lý
+          class LegacyAdminOrderSearchView {
+              public List<String> onSearchButtonClick(String keyword, String activeTable) {
+                  // Gắn cứng tên bảng & cột SQL ngay trong UI handler!
+                  String sql = "SELECT id, cust_name FROM " + activeTable + " WHERE cust_name LIKE '%" + keyword + "%'";
+                  if (!sql.contains("orders_v1")) {
+                      throw new IllegalStateException("UI bị vỡ vì bảng orders_v1 không còn tồn tại!");
+                  }
+                  return List.of("ORD-1:An");
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Hợp đồng dữ liệu & Port truy vấn tách UI khỏi lược đồ DB
+          record OrderSummaryDto(String orderId, String customerDisplay, long totalVnd) {}
+
+          interface OrderQueryService {
+              List<OrderSummaryDto> searchByCustomer(String keyword);
+          }
+
+          // 2. Tầng Dữ liệu (Repository) giữ chi tiết bảng/SQL và ánh xạ sang DTO chuẩn
+          class SqlOrderQueryRepository implements OrderQueryService {
+              private final List<Map<String, Object>> ordersV2Rows;
+
+              SqlOrderQueryRepository(List<Map<String, Object>> ordersV2Rows) {
+                  this.ordersV2Rows = ordersV2Rows;
+              }
+
+              @Override
+              public List<OrderSummaryDto> searchByCustomer(String keyword) {
+                  String normalized = keyword == null ? "" : keyword.trim().toLowerCase();
+                  return ordersV2Rows.stream()
+                          .filter(r -> r.get("buyer_full_name").toString().toLowerCase().contains(normalized))
+                          .map(r -> new OrderSummaryDto(
+                                  r.get("order_id").toString(),
+                                  r.get("buyer_full_name").toString(),
+                                  (Long) r.get("grand_total")))
+                          .toList();
+              }
+          }
+
+          // 3. Tầng Trình bày (UI) chỉ nhận tham số tìm kiếm và kết xuất DTO
+          class AdminOrderSearchView {
+              private final OrderQueryService queryService;
+
+              AdminOrderSearchView(OrderQueryService queryService) {
+                  this.queryService = queryService;
+              }
+
+              public List<String> onSearchButtonClick(String keyword) {
+                  return queryService.searchByCustomer(keyword).stream()
+                          .map(o -> o.orderId() + " - " + o.customerDisplay() + " (" + o.totalVnd() + "đ)")
+                          .toList();
+              }
+          }
+
+          public class SocUiDataBoundaryDemo {
+              public static void main(String[] args) {
+                  // Before: Đổi tên bảng sang orders_v2 làm UI nổ lỗi ngay lập tức
+                  boolean uiBroke = false;
+                  try {
+                      new LegacyAdminOrderSearchView().onSearchButtonClick("An", "orders_v2");
+                  } catch (IllegalStateException ex) {
+                      uiBroke = true;
+                  }
+                  if (!uiBroke) {
+                      throw new AssertionError("Kỳ vọng Before làm UI vỡ khi đổi bảng DB");
+                  }
+
+                  // After: Schema nâng cấp lên orders_v2 (buyer_full_name, grand_total) nhưng UI không sửa 1 dòng
+                  OrderQueryService repo = new SqlOrderQueryRepository(List.of(
+                          Map.of("order_id", "ORD-10", "buyer_full_name", "Nguyen An", "grand_total", 250_000L),
+                          Map.of("order_id", "ORD-11", "buyer_full_name", "Tran Binh", "grand_total", 120_000L)
+                  ));
+                  List<String> rendered = new AdminOrderSearchView(repo).onSearchButtonClick("an");
+
+                  if (!rendered.equals(List.of("ORD-10 - Nguyen An (250000đ)"))) {
+                      throw new AssertionError("UI kết xuất sai: " + rendered);
+                  }
+                  System.out.println("PASS: Tách UI và Data Access giúp đổi lược đồ DB không ảnh hưởng màn hình.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocUiDataBoundaryDemo.java && java SocUiDataBoundaryDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử truyền `keyword = null` hoặc `"   "` vào `onSearchButtonClick` để kiểm tra hành vi chuẩn hóa tìm kiếm.
+            2. Viết thêm `ElasticsearchOrderQueryRepository` triển khai `OrderQueryService` và thay vào `AdminOrderSearchView` mà không chỉnh sửa code UI.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ đặt vé có controller vừa nhận HTTP request vừa tính phí hủy và gửi email xác nhận, khiến một thay đổi về biểu mẫu phản hồi có thể làm hỏng quy tắc tính phí; đội phát triển cần đánh giá trách nhiệm đang trộn trong cùng thành phần."
+        resolve: "Giữ controller chỉ làm nhiệm vụ điều phối giao thức web (nhận, giải mã request, kiểm tra định dạng đầu vào và ánh xạ response), tách logic tính phí hủy sang `CancellationFeeCalculator` hoặc domain service riêng, và ủy quyền gửi email cho một cổng thông báo (`NotificationGateway`). Áp dụng cho mọi endpoint có nhiều hơn một lý do thay đổi."
+        knowledge: "Controller thuộc tầng biên giao tiếp (Transport boundary), không phải nơi chứa quy tắc miền hay tích hợp gửi thư. Tách biệt xử lý HTTP, quy tắc nghiệp vụ và tác vụ phụ giúp kiểm thử độc lập logic tính phí mà không cần dựng web container."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Controller gánh cùng lúc ba trách nhiệm thuộc ba tầng khác nhau: giải mã/định dạng HTTP response, tính toán quy tắc phí hủy vé, và gửi email xác nhận. Mọi thay đổi ở biểu mẫu JSON phản hồi đều buộc lập trình viên chỉnh sửa trong chính hàm chứa công thức tính phí, rất dễ gây hồi quy nghiệp vụ.
+          - **Phản ví dụ kích hoạt sự cố:** Khi sửa template chuỗi phản hồi HTTP của `LegacyTicketCancelController`, một lỗi đánh máy hoặc thay đổi biến trung gian làm công thức phí hủy `20%` khi sát giờ khởi hành bị tính sai thành `0%`, đồng thời không thể unit test hàm tính phí mà không kéo theo gửi email.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocControllerFeeEmailSplitDemo.java`:
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          // BEFORE: Controller làm tất cả: HTTP + tính phí + gửi email
+          class LegacyTicketCancelController {
+              public String cancelHttp(String ticketId, long ticketPrice, int hoursBeforeDeparture, List<String> smtpOutbox) {
+                  long fee = hoursBeforeDeparture < 24 ? Math.round(ticketPrice * 0.2) : 0;
+                  long refund = ticketPrice - fee;
+                  smtpOutbox.add("EMAIL:" + ticketId + ":refund=" + refund);
+                  return "{\"ticket\":\"" + ticketId + "\",\"refund\":" + refund + "}";
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Trách nhiệm Nghiệp vụ thuần túy: Tính phí hủy vé (test độc lập 0ms)
+          class CancellationFeeCalculator {
+              public long calculateFee(long ticketPrice, int hoursBeforeDeparture) {
+                  if (ticketPrice < 0 || hoursBeforeDeparture < 0) {
+                      throw new IllegalArgumentException("Giá vé và thời gian không được âm");
+                  }
+                  return hoursBeforeDeparture < 24 ? Math.round(ticketPrice * 0.20) : 0L;
+              }
+          }
+
+          // 2. Cổng thông báo trừu tượng cho trách nhiệm gửi thông báo
+          interface NotificationGateway {
+              void sendCancellationNotice(String ticketId, long fee, long refundAmount);
+          }
+
+          // 3. Dịch vụ điều phối ca sử dụng
+          record CancellationOutcome(String ticketId, long fee, long refundAmount) {}
+
+          class CancelTicketService {
+              private final CancellationFeeCalculator feeCalculator;
+              private final NotificationGateway notificationGateway;
+
+              CancelTicketService(CancellationFeeCalculator feeCalculator, NotificationGateway notificationGateway) {
+                  this.feeCalculator = feeCalculator;
+                  this.notificationGateway = notificationGateway;
+              }
+
+              public CancellationOutcome cancel(String ticketId, long ticketPrice, int hoursBeforeDeparture) {
+                  long fee = feeCalculator.calculateFee(ticketPrice, hoursBeforeDeparture);
+                  long refund = ticketPrice - fee;
+                  notificationGateway.sendCancellationNotice(ticketId, fee, refund);
+                  return new CancellationOutcome(ticketId, fee, refund);
+              }
+          }
+
+          // 4. Controller chỉ lo giao thức HTTP & định dạng response
+          class TicketCancelController {
+              private final CancelTicketService cancelService;
+
+              TicketCancelController(CancelTicketService cancelService) { this.cancelService = cancelService; }
+
+              public String postCancel(String ticketId, long price, int hoursBefore) {
+                  CancellationOutcome out = cancelService.cancel(ticketId, price, hoursBefore);
+                  return "{\"id\":\"" + out.ticketId() + "\",\"fee\":" + out.fee() + ",\"refund\":" + out.refundAmount() + "}";
+              }
+          }
+
+          public class SocControllerFeeEmailSplitDemo {
+              public static void main(String[] args) {
+                  // Test trực tiếp quy tắc tính phí mà không cần HTTP hay Email
+                  CancellationFeeCalculator calc = new CancellationFeeCalculator();
+                  if (calc.calculateFee(1_000_000, 12) != 200_000 || calc.calculateFee(1_000_000, 48) != 0) {
+                      throw new AssertionError("Công thức tính phí hủy sai");
+                  }
+
+                  // Test đầy đủ qua Controller với NotificationGateway stub
+                  List<String> sentNotices = new ArrayList<>();
+                  TicketCancelController controller = new TicketCancelController(
+                          new CancelTicketService(calc, (id, fee, refund) -> sentNotices.add(id + ":" + fee + ":" + refund)));
+                  String json = controller.postCancel("TK-9", 1_000_000, 12);
+
+                  if (!json.contains("\"fee\":200000") || !sentNotices.equals(List.of("TK-9:200000:800000"))) {
+                      throw new AssertionError("Luồng hủy vé sai: " + json);
+                  }
+                  System.out.println("PASS: Tách HTTP Controller, Fee Calculator và Notification Gateway độc lập.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocControllerFeeEmailSplitDemo.java && java SocControllerFeeEmailSplitDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử mốc biên `hoursBeforeDeparture == 24` để xác nhận chính sách `< 24` hay `<= 24` được test cô lập trực tiếp trên `CancellationFeeCalculator`.
+            2. Đổi cấu trúc JSON trả về trong `TicketCancelController` (ví dụ đổi `"refund"` sang `"refundVnd"`) và kiểm chứng `CancellationFeeCalculator` không hề bị chạm tới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống hóa đơn đặt logic tính thuế và mức chiết khấu ngay trong lớp repository, khiến khi chuyển từ database quan hệ sang kho dữ liệu mới các quy tắc nghiệp vụ cũng phải viết lại; nhóm cần xác định phần phụ thuộc hạ tầng trong xử lý miền."
+        resolve: "Rút toàn bộ quy tắc tính thuế và chiết khấu ra khỏi repository để đặt vào mô hình miền hoặc `InvoicePricingService` thuần túy chỉ nhận dữ liệu đầu vào trừu tượng. Repository chỉ còn trách nhiệm ánh xạ và đọc/ghi thực thể theo hợp đồng interface chung, nhờ đó khi đổi công nghệ lưu trữ toàn bộ logic tính giá được giữ nguyên."
+        knowledge: "Tầng truy cập dữ liệu (Repository/Infrastructure) chỉ chịu trách nhiệm bền vững hóa dữ liệu, còn nghiệp vụ cốt lõi (Domain) phải độc lập với công cụ lưu trữ. Trộn logic tính toán vào lớp dữ liệu khiến tài sản nghiệp vụ bị khóa chặt vào hạ tầng database cụ thể."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Lớp `InvoiceRepository` vừa đảm nhiệm lưu trữ xuống CSDL quan hệ vừa tự tính mức chiết khấu khách hàng và thuế VAT. Tài sản nghiệp vụ cốt lõi bị trói buộc vào lớp hạ tầng dữ liệu.
+          - **Phản ví dụ kích hoạt sự cố:** Khi dự án chuyển kho lưu trữ hóa đơn sang hệ lưu trữ tài liệu mới (`NewDocumentInvoiceRepo`), lập trình viên phải viết lại toàn bộ công thức chiết khấu và thuế VAT trong repository mới, dẫn tới nguy cơ sai lệch số liệu tài chính.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocPricingOutOfRepoDemo.java`:
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          record InvoiceDraft(String invoiceId, long subtotal, boolean enterpriseCustomer) {}
+          record FinalizedInvoice(String invoiceId, long discount, long tax, long grandTotal) {}
+
+          // BEFORE: Logic chiết khấu và thuế nằm kẹt trong Repository cụ thể
+          class LegacyRdbmsInvoiceRepository {
+              private final Map<String, FinalizedInvoice> sqlStore = new HashMap<>();
+
+              public FinalizedInvoice saveWithPricing(InvoiceDraft draft) {
+                  long discount = draft.enterpriseCustomer() ? Math.round(draft.subtotal() * 0.05) : 0;
+                  long taxable = draft.subtotal() - discount;
+                  long tax = Math.round(taxable * 0.10);
+                  FinalizedInvoice inv = new FinalizedInvoice(draft.invoiceId(), discount, tax, taxable + tax);
+                  sqlStore.put(inv.invoiceId(), inv);
+                  return inv;
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Trách nhiệm Nghiệp vụ thuần túy: Tính chiết khấu và thuế VAT
+          class InvoicePricingService {
+              public FinalizedInvoice priceInvoice(InvoiceDraft draft) {
+                  if (draft.subtotal() < 0) throw new IllegalArgumentException("Tạm tính không được âm");
+                  long discount = draft.enterpriseCustomer() ? Math.round(draft.subtotal() * 0.05) : 0;
+                  long taxable = draft.subtotal() - discount;
+                  long tax = Math.round(taxable * 0.10);
+                  return new FinalizedInvoice(draft.invoiceId(), discount, tax, taxable + tax);
+              }
+          }
+
+          // 2. Hợp đồng Repository thuần túy chỉ lo lưu & đọc thực thể đã tính giá
+          interface InvoiceRepository {
+              void save(FinalizedInvoice invoice);
+              FinalizedInvoice findById(String invoiceId);
+          }
+
+          class RdbmsInvoiceRepository implements InvoiceRepository {
+              private final Map<String, FinalizedInvoice> rows = new HashMap<>();
+              @Override public void save(FinalizedInvoice invoice) { rows.put(invoice.invoiceId(), invoice); }
+              @Override public FinalizedInvoice findById(String id) { return rows.get(id); }
+          }
+
+          class NewDocumentInvoiceRepository implements InvoiceRepository {
+              private final Map<String, FinalizedInvoice> docs = new HashMap<>();
+              @Override public void save(FinalizedInvoice invoice) { docs.put(invoice.invoiceId(), invoice); }
+              @Override public FinalizedInvoice findById(String id) { return docs.get(id); }
+          }
+
+          class IssueInvoiceService {
+              private final InvoicePricingService pricing;
+              private final InvoiceRepository repo;
+
+              IssueInvoiceService(InvoicePricingService pricing, InvoiceRepository repo) {
+                  this.pricing = pricing;
+                  this.repo = repo;
+              }
+
+              public FinalizedInvoice issue(InvoiceDraft draft) {
+                  FinalizedInvoice finalized = pricing.priceInvoice(draft);
+                  repo.save(finalized);
+                  return finalized;
+              }
+          }
+
+          public class SocPricingOutOfRepoDemo {
+              public static void main(String[] args) {
+                  InvoiceDraft draft = new InvoiceDraft("INV-22", 1_000_000, true);
+                  InvoicePricingService pricing = new InvoicePricingService();
+
+                  InvoiceRepository rdbms = new RdbmsInvoiceRepository();
+                  InvoiceRepository docDb = new NewDocumentInvoiceRepository();
+
+                  FinalizedInvoice r1 = new IssueInvoiceService(pricing, rdbms).issue(draft);
+                  FinalizedInvoice r2 = new IssueInvoiceService(pricing, docDb).issue(draft);
+
+                  // 1_000_000 - 5% = 950_000; + 10% VAT = 1_045_000
+                  if (r1.grandTotal() != 1_045_000L || !r1.equals(r2)) {
+                      throw new AssertionError("Kết quả hóa đơn phải giống nhau trên mọi kho lưu trữ: " + r1);
+                  }
+                  System.out.println("PASS: Tách tính giá ra khỏi Repository giữ nguyên nghiệp vụ khi đổi datastore.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocPricingOutOfRepoDemo.java && java SocPricingOutOfRepoDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử truyền `enterpriseCustomer = false` để kiểm tra trường hợp không có chiết khấu (`grandTotal = 1_100_000`).
+            2. Đổi thuế suất VAT từ `10%` sang `8%` tại một chỗ duy nhất trong `InvoicePricingService` và xác minh cả hai repository tự động lưu đúng giá trị mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Ứng dụng thanh toán ghi log kiểm toán, gửi thông báo và cập nhật trạng thái giao dịch trong một phương thức dài, nhưng lỗi ghi log làm giao dịch hợp lệ thất bại; nhóm cần phân tích những trách nhiệm có yêu cầu nhất quán khác nhau."
+        resolve: "Tách cập nhật trạng thái giao dịch cốt lõi (cần tính nguyên tử giao dịch DB) khỏi gửi thông báo và xử lý lỗi ghi log phụ bằng cơ chế outbox hoặc hàng đợi sự kiện bất đồng bộ sau khi giao dịch chính đã commit. Với log kiểm toán bắt buộc theo quy định, ghi dữ liệu kiểm toán trong cùng transaction hoặc tách chính sách xử lý lỗi rõ ràng thay vì để lỗi hạ tầng log làm sập quy trình chính."
+        knowledge: "Các mối quan tâm có yêu cầu nhất quán và độ sẵn sàng khác nhau (giao dịch tài chính cốt lõi vs tác vụ phụ trợ/quan sát) không nên ghép chung vào một khối thực thi đồng bộ duy nhất. Cô lập ranh giới transaction giúp tránh lỗi lan truyền (cascading failure) từ thành phần phụ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Ba trách nhiệm có mức độ sống còn và yêu cầu nhất quán hoàn toàn khác nhau được nhét vào cùng một luồng đồng bộ: (1) cập nhật trạng thái thanh toán (nguyên tử bắt buộc), (2) ghi log quan sát/audit phụ trợ, và (3) gửi thông báo bên ngoài. Lỗi kết nối ở dịch vụ log phụ làm toàn bộ giao dịch thanh toán hợp lệ bị hủy hoặc báo thất bại.
+          - **Phản ví dụ kích hoạt sự cố:** Khi hệ thống log tập trung bị quá tải (`logSinkUnavailable = true`), giao dịch `TX-404` hợp lệ ném ngoại lệ ở cuối hàm, rollback luôn trạng thái thanh toán dù khách đủ tiền và thẻ hợp lệ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocConsistencyBoundaryDemo.java`:
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          // BEFORE: Cập nhật DB + gửi thông báo + ghi log phụ trong cùng khối đồng bộ -> lỗi log làm hỏng giao dịch
+          class LegacyPaymentProcessor {
+              final Map<String, String> txDb = new HashMap<>();
+
+              public void pay(String txId, boolean logSinkDown) {
+                  txDb.put(txId, "PAID");
+                  if (logSinkDown) {
+                      txDb.remove(txId); // Mô phỏng rollback vì ngoại lệ chưa bắt làm sập transaction!
+                      throw new IllegalStateException("External log server down!");
+                  }
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // Tách ranh giới nhất quán: Core DB (+Outbox) commit nguyên tử; Log phụ & Notify tách độc lập hậu commit
+          record OutboxEvent(String txId, String eventType) {}
+
+          class PaymentCoreService {
+              final Map<String, String> txStatusDb = new HashMap<>();
+              final List<OutboxEvent> outboxQueue = new ArrayList<>();
+              final List<String> fallbackWarnings = new ArrayList<>();
+
+              public String processPayment(String txId, boolean telemetryLogDown, boolean notifyDown) {
+                  // 1. Pha giao dịch lõi (Atomic DB write + Outbox event)
+                  txStatusDb.put(txId, "PAID");
+                  outboxQueue.add(new OutboxEvent(txId, "PAYMENT_SUCCEEDED"));
+
+                  // 2. Pha quan sát / thông báo phụ: cô lập lỗi, KHÔNG được làm hỏng giao dịch đã commit
+                  emitTelemetrySafely(txId, telemetryLogDown);
+                  dispatchNotificationSafely(txId, notifyDown);
+                  return "PAID";
+              }
+
+              private void emitTelemetrySafely(String txId, boolean telemetryLogDown) {
+                  try {
+                      if (telemetryLogDown) throw new IllegalStateException("Telemetry sink unreachable");
+                  } catch (RuntimeException ex) {
+                      fallbackWarnings.add("LOCAL_WARN_LOG:" + txId + ":" + ex.getMessage());
+                  }
+              }
+
+              private void dispatchNotificationSafely(String txId, boolean notifyDown) {
+                  if (notifyDown) {
+                      fallbackWarnings.add("DEFERRED_RETRY_OUTBOX:" + txId);
+                  }
+              }
+          }
+
+          public class SocConsistencyBoundaryDemo {
+              public static void main(String[] args) {
+                  // Before: Log server sập làm mất luôn giao dịch thanh toán hợp lệ
+                  LegacyPaymentProcessor legacy = new LegacyPaymentProcessor();
+                  try {
+                      legacy.pay("TX-404", true);
+                  } catch (IllegalStateException expected) {}
+                  if (legacy.txDb.containsKey("TX-404")) {
+                      throw new AssertionError("Kỳ vọng Before rollback oan khi log lỗi");
+                  }
+
+                  // After: Giao dịch TX-404 vẫn PAID + có OutboxEvent dù telemetry và notify đang gián đoạn
+                  PaymentCoreService core = new PaymentCoreService();
+                  String status = core.processPayment("TX-404", true, true);
+                  if (!"PAID".equals(status) || !"PAID".equals(core.txStatusDb.get("TX-404"))
+                          || core.outboxQueue.size() != 1 || core.fallbackWarnings.size() != 2) {
+                      throw new AssertionError("Tách ranh giới nhất quán thất bại");
+                  }
+                  System.out.println("PASS: Cô lập lỗi log phụ và thông báo không làm hỏng giao dịch cốt lõi.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocConsistencyBoundaryDemo.java && java SocConsistencyBoundaryDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Trường hợp doanh nghiệp bắt buộc audit log tuân thủ pháp lý (compliance audit): lưu bản ghi `AuditEntry` vào cùng bảng DB trong cùng transaction với `txStatusDb` thay vì gọi mạng ra log server ngoài.
+            2. Chạy với `telemetryLogDown = false, notifyDown = false` để xác nhận `fallbackWarnings` hoàn toàn trống.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một phần mềm quản lý nhân sự kiểm tra điều kiện nghỉ phép ngay trong JavaScript của giao diện, trong khi API nội bộ cho phép tạo đơn nghỉ không đúng số ngày còn lại; nhóm cần làm rõ vị trí chịu trách nhiệm bảo vệ quy tắc nghiệp vụ."
+        resolve: "Đặt logic xác thực điều kiện nghiệp vụ (như kiểm tra số ngày phép còn lại) làm nguồn chân lý duy nhất (single source of truth) tại tầng nghiệp vụ/backend trước khi lưu đơn, còn JavaScript phía giao diện chỉ đóng vai trò phản hồi sớm cho trải nghiệm người dùng. Nếu cần hiển thị quy tắc trên UI, đồng bộ thông số hoặc dùng kết quả kiểm tra từ API."
+        knowledge: "Xác thực đầu vào ở giao diện thuộc trách nhiệm trải nghiệm người dùng (UX), hoàn toàn không thể thay thế cho trách nhiệm bảo vệ bất biến nghiệp vụ ở tầng miền/dịch vụ. Mọi kênh truy cập (UI, API nội bộ, batch) đều phải đi qua cùng một hàng rào quy tắc nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Nhóm nhầm lẫn giữa kiểm tra trải nghiệm người dùng ở Client (`UI/JS`) với trách nhiệm bảo vệ bất biến nghiệp vụ ở Backend (`Domain/Service`). Vì API nội bộ lưu thẳng đơn nghỉ phép mà không kiểm tra lại quỹ phép, bất kỳ lời gọi nào đi thẳng qua API/Postman/batch đều tạo được đơn nghỉ phép âm.
+          - **Phản ví dụ kích hoạt sự cố:** Nhân viên còn `2` ngày phép nhưng gọi thẳng API nội bộ xin nghỉ `5` ngày; `LegacyBackendLeaveApi` bỏ qua kiểm tra và lưu đơn `5` ngày khiến số dư phép tụt xuống `-3`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocBusinessRuleSourceOfTruthDemo.java`:
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          // BEFORE: Chỉ UI kiểm tra, Backend API lưu thẳng không bảo vệ bất biến
+          class LegacyUiValidation {
+              boolean clientCanSubmit(int requestedDays, int remainingDays) {
+                  return requestedDays > 0 && requestedDays <= remainingDays;
+              }
+          }
+
+          class LegacyBackendLeaveApi {
+              final Map<String, Integer> leaveBalances = new HashMap<>(Map.of("EMP-1", 2));
+
+              public void createLeaveBypassingUi(String empId, int requestedDays) {
+                  // LỖI: Tin tưởng UI đã kiểm tra -> cho phép trừ xuống âm!
+                  leaveBalances.put(empId, leaveBalances.get(empId) - requestedDays);
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // Tầng Nghiệp vụ/Miền giữ độc quyền bảo vệ bất biến quỹ phép cho MỌI kênh
+          class EmployeeLeaveAccount {
+              private final String employeeId;
+              private int remainingDays;
+
+              EmployeeLeaveAccount(String employeeId, int remainingDays) {
+                  this.employeeId = employeeId;
+                  this.remainingDays = remainingDays;
+              }
+
+              public void requestLeave(int requestedDays) {
+                  if (requestedDays <= 0) {
+                      throw new IllegalArgumentException("Số ngày nghỉ phải > 0");
+                  }
+                  if (requestedDays > remainingDays) {
+                      throw new IllegalStateException(
+                              "Không đủ ngày phép: xin " + requestedDays + ", còn " + remainingDays);
+                  }
+                  this.remainingDays -= requestedDays;
+              }
+
+              public int remainingDays() { return remainingDays; }
+              public String employeeId() { return employeeId; }
+          }
+
+          class SubmitLeaveService {
+              private final Map<String, EmployeeLeaveAccount> store;
+
+              SubmitLeaveService(Map<String, EmployeeLeaveAccount> store) { this.store = store; }
+
+              public int submitFromAnyChannel(String empId, int requestedDays) {
+                  EmployeeLeaveAccount acc = store.get(empId);
+                  acc.requestLeave(requestedDays);
+                  return acc.remainingDays();
+              }
+          }
+
+          public class SocBusinessRuleSourceOfTruthDemo {
+              public static void main(String[] args) {
+                  // Before: Gọi thẳng API nội bộ bỏ qua UI làm số dư phép tụt xuống -3
+                  LegacyBackendLeaveApi legacyApi = new LegacyBackendLeaveApi();
+                  legacyApi.createLeaveBypassingUi("EMP-1", 5);
+                  if (legacyApi.leaveBalances.get("EMP-1") != -3) {
+                      throw new AssertionError("Kỳ vọng Before để lọt số dư phép âm -3");
+                  }
+
+                  // After: Dù gọi từ Web UI hay Internal API, Backend luôn chặn vượt quỹ phép
+                  Map<String, EmployeeLeaveAccount> store = new HashMap<>();
+                  store.put("EMP-1", new EmployeeLeaveAccount("EMP-1", 2));
+                  SubmitLeaveService service = new SubmitLeaveService(store);
+
+                  boolean blocked = false;
+                  try {
+                      service.submitFromAnyChannel("EMP-1", 5);
+                  } catch (IllegalStateException ex) {
+                      blocked = true;
+                  }
+                  if (!blocked || store.get("EMP-1").remainingDays() != 2) {
+                      throw new AssertionError("Backend phải chặn đơn vượt quỹ phép và giữ nguyên 2 ngày");
+                  }
+
+                  int left = service.submitFromAnyChannel("EMP-1", 2);
+                  if (left != 0) {
+                      throw new AssertionError("Đơn hợp lệ 2 ngày phải còn 0 ngày");
+                  }
+                  System.out.println("PASS: Quy tắc nghỉ phép tập trung tại Backend bảo vệ mọi kênh truy cập.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocBusinessRuleSourceOfTruthDemo.java && java SocBusinessRuleSourceOfTruthDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử truyền `requestedDays = 0` hoặc `-1` để chắc chắn quy tắc miền không cho phép "cộng thêm phép" bằng số âm.
+            2. Xây dựng một endpoint `/api/leaves/preview` gọi cùng hàm kiểm tra ở Backend nếu giao diện cần hiển thị thông báo phức tạp (như ngày lễ, phép năm) mà không nhân bản logic sang JS.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ tra cứu sản phẩm xây dựng chuỗi JSON trả về ngay trong câu truy vấn SQL, khiến thay đổi định dạng API buộc đội dữ liệu sửa nhiều truy vấn; nhóm cần đánh giá mức liên kết giữa biểu diễn dữ liệu và cách lưu trữ."
+        resolve: "Để truy vấn SQL chỉ trả về dữ liệu cấu trúc thuần túy (bản ghi/entity/projection) và chuyển trách nhiệm biến đổi sang JSON response DTO lên tầng ứng dụng/API serializer. Khi thay đổi tên trường hoặc cấu trúc JSON cho một kênh tiêu thụ mới, chỉ cần điều chỉnh lớp trình bày API mà không động vào truy vấn cơ sở dữ liệu."
+        knowledge: "Định dạng truyền tải API (JSON/XML contract) là mối quan tâm của tầng giao tiếp ngoài, khác biệt với cách truy xuất dữ liệu tối ưu trong tầng lưu trữ. Ràng buộc cấu trúc JSON vào SQL tạo khớp nối chéo giữa hợp đồng API và tối ưu hóa truy vấn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Câu lệnh SQL trong tầng dữ liệu tự lắp ghép chuỗi JSON (`json_build_object('prod_name', name, 'price_num', price)`), trộn lẫn hợp đồng biểu diễn API vào tầng lưu trữ. Khi giao diện Mobile yêu cầu thêm bản API v2 đổi cấu trúc JSON, đội dữ liệu phải sửa hoặc nhân bản các truy vấn SQL.
+          - **Phản ví dụ kích hoạt sự cố:** Khi API v2 muốn nhóm giá và đơn vị tiền thành object con `"pricing": {"amount": 100, "currency": "VND"}`, `LegacySqlJsonDao` trả chuỗi JSON phẳng cứng không tái sử dụng được.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocJsonOutOfSqlDemo.java`:
+
+          ```java
+          // BEFORE: Truy vấn SQL tự dựng chuỗi JSON trả thẳng ra ngoài
+          class LegacySqlProductDao {
+              public String fetchProductJsonFromSql(String sku) {
+                  // Khóa chặt định dạng JSON vào câu SQL!
+                  return "{\"prod_id\":\"" + sku + "\",\"price_vnd\":150000}";
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Repository chỉ trả về projection/dữ liệu cấu trúc thuần túy
+          record ProductProjection(String sku, String title, long priceAmount, String currency) {}
+
+          interface ProductReadRepository {
+              ProductProjection findBySku(String sku);
+          }
+
+          class SqlProductReadRepository implements ProductReadRepository {
+              @Override
+              public ProductProjection findBySku(String sku) {
+                  // SQL chỉ SELECT các cột thuần: sku, title, price_amount, currency
+                  return new ProductProjection(sku, "Bàn phím cơ", 150_000L, "VND");
+              }
+          }
+
+          // 2. Tầng API Presentation chịu trách nhiệm định dạng JSON cho từng phiên bản hợp đồng
+          class ProductApiSerializer {
+              public String toV1Json(ProductProjection p) {
+                  return "{\"prod_id\":\"" + p.sku() + "\",\"price_vnd\":" + p.priceAmount() + "}";
+              }
+
+              public String toV2Json(ProductProjection p) {
+                  return "{\"sku\":\"" + p.sku() + "\",\"title\":\"" + p.title()
+                          + "\",\"pricing\":{\"amount\":" + p.priceAmount() + ",\"currency\":\"" + p.currency() + "\"}}";
+              }
+          }
+
+          public class SocJsonOutOfSqlDemo {
+              public static void main(String[] args) {
+                  ProductReadRepository repo = new SqlProductReadRepository();
+                  ProductApiSerializer serializer = new ProductApiSerializer();
+
+                  ProductProjection row = repo.findBySku("KB-01");
+                  String v1 = serializer.toV1Json(row);
+                  String v2 = serializer.toV2Json(row);
+
+                  if (!v1.contains("\"prod_id\":\"KB-01\"")
+                          || !v2.contains("\"pricing\":{\"amount\":150000,\"currency\":\"VND\"}")) {
+                      throw new AssertionError("Serializer tạo JSON sai: " + v1 + " | " + v2);
+                  }
+                  System.out.println("PASS: SQL trả dữ liệu cấu trúc thuần, API Serializer đảm nhiệm định dạng JSON.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocJsonOutOfSqlDemo.java && java SocJsonOutOfSqlDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thêm một `ProductCsvExporter` tiêu thụ cùng `ProductProjection` từ `SqlProductReadRepository` để thấy dữ liệu lưu trữ tách khỏi JSON dùng lại được ngay cho xuất CSV.
+            2. Thử với tên sản phẩm chứa dấu ngoặc kép `"` để lưu ý trách nhiệm escape JSON nằm đúng ở tầng Serializer thay vì ghép chuỗi trong SQL.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tách tích hợp bên ngoài, biểu diễn và định nghĩa hợp đồng giữa thành phần"
+    cases:
+      - index: 0
+        situation: "Một hệ thống học trực tuyến có lớp xử lý hoàn tất bài học vừa ghi kết quả vừa gọi nhà cung cấp SMS bằng SDK riêng, khiến kiểm thử tính điểm phụ thuộc kết nối mạng; nhóm cần xem xét ranh giới giữa hành vi nghiệp vụ và tích hợp bên ngoài."
+        resolve: "Định nghĩa interface cổng trừu tượng `SmsNotifier` trong tầng ứng dụng và chuyển mã gọi SDK nhà cung cấp vào lớp adapter hạ tầng riêng (`ProviderSmsAdapter`), đồng thời tiêm `SmsNotifier` vào lớp xử lý hoàn tất bài học. Khi viết unit test cho logic tính điểm, thay thế bằng mock/stub trong bộ nhớ để chạy không cần mạng."
+        knowledge: "Tích hợp dịch vụ bên thứ ba (SDK, HTTP API) thuộc tầng hạ tầng có tốc độ và độ ổn định ngoài tầm kiểm soát của hệ thống. Cô lập SDK sau một cổng trừu tượng (Port/Interface) bảo vệ logic nghiệp vụ và mở khóa khả năng kiểm thử cô lập."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Lớp `LessonCompletionService` gọi trực tiếp SDK của nhà cung cấp SMS bên thứ ba (`new VendorSmsSdkClient().send(...)`). Điều này trộn lẫn hai mối quan tâm: tính điểm/đánh dấu hoàn thành bài học (nghiệp vụ nội bộ) và giao tiếp mạng qua SDK ngoài (hạ tầng).
+          - **Phản ví dụ kích hoạt sự cố:** Khi chạy unit test cho kịch bản tính điểm đạt/trượt (`score >= 80 -> PASSED`), bài test cố gọi mạng tới API SMS thật và sập ngay trên môi trường CI không có internet hoặc thiếu API key thật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocExternalSdkPortDemo.java`:
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          // BEFORE: Gọi thẳng SDK SMS ngoài bên trong xử lý hoàn tất bài học
+          class VendorSmsSdkClient {
+              public void pushSms(String phone, String text, boolean networkAvailable) {
+                  if (!networkAvailable) throw new IllegalStateException("Mất mạng tới nhà cung cấp SMS!");
+              }
+          }
+
+          class LegacyLessonCompletion {
+              public String complete(String studentPhone, int score, boolean networkAvailable) {
+                  String grade = score >= 80 ? "PASSED" : "RETRY";
+                  new VendorSmsSdkClient().pushSms(studentPhone, "Ket qua: " + grade, networkAvailable);
+                  return grade;
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Hợp đồng cổng trừu tượng tách nghiệp vụ khỏi SDK ngoài
+          interface SmsNotifier {
+              void sendLessonOutcome(String studentPhone, String lessonId, String status);
+          }
+
+          // 2. Adapter hạ tầng chứa chi tiết SDK nhà cung cấp
+          class ProviderSmsAdapter implements SmsNotifier {
+              private final VendorSmsSdkClient sdk = new VendorSmsSdkClient();
+              private final boolean networkAvailable;
+
+              ProviderSmsAdapter(boolean networkAvailable) { this.networkAvailable = networkAvailable; }
+
+              @Override
+              public void sendLessonOutcome(String studentPhone, String lessonId, String status) {
+                  sdk.pushSms(studentPhone, "Bai " + lessonId + ": " + status, networkAvailable);
+              }
+          }
+
+          // 3. Nghiệp vụ tính điểm & hoàn tất bài học thuần túy, nhận SmsNotifier qua DI
+          class LessonCompletionService {
+              private final SmsNotifier smsNotifier;
+
+              LessonCompletionService(SmsNotifier smsNotifier) {
+                  this.smsNotifier = smsNotifier;
+              }
+
+              public String completeLesson(String studentPhone, String lessonId, int score) {
+                  if (score < 0 || score > 100) throw new IllegalArgumentException("Điểm phải trong [0, 100]");
+                  String status = score >= 80 ? "PASSED" : "RETRY";
+                  smsNotifier.sendLessonOutcome(studentPhone, lessonId, status);
+                  return status;
+              }
+          }
+
+          public class SocExternalSdkPortDemo {
+              public static void main(String[] args) {
+                  // Before: Không có mạng thì không thể test nổi logic PASSED/RETRY
+                  boolean networkBlocked = false;
+                  try {
+                      new LegacyLessonCompletion().complete("+84901", 85, false);
+                  } catch (IllegalStateException ex) {
+                      networkBlocked = true;
+                  }
+                  if (!networkBlocked) {
+                      throw new AssertionError("Kỳ vọng Before thất bại khi thiếu kết nối mạng");
+                  }
+
+                  // After: Test tính điểm hoàn toàn offline với stub SmsNotifier
+                  List<String> captured = new ArrayList<>();
+                  LessonCompletionService service = new LessonCompletionService(
+                          (phone, lesson, status) -> captured.add(phone + ":" + lesson + ":" + status));
+
+                  String s1 = service.completeLesson("+84901", "L1", 85);
+                  String s2 = service.completeLesson("+84901", "L2", 60);
+
+                  if (!"PASSED".equals(s1) || !"RETRY".equals(s2)
+                          || !captured.equals(List.of("+84901:L1:PASSED", "+84901:L2:RETRY"))) {
+                      throw new AssertionError("Logic tính điểm hoặc gọi port sai: " + captured);
+                  }
+                  System.out.println("PASS: Cô lập SDK SMS sau SmsNotifier cho phép test logic hoàn toàn offline.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocExternalSdkPortDemo.java && java SocExternalSdkPortDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử truyền `score = 105` để xác nhận ràng buộc điểm hợp lệ chạy trước khi gửi SMS.
+            2. Viết thêm `ProviderBSmsAdapter` cho nhà cung cấp dự phòng và chứng minh `LessonCompletionService` không cần sửa bất kỳ dòng nào.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng giao hàng dùng đối tượng ORM chứa trực tiếp thông tin định dạng màu sắc và nhãn của màn hình theo trạng thái đơn, làm một thay đổi giao diện ảnh hưởng đến mapping dữ liệu; nhóm cần phân tích trách nhiệm của mô hình lưu trữ và trình bày."
+        resolve: "Loại bỏ các thuộc tính màu sắc, nhãn hiển thị khỏi ORM entity và chỉ giữ các trường biểu diễn trạng thái nghiệp vụ thuần túy; tạo lớp ViewModel/DTO riêng ở tầng trình bày hoặc bảng ánh xạ `StatusPresentationMapper` để dịch trạng thái sang nhãn và màu sắc phù hợp cho từng màn hình."
+        knowledge: "Mô hình lưu trữ (ORM Entity) gắn với cấu trúc bảng dữ liệu, còn mô hình trình bày (ViewModel) phục vụ hiển thị cho người dùng. Trộn lẫn hai mô hình làm rò rỉ yêu cầu giao diện vào lớp bền vững hóa và gây xung đột khi hỗ trợ nhiều giao diện hoặc đa ngôn ngữ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Thực thể lưu trữ ORM (`DeliveryOrmEntity`) chứa trực tiếp logic và thuộc tính của tầng trình bày (`badgeColorHex`, `displayLabel`). Hai nhịp thay đổi khác nhau (thiết kế UI/theme màu và cấu trúc bảng DB) bị gộp vào cùng một lớp dữ liệu.
+          - **Phản ví dụ kích hoạt sự cố:** Khi đội thiết kế đổi màu trạng thái `IN_TRANSIT` từ `#FFA500` sang `#0EA5E9` hoặc triển khai thêm giao diện tiếng Anh, lập trình viên buộc phải sửa lớp `DeliveryOrmEntity`, kéo theo rủi ro chạm tới cấu hình mapping ORM/serialization DB.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocOrmVsViewModelDemo.java`:
+
+          ```java
+          import java.util.Map;
+
+          enum DeliveryStatus { PREPARING, IN_TRANSIT, DELIVERED }
+
+          // BEFORE: ORM Entity chứa trực tiếp màu sắc và nhãn giao diện
+          class LegacyDeliveryOrmEntity {
+              String trackingCode;
+              DeliveryStatus status;
+              String uiBadgeColorHex; // Rò rỉ trình bày vào mô hình lưu trữ!
+              String uiDisplayText;
+
+              LegacyDeliveryOrmEntity(String trackingCode, DeliveryStatus status) {
+                  this.trackingCode = trackingCode;
+                  this.status = status;
+                  this.uiBadgeColorHex = status == DeliveryStatus.IN_TRANSIT ? "#FFA500" : "#22C55E";
+                  this.uiDisplayText = status == DeliveryStatus.IN_TRANSIT ? "Đang giao" : "Hoàn tất";
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Mô hình lưu trữ / miền chỉ giữ trạng thái nghiệp vụ thuần túy
+          record DeliveryRecord(String trackingCode, DeliveryStatus status) {}
+
+          // 2. Mô hình trình bày (ViewModel) tách riêng tại tầng Presentation
+          record DeliveryStatusViewModel(String trackingCode, String label, String colorHex) {}
+
+          class StatusPresentationMapper {
+              private static final Map<DeliveryStatus, String> VI_LABELS = Map.of(
+                      DeliveryStatus.PREPARING, "Đang chuẩn bị",
+                      DeliveryStatus.IN_TRANSIT, "Đang giao",
+                      DeliveryStatus.DELIVERED, "Đã giao");
+              private static final Map<DeliveryStatus, String> EN_LABELS = Map.of(
+                      DeliveryStatus.PREPARING, "Preparing",
+                      DeliveryStatus.IN_TRANSIT, "In Transit",
+                      DeliveryStatus.DELIVERED, "Delivered");
+              private static final Map<DeliveryStatus, String> THEME_COLORS = Map.of(
+                      DeliveryStatus.PREPARING, "#64748B",
+                      DeliveryStatus.IN_TRANSIT, "#0EA5E9",
+                      DeliveryStatus.DELIVERED, "#16A34A");
+
+              public DeliveryStatusViewModel toViewModel(DeliveryRecord record, String lang) {
+                  Map<DeliveryStatus, String> labels = "en".equalsIgnoreCase(lang) ? EN_LABELS : VI_LABELS;
+                  return new DeliveryStatusViewModel(
+                          record.trackingCode(),
+                          labels.get(record.status()),
+                          THEME_COLORS.get(record.status()));
+              }
+          }
+
+          public class SocOrmVsViewModelDemo {
+              public static void main(String[] args) {
+                  DeliveryRecord stored = new DeliveryRecord("TRK-01", DeliveryStatus.IN_TRANSIT);
+                  StatusPresentationMapper mapper = new StatusPresentationMapper();
+
+                  DeliveryStatusViewModel vi = mapper.toViewModel(stored, "vi");
+                  DeliveryStatusViewModel en = mapper.toViewModel(stored, "en");
+
+                  if (!"Đang giao".equals(vi.label()) || !"In Transit".equals(en.label())
+                          || !"#0EA5E9".equals(vi.colorHex())) {
+                      throw new AssertionError("Ánh xạ ViewModel sai: " + vi + " / " + en);
+                  }
+                  System.out.println("PASS: Tách DeliveryRecord và ViewModel giúp đổi màu/ngôn ngữ không chạm ORM.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocOrmVsViewModelDemo.java && java SocOrmVsViewModelDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thêm chế độ Dark Mode (`darkTheme = true`) trong `StatusPresentationMapper` trả bảng màu khác mà không sửa `DeliveryRecord`.
+            2. Đảm bảo `DeliveryStatus` mới được thêm vào enum sẽ được kiểm tra đầy đủ trong bảng `Map` để không trả `null` label ra UI.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API quản lý tài khoản chứa cùng logic kiểm tra vai trò ở nhiều controller và service, nhưng sau khi bổ sung quyền mới các đường truy cập cho kết quả khác nhau; nhóm cần xem xét cách xác định nơi chịu trách nhiệm cho chính sách truy cập."
+        resolve: "Tập trung hóa chính sách phân quyền vào một thành phần chuyên trách (như `AuthorizationPolicy` hoặc interceptor bảo mật dùng chung trước khi vào service) với một hợp đồng đầu vào chuẩn gồm ngữ cảnh người dùng, hành động và tài nguyên. Loại bỏ các kiểm tra vai trò rải rác và viết test đơn vị tập trung cho bảng phân quyền."
+        knowledge: "Các mối quan tâm xuyên suốt (cross-cutting concerns) như xác thực và phân quyền khi bị sao chép rải rác sẽ sinh ra độ lệch chính sách theo thời gian. Gom chính sách vào một ranh giới duy nhất đảm bảo tính nhất quán và dễ kiểm toán bảo mật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Mối quan tâm phân quyền (`Authorization`) bị sao chép rải rác dưới dạng các câu `if` thủ công ở từng controller và service. Khi có vai trò mới (`SECURITY_AUDITOR`) được thêm cho thao tác xem hồ sơ tài khoản, lập trình viên cập nhật ở controller A nhưng bỏ sót ở controller B / service C.
+          - **Phản ví dụ kích hoạt sự cố:** Tài khoản có vai trò `SECURITY_AUDITOR` gọi endpoint REST xem chi tiết user thì được phép, nhưng gọi đường export hoặc endpoint quản trị khác lại bị từ chối với lỗi `403` do logic phân quyền không đồng bộ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocCentralAuthPolicyDemo.java`:
+
+          ```java
+          import java.util.Map;
+          import java.util.Set;
+
+          enum AccountAction { VIEW_PROFILE, SUSPEND_ACCOUNT }
+
+          // BEFORE: Kiểm tra vai trò rải rác và lệch nhau giữa các đường truy cập
+          class LegacyControllerA {
+              boolean canViewProfile(String role) {
+                  return "ADMIN".equals(role) || "SECURITY_AUDITOR".equals(role); // Đã cập nhật
+              }
+          }
+
+          class LegacyExportControllerB {
+              boolean canViewProfileForExport(String role) {
+                  return "ADMIN".equals(role); // Quên bổ sung SECURITY_AUDITOR!
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // Tập trung hóa chính sách truy cập tại AuthorizationPolicy duy nhất
+          record SecurityActor(String userId, Set<String> roles) {}
+
+          class AccountAuthorizationPolicy {
+              private static final Map<AccountAction, Set<String>> ROLE_MATRIX = Map.of(
+                      AccountAction.VIEW_PROFILE, Set.of("ADMIN", "SUPPORT", "SECURITY_AUDITOR"),
+                      AccountAction.SUSPEND_ACCOUNT, Set.of("ADMIN")
+              );
+
+              public boolean isAllowed(SecurityActor actor, AccountAction action, String targetUserId) {
+                  if (actor == null) return false;
+                  if (action == AccountAction.VIEW_PROFILE && actor.userId().equals(targetUserId)) {
+                      return true; // Chính chủ luôn xem được hồ sơ của mình
+                  }
+                  Set<String> allowedRoles = ROLE_MATRIX.getOrDefault(action, Set.of());
+                  return actor.roles().stream().anyMatch(allowedRoles::contains);
+              }
+
+              public void enforce(SecurityActor actor, AccountAction action, String targetUserId) {
+                  if (!isAllowed(actor, action, targetUserId)) {
+                      throw new SecurityException("Từ chối quyền " + action + " cho " + actor.userId());
+                  }
+              }
+          }
+
+          public class SocCentralAuthPolicyDemo {
+              public static void main(String[] args) {
+                  // Before: Hai controller cho hai kết quả trái ngược với cùng vai trò SECURITY_AUDITOR
+                  if (!new LegacyControllerA().canViewProfile("SECURITY_AUDITOR")
+                          || new LegacyExportControllerB().canViewProfileForExport("SECURITY_AUDITOR")) {
+                      throw new AssertionError("Kỳ vọng Before bị lệch quyền giữa hai controller");
+                  }
+
+                  // After: Mọi endpoint và service đều dùng chung AccountAuthorizationPolicy
+                  AccountAuthorizationPolicy policy = new AccountAuthorizationPolicy();
+                  SecurityActor auditor = new SecurityActor("aud-1", Set.of("SECURITY_AUDITOR"));
+                  SecurityActor owner = new SecurityActor("u-99", Set.of("USER"));
+
+                  policy.enforce(auditor, AccountAction.VIEW_PROFILE, "u-99");
+                  policy.enforce(owner, AccountAction.VIEW_PROFILE, "u-99");
+
+                  boolean suspendBlocked = false;
+                  try {
+                      policy.enforce(auditor, AccountAction.SUSPEND_ACCOUNT, "u-99");
+                  } catch (SecurityException ex) {
+                      suspendBlocked = true;
+                  }
+                  if (!suspendBlocked) {
+                      throw new AssertionError("SECURITY_AUDITOR không được phép khóa tài khoản");
+                  }
+                  System.out.println("PASS: Tập trung hóa AuthorizationPolicy đảm bảo mọi đường truy cập nhất quán.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocCentralAuthPolicyDemo.java && java SocCentralAuthPolicyDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử truyền `actor = null` để chắc chắn mặc định từ chối an toàn (fail-closed).
+            2. Thêm một endpoint thứ 3 (như `AccountAuditService`) và kiểm tra mọi quy tắc quyền chỉ được sửa/kiểm thử tại một file `AccountAuthorizationPolicy`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống xuất báo cáo PDF đặt cả logic lọc nghiệp vụ, truy vấn bảng và bố cục trang trong một lớp, khiến thay đổi quy tắc chọn dữ liệu làm các báo cáo CSV dùng chung kết quả bị sai; đội kỹ thuật cần phân tích những mối quan tâm khác nhau."
+        resolve: "Tách quy trình xuất báo cáo thành ba thành phần có hợp đồng dữ liệu rõ ràng: bộ truy vấn nguồn (`ReportDataRepository`), dịch vụ lọc và tổng hợp nghiệp vụ (`ReportDatasetService` trả về tập dữ liệu chuẩn), và các bộ kết xuất định dạng độc lập (`PdfReportRenderer`, `CsvReportRenderer`). Cả PDF và CSV cùng tiêu thụ đầu ra chuẩn từ `ReportDatasetService`."
+        knowledge: "Khi gộp truy xuất dữ liệu, quy tắc lọc miền và định dạng xuất bản vào cùng một lớp, mọi tái sử dụng đều kéo theo tác dụng phụ ngoài ý muốn. Phân tầng nguồn dữ liệu – xử lý tập dữ liệu – trình bày định dạng giúp chia sẻ logic lọc an toàn giữa nhiều định dạng đầu ra."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Lớp `LegacyPdfReport` gộp ba mối quan tâm: (1) truy vấn dữ liệu thô, (2) quy tắc lọc nghiệp vụ (`loại đơn hủy và đơn thử nghiệm`), và (3) kết xuất định dạng PDF. Vì không tách lớp xử lý tập dữ liệu chuẩn, báo cáo CSV phải tự sao chép lại bước lọc hoặc gọi chéo vào mã phụ thuộc PDF.
+          - **Phản ví dụ kích hoạt sự cố:** Khi nghiệp vụ thay đổi quy tắc lọc báo cáo doanh thu (bổ sung loại trừ đơn `INTERNAL_TEST`), bản PDF được cập nhật còn bản CSV vẫn giữ logic lọc cũ nên tổng doanh thu giữa PDF và CSV lệch nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocReportPipelineSplitDemo.java`:
+
+          ```java
+          import java.util.List;
+
+          record RawSaleItem(String id, String status, boolean internalTest, long amount) {}
+
+          record ReportRow(String id, long amount) {}
+
+          record ReportDataset(List<ReportRow> rows, long totalAmount) {}
+
+          // AFTER (Separation of Concerns - 3 tầng rõ rệt):
+          // 1. Tầng Nguồn dữ liệu: chỉ truy vấn bản ghi thô
+          interface ReportDataRepository {
+              List<RawSaleItem> fetchRawSales();
+          }
+
+          // 2. Tầng Nghiệp vụ: lọc và tổng hợp thành tập dữ liệu chuẩn độc lập định dạng
+          class ReportDatasetService {
+              private final ReportDataRepository repo;
+
+              ReportDatasetService(ReportDataRepository repo) { this.repo = repo; }
+
+              public ReportDataset buildOfficialDataset() {
+                  List<ReportRow> validRows = repo.fetchRawSales().stream()
+                          .filter(s -> "COMPLETED".equals(s.status()) && !s.internalTest() && s.amount() > 0)
+                          .map(s -> new ReportRow(s.id(), s.amount()))
+                          .toList();
+                  long total = validRows.stream().mapToLong(ReportRow::amount).sum();
+                  return new ReportDataset(validRows, total);
+              }
+          }
+
+          // 3. Tầng Trình bày định dạng: PDF và CSV tiêu thụ cùng ReportDataset chuẩn
+          interface ReportRenderer {
+              String render(ReportDataset dataset);
+          }
+
+          class PdfReportRenderer implements ReportRenderer {
+              @Override
+              public String render(ReportDataset dataset) {
+                  return "[PDF-PAGE] rows=" + dataset.rows().size() + ", total=" + dataset.totalAmount();
+              }
+          }
+
+          class CsvReportRenderer implements ReportRenderer {
+              @Override
+              public String render(ReportDataset dataset) {
+                  StringBuilder sb = new StringBuilder("id,amount\n");
+                  for (ReportRow r : dataset.rows()) {
+                      sb.append(r.id()).append(",").append(r.amount()).append("\n");
+                  }
+                  return sb.append("TOTAL,").append(dataset.totalAmount()).toString();
+              }
+          }
+
+          public class SocReportPipelineSplitDemo {
+              public static void main(String[] args) {
+                  ReportDataRepository rawRepo = () -> List.of(
+                          new RawSaleItem("S1", "COMPLETED", false, 500_000),
+                          new RawSaleItem("S2", "CANCELLED", false, 300_000),
+                          new RawSaleItem("S3", "COMPLETED", true, 900_000), // Internal test -> loại
+                          new RawSaleItem("S4", "COMPLETED", false, 200_000)
+                  );
+
+                  ReportDataset dataset = new ReportDatasetService(rawRepo).buildOfficialDataset();
+                  String pdf = new PdfReportRenderer().render(dataset);
+                  String csv = new CsvReportRenderer().render(dataset);
+
+                  if (!pdf.contains("rows=2, total=700000") || !csv.endsWith("TOTAL,700000")) {
+                      throw new AssertionError("PDF và CSV phải đồng nhất tổng 700000: " + pdf + "\n" + csv);
+                  }
+                  System.out.println("PASS: Tách Truy vấn - Tập dữ liệu - Kết xuất định dạng đồng bộ PDF và CSV.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocReportPipelineSplitDemo.java && java SocReportPipelineSplitDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thêm `ExcelReportRenderer` thứ 3 và xác nhận không phải viết lại bất kỳ điều kiện lọc nào.
+            2. Đổi điều kiện lọc trong `ReportDatasetService` (ví dụ chỉ lấy đơn `>= 250_000`) và kiểm tra cả PDF lẫn CSV tự động đổi tổng về `500_000`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng thương mại điện tử lưu giỏ hàng vào cache thông qua lớp tính tổng tiền và dùng trạng thái cache để quyết định điều kiện giảm giá, khiến cache hết hạn làm thay đổi kết quả nghiệp vụ; nhóm cần đánh giá giới hạn của thành phần hạ tầng."
+        resolve: "Đưa dữ liệu quyết định điều kiện giảm giá (thời gian tạo giỏ, mã ưu đãi, lịch sử đơn) về nguồn dữ liệu bền vững hoặc đối tượng trạng thái miền chính thức; tách lớp cache thành một decorator thuần túy chỉ tăng tốc đọc dữ liệu mà không làm thay đổi bất kỳ kết quả nghiệp vụ nào khi cache hit hay miss."
+        knowledge: "Cache là thành phần hạ tầng mang tính tối ưu hiệu năng tạm thời (ephemeral optimization), không phải nơi lưu trữ chân lý nghiệp vụ (source of truth). Logic nghiệp vụ phải cho kết quả giống hệt nhau dù lớp cache có tồn tại hay hết hạn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Ứng dụng dùng trạng thái tồn tại trong cache (`cacheHit`) làm nguồn chân lý nghiệp vụ để quyết định có được giảm giá hay không, đồng thời gộp thao tác ghi cache vào bên trong hàm tính tổng tiền. Vì cache có TTL hết hạn hoặc bị evict bất kỳ lúc nào, kết quả nghiệp vụ phụ thuộc vào trạng thái hạ tầng bộ nhớ đệm.
+          - **Phản ví dụ kích hoạt sự cố:** Khách thêm mã giảm `20%` vào giỏ hàng; 15 phút sau cache hết hạn (`cacheExpired = true`). Khi khách bấm thanh toán, `LegacyCartService` không thấy dữ liệu trong cache nên tính giá gốc mất luôn `20%` giảm giá.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocCacheNotSourceOfTruthDemo.java`:
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          record CartState(String cartId, long subtotal, int discountPercent) {}
+
+          // BEFORE: Dùng cache làm nơi giữ trạng thái giảm giá -> cache hết hạn làm mất giảm giá!
+          class LegacyCartService {
+              private final Map<String, CartState> ephemeralCache = new HashMap<>();
+
+              public void addWithPromo(String cartId, long subtotal, int discountPct) {
+                  ephemeralCache.put(cartId, new CartState(cartId, subtotal, discountPct));
+              }
+
+              public void simulateCacheExpiry(String cartId) { ephemeralCache.remove(cartId); }
+
+              public long calculateTotal(String cartId, long fallbackSubtotal) {
+                  CartState cached = ephemeralCache.get(cartId);
+                  if (cached == null) {
+                      return fallbackSubtotal; // Mất trắng discountPercent khi cache hết hạn!
+                  }
+                  return cached.subtotal() * (100 - cached.discountPercent()) / 100;
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Nguồn chân lý bền vững lưu trọn trạng thái nghiệp vụ của giỏ hàng
+          interface CartRepository {
+              void save(CartState state);
+              CartState findById(String cartId);
+          }
+
+          class DurableCartRepository implements CartRepository {
+              private final Map<String, CartState> durableDb = new HashMap<>();
+              @Override public void save(CartState state) { durableDb.put(state.cartId(), state); }
+              @Override public CartState findById(String cartId) { return durableDb.get(cartId); }
+          }
+
+          // 2. Cache Decorator thuần túy tối ưu đọc, rơi về durable store khi cache miss/expired
+          class ReadThroughCartCacheDecorator implements CartRepository {
+              private final CartRepository sourceOfTruth;
+              private final Map<String, CartState> cache = new HashMap<>();
+
+              ReadThroughCartCacheDecorator(CartRepository sourceOfTruth) { this.sourceOfTruth = sourceOfTruth; }
+
+              @Override
+              public void save(CartState state) {
+                  sourceOfTruth.save(state);
+                  cache.put(state.cartId(), state);
+              }
+
+              @Override
+              public CartState findById(String cartId) {
+                  CartState hit = cache.get(cartId);
+                  if (hit != null) return hit;
+                  CartState loaded = sourceOfTruth.findById(cartId);
+                  if (loaded != null) cache.put(cartId, loaded);
+                  return loaded;
+              }
+
+              public void simulateCacheExpiry(String cartId) { cache.remove(cartId); }
+          }
+
+          // 3. Nghiệp vụ tính tổng tiền thuần túy chỉ dựa trên CartState chính thức
+          class CartTotalCalculator {
+              public long calculatePayable(CartState cart) {
+                  return cart.subtotal() * (100L - cart.discountPercent()) / 100L;
+              }
+          }
+
+          public class SocCacheNotSourceOfTruthDemo {
+              public static void main(String[] args) {
+                  // Before: Cache hết hạn làm giá nhảy từ 800_000 lên 1_000_000
+                  LegacyCartService legacy = new LegacyCartService();
+                  legacy.addWithPromo("C1", 1_000_000, 20);
+                  legacy.simulateCacheExpiry("C1");
+                  if (legacy.calculateTotal("C1", 1_000_000) == 800_000) {
+                      throw new AssertionError("Kỳ vọng Before mất giảm giá khi cache hết hạn");
+                  }
+
+                  // After: Dù cache hết hạn vẫn tải lại từ nguồn chân lý bền vững -> giá bất biến 800_000
+                  ReadThroughCartCacheDecorator repo = new ReadThroughCartCacheDecorator(new DurableCartRepository());
+                  repo.save(new CartState("C1", 1_000_000, 20));
+                  repo.simulateCacheExpiry("C1");
+
+                  long payable = new CartTotalCalculator().calculatePayable(repo.findById("C1"));
+                  if (payable != 800_000L) {
+                      throw new AssertionError("Kết quả nghiệp vụ không được đổi khi cache miss: " + payable);
+                  }
+                  System.out.println("PASS: Cache tách làm decorator hiệu năng, kết quả nghiệp vụ luôn bất biến.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocCacheNotSourceOfTruthDemo.java && java SocCacheNotSourceOfTruthDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử xóa sạch toàn bộ `cache` và kiểm chứng `findById("C1")` tự nạp lại từ `DurableCartRepository` và trả kết quả `800_000L` ở cả lần gọi thứ 1 lẫn thứ 2.
+            2. Đảm bảo thao tác `save` luôn ghi vào `sourceOfTruth` trước khi cập nhật `cache` (write-through) để không bao giờ để dữ liệu trong cache lệch với DB.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dịch vụ đặt lịch có logic gửi email và tạo bản ghi lịch hẹn nằm trong một transaction đồng bộ, khiến API timeout khi nhà cung cấp email chậm dù lịch đã được ghi thành công; nhóm cần phân tích mức phụ thuộc giữa nghiệp vụ cốt lõi và thông báo."
+        resolve: "Giới hạn phạm vi transaction đồng bộ chỉ ở thao tác ghi nhận lịch hẹn cốt lõi vào database; sau khi commit thành công, phát hành sự kiện `AppointmentCreated` qua hàng đợi tin nhắn hoặc cơ chế transactional outbox để worker riêng gửi email bất đồng bộ kèm retry. Trả phản hồi API ngay sau khi đặt lịch hoàn tất."
+        knowledge: "Gắn chặt dịch vụ bên ngoài có độ trễ không dự đoán được vào transaction cơ sở dữ liệu làm giữ khóa (lock) lâu và phá hỏng tính sẵn sàng của nghiệp vụ chính. Tách thông báo sang luồng bất đồng bộ theo ranh giới giao dịch đảm bảo nghiệp vụ lõi ổn định."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Tác vụ tạo lịch hẹn (nghiệp vụ lõi nội bộ, cần hoàn tất nhanh trong DB transaction) bị ghép đồng bộ với tác vụ gửi email qua SMTP ngoài (có độ trễ không ổn định và dễ timeout).
+          - **Phản ví dụ kích hoạt sự cố:** Nhà cung cấp email phản hồi chậm `5000ms` (vượt ngưỡng timeout `1000ms` của API đặt lịch). `LegacyBookingService` vẫn giữ khóa DB suốt `5000ms` và trả lỗi timeout cho người dùng dù bản ghi lịch hẹn đã được tạo.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocAsyncNotifyOutboxDemo.java`:
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Queue;
+
+          record Appointment(String id, String customerEmail, String slot) {}
+          record BookingApiResponse(boolean ok, long elapsedMs, String status) {}
+
+          // BEFORE: Gửi email đồng bộ trong cùng transaction tạo lịch -> nghẽn API theo độ trễ SMTP
+          class LegacyBookingService {
+              final List<Appointment> db = new ArrayList<>();
+
+              public BookingApiResponse bookSync(Appointment appt, long smtpLatencyMs) {
+                  long start = System.currentTimeMillis();
+                  db.add(appt);
+                  long simulatedElapsed = smtpLatencyMs + 5; // Giữ toàn bộ luồng chờ SMTP!
+                  if (simulatedElapsed > 1000) {
+                      return new BookingApiResponse(false, simulatedElapsed, "API_TIMEOUT");
+                  }
+                  return new BookingApiResponse(true, simulatedElapsed, "BOOKED_AND_EMAILED");
+              }
+          }
+
+          // AFTER (Separation of Concerns + Transactional Outbox):
+          // 1. Luồng đồng bộ chỉ ghi DB + OutboxEvent rồi trả kết quả ngay lập tức
+          class CoreBookingService {
+              final List<Appointment> appointmentsDb = new ArrayList<>();
+              final Queue<Appointment> outboxQueue = new ArrayDeque<>();
+
+              public BookingApiResponse book(Appointment appt) {
+                  appointmentsDb.add(appt);
+                  outboxQueue.add(appt); // Ghi cùng transaction DB nội bộ, tốc độ cực nhanh
+                  return new BookingApiResponse(true, 5, "BOOKED");
+              }
+          }
+
+          // 2. Worker thông báo tách riêng chạy bất đồng bộ kèm retry, không chặn API đặt lịch
+          class AsyncEmailWorker {
+              final List<String> deliveredEmails = new ArrayList<>();
+
+              public void drainOutbox(Queue<Appointment> outboxQueue, long smtpLatencyMs) {
+                  while (!outboxQueue.isEmpty()) {
+                      Appointment appt = outboxQueue.poll();
+                      // Độ trễ SMTP chỉ ảnh hưởng tốc độ giao email ở nền, 0 ảnh hưởng API đặt lịch
+                      if (smtpLatencyMs >= 0) {
+                          deliveredEmails.add("SENT_TO:" + appt.customerEmail() + ":slot=" + appt.slot());
+                      }
+                  }
+              }
+          }
+
+          public class SocAsyncNotifyOutboxDemo {
+              public static void main(String[] args) {
+                  Appointment appt = new Appointment("AP-1", "khach@acme.vn", "09:00");
+
+                  // Before: SMTP chậm 5000ms làm API đặt lịch trả API_TIMEOUT
+                  BookingApiResponse legacyRes = new LegacyBookingService().bookSync(appt, 5000);
+                  if (legacyRes.ok() || !"API_TIMEOUT".equals(legacyRes.status())) {
+                      throw new AssertionError("Kỳ vọng Before bị timeout theo SMTP");
+                  }
+
+                  // After: API phản hồi tức thì BOOKED; Worker nền xử lý gửi mail độc lập
+                  CoreBookingService core = new CoreBookingService();
+                  BookingApiResponse fastRes = core.book(appt);
+                  if (!fastRes.ok() || fastRes.elapsedMs() >= 1000 || core.outboxQueue.size() != 1) {
+                      throw new AssertionError("Core booking phải thành công nhanh và có outbox event");
+                  }
+
+                  AsyncEmailWorker worker = new AsyncEmailWorker();
+                  worker.drainOutbox(core.outboxQueue, 5000);
+                  if (!worker.deliveredEmails.equals(List.of("SENT_TO:khach@acme.vn:slot=09:00"))) {
+                      throw new AssertionError("Worker nền gửi email thất bại");
+                  }
+                  System.out.println("PASS: Tách gửi email qua Outbox giữ API đặt lịch nhanh và sẵn sàng.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocAsyncNotifyOutboxDemo.java && java SocAsyncNotifyOutboxDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Giả lập `AsyncEmailWorker` gửi lỗi lần 1 và thử lại (retry) ở lần 2 mà không làm trùng lặp bản ghi `appointmentsDb`.
+            2. Đảm bảo worker chạy idempotent theo `appointment.id()` để tránh gửi 2 email nếu worker restart giữa chừng.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hệ thống quản lý kho nhúng trực tiếp logic đọc tệp CSV vào bộ tính tồn, nên việc chuyển sang nhận dữ liệu qua API buộc viết lại thuật toán kiểm kê; nhóm cần xem xét hợp đồng giữa nhận dữ liệu và xử lý nghiệp vụ."
+        resolve: "Định nghĩa cấu trúc dữ liệu đầu vào chuẩn (`StockMovementRecord`) và interface `StockInputSource` cung cấp luồng bản ghi cho bộ tính tồn kho (`InventoryCalculator`). Chuyển logic đọc CSV vào `CsvStockInputSource` và viết `ApiStockInputSource` mới triển khai cùng hợp đồng đầu vào đó mà không sửa thuật toán kiểm kê."
+        knowledge: "Bộ xử lý nghiệp vụ nên phụ thuộc vào mô hình dữ liệu miền trung lập thay vì định dạng nguồn vật lý (CSV, JSON, XML). Định nghĩa hợp đồng dữ liệu trung gian giúp thay thế kênh nhập liệu dễ dàng mà không chạm vào thuật toán cốt lõi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Bộ tính tồn kho (`InventoryCalculator`) tự tách chuỗi CSV theo dấu phẩy `,` (`line.split(",")`) ngay bên trong vòng lặp cộng trừ tồn kho. Khi chuyển sang nhận dữ liệu từ REST API hoặc JSON, thuật toán kiểm kê bị khóa chặt với cú pháp CSV.
+          - **Phản ví dụ kích hoạt sự cố:** Nhận đầu vào từ API dưới dạng danh sách `ApiMovementJsonDto` không phải file CSV, lập trình viên không thể truyền vào `LegacyInventoryCalculator` nếu không sửa code tính toán hoặc ghép chuỗi giả lại thành CSV.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocInputContractNeutralDemo.java`:
+
+          ```java
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          // BEFORE: Bộ tính tồn kho tự parse chuỗi CSV bên trong thuật toán
+          class LegacyCsvInventoryCalculator {
+              public Map<String, Integer> computeStockFromCsv(List<String> csvLines) {
+                  Map<String, Integer> stock = new HashMap<>();
+                  for (String line : csvLines) {
+                      String[] parts = line.split(","); // Gắn chặt định dạng CSV!
+                      stock.merge(parts[0], Integer.parseInt(parts[1]), Integer::sum);
+                  }
+                  return stock;
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Hợp đồng dữ liệu trung lập độc lập nguồn nhập
+          record StockMovementRecord(String sku, int deltaQuantity) {}
+
+          interface StockInputSource {
+              List<StockMovementRecord> readMovements();
+          }
+
+          // 2. Bộ tính tồn kho thuần túy chỉ phụ thuộc StockInputSource / StockMovementRecord
+          class InventoryCalculator {
+              public Map<String, Integer> computeBalances(StockInputSource source) {
+                  Map<String, Integer> balances = new HashMap<>();
+                  for (StockMovementRecord rec : source.readMovements()) {
+                      int updated = balances.getOrDefault(rec.sku(), 0) + rec.deltaQuantity();
+                      if (updated < 0) {
+                          throw new IllegalStateException("Tồn kho âm cho SKU " + rec.sku() + ": " + updated);
+                      }
+                      balances.put(rec.sku(), updated);
+                  }
+                  return balances;
+              }
+          }
+
+          // 3. Nguồn nhập liệu CSV và API tách biệt hoàn toàn
+          class CsvStockInputSource implements StockInputSource {
+              private final List<String> lines;
+              CsvStockInputSource(List<String> lines) { this.lines = lines; }
+
+              @Override
+              public List<StockMovementRecord> readMovements() {
+                  return lines.stream().map(line -> {
+                      String[] parts = line.split(",");
+                      return new StockMovementRecord(parts[0].trim(), Integer.parseInt(parts[1].trim()));
+                  }).toList();
+              }
+          }
+
+          record ApiMovementDto(String itemCode, int qtyChange) {}
+
+          class ApiStockInputSource implements StockInputSource {
+              private final List<ApiMovementDto> dtos;
+              ApiStockInputSource(List<ApiMovementDto> dtos) { this.dtos = dtos; }
+
+              @Override
+              public List<StockMovementRecord> readMovements() {
+                  return dtos.stream().map(d -> new StockMovementRecord(d.itemCode(), d.qtyChange())).toList();
+              }
+          }
+
+          public class SocInputContractNeutralDemo {
+              public static void main(String[] args) {
+                  InventoryCalculator calculator = new InventoryCalculator();
+
+                  Map<String, Integer> fromCsv = calculator.computeBalances(
+                          new CsvStockInputSource(List.of("SKU-1,10", "SKU-1,-3", "SKU-2,5")));
+                  Map<String, Integer> fromApi = calculator.computeBalances(
+                          new ApiStockInputSource(List.of(
+                                  new ApiMovementDto("SKU-1", 10),
+                                  new ApiMovementDto("SKU-1", -3),
+                                  new ApiMovementDto("SKU-2", 5))));
+
+                  if (!fromCsv.equals(Map.of("SKU-1", 7, "SKU-2", 5)) || !fromCsv.equals(fromApi)) {
+                      throw new AssertionError("Kết quả kiểm kê CSV và API phải đồng nhất");
+                  }
+                  System.out.println("PASS: Hợp đồng StockMovementRecord tách biệt nguồn nhập khỏi thuật toán tồn kho.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocInputContractNeutralDemo.java && java SocInputContractNeutralDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử thêm bản ghi xuất vượt tồn (`"SKU-1,-20"`) từ cả nguồn CSV và API để xác nhận bất biến không cho tồn kho âm hoạt động đồng nhất.
+            2. Đưa một dòng CSV lỗi định dạng (`"SKU-1,abc"`) để thấy lỗi parse định dạng bị chặn ở `CsvStockInputSource` trước khi chạm tới `InventoryCalculator`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một ứng dụng đặt đồ ăn dùng chung hàm tính phí giao hàng cho giao diện web và mobile, nhưng hàm này trực tiếp tham chiếu tới đối tượng trình duyệt nên không chạy được trong backend; nhóm cần đánh giá việc logic nghiệp vụ phụ thuộc môi trường hiển thị."
+        resolve: "Loại bỏ mọi tham chiếu tới đối tượng trình duyệt (`window`, `document`, `localStorage`) khỏi hàm tính phí giao hàng; thay bằng tham số tường minh (tọa độ, khoảng cách, giá trị đơn, khung giờ) dưới dạng dữ liệu thuần túy không phụ thuộc nền tảng. Để phần gọi ở web/mobile tự trích xuất ngữ cảnh từ thiết bị rồi truyền vào hàm tính toán thuần."
+        knowledge: "Hàm nghiệp vụ thuần túy (pure domain logic) chỉ được phụ thuộc vào đầu vào dữ liệu trừu tượng, không được gắn vào môi trường thực thi (browser DOM, HTTP servlet, thiết bị). Tách phần thích nghi môi trường khỏi phép tính giúp tái sử dụng nhất quán ở cả client lẫn backend."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Hàm tính phí giao hàng đọc trực tiếp biến môi trường trình duyệt (như `window.localStorage.getItem("userTier")` hoặc `navigator.geolocation`). Do phụ thuộc cứng vào đối tượng chỉ tồn tại trên trình duyệt, hàm này không thể thực thi trên server JVM/backend để kiểm chứng lại phí khi tạo đơn.
+          - **Phản ví dụ kích hoạt sự cố:** Khi backend gọi lại hàm tính phí giao hàng lúc chốt đơn để chống giả mạo giá từ client, runtime trên server ném lỗi vì không có `BrowserContext` (`window/localStorage`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocPureFeeNoBrowserEnvDemo.java`:
+
+          ```java
+          import java.util.Map;
+
+          // BEFORE: Hàm tính phí tham chiếu thẳng đối tượng trình duyệt -> không chạy được trên Backend
+          class LegacyBrowserDeliveryCalculator {
+              public long calculateFee(Map<String, String> browserLocalStorage, double distanceKm) {
+                  if (browserLocalStorage == null) {
+                      throw new IllegalStateException("ReferenceError: window.localStorage is not defined on backend!");
+                  }
+                  boolean freeShipMember = "GOLD".equals(browserLocalStorage.get("memberTier"));
+                  return freeShipMember ? 0L : Math.round(distanceKm * 5_000);
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Tham số dữ liệu thuần túy & hàm tính phí không phụ thuộc môi trường hiển thị
+          record DeliveryFeeInput(double distanceKm, String memberTier, boolean peakHour) {}
+
+          class PureDeliveryFeeCalculator {
+              public long calculateFee(DeliveryFeeInput input) {
+                  if (input.distanceKm() < 0) throw new IllegalArgumentException("Khoảng cách không thể âm");
+                  if ("GOLD".equals(input.memberTier()) && input.distanceKm() <= 5.0) {
+                      return 0L;
+                  }
+                  long base = Math.round(input.distanceKm() * 5_000);
+                  return input.peakHour() ? base + 10_000L : base;
+              }
+          }
+
+          // 2. Bộ thích nghi môi trường tách riêng ở từng kênh (Web / Mobile / Backend)
+          class WebBrowserAdapter {
+              private final PureDeliveryFeeCalculator calc = new PureDeliveryFeeCalculator();
+
+              public long quoteFromBrowser(Map<String, String> localStorage, double km, boolean peak) {
+                  return calc.calculateFee(new DeliveryFeeInput(km, localStorage.get("memberTier"), peak));
+              }
+          }
+
+          class BackendCheckoutAdapter {
+              private final PureDeliveryFeeCalculator calc = new PureDeliveryFeeCalculator();
+
+              public long verifyOnServer(String dbMemberTier, double km, boolean peak) {
+                  return calc.calculateFee(new DeliveryFeeInput(km, dbMemberTier, peak));
+              }
+          }
+
+          public class SocPureFeeNoBrowserEnvDemo {
+              public static void main(String[] args) {
+                  // Before: Chạy trên backend không có browserLocalStorage -> nổ lỗi
+                  boolean serverFailed = false;
+                  try {
+                      new LegacyBrowserDeliveryCalculator().calculateFee(null, 3.0);
+                  } catch (IllegalStateException ex) {
+                      serverFailed = true;
+                  }
+                  if (!serverFailed) {
+                      throw new AssertionError("Kỳ vọng Before không chạy được trên backend");
+                  }
+
+                  // After: Web và Backend dùng chung PureDeliveryFeeCalculator với kết quả giống hệt nhau
+                  long webQuote = new WebBrowserAdapter().quoteFromBrowser(Map.of("memberTier", "GOLD"), 4.0, true);
+                  long serverVerified = new BackendCheckoutAdapter().verifyOnServer("GOLD", 4.0, true);
+                  long standardPeak = new BackendCheckoutAdapter().verifyOnServer("BASIC", 4.0, true);
+
+                  if (webQuote != 0L || serverVerified != 0L || standardPeak != 30_000L) {
+                      throw new AssertionError("Kết quả tính phí sai: " + webQuote + " / " + serverVerified + " / " + standardPeak);
+                  }
+                  System.out.println("PASS: Hàm tính phí thuần túy chạy đồng nhất trên cả Client và Backend.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocPureFeeNoBrowserEnvDemo.java && java SocPureFeeNoBrowserEnvDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử thành viên `GOLD` đặt đơn khoảng cách `6.0 km` (vượt ngưỡng miễn phí `<= 5.0 km`) trong giờ cao điểm để xác nhận kết quả `40_000L` khớp ở cả Web và Backend.
+            2. Chú ý bảo mật: trên Backend, `BackendCheckoutAdapter` lấy `memberTier` từ DB đáng tin cậy chứ không tin tưởng giá trị gửi từ `localStorage` của client.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cô lập quy tắc nghiệp vụ khỏi giao thức web, lưu trữ và bộ điều phối"
+    cases:
+      - index: 0
+        situation: "Dịch vụ định giá sản phẩm kiểm tra ngày hiệu lực của chương trình khuyến mãi tại repository, tại API và tại trang quản trị bằng các điều kiện hơi khác nhau; nhóm cần phân tích sự phân tán của một quy tắc và ranh giới trách nhiệm."
+        resolve: "Hợp nhất quy tắc kiểm tra hiệu lực khuyến mãi vào một phương thức miền duy nhất trên đối tượng `Promotion` (ví dụ `promotion.isActiveAt(Instant)`), nhận thời điểm kiểm tra làm tham số rõ ràng. Repository chỉ truy vấn dữ liệu thô hoặc ủy quyền tiêu chí chuẩn, còn API và trang quản trị đều gọi về cùng quy tắc miền này để loại bỏ sai lệch."
+        knowledge: "Sự phân mảnh một quy tắc nghiệp vụ duy nhất (rule duplication) qua nhiều tầng khiến hệ thống mất nhất quán khi bảo trì. Đặt quy tắc tại đúng thực thể/dịch vụ miền trung tâm đảm bảo mọi điểm vào đều thực thi cùng một chân lý."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Cùng một quy tắc nghiệp vụ ("khuyến mãi có đang hiệu lực tại thời điểm T hay không") bị phân mảnh viết lại ba lần ở Repository, API Controller và Trang quản trị với điều kiện biên khác nhau (`<` vs `<=`).
+          - **Phản ví dụ kích hoạt sự cố:** Khuyến mãi kết thúc đúng mốc `2026-11-30T00:00:00Z`. Tại đúng thời điểm đó, trang quản trị dùng `<=` báo "Đang hiệu lực", nhưng API đặt hàng dùng `<` lại từ chối áp mã giảm giá, gây hiểu nhầm nghiêm trọng cho khách hàng và nhân viên.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocSingleRulePromotionDemo.java`:
+
+          ```java
+          import java.time.Instant;
+
+          // BEFORE: Quy tắc kiểm tra biên thời gian bị sao chép với điều kiện lệch nhau ở Admin và API
+          class LegacyAdminPromoCheck {
+              boolean showActive(Instant now, Instant start, Instant end) {
+                  return !now.isBefore(start) && !now.isAfter(end); // Bao gồm cả mốc end (<=)
+              }
+          }
+
+          class LegacyApiPromoCheck {
+              boolean allowApply(Instant now, Instant start, Instant end) {
+                  return now.isAfter(start) && now.isBefore(end); // Loại trừ cả start và end (<)!
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // Tập trung duy nhất quy tắc hiệu lực vào đối tượng miền Promotion: [start, end)
+          record Promotion(String code, Instant validFrom, Instant validUntil, int discountPercent) {
+              Promotion {
+                  if (!validUntil.isAfter(validFrom)) {
+                      throw new IllegalArgumentException("validUntil phải sau validFrom");
+                  }
+              }
+
+              public boolean isActiveAt(Instant at) {
+                  return !at.isBefore(validFrom) && at.isBefore(validUntil);
+              }
+          }
+
+          class AdminPromotionScreen {
+              public String badgeAt(Promotion p, Instant now) {
+                  return p.isActiveAt(now) ? "ACTIVE" : "EXPIRED";
+              }
+          }
+
+          class CheckoutApiService {
+              public int discountRateAt(Promotion p, Instant now) {
+                  return p.isActiveAt(now) ? p.discountPercent() : 0;
+              }
+          }
+
+          public class SocSingleRulePromotionDemo {
+              public static void main(String[] args) {
+                  Instant start = Instant.parse("2026-11-29T00:00:00Z");
+                  Instant end = Instant.parse("2026-11-30T00:00:00Z");
+
+                  // Before: Tại đúng mốc start, Admin báo active còn API báo false!
+                  if (!new LegacyAdminPromoCheck().showActive(start, start, end)
+                          || new LegacyApiPromoCheck().allowApply(start, start, end)) {
+                      throw new AssertionError("Kỳ vọng Before lệch nhau tại biên start");
+                  }
+
+                  // After: Admin, API và mọi tầng đều gọi chung Promotion.isActiveAt(...)
+                  Promotion promo = new Promotion("BLACKFRI", start, end, 20);
+                  AdminPromotionScreen admin = new AdminPromotionScreen();
+                  CheckoutApiService api = new CheckoutApiService();
+
+                  if (!"ACTIVE".equals(admin.badgeAt(promo, start)) || api.discountRateAt(promo, start) != 20) {
+                      throw new AssertionError("Tại mốc start cả Admin và API phải thống nhất ACTIVE/20%");
+                  }
+                  if (!"EXPIRED".equals(admin.badgeAt(promo, end)) || api.discountRateAt(promo, end) != 0) {
+                      throw new AssertionError("Tại mốc end cả Admin và API phải thống nhất EXPIRED/0%");
+                  }
+                  System.out.println("PASS: Hợp nhất quy tắc hiệu lực vào Promotion.isActiveAt() loại bỏ lệch biên.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocSingleRulePromotionDemo.java && java SocSingleRulePromotionDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử mốc `end.minusMillis(1)` để xác nhận khuyến mãi vẫn còn hiệu lực trước khoảnh khắc hết hạn 1ms.
+            2. Đổi quy ước sang bao gồm cả đầu mút cuối trong `Promotion.isActiveAt` tại một chỗ duy nhất và kiểm tra cả Admin lẫn API đồng loạt cập nhật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống đặt phòng trả các lỗi kiểm tra nghiệp vụ trực tiếp dưới dạng mã HTTP trong lớp domain, khiến khi thêm luồng xử lý bằng message broker các đối tượng nghiệp vụ bị phụ thuộc vào giao thức web; nhóm cần đánh giá hợp đồng lỗi giữa các thành phần."
+        resolve: "Thay mã trạng thái HTTP trong tầng domain bằng các ngoại lệ miền hoặc đối tượng kết quả có ý nghĩa nghiệp vụ (như `RoomUnavailableException`, `InvalidBookingPeriod`). Ở biên tiếp nhận, để REST controller ánh xạ lỗi miền sang mã HTTP (409, 400) và message consumer ánh xạ sang cơ chế dead-letter hoặc retry phù hợp."
+        knowledge: "Mã trạng thái HTTP thuộc hợp đồng giao thức vận chuyển web, không thuộc ngôn ngữ miền nghiệp vụ. Giữ hợp đồng lỗi ở tầng domain trung lập với giao thức cho phép cùng một nghiệp vụ phục vụ đồng thời HTTP API, message broker và CLI."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Lớp `RoomBooking` ở tầng Domain ném thẳng ngoại lệ gắn mã giao thức web (`HttpStatusError(409)` hoặc `HttpStatusError(400)`). Tầng nghiệp vụ bị trói vào hợp đồng HTTP, khiến các kênh phi web như Message Broker consumer nhận được mã HTTP vô nghĩa.
+          - **Phản ví dụ kích hoạt sự cố:** Khi khách đặt trùng phòng `R-101` qua hàng đợi tin nhắn, `LegacyRoomBooking` ném `409 Conflict` khiến worker xử lý message không phân biệt được đây là xung đột nghiệp vụ cần đẩy sang Dead-Letter Queue hay lỗi mạng HTTP cần retry.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocProtocolNeutralErrorDemo.java`:
+
+          ```java
+          import java.time.LocalDate;
+
+          // BEFORE: Domain ném mã lỗi giao thức HTTP
+          class LegacyHttpDomainException extends RuntimeException {
+              final int httpCode;
+              LegacyHttpDomainException(int httpCode, String msg) { super(msg); this.httpCode = httpCode; }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Hợp đồng lỗi miền trung lập giao thức
+          class RoomUnavailableException extends RuntimeException {
+              RoomUnavailableException(String roomId) { super("Phòng " + roomId + " đã có người đặt"); }
+          }
+
+          class InvalidBookingPeriodException extends RuntimeException {
+              InvalidBookingPeriodException(String msg) { super(msg); }
+          }
+
+          class RoomBookingService {
+              public String book(String roomId, LocalDate checkIn, LocalDate checkOut, boolean alreadyBooked) {
+                  if (!checkOut.isAfter(checkIn)) {
+                      throw new InvalidBookingPeriodException("Ngày trả phòng phải sau ngày nhận phòng");
+                  }
+                  if (alreadyBooked) {
+                      throw new RoomUnavailableException(roomId);
+                  }
+                  return "BOOKED:" + roomId;
+              }
+          }
+
+          // 2. Biên Web REST ánh xạ sang mã HTTP 400 / 409
+          class BookingRestController {
+              private final RoomBookingService service;
+              BookingRestController(RoomBookingService service) { this.service = service; }
+
+              public String postBook(String roomId, LocalDate in, LocalDate out, boolean booked) {
+                  try {
+                      return "201:" + service.book(roomId, in, out, booked);
+                  } catch (InvalidBookingPeriodException ex) {
+                      return "400:" + ex.getMessage();
+                  } catch (RoomUnavailableException ex) {
+                      return "409:" + ex.getMessage();
+                  }
+              }
+          }
+
+          // 3. Biên Message Broker ánh xạ sang DLQ / ACK thay vì HTTP code
+          class BookingMessageConsumer {
+              private final RoomBookingService service;
+              BookingMessageConsumer(RoomBookingService service) { this.service = service; }
+
+              public String consume(String roomId, LocalDate in, LocalDate out, boolean booked) {
+                  try {
+                      return "ACK:" + service.book(roomId, in, out, booked);
+                  } catch (InvalidBookingPeriodException | RoomUnavailableException ex) {
+                      return "SEND_TO_DLQ:" + ex.getClass().getSimpleName();
+                  }
+              }
+          }
+
+          public class SocProtocolNeutralErrorDemo {
+              public static void main(String[] args) {
+                  RoomBookingService service = new RoomBookingService();
+                  LocalDate d1 = LocalDate.of(2026, 12, 1);
+                  LocalDate d2 = LocalDate.of(2026, 12, 3);
+
+                  String web409 = new BookingRestController(service).postBook("R-101", d1, d2, true);
+                  String web400 = new BookingRestController(service).postBook("R-101", d2, d1, false);
+                  String mqDlq = new BookingMessageConsumer(service).consume("R-101", d1, d2, true);
+
+                  if (!web409.startsWith("409:") || !web400.startsWith("400:")
+                          || !"SEND_TO_DLQ:RoomUnavailableException".equals(mqDlq)) {
+                      throw new AssertionError("Ánh xạ lỗi theo kênh sai: " + web409 + " | " + web400 + " | " + mqDlq);
+                  }
+                  System.out.println("PASS: Hợp đồng lỗi Domain trung lập giao thức phục vụ sạch HTTP và Broker.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocProtocolNeutralErrorDemo.java && java SocProtocolNeutralErrorDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử ngày nhận và ngày trả trùng nhau (`d1 == d1`) để xác nhận `InvalidBookingPeriodException` chặn đặt phòng 0 đêm.
+            2. Thêm một `CliBookingAdapter` in lỗi thân thiện ra `stderr` với exit code `2` khi bắt `RoomUnavailableException`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong ứng dụng tài chính, màn hình tổng hợp vừa gọi database vừa cộng số dư từ nhiều nguồn và định dạng số tiền, khiến đội kiểm toán không thể kiểm thử phép tính nếu không khởi chạy giao diện; nhóm cần xem xét khả năng tách kiểm chứng nghiệp vụ khỏi hiển thị."
+        resolve: "Tách phép tính tổng hợp số dư thành dịch vụ/hàm nghiệp vụ thuần túy (`BalanceSummaryCalculator`) nhận danh sách giao dịch/số dư đầu vào và trả về kết quả số học chính xác (`BigDecimal`), tách phần truy vấn DB sang repository và phần định dạng chuỗi tiền tệ sang lớp trình bày UI. Đội kiểm toán có thể kiểm thử tự động hàng trăm kịch bản trên bộ tính toán thuần."
+        knowledge: "Khả năng kiểm thử độc lập là thước đo trực tiếp của Separation of Concerns: khi tách tính toán nghiệp vụ khỏi I/O và định dạng hiển thị, logic cốt lõi trở nên xác định (deterministic) và kiểm chứng nhanh mà không cần giao diện hay cơ sở dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Màn hình tổng hợp tài chính (`FinanceSummaryScreen`) trộn ba mối quan tâm vào cùng một lớp: truy vấn số dư từ DB, công thức cộng trừ điều chỉnh số dư, và định dạng chuỗi tiền tệ để vẽ UI (`"1,250,000 VND"`). Vì thế công thức số học cốt lõi không thể tách ra kiểm toán tự động nếu không khởi tạo cả giao diện lẫn DB.
+          - **Phản ví dụ kích hoạt sự cố:** Đội kiểm toán muốn xác minh công thức bù trừ giữa tài khoản dương `100.50` và khoản giữ tạm `-20.25` trên 500 kịch bản biên, nhưng không thể gọi trực tiếp `LegacyFinanceScreen` vì nó đòi `UiContext` và `DbConnection`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocAuditMathWithoutUiDemo.java`:
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.text.DecimalFormat;
+          import java.util.List;
+
+          // AFTER (Separation of Concerns):
+          // 1. Tính toán thuần túy bằng BigDecimal, hoàn toàn tách khỏi DB và UI
+          record AccountBalanceEntry(String sourceName, BigDecimal amount, boolean pendingHold) {}
+
+          class BalanceSummaryCalculator {
+              public BigDecimal calculateNetAvailable(List<AccountBalanceEntry> entries) {
+                  BigDecimal net = BigDecimal.ZERO;
+                  for (AccountBalanceEntry e : entries) {
+                      if (e.pendingHold()) {
+                          net = net.subtract(e.amount().abs());
+                      } else {
+                          net = net.add(e.amount());
+                      }
+                  }
+                  return net.setScale(2, RoundingMode.HALF_UP);
+              }
+          }
+
+          // 2. Truy vấn nguồn dữ liệu tách riêng
+          interface BalanceSourceRepository {
+              List<AccountBalanceEntry> loadEntriesForCustomer(String customerId);
+          }
+
+          // 3. Định dạng hiển thị UI tách riêng
+          class CurrencyUiFormatter {
+              public String formatVnd(BigDecimal amount) {
+                  return new DecimalFormat("#,##0.00").format(amount) + " VND";
+              }
+          }
+
+          public class SocAuditMathWithoutUiDemo {
+              public static void main(String[] args) {
+                  // Đội kiểm toán kiểm thử thuần túy hàng trăm kịch bản trên BalanceSummaryCalculator (0 DB, 0 UI)
+                  BalanceSummaryCalculator calculator = new BalanceSummaryCalculator();
+                  BigDecimal net = calculator.calculateNetAvailable(List.of(
+                          new AccountBalanceEntry("Checking", new BigDecimal("1000.50"), false),
+                          new AccountBalanceEntry("Savings", new BigDecimal("250.00"), false),
+                          new AccountBalanceEntry("HoldFee", new BigDecimal("50.25"), true)
+                  ));
+                  if (net.compareTo(new BigDecimal("1200.25")) != 0) {
+                      throw new AssertionError("Công thức tổng hợp số dư sai: " + net);
+                  }
+
+                  // UI presenter chỉ định dạng kết quả đã tính chuẩn từ lõi
+                  String uiText = new CurrencyUiFormatter().formatVnd(net);
+                  if (!uiText.endsWith("VND") || !uiText.contains("1,200.25")) {
+                      throw new AssertionError("Định dạng hiển thị sai: " + uiText);
+                  }
+                  System.out.println("PASS: Tách tính toán tài chính khỏi DB và UI giúp kiểm toán độc lập tức thì.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocAuditMathWithoutUiDemo.java && java SocAuditMathWithoutUiDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Truyền danh sách rỗng `List.of()` vào `calculateNetAvailable` để xác nhận kết quả trả về `0.00` an toàn.
+            2. Thử với khoản `HoldFee` có giá trị âm trong input (`-50.25`, `pendingHold = true`) để kiểm tra `.abs()` ngăn trừ nhầm thành cộng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dịch vụ xuất chứng từ dùng cùng một lớp để tạo nội dung và lưu tệp lên kho đối tượng, khi môi trường staging không có quyền ghi file thì nhóm không thể thử nghiệm quy tắc tạo chứng từ; đội phát triển cần xác định các phụ thuộc cản trở kiểm thử độc lập."
+        resolve: "Tách bước tạo nội dung chứng từ (trả về byte stream hoặc đối tượng tài liệu trong bộ nhớ) khỏi bước lưu trữ lên kho đối tượng thông qua interface `DocumentStorage`. Khi kiểm thử hoặc chạy trên staging bị hạn chế quyền ghi, chỉ cần tiêm `InMemoryDocumentStorage` hoặc chạy riêng phần sinh chứng từ mà không cần quyền ghi vật lý."
+        knowledge: "Tác vụ tạo lập dữ liệu (pure generation) và tác vụ ghi bền vững (side-effect I/O) là hai mối quan tâm khác nhau. Tách ranh giới giữa sinh tài liệu và lưu trữ giúp thử nghiệm quy tắc nghiệp vụ ngay cả khi hạ tầng ngoài bị giới hạn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Lớp `DocumentExporter` kết hợp hai trách nhiệm: dựng nội dung chứng từ theo quy tắc nghiệp vụ (`renderContent`) và thực hiện I/O ghi file xuống Object Storage/đĩa cứng (`writeToBucket`). Do không tách rời, mọi bài thử nghiệm nội dung chứng từ đều bị kẹt bởi điều kiện quyền ghi hạ tầng.
+          - **Phản ví dụ kích hoạt sự cố:** Trên môi trường staging bị khóa quyền ghi IAM (`canWriteStorage = false`), lời gọi `LegacyDocumentExporter.export("CERT-1", false)` ném `SecurityException("Access Denied")` trước khi nhóm kịp kiểm tra nội dung chứng từ vừa sinh ra.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocGenerationVsStorageDemo.java`:
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.util.HashMap;
+          import java.util.Map;
+
+          // BEFORE: Tạo nội dung và ghi lưu trữ dính liền -> staging thiếu quyền ghi là tịt luôn việc test nội dung
+          class LegacyDocumentExporter {
+              public String generateAndSave(String certId, String holder, boolean storageWritable) {
+                  String content = "CERTIFICATE|" + certId + "|" + holder.toUpperCase();
+                  if (!storageWritable) {
+                      throw new SecurityException("Staging không có quyền ghi vào Object Storage!");
+                  }
+                  return "/bucket/" + certId + ".txt (" + content.length() + " chars)";
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Trách nhiệm tạo nội dung thuần trong bộ nhớ (0 phụ thuộc quyền ghi hạ tầng)
+          record GeneratedDocument(String fileName, byte[] contentBytes) {}
+
+          class CertificateDocumentGenerator {
+              public GeneratedDocument generate(String certId, String holderName) {
+                  if (holderName == null || holderName.isBlank()) {
+                      throw new IllegalArgumentException("Tên người nhận chứng từ không được trống");
+                  }
+                  String text = "CERTIFICATE|" + certId + "|" + holderName.trim().toUpperCase();
+                  return new GeneratedDocument(certId + ".txt", text.getBytes(StandardCharsets.UTF_8));
+              }
+          }
+
+          // 2. Interface lưu trữ tách riêng
+          interface DocumentStorage {
+              String store(GeneratedDocument doc);
+          }
+
+          class InMemoryDocumentStorage implements DocumentStorage {
+              final Map<String, byte[]> files = new HashMap<>();
+
+              @Override
+              public String store(GeneratedDocument doc) {
+                  files.put(doc.fileName(), doc.contentBytes());
+                  return "memory://" + doc.fileName();
+              }
+          }
+
+          class ExportCertificateService {
+              private final CertificateDocumentGenerator generator;
+              private final DocumentStorage storage;
+
+              ExportCertificateService(CertificateDocumentGenerator generator, DocumentStorage storage) {
+                  this.generator = generator;
+                  this.storage = storage;
+              }
+
+              public String export(String certId, String holderName) {
+                  GeneratedDocument doc = generator.generate(certId, holderName);
+                  return storage.store(doc);
+              }
+          }
+
+          public class SocGenerationVsStorageDemo {
+              public static void main(String[] args) {
+                  // Before: Thiếu quyền ghi storage -> không thử được quy tắc sinh chứng từ
+                  boolean legacyBlocked = false;
+                  try {
+                      new LegacyDocumentExporter().generateAndSave("C-01", "Nguyen Van A", false);
+                  } catch (SecurityException ex) {
+                      legacyBlocked = true;
+                  }
+                  if (!legacyBlocked) {
+                      throw new AssertionError("Kỳ vọng Before bị chặn do thiếu quyền ghi");
+                  }
+
+                  // After: Thử nghiệm CertificateDocumentGenerator trực tiếp và dùng InMemoryDocumentStorage trên staging
+                  CertificateDocumentGenerator generator = new CertificateDocumentGenerator();
+                  GeneratedDocument doc = generator.generate("C-01", "Nguyen Van A");
+                  String body = new String(doc.contentBytes(), StandardCharsets.UTF_8);
+                  if (!"CERTIFICATE|C-01|NGUYEN VAN A".equals(body)) {
+                      throw new AssertionError("Nội dung chứng từ sai: " + body);
+                  }
+
+                  InMemoryDocumentStorage memStorage = new InMemoryDocumentStorage();
+                  String uri = new ExportCertificateService(generator, memStorage).export("C-01", "Nguyen Van A");
+                  if (!"memory://C-01.txt".equals(uri) || !memStorage.files.containsKey("C-01.txt")) {
+                      throw new AssertionError("Lưu trữ InMemory thất bại");
+                  }
+                  System.out.println("PASS: Tách sinh nội dung và lưu trữ giúp kiểm thử độc lập với quyền hạ tầng.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocGenerationVsStorageDemo.java && java SocGenerationVsStorageDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử truyền `holderName = "   "` để xác minh quy tắc kiểm tra ở `CertificateDocumentGenerator` chạy độc lập không cần storage.
+            2. Bổ sung `S3ObjectStorageAdapter implements DocumentStorage` chỉ kích hoạt ở môi trường production có quyền IAM ghi thật.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng bán vé nhận sự kiện thanh toán qua message broker, nhưng handler đồng thời xác minh chữ ký message, cập nhật vé và dựng HTML gửi khách; nhóm cần phân tích ba loại trách nhiệm có nguyên nhân thay đổi khác nhau."
+        resolve: "Phân chia thành ba lớp tách biệt theo nguyên nhân thay đổi: lớp biên messaging (`PaymentEventListener`) chỉ xác minh chữ ký và giải mã thông điệp; lớp ứng dụng/miền (`TicketIssuanceService`) cập nhật trạng thái vé; và dịch vụ định dạng/gửi thư (`TicketEmailComposer`) dựng HTML gửi khách khi nhận sự kiện đã cấp vé."
+        knowledge: "Ba trách nhiệm bảo mật giao thức truyền tin, cập nhật trạng thái nghiệp vụ và định dạng nội dung gửi khách có ba tác nhân thay đổi hoàn toàn khác nhau. Tách chúng theo ranh giới tầng ứng dụng, miền và hạ tầng ngăn thay đổi mẫu HTML làm ảnh hưởng xử lý vé hoặc xác thực chữ ký."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Trình lắng nghe message broker (`PaymentEventListener`) gánh ba trách nhiệm có ba nguồn thay đổi khác hẳn nhau: (1) thuật toán xác minh chữ ký HMAC từ đối tác thanh toán, (2) logic nghiệp vụ cấp vé và chống cấp trùng, và (3) dựng mẫu HTML gửi khách hàng.
+          - **Phản ví dụ kích hoạt sự cố:** Khi đội marketing chỉnh lại giao diện HTML email vé (`<h1>...</h1>`) hoặc đổi thuật toán ký message v2, lập trình viên phải sửa chung trong lớp cập nhật trạng thái vé, dễ làm hỏng kiểm tra idempotency hoặc bảo mật chữ ký.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocThreeConcernListenerDemo.java`:
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          // AFTER (Separation of Concerns - 3 lớp theo 3 lý do thay đổi):
+          record VerifiedPaymentPayload(String paymentId, String bookingId, String customerEmail) {}
+
+          // 1. Trách nhiệm Nghiệp vụ: Cấp vé và chống xử lý trùng (Idempotency)
+          class TicketIssuanceService {
+              private final Map<String, String> issuedTickets = new HashMap<>();
+
+              public String issueTicket(String paymentId, String bookingId) {
+                  if (issuedTickets.containsKey(paymentId)) {
+                      return issuedTickets.get(paymentId); // Idempotent
+                  }
+                  String ticketCode = "TKT-" + bookingId;
+                  issuedTickets.put(paymentId, ticketCode);
+                  return ticketCode;
+              }
+          }
+
+          // 2. Trách nhiệm Trình bày thông báo: Dựng nội dung HTML
+          class TicketEmailComposer {
+              public String composeHtml(String customerEmail, String ticketCode) {
+                  return "<html><body><h2>Ve dien tu: " + ticketCode
+                          + "</h2><p>Gui toi " + customerEmail + "</p></body></html>";
+              }
+          }
+
+          // 3. Trách nhiệm Biên giao thức Messaging: Xác minh chữ ký & giải mã payload
+          class PaymentEventListener {
+              private final TicketIssuanceService issuanceService;
+              private final TicketEmailComposer emailComposer;
+
+              PaymentEventListener(TicketIssuanceService issuanceService, TicketEmailComposer emailComposer) {
+                  this.issuanceService = issuanceService;
+                  this.emailComposer = emailComposer;
+              }
+
+              public String onRawBrokerMessage(String signature, String paymentId, String bookingId, String email) {
+                  if (!"SIG_OK".equals(signature)) {
+                      throw new SecurityException("Chữ ký message không hợp lệ");
+                  }
+                  String ticketCode = issuanceService.issueTicket(paymentId, bookingId);
+                  return emailComposer.composeHtml(email, ticketCode);
+              }
+          }
+
+          public class SocThreeConcernListenerDemo {
+              public static void main(String[] args) {
+                  TicketIssuanceService issuance = new TicketIssuanceService();
+                  TicketEmailComposer composer = new TicketEmailComposer();
+                  PaymentEventListener listener = new PaymentEventListener(issuance, composer);
+
+                  // 1. Sai chữ ký bị chặn ngay tại lớp biên messaging
+                  boolean sigBlocked = false;
+                  try {
+                      listener.onRawBrokerMessage("SIG_BAD", "PAY-1", "BK-1", "a@acme.vn");
+                  } catch (SecurityException ex) {
+                      sigBlocked = true;
+                  }
+                  if (!sigBlocked) {
+                      throw new AssertionError("Phải chặn chữ ký sai tại PaymentEventListener");
+                  }
+
+                  // 2. Chữ ký hợp lệ -> cấp vé và dựng HTML sạch sẽ
+                  String html1 = listener.onRawBrokerMessage("SIG_OK", "PAY-1", "BK-1", "a@acme.vn");
+                  String html2 = listener.onRawBrokerMessage("SIG_OK", "PAY-1", "BK-1", "a@acme.vn");
+                  if (!html1.contains("TKT-BK-1") || !html1.equals(html2)) {
+                      throw new AssertionError("Cấp vé hoặc dựng HTML sai: " + html1);
+                  }
+                  System.out.println("PASS: Tách 3 trách nhiệm xác minh chữ ký, cấp vé và dựng HTML.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocThreeConcernListenerDemo.java && java SocThreeConcernListenerDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Sửa mẫu HTML trong `TicketEmailComposer` sang Markdown hoặc plain-text và chứng minh logic idempotency của `TicketIssuanceService` không bị ảnh hưởng.
+            2. Đưa việc gửi email thực tế ra khỏi transaction cấp vé bằng outbox event nếu SMTP chậm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống quản lý bảo hiểm cần hỗ trợ cả ứng dụng web lẫn API đối tác, nhưng quy tắc tính quyền lợi hiện nằm trong controller của web nên hai kênh có kết quả khác nhau; nhóm cần đánh giá ranh giới để dùng chung hành vi nghiệp vụ."
+        resolve: "Trích xuất toàn bộ quy tắc tính quyền lợi bảo hiểm từ web controller vào một lớp dịch vụ miền/ứng dụng dùng chung (`BenefitCalculationService`), với đầu vào và đầu ra là các mô hình dữ liệu chuẩn độc lập với web. Cả web controller lẫn partner API controller đều chỉ đóng vai trò adapter chuyển đổi request của kênh mình sang lời gọi dịch vụ chung đó."
+        knowledge: "Khi quy tắc nghiệp vụ bị nhốt trong một bộ điều phối theo kênh (web controller), các kênh mới buộc phải sao chép logic và nhanh chóng lệch pha. Đưa nghiệp vụ vào lõi dùng chung giúp mọi điểm truy cập chia sẻ một hành vi thống nhất."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Quy tắc tính quyền lợi bảo hiểm (mức khấu trừ, tỷ lệ đồng chi trả) bị đặt trong Web Controller. Khi thêm Partner API, nhóm viết bản sao mới trong Partner Controller và vô tình bỏ sót bước trừ mức khấu trừ `500_000`.
+          - **Phản ví dụ kích hoạt sự cố:** Với chi phí y tế `3_500_000`, Web tính `(3_500_000 - 500_000) * 0.8 = 2_400_000`, còn Partner API tính `3_500_000 * 0.8 = 2_800_000`, gây sai lệch tài chính `400_000` giữa hai kênh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocSharedBenefitServiceDemo.java`:
+
+          ```java
+          // BEFORE: Quy tắc nằm trong Web Controller -> Partner API tự viết lại và bị lệch
+          class LegacyWebBenefitController {
+              long calcWeb(long medicalBill) { return Math.round((medicalBill - 500_000) * 0.8); }
+          }
+
+          class LegacyPartnerBenefitController {
+              long calcPartner(long medicalBill) { return Math.round(medicalBill * 0.8); } // Quên mức khấu trừ!
+          }
+
+          // AFTER (Separation of Concerns):
+          // Dịch vụ nghiệp vụ dùng chung độc lập với kênh gọi
+          record BenefitInput(long medicalExpense, boolean inpatient) {}
+          record BenefitOutput(long deductibleApplied, long coveredAmount) {}
+
+          class BenefitCalculationService {
+              private static final long DEDUCTIBLE = 500_000L;
+
+              public BenefitOutput calculate(BenefitInput input) {
+                  if (input.medicalExpense() < 0) throw new IllegalArgumentException("Chi phí không thể âm");
+                  long afterDeductible = Math.max(0L, input.medicalExpense() - DEDUCTIBLE);
+                  double rate = input.inpatient() ? 0.90 : 0.80;
+                  long covered = Math.round(afterDeductible * rate);
+                  return new BenefitOutput(DEDUCTIBLE, covered);
+              }
+          }
+
+          class WebBenefitController {
+              private final BenefitCalculationService benefitService;
+              WebBenefitController(BenefitCalculationService s) { this.benefitService = s; }
+
+              public String getWebBenefit(long expense, boolean inpatient) {
+                  BenefitOutput out = benefitService.calculate(new BenefitInput(expense, inpatient));
+                  return "WEB_PAYOUT=" + out.coveredAmount();
+              }
+          }
+
+          class PartnerApiBenefitController {
+              private final BenefitCalculationService benefitService;
+              PartnerApiBenefitController(BenefitCalculationService s) { this.benefitService = s; }
+
+              public long postPartnerQuote(long expense, boolean inpatient) {
+                  return benefitService.calculate(new BenefitInput(expense, inpatient)).coveredAmount();
+              }
+          }
+
+          public class SocSharedBenefitServiceDemo {
+              public static void main(String[] args) {
+                  // Before: Web và Partner trả lệch nhau 400_000
+                  if (new LegacyWebBenefitController().calcWeb(3_500_000)
+                          == new LegacyPartnerBenefitController().calcPartner(3_500_000)) {
+                      throw new AssertionError("Kỳ vọng Before lệch giữa Web và Partner");
+                  }
+
+                  // After: Hai kênh gọi chung BenefitCalculationService -> kết quả khớp tuyệt đối 2_400_000
+                  BenefitCalculationService shared = new BenefitCalculationService();
+                  String web = new WebBenefitController(shared).getWebBenefit(3_500_000, false);
+                  long partner = new PartnerApiBenefitController(shared).postPartnerQuote(3_500_000, false);
+
+                  if (!"WEB_PAYOUT=2400000".equals(web) || partner != 2_400_000L) {
+                      throw new AssertionError("Kết quả hai kênh không đồng nhất: " + web + " vs " + partner);
+                  }
+                  System.out.println("PASS: Tách BenefitCalculationService đảm bảo Web và Partner dùng chung 1 quy tắc.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocSharedBenefitServiceDemo.java && java SocSharedBenefitServiceDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử `medicalExpense = 300_000` (nhỏ hơn `DEDUCTIBLE = 500_000`) để xác nhận `Math.max(0L, ...)` không trả về tiền bồi thường âm.
+            2. Thử trường hợp nội trú (`inpatient = true`, tỷ lệ `90%`) trên cả hai controller để đảm bảo đồng nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ đăng ký học phần tạo đối tượng trả về API bằng cách đưa trực tiếp entity database cho frontend, khiến thay đổi quan hệ ORM làm xuất hiện dữ liệu nội bộ trên màn hình; nhóm cần phân tích phụ thuộc giữa biểu diễn API và cấu trúc lưu trữ."
+        resolve: "Định nghĩa các lớp DTO/Response contract riêng cho API phản hồi, sử dụng mapper tường minh để chỉ trích xuất những trường đã cam kết với frontend từ database entity. Tuyệt đối không phơi bày thực thể ORM trực tiếp ra ranh giới API bên ngoài."
+        knowledge: "Mô hình lưu trữ nội bộ (Entity) và hợp đồng dữ liệu bên ngoài (API DTO) có vòng đời tiến hóa độc lập. Dùng lớp ánh xạ ranh giới (boundary mapping) bảo vệ tính đóng gói của cấu trúc database và ngăn rò rỉ dữ liệu nhạy cảm ngoài ý muốn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Endpoint API trả trực tiếp đối tượng ORM Entity của cơ sở dữ liệu ra JSON cho frontend. Mọi cột/quan hệ mới thêm vào bảng DB (như ghi chú nội bộ của giáo vụ, cờ kiểm duyệt, khóa ngoại nội bộ) tự động bị serialize lọt ra ngoài API response.
+          - **Phản ví dụ kích hoạt sự cố:** Khi đội DB thêm trường `internalReviewerNote` và `advisorPhoneSecret` vào `CourseEnrollmentEntity` để phục vụ tra cứu nội bộ, frontend bất ngờ nhận được thông tin nội bộ này trong response API đăng ký học phần.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocOrmToApiDtoBoundaryDemo.java`:
+
+          ```java
+          // Mô phỏng ORM Entity lưu trữ trong Database
+          record CourseEnrollmentEntity(
+                  String enrollmentId,
+                  String studentName,
+                  String courseCode,
+                  String internalReviewerNote, // Cột nội bộ không được lộ ra frontend!
+                  long dbAuditVersion) {}
+
+          // BEFORE: Controller trả thẳng CourseEnrollmentEntity -> rò rỉ trường nội bộ
+          class LegacyEnrollmentController {
+              public String serializeEntityDirectly(CourseEnrollmentEntity entity) {
+                  return "{id=" + entity.enrollmentId()
+                          + ",student=" + entity.studentName()
+                          + ",internalNote=" + entity.internalReviewerNote() + "}";
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Hợp đồng API DTO riêng chỉ chứa đúng trường đã cam kết với frontend
+          record EnrollmentResponseDto(String enrollmentId, String studentName, String courseCode) {}
+
+          // 2. Boundary Mapper tách bạch lưu trữ và biểu diễn API
+          class EnrollmentResponseMapper {
+              public EnrollmentResponseDto toApiDto(CourseEnrollmentEntity entity) {
+                  return new EnrollmentResponseDto(
+                          entity.enrollmentId(),
+                          entity.studentName(),
+                          entity.courseCode());
+              }
+          }
+
+          class SafeEnrollmentController {
+              private final EnrollmentResponseMapper mapper = new EnrollmentResponseMapper();
+
+              public EnrollmentResponseDto getEnrollment(CourseEnrollmentEntity fromDb) {
+                  return mapper.toApiDto(fromDb);
+              }
+          }
+
+          public class SocOrmToApiDtoBoundaryDemo {
+              public static void main(String[] args) {
+                  CourseEnrollmentEntity dbEntity = new CourseEnrollmentEntity(
+                          "ENR-1", "Le Minh", "CS101", "Cảnh báo nợ học phí kỳ trước", 7L);
+
+                  // Before: Lộ internalNote ra ngoài
+                  String leaked = new LegacyEnrollmentController().serializeEntityDirectly(dbEntity);
+                  if (!leaked.contains("Cảnh báo nợ")) {
+                      throw new AssertionError("Kỳ vọng Before làm rò rỉ trường nội bộ");
+                  }
+
+                  // After: API DTO chỉ chứa đúng 3 trường công khai, bất kể ORM thêm cột mới nào
+                  EnrollmentResponseDto safeDto = new SafeEnrollmentController().getEnrollment(dbEntity);
+                  String serialized = safeDto.toString();
+                  if (serialized.contains("Cảnh báo nợ") || serialized.contains("dbAuditVersion")
+                          || !"CS101".equals(safeDto.courseCode())) {
+                      throw new AssertionError("API DTO không được chứa dữ liệu nội bộ ORM: " + serialized);
+                  }
+                  System.out.println("PASS: Boundary Mapper tách ORM Entity khỏi API DTO ngăn rò rỉ dữ liệu.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocOrmToApiDtoBoundaryDemo.java && java SocOrmToApiDtoBoundaryDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thêm một quan hệ mới vào `CourseEnrollmentEntity` (ví dụ `String createdByStaffId`) và xác nhận `EnrollmentResponseDto` vẫn giữ nguyên cấu trúc hợp đồng cho frontend.
+            2. Kết hợp test kiểm tra hợp đồng JSON snapshot tại Controller để đảm bảo không có field nội bộ nào vô tình lọt vào response.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Ứng dụng giao nhận có tác vụ chạy theo lịch để đối soát đơn, nhưng phần tính toán được gắn chặt với thư viện scheduler nên không thể kích hoạt cùng nghiệp vụ từ thao tác thủ công; nhóm cần đánh giá trách nhiệm điều phối và xử lý."
+        resolve: "Đưa toàn bộ logic đối soát đơn hàng vào một dịch vụ ứng dụng thuần túy (`OrderReconciliationService`) không tham chiếu tới API của thư viện scheduler. Lớp tác vụ định kỳ (`ScheduledReconciliationJob`) chỉ đóng vai trò bộ kích hoạt mỏng gọi vào dịch vụ đó, giúp controller quản trị hoặc CLI có thể kích hoạt thủ công cùng một quy trình."
+        knowledge: "Cơ chế kích hoạt (Scheduler, HTTP, Queue, CLI) là trách nhiệm điều phối bên ngoài (driving adapter), tách biệt với ca sử dụng nghiệp vụ bên trong. Khi nghiệp vụ không phụ thuộc vào khung lập lịch, mọi phương thức kích hoạt đều tái sử dụng được cùng một hành vi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Logic đối soát đơn hàng nằm trực tiếp bên trong callback của thư viện lập lịch (`execute(SchedulerJobContext ctx)`), đọc tham số từ `ctx.getJobDataMap()` và báo kết quả qua `ctx.setResult()`. Vì phụ thuộc vào runtime của scheduler, không thể tái sử dụng logic đối soát khi nhân viên vận hành muốn bấm "Chạy đối soát bù" trên trang quản trị hoặc chạy từ CLI.
+          - **Phản ví dụ kích hoạt sự cố:** Khi job chạy đêm bị bỏ sót ngày `2026-11-28` do bảo trì server, đội vận hành muốn kích hoạt đối soát thủ công cho ngày đó qua API Admin nhưng không gọi được `LegacyScheduledReconcileJob` vì thiếu `SchedulerJobContext` của Quartz/Scheduler.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocTriggerVsBusinessDemo.java`:
+
+          ```java
+          import java.time.LocalDate;
+          import java.util.List;
+
+          // Giả lập context của thư viện Scheduler (như Quartz JobExecutionContext)
+          record SchedulerJobContext(String triggerName, LocalDate fireDate) {}
+
+          // BEFORE: Logic đối soát gắn chặt vào SchedulerJobContext
+          class LegacyScheduledReconcileJob {
+              public int execute(SchedulerJobContext ctx) {
+                  if (ctx == null) throw new IllegalStateException("Yêu cầu SchedulerJobContext!");
+                  return 42; // Logic đối soát bị nhốt trong job scheduler
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Dịch vụ đối soát thuần túy chỉ nhận LocalDate nghiệp vụ
+          record ReconciliationReport(LocalDate targetDate, int matchedOrders, int mismatchedOrders) {}
+
+          class OrderReconciliationService {
+              public ReconciliationReport reconcileForDate(LocalDate targetDate, List<String> orderIds) {
+                  if (targetDate == null) throw new IllegalArgumentException("Thiếu ngày đối soát");
+                  int matched = 0;
+                  int mismatched = 0;
+                  for (String id : orderIds) {
+                      if (id.startsWith("OK-")) matched++;
+                      else mismatched++;
+                  }
+                  return new ReconciliationReport(targetDate, matched, mismatched);
+              }
+          }
+
+          // 2. Các bộ kích hoạt (Scheduler, Admin Controller, CLI) chỉ chuyển ngữ cảnh sang lời gọi thuần
+          class ScheduledReconcileJobTrigger {
+              private final OrderReconciliationService service;
+              ScheduledReconcileJobTrigger(OrderReconciliationService service) { this.service = service; }
+
+              public ReconciliationReport onScheduledTick(SchedulerJobContext ctx, List<String> orders) {
+                  return service.reconcileForDate(ctx.fireDate(), orders);
+              }
+          }
+
+          class AdminManualReconcileController {
+              private final OrderReconciliationService service;
+              AdminManualReconcileController(OrderReconciliationService service) { this.service = service; }
+
+              public ReconciliationReport triggerManual(LocalDate date, List<String> orders) {
+                  return service.reconcileForDate(date, orders);
+              }
+          }
+
+          public class SocTriggerVsBusinessDemo {
+              public static void main(String[] args) {
+                  OrderReconciliationService coreService = new OrderReconciliationService();
+                  List<String> orders = List.of("OK-1", "OK-2", "ERR-3");
+                  LocalDate targetDate = LocalDate.of(2026, 11, 28);
+
+                  ReconciliationReport fromCron = new ScheduledReconcileJobTrigger(coreService)
+                          .onScheduledTick(new SchedulerJobContext("nightly", targetDate), orders);
+                  ReconciliationReport fromAdmin = new AdminManualReconcileController(coreService)
+                          .triggerManual(targetDate, orders);
+
+                  if (fromCron.matchedOrders() != 2 || fromCron.mismatchedOrders() != 1 || !fromCron.equals(fromAdmin)) {
+                      throw new AssertionError("Kết quả đối soát giữa Cron và Admin không khớp");
+                  }
+                  System.out.println("PASS: Tách cơ chế kích hoạt Scheduler khỏi OrderReconciliationService.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocTriggerVsBusinessDemo.java && java SocTriggerVsBusinessDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thêm một `CliReconcileRunner` đọc ngày từ `args[0]` (`LocalDate.parse(...)`) gọi cùng `OrderReconciliationService`.
+            2. Đảm bảo `OrderReconciliationService` không có bất kỳ import nào tới thư viện lập lịch hay web controller.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm soát ranh giới thành phần, xử lý lỗi, trình bày và mức độ phân tách"
+    cases:
+      - index: 0
+        situation: "Một dự án Java chia thành rất nhiều lớp nhỏ chỉ có một phương thức chuyển tiếp, khiến khi đọc luồng đặt hàng kỹ sư phải đi qua mười hai lớp mà chưa xác định được trách nhiệm khác biệt; nhóm cần xem xét đánh đổi khi phân tách quá mức."
+        resolve: "Rà soát lại luồng đặt hàng và gộp các lớp trung gian chỉ làm nhiệm vụ chuyển tiếp thuần túy (pass-through wrappers không có logic biến đổi, kiểm tra hay cô lập hạ tầng) về đúng ranh giới tầng có ý nghĩa thực sự (ví dụ Controller -> Application Service -> Domain/Repository). Chỉ giữ lại ranh giới tách lớp tại những điểm có nhịp thay đổi khác nhau, nhu cầu tái sử dụng hoặc cần mock khi kiểm thử."
+        knowledge: "Separation of Concerns không đồng nghĩa với việc chia nhỏ cơ học càng nhiều lớp càng tốt. Phân tách quá mức (over-engineering) làm tăng chi phí điều hướng mã nguồn, phức tạp gỡ lỗi và giảm độ rõ ràng khi mỗi lớp không đại diện cho một mối quan tâm độc lập thực sự."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Đội phát triển tách lớp một cách cơ học (`Controller -> Facade -> Coordinator -> Helper -> Manager -> Processor -> Handler -> Executor -> RepositoryWrapper -> DaoProxy`), trong đó phần lớn lớp trung gian chỉ chuyển tiếp nguyên xi tham số mà không đảm nhận thêm bất kỳ trách nhiệm độc lập, biến đổi dữ liệu hay cô lập hạ tầng nào.
+          - **Phản ví dụ kích hoạt sự cố:** Khi muốn tìm nơi tính tổng tiền đơn hàng hoặc sửa một tham số đầu vào của `PlaceOrder`, kỹ sư phải nhảy qua 8–12 file vỏ bọc rỗng, vừa tốn thời gian bảo trì vừa tăng chi phí stacktrace khi gỡ lỗi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocAvoidOverEngineeringDemo.java`:
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          // BEFORE (Over-engineering): Chuỗi lớp chuyển tiếp vô nghĩa không có trách nhiệm riêng
+          class OrderStep1Facade {
+              private final OrderStep2Coordinator next;
+              OrderStep1Facade(OrderStep2Coordinator next) { this.next = next; }
+              long place(String id, long price) { return next.forward(id, price); }
+          }
+          class OrderStep2Coordinator {
+              private final OrderStep3Manager next;
+              OrderStep2Coordinator(OrderStep3Manager next) { this.next = next; }
+              long forward(String id, long price) { return next.delegate(id, price); }
+          }
+          class OrderStep3Manager {
+              private final OrderStep4Executor next;
+              OrderStep3Manager(OrderStep4Executor next) { this.next = next; }
+              long delegate(String id, long price) { return next.run(id, price); }
+          }
+          class OrderStep4Executor {
+              long run(String id, long price) { return price; }
+          }
+
+          // AFTER (Pragmatic Separation of Concerns):
+          // Chỉ giữ đúng 3 ranh giới có trách nhiệm thực sự khác nhau: Biên giao thức -> Nghiệp vụ -> Lưu trữ
+          interface OrderStorePort {
+              void save(String orderId, long totalVnd);
+              Long findTotal(String orderId);
+          }
+
+          class PlaceOrderService {
+              private final OrderStorePort store;
+
+              PlaceOrderService(OrderStorePort store) { this.store = store; }
+
+              public long placeOrder(String orderId, long subtotal, int quantity) {
+                  if (subtotal < 0 || quantity <= 0) {
+                      throw new IllegalArgumentException("Đơn giá và số lượng không hợp lệ");
+                  }
+                  long total = subtotal * quantity;
+                  store.save(orderId, total);
+                  return total;
+              }
+          }
+
+          class OrderHttpController {
+              private final PlaceOrderService orderService;
+
+              OrderHttpController(PlaceOrderService orderService) { this.orderService = orderService; }
+
+              public String postOrder(String orderId, long price, int qty) {
+                  long total = orderService.placeOrder(orderId, price, qty);
+                  return "201 Created: " + orderId + "=" + total;
+              }
+          }
+
+          public class SocAvoidOverEngineeringDemo {
+              public static void main(String[] args) {
+                  Map<String, Long> db = new HashMap<>();
+                  OrderStorePort repo = new OrderStorePort() {
+                      @Override public void save(String id, long total) { db.put(id, total); }
+                      @Override public Long findTotal(String id) { return db.get(id); }
+                  };
+
+                  // Đường đi rõ ràng, ngắn gọn: Controller -> Service -> StorePort
+                  OrderHttpController controller = new OrderHttpController(new PlaceOrderService(repo));
+                  String response = controller.postOrder("ORD-5", 100_000, 3);
+
+                  if (!"201 Created: ORD-5=300000".equals(response) || db.get("ORD-5") != 300_000L) {
+                      throw new AssertionError("Kết quả luồng đặt hàng gọn sai: " + response);
+                  }
+                  System.out.println("PASS: Gộp các lớp chuyển tiếp thừa, chỉ giữ đúng ranh giới trách nhiệm thực.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocAvoidOverEngineeringDemo.java && java SocAvoidOverEngineeringDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Áp dụng tiêu chí "3 câu hỏi trước khi tách lớp mới": (1) Có nhịp thay đổi khác không? (2) Có cô lập I/O/hạ tầng không? (3) Có được tái sử dụng độc lập hoặc cần thay thế khi test không? Nếu cả 3 đều "Không", không tạo lớp trung gian thừa.
+            2. Thử truyền `qty = 0` qua `OrderHttpController` để kiểm chứng ranh giới nghiệp vụ vẫn bắt lỗi chuẩn xác mà không cần qua 12 lớp chuyển tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ xử lý ảnh dùng một lớp vừa kiểm tra kích thước tải lên, chuyển đổi định dạng và ghi file xuống ổ cứng; khi chuyển hạ tầng lưu trữ, lỗi phát sinh ở cả những bước kiểm tra đầu vào vốn không đổi; nhóm cần phân tích ranh giới thành phần."
+        resolve: "Tách quy trình thành ba bước rõ ràng qua các interface/thành phần độc lập: `UploadValidator` kiểm tra kích thước/định dạng hợp lệ, `ImageTranscoder` chuyển đổi định dạng ảnh trong luồng dữ liệu, và `BinaryStoragePort` lưu kết quả xuống ổ cứng hoặc cloud storage. Khi thay đổi hạ tầng lưu trữ, chỉ triển khai lại `BinaryStoragePort` mà không chạm vào bộ kiểm tra đầu vào."
+        knowledge: "Tách biệt bước xác thực tiền điều kiện, biến đổi dữ liệu cốt lõi và ghi nhận hạ tầng giúp giới hạn bán kính tác động (blast radius) khi đổi công nghệ lưu trữ. Những phần ổn định như kiểm tra đầu vào sẽ không bị rủi ro hồi quy khi hạ tầng thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Cả ba bước (kiểm tra kích thước tệp, chuyển đổi định dạng ảnh và ghi byte ra hệ thống tệp) nằm chung trong một phương thức/lớp duy nhất. Khi chuyển hạ tầng lưu trữ từ ổ cứng cục bộ sang Cloud Object Storage, lập trình viên sửa trực tiếp lớp này và vô tình làm sai điều kiện kiểm tra kích thước tải lên vốn ổn định từ trước.
+          - **Phản ví dụ kích hoạt sự cố:** Tệp tải lên vượt quá giới hạn `5MB` (`sizeBytes = 6_000_000`), nhưng do sửa nhầm trong lúc tích hợp lưu trữ cloud nên bộ kiểm tra kích thước bị bỏ qua hoặc ném sai ngoại lệ hạ tầng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocImagePipelineBlastRadiusDemo.java`:
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          record RawUpload(String fileName, byte[] bytes) {}
+          record TranscodedImage(String fileName, String targetFormat, byte[] outputBytes) {}
+
+          // AFTER (Separation of Concerns):
+          // 1. Trách nhiệm xác thực đầu vào (ổn định, tách khỏi lưu trữ)
+          class UploadValidator {
+              private static final int MAX_BYTES = 5_000_000;
+
+              public void validate(RawUpload upload) {
+                  if (upload == null || upload.bytes() == null || upload.bytes().length == 0) {
+                      throw new IllegalArgumentException("Tệp ảnh rỗng");
+                  }
+                  if (upload.bytes().length > MAX_BYTES) {
+                      throw new IllegalArgumentException("Vượt quá kích thước tối đa 5MB");
+                  }
+              }
+          }
+
+          // 2. Trách nhiệm xử lý / chuyển đổi thuần trong bộ nhớ
+          class ImageTranscoder {
+              public TranscodedImage toWebp(RawUpload upload) {
+                  String outName = upload.fileName().replaceAll("\\.[^.]+$", "") + ".webp";
+                  return new TranscodedImage(outName, "WEBP", upload.bytes());
+              }
+          }
+
+          // 3. Port lưu trữ nhị phân độc lập, giới hạn bán kính tác động khi đổi hạ tầng
+          interface BinaryStoragePort {
+              String save(String name, byte[] content);
+          }
+
+          class LocalDiskStorageAdapter implements BinaryStoragePort {
+              final Map<String, byte[]> disk = new HashMap<>();
+              @Override public String save(String name, byte[] content) {
+                  disk.put(name, content);
+                  return "file:///var/images/" + name;
+              }
+          }
+
+          class CloudObjectStorageAdapter implements BinaryStoragePort {
+              final Map<String, byte[]> bucket = new HashMap<>();
+              @Override public String save(String name, byte[] content) {
+                  bucket.put(name, content);
+                  return "s3://media-bucket/" + name;
+              }
+          }
+
+          class ImageUploadPipeline {
+              private final UploadValidator validator;
+              private final ImageTranscoder transcoder;
+              private final BinaryStoragePort storage;
+
+              ImageUploadPipeline(UploadValidator validator, ImageTranscoder transcoder, BinaryStoragePort storage) {
+                  this.validator = validator;
+                  this.transcoder = transcoder;
+                  this.storage = storage;
+              }
+
+              public String handle(RawUpload upload) {
+                  validator.validate(upload);
+                  TranscodedImage converted = transcoder.toWebp(upload);
+                  return storage.save(converted.fileName(), converted.outputBytes());
+              }
+          }
+
+          public class SocImagePipelineBlastRadiusDemo {
+              public static void main(String[] args) {
+                  UploadValidator validator = new UploadValidator();
+                  ImageTranscoder transcoder = new ImageTranscoder();
+
+                  ImageUploadPipeline localPipeline = new ImageUploadPipeline(validator, transcoder, new LocalDiskStorageAdapter());
+                  ImageUploadPipeline cloudPipeline = new ImageUploadPipeline(validator, transcoder, new CloudObjectStorageAdapter());
+
+                  // Đổi hạ tầng sang Cloud hoàn toàn không chạm tới UploadValidator hay ImageTranscoder
+                  byte[] oversized = new byte[6_000_000];
+                  boolean blockedOnCloud = false;
+                  try {
+                      cloudPipeline.handle(new RawUpload("banner.png", oversized));
+                  } catch (IllegalArgumentException ex) {
+                      blockedOnCloud = true;
+                  }
+                  if (!blockedOnCloud) {
+                      throw new AssertionError("UploadValidator phải chặn tệp quá 5MB trên mọi hạ tầng lưu trữ");
+                  }
+
+                  String localUri = localPipeline.handle(new RawUpload("avatar.png", new byte[]{1, 2, 3}));
+                  String cloudUri = cloudPipeline.handle(new RawUpload("avatar.png", new byte[]{1, 2, 3}));
+                  if (!"file:///var/images/avatar.webp".equals(localUri)
+                          || !"s3://media-bucket/avatar.webp".equals(cloudUri)) {
+                      throw new AssertionError("Chuyển đổi hoặc lưu trữ sai: " + localUri + " | " + cloudUri);
+                  }
+                  System.out.println("PASS: Tách Validator - Transcoder - StoragePort cô lập bán kính thay đổi.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocImagePipelineBlastRadiusDemo.java && java SocImagePipelineBlastRadiusDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Mở rộng `UploadValidator` kiểm tra chữ ký magic bytes của PNG/JPEG và chắc chắn không phải sửa `LocalDiskStorageAdapter` hay `CloudObjectStorageAdapter`.
+            2. Đưa `new byte[0]` để xác minh lỗi tệp rỗng bị chặn trước khi tạo file đích.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống quản lý khách hàng có chức năng tìm kiếm vừa xây câu truy vấn, vừa kiểm tra quyền và phân trang, nhưng việc bổ sung tìm kiếm toàn văn làm thay đổi mã bảo mật ở nhiều nơi; nhóm cần đánh giá hợp đồng giữa các mối quan tâm."
+        resolve: "Tách chính sách lọc phạm vi truy cập theo quyền (`CustomerAccessScope`) thành một thành phần trả về tiêu chí ràng buộc bảo mật hoặc áp dụng ở lớp ủy quyền trước khi tạo truy vấn tìm kiếm, độc lập với bộ xây dựng tiêu chí tìm kiếm (`CustomerSearchEngine`) và chuẩn phân trang (`PageRequest`). Nhờ vậy việc nâng cấp sang công cụ full-text search vẫn tự động kế thừa cùng quy tắc bảo mật."
+        knowledge: "Khi truy vấn dữ liệu (cách tìm) trộn với chính sách truy cập (được phép thấy gì), thay đổi công nghệ tìm kiếm sẽ làm hổng hoặc lặp mã bảo mật. Tách ranh giới giữa bộ lọc ủy quyền và động cơ truy vấn giúp bảo toàn kiểm soát truy cập xuyên suốt các cơ chế tìm kiếm."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Quy tắc bảo mật phân vùng khách hàng (`nhân viên vùng nào chỉ được xem khách hàng vùng đó`) bị viết trộn bên trong câu lệnh truy vấn SQL của chức năng tìm kiếm. Khi hệ thống bổ sung bộ tìm kiếm toàn văn mới (Full-Text Search), đội phải viết lại điều kiện bảo mật theo cú pháp mới ở nhiều nơi và dễ sót lỗ hổng rò rỉ dữ liệu.
+          - **Phản ví dụ kích hoạt sự cố:** Nhân viên khu vực `"NORTH"` tìm kiếm toàn văn từ khóa `"An"`, do bộ full-text mới quên chép điều kiện `region = 'NORTH'`, nhân viên này nhìn thấy luôn hồ sơ khách hàng mật của khu vực `"SOUTH"`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocSearchSecuritySeparationDemo.java`:
+
+          ```java
+          import java.util.List;
+          import java.util.Set;
+
+          record CustomerProfile(String id, String name, String region) {}
+          record SearchPageRequest(int page, int size) {}
+          record CustomerAccessScope(Set<String> allowedRegions) {}
+
+          // 1. Trách nhiệm Bảo mật: Xác định phạm vi dữ liệu được phép truy cập độc lập với công cụ tìm kiếm
+          class CustomerAccessPolicy {
+              public CustomerAccessScope resolveScope(String role, String userRegion) {
+                  if ("GLOBAL_ADMIN".equals(role)) {
+                      return new CustomerAccessScope(Set.of("NORTH", "SOUTH", "CENTRAL"));
+                  }
+                  return new CustomerAccessScope(Set.of(userRegion));
+              }
+          }
+
+          // 2. Hợp đồng Tìm kiếm tách biệt: SearchEngine nhận keyword + scope + phân trang
+          interface CustomerSearchEngine {
+              List<CustomerProfile> search(String keyword, CustomerAccessScope scope, SearchPageRequest page);
+          }
+
+          class SqlLikeSearchEngine implements CustomerSearchEngine {
+              private final List<CustomerProfile> table;
+              SqlLikeSearchEngine(List<CustomerProfile> table) { this.table = table; }
+
+              @Override
+              public List<CustomerProfile> search(String keyword, CustomerAccessScope scope, SearchPageRequest page) {
+                  return table.stream()
+                          .filter(c -> scope.allowedRegions().contains(c.region()))
+                          .filter(c -> c.name().toLowerCase().contains(keyword.toLowerCase()))
+                          .skip((long) page.page() * page.size())
+                          .limit(page.size())
+                          .toList();
+              }
+          }
+
+          class FullTextSearchEngine implements CustomerSearchEngine {
+              private final List<CustomerProfile> invertedIndex;
+              FullTextSearchEngine(List<CustomerProfile> invertedIndex) { this.invertedIndex = invertedIndex; }
+
+              @Override
+              public List<CustomerProfile> search(String keyword, CustomerAccessScope scope, SearchPageRequest page) {
+                  String token = keyword.trim().toLowerCase();
+                  return invertedIndex.stream()
+                          .filter(c -> scope.allowedRegions().contains(c.region()))
+                          .filter(c -> (c.name() + " " + c.id()).toLowerCase().contains(token))
+                          .skip((long) page.page() * page.size())
+                          .limit(page.size())
+                          .toList();
+              }
+          }
+
+          // Lớp điều phối gắn hợp đồng AccessPolicy -> SearchEngine bảo đảm không engine nào bỏ qua scope
+          class CustomerSearchFacade {
+              private final CustomerAccessPolicy accessPolicy;
+              private final CustomerSearchEngine searchEngine;
+
+              CustomerSearchFacade(CustomerAccessPolicy accessPolicy, CustomerSearchEngine searchEngine) {
+                  this.accessPolicy = accessPolicy;
+                  this.searchEngine = searchEngine;
+              }
+
+              public List<CustomerProfile> findCustomers(String role, String userRegion, String keyword, SearchPageRequest page) {
+                  CustomerAccessScope scope = accessPolicy.resolveScope(role, userRegion);
+                  return searchEngine.search(keyword, scope, page);
+              }
+          }
+
+          public class SocSearchSecuritySeparationDemo {
+              public static void main(String[] args) {
+                  List<CustomerProfile> data = List.of(
+                          new CustomerProfile("C1", "Nguyen An", "NORTH"),
+                          new CustomerProfile("C2", "Tran An", "SOUTH")
+                  );
+
+                  CustomerAccessPolicy policy = new CustomerAccessPolicy();
+                  SearchPageRequest page = new SearchPageRequest(0, 10);
+
+                  List<CustomerProfile> sqlRes = new CustomerSearchFacade(policy, new SqlLikeSearchEngine(data))
+                          .findCustomers("STAFF", "NORTH", "An", page);
+                  List<CustomerProfile> ftsRes = new CustomerSearchFacade(policy, new FullTextSearchEngine(data))
+                          .findCustomers("STAFF", "NORTH", "An", page);
+
+                  if (sqlRes.size() != 1 || ftsRes.size() != 1 || !"C1".equals(ftsRes.get(0).id())) {
+                      throw new AssertionError("Cả SQL và Full-Text phải giới hạn đúng vùng NORTH: " + ftsRes);
+                  }
+                  System.out.println("PASS: Tách AccessScope khỏi SearchEngine bảo toàn bảo mật khi nâng cấp tìm kiếm.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocSearchSecuritySeparationDemo.java && java SocSearchSecuritySeparationDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử vai trò `"GLOBAL_ADMIN"` trên cả hai engine để xác nhận cả `C1` và `C2` đều được trả về.
+            2. Bổ sung lớp kiểm tra hậu điều kiện ngay trong `CustomerSearchFacade` xác nhận mọi kết quả trả về từ `searchEngine` đều nằm trong `scope.allowedRegions()` (defense-in-depth).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một trang quản trị hiển thị trạng thái đơn hàng bằng các chuỗi tiếng Việt được khai báo ngay trong đối tượng nghiệp vụ, khiến triển khai ngôn ngữ tiếng Anh đòi hỏi sửa và kiểm thử lại logic chuyển trạng thái; nhóm cần xác định vị trí của trách nhiệm trình bày."
+        resolve: "Để đối tượng miền chỉ giữ mã trạng thái chuẩn (ví dụ enum `OrderStatus` như `PENDING`, `CONFIRMED`, `CANCELLED`) cùng quy tắc chuyển trạng thái thuần túy. Chuyển toàn bộ nhãn hiển thị đa ngôn ngữ ra tầng trình bày qua tệp tài nguyên bản địa hóa (`MessageSource` / i18n bundle) dựa trên `Locale` của người dùng."
+        knowledge: "Ngôn ngữ hiển thị và bản địa hóa thuộc trách nhiệm trình bày, thay đổi theo người dùng và thị trường, trong khi máy trạng thái (state machine) thuộc quy tắc miền bất biến. Tách văn bản hiển thị ra khỏi thực thể nghiệp vụ giúp mở rộng đa ngôn ngữ mà không chạm tới logic lõi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Thực thể đơn hàng ở tầng nghiệp vụ dùng trực tiếp chuỗi hiển thị tiếng Việt (`"Chờ xác nhận"`, `"Đã xác nhận"`, `"Đã giao"`) làm giá trị trạng thái và điều kiện chuyển trạng thái (`if ("Chờ xác nhận".equals(status))`). Việc gộp ngôn ngữ trình bày vào máy trạng thái miền khiến mọi mở rộng đa ngôn ngữ (i18n) hoặc chỉnh câu chữ UI đều động vào logic nghiệp vụ cốt lõi.
+          - **Phản ví dụ kích hoạt sự cố:** Khi cần đổi chuỗi hiển thị trên trang quản trị từ `"Chờ xác nhận"` sang `"Pending"` cho phiên bản tiếng Anh (hoặc sửa thành `"Đang chờ duyệt"` cho dễ hiểu), luồng chuyển trạng thái `confirm()` bị gãy do so sánh chuỗi cũ không còn khớp.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocEnumVsLocalizationDemo.java`:
+
+          ```java
+          import java.util.Locale;
+          import java.util.Map;
+
+          // BEFORE: Dùng chuỗi hiển thị tiếng Việt trực tiếp làm trạng thái nghiệp vụ
+          class LegacyOrderState {
+              String statusText = "Chờ xác nhận";
+
+              public void confirm() {
+                  if (!"Chờ xác nhận".equals(statusText)) {
+                      throw new IllegalStateException("Chỉ đơn Chờ xác nhận mới xác nhận được");
+                  }
+                  statusText = "Đã xác nhận";
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Domain chỉ giữ enum OrderStatus bất biến và máy trạng thái thuần túy
+          enum OrderStatus { PENDING, CONFIRMED, DELIVERED }
+
+          class PureOrderWorkflow {
+              private OrderStatus status = OrderStatus.PENDING;
+
+              public void confirm() {
+                  if (status != OrderStatus.PENDING) {
+                      throw new IllegalStateException("Chỉ xác nhận được đơn ở trạng thái PENDING");
+                  }
+                  status = OrderStatus.CONFIRMED;
+              }
+
+              public void markDelivered() {
+                  if (status != OrderStatus.CONFIRMED) {
+                      throw new IllegalStateException("Đơn phải ở trạng thái CONFIRMED trước khi giao");
+                  }
+                  status = OrderStatus.DELIVERED;
+              }
+
+              public OrderStatus status() { return status; }
+          }
+
+          // 2. Trình bày đa ngôn ngữ (i18n) nằm hoàn toàn ở tầng Presentation
+          class OrderStatusLocalizer {
+              private static final Map<OrderStatus, String> VI = Map.of(
+                      OrderStatus.PENDING, "Chờ xác nhận",
+                      OrderStatus.CONFIRMED, "Đã xác nhận",
+                      OrderStatus.DELIVERED, "Đã giao");
+              private static final Map<OrderStatus, String> EN = Map.of(
+                      OrderStatus.PENDING, "Pending Confirmation",
+                      OrderStatus.CONFIRMED, "Confirmed",
+                      OrderStatus.DELIVERED, "Delivered");
+
+              public String displayLabel(OrderStatus status, Locale locale) {
+                  Map<OrderStatus, String> bundle = "en".equals(locale.getLanguage()) ? EN : VI;
+                  return bundle.get(status);
+              }
+          }
+
+          public class SocEnumVsLocalizationDemo {
+              public static void main(String[] args) {
+                  PureOrderWorkflow order = new PureOrderWorkflow();
+                  OrderStatusLocalizer localizer = new OrderStatusLocalizer();
+
+                  if (!"Chờ xác nhận".equals(localizer.displayLabel(order.status(), Locale.forLanguageTag("vi")))
+                          || !"Pending Confirmation".equals(localizer.displayLabel(order.status(), Locale.ENGLISH))) {
+                      throw new AssertionError("Bản địa hóa ban đầu sai");
+                  }
+
+                  order.confirm();
+                  if (order.status() != OrderStatus.CONFIRMED
+                          || !"Confirmed".equals(localizer.displayLabel(order.status(), Locale.ENGLISH))) {
+                      throw new AssertionError("Chuyển trạng thái hoặc hiển thị sau confirm sai");
+                  }
+                  System.out.println("PASS: Tách OrderStatus enum khỏi OrderStatusLocalizer giúp đa ngôn ngữ không chạm lõi.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocEnumVsLocalizationDemo.java && java SocEnumVsLocalizationDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử gọi `order.markDelivered()` khi trạng thái vẫn đang là `PENDING` để kiểm chứng máy trạng thái miền chặn chuyển bước sai.
+            2. Thêm ngôn ngữ thứ 3 (`ja` - tiếng Nhật) vào `OrderStatusLocalizer` mà không sửa bất kỳ dòng nào trong `PureOrderWorkflow`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng quản lý hợp đồng chuyển lỗi kết nối database thành thông báo hợp đồng không hợp lệ cho người dùng, khiến nhân viên hiểu nhầm điều kiện nghiệp vụ khi hạ tầng gặp sự cố; nhóm cần phân tích cách ranh giới xử lý lỗi làm biến dạng ý nghĩa thông tin."
+        resolve: "Phân loại tường minh lỗi theo ranh giới: lỗi kiểm tra điều kiện miền ánh xạ sang thông báo nghiệp vụ cụ thể (lỗi nhập liệu/quy tắc), còn lỗi kết nối hạ tầng từ tầng DB được bắt ở biên hệ thống, ghi log chi tiết kỹ thuật cho đội vận hành và trả thông báo tạm thời gián đoạn dịch vụ (503/Retry) thay vì giả mạo lỗi nghiệp vụ."
+        knowledge: "Ranh giới xử lý lỗi (error boundary) phải bảo toàn bản chất nguyên nhân giữa lỗi nghiệp vụ (do dữ liệu/quy tắc người dùng) và lỗi hạ tầng (do mạng/DB). Che lấp sự cố kỹ thuật bằng thông báo sai quy tắc nghiệp vụ gây hiểu nhầm nghiêm trọng cho người vận hành."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Khối `catch (Exception e)` chung chung ở biên ứng dụng gộp chung ngoại lệ nghiệp vụ (`ContractRuleViolationException`) với ngoại lệ hạ tầng (`DbConnectionException`) rồi trả về cùng một thông báo `"Hợp đồng không hợp lệ"`. Ranh giới xử lý lỗi bị xóa nhòa làm biến dạng nguyên nhân sự cố.
+          - **Phản ví dụ kích hoạt sự cố:** Khi kết nối database bị đứt trong giờ cao điểm, nhân viên nhập hợp đồng hợp lệ nhưng màn hình báo `"Hợp đồng không hợp lệ"`, khiến nhân viên kiểm tra đi kiểm tra lại số liệu hàng giờ trong khi đội vận hành không nhận được cảnh báo hạ tầng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocErrorBoundaryDistinctionDemo.java`:
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          class ContractValidationException extends RuntimeException {
+              ContractValidationException(String msg) { super(msg); }
+          }
+
+          class DatabaseUnavailableException extends RuntimeException {
+              DatabaseUnavailableException(String msg) { super(msg); }
+          }
+
+          record ApiErrorResponse(int httpStatus, String userMessage) {}
+
+          // BEFORE: Catch gộp chung làm biến dạng lỗi kết nối DB thành lỗi hợp đồng không hợp lệ
+          class LegacyContractBoundary {
+              public ApiErrorResponse create(long contractValue, boolean dbDown) {
+                  try {
+                      if (contractValue <= 0) throw new ContractValidationException("Giá trị hợp đồng phải > 0");
+                      if (dbDown) throw new DatabaseUnavailableException("JDBC pool timeout 30s");
+                      return new ApiErrorResponse(201, "OK");
+                  } catch (RuntimeException ex) {
+                      return new ApiErrorResponse(400, "Hợp đồng không hợp lệ!"); // Bóp méo sự cố DB!
+                  }
+              }
+          }
+
+          // AFTER (Separation of Concerns - Error Boundary):
+          class SafeContractErrorBoundary {
+              private final List<String> opsAlerts;
+
+              SafeContractErrorBoundary(List<String> opsAlerts) { this.opsAlerts = opsAlerts; }
+
+              public ApiErrorResponse create(long contractValue, boolean dbDown) {
+                  try {
+                      validateContract(contractValue);
+                      saveToDatabase(contractValue, dbDown);
+                      return new ApiErrorResponse(201, "Tạo hợp đồng thành công");
+                  } catch (ContractValidationException bizEx) {
+                      return new ApiErrorResponse(400, "Lỗi dữ liệu hợp đồng: " + bizEx.getMessage());
+                  } catch (DatabaseUnavailableException infraEx) {
+                      opsAlerts.add("ALERT_OPS:DB_DOWN:" + infraEx.getMessage());
+                      return new ApiErrorResponse(503, "Hệ thống lưu trữ đang gián đoạn tạm thời, vui lòng thử lại sau.");
+                  }
+              }
+
+              private void validateContract(long value) {
+                  if (value <= 0) throw new ContractValidationException("Giá trị hợp đồng phải dương");
+              }
+
+              private void saveToDatabase(long value, boolean dbDown) {
+                  if (dbDown) throw new DatabaseUnavailableException("Connection refused to postgres:5432");
+              }
+          }
+
+          public class SocErrorBoundaryDistinctionDemo {
+              public static void main(String[] args) {
+                  // Before: Lỗi DB trả về 400 "Hợp đồng không hợp lệ!"
+                  ApiErrorResponse legacyRes = new LegacyContractBoundary().create(100_000, true);
+                  if (legacyRes.httpStatus() != 400) {
+                      throw new AssertionError("Kỳ vọng Before bóp méo lỗi DB thành 400");
+                  }
+
+                  // After: Phân biệt rõ lỗi nghiệp vụ (400) vs lỗi hạ tầng (503 + cảnh báo Ops)
+                  List<String> opsAlerts = new ArrayList<>();
+                  SafeContractErrorBoundary boundary = new SafeContractErrorBoundary(opsAlerts);
+
+                  ApiErrorResponse bizErr = boundary.create(-10, false);
+                  ApiErrorResponse infraErr = boundary.create(100_000, true);
+
+                  if (bizErr.httpStatus() != 400 || !opsAlerts.isEmpty()) {
+                      throw new AssertionError("Lỗi nghiệp vụ không được bắn cảnh báo Ops hay trả 503");
+                  }
+                  if (infraErr.httpStatus() != 503 || infraErr.userMessage().contains("không hợp lệ")
+                          || opsAlerts.size() != 1) {
+                      throw new AssertionError("Lỗi DB phải trả 503 và cảnh báo Ops: " + infraErr);
+                  }
+                  System.out.println("PASS: Ranh giới xử lý lỗi bảo toàn đúng bản chất lỗi nghiệp vụ và hạ tầng.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocErrorBoundaryDistinctionDemo.java && java SocErrorBoundaryDistinctionDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử truyền `contractValue = -10` trong lúc `dbDown = true`: xác nhận lỗi nghiệp vụ bị chặn ngay ở `validateContract` (trả `400`) trước khi chạm tới DB.
+            2. Đảm bảo thông báo `503` trả về cho người dùng không làm rò rỉ chuỗi kỹ thuật nhạy cảm như `postgres:5432` (chỉ ghi chuỗi đó vào `opsAlerts`/log vận hành).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cô lập nhịp thay đổi độc lập, mối quan tâm xuyên suốt và đánh giá đánh đổi"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển báo cáo doanh thu trộn quy tắc lọc hóa đơn đã hoàn tất với cú pháp SQL của từng nhà cung cấp, khiến đổi engine database làm số liệu thay đổi dù yêu cầu báo cáo không đổi; nhóm cần đánh giá sự phụ thuộc của phép tính vào công nghệ dữ liệu."
+        resolve: "Định nghĩa rõ quy tắc lọc hóa đơn hoàn tất theo mô hình nghiệp vụ chuẩn (trạng thái, múi giờ chốt ngày, xử lý giá trị null/làm tròn), tách phần truy vấn trích xuất dữ liệu cơ bản ở repository khỏi quy tắc tổng hợp doanh thu hoặc dùng bộ kiểm thử đối chiếu (contract tests) trên dữ liệu mẫu để đảm bảo mọi SQL dialect cho cùng kết quả toán học."
+        knowledge: "Cú pháp và ngữ nghĩa riêng của từng hệ quản trị cơ sở dữ liệu (như làm tròn số, xử lý múi giờ, phép so sánh null) là chi tiết công nghệ dữ liệu. Nếu để quy tắc nghiệp vụ phụ thuộc ngầm vào hành vi đặc thù của engine DB, tính đúng đắn báo cáo sẽ mất đi khi di chuyển hạ tầng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Quy tắc lọc và làm tròn doanh thu (`loại hóa đơn hủy`, `xử lý discount NULL`, `làm tròn Half-Up`) bị phụ thuộc vào hành vi đặc thù của từng SQL engine (Engine A xem `discount = NULL` trong phép trừ là `NULL` nên loại bỏ dòng, Engine B dùng `ROUND` kiểu bank rounding khác với Half-Up).
+          - **Phản ví dụ kích hoạt sự cố:** Khi di chuyển báo cáo từ DB Engine A sang Engine B với cùng tập 2 hóa đơn (`100_000` có `discount = null` và `100_005 * 0.5`), hai engine trả về hai tổng doanh thu khác nhau dù yêu cầu nghiệp vụ không hề thay đổi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocSqlDialectNeutralReportDemo.java`:
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.List;
+
+          record RawInvoiceRow(String id, String status, BigDecimal grossAmount, BigDecimal nullableDiscount) {}
+
+          // BEFORE: Logic lọc & làm tròn phụ thuộc ngữ nghĩa riêng của SQL dialect A vs B
+          class LegacyDialectAReport {
+              BigDecimal sumCompleted(List<RawInvoiceRow> rows) {
+                  BigDecimal sum = BigDecimal.ZERO;
+                  for (RawInvoiceRow r : rows) {
+                      if ("COMPLETED".equals(r.status())) {
+                          // Lỗi SQL NULL propagation: gross - NULL => NULL => bỏ qua dòng!
+                          if (r.nullableDiscount() != null) {
+                              sum = sum.add(r.grossAmount().subtract(r.nullableDiscount()));
+                          }
+                      }
+                  }
+                  return sum;
+              }
+          }
+
+          // AFTER (Separation of Concerns):
+          // 1. Repository trích xuất dữ liệu thô theo hợp đồng trung lập
+          interface InvoiceExtractPort {
+              List<RawInvoiceRow> fetchAllRaw();
+          }
+
+          // 2. Quy tắc lọc hóa đơn hoàn tất, chuẩn hóa NULL và làm tròn đặt tập trung tại Domain Service
+          class RevenueReportCalculator {
+              public BigDecimal calculateCompletedRevenue(InvoiceExtractPort source) {
+                  BigDecimal total = BigDecimal.ZERO;
+                  for (RawInvoiceRow r : source.fetchAllRaw()) {
+                      if (!"COMPLETED".equals(r.status())) {
+                          continue;
+                      }
+                      BigDecimal discount = r.nullableDiscount() == null ? BigDecimal.ZERO : r.nullableDiscount();
+                      BigDecimal net = r.grossAmount().subtract(discount);
+                      total = total.add(net);
+                  }
+                  return total.setScale(0, RoundingMode.HALF_UP);
+              }
+          }
+
+          public class SocSqlDialectNeutralReportDemo {
+              public static void main(String[] args) {
+                  List<RawInvoiceRow> sampleRows = List.of(
+                          new RawInvoiceRow("I1", "COMPLETED", new BigDecimal("100000"), null),
+                          new RawInvoiceRow("I2", "COMPLETED", new BigDecimal("200000"), new BigDecimal("50000")),
+                          new RawInvoiceRow("I3", "CANCELLED", new BigDecimal("999999"), BigDecimal.ZERO)
+                  );
+
+                  // Before: Engine A bỏ sót hóa đơn I1 vì nullableDiscount == null
+                  BigDecimal brokenSum = new LegacyDialectAReport().sumCompleted(sampleRows);
+                  if (brokenSum.compareTo(new BigDecimal("150000")) != 0) {
+                      throw new AssertionError("Kỳ vọng Before bị thiếu I1");
+                  }
+
+                  // After: Mọi engine DB chỉ cấp RawInvoiceRow -> kết quả toán học luôn chính xác 250_000
+                  RevenueReportCalculator calculator = new RevenueReportCalculator();
+                  BigDecimal engineAOut = calculator.calculateCompletedRevenue(() -> sampleRows);
+                  BigDecimal engineBOut = calculator.calculateCompletedRevenue(() -> List.copyOf(sampleRows));
+
+                  if (engineAOut.compareTo(new BigDecimal("250000")) != 0 || engineAOut.compareTo(engineBOut) != 0) {
+                      throw new AssertionError("Doanh thu tính sai: " + engineAOut);
+                  }
+                  System.out.println("PASS: Tách quy tắc tổng hợp doanh thu khỏi cú pháp SQL dialect.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocSqlDialectNeutralReportDemo.java && java SocSqlDialectNeutralReportDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử thêm hóa đơn có giá trị lẻ `100.5` để kiểm tra quy tắc làm tròn `RoundingMode.HALF_UP` được thực thi nhất quán ở Java bất kể cấu hình DB engine.
+            2. Nếu dữ liệu quá lớn cần đẩy `WHERE status = 'COMPLETED'` xuống SQL để tối ưu I/O, viết bộ **Contract Test** chạy cùng dataset mẫu trên cả SQLite/H2/Postgres để xác nhận mọi dialect trả đúng `250_000`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dịch vụ gửi thông báo có logic chọn mẫu email nằm trong lớp truy cập database, trong khi nhóm sản phẩm muốn thử nghiệm nội dung mẫu mà không tác động cách lưu thông báo; nhóm cần xác định hai trách nhiệm có nhịp thay đổi độc lập."
+        resolve: "Rút logic chọn và kết xuất mẫu email ra khỏi lớp truy cập dữ liệu để đặt vào một thành phần chiến lược riêng (`EmailTemplateSelector` hoặc `TemplateService`) đọc cấu hình mẫu độc lập. Lớp repository chỉ đảm nhiệm lưu và truy vấn bản ghi lịch sử thông báo đã gửi."
+        knowledge: "Hai mối quan tâm có nhịp thay đổi khác nhau (nội dung sản phẩm thay đổi thường xuyên vs cấu trúc lưu trữ ổn định) cần được đặt ở hai thành phần tách biệt qua interface rõ ràng. Điều này giúp nhóm sản phẩm thử nghiệm nhanh mà không tăng rủi ro cho tầng dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Logic chọn và kết xuất mẫu email (A/B test tiêu đề, đổi câu chữ khuyến mãi hàng tuần bởi đội Sản phẩm) bị đặt chung bên trong lớp `NotificationRepository` (lớp truy cập DB vốn ít thay đổi).
+          - **Phản ví dụ kích hoạt sự cố:** Mỗi lần đội sản phẩm muốn thử nghiệm mẫu email mới `WELCOME_V2` cho nhóm người dùng B, lập trình viên phải sửa lớp `LegacyNotificationRepository` chứa mã SQL ghi lịch sử thông báo, làm tăng rủi ro lỗi ghi DB.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocTemplateVsPersistencePaceDemo.java`:
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          record RenderedEmail(String subject, String body) {}
+          record SentNoticeLog(String userId, String templateCode, String subject) {}
+
+          // AFTER (Separation of Concerns theo nhịp thay đổi độc lập):
+          // 1. Nhịp thay đổi nhanh (Product/Marketing): Chiến lược chọn và kết xuất mẫu
+          interface EmailTemplateSelector {
+              RenderedEmail render(String eventType, String userId);
+              String templateCodeFor(String eventType, String userId);
+          }
+
+          class AbTestEmailTemplateSelector implements EmailTemplateSelector {
+              @Override
+              public String templateCodeFor(String eventType, String userId) {
+                  return userId.hashCode() % 2 == 0 ? eventType + "_A" : eventType + "_B";
+              }
+
+              @Override
+              public RenderedEmail render(String eventType, String userId) {
+                  String code = templateCodeFor(eventType, userId);
+                  String subject = code.endsWith("_A")
+                          ? "Chào mừng bạn mới!"
+                          : "Quà tặng thành viên mới dành riêng cho bạn";
+                  return new RenderedEmail(subject, "Xin chào " + userId);
+              }
+          }
+
+          // 2. Nhịp thay đổi chậm (Storage): Chỉ lưu và đọc lịch sử thông báo
+          interface NotificationHistoryRepository {
+              void saveLog(SentNoticeLog log);
+              List<SentNoticeLog> findAll();
+          }
+
+          class InMemoryNotificationHistoryRepo implements NotificationHistoryRepository {
+              private final List<SentNoticeLog> table = new ArrayList<>();
+              @Override public void saveLog(SentNoticeLog log) { table.add(log); }
+              @Override public List<SentNoticeLog> findAll() { return List.copyOf(table); }
+          }
+
+          // 3. Bộ điều phối nối ghép hai thành phần độc lập
+          class NotificationDispatchService {
+              private final EmailTemplateSelector templateSelector;
+              private final NotificationHistoryRepository historyRepo;
+
+              NotificationDispatchService(EmailTemplateSelector selector, NotificationHistoryRepository repo) {
+                  this.templateSelector = selector;
+                  this.historyRepo = repo;
+              }
+
+              public RenderedEmail dispatch(String eventType, String userId) {
+                  String code = templateSelector.templateCodeFor(eventType, userId);
+                  RenderedEmail email = templateSelector.render(eventType, userId);
+                  historyRepo.saveLog(new SentNoticeLog(userId, code, email.subject()));
+                  return email;
+              }
+          }
+
+          public class SocTemplateVsPersistencePaceDemo {
+              public static void main(String[] args) {
+                  NotificationHistoryRepository repo = new InMemoryNotificationHistoryRepo();
+                  NotificationDispatchService service =
+                          new NotificationDispatchService(new AbTestEmailTemplateSelector(), repo);
+
+                  RenderedEmail e1 = service.dispatch("WELCOME", "U2");
+                  RenderedEmail e2 = service.dispatch("WELCOME", "U3");
+
+                  if (e1.subject().equals(e2.subject()) || repo.findAll().size() != 2) {
+                      throw new AssertionError("A/B template selector hoặc lưu lịch sử sai");
+                  }
+                  System.out.println("PASS: Tách EmailTemplateSelector (thay đổi nhanh) khỏi Repository (ổn định).");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocTemplateVsPersistencePaceDemo.java && java SocTemplateVsPersistencePaceDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Viết thêm `HolidayPromoTemplateSelector` thay vào `NotificationDispatchService` và xác nhận `InMemoryNotificationHistoryRepo` không thay đổi bất kỳ dòng nào.
+            2. Đảm bảo `NotificationHistoryRepository.saveLog` chỉ lưu bản ghi bất biến (`SentNoticeLog`) sau khi đã có đủ dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong hệ thống quản lý chuyến đi, controller xử lý cả kiểm tra hạn mức, gọi API đối tác và tính khoảng cách, khiến khi mạng của đối tác lỗi nhóm không phân biệt được lỗi nghiệp vụ với lỗi kết nối; nhóm cần phân tích khả năng cô lập và quan sát trách nhiệm."
+        resolve: "Tách ba trách nhiệm ra khỏi controller: `QuotaValidator` cho kiểm tra hạn mức nghiệp vụ, `DistanceCalculator` cho phép tính thuần túy, và `PartnerTripClient` cho giao tiếp mạng đối tác với kiểu ngoại lệ riêng (`PartnerConnectionException` vs `QuotaExceededException`). Ghi log và gắn nhãn metric riêng tại biên `PartnerTripClient` để tách bạch lỗi mạng với lỗi nghiệp vụ."
+        knowledge: "Cô lập các phụ thuộc bên ngoài sau lớp cổng giao tiếp riêng không chỉ giúp gọn controller mà còn thiết lập điểm quan sát (observability boundary) rõ ràng. Nhờ phân loại lỗi ngay tại ranh giới thành phần, hệ thống dễ dàng chẩn đoán sự cố vận hành."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Controller gọi tuần tự kiểm tra hạn mức chuyến đi, tính khoảng cách địa lý và gọi API đối tác rồi bắt chung bằng một `catch (Exception e)` duy nhất. Vì không tách lớp và kiểu ngoại lệ theo ranh giới trách nhiệm, dashboard giám sát chỉ thấy tăng lỗi `500` mà không biết đó là khách vượt hạn mức hay mạng đối tác đang đứt.
+          - **Phản ví dụ kích hoạt sự cố:** API đối tác timeout (`SocketTimeoutException`) khi tạo chuyến đi; `LegacyTripController` ném lỗi chung khiến metric `trip_error` tăng vọt nhưng đội vận hành không biết lỗi nằm ở đối tác hay ở công thức kiểm tra hạn mức.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocObservabilityBoundaryDemo.java`:
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          class QuotaExceededException extends RuntimeException {
+              QuotaExceededException(String msg) { super(msg); }
+          }
+
+          class PartnerConnectionException extends RuntimeException {
+              PartnerConnectionException(String msg) { super(msg); }
+          }
+
+          // AFTER (Separation of Concerns + Observability Boundaries):
+          // 1. Kiểm tra hạn mức nghiệp vụ
+          class TripQuotaValidator {
+              public void validate(int activeTrips, int maxAllowed) {
+                  if (activeTrips >= maxAllowed) {
+                      throw new QuotaExceededException("Đã đạt giới hạn " + maxAllowed + " chuyến đồng thời");
+                  }
+              }
+          }
+
+          // 2. Tính khoảng cách thuần túy
+          class TripDistanceCalculator {
+              public double estimateKm(double lat1, double lat2) {
+                  return Math.abs(lat2 - lat1) * 111.0;
+              }
+          }
+
+          // 3. Cổng giao tiếp đối tác có ranh giới quan sát và kiểu lỗi kết nối riêng
+          class PartnerTripClient {
+              private final Map<String, Integer> metrics;
+              private final boolean partnerNetworkDown;
+
+              PartnerTripClient(Map<String, Integer> metrics, boolean partnerNetworkDown) {
+                  this.metrics = metrics;
+                  this.partnerNetworkDown = partnerNetworkDown;
+              }
+
+              public String dispatchTrip(double distanceKm) {
+                  if (partnerNetworkDown) {
+                      metrics.merge("partner.network.error", 1, Integer::sum);
+                      throw new PartnerConnectionException("Partner API timeout");
+                  }
+                  metrics.merge("partner.dispatch.ok", 1, Integer::sum);
+                  return "DISPATCHED:" + Math.round(distanceKm) + "km";
+              }
+          }
+
+          class TripDispatchController {
+              private final TripQuotaValidator quotaValidator;
+              private final TripDistanceCalculator distanceCalculator;
+              private final PartnerTripClient partnerClient;
+              private final Map<String, Integer> metrics;
+
+              TripDispatchController(
+                      TripQuotaValidator q,
+                      TripDistanceCalculator d,
+                      PartnerTripClient p,
+                      Map<String, Integer> metrics) {
+                  this.quotaValidator = q;
+                  this.distanceCalculator = d;
+                  this.partnerClient = p;
+                  this.metrics = metrics;
+              }
+
+              public String createTrip(int activeTrips, int maxTrips, double lat1, double lat2) {
+                  try {
+                      quotaValidator.validate(activeTrips, maxTrips);
+                      double km = distanceCalculator.estimateKm(lat1, lat2);
+                      return "201:" + partnerClient.dispatchTrip(km);
+                  } catch (QuotaExceededException bizEx) {
+                      metrics.merge("business.quota.rejected", 1, Integer::sum);
+                      return "422:" + bizEx.getMessage();
+                  } catch (PartnerConnectionException netEx) {
+                      return "502:" + netEx.getMessage();
+                  }
+              }
+          }
+
+          public class SocObservabilityBoundaryDemo {
+              public static void main(String[] args) {
+                  Map<String, Integer> metrics = new HashMap<>();
+
+                  // Case 1: Lỗi hạn mức nghiệp vụ -> 422, tăng business.quota.rejected, KHÔNG chạm partner network
+                  TripDispatchController quotaFailCtrl = new TripDispatchController(
+                          new TripQuotaValidator(), new TripDistanceCalculator(),
+                          new PartnerTripClient(metrics, true), metrics);
+                  String res422 = quotaFailCtrl.createTrip(5, 5, 10.0, 10.5);
+
+                  // Case 2: Hợp lệ hạn mức nhưng mạng đối tác lỗi -> 502, tăng partner.network.error
+                  String res502 = quotaFailCtrl.createTrip(1, 5, 10.0, 10.5);
+
+                  if (!res422.startsWith("422:") || !res502.startsWith("502:")) {
+                      throw new AssertionError("Phân loại phản hồi sai: " + res422 + " | " + res502);
+                  }
+                  if (metrics.getOrDefault("business.quota.rejected", 0) != 1
+                          || metrics.getOrDefault("partner.network.error", 0) != 1) {
+                      throw new AssertionError("Metrics phân loại sự cố sai: " + metrics);
+                  }
+                  System.out.println("PASS: Cô lập trách nhiệm giúp tách bạch hoàn toàn metric lỗi nghiệp vụ và lỗi mạng.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocObservabilityBoundaryDemo.java && java SocObservabilityBoundaryDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Đặt `partnerNetworkDown = false` và `activeTrips = 1` để kiểm chứng phản hồi `201:DISPATCHED:56km` cùng metric `partner.dispatch.ok == 1`.
+            2. Thử cấu hình cảnh báo Ops chỉ bắn pager khi `partner.network.error` tăng, còn `business.quota.rejected` chỉ đưa vào dashboard sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng có mã kiểm tra bảo mật và ghi metrics rải trong từng phép tính phí, sau khi đổi bộ thư viện theo dõi hiệu năng nhóm phải sửa hàng chục lớp domain; đội kiến trúc cần đánh giá mức độ phụ thuộc vào các mối quan tâm xuyên suốt."
+        resolve: "Rút mã kiểm tra bảo mật và ghi metrics ra khỏi các lớp tính phí miền; đưa chúng vào tầng bao ngoài thông qua Decorator, AOP/Interceptor hoặc lớp điều phối ứng dụng bọc quanh các ca sử dụng. Các lớp domain chỉ phụ thuộc vào mã thuần túy và hoàn toàn không biết tới thư viện theo dõi hiệu năng hay bảo mật."
+        knowledge: "Các mối quan tâm xuyên suốt (cross-cutting concerns như metrics, logging, security) khi trộn vào mã nghiệp vụ sẽ tạo phụ thuộc lan tỏa vào thư viện hạ tầng. Cô lập chúng bằng wrapper hoặc cơ chế AOP giúp thay thế thư viện giám sát tại một điểm duy nhất."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Mỗi lớp tính phí trong domain đều trực tiếp gọi `MetricsLibV1.record(...)` và `SecurityCheck.verify(...)`. Các mối quan tâm xuyên suốt (Cross-Cutting Concerns) bị đan xen (tangled) trực tiếp vào hàng chục lớp nghiệp vụ.
+          - **Phản ví dụ kích hoạt sự cố:** Khi dự án nâng cấp thư viện giám sát từ `MetricsLibV1` sang `MicrometerV2` (đổi chữ ký hàm ghi timer), đội phải sửa hàng loạt lớp tính phí trong tầng domain dù công thức tính phí không hề thay đổi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocCrossCuttingDecoratorDemo.java`:
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          // BEFORE: Mã bảo mật và metrics rải thẳng vào phép tính phí domain
+          class LegacyShippingFeeDomain {
+              public long computeFee(String role, long weightGrams, List<String> v1MetricsSink) {
+                  if (!"STAFF".equals(role)) throw new SecurityException("Denied");
+                  v1MetricsSink.add("V1_TIMER:shipping_fee"); // Phụ thuộc cứng thư viện V1!
+                  return weightGrams * 20;
+              }
+          }
+
+          // AFTER (Separation of Concerns + Decorator):
+          // 1. Hợp đồng Use Case và Domain thuần túy (0 security context, 0 metrics SDK)
+          interface FeeCalculationPort {
+              long computeShippingFee(long weightGrams);
+          }
+
+          class PureShippingFeeCalculator implements FeeCalculationPort {
+              @Override
+              public long computeShippingFee(long weightGrams) {
+                  if (weightGrams <= 0) throw new IllegalArgumentException("Khối lượng phải > 0");
+                  return weightGrams * 20;
+              }
+          }
+
+          // 2. Decorator bọc ngoài xử lý Cross-Cutting Concerns tập trung tại MỘT chỗ
+          class SecuredMeteredFeeDecorator implements FeeCalculationPort {
+              private final FeeCalculationPort delegate;
+              private final String callerRole;
+              private final List<String> metricsV2Sink;
+
+              SecuredMeteredFeeDecorator(FeeCalculationPort delegate, String callerRole, List<String> metricsV2Sink) {
+                  this.delegate = delegate;
+                  this.callerRole = callerRole;
+                  this.metricsV2Sink = metricsV2Sink;
+              }
+
+              @Override
+              public long computeShippingFee(long weightGrams) {
+                  if (!"STAFF".equals(callerRole) && !"CUSTOMER".equals(callerRole)) {
+                      metricsV2Sink.add("V2_COUNTER:fee.denied");
+                      throw new SecurityException("Không có quyền tính phí: " + callerRole);
+                  }
+                  long result = delegate.computeShippingFee(weightGrams);
+                  metricsV2Sink.add("V2_TIMER:fee.success");
+                  return result;
+              }
+          }
+
+          public class SocCrossCuttingDecoratorDemo {
+              public static void main(String[] args) {
+                  List<String> metricsV2 = new ArrayList<>();
+                  FeeCalculationPort pureCore = new PureShippingFeeCalculator();
+
+                  // Core test trực tiếp không cần role hay metrics
+                  if (pureCore.computeShippingFee(500) != 10_000L) {
+                      throw new AssertionError("Tính phí thuần sai");
+                  }
+
+                  // Đổi sang Metrics V2 chỉ sửa đúng Decorator ở vòng ngoài
+                  FeeCalculationPort wrapped = new SecuredMeteredFeeDecorator(pureCore, "STAFF", metricsV2);
+                  long fee = wrapped.computeShippingFee(500);
+
+                  if (fee != 10_000L || !metricsV2.equals(List.of("V2_TIMER:fee.success"))) {
+                      throw new AssertionError("Decorator metrics/security sai: " + metricsV2);
+                  }
+                  System.out.println("PASS: Cross-cutting concerns (Security, Metrics) cô lập trong Decorator ngoài lõi.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocCrossCuttingDecoratorDemo.java && java SocCrossCuttingDecoratorDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thử bọc `PureShippingFeeCalculator` với `callerRole = "ANONYMOUS"` để xác nhận `SecurityException` được ném ra và `V2_COUNTER:fee.denied` được ghi nhận trước khi chạm vào `delegate`.
+            2. Khi nâng cấp lên `MetricsV3`, chỉ cần sửa một lớp Decorator (hoặc interceptor/AOP aspect) duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một công ty cân nhắc tách mã nghiệp vụ, giao diện, dữ liệu và hạ tầng thành nhiều module riêng trong khi nhóm chỉ có bốn người và yêu cầu thay đổi liên tục; nhóm cần đánh giá tiêu chí ranh giới, hợp đồng và chi phí phối hợp trước khi tái cấu trúc."
+        resolve: "Với đội 4 người và yêu cầu biến động nhanh, ưu tiên giữ kiến trúc mô-đun logic trong một đơn vị triển khai (Modular Monolith với các package/module ranh giới rõ giữa UI, Domain, Data, Infra) thay vì tách thành nhiều repository hoặc microservice phân tán. Đặt hợp đồng interface ở những đường biên ổn định (như cổng hạ tầng ngoài) và tránh tạo quá nhiều lớp trung gian hình thức khi quy mô chưa cần."
+        knowledge: "Separation of Concerns là nguyên tắc tổ chức ranh giới logic, không bắt buộc đồng nghĩa với phân tách vật lý thành nhiều dịch vụ hoặc kho mã riêng. Kiến trúc phải cân bằng giữa lợi ích giảm liên kết và chi phí phối hợp, biên dịch, triển khai tương xứng với quy mô đội ngũ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          - **Nguyên nhân gốc:** Nhóm 4 người nhầm lẫn giữa "tách biệt mối quan tâm logic (Logical Separation of Concerns)" với "tách biệt triển khai vật lý (Physical/Microservice/Multi-repo Split)". Khi chia 4 phần UI, Domain, Data, Infra thành các service hoặc repo tách rời lúc yêu cầu còn thay đổi hàng ngày, mỗi tính năng nhỏ đòi hỏi sửa 4 nơi, phát hành đồng bộ phiên bản hợp đồng và xử lý lỗi mạng RPC không cần thiết.
+          - **Phản ví dụ kích hoạt sự cố:** Thêm 1 trường `deliveryNote` cho đơn hàng trên đội 4 người: nếu tách phân tán sớm, mất nhiều ngày sửa hợp đồng mạng, CI/CD 4 pipeline và tích hợp; trong khi **Modular Monolith** chỉ cần giữ ranh giới module logic sạch sẽ trong 1 lần build & deploy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After trong Java)
+
+          Lưu mã nguồn sau thành `SocModularMonolithTradeoffDemo.java`:
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          // BEFORE (Over-split cho đội 4 người): Tách vật lý/RPC giả lập giữa Domain và Data cho mọi thao tác nội bộ
+          // => Tốn chi phí serialize mạng, đồng bộ version hợp đồng, khó refactor khi nghiệp vụ biến động nhanh.
+
+          // AFTER (Modular Monolith với Logical Separation of Concerns):
+          // Ranh giới package/module rõ ràng trong 1 đơn vị triển khai duy nhất:
+          // - Module Domain/Application: thuần túy quy tắc và Port hướng I/O
+          // - Module Infrastructure: triển khai Port
+          // - Module UI/API: Adapter đầu vào
+          record OrderNoteCommand(String orderId, long amount, String deliveryNote) {}
+
+          // Port đặt ở ranh giới hạ tầng ngoài (DB), không tạo interface thừa cho logic nội bộ ổn định
+          interface MonolithOrderRepository {
+              void save(OrderNoteCommand order);
+              OrderNoteCommand findById(String orderId);
+          }
+
+          class MonolithOrderService {
+              private final MonolithOrderRepository repo;
+
+              MonolithOrderService(MonolithOrderRepository repo) { this.repo = repo; }
+
+              public OrderNoteCommand createOrder(OrderNoteCommand cmd) {
+                  if (cmd.amount() <= 0) throw new IllegalArgumentException("Số tiền phải > 0");
+                  repo.save(cmd);
+                  return cmd;
+              }
+          }
+
+          class InProcessSqlOrderRepository implements MonolithOrderRepository {
+              private final Map<String, OrderNoteCommand> table = new HashMap<>();
+              @Override public void save(OrderNoteCommand order) { table.put(order.orderId(), order); }
+              @Override public OrderNoteCommand findById(String orderId) { return table.get(orderId); }
+          }
+
+          class MonolithRestBoundary {
+              private final MonolithOrderService orderService;
+              MonolithRestBoundary(MonolithOrderService orderService) { this.orderService = orderService; }
+
+              public String postOrder(String orderId, long amount, String note) {
+                  OrderNoteCommand saved = orderService.createOrder(new OrderNoteCommand(orderId, amount, note));
+                  return "201:" + saved.orderId() + ":" + saved.deliveryNote();
+              }
+          }
+
+          public class SocModularMonolithTradeoffDemo {
+              public static void main(String[] args) {
+                  // 1 Composition Root lắp ghép in-process: 0 độ trễ mạng RPC, 1 lần biên dịch & deploy,
+                  // nhưng vẫn tách rạch ròi UI -> Application/Domain -> Repository Port -> Infra!
+                  InProcessSqlOrderRepository repo = new InProcessSqlOrderRepository();
+                  MonolithOrderService service = new MonolithOrderService(repo);
+                  MonolithRestBoundary controller = new MonolithRestBoundary(service);
+
+                  String res = controller.postOrder("ORD-77", 150_000, "Giao giờ hành chính");
+                  if (!"201:ORD-77:Giao giờ hành chính".equals(res) || repo.findById("ORD-77") == null) {
+                      throw new AssertionError("Modular Monolith xử lý sai: " + res);
+                  }
+                  System.out.println("PASS: Modular Monolith giữ ranh giới SoC sạch với chi phí phối hợp thấp.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Lệnh biên dịch & chạy:**
+            ```bash
+            javac SocModularMonolithTradeoffDemo.java && java SocModularMonolithTradeoffDemo
+            ```
+          - **Case biên nên tự thử:**
+            1. Thiết lập quy tắc kiến trúc (ví dụ bằng ArchUnit hoặc Spring Modulith) kiểm tra ranh giới giữa các package trong Modular Monolith để ngăn UI gọi thẳng vào Infrastructure khi quy mô đội tăng dần.
+            2. Xác định ngưỡng tách vật lý: chỉ cân nhắc tách dịch vụ riêng khi một phân hệ thực sự cần chu kỳ mở rộng tải (scaling), độc lập triển khai hoặc đội ngũ lớn hơn (multi-team) — khi đó ranh giới `Port` sẵn có trong Modular Monolith giúp tách ra rất ít ma sát.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,740 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình hàm, Binding và Binder"
+    questions:
+      - index: 0
+        question: "Trong Spring Cloud Stream, bean `Supplier<OrderEvent>` thường đóng vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát event qua output binding, không cần input binding"
+            explanation: "Đúng vì `Supplier<T>` chỉ sản sinh dữ liệu (theo định kỳ poller hoặc qua luồng reactive `Flux`), nên Spring Cloud Stream chỉ tạo output binding mà không tạo input binding."
+          - id: B
+            answer: "Nhận sự kiện từ hai input binding rồi tổng hợp kết quả"
+            explanation: "Sai vì `Supplier` không nhận tham số đầu vào; việc nhận hai đầu vào để tổng hợp thường dùng `BiFunction` hoặc kiểu kết hợp nhiều đầu vào trong Kafka Streams."
+          - id: C
+            answer: "Nhận sự kiện qua input binding và không phát kết quả"
+            explanation: "Sai vì nhận sự kiện đầu vào mà không phát kết quả ra output là vai trò của `Consumer<T>`, không phải `Supplier<T>`."
+          - id: D
+            answer: "Biến đổi sự kiện input thành sự kiện ở output binding"
+            explanation: "Sai vì biến đổi dữ liệu từ input binding sang output binding là vai trò của `Function<T, R>`."
+        correctAnswerId: A
+      - index: 1
+        question: "Bean `Function<OrderEvent, InvoiceEvent>` thường được nối vào luồng sự kiện ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát message vào output binding mà không có input"
+            explanation: "Sai vì không có đầu vào mà chỉ phát message ra output binding là mô hình của `Supplier`, không phải `Function`."
+          - id: B
+            answer: "Đọc message từ input binding rồi kết thúc không phát đi"
+            explanation: "Sai vì chỉ nhận và kết thúc mà không trả về kết quả là đặc điểm của `Consumer`, còn `Function` có kiểu trả về nối tới output binding."
+          - id: C
+            answer: "Nhận input rồi trả kết quả qua output binding"
+            explanation: "Đúng vì `Function<OrderEvent, InvoiceEvent>` ánh xạ đầu vào vào input binding (ví dụ `...-in-0`) và đẩy giá trị trả về ra output binding (`...-out-0`)."
+          - id: D
+            answer: "Đăng ký binding động mà không thực hiện biến đổi dữ liệu"
+            explanation: "Sai vì `Function` là thành phần xử lý/biến đổi sự kiện trong luồng, không phải API đăng ký binding động như `StreamBridge`."
+        correctAnswerId: C
+      - index: 2
+        question: "Với `Consumer<PaymentEvent>`, mô tả nào đúng về binding của hàm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận message từ input binding, không có output binding"
+            explanation: "Đúng vì `Consumer<T>` nhận một đối số đầu vào và trả về `void`, do đó Spring Cloud Stream chỉ tạo input binding tương ứng."
+          - id: B
+            answer: "Nhận và trả message qua một input và một output binding"
+            explanation: "Sai vì có cả input binding và output binding là cấu hình mặc định của `Function<T, R>`, không phải `Consumer<T>`."
+          - id: C
+            answer: "Định nghĩa hai output binding cho mỗi message được nhận"
+            explanation: "Sai vì `Consumer<T>` không trả về kết quả nên không tự tạo bất kỳ output binding nào."
+          - id: D
+            answer: "Phát message vào output binding, không cần input binding"
+            explanation: "Sai vì chỉ có output binding mà không có input binding là hành vi của `Supplier<T>`."
+        correctAnswerId: A
+      - index: 3
+        question: "Một bean `Function` tên `normalize` có một input; tên input binding mặc định là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`input-normalize-0` là tên input binding theo quy ước"
+            explanation: "Sai vì quy ước của Spring Cloud Stream đặt tên hàm lên trước (`<functionName>-in-<index>`), không đặt `input-` ở đầu."
+          - id: B
+            answer: "`normalize-out-0` là tên input binding theo quy ước"
+            explanation: "Sai vì hậu tố `-out-0` dành cho output binding đầu tiên của hàm `normalize`, không phải input binding."
+          - id: C
+            answer: "`normalize-in-1` là tên input binding theo quy ước"
+            explanation: "Sai vì chỉ số binding bắt đầu từ `0`, do đó input đầu tiên mang chỉ số `0` chứ không phải `1`."
+          - id: D
+            answer: "`normalize-in-0` là tên input binding theo quy ước"
+            explanation: "Đúng vì theo quy ước đặt tên functional binding `<tên-bean>-in-<chỉ-số>`, input đầu tiên của bean `normalize` là `normalize-in-0`."
+        correctAnswerId: D
+      - index: 4
+        question: "Bean `Supplier` tên `invoiceSource` có một output; binding mặc định tên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`invoiceSource-in-0` là output binding của supplier"
+            explanation: "Sai vì `-in-0` biểu thị input binding trong khi `Supplier` chỉ sinh dữ liệu ra output."
+          - id: B
+            answer: "`invoiceSource-out-0` là output binding của supplier"
+            explanation: "Đúng vì theo quy ước `<tên-bean>-out-<chỉ-số>`, output đầu tiên của supplier `invoiceSource` có tên mặc định là `invoiceSource-out-0`."
+          - id: C
+            answer: "`invoiceSource-out-1` là output binding của supplier"
+            explanation: "Sai vì chỉ số output binding đầu tiên được đánh số từ `0`, không phải `1`."
+          - id: D
+            answer: "`output-invoiceSource-0` là output binding của supplier"
+            explanation: "Sai vì cấu trúc đúng đặt tên bean ở đầu (`invoiceSource-out-0`), không đặt `output-` ở đầu."
+        correctAnswerId: B
+      - index: 5
+        question: "Ứng dụng có nhiều functional bean và muốn chọn `processOrder` để binding; dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.cloud.function.definition=processOrder` chọn hàm"
+            explanation: "Đúng vì khi có nhiều bean `Supplier`/`Function`/`Consumer` trong context, `spring.cloud.function.definition` chỉ định rõ hàm (hoặc chuỗi hàm) được kích hoạt binding."
+          - id: B
+            answer: "`spring.cloud.stream.bindings.group=processOrder` chọn hàm"
+            explanation: "Sai vì thuộc tính `group` khai báo consumer group trên từng binding cụ thể, không chọn bean hàm từ Spring Cloud Function."
+          - id: C
+            answer: "`spring.cloud.stream.poller.fixedDelay=processOrder` chọn hàm"
+            explanation: "Sai vì `fixedDelay` nhận giá trị thời gian (miligiây) cho bộ lập lịch poller của `Supplier`, không chọn tên hàm."
+          - id: D
+            answer: "`spring.cloud.stream.defaultBinder=processOrder` chọn hàm"
+            explanation: "Sai vì `defaultBinder` chọn tên binder mặc định (như `kafka` hoặc `rabbit`), không chọn functional bean."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi đặt `spring.cloud.function.definition=normalize|enrich`, pipeline chạy theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một hàm dùng để tạo binding, hàm kia chỉ kiểm lỗi"
+            explanation: "Sai vì toán tử `|` thực hiện function composition (nối tiếp hai hàm), không tách vai trò tạo binding và kiểm lỗi."
+          - id: B
+            answer: "Kết quả `enrich` trở thành input của `normalize`"
+            explanation: "Sai vì thứ tự thực thi đi từ trái sang phải theo khai báo `normalize|enrich`, không phải từ phải sang trái."
+          - id: C
+            answer: "Kết quả `normalize` trở thành input của `enrich`"
+            explanation: "Đúng vì cú pháp compose `normalize|enrich` nối đầu ra của `normalize` trực tiếp vào đầu vào của `enrich` trong bộ nhớ với binding dạng `normalizeenrich-in-0` và `normalizeenrich-out-0`."
+          - id: D
+            answer: "Hai hàm chạy độc lập trên hai bản sao của message"
+            explanation: "Sai vì phân tách nhiều hàm chạy độc lập dùng dấu chấm phẩy (`;`), còn dấu gạch đứng (`|`) nối thành một chuỗi xử lý tuần tự."
+        correctAnswerId: C
+      - index: 7
+        question: "Muốn phát message ra output binding từ logic không nằm trong `Supplier`, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`StreamBridge.send` gửi payload đến output binding"
+            explanation: "Đúng vì `StreamBridge.send(bindingName, data)` cho phép gửi message chủ động tới một destination/binding từ controller, service hoặc listener bất kỳ."
+          - id: B
+            answer: "`InputDestination.send` gửi payload khi chạy production"
+            explanation: "Sai vì `InputDestination` thuộc Test Binder chỉ dùng trong kiểm thử tích hợp cục bộ, không dùng để gửi sự kiện ở production."
+          - id: C
+            answer: "`OutputDestination.receive` gửi payload khi chạy production"
+            explanation: "Sai vì `OutputDestination` cũng là tiện ích của Test Binder dùng để đọc và kiểm tra message đầu ra trong test, không dùng để phát dữ liệu ở production."
+          - id: D
+            answer: "`BindingService.unbind` gửi payload đến output binding"
+            explanation: "Sai vì `BindingService.unbind` dùng để ngắt/dừng kết nối binding chứ không gửi message."
+        correctAnswerId: A
+      - index: 8
+        question: "Ứng dụng có cả Kafka và Rabbit binder; thuộc tính nào chọn binder cho một binding?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`spring.cloud.stream.bindings.<name>.destination` chọn binder"
+            explanation: "Sai vì `destination` chỉ định tên topic hoặc exchange đích trên broker chứ không chọn loại binder."
+          - id: B
+            answer: "`spring.cloud.stream.bindings.<name>.contentType` chọn binder"
+            explanation: "Sai vì `contentType` cấu hình định dạng tuần tự hóa dữ liệu (như `application/json`), không chọn binder."
+          - id: C
+            answer: "`spring.cloud.stream.bindings.<name>.group` chọn binder"
+            explanation: "Sai vì `group` đặt tên consumer group để chia tải và lưu tiến độ đọc trên broker, không chọn binder."
+          - id: D
+            answer: "`spring.cloud.stream.bindings.<name>.binder` chọn binder"
+            explanation: "Đúng vì khi có nhiều binder trên classpath hoặc nhiều cấu hình binder, thuộc tính `.binder` trên từng binding chỉ định rõ binder sẽ sử dụng."
+        correctAnswerId: D
+      - index: 9
+        question: "Muốn binding `orders-in-0` đọc destination `orders.events`, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`...bindings.orders-in-0.contentType=orders.events`"
+            explanation: "Sai vì `contentType` phải là một MIME type hợp lệ (như `application/json`), không phải tên topic hoặc exchange."
+          - id: B
+            answer: "`...bindings.orders-in-0.destination=orders.events`"
+            explanation: "Đúng vì thuộc tính `destination` ánh xạ tên binding logic (`orders-in-0`) vào tên topic/exchange vật lý (`orders.events`) trên broker."
+          - id: C
+            answer: "`...bindings.orders-in-0.group=orders.events`"
+            explanation: "Sai vì `group` thiết lập tên consumer group chứ không trỏ tới tên topic/destination cần đọc."
+          - id: D
+            answer: "`...bindings.orders-in-0.binder=orders.events`"
+            explanation: "Sai vì `binder` dùng để chỉ định tên cấu hình binder (như `kafka`, `rabbit`), không phải destination."
+        correctAnswerId: B
+      - index: 10
+        question: "Khi đổi binder từ Kafka sang Pulsar, nhóm việc kiểm tra nào vẫn cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm ordering, retry và schema theo đặc tính broker mới"
+            explanation: "Đúng vì binder trừu tượng hóa mô hình lập trình, nhưng ngữ nghĩa phân vùng, chế độ subscription, cơ chế retry/DLQ và tích hợp schema của Pulsar khác với Kafka."
+          - id: B
+            answer: "Giữ nguyên hành vi offset/ack do binder trừu tượng hóa"
+            explanation: "Sai vì cách quản lý vị trí đọc (offset commit của Kafka so với cursor/ack từng message của Pulsar) có sự khác biệt quan trọng cần rà soát."
+          - id: C
+            answer: "Thay `Function` bằng `CommandLineRunner` để dùng Pulsar"
+            explanation: "Sai vì Pulsar binder vẫn hỗ trợ mô hình functional `Supplier`/`Function`/`Consumer` của Spring Cloud Stream."
+          - id: D
+            answer: "Đổi group thành tên topic để giữ lại Kafka offset cũ"
+            explanation: "Sai vì đổi tên consumer group không thể di trú hay kế thừa offset đã lưu từ cụm Kafka sang cụm Pulsar."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Consumer Group, Partition và Thứ tự"
+    questions:
+      - index: 0
+        question: "Với Kafka binder, cấu hình `.group=payments` cho consumer nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn partition key `payments` cho message đầu ra"
+            explanation: "Sai vì `.group` áp dụng cho consumer binding để định danh consumer group, không phải partition key của producer."
+          - id: B
+            answer: "Chọn Kafka cluster `payments` cho outbound binding"
+            explanation: "Sai vì thông tin kết nối Kafka cluster được cấu hình ở binder hoặc `spring.kafka`, không qua `.group`."
+          - id: C
+            answer: "Đặt consumer vào nhóm `payments` để chia partition"
+            explanation: "Đúng vì cấu hình `.group=payments` gán consumer vào cùng nhóm `payments` để Kafka phân chia các partition cho các instance trong nhóm và lưu offset chung."
+          - id: D
+            answer: "Đổi tên topic thành `payments` trước khi producer gửi"
+            explanation: "Sai vì tên topic được cấu hình bởi `.destination`, còn `.group` không thay đổi tên topic."
+        correctAnswerId: C
+      - index: 1
+        question: "Hai ứng dụng dùng group Kafka khác nhau nhưng cùng đọc một topic; hành vi nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ group được tạo đầu tiên nhận message từ topic"
+            explanation: "Sai vì Kafka hỗ trợ mô hình publish-subscribe theo nhiều consumer group; mọi group đều nhận đủ dữ liệu của topic."
+          - id: B
+            answer: "Group mới đọc tiếp offset vừa commit của group cũ"
+            explanation: "Sai vì mỗi consumer group lưu trữ offset độc lập cho riêng mình, không kế thừa offset commit của group khác."
+          - id: C
+            answer: "Hai group chia cùng một offset không thể tách riêng"
+            explanation: "Sai vì Kafka theo dõi tiến độ đọc theo từng cặp (group, topic-partition), nên các group luôn tách biệt."
+          - id: D
+            answer: "Mỗi group có tiến độ tiêu thụ độc lập với group kia"
+            explanation: "Đúng vì mỗi consumer group nhận bản sao toàn bộ message từ topic và tự quản lý offset commit riêng."
+        correctAnswerId: D
+      - index: 2
+        question: "Nhiều instance thuộc cùng một Kafka consumer group thường chia message thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi instance nhận bản sao từng record của cùng partition"
+            explanation: "Sai vì trong cùng một consumer group, mỗi partition chỉ được gán cho tối đa một consumer tại một thời điểm."
+          - id: B
+            answer: "Mỗi instance tự tạo topic mới cho cùng một destination"
+            explanation: "Sai vì các instance đọc từ cùng các partition của topic đã cấu hình chứ không tạo topic mới cho mỗi instance."
+          - id: C
+            answer: "Các consumer độc lập cùng commit chung một offset topic"
+            explanation: "Sai vì các consumer trong cùng nhóm chia nhau các partition riêng biệt và commit offset cho các partition mà mình đảm nhận."
+          - id: D
+            answer: "Các partition được phân cho consumer trong cùng group"
+            explanation: "Đúng vì Kafka chia đều các partition của topic cho những consumer đang hoạt động trong cùng group để xử lý song song."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong RabbitMQ binder, các instance cùng named consumer group thường nhận message thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cùng cạnh tranh lấy message từ queue gắn với group"
+            explanation: "Đúng vì RabbitMQ binder tạo một durable queue theo cặp `<destination>.<group>` gắn với exchange, để các instance cùng group chia sẻ tải theo mô hình competing consumers."
+          - id: B
+            answer: "Mỗi instance đọc cùng Kafka partition theo offset riêng"
+            explanation: "Sai vì RabbitMQ không dùng khái niệm Kafka partition hay offset mà dùng queue và cơ chế ack/xóa message."
+          - id: C
+            answer: "Group được chuyển thành tên exchange không có queue"
+            explanation: "Sai vì destination tương ứng với exchange, còn named group giúp tạo queue bền vững gắn vào exchange đó."
+          - id: D
+            answer: "Mỗi instance giữ queue độc lập dù cùng group name"
+            explanation: "Sai vì queue độc lập (anonymous queue) chỉ xảy ra khi không cấu hình `group`; khi có cùng `group`, các instance đọc chung một queue."
+        correctAnswerId: A
+      - index: 4
+        question: "Topic Kafka có ba partition và năm consumer trong cùng một group; tối đa bao nhiêu consumer đọc partition đồng thời?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai consumer đọc partition, ba consumer tự tạo topic mới"
+            explanation: "Sai vì consumer không tự tạo topic mới khi dư instance, và cả ba partition đều được phân công cho các consumer."
+          - id: B
+            answer: "Ba consumer có partition, hai consumer không được gán"
+            explanation: "Đúng vì mỗi partition chỉ được gán cho một consumer trong cùng group; khi có 3 partition và 5 consumer, chỉ 3 consumer nhận việc còn 2 consumer ở trạng thái chờ (idle)."
+          - id: C
+            answer: "Năm consumer mỗi người đọc một tập record cùng partition"
+            explanation: "Sai vì Kafka không chia lẻ record trong cùng một partition cho nhiều consumer thuộc cùng một group."
+          - id: D
+            answer: "Một consumer đọc cả topic; bốn consumer chỉ làm standby"
+            explanation: "Sai vì Kafka phân tán cả 3 partition cho tối đa 3 consumer khác nhau trong group để tăng song song chứ không dồn vào 1 consumer."
+        correctAnswerId: B
+      - index: 5
+        question: "Với partition count giữ nguyên, gửi các message có cùng key Kafka thường đem lại gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các message cùng key được phát tới các group độc lập"
+            explanation: "Sai vì mọi message đều đến tất cả các consumer group bất kể key giống hay khác nhau."
+          - id: B
+            answer: "Các message cùng key được định tuyến vào cùng partition"
+            explanation: "Đúng vì mặc định bộ phân vùng băm (hash) theo key; khi số lượng partition không đổi, các message có cùng key sẽ đi vào cùng một partition và giữ đúng thứ tự tương đối."
+          - id: C
+            answer: "Các message cùng key buộc phải ghi vào topic khác nhau"
+            explanation: "Sai vì key chỉ quyết định partition bên trong cùng một topic đích, không chuyển sang topic khác."
+          - id: D
+            answer: "Các message cùng key được chuyển thẳng sang DLQ mặc định"
+            explanation: "Sai vì DLQ chỉ dùng cho message xử lý lỗi vượt quá số lần retry, không liên quan đến việc đặt cùng key."
+        correctAnswerId: B
+      - index: 6
+        question: "Bảo đảm thứ tự record trong Kafka được áp dụng ở phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự được giữ chung giữa các group của cùng topic"
+            explanation: "Sai vì các consumer group chạy độc lập về tốc độ nên thứ tự tiêu thụ giữa hai group không được đồng bộ với nhau."
+          - id: B
+            answer: "Thứ tự được giữ chung giữa nhiều topic khác nhau"
+            explanation: "Sai vì Kafka không đảm bảo thứ tự toàn cục xuyên suốt nhiều topic khác nhau."
+          - id: C
+            answer: "Thứ tự được giữ trong phạm vi từng Kafka partition"
+            explanation: "Đúng vì Kafka chỉ đảm bảo thứ tự append-only và thứ tự đọc tuần tự bên trong phạm vi từng partition riêng lẻ."
+          - id: D
+            answer: "Thứ tự được giữ chung giữa các partition của topic"
+            explanation: "Sai vì các partition của cùng một topic được ghi và đọc độc lập nên không bảo đảm thứ tự tổng thể giữa các partition."
+        correctAnswerId: C
+      - index: 7
+        question: "Muốn chọn partition theo thuộc tính `customerId` của message đầu ra, cấu hình nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Binding `contentType` trích key để partition"
+            explanation: "Sai vì `contentType` xác định định dạng dữ liệu tuần tự hóa, không trích xuất khóa phân vùng."
+          - id: B
+            answer: "Consumer `maxAttempts` trích key để partition"
+            explanation: "Sai vì `maxAttempts` cấu hình số lần retry phía consumer, không liên quan đến phân vùng đầu ra của producer."
+          - id: C
+            answer: "Producer `partitionKeyExpression` trích key để partition"
+            explanation: "Đúng vì thuộc tính `spring.cloud.stream.bindings.<name>.producer.partitionKeyExpression` dùng SpEL (ví dụ `payload.customerId`) để trích xuất khóa chọn partition khi gửi."
+          - id: D
+            answer: "Consumer `concurrency` trích key để partition"
+            explanation: "Sai vì `concurrency` thiết lập số luồng consumer xử lý song song phía đọc, không phải cấu hình chọn partition khi phát message."
+        correctAnswerId: C
+
+  - groupID: 3
+    groupName: "Message, Payload và Schema Registry"
+    questions:
+      - index: 0
+        question: "Một hàm xử lý `Message<OrderEvent>` có thể đọc dữ liệu và metadata qua đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`headers` chứa dữ liệu và `payload` chứa metadata"
+            explanation: "Sai vì vai trò bị đảo ngược: trong `org.springframework.messaging.Message<T>`, `payload` mới chứa thân dữ liệu còn `headers` chứa metadata."
+          - id: B
+            answer: "`destination` chứa dữ liệu và `group` chứa metadata"
+            explanation: "Sai vì `destination` và `group` là thuộc tính cấu hình binding trong YAML/properties, không phải trường truy cập trên đối tượng `Message`."
+          - id: C
+            answer: "`binder` chứa dữ liệu và `poller` chứa metadata"
+            explanation: "Sai vì `binder` và `poller` là khái niệm cấu hình vận hành của Spring Cloud Stream, không phải thuộc tính của `Message<T>`."
+          - id: D
+            answer: "`payload` chứa dữ liệu và `headers` chứa metadata"
+            explanation: "Đúng vì `Message<OrderEvent>` cung cấp `getPayload()` trả về `OrderEvent` và `getHeaders()` chứa các metadata như contentType, partition key hay correlation ID."
+        correctAnswerId: D
+      - index: 1
+        question: "Muốn hỗ trợ chuyển đổi payload JSON tới kiểu Java đã khai báo, setting nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`binder=application/json` hướng dẫn message converter"
+            explanation: "Sai vì thuộc tính `binder` chỉ nhận tên cấu hình binder (như `kafka`, `rabbit`), không nhận MIME type."
+          - id: B
+            answer: "`partitioned=application/json` hướng dẫn message converter"
+            explanation: "Sai vì `partitioned` là giá trị boolean cho biết binding có sử dụng cơ chế phân vùng hay không."
+          - id: C
+            answer: "`group=application/json` hướng dẫn message converter"
+            explanation: "Sai vì `group` đặt tên consumer group chứ không quy định định dạng chuyển đổi payload."
+          - id: D
+            answer: "`contentType=application/json` giúp chuyển đổi payload"
+            explanation: "Đúng vì cấu hình `spring.cloud.stream.bindings.<name>.contentType=application/json` (cũng là giá trị mặc định phổ biến) giúp MessageConverter ánh xạ JSON với đối tượng Java."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi dùng Avro với Schema Registry, giá trị vận hành chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quản lý session HTTP và header ủy quyền người dùng"
+            explanation: "Sai vì Schema Registry không xử lý phiên đăng nhập HTTP hay phân quyền người dùng."
+          - id: B
+            answer: "Quản lý offset consumer và gán partition theo user"
+            explanation: "Sai vì quản lý offset và phân phối partition là nhiệm vụ của Kafka broker và group coordinator, không phải Schema Registry."
+          - id: C
+            answer: "Quản lý phiên bản schema và kiểm tương thích dữ liệu"
+            explanation: "Đúng vì Schema Registry lưu trữ tập trung các phiên bản Avro schema theo subject, gắn schema ID gọn nhẹ vào message và chặn thay đổi phá vỡ tương thích."
+          - id: D
+            answer: "Quản lý lịch retry và số record trong dead-letter queue"
+            explanation: "Sai vì cấu hình retry và DLQ thuộc về consumer binder, không phải chức năng của Schema Registry."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi thêm field vào Avro record, cách nào giảm nguy cơ làm hỏng consumer cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi kiểu field đang dùng mà không tăng schema version"
+            explanation: "Sai vì thay đổi kiểu dữ liệu của field hiện có thường là thay đổi không tương thích, khiến consumer cũ deserialization thất bại."
+          - id: B
+            answer: "Xóa field cũ để reader dùng schema mới ít cột hơn"
+            explanation: "Sai vì xóa field bắt buộc đang được consumer cũ kỳ vọng có thể làm vỡ tương thích ngược (backward compatibility)."
+          - id: C
+            answer: "Đổi toàn bộ tên field cũ sang tên viết tắt khi build"
+            explanation: "Sai vì đổi tên field mà không dùng alias phù hợp sẽ khiến schema mới không khớp dữ liệu cũ."
+          - id: D
+            answer: "Thêm field với default và kiểm tương thích schema"
+            explanation: "Đúng vì khai báo giá trị `default` cho field mới (hoặc kiểu union kèm `null` và default `null`) và kiểm tra quy tắc tương thích trên Schema Registry giúp reader cũ/mới đọc dữ liệu an toàn."
+        correctAnswerId: D
+
+  - groupID: 4
+    groupName: "Độ tin cậy, Retry, DLQ và Giao nhận"
+    questions:
+      - index: 0
+        question: "Với mô hình at-least-once, consumer phải chuẩn bị cho khả năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một event có thể được giao lại và xử lý nhiều lần"
+            explanation: "Đúng vì at-least-once đảm bảo không mất tin nhắn khi xảy ra lỗi mạng, rebalance hoặc crash trước khi commit offset/ack, đổi lại consumer có thể nhận lại event trùng."
+          - id: B
+            answer: "Mỗi event thất bại sẽ bị xóa ngay không cần retry"
+            explanation: "Sai vì xóa ngay khi lỗi thuộc mô hình at-most-once, có nguy cơ mất dữ liệu."
+          - id: C
+            answer: "Mỗi event được giữ trong memory cho tới khi app restart"
+            explanation: "Sai vì lưu trong bộ nhớ tới khi restart sẽ làm mất message khi tiến trình dừng đột ngột; độ bền của at-least-once dựa trên broker."
+          - id: D
+            answer: "Mỗi event được xử lý đúng một lần kể cả DB ngoài"
+            explanation: "Sai vì giao nhận ít nhất một lần (at-least-once) không đảm bảo chỉ xử lý đúng một lần nếu bản thân nghiệp vụ và DB ngoài chưa thiết kế idempotent."
+        correctAnswerId: A
+      - index: 1
+        question: "Nếu broker giao lại event tạo đơn hàng, cách nào giúp tránh ghi trùng nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số consumer instance để tránh retry của event"
+            explanation: "Sai vì tăng số consumer chỉ tăng khả năng xử lý song song chứ không loại bỏ việc broker giao lại event khi lỗi hoặc timeout."
+          - id: B
+            answer: "Ghi event ID đã xử lý để bỏ qua bản giao lại"
+            explanation: "Đúng vì lưu event ID (hoặc khóa nghiệp vụ duy nhất như orderId với ràng buộc unique trong cùng transaction DB) giúp thực thi xử lý lũy đẳng (idempotent) và bỏ qua bản trùng."
+          - id: C
+            answer: "Đổi group name mỗi lần consumer nhận cùng event"
+            explanation: "Sai vì đổi group name liên tục làm hệ thống đọc lại dữ liệu từ đầu và càng gây xử lý lặp lại nhiều hơn."
+          - id: D
+            answer: "Tăng `maxAttempts` để tránh áp dụng side effect trùng"
+            explanation: "Sai vì tăng `maxAttempts` chỉ cho phép thử lại nhiều lần hơn khi lỗi chứ không chống trùng lặp khi event đã ghi side effect trước đó."
+        correctAnswerId: B
+      - index: 2
+        question: "Với imperative consumer và lỗi tạm thời, property nào giới hạn số lần xử lý lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`consumer.concurrency` điều chỉnh số lượt thử xử lý"
+            explanation: "Sai vì `consumer.concurrency` quy định số luồng consumer chạy đồng thời trên một instance, không phải số lần retry."
+          - id: B
+            answer: "`consumer.maxAttempts` điều chỉnh số lượt thử xử lý"
+            explanation: "Đúng vì `spring.cloud.stream.bindings.<name>.consumer.maxAttempts` giới hạn tổng số lần thử xử lý (mặc định là 3: 1 lần đầu và 2 lần retry) cho một message gặp ngoại lệ."
+          - id: C
+            answer: "`consumer.partitioned` điều chỉnh số lượt thử xử lý"
+            explanation: "Sai vì `consumer.partitioned` khai báo dữ liệu đầu vào được phân vùng từ phía producer."
+          - id: D
+            answer: "`consumer.useNativeDecoding` điều chỉnh số lượt thử xử lý"
+            explanation: "Sai vì `consumer.useNativeDecoding` chỉ định sử dụng bộ giải mã gốc của binder (như Kafka Deserializer) thay cho MessageConverter của Spring."
+        correctAnswerId: B
+      - index: 3
+        question: "Vì sao nên thêm backoff giữa các lần retry khi hệ thống downstream đang quá tải?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển các message lỗi sang topic mới theo từng lần gọi"
+            explanation: "Sai vì backoff chỉ điều chỉnh khoảng thời gian chờ giữa các lần thử lại chứ không chuyển message sang topic mới."
+          - id: B
+            answer: "Thay đổi schema của payload để lần retry tiếp thành công"
+            explanation: "Sai vì thời gian chờ backoff không làm thay đổi nội dung hay schema của payload."
+          - id: C
+            answer: "Tăng số lượng partition của topic ngay khi retry"
+            explanation: "Sai vì retry backoff ở consumer không thay đổi cấu trúc số lượng partition trên broker."
+          - id: D
+            answer: "Giảm việc gọi dồn dập vào phụ thuộc đang gặp lỗi"
+            explanation: "Đúng vì giãn cách thời gian chờ giữa các lần retry (nhất là exponential backoff kèm jitter) giúp downstream có thời gian phục hồi thay vì bị nghẽn thêm bởi bão retry."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi một message lỗi dữ liệu liên tục khiến consumer kẹt, DLQ có ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ record lỗi để sửa payload ngay trước lần retry"
+            explanation: "Sai vì DLQ nhận record sau khi đã hết lượt retry để tách khỏi luồng chính, không phải bộ đệm sửa tự động trước khi retry."
+          - id: B
+            answer: "Tách record lỗi sang DLQ để xử lý bản ghi khác"
+            explanation: "Đúng vì đẩy poison message sang Dead-Letter Queue (DLQ) giúp consumer tiếp tục commit tiến độ và xử lý các message hợp lệ tiếp theo mà không bị kẹt mãi tại một bản ghi hỏng."
+          - id: C
+            answer: "Tự chỉnh payload lỗi thành schema tương thích hơn"
+            explanation: "Sai vì DLQ chỉ lưu giữ bản ghi lỗi để đội vận hành kiểm tra và xử lý sau, không tự sửa đổi payload."
+          - id: D
+            answer: "Tự tăng offset của các group chưa nhận message lỗi"
+            explanation: "Sai vì mỗi consumer group quản lý offset độc lập; DLQ của một consumer group không thay đổi offset của các group khác."
+        correctAnswerId: B
+      - index: 5
+        question: "Kafka binder có consumer group cấu hình sẵn; muốn đưa record lỗi sang DLQ, option nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`autoBindDlq=true` trong cấu hình consumer Kafka binder"
+            explanation: "Sai vì `autoBindDlq` là tên thuộc tính của RabbitMQ binder (`spring.cloud.stream.rabbit.bindings.<name>.consumer.autoBindDlq`), không phải Kafka binder."
+          - id: B
+            answer: "`partitionKeyExpression=true` trong cấu hình consumer"
+            explanation: "Sai vì `partitionKeyExpression` là biểu thức SpEL dùng cho producer phân vùng message, không nhận boolean kích hoạt DLQ."
+          - id: C
+            answer: "`enableDlq=true` trong cấu hình consumer Kafka binder"
+            explanation: "Đúng vì trong Kafka binder, thuộc tính `spring.cloud.stream.kafka.bindings.<name>.consumer.enableDlq=true` kích hoạt chuyển các message lỗi sau khi hết retry sang DLQ topic."
+          - id: D
+            answer: "`useNativeDecoding=true` trong cấu hình consumer"
+            explanation: "Sai vì `useNativeDecoding` điều khiển cách deserialize message của Kafka client, không kích hoạt DLQ."
+        correctAnswerId: C
+      - index: 6
+        question: "Với RabbitMQ binder và named group, cờ nào dùng để tự khai báo dead-letter queue?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`partitionCount=true` trong cấu hình Rabbit consumer"
+            explanation: "Sai vì `partitionCount` nhận số nguyên chỉ số lượng partition, không bật dead-letter queue."
+          - id: B
+            answer: "`autoBindDlq=true` trong cấu hình Rabbit consumer"
+            explanation: "Đúng vì RabbitMQ binder dùng `spring.cloud.stream.rabbit.bindings.<name>.consumer.autoBindDlq=true` để tự động khai báo và gắn kết DLQ/DLX cho queue của named group."
+          - id: C
+            answer: "`useNativeEncoding=true` trong cấu hình Rabbit consumer"
+            explanation: "Sai vì `useNativeEncoding` là thuộc tính phía producer liên quan đến mã hóa dữ liệu trước khi gửi, không khai báo DLQ."
+          - id: D
+            answer: "`enableDlq=true` trong cấu hình Rabbit consumer"
+            explanation: "Sai vì `enableDlq` là tên thuộc tính thuộc Kafka binder, còn RabbitMQ binder sử dụng `autoBindDlq`."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi lỗi deserialization xảy ra trước khi hàm `Consumer<T>` được gọi, nên kiểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bộ đếm lỗi nghiệp vụ trong Consumer sau khi xử lý payload"
+            explanation: "Sai vì quá trình giải mã thất bại xảy ra trước lúc điều phối vào hàm `Consumer<T>`, nên logic bên trong hàm chưa hề chạy."
+          - id: B
+            answer: "Nhánh catch trong thân hàm khi nó chưa được gọi"
+            explanation: "Sai vì khối `try/catch` nằm bên trong thân hàm `Consumer<T>` không bắt được ngoại lệ phát sinh ở tầng Deserializer/MessageConverter trước đó."
+          - id: C
+            answer: "Nhánh return của Supplier sau khi phát record lỗi"
+            explanation: "Sai vì `Supplier` nằm ở phía phát dữ liệu; khi consumer gặp lỗi deserialization, vấn đề nằm ở cấu hình nhận và error handler của consumer binder."
+          - id: D
+            answer: "Kiểm xử lý lỗi binder ở bước deserialization"
+            explanation: "Đúng vì cần kiểm tra error handler của binder (như `ErrorHandlingDeserializer`, `ListenerContainerCustomizer`, `dlq` hoặc channel lỗi) để tránh consumer lặp vô tận trên bản ghi hỏng."
+        correctAnswerId: D
+      - index: 8
+        question: "Nếu consumer xác nhận message trước khi ghi DB thành công, rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Record sẽ được broker phát lại cho nhóm khác tức thì"
+            explanation: "Sai vì việc xác nhận (commit offset/ack) chỉ đánh dấu tiến độ của chính group hiện tại và không kích hoạt phát lại cho nhóm khác."
+          - id: B
+            answer: "Record sẽ tự chuyển thành Kafka Streams state store"
+            explanation: "Sai vì commit offset hay ack sớm không biến record thành dữ liệu trong state store của Kafka Streams."
+          - id: C
+            answer: "Record có thể mất tác động nghiệp vụ nếu app crash"
+            explanation: "Đúng vì một khi đã xác nhận với broker rồi ứng dụng mới ghi DB mà gặp lỗi hoặc crash giữa chừng, broker sẽ không giao lại message nữa dẫn tới mất dữ liệu."
+          - id: D
+            answer: "Record làm tăng partition count trên broker khi retry"
+            explanation: "Sai vì hành vi ack của consumer không thể làm thay đổi số lượng partition trên broker."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "Kiểm thử Test Binder, Kafka Streams và Vận hành"
+    questions:
+      - index: 0
+        question: "Trong Spring Cloud Stream test binder, API nào thường được dùng để đưa message vào input?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`StreamBridge.receive` phát message tới input binding"
+            explanation: "Sai vì `StreamBridge` dùng để gửi dữ liệu ra output binding trong ứng dụng thực và không có phương thức `receive`."
+          - id: B
+            answer: "`BinderHealthIndicator.send` phát message tới input binding"
+            explanation: "Sai vì `BinderHealthIndicator` chỉ phục vụ kiểm tra sức khỏe (health check) của binder cho Spring Boot Actuator, không có API gửi message."
+          - id: C
+            answer: "`InputDestination.send` phát message tới input binding"
+            explanation: "Đúng vì `org.springframework.cloud.stream.binder.test.InputDestination` cung cấp phương thức `send(message, destination)` để đẩy message giả lập vào luồng test không cần broker thật."
+          - id: D
+            answer: "`OutputDestination.send` phát message tới input binding"
+            explanation: "Sai vì `OutputDestination` dùng để nhận (`receive`) và kiểm chứng message đi ra ở output binding, không dùng để bơm dữ liệu vào input."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong kiểm thử bằng test binder, API nào đọc message đã đi ra output binding?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`BindingService.receive` nhận message output"
+            explanation: "Sai vì `BindingService` là thành phần nội bộ quản lý vòng đời bind/unbind các kênh, không phải API đọc message trong test binder."
+          - id: B
+            answer: "`OutputDestination.receive` nhận message output"
+            explanation: "Đúng vì trong test binder, `OutputDestination.receive(timeout, bindingName)` thu thập các message được phát ra output binding để kiểm tra assertion."
+          - id: C
+            answer: "`InputDestination.receive` nhận message output"
+            explanation: "Sai vì `InputDestination` dùng để gửi (`send`) message vào đầu vào của pipeline kiểm thử."
+          - id: D
+            answer: "`StreamBridge.receive` nhận message output"
+            explanation: "Sai vì `StreamBridge` chỉ hỗ trợ `send` để đẩy sự kiện ra ngoài, không cung cấp hàm `receive`."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong Kafka Streams binder, kiểu nào biểu diễn luồng record theo sự kiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`KTable<K,V>` biểu diễn dãy record theo sự kiện"
+            explanation: "Sai vì `KTable<K,V>` biểu diễn trạng thái mới nhất (changelog table) theo từng key, nơi record mới cùng key sẽ ghi đè bản ghi cũ."
+          - id: B
+            answer: "`GlobalKTable<K,V>` biểu diễn dãy record theo sự kiện"
+            explanation: "Sai vì `GlobalKTable<K,V>` là bảng trạng thái được nhân bản toàn bộ partition tới mọi instance phục vụ tra cứu/join, không phải luồng sự kiện thuần túy."
+          - id: C
+            answer: "`KeyValueStore<K,V>` biểu diễn dãy record theo sự kiện"
+            explanation: "Sai vì `KeyValueStore<K,V>` là state store lưu trữ trạng thái cục bộ để đọc/ghi theo key."
+          - id: D
+            answer: "`KStream<K,V>` biểu diễn dãy record theo sự kiện"
+            explanation: "Đúng vì `KStream<K,V>` mô hình hóa một dòng sự kiện không giới hạn (unbounded event stream), trong đó mỗi record là một sự kiện độc lập."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong Kafka Streams, `KTable<K,V>` thường đại diện khái niệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trạng thái hiện tại theo key trong một bảng cập nhật"
+            explanation: "Đúng vì `KTable<K,V>` thể hiện một changelog stream nơi mỗi record được hiểu như một thao tác UPSERT hoặc DELETE (khi value là null) theo key."
+          - id: B
+            answer: "Snapshot độc lập của mỗi partition sau một lượt poll"
+            explanation: "Sai vì `KTable` duy trì trạng thái cập nhật liên tục theo key chứ không chỉ là một snapshot tạm sau mỗi lượt poll."
+          - id: C
+            answer: "Một changelog topic làm nhiệm vụ thay consumer group"
+            explanation: "Sai vì changelog topic dùng để sao lưu trạng thái state store, còn `KTable` không thay thế cơ chế consumer group của Kafka."
+          - id: D
+            answer: "Chuỗi sự kiện độc lập theo timestamp producer"
+            explanation: "Sai vì chuỗi các sự kiện độc lập nối tiếp nhau (insert-only) là khái niệm của `KStream`, không phải `KTable`."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi aggregate event theo key qua Kafka Streams, state store giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi state record thành schema mới để tránh repartition"
+            explanation: "Sai vì state store không chuyển đổi schema và cũng không loại bỏ nhu cầu repartition khi key bị thay đổi trước bước aggregate."
+          - id: B
+            answer: "Lưu trạng thái tích lũy để tính toán qua nhiều record"
+            explanation: "Đúng vì state store (thường chạy trên RocksDB cục bộ hoặc in-memory) giữ kết quả tổng hợp trung gian theo từng key hoặc cửa sổ thời gian để cập nhật khi có record mới."
+          - id: C
+            answer: "Giữ bản sao source topic theo offset của từng consumer"
+            explanation: "Sai vì state store chỉ lưu trạng thái tính toán của toán tử (như count, sum, join), không lưu bản sao toàn bộ source topic."
+          - id: D
+            answer: "Lưu key group để thay thế Kafka offset commit"
+            explanation: "Sai vì tiến độ đọc source topic vẫn dựa vào cơ chế commit offset của Kafka consumer trong Streams task."
+        correctAnswerId: B
+      - index: 5
+        question: "Kafka Streams dùng changelog topic cho state store nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khôi phục state store sau rebalance hoặc khi instance restart"
+            explanation: "Đúng vì changelog topic trên Kafka lưu mọi thay đổi của state store cục bộ; nếu instance hỏng hoặc task chuyển sang node khác sau rebalance, Streams dựng lại state từ changelog."
+          - id: B
+            answer: "Ghi event nguồn để thay thế source topic khi task khởi động"
+            explanation: "Sai vì source topic vẫn cung cấp luồng sự kiện đầu vào; changelog topic chỉ dùng để sao lưu và phục hồi trạng thái tính toán của state store."
+          - id: C
+            answer: "Ghi offset để thay thế consumer group coordinator của Kafka"
+            explanation: "Sai vì Kafka group coordinator và `__consumer_offsets` vẫn quản lý thông tin consumer group như chuẩn Kafka."
+          - id: D
+            answer: "Phát output record ra nhiều topic bất kể partition key"
+            explanation: "Sai vì changelog topic là topic nội bộ dùng cho độ bền trạng thái của state store, không phải cơ chế định tuyến output."
+        correctAnswerId: A
+      - index: 6
+        question: "Một consumer group tăng lag và DLQ cũng tăng; thông tin nào nên kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So lag với throughput, lỗi, retry và tốc độ event vào"
+            explanation: "Đúng vì đối chiếu consumer lag với tốc độ đầu vào, thông lượng xử lý, ngoại lệ đang xảy ra và số lần retry giúp xác định nguyên nhân do tắc nghẽn downstream, lỗi dữ liệu hay thiếu concurrency."
+          - id: B
+            answer: "Thời gian build image của consumer trong pipeline CI"
+            explanation: "Sai vì thời gian build trong CI là thông số quá trình đóng gói, không giải thích tình trạng nghẽn xử lý hay tăng DLQ khi chạy."
+          - id: C
+            answer: "Số lượng bean Spring đăng ký trong ApplicationContext"
+            explanation: "Sai vì tổng số bean trong ApplicationContext không phản ánh tốc độ tiêu thụ hay nguyên nhân lỗi trên từng message."
+          - id: D
+            answer: "Dung lượng tệp thực thi của broker khi triển khai"
+            explanation: "Sai vì kích thước file cài đặt của broker không liên quan đến consumer lag hoặc tỉ lệ message rơi vào DLQ."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi Kafka Streams dùng exactly-once cho Kafka I/O, điều nào cần lưu ý với DB ngoài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Commit offset Kafka là bằng chứng DB ngoài đã commit xong"
+            explanation: "Sai vì giao dịch EOS của Kafka không kiểm soát được trạng thái commit của một cơ sở dữ liệu bên ngoài."
+          - id: B
+            answer: "Giao dịch Kafka cũng commit DB ngoài trong cùng transaction"
+            explanation: "Sai vì exactly-once semantics (EOS) của Kafka chỉ giới hạn bên trong ranh giới cụm Kafka (read-process-write giữa các Kafka topic)."
+          - id: C
+            answer: "Giao dịch Kafka không tự bao phủ commit trong DB ngoài"
+            explanation: "Đúng vì EOS của Kafka Streams chỉ bảo đảm atomic giữa tiêu thụ topic nguồn, cập nhật state store/changelog và ghi topic đích; tương tác DB ngoài vẫn cần xử lý idempotent hoặc outbox."
+          - id: D
+            answer: "Producer idempotence đủ để ngăn side effect trùng trong DB"
+            explanation: "Sai vì idempotent producer chỉ chống ghi trùng bản ghi vào Kafka broker, không ngăn tác động trùng lặp khi gọi sang DB bên ngoài lúc task xử lý lại."
+        correctAnswerId: C

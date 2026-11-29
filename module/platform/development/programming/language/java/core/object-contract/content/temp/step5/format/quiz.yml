@@ -1,0 +1,927 @@
+quiz:
+  - groupID: 1
+    groupName: "Hợp đồng equals và các quy tắc so sánh bằng nhau"
+    questions:
+      - index: 0
+        question: "Điều kiện phản xạ của equals yêu cầu điều gì đối với tham chiếu x không null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "x.equals(null) phải true khi x là một đối tượng."
+            explanation: "Sai vì theo hợp đồng của `Object.equals`, với mọi `x` khác `null`, `x.equals(null)` bắt buộc phải trả về `false`."
+          - id: B
+            answer: "x.equals(x) phải true với mọi đối tượng x hợp lệ."
+            explanation: "Đúng vì tính phản xạ (reflexive) trong hợp đồng `Object.equals` quy định bất kỳ đối tượng khác `null` nào cũng phải bằng chính nó (`x.equals(x) == true`)."
+          - id: C
+            answer: "x.equals(y) phải true nếu x và y cùng kiểu lớp."
+            explanation: "Sai vì hai đối tượng cùng kiểu lớp nhưng có dữ liệu hoặc danh tính khác nhau hoàn toàn có thể trả về `false`."
+          - id: D
+            answer: "x.equals(y) phải true nếu x và y cùng hashCode."
+            explanation: "Sai vì hai đối tượng khác nhau vẫn có thể trùng `hashCode()` (hash collision) nên không suy ra được `equals` là `true`."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Với mọi đối tượng Java không null x, kết quả hợp lệ của x.equals(null) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả về true nếu lớp của x cho phép giá trị null."
+            explanation: "Sai vì một đối tượng không `null` không bao giờ bằng `null`, bất kể bên trong đối tượng có trường nào mang giá trị `null` hay không."
+          - id: B
+            answer: "Ném NullPointerException theo mặc định hợp đồng."
+            explanation: "Sai vì `x.equals(null)` phải kiểm tra `null` an toàn (ví dụ qua `if (!(o instanceof ...)) return false;`) và trả về `false` chứ không được ném `NullPointerException`."
+          - id: C
+            answer: "Trả về false, vì null không đại diện một đối tượng."
+            explanation: "Đúng vì đặc tả `Object.equals` quy định với mọi tham chiếu không `null` `x`, `x.equals(null)` phải trả về `false`."
+          - id: D
+            answer: "Phụ thuộc vào giá trị hashCode() hiện tại của x."
+            explanation: "Sai vì kết quả `x.equals(null)` luôn cố định là `false`, không phụ thuộc `hashCode()`."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Nếu một lớp không ghi đè equals(Object), quy tắc so sánh kế thừa từ Object là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai tham chiếu bằng nhau khi các trường giống nhau."
+            explanation: "Sai vì chỉ khi lớp chủ động ghi đè `equals` (hoặc dùng `record`) thì mới so sánh theo nội dung trường dữ liệu."
+          - id: B
+            answer: "Hai tham chiếu bằng nhau khi toString() giống nhau."
+            explanation: "Sai vì `Object.equals` mặc định không gọi hay dựa vào `toString()`."
+          - id: C
+            answer: "Hai tham chiếu bằng nhau khi hashCode() trùng nhau."
+            explanation: "Sai vì `Object.equals` không so sánh `hashCode()`; phép kiểm tra mặc định là reference equality."
+          - id: D
+            answer: "Hai tham chiếu phải cùng trỏ đến một đối tượng."
+            explanation: "Đúng vì cài đặt mặc định `Object.equals(Object obj)` chỉ thực hiện `return (this == obj);`, tức chỉ trả về `true` khi hai biến tham chiếu trỏ tới cùng một instance trên heap."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Hai tham chiếu cùng kiểu trỏ đến hai đối tượng riêng biệt nhưng có cùng dữ liệu. Nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "== đúng; equals tùy thuộc cách cài đặt của lớp."
+            explanation: "Sai vì hai biến trỏ đến hai đối tượng riêng biệt trên heap nên toán tử `==` chắc chắn trả về `false`."
+          - id: B
+            answer: "== sai; equals có thể đúng nếu lớp so sánh theo giá trị."
+            explanation: "Đúng vì `==` kiểm tra reference identity (nên là `false` với hai object tách biệt), còn `equals` trả về `true` nếu lớp đã ghi đè `equals(Object)` để so sánh giá trị các trường (value equality)."
+          - id: C
+            answer: "== sai; equals bắt buộc phải sai trong mọi lớp."
+            explanation: "Sai vì các lớp giá trị như `String`, `Integer`, `LocalDate` hoặc lớp tự định nghĩa ghi đè `equals` sẽ trả về `true` khi dữ liệu giống nhau."
+          - id: D
+            answer: "== đúng; equals bắt buộc phải đúng khi các trường trùng."
+            explanation: "Sai vì hai object riêng biệt trên heap không thể cho `==` bằng `true`."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Phát biểu nào thể hiện tính đối xứng trong hợp đồng equals?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "a.equals(b) đúng thì a.hashCode() phải dương."
+            explanation: "Sai vì `hashCode()` có thể trả về số nguyên âm, số 0 hoặc số dương, không bị ràng buộc phải dương."
+          - id: B
+            answer: "a.equals(b) đúng kéo theo a.equals(c) luôn đúng."
+            explanation: "Sai vì thiếu điều kiện `b.equals(c)` đúng; phát biểu này nhầm lẫn với tính bắc cầu."
+          - id: C
+            answer: "a.equals(b) sai thì a.hashCode() phải khác."
+            explanation: "Sai vì hai đối tượng không bằng nhau vẫn được phép có cùng `hashCode()`."
+          - id: D
+            answer: "a.equals(b) đúng kéo theo b.equals(a) cũng đúng."
+            explanation: "Đúng vì tính đối xứng (symmetric) yêu cầu `a.equals(b)` và `b.equals(a)` phải luôn cho cùng kết quả `true` hoặc `false`."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Điều kiện bắc cầu của equals được diễn đạt chính xác như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "a bằng b và b bằng c thì a cũng phải bằng c."
+            explanation: "Đúng vì tính bắc cầu (transitive) trong hợp đồng `Object.equals` quy định với các tham chiếu khác `null`, nếu `a.equals(b)` là `true` và `b.equals(c)` là `true` thì `a.equals(c)` bắt buộc phải là `true`."
+          - id: B
+            answer: "a bằng b thì hai đối tượng phải cùng tham chiếu."
+            explanation: "Sai vì so sánh theo giá trị (value equality) cho phép hai đối tượng khác tham chiếu vẫn bằng nhau theo `equals`."
+          - id: C
+            answer: "a bằng b thì mọi đối tượng cùng lớp đều bằng nhau."
+            explanation: "Sai vì các đối tượng có dữ liệu khác nhau vẫn cho kết quả `equals` là `false`."
+          - id: D
+            answer: "a khác b thì hai đối tượng bắt buộc khác mã hash."
+            explanation: "Sai vì hợp đồng `hashCode` cho phép các đối tượng khác nhau có thể trùng mã băm."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Khi nào hai lần gọi x.equals(y) liên tiếp được phép cho kết quả khác nhau mà không vi phạm hợp đồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thông tin tham gia equals của x hoặc y đã thay đổi."
+            explanation: "Đúng vì tính nhất quán (consistent) của `equals` chỉ yêu cầu kết quả không đổi chừng nào các trường dữ liệu dùng trong phép so sánh `equals` của `x` và `y` chưa bị sửa đổi."
+          - id: B
+            answer: "Lần gọi thứ hai diễn ra trên một luồng thực thi khác."
+            explanation: "Sai vì `equals` không được phép phụ thuộc vào thread gọi nó nếu dữ liệu đối tượng không đổi."
+          - id: C
+            answer: "Trình thu gom rác đã chạy giữa hai lần so sánh."
+            explanation: "Sai vì hoạt động của GC không được phép làm thay đổi logic so sánh bằng nhau của đối tượng."
+          - id: D
+            answer: "hashCode() của một đối tượng vừa được gọi thêm."
+            explanation: "Sai vì `hashCode()` không làm thay đổi trạng thái tham gia so sánh của đối tượng."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Lớp khai báo boolean equals(MyClass other) nhưng không có equals(Object other). Hệ quả nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đây là override; mọi lời gọi Object đều dùng phương thức mới."
+            explanation: "Sai vì chữ ký ghi đè đúng của `Object.equals` phải nhận tham số kiểu `Object`, không phải `MyClass`."
+          - id: B
+            answer: "Biên dịch thất bại vì Java cấm overload phương thức equals."
+            explanation: "Sai vì Java vẫn cho phép overload `equals(MyClass)` về mặt cú pháp, dù đây là lỗi thiết kế phổ biến."
+          - id: C
+            answer: "Đây là overload; equals(Object) kế thừa vẫn hoạt động."
+            explanation: "Đúng vì khác kiểu tham số (`MyClass` thay vì `Object`) tạo ra một overload chứ không override `Object.equals(Object)`, nên `HashMap`, `List.contains` hay biến kiểu `Object` vẫn gọi `Object.equals(Object)` mặc định (so `==`)."
+          - id: D
+            answer: "Java tự tạo cầu nối equals(Object) tới phương thức overload."
+            explanation: "Sai vì trình biên dịch không tự sinh phương thức cầu nối cho overload `equals(MyClass)`."
+        correctAnswerId: C
+
+      - index: 8
+        question: "Tác dụng thiết thực của @Override khi khai báo equals(Object) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự sinh phần thân so sánh khi lập trình viên chưa viết mã."
+            explanation: "Sai vì `@Override` là annotation kiểm tra lúc biên dịch chứ không tự sinh mã nguồn (khác với `record` hoặc Lombok)."
+          - id: B
+            answer: "Báo lỗi biên dịch khi chữ ký không ghi đè phương thức cha."
+            explanation: "Đúng vì gắn `@Override` giúp `javac` phát hiện ngay lỗi khai báo sai chữ ký (ví dụ viết nhầm `equals(MyClass other)` thay vì `equals(Object other)`) bằng một lỗi biên dịch."
+          - id: C
+            answer: "Bảo đảm hashCode() khớp equals lúc chạy mà không cần sửa."
+            explanation: "Sai vì `@Override` không kiểm tra mối liên hệ logic giữa `equals` và `hashCode`."
+          - id: D
+            answer: "Tự thêm kiểm tra null và kiểm tra lớp cho mọi lời gọi."
+            explanation: "Sai vì logic kiểm tra `null` và kiểu đối tượng bên trong `equals` vẫn phải do lập trình viên tự cài đặt."
+        correctAnswerId: B
+
+      - index: 9
+        question: "Trong lớp giá trị chỉ chấp nhận so bằng nhau khi cùng lớp cụ thể, kiểm tra getClass() trong equals giúp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép lớp con thêm trường mà vẫn luôn bằng lớp cha."
+            explanation: "Sai vì `getClass() != o.getClass()` sẽ trả về `false` ngay khi `o` thuộc lớp con khác với lớp cụ thể của `this`."
+          - id: B
+            answer: "Khiến hai đối tượng có mã hash trùng nhau được coi là bằng nhau."
+            explanation: "Sai vì `getClass()` kiểm tra lớp runtime chứ không so sánh mã hash."
+          - id: C
+            answer: "Chỉ đối tượng có cùng lớp cụ thể mới được so là bằng nhau."
+            explanation: "Đúng vì kiểm tra `if (o == null || getClass() != o.getClass()) return false;` đảm bảo hai đối tượng phải có đúng cùng runtime class thì mới xét tiếp các trường, giúp bảo toàn tính đối xứng khi có phân cấp kế thừa (nhưng không cho phép lớp con bằng lớp cha)."
+          - id: D
+            answer: "Cho phép so sánh với mọi lớp triển khai cùng interface."
+            explanation: "Sai vì `getClass()` chỉ khớp khi hai đối tượng có chính xác cùng một lớp cài đặt cụ thể."
+        correctAnswerId: C
+
+      - index: 10
+        question: "Vì sao equals dựa vào instanceof ở lớp cha có thể gây lỗi khi lớp con thêm trường so sánh riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lớp con sẽ không được phép ghi đè equals của lớp cha."
+            explanation: "Sai vì lớp con vẫn ghi đè `equals` được trừ khi phương thức ở lớp cha khai báo `final`."
+          - id: B
+            answer: "Mọi phép so sánh giữa cha và con luôn gây lỗi runtime."
+            explanation: "Sai vì nó không ném exception mà âm thầm vi phạm hợp đồng toán học của `equals`."
+          - id: C
+            answer: "instanceof sẽ tự bỏ qua toàn bộ các trường của lớp cha."
+            explanation: "Sai vì phép kiểm tra `instanceof` ở lớp cha vẫn so sánh các trường của lớp cha."
+          - id: D
+            answer: "Có thể phá đối xứng do cha và con so các trường khác nhau."
+            explanation: "Đúng vì khi `parent.equals(child)` dùng `instanceof Parent` sẽ trả `true` (chỉ so trường lớp cha), trong khi `child.equals(parent)` dùng `instanceof Child` lại trả `false` vì `parent` không phải là `Child`, làm vi phạm tính đối xứng (hoặc vi phạm bắc cầu nếu lớp con cố chấp nhận lớp cha)."
+        correctAnswerId: D
+
+      - index: 11
+        question: "Khi xây dựng lớp giá trị bất biến, tập trường đưa vào equals nên được chọn thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn mọi trường tạm dùng để cache kết quả nội bộ."
+            explanation: "Sai vì trường cache dẫn xuất (derived/cached field như `cachedHash` hay `cachedDisplay`) không quyết định giá trị logic và có thể chưa được tính ở một trong hai đối tượng."
+          - id: B
+            answer: "Chọn các trường được thêm gần nhất vào phiên bản lớp."
+            explanation: "Sai vì việc chọn trường phải dựa trên ngữ nghĩa nghiệp vụ của giá trị chứ không theo thứ tự thêm code."
+          - id: C
+            answer: "Chọn mã hash của đối tượng để khỏi so dữ liệu thật."
+            explanation: "Sai vì hai đối tượng khác dữ liệu vẫn có thể trùng mã hash (collision), nên tuyệt đối không dùng `hashCode` thay cho so sánh các trường."
+          - id: D
+            answer: "Chọn các trường xác định danh tính giá trị của lớp."
+            explanation: "Đúng vì `equals` của lớp giá trị phải so sánh đúng tập các trường cốt lõi (significant fields) cấu thành nên bản chất giá trị của đối tượng, và tập trường này cũng phải đồng bộ với `hashCode()`."
+        correctAnswerId: D
+
+  - groupID: 2
+    groupName: "Hợp đồng hashCode, Objects utility và so sánh mảng"
+    questions:
+      - index: 0
+        question: "Quy tắc quan trọng nhất giữa equals và hashCode là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "a.equals(b) đúng thì mã hash của chúng phải bằng nhau."
+            explanation: "Đúng vì theo hợp đồng `Object.hashCode`, bất kỳ hai đối tượng nào bằng nhau theo `equals(Object)` bắt buộc phải trả về cùng một giá trị nguyên từ `hashCode()`."
+          - id: B
+            answer: "Hai mã hash bằng nhau thì hai đối tượng phải bằng nhau."
+            explanation: "Sai vì chiều ngược lại không bắt buộc: hai đối tượng khác nhau vẫn có thể có cùng `hashCode` (gọi là va chạm băm / hash collision)."
+          - id: C
+            answer: "Hai đối tượng khác nhau thì mã hash luôn khác nhau."
+            explanation: "Sai vì không gian `int` chỉ có 2^32 giá trị trong khi số lượng đối tượng/trạng thái có thể lớn hơn nhiều, nên xung đột băm luôn có thể xảy ra."
+          - id: D
+            answer: "Nếu lớp có equals thì được phép bỏ qua hashCode."
+            explanation: "Sai vì giữ nguyên `Object.hashCode()` mặc định khi đã ghi đè `equals` sẽ làm hai đối tượng bằng nhau trả về mã hash khác nhau, phá vỡ `HashMap` và `HashSet`."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Hai đối tượng không bằng nhau nhưng có cùng hashCode() có vi phạm hợp đồng Java không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, mỗi đối tượng phải có hash duy nhất lúc chạy."
+            explanation: "Sai vì hợp đồng Java chỉ bắt buộc hai đối tượng bằng nhau có cùng hash, không cấm hai đối tượng khác nhau trùng hash."
+          - id: B
+            answer: "Có, HashSet không thể giữ hai đối tượng cùng hash."
+            explanation: "Sai vì `HashSet` (dựa trên `HashMap`) xử lý bình thường nhiều phần tử cùng bucket hash miễn là `equals` của chúng trả về `false`."
+          - id: C
+            answer: "Không, nên HashMap không cần gọi equals để tra khóa."
+            explanation: "Sai vì chính do nhiều khóa khác nhau có thể trùng `hashCode` nên `HashMap` bắt buộc phải gọi thêm `equals` trong bucket để tìm đúng khóa."
+          - id: D
+            answer: "Không, đối tượng khác nhau vẫn có thể cùng hash."
+            explanation: "Đúng vì hợp đồng `hashCode` hoàn toàn cho phép hai đối tượng không bằng nhau theo `equals` trả về cùng giá trị `hashCode()` (dù một hàm hash tốt nên phân tán đều để giảm collision)."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Khi thông tin liên quan đến phép so sánh không thay đổi, hashCode() cần đáp ứng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các lần gọi trên hai máy phải trả cùng số nguyên."
+            explanation: "Sai vì theo Javadoc của `Object.hashCode()`, giá trị không bắt buộc phải giống nhau giữa các lần chạy ứng dụng khác nhau hay trên các máy/JVM khác nhau."
+          - id: B
+            answer: "Hash ổn định giữa các lần gọi trong cùng một lần chạy."
+            explanation: "Đúng vì hợp đồng nhất quán của `hashCode()` yêu cầu trong suốt một lần thực thi ứng dụng Java, các lời gọi lặp lại trên cùng đối tượng phải trả về cùng số `int` nếu thông tin dùng trong `equals` chưa đổi."
+          - id: C
+            answer: "Giá trị trả về luôn phải là một số nguyên không âm."
+            explanation: "Sai vì `hashCode()` trả về kiểu `int` có dấu (từ `Integer.MIN_VALUE` đến `Integer.MAX_VALUE`), hoàn toàn có thể là số âm."
+          - id: D
+            answer: "Giá trị phải thay đổi sau mỗi lần gọi equals."
+            explanation: "Sai vì gọi `equals` không làm thay đổi trạng thái đối tượng nên `hashCode()` phải giữ nguyên."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Phát biểu nào đúng về giá trị trả về của Object.hashCode() mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đó luôn là địa chỉ vùng nhớ đối tượng trên heap."
+            explanation: "Sai vì GC thường xuyên di chuyển đối tượng trên heap (compaction/generational copy) trong khi identity hash code của một đối tượng phải không đổi trong suốt vòng đời nó."
+          - id: B
+            answer: "Đó luôn là giá trị ngẫu nhiên mới ở mỗi lần gọi."
+            explanation: "Sai vì nếu đổi ở mỗi lần gọi thì vi phạm tính nhất quán của hợp đồng `hashCode()`; HotSpot tạo identity hash một lần rồi lưu vào object header."
+          - id: C
+            answer: "Giá trị int không được bảo đảm là địa chỉ heap."
+            explanation: "Đúng vì đặc tả Java nêu rõ `Object.hashCode()` thường chuyển đổi địa chỉ nội bộ hoặc dùng bộ sinh số giả ngẫu nhiên/thread state thành `int`, nhưng ngôn ngữ Java không yêu cầu và không bảo đảm đó là địa chỉ bộ nhớ."
+          - id: D
+            answer: "Đó là số thứ tự tạo đối tượng theo toàn bộ JVM."
+            explanation: "Sai vì JVM không đánh số thứ tự tăng dần toàn cục cho `Object.hashCode()`."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Objects.equals(a,b) làm gì khi cả a và b đều là null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả false vì null không đại diện một đối tượng."
+            explanation: "Sai vì `Objects.equals(null, null)` trả về `true` (vì thực hiện `(a == b) || (a != null && a.equals(b))`)."
+          - id: B
+            answer: "Trả true vì hai tham chiếu đầu vào đều là null."
+            explanation: "Đúng vì tiện ích `java.util.Objects.equals(Object a, Object b)` kiểm tra `a == b` trước tiên, nên khi cả `a` và `b` đều `null` thì trả về `true` mà không ném `NullPointerException`."
+          - id: C
+            answer: "Ném NullPointerException khi cố gọi a.equals(b)."
+            explanation: "Sai vì `Objects.equals` được thiết kế chính để tránh `NullPointerException` khi `a` hoặc `b` là `null`."
+          - id: D
+            answer: "Chỉ trả true nếu hai biến khai báo cùng một kiểu."
+            explanation: "Sai vì khi runtime cả hai đối số đều truyền giá trị `null` vào tham số `Object` của `Objects.equals`, nên kết quả luôn là `true` bất kể kiểu khai báo của biến."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Kết quả của Objects.hashCode(null) là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả 0 theo hợp đồng của tiện ích Objects.hashCode."
+            explanation: "Đúng vì `Objects.hashCode(Object o)` thực hiện `o != null ? o.hashCode() : 0`, nên trả về `0` an toàn khi nhận tham chiếu `null`."
+          - id: B
+            answer: "Ném NullPointerException khi gọi null.hashCode()."
+            explanation: "Sai vì phương thức kiểm tra `o != null` trước khi gọi `o.hashCode()`."
+          - id: C
+            answer: "Trả mã hash của lớp Object cho giá trị null."
+            explanation: "Sai vì `null` không phải là một instance nào của `Object`; kết quả quy ước chuẩn là `0`."
+          - id: D
+            answer: "Trả mã hash mặc định khác nhau theo từng JVM."
+            explanation: "Sai vì `Objects.hashCode(null)` luôn trả về hằng số `0` trên mọi JVM tuân thủ chuẩn Java."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Khi xây dựng hashCode cho lớp có các trường quyết định equals, cách nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết hợp những trường bị thay đổi thường xuyên nhất."
+            explanation: "Sai vì đưa các trường hay thay đổi (hoặc không tham gia `equals`) vào `hashCode` dễ làm đổi mã hash sau khi chèn vào `HashMap`/`HashSet` và phá vỡ hợp đồng khi hai đối tượng bằng nhau có trường phụ khác nhau."
+          - id: B
+            answer: "Dùng hash của tên lớp và bỏ qua mọi trường dữ liệu."
+            explanation: "Sai vì mọi instance cùng lớp đều trả về một số hash duy nhất, biến `HashMap` thành danh sách tuyến tính O(n)."
+          - id: C
+            answer: "Kết hợp những trường được dùng trong phép equals."
+            explanation: "Đúng vì tính toán `hashCode` (chẳng hạn bằng `Objects.hash(...)` hoặc nhân hệ số 31) dựa trên đúng tập hợp các trường tham gia `equals` bảo đảm bất biến `a.equals(b) => a.hashCode() == b.hashCode()` và phân tán tốt."
+          - id: D
+            answer: "Dùng số thứ tự tạo đối tượng trong bộ nhớ."
+            explanation: "Sai vì hai đối tượng tạo ở hai thời điểm khác nhau nhưng cùng giá trị sẽ cho số thứ tự khác nhau, phá vỡ hợp đồng `equals`/`hashCode`."
+        correctAnswerId: C
+
+      - index: 7
+        question: "Với hai mảng int[] khác tham chiếu nhưng có phần tử giống nhau, phép kiểm tra nào so nội dung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "a.equals(b) tự so sánh từng phần tử theo thứ tự."
+            explanation: "Sai vì mảng trong Java không ghi đè `Object.equals(Object)`, nên `a.equals(b)` chỉ tương đương `a == b` (so tham chiếu)."
+          - id: B
+            answer: "a == b so sánh các phần tử tương ứng trong mảng."
+            explanation: "Sai vì `==` chỉ kiểm tra hai biến có cùng trỏ tới một mảng duy nhất hay không."
+          - id: C
+            answer: "Arrays.equals(a,b) so sánh nội dung hai mảng."
+            explanation: "Đúng vì `java.util.Arrays.equals(int[], int[])` kiểm tra cùng độ dài (hoặc cùng `null`) và so sánh giá trị từng phần tử theo đúng thứ tự."
+          - id: D
+            answer: "Objects.equals(a,b) luôn so sánh từng phần tử."
+            explanation: "Sai vì `Objects.equals(a, b)` chỉ gọi `a.equals(b)`, mà mảng dùng `Object.equals` nên vẫn chỉ so tham chiếu."
+        correctAnswerId: C
+
+      - index: 8
+        question: "Khi so sánh nội dung hai mảng lồng nhau kiểu Object[][], lựa chọn phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Arrays.equals(a,b) luôn so sánh sâu mọi mức lồng."
+            explanation: "Sai vì `Arrays.equals(Object[], Object[])` chỉ so nông một tầng bằng `Objects.equals` trên từng phần tử hàng, dẫn đến gọi `Object.equals` (so tham chiếu) trên các mảng con bên trong."
+          - id: B
+            answer: "a.equals(b) tự động so nội dung của tất cả mảng."
+            explanation: "Sai vì `a.equals(b)` trên mảng chỉ so tham chiếu (`==`)."
+          - id: C
+            answer: "a == b dùng phép so sánh sâu cho mảng hai chiều."
+            explanation: "Sai vì `==` chỉ kiểm tra reference identity."
+          - id: D
+            answer: "Arrays.deepEquals(a,b) so sánh sâu phần tử mảng."
+            explanation: "Đúng vì `Arrays.deepEquals(Object[], Object[])` duyệt đệ quy xuống các mảng lồng nhau bên trong để so sánh nội dung thực sự ở mọi cấp."
+        correctAnswerId: D
+
+      - index: 9
+        question: "Một record chứa thành phần kiểu int[] và dùng equals được sinh tự động. Điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các mảng cùng phần tử luôn khiến hai record bằng nhau."
+            explanation: "Sai vì `equals` tự sinh của `record` gọi `Objects.equals` trên thành phần kiểu mảng tham chiếu, tức là so sánh tham chiếu của mảng chứ không so từng phần tử."
+          - id: B
+            answer: "record tự dùng Arrays.deepEquals cho mọi thành phần mảng."
+            explanation: "Sai vì đặc tả `record` dùng `Objects.equals(a, b)` cho mọi reference component (kể cả mảng); muốn so nội dung mảng phải tự ghi đè `equals` và `hashCode` bằng `Arrays.equals`/`Arrays.hashCode`."
+          - id: C
+            answer: "Các mảng khác tham chiếu có thể khiến record khác nhau."
+            explanation: "Đúng vì `equals` mặc định của `record` dùng `Objects.equals` trên thành phần `int[]`, nên hai instance mảng khác nhau dù chứa cùng các số nguyên vẫn làm `equals` trả về `false`."
+          - id: D
+            answer: "record không được phép khai báo thành phần kiểu mảng."
+            explanation: "Sai vì Java cho phép `record` chứa component kiểu mảng (dù thường không khuyến khích vì dễ gây nhầm lẫn tính bất biến và `equals`/`hashCode`)."
+        correctAnswerId: C
+
+      - index: 10
+        question: "Với String s1 = new String(\"hi\") và s2 = new String(\"hi\"), nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "equals là true, còn == là false đối với hai chuỗi."
+            explanation: "Đúng vì `new String` luôn cấp phát hai đối tượng `String` riêng biệt trên heap cho giá trị `hi` nên `s1 == s2` là `false`, trong khi `String.equals` so sánh chuỗi ký tự bên trong nên `s1.equals(s2)` là `true`."
+          - id: B
+            answer: "s1 == s2 là true vì chuỗi được tự động intern."
+            explanation: "Sai vì chỉ string literal mới tự động đưa vào string pool; gọi `new String(...)` tạo đối tượng mới ngoài pool trừ khi gọi `.intern()`."
+          - id: C
+            answer: "s1.equals(s2) là false vì đối tượng tách biệt."
+            explanation: "Sai vì lớp `String` ghi đè `equals` để so sánh từng ký tự/byte giá trị chứ không so tham chiếu."
+          - id: D
+            answer: "Hai hashCode khác nhau vì hai tham chiếu không trùng."
+            explanation: "Sai vì `String.hashCode()` tính từ các ký tự của chuỗi nên `s1.hashCode() == s2.hashCode()`."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "Tác động của equals/hashCode lên HashMap và HashSet"
+    questions:
+      - index: 0
+        question: "Một khóa đã thêm vào HashMap rồi bị đổi trường tham gia equals/hashCode. Nguy cơ gì xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HashMap tự tính lại vị trí khóa ngay sau mỗi thay đổi."
+            explanation: "Sai vì `HashMap` không đăng ký listener theo dõi sự thay đổi field của khóa để tự động rehash các bucket."
+          - id: B
+            answer: "Lần tìm sau có thể thất bại do vị trí băm cũ."
+            explanation: "Đúng vì `HashMap` đặt entry vào bucket dựa trên `hashCode()` tại thời điểm `put`; nếu trường tham gia `hashCode`/`equals` bị sửa sau đó, lệnh `get`/`containsKey`/`remove` sau này sẽ tính ra bucket mới (hoặc `equals` không khớp) và không tìm thấy entry đang nằm ở bucket cũ."
+          - id: C
+            answer: "Cặp khóa–giá trị tự động bị loại khỏi map khi sửa khóa."
+            explanation: "Sai vì entry vẫn nằm nguyên trong mảng bảng băm cũ cho tới khi map bị xóa hoặc vô tình không thể truy xuất được (gây rò rỉ dữ liệu)."
+          - id: D
+            answer: "Sửa trường chỉ ảnh hưởng toString, không ảnh hưởng tra cứu."
+            explanation: "Sai vì thay đổi field tham gia `equals`/`hashCode` tác động trực tiếp tới cách `HashMap` tính bucket và so khớp khóa."
+        correctAnswerId: B
+
+      - index: 1
+        question: "HashMap.put(k2,v2) được gọi khi map đã có khóa k1 với k1.equals(k2) và hash khớp. Kết quả là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi đè giá trị của khóa tương đương; size không tăng."
+            explanation: "Đúng vì trong `HashMap`, hai khóa có cùng hash và `k1.equals(k2) == true` được coi là cùng một khóa; `put(k2, v2)` thay thế value cũ thành `v2` (trả về value cũ) và giữ nguyên số lượng phần tử (`size`)."
+          - id: B
+            answer: "Map thêm khóa khác vì k1 và k2 là hai tham chiếu."
+            explanation: "Sai vì `HashMap` phân biệt khóa theo `hashCode` + `equals` (hoặc `==` trước khi gọi `equals`), không tạo entry mới nếu `equals` trả về `true`."
+          - id: C
+            answer: "Map ném lỗi do hai khóa bằng nhau theo equals."
+            explanation: "Sai vì ghi đè giá trị khi trùng khóa là hành vi chuẩn của `Map.put` (trái với `Map.of` hay một số collector không có merge function)."
+          - id: D
+            answer: "Map giữ giá trị cũ và bỏ qua lệnh put thứ hai."
+            explanation: "Sai vì `put` luôn cập nhật giá trị mới; hành vi giữ giá trị cũ chỉ xảy ra ở phương thức `putIfAbsent`."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Một HashSet đã có đối tượng a; thêm b với a.equals(b) và hash bằng nhau. add(b) trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "true, vì b là một đối tượng khác tham chiếu."
+            explanation: "Sai vì `HashSet` loại trùng lặp theo `hashCode` và `equals`, không cho phép chứa hai phần tử bằng nhau theo `equals`."
+          - id: B
+            answer: "true, nhưng HashSet đồng thời xóa phần tử a."
+            explanation: "Sai vì theo hợp đồng của `Set.add`, nếu phần tử tương đương đã tồn tại, tập hợp không bị sửa đổi và giữ nguyên phần tử cũ `a`."
+          - id: C
+            answer: "false, vì tập đã chứa phần tử tương đương."
+            explanation: "Đúng vì `HashSet.add(b)` phát hiện phần tử `a` đã có trong tập hợp (`a.equals(b)` và trùng hash), nên không thêm `b` và trả về `false`."
+          - id: D
+            answer: "Ném ngoại lệ vì hai phần tử dùng chung mã hash."
+            explanation: "Sai vì `Set.add` trả về `boolean` (`false` khi trùng phần tử), không ném ngoại lệ."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Hai khóa khác nhau nhưng có cùng hash được đưa vào HashMap. Điều kiện nào giúp lưu được cả hai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "equals của hai khóa trả false dù hashCode giống nhau."
+            explanation: "Đúng vì khi rơi vào cùng một bucket (hash collision), `HashMap` kiểm tra `k1.equals(k2)`: nếu trả về `false`, cả hai entry được lưu thành hai node khác nhau trong chuỗi/cây của bucket đó."
+          - id: B
+            answer: "toString giữa hai khóa phải trả hai chuỗi khác nhau."
+            explanation: "Sai vì `HashMap` không bao giờ gọi `toString()` để phân biệt khóa."
+          - id: C
+            answer: "Hai khóa phải thuộc hai lớp Java khác nhau để tránh đụng hash."
+            explanation: "Sai vì hai khóa cùng một lớp hoàn toàn có thể có cùng `hashCode` và vẫn được lưu riêng biệt miễn là `equals` trả về `false`."
+          - id: D
+            answer: "Hai khóa phải có địa chỉ heap khác tại thời điểm put."
+            explanation: "Sai vì nếu khác đối tượng nhưng `equals` trả về `true`, `HashMap` vẫn coi là cùng khóa và ghi đè chứ không lưu cả hai."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Nếu mọi đối tượng của một lớp trả về cùng hashCode, nhận định nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Java luôn ném lỗi khi thêm đối tượng thứ hai vào HashSet."
+            explanation: "Sai vì các phần tử vẫn được thêm bình thường vào cùng một bucket miễn là `equals` phân biệt được chúng."
+          - id: B
+            answer: "equals của lớp đó bắt buộc phải luôn trả true."
+            explanation: "Sai vì mọi đối tượng trả cùng `hashCode` vẫn thỏa điều kiện `a.equals(b) => a.hashCode() == b.hashCode()`, không ép buộc `equals` phải trả `true`."
+          - id: C
+            answer: "Tra cứu trong HashMap luôn có thời gian hằng số."
+            explanation: "Sai vì mọi khóa dồn vào một bucket duy nhất làm tra cứu suy biến từ O(1) thành O(n) (hoặc O(log n) nếu bucket chuyển thành red-black tree trên JDK 8+ khi khóa `Comparable`)."
+          - id: D
+            answer: "Hợp đồng vẫn có thể đúng, nhưng hiệu năng HashMap dễ giảm."
+            explanation: "Đúng vì trả về hằng số cho `hashCode()` tuy hợp lệ về mặt logic hợp đồng với `equals`, nhưng khiến tất cả khóa đụng độ vào một bucket làm giảm nghiêm trọng hiệu năng tra cứu của bảng băm."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Khi dò khóa trong một bucket băm có nhiều ứng viên, vai trò của equals là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế hoàn toàn việc tính hash khi tìm bucket."
+            explanation: "Sai vì trước hết `HashMap` phải dùng `hashCode()` để định vị đúng chỉ số bucket trong bảng."
+          - id: B
+            answer: "Phân biệt các khóa trùng hash nhưng không bằng nhau."
+            explanation: "Đúng vì một bucket có thể chứa nhiều khóa bị đụng hash (hoặc các hash khác nhau ánh xạ vào cùng chỉ số mảng modulo); `equals` quyết định chính xác ứng viên nào khớp với khóa cần tìm."
+          - id: C
+            answer: "Thay đổi vị trí bộ nhớ của các khóa đã lưu."
+            explanation: "Sai vì `equals` là phép kiểm tra chỉ đọc, không di chuyển hay sửa đổi vị trí lưu trữ khóa."
+          - id: D
+            answer: "Chỉ định thứ tự tăng dần của các khóa trong bucket."
+            explanation: "Sai vì thứ tự sắp xếp (khi bucket biến thành cây cân bằng trong JDK 8+) dùng `Comparable`/`compareTo` hoặc tie-breaker hash, không dùng `equals`."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Với HashMap tiêu chuẩn, nhận định nào đúng về khóa null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép một khóa null, ánh xạ đến một giá trị."
+            explanation: "Đúng vì `java.util.HashMap` xử lý riêng trường hợp `key == null` với mã hash quy ước bằng `0` (đặt tại bucket 0), nên cho phép tối đa một khóa `null` (trái với `ConcurrentHashMap` hoặc `Hashtable` vốn cấm khóa `null`)."
+          - id: B
+            answer: "Map từ chối mọi khóa null bằng ngoại lệ bắt buộc."
+            explanation: "Sai vì hành vi ném `NullPointerException` với khóa `null` là của `ConcurrentHashMap`, `Hashtable` hay `Map.of`, không phải `HashMap`."
+          - id: C
+            answer: "Map cho phép nhiều khóa null như các khóa khác nhau."
+            explanation: "Sai vì mọi khóa `null` đều đồng nhất với nhau (`k == null`), nên lần `put(null, v2)` sau sẽ ghi đè giá trị của khóa `null` trước đó."
+          - id: D
+            answer: "Map chỉ nhận khóa null nếu hashCode bị ghi đè."
+            explanation: "Sai vì hàm `hash(key)` nội bộ của `HashMap` kiểm tra `key == null ? 0 : ...` nên không cần gọi `hashCode()` trên `null`."
+        correctAnswerId: A
+
+  - groupID: 4
+    groupName: "Thứ tự so sánh với Comparable, Comparator và TreeMap/TreeSet"
+    questions:
+      - index: 0
+        question: "Hai BigDecimal lần lượt tạo từ chuỗi \"1.0\" và \"1.00\". Điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "equals true và compareTo cũng trả về 0."
+            explanation: "Sai vì `BigDecimal.equals` kiểm tra cả giá trị lẫn độ chính xác (`scale`), nên `1.0` (`scale = 1`) và `1.00` (`scale = 2`) cho kết quả `equals` là `false`."
+          - id: B
+            answer: "equals false, compareTo 0 do khác scale."
+            explanation: "Đúng vì `BigDecimal.equals` so sánh cả `unscaledValue` và `scale` (nên trả `false`), trong khi `BigDecimal.compareTo` chỉ so sánh giá trị số học (nên trả `0`); đây là ví dụ kinh điển của lớp có `compareTo` không nhất quán với `equals`."
+          - id: C
+            answer: "equals true nhưng compareTo lại trả số khác 0."
+            explanation: "Sai vì ngược lại hoàn toàn: `equals` trả `false` còn `compareTo` trả `0`."
+          - id: D
+            answer: "equals và compareTo đều phân biệt khác biệt scale."
+            explanation: "Sai vì `BigDecimal.compareTo` bỏ qua khác biệt `scale` và coi `1.0` ngang bằng số học với `1.00`."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Thêm new BigDecimal(\"1.0\") và new BigDecimal(\"1.00\") vào TreeSet dùng thứ tự tự nhiên. Tập sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn giữ cả hai vì equals phân biệt phần scale."
+            explanation: "Sai vì `TreeSet` dựa vào `compareTo` (hoặc `Comparator`) chứ không dùng `equals` để xác định phần tử trùng nhau."
+          - id: B
+            answer: "Ném lỗi vì TreeSet không hỗ trợ phần tử BigDecimal."
+            explanation: "Sai vì `BigDecimal` triển khai `Comparable<BigDecimal>` nên `TreeSet` dùng bình thường theo thứ tự tự nhiên."
+          - id: C
+            answer: "Chỉ một phần tử vì compareTo trả 0 giữa hai giá trị."
+            explanation: "Đúng vì `TreeSet` tuân theo thứ tự do `compareTo` quy định; do `new BigDecimal('1.0').compareTo(new BigDecimal('1.00')) == 0`, phần tử thứ hai bị coi là trùng và không được thêm vào tập."
+          - id: D
+            answer: "Tự đổi scale của hai phần tử để equals khớp nhau."
+            explanation: "Sai vì `TreeSet` không bao giờ biến đổi giá trị hay `scale` của đối tượng `BigDecimal` được đưa vào."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Hợp đồng Comparable.compareTo quy định ý nghĩa giá trị âm, 0 và dương là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dấu âm, 0, dương biểu thị nhỏ, ngang thứ tự, lớn."
+            explanation: "Đúng vì theo Javadoc của `Comparable.compareTo(T o)`, giá trị trả về âm nghĩa là `this < o`, bằng `0` nghĩa là `this` ngang thứ tự với `o`, và dương nghĩa là `this > o`."
+          - id: B
+            answer: "Biểu thị khác đối tượng, cùng tham chiếu, cùng kiểu tương ứng."
+            explanation: "Sai vì `compareTo` biểu thị quan hệ thứ tự toàn phần chứ không phân loại cùng tham chiếu hay khác kiểu."
+          - id: C
+            answer: "Biểu thị âm vô hạn, bằng số 0, dương vô hạn tương ứng."
+            explanation: "Sai vì bất kỳ số `int` âm hoặc dương nào (không phải vô hạn) đều chỉ biểu thị quan hệ nhỏ hơn hoặc lớn hơn."
+          - id: D
+            answer: "Biểu thị nhỏ hơn, bằng equals, có cùng hash tương ứng."
+            explanation: "Sai vì số dương biểu thị lớn hơn chứ không biểu thị có cùng mã hash."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Quy tắc đối dấu quan trọng của compareTo đối với a và b là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "a.compareTo(b) luôn bằng đúng -b.compareTo(a)."
+            explanation: "Sai vì hợp đồng chỉ yêu cầu ngược dấu (`sgn(x.compareTo(y)) == -sgn(y.compareTo(x))`), không bắt buộc giá trị tuyệt đối phải bằng nhau (hơn nữa với `Integer.MIN_VALUE`, `-Integer.MIN_VALUE` bị tràn dấu)."
+          - id: B
+            answer: "a.compareTo(b) luôn bằng a.hashCode() - b.hashCode()."
+            explanation: "Sai vì dùng `hashCode()` để so sánh vừa không phản ánh thứ tự nghiệp vụ vừa dễ bị tràn số học khi trừ `int`."
+          - id: C
+            answer: "Dấu của a.compareTo(b) ngược dấu b.compareTo(a)."
+            explanation: "Đúng vì tính phản đối xứng của `Comparable` quy định `sgn(a.compareTo(b)) == -sgn(b.compareTo(a))` (và một bên ném ngoại lệ khi và chỉ khi bên kia cũng ném ngoại lệ)."
+          - id: D
+            answer: "a.compareTo(b) luôn trả một trong ba số -1, 0, 1."
+            explanation: "Sai vì bất kỳ số `int` âm hoặc dương nào (như kết quả của `String.compareTo`) đều hợp lệ, không bắt buộc chỉ là `-1`, `0`, `1`."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Điều kiện bắc cầu nào cần có khi xây dựng thứ tự tự nhiên với compareTo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nếu a > b và b > c thì a.equals(c) phải đúng."
+            explanation: "Sai vì nếu `a > b > c` thì `a` lớn hơn `c` theo thứ tự chứ không bằng `c`."
+          - id: B
+            answer: "Nếu a > b và b > c thì a > c theo compareTo."
+            explanation: "Đúng vì tính bắc cầu (transitive) của `compareTo` yêu cầu `(a.compareTo(b) > 0 && b.compareTo(c) > 0) => a.compareTo(c) > 0`, đảm bảo các thuật toán sắp xếp và `TreeMap`/`TreeSet` hoạt động nhất quán."
+          - id: C
+            answer: "Nếu a > b và b > c thì mọi hashCode phải tăng."
+            explanation: "Sai vì `hashCode()` là hàm băm không có quan hệ thứ tự tăng giảm theo `compareTo`."
+          - id: D
+            answer: "Nếu a > b và b > c thì thứ tự tham chiếu tăng."
+            explanation: "Sai vì tham chiếu bộ nhớ trên heap không có liên hệ thứ tự với `compareTo`."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Quan hệ nào giữa compareTo và equals được khuyến nghị khi xây dựng thứ tự tự nhiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "compareTo bằng 0 khi và chỉ khi equals trả true."
+            explanation: "Đúng vì đó là định nghĩa của thứ tự tự nhiên nhất quán với `equals` (*consistent with equals*), giúp các tập/bản đồ sắp xếp (`TreeSet`, `TreeMap`) không có hành vi lệch với `Set`/`Map` tổng quát."
+          - id: B
+            answer: "compareTo bằng 0 khi và chỉ khi hai đối tượng cùng hash."
+            explanation: "Sai vì hai đối tượng không bằng nhau vẫn có thể trùng hashCode nên không thể yêu cầu `compareTo == 0` khi trùng hash."
+          - id: C
+            answer: "compareTo bằng 0 khi và chỉ khi hai tham chiếu trùng nhau."
+            explanation: "Sai vì hai đối tượng khác tham chiếu nhưng bằng giá trị (`equals == true`) vẫn cần có `compareTo == 0`."
+          - id: D
+            answer: "compareTo bằng 0 khi và chỉ khi toString bằng nhau."
+            explanation: "Sai vì `toString()` dùng cho mục đích hiển thị/debug chứ không quyết định hợp đồng bằng nhau."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Một Comparator chỉ so tuổi của hai Person. Hai người khác ID nhưng cùng tuổi có thể thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Comparator bắt buộc so ID trước rồi mới so tuổi."
+            explanation: "Sai vì `Comparator` chỉ so sánh theo tiêu chí được định nghĩa cho nó (ở đây chỉ là tuổi)."
+          - id: B
+            answer: "equals tự động trả true chỉ vì comparator trả 0."
+            explanation: "Sai vì `Comparator.compare` độc lập hoàn toàn với cài đặt `Person.equals`."
+          - id: C
+            answer: "Comparator ném ngoại lệ nếu hai người cùng tuổi."
+            explanation: "Sai vì hai đối tượng cùng tuổi chỉ đơn giản cho kết quả `compare` bằng `0`."
+          - id: D
+            answer: "Comparator có thể trả 0 dù equals trả false."
+            explanation: "Đúng vì khi `Comparator` chỉ xét một thuộc tính (tuổi) mà bỏ qua thuộc tính định danh (`ID`), hai người cùng tuổi khác ID sẽ có `compare == 0` nhưng `equals == false` (không nhất quán với `equals`)."
+        correctAnswerId: D
+
+      - index: 7
+        question: "Cách xây dựng comparator nào so trường int age mà tránh lỗi tràn do phép trừ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "(a,b) -> a.age() - b.age() luôn an toàn với mọi giá trị."
+            explanation: "Sai vì phép trừ `int` có thể gây integer overflow (ví dụ `Integer.MIN_VALUE - 1` tràn thành số dương), làm đảo dấu kết quả so sánh và phá hỏng thuật toán sort."
+          - id: B
+            answer: "(a,b) -> a.hashCode() - b.hashCode() phản ánh thứ tự tuổi."
+            explanation: "Sai vì `hashCode()` vừa không đại diện cho `age` vừa vẫn có thể bị tràn số khi dùng phép trừ."
+          - id: C
+            answer: "(a,b) -> a.toString().compareTo(b.toString()) so tuổi chuẩn."
+            explanation: "Sai vì so sánh chuỗi theo thứ tự từ điển (ví dụ `'10' < '2'`) không đúng với thứ tự số nguyên của `age`."
+          - id: D
+            answer: "Comparator.comparingInt(Person::age) an toàn với int."
+            explanation: "Đúng vì `Comparator.comparingInt` sử dụng `Integer.compare` bên trong (so sánh `<` và `==` trực tiếp thay vì trừ), tránh hoàn toàn lỗi tràn số và tránh autoboxing."
+        correctAnswerId: D
+
+      - index: 8
+        question: "Trong triển khai compareTo cho hai giá trị int bất kỳ, nên dùng lựa chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "a - b vì dấu của hiệu không bao giờ bị tràn."
+            explanation: "Sai vì với hai số `int` trái dấu có hiệu vượt quá phạm vi `[-2^31, 2^31 - 1]`, phép trừ `a - b` bị tràn số và đổi dấu sai."
+          - id: B
+            answer: "Integer.compare(a,b) tránh tràn số khi lấy hiệu."
+            explanation: "Đúng vì `Integer.compare(int x, int y)` dùng phép so sánh trực tiếp `(x < y) ? -1 : ((x == y) ? 0 : 1)`, an toàn tuyệt đối cho mọi cặp giá trị `int` kể cả `Integer.MIN_VALUE` và `Integer.MAX_VALUE`."
+          - id: C
+            answer: "Math.abs(a - b) mã hóa cả lớn hơn và nhỏ hơn."
+            explanation: "Sai vì `Math.abs` luôn trả về giá trị không âm nên làm mất hoàn toàn thông tin dấu âm/dương để phân biệt nhỏ hơn hay lớn hơn."
+          - id: D
+            answer: "Objects.hash(a,b) cho biết thứ tự tăng dần."
+            explanation: "Sai vì `Objects.hash` tạo mã băm chứ không dùng để so sánh thứ tự."
+        correctAnswerId: B
+
+      - index: 9
+        question: "Với comparator byName.thenComparing(byAge), comparator thứ hai được dùng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi phép so sánh tên làm phát sinh bất kỳ ngoại lệ nào."
+            explanation: "Sai vì `thenComparing` dùng để phá vỡ thế hòa (tie-breaker), không phải cơ chế bắt ngoại lệ."
+          - id: B
+            answer: "Khi hai đối tượng có tên khác nhau theo comparator."
+            explanation: "Sai vì nếu `byName` trả về khác `0` thì thứ tự đã được quyết định ngay lập tức mà không gọi tới `byAge`."
+          - id: C
+            answer: "Khi so sánh theo tên cho kết quả 0 thì mới so tuổi."
+            explanation: "Đúng vì `c1.thenComparing(c2)` chỉ gọi `c2.compare(a, b)` khi `c1.compare(a, b) == 0` để phân định thứ tự phụ."
+          - id: D
+            answer: "Khi hai đối tượng luôn bằng nhau theo phương thức equals."
+            explanation: "Sai vì điều kiện kích hoạt `byAge` là `byName.compare(a, b) == 0`, không phải `a.equals(b)`."
+        correctAnswerId: C
+
+      - index: 10
+        question: "Với Comparator.nullsFirst(byName), phần tử null được xử lý như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Null bị loại khỏi danh sách trước khi so các phần tử."
+            explanation: "Sai vì `Comparator.nullsFirst` chỉ quy định thứ tự khi so sánh chứ không xóa phần tử khỏi danh sách."
+          - id: B
+            answer: "Null đứng sau phần tử không null, bất kể byName."
+            explanation: "Sai vì hành vi đặt `null` ở cuối là của `Comparator.nullsLast`, còn `nullsFirst` đặt `null` lên đầu."
+          - id: C
+            answer: "Null luôn gây NullPointerException khi đem đi so sánh."
+            explanation: "Sai vì `nullsFirst` xử lý `null` an toàn trước khi ủy quyền cho `byName` (nên không ném `NullPointerException` với phần tử `null`, và hai giá trị `null` được coi là bằng nhau)."
+          - id: D
+            answer: "Null đứng trước các phần tử khác; còn lại theo byName."
+            explanation: "Đúng vì `Comparator.nullsFirst(byName)` coi `null` nhỏ hơn mọi phần tử khác `null` (`null` đứng đầu, `null` bằng `null`), và chỉ gọi `byName` khi cả hai đối tượng đều khác `null`."
+        correctAnswerId: D
+
+      - index: 11
+        question: "Một danh sách được sort theo Comparator.comparing(Person::name). Điều gì đúng về equals?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sắp xếp tự thay equals để chỉ so trường tên mỗi đối tượng."
+            explanation: "Sai vì thao tác `List.sort` chỉ sắp xếp lại vị trí các tham chiếu trong danh sách dựa vào `Comparator`, không sửa đổi hành vi của phương thức `Person.equals`."
+          - id: B
+            answer: "Comparator phải trả 0 đúng khi equals trả true."
+            explanation: "Sai vì `Comparator` có thể chỉ so một thuộc tính (tên) và vẫn dùng hợp lệ để sắp xếp `List` dù không nhất quán với `equals`."
+          - id: C
+            answer: "Sort chỉ thành công nếu Person ghi đè cả equals và hashCode."
+            explanation: "Sai vì `List.sort(comparator)` chỉ gọi `comparator.compare(...)`, hoàn toàn không yêu cầu `Person` phải ghi đè `equals` hay `hashCode`."
+          - id: D
+            answer: "Việc sort không tự thay cách Person.equals so sánh."
+            explanation: "Đúng vì `Comparator` là tiêu chí sắp xếp tách biệt bên ngoài; việc truyền `Comparator` vào `sort` không làm thay đổi hợp đồng hay logic của `Person.equals`."
+        correctAnswerId: D
+
+      - index: 12
+        question: "Với TreeMap có comparator chỉ theo id, đưa vào hai khóa khác tham chiếu nhưng cùng id sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa cùng id tương đương; giá trị cũ bị thay."
+            explanation: "Đúng vì `TreeMap` xác định sự tương đương của khóa hoàn toàn thông qua `Comparator` (hoặc `Comparable`) mà nó sử dụng; khi `compare(k1, k2) == 0`, `TreeMap` coi là cùng một khóa và ghi đè giá trị mới."
+          - id: B
+            answer: "Map lưu hai ánh xạ vì chỉ equals quyết định khóa."
+            explanation: "Sai vì `TreeMap` (cây đỏ-đen) dùng `compare`/`compareTo` chứ không dùng `equals` để điều hướng và hợp nhất khóa."
+          - id: C
+            answer: "Map luôn ném lỗi vì comparator trả 0 cho hai khóa."
+            explanation: "Sai vì khi `compare` trả `0`, `TreeMap.put` thực hiện cập nhật value tại node tương ứng giống như trùng khóa trong `Map`."
+          - id: D
+            answer: "Map dùng hashCode để tách khóa thành hai bucket."
+            explanation: "Sai vì `TreeMap` không phải bảng băm nên không dùng `hashCode` hay bucket."
+        correctAnswerId: A
+
+      - index: 13
+        question: "Thêm hai chuỗi \"abc\" và \"ABC\" vào TreeSet dùng String.CASE_INSENSITIVE_ORDER cho kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giữ một chuỗi do comparator không phân biệt hoa/thường."
+            explanation: "Đúng vì `TreeSet` dựa vào `String.CASE_INSENSITIVE_ORDER.compare(\"abc\", \"ABC\")` trả về `0`, nên coi `\"ABC\"` đã tồn tại trong tập và chỉ giữ lại chuỗi đầu tiên (`\"abc\"`)."
+          - id: B
+            answer: "Tập giữ cả hai vì String.equals vẫn phân biệt chữ hoa."
+            explanation: "Sai vì `TreeSet` dùng `Comparator` truyền vào thay vì `String.equals` để kiểm tra trùng lặp phần tử."
+          - id: C
+            answer: "Tập ném lỗi vì comparator không nhất quán với equals."
+            explanation: "Sai vì `TreeSet` vẫn hoạt động bình thường với `Comparator` không nhất quán với `equals`, chỉ là định nghĩa trùng lặp của nó tuân theo `compare == 0`."
+          - id: D
+            answer: "Tập biến hai chuỗi về chữ thường rồi lưu cả hai."
+            explanation: "Sai vì `TreeSet` không biến đổi chuỗi gốc và không lưu hai phần tử khi `compare == 0`."
+        correctAnswerId: A
+
+  - groupID: 5
+    groupName: "Thiết kế toString và tính nhất quán hợp đồng Object"
+    questions:
+      - index: 0
+        question: "Khi ghi đè toString cho lớp nghiệp vụ, mục đích sử dụng an toàn và hợp lý nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo khóa duy nhất để thay cho equals trong mọi collection."
+            explanation: "Sai vì không nên dùng chuỗi `toString()` làm khóa thay cho `equals`/`hashCode` do tốn chi phí tạo chuỗi và dễ xung đột định dạng."
+          - id: B
+            answer: "Mô tả dễ đọc để debug và không làm lộ dữ liệu nhạy cảm."
+            explanation: "Đúng vì mục đích chính của `toString()` là cung cấp biểu diễn súc tích, dễ đọc cho log và debug trong khi che hoặc loại bỏ các trường nhạy cảm (mật khẩu, token, PII)."
+          - id: C
+            answer: "Bảo đảm chuỗi kết quả không đổi giữa các phiên bản."
+            explanation: "Sai vì nếu không cam kết định dạng ổn định thành API/parser chính thức, `toString()` nên linh hoạt cải thiện để phục vụ chẩn đoán chứ không nên ép client parse chuỗi `toString()`."
+          - id: D
+            answer: "Xác thực dữ liệu rồi cập nhật trạng thái trước khi in."
+            explanation: "Sai vì `toString()` phải là phương thức chỉ đọc, không có tác dụng phụ làm thay đổi trạng thái đối tượng."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Nếu một lớp chỉ kế thừa Object.toString(), dạng thông tin trả về về cơ bản là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên lớp kèm danh sách đầy đủ các trường khai báo."
+            explanation: "Sai vì `Object.toString()` mặc định không tự phản xạ (reflect) để in giá trị các trường (điều này chỉ có ở `record` hoặc khi tự ghi đè)."
+          - id: B
+            answer: "Đường dẫn tệp bytecode của lớp và thời gian khởi tạo."
+            explanation: "Sai vì `Object.toString()` không chứa đường dẫn file `.class` hay timestamp."
+          - id: C
+            answer: "Chuỗi JSON tự động chứa mọi trường public của lớp."
+            explanation: "Sai vì Java không tự tuần tự hóa đối tượng thành JSON trong `Object.toString()`."
+          - id: D
+            answer: "Tên lớp kèm @ và hash dạng thập lục phân."
+            explanation: "Đúng vì cài đặt mặc định trong `java.lang.Object.toString()` trả về `getClass().getName() + '@' + Integer.toHexString(hashCode())`."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Với biến Object x = null, kết quả giữa String.valueOf(x) và x.toString() khác nhau gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai đều ném NullPointerException khi nhận null."
+            explanation: "Sai vì `String.valueOf(Object)` kiểm tra `obj == null` trước khi gọi `obj.toString()`."
+          - id: B
+            answer: "Cả hai đều trả chuỗi \"null\" nhờ tự động ép kiểu."
+            explanation: "Sai vì gọi phương thức instance `x.toString()` trên biến `null` sẽ ném `NullPointerException` chứ không tự ép kiểu."
+          - id: C
+            answer: "valueOf trả chuỗi \"null\", còn toString ném lỗi."
+            explanation: "Đúng vì `String.valueOf(x)` được cài là `(x == null) ? \"null\" : x.toString()`, nên trả về chuỗi `'null'` an toàn, trong khi gọi trực tiếp `x.toString()` khi `x == null` sẽ ném `NullPointerException`."
+          - id: D
+            answer: "String.valueOf(x) trả chuỗi rỗng; x.toString() trả null."
+            explanation: "Sai vì `String.valueOf(null)` trả về chuỗi 4 ký tự `'null'` (không phải rỗng), còn `x.toString()` ném ngoại lệ."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Lớp ghi đè equals để so mã định danh, nhưng giữ hashCode mặc định từ Object. Rủi ro là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JVM từ chối khởi tạo đối tượng khi hai phương thức chưa khớp."
+            explanation: "Sai vì đây là lỗi vi phạm hợp đồng logic chứ không phải lỗi biên dịch hay lỗi nạp lớp của JVM."
+          - id: B
+            answer: "Khóa bằng nhau có thể có hash khác, khiến tìm sai trong map."
+            explanation: "Đúng vì `Object.hashCode()` trả về giá trị riêng theo từng instance trên heap, nên hai đối tượng có cùng mã định danh (`equals == true`) sẽ có `hashCode()` khác nhau, khiến `HashMap.get`/`HashSet.contains` tìm sai bucket và trả về không tìm thấy."
+          - id: C
+            answer: "equals sẽ tự gọi Object.hashCode thay vì so mã định danh."
+            explanation: "Sai vì phương thức `equals` tự viết vẫn so sánh theo mã định danh, không tự gọi `Object.hashCode`."
+          - id: D
+            answer: "HashMap bỏ qua mã hash và chỉ dùng toString để so khóa."
+            explanation: "Sai vì `HashMap` luôn phụ thuộc vào `hashCode()` để định vị bucket trước khi dùng `equals()`."
+        correctAnswerId: B

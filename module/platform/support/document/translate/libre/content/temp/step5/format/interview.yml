@@ -1,0 +1,1233 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan LibreTranslate và Thiết kế Tích hợp Java/Spring"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định những yêu cầu nghiệp vụ và bảo mật nào trước khi chọn LibreTranslate cho hệ thống dịch tài liệu?"
+        knowledge: "Tiêu chí đánh giá công cụ dịch máy tự chủ (self-hosted NMT dựa trên Argos Translate): yêu cầu cặp ngôn ngữ và chất lượng văn phong chuyên ngành, thông lượng/SLA độ trễ, quy định chủ quyền dữ liệu (không gửi PII/dữ liệu mật ra dịch vụ đám mây bên thứ ba), chi phí hạ tầng và giấy phép mã nguồn mở."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi chọn LibreTranslate (dịch vụ dịch máy tự chủ chạy trên engine Argos Translate), cần thẩm định 4 trục cốt lõi: **chủ quyền và bảo mật dữ liệu (data residency)**, **cặp ngôn ngữ và ngưỡng chất lượng chấp nhận được**, **thông lượng/SLA độ trễ trên hạ tầng nội bộ**, và **chi phí phần cứng cùng giấy phép mã nguồn mở (AGPLv3)**.
+
+          **2. Bộ tiêu chí đánh giá nghiệp vụ & bảo mật**
+          - **Bảo mật & Tuân thủ:** Tài liệu có chứa PII, bí mật doanh nghiệp hoặc bị cấm gửi ra API đám mây bên thứ ba không? LibreTranslate tự quản giữ 100% dữ liệu trong VPC/nội bộ.
+          - **Chất lượng ngôn ngữ:** Mô hình nhẹ phù hợp cho tài liệu nội bộ, hỗ trợ khách hàng nhanh hoặc bản nháp hậu kỳ (MTPE); chưa đạt mức văn phong mượt mà cao như mô hình thương mại khổng lồ với câu dài chuyên ngành sâu.
+          - **Hiệu năng & Chi phí:** Ước tính số ký tự/giờ cao điểm để tính CPU/GPU và RAM (mỗi cặp mô hình nạp tốn vài trăm MB RAM).
+          - **Giấy phép (AGPLv3):** Nếu chỉ gọi qua REST API nội bộ thì không sửa lõi LibreTranslate, nhưng nếu sửa mã nguồn LibreTranslate và phân phối/cung cấp dịch vụ mạng ra ngoài cần rà soát nghĩa vụ công bố mã nguồn theo AGPLv3.
+
+          **3. Ví dụ tình huống chốt lựa chọn**
+          - Hệ thống tra cứu ticket hỗ trợ khách hàng đa ngôn ngữ chạy trong mạng nội bộ ngân hàng -> chọn LibreTranslate tự quản vì cấm tuyệt đối gửi dữ liệu khách hàng ra Cloud API, và chất lượng đủ hiểu ý để nhân viên xử lý nhanh.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Rất nhiều ứng viên quên kiểm tra **giấy phép AGPLv3** của LibreTranslate và **độ sẵn có của gói mô hình trực tiếp** (nếu không có gói trực tiếp, hệ thống sẽ dịch bắc cầu qua tiếng Anh làm giảm chất lượng và tăng gấp đôi độ trễ).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "LibreTranslate là dịch vụ dịch máy mã nguồn mở, vậy bạn sẽ đánh giá lợi ích và trách nhiệm của việc tự quản máy chủ ra sao?"
+        knowledge: "Sự đánh đổi của self-hosting LibreTranslate: lợi ích kiểm soát hoàn toàn dữ liệu nội bộ, không phụ thuộc hạn mức API thương mại và tùy biến cấu hình bảo mật/mạng nội bộ; đổi lại đội ngũ phải tự chịu trách nhiệm tải/cập nhật mô hình ngôn ngữ, cấp phát CPU/GPU và RAM, giám sát, mở rộng tải và vá lỗi bảo mật."
+        answer: |
+          **1. Trả lời trực diện**
+          Tự quản (self-hosting) LibreTranslate giúp tổ chức **làm chủ hoàn toàn dữ liệu nhạy cảm, bỏ chi phí theo ký tự và chủ động giới hạn tải/bảo mật**, đổi lại đội ngũ vận hành phải gánh toàn bộ trách nhiệm về **tài nguyên CPU/RAM, quản lý mô hình, khả năng sẵn sàng (HA), mở rộng tải và vá bảo mật**.
+
+          **2. Bảng cân đối Lợi ích và Trách nhiệm vận hành**
+          | Trục đánh giá | Lợi ích khi Self-Host | Trách nhiệm đội ngũ phải gánh |
+          | :--- | :--- | :--- |
+          | **Dữ liệu & Chi phí** | Không gửi dữ liệu ra ngoài, không tốn tiền/ký tự | Trả chi phí hạ tầng cố định (CPU/GPU, RAM, băng thông nội bộ) |
+          | **Kiểm soát & Tùy biến** | Cấu hình VPC đóng, `--load-only`, rate limit theo nhu cầu | Tự build image, pin phiên bản mô hình, kiểm thử hồi quy khi nâng cấp |
+          | **Độ tin cậy (SLA)** | Không chết theo sự cố hay đổi giá của hãng ngoài | Tự thiết lập health check, rolling update, monitoring và autoscaling |
+
+          **3. Ví dụ tính chi phí ẩn vận hành**
+          - Nếu tải toàn bộ 30+ gói ngôn ngữ mặc định mà không truyền `--load-only`, container LibreTranslate khởi động cực chậm và ngốn hàng GB RAM/đĩa -> đội vận hành phải chủ động tối ưu tập mô hình và định cỡ pod Kubernetes.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nghĩ "mã nguồn mở = miễn phí hoàn toàn". Thực tế tổng chi phí sở hữu (TCO) gồm tiền máy chủ chạy suy luận NMT (CPU cao), thời gian kỹ sư vận hành và công sức xây lớp bảo toàn định dạng HTML/Markdown ở phía client.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt dịch đoạn văn bản ngắn với dịch tài liệu nhiều cấu trúc khi thiết kế luồng xử lý như thế nào?"
+        knowledge: "Khác biệt giữa dịch đồng bộ chuỗi ngắn (plain text/HTML nhỏ qua HTTP request đơn) và dịch tài liệu cấu trúc phức tạp (PDF, DOCX, Markdown dài): tài liệu lớn đòi hỏi tách thành nhiều phần nhỏ (chunking), giữ cấu trúc định dạng, xử lý bất đồng bộ/theo dõi tiến độ và lắp ghép lại đúng thứ tự."
+        answer: |
+          **1. Trả lời trực diện**
+          Với **văn bản ngắn**, hệ thống có thể xử lý **đồng bộ trong một HTTP request đơn** (`POST /translate`); còn với **tài liệu nhiều cấu trúc hoặc dung lượng lớn**, bắt buộc chuyển sang **luồng bất đồng bộ theo tác vụ (async job)** kết hợp phân tách định dạng, chia đoạn (chunking) và tái lắp ghép theo chỉ số thứ tự.
+
+          **2. Bảng so sánh thiết kế hai luồng xử lý**
+          | Tiêu chí thiết kế | Dịch đoạn văn bản ngắn | Dịch tài liệu dài / nhiều cấu trúc |
+          | :--- | :--- | :--- |
+          | **Mô hình giao tiếp** | Đồng bộ (Sync HTTP `POST /translate`) | Bất đồng bộ (`202 Accepted` + `jobId` + polling/webhook) |
+          | **Độ trễ & Timeout** | Vài chục–vài trăm ms, khớp timeout HTTP chuẩn | Vài giây–nhiều phút, dễ timeout HTTP nếu chạy đồng bộ |
+          | **Xử lý cấu trúc & Chia đoạn** | Gửi nguyên chuỗi (plain hoặc HTML nhỏ) | Parse AST/DOM (MD/HTML/DOCX), chia chunk giữ ranh giới câu, khôi phục định dạng |
+
+          **3. Ví dụ luồng API cho tài liệu lớn**
+          - Client gửi tệp -> Spring Boot tạo bản ghi `TranslationJob(PENDING)`, đẩy message vào hàng đợi -> trả ngay `202 Accepted {jobId}` -> Worker trích xuất đoạn, dịch từng chunk qua LibreTranslate và ghép lại thành tệp đích.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Cố đẩy cả tài liệu HTML 500 KB vào một lần gọi đồng bộ `POST /translate` dễ làm cạn timeout của gateway/load balancer (`504 Gateway Timeout`) và làm mô hình cắt cụt hoặc nghẽn một worker quá lâu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi tích hợp REST API dịch máy, bạn sẽ xác định các thành phần đầu vào và đầu ra cần được ứng dụng kiểm tra ra sao?"
+        knowledge: "Hợp đồng giao tiếp với REST API dịch máy (`POST /translate`, `POST /detect`, `GET /languages`, `POST /translate_file`): xác thực đầu vào (chuỗi không rỗng, giới hạn độ dài, mã ngôn ngữ hợp lệ, định dạng `text`/`html`, `api_key` nếu bật) và kiểm tra đầu ra (mã HTTP, trường `translatedText`, danh sách độ tin cậy ngôn ngữ phát hiện, xử lý payload lỗi JSON)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ở biên giới giao tiếp REST API LibreTranslate (`POST /translate`, `POST /detect`, `GET /languages`, `POST /translate_file`), ứng dụng phải **validate chặt đầu vào trước khi gửi** (chuỗi không rỗng, độ dài dưới ngưỡng, mã ngôn ngữ hợp lệ, `format` đúng `text`/`html`, kèm `api_key` nếu bật) và **kiểm tra hợp đồng đầu ra** (HTTP status, trường `translatedText` / `confidence`, và parse lỗi JSON có cấu trúc).
+
+          **2. Chi tiết kiểm tra Đầu vào và Đầu ra**
+          - **Kiểm tra Đầu vào (Pre-flight):**
+            - `q`: không rỗng, chuẩn hóa UTF-8, kích thước nằm trong giới hạn `char_limit` của máy chủ.
+            - `source`, `target`: thuộc danh sách từ `GET /languages` (`source` có thể là `auto` nếu dùng auto-detect).
+            - `format`: chỉ chấp nhận `"text"` hoặc `"html"`; với `/translate_file`, kiểm tra loại tệp và kích thước file.
+          - **Kiểm tra Đầu ra (Post-response):**
+            - Kiểm tra HTTP `2xx` trước khi đọc `translatedText` (tránh NPE khi body là `{"error": "..."}` ở mã `400/403/429`).
+            - Với `POST /detect`: đọc mảng ứng viên `[{"confidence": ..., "language": ...}]` và kiểm tra ngưỡng tin cậy.
+
+          **3. Ví dụ payload chuẩn của `POST /translate`**
+          ```json
+          // Request
+          {"q": "Hello world", "source": "en", "target": "vi", "format": "text", "api_key": "..."}
+          // Response 200 OK
+          {"translatedText": "Xin chào thế giới"}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý với batch array:* Một số phiên bản LibreTranslate hỗ trợ truyền `q` là **mảng chuỗi** (`["Hello", "Bye"]`) và trả về `translatedText` là mảng tương ứng — lớp DTO Java cần xử lý đúng hoặc thống nhất kiểu gửi để tránh lỗi deserialize JSON.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng lớp client Java cho LibreTranslate để tách mã nghiệp vụ khỏi chi tiết HTTP như thế nào?"
+        knowledge: "Áp dụng mẫu thiết kế Adapter/Port-Adapter (Clean/Hexagonal Architecture): định nghĩa interface miền nghiệp vụ (`TranslationService` nhận domain DTO và trả kết quả dịch), còn lớp implementation sử dụng `RestClient`/`WebClient`/`HttpClient` đóng gói URL, header, serialization JSON, ánh xạ ngoại lệ HTTP và cơ chế retry."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng mô hình **Port & Adapter (Hexagonal Architecture)**: tầng nghiệp vụ chỉ phụ thuộc vào một **interface miền thuần túy** (ví dụ `DocumentTranslationPort`), còn mọi chi tiết HTTP (`RestClient`/`WebClient`, URL, `api_key`, JSON DTO, retry và ánh xạ mã lỗi HTTP) được đóng gói hoàn toàn trong lớp `LibreTranslateHttpAdapter`.
+
+          **2. Cấu trúc tách lớp sạch trong Java/Spring**
+          - **Domain Port (`TranslationPort`):** Nhận `TranslationRequest(text, srcLang, dstLang, format)` và trả `TranslationResult(translatedText, detectedLang, confidence)`, ném ngoại lệ miền (`TranslationProviderException`, `UnsupportedLanguagePairException`).
+          - **Infrastructure Adapter (`LibreTranslateClientAdapter`):** Dùng Spring `RestClient` (hoặc `WebClient`), chuyển đổi Domain DTO <-> JSON payload của LibreTranslate, gắn `api_key`, áp dụng Resilience4j retry/circuit breaker và dịch HTTP `400/429/5xx` thành ngoại lệ miền.
+
+          **3. Ví dụ minh họa Port & Adapter**
+          ```java
+          public interface TranslationPort {
+              String translate(String text, String sourceLang, String targetLang, boolean isHtml);
+          }
+
+          public class LibreTranslateAdapter implements TranslationPort {
+              private final RestClient restClient;
+              public String translate(String text, String src, String dst, boolean isHtml) {
+                  // Đóng gói gọi POST /translate, xử lý error mapping & timeout tại đây
+                  return callApi(text, src, dst, isHtml ? "html" : "text");
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Giá trị bảo trì:* Khi cần viết unit test cho logic nghiệp vụ hoặc thay thế LibreTranslate bằng dịch vụ khác về sau, bạn chỉ cần mock `TranslationPort` hoặc viết một Adapter mới mà **không phải sửa bất kỳ dòng nào trong domain service**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Trong ứng dụng Spring, bạn sẽ cấu hình địa chỉ máy chủ, thông tin xác thực và timeout mà không ghi cứng trong mã ra sao?"
+        knowledge: "Cơ chế cấu hình ngoại vi trong Spring Boot (`@ConfigurationProperties`, `application.yml`, biến môi trường/secrets manager): tách `baseUrl`, `apiKey`, `connectTimeout`, `readTimeout` và giới hạn kích thước payload theo profile môi trường (dev/staging/prod), kết hợp `@Validated` kiểm tra thiếu cấu hình ngay lúc khởi động."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Spring Boot, ta dùng **`@ConfigurationProperties` kết hợp `@Validated`** để ánh xạ cấu hình từ `application.yml` và biến môi trường (`${LIBRETRANSLATE_API_KEY}`), tách biệt rõ `baseUrl`, `apiKey`, `connectTimeout`, `readTimeout` theo từng profile và fail-fast ngay lúc khởi động nếu thiếu cấu hình bắt buộc.
+
+          **2. Quy chuẩn cấu hình an toàn theo môi trường**
+          - **Ngoại vi hóa hoàn toàn (Externalized Config):** Không ghi cứng URL hay `apiKey` trong Java code hay commit secret lên Git; dùng biến môi trường hoặc Vault/Secrets Manager cho `prod`.
+          - **Kiểm tra lúc khởi động (`@Validated`):** Dùng `@NotBlank`, `@DurationMin` để ứng dụng báo lỗi cấu hình ngay khi boot thay vì đợi tới lúc người dùng bấm nút dịch mới văng lỗi.
+          - **Truyền timeout xuống HTTP client:** Khởi tạo `ClientHttpRequestFactory` (`SimpleClientHttpRequestFactory` / `JdkClientHttpRequestFactory`) với đúng `connectTimeout` và `readTimeout` từ properties.
+
+          **3. Ví dụ `@ConfigurationProperties` và `application.yml`**
+          ```java
+          @Validated
+          @ConfigurationProperties(prefix = "app.libretranslate")
+          public record LibreTranslateProperties(
+              @NotBlank String baseUrl,
+              String apiKey,
+              @NotNull Duration connectTimeout,
+              @NotNull Duration readTimeout) {}
+          ```
+          ```yaml
+          app:
+            libretranslate:
+              base-url: ${LIBRETRANSLATE_URL:http://localhost:5000}
+              api-key: ${LIBRETRANSLATE_API_KEY:}
+              connect-timeout: 2s
+              read-timeout: 15s
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Quên cấu hình `readTimeout` ở HTTP client khiến một request bị treo trên LibreTranslate giữ kẹt toàn bộ thread pool Tomcat của Spring Boot cho tới khi sập toàn hệ thống.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phát hiện Ngôn ngữ và Chuẩn hóa Cặp Ngôn ngữ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra danh sách ngôn ngữ được máy chủ hỗ trợ trước khi hiển thị lựa chọn cho người dùng như thế nào?"
+        knowledge: "Cơ chế truy vấn năng lực động của máy chủ (`GET /languages` trả về mã ngôn ngữ, tên và danh sách `targets` hợp lệ cho từng `source`): kết hợp cache phía ứng dụng với TTL hợp lý và cơ chế dự phòng khi không lấy được danh sách nhằm ngăn người dùng chọn cặp ngôn ngữ chưa cài mô hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Ứng dụng gọi **`GET /languages`** từ LibreTranslate để lấy danh sách ngôn ngữ cùng ma trận `targets` hợp lệ theo từng `source`, lưu kết quả vào **cache phía ứng dụng có TTL** (ví dụ 5–15 phút) và chỉ hiển thị trên UI những cặp thực sự được máy chủ cài đặt.
+
+          **2. Cơ chế đồng bộ năng lực máy chủ**
+          - **Cấu trúc `GET /languages`:** Trả về từng đối tượng `{"code": "en", "name": "English", "targets": ["vi", "fr", ...]}` — chú ý rằng tập `targets` có thể khác nhau tùy từng ngôn ngữ nguồn (không phải ngôn ngữ nào cũng dịch được sang mọi ngôn ngữ khác).
+          - **Cache kèm Fallback:** Cache danh sách trong bộ nhớ/Redis để tránh gọi `/languages` ở mỗi lượt mở trang; nếu máy chủ LibreTranslate tạm gián đoạn lúc refresh cache, dùng bản cache cũ còn hạn (stale-while-revalidate) hoặc trạng thái "tạm ngưng" thay vì hiển thị danh sách sai.
+
+          **3. Ví dụ kiểm tra cặp hợp lệ từ `/languages`**
+          ```java
+          // Map<String, Set<String>> supportedTargets: "en" -> {"vi", "fr", ...}
+          boolean isPairSupported(String src, String dst) {
+              return supportedTargets.getOrDefault(src, Set.of()).contains(dst);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Hiển thị hai dropdown "Nguồn" và "Đích" lấy cùng một danh sách tĩnh cứng -> người dùng chọn cặp `ja -> vi` rồi gửi API mới nhận lỗi `400` vì máy chủ chỉ cài `en <-> vi`. Luôn lọc dropdown "Đích" động theo `targets` của ngôn ngữ "Nguồn" đang chọn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi người dùng không cung cấp ngôn ngữ nguồn, bạn sẽ tổ chức bước phát hiện ngôn ngữ và diễn giải độ tin cậy của kết quả ra sao?"
+        knowledge: "Luồng xử lý tự động nhận diện (`source=auto` hoặc gọi `POST /detect` trả về các ứng viên kèm `confidence`): đặt ngưỡng độ tin cậy tối thiểu, xử lý trường hợp văn bản quá ngắn/mơ hồ có điểm thấp (yêu cầu người dùng chọn tay hoặc lấy mẫu đoạn dài hơn) và kiểm tra ngôn ngữ phát hiện có nằm trong cặp hỗ trợ tới ngôn ngữ đích không."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta có thể dùng **`POST /detect`** trước khi gọi `/translate` (hoặc `source="auto"` nếu muốn gộp một lượt gọi), kiểm tra **`confidence` của ứng viên cao nhất so với ngưỡng tối thiểu** (ví dụ >= `0.7` hoặc `70.0` tùy thang điểm phiên bản), và kiểm tra xem ngôn ngữ vừa phát hiện có hỗ trợ dịch sang ngôn ngữ đích hay không.
+
+          **2. Quy trình 3 bước diễn giải & xử lý `detect`**
+          1. **Lấy mẫu đủ đại diện:** Nếu tài liệu rất dài, chỉ trích một mẫu văn bản sạch (khoảng 300–500 ký tự, đã bỏ thẻ HTML/code) gửi tới `POST /detect` để giảm chi phí.
+          2. **Đánh giá ngưỡng `confidence`:**
+             - Độ tin cậy cao -> tiến hành dịch với ngôn ngữ đã nhận diện và ghi lại `detectedLanguage` vào metadata.
+             - Độ tin cậy thấp (thường do chuỗi quá ngắn chỉ 1–2 từ như `"OK"`, `"Menu"`, hoặc chứa toàn số/tên riêng) -> yêu cầu người dùng chọn tay ngôn ngữ nguồn thay vì đoán bừa.
+          3. **Kiểm tra khả năng dịch tiếp:** Nếu phát hiện ra ngôn ngữ `ko` nhưng máy chủ không có cặp `ko -> vi`, trả thông báo rõ ràng thay vì để `/translate` lỗi mơ hồ.
+
+          **3. Ví dụ phản hồi của `POST /detect`**
+          ```json
+          [
+            {"confidence": 92.0, "language": "en"},
+            {"confidence": 5.0, "language": "nl"}
+          ]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy kỹ thuật:* Thang đo `confidence` trong LibreTranslate có thể ở dạng `0..100` (như `92.0` từ `langdetect`/FastText) tùy phiên bản — luôn kiểm tra thực tế trên phiên bản server đang chạy trước khi đặt ngưỡng cứng trong code.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý văn bản pha trộn nhiều ngôn ngữ khi chức năng phát hiện chỉ đưa ra một dự đoán chính như thế nào?"
+        knowledge: "Giới hạn của bộ phát hiện ngôn ngữ cấp toàn văn bản trên nội dung đa ngôn ngữ (code-switching, câu tiếng Việt xen thuật ngữ tiếng Anh): chia nhỏ theo từng đoạn/câu để nhận diện cục bộ, đánh giá tỷ lệ phân bố ngôn ngữ hoặc giữ nguyên các khối thuật ngữ/trích dẫn không cần dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì bộ phát hiện ngôn ngữ chỉ trả về ngôn ngữ chiếm đa số trên toàn chuỗi gửi lên, với văn bản pha trộn ta phải **tách nhỏ thành từng đoạn hoặc từng câu để nhận diện cục bộ**, bỏ qua các đoạn đã ở ngôn ngữ đích, và **bảo vệ bằng placeholder** đối với các cụm thuật ngữ/tên riêng ngoại ngữ xen giữa câu.
+
+          **2. Phân biệt 2 dạng văn bản đa ngôn ngữ**
+          - **Dạng 1 — Đa ngôn ngữ theo đoạn (Multi-section document):** Đoạn 1 viết bằng tiếng Anh, đoạn 2 viết bằng tiếng Pháp -> tách theo đoạn văn và gọi `detect` cho từng đoạn đủ dài để định tuyến đúng mô hình.
+          - **Dạng 2 — Pha trộn trong cùng một câu (Code-switching):** Ví dụ `"Hệ thống báo lỗi NullPointerException khi gọi REST API"` -> ngôn ngữ câu vẫn là tiếng Việt (`vi`), chỉ có cụm kỹ thuật xen tiếng Anh -> **không tách từ ra dịch**, mà mask các từ khóa kỹ thuật nếu cần dịch sang ngôn ngữ thứ 3.
+
+          **3. Ví dụ xử lý theo đoạn với fallback**
+          ```java
+          // Với mỗi đoạn: nếu detect có confidence cao và != targetLang -> dịch theo ngôn ngữ phát hiện;
+          // nếu confidence thấp -> dùng ngôn ngữ chủ đạo của toàn tài liệu làm mặc định.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Gọi `POST /detect` cho từng đoạn siêu ngắn 2–3 từ vừa tốn hàng trăm HTTP request dư thừa vừa làm bộ nhận diện đoán sai liên tục — chỉ nên tách detect ở mức **đoạn văn đủ dài** hoặc khi người dùng bật chế độ tài liệu đa ngôn ngữ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi ngôn ngữ nguồn và đích giống nhau, bạn sẽ quyết định bỏ qua xử lý hay vẫn gọi dịch dựa trên tiêu chí nào?"
+        knowledge: "Tối ưu ngắn mạch (short-circuit) khi `source == target`: tránh gọi mạng/CPU dịch thừa dễ làm biến dạng câu chữ hoặc sai định dạng, nhưng vẫn cân nhắc trường hợp phát hiện ngôn ngữ tự động có độ tin cậy thấp với văn bản pha trộn khiến việc bỏ qua có thể sót phần cần dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi **ngôn ngữ nguồn và đích trùng nhau (`source == target`)** và nguồn được người dùng chỉ định chắc chắn (hoặc `detect` đạt độ tin cậy rất cao trên tài liệu đơn ngữ), ta nên **ngắn mạch (short-circuit) bỏ qua gọi API LibreTranslate** để tiết kiệm mạng/CPU và tránh rủi ro mô hình làm biến dạng câu chữ hay định dạng gốc.
+
+          **2. Tiêu chí quyết định Bỏ qua vs Tiếp tục xử lý**
+          - **Nên bỏ qua (Short-circuit):**
+            - Người dùng chọn tường minh `en -> en` hoặc `vi -> vi`.
+            - Kết quả auto-detect có `confidence` cao và kiểm tra nhanh cho thấy tài liệu không pha trộn ngôn ngữ khác.
+            - Một số phiên bản LibreTranslate cũng trả lỗi `400` nếu gửi `source == target`, nên chặn sớm ở client giúp tránh lỗi API không đáng có.
+          - **Nên kiểm tra sâu hơn (Không vội bỏ qua):**
+            - Khi tài liệu pha trộn nhiều ngôn ngữ (ví dụ 60% tiếng Việt, 40% tiếng Anh) mà `detect` toàn tài liệu trả về `vi` khi đích là `vi` -> nếu bỏ qua toàn bộ tệp sẽ bỏ sót 40% đoạn tiếng Anh chưa dịch; cần tách đoạn để dịch riêng các đoạn tiếng Anh.
+
+          **3. Ví dụ kiểm tra ngắn mạch ở tầng Application**
+          ```java
+          if (normalizedSource.equals(normalizedTarget)) {
+              return TranslationResult.unchanged(inputText, normalizedSource);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý nhỏ:* Ngay cả khi short-circuit bỏ qua gọi LibreTranslate, nếu pipeline của bạn có bước **sanitize HTML** hoặc chuẩn hóa encoding đầu ra, vẫn phải giữ bước an toàn đó trước khi trả kết quả cho người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm tra và chuẩn hóa mã ngôn ngữ giữa giao diện ứng dụng và hệ thống dịch để tránh lỗi ánh xạ ra sao?"
+        knowledge: "Ánh xạ giữa chuẩn mã ngôn ngữ ứng dụng (BCP 47 như `en-US`, `pt-BR`, `zh-Hans`, `vi-VN`) và mã mà mô hình LibreTranslate sử dụng (thường là ISO 639-1 hai ký tự như `en`, `vi`, hoặc biến thể riêng như `zh`, `pt`): xây dựng bảng chuẩn hóa hai chiều tại tầng client và kiểm tra hợp lệ trước khi gọi API."
+        answer: |
+          **1. Trả lời trực diện**
+          Ứng dụng web/mobile thường dùng chuẩn **BCP 47** (`en-US`, `vi-VN`, `zh-CN`, `pt-BR`), trong khi LibreTranslate dùng mã mô hình ngắn (thường là **ISO 639-1** như `en`, `vi`, `zh`, `pt` hoặc mã biến thể riêng tùy bản); vì vậy cần một **bộ chuẩn hóa ánh xạ tường minh tại tầng Adapter** dựa trên danh sách thực tế từ `GET /languages`.
+
+          **2. Cơ chế bảng ánh xạ chuẩn hóa**
+          - **Bước 1 (Chuẩn hóa chuỗi):** Đưa về chữ thường, chuẩn hóa dấu gạch nối (`vi_VN` -> `vi-VN`).
+          - **Bước 2 (Ánh xạ đặc biệt trước, cắt prefix sau):**
+            - Các trường hợp ngoại lệ về chữ viết/vùng (như `zh-Hans`/`zh-CN` vs `zh-Hant`/`zh-TW`, hoặc `pt-BR` vs `pt`) phải ánh xạ qua bảng từ điển trước.
+            - Các mã phổ thông (`en-US`, `en-GB`, `vi-VN`) rút gọn về mã gốc (`en`, `vi`) nếu mã gốc tồn tại trong `GET /languages`.
+          - **Bước 3 (Khẳng định hợp lệ):** Kiểm tra mã sau ánh xạ phải nằm trong tập hỗ trợ của server trước khi gửi request.
+
+          **3. Ví dụ bảng ánh xạ Java gọn**
+          ```java
+          private static final Map<String, String> ALIASES = Map.of(
+              "vi-vn", "vi", "en-us", "en", "en-gb", "en", "zh-cn", "zh", "zh-hans", "zh");
+          String normalized = ALIASES.getOrDefault(rawCode.toLowerCase().replace('_', '-'), rawCode.toLowerCase());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Cắt mù 2 ký tự đầu (`substring(0, 2)`) có thể gây sai lệch nghiêm trọng với các ngôn ngữ có nhiều hệ chữ viết (như tiếng Trung Giản thể vs Phồn thể `zt`/`zh-Hant`) hoặc ngôn ngữ dùng mã 3 ký tự ISO 639-3. Luôn ưu tiên bảng ánh xạ khớp với `GET /languages`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định cách báo lỗi khi cặp ngôn ngữ mong muốn không được máy chủ hỗ trợ như thế nào?"
+        knowledge: "Phân biệt lỗi nghiệp vụ do người dùng/cấu hình chọn sai cặp ngôn ngữ (`400 Bad Request` / `UnsupportedLanguagePairException`) với lỗi kết nối máy chủ: kiểm tra trước dựa trên đồ thị cặp ngôn ngữ hỗ trợ và trả thông báo rõ cặp nguồn–đích bị thiếu kèm danh sách gợi ý hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần tách biệt rõ lỗi **cặp ngôn ngữ không được hỗ trợ** (lỗi đầu vào/cấu hình — không retry, trả `400`/`422` hoặc ngoại lệ `UnsupportedLanguagePairException`) khỏi lỗi hạ tầng (`502`/`503`), kèm thông báo tường minh chỉ rõ **cặp `(source, target)` bị từ chối** và **danh sách đích hợp lệ gợi ý**.
+
+          **2. Quy trình kiểm tra & báo lỗi có cấu trúc**
+          - **Kiểm tra sớm ở Java trước khi gọi HTTP:** Đối chiếu `(normalizedSrc, normalizedDst)` với đồ thị cặp ngôn ngữ cache từ `GET /languages` để không lãng phí round-trip mạng.
+          - **Bắt lỗi `400` từ server (phòng khi cache cũ):** Nếu LibreTranslate trả `400` kèm `"X is not supported"` hoặc `"Cannot translate from X to Y"`, ánh xạ sang cùng một lỗi miền `UNSUPPORTED_LANGUAGE_PAIR`.
+          - **Phản hồi thân thiện nhưng không lộ cấu trúc nội bộ:** Báo cho người dùng biết cặp ngôn ngữ nào chưa hỗ trợ, đồng thời gợi ý các ngôn ngữ đích khả dụng cho ngôn ngữ nguồn đó.
+
+          **3. Ví dụ JSON lỗi trả ra phía client ứng dụng**
+          ```json
+          {
+            "error": "UNSUPPORTED_LANGUAGE_PAIR",
+            "message": "Translation from 'ja' to 'vi' is not available on this server.",
+            "supportedTargetsForSource": ["en"]
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tuyệt đối không ánh xạ lỗi `400` (thiếu cặp ngôn ngữ) thành `500 Internal Server Error` và không đưa vào cơ chế `retry` — thử lại 3 lần cho một cặp ngôn ngữ chưa cài mô hình chỉ làm tăng độ trễ vô ích.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Dịch Hàng loạt, Điều phối Đồng thời và Xử lý Lỗi API"
+    questions:
+      - index: 0
+        question: "Khi dịch một khối văn bản dài, bạn sẽ chia nhỏ thành các đoạn mà vẫn giữ được ngữ cảnh và ranh giới câu ra sao?"
+        knowledge: "Chiến lược phân đoạn văn bản (text chunking) phù hợp giới hạn ký tự và bộ nhớ mô hình: ưu tiên cắt theo ranh giới đoạn văn, sau đó mới tới ranh giới câu (dùng `BreakIterator` theo locale thay vì cắt mù theo số ký tự làm đứt từ/ngữ cảnh), và chỉ cắt cứng với câu dài bất thường."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân đoạn theo chiến lược phân cấp **Đoạn văn -> Ranh giới câu (`BreakIterator`) -> Dấu phân tách phụ**, gom các câu hoàn chỉnh vào từng chunk dưới ngưỡng ký tự tối đa (ví dụ `1.000–1.500` ký tự) để tránh vượt giới hạn máy chủ mà vẫn giữ nguyên vẹn ngữ cảnh câu.
+
+          **2. Cơ chế phân đoạn 3 tầng trong Java**
+          - **Tầng 1 (Đoạn văn):** Tách theo `\n\n` để không gộp hai đoạn khác ý và bảo toàn cấu trúc xuống dòng.
+          - **Tầng 2 (Câu hoàn chỉnh):** Nếu một đoạn vượt `maxChunkChars`, dùng `BreakIterator.getSentenceInstance(locale)` (thay vì `String.split("\\.")` vốn cắt nhầm ở số `3.14` hay `Dr.`) để lấy trọn từng câu rồi gom nhóm cho đến sát ngưỡng.
+          - **Tầng 3 (Fallback câu quá dài):** Chỉ khi một câu đơn lẻ vượt quá ngưỡng (như chuỗi log hoặc liệt kê dài), mới cắt tại dấu `;`, `,` hoặc khoảng trắng gần nhất.
+
+          **3. Ví dụ dùng `BreakIterator` gom chunk**
+          ```java
+          BreakIterator it = BreakIterator.getSentenceInstance(Locale.forLanguageTag(sourceLang));
+          it.setText(paragraph);
+          // Lặp start..end lấy từng câu hoàn chỉnh và gom vào StringBuilder khi length <= maxChars
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không gửi chuỗi 10.000 ký tự vào một request `POST /translate` với giả định server tự lo — ngoài giới hạn `char_limit` cấu hình trên LibreTranslate, đoạn quá dài làm thời gian giữ kết nối HTTP tăng vọt và dễ gặp lỗi `readTimeout` hoặc OOM worker.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế một quy trình dịch hàng loạt nhiều đoạn để kiểm soát thứ tự và ánh xạ kết quả về vị trí ban đầu như thế nào?"
+        knowledge: "Cơ chế gán chỉ số định danh (sequence index / correlation ID) cho từng đoạn đầu vào trước khi gửi hàng loạt (qua mảng chuỗi `q` hoặc nhiều request song song): thu thập kết quả kèm chỉ số để ghép lại đúng vị trí ban đầu bất kể thứ tự hoàn thành, đồng thời hỗ trợ gộp/khử trùng lặp đoạn giống nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta gắn cho mỗi đoạn đầu vào một **chỉ số vị trí cố định (`segmentIndex` hoặc `SegmentKey`)** trước khi phân phối đi dịch (dù gọi theo batch mảng `q` hay nhiều `CompletableFuture` song song), sau đó sắp xếp hoặc điền vào mảng kết quả theo đúng chỉ số gốc và kết hợp **khử trùng lặp (deduplication)** cho các đoạn giống hệt nhau.
+
+          **2. Cơ chế bảo toàn thứ tự & tối ưu batch**
+          - **Đánh số `0..N-1` trước khi tách luồng:** Không dùng cấu trúc `List.add(...)` không đồng bộ từ nhiều thread song song vì sẽ làm xáo trộn thứ tự trang/đoạn. Tạo mảng kết quả kích thước `N` (hoặc `Map<Integer, String>`), mỗi future hoàn thành ghi vào đúng `results[index]`.
+          - **Khử trùng lặp thông minh:** Nếu tài liệu có 200 tiêu đề cột giống nhau (`"Status"`, `"Total"`), gom thành các đoạn duy nhất (`distinctSegments`) để gọi API một lần rồi ánh xạ kết quả về mọi vị trí gốc.
+
+          **3. Ví dụ ánh xạ chỉ số trong Java**
+          ```java
+          record IndexedSegment(int index, String text) {}
+          String[] orderedOutputs = new String[segments.size()];
+          // Với mỗi CompletableFuture xong: orderedOutputs[seg.index()] = translated;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy khi dùng mảng `q` của LibreTranslate:* Phiên bản LibreTranslate hỗ trợ truyền `q: ["a", "b"]` trả về `translatedText: ["A", "B"]` theo thứ tự mảng — luôn kiểm tra `response.translatedText().size() == request.q().size()` để phát hiện sớm nếu có sự lệch kích thước trước khi ghép kết quả.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một phần trong lô dịch thất bại, bạn sẽ lưu trạng thái từng mục và quyết định gửi lại những mục nào ra sao?"
+        knowledge: "Mô hình hóa trạng thái từng phần tử trong batch (`PENDING`, `COMPLETED`, `FAILED_RETRYABLE`, `FAILED_PERMANENT`) thay vì xem cả lô là thành công hoặc thất bại toàn bộ: chỉ retry các mục lỗi tạm thời (network, 5xx, 429) và tách mục lỗi dữ liệu vĩnh viễn để báo cáo hoặc xử lý thủ công."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì xử lý cả lô theo kiểu "tất cả hoặc không có gì" (gây lãng phí toàn bộ đoạn đã dịch xong), ta **lưu trạng thái độc lập ở cấp từng đoạn/tài liệu (`PENDING`, `COMPLETED`, `FAILED_RETRYABLE`, `FAILED_PERMANENT`)** để chỉ gửi lại đúng các mục lỗi tạm thời.
+
+          **2. Bảng phân loại trạng thái & quyết định gửi lại**
+          | Trạng thái mục trong lô | Nguyên nhân điển hình | Hành động tiếp theo |
+          | :--- | :--- | :--- |
+          | `COMPLETED` | Đã dịch và qua kiểm tra hậu dịch | Lưu kết quả, **không bao giờ dịch lại** khi retry lô |
+          | `FAILED_RETRYABLE` | Timeout, `429 Too Many Requests`, `502/503/504` | Tăng `attempt_count`, xếp lịch chạy lại theo backoff |
+          | `FAILED_PERMANENT` | Quá giới hạn ký tự, định dạng hỏng, hết `max_attempts` | Dừng retry, ghi mã lỗi vào báo cáo kết quả lô (`PARTIAL_SUCCESS`) |
+
+          **3. Ví dụ truy vấn lọc mục cần chạy lại**
+          ```sql
+          SELECT id, source_text FROM translation_segments
+          WHERE job_id = :jobId AND status = 'FAILED_RETRYABLE' AND attempt_count < 3;
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Cần phân biệt **báo cáo hoàn tất từng phần (`PARTIAL_SUCCESS`)** với việc ghép im lặng các đoạn chưa dịch vào tài liệu cuối làm người dùng tưởng đã dịch xong hết — luôn gắn cờ rõ những phần nào bị lỗi để giao diện hiển thị hoặc cho phép người dùng bấm "Thử lại phần lỗi".
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh xử lý tuần tự và song song các yêu cầu dịch về độ trễ, tài nguyên và mức tải máy chủ như thế nào?"
+        knowledge: "Đánh đổi hiệu năng khi gọi LibreTranslate: xử lý tuần tự giữ mức sử dụng CPU/RAM máy chủ dịch ổn định nhưng tổng độ trễ (wall-clock latency) bằng tổng thời gian từng đoạn; xử lý song song giảm độ trễ toàn lô nhờ tận dụng nhiều worker/core nhưng dễ gây tranh chấp CPU, tăng hàng đợi và OOM nếu không kiểm soát."
+        answer: |
+          **1. Trả lời trực diện**
+          **Xử lý tuần tự** giữ tải CPU/RAM trên máy chủ LibreTranslate ổn định và dễ dự báo nhưng tổng thời gian hoàn thành cả lô dài (`sum` từng đoạn); **xử lý song song** rút ngắn mạnh tổng độ trễ (wall-clock time) bằng cách tận dụng nhiều nhân CPU/bản sao server, nhưng dễ gây **tranh chấp CPU, phình hàng đợi và OOM** nếu mức song song vượt ngưỡng năng lực server.
+
+          **2. Bảng so sánh Tuần tự vs Song song có kiểm soát**
+          | Tiêu chí | Tuần tự (`Concurrency = 1`) | Song song vừa đủ (`Concurrency = K`) | Song song không giới hạn |
+          | :--- | :--- | :--- | :--- |
+          | **Độ trễ toàn lô (100 đoạn)** | Cao nhất (tổng 100 đoạn) | Thấp nhất khi `K` khớp số worker/core server | Tăng vọt do context switch & timeout |
+          | **Tải CPU/RAM trên LibreTranslate** | Thấp, ổn định | Tận dụng tối đa tài nguyên sẵn có | Dễ nghẽn cổ chai CPU và tràn RAM (OOM) |
+          | **Độ phức tạp client Java** | Rất đơn giản | Cần pool giới hạn, thứ tự & xử lý lỗi từng phần | Gây sập dây chuyền |
+
+          **3. Ví dụ tính điểm tối ưu thực tế**
+          - Nếu cụm LibreTranslate có 4 vCPU (hoặc 2 replica x 2 worker), đặt mức song song từ Spring Boot là `maxConcurrentRequests = 4`: độ trễ cả tài liệu 40 đoạn giảm ~3.5x so với tuần tự mà server vẫn không chạm ngưỡng quá tải.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Gửi `parallelStream()` hoặc `VirtualThreadPerTaskExecutor` bắn đồng loạt 500 request tới 1 container LibreTranslate 2 CPU — các request tranh nhau CPU khiến không request nào kịp xong trước `readTimeout = 15s`, gây lỗi timeout hàng loạt.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế giới hạn số yêu cầu đồng thời để nhiều người dùng không làm máy chủ tự quản quá tải ra sao?"
+        knowledge: "Cơ chế điều tiết tải (backpressure & concurrency control) ở cả tầng client và máy chủ: dùng `Semaphore`/bounded thread pool hoặc bulkhead trên ứng dụng Java kết hợp rate limit (`429 Too Many Requests`) và hàng đợi có giới hạn trên LibreTranslate để giữ thời gian phản hồi ổn định thay vì sập đồng loạt."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải áp dụng kiểm soát tải ở **cả hai đầu**: phía **Java client** dùng **Bulkhead / `Semaphore` giới hạn số kết nối đồng thời + hàng đợi có chặn** (backpressure), và phía **máy chủ LibreTranslate / Reverse Proxy** bật **rate limiting (`--req-limit` / Nginx limit) + giới hạn kích thước request**.
+
+          **2. Kiến trúc điều tiết tải 2 lớp**
+          - **Lớp Client (Spring Boot — Bulkhead):** Dùng `Semaphore(maxInFlight)` hoặc Resilience4j `Bulkhead` để toàn bộ hệ thống Java chỉ gửi tối đa `N` request dịch đồng thời vào LibreTranslate dù có 500 user đang online. Các job nền đi qua hàng đợi bất đồng bộ có giới hạn kích thước.
+          - **Lớp Server / Proxy (Rate Limit & Request Size):** Cấu hình `--req-limit` (hoặc Nginx `limit_req` / `limit_conn`) và `--char-limit` trên LibreTranslate để từ chối sớm (`429`/`413`) khi có client gửi đột biến, bảo vệ worker không bị OOM.
+
+          **3. Ví dụ dùng Resilience4j Bulkhead hoặc `Semaphore` trong Java**
+          ```java
+          private final Semaphore inFlightLimit = new Semaphore(8); // Tối đa 8 gọi đồng thời tới LibreTranslate
+
+          if (!inFlightLimit.tryAcquire(2, TimeUnit.SECONDS)) {
+              throw new TranslationOverloadedException("Translation capacity busy, retry later");
+          }
+          try { return callLibreTranslate(req); } finally { inFlightLimit.release(); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu dùng Java 21 **Virtual Threads** mà quên đặt `Semaphore` giới hạn, hàng nghìn virtual thread sẽ mở hàng nghìn HTTP connection cùng lúc làm chết ngạt máy chủ Python/LibreTranslate ngay lập tức — Virtual Threads giải quyết I/O chờ ở Java, không tự tăng CPU cho máy chủ LibreTranslate!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi REST API trả về timeout, bạn sẽ phân biệt yêu cầu chưa được xử lý với yêu cầu đã xử lý nhưng mất phản hồi như thế nào?"
+        knowledge: "Phân loại các loại timeout trong HTTP client (`connectTimeout` cho biết chưa kết nối được tới server nên an toàn thử lại; `readTimeout`/`responseTimeout` xảy ra khi server có thể đã nhận và đang/đã chạy xong phép dịch): đánh giá tính lũy đẳng (idempotency) tự nhiên của dịch văn bản thuần so với tác động tính phí/tạo tệp dư thừa khi gửi lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân biệt hai mốc timeout trong HTTP client: **`connectTimeout`** (chưa bắt tay TCP xong -> chắc chắn server chưa nhận request, an toàn thử lại) và **`readTimeout` / `responseTimeout`** (server đã nhận request, có thể đang chạy suy luận hoặc đã dịch xong nhưng phản hồi bị chậm/đứt giữa chừng).
+
+          **2. Phân tích rủi ro khi thử lại sau `readTimeout`**
+          - **Với `POST /translate` (dịch chuỗi văn bản thuần):** Phép toán là stateless và **idempotent về mặt dữ liệu** (gửi lại cùng văn bản không làm hỏng DB hay trừ tiền bên thứ ba), nhưng việc gửi lại ngay lập tức khi server đang bận xử lý request cũ sẽ **nhân đôi tải CPU** (request cũ vẫn đang chạy trên worker Python!).
+          - **Với `POST /translate_file` hoặc luồng có tính quota:** Phải gắn `jobId` / `requestId` ở lớp Java để cộng trừ quota theo `jobId` (không trừ 2 lần khi retry).
+
+          **3. Ví dụ cấu hình timeout tách biệt và xử lý phù hợp**
+          - Đặt `connectTimeout = 2s` (nhanh, hỏng kết nối báo ngay) và `readTimeout = 20–30s` (đủ cho một chunk văn bản hoàn thành). Khi gặp `readTimeout`, chờ backoff + jitter vài giây trước khi retry thay vì bắn lại ngay lập tức.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Khi Java hết `readTimeout` và đóng socket, máy chủ LibreTranslate ở phía bên kia **không tự hủy tác vụ suy luận đang chạy trong CTranslate2** cho tới khi dịch xong đoạn đó và cố ghi vào socket đã đóng — vì vậy tăng đồng thời retry quá gắt khi `readTimeout` sẽ gây hiệu ứng tuyết lở (retry storm) làm sập server.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn chính sách retry và backoff cho các lỗi tạm thời mà không lặp lại vô hạn ra sao?"
+        knowledge: "Cấu hình phục hồi lỗi có kiểm soát: phân loại mã lỗi cho phép retry (`502/503/504`, `429`, lỗi kết nối tạm thời) với không retry (`400/401/403/413`), giới hạn số lần thử tối đa, dùng exponential backoff kèm jitter (và tôn trọng `Retry-After` nếu có), kết hợp circuit breaker để ngắt sớm khi máy chủ dịch ngưng hoạt động kéo dài."
+        answer: |
+          **1. Trả lời trực diện**
+          Chính sách phục hồi chuẩn gồm 4 thành phần: **chỉ retry đúng mã lỗi tạm thời (`429`, `502/503/504`, lỗi mạng)**, **giới hạn số lần thử (tối đa 2–3 lần)**, dùng **Exponential Backoff + Jitter (tôn trọng header `Retry-After`)**, và bọc bằng **Circuit Breaker** để cắt mạch sớm khi server dịch chết hẳn.
+
+          **2. Ma trận quyết định Retry & Circuit Breaker**
+          - **KHÔNG retry (Fail-fast):** `400 Bad Request` (sai cặp ngôn ngữ/payload), `401/403` (sai API key), `413 Payload Too Large` (vượt kích thước).
+          - **CÓ retry với Backoff + Jitter:** `429 Too Many Requests` (ưu tiên đọc header `Retry-After`), `502`, `503`, `504`, `ConnectException`.
+          - **Circuit Breaker:** Nếu 50% request trong 20 lượt gần nhất thất bại hệ thống -> chuyển trạng thái `OPEN` trong 30 giây, ngưng bắn request sang server đang ngắc ngoải để server có thời gian hồi phục.
+
+          **3. Ví dụ cấu hình Resilience4j cho Spring Boot**
+          ```yaml
+          resilience4j:
+            retry:
+              instances:
+                libretranslate:
+                  maxAttempts: 3
+                  waitDuration: 500ms
+                  enableExponentialBackoff: true
+                  exponentialBackoffMultiplier: 2
+                  enableRandomizedWait: true # Jitter tránh dồn nhịp retry cùng lúc
+                  retryExceptions: [java.net.ConnectException, com.app.RetryableTranslationException]
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi thiết kế `Retry` + `CircuitBreaker` lồng nhau (ví dụ qua AOP Resilience4j), chú ý thứ tự thực thi: thông thường để `Retry` nằm ngoài `CircuitBreaker` (nếu mạch đã `OPEN`, trả `CallNotPermittedException` ngay lập tức chứ không retry 3 lần vô ích vào mạch đang mở!).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân loại phản hồi lỗi của API thành lỗi dữ liệu, lỗi cấu hình và lỗi hệ thống để ứng dụng phản hồi phù hợp như thế nào?"
+        knowledge: "Bảng ánh xạ lỗi từ HTTP status và nội dung lỗi LibreTranslate sang miền ứng dụng: lỗi dữ liệu đầu vào (`400` cặp ngôn ngữ/chuỗi quá dài/tệp sai định dạng -> báo người dùng sửa), lỗi cấu hình/xác thực (`401/403` sai API key -> cảnh báo vận hành, không lộ khóa), và lỗi hệ thống (`5xx`/timeout -> thử lại hoặc chuyển trạng thái chờ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta ánh xạ mọi mã HTTP và JSON lỗi từ LibreTranslate thành **3 nhóm ngoại lệ nghiệp vụ/kỹ thuật rõ ràng** (`DataInputError`, `ConfigurationError`, `TransientSystemError`) để ứng dụng trả thông điệp phù hợp cho người dùng cuối, không lộ bí mật nội bộ và quyết định retry chính xác.
+
+          **2. Bảng ánh xạ 3 nhóm lỗi API**
+          | Nhóm lỗi | Mã HTTP từ LibreTranslate | Hành vi ứng dụng & Phản hồi ra ngoài |
+          | :--- | :--- | :--- |
+          | **Lỗi Dữ liệu đầu vào** | `400` (cặp ngôn ngữ không hỗ trợ, payload rỗng, sai encoding), `413`/`415` | Không retry; trả lỗi `400/422` nêu rõ hướng dẫn sửa (cặp ngôn ngữ hoặc kích thước tệp) |
+          | **Lỗi Cấu hình / Xác thực** | `401`, `403` (sai/thiếu `api_key`), `404` (sai endpoint) | Không retry; log `ERROR` cảnh báo vận hành kiểm tra key/URL, trả client mã lỗi dịch vụ chung (`503`) **không lộ chi tiết key** |
+          | **Lỗi Hệ thống / Tạm thời** | `429`, `500`, `502`, `503`, `504`, Timeout | Áp dụng retry + backoff; nếu vẫn lỗi thì kích hoạt fallback/đưa vào hàng đợi chạy lại |
+
+          **3. Ví dụ parse thông báo lỗi JSON an toàn**
+          ```java
+          // LibreTranslate thường trả {"error": "..."} khi lỗi 4xx/5xx
+          if (status == 401 || status == 403) {
+              log.error("LibreTranslate auth failed (status={}); check API key config", status);
+              throw new TranslationServiceUnavailableException("TRANSLATION_CONFIG_ERROR");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy bảo mật:* Không bao giờ chuyển tiếp nguyên văn nội dung ngoại lệ `RestClientException` (đôi khi chứa URL nội bộ `http://libre-internal:5000/...` hoặc query param `api_key`) ra phản hồi HTTP trả về cho trình duyệt người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tổ chức cơ chế hủy một công việc dịch dài khi người dùng không còn cần kết quả ra sao?"
+        knowledge: "Truyền tín hiệu hủy (cancellation propagation) trong công việc dịch nhiều đoạn: gắn cờ hủy hoặc `CancellationToken`/`CompletableFuture.cancel`/ngắt vòng lặp điều phối giữa các chunk để dừng gửi thêm request tới LibreTranslate, giải phóng slot đồng thời và chuyển trạng thái job sang `CANCELLED`."
+        answer: |
+          **1. Trả lời trực diện**
+          Với tác vụ dịch tài liệu nhiều đoạn chạy nền, ta cài đặt **cơ chế hủy hợp tác (cooperative cancellation)**: khi người dùng bấm Hủy, hệ thống đánh dấu `CANCEL_REQUESTED` trên bản ghi job, vòng lặp điều phối kiểm tra cờ trước mỗi chunk để **dừng gửi request mới**, gọi `future.cancel(true)` cho các request đang chờ nếu hỗ trợ, giải phóng `Semaphore` và chuyển job sang `CANCELLED`.
+
+          **2. Cơ chế truyền tín hiệu hủy đa tầng**
+          - **Giữa các chunk (Checkpoint):** Kiểm tra cờ `isCancelled(jobId)` (lưu DB/Redis hoặc `AtomicBoolean`) trước khi đẩy mỗi chunk vào LibreTranslate — ngăn 80 đoạn còn lại tiếp tục chạy tốn CPU vô ích.
+          - **Với HTTP request đang bay (In-flight):** Dùng HTTP client hỗ trợ ngắt kết nối khi Future bị hủy (`HttpClient` async + `cancel(true)`) để đóng socket ngay và trả lại thread cho pool Java.
+          - **Dọn dẹp tài nguyên:** Đóng gói xử lý trong `try/finally` để luôn giải phóng slot `Semaphore` và xóa tệp tạm ngay khi dừng.
+
+          **3. Ví dụ vòng lặp kiểm tra hủy giữa các chunk**
+          ```java
+          for (IndexedSegment seg : segments) {
+              if (cancellationStore.isCancelled(jobId) || Thread.currentThread().isInterrupted()) {
+                  jobRepository.markCancelled(jobId);
+                  return;
+              }
+              translateAndSaveSegment(jobId, seg);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Hủy ở phía Java không thể ép model CTranslate2 bên trong một request `POST /translate` đang chạy dở giữa chừng dừng ngay mili-giây đó, nhưng cắt được ngay toàn bộ các chunk kế tiếp trong hàng đợi (tiết kiệm phần lớn tài nguyên với tài liệu dài).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi cần lưu tiến độ dịch nhiều tài liệu, bạn sẽ mô hình hóa trạng thái công việc và khả năng tiếp tục sau khi máy chủ khởi động lại như thế nào?"
+        knowledge: "Thiết kế bền vững (durable job state) trong cơ sở dữ liệu: lưu thực thể Job và từng Document/Chunk kèm trạng thái, kết quả đã hoàn thành, số lần retry và checksum đầu vào; khi worker khởi động lại sau crash, dùng cơ chế khôi phục/lease timeout để xử lý tiếp các chunk chưa xong mà không dịch lại toàn bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để khôi phục tiếp tục sau khi máy chủ khởi động lại mà không mất tiến độ hay dịch lại từ đầu, ta lưu trạng thái bền vững xuống cơ sở dữ liệu theo mô hình **2 cấp (`TranslationJob` -> `TranslationSegment`)**, kết hợp cơ chế **Lease Timeout (khóa tạm có hạn)** cho worker nhận xử lý.
+
+          **2. Mô hình dữ liệu và cơ chế khôi phục sau crash**
+          - **Cấp `TranslationJob`:** Lưu `job_id`, `tenant_id`, `source_lang`, `target_lang`, `status` (`QUEUED`, `RUNNING`, `COMPLETED`, `PARTIAL_FAILED`, `CANCELLED`), `total_segments`, `completed_segments`.
+          - **Cấp `TranslationSegment`:** Lưu `segment_index`, `source_hash`, `source_text`, `translated_text`, `status` (`PENDING`, `IN_PROGRESS`, `COMPLETED`, `FAILED`), `lease_until`, `attempt_count`.
+          - **Khôi phục khi khởi động lại (Recovery):** Các segment có trạng thái `IN_PROGRESS` nhưng `lease_until < NOW()` (do worker cũ chết đột ngột trước khi gia hạn lease) sẽ được quét chuyển lại về `PENDING` để worker mới nhận dịch tiếp các phần chưa `COMPLETED`.
+
+          **3. Ví dụ truy vấn khôi phục segment bị kẹt khi worker cũ crash**
+          ```sql
+          UPDATE translation_segments
+          SET status = 'PENDING', worker_id = NULL, lease_until = NULL
+          WHERE status = 'IN_PROGRESS' AND lease_until < NOW();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu không dùng `lease_until` (chỉ đặt trạng thái `IN_PROGRESS` vĩnh viễn), mỗi lần pod Java bị OOM hoặc deploy lại đúng lúc đang dịch, các tài liệu đó sẽ bị treo ở `RUNNING` mãi mãi mà không ai xử lý tiếp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Dịch HTML, Markdown, Tệp và Bảo toàn Định dạng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giữ nguyên cấu trúc thẻ HTML trong quá trình dịch nội dung văn bản mà không làm hỏng thuộc tính hoặc liên kết ra sao?"
+        knowledge: "Cơ chế dịch HTML (`format=html` trong LibreTranslate hoặc phân tích DOM bằng Jsoup phía client): tách text node khỏi thẻ mở/đóng và thuộc tính kỹ thuật (`href`, `src`, `class`, `id`) để bảo đảm tên thẻ, cấu trúc lồng nhau và đường dẫn liên kết không bị mô hình dịch biến đổi hoặc xóa mất."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta truyền tham số `format="html"` khi đoạn HTML nhỏ và đơn giản để LibreTranslate tự phân tách thẻ, hoặc chủ động **dùng bộ phân tích DOM phía Java (`Jsoup`)** để bóc tách riêng các `TextNode` / cụm câu cần dịch, giữ nguyên hoàn toàn cây thẻ và thuộc tính (`href`, `src`, `class`, `id`), rồi ghi bản dịch lại vào đúng vị trí DOM.
+
+          **2. Cơ chế Jsoup giữ nguyên DOM và thuộc tính**
+          - **Tại sao không tin tuyệt đối vào `format="html"` trên tài liệu phức tạp:** Một số phiên bản LibreTranslate xử lý HTML bằng parser đơn giản hoặc làm lệch thẻ khi gặp HTML lồng nhiều lớp, thuộc tính tùy biến (`data-*`) hoặc các thẻ inline phức tạp.
+          - **Cách làm chủ động bằng Jsoup:**
+            1. Parse tài liệu HTML bằng `Jsoup.parse(html)` (với `prettyPrint(false)` nếu muốn giữ bố cục gốc).
+            2. Chỉ trích xuất các nút văn bản hợp lệ (và thuộc tính hiển thị như `alt`/`title`/`placeholder`).
+            3. Cập nhật nội dung đã dịch qua `textNode.text(...)` để tự động escape ký tự `<`, `>`, `&` an toàn.
+
+          **3. Ví dụ cập nhật bằng Jsoup ở Java**
+          ```java
+          Document doc = Jsoup.parse(rawHtml);
+          for (Element el : doc.body().getAllElements()) {
+              for (TextNode tn : el.textNodes()) {
+                  if (!tn.isBlank()) tn.text(translationPort.translate(tn.getWholeText(), "en", "vi", false));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi trong `<p>` có thẻ `<a>` hoặc `<strong>` xen giữa câu, dịch từng `TextNode` rời có thể làm mất mạch câu — giải pháp tối ưu là mã hóa thẻ inline thành thẻ rút gọn `<x0>...</x0>` rồi gửi dịch cả đoạn `<p>` (hoặc gửi đoạn `<p>` đó với `format="html"` kèm kiểm tra lại cây thẻ sau khi nhận).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định vùng nội dung HTML nào nên dịch và vùng nào cần giữ nguyên như mã hoặc dữ liệu kỹ thuật bằng cách nào?"
+        knowledge: "Quy tắc chọn lọc vùng dịch trên DOM HTML: giữ nguyên nội dung bên trong `<pre>`, `<code>`, `<script>`, `<style>`, phần tử mang thuộc tính chuẩn `translate=\"no\"` hoặc class đánh dấu dữ liệu kỹ thuật (SKU, mã lỗi, biến template), và chỉ đưa các text node hiển thị cho người dùng (kể cả `alt`/`title` nếu cần) qua dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta định nghĩa bộ quy tắc lọc DOM gồm **danh sách vùng cấm dịch (exclusion selectors)** — bỏ qua `<script>`, `<style>`, `<code>`, `<pre>`, `<svg>`, phần tử có thuộc tính chuẩn **`translate="no"`** hoặc class kỹ thuật (như `notranslate`) — và chỉ trích dịch văn bản hiển thị cùng một số thuộc tính mô tả cho người dùng (`alt`, `title`, `placeholder`, `aria-label`).
+
+          **2. Bảng phân loại vùng DOM HTML**
+          | Thành phần HTML | Quyết định | Lý do |
+          | :--- | :---: | :--- |
+          | `<script>`, `<style>`, `<noscript>`, `<svg>` | **Giữ nguyên** | Mã thực thi, CSS, đồ họa vector |
+          | `<code>`, `<pre>`, `<kbd>`, `<samp>` | **Giữ nguyên** | Đoạn mã nguồn, lệnh CLI, ví dụ kỹ thuật |
+          | Thẻ có `translate="no"` hoặc `class="notranslate"` | **Giữ nguyên** | Chuẩn HTML5 đánh dấu tên thương hiệu/mã SKU/dữ liệu cố định |
+          | Văn bản trong `<p>`, `<h1>..<h6>`, `<li>`, `<td>` & `alt`/`title` | **Dịch** | Nội dung truyền đạt tới người dùng cuối |
+
+          **3. Ví dụ kiểm tra điều kiện bỏ qua khi duyệt Jsoup**
+          ```java
+          boolean shouldSkip(Element el) {
+              return el.tagName().matches("script|style|code|pre|svg")
+                  || "no".equalsIgnoreCase(el.attr("translate"))
+                  || el.hasClass("notranslate");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong các email hoặc trang web động có chứa biến mẫu như `{{customerName}}` hoặc `${orderId}` nằm bên trong `<p>`, dù thẻ `<p>` nằm trong vùng cần dịch, các biến mẫu đó vẫn phải được che bằng placeholder trước khi gửi sang LibreTranslate.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi tài liệu Markdown chứa tiêu đề, liên kết và khối mã, bạn sẽ bảo vệ cú pháp trước và sau khi dịch như thế nào?"
+        knowledge: "Kỹ thuật bảo toàn cú pháp Markdown: phân tích AST (CommonMark/Flexmark) để chỉ dịch phần văn bản nội dung trong heading/paragraph/list/link label, hoặc thay thế khối mã (` ``` `), inline code (`` ` ``), URL và placeholder bằng token giữ chỗ an toàn trước khi dịch rồi kiểm tra khôi phục lại nguyên vẹn sau khi nhận kết quả."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì gửi nguyên văn bản Markdown thô lên LibreTranslate (làm mô hình dịch hỏng dấu `#`, URL và nội dung code block), ta dùng **bộ phân tích AST Markdown (`flexmark-java` hoặc `commonmark-java`)** để chỉ trích xuất nút văn bản hiển thị, thay thế `inline code` bằng placeholder tạm, bỏ qua hoàn toàn `FencedCodeBlock` và URL liên kết, rồi render lại và kiểm tra cú pháp.
+
+          **2. Quy trình bảo vệ cú pháp Markdown 4 bước**
+          1. **Parse AST:** Chuyển tệp `.md` thành cây cú pháp chuẩn CommonMark.
+          2. **Phân tách vùng bất biến:** Bỏ qua mọi `FencedCodeBlock`, `IndentedCodeBlock` và phần `destination` (URL) của `Link`/`Image`.
+          3. **Bảo vệ inline & dịch:** Với văn bản trong heading/paragraph/list/link text, mask tạm `Code` (inline code) và biến mẫu thành token đánh số (`__CODE0__`), gửi dịch qua LibreTranslate, rồi khôi phục lại.
+          4. **Kiểm chứng sau render:** Parse lại Markdown đầu ra để chắc chắn mô hình không làm sinh ra thẻ heading giả hay làm gãy cặp dấu `**...**` hoặc `[...](...)`.
+
+          **3. Ví dụ bảo vệ từng thành phần Markdown**
+          ```text
+          Gốc:  "## Call `POST /translate` via [API Docs](https://libretranslate.com/docs)"
+          Dịch: Chỉ dịch "Call __C0__ via" và "API Docs" -> giữ nguyên "## ", "`POST /translate`", "(https://libretranslate.com/docs)"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Với **Markdown Tables** (GFM tables) và **YAML Frontmatter** (`--- title: ... ---` ở đầu file blog/docs), cần bật extension GFM Table và YAML Frontmatter trong `flexmark-java` — nếu không bật, parser sẽ coi bảng hoặc frontmatter là đoạn văn thường và làm vỡ thẳng hàng bảng hoặc dịch nhầm tên trường khóa YAML (`layout`, `slug`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn dịch trực tiếp định dạng có cấu trúc hay tách nội dung văn bản ra trước dựa trên khả năng thực tế của phiên bản API như thế nào?"
+        knowledge: "So sánh sử dụng tính năng dựng sẵn của API (`format=html` hoặc `/translate_file` hỗ trợ `.txt`, `.html`, `.odt`, `.docx`, v.v. tùy cấu hình máy chủ) với chiến lược tự trích xuất–dịch–lắp ghép ở phía ứng dụng: đánh giá mức độ bảo toàn thẻ/macro/placeholder trên mẫu thực tế để chọn hướng ít hỏng định dạng nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta luôn thử nghiệm đối chứng trên bộ tài liệu mẫu thực tế của dự án: chỉ dùng tính năng dựng sẵn của API (`format="html"` hoặc `POST /translate_file`) với **tệp văn phòng chuẩn đơn giản không yêu cầu kiểm soát thuật ngữ/placeholder chặt**; còn khi cần **bảo vệ placeholder động, áp dụng glossary, giới hạn vùng `notranslate` hoặc kiểm soát Markdown/HTML phức tạp**, bắt buộc **tự trích xuất – dịch – lắp ghép ở tầng ứng dụng Java**.
+
+          **2. Bảng so sánh hai phương án**
+          | Tiêu chí | Dùng thẳng API (`format=html` / `/translate_file`) | Tự trích xuất–dịch–lắp ghép ở Java (Jsoup / Flexmark / POI) |
+          | :--- | :--- | :--- |
+          | **Tốc độ triển khai ban đầu** | Rất nhanh (1 lời gọi HTTP) | Cao hơn (phải viết parser & kiểm thử) |
+          | **Kiểm soát vùng cấm dịch & Placeholder** | Hạn chế — không hỗ trợ glossary hay regex mask phức tạp | **Toàn quyền kiểm soát** (`translate="no"`, `{{var}}`, SKU) |
+          | **Chia chunk, Retry từng phần & Cache** | Khó kiểm soát từng đoạn với tệp lớn | **Tốt** — tách đoạn, cache từng câu, retry đoạn lỗi |
+
+          **3. Ví dụ chọn hướng trong dự án thực tế**
+          - Một tệp `.docx` đơn giản người dùng tải lên để đọc hiểu nội bộ -> thử nghiệm `/translate_file`.
+          - Template email HTML có biến `{{orderId}}` và bảng giá sản phẩm -> tự parse bằng Jsoup + mask biến + gọi `POST /translate` theo đoạn để đảm bảo 0% lỗi vỡ template.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi dùng `/translate_file`, cần lưu ý không phải máy chủ LibreTranslate nào cũng bật sẵn toàn bộ định dạng (và tệp lớn dễ chạm `readTimeout` HTTP vì xử lý đồng bộ). Luôn kiểm tra endpoint `GET /frontend/settings` hoặc test trực tiếp trên phiên bản server đang triển khai.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi tiếp nhận tệp để dịch, bạn sẽ kiểm tra định dạng, kích thước và tính hợp lệ trước khi chuyển đến LibreTranslate ra sao?"
+        knowledge: "Kiểm tra vệ sinh đầu vào cho tệp tải lên: xác minh kích thước tối đa, kiểm tra định dạng thực tế bằng magic bytes/MIME và cấu trúc parse thay vì chỉ tin phần mở rộng tên tệp, chuẩn hóa mã hóa ký tự (UTF-8), và từ chối tệp hỏng hoặc chứa nội dung vượt ngưỡng cho phép trước khi gọi `/translate_file`."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi đẩy tệp sang LibreTranslate, ứng dụng Java phải thực hiện **kiểm tra vệ sinh đầu vào (Input Sanitization & Validation)** gồm 4 bước: **kiểm tra kích thước tối đa**, **xác minh định dạng thực bằng Magic Bytes/MIME + thử parse**, **kiểm tra tính hợp lệ UTF-8**, và **chặn tệp chứa zip bomb hoặc mã độc cấu trúc**.
+
+          **2. Checklist kiểm tra tệp tải lên ở tầng Java**
+          1. **Giới hạn kích thước:** Chặn ngay ở tầng web/gateway (`spring.servlet.multipart.max-file-size`) và đặt ngưỡng số ký tự trích xuất tối đa.
+          2. **Kiểm tra Magic Bytes thay vì đuôi tệp:** Dùng Apache Tika kiểm tra header byte thực tế (ví dụ tệp `.docx` thực chất là ZIP container `50 4B 03 04`, không tin tên file `fake.txt` đổi đuôi).
+          3. **Thử parse cấu trúc & An toàn:**
+             - Tệp TXT/MD/HTML: kiểm tra giải mã `CharsetDecoder` UTF-8 ở chế độ `CodingErrorAction.REPORT` (tránh lỗi byte rác).
+             - Tệp DOCX/ODT (ZIP): kiểm tra giới hạn tỷ lệ nén để chặn **Zip Bomb** và kiểm tra cấu trúc XML an toàn (tắt XXE — XML External Entity).
+
+          **3. Ví dụ kiểm tra UTF-8 nghiêm ngặt trong Java**
+          ```java
+          CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+              .onMalformedInput(CodingErrorAction.REPORT)
+              .onUnmappableCharacter(CodingErrorAction.REPORT);
+          decoder.decode(ByteBuffer.wrap(fileBytes)); // Ném CharacterCodingException nếu hỏng UTF-8
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy bảo mật:* Tệp HTML hoặc SVG người dùng tải lên có thể chứa `<script>alert(1)</script>` hoặc payload XSS; dù LibreTranslate chỉ dịch văn bản, ứng dụng Java vẫn phải sanitize HTML nếu sau này render trực tiếp bản dịch lên trình duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế cách giữ thứ tự trang, đoạn và phần tử khi dịch một tài liệu có nhiều thành phần như thế nào?"
+        knowledge: "Cấu trúc đánh địa chỉ phần tử phân cấp (ví dụ `pageIndex`, `blockIndex`, `segmentId`) khi phân tách tài liệu nhiều thành phần: ánh xạ 1-1 giữa nút gốc trong cây tài liệu và đoạn đã dịch để tái lắp ghép đúng vị trí hiển thị, tránh lệch cấu trúc khi một đoạn dịch tách hoặc gộp câu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta gán cho mỗi đơn vị văn bản trích ra một **địa chỉ phân cấp duy nhất (như `docId -> pageIndex -> blockId -> segmentOrder`)** liên kết trực tiếp (con trỏ hoặc ID nút) với nút cấu trúc gốc trên cây tài liệu, để khi lắp ghép lại luôn điền chính xác vào đúng ô bảng, tiêu đề hay đoạn văn bất kể song song hóa hay độ dài thay đổi.
+
+          **2. Cơ chế ánh xạ 1-1 thay vì tách/ghép chuỗi phẳng**
+          - **Vì sao nối chuỗi bằng dấu phân cách dễ gãy:** Nếu nối 50 ô bảng bằng ký tự đặc biệt `|||` rồi gửi dịch một lần, mô hình có thể xóa hoặc thêm nhầm dấu `|||` khiến toàn bộ các cột phía sau bị xô lệch.
+          - **Ánh xạ theo cây đối tượng (Object/Node Reference):**
+            1. Duyệt cây (DOM/AST/Slide/Table) tạo danh sách `ExtractionUnit(nodeRef, originalText)` theo thứ tự duyệt.
+            2. Chỉ gửi `originalText` của từng đơn vị (hoặc kèm batch array `q` kiểm tra đủ size trả về).
+            3. Ghi `translatedText` trực tiếp vào `nodeRef` tương ứng -> cấu trúc trang, cột, bảng giữ nguyên 100%.
+
+          **3. Ví dụ cấu trúc `ExtractionUnit` trong Java**
+          ```java
+          record ExtractionUnit(String address, Consumer<String> writer, String sourceText) {}
+          // VD: address = "p2.table0.r3.c1", writer = cell::setText
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý với một đoạn quá dài cần chia nhiều chunk:* Với một ô/đoạn bị cắt thành 3 chunk nhỏ để gửi LibreTranslate, phải gom các chunk đó theo `(blockId, chunkOrder)` và nối lại đầy đủ thành 1 chuỗi hoàn chỉnh trước khi gọi `writer.accept(...)` ghi vào nút gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi kết quả dịch làm độ dài câu tăng lên, bạn sẽ xử lý nguy cơ bố cục hoặc bảng biểu bị tràn như thế nào?"
+        knowledge: "Hiện tượng giãn nở văn bản sau dịch (text expansion, ví dụ từ tiếng Anh sang tiếng Việt/Đức có thể dài hơn 20–40%): thiết kế mẫu bố cục có co giãn tự động (word-wrap, chiều cao hàng bảng động, vùng chứa linh hoạt), kiểm tra ngưỡng tràn trên các thành phần cố định (như nút bấm, tiêu đề cột) và chạy kiểm thử hiển thị sau dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dịch từ tiếng Anh sang tiếng Việt hoặc các ngôn ngữ khác, độ dài câu thường **giãn nở thêm 20–40%**; để tránh vỡ giao diện hoặc tràn bảng biểu PDF/HTML, ta kết hợp **thiết kế bố cục co giãn linh hoạt (responsive layout, word-wrap, chiều cao hàng động)** với **kiểm tra ngưỡng độ dài và rút gọn có kiểm soát** trên các vị trí kích thước cố định.
+
+          **2. Chiến lược phòng ngừa tràn bố cục 3 lớp**
+          - **Lớp 1 — Thiết kế mẫu co giãn từ gốc:** Dùng CSS `overflow-wrap: break-word`, `flex-wrap: wrap`, không cố định cứng `height` bằng pixel cho khung chữ hoặc hàng bảng (`auto height`), chừa khoảng trắng đệm tối thiểu 30% trong bảng biểu.
+          - **Lớp 2 — Kiểm tra hậu dịch theo vị trí:** Với các nhãn ngắn cố định (như nút bấm, tiêu đề tab, nhãn biểu đồ có `maxDisplayLength`), gắn cảnh báo `LENGTH_OVERFLOW` nếu bản dịch vượt quá giới hạn để biên tập viên rút gọn từ đồng nghĩa ngắn hơn.
+          - **Lớp 3 — Kiểm thử hiển thị (Visual Check):** Với tài liệu xuất PDF/báo cáo quan trọng, chạy kiểm thử render trên kích thước trang mục tiêu (A4/Mobile) sau khi dịch bộ mẫu dài nhất.
+
+          **3. Ví dụ so sánh độ dài giãn nở**
+          ```text
+          Tiếng Anh: "Save" (4 ký tự)        -> Tiếng Việt: "Lưu lại" (7 ký tự, +75%)
+          Tiếng Anh: "Settings" (8 ký tự)    -> Tiếng Việt: "Cấu hình hệ thống" (17 ký tự, +112%)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không bao giờ cắt cụt thô bạo (`substring(0, maxLen)`) bản dịch trên giao diện hay báo cáo tài chính/y tế — cắt giữa từ có thể làm thay đổi hoàn toàn nghĩa câu cảnh báo. Thay vào đó, mở rộng container hoặc dùng CSS `text-overflow: ellipsis` kèm `title` tooltip đầy đủ (hoặc chỉnh biên tập).
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm soát Chất lượng Bản dịch, Thuật ngữ và Truy vết"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm tra kết quả dịch có làm mất ký hiệu số, ngày tháng, URL hoặc các mã định danh không cần dịch ra sao?"
+        knowledge: "Cơ chế hậu kiểm tự động (post-translation QA checks) bằng regex/parser đối chiếu giữa văn bản nguồn và đích: xác nhận bảo toàn đầy đủ số liệu, đơn vị, ngày tháng, URL, email, placeholder (`{0}`, `%s`, `{{name}}`), và cân nhắc thay thế các thực thể bất biến bằng placeholder bảo vệ trước khi dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp **phòng ngừa trước dịch (masking bằng placeholder)** và **kiểm tra hậu dịch tự động (Post-Translation QA)** bằng regex/Counter để đối chiếu 100% tập số liệu, ngày tháng, URL, email, mã định danh (`ORD-123`) và biến mẫu giữa văn bản nguồn và văn bản đích.
+
+          **2. Quy trình 2 lớp bảo vệ & đối chiếu**
+          - **Lớp 1 — Bảo vệ trước khi gửi LibreTranslate:** Nhận diện URL, email, mã định danh, biến `{{...}}`/`{0}`/`%s` và thay tạm bằng token trung tính ít bị biến đổi (`__ENT0__`), dịch xong rồi khôi phục lại.
+          - **Lớp 2 — Hậu kiểm đối chiếu (Invariant Assertions):**
+            - So sánh `List/Counter` các con số trích xuất từ nguồn và đích (tránh trường hợp mô hình dịch đánh rơi chữ số hoặc đổi `1.500` thành `15`).
+            - Kiểm tra 100% URL, email và placeholder gốc xuất hiện nguyên vẹn trong kết quả.
+
+          **3. Ví dụ hậu kiểm số liệu & URL trong Java**
+          ```java
+          List<String> srcNumbers = extractMatches(NUM_PATTERN, source);
+          List<String> dstNumbers = extractMatches(NUM_PATTERN, translated);
+          if (!srcNumbers.equals(dstNumbers)) {
+              qaFlags.add("NUMBER_OR_DATE_CHANGED");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Khi dịch số liệu giữa các ngôn ngữ khác quy ước dấu thập phân/hàng nghìn (ví dụ tiếng Anh `1,500.25` sang tiếng Việt hay châu Âu `1.500,25`), mô hình NMT có thể tự đổi dấu phẩy–chấm không nhất quán. Tốt nhất với mã số, ngày ISO `2026-11-29` và số tiền trong bảng kỹ thuật, hãy mask hoặc format lại ở tầng ứng dụng thay vì để mô hình đoán.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi tài liệu chứa tên sản phẩm và thuật ngữ chuyên ngành, bạn sẽ xây dựng quy trình rà soát tính nhất quán từ ngữ như thế nào?"
+        knowledge: "Quản trị từ điển thuật ngữ (glossary / Do-Not-Translate list) bổ trợ cho NMT tổng quát: bảo vệ tên riêng/thuật ngữ bằng cơ chế giữ chỗ trước dịch, hậu xử lý đối chiếu thuật ngữ bắt buộc theo bảng thuật ngữ chuẩn, và kiểm tra tính nhất quán giữa các đoạn trong cùng tài liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì LibreTranslate (Argos Translate) là mô hình tổng quát không hỗ trợ ép từ điển động trực tiếp bên trong suy luận, ta xây dựng **quy trình quản trị Glossary 3 bước quanh API**: **(1) Bảo vệ danh sách Do-Not-Translate (DNT)** bằng placeholder trước dịch -> **(2) Áp dụng bảng thuật ngữ chuẩn ở hậu xử lý** -> **(3) Chạy bộ kiểm tra nhất quán xuyên suốt tài liệu**.
+
+          **2. Cơ chế vận hành Glossary & Kiểm tra nhất quán**
+          - **Danh sách Do-Not-Translate (DNT):** Tên sản phẩm, tên thương hiệu, tên tính năng giữ nguyên tiếng Anh được mask thành token trước khi gọi `POST /translate` (tránh dịch thành nghĩa đen như `"Spring"` -> `"Mùa xuân"`).
+          - **Bảng thuật ngữ đích bắt buộc (Preferred Term Table):** Với các khái niệm dịch sang tiếng Việt cố định (ví dụ `"Rate Limit"` luôn dịch là `"Giới hạn tốc độ"`), chạy quy tắc hậu kiểm: phát hiện nếu câu nguồn có từ khóa trong Glossary mà bản dịch lại dùng biến thể khác.
+          - **Kiểm tra nhất quán nội bộ:** Rà soát các câu nguồn giống nhau hoặc lặp cụm thuật ngữ trong cùng tài liệu bảo đảm chỉ ra một cách dịch duy nhất (tối ưu thêm nhờ Translation Cache/TM).
+
+          **3. Ví dụ bảng cấu hình Glossary JSON đơn giản**
+          ```json
+          {
+            "doNotTranslate": ["LibreTranslate", "Spring Boot", "OAuth2"],
+            "preferredTerms": {"en->vi": {"rate limit": "giới hạn tốc độ", "idempotency": "tính lũy đẳng"}}
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Thay thế thuật ngữ ở hậu xử lý bằng `replace()` mù dễ gãy ngữ pháp hoặc làm sai biến cách/từ ghép — chỉ nên tự động thay thế với cụm danh từ độc lập an toàn hoặc dùng cơ chế gắn cờ (`GLOSSARY_MISMATCH`) để biên tập viên kiểm tra nhanh trong luồng MTPE.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn những phương pháp nào để đánh giá chất lượng bản dịch khi không có câu tham chiếu chuẩn?"
+        knowledge: "Đánh giá chất lượng không cần bản dịch mẫu (Quality Estimation & heuristic checks): kiểm tra tỷ lệ độ dài nguồn/đích bất thường, phát hiện đoạn chưa được dịch (giữ nguyên ngôn ngữ nguồn) hoặc lặp từ vô nghĩa, kiểm tra độ lưu loát/ngôn ngữ đích, kết hợp lấy mẫu đánh giá thủ công (MQM/LQA) bởi người hiểu chuyên môn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi không có bản dịch tham chiếu chuẩn (reference-free), ta kết hợp **tầng kiểm tra tự động dựa trên heuristic & Quality Estimation (QE)** (tỷ lệ độ dài, phát hiện chưa dịch, phát hiện lặp từ, kiểm tra ngôn ngữ đích qua `POST /detect`) với **lấy mẫu ngẫu nhiên cho người hiểu chuyên môn chấm điểm (MQM/LQA)**.
+
+          **2. Bộ 4 kiểm tra tự động không cần bản mẫu**
+          | Chỉ báo tự động | Cách đo | Vấn đề phát hiện được |
+          | :--- | :--- | :--- |
+          | **Tỷ lệ độ dài (`len(dst)/len(src)`)** | Nằm ngoài `[0.3, 3.0]` với đoạn >= 40 ký tự | Cắt cụt câu hoặc lỗi lặp chuỗi vô tận |
+          | **Tỷ lệ nguyên văn (`unchanged`)** | `dst` trùng `src` trên câu dài không phải tên riêng | Mô hình bỏ qua không dịch hoặc lỗi chọn ngôn ngữ |
+          | **Ngôn ngữ đầu ra (`POST /detect`)** | Chạy `detect(dst)` xem có khớp `targetLang` không | Bản dịch vẫn còn sót ngôn ngữ nguồn |
+          | **Lặp cụm từ bất thường** | N-gram liên tiếp lặp >= 3 lần | Lỗi giải mã của mô hình NMT (`hallucination loop`) |
+
+          **3. Ví dụ quy trình đánh giá mẫu thủ công kết hợp**
+          - Mỗi tuần trích ngẫu nhiên 5% tài liệu (cộng thêm 100% đoạn bị gắn cờ bất thường ở trên) giao cho biên tập viên chấm theo thang lỗi nhẹ/nặng (MQM) để theo dõi xu hướng chất lượng.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không dùng `BLEU` khi không có bản mẫu tham chiếu — BLEU bắt buộc phải có câu tham chiếu con người dịch sẵn; trong vận hành thực tế trên dữ liệu người dùng mới, hệ thống **Heuristic + QE + Sampling** mới là công cụ phát hiện lỗi nhanh nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi có bản dịch tham chiếu, bạn sẽ kết hợp chỉ số tự động với đánh giá của người dùng theo những nguyên tắc nào?"
+        knowledge: "Sử dụng chỉ số tự động (BLEU, chrF, TER, COMET) để đo nhanh xu hướng cải thiện/suy giảm trên tập chuẩn hồi quy, nhưng không dùng chỉ số n-gram làm tiêu chí tuyệt đối vì có thể bỏ qua lỗi sai nghĩa hoặc sai thuật ngữ nghiêm trọng; kết hợp đánh giá con người về độ chính xác ngữ nghĩa, giọng văn và tính tự nhiên."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi có tập bản dịch tham chiếu chuẩn, ta dùng **chỉ số tự động (`chrF`, `BLEU`, `TER`, `COMET`) làm tín hiệu phát hiện hồi quy nhanh trên CI/benchmark**, còn **đánh giá của con người là thẩm quyền quyết định cuối cùng** về độ chính xác ngữ nghĩa, giọng văn và thuật ngữ trước khi đưa mô hình mới lên production.
+
+          **2. Nguyên tắc kết hợp Chỉ số tự động và Con người**
+          - **Vai trò của Chỉ số tự động:**
+            - `chrF` (khớp n-gram ký tự, phù hợp tiếng Việt) hoặc `COMET` (dựa trên ngữ nghĩa embedding) giúp chấm 1.000 câu trong vài giây để phát hiện nếu bản nâng cấp mô hình tụt điểm mạnh.
+          - **Giới hạn của Chỉ số n-gram (`BLEU` / `chrF`):**
+            - Một bản dịch đổi mất chữ `"không"` (đảo ngược hoàn toàn ý nghĩa) vẫn có thể đạt `BLEU` rất cao vì trùng tới 90% các từ còn lại.
+            - Một bản dịch dùng từ đồng nghĩa tự nhiên nhưng khác với 1 câu tham chiếu duy nhất lại bị phạt điểm thấp oan.
+          - **Đánh giá con người (Human Evaluation):** Chấm song song trên tập mẫu đại diện theo 3 tiêu chí: *Đúng nghĩa (Adequacy)*, *Trôi chảy (Fluency)* và *Đúng thuật ngữ miền*.
+
+          **3. Ví dụ áp dụng khi cân nhắc nâng cấp mô hình**
+          - Mô hình v2 tăng `+2.5 điểm chrF` trên bộ Golden Set, sau đó đội kiểm định mù (blind review) 100 câu khó xác nhận giảm 40% lỗi đảo nghĩa phủ định -> đạt chuẩn nâng cấp.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng bao giờ lấy một con số `BLEU = 35` đơn lẻ để nói *"hệ thống dịch tốt hay kém"* — BLEU chỉ có ý nghĩa khi **so sánh tương đối** giữa hai mô hình/cấu hình trên **cùng một tập test và cùng tập tham chiếu**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế luồng người biên tập xem lại và hiệu chỉnh bản dịch trước khi phát hành tài liệu quan trọng ra sao?"
+        knowledge: "Quy trình Human-in-the-Loop (MTPE — Machine Translation Post-Editing): lưu song song cặp văn bản nguồn–đích cho từng phân đoạn, đánh dấu trạng thái duyệt (`DRAFT`, `REVIEWED`, `APPROVED`), hỗ trợ biên tập viên sửa trực tiếp kèm ghi nhận chỉnh sửa để tái sử dụng cho bộ nhớ dịch hoặc cải thiện glossary."
+        answer: |
+          **1. Trả lời trực diện**
+          Với tài liệu quan trọng (hợp đồng, tài liệu khách hàng bên ngoài), ta triển khai luồng **MTPE (Machine Translation Post-Editing)**: lưu cặp song ngữ nguồn–đích theo từng phân đoạn, quản lý vòng đời trạng thái **`DRAFT -> IN_REVIEW -> APPROVED`**, cho phép biên tập viên sửa trực tiếp trên giao diện đối chiếu song song và giữ lại bản sửa làm **Translation Memory (TM)** cho các lần sau.
+
+          **2. Thiết kế luồng MTPE thực tế**
+          - **Hiển thị song ngữ theo đoạn:** Mỗi đoạn hiển thị cạnh nhau `Source | Machine Draft (Editable) | QA Flags` (làm nổi bật đoạn có cờ bất thường độ dài hoặc glossary mismatch để biên tập viên tập trung).
+          - **Khóa xuất bản trước khi duyệt:** Tài liệu ở trạng thái `DRAFT` chỉ xem nội bộ; chỉ chuyển sang cho phép xuất bản/tải bản chính thức khi người có thẩm quyền ký duyệt trạng thái `APPROVED`.
+          - **Tái sử dụng tri thức biên tập:** Lưu các cặp `(sourceHash, approvedText)` đã được người duyệt vào Translation Memory (TM) để lần sau gặp lại đúng câu điều khoản đó thì lấy ngay bản đã duyệt chuẩn thay vì dịch máy lại từ đầu.
+
+          **3. Ví dụ máy trạng thái của bản dịch quan trọng**
+          ```text
+          [LibreTranslate xong] -> DRAFT (gắn cờ QA) -> [Biên tập viên sửa & lưu TM] -> REVIEWED -> [Duyệt xuất bản] -> APPROVED
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu cho phép tái dịch tự động toàn bộ tài liệu mà không khóa các đoạn đã được con người chỉnh sửa (`human_edited = true`), mọi công sức sửa tay của biên tập viên sẽ bị ghi đè mất trắng — cần cờ khóa hoặc tách rõ lớp `machine_draft` với `human_approved_text`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ lưu thông tin ngôn ngữ nguồn, ngôn ngữ đích và phiên bản công cụ để truy vết kết quả dịch như thế nào?"
+        knowledge: "Thiết kế metadata truy vết (provenance logging) cho mỗi bản dịch: ghi nhận `sourceLang` (kể cả kết quả auto-detect và confidence), `targetLang`, thời điểm dịch, định danh/phiên bản ảnh container LibreTranslate và gói mô hình ngôn ngữ Argos tương ứng để giải thích nguyên nhân khi kết quả thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi tác vụ/bản dịch lưu trữ phải đi kèm một bản ghi **Metadata Truy vết (Provenance Record)** lưu `requestedSourceLang`, `detectedSourceLang` + `confidence`, `targetLang`, `libretranslateImageTag`, `argosModelVersion` và `pipelineVersion` (phiên bản logic tiền/hậu xử lý) để luôn giải thích và tái lập được kết quả.
+
+          **2. Các trường bắt buộc trong hồ sơ truy vết**
+          - **Thông tin ngôn ngữ thực tế:** Phân biệt ngôn ngữ người dùng yêu cầu (`"auto"` hoặc `"en"`) với ngôn ngữ thực sự dùng để dịch và độ tin cậy lúc phát hiện.
+          - **Phiên bản công cụ & mô hình:** Lưu tag phiên bản container LibreTranslate (ví dụ `v1.6.2`) và định danh gói mô hình Argos tương ứng cho cặp `(src, dst)`.
+          - **Phiên bản tiền xử lý & thời điểm:** Lưu `preprocessor_version` và `translated_at_utc` để biết quy tắc placeholder hay glossary nào đã áp dụng tại thời điểm đó.
+
+          **3. Ví dụ schema metadata truy vết (JSON/DB)**
+          ```json
+          {
+            "jobId": "job-8821",
+            "requestedSource": "auto",
+            "detectedSource": "en",
+            "detectConfidence": 94.5,
+            "targetLang": "vi",
+            "libretranslateTag": "libretranslate/libretranslate:v1.6.2",
+            "pipelineVersion": "2026.11.1",
+            "translatedAt": "2026-11-29T13:40:00Z"
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý kỹ thuật:* LibreTranslate API tiêu chuẩn `POST /translate` không mặc định trả về số phiên bản mô hình Argos trong mọi phản hồi, nên phía hạ tầng triển khai (Docker image tag / model lock manifest) phải công bố phiên bản qua cấu hình hoặc endpoint nội bộ để ứng dụng Java gắn vào provenance record.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi mô hình dịch trên máy chủ được cập nhật, bạn sẽ phát hiện biến động chất lượng trên cùng một bộ tài liệu kiểm thử ra sao?"
+        knowledge: "Kiểm thử hồi quy chất lượng dịch (translation regression suite): duy trì tập tài liệu vàng đại diện (câu chuyên ngành, cấu trúc HTML/Markdown, số liệu, placeholder), chạy so sánh kết quả trước và sau khi nâng cấp mô hình theo chỉ số tự động, kiểm tra bảo toàn thực thể và rà soát thủ công các đoạn thay đổi lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng **bộ kiểm thử hồi quy dịch máy (Translation Regression Suite)** chạy trên một **tập tài liệu vàng cố định (Golden Corpus)** trước và sau khi nâng cấp image/mô hình LibreTranslate trên staging, so sánh đồng thời **tính toàn vẹn định dạng/thực thể**, **chỉ số tự động (`chrF`/BLEU)** và **diff các câu thay đổi lớn** để con người duyệt trước khi lên production.
+
+          **2. Quy trình 4 bước kiểm soát nâng cấp mô hình**
+          1. **Chạy đối chứng trên Staging:** Giữ nguyên phiên bản code ứng dụng Java, chỉ đổi container LibreTranslate sang tag/mô hình mới và chạy toàn bộ Golden Corpus (TXT, MD, HTML, bảng số liệu, placeholder).
+          2. **Kiểm tra cổng cứng (Zero Regression):** Xác nhận 100% số liệu, URL, placeholder và cấu trúc thẻ HTML/Markdown vẫn được bảo toàn nguyên vẹn.
+          3. **Tính điểm và Diff song ngữ:** So sánh `chrF` trên các câu có bản mẫu tham chiếu và xuất danh sách Top N câu có khoảng cách chỉnh sửa (edit distance) lớn nhất giữa bản cũ và bản mới.
+          4. **Rà soát thủ công & Làm mới cache:** Biên tập viên kiểm tra các câu thay đổi lớn; nếu đạt, triển khai và gắn `modelVersion` mới vào cache key để không lẫn bản dịch cũ.
+
+          **3. Ví dụ xuất báo cáo diff hồi quy khi nâng cấp**
+          - Tập mẫu 200 câu: 198 câu giữ nguyên hoặc dịch tự nhiên hơn (`chrF` +1.8), nhưng phát hiện 2 câu chứa placeholder `__PH0__` bị mô hình mới chèn dấu cách -> điều chỉnh regex unmask trước khi nâng cấp production.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không bao giờ dùng tag `:latest` cho container LibreTranslate trên production — bản cập nhật ngầm có thể tự tải mô hình mới làm thay đổi hành vi dịch và làm sai lệch cache hoặc làm vỡ quy tắc placeholder mà không ai hay biết.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm thử Tích hợp Java/Spring và Kiểm thử Định dạng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế bộ test tích hợp Java/Spring để xác minh serialization, timeout và cách xử lý phản hồi API bằng cách nào?"
+        knowledge: "Kiểm thử tích hợp lớp client Spring bằng mock HTTP server (WireMock hoặc MockWebServer): xác minh đường dẫn, header/API key, JSON request/response mapping (kể cả Unicode UTF-8 tiếng Việt), hành vi `connectTimeout`/`readTimeout` và chuyển đổi chính xác mã HTTP lỗi sang ngoại lệ miền."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta viết bài test tích hợp cho lớp client Spring Boot bằng **mock HTTP server cục bộ (`WireMock` hoặc OkHttp `MockWebServer`)** chạy ngay trên bộ nhớ CI — xác minh trọn vẹn từ **URL/header/JSON serialization (bao gồm UTF-8 tiếng Việt)**, **hành vi `readTimeout`**, cho tới **ánh xạ mã lỗi HTTP sang ngoại lệ miền** mà không cần bật container LibreTranslate nặng nề.
+
+          **2. Những điểm bắt buộc phải kiểm chứng trong Adapter Test**
+          - **Request Mapping:** Kiểm tra đúng đường dẫn `/translate`, `Content-Type: application/json; charset=UTF-8`, thân JSON chứa đúng `q`, `source`, `target`, `format`, `api_key`.
+          - **UTF-8 Roundtrip:** Gửi và nhận chuỗi tiếng Việt có dấu + emoji (`"Đơn hàng #1 — Xác nhận 🚀"`) để đảm bảo `RestClient`/`WebClient` không bị lỗi encoding mặc định.
+          - **Timeout Behavior:** Cho mock server trễ 3 giây trong khi `readTimeout = 500ms` -> xác nhận client ngắt đúng hạn và ném đúng ngoại lệ timeout/retryable.
+
+          **3. Ví dụ test WireMock trong JUnit 5**
+          ```java
+          stubFor(post("/translate")
+              .withRequestBody(matchingJsonPath("$.target", equalTo("vi")))
+              .willReturn(okJson("{\"translatedText\":\"Xin chào thế giới\"}")));
+          String out = adapter.translate("Hello world", "en", "vi", false);
+          assertEquals("Xin chào thế giới", out);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Kết hợp test WireMock (chạy nhanh trong mỗi commit PR) với một bài test `@Tag("e2e")` dùng **Testcontainers** khởi động image LibreTranslate thật (với `--load-only en,vi`) chạy ở pipeline nightly để xác nhận hợp đồng JSON của WireMock luôn khớp phiên bản server thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giả lập máy chủ trả lỗi hoặc kết quả không hợp lệ trong kiểm thử mà không phụ thuộc vào dịch vụ thật như thế nào?"
+        knowledge: "Tạo kịch bản lỗi giả lập (fault injection) trên WireMock/MockWebServer cho CI nhanh và ổn định: mô phỏng `400`, `401/403`, `429` kèm `Retry-After`, `500/503`, phản hồi JSON sai schema, payload rỗng hoặc độ trễ vượt ngưỡng timeout để kiểm chứng retry, circuit breaker và không rò rỉ dữ liệu lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng **Fault Injection trên WireMock / `MockWebServer`** (hoặc Resiliency test stub), ta chủ động giả lập toàn bộ các kịch bản lỗi mà máy chủ thật rất khó tái hiện đúng lúc: `400`, `401/403`, `429` kèm `Retry-After`, `503` phục hồi ở lần thử thứ 3, JSON hỏng, và kết nối bị ngắt đột ngột giữa chừng.
+
+          **2. Danh sách kịch bản Fault Injection cần có**
+          - **Lỗi không retry (`400`, `401/403`):** Kiểm tra `verify(1, postRequestedFor(...))` — xác nhận client **chỉ gọi đúng 1 lần**, không retry vô ích và ném đúng ngoại lệ miền.
+          - **Lỗi tạm thời theo kịch bản (`Scenario` state machine):** Lần gọi 1 và 2 trả `503 Service Unavailable`, lần gọi 3 trả `200 OK` -> xác nhận cơ chế `Retry` thành công và trả đúng kết quả.
+          - **Giới hạn tốc độ (`429`) & Timeout (`fixedDelay` / `CONNECTION_RESET_BY_PEER`):** Kiểm tra Circuit Breaker chuyển sang `OPEN` khi vượt ngưỡng lỗi, tránh dồn request chết ngạt.
+          - **Payload dị biệt (`200 OK` nhưng thiếu trường `translatedText` hoặc JSON vỡ):** Xác nhận ứng dụng không văng `NullPointerException` thô mà ném lỗi schema rõ ràng.
+
+          **3. Ví dụ mô phỏng lỗi 503 phục hồi ở lần thử thứ 2 bằng WireMock**
+          ```java
+          stubFor(post("/translate").inScenario("RetryFlow").whenScenarioStateIs(STARTED)
+              .willReturn(serviceUnavailable()).willSetStateTo("RECOVERED"));
+          stubFor(post("/translate").inScenario("RetryFlow").whenScenarioStateIs("RECOVERED")
+              .willReturn(okJson("{\"translatedText\":\"Thành công\"}")));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu quên viết test khẳng định **số lần gọi tối đa (`verify(exactly(1), ...)` cho `400/401`)**, rất dễ cấu hình nhầm `Retry` bắt mọi `RestClientException` và vô tình retry cả lỗi `400 Bad Request` hay `401 Unauthorized`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử quá trình dịch HTML và Markdown bằng những trường hợp biên nào để phát hiện mất định dạng?"
+        knowledge: "Bộ test case biên cho trình phân tích định dạng: thẻ HTML lồng nhau nhiều cấp, thuộc tính chứa URL/query string, ký tự escape (`&lt;`, `&amp;`), khối `<code>`/`<pre>` và inline code trong Markdown, liên kết tham chiếu, bảng Markdown nhiều cột và emoji/ký tự đặc biệt để đảm bảo không vỡ cấu trúc sau dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế một **bộ test case biên đa dạng (Format Edge-Case Corpus)** dùng một `StubTranslator` tất định (ví dụ thêm tiền tố `[VI]` hoặc đảo chữ) để kiểm chứng rằng parser **chỉ biến đổi đúng phần văn bản cần dịch** và bảo toàn 100% cấu trúc khi gặp các ca dị biệt nhất.
+
+          **2. Các trường hợp biên bắt buộc cho HTML và Markdown**
+          - **HTML lồng ghép & Ký tự đặc biệt:**
+            - Thẻ inline xen giữa câu (`<p>Click <a href="/a?x=1&y=2"><b>here</b></a> now</p>`).
+            - Ký tự HTML entities (`&lt;5`, `&amp;`, `&nbsp;`) không bị giải mã thành thẻ thật gây XSS hoặc vỡ DOM.
+            - Vùng cấm dịch: `<pre><code>...</code></pre>`, `<script>`, và phần tử mang `translate="no"`.
+          - **Markdown phức tạp:**
+            - Tiêu đề chứa `**in đậm**` và `` `inline_code` ``; danh sách lồng 3 cấp; bảng GFM có ô rỗng và ký tự `|` đã escape.
+            - Liên kết chuẩn `[text](url "title")` và liên kết tham chiếu `[text][ref-id]`, đảm bảo URL và `[ref-id]` không bị dịch.
+            - Chuỗi đa byte: tiếng Việt có dấu tổ hợp, emoji phức hợp (`👨‍👩‍👧`), và placeholder `{{user_name}}`.
+
+          **3. Ví dụ test case biên HTML với StubTranslator**
+          ```java
+          String in = "<p>Use <code translate=\"no\">api_key</code> &amp; <a href=\"/go?a=1&amp;b=2\">docs</a></p>";
+          String out = htmlTranslator.translate(in, "en", "vi");
+          assertTrue(out.contains("<code translate=\"no\">api_key</code>")); // Không bị dịch
+          assertTrue(out.contains("href=\"/go?a=1&amp;b=2\""));             // Query string nguyên vẹn
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Chỉ kiểm thử HTML bằng một đoạn `<p>Hello</p>` đơn giản nên không phát hiện lỗi parser làm mất query parameter `&` trong URL hoặc tự ý bọc thêm `<html><body>...</body></html>` vào các đoạn HTML fragment ngắn (cần dùng `Jsoup.parseBodyFragment` và lấy `.body().html()` khi đầu vào là fragment).
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Triển khai Tự quản, Bảo mật Dữ liệu và Cách ly Tenant"
+    questions:
+      - index: 0
+        question: "Khi cần triển khai LibreTranslate tự quản, bạn sẽ xác định nhu cầu CPU, bộ nhớ, mô hình ngôn ngữ và lưu trữ theo tải dự kiến như thế nào?"
+        knowledge: "Quy hoạch tài nguyên triển khai LibreTranslate (Docker/Kubernetes): giới hạn tập mô hình ngôn ngữ tải sẵn bằng tham số `--load-only` để tránh ngốn hàng GB RAM/đĩa không cần thiết, dự trù bộ nhớ cho mỗi worker process, đánh giá thông lượng CPU (hoặc GPU) theo độ dài đoạn và số request đồng thời dự kiến."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi triển khai LibreTranslate tự quản, bước quan trọng nhất để không lãng phí hàng GB RAM/đĩa là **giới hạn chỉ các cặp ngôn ngữ cần thiết bằng `--load-only`** (và không tải mô hình lúc runtime từ Internet trong môi trường đóng), sau đó định cỡ **RAM theo số worker x dung lượng mô hình + đệm đỉnh 40%** và định cỡ **CPU/GPU theo thông lượng ký tự/giây thực đo**.
+
+          **2. Cách tính toán 4 chiều tài nguyên**
+          - **Mô hình & Lưu trữ (`--load-only`):** Mặc định LibreTranslate tải toàn bộ ~30+ ngôn ngữ (mỗi cặp nặng hàng trăm MB -> tốn vài GB đĩa và khởi động rất chậm). Dùng `--load-only en,vi` để chỉ cài đúng tập tối thiểu.
+          - **Bộ nhớ (RAM):** Mỗi worker process Gunicorn/Waitress nạp riêng các mô hình vào RAM; cần tính `RAM_tổng = Số_worker * (Base_RAM + Peak_RAM_model)` và chừa đệm cho câu dài.
+          - **CPU / GPU & Threading:** Đo benchmark trực tiếp tốc độ ký tự/giây trên cùng CPU/GPU dự kiến để xác định số vCPU (hoặc GPU nếu lưu lượng rất lớn) đáp ứng được `p95` SLA ở giờ cao điểm.
+
+          **3. Ví dụ cấu hình Docker Compose gọn**
+          ```yaml
+          services:
+            libretranslate:
+              image: libretranslate/libretranslate:v1.6.2
+              command: ["--load-only", "en,vi", "--threads", "4", "--char-limit", "5000"]
+              deploy:
+                resources:
+                  limits: { cpus: "4.0", memory: "3G" }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Cho phép LibreTranslate chạy lần đầu tiên không có sẵn mô hình trong image/volume ở môi trường production đóng mạng (air-gapped) — container sẽ kẹt mãi hoặc crash lúc boot vì cố kết nối GitHub/Argos index để tải gói `.argosmodel`. Hãy pre-bake mô hình vào image hoặc mount volume chỉ đọc đã tải sẵn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lập kế hoạch cập nhật và khởi động lại máy chủ dịch sao cho các công việc đang xử lý ít bị gián đoạn nhất ra sao?"
+        knowledge: "Chiến lược cập nhật không gián đoạn (zero-downtime rolling update): chạy nhiều replica phía sau load balancer, cấu hình readiness probe chỉ đánh dấu sẵn sàng sau khi tải xong mô hình ngôn ngữ, dừng nhận request mới (graceful shutdown) để xử lý nốt request đang chạy trước khi tắt pod/container cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để cập nhật hoặc khởi động lại LibreTranslate không làm rớt request đang chạy (zero-downtime rolling update), ta chạy **tối thiểu 2 replica sau Load Balancer**, cấu hình **`readinessProbe` chỉ mở traffic sau khi nạp xong mô hình**, và áp dụng **graceful shutdown (`preStop` + `terminationGracePeriodSeconds`)** để pod cũ xử lý nốt các request in-flight trước khi tắt.
+
+          **2. Cơ chế 3 bước trong Rolling Update**
+          1. **Khởi động & Nạp mô hình (Warm-up):** Pod mới boot cần 10–60 giây để nạp gói `.argosmodel` vào RAM; cấu hình `startupProbe` + `readinessProbe` (gọi `GET /health` hoặc `GET /languages`) để Load Balancer **chưa đẩy traffic** vào pod mới khi mô hình chưa sẵn sàng.
+          2. **Rút traffic êm ái (Drain):** Khi tắt pod cũ, Kubernetes gỡ IP khỏi Endpoints (chờ vài giây qua `preStop: sleep 5` để proxy kịp cập nhật) và ngừng nhận kết nối mới.
+          3. **Hoàn tất tác vụ dở (Graceful Shutdown):** Đặt `terminationGracePeriodSeconds` (ví dụ 60s) lớn hơn `readTimeout` tối đa của một chunk để pod cũ dịch xong nốt các HTTP request đang xử lý trước khi nhận `SIGKILL`.
+
+          **3. Ví dụ cấu hình Probe Kubernetes**
+          ```yaml
+          readinessProbe:
+            httpGet: { path: /languages, port: 5000 }
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          terminationGracePeriodSeconds: 60
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu dùng `livenessProbe` với `initialDelaySeconds` quá ngắn (ví dụ 5s) trong khi pod mới mất 30s để giải nén/nạp mô hình, Kubernetes sẽ tưởng pod bị treo, giết đi bật lại liên tục (`CrashLoopBackOff`) — phải dùng **`startupProbe`** cho pha khởi động nặng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá sự khác biệt giữa vận hành một máy chủ duy nhất và nhiều bản sao về năng lực phục vụ và tính sẵn sàng như thế nào?"
+        knowledge: "So sánh kiến trúc đơn nút (single instance: đơn giản, không cần cân bằng tải nhưng có điểm lỗi đơn và bị nghẽn khi khởi động lại/cập nhật) với đa bản sao (stateless horizontal scaling sau load balancer: tăng thông lượng song song và khả năng chịu lỗi, nhưng nhân lên chi phí RAM nạp mô hình ở mỗi bản sao)."
+        answer: |
+          **1. Trả lời trực diện**
+          Vận hành **một máy chủ duy nhất** đơn giản và tiết kiệm RAM nhưng tồn tại **điểm lỗi đơn (SPOF)** và gián đoạn mỗi lần restart/cập nhật; còn **nhiều bản sao (multi-replica)** sau Load Balancer giúp tăng thông lượng ngang và đảm bảo **High Availability (HA)**, đổi lại **chi phí RAM bị nhân lên theo số bản sao** vì mỗi bản sao đều phải nạp bản mô hình riêng.
+
+          **2. Bảng so sánh Single Instance vs Multi-Replica**
+          | Tiêu chí | Một máy chủ duy nhất (Single Instance) | Nhiều bản sao (Multi-Replica + LB) |
+          | :--- | :--- | :--- |
+          | **Tính sẵn sàng (Availability)** | Có điểm lỗi đơn; downtime khi nâng cấp/OOM | Không gián đoạn (Rolling update + chịu lỗi node) |
+          | **Năng lực thông lượng** | Giới hạn bởi 1 máy (Vertical scaling có trần) | Mở rộng ngang (Horizontal scaling) linh hoạt |
+          | **Chi phí RAM & Hạ tầng** | Thấp nhất (chỉ nạp 1 bộ mô hình) | Nhân `N` lần RAM mô hình + chi phí Load Balancer |
+          | **Quản lý API Key / Rate Limit** | Lưu cục bộ trong 1 instance được | Phải đồng bộ qua Redis/Proxy chung thay vì bộ nhớ riêng từng node |
+
+          **3. Ví dụ chọn mô hình theo giai đoạn**
+          - Môi trường nội bộ ít người dùng hoặc batch chạy ban đêm không gắt SLA -> 1 instance lớn (4–8 vCPU) kết hợp hàng đợi retry.
+          - Hệ thống phục vụ nhiều người dùng thời gian thực hoặc đa tenant -> tối thiểu 2–3 replica chạy sau Nginx/Ingress.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Khi nâng lên nhiều replica mà vẫn để rate-limit hoặc `api_key` lưu trong SQLite cục bộ bên trong mỗi container, các replica sẽ đếm quota lệch nhau — cần chuyển lớp rate limit/auth lên **API Gateway / Redis dùng chung** phía trước cụm LibreTranslate.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ cấu hình bảo vệ truy cập vào máy chủ dịch và hạn chế rò rỉ dữ liệu qua các kênh truyền như thế nào?"
+        knowledge: "Bảo mật mạng và xác thực dịch vụ tự quản: đặt LibreTranslate trong mạng nội bộ riêng (private VPC/cluster network) không phơi trực tiếp ra internet, bắt buộc TLS/mTLS qua reverse proxy/gateway, bật xác thực API key (`--api-keys`) và giới hạn kích thước request/tốc độ truy cập."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bảo vệ máy chủ LibreTranslate và chống rò rỉ trên đường truyền, ta áp dụng phòng vệ nhiều lớp: **không phơi cổng ra Internet công cộng (Private VPC/ClusterIP)**, **chặn kết nối egress ra ngoài**, **mã hóa đường truyền nội bộ bằng TLS/mTLS qua Reverse Proxy**, và **bắt buộc xác thực `--api-keys` cùng giới hạn payload**.
+
+          **2. Các lớp bảo mật mạng & truyền tải**
+          - **Cô lập mạng (Ingress & Egress):** LibreTranslate chỉ lắng nghe trong mạng riêng; NetworkPolicy chỉ cho phép duy nhất service Java Backend gọi vào cổng `5000`, đồng thời **chặn 100% Egress ra Internet** để bảo chứng không có dữ liệu nào thoát ra ngoài.
+          - **Mã hóa đường truyền (In-Transit):** Bản thân server Flask/Waitress của LibreTranslate không nên hứng TLS trực tiếp; đặt **Nginx/Envoy hoặc Service Mesh (mTLS)** phía trước để bắt buộc HTTPS/mTLS và xác thực chứng chỉ giữa Java và Python.
+          - **Xác thực & Giao diện:** Bật `--api-keys` (truyền token bí mật từ Vault/Secrets) và tắt giao diện web thử nghiệm (`--disable-web-ui`) ở môi trường production nếu chỉ phục vụ API nội bộ.
+
+          **3. Ví dụ tham số khởi chạy bảo mật và NetworkPolicy**
+          ```bash
+          # Chạy chỉ API nội bộ, bật API key, tắt Web UI công cộng và giới hạn ký tự
+          libretranslate --host 127.0.0.1 --port 5000 --api-keys --disable-web-ui --load-only en,vi --char-limit 5000
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Quên tắt giao diện web mặc định (`--disable-web-ui`) hoặc quên bật `--api-keys` khi chạy trong mạng công ty có nhiều bộ phận dùng chung — bất kỳ ai quét cổng nội bộ đều có thể mở web UI dùng miễn phí tài nguyên GPU/CPU hoặc gửi nội dung làm tràn server.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi tài liệu chứa thông tin cá nhân hoặc bí mật doanh nghiệp, bạn sẽ xác định dữ liệu nào được phép gửi đến hệ thống dịch ra sao?"
+        knowledge: "Phân loại dữ liệu và tối thiểu hóa dữ liệu (data minimization): xác định ranh giới tin cậy của máy chủ LibreTranslate tự quản so với quy định tuân thủ (GDPR/nội bộ), thực hiện PII detection/masking (che hoặc thay thế số CMND, thẻ, token bí mật bằng placeholder) trước bước dịch và chặn dịch các tài liệu mật vượt cấp cho phép."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo nguyên tắc **Phân loại Dữ liệu (Data Classification) và Tối thiểu hóa Dữ liệu (Data Minimization)**, dù LibreTranslate chạy tự quản, ta vẫn **chặn hoàn toàn tài liệu tối mật vượt cấp tin cậy**, chỉ cho phép gửi vùng văn bản đã được phân quyền, và **che/ẩn danh hóa trước (PII/Secret Masking)** các dữ liệu nhạy cảm không cần dịch như số CCCD, số thẻ ngân hàng, mật khẩu hay API token.
+
+          **2. Cơ chế lọc & giảm thiểu dữ liệu trước khi gọi dịch**
+          - **Kiểm tra nhãn phân loại tài liệu:** Tài liệu gắn nhãn `RESTRICTED / SECRET` (ví dụ file chứa khóa riêng tư, bí mật thương mại đặc biệt) bị từ chối ở lớp Java trước khi đẩy tới cụm dịch dùng chung.
+          - **Tự động phát hiện & Che thực thể nhạy cảm (PII/Secret Scrubbing):** Trước khi gửi chunk tới LibreTranslate, chạy bộ nhận diện mẫu (CCCD 12 số, thẻ thanh toán Luhn, JWT, `Bearer ...`, email/SĐT) để thay bằng token giữ chỗ (`__PII_0__`) và chỉ giữ bản ánh xạ gốc ở bộ nhớ tạm của dịch vụ Java có thẩm quyền.
+          - **Lợi ích kép:** Vừa không đưa số liệu cá nhân thật vào tiến trình Python/log mạng, vừa tránh mô hình NMT dịch hỏng định dạng các chuỗi nhạy cảm.
+
+          **3. Ví dụ mặt nạ PII trước khi gửi LibreTranslate**
+          ```text
+          Gốc ở Java:     "Khách hàng CCCD 079090001234 thanh toán thẻ 4111-xxxx-xxxx-1111"
+          Gửi LibreTranslate: "Khách hàng CCCD __PII0__ thanh toán thẻ __PII1__"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nghĩ rằng *"Self-host rồi thì cứ gửi nguyên văn mọi bí mật qua cụm dịch dùng chung cũng được"* — trong thực tế, cụm LibreTranslate có thể dùng chung giữa nhiều ứng dụng hoặc được vận hành bởi nhóm hạ tầng khác với nhóm sở hữu dữ liệu mật, nên giảm thiểu PII trước khi gửi vẫn là chuẩn mực bắt buộc.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết lập chính sách lưu log để vẫn quan sát được lỗi dịch mà không lưu nguyên văn nội dung nhạy cảm như thế nào?"
+        knowledge: "Nguyên tắc logging an toàn dữ liệu: không ghi nguyên văn payload đầu vào, bản dịch hay `api_key` vào log ứng dụng hoặc trace APM; chỉ ghi metadata chẩn đoán (`requestId`, `jobId`, độ dài ký tự, mã ngôn ngữ, mã lỗi HTTP, thời gian xử lý) và áp dụng bộ lọc che nhạy cảm nếu cần gỡ lỗi có kiểm soát."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng chính sách **Metadata-Only Logging**: tuyệt đối cấm ghi `q` (văn bản nguồn), `translatedText`, nội dung tệp hay `api_key` vào log/trace APM ở cả Java và LibreTranslate; chỉ ghi **bộ metadata chẩn đoán** (`traceId`, `jobId`, `tenantId`, `sourceLang`, `targetLang`, `charCount`, `httpStatus`, `durationMs`, `errorCode`).
+
+          **2. Các điểm dễ rò rỉ dữ liệu vào log cần khóa chặt**
+          - **HTTP Client Debug Logging:** Tắt hoàn toàn `logging.level.org.springframework.web.client=DEBUG` hoặc `WireLogging` trên production vì nó tự động in cả request/response JSON body và header `api_key`.
+          - **Exception Stack Trace & Parser Error:** Bắt các ngoại lệ parse HTML/JSON/tệp và chỉ ghi mã lỗi + vị trí dòng, không nhúng chuỗi đầu vào thô vào `exception.getMessage()`.
+          - **LibreTranslate Access Log:** Cấu hình proxy/server không truyền `q` hay `api_key` qua query string URL (chỉ gửi trong POST JSON body) vì Reverse Proxy mặc định luôn log toàn bộ URL query string!
+
+          **3. Ví dụ một dòng log JSON chuẩn vận hành**
+          ```json
+          {"ts":"2026-11-29T14:05:11Z","level":"WARN","traceId":"tr-91a","jobId":"job-44","pair":"en->vi","chars":1240,"httpStatus":504,"durationMs":15002,"errorCode":"READ_TIMEOUT"}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy rất hay gặp:* Gửi `api_key` hoặc đoạn text ngắn qua URL query parameters (`POST /translate?api_key=...`) — dù dùng HTTPS, URL vẫn bị ghi rõ mồn một trong Nginx access log, Kubernetes ingress log và lịch sử proxy! Luôn đặt dữ liệu và `api_key` trong body/header được redact.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi có nhiều khách hàng cùng dùng một hệ thống dịch, bạn sẽ tổ chức phân quyền và cách ly dữ liệu theo tenant ra sao?"
+        knowledge: "Kiến trúc đa khách hàng (multi-tenancy) quanh dịch vụ dịch stateless: xác thực và gắn `tenantId` ở lớp API/job trong ứng dụng Java, áp đặt quota/rate limit riêng cho từng tenant để tránh hiệu ứng hàng xóm ồn ào (noisy neighbor), cách ly kho lưu tệp tạm/kết quả/glossary theo tenant và gắn khóa phân tách cho cache."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì bản thân LibreTranslate xử lý stateless theo từng request, việc **phân quyền và cách ly đa khách hàng (Multi-tenancy)** được thực thi ở **lớp ứng dụng Java và kho lưu trữ**: gắn `tenantId` từ token xác thực, **cách ly kho tệp/DB/Glossary/Cache theo `tenantId`**, và áp dụng **Quota + Rate Limit riêng từng tenant** để chống hiệu ứng hàng xóm ồn ào (noisy neighbor).
+
+          **2. Kiến trúc cách ly đa khách hàng 4 lớp**
+          - **Xác thực & Phân quyền truy cập (AuthZ):** Mọi API xem tiến độ `GET /jobs/{jobId}` hoặc tải bản dịch đều kiểm tra điều kiện `job.tenantId == currentAuthTenantId` (ngăn lỗ hổng IDOR xem trộm tài liệu tenant khác).
+          - **Cách ly tài nguyên lưu trữ:** Lưu tệp tạm/kết quả theo tiền tố đường dẫn `tenants/{tenantId}/jobs/{jobId}/...` (hoặc row-level isolation), tách riêng Glossary và Translation Memory của từng tenant.
+          - **Chống Noisy Neighbor (Fair Scheduling):** Đặt giới hạn số request/phút và số slot worker đồng thời tối đa cho mỗi tenant (ví dụ mỗi tenant tối đa 30% tổng pool hoặc dùng hàng đợi công bằng theo tenant) để Tenant A đẩy 10.000 tài liệu không làm Tenant B bị treo.
+          - **Phân tách Cache:** Tiền tố `tenantId` bắt buộc nằm trong khóa cache.
+
+          **3. Ví dụ kiểm tra cách ly tenant tại tầng Java Service**
+          ```java
+          JobEntity job = jobRepo.findByIdAndTenantId(jobId, SecurityContext.currentTenantId())
+              .orElseThrow(() -> new AccessDeniedException("Job not found for tenant"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu dùng chung một hàng đợi FIFO phẳng cho mọi tenant, khi một tenant gửi một lô 5.000 tài liệu, toàn bộ tenant khác phải chờ hàng giờ -> nên dùng **Fair Queue / Weighted Round-Robin theo tenant** hoặc giới hạn số tác vụ đồng thời (`active_jobs_per_tenant`) cho từng khách hàng.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá khả năng lưu cache kết quả dịch dựa trên nội dung và ngôn ngữ mà không vi phạm quy tắc quyền riêng tư như thế nào?"
+        knowledge: "Đánh đổi bảo mật của translation cache: không dùng chung cache giữa các tenant đối với dữ liệu riêng tư để tránh suy đoán nội dung chéo; nếu cache nội bộ theo tenant, dùng khóa băm có salt/tenantId (`tenantId + source + target + format + hash(text)`), thiết lập TTL ngắn và mã hóa dữ liệu cache."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chỉ lưu cache kết quả dịch khi tuân thủ quy tắc cách ly quyền riêng tư: **cấm dùng chung cache giữa các tenant** cho dữ liệu khách hàng (tránh rò rỉ dữ liệu và tấn công suy đoán cache-timing), khóa cache phải gồm **`tenantId + source + target + format + modelVersion + HMAC/SHA-256(text)`**, đặt **TTL hữu hạn** và mã hóa dữ liệu trong Redis/lưu trữ.
+
+          **2. Đánh đổi bảo mật & hiệu quả của Translation Cache**
+          - **Rủi ro dùng chung cache (Cross-Tenant Cache):** Nếu Tenant A dịch câu bí mật `"Dự án X mua lại công ty Y giá 50 triệu"` và được cache chung, Tenant B có thể thăm dò thời gian phản hồi nhanh bất thường (side-channel) hoặc nhận kết quả khớp -> **chỉ cache dùng chung cho nội dung công khai/tĩnh của hệ thống** (như UI labels chung), tuyệt đối tách riêng theo `tenantId` với tài liệu người dùng.
+          - **Dùng băm bảo mật (HMAC-SHA256 hoặc SHA-256 + Tenant Salt):** Không lưu chuỗi văn bản nguồn làm key trong Redis để tránh lộ nội dung khi kiểm tra key trên Redis CLI.
+          - **Chính sách miễn cache (Opt-out / Zero-Retention):** Tài liệu nhạy cảm gắn cờ `noCache = true` đi thẳng không lưu vào cache.
+
+          **3. Ví dụ cấu trúc Cache Key cô lập theo Tenant**
+          ```text
+          cache_key = "tr:" + tenantId + ":" + src + ":" + dst + ":" + format + ":" + modelVer + ":" + sha256(salt + text)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Quên đưa `format` (`text` vs `html`) và `modelVersion` vào Cache Key sẽ làm trả nhầm bản dịch có thẻ HTML cho request yêu cầu plain text, hoặc trả kết quả cũ kỹ sau khi đã nâng cấp mô hình ngôn ngữ mới.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Giám sát, Xử lý Tải đột biến và Kế hoạch Dự phòng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định chỉ số nào về độ trễ, tỷ lệ lỗi, hàng đợi và tài nguyên để giám sát dịch vụ LibreTranslate?"
+        knowledge: "Bộ chỉ số quan sát toàn diện (Observability metrics): độ trễ p50/p95/p99 theo độ dài văn bản và cặp ngôn ngữ, tỷ lệ lỗi phân tách theo nhóm 4xx/5xx/timeout, số lượng công việc đang xếp hàng và độ trễ chờ hàng đợi, cùng mức sử dụng CPU/RAM và tình trạng health check của các instance LibreTranslate."
+        answer: |
+          **1. Trả lời trực diện**
+          Để giám sát toàn diện sức khỏe dịch vụ LibreTranslate và lớp tích hợp Java, ta theo dõi 4 nhóm chỉ số (RED + Saturation): **Độ trễ theo phân vị (`p50/p95/p99`) gắn với kích thước đoạn**, **Tỷ lệ lỗi phân tách (`4xx/429/5xx/timeout`)**, **Độ sâu & thời gian chờ hàng đợi**, và **Mức bão hòa CPU/RAM (RSS gần trần OOM)**.
+
+          **2. Bảng 4 nhóm chỉ số giám sát (Micrometer / Prometheus)**
+          | Nhóm chỉ số | Metric cụ thể cần thu thập | Tín hiệu cảnh báo sớm |
+          | :--- | :--- | :--- |
+          | **Độ trễ (Latency)** | `translation.request.duration` (`p50`, `p95`, `p99` theo `pair` & `bucket kích thước`) | `p95` tăng đột biến -> CPU bão hòa hoặc chunk quá dài |
+          | **Lỗi (Errors)** | Tỷ lệ `4xx` (input), `429` (rate limit), `5xx`, `timeout`, `circuit_breaker.state` | `5xx/timeout > 1%` hoặc Circuit Breaker mở `OPEN` |
+          | **Hàng đợi (Queue)** | `translation.queue.depth`, `queue.wait_time`, số slot `Semaphore` đang dùng | Hàng đợi tăng liên tục chứng tỏ tốc độ đến > năng lực xử lý |
+          | **Tài nguyên (Infra)** | CPU throttling, Container RSS Memory (`working_set_bytes / limit`), Pod restarts | RAM > 85% limit -> nguy cơ OOM kill (`exit 137`) |
+
+          **3. Ví dụ nhãn metric an toàn (Low Cardinality)**
+          - Gắn tag `pair="en->vi"`, `format="html"`, `outcome="SUCCESS|TIMEOUT|CLIENT_ERROR"` vào Micrometer `Timer` — tuyệt đối **không gắn `jobId` hay `userId` làm nhãn Prometheus** để tránh nổ cardinality làm sập hệ thống giám sát.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Chỉ đo `Mean Latency` (trung bình) mà không tách theo bucket độ dài văn bản — khi người dùng gửi nhiều câu ngắn 20 ký tự, trung bình trông rất thấp, che lấp hoàn toàn việc các đoạn 2.000 ký tự đang bị `p99` chạm ngưỡng timeout.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi tải tăng đột biến, bạn sẽ quyết định xếp hàng, từ chối sớm hay mở rộng tài nguyên dựa trên tiêu chí nào?"
+        knowledge: "Chiến lược xử lý đột biến lưu lượng dựa trên tính chất yêu cầu: với yêu cầu đồng bộ tương tác có SLA thời gian thực thì ưu tiên từ chối sớm (`429`/`503` + circuit breaker) thay vì để hàng đợi phình gây timeout hàng loạt; với xử lý tài liệu nền thì đẩy vào hàng đợi bất đồng bộ kèm autoscaling worker có trần tài nguyên."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định phụ thuộc vào **loại tương tác và SLA độ trễ**: với **yêu cầu đồng bộ thời gian thực** (cần phản hồi trong vài giây), ưu tiên **từ chối sớm (`429`/`503` + Load Shedding)** thay vì xếp hàng kéo dài gây timeout dây chuyền; còn với **dịch tài liệu nền không gấp**, đẩy vào **hàng đợi bất đồng bộ (Queue)** kết hợp **tự động mở rộng (Autoscaling)** có trần tài nguyên.
+
+          **2. Ma trận ứng phó đột biến tải**
+          | Loại lưu lượng | Cơ chế ứng phó chính | Vì sao chọn cơ chế này? |
+          | :--- | :--- | :--- |
+          | **API tương tác đồng bộ** (dịch nhanh 1 câu UI) | **Từ chối sớm (`429` + `Retry-After`)** khi `Semaphore`/hàng đợi ngắn chạm trần | Tránh người dùng chờ 30 giây rồi vẫn nhận timeout, bảo vệ tài nguyên cho các request đang xử lý |
+          | **Tài liệu nền / Batch lớn** (PDF, DOCX, HTML dài) | **Xếp hàng đợi có giới hạn (Bounded Queue)** + **HPA Autoscale** cụm LibreTranslate theo CPU/Queue depth | Hấp thụ đỉnh tải tạm thời mà không làm sập máy chủ; worker mới cần ~20–40s warm-up kịp gánh tải dài |
+
+          **3. Ví dụ kết hợp HPA và Load Shedding**
+          - Khi `queue_depth` vượt ngưỡng: Kubernetes HPA tăng replica LibreTranslate từ `2 -> 6` (trần tối đa `6` để không cạn RAM cluster); trong 30 giây chờ pod mới warm-up, các request đồng bộ vượt `Semaphore` trả nhanh `429` kèm thông báo thử lại sau vài giây.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tin rằng Kubernetes HPA sẽ cứu được một đợt tăng tải đột ngột tức thời cho LibreTranslate — vì mỗi pod LibreTranslate mất vài chục giây nạp mô hình vào RAM (cold start), autoscaling luôn có độ trễ phản hồi; do đó **từ chối sớm / xếp hàng đợi** là bắt buộc để giữ hệ thống sống sót trong lúc chờ pod mới sẵn sàng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xây dựng kế hoạch dự phòng và thông báo cho người dùng thế nào khi dịch vụ dịch không khả dụng hoặc chất lượng không đạt yêu cầu?"
+        knowledge: "Kế hoạch suy giảm duyên dáng (graceful degradation) và giao tiếp sự cố: trả văn bản gốc kèm cảnh báo trạng thái chưa thể dịch cho luồng không bắt buộc hoặc đưa công việc vào hàng đợi chạy lại khi dịch vụ phục hồi; thông báo rõ nguyên nhân tạm thời, không tự động dùng kết quả lỗi/rỗng ghi đè dữ liệu gốc và có quy trình chuyển sang biên dịch thủ công cho tài liệu khẩn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi LibreTranslate ngừng hoạt động (Circuit Breaker mở) hoặc bản dịch không qua được hậu kiểm chất lượng, hệ thống phải **suy giảm duyên dáng (Graceful Degradation)**: **tuyệt đối không ghi đè dữ liệu gốc bằng chuỗi rỗng/lỗi**, giữ nguyên văn bản nguồn kèm thông báo trạng thái rõ ràng cho luồng tùy chọn, **xếp hàng chạy lại tự động** cho tác vụ nền, và cung cấp **làn chuyển giao biên dịch thủ công** cho tài liệu khẩn.
+
+          **2. Kế hoạch dự phòng theo 3 tình huống**
+          - **Luồng xem nhanh không bắt buộc (Optional UI Translate):** Hiển thị nội dung gốc kèm banner trung thực: *"Tính năng dịch tự động đang tạm bận, đang hiển thị ngôn ngữ gốc — Vui lòng thử lại sau."*
+          - **Tác vụ dịch tài liệu nền (Async Document Job):** Chuyển trạng thái job sang `DELAYED_RETRYING` (không báo thất bại vĩnh viễn ngay), tự động chạy lại khi health check của LibreTranslate xanh trở lại.
+          - **Chất lượng không đạt (Lỗi hậu kiểm placeholder/cấu trúc) hoặc Tài liệu khẩn:** Giữ bản nháp gắn cờ cảnh báo `NEEDS_MANUAL_REVIEW` và xuất file song ngữ nguồn–đích (hoặc file gốc) cho biên tập viên xử lý thủ công thay vì tự động phát hành bản dịch hỏng.
+
+          **3. Ví dụ nguyên tắc bất biến bảo vệ dữ liệu gốc**
+          ```java
+          // Chỉ cập nhật bản ghi đích khi qua đầy đủ hậu kiểm; lỗi -> giữ nguyên bản cũ/gốc và đánh dấu trạng thái
+          if (!qaResult.isValid()) {
+              jobRepo.markNeedsReview(jobId, qaResult.flags());
+              return; // Không bao giờ ghi đè tài liệu gốc bằng output hỏng!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trả về bản gốc tiếng Anh khi dịch lỗi **nhưng lại không gắn cờ/thông báo gì** và đánh dấu job là `COMPLETED` — khiến người dùng tưởng hệ thống bị lỗi và dữ liệu bị ô nhiễm ngầm (silent corruption).
+        readmeRelated:
+          anchorList: []

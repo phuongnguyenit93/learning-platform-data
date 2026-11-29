@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Xác định Stakeholder và Khai thác yêu cầu (Elicitation)"
+    questions:
+      - index: 0
+        question: "Vì sao khi xác định stakeholder không nên chỉ phỏng vấn nhà tài trợ dự án?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Người dùng và bộ phận bị ảnh hưởng có nhu cầu khác nhau"
+            explanation: "Đúng. Nhà tài trợ nắm mục tiêu kinh doanh và ngân sách, còn người dùng cuối, đội vận hành, pháp chế hay hỗ trợ kỹ thuật mới hiểu rõ thao tác hằng ngày, ngoại lệ và ràng buộc thực tế."
+          - id: "B"
+            answer: "Nhà tài trợ không bao giờ hiểu mục tiêu kinh doanh của dự án"
+            explanation: "Sai. Nhà tài trợ thường hiểu rất rõ mục tiêu kinh doanh và ngân sách, nhưng không nắm hết chi tiết tác nghiệp ở tuyến đầu."
+          - id: "C"
+            answer: "Yêu cầu kỹ thuật luôn phải đến từ nhóm phát triển phần mềm"
+            explanation: "Sai. Yêu cầu còn bao gồm quy định tuân thủ, vận hành, bảo mật và trải nghiệm từ nhiều bên liên quan chứ không chỉ đến từ đội phát triển."
+          - id: "D"
+            answer: "Người dùng cuối không thể tham gia kiểm chứng yêu cầu hệ thống"
+            explanation: "Sai. Người dùng cuối là đối tượng trọng yếu trong việc kiểm chứng tính khả dụng và xác nhận nghiệm thu (UAT)."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Ma trận stakeholder theo mức ảnh hưởng và sự quan tâm giúp nhóm làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn cách trao đổi và mức tham gia phù hợp từng nhóm"
+            explanation: "Đúng. Ma trận Influence/Interest (Power/Interest Grid) giúp xác định tần suất trao đổi, mức độ tham gia vào buổi review và cách quản lý kỳ vọng phù hợp với từng nhóm stakeholder."
+          - id: "B"
+            answer: "Thay thế toàn bộ phỏng vấn bằng việc ghi lại chức danh"
+            explanation: "Sai. Phỏng vấn và khai thác sâu vẫn cần thiết; ma trận chỉ giúp chọn chiến lược giao tiếp, không thay thế hoạt động khai thác nhu cầu."
+          - id: "C"
+            answer: "Xếp tự động độ ưu tiên mọi user story theo vai trò"
+            explanation: "Sai. Thứ tự ưu tiên user story cần dựa vào giá trị nghiệp vụ, rủi ro, phụ thuộc và chi phí, không tự động xếp theo chức danh."
+          - id: "D"
+            answer: "Quyết định cấu trúc database trước khi khám phá quy trình"
+            explanation: "Sai. Cấu trúc cơ sở dữ liệu là quyết định thiết kế kỹ thuật sau khi đã hiểu mô hình dữ liệu và quy trình nghiệp vụ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong buổi elicitation, câu hỏi nào ít dẫn dắt người tham gia nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bạn cần một nút duyệt đơn nhanh hơn, đúng không?"
+            explanation: "Sai. Câu hỏi đóng kèm gợi ý giải pháp (...đúng không?) dễ ép người trả lời đồng ý theo hướng người hỏi muốn."
+          - id: "B"
+            answer: "Bạn xử lý thế nào khi đơn hàng bị trả lại?"
+            explanation: "Đúng. Đây là câu hỏi mở trung lập về tình huống thực tế và cách xử lý ngoại lệ, khuyến khích stakeholder mô tả quy trình thật thay vì chỉ trả lời có/không."
+          - id: "C"
+            answer: "Bạn đồng ý giữ nguyên luồng thanh toán hiện tại chứ?"
+            explanation: "Sai. Dạng câu hỏi Bạn đồng ý... chứ? dẫn dắt người được hỏi xác nhận một giả định có sẵn."
+          - id: "D"
+            answer: "Bạn muốn hệ thống bắt buộc dùng giải pháp A chứ?"
+            explanation: "Sai. Câu hỏi áp đặt sẵn giải pháp A làm hẹp góc nhìn và bỏ sót nhu cầu gốc thực sự."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi nhân viên mô tả quy trình khác với cách họ thực sự thao tác, phương pháp nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ yêu cầu nhân viên viết lại tài liệu theo mẫu cũ"
+            explanation: "Sai. Yêu cầu viết lại tài liệu mẫu cũ thường chỉ lặp lại quy trình lý thuyết trên giấy mà vẫn bỏ sót thao tác thực tế."
+          - id: "B"
+            answer: "Dùng ước lượng kỹ thuật thay cho việc nghiên cứu quy trình"
+            explanation: "Sai. Ước lượng kỹ thuật không thể phát hiện các bước tắt (workaround) và ngoại lệ trong công việc hằng ngày."
+          - id: "C"
+            answer: "Quan sát công việc thực tế để phát hiện ngoại lệ và bước tắt"
+            explanation: "Đúng. Quan sát tại nơi làm việc (observation / job shadowing) giúp nhìn thấy thao tác thật, công cụ phụ trợ, bước tắt và các ngoại lệ mà người dùng thường quên kể khi phỏng vấn."
+          - id: "D"
+            answer: "Chỉ xem số lượng form được tạo trong màn hình vận hành"
+            explanation: "Sai. Đếm số lượng form trên màn hình không giải thích được lý do và luồng xử lý thực tế của người vận hành."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một workshop có người bán hàng và kế toán bất đồng về 'đơn hoàn tất'. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm rõ thuật ngữ và quy tắc theo từng ngữ cảnh sử dụng"
+            explanation: "Đúng. Cần chuẩn hóa thuật ngữ theo ngữ cảnh nghiệp vụ (Bounded Context/Glossary), phân biệt rõ trạng thái đã giao hàng bên bán hàng với đã đối soát thanh toán/xuất hóa đơn bên kế toán."
+          - id: "B"
+            answer: "Chọn ngay định nghĩa của bộ phận đông người tham dự nhất"
+            explanation: "Sai. Chọn theo số đông có thể làm sai lệch quy trình kế toán hoặc vận hành của bộ phận ít người hơn."
+          - id: "C"
+            answer: "Gộp hai định nghĩa vào một trạng thái mà không giải thích"
+            explanation: "Sai. Ép chung hai khái niệm khác nhau vào một trạng thái mơ hồ sẽ gây lỗi logic và sai báo cáo sau này."
+          - id: "D"
+            answer: "Bỏ từ đó khỏi mọi đặc tả để không phát sinh thảo luận"
+            explanation: "Sai. Né tránh thuật ngữ cốt lõi khiến sự mơ hồ tồn tại ngầm trong mã nguồn và kiểm thử."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi người dùng đề xuất 'phải có nút Export Excel', kỹ sư yêu cầu nên làm gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi nguyên giải pháp thành yêu cầu bắt buộc không đổi"
+            explanation: "Sai. Ghi cứng một giải pháp giao diện thành yêu cầu bắt buộc có thể bỏ lỡ phương án tốt hơn (như báo cáo tự động, API đồng bộ hoặc xem trực tiếp)."
+          - id: "B"
+            answer: "Hỏi mục tiêu và dữ liệu cần lấy để nhận ra nhu cầu gốc"
+            explanation: "Đúng. Hỏi rõ mục đích đằng sau (Export để làm gì, gửi cho ai, cần cột nào và tần suất ra sao) giúp tách nhu cầu gốc khỏi giải pháp đề xuất ban đầu."
+          - id: "C"
+            answer: "Chốt ngay thư viện tạo Excel và thiết kế bảng dữ liệu"
+            explanation: "Sai. Chọn thư viện và thiết kế bảng ngay khi chưa rõ mục tiêu thực sự dễ dẫn đến làm thừa hoặc sai định dạng cần dùng."
+          - id: "D"
+            answer: "Loại bỏ yêu cầu vì đó là đề xuất giải pháp, không phải nhu cầu"
+            explanation: "Sai. Đề xuất giải pháp của người dùng chứa manh mối quan trọng về công việc của họ nên cần khai thác tiếp chứ không gạt bỏ."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Mô hình hóa nghiệp vụ, User Story và Tiêu chí nghiệm thu"
+    questions:
+      - index: 0
+        question: "Bản đồ quy trình nghiệp vụ hữu ích nhất để phát hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự class được compiler biên dịch khi chạy pipeline"
+            explanation: "Sai. Thứ tự biên dịch class thuộc công cụ build và trình biên dịch, không nằm trong sơ đồ quy trình nghiệp vụ."
+          - id: "B"
+            answer: "Độ phủ unit test theo từng phương thức của ứng dụng"
+            explanation: "Sai. Độ phủ unit test là chỉ số kiểm thử mã nguồn, không phản ánh luồng nghiệp vụ."
+          - id: "C"
+            answer: "Các bước, điểm quyết định, vai trò và đường đi ngoại lệ"
+            explanation: "Đúng. Bản đồ quy trình (như BPMN/Activity Diagram) trực quan hóa trình tự các bước, điểm rẽ nhánh quyết định, vai trò thực hiện (swimlanes) và các nhánh ngoại lệ dễ bị bỏ sót."
+          - id: "D"
+            answer: "Các dependency có version không tương thích trong build"
+            explanation: "Sai. Xung đột version dependency thuộc quản lý gói phần mềm trong Gradle/Maven."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao glossary thuật ngữ miền cần được thống nhất khi đặc tả yêu cầu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm mọi entity trong hệ thống có cùng primary key"
+            explanation: "Sai. Từ điển thuật ngữ (Glossary/Ubiquitous Language) thống nhất ngữ nghĩa khái niệm chứ không bắt buộc các bảng dùng cùng kiểu khóa chính."
+          - id: "B"
+            answer: "Loại bỏ sự cần thiết của các sơ đồ quy trình nghiệp vụ"
+            explanation: "Sai. Glossary bổ trợ cho sơ đồ quy trình và user story bằng cách làm rõ từ ngữ, không thay thế sơ đồ luồng xử lý."
+          - id: "C"
+            answer: "Bắt mọi màn hình dùng cùng ngôn ngữ lập trình backend"
+            explanation: "Sai. Glossary thuộc ngôn ngữ miền nghiệp vụ, độc lập với ngôn ngữ lập trình backend."
+          - id: "D"
+            answer: "Tránh hai nhóm hiểu khác nhau về cùng một khái niệm"
+            explanation: "Đúng. Thống nhất định nghĩa thuật ngữ đảm bảo nghiệp vụ, phân tích, lập trình và kiểm thử dùng chung một ngôn ngữ, tránh hiểu nhầm cùng một từ theo nhiều nghĩa."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Cấu trúc phổ biến của user story diễn đạt điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên controller, method HTTP và schema dữ liệu trả về"
+            explanation: "Sai. Tên controller, HTTP method và schema là đặc tả thiết kế kỹ thuật, không phải nội dung cốt lõi của user story."
+          - id: "B"
+            answer: "Mã ticket, số story point và ngày phát hành dự kiến"
+            explanation: "Sai. Mã ticket, story point và ngày phát hành là siêu dữ liệu quản lý công việc, không diễn đạt nhu cầu người dùng."
+          - id: "C"
+            answer: "Vai trò người dùng, điều họ muốn và giá trị mong nhận"
+            explanation: "Đúng. Mẫu As a [vai trò], I want [mong muốn], so that [giá trị/mục đích] làm rõ ai sử dụng, họ cần khả năng gì và vì sao điều đó mang lại giá trị."
+          - id: "D"
+            answer: "Danh sách class, interface và công cụ biên dịch hệ thống"
+            explanation: "Sai. Danh sách class và interface thuộc thiết kế mã nguồn sau khi phân tích yêu cầu."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao user story thường cần thêm trao đổi và tiêu chí nghiệm thu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "User story luôn thay được hoàn toàn mọi xác nhận của stakeholder"
+            explanation: "Sai. Theo mô hình 3C (Card – Conversation – Confirmation), thẻ story chỉ là điểm khởi đầu, không thay thế việc trao đổi và xác nhận với stakeholder."
+          - id: "B"
+            answer: "Một story bắt buộc có đủ chi tiết triển khai ngay khi được tạo"
+            explanation: "Sai. User story cố ý viết ngắn gọn ở mức Card để giữ chỗ cho cuộc trao đổi chi tiết sau đó chứ không nhồi mọi chi tiết kỹ thuật ngay lúc tạo."
+          - id: "C"
+            answer: "Khi viết đúng template thì mọi trường hợp lỗi đều được bao phủ"
+            explanation: "Sai. Viết đúng mẫu câu As a/I want/So that vẫn chưa thể hiện các ràng buộc dữ liệu, biên giá trị và tình huống lỗi."
+          - id: "D"
+            answer: "Câu chuyện ngắn chưa đủ mô tả hết hành vi và ngoại lệ"
+            explanation: "Đúng. Một đoạn mô tả ngắn trên Card chưa đủ chỉ rõ điều kiện biên, quy tắc kiểm tra hợp lệ và luồng ngoại lệ, nên cần Conversation và Confirmation (Acceptance Criteria) đi kèm."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong tiêu chí nghiệm thu dạng Given–When–Then, phần Then nên mô tả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu ban đầu cần có trước khi người dùng thực hiện thao tác"
+            explanation: "Sai. Dữ liệu và điều kiện tiên quyết ban đầu thuộc phần Given, không phải Then."
+          - id: "B"
+            answer: "Kết quả quan sát được sau hành động trong điều kiện đã nêu"
+            explanation: "Đúng. Trong kịch bản BDD (Given–When–Then), Given là ngữ cảnh ban đầu, When là hành động kích hoạt và Then mô tả kết quả hoặc thay đổi trạng thái quan sát được."
+          - id: "C"
+            answer: "Tên người đảm nhiệm triển khai và hạn hoàn thành công việc"
+            explanation: "Sai. Người phụ trách và deadline là thông tin quản lý dự án, không thuộc hành vi hệ thống."
+          - id: "D"
+            answer: "Cách viết mã cụ thể để đáp ứng điều kiện của story"
+            explanation: "Sai. Tiêu chí nghiệm thu tập trung vào hành vi bên ngoài kiểm chứng được chứ không quy định cách viết mã nội bộ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Tiêu chí nào kiểm chứng được tốt hơn cho tính năng tìm kiếm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính năng phải tìm nhanh để đa số khách hàng cảm thấy tốt"
+            explanation: "Sai. Cụm từ đủ nhanh và cảm thấy tốt mang tính cảm tính, không có ngưỡng đo lường khách quan để pass/fail test."
+          - id: "B"
+            answer: "Với từ khóa khớp, hệ thống trả danh sách phù hợp trong 2 giây"
+            explanation: "Đúng. Tiêu chí nêu rõ điều kiện đầu vào (từ khóa khớp), hành vi trả về (danh sách phù hợp) và ngưỡng thời gian cụ thể (trong 2 giây) nên kiểm chứng tự động và nghiệm thu rõ ràng."
+          - id: "C"
+            answer: "Người dùng có thể dùng tìm kiếm theo cách thuận tiện nhất"
+            explanation: "Sai. Thuận tiện nhất là nhận định chủ quan, không xác định hành vi cụ thể để kiểm thử."
+          - id: "D"
+            answer: "Công cụ tìm kiếm cần hiện đại và dễ mở rộng về sau"
+            explanation: "Sai. Hiện đại và dễ mở rộng quá mơ hồ, không thể kiểm tra bằng một ca nghiệm thu cụ thể."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Phân loại yêu cầu, Xung đột và Ưu tiên hóa"
+    questions:
+      - index: 0
+        question: "Yêu cầu 'người dùng đổi địa chỉ giao hàng' thuộc loại gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu chức năng mô tả hành vi hệ thống phải hỗ trợ"
+            explanation: "Đúng. Đây là yêu cầu chức năng (Functional Requirement) mô tả một hành vi/tính năng cụ thể mà hệ thống phải cung cấp cho người dùng."
+          - id: "B"
+            answer: "Thuộc tính chất lượng xác định hiệu năng của hệ thống"
+            explanation: "Sai. Thuộc tính chất lượng (như hiệu năng, bảo mật, khả dụng) là yêu cầu phi chức năng, khác với tính năng đổi địa chỉ."
+          - id: "C"
+            answer: "Ràng buộc công nghệ bắt buộc dùng một database cụ thể"
+            explanation: "Sai. Ràng buộc công nghệ quy định nền tảng hoặc hạ tầng phải dùng, không mô tả tác vụ của người dùng."
+          - id: "D"
+            answer: "Quy tắc triển khai xác định thời điểm chạy pipeline CI"
+            explanation: "Sai. Quy tắc triển khai pipeline CI thuộc quy trình kỹ thuật DevOps, không phải hành vi nghiệp vụ sản phẩm."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Phát biểu nào là yêu cầu phi chức năng đủ rõ để kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giao diện tìm kiếm phải đủ nhanh trong tất cả các tình huống"
+            explanation: "Sai. Đủ nhanh trong tất cả tình huống không định nghĩa mốc thời gian hay mức tải cụ thể."
+          - id: "B"
+            answer: "Tìm kiếm phải dễ sử dụng và phản hồi thật mượt cho người dùng"
+            explanation: "Sai. Dễ sử dụng và thật mượt là mô tả định tính mơ hồ, không thể đo lường khách quan trong load test."
+          - id: "C"
+            answer: "p95 độ trễ tìm kiếm dưới 400 ms khi có 200 người dùng đồng thời"
+            explanation: "Đúng. Yêu cầu nêu rõ chỉ số định lượng (p95 < 400 ms) kèm điều kiện tải cụ thể (200 người dùng đồng thời) nên có thể thiết kế bài test hiệu năng để xác nhận đạt hay không."
+          - id: "D"
+            answer: "Hệ thống nên được tối ưu bằng công nghệ mới và ít tài nguyên"
+            explanation: "Sai. Công nghệ mới và ít tài nguyên không có tiêu chuẩn đo lường kiểm thử."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi Sales muốn bỏ bước xác minh còn Security muốn giữ, nhóm nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chọn đề xuất của bộ phận tạo nhiều doanh thu hơn"
+            explanation: "Sai. Quyết định theo bộ phận tạo doanh thu mà bỏ qua rủi ro bảo mật có thể gây sự cố rò rỉ dữ liệu hoặc vi phạm pháp lý nghiêm trọng."
+          - id: "B"
+            answer: "Chuyển xung đột cho lập trình viên quyết định khi coding"
+            explanation: "Sai. Lập trình viên không phải người chịu trách nhiệm cân bằng đánh đổi kinh doanh và rủi ro tuân thủ thay cho các bên liên quan."
+          - id: "C"
+            answer: "Làm rõ rủi ro và mục tiêu rồi ghi quyết định thỏa thuận"
+            explanation: "Đúng. Cần đưa các bên ngồi lại phân tích đánh đổi giữa trải nghiệm chuyển đổi đơn hàng và rủi ro bảo mật/tuân thủ (ví dụ xác minh theo mức rủi ro), rồi ghi nhận quyết định chung."
+          - id: "D"
+            answer: "Giữ cả hai quy trình bất kể điều kiện và tính khả thi"
+            explanation: "Sai. Hai yêu cầu mâu thuẫn trực tiếp (bỏ vs giữ cùng một bước) không thể thực hiện đồng thời nguyên vẹn mà không có cơ chế điều kiện."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong MoSCoW, yêu cầu được xếp 'Must have' nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiếu nó thì giải pháp cho phạm vi đang xét không chấp nhận được"
+            explanation: "Đúng. Must have là những yêu cầu tối thiểu bắt buộc phải có; nếu thiếu dù chỉ một mục thì bản phát hành hoặc giải pháp được coi là không khả dụng hoặc thất bại."
+          - id: "B"
+            answer: "Đội phát triển nên làm nó nếu còn thời gian sau bản phát hành"
+            explanation: "Sai. Làm nếu còn thời gian là mô tả gần với Could have, không phải Must have."
+          - id: "C"
+            answer: "Nó có thể bỏ khỏi phạm vi hiện tại mà không ảnh hưởng mục tiêu"
+            explanation: "Sai. Có thể bỏ mà không ảnh hưởng mục tiêu hiện tại thuộc nhóm Could have hoặc Won't have trong kỳ này."
+          - id: "D"
+            answer: "Nó chỉ là ý tưởng để đánh giá trong giai đoạn sau của sản phẩm"
+            explanation: "Sai. Ý tưởng để dành cho giai đoạn sau tương ứng với Won't have (this time), không phải Must have."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi ưu tiên backlog, bộ yếu tố nào nên được cân nhắc thay vì chỉ nghe người nói to nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng từ trong yêu cầu và tên người gửi đề xuất"
+            explanation: "Sai. Độ dài văn bản hay tên người đề xuất không phản ánh tác động kinh doanh hay chi phí thực hiện."
+          - id: "B"
+            answer: "Giá trị, rủi ro, phụ thuộc và nỗ lực thực hiện"
+            explanation: "Đúng. Xếp ưu tiên dựa trên bằng chứng cần cân bằng giá trị mang lại cho người dùng/kinh doanh, mức độ rủi ro cần giảm sớm, các phụ thuộc kỹ thuật và công sức (effort) thực hiện."
+          - id: "C"
+            answer: "Số người tham gia cuộc họp phân loại yêu cầu"
+            explanation: "Sai. Số người dự họp không quyết định độ quan trọng của một tính năng."
+          - id: "D"
+            answer: "Thứ tự các yêu cầu xuất hiện trong tài liệu cũ"
+            explanation: "Sai. Thứ tự xuất hiện trong tài liệu cũ có thể không còn phù hợp với mục tiêu và phản hồi hiện tại."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một ràng buộc 'phải tích hợp hệ thống thuế đang dùng' khác mong muốn tính năng ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó tự mô tả được toàn bộ kịch bản thao tác của khách hàng"
+            explanation: "Sai. Ràng buộc tích hợp không tự mô tả toàn bộ kịch bản thao tác giao diện của khách hàng."
+          - id: "B"
+            answer: "Nó chỉ là tiêu chí thẩm mỹ để chọn màu giao diện"
+            explanation: "Sai. Ràng buộc tích hợp hệ thống thuế liên quan đến kiến trúc và tuân thủ nghiệp vụ, không phải tiêu chí thẩm mỹ UI."
+          - id: "C"
+            answer: "Nó bảo đảm tích hợp thành công không cần kiểm tra API"
+            explanation: "Sai. Có ràng buộc tích hợp nghĩa là càng cần kiểm tra kỹ hợp đồng API, định dạng dữ liệu và xử lý lỗi với hệ thống thuế."
+          - id: "D"
+            answer: "Nó giới hạn lựa chọn giải pháp theo bối cảnh hiện hữu"
+            explanation: "Đúng. Ràng buộc (constraint) đặt ra giới hạn bắt buộc cho không gian giải pháp kỹ thuật hoặc quy trình dựa trên bối cảnh sẵn có, thay vì là tính năng mới tự do lựa chọn."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Truy vết, Xác thực (Validation) và Quản lý thay đổi"
+    questions:
+      - index: 0
+        question: "Requirements traceability giúp liên kết những hiện vật nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Source code cùng thời gian build của mỗi nhánh Git"
+            explanation: "Sai. Thời gian build của nhánh Git là thông tin CI, không phải chuỗi liên kết từ mục tiêu kinh doanh đến kiểm chứng yêu cầu."
+          - id: "B"
+            answer: "Các màn hình giao diện cùng bảng màu của sản phẩm"
+            explanation: "Sai. Bảng màu và màn hình chỉ là một phần thiết kế UI, không bao phủ toàn bộ vòng đời yêu cầu."
+          - id: "C"
+            answer: "Tên stakeholder cùng số giờ tham gia các cuộc họp"
+            explanation: "Sai. Số giờ họp của stakeholder không liên kết được yêu cầu với thiết kế và kết quả test."
+          - id: "D"
+            answer: "Mục tiêu, yêu cầu, thiết kế, ca kiểm thử và kết quả"
+            explanation: "Đúng. Truy vết yêu cầu (Requirements Traceability) nối xuyên suốt từ mục tiêu nghiệp vụ đến đặc tả yêu cầu, thành phần thiết kế/mã nguồn, ca kiểm thử và kết quả chạy test để chứng minh độ bao phủ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi yêu cầu thay đổi muộn, bước nào giúp đánh giá tác động đáng tin?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cập nhật lời mô tả rồi giữ mọi kế hoạch triển khai cũ"
+            explanation: "Sai. Sửa mô tả mà giữ nguyên kế hoạch cũ dễ dẫn đến thiếu nhân lực, sót test hoặc lỗi kiến trúc."
+          - id: "B"
+            answer: "Ước lượng dựa trên cảm giác về độ khó mà không kiểm tra"
+            explanation: "Sai. Ước lượng cảm tính mà không rà soát phụ thuộc thực tế rất dễ bỏ sót các thành phần liên quan."
+          - id: "C"
+            answer: "Dò quan hệ truy vết đến thành phần và test bị ảnh hưởng"
+            explanation: "Đúng. Dò theo liên kết truy vết (traceability) từ yêu cầu thay đổi tới các module thiết kế, API, dữ liệu và bộ test liên quan giúp định lượng chính xác phạm vi công việc và rủi ro."
+          - id: "D"
+            answer: "Xóa yêu cầu cũ trước khi rà các phụ thuộc đang có"
+            explanation: "Sai. Xóa yêu cầu cũ trước khi rà soát phụ thuộc làm mất dấu vết các phần mã và test đang gắn với nó."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao nên tạo baseline và lưu phiên bản cho bộ yêu cầu đã thống nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biết mốc nào được phê duyệt và quản lý thay đổi sau đó"
+            explanation: "Đúng. Baseline đánh dấu mốc đặc tả đã được phê duyệt làm cơ sở thiết kế và kiểm thử; mọi điều chỉnh sau mốc này sẽ được so sánh, kiểm soát phiên bản và đánh giá tác động rõ ràng."
+          - id: "B"
+            answer: "Không cần xác nhận lại bất cứ yêu cầu nào khi bối cảnh đổi"
+            explanation: "Sai. Khi bối cảnh đổi vẫn cần xác thực lại yêu cầu thay đổi chứ baseline không ngăn cản việc thích ứng hợp lý."
+          - id: "C"
+            answer: "Bảo đảm mọi story nằm trong cùng một sprint phát triển"
+            explanation: "Sai. Lưu phiên bản yêu cầu không ép buộc mọi story phải dồn vào cùng một sprint."
+          - id: "D"
+            answer: "Thay thế toàn bộ việc phân tích tác động của yêu cầu mới"
+            explanation: "Sai. Baseline là điểm tham chiếu để thực hiện phân tích tác động thay đổi chính xác hơn, không thay thế bước phân tích tác động."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong buổi requirements validation với stakeholder, mục tiêu trọng tâm là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra rằng code đã biên dịch và triển khai không có lỗi"
+            explanation: "Sai. Kiểm tra biên dịch và triển khai mã nguồn là bước kiểm chứng kỹ thuật (verification) ở giai đoạn xây dựng."
+          - id: "B"
+            answer: "Đo thông lượng của dịch vụ trên môi trường tải lớn"
+            explanation: "Sai. Đo thông lượng tải lớn thuộc kiểm thử hiệu năng trên hệ thống đã xây dựng."
+          - id: "C"
+            answer: "Xác minh toàn bộ class trong source tuân thủ style guide"
+            explanation: "Sai. Kiểm tra style guide của mã nguồn là hoạt động review/lint code của đội kỹ thuật."
+          - id: "D"
+            answer: "Xác nhận yêu cầu phản ánh đúng nhu cầu và các trường hợp thực"
+            explanation: "Đúng. Requirements validation kiểm tra xem bộ yêu cầu đã phản ánh đúng nhu cầu thực tế của người dùng, đầy đủ kịch bản ngoại lệ, nhất quán và không mơ hồ hay chưa."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một đặc tả ghi 'hệ thống gửi thông báo sớm' thiếu điều gì để test được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên class Java được chọn để xây cơ chế thông báo"
+            explanation: "Sai. Tên class Java là chi tiết cài đặt nội bộ, không phải thông tin cần để thiết kế ca kiểm thử hành vi."
+          - id: "B"
+            answer: "Điểm kích hoạt, thời hạn gửi và tiêu chí quan sát kết quả"
+            explanation: "Đúng. Từ sớm quá mơ hồ; để test được cần biết rõ sự kiện kích hoạt (trigger), ngưỡng thời gian tối đa (SLA/deadline) và kênh/dấu hiệu quan sát kết quả gửi thành công."
+          - id: "C"
+            answer: "Số lượng commit tối thiểu của nhóm làm chức năng"
+            explanation: "Sai. Số lượng commit tối thiểu không liên quan tới tiêu chí kiểm thử tính năng gửi thông báo."
+          - id: "D"
+            answer: "Kích thước và màu sắc của nút hiển thị thông báo"
+            explanation: "Sai. Kích thước và màu sắc nút không giải quyết sự thiếu hụt về điều kiện kích hoạt và thời hạn gửi thông báo."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi nhu cầu người dùng tiếp tục thay đổi, quản lý yêu cầu hiệu quả nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng băng mọi yêu cầu kể từ lúc dự án tạo repository"
+            explanation: "Sai. Đóng băng cứng mọi yêu cầu từ lúc tạo repository làm sản phẩm mất khả năng đáp ứng thay đổi thị trường và nghiệp vụ."
+          - id: "B"
+            answer: "Chấp nhận thay đổi trực tiếp không cần đánh giá phạm vi"
+            explanation: "Sai. Chấp nhận thay đổi tràn lan không đánh giá phạm vi và chi phí (scope creep) sẽ làm trễ hạn và giảm chất lượng."
+          - id: "C"
+            answer: "Chỉ cập nhật bản giao diện và giữ tiêu chí nghiệm thu cũ"
+            explanation: "Sai. Sửa UI mà giữ tiêu chí nghiệm thu cũ tạo ra mâu thuẫn giữa sản phẩm thực tế và bài kiểm thử chấp nhận."
+          - id: "D"
+            answer: "Duy trì phản hồi, cập nhật ưu tiên và truy vết thay đổi"
+            explanation: "Đúng. Duy trì kênh phản hồi thường xuyên, đánh giá tác động để cập nhật thứ tự ưu tiên và lưu truy vết thay đổi giúp kiểm soát phạm vi mà vẫn linh hoạt."
+        correctAnswerId: "D"

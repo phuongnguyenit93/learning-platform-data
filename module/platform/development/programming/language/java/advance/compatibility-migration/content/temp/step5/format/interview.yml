@@ -1,0 +1,1903 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Đánh giá tương thích và lập kế hoạch di trú JDK"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt tương thích mã nguồn, tương thích nhị phân và tương thích hành vi khi nâng cấp JDK như thế nào?"
+        knowledge: "Phân biệt 3 cấp độ tương thích trong tiến hóa Java: Source compatibility (mã nguồn cũ biên dịch sạch trên `javac` mới không lỗi cú pháp/API bị xóa), Binary compatibility (file `.class`/JAR đã biên dịch trước đó vẫn liên kết và chạy được trên JVM mới không cần biên dịch lại mà không gặp `LinkageError`), và Behavioral compatibility (kết quả thực thi, định dạng, ngoại lệ, GC, đồng thời giữ đúng hợp đồng khi chạy)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Nâng cấp JDK đòi hỏi kiểm chứng **3 tầng tương thích tách biệt**: **Source compatibility** (mã nguồn biên dịch lại được trên `javac` mới), **Binary compatibility** (`.class`/JAR cũ vẫn liên kết và chạy không lỗi `LinkageError` mà không cần compile lại), và **Behavioral compatibility** (kết quả, hiệu năng, GC, định dạng và ngoại lệ lúc chạy giữ đúng hợp đồng).
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          | Cấp độ tương thích | Câu hỏi cốt lõi | Ví dụ gãy tiêu biểu khi nâng JDK |
+          | :--- | :--- | :--- |
+          | **Source** | Code có biên dịch lọt trên `javac` mới không? | Thêm từ khóa/ngữ cảnh mới (`var`, `yield`, `record`), hoặc API bị xóa khỏi `java.base` (như `Thread.stop()`) |
+          | **Binary** | JAR `.class` cũ có liên kết được trên JVM mới không? | Đổi chữ ký/kiểu trả về phương thức, tách `javax.xml.bind` khỏi JDK 11+ (`NoClassDefFoundError`) |
+          | **Behavioral** | Hành vi runtime có khớp kỳ vọng cũ không? | `Charset.defaultCharset()` thành `UTF-8` (JDK 18), CLDR locale đổi dấu cách ngày giờ, TLS 1.0/1.1 bị tắt |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Cả 3 lớp: code biên dịch sạch và link đúng chữ ký, nhưng HÀNH VI đổi khi nâng JDK 11 -> 21:
+          String s = new FileReader("legacy.csv").readLine(); // JEP 400: mặc định đổi từ OS Cp1252 sang UTF-8!
+          // Ngược lại, đổi hàm void -> int giữ source compatibility (nếu caller không gán biến) nhưng GÃY binary compatibility!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "Compile xanh là xong"**: Nhiều sự cố nâng cấp nghiêm trọng nhất nằm ở **Behavioral compatibility** (mất dấu tiếng Việt vì JEP 400, lỗi kết nối DB TLS 1.0, khác định dạng số/ngày CLDR) hoặc **lazy binary incompatibility** chỉ nổ ở nhánh code hiếm gặp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng danh mục ứng dụng, thư viện và môi trường chạy cần đánh giá trước một đợt di trú Java ra sao?"
+        knowledge: "Xây dựng danh mục kiểm kê (Inventory) toàn diện trước di trú: thống kê toàn bộ ứng dụng/services, phiên bản JDK compile & runtime hiện tại, hệ điều hành/kiến trúc CPU, danh sách dependencies trực tiếp và bắc cầu (kèm JNI/native libs), build plugins, Java Agents/APM, cùng các hợp đồng tích hợp (DB, TLS, XML/JSON, serialization)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Trước khi nâng cấp JDK, cần lập một **bảng kiểm kê (*Inventory*) toàn diện** bao gồm không chỉ mã nguồn mà cả chuỗi build và vận hành: toàn bộ services/artifact, phiên bản JDK compile & runtime, kiến trúc CPU/OS, toàn bộ **direct + transitive dependencies (kèm JNI/native)**, build plugins, **Java Agents / APM**, và hợp đồng tích hợp ngoài (DB/TLS/Serialization).
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **5 nhóm hạng mục bắt buộc trong Inventory di trú**:
+            1. **Codebase & Artifact**: Danh sách service, thư viện nội bộ dùng chung, mục tiêu `--release`, các chỗ dùng native serialization/reflection.
+            2. **Dependencies & Native Libs**: Kết quả `mvn dependency:tree`, `jdeps --jdk-internals`, các thư viện chứa `.so`/`.dll` (Netty native, RocksDB, Snappy).
+            3. **Build Toolchain & Plugins**: Phiên bản Maven/Gradle, Lombok, MapStruct, JaCoCo, SpotBugs, ByteBuddy/Mockito.
+            4. **Runtime Agents & Hạ tầng**: APM agents (Datadog/OTel/NewRelic — phụ thuộc bytecode version!), base Docker image (`glibc` vs Alpine `musl`), JVM flags (`-XX:+UseZGC` / G1 / `--add-opens`).
+            5. **Integration Contracts**: Phiên bản JDBC driver, DB TLS support, XML/JSON schemas.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Mẫu Inventory trước khi lên JDK 21:
+          - Service: payment-core | Compile JDK 11 -> Target JDK 21 LTS | Base image: debian-slim (x86_64 + arm64)
+          - Agents: otel-javaagent 1.32 -> cần nâng >= 2.x | Plugins: lombok 1.18.24 -> nâng >= 1.18.30
+          - Risky deps: kryo 4.x (reflection deep/Unsafe) -> cần test JPMS/Unsafe và lập plan nâng Kryo 5.x.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy bỏ sót Java Agent / APM ngoài repository Git**: Codebase build và chạy unit test xanh 100%, nhưng khi deploy lên staging có gắn `-javaagent:/opt/apm.jar` bản cũ thì tiến trình sập ngay lúc khởi động do ASM bên trong APM agent không giải mã được class file version mới!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những yếu tố kỹ thuật nào giúp bạn chọn phiên bản JDK đích cho một hệ thống đang vận hành lâu năm?"
+        knowledge: "Tiêu chí chọn JDK đích cho hệ thống dài hạn: ưu tiên các bản LTS (Java 17, 21, 25...) có vòng đời hỗ trợ dài và bản vá bảo mật ổn định; đối chiếu ma trận hỗ trợ chính thức của framework lõi (ví dụ Spring Boot 3 yêu cầu tối thiểu JDK 17), các thư viện bytecode/agent (ASM, ByteBuddy, Lombok), container base image và chi phí nhảy nhiều bậc LTS so với bước trung gian."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi chọn JDK đích cho hệ thống doanh nghiệp vận hành lâu năm, ưu tiên **phiên bản LTS (Long-Term Support)** mới phù hợp (như **Java 17, 21 hoặc 25 LTS**), đối chiếu chặt với **ma trận hỗ trợ chính thức của framework lõi** (ví dụ Spring Boot 3+ đòi hỏi tối thiểu Java 17, hỗ trợ tối ưu trên Java 21+), agent/bytecode tools, container image và cân nhắc chia chặng nếu khoảng cách quá lớn (như 8 -> 17 -> 21).
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **4 tiêu chí cốt lõi khi chốt JDK đích**:
+            1. **Vòng đời hỗ trợ & Security patches**: Chọn LTS được vendor (Temurin, Corretto, Azul, Oracle) bảo trì dài hạn thay vì non-LTS 6 tháng (như Java 19, 20, 22, 23).
+            2. **Mức sẵn sàng của hệ sinh thái**: Kiểm tra toàn bộ framework trọng yếu (Spring Boot, Hibernate, Kafka, gRPC, Netty, Gradle/Maven plugins, APM agent) có hỗ trợ chính thức hay chưa.
+            3. **Giá trị kỹ thuật thực tế**: Chẳng hạn chọn **Java 21 LTS** để tận dụng Virtual Threads, Generational ZGC, Pattern Matching & Sequenced Collections nếu hệ thống I/O cao.
+            4. **Chiến lược một bước vs nhiều chặng**: Từ JDK 11 -> 21 thường đi thẳng tốt; từ JDK 8 -> 21 nếu kèm đổi `javax.*` -> `jakarta.*` (Spring Boot 2 -> 3) nên tách thành chặng 8 -> 17 (làm sạch JPMS/EE modules) rồi lên Spring Boot 3 / 21.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Lộ trình chọn thực tế:
+          - Hệ thống đang ở Java 11 + Spring Boot 2.7:
+            Chặng A: Nâng JDK 11 -> Java 17 LTS (giữ Spring Boot 2.7, xử lý JAXB/JPMS/--add-opens).
+            Chặng B: Nâng Spring Boot 2.7 -> 3.x (chuyển javax.* -> jakarta.*).
+            Chặng C: Nâng JDK 17 -> Java 21 LTS (khai thác Virtual Threads / Generational ZGC).
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chọn phiên bản vừa ra mắt vài tuần hoặc chọn non-LTS cho hệ thống lõi ít bảo trì**: Hệ sinh thái plugin/APM đôi khi cần vài tháng sau ngày phát hành chính thức mới hoàn thiện hỗ trợ 100% không warning; và dùng non-LTS bắt buộc phải nâng cấp mỗi 6 tháng để không mất vá lỗ hổng bảo mật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác minh phiên bản JDK thực sự dùng để biên dịch, chạy kiểm thử và triển khai ứng dụng bằng cách nào?"
+        knowledge: "Xác minh đồng nhất 3 điểm JDK thực tế: kiểm tra cấu hình build tool (`maven.compiler.release` / Gradle `JavaToolchainSpec` và `mvn -version` / `./gradlew -version`), kiểm tra biến môi trường/runner của CI pipeline và kiểm tra `java -version` + `JAVA_HOME` + JVM flags trong image/container thực thi lúc runtime (nhằm tránh tình trạng build bằng JDK 17 nhưng chạy bằng JDK 11 hoặc ngược lại)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để tránh lệch môi trường ("build bằng JDK 17 nhưng chạy bằng JDK 11" hoặc ngược lại), phải xác minh đồng nhất cả **3 điểm kiểm soát JDK thực tế**: **(1) Công cụ build** (`maven.compiler.release` / Gradle `JavaToolchainSpec` + `mvn -version`), **(2) Runner CI**, và **(3) Môi trường chạy thực tế** (`java -version`, `JAVA_HOME`, cờ container entrypoint) kết hợp kiểm tra header `.class` trong JAR đầu ra.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Lệnh và cấu hình xác minh tại từng chặng**:
+            1. **Tại máy dev & build tool**: Không chỉ xem `java -version` trên shell — Gradle daemon hay IDE có thể đang dùng một JDK khác! Hãy kiểm tra `mvn -version`, `./gradlew -version` và cấu hình `<release>` / `java.toolchain`.
+            2. **Trên artifact đầu ra**: Chạy `javap -v <Class> | grep major` để khẳng định `major version` khớp tuyệt đối mục tiêu.
+            3. **Tại container runtime**: Kiểm tra thực tế `docker run --rm <image> java -version` và xác nhận `jcmd <pid> VM.version` khi dịch vụ đang chạy.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Kiểm chứng đồng bộ cả build tool, bytecode trong JAR và container runtime:
+          ./gradlew -q javaToolchains                     # 1) JDK Toolchain thực sự dùng để compile
+          javap -v -cp app.jar com.acme.Main | head -n 15 # 2) Major version thực (vd 65 = Java 21)
+          docker run --rm acme/app:latest java -version   # 3) JVM thật trong container production
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tin vào `MANIFEST.MF` (`Build-Jdk`) hoặc `JAVA_HOME` của shell cha**: `JAVA_HOME` trên Jenkins/GitLab runner có thể bị bước setup toolchain hoặc Dockerfile base image ghi đè; kiểm tra trực tiếp bytecode trong JAR và `java -version` của container mới đáng tin 100%.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Công cụ phân tích tĩnh và kiểm tra API trước di trú"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng `javac --release` như thế nào để bảo đảm mã biên dịch trên JDK mới vẫn chạy được trên JDK cũ?"
+        knowledge: "Hiểu cơ chế `javac --release N` (có từ JDK 9): biên dịch mã nguồn sử dụng ngữ pháp phiên bản `N`, tạo bytecode class file phiên bản `N`, đồng thời đối chiếu với bảng chữ ký API công khai (`ct.sym`) của đúng JDK `N` thay vì lấy API từ JDK mới đang cài trên máy."
+        answer: |
+          #### 1. Trả lời trực diện
+          **`javac --release <N>`** (từ JDK 9) cho phép dùng JDK mới (ví dụ JDK 21) để biên dịch mã nguồn an toàn cho runtime JDK cũ hơn (ví dụ Java 11/17) bằng cách khóa đồng bộ ba thứ cùng lúc: **cú pháp ngôn ngữ Java `N`**, **định dạng bytecode `major_version` của `N`**, và **bảng chữ ký API chuẩn lịch sử (`lib/ct.sym`) của chính phiên bản `N`**.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Cơ chế bên dưới `ct.sym` (Compile-Time Symbol Table)**:
+            - Khi nhận `--release 17`, `javac` trên JDK 21 không đọc module `jrt:/java.base` của JDK 21, mà mở tệp `$JAVA_HOME/lib/ct.sym` trích xuất danh sách lớp, phương thức, hằng số được phép ở Java 17.
+            - Mọi lời gọi tới API mới hơn (như `SequencedCollection` của Java 21) bị chặn ngay ở pha `Attr` với lỗi `cannot find symbol`.
+          - **Áp dụng trong build tool**:
+            - Maven: `<maven.compiler.release>17</maven.compiler.release>`
+            - Gradle: `tasks.withType<JavaCompile> { options.release.set(17) }`
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Biên dịch trên JDK 21 nhắm runtime Java 17:
+          javac --release 17 -d out/classes src/PaymentService.java
+          # Kết quả: major_version = 61 (Java 17) và đảm bảo 0 tham chiếu tới API chỉ có từ Java 18–21!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Giới hạn của `--release`**: Tùy chọn `--release N` không kết hợp được với cờ mở xuất nội bộ `--add-exports` cho các module JDK chuẩn (vì `ct.sym` không chứa các gói nội bộ không exported), và không dùng được cùng `-bootclasspath` cũ. Ngoài ra `--release` chỉ hỗ trợ tập phiên bản lịch sử được đóng gói trong JDK đó (ví dụ từ Java 8 trở lên trên JDK 21).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao kết hợp `--source` và `--target` có thể chưa đủ để ngăn việc vô tình gọi API chỉ có ở JDK mới?"
+        knowledge: "Lý giải lỗ hổng của `--source` và `--target` khi thiếu `-bootclasspath`: `--source 11 --target 11` trên JDK 17 vẫn liên kết chống lại thư viện chuẩn của JDK 17; nếu lập trình viên vô tình gọi method mới thêm ở JDK 17 (như `List.getFirst()` ở 21 hay `String.formatted()` ở 15), code vẫn biên dịch thành công nhưng sẽ nổ `NoSuchMethodError` khi chạy trên JVM 11."
+        answer: |
+          #### 1. Trả lời trực diện
+          Dùng cặp **`-source N -target N`** (hoặc `--source` / `--target`) trên JDK mới là **không đủ an toàn** vì `-source` chỉ giới hạn cú pháp và `-target` chỉ đặt `major_version` cho `.class`, còn **`javac` vẫn liên kết đối chiếu với thư viện chuẩn của JDK mới đang chạy**. Hệ quả là code gọi API mới sẽ biên dịch thành công nhưng văng **`NoSuchMethodError`** lúc chạy trên JVM cũ.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          | Cờ biên dịch | Giới hạn cú pháp ngôn ngữ | Đặt `major_version` `.class` | Khóa API thư viện chuẩn đúng bản `N` |
+          | :--- | :--- | :--- | :--- |
+          | **`-source 11 -target 11`** (trên JDK 21) | Có (Java 11) | Có (`55`) | **KHÔNG** (vẫn thấy API Java 21 như `String.formatted()`, `List.getFirst()`) |
+          | **`--release 11`** (trên JDK 21) | Có (Java 11) | Có (`55`) | **CÓ** (tra `ct.sym` của Java 11, chặn ngay lỗi API mới lúc compile) |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Đoạn code biên dịch LỌT với `javac -source 11 -target 11` trên JDK 21, nhưng NỔ NoSuchMethodError ở JVM 11:
+          public String formatId(int id) {
+              return "ID-%d".formatted(id); // String.formatted() mới thêm từ Java 15!
+          }
+          // Dùng `javac --release 11` -> Lỗi biên dịch ngay: cannot find symbol: method formatted(int).
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy cấu hình Maven/Gradle cũ**: Rất nhiều `pom.xml` / `build.gradle` cũ vẫn viết `<source>11</source><target>11</target>` hoặc `sourceCompatibility = 11` — ngay khi runner CI nâng lên JDK 17/21, cấu hình đó âm thầm mở cửa cho lỗi `NoSuchMethodError` trên máy khách chạy Java 11! Phải chuyển sang `release`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng `jdeps` để lập bản đồ phụ thuộc giữa các JAR và các mô-đun JDK trước khi di trú ra sao?"
+        knowledge: "Sử dụng `jdeps` (`jdeps --multi-release <ver> -s` hoặc `-R` với `--class-path`) để phân tích tĩnh bytecode trong các JAR ứng dụng và thư viện bên thứ ba: xác định chính xác từng JAR phụ thuộc vào những JDK module nào (`java.sql`, `java.desktop`, `java.xml.bind`...), hỗ trợ lập danh sách module cần cho `jlink` hoặc phát hiện dependency ẩn."
+        answer: |
+          #### 1. Trả lời trực diện
+          **`jdeps`** thực hiện phân tích tĩnh trên bytecode của JAR ứng dụng và toàn bộ thư viện phụ thuộc để **vẽ bản đồ tham chiếu tới các module JDK** (`java.sql`, `java.desktop`, `java.xml.bind`...), phát hiện phụ thuộc bị thiếu (`not found`) và tính ra danh sách module tối giản cho `jlink` trước khi thực hiện di trú.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Các chế độ truy vấn phổ biến của `jdeps`**:
+            1. **Tổng quan theo JAR (`-s` / `-summary`)**: Xem nhanh mỗi JAR trỏ vào module nào của JDK hoặc trạng thái `not found`.
+            2. **Truy sâu đệ quy (`-R` / `--recursive`) với `--class-path`**: Nối toàn bộ `libs/*.jar` vào để kiểm tra chuỗi phụ thuộc bắc cầu hoàn chỉnh.
+            3. **Hỗ trợ Multi-Release JAR (`--multi-release <N>`)**: Bắt buộc chỉ định phiên bản JVM mục tiêu khi phân tích các JAR chứa `META-INF/versions/`.
+            4. **Trích xuất module list (`--print-module-deps`)**: Xuất thẳng danh sách phục vụ `jlink`.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Lập bản đồ phụ thuộc module JDK và kiểm tra dependency thiếu trên toàn bộ classpath:
+          jdeps --multi-release 21 -s -R --class-path "target/libs/*" target/app.jar
+          # Phát hiện ngay nếu có JAR tham chiếu `java.xml.bind -> not found` (đã tách khỏi JDK 11+!)
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy hiểu lầm `jdeps` quét được cả `Class.forName(...)` hay reflection động**: `jdeps` chỉ đọc *constant pool / bytecode references* tĩnh; các driver JDBC, provider nạp bằng `ServiceLoader` hoặc lớp đọc từ chuỗi cấu hình sẽ không hiện trong `jdeps`, đòi hỏi bổ sung qua kiểm thử runtime.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn nhận diện và thay thế việc phụ thuộc vào API nội bộ của JDK bằng `jdeps --jdk-internals` như thế nào?"
+        knowledge: "Sử dụng `jdeps --jdk-internals` trên cả code ứng dụng lẫn toàn bộ dependency JARs: phát hiện các tham chiếu tới package nội bộ không chuẩn bị đóng gói hoặc xóa bỏ (`sun.misc.Unsafe`, `sun.security.*`, `com.sun.image.codec.*`), đồng thời đọc gợi ý API chuẩn thay thế (`VarHandle`, `Base64`, `java.net.http.HttpClient`...) do `jdeps` đề xuất."
+        answer: |
+          #### 1. Trả lời trực diện
+          Chạy **`jdeps --jdk-internals`** trên mã ứng dụng lẫn toàn bộ thư viện `libs/*.jar` giúp liệt kê chính xác từng lớp, từng dòng tham chiếu vào các **API nội bộ JDK** (`sun.misc.Unsafe`, `sun.security.*`, `com.sun.image.codec.*`) cùng **gợi ý API chuẩn thay thế** (`VarHandle`, `Base64`, `HttpClient`, `FFM`) để chủ động loại bỏ trước khi bị JPMS hoặc bản JDK mới chặn đứng.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Quy trình 3 bước xử lý kết quả `jdeps --jdk-internals`**:
+            1. **Phân loại nguồn phát sinh**: Tách riêng cảnh báo trong code nội bộ của team với cảnh báo nằm trong dependency bên thứ ba.
+            2. **Với code nội bộ**: Áp dụng trực tiếp API chuẩn do `jdeps` đề xuất (`sun.misc.BASE64Encoder` -> `java.util.Base64`, `sun.misc.Unsafe` -> `VarHandle`/`Arena`, `sun.reflect.Reflection` -> `StackWalker`).
+            3. **Với thư viện bên thứ ba**: Nâng cấp lên phiên bản mới đã loại bỏ `jdk-internals` (chứ không mặc định gắn cờ `--add-exports` rồi bỏ quên).
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          jdeps --jdk-internals --multi-release 21 --class-path "libs/*" target/app.jar libs/*.jar
+          # Kết quả mẫu:
+          #   LegacyCrypto.class -> sun.misc.BASE64Encoder   JDK internal API (JDK removed internal API)
+          #   Warning: JDK internal APIs are unsupported... Use java.util.Base64 @since 1.8
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy bỏ sót thư viện shade/fat-JAR khi chạy `jdeps --jdk-internals`**: Nhớ quét **toàn bộ `libs/*.jar`** chứ không chỉ `target/classes` của ứng dụng, và luôn truyền `--multi-release <ver>` để `jdeps` kiểm tra đúng nhánh bytecode thực tế sẽ chạy trên JDK mục tiêu.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng `jdeprscan` để ưu tiên xử lý API bị đánh dấu deprecated hoặc for removal ra sao?"
+        knowledge: "Sử dụng `jdeprscan --release <target> [--for-removal]` để quét bytecode (JAR/class) đối chiếu với danh mục API đánh dấu `@Deprecated` và `@Deprecated(forRemoval = true)` tới JDK mục tiêu: ưu tiên xử lý dứt điểm nhóm `forRemoval=true` trước (vì chắc chắn sẽ bị gỡ bỏ làm gãy runtime/compile ở bản JDK kế tiếp) rồi mới tới nhóm deprecated thông thường."
+        answer: |
+          #### 1. Trả lời trực diện
+          **`jdeprscan`** quét trực tiếp bytecode (`.class`/JAR) đối chiếu với bảng API chuẩn bị đánh dấu deprecated cho tới `--release <target>`, giúp tìm cả lời gọi trong thư viện bên thứ ba. Chiến lược ưu tiên rõ ràng là **xử lý triệt để nhóm `--for-removal` trước** (vì chắc chắn sẽ bị xóa gây lỗi compile/`NoSuchMethodError` ở bản JDK kế tiếp), sau đó mới lên lịch dọn dần nhóm deprecated thông thường.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Thứ tự ưu tiên xử lý sau khi quét `jdeprscan`**:
+            1. **Mức khẩn cấp cao nhất (`jdeprscan --release <target> --for-removal`)**: Các API mang `@Deprecated(forRemoval = true)` như `Thread.stop()`, `Object.finalize()`, `SecurityManager`, hay `sun.misc.Unsafe` memory methods (kết hợp `jdeps --jdk-internals`). Đây là điểm gãy chắc chắn khi lên các bản JDK kế tiếp.
+            2. **Mức nợ kỹ thuật trung bình (`jdeprscan --release <target>`)**: API deprecated thông thường (như `new URL(String)` ở JDK 20 -> `URI.create(...).toURL()`, hoặc `Locale` constructor cũ -> `Locale.of(...)`) — sửa dần theo module khi chạm tới code.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Bước 1 (Ưu tiên chặn lỗi nâng cấp): Tìm mọi API sắp bị xóa hoàn toàn tới JDK 21:
+          jdeprscan --release 21 --for-removal target/app.jar
+
+          # Bước 2: Lập danh sách toàn bộ API deprecated còn lại để dọn nợ kỹ thuật:
+          jdeprscan --release 21 target/app.jar
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ dùng `javac -Xlint:deprecation`**: `javac` chỉ quét mã nguồn bạn tự biên dịch, hoàn toàn **mù trước các JAR bên thứ ba** đóng gói sẵn trong `lib/`; `jdeprscan` là công cụ duy nhất đi kèm JDK kiểm tra được deprecated Java SE APIs trong toàn bộ dependency JARs.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác minh một API đã bị loại bỏ ở JDK đích và chọn phương án thay thế dựa trên những tiêu chí nào?"
+        knowledge: "Quy trình xác minh và thay thế API đã bị loại bỏ (như `SecurityManager`, `Thread.stop`, Java EE modules `javax.xml.bind`/`javax.activation`, Nashorn): đối chiếu JEP/Release Notes của JDK đích để xác nhận lý do gỡ bỏ, đánh giá phương án thay thế chính thức của JDK hoặc thư viện chuẩn cộng đồng về tính tương thích hiệu năng, bảo mật và phạm vi ảnh hưởng tới API công khai của ứng dụng."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi một API bị loại bỏ ở JDK đích (như `SecurityManager`, `Thread.stop()`, các module Java EE `javax.xml.bind`/`javax.activation`, hay Nashorn JS engine), quy trình chuẩn là **đối chiếu JEP/Release Notes để xác định lý do gỡ bỏ**, rồi chọn phương án thay thế chính thức (API JDK mới hoặc artifact thay thế độc lập) dựa trên **4 tiêu chí: tính năng tương đương, bảo mật, hiệu năng và mức độ ảnh hưởng ra public API ứng dụng**.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Bản đồ thay thế chuẩn cho các API đã bị gỡ phổ biến**:
+            - **JAXB / JAX-WS / Activation (gỡ từ JDK 11 JEP 320)**: Thêm dependency độc lập từ Maven Central (`jakarta.xml.bind-api` + `jaxb-runtime`).
+            - **Nashorn JS Engine (gỡ từ JDK 15 JEP 372)**: Dùng GraalJS (`org.graalvm.js`) nếu cần chạy JS, hoặc chuyển logic rule sang biểu thức an toàn/Java.
+            - **`Thread.stop()` / `SecurityManager` (gỡ hoàn toàn thân/hỗ trợ)**: Dùng cooperative cancellation (`interrupt()` + biến cờ) và cơ chế cô lập cấp OS/container/module thay cho `SecurityManager`.
+            - **`finalize()` (deprecated for removal JEP 421)**: Chuyển sang **`AutoCloseable`** + `try-with-resources` hoặc **`java.lang.ref.Cleaner`**.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Đánh giá thay thế SecurityManager / AccessController (đã vô hiệu hóa ở JDK 24 JEP 486):
+          - Không tự chế stub SecurityManager giả!
+          - Thay kiểm soát quyền hệ thống bằng Container isolation + OS non-root user + JPMS encapsulation.
+          - Kiểm tra thư viện cũ còn gọi AccessController.doPrivileged -> nâng cấp thư viện bỏ phụ thuộc đó.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chọn bản vá "hack ngược"** (như copy lậu source class cũ của JDK 8 nhét vào classpath ứng dụng mới): Điều này vi phạm đóng gói module, dễ gây *split package* và mất toàn bộ bản vá bảo mật; luôn chọn dependency thay thế chính thức được bảo trì hoặc tái cấu trúc thiết kế theo JEP hướng dẫn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chẩn đoán lỗi bytecode và tương thích nhị phân"
+    questions:
+      - index: 0
+        question: "Bạn giải thích quan hệ giữa phiên bản class file và lỗi `UnsupportedClassVersionError` khi triển khai như thế nào?"
+        knowledge: "Hiểu bảng ánh xạ Major Version trong header file `.class` (ví dụ Java 8 = 52, Java 11 = 55, Java 17 = 61, Java 21 = 65): JVM có tính tương thích ngược (chạy được class version <= version của JVM hiện tại) nhưng KHÔNG tương thích tiến; `UnsupportedClassVersionError` xảy ra khi JVM cũ cố nạp class được biên dịch với target/release cao hơn nó."
+        answer: |
+          #### 1. Trả lời trực diện
+          Mỗi tệp `.class` mang hai byte **`major_version`** ở header (Java 8 = `52`, Java 11 = `55`, Java 17 = `61`, Java 21 = `65`). Vì JVM bảo đảm **tương thích ngược** (nạp được `.class` có version `<= ngưỡng JVM`) nhưng **không tương thích tiến**, **`UnsupportedClassVersionError`** xảy ra ngay lúc nạp lớp khi một JVM cũ hơn cố đọc `.class` biên dịch với `--release`/`-target` cao hơn ngưỡng của nó.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Cách chẩn đoán nhanh khi thấy `UnsupportedClassVersionError`**:
+            - Đọc con số trong thông báo lỗi `(class file version XX.Y)` -> quy đổi ngược ra phiên bản Java biên dịch (`Feature = Major - 44`).
+            - Lưu ý trường hợp đặc biệt **`minor_version = 65535`** (ví dụ `67.65535`): tệp `.class` biên dịch bằng `--enable-preview`, JVM sẽ từ chối kể cả khi cùng major version nếu thiếu cờ `--enable-preview` hoặc khác bản feature JDK!
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Exception: java.lang.UnsupportedClassVersionError: ... class file version 65.0,
+                     this version of the Java Runtime only recognizes class file versions up to 61.0
+          -> Dịch ngược: artifact chứa lớp biên dịch Java 21 (65), còn runtime đang chạy Java 17 (61).
+          -> Kiểm tra JAR: javap -v -cp lib.jar com.acme.ProblemClass | grep "major version"
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tin vào `Build-Jdk` trong `MANIFEST.MF`**: Một JAR có thể được gộp nhiều class từ các build khác nhau; chỉ đọc trực tiếp header `.class` bằng `javap -v` hoặc plugin Enforcer (`enforceBytecodeVersion`) trên **toàn bộ `.class` trong JAR** mới phát hiện được lớp "lạc loài" vượt version.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chẩn đoán `NoSuchMethodError` sau khi thay phiên bản dependency dù mã nguồn vẫn biên dịch thành công ra sao?"
+        knowledge: "Chẩn đoán `NoSuchMethodError` do sai lệch giữa Compile-time và Runtime dependency: code biên dịch thành công với phiên bản thư viện A, nhưng lúc chạy classpath lại kéo nhầm phiên bản B (thường do xung đột bắc cầu Maven/Gradle hoặc fat JAR) nơi chữ ký method (tên, kiểu tham số hoặc return type trong descriptor bytecode) đã bị đổi hoặc xóa."
+        answer: |
+          #### 1. Trả lời trực diện
+          **`NoSuchMethodError`** khi mã nguồn vẫn biên dịch xanh 100% là triệu chứng kinh điển của **lệch phiên bản dependency giữa Compile-time và Runtime**: trình biên dịch liên kết theo chữ ký của phiên bản thư viện A và ghi hằng số `Methodref` (tên + toàn bộ kiểu tham số + **cả kiểu trả về**) vào bytecode, nhưng lúc runtime classpath lại nạp nhầm phiên bản B (do xung đột bắc cầu hoặc fat JAR) nơi chữ ký đó không còn khớp chính xác.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Các nguyên nhân phổ biến gây sai lệch sau nâng cấp**:
+            1. **Xung đột bắc cầu Maven/Gradle (*Version mediation*)**: Thư viện bạn compile với `guava:32` nhưng một dependency khác kéo vào `guava:20` ở cây phụ thuộc ngắn hơn (hoặc bị `resolutionStrategy` ép xuống).
+            2. **Thay đổi chỉ kiểu trả về (Source-compatible, Binary-breaking)**: Chẳng hạn đổi `ByteBuffer.position(int)` trả `Buffer` -> trả `ByteBuffer` giữa JDK 8 và 9+ (biên dịch trên JDK 11 không `--release 8` rồi chạy trên JVM 8 nổ `NoSuchMethodError`).
+          - **Cách truy vết**: In cây dependency thực (`mvn dependency:tree` / `gradle dependencies --configuration runtimeClasspath`) và dùng `Class.getProtectionDomain().getCodeSource().getLocation()` + `javap` để xem runtime nạp lớp đó từ JAR nào!
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Kiểm tra lớp đang gây NoSuchMethodError thực sự đến từ JAR nào lúc chạy và có descriptor nào:
+          javap -cp runtime-lib.jar -p com.vendor.BrokenClass | grep targetMethod
+          # So sánh với Constant Pool của lớp gọi:
+          javap -v -cp app.jar com.acme.Caller | grep -A3 Methodref
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên rằng đổi kiểu trả về cũng làm đổi JVM Method Descriptor**: Khác với Java source compiler (cho phép gọi hàm và bỏ qua giá trị trả về hay nhận kiểu cha), JVM `invokevirtual` đối chiếu **đầy đủ cả parameter types lẫn return type** trong chuỗi descriptor như `(I)Ljava/lang/String;`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi gặp `NoClassDefFoundError` sau nâng cấp JDK, bạn xác định thiếu class, lỗi khởi tạo hay vấn đề class loader bằng cách nào?"
+        knowledge: "Phân biệt 3 nguyên nhân gốc gây `NoClassDefFoundError` sau nâng cấp JDK: (1) Class thực sự không có trên classpath/module path lúc runtime (ví dụ module Java EE/JAXB bị tách khỏi JDK 11+ hoặc thiếu dependency runtime); (2) Lỗi xảy ra trong khối `static {}` initializer (`ExceptionInInitializerError` lần đầu khiến mọi lần truy cập sau văng `NoClassDefFoundError`); (3) Cô lập/sai ngữ cảnh `ClassLoader` khi nạp plugin/agent."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi gặp **`NoClassDefFoundError`** sau nâng cấp JDK (khác `ClassNotFoundException` là lỗi tìm nạp chuỗi tên lớp tường minh), cần phân biệt **3 nguyên nhân gốc**: **(1) Thiếu lớp trên runtime classpath/module path** (như module `java.xml.bind` bị gỡ ở JDK 11+), **(2) Lỗi sập khối `static {}` (`ExceptionInInitializerError`) ở lần đầu truy cập** khiến các lần chạm lớp sau đồng loạt văng `NoClassDefFoundError` (che mất lỗi thật), và **(3) Lệch ngữ cảnh `ClassLoader`** ở plugin/agent.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          | Nguyên nhân gốc | Dấu hiệu nhận biết trong log & stack trace | Cách xử lý |
+          | :--- | :--- | :--- |
+          | **1. Thiếu dependency/module runtime** | Lỗi xuất hiện ngay lần đầu cần link class; `Class` vắng mặt hoàn toàn trong toàn bộ JAR/module | Thêm dependency rời (vd JAXB) hoặc `--add-modules` nếu là module JDK hợp lệ |
+          | **2. Lỗi khởi tạo tĩnh (`static {}`) trước đó** | Cuộn ngược log tìm lỗi ĐẦU TIÊN: thấy `ExceptionInInitializerError` ở cùng tên lớp | Sửa nguyên nhân thật trong `static {}` (thường là `InaccessibleObjectException` / thiếu env var!) |
+          | **3. Cô lập `ClassLoader` sai** | JAR có chứa `.class` nhưng nằm ở `ClassLoader` con/chị em khác không ủy quyền được | Kiểm tra ngữ cảnh `Thread.currentThread().getContextClassLoader()` và parent hierarchy |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Tình huống hay gặp nhất khi nâng JDK 8 -> 17:
+          - Request 1 chạm `KryoHolder`: khối `static {}` gọi Unsafe/reflection -> Ném `ExceptionInInitializerError`!
+          - Request 2..1000 chạm `KryoHolder`: JVM đánh dấu lớp ở trạng thái "erroneous" -> Toàn bộ văng `NoClassDefFoundError: Could not initialize class KryoHolder`!
+          => Luôn đọc dòng exception ĐẦU TIÊN lúc mới khởi động thay vì lỗi lặp ở giữa file log.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đi tìm JAR bị thiếu khi thấy `"Could not initialize class ..."`**: Thông điệp `NoClassDefFoundError: Could not initialize class X` chứng tỏ **class X CÓ TỒN TẠI trên classpath** nhưng đã chết ở pha `<clinit>`! Tìm lại log lúc startup sẽ thấy nguyên nhân gốc `ExceptionInInitializerError`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích nguyên nhân `IllegalAccessError` xảy ra do thay đổi khả năng truy cập ở mức bytecode như thế nào?"
+        knowledge: "Phân tích `IllegalAccessError` ở mức bytecode (khác với lỗi compile-time và `InaccessibleObjectException`): xảy ra khi lúc biên dịch class A được phép gọi method/field/constructor `public`/`protected` của class B, nhưng lúc runtime thư viện B đổi phiên bản khiến thành phần đó bị thu hẹp visibility xuống package-private/`private`, hoặc ở JPMS ranh giới module không còn export package đó."
+        answer: |
+          #### 1. Trả lời trực diện
+          **`IllegalAccessError`** là lỗi **`LinkageError` ở mức bytecode**, xảy ra khi tại thời điểm biên dịch class `A` hợp lệ gọi method/field/constructor `public`/`protected` của class `B`, nhưng lúc chạy thực tế **phạm vi truy cập ở bytecode hoặc ranh giới JPMS không còn cho phép `A` truy cập `B`** (ví dụ thư viện `B` nâng bản thu hẹp visibility về `private`/package-private, hoặc package ở module `B` không còn `exports` cho module `A`).
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Phân biệt `IllegalAccessError` vs `IllegalAccessException` vs `InaccessibleObjectException`**:
+            - **`IllegalAccessError`** (`Error`): Xảy ra trong quá trình **JVM linking/execution bytecode trực tiếp** (`invokevirtual`, `getfield`) do sai lệch binary compatibility hoặc ranh giới `exports` JPMS.
+            - **`IllegalAccessException`** (`Exception`): Xảy ra khi gọi qua Reflection / `MethodHandles.Lookup` mà thiếu quyền truy cập.
+            - **`InaccessibleObjectException`** (`RuntimeException`): Xảy ra khi gọi `setAccessible(true)` vượt tường rào strong encapsulation JPMS (thiếu `opens`).
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Ví dụ thực tế khi nâng cấp thư viện/JDK:
+          1) Thư viện v1: `public class Foo { public void helper() {} }` -> Client biên dịch xong.
+          2) Thư viện v2 đổi thành package-private: `void helper() {}` (không biên dịch lại Client).
+          -> Chạy Client với v2 JAR: JVM ném `java.lang.IllegalAccessError: failed to access method Foo.helper()`!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lẫn `IllegalAccessError` với JPMS `setAccessible` (`opens` vs `exports`)**: Nếu lỗi là `IllegalAccessError: class A cannot access class B (in module java.base) because module java.base does not export pkg to module A`, đây là vấn đề **`exports` (compile/bytecode linkage)**, sửa bằng API chuẩn hoặc `--add-exports` (tạm), khác với `InaccessibleObjectException` thuộc **`opens` (deep reflection)**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt lỗi `AbstractMethodError` do bất tương thích nhị phân với lỗi biên dịch thông thường ra sao?"
+        knowledge: "Phân biệt `AbstractMethodError` với lỗi biên dịch: xảy ra do bất tương thích nhị phân khi một interface hoặc abstract class ở phiên bản thư viện mới thêm phương thức abstract mới (không có `default`), trong khi lớp con/implementation ở một JAR khác được biên dịch trước đó chưa implement phương thức này nên nổ lỗi ngay lúc runtime khi được gọi."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khác với lỗi biên dịch khi lập trình viên gõ thiếu phương thức của interface, **`AbstractMethodError`** là lỗi **`IncompatibleClassChangeError` tại runtime**: nó xảy ra khi **interface hoặc abstract class trong thư viện bản mới thêm một phương thức `abstract` mới (hoặc đổi chữ ký method sẵn có)**, trong khi một lớp triển khai cụ thể nằm ở **JAR khác được biên dịch từ phiên bản trước** chưa cài đặt phương thức đó.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Cơ chế phát sinh**:
+            - Việc nạp lớp triển khai cũ (`ConcreteV1`) vẫn thành công vì JVM không bắt buộc mọi method của interface phải được implement cho tới lúc phương thức mới đó được gọi (*lazy resolution*), hoặc khi kiểm tra vtable.
+            - Ngay khi caller mới gọi `iface.newAbstractMethod()` trên thực thể `ConcreteV1` cũ -> JVM bắn `AbstractMethodError`!
+          - **Cách phòng tránh & xử lý**:
+            - Thư viện muốn giữ binary & source compatibility trên interface công khai nên cung cấp **`default`** method thay vì thêm `abstract` method trần.
+            - Khi gặp lỗi này lúc nâng cấp dependency (như JDBC driver cũ gặp DataSource/Connection wrapper mới, hay Servlet API lệch phiên bản), bắt buộc nâng cấp đồng bộ gói driver/implementation khớp với API interface.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Kịch bản gãy hay gặp:
+          - Nâng `slf4j-api` hoặc `jakarta.servlet-api` lên version mới (thêm abstract method ở interface),
+            nhưng runtime vẫn giữ driver/adapter implementation biên dịch từ version cũ!
+          -> Ứng dụng vẫn khởi chạy, nhưng tới request gọi đúng method mới sẽ văng `AbstractMethodError`.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng thư viện wrapper mock/proxy viết từ phiên bản cũ**: Rất nhiều lỗi `AbstractMethodError` trong integration test xuất hiện vì `mockito` / proxy generator hoặc test stub biên dịch từ artifact cũ không khớp phiên bản interface mới ở runtime.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đóng gói mạnh, JPMS, ClassLoader và nạp dịch vụ"
+    questions:
+      - index: 0
+        question: "Bạn truy tìm nguyên nhân `InaccessibleObjectException` của thư viện phản chiếu khi chuyển sang JDK có đóng gói mạnh hơn thế nào?"
+        knowledge: "Hiểu cơ chế Strong Encapsulation (JEP 396/403 từ JDK 16/17): các API nội bộ của JDK (`java.base/java.lang`, `sun.nio.*`, `java.util`) mặc định bị khóa chặt khỏi deep reflection (`setAccessible(true)`), khiến các thư viện cũ dùng reflection (Gson/Kryo/cglib/Spring cũ) ném `java.lang.reflect.InaccessibleObjectException`; cần đọc stacktrace xác định chính xác module/package nguồn bị chặn và thư viện nào đang gọi."
+        answer: |
+          #### 1. Trả lời trực diện
+          Từ JDK 16/17 (JEP 396/403), **Strong Encapsulation** khóa mặc định mọi API nội bộ của JDK (`java.base`, `java.desktop`, `sun.nio.*`...) khỏi *deep reflection* (`setAccessible(true)`). Khi thư viện phản chiếu cũ chạm vào thành phần chưa mở, JVM ném **`InaccessibleObjectException`**. Cách truy tìm chính xác là **đọc thông điệp ngoại lệ + stack trace** để xác định đúng cặp `<module>/<package>` bị chặn và khung gọi của thư viện nào đang kích hoạt nó.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Cấu trúc thông điệp `InaccessibleObjectException` cực kỳ rõ ràng**:
+            - Phần 1: `Unable to make <field/method> accessible` (cho biết chính xác kiểu thành viên thuộc JDK class nào).
+            - Phần 2: `module <source-mod> does not "opens <source-pkg>" to <target-mod>` (ví dụ `unnamed module @...` nếu chạy qua classpath).
+            - Stack trace ngay phía dưới: chỉ đích danh thư viện (Gson, Kryo, CGLIB, Jackson cũ, Caffeine/Guava/Ehcache cũ) đang gọi `setAccessible(true)`.
+          - **Thứ tự xử lý chuẩn**: Nâng cấp thư viện lên bản mới dùng API chuẩn/method handle/record hỗ trợ JDK mới trước; chỉ dùng `--add-opens` làm biện pháp chuyển tiếp có kiểm soát nếu thư viện chưa có bản vá.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          java.lang.reflect.InaccessibleObjectException:
+            Unable to make field private final byte[] java.lang.String.value accessible:
+            module java.base does not "opens java.lang" to unnamed module @4d591d15
+              at com.legacy.OldSerializer.copyFields(OldSerializer.java:88)
+          -> Truy vết ngay: do OldSerializer dùng reflection thô chọc vào nội bộ java.lang.String!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt `--illegal-access=permit` học từ thời JDK 11**: Từ **JDK 17 trở đi (JEP 403)**, tùy chọn `--illegal-access=...` đã bị **vô hiệu hóa hoàn toàn (ignored/removed semantics)**! Không thể dùng cờ nới lỏng toàn cục thời JDK 11 để né `InaccessibleObjectException` trên JDK 17/21+ nữa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong tình huống buộc phải dùng `--add-opens`, bạn giới hạn phạm vi và lên kế hoạch loại bỏ cấu hình tạm thời đó ra sao?"
+        knowledge: "Quản trị ngoại lệ `--add-opens` tạm thời: chỉ mở hẹp đúng cặp `<module>/<package>=<target-module>` (tránh mở `ALL-UNNAMED` tràn lan nếu dùng module path, ghi nhận rõ thư viện nào cần) kèm tài liệu tracking ticket, nâng cấp dần phiên bản thư viện hỗ trợ chính thức (`MethodHandles.Lookup`, ByteBuddy mới, Jackson/Kryo mới) và tạo kế hoạch gỡ bỏ khỏi JVM args."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi buộc phải dùng **`--add-opens`** như giải pháp chuyển tiếp để chạy một thư viện cũ trên JDK 17/21+, nguyên tắc quản trị bắt buộc là **mở hẹp phạm vi tối thiểu** (`<source-module>/<package>=<target-module>` thay vì `ALL-UNNAMED` tràn lan khi dùng module path), **gắn metadata/ticket theo dõi** cho từng dòng cờ gắn kèm tên thư viện phụ thuộc, và **lên lộ trình nâng cấp/thay thế thư viện để gỡ dần toàn bộ cờ khỏi JVM args**.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Quy trình 4 bước quản trị `--add-opens` đúng chuẩn kỹ thuật**:
+            1. **Chỉ mở đúng cặp cần thiết**: Mở chính xác `java.base/java.time=ALL-UNNAMED` (nếu app chạy classpath) chứ không viết kịch bản tự động mở mọi package của `java.base`!
+            2. **Gắn chú thích & Owner rõ ràng**: Mỗi cờ trong Helm/Docker/Gradle phải kèm comment ghi rõ *thư viện nào cần*, *issue link*, và *phiên bản nâng cấp dự kiến sẽ bỏ được cờ này*.
+            3. **Kiểm tra định kỳ sau mỗi lần nâng dependency**: Chạy CI thử **tắt bỏ từng cờ `--add-opens`**; nếu bộ test xanh thì xóa vĩnh viễn cờ đó!
+            4. **Ưu tiên giải pháp sạch thay thế**: Nâng Jackson/Gson/ByteBuddy/Spring mới, chuyển CGLIB cũ sang `ByteBuddy`, hoặc tránh serialize các internal JDK types bằng Java reflection.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Ví dụ cấu hình chuyển tiếp có kỷ luật trong script khởi chạy:
+          # [TECH-DEBT-412] Required only by legacy-kryo 4.x; remove once upgraded to kryo 5.6+
+          JAVA_OPTS="--add-opens=java.base/java.util=ALL-UNNAMED"
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy để `--add-opens` lan tràn thành tiêu chuẩn vĩnh viễn**: Nếu không gắn ticket và kiểm tra gỡ định kỳ, danh sách `--add-opens` sẽ dài hàng chục dòng, phá vỡ tính toàn vẹn bộ nhớ/invariant của JDK và khiến những lần nâng JDK lớn tiếp theo gặp thêm lỗi bảo mật/invariant bất ngờ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt mục đích và rủi ro của `--add-exports` với `--add-opens` khi khắc phục vấn đề tương thích như thế nào?"
+        knowledge: "Phân biệt hai cờ JPMS: `--add-exports <module>/<pkg>=<target>` chỉ mở khả năng truy cập các kiểu/thành viên `public` lúc biên dịch và chạy cho package không được export; `--add-opens <module>/<pkg>=<target>` mở quyền **deep reflection** vào cả thành viên `private`/`package-private` lúc runtime (rủi ro cao hơn vì phá vỡ toàn bộ invariant đóng gói nội bộ của JDK)."
+        answer: |
+          #### 1. Trả lời trực diện
+          **`--add-exports <module>/<pkg>=<target>`** chỉ mở quyền truy cập các kiểu/thành viên **`public`** (cho cả compile time `javac` lẫn bytecode linkage runtime) đối với package chưa được export; trong khi **`--add-opens <module>/<pkg>=<target>`** mở quyền **deep reflection (`setAccessible(true)` / `privateLookupIn`)** để đọc/sửa cả trường/hàm `private` và package-private lúc runtime (rủi ro phá vỡ invariant nội bộ cao hơn nhiều).
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          | Tiêu chí | `--add-exports <m>/<p>=<t>` | `--add-opens <m>/<p>=<t>` |
+          | :--- | :--- | :--- |
+          | **Giai đoạn tác dụng** | Compile time (`javac`) **và** Runtime (`java`) | **Chỉ Runtime (`java`)** |
+          | **Phạm vi truy cập** | Chỉ thành viên **`public`** trong package đó | Toàn bộ thành viên (**`public`, `protected`, package, `private`**) qua Reflection/VarHandle |
+          | **Lỗi tương ứng khi thiếu** | Lỗi compile hoặc `IllegalAccessError` lúc link | `InaccessibleObjectException` khi gọi `setAccessible(true)` |
+          | **Mức rủi ro phá invariant** | Trung bình (dùng API `public` nội bộ JDK dễ đổi tên/xóa) | Cao (thọc sửa trực tiếp private fields như `String.value` hay `ArrayList.elementData`) |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # 1) Plugin/tool cần gọi lớp PUBLIC nội bộ javac (như Lombok cũ / compiler plugin):
+          javac --add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED ...
+
+          # 2) Thư viện serialize cũ cần setAccessible(true) vào field PRIVATE của java.util.Date:
+          java --add-opens=java.base/java.util=ALL-UNNAMED -jar app.jar
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tưởng `--add-opens` bao trùm luôn cả `--add-exports`**: `--add-opens` chỉ cấp quyền **reflection** tại runtime — nếu một lớp trong mã nguồn viết lệnh gọi tĩnh trực tiếp tới class nội bộ `com.sun.tools.javac...` không được export thì **`javac` vẫn báo lỗi biên dịch**, bắt buộc phải dùng `--add-exports` (hoặc tốt nhất bỏ API nội bộ).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn đánh giá khả năng chuyển một ứng dụng từ classpath sang module path theo JPMS bằng những bước nào?"
+        knowledge: "Lộ trình đánh giá chuyển ứng dụng sang JPMS Module Path: (1) Kiểm tra tính sẵn sàng của toàn bộ dependencies bằng `jdeps` (xem có `module-info.class` hay `Automatic-Module-Name` không); (2) Phát hiện split packages; (3) Kiểm tra reflection/ServiceLoader/resources crossing module boundaries; (4) Viết `module-info.java` thử nghiệm và quyết định giữ classpath hay modular hóa từng phần."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để đánh giá khả năng đưa một ứng dụng Java từ `--class-path` sang **`--module-path` (JPMS)**, cần đi qua **4 bước sàng lọc thực chứng**: **(1) Kiểm kê độ sẵn sàng modular của mọi JAR** bằng `jdeps` (`module-info.class` / `Automatic-Module-Name`), **(2) Quét *Split Packages*** trên toàn cây dependency, **(3) Rà soát điểm giao cắt ranh giới module** (reflection DI/ORM, `ServiceLoader`, resource loading), và **(4) Thử dựng `module-info.java`** trước khi quyết định modular hóa hoặc giữ nguyên classpath.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Phân tích tính thực tế trước khi chuyển**:
+            - Nhiều ứng dụng doanh nghiệp (nhất là hệ sinh thái Spring Boot fat-JAR lớn) gặp vô số thư viện thứ ba chưa có `module-info` sạch, chứa *split package* hoặc dùng reflection sâu; việc ép chuyển sang module path không nhất thiết mang lại lợi ích tương xứng công sức.
+            - Ngược lại, chuyển sang module path rất có giá trị với **thư viện nền tảng**, **SDK**, hoặc **ứng dụng cần đóng gói `jlink` tối giản chuẩn JPMS**.
+          - **Quyết định kỹ thuật**: Nếu trên `module-path` gặp quá nhiều automatic modules xung đột hoặc split packages ở thư viện ngoài chưa thể nâng cấp, giữ ứng dụng chạy ở classpath trong khi vẫn tận dụng đầy đủ LTS 17/21+ (vẫn dùng `jdeps` để lọc `jlink` image cho app ở classpath bình thường!).
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Kiểm tra nhanh toàn bộ libs/*.jar xem có sẵn sàng cho module-path hay dính split package:
+          jdeps --multi-release 21 --module-path "libs" -s target/app.jar
+          # Nếu xuất hiện "split package" hoặc tên module tự động không ổn định -> phải xử lý từng JAR trước!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đồng nhất "nâng cấp lên JDK 17/21" với "bắt buộc phải viết `module-info.java`"**: Bạn **hoàn toàn có thể chạy ứng dụng bằng `--class-path` trên JDK 17, 21, 25+**! Chỉ các module của chính JDK mới ở dạng modular và áp dụng strong encapsulation, còn code ứng dụng vẫn nằm gọn trong unnamed module mà không cần viết `module-info.java` trừ khi có mục tiêu đóng gói modular thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý xung đột tên mô-đun tự động và tên mô-đun khai báo tường minh trong hệ thống dependency ra sao?"
+        knowledge: "Giải quyết xung đột Automatic Module Name và Explicit Module Name: hai JAR không được mang cùng tên module trên module path; nếu thư viện cũ chưa có `module-info.class` hay `Automatic-Module-Name` trong `MANIFEST.MF`, tên suy luận từ tên file JAR rất dễ trùng hoặc đổi theo version — cần nâng cấp bản thư viện đã khai báo tên chuẩn, dùng `Moditect`/shaded hợp nhất hoặc giữ ở classpath nếu hệ sinh thái chưa sẵn sàng."
+        answer: |
+          #### 1. Trả lời trực diện
+          Trên `--module-path`, **không thể có hai JAR mang cùng tên module**, dù là Explicit Module (`module-info.class`) hay Automatic Module. Với các JAR cũ chưa có `module-info.class` lẫn `Automatic-Module-Name` trong `MANIFEST.MF`, JPMS tự suy đoán tên từ **tên file JAR** (dễ trùng hoặc đổi tên theo version), dẫn tới lỗi khởi động `ResolutionException`. Giải pháp là nâng cấp bản thư viện đã khai báo tên module chuẩn, dùng Moditect/shade hợp nhất, hoặc chạy trên classpath.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Quy tắc suy diễn tên Automatic Module (rất dễ gãy)**:
+            - `foo-bar-1.2.3.jar` -> tên module suy ra là `foo.bar`.
+            - Nếu trong thư mục lib có hai bản hoặc hai artifact đổi tên kiểu `acme-utils-1.0.jar` và `acme.utils-2.0.jar`, hoặc một tool build đổi tên tệp JAR (vd bỏ dấu `-`), tên module tự động thay đổi hoặc va chạm làm gãy chỉ thị `requires` trong `module-info.java`!
+          - **Chiến lược giải quyết sạch sẽ**:
+            1. Ưu tiên nâng cấp dependency lên bản đã bổ sung tối thiểu **`Automatic-Module-Name`** ổn định trong `MANIFEST.MF` (hoặc `module-info.class` đầy đủ).
+            2. Nếu là thư viện kế thừa nội bộ không còn phát triển, dùng plugin **Moditect** để inject `module-info.class` trong lúc build, hoặc giữ ở `--class-path`.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          # Bên trong META-INF/MANIFEST.MF của JAR chưa viết module-info đầy đủ:
+          Automatic-Module-Name: com.acme.legacy.codec
+          # Khai báo này khóa tên module ổn định bất chấp file JAR mang tên codec-1.0.jar hay codec-shaded.jar!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt tên file JAR khác nhau giữa máy dev và CI (như `lib-SNAPSHOT.jar` vs `lib-20261129.jar`)** cho JAR không có `Automatic-Module-Name`: Chuỗi hậu tố phiên bản lạ có thể không bị cắt sạch, làm biến dạng tên automatic module trên CI và gãy `requires` ngay lập tức!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phát hiện và giải quyết split package khi chuyển các thư viện cũ sang module path như thế nào?"
+        knowledge: "Phát hiện và xử lý Split Package (hai JAR khác nhau cùng chứa các lớp thuộc một Java package, ví dụ `javax.annotation` hoặc `org.xml.sax`): hợp pháp trên classpath nhưng bị JPMS cấm tuyệt đối trên module path (`ResolutionException`); khắc phục bằng cách loại bỏ artifact trùng/legacy (ví dụ `jsr305` vs `jakarta.annotation`), nâng cấp artifact hợp nhất hoặc gộp gói."
+        answer: |
+          #### 1. Trả lời trực diện
+          **Split Package** xảy ra khi hai JAR khác nhau cùng chứa các lớp thuộc **chung một tên package** (ví dụ `javax.annotation` nằm ở cả `jsr305.jar` lẫn `jakarta.annotation-api.jar`). Trên `--class-path` điều này hợp lệ, nhưng trên **`--module-path` bị JPMS cấm tuyệt đối** với lỗi **`ResolutionException`**. Cách xử lý là dùng công cụ quét phát hiện gói trùng, loại bỏ artifact legacy thừa hoặc nâng cấp/hợp nhất về một JAR duy nhất sở hữu package đó.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Tại sao JPMS cấm Split Package**: Để bảo đảm tính đóng gói tin cậy (*reliable configuration*) — mỗi package chỉ thuộc về **duy nhất một module**, tránh mập mờ quyền truy cập package-private và tình trạng bóng che lớp (*class shadowing*) phụ thuộc thứ tự classpath.
+          - **Các bước xử lý triệt để**:
+            1. Phát hiện bằng Maven `maven-enforcer-plugin` (`banDuplicateClasses`), Gradle plugin hoặc chạy thử `java --module-path ...` đọc báo cáo `Module ... contains package ..., module ... exports package ...`.
+            2. Loại bỏ thư viện trùng/cũ bằng `<exclusion>` (ví dụ bỏ `com.google.code.findbugs:jsr305` cũ, giữ `org.jetbrains:annotations` hoặc `jakarta.annotation-api` chuẩn; bỏ `xml-apis` xung đột với `java.xml` trong JDK!).
+            3. Chuyển gói trùng trong thư viện tự kiểm soát sang package riêng hoặc gộp hai artifact thành một.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Lỗi JPMS kinh điển khi có cả JDK `java.xml` lẫn dependency cũ `xml-apis.jar` trên module-path:
+          java.lang.module.ResolutionException:
+            Modules xml.apis and java.xml export package javax.xml.parsers to module ...
+          -> Cách sửa: <exclusion> loại bỏ `xml-apis:xml-apis` khỏi pom.xml vì java.xml đã có sẵn trong JDK!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy có split package ngay cả trên classpath gây "lỗi ma"**: Ngay cả khi không dùng module path, các thư viện như `xml-apis` hay `stax-api` từ thời Java 6/7 còn sót trên classpath sẽ xung đột ngầm với JDK chuẩn hoặc công cụ build; dọn sạch split package có lợi cho cả classpath lẫn module path.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi ứng dụng chạy được trên classpath nhưng lỗi trên module path, bạn thiết kế quá trình cô lập nguyên nhân ra sao?"
+        knowledge: "Phương pháp cô lập lỗi \"chạy được trên Classpath nhưng fail trên Module Path\": đối chiếu log lỗi JPMS lúc khởi động/nạp class (`ResolutionException`, `LayerInstantiationException`, `InaccessibleObjectException`, `NoClassDefFoundError` do thiếu `requires`), kiểm tra các module JDK không mặc định được resolve vào root modules (thêm `--add-modules` nếu cần), kiểm tra `opens` cho framework DI/ORM (Spring/Hibernate reflection) và `uses`/`provides` cho `ServiceLoader`."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi một ứng dụng **chạy bình thường trên `--class-path` nhưng lỗi trên `--module-path`**, quá trình cô lập phải tập trung vào **4 khác biệt bản chất của JPMS**: **(1) Đồ thị phân giải module** (`ResolutionException` / `requires` thiếu / `--add-modules` cho module JDK không phải root), **(2) Đóng gói `opens`** cho framework reflection (Spring/Hibernate/Jackson), **(3) Khai báo `ServiceLoader` (`uses` / `provides`)**, và **(4) Tải resource chéo ranh giới module** (`ClassLoader.getResource` bị chặn nếu thiếu `opens`).
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Bảng chẩn đoán nhanh lỗi độc quyền của Module Path**:
+            1. **`NoClassDefFoundError` cho module JDK chuẩn (vd `java.sql.*`, `java.desktop.*`)**: Trên classpath, mọi root module mặc định được nạp; trên module path có `module-info.java`, chỉ những module có **`requires`** trong đồ thị mới được phân giải!
+            2. **`InaccessibleObjectException` ngay trên chính lớp domain của bạn**: Trên classpath (unnamed module) mở hết lẫn nhau, nhưng trên module path, named module chứa `Entity`/`Controller` **bắt buộc phải `opens com.acme.model to spring.core, org.hibernate.orm.core, com.fasterxml.jackson.databind;`** (hoặc đánh dấu `open module`).
+            3. **`ServiceLoader` trả về rỗng**: Thiếu khai báo `uses` ở module tiêu thụ hoặc `provides ... with ...` ở module cung cấp (trên module path không tự đọc `META-INF/services` trong named module).
+            4. **Lấy file tài nguyên (`.sql`, `.yml`) từ module khác trả về `null`**: JPMS chặn `getResourceAsStream` vào package chứa code của module khác trừ khi được `opens` hoặc đặt ở root/API đọc trực tiếp trong module sở hữu.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Trong module-info.java của ứng dụng Spring Boot / Hibernate chạy trên module path:
+          module com.acme.orders {
+              requires spring.boot;
+              requires com.fasterxml.jackson.databind;
+              opens com.acme.orders.dto to com.fasterxml.jackson.databind; // Mở reflection cho Jackson!
+              uses com.acme.orders.spi.TaxRule; // Bắt buộc cho ServiceLoader!
+          }
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy kiểm tra bằng IDE "Run on Classpath" nhưng CI lại bật Module Path** (hoặc ngược lại): Luôn dùng **`--show-module-resolution`** khi khởi chạy JVM trên module path để in ra chính xác những module nào được nạp và liên kết lúc startup.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn kiểm tra cách multi-release JAR lựa chọn class theo phiên bản Java runtime như thế nào?"
+        knowledge: "Hiểu cơ chế Multi-Release JAR (JEP 238, `Multi-Release: true` trong `MANIFEST.MF`): cho phép một file JAR chứa lớp cơ sở ở root và các phiên bản tối ưu/tương thích riêng cho JDK cao hơn trong `META-INF/versions/<N>/...`; `JarFile`/`URLClassLoader` tự chọn phiên bản lớn nhất `<= Runtime.version().feature()`, cần kiểm thử trên từng JDK và chú ý công cụ quét bytecode/shading có bảo toàn thư mục `META-INF/versions` hay không."
+        answer: |
+          #### 1. Trả lời trực diện
+          **Multi-Release JAR (MRJAR, JEP 238)** chứa cấu trúc thư mục `META-INF/versions/<N>/<package>/<Class>.class` cùng thuộc tính **`Multi-Release: true`** trong `META-INF/MANIFEST.MF`. Khi nạp lớp trên JVM có `Runtime.version().feature() == V`, `JarFile` và `URLClassLoader` tự động chọn phiên bản **`N` lớn nhất thỏa `N <= V`** (nếu không có sẽ dùng bản gốc tại root JAR). Khi di trú, phải kiểm tra công cụ đóng gói (Shade/Fat-JAR) và công cụ quét bytecode có bảo toàn đúng cấu trúc này hay không.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Quy trình kiểm chứng MRJAR khi nâng cấp / đóng gói**:
+            1. **Kiểm tra header `MANIFEST.MF`**: Nếu plugin gộp JAR (như `maven-shade-plugin` thiếu `ManifestResourceTransformer` hoặc cấu hình `Multi-Release: true`) làm mất dòng `Multi-Release: true`, mọi JVM (17, 21, 25) đều âm thầm quay về chạy lớp gốc cũ trong root JAR!
+            2. **Kiểm tra tính nhất quán chữ ký API**: Các lớp cùng FQN ở root và trong `META-INF/versions/21/` phải giữ chữ ký public đồng bộ để không phá vỡ bytecode caller.
+            3. **Kiểm tra công cụ scan/build (`jdeps --multi-release 21`)**: Luôn truyền `--multi-release` khi quét MRJAR để phản ánh đúng nhánh bytecode sẽ thực thi trên JVM đích.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Cấu trúc chuẩn của fast-crypto.jar:
+          ├── META-INF/MANIFEST.MF                  (Bắt buộc có dòng: Multi-Release: true)
+          ├── acme/Hasher.class                     (Bản base Java 11 - major 55)
+          └── META-INF/versions/21/acme/Hasher.class (Bản tối ưu Java 21 - major 65)
+          -> Chạy trên JVM 17: nạp acme/Hasher.class ở root.
+          -> Chạy trên JVM 21/24: tự nạp bản trong META-INF/versions/21/.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đóng gói Uber-JAR với `maven-shade-plugin` làm gãy MRJAR**: Nếu hai thư viện trong uber-JAR là MRJAR hoặc transformer không chuyển `Multi-Release: true` vào `MANIFEST.MF` của fat-JAR cuối cùng, toàn bộ tối ưu hóa theo phiên bản JDK (như `Log4j` StackWalker hoặc `ByteBuddy` JDK 21 support) bị vô hiệu hóa hoàn toàn!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn đánh giá tác động của custom class loader và cơ chế nạp plugin khi nâng cấp JDK ra sao?"
+        knowledge: "Đánh giá tác động nâng cấp JDK lên Custom ClassLoader và Plugin Architecture: từ JDK 9+, `ApplicationClassLoader` không còn kế thừa `URLClassLoader` (mọi code ép kiểu `(URLClassLoader) ClassLoader.getSystemClassLoader()` sẽ ném `ClassCastException`), hệ thống phân cấp `PlatformClassLoader` thay đổi (parent là `null` vs platform), đòi hỏi kiểm thử lại toàn bộ cơ chế nạp plugin động, cô lập class và resource lookup."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi nâng cấp từ JDK 8 lên JDK 9+ (11/17/21+), hai thay đổi lớn trong kiến trúc `ClassLoader` ảnh hưởng trực tiếp tới ứng dụng có plugin động: **(1) Application/System ClassLoader không còn kế thừa `URLClassLoader`** (mọi đoạn ép kiểu `(URLClassLoader) ClassLoader.getSystemClassLoader()` lập tức ném **`ClassCastException`**), và **(2) thay đổi cây kế thừa `PlatformClassLoader`** (thay `ExtClassLoader`, parent của một số lớp chuẩn là `null` Bootstrap vs Platform).
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Ba điểm kiểm tra bắt buộc cho kiến trúc Plugin / Custom ClassLoader**:
+            1. **Loại bỏ ép kiểu `URLClassLoader`**: Không dùng reflection gọi `addURL` lên `AppClassLoader` để nhét JAR plugin lúc chạy! Thay bằng tạo một `URLClassLoader` riêng biệt cho từng plugin (hoặc `ModuleLayer` nếu dùng JPMS) với parent phù hợp và nhớ gọi `close()` khi unload.
+            2. **Parent delegation cho các lớp `java.sql.*`, `javax.xml.*`, JDK platform**: Trong JDK 9+, một số module không còn do Bootstrap loader (`null`) nạp mà do `PlatformClassLoader` (`ClassLoader.getPlatformClassLoader()`). Nếu custom `ClassLoader` tự gán `parent = null` để "cô lập sạch" giống thời JDK 8, plugin sẽ bị `ClassNotFoundException` với `java.sql.Connection` hay các module thuộc `PlatformClassLoader`!
+            3. **Resource & Package sealing / Multi-release**: Custom `ClassLoader` đọc JAR thủ công qua `ZipFile`/`JarFile` cần khởi tạo `new JarFile(file, true, ZipFile.OPEN_READ, Runtime.version())` để không bỏ sót lớp trong `META-INF/versions/`.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // SAI ở JDK 9+ (từng chạy ở JDK 8 -> Ném ClassCastException!):
+          // URLClassLoader sys = (URLClassLoader) ClassLoader.getSystemClassLoader();
+
+          // ĐÚNG: Tạo ClassLoader cô lập cho plugin với PlatformClassLoader hoặc AppClassLoader làm parent:
+          try (URLClassLoader pluginCl = new URLClassLoader(
+                  new URL[]{pluginJar.toUri().toURL()},
+                  ClassLoader.getPlatformClassLoader())) { // Nhận đầy đủ java.sql / platform modules!
+              // load & run plugin
+          }
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt `parent = null` trên isolated `URLClassLoader` trong plugin/test**: Thời JDK 8 đặt `parent = null` vẫn nạp được `java.sql.*` và `javax.naming.*` từ `rt.jar` vì chúng nằm trên Bootstrap loader; sang JDK 11/17/21 chúng nằm ở **`PlatformClassLoader`**, nên phải truyền **`ClassLoader.getPlatformClassLoader()`** làm parent nếu muốn cô lập khỏi classpath ứng dụng mà vẫn có đủ thư viện chuẩn Java SE!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn kiểm tra tính tương thích của các nhà cung cấp dịch vụ qua `ServiceLoader` và `META-INF/services` sau di trú như thế nào?"
+        knowledge: "Kiểm chứng `ServiceLoader` sau di trú (cả trên classpath `META-INF/services/<Interface>` lẫn JPMS `provides ... with ...` và `uses ...`): xác nhận provider implementation vẫn có mặt trên runtime classpath/module path, `module-info.java` (nếu dùng module path) khai báo đủ `uses`/`provides`, constructor no-arg/provider method vẫn truy cập được không bị đóng gói chặn và xử lý `ServiceConfigurationError` nếu có."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để `ServiceLoader` hoạt động tin cậy sau khi nâng cấp JDK hoặc chuyển sang JPMS, phải kiểm chứng theo **hai mô hình đăng ký tương ứng**: trên **`--class-path`** xác nhận tệp `META-INF/services/<InterfaceFQN>` không bị ghi đè mất khi gộp fat-JAR; trên **`--module-path`** xác nhận `module-info.java` có đủ cả **`uses <Interface>`** (ở module gọi) lẫn **`provides <Interface> with <Impl>`** (ở module triển khai), đồng thời constructor/provider method không bị đóng gói chặn và xử lý an toàn `ServiceConfigurationError`.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Danh sách kiểm tra lỗi `ServiceLoader` hay gặp khi di trú**:
+            1. **Fat-JAR mất provider**: Hai JAR cùng triển khai `META-INF/services/java.sql.Driver` hoặc SLF4J/Jackson Module -> công cụ đóng gói không ghép (*merge*) file sẽ ghi đè làm mất các provider trước! Phải dùng `ServicesResourceTransformer` (Maven Shade) hoặc `mergeServiceFiles()` (Gradle Shadow).
+            2. **Thiếu `uses` / `provides` trên Module Path**: Named module trên `--module-path` bỏ qua `META-INF/services` -> nếu quên khai báo trong `module-info.java`, `ServiceLoader.load(...)` trả về **tập rỗng êm thấm** mà không ném lỗi!
+            3. **`ServiceConfigurationError` vì lỗi khởi tạo hoặc thiếu quyền JPMS**: Constructor không `public`, thiếu constructor 0 tham số (hoặc `public static Provider provider()`), hay lớp `Impl` thiếu dependency ngầm ở runtime.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Kiểm tra chủ động trong smoke test sau di trú (không để trả về rỗng im lặng):
+          List<CodecProvider> codecs = ServiceLoader.load(CodecProvider.class)
+                  .stream()
+                  .map(ServiceLoader.Provider::get) // Kích hoạt khởi tạo sớm để bắt ServiceConfigurationError ngay!
+                  .toList();
+          if (codecs.isEmpty()) throw new IllegalStateException("Missing CodecProvider SPI registration!");
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy `ServiceLoader.load(...)` dùng `Thread.currentThread().getContextClassLoader()`**: Trong kiến trúc nhiều `ClassLoader` (web container, ForkJoinPool commonPool trên một số cấu hình, plugin framework), `contextClassLoader` có thể khác `ClassLoader` chứa plugin; nếu gặp rỗng bất ngờ trên một thread khác, kiểm tra lại overload `ServiceLoader.load(Service.class, expectedClassLoader)` hoặc `ServiceLoader.load(ModuleLayer, ...)`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chuyển đổi namespace và quản lý dependency"
+    questions:
+      - index: 0
+        question: "Bạn chuyển các tính năng phụ thuộc JAXB hoặc JAX-WS khi nâng cấp từ JDK 8 lên JDK 11 trở lên bằng cách nào?"
+        knowledge: "Xử lý tách bỏ module Java EE/CORBA khỏi JDK 11 (JEP 320 — gỡ `java.xml.bind`, `java.xml.ws`, `java.activation`...): khi nâng cấp từ JDK 8 lên 11+, phải bổ sung tường minh các dependency bên ngoài (ví dụ `jakarta.xml.bind:jakarta.xml.bind-api` + runtime `org.glassfish.jaxb:jaxb-runtime` hoặc `com.sun.xml.bind:jaxb-impl`, `jakarta.xml.ws-api`) vào `pom.xml`/`build.gradle` và loại bỏ cờ `--add-modules java.xml.bind` tạm của JDK 9/10."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi nâng từ JDK 8 lên JDK 11 trở lên (**JEP 320** xóa hoàn toàn các module Java EE và CORBA như `java.xml.bind` / JAXB, `java.xml.ws` / JAX-WS, `java.activation`), giải pháp đúng là **thêm tường minh bộ thư viện thay thế độc lập từ Maven Central** (`jakarta.xml.bind:jakarta.xml.bind-api` + runtime `org.glassfish.jaxb:jaxb-runtime`, hoặc `jakarta.xml.ws-api`) vào `pom.xml`/`build.gradle` và xóa bỏ cờ `--add-modules java.xml.bind` tạm của JDK 9/10.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Lộ trình chuyển đổi sạch cho JAXB / JAX-WS**:
+            1. **Giữ namespace `javax.xml.bind` (nếu còn trên Spring Boot 2 / Jakarta EE 8)**: Dùng `jakarta.xml.bind:jakarta.xml.bind-api:2.3.x` + `org.glassfish.jaxb:jaxb-runtime:2.3.x` (tuy groupId là `jakarta.*` nhưng version 2.x vẫn giữ package `javax.xml.bind.*` không cần sửa code import!).
+            2. **Lên hẳn Jakarta EE 9/10+ (Spring Boot 3+)**: Dùng `jakarta.xml.bind-api:4.x` + `jaxb-runtime:4.x` và đổi import sang `jakarta.xml.bind.*`.
+            3. **Xóa cờ `--add-modules java.xml.bind`**: Nếu không xóa khỏi JVM args khi chạy trên JDK 11+, JVM sẽ báo ngay **`FindException: Module java.xml.bind not found`**.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```xml
+          <!-- Giữ package javax.xml.bind.* trên JDK 11/17/21 mà không dùng module bị xóa của JDK: -->
+          <dependency>
+              <groupId>jakarta.xml.bind</groupId>
+              <artifactId>jakarta.xml.bind-api</artifactId>
+              <version>2.3.3</version>
+          </dependency>
+          <dependency>
+              <groupId>org.glassfish.jaxb</groupId>
+              <artifactId>jaxb-runtime</artifactId>
+              <version>2.3.9</version>
+          </dependency>
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ thêm `-api` mà quên `-runtime` (`jaxb-runtime`)**: Trên JDK 11+, bổ sung mỗi `jakarta.xml.bind-api` giúp code **biên dịch xanh**, nhưng lúc chạy `JAXBContext.newInstance(...)` lại nổ `JAXBException: Implementation of JAXB-API has not been found` vì thiếu artifact triển khai runtime!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lập kế hoạch thay đổi namespace `javax.*` sang `jakarta.*` khi nâng cấp framework mà vẫn kiểm soát tương thích API như thế nào?"
+        knowledge: "Lập kế hoạch di trú namespace `javax.*` -> `jakarta.*` (Jakarta EE 9/10+, Spring Boot 3 / Spring Framework 6): kiểm kê mọi import `javax.servlet`, `javax.persistence`, `javax.validation`, `javax.transaction`, `javax.mail` (phân biệt rõ với các package `javax.sql`, `javax.crypto`, `javax.naming` vẫn giữ `javax.*` trong JDK!); nâng cấp đồng bộ toàn bộ thư viện dùng cùng hệ sinh thái (tránh trộn thư viện Hibernate/Servlet/Validation cũ dùng `javax.*` với Spring Boot 3 dùng `jakarta.*`) và tận dụng công cụ tự động như OpenRewrite."
+        answer: |
+          #### 1. Trả lời trực diện
+          Di trú **`javax.*` -> `jakarta.*`** (Jakarta EE 9/10+, Spring Boot 3) đòi hỏi **chuyển đổi đồng bộ toàn hệ sinh thái**, không thể nâng nửa vời hay trộn hai namespace trên cùng một tầng servlet/JPA/validation. Cách làm an toàn là kiểm kê chính xác những gói nào thuộc Jakarta EE (đổi tên) vs gói vẫn thuộc Java SE (giữ nguyên `javax.*`), dùng công cụ **OpenRewrite / Eclipse Transformer** để sửa mã nguồn hàng loạt và nâng cấp đồng bộ toàn bộ thư viện thứ ba.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Phân biệt cực kỳ quan trọng — KHÔNG phải mọi `javax.*` đều đổi sang `jakarta.*`!**:
+            - **Đổi sang `jakarta.*`**: `javax.servlet`, `javax.persistence`, `javax.validation`, `javax.transaction`, `javax.mail`, `javax.annotation` (Common Annotations), `javax.ws.rs`, `javax.xml.bind`, `javax.inject`.
+            - **VẪN GIỮ `javax.*` (thuộc chuẩn JDK)**: `javax.sql.*`, `javax.crypto.*`, `javax.net.ssl.*`, `javax.naming.*`, `javax.xml.parsers.*`, `javax.management.*`!
+          - **Rủi ro trộn lẫn**: Nếu một dependency cũ dùng `javax.servlet.Filter` nằm cùng Spring Boot 3 (`jakarta.servlet.Filter`), nó sẽ không nạp được hoặc gây `TypeNotPresentException` / `ClassNotFoundException` lúc khởi chạy.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Thứ tự thực thi di trú Jakarta trên hệ thống thực tế:
+          1. Tách nâng JDK 17/21 khỏi đợt đổi Jakarta nếu có thể, chuẩn hóa dependency tree bằng BOM.
+          2. Chạy OpenRewrite recipe (`UpgradeToSpringBoot_3_x`) tự động đổi imports & config files.
+          3. Rà soát thủ công mọi dependency thứ ba còn kéo `javax.servlet` / `javax.persistence` (xóa/nâng bản Jakarta).
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên kiểm tra `META-INF/services` hoặc XML config (persistence.xml, `javax.servlet.ServletContainerInitializer`)**: OpenRewrite/IDE đổi import `.java` rất nhanh, nhưng cấu hình tên lớp/namespace bên trong file XML, properties, hay SPI descriptor rất hay bị bỏ sót nếu không tìm kiếm toàn repo.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng cây phụ thuộc Maven để tìm phiên bản thư viện bắc cầu gây xung đột trong bản build ra sao?"
+        knowledge: "Sử dụng `mvn dependency:tree -Dverbose -Dincludes=...` (hoặc `mvn enforcer` `dependencyConvergence` / `banDuplicateClasses`): truy vết chính xác chuỗi phụ thuộc bắc cầu (transitive dependency) nào đang kéo vào phiên bản cũ/xung đột theo quy tắc nearest-definition của Maven, sau đó giải quyết bằng `dependencyManagement` hoặc `<exclusion>`."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để truy ra thủ phạm gây xung đột phiên bản thư viện bắc cầu trong Maven, chạy **`mvn dependency:tree -Dverbose -Dincludes=<groupId>:<artifactId>`** (với `-Dverbose` hiển thị cả các nhánh bị *omitted for conflict* theo luật *nearest definition*) kết hợp plugin **`maven-enforcer-plugin`** (`dependencyConvergence`, `banDuplicateClasses`) để tự động khóa xung đột trước khi đóng gói.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Quy tắc phân giải phiên bản của Maven (dễ gây bất ngờ)**: Maven **không chọn phiên bản cao nhất**, mà chọn phiên bản ở **độ sâu ngắn nhất** từ `pom.xml` (*nearest definition*) — và nếu cùng độ sâu thì chọn phần tử khai báo trước! Do đó một dependency mới thêm rất dễ âm thầm **hạ cấp** thư viện lõi (như Guava, Netty, Jackson) xuống bản cũ!
+          - **Hai giải pháp xử lý đúng chuẩn**:
+            - **Ưu tiên `dependencyManagement` / BOM**: Chốt một version chuẩn cho toàn dự án thay vì rải `<exclusion>` khắp nơi.
+            - Dùng `<exclusion>` khi một thư viện cũ kéo nhầm artifact mang tên/groupId cũ (gây trùng lớp như `javax.annotation-api` vs `jakarta.annotation-api`).
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Tìm chính xác ai kéo bản Jackson bị conflict và bản nào bị loại bỏ:
+          mvn dependency:tree -Dverbose -Dincludes=com.fasterxml.jackson.core:jackson-databind
+          # Đầu ra ví dụ:
+          # \- com.legacy:sdk:1.0
+          #    \- com.fasterxml.jackson.core:jackson-databind:jar:2.12.7:compile (omitted for conflict with 2.17.2)
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy xóa xung đột bằng `<exclusion>` mà không đặt phiên bản tập trung**: Về sau thêm một thư viện thứ tư kéo lại phiên bản cũ ở độ sâu ngắn hơn sẽ tái phát `NoSuchMethodError`; luôn khóa `dependencyManagement` + bật `maven-enforcer-plugin` (`requireUpperBoundDeps`) trong CI!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích sự khác nhau giữa dependency dùng lúc biên dịch và lúc chạy trong Gradle để tìm lỗi sau nâng cấp như thế nào?"
+        knowledge: "Phân tích phân tách `implementation` (chỉ có ở `compileClasspath` nội bộ, không rò ra consumer) vs `api` vs `compileOnly` vs `runtimeOnly` trong Gradle (`./gradlew dependencies --configuration runtimeClasspath`): nhiều lỗi `NoClassDefFoundError`/`ClassNotFoundException` sau nâng cấp xảy ra khi thư viện chỉ có ở `compileClasspath`/`compileOnly` hoặc bị `resolutionStrategy` hạ version lúc runtime."
+        answer: |
+          #### 1. Trả lời trực diện
+          Gradle tách rạch ròi **`compileClasspath`** (`implementation`, `compileOnly`) với **`runtimeClasspath`** (`implementation`, `runtimeOnly`). Rất nhiều lỗi `ClassNotFoundException` / `NoSuchMethodError` sau nâng cấp xuất hiện vì một thư viện có mặt ở `compileOnly` (giúp biên dịch xanh) hoặc ở `compileClasspath` của một subproject, nhưng lại **thiếu hoặc bị ép xuống phiên bản khác trên `runtimeClasspath`** lúc chạy thực tế.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          | Cấu hình Gradle | Có mặt lúc biên dịch (`compileClasspath`) | Có mặt lúc chạy (`runtimeClasspath`) | Lộ ra consumer ngoài module (`api` boundary) |
+          | :--- | :--- | :--- | :--- |
+          | **`implementation`** | Có | Có | **Không** (chỉ rò xuống runtime của consumer, giúp compile tránh rò rỉ) |
+          | **`api`** | Có | Có | **Có** |
+          | **`compileOnly`** | Có | **KHÔNG** (kỳ vọng container/platform cung cấp) | Không |
+          | **`runtimeOnly`** | **KHÔNG** | **Có** (JDBC driver, SLF4J impl, JAXB runtime) | Có ở runtime |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # So sánh phiên bản thực tế của cùng một thư viện ở hai classpath khác nhau:
+          ./gradlew :app:dependencyInsight --dependency jackson-databind --configuration compileClasspath
+          ./gradlew :app:dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt thư viện cần lúc runtime vào `compileOnly`** (hoặc dùng `provided` trong Maven rồi đóng gói Docker image thuần `java -jar` không có Servlet container): Lúc `javac` xanh mướt nhưng vừa khởi chạy service là nổ ngay `NoClassDefFoundError`! Tách sạch `compileOnly` cho annotation-only (như Lombok) và chuyển JDBC/JAXB implementation sang `runtimeOnly`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quản lý BOM và ràng buộc phiên bản để tránh kéo vào các dependency không tương thích nhau như thế nào?"
+        knowledge: "Quản trị tập phiên bản nhất quán bằng Bill of Materials (BOM - `<scope>import</scope>` / Gradle `platform(...)`) và version constraints: sử dụng BOM chính thức (Spring Boot BOM, Jackson BOM, Netty BOM) làm nguồn sự thật duy nhất để các module con cùng bộ thư viện (ví dụ `jackson-core`, `jackson-databind`, `jackson-datatype-jsr310`) luôn đồng bộ một phiên bản tương thích nhau."
+        answer: |
+          #### 1. Trả lời trực diện
+          **BOM (*Bill of Materials*)** (Maven `<scope>import</scope>` / Gradle `implementation(platform(...))`) hoạt động như **bảng khóa phiên bản đồng bộ duy nhất** cho toàn bộ một họ thư viện (Spring Boot, Jackson, Netty, AWS SDK). Thay vì tự ghim phiên bản rời từng module con (`jackson-core` 2.15 đi với `jackson-databind` 2.17 gây lỗi nhị phân), BOM ép mọi thành phần trong hệ sinh thái đi cùng một bộ đã được kiểm chứng tương thích với nhau.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Vấn đề BOM giải quyết khi di trú**:
+            - Nhiều bộ thư viện chia thành hàng chục module dùng API nội bộ chặt chẽ với nhau (như `jackson-core`, `jackson-databind`, `jackson-datatype-jsr310` hay nhóm `netty-*`). Lệch dù chỉ một minor version giữa hai module thường gây `NoSuchMethodError` hoặc `AbstractMethodError`.
+          - **Thực hành kết hợp BOM + Gradle Version Constraints**:
+            - Khai báo BOM chuẩn ở module cha (`dependencyManagement`).
+            - Trong Gradle, bật `strictly`/`enforcedPlatform` hoặc `failOnVersionConflict()` khi cần kiểm soát chặt không cho thư viện ngoài tự hạ/nâng lệch BOM.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```xml
+          <dependencyManagement>
+              <dependencies>
+                  <dependency>
+                      <groupId>com.fasterxml.jackson</groupId>
+                      <artifactId>jackson-bom</artifactId>
+                      <version>2.18.2</version>
+                      <type>pom</type>
+                      <scope>import</scope>
+                  </dependency>
+              </dependencies>
+          </dependencyManagement>
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy xếp nhiều BOM trùng nhau mà không chú ý thứ tự khai báo**: Trong Maven, khi **hai BOM khác nhau** cùng định nghĩa một artifact (ví dụ `spring-boot-dependencies` vs `aws-sdk-bom` cùng định nghĩa `jackson` hay `netty`), **BOM nào khai báo trước sẽ thắng**! Luôn kiểm tra thứ tự BOM và chạy `dependency:tree` sau khi thêm BOM mới.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chẩn đoán lớp bị trùng hoặc bị relocation sai trong shaded JAR sau khi nâng cấp dependency ra sao?"
+        knowledge: "Chẩn đoán lỗi trong Shaded / Fat JAR (`maven-shade-plugin` / Shadow plugin): kiểm tra tình trạng ghi đè file dịch vụ `META-INF/services/*` (phải dùng `ServicesResourceTransformer`), mất cờ/thư mục `META-INF/versions/*` của Multi-Release JAR, trùng class từ hai artifact cùng namespace, hoặc cấu hình `relocation` thiếu/sai pattern làm gãy reflection/SPI."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi đóng gói **Shaded / Fat JAR** (`maven-shade-plugin` hoặc Gradle Shadow), việc nâng cấp dependency rất dễ làm hỏng runtime bởi **4 lỗi ẩn**: **(1) ghi đè mất `META-INF/services/*`**, **(2) mất header/thư mục `META-INF/versions/*` của Multi-Release JAR**, **(3) ghi đè ngầm 2 class trùng FQN**, và **(4) cấu hình `relocation` thiếu/sai chuỗi phản chiếu** làm hỏng `Class.forName` hoặc cấu hình `Log4j`/`SPI`.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Quy trình chẩn đoán & khắc phục từng lỗi trong Shaded JAR**:
+            1. **Kiểm tra SPI (`ServicesResourceTransformer` / `mergeServiceFiles`)**: Thiếu transformer này làm file dịch vụ trong `META-INF/services/` bị JAR cuối ghi đè, mất sạch các driver JDBC hay provider trước đó.
+            2. **Kiểm tra Multi-Release JAR**: Đảm bảo plugin bản mới có cấu hình giữ `Multi-Release: true` (hoặc `ManifestResourceTransformer`) và kiểm tra bằng `jar tf fat.jar | grep META-INF/versions`.
+            3. **Kiểm tra trùng lớp (`banDuplicateClasses` / cảnh báo overlapping classes của shade plugin)**: Hai artifact mang cùng package nhưng khác phiên bản bị gộp chung gây lỗi khó lường.
+            4. **Kiểm tra `relocation` với chuỗi string / reflection**: Nếu relocate `com.google.guava` sang `shaded.com.google.guava`, mọi file cấu hình/JNI/reflection không phải literal tĩnh đều phải đối chiếu lại.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```xml
+          <!-- Transformers bắt buộc trong maven-shade-plugin khi nâng cấp JDK/dependencies hiện đại: -->
+          <transformers>
+              <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+              <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <manifestEntries><Multi-Release>true</Multi-Release></manifestEntries>
+              </transformer>
+          </transformers>
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy bỏ qua dòng cảnh báo `[WARNING] We have a duplicate class ...` khi `maven-shade-plugin` chạy**: Khi nâng dependency, một artifact đôi khi đổi tách/gộp module con gây trùng class ngầm — luôn xem kỹ hoặc nâng cảnh báo trùng lớp lên lỗi build để tránh nạp nhầm class cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá một bản nâng cấp thư viện vừa khắc phục lỗ hổng bảo mật vừa có nguy cơ phá tương thích bằng cách nào?"
+        knowledge: "Đánh giá bản nâng cấp thư viện vừa vá CVE vừa có Breaking Change: đọc kỹ changelog/migration guide của minor/major release để phân tách phần thay đổi API/behavior; cô lập tác động bằng adapter hoặc test hợp đồng; nếu bắt buộc phải nâng cấp gấp vì CVE nghiêm trọng mà chưa kịp refactor toàn hệ thống, đánh giá khả năng backport/patch cục bộ hoặc feature toggle kèm bộ test hồi quy dày đặc."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi đối mặt bản nâng cấp thư viện **vừa vá CVE nghiêm trọng vừa mang Breaking Change**, xử lý theo nguyên tắc cân bằng rủi ro 4 bước: **(1) Xác nhận exploitability** (ứng dụng có thực sự đi qua đường code dính CVE đó không), **(2) Đọc kỹ changelog tách phần breaking change** vào một PR thử nghiệm, **(3) Bọc adapter / feature toggle** để cô lập thay đổi chữ ký ra toàn codebase, và **(4) chạy bộ regression + contract test dày đặc** trước khi triển khai nhanh.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Ba lựa chọn chiến thuật theo mức độ khẩn cấp & tác động**:
+            1. **Ưu tiên 1 — Nâng hẳn bản đã vá + bọc Adapter**: Nếu breaking change chỉ ảnh hưởng 1–2 chỗ gọi trong code nội bộ, viết lớp adapter chuyển đổi API và nâng cấp ngay để nhận đầy đủ bản vá bảo mật chính thức.
+            2. **Ưu tiên 2 — Tìm cấu hình tương thích/flag của chính thư viện**: Nhiều thư viện khi nâng minor/major có flag giữ hành vi cũ tạm thời (ví dụ Jackson/SnakeYAML security settings hoặc Spring Security compatibility mode).
+            3. **Ưu tiên 3 — Chặn ở biên (WAF/filter/disable feature) tạm thời trong vài ngày**: Khi hệ thống cực lớn chưa kịp sửa ngay breaking change của framework lớn, vô hiệu hóa tính năng rủi ro hoặc lọc input ở gateway để mua thời gian refactor an toàn.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Ví dụ tình huống SnakeYAML / Jackson CVE kèm tightening mặc định (khóa polymorphic deserialization):
+          - Bản vá mặc định chặn các lớp lạ -> có thể gãy luồng YAML nội bộ hợp lệ!
+          - Cách xử lý chuẩn: Nâng lên bản đã vá CVE + khai báo `LoaderOptions` / allowlist các lớp DTO cho phép
+            thay vì hạ cấp trở lại bản cũ dính lỗ hổng RCE.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy trì hoãn vá CVE hàng tháng trời để chờ "đợt nâng cấp lớn" hoặc ngược lại nâng mù không chạy contract test**: Cần tách rõ *mức rủi ro đã kiểm chứng của CVE trên bối cảnh ứng dụng* và luôn bọc thay đổi breaking qua lớp adapter nội bộ để sau này nâng cấp tiếp dễ dàng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Build toolchain, annotation processor và lộ trình nâng cấp"
+    questions:
+      - index: 0
+        question: "Bạn xác minh annotation processor có hoạt động đúng trên javac phiên bản mới khi project vẫn biên dịch không ổn định ra sao?"
+        knowledge: "Kiểm tra Annotation Processor (MapStruct, QueryDSL, Spring Configuration Processor, Immutables) trên `javac` mới: xác nhận phiên bản processor hỗ trợ JDK đích (đặc biệt thay đổi `javax.annotation.processing` / `JDK 21` trở đi không còn tự chạy ngầm annotation processor nếu thiếu cấu hình `-proc`), kiểm tra cờ compiler, tách `annotationProcessorPath` (Maven) / `annotationProcessor` (Gradle) và xem mã Java được sinh ra trong `target/generated-sources`."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để xác minh các annotation processor (MapStruct, QueryDSL, Immutables, Spring Configuration Processor) chạy đúng trên `javac` mới, cần **(1) nâng bản processor hỗ trợ JDK đích**, **(2) khai báo tường minh đường dẫn processor** qua `annotationProcessorPath` (Maven) / `annotationProcessor` (Gradle) — đặc biệt lưu ý từ **JDK 21/23 trở đi**, `javac` không còn tự chạy ngầm AP trên classpath nếu thiếu cấu hình `-proc` — và **(3) kiểm tra trực tiếp mã `.java` sinh ra** trong `target/generated-sources`.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Những thay đổi compiler hay làm gãy Annotation Processing khi nâng JDK**:
+            - **JDK 21 (cảnh báo) -> JDK 23 (JEP thay đổi mặc định)**: `javac` ngừng tự động phát hiện và chạy annotation processor nằm trôi nổi trên `-classpath` trừ khi bạn cấu hình tường minh `--processor-path` (`annotationProcessorPaths`), `-processor`, hoặc truyền `-proc:full`. Nếu nâng lên JDK 23+, code bỗng nhiên **không sinh lớp `MapperImpl` / `QClass` nào cả** mà chỉ báo `cannot find symbol`!
+            - **Hỗ trợ `SourceVersion`**: Processor cũ chỉ hỗ trợ tối đa `RELEASE_11`/`17` có thể phát cảnh báo `Supported source version less than -source` — sẽ đánh sập build ngay nếu CI bật `-Werror`!
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```xml
+          <!-- Cấu hình tường minh maven-compiler-plugin cho JDK 21/23+: -->
+          <annotationProcessorPaths>
+              <path><groupId>org.mapstruct</groupId><artifactId>mapstruct-processor</artifactId><version>1.6.3</version></path>
+          </annotationProcessorPaths>
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đặt `-Werror` rồi nâng JDK nhưng quên kiểm tra processor warning `Supported source version`**: Cảnh báo version của annotation processor bị `-Werror` nâng thành lỗi biên dịch đỏ CI dù logic sinh mã chưa chắc sai; giải pháp sạch là nâng processor lên phiên bản hỗ trợ `RELEASE_21+` chứ không tắt `-Werror`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý một dự án dùng Lombok hoặc công cụ sinh mã gặp lỗi với API compiler nội bộ sau khi đổi JDK như thế nào?"
+        knowledge: "Xử lý lỗi Lombok hoặc công cụ sinh mã đụng chạm API compiler nội bộ (`com.sun.tools.javac.*` như `JCTree`) khi lên JDK mới: do `javac` đóng gói mạnh (`jdk.compiler`) và thay đổi AST nội bộ theo từng phiên bản JDK, bước đầu tiên luôn là nâng cấp Lombok/plugin lên phiên bản chính thức hỗ trợ JDK đích (thay vì thêm `--add-exports` thủ công cho `jdk.compiler` vốn dễ gãy ở bản JDK kế tiếp)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Lombok và một số công cụ thao tác AST nội bộ của `javac` (như `com.sun.tools.javac.tree.JCTree` bên trong module `jdk.compiler`) rất dễ văng `ExceptionInInitializerError` / `NoSuchMethodError` / `IllegalAccessError` khi nâng JDK vì cấu trúc AST nội bộ thay đổi theo từng bản Java. Giải pháp đúng duy nhất là **nâng cấp Lombok/plugin lên phiên bản chính thức hỗ trợ JDK đích** trước khi nâng JDK build, thay vì chắp vá cờ `--add-exports jdk.compiler/...` cho bản Lombok cũ.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Tại sao `--add-exports` không cứu được Lombok quá cũ trên JDK mới**:
+            - Bên cạnh rào cản JPMS (`jdk.compiler` đóng gói mạnh), Oracle/OpenJDK thường xuyên đổi chữ ký trường/phương thức nội bộ trong `com.sun.tools.javac.tree.JCTree` (ví dụ hỗ trợ `record`, `switch` patterns, `TypeTag`) giữa JDK 17 -> 21 -> 23 -> 25.
+            - Phiên bản Lombok mới vừa tích hợp cơ chế truy cập hợp lệ trên JDK mới, vừa cập nhật tương thích với AST nội bộ của chính bản `javac` đó.
+          - **Lưu ý bổ sung khi dùng cả Lombok và MapStruct**: Nâng cấp đồng bộ cả `lombok`, `mapstruct-processor` và cầu nối **`lombok-mapstruct-binding`** đúng thứ tự trong `<annotationProcessorPaths>`.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Quy tắc xử lý lỗi `JCTree` / `TypeTag` khi nâng JDK:
+          - Thấy: `java.lang.NoSuchFieldError: Class com.sun.tools.javac.tree.JCTree$JCImport has no member ...`
+          - Sửa chuẩn: Nâng `org.projectlombok:lombok` lên bản mới nhất hỗ trợ JDK đó -> lỗi biến mất tức thì!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đổ lỗi cho Java ngôn ngữ hay cố tắt incremental compile khi Lombok lỗi**: Lỗi `NoSuchFieldError`/`NoSuchMethodError` ở `com.sun.tools.javac.*` luôn là dấu hiệu chắc chắn phiên bản Lombok/ErrorProne hiện tại cũ hơn bản `javac` đang chạy build.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cấu hình Maven Toolchains hoặc Gradle Java Toolchains để bảo đảm máy lập trình và CI dùng đúng bộ JDK ra sao?"
+        knowledge: "Chuẩn hóa môi trường build bằng Toolchains (`maven-toolchains-plugin` hoặc Gradle `java { toolchain { languageVersion = JavaLanguageVersion.of(N) } }`): tách biệt JDK dùng để chạy bản thân Maven/Gradle daemon với JDK dùng để biên dịch và chạy test dự án, bảo đảm máy dev cá nhân và mọi CI agent đều sử dụng chính xác cùng một phiên bản/vendor JDK."
+        answer: |
+          #### 1. Trả lời trực diện
+          Cấu hình **Java Toolchains** (`maven-toolchains-plugin` trong Maven hoặc `java { toolchain { languageVersion = ... } }` trong Gradle) tách bạch hoàn toàn **JDK dùng chạy tiến trình Build Tool daemon** khỏi **JDK dùng biên dịch (`javac`), tạo Javadoc và chạy test (`java`)** của dự án, bảo đảm mọi máy lập trình và CI runner đều chạy đúng một phiên bản JDK duy nhất theo mã nguồn kiểm soát trong repo.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Lợi ích thực tế khi chuẩn hóa bằng Toolchain**:
+            1. **Tránh "works on my machine"**: Dev máy cá nhân cài JDK 23 vẫn biên dịch và chạy test dự án trên chính xác JDK 21 (nhờ toolchain tự tìm hoặc auto-download JDK 21).
+            2. **Không khóa chết daemon**: Bản thân Gradle/Maven daemon có thể chạy trên JDK mới nhất để tận dụng hiệu năng của bản thân build tool, trong khi fork `javac`/`java` của dự án chạy đúng bản JDK mục tiêu.
+            3. **Kiểm chứng đồng bộ với CI**: Dùng `toolchains` + `jvmVendor` (nếu cần cố định Temurin/Corretto) giúp loại bỏ sai lệch vendor hoặc patch version.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```kotlin
+          // Gradle build.gradle.kts: ép mọi task compileJava, javadoc, test dùng đúng JDK 21!
+          java {
+              toolchain {
+                  languageVersion = JavaLanguageVersion.of(21)
+              }
+          }
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy nhầm lẫn giữa Gradle `sourceCompatibility`/`targetCompatibility` (hay `--release`) với `toolchain`**: `--release 17` chạy trên JDK 21 vẫn sử dụng **runtime `java` của JDK 21** khi chạy unit test! Chỉ **`toolchain`** mới ép cả bước **chạy test (`java`)** lẫn công cụ biên dịch chạy trên đúng JVM 17 thật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế ma trận build và test trên nhiều phiên bản JDK để phát hiện lỗi tương thích sớm như thế nào?"
+        knowledge: "Thiết kế Build & Test Matrix đa phiên bản JDK trên CI: trong giai đoạn chuyển tiếp, cấu hình pipeline chạy song song trên cả JDK hiện tại (ví dụ 11/17) và JDK mục tiêu (17/21) để sớm phát hiện bất tương thích biên dịch, test fail hay hành vi khác biệt ngay từ từng Pull Request trước khi cắt chuyển hoàn toàn."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để phát hiện lỗi tương thích ngay từ lúc developer mở Pull Request trong giai đoạn chuyển tiếp, thiết lập **CI Build & Test Matrix đa phiên bản JDK** chạy song song trên cả **JDK hiện tại (baseline)** và **JDK mục tiêu (target LTS)**, kết hợp chạy trực tiếp **cùng artifact đã build cho baseline trên JVM mới** để kiểm chứng cả tương thích nguồn, nhị phân lẫn hành vi runtime.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Hai chế độ trong một ma trận CI hiệu quả**:
+            1. **Chế độ 1 — Compile + Unit Test trên từng JDK** (`jdk: [17, 21]`): Phát hiện sớm lỗi compiler flags, annotation processor (`Lombok`), reflection/APIs bị xóa hoặc cảnh báo deprecation mới ở JDK đích.
+            2. **Chế độ 2 — Cross-Runtime Test** (Build JAR bằng JDK 17 -> Chạy integration tests trên JDK 21): Xác minh **Binary & Behavioral compatibility** cho người dùng chạy artifact build cũ trên JVM mới.
+          - **Chiến lược quản trị khi đang di trú**: Job JDK đích ban đầu có thể gắn thông báo theo dõi riêng (*tracking issue*) cho từng test fail, rồi nâng lên thành cổng **blocking (required check)** ngay khi các blocker chính đã dọn xong.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```yaml
+          strategy:
+            fail-fast: false
+            matrix:
+              jdk: ["17", "21"]
+          steps:
+            - uses: actions/setup-java@v4
+              with: { distribution: "temurin", java-version: "${{ matrix.jdk }}" }
+            - run: ./mvnw verify
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy bật `fail-fast: true` trong ma trận nâng cấp**: Nếu job JDK 17 chạy nhanh fail sớm hoặc JDK 21 fail sớm sẽ hủy bỏ job còn lại trước khi bạn thấy tổng quan bức tranh lỗi trên toàn ma trận; luôn đặt `fail-fast: false`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra plugin build và test runner có hỗ trợ phiên bản class file mới trước khi kết luận mã ứng dụng bị lỗi ra sao?"
+        knowledge: "Kiểm tra hệ sinh thái Build Plugin & Test Runner trước khi đổ lỗi mã nguồn: các lỗi biên dịch/test bí ẩn khi lên JDK 17/21 thường bắt nguồn từ `maven-compiler-plugin`, `maven-surefire-plugin`, `jacoco-maven-plugin` (ASM bên dưới phải hiểu bytecode version mới!), Mockito/ByteBuddy hoặc SpotBugs/Checkstyle phiên bản cũ chưa hỗ trợ class file version mới."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi nâng cấp JDK mà gặp các lỗi kỳ lạ ở pha build/test/coverage (như `IllegalArgumentException: Unsupported class file major version 65`, `ByteBuddy`/`Mockito` không mock được class, hay `JaCoCo` báo 0% coverage), phải **nghi ngờ và kiểm tra phiên bản Build Plugin & Test Runner trước tiên**, vì chúng nhúng **ASM / ByteBuddy** để đọc `.class` hoặc instrument bytecode lúc chạy.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Nhóm plugin/runner phụ thuộc chặt phiên bản class file**:
+            - **Code Coverage & Agent (`JaCoCo`)**: Sử dụng ASM phân tích và chèn probe vào bytecode — JaCoCo cũ chắc chắn văng lỗi ngay khi gặp `.class` major version mới!
+            - **Mocking & Proxies (`Mockito` / `ByteBuddy`)**: Sinh subclass/proxy động tại runtime trên JVM mới và cần bản `ByteBuddy` hỗ trợ `ClassFileVersion` của JDK đó (tránh lỗi `Java 21 is not supported by the current version of Byte Buddy`).
+            - **Static Analysis & Packaging (`SpotBugs`, `ErrorProne`, `maven-shade-plugin`, `maven-compiler-plugin`, `Surefire`)**: Đều đọc cấu trúc `.class` hoặc tương tác với flags của `javac`/`java`.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Dấu hiệu điển hình của plugin/test-runner cũ (KHÔNG phải lỗi code ứng dụng):
+          - "Caused by: java.lang.IllegalArgumentException: Unsupported class file major version 65" -> Nâng JaCoCo / ASM!
+          - "Mockito cannot mock this class ... Byte Buddy could not support Java 21" -> Nâng Mockito/ByteBuddy (kèm javaagent trên JDK 21+)!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy mất hàng giờ debug mã nghiệp vụ hoặc hạ `--release` vì lỗi báo trong `mvn verify`**: Luôn kiểm tra tên package nằm ở đỉnh stack trace (`org.jacoco.*`, `net.bytebuddy.*`, `org.objectweb.asm.*`) để nâng đúng plugin/test library trước khi đụng vào logic ứng dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn chọn thứ tự nâng cấp JDK, Spring Framework hoặc các framework nền tảng và dependency liên quan dựa trên yếu tố nào?"
+        knowledge: "Hoạch định thứ tự nâng cấp phối hợp giữa JDK và Framework (như Spring Boot/Spring Framework): không trộn lẫn quá nhiều biến số lớn trong một bước (ví dụ vừa nhảy JDK 8 -> 21, vừa Spring Boot 2 -> 3 `javax` -> `jakarta`, vừa đổi DB/Hibernate); chia theo từng chặng độc lập (ví dụ nâng JDK lên 17 trước trên Spring Boot 2.7 -> ổn định prod -> di trú Spring Boot 3 / Jakarta -> lên JDK 21) để khoanh vùng lỗi rõ ràng."
+        answer: |
+          #### 1. Trả lời trực diện
+          Nguyên tắc vàng khi nâng cấp cả JDK lẫn framework lõi (như nhảy từ **JDK 8/11 + Spring Boot 2** lên **JDK 21 + Spring Boot 3**) là **tách làm nhiều chặng độc lập, không gộp toàn bộ biến số lớn vào cùng một đợt rollout**. Thứ tự chuẩn là: ổn định di trú JDK trên nền framework hiện hữu trước (hoặc nâng framework lên bản cầu nối tương thích cả hai JDK) rồi mới chuyển namespace/major framework và lên tiếp JDK LTS mới nhất.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Vì sao gộp "Big Bang Upgrade" (JDK 8 -> 21 + Spring Boot 2 -> 3 + Hibernate 5 -> 6) rất rủi ro**:
+            - Cùng lúc thay đổi hành vi runtime (UTF-8, TLS, JPMS, GC), đổi namespace `javax` -> `jakarta`, và đổi sinh SQL của ORM: khi 500 test cùng đỏ hoặc p99 tụt trên staging, **không thể khoanh vùng lỗi đến từ JDK, Hibernate hay Jakarta** và cực khó rollback từng phần!
+          - **Lộ trình tách chặng thực chiến**:
+            1. **Chặng 1**: Giữ Spring Boot 2.7 (hỗ trợ cả JDK 8–17/21), nâng JDK lên **17 LTS** (dọn JAXB, JPMS `--add-opens`, TLS, flags JVM). Deploy ổn định lên production!
+            2. **Chặng 2**: Trên nền JDK 17 ổn định, nâng **Spring Boot 2.7 -> 3.x** (`javax` -> `jakarta`, Hibernate 6, Spring Security 6). Deploy ổn định!
+            3. **Chặng 3**: Nâng **JDK 17 -> 21 LTS** (nhanh gọn vì không còn đụng framework), rồi mới cân nhắc bật dần Virtual Threads / Generational ZGC.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          Lộ trình 3 chặng an toàn (mỗi chặng deploy & kiểm chứng production độc lập):
+          [JDK 8/11 + Boot 2.7] ==(1. JDK only)==> [JDK 17 + Boot 2.7]
+                                ==(2. Framework)==> [JDK 17 + Boot 3.x]
+                                ==(3. JDK 21+)====> [JDK 21 LTS + Boot 3.x]
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy giữ nhánh nâng cấp kéo dài 3–6 tháng không merge được với `main`**: Việc chia thành 3 chặng độc lập cho phép mỗi chặng chỉ kéo dài 1–3 tuần, merge gọn vào `main`, đẩy lên canary production, có điểm dừng/rollback sạch trước khi bắt đầu chặng kế tiếp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Hợp đồng dữ liệu, serialization, ORM và kết nối cơ sở dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng bộ kiểm thử hồi quy cho hợp đồng JSON khi thay đổi phiên bản Jackson hoặc thư viện serialization như thế nào?"
+        knowledge: "Thiết kế Regression Test cho hợp đồng JSON (Jackson/Gson): chụp bộ Golden Master payload JSON đại diện (ngày giờ `ISO-8601`/`Instant`, enum, số thập phân `BigDecimal`, `null`/empty collections, polymorphic `@JsonTypeInfo`, unknown properties, Java `record` vs POJO), kiểm chứng serialize/deserialize hai chiều giữa phiên bản cũ và mới đảm bảo schema API không bị biến dạng."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để bảo đảm hợp đồng JSON không âm thầm biến dạng khi nâng cấp Jackson/Gson (hay nâng `java.time` / chuyển POJO sang `record`), cần xây dựng bộ kiểm thử **Golden Master Payload**: chụp lại các JSON mẫu thực tế của hệ thống trước khi nâng cấp và chạy kiểm chứng **serialize/deserialize hai chiều** trên phiên bản mới cho toàn bộ kiểu nhạy cảm (ngày giờ, `BigDecimal`, `boolean isX`, `enum`, polymorphic types, `null`/rỗng).
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Những điểm hay lệch nhất khi nâng cấp thư viện JSON / JDK**:
+            1. **Ngày giờ `java.time`**: Có bật hay tắt `WRITE_DATES_AS_TIMESTAMPS` (`[2026,11,29]` vs `"2026-11-29T08:00:00Z"`), độ chính xác nanoseconds giữa JDK 8 vs 11+ (`Instant.now()` chuyển từ millisecond sang micro/nanosecond!).
+            2. **`BigDecimal` & Số lớn**: `USE_BIG_DECIMAL_FOR_FLOATS`, ghi `1E+5` (*scientific notation*) vs `100000` (`WRITE_BIGDECIMAL_AS_PLAIN`).
+            3. **Tên field `boolean` (vd `isActive`) & `record`**: Naming strategy, constructor/accessor mapping của Java `record` vs JavaBean getter/setter.
+            4. **Polymorphic `@JsonTypeInfo` & `UNKNOWN_PROPERTIES`**: Quy tắc whitelist deserialization chặt hơn ở Jackson bản vá bảo mật mới.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Golden test: so sánh JSON xuất ra với bản chuẩn lưu ở resources/golden/order-v1.json
+          String actualJson = objectMapper.writeValueAsString(sampleOrderWithInstantAndDecimal);
+          assertJsonSemanticallyEquals(loadResource("golden/order-v1.json"), actualJson);
+          Order roundtrip = objectMapper.readValue(actualJson, Order.class);
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy kiểm tra bằng cách tự serialize rồi deserialize trên CÙNG phiên bản Jackson mới**: Cách đó chỉ chứng minh bản mới tự đọc được chính nó — không hề phát hiện định dạng JSON xuất ra cho **ứng dụng mobile/frontend hay service khác** đã âm thầm đổi dạng từ chuỗi sang mảng hay lệch tên field! Phải đối chiếu với **Golden JSON cố định từ bản cũ**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm chứng mapping, query và transaction của ORM sau khi nâng cấp Hibernate hoặc Jakarta Persistence ra sao?"
+        knowledge: "Kiểm chứng ORM sau khi nâng cấp Hibernate (5 -> 6) / Jakarta Persistence: kiểm tra ánh xạ kiểu dữ liệu DB (`UUID`, `JSON`, `OffsetDateTime`, `Enum`, sequence/identity ID generator changes trong Hibernate 6), câu lệnh JPQL/Criteria/HQL (lỗi phân tích cú pháp chặt hơn hoặc thay đổi cách sinh SQL `JOIN`/pagination), N+1 query và ranh giới `@Transactional` / dirty checking."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi nâng cấp Hibernate (đặc biệt **Hibernate 5 -> Hibernate 6** đi kèm Jakarta Persistence), các lỗi nguy hiểm thường không nằm ở cú pháp compile mà nằm ở **ánh xạ kiểu cột DB, cú pháp JPQL/SQL sinh ra và cơ chế sinh ID**. Quy trình kiểm chứng phải chạy bộ test tích hợp trên **database thật (Testcontainers)** bật kiểm tra **SQL sinh ra, chiến lược ID sequence, N+1 queries và ranh giới `@Transactional`**.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Những thay đổi phá vỡ phổ biến khi lên Hibernate 6 / Jakarta Persistence 3**:
+            1. **ID Generation defaults**: Chiến lược `@GeneratedValue(strategy = GenerationType.AUTO)` trên PostgreSQL/Oracle chuyển từ `hibernate_sequence` chung sang sequence riêng từng entity `<table_name>_SEQ` -> gãy ngay schema DB hiện hữu nếu không giữ cấu hình/tên sequence rõ ràng!
+            2. **Strict JPQL/HQL typing & SQL dialect**: Hibernate 6 phân tích ngữ nghĩa chặt hơn (ví dụ kiểu so sánh parameter trong `IN`, mapping `UUID`, `Enum` -> `SMALLINT`/`CHECK` constraint mới, `JSON` type native).
+            3. **Cơ chế fetch/JOIN & `@Transactional`**: Thay đổi cách tạo subquery/join làm thay đổi query plan hoặc phát sinh N+1 query / `LazyInitializationException`.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Trong Testcontainers integration test sau khi lên Hibernate 6:
+          // Bật assert số lượng SQL query tối đa (datasource-proxy) + validate schema trên DB thật:
+          @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "legacy_seq")
+          @SequenceGenerator(name = "legacy_seq", sequenceName = "hibernate_sequence", allocationSize = 1)
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dùng H2 in-memory để nghiệm thu nâng cấp Hibernate/ORM**: H2 khác biệt rất xa so với PostgreSQL/MySQL/Oracle ở kiểu `UUID`, `sequence`, khóa ngoại và cú pháp pagination/JSON; luôn chạy bộ test nâng cấp ORM qua **Testcontainers** dùng đúng engine DB production.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá tính tương thích của JDBC driver, connection pool và database server khi thay JDK như thế nào?"
+        knowledge: "Đánh giá tương thích tầng kết nối Database khi đổi JDK: kiểm tra JDBC driver mới hỗ trợ TLS/cipher suite mặc định của JDK mới (nhiều DB cũ dùng TLS 1.0/1.1 bị vô hiệu hóa ở JDK 11/17 khiến kết nối SQL fail!), kiểm chứng chuẩn Java `Date`/`Timestamp`/timezone với driver, và kiểm tra lại cấu hình HikariCP/connection validation."
+        answer: |
+          #### 1. Trả lời trực diện
+          Nâng cấp JDK tác động trực tiếp tới tầng **kết nối Database** ở ba điểm chính: **(1) Chính sách TLS mặc định của JDK mới** (tắt `TLSv1`/`TLSv1.1` và các cipher yếu có thể khiến JDBC driver hoặc DB server cũ đứt kết nối ngay ở TLS handshake), **(2) tương thích JDBC driver + connection pool (HikariCP)** với virtual threads/cơ chế socket mới, và **(3) quy ước `Timezone`/`tzdata` khi đọc ghi `Timestamp`/`OffsetDateTime`**.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Lộ trình kiểm chứng kết nối DB khi nâng JDK**:
+            1. **Kiểm tra TLS & Cipher Suite**: Một số DB server nội bộ lâu năm chưa nâng cấu hình TLS 1.2/1.3; khi ứng dụng lên JDK 17/21, kết nối JDBC bật SSL sẽ thất bại (`No appropriate protocol (protocol is disabled or cipher suites are inappropriate)`). Giải pháp chuẩn là nâng TLS trên DB server và cập nhật JDBC driver mới nhất.
+            2. **Kiểm tra HikariCP & JDBC Driver**: Nâng cấp JDBC driver (PostgreSQL, MySQL Connector/J, Oracle ojdbc) tương thích JDK đích (tránh `synchronized` pinning trong driver cũ nếu bật virtual threads, tránh lỗi reflection nội bộ).
+            3. **Kiểm tra Timezone & Daylight Saving**: Đối chiếu giá trị lưu và đọc `Instant`/`Timestamp` khi JVM đổi `tzdb` hoặc driver đổi mặc định timezone mapping.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Kiểm tra lỗi TLS handshake giữa JVM mới và DB server qua JDBC bằng debug flag:
+          java -Djavax.net.debug=ssl:handshake -jar db-smoke-check.jar
+          # Kiểm tra driver version & connectionTimezone trong JDBC URL (vd MySQL/Postgres):
+          # jdbc:postgresql://db-host:5432/app?sslmode=verify-full
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy sửa nhanh bằng cách xóa `TLSv1, TLSv1.1` khỏi `jdk.tls.disabledAlgorithms` trong `java.security`**: Cách vá tạm đó hạ cấp bảo mật toàn JVM và dễ bị mất khi đổi Docker base image ở bản vá sau; luôn ưu tiên nâng cấp DB server và JDBC driver hỗ trợ TLS 1.2/1.3 chuẩn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra khả năng đọc lại dữ liệu Java native serialization cũ khi định nghĩa class thay đổi bằng cách nào?"
+        knowledge: "Kiểm tra tương thích Java Native Serialization (nếu còn dùng trong Redis/JMS/MessageStore/Session): xác minh sự ổn định của `serialVersionUID` khi đổi JDK hoặc refactor class (các class JDK như `Collection`/`Time` có thể đổi biểu diễn nội bộ giữa các bản Java!), kiểm tra `ObjectInputFilter` (JEP 290/415 chống lỗ hổng deserialization) và lên kế hoạch chuyển dần sang JSON/Protobuf."
+        answer: |
+          #### 1. Trả lời trực diện
+          Nếu hệ thống còn lưu dữ liệu dưới dạng **Java Native Serialization** (`ObjectOutputStream` trong Redis, JMS queue, DB BLOB hay HTTP session), việc thay đổi cấu trúc class hoặc thậm chí đổi phiên bản JDK có thể khiến dữ liệu cũ không đọc lại được (`InvalidClassException`). Cần kiểm chứng bằng **bài test đọc lại payload nhị phân chụp từ bản cũ**, khóa chặt **`serialVersionUID`** tường minh, cấu hình **`ObjectInputFilter`** (JEP 290/415) và lập lộ trình chuyển hẳn sang **JSON/Protobuf**.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Tại sao đổi JDK vẫn có thể làm gãy Java Native Serialization dù class của bạn không đổi**:
+            - Một số lớp bên trong chính JDK (hoặc thư viện chuẩn) nếu không khóa cấu trúc nội bộ có thể thay đổi giữa các bản Java hoặc chịu ảnh hưởng từ `Strong Encapsulation` của reflection khi serializer đọc field private.
+            - Nếu class ứng dụng thiếu `private static final long serialVersionUID`, `javac` tự băm cấu trúc lớp — chỉ cần thêm một phương thức synthetic/lambda/bridge mới trên JDK mới cũng có thể làm lệch hash dẫn đến `InvalidClassException`!
+          - **Bắt buộc về bảo mật**: Cấu hình **`ObjectInputFilter`** (whitelist chỉ các class DTO được phép deserialize) để chống lỗ hổng deserialization RCE.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // 1) Khóa serialVersionUID tường minh & kiểm thử đọc lại byte[] đã lưu từ JDK/app cũ
+          // 2) Áp dụng whitelist ObjectInputFilter (JEP 290/415) trước khi readObject():
+          ois.setObjectInputFilter(info -> info.serialClass() != null
+                  && !info.serialClass().getPackageName().equals("com.acme.session")
+                  ? ObjectInputFilter.Status.REJECTED : ObjectInputFilter.Status.ALLOWED);
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy giữ Java Native Serialization cho dữ liệu chia sẻ giữa 2 phiên bản app trong quá trình Rolling Upgrade / Canary**: Trong lúc rolling deploy giữa JDK cũ và mới (hoặc sau khi thêm field vào DTO), định dạng nhị phân `Serializable` rất mong manh — hãy chuyển giao tiếp liên tiến trình và cache dài hạn sang JSON/Protobuf có tiến hóa schema tường minh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá tác động của thay đổi kiểu dữ liệu DTO tới tính tương thích ngược của REST API như thế nào?"
+        knowledge: "Đánh giá tương thích ngược của REST API DTO khi đổi kiểu dữ liệu hoặc thư viện serialization: phát hiện các thay đổi ngầm làm gãy client (như đổi định dạng `LocalDateTime` từ mảng `[2026,11,27]` sang chuỗi ISO, đổi `float`/`double` sang `BigDecimal` scientific notation, đổi tên field boolean `isActive` -> `active`), duy trì hợp đồng hoặc đánh version API nếu bắt buộc đổi."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi thay đổi kiểu dữ liệu trong DTO (ví dụ đổi `Date` sang `Instant`/`LocalDateTime`, `double` sang `BigDecimal`, hay đổi POJO sang `record`) hoặc nâng thư viện serialization, rất nhiều thay đổi vẫn **biên dịch xanh** nhưng **phá vỡ tương thích ngược của REST API** đối với client ngoài. Cần kiểm định bằng **OpenAPI schema diff + golden JSON assertions** ở cấp HTTP response thực tế.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **4 lỗi phá tương thích REST API hay gặp nhất khi di trú DTO/Jackson**:
+            1. **`LocalDateTime`/`Instant`**: Nếu đổi cấu hình `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS`, JSON đổi từ số epoch `[2026,11,29]` / `1795...` sang chuỗi ISO `"2026-11-29T..."`.
+            2. **`double` -> `BigDecimal`**: `1000.0` có thể đổi thành `1000.00` hoặc `1E+3` (*scientific notation*) nếu thiếu `WRITE_BIGDECIMAL_AS_PLAIN` hoặc `toPlainString()`.
+            3. **Chuyển `boolean isActive` ở JavaBean sang Java `record Foo(boolean isActive)`**: Getter JavaBean cũ là `isActive()` nên Jackson xuất JSON key `"active"`; nhưng accessor của `record` tên là `isActive()` khiến Jackson có thể xuất JSON key thành **`"isActive"`**!
+            4. **Đổi `null` vs trường vắng mặt (`@JsonInclude`)**: Làm gãy parser strict bên mobile/partner.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Bẫy đổi POJO sang record cho trường boolean isActive:
+          // POJO cũ: `private boolean isActive; public boolean isActive() { ... }` -> Jackson xuất `"active": true`
+          // Record mới: `public record UserDto(boolean isActive) {}` -> Jackson mặc định xuất `"isActive": true` (GÃY CLIENT!)
+          // Cách giữ tương thích ngược: gắn tường minh `@JsonProperty("active") boolean isActive`.
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy quên thử `MockMvc` / HTTP endpoint thật khi refactor POJO sang `record`**: Rất nhiều đội test service layer (Java object bằng nhau) mà quên kiểm tra chuỗi JSON thực tế trả ra từ Spring MVC, làm đổi tên key `isX` -> `x` trên REST API ngay khi lên production!
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Hành vi chuẩn hóa, bảo mật truyền tải và xử lý XML"
+    questions:
+      - index: 0
+        question: "Bạn phát hiện sai khác định dạng số, ngày và tên vùng theo locale khi JDK hoặc dữ liệu CLDR thay đổi ra sao?"
+        knowledge: "Kiểm tra sai khác Locale & CLDR Data (JEP 252 chuyển mặc định từ `COMPAT` sang `CLDR` từ JDK 9, và loại bỏ dần `COMPAT` ở JDK 21/23): định dạng số, tiền tệ, ngày tháng (`DateTimeFormatter` / `NumberFormat` dùng pattern ngắn/trung bình như khoảng trắng không ngắt NBSP/NNBSP trong JDK 20+ CLDR 42) có thể đổi ký tự; phải kiểm tra và chỉ định pattern tường minh (`DateTimeFormatter.ofPattern(...)`) + `Locale` cố định cho giao tiếp máy-máy."
+        answer: |
+          #### 1. Trả lời trực diện
+          Từ JDK 9, dữ liệu Locale mặc định đã chuyển sang chuẩn Unicode **CLDR** (JEP 252) và nhà cung cấp **`COMPAT` cũ đã bị deprecated for removal ở JDK 21 (JEP 404 — nhắc nhở ở 21 / xóa từ JDK 23)**. Giữa các bản JDK mới (khi CLDR nâng cấp liên tục, như `NBSP`/`NNBSP` `U+202F` trước AM/PM từ JDK 20+), kết quả của `DateTimeFormatter`/`NumberFormat` mặc định có thể thay đổi ký tự khoảng trắng hay dấu phân cách. Giải pháp chuẩn là **dùng pattern tường minh + `Locale` cố định** cho mọi giao tiếp máy đọc.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Sự cố thực tế hay gặp với CLDR qua các bản JDK**:
+            - Trong JDK 20+ (nâng lên CLDR v42), chuỗi `DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)` tiếng Anh đổi khoảng trắng thường (`U+0020`) trước `AM`/`PM` thành **Narrow No-Break Space (`U+202F`)**: `"10:30 AM"` biến thành `"10:30\u202FAM"`, làm nổ hàng loạt test `.equals("10:30 AM")` và parser chuỗi cũ!
+            - Tương tự, `Locale` tiếng Việt hay châu Âu giữa các bản CLDR cũng cập nhật viết tắt tháng (`thg 11`), ký hiệu tiền tệ hay dấu phân tách nghìn/thập phân.
+          - **Cách xử lý triệt để**: Không giữ `-Djava.locale.providers=COMPAT` (vì đã bị loại khỏi JDK mới); thay bằng ISO-8601 (`DateTimeFormatter.ISO_INSTANT`) hoặc `ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)` cho dữ liệu hệ thống.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // DỄ GÃY theo bản JDK / CLDR / OS locale:
+          // DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).format(ldt);
+
+          // ỔN ĐỊNH TUYỆT ĐỐI qua mọi phiên bản JDK (8, 17, 21, 23, 25):
+          DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT)
+                  .withZone(ZoneOffset.UTC);
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy dựa vào `-Djava.locale.providers=COMPAT` khi lên JDK 21 -> 23+**: Từ JDK 23 (`JEP` gỡ `COMPAT` locale provider), cờ `COMPAT` không còn hiệu lực nữa! Phải bỏ hẳn sự phụ thuộc vào định dạng locale ẩn thay vì ghim cờ legacy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế bài kiểm thử cho thay đổi charset mặc định sang UTF-8 trên các môi trường và phiên bản JDK khác nhau như thế nào?"
+        knowledge: "Thiết kế kiểm thử cho thay đổi Default Charset sang `UTF-8` (JEP 400 từ JDK 18): mọi API không truyền tường minh `Charset` (`new String(bytes)`, `FileReader`, `InputStreamReader`, `URLEncoder`) trước đây phụ thuộc OS (`windows-1252`, `US-ASCII` trên container thiếu locale) nay mặc định `UTF-8`; cần rà soát, truyền `StandardCharsets.UTF_8` (hoặc charset đúng của hệ thống legacy) tường minh và test trên nhiều OS/locale khác nhau."
+        answer: |
+          #### 1. Trả lời trực diện
+          Từ Java 18 (**JEP 400**), **`Charset.defaultCharset()` luôn là `UTF-8`** trên mọi hệ điều hành thay cho encoding bản địa (`windows-1252`, `US-ASCII` trên container thiếu biến `LANG`). Để kiểm thử sạch sẽ trước và sau di trú, phải **tạo dữ liệu test chứa ký tự Unicode đa dạng (tiếng Việt có dấu, `€`, emoji)**, chạy test chéo trên các OS/container khác nhau và ép mọi API đọc/ghi biên truyền **`Charset` tường minh**.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Những nơi cần kiểm tra vì không bị JEP 400 đổi hoặc bị đổi ngầm**:
+            1. **Thay đổi bởi JEP 400**: `new String(bytes)`, `str.getBytes()`, `FileReader(file)`, `FileWriter(file)`, `InputStreamReader(in)`, `Scanner(file)`, `URLEncoder.encode(s)` (cũ).
+            2. **KHÔNG bị đổi bởi JEP 400 (hay bị hiểu nhầm!)**:
+               - `Properties.load(InputStream)`: vẫn luôn đọc theo `ISO-8859-1` -> phải đổi sang `load(Files.newBufferedReader(path, UTF_8))` nếu tệp lưu UTF-8.
+               - `System.out` / `System.err`: vẫn giữ encoding console hệ điều hành (`native.encoding` / `stdout.encoding`) để tránh hỏng terminal cũ.
+          - **Kỹ thuật săn lỗi ẩn trong CI**: Chạy một pass test giả lập trên JDK cũ hoặc với `-Dfile.encoding=windows-1252` — mọi test Unicode fail chính là chỗ code đang quên truyền `Charset` tường minh!
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Bộ dữ liệu test không được chỉ là ASCII ("hello123") mà phải chứa cả đa byte + 4-byte emoji:
+          String golden = "Hóa đơn #01 • Café €50 • 📦";
+          byte[] raw = Files.readAllBytes(outFile); // Luôn kiểm ở mức byte[] với decoder mục tiêu!
+          assert golden.equals(new String(raw, StandardCharsets.UTF_8));
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy test chỉ chạy dữ liệu tiếng Anh ASCII**: Trong bảng ASCII (`0x00–0x7F`), `UTF-8`, `ISO-8859-1`, `US-ASCII` và `windows-1252` đều cho ra mảng byte giống hệt nhau nên bộ test không hề phát hiện lỗi mất encoding cho tới ngày khách hàng nhập tên tiếng Việt có dấu trên production!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm chứng xử lý múi giờ, quy tắc daylight saving và phiên bản dữ liệu tzdb trong lần di trú ra sao?"
+        knowledge: "Kiểm chứng Timezone & Daylight Saving Time (`tzdb`): khi nâng cấp JDK hoặc OS, phiên bản dữ liệu múi giờ IANA `tzdata` đi kèm JDK thay đổi (có múi giờ gộp/đổi tên hoặc đổi quy tắc DST); kiểm tra các phép tính lịch sử/tương lai, đối chiếu `ZoneId` và giữ `tzdata` đồng bộ giữa các dịch vụ và cơ sở dữ liệu."
+        answer: |
+          #### 1. Trả lời trực diện
+          Mỗi phiên bản JDK (và bản vá update) đi kèm một phiên bản cơ sở dữ liệu múi giờ IANA **`tzdb` (`tzdata`)** mới cập nhật các thay đổi lịch sử/chính trị và quy tắc **Daylight Saving Time (DST)**. Khi nâng JDK, cần đối chiếu bản `tzdata`, kiểm tra các lịch hẹn tương lai/quá khứ bằng `ZonedDateTime` ở những múi giờ có chuyển DST, và bảo đảm dữ liệu timestamp giữa JVM, OS và Database cùng đồng nhất chuẩn UTC / `Instant`.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Các lỗi múi giờ dễ nổ khi di trú JDK hoặc container**:
+            1. **Tên vùng cũ/deprecated hoặc đổi quy tắc DST**: Một số vùng hợp nhất (như `Europe/Kiev` -> `Europe/Kyiv` trong IANA tzdata mới, hay quốc gia bỏ/đổi ngày DST đột xuất): nếu dữ liệu lưu chuỗi tên vùng hoặc tính `ZonedDateTime` cho tương lai xa, giờ địa phương so với UTC có thể dịch 1 giờ!
+            2. **Độ lệch phiên bản `tzdb` giữa JVM và PostgreSQL/MySQL**: Nếu database dùng `tzdata` bản cũ hơn JVM, tính toán lịch lặp lại bằng `AT TIME ZONE` ở DB lệch với tính toán `ZonedDateTime` trên Java.
+            3. **Container thiếu `tzdata` hoặc dùng `/etc/localtime` khác UTC**: Gây lệch với log hoặc hàm đọc `ZoneId.systemDefault()`.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Kiểm tra phiên bản tzdb bên trong JDK hiện tại và chuẩn hóa phép tính UTC cho backend:
+          String tzVersion = java.time.zone.ZoneRulesProvider.getVersions("Asia/Ho_Chi_Minh").lastKey();
+          // Lưu trữ & trao đổi backend luôn dùng Instant (UTC), chỉ chuyển ZonedDateTime tại tầng hiển thị!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy lưu ngày giờ địa phương `LocalDateTime` kèm ngầm `ZoneId.systemDefault()`**: Nếu chuyển container sang image mới có timezone mặc định là UTC thay vì `Asia/Ho_Chi_Minh`, toàn bộ bản ghi `LocalDateTime` sẽ bị lệch 7 tiếng âm thầm; hãy cố định `TZ=UTC` và lưu kiểu `Instant` / `OffsetDateTime`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích nguyên nhân TLS handshake thất bại do phiên bản giao thức, cipher suite hoặc truststore đổi theo JDK như thế nào?"
+        knowledge: "Chẩn đoán lỗi TLS Handshake khi nâng cấp JDK: các phiên bản JDK mới vô hiệu hóa mặc định các giao thức yếu (`TLSv1`, `TLSv1.1`), thuật toán băm/chữ ký yếu (`SHA-1`, `MD5`, RSA < 1024/2048 bit) và một số cipher suite cũ trong `java.security` (`jdk.tls.disabledAlgorithms`); cần kiểm tra log `-Djavax.net.debug=ssl:handshake` để nâng cấp TLS ở server đối tác thay vì mở lại thuật toán yếu."
+        answer: |
+          #### 1. Trả lời trực diện
+          Lỗi **TLS handshake** ngay sau nâng JDK (thường báo `SSLHandshakeException: No appropriate protocol` hoặc `PKIX path building failed`) đa số bắt nguồn từ việc JDK mới **siết chặt mặc định an ninh** trong `java.security`: vô hiệu hóa các giao thức lỗi thời (**TLS 1.0, TLS 1.1**), vô hiệu hóa thuật toán yếu (**SHA-1, MD5, RSA/DSA < 1024/2048 bit**) trong `jdk.tls.disabledAlgorithms` / `jdk.certpath.disabledAlgorithms`, hoặc thay đổi tập chứng chỉ gốc `cacerts`.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Quy trình chẩn đoán gốc bằng `-Djavax.net.debug=ssl:handshake`**:
+            1. **Protocol mismatch (`TLSv1` / `TLSv1.1` disabled)**: Server đối tác cũ chỉ nói TLS 1.0/1.1 -> JDK 11+/17+ từ chối ClientHello/ServerHello.
+            2. **Weak signature algorithm (`SHA1withRSA` / key size quá nhỏ)**: Chứng chỉ đối tác dùng chữ ký SHA-1 hoặc khóa RSA 1024-bit bị chặn bởi `jdk.certpath.disabledAlgorithms`.
+            3. **Truststore (`cacerts`) thay đổi**: Một số CA cũ hết uy tín bị gỡ khỏi `cacerts` mới, hoặc image cũ từng nhập chứng chỉ nội bộ bằng tay vào `$JAVA_HOME/lib/security/cacerts` nhưng khi đổi base image JDK mới quên import lại!
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Chẩn đoán chính xác bước TLS gãy khi kiểm thử trên JDK mới:
+          java -Djavax.net.debug=ssl:handshake,trustmanager -jar tls-probe.jar
+          # Tìm dòng: "Disabled algorithm" / "Unsupported protocol" / "PKIX path building failed".
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy mở lại thuật toán yếu `TLSv1` hoặc thay đổi file `java.security` gốc của JDK để né lỗi**: Vô tình bật lại lỗ hổng nghiêm trọng và dễ mất cấu hình mỗi khi update security patch container; cách đúng là nâng cấp TLS 1.2/1.3 + chứng chỉ SHA-256 ở server đích, và gắn **custom `cacerts` riêng** qua `-Djavax.net.ssl.trustStore=...` thay vì sửa thẳng file JDK mặc định.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm chứng mã hóa, chữ ký số và nhà cung cấp JCA/JCE còn đáp ứng hợp đồng hệ thống sau nâng cấp ra sao?"
+        knowledge: "Kiểm chứng JCA/JCE Cryptographic Providers sau nâng cấp: xác minh thuật toán mã hóa, `SecureRandom`, chữ ký số (`EdDSA`, `RSA`, `ECDSA`, `AES-GCM`), kích thước khóa và định dạng keystore mặc định (`PKCS12` thay cho `JKS` từ JDK 9+) vẫn tương thích với dữ liệu mã hóa cũ và các dịch vụ đối tác."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi nâng JDK, cần kiểm chứng lớp **JCA/JCE (Java Cryptography Architecture)** trên 4 phương diện: **(1) Thuật toán mã hóa/chữ ký cũ không bị chặn** (loại bỏ `MD5`/`SHA-1`/`DES`/`3DES`/`RSA PKCS1` yếu, ưu tiên `AES-GCM`, `SHA-256+`, `EdDSA`/`ECDSA`), **(2) Định dạng KeyStore mặc định đã chuyển từ `JKS` sang `PKCS12`** (từ JDK 9+), **(3) Cấu hình `SecureRandom`**, và **(4) Nhà cung cấp bên thứ ba (như BouncyCastle)** tương thích phiên bản JDK mới.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Những thay đổi JCA/JCE hay làm gãy hệ thống kế thừa**:
+            1. **KeyStore JKS vs PKCS12**: Nếu công cụ tạo keystore cũ tạo file `.jks` hoặc nạp keystore mà giả định type mặc định trong `KeyStore.getDefaultType()`, trên JDK 9+ mặc định là `pkcs12` (tuy `KeyStore` có chế độ tương thích đọc JKS nếu không khóa `keystore.pkcs12` strict, nhưng mật khẩu rỗng hoặc thuộc tính riêng PBE có thể khác).
+            2. **Thuật toán sinh khóa / ký số yếu bị vô hiệu hóa**: XML Signature dùng `SHA1`, JWT/SAML dùng chứng chỉ cũ, hay `PBEWithMD5AndDES` không còn được khuyến khích/mặc định cho phép ở một số profile.
+            3. **BouncyCastle & JCE Provider signing**: Bản BouncyCastle cũ (`bcprov-jdk15on`) nên nâng lên bản tương ứng (`bcprov-jdk18on`) hỗ trợ sạch multi-release / EdDSA trên JDK 17/21+.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Kiểm chứng thực tế cả ký số & giải mã dữ liệu cũ trên JDK đích:
+          KeyStore ks = KeyStore.getInstance("PKCS12"); // Chỉ định tường minh thay vì phó mặc default
+          Cipher c = Cipher.getInstance("AES/GCM/NoPadding"); // Chuẩn AEAD hiện đại thay cho AES/ECB hoặc DES!
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chỉ test mã hóa và giải mã dữ liệu MỚI trên JDK mới**: Nếu có dữ liệu mật khẩu, token hay văn bản đã mã hóa lưu trong DB từ thời JDK 8 (ví dụ dùng `PBE` hay keystore cũ), bắt buộc phải có ca test **giải mã lại chính ciphertext lịch sử từ JDK cũ** trên runtime JDK mới!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện thay đổi parser XML hoặc chính sách bảo mật XML ảnh hưởng đến dữ liệu đầu vào hiện hữu bằng cách nào?"
+        knowledge: "Nhận diện thay đổi XML Parser & Bảo mật JAXP: JDK mới tăng cường các giới hạn chống XXE và XML Bomb (JEP / `FEATURE_SECURE_PROCESSING`, giới hạn độ sâu thực thể `jdk.xml.entityExpansionLimit`, `ACCESS_EXTERNAL_DTD`), hoặc thay đổi behavior khi chuyển giữa parser tích hợp JDK và Xerces/Woodstox; cần kiểm thử với các mẫu XML lớn/phức tạp thực tế của hệ thống."
+        answer: |
+          #### 1. Trả lời trực diện
+          Các bản JDK mới liên tục tăng cường **giới hạn bảo mật mặc định cho bộ phân tích XML (JAXP)** để chống tấn công XXE và XML Bomb (*Billion Laughs*), như giới hạn độ sâu thực thể (`jdk.xml.entityExpansionLimit`), `FEATURE_SECURE_PROCESSING`, `ACCESS_EXTERNAL_DTD`, hoặc thay đổi hành vi khi bỏ hẳn JAXP/parser nội bộ hay trộn parser ngoài (**Xerces/Woodstox**). Do đó phải kiểm thử lại bằng chính các **mẫu XML lớn/phức tạp thực tế** của hệ thống.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          - **Hai nhóm sự cố XML khi nâng cấp JDK**:
+            1. **Chạm giới hạn bảo mật mới (`JAXP00010001` / `JAXP00080001`)**: File XML hợp lệ nhưng dung lượng lớn (hàng trăm nghìn phần tử lồng nhau, DTD/XSD phức tạp từ đối tác EDI/hóa đơn điện tử) bị từ chối với `SAXParseException: JAXP00010001: The parser has encountered more than "..." entity expansions`.
+            2. **Xung đột Parser trên Classpath**: Artifact cũ như `xercesImpl` hoặc `xml-apis` nằm trên classpath gây *split package* hoặc hành vi khác biệt với JAXP mặc định của JDK; khi xóa đi để lên JPMS/JDK 17+, một số chỗ dựa vào tính năng đặc thù của Xerces cũ bị lộ ra.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Bật bảo vệ XXE chuẩn ở ứng dụng thay vì tắt global security:
+          DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+          dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+          dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+          dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy tự ý đặt giới hạn entity về `0` (không giới hạn) toàn cục bằng `-Djdk.xml.entityExpansionLimit=0` khi thấy lỗi trên 1 hóa đơn XML lớn**: Làm vậy mở toang lỗ hổng XML Bomb DoS cho toàn bộ ứng dụng! Chỉ nới giới hạn cụ thể lên ngưỡng vừa đủ trên riêng `Factory` đáng tin cậy hoặc chuyển sang parser streaming `StAX` (`XMLStreamReader`) cho file lớn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Instrumentation, mã native và hiệu năng JVM"
+    questions:
+      - index: 0
+        question: "Bạn kiểm tra Java Agent hoặc công cụ biến đổi bytecode có hỗ trợ class file và cơ chế instrumentation mới ra sao?"
+        knowledge: "Kiểm tra Java Agents & Bytecode Tools (APM agents như Datadog/OTel/NewRelic, JaCoCo, Mockito/ByteBuddy, AspectJ): vì bytecode class file version tăng theo mỗi JDK và JDK 21+ hạn chế dynamic agent loading (JEP 451 cảnh báo/cần `-XX:+EnableDynamicAgentLoading` hoặc gắn `-javaagent:` lúc khởi động), phải nâng cấp phiên bản agent/ASM/ByteBuddy tương thích với JDK đích."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để kiểm tra Java Agent và công cụ biến đổi bytecode khi nâng cấp JDK, cần đối chiếu **class file version** mà thư viện bytecode bên trong agent hỗ trợ (thường là ASM hoặc ByteBuddy) với phiên bản JDK đích, đồng thời kiểm tra cơ chế nạp agent (startup `-javaagent:` so với dynamic attach bị hạn chế từ JDK 21 qua JEP 451). Nếu agent dùng ASM cũ, ứng dụng sẽ gặp lỗi ngay khi nạp lớp hoặc mất hoàn toàn instrumentation/coverage.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Mỗi bản JDK tăng **major class file version** (ví dụ Java 17 = 61, Java 21 = 65, Java 25 = 69) và bổ sung các thuộc tính mới như `Record`, `PermittedSubclasses` hoặc hằng số pool mới. Các công cụ như APM agent (OpenTelemetry, Datadog, NewRelic), JaCoCo, Mockito/ByteBuddy hay AspectJ đều phân tích hoặc sinh lại bytecode dựa trên nền tảng ASM/ByteBuddy, nên nếu không nhận diện được major version mới sẽ ném `IllegalArgumentException: Unsupported class file major version`.
+
+          | Thành phần / Cơ chế | Rủi ro khi nâng cấp JDK | Biện pháp kiểm tra & xử lý |
+          | :--- | :--- | :--- |
+          | **APM Agent (`-javaagent:`)** | Agent cũ không hiểu class file version mới hoặc instrument sai API nội bộ JDK | Tra compatibility matrix của vendor, nâng cấp agent trước khi nâng JDK |
+          | **ByteBuddy / Mockito** | `Unsupported class file major version` hoặc lỗi dynamic attach trên JDK 21+ | Nâng ByteBuddy/Mockito bản mới hỗ trợ JDK đích và cấu hình agent chuẩn |
+          | **JaCoCo / AspectJ** | Mất báo cáo coverage hoặc lỗi weave bytecode Java mới | Nâng `jacoco-maven-plugin` / AspectJ lên bản hỗ trợ class file version tương ứng |
+          | **Dynamic Agent Loading** | Từ JDK 21 (JEP 451) phát cảnh báo khi tự attach lúc runtime | Chuyển sang nạp tường minh lúc startup qua `-javaagent:` (hoặc test với `-XX:+EnableDynamicAgentLoading` trong giai đoạn chuyển tiếp) |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Kiểm tra agent startup trên JDK đích và bật strict mode cho JEP 451 khi test
+          java -XX:-EnableDynamicAgentLoading \
+               -javaagent:/opt/agents/opentelemetry-javaagent.jar \
+               -jar target/app.jar
+
+          # Trên Maven/Gradle test với Mockito & JaCoCo (nạp agent tường minh lúc khởi chạy)
+          # -javaagent:${mockito-core.jar} -javaagent:${jacocoagent.jar}
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy 1 — Agent vẫn chạy nhưng âm thầm mất dữ liệu:** Một số APM agent không làm crash ứng dụng mà chỉ ghi log cảnh báo rồi bỏ qua transform các class biên dịch ở target mới, dẫn đến mất trace hoặc metrics mà team không hay biết nếu không kiểm tra log khởi động của agent.
+          - **Bẫy 2 — Dynamic attach của test library:** Các bộ test dùng `ByteBuddyAgent.attach()` hoặc Mockito mock inline trên JDK 21+ bắt đầu in cảnh báo và trong các phiên bản tương lai sẽ bị chặn mặc định; nên chuyển sang cấu hình `-javaagent:` trực tiếp trong `surefire`/`failsafe`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lập kế hoạch kiểm chứng các thư viện JNI và mã native khi nâng cấp JDK hoặc đổi hệ điều hành, kiến trúc CPU như thế nào?"
+        knowledge: "Lập kế hoạch kiểm chứng JNI & Native Libraries (`.so`, `.dll`, `.dylib`, JNA, Netty native epoll/tcnative, RocksDB): kiểm tra tương thích với phiên bản glibc/musl (Alpine vs Debian/Ubuntu), kiến trúc CPU (`x86_64` vs `ARM64` Graviton), sự loại bỏ `finalize()` (thay bằng `Cleaner`/Project Panama FFM API trên JDK 22+) và biên dịch lại/nâng cấp native binary nếu cần."
+        answer: |
+          #### 1. Trả lời trực diện
+          Kiểm chứng thư viện JNI và mã native khi di trú JDK hoặc thay đổi hệ điều hành/CPU cần được tách thành ba trục: **(1) tương thích libc của OS** (`glibc` vs `musl`), **(2) kiến trúc CPU** (`x86_64` vs `ARM64`), và **(3) vòng đời tài nguyên native** trong JDK mới (loại bỏ `finalize()`, chuyển sang `Cleaner` hoặc FFM API từ JDK 22+). Thư viện JNI biên dịch sẵn (`.so`, `.dll`, `.dylib`) thường là điểm gãy thầm lặng vì không nằm trong kiểm tra bytecode thông thường.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Nhiều thư viện Java phổ biến đóng gói sẵn mã native bên trong JAR như Netty (`netty-transport-native-epoll`, `netty-tcnative`), RocksDB, Snappy, LZ4 hoặc JDBC driver dùng xác thực OS. Khi đổi base image sang Alpine (`musl libc`) hoặc đổi sang node ARM64 (AWS Graviton), `System.loadLibrary()` sẽ ném `UnsatisfiedLinkError` nếu thiếu đúng binary cho bộ ba `(OS, libc, arch)`.
+
+          - **Kiểm tra ABI & libc:** Binary biên dịch liên kết động với `glibc` thường lỗi thiếu symbol (như `__memcpy_chk`) khi chạy trên Alpine Linux (`musl`).
+          - **Kiểm tra kiến trúc CPU:** Phải bảo đảm JAR multi-arch chứa đủ classifier (`linux-x86_64`, `linux-aarch_64`, `osx-aarch_64`) trong artifact đóng gói.
+          - **Thay thế cơ chế dọn bộ nhớ native:** `Object.finalize()` đã bị deprecated for removal (JEP 421 từ JDK 18); mã tự viết dùng JNI cần chuyển sang `java.lang.ref.Cleaner` hoặc `try-with-resources`, còn tích hợp C mới trên JDK 22+ nên đánh giá **Foreign Function & Memory (FFM) API** (`java.lang.foreign`) với `Arena` thay cho JNI thủ công.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Kiểm tra kiến trúc và thư viện liên kết động của file .so trích từ JAR
+          file libnetty_transport_native_epoll_x86_64.so
+          ldd libnetty_transport_native_epoll_x86_64.so
+
+          # Cấu hình Maven lấy đúng native classifier hoặc kiểm tra multi-arch trên container
+          uname -m   # x86_64 hoặc aarch64
+          ldd --version
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy fallback âm thầm:** Thư viện như Netty epoll hoặc Snappy khi nạp `.so` thất bại có thể tự fallback sang cài đặt thuần Java (NIO hoặc pure-Java codec), khiến hệ thống vẫn khởi động được nhưng throughput giảm mạnh hoặc tăng cấp phát bộ nhớ ngoài dự kiến; cần assert tường minh trạng thái `Epoll.isAvailable()` khi khởi động nếu hệ thống yêu cầu native transport.
+          - **Lưu ý FFM API từ JDK 22+:** Nếu nâng cấp hệ thống đang cân nhắc thay JNI bằng `java.lang.foreign`, cần cấp cờ `--enable-native-access=<module|ALL-UNNAMED>` ở runtime để tránh cảnh báo/hạn chế truy cập native.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh thông lượng, độ trễ và mức sử dụng bộ nhớ giữa hai JDK khi thuật toán GC mặc định thay đổi ra sao?"
+        knowledge: "So sánh hiệu năng & Hành vi GC khi chuyển đổi giữa các JDK: từ JDK 9+, GC mặc định đổi từ ParallelGC sang G1GC (và có thêm ZGC generational ở JDK 21); cần benchmark dưới tải thật (p50/p95/p99 latency, throughput, allocation rate, footprint RSS/metaspace, GC pause) để tinh chỉnh lại kích thước heap và tham số GC phù hợp."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để so sánh công bằng khi thuật toán GC mặc định thay đổi giữa các JDK (từ `ParallelGC` ở JDK 8 sang `G1GC` từ JDK 9+, hoặc tùy chọn `Generational ZGC` từ JDK 21/23+), cần **benchmark dưới tải mô phỏng thực tế** và đánh giá đồng thời 4 nhóm chỉ số: **độ trễ đuôi (p95/p99), thông lượng (throughput), tỷ lệ cấp phát (allocation rate) và dấu chân bộ nhớ (RSS/Metaspace)**. Không nên giữ nguyên bộ cờ GC cũ mang sang JDK mới mà chưa đo đối chiếu.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          `ParallelGC` ưu tiên tối đa thông lượng (throughput) nên chấp nhận các khoảng pause Stop-The-World (STW) dài hơn; trong khi `G1GC` (mặc định từ JDK 9+) cân bằng giữa thông lượng và giới hạn thời gian pause qua mục tiêu `-XX:MaxGCPauseMillis` (mặc định 200ms). Với `Generational ZGC` (`-XX:+UseZGC -XX:+ZGenerational` ở JDK 21; `ZGenerational` trở thành mặc định của ZGC ở JDK 23), thời gian pause chỉ ở mức sub-millisecond nhưng có thể tốn thêm CPU cho barrier và cần dư địa heap tốt để tránh allocation stall.
+
+          | Tiêu chí so sánh | ParallelGC (Mặc định JDK 8) | G1GC (Mặc định JDK 9+) | Generational ZGC (JDK 21+/23+) |
+          | :--- | :--- | :--- | :--- |
+          | **Mục tiêu chính** | Throughput tối đa | Cân bằng pause & throughput | Độ trễ cực thấp (sub-ms pause) |
+          | **Đặc trưng pause** | STW dài khi Full GC / Young GC lớn | STW ngắn, kiểm soát theo region | Gần như không phụ thuộc kích thước heap |
+          | **Tài nguyên cần chú ý** | Tốn ít CPU background nhất | Tốn thêm bộ nhớ metadata (Remembered Sets) | Cần headroom heap & CPU cho concurrent GC |
+          | **Phù hợp cho** | Batch job, xử lý offline | Phần lớn microservice & web app | Hệ thống nhạy cảm p99/p99.9, heap lớn |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Ghi Unified GC Logging chuẩn từ JDK 9+ để so sánh pause và footprint
+          java -Xlog:gc*,gc+phases=debug:file=/var/log/gc-%t.log:time,uptime,level,tags \
+               -XX:MaxRAMPercentage=75.0 \
+               -jar app.jar
+
+          # So sánh thử nghiệm Generational ZGC trên JDK 21 (trên JDK 23+ ZGC mặc định generational)
+          java -XX:+UseZGC -XX:+ZGenerational -Xlog:gc* -jar app.jar
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy giữ thông số GC kiểu JDK 8:** Việc sao chép các cờ như `-XX:NewRatio`, `-XX:SurvivorRatio` hoặc ép `-XX:MaxGCPauseMillis` quá nhỏ sang G1GC thường làm G1 thu gom quá dày, tụt throughput và tăng CPU dù heap còn dư.
+          - **Đừng chỉ nhìn Heap, hãy đo RSS:** Trên container Kubernetes, native memory của G1 (Card Table / Remembered Sets) hoặc Metaspace thay đổi theo JDK có thể đẩy **Container RSS** chạm `OOMKilled` dù Heap chưa đầy.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng Java Flight Recorder và các chỉ số JVM để tìm nguyên nhân hồi quy hiệu năng sau di trú như thế nào?"
+        knowledge: "Khai thác Java Flight Recorder (JFR) và JVM Metrics để khoanh vùng hồi quy hiệu năng: ghi JFR profile (`-XX:StartFlightRecording=...`) trên cả runtime cũ và mới dưới cùng tải giả lập, đối chiếu hotspot CPU, allocation profile, lock contention, thread parking/pinning, metaspace và JIT compilation tiers (TieredCompilation / C2)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để khoanh vùng nguyên nhân hồi quy hiệu năng sau di trú JDK, cách hiệu quả nhất là bật **Java Flight Recorder (JFR)** ghi profile trên cả runtime cũ và runtime mới dưới **cùng kịch bản tải**, sau đó đối chiếu song song 5 lớp chỉ số: **CPU hotspot, allocation rate, lock contention, thread parking/pinning và JIT compilation**. JFR có chi phí vận hành rất thấp (thường ~1–2%) nên chạy được cả trong staging load test lẫn production canary.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Khi một ứng dụng chậm đi sau khi nâng JDK, nguyên nhân có thể đến từ thư viện đổi thuật toán, chế độ mã hóa/TLS khác đi, G1 thay ParallelGC, hoặc một phương thức nóng bị deoptimize ở JIT C2. JFR cung cấp sự kiện ở mức JVM thay vì chỉ đếm metric bề mặt:
+
+          - **CPU & Execution Sample (`jdk.ExecutionSample`):** Tìm phương thức chiếm CPU tăng đột biến (ví dụ regex, JSON parser, crypto hoặc reflection).
+          - **Allocation Profile (`jdk.ObjectAllocationInNewTLAB` / `OutsideTLAB`):** Kiểm tra xem tỷ lệ cấp phát đối tượng rác có tăng vọt gây áp lực lên GC hay không.
+          - **Lock Contention & Thread (`jdk.JavaMonitorEnter`, `jdk.ThreadPark`, `jdk.VirtualThreadPinned`):** Phát hiện nghẽn cổ chai ở `synchronized`, `ReentrantLock` hoặc carrier thread pinning.
+          - **GC & Memory (`jdk.GarbageCollection`, `jdk.MetaspaceSummary`):** Đối chiếu tổng thời gian pause, allocation stall và biến động Metaspace/CodeCache.
+          - **JIT Compilation (`jdk.Compilation`, `jdk.Deoptimization`):** Xác nhận CodeCache không bị đầy (nếu đầy JIT dừng biên dịch khiến code chạy bằng interpreter cực chậm).
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Chạy kèm JFR từ lúc khởi động hoặc dump bản ghi 120s lúc đang load test
+          java -XX:StartFlightRecording=name=mig-after,settings=profile,duration=120s,filename=/tmp/jdk21.jfr \
+               -jar app.jar
+
+          # Hoặc kích hoạt động trên process đang chạy bằng jcmd và xem tóm tắt nhanh
+          jcmd <PID> JFR.start name=canary settings=profile duration=60s filename=/tmp/canary.jfr
+          jfr summary /tmp/canary.jfr
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy warm-up JIT không đồng đều:** Nếu bắt đầu đo ngay khi vừa khởi động hoặc so sánh bản JDK mới chưa warm-up C2 xong với bản cũ đã chạy ổn định lâu, số liệu CPU/latency sẽ bị nhiễu nặng; luôn phải chạy giai đoạn warm-up đủ lâu trước khi bắt đầu lấy mẫu JFR đối chiếu.
+          - **Kiểm tra CodeCache & Metaspace:** Một nguyên nhân kinh điển khiến dịch vụ chậm dần sau vài giờ di trú là `ReservedCodeCacheSize` bị bão hòa do nhiều lambda/proxy mới được sinh ra, hãy kiểm tra sự kiện `jdk.CodeCacheFull` trong JFR.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hành vi đồng thời, tài nguyên container và cờ cấu hình JVM"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá giả định về thứ tự duyệt collection hoặc thứ tự thực thi khi hành vi quan sát được thay đổi giữa các JDK ra sao?"
+        knowledge: "Nhận diện giả định ngầm về thứ tự không được đảm bảo của JDK: thay đổi hash seed/thuật toán nội bộ trong `HashMap`/`HashSet`, `Set.of()`/`Map.of()` (cố tình ngẫu nhiên hóa thứ tự duyệt giữa các lần chạy JVM từ JDK 9+) hoặc `Stream.parallel()` có thể làm vỡ code/test dựa ngầm vào thứ tự duyệt; phải dùng `LinkedHashMap`/`LinkedHashSet` hoặc `Comparator` tường minh nếu nghiệp vụ cần thứ tự."
+        answer: |
+          #### 1. Trả lời trực diện
+          Mọi đoạn mã hoặc test phụ thuộc vào thứ tự duyệt của `HashMap`, `HashSet`, `Set.of()`, `Map.of()` hoặc thứ tự thực thi của `Stream.parallel()` đều đang dựa trên **hành vi không được đặc tả đảm bảo (unspecified behavior)**. Khi nâng JDK, thay đổi hàm băm nội bộ hoặc cơ chế ngẫu nhiên hóa thứ tự giữa các lần chạy JVM sẽ làm kết quả biến đổi khó đoán; cách khắc phục triệt để là ép thứ tự tường minh bằng `LinkedHashMap`, `LinkedHashSet`, `TreeMap` hoặc `Comparator`.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Từ JDK 9 trở đi, các factory method bất biến như `Set.of(...)` và `Map.of(...)` chủ động **ngẫu nhiên hóa thứ tự duyệt (iteration order randomization)** bằng một salt sinh ngẫu nhiên mỗi lần khởi động JVM nhằm ngăn developer viết code phụ thuộc ngầm vào thứ tự phần tử. Ngoài ra, sự thay đổi ngưỡng treeify, cấu trúc bucket nội bộ của `HashMap` hoặc cách chia fork/join của `parallelStream()` cũng làm kết quả tuần tự hóa JSON, xuất CSV hoặc assertion trong unit test bị đảo lộn giữa hai phiên bản JDK.
+
+          | Collection / Cơ chế | Đảm bảo thứ tự không? | Hành vi khi nâng JDK | Giải pháp chuẩn |
+          | :--- | :--- | :--- | :--- |
+          | `HashMap` / `HashSet` | Không | Có thể đổi thứ tự duyệt nếu hash/bucket đổi | Dùng `LinkedHashMap` / `LinkedHashSet` (giữ thứ tự chèn) |
+          | `Map.of()` / `Set.of()` | Không (JDK 9+ cố tình random theo lần chạy) | Đổi thứ tự ngay cả khi chạy lại cùng một JDK | Dùng `LinkedHashMap` + `Collections.unmodifiableMap` hoặc sort |
+          | `Stream.parallel()` | Không bảo toàn thứ tự nếu dùng `forEach` | Khác biệt lịch thread/JIT làm thứ tự ra khác | Dùng `forEachOrdered()` hoặc `collect()` theo collector giữ thứ tự |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Tránh: phụ thuộc thứ tự serialize hoặc assert từ HashMap / Map.of
+          // Map<String, Integer> cfg = Map.of("a", 1, "b", 2, "c", 3);
+
+          // Nên: tường minh thứ tự chèn hoặc sắp xếp trước khi xuất/so sánh
+          Map<String, Integer> ordered = new LinkedHashMap<>();
+          ordered.put("a", 1);
+          ordered.put("b", 2);
+          ordered.put("c", 3);
+          // Hoặc với Stream kết quả đầu ra cần ổn định:
+          List<String> sorted = items.parallelStream().sorted(Comparator.naturalOrder()).toList();
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy flaky test theo thứ tự JSON/SQL:** Unit test dùng `assertEquals("{\"a\":1,\"b\":2}", json)` trên một `HashMap` thường xanh ở JDK 8 và đỏ ngẫu nhiên ở JDK 17/21; cần sửa test sang so sánh ngữ nghĩa JSON hoặc dùng `LinkedHashMap`/`TreeMap` ở tầng tạo payload.
+          - **Không dựa vào `hashCode()` mặc định làm khóa sắp xếp:** `Object.hashCode()` trên JVM mới không phải là địa chỉ bộ nhớ cố định và có thể đổi chiến lược sinh giữa các bản JDK.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng bài kiểm thử để phát hiện race condition và khác biệt lịch thực thi luồng khi thay đổi JVM bằng cách nào?"
+        knowledge: "Thiết kế kiểm thử phát hiện Race Condition & Timing Sensitivity khi đổi JVM/JIT: sự thay đổi tốc độ JIT, tối ưu hóa bộ nhớ hoặc cơ chế lập lịch luồng trên JDK mới có thể làm lộ các lỗi thiếu đồng bộ vốn bị che khuất trước đó; dùng stress test đa luồng (`CyclicBarrier`/`CountDownLatch`, lặp nhiều lần) và công cụ kiểm tra concurrency."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi nâng cấp JVM, JIT compiler mới tối ưu hóa nhanh hơn và bộ nhớ/GC có nhịp độ khác đi, dễ làm lộ các **race condition tiềm ẩn** vốn trước đây được "che giấu" nhờ độ trễ ngẫu nhiên của JVM cũ. Để chủ động phát hiện sớm trước production, cần thiết kế các **stress test đồng thời lặp nhiều lần** dùng điểm đồng bộ hóa (`CyclicBarrier` / `CountDownLatch`) để ép nhiều luồng va chạm đúng thời điểm và bật công cụ phân tích trạng thái dữ liệu sau khi kết thúc.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Một đoạn code thiếu `volatile`, đọc/ghi `HashMap` không đồng bộ hay kiểm tra-rồi-cập-nhật (check-then-act) không atomic có thể chạy "may mắn" trên JDK 8 vì độ trễ I/O hoặc tốc độ JIT cũ khiến hai luồng ít khi giao nhau. Trên JDK 17/21, Tiered Compilation, escape analysis hoặc thuật toán GC mới rút ngắn thời gian thực thi từng bước và làm lỗi mất cập nhật, `ConcurrentModificationException` hoặc deadlock bộc lộ rõ.
+
+          Các kỹ thuật kiểm thử cần áp dụng gồm:
+          - **Đồng bộ hóa điểm xuất phát (`CyclicBarrier`):** Bắt N luồng chờ tại rào cản rồi đồng loạt lao vào critical section để tăng tối đa xác suất tranh chấp (contention).
+          - **Lặp đa chu kỳ kết hợp nhiều cấu hình JIT/GC:** Chạy test lặp hàng trăm/nghìn vòng với cờ như `-Xcomp` hoặc `-XX:TieredStopAtLevel=1` và chế độ mặc định để kiểm tra ở cả hai nhịp độ tối ưu.
+          - **Xác minh invariant sau chạy:** Kiểm tra tổng số tiền, kích thước collection, tính bất biến của state machine chứ không chỉ assert "không ném exception".
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          int threads = 16;
+          CyclicBarrier startGate = new CyclicBarrier(threads);
+          CountDownLatch doneGate = new CountDownLatch(threads);
+          for (int i = 0; i < threads; i++) {
+              executor.submit(() -> {
+                  try {
+                      startGate.await(); // Ép toàn bộ luồng cùng xuất phát một thời điểm
+                      counterService.incrementSafely();
+                  } finally {
+                      doneGate.countDown();
+                  }
+              });
+          }
+          doneGate.await(10, TimeUnit.SECONDS);
+          assertEquals(threads, counterService.getValue());
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy kết luận vội "lỗi do JDK mới":** Khi một race condition chỉ nổ trên JDK 21 mà chưa từng thấy trên JDK 8, phần lớn nguyên nhân là bug thiếu đồng bộ có sẵn trong code/thư viện được phơi bày do timing mới chứ không phải lỗi của JVM.
+          - **Nhớ timeout ở test đa luồng:** Luôn đặt timeout rõ ràng cho `CountDownLatch.await(...)` hoặc `Future.get(...)` để deadlock làm fail CI nhanh thay vì treo build runner hàng giờ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi thử chuyển tác vụ I/O sang virtual threads, bạn kiểm chứng vấn đề pinning và tương thích thư viện như thế nào?"
+        knowledge: "Kiểm chứng Virtual Threads (JEP 444 trên JDK 21+) về Pinning và Tương thích thư viện: xác minh các khối `synchronized` bao quanh I/O blocking (trong code app, JDBC driver cũ hay thư viện HTTP/logging) hoặc JNI call không gây **pinning** carrier platform thread (bật `-Djdk.tracePinnedThreads=full` hoặc JFR event `jdk.VirtualThreadPinned` trên JDK 21/23, hoặc nâng lên JDK 24 JEP 491 giải quyết pinning ở `synchronized`)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi chuyển các tác vụ blocking I/O sang **Virtual Threads** (JEP 444 trên JDK 21+), rủi ro lớn nhất cần kiểm chứng là **pinning** — hiện tượng virtual thread bị gắn chặt vào carrier platform thread (khi gọi I/O blocking bên trong khối `synchronized` hoặc qua JNI), làm cạn kiệt `ForkJoinPool` mặc định và gây nghẽn toàn dịch vụ. Cách kiểm chứng chuẩn là bật phát hiện pinning bằng JFR event `jdk.VirtualThreadPinned` hoặc `-Djdk.tracePinnedThreads=full` khi chạy load test.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Trên JDK 21–23, khi một virtual thread thực hiện thao tác blocking (như đọc socket JDBC, HTTP client hoặc `Thread.sleep`), JVM thường unmount nó khỏi carrier thread để carrier phục vụ virtual thread khác. Tuy nhiên, nếu tại thời điểm đó stack frame đang giữ monitor của một khối `synchronized` hoặc đang ở trong hàm native/JNI, JVM **không thể unmount** virtual thread (gọi là *pinned*). Nếu có hàng trăm yêu cầu cùng bị pin, toàn bộ carrier thread (thường bằng số CPU core) sẽ bị kẹt.
+
+          - **Biện pháp trên JDK 21/23:** Rà soát toàn bộ stack trace có `jdk.VirtualThreadPinned`, thay `synchronized` quanh đoạn blocking I/O bằng `ReentrantLock` và nâng cấp JDBC driver/HTTP client/logging appender lên bản đã hỗ trợ virtual threads.
+          - **Tiến hóa ở JDK 24 (JEP 491):** JDK 24 đã giải quyết được cơ chế pinning đối với `synchronized`, cho phép virtual thread unmount ngay cả khi đang giữ monitor trong phần lớn trường hợp (chỉ còn giới hạn ở JNI/class initialization). Tuy vậy, nếu đang vận hành trên JDK 21 LTS, kiểm soát `synchronized` vẫn là bắt buộc.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Trên JDK 21: in stack trace khi xảy ra pinning trong môi trường test/staging
+          java -Djdk.tracePinnedThreads=full -jar app.jar
+
+          # Hoặc ghi nhận sự kiện pinning qua JFR với ngưỡng > 20ms trên production/staging
+          jcmd <PID> JFR.start settings=profile filename=/tmp/vt-check.jfr
+          # Kiểm tra event jdk.VirtualThreadPinned trong file JFR
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy pinning nằm trong thư viện thứ ba:** Nhiều trường hợp code ứng dụng không dùng `synchronized`, nhưng JDBC driver cũ (MySQL/PostgreSQL/Oracle bản cũ), thư viện connection pool hoặc Logback appender cũ lại dùng `synchronized` khi ghi socket/file, gây nghẽn âm thầm dưới tải cao.
+          - **Đừng dùng `Executors.newFixedThreadPool` bọc quanh virtual thread:** Không cần và không nên pool virtual thread; nếu cần giới hạn đồng thời xuống DB/external API, hãy dùng `Semaphore`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra việc truyền `ThreadLocal`, security context và tracing context khi thay đổi mô hình thực thi đồng thời ra sao?"
+        knowledge: "Kiểm soát Context Propagation (`ThreadLocal`, `MDC`, `SecurityContext`) khi đổi mô hình đồng thời: tránh dùng `ThreadLocal` chứa buffer nặng đắt tiền với hàng triệu virtual threads (gây bùng nổ RAM — cân nhắc `ScopedValue` hoặc pool giới hạn), và bảo đảm context được truyền qua các tác vụ bất đồng bộ (`TaskDecorator`, Micrometer Context Propagation)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi chuyển mô hình đồng thời sang bất đồng bộ hoặc **Virtual Threads**, cần kiểm chứng hai khía cạnh của context (`ThreadLocal`, MDC logging, `SecurityContext`, tracing span): **(1) rò rỉ hoặc bùng nổ bộ nhớ** nếu giữ nguyên thói quen cache buffer nặng trong `ThreadLocal` trên hàng trăm nghìn virtual threads, và **(2) thất lạc context** khi luồng công việc nhảy sang worker thread khác. Giải pháp hiện đại là dùng pool giới hạn hợp lý hoặc chuyển sang **`ScopedValue`** (từ JDK 25 ổn định / preview ở JDK 21–24) kết hợp cơ chế truyền context tường minh như Micrometer Context Propagation hay `TaskDecorator`.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Với platform thread truyền thống (vài trăm thread trong pool), `ThreadLocal<SimpleDateFormat>` hay `ThreadLocal<byte[]>` được dùng để tái sử dụng đối tượng đắt tiền. Nhưng với virtual threads (tạo mới cho mỗi request, không pool, có thể tồn tại hàng chục nghìn đến hàng triệu instance đồng thời), mỗi virtual thread sẽ có bản sao `ThreadLocal` riêng → dẫn đến **tốn RAM khổng lồ hoặc thậm chí mất tác dụng cache**.
+
+          | Khía cạnh | Vấn đề trên mô hình đồng thời mới | Cách xử lý chuẩn |
+          | :--- | :--- | :--- |
+          | **Buffer / Object nặng trong `ThreadLocal`** | Nhân bản theo hàng trăm nghìn virtual threads → OOM | Thay bằng pool dùng chung có giới hạn (như `BlockingQueue`/pool) hoặc tạo mới nhẹ |
+          | **Truyền Context (TraceID, User, MDC)** | Bị mất hoặc leak sang request khác khi chạy async/pool | Bọc task qua `TaskDecorator` (Spring), `ContextExecutorService` hoặc Micrometer Context Propagation |
+          | **Dữ liệu bất biến theo phạm vi call** | `ThreadLocal` dễ quên `.remove()`, có thể bị sửa ngầm | Sử dụng `ScopedValue` (JDK 25 GA, preview ở JDK 21–24) kết hợp `StructuredTaskScope` |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Truyền MDC / SecurityContext an toàn qua ranh giới async bằng Spring TaskDecorator
+          public class ContextCopyingDecorator implements TaskDecorator {
+              @Override
+              public Runnable decorate(Runnable runnable) {
+                  Map<String, String> mdc = MDC.getCopyOfContextMap();
+                  return () -> {
+                      try {
+                          if (mdc != null) MDC.setContextMap(mdc);
+                          runnable.run();
+                      } finally {
+                          MDC.clear(); // Luôn dọn sạch để tránh context leak trên worker thread
+                      }
+                  };
+              }
+          }
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy context leak trên platform thread pool:** Quên `MDC.clear()` hoặc `SecurityContextHolder.clearContext()` trong khối `finally` khi dùng `ThreadPoolExecutor` sẽ khiến request sau kế thừa nhầm thông tin user/traceId của request trước — lỗi bảo mật nghiêm trọng.
+          - **Đừng lạm dụng `InheritableThreadLocal` với thread pool:** `InheritableThreadLocal` chỉ sao chép tại thời điểm **tạo thread mới**, hoàn toàn vô tác dụng khi submit task vào thread pool đã tạo sẵn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác minh JVM nhận đúng giới hạn CPU và bộ nhớ trong container trước và sau khi nâng cấp JDK bằng cách nào?"
+        knowledge: "Xác minh Container Awareness (cgroups v1 vs v2) trên JVM: JDK hiện đại (8u191+, 11+, 17+, 21+ hỗ trợ cgroups v2 từ JDK 15+) tự nhận diện limit CPU/RAM của container (`UseContainerSupport` bật mặc định); chạy `java -XshowSettings:system -version` trong container đích để chắc chắn JVM thấy đúng `Memory Limit` và `Active Processor Count` (tránh tình trạng định size sai `MaxRAMPercentage` hoặc ForkJoinPool)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để xác minh JVM nhận đúng giới hạn CPU và RAM trong container trước và sau khi nâng cấp JDK, cần kiểm tra trực tiếp bên trong container đích bằng lệnh **`java -XshowSettings:system -version`** và đối chiếu `Memory Limit` cũng như `Active Processor Count` với cấu hình `limits.cpu` / `limits.memory` của Kubernetes/Docker. Điều này đặc biệt quan trọng khi nâng cấp từ JDK 8 cũ hoặc chuyển đổi host chạy **cgroups v1 sang cgroups v2**.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Các bản JDK cũ (trước 8u191 hoặc trước JDK 11) không nhận diện cgroups nên nhìn thấy toàn bộ RAM/CPU của host node vật lý rồi định size Heap, GC threads và `ForkJoinPool` quá lớn, dẫn tới `OOMKilled` ngay khi container có giới hạn RAM nhỏ. Từ JDK 11 trở đi cờ `-XX:+UseContainerSupport` được bật mặc định, và từ **JDK 15+ (cũng như backport ở các bản update mới của JDK 11/17/21)** JVM hỗ trợ đầy đủ **cgroups v2** (được các Linux distro mới như Ubuntu 22+, Debian 12+, Amazon Linux 2023 dùng mặc định).
+
+          Những điểm cần đối chiếu trên container đích:
+          - **`Active Processor Count`:** Ảnh hưởng trực tiếp đến số carrier thread của Virtual Threads, kích thước `ForkJoinPool.commonPool()`, và số GC worker threads.
+          - **`Memory Limit` & `-XX:MaxRAMPercentage`:** Nếu JVM đọc nhầm cgroups (ví dụ JDK bản quá cũ trên host cgroups v2), nó fallback về RAM của host và đặt `-Xmx` vượt giới hạn pod.
+          - **CPU Quota vs CPU Shares:** Ở Kubernetes, `resources.limits.cpu` quy định quota cứng; nếu chỉ đặt `requests.cpu` mà không đặt `limits.cpu`, JVM tính theo số core có thể cao hoặc thấp hơn kỳ vọng tùy version JDK (thay đổi liên quan `PreferContainerQuotaForCPUCount`).
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Chạy kiểm tra thực tế bên trong container/pod có giới hạn tài nguyên
+          docker run --rm --cpus="2" --memory="1024m" eclipse-temurin:21-jre \
+            java -XshowSettings:system -version
+
+          # Các dòng cần xác nhận trong output:
+          #   Operating System Metrics:
+          #       Provider: cgroupv2
+          #       Effective CPU Count: 2
+          #       Memory Limit: 1.00G
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy nâng cấp OS node làm mất container awareness của app JDK cũ:** Khi hạ tầng Kubernetes nâng kernel sang cgroups v2 trong khi dịch vụ vẫn chạy image JDK 11 cũ chưa có bản vá cgroups v2, dịch vụ bỗng dưng nhìn thấy 64 GB RAM của host thay vì 2 GB limit của pod và chết `OOMKilled` hàng loạt.
+          - **Không đặt `MaxRAMPercentage` quá sát 100%:** Nên giữ khoảng `70.0–75.0` để chừa RAM cho Metaspace, thread stacks, DirectByteBuffer và native memory của OS/agent.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá ảnh hưởng của cờ JVM bị loại bỏ hoặc đổi ý nghĩa và xây dựng bộ tham số thay thế ra sao?"
+        knowledge: "Rà soát và dọn dẹp JVM Flags khi nâng cấp: nhiều cờ đã bị deprecated, obsolete hoặc removed giữa các bản JDK (như `-XX:+UseConcMarkSweepGC` bị xóa ở JDK 14, `-XX:PermSize`/`MaxPermSize` ở JDK 8/11, `-XX:+AggressiveOpts`, `-Xverify:none` hay các cờ `-XX:+PrintGCDetails` chuyển sang Unified Logging `-Xlog:gc*` từ JDK 9+); chạy kiểm thử startup với tập flags mới để tránh JVM từ chối khởi động (`Unrecognized VM option`)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Nhiều cờ JVM (`-XX:...`) quen thuộc ở JDK 8/11 đã bị deprecated, obsolete hoặc **removed hoàn toàn** ở các bản JDK mới hơn, khiến JVM từ chối khởi động ngay lập tức với lỗi **`Unrecognized VM option`**. Trước khi nâng cấp, cần rà soát toàn bộ biến môi trường `JAVA_OPTS` / `JAVA_TOOL_OPTIONS`, khởi chạy thử trên JDK đích và chuyển các cờ logging cũ sang chuẩn **Unified JVM Logging (`-Xlog:...`)**.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          JVM phân biệt rõ 3 mức độ vòng đời cờ: *deprecated* (vẫn hoạt động, in cảnh báo), *obsolete* (không còn tác dụng nhưng tạm thời không làm crash JVM) và *removed/expired* (JVM báo lỗi `Unrecognized VM option` và thoát với exit code khác 0). Với những cụm Kubernetes dùng chung ConfigMap/Helm template cho nhiều service, chỉ một cờ bị xóa còn sót lại sẽ khiến toàn bộ pod crash loop khi đổi base image JDK.
+
+          | Cờ JVM cũ (JDK 8/11) | Trạng thái trên JDK hiện đại | Cách xử lý / Cờ thay thế |
+          | :--- | :--- | :--- |
+          | `-XX:PermSize` / `MaxPermSize` | Obsolete / Removed (PermGen xóa từ JDK 8) | Xóa bỏ; dùng `-XX:MetaspaceSize` / `MaxMetaspaceSize` nếu cần giới hạn |
+          | `-XX:+UseConcMarkSweepGC` | Removed từ JDK 14 | Xóa bỏ để dùng `G1GC` mặc định hoặc chuyển `-XX:+UseZGC` |
+          | `-XX:+AggressiveOpts` | Removed từ JDK 12 | Xóa bỏ hoàn toàn |
+          | `-Xverify:none` / `-noverify` | Deprecated / không khuyến nghị | Xóa bỏ để giữ an toàn kiểm chứng bytecode |
+          | `-XX:+PrintGCDetails`, `-XX:+PrintGCDateStamps` | Removed từ JDK 9+ | Đổi sang `-Xlog:gc*,gc+age=trace:file=gc.log:time,uptime` |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Kiểm tra nhanh toàn bộ tập JAVA_OPTS trên JDK đích trước khi đưa vào Helm/Dockerfile
+          java $NEW_JAVA_OPTS -Xlog:gc*:stdout:time,level,tags -version
+
+          # Tùy chọn tạm thời trong quá trình chuyển tiếp nếu chưa dọn kịp cờ mới bị obsolete
+          # (chỉ dùng ngắn hạn khi debug, KHÔNG khuyến nghị giữ lâu dài ở production):
+          # -XX:+IgnoreUnrecognizedVMOptions
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy chết người của `-XX:+IgnoreUnrecognizedVMOptions`:** Đưa cờ này vào production để "lờ đi" lỗi khởi động rất nguy hiểm vì nó đồng thời nuốt luôn các lỗi gõ sai tên cờ quan trọng (như gõ nhầm `-XX:MaxRAMPercentge`), khiến cấu hình bộ nhớ/GC không có hiệu lực mà không ai biết.
+          - **Đừng quên kiểm tra Dockerfile, Helm values và entrypoint script:** Cờ JVM thường nằm rải rác ở `CMD`, `ENV JAVA_TOOL_OPTIONS`, Terraform/ECS task definition và `systemd` unit file.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt lỗi do JDK, hệ điều hành, kiến trúc máy và cấu hình triển khai trong quá trình điều tra sự cố như thế nào?"
+        knowledge: "Cô lập nguyên nhân gốc giữa 4 lớp trong điều tra sự cố sau nâng cấp: (1) JDK (JVM flags, TLS/CLDR/UTF-8, GC, strong encapsulation); (2) OS/Base Image (Debian vs Alpine musl, tzdata, CA certs, cgroups v2); (3) Kiến trúc CPU (`amd64` vs `arm64`, JNI, SIMD intrinsics); (4) Cấu hình triển khai (env vars, thread/heap limits, proxy) bằng cách thay đổi từng biến số một trong môi trường tái lập."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để tránh đoán mò khi xảy ra sự cố sau nâng cấp, cần **cô lập nguyên nhân gốc theo 4 lớp tách biệt**: **(1) JDK Runtime**, **(2) OS / Base Image**, **(3) Kiến trúc CPU**, và **(4) Cấu hình triển khai**. Nguyên tắc điều tra là thiết lập môi trường tái lập tối giản và **chỉ thay đổi một biến số duy nhất tại một thời điểm** (ví dụ đổi JDK nhưng giữ nguyên base image và kiến trúc CPU) để xác định đúng tầng phát sinh lỗi.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Trong thực tế nâng cấp JDK, các đội thường gộp nhiều thay đổi cùng lúc trong một PR: nâng từ JDK 11 lên JDK 21, chuyển base image từ Debian sang Alpine (`musl`), đồng thời chuyển node từ `amd64` sang `arm64`. Khi ứng dụng lỗi font chữ, TLS fail hay crash native, việc gộp 4 lớp biến động làm không thể biết nguyên nhân thực sự đến từ đâu.
+
+          | Lớp cần cô lập | Dấu hiệu / Lỗi đặc trưng thường gặp | Cách kiểm chứng nhanh |
+          | :--- | :--- | :--- |
+          | **1. JDK Runtime** | `InaccessibleObjectException`, khác biệt `CLDR` date format, `UTF-8` mặc định (JEP 400), TLS 1.0/1.1 bị khóa, đổi GC/flags | Giữ nguyên container OS & CPU cũ, chỉ đổi phiên bản JDK |
+          | **2. OS / Base Image** | Lỗi DNS/JNI trên Alpine (`musl`), thiếu font (`FontConfiguration`), thiếu `tzdata` hoặc thiếu CA root trong `cacerts` hệ thống | Chạy cùng JDK trên cả Debian slim và Alpine để đối chiếu |
+          | **3. Kiến trúc CPU** | `UnsatisfiedLinkError` với `.so` thiếu `aarch64`, sai lệch JIT SIMD intrinsics, throughput/p99 khác trên `arm64` | Chạy cùng image tag `--platform linux/amd64` vs `linux/arm64` |
+          | **4. Cấu hình triển khai** | `OOMKilled`, thread/pool limit sai, proxy/env var `JAVA_TOOL_OPTIONS` đè cấu hình | So sánh `env`, `jcmd VM.flags`, `jcmd VM.system_properties` giữa pod cũ và mới |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # 1. Kiểm tra thông số thực tế đang chạy trên instance lỗi (flags, system properties, cgroups)
+          jcmd <PID> VM.flags
+          jcmd <PID> VM.system_properties | grep -E "java\.version|os\.arch|file\.encoding|locale"
+
+          # 2. Cô lập theo ma trận tối giản khi tái lập bằng container
+          # Case A (đổi JDK, giữ OS+arch): debian-jdk11-amd64  -> debian-jdk21-amd64
+          # Case B (giữ JDK, đổi OS):       debian-jdk21-amd64  -> alpine-jdk21-amd64
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Alpine + Java AWT/PDF/Excel:** Chuyển sang Alpine Linux rất hay gặp lỗi `NullPointerException` hoặc `UnsatisfiedLinkError` khi render PDF/Excel (Apache POI, JasperReports) do thiếu thư viện `fontconfig`/`freetype`, đây là lỗi của **lớp OS/Base image** chứ không phải lỗi của JDK 17/21.
+          - **Thu thập bằng chứng bằng `jcmd` trước khi restart pod:** Nếu vội xóa pod lỗi để khôi phục dịch vụ mà chưa kịp lấy thread dump, heap info hoặc `VM.flags`, quá trình truy tìm nguyên nhân giữa 4 lớp sẽ mất hết dấu vết.
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử hồi quy, triển khai theo giai đoạn và quản trị ngoại lệ"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế tiêu chí chấp nhận di trú bao gồm tính đúng đắn, bảo mật và hiệu năng như thế nào?"
+        knowledge: "Xác lập tiêu chí Acceptance Criteria đa chiều cho đợt di trú: (1) Functional Correctness (100% unit/integration/E2E & golden contract tests PASS, zero critical exceptions); (2) Security & Compliance (loại bỏ `--add-opens` không kiểm soát, TLS/JCA chuẩn, sạch CVE nghiêm trọng); (3) Performance & Stability (p95/p99 latency, throughput, CPU/RSS/GC nằm trong ngưỡng SLA so với baseline cũ)."
+        answer: |
+          #### 1. Trả lời trực diện
+          Tiêu chí chấp nhận (**Acceptance Criteria**) cho một đợt di trú JDK không thể chỉ dừng ở việc "build xanh và chạy được", mà phải được đo lường trên 3 trụ cột định lượng so với đường cơ sở (baseline) của phiên bản cũ: **(1) Tính đúng đắn chức năng (Functional Correctness)**, **(2) Bảo mật & Tuân thủ (Security & Compliance)**, và **(3) Hiệu năng & Độ ổn định (Performance & Stability)**. Mọi ngoại lệ chưa đạt chuẩn đều phải có vé ghi nhận rủi ro rõ ràng trước khi sign-off.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Khi nâng cấp JDK hoặc framework lớn, nhiều sai lệch tinh vi về định dạng ngày tháng, bảo mật kết nối hoặc memory footprint không làm fail unit test đơn lẻ nhưng lại vi phạm SLA vận hành hoặc chính sách bảo mật doanh nghiệp. Việc thiết lập Acceptance Criteria đa chiều giúp toàn bộ team Dev, QA, Security và SRE có chung thước đo Go/No-Go khách quan.
+
+          | Trụ cột đánh giá | Tiêu chí định lượng (Ví dụ chuẩn mực) | Cách kiểm chứng |
+          | :--- | :--- | :--- |
+          | **1. Functional Correctness** | 100% unit/integration/E2E & contract tests PASS; zero exception mới (`LinkageError`, `InaccessibleObjectException`, sai lệch golden output) | CI dual-runtime matrix + golden dataset comparison |
+          | **2. Security & Compliance** | Không phát sinh `--add-opens` mới không có kiểm soát; TLS/JCA đạt chuẩn (TLS 1.2+/1.3); sạch CVE Critical/High trên dependency & base image | Security scan (Trivy/OWASP), kiểm tra JVM args & handshake test |
+          | **3. Performance & Stability** | p95/p99 latency, throughput, CPU, container RSS và GC pause nằm trong ngưỡng cho phép (ví dụ sai lệch <= 5% hoặc tốt hơn baseline) sau soak test | Load test + soak test (8–24h) + phân tích JFR & Prometheus |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```markdown
+          ## Checklist Go/No-Go Di Trú JDK 11 -> JDK 21 (Service Billing)
+          - [x] Functional: 100% Contract Test & Golden Output PASS trên cả JDK 21
+          - [x] Security: Không có `--add-opens` tạm thời; 0 CVE Critical trên image mới
+          - [x] Stability: Soak test 12h với tải 2x không tăng RSS tuyến tính; GC pause p99 < 30ms
+          - [x] Observability: Log/metrics phân tách được tag `jvm.version=21`
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy bỏ qua Soak Test dài giờ:** Có những lỗi rò rỉ Metaspace, `DirectByteBuffer` hoặc thread leak chỉ bộc lộ sau 6–12 giờ chạy liên tục, không bao giờ xuất hiện trong bài load test ngắn 10 phút.
+          - **Phải đo baseline trước khi nâng cấp:** Nếu không chụp sẵn số liệu p95/p99, RSS, GC pause và allocation rate của hệ thống cũ trước khi bắt đầu di trú, nhóm sẽ không có cơ sở khách quan để kết luận bản mới nhanh hơn hay bị hồi quy.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tạo bộ dữ liệu kiểm thử và trường hợp biên để so sánh kết quả hệ thống giữa runtime cũ và mới ra sao?"
+        knowledge: "Xây dựng bộ Golden Test Data & Edge Cases đối chiếu Dual-Runtime: tập hợp các mẫu dữ liệu biên (ký tự Unicode/tiếng Việt không dấu/emoji kiểm tra UTF-8, ngày chuyển đổi DST/cuối năm, số tiền lớn, XML phức tạp, JWT/TLS handshake) chạy đối chiếu output giữa JDK cũ và JDK mới để phát hiện sai lệch tinh vi."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để phát hiện các sai lệch tinh vi về hành vi giữa runtime cũ và mới (những lỗi không làm crash nhưng làm sai dữ liệu), cần xây dựng **bộ dữ liệu kiểm thử chuẩn đối chiếu (Golden Test Data)** tập trung vào các trường hợp biên nhạy cảm với thay đổi JDK như **Unicode/tiếng Việt, múi giờ & ngày chuyển đổi DST, số thập phân chính xác, XML phức tạp và TLS/JWT**, sau đó chạy song song trên hai runtime và so sánh output tự động.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Từ JDK 8 lên JDK 17/21/25, hàng loạt mặc định quan trọng đã thay đổi âm thầm: charset mặc định chuyển sang UTF-8 (JEP 400 từ JDK 18), dữ liệu locale mặc định chuyển từ `JRE` sang `CLDR`, thuật toán làm tròn/định dạng số `NumberFormat`/`BigDecimal` có thể khác chi tiết, trình phân tích XML (`JAXP`) siết giới hạn thực thể và chữ ký/thuật toán TLS/JWT cũng được thắt chặt. Unit test với dữ liệu đơn giản kiểu `"abc"`, `"2024-01-01"` sẽ không bao giờ chạm tới những vùng thay đổi này.
+
+          Các nhóm case biên bắt buộc trong Golden Dataset:
+          - **Văn bản & Encoding:** Chuỗi tiếng Việt có dấu (dựng sẵn NFC và tổ hợp NFD), emoji 4-byte, CSV/file không khai báo charset tường minh.
+          - **Ngày giờ & Locale:** Ngày cuối năm theo tuần ISO (`YYYY` vs `yyyy`), ngày chuyển DST (`America/New_York`), parse/format tháng tiếng Việt (`"thg 11"` vs `"Tháng 11"` do CLDR).
+          - **Toán học & Tiền tệ:** `BigDecimal` với scale lớn, làm tròn `RoundingMode`, định dạng tiền tệ VNĐ/USD có dấu phân cách nghìn/thập phân theo locale.
+          - **Tích hợp & Bảo mật:** Tài liệu XML có nhiều tầng lồng nhau/namespace, xác thực JWT RS256/ES256 và bắt tay TLS với đối tác ngoài.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Golden test đối chiếu bất biến giữa các JDK với dữ liệu nhạy cảm
+          @ParameterizedTest
+          @CsvSource({
+              "Nguyễn Văn Á, vi-VN, 2024-12-30T23:59:59+07:00, 1234567.89",
+              "Phở Hà Nội 🍜, en-US, 2024-03-10T01:30:00-05:00, 999999999999.995"
+          })
+          void verifyGoldenSerialization(String text, String tag, String isoTime, BigDecimal amount) {
+              String actualCanonical = payloadBuilder.buildCanonicalJson(text, Locale.forLanguageTag(tag), isoTime, amount);
+              assertEquals(expectedGoldenMap.get(text), actualCanonical);
+          }
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "vỡ chuỗi ngày giờ trong log/DB":** Sai lệch `CLDR` ở từ viết tắt tháng hoặc thứ khi parse chuỗi từ hệ thống đối tác bằng `DateTimeFormatter` không chỉ định `Locale` là nguyên nhân hàng đầu gây lỗi dữ liệu âm thầm sau nâng cấp JDK 11/17/21.
+          - **Shadow Traffic / Diff Proxy:** Với các API quan trọng khó tổng hợp hết edge case thủ công, có thể nhân bản (mirror) một phần traffic read-only sang bản chạy JDK mới và chạy bộ diff so sánh JSON response theo thời gian thực.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng contract test với các hệ thống tích hợp để xác nhận tương thích hành vi sau nâng cấp như thế nào?"
+        knowledge: "Áp dụng Contract Testing (Pact / Spring Cloud Contract / OpenAPI schema diff) với các hệ thống tích hợp: bảo đảm sau khi nâng cấp JDK, Jackson, Hibernate hay Spring, định dạng request/response JSON/XML, status code và tiêu chuẩn bảo mật trao đổi với consumer/provider bên ngoài không bị thay đổi phá vỡ hợp đồng."
+        answer: |
+          #### 1. Trả lời trực diện
+          **Contract Testing** (như Pact, Spring Cloud Contract hoặc OpenAPI schema diff) được dùng để khóa chặt "hợp đồng giao tiếp" giữa service đang nâng cấp với các hệ thống tích hợp xung quanh. Sau khi nâng cấp đồng thời JDK, Jackson, Spring hoặc Hibernate, chỉ cần một thay đổi nhỏ ở cách serialize `Instant`/enum, tên field viết hoa/thường hay mã lỗi HTTP, contract test sẽ báo fail ngay lập tức trước khi đưa lên môi trường chung.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Khi di trú lên Jakarta EE / Spring Boot 3+ / Jackson mới hoặc đổi JDK, các thay đổi hành vi mặc định thường chạm trực tiếp vào ranh giới API:
+          - **Định dạng thời gian & kiểu dữ liệu:** Jackson chuyển từ timestamps sang chuỗi ISO-8601, đổi precision của `Instant` từ milliseconds sang nanoseconds (JDK 9+ `Clock.systemUTC()` có độ phân giải micro/nanosecond tùy OS), hoặc serialization khác đi với Java `record`.
+          - **Validation & HTTP Status:** Thay đổi `jakarta.validation` hoặc Spring `ProblemDetail` (RFC 7807/9457) có thể đổi cấu trúc body khi trả `400 Bad Request`.
+          - **Consumer-Driven Contract (Pact) & Schema Diff:** Provider (service vừa nâng JDK) tự verify lại toàn bộ Pact file từ các Consumer thật mà không cần dựng cả hệ thống E2E cồng kềnh; đồng thời chạy OpenAPI diff giữa spec sinh ra trước và sau di trú.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```bash
+          # Kiểm tra sự khác biệt OpenAPI contract trước và sau nâng cấp trên CI
+          openapi-diff target/openapi-baseline-jdk11.json target/openapi-jdk21.json --fail-on-incompatible
+
+          # Chạy Pact Provider Verification chống lại hợp đồng của các Consumer đã lưu trên Broker
+          mvn test -Dtest=BillingPactProviderVerificationTest -Dpact.verifier.publishResults=true
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy timestamp nano giây khi nâng từ JDK 8 lên JDK 11+:** Ở JDK 8 `Instant.now()` thường có độ chính xác millisecond (`...123Z`), nhưng trên JDK 11+ trả về micro/nanosecond (`...123456Z`); nếu consumer parse bằng regex cứng `\\.\\d{3}Z` sẽ gãy ngay trên production nếu không có contract test kiểm chứng trước.
+          - **Kiểm tra cả message broker contract (Kafka/RabbitMQ):** Đừng chỉ kiểm tra REST API, phải áp dụng contract/schema verification (Avro/Protobuf/JSON Schema) cho cả event bất đồng bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế triển khai canary hoặc blue-green cho bản JDK mới và chọn tín hiệu dừng triển khai ra sao?"
+        knowledge: "Thiết kế chiến lược Rollout theo giai đoạn (Canary / Blue-Green) cho bản JDK mới: triển khai trước trên một tỷ lệ nhỏ traffic (5-10% canary pods), theo dõi sát các tín hiệu dừng khẩn cấp (rollback triggers) gồm error rate 5xx, p99 latency, GC pause/RSS memory leak, exception `LinkageError`/`InaccessibleObjectException`/TLS handshake fail trước khi mở rộng toàn bộ."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để giảm rủi ro khi đưa phiên bản JDK mới lên production, cần triển khai theo giai đoạn bằng **Canary** (chuyển trước 5–10% traffic sang pod JDK mới) hoặc **Blue-Green** (dựng song song hai cụm để chuyển đổi và hoàn tác tức thì). Quan trọng nhất là phải định nghĩa sẵn các **tín hiệu dừng khẩn cấp (rollback triggers)** định lượng rõ ràng để cắt traffic về bản cũ ngay khi xuất hiện bất thường.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Một số lỗi chỉ xuất hiện dưới lưu lượng người dùng thật, chứng chỉ TLS thật của client hoặc dữ liệu dài hạn trên production — những điều môi trường staging khó mô phỏng 100%. Canary và Blue-Green giúp giới hạn bán kính ảnh hưởng (*blast radius*):
+
+          | Chiến lược Rollout | Cơ chế vận hành | Tín hiệu dừng / Rollback Triggers bắt buộc theo dõi |
+          | :--- | :--- | :--- |
+          | **Canary (5% → 25% → 50% → 100%)** | Chỉ một nhóm nhỏ pod chạy JDK mới nhận 5–10% traffic; giữ đủ lâu để qua ít nhất một chu kỳ cao điểm | - Tỷ lệ lỗi `5xx` hoặc `4xx` bất thường tăng vượt ngưỡng<br>- `p99 latency` vượt SLA hoặc cao hơn nhóm cũ > X%<br>- Lỗi đặc thù di trú: `LinkageError`, `InaccessibleObjectException`, `SSLHandshakeException`<br>- RSS memory tăng tuyến tính / GC pause tăng vọt |
+          | **Blue-Green** | Chuyển 100% traffic ở Load Balancer/Ingress từ cụm cũ (Blue) sang cụm mới (Green), giữ Blue nóng để switch lại ngay | Tương tự như trên nhưng kiểm chứng trước bằng smoke test / synthetic traffic trên Green trước khi chuyển mạch |
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```yaml
+          # Ví dụ quy tắc tự động dừng Canary với Argo Rollouts dựa trên ngưỡng lỗi & độ trễ
+          steps:
+            - setWeight: 10
+            - pause: { duration: 30m }
+            - analysis:
+                templates:
+                  - templateName: jdk21-canary-health # Kiểm tra 5xx rate < 0.5% và p99_latency <= 1.15 * baseline
+            - setWeight: 50
+            - pause: { duration: 1h }
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy đẩy Canary quá nhanh trong 5 phút:** Một số lỗi memory leak nhẹ, connection pool cạn dần hoặc TLS session cache đầy cần 30–60 phút hoặc qua giờ cao điểm mới lộ rõ; luôn đặt thời gian quan sát (*soak window*) đủ dài ở bước 5–10%.
+          - **Kiểm tra khả năng khởi tạo pod dự phòng khi rollback:** Trước khi bật canary, phải chắc chắn artifact/image của bản JDK cũ vẫn còn trên registry và Helm/pipeline rollback chạy được trong dưới 1–2 phút.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lên phương án rollback khi nâng cấp ứng dụng đồng thời có thay đổi schema hoặc định dạng dữ liệu dùng chung như thế nào?"
+        knowledge: "Lập kế hoạch Rollback an toàn khi nâng cấp kèm thay đổi dữ liệu/schema: áp dụng quy tắc Expand-and-Contract cho DB schema và định dạng cache/serialization (mã ứng dụng trên JDK cũ vẫn phải đọc/ghi tương thích dữ liệu do bản JDK mới tạo ra trong thời gian canary/rollback), tránh ghi Java native serialized object mới khiến bản JDK cũ không đọc lại được khi rollback."
+        answer: |
+          #### 1. Trả lời trực diện
+          Khi đợt nâng cấp JDK đi kèm thay đổi DB schema, định dạng cache (Redis) hoặc định dạng serialization dùng chung, nguyên tắc sống còn để rollback an toàn là **tương thích hai chiều (Expand-and-Contract)**: bản ứng dụng chạy trên JDK mới không được phép ghi dữ liệu ở định dạng khiến bản JDK cũ (khi rollback hoặc trong lúc chạy song song canary) không đọc hoặc không xử lý được. Đặc biệt, tuyệt đối tránh ghi **Java native serialized object (`ObjectOutputStream`)** giữa hai phiên bản JDK/thư viện khác nhau.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Trong quá trình Blue-Green hoặc Canary, bản JDK cũ và bản JDK mới cùng truy cập chung một cơ sở dữ liệu và một cụm Redis/Kafka. Nếu bản JDK mới chạy `ALTER TABLE DROP COLUMN` hoặc ghi một cấu trúc JSON/cache mới không tương thích ngược, khi buộc phải rollback về bản JDK cũ toàn bộ hệ thống sẽ lỗi hàng loạt và không thể quay lui sạch sẽ.
+
+          Quy trình 3 pha an toàn (**Expand → Migrate → Contract**):
+          1. **Expand (Trước khi deploy JDK mới):** Chỉ *thêm* cột/bảng mới (nullable hoặc có default) và cập nhật mã bản cũ để dung nạp được cả cấu trúc mới nếu cần; với cache/message, dùng định dạng trung lập phiên bản (JSON/Protobuf/Avro kèm schema evolution) và tách prefix key cache nếu đổi cấu trúc.
+          2. **Migrate & Canary (Chạy song song):** Triển khai bản JDK mới với khả năng đọc cả dữ liệu cũ và mới, đồng thời ghi dữ liệu ở dạng mà bản cũ vẫn hiểu (hoặc đọc được an toàn khi rollback).
+          3. **Contract (Sau khi ổn định 100%):** Chỉ sau khi kết thúc hoàn toàn cửa sổ rollback mới dọn cột cũ hoặc format cũ trong một đợt phát hành riêng biệt.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```text
+          # Luồng Expand-and-Contract cho Redis cache khi đổi serialization giữa 2 bản JDK/Spring:
+          1. Giai đoạn song song/Canary: Dùng prefix key theo version định dạng -> "v2:session:{id}"
+             (Hoặc ghi JSON chuẩn thay vì Java native Serialization/JdkSerializationRedisSerializer)
+          2. Nếu rollback về JDK cũ: cụm cũ tiếp tục đọc "v1:session:{id}" không bị lỗi ClassCastException/InvalidClassException
+          3. Sau khi 100% traffic ổn định trên JDK mới: mới xóa logic fallback v1
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy `JdkSerializationRedisSerializer` mặc định của Spring:** Rất nhiều hệ thống cũ dùng Java Serialization lưu session hoặc cache vào Redis; chỉ cần đổi phiên bản JDK hoặc nâng Spring/Spring Security (`serialVersionUID` thay đổi) là hai cụm canary và cũ liên tục ném `InvalidClassException` chéo nhau.
+          - **Không gộp destructive DB migration chung với đợt nâng JDK:** Các thao tác xóa cột/đổi kiểu dữ liệu phá hủy phải tách ra làm một release độc lập sau khi đợt di trú JDK đã ổn định hoàn toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế dashboard, log và cảnh báo để phát hiện lỗi chỉ xuất hiện ở một nhóm instance chạy JDK mới ra sao?"
+        knowledge: "Thiết kế Observability phân tách theo Phiên bản Runtime: gắn tag/label `jvm.version` / `app.version` vào metrics (Micrometer/Prometheus) và structured logs để tạo dashboard so sánh trực tiếp A/B (JDK cũ vs JDK mới) về tỷ lệ lỗi, độ trễ, GC, threads và phát hiện ngay lỗi chỉ xuất hiện trên nhóm canary."
+        answer: |
+          #### 1. Trả lời trực diện
+          Để phát hiện ngay lập tức những lỗi chỉ xuất hiện ở nhóm instance chạy JDK mới trong giai đoạn canary hoặc rollout, cần gắn nhãn định danh phiên bản runtime (như tag **`jvm.version`** hoặc **`app.version`**) vào toàn bộ **metrics (Micrometer/Prometheus) và structured logs**, từ đó xây dựng dashboard so sánh song song A/B và cảnh báo chênh lệch (anomaly/comparison alert) giữa nhóm JDK mới và JDK cũ.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Nếu dashboard chỉ vẽ đường trung bình (aggregate) cho toàn bộ cluster gồm 95% pod JDK cũ và 5% pod JDK mới, một sự cố tăng gấp 10 lần lỗi `5xx` hoặc tăng gấp đôi độ trễ trên 5% pod JDK mới sẽ bị "làm loãng" và chìm nghỉm trong biểu đồ tổng. Phân tách theo nhãn `jvm_version` giúp cô lập tín hiệu ngay từ những request đầu tiên.
+
+          Các thành phần cần gắn nhãn & đối chiếu A/B:
+          - **Metrics (Micrometer Common Tags):** Gắn `jvm.version` (ví dụ `11` vs `21`) hoặc `runtime.image` vào HTTP server metrics (`http.server.requests`), JVM memory (`jvm.memory.used`), GC (`jvm.gc.pause`), thread (`jvm.threads.live`) và connection pool.
+          - **Structured Logs (JSON Logs):** Bổ sung field `jvm_version` và `service_version` trong log pattern/MDC để lọc ngay exception mới chỉ có ở pod JDK mới (như `InaccessibleObjectException`, `SSLHandshakeException`).
+          - **Comparison Alerts:** Viết rule cảnh báo so sánh tỷ lệ lỗi hoặc p99 giữa hai nhóm nhãn trên cùng khoảng thời gian, thay vì chỉ đặt một ngưỡng tĩnh toàn cục.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```java
+          // Gắn common tag jvm.version vào Micrometer MeterRegistry trong Spring Boot
+          @Bean
+          MeterRegistryCustomizer<MeterRegistry> jvmVersionTag() {
+              String jvmFeature = String.valueOf(Runtime.version().feature());
+              return registry -> registry.config().commonTags("jvm.version", jvmFeature);
+          }
+          ```
+          ```promql
+          # PromQL trên Grafana so sánh trực tiếp tỷ lệ lỗi 5xx giữa nhóm JDK 21 (canary) và JDK 11
+          sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) by (jvm_version)
+            / sum(rate(http_server_requests_seconds_count[5m])) by (jvm_version)
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy Cardinality Explosion trên Prometheus:** Chỉ nên gắn nhãn với giá trị hữu hạn ở cấp major feature version (`"11"`, `"21"`), tránh đưa chuỗi `java.vm.version` quá chi tiết hoặc các giá trị biến thiên cao làm bùng nổ time series.
+          - **Theo dõi log cảnh báo chứ không chỉ đếm HTTP 5xx:** Nhiều lỗi tương thích (như deprecation warning, dynamic agent warning hay fallback codec) chỉ ghi log WARN/ERROR ở background job mà không biến thành HTTP 500, nên cần panel đếm log ERROR/WARN tách theo `jvm_version`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định cách phân tích, ghi nhận và ưu tiên các ngoại lệ tương thích còn tồn tại trước khi kết thúc di trú như thế nào?"
+        knowledge: "Quản trị Compatibility Debt & Ngoại lệ còn tồn đọng trước khi đóng dự án di trú: lập danh sách toàn bộ ngoại lệ tạm thời (`--add-opens`, bản thư viện ghim cũ, flag tương thích `COMPAT` locale, warning deprecated), phân loại theo mức độ rủi ro (bảo mật, tính đúng đắn, khả năng nâng cấp bản LTS tiếp theo), gắn chủ sở hữu và deadline xử lý dứt điểm."
+        answer: |
+          #### 1. Trả lời trực diện
+          Không phải đợt di trú nào cũng giải quyết sạch 100% mọi vấn đề ngay trong một sprint, nhưng muốn kết thúc dự án có kiểm soát thì toàn bộ ngoại lệ tương thích còn tồn lại (**Compatibility Debt**) bắt buộc phải được **kiểm kê thành danh sách tường minh, phân loại theo mức độ rủi ro và gắn chủ sở hữu cùng hạn xử lý**, thay vì bỏ quên trong file cấu hình. Đây là điều kiện giúp tránh tích tụ nợ kỹ thuật làm tê liệt đợt nâng cấp LTS tiếp theo.
+
+          #### 2. Giải thích cơ chế & So sánh chi tiết
+          Các ngoại lệ tạm thời phổ biến sau di trú gồm: cờ `--add-opens` / `--add-exports` cấp quyền phản xạ vào gói nội bộ JDK, thư viện ghim ở phiên bản cũ chưa kịp nâng, cờ tương thích hành vi cũ (như `-Djava.locale.providers=COMPAT,CLDR` đã bị deprecated for removal ở JDK 21 và xóa ở JDK 23), hoặc các API `@Deprecated(forRemoval=true)` vẫn còn lời gọi.
+
+          Khung phân loại và ưu tiên xử lý Compatibility Debt:
+          - **Ưu tiên P0 / Cao (Bảo mật & Khả năng chặn nâng cấp tiếp theo):** Các cờ sắp bị xóa ở bản LTS kế tiếp (ví dụ `COMPAT` locale bị xóa ở JDK 23, `SecurityManager` bị vô hiệu hóa ở JDK 24), hoặc `--add-opens` cho phép bên thứ ba truy cập sâu vào `java.base/java.lang`.
+          - **Ưu tiên P1 / Trung bình (Tính ổn định & Bảo trì):** Thư viện ghim phiên bản cũ do phụ thuộc vòng hoặc tạm giữ `--add-opens` trên module cục bộ chờ refactor.
+          - **Ưu tiên P2 / Thấp (Vệ sinh mã nguồn):** Cảnh báo `@Deprecated` thông thường (chưa gắn `forRemoval=true`) hoặc cờ JVM deprecated nhẹ.
+
+          #### 3. Ví dụ minh họa ngắn gọn
+          ```markdown
+          | Mã nợ | Ngoại lệ tạm thời | Lý do tồn tại | Rủi ro | Owner | Deadline |
+          | :--- | :--- | :--- | :--- | :--- | :--- |
+          | DEBT-01 | `-Djava.locale.providers=COMPAT,CLDR` | Legacy parser ngày tháng đối tác A | Cao (xóa ở JDK 23) | Team Payments | Q3-2026 |
+          | DEBT-02 | `--add-opens java.base/java.time=ALL-UNNAMED` | Thư viện Kryo v4 cũ | Trung bình | Team Core | Q4-2026 |
+          ```
+
+          #### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy "tạm thời trở thành vĩnh viễn":** Nếu team không mở ticket theo dõi có deadline cụ thể cho các cờ `--add-opens` hay `COMPAT` ngay tại buổi retrospective kết thúc di trú, những cờ này sẽ nằm chết trong Dockerfile nhiều năm cho tới khi đợt nâng cấp JDK sau gặp sự cố nặng nề gấp đôi.
+          - **Đừng quên dọn cả cờ CI/test:** Kiểm tra cả `pom.xml`/`build.gradle` để gỡ các cờ `--add-opens` dư thừa trong `surefire` sau khi đã nâng cấp bản Mockito/Lombok/Jackson mới.
+        readmeRelated:
+          anchorList: []

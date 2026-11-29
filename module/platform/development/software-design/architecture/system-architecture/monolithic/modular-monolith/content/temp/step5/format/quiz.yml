@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm, ranh giới Module và hợp đồng công khai"
+    questions:
+      - index: 0
+        question: "Đặc trưng cốt lõi của Modular Monolith so với microservices là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi module được phát hành thành một dịch vụ chạy riêng"
+            explanation: "Sai: Triển khai mỗi thành phần thành dịch vụ độc lập là đặc điểm của kiến trúc microservices, không phải modular monolith."
+          - id: "B"
+            answer: "Mỗi module buộc sử dụng cơ sở dữ liệu vật lý khác nhau"
+            explanation: "Sai: Modular monolith có thể dùng chung một cơ sở dữ liệu vật lý (tách schema hoặc bảng theo ownership) chứ không bắt buộc tách riêng từng DBMS."
+          - id: "C"
+            answer: "Một artifact triển khai nhưng có nhiều module nghiệp vụ"
+            explanation: "Đúng: Modular monolith vẫn đóng gói và phát hành thành một đơn vị triển khai duy nhất (một tiến trình/artifact), nhưng bên trong được tổ chức thành các module nghiệp vụ độc lập logic với ranh giới và hợp đồng rõ ràng."
+          - id: "D"
+            answer: "Mỗi thao tác nghiệp vụ đều phải đi qua message broker"
+            explanation: "Sai: Các module trong modular monolith giao tiếp trực tiếp trong cùng tiến trình qua public API hoặc sự kiện nội bộ trong bộ nhớ khi phù hợp, không bắt buộc mọi lời gọi đều qua message broker."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao một ứng dụng monolith lớn chưa chắc là Modular Monolith?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì monolith luôn phải chạy trong một tiến trình duy nhất"
+            explanation: "Sai: Chạy trong một tiến trình duy nhất là đặc điểm triển khai chung của mọi kiến trúc monolith, không phải lý do phân biệt monolith thường với modular monolith."
+          - id: "B"
+            answer: "Vì monolith không được phép sử dụng một module Java"
+            explanation: "Sai: Ứng dụng monolith hoàn toàn có thể dùng nhiều package hoặc module ở mức đóng gói kỹ thuật nhưng vẫn rối rắm về phụ thuộc chéo."
+          - id: "C"
+            answer: "Vì có thể thiếu ranh giới và hợp đồng giữa các module"
+            explanation: "Đúng: Một monolith truyền thống (big ball of mud) thường chia thư mục theo tầng kỹ thuật hoặc gọi chéo trực tiếp vào entity, repository và bảng dữ liệu của nhau mà không có ranh giới đóng gói hay hợp đồng giao tiếp rõ ràng."
+          - id: "D"
+            answer: "Vì monolith không thể có transaction trong cơ sở dữ liệu"
+            explanation: "Sai: Ngược lại, monolith thường tận dụng transaction ACID cục bộ trong cơ sở dữ liệu rất dễ dàng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi xác định ranh giới module, tiêu chí nào nên ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số class trong mỗi package và số file source"
+            explanation: "Sai: Đếm số lượng class hay file là chỉ số hình thức thuần túy, chia cắt theo kích thước dễ tách rời những logic gắn bó chặt về nghiệp vụ."
+          - id: "B"
+            answer: "Năng lực nghiệp vụ với quy tắc và vòng đời chung"
+            explanation: "Đúng: Ranh giới module bền vững nên bám theo năng lực nghiệp vụ (business capability / bounded context), nơi dữ liệu, quy tắc bất biến và vòng đời thay đổi gắn kết chặt với nhau (high cohesion, low coupling)."
+          - id: "C"
+            answer: "Số endpoint HTTP và số trang của một giao diện"
+            explanation: "Sai: Cấu trúc màn hình UI và endpoint có thể thay đổi theo kênh trình bày và thường tổng hợp dữ liệu từ nhiều miền nghiệp vụ khác nhau."
+          - id: "D"
+            answer: "Tên bảng database và thứ tự tạo migration"
+            explanation: "Sai: Thiết kế module cần xuất phát từ mô hình nghiệp vụ trước rồi mới ánh xạ xuống ownership dữ liệu, không bị phụ thuộc ngược vào thứ tự tạo bảng hay migration."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Hợp đồng công khai của một module nên gồm những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toàn bộ repository, entity và bảng dữ liệu nội bộ"
+            explanation: "Sai: Phơi bày repository và entity nội bộ khiến module ngoài có thể đọc/ghi bỏ qua quy tắc nghiệp vụ và bị vỡ khi cấu trúc lưu trữ thay đổi."
+          - id: "B"
+            answer: "Mọi lớp triển khai và hàm private của module"
+            explanation: "Sai: Lớp triển khai chi tiết cần được đóng gói ẩn bên trong module để có thể refactor tự do mà không ảnh hưởng bên gọi."
+          - id: "C"
+            answer: "API nghiệp vụ cùng kiểu dữ liệu cần trao đổi"
+            explanation: "Đúng: Public API của module chỉ nên gồm các façade/service interface theo ngôn ngữ nghiệp vụ kèm DTO/event contract tối giản, che giấu toàn bộ chi tiết persistence và domain model nội bộ."
+          - id: "D"
+            answer: "Đường dẫn file cấu hình môi trường của module"
+            explanation: "Sai: Đường dẫn file cấu hình là chi tiết triển khai vận hành, không phải hợp đồng giao tiếp nghiệp vụ giữa các module."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Vì sao module Đơn hàng không nên gọi thẳng repository của module Thanh toán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lộ chi tiết lưu trữ và tăng phụ thuộc giữa hai module"
+            explanation: "Đúng: Gọi thẳng repository của Thanh toán khiến Đơn hàng phụ thuộc vào cấu trúc lưu trữ và entity nội bộ của Thanh toán, đồng thời bỏ qua các kiểm tra nghiệp vụ và phân quyền nằm ở lớp dịch vụ công khai."
+          - id: "B"
+            answer: "Giúp tận dụng giao dịch chung mà không cần phân quyền"
+            explanation: "Sai: Bỏ qua ranh giới kiểm soát để dùng chung transaction trực tiếp vào repository khác làm mất tính đóng gói và dễ phá hỏng trạng thái thanh toán."
+          - id: "C"
+            answer: "Tự động nâng hiệu năng khi hai module cùng database"
+            explanation: "Sai: Gọi qua repository không tự động nhanh hơn gọi qua interface nội bộ trong cùng JVM một cách đáng kể, trong khi trả giá rất đắt bằng nợ kiến trúc."
+          - id: "D"
+            answer: "Đảm bảo không còn dependency giữa hai module"
+            explanation: "Sai: Ngược lại, gọi trực tiếp repository của module khác tạo ra dependency sâu và khó gỡ nhất vào tầng lưu trữ nội bộ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi module A cần dữ liệu do module B sở hữu, cách truy cập nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi interface công khai do module B cung cấp"
+            explanation: "Đúng: Module B giữ toàn quyền sở hữu dữ liệu của mình và cung cấp API đọc/truy vấn rõ ràng (hoặc phát event để A tự giữ bản đọc cục bộ), đảm bảo B có thể kiểm soát hợp đồng và tối ưu truy vấn nội bộ."
+          - id: "B"
+            answer: "Truy vấn trực tiếp bảng B và sửa dữ liệu khi cần"
+            explanation: "Sai: Cho phép module A đọc/ghi thẳng vào bảng do B sở hữu làm phá vỡ ranh giới ownership và không thể kiểm soát ai đang thay đổi dữ liệu."
+          - id: "C"
+            answer: "Đọc thẳng entity B và giữ tham chiếu lâu dài"
+            explanation: "Sai: Tham chiếu trực tiếp entity nội bộ của B làm lộ mô hình ORM và tạo ghép nối chặt vào cấu trúc nội tại của B."
+          - id: "D"
+            answer: "Sao chép mọi repository của B sang module A"
+            explanation: "Sai: Nhân bản code repository gây trùng lặp logic truy cập dữ liệu và làm hai module cùng thao tác ngầm trên cùng bảng."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Kiểm soát phụ thuộc, Shared Kernel và bảo vệ ranh giới"
+    questions:
+      - index: 0
+        question: "Vì sao chia sẻ cùng entity mutable giữa nhiều module là rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi module bắt buộc triển khai cùng ngôn ngữ Java"
+            explanation: "Sai: Trong modular monolith mọi module vốn thường chạy trên cùng một runtime/ngôn ngữ; đây không phải rủi ro của việc chia sẻ mutable entity."
+          - id: "B"
+            answer: "Mọi bảng sẽ tự động được chuyển sang schema khác"
+            explanation: "Sai: Chia sẻ class entity trong mã nguồn không làm hệ quản trị CSDL tự di chuyển bảng sang schema khác."
+          - id: "C"
+            answer: "Khi đó không thể viết unit test cho một module"
+            explanation: "Sai: Vẫn có thể viết unit test, nhưng việc kiểm thử bị phức tạp hơn do ghép nối; nguyên nhân cốt lõi nằm ở sự ràng buộc trạng thái và quy tắc nghiệp vụ."
+          - id: "D"
+            answer: "Các module có thể phụ thuộc invariant của nhau"
+            explanation: "Đúng: Khi nhiều module cùng giữ và thay đổi trực tiếp một entity mutable, module này có thể vô tình sửa thuộc tính làm vi phạm quy tắc bất biến (invariant) của module kia và khiến mọi thay đổi trên entity tạo tác động dây chuyền."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong Modular Monolith, shared kernel nên được giới hạn như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa mọi entity nghiệp vụ vào một gói dùng chung"
+            explanation: "Sai: Đưa toàn bộ entity vào gói dùng chung biến kiến trúc thành monolith ghép nối chặt kiểu truyền thống, mất hoàn toàn ranh giới module."
+          - id: "B"
+            answer: "Đưa toàn bộ quyền ghi của các module về kernel"
+            explanation: "Sai: Shared kernel không phải nơi tập trung logic thay đổi dữ liệu của mọi module; mỗi module phải giữ quyền ghi trạng thái thuộc miền của mình."
+          - id: "C"
+            answer: "Giữ nhỏ và ổn định để tránh lan truyền thay đổi"
+            explanation: "Đúng: Shared kernel chỉ nên chứa những khái niệm nền tảng thật sự chung và ít biến động (như Value Object `Money`, kiểu ID, event contract cơ bản); kernel càng nhỏ thì nguy cơ xung đột thay đổi chéo giữa các nhóm càng thấp."
+          - id: "D"
+            answer: "Chuyển mọi use case sang shared package để tiện dùng"
+            explanation: "Sai: Đặt use case nghiệp vụ vào shared package xóa nhòa trách nhiệm riêng của từng module và tạo một điểm phình phụ thuộc mọi hướng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Chu trình phụ thuộc `Orders → Billing → Orders` thường gây vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp phân tách ownership của hai module rõ hơn"
+            explanation: "Sai: Phụ thuộc vòng tròn làm mờ ranh giới trách nhiệm giữa hai module thay vì làm rõ ownership."
+          - id: "B"
+            answer: "Làm khó thay đổi và kiểm tra module độc lập"
+            explanation: "Đúng: Khi `Orders` và `Billing` phụ thuộc lẫn nhau theo vòng tròn, sửa đổi ở một bên có thể làm gãy bên kia, không thể build hoặc test cô lập từng module và gần như không thể tách riêng sau này."
+          - id: "C"
+            answer: "Cho phép module Billing bỏ qua API của Orders"
+            explanation: "Sai: Quan hệ phụ thuộc hai chiều nghĩa là cả hai đang gọi lẫn nhau chứ không phải bỏ qua API."
+          - id: "D"
+            answer: "Tự động bảo đảm build graph luôn có thể tách rời"
+            explanation: "Sai: Chu trình phụ thuộc làm đồ thị phụ thuộc (dependency graph) không còn là đồ thị có hướng không chu trình (DAG), cản trở việc tách module."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Architecture test trong modular monolith nên kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm thời gian compile của ứng dụng trong IDE"
+            explanation: "Sai: Thời gian biên dịch là chỉ số hiệu năng công cụ build, không kiểm chứng được tính đúng đắn của ranh giới kiến trúc."
+          - id: "B"
+            answer: "Xác nhận mọi class đều có tên giống tên bảng"
+            explanation: "Sai: Tên class domain không bắt buộc trùng tên bảng CSDL; đây không phải mục tiêu bảo vệ ranh giới module."
+          - id: "C"
+            answer: "Kiểm tra số thread của runtime monolith"
+            explanation: "Sai: Số thread lúc chạy thuộc cấu hình vận hành JVM/server, không phản ánh quy tắc phụ thuộc giữa các module."
+          - id: "D"
+            answer: "Cấm truy cập package nội bộ của module khác"
+            explanation: "Đúng: Architecture test (ví dụ ArchUnit hoặc Spring Modulith verification) tự động kiểm chứng quy tắc phụ thuộc: ngăn class ngoài gọi vào package nội bộ, repository hoặc entity của module khác và phát hiện chu trình phụ thuộc."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để ranh giới module không chỉ tồn tại trong tài liệu, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt tên package dài hơn và bỏ mọi kiểm tra"
+            explanation: "Sai: Quy ước đặt tên dài không có cơ chế cưỡng chế tự động sẽ nhanh chóng bị vi phạm dưới áp lực tiến độ."
+          - id: "B"
+            answer: "Kiểm soát visibility, dependency và test kiến trúc"
+            explanation: "Đúng: Kết hợp cơ chế ngôn ngữ/build (package-private, Java Platform Module System, Gradle/Maven subprojects), giới hạn visibility hợp đồng công khai và chạy architecture test tự động giúp ranh giới được thực thi nghiêm ngặt ở mức biên dịch và CI."
+          - id: "C"
+            answer: "Tạo sơ đồ UML rồi cho các module import tùy ý"
+            explanation: "Sai: Chỉ vẽ sơ đồ UML mà cho phép import tự do sẽ dẫn tới xói mòn kiến trúc (architecture drift) giữa tài liệu và mã nguồn thật."
+          - id: "D"
+            answer: "Dùng chung một thư mục source cho mọi module"
+            explanation: "Sai: Gom chung không phân tách rõ ràng mà thiếu kiểm soát phụ thuộc khiến ranh giới chỉ còn trên giấy."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Phân tách dữ liệu, giao dịch và giao tiếp nội bộ"
+    questions:
+      - index: 0
+        question: "Modular Monolith có bắt buộc mỗi module phải có database riêng không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; có thể chung DB với ownership dữ liệu rõ"
+            explanation: "Đúng: Modular monolith thường dùng chung một cơ sở dữ liệu vật lý nhưng phân định rõ bảng/schema thuộc quyền sở hữu duy nhất của từng module (logical isolation), không join hoặc ghi chéo bảng của module khác."
+          - id: "B"
+            answer: "Có; mỗi module luôn phải chạy một DBMS riêng biệt"
+            explanation: "Sai: Bắt buộc tách hẳn DBMS riêng ngay từ đầu làm tăng phức tạp vận hành và mất đi lợi thế đơn giản của modular monolith."
+          - id: "C"
+            answer: "Có; dùng chung DB khiến không thể dùng module boundary"
+            explanation: "Sai: Dùng chung DB vật lý vẫn giữ được module boundary chặt chẽ nếu tách schema/quyền truy cập và cấm truy vấn chéo bảng giữa các module."
+          - id: "D"
+            answer: "Không; vì tất cả module phải dùng chung bảng nghiệp vụ"
+            explanation: "Sai: Không tách DBMS riêng không có nghĩa là dùng chung bảng nghiệp vụ; mỗi bảng vẫn cần có một module sở hữu duy nhất."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Lợi thế giao dịch của modular monolith khi dùng chung database là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi thao tác giữa module bắt buộc xử lý qua Saga"
+            explanation: "Sai: Saga thường cần khi không có transaction chung (như microservices hoặc event bất đồng bộ), không phải bắt buộc cho mọi thao tác trong cùng database."
+          - id: "B"
+            answer: "Mọi transaction mặc nhiên bao trùm cả hệ thống phân tán"
+            explanation: "Sai: Monolith dùng một DB cục bộ không tạo transaction phân tán xuyên các hệ thống ngoài."
+          - id: "C"
+            answer: "Không thể rollback thay đổi từ hai module cùng lúc"
+            explanation: "Sai: Khi dùng chung một nguồn dữ liệu cục bộ, cơ chế ACID transaction của database hoàn toàn hỗ trợ rollback nguyên tử các thay đổi."
+          - id: "D"
+            answer: "Có thể phối hợp một transaction ACID khi thật sự cần"
+            explanation: "Đúng: Với các use case bắt buộc nhất quán tức thời qua nhiều module trong cùng một DB, modular monolith có thể gói gọn trong một local ACID transaction đơn giản mà không cần giao thức phân tán 2PC."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao không nên lạm dụng transaction chạy qua quá nhiều module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm đáng kể việc dùng chung schema trong database"
+            explanation: "Sai: Kéo dài transaction qua nhiều module thực chất khiến chúng dính chặt vào cùng vòng đời ghi dữ liệu chứ không giúp tách schema."
+          - id: "B"
+            answer: "Bảo đảm mọi module được triển khai độc lập ngay"
+            explanation: "Sai: Ngược lại, phụ thuộc chung một transaction ACID khiến việc tách module thành dịch vụ riêng sau này khó khăn hơn nhiều vì phải đổi sang Saga/eventual consistency."
+          - id: "C"
+            answer: "Tăng coupling và mở rộng phạm vi khóa, lỗi giao dịch"
+            explanation: "Đúng: Transaction trải rộng nhiều module làm tăng thời gian giữ lock trong DB, dễ deadlock, giảm thông lượng đồng thời và trói chặt độ khả dụng giữa các module (một bước phụ lỗi làm rollback toàn bộ)."
+          - id: "D"
+            answer: "Tự động chuyển mọi lời gọi module thành event"
+            explanation: "Sai: Transaction đồng bộ qua nhiều module không tự chuyển đổi lời gọi phương thức thành mô hình hướng sự kiện."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Giao tiếp trực tiếp trong cùng tiến trình có ưu thế nào so với HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm các module không có bất kỳ phụ thuộc nào"
+            explanation: "Sai: Gọi hàm trực tiếp vẫn tồn tại phụ thuộc compile-time vào interface công khai của module đích."
+          - id: "B"
+            answer: "Cho phép triển khai riêng từng module mà không restart"
+            explanation: "Sai: Vì tất cả module nằm trong cùng một artifact/tiến trình triển khai nên thay đổi ở một module vẫn cần đóng gói và khởi động lại toàn ứng dụng."
+          - id: "C"
+            answer: "Đảm bảo mọi lời gọi đều bất đồng bộ và không thể lỗi"
+            explanation: "Sai: Lời gọi phương thức trong cùng tiến trình mặc định là đồng bộ và vẫn có thể phát sinh ngoại lệ nghiệp vụ hoặc lỗi kỹ thuật."
+          - id: "D"
+            answer: "Giảm chi phí mạng và serialization giữa các module"
+            explanation: "Đúng: Giao tiếp in-process là lời gọi hàm trực tiếp trên bộ nhớ, tránh hoàn toàn độ trễ mạng, rủi ro rớt gói và chi phí serialize/deserialize JSON hoặc Protobuf qua HTTP."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi dùng event nội bộ để giảm coupling, yếu tố nào cần xác định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên chủ đề Kafka cho mọi event nội bộ trong bộ nhớ"
+            explanation: "Sai: Event nội bộ trong bộ nhớ (in-process event) chưa cần phải gắn tên topic của broker ngoài như Kafka."
+          - id: "B"
+            answer: "Thời điểm xử lý và cam kết nhất quán giữa các module"
+            explanation: "Đúng: Cần thiết kế rõ listener chạy đồng bộ trong cùng transaction hay bất đồng bộ sau khi transaction gốc commit, cách xử lý khi listener thất bại và mức độ nhất quán (tức thời hay cuối cùng) mà nghiệp vụ chấp nhận."
+          - id: "C"
+            answer: "Mỗi event luôn tạo một transaction phân tán mới"
+            explanation: "Sai: Event nội bộ trong cùng monolith chạy trên một tiến trình/DB, không sinh ra transaction phân tán kiểu 2PC."
+          - id: "D"
+            answer: "Event nội bộ luôn có bảo đảm exactly-once mặc định"
+            explanation: "Sai: Nếu chuyển sang xử lý bất đồng bộ hoặc lưu outbox/retry khi lỗi, hệ thống vẫn phải đối mặt với kịch bản gửi lại hoặc mất sự kiện nếu không có cơ chế đảm bảo."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Vì sao phát event ra hệ ngoài trước commit database có thể gây lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm module không thể biên dịch nếu thiếu DTO tương ứng"
+            explanation: "Sai: Vấn đề nằm ở thứ tự thực thi lúc chạy (runtime consistency), không phải lỗi biên dịch."
+          - id: "B"
+            answer: "Bắt controller tạo lại toàn bộ aggregate trong source"
+            explanation: "Sai: Thứ tự commit DB và gửi event không ép controller phải khởi tạo lại aggregate."
+          - id: "C"
+            answer: "Consumer thấy sự kiện dù transaction nguồn bị rollback"
+            explanation: "Đúng: Nếu gửi message ra broker ngoài trước rồi bước commit DB sau đó thất bại và rollback, các hệ thống consumer bên ngoài đã nhận nhầm sự kiện về một thay đổi không hề tồn tại (dữ liệu bất đồng bộ/ghost event)."
+          - id: "D"
+            answer: "Vì event chắc chắn được broker xử lý đồng bộ tức thì"
+            explanation: "Sai: Ngay cả khi broker nhận bất đồng bộ, điểm sai nghiêm trọng là message đã rời khỏi phạm vi rollback của local database transaction."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi quy trình nhiều module cần điều phối theo thứ tự, giải pháp nào dễ kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Application service gọi các API module theo use case"
+            explanation: "Đúng: Lớp application service (orchestrator) điều phối tuần tự từng bước qua hợp đồng công khai của các module liên quan giúp luồng nghiệp vụ rõ ràng tại một nơi mà không làm các domain module phụ thuộc chéo vào nhau."
+          - id: "B"
+            answer: "Cho mọi module ghi trực tiếp trạng thái của module khác"
+            explanation: "Sai: Ghi chéo trực tiếp phá hủy tính đóng gói và khiến khó theo dõi luồng thay đổi trạng thái qua nhiều bước."
+          - id: "C"
+            answer: "Đặt mọi quy tắc phối hợp trong UI của người dùng"
+            explanation: "Sai: Đẩy logic điều phối nghiệp vụ ra UI dễ bị bỏ qua từ API/client khác và gây rủi ro gián đoạn quy trình giữa chừng."
+          - id: "D"
+            answer: "Chỉ tạo bảng join chung rồi bỏ kiểm tra trạng thái"
+            explanation: "Sai: Dùng bảng join chung không điều phối được hành vi theo bước và bỏ qua các kiểm tra trạng thái hợp lệ."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Kiểm thử, vận hành và lộ trình tách Microservices"
+    questions:
+      - index: 0
+        question: "Kiểm thử tích hợp giữa module nên tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo kích thước artifact JAR sau khi đóng gói"
+            explanation: "Sai: Kích thước file JAR không kiểm chứng được tính đúng đắn của tương tác nghiệp vụ giữa các module."
+          - id: "B"
+            answer: "Hợp đồng API và invariant tại ranh giới phối hợp"
+            explanation: "Đúng: Integration test liên module cần xác minh dữ liệu trao đổi đúng hợp đồng public API/event, xử lý lỗi biên và các bất biến phối hợp (hoặc outbox/listener) hoạt động chính xác."
+          - id: "C"
+            answer: "So tên class controller ở hai module khác nhau"
+            explanation: "Sai: Tên class controller không phản ánh hành vi tích hợp và hợp đồng giữa các module."
+          - id: "D"
+            answer: "Kiểm tra số lượng method trong mỗi repository"
+            explanation: "Sai: Số lượng method trong repository là chi tiết cài đặt nội bộ, không phải mục tiêu kiểm thử tích hợp ranh giới module."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Modular Monolith giúp các nhóm phát triển độc lập tới mức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chủ mã nhưng vẫn theo nhịp triển khai chung"
+            explanation: "Đúng: Mỗi team có thể sở hữu code, test và tiến hóa thiết kế nội bộ trong phạm vi module của mình ít xung đột merge, nhưng khi phát hành production vẫn đóng gói và triển khai chung một release artifact."
+          - id: "B"
+            answer: "Mỗi nhóm luôn phát hành độc lập không ảnh hưởng bản khác"
+            explanation: "Sai: Triển khai độc lập hoàn toàn từng phần riêng lẻ trên runtime khác nhau là đặc quyền của microservices, không phải modular monolith."
+          - id: "C"
+            answer: "Mỗi nhóm bắt buộc sở hữu một cluster Kubernetes riêng"
+            explanation: "Sai: Toàn bộ modular monolith triển khai thành một ứng dụng thống nhất nên không đòi hỏi mỗi team vận hành một cluster Kubernetes riêng."
+          - id: "D"
+            answer: "Mỗi nhóm có thể thay schema của mọi module tùy ý"
+            explanation: "Sai: Quyền thay đổi schema phải tuân theo data ownership của từng module; team khác chỉ tương tác qua hợp đồng công khai."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Về mở rộng hạ tầng, giới hạn phổ biến của modular monolith là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Từng module luôn có thể scale riêng ngay lập tức"
+            explanation: "Sai: Vì tất cả module nằm trong cùng một artifact triển khai, bạn không thể chỉ cấp thêm container cho riêng một module đang nóng mà không nhân bản toàn bộ ứng dụng."
+          - id: "B"
+            answer: "Các module thường scale cùng artifact triển khai"
+            explanation: "Đúng: Khi mở rộng ngang (horizontal scaling), hệ thống nhân bản toàn bộ instance của monolith dù chỉ một module tiêu tốn nhiều CPU/RAM nhất, dẫn đến kém tối ưu tài nguyên nếu tải giữa các module chênh lệch cực lớn."
+          - id: "C"
+            answer: "Không thể mở rộng ngang khi số lượng request tăng"
+            explanation: "Sai: Monolith stateless vẫn có thể chạy nhiều replica sau load balancer để mở rộng ngang bình thường."
+          - id: "D"
+            answer: "Mọi module đều buộc dùng một CPU vật lý duy nhất"
+            explanation: "Sai: Ứng dụng monolith có thể chạy đa luồng trên nhiều lõi CPU và nhân bản trên nhiều máy chủ/container."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi nào việc tách một module thành microservice đáng cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi module có hơn một class domain trong package"
+            explanation: "Sai: Số lượng class trong một module là cấu trúc code thông thường, hoàn toàn không phải dấu hiệu cần tách dịch vụ mạng."
+          - id: "B"
+            answer: "Khi muốn bỏ hoàn toàn mọi hợp đồng giữa các module"
+            explanation: "Sai: Khi tách thành microservice, hợp đồng API/event qua mạng càng phải chặt chẽ và có phiên bản rõ ràng hơn nữa."
+          - id: "C"
+            answer: "Khi nhiều module vẫn dùng chung mọi bảng và invariant"
+            explanation: "Sai: Tách dịch vụ khi dữ liệu và invariant vẫn dính chặt sẽ tạo ra distributed monolith đầy rủi ro và lỗi giao dịch."
+          - id: "D"
+            answer: "Khi cần triển khai riêng và ranh giới đã đủ ổn định"
+            explanation: "Đúng: Tách microservice phát huy giá trị khi một module thực sự có nhu cầu scale/deploy/công nghệ độc lập (hoặc cô lập lỗi nghiêm ngặt) và ranh giới API lẫn dữ liệu của nó đã được kiểm chứng ổn định trong monolith."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trước khi tách một module ra khỏi monolith, điều gì cần được làm rõ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ dài tên package ở phần source code"
+            explanation: "Sai: Độ dài tên package không ảnh hưởng đến khả năng tách biên dữ liệu và giao tiếp mạng."
+          - id: "B"
+            answer: "Số lượng icon hiển thị trong màn hình sản phẩm"
+            explanation: "Sai: Tài nguyên giao diện UI không phải yếu tố kiến trúc quyết định việc tách backend module."
+          - id: "C"
+            answer: "Mức độ quen thuộc với Docker của một thành viên"
+            explanation: "Sai: Kỹ năng công cụ của một cá nhân không thay thế yêu cầu chuẩn bị ranh giới dữ liệu và hợp đồng dịch vụ."
+          - id: "D"
+            answer: "Ownership dữ liệu, API và phụ thuộc vượt ranh giới"
+            explanation: "Đúng: Cần kiểm tra chắc chắn module có quyền sở hữu bảng/dữ liệu riêng (không còn join chéo hay shared mutable entity), hợp đồng API/event đã rõ ràng và các lời gọi phụ thuộc/transaction vượt biên đã được xử lý an toàn."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Lợi ích của kiểm thử kiến trúc liên tục trong CI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phát hiện import trái chiều và xói mòn ranh giới sớm"
+            explanation: "Đúng: Chạy architecture test trên mỗi pull request trong CI giúp chặn ngay các import trái phép vào package nội bộ hoặc phụ thuộc vòng tròn trước khi chúng tích tụ thành mã rối khó gỡ."
+          - id: "B"
+            answer: "Chỉ kiểm tra tốc độ build nhanh hơn phiên trước"
+            explanation: "Sai: Architecture test xác minh quy tắc cấu trúc phụ thuộc, không phải công cụ đo benchmark tốc độ build."
+          - id: "C"
+            answer: "Chỉ xác nhận ứng dụng đáp ứng p99 khi không có tải"
+            explanation: "Sai: Kiểm thử kiến trúc phân tích cấu trúc mã nguồn/bytecode tĩnh, không đo độ trễ p99 lúc chạy."
+          - id: "D"
+            answer: "Bảo đảm không còn lỗi nghiệp vụ dù không chạy test"
+            explanation: "Sai: Architecture test chỉ giữ sạch cấu trúc phụ thuộc giữa các module, không thay thế unit test và integration test cho logic nghiệp vụ."
+        correctAnswerId: "A"

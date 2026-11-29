@@ -1,0 +1,514 @@
+quiz:
+  - groupID: 1
+    groupName: "Các phép đo coverage và cơ chế ghi nhận của JaCoCo"
+    questions:
+      - index: 0
+        question: "JaCoCo instruction coverage đo điều gì trong ứng dụng Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Instruction bytecode được thực thi trong lần đo"
+            explanation: "Đúng. JaCoCo đo ở mức bytecode bằng cách đếm số lượng JVM instruction đã được thực thi trên tổng số instruction của class."
+          - id: "B"
+            answer: "Dòng văn bản Java được đọc trong mỗi vòng test"
+            explanation: "Sai. Số dòng mã nguồn là đơn vị của line coverage (suy ra từ debug info), không phải instruction coverage."
+          - id: "C"
+            answer: "Assertion thành công trong tổng số assertion chạy"
+            explanation: "Sai. JaCoCo không đếm số lượng assertion thành công hay thất bại; đó là nhiệm vụ của test runner như JUnit."
+          - id: "D"
+            answer: "Request HTTP thành công khi ứng dụng nhận tải"
+            explanation: "Sai. Số lượng request HTTP là chỉ số lưu lượng kiểm thử tải/API, không phải phép đo bytecode coverage."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một dòng Java được JaCoCo coi là đã covered khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có ít nhất một instruction của dòng đã thực thi"
+            explanation: "Đúng. Theo quy tắc JaCoCo, một dòng mã nguồn có thông tin debug (LineNumberTable) được đánh dấu covered (màu xanh) khi ít nhất một bytecode instruction ánh xạ tới dòng đó đã chạy."
+          - id: "B"
+            answer: "Mọi nhánh logic trên dòng được chọn khi chạy test"
+            explanation: "Sai. Chỉ cần một instruction trên dòng được thực thi thì dòng đã tính là covered, dù chưa phủ hết mọi nhánh trên dòng đó (sẽ hiển thị vàng khi thiếu branch)."
+          - id: "C"
+            answer: "Có test method cùng tên với dòng nguồn đang xét"
+            explanation: "Sai. JaCoCo theo dõi thực thi thực tế ở runtime chứ không dựa vào quy ước đặt tên test method."
+          - id: "D"
+            answer: "Trình biên dịch đã parse dòng mà không thấy lỗi"
+            explanation: "Sai. Biên dịch thành công không làm dòng code trở thành đã kiểm thử nếu bộ test không chạy qua nó."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Màu vàng trên dòng mã trong báo cáo HTML JaCoCo thường biểu thị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dòng chưa được trình biên dịch tạo bytecode"
+            explanation: "Sai. Dòng không sinh bytecode (như dòng trống, comment, khai báo đơn thuần) không được tô màu trong bảng coverage."
+          - id: "B"
+            answer: "Dòng đã phủ hết mọi hướng rẽ của điều kiện"
+            explanation: "Sai. Dòng đã phủ hết mọi hướng rẽ của điều kiện sẽ được đánh dấu màu xanh lá (fully covered), không phải màu vàng."
+          - id: "C"
+            answer: "Dòng đã phủ một phần, vẫn còn phần chưa chạy"
+            explanation: "Đúng. Trong báo cáo HTML JaCoCo, màu vàng (partially covered) chỉ ra dòng đó có chứa điều kiện rẽ nhánh đã chạy nhưng vẫn còn ít nhất một nhánh chưa được thực thi."
+          - id: "D"
+            answer: "Dòng được loại khỏi báo cáo bằng excludes"
+            explanation: "Sai. Các class/dòng bị loại qua excludes sẽ không xuất hiện trong số liệu coverage của báo cáo."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Branch coverage của JaCoCo chủ yếu đếm những nhánh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi nhánh Git được tạo trong repository Java"
+            explanation: "Sai. Git branch là khái niệm quản lý mã nguồn, hoàn toàn không liên quan tới branch coverage trong bytecode."
+          - id: "B"
+            answer: "Mọi khối catch như một nhánh riêng biệt"
+            explanation: "Sai. JaCoCo không tính đường ném ngoại lệ hay khối catch như nhánh trong bộ đếm branch coverage."
+          - id: "C"
+            answer: "Mọi câu lệnh import trong class được biên dịch"
+            explanation: "Sai. Lệnh import chỉ phục vụ biên dịch tên lớp và không tạo lệnh rẽ nhánh trong bytecode."
+          - id: "D"
+            answer: "Các hướng rẽ của if và switch ở mức bytecode"
+            explanation: "Đúng. Branch coverage trong JaCoCo đếm tổng số nhánh của các lệnh rẽ nhánh điều kiện ở mức bytecode tương ứng với cấu trúc if và switch (cùng toán tử điều kiện)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Vì sao một dòng đã covered có thể vẫn chưa phủ hết branch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dòng đã covered thì mọi nhánh đều đã covered"
+            explanation: "Sai. Một dòng chứa if hay toán tử ba ngôi được thực thi một lần đã được tính là line covered, nhưng vẫn có thể thiếu nhánh true hoặc false."
+          - id: "B"
+            answer: "Dòng có comment khiến các nhánh bị bỏ qua"
+            explanation: "Sai. Comment trên dòng không làm JaCoCo bỏ qua hay thay đổi việc đếm các nhánh bytecode."
+          - id: "C"
+            answer: "Một hướng rẽ của điều kiện chưa được thực thi"
+            explanation: "Đúng. Chỉ cần chạy một lần qua dòng điều kiện là dòng đó được tính đã phủ, nhưng để phủ hết branch thì cả nhánh true lẫn false (hoặc mọi case của switch) đều phải được thực thi."
+          - id: "D"
+            answer: "Dòng chứa if nên không tạo bất kỳ bytecode nào"
+            explanation: "Sai. Câu lệnh if luôn biên dịch thành các lệnh nhảy có điều kiện trong bytecode để JaCoCo gắn probe theo dõi."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Method coverage trong JaCoCo cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một phương thức có được thực thi ít nhất một lần"
+            explanation: "Đúng. Một method được JaCoCo tính là covered khi có ít nhất một instruction bên trong thân method đó được thực thi trong quá trình chạy test."
+          - id: "B"
+            answer: "Phương thức có assertion xác nhận đủ logic hay chưa"
+            explanation: "Sai. Method coverage chỉ phản ánh phương thức có được gọi qua hay không, hoàn toàn không đánh giá chất lượng hay sự tồn tại của assertion."
+          - id: "C"
+            answer: "Phương thức xử lý đúng tất cả giá trị đầu vào"
+            explanation: "Sai. Việc chạy qua một lần không chứng minh phương thức xử lý đúng mọi giá trị biên hoặc trường hợp đầu vào."
+          - id: "D"
+            answer: "Phương thức có được JVM tối ưu bằng JIT chưa"
+            explanation: "Sai. Biên dịch tối ưu JIT của JVM là cơ chế hiệu năng runtime, không liên quan đến phép đo method coverage."
+        correctAnswerId: "A"
+      - index: 6
+        question: "JaCoCo ghi nhận coverage Java thông dụng bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chụp ảnh IDE để suy ra các lệnh đã được chạy"
+            explanation: "Sai. JaCoCo không chụp ảnh hay phân tích giao diện IDE mà hoạt động trực tiếp trên bytecode JVM."
+          - id: "B"
+            answer: "Đếm source dựa trên breakpoint trong debugger"
+            explanation: "Sai. Đặt breakpoint debugger gây chậm lớn và không phải cách JaCoCo thu thập dữ liệu phủ tự động."
+          - id: "C"
+            answer: "Gắn probe vào bytecode rồi thu execution data"
+            explanation: "Đúng. JaCoCo thực hiện bytecode instrumentation (on-the-fly qua Java agent hoặc offline) bằng cách chèn các probe boolean gọn nhẹ vào control-flow để ghi lại dữ liệu thực thi."
+          - id: "D"
+            answer: "Phân tích commit để dự đoán nhánh đã thực thi"
+            explanation: "Sai. Phân tích lịch sử commit Git không thể biết luồng thực thi thực tế khi test chạy."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Tệp jacoco.exec thường chứa dữ liệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo cáo HTML đã có phần trăm bao phủ theo dòng"
+            explanation: "Sai. jacoco.exec là tệp nhị phân chứa dữ liệu thực thi thô (execution data), không phải trang HTML hoàn chỉnh."
+          - id: "B"
+            answer: "Dữ liệu thực thi để kết hợp với class làm báo cáo"
+            explanation: "Đúng. Tệp jacoco.exec lưu thông tin probe theo class ID đã được kích hoạt trong runtime; công cụ báo cáo sẽ ghép tệp này với class files và source để xuất HTML/XML/CSV."
+          - id: "C"
+            answer: "Danh sách toàn bộ assertion đúng trong mỗi lần test"
+            explanation: "Sai. Tệp này chỉ ghi dấu vết các khối bytecode đã thực thi, không lưu danh sách assertion."
+          - id: "D"
+            answer: "Mã nguồn Java được sửa để bỏ những dòng chưa phủ"
+            explanation: "Sai. JaCoCo không sửa đổi mã nguồn Java gốc để xóa bất kỳ dòng nào."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Để JaCoCo dựng báo cáo phủ theo dòng nguồn, cần kết hợp dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "File cấu hình pom.xml cùng danh sách dependency dự án"
+            explanation: "Sai. Chỉ có pom.xml và danh sách dependency không cho biết instruction nào đã chạy cũng như ánh xạ dòng mã nguồn."
+          - id: "B"
+            answer: "Nhật ký stdout của test runner và kết quả đóng gói jar"
+            explanation: "Sai. Stdout của test runner và tệp JAR đóng gói không cung cấp execution data dạng probe của JaCoCo."
+          - id: "C"
+            answer: "Execution data, class files và source đúng bản build"
+            explanation: "Đúng. Để dựng báo cáo phủ chính xác tới từng dòng nguồn, JaCoCo cần jacoco.exec khớp đúng với các class files đã biên dịch (cùng class ID) và thư mục source của đúng bản build đó."
+          - id: "D"
+            answer: "Lịch sử git diff kèm danh sách commit của bản dựng"
+            explanation: "Sai. Lịch sử git diff không chứa thông tin probe thực thi hay bảng ánh xạ dòng trong bytecode."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Cấu hình JaCoCo với Maven, Gradle và xuất báo cáo"
+    questions:
+      - index: 0
+        question: "Trong Maven, goal jacoco:prepare-agent thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh HTML report sau khi mọi test case hoàn thành"
+            explanation: "Sai. Sinh HTML report là nhiệm vụ của goal jacoco:report sau khi test chạy xong, không phải prepare-agent."
+          - id: "B"
+            answer: "Kiểm tra rule coverage rồi từ chối build tức thì"
+            explanation: "Sai. Kiểm tra ngưỡng và đánh fail build là nhiệm vụ của goal jacoco:check."
+          - id: "C"
+            answer: "Xóa các test chưa có assertion khỏi test suite"
+            explanation: "Sai. JaCoCo không chỉnh sửa hay xóa bất kỳ test case nào trong test suite."
+          - id: "D"
+            answer: "Thiết lập Java agent cho tiến trình thực thi test"
+            explanation: "Đúng. Goal jacoco:prepare-agent chuẩn bị thuộc tính argLine chứa tham số -javaagent để gắn JaCoCo agent vào JVM khi Surefire/Failsafe chạy test."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Goal jacoco:report của Maven dùng để thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bổ sung assertion vào test chưa được thực thi"
+            explanation: "Sai. jacoco:report chỉ đọc dữ liệu để tạo báo cáo, không sinh hay sửa test code."
+          - id: "B"
+            answer: "Sinh báo cáo từ execution data và class/source"
+            explanation: "Đúng. Goal jacoco:report đọc tệp execution data (.exec), kết hợp với compiled classes và source code để xuất các định dạng báo cáo HTML, XML và CSV."
+          - id: "C"
+            answer: "Khởi chạy integration test trong môi trường mới"
+            explanation: "Sai. Việc chạy integration test do maven-failsafe-plugin đảm nhiệm chứ không phải jacoco:report."
+          - id: "D"
+            answer: "Thay đổi nhánh if nhằm tăng tỷ lệ bao phủ"
+            explanation: "Sai. Báo cáo chỉ phản ánh trung thực mức bao phủ hiện có, không thay đổi logic nhánh if trong ứng dụng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Muốn build Maven thất bại khi tỷ lệ coverage dưới ngưỡng, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo jacoco:prepare-agent để gắn agent khi chạy test"
+            explanation: "Sai. jacoco:prepare-agent chỉ gắn agent thu thập dữ liệu thực thi, không thực hiện kiểm tra ngưỡng để chặn build."
+          - id: "B"
+            answer: "Cấu hình jacoco:check với rule/limit cần thiết"
+            explanation: "Đúng. Goal jacoco:check đối chiếu dữ liệu coverage với các rule và limit (theo LINE, BRANCH, INSTRUCTION, v.v.) đã khai báo; nếu vi phạm sẽ làm Maven build thất bại."
+          - id: "C"
+            answer: "Khai báo jacoco:report để xuất HTML và XML sau test"
+            explanation: "Sai. jacoco:report chỉ tạo tệp báo cáo HTML/XML, không có cơ chế fail build khi thiếu coverage."
+          - id: "D"
+            answer: "Chạy lệnh mvn clean để xóa báo cáo cũ trước khi đóng gói"
+            explanation: "Sai. mvn clean chỉ xóa thư mục target trước đó, không kiểm tra tiêu chí coverage."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong Maven, cấu hình Surefire tắt JVM fork có thể ảnh hưởng JaCoCo ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JaCoCo luôn chạy số lượng test tăng lên gấp đôi"
+            explanation: "Sai. Tắt fork không làm số lượng test chạy bị nhân đôi."
+          - id: "B"
+            answer: "JaCoCo biến toàn bộ unit test thành integration test"
+            explanation: "Sai. Cấu hình fork JVM của Surefire không chuyển đổi loại test từ unit sang integration test."
+          - id: "C"
+            answer: "JaCoCo bỏ qua rule check dù cấu hình không đổi"
+            explanation: "Sai. jacoco:check vẫn chạy bình thường nếu có file exec, vấn đề xảy ra trước đó ở khâu gắn agent thu thập dữ liệu."
+          - id: "D"
+            answer: "Agent không được gắn vào JVM test như mong đợi"
+            explanation: "Đúng. Vì jacoco:prepare-agent truyền -javaagent thông qua argLine cho JVM con được fork; nếu đặt forkCount=0 trong Surefire, argLine sẽ bị bỏ qua và agent không được gắn."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi nhiều module Maven cần báo cáo tổng hợp, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mở HTML từng module rồi cộng tỷ lệ theo tay"
+            explanation: "Sai. Cộng phần trăm HTML từng module bằng tay dễ sai lệch trọng số giữa module lớn và nhỏ, đồng thời bỏ sót coverage xuyên module (ví dụ module A test code của module B)."
+          - id: "B"
+            answer: "Dùng report-aggregate với các module liên quan"
+            explanation: "Đúng. Goal jacoco:report-aggregate trong một module tổng hợp thu thập execution data và class files của các module phụ thuộc để tạo báo cáo hợp nhất chính xác."
+          - id: "C"
+            answer: "Gộp toàn bộ test source thành một Java class"
+            explanation: "Sai. Gộp toàn bộ test vào một class phá vỡ cấu trúc kiến trúc đa module và không giải quyết nhu cầu báo cáo hợp nhất."
+          - id: "D"
+            answer: "Đổi tên class trùng nhau để tăng tỷ lệ coverage"
+            explanation: "Sai. Đặt trùng tên class gây xung đột classpath chứ không làm tăng coverage hợp lệ."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong Gradle Java project có plugin JaCoCo, tác vụ báo cáo thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "jacocoTestReport để sinh báo cáo coverage"
+            explanation: "Đúng. Trong Gradle với plugin jacoco, task chuẩn jacocoTestReport đọc dữ liệu thực thi từ task test để sinh báo cáo HTML/XML/CSV."
+          - id: "B"
+            answer: "jacocoTestCoverageVerification để sinh báo cáo HTML"
+            explanation: "Sai. jacocoTestCoverageVerification dùng để kiểm tra ngưỡng vi phạm coverage và đánh fail build nếu không đạt, không phải task xuất báo cáo HTML."
+          - id: "C"
+            answer: "testClasses để gộp execution data từ nhiều JVM"
+            explanation: "Sai. testClasses chỉ biên dịch các lớp test trong source set, không gộp dữ liệu thực thi JaCoCo."
+          - id: "D"
+            answer: "compileJava để xuất XML coverage vào thư mục build"
+            explanation: "Sai. compileJava biên dịch mã nguồn chính thành bytecode, không liên quan đến xuất XML coverage."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Gradle task nào phù hợp để kiểm tra violation của ngưỡng coverage?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "jacocoTestReport với lệnh xóa các coverage rule"
+            explanation: "Sai. jacocoTestReport chỉ tạo báo cáo, không dùng để cấu hình xóa hay kiểm tra coverage rule."
+          - id: "B"
+            answer: "jacocoTestData với yêu cầu tạo source giả"
+            explanation: "Sai. Không có task jacocoTestData tạo source giả trong plugin JaCoCo của Gradle."
+          - id: "C"
+            answer: "jacocoCompileVerification với threshold tự động"
+            explanation: "Sai. Tên task chuẩn của plugin JaCoCo trong Gradle không phải jacocoCompileVerification."
+          - id: "D"
+            answer: "jacocoTestCoverageVerification với violationRules"
+            explanation: "Đúng. Task jacocoTestCoverageVerification cho phép định nghĩa các violationRules (limit theo counter và minimum/maximum) để Gradle báo lỗi khi không đạt ngưỡng."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Vì sao muốn xuất JaCoCo XML cho hệ thống CI thường phải cấu hình report?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để CI đọc kết quả theo định dạng máy có cấu trúc"
+            explanation: "Đúng. Tệp XML chứa đầy đủ số liệu coverage có cấu trúc rõ ràng, giúp công cụ CI, SonarQube hoặc plugin hiển thị PR tự động phân tích và tổng hợp chỉ số."
+          - id: "B"
+            answer: "Vì trình duyệt không thể mở báo cáo dạng HTML"
+            explanation: "Sai. Trình duyệt mở báo cáo HTML hoàn toàn bình thường cho người đọc; XML chủ yếu phục vụ máy móc và công cụ tích hợp đọc."
+          - id: "C"
+            answer: "Vì JaCoCo luôn chạy test lại mỗi lần xuất XML"
+            explanation: "Sai. Xuất XML chỉ đọc lại file exec sẵn có chứ không chạy lại bộ test."
+          - id: "D"
+            answer: "Vì XML chứng minh các assertion đã hợp lệ"
+            explanation: "Sai. Tệp XML chỉ thống kê phần trăm/số lượng phủ instruction, branch, line, không kiểm tra tính đúng đắn của assertion."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Trong báo cáo JaCoCo, chỉ số missed branches tăng nói lên điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có nhiều phương thức cùng tên trong một package"
+            explanation: "Sai. Missed branches phản ánh các nhánh điều kiện chưa chạy, không phải số lượng phương thức trùng tên."
+          - id: "B"
+            answer: "Có test case bị trình biên dịch bỏ qua lúc chạy"
+            explanation: "Sai. Test case bị bỏ qua có thể làm giảm coverage gián tiếp, nhưng định nghĩa trực tiếp của missed branches là các hướng rẽ điều kiện chưa thực thi."
+          - id: "C"
+            answer: "Một số hướng rẽ điều kiện chưa được thực thi"
+            explanation: "Đúng. Missed branches đếm số hướng rẽ của các cấu trúc điều kiện (như nhánh true/false của if hoặc các case của switch) chưa từng được thực thi trong lần chạy test."
+          - id: "D"
+            answer: "Có log message không đúng format trong unit test"
+            explanation: "Sai. Định dạng log message trong test không ảnh hưởng tới bộ đếm missed branches của JaCoCo."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Giới hạn của coverage và thiết kế ngưỡng chất lượng trong CI"
+    questions:
+      - index: 0
+        question: "Tình huống nào có thể đạt 100% line coverage nhưng vẫn bỏ sót lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test có oracle độc lập kiểm tra mọi hành vi quan trọng"
+            explanation: "Sai. Nếu test có oracle độc lập kiểm tra đầy đủ hành vi quan trọng thì xác suất bỏ sót lỗi giảm mạnh."
+          - id: "B"
+            answer: "Test có đủ assertion cho mọi trường hợp biên và lỗi"
+            explanation: "Sai. Bộ test có assertion chặt chẽ cho trường hợp biên và lỗi thường sẽ bắt được sai sót khi chạy qua dòng code."
+          - id: "C"
+            answer: "Test đã đối chiếu đầy đủ các bất biến nghiệp vụ"
+            explanation: "Sai. Kiểm tra đầy đủ các bất biến nghiệp vụ là cách bảo đảm chất lượng hiệu quả, không phải nguyên nhân gây bỏ sót lỗi."
+          - id: "D"
+            answer: "Test chạy qua từng dòng nhưng không assert đầu ra"
+            explanation: "Đúng. Line coverage chỉ đo xem dòng mã có được chạy qua hay không; nếu test gọi hàm để chạy hết các dòng nhưng thiếu assertion kiểm chứng kết quả đầu ra, lỗi vẫn lọt qua."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao 100% branch coverage chưa bảo đảm hết lỗi logic?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tất cả input đã hợp lệ khi mọi nhánh được covered"
+            explanation: "Sai. Thực thi đủ các nhánh đơn lẻ không có nghĩa mọi giá trị và tổ hợp đầu vào hợp lệ lẫn bất hợp lệ đã được kiểm thử."
+          - id: "B"
+            answer: "Chưa thử hết tổ hợp input và bất biến nghiệp vụ"
+            explanation: "Đúng. Branch coverage chỉ kiểm tra từng nhánh rẽ đã chạy ít nhất một lần, nhưng chưa chắc bao phủ mọi tổ hợp điều kiện biên, trạng thái dữ liệu hoặc các bất biến nghiệp vụ."
+          - id: "C"
+            answer: "JaCoCo tự kiểm chứng hành vi nghiệp vụ của if"
+            explanation: "Sai. JaCoCo là công cụ đo độ phủ thực thi bytecode, không hiểu ngữ nghĩa nghiệp vụ của câu lệnh if để tự kiểm chứng đúng/sai."
+          - id: "D"
+            answer: "Exception nào cũng được tính vào branch đã covered"
+            explanation: "Sai. Đường ném exception thậm chí không được JaCoCo tính vào bộ đếm branch thông thường."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao nhánh ném exception có thể cần test riêng dù branch báo tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ đếm branch không coi exception edges là nhánh"
+            explanation: "Đúng. JaCoCo chỉ đếm nhánh cho các lệnh nhảy điều kiện chuẩn (if/switch); các luồng nhảy do ném và bắt ngoại lệ (exception edges) không được tính trong branch counter nên dễ bị bỏ sót."
+          - id: "B"
+            answer: "JaCoCo luôn tính mỗi catch thành branch đã covered"
+            explanation: "Sai. JaCoCo không tự đánh dấu khối catch là branch đã covered nếu ngoại lệ không thực sự được ném vào đó."
+          - id: "C"
+            answer: "JaCoCo suy ra exception message từ mọi class file"
+            explanation: "Sai. JaCoCo không suy diễn nội dung exception message từ class file."
+          - id: "D"
+            answer: "JaCoCo chỉ đếm branch trong các method private"
+            explanation: "Sai. Bộ đếm branch áp dụng cho mọi phương thức (public, protected, package, private), không giới hạn riêng method private."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để tránh coverage vô tình giảm vì test bị skip trong CI, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kích thước file README và ghi chú phát hành của module"
+            explanation: "Sai. Kích thước file README không liên quan đến việc bộ test trên CI có thực sự chạy hay bị bỏ qua."
+          - id: "B"
+            answer: "Thời gian checkout repository trên máy chủ CI runner"
+            explanation: "Sai. Thời gian checkout Git trên CI runner chỉ phản ánh tốc độ mạng/kho mã, không xác nhận các test đã thực thi."
+          - id: "C"
+            answer: "Số test thực chạy và dữ liệu coverage được sinh"
+            explanation: "Đúng. Theo dõi số lượng test thực sự chạy (không bị @Disabled, filter sai hoặc lỗi cấu hình runner) và xác minh tệp .exec mới được sinh ra giúp phát hiện kịp thời tình trạng tụt coverage giả."
+          - id: "D"
+            answer: "Số lượng nhánh remote đang tồn tại trong kho Git"
+            explanation: "Sai. Số lượng nhánh Git remote không ảnh hưởng đến việc bộ test bị skip trong job CI."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nếu báo cáo cho thấy class mới có 0% method coverage, bước phân tích nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm ngưỡng chung ngay mà không xem vùng thiếu phủ"
+            explanation: "Sai. Hạ ngưỡng coverage ngay để cho qua build sẽ che giấu mã mới chưa hề có bài test nào."
+          - id: "B"
+            answer: "Class có được load và đường gọi được test không"
+            explanation: "Đúng. Class mới đạt 0% thường do chưa có test gọi tới, test bị lọc/skip, class không được nạp trong luồng chạy hoặc đường dẫn include/class files cấu hình chưa khớp."
+          - id: "C"
+            answer: "Bỏ qua class vì JaCoCo không đọc mã nguồn Java"
+            explanation: "Sai. JaCoCo đọc trực tiếp bytecode class files nên vẫn đo được coverage bình thường ngay cả khi không xem mã nguồn."
+          - id: "D"
+            answer: "Thay mọi test bằng phép đo tốc độ trong JMH"
+            explanation: "Sai. JMH dùng cho microbenchmark đo hiệu năng, không thay thế kiểm thử chức năng để phủ class mới."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi coverage giảm sau refactor, cần loại trừ nguyên nhân nào trước khi kết luận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Màu theme IDE của người viết refactor khác"
+            explanation: "Sai. Màu theme IDE chỉ là hiển thị cá nhân, không tác động tới số liệu JaCoCo."
+          - id: "B"
+            answer: "Bookmark trong dự án đã được sắp xếp lại"
+            explanation: "Sai. Thứ tự bookmark trong IDE không ảnh hưởng đến bytecode hay báo cáo coverage."
+          - id: "C"
+            answer: "Tên branch trong Git log dài hơn phiên trước"
+            explanation: "Sai. Độ dài tên branch Git không làm thay đổi phép đo coverage."
+          - id: "D"
+            answer: "Phạm vi report, class bytecode và tập test đổi"
+            explanation: "Đúng. Sau refactor, cần kiểm tra xem cấu hình include/exclude báo cáo có thay đổi không, class files có khớp bản build mới nhất và tập test có bị đổi/lọc nhầm trước khi đánh giá coverage thực tế."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi gộp execution data từ nhiều JVM, điều kiện nào giúp kết quả có ý nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi JVM phải dùng source khác để không trùng class"
+            explanation: "Sai. Các JVM cần chạy trên cùng tập class biên dịch thay vì nguồn khác nhau thì dữ liệu gộp mới có ý nghĩa trên cùng hệ thống."
+          - id: "B"
+            answer: "Mỗi JVM chỉ được chạy một assertion cho dự án"
+            explanation: "Sai. Giới hạn một assertion mỗi JVM là vô lý và không liên quan đến cơ chế merge execution data."
+          - id: "C"
+            answer: "Chỉ cộng phần trăm coverage mỗi JVM bằng tay"
+            explanation: "Sai. Cộng phần trăm thủ công sai hoàn toàn về mặt toán học vì các JVM có thể phủ trùng lặp cùng một số class/dòng."
+          - id: "D"
+            answer: "Các JVM dùng class files khớp phiên bản build"
+            explanation: "Đúng. JaCoCo định danh từng class bằng mã hash của bytecode (class ID); khi merge file .exec từ nhiều JVM, các JVM phải chạy đúng cùng phiên bản class files thì dữ liệu mới khớp để tổng hợp."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi loại generated code khỏi báo cáo coverage, nguyên tắc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại mọi file có điều kiện if để tỷ lệ tăng nhanh"
+            explanation: "Sai. Loại bỏ mã có lệnh if chỉ để làm đẹp tỷ lệ sẽ vô hiệu hóa giá trị cảnh báo rủi ro của coverage."
+          - id: "B"
+            answer: "Exclude có lý do rõ, không che vùng code rủi ro"
+            explanation: "Đúng. Chỉ nên exclude các mã thực sự ít rủi ro hoặc sinh tự động có kiểm soát (như DTO boilerplate, mã generated đã chuẩn hóa), ghi rõ lý do và không che giấu vùng logic nghiệp vụ quan trọng."
+          - id: "C"
+            answer: "Loại tất cả class có tỷ lệ thấp khỏi báo cáo"
+            explanation: "Sai. Loại bỏ những class có coverage thấp là gian lận số liệu thay vì viết test hoặc đánh giá rủi ro."
+          - id: "D"
+            answer: "Loại mọi method private vì không thể thực thi"
+            explanation: "Sai. Method private vẫn được gọi qua các method public/package-private và cần được kiểm thử gián tiếp như bình thường."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Để thiết kế ngưỡng CI hợp lý, ngoài tỷ lệ coverage cần xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rủi ro, mã thay đổi và chất lượng assertions"
+            explanation: "Đúng. Ngưỡng CI hiệu quả cần kết hợp mức độ rủi ro của module, độ phủ trên mã mới/thay đổi (diff coverage) và chất lượng assertion (có thể đánh giá qua review hoặc mutation testing), thay vì chỉ ép một con số tổng cứng nhắc."
+          - id: "B"
+            answer: "Số lượng test method được tạo trong source"
+            explanation: "Sai. Đếm số lượng test method không phản ánh độ phủ mã thay đổi hay khả năng bắt lỗi của test."
+          - id: "C"
+            answer: "Số dòng trắng được lọc khỏi các file Java"
+            explanation: "Sai. Số dòng trắng không ảnh hưởng đến logic thực thi và không được JaCoCo tính vào line coverage."
+          - id: "D"
+            answer: "Số nhánh Git đã được merge trong tuần hiện tại"
+            explanation: "Sai. Số nhánh Git đã merge trong tuần chỉ là thống kê quy trình, không giúp thiết kế ngưỡng chất lượng kiểm thử."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Nếu code đã được test chạy qua nhưng không bắt được mutation gây sai kết quả, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng line coverage mà bỏ qua đầu ra"
+            explanation: "Sai. Khi code đã được chạy qua mà không bắt được mutation, tăng thêm line coverage nhưng vẫn thiếu assertion sẽ không giải quyết được vấn đề."
+          - id: "B"
+            answer: "Thêm sleep để test dài hơn rồi chạy lại"
+            explanation: "Sai. Thêm Thread.sleep không làm test kiểm tra chặt hơn mà chỉ làm bộ test chậm và thiếu ổn định."
+          - id: "C"
+            answer: "Thêm assertion kiểm chứng hành vi đích"
+            explanation: "Đúng. Mutation sống sót dù dòng đã covered chứng tỏ test oracle còn yếu; cần bổ sung assertion kiểm chứng đúng giá trị trả về, trạng thái thay đổi hoặc ngoại lệ mong đợi."
+          - id: "D"
+            answer: "Đổi báo cáo coverage từ XML sang HTML"
+            explanation: "Sai. Đổi định dạng báo cáo từ XML sang HTML chỉ thay đổi cách trình bày, không tăng khả năng phát hiện lỗi của test."
+        correctAnswerId: "C"

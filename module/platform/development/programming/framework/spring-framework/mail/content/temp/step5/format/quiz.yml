@@ -1,0 +1,744 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc Spring Mail và Giao diện Gửi thư"
+    questions:
+      - index: 0
+        question: "Trong Spring Mail, interface nào trực tiếp khai báo thao tác `send(SimpleMailMessage...)`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MimeMessageHelper` định nghĩa API gửi thư văn bản"
+            explanation: "`MimeMessageHelper` là lớp tiện ích bọc quanh Jakarta `MimeMessage` để soạn nội dung MIME, không phải interface khai báo `send(...)`."
+          - id: B
+            answer: "`MimeMessagePreparator` định nghĩa API gửi thư văn bản"
+            explanation: "`MimeMessagePreparator` là callback interface (`prepare(MimeMessage)`) truyền vào `JavaMailSender`, không khai báo `send(SimpleMailMessage...)`."
+          - id: C
+            answer: "`MailSender` định nghĩa API gửi thư văn bản đơn giản"
+            explanation: "`org.springframework.mail.MailSender` là interface cấp cao nhất của Spring Mail trực tiếp khai báo `send(SimpleMailMessage)` và `send(SimpleMailMessage...)`."
+          - id: D
+            answer: "`MailMessage` định nghĩa API gửi thư văn bản đơn giản"
+            explanation: "`MailMessage` là interface chung mô tả thông điệp thư (được `SimpleMailMessage` và `MimeMailMessage` triển khai), không phải sender gửi thư."
+        correctAnswerId: C
+      - index: 1
+        question: "Để tạo email văn bản thuần với `SimpleMailMessage`, bộ lệnh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `addInline`, `setEncoding` và `setMultipart` trên message"
+            explanation: "`SimpleMailMessage` chỉ hỗ trợ thư văn bản thuần (plain text), không có các phương thức MIME/multipart như `addInline` hay `setMultipart`."
+          - id: B
+            answer: "Gọi `setTo`, `setSubject` và `setText` trên message"
+            explanation: "`SimpleMailMessage` cung cấp các setter chuẩn như `setTo(...)`, `setFrom(...)`, `setSubject(...)` và `setText(...)` để thiết lập thông tin thư văn bản đơn giản."
+          - id: C
+            answer: "Gọi `addTo`, `setHtml` và `addAttachment` trên message"
+            explanation: "`SimpleMailMessage` không hỗ trợ nội dung HTML (`setHtml`) hay tệp đính kèm (`addAttachment`); những tính năng này cần `MimeMessage` và `MimeMessageHelper`."
+          - id: D
+            answer: "Gọi `setRecipient`, `setBody` và `setMimeType` trên message"
+            explanation: "`SimpleMailMessage` dùng `setTo`/`setText`, không có các phương thức `setRecipient`, `setBody` hay `setMimeType`."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi chuẩn bị email MIME trong Spring, method nào tạo `MimeMessage` mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JavaMailSender.createMimeMessage()` tạo MIME message mới"
+            explanation: "`JavaMailSender` (mở rộng từ `MailSender`) cung cấp `createMimeMessage()` để tạo một Jakarta `MimeMessage` gắn sẵn với `Session` đã cấu hình."
+          - id: B
+            answer: "`MailSender.createMimeMessage()` trả Jakarta MIME message"
+            explanation: "`MailSender` chỉ hỗ trợ `SimpleMailMessage`, không khai báo phương thức `createMimeMessage()`."
+          - id: C
+            answer: "`MimeMessageHelper.createMimeMessage()` tạo Jakarta message"
+            explanation: "`MimeMessageHelper` nhận một `MimeMessage` đã tạo sẵn qua constructor chứ không tự có `createMimeMessage()`."
+          - id: D
+            answer: "`SimpleMailMessage.createMimeMessage()` tạo Jakarta message"
+            explanation: "`SimpleMailMessage` là lớp dữ liệu cho thư văn bản thuần, không tạo được `MimeMessage`."
+        correctAnswerId: A
+      - index: 3
+        question: "Implementation Spring Mail nào thường thiết lập máy chủ SMTP và gửi qua Jakarta Mail?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MimeMessageHelper` dùng cấu hình host/port để gửi thư"
+            explanation: "`MimeMessageHelper` chỉ hỗ trợ điền header, body và attachment vào `MimeMessage`, không giữ cấu hình SMTP host/port hay mở transport gửi thư."
+          - id: B
+            answer: "`MailMessage` dùng cấu hình host/port để gửi thư"
+            explanation: "`MailMessage` là interface mô hình hóa nội dung email, không cấu hình SMTP hay thực thi gửi thư."
+          - id: C
+            answer: "`SimpleMailMessage` dùng cấu hình host/port để gửi thư"
+            explanation: "`SimpleMailMessage` chỉ chứa dữ liệu thư văn bản (to, subject, text,...), không thiết lập máy chủ SMTP."
+          - id: D
+            answer: "`JavaMailSenderImpl` cấu hình host/port và gửi SMTP"
+            explanation: "`JavaMailSenderImpl` là cài đặt chuẩn của `JavaMailSender`, giữ thông số `host`, `port`, `username`, `password`, `javaMailProperties` và dùng Jakarta Mail `Transport` để gửi qua SMTP."
+        correctAnswerId: D
+
+  - groupID: 2
+    groupName: "Soạn thảo MIME, HTML, Đính kèm và Preparator"
+    questions:
+      - index: 0
+        question: "Với `MimeMessageHelper`, thao tác nào đánh dấu nội dung là HTML?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn `helper.addInline(html, true)` khi soạn body"
+            explanation: "`addInline(...)` dùng để đính kèm tài nguyên nhúng nội tuyến theo Content-ID (như ảnh trong HTML), không dùng để đặt body HTML chính."
+          - id: B
+            answer: "Chọn `helper.setText(html, false)` khi soạn body"
+            explanation: "Tham số boolean thứ hai của `setText(text, html)` mang nghĩa `isHtml`; truyền `false` sẽ thiết lập nội dung ở dạng `text/plain` chứ không phải HTML."
+          - id: C
+            answer: "Chọn `helper.setText(html, true)` khi soạn body"
+            explanation: "`helper.setText(html, true)` đặt phần nội dung với MIME type `text/html` (cờ `html = true`)."
+          - id: D
+            answer: "Chọn `helper.setSubject(html, true)` khi soạn body"
+            explanation: "`setSubject` chỉ đặt tiêu đề thư (`Subject`), không nhận cờ boolean cho body HTML."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi email cần cả text thuần và bản HTML thay thế, gọi API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`helper.setText(htmlText, true)` tạo hai bản body"
+            explanation: "`setText(htmlText, true)` chỉ tạo duy nhất một phần body `text/html`, không tạo thêm bản `text/plain` dự phòng cho mail client không hỗ trợ HTML."
+          - id: B
+            answer: "`helper.addAttachment(plainText, htmlText)` tạo hai bản"
+            explanation: "`addAttachment` đính kèm tệp tin rời vào thư chứ không tạo cấu trúc `multipart/alternative` gồm plain text và HTML."
+          - id: C
+            answer: "`helper.setText(plainText, htmlText)` tạo hai bản body"
+            explanation: "Overload `helper.setText(plainText, htmlText)` tự động tạo cấu trúc MIME `multipart/alternative` chứa cả bản `text/plain` lẫn bản `text/html` thay thế."
+          - id: D
+            answer: "`helper.addInline(plainText, htmlText)` tạo hai bản body"
+            explanation: "`addInline` gắn tài nguyên nhúng theo Content-ID (`cid:`), không dùng để thiết lập cặp nội dung plain text và HTML."
+        correctAnswerId: C
+      - index: 2
+        question: "Constructor nào của `MimeMessageHelper` cho phép multipart và chỉ định UTF-8?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`new MimeMessageHelper(message, true, \"ASCII\")`"
+            explanation: "Truyền `\"ASCII\"` giới hạn bảng mã ở US-ASCII, gây lỗi hiển thị/mất dấu đối với ký tự tiếng Việt hoặc Unicode."
+          - id: B
+            answer: "`new MimeMessageHelper(message, false, \"ASCII\")`"
+            explanation: "Tham số `false` tắt chế độ `multipart` (không hỗ trợ attachment/inline/alternative) và `\"ASCII\"` không hỗ trợ UTF-8."
+          - id: C
+            answer: "`new MimeMessageHelper(message, false, \"UTF-8\")`"
+            explanation: "Dù có `\"UTF-8\"`, tham số `multipart = false` khiến `MimeMessageHelper` không tạo cấu trúc multipart để chứa tệp đính kèm hoặc inline resource."
+          - id: D
+            answer: "`new MimeMessageHelper(message, true, \"UTF-8\")`"
+            explanation: "`new MimeMessageHelper(message, true, \"UTF-8\")` bật chế độ `multipart` (`true`) và thiết lập encoding `\"UTF-8\"` cho các phần nội dung và tiêu đề MIME."
+        correctAnswerId: D
+      - index: 3
+        question: "Để gửi file PDF như một attachment, method helper nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`helper.addAttachment(\"report.pdf\", resource)` thêm PDF"
+            explanation: "`helper.addAttachment(\"report.pdf\", resource)` gắn tài nguyên PDF như một tệp đính kèm (`Content-Disposition: attachment`) với tên file chỉ định."
+          - id: B
+            answer: "`helper.setReplyTo(\"report.pdf\", resource)` gắn tệp"
+            explanation: "`setReplyTo` chỉ nhận địa chỉ email dùng cho header `Reply-To`, không dùng để đính kèm tệp."
+          - id: C
+            answer: "`helper.addInline(\"report.pdf\", resource)` gắn tệp"
+            explanation: "`addInline` gắn tài nguyên theo Content-ID (`Content-Disposition: inline`) để nhúng hiển thị trong HTML chứ không phải tệp đính kèm tải xuống tiêu chuẩn."
+          - id: D
+            answer: "`helper.setText(\"report.pdf\", resource)` gắn tệp"
+            explanation: "`setText` thiết lập phần nội dung văn bản/HTML của email, không dùng để gắn tệp PDF."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi muốn ảnh logo hiển thị bên trong HTML email theo Content-ID, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`helper.addAttachment(\"logo\", resource)` tạo nội dung inline"
+            explanation: "`addAttachment` tạo phần đính kèm độc lập (`attachment`), không gán Content-ID để HTML nhúng trực tiếp vào vị trí thẻ `<img>`."
+          - id: B
+            answer: "`helper.addInline(\"logo\", resource)` thêm nội dung inline"
+            explanation: "`helper.addInline(\"logo\", resource)` thêm phần MIME `inline` kèm header `Content-ID: <logo>` để thẻ `<img src=\"cid:logo\">` trong HTML tham chiếu tới."
+          - id: C
+            answer: "`helper.setFrom(\"logo\", resource)` thêm nội dung inline"
+            explanation: "`setFrom` chỉ thiết lập địa chỉ người gửi (`From`), không gắn tài nguyên inline."
+          - id: D
+            answer: "`helper.setTo(\"logo\", resource)` thêm nội dung inline"
+            explanation: "`setTo` chỉ thiết lập địa chỉ người nhận (`To`), không gắn tài nguyên inline."
+        correctAnswerId: B
+      - index: 5
+        question: "Để HTML email tham chiếu ảnh đã gắn Content-ID `logo`, dùng gì trong thuộc tính `src`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị `http:logo` khớp Content-ID của phần inline"
+            explanation: "`http:logo` không phải URL hợp lệ hay lược đồ tham chiếu Content-ID của MIME."
+          - id: B
+            answer: "Giá trị `classpath:logo` khớp Content-ID phần inline"
+            explanation: "`classpath:logo` là tiền tố tài nguyên nội bộ của Spring `ResourceLoader`, trình đọc email của người nhận không hiểu đường dẫn classpath phía server."
+          - id: C
+            answer: "Giá trị `file:logo` khớp Content-ID của phần inline"
+            explanation: "`file:logo` trỏ tới đường dẫn file cục bộ trên máy đọc thư, không tham chiếu được phần MIME đính kèm bên trong email."
+          - id: D
+            answer: "Giá trị `cid:logo` khớp Content-ID của phần inline"
+            explanation: "Theo chuẩn MIME (RFC 2392), HTML email dùng lược đồ `cid:<contentId>` (tức `src=\"cid:logo\"`) để liên kết tới phần MIME inline mang `Content-ID` tương ứng."
+        correctAnswerId: D
+      - index: 6
+        question: "Với `MimeMessageHelper.addInline`, thứ tự thao tác nào thường được khuyến nghị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `saveChanges` trước `setText` để cấu trúc MIME đúng"
+            explanation: "`saveChanges` là phương thức mức thấp của Jakarta `MimeMessage` cập nhật header sau khi soạn, không gọi trước `setText` để thay cho thứ tự `setText` rồi `addInline`."
+          - id: B
+            answer: "Gọi `addInline` trước `setText` để cấu trúc MIME đúng"
+            explanation: "Trong tài liệu Spring Framework, nếu gọi `addInline` trước `setText` trên cấu trúc `multipart/related`, việc xác định đúng phần nội dung liên quan có thể sai lệch."
+          - id: C
+            answer: "Gọi `send` trước `addInline` để cấu trúc MIME đúng"
+            explanation: "Không thể gọi `send` trước khi soạn xong các phần `addInline` của bức thư."
+          - id: D
+            answer: "Gọi `setText` trước `addInline` để cấu trúc MIME đúng"
+            explanation: "Tài liệu `MimeMessageHelper` khuyến nghị luôn gọi `setText(...)` trước rồi mới gọi `addInline(...)` để Spring đặt đúng phần inline vào cùng phần `multipart/related` với HTML text."
+        correctAnswerId: D
+      - index: 7
+        question: "Với `JavaMailSender.send(MimeMessagePreparator)`, callback cần triển khai method nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`createMimeMessage(MimeMessage)` thiết lập nội dung"
+            explanation: "`createMimeMessage` là method của `JavaMailSender`, không phải method của `MimeMessagePreparator`."
+          - id: B
+            answer: "`prepare(MimeMessage)` thiết lập nội dung lên message"
+            explanation: "`MimeMessagePreparator` là functional interface với duy nhất phương thức `prepare(MimeMessage mimeMessage)` để ứng dụng cấu hình nội dung trước khi `JavaMailSender` gửi đi."
+          - id: C
+            answer: "`afterPropertiesSet(MimeMessage)` thiết lập nội dung"
+            explanation: "`afterPropertiesSet` thuộc interface `InitializingBean` của Spring lifecycle, không thuộc `MimeMessagePreparator`."
+          - id: D
+            answer: "`send(MimeMessage)` thiết lập nội dung cho message"
+            explanation: "`send` là method của `MailSender`/`JavaMailSender`, không phải method callback của `MimeMessagePreparator`."
+        correctAnswerId: B
+
+  - groupID: 3
+    groupName: "Hệ thống Ngoại lệ Spring Mail"
+    questions:
+      - index: 0
+        question: "Khi bắt lỗi mail tổng quát của Spring, kiểu exception gốc phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`IOException` là exception unchecked của Spring Mail"
+            explanation: "`java.io.IOException` là checked exception của Java I/O, không phải exception gốc của Spring Mail."
+          - id: B
+            answer: "`MailException` là exception unchecked của Spring Mail"
+            explanation: "`org.springframework.mail.MailException` là lớp cha trừu tượng (kế thừa `NestedRuntimeException`, tức unchecked) cho toàn bộ hệ thống ngoại lệ của Spring Mail."
+          - id: C
+            answer: "`ParseException` là exception unchecked Spring Mail"
+            explanation: "`ParseException` là checked exception khi phân tích định dạng (như ngày tháng), không phải exception gốc của Spring Mail."
+          - id: D
+            answer: "`MessagingException` là exception unchecked Spring Mail"
+            explanation: "`MessagingException` là checked exception của Jakarta Mail API gốc, được Spring Mail bọc chuyển thành `MailException` (unchecked)."
+        correctAnswerId: B
+      - index: 1
+        question: "Đăng nhập SMTP bị máy chủ từ chối, subtype Spring Mail nào liên quan nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MailAuthenticationException` biểu thị sự cố xác thực"
+            explanation: "`MailAuthenticationException` được `JavaMailSenderImpl` ném ra khi quá trình xác thực SMTP (username/password) thất bại hoặc bị server từ chối."
+          - id: B
+            answer: "`MailParseException` biểu thị sự cố xác thực"
+            explanation: "`MailParseException` biểu thị lỗi phân tích định dạng địa chỉ email hoặc dữ liệu thư không hợp lệ."
+          - id: C
+            answer: "`MailPreparationException` biểu thị sự cố xác thực"
+            explanation: "`MailPreparationException` biểu thị lỗi xảy ra trong lúc chuẩn bị nội dung thư (ví dụ trong `MimeMessagePreparator`), trước khi xác thực gửi."
+          - id: D
+            answer: "`MailSendException` biểu thị sự cố soạn định dạng"
+            explanation: "`MailSendException` biểu thị sự cố ở bước truyền/gửi thư qua transport chứ không dùng cho lỗi soạn định dạng."
+        correctAnswerId: A
+      - index: 2
+        question: "Máy chủ SMTP không thể nhận thư trong quá trình gửi, exception Spring Mail nào đáng kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MailPreparationException` phản ánh vấn đề kết nối"
+            explanation: "`MailPreparationException` phản ánh lỗi xảy ra ở bước soạn/chuẩn bị `MimeMessage` phía client chứ không phải lỗi truyền tải SMTP."
+          - id: B
+            answer: "`MailAuthenticationException` phản ánh lỗi soạn MIME"
+            explanation: "`MailAuthenticationException` phản ánh lỗi xác thực tài khoản SMTP chứ không phải lỗi soạn MIME."
+          - id: C
+            answer: "`MailSendException` phản ánh vấn đề ở bước gửi"
+            explanation: "`MailSendException` được ném ra khi bước truyền/giao dịch SMTP gặp sự cố (như mất kết nối, từ chối nhận thư hoặc thất bại trên một số địa chỉ người nhận) và chứa chi tiết `failedMessages`."
+          - id: D
+            answer: "`MailParseException` phản ánh lỗi giao thư qua SMTP"
+            explanation: "`MailParseException` phản ánh lỗi cú pháp/định dạng khi parse địa chỉ hoặc thông điệp, không phải lỗi giao thư qua SMTP."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi `MimeMessagePreparator` ném lỗi trong lúc tạo nội dung, exception nào có thể bọc lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MailSendException` báo lỗi cấu hình template MIME"
+            explanation: "`MailSendException` đại diện lỗi xảy ra khi gửi thư qua mail server chứ không bọc lỗi chuẩn bị nội dung trong `MimeMessagePreparator`."
+          - id: B
+            answer: "`MailPreparationException` báo lỗi chuẩn bị thư MIME"
+            explanation: "Khi `MimeMessagePreparator.prepare(...)` ném ngoại lệ trong quá trình dựng `MimeMessage`, Spring bọc lỗi thành `MailPreparationException`."
+          - id: C
+            answer: "`MailParseException` báo lỗi tạo body trong callback"
+            explanation: "`MailParseException` dùng cho lỗi phân tích cú pháp/định dạng dữ liệu thư, không phải exception chuyên bọc lỗi chung trong callback `MimeMessagePreparator`."
+          - id: D
+            answer: "`MailAuthenticationException` báo lỗi chuẩn bị thư MIME"
+            explanation: "`MailAuthenticationException` chỉ dành cho lỗi xác thực với mail server."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Cấu hình SMTP, TLS/STARTTLS và Timeout"
+    questions:
+      - index: 0
+        question: "Để đặt địa chỉ SMTP server trên `JavaMailSenderImpl`, setter nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`setDefaultEncoding(\"smtp.example.org\")` chọn máy chủ"
+            explanation: "`setDefaultEncoding` cấu hình bảng mã ký tự mặc định (như `\"UTF-8\"`), không đặt tên miền máy chủ SMTP."
+          - id: B
+            answer: "`setFrom(\"smtp.example.org\")` chọn máy chủ gửi SMTP"
+            explanation: "`setFrom` không tồn tại trên `JavaMailSenderImpl` (và `From` là địa chỉ người gửi trên message, không phải địa chỉ SMTP server)."
+          - id: C
+            answer: "`setProtocol(\"smtp.example.org\")` chọn máy chủ gửi"
+            explanation: "`setProtocol` chọn giao thức transport (mặc định `\"smtp\"` hoặc `\"smtps\"`), không đặt hostname của máy chủ."
+          - id: D
+            answer: "`setHost(\"smtp.example.org\")` chọn máy chủ gửi SMTP"
+            explanation: "`JavaMailSenderImpl.setHost(\"smtp.example.org\")` thiết lập hostname/IP của máy chủ SMTP dùng để gửi thư."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi SMTP server yêu cầu đăng nhập, thuộc tính Jakarta Mail nào thường cần bật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`mail.smtp.starttls.enable=true` bật SMTP authentication"
+            explanation: "`mail.smtp.starttls.enable=true` chỉ bật việc nâng cấp kết nối bằng lệnh `STARTTLS`, không bật cơ chế gửi thông tin đăng nhập SMTP AUTH."
+          - id: B
+            answer: "`mail.smtp.ssl.enable=true` bật SMTP authentication"
+            explanation: "`mail.smtp.ssl.enable=true` bật mã hóa SSL/TLS ngay khi kết nối, không bật SMTP authentication."
+          - id: C
+            answer: "`mail.smtp.quitwait=true` bật SMTP authentication"
+            explanation: "`mail.smtp.quitwait=true` cấu hình việc chờ phản hồi cho lệnh `QUIT` trước khi đóng socket, không liên quan đến đăng nhập."
+          - id: D
+            answer: "`mail.smtp.auth=true` bật SMTP authentication"
+            explanation: "`mail.smtp.auth=true` yêu cầu Jakarta Mail thực hiện xác thực (`AUTH`) với `username` và `password` đã cấu hình trước khi gửi thư."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi SMTP dùng STARTTLS để nâng cấp kết nối, property nào bật yêu cầu nâng cấp nếu server hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`mail.smtp.auth=true` bật STARTTLS"
+            explanation: "`mail.smtp.auth=true` kích hoạt SMTP authentication chứ không bật STARTTLS."
+          - id: B
+            answer: "`mail.smtp.localhost=true` bật STARTTLS"
+            explanation: "`mail.smtp.localhost` dùng để chỉ định tên host cục bộ gửi trong lệnh `EHLO`/`HELO`, không phải cờ boolean bật STARTTLS."
+          - id: C
+            answer: "`mail.smtp.starttls.enable=true` bật STARTTLS"
+            explanation: "`mail.smtp.starttls.enable=true` cho phép client gửi lệnh `STARTTLS` để nâng cấp kết nối plaintext sang TLS nếu máy chủ SMTP quảng bá hỗ trợ."
+          - id: D
+            answer: "`mail.smtp.ssl.enable=true` bật STARTTLS"
+            explanation: "`mail.smtp.ssl.enable=true` bật implicit TLS ngay từ đầu kết nối (thường dùng với cổng 465) chứ không phải STARTTLS."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn không gửi mail nếu máy chủ không cho STARTTLS, property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`mail.smtp.auth=false` yêu cầu STARTTLS"
+            explanation: "`mail.smtp.auth=false` tắt xác thực SMTP, không bắt buộc bảo mật STARTTLS."
+          - id: B
+            answer: "`mail.smtp.starttls.enable=false` yêu cầu STARTTLS"
+            explanation: "`mail.smtp.starttls.enable=false` tắt hoàn toàn STARTTLS thay vì yêu cầu bắt buộc."
+          - id: C
+            answer: "`mail.smtp.ssl.checkserveridentity=false` yêu cầu STARTTLS"
+            explanation: "`mail.smtp.ssl.checkserveridentity=false` tắt bước kiểm tra hostname trên chứng chỉ SSL/TLS, làm giảm bảo mật chứ không bắt buộc STARTTLS."
+          - id: D
+            answer: "`mail.smtp.starttls.required=true` yêu cầu STARTTLS"
+            explanation: "`mail.smtp.starttls.required=true` ép buộc kết nối phải nâng cấp thành công qua `STARTTLS`; nếu server không hỗ trợ, client sẽ hủy gửi thay vì truyền dữ liệu ở dạng plaintext."
+        correctAnswerId: D
+      - index: 4
+        question: "Nếu endpoint SMTP yêu cầu TLS ngay khi kết nối (implicit TLS), property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`mail.smtp.starttls.enable=true` khởi tạo TLS trực tiếp"
+            explanation: "`mail.smtp.starttls.enable=true` bắt đầu bằng kết nối thường rồi mới nâng cấp TLS bằng lệnh `STARTTLS`, không phù hợp với endpoint implicit TLS (như cổng 465)."
+          - id: B
+            answer: "`mail.smtp.ssl.enable=true` khởi tạo kết nối TLS"
+            explanation: "`mail.smtp.ssl.enable=true` mở socket TLS trực tiếp ngay từ bước bắt tay ban đầu (implicit TLS/SMTPS)."
+          - id: C
+            answer: "`mail.smtp.auth=true` khởi tạo kết nối TLS trực tiếp"
+            explanation: "`mail.smtp.auth=true` chỉ bật xác thực tài khoản, không thiết lập lớp mã hóa TLS."
+          - id: D
+            answer: "`mail.smtp.connectiontimeout=0` khởi tạo kết nối TLS"
+            explanation: "`mail.smtp.connectiontimeout=0` đặt timeout chờ kết nối TCP vô hạn (không khuyến nghị), không liên quan đến bật TLS."
+        correctAnswerId: B
+      - index: 5
+        question: "Để giới hạn thời gian mở TCP connection tới SMTP server, property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`mail.smtp.connectiontimeout` giới hạn lúc kết nối"
+            explanation: "`mail.smtp.connectiontimeout` (tính bằng mili-giây) giới hạn thời gian tối đa chờ thiết lập kết nối TCP tới máy chủ SMTP, tránh treo thread khi server không phản hồi ở bước connect."
+          - id: B
+            answer: "`mail.smtp.writetimeout` giới hạn lúc kết nối"
+            explanation: "`mail.smtp.writetimeout` giới hạn thời gian thao tác ghi (socket write) sau khi đã kết nối."
+          - id: C
+            answer: "`mail.smtp.quitwait` giới hạn lúc kết nối"
+            explanation: "`mail.smtp.quitwait` quyết định có chờ server trả lời lệnh `QUIT` khi đóng kết nối hay không."
+          - id: D
+            answer: "`mail.smtp.timeout` giới hạn lúc kết nối"
+            explanation: "`mail.smtp.timeout` giới hạn thời gian chờ đọc dữ liệu (socket read timeout) sau khi kết nối đã mở."
+        correctAnswerId: A
+      - index: 6
+        question: "Để giới hạn thời gian đọc phản hồi từ SMTP server đang kết nối, property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`mail.smtp.timeout` giới hạn thời gian đọc socket"
+            explanation: "`mail.smtp.timeout` (tính bằng mili-giây) thiết lập `SO_TIMEOUT` cho thao tác đọc phản hồi trên socket SMTP, tránh treo vô thời hạn nếu server im lặng giữa phiên gửi."
+          - id: B
+            answer: "`mail.smtp.ssl.enable` giới hạn thời gian đọc socket"
+            explanation: "`mail.smtp.ssl.enable` bật mã hóa SSL/TLS, không cấu hình socket read timeout."
+          - id: C
+            answer: "`mail.smtp.connectiontimeout` giới hạn thời gian đọc"
+            explanation: "`mail.smtp.connectiontimeout` chỉ áp dụng cho giai đoạn bắt tay mở kết nối TCP ban đầu."
+          - id: D
+            answer: "`mail.smtp.writetimeout` giới hạn thời gian đọc socket"
+            explanation: "`mail.smtp.writetimeout` giới hạn thời gian ghi dữ liệu ra socket, không phải thời gian chờ đọc phản hồi."
+        correctAnswerId: A
+      - index: 7
+        question: "Để tránh treo ở thao tác ghi dữ liệu ra socket SMTP, property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`mail.smtp.timeout` giới hạn thời gian ghi socket"
+            explanation: "`mail.smtp.timeout` kiểm soát thời gian chờ đọc (read timeout), không phải thời gian ghi (write timeout)."
+          - id: B
+            answer: "`mail.smtp.connectiontimeout` giới hạn thời gian ghi"
+            explanation: "`mail.smtp.connectiontimeout` kiểm soát thời gian mở kết nối TCP ban đầu, không kiểm soát quá trình ghi nội dung email lớn."
+          - id: C
+            answer: "`mail.smtp.starttls.required` giới hạn lúc ghi socket"
+            explanation: "`mail.smtp.starttls.required` ép buộc nâng cấp TLS chứ không đặt giới hạn thời gian ghi socket."
+          - id: D
+            answer: "`mail.smtp.writetimeout` giới hạn thời gian ghi"
+            explanation: "`mail.smtp.writetimeout` (tính bằng mili-giây) đặt giới hạn thời gian cho thao tác ghi I/O ra socket SMTP, ngăn thread bị kẹt khi truyền payload hoặc đường truyền nghẽn."
+        correctAnswerId: D
+      - index: 8
+        question: "Với SMTP cổng 587 được cấu hình STARTTLS, lựa chọn kết nối nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình cổng 587 và tắt hỗ trợ STARTTLS"
+            explanation: "Cổng 587 là cổng submission tiêu chuẩn thường đi kèm STARTTLS; tắt STARTTLS sẽ không mã hóa phiên làm việc hoặc bị server từ chối."
+          - id: B
+            answer: "Cấu hình cổng 587 và `smtp.auth=false` là đủ"
+            explanation: "`smtp.auth=false` tắt xác thực chứ không thiết lập STARTTLS trên cổng 587 (thường cổng 587 cũng yêu cầu xác thực)."
+          - id: C
+            answer: "Cấu hình cổng 587 và `ssl.enable=true`"
+            explanation: "`ssl.enable=true` dùng cho implicit TLS (thường ở cổng 465); bật implicit TLS trên cổng 587 vốn chờ handshake plaintext trước STARTTLS sẽ gây lỗi SSL handshake."
+          - id: D
+            answer: "Cấu hình cổng 587 và `starttls.enable=true`"
+            explanation: "Cổng 587 (SMTP Submission) khởi đầu kết nối thông thường rồi nâng cấp lên TLS bằng `mail.smtp.starttls.enable=true` (kèm `starttls.required=true` trong môi trường production)."
+        correctAnswerId: D
+
+  - groupID: 5
+    groupName: "Người nhận, Template HTML và Stream Đính kèm"
+    questions:
+      - index: 0
+        question: "Khi địa chỉ người nhận phản hồi khác địa chỉ From, helper cần cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`setReplyTo` chỉ định nơi nhận thư phản hồi"
+            explanation: "`helper.setReplyTo(...)` thiết lập header `Reply-To` để khi người nhận bấm Reply, trình đọc thư tự điền địa chỉ phản hồi mong muốn thay vì địa chỉ `From`."
+          - id: B
+            answer: "`setSubject` chỉ định nơi nhận thư phản hồi"
+            explanation: "`setSubject` đặt tiêu đề bức thư, không liên quan đến địa chỉ nhận phản hồi."
+          - id: C
+            answer: "`setFrom` chỉ định nơi nhận thư phản hồi"
+            explanation: "`setFrom` đặt địa chỉ người gửi hiển thị ở header `From`."
+          - id: D
+            answer: "`setTo` chỉ định nơi nhận thư phản hồi"
+            explanation: "`setTo` đặt danh sách người nhận bức thư hiện tại chứ không cấu hình địa chỉ phản hồi."
+        correctAnswerId: A
+      - index: 1
+        question: "Muốn gửi bản sao mà người nhận khác không thấy địa chỉ, dùng loại recipient nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm địa chỉ với `addBcc` để ẩn khỏi danh sách hiển thị"
+            explanation: "`helper.addBcc(...)` thêm người nhận vào danh sách `Bcc` (Blind Carbon Copy); SMTP server sẽ giao thư nhưng loại bỏ thông tin người nhận `Bcc` khỏi header hiển thị cho các người nhận khác."
+          - id: B
+            answer: "Thêm địa chỉ với `addCc` để ẩn khỏi danh sách hiển thị"
+            explanation: "`addCc` đặt người nhận ở header `Cc` (Carbon Copy), hiển thị công khai địa chỉ cho toàn bộ người nhận khác thấy."
+          - id: C
+            answer: "Thêm địa chỉ với `addTo` để ẩn khỏi danh sách hiển thị"
+            explanation: "`addTo` đặt người nhận chính ở header `To`, hiển thị công khai trong email."
+          - id: D
+            answer: "Thêm địa chỉ với `setReplyTo` để ẩn khỏi danh sách"
+            explanation: "`setReplyTo` chỉ định địa chỉ nhận phản hồi chứ không thêm người nhận bản sao ẩn."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong quy trình mail có template, vai trò đúng của Thymeleaf hay công cụ tương tự là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự xác nhận delivery khi template được render xong"
+            explanation: "Template engine chỉ sinh chuỗi nội dung HTML/text trong bộ nhớ, hoàn toàn không tham gia hay xác nhận việc giao nhận email trên SMTP."
+          - id: B
+            answer: "Render HTML từ template và model trước khi gán MIME body"
+            explanation: "Thymeleaf nhận file template và dữ liệu model (`Context`) để render ra chuỗi HTML hoàn chỉnh, sau đó chuỗi HTML này được truyền vào `MimeMessageHelper.setText(..., true)`."
+          - id: C
+            answer: "Tự mở phiên Jakarta Mail khi render các placeholder"
+            explanation: "Thymeleaf không tự mở phiên Jakarta Mail hay kết nối tới máy chủ SMTP."
+          - id: D
+            answer: "Thay SMTP transport để chuyển HTML trực tiếp tới relay"
+            explanation: "Thymeleaf không thay thế SMTP transport; việc truyền tải vẫn do `JavaMailSender` và Jakarta Mail đảm nhiệm."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi chèn tên người dùng chưa tin cậy vào template HTML email, cần ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa dữ liệu vào JavaScript trong HTML và bỏ escape"
+            explanation: "Đưa input chưa kiểm soát vào đoạn script và tắt escape tạo ra lỗ hổng HTML/Script injection (và dễ bị bộ lọc spam đánh dấu nguy hiểm)."
+          - id: B
+            answer: "Escape nội dung theo ngữ cảnh HTML khi render template"
+            explanation: "Luôn sử dụng cơ chế auto-escape theo ngữ cảnh HTML (như `th:text` trong Thymeleaf thay vì `th:utext`) để vô hiệu hóa các thẻ HTML/script độc hại do người dùng nhập."
+          - id: C
+            answer: "Chèn nội dung vào HTML thô bằng nối chuỗi không lọc"
+            explanation: "Nối chuỗi HTML thô không lọc cho phép kẻ tấn công chèn thẻ HTML giả mạo giao diện, link lừa đảo hoặc mã độc vào email gửi ra."
+          - id: D
+            answer: "Đánh dấu nội dung đầu vào là safe HTML khi render"
+            explanation: "Đánh dấu input chưa tin cậy là safe HTML (như `th:utext`) sẽ tắt bước escape và làm mất lớp bảo vệ chống HTML injection."
+        correctAnswerId: B
+      - index: 4
+        question: "Với nguồn dữ liệu attachment dạng stream, yêu cầu quan trọng trong JavaMailSender là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "InputStreamSource phải cấp stream mới khi được đọc lại"
+            explanation: "Jakarta Mail có thể đọc nội dung `InputStreamSource` hơn một lần (ví dụ khi mã hóa và ghi dữ liệu ra socket SMTP), nên `InputStreamSource.getInputStream()` phải trả về một `InputStream` mới mỗi lần được gọi."
+          - id: B
+            answer: "InputStreamSource chỉ đọc một lần và tái dùng stream đã hết"
+            explanation: "Nếu `InputStreamSource` tái sử dụng một `InputStream` đã đọc cạn ở lần đầu, lần đọc tiếp theo sẽ nhận được 0 byte và tạo ra tệp đính kèm rỗng hoặc hỏng."
+          - id: C
+            answer: "InputStreamSource giữ kết nối HTTP mở trong cả transaction"
+            explanation: "Giữ kết nối HTTP mở xuyên suốt transaction dễ gây nghẽn tài nguyên và không giải quyết yêu cầu mở stream lại của `InputStreamSource`."
+          - id: D
+            answer: "InputStreamSource chuyển tệp thành văn bản trước khi gửi"
+            explanation: "Tệp đính kèm nhị phân (PDF, ảnh, ZIP) không được chuyển thành văn bản thuần; chúng được mã hóa theo MIME (thường là Base64) từ stream dữ liệu gốc."
+        correctAnswerId: A
+
+  - groupID: 6
+    groupName: "Giao nhận SMTP, Gửi Bất đồng bộ, Kiểm thử và Giám sát"
+    questions:
+      - index: 0
+        question: "Sau khi SMTP server trả mã thành công chấp nhận message, kết luận nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thư đã vượt qua các bộ lọc spam tại mailbox cuối"
+            explanation: "Mã 250 từ SMTP relay đầu tiên không bảo đảm máy chủ mail đích sẽ không phân loại thư vào thư mục Spam/Junk."
+          - id: B
+            answer: "SMTP đã xác nhận đầy đủ việc đọc thư ở phía người nhận"
+            explanation: "Giao thức SMTP chỉ xử lý chuyển tiếp thông điệp giữa các server, hoàn toàn không xác nhận người nhận đã mở hoặc đọc thư."
+          - id: C
+            answer: "Relay đã nhận trách nhiệm xử lý, chưa bảo đảm vào inbox"
+            explanation: "Phản hồi thành công (như `250 OK`) chỉ có nghĩa SMTP relay đã nhận thư vào hàng đợi để xử lý tiếp, không bảo đảm thư chắc chắn tới được inbox người nhận cuối."
+          - id: D
+            answer: "Người nhận đã mở thư và email có thể đánh dấu hoàn tất"
+            explanation: "Việc người nhận mở thư xảy ra sau đó ở mail client (nếu có) và không được xác nhận bởi mã chấp nhận SMTP ban đầu."
+        correctAnswerId: C
+      - index: 1
+        question: "SMTP relay đã chấp nhận thư nhưng sau đó không giao được; tín hiệu nào có thể đến muộn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bounce hoặc delivery status notification có thể đến sau"
+            explanation: "Khi relay gửi tiếp bị thất bại ở chặng sau (hộp thư không tồn tại, đầy dung lượng,...), hệ thống nhận hoặc relay có thể gửi lại email Bounce / DSN (Delivery Status Notification) bất đồng bộ sau đó về địa chỉ `Return-Path`."
+          - id: B
+            answer: "Callback trên `SimpleMailMessage` khi mailbox đóng"
+            explanation: "`SimpleMailMessage` chỉ là POJO chứa dữ liệu và không có cơ chế callback lắng nghe sự kiện mailbox từ xa."
+          - id: C
+            answer: "`MailSendException` đồng bộ ngay sau SMTP 250"
+            explanation: "Vì SMTP server đã trả mã `250` kết thúc lời gọi đồng bộ, `JavaMailSender.send` đã hoàn tất thành công nên không thể ném `MailSendException` đồng bộ cho lỗi phát sinh về sau."
+          - id: D
+            answer: "JavaMailSender tự rút lại email từ hộp thư nhận"
+            explanation: "Giao thức SMTP chuẩn không có tính năng cho phép `JavaMailSender` tự thu hồi email đã chuyển tiếp khỏi hộp thư đích."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi SMTP trả 4xx transient failure, chiến lược ứng dụng nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dừng retry rồi đánh dấu địa chỉ gửi là sai vĩnh viễn"
+            explanation: "Mã `4xx` là lỗi tạm thời (như server bận, rate limit, greylisting), không phải lỗi địa chỉ sai vĩnh viễn như `5xx`."
+          - id: B
+            answer: "Gửi lại ngay không giới hạn để tăng tốc phục hồi"
+            explanation: "Gửi lại liên tục ngay lập tức không giới hạn sẽ làm trầm trọng thêm tình trạng rate limit hoặc quá tải SMTP relay."
+          - id: C
+            answer: "Đổi From header trước khi đánh giá mã SMTP lỗi"
+            explanation: "Đổi header `From` không giải quyết nguyên nhân lỗi tạm thời và có thể vi phạm xác thực SPF/DKIM của tên miền."
+          - id: D
+            answer: "Retry có giới hạn sau khoảng chờ phù hợp với lỗi tạm"
+            explanation: "Mã `4xx` biểu thị lỗi tạm thời nên chiến lược hợp lý là thử lại có giới hạn (bounded retry) kết hợp khoảng chờ tăng dần (exponential backoff + jitter)."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi SMTP trả mã 5xx permanent failure, cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xem 5xx là xác nhận giao thành công tới người nhận"
+            explanation: "Mã `5xx` (như `550 User unknown`) là lỗi từ chối vĩnh viễn, hoàn toàn không phải xác nhận giao thành công."
+          - id: B
+            answer: "Chỉ tăng timeout TCP mà không cần phân tích lỗi"
+            explanation: "Tăng timeout TCP không khắc phục được lỗi từ chối vĩnh viễn về địa chỉ, xác thực hoặc chính sách nội dung ở mã `5xx`."
+          - id: C
+            answer: "Ghi nhận lỗi lâu dài, tránh retry lặp vô hạn cùng dữ liệu"
+            explanation: "Với lỗi vĩnh viễn `5xx`, việc gửi lại cùng payload và địa chỉ sẽ tiếp tục thất bại; cần ghi log/lưu trạng thái lỗi lâu dài (hoặc đưa vào dead-letter) và dừng retry vô ích."
+          - id: D
+            answer: "Retry không giới hạn trong vòng lặp để giảm số lần báo"
+            explanation: "Retry vô hạn trong vòng lặp sẽ lãng phí tài nguyên, làm giảm uy tín gửi thư (sender reputation) và dễ bị relay chặn."
+        correctAnswerId: C
+      - index: 4
+        question: "Vì sao retry sau network timeout có thể gây gửi trùng email?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SMTP đảm bảo mỗi lần retry được khử trùng bằng Message-ID"
+            explanation: "Các SMTP relay thông thường không tự động khử trùng toàn cục mọi bức thư theo `Message-ID` khi client kết nối lại và gửi mới."
+          - id: B
+            answer: "Server có thể đã nhận thư trước khi client thấy timeout"
+            explanation: "Timeout đọc phản hồi phía client có thể xảy ra sau khi client đã truyền xong phần `DATA` và server đã đưa thư vào hàng đợi gửi; nếu client retry, server nhận thêm một bản nữa và gây gửi trùng."
+          - id: C
+            answer: "Relay loại bỏ message khỏi hàng đợi khi socket ngắt"
+            explanation: "Khi socket ngắt sau khi server đã chấp nhận dữ liệu trước đó, relay không đảm bảo sẽ tự loại bỏ thư đã xếp hàng."
+          - id: D
+            answer: "Spring xóa bản thư đã gửi khi gặp lỗi network timeout"
+            explanation: "Spring Mail không có khả năng thu hồi hay xóa bản thư đã rời khỏi ứng dụng tới SMTP server khi gặp timeout."
+        correctAnswerId: B
+      - index: 5
+        question: "Để thực thi gửi email ở worker thay vì thread HTTP request qua `@Async`, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@Scheduled` để `@Async` thành task định kỳ"
+            explanation: "`@Scheduled` dùng cho tác vụ chạy theo lịch định kỳ, không phải annotation cần để biến `@Async` thành cơ chế chạy bất đồng bộ theo lời gọi."
+          - id: B
+            answer: "Gọi private method trong cùng bean để bật async"
+            explanation: "`@Async` dựa trên Spring AOP proxy nên không hoạt động với lời gọi nội bộ hoặc `private` method trong cùng bean."
+          - id: C
+            answer: "Bật `@EnableAsync` và gọi qua proxy-managed bean"
+            explanation: "Cần bật `@EnableAsync` (kèm cấu hình `TaskExecutor` phù hợp) và gọi phương thức `@Async` từ bên ngoài thông qua bean proxy do Spring quản lý để tách tác vụ gửi SMTP khỏi thread HTTP."
+          - id: D
+            answer: "Tăng timeout HTTP để chuyển việc gửi sang worker"
+            explanation: "Tăng timeout HTTP chỉ giữ kết nối HTTP chờ lâu hơn chứ không chuyển việc gửi email sang worker thread chạy nền."
+        correctAnswerId: C
+      - index: 6
+        question: "Vì sao gọi `this.sendMailAsync()` trong cùng bean có thể vẫn chạy đồng bộ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lời gọi nội bộ bỏ qua Spring proxy thực thi `@Async`"
+            explanation: "`@Async` hoạt động thông qua Spring AOP proxy bọc quanh bean; lời gọi self-invocation `this.sendMailAsync()` đi thẳng vào instance target và bỏ qua proxy nên không được đẩy vào `TaskExecutor`."
+          - id: B
+            answer: "Spring thay executor bằng scheduler theo method name"
+            explanation: "Spring không tự thay thế `TaskExecutor` bằng scheduler dựa trên tên method."
+          - id: C
+            answer: "SMTP relay chờ context refresh mới xử lý request"
+            explanation: "Việc `this.sendMailAsync()` chạy đồng bộ là do bỏ qua proxy của Spring, không liên quan đến context refresh ở SMTP relay."
+          - id: D
+            answer: "JavaMailSender chuyển sang SMTP polling mode"
+            explanation: "`JavaMailSender` không có chế độ SMTP polling mode làm đổi hành vi của `@Async`."
+        correctAnswerId: A
+      - index: 7
+        question: "Muốn lưu yêu cầu gửi mail bền vững cùng giao dịch tạo đơn hàng, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ HTTP request đến khi email delivery thành công"
+            explanation: "Giữ HTTP request chờ đến khi email giao thành công làm tăng độ trễ, dễ timeout và không chịu lỗi được khi SMTP relay tạm gián đoạn."
+          - id: B
+            answer: "Ghi outbox record trong transaction rồi worker gửi mail"
+            explanation: "Áp dụng Transactional Outbox: ghi bản ghi yêu cầu gửi mail vào DB trong cùng transaction với đơn hàng, sau đó một worker nền đọc outbox để gửi SMTP an toàn và cập nhật trạng thái."
+          - id: C
+            answer: "Phát SMTP trong transaction và coi send là commit hai pha"
+            explanation: "Giao thức SMTP không hỗ trợ commit hai pha (2PC) cùng transaction cơ sở dữ liệu quan hệ; nếu DB rollback sau khi đã gửi SMTP thì không thể rút lại email."
+          - id: D
+            answer: "Chỉ dùng `@Async` sau khi save mà không lưu yêu cầu mail"
+            explanation: "Chỉ gọi `@Async` trong bộ nhớ mà không lưu bền vững vào DB/outbox sẽ làm mất yêu cầu gửi mail nếu ứng dụng khởi động lại hoặc gặp sự cố ngay sau khi lưu đơn hàng."
+        correctAnswerId: B
+      - index: 8
+        question: "Trong kiểm thử tích hợp gửi HTML và attachment, cách nào kiểm MIME mà không phát mail thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ mock thư viện logger rồi khẳng định SMTP hoạt động"
+            explanation: "Mock logger không chứng minh được cấu trúc `MimeMessage`, mã hóa UTF-8, nội dung HTML hay cấu hình `JavaMailSender` hoạt động đúng."
+          - id: B
+            answer: "Chỉ kiểm DTO mà bỏ phần MIME và mail transport"
+            explanation: "Chỉ kiểm tra DTO mà bỏ qua lớp dựng MIME và transport không phát hiện được lỗi cấu hình SMTP, lỗi thứ tự `MimeMessageHelper` hay mất attachment."
+          - id: C
+            answer: "Dùng fake SMTP server để nhận và kiểm tra MimeMessage"
+            explanation: "Chạy một fake/in-memory SMTP server trong test (như GreenMail, MailHog hoặc Wiser) cho phép `JavaMailSender` gửi thư thật qua SMTP cục bộ để assert đầy đủ tiêu đề, body HTML, ảnh inline và attachment mà không gửi ra ngoài internet."
+          - id: D
+            answer: "Gửi mail đến địa chỉ cá nhân để kiểm bằng mắt thường"
+            explanation: "Gửi tới địa chỉ cá nhân để kiểm tra thủ công vừa chậm, không tự động hóa được trong CI/CD vừa phụ thuộc mạng ngoài."
+        correctAnswerId: C
+      - index: 9
+        question: "Để quan sát vận hành gửi mail, bộ chỉ số nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm số lần template HTML được render theo từng tuần"
+            explanation: "Chỉ đếm số lần render template HTML không phản ánh được tỷ lệ gửi thành công, lỗi SMTP hay tình trạng nghẽn kết nối tới mail server."
+          - id: B
+            answer: "Theo dõi tổng số thread đang chạy trong JVM của server"
+            explanation: "Tổng số thread JVM là chỉ số hạ tầng quá chung chung, không đo được sức khỏe luồng nghiệp vụ gửi email."
+          - id: C
+            answer: "Đếm send attempts, accepted, failures và độ trễ SMTP"
+            explanation: "Theo dõi bộ chỉ số gồm số lần thử gửi (`attempts`), số thư được relay chấp nhận (`accepted`), số lỗi phân loại theo mã/loại (`failures`) và độ trễ SMTP (`latency`) giúp phát hiện sớm sự cố relay, tắc hàng đợi hoặc sai thông tin xác thực."
+          - id: D
+            answer: "Đếm số lượng bean Spring được khởi tạo lúc startup"
+            explanation: "Số lượng bean khởi tạo lúc startup chỉ là thông số IoC container khi khởi động, không giúp giám sát hoạt động gửi mail lúc vận hành."
+        correctAnswerId: C

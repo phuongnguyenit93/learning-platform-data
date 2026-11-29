@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Null dereference, hợp đồng API và quản lý tài nguyên"
+    questions:
+      - index: 0
+        question: "Biến user có thể null sau truy vấn; cần làm gì trước khi gọi user.getName()?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra null trước khi đọc thuộc tính"
+            explanation: "Đúng. Kiểm tra `user != null` (hoặc dùng `Optional` / nhánh xử lý mặc định) trước khi gọi `user.getName()` giúp ngăn `NullPointerException` tại runtime khi truy vấn không trả về bản ghi."
+          - id: "B"
+            answer: "Thêm synchronized quanh mọi lần gọi method"
+            explanation: "Sai. Từ khóa `synchronized` chỉ bảo vệ đồng bộ giữa các thread khi truy cập đối tượng, hoàn toàn không ngăn được `NullPointerException` nếu `user` đang mang giá trị `null`."
+          - id: "C"
+            answer: "Chuyển các thuộc tính sang kiểu primitive"
+            explanation: "Sai. Kiểu primitive như `int` hay `boolean` không áp dụng được cho đối tượng thực thể `user`, và việc đổi kiểu thuộc tính bên trong cũng không bảo vệ được lời gọi trên tham chiếu `user` bị `null`."
+          - id: "D"
+            answer: "Ép kiểu user trước khi gọi phương thức"
+            explanation: "Sai. Ép kiểu một tham chiếu `null` vẫn cho kết quả `null` (hoặc không có tác dụng bảo vệ), nên ngay sau đó lời gọi `user.getName()` vẫn ném `NullPointerException`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Cảnh báo null dereference từ SpotBugs thường nói lên nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi ký tự chưa được chuẩn hóa về UTF-8"
+            explanation: "Sai. Chuẩn hóa ký tự hay encoding UTF-8 liên quan đến xử lý chuỗi và I/O, không phải nguyên nhân của cảnh báo null dereference trong phân tích luồng dữ liệu."
+          - id: "B"
+            answer: "Tệp tài nguyên chưa được đóng đúng thời điểm"
+            explanation: "Sai. Quên đóng tệp hoặc tài nguyên là nhóm lỗi resource leak (như `OBL_UNSATISFIED_OBLIGATION`), khác với lỗi giải tham chiếu con trỏ `null`."
+          - id: "C"
+            answer: "Có nhánh dẫn tới dùng một tham chiếu null"
+            explanation: "Đúng. SpotBugs phân tích luồng điều khiển và phát hiện có ít nhất một nhánh thực thi mà tham chiếu có thể bằng `null` nhưng vẫn bị truy cập phương thức hoặc thuộc tính, dễ gây `NullPointerException`."
+          - id: "D"
+            answer: "Thread có thể chờ khóa theo thứ tự xung đột"
+            explanation: "Sai. Chờ khóa theo thứ tự xung đột là nguy cơ deadlock trong lập trình đa luồng, thuộc nhóm lỗi concurrency chứ không phải null dereference."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Gọi Optional.get() khi chưa biết có giá trị dễ tạo lỗi gì và nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tràn bộ nhớ; nên tăng giới hạn heap JVM"
+            explanation: "Sai. `Optional.get()` không gây tràn bộ nhớ heap; lỗi phát sinh tức thời là ngoại lệ do không có phần tử bên trong `Optional`."
+          - id: "B"
+            answer: "Ném exception; xử lý Optional rỗng"
+            explanation: "Đúng. Nếu `Optional` rỗng, gọi trực tiếp `get()` sẽ ném `NoSuchElementException`; cần kiểm tra `isPresent()` hoặc ưu tiên dùng `orElse()`, `orElseGet()`, `orElseThrow()` hay `ifPresent()`."
+          - id: "C"
+            answer: "Kẹt luồng; cần đồng bộ truy cập Optional"
+            explanation: "Sai. `Optional` không phải cơ chế khóa luồng nên gọi `get()` không gây kẹt luồng, và cũng không cần đồng bộ hóa truy cập như biến dùng chung."
+          - id: "D"
+            answer: "Mất dữ liệu; nên ghi Optional xuống tệp"
+            explanation: "Sai. `Optional` là kiểu bao bọc kết quả trong bộ nhớ (không `Serializable` theo thiết kế khuyến nghị), việc ghi xuống tệp không giải quyết tình huống `Optional` rỗng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "API hứa trả về giá trị non-null nhưng một nhánh lại return null, cách sửa phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ẩn cảnh báo nullability ở toàn bộ module"
+            explanation: "Sai. Ẩn cảnh báo toàn module chỉ che khuất vi phạm hợp đồng API, khiến caller tin tưởng giá trị non-null vẫn có nguy cơ gặp `NullPointerException`."
+          - id: "B"
+            answer: "Đưa lệnh return null vào khối try-catch"
+            explanation: "Sai. Đặt `return null` trong `try-catch` không thay đổi giá trị trả về của nhánh đó và cũng không bắt được lỗi khi chính caller mới là nơi dereference `null`."
+          - id: "C"
+            answer: "Sửa các nhánh để giữ hợp đồng non-null"
+            explanation: "Đúng. Cần sửa mọi nhánh thực thi để luôn trả về giá trị hợp lệ (như collection rỗng, đối tượng mặc định) hoặc ném ngoại lệ phù hợp theo đúng hợp đồng non-null đã công bố."
+          - id: "D"
+            answer: "Chỉ chuyển method sang private trong lớp"
+            explanation: "Sai. Đổi phạm vi truy cập thành `private` làm thay đổi bề mặt API và vẫn không khắc phục sự không nhất quán giữa hợp đồng trả về và giá trị `null` thực tế."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Đọc tệp bằng Files.lines() nhưng không đóng Stream có thể gây gì và sửa thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mất thứ tự dòng; chuyển sang parallelStream"
+            explanation: "Sai. `Files.lines()` giữ nguyên thứ tự dòng trong tệp; việc chuyển sang `parallelStream()` thậm chí làm xáo trộn thứ tự xử lý và không giải quyết chuyện đóng stream."
+          - id: "B"
+            answer: "Sai encoding; đổi toàn bộ tệp sang UTF-16"
+            explanation: "Sai. Encoding của tệp (như UTF-8 hay UTF-16) chỉ ảnh hưởng tới việc giải mã ký tự, không liên quan đến rò rỉ file descriptor khi stream chưa được đóng."
+          - id: "C"
+            answer: "Thiếu tối ưu; chỉ thêm một biến final"
+            explanation: "Sai. Từ khóa `final` chỉ ngăn gán lại tham chiếu biến, hoàn toàn không tự động gọi `close()` trên `Stream<String>`."
+          - id: "D"
+            answer: "Rò tài nguyên; dùng try-with-resources"
+            explanation: "Đúng. `Files.lines()` giữ một kết nối I/O mở tới tệp cho đến khi `close()` được gọi; nếu không đóng sẽ rò rỉ file handle/resource, nên cần bọc trong khối `try-with-resources`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Hàm nhận InputStream thuộc quyền sở hữu của caller. Cách xử lý đóng tài nguyên hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tuân thỏa thuận sở hữu trước khi đóng stream"
+            explanation: "Đúng. Theo nguyên tắc vòng đời tài nguyên, bên nào tạo và sở hữu `InputStream` thì bên đó chịu trách nhiệm đóng; hàm nhận vào chỉ đọc hoặc tuân thủ quy ước sở hữu rõ ràng với caller."
+          - id: "B"
+            answer: "Luôn đóng stream ngay khi hàm được gọi"
+            explanation: "Sai. Nếu hàm tự ý đóng `InputStream` ngay khi nhận hoặc vừa đọc xong một phần, caller có thể không đọc tiếp được dữ liệu còn lại hoặc gặp `IOException`."
+          - id: "C"
+            answer: "Đóng stream ở từng lần đọc một byte"
+            explanation: "Sai. Khi đã gọi `close()` trên `InputStream` sau lần đọc đầu tiên, stream bị đóng vĩnh viễn và mọi lần đọc byte tiếp theo sẽ thất bại."
+          - id: "D"
+            answer: "Bỏ mọi kiểm soát vòng đời của stream"
+            explanation: "Sai. Bỏ hoàn toàn kiểm soát vòng đời khiến không ai chịu trách nhiệm đóng stream khi phát sinh ngoại lệ, dẫn đến rò rỉ tài nguyên hệ thống."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Hợp đồng đối tượng, tính toán số học và kiểm tra đầu vào"
+    questions:
+      - index: 0
+        question: "Lớp Java override equals() nhưng không override hashCode() có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Compiler luôn chặn mọi lời gọi equals"
+            explanation: "Sai. Trình biên dịch `javac` cho phép override `equals()` mà không bắt buộc override `hashCode()`; đây là lỗi vi phạm hợp đồng lớp `Object` mà công cụ phân tích tĩnh như SpotBugs/Error Prone thường cảnh báo."
+          - id: "B"
+            answer: "HashMap tự so sánh mọi khóa bằng toString"
+            explanation: "Sai. `HashMap` không dùng `toString()` để so sánh khóa; nó dùng `hashCode()` để định vị bucket rồi mới gọi `equals()` để kiểm tra trùng khóa."
+          - id: "C"
+            answer: "Collection tự bỏ qua giá trị hashCode"
+            explanation: "Sai. Các cấu trúc băm như `HashMap` và `HashSet` phụ thuộc trực tiếp vào `hashCode()` để phân nhóm bucket chứ không bỏ qua giá trị này."
+          - id: "D"
+            answer: "Hai đối tượng bằng nhau có hash khác"
+            explanation: "Đúng. Theo hợp đồng Java, hai đối tượng có `a.equals(b) == true` bắt buộc phải có cùng `hashCode()`; nếu không override `hashCode()`, `Object.hashCode()` mặc định trả về giá trị khác nhau theo từng thực thể, làm `HashMap`/`HashSet` không tìm thấy phần tử."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi so sánh nội dung hai đối tượng String, điều gì thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng == để kiểm tra ký tự ở mọi trường hợp"
+            explanation: "Sai. Toán tử `==` trên `String` chỉ so sánh địa chỉ tham chiếu bộ nhớ; hai chuỗi có nội dung giống nhau nhưng tạo từ nguồn khác nhau (không cùng intern pool) vẫn trả về `false`."
+          - id: "B"
+            answer: "Dùng equals để so nội dung chuỗi Java"
+            explanation: "Đúng. Phương thức `equals()` (hoặc `Objects.equals(a, b)` để an toàn với `null`) so sánh từng ký tự bên trong hai đối tượng `String`, đúng với mục đích kiểm tra bằng nhau về mặt nội dung."
+          - id: "C"
+            answer: "Dùng hashCode thay cho phép so sánh chuỗi"
+            explanation: "Sai. Hai chuỗi khác nhau hoàn toàn vẫn có thể trùng `hashCode()` (hash collision), nên không thể dùng `hashCode()` thay cho phép so sánh nội dung."
+          - id: "D"
+            answer: "Dùng compareTo chỉ để so địa chỉ đối tượng"
+            explanation: "Sai. `compareTo()` so sánh thứ tự từ điển dựa trên giá trị ký tự Unicode chứ không so sánh địa chỉ tham chiếu đối tượng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với long total = quantity * price và hai toán hạng đều int, cách nào tránh overflow?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép long sau khi phép nhân int đã hoàn tất"
+            explanation: "Sai. Nếu ép kiểu `(long) (quantity * price)` sau khi phép nhân thực hiện xong, phép nhân hai `int` đã bị tràn 32-bit trước khi giá trị sai được mở rộng sang `long`."
+          - id: "B"
+            answer: "Chỉ đổi kiểu của biến total thành long"
+            explanation: "Sai. Chỉ khai báo biến đích `total` là `long` không làm thay đổi kiểu tính toán của biểu thức vế phải; `quantity * price` vẫn tính bằng số học `int` 32-bit."
+          - id: "C"
+            answer: "Ép một toán hạng sang long rồi nhân"
+            explanation: "Đúng. Ép một toán hạng sang `long` (ví dụ `(long) quantity * price`) kích hoạt phép nâng kiểu số học trước khi nhân, giúp phép tính diễn ra trên miền 64-bit và tránh tràn số `int`."
+          - id: "D"
+            answer: "Gọi Math.abs cho kết quả sau phép nhân"
+            explanation: "Sai. `Math.abs()` chỉ lấy trị tuyệt đối và thậm chí không sửa được giá trị đã tràn bit dấu (kể cả trường hợp đặc biệt `Integer.MIN_VALUE` vẫn giữ nguyên số âm)."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu mẫu số được lấy từ request có thể bằng 0, cách xử lý đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển phép chia số nguyên thành phép trừ"
+            explanation: "Sai. Đổi phép chia thành phép trừ làm sai hoàn toàn logic nghiệp vụ và phép toán cần tính."
+          - id: "B"
+            answer: "Chỉ bắt NullPointerException quanh phép chia"
+            explanation: "Sai. Chia cho `0` ở số nguyên ném `ArithmeticException` (còn số thực dấu phẩy động ra `Infinity`/`NaN`), không phải `NullPointerException`, nên khối `catch` đó không bắt được lỗi."
+          - id: "C"
+            answer: "Giấu cảnh báo bằng annotation ở phương thức"
+            explanation: "Sai. Dùng annotation ẩn cảnh báo không loại bỏ được nguy cơ chia cho `0` khi request gửi giá trị `0` thực sự vào runtime."
+          - id: "D"
+            answer: "Kiểm tra mẫu số và xử lý trường hợp bằng 0"
+            explanation: "Đúng. Cần kiểm tra rõ ràng điều kiện mẫu số bằng `0` trước khi chia để trả về lỗi đầu vào hợp lệ hoặc xử lý nhánh thay thế an toàn."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Đồng thời (Concurrency) và bảo mật cơ bản"
+    questions:
+      - index: 0
+        question: "Nhiều thread đồng thời tăng một biến đếm dùng chung; giải pháp nào tránh lost update?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng AtomicInteger hoặc khóa cho phép tăng"
+            explanation: "Đúng. `AtomicInteger` (dùng thao tác CAS nguyên tử như `incrementAndGet()`) hoặc cơ chế khóa đồng bộ (như `synchronized`/`Lock`) đảm bảo chuỗi đọc-tăng-ghi không bị xen ngang giữa các thread."
+          - id: "B"
+            answer: "Chỉ khai báo biến đếm là static trong class"
+            explanation: "Sai. Từ khóa `static` chỉ làm biến thuộc về lớp và chia sẻ chung giữa các thực thể, hoàn toàn không tạo ra tính đồng bộ hay nguyên tử khi nhiều thread cùng ghi."
+          - id: "C"
+            answer: "Chuyển toàn bộ biến đếm sang kiểu String"
+            explanation: "Sai. Chuyển biến đếm sang `String` không giải quyết tranh chấp đồng thời mà còn gây tốn chi phí tạo chuỗi và parse lại mỗi lần tăng."
+          - id: "D"
+            answer: "Đọc biến đếm trong một khối if riêng"
+            explanation: "Sai. Đọc biến trong khối `if` riêng không khóa trạng thái dùng chung; nhiều thread vẫn có thể đọc cùng một giá trị cũ rồi ghi đè lẫn nhau (race condition)."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao volatile int count vẫn không làm cho count++ trở thành phép tăng nguyên tử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Volatile chỉ dùng được cho các kiểu tham chiếu"
+            explanation: "Sai. `volatile` dùng được cho cả kiểu nguyên thủy (như `int`, `boolean`) lẫn kiểu tham chiếu, không chỉ giới hạn ở kiểu tham chiếu."
+          - id: "B"
+            answer: "Volatile bắt buộc chạy trong synchronized block"
+            explanation: "Sai. `volatile` là cơ chế nhẹ hơn khóa và không yêu cầu phải chạy bên trong khối `synchronized`."
+          - id: "C"
+            answer: "Volatile làm compiler bỏ qua phép tăng count"
+            explanation: "Sai. `volatile` không làm trình biên dịch bỏ qua phép tăng; ngược lại nó ngăn JIT/CPU cache giá trị cũ trong thanh ghi cục bộ để đảm bảo đọc/ghi từ bộ nhớ chính."
+          - id: "D"
+            answer: "Volatile bảo đảm visibility, không gộp đọc-ghi"
+            explanation: "Đúng. `volatile` chỉ bảo đảm mọi thread thấy được giá trị mới nhất (visibility) và thứ tự bộ nhớ, trong khi `count++` gồm 3 bước tách rời là đọc, cộng 1 và ghi lại nên vẫn có thể bị thread khác xen vào gây mất cập nhật."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Xóa phần tử trực tiếp từ ArrayList trong vòng for-each có nguy cơ nào và nên sửa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tràn stack; đổi vòng lặp sang recursion"
+            explanation: "Sai. Xóa phần tử trong vòng lặp `for-each` không gây tràn ngăn xếp (`StackOverflowError`), và chuyển sang đệ quy cũng không giải quyết việc thay đổi cấu trúc collection khi đang duyệt."
+          - id: "B"
+            answer: "ConcurrentModification; dùng Iterator.remove"
+            explanation: "Đúng. Gọi `list.remove(...)` trực tiếp khi đang duyệt bằng `for-each` làm thay đổi `modCount` ngoài `Iterator`, gây `ConcurrentModificationException`; cần duyệt bằng `Iterator` và gọi `iterator.remove()` (hoặc `removeIf`)."
+          - id: "C"
+            answer: "Đua dữ liệu; chỉ thêm khóa vào biến lặp"
+            explanation: "Sai. Lỗi này xảy ra ngay cả trong một thread duy nhất vì cơ chế fail-fast của `ArrayList`, nên đặt khóa quanh biến lặp không xử lý được nguyên nhân gốc."
+          - id: "D"
+            answer: "Mất encoding; đọc collection bằng UTF-8"
+            explanation: "Sai. Encoding UTF-8 áp dụng cho dữ liệu văn bản/I/O, không liên quan gì đến việc thay đổi cấu trúc `ArrayList` trong lúc duyệt."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Hai thread giữ khóa A và B theo thứ tự ngược nhau có nguy cơ deadlock. Cách giảm nguy cơ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng độ ưu tiên của cả hai thread"
+            explanation: "Sai. Độ ưu tiên thread chỉ là gợi ý cho bộ lập lịch của hệ điều hành và không ngăn được hai thread cùng giữ một khóa rồi chờ khóa kia vô thời hạn."
+          - id: "B"
+            answer: "Đưa mọi phép truy cập vào biến volatile"
+            explanation: "Sai. Biến `volatile` không thay thế được khóa loại trừ lẫn nhau và không phá vỡ chu trình chờ khóa giữa hai thread đang giữ A và B."
+          - id: "C"
+            answer: "Quy định thứ tự lấy khóa giống nhau"
+            explanation: "Đúng. Ép mọi thread luôn lấy khóa theo cùng một thứ tự toàn cục nhất quán (ví dụ luôn lấy A trước rồi mới tới B) sẽ phá vỡ điều kiện chờ vòng tròn, loại bỏ nguy cơ deadlock."
+          - id: "D"
+            answer: "Gọi Thread.sleep ngay sau khi lấy khóa"
+            explanation: "Sai. Gọi `Thread.sleep()` khi đang giữ khóa càng làm kéo dài thời gian chiếm giữ tài nguyên và thậm chí tăng khả năng hai thread đụng độ khóa dẫn đến deadlock."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Truy vấn SQL ghép trực tiếp input người dùng vào câu lệnh nên được sửa thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Escape mọi ký tự bằng thay thế chuỗi tùy ý"
+            explanation: "Sai. Tự viết hàm thay thế/escape chuỗi thủ công rất dễ sót ký tự đặc biệt hoặc ngữ cảnh trích dẫn, vẫn để lại lỗ hổng SQL Injection."
+          - id: "B"
+            answer: "Dùng câu lệnh tham số hóa qua PreparedStatement"
+            explanation: "Đúng. `PreparedStatement` tách biệt hoàn toàn cấu trúc câu lệnh SQL với dữ liệu tham số truyền vào qua placeholder `?`, ngăn kẻ tấn công chèn thêm cú pháp SQL."
+          - id: "C"
+            answer: "Chỉ kiểm tra input trên giao diện trình duyệt"
+            explanation: "Sai. Kiểm tra dữ liệu trên trình duyệt chỉ mang tính trải nghiệm người dùng và dễ dàng bị vượt qua bằng cách gửi request HTTP trực tiếp tới server."
+          - id: "D"
+            answer: "Ghi input ra log trước khi thực hiện truy vấn"
+            explanation: "Sai. Ghi input ra log chỉ giúp theo dõi sau sự cố (thậm chí tiềm ẩn log injection/lộ dữ liệu) chứ không ngăn câu lệnh SQL độc hại được thực thi."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Đường dẫn tệp ghép từ input có thể chứa ../. Biện pháp phòng path traversal phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuẩn hóa và ràng buộc đường dẫn trong thư mục gốc"
+            explanation: "Đúng. Cần giải quyết/chuẩn hóa đường dẫn thực (`Path.normalize()` kết hợp `toRealPath()` khi cần) rồi kiểm tra đường dẫn kết quả phải bắt đầu bằng thư mục gốc cho phép (`startsWith(baseDir)`)."
+          - id: "B"
+            answer: "Loại tất cả dấu chấm khỏi tên tệp được cung cấp"
+            explanation: "Sai. Loại bỏ toàn bộ dấu chấm làm hỏng tên tệp hợp lệ có phần mở rộng (như `.pdf`, `.txt`) và vẫn có thể bị qua mặt bằng các dạng mã hóa hoặc ký tự phân tách đường dẫn khác."
+          - id: "C"
+            answer: "Chỉ ghi log đường dẫn rồi mở tệp như yêu cầu"
+            explanation: "Sai. Ghi log rồi vẫn mở tệp theo đường dẫn chưa kiểm soát không ngăn được việc đọc hoặc ghi đè tệp nhạy cảm ngoài thư mục cho phép."
+          - id: "D"
+            answer: "Đổi tên biến path thành sanitizedPath để theo dõi"
+            explanation: "Sai. Chỉ đổi tên biến không thay đổi bất kỳ logic kiểm tra an toàn nào trên giá trị đường dẫn thực tế."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi input không tin cậy được ghép vào chuỗi lệnh shell, cách phòng command injection là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển input về chữ thường trước khi nối lệnh"
+            explanation: "Sai. Đổi sang chữ thường không loại bỏ được các ký tự điều khiển shell như `;`, `&&`, `|` hay `$()`, nên lệnh độc hại vẫn chạy."
+          - id: "B"
+            answer: "Chỉ kiểm tra độ dài đầu vào sau khi chạy lệnh"
+            explanation: "Sai. Kiểm tra độ dài sau khi lệnh đã thực thi là quá muộn, và ngay cả chuỗi ngắn cũng có thể chứa metacharacter để thực thi lệnh trái phép."
+          - id: "C"
+            answer: "Bỏ mọi dấu cách rồi thực thi một chuỗi duy nhất"
+            explanation: "Sai. Xóa dấu cách không vô hiệu hóa được shell metacharacter như `;`, `|`, `&` hoặc cú pháp thay thế tab/biến `${IFS}` trong shell."
+          - id: "D"
+            answer: "Tránh ghép shell, dùng API truyền đối số tách biệt"
+            explanation: "Đúng. Tránh gọi thông qua trình thông dịch shell (`/bin/sh -c` hay `cmd /c`), thay vào đó dùng `ProcessBuilder` với danh sách đối số tách biệt kết hợp kiểm tra whitelist đầu vào."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Đánh giá cảnh báo, công cụ phân tích tĩnh và kiểm chứng trong CI"
+    questions:
+      - index: 0
+        question: "Tool báo null dereference nhưng nhánh đó có invariant đảm bảo non-null. Nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa toàn bộ phân tích tĩnh khỏi quy trình build"
+            explanation: "Sai. Xóa toàn bộ công cụ phân tích tĩnh khỏi build vì một cảnh báo đơn lẻ sẽ làm mất lớp phòng vệ tự động cho các lỗi thật khác."
+          - id: "B"
+            answer: "Xem đường đi, chứng minh invariant bằng kiểm thử"
+            explanation: "Đúng. Cần rà soát lại toàn bộ đường đi dữ liệu để chắc chắn invariant luôn đúng ở mọi nhánh gọi, bổ sung kiểm thử (hoặc assertion/tái cấu trúc rõ ràng hơn) để chứng minh trước khi kết luận false positive."
+          - id: "C"
+            answer: "Ẩn mọi cảnh báo thuộc nhóm nullability"
+            explanation: "Sai. Ẩn tất cả cảnh báo nhóm nullability khiến nhiều lỗi `NullPointerException` thật sự ở các vị trí khác bị bỏ lọt."
+          - id: "D"
+            answer: "Chấp nhận cảnh báo mà không đối chiếu logic"
+            explanation: "Sai. Mù quáng tin cảnh báo mà không đối chiếu logic có thể dẫn tới sửa code thừa thãi, sai ngữ nghĩa hoặc che mất invariant quan trọng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi xác minh cảnh báo là false positive, cách suppression phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt toàn bộ nhóm rule cho tất cả module"
+            explanation: "Sai. Tắt cả nhóm rule trên toàn dự án làm vô hiệu hóa công cụ ở mọi file khác, nơi cảnh báo đó có thể là lỗi nghiêm trọng thật."
+          - id: "B"
+            answer: "Sửa mã để che lỗi mà không lưu lý do"
+            explanation: "Sai. Viết mã vòng vo để lách rule mà không ghi chú lý do khiến code khó hiểu và dễ bị người bảo trì sau phá vỡ giả định."
+          - id: "C"
+            answer: "Giới hạn chỗ bỏ qua, ghi lý do và bằng chứng"
+            explanation: "Đúng. Chỉ suppress ở phạm vi hẹp nhất (dòng hoặc phương thức cụ thể bằng `@SuppressFBWarnings` / `@SuppressWarnings`) kèm giải thích lý do và bằng chứng vì sao điều kiện lỗi không thể xảy ra."
+          - id: "D"
+            answer: "Chuyển tất cả cảnh báo thành mức độ thấp nhất"
+            explanation: "Sai. Hạ mức độ mọi cảnh báo xuống thấp nhất không xử lý riêng trường hợp false positive mà còn làm giảm tính nghiêm ngặt của toàn bộ bộ kiểm tra."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi phối hợp SpotBugs, Error Prone và PMD, nhận định nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi công cụ luôn dùng đúng một tập quy tắc"
+            explanation: "Sai. Ba công cụ dùng tập quy tắc và cơ chế phân tích khác nhau (mã nguồn/AST ở PMD, AST gắn kiểu trong `javac` ở Error Prone, bytecode ở SpotBugs)."
+          - id: "B"
+            answer: "Mỗi công cụ có thế mạnh và phạm vi cảnh báo riêng"
+            explanation: "Đúng. PMD mạnh về quy ước mã nguồn và cấu trúc AST, Error Prone bắt lỗi API/ngữ nghĩa ngay lúc biên dịch `javac`, còn SpotBugs phân tích luồng dữ liệu trên bytecode; kết hợp chúng giúp bổ sung góc nhìn cho nhau."
+          - id: "C"
+            answer: "Chỉ cần một công cụ sẽ loại hết lỗi runtime"
+            explanation: "Sai. Phân tích tĩnh chỉ phát hiện được các mẫu lỗi có thể suy luận tĩnh, không thể thay thế kiểm thử và không thể loại bỏ 100% lỗi runtime."
+          - id: "D"
+            answer: "Cảnh báo của công cụ luôn là lỗi đã xảy ra"
+            explanation: "Sai. Cảnh báo tĩnh chỉ chỉ ra nguy cơ tiềm ẩn theo mẫu hoặc nhánh có thể xảy ra; thực tế vẫn có thể tồn tại false positive hoặc nhánh mã chết."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Error Prone thường nổi bật ở vị trí tích hợp nào trong quá trình Java build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tích trong bước biên dịch với javac"
+            explanation: "Đúng. Error Prone hoạt động như một plugin của trình biên dịch `javac`, phân tích AST kèm đầy đủ thông tin kiểu ngay trong bước compile và có thể chặn lỗi ngay khi biên dịch."
+          - id: "B"
+            answer: "Phân tích sau khi ứng dụng chạy production"
+            explanation: "Sai. Error Prone là công cụ phân tích tĩnh trước khi chạy chứ không phải agent giám sát ứng dụng trên môi trường production."
+          - id: "C"
+            answer: "Phân tích dựa trên báo cáo load testing"
+            explanation: "Sai. Báo cáo load testing phản ánh hiệu năng và độ chịu tải runtime, không phải đầu vào của Error Prone."
+          - id: "D"
+            answer: "Phân tích từ log truy cập của web server"
+            explanation: "Sai. Error Prone phân tích mã nguồn Java trong lúc biên dịch, không đọc log truy cập của web server."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nhận định nào mô tả đúng cách SpotBugs phân tích mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SpotBugs chỉ kiểm tra từ log ứng dụng"
+            explanation: "Sai. SpotBugs không phân tích log runtime mà kiểm tra trực tiếp sản phẩm biên dịch của chương trình."
+          - id: "B"
+            answer: "SpotBugs đòi chương trình phải chạy production"
+            explanation: "Sai. Là công cụ phân tích tĩnh, SpotBugs không yêu cầu ứng dụng phải khởi chạy hay chạy ở môi trường production."
+          - id: "C"
+            answer: "SpotBugs chỉ kiểm tra dependency pom.xml"
+            explanation: "Sai. Kiểm tra lỗ hổng thư viện trong `pom.xml` là nhiệm vụ của các công cụ SCA như OWASP Dependency-Check, không phải cơ chế chính của SpotBugs."
+          - id: "D"
+            answer: "SpotBugs đọc bytecode Java đã biên dịch"
+            explanation: "Đúng. SpotBugs đọc các tệp `.class` (bytecode Java đã biên dịch) để phân tích luồng điều khiển, luồng dữ liệu và phát hiện các bug pattern."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Dự án cũ đã có cảnh báo tĩnh; đưa tool vào CI nên ưu tiên cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt CI cho đến khi xóa hết cảnh báo cũ"
+            explanation: "Sai. Tắt CI trong thời gian dài khiến toàn bộ thay đổi mới không được kiểm tra tự động, gây rủi ro hồi quy nghiêm trọng hơn."
+          - id: "B"
+            answer: "Tăng độ nghiêm trọng của tất cả cảnh báo"
+            explanation: "Sai. Tăng mức nghiêm trọng của toàn bộ cảnh báo tồn đọng không giúp dọn nợ kỹ thuật ngay lập tức mà chỉ làm pipeline bị chặn hàng loạt, gây phản ứng né tránh."
+          - id: "C"
+            answer: "Baseline cảnh báo cũ, chặn lỗi mới nghiêm trọng"
+            explanation: "Đúng. Ghi nhận baseline cho các cảnh báo cũ để dọn dần theo kế hoạch, đồng thời cấu hình CI chặn ngay các lỗi nghiêm trọng phát sinh ở code mới hoặc code vừa chỉnh sửa."
+          - id: "D"
+            answer: "Bỏ qua mọi báo cáo cho đến đợt release"
+            explanation: "Sai. Dồn toàn bộ việc xử lý cảnh báo đến sát đợt release làm tăng áp lực, dễ sửa vội gây lỗi mới hoặc buộc phải tắt kiểm tra để kịp tiến độ."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Sau khi sửa mã theo một cảnh báo bug pattern, cách kiểm chứng tốt nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tái hiện đường lỗi, chạy test và phân tích lại"
+            explanation: "Đúng. Viết hoặc chạy test tái hiện đúng kịch bản lỗi trước đó để xác nhận bản sửa xử lý đúng hành vi, chạy bộ test hồi quy và chạy lại công cụ phân tích tĩnh để chắc chắn cảnh báo đã biến mất."
+          - id: "B"
+            answer: "Xóa rule để báo cáo phân tích không còn lỗi"
+            explanation: "Sai. Xóa rule chỉ làm ẩn báo cáo chứ không kiểm chứng được bản sửa có đúng hay đã loại bỏ lỗi thực sự chưa."
+          - id: "C"
+            answer: "Chỉ so số dòng code trước và sau khi chỉnh"
+            explanation: "Sai. Số dòng code thay đổi không phản ánh tính đúng đắn của logic hay việc bug pattern đã được khắc phục."
+          - id: "D"
+            answer: "Chỉ xác nhận chương trình compile thành công"
+            explanation: "Sai. Biên dịch thành công chỉ đảm bảo đúng cú pháp và kiểu dữ liệu cơ bản, không chứng minh được lỗi logic, đồng thời hay tài nguyên đã hết."
+        correctAnswerId: "A"

@@ -1,0 +1,2416 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Ngữ cảnh khái niệm, đơn vị đo và quy ước biểu diễn dữ liệu"
+    cases:
+      - index: 0
+        situation: "Hai hệ thống bán hàng cùng trao đổi trường revenue dưới dạng số thập phân, nhưng một hệ thống tính trước hoàn tiền còn hệ thống kia tính sau hoàn tiền; đội tài chính cần thống nhất ý nghĩa nghiệp vụ của chỉ số trước khi hợp nhất báo cáo."
+        resolve: "Tách biệt rõ hai khái niệm bằng tên trường tường minh thay vì dùng chung một tên `revenue` mơ hồ: đặt tên `grossRevenue` (doanh thu gộp trước hoàn tiền/chiết khấu) và `netRevenue` (doanh thu thuần sau hoàn tiền), kèm siêu dữ liệu về thuế và đơn vị tiền tệ. Trước khi hợp nhất báo cáo tài chính, đội tài chính phải ban hành công thức chuẩn hóa cho từng chỉ số trong từ điển dữ liệu, ánh xạ hoặc quy đổi dữ liệu nguồn theo đúng công thức (chẳng hạn trừ bổ sung phần hoàn tiền cho hệ thống nguồn đang gửi doanh thu gộp), và tuyệt đối không cộng gộp trực tiếp hai trường chỉ vì cùng kiểu số thập phân."
+        knowledge: "Hai trường dữ liệu có cùng tên gọi và cùng kiểu kỹ thuật (cú pháp schema giống nhau) vẫn có thể mang ngữ nghĩa nghiệp vụ hoàn toàn khác nhau. Trong lĩnh vực tài chính, ý nghĩa của chỉ số doanh thu phụ thuộc trực tiếp vào quy tắc ghi nhận (recognition rule: trước hay sau hoàn tiền, trước hay sau thuế/chiết khấu); thiếu sự tách bạch khái niệm ở tầng ngữ nghĩa sẽ dẫn tới sai lệch nghiêm trọng khi tổng hợp dữ liệu đa nguồn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cả hệ thống POS A và hệ thống E-commerce B đều gửi cột `revenue DECIMAL(18,2)` hợp lệ về mặt cú pháp:
+          - **POS A** ghi nhận doanh thu **trước hoàn tiền**: đơn `A-1` bán `1000.00`, hoàn tiền `150.00` nằm ở bảng riêng -> gửi `revenue = 1000.00`.
+          - **E-commerce B** ghi nhận doanh thu **sau hoàn tiền**: đơn `B-1` bán `1000.00`, đã trừ hoàn `150.00` -> gửi `revenue = 850.00`.
+          - Khi kho dữ liệu chạy `SUM(revenue)`, kết quả ra `1850.00` thay vì doanh thu thuần thực tế `1700.00` — sai lệch `150.00` dù không có bất kỳ lỗi kiểu dữ liệu nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Script SQL tách ngữ nghĩa `gross_revenue` / `refund_amount` / `net_revenue` & hợp nhất đúng (`revenue_semantics.sql`):**
+
+          ```sql
+          CREATE TABLE sales_pos_a (
+              order_id VARCHAR(32) PRIMARY KEY,
+              revenue NUMERIC(18,2) NOT NULL,      -- Ngữ nghĩa nguồn: trước hoàn tiền (Gross)
+              refund_amount NUMERIC(18,2) NOT NULL DEFAULT 0.00,
+              currency CHAR(3) NOT NULL DEFAULT 'VND'
+          );
+
+          CREATE TABLE sales_ecom_b (
+              order_id VARCHAR(32) PRIMARY KEY,
+              revenue NUMERIC(18,2) NOT NULL,      -- Ngữ nghĩa nguồn: đã trừ hoàn tiền (Net)
+              gross_amount NUMERIC(18,2) NOT NULL,
+              refund_amount NUMERIC(18,2) NOT NULL DEFAULT 0.00,
+              currency CHAR(3) NOT NULL DEFAULT 'VND'
+          );
+
+          INSERT INTO sales_pos_a VALUES ('A-1', 1000.00, 150.00, 'VND');
+          INSERT INTO sales_ecom_b VALUES ('B-1', 850.00, 1000.00, 150.00, 'VND');
+
+          -- QUERY SAI: Cộng gộp mù hai cột cùng tên 'revenue'
+          SELECT SUM(revenue) AS wrong_total_revenue
+          FROM (
+              SELECT revenue FROM sales_pos_a
+              UNION ALL
+              SELECT revenue FROM sales_ecom_b
+          ) t; -- Trả về 1850.00 (SAI)
+
+          -- QUERY ĐÚNG: Quy đổi về mô hình chuẩn hóa tách biệt gross_revenue và net_revenue
+          CREATE OR REPLACE VIEW v_unified_revenue AS
+          SELECT
+              'POS_A' AS source_system,
+              order_id,
+              revenue AS gross_revenue,
+              refund_amount,
+              (revenue - refund_amount) AS net_revenue,
+              currency
+          FROM sales_pos_a
+          UNION ALL
+          SELECT
+              'ECOM_B' AS source_system,
+              order_id,
+              gross_amount AS gross_revenue,
+              refund_amount,
+              revenue AS net_revenue,
+              currency
+          FROM sales_ecom_b;
+
+          SELECT
+              SUM(gross_revenue) AS total_gross_revenue, -- 2000.00
+              SUM(refund_amount) AS total_refund,        -- 300.00
+              SUM(net_revenue)   AS total_net_revenue    -- 1700.00 (ĐÚNG)
+          FROM v_unified_revenue;
+          ```
+
+          **B. Data Contract chuẩn hóa đặc tả chỉ số doanh thu (`revenue-contract.yaml`):**
+
+          ```yaml
+          metricOwner: finance-analytics@company.com
+          metrics:
+            grossRevenue:
+              definition: "Tổng giá trị đơn hàng đã thanh toán trước khi trừ hoàn tiền và trước VAT"
+              unit: "VND (ISO 4217)"
+              constraints: "grossRevenue >= 0"
+            netRevenue:
+              definition: "Doanh thu thực nhận = grossRevenue - refundAmount"
+              unit: "VND (ISO 4217)"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy script SQL trên PostgreSQL/DuckDB hoặc SQLite (bỏ `CREATE OR REPLACE VIEW` nếu SQLite, dùng `CREATE VIEW`):
+             ```bash
+             psql -f revenue_semantics.sql
+             ```
+             Xác nhận `wrong_total_revenue = 1850.00` và `total_net_revenue = 1700.00`.
+          2. Bổ sung assertion dbt/SQL kiểm tra bất biến `ABS((gross_revenue - refund_amount) - net_revenue) = 0` trên mọi dòng của `v_unified_revenue`.
+          3. **Case biên tự thử:**
+             - Hoàn tiền phát sinh ở tháng sau tháng ghi nhận doanh thu gốc: `net_revenue` của tháng sau có thể âm nếu hạch toán theo ngày hoàn tiền -> cần tách `recognized_date` và `refunded_date`.
+             - Nguồn chỉ gửi `net_revenue` mà không gửi `gross_amount`: không được tự bịa `gross_revenue = net_revenue`; đặt `gross_revenue = NULL` kèm cờ chất lượng dữ liệu nếu thiếu thành phần gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong nền tảng thương mại điện tử, một đội coi customerId là định danh tài khoản đăng nhập còn đội khác coi là định danh người mua thực tế; sau khi người dùng tạo nhiều tài khoản, báo cáo khách hàng duy nhất bị lệch và nhóm cần làm rõ thực thể."
+        resolve: "Tách bạch định danh theo đúng hai cấp thực thể khác nhau: dùng `accountId` (hoặc `userId`) cho tài khoản đăng nhập kỹ thuật và `customerId` (hoặc `canonicalCustomerId`) cho thực thể người mua thực tế trong kho dữ liệu dùng chung. Khi một người dùng sở hữu nhiều tài khoản đăng nhập, áp dụng quy trình phân giải thực thể (Entity Resolution / MDM) dựa trên các định danh xác thực bền vững (như số điện thoại xác minh, căn cước, phương thức thanh toán) để ánh xạ nhiều `accountId` về một `customerId` hợp nhất cho báo cáo khách hàng duy nhất, đồng thời giữ riêng `accountId` cho xác thực phiên và lịch sử đăng nhập."
+        knowledge: "Ngữ nghĩa định danh (Identifier Semantics) yêu cầu xác định chính xác thực thể nghiệp vụ mà khóa đại diện (entity granularity). Tài khoản đăng nhập là thực thể truy cập kỹ thuật có quan hệ nhiều-một với thực thể con người/khách hàng thực tế; đánh đồng hai định danh này làm sai lệch mọi phép đếm duy nhất (`COUNT DISTINCT`), phân tích giữ chân khách hàng và hồ sơ khách hàng hợp nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Người mua Nguyễn Văn A tạo 3 tài khoản đăng nhập (`ACC-1` qua Email, `ACC-2` qua Google, `ACC-3` qua SĐT) đều gắn cùng số điện thoại đã xác minh `+84901234567` và đặt mỗi tài khoản 1 đơn hàng:
+          - Đội Auth đặt tên khóa là `customerId = ACC-1/2/3`.
+          - Đội BI dùng `COUNT(DISTINCT customer_id)` ra **3 khách hàng duy nhất** và báo nhầm tỷ lệ khách quay lại = `0%`, trong khi thực tế chỉ có **1 người mua thực tế** đã mua 3 lần!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Mô hình SQL phân tách `account_id` và `canonical_customer_id` (`entity_resolution.sql`):**
+
+          ```sql
+          CREATE TABLE canonical_customers (
+              canonical_customer_id VARCHAR(32) PRIMARY KEY,
+              verified_phone VARCHAR(20) UNIQUE NOT NULL
+          );
+
+          CREATE TABLE login_accounts (
+              account_id VARCHAR(32) PRIMARY KEY,
+              canonical_customer_id VARCHAR(32) NOT NULL REFERENCES canonical_customers(canonical_customer_id),
+              auth_provider VARCHAR(20) NOT NULL
+          );
+
+          CREATE TABLE orders (
+              order_id VARCHAR(32) PRIMARY KEY,
+              account_id VARCHAR(32) NOT NULL REFERENCES login_accounts(account_id),
+              amount NUMERIC(18,2) NOT NULL
+          );
+
+          INSERT INTO canonical_customers VALUES ('CUS-REAL-01', '+84901234567');
+          INSERT INTO login_accounts VALUES
+              ('ACC-1', 'CUS-REAL-01', 'EMAIL'),
+              ('ACC-2', 'CUS-REAL-01', 'GOOGLE'),
+              ('ACC-3', 'CUS-REAL-01', 'PHONE');
+          INSERT INTO orders VALUES
+              ('ORD-1', 'ACC-1', 200000),
+              ('ORD-2', 'ACC-2', 350000),
+              ('ORD-3', 'ACC-3', 150000);
+
+          -- QUERY SAI: Đếm account_id mà nhầm là số khách hàng duy nhất
+          SELECT COUNT(DISTINCT account_id) AS wrong_unique_customers FROM orders; -- Ra 3 (SAI)
+
+          -- QUERY ĐÚNG: Join qua bảng ánh xạ thực thể để đếm theo canonical_customer_id
+          SELECT
+              COUNT(DISTINCT la.account_id)            AS active_account_count,   -- 3 tài khoản
+              COUNT(DISTINCT la.canonical_customer_id) AS unique_real_customers,  -- 1 khách hàng thực tế (ĐÚNG)
+              SUM(o.amount)                            AS customer_lifetime_value -- 700,000
+          FROM orders o
+          JOIN login_accounts la ON la.account_id = o.account_id;
+          ```
+
+          **B. Chương trình Java kiểm chứng ánh xạ Entity Resolution (`EntityResolutionCountCheck.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class EntityResolutionCountCheck {
+              record LoginOrder(String orderId, String accountId, String verifiedPhone) {}
+
+              public static int countByAccountOnly(List<LoginOrder> orders) {
+                  return (int) orders.stream().map(LoginOrder::accountId).distinct().count();
+              }
+
+              public static int countCanonicalCustomers(List<LoginOrder> orders, Map<String, String> phoneToCanonicalId) {
+                  Set<String> uniquePeople = new HashSet<>();
+                  for (LoginOrder o : orders) {
+                      String canonicalId = phoneToCanonicalId.get(o.verifiedPhone());
+                      if (canonicalId == null) {
+                          throw new IllegalStateException("Chưa phân giải thực thể cho SĐT: " + o.verifiedPhone());
+                      }
+                      uniquePeople.add(canonicalId);
+                  }
+                  return uniquePeople.size();
+              }
+
+              public static void main(String[] args) {
+                  List<LoginOrder> orders = List.of(
+                      new LoginOrder("ORD-1", "ACC-1", "+84901234567"),
+                      new LoginOrder("ORD-2", "ACC-2", "+84901234567"),
+                      new LoginOrder("ORD-3", "ACC-3", "+84901234567")
+                  );
+                  Map<String, String> mdmMap = Map.of("+84901234567", "CUS-REAL-01");
+
+                  int wrong = countByAccountOnly(orders);
+                  int correct = countCanonicalCustomers(orders, mdmMap);
+                  if (wrong != 3 || correct != 1) {
+                      throw new AssertionError("Sai kết quả phân giải thực thể: wrong=" + wrong + ", correct=" + correct);
+                  }
+                  System.out.println("PASS: accountCount=" + wrong + ", canonicalCustomerCount=" + correct);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy script SQL và chương trình kiểm chứng Java:
+             ```bash
+             psql -f entity_resolution.sql
+             javac EntityResolutionCountCheck.java && java EntityResolutionCountCheck
+             ```
+          2. Khóa quy tắc đặt tên toàn hệ thống: `accountId` chỉ dùng cho phiên/đăng nhập, `canonicalCustomerId` dùng cho báo cáo khách hàng và chống gian lận.
+          3. **Case biên tự thử:**
+             - Tài khoản chưa xác minh SĐT/CCCD (guest checkout): gán `canonical_customer_id` tạm và chỉ hợp nhất khi có định danh xác thực mạnh, tránh gộp nhầm hai người dùng chung email công ty.
+             - Kịch bản **unmerge** khi phát hiện hai người dùng tái sử dụng một số điện thoại cũ từ nhà mạng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng vận tải gửi trọng lượng với trường weight kiểu number mà không nêu đơn vị, khiến một đối tác hiểu là kilogram và bên khác hiểu là pound; nhóm cần đánh giá tác động của quy ước đo lường lên phí vận chuyển."
+        resolve: "Cập nhật hợp đồng dữ liệu (data contract) để bắt buộc gắn đơn vị đo lường tường minh cho mọi đại lượng vật lý theo một trong hai cách: (1) đưa đơn vị vào tên trường (ví dụ `weightKg` hoặc `weightGrams`) và thống nhất một đơn vị chuẩn nội bộ; hoặc (2) truyền cấu trúc gồm giá trị và đơn vị chuẩn hóa `{ value, unit }` (theo chuẩn mã đơn vị như UCUM/ISO `kg`, `lb`) và thực hiện quy đổi bắt buộc tại lớp tiếp nhận (ingestion adapter) trước khi tính phí vận chuyển. Không chấp nhận trường số trần `weight` thiếu đơn vị khi trao đổi với đối tác."
+        knowledge: "Một đại lượng vật lý chỉ có ngữ nghĩa đầy đủ khi gắn liền cả giá trị số lẫn đơn vị đo (unit of measure). Việc chỉ kiểm tra kiểu dữ liệu kỹ thuật (`number > 0`) mà bỏ sót quy ước đơn vị gây ra lỗi âm thầm (silent data corruption) rất nguy hiểm — nhầm lẫn giữa kilogram và pound tạo sai số xấp xỉ 2,205 lần, làm sai trực tiếp cước phí vận chuyển và ngưỡng tải trọng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          JSON Schema kỹ thuật hiện tại chỉ ghi `"weight": { "type": "number", "exclusiveMinimum": 0 }`:
+          - Đối tác Mỹ gửi `{"parcelId": "P-9", "weight": 10}` (ngầm hiểu **10 lb** ≈ `4.536 kg`).
+          - Hệ thống tính cước Việt Nam đọc số `10`, ngầm hiểu là **10 kg** -> tính cước theo bậc 10 kg (gấp **2.2046 lần** thực tế) và có thể kích hoạt nhầm phụ phí hàng quá khổ/quá tải!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. JSON Schema hợp đồng dữ liệu bắt buộc đơn vị chuẩn UCUM (`shipping-weight.schema.json`):**
+
+          ```json
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["parcelId", "grossWeight"],
+            "additionalProperties": false,
+            "properties": {
+              "parcelId": { "type": "string" },
+              "grossWeight": {
+                "type": "object",
+                "required": ["value", "unit"],
+                "properties": {
+                  "value": { "type": "number", "exclusiveMinimum": 0 },
+                  "unit": { "type": "string", "enum": ["kg", "g", "lb"] }
+                }
+              }
+            }
+          }
+          ```
+
+          **B. Ingestion Adapter Java chuẩn hóa đơn vị & tính cước bằng `BigDecimal` (`WeightUnitIngestionAdapter.java`):**
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class WeightUnitIngestionAdapter {
+              private static final BigDecimal LB_TO_KG = new BigDecimal("0.45359237");
+              private static final BigDecimal G_TO_KG = new BigDecimal("0.001");
+              private static final BigDecimal RATE_PER_KG_VND = new BigDecimal("25000");
+
+              public record WeightMeasurement(BigDecimal value, String unit) {}
+
+              public static BigDecimal toStandardKilograms(WeightMeasurement m) {
+                  if (m == null || m.value() == null || m.value().signum() <= 0) {
+                      throw new IllegalArgumentException("Giá trị trọng lượng phải > 0");
+                  }
+                  if (m.unit() == null || m.unit().isBlank()) {
+                      throw new IllegalArgumentException("REJECTED: Thiếu đơn vị đo (bắt buộc kg, g hoặc lb)");
+                  }
+                  return switch (m.unit().trim()) {
+                      case "kg" -> m.value().setScale(4, RoundingMode.HALF_UP);
+                      case "g"  -> m.value().multiply(G_TO_KG).setScale(4, RoundingMode.HALF_UP);
+                      case "lb" -> m.value().multiply(LB_TO_KG).setScale(4, RoundingMode.HALF_UP);
+                      default   -> throw new IllegalArgumentException("Đơn vị không nằm trong từ điển UCUM: " + m.unit());
+                  };
+              }
+
+              public static BigDecimal calculateFeeVnd(WeightMeasurement m) {
+                  BigDecimal kg = toStandardKilograms(m);
+                  return kg.multiply(RATE_PER_KG_VND).setScale(0, RoundingMode.HALF_UP);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Chặn dữ liệu thiếu đơn vị thay vì đoán ngầm
+                  try {
+                      toStandardKilograms(new WeightMeasurement(new BigDecimal("10"), null));
+                      throw new AssertionError("Phải từ chối trọng lượng không có unit");
+                  } catch (IllegalArgumentException expected) {
+                      System.out.println("PASS chặn thiếu đơn vị: " + expected.getMessage());
+                  }
+
+                  // 2. So sánh tác động chi phí giữa 10 lb và 10 kg
+                  BigDecimal fee10Lb = calculateFeeVnd(new WeightMeasurement(new BigDecimal("10"), "lb"));
+                  BigDecimal fee10Kg = calculateFeeVnd(new WeightMeasurement(new BigDecimal("10"), "kg"));
+                  System.out.println("Cước 10 lb = " + fee10Lb + " VND | Cước 10 kg = " + fee10Kg + " VND");
+                  if (fee10Kg.compareTo(fee10Lb.multiply(new BigDecimal("2"))) <= 0) {
+                      throw new AssertionError("Sai lệch quy đổi lb -> kg!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Biên dịch và chạy kiểm tra lớp quy đổi đơn vị:
+             ```bash
+             javac WeightUnitIngestionAdapter.java && java WeightUnitIngestionAdapter
+             ```
+          2. Cấm tuyệt đối trường số trần kiểu `weight`, `distance`, `height` trong linter OpenAPI/Protobuf (Spectral rule kiểm tra tên trường phải có hậu tố đơn vị như `_kg`, `_cm` hoặc dùng kiểu cấu trúc `{value, unit}`).
+          3. **Case biên tự thử:**
+             - Đối tác gửi `"LBS"` hoặc `"kgs"` viết hoa/số nhiều: quyết định rõ trong hợp đồng nên chuẩn hóa strict theo mã UCUM (`[lb_av]`, `kg`, `g`) hay bảng đồng nghĩa có kiểm soát.
+             - Làm tròn trọng lượng tính cước theo bậc `0.5 kg` của hãng vận chuyển chỉ thực hiện **sau khi** đã quy đổi chính xác sang `kg`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống nhân sự đặt trường active bằng true cho nhân viên còn hợp đồng, trong khi hệ thống chấm công hiểu active là đang có ca làm; hai ứng dụng dùng cùng kiểu boolean nhưng phân loại nhân sự khác nhau và cần thống nhất thuật ngữ."
+        resolve: "Loại bỏ cờ boolean chung chung `active` vốn dễ mang nghĩa ngầm theo từng phòng ban, thay bằng tên thuộc tính hoặc tập trạng thái tường minh phản ánh đúng vòng đời nghiệp vụ của mỗi miền: hệ thống nhân sự dùng `hasActiveContract` hoặc `employmentStatus` (`ACTIVE_CONTRACT`, `ON_LEAVE`, `TERMINATED`), còn hệ thống chấm công dùng `isOnShift` hoặc `shiftStatus` (`ON_SHIFT`, `OFF_SHIFT`). Khi tích hợp hai hệ thống qua API hoặc kho dữ liệu, tách hai trường độc lập trong lược đồ chung và cấm tái sử dụng tên `active` cho hai ý nghĩa phân loại khác nhau."
+        knowledge: "Theo nguyên lý ngữ cảnh giới hạn (Bounded Context), cùng một từ khóa như `active` có thể mang điều kiện chân trị hoàn toàn khác nhau giữa các phân hệ nghiệp vụ. Kiểu `boolean` tự thân không diễn giải được điều kiện đúng/sai của nó; dùng tên trường quá tổng quát làm mất ngữ cảnh nghiệp vụ khi dữ liệu được chia sẻ liên hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nhân viên `EMP-07` còn hợp đồng dài hạn nhưng đang nghỉ phép không lương (`ON_LEAVE`), không có ca làm hôm nay:
+          - Hệ thống HR xuất `{"employeeId": "EMP-07", "active": true}`.
+          - Hệ thống Chấm công/Kiểm soát ra vào đồng bộ trường `active` đó để cấp quyền mở cửa hoặc đưa vào danh sách "nhân viên đang trực" (`isOnShift = true`) -> báo sai sĩ số đang trực và vi phạm kiểm soát an toàn ca làm!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Mô hình SQL tách rạch ròi trạng thái theo Bounded Context (`hr_attendance_semantics.sql`):**
+
+          ```sql
+          CREATE TABLE hr_employment_records (
+              employee_id VARCHAR(32) PRIMARY KEY,
+              employment_status VARCHAR(24) NOT NULL CHECK (employment_status IN ('ACTIVE_CONTRACT', 'ON_LEAVE', 'TERMINATED')),
+              has_active_contract BOOLEAN GENERATED ALWAYS AS (employment_status <> 'TERMINATED') STORED
+          );
+
+          CREATE TABLE attendance_shift_state (
+              employee_id VARCHAR(32) PRIMARY KEY,
+              shift_status VARCHAR(24) NOT NULL CHECK (shift_status IN ('ON_SHIFT', 'OFF_SHIFT', 'ON_BREAK')),
+              is_on_shift BOOLEAN GENERATED ALWAYS AS (shift_status = 'ON_SHIFT') STORED
+          );
+
+          INSERT INTO hr_employment_records (employee_id, employment_status) VALUES
+              ('EMP-07', 'ON_LEAVE'),
+              ('EMP-08', 'ACTIVE_CONTRACT');
+
+          INSERT INTO attendance_shift_state (employee_id, shift_status) VALUES
+              ('EMP-07', 'OFF_SHIFT'),
+              ('EMP-08', 'ON_SHIFT');
+
+          -- QUERY ĐÚNG: Tích hợp hai bối cảnh tường minh, không dùng cờ 'active' nhập nhằng
+          SELECT
+              h.employee_id,
+              h.employment_status,
+              h.has_active_contract,
+              a.shift_status,
+              a.is_on_shift
+          FROM hr_employment_records h
+          JOIN attendance_shift_state a ON a.employee_id = h.employee_id
+          WHERE h.has_active_contract = TRUE AND a.is_on_shift = FALSE;
+          -- Trả về đúng EMP-07: còn hợp đồng nhưng hiện không trong ca làm
+          ```
+
+          **B. Hợp đồng dữ liệu OpenAPI phân tách trường theo ngữ cảnh:**
+
+          ```yaml
+          EmployeeIntegrationView:
+            type: object
+            required: [employeeId, employmentStatus, hasActiveContract, isOnShift]
+            properties:
+              employeeId: { type: string }
+              employmentStatus: { type: string, enum: [ACTIVE_CONTRACT, ON_LEAVE, TERMINATED] }
+              hasActiveContract: { type: boolean }
+              isOnShift: { type: boolean }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `hr_attendance_semantics.sql` trên PostgreSQL 12+ để kiểm tra các ràng buộc `CHECK` và cột tách biệt.
+          2. Thiết lập quy tắc đặt tên API trong đội: mọi cờ boolean phải bắt đầu bằng động từ/ngữ cảnh cụ thể (`hasActiveContract`, `isOnShift`, `isEligibleForPayroll`), cấm đặt tên `active`, `status`, `flag` chung chung ở schema liên miền.
+          3. **Case biên tự thử:**
+             - Nhân viên vừa chấm dứt hợp đồng (`TERMINATED`) lúc 17:00 nhưng quên bấm kết thúc ca (`ON_SHIFT`): thêm ràng buộc kiểm tra chéo (data quality alert) phát hiện `has_active_contract = FALSE AND is_on_shift = TRUE`.
+             - Nhân viên thử việc hoặc cộng tác viên theo giờ: mở rộng `employment_status` thay vì nhét vào `boolean` làm mất thông tin phân loại.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dashboard bán lẻ hiển thị số đơn đã giao, nhưng nguồn tính đơn giao một phần là hoàn tất còn nhóm vận hành yêu cầu mọi sản phẩm được giao; nhóm cần phân tích trạng thái đơn hàng và tiêu chí hoàn thành theo nghiệp vụ."
+        resolve: "Phân tách rõ trạng thái giao nhận ở hai cấp độ hạt (đơn hàng và dòng sản phẩm) và thống nhất tiêu chí hoàn thành cho dashboard: tách trạng thái `PARTIALLY_DELIVERED` (đã giao một phần) khỏi `FULLY_DELIVERED` / `COMPLETED` (chỉ đạt khi mọi dòng sản phẩm hợp lệ trong đơn đều đã giao xong hoặc phần còn lại đã hủy dứt điểm). Trên dashboard bán lẻ, đặt tên chỉ số tường minh theo tiêu chí vận hành (như `fullyDeliveredOrders`) kèm bộ lọc loại trừ đơn giao một phần, hoặc hiển thị tách riêng hai nhóm để tránh làm sai lệch tỷ lệ hoàn tất giao hàng."
+        knowledge: "Khi một thực thể tổng hợp (như đơn hàng) chứa nhiều thực thể con (mặt hàng/kiện hàng), ý nghĩa của trạng thái ở cấp cha phụ thuộc vào lượng từ tổng hợp trên tập con ('tồn tại một phần tử' hay 'tất cả mọi phần tử'). Thiếu định nghĩa rõ tiêu chí hoàn thành nghiệp vụ sẽ khiến cùng một nhãn trạng thái cho ra hai con số lệch nhau giữa báo cáo bán hàng và vận hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Đơn hàng `ORD-500` gồm 2 sản phẩm: `ITEM-1` đã giao (`DELIVERED`), `ITEM-2` vẫn đang kẹt tại kho (`IN_TRANSIT`).
+          - Nguồn dữ liệu A kiểm tra `EXISTS (item.status = 'DELIVERED')` rồi gán trạng thái đơn là `DELIVERED`.
+          - Dashboard bán lẻ báo tỷ lệ giao hàng hoàn tất = `100%`, trong khi khách hàng vẫn khiếu nại thiếu hàng và đội vận hành ghi nhận đơn vẫn mở!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL tính trạng thái cấp đơn hàng dựa trên lượng từ tập con (`order_completion_semantics.sql`):**
+
+          ```sql
+          CREATE TABLE order_headers (
+              order_id VARCHAR(32) PRIMARY KEY
+          );
+
+          CREATE TABLE order_line_items (
+              line_id VARCHAR(32) PRIMARY KEY,
+              order_id VARCHAR(32) NOT NULL REFERENCES order_headers(order_id),
+              fulfillment_status VARCHAR(24) NOT NULL
+                  CHECK (fulfillment_status IN ('PENDING', 'IN_TRANSIT', 'DELIVERED', 'CANCELED'))
+          );
+
+          INSERT INTO order_headers VALUES ('ORD-500'), ('ORD-501'), ('ORD-502');
+          INSERT INTO order_line_items VALUES
+              -- ORD-500: giao 1 phần (1 DELIVERED, 1 IN_TRANSIT)
+              ('L1', 'ORD-500', 'DELIVERED'),
+              ('L2', 'ORD-500', 'IN_TRANSIT'),
+              -- ORD-501: giao đủ mọi dòng hợp lệ (1 DELIVERED, 1 CANCELED dứt điểm)
+              ('L3', 'ORD-501', 'DELIVERED'),
+              ('L4', 'ORD-501', 'CANCELED'),
+              -- ORD-502: chưa giao dòng nào
+              ('L5', 'ORD-502', 'PENDING');
+
+          -- QUERY SAI: Chỉ cần tồn tại 1 dòng DELIVERED đã coi đơn hoàn tất (EXISTS)
+          SELECT DISTINCT order_id AS wrong_completed_orders
+          FROM order_line_items
+          WHERE fulfillment_status = 'DELIVERED'; -- Gồm cả ORD-500 (SAI)
+
+          -- QUERY ĐÚNG: Tổng hợp đầy đủ trạng thái cấp đơn tách PARTIALLY_DELIVERED và FULLY_DELIVERED
+          WITH line_summary AS (
+              SELECT
+                  order_id,
+                  COUNT(*) FILTER (WHERE fulfillment_status <> 'CANCELED') AS active_lines,
+                  COUNT(*) FILTER (WHERE fulfillment_status = 'DELIVERED') AS delivered_lines
+              FROM order_line_items
+              GROUP BY order_id
+          )
+          SELECT
+              order_id,
+              CASE
+                  WHEN active_lines > 0 AND delivered_lines = active_lines THEN 'FULLY_DELIVERED'
+                  WHEN delivered_lines > 0 AND delivered_lines < active_lines THEN 'PARTIALLY_DELIVERED'
+                  ELSE 'NOT_DELIVERED'
+              END AS order_delivery_status
+          FROM line_summary
+          ORDER BY order_id;
+          -- Kết quả: ORD-500=PARTIALLY_DELIVERED, ORD-501=FULLY_DELIVERED, ORD-502=NOT_DELIVERED
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `order_completion_semantics.sql` trên PostgreSQL để kiểm chứng cách phân loại 3 đơn mẫu.
+          2. Đổi tên chỉ số trên dashboard thành `fullyDeliveredOrderCount` và bổ sung thẻ riêng `partiallyDeliveredOrderCount` kèm chú giải công thức lượng từ `ALL active lines DELIVERED`.
+          3. **Case biên tự thử:**
+             - Đơn hàng có 100% dòng đều `CANCELED` (`active_lines = 0`): nhánh `ELSE 'NOT_DELIVERED'` nên tách thêm trạng thái `CANCELED` thay vì gộp vào chưa giao.
+             - Một dòng sản phẩm đặt số lượng `qty = 3` nhưng chỉ giao được `2/3`: phải theo dõi thêm ở tầng `shipment_items` (`delivered_qty = ordered_qty`), không chỉ dựa vào status dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong dữ liệu thanh toán, giá trị transactionDate được hiểu là ngày khách thực hiện giao dịch ở một service và ngày ngân hàng hạch toán ở service khác; đội đối soát cần đánh giá thời điểm nghiệp vụ nào phù hợp từng báo cáo."
+        resolve: "Loại bỏ việc dùng chung một trường `transactionDate` cho hai mốc thời gian khác nhau và chuẩn hóa mô hình sự kiện thanh toán với các dấu thời gian tách biệt vai trò: `initiatedAt` / `authorizedAt` (thời điểm khách hàng khởi tạo/ủy quyền giao dịch — phù hợp cho báo cáo doanh số bán hàng tức thời, tỷ lệ chuyển đổi và phát hiện gian lận), và `settledAt` / `postedDate` (ngày ngân hàng hạch toán tiền thực nhận — bắt buộc dùng cho báo cáo đối soát dòng tiền, kế toán và khóa sổ tài chính). Đồng thời quy định rõ múi giờ chuẩn (ISO-8601 có offset hoặc UTC kèm múi giờ cắt sổ nghiệp vụ) để không lệch ngày qua mốc nửa đêm."
+        knowledge: "Trong ngữ nghĩa dữ liệu thời gian (Temporal Semantics), một giao dịch tài chính trải qua nhiều mốc thời gian nghiệp vụ phân biệt (thời điểm phát sinh, thời điểm ghi nhận hệ thống, thời điểm hạch toán ngân hàng). Gộp các mốc thời gian khác bản chất vào một tên trường duy nhất làm sai lệch phép đối chiếu giữa báo cáo kinh doanh và sổ cái ngân hàng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khách quẹt thẻ mua hàng lúc `2026-11-30 23:55:00+07:00` (cuối tháng 11). Ngân hàng hạch toán tiền về tài khoản vào `2026-12-01` (sang tháng 12):
+          - Service Checkout lưu `transactionDate = '2026-11-30'`.
+          - Service Settlement lưu `transactionDate = '2026-12-01'`.
+          - Khi đội đối soát chạy `JOIN` hoặc `GROUP BY transactionDate` để khóa sổ tháng 11, giao dịch bị báo "lệch chưa hạch toán" ở tháng 11 và "thừa tiền không rõ đơn" ở tháng 12!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL tách mốc thời gian sự kiện thanh toán & kiểm chứng hai góc nhìn báo cáo (`payment_temporal_semantics.sql`):**
+
+          ```sql
+          CREATE TABLE payment_transactions (
+              tx_id VARCHAR(32) PRIMARY KEY,
+              amount NUMERIC(18,2) NOT NULL,
+              authorized_at_utc TIMESTAMPTZ NOT NULL, -- Mốc khách ủy quyền thanh toán
+              settled_business_date DATE               -- Ngày ngân hàng hạch toán thực nhận (theo lịch VN)
+          );
+
+          INSERT INTO payment_transactions VALUES
+              -- 23:55 giờ VN (16:55 UTC) ngày 30/11 -> hạch toán 01/12
+              ('TX-901', 500000.00, '2026-11-30 16:55:00+00', '2026-12-01'),
+              -- 10:00 giờ VN (03:00 UTC) ngày 30/11 -> hạch toán cùng ngày 30/11
+              ('TX-902', 300000.00, '2026-11-30 03:00:00+00', '2026-11-30');
+
+          -- 1. Báo cáo doanh số bán hàng ngày 2026-11-30 (giờ VN): dùng authorized_at_utc chuyển múi giờ nghiệp vụ
+          SELECT
+              (authorized_at_utc AT TIME ZONE 'Asia/Ho_Chi_Minh')::DATE AS sales_date_vn,
+              SUM(amount) AS gmv_authorized
+          FROM payment_transactions
+          GROUP BY 1
+          ORDER BY 1; -- 2026-11-30: 800,000.00
+
+          -- 2. Báo cáo đối soát dòng tiền ngân hàng: bắt buộc dùng settled_business_date
+          SELECT
+              settled_business_date,
+              SUM(amount) AS bank_settled_amount
+          FROM payment_transactions
+          GROUP BY 1
+          ORDER BY 1; -- 2026-11-30: 300,000.00 | 2026-12-01: 500,000.00
+
+          -- 3. Bảng cầu nối (Reconciliation Bridge) giải thích chênh lệch giữa doanh số và tiền về cuối ngày 30/11
+          SELECT
+              tx_id,
+              amount,
+              (authorized_at_utc AT TIME ZONE 'Asia/Ho_Chi_Minh')::DATE AS sales_date_vn,
+              settled_business_date,
+              CASE
+                  WHEN settled_business_date > (authorized_at_utc AT TIME ZONE 'Asia/Ho_Chi_Minh')::DATE
+                  THEN 'IN_TRANSIT_SETTLEMENT'
+                  ELSE 'MATCHED_SAME_DAY'
+              END AS recon_status
+          FROM payment_transactions;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `payment_temporal_semantics.sql` trên PostgreSQL để quan sát sự khác biệt hợp lệ giữa `gmv_authorized` (`800,000`) và `bank_settled_amount` (`300,000`) ngày `2026-11-30`.
+          2. Đặt làm chuẩn bắt buộc trong Data Dictionary: cấm đặt tên cột thời gian là `transactionDate` hay `createdAt` mơ hồ ở bảng thanh toán; phải ghi rõ `authorizedAtUtc`, `capturedAtUtc`, `settledBusinessDate`.
+          3. **Case biên tự thử:**
+             - Giao dịch bị hủy ủy quyền (void) trước khi settle: có `authorized_at_utc` nhưng `settled_business_date IS NULL` -> không được tính vào đối soát ngân hàng.
+             - Giờ cut-off đối soát ngân hàng là `17:00` (giao dịch sau 17:00 chuyển sang ngày hạch toán `T+1` dù cùng ngày lịch).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một bảng giá sản phẩm dùng trường price là số dương nhưng nơi lưu giá đã gồm VAT và nơi lưu giá chưa VAT; hai đơn vị báo doanh thu khác nhau dù schema và phép tính đều hợp lệ, buộc nhóm làm rõ ý nghĩa của giá."
+        resolve: "Bổ sung cấu trúc ngữ nghĩa thuế và tiền tệ vào hợp đồng bảng giá: tách rõ thành `priceExclTax` (giá chưa thuế), `priceInclTax` (giá đã bao gồm thuế), `taxRate`/`taxAmount` và `currency` (ISO 4217), hoặc gắn cờ ngữ cảnh bắt buộc `isTaxInclusive: boolean` đi kèm trường `price` và quy đổi thống nhất tại cổng tích hợp trước khi tính toán. Khi lập báo cáo doanh thu hợp nhất cho hai đơn vị, quy đổi toàn bộ về giá chưa VAT để phản ánh đúng doanh thu thực tế của doanh nghiệp, không tính gộp phần thuế thu hộ."
+        knowledge: "Dữ liệu giá trị tiền tệ chỉ có ý nghĩa so sánh và cộng gộp khi đồng nhất ba yếu tố ngữ cảnh: đơn vị tiền tệ, quy ước bao gồm thuế hay chưa bao gồm thuế, và mức chiết khấu áp dụng. Kiểm tra ràng buộc kỹ thuật (`price > 0`) chỉ bảo đảm tính hợp lệ cú pháp chứ không ngăn được lỗi ngữ nghĩa khi cộng trộn hai cơ sở tính giá khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai đơn vị bán cùng một sản phẩm giá gốc `100,000 VND`, VAT `10%`:
+          - Đơn vị B2C lưu `price = 110000` (đã gồm VAT).
+          - Đơn vị B2B lưu `price = 100000` (chưa gồm VAT).
+          - Cả hai đều thỏa mãn ràng buộc `price > 0`. Khi hợp nhất báo cáo bằng `SUM(price)`, tổng ra `210,000` thay vì doanh thu thực `200,000` (cộng nhầm `10,000` tiền thuế VAT thu hộ Nhà nước vào doanh thu B2C).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Script SQL tách cơ sở thuế và chuẩn hóa về `price_excl_tax` (`price_vat_semantics.sql`):**
+
+          ```sql
+          CREATE TABLE regional_sales (
+              sale_id VARCHAR(32) PRIMARY KEY,
+              unit_name VARCHAR(16) NOT NULL,
+              raw_price NUMERIC(18,2) NOT NULL CHECK (raw_price > 0),
+              is_tax_inclusive BOOLEAN NOT NULL,
+              vat_rate NUMERIC(5,4) NOT NULL CHECK (vat_rate >= 0),
+              currency CHAR(3) NOT NULL DEFAULT 'VND'
+          );
+
+          INSERT INTO regional_sales VALUES
+              ('S-1', 'B2C', 110000.00, TRUE,  0.1000, 'VND'),
+              ('S-2', 'B2B', 100000.00, FALSE, 0.1000, 'VND');
+
+          -- QUERY SAI: Cộng trực tiếp raw_price bất chấp cờ is_tax_inclusive
+          SELECT SUM(raw_price) AS wrong_consolidated_revenue FROM regional_sales; -- 210,000.00 (SAI)
+
+          -- QUERY ĐÚNG: Quy đổi đồng nhất về giá chưa thuế (excl. VAT) và tách riêng tiền thuế
+          WITH normalized_sales AS (
+              SELECT
+                  sale_id,
+                  unit_name,
+                  currency,
+                  CASE
+                      WHEN is_tax_inclusive THEN ROUND(raw_price / (1 + vat_rate), 2)
+                      ELSE raw_price
+                  END AS price_excl_tax,
+                  CASE
+                      WHEN is_tax_inclusive THEN raw_price
+                      ELSE ROUND(raw_price * (1 + vat_rate), 2)
+                  END AS price_incl_tax
+              FROM regional_sales
+          )
+          SELECT
+              SUM(price_excl_tax)                  AS net_enterprise_revenue, -- 200,000.00 (ĐÚNG)
+              SUM(price_incl_tax - price_excl_tax) AS total_vat_collected,    -- 20,000.00
+              SUM(price_incl_tax)                  AS gross_customer_paid     -- 220,000.00
+          FROM normalized_sales;
+          ```
+
+          **B. Chương trình Java kiểm chứng quy đổi bằng `BigDecimal` (`TaxInclusivePriceNormalizer.java`):**
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class TaxInclusivePriceNormalizer {
+              public record PriceInput(BigDecimal rawPrice, boolean taxInclusive, BigDecimal vatRate, String currency) {}
+              public record NormalizedPrice(BigDecimal exclTax, BigDecimal taxAmount, BigDecimal inclTax, String currency) {}
+
+              public static NormalizedPrice normalize(PriceInput input) {
+                  if (input.rawPrice().signum() <= 0) {
+                      throw new IllegalArgumentException("Giá phải > 0");
+                  }
+                  BigDecimal divisor = BigDecimal.ONE.add(input.vatRate());
+                  BigDecimal excl = input.taxInclusive()
+                      ? input.rawPrice().divide(divisor, 2, RoundingMode.HALF_UP)
+                      : input.rawPrice().setScale(2, RoundingMode.HALF_UP);
+                  BigDecimal incl = input.taxInclusive()
+                      ? input.rawPrice().setScale(2, RoundingMode.HALF_UP)
+                      : excl.multiply(divisor).setScale(2, RoundingMode.HALF_UP);
+                  return new NormalizedPrice(excl, incl.subtract(excl), incl, input.currency());
+              }
+
+              public static void main(String[] args) {
+                  NormalizedPrice b2c = normalize(new PriceInput(new BigDecimal("110000"), true, new BigDecimal("0.10"), "VND"));
+                  NormalizedPrice b2b = normalize(new PriceInput(new BigDecimal("100000"), false, new BigDecimal("0.10"), "VND"));
+                  if (b2c.exclTax().compareTo(b2b.exclTax()) != 0) {
+                      throw new AssertionError("Doanh thu chưa thuế phải bằng nhau!");
+                  }
+                  System.out.println("PASS: B2C exclTax=" + b2c.exclTax() + ", B2B exclTax=" + b2b.exclTax());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy script SQL và chương trình kiểm chứng Java:
+             ```bash
+             psql -f price_vat_semantics.sql
+             javac TaxInclusivePriceNormalizer.java && java TaxInclusivePriceNormalizer
+             ```
+          2. Bổ sung `currency` (ISO 4217) vào cùng khóa kiểm tra trước khi `SUM()`, tuyệt đối chặn cộng trộn VND và USD nếu chưa quy đổi tỷ giá tham chiếu.
+          3. **Case biên tự thử:**
+             - Hóa đơn có nhiều mặt hàng với thuế suất khác nhau (`8%` vs `10%` vs `0%` miễn thuế): bắt buộc lưu `vat_rate` và `is_tax_inclusive` ở cấp dòng sản phẩm (`line_item`), không chỉ gắn ở cấp đơn.
+             - Làm tròn chênh lệch 1 đồng khi cộng tổng VAT trên nhiều dòng so với VAT tính trên tổng hóa đơn.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một API hồ sơ khách hàng trả addressLine2 bằng null hoặc chuỗi rỗng tùy hệ thống nguồn, còn frontend coi null là không có địa chỉ phụ và chuỗi rỗng là người dùng chưa nhập; nhóm cần xác định quy ước giá trị thiếu thống nhất."
+        resolve: "Thống nhất một quy ước giá trị thiếu (missingness convention) rõ ràng cho toàn bộ API và tầng lưu trữ, không phụ thuộc vào sự phân biệt ngầm mong manh giữa `null` và `\"\"` (vì nhiều CSDL, form HTML hoặc bộ tuần tự hóa tự động biến đổi qua lại giữa hai giá trị này). Chuẩn hóa mọi đầu vào từ các hệ thống nguồn về một dạng thống nhất cho trường văn bản tùy chọn (ví dụ cắt khoảng trắng và chuyển chuỗi rỗng về `null` nếu chỉ cần biểu thị 'không có giá trị'), hoặc nếu nghiệp vụ thực sự cần phân biệt 'chưa hỏi/chưa nhập' với 'khách xác nhận không có địa chỉ phụ', phải dùng một trường trạng thái tường minh (như `addressLine2Status: PROVIDED | NOT_APPLICABLE | UNKNOWN`) thay cho `null` vs `\"\"`."
+        knowledge: "Trong quản trị dữ liệu, giá trị thiếu đại diện cho nhiều trạng thái ngữ nghĩa khác nhau: không áp dụng (not applicable), chưa biết/chưa cung cấp (unknown/missing), hoặc giá trị bị che. Dựa vào khác biệt kỹ thuật giữa `null` và chuỗi rỗng `\"\"` để mã hóa hai trạng thái nghiệp vụ là thiết kế dễ gãy (fragile semantics) vì không bền vững qua các công nghệ lưu trữ và truyền tải khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Frontend quy ước ngầm: `addressLine2 === null` => "Khách xác nhận không có địa chỉ phụ", `addressLine2 === ""` => "Chưa nhập, cần hiện banner nhắc bổ sung".
+          - Hệ thống nguồn CRM lưu chuỗi rỗng `""` cho người chưa từng mở form; nhưng khi đi qua một DB (như Oracle coi `""` là `NULL`) hoặc bộ mapper JSON bỏ qua `""`, giá trị bị đổi thành `null` -> Frontend hiểu nhầm thành "Không có địa chỉ phụ" và tắt banner nhắc nhập liệu! Ngược lại, form HTML gửi `""` khi người dùng xóa trắng ô -> biến `null` thành `""`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java chuẩn hóa giá trị thiếu và tách trường trạng thái ngữ nghĩa tường minh (`MissingnessConventionValidator.java`):**
+
+          ```java
+          public class MissingnessConventionValidator {
+              public enum MissingnessStatus {
+                  PROVIDED,       // Đã cung cấp giá trị hợp lệ
+                  NOT_APPLICABLE, // Khách xác nhận không có địa chỉ phụ
+                  UNKNOWN         // Chưa hỏi / chưa thu thập
+              }
+
+              public record AddressLine2Field(String value, MissingnessStatus status) {}
+
+              // Bộ chuẩn hóa cổng tiếp nhận: không bao giờ dựa vào khác biệt mong manh giữa "" và null
+              public static AddressLine2Field normalizeFromLegacySource(String rawValue, Boolean explicitlyHasNoLine2) {
+                  String trimmed = (rawValue == null) ? null : rawValue.trim();
+                  boolean hasText = trimmed != null && !trimmed.isEmpty();
+
+                  if (hasText) {
+                      return new AddressLine2Field(trimmed, MissingnessStatus.PROVIDED);
+                  }
+                  // Khi không có văn bản, luôn chuẩn hóa value về null để tránh trộn "" và "   "
+                  if (Boolean.TRUE.equals(explicitlyHasNoLine2)) {
+                      return new AddressLine2Field(null, MissingnessStatus.NOT_APPLICABLE);
+                  }
+                  return new AddressLine2Field(null, MissingnessStatus.UNKNOWN);
+              }
+
+              public static void main(String[] args) {
+                  AddressLine2Field f1 = normalizeFromLegacySource("   ", false);
+                  AddressLine2Field f2 = normalizeFromLegacySource("", true);
+                  AddressLine2Field f3 = normalizeFromLegacySource("  Tầng 5, Tòa B  ", false);
+
+                  if (f1.value() != null || f1.status() != MissingnessStatus.UNKNOWN) {
+                      throw new AssertionError("Sai chuẩn hóa UNKNOWN: " + f1);
+                  }
+                  if (f2.value() != null || f2.status() != MissingnessStatus.NOT_APPLICABLE) {
+                      throw new AssertionError("Sai chuẩn hóa NOT_APPLICABLE: " + f2);
+                  }
+                  if (!"Tầng 5, Tòa B".equals(f3.value()) || f3.status() != MissingnessStatus.PROVIDED) {
+                      throw new AssertionError("Sai chuẩn hóa PROVIDED: " + f3);
+                  }
+                  System.out.println("PASS: f1=" + f1 + " | f2=" + f2 + " | f3=" + f3);
+              }
+          }
+          ```
+
+          **Đặc tả SQL kèm `CHECK` ràng buộc nhất quán giữa `value` và `status`:**
+
+          ```sql
+          CREATE TABLE customer_addresses (
+              customer_id VARCHAR(32) PRIMARY KEY,
+              address_line2 VARCHAR(200),
+              address_line2_status VARCHAR(20) NOT NULL
+                  CHECK (address_line2_status IN ('PROVIDED', 'NOT_APPLICABLE', 'UNKNOWN')),
+              CONSTRAINT chk_line2_missingness CHECK (
+                  (address_line2_status = 'PROVIDED' AND address_line2 IS NOT NULL AND LENGTH(TRIM(address_line2)) > 0)
+                  OR
+                  (address_line2_status <> 'PROVIDED' AND address_line2 IS NULL)
+              )
+          );
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng quy ước giá trị thiếu:
+             ```bash
+             javac MissingnessConventionValidator.java && java MissingnessConventionValidator
+             ```
+          2. Thử chèn vào bảng SQL một bản ghi có `address_line2 = ''` hoặc `address_line2_status = 'UNKNOWN'` kèm `address_line2 = 'abc'` để xác nhận constraint `chk_line2_missingness` chặn triệt để dữ liệu mâu thuẫn.
+          3. **Case biên tự thử:**
+             - Trường hợp API PATCH cập nhật từng phần: phân biệt "không gửi key trong JSON" (`undefined` = giữ nguyên) vs gửi `null` (xóa giá trị) bằng wrapper `JsonNullable<T>`.
+             - Dữ liệu bị che (redacted/masked vì quyền riêng tư) cũng là một loại missingness (`REDACTED`), không được gán là `null` hay `""`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        situation: "Một sản phẩm tài chính tính lãi suất ở mức 0.05 trong service định giá nhưng hệ thống báo cáo lại hiển thị 0.05% vì hiểu số đầu vào là phần trăm; nhóm cần xác định miền giá trị và cách biểu diễn tỷ lệ trong đặc tả dữ liệu."
+        resolve: "Chuẩn hóa quy ước biểu diễn tỷ lệ và đặt tên kèm hậu tố đơn vị tường minh trong đặc tả dữ liệu: ví dụ chọn lưu ở dạng tỷ lệ thập phân trong hệ thống lõi (`interestRateRatio = 0.05` tương ứng 5%, kèm ràng buộc miền hợp lệ `[0.0, 1.0]` hoặc quy ước rõ cho trường hợp > 100%) hoặc dạng phần trăm (`interestRatePercent = 5.0`), hoặc dùng điểm cơ bản nguyên (`interestRateBps = 500`) để tránh sai số dấu phẩy động. Tầng báo cáo phải đọc đúng trường theo quy ước để nhân 100 khi hiển thị ký hiệu `%`, đồng thời thêm quy tắc kiểm tra ngưỡng hợp lý (sanity check) trong pipeline nhằm phát hiện sớm lỗi lệch bậc 100 lần."
+        knowledge: "Các đại lượng tỷ lệ có nhiều quy ước biểu diễn số học khác nhau (tỷ lệ thập phân `0.05`, phần trăm `5.0%`, điểm cơ bản `500 bps`). Đặc tả miền giá trị (domain bounds) kết hợp quy ước đặt tên theo thang đo (scale-qualified naming) là nguyên tắc bắt buộc để tránh sai lệch bậc 100 lần giữa hệ thống tính toán và hệ thống hiển thị."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Service định giá xuất `{"productCode": "LOAN-12M", "interestRate": 0.05}` với ý nghĩa **5%/năm** (tỷ lệ thập phân `0.05`).
+          - Hệ thống báo cáo đọc `interestRate = 0.05`, hiểu là thang phần trăm nên hiển thị `"0.05%"` — nhỏ hơn thực tế **100 lần**!
+          - Ngược lại, nếu một service khác gửi `interestRate = 5.0` (ý nghĩa 5%) vào công thức tính lãi nhân trực tiếp `principal * interestRate`, khách hàng bị tính lãi suất **500%/năm**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. JSON Schema đặc tả rõ thang đo & miền giá trị (`interest-rate-contract.schema.json`):**
+
+          ```json
+          {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "required": ["productCode", "annualInterestRateBps", "annualInterestRateRatio"],
+            "properties": {
+              "productCode": { "type": "string" },
+              "annualInterestRateBps": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5000,
+                "description": "Điểm cơ bản (100 bps = 1%). VD: 500 = 5.00%"
+              },
+              "annualInterestRateRatio": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 0.5,
+                "description": "Tỷ lệ thập phân (0.05 = 5.00%)"
+              }
+            }
+          }
+          ```
+
+          **B. Chương trình Java kiểm chứng nhất quán giữa `bps`, `ratio`, `percent` và phát hiện lệch bậc 100x (`RateScaleSanityCheck.java`):**
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class RateScaleSanityCheck {
+              // Lưu chuẩn lõi bằng basis points (nguyên) để tránh sai số float: 500 bps = 5.00% = 0.0500 ratio
+              public static BigDecimal bpsToRatio(int bps) {
+                  return BigDecimal.valueOf(bps).divide(new BigDecimal("10000"), 6, RoundingMode.HALF_UP);
+              }
+
+              public static BigDecimal bpsToPercent(int bps) {
+                  return BigDecimal.valueOf(bps).divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP);
+              }
+
+              // Kiểm tra chéo hai trường cùng hợp đồng để phát hiện ngay lỗi lệch bậc 100 lần
+              public static void assertScaleConsistency(int bps, BigDecimal reportedRatio) {
+                  BigDecimal expectedRatio = bpsToRatio(bps);
+                  if (expectedRatio.compareTo(reportedRatio.setScale(6, RoundingMode.HALF_UP)) != 0) {
+                      throw new IllegalStateException(String.format(
+                          "Lệch thang đo tỷ lệ! bps=%d kỳ vọng ratio=%s nhưng nhận=%s",
+                          bps, expectedRatio, reportedRatio));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  int rateBps = 500; // 5%
+                  BigDecimal ratio = bpsToRatio(rateBps);     // 0.050000
+                  BigDecimal percent = bpsToPercent(rateBps); // 5.0000
+
+                  assertScaleConsistency(rateBps, ratio);
+                  System.out.println("PASS: 500 bps => ratio=" + ratio + ", display=" + percent.stripTrailingZeros().toPlainString() + "%");
+
+                  // Phản ví dụ: gửi nhầm 5.0 thay cho 0.05 (lệch 100x) bị chặn ngay
+                  try {
+                      assertScaleConsistency(rateBps, new BigDecimal("5.0"));
+                      throw new AssertionError("Đáng lẽ phải bắt được lỗi lệch 100x!");
+                  } catch (IllegalStateException expected) {
+                      System.out.println("PASS chặn lỗi lệch bậc 100x: " + expected.getMessage());
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng thang đo tỷ lệ:
+             ```bash
+             javac RateScaleSanityCheck.java && java RateScaleSanityCheck
+             ```
+          2. Áp dụng quy ước đặt tên bắt buộc hậu tố thang đo cho mọi trường tỷ lệ trong dự án: `_ratio` (`0.05`), `_percent` (`5.0`), hoặc `_bps` (`500`).
+          3. **Case biên tự thử:**
+             - Sản phẩm khuyến mãi lãi suất `0%` (`0 bps`): kiểm tra biên dưới `0` hợp lệ, không bị rule `exclusiveMinimum: 0` loại bỏ nhầm.
+             - So sánh sai số nhị phân của `0.05d` (`double`) khi cộng dồn hàng triệu giao dịch so với `int bps` hoặc `BigDecimal`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thuật ngữ, phạm vi định danh và ranh giới trạng thái liên dịch vụ"
+    cases:
+      - index: 0
+        situation: "Ứng dụng quản lý lớp học dùng từ course cho chương trình học dài hạn, còn hệ thống đánh giá dùng course cho một buổi đào tạo; nhóm cần thiết kế từ điển thuật ngữ để tránh ghép nhầm kết quả theo tên giống nhau."
+        resolve: "Xây dựng Từ điển thuật ngữ kinh doanh (Business Glossary) ghi rõ định nghĩa, cấp thực thể và hệ thống nguồn của từng khái niệm để loại bỏ nhập nhằng đồng âm: phân tách thành hai thuật ngữ chính thức riêng biệt là `Curriculum` / `LearningProgram` (chương trình học dài hạn gồm nhiều học phần) và `TrainingSession` / `ClassSession` (buổi đào tạo đơn lẻ). Tại tầng tích hợp dữ liệu (Anti-Corruption Layer / kho dữ liệu), ánh xạ trường `course` của từng hệ thống về đúng tên thực thể chuẩn tương ứng kèm định danh riêng (`programId` vs `sessionId`), cấm nối dữ liệu giữa hai hệ thống chỉ dựa vào tên trường `course` trùng nhau."
+        knowledge: "Hiện tượng đồng âm khác nghĩa (Homonym — một thuật ngữ dùng để chỉ hai khái niệm có bản chất và độ hạt khác nhau trong hai hệ thống) là nguồn gây lỗi phổ biến nhất khi tích hợp dữ liệu liên miền. Nguyên tắc quản trị ngữ nghĩa yêu cầu ánh xạ một-một giữa tên thuật ngữ chuẩn hóa và khái niệm nghiệp vụ duy nhất trong phạm vi sử dụng chung."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - Hệ thống LMS xuất `{"course": "JAVA-PRO-2026", "avgScore": ...}` (độ hạt: chương trình 12 tuần).
+          - Hệ thống Đánh giá giảng viên xuất `{"course": "SESSION-01", "rating": 4.8}` (độ hạt: 1 buổi học 2 giờ) hoặc dùng trùng mã số `"101"` cho buổi 101 và chương trình 101!
+          - Khi ETL chạy `JOIN lms ON lms.course = eval.course`, kết quả ghép nhầm điểm đánh giá một buổi lẻ vào điểm của cả chương trình dài hạn (hoặc trả về rỗng hoàn toàn dù dữ liệu có liên kết 1-nhiều).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Business Glossary chuẩn hóa tách từ đồng âm (`education-glossary.yaml`):**
+
+          ```yaml
+          glossary:
+            - term: LearningProgram
+              canonicalId: program_id
+              sourceAlias: "LMS.course"
+              granularity: "Chương trình đào tạo dài hạn gồm nhiều buổi học (1-N với TrainingSession)"
+            - term: TrainingSession
+              canonicalId: session_id
+              sourceAlias: "AssessmentSystem.course"
+              granularity: "Một buổi giảng dạy cụ thể thuộc một LearningProgram"
+          ```
+
+          **B. Script SQL Anti-Corruption Layer ánh xạ đúng quan hệ 1-N (`homonym_course_acl.sql`):**
+
+          ```sql
+          CREATE TABLE learning_programs (
+              program_id VARCHAR(32) PRIMARY KEY,
+              program_name VARCHAR(100) NOT NULL
+          );
+
+          CREATE TABLE training_sessions (
+              session_id VARCHAR(32) PRIMARY KEY,
+              program_id VARCHAR(32) NOT NULL REFERENCES learning_programs(program_id),
+              session_title VARCHAR(100) NOT NULL
+          );
+
+          CREATE TABLE session_evaluations (
+              eval_id VARCHAR(32) PRIMARY KEY,
+              session_id VARCHAR(32) NOT NULL REFERENCES training_sessions(session_id),
+              score NUMERIC(3,2) NOT NULL
+          );
+
+          INSERT INTO learning_programs VALUES ('101', 'Java Backend Masterclass');
+          INSERT INTO training_sessions VALUES
+              ('S-1', '101', 'Buổi 1: Concurrency'),
+              ('101', '101', 'Buổi 2: JVM Internals'); -- Cố tình có mã cục bộ '101' trùng tên với program_id '101'
+          INSERT INTO session_evaluations VALUES
+              ('E-1', 'S-1', 4.50),
+              ('E-2', '101', 4.90);
+
+          -- QUERY SAI: Join mù hai hệ thống chỉ vì trường nguồn cùng tên 'course' (trúng mã '101' và bỏ sót 'S-1')
+          SELECT p.program_id, e.score AS wrong_matched_score
+          FROM learning_programs p
+          JOIN session_evaluations e ON p.program_id = e.session_id; -- Chỉ ghép E-2, bỏ sót E-1 (SAI)
+
+          -- QUERY ĐÚNG: Đi qua bảng thực thể chuẩn training_sessions -> program_id
+          SELECT
+              p.program_id,
+              p.program_name,
+              COUNT(e.eval_id)         AS evaluated_session_count,
+              ROUND(AVG(e.score), 2)   AS program_avg_session_rating
+          FROM learning_programs p
+          JOIN training_sessions s ON s.program_id = p.program_id
+          JOIN session_evaluations e ON e.session_id = s.session_id
+          GROUP BY p.program_id, p.program_name; -- Trả về đủ 2 buổi, avg = 4.70 (ĐÚNG)
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `homonym_course_acl.sql` trên PostgreSQL để thấy phản ví dụ trùng mã `'101'` và kết quả tổng hợp đúng `avg = 4.70`.
+          2. Trên API/Event, đổi tên trường `course` ở payload ra ngoài thành `programId` (từ LMS) và `sessionId` (từ Hệ thống đánh giá).
+          3. **Case biên tự thử:**
+             - Một buổi đào tạo chung (`shared session`) thuộc nhiều chương trình: chuyển quan hệ sang bảng cầu `program_session_map` (N-N) để tránh nhân đôi điểm khi `SUM`/`COUNT`.
+             - Xử lý dữ liệu lịch sử cũ khi hệ thống đánh giá chưa lưu `program_id`: bổ sung bảng tra cứu mapping và gắn cờ chưa ánh xạ nếu thiếu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chuỗi siêu thị gọi người mua lần đầu là new customer nếu chưa từng mua tại cửa hàng hiện tại, trong khi CRM tính trên toàn chuỗi; đội marketing cần phân tích phạm vi định danh và cửa sổ thời gian của thuật ngữ."
+        resolve: "Đặc tả mọi thuật ngữ phân nhóm khách hàng kèm đủ ba tham số ngữ nghĩa: phạm vi định danh thực thể (khách hàng hợp nhất toàn chuỗi hay hồ sơ tại từng điểm bán), phạm vi quy chiếu không gian/kênh (tại một cửa hàng hay toàn chuỗi cả online và offline), và cửa sổ thời gian lịch sử (chưa từng mua trong toàn bộ lịch sử dữ liệu hay chưa mua trong N tháng gần nhất). Tách thành hai chỉ số độc lập trên báo cáo marketing như `storeNewCustomerCount` và `enterpriseNewCustomerCount`, đồng thời định rõ nguồn dữ liệu CRM toàn chuỗi làm chuẩn cho chiến dịch cấp doanh nghiệp."
+        knowledge: "Các nhãn phân loại phụ thuộc ngữ cảnh (như 'khách hàng mới', 'khách hàng quay lại') chỉ xác định được chân trị khi cố định ba trục: phạm vi định danh (identity scope), phạm vi không gian (organizational scope) và cửa sổ thời gian xét lịch sử (lookback window). Cùng một khách hàng có thể vừa là mới ở cấp chi nhánh nhưng là khách quen ở cấp toàn chuỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khách hàng `CUS-88` mua sắm thường xuyên tại **Siêu thị Quận 1** từ năm 2024. Ngày `2026-11-29`, người này ghé **Siêu thị Quận 7** lần đầu tiên:
+          - POS Quận 7 đếm đây là `new_customer = true` (phạm vi: 1 cửa hàng).
+          - CRM toàn chuỗi ghi nhận khách đã có 20 hóa đơn trước đó (phạm vi: toàn chuỗi).
+          - Nếu đội Marketing lấy cột `is_new_customer` từ từng POS cộng lại để phát voucher "Khách hàng mới toàn chuỗi", khách hàng cũ đi qua 5 chi nhánh mới sẽ nhận 5 lần ưu đãi tân thủ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL phân tách phạm vi định danh, phạm vi cửa hàng và cửa sổ thời gian (`new_customer_scope.sql`):**
+
+          ```sql
+          CREATE TABLE pos_receipts (
+              receipt_id VARCHAR(32) PRIMARY KEY,
+              canonical_customer_id VARCHAR(32) NOT NULL,
+              store_id VARCHAR(16) NOT NULL,
+              purchased_at DATE NOT NULL
+          );
+
+          INSERT INTO pos_receipts VALUES
+              ('R-1', 'CUS-88', 'STORE-Q1', '2024-05-10'),
+              ('R-2', 'CUS-88', 'STORE-Q1', '2026-10-01'),
+              ('R-3', 'CUS-88', 'STORE-Q7', '2026-11-29'), -- Lần đầu ở Q7, nhưng là khách quen toàn chuỗi
+              ('R-4', 'CUS-99', 'STORE-Q7', '2026-11-29'); -- Khách mới hoàn toàn trên toàn chuỗi
+
+          -- QUERY ĐÚNG: Tính rõ hai định nghĩa phạm vi khác nhau và cửa sổ lookback (toàn lịch sử vs 12 tháng)
+          WITH enriched AS (
+              SELECT
+                  receipt_id,
+                  canonical_customer_id,
+                  store_id,
+                  purchased_at,
+                  MIN(purchased_at) OVER (PARTITION BY canonical_customer_id, store_id) AS first_store_date,
+                  MIN(purchased_at) OVER (PARTITION BY canonical_customer_id)           AS first_enterprise_date,
+                  LAG(purchased_at) OVER (PARTITION BY canonical_customer_id ORDER BY purchased_at) AS prev_enterprise_date
+              FROM pos_receipts
+          )
+          SELECT
+              receipt_id,
+              canonical_customer_id,
+              store_id,
+              (purchased_at = first_store_date)      AS is_store_new_customer,
+              (purchased_at = first_enterprise_date) AS is_enterprise_lifetime_new_customer,
+              (prev_enterprise_date IS NULL OR purchased_at - prev_enterprise_date > 365) AS is_new_or_reactivated_12m
+          FROM enriched
+          WHERE purchased_at = '2026-11-29'
+          ORDER BY receipt_id;
+          -- R-3 (CUS-88): store_new=TRUE, enterprise_lifetime_new=FALSE
+          -- R-4 (CUS-99): store_new=TRUE, enterprise_lifetime_new=TRUE
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `new_customer_scope.sql` trên PostgreSQL để đối chiếu kết quả của `R-3` và `R-4`.
+          2. Đặc tả trong Business Glossary ba tham số bắt buộc của mọi chỉ số "New Customer": `identity_key`, `org_scope` (`STORE` vs `OMNICHANNEL_ENTERPRISE`), và `lookback_window` (`LIFETIME` vs `365D`).
+          3. **Case biên tự thử:**
+             - Hóa đơn mua vãng lai không quét thẻ thành viên (`canonical_customer_id IS NULL`): không được gộp thành 1 khách hàng chung hay tính là "new customer" thật, cần tách nhóm `ANONYMOUS_WALKIN`.
+             - Khách hàng đổi số điện thoại nhưng không hợp nhất hồ sơ CRM trước khi chạy window function.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống tồn kho tính availableQuantity là tồn thực tế trừ hàng đã giữ chỗ, nhưng hệ thống đặt hàng lại tính cả hàng đang trên đường về kho; nhóm cần đánh giá ý nghĩa của khả dụng khi dữ liệu được chia sẻ liên dịch vụ."
+        resolve: "Không dùng chung một tên trường `availableQuantity` cho hai công thức tồn kho mang mức độ cam kết khác nhau. Tách dữ liệu chia sẻ liên dịch vụ thành các trường nguyên tử và dẫn xuất minh bạch: `onHandQuantity` (tồn kho vật lý tại kho), `reservedQuantity` (hàng đã giữ chỗ cho đơn khác), `inboundInTransitQuantity` (hàng đang trên đường nhập về), từ đó định nghĩa rõ `immediatelyAvailableQty = onHand - reserved` (dùng cho giao ngay) và `projectedAvailableQty = onHand - reserved + inboundInTransit` (chỉ dùng cho kịch bản cho phép đặt trước/backorder có ngày giao dự kiến). Hệ thống đặt hàng phải kiểm tra chính sách bán trước của sản phẩm trước khi chọn trường phù hợp."
+        knowledge: "Khi chia sẻ các chỉ số dẫn xuất (derived metrics) giữa các dịch vụ, cần phân tách rõ dữ liệu thực tế đã xác nhận (committed physical stock) khỏi dữ liệu dự báo chưa chắc chắn (expected inbound flow). Gộp chung hai thành phần này dưới một khái niệm 'khả dụng' làm sai lệch cam kết giao hàng (ATP - Available to Promise) và tăng rủi ro bán quá tồn kho thực."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Kho hiện có `onHand = 2`, `reserved = 2`, và một lô hàng nhà cung cấp chưa cập bến `inboundInTransit = 10` (chưa kiểm định chất lượng):
+          - Dịch vụ Đặt hàng nhận `availableQuantity = 10` (gồm hàng đang trên đường) và cam kết "Giao hỏa tốc trong 2 giờ" cho 5 khách hàng mới -> khi xe tải nhập kho trễ 2 ngày, toàn bộ 5 đơn giao ngay bị trễ SLA và phải hủy đơn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Chương trình Java mô phỏng tách biệt ATP Giao ngay vs ATP Đặt trước (`InventoryAtpCalculator.java`):**
+
+          ```java
+          public class InventoryAtpCalculator {
+              public record StockSnapshot(
+                  String sku,
+                  int onHandQty,
+                  int reservedQty,
+                  int inboundInTransitQty,
+                  boolean allowBackorder
+              ) {
+                  public int immediatelyAvailableQty() {
+                      return Math.max(0, onHandQty - reservedQty);
+                  }
+
+                  public int projectedAvailableQty() {
+                      return Math.max(0, onHandQty - reservedQty) + inboundInTransitQty;
+                  }
+              }
+
+              public record FulfillmentPromise(boolean accepted, String fulfillmentMode) {}
+
+              public static FulfillmentPromise evaluateOrder(StockSnapshot stock, int requestedQty, boolean expressSameDay) {
+                  if (requestedQty <= 0) {
+                      throw new IllegalArgumentException("Số lượng đặt phải > 0");
+                  }
+                  if (requestedQty <= stock.immediatelyAvailableQty()) {
+                      return new FulfillmentPromise(true, "IMMEDIATE_SHIPMENT");
+                  }
+                  if (!expressSameDay && stock.allowBackorder() && requestedQty <= stock.projectedAvailableQty()) {
+                      return new FulfillmentPromise(true, "BACKORDER_WITH_ETA");
+                  }
+                  return new FulfillmentPromise(false, "OUT_OF_STOCK");
+              }
+
+              public static void main(String[] args) {
+                  StockSnapshot snap = new StockSnapshot("SKU-LAPTOP", 2, 2, 10, false);
+
+                  // Giao hỏa tốc trong ngày với hàng không cho phép backorder -> BẮT BUỘC từ chối
+                  FulfillmentPromise p1 = evaluateOrder(snap, 1, true);
+                  if (p1.accepted()) {
+                      throw new AssertionError("Không được nhận đơn giao ngay từ hàng inbound chưa nhập kho!");
+                  }
+
+                  // Sản phẩm cho phép đặt trước + giao thường -> dùng projectedAvailableQty
+                  StockSnapshot backorderSnap = new StockSnapshot("SKU-LAPTOP", 2, 2, 10, true);
+                  FulfillmentPromise p2 = evaluateOrder(backorderSnap, 3, false);
+                  if (!p2.accepted() || !"BACKORDER_WITH_ETA".equals(p2.fulfillmentMode())) {
+                      throw new AssertionError("Phải cho phép backorder với ETA rõ ràng!");
+                  }
+                  System.out.println("PASS: immediate=" + p1 + " | backorder=" + p2);
+              }
+          }
+          ```
+
+          **B. Script SQL công khai các thành phần nguyên tử trong View tích hợp:**
+
+          ```sql
+          CREATE VIEW v_inventory_atp AS
+          SELECT
+              sku,
+              on_hand_qty,
+              reserved_qty,
+              inbound_in_transit_qty,
+              GREATEST(0, on_hand_qty - reserved_qty) AS immediately_available_qty,
+              GREATEST(0, on_hand_qty - reserved_qty) + inbound_in_transit_qty AS projected_available_qty
+          FROM inventory_balances;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Biên dịch và chạy kiểm tra logic ATP:
+             ```bash
+             javac InventoryAtpCalculator.java && java InventoryAtpCalculator
+             ```
+          2. Cấm xuất trường tổng hợp `availableQuantity` thiếu hậu tố ngữ nghĩa trong sự kiện Kafka/API tồn kho; luôn truyền đủ các trường nguyên tử `onHandQty`, `reservedQty`, `inboundInTransitQty`.
+          3. **Case biên tự thử:**
+             - Trường hợp `reservedQty > onHandQty` (do quá bán trước đó): `immediatelyAvailableQty` phải kẹp sàn về `0`, không để âm gây sai lệch phép cộng/hiển thị.
+             - Hàng nhập kho đã tới bãi nhưng đang ở trạng thái `QUARANTINE` (chờ kiểm tra chất lượng) chưa bán được -> tách riêng `quarantinedQty` khỏi `onHandSellableQty`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service vận chuyển định nghĩa deliveredAt là thời điểm tài xế quét mã, trong khi hệ thống chăm sóc khách hàng dùng thời điểm người nhận xác nhận; nhóm cần xem xét hai mốc nghiệp vụ và tác động lên SLA giao hàng."
+        resolve: "Tách riêng hai mốc thời gian theo đúng tác nhân ghi nhận sự kiện: `driverDeliveredAt` (thời điểm tài xế quét mã hoàn tất giao tại điểm nhận kèm bằng chứng ảnh/tọa độ) và `customerConfirmedAt` (thời điểm khách hàng bấm xác nhận đã nhận hoặc hệ thống tự chốt sau thời hạn khiếu nại). Trong định nghĩa chỉ số SLA giao hàng, phải thống nhất chọn một mốc chuẩn chính thức (thường lấy `driverDeliveredAt` làm mốc hoàn thành vận chuyển thực địa nếu có bằng chứng hợp lệ, và trừ hoặc đánh dấu ngoại lệ khi khách mở khiếu nại chưa nhận hàng trước hạn xác nhận) để đội vận hành và đội CSKH dùng chung một thước đo."
+        knowledge: "Một sự kiện chuyển giao trách nhiệm giữa hai bên (vận chuyển và khách hàng) thường phát sinh hai mốc thời gian quan sát khác nhau từ hai nguồn thẩm quyền (authority). Đặc tả ngữ nghĩa sự kiện phải xác định rõ tác nhân ghi nhận, ý nghĩa pháp lý/SLA của từng mốc và quy tắc xử lý khoảng trễ hoặc mâu thuẫn giữa hai mốc đó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cam kết SLA giao hàng là `48 giờ` kể từ lúc lấy hàng (`2026-11-27 10:00:00Z`, hạn SLA `2026-11-29 10:00:00Z`):
+          - Tài xế giao hàng và chụp ảnh ký nhận lúc `2026-11-29 08:00:00Z` (**46 giờ — đạt SLA**).
+          - Khách hàng bận không mở app bấm "Đã nhận hàng", nên hệ thống tự chốt xác nhận sau 72 giờ vào `2026-12-02 08:00:00Z` (**118 giờ**).
+          - Service vận chuyển báo đạt SLA 98%, trong khi hệ thống CSKH dùng `customerConfirmedAt` lại báo trễ SLA tới 65%!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL tách hai mốc `driver_delivered_at` & `customer_confirmed_at` và tính SLA có xét khiếu nại (`delivery_sla_semantics.sql`):**
+
+          ```sql
+          CREATE TABLE shipment_milestones (
+              shipment_id VARCHAR(32) PRIMARY KEY,
+              picked_up_at TIMESTAMPTZ NOT NULL,
+              sla_hours INT NOT NULL DEFAULT 48,
+              driver_delivered_at TIMESTAMPTZ,      -- Nguồn: App tài xế + bằng chứng giao nhận (POD)
+              has_valid_pod BOOLEAN NOT NULL DEFAULT FALSE,
+              customer_confirmed_at TIMESTAMPTZ,    -- Nguồn: Khách xác nhận hoặc auto-confirm sau 72h
+              non_delivery_dispute BOOLEAN NOT NULL DEFAULT FALSE
+          );
+
+          INSERT INTO shipment_milestones VALUES
+              ('SHP-1', '2026-11-27 10:00:00+00', 48, '2026-11-29 08:00:00+00', TRUE,  '2026-12-02 08:00:00+00', FALSE),
+              ('SHP-2', '2026-11-27 10:00:00+00', 48, '2026-11-29 08:00:00+00', TRUE,  NULL,                     TRUE); -- Tài xế quét nhưng khách khiếu nại chưa nhận
+
+          -- QUERY ĐÚNG: Chuẩn hóa thước đo SLA dùng chung giữa Vận hành và CSKH
+          SELECT
+              shipment_id,
+              driver_delivered_at,
+              customer_confirmed_at,
+              non_delivery_dispute,
+              CASE
+                  WHEN non_delivery_dispute = TRUE THEN 'DISPUTED_HOLD'
+                  WHEN driver_delivered_at IS NOT NULL AND has_valid_pod
+                       AND driver_delivered_at <= picked_up_at + (sla_hours || ' hours')::INTERVAL
+                  THEN 'SLA_MET'
+                  ELSE 'SLA_BREACHED'
+              END AS canonical_sla_outcome
+          FROM shipment_milestones
+          ORDER BY shipment_id;
+          -- SHP-1 -> SLA_MET | SHP-2 -> DISPUTED_HOLD
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `delivery_sla_semantics.sql` trên PostgreSQL để kiểm chứng hai trường hợp `SHP-1` (không bị tính sai trễ SLA do khách chậm bấm xác nhận) và `SHP-2` (bị giữ trạng thái ngoại lệ khi có khiếu nại chưa nhận hàng).
+          2. Lưu tách biệt cả hai trường thời gian trong Data Warehouse và ghi chú rõ trong tài liệu đối tác: `driverDeliveredAt` phục vụ **SLA vận chuyển**, `customerConfirmedAt` phục vụ **mốc giải ngân tiền cho nhà bán (escrow release)**.
+          3. **Case biên tự thử:**
+             - Khách bấm khiếu nại và điều tra xác nhận tài xế giao sai địa chỉ, sau đó giao lại thành công ở lần 2 (`re_delivered_at`): SLA phải tính theo lần giao thực sự thành công cuối cùng, không lấy mốc quét sai đầu tiên.
+             - Giao hàng vào tủ khóa tự động (smart locker): cần thêm mốc `depositedInLockerAt` tách biệt khỏi `customerPickedFromLockerAt`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong dữ liệu đơn hàng, trạng thái CANCELED có thể chỉ đơn bị khách hủy hoặc bao gồm đơn bị hệ thống tự hủy vì hết hàng; đội phân tích cần xác định cách phân biệt nguyên nhân khi xây chỉ số hủy đơn."
+        resolve: "Giữ trạng thái vòng đời tổng quát `CANCELED` cho luồng điều phối đơn hàng nhưng bổ sung bắt buộc hai thuộc tính ngữ nghĩa đi kèm mọi sự kiện hủy: `cancelReasonCode` (ví dụ `CUSTOMER_CHANGED_MIND`, `OUT_OF_STOCK`, `PAYMENT_FAILED`, `CARRIER_LOST`) và `canceledBy` (`CUSTOMER`, `SYSTEM`, `SELLER`, `OPERATIONS`). Khi xây dựng báo cáo phân tích hủy đơn, tách thành các chỉ số riêng biệt theo nguyên nhân và chủ thể (như `customerCancelRate` để đo nhu cầu/trải nghiệm mua hàng vs `fulfillmentCancelRate` do hết hàng để đo hiệu quả vận hành kho), tuyệt đối không gộp chung thành một tỷ lệ hủy đơn duy nhất."
+        knowledge: "Trạng thái kết thúc của máy trạng thái (như `CANCELED`) chỉ cho biết kết cục vòng đời chứ không truyền tải nguyên nhân gốc (root cause) hay chủ thể gây ra chuyển đổi. Việc tách bạch trạng thái (state) với mã lý do (reason code) và tác nhân (actor) là mẫu thiết kế ngữ nghĩa chuẩn giúp các chỉ số phân tích không trộn lẫn lỗi vận hành nội bộ với hành vi tự nguyện của khách hàng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tháng 11 có 1,000 đơn hàng, trong đó 120 đơn có `status = 'CANCELED'` (20 đơn do khách đổi ý, 100 đơn do hệ thống tự hủy vì đồng bộ tồn kho trễ dẫn đến hết hàng):
+          - Báo cáo chỉ đọc `status = 'CANCELED'` gộp tất cả thành "Tỷ lệ khách hủy đơn 12%" -> đội Product tối ưu sai chỗ (sửa nút hủy trên UI) thay vì xử lý lỗi tồn kho của đội Kho/Nền tảng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL bắt buộc phân tách `cancel_reason_code` & `canceled_by` khi phân tích hủy đơn (`cancel_reason_semantics.sql`):**
+
+          ```sql
+          CREATE TABLE order_lifecycle (
+              order_id VARCHAR(32) PRIMARY KEY,
+              order_status VARCHAR(20) NOT NULL CHECK (order_status IN ('PLACED', 'COMPLETED', 'CANCELED')),
+              canceled_by VARCHAR(20),
+              cancel_reason_code VARCHAR(32),
+              CONSTRAINT chk_cancel_metadata CHECK (
+                  (order_status <> 'CANCELED' AND canceled_by IS NULL AND cancel_reason_code IS NULL)
+                  OR
+                  (order_status = 'CANCELED'
+                   AND canceled_by IN ('CUSTOMER', 'SYSTEM', 'SELLER', 'OPERATIONS')
+                   AND cancel_reason_code IN ('CUSTOMER_CHANGED_MIND', 'OUT_OF_STOCK', 'PAYMENT_EXPIRED', 'CARRIER_LOST'))
+              )
+          );
+
+          INSERT INTO order_lifecycle VALUES
+              ('O1', 'COMPLETED', NULL, NULL),
+              ('O2', 'COMPLETED', NULL, NULL),
+              ('O3', 'CANCELED', 'CUSTOMER', 'CUSTOMER_CHANGED_MIND'),
+              ('O4', 'CANCELED', 'SYSTEM',   'OUT_OF_STOCK'),
+              ('O5', 'CANCELED', 'SYSTEM',   'OUT_OF_STOCK');
+
+          -- QUERY ĐÚNG: Tách tỷ lệ hủy theo trách nhiệm nghiệp vụ thay vì gộp chung
+          SELECT
+              COUNT(*) AS total_orders,
+              ROUND(100.0 * COUNT(*) FILTER (WHERE order_status = 'CANCELED' AND canceled_by = 'CUSTOMER') / COUNT(*), 2)
+                  AS customer_voluntary_cancel_pct, -- 20.00%
+              ROUND(100.0 * COUNT(*) FILTER (WHERE cancel_reason_code = 'OUT_OF_STOCK') / COUNT(*), 2)
+                  AS fulfillment_oos_cancel_pct       -- 40.00%
+          FROM order_lifecycle;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `cancel_reason_semantics.sql` trên PostgreSQL và thử chèn một đơn `'CANCELED'` thiếu `cancel_reason_code` để kiểm chứng constraint `chk_cancel_metadata` chặn triệt để dữ liệu thiếu ngữ nghĩa nguyên nhân.
+          2. Quy định trong từ điển sự kiện (`OrderCanceledEvent`): `canceledBy` và `cancelReasonCode` là **required enum**, không chấp nhận chuỗi tự do (`free text`) dễ sinh lỗi chính tả làm vỡ dashboard.
+          3. **Case biên tự thử:**
+             - Khách bấm hủy đơn nhưng nguyên nhân thực chất là do kho giao trễ quá 5 ngày (`CUSTOMER` hủy vì lỗi vận hành `DELIVERY_DELAYED`): cần giữ nguyên `canceledBy = CUSTOMER` nhưng gán `cancelReasonCode = DELIVERY_DELAYED` để phân bổ đúng trách nhiệm cho KPI vận hành.
+             - Đơn chưa thanh toán xong rồi hết hạn (`PAYMENT_EXPIRED`): thường loại khỏi mẫu số "tỷ lệ hủy đơn vận hành" khi tính hiệu quả giao vận.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Dữ liệu từ hai chi nhánh ngân hàng có trường branchCode cùng kiểu string, nhưng mã 001 được tái sử dụng ở hai quốc gia khác nhau; nhóm cần làm rõ phạm vi duy nhất và cách định danh chi nhánh ở mức toàn tổ chức."
+        resolve: "Làm rõ trong từ điển dữ liệu rằng `branchCode` chỉ là mã định danh cục bộ trong phạm vi một quốc gia (locally unique), không có tính duy nhất toàn tổ chức. Để định danh chi nhánh ở mức toàn cầu khi hợp nhất dữ liệu liên quốc gia, sử dụng khóa kết hợp `(countryCode, branchCode)` theo chuẩn quốc gia ISO 3166-1 alpha-2, hoặc tạo một mã định danh chuẩn hóa toàn tổ chức (ví dụ `globalBranchId` dạng surrogate UUID hoặc mã ghép chuẩn `VN-001`, `SG-001`) làm khóa chính trong kho dữ liệu chung, đồng thời giữ `localBranchCode` cho hiển thị giao dịch tại từng nước."
+        knowledge: "Mọi mã định danh nghiệp vụ đều tồn tại trong một **phạm vi duy nhất** (Uniqueness Scope / Namespace) xác định. Giả định nhầm mã cục bộ cấp quốc gia/hệ thống có tính duy nhất toàn cầu sẽ gây xung đột thực thể (entity collision) khi hợp nhất dữ liệu đa vùng, làm gộp nhầm giao dịch của hai chi nhánh hoàn toàn khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Chi nhánh Hà Nội dùng `branchCode = "001"` (`countryCode = "VN"`), chi nhánh Marina Bay dùng `branchCode = "001"` (`countryCode = "SG"`):
+          - Kho dữ liệu hợp nhất định nghĩa `branch_code VARCHAR(10) PRIMARY KEY` -> khi nạp dữ liệu Singapore, hoặc báo lỗi trùng khóa `duplicate key value`, hoặc thực hiện `UPSERT` **ghi đè tên/địa chỉ của Hà Nội thành Singapore** và cộng chung doanh số hai chi nhánh khác quốc gia vào cùng một mã `"001"`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL phân tách khóa cục bộ (`local_branch_code`) và khóa duy nhất toàn tổ chức (`global_branch_id`) (`global_branch_identity.sql`):**
+
+          ```sql
+          -- Mô hình ĐÚNG: Bắt buộc kèm namespace country_code (ISO 3166-1 alpha-2)
+          CREATE TABLE global_branches (
+              global_branch_id VARCHAR(16) PRIMARY KEY, -- Định danh duy nhất toàn tổ chức: VN-001, SG-001
+              country_code CHAR(2) NOT NULL,
+              local_branch_code VARCHAR(10) NOT NULL,
+              branch_name VARCHAR(100) NOT NULL,
+              CONSTRAINT uq_country_local_branch UNIQUE (country_code, local_branch_code)
+          );
+
+          CREATE TABLE branch_transactions (
+              tx_id VARCHAR(32) PRIMARY KEY,
+              global_branch_id VARCHAR(16) NOT NULL REFERENCES global_branches(global_branch_id),
+              amount_usd NUMERIC(18,2) NOT NULL
+          );
+
+          INSERT INTO global_branches VALUES
+              ('VN-001', 'VN', '001', 'Hanoi Main Branch'),
+              ('SG-001', 'SG', '001', 'Singapore Marina Branch');
+
+          INSERT INTO branch_transactions VALUES
+              ('T-1', 'VN-001', 12000.00),
+              ('T-2', 'SG-001', 45000.00);
+
+          -- Tổng hợp chính xác không bị gộp nhầm giao dịch hai nước
+          SELECT
+              b.global_branch_id,
+              b.country_code,
+              b.local_branch_code,
+              b.branch_name,
+              SUM(t.amount_usd) AS total_usd
+          FROM global_branches b
+          JOIN branch_transactions t ON t.global_branch_id = b.global_branch_id
+          GROUP BY b.global_branch_id, b.country_code, b.local_branch_code, b.branch_name
+          ORDER BY b.global_branch_id;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `global_branch_identity.sql` trên PostgreSQL; thử chèn thêm một bản ghi thứ hai có `('VN', '001')` để xác nhận ràng buộc `uq_country_local_branch` chặn xung đột trong cùng một quốc gia trong khi vẫn cho phép `('SG', '001')`.
+          2. Quy định trong từ điển dữ liệu mọi trường định danh đều phải khai báo trường `uniquenessScope` (ví dụ: `GLOBAL`, `PER_COUNTRY`, `PER_TENANT`).
+          3. **Case biên tự thử:**
+             - Hai ngân hàng sáp nhập có cùng `country_code = 'VN'` và cùng `local_branch_code = '001'`: khi đó scope phải nâng lên `(legal_entity_code, country_code, local_branch_code)` hoặc dùng surrogate `UUID` làm `global_branch_id` bất biến.
+             - Cẩn thận kiểu dữ liệu số nguyên: mã `"001"` lưu dạng `INT` sẽ mất số `0` đầu thành `1` khi đồng bộ -> bắt buộc kiểu `VARCHAR` cho mã định danh.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một dịch vụ hiển thị số dư tài khoản được gọi là balance ở cả ứng dụng và sổ cái, nhưng một bên gồm giao dịch chờ xử lý còn bên kia chỉ gồm giao dịch đã ghi sổ; nhóm cần đặc tả ý nghĩa trước khi giải thích sai lệch."
+        resolve: "Đặc tả rõ hai khái niệm số dư riêng biệt thay vì gọi chung là `balance`: đặt tên `availableBalance` (số dư khả dụng tức thời, đã trừ các khoản tạm giữ và giao dịch chờ xử lý — dùng để hiển thị cho người dùng biết số tiền có thể chi tiêu ngay và kiểm tra hạn mức) và `ledgerBalance` / `postedBalance` (số dư sổ cái, chỉ tổng hợp các bút toán đã hạch toán ghi sổ hoàn tất — dùng cho đối soát kế toán và sao kê cuối kỳ). Trên giao diện ứng dụng và tài liệu giải thích sai lệch cho người dùng/vận hành, hiển thị rõ mối quan hệ `availableBalance = ledgerBalance - pendingHoldAmount`."
+        knowledge: "Trong nghiệp vụ tài chính, giá trị số dư phụ thuộc vào ranh giới trạng thái giao dịch được đưa vào phép tính (đã ghi sổ chính thức vs tạm giữ/chờ xử lý). Phân tách ngữ nghĩa giữa góc nhìn khả dụng thời gian thực (authorization view) và góc nhìn sổ cái kế toán (accounting truth view) giúp giải thích minh bạch các chênh lệch tạm thời hợp lệ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Tài khoản có số dư đầu kỳ `1,000,000 VND`. Khách vừa đặt phòng khách sạn bị **tạm giữ (hold)** `300,000 VND` chưa quyết toán:
+          - App mobile hiển thị `balance = 700,000` (số tiền được phép tiêu tiếp).
+          - Sổ cái kế toán hiển thị `balance = 1,000,000` (bút toán chưa ghi sổ).
+          - Khách gọi tổng đài khiếu nại "bị mất 300k", còn đội vận hành tưởng hệ thống đồng bộ bị lệch dữ liệu vì cả hai màn hình đều dán nhãn `balance`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Script SQL tách rạch ròi `ledger_balance`, `pending_hold_amount`, `available_balance` (`dual_balance_semantics.sql`):**
+
+          ```sql
+          CREATE TABLE ledger_entries (
+              entry_id VARCHAR(32) PRIMARY KEY,
+              account_id VARCHAR(32) NOT NULL,
+              signed_amount NUMERIC(18,2) NOT NULL,
+              entry_status VARCHAR(16) NOT NULL CHECK (entry_status IN ('POSTED', 'REVERSED'))
+          );
+
+          CREATE TABLE authorization_holds (
+              hold_id VARCHAR(32) PRIMARY KEY,
+              account_id VARCHAR(32) NOT NULL,
+              hold_amount NUMERIC(18,2) NOT NULL CHECK (hold_amount > 0),
+              hold_status VARCHAR(16) NOT NULL CHECK (hold_status IN ('ACTIVE_HOLD', 'RELEASED', 'CAPTURED'))
+          );
+
+          INSERT INTO ledger_entries VALUES ('E-1', 'ACC-10', 1000000.00, 'POSTED');
+          INSERT INTO authorization_holds VALUES ('H-1', 'ACC-10', 300000.00, 'ACTIVE_HOLD');
+
+          CREATE OR REPLACE VIEW v_account_balances AS
+          SELECT
+              l.account_id,
+              COALESCE(SUM(l.signed_amount) FILTER (WHERE l.entry_status = 'POSTED'), 0.00) AS ledger_balance,
+              COALESCE(h.active_holds, 0.00) AS pending_hold_amount,
+              COALESCE(SUM(l.signed_amount) FILTER (WHERE l.entry_status = 'POSTED'), 0.00)
+                  - COALESCE(h.active_holds, 0.00) AS available_balance
+          FROM ledger_entries l
+          LEFT JOIN (
+              SELECT account_id, SUM(hold_amount) AS active_holds
+              FROM authorization_holds
+              WHERE hold_status = 'ACTIVE_HOLD'
+              GROUP BY account_id
+          ) h ON h.account_id = l.account_id
+          GROUP BY l.account_id, h.active_holds;
+
+          SELECT * FROM v_account_balances;
+          -- ledger_balance = 1,000,000.00 | pending_hold_amount = 300,000.00 | available_balance = 700,000.00
+          ```
+
+          **B. Chương trình Java kiểm chứng bất biến cầu nối giữa hai số dư (`DualBalanceReconciliation.java`):**
+
+          ```java
+          import java.math.BigDecimal;
+
+          public class DualBalanceReconciliation {
+              public record AccountBalanceView(
+                  String accountId,
+                  BigDecimal ledgerBalance,
+                  BigDecimal pendingHoldAmount,
+                  BigDecimal availableBalance
+              ) {
+                  public void assertAccountingInvariant() {
+                      BigDecimal expected = ledgerBalance.subtract(pendingHoldAmount);
+                      if (expected.compareTo(availableBalance) != 0) {
+                          throw new AssertionError(String.format(
+                              "Mất cân bằng số dư cho %s: ledger(%s) - hold(%s) != available(%s)",
+                              accountId, ledgerBalance, pendingHoldAmount, availableBalance));
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AccountBalanceView view = new AccountBalanceView(
+                      "ACC-10",
+                      new BigDecimal("1000000.00"),
+                      new BigDecimal("300000.00"),
+                      new BigDecimal("700000.00")
+                  );
+                  view.assertAccountingInvariant();
+                  System.out.println("PASS: Bridge invariant ledger - hold = available: " + view);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy script SQL và kiểm tra bất biến bằng Java:
+             ```bash
+             psql -f dual_balance_semantics.sql
+             javac DualBalanceReconciliation.java && java DualBalanceReconciliation
+             ```
+          2. Cập nhật API response trả về đầy đủ bộ ba `{ ledgerBalance, pendingHoldAmount, availableBalance, currency }` thay cho một trường `balance` đơn độc.
+          3. **Case biên tự thử:**
+             - Giao dịch tiền đang chờ vào (`pending_credit` như séc/chuyển khoản liên ngân hàng chờ clear): có thể khiến `ledgerBalance` chưa tăng, nhưng `pendingCreditAmount` cũng tách riêng khỏi `availableBalance` cho tới khi hạch toán xong.
+             - Khi khoản hold `H-1` chuyển thành `CAPTURED`: đồng thời phát sinh bút toán `POSTED -300,000` ở `ledger_entries` và đổi trạng thái `H-1` sang `CAPTURED` trong cùng transaction để `availableBalance` giữ nguyên `700,000` không bị trừ hai lần!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Bối cảnh đo lường, cấp thực thể và đặc tả chỉ số"
+    cases:
+      - index: 0
+        situation: "Trong hệ thống y tế, một trường result chứa giá trị 5.6 nhưng không rõ đó là glucose lúc đói hay sau ăn; đội tích hợp cần đánh giá tác động của bối cảnh phép đo tới khả năng diễn giải kết quả lâm sàng."
+        resolve: "Không cho phép lưu hoặc trao đổi giá trị đo lường lâm sàng đơn lẻ `result: 5.6` thiếu ngữ cảnh. Thiết kế cấu trúc bản ghi xét nghiệm theo chuẩn trao đổi dữ liệu y tế (như HL7 FHIR Observation) yêu cầu bắt buộc đi kèm: mã xét nghiệm chuẩn hóa (LOINC phân biệt rõ glucose huyết tương lúc đói hay sau ăn/ngẫu nhiên), đơn vị đo (`mmol/L` hay `mg/dL`), trạng thái lâm sàng lúc lấy mẫu (`fastingState: FASTING | POSTPRANDIAL_2H | RANDOM`), thời điểm lấy mẫu và ngưỡng tham chiếu bình thường tương ứng (`referenceRange`). Nếu bản ghi nguồn thiếu thông tin bối cảnh nhịn ăn, bộ tích hợp phải gắn cờ thiếu ngữ cảnh để ngăn hệ thống cảnh báo chẩn đoán sai."
+        knowledge: "Một kết quả đo lường khoa học hay lâm sàng chỉ có thể diễn giải chính xác khi gắn với **bối cảnh phép đo** (measurement context: điều kiện sinh lý trước đo, phương pháp phân tích, đơn vị và dải tham chiếu tương ứng). Cùng một con số `5.6 mmol/L` có ý nghĩa lâm sàng khác hẳn giữa trạng thái lúc đói và sau ăn; tách rời con số khỏi siêu dữ liệu bối cảnh làm vô hiệu hóa giá trị chẩn đoán."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Xét kết quả `result = 5.6` (đơn vị `mmol/L`):
+          - Nếu là **đường huyết lúc đói (Fasting Glucose, LOINC `1558-6`)**: mức `5.6 mmol/L` chạm ngưỡng **tiền tiểu đường (Impaired Fasting Glucose, 5.6–6.9 mmol/L)**.
+          - Nếu là **đường huyết 2 giờ sau ăn (2h Postprandial, LOINC `1521-4`)**: mức `5.6 mmol/L` là **hoàn toàn bình thường (< 7.8 mmol/L)**.
+          - Thiếu siêu dữ liệu bối cảnh phép đo khiến hệ thống cảnh báo lâm sàng hoặc gán nhãn nguy cơ sai hoàn toàn cho bệnh nhân!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bản ghi chuẩn hóa theo mô hình HL7 FHIR Observation (`glucose-observation.json`):**
+
+          ```json
+          {
+            "resourceType": "Observation",
+            "status": "final",
+            "code": {
+              "coding": [
+                { "system": "http://loinc.org", "code": "1558-6", "display": "Fasting glucose [Moles/volume] in Serum or Plasma" }
+              ]
+            },
+            "fastingState": "FASTING",
+            "valueQuantity": { "value": 5.6, "unit": "mmol/L", "system": "http://unitsofmeasure.org" },
+            "referenceRange": [{ "low": { "value": 3.9, "unit": "mmol/L" }, "high": { "value": 5.5, "unit": "mmol/L" } }]
+          }
+          ```
+
+          **B. Bộ kiểm chứng ngữ nghĩa phép đo lâm sàng bằng Java (`ClinicalObservationValidator.java`):**
+
+          ```java
+          public class ClinicalObservationValidator {
+              public enum FastingState { FASTING, POSTPRANDIAL_2H, RANDOM, UNKNOWN }
+
+              public record GlucoseObservation(String loincCode, double valueMmolPerL, FastingState fastingState) {}
+
+              public static String interpretClinicalRisk(GlucoseObservation obs) {
+                  if (obs.fastingState() == null || obs.fastingState() == FastingState.UNKNOWN) {
+                      return "FLAG_MISSING_CONTEXT_DO_NOT_AUTO_DIAGNOSE";
+                  }
+                  if ("1558-6".equals(obs.loincCode()) && obs.fastingState() == FastingState.FASTING) {
+                      return obs.valueMmolPerL() >= 5.6 ? "PREDIABETES_OR_ABOVE" : "NORMAL_FASTING";
+                  }
+                  if ("1521-4".equals(obs.loincCode()) && obs.fastingState() == FastingState.POSTPRANDIAL_2H) {
+                      return obs.valueMmolPerL() >= 7.8 ? "ABNORMAL_POSTPRANDIAL" : "NORMAL_POSTPRANDIAL";
+                  }
+                  throw new IllegalArgumentException("Không khớp mã LOINC và trạng thái nhịn ăn: " + obs);
+              }
+
+              public static void main(String[] args) {
+                  String fasting = interpretClinicalRisk(new GlucoseObservation("1558-6", 5.6, FastingState.FASTING));
+                  String postMeal = interpretClinicalRisk(new GlucoseObservation("1521-4", 5.6, FastingState.POSTPRANDIAL_2H));
+                  String missing = interpretClinicalRisk(new GlucoseObservation("2339-0", 5.6, FastingState.UNKNOWN));
+
+                  if (!"PREDIABETES_OR_ABOVE".equals(fasting)
+                      || !"NORMAL_POSTPRANDIAL".equals(postMeal)
+                      || !"FLAG_MISSING_CONTEXT_DO_NOT_AUTO_DIAGNOSE".equals(missing)) {
+                      throw new AssertionError("Sai diễn giải ngữ cảnh lâm sàng!");
+                  }
+                  System.out.println("PASS: 5.6 mmol/L -> FASTING=" + fasting
+                      + " | POSTPRANDIAL=" + postMeal + " | UNKNOWN=" + missing);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng diễn giải theo bối cảnh phép đo:
+             ```bash
+             javac ClinicalObservationValidator.java && java ClinicalObservationValidator
+             ```
+          2. Bắt buộc kiểm tra đối chiếu mã LOINC + đơn vị UCUM + `fastingState` ngay ở cổng tiếp nhận FHIR/HL7 trước khi lưu vào bảng kết quả xét nghiệm dùng cho AI/CDSS.
+          3. **Case biên tự thử:**
+             - Dữ liệu từ phòng lab khác gửi `100.8 mg/dL` thay vì `5.6 mmol/L`: bắt buộc lưu kèm đơn vị chuẩn UCUM và quy đổi theo hệ số chuẩn (`1 mmol/L glucose = 18.0182 mg/dL`) trước khi áp dụng ngưỡng tham chiếu.
+             - Gửi mã LOINC fasting (`1558-6`) nhưng trạng thái bệnh nhân ghi `POSTPRANDIAL_2H`: phải báo lỗi mâu thuẫn ngữ nghĩa (`IllegalArgumentException`) thay vì im lặng chấp nhận.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sàn thương mại điện tử lưu mã sản phẩm theo SKU nhưng đối tác tích hợp dùng SKU để chỉ biến thể màu và cỡ, trong khi hệ thống gốc dùng cho mẫu sản phẩm chung; nhóm cần xác định cấp thực thể khi ghép tồn kho."
+        resolve: "Chuẩn hóa mô hình phân cấp thực thể sản phẩm thành hai tầng tách biệt: `ProductModel` / `SPU` (mẫu sản phẩm chung ở tầng cha, mang thông tin mô tả và thương hiệu) và `Variant` / `SKU` (biến thể cụ thể theo màu sắc, kích cỡ, là đơn vị quản lý tồn kho và giá bán thực tế). Khi đối tác gửi tồn kho theo biến thể còn hệ thống gốc đang đặt mã `SKU` ở cấp mẫu chung, tuyệt đối không ghép trực tiếp hai trường cùng tên `SKU` vì sẽ gây cộng dồn hoặc ghi đè sai giữa các kích cỡ/màu sắc. Hệ thống gốc phải bổ sung định danh cấp biến thể (`variantSku`) kèm bảng ánh xạ 1-nhiều (`spu -> skus`) trước khi đồng bộ tồn kho liên kết."
+        knowledge: "Sự lệch **độ hạt thực thể** (Entity Granularity Mismatch — một hệ thống định danh ở cấp khái niệm cha, hệ thống kia định danh ở cấp biến thể con) là rào cản cấu trúc không thể giải quyết bằng ánh xạ tên trường. Dữ liệu định lượng như tồn kho chỉ có thể đối chiếu và cộng trừ hợp lệ khi cả hai hệ thống quy chiếu về đúng cùng một cấp thực thể vật lý."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mẫu áo `TSHIRT-01` có 2 biến thể ở kho đối tác: `TSHIRT-01-RED-M` (tồn `10`) và `TSHIRT-01-BLK-L` (tồn `0`):
+          - Hệ thống gốc đang gọi `TSHIRT-01` là `sku` (thực chất là **SPU — mẫu sản phẩm cha**).
+          - Khi đồng bộ tồn kho từ đối tác mà cắt tiền tố hoặc ghép theo trường `sku`: biến thể `BLK-L` ghi đè thành `0` hoặc `10` cho cả mẫu áo -> khách hàng đặt mua áo Đen cỡ L (đã hết hàng) dù tồn kho hệ thống vẫn báo còn `10`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL phân tách tầng `spu_code` (mẫu cha) và `variant_sku` (biến thể tồn kho vật lý) (`spu_sku_granularity.sql`):**
+
+          ```sql
+          CREATE TABLE product_models (
+              spu_code VARCHAR(32) PRIMARY KEY,
+              product_name VARCHAR(120) NOT NULL
+          );
+
+          CREATE TABLE product_variants (
+              variant_sku VARCHAR(48) PRIMARY KEY,
+              spu_code VARCHAR(32) NOT NULL REFERENCES product_models(spu_code),
+              color VARCHAR(24) NOT NULL,
+              size VARCHAR(16) NOT NULL,
+              stock_qty INT NOT NULL CHECK (stock_qty >= 0)
+          );
+
+          INSERT INTO product_models VALUES ('TSHIRT-01', 'Áo thun Cotton Basic');
+          INSERT INTO product_variants VALUES
+              ('TSHIRT-01-RED-M', 'TSHIRT-01', 'RED', 'M', 10),
+              ('TSHIRT-01-BLK-L', 'TSHIRT-01', 'BLACK', 'L', 0);
+
+          -- Đồng bộ tồn kho đúng cấp thực thể biến thể (variant_sku)
+          SELECT
+              v.variant_sku,
+              v.spu_code,
+              v.color,
+              v.size,
+              v.stock_qty AS sellable_variant_stock
+          FROM product_variants v
+          WHERE v.variant_sku = 'TSHIRT-01-BLK-L'; -- Trả về đúng 0
+
+          -- Tổng hợp tồn kho cấp SPU chỉ dùng cho hiển thị tổng quan, không dùng trừ kho khi đặt hàng
+          SELECT
+              m.spu_code,
+              SUM(v.stock_qty) AS total_spu_stock,
+              COUNT(*) FILTER (WHERE v.stock_qty > 0) AS in_stock_variant_count
+          FROM product_models m
+          JOIN product_variants v ON v.spu_code = m.spu_code
+          GROUP BY m.spu_code;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `spu_sku_granularity.sql` trên PostgreSQL để kiểm chứng tách bạch tồn kho ở cấp biến thể (`variant_sku`) và tổng hợp tham khảo ở cấp mẫu (`spu_code`).
+          2. Cập nhật hợp đồng tích hợp với đối tác ghi rõ `granularity: VARIANT` trên trường `variantSku`, đồng thời đổi tên trường cũ của hệ thống gốc thành `spuCode` qua chiến lược expand-and-contract.
+          3. **Case biên tự thử:**
+             - Sản phẩm đơn giản chỉ có 1 phiên bản không chia màu/cỡ: vẫn tạo 1 bản ghi `product_variants` mặc định (`1 SPU -> 1 default variant_sku`) để toàn bộ pipeline tồn kho dùng chung một độ hạt thống nhất.
+             - Đổi cấu trúc mã variant của đối tác (dùng mã số nội bộ `889123` không chứa tiền tố `TSHIRT-01`): cần bảng ánh xạ `partner_variant_mapping(partner_id, partner_sku, internal_variant_sku)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống đặt lịch dùng trường duration bằng số nguyên, nơi hiểu là số phút dự kiến còn nơi khác hiểu là tổng thời gian đã dùng; nhóm cần làm rõ đơn vị và khái niệm thời lượng để tránh chồng lịch."
+        resolve: "Tách trường chung `duration` thành hai thuộc tính tường minh cả về **đơn vị đo** lẫn **vai trò thời gian**: `plannedDurationMinutes` (số phút dự kiến đặt trước dùng cho thuật toán kiểm tra trùng khung giờ khi đặt lịch) và `actualDurationMinutes` (số phút thực tế đã sử dụng, hoặc tính từ `actualEndAt - actualStartAt` sau khi phiên kết thúc). Nếu cần chống chồng lịch khi thực tế kéo dài hơn dự kiến, dùng `plannedDurationMinutes` cộng khoảng đệm chuẩn khi đặt chỗ và phát cảnh báo vượt giờ dựa trên theo dõi `actualStartAt` theo thời gian thực."
+        knowledge: "Thuộc tính thời lượng cần được đặc tả chặt chẽ trên cả hai chiều: thang đơn vị đo (giây, phút, mili-giây) và ngữ nghĩa trạng thái giá trị (kế hoạch/dự kiến `planned` so với thực đo `actual`). Dùng chung một tên trường cho giá trị dự kiến và giá trị thực tế làm sai lệch cả logic giữ chỗ tương lai lẫn báo cáo hiệu suất quá khứ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Phòng họp A được đặt từ `10:00` với `plannedDurationMinutes = 60` (tới `11:00`). Cuộc họp trước đó (`09:00–10:00`) ghi đè trường `duration` bằng giá trị thực tế `actualDurationMinutes = 75` (kéo dài tới `10:15`) hoặc một hệ thống gửi `duration = 3600` (giây thay vì phút):
+          - Nếu hệ thống đặt lịch hiểu `3600` là phút -> khóa phòng **60 tiếng**!
+          - Nếu ghi đè `duration` dự kiến bằng `actual = 40` (họp kết thúc sớm) hoặc chưa cập nhật -> thuật toán chống chồng lịch hoặc báo cáo hiệu suất dùng phòng bị sai lệch hoàn toàn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java tách `plannedDurationMinutes`, `actualDurationMinutes` và kiểm tra chồng lịch có đệm (`BookingDurationOverlapCheck.java`):**
+
+          ```java
+          import java.time.Instant;
+          import java.time.temporal.ChronoUnit;
+
+          public class BookingDurationOverlapCheck {
+              public record RoomBooking(
+                  String bookingId,
+                  Instant plannedStartUtc,
+                  int plannedDurationMinutes,
+                  int turnaroundBufferMinutes,
+                  Integer actualDurationMinutes // null khi phiên chưa hoàn tất
+              ) {
+                  public Instant effectiveReservedEndUtc() {
+                      return plannedStartUtc.plus(plannedDurationMinutes + turnaroundBufferMinutes, ChronoUnit.MINUTES);
+                  }
+              }
+
+              public static boolean overlaps(RoomBooking existing, Instant candidateStart, int candidatePlannedMinutes) {
+                  Instant candidateEnd = candidateStart.plus(candidatePlannedMinutes, ChronoUnit.MINUTES);
+                  return candidateStart.isBefore(existing.effectiveReservedEndUtc())
+                      && existing.plannedStartUtc().isBefore(candidateEnd);
+              }
+
+              public static void main(String[] args) {
+                  Instant t0900 = Instant.parse("2026-11-29T09:00:00Z");
+                  RoomBooking b1 = new RoomBooking("BK-1", t0900, 60, 15, null); // 09:00-10:00 + 15m buffer -> 10:15
+
+                  Instant t1005 = Instant.parse("2026-11-29T10:05:00Z");
+                  if (!overlaps(b1, t1005, 30)) {
+                      throw new AssertionError("Phải phát hiện chồng vào khoảng đệm 10:00-10:15!");
+                  }
+
+                  Instant t1015 = Instant.parse("2026-11-29T10:15:00Z");
+                  if (overlaps(b1, t1015, 30)) {
+                      throw new AssertionError("Lịch lúc 10:15 hợp lệ không được báo chồng!");
+                  }
+                  System.out.println("PASS: Tách plannedDurationMinutes + buffer chống chồng lịch chính xác");
+              }
+          }
+          ```
+
+          **Đặc tả SQL tách cột rõ đơn vị và vai trò thời gian:**
+
+          ```sql
+          CREATE TABLE room_bookings (
+              booking_id VARCHAR(32) PRIMARY KEY,
+              planned_start_utc TIMESTAMPTZ NOT NULL,
+              planned_duration_minutes INT NOT NULL CHECK (planned_duration_minutes > 0),
+              actual_start_utc TIMESTAMPTZ,
+              actual_end_utc TIMESTAMPTZ,
+              actual_duration_minutes INT GENERATED ALWAYS AS (
+                  CASE
+                      WHEN actual_start_utc IS NOT NULL AND actual_end_utc IS NOT NULL
+                      THEN FLOOR(EXTRACT(EPOCH FROM (actual_end_utc - actual_start_utc)) / 60)::INT
+                      ELSE NULL
+                  END
+              ) STORED
+          );
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng logic chồng lịch:
+             ```bash
+             javac BookingDurationOverlapCheck.java && java BookingDurationOverlapCheck
+             ```
+          2. Áp dụng hậu tố đơn vị bắt buộc (`_minutes`, `_seconds`, `_ms`) cho mọi trường thời lượng trong schema và API.
+          3. **Case biên tự thử:**
+             - Đặt lịch có `actual_end_utc` vượt quá `planned_start_utc + planned_duration_minutes`: kiểm tra cơ chế phát cảnh báo dời phòng cho lịch kế tiếp thay vì sửa ngược lại `planned_duration_minutes` làm mất lịch sử dự kiến.
+             - Đặt lịch qua mốc chuyển giờ mùa hè (DST): lưu `planned_start_utc` ở UTC và tính `planned_duration_minutes` theo độ dài tuyệt đối, hoặc lưu kèm `iana_timezone` nếu lịch lặp lại theo giờ địa phương.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong hệ thống quản lý lương, trường grossSalary tại một quốc gia gồm phụ cấp cố định còn quốc gia khác chỉ tính lương cơ bản; nhóm cần đánh giá sự khác nhau về quy tắc nghiệp vụ trong cùng một khái niệm xuyên khu vực."
+        resolve: "Không tổng hợp hoặc so sánh trực tiếp trường `grossSalary` giữa các quốc gia khi quy tắc cấu thành khác nhau. Thiết kế mô hình lương đa quốc gia theo hướng phân rã các thành phần nguyên tử (`baseSalary`, `fixedAllowances`, `variableBonus`, `overtimePay`), lưu giữ cả hai lớp khái niệm: `localStatutoryGrossSalary` (tính theo định nghĩa luật lao động và thuế của từng quốc gia kèm mã quy tắc quốc gia) và một chỉ số chuẩn hóa xuyên khu vực do tập đoàn thống nhất (ví dụ `standardizedFixedCompensation = baseSalary + fixedAllowances` quy đổi theo tỷ giá tham chiếu) để so sánh ngân sách nhân sự toàn cầu công bằng."
+        knowledge: "Các thuật ngữ tài chính và pháp lý xuyên quốc gia thường trùng tên nhưng mang **quy tắc cấu thành nghiệp vụ** (composition semantics) đặc thù theo luật địa phương. Quản trị dữ liệu đa vùng đòi hỏi lưu trữ dữ liệu ở mức thành phần chi tiết (atomic components) và định nghĩa tường minh công thức tổng hợp chuẩn hóa riêng cho mục đích so sánh xuyên biên giới."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Hai kỹ sư cùng cấp bậc nhận tổng thu nhập cố định tương đương `$3,000 USD/tháng`:
+          - Tại **Quốc gia A**: `base = 2,200`, `fixedAllowance = 800`, `grossSalary = 3,000` (gồm phụ cấp).
+          - Tại **Quốc gia B**: `base = 2,200`, `fixedAllowance = 800`, nhưng luật địa phương định nghĩa `grossSalary = 2,200` (chỉ tính lương cơ bản làm căn cứ đóng bảo hiểm).
+          - Nếu ban giám đốc so sánh trực tiếp cột `grossSalary`, quốc gia B trông rẻ hơn **26.7%** dù chi phí cố định thực tế giống hệt nhau!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL phân rã thành phần nguyên tử và chuẩn hóa chỉ số so sánh xuyên quốc gia (`cross_country_payroll_semantics.sql`):**
+
+          ```sql
+          CREATE TABLE payroll_components (
+              employee_id VARCHAR(32) PRIMARY KEY,
+              country_code CHAR(2) NOT NULL,
+              local_currency CHAR(3) NOT NULL,
+              fx_to_usd NUMERIC(12,6) NOT NULL,
+              base_salary_local NUMERIC(18,2) NOT NULL,
+              fixed_allowances_local NUMERIC(18,2) NOT NULL DEFAULT 0,
+              variable_bonus_local NUMERIC(18,2) NOT NULL DEFAULT 0,
+              local_statutory_gross_local NUMERIC(18,2) NOT NULL -- Theo quy tắc pháp lý sở tại
+          );
+
+          INSERT INTO payroll_components VALUES
+              ('E-VN', 'VN', 'USD', 1.000000, 2200.00, 800.00, 200.00, 3000.00),
+              ('E-SG', 'SG', 'USD', 1.000000, 2200.00, 800.00, 200.00, 2200.00);
+
+          -- QUERY ĐÚNG: Dùng thành phần nguyên tử xây chỉ số chuẩn hóa toàn cầu bên cạnh số liệu pháp lý sở tại
+          SELECT
+              employee_id,
+              country_code,
+              local_statutory_gross_local,
+              ROUND((base_salary_local + fixed_allowances_local) * fx_to_usd, 2)
+                  AS standardized_fixed_comp_usd, -- Cả E-VN và E-SG đều = 3000.00 USD (công bằng)
+              ROUND((base_salary_local + fixed_allowances_local + variable_bonus_local) * fx_to_usd, 2)
+                  AS standardized_total_cash_usd    -- Cả hai đều = 3200.00 USD
+          FROM payroll_components
+          ORDER BY employee_id;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `cross_country_payroll_semantics.sql` trên PostgreSQL để kiểm chứng `standardized_fixed_comp_usd` cho cả hai nhân viên đều bằng `3000.00` trong khi vẫn bảo toàn `local_statutory_gross_local` phục vụ khai thuế sở tại.
+          2. Gắn kèm `fx_rate_date` và `fx_source` khi quy đổi sang USD để báo cáo tài chính tái lập được qua từng kỳ.
+          3. **Case biên tự thử:**
+             - Quốc gia có tháng lương thứ 13 bắt buộc theo luật: đưa vào `annualized_guaranteed_cash_usd = (base * 13 + ...)` thay vì so sánh lương tháng đơn lẻ.
+             - Phụ cấp không chịu thuế hoặc trợ cấp ăn trưa trả bằng hiện vật: tách thêm thuộc tính `is_taxable` / `is_cash_equivalent`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng theo dõi hành trình gửi status IN_TRANSIT cho kiện đã rời kho, còn đối tác chỉ dùng trạng thái này khi hàng đang ở trên phương tiện vận chuyển; nhóm cần thống nhất mốc chuyển trạng thái và các trường hợp chuyển kho."
+        resolve: "Thiết lập bảng ánh xạ trạng thái chuẩn hóa (canonical status mapping) với độ hạt đủ chi tiết ở tầng tích hợp: tách các mốc chuyển kho trung gian như `LEFT_ORIGIN_FACILITY` (đã xuất khỏi kho gốc), `AT_INTERMEDIATE_HUB` (đang lưu/phân loại tại trạm trung chuyển), và `ON_VEHICLE_IN_TRANSIT` (đang di chuyển trên xe/máy bay). Thống nhất trong hợp đồng dữ liệu rằng nhãn hiển thị `IN_TRANSIT` chỉ được ánh xạ theo một ranh giới nhất quán cho khách hàng (chẳng hạn bao gồm toàn bộ giai đoạn từ lúc rời kho đầu tới khi tới bưu cục giao cuối) để tránh trạng thái hiển thị bị nhảy lùi hoặc dao động bất thường mỗi lần kiện hàng dừng qua kho trung chuyển."
+        knowledge: "Khi đồng bộ máy trạng thái giữa các đối tác, sự khác biệt về **điều kiện biên chuyển trạng thái** (entry/exit criteria — xem giai đoạn dừng tại kho trung chuyển là thuộc hay ngoài `IN_TRANSIT`) tạo ra dữ liệu trạng thái không nhất quán. Đặc tả enum liên hệ thống phải quy định cụ thể sự kiện vật lý nào kích hoạt và kết thúc mỗi trạng thái."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Kiện hàng đi từ Hà Nội -> Kho trung chuyển Đà Nẵng -> TP.HCM:
+          - App nội bộ gán `IN_TRANSIT` ngay khi kiện rời kho Hà Nội (`10:00`).
+          - Khi kiện tới kho trung chuyển Đà Nẵng (`22:00`), webhook đối tác gửi `AT_HUB` (không phải `IN_TRANSIT`), khiến ứng dụng hiển thị trạng thái quay ngược lại "Đang ở kho" hoặc bị kẹt SLA "thời gian nằm ngoài xe"!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng ánh xạ trạng thái chuẩn hóa đa tầng (`shipment-status-mapping.yaml`):**
+
+          ```yaml
+          canonicalStatuses:
+            - code: LEFT_ORIGIN_FACILITY
+              customerBucket: IN_TRANSIT
+              entryEvent: "Nhân viên kho gốc quét xuất kiện khỏi cửa xuất hàng"
+            - code: ON_VEHICLE_IN_TRANSIT
+              customerBucket: IN_TRANSIT
+              entryEvent: "Kiện hàng được xếp lên phương tiện vận tải đường dài"
+            - code: AT_INTERMEDIATE_HUB
+              customerBucket: IN_TRANSIT
+              entryEvent: "Kiện hàng nhập kho phân loại trung chuyển (không phải bưu cục giao cuối)"
+            - code: OUT_FOR_DELIVERY
+              customerBucket: OUT_FOR_DELIVERY
+              entryEvent: "Tài xế giao chặng cuối nhận kiện rời bưu cục phát"
+          ```
+
+          **B. Chương trình Java kiểm chứng ánh xạ chuẩn hóa và chặn chuyển trạng thái lùi (`ShipmentStatusCanonicalMapper.java`):**
+
+          ```java
+          import java.util.Map;
+
+          public class ShipmentStatusCanonicalMapper {
+              public enum CanonicalSubStatus {
+                  CREATED(1), LEFT_ORIGIN_FACILITY(2), ON_VEHICLE_IN_TRANSIT(2),
+                  AT_INTERMEDIATE_HUB(2), OUT_FOR_DELIVERY(3), DELIVERED(4);
+                  final int stageRank;
+                  CanonicalSubStatus(int stageRank) { this.stageRank = stageRank; }
+              }
+
+              public enum CustomerDisplayStatus { PREPARING, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED }
+
+              private static final Map<CanonicalSubStatus, CustomerDisplayStatus> DISPLAY_MAP = Map.of(
+                  CanonicalSubStatus.CREATED, CustomerDisplayStatus.PREPARING,
+                  CanonicalSubStatus.LEFT_ORIGIN_FACILITY, CustomerDisplayStatus.IN_TRANSIT,
+                  CanonicalSubStatus.ON_VEHICLE_IN_TRANSIT, CustomerDisplayStatus.IN_TRANSIT,
+                  CanonicalSubStatus.AT_INTERMEDIATE_HUB, CustomerDisplayStatus.IN_TRANSIT,
+                  CanonicalSubStatus.OUT_FOR_DELIVERY, CustomerDisplayStatus.OUT_FOR_DELIVERY,
+                  CanonicalSubStatus.DELIVERED, CustomerDisplayStatus.DELIVERED
+              );
+
+              public static CanonicalSubStatus fromPartnerCode(String partnerEventCode) {
+                  return switch (partnerEventCode) {
+                      case "PICKED_UP_FROM_SELLER" -> CanonicalSubStatus.LEFT_ORIGIN_FACILITY;
+                      case "LINEHAUL_DEPARTED", "IN_TRANSIT" -> CanonicalSubStatus.ON_VEHICLE_IN_TRANSIT;
+                      case "HUB_ARRIVED", "HUB_SORTING" -> CanonicalSubStatus.AT_INTERMEDIATE_HUB;
+                      case "WITH_COURIER" -> CanonicalSubStatus.OUT_FOR_DELIVERY;
+                      case "POD_SIGNED" -> CanonicalSubStatus.DELIVERED;
+                      default -> throw new IllegalArgumentException("Mã sự kiện đối tác chưa được đặc tả: " + partnerEventCode);
+                  };
+              }
+
+              public static void assertNonRegressing(CanonicalSubStatus current, CanonicalSubStatus next) {
+                  if (next.stageRank < current.stageRank) {
+                      throw new IllegalStateException("Chuyển trạng thái lùi không hợp lệ: " + current + " -> " + next);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CanonicalSubStatus s1 = fromPartnerCode("LINEHAUL_DEPARTED");
+                  CanonicalSubStatus s2 = fromPartnerCode("HUB_ARRIVED");
+                  assertNonRegressing(s1, s2);
+                  if (DISPLAY_MAP.get(s1) != CustomerDisplayStatus.IN_TRANSIT
+                      || DISPLAY_MAP.get(s2) != CustomerDisplayStatus.IN_TRANSIT) {
+                      throw new AssertionError("Trạng thái hiển thị khách hàng không được dao động khi qua hub!");
+                  }
+                  System.out.println("PASS: s1=" + s1 + ", s2=" + s2 + " -> CustomerDisplay=" + DISPLAY_MAP.get(s2));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng bảng ánh xạ trạng thái:
+             ```bash
+             javac ShipmentStatusCanonicalMapper.java && java ShipmentStatusCanonicalMapper
+             ```
+          2. Kiểm tra tất cả webhook đối tác đến trễ thứ tự (out-of-order events): so sánh theo `eventOccurredAt` và `stageRank` trước khi cập nhật trạng thái hiện tại.
+          3. **Case biên tự thử:**
+             - Giao thất bại lần 1 (`OUT_FOR_DELIVERY` -> quay lại bưu cục giữ chờ giao lại `AT_DELIVERY_DEPOT`): tách riêng chuyển trạng thái ngoại lệ có mã lý do `DELIVERY_ATTEMPT_FAILED` thay vì ẩn đi.
+             - Kiện hàng đi qua 3 trạm trung chuyển liên tiếp (`ON_VEHICLE` <-> `AT_INTERMEDIATE_HUB`): cùng `stageRank = 2` nên hợp lệ luân phiên nội bộ mà vẫn giữ ổn định `CustomerDisplayStatus.IN_TRANSIT`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một chương trình khách hàng thân thiết trao đổi trường points nhưng một hệ thống dùng điểm tích lũy trong kỳ, còn hệ thống khác dùng điểm còn có thể tiêu; nhóm cần phân biệt số dư với phát sinh khi đồng bộ dữ liệu."
+        resolve: "Tách thành hai trường có ý nghĩa kế toán hoàn toàn khác nhau trong hợp đồng đồng bộ: `earnedPointsInPeriod` (lượng điểm tích lũy phát sinh trong một khoảng thời gian xác định `[periodStart, periodEnd]`) và `availablePointsBalance` (số dư điểm còn hiệu lực có thể tiêu tại thời điểm chốt `asOfTimestamp`, đã trừ điểm đã đổi và điểm hết hạn). Thiết kế luồng đồng bộ theo sổ cái giao dịch điểm (event ledger gồm `EARN`, `REDEEM`, `EXPIRE`) hoặc đồng bộ riêng rẽ hai trường trên, tuyệt đối không ghi đè số dư điểm bằng lượng điểm phát sinh trong kỳ."
+        knowledge: "Trong mô hình hóa dữ liệu định lượng, cần phân biệt dứt khoát giữa đại lượng **lưu lượng** (Flow — đo tổng biến động phát sinh trong một khoảng thời gian, có tính chất cộng dồn qua các kỳ) và đại lượng **tồn lượng** (Stock/Balance — đo trạng thái tích lũy tại một thời điểm, không được phép cộng dồn giữa các ngày). Nhầm lẫn giữa phát sinh và số dư phá hủy tính toàn vẹn đối soát."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Thành viên `MEM-01` có số dư đầu tháng là `1,000 điểm`. Trong tháng 11, khách tích thêm `200 điểm`, tiêu `500 điểm`, hết hạn `100 điểm` (số dư cuối tháng thực tế = `600 điểm`):
+          - Hệ thống A xuất `{"memberId": "MEM-01", "points": 200}` (ý nghĩa **Flow**: điểm tích lũy phát sinh trong tháng 11).
+          - Hệ thống B nhận `points = 200` và chạy `UPDATE wallets SET balance_points = 200` -> xóa mất `400 điểm` còn lại của khách hàng! Ngược lại, nếu cộng `SUM(balance_points)` qua các ngày trong BI, số dư bị thổi phồng gấp 30 lần!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL phân tách đại lượng Lưu lượng (Flow) và Tồn lượng (Stock/Balance) trong sổ cái điểm (`loyalty_points_ledger.sql`):**
+
+          ```sql
+          CREATE TABLE loyalty_point_ledger (
+              tx_id VARCHAR(32) PRIMARY KEY,
+              member_id VARCHAR(32) NOT NULL,
+              tx_type VARCHAR(16) NOT NULL CHECK (tx_type IN ('OPENING_BALANCE', 'EARN', 'REDEEM', 'EXPIRE')),
+              signed_points INT NOT NULL,
+              occurred_at TIMESTAMPTZ NOT NULL
+          );
+
+          INSERT INTO loyalty_point_ledger VALUES
+              ('L1', 'MEM-01', 'OPENING_BALANCE', 1000, '2026-10-31 23:59:59+00'),
+              ('L2', 'MEM-01', 'EARN',             200, '2026-11-10 10:00:00+00'),
+              ('L3', 'MEM-01', 'REDEEM',          -500, '2026-11-15 12:00:00+00'),
+              ('L4', 'MEM-01', 'EXPIRE',          -100, '2026-11-28 00:00:00+00');
+
+          -- QUERY ĐÚNG: Tính tách biệt Flow trong kỳ [2026-11-01, 2026-12-01) và Balance tại asOfTimestamp
+          SELECT
+              member_id,
+              COALESCE(SUM(signed_points) FILTER (
+                  WHERE tx_type = 'EARN'
+                    AND occurred_at >= '2026-11-01 00:00:00+00'
+                    AND occurred_at <  '2026-12-01 00:00:00+00'
+              ), 0) AS earned_points_in_period, -- Flow: 200 (có thể cộng dồn theo kỳ)
+              COALESCE(SUM(signed_points) FILTER (
+                  WHERE occurred_at <= '2026-11-30 23:59:59+00'
+              ), 0) AS available_points_balance -- Stock: 600 (tồn tại một mốc thời gian, KHÔNG cộng dồn giữa các ngày)
+          FROM loyalty_point_ledger
+          GROUP BY member_id;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `loyalty_points_ledger.sql` trên PostgreSQL để kiểm chứng `earned_points_in_period = 200` và `available_points_balance = 600`.
+          2. Trong Semantic Layer (dbt/LookML), gắn nhãn rõ loại đại lượng: `additive` cho Flow (`earned_points`) và `semi-additive` (chỉ lấy snapshot cuối kỳ, cấm `SUM` qua trục ngày) cho Balance (`available_points_balance`).
+          3. **Case biên tự thử:**
+             - Hoàn trả đơn hàng làm thu hồi điểm đã tích (`CLAWBACK` âm điểm) trong khi khách đã tiêu hết điểm -> `available_points_balance` có thể xuống âm nếu chính sách cho phép, cần xử lý rõ quy tắc không chặn trừ âm trên sổ cái.
+             - Đồng bộ theo batch snapshot hàng ngày thiếu dấu thời gian `asOfTimestamp` -> dễ bị lệch khi giao dịch xảy ra sát thời điểm cắt batch.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Đội marketing phát hiện tỷ lệ conversion khác nhau giữa các dashboard dù cùng số lượt mua, vì một nơi lấy mẫu số là visit và nơi khác là unique visitor; nhóm cần đặc tả chỉ số cùng tập sự kiện và cửa sổ đo."
+        resolve: "Chuẩn hóa đặc tả chỉ số (Metric Definition) tập trung trong tầng ngữ nghĩa (Semantic Layer) và tách thành hai chỉ số riêng biệt theo mẫu số: `sessionConversionRate = completedOrders / totalSessions` (đo hiệu quả chuyển đổi trên mỗi lượt truy cập) và `visitorConversionRate = convertingUsers / uniqueVisitors` (đo hiệu quả chuyển đổi theo từng người dùng duy nhất trong cửa sổ đo). Bản đặc tả chỉ số bắt buộc khóa rõ bốn thành phần: định nghĩa sự kiện tử số (đơn đặt hay đơn thanh toán thành công), định nghĩa mẫu số (quy tắc định nghĩa phiên, lọc bot), cửa sổ thời gian tổng hợp (ngày/tuần/tháng vì `uniqueVisitors` không thể cộng dồn tuyến tính), và quy tắc gắn công lao (attribution)."
+        knowledge: "Một chỉ số tỷ lệ chỉ cho kết quả nhất quán xuyên suốt các báo cáo khi đặc tả đầy đủ tử số, mẫu số, điều kiện lọc quần thể (population filter) và đơn vị thời gian tổng hợp (grain). Đặc biệt, các chỉ số đếm duy nhất (`unique visitor`) có tính chất phi cộng (non-additive) qua các chiều thời gian nên cần tính lại trực tiếp từ dữ liệu gốc theo từng cửa sổ đo."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Người dùng `U-1` vào website **4 lần (4 sessions)** trong tuần (Ngày 1 xem 2 lần, Ngày 2 xem 2 lần và mua 1 đơn). Người dùng `U-2` vào **1 lần**, không mua:
+          - Dashboard A dùng mẫu số `sessions`: `1 / 5 = 20%`.
+          - Dashboard B dùng mẫu số `unique_visitors` tính theo tuần: `1 / 2 = 50%`.
+          - Tệ hơn nữa, Dashboard C cộng dồn `SUM(daily_unique_visitors)` từ 2 ngày (`U-1` ở Ngày 1 + `U-1, U-2` ở Ngày 2 = `3`!) rồi chia ra `1 / 3 = 33.3%` — sai hoàn toàn tính chất phi cộng của `COUNT DISTINCT`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL đặc tả cả hai chỉ số tỷ lệ chuyển đổi và chứng minh lỗi cộng dồn `unique_visitors` (`conversion_metric_spec.sql`):**
+
+          ```sql
+          CREATE TABLE web_sessions (
+              session_id VARCHAR(32) PRIMARY KEY,
+              visitor_id VARCHAR(32) NOT NULL,
+              session_date DATE NOT NULL,
+              is_bot BOOLEAN NOT NULL DEFAULT FALSE,
+              has_paid_order BOOLEAN NOT NULL DEFAULT FALSE
+          );
+
+          INSERT INTO web_sessions VALUES
+              ('S1', 'U-1', '2026-11-28', FALSE, FALSE),
+              ('S2', 'U-1', '2026-11-28', FALSE, FALSE),
+              ('S3', 'U-1', '2026-11-29', FALSE, TRUE),
+              ('S4', 'U-1', '2026-11-29', FALSE, FALSE),
+              ('S5', 'U-2', '2026-11-29', FALSE, FALSE),
+              ('S6', 'BOT', '2026-11-29', TRUE,  FALSE);
+
+          -- QUERY ĐÚNG: Lọc bot, tách rõ session_conversion_rate và weekly visitor_conversion_rate
+          SELECT
+              COUNT(*) AS valid_sessions,
+              COUNT(DISTINCT visitor_id) AS weekly_unique_visitors,
+              COUNT(*) FILTER (WHERE has_paid_order) AS paid_sessions,
+              COUNT(DISTINCT visitor_id) FILTER (WHERE has_paid_order) AS converting_visitors,
+              ROUND(100.0 * COUNT(*) FILTER (WHERE has_paid_order) / COUNT(*), 2)
+                  AS session_conversion_rate_pct, -- 20.00%
+              ROUND(100.0 * COUNT(DISTINCT visitor_id) FILTER (WHERE has_paid_order) / COUNT(DISTINCT visitor_id), 2)
+                  AS visitor_conversion_rate_pct  -- 50.00%
+          FROM web_sessions
+          WHERE is_bot = FALSE
+            AND session_date BETWEEN '2026-11-28' AND '2026-11-29';
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `conversion_metric_spec.sql` trên PostgreSQL để xác nhận kết quả `session_conversion_rate_pct = 20.00%` và `visitor_conversion_rate_pct = 50.00%`.
+          2. Đóng gói định nghĩa hai metric này vào tầng Semantic Layer (`dbt MetricFlow` / `Cube`) với `type: ratio`, khóa `is_bot = false` ở tầng dữ liệu chung thay vì để mỗi tác giả dashboard tự viết `WHERE`.
+          3. **Case biên tự thử:**
+             - Một phiên thanh toán thành công phát sinh **2 đơn hàng** trong cùng 1 phiên: phân biệt `order_per_session_rate` (tử số là số đơn) với `converted_session_rate` (tử số là số phiên có ít nhất 1 đơn, tỷ lệ luôn `<= 100%`).
+             - Người dùng đổi thiết bị (cookie mới) giữa lần xem và lần mua: tác động lên mẫu số `visitor_id` ẩn danh so với `authenticated_user_id`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Trong nền tảng tuyển dụng, trường hiredAt được một đội dùng cho ngày ký hợp đồng còn đội khác dùng cho ngày nhân viên bắt đầu đi làm; nhóm cần làm rõ ý nghĩa mốc thời gian với báo cáo tuyển dụng."
+        resolve: "Thay thế tên trường mơ hồ `hiredAt` bằng hai mốc thời gian định nghĩa rõ theo hành động nghiệp vụ: `contractSignedAt` / `offerAcceptedAt` (ngày ứng viên ký xác nhận nhận việc — dùng cho bộ chỉ số hiệu suất tuyển dụng như Time-to-Hire và tỷ lệ chốt ứng viên của đội tuyển dụng) và `startDate` / `actualStartWorkingAt` (ngày nhân viên chính thức nhận việc đi làm — dùng cho kế hoạch nhân sự, tính lương và cấp tài khoản nội bộ). Mọi báo cáo tuyển dụng phải ghi chú rõ mốc thời gian được chọn và quy định cách xử lý ứng viên đã ký hợp đồng nhưng rút lui trước `startDate`."
+        knowledge: "Một quy trình nghiệp vụ kéo dài qua nhiều bước (như tuyển dụng và onboarding) bao gồm nhiều mốc thời gian rời rạc phục vụ các mục đích đo lường khác nhau. Đặt tên trường theo sự kiện cụ thể tạo ra mốc thời gian đó (`contractSignedAt` vs `startWorkingAt`) thay vì nhãn tổng quát (`hiredAt`) giúp ngăn chặn hiểu lầm giữa các phòng ban."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Ứng viên `CAND-42` nộp hồ sơ ngày `01/10`, ký nhận offer/hợp đồng ngày `20/10`, nhưng vì phải báo trước 45 ngày ở công ty cũ nên ngày bắt đầu đi làm thực tế là `05/12`:
+          - Đội Tuyển dụng (TA) dùng `hiredAt = 20/10` -> báo cáo `Time-to-Hire = 19 ngày` và tính vào KPI tuyển đủ người tháng 10.
+          - Đội Nhân sự/Tài chính (HR/IT) dùng `hiredAt = 05/12` -> cấp laptop và tính chi phí nhân sự từ tháng 12, hoặc thấy số liệu nhân sự mới tháng 10 lệch hoàn toàn so với báo cáo của TA! Tệ hơn, nếu ứng viên rút lui ngày `15/11` (`no-show`), báo cáo tháng 10 của TA không tự cập nhật nếu không tách trạng thái.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL tách hai mốc `offer_accepted_at` và `actual_start_date` kèm trạng thái rút lui (`recruitment_milestones.sql`):**
+
+          ```sql
+          CREATE TABLE candidate_hires (
+              candidate_id VARCHAR(32) PRIMARY KEY,
+              applied_at DATE NOT NULL,
+              offer_accepted_at DATE NOT NULL,   -- Mốc chốt tuyển dụng (TA Time-to-Hire)
+              expected_start_date DATE NOT NULL,
+              actual_start_date DATE,            -- Mốc onboarding đi làm thực tế (HR/Payroll)
+              onboarding_status VARCHAR(24) NOT NULL
+                  CHECK (onboarding_status IN ('PENDING_START', 'ONBOARDED', 'PRE_START_WITHDRAWN'))
+          );
+
+          INSERT INTO candidate_hires VALUES
+              ('CAND-42', '2026-10-01', '2026-10-20', '2026-12-05', '2026-12-05', 'ONBOARDED'),
+              ('CAND-43', '2026-10-05', '2026-10-22', '2026-11-20', NULL,         'PRE_START_WITHDRAWN');
+
+          SELECT
+              candidate_id,
+              (offer_accepted_at - applied_at) AS time_to_accept_days, -- 19 ngày (KPI tuyển dụng)
+              (actual_start_date - applied_at) AS time_to_start_days,  -- 65 ngày (KPI lấp chỗ trống vận hành)
+              onboarding_status
+          FROM candidate_hires
+          ORDER BY candidate_id;
+
+          -- Báo cáo KPI tháng 10 của TA phải minh bạch tách số nhận offer vs số rút lui trước ngày đi làm
+          SELECT
+              COUNT(*) AS offers_accepted_oct,
+              COUNT(*) FILTER (WHERE onboarding_status = 'PRE_START_WITHDRAWN') AS pre_start_dropouts,
+              COUNT(*) FILTER (WHERE onboarding_status = 'ONBOARDED') AS net_onboarded_hires
+          FROM candidate_hires
+          WHERE offer_accepted_at >= '2026-10-01' AND offer_accepted_at < '2026-11-01';
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `recruitment_milestones.sql` trên PostgreSQL để kiểm chứng cách tách `time_to_accept_days` (`19`), `time_to_start_days` (`65`), và `pre_start_dropouts`.
+          2. Cấm xuất trường `hiredAt` trong schema đồng bộ giữa ATS (hệ thống tuyển dụng) và HRIS (hệ thống nhân sự); thay bằng `offerAcceptedAt` và `actualStartDate`.
+          3. **Case biên tự thử:**
+             - Ứng viên dời ngày bắt đầu đi làm (`expected_start_date` đổi từ `05/12` sang `15/12`): giữ nguyên `offer_accepted_at` bất biến, chỉ cập nhật `expected_start_date` và ghi log dời lịch.
+             - Cấp tài khoản nội bộ/email công ty: kích hoạt dựa trên `expected_start_date - 3 days` kèm điều kiện `onboarding_status <> 'PRE_START_WITHDRAWN'`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Vai trò dữ liệu, vòng đời định danh và quản trị ngữ nghĩa"
+    cases:
+      - index: 0
+        situation: "Hệ thống quản lý kho có trạng thái DAMAGED cho hàng không bán được, còn bộ phận kiểm kê dùng để chỉ hàng bao bì lỗi vẫn có thể bán giảm giá; nhóm cần thống nhất phân loại và hệ quả lên lượng hàng khả dụng."
+        resolve: "Tinh chỉnh lại hệ phân loại tình trạng hàng hóa dựa trên hệ quả thương mại (commercial disposition) thay vì dùng chung một nhãn `DAMAGED`: tách thành hai trạng thái phân biệt rõ ràng là `DAMAGED_UNSELLABLE` (hư hỏng lõi không thể bán, bắt buộc loại khỏi tồn kho khả dụng để chờ hủy hoặc trả nhà cung cấp) và `DAMAGED_PACKAGING_SELLABLE` (lỗi bao bì nhưng chất lượng sản phẩm đạt chuẩn, chuyển sang phân kho/mã bán thanh lý giảm giá tách biệt với hàng mới nguyên). Đồng bộ quy tắc tính `availableToSell` ở cả hệ thống kho lẫn kiểm kê theo hai mã trạng thái mới này."
+        knowledge: "Các giá trị phân loại (status/classification taxonomy) trong hệ thống vận hành gắn liền với các quy tắc hành động tiếp theo (tính tồn khả dụng, hạch toán hao hụt, kênh phân phối). Khi hai bộ phận dùng cùng một mã phân loại nhưng khác ngưỡng cho phép kinh doanh, cần phân tách danh mục theo khả năng sử dụng thực tế (disposition-based taxonomy)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Kho hiện có: `100` sản phẩm nguyên vẹn (`GOOD`), `10` sản phẩm móp vỏ hộp vẫn bán giảm giá được (Kiểm kê gắn `DAMAGED`), và `5` sản phẩm vỡ hỏng lõi không thể bán (Kho gắn `DAMAGED`):
+          - Hệ thống bán hàng lọc `WHERE status <> 'DAMAGED'` -> làm mất `10` sản phẩm thanh lý khỏi kênh bán giảm giá.
+          - Ngược lại, nếu kiểm kê lọc `SUM(qty) WHERE status IN ('GOOD', 'DAMAGED')` -> đưa nhầm `5` sản phẩm hỏng lõi vào tồn kho có thể bán, gây thiếu hàng khi xuất!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL phân tách danh mục theo hệ quả thương mại (Disposition-Based Taxonomy) (`inventory_disposition_taxonomy.sql`):**
+
+          ```sql
+          CREATE TABLE inventory_lots (
+              lot_id VARCHAR(32) PRIMARY KEY,
+              sku VARCHAR(32) NOT NULL,
+              condition_code VARCHAR(32) NOT NULL CHECK (
+                  condition_code IN ('GOOD', 'DAMAGED_PACKAGING_SELLABLE', 'DAMAGED_UNSELLABLE')
+              ),
+              qty INT NOT NULL CHECK (qty >= 0)
+          );
+
+          INSERT INTO inventory_lots VALUES
+              ('L1', 'SKU-A', 'GOOD', 100),
+              ('L2', 'SKU-A', 'DAMAGED_PACKAGING_SELLABLE', 10),
+              ('L3', 'SKU-A', 'DAMAGED_UNSELLABLE', 5);
+
+          -- QUERY ĐÚNG: Tính tách biệt kênh bán chính, kênh thanh lý và hàng chờ hủy
+          SELECT
+              sku,
+              SUM(qty) FILTER (WHERE condition_code = 'GOOD') AS regular_sellable_qty,               -- 100
+              SUM(qty) FILTER (WHERE condition_code = 'DAMAGED_PACKAGING_SELLABLE') AS clearance_qty, -- 10
+              SUM(qty) FILTER (WHERE condition_code = 'DAMAGED_UNSELLABLE') AS unsellable_writeoff_qty -- 5
+          FROM inventory_lots
+          GROUP BY sku;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `inventory_disposition_taxonomy.sql` trên PostgreSQL và thử chèn nhãn mơ hồ `'DAMAGED'` để xác nhận ràng buộc `CHECK` chặn phân loại không rõ disposition.
+          2. Quy định trong hợp đồng tích hợp WMS <-> E-commerce: kênh bán lẻ chuẩn chỉ cộng `GOOD`, kênh outlet/thanh lý chỉ cộng `DAMAGED_PACKAGING_SELLABLE`, tuyệt đối không dùng giá trị `DAMAGED` chung chung.
+          3. **Case biên tự thử:**
+             - Hàng `DAMAGED_PACKAGING_SELLABLE` sau khi kiểm tra lại phát hiện hỏng bên trong -> phải ghi nhận sự kiện chuyển kho phân loại (`RECLASSIFY`) sang `DAMAGED_UNSELLABLE` có audit log để giải trình hao hụt.
+             - Hàng đang chờ nhà sản xuất thu hồi bảo hành: tách thêm `RETURN_TO_VENDOR_HOLD`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống du lịch lưu ngày đặt phòng bằng chuỗi yyyy-MM-dd, nhưng người dùng đặt từ nhiều múi giờ và bên cung cấp hiểu ngày bắt đầu theo giờ UTC; nhóm cần xác định ngày lịch theo địa điểm nào thay vì chỉ quy định định dạng."
+        resolve: "Quy định rõ ngữ nghĩa địa điểm trong hợp đồng dữ liệu: các trường ngày nhận/trả phòng (`checkInDate`, `checkOutDate` dạng `yyyy-MM-dd`) luôn biểu diễn **ngày lịch địa phương tại địa điểm của cơ sở lưu trú** (`propertyTimezone`), tuyệt đối không tính theo múi giờ của người đặt và không quy đổi sang UTC (tránh lỗi lệch 1 ngày khi đặt xuyên múi giờ hoặc quanh 00:00 UTC). Tách riêng thời điểm giao dịch đặt phòng thành trường timestamp đầy đủ `bookedAtUtc` (ISO-8601 chuẩn UTC) dùng cho log và đối soát thanh toán, còn ngày lưu trú luôn gắn với múi giờ khách sạn."
+        knowledge: "Quản trị ngữ nghĩa thời gian phân biệt rõ hai khái niệm: **Instant/Timestamp** (một khoảnh khắc tuyệt đối trên dòng thời gian toàn cầu, luôn quy chiếu về UTC/offset) và **Calendar Local Date** (một ngày lịch gắn với địa điểm thực tế như ngày nhận phòng hay ngày sinh). Việc chỉ quy định cú pháp định dạng `yyyy-MM-dd` mà bỏ qua quy tắc múi giờ quy chiếu sẽ gây sai lệch ngày khi hệ thống hoạt động đa múi giờ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khách ở New York (`UTC-5`) đặt phòng khách sạn tại Tokyo (`UTC+9`) cho ngày nhận phòng `2026-12-01`:
+          - Frontend gửi timestamp `2026-12-01T00:00:00-05:00` (tương đương `2026-12-01T05:00:00Z`), hoặc khách đặt vào lúc `20:00` ngày `30/11` giờ New York (`2026-12-01T01:00:00Z`) và hệ thống lưu ngày nhận phòng bằng UTC -> nếu nhà cung cấp ở Tokyo hoặc hệ thống chuyển đổi sai múi giờ (ví dụ `2026-12-01T00:00:00+09:00` = `2026-11-30T15:00:00Z` -> cắt lấy phần ngày UTC ra `2026-11-30`!), khách bị đặt nhầm sang **30/11** sớm mất 1 ngày!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java phân tách `LocalDate` (Calendar Local Date tại khách sạn) và `Instant` (Timestamp giao dịch UTC) (`HotelCalendarDateSemantics.java`):**
+
+          ```java
+          import java.time.*;
+
+          public class HotelCalendarDateSemantics {
+              public record HotelBooking(
+                  String bookingId,
+                  LocalDate checkInDate,     // Ngày lịch tại địa điểm khách sạn (không quy đổi UTC)
+                  LocalDate checkOutDate,
+                  ZoneId propertyTimezone,   // VD: Asia/Tokyo
+                  Instant bookedAtUtc        // Thời điểm thực hiện đặt phòng (toàn cầu UTC)
+              ) {
+                  // Quy đổi sang mốc nhận phòng thực tế (14:00 giờ địa phương khách sạn) khi cần kiểm tra thời gian thực
+                  public Instant standardCheckInInstant() {
+                      return ZonedDateTime.of(checkInDate, LocalTime.of(14, 0), propertyTimezone).toInstant();
+                  }
+              }
+
+              // Phản ví dụ SAI: truyền ngày check-in qua Instant 00:00 giờ địa phương rồi cắt phần ngày theo UTC
+              public static String brokenUtcDateConversion(LocalDate intendedDate, ZoneId propertyTz) {
+                  Instant midnightAtProperty = intendedDate.atStartOfDay(propertyTz).toInstant();
+                  return LocalDate.ofInstant(midnightAtProperty, ZoneOffset.UTC).toString();
+              }
+
+              public static void main(String[] args) {
+                  LocalDate intendedCheckIn = LocalDate.of(2026, 12, 1);
+                  ZoneId tokyoTz = ZoneId.of("Asia/Tokyo");
+
+                  // 1. Chứng minh phản ví dụ sai lệch mất 1 ngày khi chuyển qua UTC
+                  String brokenDate = brokenUtcDateConversion(intendedCheckIn, tokyoTz);
+                  if (!"2026-11-30".equals(brokenDate)) {
+                      throw new AssertionError("Kỳ vọng 00:00 JST 01/12 bị lệch thành 30/11 UTC");
+                  }
+                  System.out.println("Phản ví dụ lỗi quy đổi UTC: 2026-12-01 (Tokyo) -> " + brokenDate);
+
+                  // 2. Cách ĐÚNG: Lưu checkInDate dạng LocalDate thuần + propertyTimezone, tách riêng bookedAtUtc
+                  HotelBooking booking = new HotelBooking(
+                      "RES-77", intendedCheckIn, LocalDate.of(2026, 12, 3),
+                      tokyoTz, Instant.parse("2026-11-30T23:30:00Z")
+                  );
+                  if (!booking.checkInDate().equals(LocalDate.of(2026, 12, 1))) {
+                      throw new AssertionError("checkInDate phải giữ nguyên 2026-12-01!");
+                  }
+                  System.out.println("PASS: checkInDate=" + booking.checkInDate()
+                      + " (" + booking.propertyTimezone() + "), checkInInstantUtc=" + booking.standardCheckInInstant());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng ngữ nghĩa ngày lịch vs timestamp:
+             ```bash
+             javac HotelCalendarDateSemantics.java && java HotelCalendarDateSemantics
+             ```
+          2. Đặc tả trong OpenAPI/JSON Schema: `checkInDate` dùng `type: string, format: date` (`yyyy-MM-dd`) với mô tả `"Calendar date in propertyTimezone; NEVER convert to/from UTC"`, còn `bookedAtUtc` dùng `format: date-time` (`Z`).
+          3. **Case biên tự thử:**
+             - Khách đặt phòng "cho đêm nay" lúc `00:30` sáng giờ địa phương tại khách sạn: xác định rõ quy tắc nghiệp vụ của ngày khách sạn (hotel business day) trước khi chốt `checkInDate`.
+             - Chuyến bay hoặc đặt xe đón sân bay: điểm khởi hành theo múi giờ sân bay đi (`originAirportTz`), điểm đến theo múi giờ sân bay đến (`destAirportTz`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong dữ liệu chăm sóc khách hàng, complaintCount của một đội đếm số ticket còn đội khác đếm số vấn đề thực tế, mỗi vấn đề có thể tạo nhiều ticket; nhóm cần làm rõ đối tượng được đếm để so sánh chất lượng dịch vụ."
+        resolve: "Định nghĩa lại hai chỉ số với đối tượng đếm (counting grain) tường minh thay vì dùng chung tên `complaintCount`: `complaintTicketCount` (đếm số phiếu hỗ trợ phát sinh — phản ánh khối lượng xử lý công việc của đội ngũ CSKH) và `uniqueComplaintIncidentCount` (đếm số sự cố/vấn đề gốc duy nhất sau khi gộp các ticket trùng lặp qua trường `incidentId` hoặc bộ khóa `(orderId, issueType)` — phản ánh chất lượng sản phẩm/dịch vụ thực tế). Yêu cầu hai đội thống nhất dùng `uniqueComplaintIncidentCount` kèm quy tắc gộp ticket chuẩn khi báo cáo so sánh chất lượng dịch vụ."
+        knowledge: "Ý nghĩa của mọi chỉ số đếm phụ thuộc trực tiếp vào **độ hạt đối tượng được đếm** (counting grain). Khi một sự kiện nghiệp vụ gốc có thể phát sinh nhiều bản ghi tác nghiệp (quan hệ 1-nhiều giữa vấn đề thực tế và ticket hỗ trợ), phép đếm ở hai cấp độ khác nhau sẽ tạo ra hai con số không thể so sánh trực tiếp với nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Một khách hàng giao thiếu hàng ở đơn `ORD-88` gửi 1 email, 1 chat app, và gọi 1 cuộc hotline -> tạo **3 ticket** (`TK-1`, `TK-2`, `TK-3`) cho cùng **1 sự cố gốc** (`INC-50`):
+          - Đội Vận hành CSKH đếm `COUNT(ticket_id) = 3` (đúng cho tính năng suất xử lý ticket, nhưng **sai** nếu dùng để đo chất lượng giao hàng).
+          - Đội Sản phẩm đếm `COUNT(DISTINCT incident_id) = 1`.
+          - Khi ghép hai số liệu này trên cùng bảng so sánh chất lượng giữa hai khu vực, khu vực nào khách hay nhắn nhiều kênh trông tệ gấp 3 lần thực tế!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL tách rõ đối tượng đếm (Counting Grain) `complaint_ticket_count` vs `unique_complaint_incident_count` (`complaint_counting_grain.sql`):**
+
+          ```sql
+          CREATE TABLE complaint_incidents (
+              incident_id VARCHAR(32) PRIMARY KEY,
+              order_id VARCHAR(32) NOT NULL,
+              issue_type VARCHAR(32) NOT NULL,
+              CONSTRAINT uq_order_issue UNIQUE (order_id, issue_type)
+          );
+
+          CREATE TABLE support_tickets (
+              ticket_id VARCHAR(32) PRIMARY KEY,
+              incident_id VARCHAR(32) NOT NULL REFERENCES complaint_incidents(incident_id),
+              channel VARCHAR(16) NOT NULL,
+              region VARCHAR(16) NOT NULL
+          );
+
+          INSERT INTO complaint_incidents VALUES ('INC-50', 'ORD-88', 'MISSING_ITEM');
+          INSERT INTO support_tickets VALUES
+              ('TK-1', 'INC-50', 'EMAIL',   'NORTH'),
+              ('TK-2', 'INC-50', 'CHAT',    'NORTH'),
+              ('TK-3', 'INC-50', 'HOTLINE', 'NORTH');
+
+          -- QUERY ĐÚNG: Hiển thị song song hai cấp độ hạt, tránh trộn lẫn khối lượng CSKH và chất lượng dịch vụ
+          SELECT
+              region,
+              COUNT(ticket_id)            AS complaint_ticket_count,          -- 3 (khối lượng CSKH)
+              COUNT(DISTINCT incident_id) AS unique_complaint_incident_count  -- 1 (chất lượng dịch vụ)
+          FROM support_tickets
+          GROUP BY region;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `complaint_counting_grain.sql` trên PostgreSQL để đối chiếu hai cột kết quả `3` và `1`.
+          2. Bắt buộc thêm bước gán/gom nhóm `incident_id` ở tầng CRM (dựa theo khóa `(order_id, issue_type)` trong cửa sổ thời gian hợp lý) thay vì để ticket mồ côi.
+          3. **Case biên tự thử:**
+             - Một ticket ban đầu ghi nhận 2 lỗi khác nhau (`MISSING_ITEM` và `DAMAGED_BOX`) -> tách thành 2 `incident_id` liên kết N-N qua bảng `ticket_incident_links` (khi đó `COUNT(DISTINCT incident_id)` vẫn chính xác).
+             - Ticket khách hỏi lặp lại sau khi incident đã đóng 30 ngày (tái phát lỗi): mở `incident_id` mới hoặc đánh dấu `reopened_incident`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ giao hàng gọi location là tọa độ GPS mới nhất của tài xế còn dịch vụ điều phối gọi là địa điểm giao hàng dự kiến; hai hệ thống truyền cùng cấu trúc lat/lon nhưng định tuyến sai và nhóm cần phân biệt vai trò dữ liệu."
+        resolve: "Chuẩn hóa tên trường và hợp đồng API bằng cách gắn vai trò nghiệp vụ cụ thể vào cấu trúc tọa độ thay vì dùng tên chung `location`: đổi thành `driverCurrentLocation` (đi kèm `recordedAt` và `accuracyMeters` do đây là tọa độ động theo thời gian thực) và `deliveryDestinationLocation` (tọa độ đích giao hàng tĩnh gắn với địa chỉ nhận). Kiểm tra lại mọi điểm tích hợp giữa dịch vụ giao hàng và điều phối để ánh xạ đúng hai trường này trong thông điệp JSON/Protobuf, tránh tình trạng cùng kiểu `{lat, lon}` nên truyền nhầm vai trò mà không bị báo lỗi kiểu."
+        knowledge: "Hai thuộc tính có cấu trúc kỹ thuật giống hệt nhau (`lat`, `lon` kiểu số thực) có thể mang hai **vai trò ngữ nghĩa** (semantic roles) khác hẳn nhau trong cùng một bài toán (vị trí nguồn di động tức thời so với điểm đích cố định). Nguyên tắc đặt tên gắn vai trò và thực thể (role-qualified naming) kết hợp siêu dữ liệu vòng đời (như timestamp đo GPS) ngăn chặn lỗi nhầm lẫn tham số liên dịch vụ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Cả dịch vụ Tài xế và dịch vụ Điều phối đều dùng cấu trúc JSON `{"lat": 10.7769, "lon": 106.7009}` dưới tên trường chung `location`:
+          - Hàm điều phối định tuyến `route(origin, destination)` nhận nhầm `driver.location` làm `destination` (hoặc gán `destination` vào vị trí hiện tại của tài xế) -> hệ thống tính khoảng cách còn `0 km` và báo "Đã tới nơi" hoặc điều phối xe chạy vòng tròn! Vì cùng kiểu `{lat: double, lon: double}`, trình biên dịch và JSON Schema đều **không báo lỗi**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java định nghĩa kiểu bọc theo vai trò ngữ nghĩa (Role-Typed Wrappers) ngăn truyền nhầm ở compile-time (`LocationSemanticRoleContract.java`):**
+
+          ```java
+          import java.time.Duration;
+          import java.time.Instant;
+
+          public class LocationSemanticRoleContract {
+              public record GeoPoint(double lat, double lon) {
+                  public GeoPoint {
+                      if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+                          throw new IllegalArgumentException("Tọa độ ngoài miền địa lý: " + lat + "," + lon);
+                      }
+                  }
+              }
+
+              // Tách 2 kiểu riêng biệt theo vai trò ngữ nghĩa: compile-time không thể truyền nhầm cho nhau
+              public record DriverCurrentLocation(GeoPoint point, Instant recordedAtUtc, double accuracyMeters) {
+                  public boolean isStale(Instant now, Duration maxAge) {
+                      return Duration.between(recordedAtUtc, now).compareTo(maxAge) > 0;
+                  }
+              }
+
+              public record DeliveryDestinationLocation(GeoPoint point, String addressId) {}
+
+              public static double estimateRemainingDistanceKm(
+                      DriverCurrentLocation driverPos,
+                      DeliveryDestinationLocation destPos,
+                      Instant now) {
+                  if (driverPos.isStale(now, Duration.ofMinutes(5))) {
+                      throw new IllegalStateException("Tọa độ tài xế quá cũ (>5 phút), không thể định tuyến!");
+                  }
+                  double dLat = driverPos.point().lat() - destPos.point().lat();
+                  double dLon = driverPos.point().lon() - destPos.point().lon();
+                  return Math.hypot(dLat, dLon) * 111.0; // Xấp xỉ khoảng cách km cho kiểm chứng mẫu
+              }
+
+              public static void main(String[] args) {
+                  Instant now = Instant.parse("2026-11-29T10:00:00Z");
+                  DriverCurrentLocation driver = new DriverCurrentLocation(
+                      new GeoPoint(10.7769, 106.7009), now.minusSeconds(20), 12.5);
+                  DeliveryDestinationLocation dest = new DeliveryDestinationLocation(
+                      new GeoPoint(10.8231, 106.6297), "ADDR-99");
+
+                  double km = estimateRemainingDistanceKm(driver, dest, now);
+                  if (km <= 1.0) {
+                      throw new AssertionError("Khoảng cách giữa 2 điểm thực tế phải > 1 km: " + km);
+                  }
+                  System.out.printf("PASS: Định tuyến đúng vai trò -> khoảng cách còn ~%.2f km%n", km);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng vai trò dữ liệu:
+             ```bash
+             javac LocationSemanticRoleContract.java && java LocationSemanticRoleContract
+             ```
+          2. Cập nhật payload JSON/Protobuf thay `location` bằng `driverCurrentLocation` (bắt buộc kèm `recordedAtUtc`, `accuracyMeters`) và `deliveryDestinationLocation` (bắt buộc kèm `addressId`).
+          3. **Case biên tự thử:**
+             - Tọa độ tài xế bị mất GPS trong hầm gửi xe (`recordedAtUtc` cũ hơn 10 phút) hoặc `accuracyMeters = 1500m`: kiểm tra logic cảnh báo độ tin cậy thay vì đánh dấu sai trạng thái tới nơi.
+             - Đảo nhầm `(lon, lat)` theo chuẩn GeoJSON `[longitude, latitude]` so với `{lat, lon}`: luôn đặt tên khóa tường minh `latitude`, `longitude` thay vì mảng vô danh `[a, b]`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dashboard giáo dục hiển thị completionRate, nhưng hệ thống học coi hoàn thành khi xem đủ nội dung còn đơn vị cấp chứng chỉ yêu cầu đạt bài kiểm tra; nhóm cần xác định định nghĩa hoàn thành theo mục đích sử dụng."
+        resolve: "Thiết kế hai chỉ số tách biệt phục vụ đúng hai mục đích sử dụng khác nhau thay vì tranh luận ép dùng một định nghĩa `completionRate` duy nhất: `contentCompletionRate` (tỷ lệ học viên xem/tương tác đủ bài học theo thiết kế LMS — dùng để tối ưu nội dung và mức độ gắn kết khóa học) và `certificationCompletionRate` / `assessmentPassRate` (tỷ lệ học viên hoàn thành nội dung và đạt điểm chuẩn bài kiểm tra — dùng cho đơn vị khảo thí và báo cáo đầu ra cấp chứng chỉ). Trên dashboard, đặt tên và chú giải công thức rõ ràng ngay cạnh chỉ số để người quản lý không hiểu nhầm xem hết nội dung là đủ điều kiện nhận chứng chỉ."
+        knowledge: "Ngữ nghĩa của các chỉ số đánh giá (KPIs) mang tính **phụ thuộc mục đích sử dụng** (fitness-for-purpose). Khi nhiều bên liên quan nhìn cùng một quy trình dưới các tiêu chuẩn nghiệp vụ khác nhau (mức độ tiếp cận nội dung vs đạt chuẩn năng lực đầu ra), cần định nghĩa các chỉ số riêng biệt gắn với đúng tiêu chí quyết định của từng bên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong khóa học 100 học viên ghi danh:
+          - `80` người xem đủ 10/10 video bài giảng (`contentCompleted = true`).
+          - Chỉ `45` người vừa xem đủ bài vừa đạt điểm bài thi cuối khóa `>= 80/100` (`assessmentPassed = true`).
+          - Dashboard tổng hợp hiển thị một thẻ duy nhất `Completion Rate = 80%` khiến đơn vị cấp chứng chỉ tưởng 80% học viên đủ điều kiện tốt nghiệp, hoặc ngược lại LMS tưởng nội dung bài giảng bị bỏ dở 55%!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL tách hai chỉ số hoàn thành theo mục đích sử dụng (`learning_completion_metrics.sql`):**
+
+          ```sql
+          CREATE TABLE course_enrollments (
+              enrollment_id VARCHAR(32) PRIMARY KEY,
+              course_id VARCHAR(32) NOT NULL,
+              lessons_viewed INT NOT NULL,
+              total_lessons INT NOT NULL,
+              final_exam_score NUMERIC(5,2),
+              pass_threshold NUMERIC(5,2) NOT NULL DEFAULT 80.00
+          );
+
+          INSERT INTO course_enrollments VALUES
+              ('E1', 'CRS-1', 10, 10, 90.00, 80.00), -- Xem đủ + Đậu thi
+              ('E2', 'CRS-1', 10, 10, 65.00, 80.00), -- Xem đủ nhưng rớt thi
+              ('E3', 'CRS-1', 10, 10, NULL,  80.00), -- Xem đủ nhưng chưa thi
+              ('E4', 'CRS-1',  4, 10, NULL,  80.00); -- Bỏ dở giữa chừng
+
+          -- QUERY ĐÚNG: Phục vụ riêng đội Nội dung (content_completion_rate) và đội Khảo thí (certification_rate)
+          SELECT
+              course_id,
+              COUNT(*) AS enrolled_count,
+              ROUND(100.0 * COUNT(*) FILTER (WHERE lessons_viewed = total_lessons) / COUNT(*), 2)
+                  AS content_completion_rate_pct,       -- 75.00% (3/4 xem hết bài)
+              ROUND(100.0 * COUNT(*) FILTER (
+                  WHERE lessons_viewed = total_lessons
+                    AND final_exam_score IS NOT NULL
+                    AND final_exam_score >= pass_threshold
+              ) / COUNT(*), 2)
+                  AS certification_completion_rate_pct  -- 25.00% (1/4 đủ chuẩn cấp chứng chỉ)
+          FROM course_enrollments
+          GROUP BY course_id;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `learning_completion_metrics.sql` trên PostgreSQL để kiểm chứng hai tỷ lệ `75.00%` và `25.00%` cùng tồn tại minh bạch trên cùng tập dữ liệu.
+          2. Trong Semantic Layer và UI Dashboard, cấm dùng nhãn ngắn `Completion Rate`; bắt buộc hiển thị đầy đủ `Content Completion Rate` và `Certification Pass Rate` kèm tooltip công thức.
+          3. **Case biên tự thử:**
+             - Học viên thi đậu bài kiểm tra đầu khóa (test-out) mà không cần xem hết video: cần ghi rõ chính sách cấp chứng chỉ có yêu cầu `lessons_viewed = total_lessons` hay chỉ yêu cầu `final_exam_score >= pass_threshold`.
+             - Khóa học tự do không có bài thi (`total_assessments = 0`): `certification_completion_rate` phải trả `NULL` (Not Applicable), không được gán `0%` hay tự ý bằng `content_completion_rate`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Trong hồ sơ thương nhân, merchantId thay đổi khi doanh nghiệp tái đăng ký giấy phép ở hệ thống thanh toán nhưng giữ nguyên ở hệ thống chống gian lận; nhóm cần phân tích vòng đời định danh và ý nghĩa của việc thay mã."
+        resolve: "Phân tầng vòng đời định danh thành hai cấp có ý nghĩa khác nhau: `legalMerchantAccountId` (thay đổi mỗi khi doanh nghiệp tái đăng ký giấy phép hoặc đổi pháp nhân — dùng trong hệ thống thanh toán, hợp đồng pháp lý và quyết toán thuế) và `persistentMerchantEntityId` (giữ nguyên xuyên suốt các lần tái đăng ký thông qua liên kết tới chủ sở hữu hưởng lợi/mã kế thừa `parentMerchantId` — dùng trong hệ thống chống gian lận để không bị xóa sạch lịch sử rủi ro khi doanh nghiệp đổi giấy phép). Đồng thời lưu bảng lịch sử liên kết định danh (`previousMerchantId -> newMerchantId`, kèm ngày hiệu lực) để hai hệ thống đối chiếu được dữ liệu quá khứ."
+        knowledge: "Quản trị vòng đời định danh (Identifier Lifecycle Management) xác định quy tắc khi nào một thực thể giữ nguyên mã cũ và khi nào phải cấp mã mới (khi thay đổi bản chất pháp lý hoặc tách/nhập). Vì nhu cầu tuân thủ pháp lý (tách biệt theo từng giấy phép) khác với nhu cầu kiểm soát rủi ro liên tục (theo dõi chủ thể thực), việc duy trì định danh pháp nhân song song với định danh thực thể bền vững kèm bảng lịch sử kế thừa là thiết kế bắt buộc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Thương nhân A bị cảnh báo gian lận tỷ lệ chargeback cao dưới `merchantId = M-100`. Sau đó doanh nghiệp tái đăng ký giấy phép kinh doanh mới:
+          - Hệ thống Thanh toán cấp mã mới `M-200` (hợp lý về mặt pháp lý/quyết toán thuế theo giấy phép mới).
+          - Nếu Hệ thống Chống gian lận cũng dùng chung `merchantId` làm khóa duy nhất mà không giữ mã thực thể gốc hay bảng kế thừa -> thương nhân `M-200` xuất hiện như **một đối tác mới tinh chưa từng vi phạm**, vượt qua toàn bộ bộ lọc rủi ro! Ngược lại, nếu Thanh toán giữ nguyên `M-100`, báo cáo quyết toán hóa đơn theo giấy phép cũ và mới bị trộn lẫn bất hợp pháp!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL mô hình hóa vòng đời định danh 2 tầng & bảng kế thừa (`merchant_identity_lifecycle.sql`):**
+
+          ```sql
+          -- Tầng 1: Thực thể thương nhân bền vững xuyên suốt lịch sử rủi ro (Fraud/Risk scope)
+          CREATE TABLE persistent_merchant_entities (
+              persistent_merchant_entity_id VARCHAR(32) PRIMARY KEY,
+              beneficial_owner_tax_id VARCHAR(32) NOT NULL
+          );
+
+          -- Tầng 2: Tài khoản pháp nhân theo từng chu kỳ giấy phép (Payment/Tax scope)
+          CREATE TABLE legal_merchant_accounts (
+              legal_merchant_account_id VARCHAR(32) PRIMARY KEY,
+              persistent_merchant_entity_id VARCHAR(32) NOT NULL
+                  REFERENCES persistent_merchant_entities(persistent_merchant_entity_id),
+              business_license_no VARCHAR(40) NOT NULL,
+              previous_account_id VARCHAR(32) REFERENCES legal_merchant_accounts(legal_merchant_account_id),
+              effective_from DATE NOT NULL,
+              effective_to DATE
+          );
+
+          CREATE TABLE payment_chargebacks (
+              cb_id VARCHAR(32) PRIMARY KEY,
+              legal_merchant_account_id VARCHAR(32) NOT NULL
+                  REFERENCES legal_merchant_accounts(legal_merchant_account_id),
+              amount NUMERIC(18,2) NOT NULL
+          );
+
+          INSERT INTO persistent_merchant_entities VALUES ('ENT-01', 'TAX-999888');
+          INSERT INTO legal_merchant_accounts VALUES
+              ('M-100', 'ENT-01', 'LIC-2024', NULL,    '2024-01-01', '2026-10-31'),
+              ('M-200', 'ENT-01', 'LIC-2026', 'M-100', '2026-11-01', NULL);
+          INSERT INTO payment_chargebacks VALUES
+              ('CB-1', 'M-100', 5000.00),
+              ('CB-2', 'M-200', 1200.00);
+
+          -- Góc nhìn Thanh toán/Thuế: tách bạch chính xác theo từng giấy phép M-100 vs M-200
+          SELECT legal_merchant_account_id, SUM(amount) AS license_chargeback_amount
+          FROM payment_chargebacks
+          GROUP BY legal_merchant_account_id;
+
+          -- Góc nhìn Chống gian lận: gom toàn bộ rủi ro lịch sử theo persistent_merchant_entity_id
+          SELECT
+              a.persistent_merchant_entity_id,
+              COUNT(c.cb_id) AS lifetime_chargebacks,
+              SUM(c.amount)  AS lifetime_risk_exposure
+          FROM legal_merchant_accounts a
+          JOIN payment_chargebacks c ON c.legal_merchant_account_id = a.legal_merchant_account_id
+          GROUP BY a.persistent_merchant_entity_id; -- ENT-01: 2 chargebacks, 6200.00
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `merchant_identity_lifecycle.sql` trên PostgreSQL để kiểm chứng hai góc nhìn truy vấn độc lập nhưng liên thông chặt chẽ qua `persistent_merchant_entity_id` và `previous_account_id`.
+          2. Đặc tả trong hợp đồng dữ liệu: ghi rõ quy tắc **Identity Split/Merge Policy** — sự kiện nào bắt buộc cấp `legalMerchantAccountId` mới, sự kiện nào vẫn giữ `persistentMerchantEntityId`.
+          3. **Case biên tự thử:**
+             - Doanh nghiệp bị bán lại hoàn toàn cho chủ sở hữu hưởng lợi mới (M&A): lúc này `persistentMerchantEntityId` có thể cần đánh dấu điểm chuyển giao quyền sở hữu thay vì giữ vô thời hạn.
+             - Hai thương nhân hợp nhất thành một pháp nhân mới: sử dụng bảng cầu N-N `merchant_lineage(old_id, new_id, relation_type)` thay vì cột đơn `previous_account_id`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một tập dữ liệu sản phẩm có trường category chuyển từ phân loại theo công dụng sang phân loại theo bộ phận kinh doanh trong đợt tái cấu trúc, khiến báo cáo lịch sử thay đổi khi chạy lại; nhóm cần quản trị phiên bản và ngày hiệu lực của hệ phân loại."
+        resolve: "Ngừng việc ghi đè trực tiếp trường `category` cũ trên bản ghi sản phẩm khiến lịch sử bị biến dạng. Áp dụng hai cơ chế quản trị hệ phân loại: (1) đánh phiên bản và tách thuộc tính rõ ràng theo trục phân loại (ví dụ `functionalCategory` cho phân loại theo công dụng và `businessUnitCategory_v2` cho phân loại theo bộ phận kinh doanh kèm `taxonomyVersion` và `effectiveFrom`/`effectiveTo`); (2) lưu lịch sử thay đổi phân loại theo mô hình Slowly Changing Dimension Type 2 (SCD Type 2) trong kho dữ liệu để hỗ trợ tường minh hai chế độ báo cáo: `as-was` (phân loại đúng tại thời điểm giao dịch lịch sử diễn ra, bảo đảm báo cáo cũ chạy lại không bị sai khác) và `as-is` (quy đổi toàn bộ lịch sử theo sơ đồ bộ phận mới khi cần so sánh tái cấu trúc)."
+        knowledge: "Hệ phân loại (Taxonomy) thay đổi theo chiến lược tổ chức theo thời gian. Nếu cập nhật ghi đè tại chỗ (SCD Type 1) mà không quản trị phiên bản và ngày hiệu lực, hệ thống mất khả năng tái lập báo cáo lịch sử (historical reproducibility) và trộn lẫn hai hệ quy chiếu phân loại khác nhau trong cùng một chuỗi thời gian."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sản phẩm `SKU-PHONE-1` trong Q1–Q3 năm 2026 thuộc danh mục `"Thiết bị liên lạc"` (công dụng). Ngày `01/10/2026`, công ty tái cấu trúc và ghi đè trực tiếp `UPDATE dim_products SET category = 'Khối Tiêu dùng'`:
+          - Khi chạy lại báo cáo tài chính Q1/2026 để kiểm toán, toàn bộ bảng tổng hợp doanh thu Q1 bị biến mất nhóm `"Thiết bị liên lạc"` và đổi thành `"Khối Tiêu dùng"` — **vi phạm khả năng tái lập báo cáo lịch sử (non-reproducible history)** và trộn lẫn hai trục phân loại hoàn toàn khác nhau!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL quản trị phiên bản Taxonomy + SCD Type 2 hỗ trợ đồng thời báo cáo `as-was` và `as-is` (`taxonomy_scd2_versioning.sql`):**
+
+          ```sql
+          CREATE TABLE dim_product_taxonomy_scd2 (
+              surrogate_key SERIAL PRIMARY KEY,
+              product_id VARCHAR(32) NOT NULL,
+              taxonomy_version VARCHAR(16) NOT NULL,
+              functional_category VARCHAR(64) NOT NULL,
+              business_unit_category VARCHAR(64),
+              effective_from DATE NOT NULL,
+              effective_to DATE NOT NULL DEFAULT '9999-12-31',
+              is_current BOOLEAN NOT NULL
+          );
+
+          CREATE TABLE fact_sales (
+              sale_id VARCHAR(32) PRIMARY KEY,
+              product_id VARCHAR(32) NOT NULL,
+              sale_date DATE NOT NULL,
+              amount NUMERIC(18,2) NOT NULL
+          );
+
+          INSERT INTO dim_product_taxonomy_scd2
+              (product_id, taxonomy_version, functional_category, business_unit_category, effective_from, effective_to, is_current)
+          VALUES
+              ('SKU-PHONE-1', 'v1_functional', 'Thiết bị liên lạc', NULL,             '2026-01-01', '2026-09-30', FALSE),
+              ('SKU-PHONE-1', 'v2_org_bu',     'Thiết bị liên lạc', 'Khối Tiêu dùng', '2026-10-01', '9999-12-31', TRUE);
+
+          INSERT INTO fact_sales VALUES
+              ('S1', 'SKU-PHONE-1', '2026-03-15', 1000.00),
+              ('S2', 'SKU-PHONE-1', '2026-10-15', 1500.00);
+
+          -- Chế độ 1 (AS-WAS): Tái lập đúng phân loại tại thời điểm giao dịch diễn ra
+          SELECT
+              f.sale_id,
+              f.sale_date,
+              d.taxonomy_version,
+              COALESCE(d.business_unit_category, d.functional_category) AS category_as_was,
+              f.amount
+          FROM fact_sales f
+          JOIN dim_product_taxonomy_scd2 d
+            ON d.product_id = f.product_id
+           AND f.sale_date BETWEEN d.effective_from AND d.effective_to
+          ORDER BY f.sale_id;
+
+          -- Chế độ 2 (AS-IS): Ánh xạ lịch sử theo cơ cấu bộ phận hiện hành (so sánh tăng trưởng sau tái cấu trúc)
+          SELECT
+              f.sale_id,
+              f.sale_date,
+              d.business_unit_category AS category_as_is,
+              f.amount
+          FROM fact_sales f
+          JOIN dim_product_taxonomy_scd2 d
+            ON d.product_id = f.product_id AND d.is_current = TRUE
+          ORDER BY f.sale_id;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `taxonomy_scd2_versioning.sql` trên PostgreSQL để kiểm chứng `S1` ở chế độ `AS-WAS` giữ nguyên `'v1_functional'` / `'Thiết bị liên lạc'`, còn ở chế độ `AS-IS` quy chiếu được về `'Khối Tiêu dùng'`.
+          2. Tuyệt đối không trộn hai `taxonomy_version` trên cùng một nhãn biểu đồ mà không chú thích chuyển đổi trục phân loại (`functional_category` vs `business_unit_category`).
+          3. **Case biên tự thử:**
+             - Giao dịch chỉnh sửa/hoàn trả vào ngày `2026-10-05` cho đơn hàng gốc ngày `2026-09-28`: quy định rõ hoàn trả theo phân loại của đơn gốc hay ngày phát sinh hoàn trả.
+             - Chồng lấn khoảng ngày `effective_from..effective_to` trong SCD Type 2 gây nhân đôi dòng khi `JOIN` -> thêm test dbt/SQL kiểm tra không có khoảng ngày giao nhau cho cùng `product_id`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một nền tảng dữ liệu triển khai business glossary cho các chỉ số nhưng mỗi phòng ban vẫn có bản định nghĩa riêng trong tài liệu nội bộ; khi xây báo cáo chung, nhóm cần xác định chủ sở hữu thuật ngữ, cách kiểm chứng hiểu đúng và cơ chế xử lý khi hai định nghĩa xung đột."
+        resolve: "Chuyển mô hình quản trị từ tài liệu tham khảo thụ động sang quản trị ngữ nghĩa thực thi được: (1) chỉ định **Chủ sở hữu dữ liệu (Business Data Steward)** duy nhất cho mỗi chỉ số lõi có thẩm quyền phê duyệt định nghĩa chính thức; (2) thiết lập quy trình xử lý xung đột bắt buộc qua Hội đồng Dữ liệu: nếu một bên chứng minh được cần cách tính khác cho nghiệp vụ riêng thì bắt buộc tách thành một tên thuật ngữ/chỉ số mới hoàn toàn thay vì giữ hai định nghĩa cho cùng một tên; (3) gắn kết trực tiếp glossary với **tầng ngữ nghĩa kỹ thuật (Semantic Layer / dbt metrics & Data Contracts)** sao cho mọi dashboard chung chỉ được phép đọc công thức chuẩn duy nhất từ mã hóa tập trung, kèm kiểm thử đối soát tự động giữa báo cáo chung và dữ liệu nguồn để kiểm chứng không có sai lệch hiểu nhầm."
+        knowledge: "Quản trị ngữ nghĩa bền vững đòi hỏi ba trụ cột đi liền nhau: chủ sở hữu chịu trách nhiệm (Data Ownership/Stewardship), quy trình phân xử xung đột và tách tên thuật ngữ (Conflict Resolution & Term Disambiguation), và cơ chế thực thi bằng mã nguồn (Semantic Layer + Data Contracts). Nếu định nghĩa chỉ nằm trên văn bản tách rời khỏi pipeline tính toán, hiện tượng trôi lệch ngữ nghĩa (semantic drift) giữa các phòng ban chắc chắn sẽ tái diễn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Business Glossary viết trên Wiki nói: *"Active Customer = Khách có ít nhất 1 đơn hàng thành công trong 30 ngày gần nhất"*.
+          - Phòng Sales tự viết SQL trên dashboard riêng: lọc `last_login_date >= NOW() - 30d`.
+          - Phòng Marketing tự viết SQL riêng: lọc `paid_order_date >= NOW() - 90d`.
+          - Khi họp Ban điều hành, cả hai báo cáo đều ghi tiêu đề **"Active Customers"** nhưng số liệu lệch nhau 3 lần vì định nghĩa trên Wiki không gắn với mã thực thi, không có Data Steward phân xử, và không có bài test đối soát tự động!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Đặc tả Quản trị Ngữ nghĩa Thực thi được (Governance-as-Code Contract) (`semantic-governance-contract.yaml`):**
+
+          ```yaml
+          semanticGovernance:
+            metricName: active_paying_customers_30d
+            businessDataSteward: "head-of-growth-analytics@company.com"
+            conflictResolutionPolicy:
+              rule: "Một tên chỉ số chỉ có MỘT công thức; nếu phòng ban cần định nghĩa khác (ví dụ theo đăng nhập), BẮT BUỘC đặt tên mới là active_logged_in_users_30d."
+              escalationForum: "Bi-weekly Data Governance Council"
+            canonicalImplementation:
+              model: "mart_customer_activity"
+              filter: "order_status = 'PAID' AND paid_at >= CURRENT_DATE - INTERVAL '30 days'"
+              grain: "canonical_customer_id"
+          ```
+
+          **B. Script SQL đối soát tự động phát hiện Semantic Drift giữa dashboard phòng ban và Semantic Layer chuẩn (`semantic_reconciliation_test.sql`):**
+
+          ```sql
+          CREATE TABLE mart_customer_activity (
+              canonical_customer_id VARCHAR(32) PRIMARY KEY,
+              last_paid_order_at DATE,
+              last_login_at DATE
+          );
+
+          INSERT INTO mart_customer_activity VALUES
+              ('C1', '2026-11-20', '2026-11-28'), -- Active cả mua lẫn login
+              ('C2', '2026-08-01', '2026-11-28'); -- Chỉ login, không mua trong 30d
+
+          -- Tạo view tầng ngữ nghĩa chuẩn duy nhất (Single Source of Truth)
+          CREATE OR REPLACE VIEW sem_active_paying_customers_30d AS
+          SELECT COUNT(DISTINCT canonical_customer_id) AS metric_value
+          FROM mart_customer_activity
+          WHERE last_paid_order_at >= DATE '2026-11-29' - INTERVAL '30 days';
+
+          -- Kiểm thử đối soát (CI Data Quality Gate): phát hiện ngay nếu dashboard tự viết lọc nhầm last_login_at
+          WITH canonical AS (
+              SELECT metric_value FROM sem_active_paying_customers_30d
+          ),
+          rogue_sales_query AS (
+              SELECT COUNT(DISTINCT canonical_customer_id) AS metric_value
+              FROM mart_customer_activity
+              WHERE last_login_at >= DATE '2026-11-29' - INTERVAL '30 days'
+          )
+          SELECT
+              c.metric_value AS canonical_value,
+              r.metric_value AS rogue_dashboard_value,
+              CASE
+                  WHEN c.metric_value <> r.metric_value THEN 'DRIFT_DETECTED_BLOCK_PUBLISH'
+                  ELSE 'ALIGNED'
+              END AS governance_check_status
+          FROM canonical c, rogue_sales_query r;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `semantic_reconciliation_test.sql` trên PostgreSQL để thấy kiểm thử tự động bắt ngay `DRIFT_DETECTED_BLOCK_PUBLISH` (`canonical=1` vs `rogue=2`).
+          2. Áp đặt quy trình CI: mọi thay đổi công thức metric trong Semantic Layer đều yêu cầu chữ ký duyệt (`CODEOWNERS`) của **Business Data Steward** phụ trách thuật ngữ đó.
+          3. **Case biên tự thử:**
+             - Phòng ban mới tự ý xuất báo cáo dùng tên trùng với thuật ngữ đã đăng ký trong Glossary: công cụ catalog (OpenMetadata/DataHub) gắn cờ chứng nhận (`Certified Metric`) chỉ cho bảng/view đọc từ Semantic Layer chính thức.
+             - Cách kiểm chứng hiểu đúng của người dùng cuối: hiển thị tự động định nghĩa, Data Steward và ngày cập nhật công thức trực tiếp trên thẻ metric của BI tool (lineage từ glossary -> dashboard).
+        readmeRelated:
+          anchorList: []

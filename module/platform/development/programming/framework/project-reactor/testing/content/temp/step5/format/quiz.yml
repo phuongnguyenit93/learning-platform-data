@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "StepVerifier cơ bản: Xác minh tín hiệu, lỗi và hoàn tất"
+    questions:
+      - index: 0
+        question: 'Mục đích chính của `StepVerifier` trong `reactor-test` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi chạy mọi publisher trên một thread cố định"
+            explanation: "Sai: `StepVerifier` đăng ký (subscribe) vào publisher như một subscriber kiểm thử, không ép mọi publisher chạy trên một thread cố định; việc chọn thread do các `Scheduler` trong pipeline quyết định."
+          - id: B
+            answer: "Đo mức sử dụng CPU của từng operator trong pipeline"
+            explanation: "Sai: `StepVerifier` dùng để xác minh chuỗi tín hiệu Reactive Streams, không phải công cụ profiling hay đo mức tiêu thụ CPU của từng operator."
+          - id: C
+            answer: "Kiểm tra thứ tự onNext và các tín hiệu kết thúc"
+            explanation: "Đúng: `StepVerifier` tạo một subscriber kiểm thử để xác minh tuần tự các tín hiệu `onNext` và tín hiệu kết thúc (`onComplete` hoặc `onError`) theo đúng kịch bản kỳ vọng."
+          - id: D
+            answer: "Thay broker bằng một hàng đợi khi chạy unit test"
+            explanation: "Sai: `StepVerifier` chỉ kiểm tra luồng `Mono`/`Flux` trong bộ nhớ bằng cơ chế Reactive Streams, không cung cấp hàng đợi thay thế cho message broker."
+        correctAnswerId: C
+      - index: 1
+        question: 'Với `Mono.just("OK")`, kịch bản StepVerifier nào thành công?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`expectNext("OK").verifyComplete()`'
+            explanation: "Đúng: `Mono.just(\"OK\")` phát đúng một tín hiệu `onNext(\"OK\")` rồi kết thúc bằng `onComplete`, khớp với `expectNext(\"OK\").verifyComplete()`."
+          - id: B
+            answer: '`expectNext("NO").verifyComplete()`'
+            explanation: "Sai: Giá trị thực tế được phát là `\"OK\"`, nên `expectNext(\"NO\")` sẽ thất bại với lỗi assertion ngay khi nhận phần tử."
+          - id: C
+            answer: '`expectNext("OK").verifyError()`'
+            explanation: "Sai: `Mono.just(\"OK\")` hoàn tất bình thường bằng `onComplete` chứ không phát `onError`, nên `verifyError()` sẽ thất bại."
+          - id: D
+            answer: '`expectNextCount(2).verifyComplete()`'
+            explanation: "Sai: `Mono.just(\"OK\")` chỉ phát duy nhất 1 phần tử trước khi hoàn tất, nên kỳ vọng 2 phần tử bằng `expectNextCount(2)` sẽ thất bại."
+        correctAnswerId: A
+      - index: 2
+        question: 'Đối với `Mono.empty()`, kịch bản kiểm thử nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`expectNextCount(1).verifyComplete()`'
+            explanation: "Sai: `Mono.empty()` không phát bất kỳ phần tử `onNext` nào, nên `expectNextCount(1)` sẽ thất bại khi nhận ngay tín hiệu `onComplete`."
+          - id: B
+            answer: '`expectError().verify()` để kiểm tra giá trị rỗng'
+            explanation: "Sai: `Mono.empty()` biểu diễn nguồn hoàn tất rỗng (`onComplete`), không phát tín hiệu lỗi `onError`."
+          - id: C
+            answer: '`expectComplete().verify()` khi không có onNext'
+            explanation: "Đúng: `Mono.empty()` hoàn tất ngay lập tức mà không có `onNext`, do đó `expectComplete().verify()` xác minh chính xác luồng rỗng."
+          - id: D
+            answer: '`expectNext((String) null).verifyComplete()`'
+            explanation: "Sai: Reactive Streams và Project Reactor không cho phép phần tử `null` trong `onNext`, và `Mono.empty()` không phát tín hiệu `onNext` nào."
+        correctAnswerId: C
+      - index: 3
+        question: 'Với `Flux.just(1, 2, 3)`, kỳ vọng nào kiểm tra đúng cả giá trị lẫn thứ tự?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`expectNext(1, 2, 3).verifyError()`'
+            explanation: "Sai: `Flux.just(1, 2, 3)` kết thúc bằng `onComplete` sau khi phát đủ 3 số, không phát `onError` nên `verifyError()` sẽ thất bại."
+          - id: B
+            answer: '`expectNext(3, 2, 1).expectComplete().verify()`'
+            explanation: "Sai: `Flux.just(1, 2, 3)` phát theo thứ tự `1`, `2`, `3`; kỳ vọng `3, 2, 1` sai thứ tự nên assertion sẽ báo lỗi ngay ở phần tử đầu tiên."
+          - id: C
+            answer: '`expectNext(1, 2, 3).verifyComplete()`'
+            explanation: "Đúng: `expectNext(1, 2, 3)` đối chiếu lần lượt từng giá trị `onNext` theo đúng thứ tự phát và `verifyComplete()` xác nhận tín hiệu hoàn tất."
+          - id: D
+            answer: '`expectNext(1, 3, 2).verifyComplete()`'
+            explanation: "Sai: Thứ tự phát của `Flux.just(1, 2, 3)` là `1, 2, 3`, nên kỳ vọng `1, 3, 2` sẽ sai ở phần tử thứ hai."
+        correctAnswerId: C
+      - index: 4
+        question: 'Publisher phát `IllegalStateException` rồi kết thúc; cách kỳ vọng tín hiệu nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`expectComplete().verify()` sau khi nhận lỗi từ nguồn'
+            explanation: "Sai: Theo đặc tả Reactive Streams, một khi đã phát `onError` thì luồng kết thúc ngay và không thể phát thêm `onComplete`."
+          - id: B
+            answer: '`expectNext(IllegalStateException.class).verify()`'
+            explanation: "Sai: `expectNext(...)` dùng để kiểm tra dữ liệu `onNext`, còn ngoại lệ kết thúc luồng được gửi qua tín hiệu `onError` chứ không phải `onNext`."
+          - id: C
+            answer: '`expectNextCount(1).verifyComplete()`'
+            explanation: "Sai: Publisher kết thúc bằng lỗi mà không phát dữ liệu `onNext`, nên kỳ vọng 1 phần tử rồi `verifyComplete()` đều không khớp."
+          - id: D
+            answer: '`expectError(IllegalStateException.class).verify()`'
+            explanation: "Đúng: `expectError(IllegalStateException.class)` xác minh tín hiệu terminal là `onError` đúng kiểu ngoại lệ mong đợi, sau đó `.verify()` kích hoạt chạy kịch bản."
+        correctAnswerId: D
+      - index: 5
+        question: '`expectNextMatches(v -> v > 0)` kiểm tra điều gì ở tín hiệu kế tiếp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị lỗi onError được chuyển thành số dương"
+            explanation: "Sai: `expectNextMatches` chỉ áp dụng cho tín hiệu dữ liệu `onNext`, không kiểm tra hay biến đổi tín hiệu lỗi `onError`."
+          - id: B
+            answer: "Kiểm giá trị onNext tiếp theo bằng predicate"
+            explanation: "Đúng: `expectNextMatches` nhận một `Predicate` và kiểm tra xem giá trị `onNext` tiếp theo có thỏa mãn điều kiện (`v > 0`) hay không."
+          - id: C
+            answer: "Thời gian chờ tín hiệu kế tiếp phải lớn hơn không"
+            explanation: "Sai: Phương thức này kiểm tra giá trị của phần tử `onNext`, không đo hay giới hạn thời gian chờ tín hiệu."
+          - id: D
+            answer: "Số phần tử onNext còn lại phải lớn hơn không"
+            explanation: "Sai: Predicate `v -> v > 0` đánh giá trực tiếp phần tử `onNext` tiếp theo, không đếm số lượng phần tử còn lại trong luồng."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi muốn kiểm nhiều trường của DTO nhận từ Mono, thao tác StepVerifier nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`assertNext(dto -> assertEquals(42, dto.id()))`'
+            explanation: "Đúng: `assertNext` nhận một `Consumer` để chạy các câu lệnh assertion (như `assertEquals`) trên nhiều thuộc tính của đối tượng `onNext`."
+          - id: B
+            answer: '`thenRequest(dto -> assertEquals(42, dto.id()))`'
+            explanation: "Sai: `thenRequest(long)` chỉ nhận số lượng phần tử muốn yêu cầu thêm qua `Subscription`, không nhận lambda assertion cho DTO."
+          - id: C
+            answer: '`expectNextCount(dto -> dto.id() == 42)`'
+            explanation: "Sai: `expectNextCount(long)` nhận một số nguyên đếm số phần tử `onNext`, không nhận predicate hay biểu thức kiểm tra trường của DTO."
+          - id: D
+            answer: '`expectErrorMatches(dto -> dto.id() == 42)`'
+            explanation: "Sai: `expectErrorMatches` dùng để kiểm tra `Throwable` của tín hiệu `onError`, không dùng cho đối tượng dữ liệu từ `onNext`."
+        correctAnswerId: A
+      - index: 7
+        question: '`expectNextCount(3)` khác `expectNext(a,b,c)` chủ yếu ở điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đếm ba giá trị onNext mà không so nội dung"
+            explanation: "Đúng: `expectNextCount(3)` chỉ xác minh có đúng 3 tín hiệu `onNext` được phát ra liên tiếp mà không so sánh giá trị cụ thể như `expectNext(a, b, c)`."
+          - id: B
+            answer: "Chỉ xác nhận đã request ba phần tử từ upstream"
+            explanation: "Sai: `expectNextCount(3)` kiểm tra số tín hiệu `onNext` thực tế nhận được từ publisher, không phải xác nhận số demand đã gửi bằng `request(3)`."
+          - id: C
+            answer: "Chỉ xác nhận có đúng ba subscriber đang hoạt động"
+            explanation: "Sai: `StepVerifier` theo dõi tín hiệu trên một subscription duy nhất, `expectNextCount(3)` không đếm số subscriber."
+          - id: D
+            answer: "Chỉ xác nhận ba giây đã trôi qua khi tạo publisher"
+            explanation: "Sai: Tham số `3` là số lượng tín hiệu `onNext` kỳ vọng, hoàn toàn không liên quan đến thời gian tính bằng giây."
+        correctAnswerId: A
+      - index: 8
+        question: 'Nếu dùng `verifyComplete()` ở cuối kịch bản, phương thức này làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận cả onError lẫn onComplete làm kết thúc"
+            explanation: "Sai: `verifyComplete()` yêu cầu tín hiệu kết thúc bắt buộc phải là `onComplete`; nếu gặp `onError`, test sẽ thất bại."
+          - id: B
+            answer: "Gửi tín hiệu cancel thay cho xác nhận hoàn tất"
+            explanation: "Sai: Phương thức này không hủy luồng mà chờ và xác minh luồng tự kết thúc bình thường bằng `onComplete`."
+          - id: C
+            answer: "Chỉ khai báo điều kiện onComplete mà chưa chạy test"
+            explanation: "Sai: Các hàm bắt đầu bằng `verify...` (như `verifyComplete()`) vừa thêm kỳ vọng terminal vừa thực sự subscribe để chạy kiểm thử, khác với `expectComplete()` vốn mới chỉ khai báo kỳ vọng."
+          - id: D
+            answer: "Bắt đầu xác minh và đòi hỏi tín hiệu onComplete"
+            explanation: "Đúng: `verifyComplete()` là tổ hợp tương đương `expectComplete().verify()`, tức là vừa đòi hỏi tín hiệu `onComplete` vừa kích hoạt thực thi kịch bản kiểm thử."
+        correctAnswerId: D
+      - index: 9
+        question: 'Vì sao nên gọi `verify(Duration.ofSeconds(2))` khi test luồng bất đồng bộ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc tất cả operator chạy trên scheduler hai thread"
+            explanation: "Sai: Tham số `Duration` chỉ đặt timeout cho bước xác minh của `StepVerifier`, không cấu hình hay ép số thread của `Scheduler`."
+          - id: B
+            answer: "Đặt giới hạn chờ để test không treo vô thời hạn"
+            explanation: "Đúng: `verify(Duration)` đặt giới hạn thời gian chờ tối đa; nếu luồng bất đồng bộ bị treo hoặc quên hoàn tất sau 2 giây, test sẽ fail ngay thay vì block vô thời hạn."
+          - id: C
+            answer: "Giới hạn tổng số tín hiệu onNext tối đa là hai"
+            explanation: "Sai: `Duration.ofSeconds(2)` là ngưỡng thời gian timeout chứ không giới hạn số lượng tín hiệu `onNext` được phát."
+          - id: D
+            answer: "Tăng số lượng request ban đầu tới publisher lên hai"
+            explanation: "Sai: Demand ban đầu được cấu hình qua `StepVerifier.create(source, initialRequest)` hoặc `StepVerifierOptions`, không phải qua `verify(Duration)`."
+        correctAnswerId: B
+      - index: 10
+        question: 'Khi kiểm thử `Flux.never()`, cách kết thúc StepVerifier nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`expectSubscription().thenCancel().verify()`'
+            explanation: "Đúng: `Flux.never()` không bao giờ phát dữ liệu hay tín hiệu kết thúc, nên test cần xác nhận đã subscribe rồi chủ động gọi `thenCancel().verify()` để hủy và kết thúc sạch."
+          - id: B
+            answer: '`expectSubscription().expectComplete().verify()`'
+            explanation: "Sai: `Flux.never()` không bao giờ phát `onComplete`, nên `expectComplete().verify()` sẽ chờ mãi cho đến khi timeout."
+          - id: C
+            answer: '`expectSubscription().expectNext(1).verify()`'
+            explanation: "Sai: `Flux.never()` không phát bất kỳ tín hiệu `onNext` nào, nên `expectNext(1)` sẽ không bao giờ được thỏa mãn."
+          - id: D
+            answer: '`expectSubscription().expectError().verify()`'
+            explanation: "Sai: `Flux.never()` cũng không phát tín hiệu `onError`, nên chờ lỗi bằng `expectError()` sẽ bị treo."
+        correctAnswerId: A
+      - index: 11
+        question: 'Một Mono dùng `onErrorResume` trả `"fallback"` khi lỗi; StepVerifier nên kỳ vọng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận onError gốc rồi mới đến onNext fallback"
+            explanation: "Sai: `onErrorResume` chặn và thay thế tín hiệu `onError` gốc bằng publisher dự phòng, nên subscriber downstream không nhận `onError` gốc."
+          - id: B
+            answer: "Nhận onComplete trước khi có giá trị fallback"
+            explanation: "Sai: Nếu nhận `onComplete` trước giá trị fallback thì luồng đã kết thúc sớm và không thể phát `\"fallback\"` qua `onNext`."
+          - id: C
+            answer: 'Nhận `fallback` bằng onError rồi nhận onComplete'
+            explanation: "Sai: Giá trị `\"fallback\"` là dữ liệu chuỗi được phát qua `onNext`, không thể gửi dưới dạng tín hiệu `onError`."
+          - id: D
+            answer: 'Nhận `fallback` bằng onNext rồi nhận onComplete'
+            explanation: "Đúng: Khi nguồn lỗi, `onErrorResume` chuyển sang `Mono.just(\"fallback\")`, nên downstream nhận `onNext(\"fallback\")` rồi kết thúc bằng `onComplete`."
+        correctAnswerId: D
+      - index: 12
+        question: 'Trong StepVerifier, `.as("đã đọc dữ liệu")` hữu ích chủ yếu khi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn nhãn bước kỳ vọng để dễ tìm lỗi assertion"
+            explanation: "Đúng: `.as(description)` gắn nhãn mô tả cho bước kỳ vọng ngay trước đó; khi bước này fail, thông báo lỗi sẽ kèm nhãn để định vị nguyên nhân nhanh hơn."
+          - id: B
+            answer: "Chuyển lỗi của publisher thành tín hiệu onComplete"
+            explanation: "Sai: `.as(...)` chỉ đặt mô tả phục vụ chẩn đoán assertion, không thay đổi hành vi hay chuyển đổi tín hiệu `onError` thành `onComplete`."
+          - id: C
+            answer: "Đưa nhãn vào Reactor Context của publisher"
+            explanation: "Sai: `.as(...)` là metadata của bước kiểm thử trong `StepVerifier`, không ghi dữ liệu vào Reactor `Context`."
+          - id: D
+            answer: "Thay thế giá trị onNext bằng chuỗi mô tả bước"
+            explanation: "Sai: Chuỗi truyền vào `.as(...)` chỉ hiển thị trong thông báo lỗi khi assertion thất bại, không ghi đè giá trị `onNext`."
+        correctAnswerId: A
+      - index: 13
+        question: "Sau khi kịch bản kết thúc, muốn kiểm tra tín hiệu bị drop, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`verifyComplete()` trả danh sách tín hiệu sau terminal'
+            explanation: "Sai: `verifyComplete()` trả về `Duration` (thời lượng chạy kịch bản), không trả danh sách các tín hiệu bị drop."
+          - id: B
+            answer: '`verifyThenAssertThat()` trả đối tượng assertion bổ sung'
+            explanation: "Đúng: `verifyThenAssertThat()` kích hoạt kiểm thử và trả về `StepVerifier.Assertions` với các hàm như `hasDropped(...)`, `hasDiscarded(...)` để kiểm tra tín hiệu bị drop sau khi verify."
+          - id: C
+            answer: '`expectNextCount()` trả danh sách tín hiệu đã discard'
+            explanation: "Sai: `expectNextCount()` trả về `StepVerifier.Step` để tiếp tục nối các bước kỳ vọng, không trả danh sách phần tử bị discard."
+          - id: D
+            answer: '`thenRequest()` trả bộ metadata về tín hiệu bị drop'
+            explanation: "Sai: `thenRequest()` cũng trả về builder `StepVerifier.Step` để khai báo bước kế tiếp, không trả metadata về drop signal."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Kiểm thử thời gian ảo với Virtual Time"
+    questions:
+      - index: 0
+        question: 'Khi dùng `StepVerifier.withVirtualTime`, vì sao nên tạo publisher trong lambda?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để StepVerifier tự chuyển nguồn nóng thành replay"
+            explanation: "Sai: `withVirtualTime` thay thế các `Scheduler` mặc định bằng `VirtualTimeScheduler`, không biến hot publisher thành `replay`."
+          - id: B
+            answer: "Để các ngoại lệ lập lịch được đổi thành onComplete"
+            explanation: "Sai: Ngoại lệ xảy ra trong quá trình lập lịch vẫn là `onError` hoặc ngoại lệ thực thi bình thường, không tự đổi thành `onComplete`."
+          - id: C
+            answer: "Để nguồn khởi tạo sau khi scheduler ảo được cài"
+            explanation: "Đúng: Các operator gắn thời gian (như `Flux.interval` hay `delayElements`) thường lấy `Scheduler` tại thời điểm lắp ráp/đăng ký; truyền `Supplier` (lambda) đảm bảo publisher được khởi tạo sau khi `VirtualTimeScheduler` đã được kích hoạt."
+          - id: D
+            answer: "Để mọi phần tử được biến thành một Mono lạnh mới"
+            explanation: "Sai: Lambda `Supplier` chỉ trì hoãn việc tạo publisher đến khi `withVirtualTime` cài xong virtual clock, không biến phần tử thành các `Mono` mới."
+        correctAnswerId: C
+      - index: 1
+        question: 'Trong test virtual time, `thenAwait(Duration.ofHours(1))` thường có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc publisher gửi tín hiệu hoàn tất ngay lập tức"
+            explanation: "Sai: `thenAwait` chỉ tua đồng hồ ảo tiến thêm một khoảng thời gian; publisher chỉ hoàn tất nếu tác vụ đã lập lịch thực sự phát `onComplete` trong khoảng thời gian đó."
+          - id: B
+            answer: "Tiến đồng hồ ảo để chạy các tác vụ đã lập lịch"
+            explanation: "Đúng: `thenAwait(Duration.ofHours(1))` tua nhanh đồng hồ của `VirtualTimeScheduler` thêm 1 giờ ngay lập tức trong bộ nhớ, kích hoạt các tác vụ đã hẹn giờ chạy mà không phải chờ thật."
+          - id: C
+            answer: "Chờ thật một giờ trên thread đang gọi kiểm thử"
+            explanation: "Sai: Mục tiêu của virtual time là tránh chờ thời gian thực; lệnh này không block thread thật suốt một giờ."
+          - id: D
+            answer: "Tăng số lượng phần tử đã request thêm một đơn vị"
+            explanation: "Sai: `thenAwait` điều khiển đồng hồ ảo chứ không gửi `request(1)` lên upstream `Subscription`."
+        correctAnswerId: B
+      - index: 2
+        question: 'Vì sao thường đặt `expectSubscription()` trước `expectNoEvent(Duration)`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì no-event chỉ chạy trước khi có subscriber đầu tiên"
+            explanation: "Sai: `expectNoEvent` kiểm tra khoảng lặng sau khi quá trình subscribe diễn ra, không phải chỉ chạy trước khi có subscriber đầu tiên."
+          - id: B
+            answer: "Vì onSubscribe cũng là tín hiệu được no-event kiểm tra"
+            explanation: "Đúng: `onSubscribe` cũng được `StepVerifier` tính là một sự kiện/tín hiệu; nếu không tiêu thụ nó bằng `expectSubscription()` trước, `expectNoEvent(Duration)` sẽ fail ngay khi nhận `onSubscribe`."
+          - id: C
+            answer: "Vì expectSubscription tự cấp yêu cầu cho mọi onNext"
+            explanation: "Sai: `expectSubscription()` chỉ xác nhận đã nhận tín hiệu `onSubscribe`, không tự động gửi thêm demand ngoài `initialRequest`."
+          - id: D
+            answer: "Vì no-event tự chuyển completion thành tín hiệu mới"
+            explanation: "Sai: `expectNoEvent` khẳng định không có bất kỳ sự kiện nào xảy ra trong khoảng thời gian ảo, không tạo hay chuyển đổi tín hiệu hoàn tất."
+        correctAnswerId: B
+      - index: 3
+        question: 'Với `Flux.interval(Duration.ofSeconds(1)).take(2)`, cặp giá trị nào được phát?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Hai giá trị `0L` rồi `2L` sau các lần tick'
+            explanation: "Sai: `Flux.interval` phát các số `Long` tăng dần đều từng đơn vị bắt đầu từ `0L`, nên phần tử thứ hai là `1L` chứ không phải `2L`."
+          - id: B
+            answer: 'Hai giá trị `2L` rồi `3L` sau các lần tick'
+            explanation: "Sai: Chuỗi đếm của `Flux.interval` luôn khởi đầu từ `0L`, không bắt đầu từ `2L`."
+          - id: C
+            answer: 'Hai giá trị `0L` và `1L` theo thứ tự'
+            explanation: "Đúng: `Flux.interval` phát dãy tuần tự `0L, 1L, 2L...` theo chu kỳ 1 giây; kết hợp `.take(2)` sẽ lấy hai giá trị đầu tiên là `0L` và `1L` rồi hoàn tất."
+          - id: D
+            answer: 'Hai giá trị `1L` rồi `2L` sau các lần tick'
+            explanation: "Sai: Chỉ số đầu tiên của `Flux.interval` là `0L`, không phải `1L`."
+        correctAnswerId: C
+      - index: 4
+        question: 'Trong StepVerifier virtual time, khác biệt chính giữa `expectNoEvent(d)` và `thenAwait(d)` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`expectNoEvent` phát onNext; `thenAwait` chặn mọi tín hiệu'
+            explanation: "Sai: Không phương thức nào trong hai phương thức này tự phát `onNext` hay chặn tín hiệu; chúng chỉ tua thời gian ảo và kiểm tra có tín hiệu phát sinh hay không."
+          - id: B
+            answer: '`expectNoEvent` kiểm sự im lặng; `thenAwait` chỉ chờ'
+            explanation: "Đúng: Cả hai đều tua đồng hồ ảo thêm `d`, nhưng `expectNoEvent(d)` fail nếu có bất kỳ tín hiệu nào (kể cả `onNext`, `onComplete`, `onError`, `onSubscribe`) xuất hiện trong lúc tua, còn `thenAwait(d)` chỉ tiến đồng hồ để các bước `expect...` kế tiếp kiểm tra."
+          - id: C
+            answer: '`expectNoEvent` cấp demand; `thenAwait` hủy subscription'
+            explanation: "Sai: Cả `expectNoEvent` và `thenAwait` đều không thay đổi demand hay hủy subscription."
+          - id: D
+            answer: '`expectNoEvent` đòi onComplete; `thenAwait` đòi onError'
+            explanation: "Sai: Không phương thức nào mặc định đòi `onComplete` hay `onError`; điều kiện terminal phải được khai báo riêng."
+        correctAnswerId: B
+      - index: 5
+        question: 'Muốn test `delayElements` nhanh và ít phụ thuộc thời gian máy chạy, nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng Thread.sleep cố định trước mỗi bước expectNext"
+            explanation: "Sai: `Thread.sleep` làm bộ test chậm và dễ flaky khi máy CI tải cao, không kiểm soát chính xác được lịch chạy của `delayElements`."
+          - id: B
+            answer: "Dùng polling real-time vòng lặp tới khi nhận đủ dữ liệu"
+            explanation: "Sai: Polling vòng lặp vẫn phụ thuộc thời gian thực (real-time) nên vừa tốn thời gian chờ thật vừa thiếu tính xác định."
+          - id: C
+            answer: "Dùng timestamp hệ điều hành làm kết quả kỳ vọng"
+            explanation: "Sai: Đồng hồ hệ điều hành chịu ảnh hưởng bởi tải CPU và lập lịch OS, khiến kết quả kiểm tra theo timestamp thực dễ sai lệch."
+          - id: D
+            answer: "Dùng virtual time rồi xác minh sự kiện theo đồng hồ ảo"
+            explanation: "Đúng: Dùng `StepVerifier.withVirtualTime` kết hợp `thenAwait` / `expectNoEvent` giúp kiểm tra chính xác độ trễ của `delayElements` trong vài mili-giây mà không phụ thuộc tốc độ máy."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Kiểm soát Backpressure và Demand"
+    questions:
+      - index: 0
+        question: 'Lệnh `StepVerifier.create(source, 0)` khởi tạo demand thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chưa request phần tử cho đến khi test yêu cầu thêm"
+            explanation: "Đúng: Tham số thứ hai (`0`) là `initialRequest`; `StepVerifier` sẽ đăng ký (`subscribe`) nhưng gửi demand ban đầu bằng `0`, chưa yêu cầu phần tử nào cho tới khi test gọi `thenRequest(...)`."
+          - id: B
+            answer: "Chỉ nhận một phần tử rồi tự động gửi tín hiệu cancel"
+            explanation: "Sai: `StepVerifier.create(source, 0)` không yêu cầu phần tử nào và cũng không tự động gửi `cancel`."
+          - id: C
+            answer: "Yêu cầu nguồn phát đúng không phần tử rồi hoàn tất"
+            explanation: "Sai: Theo chuẩn Reactive Streams, `request(0)` không hợp lệ để báo hoàn tất; ở đây `StepVerifier` giữ demand ở mức `0` (không gọi `request` ban đầu) để chờ lệnh `thenRequest`."
+          - id: D
+            answer: "Yêu cầu mọi phần tử của source ngay khi subscribe"
+            explanation: "Sai: Yêu cầu mọi phần tử ngay khi subscribe tương ứng với `Long.MAX_VALUE` (mặc định của `StepVerifier.create(source)`), ngược lại với tham số `0`."
+        correctAnswerId: A
+      - index: 1
+        question: 'Trong StepVerifier, `thenRequest(2)` có tác dụng nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu upstream phát đúng hai phần tử rồi hoàn tất"
+            explanation: "Sai: `thenRequest(2)` chỉ cấp thêm demand cho 2 phần tử; publisher không bắt buộc phải phát `onComplete` ngay sau đó nếu nguồn còn dữ liệu."
+          - id: B
+            answer: "Tăng demand thêm hai phần tử qua Subscription"
+            explanation: "Đúng: `thenRequest(2)` gọi `subscription.request(2)` tại bước hiện tại của kịch bản, cộng thêm 2 vào lượng demand đang có."
+          - id: C
+            answer: "Buộc publisher tạo hai giá trị onNext đồng bộ"
+            explanation: "Sai: `thenRequest(2)` chỉ thông báo khả năng nhận của subscriber, không ép publisher phải phát đồng bộ trên cùng thread."
+          - id: D
+            answer: "Đặt giới hạn hai giây cho toàn bộ kịch bản test"
+            explanation: "Sai: Tham số `2` là số phần tử demand (`long`), không phải thời gian timeout tính bằng giây."
+        correctAnswerId: B
+      - index: 2
+        question: 'Với `Flux.range(1,3)` và initial request bằng 1, bước nào cho phép kiểm hết ba phần tử?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đọc `1`, đợi onComplete, rồi kiểm `2` và `3`'
+            explanation: "Sai: Với demand ban đầu là 1, `Flux.range(1, 3)` mới phát `1` và chưa phát `onComplete` hay `2, 3` nếu test chưa request thêm."
+          - id: B
+            answer: 'Đọc `1`, request 2, rồi kiểm tiếp `2` và `3`'
+            explanation: "Đúng: Khi nhận và kiểm xong phần tử `1`, test cần gọi `thenRequest(2)` để cấp tiếp demand cho `2` và `3`, sau đó mới nhận đủ giá trị và `onComplete`."
+          - id: C
+            answer: 'Đọc `1`, gọi thenCancel, rồi kiểm `2` và `3`'
+            explanation: "Sai: Gọi `thenCancel` sẽ hủy subscription ngay lập tức nên `2` và `3` sẽ không bao giờ được phát."
+          - id: D
+            answer: 'Đọc `1`, gửi onError, rồi kiểm `2` và `3`'
+            explanation: "Sai: Subscriber không có quyền gửi tín hiệu `onError` ngược lên publisher, và `Flux.range` cũng không lỗi để phát tiếp `2` và `3`."
+        correctAnswerId: B
+      - index: 3
+        question: "Nếu initial request bằng 0 và không thêm demand, điều gì xảy ra với nguồn tuân thủ backpressure?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chưa phát onNext dù đã nhận được subscription"
+            explanation: "Đúng: Một publisher tuân thủ backpressure chỉ phát `onNext` trong phạm vi demand được cấp; khi demand bằng 0, dù đã `onSubscribe`, nó sẽ giữ im lặng và chưa phát `onNext`."
+          - id: B
+            answer: "Bắt buộc kết thúc bằng onError ngay lập tức"
+            explanation: "Sai: Không có demand không phải là điều kiện lỗi khiến publisher bắt buộc phát `onError`."
+          - id: C
+            answer: "Bắt buộc gửi onComplete trước khi có demand"
+            explanation: "Sai: Publisher có dữ liệu chưa được yêu cầu không được tự ý bỏ qua dữ liệu để gửi `onComplete`."
+          - id: D
+            answer: "Luôn phát một onNext bất kể demand hiện tại"
+            explanation: "Sai: Phát `onNext` khi demand bằng 0 là hành vi vi phạm quy tắc backpressure của Reactive Streams."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Điều khiển luồng phát với TestPublisher"
+    questions:
+      - index: 0
+        question: "Muốn mô phỏng publisher phát quá demand để thử xử lý sai chuẩn, TestPublisher hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng PublisherProbe ghi đè số lượng đã request"
+            explanation: "Sai: `PublisherProbe` chỉ quan sát các sự kiện subscribe/request/cancel chứ không phải publisher giả lập để cấu hình vi phạm backpressure."
+          - id: B
+            answer: "Đặt initial request bằng 0 trong StepVerifier"
+            explanation: "Sai: Đặt initial request bằng 0 trong `StepVerifier` chỉ kiểm soát phía subscriber, không làm một publisher chuẩn tự phát vượt demand."
+          - id: C
+            answer: "Dùng virtual time để publisher phát nhanh hơn"
+            explanation: "Sai: Virtual time chỉ mô phỏng đồng hồ cho các operator thời gian, không dùng để phá vỡ quy tắc request/demand."
+          - id: D
+            answer: 'Bật `Violation.REQUEST_OVERFLOW` trong TestPublisher'
+            explanation: "Đúng: `TestPublisher.createNoncompliant(Violation.REQUEST_OVERFLOW)` cho phép `TestPublisher` bỏ qua kiểm tra demand khi gọi `next(...)`, giúp mô phỏng nguồn phát dư so với lượng đã request."
+        correctAnswerId: D
+      - index: 1
+        question: 'Trong `TestPublisher`, cặp thao tác nào cho phép tự điều khiển luồng giá trị và kết thúc?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`assertSubscribers(1)` để phát và `flux()` để kết thúc'
+            explanation: "Sai: `assertSubscribers(1)` là assertion kiểm tra số subscriber, còn `flux()` trả về đối tượng `Flux` đại diện cho `TestPublisher` chứ không phát tín hiệu kết thúc."
+          - id: B
+            answer: '`assertMinRequested(1)` để phát và `mono()` để kết thúc'
+            explanation: "Sai: `assertMinRequested(1)` kiểm tra lượng demand tối thiểu và `mono()` trả về `Mono` bọc `TestPublisher`, không dùng để phát dữ liệu hay kết thúc luồng."
+          - id: C
+            answer: '`next(value)` phát onNext; `complete()` phát onComplete'
+            explanation: "Đúng: `next(value)` chủ động đẩy tín hiệu `onNext(value)` tới subscriber, còn `complete()` phát tín hiệu `onComplete` để kết thúc luồng."
+          - id: D
+            answer: '`wasSubscribed()` để phát và `assertCancelled()` kết thúc'
+            explanation: "Sai: `wasSubscribed()` kiểm tra trạng thái đã có subscriber hay chưa và `assertCancelled()` xác nhận hủy, không phải thao tác phát tín hiệu."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi cần đưa TestPublisher vào pipeline như một Flux, nên lấy nguồn bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `testPublisher.error()` để lấy Flux kiểm thử'
+            explanation: "Sai: `testPublisher.error(Throwable)` phát tín hiệu `onError` tới các subscriber hiện tại chứ không trả về một `Flux`."
+          - id: B
+            answer: 'Gọi `testPublisher.complete()` để lấy Flux kiểm thử'
+            explanation: "Sai: `testPublisher.complete()` gửi tín hiệu hoàn tất `onComplete` chứ không phải factory method trả về `Flux`."
+          - id: C
+            answer: 'Gọi `testPublisher.next()` để lấy Flux kiểm thử'
+            explanation: "Sai: `testPublisher.next(...)` phát phần tử `onNext` vào luồng, không trả về `Flux` để ghép vào pipeline."
+          - id: D
+            answer: 'Gọi `testPublisher.flux()` để lấy Flux kiểm thử'
+            explanation: "Đúng: `testPublisher.flux()` chuyển `TestPublisher` thành một thể hiện `Flux` để truyền trực tiếp vào service hoặc chuỗi operator cần kiểm thử."
+        correctAnswerId: D
+      - index: 3
+        question: 'Trong `TestPublisher`, `assertSubscribers(1)` dùng để xác minh điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có đúng một lần retry đã diễn ra trên publisher"
+            explanation: "Sai: `assertSubscribers(1)` kiểm tra số lượng subscriber đang đăng ký hiện tại, không đếm số lần `retry` đã xảy ra."
+          - id: B
+            answer: "Có đúng một subscriber đang đăng ký tại thời điểm kiểm"
+            explanation: "Đúng: `assertSubscribers(1)` khẳng định tại thời điểm kiểm tra đang có đúng 1 subscriber đang subscribe vào `TestPublisher` (nếu khác 1 sẽ ném `AssertionError`)."
+          - id: C
+            answer: "Có đúng một giá trị đã được phát tới mọi subscriber"
+            explanation: "Sai: Số giá trị đã phát không được kiểm tra bằng `assertSubscribers(1)`; phương thức này chỉ kiểm tra số lượng subscriber."
+          - id: D
+            answer: "Có đúng một lần onComplete đã gửi về cho mọi subscriber"
+            explanation: "Sai: `TestPublisher` không đếm số lần `onComplete` bằng `assertSubscribers(1)`, và mỗi subscriber chỉ tối đa nhận một tín hiệu terminal."
+        correctAnswerId: B
+      - index: 4
+        question: 'Khi gọi `TestPublisher.complete()`, tín hiệu nào được phát tới subscriber?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tín hiệu `onError` với ngoại lệ mặc định'
+            explanation: "Sai: Để phát `onError`, cần gọi `TestPublisher.error(Throwable)` chứ không phải `complete()`."
+          - id: B
+            answer: 'Tín hiệu `onNext` với một phần tử rỗng'
+            explanation: "Sai: `complete()` không phát phần tử `onNext` nào."
+          - id: C
+            answer: 'Tín hiệu `cancel` để hủy nguồn từ phía nhận'
+            explanation: "Sai: `cancel` là tín hiệu đi từ downstream subscriber lên upstream, không phải tín hiệu kết thúc do `complete()` phát xuống."
+          - id: D
+            answer: 'Tín hiệu `onComplete` để kết thúc publisher'
+            explanation: "Đúng: `TestPublisher.complete()` gửi tín hiệu `onComplete` xuống toàn bộ subscriber đang lắng nghe để kết thúc bình thường."
+        correctAnswerId: D
+      - index: 5
+        question: 'Khi gọi `TestPublisher.error(ex)`, terminal signal nào được kiểm trong StepVerifier?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`onError` chứa ngoại lệ được cung cấp'
+            explanation: "Đúng: `TestPublisher.error(ex)` phát tín hiệu `onError` mang đối tượng ngoại lệ `ex`, nên `StepVerifier` có thể kiểm tra bằng `expectError(...)` hoặc `verifyError(...)`."
+          - id: B
+            answer: '`onNext` chứa đối tượng exception được gửi'
+            explanation: "Sai: Ngoại lệ truyền qua `error(ex)` đi theo kênh `onError` để kết thúc luồng, không được bọc thành dữ liệu `onNext`."
+          - id: C
+            answer: '`cancel` do TestPublisher tự yêu cầu khi lỗi'
+            explanation: "Sai: `cancel` là tín hiệu hủy từ phía subscriber gửi ngược lên, không phải tín hiệu terminal mà `StepVerifier` nhận từ `TestPublisher.error(ex)`."
+          - id: D
+            answer: '`onComplete` dù exception đã được truyền'
+            explanation: "Sai: Theo quy tắc Reactive Streams, luồng đã phát `onError` thì không thể phát `onComplete`."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Kiểm tra nhánh thực thi với PublisherProbe"
+    questions:
+      - index: 0
+        question: '`PublisherProbe.empty()` đặc biệt hữu ích khi kiểm thử nhánh nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhánh dự phòng được thực thi sau mọi source có giá trị"
+            explanation: "Sai: Khi nguồn chính đã có giá trị thì nhánh dự phòng rỗng trong `switchIfEmpty` sẽ không chạy; `PublisherProbe.empty()` thường dùng để chứng minh nhánh rỗng có được subscribe khi nguồn chính rỗng hay không."
+          - id: B
+            answer: "Nhánh retry bị lỗi được ép thành chuỗi onNext mới"
+            explanation: "Sai: `PublisherProbe.empty()` chỉ bọc một nguồn hoàn tất rỗng (`Mono.empty()`), không biến lỗi retry thành chuỗi `onNext`."
+          - id: C
+            answer: "Nhánh timeout chuyển đồng hồ thực sang đồng hồ ảo"
+            explanation: "Sai: `PublisherProbe` theo dõi trạng thái subscribe/request/cancel của nhánh, không liên quan đến cơ chế chuyển đổi đồng hồ ảo."
+          - id: D
+            answer: 'Nhánh fallback rỗng được chọn trong `switchIfEmpty`'
+            explanation: "Đúng: `PublisherProbe.empty()` tạo một probe hoàn tất rỗng mà không phát dữ liệu, rất tiện đặt vào nhánh fallback (như `switchIfEmpty(probe.mono())`) để kiểm tra xem nhánh đó có được kích hoạt hay không."
+        correctAnswerId: D
+      - index: 1
+        question: 'Nguồn `Mono.empty()` và `switchIfEmpty(probe.mono())` đã hoàn tất; xác minh nào chứng tỏ nhánh phụ được dùng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`probe.assertWasNotSubscribed()` xác nhận nhánh bị bỏ qua'
+            explanation: "Sai: Vì nguồn chính là `Mono.empty()`, `switchIfEmpty` bắt buộc phải chuyển sang nhánh phụ, nên `assertWasNotSubscribed()` sẽ thất bại."
+          - id: B
+            answer: '`probe.assertWasCancelled()` xác nhận nhánh bị hủy'
+            explanation: "Sai: Nhánh phụ được đăng ký và chạy tới hoàn tất bình thường, không bị hủy nên `assertWasCancelled()` không đúng."
+          - id: C
+            answer: '`probe.assertWasSubscribed()` xác nhận nhánh được đăng ký'
+            explanation: "Đúng: Khi nguồn chính rỗng, `switchIfEmpty` đăng ký vào `probe.mono()`, do đó `probe.assertWasSubscribed()` sẽ pass và chứng minh nhánh phụ đã được chọn."
+          - id: D
+            answer: '`probe.assertWasNotRequested()` xác nhận nhánh không demand'
+            explanation: "Sai: Khi `switchIfEmpty` kích hoạt nhánh phụ, downstream sẽ truyền demand sang `probe.mono()`, nên `assertWasNotRequested()` sẽ thất bại."
+        correctAnswerId: C
+      - index: 2
+        question: 'Nguồn `Mono.just("x")` có `switchIfEmpty(probe.mono())`; điều gì đúng về probe sau khi thành công?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`probe.assertWasCancelled()` vì nhánh chính phát onNext'
+            explanation: "Sai: Nhánh phụ thậm chí chưa từng được subscribe khi nguồn chính đã phát `\"x\"`, nên không thể ở trạng thái bị cancel."
+          - id: B
+            answer: '`probe.assertWasNotSubscribed()` do nguồn chính có dữ liệu'
+            explanation: "Đúng: Vì `Mono.just(\"x\")` đã có dữ liệu `onNext(\"x\")`, `switchIfEmpty` không bao giờ kích hoạt nhánh phụ, nên `probe.assertWasNotSubscribed()` là chính xác."
+          - id: C
+            answer: '`probe.assertWasRequested()` vì Mono đã phát thành công'
+            explanation: "Sai: `probe.mono()` không hề được subscribe nên không nhận demand nào; `assertWasRequested()` sẽ thất bại."
+          - id: D
+            answer: '`probe.assertWasSubscribed()` vì mọi fallback đều chạy'
+            explanation: "Sai: `switchIfEmpty` là toán tử lazy theo điều kiện rỗng: chỉ khi nguồn chính hoàn tất mà không có `onNext` thì nhánh fallback mới được subscribe."
+        correctAnswerId: B
+      - index: 3
+        question: 'Nếu StepVerifier hủy subscription đến `PublisherProbe.of(Flux.never())`, assertion nào nên đạt?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`probe.assertWasCancelled()` xác nhận đã nhận cancel'
+            explanation: "Đúng: `PublisherProbe` ghi nhận mọi tín hiệu hủy đi qua nó; khi `StepVerifier` gọi `thenCancel()`, `probe.assertWasCancelled()` sẽ xác nhận probe đã nhận tín hiệu `cancel`."
+          - id: B
+            answer: '`probe.assertWasNotRequested()` xác nhận không có demand'
+            explanation: "Sai: Việc `StepVerifier` hủy subscription sau khi đăng ký (hoặc sau khi request mặc định) không đảm bảo không có demand, và điều đặc trưng cần kiểm tra ở đây là trạng thái cancel."
+          - id: C
+            answer: '`probe.assertWasNotCancelled()` xác nhận chưa bị hủy'
+            explanation: "Sai: Subscription đã bị `StepVerifier` hủy chủ động, nên `assertWasNotCancelled()` sẽ thất bại."
+          - id: D
+            answer: '`probe.assertWasNotSubscribed()` xác nhận không subscribe'
+            explanation: "Sai: `StepVerifier` phải subscribe vào `PublisherProbe` trước khi có thể hủy subscription, nên `assertWasNotSubscribed()` là sai."
+        correctAnswerId: A
+      - index: 4
+        question: '`PublisherProbe.assertWasRequested()` xác minh điều gì, không suy diễn quá mức?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Payload nghiệp vụ đã được xử lý thành công ở database"
+            explanation: "Sai: `PublisherProbe` chỉ ghi nhận các tín hiệu Reactive Streams (`subscribe`, `request`, `cancel`) trên wrapper của nó, không biết gì về logic nghiệp vụ hay trạng thái database."
+          - id: B
+            answer: "Dữ liệu đã được ghi bền xuống hàng đợi trung gian"
+            explanation: "Sai: Tương tự, `assertWasRequested()` không chứng minh dữ liệu đã được ghi bền xuống hàng đợi hay hệ thống bên ngoài."
+          - id: C
+            answer: "Probe đã nhận request demand từ subscriber"
+            explanation: "Đúng: `assertWasRequested()` chỉ khẳng định rằng `PublisherProbe` đã nhận được ít nhất một lời gọi `request(n)` (demand > 0) từ phía subscriber."
+          - id: D
+            answer: "Subscriber đã nhận onComplete sau khi đủ dữ liệu"
+            explanation: "Sai: Có demand được gửi tới probe không đồng nghĩa với việc luồng đã phát đủ dữ liệu hay đã kết thúc bằng `onComplete`."
+        correctAnswerId: C
+  - groupID: 6
+    groupName: "Kiểm thử Reactor Context"
+    questions:
+      - index: 0
+        question: "API nào đọc Reactor Context tại thời điểm subscription trong một Mono?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `Mono.deferContextual` đọc ContextView khi subscribe'
+            explanation: "Đúng: `Mono.deferContextual(ctxView -> ...)` trì hoãn việc tạo `Mono` tới lúc có subscriber và truyền `ContextView` hiện tại để đọc các giá trị Context khi subscribe."
+          - id: B
+            answer: 'Dùng `Mono.fromRunnable` ghi Context vào trường static'
+            explanation: "Sai: `Mono.fromRunnable` chỉ chạy một `Runnable` không tham số, không cung cấp `ContextView` và việc ghi vào biến `static` gây xung đột trạng thái toàn cục."
+          - id: C
+            answer: 'Dùng `Mono.map` chụp Context tại thời điểm assembly'
+            explanation: "Sai: `map` chỉ biến đổi giá trị `onNext` mà không nhận `ContextView`, đồng thời Context không tồn tại ở thời điểm assembly (lúc lắp ráp pipeline)."
+          - id: D
+            answer: 'Dùng `Mono.just` đọc Context từ thread tạo publisher'
+            explanation: "Sai: `Mono.just` đánh giá giá trị ngay tại thời điểm assembly trên thread tạo publisher, không đọc được Reactor `Context` lan truyền lúc subscribe."
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi gắn `contextWrite(Context.of("trace", "t1"))`, hướng lan truyền Context là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ Context mới sang một biến toàn cục tĩnh"
+            explanation: "Sai: Reactor `Context` gắn liền với từng chuỗi subscription bất biến, không ghi vào biến toàn cục tĩnh dùng chung."
+          - id: B
+            answer: "Từ upstream tới downstream khi onNext được phát"
+            explanation: "Sai: Dữ liệu `onNext` chảy từ upstream xuống downstream, nhưng `Context` lại truyền theo chiều ngược lại lúc subscribe nên các operator đặt bên dưới `contextWrite` sẽ không thấy key được thêm ở trên."
+          - id: C
+            answer: "Từ thread hiện tại sang mọi thread của JVM"
+            explanation: "Sai: Reactor `Context` được truyền qua các `CoreSubscriber` độc lập với thread, không gắn vào toàn bộ thread của JVM."
+          - id: D
+            answer: "Từ downstream lên upstream khi subscribe"
+            explanation: "Đúng: Trong Project Reactor, `Context` lan truyền từ downstream lên upstream tại thời điểm subscribe, nên các operator nằm phía trên `contextWrite` mới đọc được `\"trace\"`."
+        correctAnswerId: D
+      - index: 2
+        question: "Muốn cấp Context ban đầu cho StepVerifier mà không sửa publisher, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`StepVerifierOptions.create().initialRequest(ctx)`'
+            explanation: "Sai: `initialRequest(...)` nhận số lượng demand ban đầu (`long`), không nhận đối tượng `Context`."
+          - id: B
+            answer: '`StepVerifierOptions.create().scenarioName(ctx)`'
+            explanation: "Sai: `scenarioName(...)` nhận tên chuỗi (`String`) để gắn nhãn kịch bản test, không cấp `Context`."
+          - id: C
+            answer: '`StepVerifierOptions.create().checkUnderRequesting(ctx)`'
+            explanation: "Sai: `checkUnderRequesting` dùng để cấu hình kiểm tra lỗi under-requesting chứ không dùng để truyền `Context`."
+          - id: D
+            answer: '`StepVerifierOptions.create().withInitialContext(ctx)`'
+            explanation: "Đúng: `StepVerifierOptions.create().withInitialContext(ctx)` cho phép truyền `Context` khởi tạo từ phía subscriber vào `StepVerifier.create(publisher, options)` mà không cần sửa code của publisher."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong StepVerifier, cặp thao tác nào giúp kiểm Context đang truy cập được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `expectErrorContext().contains(...).then()`'
+            explanation: "Sai: `StepVerifier` không có API tên `expectErrorContext()`."
+          - id: B
+            answer: 'Dùng `thenRequestContext().contains(...).then()`'
+            explanation: "Sai: `StepVerifier` không cung cấp phương thức `thenRequestContext()`."
+          - id: C
+            answer: 'Dùng `expectAccessibleContext().contains(...).then()`'
+            explanation: "Đúng: `expectAccessibleContext()` mở bước kiểm tra `Context` đang truyền xuống upstream (ví dụ `.contains(\"k\", \"v\")`), rồi kết thúc khối kiểm tra bằng `.then()` để quay lại chuỗi `Step` xác minh tín hiệu."
+          - id: D
+            answer: 'Dùng `expectNextContext().matches(...).then()`'
+            explanation: "Sai: `expectNextContext()` không phải là API của `StepVerifier`."
+        correctAnswerId: C
+      - index: 4
+        question: 'Với Reactor `Context`, `ctx.put("k","v")` có tác dụng nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát tín hiệu onNext chứa cặp khóa và giá trị"
+            explanation: "Sai: `Context.put` là thao tác trên tập metadata key-value của Context, không phát tín hiệu `onNext` vào luồng dữ liệu."
+          - id: B
+            answer: "Sửa trực tiếp Context cũ trên mọi subscriber"
+            explanation: "Sai: `Context` trong Project Reactor là bất biến (immutable), nên `put` không bao giờ thay đổi nội dung của đối tượng `Context` cũ."
+          - id: C
+            answer: "Trả một Context mới; Context gốc không đổi"
+            explanation: "Đúng: `Context` là cấu trúc dữ liệu bất biến (immutable); gọi `ctx.put(\"k\", \"v\")` sẽ trả về một thể hiện `Context` mới chứa cặp khóa-giá trị đó, còn `ctx` ban đầu giữ nguyên."
+          - id: D
+            answer: "Ghi giá trị vào ThreadLocal chung của ứng dụng"
+            explanation: "Sai: Reactor `Context` sinh ra để thay thế `ThreadLocal` trong môi trường bất đồng bộ/đa luồng, không ghi giá trị vào `ThreadLocal`."
+        correctAnswerId: C

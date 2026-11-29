@@ -1,0 +1,1078 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan Chất lượng Mã nguồn và Tính đúng (Correctness)"
+    questions:
+      - index: 0
+        question: "Bạn định nghĩa chất lượng mã nguồn trong bối cảnh phát triển phần mềm thực tế như thế nào?"
+        knowledge: "Cần hiểu chất lượng mã không chỉ là mã chạy được hoặc đẹp về hình thức, mà là sự cân bằng các chiều chất lượng (correctness, readability, maintainability, testability, security, performance) phù hợp vòng đời sản phẩm, tốc độ thay đổi nghiệp vụ và chi phí sở hữu lâu dài."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong thực tế sản xuất, mã nguồn chất lượng cao không chỉ là mã *"chạy được"* hay *"đẹp hình thức"*, mà là mã **cân bằng tốt các chiều chất lượng (tính đúng, dễ đọc, dễ bảo trì, khả năng kiểm thử, bảo mật và hiệu năng)** sao cho phù hợp nhất với vòng đời sản phẩm và giúp đội ngũ **thay đổi tính năng an toàn với chi phí dài hạn thấp**.
+
+          **2. Sáu chiều cốt lõi của chất lượng mã nguồn**
+          - **Tính đúng (Correctness):** Hành vi khớp yêu cầu, xử lý chuẩn ca biên và trạng thái lỗi.
+          - **Tính dễ đọc (Readability) & Dễ bảo trì (Maintainability):** Người khác đọc hiểu nhanh, sửa một nơi không làm nứt nơi khác.
+          - **Khả năng kiểm thử (Testability):** Dễ tách phụ thuộc ngoài để kiểm chứng tự động nhanh chóng.
+          - **Bảo mật (Security) & Hiệu năng (Performance):** Chống rò rỉ dữ liệu/tiêm nhiễm và đáp ứng SLA tải thực tế mà không lãng phí tài nguyên.
+
+          **3. Ví dụ đối chiếu 2 đoạn mã cùng "chạy đúng lúc demo"**
+          ```text
+          - Code A: 1 hàm 300 dòng hard-code SQL + secret, không test -> 6 tháng sau sửa 1 luật thuế mất 2 tuần và làm sập prod.
+          - Code B: Tách rõ domain rule + parameterized query + unit test -> sửa luật thuế mất 30 phút, CI kiểm chứng tự động.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy chủ nghĩa hoàn hảo (Gold-plating):** Chất lượng mã mang tính ngữ cảnh — một prototype thử nghiệm thị trường 2 tuần không cần đầu tư kiến trúc phức tạp như hệ thống lõi ngân hàng, miễn là giữ ranh giới bảo mật và tính đúng cơ bản.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định mức ưu tiên giữa tính đúng, dễ đọc, dễ bảo trì, bảo mật và hiệu năng cho một sản phẩm cụ thể ra sao?"
+        knowledge: "Cần dựa vào bối cảnh miền nghiệp vụ và giai đoạn sản phẩm (ví dụ tài chính/y tế đặt correctness và security lên hàng đầu, hệ thống xử lý luồng tốc độ cao chú trọng performance, sản phẩm phát triển dài hạn ưu tiên readability và maintainability, còn MVP có thời hạn cần giữ ranh giới bảo trì an toàn thay vì tối ưu quá sớm)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi xếp hạng ưu tiên các chiều chất lượng dựa trên **hồ sơ rủi ro của miền nghiệp vụ (domain risk)** và **giai đoạn vòng đời sản phẩm**, vì cố tối đa hóa mọi chiều cùng lúc sẽ gây lãng phí hoặc chậm tiến độ.
+
+          **2. Bảng ưu tiên theo bối cảnh sản phẩm**
+
+          | Bối cảnh sản phẩm | Chiều ưu tiên số 1 | Đánh đổi có kiểm soát |
+          |---|---|---|
+          | **Fintech / Y tế / Thanh toán** | **Correctness & Security** | Chấp nhận thêm validation, audit log và độ phức tạp giao dịch |
+          | **Sàn giao dịch / Streaming tải cực cao** | **Performance & Reliability** | Tại *hot path*, chấp nhận mã tối ưu bộ nhớ/lock phức tạp hơn (nhưng cô lập sau interface sạch) |
+          | **SaaS doanh nghiệp phát triển nhiều năm** | **Readability, Maintainability & Testability** | Không tối ưu vi mô sớm (premature optimization) làm rối code |
+          | **MVP kiểm chứng thị trường** | **Correctness cơ bản & Security biên** | Cho phép nợ thiết kế nhỏ có kiểm soát, tránh over-engineering |
+
+          **3. Ví dụ thực tế cùng một tác vụ xử lý đơn hàng**
+          - Ở công cụ nội bộ 50 người dùng/ngày: viết thẳng truy vấn SQL rõ ràng dễ đọc thay vì dựng cache Redis nhiều tầng phức tạp.
+          - Ở cổng thanh toán 5.000 req/s: ưu tiên khóa idempotency, kiểm toán và tối ưu kết nối DB.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Dù ở giai đoạn MVP, **bảo mật ở ranh giới đầu vào/dữ liệu nhạy cảm (Security)** và **tính đúng cốt lõi (Correctness)** không bao giờ là thứ mang ra đánh đổi bừa bãi, vì chi phí rò rỉ dữ liệu hay hỏng dữ liệu rất khó sửa về sau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Những bằng chứng nào giúp nhóm khẳng định một đoạn mã đáp ứng yêu cầu nghiệp vụ và xử lý đúng các trường hợp biên?"
+        knowledge: "Cần nắm các bằng chứng kiểm chứng tính đúng: bộ tiêu chí chấp nhận (acceptance criteria) được ánh xạ thành automated tests (unit/integration/contract tests) bao phủ giá trị biên (`null`, rỗng, âm, cực đại, đồng thời), kiểm chứng bất biến (invariants) và chạy thử nghiệm trên dữ liệu sát thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          *"Em đã chạy thử bằng tay thấy chạy được"* không phải là bằng chứng đủ tin cậy; nhóm chỉ khẳng định được tính đúng khi có **chuỗi bằng chứng kiểm chứng tự động ánh xạ từ Tiêu chí chấp nhận (AC)**, bao phủ đủ **giá trị biên, nhánh lỗi, bất biến dữ liệu (invariants)** và **kiểm tra trên dữ liệu/tình huống sát thực tế**.
+
+          **2. Bốn loại bằng chứng khẳng định tính đúng của mã**
+          - **Ma trận Acceptance Criteria -> Automated Tests:** Mỗi quy tắc nghiệp vụ và ví dụ từ PO/BA có tương ứng unit test hoặc integration test xác nhận đầu ra thực tế (không chỉ check HTTP `200`).
+          - **Bao phủ Boundary & Sad Path:** Chứng minh hành vi với `null`, chuỗi rỗng, số `0`/âm/vượt `MAX_VALUE`, ký tự Unicode/tiếng Việt, và lỗi từ dịch vụ ngoài (timeout/429).
+          - **Kiểm chứng Bất biến & Đồng thời (Invariants & Concurrency):** Ví dụ bài test chạy đa luồng chứng minh số dư tài khoản không bao giờ âm hoặc không đặt trùng 1 khung giờ.
+          - **Contract & Staging Verification:** Phản hồi API thực tế khớp hợp đồng với client và chạy thử trên dữ liệu ẩn danh giống kích thước production.
+
+          **3. Ví dụ cặp bằng chứng test cho hàm tính chiết khấu**
+          ```java
+          assertEquals(0, discount(499_999));   // Sát dưới ngưỡng
+          assertEquals(50_000, discount(500_000)); // Đúng ngưỡng biên
+          assertThrows(IllegalArgumentException.class, () -> discount(-100)); // Giá trị âm không hợp lệ
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy Coverage ảo:** Bộ test đạt 95% coverage nhưng toàn test happy-path không có ca biên vẫn bỏ sót bug nghiêm trọng; giá trị của bằng chứng nằm ở **các assertion biên và bất biến** chứ không phải số % chạy qua dòng code.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi đặc tả chưa rõ, bạn sẽ làm gì để tránh viết mã đúng về kỹ thuật nhưng sai về hành vi mong đợi?"
+        knowledge: "Cần thực hiện làm rõ sớm trước khi viết mã lâu dài: đặt câu hỏi xác nhận các ca biên và trạng thái ngoại lệ với Product/BA/QA bằng ví dụ cụ thể (Specification by Example), ghi lại giả định rõ ràng trong ticket/ADR và dùng prototype nhỏ hoặc PR sớm để lấy phản hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi đặc tả còn mơ hồ, tôi **tuyệt đối không tự suy đoán ngầm rồi viết thẳng logic hoàn chỉnh**; thay vào đó, tôi chủ động làm rõ ngay với PO/BA/QA bằng **các ví dụ số liệu cụ thể (Specification by Example)**, ghi tường minh giả định vào ticket nếu cần chốt tạm, và dùng prototype/PR nhỏ để lấy phản hồi sớm.
+
+          **2. Quy trình 3 bước xử lý đặc tả mơ hồ**
+          - **Bước 1 — Đặt câu hỏi kèm ví dụ cụ thể (Concrete Examples):** Thay vì hỏi chung chung *"Quy tắc này tính thế nào?"*, hãy hỏi thẳng: *"Với đơn 520.000đ giảm giá còn 480.000đ thì có được miễn phí vận chuyển không?"*. Ví dụ cụ thể ép lộ ra khác biệt hiểu ngay lập tức.
+          - **Bước 2 — Minh bạch hóa giả định (Document Assumptions):** Nếu người quyết định chưa trả lời kịp mà phải làm phần khung trước, ghi rõ giả định trên ticket/PR (và cô lập phần quy tắc đó sau một hàm/cấu hình dễ thay đổi).
+          - **Bước 3 — Vòng phản hồi ngắn (Spike / Draft PR):** Đưa sớm một bản dựng nhỏ hoặc API mock để BA/Tester nghiệm thu từng nhánh trước khi đầu tư mở rộng toàn bộ.
+
+          **3. Ví dụ câu hỏi làm rõ ca biên hiệu quả**
+          ```text
+          Yêu cầu gốc: "Tự động hủy đơn chưa thanh toán sau 15 phút."
+          Câu hỏi làm rõ: "Nếu cổng thanh toán báo thành công ở phút 15:02 (sau khi job vừa hủy lúc 15:00),
+                           ta tự động hoàn tiền hay khôi phục đơn nếu còn tồn kho?"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy tâm lý "ngại hỏi":** Nhiều lập trình viên sợ hỏi lại sẽ bị đánh giá là yếu, nhưng thực tế chi phí hỏi 5 phút trước khi code rẻ hơn **10 lần** chi phí viết lại cả module sau buổi UAT.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xem xét việc xử lý lỗi và các trường hợp bất thường như thế nào khi đánh giá tính đúng của mã?"
+        knowledge: "Cần nắm các nguyên tắc phòng thủ và nhất quán lỗi: thất bại sớm (fail-fast) với đầu vào không hợp lệ, không nuốt exception âm thầm (`catch` rỗng), bảo toàn trạng thái nhất quán khi lỗi giữa chừng (rollback/cleanup tài nguyên), phân biệt lỗi tạm thời với lỗi nghiệp vụ và trả thông điệp đủ truy vết."
+        answer: |
+          **1. Trả lời trực diện**
+          Tính đúng của mã không chỉ thể hiện khi mọi thứ suôn sẻ mà thể hiện rõ nhất **lúc gặp lỗi**: một đoạn code đúng đắn phải **thất bại sớm với đầu vào sai (fail-fast)**, **không nuốt ngoại lệ âm thầm**, **bảo toàn trạng thái nhất quán nếu gãy giữa chừng**, và **phân tách rõ lỗi nghiệp vụ với lỗi hạ tầng**.
+
+          **2. Bốn tiêu chí kiểm tra xử lý lỗi khi đánh giá mã**
+          - **Fail-fast ở biên:** Validate tham số/DTO ngay đầu vào (`Objects.requireNonNull`, Bean Validation) để lỗi không trôi sâu vào DB gây hỏng dữ liệu khó truy vết.
+          - **Cấm nuốt exception (`Swallowed Exceptions`):** Khối `catch (Exception e) {}` rỗng hoặc chỉ `e.printStackTrace()` làm lỗi biến mất âm thầm -> bắt buộc log kèm context/correlationId hoặc bọc ném lại đúng ngữ cảnh.
+          - **Toàn vẹn trạng thái khi gãy giữa chừng:** Đảm bảo rollback DB transaction, giải phóng khóa/stream (`try-with-resources`), và không phát sự kiện/email/push ra ngoài trước khi transaction commit.
+          - **Phân loại lỗi đúng nghĩa:** Lỗi nghiệp vụ (`400`/`409` không retry) phải tách khỏi lỗi tạm thời (`503`/timeout có thể retry với backoff).
+
+          **3. Ví dụ Before (nguy hiểm) -> After (an toàn)**
+          ```java
+          // Before: catch (Exception e) { return null; } -> Gọi tiếp bị NPE mơ hồ ở nơi khác!
+          // After:
+          if (amount <= 0) throw new IllegalArgumentException("Amount must be positive: " + amount);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy trả về `null` hoặc giá trị mặc định `0` khi có lỗi kết nối DB/API:** Nếu hàm kiểm tra số dư ví gặp timeout DB mà trong `catch` lại `return 0L` -> người dùng nhìn thấy số dư `0đ` hoặc hệ thống báo không đủ tiền thay vì báo lỗi hệ thống tạm thời (`503`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tính dễ đọc (Readability), Đặt tên và Code Smell cơ bản"
+    questions:
+      - index: 0
+        question: "Những đặc điểm nào khiến một hàm dễ hiểu đối với người chưa từng tham gia viết nó?"
+        knowledge: "Cần nắm các yếu tố tạo nên readability: tên hàm thể hiện rõ ý định và mức trừu tượng đồng nhất, ít lồng điều kiện (dùng guard clause/early return), danh sách tham số gọn (tránh cờ boolean gây mơ hồ), ít tác dụng phụ bất ngờ và luồng đọc tự nhiên từ trên xuống dưới."
+        answer: |
+          **1. Trả lời trực diện**
+          Một hàm dễ hiểu với người mới đọc phải truyền đạt rõ **ý định nghiệp vụ (intent)** ngay từ chữ ký hàm, duy trì **một mức trừu tượng đồng nhất**, giữ luồng điều khiển phẳng bằng **guard clause / early return**, ít tham số, và **không giấu tác dụng phụ bất ngờ** so với tên gọi.
+
+          **2. Năm đặc điểm nhận diện một hàm dễ đọc**
+          - **Tên hàm nói đúng hành động & kết quả:** Ví dụ `calculateShippingFee(...)` tốt hơn `processOrderData(...)`; tránh cờ boolean mơ hồ kiểu `createReport(data, true)`.
+          - **Phẳng hóa cấu trúc điều kiện:** Dùng `if (...) return;` xử lý ca ngoại lệ ở đầu hàm (Guard Clauses) để luồng chính nằm ở mức thụt lề nông nhất thay vì lồng `if` sâu 4–5 tầng.
+          - **Đồng nhất mức trừu tượng (SLAP):** Không trộn lẫn việc phân tích JSON cấp thấp, SQL chi tiết và luồng nghiệp vụ cấp cao chung trong một hàm.
+          - **Danh sách tham số gọn (<= 3–4 tham số):** Nếu nhiều tham số liên quan chặt chẽ, gom thành Parameter Object / Record có tên rõ nghĩa.
+          - **Không có tác dụng phụ ngầm (No Hidden Side Effects):** Hàm tên `validateUser(...)` không nên âm thầm ghi thêm dữ liệu vào DB hay sửa biến toàn cục.
+
+          **3. Ví dụ làm phẳng bằng Guard Clause**
+          ```java
+          long applyDiscount(Order order) {
+              if (order == null || !order.isPaid()) return 0L;
+              if (!order.hasCoupon()) return order.subtotal();
+              return Math.max(0L, order.subtotal() - order.couponAmount());
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Tách hàm quá vụn":** Tách một hàm 15 dòng dễ hiểu thành 6 hàm con 2 dòng nằm rải rác làm người đọc phải nhảy `Ctrl+Click` liên tục mới hiểu luồng; chỉ tách hàm khi khối logic có ý nghĩa trừu tượng rõ ràng hoặc được tái sử dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định khi nào nên cải thiện cách đặt tên và khi nào nên bổ sung chú thích bằng tiêu chí nào?"
+        knowledge: "Cần áp dụng nguyên tắc phân biệt 'cái gì' (what) và 'tại sao' (why): nếu comment chỉ để giải thích đoạn mã đang làm gì (hoặc giải thích tên biến/hàm viết tắt khó hiểu), hãy đổi tên biến/tách hàm tự mô tả; chỉ dùng comment để giải thích lý do thiết kế, ràng buộc nghiệp vụ ẩn, đánh đổi hiệu năng hoặc lưu ý API ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Tiêu chí cốt lõi là phân biệt **"Cái gì / Như thế nào" (What/How)** với **"Tại sao" (Why)**: code và tên gọi tốt đã tự giải thích được *nó đang làm gì*, nên bất kỳ comment nào lặp lại code đều phải xóa đi và thay bằng **đổi tên / tách hàm rõ nghĩa**; chỉ giữ comment để giải thích **lý do (Why)** ẩn sau quyết định đó.
+
+          **2. Bảng quyết định Đổi tên/Refactor vs Viết Comment**
+
+          | Tình huống gặp trong code | Hành động đúng | Ví dụ |
+          |---|---|---|
+          | Comment giải thích tên biến viết tắt (`int d; // days elapsed`) | **Đổi tên biến** | Đổi thành `int elapsedDaysSinceInvoice;` (xóa comment) |
+          | Comment chia đoạn trong hàm dài (`// Check VIP eligibility`) | **Tách hàm nhỏ** | Tách thành `if (isEligibleForVip(customer))` |
+          | Giải thích ràng buộc nghiệp vụ kỳ lạ, bug thư viện ngoài, lý do chọn thuật toán | **Viết Comment "Why"** | `// Dùng NFD trước rồi mới replace đ/Đ vì Unicode không tách chữ đ` |
+
+          **3. Ví dụ Comment "Why" có giá trị cao**
+          ```java
+          // APNs giới hạn apns-collapse-id tối đa 64 byte; dùng hash prefix để tránh lỗi 400 BadCollapseId
+          String collapseId = sha256Prefix(eventKey, 32);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Comment nói dối" (Stale Comment):** Khi code bên dưới được sửa qua vài lần nhưng quên sửa comment phía trên, comment cũ đánh lừa người đọc còn tệ hơn không có comment — vì vậy càng ít comment thừa ("What"), chi phí bảo trì càng thấp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận diện độ phức tạp không cần thiết trong một đoạn logic có nhiều nhánh điều kiện ra sao?"
+        knowledge: "Cần nhận biết dấu hiệu của Cognitive Complexity cao: lồng nhau quá 2-3 cấp (`if`/`for`/`try`), điều kiện boolean phủ định kép phức tạp, cờ trạng thái điều khiển luồng, và cấu trúc `if-else`/`switch` lặp lại nhiều nơi có thể đơn giản hóa bằng early return, bảng ánh xạ (lookup map) hoặc đa hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi nhận diện độ phức tạp nhận thức (Cognitive Complexity) không cần thiết qua các dấu hiệu như **lồng khối `if/for/try` sâu quá 2–3 cấp**, **biểu thức boolean phủ định kép**, **biến cờ (`flag`) điều khiển luồng**, và **`if-else`/`switch` dài lặp lại ở nhiều nơi**; sau đó làm phẳng bằng early return, biến giải thích, lookup map hoặc đa hình.
+
+          **2. Các dấu hiệu cảnh báo & kỹ thuật đơn giản hóa tương ứng**
+          - **Lồng nhánh sâu (Arrow Code):** Rút gọn bằng **Early Return / Guard Clause** để thoát sớm các ca biên.
+          - **Điều kiện ghép dài khó đọc (`!isGuest && (tier == GOLD || total > 500) && !isBlacklisted`):** Trích xuất thành phương thức predicate có tên rõ nghĩa (`canApplyFreeShipping(user, cart)`).
+          - **Chuỗi `if-else` ánh xạ giá trị tĩnh:** Thay bằng `Map.of(...)` hoặc `switch` expression gọn gàng.
+          - **Cấu trúc `switch` theo loại đối tượng lặp lại ở 3–4 service:** Gom hành vi vào **Enum có phương thức** hoặc mẫu **Strategy / Đa hình**.
+
+          **3. Ví dụ chuyển chuỗi `if-else` thành Lookup Map / Switch Expression**
+          ```java
+          // Thay vì 6 nhánh if-else gán phí theo hạng thành viên:
+          static final Map<Tier, Integer> DISCOUNT_PCT = Map.of(Tier.SILVER, 5, Tier.GOLD, 10, Tier.PLATINUM, 15);
+          int pct = DISCOUNT_PCT.getOrDefault(customer.tier(), 0);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Phân biệt **Cyclomatic Complexity** (đếm số đường rẽ nhánh toán học — `switch` 10 nhánh đơn giản vẫn cho điểm cao dù rất dễ đọc) với **Cognitive Complexity** (đo mức độ khó hiểu thật với não người khi lồng nhau và nhảy luồng).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi phát hiện logic trùng lặp giữa nhiều lớp, bạn sẽ quyết định trích xuất phần dùng chung như thế nào?"
+        knowledge: "Cần phân biệt trùng lặp tri thức nghiệp vụ thật sự (cùng một quy tắc thay đổi đồng thời -> tách thành helper/domain service hoặc lớp cơ sở/composition) với trùng lặp cấu trúc ngẫu nhiên giữa hai miền khác nhau (giữ riêng để tránh tạo khớp nối sai, chỉ trích xuất khi mô hình hội tụ rõ theo quy tắc Rule of Three)."
+        answer: |
+          **1. Trả lời trực diện**
+          Không phải đoạn mã nào nhìn giống nhau cũng nên gộp chung ngay; tôi chỉ trích xuất khi hai nơi chia sẻ **cùng một tri thức nghiệp vụ (cùng lý do thay đổi)**, còn nếu chỉ là **trùng lặp cấu trúc ngẫu nhiên** giữa hai miền nghiệp vụ độc lập thì giữ riêng theo quy tắc **Rule of Three** để tránh tạo khớp nối sai.
+
+          **2. Tiêu chí quyết định Tách dùng chung vs Giữ riêng**
+          - **Trùng lặp thật (True Knowledge Duplication -> Nên trích xuất):** Hai dịch vụ cùng tính công thức thuế VAT hoặc cùng chuẩn hóa số điện thoại E.164 -> nếu luật thay đổi, cả hai *bắt buộc phải đổi cùng lúc*. Nên đưa vào shared domain helper/service hoặc composition.
+          - **Trùng lặp ngẫu nhiên (Accidental Duplication -> Giữ riêng):** API Tạo Đơn và API Đăng Ký Nhân Viên tình cờ đều kiểm tra `name.length() <= 100` và `status == ACTIVE` -> vài tháng sau hai nghiệp vụ này rẽ hai hướng hoàn toàn khác nhau. Gộp sớm sẽ ép dùng cờ `boolean isEmployee` rối rắm!
+          - **Ưu tiên Composition hơn Inheritance:** Khi trích xuất, ưu tiên tiêm helper/component dùng chung thay vì tạo cây kế thừa `BaseService` cồng kềnh.
+
+          **3. Ví dụ phân biệt rõ**
+          - *Nên gộp:* Hàm mask PII trong log ở 4 microservice -> tách thành 1 thư viện `PiiLogMasker`.
+          - *Không nên gộp:* `OrderValidationDto` và `InvoiceExportDto` có 5 field giống hệt nhau lúc mới làm -> tách riêng để hai API tiến hóa độc lập.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Câu châm ngôn kinh điển của Sandi Metz rất hay dùng khi phỏng vấn: ***"Duplication is far cheaper than the wrong abstraction"*** (Trùng lặp ít dòng rẻ hơn nhiều so với một lớp trừu tượng hóa gượng ép sai miền).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá một phương thức quá dài có thực sự cần refactor hay không dựa trên những dấu hiệu gì?"
+        knowledge: "Cần nhìn xa hơn số dòng thuần túy: đánh giá xem phương thức có trộn lẫn nhiều mức trừu tượng (ví dụ HTTP parsing + business rules + SQL), chứa nhiều khối logic rời rạc cần comment tiêu đề phân đoạn, thay đổi vì nhiều lý do khác nhau hay khó viết unit test riêng từng nhánh."
+        answer: |
+          **1. Trả lời trực diện**
+          Số dòng code (LOC) chỉ là dấu hiệu bề mặt; một phương thức thực sự cần refactor khi nó **trộn lẫn nhiều mức trừu tượng**, **chứa nhiều bước logic rời rạc phải ngăn cách bằng dòng trống/comment tiêu đề**, **phải sửa vì nhiều lý do nghiệp vụ khác nhau**, hoặc **khó viết unit test cô lập cho từng phần**.
+
+          **2. Bốn dấu hiệu cho thấy phương thức dài cần tách (và 1 ngoại lệ không cần tách)**
+          - **Trộn mức trừu tượng:** Trong cùng một hàm vừa parse JSON/HTTP header, vừa tính toán chiết khấu phức tạp, vừa viết câu lệnh JDBC.
+          - **Comment tiêu đề phân đoạn:** Phải chia thành `// 1. Validate`, `// 2. Calculate pricing`, `// 3. Persist & notify` -> mỗi đoạn này thường tương ứng 1 hàm con có tên tự mô tả.
+          - **Nhiều biến cục bộ sống qua nhiều chặng:** Biến tạm khai báo ở dòng 5 nhưng đến dòng 90 mới dùng lại, tạo trạng thái ngầm khó theo dõi.
+          - **Ngoại lệ chấp nhận được:** Một hàm ánh xạ dữ liệu thuần (ví dụ mapper DTO 40 field hoặc bảng `switch` tuyến tính phẳng không lồng nhánh) dù dài 50–60 dòng nhưng đọc một mạch rõ ràng thì **không cần tách gượng ép**.
+
+          **3. Ví dụ dấu hiệu trộn mức trừu tượng cần tách**
+          ```java
+          // Sau refactor: hàm điều phối giữ 1 mức trừu tượng rõ ràng như mục lục đọc từ trên xuống
+          public Receipt checkout(CheckoutCmd cmd) {
+              ValidatedCart cart = cartValidator.validate(cmd);
+              PricingBreakdown price = pricingEngine.calculate(cart);
+              return orderPersistence.saveAndPublish(cart, price);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi refactor hàm dài trong code cũ không có test, luôn viết **Characterization Test** (hoặc Integration Test bọc ngoài hàm lớn đó) trước khi tách `Extract Method`, tránh vô tình làm thay đổi thứ tự tác dụng phụ của các biến dùng chung.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tính dễ bảo trì (Maintainability), Kiến trúc Module và Thiết kế"
+    questions:
+      - index: 0
+        question: "Những vấn đề nào thường xuất hiện khi một lớp đảm nhận quá nhiều trách nhiệm và bạn sẽ giải quyết ra sao?"
+        knowledge: "Cần nhận diện các hệ quả của God Class / vi phạm Single Responsibility Principle: khó hiểu, khó đặt tên chuẩn, xung đột merge thường xuyên, test cồng kềnh cần quá nhiều mock và thay đổi một tính năng làm hỏng tính năng khác; cách giải quyết là tách trách nhiệm theo ranh giới nghiệp vụ/thay đổi kết hợp composition."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp ôm đồm quá nhiều trách nhiệm (God Class, vi phạm **Single Responsibility Principle**) tạo ra 4 vấn đề lớn: **khó đọc và khó đặt tên**, **xung đột Git merge liên tục**, **test cồng kềnh cần hàng tá mock**, và **rủi ro sửa tính năng A làm gãy tính năng B**. Cách giải quyết là tách lớp theo **trục thay đổi (axis of change)** và phối hợp qua composition.
+
+          **2. Hệ quả thực tế & Chiến lược tách lớp chuẩn**
+          - **Hệ quả:** Constructor nhận 12–15 dependency, file 2.000 dòng, bất kỳ thay đổi nào (từ đổi mẫu email, đổi luật thuế đến đổi cổng thanh toán) đều chọc vào đúng 1 file này.
+          - **Cách giải quyết theo 3 bước:**
+            1. Gom nhóm các phương thức và field dùng chung cùng một mục đích/tác nhân thay đổi (ví dụ: phần tính giá, phần kiểm tra tồn kho, phần gửi thông báo).
+            2. Trích xuất thành các thành phần chuyên trách (`PricingCalculator`, `InventoryChecker`, `OrderNotifier`) giao tiếp qua interface rõ ràng.
+            3. Giữ lại lớp ban đầu (hoặc Facade mỏng) chỉ làm nhiệm vụ điều phối luồng tổng thể, sau đó tách dần unit test cho từng thành phần con.
+
+          **3. Ví dụ tách God Class `OrderManager`**
+          ```text
+          Trước: OrderManager (2000 dòng: validate + tính thuế + trừ kho + xuất PDF + gửi SMTP)
+          Sau:   OrderCheckoutFacade -> [OrderValidator, TaxCalculator, StockReserver, InvoiceMailer]
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy hiểu sai SRP:** SRP không có nghĩa là *"mỗi lớp chỉ có 1 hàm duy nhất"*, mà là *"một lớp chỉ nên có một lý do chính để thay đổi"* (gắn với một nhóm người dùng/nghiệp vụ đồng nhất). Tách thành 50 class vụn vặt cho một thực thể đơn giản sẽ gây phân mảnh khó theo dõi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đánh giá mức độ kết dính bên trong module và sự phụ thuộc giữa các module bằng cách nào?"
+        knowledge: "Cần nắm cặp nguyên lý High Cohesion - Low Coupling: kiểm tra xem các lớp/hàm trong cùng module có cùng phục vụ một khái niệm nghiệp vụ và hay thay đổi cùng nhau không (cohesion), đồng thời đo đếm số lượng phụ thuộc hướng ra ngoài, phụ thuộc vòng (circular dependency) và mức độ rò rỉ chi tiết nội bộ giữa các module."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi đánh giá chất lượng kiến trúc module theo cặp thước đo kinh điển **High Cohesion (Kết dính nội tại cao)** và **Low Coupling (Khớp nối ngoài thấp)**: một module tốt là nơi mọi thành phần bên trong cùng phục vụ một năng lực nghiệp vụ và thay đổi cùng nhau, trong khi chỉ giao tiếp ra ngoài qua hợp đồng tối thiểu và không có phụ thuộc vòng.
+
+          **2. Cách kiểm tra thực tế Cohesion & Coupling**
+          - **Kiểm tra High Cohesion (Kết dính cao):**
+            - Các lớp trong package có cùng một khái niệm miền (như `billing/` chứa `Invoice`, `Payment`, `Tax`) thay vì gom theo tầng kỹ thuật rời rạc hoặc `utils/` thập cẩm?
+            - Khi thêm 1 tính năng cho nghiệp vụ đó, phần lớn thay đổi có nằm gọn bên trong 1 module không (tỷ lệ thay đổi đồng thời / temporal cohesion)?
+          - **Kiểm tra Low Coupling (Khớp nối thấp):**
+            - Đếm số lượng import hướng sang module khác (fan-out) và phát hiện **phụ thuộc vòng (`A -> B -> A`)**.
+            - Xem module ngoài có đang truy cập thẳng vào Entity/Repository nội bộ của module này không (rò rỉ chi tiết lưu trữ).
+
+          **3. Ví dụ kiểm tra ranh giới phụ thuộc tự động bằng ArchUnit**
+          ```java
+          noClasses().that().resideInAPackage("..order..")
+              .should().dependOnClassesThat().resideInAPackage("..payment.internal..");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Package theo Layer (`controllers/`, `services/`, `repositories/`)":** Với hệ thống lớn, chia package thuần kỹ thuật khiến mọi service dễ import chéo repository của nhau không kiểm soát; tổ chức theo **Package by Feature / Domain Module** giúp nhìn rõ ngay coupling và giữ ranh giới chặt hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một thay đổi nhỏ buộc phải sửa nhiều thành phần không liên quan, bạn sẽ truy tìm nguyên nhân thiết kế ra sao?"
+        knowledge: "Cần nhận diện các code smell kiến trúc như Shotgun Surgery (một thay đổi rải khắp nhiều lớp), Feature Envy (hàm truy cập dữ liệu của lớp khác quá nhiều) hoặc rò rỉ mô hình lưu trữ vào tầng nghiệp vụ; từ đó gom logic gắn liền với dữ liệu hoặc đưa ra giao diện ổn định."
+        answer: |
+          **1. Trả lời trực diện**
+          Hiện tượng sửa 1 yêu cầu nhỏ mà phải đụng vào 8–10 file rải rác nhiều lớp là triệu chứng điển hình của **Shotgun Surgery** (thường đi kèm **Feature Envy** hoặc **rò rỉ cấu trúc dữ liệu/DB schema ra ngoài**); cách truy tìm là dùng lịch sử `git log` xem những file nào luôn bị sửa cùng nhau, rồi **gom hành vi về đúng nơi giữ dữ liệu của nó**.
+
+          **2. Ba nguyên nhân thiết kế phổ biến & Cách khắc phục**
+          - **Shotgun Surgery (Phân tán một quy tắc ra nhiều chỗ):** Ví dụ quy tắc kiểm tra trạng thái đơn hợp lệ bị copy-paste ở Controller, Service, Cron job và Notification -> gom thành phương thức hành vi ngay trên thực thể (`order.canCancel()`) hoặc domain service duy nhất.
+          - **Feature Envy & Anemic Domain Model:** Lớp `Order` chỉ toàn getter/setter, còn 5 service bên ngoài liên tục móc `order.getItems()`, `order.getDiscount()` để tự tính tổng -> đẩy logic tính toán về bên trong `Order`.
+          - **Rò rỉ mô hình lưu trữ (Leaky Abstraction):** Đổi tên 1 cột DB hoặc đổi cấu trúc JSON đối tác khiến 10 lớp nghiệp vụ phải sửa theo -> cô lập bằng Anti-Corruption Layer / Mapper ở biên.
+
+          **3. Ví dụ khắc phục Feature Envy -> Đưa hành vi về đúng dữ liệu**
+          ```java
+          // Trước: 4 service cùng lấy order.getTotal() - order.getDiscount()...
+          // Sau:   order.payableAmount() đóng gói tại một nơi duy nhất!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Dùng phân tích **Change Coupling (Temporal Coupling)** trên Git (`git log --stat`) là cách cực kỳ khách quan để phát hiện 2 module tưởng không liên quan nhưng tháng nào cũng phải sửa cùng một commit!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt code smell, lỗi thực sự và sở thích phong cách cá nhân trong code review như thế nào?"
+        knowledge: "Cần phân tách 3 cấp độ: Bug/Defect (làm sai hành vi hoặc gây lỗ hổng -> bắt buộc sửa), Code Smell (dấu hiệu cấu trúc làm tăng rủi ro lỗi và chi phí sửa đổi về sau -> cân nhắc sửa dựa trên tác động) và Style/Nitpick (sở thích đặt tên/cú pháp tương đương -> giao cho auto-formatter/style guide hoặc đánh dấu nit không chặn PR)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong code review, tôi luôn phân tách rạch ròi 3 cấp độ phản hồi để không lãng phí thời gian tranh cãi và đặt đúng mức ưu tiên: **Bug/Defect** (sai hành vi/lỗi bảo mật -> chặn merge), **Code Smell** (cấu trúc dễ gãy khi mở rộng -> cân nhắc sửa theo tác động), và **Style/Nitpick** (sở thích tương đương -> giao cho formatter hoặc đánh dấu `nit` không chặn PR).
+
+          **2. Bảng phân biệt 3 cấp độ trong Code Review**
+
+          | Cấp độ | Bản chất | Ví dụ cụ thể | Hành động trên PR |
+          |---|---|---|---|
+          | **Bug / Defect** | Mã chạy sai yêu cầu, mất dữ liệu, lỗ hổng bảo mật, NPE | Thiếu kiểm tra quyền sở hữu IDOR; `BigDecimal.equals` | **Blocking:** Bắt buộc sửa trước khi merge |
+          | **Code Smell** | Hiện tại chạy đúng nhưng tăng độ phức tạp và rủi ro sửa sau này | God Method 150 dòng; trùng lặp logic tính thuế ở 3 nơi | **Cân nhắc sửa:** Nếu nằm ở vùng hay sửa/rủi ro cao -> sửa luôn; nếu xa phạm vi -> mở ticket nợ kỹ thuật |
+          | **Style / Nitpick** | Hai cách viết tương đương, chỉ khác gu cá nhân | Dùng `for` truyền thống hay `stream().forEach()`; đặt tên `dto` vs `req` | **Non-blocking (`nit:`):** Gợi ý nhẹ, không chặn PR; ưu tiên chuẩn hóa bằng Checkstyle/Spotless |
+
+          **3. Ví dụ diễn đạt rõ mức độ trên PR**
+          - `[Blocking - Bug]`: *"Thiếu khóa lạc quan ở hàm trừ tồn kho nên 2 request đồng thời có thể trừ âm."*
+          - `[Nit]`: *"Có thể đổi `list` thành `pendingItems` cho rõ hơn (không chặn merge)."*
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy review độc hại:** Reviewer bắt tác giả sửa đi sửa lại hàng chục `nitpick` theo gu cá nhân trong khi bỏ lọt 1 lỗ hổng logic hoặc thiếu unit test quan trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định liệu một kiểu trừu tượng hóa có làm mã dễ bảo trì hơn hay đang khiến hệ thống khó hiểu hơn ra sao?"
+        knowledge: "Cần nhận diện Over-engineering / Speculative Generality: một lớp trừu tượng hóa chỉ có giá trị khi cô lập được điểm biến thiên thực sự hoặc che giấu chi tiết phức tạp; nếu chỉ có 1 hiện thực duy nhất, tăng số tầng indirection/boilerplate và khiến việc truy vết luồng chạy khó hơn thì nên giữ mã đơn giản trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp trừu tượng hóa (interface, factory, base class, generic framework) chỉ thực sự có giá trị khi nó **che giấu sự phức tạp thật sự hoặc cô lập một điểm biến thiên đã xác định rõ**; ngược lại, nếu nó chỉ bọc qua một hiện thực duy nhất với 4–5 tầng chuyển tiếp (`Indirection`) chỉ vì *"nhỡ sau này cần"*, đó là **Over-engineering / Speculative Generality** làm mã khó bảo trì hơn.
+
+          **2. Bốn câu hỏi kiểm tra giá trị của một lớp trừu tượng hóa**
+          1. **Hiện có >= 2 hiện thực thật (hoặc cần tách biên để test như cổng thanh toán/thời gian) không?** Nếu không, liệu tách interface có thực sự cần thiết ngay lúc này?
+          2. **Nó có ẩn được chi tiết phức tạp không?** Hay người đọc vẫn phải mở cả 4 class `Manager -> Facade -> Strategy -> Impl` mới hiểu được 5 dòng code bên dưới?
+          3. **Tính dự đoán khi sửa lỗi:** Khi cần thêm 1 trường dữ liệu mới, phải sửa 1 chỗ hay phải chọc qua 5 interface/DTO trung gian giống hệt nhau?
+          4. **Khả năng truy vết (Debuggability):** Liệu kỹ sư mới vào có tìm ra nhanh logic thực thi đang nằm ở đâu không?
+
+          **3. Ví dụ Over-engineering vs Trừu tượng hóa đúng chỗ**
+          ```text
+          - Over-engineering: Tạo `AbstractBaseCrudController<T, ID, DTO, Mapper, Service>` cho 2 bảng nhỏ có quy tắc khác nhau -> mỗi ngoại lệ phải override 6 hook rối rắm!
+          - Đúng chỗ: Tạo `PaymentGateway` interface tách riêng tích hợp Stripe/VNPAY khỏi domain thanh toán.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Nguyên tắc **YAGNI (You Aren't Gonna Need It)** không cấm thiết kế sạch; nó nhắc ta **trì hoãn việc tổng quát hóa trừu tượng cho đến khi thấy ít nhất 2–3 trường hợp biến thiên thực tế**, thay vì đoán mò tương lai.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Thiết kế API và ranh giới module ảnh hưởng thế nào đến khả năng thay đổi mã mà không gây hồi quy?"
+        knowledge: "Cần hiểu vai trò của Information Hiding và ranh giới module hẹp (narrow interface): ẩn giấu cấu trúc dữ liệu nội bộ, chỉ công khai hợp đồng tối thiểu và ổn định qua DTO/interface sẽ cho phép thay đổi tự do phần triển khai bên trong mà không kéo theo breaking change hay lỗi hồi quy cho các module gọi nó."
+        answer: |
+          **1. Trả lời trực diện**
+          Ranh giới module thiết kế tốt dựa trên **Information Hiding (Ẩn thông tin nội bộ)** và **Narrow Interface (Giao diện hẹp, ổn định)** cho phép bạn thoải mái refactor cấu trúc dữ liệu, tối ưu thuật toán hay đổi thư viện bên trong module mà **không làm vỡ hay gây hồi quy cho bất kỳ caller nào bên ngoài**.
+
+          **2. Cơ chế chống hồi quy qua thiết kế ranh giới API**
+          - **Ẩn cấu trúc biểu diễn nội bộ (Encapsulation):** Không trả thẳng `@Entity` JPA hay `HashMap` nội bộ ra khỏi ranh giới module/API; trả về DTO/Value Object bất biến tối thiểu chỉ chứa dữ liệu caller thực sự cần.
+          - **Giao diện hẹp (Narrow Interface):** Ít phương thức công khai, ít tham số, thông số rõ ràng -> bề mặt tương tác càng nhỏ, xác suất phụ thuộc ngầm vào chi tiết triển khai càng thấp.
+          - **Tương thích ngược & Contract rõ ràng:** Đặt hợp đồng lỗi và bất biến rõ ràng ở ranh giới module để các module gọi không dựa vào tác dụng phụ vô tình của code cũ (Hyrum's Law).
+
+          **3. Ví dụ hậu quả rò rỉ nội bộ vs thiết kế ranh giới kín**
+          ```java
+          // Rò rỉ: public List<OrderEntity> findOrders(...) -> caller tự sửa list hoặc truy cập lazy JPA relation!
+          // Đóng kín: public List<OrderSummaryDto> findOrderSummaries(CustomerId id) -> đổi sang MongoDB/SQL mới vẫn an toàn!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Định luật Hyrum (Hyrum's Law):** *"Với đủ nhiều người sử dụng API, mọi hành vi quan sát được của hệ thống (kể cả bug hay thứ tự map ngẫu nhiên) đều sẽ bị ai đó phụ thuộc vào."* Vì vậy giữ ranh giới module hẹp và ẩn chi tiết ngay từ đầu là cách phòng hồi quy tốt nhất.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Khả năng kiểm thử (Testability) và Chiến lược Kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ điều chỉnh một thành phần khó kiểm thử vì phụ thuộc vào thời gian, mạng hoặc trạng thái toàn cục ra sao?"
+        knowledge: "Cần áp dụng Dependency Inversion và tách tác dụng phụ (Functional Core, Imperative Shell): tiêm `Clock`/time provider thay cho `Instant.now()`, trừu tượng hóa HTTP/DB client qua interface để thay bằng fake/stub trong unit test, và loại bỏ singleton/static mutable state."
+        answer: |
+          **1. Trả lời trực diện**
+          Để biến một thành phần khó test (vì gọi trực tiếp `Instant.now()`, gọi HTTP mạng thật hoặc dùng biến `static` toàn cục) thành dễ kiểm thử, tôi áp dụng **Dependency Inversion** và mô hình **Functional Core, Imperative Shell**: tách logic tính toán thuần túy ra khỏi tác dụng phụ I/O và tiêm các nguồn bất định (`Clock`, Client interface) qua constructor.
+
+          **2. Bốn kỹ thuật gỡ nút thắt Testability**
+          - **Phụ thuộc thời gian (`Instant.now()`, `LocalDate.now()`):** Tiêm `java.time.Clock` qua constructor -> trong unit test truyền `Clock.fixed(...)` để kiểm chứng chính xác mốc giao ngày, năm nhuận, hết hạn 10 phút trong 1ms mà không cần `Thread.sleep`.
+          - **Phụ thuộc mạng / Hệ thống ngoài:** Bọc sau Port interface (`PaymentGateway`, `ExchangeRateProvider`) -> trong unit test truyền Fake/Stub giả lập thành công, từ chối và timeout.
+          - **Trạng thái toàn cục (`static` mutable field / Singleton):** Chuyển sang đối tượng quản lý vòng đời qua Dependency Injection (Spring Bean không trạng thái hoặc khởi tạo mới cho mỗi test).
+          - **Functional Core, Imperative Shell:** Đưa toàn bộ luật tính toán/chuyển trạng thái thành hàm thuần (nhận dữ liệu đầu vào -> trả quyết định) để test trực tiếp không cần mock bất cứ thứ gì.
+
+          **3. Ví dụ Refactor hàm khó test sang tiêm `Clock`**
+          ```java
+          // Khó test: boolean isExpired() { return Instant.now().isAfter(expiresAt); }
+          // Dễ test:
+          boolean isExpired(Clock clock) { return Instant.now(clock).isAfter(expiresAt); }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy dùng PowerMock / Mock static:** Nhiều dev thay vì sửa thiết kế lại dùng tool mock `Instant.now()` hay `static` method — làm test chạy chậm, dễ gãy khi nâng JDK và bỏ qua cơ hội cải thiện kiến trúc sạch hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn ranh giới giữa unit test, integration test và end-to-end test cho một chức năng mới bằng cách nào?"
+        knowledge: "Cần vận dụng mô hình Test Pyramid / Testing Trophy: dùng Unit Test nhanh và cô lập để kiểm chứng mọi nhánh quy tắc nghiệp vụ và trường hợp biên; dùng Integration Test (Testcontainers/in-memory boundary) kiểm tra SQL, serialization và hợp đồng API; và giữ một số lượng tinh gọn E2E test cho các luồng nghiệp vụ trọng yếu."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi phân bổ test theo mô hình **Test Pyramid / Testing Trophy** dựa trên tốc độ phản hồi và loại rủi ro: dùng **Unit Test** (nhanh, cô lập) để kiểm tra mọi nhánh logic nghiệp vụ và ca biên, dùng **Integration Test** để kiểm chứng biên thật (SQL, JSON, Spring Security, WireMock), và chỉ giữ **ít E2E Test** cho các hành trình cốt lõi xuyên suốt.
+
+          **2. Bảng phân vai 3 tầng kiểm thử cho một tính năng mới**
+
+          | Tầng kiểm thử | Kiểm chứng cái gì tốt nhất? | Công cụ điển hình (Java/Spring) | Tỷ trọng & Tốc độ |
+          |---|---|---|---|
+          | **Unit Test** | Thuật toán, tính giá/thuế, máy trạng thái, edge cases (`null`, âm, làm tròn) | JUnit 5 thuần (không boot Spring) | Nhiều nhất (**~70%**), chạy tính bằng mili-giây |
+          | **Integration / Contract Test** | Câu query SQL thật, mapping JPA/JSON, HTTP status, Auth filter, WireMock đối tác | `@DataJpaTest` + Testcontainers, `@WebMvcTest`, WireMock | Vừa phải (**~20–25%**), chạy vài giây – chục giây |
+          | **End-to-End (E2E) Smoke** | Luồng người dùng sống còn từ UI -> API -> DB hoạt động nối thông nhau | Playwright / Selenium / API E2E | Tinh gọn (**~5–10%**), chỉ giữ các happy path & luồng tiền |
+
+          **3. Ví dụ phân bổ test cho tính năng "Áp dụng mã giảm giá khi đặt hàng"**
+          - **Unit Test (15 ca):** Kiểm tra 15 biến thể mã `%`, cố định, hết hạn, chạm trần, đơn tối thiểu.
+          - **Integration Test (3 ca):** Kiểm tra race condition trừ lượt sử dụng voucher trên PostgreSQL Testcontainer + endpoint trả `400`/`409`.
+          - **E2E (1 ca):** Người dùng nhập mã trên giao diện đặt hàng thành công.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Ice-Cream Cone Anti-pattern":** Viết ít unit test nhưng lại dồn 200 test E2E trình duyệt cho mọi ca biên tính toán -> bộ CI chậm 45 phút và cực kỳ dễ flaky! Ngược lại, **chỉ viết Unit Test mock hết DB** cũng sẽ lọt lỗi SQL/cấu hình Spring.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi bộ test có tỷ lệ bao phủ cao nhưng vẫn lọt lỗi quan trọng, bạn sẽ điều tra những khoảng trống nào?"
+        knowledge: "Cần rà soát các điểm mù kinh điển của chỉ số coverage: assertion yếu hoặc thiếu kiểm chứng trạng thái đầu ra (test chỉ chạy qua dòng mã để lấy coverage), lạm dụng mock làm test xa rời hành vi thật ở biên tích hợp, thiếu test cho điều kiện biên/race condition/lỗi cấu hình, và xem xét dùng mutation testing."
+        answer: |
+          **1. Trả lời trực diện**
+          Code coverage cao chỉ cho biết dòng code đó từng *chạy qua* chứ không bảo đảm nó *được kiểm tra đúng*; khi vẫn lọt bug lớn, tôi điều tra 4 điểm mù chính: **assertion yếu hoặc thiếu kiểm chứng kết quả**, **mock quá mức tách rời thực tế**, **bỏ sót ca biên/đồng thời**, và **sai lệch ở tầng cấu hình/tích hợp**.
+
+          **2. Bốn khoảng trống cần rà soát & cách khắc phục**
+          - **Assertion hời hợt (No/Weak Assertions):** Test chỉ gọi hàm để không văng exception hoặc chỉ check `assertNotNull(res)` mà không kiểm tra số tiền, trạng thái DB hay nội dung thực. -> Dùng **Mutation Testing** (như PITest) để phát hiện những dòng code sửa logic bị đảo dấu mà test vẫn xanh!
+          - **Lạm dụng Mock (`Over-mocking`):** Mock trả về giá trị giả sai lệch với hành vi thật của DB (ví dụ H2 không bắt lỗi khóa ngoại hay `FOR UPDATE` như PostgreSQL thật). -> Thay bằng Testcontainers cho tầng repository.
+          - **Thiếu ca biên & Concurrency:** Test chỉ chạy dữ liệu đơn luồng đẹp mà thiếu trường hợp `0`, âm, đồng thời 2 request cùng sửa 1 bản ghi.
+          - **Khoảng trống Yêu cầu / Tích hợp:** Lệch tên field JSON giữa FE và BE hoặc sai cấu hình Spring `@Transactional` (gọi self-invocation nội bộ lớp không qua proxy).
+
+          **3. Ví dụ Mutation Testing vạch trần bài test yếu**
+          ```java
+          // Code gốc: if (amount >= 500_000) return 0;
+          // PITest đổi >= thành > (mutant): nếu bộ test chưa từng thử đúng `500_000`, mutant SỐNG SÓT (survived)!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Mutation Testing** rất nặng CPU nên không chạy trên mọi PR; hãy chạy theo lịch nightly hoặc riêng trên module domain cốt lõi để đo **chất lượng thực của bộ test** chứ không chạy theo % coverage hình thức.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý một bài kiểm thử đôi khi thất bại không ổn định để khôi phục niềm tin vào bộ test ra sao?"
+        knowledge: "Cần khoanh vùng nguyên nhân gây Flaky Test (phụ thuộc thời gian thực `Thread.sleep`, thứ tự chạy/dữ liệu dùng chung giữa các test, bất đồng bộ không đồng bộ hóa, hoặc mạng ngoài) rồi cô lập hoặc sửa triệt để thay vì xóa assertion hay gắn retry che giấu lỗi, tránh làm xói mòn niềm tin của cả đội vào CI."
+        answer: |
+          **1. Trả lời trực diện**
+          Flaky test làm đội ngũ mất niềm tin vào CI và tạo thói quen bỏ qua cảnh báo đỏ; tôi xử lý bằng cách **cô lập ngay (quarantine) nếu đang chặn team**, **tái hiện bằng cách chạy lặp nhiều lần để tìm nguyên nhân gốc** (thời gian thực, dữ liệu dùng chung, bất đồng bộ, mạng ngoài), rồi **sửa triệt để chứ không xóa assertion hay gắn `@Retry` che giấu lỗi**.
+
+          **2. Năm nguyên nhân gây Flaky Test phổ biến & Cách sửa dứt điểm**
+          - **Dùng `Thread.sleep(...)` cố định cho tác vụ bất đồng bộ:** Thay bằng thăm dò có điều kiện với timeout rõ ràng (`Awaitility.await().atMost(...)`).
+          - **Dùng thời gian hệ thống thực (`Instant.now()`) ở ranh giới ngày/giây:** Tiêm `Clock.fixed(...)` cố định.
+          - **Dữ liệu dùng chung hoặc phụ thuộc thứ tự chạy:** Test A tạo `user@test.com`, Test B cũng tạo cùng email khi chạy song song -> Sinh dữ liệu duy nhất theo test (`UUID`) và reset DB/schema sạch giữa các test.
+          - **Đua tranh đa luồng không đồng bộ hóa:** Dùng `CountDownLatch` / `CompletableFuture.join()` thay vì đoán thời gian hoàn thành.
+          - **Gọi trực tiếp dịch vụ ngoài qua Internet:** Thay bằng WireMock / Stub cục bộ.
+
+          **3. Ví dụ chuyển từ `sleep` bất ổn sang polling điều kiện**
+          ```java
+          // Trước: Thread.sleep(500); assertTrue(inbox.hasMessage()); -> Chậm trên CI là fail!
+          // Sau:   await().atMost(Duration.ofSeconds(5)).until(() -> inbox.hasMessage());
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy dùng `retry = 3` ở test runner để che mắt:** Nếu một bài test hay fail do *race condition thật trong code sản xuất* mà ta gắn retry 3 lần cho xanh CI, lỗi đó sẽ ung dung đi thẳng lên production! Chỉ retry lỗi hạ tầng mạng CI tạm thời sau khi đã xác minh code test không bị race condition.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật (Security) ở cấp độ Mã nguồn và Thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá khả năng bị khai thác của một đoạn mã nhận dữ liệu đầu vào không đáng tin cậy như thế nào?"
+        knowledge: "Cần truy vết đường đi dữ liệu (taint analysis từ Source tới Sink): kiểm tra xác thực kiểu/miền giá trị theo allowlist ở biên, cách truyền tham số vào trình thông dịch (dùng parameterized query chống SQLi, encode theo ngữ cảnh chống XSS, kiểm tra path traversal/SSRF) và giới hạn kích thước đầu vào chống DoS."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi đánh giá rủi ro khai thác theo tư duy **Taint Analysis (Truy vết dữ liệu từ Source đến Sink)**: theo dõi xem dữ liệu không tin cậy từ HTTP/file/queue (`Source`) có đi tới điểm nhạy cảm như SQL, shell, file system, HTTP client hay HTML render (`Sink`) mà thiếu **validation theo allowlist ở biên** và **binding/encoding đúng ngữ cảnh** tại sink hay không.
+
+          **2. Bốn điểm kiểm tra cốt lõi từ Source tới Sink**
+          - **Xác thực ở biên theo Allowlist (không dùng Blacklist):** Kiểm tra kiểu, độ dài tối đa (chống DoS/ReDoS), định dạng chuẩn (UUID, enum, regex an toàn) ngay khi nhận request.
+          - **Truyền tách biệt dữ liệu và câu lệnh tại Sink:**
+            - *SQL:* Dùng PreparedStatement / JPA named parameter (chống SQL Injection).
+            - *HTML/UI:* Output encoding theo ngữ cảnh + whitelist sanitizer (chống XSS).
+            - *File Path:* Chuẩn hóa `Path.normalize()` và kiểm tra `startsWith(baseDir)` (chống Path Traversal `../`).
+            - *External URL:* Chặn IP nội bộ/metadata cloud `169.254.169.254` và giới hạn host allowlist (chống SSRF).
+
+          **3. Ví dụ truy vết Source -> Sink chống SQLi & Path Traversal**
+          ```java
+          // SQL Sink an toàn (tách dữ liệu khỏi cấu trúc câu lệnh):
+          jdbc.query("SELECT * FROM users WHERE email = :email", Map.of("email", rawEmail));
+          // File Sink an toàn:
+          Path p = baseDir.resolve(safeSlug).normalize();
+          if (!p.startsWith(baseDir)) throw new SecurityException("Path traversal blocked");
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Blacklist / Escape thủ công":** Tự viết `input.replace("'", "")` hoặc chặn `<script>` bằng regex cực kỳ dễ bị bypass qua encoding (`%2e%2e%2f`, `<img onerror=...>`). Luôn dùng parameterized API chuẩn và output encoding đúng ngữ cảnh.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi review mã xử lý thông tin nhạy cảm, bạn sẽ kiểm tra những rủi ro nào trong lưu trữ, ghi log và truyền dữ liệu?"
+        knowledge: "Cần rà soát vòng đời dữ liệu nhạy cảm (PII, mật khẩu, token, khóa): cấm hard-code secret trong repo, dùng thuật toán băm/mã hóa chuẩn khi lưu trữ, che/loại bỏ hoàn toàn thông tin nhạy cảm khỏi log, stack trace và thông báo lỗi trả về client, và bắt buộc mã hóa trên đường truyền (TLS)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi review mã chạm vào dữ liệu nhạy cảm (mật khẩu, token, CCCD, thẻ thanh toán, khóa ký), tôi kiểm tra toàn bộ 3 chặng vòng đời của nó: **Lưu trữ (At Rest)**, **Đường truyền (In Transit)**, và **Quan sát/Lỗi (Logs, Metrics & Error Responses)**.
+
+          **2. Checklist review bảo mật 3 chặng dữ liệu nhạy cảm**
+          - **Lưu trữ & Bí mật (At Rest):**
+            - Tuyệt đối không hard-code password, API key, JWT secret trong mã nguồn hay file config commit lên Git; nạp qua Secret Manager/KMS.
+            - Mật khẩu phải băm bằng thuật toán chậm có salt (`Argon2id` hoặc `bcrypt`), không dùng MD5/SHA-1/SHA-256 thô; PII cực nhạy cảm mã hóa đối xứng chuẩn (`AES-GCM`).
+          - **Truyền tải (In Transit):** Bắt buộc HTTPS/TLS xác thực chứng chỉ hợp lệ (không tắt `HostnameVerifier` hay dùng `TrustAllManager` trên prod); không gắn token/PII lên query string URL (dễ lọt vào access log và Referer).
+          - **Ghi Log & Thông báo lỗi (Observability):**
+            - Không log nguyên DTO/request body, `Authorization` header hay URL chứa token; che (mask) 4 số cuối nếu cần đối chiếu.
+            - Không trả stack trace hay SQL error chi tiết ra HTTP response cho client.
+
+          **3. Ví dụ lỗi rò rỉ ngầm trong Java Record / Lombok `@ToString`**
+          ```java
+          @ToString(exclude = {"password", "citizenId"}) // Ngăn log.info("User: {}", dto) vô tình in sạch PII!
+          public class UserRegistrationDto { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy `@Data` / Java `record` khi log:** Mặc định `record` hoặc `@Data` tự sinh `toString()` chứa toàn bộ các trường! Chỉ một dòng `log.debug("Received {}", userDto)` là đủ rò rỉ mật khẩu/token vào hệ thống log tập trung.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ rà soát quyền truy cập và ranh giới tin cậy giữa các thành phần để tìm lỗ hổng thiết kế bằng cách nào?"
+        knowledge: "Cần áp dụng nguyên tắc kiểm soát truy cập tại phía server theo Least Privilege và Defense in Depth: kiểm tra phân quyền ở cả mức endpoint lẫn sở hữu tài nguyên (chống IDOR/BOLA), không tin cậy trường ẩn hoặc vai trò do client tự gửi, và kiểm chứng lại ranh giới tin cậy khi dữ liệu đi qua các lớp nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi rà soát phân quyền theo mô hình **Trust Boundaries (Ranh giới tin cậy)** và **Defense in Depth**: mọi yêu cầu đi qua ranh giới tin cậy đều phải được xác thực và phân quyền lại ở phía server theo **Least Privilege**, kiểm tra cả **quyền theo vai trò (RBAC)** lẫn **quyền sở hữu bản ghi (Object-level Authorization / chống IDOR)**, không bao giờ tin vào ID hay role do client gửi lên.
+
+          **2. Các câu hỏi kiểm tra lỗ hổng thiết kế phân quyền**
+          - **Chống IDOR / BOLA (Broken Object Level Authorization):** Endpoint `GET /orders/{orderId}` có kiểm tra `order.userId.equals(authenticatedUserId)` (hoặc cùng `tenantId`) không, hay chỉ check `@PreAuthorize("hasRole('USER')")` rồi cho phép user A sửa số `orderId` để xem đơn của user B?
+          - **Chống Mass Assignment / Client Tampering:** Controller có bind thẳng request body vào JPA Entity (khiến attacker gửi thêm `"role": "ADMIN"` hoặc `"balance": 999999`) thay vì dùng DTO chuyên biệt không?
+          - **Ranh giới dịch vụ nội bộ:** Service nội bộ có tự lấy `userId` từ JWT đã ký thay vì tin vào header `X-User-Id` thô mà không kiểm tra nguồn gọi (mTLS/Gateway signature) không?
+
+          **3. Ví dụ truy vấn ép điều kiện sở hữu ngay ở tầng dữ liệu**
+          ```java
+          // Thay vì findById(orderId) rồi quên check chủ sở hữu:
+          Order order = orderRepo.findByOrderIdAndUserId(orderId, currentUser.id())
+              .orElseThrow(() -> new AccessDeniedException("Order not accessible"));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Ẩn nút trên UI là bảo mật rồi":** Việc ẩn nút *Xóa* trên frontend chỉ là UX, không phải bảo mật; mọi lỗ hổng phân quyền đều phải được kiểm chứng trực tiếp bằng integration test gọi HTTP endpoint với token của user khác (`403 Forbidden`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Hiệu năng (Performance) và Quản lý Tài nguyên"
+    questions:
+      - index: 0
+        question: "Trước khi tối ưu hiệu năng một đoạn mã, bạn sẽ thu thập số liệu và xây dựng giả thuyết như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc đo đạc trước khi tối ưu (avoid premature optimization): xác định mục tiêu SLA/latency cần đạt, dùng profiler/tracing/SQL log để tìm đúng điểm nghẽn (CPU, memory/GC, I/O hay lock contention), đặt giả thuyết định lượng và benchmark trước-sau với dữ liệu đại diện."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuân thủ nguyên tắc *"Đo trước, tối ưu sau"*, tôi không đoán mò bằng cảm tính mà bắt đầu bằng việc **xác định mục tiêu SLA cần đạt (`p95`/`p99`)**, **dùng profiler/distributed tracing/SQL log để tìm đúng bottleneck lớn nhất**, rồi mới đặt giả thuyết định lượng và benchmark trước–sau trên dữ liệu đại diện.
+
+          **2. Quy trình 4 bước trước khi chạm tay tối ưu code**
+          1. **Chốt mục tiêu đo được (Target SLA):** Ví dụ giảm `p95` của API tìm kiếm từ `1.200ms` xuống `< 250ms` ở mức 300 RPS.
+          2. **Thu thập bằng chứng điểm nghẽn (Profiling & Tracing):**
+             - *Distributed Trace (OpenTelemetry/Zipkin):* Xem 1.200ms đang tốn ở SQL query, gọi HTTP ngoài, hay xử lý CPU Java.
+             - *SQL `EXPLAIN ANALYZE` & query count:* Phát hiện N+1 query hoặc full table scan.
+             - *JFR / Async-Profiler (Flamegraph) & GC Logs:* Tìm hàm ăn CPU, cấp phát bộ nhớ lớn hoặc tranh chấp lock (`BLOCKED`).
+          3. **Đặt giả thuyết có tính toán:** Ví dụ *"80% độ trễ đến từ 50 lượt query N+1; gộp thành 1 query JOIN/batch sẽ giảm p95 về ~150ms"*.
+          4. **Benchmark trước–sau (JMH hoặc Load Test k6):** Chứng minh cải thiện thực sự sau khi sửa.
+
+          **3. Ví dụ phân bổ thời gian từ Trace thực tế**
+          ```text
+          Total API = 920ms -> [Deserialize JSON: 3ms] + [Business Java logic: 2ms] + [40 vòng SQL N+1: 915ms]
+          => Tối ưu StringBuilder ở Java tiết kiệm 0.5ms là vô nghĩa; sửa 40 vòng SQL tiết kiệm 890ms!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy tối ưu nhầm chỗ:** Dùng micro-benchmarking đoán mò tối ưu các vòng lặp Java nhỏ xíu mất 0.1ms trong khi hệ thống đang nghẽn 95% thời gian chờ I/O mạng hoặc thiếu index DB!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cân nhắc ra sao giữa mã dễ hiểu và một tối ưu hóa làm giảm thời gian xử lý nhưng tăng độ phức tạp?"
+        knowledge: "Cần đánh đổi dựa trên mức độ đóng góp vào đường nóng (hot path) và mức cải thiện đo được: nếu đoạn mã nằm trong hot path gây nghẽn rõ rệt thì chấp nhận tối ưu phức tạp hơn nhưng phải cô lập sau giao diện sạch kèm comment giải thích lý do và benchmark test; còn ở mã ít chạy hãy ưu tiên tính đơn giản dễ đọc."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi quyết định đánh đổi dựa trên việc đoạn mã đó có nằm trên **đường nóng (hot path)** hay không và **mức cải thiện đo được có đáng kể không**: ở code ít chạy thì luôn ưu tiên tính đơn giản dễ đọc, còn ở hot path có số liệu chứng minh gây nghẽn rõ rệt thì chấp nhận kỹ thuật tối ưu phức tạp hơn nhưng phải **cô lập sau hàm/interface sạch kèm comment giải thích và benchmark**.
+
+          **2. Tiêu chí ra quyết định Đánh đổi Readability vs Optimization**
+          - **Khi nào giữ mã đơn giản (Ưu tiên Readability):**
+            - Hàm chạy vài lần/phút (admin UI, cấu hình khởi động) hoặc cải thiện chỉ vài micro-giây không ảnh hưởng SLA.
+            - Khi chọn cấu trúc rõ ràng (`Stream`, `BigDecimal`, immutable DTO) không tạo áp lực GC đáng kể.
+          - **Khi nào chấp nhận tối ưu phức tạp (Ưu tiên Performance):**
+            - Nằm trong **hot path** (chạy hàng chục nghìn lần/giây, vòng lặp xử lý lô lớn) và profiler xác nhận chiếm tỷ trọng CPU/GC cao.
+            - Biện pháp giảm chi phí bảo trì: **đóng gói phần phức tạp** vào 1 helper nhỏ có tên rõ nghĩa, viết đầy đủ unit test kiểm chứng tương đương ngữ nghĩa với bản đơn giản, và ghi chú thích *"Why"* kèm kết quả benchmark.
+
+          **3. Ví dụ cô lập tối ưu phức tạp sau giao diện sạch**
+          ```java
+          // Giao diện sạch bên ngoài: String foldVietnamese(String s)
+          // Bên trong dùng char[] một lượt duyệt thay vì 5 lần replaceAll/regex vì profiler chỉ ra chiếm 18% CPU!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Viết code khó hiểu để tỏ ra thông minh":** Áp dụng bit-manipulation hay tự quản lý `byte[]` pool ở một cron job chạy 1 lần mỗi đêm chỉ khiến người bảo trì sau này dễ tạo bug mà không mang lại giá trị kinh doanh nào.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi độ trễ tăng sau một lần phát hành, bạn sẽ xác định mã nào gây hồi quy hiệu năng bằng cách nào?"
+        knowledge: "Cần đối chiếu git diff của bản phát hành kết hợp công cụ quan sát: so sánh trace/flamegraph và SQL query count trước-sau deploy, tìm các mẫu phổ biến như N+1 query, mất index/full table scan, vòng lặp lồng nhau O(n^2), blocking I/O trên event loop hoặc cấp phát bộ nhớ lớn gây GC pause."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi độ trễ tăng vọt ngay sau một bản deploy, tôi kết hợp **thu hẹp phạm vi qua `git diff` của release** với **so sánh dữ liệu quan sát trước–sau (trace, SQL metrics, JFR/GC)** để khoanh vùng nhanh xem hồi quy đến từ **SQL/DB**, **tích hợp mạng**, **độ phức tạp thuật toán**, hay **áp lực bộ nhớ/thread**.
+
+          **2. Quy trình 3 bước truy tìm nguyên nhân hồi quy hiệu năng**
+          - **Bước 1 — Đối chiếu Telemetry trước và sau giờ Deploy:** Xem thời điểm nhảy vọt `p95` khớp đúng phút deploy không; kiểm tra breakdown của span trong Trace (DB time tăng, HTTP downstream tăng, hay JVM CPU/GC pause tăng).
+          - **Bước 2 — Soi `git diff` của đúng các commit trong bản phát hành tìm các mẫu lỗi kinh điển:**
+            - *DB/JPA:* Thêm `@OneToMany` hoặc vòng lặp gọi repository tạo **N+1 query**; thêm `WHERE` trên cột chưa có index.
+            - *Thuật toán:* Vòng lặp `for` lồng `list.contains(...)` tạo độ phức tạp **$O(n^2)$** (trên staging 100 phần tử vẫn nhanh, lên prod 10.000 phần tử mới chậm).
+            - *Concurrency/I/O:* Đặt `synchronized` quanh lời gọi mạng, gọi blocking I/O trên Reactive Event Loop, hoặc bỏ quên cache hit.
+          - **Bước 3 — Xác minh bằng Profiling/Test tái hiện:** Bật JFR (`jcmd <pid> JFR.start`) hoặc chạy `EXPLAIN ANALYZE` trên query nghi vấn; nếu ảnh hưởng nặng SLA, ưu tiên **rollback trước, sửa và benchmark sau**.
+
+          **3. Ví dụ mẫu `git diff` gây hồi quy $O(n^2)$ ẩn trên staging**
+          ```java
+          // Mới thêm ở release v2.5: với 20.000 SKU trên prod, list.contains() chạy 20.000 * 20.000 phép so sánh!
+          for (OrderItem item : items) {
+              if (bannedSkuList.contains(item.sku())) { ... } // Đáng lẽ phải dùng HashSet!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Khi số lượng commit giữa 2 lần deploy nhỏ (small batch deployments), việc tìm commit gây hồi quy chỉ mất vài phút thay vì mò kim đáy bể trong hàng trăm thay đổi của 1 tháng gộp lại.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ nhận diện nguy cơ rò rỉ tài nguyên hoặc sử dụng bộ nhớ không hợp lý khi đọc mã ra sao?"
+        knowledge: "Cần kiểm tra vòng đời tài nguyên và cấu trúc bộ nhớ: luồng file/DB connection/HTTP response có được đóng chắc chắn trong `try-with-resources`/`finally` không, bộ đệm hoặc `static` collection/cache có bị thêm vào không giới hạn (unbounded cache) không, và liệu có đọc toàn bộ tệp lớn vào RAM thay vì streaming."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi đọc code để săn rò rỉ tài nguyên (resource leak) và tràn bộ nhớ (`OutOfMemoryError`), tôi tập trung soi 3 vùng rủi ro cao nhất: **tài nguyên `AutoCloseable` không đóng trong `try-with-resources`**, **cấu trúc `Map`/`List` tăng trưởng không giới hạn (unbounded cache/static collection)**, và **nạp toàn bộ dữ liệu lớn vào RAM thay vì streaming**.
+
+          **2. Checklist soi Resource & Memory Leak khi đọc mã**
+          - **Rò rỉ kết nối / File descriptor / Stream:** Kiểm tra `InputStream`, `Files.lines()` (trả về `Stream` cần đóng!), `Connection`, `HttpResponse` có nằm trong `try (...)` không — đặc biệt chú ý nhánh ném exception giữa hàm hoặc tạo HTTP client mới mỗi lần gọi.
+          - **Tăng trưởng bộ nhớ không giới hạn (Unbounded Growth):**
+            - `static final Map<String, Object> CACHE = new ConcurrentHashMap<>()` không có `eviction policy` (LRU/TTL/maxSize) -> phình tới chết JVM sau vài ngày chạy.
+            - `ThreadLocal` không gọi `.remove()` sau khi xong trên thread pool tái sử dụng (Tomcat/Executor).
+          - **Thao tác phung phí RAM:** `Files.readAllBytes(hugeFile)`, `SELECT *` không phân trang/streaming tải 1 triệu dòng về `List`, hoặc nối chuỗi lớn trong vòng lặp thiếu `StringBuilder`.
+
+          **3. Ví dụ rò rỉ ngầm với `Files.lines` và `ConcurrentHashMap`**
+          ```java
+          // Rò rỉ file descriptor: Files.lines(path).filter(...).count(); -> Phải bọc trong try (var s = Files.lines(path))!
+          // Rò rỉ Heap: static Map<String, User> cache = new ConcurrentHashMap<>(); -> Thay bằng Caffeine/Guava Cache có maximumSize & expireAfterWrite!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy `Stream` của Java:** Nhiều dev nghĩ `Stream` chỉ là bộ lặp trong bộ nhớ nên gọi `Files.lines(path).findFirst()` mà không đóng; thực tế `Files.lines` và `JdbcTemplate.queryForStream` giữ file handle / DB `ResultSet` mở cho tới khi gọi `.close()` qua `try-with-resources`!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Quản lý Nợ kỹ thuật (Technical Debt) và Chiến lược Refactor"
+    questions:
+      - index: 0
+        question: "Những loại nợ kỹ thuật nào thường tích lũy trong dự án và bạn sẽ ghi nhận chúng để không bị bỏ quên thế nào?"
+        knowledge: "Cần nhận diện các dạng nợ kỹ thuật (nợ thiết kế/kiến trúc, nợ kiểm thử, nợ phụ thuộc/thư viện lỗi thời, nợ tài liệu và workaround tạm thời) và quản lý minh bạch trong backlog/technical debt register gắn nhãn rõ vị trí, tác động, lý do tồn tại và ngữ cảnh kích hoạt hoàn trả (thay vì `TODO` trôi nổi)."
+        answer: |
+          **1. Trả lời trực diện**
+          Nợ kỹ thuật không chỉ là "code viết xấu" mà tích lũy dưới nhiều dạng: **nợ kiến trúc/thiết kế**, **nợ kiểm thử**, **nợ phụ thuộc thư viện lỗi thời**, **nợ hạ tầng/CI** và **workaround tạm thời**. Để không bị bỏ quên thành các `// TODO` vô hồn trong code, mọi khoản nợ phải được ghi vào **Backlog/Tech Debt Register chính thức** gắn mã ticket, tác động và điều kiện kích hoạt hoàn trả.
+
+          **2. Phân loại 4 nhóm nợ kỹ thuật chính & Cách ghi nhận**
+          - **Nợ Thiết kế / Kiến trúc:** Coupling cao, God Class, thiếu boundary -> ghi kèm ADR hoặc ticket gắn vùng module.
+          - **Nợ Kiểm thử:** Thiếu integration test, flaky test đang quarantine, hoặc bỏ qua ca biên.
+          - **Nợ Phụ thuộc & Bảo mật:** Spring/JDK cũ sắp hết LTS, thư viện có CVE hoặc API deprecated.
+          - **Workaround tạm thời:** Cờ tắt rule tạm, xử lý vá nóng sát giờ phát hành.
+          - **Quy chuẩn ghi nhận chống quên:** Cấm để `// TODO fix later` không có ngữ cảnh; mọi `TODO` trong mã bắt buộc gắn mã ticket (`// TODO(DEBT-412): ...`) và liên kết vào bảng theo dõi trong backlog.
+
+          **3. Ví dụ mẫu một mục trong Technical Debt Register**
+          ```text
+          ID: DEBT-412 | Loại: Test & Design | Vị trí: PricingService.java
+          Lý do vay: Tách tạm bảng giá theo vùng để kịp ra mắt Q2
+          Tác động (Lãi suất): Mỗi lần thêm chương trình KM mới mất thêm 2 ngày sửa 4 nhánh lồng nhau
+          Kích hoạt trả nợ: Trước khi triển khai tính năng Đa tiền tệ ở Q3
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không cố xóa hết 100% nợ kỹ thuật (vì nhiều đoạn mã cũ ổn định ít khi đụng tới có "lãi suất" bằng 0); chỉ cần minh bạch hóa để trả đúng những khoản đang cản trở tốc độ và độ an toàn của team.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ ưu tiên xử lý nợ kỹ thuật theo tác động, xác suất lỗi và chi phí thay đổi ra sao?"
+        knowledge: "Cần đánh giá theo mô hình chi phí lãi suất (interest vs principal): kết hợp tần suất thay đổi của tệp (hotspots từ Git history), độ phức tạp hiện tại, mật độ bug sản xuất và mức độ cản trở tính năng sắp tới để ưu tiên trả trước những khoản nợ có 'lãi suất' cao nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi ưu tiên trả nợ kỹ thuật theo mô hình **Vốn gốc vs Lãi suất (Principal vs Interest)**: không sửa những đoạn code xấu nhưng "ngủ yên" ít đụng tới, mà tập trung trả trước các **Hotspots** — nơi hội tụ **tần suất thay đổi cao**, **mật độ bug production cao**, và **cản trở trực tiếp lộ trình tính năng sắp tới**.
+
+          **2. Công thức đánh giá "Lãi suất" của một khoản nợ**
+          - **Tần suất sửa đổi (`Code Churn` từ `git log`):** File nào trong 3 tháng qua bị sửa 20 lần mà cấu trúc rối -> "lãi suất" rất cao (vì mỗi lần sửa đều tốn thêm công hiểu và dễ gây lỗi).
+          - **Tác động lỗi & Rủi ro (`Incident / Bug Density`):** Module nào liên tục sinh bug production hoặc làm flaky CI?
+          - **Lộ trình sản phẩm (Upcoming Roadmap):** Vùng mã nào chuẩn bị phải mở rộng tính năng lớn trong 1–2 sprint tới?
+          - **Chi phí sửa (`Principal`):** So sánh giữa công refactor bỏ ra với thời gian tiết kiệm được trong 3–6 tháng tới.
+
+          **3. Ví dụ ma trận ưu tiên 2 khoản nợ**
+          ```text
+          - Nợ A: `LegacyCsvImporter.java` xấu xí nhưng 2 năm không ai sửa, 0 bug -> Lãi suất = 0 -> ĐỂ YÊN!
+          - Nợ B: `CheckoutService.java` rối, 3 tháng sửa 18 lần, 5 bug prod -> Lãi suất CỰC CAO -> ƯU TIÊN TRẢ NGAY!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy thuyết phục PO bằng ngôn ngữ kỹ thuật:** Đừng nói *"Code này vi phạm SOLID nên xin 1 tuần refactor"*; hãy nói bằng dữ liệu kinh doanh: *"File này đang làm mỗi tính năng mới bị chậm thêm 3 ngày và gây 40% bug tháng qua; bỏ 2 ngày tách nó giúp các sprint tới giao nhanh và an toàn hơn"*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong tình huống nào chấp nhận nợ kỹ thuật ngắn hạn là hợp lý và bạn sẽ thiết lập điều kiện hoàn trả như thế nào?"
+        knowledge: "Cần tham chiếu Technical Debt Quadrant (cố ý và thận trọng - deliberate & prudent): chỉ chấp nhận nợ ngắn hạn khi có lý do kinh doanh rõ ràng (cần kịp mốc ra mắt hoặc kiểm chứng thị trường) và phải đi kèm phạm vi cô lập, ngày đáo hạn/ngưỡng kích hoạt trả nợ cụ thể và cam kết thời gian của đội ngũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Technical Debt Quadrant** của Martin Fowler, việc vay nợ kỹ thuật chỉ hợp lý khi nó thuộc góc phần tư **Cố ý và Thận trọng (Deliberate & Prudent)**: có **mục tiêu kinh doanh rõ ràng** (kịp chiến dịch ra mắt hoặc thử nghiệm thị trường), đồng thời phải đi kèm **ranh giới cô lập, thời hạn hoàn trả (due date) và người chịu trách nhiệm**.
+
+          **2. Điều kiện để một khoản "vay nợ ngắn hạn" được chấp nhận**
+          - **Có lý do kinh doanh chính đáng:** Ví dụ kịp ngày ký hợp đồng với khách hàng lớn hoặc kiểm chứng MVP 2 tuần trước khi đầu tư kiến trúc phân tán.
+          - **Không đánh đổi Bảo mật và Toàn vẹn dữ liệu:** Không bao giờ gọi *"bỏ qua kiểm tra quyền / SQL injection"* là nợ kỹ thuật — đó là lỗi cẩu thả (Reckless).
+          - **Cô lập phạm vi nợ:** Đặt sau interface/feature flag để sau này thay thế không lan sang phần khác.
+          - **Hợp đồng trả nợ rõ ràng:** Mở sẵn ticket hoàn trả trong sprint ngay sau mốc ra mắt (và chốt capacity 15–20% để trả).
+
+          **3. Ví dụ vay nợ thận trọng vs cẩu thả**
+          ```text
+          - Thận trọng (Chấp nhận): Tạm xử lý đồng bộ gửi email qua 1 thread pool trong app để kịp ra mắt thứ 6;
+                                    đặt sau interface MailPort, thứ 2 tuần sau chuyển sang Kafka outbox (ticket #DEBT-91).
+          - Cẩu thả (Từ chối):      Bỏ qua parameterized query hoặc hard-code password để cho kịp demo!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Vay nợ nhưng không có ngày đáo hạn":** Nếu PO luôn hứa *"xong đợt này rồi refactor"* mà không cấp thời gian vào sprint kế tiếp, khoản nợ nhỏ sẽ đóng băng thành kiến trúc mục nát vĩnh viễn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định refactor từng phần hay viết lại một thành phần cũ dựa trên những thông tin gì?"
+        knowledge: "Cần cân nhắc rủi ro của Big Bang Rewrite (tốn thời gian dài không ra giá trị, bỏ sót các quy tắc biên ẩn trong mã cũ) so với cải tiến từng phần (Strangler Fig Pattern, Branch by Abstraction): chỉ viết lại khi mã cũ không thể cứu vãn do giới hạn công nghệ/kiến trúc lõi và có đủ test hành vi làm lưới an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong đa số trường hợp, **refactor/thay thế từng phần (Strangler Fig Pattern / Branch by Abstraction)** an toàn hơn hẳn **viết lại toàn bộ từ đầu (Big Bang Rewrite)** vì tránh đóng băng tính năng nhiều tháng và tránh bỏ sót hàng trăm quy tắc biên ẩn giấu trong code cũ; tôi chỉ cân nhắc viết lại một thành phần cô lập khi nền tảng công nghệ cũ đã bế tắc hoàn toàn và đã có lưới kiểm thử hành vi đầy đủ.
+
+          **2. Bảng so sánh Refactor từng phần vs Viết lại từ đầu**
+
+          | Tiêu chí | Refactor / Thay thế từng phần | Viết lại toàn bộ (Big Bang Rewrite) |
+          |---|---|---|
+          | **Rủi ro nghiệp vụ** | Thấp — giữ nguyên hành vi cũ, chuyển từng luồng nhỏ | **Rất cao** — dễ sót edge case tích lũy nhiều năm |
+          | **Thời gian ra giá trị** | Liên tục qua từng PR nhỏ, vẫn ship tính năng mới | Đóng băng hàng tháng trời mới thấy kết quả (dễ bị hủy giữa chừng) |
+          | **Khi nào phù hợp?** | Code rối, thiếu cấu trúc nhưng ngôn ngữ/hạ tầng vẫn đáp ứng được | Công nghệ chết/hết hỗ trợ, chi phí vá vượt xa chi phí xây thành phần nhỏ thay thế |
+
+          **3. Ví dụ áp dụng Strangler Fig thay thế từng lát cắt**
+          - Muốn bỏ module tính cước cũ: dựng `NewBillingService`, dùng **Shadow Traffic** (chạy song song so sánh kết quả với module cũ không ảnh hưởng khách hàng), sau đó chuyển dần `5% -> 50% -> 100%` rồi mới xóa code cũ.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Hệ thống mới viết lại sẽ sạch đẹp hoàn hảo":** Nếu vẫn giữ nguyên quy trình làm việc và thói quen thiếu test cũ khi viết lại, hệ thống mới chỉ là một đống nợ kỹ thuật mới tốn 6 tháng để xây dựng!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng các kiểm tra bảo vệ hành vi trước khi refactor mã ít tài liệu và ít test như thế nào?"
+        knowledge: "Cần áp dụng kỹ thuật Characterization Test (Golden Master / Approval Testing): ghi nhận hành vi đầu vào-đầu ra thực tế hiện tại của thành phần cũ (kể cả qua integration test ở ranh giới API/DB) để tạo lưới an toàn tự động, rồi mới thực hiện các bước refactor nhỏ bảo toàn hành vi."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi phải refactor mã cũ (legacy code) thiếu tài liệu và chưa có test, tuyệt đối không sửa cấu trúc ngay; tôi áp dụng **Characterization Test (Golden Master / Approval Testing)** ở ranh giới bên ngoài thành phần đó để "chụp ảnh" và khóa chặt toàn bộ hành vi hiện tại thành lưới an toàn tự động trước khi chạm vào bên trong.
+
+          **2. Quy trình 4 bước bọc lưới an toàn cho Legacy Code**
+          1. **Tìm điểm nối (Seam) ở ranh giới:** Chọn lớp bao ngoài (REST endpoint, Service facade hoặc hàm đầu vào) để viết integration/characterization test mà chưa cần sửa bên trong.
+          2. **Khám phá & Ghi nhận hành vi thật (Characterization):** Chạy hàng loạt tổ hợp đầu vào thực tế (cả đầu vào hợp lệ lẫn kỳ lạ) -> quan sát kết quả/DB state hiện tại thực tế hàm đang trả về rồi viết assertion khóa đúng kết quả đó (kể cả những chỗ hành vi hơi lạ, ghi chú lại để hỏi PO sau).
+          3. **Dùng công cụ Golden Master nếu đầu ra lớn (JSON/Báo cáo):** So sánh snapshot output trước và sau từng bước refactor.
+          4. **Refactor từng bước nhỏ (Baby Steps):** Đổi cấu trúc bằng công cụ IDE an toàn và chạy lại bộ characterization test sau mỗi thay đổi nhỏ; xong rồi mới viết thêm unit test chi tiết cho các lớp mới tách.
+
+          **3. Ví dụ viết Characterization Test ở ranh giới API/Service**
+          ```java
+          // Bước 1: Cho chạy với 20 bộ input lịch sử thực tế và khóa output hiện tại thành Golden Snapshot
+          assertEquals(GOLDEN_OUTPUT_JSON, legacyBillingEngine.exportInvoiceJson(sampleInput));
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy sửa bug vô tình trong lúc đang refactor:** Nếu phát hiện hành vi cũ có bug khi đang làm Characterization Test, hãy **khóa hành vi hiện tại trước**, hoàn tất bước refactor cấu trúc an toàn, rồi mới mở một commit/PR riêng để sửa bug đó cùng xác nhận của PO!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi refactor làm nhiều tệp thay đổi cùng lúc, bạn sẽ tổ chức các bước nhỏ để dễ review và truy lỗi ra sao?"
+        knowledge: "Cần nắm kỹ thuật chia nhỏ chuỗi thay đổi (atomic commits / stacked PRs): tách riêng commit tái cấu trúc cơ học (đổi tên, di chuyển tệp bằng IDE) khỏi thay đổi logic, áp dụng thay đổi song song (expand-contract) để mỗi bước đều biên dịch và qua hết bộ test, giúp dễ `git bisect` và review."
+        answer: |
+          **1. Trả lời trực diện**
+          Để một đợt refactor chạm nhiều tệp không biến thành "PR ác mộng" 3.000 dòng, tôi áp dụng **Atomic Commits / Stacked PRs** kết hợp **Expand-Contract**: tách riêng thay đổi cơ học khỏi thay đổi logic nghiệp vụ, bảo đảm **mỗi bước nhỏ đều biên dịch sạch và pass toàn bộ test**, nhờ đó review cực nhanh và dễ dàng `git bisect` khi có sự cố.
+
+          **2. Bốn kỹ thuật chia nhỏ chuỗi refactor lớn**
+          - **Tách riêng Cơ học vs Logic (Mechanical vs Behavioral):** PR/Commit 1 chỉ đổi tên biến/hàm/di chuyển package bằng công cụ IDE (không đổi 1 dòng logic nào -> reviewer duyệt rất nhanh); PR/Commit 2 mới thay đổi hành vi hoặc thuật toán.
+          - **Áp dụng Expand-Contract (Parallel Change):** Khi đổi chữ ký hàm hay cột DB được 30 nơi gọi -> *Bước 1 (Expand):* thêm hàm/cột mới giữ nguyên cái cũ; *Bước 2 (Migrate):* chuyển dần từng nhóm caller sang cái mới qua các PR nhỏ; *Bước 3 (Contract):* xóa cái cũ khi không còn ai dùng.
+          - **Luôn giữ `main` xanh sau từng bước:** Mọi PR trung gian đều hoàn chỉnh về build và test.
+
+          **3. Ví dụ lộ trình 3 PR nhỏ thay cho 1 PR khổng lồ**
+          ```text
+          PR 1: Tạo `ShippingPolicy` mới + unit test (chưa đụng caller cũ -> an toàn 100%)
+          PR 2: Chuyển 10 caller sang `ShippingPolicy` (đồng thời giữ adapter cũ)
+          PR 3: Xóa mã tính phí cũ sau khi xác nhận không còn tham chiếu
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Không bao giờ vừa refactor di chuyển 40 file vừa âm thầm sửa logic nghiệp vụ bên trong cùng một commit — reviewer rất dễ bỏ sót bug ẩn giữa hàng nghìn dòng diff đỏ xanh!
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quy trình và Kỹ năng Code Review"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá một pull request về tính đúng, độ rõ ràng, khả năng kiểm thử và nguy cơ hồi quy theo trình tự nào?"
+        knowledge: "Cần nắm trình tự review có hệ thống (từ bức tranh lớn tới chi tiết): đọc mô tả PR và mục tiêu thay đổi -> kiểm tra kiến trúc, ranh giới module và hợp đồng API -> soát logic nghiệp vụ, trường hợp biên, bảo mật và hiệu năng -> kiểm tra chất lượng test bao phủ -> cuối cùng mới góp ý tính dễ đọc và đặt tên (để formatter/CI lo cú pháp)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi review PR theo trình tự **từ bức tranh tổng thể xuống chi tiết kỹ thuật (Top-Down)** để không sa lầy vào lỗi đặt tên nhỏ nhặt trước khi xác nhận thiết kế đúng hướng: **Hiểu mục tiêu & CI -> Kiến trúc & Hợp đồng API -> Logic biên, Bảo mật & Hiệu năng -> Chất lượng Test -> Tính dễ đọc**.
+
+          **2. Trình tự 5 bước review một Pull Request hiệu quả**
+          1. **Kiểm tra ngữ cảnh & kết quả tự động hóa:** Đọc mô tả PR/ticket để hiểu *tại sao* có thay đổi này; kiểm tra CI (compile, static analysis, test) đã xanh chưa (nếu đỏ thì chưa tốn công đọc sâu).
+          2. **Kiến trúc, Ranh giới & Tương thích ngược:** Thay đổi có đặt đúng module không? Có phá vỡ hợp đồng API/DB schema hay cần bước Expand-Contract khi deploy rolling update không?
+          3. **Tính đúng đắn, Bảo mật & Hiệu năng:** Soi các ca biên (`null`, âm, đồng thời, timeout), xử lý lỗi/rollback, kiểm tra phân quyền/PII và query N+1.
+          4. **Chất lượng bộ Test đi kèm:** Test có khẳng định chặt hành vi mới và các ca biên không, hay chỉ mock qua loa?
+          5. **Tính dễ đọc & Đặt tên:** Đặt tên hàm/biến có rõ ý định không (để linter/formatter lo định dạng dấu cách, thụt lề).
+
+          **3. Ví dụ bắt lỗi sớm nhờ trình tự Top-Down**
+          - Nhìn ở bước 2 thấy PR xóa thẳng cột `phone_number` trong cùng deploy với code mới -> chặn ngay rủi ro crash giữa lúc rolling update trước khi đi soi từng dòng tên biến ở bước 5!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Nếu phát hiện **vấn đề thiết kế lớn ngay ở bước 2**, hãy trao đổi sớm với tác giả trước khi viết 30 comment chi tiết vào các hàm nhỏ (vì toàn bộ phần đó có thể sẽ bị viết lại).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ diễn đạt nhận xét code review như thế nào để nêu rõ rủi ro kỹ thuật và đề xuất sửa có cơ sở?"
+        knowledge: "Cần vận dụng nguyên tắc giao tiếp review mang tính xây dựng: phân biệt rõ mức độ nhận xét (Blocking vs Suggestion vs Nitpick), tập trung vào đoạn mã và hệ quả kỹ thuật thay vì phê bình cá nhân, dẫn chứng nguyên lý/tình huống lỗi cụ thể và đưa ra phương án thay thế rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Một nhận xét review chuyên nghiệp phải **hướng vào đoạn mã chứ không phán xét con người**, **gắn nhãn rõ mức độ quan trọng (`Blocking` vs `Suggestion` vs `Nit`)**, và luôn tuân theo công thức **Vấn đề kỹ thuật -> Hậu quả thực tế -> Đề xuất phương án cụ thể**.
+
+          **2. Nguyên tắc viết nhận xét review mang tính xây dựng**
+          - **Phân cấp mức độ rõ ràng:** Dùng tiền tố như `[Blocking]` (lỗi/rủi ro phải sửa), `[Suggestion]` (đề xuất thiết kế tốt hơn để thảo luận), `[Nit]` (góp ý nhỏ không chặn merge) và `[Praise]` (khen đoạn code/test hay).
+          - **Trung lập và khách quan:** Dùng *"Đoạn truy vấn này..."* thay cho *"Sao bạn lại viết..."*; đặt câu hỏi mở khi chưa rõ ngữ cảnh (*"Mình thắc mắc nếu X xảy ra thì luồng này xử lý sao?"*).
+          - **Nêu hậu quả cụ thể & Gợi ý giải pháp:** Đừng chỉ viết *"Code này chậm"* hay *"Viết thế này dở quá"*; hãy chỉ rõ vì sao chậm (N+1 query / $O(n^2)$) và đưa 1 đoạn gợi ý sửa ngắn gọn.
+
+          **3. Ví dụ so sánh nhận xét kém vs nhận xét chuẩn**
+          ```text
+          Kém:   "Sai rồi, sửa lại cách xử lý catch này đi."
+          Chuẩn: "[Blocking] Khối catch này đang nuốt `TimeoutException` và trả về `0L`, khiến hệ thống tưởng số dư ví bằng 0 khi DB chậm. Đề xuất log kèm `txId` và ném `TransientServiceException` để trả HTTP 503."
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Mục tiêu của code review không phải là chứng tỏ reviewer thông minh hơn tác giả, mà là **cùng nhau nâng chất lượng codebase và chia sẻ kiến thức** trong đội.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi hai reviewer bất đồng về cách thiết kế, bạn sẽ dùng bằng chứng và tiêu chí nào để chọn phương án?"
+        knowledge: "Cần chuyển tranh luận chủ quan sang đánh giá khách quan theo tiêu chí kiến trúc dự án (tính đơn giản, chi phí thay đổi tương lai, hiệu năng đo được, độ dễ kiểm thử), dùng benchmark hoặc POC nhỏ nếu cần, và có người chốt quyết định (tech lead/ADR) để không làm tắc PR quá lâu."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai reviewer bất đồng về thiết kế, tôi kéo cuộc thảo luận ra khỏi *"tôi thích cách này hơn"* về **bảng đánh đổi dựa trên bằng chứng và tiêu chí chung của dự án** (tính đơn giản, chi phí thay đổi, hiệu năng đo được, độ dễ kiểm thử), thử nghiệm nhanh bằng POC/benchmark nếu cần, và đặt hạn thời gian để người có thẩm quyền chốt phương án.
+
+          **2. Quy trình 4 bước giải quyết bất đồng thiết kế trên PR**
+          - **Bước 1 — Đối chiếu tiêu chí khách quan:** So sánh 2 phương án trên các trục cụ thể: (a) Phù hợp với ADR/pattern hiện có của codebase không? (b) Chi phí thay đổi nếu yêu cầu mở rộng thì sao? (c) Dễ test và debug lúc sự cố không?
+          - **Bước 2 — Dùng dữ liệu thay cho phỏng đoán:** Nếu bất đồng về hiệu năng (ví dụ `Stream` vs vòng lặp, hay query A vs query B), chạy nhanh một benchmark/EXPLAIN mất 15 phút để lấy số thật.
+          - **Bước 3 — Chuyển sang trao đổi trực tiếp (Sync Call):** Nếu comment text quá 3 lượt chưa ngã ngũ, họp nhanh 15 phút (nhanh hơn nhiều so với gõ chữ qua lại 2 ngày).
+          - **Bước 4 — Cơ chế chốt quyết định (Disagree and Commit):** Nếu hai phương án tương đương nhau về rủi ro, ưu tiên **sự nhất quán với codebase hiện tại** hoặc để tác giả/Tech Lead chốt dứt điểm, ghi lại thành ADR ngắn nếu ảnh hưởng lâu dài.
+
+          **3. Ví dụ bảng so sánh 2 phương án khi bất đồng**
+          ```text
+          Phương án A (Strategy Pattern + 4 class) vs Phương án B (1 Enum có method tính phí)
+          Tiêu chí: Chỉ có 3 loại phí cố định, chưa có kế hoạch plugin động -> Chọn B vì đơn giản (YAGNI), dễ refactor sang A nếu sau này cần!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy làm tắc luồng giao hàng:** Kéo dài tranh luận học thuật trên một PR nhỏ suốt 3–4 ngày gây lãng phí lớn hơn nhiều so với việc chọn phương án đủ tốt ("good enough & reversible"), merge đi rồi cải tiến sau nếu thực tế chứng minh cần thiết.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm tra Tự động, Chỉ số Chất lượng và Cải tiến Thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng kết quả từ lint và phân tích tĩnh như thế nào mà vẫn xử lý hợp lý cảnh báo sai?"
+        knowledge: "Cần coi phân tích tĩnh là trợ lý phát hiện sớm chứ không phải chân lý tuyệt đối: sửa ngay các lỗi hợp lệ, nhưng khi gặp false positive phải xác minh kỹ ngữ cảnh, ghi chú rõ lý do khi bỏ qua cục bộ và điều chỉnh/tắt các rule nhiễu ở cấu hình trung tâm để giữ uy tín cho công cụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi xem linter và công cụ phân tích tĩnh (như Error Prone, Checkstyle, SonarQube) là **lưới phát hiện sớm tự động có tỷ lệ chính xác cao**, không phải luật bất biến: lỗi hợp lệ thì sửa ngay lập tức, nhưng khi gặp **cảnh báo sai (false positive)**, tôi xác minh kỹ ngữ cảnh, chỉ suppress ở phạm vi hẹp kèm lý do rõ ràng, và tinh chỉnh hoặc tắt các rule hay gây nhiễu ở cấu hình chung để giữ niềm tin cho cả đội.
+
+          **2. Quy trình xử lý kết quả phân tích tĩnh**
+          - **Phân biệt True Positive vs False Positive:** Trước khi tắt một cảnh báo, tự hỏi 2 lần xem liệu mình có đang bỏ sót một ca biên ẩn hay thật sự đây là hạn chế phân tích của tool (ví dụ reflection của Spring).
+          - **Xử lý False Positive đúng chuẩn:**
+            - *Xảy ra 1–2 chỗ đặc thù:* Dùng `@SuppressWarnings("<Rule>")` tại đúng dòng/hàm hẹp nhất kèm comment giải thích bất biến an toàn.
+            - *Xảy ra liên tục (> 15–20% số lượt báo là sai):* Hạ rule đó xuống `WARN` hoặc tắt ở cấu hình trung tâm (Convention Plugin / Sonar Quality Profile) vì rule nhiễu sẽ gây "alert fatigue".
+
+          **3. Ví dụ xử lý False Positive có kỷ luật**
+          ```java
+          @SuppressWarnings("UnusedMethod") // Được Spring gọi qua reflection bởi @Scheduled
+          @Scheduled(cron = "0 0 2 * * *")
+          private void purgeExpiredTokens() { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy bật quá nhiều rule mặc định cùng lúc:** Bật 400 rule ngay từ ngày đầu làm developer ngập trong cảnh báo vụn vặt và tìm cách tắt luôn cả plugin -> luôn tuyển chọn bộ rule tín hiệu cao trước, mở rộng dần sau.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ đưa những kiểm tra tự động nào vào CI để giữ chuẩn chất lượng nhưng không làm quy trình quá chậm?"
+        knowledge: "Cần phân tầng pipeline CI theo thời gian chạy: cổng nhanh chạy song song trên mọi PR (formatter check, linter, compile, unit test, incremental SAST/New Code scan trong vài phút) và cổng chuyên sâu chạy bất đồng bộ sau merge hoặc theo lịch (E2E test chậm, mutation test, full security/dependency audit)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để CI vừa gác cổng chất lượng chặt vừa giữ vòng phản hồi cho developer trong khoảng **5–10 phút**, tôi phân tầng pipeline theo **tốc độ và chi phí**: chạy các kiểm tra nhanh, tất định và song song trên mọi PR (`PR Gate`), còn các kiểm tra nặng tốn thời gian dời sang chạy bất đồng bộ sau merge hoặc theo lịch (`Nightly/Pre-release`).
+
+          **2. Bảng phân tầng kiểm tra tự động trên Pipeline CI**
+
+          | Tầng Pipeline | Các bước kiểm tra | Thời gian mục tiêu |
+          |---|---|---|
+          | **1. Fast PR Gate (Chạy song song trên mỗi PR)** | Compile + Error Prone + Formatter check (`spotlessCheck`) + Unit Test + Fast Integration Test + Secret Scan + New-Code Static Analysis | **< 8 phút** |
+          | **2. Post-Merge (`main`)** | Full Integration Suite + Docker build + SAST / Dependency Vulnerability Scan (`Trivy`/`OWASP`) | **10–20 phút** |
+          | **3. Nightly / Pre-Release** | Full E2E UI Test + Load/Performance Test + Mutation Test (lõi) + DAST | **30 phút – vài giờ** |
+
+          **3. Ví dụ tối ưu tốc độ trên PR Gate**
+          - Bật **Gradle Build Cache** / Maven local cache cho dependencies, chạy song song các job `lint`, `unit-test`, `secret-scan`, và chỉ chạy `integration-test` cho các module có thay đổi (`changed-files` / affected modules) trong monorepo.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy "Mất cân đối phản hồi":** Nếu PR gate mất 35 phút mới báo thiếu 1 dấu phẩy format hoặc lỗi compile nhỏ, năng suất cả đội sụt giảm nặng -> chạy bước `spotlessCheck` + `compile` fail-fast trong 1–2 phút đầu tiên để báo lỗi ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn ngưỡng cảnh báo cho độ phức tạp, trùng lặp và độ bao phủ kiểm thử theo mục tiêu dự án ra sao?"
+        knowledge: "Cần thiết lập ngưỡng thực tế theo bối cảnh dự án và áp dụng ưu tiên trên New Code: tránh đặt 100% coverage hay ngưỡng quá khắc khe gây đối phó, điều chỉnh linh hoạt theo loại mã (core domain đòi hỏi độ phủ cao và complexity thấp hơn lớp adapter/UI) và siết dần theo thời gian."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi thiết lập ngưỡng cảnh báo dựa trên **chiến lược "Clean as You Code" (tập trung siết trên mã mới/thay đổi - New Code)** thay vì áp đặt một con số tuyệt đối khắt khe lên toàn bộ legacy code, đồng thời điều chỉnh ngưỡng linh hoạt theo **loại lớp mã** (core domain chặt hơn adapter/UI).
+
+          **2. Bộ ngưỡng thực tế tham khảo theo loại mã nguồn (trên New Code)**
+
+          | Chỉ số | Core Domain / Thuật toán / Tài chính | Controller / Adapter / DTO / Config | Lý do phân biệt |
+          |---|---|---|---|
+          | **Test Coverage (New Code)** | **>= 80–85% (Branch/Line)** | **>= 60–70%** (tập trung Integration Test) | Logic tính tiền cần phủ nhánh cao; DTO/Config không nên ép test getter |
+          | **Cognitive Complexity / hàm** | **<= 15** | **<= 15–20** | Ngăn hàm nghiệp vụ rối rắm khó đọc và khó test |
+          | **Duplication (New Code)** | **< 3%** | **< 5%** | Tránh copy-paste quy tắc nghiệp vụ |
+
+          **3. Ví dụ cấu hình Quality Gate theo New Code (khái niệm SonarQube)**
+          ```text
+          New Code Gate: Coverage on New Code >= 80%, Duplicated Lines on New Code <= 3%, 0 Blocker/Critical New Issues
+          Overall Legacy: Không chặn cứng ngay, đặt xu hướng giảm dần theo từng quý
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy đặt mục tiêu `Coverage = 100%`:** Mức 100% thường ép lập trình viên viết hàng trăm dòng test vô nghĩa cho `equals/hashCode`, `toString`, hoặc nhánh `catch (UnsupportedEncodingException)` không bao giờ xảy ra, làm tăng chi phí bảo trì bộ test mà không tăng chất lượng thật.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những sai lệch nào có thể xảy ra nếu nhóm đánh giá chất lượng mã chỉ bằng một vài chỉ số định lượng?"
+        knowledge: "Cần hiểu định luật Goodhart và rủi ro tối ưu cục bộ: chạy theo % coverage sinh ra test vô nghĩa thiếu assertion; ép giảm dòng/hàm làm tách hàm vụn vặt khó đọc; tính số lượng commit/PR dẫn tới chia nhỏ vô lý; mọi chỉ số định lượng phải được đọc kèm ngữ cảnh và đánh giá định tính."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Định luật Goodhart** (*"Khi một chỉ số trở thành mục tiêu đánh giá, nó không còn là chỉ số tốt"*), việc bám vào một vài con số định lượng đơn lẻ sẽ khiến đội ngũ tối ưu cục bộ để "qua cửa" số đo trong khi chất lượng thực tế và tính dễ đọc lại đi xuống.
+
+          **2. Bốn ví dụ điển hình về sai lệch do lạm dụng chỉ số**
+          - **Chạy theo `% Code Coverage`:** Sinh ra các bài test gọi hàm chỉ để CPU chạy qua dòng code mà **không có assertion ý nghĩa** (hoặc mock sạch mọi logic).
+          - **Ép giới hạn LOC cứng (ví dụ mọi hàm <= 15 dòng):** Dẫn đến tách một quy trình tự nhiên 25 dòng thành 4 hàm con rời rạc khó theo dõi, chỉ chuyển độ phức tạp từ chiều dọc sang nhảy file.
+          - **Đo năng suất/chất lượng bằng số PR, số Commit hay số dòng code:** Khuyến khích chia nhỏ commit vụn vặt vô nghĩa hoặc viết code dài dòng lặp lại để tăng LOC.
+          - **Ép số lượng bug nội bộ về 0:** Khiến tester/dev ngại log lỗi vào hệ thống, làm mất dữ liệu phân tích nguyên nhân gốc.
+
+          **3. Cách phòng chống sai lệch khi dùng chỉ số**
+          ```text
+          Luôn ghép cặp đối trọng (Balanced Metrics):
+          - Tốc độ (Lead Time)         <-> Ổn định (Change Failure Rate, MTTR)
+          - Số lượng (Coverage %)      <-> Chất lượng thật (Mutation Score, Escaped Defects)
+          - Định lượng (Dashboard)     <-> Định tính (Code Review & Phản hồi Dev)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Chỉ số sinh ra để **định hướng đặt câu hỏi và điều tra** (*"Tại sao tuần này độ phức tạp ở module A tăng?"*), tuyệt đối không dùng làm roi vọt KPI đánh giá thưởng phạt cá nhân lập trình viên.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kết hợp số liệu từ lỗi sản xuất, phản hồi của lập trình viên và code review để đánh giá xu hướng chất lượng thế nào?"
+        knowledge: "Cần kết hợp chỉ số kỹ thuật nội bộ (coverage mã mới, complexity hotspots, review turnaround) với kết quả vận hành thực tế (change failure rate, escaped defects trên production theo module) và cảm nhận ma sát của đội ngũ (developer friction) để nhìn đúng bức tranh chất lượng."
+        answer: |
+          **1. Trả lời trực diện**
+          Không một nguồn dữ liệu đơn lẻ nào phản ánh trọn vẹn chất lượng phần mềm; tôi ghép **3 góc nhìn bổ trợ nhau (Triangulation)** là **Lỗi sản xuất theo module**, **Dữ liệu tĩnh & Code Review**, và **Phản hồi ma sát từ lập trình viên (Developer Friction)** để xác định đúng nơi hệ thống đang khỏe hay đang mục nát.
+
+          **2. Cách kết hợp 3 nguồn tín hiệu**
+          - **Góc nhìn 1 — Lỗi sản xuất & Vận hành (Sự thật từ khách hàng):** Thống kê *Escaped Defects*, *CFR*, *MTTR* gán theo từng module/service để biết chỗ nào đang thực sự gây đau thương cho người dùng.
+          - **Góc nhìn 2 — Chỉ số mã nguồn & Code Review (Sức khỏe nội tại):** Đối chiếu *Hotspots* (Code Churn × Complexity), số lần PR bị yêu cầu sửa lặp lại, thời gian chờ review.
+          - **Góc nhìn 3 — Phản hồi định tính từ Dev & QC (Cảnh báo sớm):** Hỏi trực tiếp trong Retro/Survey: *"Module nào bạn ngại đụng vào nhất vì sợ sửa 1 chỗ hỏng 3 chỗ?"*, *"Bước nào trong CI/Review đang làm chậm bạn nhất?"*.
+
+          **3. Ví dụ chẩn đoán khi ghép 3 nguồn dữ liệu**
+          - Module `Inventory`: Lỗi prod chưa nhiều (chỉ 1 lỗi/tháng) **NHƯNG** PR Review kéo dài gấp 3 lần bình thường và 100% dev nói *"rất sợ sửa file này"* -> Cảnh báo sớm nợ kỹ thuật đang tích tụ sắp bùng nổ thành sự cố!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Phản hồi của lập trình viên (cảm giác sợ chạm vào code - *Fear of Change*) thường là tín hiệu sớm nhạy bén hơn cả biểu đồ lỗi production 1–2 quý!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Nếu một hotfix khẩn cấp bỏ qua một phần quy trình kiểm tra, bạn sẽ kiểm soát rủi ro và xử lý phần còn thiếu ra sao?"
+        knowledge: "Cần có quy trình ngoại lệ khẩn cấp có trách nhiệm (emergency bypass): giữ phạm vi sửa tối thiểu ở hotfix, yêu cầu phê duyệt/review đôi nhanh trong sự cố, tự động gắn nhãn hoặc tạo ticket theo dõi bắt buộc chạy bù đầy đủ static analysis, test hồi quy và post-mortem ngay sau khi ổn định production."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi production đang sập và bắt buộc phải đẩy hotfix bỏ qua một phần cổng kiểm tra chậm (ví dụ bỏ qua bộ E2E 40 phút), tôi áp dụng **quy trình ngoại lệ khẩn cấp có kiểm soát (Emergency Bypass)**: **giữ thay đổi tối thiểu nhất có thể**, **pair/fast-review ngay lúc sự cố**, và **tự động tạo nghĩa vụ chạy bù đầy đủ test, phân tích tĩnh cùng postmortem ngay sau khi hệ thống ổn định**.
+
+          **2. Quy trình 2 pha: Trong sự cố & Sau sự cố**
+          - **Trong lúc sự cố (Giảm rủi ro khi đi đường tắt):**
+            - Chỉ cho phép bỏ qua các cổng *chậm*, vẫn giữ bắt buộc **compile + unit test cốt lõi + secret scan**.
+            - Phạm vi diff hotfix phải tối thiểu (chỉ sửa đúng nguyên nhân gây sập hoặc tắt feature flag, cấm tiện tay refactor hay gộp tính năng khác).
+            - Thực hiện **Pair Review trực tiếp qua call** trong 5 phút và theo dõi sát metric/Canary ngay sau deploy.
+          - **Ngay sau khi ổn định (Bù đắp khoản nợ quy trình trong 24–48h):**
+            - Hệ thống CI tự động gắn nhãn `[HOTFIX-BYPASS]` hoặc mở ticket bắt buộc.
+            - Chạy lại toàn bộ pipeline kiểm tra đầy đủ (SAST, E2E, integration), viết thêm **regression test khóa chặt bug vừa sửa**, và kiểm tra hợp nhất nhánh hotfix về nhánh phát triển chính (`main`) để không bị ghi đè mất bản vá ở lần release sau!
+
+          **3. Ví dụ checklist hậu hotfix bắt buộc**
+          ```text
+          [x] Cherry-pick bản vá về nhánh chính `main`
+          [ ] Chạy bù full suite + Error Prone/SonarQube
+          [ ] Bổ sung regression test cho đúng ca sự cố vừa vá
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy kinh điển sau hotfix:** Vá trực tiếp trên nhánh `release/prod` để cứu hỏa nhưng **quên merge ngược lại nhánh `main`** -> 3 ngày sau deploy bản mới từ `main` và sự cố cũ tái diễn y hệt!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi tiếp nhận một module legacy liên tục phát sinh lỗi, bạn sẽ khảo sát và lập kế hoạch cải thiện chất lượng theo các bước nào?"
+        knowledge: "Cần đi theo lộ trình có căn cứ: lập bản đồ lỗi sản xuất + code churn để khoanh vùng hotspot tệ nhất -> thêm characterization/integration tests ở biên trước khi sửa -> áp dụng Clean as You Code ngăn nợ mới -> refactor dần các hotspot ưu tiên cao nhất và đo lường kết quả qua từng vòng."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tiếp quản một module legacy nhiều lỗi và ít test, tôi không đập đi viết lại ngay mà đi theo lộ trình 4 bước có căn cứ dữ liệu: **Đo đạc khoanh vùng Hotspot -> Dựng lưới bảo vệ Characterization Test -> Chặn nợ mới (Clean as You Code) -> Refactor tăng dần theo giá trị kinh doanh**.
+
+          **2. Lộ trình 4 bước cải thiện Module Legacy an toàn**
+          1. **Khảo sát & Khoanh vùng Hotspot (Tuần 1):** Ghép dữ liệu *lỗi production theo file* với *tần suất sửa đổi (`git log` churn)* và độ phức tạp để tìm ra đúng top 10–20% file gây ra 80% sự cố, thay vì định sửa đều cả module.
+          2. **Thiết lập Baseline & Lưới bảo vệ (Tuần 2–3):** Bật phân tích tĩnh ở chế độ cảnh báo (baseline cho mã cũ), viết **Characterization / Integration Test** ở ranh giới API/DB cho các luồng quan trọng nhất trước khi sửa đổi logic bên trong.
+          3. **Áp dụng "Clean as You Code" & Boy Scout Rule:** Mọi PR mới chạm vào module phải đạt chuẩn Quality Gate trên New Code (có unit test cho nhánh mới, không thêm nợ mới).
+          4. **Refactor từng lát cắt Hotspot & Đo kết quả:** Khi có tính năng hoặc bug ở hotspot nào, tách nhỏ trách nhiệm ở đúng chỗ đó (hoặc dùng Strangler Fig nếu quá mục nát) rồi đo lại số bug và tốc độ giao hàng sau mỗi 2–3 sprint.
+
+          **3. Ví dụ lệnh Git nhanh tìm Hotspot trong module legacy**
+          ```bash
+          git log --since="6 months ago" --name-only --pretty=format: -- src/legacy/ | sort | uniq -c | sort -rn | head -n 10
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy chết người khi nhận legacy:** Xin sếp dừng mọi tính năng mới 3 tháng để "dọn sạch code" khi chưa có bộ test bảo vệ hành vi -> vừa làm mất niềm tin kinh doanh, vừa dễ tạo ra hàng loạt lỗi mới vì không biết mình đã làm vỡ quy tắc ẩn nào!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định một đợt cải thiện chất lượng mã thực sự có hiệu quả sau vài chu kỳ phát triển bằng cách nào?"
+        knowledge: "Cần đối chiếu trước và sau đợt cải tiến qua các chỉ số kết quả thực tế (outcome metrics): số lỗi phát sinh ở vùng mã đã cải thiện giảm xuống, thời gian phát triển và review tính năng mới trên module đó nhanh và ổn định hơn, chỉ số nợ kỹ thuật không tái tích lũy và sự tự tin khi thay đổi mã của đội ngũ tăng lên."
+        answer: |
+          **1. Trả lời trực diện**
+          Một đợt cải thiện chất lượng chỉ được xem là thực sự hiệu quả khi sau 2–4 chu kỳ phát triển, dữ liệu chứng minh được **kết quả vận hành và tốc độ giao hàng đều tốt lên (Outcome Metrics)**: lỗi sản xuất ở vùng mã đó giảm rõ rệt, **Lead Time / thời gian review tính năng mới trên vùng đó nhanh hơn**, và **đội ngũ tự tin chỉnh sửa mã hơn mà nợ kỹ thuật không tái tích tụ**.
+
+          **2. Bốn nhóm bằng chứng đối chiếu Trước vs Sau cải tiến**
+          - **Giảm lỗi thực tế (Quality Outcome):** Số bug lọt production và Change Failure Rate ở module mục tiêu giảm rõ so với đường baseline trước đó.
+          - **Tăng tốc độ thay đổi an toàn (Delivery Flow):** Thời gian ước lượng và thực tế để thêm một tính năng mới + thời gian review PR ở module đó giảm xuống (không còn tắc hàng ngày chờ gỡ rối).
+          - **Không tái phát nợ kỹ thuật (Sustainability):** Tỷ lệ lỗi lặp lại và độ phức tạp ở mã mới giữ ổn định trong ngưỡng nhờ CI Quality Gate.
+          - **Độ tự tin và ma sát đội ngũ (Team Confidence):** Phản hồi của Dev và QA cho thấy việc viết test dễ hơn, ít phải chữa cháy cuối tuần hơn.
+
+          **3. Ví dụ bảng tổng kết chứng minh hiệu quả sau 3 Sprint cải tiến**
+          ```text
+          Module Billing (So sánh Baseline 3 tháng trước vs 3 tháng sau):
+          - Escaped bugs / tháng:       6.0  -> 1.3  (-78%)
+          - Thời gian mở rộng 1 gói cước: 8 ngày -> 3 ngày
+          - Tỷ lệ flaky trên module:     12%  -> 0%
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - Đừng báo cáo hiệu quả chỉ bằng *Output* (ví dụ *"Đã refactor xong 25 class và viết 100 test"*); ban lãnh đạo và phỏng vấn viên cấp cao luôn muốn nghe ***Outcome*** (giảm được bao nhiêu bug prod, giao tính năng nhanh hơn bao nhiêu, tiết kiệm bao nhiêu giờ trực sự cố).
+        readmeRelated:
+          anchorList: []

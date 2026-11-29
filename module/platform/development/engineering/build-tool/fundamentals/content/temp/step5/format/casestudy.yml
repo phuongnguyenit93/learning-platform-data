@@ -1,0 +1,2215 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nền tảng Task, Vòng đời Build, Đa module và Dependency"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển Java chỉ biên dịch các class thay đổi thủ công trước khi đóng gói, khiến bản phát hành chạy được ở máy lập trình viên nhưng thiếu một số class phụ thuộc; nhóm cần phân tích chuỗi task từ nguồn đến artifact để xác định lỗ hổng trong quy trình build."
+        resolve: "Loại bỏ hoàn toàn thao tác biên dịch thủ công từng tệp; thiết lập pipeline build chuẩn đi qua đầy đủ chuỗi vòng đời từ dọn sạch (`clean`) hoặc theo dõi đầu vào chính xác tới biên dịch toàn bộ nguồn (`compile`), xử lý tài nguyên (`process-resources`) và đóng gói (`package`/`jar`) bằng build tool (Maven/Gradle), buộc mọi thay đổi phụ thuộc đều được biên dịch lại nhất quán trước khi phát hành. Áp dụng cho mọi quy trình xây dựng sản phẩm từ local đến CI."
+        knowledge: "Trong build Java, biên dịch một tệp đơn lẻ hoặc giữ lại các tệp `.class` cũ trên máy cá nhân dễ tạo ra trạng thái bẩn (stale classes — chữ ký hàm đổi nhưng lớp gọi chưa biên dịch lại), khiến sản phẩm đóng gói thiếu lớp phụ thuộc hoặc lỗi `NoSuchMethodError` ở môi trường sạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Việc chạy `javac OrderService.java` thủ công trên máy lập trình viên chỉ cập nhật một tệp `.class` trong thư mục `out/`, bỏ qua các lớp mới thêm hoặc để lại **stale `.class`** biên dịch từ chữ ký hàm cũ. Khi đóng gói JAR hoặc chuyển sang môi trường sạch, lớp phụ thuộc bị thiếu (`NoClassDefFoundError`) hoặc lệch chữ ký (`NoSuchMethodError`).
+          - **Phản ví dụ cụ thể:**
+            ```bash
+            # SAI: chi bien dich 1 file thay doi va dong goi thu cong tu out/ cu
+            javac -d out src/main/java/com/app/PriceCalculator.java
+            jar --create --file app.jar -C out .
+            # Hau qua: OrderService.class van tham chieu chu ky cu calculate(int) -> NoSuchMethodError luc chay
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chuẩn hóa vòng đời build hoàn chỉnh từ sạch (`clean` → `compile` → `process-resources` → `package`) bằng `pom.xml` (Maven) hoặc `build.gradle.kts` (Gradle):
+
+          ```xml
+          <!-- pom.xml -->
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>com.example</groupId>
+            <artifactId>order-app</artifactId>
+            <version>1.0.0</version>
+
+            <properties>
+              <maven.compiler.release>17</maven.compiler.release>
+              <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+            </properties>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-compiler-plugin</artifactId>
+                  <version>3.13.0</version>
+                </plugin>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-jar-plugin</artifactId>
+                  <version>3.4.2</version>
+                  <configuration>
+                    <archive>
+                      <manifest>
+                        <mainClass>com.example.Main</mainClass>
+                      </manifest>
+                    </archive>
+                  </configuration>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+
+          ```kotlin
+          // build.gradle.kts
+          plugins {
+              java
+              application
+          }
+
+          java {
+              toolchain {
+                  languageVersion.set(JavaLanguageVersion.of(17))
+              }
+          }
+
+          application {
+              mainClass.set("com.example.Main")
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng vòng đời chuẩn (trên môi trường sạch không dùng `.class` cũ):**
+            ```bash
+            ./mvnw clean package
+            # hoac voi Gradle:
+            ./gradlew clean build
+            # Kiem tra danh sach class thuc te ben trong JAR:
+            jar tf target/order-app-1.0.0.jar
+            ```
+          - **Case biên tự thử:** Đổi kiểu trả về hoặc tham số của một lớp lõi (ví dụ `int` → `long`) rồi chạy `./gradlew compileJava --info` để quan sát Gradle tự động phát hiện và biên dịch lại toàn bộ lớp phụ thuộc thay vì bỏ sót.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dự án thương mại điện tử có task chạy kiểm thử trước khi tạo JAR, nhưng pipeline CI đôi khi đóng gói thành công dù kiểm thử trước đó thất bại; kỹ sư cần xác định quan hệ phụ thuộc và điều kiện thực thi giữa các bước build."
+        resolve: "Ràng buộc thứ tự và điều kiện dừng cứng trong đồ thị task/vòng đời: đặt task đóng gói JAR phụ thuộc trực tiếp vào task `test` (hoặc nối vào pha sau `test` trong vòng đời chuẩn `verify`/`build`), cấm cấu hình bỏ qua test (`-DskipTests` / `continueOnError` / `ignoreFailures = true`) ở nhánh phát hành chính thức của CI, để mọi thất bại kiểm thử lập tức chặn bước tạo và xuất bản artifact. Áp dụng cho mọi cổng chất lượng phát hành."
+        knowledge: "Một pipeline build đúng đắn dựa trên đồ thị phụ thuộc có hướng (DAG): task hạ nguồn chỉ được phép chạy khi các task tiền điều kiện hoàn thành với mã thoát thành công (exit code 0); tách rời `test` khỏi chuỗi phụ thuộc của `jar` hoặc nuốt lỗi test sẽ tạo artifact hỏng lọt ra phát hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Có 3 nguyên nhân phổ biến khiến JAR vẫn được tạo dù test thất bại:
+            1. Cấu hình `ignoreFailures = true` (Gradle) hoặc `<testFailureIgnore>true</testFailureIgnore>` (Maven Surefire) làm task `test` trả về exit code `0` dù có test đỏ.
+            2. Chạy riêng `./gradlew jar` (task `jar` trong Gradle mặc định **không** phụ thuộc vào `test`, khác với `check`/`build`) hoặc chạy `mvn package -Dmaven.test.skip=true`.
+            3. Dùng `continue-on-error: true` trong CI step trước bước đóng gói/upload.
+          - **Phản ví dụ cấu hình sai:**
+            ```kotlin
+            // SAI: nuot loi test -> task build van thanh cong va dong goi JAR hong
+            tasks.test {
+                ignoreFailures = true
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình `build.gradle.kts` (ràng buộc `jar` phụ thuộc `test` và cấm bỏ qua lỗi) kết hợp `pom.xml` và CI workflow cổng cứng:
+
+          ```kotlin
+          // build.gradle.kts
+          plugins {
+              java
+          }
+
+          tasks.test {
+              useJUnitPlatform()
+              ignoreFailures = false // Mac dinh, khoa cung khong cho phep bo qua test loi
+          }
+
+          // Neu quy trinh phat hanh can chan tao JAR khi test that bai:
+          tasks.jar {
+              dependsOn(tasks.test)
+          }
+
+          tasks.build {
+              dependsOn(tasks.check)
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: khoa cung maven-surefire-plugin -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>3.5.0</version>
+            <configuration>
+              <testFailureIgnore>false</testFailureIgnore>
+              <skipTests>false</skipTests>
+            </configuration>
+          </plugin>
+          ```
+
+          ```yaml
+          # .github/workflows/release.yml
+          jobs:
+            build-and-package:
+              runs-on: ubuntu-24.04
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '17'
+                - name: Build, Test and Package (Fail-fast gate)
+                  run: ./gradlew clean check jar --no-daemon
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            # Tao mot test co tinh fail (assertEquals(1, 2)), sau do chay:
+            ./gradlew clean jar
+            echo $? # Phai khac 0 va file build/libs/*.jar khong duoc tao moi
+            ```
+          - **Case biên tự thử:** Kiểm tra kịch bản kỹ sư truyền `-x test` trên dòng lệnh để xem đồ thị task có bị vượt mặt không; trên CI, đặt cấu hình khóa hoặc kiểm tra `gradle.startParameter.excludedTaskNames` cấm `-x test` khi chạy tác vụ `publish`/`release`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sản phẩm Java gồm sáu module dùng chung thư viện domain, nhưng module web tham chiếu trực tiếp source của module persistence thay vì artifact được build; khi tách nhóm phát triển, bản build thường không tái lập được và nhóm cần phân tích cấu trúc dự án."
+        resolve: "Tái cấu trúc theo mô hình đa module chuẩn của build tool (Maven multi-module hoặc Gradle composite/subprojects): khai báo `web` phụ thuộc vào tọa độ module `persistence` (và cả hai cùng phụ thuộc `domain`) thông qua cơ chế project dependency của build tool thay vì trỏ trực tiếp thư mục nguồn `src/` chéo nhau; khi tách kho mã độc lập thì xuất bản `persistence`/`domain` thành artifact có phiên bản lên repository nội bộ. Áp dụng cho mọi dự án có nhiều thành phần dùng chung."
+        knowledge: "Trỏ trực tiếp vào thư mục mã nguồn của module khác phá vỡ ranh giới đóng gói, làm mất kiểm soát classpath riêng và thứ tự biên dịch giữa các module; chia sẻ qua artifact được build giúp mỗi module giữ biên giới API, phiên bản và khả năng tái lập độc lập."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Việc trỏ `sourceSets.main.java.srcDir("../persistence/src/main/java")` trong `web` làm `web` tự biên dịch lại mã nguồn của `persistence` mà **không** kế thừa dependency nội bộ, resource, hay cấu hình riêng của `persistence`. Khi tách repo, đường dẫn tương đối `../persistence` gãy hoàn toàn.
+          - **Phản ví dụ cấu hình sai:**
+            ```kotlin
+            // SAI: chia se ma nguon tho cheo module
+            sourceSets {
+                main {
+                    java.srcDir("../persistence/src/main/java")
+                    java.srcDir("../domain/src/main/java")
+                }
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tổ chức dự án đa module chuẩn Gradle (6 module dùng `implementation(project(...))` + `java-library` tách `api`/`implementation`) và bản đồ phụ thuộc tương ứng cho Maven Reactor:
+
+          ```kotlin
+          // settings.gradle.kts (tai thu muc goc monorepo)
+          rootProject.name = "commerce-platform"
+          include("domain", "persistence", "web", "billing", "notification", "worker")
+          ```
+
+          ```kotlin
+          // persistence/build.gradle.kts
+          plugins {
+              `java-library`
+          }
+
+          dependencies {
+              api(project(":domain"))          // Lo kieu domain qua public API cua persistence
+              implementation("org.postgresql:postgresql:42.7.4")
+          }
+          ```
+
+          ```kotlin
+          // web/build.gradle.kts
+          plugins {
+              java
+          }
+
+          dependencies {
+              implementation(project(":domain"))
+              implementation(project(":persistence")) // Tham chieu artifact da build cua :persistence
+          }
+          ```
+
+          ```xml
+          <!-- Khi tach nhom/repo doc lap: web/pom.xml tham chieu artifact da publish len repo noi bo -->
+          <dependency>
+            <groupId>com.example.commerce</groupId>
+            <artifactId>persistence</artifactId>
+            <version>2.4.0</version>
+          </dependency>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng đồ thị build đa module:**
+            ```bash
+            ./gradlew :web:dependencies --configuration compileClasspath
+            ./gradlew :web:build
+            ```
+            Quan sát log thực thi thấy `:domain:jar` → `:persistence:jar` → `:web:compileJava` chạy đúng thứ tự topo mà không biên dịch chéo thư mục nguồn.
+          - **Case biên tự thử:** Đổi `api(project(":domain"))` trong `persistence` thành `implementation(project(":domain"))` rồi bỏ `project(":domain")` ở `web` để xác nhận trình biên dịch chặn ngay rò rỉ lớp `domain` nếu `web` không khai báo phụ thuộc hợp lệ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai máy phát triển dùng cùng commit nhưng một máy đóng gói thư viện logging phiên bản khác do dependency được khai báo theo khoảng phiên bản; đội nền tảng cần đánh giá tính tái lập của dependency resolution."
+        resolve: "Khóa cứng phiên bản dependency thay vì dùng khoảng phiên bản mở (`[1.0, 2.0)` hay `1.+` / `latest.release`): khai báo phiên bản cố định qua Bill of Materials (BOM / `dependencyManagement`) hoặc bật Dependency Locking (`gradle.lockfile`) kèm kiểm tra checksum xác minh (dependency verification metadata) và lưu tệp khóa vào Git để mọi máy lập trình và runner CI phân giải ra đúng một cây phiên bản giống hệt nhau từ cùng commit. Áp dụng bắt buộc cho các bản build sản xuất."
+        knowledge: "Khoảng phiên bản động khiến bộ phân giải dependency phụ thuộc vào thời điểm chạy và nội dung repository tại máy đó; chỉ phiên bản cố định kết hợp lockfile/checksum mới bảo đảm tính tất định (deterministic resolution) cho cùng một mã nguồn Git."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Khai báo khoảng phiên bản động (`[2.0, 3.0)` trong Maven hoặc `2.+` / `latest.release` trong Gradle) khiến máy A (cập nhật cache hôm qua) phân giải ra `logback-classic:1.5.6`, còn máy B (build hôm nay) tải `1.5.12`. Cùng một commit Git tạo ra hai artifact khác nhau.
+          - **Phản ví dụ cấu hình sai:**
+            ```kotlin
+            // SAI: khoang phien ban mo khien ket qua build troi theo thoi gian
+            dependencies {
+                implementation("ch.qos.logback:logback-classic:1.5.+")
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình Gradle khóa cứng phiên bản qua BOM (`platform`), bật **Dependency Locking** (`gradle.lockfile`) và kết hợp kiểm tra biến động phiên bản trong Maven (`maven-enforcer-plugin`):
+
+          ```kotlin
+          // build.gradle.kts
+          plugins {
+              java
+          }
+
+          dependencyLocking {
+              lockAllConfigurations()
+          }
+
+          dependencies {
+              implementation(platform("org.slf4j:slf4j-bom:2.0.16"))
+              implementation("org.slf4j:slf4j-api")
+              runtimeOnly("ch.qos.logback:logback-classic:1.5.12")
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: khoa phien ban qua dependencyManagement + chan dynamic version bang enforcer -->
+          <dependencyManagement>
+            <dependencies>
+              <dependency>
+                <groupId>ch.qos.logback</groupId>
+                <artifactId>logback-classic</artifactId>
+                <version>1.5.12</version>
+              </dependency>
+            </dependencies>
+          </dependencyManagement>
+          ```
+
+          ```bash
+          # Sinh va khoa gradle.lockfile de commit vao Git:
+          ./gradlew dependencies --write-locks
+          # Sinh checksum xac minh cho moi JAR/POM (gradle/verification-metadata.xml):
+          ./gradlew --write-verification-metadata sha256 help
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trên CI (bắt buộc không được tự cập nhật lockfile):**
+            ```bash
+            ./gradlew build --refresh-dependencies
+            # Voi dependencyLocking bat, moi su sai lech giua build.gradle.kts va gradle.lockfile se lam build fail ngay
+            ```
+          - **Case biên tự thử:** Thử sửa một phiên bản transitive dependency trong `gradle.lockfile` hoặc checksum trong `gradle/verification-metadata.xml` rồi chạy `./gradlew compileJava` để xác nhận build tool từ chối ngay khi cây phụ thuộc bị sai lệch.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Môi trường JDK, Resource, Classpath và tích hợp Plugin"
+    cases:
+      - index: 0
+        situation: "Một service Java xây dựng bằng JDK 21 trên máy cá nhân nhưng CI sử dụng JDK 17, khiến một số cú pháp biên dịch được ở local và thất bại trên runner; nhóm cần phân biệt JDK chạy build, ngôn ngữ nguồn và phiên bản bytecode đích."
+        resolve: "Tách biệt và khóa đồng bộ ba thông số JDK trong cấu hình build: dùng tham số `--release 17` (hoặc `source`/`target` tương thích kèm JDK Toolchain trong Gradle / Maven Toolchains Plugin) để giới hạn cả cú pháp ngôn ngữ, API thư viện chuẩn và phiên bản bytecode đích ở mức Java 17 bất kể máy lập trình cài JDK 21, đồng thời đồng nhất hình ảnh container JDK trên CI và cài build wrapper (`mvnw`/`gradlew`). Áp dụng khi môi trường phát triển và môi trường chạy/CI khác phiên bản JDK."
+        knowledge: "Chỉ thiết lập `-target` mà không đặt `--release` (hoặc không dùng Toolchain) vẫn cho phép mã nguồn gọi nhầm API mới của JDK 21 nhưng khi chạy trên JDK 17 sẽ ném `NoSuchMethodError`; `--release` khóa cả ngữ pháp, tập API chuẩn và bytecode ở mức mục tiêu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Nhầm lẫn giữa 3 khái niệm:
+            1. **JDK chạy build tool** (Gradle/Maven daemon đang chạy trên JDK 21).
+            2. **Ngôn ngữ nguồn (`source`) & tập API chuẩn** (JDK 21 có `List.getFirst()`, `StringBuilder.repeat()`, còn JDK 17 không có).
+            3. **Phiên bản bytecode đích (`target` / class file major version)** (`61` cho Java 17, `65` cho Java 21).
+          - **Phản ví dụ cụ thể:** Nếu chỉ đặt `-source 17 -target 17` trên JDK 21 (không dùng `--release 17`), đoạn mã dùng `list.getFirst()` (API mới của JDK 21) vẫn biên dịch thành công ở máy cá nhân nhưng thất bại khi biên dịch trên CI JDK 17 (hoặc ném `NoSuchMethodError` khi chạy trên JRE 17).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình khóa đồng bộ `--release 17` + JDK Toolchain trên Gradle và Maven (kèm `maven-enforcer-plugin` đồng bộ môi trường), cộng thêm file `.java-version` và script kiểm chứng:
+
+          ```kotlin
+          // build.gradle.kts
+          plugins {
+              java
+          }
+
+          java {
+              // Ep Gradle dung dung JDK 17 de compile & test (tu tai hoac tim toolchain 17)
+              toolchain {
+                  languageVersion.set(JavaLanguageVersion.of(17))
+              }
+          }
+
+          tasks.withType<JavaCompile>().configureEach {
+              options.release.set(17) // Khoa cu phap + stdlib API + bytecode version 61
+              options.encoding = "UTF-8"
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml -->
+          <properties>
+            <maven.compiler.release>17</maven.compiler.release>
+            <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+          </properties>
+          ```
+
+          ```java
+          // Kiem chung runtime trong Java: doc class file major version (Java 17 = 61, Java 21 = 65)
+          import java.io.DataInputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+
+          public class BytecodeVersionCheckDemo {
+
+              public static int readClassMajorVersion(Class<?> clazz) throws IOException {
+                  String resource = "/" + clazz.getName().replace('.', '/') + ".class";
+                  try (InputStream is = clazz.getResourceAsStream(resource);
+                       DataInputStream dis = new DataInputStream(is)) {
+                      int magic = dis.readInt();
+                      if (magic != 0xCAFEBABE) {
+                          throw new IllegalStateException("Khong phai Java class file");
+                      }
+                      dis.readUnsignedShort(); // minor version
+                      return dis.readUnsignedShort(); // major version (61 = Java 17)
+                  }
+              }
+
+              public static void main(String[] args) throws IOException {
+                  int major = readClassMajorVersion(BytecodeVersionCheckDemo.class);
+                  System.out.println("Class major version = " + major
+                          + " (JDK runtime = " + Runtime.version().feature() + ")");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng với `javac --release 17` và `javap`:**
+            ```bash
+            javac --release 17 BytecodeVersionCheckDemo.java
+            javap -v BytecodeVersionCheckDemo.class | findstr "major"
+            # Ket qua bat buoc la: major version: 61
+            ```
+          - **Case biên tự thử:** Thử biên dịch một lớp có gọi `java.util.List.of("a").getFirst()` bằng `javac --release 17` để thấy `--release 17` từ chối ngay lỗi `cannot find symbol: method getFirst()`, trong khi `javac -source 17 -target 17` trên JDK 21 lại cho qua một cách nguy hiểm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dự án triển khai nhiều môi trường có tệp cấu hình database nằm trong tài nguyên đóng gói, nhưng bản production vô tình chứa thông số staging; nhóm cần kiểm tra các bước xử lý resource trong vòng đời build và sự khác biệt giữa các môi trường."
+        resolve: "Không nhúng cứng tệp cấu hình bí mật/đặc thù môi trường staging hoặc production vào trong artifact JAR/WAR duy nhất lúc build; giữ trong `src/main/resources` cấu hình mặc định an toàn hoặc mẫu cấu trúc, tách cấu hình môi trường thực tế sang nguồn bên ngoài (biến môi trường, ConfigMap/Secret, tệp cấu hình gắn lúc khởi chạy theo cơ chế externalized configuration) để một artifact bất biến duy nhất có thể kiểm thử ở staging rồi thăng cấp nguyên vẹn lên production. Nếu bắt buộc lọc resource theo profile, tách rõ thư mục profile và không chạy đóng gói mặc định cho môi trường thật."
+        knowledge: "Đóng gói cấu hình theo từng môi trường ngay trong pha `process-resources` tạo ra artifact phụ thuộc môi trường (non-portable artifact), dễ nhầm profile khi build và vi phạm nguyên tắc 'build once, deploy anywhere'."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Pha `process-resources` sao chép nguyên vẹn các tệp trong `src/main/resources` (hoặc thực hiện Maven resource filtering theo profile `-Pstaging`) vào bên trong JAR. Nếu kỹ sư build nhầm profile hoặc quên loại trừ tệp `application-staging.yml` khỏi JAR, bản production mang thẳng thông số DB staging.
+          - **Phản ví dụ cấu hình sai:**
+            ```text
+            # SAI: dong goi cung DB credentials va URL staging vao ben trong JAR
+            src/main/resources/application.properties:
+              db.url=jdbc:postgresql://staging-db.internal:5432/app
+              db.password=StagingSecret123
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tách cấu hình môi trường ra khỏi artifact (`build once, deploy anywhere`): chỉ giữ cấu hình trung tính theo placeholder trong `src/main/resources/application.yml`, chặn file cấu hình cục bộ trong `processResources`, và cung cấp cấu hình triển khai qua ConfigMap/Environment Variables:
+
+          ```yaml
+          # src/main/resources/application.yml (an toan, khong chua thong so moi truong cu the)
+          spring:
+            datasource:
+              url: ${DB_URL:jdbc:postgresql://localhost:5432/app_dev}
+              username: ${DB_USER:dev_user}
+              password: ${DB_PASSWORD:}
+          ```
+
+          ```kotlin
+          // build.gradle.kts: chan dong goi nham cac tep cau hinh moi truong/bi mat vao JAR
+          tasks.processResources {
+              exclude("**/application-staging.*", "**/application-prod.*", "**/.env*")
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: loai tru tep moi truong/bi mat trong maven-resources-plugin -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-resources-plugin</artifactId>
+            <version>3.3.1</version>
+            <configuration>
+              <excludes>
+                <exclude>**/application-staging.*</exclude>
+                <exclude>**/application-prod.*</exclude>
+                <exclude>**/.env*</exclude>
+              </excludes>
+            </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng nội dung resource bên trong JAR và chạy với cấu hình ngoài:**
+            ```bash
+            ./gradlew clean processResources jar
+            jar tf build/libs/app-1.0.0.jar | findstr "application"
+            # Chi duoc phep co application.yml trung tinh, tuyet doi khong co staging/prod
+
+            # Khoi chay cung mot JAR o staging va production bang bien moi truong:
+            DB_URL=jdbc:postgresql://prod-db.internal:5432/app DB_USER=prod_svc java -jar build/libs/app-1.0.0.jar
+            ```
+          - **Case biên tự thử:** Kiểm tra trường hợp một developer đặt tệp `application-prod.properties` trong `src/test/resources` hoặc thư mục gốc module — xác nhận file kiểm thử không lọt vào artifact `jar` chính thức.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng chạy kiểm thử đơn vị thành công nhưng JAR phát hành báo thiếu driver JDBC vì dependency được khai báo chỉ cho thời điểm compile; nhóm cần phân tích các tập classpath cho biên dịch, kiểm thử và chạy thực tế."
+        resolve: "Phân loại đúng scope/configuration của dependency JDBC driver: nếu driver chỉ cần lúc chạy ứng dụng (hoặc có thể tự cấu hình khi chạy độc lập) và được đóng gói kèm trong ứng dụng phát hành, chuyển khai báo từ `provided` / `compileOnly` sang `runtime` (`runtimeOnly` trong Gradle hoặc `runtime` trong Maven); nếu driver do container/máy chủ ứng dụng cung cấp sẵn khi triển khai (`provided`), phải bảo đảm tệp JAR driver nằm đúng thư mục thư viện của môi trường chạy đích. Áp dụng khi phân tích lỗi thiếu lớp lúc runtime."
+        knowledge: "Build tool tách biệt các tập classpath theo giai đoạn: `compileOnly`/`provided` có mặt lúc biên dịch nhưng không được đóng gói vào sản phẩm phát hành, còn `runtime`/`runtimeOnly` không cần lúc biên dịch (tránh mã nguồn phụ thuộc cứng lớp nội bộ driver) nhưng có mặt trong classpath kiểm thử và thực thi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Mã nguồn Java chuẩn chỉ gọi qua interface `java.sql.Connection`, `DataSource` (thuộc JDK), không import trực tiếp lớp driver như `org.postgresql.Driver`. Khi khai báo driver là `compileOnly` (Gradle) hoặc `<scope>provided</scope>` (Maven), driver không được đưa vào artifact đóng gói cuối cùng; unit test vẫn xanh vì dùng mock hoặc H2 `testImplementation`, nhưng khi chạy app thật, `DriverManager` ném `ClassNotFoundException` / `No suitable driver found`.
+          - **Phản ví dụ cấu hình sai:**
+            ```kotlin
+            // SAI: compileOnly khong di vao runtimeClasspath va fat JAR
+            dependencies {
+                compileOnly("org.postgresql:postgresql:42.7.4")
+                testImplementation("com.h2database:h2:2.3.232")
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Khai báo đúng `runtimeOnly` (Gradle) và `<scope>runtime</scope>` (Maven) để giữ sạch `compileClasspath` (ngăn code phụ thuộc cứng vào lớp nội bộ vendor driver) nhưng vẫn đóng gói đầy đủ vào `runtimeClasspath` của artifact phát hành:
+
+          ```kotlin
+          // build.gradle.kts
+          plugins {
+              java
+              application
+          }
+
+          dependencies {
+              implementation("com.zaxxer:HikariCP:6.0.0")
+              runtimeOnly("org.postgresql:postgresql:42.7.4") // Co trong runtimeClasspath, an khoi compileClasspath
+              testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
+              testImplementation("com.h2database:h2:2.3.232")
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml -->
+          <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.4</version>
+            <scope>runtime</scope>
+          </dependency>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tách biệt các tập classpath:**
+            ```bash
+            ./gradlew dependencies --configuration compileClasspath | findstr "postgresql"
+            # Ket qua rong -> ma nguon khong the import nham lop noi bo Postgres
+            ./gradlew dependencies --configuration runtimeClasspath | findstr "postgresql"
+            # Hien thi org.postgresql:postgresql:42.7.4 -> san sang cho runtime & dong goi
+            ```
+          - **Case biên tự thử:** Nếu triển khai dưới dạng WAR trên Tomcat/WildFly dùng JNDI DataSource quản lý ở server container (chứ không tự nhúng driver), giữ `<scope>provided</scope>` và kiểm tra bước Dockerfile copy `postgresql-*.jar` vào `$CATALINA_HOME/lib/`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm muốn thêm plugin phân tích mã nguồn vào quy trình build, nhưng plugin chỉ chạy khi kỹ sư gọi task riêng và thường bị bỏ qua trước release; người phụ trách cần xem xét vị trí tích hợp của plugin trong vòng đời kiểm tra chất lượng."
+        resolve: "Gắn chặt plugin phân tích mã nguồn (như SpotBugs, Checkstyle, PMD, ErrorProne) vào một pha chuẩn của vòng đời xác minh (`verify` trong Maven hoặc làm dependency của task `check` trong Gradle) và cấu hình chế độ làm gãy build khi vi phạm ngưỡng chất lượng (`failOnViolation = true`), đồng thời đặt lệnh chuẩn trên CI là `mvn verify` hoặc `./gradlew check` để không thể bỏ qua trước khi phát hành. Áp dụng cho mọi cổng kiểm tra chất lượng tự động."
+        knowledge: "Một plugin đứng rời rạc như task tự gọi thủ công sẽ không tự thực thi trong vòng đời build chuẩn; chỉ khi gắn vào pha `check`/`verify` thuộc chuỗi phụ thuộc của release, quy trình kiểm soát mới trở thành bắt buộc và nhất quán."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Plugin phân tích tĩnh (Checkstyle, SpotBugs, PMD) nếu chỉ khai báo mà không gắn vào pha vòng đời `verify` (Maven) hoặc task `check` (Gradle), hoặc bật `failOnViolation = false`, thì lệnh `./gradlew build` / `mvn verify` sẽ bỏ qua hoàn toàn hoặc chỉ in cảnh báo rồi vẫn phát hành.
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- SAI: thieu <executions> gan vao phase verify va failOnViolation=false -->
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-checkstyle-plugin</artifactId>
+              <version>3.6.0</version>
+              <configuration>
+                <failOnViolation>false</failOnViolation>
+              </configuration>
+            </plugin>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Gắn cứng Checkstyle + SpotBugs vào pha `verify` (Maven) / `check` (Gradle) với `failOnViolation = true` để mọi build phát hành đều tự động thực thi và chặn vi phạm:
+
+          ```xml
+          <!-- pom.xml -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-checkstyle-plugin</artifactId>
+            <version>3.6.0</version>
+            <configuration>
+              <configLocation>config/checkstyle/checkstyle.xml</configLocation>
+              <consoleOutput>true</consoleOutput>
+              <failsOnError>true</failsOnError>
+              <failOnViolation>true</failOnViolation>
+              <violationSeverity>warning</violationSeverity>
+            </configuration>
+            <executions>
+              <execution>
+                <id>checkstyle-verify</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>check</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ```kotlin
+          // build.gradle.kts
+          plugins {
+              java
+              checkstyle
+          }
+
+          checkstyle {
+              toolVersion = "10.20.1"
+              isIgnoreFailures = false
+              maxWarnings = 0
+          }
+
+          tasks.check {
+              dependsOn(tasks.withType<Checkstyle>())
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trên local và CI:**
+            ```bash
+            ./mvnw clean verify
+            # hoac voi Gradle:
+            ./gradlew clean check
+            ```
+          - **Case biên tự thử:** Tạo một lỗi vi phạm quy chuẩn (như `System.out.println` hoặc unused import tùy rule Checkstyle) và chạy `mvn verify` (không gọi `mvn checkstyle:check` riêng) để xác nhận `verify` tự động kích hoạt plugin và làm build thất bại với exit code khác 0.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Build tăng dần, Repository, Đóng gói và Phát hành đa module"
+    cases:
+      - index: 0
+        situation: "Một monorepo Java chứa 40 module, khi sửa tài liệu của một module thì CI vẫn xây dựng và kiểm thử lại toàn bộ module khác; nhóm cần đánh giá biểu đồ phụ thuộc và khả năng build tăng dần để giảm thời gian chờ."
+        resolve: "Kích hoạt và tối ưu hóa build tăng dần (incremental build) cùng Build Cache (trong Gradle có sẵn up-to-date checking và task cache; trong Maven dùng build cache extension hoặc `mvnd`/CI path filtering nhận diện module thay đổi): tách tài liệu/tệp không ảnh hưởng bytecode ra khỏi tập input của task biên dịch và kiểm thử (hoặc cấu hình input filtering để sửa `.md` không làm mất hiệu lực cache biên dịch/test), và chỉ chạy lại các module nằm trong đồ thị phụ thuộc xuôi chiều của module thực sự thay đổi mã nguồn. Áp dụng cho monorepo nhiều module."
+        knowledge: "Build tool hiện đại xác định task nào có thể bỏ qua (`UP-TO-DATE` hoặc `FROM-CACHE`) dựa trên chữ ký băm của các đầu vào khai báo (inputs); nếu gộp cả tài liệu vào inputs hoặc chạy toàn bộ monorepo với `clean` mỗi lần, lợi ích đồ thị phụ thuộc và build tăng dần bị triệt tiêu hoàn toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Pipeline chạy `./gradlew clean build` (lệnh `clean` xóa sạch toàn bộ output tăng dần trước đó) hoặc đưa toàn bộ thư mục module (bao gồm `*.md`, `docs/`) vào `inputs` của task build/cache key, khiến sửa 1 dòng README làm vô hiệu hóa cache của cả 40 module.
+          - **Phản ví dụ cấu hình sai:**
+            ```yaml
+            # SAI: moi commit deu chay clean va khong bat build cache
+            - run: ./gradlew clean build
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bật Build Cache + chạy song song ở `gradle.properties`, loại bỏ tệp tài liệu khỏi tập `inputs` kiểm tra ảnh hưởng (cùng Maven Build Cache Extension `.mvn/maven-build-cache-config.xml` và CI path filter):
+
+          ```properties
+          # gradle.properties
+          org.gradle.caching=true
+          org.gradle.parallel=true
+          org.gradle.configuration-cache=true
+          ```
+
+          ```xml
+          <!-- .mvn/maven-build-cache-config.xml -->
+          <cache xmlns="http://maven.apache.org/BUILD-CACHE-CONFIG/1.0.0"
+                 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                 xsi:schemaLocation="http://maven.apache.org/BUILD-CACHE-CONFIG/1.0.0 https://maven.apache.org/xsd/build-cache-config-1.0.0.xsd">
+            <configuration>
+              <enabled>true</enabled>
+              <hashAlgorithm>SHA-256</hashAlgorithm>
+            </configuration>
+            <input>
+              <global>
+                <glob>{*.java,*.kt,*.xml,*.properties,*.yml}</glob>
+                <excludes>
+                  <exclude>**/*.md</exclude>
+                  <exclude>docs/**</exclude>
+                </excludes>
+              </global>
+            </input>
+          </cache>
+          ```
+
+          ```yaml
+          # .github/workflows/ci.yml: bo qua build Java khi PR chi sua tai lieu
+          on:
+            pull_request:
+              paths-ignore:
+                - '**.md'
+                - 'docs/**'
+          jobs:
+            build:
+              runs-on: ubuntu-24.04
+              steps:
+                - uses: actions/checkout@v4
+                - uses: gradle/actions/setup-gradle@v4
+                - name: Incremental & Cached Build (khong chay clean)
+                  run: ./gradlew check --build-cache
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng lý do task được cache hoặc chạy lại:**
+            ```bash
+            ./gradlew check --build-cache
+            # Chinh sua 1 tep docs/README.md roi chay lai voi --info:
+            ./gradlew check --build-cache --info | findstr "UP-TO-DATE FROM-CACHE"
+            ```
+            Toàn bộ các task `compileJava` và `test` của 40 module phải báo `UP-TO-DATE` hoặc `FROM-CACHE`.
+          - **Case biên tự thử:** Sửa một hàm `private` bên trong module `inventory-impl` (không đổi public ABI của `inventory-api`) và chạy `./gradlew check --info` để quan sát tính năng **Compile Avoidance** của Gradle: chỉ `inventory-impl` biên dịch lại, các module tiêu thụ chỉ phụ thuộc vào `inventory-api` sẽ không bị recompile!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Sau khi thêm một thư viện từ repository bên ngoài, build chỉ lỗi trên runner mới vì repository nội bộ không có artifact đó; đội vận hành cần phân tích thứ tự tìm dependency và khả năng truy cập nguồn artifact."
+        resolve: "Quản lý tập trung mọi repository bên ngoài qua proxy/mirror repository nội bộ (Nexus/Artifactory) thay vì cho phép từng dự án tự thêm URL công cộng rải rác: cấu hình proxy repository nội bộ đồng bộ hoặc cache artifact bên ngoài (sau khi qua bước duyệt bảo mật/license), cấu hình chuẩn `<mirrors>`/`repositories` trong `settings.xml` hoặc `dependencyResolutionManagement` (ưu tiên `RepositoriesMode.FAIL_ON_PROJECT_REPOS` trong Gradle) để mọi máy và runner CI dùng chung một nguồn chân lý duy nhất. Áp dụng cho hạ tầng build doanh nghiệp."
+        knowledge: "Thứ tự phân giải repository khác nhau giữa local cache, kho nội bộ và kho công cộng tạo ra hiện tượng 'chạy ở máy cũ vì còn cache, lỗi ở runner sạch'; proxy repository nội bộ đảm bảo tính sẵn sàng, kiểm soát bảo mật và đồng nhất nguồn artifact."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Lập trình viên khai báo thêm một repository bên ngoài (hoặc tải từ Maven Central khi bật VPN/mạng cá nhân), nên artifact nằm sẵn trong `~/.gradle/caches` hoặc `~/.m2/repository` ở máy cá nhân. Khi chạy trên runner CI sạch (chỉ trỏ về Nexus/Artifactory nội bộ không có rule proxy tới kho ngoài đó), bộ phân giải không tìm thấy artifact và fail.
+          - **Phản ví dụ cấu hình sai:**
+            ```kotlin
+            // SAI: module con tu y khai bao URL kho ben ngoai gay phan manh nguon artifact
+            repositories {
+                mavenCentral()
+                maven { url = uri("https://jitpack.io") }
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Khóa nguồn repository duy nhất qua Nexus/Artifactory proxy group tại `settings.gradle.kts` (`FAIL_ON_PROJECT_REPOS`) và Maven `settings.xml` (`<mirrorOf>*</mirrorOf>`):
+
+          ```kotlin
+          // settings.gradle.kts
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  maven {
+                      name = "InternalNexusGroup"
+                      url = uri("https://nexus.internal.example/repository/maven-public/")
+                      credentials {
+                          username = System.getenv("NEXUS_USER") ?: ""
+                          password = System.getenv("NEXUS_TOKEN") ?: ""
+                      }
+                  }
+              }
+          }
+          ```
+
+          ```xml
+          <!-- .mvn/settings.xml (hoac ~/.m2/settings.xml tren CI runner) -->
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+            <mirrors>
+              <mirror>
+                <id>nexus-internal-proxy</id>
+                <mirrorOf>*</mirrorOf>
+                <name>Internal Nexus Public Group</name>
+                <url>https://nexus.internal.example/repository/maven-public/</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trên môi trường giả lập runner sạch (không dùng local cache cũ):**
+            ```bash
+            ./mvnw -s .mvn/settings.xml dependency:go-offline -Dmaven.repo.local=/tmp/clean-m2
+            # hoac voi Gradle:
+            ./gradlew dependencies --gradle-user-home /tmp/clean-gradle --refresh-dependencies
+            ```
+          - **Case biên tự thử:** Thử thêm một khối `repositories { mavenCentral() }` vào một `subproject/build.gradle.kts` để xác nhận `RepositoriesMode.FAIL_ON_PROJECT_REPOS` lập tức chặn build với thông báo rõ ràng thay vì để lọt kho ngoài không qua kiểm duyệt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm đóng gói ứng dụng thành JAR nhưng đội triển khai mong đợi có đầy đủ thư viện đi kèm, khiến chương trình báo ClassNotFoundException sau khi chạy; nhóm cần làm rõ yêu cầu loại artifact và quan hệ giữa packaging với runtime classpath."
+        resolve: "Chọn đúng hình thức đóng gói phù hợp với cách triển khai: nếu triển khai dưới dạng ứng dụng chạy độc lập (`java -jar app.jar`), cấu hình plugin tạo executable fat/uber JAR (như `spring-boot-maven-plugin`, Maven Shade Plugin, hoặc Gradle Shadow/application plugin tạo bản phân phối kèm thư mục `lib/` và script khởi chạy) kèm thuộc tính `Main-Class` trong `MANIFEST.MF`; ngược lại, nếu phát hành như thư viện cho module khác phụ thuộc, giữ nguyên thin JAR chuẩn để tránh nhồi trùng thư viện làm xung đột classpath consumer. Áp dụng theo vai trò thư viện hay ứng dụng chạy độc lập."
+        knowledge: "JAR chuẩn của Java (`jar` task mặc định) chỉ chứa bytecode và resource của chính module đó chứ không tự nhúng các thư viện phụ thuộc; khi chạy trực tiếp bằng `java -jar` mà không cung cấp đầy đủ runtime classpath (qua fat JAR hoặc `-cp` tới thư mục `lib/`), JVM sẽ ném `ClassNotFoundException`/`NoClassDefFoundError`."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Task `jar` mặc định chỉ đóng gói `build/classes/java/main` (thin JAR) mà **không** đóng gói các thư viện bên thứ ba (`jackson-databind`, `slf4j`, `postgresql`). Khi đội vận hành chạy `java -jar app.jar` (chú ý: cờ `-jar` khiến JVM bỏ qua biến `-cp` ngoài), JVM không tìm thấy các lớp phụ thuộc.
+          - **Phản ví dụ cụ thể:**
+            ```bash
+            $ java -jar target/billing-app-1.0.0.jar
+            Exception in thread "main" java.lang.NoClassDefFoundError: com/fasterxml/jackson/databind/ObjectMapper
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Phân biệt hai mẫu đóng gói chuẩn: **Fat/Uber JAR** cho ứng dụng chạy độc lập (`maven-shade-plugin` / Gradle `application` + Shadow) và giữ **Thin JAR** khi xuất bản thư viện:
+
+          ```xml
+          <!-- pom.xml: dong goi Executable Uber JAR cho ung dung chay doc lap -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-shade-plugin</artifactId>
+            <version>3.6.0</version>
+            <executions>
+              <execution>
+                <phase>package</phase>
+                <goals>
+                  <goal>shade</goal>
+                </goals>
+                <configuration>
+                  <transformers>
+                    <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                      <mainClass>com.example.billing.Application</mainClass>
+                    </transformer>
+                    <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                  </transformers>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ```kotlin
+          // build.gradle.kts: dong goi phan phoi kem thu muc lib/ (khong can plugin ben thu 3)
+          plugins {
+              application
+          }
+
+          application {
+              mainClass.set("com.example.billing.Application")
+          }
+          // Chay ./gradlew installDist -> tao build/install/billing-app/bin/ + lib/*.jar
+          // Hoac dung com.gradleup.shadow (shadowJar) neu bat buoc 1 file .jar duy nhat
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng nội dung JAR và chạy độc lập:**
+            ```bash
+            ./mvnw clean package
+            jar tf target/billing-app-1.0.0.jar | findstr "ObjectMapper.class"
+            unzip -p target/billing-app-1.0.0.jar META-INF/MANIFEST.MF
+            java -jar target/billing-app-1.0.0.jar
+            ```
+          - **Case biên tự thử:** Kiểm tra tệp `META-INF/services/java.sql.Driver` khi dùng `maven-shade-plugin` — nếu thiếu `ServicesResourceTransformer`, hai driver JDBC sẽ ghi đè file service provider của nhau và làm mất driver lúc runtime.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hệ thống quản lý kho phát hành đồng thời module API và module implementation, nhưng pipeline lấy nhầm artifact implementation từ bản release trước; nhóm cần kiểm tra quan hệ phiên bản và trình tự xuất bản giữa các module."
+        resolve: "Đồng bộ hóa số phiên bản và thứ tự build/xuất bản trong đồ thị đa module: bảo đảm `implementation` tham chiếu đúng phiên bản nội bộ đồng hành của `API` (dùng biến phiên bản thống nhất cấp root hoặc reactor build trong cùng một lần chạy), xây dựng và xuất bản theo đúng thứ tự topo (`API` build/publish xong mới tới `implementation`, hoặc xuất bản nguyên tử theo cùng tag/pipeline release lên staging repository rồi promote cả bộ cùng lúc). Áp dụng khi phát hành đồng thời nhiều module phụ thuộc lẫn nhau."
+        knowledge: "Trong phát hành đa module, nếu module tiêu thụ không khớp tọa độ phiên bản hoặc chạy pipeline độc lập trước khi module cha xuất bản bản mới lên repository, bộ phân giải sẽ kéo nhầm phiên bản cũ từ kho artifact gây lệch hợp đồng giữa API và implementation."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Module `warehouse-impl` khai báo phiên bản `warehouse-api` cứng theo số cũ (`1.4.0`) hoặc hai job CI chạy song song tách rời khiến `warehouse-impl` publish/lấy từ kho trước khi `warehouse-api:1.5.0` kịp xuất bản, dẫn tới bản phát hành nhặt nhầm artifact cũ.
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- SAI: warehouse-impl tro cung phien ban cu thay vi ${project.version} trong reactor -->
+            <dependency>
+              <groupId>com.example.warehouse</groupId>
+              <artifactId>warehouse-api</artifactId>
+              <version>1.4.0</version>
+            </dependency>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Đồng nhất phiên bản toàn reactor từ root (`gradle.properties` / Maven `${revision}` + `flatten-maven-plugin`) và xuất bản theo đúng thứ tự topo trong một pipeline nguyên tử:
+
+          ```properties
+          # gradle.properties (root)
+          group=com.example.warehouse
+          version=1.5.0
+          ```
+
+          ```kotlin
+          // warehouse-impl/build.gradle.kts
+          plugins {
+              java
+              `maven-publish`
+          }
+
+          group = rootProject.group
+          version = rootProject.version
+
+          dependencies {
+              implementation(project(":warehouse-api")) // Gradle tu suy thu tu topo: api -> impl
+          }
+
+          publishing {
+              publications {
+                  create<MavenPublication>("mavenJava") {
+                      from(components["java"])
+                  }
+              }
+          }
+          ```
+
+          ```xml
+          <!-- Root pom.xml: quan ly phien ban tap trung bang ${revision} cho ca reactor -->
+          <properties>
+            <revision>1.5.0</revision>
+          </properties>
+          <modules>
+            <module>warehouse-api</module>
+            <module>warehouse-impl</module>
+          </modules>
+          <!-- Trong warehouse-impl/pom.xml: dung <version>${project.version}</version> cho warehouse-api -->
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng thứ tự topo và tọa độ xuất bản:**
+            ```bash
+            # Maven Reactor build + publish dung thu tu topo trong cung phien ban:
+            ./mvnw clean verify -Drevision=1.5.0
+            # Gradle: kiem tra pom sinh ra cua warehouse-impl tro dung warehouse-api:1.5.0
+            ./gradlew :warehouse-impl:generatePomFileForMavenJavaPublication
+            ```
+          - **Case biên tự thử:** Đọc file `warehouse-impl/build/publications/mavenJava/pom-default.xml` để xác nhận `<dependency>` tới `warehouse-api` mang đúng `<version>1.5.0</version>` khớp phiên bản release chứ không rơi về `1.4.0` hay `unspecified`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Build tăng dần, Build Cache, Kiểm thử độc lập và Song song"
+    cases:
+      - index: 0
+        situation: "Ứng dụng Java sử dụng annotation processor để tạo mapper, nhưng task biên dịch tăng dần bỏ sót class sinh sau khi thay đổi một interface; nhóm cần đánh giá input, output và ranh giới invalidation của quá trình build."
+        resolve: "Nâng cấp hoặc cấu hình đúng annotation processor hỗ trợ incremental compilation (đăng ký loại `isolating` hoặc `aggregating` rõ ràng trong `META-INF/gradle/incremental.annotation.processors` hoặc dùng phiên bản hỗ trợ incremental compiler chuẩn, và đảm bảo mọi mã nguồn sinh ra đặt đúng vào thư mục `generated-sources` tách biệt được theo dõi làm output của task biên dịch); với các processor cũ không hỗ trợ theo dõi từng phần ổn định, bắt buộc tắt chế độ biên dịch tăng dần riêng cho module đó hoặc cấu hình build sạch khi interface đầu vào đổi để tránh sót lớp sinh. Áp dụng cho dự án dùng MapStruct, Dagger, Lombok hay sinh mã nguồn."
+        knowledge: "Biên dịch tăng dần dựa trên đồ thị phụ thuộc giữa tệp nguồn và lớp sinh: nếu annotation processor không khai báo chính xác mối quan hệ giữa đầu vào (interface) và đầu ra (mapper class), trình biên dịch không đánh dấu lớp sinh là lỗi thời khi interface thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Trình biên dịch tăng dần dựa vào khai báo quan hệ giữa tệp nguồn và tệp sinh của Annotation Processor (`isolating`: 1 tệp nguồn → N tệp sinh; `aggregating`: nhiều tệp nguồn → 1 tệp sinh). Nếu processor không đăng ký trong `META-INF/gradle/incremental.annotation.processors` hoặc tạo mã sinh ra ngoài thư mục output chuẩn (`generatedSourceOutputDirectory`), khi sửa một `@Mapper` interface, tệp `*MapperImpl.java` không được tái sinh lại!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Khai báo metadata incremental processor chuẩn và cấu hình Gradle/Maven tách biệt `annotationProcessorPath` cùng thư mục đầu ra được theo dõi (hoặc tắt incremental an toàn cho module dùng processor cũ):
+
+          ```text
+          # src/main/resources/META-INF/gradle/incremental.annotation.processors (neu tu viet processor)
+          com.example.processor.MapperProcessor,isolating
+          ```
+
+          ```kotlin
+          // build.gradle.kts (module su dung MapStruct / annotation processor)
+          plugins {
+              java
+          }
+
+          dependencies {
+              implementation("org.mapstruct:mapstruct:1.6.3")
+              annotationProcessor("org.mapstruct:mapstruct-processor:1.6.3")
+          }
+
+          tasks.withType<JavaCompile>().configureEach {
+              options.generatedSourceOutputDirectory.set(
+                  layout.buildDirectory.dir("generated/sources/annotationProcessor/java/main")
+              )
+              // Neu dung processor cu khong ho tro incremental chuan, tat incremental rieng cho module nay:
+              // options.isIncremental = false
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: tach ro annotationProcessorPaths va thu muc sinh ma -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <version>3.13.0</version>
+            <configuration>
+              <annotationProcessorPaths>
+                <path>
+                  <groupId>org.mapstruct</groupId>
+                  <artifactId>mapstruct-processor</artifactId>
+                  <version>1.6.3</version>
+                </path>
+              </annotationProcessorPaths>
+            </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng invalidation khi sửa interface:**
+            ```bash
+            ./gradlew compileJava --info
+            # Them mot field/method moi vao OrderMapper.java roi chay lai:
+            ./gradlew compileJava --info | findstr "OrderMapperImpl"
+            # Phai thay trinh bien dich tai sinh OrderMapperImpl.java va bien dich lai dung pham vi
+            ```
+          - **Case biên tự thử:** Kiểm tra kịch bản xóa hẳn một `@Mapper` interface khỏi `src/main/java`: xác nhận tệp `*MapperImpl.java` và `.class` cũ tương ứng trong `build/generated/sources/...` cũng bị xóa sạch thay vì còn sót lớp mồ côi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội phát triển bật cache build dùng chung giữa nhiều runner, sau đó phát hiện kết quả test từ nhánh khác được dùng lại mặc dù biến cấu hình ảnh hưởng hành vi; nhóm cần phân tích các yếu tố quyết định tính hợp lệ của kết quả cache."
+        resolve: "Khai báo tường minh mọi biến môi trường, system property, tham số dòng lệnh và phiên bản công cụ làm ảnh hưởng tới kết quả test vào tập input của task kiểm thử (ví dụ `inputs.property(...)` trong Gradle) để khóa cache (cache key) thay đổi mỗi khi biến cấu hình đổi; đồng thời cách ly hoàn toàn nhánh hoặc xóa/tách không gian cache theo cấu hình môi trường nếu có tham số ẩn ngoài tầm kiểm soát của build tool, tránh chia sẻ kết quả test không thuần khiết (non-hermetic) giữa các nhánh. Áp dụng khi bật Remote Build Cache trên CI."
+        knowledge: "Remote Build Cache chỉ tái sử dụng kết quả hợp lệ nếu cache key bao phủ toàn bộ đầu vào quyết định hành vi của task (hermeticity). Một biến môi trường ẩn không được khai báo làm input sẽ làm hai bản chạy có hành vi khác nhau tạo ra cùng một cache key và tái sử dụng nhầm kết quả."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Code test đọc `System.getenv("PAYMENT_GATEWAY_MODE")` hoặc đọc tệp cấu hình ngoài workspace. Vì biến môi trường này **không** nằm trong danh sách `inputs` của task `test`, nhánh A (`SANDBOX`) và nhánh B (`STRICT`) sinh ra cùng một Build Cache Key; runner nhánh B kéo lại kết quả `FROM-CACHE` xanh của nhánh A dù code thực tế có thể fail dưới mode `STRICT`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Khai báo tường minh mọi biến cấu hình ảnh hưởng hành vi vào `inputs.property` và `systemProperty` của task `test`, hoặc tắt cache nếu test phụ thuộc hệ thống ngoài không thuần khiết (non-hermetic):
+
+          ```kotlin
+          // build.gradle.kts
+          tasks.test {
+              useJUnitPlatform()
+
+              val gatewayMode = providers.environmentVariable("PAYMENT_GATEWAY_MODE")
+                  .orElse("SANDBOX")
+              // 1. Bat buoc dua bien moi truong vao Cache Key cua task test
+              inputs.property("paymentGatewayMode", gatewayMode)
+              systemProperty("payment.gateway.mode", gatewayMode.get())
+
+              // 2. Neu day la integration test goi he thong ngoai khong hermetic -> cam lay tu Remote Cache
+              // outputs.cacheIf { false }
+          }
+          ```
+
+          ```kotlin
+          // settings.gradle.kts: tach namespace Remote Build Cache an toan tren CI
+          buildCache {
+              local {
+                  isEnabled = true
+              }
+              remote<HttpBuildCache> {
+                  url = uri("https://cache.internal.example/cache/")
+                  isPush = System.getenv("CI") == "true"
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng Cache Key thay đổi theo biến cấu hình:**
+            ```bash
+            PAYMENT_GATEWAY_MODE=SANDBOX ./gradlew test --build-cache --info
+            # Chay lan 2 voi mode khac:
+            PAYMENT_GATEWAY_MODE=STRICT ./gradlew test --build-cache --info
+            # Ket qua bat buoc KHONG duoc bao FROM-CACHE ma phai thuc thi lai task test
+            ```
+          - **Case biên tự thử:** Bật `-Dorg.gradle.caching.debug=true` để in chi tiết SHA-256 của từng input property tạo nên cache key của task `:test` và đối chiếu giữa hai lần chạy khác biến môi trường.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dự án Java có hàng trăm test chạy thành công trên máy cá nhân nhưng thường thất bại ngẫu nhiên trong CI do phụ thuộc vào thứ tự và trạng thái của test trước; nhóm cần đánh giá tính độc lập của tác vụ kiểm thử trong build."
+        resolve: "Cô lập hoàn toàn từng bài kiểm thử để xóa bỏ phụ thuộc thứ tự: không chia sẻ trạng thái tĩnh (static mutable state), biến hệ thống dùng chung, cổng mạng cố định hay tệp tạm dùng chung giữa các test; dùng thư mục tạm riêng mỗi test (`@TempDir`), cấp phát cổng ngẫu nhiên (`port = 0`), dọn sạch cơ sở dữ liệu/Mock sau mỗi ca (`@AfterEach`), và bật chạy test theo thứ tự ngẫu nhiên (random order) ngay trên CI để phát hiện sớm test phụ thuộc ẩn. Áp dụng cho mọi bộ test chạy song song hoặc trên CI."
+        knowledge: "Task kiểm thử đáng tin cậy phải có tính lặp lại độc lập theo từng test case (order-independent); thứ tự duyệt file class hoặc song song hóa trên JVM/OS khác nhau giữa máy cá nhân và CI sẽ phơi bày ngay các test rò rỉ trạng thái dùng chung."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Bộ test phụ thuộc ngầm vào thứ tự thực thi: `testA` ghi tệp cố định `/tmp/test-state.json` hoặc bật server trên cổng `8080` hoặc tăng biến `static int counter`, còn `testB` đọc tiếp trạng thái đó. Trên CI (hệ thống tệp ext4 hoặc chạy song song nhiều JVM fork), thứ tự chạy đảo lộn làm `testB` fail ngẫu nhiên (flaky test).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình ép chạy test theo thứ tự ngẫu nhiên trong Maven Surefire & JUnit Platform, kèm chương trình Java thuần minh họa cách cô lập hoàn toàn trạng thái bộ nhớ, thư mục tạm và cổng mạng ngẫu nhiên (`port = 0`):
+
+          ```xml
+          <!-- pom.xml: bat chay ngau nhien de phat hien som flaky test phu thuoc thu tu -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>3.5.0</version>
+            <configuration>
+              <runOrder>random</runOrder>
+            </configuration>
+          </plugin>
+          ```
+
+          ```properties
+          # src/test/resources/junit-platform.properties (cho JUnit 5)
+          junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random
+          junit.jupiter.execution.parallel.enabled=true
+          ```
+
+          ```java
+          import java.io.IOException;
+          import java.net.ServerSocket;
+          import java.nio.file.*;
+          import java.util.*;
+
+          public class IsolatedTestExecutionDemo {
+
+              // SAI: trang thai static dung chung giua cac test
+              private static int leakyCounter = 0;
+
+              static void brokenTestA() { leakyCounter++; }
+              static void brokenTestB() {
+                  if (leakyCounter != 1) throw new AssertionError("Test B phu thuoc Test A chay truoc!");
+              }
+
+              // DUNG: moi test tu khoi tao state, thu muc tam rieng va cong mang 0
+              static void isolatedTest(String name) throws IOException {
+                  int localCounter = 0;
+                  localCounter++;
+                  Path tempDir = Files.createTempDirectory("unit-test-" + name + "-");
+                  try (ServerSocket socket = new ServerSocket(0)) {
+                      int ephemeralPort = socket.getLocalPort();
+                      Path stateFile = tempDir.resolve("state.txt");
+                      Files.writeString(stateFile, "port=" + ephemeralPort + ",count=" + localCounter);
+                      if (ephemeralPort <= 0 || !Files.readString(stateFile).contains("count=1")) {
+                          throw new AssertionError("Co lap that bai");
+                      }
+                  } finally {
+                      Files.walk(tempDir)
+                           .sorted(Comparator.reverseOrder())
+                           .forEach(p -> { try { Files.deleteIfExists(p); } catch (IOException ignored) {} });
+                  }
+              }
+
+              public static void main(String[] args) throws IOException {
+                  // Neu dao thu tu B truoc A -> brokenTestB fail ngay lap tuc
+                  boolean orderDependentFailed = false;
+                  try {
+                      brokenTestB();
+                  } catch (AssertionError expected) {
+                      orderDependentFailed = true;
+                  }
+                  if (!orderDependentFailed) throw new AssertionError("Phai phat hien loi phu thuoc thu tu");
+
+                  // Cac test co lap chay bat ky thu tu nao deu pass 100%
+                  List<String> runs = new ArrayList<>(List.of("T1", "T2", "T3"));
+                  Collections.shuffle(runs, new Random(42));
+                  for (String t : runs) {
+                      isolatedTest(t);
+                  }
+                  System.out.println("PASS: Tat ca test co lap chay an toan theo thu tu ngau nhien " + runs);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch, chạy minh họa và kiểm chứng trên CI:**
+            ```bash
+            javac IsolatedTestExecutionDemo.java && java IsolatedTestExecutionDemo
+            # Chay thuc te trong Maven voi thu tu ngau nhien:
+            ./mvnw test -Dsurefire.runOrder=random
+            ```
+          - **Case biên tự thử:** Chạy lặp 10 lần `./mvnw test -Dsurefire.runOrder=random` hoặc bật `maxParallelForks = Runtime.getRuntime().availableProcessors() / 2` trong Gradle để phát hiện mọi test còn chia sẻ port cố định hoặc static singleton.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hai plugin build khác nhau cùng ghi vào một thư mục output và job chạy song song thỉnh thoảng tạo artifact thiếu tài nguyên; kỹ sư cần làm rõ quan hệ thứ tự và quyền sở hữu đầu ra của từng task."
+        resolve: "Thực thi nguyên tắc quyền sở hữu đầu ra duy nhất (single owner per output directory): tách riêng thư mục output cho từng plugin/task (ví dụ `target/generated-resources/pluginA` và `target/generated-resources/pluginB`), khai báo tường minh quan hệ phụ thuộc/thứ tự (`mustRunAfter` hoặc nối output task này làm input task kia) trước khi task đóng gói cuối cùng thu gom tài nguyên, để chạy song song nhiều luồng (`--parallel` / `-T`) không ghi đè hoặc đọc thiếu giữa chừng. Áp dụng khi cấu hình đa plugin sinh tài nguyên/mã nguồn."
+        knowledge: "Khi hai task chạy song song cùng ghi vào một thư mục output dùng chung (shared output), lịch thực thi song song gây ra race condition trên hệ thống tệp (ghi đè, khóa file hoặc task đóng gói đọc đúng lúc task kia đang xóa/tạo lại thư mục)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Hai task/plugin cùng khai báo `@OutputDirectory` trỏ vào `build/generated-resources` (hoặc `target/classes`). Khi bật `--parallel` (Gradle) hoặc `-T 4` (Maven), task A có thể xóa/tạo lại thư mục trong lúc task B đang ghi, hoặc `processResources`/`jar` đọc thiếu file do không có cạnh phụ thuộc tường minh.
+          - **Phản ví dụ cấu hình sai:**
+            ```kotlin
+            // SAI: 2 task ghi chung 1 thu muc va khong noi vao processResources
+            val genOpenApi by tasks.registering(Copy::class) { into(layout.buildDirectory.dir("generated-res")) }
+            val genBuildInfo by tasks.registering(Copy::class) { into(layout.buildDirectory.dir("generated-res")) }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tách mỗi task/plugin một thư mục output độc lập (**Single Owner per Output Directory**) và nối trực tiếp `Provider<Directory>` làm đầu vào của `processResources` để build tool tự suy ra cạnh DAG an toàn khi chạy song song:
+
+          ```kotlin
+          // build.gradle.kts
+          val genOpenApi by tasks.registering(Sync::class) {
+              from("specs/openapi.yaml")
+              into(layout.buildDirectory.dir("generated-resources/openapi"))
+          }
+
+          val genBuildInfo by tasks.registering(Sync::class) {
+              from("config/build-info.properties")
+              into(layout.buildDirectory.dir("generated-resources/build-info"))
+          }
+
+          tasks.processResources {
+              // Noi truc tiep output cua tung task -> tu dong tao dependsOn va tranh race condition
+              from(genOpenApi) { into("static/specs") }
+              from(genBuildInfo) { into("META-INF") }
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: moi plugin ghi vao thu muc con rieng biet trong target/generated-resources/ -->
+          <build>
+            <resources>
+              <resource><directory>src/main/resources</directory></resource>
+              <resource><directory>${project.build.directory}/generated-resources/openapi</directory></resource>
+              <resource><directory>${project.build.directory}/generated-resources/build-info</directory></resource>
+            </resources>
+          </build>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng dưới chế độ chạy song song và build cache:**
+            ```bash
+            ./gradlew clean processResources --parallel --info
+            # Hoac kiem tra validation canh bao chia se thu muc output trong Gradle 8+:
+            ./gradlew validatePlugins
+            ```
+            Mỗi task chỉ ghi vào thư mục riêng của mình, và `processResources` luôn đợi cả `genOpenApi` lẫn `genBuildInfo` hoàn tất mới đóng gói.
+          - **Case biên tự thử:** Chạy `./gradlew build --parallel --rerun-tasks` nhiều lần liên tiếp và so sánh danh sách tệp bên trong `build/resources/main` để xác nhận kết quả 100% tất định không bao giờ thiếu tài nguyên.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đồ thị Module, Kiểm thử tích hợp, Metadata và Tính tái lập"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng quản lý học tập phân chia module core, assessment và reporting, nhưng core bắt đầu phụ thuộc ngược vào reporting khiến việc build từng module độc lập gặp lỗi; nhóm cần phân tích đồ thị module và chu kỳ phụ thuộc."
+        resolve: "Phá vỡ chu kỳ phụ thuộc trong đồ thị module bằng kỹ thuật đảo ngược phụ thuộc (Dependency Inversion): giữ các interface/hợp đồng dữ liệu chung ở `core` (hoặc tách thành module `core-api` nhẹ nhất ở tầng đáy), chuyển phần cài đặt cụ thể mà `core` đang gọi từ `reporting` sang cài đặt interface của `core` rồi tiêm vào lúc chạy, đưa đồ thị về lại cấu trúc có hướng không chu trình (DAG) để mỗi module có thể biên dịch và kiểm thử độc lập. Áp dụng ngay khi thiết kế kiến trúc đa module."
+        knowledge: "Build tool yêu cầu đồ thị phụ thuộc giữa các module phải là DAG (Directed Acyclic Graph) để xác định thứ tự topo biên dịch và đóng gói; phụ thuộc vòng tròn (`core -> reporting -> core`) làm không thể build độc lập từng module và gây bế tắc phân giải."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** `reporting` phụ thuộc `core` để dùng mô hình `Course`/`Learner`, nhưng sau đó `core` lại `implementation(project(":reporting"))` để ghi log/xuất báo cáo tiến độ. Đồ thị phụ thuộc trở thành chu trình `core ↔ reporting` khiến Maven/Gradle báo lỗi `Circular dependency` hoặc không thể build riêng `core`.
+          - **Phản ví dụ cấu hình sai:**
+            ```kotlin
+            // reporting/build.gradle.kts: implementation(project(":core"))
+            // core/build.gradle.kts:      implementation(project(":reporting")) -> CHU TRINH!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tái cấu trúc theo mô hình DAG (`core` ở tầng đáy định nghĩa interface `AssessmentEventSink`, `reporting` và `assessment` phụ thuộc một chiều vào `core`) kèm cấu hình Gradle và chương trình Java minh họa Dependency Inversion:
+
+          ```kotlin
+          // core/build.gradle.kts -> KHONG phu thuoc module noi bo nao khac
+          plugins { `java-library` }
+
+          // reporting/build.gradle.kts -> phu thuoc 1 chieu vao :core
+          plugins { `java-library` }
+          dependencies {
+              implementation(project(":core"))
+          }
+          ```
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class DagDependencyInversionDemo {
+
+              // --- Thuoc module :core (tang day, khong biet gi ve :reporting) ---
+              public interface ProgressReportSink {
+                  void recordCompletion(String learnerId, String courseId);
+              }
+
+              public static class CourseCompletionService {
+                  private final ProgressReportSink sink;
+                  public CourseCompletionService(ProgressReportSink sink) { this.sink = sink; }
+                  public void complete(String learnerId, String courseId) {
+                      sink.recordCompletion(learnerId, courseId);
+                  }
+              }
+
+              // --- Thuoc module :reporting (cai dat interface cua :core) ---
+              public static class AuditReportingSink implements ProgressReportSink {
+                  final List<String> entries = new ArrayList<>();
+                  @Override
+                  public void recordCompletion(String learnerId, String courseId) {
+                      entries.add(learnerId + "->" + courseId);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AuditReportingSink reportingSink = new AuditReportingSink();
+                  CourseCompletionService coreService = new CourseCompletionService(reportingSink);
+                  coreService.complete("L-101", "BUILD-101");
+
+                  if (!reportingSink.entries.equals(List.of("L-101->BUILD-101"))) {
+                      throw new AssertionError("Dependency inversion that bai");
+                  }
+                  System.out.println("PASS: Pha vo chu ky core <-> reporting thanh DAG 1 chieu");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch minh họa và kiểm chứng đồ thị DAG bằng build tool:**
+            ```bash
+            javac DagDependencyInversionDemo.java && java DagDependencyInversionDemo
+            # Kiem chung build doc lap :core khong can :reporting:
+            ./gradlew :core:build
+            # Maven Reactor tu kiem tra chu ky DAG:
+            ./mvnw validate
+            ```
+          - **Case biên tự thử:** Kiểm tra kịch bản cả `assessment` và `reporting` cần chia sẻ chung DTO sự kiện: tách thêm một module `core-events` thuần DTO không phụ thuộc bất kỳ module nào khác để giữ đồ thị phụ thuộc phẳng và sạch.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong đợt nâng cấp công cụ build, bản chạy CI tạo archive có timestamp và thứ tự entry khác nhau dù không đổi mã nguồn; nhóm cần xác định vì sao checksum artifact thay đổi và điều này ảnh hưởng việc xác minh bản phát hành."
+        resolve: "Kích hoạt chế độ đóng gói tái lập (reproducible builds) trong build tool: cố định dấu thời gian các entry trong tệp ZIP/JAR (`project.build.outputTimestamp` trong Maven hoặc `isPreserveFileTimestamps = false` kèm `isReproducibleFileOrder = true` trong Gradle) để bảo đảm thứ tự tệp cố định theo bảng chữ cái, quyền truy cập tệp nhất quán và loại bỏ thông tin biến thiên lúc đóng gói (như giờ build ngẫu nhiên trong metadata), giúp hai lần build từ cùng mã nguồn luôn cho ra đúng một mã SHA-256 giống hệt nhau. Áp dụng cho phát hành cần kiểm chứng checksum và bảo mật chuỗi cung ứng."
+        knowledge: "Định dạng JAR/ZIP mặc định nhúng timestamp thời điểm hiện tại và sắp xếp entry theo thứ tự hệ thống tệp trả về, nên dù nội dung byte các lớp Java giống hệt nhau, mỗi lần build vẫn tạo ra tệp archive có hash SHA-256 khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Mỗi `ZipEntry` trong JAR mang trường `mtime` (timestamp sửa đổi) và quyền file hệ điều hành, đồng thời hệ thống tệp có thể liệt kê file theo thứ tự khác nhau giữa các máy. Khi xây dựng lại từ cùng commit Git sau 5 phút, nội dung `.class` giống hệt nhau nhưng `mtime` khác nhau làm mã SHA-256 của tệp `.jar` đổi hoàn toàn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình Reproducible Builds chuẩn trong `build.gradle.kts` & `pom.xml` kết hợp chương trình Java thuần kiểm chứng hai bản đóng gói JAR từ cùng dữ liệu tạo ra **cùng một mã SHA-256** khi cố định timestamp và thứ tự entry:
+
+          ```kotlin
+          // build.gradle.kts
+          tasks.withType<AbstractArchiveTask>().configureEach {
+              isPreserveFileTimestamps = false
+              isReproducibleFileOrder = true
+              dirPermissions { unix("0755") }
+              filePermissions { unix("0644") }
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml (Maven Reproducible Builds) -->
+          <properties>
+            <project.build.outputTimestamp>2026-11-29T00:00:00Z</project.build.outputTimestamp>
+          </properties>
+          ```
+
+          ```java
+          import java.io.*;
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+          import java.util.*;
+          import java.util.jar.*;
+
+          public class ReproducibleJarChecksumDemo {
+
+              private static final long FIXED_EPOCH_MS = 1_700_000_000_000L;
+
+              public static byte[] buildJar(Map<String, byte[]> files, boolean reproducible, long nowMs)
+                      throws IOException {
+                  ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                  List<String> names = new ArrayList<>(files.keySet());
+                  if (reproducible) {
+                      Collections.sort(names); // Thu tu entry tat dinh
+                  }
+                  try (JarOutputStream jos = new JarOutputStream(baos)) {
+                      for (String name : names) {
+                          JarEntry entry = new JarEntry(name);
+                          entry.setTime(reproducible ? FIXED_EPOCH_MS : nowMs);
+                          jos.putNextEntry(entry);
+                          jos.write(files.get(name));
+                          jos.closeEntry();
+                      }
+                  }
+                  return baos.toByteArray();
+              }
+
+              public static String sha256(byte[] data) throws Exception {
+                  byte[] d = MessageDigest.getInstance("SHA-256").digest(data);
+                  StringBuilder sb = new StringBuilder();
+                  for (byte b : d) sb.append(String.format("%02x", b));
+                  return sb.toString();
+              }
+
+              public static void main(String[] args) throws Exception {
+                  Map<String, byte[]> entries = new LinkedHashMap<>();
+                  entries.put("com/app/B.class", "BYTECODE_B".getBytes(StandardCharsets.UTF_8));
+                  entries.put("com/app/A.class", "BYTECODE_A".getBytes(StandardCharsets.UTF_8));
+
+                  // Phan vi du: timestamp khac nhau -> SHA-256 khac nhau
+                  String hNonRepro1 = sha256(buildJar(entries, false, 1_700_000_001_000L));
+                  String hNonRepro2 = sha256(buildJar(entries, false, 1_700_000_009_000L));
+                  if (hNonRepro1.equals(hNonRepro2)) {
+                      throw new AssertionError("JAR khong co dinh timestamp phai khac SHA-256");
+                  }
+
+                  // Cach dung: reproducible build -> SHA-256 trung khop 100% du thoi diem chay khac nhau
+                  String hRepro1 = sha256(buildJar(entries, true, 1_700_000_001_000L));
+                  String hRepro2 = sha256(buildJar(entries, true, 1_700_000_009_000L));
+                  if (!hRepro1.equals(hRepro2)) {
+                      throw new AssertionError("Reproducible JAR phai co cung SHA-256");
+                  }
+                  System.out.println("PASS: Reproducible JAR SHA-256=" + hRepro1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch, chạy minh họa và kiểm tra trên Maven/Gradle:**
+            ```bash
+            javac ReproducibleJarChecksumDemo.java && java ReproducibleJarChecksumDemo
+            # Voi Maven 3.9+, kiem tra tinh tai lap bang artifact:compare:
+            ./mvnw clean package artifact:compare
+            ```
+          - **Case biên tự thử:** Kiểm tra nội dung `META-INF/MANIFEST.MF` xem có plugin nào tự chèn thuộc tính biến thiên như `Build-Time` hay `Built-By: $USER` không — phải loại bỏ hoặc cố định chúng thì mới đạt bit-for-bit reproducibility.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng có bộ test tích hợp cần dịch vụ database thật, nhưng task kiểm thử thông thường vẫn kích hoạt chúng trên mọi pull request và làm CI chậm đáng kể; nhóm cần phân biệt mục đích của từng nhóm kiểm thử trong vòng đời build."
+        resolve: "Tách biệt rạch ròi bộ test đơn vị nhanh (chạy không cần hạ tầng ngoài) và bộ test tích hợp cần database: trong Maven đặt unit test vào `maven-surefire-plugin` (pha `test`) và integration test (`*IT`) vào `maven-failsafe-plugin` (pha `integration-test`/`verify`), hoặc trong Gradle tạo riêng `Test` source set/suite `integrationTest` tách khỏi tác vụ `test` mặc định (hoặc dùng JUnit `@Tag`); nhờ đó pull request chạy unit test phản hồi trong vài giây, còn integration test chạy ở bước riêng hoặc trước merge/release. Áp dụng cho mọi dự án có test phụ thuộc DB/dịch vụ ngoài."
+        knowledge: "Phân tầng vòng đời kiểm thử giúp tối ưu vòng lặp phản hồi (feedback loop): unit test kiểm tra logic cô lập chạy cực nhanh mọi lúc, còn integration test tốn chi phí khởi tạo hạ tầng được gom vào pha muộn hơn để không làm nghẽn tiến độ lập trình viên."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Đặt cả unit test lẫn integration test (Testcontainers/PostgreSQL) trong cùng thư mục `src/test/java` với hậu tố `*Test.java` khiến `./gradlew test` hoặc `mvn test` khởi động database trên mọi commit cục bộ và mọi bước kiểm tra nhanh.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tách tầng rõ ràng bằng Gradle `jvm-test-suite` (`src/test` cho unit test nhanh vs `src/integrationTest` cho DB integration test) và Maven Surefire (`*Test`) + Failsafe (`*IT`):
+
+          ```kotlin
+          // build.gradle.kts
+          plugins {
+              java
+              `jvm-test-suite`
+          }
+
+          testing {
+              suites {
+                  val test by getting(JvmTestSuite::class) {
+                      useJUnitJupiter()
+                  }
+                  register<JvmTestSuite>("integrationTest") {
+                      useJUnitJupiter()
+                      dependencies {
+                          implementation(project())
+                          implementation("org.testcontainers:postgresql:1.20.4")
+                      }
+                      targets {
+                          all {
+                              testTask.configure {
+                                  shouldRunAfter(test)
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          tasks.named("check") {
+              dependsOn(testing.suites.named("integrationTest"))
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: Surefire chay Unit Test (*Test), Failsafe chay Integration Test (*IT) -->
+          <plugins>
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-surefire-plugin</artifactId>
+              <version>3.5.0</version>
+            </plugin>
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-failsafe-plugin</artifactId>
+              <version>3.5.0</version>
+              <executions>
+                <execution>
+                  <goals>
+                    <goal>integration-test</goal>
+                    <goal>verify</goal>
+                  </goals>
+                </execution>
+              </executions>
+            </plugin>
+          </plugins>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tách pha vòng đời:**
+            ```bash
+            # Vong lap nhanh khi code / PR check (chi chay Unit Test):
+            ./gradlew test
+            ./mvnw test
+            # Vong lap day du truoc merge / release (chay ca Unit + Integration Test):
+            ./gradlew check
+            ./mvnw verify
+            ```
+          - **Case biên tự thử:** Đảm bảo trong `maven-failsafe-plugin` luôn có cả 2 goal `integration-test` VÀ `verify` — nếu thiếu `verify`, một integration test bị fail ở pha `integration-test` sẽ không làm build Maven dừng lại với lỗi!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Dự án Java phát hành thư viện nội bộ nhưng tập tin metadata artifact không khai báo dependency cần thiết, khiến người dùng thư viện phải bổ sung thủ công; nhóm cần đánh giá mối quan hệ giữa artifact, metadata phát hành và dependency của consumer."
+        resolve: "Sử dụng cơ chế publish chuẩn của build tool (`maven-publish` trong Gradle hoặc `maven-deploy-plugin` trong Maven) thay cho tự tải lên JAR thủ công để tự động sinh và xuất bản đầy đủ tệp metadata (`pom.xml` / `.module` Gradle Metadata) kèm theo tệp JAR; kiểm tra lại khai báo scope (`api` vs `implementation` trong Gradle `java-library`, hoặc `compile` vs `optional` trong Maven) để mọi dependency mà consumer cần lúc chạy (hoặc xuất hiện trong chữ ký public API) đều hiện diện chính xác trong metadata phát hành. Áp dụng cho mọi thư viện nội bộ dùng chung."
+        knowledge: "Consumer không chỉ tải tệp JAR mà đọc tệp metadata (`pom.xml` / `.module`) để phân giải chuỗi transitive dependencies. Thiếu metadata hoặc đặt sai phạm vi hiển thị khiến ứng dụng tiêu thụ bị thiếu thư viện lúc biên dịch hoặc chạy thực tế."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Đội thư viện upload trực tiếp tệp `common-sdk-1.2.0.jar` lên Nexus bằng giao diện web / `curl` với option tự sinh POM rỗng, hoặc đánh dấu nhầm dependency là `<optional>true</optional>` / `compileOnly`. Kết quả là tệp `.pom` trên repository không chứa danh sách transitive dependencies khiến consumer báo `NoClassDefFoundError` trừ khi khai báo thủ công từng thư viện con.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình thư viện chuẩn bằng `java-library` + `maven-publish` (tách chính xác `api` → compile+runtime scope trong POM vs `implementation` → runtime scope trong POM) để tự động xuất bản đầy đủ JAR + `.pom` + `.module`:
+
+          ```kotlin
+          // build.gradle.kts (thu vien noi bo common-sdk)
+          plugins {
+              `java-library`
+              `maven-publish`
+          }
+
+          group = "com.example.sdk"
+          version = "1.2.0"
+
+          dependencies {
+              // Xuat hien trong chu ky public API -> 'api' (POM scope = compile)
+              api("com.fasterxml.jackson.core:jackson-annotations:2.18.2")
+              // Chi dung noi bo -> 'implementation' (POM scope = runtime, van co trong metadata!)
+              implementation("com.fasterxml.jackson.core:jackson-databind:2.18.2")
+          }
+
+          publishing {
+              publications {
+                  create<MavenPublication>("mavenJava") {
+                      from(components["java"])
+                  }
+              }
+              repositories {
+                  maven {
+                      name = "InternalReleases"
+                      url = uri("https://nexus.internal.example/repository/maven-releases/")
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng nội dung metadata `.pom` và `.module` trước khi publish lên server:**
+            ```bash
+            ./gradlew publishToMavenLocal
+            # Kiem tra file POM sinh ra trong ~/.m2/repository/com/example/sdk/common-sdk/1.2.0/common-sdk-1.2.0.pom
+            ```
+            Xác nhận `jackson-annotations` mang `<scope>compile</scope>` và `jackson-databind` mang `<scope>runtime</scope>` (không bị thiếu hoặc mất metadata).
+          - **Case biên tự thử:** Tạo một dự án consumer chỉ khai báo `implementation("com.example.sdk:common-sdk:1.2.0")` từ `mavenLocal()` và chạy `./gradlew dependencies --configuration runtimeClasspath` để kiểm chứng consumer tự động kéo đủ cây dependency bắc cầu mà không phải khai báo thủ công.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm dùng phiên bản snapshot của thư viện chung nên cùng một mã commit ứng dụng được đóng gói với nội dung thư viện khác nhau theo ngày; nhóm cần phân tích yêu cầu cố định phiên bản và khả năng tái hiện release."
+        resolve: "Cấm dùng phiên bản `-SNAPSHOT` cho các nhánh ổn định và bản phát hành (release): trong quy trình phát hành, bắt buộc thư viện chung xuất bản các phiên bản bất biến có gắn tag/số phiên bản cố định (như `1.4.2`, có thể thêm bản preview/RC đánh số bất biến nếu đang thử nghiệm) và cấu hình plugin kiểm tra/từ chối build release nếu còn bất kỳ dependency `-SNAPSHOT` nào (như `maven-enforcer-plugin` rule `requireReleaseDeps`). Chỉ dùng `-SNAPSHOT` tạm thời cho phát triển cục bộ hoặc nhánh tích hợp liên tục không yêu cầu tái hiện lịch sử."
+        knowledge: "Phiên bản `SNAPSHOT` mang tính biến động theo thời gian (cùng một tọa độ `G:A:1.0-SNAPSHOT` trỏ tới tệp JAR khác nhau qua từng ngày upload); sử dụng nó làm mất khả năng truy ngược và tái dựng chính xác bản phát hành từ mã commit cũ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** `com.example:shared-core:2.0.0-SNAPSHOT` là tham chiếu động trỏ tới bản build mới nhất theo timestamp trên kho Nexus (`2.0.0-20261128.080000-12` hôm qua, `2.0.0-20261129.090000-13` hôm nay). Cùng một commit ứng dụng, hôm qua build ra hành vi A, hôm nay build lại ra hành vi B.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Khóa cổng phát hành cấm tuyệt đối `-SNAPSHOT` bằng `maven-enforcer-plugin` (`requireReleaseDeps`) trong Maven và kiểm tra tự động trong Gradle trước tác vụ đóng gói/publish:
+
+          ```xml
+          <!-- pom.xml: tu choi moi dependency -SNAPSHOT khi build/release -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-enforcer-plugin</artifactId>
+            <version>3.5.0</version>
+            <executions>
+              <execution>
+                <id>enforce-no-snapshots</id>
+                <phase>validate</phase>
+                <goals>
+                  <goal>enforce</goal>
+                </goals>
+                <configuration>
+                  <rules>
+                    <requireReleaseDeps>
+                      <message>Khong duoc phep dung dependency -SNAPSHOT trong ban release!</message>
+                      <failWhenParentIsSnapshot>true</failWhenParentIsSnapshot>
+                    </requireReleaseDeps>
+                  </rules>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ```kotlin
+          // build.gradle.kts: chan -SNAPSHOT khi chay tren nhanh release hoac co -Prelease=true
+          val isRelease = providers.gradleProperty("release").map { it.toBoolean() }.getOrElse(false)
+          if (isRelease) {
+              configurations.configureEach {
+                  resolutionStrategy.eachDependency {
+                      if (requested.version?.endsWith("-SNAPSHOT") == true) {
+                          throw GradleException("Cam -SNAPSHOT trong ban release: ${requested.group}:${requested.name}:${requested.version}")
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng cổng chặn `-SNAPSHOT`:**
+            ```bash
+            ./mvnw validate
+            # Hoac voi Gradle:
+            ./gradlew check -Prelease=true
+            ```
+            Nếu còn bất kỳ dependency trực tiếp hoặc bắc cầu nào kết thúc bằng `-SNAPSHOT`, build lập tức dừng ngay ở pha `validate`/configuration.
+          - **Case biên tự thử:** Đổi một thư viện phụ thuộc cấp 2 (transitive dependency) thành `-SNAPSHOT` để xác nhận `requireReleaseDeps` của Enforcer và `eachDependency` của Gradle phát hiện được cả transitive snapshot chứ không chỉ dependency cấp 1.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Quản trị Plugin, Truy vết Artifact, Repository và Classpath trong CI"
+    cases:
+      - index: 0
+        situation: "Trong kho mã nhiều module, mỗi nhóm sử dụng phiên bản khác nhau của plugin kiểm thử Java nên cùng một test được thực thi và báo cáo khác nhau; đội nền tảng cần xác định cách cấu hình plugin được kế thừa giữa các module."
+        resolve: "Tập trung hóa và khóa phiên bản cùng cấu hình chuẩn của tất cả plugin (compiler, surefire/failsafe, checkstyle, jacoco) tại tầng gốc của dự án đa module (`<pluginManagement>` trong parent POM của Maven hoặc convention plugins trong `buildSrc`/`build-logic` của Gradle); các module con chỉ kế thừa cấu hình thống nhất thay vì tự khai báo phiên bản plugin cục bộ, đồng thời bật kiểm tra tuân thủ để phát hiện module ghi đè trái quy chuẩn. Áp dụng cho mọi kho mã nhiều nhóm cùng phát triển."
+        knowledge: "Nếu thiếu quản trị tập trung ở parent/convention plugin, mỗi module sẽ chạy một phiên bản plugin kiểm thử khác nhau với hành vi mặc định và định dạng báo cáo lệch nhau, khiến kết quả chất lượng toàn hệ thống không đồng nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Thiếu `<pluginManagement>` hoặc convention plugin khiến module A dùng `maven-surefire-plugin:2.22.2` (hành vi JUnit Platform cũ), còn module B dùng `3.5.0`, hoặc mỗi module khai báo ngưỡng/định dạng báo cáo khác nhau.
+          - **Phản ví dụ cấu hình sai:**
+            ```xml
+            <!-- SAI: module con tu ghi de phien ban plugin rieng le -->
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-surefire-plugin</artifactId>
+              <version>2.22.2</version>
+            </plugin>
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chuẩn hóa tập trung tại Parent POM (`<pluginManagement>`) trong Maven hoặc Convention Plugin (`build-logic`) + Version Catalog (`gradle/libs.versions.toml`) trong Gradle:
+
+          ```xml
+          <!-- Root parent pom.xml -->
+          <build>
+            <pluginManagement>
+              <plugins>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-surefire-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <configuration>
+                    <useSystemClassLoader>false</useSystemClassLoader>
+                    <reportsDirectory>${project.build.directory}/surefire-reports</reportsDirectory>
+                  </configuration>
+                </plugin>
+                <plugin>
+                  <groupId>org.jacoco</groupId>
+                  <artifactId>jacoco-maven-plugin</artifactId>
+                  <version>0.8.12</version>
+                </plugin>
+              </plugins>
+            </pluginManagement>
+          </build>
+          ```
+
+          ```kotlin
+          // build-logic/src/main/kotlin/java-conventions.gradle.kts (Gradle Convention Plugin)
+          plugins {
+              java
+              jacoco
+          }
+
+          tasks.test {
+              useJUnitPlatform()
+              reports.junitXml.required.set(true)
+              finalizedBy(tasks.jacocoTestReport)
+          }
+          ```
+
+          ```kotlin
+          // module-a/build.gradle.kts va module-b/build.gradle.kts chi can apply 1 dong:
+          plugins {
+              id("java-conventions")
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng hiệu lực kế thừa plugin trên tất cả module:**
+            ```bash
+            ./mvnw help:effective-pom -pl module-a,module-b | findstr "maven-surefire-plugin" -A 3
+            # Hoac trong Gradle:
+            ./gradlew :module-a:buildEnvironment :module-b:buildEnvironment
+            ```
+          - **Case biên tự thử:** Thêm một `<version>` khác vào `module-b/pom.xml` rồi chạy `mvn help:effective-pom` hoặc cấu hình rule kiểm duyệt PR cấm khai báo `<version>` plugin ở module con để phát hiện trôi cấu hình (configuration drift).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bản build Java sử dụng biến môi trường của người lập trình viên để xác định cấu hình tính năng, nhưng CI không ghi nhận các biến này trong artifact; nhóm cần đánh giá mức độ phụ thuộc môi trường và khả năng truy vết bản phát hành."
+        resolve: "Chuyển các thông số cấu hình ảnh hưởng tới hành vi đóng gói từ biến môi trường cục bộ thành thuộc tính build tường minh được quản lý trong mã nguồn hoặc cấu hình phát hành có phiên bản, đồng thời không dựa vào biến môi trường máy cá nhân để làm thay đổi artifact được build; nếu có cờ tính năng lúc runtime, đọc cấu hình tại thời điểm khởi chạy dịch vụ thay vì nướng cứng lúc build, và nhúng metadata truy vết (Git commit SHA, build ID, tham số build đã dùng) vào `MANIFEST.MF` hoặc SBOM/build info đi kèm artifact. Áp dụng cho mọi bản build phát hành có kiểm toán."
+        knowledge: "Biến môi trường cục bộ không được lưu vết làm gãy chuỗi provenance (nguồn gốc sản phẩm): từ mã Git và artifact cũ không thể biết bản build trước đã chạy với giá trị biến nào."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Script build đọc `System.getenv("ENABLE_NEW_PRICING")` lúc đóng gói để đưa hoặc loại bỏ cấu hình/tài nguyên, nhưng không ghi lại giá trị biến đó vào artifact hay metadata phát hành. Khi có sự cố ngoài production, không ai biết chính xác bản JAR đang chạy được build từ trạng thái biến môi trường nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tách feature flag ra đọc lúc runtime, đồng thời nhúng metadata truy vết chuẩn (`Implementation-Version`, `X-Git-Commit`, `X-Build-Id`) vào `META-INF/MANIFEST.MF` lúc build kèm chương trình Java kiểm tra provenance của artifact:
+
+          ```kotlin
+          // build.gradle.kts
+          val gitSha = providers.exec {
+              commandLine("git", "rev-parse", "--short=12", "HEAD")
+          }.standardOutput.asText.map { it.trim() }.orElse("unknown")
+
+          tasks.jar {
+              manifest {
+                  attributes(
+                      "Implementation-Title" to project.name,
+                      "Implementation-Version" to project.version.toString(),
+                      "X-Git-Commit" to gitSha.get(),
+                      "X-CI-Run-Id" to (System.getenv("GITHUB_RUN_ID") ?: "local")
+                  )
+              }
+          }
+          ```
+
+          ```java
+          import java.io.ByteArrayInputStream;
+          import java.io.IOException;
+          import java.nio.charset.StandardCharsets;
+          import java.util.jar.Attributes;
+          import java.util.jar.Manifest;
+
+          public class ArtifactProvenanceVerifyDemo {
+
+              public static void assertProvenanceComplete(Manifest manifest) {
+                  Attributes attrs = manifest.getMainAttributes();
+                  String version = attrs.getValue("Implementation-Version");
+                  String commit = attrs.getValue("X-Git-Commit");
+                  String runId = attrs.getValue("X-CI-Run-Id");
+                  if (version == null || commit == null || commit.equals("unknown") || runId == null) {
+                      throw new IllegalStateException(
+                              "Thieu metadata truy vet artifact: version=" + version
+                                      + ", commit=" + commit + ", runId=" + runId);
+                  }
+              }
+
+              public static void main(String[] args) throws IOException {
+                  String validManifestText =
+                          "Manifest-Version: 1.0\n"
+                          + "Implementation-Title: billing-service\n"
+                          + "Implementation-Version: 2.3.1\n"
+                          + "X-Git-Commit: a1b2c3d4e5f6\n"
+                          + "X-CI-Run-Id: 984210\n\n";
+                  Manifest m = new Manifest(
+                          new ByteArrayInputStream(validManifestText.getBytes(StandardCharsets.UTF_8)));
+                  assertProvenanceComplete(m);
+                  System.out.println("PASS: Artifact provenance day du -> commit="
+                          + m.getMainAttributes().getValue("X-Git-Commit"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Biên dịch, chạy minh họa và kiểm tra manifest thực tế:**
+            ```bash
+            javac ArtifactProvenanceVerifyDemo.java && java ArtifactProvenanceVerifyDemo
+            # Doc truc tiep MANIFEST.MF trong JAR vua build:
+            unzip -p build/libs/billing-service-2.3.1.jar META-INF/MANIFEST.MF
+            ```
+          - **Case biên tự thử:** Đưa thêm mục `Build-Jdk-Spec` hoặc xuất tệp SBOM CycloneDX (`./gradlew cyclonedxBom`) đính kèm cùng JAR khi upload lên repository để có chuỗi truy vết đầy đủ từ commit tới từng dependency.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội bảo mật phát hiện artifact đưa lên repository nội bộ không trùng checksum với artifact đã được kiểm thử trước đó, dù cả hai có cùng số phiên bản; nhóm cần kiểm tra những bước đóng gói và phát hành có thể làm thay đổi sản phẩm."
+        resolve: "Thiết lập mô hình 'build một lần, kiểm thử và thăng cấp chính artifact đó' (build once, promote through environments): không chạy lại `package`/đóng gói hay ký số mới làm biến đổi byte sau bước kiểm thử mà chính bản archive đã vượt qua toàn bộ test được lưu checksum SHA-256, ký xác thực (nếu cần) ngay lúc tạo hoặc thăng cấp trực tiếp từ kho staging lên kho release mà không sửa lại nội dung bên trong; rà soát các plugin như `shade`, `repackage` hay bước ký/đóng dấu chạy lại ở pha `deploy` vốn âm thầm tạo JAR mới khác checksum. Áp dụng cho chuỗi cung ứng phần mềm an toàn."
+        knowledge: "Đóng gói lại hoặc chỉnh sửa manifest/timestamp ở bước deploy sau khi đã test sẽ tạo ra một tệp nhị phân khác hoàn toàn về checksum so với tệp đã được kiểm thử, làm vô hiệu hóa bằng chứng kiểm thử và kiểm toán bảo mật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Pipeline chia 2 job tách rời: Job 1 chạy `mvn verify` (tạo JAR A và test trên JAR A), Job 2 ở bước deploy lại chạy `mvn deploy -DskipTests`! Lệnh `mvn deploy` chạy lại từ pha `compile` → `package` (`jar`/`shade`/`repackage`), sinh ra JAR B có timestamp/entry mới hoặc bị sửa bởi bước ký lại ở deploy nên `SHA-256(JAR B) != SHA-256(JAR A)`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Pipeline CI chuẩn **Build Once → Record SHA-256 → Test & Verify Same Artifact → Deploy Without Repackaging** (dùng Maven `deploy:deploy-file` hoặc lưu artifact workflow giữa các job kèm đối chiếu SHA-256 bắt buộc):
+
+          ```yaml
+          # .github/workflows/build-and-promote.yml
+          jobs:
+            build-and-test:
+              runs-on: ubuntu-24.04
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '17' }
+                - name: Build once and verify
+                  run: |
+                    ./mvnw clean verify
+                    sha256sum target/app-1.0.0.jar > target/app-1.0.0.jar.sha256
+                - uses: actions/upload-artifact@v4
+                  with:
+                    name: tested-release-bundle
+                    path: |
+                      target/app-1.0.0.jar
+                      target/app-1.0.0.jar.sha256
+                      pom.xml
+
+            publish-verified-artifact:
+              needs: build-and-test
+              runs-on: ubuntu-24.04
+              steps:
+                - uses: actions/download-artifact@v4
+                  with: { name: tested-release-bundle }
+                - name: Verify checksum and deploy exact tested JAR (no rebuild/repackage)
+                  run: |
+                    sha256sum -c app-1.0.0.jar.sha256
+                    mvn deploy:deploy-file \
+                      -Durl=https://nexus.internal.example/repository/maven-releases/ \
+                      -DrepositoryId=nexus-releases \
+                      -Dfile=app-1.0.0.jar \
+                      -DpomFile=pom.xml
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng sau khi publish lên Nexus/Artifactory:**
+            ```bash
+            curl -sSfL https://nexus.internal.example/repository/maven-releases/com/example/app/1.0.0/app-1.0.0.jar -o downloaded.jar
+            sha256sum downloaded.jar
+            # So sanh phai trung khop tuyet doi tung ky tu voi target/app-1.0.0.jar.sha256
+            ```
+          - **Case biên tự thử:** Kiểm tra xem có plugin ký số (`jarsigner` / GPG) hoặc `spring-boot:repackage` gắn vào sau pha test hay không — mọi thao tác biến đổi nội dung JAR phải hoàn tất **trước** khi lấy checksum và chạy bài kiểm thử cuối cùng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một service Java yêu cầu tải nhiều dependency từ mạng mỗi lần build trên runner dùng container mới, khiến thời gian pipeline kéo dài và đôi lúc lỗi timeout; nhóm cần phân tích vai trò cache, repository và khả năng chạy build khi mất mạng."
+        resolve: "Giữ bộ đệm dependency của build tool (như `~/.m2/repository` hoặc `~/.gradle/caches`) giữa các lần chạy container CI bằng cơ chế CI cache có khóa theo hash của tệp định nghĩa dependency (`pom.xml`, `build.gradle*`, `gradle.lockfile`), đồng thời định tuyến tải về qua proxy repository nội bộ nằm cùng vùng mạng với runner CI để giảm tối đa độ trễ mạng; kiểm chứng quy trình bằng cách thử chạy cờ ngoại tuyến (`-o` / `--offline`) sau bước làm ấm dependency để bảo đảm không có truy cập mạng ẩn nào phát sinh trong lúc biên dịch/test. Áp dụng cho CI chạy trên ephemeral container."
+        knowledge: "Container CI mới mặc định bắt đầu với thư mục cache rỗng, nên mỗi lần build phải tải lại hàng trăm MB dependency từ đầu; kết hợp CI cache theo checksum cấu hình + proxy repository cục bộ giúp loại bỏ nghẽn mạng và lỗi timeout."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Runner CI dạng container ephemeral khởi tạo với `~/.m2/repository` hoặc `~/.gradle/caches` hoàn toàn trống. Mỗi PR lại tải lại toàn bộ JAR/plugin từ Internet công cộng → mất nhiều phút và dễ lỗi `Read timed out` khi mạng hoặc Maven Central chập chờn.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình CI Workflow chuẩn với bộ nhớ đệm gắn khóa hash theo `pom.xml`/`gradle.lockfile`, trỏ mirror về proxy cùng vùng mạng, và bước kiểm chứng chạy **hoàn toàn offline** (`--offline` / `-o`):
+
+          ```yaml
+          # .github/workflows/ci-cached-offline.yml
+          jobs:
+            build:
+              runs-on: ubuntu-24.04
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: '17'
+                    cache: gradle
+
+                # Hoac cache tuong minh theo hash tep khoa dependency:
+                - name: Restore Gradle dependency cache
+                  uses: actions/cache@v4
+                  with:
+                    path: |
+                      ~/.gradle/caches
+                      ~/.gradle/wrapper
+                    key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle/wrapper/gradle-wrapper.properties', '**/gradle.lockfile') }}
+                    restore-keys: |
+                      gradle-${{ runner.os }}-
+
+                - name: Warm dependencies (when cache miss) and verify offline build
+                  run: |
+                    ./gradlew dependencies --no-daemon
+                    ./gradlew check --offline --no-daemon
+          ```
+
+          ```bash
+          # Tuong duong cho Maven tren container CI:
+          ./mvnw -s .mvn/settings.xml dependency:go-offline
+          ./mvnw -s .mvn/settings.xml -o verify
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng build thực sự không phụ thuộc mạng trong lúc compile/test:**
+            ```bash
+            ./gradlew check --offline
+            # Hoac voi Maven:
+            ./mvnw -o test
+            ```
+            Nếu build thành công hoàn toàn với cờ `--offline`/`-o`, chứng tỏ cache đã chứa 100% plugin, toolchain và transitive dependency cần thiết.
+          - **Case biên tự thử:** Thử chạy `./mvnw dependency:go-offline -o` trên một dự án mới thêm plugin chưa được cache để kiểm tra các plugin ẩn (như `surefire` provider JAR được tải động lúc chạy test) đã được tải đủ trước khi cắt mạng hay chưa.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau khi xóa một dependency trực tiếp khỏi cấu hình, ứng dụng vẫn build thành công do cùng thư viện được kéo vào gián tiếp, nhưng bản nâng cấp sau lại lỗi; nhóm cần xác định sự khác nhau giữa dependency khai báo và dependency ngẫu nhiên có trên classpath."
+        resolve: "Áp dụng nguyên tắc khai báo tường minh mọi dependency trực tiếp mà mã nguồn sử dụng (`import` trực tiếp trong code): dùng plugin phân tích sử dụng dependency (như `maven-dependency-plugin:analyze` kiểm tra `Used undeclared dependencies` hoặc `dependency-analysis-gradle-plugin`) gắn vào CI để báo lỗi ngay khi mã nguồn dùng một lớp từ thư viện chưa được khai báo trực tiếp; trong Gradle dùng `java-library` để phân biệt chặt `implementation` (ẩn khỏi compile classpath của consumer) với `api`. Áp dụng cho mọi dự án có nhiều tầng thư viện bắc cầu."
+        knowledge: "Phụ thuộc vào transitive dependency vô tình rò rỉ trên classpath (undeclared used dependency) tạo rủi ro mong manh: chỉ cần thư viện trung gian nâng cấp, tách gói hoặc chuyển sang `implementation`, ứng dụng của bạn sẽ gãy biên dịch hoặc lỗi `ClassNotFoundException` dù không sửa dòng code nào."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Mã nguồn `import org.apache.commons.lang3.StringUtils;` nhưng trong `pom.xml`/`build.gradle.kts` không khai báo `commons-lang3`, mà vô tình ăn ké qua thư viện B (transitive dependency). Khi thư viện B nâng cấp và bỏ `commons-lang3` (hoặc chuyển sang `implementation`), code của bạn gãy ngay dù không thay đổi dòng nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bật cổng kiểm tra `Used undeclared dependencies` tự động làm gãy build trong Maven (`maven-dependency-plugin`) và Gradle (`dependency-analysis-gradle-plugin` + `java-library`):
+
+          ```xml
+          <!-- pom.xml: chan moi dependency su dung truc tiep trong code nhung chua khai bao -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-dependency-plugin</artifactId>
+            <version>3.8.1</version>
+            <executions>
+              <execution>
+                <id>analyze-dependencies</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>analyze-only</goal>
+                </goals>
+                <configuration>
+                  <failOnWarning>true</failOnWarning>
+                  <ignoreNonCompile>true</ignoreNonCompile>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ```kotlin
+          // build.gradle.kts (module dung plugin com.autonomousapps.dependency-analysis)
+          plugins {
+              `java-library`
+              id("com.autonomousapps.dependency-analysis") version "2.4.2"
+          }
+
+          // O cap root build.gradle.kts:
+          // dependencyAnalysis {
+          //     issues {
+          //         all {
+          //             onUsedTransitiveDependencies { severity("fail") }
+          //             onUnusedDependencies { severity("warn") }
+          //         }
+          //     }
+          // }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng phát hiện dependency rò rỉ trên classpath:**
+            ```bash
+            ./mvnw clean verify
+            # Se bao loi: [WARNING] Used undeclared dependencies found: org.apache.commons:commons-lang3:jar:...
+            # Hoac voi Gradle:
+            ./gradlew buildHealth
+            ```
+          - **Case biên tự thử:** Trong dự án Gradle đa module, chuyển một phụ thuộc từ `api(...)` sang `implementation(...)` tại module thư viện chung và chạy `./gradlew compileJava` ở các module consumer để lập tức phát hiện những nơi đang dùng ké transitive dependency chưa khai báo.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tính di động, Biến thể Build, Cổng kiểm soát và Truy vết tái lập CI"
+    cases:
+      - index: 0
+        situation: "Dự án phát triển ứng dụng desktop có bước tạo gói cài đặt dựa trên output JAR, nhưng task packaging chạy trước khi copy tài nguyên mới trong một số pipeline; nhóm cần phân tích tính đầy đủ của quan hệ phụ thuộc giữa các task."
+        resolve: "Khai báo tường minh mối quan hệ phụ thuộc đầu vào - đầu ra giữa task sao chép tài nguyên và task đóng gói cài đặt (trong Gradle gắn đầu ra của task `copyResources` trực tiếp làm đầu vào của task tạo gói cài đặt để tự suy ra phụ thuộc `dependsOn`, hoặc trong Maven gắn plugin theo đúng thứ tự trước-sau trong các pha vòng đời `prepare-package` -> `package`), tuyệt đối không dựa vào thứ tự ngẫu nhiên hay việc chạy tuần tự hai lệnh rời ở bên ngoài. Áp dụng cho mọi quy trình build nhiều bước tùy biến."
+        knowledge: "Nếu hai task không có cạnh phụ thuộc (dependency edge) hoặc không nối kết qua output-to-input trong DAG của build tool, trình thực thi song song hoặc thứ tự mặc định có thể chạy bước đóng gói trước khi tài nguyên kịp sao chép xong."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Task `packageInstaller` đọc tĩnh từ một thư mục đường dẫn thô (`from("build/installer-staging")`) mà không nối `Provider` đầu ra của `copyInstallerResources`, nên trong DAG không có cạnh phụ thuộc giữa hai task. Khi chạy trực tiếp `./gradlew packageInstaller`, `copyInstallerResources` không tự chạy (hoặc chạy sai thứ tự dưới `--parallel`).
+          - **Phản ví dụ cấu hình sai:**
+            ```kotlin
+            // SAI: doc thu muc tho khong noi qua task output -> thieu canh DAG
+            tasks.register<Zip>("packageInstaller") {
+                from(layout.buildDirectory.dir("installer-staging"))
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Nối trực tiếp output của `copyInstallerResources` và `tasks.jar` làm đầu vào của `packageInstaller` (Gradle tự suy luận `dependsOn`), kèm cấu hình thứ tự pha `prepare-package` → `package` cho Maven:
+
+          ```kotlin
+          // build.gradle.kts
+          val copyInstallerResources by tasks.registering(Sync::class) {
+              from("packaging/icons", "packaging/license")
+              into(layout.buildDirectory.dir("installer-staging/assets"))
+          }
+
+          val packageInstaller by tasks.registering(Zip::class) {
+              archiveBaseName.set("desktop-client-installer")
+              from(tasks.jar) { into("lib") }
+              from(copyInstallerResources) { into("assets") }
+              destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: gan sao chep tai nguyen vao prepare-package truoc pha package -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-resources-plugin</artifactId>
+            <version>3.3.1</version>
+            <executions>
+              <execution>
+                <id>copy-installer-assets</id>
+                <phase>prepare-package</phase>
+                <goals><goal>copy-resources</goal></goals>
+                <configuration>
+                  <outputDirectory>${project.build.directory}/installer-staging/assets</outputDirectory>
+                  <resources>
+                    <resource><directory>packaging/icons</directory></resource>
+                  </resources>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng đồ thị DAG khi gọi trực tiếp task cuối:**
+            ```bash
+            ./gradlew clean packageInstaller --dry-run
+            # Output phai liet ke day du thu tu: :compileJava -> :jar -> :copyInstallerResources -> :packageInstaller
+            ```
+          - **Case biên tự thử:** Sửa một biểu tượng trong `packaging/icons/` rồi chạy ngay `./gradlew packageInstaller` (không chạy `clean`) để xác nhận Gradle tự nhận biết thay đổi input, chạy lại `copyInstallerResources` và cập nhật gói `.zip` mới nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống Java chuyển từ máy build vật lý sang CI container, nhưng script build vẫn tham chiếu đường dẫn tuyệt đối của máy cũ và lỗi ở nhiều bước; nhóm cần đánh giá tính di động của cấu hình build và quản lý đường dẫn tài nguyên."
+        resolve: "Loại bỏ toàn bộ đường dẫn tuyệt đối đặc thù máy cục bộ (như `C:\\Users\\...` hay `/opt/local/...`) khỏi kịch bản build: chuyển sang tham chiếu đường dẫn tương đối tính từ thư mục gốc dự án (`${project.basedir}` / `layout.projectDirectory` / `layout.buildDirectory`), đóng gói sẵn phiên bản build tool qua Wrapper (`mvnw`/`gradlew`) và lấy các công cụ ngoại lai qua dependency/toolchain chuẩn thay vì giả định cài sẵn ở đường dẫn cố định trên OS. Áp dụng để bảo đảm build chạy giống nhau trên mọi máy dev và CI container."
+        knowledge: "Cấu hình build có tính di động (portable build) phải tự chứa và chỉ phụ thuộc vào gốc kho mã nguồn cùng các hợp đồng môi trường khai báo tường minh; đường dẫn tuyệt đối buộc pipeline dính chặt vào cấu trúc thư mục của một máy duy nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Script build trỏ cứng tới đường dẫn đặc thù máy cũ (`C:/tools/checkstyle/rules.xml`, `/home/ci-legacy/jdk17`, `/opt/certs/internal.jks`) và gọi trực tiếp `mvn`/`gradle` cài sẵn trên OS thay vì Wrapper. Khi chạy trong Docker container Linux sạch (`/workspace`), mọi bước này đều báo `FileNotFoundException`.
+          - **Phản ví dụ cấu hình sai:**
+            ```kotlin
+            // SAI: duong dan tuyet doi phu thuoc may vat ly cu
+            checkstyle {
+                configFile = file("C:/Users/lead-dev/configs/checkstyle.xml")
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chuyển toàn bộ tham chiếu tệp về đường dẫn tương đối neo theo `layout.projectDirectory` / `${project.basedir}`, đóng gói rule nội bộ hoặc artifact chia sẻ, và chuẩn hóa Build Wrapper + Container CI:
+
+          ```kotlin
+          // build.gradle.kts (portable 100% tren Windows, macOS va Linux CI container)
+          plugins {
+              java
+              checkstyle
+          }
+
+          java {
+              toolchain {
+                  languageVersion.set(JavaLanguageVersion.of(17))
+              }
+          }
+
+          checkstyle {
+              toolVersion = "10.20.1"
+              configFile = layout.projectDirectory.file("config/checkstyle/checkstyle.xml").asFile
+          }
+
+          tasks.register<Copy>("bundleConfig") {
+              from(layout.projectDirectory.dir("config/defaults"))
+              into(layout.buildDirectory.dir("packaged-config"))
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: neo duong dan qua ${project.basedir} va ${project.build.directory} -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-checkstyle-plugin</artifactId>
+            <version>3.6.0</version>
+            <configuration>
+              <configLocation>${project.basedir}/config/checkstyle/checkstyle.xml</configLocation>
+            </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tính di động bằng cách clone vào thư mục mới hoàn toàn hoặc chạy trong container:**
+            ```bash
+            # Khoi tao wrapper chuan de commit vao Git:
+            ./gradlew wrapper --gradle-version 8.11.1
+            # Chay thu kiem chung khong phu thuoc duong dan may cu:
+            ./gradlew check --no-daemon
+            ```
+          - **Case biên tự thử:** Kiểm tra `gradle.properties` và `.mvn/maven.config` để chắc chắn không có thuộc tính `org.gradle.java.home=C:\\Program Files\\...` bị commit nhầm vào Git — luôn bỏ đường dẫn máy cục bộ khỏi repo và dùng Toolchain auto-detection hoặc biến chuẩn CI.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội backend muốn chạy nhanh kiểm thử chỉ cho module bị sửa, nhưng một thay đổi trong module API chung có thể ảnh hưởng tất cả module tiêu thụ; nhóm cần đánh giá phạm vi rebuild và kiểm thử dựa trên các quan hệ phụ thuộc."
+        resolve: "Sử dụng cơ chế lọc phạm vi theo đồ thị phụ thuộc xuôi chiều thay vì chỉ chạy riêng module bị sửa: xác định tập các module thay đổi từ `git diff`, sau đó yêu cầu build tool xây dựng và kiểm thử đồng thời cả những module tiêu thụ chúng (ví dụ trong Maven dùng `-pl <changed-module> -amd` — also-make-dependents, hoặc trong Gradle tận dụng remote build cache kết hợp affected-module graph để các module không bị ảnh hưởng API lấy kết quả từ cache); vẫn giữ chạy toàn bộ ở nhánh chính trước phát hành nếu có thay đổi cấu hình gốc. Áp dụng để vừa tăng tốc PR vừa không bỏ sót lỗi phá vỡ hợp đồng module."
+        knowledge: "Khi một module API dùng chung thay đổi (đặc biệt thay đổi chữ ký phương thức hoặc hành vi), module đó có thể biên dịch thành công nhưng làm hỏng module tiêu thụ ở hạ nguồn; chỉ chạy test trên module bị sửa sẽ bỏ lỡ lỗi tích hợp ở các module phụ thuộc nó."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Script PR chỉ lấy danh sách module thay đổi rồi chạy `./mvnw test -pl shared-api` (thiếu `-amd`). `shared-api` đổi chữ ký hàm `calculateTax(BigDecimal)` thành `calculateTax(BigDecimal, Currency)` và tự vượt qua unit test của chính nó, nhưng `order-service` và `invoice-service` ở hạ nguồn bị lỗi biên dịch khi merge vào `main`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          CI workflow tự động trích danh sách module thay đổi từ `git diff`, bổ sung `-am -amd` (build cả module tiền điều kiện lẫn **tất cả module tiêu thụ xuôi chiều**) trong Maven, hoặc kết hợp Gradle Build Cache + full graph check khi sửa cấu hình gốc:
+
+          ```yaml
+          # .github/workflows/pr-affected-modules.yml
+          jobs:
+            smart-test:
+              runs-on: ubuntu-24.04
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '17', cache: maven }
+
+                - name: Compute affected modules and test with downstream dependents (-amd)
+                  run: |
+                    CHANGED_FILES=$(git diff --name-only origin/main...HEAD)
+                    if echo "$CHANGED_FILES" | grep -qE '^(pom\.xml|\.mvn/)'; then
+                      echo "Root build config changed -> running full reactor verify"
+                      ./mvnw verify
+                    else
+                      MODULES=$(echo "$CHANGED_FILES" | awk -F/ 'NF>1 {print $1}' | sort -u | paste -sd, -)
+                      if [ -n "$MODULES" ]; then
+                        echo "Testing changed modules + dependents: $MODULES"
+                        ./mvnw test -pl "$MODULES" -am -amd
+                      fi
+                    fi
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng trên local trước khi đẩy PR:**
+            ```bash
+            # Kiem tra danh sach module ma Maven se chay khi shared-api thay doi:
+            ./mvnw test -pl shared-api -am -amd --also-make-dependents
+            # Hoac voi Gradle (su dung build cache de chi re-test module chiu anh huong):
+            ./gradlew check --build-cache
+            ```
+          - **Case biên tự thử:** Đổi chữ ký một hàm `public` trong `shared-api` và chạy `./mvnw test -pl shared-api -am -amd` — xác nhận pipeline phát hiện lỗi biên dịch/test ngay tại `order-service` và `invoice-service` thay vì để lọt lên nhánh chính.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án phát hành ứng dụng lên nhiều nền tảng phải tạo nhiều gói từ cùng source, nhưng các gói dùng tập dependency khác nhau do task được cấu hình không đồng nhất; nhóm cần xác định yêu cầu kiểm soát đầu ra và biến thể build."
+        resolve: "Chuẩn hóa việc tạo các biến thể đóng gói đa nền tảng bằng cơ chế biến thể/tập nguồn có cấu trúc của build tool (như Gradle Feature Variants / Target Platforms / Matrix builds hoặc Maven Profiles có định danh classifier rõ ràng như `linux-x64`, `win-x64` kế thừa từ một cấu hình chung), tách phần mã/dependency lõi dùng chung ra một khối duy nhất và chỉ tham số hóa phần phụ thuộc nền tảng kèm kiểm tra đồng nhất đầu ra cho từng biến thể trong CI. Áp dụng khi phân phối một mã nguồn thành nhiều gói nền tảng khác nhau."
+        knowledge: "Sao chép cấu hình task rời rạc cho từng nền tảng dễ gây trôi cấu hình (configuration drift) khiến mỗi gói mang phiên bản thư viện lõi hoặc cờ biên dịch khác nhau từ cùng một nguồn code."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Nhóm copy-paste 3 khối cấu hình `packageLinux`, `packageWindows`, `packageMac` rời rạc; khi nâng cấp Jackson hay bổ sung thư viện lõi ở một khối, hai gói nền tảng còn lại vẫn đóng gói phiên bản cũ hoặc cờ JVM khác nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tách phần thư viện lõi dùng chung làm **nguồn chân lý duy nhất** và sinh các biến thể đa nền tảng từ một mẫu cấu hình tham số hóa (Gradle configuration/task factory hoặc Maven `<profiles>` gắn `classifier` kế thừa từ `<dependencies>` gốc):
+
+          ```kotlin
+          // build.gradle.kts: dung chung dependency loi, chi tham so hoa native classifier theo nen tang
+          plugins {
+              java
+          }
+
+          val coreVersion = "2.18.2"
+          val lwjglVersion = "3.3.4"
+
+          dependencies {
+              // Khoi dependency loi dung chung cho MOI nen tang (khong sao chep)
+              implementation("com.fasterxml.jackson.core:jackson-databind:$coreVersion")
+              implementation("org.lwjgl:lwjgl:$lwjglVersion")
+          }
+
+          val targetPlatforms = mapOf(
+              "linux-x64" to "natives-linux",
+              "win-x64"   to "natives-windows",
+              "macos-arm64" to "natives-macos-arm64"
+          )
+
+          targetPlatforms.forEach { (platformId, nativeClassifier) ->
+              val platformRuntime = configurations.create("runtime_$platformId") {
+                  extendsFrom(configurations.runtimeClasspath.get())
+                  isCanBeConsumed = false
+                  isCanBeResolved = true
+              }
+              dependencies {
+                  add(platformRuntime.name, "org.lwjgl:lwjgl:$lwjglVersion:$nativeClassifier")
+              }
+              tasks.register<Zip>("package_$platformId") {
+                  archiveAppendix.set(platformId)
+                  from(tasks.jar) { into("lib") }
+                  from(platformRuntime) { into("lib") }
+                  destinationDirectory.set(layout.buildDirectory.dir("distributions/$platformId"))
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng tất cả biến thể cùng dùng chung phiên bản lõi và chỉ khác native artifact:**
+            ```bash
+            ./gradlew package_linux-x64 package_win-x64 package_macos-arm64
+            unzip -l build/distributions/linux-x64/*.zip | findstr "jackson lwjgl"
+            unzip -l build/distributions/win-x64/*.zip | findstr "jackson lwjgl"
+            ```
+          - **Case biên tự thử:** Đưa ma trận kiểm thử 3 biến thể (`linux-x64`, `win-x64`, `macos-arm64`) vào CI matrix để bảo đảm mọi gói đều đóng gói đủ native library đúng kiến trúc và chạy được `smoke test` khởi động trên OS tương ứng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một pipeline liên tục chạy lệnh build thành công trong khi task kiểm tra license dependency chưa được nối vào giai đoạn xác minh; đội tuân thủ cần phân tích tiêu chí thành công của build và điểm đặt các bước kiểm soát trước khi xuất bản."
+        resolve: "Định nghĩa lại tiêu chí thành công của bản build phát hành bằng cách nối trực tiếp task kiểm tra license dependency (và quét lỗ hổng CVE/SBOM) vào pha xác minh bắt buộc (`verify` / `check`) trước bước publish/release, cấu hình danh sách trắng các license được phép và bật chế độ fail-build khi phát hiện thư viện vi phạm license hoặc thiếu metadata license. Không để kiểm tra tuân thủ ở dạng báo cáo tham khảo tách rời khỏi cổng release."
+        knowledge: "Lệnh build 'xanh' chỉ phản ánh những bước đã được nối vào đồ thị thực thi tới đích được gọi; nếu các bước kiểm soát tuân thủ (license, bảo mật) nằm ngoài đường dẫn tới task phát hành, pipeline vẫn có thể xuất bản sản phẩm vi phạm chính sách pháp lý."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Plugin kiểm tra license chỉ được cấu hình thành task độc lập (`./gradlew licenseReport` hoặc `mvn license:aggregate-third-party-report`) không gắn vào `check` / `verify`, hoặc thiếu `failOnViolation = true`. Kết quả là `./gradlew build` và bước `publish` vẫn xanh dù cây dependency kéo nhầm thư viện GPL/AGPL không được phép.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Gắn cổng kiểm tra license theo danh sách trắng (Allowlist: `Apache-2.0`, `MIT`, `BSD-3-Clause`, `EPL-2.0`) trực tiếp vào pha `verify` (Maven) / `check` (Gradle) và chặn publish nếu cổng xác minh chưa pass:
+
+          ```kotlin
+          // build.gradle.kts (su dung app.cash.licensee hoac plugin kiem soat license tuong duong)
+          plugins {
+              java
+              id("app.cash.licensee") version "1.12.0"
+          }
+
+          licensee {
+              allow("Apache-2.0")
+              allow("MIT")
+              allow("BSD-3-Clause")
+              allow("EPL-2.0")
+              // Mac dinh moi license khac (nhu GPL-3.0, AGPL-3.0) hoac thieu license se FAIL task :check
+          }
+
+          tasks.named("publish") {
+              dependsOn(tasks.check)
+          }
+          ```
+
+          ```xml
+          <!-- pom.xml: gan kiem tra license allowlist vao phase verify -->
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>license-maven-plugin</artifactId>
+            <version>2.4.0</version>
+            <executions>
+              <execution>
+                <id>enforce-allowed-licenses</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>add-third-party</goal>
+                </goals>
+                <configuration>
+                  <failIfWarning>true</failIfWarning>
+                  <includedLicenses>
+                    <includedLicense>Apache Software License, Version 2.0</includedLicense>
+                    <includedLicense>MIT License</includedLicense>
+                    <includedLicense>BSD 3-Clause</includedLicense>
+                  </includedLicenses>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng cổng tuân thủ trên CI:**
+            ```bash
+            ./gradlew check
+            # Hoac voi Maven:
+            ./mvnw clean verify
+            ```
+          - **Case biên tự thử:** Thêm thử một dependency có license `GPL-3.0` (hoặc không khai báo `<licenses>` trong POM) vào `implementation` và chạy `./gradlew check` để xác nhận build thất bại ngay ở bước `licensee` trước khi chạm tới `publish`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công ty muốn truy lại chính xác artifact đã phát hành ba tháng trước để điều tra sự cố, nhưng chỉ lưu mã Git và không lưu cấu hình plugin, repository hay môi trường build; nhóm cần đánh giá những thông tin còn thiếu để tái lập sản phẩm."
+        resolve: "Xây dựng bộ thông tin tái lập đầy đủ (reproducible provenance bundle) cho mỗi bản phát hành: ngoài commit Git, lưu nguyên vẹn tệp build wrapper, lockfile dependency + checksum verification, cấu hình repository/mirror đã ghim, thông tin phiên bản JDK/OS image của runner CI dưới dạng mã (pipeline-as-code / Dockerfile có digest cố định), và xuất bản kèm Build Info + SBOM (CycloneDX/SPDX) gắn cùng artifact trên repository để có thể dựng lại môi trường build giống hệt tại bất kỳ thời điểm nào sau nhiều tháng. Áp dụng cho quy trình phát hành sản phẩm có yêu cầu kiểm toán và điều tra sự cố."
+        knowledge: "Mã nguồn Git chỉ là một phần của đầu vào tạo nên sản phẩm nhị phân; kết quả artifact thực tế là hàm của `(mã nguồn, phiên bản build tool/plugin, cây dependency đã phân giải, JDK & môi trường runner)`. Thiếu bất kỳ thành phần nào trong chuỗi cung ứng đều làm mất khả năng tái lập chính xác."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Sau 3 tháng, chỉ với Git tag `v2.1.0`, việc chạy lại build thất bại hoặc ra nhị phân khác hoàn toàn vì:
+            1. Phiên bản Gradle/Maven cài trên runner mới đã nâng cấp, đổi hành vi plugin không ghim version.
+            2. Dependency động hoặc repository cũ đã đổi nội dung/biến mất.
+            3. Runner đổi OS/JDK (JDK 17.0.8 → 21.0.5) hoặc không biết các cờ/tham số build lúc phát hành.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bộ **Reproducible Provenance Bundle** đầy đủ trong CI Workflow (ghim container image bằng `@sha256` digest bất biến, dùng Wrapper + `gradle.lockfile` + `verification-metadata.xml`, đóng gói tái lập, sinh SBOM CycloneDX + `build-provenance.json`):
+
+          ```yaml
+          # .github/workflows/reproducible-release.yml
+          jobs:
+            release-with-provenance:
+              # 1. Ghim OS & JDK container bang SHA-256 digest bat bien (khong dung tag :latest)
+              runs-on: ubuntu-24.04
+              container:
+                image: eclipse-temurin@sha256:8f3b2c1a00000000000000000000000000000000000000000000000000000001
+              steps:
+                - uses: actions/checkout@v4
+
+                # 2. Khoa build tool qua Wrapper + lockfile + verification-metadata.xml co trong Git
+                - name: Reproducible Build, Test & SBOM
+                  run: |
+                    ./gradlew clean check cyclonedxBom --no-daemon --refresh-dependencies
+
+                # 3. Ghi nhan Build Provenance & Checksum SHA-256 kem artifact
+                - name: Generate Provenance Bundle
+                  run: |
+                    sha256sum build/libs/*.jar > build/libs/artifact.sha256
+                    cat <<EOF > build/libs/build-provenance.json
+                    {
+                      "gitCommit": "${{ github.sha }}",
+                      "gitRef": "${{ github.ref }}",
+                      "buildToolWrapper": "gradlew",
+                      "javaVersion": "$(java -version 2>&1 | head -n 1)",
+                      "containerImage": "eclipse-temurin@sha256:8f3b2c1a...",
+                      "command": "./gradlew clean check cyclonedxBom --no-daemon --refresh-dependencies",
+                      "lockfilePresent": true,
+                      "verificationMetadataPresent": true
+                    }
+                    EOF
+
+                - uses: actions/upload-artifact@v4
+                  with:
+                    name: release-provenance-bundle
+                    path: |
+                      build/libs/*.jar
+                      build/libs/artifact.sha256
+                      build/libs/build-provenance.json
+                      build/reports/bom.json
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng khả năng tái lập bit-for-bit sau 3 tháng:**
+            ```bash
+            git checkout v2.1.0
+            # Dung lai dung container digest va lenh ghi trong build-provenance.json:
+            ./gradlew clean check --no-daemon
+            sha256sum -c artifact.sha256
+            ```
+            Nếu `artifact.sha256` trả về `OK`, bản build dựng lại khớp tuyệt đối từng byte với bản đang chạy ở production.
+          - **Case biên tự thử:** Kiểm tra repo hiện tại xem đã commit đủ 4 thành phần bắt buộc chưa: `gradle/wrapper/*` (hoặc `.mvn/wrapper/*`), `gradle.lockfile`, `gradle/verification-metadata.xml` và các phiên bản plugin đã khóa cứng không dùng `latest`/range.
+        readmeRelated:
+          anchorList: []

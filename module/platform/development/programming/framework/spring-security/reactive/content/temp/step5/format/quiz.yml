@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "SecurityWebFilterChain, WebFilter và Xác thực Reactive"
+    questions:
+      - index: 0
+        question: "Annotation nào phù hợp khi muốn khai báo bảo mật HTTP theo Spring WebFlux?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@EnableWebFluxSecurity` dùng cho web security reactive"
+            explanation: "Đúng. `@EnableWebFluxSecurity` kích hoạt hạ tầng Spring Security cho WebFlux, cung cấp `ServerHttpSecurity` và tạo `WebFilterChainProxy` từ các `SecurityWebFilterChain`."
+          - id: "B"
+            answer: "`@EnableReactiveMethodSecurity` dành cho bảo mật method"
+            explanation: "Sai. `@EnableReactiveMethodSecurity` bật kiểm tra phân quyền ở mức method (như `@PreAuthorize` trên method trả `Mono`/`Flux`), không cấu hình chuỗi HTTP filter."
+          - id: "C"
+            answer: "`@EnableMethodSecurity` dành cho chặn gọi service method"
+            explanation: "Sai. `@EnableMethodSecurity` áp dụng cho method security trong ứng dụng Servlet/đồng bộ, không dùng để khai báo bảo mật HTTP cho WebFlux."
+          - id: "D"
+            answer: "`@EnableWebSecurity` dùng cho servlet web security"
+            explanation: "Sai. `@EnableWebSecurity` dành cho Spring MVC / Servlet stack (`HttpSecurity` và `SecurityFilterChain`), không dùng cho WebFlux reactive."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Bean loại nào mô tả chuỗi filter bảo mật HTTP trong ứng dụng WebFlux?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`AuthenticationManager` xử lý auth nhưng không cấu hình HTTP"
+            explanation: "Sai. `AuthenticationManager` là interface xác thực đồng bộ ở tầng core/Servlet, không phải bean chuỗi filter HTTP của WebFlux."
+          - id: "B"
+            answer: "`SecurityWebFilterChain` được xây bằng `ServerHttpSecurity`"
+            explanation: "Đúng. Trong WebFlux, bạn định nghĩa bean `SecurityWebFilterChain` bằng cách cấu hình `ServerHttpSecurity` rồi gọi `.build()`."
+          - id: "C"
+            answer: "`SecurityFilterChain` được xây từ `HttpSecurity` Servlet"
+            explanation: "Sai. `SecurityFilterChain` và `HttpSecurity` thuộc kiến trúc Servlet blocking, không chạy trong mô hình WebFlux `WebFilter`."
+          - id: "D"
+            answer: "`FilterChainProxy` quản lý servlet security filter chain"
+            explanation: "Sai. `FilterChainProxy` là filter của Servlet container; trong WebFlux, thành phần tương đương quản lý các `SecurityWebFilterChain` là `WebFilterChainProxy`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "API builder nào dùng để cấu hình HTTP security trên Spring WebFlux?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ServerHttpSecurity` cấu hình filter HTTP cho WebFlux"
+            explanation: "Đúng. `ServerHttpSecurity` là builder trung tâm của Spring Security Reactive để cấu hình `authorizeExchange`, `oauth2ResourceServer`, `csrf`, `cors`, v.v. rồi dựng `SecurityWebFilterChain`."
+          - id: "B"
+            answer: "`HttpSecurity` dùng cấu hình servlet filter security"
+            explanation: "Sai. `HttpSecurity` chỉ dùng cho Spring MVC / Servlet stack, không tồn tại mặc định trong cấu hình WebFlux thuần."
+          - id: "C"
+            answer: "`ServerWebExchange` dùng lưu thuộc tính request HTTP"
+            explanation: "Sai. `ServerWebExchange` là đối tượng đại diện cho một cặp request/response tại thời điểm thực thi, không phải builder cấu hình bảo mật."
+          - id: "D"
+            answer: "`WebSecurityCustomizer` bỏ qua servlet security filters"
+            explanation: "Sai. `WebSecurityCustomizer` tùy biến `WebSecurity` trong Servlet stack, không áp dụng cho WebFlux."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để giới hạn `/admin/**` chỉ cho người có role ADMIN trên WebFlux, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`authorizeExchange` kết hợp `pathMatchers` và `hasRole`"
+            explanation: "Đúng. Trên `ServerHttpSecurity`, bạn cấu hình `.authorizeExchange(ex -> ex.pathMatchers(\"/admin/**\").hasRole(\"ADMIN\")...)` để bảo vệ các route không chặn."
+          - id: "B"
+            answer: "`authorizeRequests` kết hợp `antMatchers` của Servlet"
+            explanation: "Sai. `authorizeRequests()` và `antMatchers()` là API cũ của Servlet `HttpSecurity`, không có trên `ServerHttpSecurity`."
+          - id: "C"
+            answer: "`WebFilterChain` chỉ chứa filter mà không có policy"
+            explanation: "Sai. `WebFilterChain` là chuỗi thực thi runtime các `WebFilter`, không phải DSL khai báo quy tắc phân quyền theo đường dẫn."
+          - id: "D"
+            answer: "`authorizeHttpRequests` kết hợp `requestMatchers` Servlet"
+            explanation: "Sai. `authorizeHttpRequests` và `requestMatchers` thuộc `HttpSecurity` của Servlet stack, còn WebFlux dùng `authorizeExchange` và `pathMatchers`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Điều kiện `.hasRole(\"ADMIN\")` mặc định đối chiếu với GrantedAuthority nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một authority được gán tên `ROLE_ROLE_ADMIN` trong Authentication"
+            explanation: "Sai. `hasRole(\"ADMIN\")` chỉ tự động thêm một lần tiền tố `ROLE_` nếu chưa có, không tạo thành `ROLE_ROLE_ADMIN` (lỗi này chỉ xảy ra nếu truyền nhầm `\"ROLE_ADMIN\"` vào `SimpleGrantedAuthority` rồi so sánh sai hoặc cấu hình kép)."
+          - id: "B"
+            answer: "Một authority được gán tên `SCOPE_ADMIN` trong Authentication"
+            explanation: "Sai. Tiền tố `SCOPE_` được Spring Resource Server gắn mặc định cho OAuth2 `scope` claim, còn `hasRole(...)` kiểm tra tiền tố `ROLE_`."
+          - id: "C"
+            answer: "Một authority được gán tên `ROLE_ADMIN` trong Authentication"
+            explanation: "Đúng. Mặc định Spring Security thêm tiền tố `ROLE_` vào tên role truyền cho `hasRole(\"ADMIN\")`, nên `GrantedAuthority` tương ứng phải là `ROLE_ADMIN`."
+          - id: "D"
+            answer: "Một authority được gán tên `ADMIN` trong Authentication"
+            explanation: "Sai. Authority đúng tên `ADMIN` không có tiền tố `ROLE_` chỉ khớp với `hasAuthority(\"ADMIN\")`, không khớp `hasRole(\"ADMIN\")` theo cấu hình mặc định."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Có hai `SecurityWebFilterChain` cho `/api/**` và `/ui/**`; cách chọn chain cho request là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình `requestMatchers` trên cùng một Servlet FilterChain"
+            explanation: "Sai. `requestMatchers` trên `SecurityFilterChain` thuộc Servlet stack, không phải cách phân luồng nhiều `SecurityWebFilterChain` trong WebFlux."
+          - id: "B"
+            answer: "Cấu hình `securityMatcher` và thứ tự chain bằng `@Order`"
+            explanation: "Đúng. Dùng `http.securityMatcher(ServerWebExchangeMatchers.pathMatchers(\"/api/**\"))` để giới hạn phạm vi từng `SecurityWebFilterChain` và đặt `@Order` (hoặc `Ordered`) nhằm bảo đảm chain cụ thể được xét trước chain fallback."
+          - id: "C"
+            answer: "Cấu hình `@PreAuthorize` để chọn filter chain ở controller"
+            explanation: "Sai. `@PreAuthorize` chạy ở tầng method sau khi HTTP filter chain đã hoàn tất, không dùng để chọn `SecurityWebFilterChain`."
+          - id: "D"
+            answer: "Cấu hình `PasswordEncoder` để chuyển request giữa các chain"
+            explanation: "Sai. `PasswordEncoder` chỉ băm và đối chiếu mật khẩu khi xác thực, không liên quan đến định tuyến `SecurityWebFilterChain`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Trong WebFlux, abstraction nào tương ứng điểm chặn HTTP ở tầng filter?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HandlerInterceptor` chạy trong Servlet DispatcherServlet"
+            explanation: "Sai. `HandlerInterceptor` thuộc Spring MVC (Servlet) và chạy sau tầng Servlet Filter bên trong `DispatcherServlet`."
+          - id: "B"
+            answer: "`OncePerRequestFilter` dùng thread-local Servlet request"
+            explanation: "Sai. `OncePerRequestFilter` triển khai `jakarta.servlet.Filter` cho mô hình Servlet đồng bộ, không dùng trong WebFlux reactive."
+          - id: "C"
+            answer: "`WebFilter` nhận exchange và chạy `WebFilterChain`"
+            explanation: "Đúng. `org.springframework.web.server.WebFilter` định nghĩa `Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain)` để chặn và xử lý request/response không chặn trong WebFlux."
+          - id: "D"
+            answer: "`Filter` xử lý ServletRequest và ServletResponse"
+            explanation: "Sai. `jakarta.servlet.Filter` gắn chặt với `ServletRequest`/`ServletResponse` blocking I/O của Servlet container."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Trong reactive web security, đối tượng nào đại diện request/response khi lọc HTTP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ServerWebExchange` giữ request và response HTTP"
+            explanation: "Đúng. `ServerWebExchange` đóng gói `ServerHttpRequest`, `ServerHttpResponse`, `WebSession` và attributes trong suốt vòng đời xử lý reactive trên WebFlux."
+          - id: "B"
+            answer: "`Authentication` trực tiếp chứa HTTP request và response"
+            explanation: "Sai. `Authentication` biểu diễn danh tính, credentials và authorities của chủ thể, không chứa HTTP request/response."
+          - id: "C"
+            answer: "`HttpServletRequest` mang request/response ở servlet API"
+            explanation: "Sai. `HttpServletRequest` chỉ tồn tại trong Servlet API, không có mặt trong WebFlux (ví dụ chạy trên Netty)."
+          - id: "D"
+            answer: "`SecurityContextHolder` trực tiếp chứa request/response"
+            explanation: "Sai. `SecurityContextHolder` giữ `SecurityContext` theo `ThreadLocal` ở Servlet stack, không đại diện cho HTTP request/response."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Interface xác thực không chặn nào nhận Authentication và trả `Mono<Authentication>`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`AuthenticationManager` trả Authentication đồng bộ"
+            explanation: "Sai. `AuthenticationManager.authenticate(...)` trả trực tiếp `Authentication` theo kiểu đồng bộ/blocking, thuộc Servlet stack."
+          - id: "B"
+            answer: "`ReactiveUserDetailsService` trả Mono<UserDetails>"
+            explanation: "Sai. `ReactiveUserDetailsService` nhận `String username` và trả `Mono<UserDetails>` để tải thông tin người dùng, không nhận `Authentication`."
+          - id: "C"
+            answer: "`ReactiveAuthorizationManager` trả Mono<AuthorizationDecision>"
+            explanation: "Sai. `ReactiveAuthorizationManager` thực hiện quyết định phân quyền (`AuthorizationDecision`), không thực hiện xác thực credential."
+          - id: "D"
+            answer: "`ReactiveAuthenticationManager` trả publisher xác thực"
+            explanation: "Đúng. `ReactiveAuthenticationManager` định nghĩa `Mono<Authentication> authenticate(Authentication authentication)` để kiểm chứng danh tính hoàn toàn bất đồng bộ, không chặn thread."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Trong WebFlux, filter nào thực hiện quy trình chuyển request thành Authentication?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`CorsWebFilter` chuyển token header thành Authentication"
+            explanation: "Sai. `CorsWebFilter` chỉ xử lý header CORS và preflight request, không xác thực người dùng."
+          - id: "B"
+            answer: "`CsrfWebFilter` chuyển username/password thành Authentication"
+            explanation: "Sai. `CsrfWebFilter` kiểm tra tính hợp lệ của CSRF token cho các request thay đổi trạng thái."
+          - id: "C"
+            answer: "`AuthorizationWebFilter` thực hiện toàn bộ luồng đọc credentials"
+            explanation: "Sai. `AuthorizationWebFilter` kiểm tra quyền truy cập dựa trên `Authentication` đã có trong `ReactiveSecurityContextHolder`, không trích xuất credentials để đăng nhập."
+          - id: "D"
+            answer: "`AuthenticationWebFilter` xử lý xác thực trong WebFilter chain"
+            explanation: "Đúng. `AuthenticationWebFilter` dùng `ServerAuthenticationConverter` trích token từ `ServerWebExchange`, gọi `ReactiveAuthenticationManager`, rồi lưu kết quả vào `ServerSecurityContextRepository` và gọi success/failure handler."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Thành phần nào chuyển `ServerWebExchange` thành Authentication request trong AuthenticationWebFilter?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ReactiveJwtDecoder` đọc JWT bearer token thành Authentication"
+            explanation: "Sai. `ReactiveJwtDecoder` giải mã và xác minh chuỗi JWT thành đối tượng `Jwt` (`Mono<Jwt>`), không tự chuyển trực tiếp `ServerWebExchange` thành token ban đầu."
+          - id: "B"
+            answer: "`ServerSecurityContextRepository` đổi exchange sang credentials"
+            explanation: "Sai. `ServerSecurityContextRepository` nạp/lưu `SecurityContext` giữa các request (như qua `WebSession`), không chuyển đổi credentials từ request mới."
+          - id: "C"
+            answer: "`ServerAuthenticationConverter` đọc credential từ exchange"
+            explanation: "Đúng. `ServerAuthenticationConverter.convert(ServerWebExchange)` trả về `Mono<Authentication>` chưa xác thực từ header, form hoặc cookie của request để đưa vào `ReactiveAuthenticationManager`."
+          - id: "D"
+            answer: "`ReactiveAuthorizationManager` đọc username từ exchange"
+            explanation: "Sai. `ReactiveAuthorizationManager` đánh giá quyền truy cập (`Mono<AuthorizationDecision>`) sau khi xác thực, không trích xuất credentials."
+        correctAnswerId: "C"
+      - index: 11
+        question: "Service reactive nào dùng để tra cứu người dùng theo username khi đăng nhập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`UserDetailsService` trả `UserDetails` ở dạng đồng bộ"
+            explanation: "Sai. `UserDetailsService` là interface đồng bộ/blocking, nếu dùng trực tiếp trên WebFlux event-loop sẽ gây nghẽn thread."
+          - id: "B"
+            answer: "`ReactiveAuthenticationManager` trả token dưới dạng Mono"
+            explanation: "Sai. `ReactiveAuthenticationManager` điều phối toàn bộ bước xác thực credential chứ không phải kho tra cứu `UserDetails` theo username."
+          - id: "C"
+            answer: "`ReactiveUserDetailsService` trả `Mono<UserDetails>`"
+            explanation: "Đúng. `ReactiveUserDetailsService.findByUsername(String username)` trả về `Mono<UserDetails>` không chặn để `UserDetailsRepositoryReactiveAuthenticationManager` đối chiếu mật khẩu."
+          - id: "D"
+            answer: "`ServerSecurityContextRepository` đọc SecurityContext"
+            explanation: "Sai. `ServerSecurityContextRepository` đọc `SecurityContext` đã lưu từ phiên (session/exchange), không truy vấn thông tin tài khoản theo username từ kho user."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "ReactiveSecurityContextHolder, Method Security và WebSession"
+    questions:
+      - index: 0
+        question: "Cách nào lấy SecurityContext đang gắn với reactive execution đúng hơn ThreadLocal?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ServerHttpSecurity.getContext()` trả current SecurityContext"
+            explanation: "Sai. `ServerHttpSecurity` chỉ là DSL builder cấu hình lúc khởi động; nó không có method `getContext()` để lấy ngữ cảnh runtime của request."
+          - id: "B"
+            answer: "`HttpSession.getAttribute()` chỉ dùng servlet session context"
+            explanation: "Sai. `HttpSession` thuộc Servlet API đồng bộ, không tồn tại trong mô hình reactive WebFlux."
+          - id: "C"
+            answer: "`SecurityContextHolder.getContext()` đọc ThreadLocal ở worker"
+            explanation: "Sai. `SecurityContextHolder` dựa trên `ThreadLocal`, sẽ bị mất hoặc trộn ngữ cảnh khi pipeline reactive chuyển qua lại giữa các thread/scheduler."
+          - id: "D"
+            answer: "`ReactiveSecurityContextHolder.getContext()` truy xuất context"
+            explanation: "Đúng. `ReactiveSecurityContextHolder.getContext()` trả về `Mono<SecurityContext>` đọc từ Reactor `Context` gắn theo từng subscription."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để gắn Authentication vào một Reactor chain riêng, cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`.contextWrite(ReactiveSecurityContextHolder.withAuthentication(auth))`"
+            explanation: "Đúng. `ReactiveSecurityContextHolder.withAuthentication(auth)` trả về một `Function<Context, Context>` dùng bên trong `.contextWrite(...)` để ghi `SecurityContext` vào Reactor `Context` cho các operator phía trên (upstream)."
+          - id: "B"
+            answer: "`.doOnNext(ReactiveSecurityContextHolder.withAuthentication(auth))`"
+            explanation: "Sai. `.doOnNext(...)` nhận `Consumer` chạy side-effect khi có dữ liệu đi qua, không chấp nhận hàm biến đổi Reactor `Context`."
+          - id: "C"
+            answer: "`.subscribe(ReactiveSecurityContextHolder.withAuthentication(auth))`"
+            explanation: "Sai. `.subscribe(...)` kích hoạt luồng publisher với `Consumer` xử lý phần tử, không phải nơi truyền `Context` upstream."
+          - id: "D"
+            answer: "`.publishOn(ReactiveSecurityContextHolder.withAuthentication(auth))`"
+            explanation: "Sai. `.publishOn(...)` nhận một `Scheduler` để chuyển thread thực thi, không nhận hàm cập nhật `Context`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Tác động nào dễ làm mất security context khi code Reactive tự gọi `.subscribe()` bên ngoài chuỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`publishOn` tự xóa Reactor Context khi đổi scheduler"
+            explanation: "Sai. Các operator chuẩn thuộc cùng một chuỗi như `publishOn` vẫn giữ nguyên và truyền Reactor `Context` bình thường khi đổi scheduler."
+          - id: "B"
+            answer: "`flatMap` tự loại các key bảo mật khỏi Reactor Context"
+            explanation: "Sai. `flatMap` tự động lan truyền `Context` từ subscriber cha xuống các inner publisher nếu chúng được gắn trong cùng chuỗi reactive."
+          - id: "C"
+            answer: "Subscription riêng không kế thừa Reactor Context của caller"
+            explanation: "Đúng. Reactor `Context` truyền từ downstream lên upstream dọc theo cây subscription; nếu gọi `.subscribe()` tách rời (fire-and-forget), chuỗi mới tạo một subscription độc lập nên không có `SecurityContext` của caller."
+          - id: "D"
+            answer: "`map` tự đóng SecurityContextRepository sau một signal"
+            explanation: "Sai. Operator `map` chỉ biến đổi giá trị đồng bộ trong chuỗi và không can thiệp hay đóng `ServerSecurityContextRepository`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để áp dụng `@PreAuthorize` trên method trả Publisher trong ứng dụng Reactive, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@EnableWebFluxSecurity` chỉ kích hoạt kiểm tra `@PreAuthorize`"
+            explanation: "Sai. `@EnableWebFluxSecurity` chỉ bật bảo mật tầng HTTP `WebFilter`, không bật interceptor cho `@PreAuthorize` trên method."
+          - id: "B"
+            answer: "`@EnableAspectJAutoProxy` tự đăng ký Reactor security policy"
+            explanation: "Sai. `@EnableAspectJAutoProxy` chỉ bật Spring AOP chung, không đăng ký reactive method security advisor/interceptor của Spring Security."
+          - id: "C"
+            answer: "`@EnableMethodSecurity` cấu hình reactive method riêng biệt"
+            explanation: "Sai. `@EnableMethodSecurity` phục vụ method bảo vệ theo kiểu đồng bộ/Servlet (`SecurityContextHolder`), không xử lý luồng `Mono`/`Flux` bằng `ReactiveSecurityContextHolder`."
+          - id: "D"
+            answer: "`@EnableReactiveMethodSecurity` kích hoạt bảo vệ method"
+            explanation: "Đúng. `@EnableReactiveMethodSecurity` đăng ký reactive method interceptor đọc `ReactiveSecurityContextHolder` từ Reactor `Context` để đánh giá `@PreAuthorize`/`@PostAuthorize` trên các method trả `Mono`/`Flux`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi kiểm tra quyền ở service trả `Mono`, điều gì đúng về việc blocking trong event-loop?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng ThreadLocal để serialize authentication trên một thread"
+            explanation: "Sai. `ThreadLocal` không an toàn trên event-loop bất đồng bộ và không giúp tránh blocking I/O."
+          - id: "B"
+            answer: "Dùng `.block()` trong `map` để đảm bảo SecurityContext còn sống"
+            explanation: "Sai. Gọi `.block()` trên Netty event-loop thread sẽ ném `IllegalStateException` (trong BlockHound/Reactor) hoặc làm nghẽn toàn bộ event-loop."
+          - id: "C"
+            answer: "Dùng JDBC blocking trực tiếp trên event-loop để giữ thứ tự dữ liệu"
+            explanation: "Sai. Gọi JDBC blocking trực tiếp trên event-loop thread sẽ chặn các request khác đang dùng chung số ít thread event-loop."
+          - id: "D"
+            answer: "Không block I/O trên event-loop; chuyển tác vụ chặn qua scheduler"
+            explanation: "Đúng. Trong WebFlux, cần giữ chuỗi reactive không chặn (dùng R2DBC/WebClient), hoặc nếu buộc gọi API blocking thì tách sang `Schedulers.boundedElastic()` để không làm treo event-loop."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với JWT có scope `orders.read`, authority mặc định trong Spring Resource Server thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ROLE_orders.read` là GrantedAuthority chuyển từ scope"
+            explanation: "Sai. `JwtGrantedAuthoritiesConverter` mặc định dùng tiền tố `SCOPE_` cho claim `scope`/`scp`, không tự gắn `ROLE_`."
+          - id: "B"
+            answer: "`SCOPE_orders.read` là authority mặc định từ scope"
+            explanation: "Đúng. Theo mặc định của `JwtGrantedAuthoritiesConverter`, mỗi giá trị trong claim `scope` hoặc `scp` được chuyển thành `GrantedAuthority` với tiền tố `SCOPE_`, tức `SCOPE_orders.read`."
+          - id: "C"
+            answer: "`orders.read` là GrantedAuthority gốc theo JWT claim"
+            explanation: "Sai. Nếu không tùy chỉnh `setAuthorityPrefix(\"\")`, Spring luôn thêm tiền tố `SCOPE_` chứ không giữ nguyên tên trần `orders.read`."
+          - id: "D"
+            answer: "`CLAIM_orders.read` là GrantedAuthority chuyển từ scope"
+            explanation: "Sai. Spring Security Resource Server không sử dụng tiền tố mặc định `CLAIM_`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Với WebFlux JWT Resource Server, request thiếu bearer token tới endpoint bảo vệ thường nhận status nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP 404 vì security filter không tìm thấy handler"
+            explanation: "Sai. Request bị chặn ngay ở tầng `AuthorizationWebFilter`/`ServerAuthenticationEntryPoint` trước khi trả kết quả handler, nên không trả 404."
+          - id: "B"
+            answer: "HTTP 401 từ authentication entry point của Bearer Resource Server"
+            explanation: "Đúng. Khi chưa có xác thực (thiếu hoặc sai Bearer token), `BearerTokenServerAuthenticationEntryPoint` trả `401 Unauthorized` kèm header `WWW-Authenticate: Bearer`."
+          - id: "C"
+            answer: "HTTP 200 với response body chứa thông tin login"
+            explanation: "Sai. Resource Server API không trả HTTP 200 kèm trang login HTML cho request thiếu Bearer token."
+          - id: "D"
+            answer: "HTTP 403 vì client chưa cung cấp bearer credentials"
+            explanation: "Sai. HTTP 403 (`Forbidden`) chỉ trả về khi client đã xác thực thành công nhưng thiếu quyền (`ServerAccessDeniedHandler`), còn thiếu credentials là HTTP 401 (`Unauthorized`)."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Thành phần nào tùy chỉnh phản hồi khi user đã xác thực nhưng không đủ quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ServerAccessDeniedHandler` xử lý tình huống bị từ chối"
+            explanation: "Đúng. Khi `Authentication` đã hợp lệ nhưng `ReactiveAuthorizationManager` trả về từ chối (`AccessDeniedException`), `ExceptionTranslationWebFilter` gọi `ServerAccessDeniedHandler` (mặc định trả 403) để tùy biến phản hồi."
+          - id: "B"
+            answer: "`ReactiveJwtDecoder` xác minh token nhưng không trả 403"
+            explanation: "Sai. `ReactiveJwtDecoder` chỉ giải mã và xác minh chữ ký/claims của JWT ở giai đoạn xác thực, không xử lý lỗi thiếu quyền 403."
+          - id: "C"
+            answer: "`ServerAuthenticationEntryPoint` yêu cầu client xác thực"
+            explanation: "Sai. `ServerAuthenticationEntryPoint` xử lý trường hợp người dùng chưa xác thực (`AuthenticationException`), không dùng cho lỗi thiếu quyền sau khi đã đăng nhập."
+          - id: "D"
+            answer: "`ServerAuthenticationConverter` trích xuất credentials"
+            explanation: "Sai. `ServerAuthenticationConverter` chỉ chuyển đổi request thành token xác thực ban đầu."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Repository nào mặc định thường dùng WebSession để lưu SecurityContext ở WebFlux stateful?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`WebSessionServerSecurityContextRepository` dùng WebSession"
+            explanation: "Đúng. Trong WebFlux stateful (như `formLogin()` hoặc `oauth2Login()`), `WebSessionServerSecurityContextRepository` lưu và nạp `SecurityContext` thông qua `ServerWebExchange.getSession()` (`WebSession`)."
+          - id: "B"
+            answer: "`HttpSessionSecurityContextRepository` lưu theo Servlet session"
+            explanation: "Sai. `HttpSessionSecurityContextRepository` thuộc Servlet stack dùng `HttpSession`, không tương thích với `ServerWebExchange` của WebFlux."
+          - id: "C"
+            answer: "`RequestAttributeSecurityContextRepository` lưu trong servlet"
+            explanation: "Sai. `RequestAttributeSecurityContextRepository` là triển khai của Servlet API lưu vào `HttpServletRequest` attribute."
+          - id: "D"
+            answer: "`NullSecurityContextRepository` bỏ qua lưu context"
+            explanation: "Sai. `NullSecurityContextRepository` là lớp của Servlet stack không lưu trữ context chứ không dùng `WebSession`."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Muốn mô hình stateless không lưu SecurityContext vào WebSession, repository nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`HttpSessionSecurityContextRepository` quản lý servlet context"
+            explanation: "Sai. Đây là repository của Servlet API, không phải `ServerSecurityContextRepository` cho WebFlux."
+          - id: "B"
+            answer: "`DelegatingSecurityContextRepository` lưu vào session servlet"
+            explanation: "Sai. `DelegatingSecurityContextRepository` thuộc Servlet stack và vẫn ủy quyền lưu xuống các repository cấu hình bên dưới."
+          - id: "C"
+            answer: "`NoOpServerSecurityContextRepository` không lưu context"
+            explanation: "Đúng. Cấu hình `.securityContextRepository(NoOpServerSecurityContextRepository.getInstance())` giúp WebFlux không đọc/ghi `SecurityContext` vào `WebSession`, phù hợp API stateless dùng Bearer token."
+          - id: "D"
+            answer: "`WebSessionServerSecurityContextRepository` tạo session khi auth"
+            explanation: "Sai. `WebSessionServerSecurityContextRepository` lưu `SecurityContext` vào `WebSession` (stateful), trái với mục tiêu stateless."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "OAuth2 Login, OAuth2 Client, JWT và Opaque Token"
+    questions:
+      - index: 0
+        question: "Trong WebFlux, DSL nào bật đăng nhập browser bằng OAuth2/OIDC provider?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`oauth2Client()` chỉ lấy token cho outgoing API requests"
+            explanation: "Sai. `oauth2Client()` kích hoạt cơ chế quản lý `OAuth2AuthorizedClient` cho client gửi request đi ra ngoài (như qua `WebClient`), không tự thiết lập luồng đăng nhập người dùng qua trình duyệt."
+          - id: "B"
+            answer: "`oauth2ResourceServer()` xác thực bearer access token"
+            explanation: "Sai. `oauth2ResourceServer()` biến ứng dụng thành Resource Server để xác minh Bearer token đến từ client khác, không xử lý login trình duyệt qua Authorization Code."
+          - id: "C"
+            answer: "`oauth2Login()` thiết lập reactive browser login từ IdP"
+            explanation: "Đúng. `ServerHttpSecurity.oauth2Login(...)` cấu hình các filter reactive xử lý chuyển hướng Authorization Code và callback từ Identity Provider OAuth2/OIDC để đăng nhập người dùng."
+          - id: "D"
+            answer: "`saml2Login()` xử lý SAML assertions cho Servlet SP"
+            explanation: "Sai. `saml2Login()` thuộc luồng SAML 2.0 của Servlet stack, không phải cấu hình OAuth2/OIDC trên WebFlux."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Ứng dụng WebFlux cần lấy access token để gọi API khác, cấu hình nào thuộc vai trò OAuth2 Client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`oauth2ResourceServer()` xác minh bearer token gọi API đến"
+            explanation: "Sai. `oauth2ResourceServer()` phục vụ chiều nhận (inbound) để xác thực token gửi tới ứng dụng này, không xin token cho chiều gọi đi."
+          - id: "B"
+            answer: "`httpBasic()` xác thực username/password của request"
+            explanation: "Sai. `httpBasic()` bật xác thực HTTP Basic cho request gửi đến ứng dụng."
+          - id: "C"
+            answer: "`csrf()` xác minh token chống giả mạo trên HTTP request"
+            explanation: "Sai. `csrf()` chỉ kích hoạt/cấu hình bảo vệ CSRF cho các request trình duyệt tới ứng dụng."
+          - id: "D"
+            answer: "`oauth2Client()` chuẩn bị token cho outgoing API call"
+            explanation: "Đúng. `oauth2Client()` thiết lập `ReactiveOAuth2AuthorizedClientManager` và các filter liên quan để lấy, làm mới và đính kèm access token cho các lời gọi `WebClient` ra API bên ngoài."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để biến WebFlux app thành JWT Resource Server, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`oauth2Client(oauth2 -> oauth2.jwt(...))` kiểm incoming JWT"
+            explanation: "Sai. `oauth2Client()` dành cho vai trò client gọi API ngoài và không có DSL `.jwt(...)` để xác thực Bearer JWT gửi đến."
+          - id: "B"
+            answer: "`oauth2ResourceServer(oauth2 -> oauth2.jwt(...))` kiểm JWT"
+            explanation: "Đúng. Trên `ServerHttpSecurity`, `.oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))` (hoặc cấu hình customizer) bật `BearerTokenAuthenticationWebFilter` với `ReactiveJwtDecoder` để xác minh JWT đầu vào."
+          - id: "C"
+            answer: "`formLogin(login -> login.jwt(...))` kiểm incoming JWT"
+            explanation: "Sai. `formLogin()` xử lý đăng nhập bằng biểu mẫu username/password và không có cấu hình `.jwt(...)`."
+          - id: "D"
+            answer: "`oauth2Login(oauth2 -> oauth2.jwt(...))` kiểm JWT Resource Server"
+            explanation: "Sai. `oauth2Login()` dành cho luồng đăng nhập trình duyệt OAuth2/OIDC Client, không biến ứng dụng thành Bearer JWT Resource Server."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong reactive JWT Resource Server, abstraction nào giải mã và xác minh JWT?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`OAuth2AuthorizedClientManager` xin token outbound cho user"
+            explanation: "Sai. `OAuth2AuthorizedClientManager` quản lý token chiều gọi đi (client role), không giải mã JWT chiều đến ở Resource Server."
+          - id: "B"
+            answer: "`JwtDecoder` trả `Jwt` đồng bộ khi giải mã token"
+            explanation: "Sai. `JwtDecoder` là API blocking/đồng bộ của Servlet Resource Server; trong WebFlux phải dùng phiên bản reactive trả `Mono<Jwt>`."
+          - id: "C"
+            answer: "`ReactiveJwtDecoder` trả `Mono<Jwt>` khi giải mã token"
+            explanation: "Đúng. `ReactiveJwtDecoder.decode(String token)` trả về `Mono<Jwt>` không chặn (ví dụ `NimbusReactiveJwtDecoder` tải JWKS qua `WebClient`) để `JwtReactiveAuthenticationManager` xác thực token."
+          - id: "D"
+            answer: "`ReactiveOpaqueTokenIntrospector` gửi token đến AS introspect"
+            explanation: "Sai. `ReactiveOpaqueTokenIntrospector` dùng cho opaque token (qua introspection endpoint), không phải cho JWT self-contained."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi cấu hình `issuer-uri` cho JWT Resource Server, điều gì cần xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP Referer phải khớp với issuer cho mỗi request API"
+            explanation: "Sai. HTTP `Referer` do client gửi và dễ giả mạo, không phải cơ chế xác minh JWT theo `issuer-uri`."
+          - id: "B"
+            answer: "JWT cần kiểm issuer, chữ ký và khóa đáng tin của provider"
+            explanation: "Đúng. `ReactiveJwtDecoders.fromIssuerLocation(...)` lấy discovery metadata từ issuer tin cậy để tải `jwk_uri`, xác minh chữ ký JWS bằng khóa công khai hợp lệ, đồng thời đối chiếu claim `iss` và `exp`/`nbf`."
+          - id: "C"
+            answer: "Client secret của browser được dùng làm signing key mặc định"
+            explanation: "Sai. Trình duyệt là public client không giữ `clientSecret`, và chữ ký JWT của Authorization Server dùng cặp khóa bất đối xứng công bố qua JWKS."
+          - id: "D"
+            answer: "Resource Server chấp nhận JWT dựa riêng vào claim iss"
+            explanation: "Sai. Nếu chỉ kiểm tra claim `iss` mà bỏ qua chữ ký và thời hạn, kẻ tấn công có thể tự tạo JWT với `iss` giả để vượt qua xác thực."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi cần ánh xạ claim JWT thành quyền riêng, hướng tiếp cận nào phù hợp trong Reactive?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình `ServerCsrfTokenRepository` để chuyển scope thành role"
+            explanation: "Sai. `ServerCsrfTokenRepository` quản lý token chống CSRF cho browser, không ánh xạ JWT claims."
+          - id: "B"
+            answer: "Cấu hình `CorsConfiguration` để chuyển token thành authorities"
+            explanation: "Sai. `CorsConfiguration` quy định chính sách chia sẻ tài nguyên liên miền (origins, methods, headers), không liên quan đến `GrantedAuthority`."
+          - id: "C"
+            answer: "Cấu hình `PasswordEncoder` để đọc JWT role từ header"
+            explanation: "Sai. `PasswordEncoder` chỉ băm và so sánh mật khẩu, không đọc hay chuyển đổi JWT claims."
+          - id: "D"
+            answer: "Dùng converter đổi JWT claims thành authorities theo policy"
+            explanation: "Đúng. Triển khai `Converter<Jwt, Mono<AbstractAuthenticationToken>>` (như `ReactiveJwtAuthenticationConverter` kết hợp `ReactiveJwtGrantedAuthoritiesConverterAdapter`) để trích xuất claims tùy biến (roles/permissions) thành `GrantedAuthority`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi Resource Server nhận opaque access token, cơ chế nào phù hợp hơn JWT decoder?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`saml2Login()` xác minh XML Signature của opaque access token"
+            explanation: "Sai. `saml2Login()` xử lý SAML assertion của Servlet Service Provider, không xử lý OAuth2 opaque access token."
+          - id: "B"
+            answer: "`jwt()` trích xuất claims bằng JWK Set trong token opaque"
+            explanation: "Sai. Opaque token là chuỗi ngẫu nhiên không có cấu trúc JWT header/payload/signature để `ReactiveJwtDecoder` giải mã tại chỗ."
+          - id: "C"
+            answer: "`oauth2Login()` tạo OIDC ID Token từ opaque access token"
+            explanation: "Sai. `oauth2Login()` là luồng đăng nhập OAuth2 Client, không dùng ở Resource Server để kiểm tra opaque token."
+          - id: "D"
+            answer: "`opaqueToken()` dùng introspection tại authorization server"
+            explanation: "Đúng. Cấu hình `.oauth2ResourceServer(o -> o.opaqueToken(...))` khiến Resource Server gửi opaque token tới introspection endpoint của Authorization Server để kiểm tra trạng thái `active` và lấy claims."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Trong WebFlux, abstraction nào introspect opaque token theo kiểu Reactive?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`OpaqueTokenIntrospector` trả principal trong servlet API"
+            explanation: "Sai. `OpaqueTokenIntrospector` là phiên bản đồng bộ (blocking) của Servlet stack, trả trực tiếp `OAuth2AuthenticatedPrincipal`."
+          - id: "B"
+            answer: "`ReactiveOpaqueTokenIntrospector` đọc token qua introspection"
+            explanation: "Đúng. `ReactiveOpaqueTokenIntrospector.introspect(String token)` trả `Mono<OAuth2AuthenticatedPrincipal>` sử dụng `WebClient` bất đồng bộ (mặc định `SpringReactiveOpaqueTokenIntrospector`)."
+          - id: "C"
+            answer: "`ReactiveJwtDecoder` đọc JWS signature của opaque token"
+            explanation: "Sai. `ReactiveJwtDecoder` chỉ dành cho token định dạng JWT/JWS, không gọi introspection cho opaque token."
+          - id: "D"
+            answer: "`ReactiveUserDetailsService` lấy thông tin user bằng username"
+            explanation: "Sai. `ReactiveUserDetailsService` chỉ nạp `UserDetails` theo username trong luồng password/form login, không thực hiện OAuth2 token introspection."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khác biệt quan trọng giữa JWT validation và opaque token introspection ở Resource Server là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JWT dùng browser session; opaque dùng HTTP basic theo mặc định"
+            explanation: "Sai. Cả JWT và opaque token đều thường được truyền dưới dạng stateless Bearer token trong header `Authorization: Bearer ...`."
+          - id: "B"
+            answer: "JWT thường xác minh chữ ký tại chỗ; opaque gọi AS để introspect"
+            explanation: "Đúng. JWT tự chứa claims và được xác minh cục bộ bằng public key (JWKS cache), giảm độ trễ mạng; opaque token không tự giải mã được nên Resource Server phải gọi introspection endpoint tới Authorization Server (nhưng thu hồi tức thì dễ hơn)."
+          - id: "C"
+            answer: "JWT yêu cầu OpenID Connect; opaque yêu cầu SAML authentication"
+            explanation: "Sai. Cả hai đều là định dạng access token của OAuth 2.0 Resource Server, không cái nào bắt buộc SAML."
+          - id: "D"
+            answer: "JWT gọi introspection endpoint cho từng request; opaque dùng JWK"
+            explanation: "Sai. Phát biểu này đảo ngược hoàn toàn bản chất của hai cơ chế: chính opaque token mới phải gọi introspection endpoint, còn JWT dùng JWK."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi API dùng Bearer token, phát biểu nào đúng về ID Token OIDC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Access token dùng gọi API; ID Token chứng minh login"
+            explanation: "Đúng. Trong OAuth2/OIDC, ID Token dành cho Client xác minh danh tính người dùng đã đăng nhập (`aud` là `client_id`), còn Access Token mới là token ủy quyền gửi kèm Bearer header để gọi Resource Server API."
+          - id: "B"
+            answer: "Access token chỉ dùng cho trang đăng nhập, không dùng cho API"
+            explanation: "Sai. Access token được thiết kế chuyên biệt để cấp quyền truy cập API trên Resource Server."
+          - id: "C"
+            answer: "ID Token là bearer credential API do Resource Server yêu cầu"
+            explanation: "Sai. Dùng ID Token để gọi API Resource Server là sai mô hình OIDC (sai `audience` và thiếu `scope` ủy quyền API)."
+          - id: "D"
+            answer: "ID Token thay cho refresh token khi gọi introspection API"
+            explanation: "Sai. Refresh token dùng để xin access token mới ở `/oauth2/token`; ID Token không thay thế refresh token và cũng không dùng cho mục đích này."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "CSRF, CORS và Kiểm thử WebFlux Security"
+    questions:
+      - index: 0
+        question: "Với WebFlux có form login và session cookie, xử lý CSRF phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt CSRF vì WebFlux không thể lưu session cookie"
+            explanation: "Sai. WebFlux hỗ trợ `WebSession` (mặc định dùng cookie `SESSION`) và cả `CookieServerCsrfTokenRepository`, nên trình duyệt vẫn tự đính kèm cookie và vẫn có nguy cơ CSRF."
+          - id: "B"
+            answer: "Giữ CSRF cho request ghi dữ liệu dựa vào session cookie"
+            explanation: "Đúng. Khi ứng dụng dùng cookie phiên (`WebSession`) trên trình duyệt, `CsrfWebFilter` cần được giữ bật cho các HTTP method thay đổi trạng thái (POST/PUT/DELETE/PATCH) để chống giả mạo yêu cầu liên trang."
+          - id: "C"
+            answer: "Dùng CORS để thay cho CSRF validation tại mỗi request"
+            explanation: "Sai. CORS không chặn các form submission hoặc simple POST request xuyên domain trong mọi trường hợp; CORS không thay thế được CSRF token."
+          - id: "D"
+            answer: "Dùng JWT decoder để đọc CSRF token từ session cookie"
+            explanation: "Sai. CSRF token được quản lý bởi `ServerCsrfTokenRepository` (như `WebSessionServerCsrfTokenRepository` hoặc `CookieServerCsrfTokenRepository`), không phải `ReactiveJwtDecoder`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với `WebTestClient`, configurer nào thêm CSRF token hợp lệ cho request test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`mutateWith(mockUser())` tự điền CSRF token vào request test"
+            explanation: "Sai. `SecurityMockServerConfigurers.mockUser()` chỉ giả lập `Authentication` trong ngữ cảnh bảo mật, không tự thêm CSRF token hợp lệ cho request POST/PUT/DELETE."
+          - id: "B"
+            answer: "`mutateWith(mockOidcLogin())` cung cấp CSRF token từ ID Token"
+            explanation: "Sai. `mockOidcLogin()` mô phỏng người dùng đăng nhập OIDC, không tự sinh CSRF token."
+          - id: "C"
+            answer: "`mutateWith(mockJwt())` cung cấp CSRF token từ JWT scope"
+            explanation: "Sai. `mockJwt()` giả lập Bearer `Jwt` cho Resource Server, không liên quan tới CSRF token."
+          - id: "D"
+            answer: "`mutateWith(csrf())` cung cấp CSRF token test cho WebFlux"
+            explanation: "Đúng. `SecurityMockServerConfigurers.csrf()` gắn CSRF token hợp lệ vào `WebTestClient` request/session để kiểm thử các endpoint có bật bảo vệ CSRF."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu REST API stateless xác thực thuần bằng Authorization: Bearer và không dùng cookie, đánh giá CSRF thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay CSRF bằng CORS allow-all để client gửi bearer token"
+            explanation: "Sai. Bật CORS allow-all (`*`) làm mở rộng bề mặt truy cập cross-origin không kiểm soát, không liên quan đến thay thế CSRF."
+          - id: "B"
+            answer: "CSRF vẫn cần như form cookie dù browser không tự gửi token"
+            explanation: "Sai. Tấn công CSRF khai thác việc trình duyệt tự động gửi credential (như cookie/HTTP Basic cache); khi client chủ động đính kèm Bearer token trong header bằng code, trình duyệt không tự gửi kèm theo request từ site lạ."
+          - id: "C"
+            answer: "Có thể tắt CSRF cho API nếu không dùng xác thực tự gửi kèm"
+            explanation: "Đúng. Nếu API hoàn toàn stateless, chỉ dùng `Authorization: Bearer` (không dùng cookie session hay cookie chứa token cho trình duyệt tự động gửi), việc tắt `csrf(ServerHttpSecurity.CsrfSpec::disable)` là hợp lý."
+          - id: "D"
+            answer: "Chỉ dùng CSP thay CSRF cho cả bearer API lẫn cookie sessions"
+            explanation: "Sai. Content Security Policy (CSP) hạn chế nguồn thực thi tài nguyên/script phía trình duyệt (giảm XSS), không bảo vệ chống CSRF cho cookie session."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Đối với HTTP CORS preflight, vì sao xử lý CORS cần chạy trước authentication?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Preflight mang JWT đầy đủ nên phải qua resource server trước"
+            explanation: "Sai. Theo đặc tả Fetch/CORS, trình duyệt không gửi header `Authorization` hay cookie credential trong request preflight `OPTIONS`."
+          - id: "B"
+            answer: "Xử lý preflight trước auth vì browser chưa gửi credentials"
+            explanation: "Đúng. Request `OPTIONS` preflight chỉ hỏi quyền gọi cross-origin và không kèm `Authorization` header hay cookie; nếu bộ lọc xác thực chạy trước, request preflight sẽ bị chặn `401` khiến trình duyệt hủy luôn request chính."
+          - id: "C"
+            answer: "Preflight dùng CSRF token nên phải được authenticate như POST"
+            explanation: "Sai. Preflight dùng phương thức `OPTIONS` không mang CSRF token và là bước kiểm tra của trình duyệt trước khi gửi request chính."
+          - id: "D"
+            answer: "Preflight chỉ xuất hiện ở WebSocket, không liên quan HTTP security"
+            explanation: "Sai. CORS preflight là cơ chế chuẩn của HTTP/HTTPS trình duyệt cho các cross-origin API request."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong WebFlux, thành phần nào thường cấu hình xử lý CORS cho HTTP exchange?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`AuthenticationWebFilter` tự sinh Access-Control-Allow-Origin"
+            explanation: "Sai. `AuthenticationWebFilter` thực hiện trích xuất và xác thực credentials, không thiết lập CORS headers."
+          - id: "B"
+            answer: "`AuthorizationWebFilter` tự quản lý allowed CORS headers"
+            explanation: "Sai. `AuthorizationWebFilter` đánh giá quyền truy cập route dựa trên `ReactiveAuthorizationManager`, không xử lý CORS preflight."
+          - id: "C"
+            answer: "`CorsWebFilter` thực thi chính sách origin và method"
+            explanation: "Đúng. `ServerHttpSecurity.cors(...)` tích hợp `CorsWebFilter` (dùng `CorsConfigurationSource`) ở đầu chuỗi `WebFilter` để kiểm tra origin, methods, headers và phản hồi preflight."
+          - id: "D"
+            answer: "`CsrfWebFilter` thiết lập origin policy cho browser preflight"
+            explanation: "Sai. `CsrfWebFilter` chỉ xác minh CSRF token cho các state-changing request, không cấu hình CORS policy."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi tự tạo `WebTestClient` từ application context, bước nào tích hợp Spring Security test hỗ trợ mock principal?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng `oidcLogin()` từ Servlet vào WebTestClient builder"
+            explanation: "Sai. `oidcLogin()` của `SecurityMockMvcRequestPostProcessors` thuộc Servlet `MockMvc`, không dùng cho `WebTestClient` reactive."
+          - id: "B"
+            answer: "Áp dụng `mockJwt()` để bootstrap toàn bộ ApplicationContext"
+            explanation: "Sai. `mockJwt()` là mutator cho từng request sau khi `WebTestClient` đã được cấu hình `springSecurity()`, không phải bước bootstrap `ApplicationContext`."
+          - id: "C"
+            answer: "Áp dụng `csrf()` để tạo ServerWebExchange SecurityWebFilterChain"
+            explanation: "Sai. `csrf()` chỉ thêm CSRF token cho request test, không đăng ký `SecurityMockServerConfigurers` vào `WebTestClient` builder."
+          - id: "D"
+            answer: "Áp dụng `springSecurity()` rồi sử dụng `mutateWith(mockUser())`"
+            explanation: "Đúng. Dùng `WebTestClient.bindToApplicationContext(context).apply(SecurityMockServerConfigurers.springSecurity()).configureClient().build()` để kích hoạt security filter chain trong test, sau đó gắn principal giả lập qua `.mutateWith(mockUser())`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để kiểm thử phân quyền JWT Resource Server bằng WebTestClient mà không gọi IdP, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`mutateWith(mockJwt())` cung cấp principal JWT khi test"
+            explanation: "Đúng. `SecurityMockServerConfigurers.mockJwt()` (có thể tùy biến `.jwt(...)` hoặc `.authorities(...)`) đưa `JwtAuthenticationToken` trực tiếp vào chuỗi bảo mật WebFlux mà không cần gọi JWKS/IdP."
+          - id: "B"
+            answer: "`mutateWith(mockOidcLogin())` tạo bearer JWT Resource Server"
+            explanation: "Sai. `mockOidcLogin()` tạo `OAuth2AuthenticationToken` của phiên OIDC Client login, không phải `JwtAuthenticationToken` của Resource Server."
+          - id: "C"
+            answer: "`mutateWith(mockUser())` xác minh chữ ký JWT bằng JWKS"
+            explanation: "Sai. `mockUser()` chỉ tạo user/password principal đơn giản và không xác minh chữ ký JWT qua JWKS."
+          - id: "D"
+            answer: "`mutateWith(csrf())` tạo bearer access token trong header"
+            explanation: "Sai. `csrf()` chỉ gắn CSRF token, không tạo Bearer JWT cho Resource Server."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Để kiểm thử Reactive OAuth2/OIDC login của user trong WebTestClient, lựa chọn nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`mutateWith(mockOidcLogin())` cung cấp principal OIDC giả lập"
+            explanation: "Đúng. `SecurityMockServerConfigurers.mockOidcLogin()` thiết lập `OAuth2AuthenticationToken` chứa `OidcUser` (kèm `idToken`, `userInfo`, `authorities`) trong ngữ cảnh test WebFlux."
+          - id: "B"
+            answer: "`mutateWith(mockJwt())` mô phỏng OIDC browser login session"
+            explanation: "Sai. `mockJwt()` mô phỏng Bearer JWT cho Resource Server, không tạo principal `OidcUser` của `oauth2Login()`."
+          - id: "C"
+            answer: "`mutateWith(mockOAuth2Client())` tự chạy authorization code flow"
+            explanation: "Sai. `mockOAuth2Client()` giả lập `OAuth2AuthorizedClient` cho client gọi API ngoài (`@RegisteredOAuth2AuthorizedClient`), không chạy authorization code flow hay đặt OIDC login user."
+          - id: "D"
+            answer: "`mutateWith(oidcLogin())` dùng MockMvc login servlet trên WebFlux"
+            explanation: "Sai. `oidcLogin()` là request post-processor của `MockMvc` (Servlet); trên `WebTestClient` (Reactive) phải dùng `mockOidcLogin()`."
+        correctAnswerId: "A"

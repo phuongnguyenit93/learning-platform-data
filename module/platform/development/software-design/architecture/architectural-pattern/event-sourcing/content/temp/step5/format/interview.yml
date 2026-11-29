@@ -1,0 +1,1220 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Event Sourcing, Aggregate và Thiết kế Event bất biến"
+    questions:
+      - index: 0
+        question: "Trong Event Sourcing, vì sao chuỗi sự kiện nghiệp vụ bất biến được xem là nguồn dữ liệu để tái dựng trạng thái?"
+        knowledge: "Nguyên lý cốt lõi của Event Sourcing (Event Log as System of Record): thay vì ghi đè trạng thái hiện tại khiến lịch sử biến mất, mọi chuyển đổi hợp lệ được lưu thành chuỗi bất biến chỉ nối thêm (append-only) các Domain Event; trạng thái tại thời điểm hiện tại hoặc bất kỳ mốc quá khứ nào là kết quả của phép gấp trái (left fold) chuỗi sự kiện đó."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong Event Sourcing, chuỗi Domain Event bất biến chỉ nối thêm (`append-only`) là **nguồn sự thật duy nhất (System of Record)** vì mọi trạng thái hiện tại hay bất kỳ mốc quá khứ nào đều là một hàm xác định tính ra từ việc áp dụng lần lượt các sự kiện đó (`left fold`). Không giống lưu trạng thái hiện tại ghi đè làm mất lịch sử, chuỗi sự kiện giữ trọn cả *trạng thái* lẫn *nguyên nhân* tạo ra nó.
+
+          **2. Cơ chế cốt lõi:**
+          - **Append-only Facts:** Mỗi thay đổi hợp lệ không ghi đè dòng cũ mà nối thêm một sự kiện bất biến vào cuối stream.
+          - **Trạng thái là dữ liệu suy diễn:** `State = fold(initialState, events, apply)` — tương tự sổ cái ngân hàng lưu từng giao dịch nạp/rút để suy ra số dư.
+          - **Time Travel & Replay:** Có thể dựng lại đúng trạng thái tại thời điểm `T` bất kỳ hoặc sinh ra các báo cáo/projection mới trong tương lai mà trước đây chưa từng thiết kế.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Trạng thái số dư được tính bằng left fold chuỗi sự kiện:
+          long balance = events.stream().reduce(0L, (bal, evt) -> switch (evt) {
+              case AccountDeposited d -> bal + d.amount();
+              case AccountWithdrawn w -> bal - w.amount();
+          }, Long::sum);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý đánh đổi: vì không lưu trực tiếp bảng trạng thái chuẩn hóa ở Write Store, bạn không thể chạy câu `SQL SELECT ... WHERE balance > 1000` thẳng trên Event Store — đó là lý do Event Sourcing thường đi kèm CQRS projection để đọc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt Event Sourcing với cách lưu trạng thái hiện tại kèm bảng audit log như thế nào?"
+        knowledge: "Khác biệt về nguồn sự thật (Source of Truth) giữa Event Sourcing và State + Audit Log: trong mô hình bảng trạng thái + audit log, bản ghi trạng thái là nguồn chính còn audit log là sản phẩm phụ dễ bị lệch hoặc thiếu ngữ cảnh nguyên nhân (ví dụ hai bước cập nhật cùng một bảng); trong Event Sourcing, chính chuỗi event là nguồn sự thật duy nhất và trạng thái hiện tại chỉ là hình chiếu dẫn xuất từ event."
+        answer: |
+          **1. Trả lời trực diện:**
+          Điểm khác biệt nằm ở **nguồn chân lý (Source of Truth)**: trong mô hình State + Audit Log, bảng trạng thái là nguồn chính còn audit log chỉ là bản ghi phụ dễ bị sót hoặc lệch; trong Event Sourcing, chính chuỗi sự kiện là nguồn sự thật duy nhất còn trạng thái hiện tại chỉ là kết quả suy diễn từ chuỗi đó.
+
+          **2. Bảng so sánh chi tiết:**
+
+          | Tiêu chí | State + Audit Log | Event Sourcing |
+          | --- | --- | --- |
+          | **Nguồn sự thật** | Bảng trạng thái hiện tại (`UPDATE` tại chỗ) | Chuỗi Domain Event (`INSERT` append-only) |
+          | **Nguy cơ lệch pha** | Cao: code mới sửa bảng chính nhưng quên ghi audit log (hoặc ngược lại) | Không thể lệch: trạng thái *được sinh ra* từ chính các event |
+          | **Ngữ nghĩa nguyên nhân** | Audit log thường chỉ thấy `old_col -> new_col`, mất ý định nghiệp vụ | Tên event ghi rõ nguyên nhân (`OrderCancelledByFraud`, `CustomerRefunded`) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // State + Audit Log: dễ sót khi dev thêm hàm update mới mà quên chèn dòng vào audit_logs
+          // Event Sourcing: bắt buộc phát OrderCancelledByTimeout -> trạng thái & lịch sử luôn là 1!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu hệ thống chỉ cần ghi vết thay đổi kỹ thuật đơn thuần để kiểm tra (compliance) mà không cần replay, time-travel hay xây projection đa chiều, bảng `State + Audit Log` (hoặc CDC trigger) rẻ và đơn giản hơn nhiều so với Event Sourcing.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Một aggregate có thể tái dựng trạng thái hiện tại từ các sự kiện đã xảy ra theo trình tự nào?"
+        knowledge: "Cơ chế Rehydration (Event Replay trên Aggregate): khởi tạo Aggregate ở trạng thái mặc định ban đầu (version 0), tải toàn bộ stream sự kiện của đúng Aggregate ID theo thứ tự tăng dần nghiêm ngặt của stream sequence/version, và lần lượt gọi phương thức chuyển đổi trạng thái thuần túy (apply / when) cho từng sự kiện đến sự kiện cuối cùng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quá trình tái dựng (**Rehydration**) diễn ra theo trình tự 3 bước: khởi tạo Aggregate ở trạng thái rỗng ban đầu (`version = 0`), tải các sự kiện của đúng `streamId` theo thứ tự **`streamVersion` tăng dần nghiêm ngặt**, rồi gọi tuần tự hàm thuần túy `apply(event)` cho từng sự kiện đến hết stream.
+
+          **2. Trình tự thực thi chuẩn (có hoặc không có Snapshot):**
+          - **Bước 1:** Tạo instance Aggregate mặc định (`version = 0`) — hoặc nạp từ Snapshot gần nhất có `snapshotVersion = K`.
+          - **Bước 2:** Truy vấn Event Store: `WHERE stream_id = ? AND stream_version > K ORDER BY stream_version ASC`.
+          - **Bước 3:** Lặp từng sự kiện, cập nhật các trường trạng thái nội tại bằng `apply(event)` và tăng `currentVersion = event.streamVersion()`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          OrderAggregate agg = new OrderAggregate(); // version = 0
+          for (StoredEvent evt : eventStore.loadStream("Order-101", 0)) {
+              agg.apply(evt.payload());
+              agg.setVersion(evt.streamVersion());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không bao giờ sắp xếp sự kiện bằng `timestamp` của máy chủ khi rehydrate (vì có thể lệch đồng hồ hoặc trùng mili-giây); bắt buộc sắp xếp theo `streamVersion` nguyên tử.
+          - Hàm `apply(event)` **không được** chạy lại các quy tắc validation kiểm tra command (vì luật nghiệp vụ hôm nay có thể khác luật lúc sự kiện lịch sử xảy ra).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn aggregate boundary dựa trên các bất biến cần bảo vệ trong một transaction ra sao?"
+        knowledge: "Quy tắc thiết kế Aggregate Boundary (DDD & Event Sourcing): mỗi Aggregate là một ranh giới nhất quán tức thời (transactional consistency boundary) tương ứng với một event stream riêng; gom chung những thực thể cần kiểm tra bất biến đồng thời trong một lệnh ghi (ví dụ tổng hạn mức đơn hàng hoặc số dư tài khoản), còn mối quan hệ không đòi hỏi nhất quán tức thời thì tách Aggregate để giảm tranh chấp khóa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Mỗi Aggregate tương ứng với **một event stream** và là ranh giới **nhất quán tức thời (ACID/OCC)**: hãy gom vào cùng Aggregate những thực thể cần bảo vệ bất biến đồng thời trong một lệnh ghi, và tách riêng những thực thể chỉ cần nhất quán cuối cùng (eventual consistency) để giữ stream ngắn và tránh tranh chấp xung đột ghi.
+
+          **2. Tiêu chí phân định ranh giới Aggregate:**
+          - **Gom chung 1 Aggregate (1 Stream):** Khi quy tắc bắt buộc phải đúng ngay tức khắc trong 1 transaction (ví dụ `Order` và `OrderItems` để giữ bất biến tổng tiền <= hạn mức tối đa).
+          - **Tách Aggregate riêng (nhiều Stream):** Khi mối quan hệ không cần nhất quán tức thời hoặc có độ phình lớn (ví dụ `Customer` và danh sách hàng nghìn `Order` của khách hàng đó — nếu gom chung, mỗi đơn mới sẽ gây OCC conflict trên `Customer`).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Đúng: Stream "Order-42" giữ Order + OrderLines (bảo vệ tổng tiền đơn).
+          // Stream "Inventory-SKU1" giữ tồn kho riêng; phối hợp đặt hàng qua Saga/Process Manager!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến của người mới: thiết kế Aggregate quá to theo quan hệ sở hữu dữ liệu (như gom toàn bộ `Warehouse` thành 1 stream) làm cho hàng trăm request ghi vào cùng 1 stream dẫn tới bão lỗi `OptimisticConcurrencyException` và stream dài hàng triệu sự kiện.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt command thể hiện ý định với event xác nhận sự kiện nghiệp vụ đã xảy ra như thế nào?"
+        knowledge: "Ngữ nghĩa đối lập giữa Command và Event: Command dùng mệnh lệnh thức (ví dụ PlaceOrder), biểu thị ý định chưa chắc chắn có thể bị từ chối nếu vi phạm bất biến nghiệp vụ và hướng tới một Aggregate đích; Event dùng thì quá khứ (OrderPlaced), là sự thật lịch sử đã được chấp nhận, bất biến và không thể bị từ chối khi phát lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Command** là yêu cầu mang tính **ý định ở hiện tại/tương lai** (có thể bị từ chối nếu vi phạm quy tắc), hướng tới đúng một `Aggregate` xử lý; còn **Event** là **sự thật lịch sử đã xảy ra ở thì quá khứ**, bất biến và không bao giờ bị từ chối khi replay.
+
+          **2. Bảng phân biệt Command vs Domain Event:**
+
+          | Tiêu chí | Command | Domain Event |
+          | --- | --- | --- |
+          | **Ngữ pháp đặt tên** | Động từ mệnh lệnh (`PlaceOrder`, `WithdrawMoney`) | Thì quá khứ (`OrderPlaced`, `MoneyWithdrawn`) |
+          | **Khả năng từ chối** | **Có thể bị từ chối** nếu vi phạm bất biến | **Không thể từ chối** (đã là sự thật được chấp nhận) |
+          | **Số lượng bên nhận** | Đúng `1` Command Handler / Aggregate đích | `0..N` subscriber / projection lắng nghe |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record WithdrawMoneyCommand(String accountId, long amount) {} // Có thể ném InsufficientFundsException
+          record MoneyWithdrawnEvent(String accountId, long amount, long newBalance) {} // Sự thật đã ghi vào Event Store
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một Command có thể sinh ra **0, 1 hoặc nhiều Event** (ví dụ command `CancelOrder` trên đơn đã hủy trước đó có thể trả về kết quả thành công idempotent với 0 event mới, hoặc phát cả `OrderCancelled` và `RefundRequested`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi đặt tên event theo thì quá khứ, bạn làm rõ ngữ nghĩa nghiệp vụ thay vì chi tiết kỹ thuật ra sao?"
+        knowledge: "Ngôn ngữ phổ quát (Ubiquitous Language) trong thiết kế Domain Event: tránh các tên CRUD mơ hồ như OrderUpdated hay UserTableChanged vốn mất ý định nghiệp vụ; đặt tên chính xác theo biến cố miền bằng thì quá khứ (ShippingAddressChanged, OrderCancelledByCustomer, PaymentAuthorized) để cả chuyên gia nghiệp vụ lẫn projection sau này hiểu đúng nguyên nhân thay đổi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng **Ubiquitous Language (Ngôn ngữ phổ quát của DDD)**: đặt tên event phản ánh chính xác biến cố nghiệp vụ mà chuyên gia miền sử dụng ở thì quá khứ (`OrderCancelledByCustomer`, `ShippingAddressUpdated`), thay vì dùng tên CRUD chung chung (`OrderUpdated`, `RowModified`) vốn làm mất nguyên nhân nghiệp vụ.
+
+          **2. So sánh tên kỹ thuật CRUD vs Tên nghiệp vụ:**
+
+          | Tên kỹ thuật CRUD (Nên tránh) | Tên Domain Event rõ nghĩa (Nên dùng) | Giá trị mang lại |
+          | --- | --- | --- |
+          | `OrderUpdated(status="CANCELLED")` | `OrderCancelledByCustomer` / `OrderCancelledDueToFraud` | Biết rõ *tại sao* hủy để gửi email/thống kê chính xác |
+          | `UserRowUpdated(email, phone)` | `CustomerEmailChanged` / `CustomerPhoneVerified` | Tách biệt rõ các quy trình xác thực và thông báo khác nhau |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Nhìn tên event trong log biết ngay chuyện gì đã xảy ra:
+          record LoanApplicationRejectedForLowCreditScore(String appId, int score, Instant rejectedAt) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh đặt tên event như một mệnh lệnh (`SendNotificationEvent`) — điều đó tạo ra sự phụ thuộc ngầm về hành động tiếp theo thay vì mô tả sự việc đã xảy ra ở nguồn phát.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn lựa chọn mức độ chi tiết của event để hỗ trợ tiến hóa nghiệp vụ mà không tạo quá nhiều sự kiện như thế nào?"
+        knowledge: "Cân bằng độ hạt của Event (Event Granularity): mỗi event nên đại diện cho một quyết định nghiệp vụ nguyên tử có ý nghĩa độc lập (tránh gộp toàn bộ thay đổi không liên quan vào một fat event khổng lồ cũng như tránh tách từng field nhỏ thành chục event vụn khiến khó đọc và phình stream); xem xét các projection tương lai cần phân biệt sự kiện gì."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chọn độ hạt ở mức **một quyết định nghiệp vụ nguyên tử có ý nghĩa độc lập**: không gộp mọi thay đổi rời rạc vào một `EntityUpdated` khổng lồ, nhưng cũng không băm nhỏ từng thuộc tính lẻ tẻ của cùng một thao tác thành hàng chục event vụn gây phình stream.
+
+          **2. Nguyên tắc cân bằng độ hạt (Granularity):**
+          - **Quá thô (Coarse/Fat):** `CustomerUpdated` chứa cả 30 trường -> không biết trường nào thực sự đổi, khó lọc projection.
+          - **Quá mịn (Too Fine):** Lệnh `CreateOrder` lại phát ra 5 event riêng (`OrderIdAssigned`, `CustomerLinked`, `CurrencySet`, `Line1Added`, `Created`) -> stream phình to gấp 5 lần và khó đọc.
+          - **Vừa chuẩn:** Một lệnh nghiệp vụ gắn kết phát ra 1 (hoặc vài) event đại diện cho kết quả nghiệp vụ hoàn chỉnh (ví dụ `OrderPlaced` chứa danh sách dòng hàng ban đầu, kèm `PromoCodeApplied` nếu có quy tắc khuyến mãi riêng).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Cập nhật địa chỉ giao hàng gồm (street, city, postalCode) là 1 quyết định nguyên tử -> 1 event:
+          record ShippingAddressChanged(String orderId, String street, String city, String postalCode) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Quy tắc thực chiến: hãy hỏi *"Có projection hoặc nghiệp vụ nào trong tương lai cần phản ứng riêng với phần thay đổi này không?"* — nếu có, hãy tách event riêng; nếu các trường luôn thay đổi cùng nhau như một Value Object, giữ chung trong 1 event.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quyết định trường dữ liệu nào cần lưu trong event để tái dựng trạng thái nhiều năm sau ra sao?"
+        knowledge: "Tính tự chứa (Self-Containment) và độ tối giản của Event Payload: lưu toàn bộ dữ liệu phản ánh sự kiện đã xảy ra tại thời điểm đó (ví dụ giá bán tại lúc đặt, mã tiền tệ, lý do hủy, ID tham chiếu) để không phải truy vấn ngược trạng thái bên ngoài vốn đã đổi qua nhiều năm, đồng thời tránh nhồi dữ liệu dư thừa không thuộc phạm vi sự kiện hay dữ liệu có thể tự suy ra."
+        answer: |
+          **1. Trả lời trực diện:**
+          Payload của event phải **tự chứa (self-contained)** toàn bộ các giá trị lịch sử đúng tại thời điểm biến cố xảy ra (như giá bán lúc mua, thuế suất, mã tiền tệ, lý do) để không phải tra cứu bảng ngoài khi replay nhiều năm sau, nhưng vẫn **tối giản** (không nhồi dữ liệu dư thừa không liên quan hoặc giá trị có thể tính suy diễn).
+
+          **2. Checklist quyết định trường lưu trong Event:**
+          - **Bắt buộc lưu (Snapshot of Facts at T):** Giá sản phẩm lúc đặt (`unitPriceAtPurchase`), tỷ giá lúc giao dịch, phần trăm giảm giá áp dụng — vì bảng giá hiện tại sẽ thay đổi sau vài năm.
+          - **Không nên nhồi vào Event:** Dữ liệu mô tả sản phẩm quá lớn không ảnh hưởng bất biến (như bài viết mô tả HTML dài, hình ảnh) hoặc tổng tiền có thể suy ra chính xác từ các dòng hàng (trừ khi quy tắc làm tròn phức tạp cần chốt cứng).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Đủ tự chứa để replay sau 5 năm kể cả khi giá gốc của SKU-1 đã tăng gấp đôi:
+          record OrderItemAdded(String orderId, String sku, int qty, long unitPriceAtOrder, String currency) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu chỉ lưu `sku` mà quên lưu `unitPriceAtOrder`, khi replay stream 2 năm sau mà lấy giá từ bảng `Products` hiện tại thì tổng tiền hóa đơn lịch sử sẽ bị sai hoàn toàn!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một yêu cầu sửa thông tin khách hàng được chấp nhận, bạn thiết kế các event để biểu diễn thay đổi thực sự như thế nào?"
+        knowledge: "Mô hình hóa ý định thay đổi thành Domain Event có ngữ nghĩa (Delta/Intent-Specific Events): thay vì phát một event CustomerUpdated chứa toàn bộ snapshot hồ sơ đè lên mọi trường, tách thành các event gắn với nghiệp vụ cụ thể (CustomerEmailChanged, BillingAddressUpdated, CustomerVerified) giúp projection lọc chính xác, kiểm toán rõ ràng và giảm xung đột gộp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chuyển đổi yêu cầu sửa thông tin thành **một hoặc nhiều Domain Event chuyên biệt phản ánh đúng thay đổi thực tế (delta có ngữ nghĩa)** như `CustomerEmailChanged` hay `BillingAddressUpdated`, thay vì phát một event `CustomerUpdated` chung chung mang theo toàn bộ hồ sơ.
+
+          **2. Lợi ích của Delta/Intent-Specific Events:**
+          - **Chỉ phát những gì thực sự đổi:** Nếu người dùng gửi form lên nhưng chỉ sửa email còn địa chỉ giữ nguyên, chỉ phát `CustomerEmailChanged` (không phát sự kiện rác cho địa chỉ).
+          - **Projection phản ứng chính xác:** Hệ thống gửi mail xác minh chỉ lắng nghe `CustomerEmailChanged` mà không bị kích hoạt nhầm khi khách đổi số điện thoại.
+          - **Kiểm toán minh bạch:** Lưu rõ `oldValue` và `newValue` ngay trong event khi cần theo dõi vết thay đổi.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          List<DomainEvent> events = new ArrayList<>();
+          if (!Objects.equals(state.email(), cmd.newEmail()))
+              events.add(new CustomerEmailChanged(cmd.customerId(), state.email(), cmd.newEmail()));
+          if (!Objects.equals(state.address(), cmd.newAddress()))
+              events.add(new BillingAddressUpdated(cmd.customerId(), cmd.newAddress()));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhớ kiểm tra sự khác biệt thực tế (`!Objects.equals`) trước khi tạo event: nếu giá trị gửi lên giống hệt trạng thái hiện tại, trả về thành công idempotent với 0 event mới để tránh làm nhiễu stream.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn giải thích vì sao không nên sửa hoặc ghi đè trực tiếp một event lịch sử đã được lưu như thế nào?"
+        knowledge: "Nguyên lý bất biến lịch sử (Immutability of Facts): sửa hoặc xóa event cũ phá vỡ tính toàn vẹn kiểm toán, làm lệch trạng thái của các projection/hệ thống downstream đã tiêu thụ sự kiện trước đó (khiến read model và event store bất nhất vĩnh viễn) và làm vô hiệu hóa tính nhất quán của snapshot; mọi sai sót phải được xử lý bằng sự kiện mới bù trừ hoặc điều chỉnh."
+        answer: |
+          **1. Trả lời trực diện:**
+          Không bao giờ được sửa hoặc xóa trực tiếp event lịch sử vì nó là sự thật đã xảy ra và đã có thể được hàng loạt **projection, snapshot, hệ thống downstream** tiêu thụ. Sửa quá khứ sẽ phá hỏng dấu vết kiểm toán và tạo ra sự bất nhất vĩnh viễn giữa Event Store với các hệ thống đọc.
+
+          **2. Bốn hệ quả nghiêm trọng khi sửa/xóa event cũ:**
+          - **Lệch Read Model vĩnh viễn:** Các projection đã chạy qua `globalPosition` cũ sẽ không biết dữ liệu đã đổi để cập nhật lại.
+          - **Hỏng Snapshot:** Snapshot lưu trạng thái tại `version = 100` vẫn mang dấu tích của sự kiện cũ trước khi bị sửa.
+          - **Mất toàn vẹn kiểm toán:** Không còn giải trình được vì sao lúc `T1` hệ thống đã gửi email hoặc xuất tiền dựa trên sự kiện cũ.
+          - **Phá hỏng cơ chế cache/replication:** Các node đọc hoặc broker đã sao chép sự kiện bất biến trước đó không đồng bộ được phép `UPDATE`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Sai: SQL UPDATE events SET payload = ... WHERE event_id = 'E-12';
+          // Đúng: Nối thêm sự kiện bù trừ/điều chỉnh vào cuối stream:
+          append(new InvoiceAmountAdjusted("INV-9", oldAmount, correctedAmount, "Sửa lỗi nhập đơn giá", "E-12"));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trường hợp ngoại lệ thực tế duy nhất liên quan đến luật xóa dữ liệu cá nhân (GDPR): thay vì sửa payload event, ta dùng kỹ thuật **Crypto-Shredding** (hủy khóa mã hóa của user đó) để nội dung PII không thể giải mã được nữa mà cấu trúc stream vẫn giữ nguyên bất biến.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Xử lý Command, Event Store và Kiểm soát Đồng thời"
+    questions:
+      - index: 0
+        question: "Trong command handler, bạn sẽ tải lịch sử, kiểm tra bất biến và tạo event mới theo quy trình nào?"
+        knowledge: "Chu kỳ xử lý Command chuẩn (Load -> Decide -> Append): nạp chuỗi event (hoặc snapshot + phần event mới hơn) từ Event Store theo stream ID để tái dựng trạng thái Aggregate và lấy currentVersion; thực thi phương thức quyết định (handle/decide) kiểm tra bất biến để sinh ra danh sách uncommitted events; cuối cùng ghi nguyên tử các event mới vào Event Store kèm expectedVersion."
+        answer: |
+          **1. Trả lời trực diện:**
+          Command handler chạy theo chu kỳ 3 pha chuẩn **Load -> Decide -> Append**: tải lịch sử stream (hoặc snapshot + event mới hơn) để rehydrate trạng thái và lấy `currentVersion`, thực thi hàm quyết định kiểm tra bất biến để sinh event mới, rồi ghi nguyên tử lô event đó kèm `expectedVersion`.
+
+          **2. Chi tiết 3 pha xử lý Command:**
+          - **Load (Rehydrate):** Nạp `Snapshot` mới nhất + các event có `streamVersion > snapshotVersion`, tái dựng Aggregate và ghi nhớ `expectedVersion`.
+          - **Decide (Validate & Emit):** Kiểm tra quy tắc nghiệp vụ trên trạng thái vừa dựng -> tạo danh sách `uncommittedEvents` (hoặc ném Domain Exception).
+          - **Append (Commit with OCC):** Ghi toàn bộ `uncommittedEvents` vào Event Store trong một transaction kèm điều kiện `streamVersion == expectedVersion`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          var loaded = eventStore.load(streamId); // Trả về state + expectedVersion
+          List<DomainEvent> newEvents = BankAccountDecider.decide(loaded.state(), cmd);
+          eventStore.append(streamId, loaded.version(), newEvents);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không tự ý tăng hay cập nhật trạng thái trong bộ nhớ bằng hàm `apply` rồi quên lưu; trong mô hình hàm thuần túy (`Decider`), `decide` chỉ *trả ra* danh sách event mới rồi `append` mới chốt xuống Event Store.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi command không thỏa bất biến hiện tại, bạn xử lý việc từ chối mà không ghi event sai ra sao?"
+        knowledge: "Tách bạch giai đoạn Decide (thuần túy, có thể từ chối) với giai đoạn Apply (luôn thành công): kiểm tra toàn bộ quy tắc và bất biến trước khi phát sinh event; nếu không hợp lệ thì trả về lỗi nghiệp vụ/Domain Exception ngay và tuyệt đối không ghi event thất bại vào stream trạng thái (chỉ log/metric hoặc phát sự kiện kiểm toán riêng nếu yêu cầu nghiệp vụ đòi hỏi theo dõi nỗ lực thất bại)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tách biệt hoàn toàn pha **Decide** (kiểm tra bất biến, có quyền ném lỗi hoặc trả `Rejected`) khỏi pha **Apply** (chuyển đổi trạng thái tất định, luôn thành công). Khi command vi phạm bất biến, handler từ chối ngay ở pha `Decide` và **tuyệt đối không ghi event rác vào stream trạng thái của Aggregate**.
+
+          **2. Cơ chế bảo vệ stream sạch:**
+          - **Validate trước, Emit sau:** Mọi kiểm tra (`balance >= amount`, `status == DRAFT`) phải xong xuôi trước khi tạo bất kỳ `DomainEvent` nào.
+          - **Không ghi `WithdrawalFailed` vào stream số dư:** Stream của Aggregate chỉ phản ánh các chuyển đổi làm thay đổi trạng thái hợp lệ. Nếu nghiệp vụ yêu cầu theo dõi số lần nhập sai hoặc nỗ lực gian lận, hãy ghi sang log/metrics hoặc một Audit Stream tách biệt hoàn toàn.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          List<Event> decide(AccountState state, Withdraw cmd) {
+              if (cmd.amount() <= 0 || state.balance() < cmd.amount())
+                  throw new InsufficientFundsException("Số dư không đủ"); // Không phát event vào stream!
+              return List.of(new MoneyWithdrawn(cmd.accountId(), cmd.amount()));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất nhiều người mới làm Event Sourcing ghi `OrderRejectedEvent` vào giữa stream bình thường chỉ để ghi log — làm tăng độ dài stream vô ích và khiến hàm `apply` phải xử lý hàng loạt sự kiện no-op!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt event store của một aggregate với message broker dùng để phân phối integration event như thế nào?"
+        knowledge: "Vai trò khác biệt giữa Event Store (lưu trữ dài hạn bất biến, truy vấn theo từng stream ID, bảo đảm thứ tự và optimistic concurrency tại điểm ghi) và Message Broker như Kafka/RabbitMQ (vận chuyển thông điệp bất đồng bộ, tiêu thụ theo nhóm subscriber, giữ dữ liệu hữu hạn); kết nối an toàn giữa hai hệ thống thường qua Transactional Outbox hoặc Polling/CDC từ Event Store."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Event Store** là **cơ sở dữ liệu lưu trữ dài hạn (System of Record)** tối ưu cho đọc/ghi theo `streamId` kèm kiểm soát xung đột `expectedVersion`; còn **Message Broker** (Kafka, RabbitMQ) là **hạ tầng vận chuyển thông điệp** để phân phối bất đồng bộ cho nhiều consumer bên ngoài và không thay thế cho cơ sở dữ liệu kiểm tra bất biến lúc ghi.
+
+          **2. Bảng so sánh Event Store vs Message Broker:**
+
+          | Tiêu chí | Event Store (EventStoreDB / Postgres) | Message Broker (Kafka / RabbitMQ) |
+          | --- | --- | --- |
+          | **Mục đích chính** | Lưu trữ bất biến vĩnh viễn + Rehydrate từng Aggregate | Vận chuyển thông điệp decoupling giữa các service |
+          | **Khả năng truy vấn** | Đọc trực tiếp từng `streamId` (`O(1)` theo index) | Đọc tuần tự topic/partition (không tối ưu query random theo Aggregate ID) |
+          | **Kiểm soát đồng thời** | Có `expectedVersion` (OCC) ngay lúc `append` | Không hỗ trợ OCC theo từng Aggregate stream |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Luồng an toàn: Ghi Event Store (kèm Outbox cùng transaction) -> Relay đẩy Integration Event sang Kafka
+          eventStore.appendWithOutbox(streamId, expectedVer, domainEvents, integrationEvents);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến: dùng Kafka làm Event Store duy nhất — khi muốn load nhanh 1 `Order-999` nằm rải trong partition có hàng trăm triệu event khác, bạn vẫn phải tự dựng thêm chỉ mục/snapshot store riêng, và Kafka không có cơ chế OCC `expectedVersion` nguyên tử cho từng stream!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn stream ID và quy ước định danh để tách lịch sử của các aggregate khác nhau ra sao?"
+        knowledge: "Thiết kế Stream ID nhất quán và phân tách theo Aggregate: sử dụng định danh ghép loại Aggregate và khóa duy nhất (ví dụ Order-{orderId} hoặc cột kép aggregate_type + aggregate_id) giúp tra cứu trực tiếp một stream độc lập, tránh xung đột ID giữa các loại thực thể khác nhau và hỗ trợ phân mảnh (sharding/partitioning) theo stream."
+        answer: |
+          **1. Trả lời trực diện:**
+          Quy ước `streamId` theo định dạng ghép **`{AggregateType}-{AggregateId}`** (hoặc lưu cặp cột `(aggregate_type, aggregate_id)`) sử dụng khóa duy nhất ổn định (như UUID), giúp phân tách rạch ròi lịch sử từng loại Aggregate, tránh đụng độ ID và hỗ trợ phân vùng (sharding) trực tiếp theo `streamId`.
+
+          **2. Nguyên tắc đặt Stream ID chuẩn:**
+          - **Tránh dùng ID số tự tăng trơn (`"100"`):** Nếu cả `Order` và `Invoice` đều dùng stream ID `"100"`, hai stream sẽ trộn lẫn vào nhau -> luôn gắn tiền tố loại (`"Order-100"`, `"Invoice-100"`).
+          - **Dùng định danh bất biến:** Không dùng email hay số điện thoại (những thứ người dùng có thể đổi) làm `streamId`; dùng UUID hoặc mã định danh kỹ thuật bất biến.
+          - **Tối ưu phân mảnh:** Hash/partition theo `streamId` giữ toàn bộ event của một Aggregate nằm cùng một shard/partition.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          String streamId = "BankAccount-" + accountUuid; // Phân tách rõ với "Customer-" + customerUuid
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong một số trường hợp đặc biệt (như đảm bảo tính duy nhất toàn cục `email` trước khi tạo `User-{uuid}`), có thể áp dụng mẫu *Reservation Stream* hoặc bảng ràng buộc `UNIQUE(email)` đi kèm cùng transaction với Event Store.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Một event store cần lưu những metadata nào để phục vụ thứ tự, phiên bản, kiểm toán và truy vết?"
+        knowledge: "Cấu trúc Metadata chuẩn của bản ghi Event Store: eventId (UUID duy nhất để khử trùng), streamId và streamVersion (thứ tự cục bộ + khóa chống ghi đè), globalPosition (thứ tự toàn cục cho projection), eventType và schemaVersion, occurredAt (UTC), cùng correlationId, causationId và actorId để truy vết chuỗi nhân quả đa dịch vụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một bản ghi trong Event Store cần lưu bộ metadata gồm 4 nhóm: **định danh chống trùng (`eventId`)**, **thứ tự & đồng thời (`streamId`, `streamVersion`, `globalPosition`)**, **tiến hóa schema (`eventType`, `schemaVersion`)**, và **truy vết kiểm toán (`occurredAt`, `correlationId`, `causationId`, `actorId`)**.
+
+          **2. Bảng tổng hợp các trường Metadata thiết yếu:**
+
+          | Nhóm | Trường Metadata | Vai trò chính |
+          | --- | --- | --- |
+          | **Định danh & Schema** | `eventId`, `eventType`, `schemaVersion` | Khử trùng lặp (idempotency) và định tuyến Upcaster/Deserializer |
+          | **Thứ tự & OCC** | `streamId`, `streamVersion`, `globalPosition` | Tái dựng đúng thứ tự Aggregate, khóa `UNIQUE` cho OCC, checkpoint projection |
+          | **Kiểm toán & Truy vết** | `occurredAt` (UTC), `correlationId`, `causationId`, `actorId` | Dựng cây nhân quả đa dịch vụ và truy vết ai đã kích hoạt command |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record StoredEventRecord(
+              long globalPosition, UUID eventId, String streamId, long streamVersion,
+              String eventType, int schemaVersion, String payloadJson, Instant occurredAt,
+              String correlationId, String causationId, String actorId) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên tách **`correlationId`** (ID của yêu cầu gốc từ đầu) khỏi **`causationId`** (ID của command hoặc event *trực tiếp* sinh ra event này) — cặp trường này giúp vẽ chính xác đồ thị nhân quả khi debug Saga nhiều bước!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn mô tả yêu cầu ghi append-only có tính nguyên tử khi một command tạo nhiều event như thế nào?"
+        knowledge: "Tính nguyên tử ở mức Batch Append (Atomic Multi-Event Commit): một command có thể phát sinh nhiều Domain Event trên cùng một Aggregate; Event Store phải ghi toàn bộ lô sự kiện đó trong một transaction đơn lẻ với các số phiên bản tăng liên tiếp (v+1, v+2, ...), bảo đảm hoặc cả lô được lưu hoặc không có sự kiện nửa vời nào xuất hiện."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một command sinh ra nhiều Domain Event trên cùng Aggregate (ví dụ `[OrderConfirmed, LoyaltyPointsAwarded]`), thao tác `append` phải thực hiện ở mức **Batch Append nguyên tử (all-or-nothing)** trong một transaction duy nhất với các `streamVersion` tăng liên tiếp (`v+1, v+2, ...`).
+
+          **2. Yêu cầu kỹ thuật của Batch Append:**
+          - **Toàn vẹn Transaction:** Nếu sự kiện thứ 2 lỗi khi ghi (hoặc xung đột OCC), toàn bộ lô phải rollback để stream không bao giờ rơi vào trạng thái chỉ có sự kiện thứ 1.
+          - **Đánh số phiên bản liên tiếp:** Lô `K` sự kiện bắt đầu từ `expectedVersion` được gán lần lượt `expectedVersion + 1` đến `expectedVersion + K`.
+          - **Chống ghi lẻ với RDBMS:** Gói batch `INSERT` trong một `BEGIN ... COMMIT` (hoặc truyền mảng/stored procedure) kèm `UNIQUE(stream_id, stream_version)`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Giao dịch đơn lẻ ghi 2 event v=4 và v=5 khi expectedVersion=3:
+          eventStore.appendBatch("Order-1", 3L, List.of(new OrderConfirmed(...), new InvoiceGenerated(...)));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cần tránh ghi tách từng event riêng lẻ trong vòng `for` với auto-commit bật sẵn — nếu ứng dụng crash sau event đầu tiên, Aggregate sẽ bị mất nhất quán ngay trong chính Event Store!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi hai tiến trình cùng ghi vào một stream, bạn sử dụng expected version để phát hiện xung đột ra sao?"
+        knowledge: "Cơ chế Optimistic Concurrency Control (OCC) trong Event Store: khi lưu event mới, tiến trình gửi kèm expectedVersion (phiên bản cuối lúc đọc); Event Store kiểm tra nguyên tử (qua ràng buộc UNIQUE(stream_id, stream_version) hoặc compare-and-swap) và từ chối bằng ConcurrencyException nếu stream đã tiến lên phiên bản mới hơn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng **Optimistic Concurrency Control (OCC)**: khi tải Aggregate để xử lý command, tiến trình ghi nhớ phiên bản cuối cùng là `expectedVersion`; lúc ghi event mới ở `expectedVersion + 1`, Event Store kiểm tra nguyên tử (thường bằng ràng buộc `UNIQUE(stream_id, stream_version)` hoặc CAS) và ném `OptimisticConcurrencyException` nếu có tiến trình khác đã ghi vào vị trí đó trước.
+
+          **2. Diễn biến phát hiện xung đột:**
+          - Tiến trình A và B cùng đọc `Account-1` ở `version = 5` (số dư `100k`).
+          - A ghi trước: `streamVersion = 6`, thành công -> stream lên `6`.
+          - B ghi sau với `expectedVersion = 5` (cố chèn `streamVersion = 6`): vi phạm khóa `UNIQUE(stream_id, stream_version)` -> Event Store từ chối ngay, bảo vệ bất biến số dư không bị ghi đè!
+
+          **3. Ví dụ minh họa ngắn:**
+          ```sql
+          CREATE TABLE events (
+              global_pos BIGSERIAL PRIMARY KEY,
+              stream_id VARCHAR(128) NOT NULL,
+              stream_version BIGINT NOT NULL,
+              CONSTRAINT uq_stream_version UNIQUE (stream_id, stream_version)
+          );
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trường hợp tạo stream mới hoàn toàn, dùng hằng số đặc biệt **`expectedVersion = 0`** (hoặc `NO_STREAM = -1`) để hai yêu cầu khởi tạo trùng nhau cũng được phát hiện xung đột ngay tại bản ghi đầu tiên.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá khi nào nên retry command sau lỗi optimistic concurrency và khi nào cần yêu cầu người dùng quyết định lại như thế nào?"
+        knowledge: "Chiến lược xử lý Concurrency Conflict: chỉ nên tự động tải lại stream và retry command khi ý định người dùng vẫn giữ nguyên ý nghĩa và xung đột xảy ra trên biến độc lập hoặc các bước cộng dồn đơn giản (ví dụ ghi nhận hai giao dịch độc lập nếu đủ số dư); nếu trạng thái nền đã đổi làm mất tiền đề quyết định của người dùng (ví dụ giá/phiên bản hợp đồng đổi), phải trả lỗi xung đột (409) để người dùng xác nhận lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chỉ **tự động tải lại stream và retry command** (tối đa `2–3` lần với backoff nhỏ) khi ý định nghiệp vụ không phụ thuộc vào trạng thái chính xác mà người dùng vừa nhìn thấy (như cộng dồn điểm, trừ kho nếu còn đủ); ngược lại, phải **trả lỗi `409 Conflict` cho người dùng quyết định lại** khi tiền đề quyết định của họ đã thay đổi (như giá hợp đồng, nội dung điều khoản vừa bị người khác sửa).
+
+          **2. Bảng tiêu chí Retry tự động vs Báo người dùng:**
+
+          | Tình huống xung đột | Hành động xử lý | Ví dụ thực tế |
+          | --- | --- | --- |
+          | **Lệnh giao hoán / kiểm tra ngưỡng độc lập** | Reload stream + Re-decide + Retry (có giới hạn lần thử) | Hai khoản thanh toán đến cùng lúc trên 1 ví vẫn còn đủ số dư |
+          | **Tiền đề quyết định của người dùng bị thay đổi** | Trả `409 Conflict` kèm phiên bản mới để UI xác nhận lại | Người dùng A bấm *Duyệt hợp đồng v3*, nhưng B vừa sửa giá hợp đồng lên *v4* |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Retry tự động cho thao tác hệ thống không lệch ý định người dùng:
+          for (int attempt = 0; attempt < 3; attempt++) {
+              try { return executeOnce(cmd); }
+              catch (OptimisticConcurrencyException ex) { /* reload & re-evaluate invariant */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không retry mù bằng cách **giữ nguyên danh sách event cũ mà chỉ nâng số `expectedVersion`**! Phải chạy lại toàn bộ chu trình **Load -> Decide** từ trạng thái mới nhất để kiểm tra lại bất biến (ví dụ số dư lúc này có thể không còn đủ nữa).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Nếu hai command cùng dựa trên một trạng thái cũ, bạn xây dựng kiểm thử để xác nhận chỉ thay đổi hợp lệ được ghi ra sao?"
+        knowledge: "Kiểm thử tranh chấp đồng thời trên Event Store: chuẩn bị stream ở cùng phiên bản v, nạp đồng thời hai command vào hai luồng hoặc dùng barrier (CountDownLatch/CyclicBarrier) để ép cả hai cùng giữ expectedVersion = v khi gọi append; xác nhận đúng một lệnh thành công nâng stream lên v+1, lệnh còn lại nhận lỗi xung đột và không làm sai lệch bất biến."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng **`CyclicBarrier` hoặc `CountDownLatch`** để ép hai luồng cùng đọc Aggregate ở đúng phiên bản `v` (ví dụ tài khoản còn `100k` ở `v=1`), rồi đồng thời thực thi hai lệnh rút `80k` và gọi `append(expectedVersion = 1)`, sau đó khẳng định **đúng 1 lệnh thành công lên `v=2`**, lệnh còn lại nhận `OptimisticConcurrencyException` và số dư không bao giờ âm.
+
+          **2. Kịch bản kiểm thử chuẩn 2 pha:**
+          - **Kiểm thử mức Event Store:** Chèn 2 event cùng `expectedVersion = 1` song song -> khẳng định tổng số event trên stream chỉ tăng từ `1` lên `2`, không phải `3`.
+          - **Kiểm thử kết hợp Retry (nếu có):** Sau khi luồng 2 bắt `OptimisticConcurrencyException` và reload lại `v=2` (còn `20k`), chạy lại `decide(rút 80k)` -> phải bị từ chối bởi `InsufficientFundsException` chứ không được trừ âm tiền!
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          CyclicBarrier bothLoaded = new CyclicBarrier(2);
+          // Thread 1 & 2: load(streamId) -> bothLoaded.await() -> decide & append(expectedVersion=1)
+          // Assert: successCount == 1 && conflictCount == 1 && rehydrate(streamId).balance() == 20_000;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không dùng `Thread.sleep` để đoán thời điểm tranh chấp — `CyclicBarrier` trước bước `append` bảo đảm hai luồng luôn đụng độ tại cùng `expectedVersion` một cách tất định.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Replay xác định và Snapshot"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giữ hàm áp dụng event lên aggregate có tính xác định để replay ra cùng trạng thái như thế nào?"
+        knowledge: "Nguyên tắc Determinism của State Transition (apply(state, event) -> newState): hàm áp dụng sự kiện phải là hàm thuần túy (pure function) chỉ đọc dữ liệu từ trạng thái trước đó của chính Aggregate và payload/metadata của event, không rẽ nhánh dựa vào biến toàn cục, dữ liệu ngẫu nhiên hay trạng thái bên ngoài để mọi lần replay luôn cho cùng kết quả."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thiết kế hàm `apply(state, event)` thành một **hàm thuần túy (pure function)** hoàn toàn tất định: đầu ra chỉ phụ thuộc vào hai tham số đầu vào là trạng thái trước đó của Aggregate và nội dung của `event`, tuyệt đối không đọc đồng hồ hệ thống, bộ sinh số ngẫu nhiên, biến toàn cục hay thực hiện I/O bên ngoài.
+
+          **2. Quy tắc giữ tính xác định khi cài đặt `apply`:**
+          - **Không tính toán lại giá trị biến động:** Mọi quyết định thời điểm đó (tỷ giá, số thuế làm tròn, thời điểm hết hạn) được chốt ở hàm `decide` rồi ghi thẳng vào trường của `Event`.
+          - **Không dùng collection mất thứ tự:** Tránh phụ thuộc vào thứ tự duyệt của `HashSet`/`HashMap` nếu logic nhạy cảm với thứ tự — dùng `LinkedHashMap` hoặc cấu trúc sắp xếp rõ ràng.
+          - **Không ném ngoại lệ kiểm tra quy tắc kinh doanh mới:** `apply` chỉ cập nhật trạng thái từ sự thật đã được chấp nhận.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          AccountState apply(AccountState state, DomainEvent event) {
+              return switch (event) {
+                  case InterestCredited e -> state.withBalance(state.balance() + e.calculatedAmount());
+                  case AccountClosed e -> state.markClosed(e.closedAt()); // Lấy trực tiếp từ event!
+              };
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một bẫy tinh vi trong Java: dùng `LocalDate.now()` hoặc `UUID.randomUUID()` bên trong constructor của sự kiện được tạo lại khi upcast/replay, hoặc dùng `HashMap` nối chuỗi làm key rồi phụ thuộc vào hash seed — hãy đảm bảo mọi yếu tố ngẫu nhiên/thời gian chỉ sinh duy nhất một lần lúc command được xử lý.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Vì sao đọc thời gian hiện tại hoặc gọi API bên ngoài trong lúc apply event có thể khiến kết quả replay khác nhau?"
+        knowledge: "Nguồn gốc gây bất định khi Replay (Non-Deterministic Replay Hazards): thời gian now() thay đổi ở mỗi lần khôi phục, API bên ngoài có thể đổi dữ liệu, chậm hoặc ngưng hoạt động sau nhiều tháng; mọi giá trị phụ thuộc thời gian, tỷ giá hay kết quả từ dịch vụ ngoài phải được quyết định ở pha decide (khi xử lý command) và đóng băng lưu thẳng vào trong payload của Event."
+        answer: |
+          **1. Trả lời trực diện:**
+          Vì thời gian hệ thống (`Instant.now()`) và phản hồi từ API bên ngoài luôn biến đổi theo thời điểm gọi. Nếu hàm `apply` gọi các nguồn này lúc replay sau 6 tháng, cùng một sự kiện lịch sử sẽ tạo ra trạng thái hoàn toàn khác với trạng thái lúc giao dịch thực sự diễn ra (hoặc thất bại nếu API ngoài ngừng hoạt động).
+
+          **2. Phân tích rủi ro bất định cụ thể:**
+          - **Đọc `Instant.now()` trong `apply`:** Sự kiện mua vé diễn ra trước hạn khuyến mãi hôm qua, nhưng hôm nay replay lại thấy `now()` đã qua hạn -> tính sai trạng thái hợp lệ!
+          - **Gọi API tỷ giá/thuế bên ngoài trong `apply`:** Tỷ giá hôm nay khác tỷ giá lúc giao dịch, hơn nữa gọi HTTP trong lúc replay `1.000` event sẽ làm sập hiệu năng và dễ lỗi mạng.
+          - **Cách xử lý chuẩn:** Tiêm `Clock` và `ExchangeRateClient` vào **Command Handler (pha `decide`)**, đóng băng kết quả (`appliedRate`, `occurredAt`) vào **Event Payload** trước khi `append`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Pha decide (lúc chạy command): đóng băng thời gian và tỷ giá vào event
+          BigDecimal rate = fxClient.getRate("USD", "VND");
+          return List.of(new CurrencyExchanged(id, amountUsd, rate, amountUsd.multiply(rate), clock.instant()));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi hay gặp khi dùng thư viện/framework: đặt `private Instant createdAt = Instant.now();` ngay tại field khởi tạo mặc định của lớp Event — khi deserialize JSON hoặc tạo lại object, thời gian bị gán nhầm bằng thời điểm replay nếu JSON thiếu trường đó!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế quá trình replay để khôi phục aggregate khi stream chứa hàng nghìn sự kiện như thế nào?"
+        knowledge: "Kỹ thuật tối ưu Rehydration cho stream dài: kết hợp cơ chế Snapshot định kỳ (chỉ đọc từ snapshot mới nhất + các event có version > snapshot.version), đọc theo lô/streaming (cursor batch) để không tràn bộ nhớ, xem xét thiết kế lại Aggregate theo vòng đời ngắn hơn (ví dụ Closing the Books theo kỳ tháng/năm) nếu stream phình vô hạn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng đồng thời ba kỹ thuật: dùng **Snapshot định kỳ** để rút ngắn số sự kiện cần đọc xuống còn vài chục/vài trăm sự kiện đuôi, đọc Event Store theo **lô/streaming (batch cursor)** tránh nạp cả nghìn sự kiện vào RAM cùng lúc, và áp dụng mẫu **Closing the Books** chia stream theo kỳ nếu vòng đời thực thể kéo dài vô hạn.
+
+          **2. Ba tầng tối ưu Rehydration cho stream dài:**
+          - **Snapshot + Tail Events:** Đọc 1 bản snapshot ở `version = K`, chỉ tải tiếp `stream_version > K`.
+          - **Streaming / Batch Cursor:** Nạp từng trang 200–500 event, `apply` xong giải phóng ngay khỏi bộ nhớ thay vì `SELECT *` hàng chục nghìn dòng vào `List`.
+          - **Closing the Books (Tái thiết kế Aggregate):** Với tài khoản ngân hàng chạy nhiều năm, cuối mỗi tháng/năm chốt số dư cuối kỳ thành sự kiện `MonthlyPeriodClosed` ở stream kỳ mới (`Account-1-2026-12`), giữ mọi stream luôn ngắn tự nhiên.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          Snapshot snap = snapshotStore.findLatest(streamId).orElse(Snapshot.empty());
+          State state = snap.state();
+          long version = snap.version();
+          for (StoredEvent e : eventStore.streamFrom(streamId, version + 1, BATCH_SIZE)) {
+              state = apply(state, e); version = e.streamVersion();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu một Aggregate cứ phình tới hàng chục nghìn event trong vài ngày, trước khi vội thêm Snapshot hãy kiểm tra lại xem mình có đang **chọn Aggregate Boundary quá to** hay không (ví dụ gom mọi giao dịch của cả hệ thống vào 1 stream).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn thời điểm tạo snapshot dựa trên độ dài stream, chi phí tái dựng và tần suất ghi ra sao?"
+        knowledge: "Đánh đổi tần suất Snapshot (Snapshot Policy): cân bằng giữa chi phí đọc/replay N sự kiện (latency khởi tạo Aggregate) với chi phí tuần tự hóa, lưu trữ và ghi thêm snapshot (thường mỗi N sự kiện như 50–500 event hoặc bất đồng bộ ngoài luồng ghi chính); tránh tạo snapshot mỗi 1 event gây nhân đôi I/O ghi cho stream ít đọc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Chọn ngưỡng chụp Snapshot theo chu kỳ **`N` sự kiện (thường `50–500` events, ví dụ `version % 100 == 0`)** hoặc theo **ngưỡng thời gian rehydration (ví dụ `> 20ms`)**, và ưu tiên **ghi snapshot bất đồng bộ ngoài đường ghi chính** cho các stream ghi nhiều để không nhân đôi độ trễ lệnh `append`.
+
+          **2. Bảng đánh đổi tần suất chụp Snapshot:**
+
+          | Chính sách | Ưu điểm | Nhược điểm / Khi nào tránh |
+          | --- | --- | --- |
+          | **Mỗi `N` event (ví dụ `100`)** | Tái dựng tối đa `N-1` event, dễ dự đoán latency | Cần chọn `N` dựa trên tốc độ deserialize + `apply` thực tế |
+          | **Mỗi `1` event** | Đọc chỉ tốn 1 bản snapshot | Nhân đôi dung lượng lưu trữ và I/O ghi; vô nghĩa cho stream ngắn |
+          | **Async background snapshotter** | Không làm chậm Command Handler | Snapshot có thể trễ vài event so với HEAD (vẫn đúng 100% nhờ replay phần đuôi!) |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Sau khi append thành công lên version mới:
+          if (newVersion - latestSnapshotVersion >= 100) {
+              asyncSnapshotScheduler.trigger(streamId, newVersion);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng vội cài đặt Snapshot từ ngày đầu nếu 99% stream của bạn có vòng đời ngắn (`< 50` sự kiện, như một `Order` chỉ có 5–10 event từ lúc tạo đến khi giao xong) — lúc đó Snapshot chỉ làm tăng độ phức tạp không cần thiết!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Snapshot cần lưu phiên bản của stream và trạng thái aggregate ở thời điểm nào để có thể tiếp tục replay chính xác?"
+        knowledge: "Cấu trúc nhất quán của Snapshot Record: bắt buộc lưu streamId, lastAppliedVersion (đúng số phiên bản của event cuối cùng đã gộp vào snapshot), schemaVersion/loại mô hình snapshot và ảnh chụp đầy đủ trạng thái nội tại của Aggregate; khi khôi phục chỉ truy vấn các event có streamVersion > lastAppliedVersion để không bỏ sót hay áp dụng lặp sự kiện."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một bản ghi Snapshot bắt buộc phải lưu **`streamId`**, **`lastAppliedVersion`** (đúng số `streamVersion` của sự kiện cuối cùng đã được áp dụng vào ảnh chụp đó), **`schemaVersion`** của cấu trúc snapshot, và **toàn bộ trạng thái nội tại của Aggregate** tính đúng đến phiên bản đó.
+
+          **2. Quy tắc nối tiếp Replay sau Snapshot:**
+          - Nếu Snapshot ghi ở `lastAppliedVersion = 100`, khi rehydrate phải nạp trạng thái từ Snapshot rồi chỉ truy vấn các event có **`streamVersion > 100`** (`>= 101`).
+          - Dùng dấu `>` (strictly greater), tuyệt đối không dùng `>=` (sẽ áp dụng lặp sự kiện 100) hay bỏ qua việc lưu version (sẽ mất các sự kiện từ 101 trở đi).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record AggregateSnapshot(
+              String streamId, long lastAppliedVersion, int schemaVersion, String stateJson, String checksum) {}
+          // Load: state = fromSnapshot(snap); events = store.loadAfter(streamId, snap.lastAppliedVersion());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi tạo Snapshot bất đồng bộ trên một phiên bản cũ `v=100` trong lúc luồng chính đã ghi tới `v=105`, Snapshot **phải** ghi đúng `lastAppliedVersion = 100` (phiên bản thực sự đã áp dụng vào ảnh chụp đó), tuyệt đối không lấy `latestStreamVersion = 105` gán vào!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi snapshot bị hỏng hoặc không tương thích phiên bản phần mềm, bạn xác minh và phục hồi từ event gốc như thế nào?"
+        knowledge: "Chiến lược phục hồi an toàn khi Snapshot lỗi (Fallback to Full Replay): gắn schemaVersion hoặc checksum vào snapshot; khi phát hiện snapshot bị hỏng deserialization hoặc lệch phiên bản cấu trúc lớp Aggregate, bỏ qua snapshot đó (hoặc đánh dấu vô hiệu), tự động tái dựng lại từ đầu (version 0) từ chuỗi event gốc bất biến và ghi lại snapshot mới."
+        answer: |
+          **1. Trả lời trực diện:**
+          Gắn **`schemaVersion`** (cùng checksum nếu lưu tệp/blob) cho mỗi snapshot. Khi phát hiện snapshot hỏng dữ liệu hoặc không tương thích `schemaVersion` hiện tại, hệ thống **bỏ qua snapshot đó một cách an toàn và tự động fallback về Full Replay từ `version = 0`** dựa trên chuỗi event gốc (qua upcaster chuẩn), rồi ghi đè snapshot mới tương thích.
+
+          **2. Quy trình 4 bước phục hồi tự động:**
+          - **Bước 1 (Verify):** Kiểm tra `snapshot.schemaVersion == CURRENT_SNAPSHOT_SCHEMA` và hợp lệ deserialization/checksum.
+          - **Bước 2 (Fallback):** Nếu lỗi -> log cảnh báo + tăng metric `snapshot_fallback_total`, khởi tạo lại trạng thái rỗng ở `version = 0`.
+          - **Bước 3 (Full Replay):** Đọc toàn bộ stream từ `version = 1` (chạy qua Event Upcaster nếu cần) để dựng trạng thái chuẩn xác.
+          - **Bước 4 (Self-Heal):** Lưu lại snapshot mới theo `schemaVersion` hiện hành để các lần đọc sau nhanh trở lại.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          try {
+              var snap = snapshotStore.findCompatible(streamId, CURRENT_SCHEMA_VERSION);
+              if (snap.isPresent()) return replayFrom(snap.get());
+          } catch (SnapshotCorruptedException ex) { log.warn("Fallback full replay for {}", streamId, ex); }
+          return replayFromBeginning(streamId);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi nâng cấp code thêm trường mới vào Aggregate (ví dụ thêm `loyaltyTier` tính từ sự kiện lịch sử), nhớ tăng `CURRENT_SNAPSHOT_SCHEMA` — nếu không, code mới đọc snapshot cũ sẽ bị thiếu giá trị `loyaltyTier` (`null`/`0`)!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt snapshot phục vụ tối ưu truy cập với nguồn sự thật của hệ thống như thế nào?"
+        knowledge: "Snapshot là bộ nhớ đệm tối ưu hiệu năng có thể tái tạo (Disposable Performance Optimization), không phải System of Record: hoàn toàn có thể xóa sạch toàn bộ bảng snapshot và dựng lại 100% từ Event Store; không bao giờ tạo snapshot bằng cách chỉnh tay dữ liệu hay dùng snapshot làm nơi lưu thông tin không có trong chuỗi event gốc."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Event Store là nguồn sự thật (System of Record)** duy nhất và vĩnh viễn, còn **Snapshot chỉ là bộ nhớ đệm tối ưu hiệu năng có thể xóa và tạo lại bất cứ lúc nào (Disposable Cache)**. Không bao giờ được sửa tay snapshot hay lưu bất kỳ thông tin nghiệp vụ nào chỉ có ở snapshot mà không nằm trong chuỗi event gốc.
+
+          **2. Bảng so sánh Snapshot vs Event Store:**
+
+          | Tiêu chí | Event Store (System of Record) | Snapshot Store (Performance Cache) |
+          | --- | --- | --- |
+          | **Tính thiết yếu** | Không thể mất (mất là mất dữ liệu gốc) | Có thể xóa sạch (`TRUNCATE`) và dựng lại 100% từ Event Store |
+          | **Độ bền & Backup** | Backup nghiêm ngặt (PITR, đa vùng) | Không bắt buộc backup khắt khe như Event Store |
+          | **Thay đổi cấu trúc** | Bất biến; tiến hóa qua Upcaster | Chỉ cần nâng `schemaVersion` rồi vứt bản cũ dựng bản mới |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Kiểm thử tính đúng đắn: xóa sạch snapshotStore.deleteAll(), rehydrate lại từ EventStore -> trạng thái phải giống hệt 100%!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một sai lầm kiến trúc nghiêm trọng là *"xóa bớt các event cũ hơn snapshot để tiết kiệm dung lượng"* khi chưa áp dụng quy trình **Closing the Books** có sự kiện khởi đầu kỳ mới — làm vậy sẽ biến Snapshot thành nguồn sự thật duy nhất và đánh mất lịch sử replay!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Tiến hóa Schema, Bù trừ Dữ liệu và Bảo mật/Lưu trữ Event"
+    questions:
+      - index: 0
+        question: "Khi bổ sung thuộc tính mới vào payload event, bạn sẽ bảo đảm mã mới vẫn đọc được các sự kiện cũ ra sao?"
+        knowledge: "Nguyên tắc tương thích ngược khi tiến hóa Schema (Weak Schema / Backward-Compatible Deserialization): chỉ thêm trường tùy chọn với giá trị mặc định hợp lý trong lớp đọc hoặc hàm apply xử lý an toàn trường null/vắng mặt, cấu hình bộ tuần tự hóa bỏ qua thuộc tính lạ (như Jackson FAIL_ON_UNKNOWN_PROPERTIES = false) và không xóa hay đổi kiểu các trường cũ đang dùng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tuân thủ quy tắc **Weak Schema / Backward-Compatible Evolution**: mọi thuộc tính mới thêm vào payload event đều phải là **tùy chọn (optional)** với giá trị mặc định hợp lý khi trường đó vắng mặt trong dữ liệu cũ, đồng thời cấu hình bộ giải mã bỏ qua thuộc tính không xác định (`FAIL_ON_UNKNOWN_PROPERTIES = false`).
+
+          **2. Quy tắc giữ tương thích ngược:**
+          - **Chỉ thêm trường mới không bắt buộc:** Không xóa, không đổi tên trực tiếp hay đổi kiểu dữ liệu của trường cũ đã lưu trong Event Store.
+          - **Xử lý null/mặc định an toàn trong Event hoặc `apply`:** Nếu event cũ từ 2 năm trước không có trường `discountChannel`, hàm `apply` tự hiểu mặc định là `"NONE"`.
+          - **Tương thích thuận (Forward compatibility) lúc rolling deploy:** Bật `FAIL_ON_UNKNOWN_PROPERTIES = false` để node cũ chưa tắt vẫn bỏ qua được trường mới do node mới phát ra.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          @JsonIgnoreProperties(ignoreUnknown = true)
+          public record OrderPlaced(String orderId, long amount, String channel) {
+              public String channelOrDefault() { return channel != null ? channel : "WEB_LEGACY"; }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cẩn thận với giá trị mặc định kiểu nguyên thủy `boolean` hoặc `int` trong Java: nếu vắng mặt trong JSON sẽ tự nhận `false`/`0`, đôi khi trùng với một giá trị nghiệp vụ thực! Dùng `Boolean`/`Integer` hoặc kiểm tra `schemaVersion` sẽ tường minh hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn upcaster hoặc adapter theo phiên bản để diễn giải event lịch sử bằng mô hình mới như thế nào?"
+        knowledge: "Mẫu Event Upcasting (Lazy Transformation on Read): giữ nguyên event cũ bất biến trong Event Store kèm schemaVersion, xây dựng chuỗi Upcaster biến đổi cây JSON/payload từ v1 -> v2 -> vN ngay khi đọc khỏi store trước khi deserialize vào lớp Domain Event hiện đại; hoặc hỗ trợ nhiều phiên bản event song song trong hàm handler."
+        answer: |
+          **1. Trả lời trực diện:**
+          Dùng **Event Upcaster** theo chuỗi phiên bản (`v1 -> v2 -> v3`) khi muốn Aggregate và mọi Projection chỉ phải làm việc với đúng **một mô hình Event mới nhất** ở tầng domain, còn nếu sự kiện thay đổi ít và số phiên bản ít thì có thể dùng **Adapter / Multi-version Handler** để hỗ trợ song song mà không tốn lớp trung gian.
+
+          **2. Cơ chế hoạt động của Upcaster Chain:**
+          - Đọc bản ghi thô `(eventType, schemaVersion, JsonNode payload)` từ Event Store (không sửa dữ liệu lưu trên đĩa).
+          - Áp dụng lần lượt từng `Upcaster` khớp `(eventType, schemaVersion)` để biến đổi cây JSON lên phiên bản kế tiếp (`v1 -> v2`, `v2 -> v3`) rồi mới deserialize sang lớp Event hiện tại.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Upcaster từ OrderPlaced v1 (có fullName) -> v2 (tách firstName, lastName) trên JsonNode:
+          if (raw.schemaVersion() == 1) {
+              String[] parts = node.get("fullName").asText().split(" ", 2);
+              node.put("firstName", parts[0]); node.put("lastName", parts.length > 1 ? parts[1] : "");
+              return raw.withVersion(2, node);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý bẫy lớn:** Upcaster phải **thuần túy dựa vào chính payload cũ**, không được gọi DB ngoài khi biến đổi từng event lúc replay hàng triệu bản ghi — nếu không quá trình rebuild sẽ chậm thảm hại và mất tính xác định.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu một loại event bị đổi tên hoặc tách thành nhiều khái niệm, bạn sẽ giữ ngữ nghĩa lịch sử nhất quán như thế nào?"
+        knowledge: "Xử lý thay đổi cấu trúc sâu (Renaming, Splitting & Merging Events): tách biệt tên sự kiện lưu trữ ổn định (eventType định danh logic) khỏi tên lớp trong code qua bảng ánh xạ tường minh; khi tách một event cũ thành nhiều event mới, dùng Upcaster 1-to-N (sinh chuỗi sự kiện mới tương đương dựa trên ngữ cảnh payload cũ) hoặc giữ trình xử lý tương thích cho event cũ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Luôn tách biệt **tên định danh logic lưu trữ (`eventType`)** khỏi tên lớp Java (tránh dùng `class.getName()` trực tiếp làm `eventType`!) để đổi tên lớp tự do; còn khi tách một event cũ thành nhiều event mới hoặc đổi tên khái niệm, sử dụng **Upcaster `1-to-N` / `Rename Mapping`** ngay tại tầng đọc mà vẫn giữ nguyên bản ghi gốc trong Event Store.
+
+          **2. Bảng xử lý các thay đổi cấu trúc sâu:**
+
+          | Loại thay đổi | Giải pháp giữ nhất quán lịch sử |
+          | --- | --- |
+          | **Đổi tên lớp Java** | Bảng ánh xạ tường minh (`"order.placed.v1"` -> `OrderSubmittedEvent.class`) |
+          | **Tách 1 event -> N event** | `Upcaster` trả về `Stream<IntermediateEvent>` (`1-to-N`): từ `AddressAndPhoneChanged` tách thành `[AddressChanged, PhoneChanged]` |
+          | **Gộp N event -> 1 event** | Giữ handler tương thích cũ hoặc `Upcaster` đệm kết hợp nếu chúng luôn xuất hiện liền kề trong cùng `streamVersion` |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Ánh xạ tường minh giúp refactor đổi tên class Java thoải mái không vỡ Event Store:
+          Map<String, Class<? extends DomainEvent>> registry = Map.of("order.created.v1", OrderPlacedEvent.class);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Serializing event bằng `event.getClass().getName()` (như mặc định của Jackson `@JsonTypeInfo(use = CLASS)`). Chỉ cần một lần dọn package từ `com.app.old` sang `com.app.domain` là toàn bộ Event Store cũ không deserialize được nữa!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý sự kiện chứa dữ liệu sai do lỗi nghiệp vụ bằng event điều chỉnh thay vì sửa lịch sử ra sao?"
+        knowledge: "Mẫu Corrective / Adjustment Event cho sai sót nghiệp vụ: vì quá khứ là sự thật đã xảy ra (và có thể đã kéo theo tác dụng phụ), phát hành một event mới ghi nhận việc phát hiện và điều chỉnh (ví dụ InvoiceAmountAdjusted, CustomerNameCorrected) mang giá trị chênh lệch hoặc giá trị mới chuẩn xác kèm lý do và tham chiếu đến sự kiện gốc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Không xóa hay ghi đè sự kiện sai đã lưu; thay vào đó, phát hành một **Corrective / Adjustment Event** mới (như `InvoiceAmountAdjusted`, `CustomerTaxIdCorrected`) ghi nhận lại giá trị đúng (hoặc mức chênh lệch), kèm lý do chỉnh sửa và ID tham chiếu tới sự kiện gốc bị sai.
+
+          **2. Cơ chế kế toán trong Event Sourcing:**
+          - Giữ nguyên vết sai sót ban đầu để giải trình kiểm toán vì các báo cáo hoặc hóa đơn trước đó đã từng phản ánh giá trị sai đó.
+          - Hàm `apply` trên Aggregate cập nhật trạng thái hiện tại sang giá trị mới đúng khi gặp `AdjustmentEvent`.
+          - Các Read Projection cũng tiêu thụ `AdjustmentEvent` để tự động điều chỉnh báo cáo hiện hành.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record InvoiceAmountAdjusted(
+              String invoiceId, long previousAmount, long correctedAmount, String reason, UUID originalEventId) {}
+          // apply(): state.withTotal(e.correctedAmount());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi thiết kế `AdjustmentEvent`, hãy chú ý tính chất khi replay: lưu cả `correctedAmount` tuyệt đối (hoặc `delta = corrected - previous`) một cách tường minh thay vì để projection phải tự đoán lại lỗi nghiệp vụ cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi phát hiện một giao dịch cần hoàn tác, bạn mô hình hóa event bù trừ mà vẫn giữ dấu vết ban đầu như thế nào?"
+        knowledge: "Mô hình hóa Compensating Event (Bù trừ thay vì Xóa): tương tự nguyên tắc sổ cái kế toán (accounting ledger), giữ nguyên bút toán gốc sai/cần hủy và nối thêm một sự kiện đối ứng mang ngữ nghĩa hoàn tác (PaymentRefunded, OrderReversed, StockReleased) gắn causationId trỏ về sự kiện gốc để bảo toàn toàn vẹn lịch sử kiểm toán."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng nguyên tắc sổ cái kế toán: giữ nguyên sự kiện giao dịch gốc và nối thêm một **Compensating Event (Sự kiện bù trừ)** mang ngữ nghĩa đảo ngược tác động (như `PaymentRefunded`, `StockReservationReleased`), gắn `causationId` hoặc `reversedEventId` trỏ về sự kiện gốc để giữ trọn vẹn vết kiểm toán.
+
+          **2. Đặc điểm thiết kế Compensating Event:**
+          - **Mang ngữ nghĩa nghiệp vụ thực:** Không gọi là `EventDeleted`, mà đặt tên theo hành động bù trừ thực tế (`OrderReversed`, `PointsDeductedForRefund`).
+          - **Chống bù trừ hai lần (Idempotency):** Lưu tập `reversedTxIds` trong trạng thái Aggregate để nếu command hoàn tác gửi lại 2 lần, lần 2 bị từ chối hoặc bỏ qua an toàn.
+          - **Kích hoạt hệ thống ngoài:** Cho phép projection và integration handler hoàn tiền qua cổng thanh toán hoặc gửi thông báo cho khách hàng.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          record StockReservationReleased(String sku, String reservationId, int releasedQty, String reason) {}
+          // Trong decide(): if (state.isAlreadyReleased(cmd.reservationId())) return List.of(); // Idempotent!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy hay gặp: cứ nghĩ Event Sourcing cho phép "rollback" như `git reset` bằng cách xóa event cuối cùng của stream. Một khi event đã được phát ra khỏi transaction và có thể đã có projection/service khác đọc, **chỉ có Compensating Event tiến về phía trước** chứ không có xóa lùi!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá rủi ro lưu thông tin cá nhân trong event bất biến khi có yêu cầu chỉnh sửa hoặc xóa dữ liệu như thế nào?"
+        knowledge: "Xung đột giữa tính bất biến của Event Sourcing và quyền được quên (GDPR / Right to Erasure): tránh lưu trực tiếp PII nhạy cảm thô trong payload event; giải pháp thực hành phổ biến là Crypto-Shredding (mã hóa PII trong event bằng khóa riêng theo từng người dùng ở bảng khóa tách biệt, khi cần xóa thì hủy khóa mã hóa khiến dữ liệu vĩnh viễn không đọc được) hoặc tách PII sang kho tham chiếu có thể xóa."
+        answer: |
+          **1. Trả lời trực diện:**
+          Lưu trực tiếp thông tin định danh cá nhân (PII) dạng plaintext vào Event Store bất biến sẽ **xung đột trực tiếp với quyền được quên (GDPR / Right to Erasure)** vì không thể `DELETE`/`UPDATE` từng dòng event. Hai giải pháp chuẩn là **Crypto-Shredding** (mã hóa PII bằng khóa riêng từng user rồi hủy khóa khi cần xóa) hoặc **tách PII ra kho tham chiếu ngoài có thể xóa được**.
+
+          **2. Bảng so sánh hai giải pháp xử lý PII:**
+
+          | Giải pháp | Cơ chế | Ưu / Nhược điểm |
+          | --- | --- | --- |
+          | **Crypto-Shredding** | Mã hóa các trường PII trong event bằng `userKeyId` lưu ở `KeyVault` riêng; khi xóa user -> xóa `userKeyId` | Giữ nguyên Event Store bất biến; replay vẫn chạy (trả `"<REDACTED>"` nếu mất khóa) |
+          | **PII Offloading (Reference)** | Event chỉ lưu `userId`/`piiRef`, dữ liệu tên/email lưu ở bảng CRUD riêng cho phép xóa | Đơn giản quản lý khóa, nhưng mất thông tin lịch sử thay đổi PII qua thời gian |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Khi replay mà khóa của user đã bị hủy (shredded):
+          String displayName = keyVault.findKey(e.userId())
+                  .map(k -> decrypt(e.encryptedName(), k))
+                  .orElse("[DELETED_USER]");
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng quên **Snapshot và Backup/Kafka topic**: nếu Snapshot lưu plaintext tên/email đã giải mã hoặc Kafka giữ bản sao chưa mã hóa vô hạn, việc hủy khóa ở KeyVault vẫn chưa đủ nếu bạn không làm sạch hoặc cũng mã hóa trên các kênh đó!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế mã hóa, kiểm soát truy cập và tách dữ liệu nhạy cảm để giới hạn hậu quả khi event store bị lộ ra sao?"
+        knowledge: "Phòng thủ theo chiều sâu cho Event Store (Defense in Depth): tách dữ liệu nhạy cảm cao (số thẻ, mật khẩu, token) ra kho bảo mật chuyên biệt (vault/tokenization) chỉ lưu token tham chiếu trong event; mã hóa dữ liệu tại rest và từng trường PII bằng khóa quản lý qua KMS; áp dụng nguyên tắc đặc quyền tối thiểu (append/read theo dịch vụ) và không log payload thô ra hệ thống log chung."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng **Defense in Depth** cho Event Store: tuyệt đối **không lưu bí mật/tài chính thô** (mật khẩu, CVV, số thẻ, token) vào event (chỉ lưu token tham chiếu từ Vault), **mã hóa ở cả tầng lưu trữ (at-rest) lẫn từng trường nhạy cảm (field-level encryption via KMS)**, và siết chặt phân quyền **append-only** theo từng dịch vụ.
+
+          **2. Các lớp bảo vệ cụ thể:**
+          - **Tokenization & Separation:** Thay số thẻ/CCCD thô bằng `paymentToken` hoặc `vaultRef` trước khi phát sinh event.
+          - **Field-level Encryption + KMS:** Nếu kẻ tấn công có được bản sao dump DB hoặc backup, dữ liệu nhạy cảm vẫn bất khả đọc nếu không có quyền gọi KMS giải mã.
+          - **Least Privilege & Immutable Role:** Tài khoản DB của service ghi chỉ có quyền `INSERT` và `SELECT` trên bảng `events` (thu hồi hoàn toàn `UPDATE`/`DELETE` ở cấp DB!).
+          - **Log Sanitization:** Cấm dump payload JSON thô của event vào ELK/Datadog logs.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```sql
+          -- Phân quyền mức DB bảo vệ tính bất biến và hạn chế lạm dụng:
+          REVOKE UPDATE, DELETE ON TABLE events FROM app_writer_role;
+          GRANT SELECT, INSERT ON TABLE events TO app_writer_role;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất hay bị sót: **hệ thống Read Projection** và **Snapshot** thường sao chép dữ liệu từ Event Store sang Elasticsearch/Redis — cần áp dụng cùng chính sách che mờ/tokenization để không tạo điểm yếu rò rỉ ở tầng đọc!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xác định chính sách lưu trữ lâu dài, archive và phục hồi event mà vẫn giữ khả năng replay như thế nào?"
+        knowledge: "Quản trị vòng đời và lưu trữ dài hạn Event Store (Archiving & Compaction-Free History): phân tầng lưu trữ nóng/lạnh theo thời gian hoặc vòng đời đóng sổ (closing the books tạo stream kỳ mới từ số dư cuối kỳ); lưu trữ archive kèm siêu dữ liệu schemaVersion và upcaster tương thích để sau nhiều năm vẫn khôi phục lại kho nóng và replay được chính xác."
+        answer: |
+          **1. Trả lời trực diện:**
+          Phân tầng lưu trữ **Hot / Warm / Cold Archive** theo trạng thái vòng đời (hoặc mẫu **Closing the Books** theo kỳ kế toán), lưu giữ event lạnh trên Object Storage giá rẻ (S3/Parquet) **kèm nguyên vẹn `schemaVersion` và bộ Upcaster tương thích** để khi cần kiểm toán hoặc rebuild nhiều năm sau vẫn nạp lại replay được.
+
+          **2. Chiến lược lưu trữ dài hạn hiệu quả:**
+          - **Closing the Books (Chốt sổ theo kỳ):** Ví dụ cuối năm tài chính, chốt số dư thành `OpeningBalanceEstablished` ở stream năm mới (`Account-1-2027`); toàn bộ stream `Account-1-2026` được đóng băng và đẩy sang kho lưu trữ lạnh (Cold Archive).
+          - **Lưu trữ tự mô tả (Self-Describing Archive):** Đóng gói kèm `eventType`, `schemaVersion`, `globalPosition`, `occurredAt` và checksum để kiểm chứng toàn vẹn sau nhiều năm.
+          - **Diễn tập phục hồi (Restore Drill):** Định kỳ nạp thử dữ liệu từ Cold Archive vào môi trường staging và chạy lại bộ Upcaster hiện tại để chắc chắn mã mới vẫn đọc được dữ liệu 3–5 năm trước.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Chốt sổ sang kỳ mới giúp kho nóng luôn gọn nhẹ, kho lạnh vẫn replay được toàn bộ lịch sử:
+          // Stream "Ledger-2025" (Archived to S3) -> Stream "Ledger-2026" starts with OpeningBalanceCarriedOver(balance=500M)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm khi archive: chỉ đẩy payload JSON lên S3 mà đánh mất `globalPosition` hoặc quên kiểm thử **Upcaster** cho các sự kiện cũ nằm ở kho lạnh — đến lúc phải rebuild thật sau 3 năm mới phát hiện upcaster v1->v4 bị gãy!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Thứ tự sự kiện, Projection và CQRS"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt thứ tự theo stream với thứ tự toàn cục khi nhiều aggregate phát sinh sự kiện đồng thời ra sao?"
+        knowledge: "Hai trục thứ tự trong Event Store (Per-Stream Order vs Global Log Order): trong phạm vi một Aggregate stream, thứ tự theo streamVersion (1, 2, 3...) là chặt chẽ và tất định nhờ OCC; còn trên toàn hệ thống (nhiều Aggregate chạy song song), globalPosition (auto-increment sequence/LSN) cung cấp thứ tự tuyến tính duy nhất để các projection đọc tuần tự mà không bỏ sót sự kiện."
+        answer: |
+          **1. Trả lời trực diện:**
+          Event Store có hai trục thứ tự bổ trợ nhau: **`streamVersion` (thứ tự cục bộ theo từng Aggregate)** dùng để rehydrate một Aggregate chính xác và kiểm tra OCC, còn **`globalPosition` (thứ tự toàn cục trên toàn kho sự kiện)** dùng để các Projection/Subscription đọc nối tiếp mọi sự kiện từ nhiều Aggregate mà không bỏ sót.
+
+          **2. Bảng phân biệt Per-Stream Order vs Global Order:**
+
+          | Tiêu chí | Thứ tự theo Stream (`streamVersion`) | Thứ tự toàn cục (`globalPosition`) |
+          | --- | --- | --- |
+          | **Phạm vi** | Bên trong 1 Aggregate (`1, 2, 3...` liên tục) | Toàn bộ Event Store qua mọi stream (`1001, 1002...`) |
+          | **Mục đích sử dụng** | Rehydrate Aggregate + Optimistic Concurrency (`expectedVersion`) | Checkpoint cho Catch-up Projection & Outbox Relay |
+          | **Lưu ý phân mảnh** | Liên tục không có lỗ hổng trên mỗi stream | Nếu dùng `BIGSERIAL` dưới tải song song, transaction commit lệch có thể gây *gap* tạm thời |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Rehydrate Order-1: ORDER BY stream_version ASC
+          // Catch-up Projection đọc tiếp từ checkpoint toàn cục: WHERE global_position > lastCheckpoint ORDER BY global_position ASC
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển trên Postgres:** Dùng `BIGSERIAL` làm `globalPosition`! Khi TX1 lấy `seq=101` nhưng commit chậm hơn TX2 (`seq=102`), Projection đọc tại đúng thời điểm TX2 vừa commit sẽ thấy `102` và cập nhật `checkpoint = 102`, bỏ sót vĩnh viễn `101` khi TX1 commit sau đó! Giải pháp: dùng lock/sequence commit-order (như PG `xid8` / `pg_current_xact_id()` hoặc single-writer / outbox poll theo commit visibility).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Event timestamp và stream sequence có thể phản ánh hai ý nghĩa khác nhau nào trong việc tái dựng lịch sử?"
+        knowledge: "Phân biệt Business/Wall-Clock Timestamp với Causal Stream Sequence: đồng hồ vật lý giữa các máy chủ có thể lệch (clock skew) hoặc có độ trễ ghi, nên không bao giờ được dùng timestamp làm chuẩn sắp xếp nhân quả để tái dựng trạng thái; streamVersion/globalPosition xác định thứ tự xảy ra thực tế trong hệ thống, còn occurredAt mang ý nghĩa thời điểm nghiệp vụ để báo cáo theo ngày giờ."
+        answer: |
+          **1. Trả lời trực diện:**
+          **`streamVersion` / `globalPosition`** phản ánh **thứ tự nhân quả tất định** mà hệ thống đã chấp nhận ghi nhận (dùng để replay trạng thái), còn **`occurredAt` (timestamp)** phản ánh **thời gian đồng hồ tường (wall-clock / business time)** phục vụ báo cáo theo ngày giờ — không bao giờ dùng timestamp để sắp xếp tái dựng trạng thái vì đồng hồ giữa các server luôn có độ lệch (*clock skew*).
+
+          **2. Hai kịch bản lệch nhau giữa Timestamp và Sequence:**
+          - **Clock Skew:** Node A chạy nhanh hơn Node B `2 giây`. Event `v=1` do Node A ghi lúc `10:00:02`, Event `v=2` do Node B ghi ngay sau đó nhưng mang timestamp `10:00:01`. Sắp xếp theo timestamp sẽ đảo ngược nhân quả (`v=2` trước `v=1`)!
+          - **Backdated Business Event:** Sự kiện giao dịch ngoại tuyến (POS mất mạng) đồng bộ lên sau 1 tiếng có `businessOccurredAt` trong quá khứ nhưng được nối vào `streamVersion` mới nhất ở hiện tại.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Luôn dùng streamVersion để replay/OCC; dùng occurredAt để lọc báo cáo ngày:
+          // Replay: ORDER BY stream_version ASC
+          // Report: WHERE occurred_at BETWEEN '2026-11-01T00:00Z' AND '2026-11-30T23:59Z'
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi tạo giao diện Time-Travel ("xem trạng thái lúc 14:00 ngày hôm qua"), cần lọc các event có `recordedAt <= T` rồi vẫn sắp xếp replay theo `streamVersion ASC` để giữ nguyên chuỗi nhân quả.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu một quy trình trải rộng trên nhiều aggregate, bạn phối hợp các command và sự kiện thay vì ép một transaction toàn cục như thế nào?"
+        knowledge: "Phối hợp đa Aggregate bằng Process Manager / Saga (Eventual Consistency): mỗi transaction chỉ sửa đổi một Aggregate duy nhất; sử dụng Process Manager (orchestration có trạng thái) hoặc phản ứng sự kiện (choreography) lắng nghe Domain Event từ Aggregate A để phát Command sang Aggregate B, kèm xử lý bù trừ nếu bước sau thất bại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Giữ nguyên quy tắc **một transaction chỉ ghi một Aggregate**, và điều phối quy trình xuyên nhiều Aggregate bằng **Process Manager (Saga có trạng thái)** hoặc **Choreography**: lắng nghe Domain Event từ Aggregate A để phát Command sang Aggregate B, kèm chuỗi hành động bù trừ (compensating commands) nếu bước sau thất bại.
+
+          **2. So sánh hai cách phối hợp đa Aggregate:**
+
+          | Mô hình | Cơ chế | Khi nào chọn |
+          | --- | --- | --- |
+          | **Process Manager (Orchestration)** | Một thực thể điều phối trung tâm nhận Event -> giữ trạng thái bước -> phát Command tiếp theo | Quy trình nhiều bước phức tạp có timeout, nhánh rẽ và bù trừ rõ ràng |
+          | **Choreography** | Aggregate/Handler B tự nghe Event của A để chạy lệnh của B | Quy trình đơn giản 2–3 bước, ít nhánh lỗi |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Process Manager: nghe OrderPlaced -> gửi ReserveStockCommand -> nếu StockRejected -> gửi CancelOrderCommand!
+          void on(OrderPlaced e) { commandBus.send(new ReserveStock(e.orderId(), e.items())); }
+          void on(StockReservationFailed e) { commandBus.send(new CancelOrder(e.orderId(), "OUT_OF_STOCK")); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lưu ý quan trọng: bản thân Process Manager cũng có thể được lưu trạng thái bằng Event Sourcing (hoặc bảng trạng thái giao dịch) và mọi lệnh nó phát ra phải **idempotent** để chống chạy lặp khi replay hoặc retry.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế projection đọc từ event stream để phục vụ truy vấn mà không làm aggregate ghi phụ thuộc mô hình hiển thị ra sao?"
+        knowledge: "Tách biệt Write Model và Read Model (Projection Pattern): thiết kế các Projection độc lập đăng ký lắng nghe chuỗi sự kiện để xây dựng các bảng/tài liệu tối ưu sẵn cho từng nhu cầu truy vấn (SQL denormalized, Elasticsearch, Redis), giữ cho Aggregate phía ghi chỉ lưu và kiểm tra dữ liệu tối thiểu phục vụ bất biến nghiệp vụ mà không gánh thêm join hay trường tìm kiếm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng mô hình **Projection tách rời hoàn toàn**: Aggregate phía ghi chỉ giữ trạng thái tối giản cần cho bất biến và phát Domain Event thuần túy, còn mỗi nhu cầu truy vấn ở phía đọc có một **Projector (Read Model Updater)** độc lập đăng ký theo dõi chuỗi sự kiện để dựng bảng/index phi chuẩn hóa riêng.
+
+          **2. Lợi ích của việc tách biệt Projection:**
+          - **Write Aggregate gọn nhẹ:** Không bị phình to bởi `searchKeywords`, `customerDisplayName`, hay các trường thống kê UI.
+          - **Đa dạng công nghệ đọc:** Cùng một luồng sự kiện có thể đồng thời chiếu sang bảng SQL cho báo cáo tài chính, Elasticsearch cho tìm kiếm full-text, và Redis cho bảng xếp hạng.
+          - **Tiến hóa độc lập:** Muốn thêm một màn hình báo cáo mới chỉ cần viết thêm 1 Projection mới mà không chạm 1 dòng vào Aggregate ghi.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Write Aggregate: chỉ phát OrderPlaced(orderId, customerId, total)
+          // Projector: nhận OrderPlaced -> upsert vào bảng read_order_search (tối ưu filter & pagination cho UI)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh lỗi thiết kế ngược: **không được** nhồi thêm trường chỉ để phục vụ hiển thị vào Aggregate rồi yêu cầu Aggregate lưu vào Event nếu trường đó không hề tham gia bất kỳ quyết định nghiệp vụ nào (trừ dữ liệu snapshot ngữ cảnh thời điểm đó như tên sản phẩm lúc mua).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt Event Sourcing và CQRS trong trường hợp hệ thống chỉ cần tái dựng trạng thái nhưng không cần tách read model như thế nào?"
+        knowledge: "Tính độc lập giữa hai mẫu Event Sourcing và CQRS: Event Sourcing là cách lưu trữ trạng thái dưới dạng chuỗi sự kiện (Persistence Model); CQRS là cách tách đường đọc và đường ghi thành hai mô hình riêng biệt; một hệ thống có thể dùng CQRS trên DB quan hệ truyền thống không có Event Sourcing, hoặc dùng Event Sourcing thuần túy ở quy mô nhỏ nếu chỉ truy vấn theo Aggregate ID (dù thực tế thường đi cùng CQRS để hỗ trợ truy vấn phức tạp)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Event Sourcing** là mô hình **lưu trữ dữ liệu** (lưu chuỗi sự kiện thay vì trạng thái hiện tại), còn **CQRS** là mô hình **phân tách đường đọc và đường ghi**. Nếu hệ thống chỉ cần truy vấn theo đúng `AggregateId` (ví dụ lấy chi tiết một phiên giao dịch theo ID), có thể dùng Event Sourcing thuần túy bằng cách rehydrate trực tiếp khi đọc mà chưa cần tách Read Model CQRS riêng.
+
+          **2. Bảng phân tách Event Sourcing vs CQRS:**
+
+          | Kết hợp kiến trúc | Đặc điểm & Khi nào dùng |
+          | --- | --- |
+          | **CQRS không Event Sourcing** | Write DB chuẩn hóa + Read DB phi chuẩn hóa (đồng bộ qua Outbox/CDC); phổ biến cho đa số hệ thống |
+          | **Event Sourcing thuần (không tách Read DB)** | Chỉ truy vấn theo `streamId` (rehydrate + snapshot); hiếm vì không search/filter được nhiều bản ghi |
+          | **Event Sourcing + CQRS** | Cặp bài trùng tiêu chuẩn: Event Store phục vụ ghi & replay; Projection phục vụ mọi truy vấn tìm kiếm/báo cáo |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Event Sourcing thuần khi chỉ đọc theo streamId:
+          AccountState getBalanceByAccountId(String id) { return eventStore.rehydrate("Account-" + id); }
+          // Nhưng hễ cần "tìm các tài khoản có số dư > 100tr" -> BẮT BUỘC cần CQRS Projection!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất hay bị hỏi để kiểm tra độ hiểu sâu: *"Dùng Event Sourcing có bắt buộc phải dùng CQRS không?"* — Về lý thuyết là **không**, nhưng trong thực tế sản xuất **gần như luôn đi kèm CQRS** ngay khi phát sinh truy vấn danh sách, lọc, hoặc phân trang qua nhiều Aggregate.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi projection được cập nhật bất đồng bộ, bạn xác định độ trễ chấp nhận được và cách thông báo cho người dùng ra sao?"
+        knowledge: "Quản trị tính nhất quán cuối cùng (Eventual Consistency UX & SLA): xác định rõ ngưỡng độ trễ projection lag chấp nhận được cho từng màn hình; với luồng đòi hỏi thấy ngay sau khi bấm lưu, áp dụng kỹ thuật Read-Your-Own-Writes (trả trạng thái từ kết quả command, dùng optimistic UI, chờ theo minStreamVersion hoặc cập nhật projection đồng bộ cho các view tối quan trọng)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Định nghĩa **Projection Lag SLA** cụ thể cho từng màn hình (ví dụ `< 500ms` cho danh sách đơn hàng, `< 5 phút` cho báo cáo thống kê), minh bạch hóa dấu thời gian dữ liệu (`asOfTime`) trên UI và áp dụng kỹ thuật **Read-Your-Own-Writes** (trả trạng thái mới từ command response, Optimistic UI, hoặc chờ tới `expectedStreamVersion`) cho thao tác người dùng vừa thực hiện.
+
+          **2. Chiến lược quản trị UX cho Eventual Consistency:**
+          - **Command trả về Version/Summary:** Sau `PlaceOrder` thành công ở `v=1`, trả ngay `orderId` và trạng thái tóm tắt cho màn hình xác nhận thay vì bắt UI query lại Projection ngay lập tức.
+          - **Wait-for-Version (Short Poll / Long Poll):** Nếu màn hình chi tiết bắt buộc đọc từ Projection, truyền `minVersion` để Read API đợi tối đa vài trăm mili-giây cho đến khi `projection.lastVersion >= minVersion`.
+          - **Synchronous Inline Projection (Ngoại lệ có chọn lọc):** Với 1–2 bảng tra cứu cực nhạy cảm (như danh sách đơn của chính user), cập nhật projection ngay trong cùng transaction ghi với Event Store.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Read API hỗ trợ Read-Your-Own-Writes theo minVersion từ response của Command:
+          OrderView view = readStore.findOrder(orderId);
+          if (view.version() < minExpectedVersion) { /* đợi ngắn hoặc fallback rehydrate từ EventStore */ }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm UX kinh điển: bấm *"Lưu hồ sơ"* -> redirect ngay về trang danh sách đọc từ Projection chưa kịp chạy -> người dùng thấy dữ liệu cũ và bấm lưu lại lần 2!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xây dựng lại projection phiên bản mới từ event lịch sử mà vẫn duy trì truy vấn đang phục vụ như thế nào?"
+        knowledge: "Kỹ thuật Rebuild Projection không gián đoạn (Blue-Green / Shadow Projection Rebuild): tạo bảng hoặc index read model phiên bản mới v2 song song với v1 đang phục vụ người dùng; khởi chạy worker đọc lại toàn bộ chuỗi event từ đầu (kèm checkpoint riêng) cho đến khi v2 bắt kịp thời gian thực, đối soát dữ liệu rồi chuyển trỏ truy vấn từ v1 sang v2 nguyên tử."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng chiến lược **Blue-Green (Dual-Table / Dual-Index) Rebuild**: giữ nguyên bảng đọc `v1` phục vụ traffic sản xuất bình thường, dựng song song bảng/index `v2` với một worker và **checkpoint riêng** chạy catch-up từ `globalPosition = 0` đến hiện tại, đối soát khớp dữ liệu rồi chuyển trỏ truy vấn (`VIEW`/Alias/DI config) sang `v2` không gián đoạn.
+
+          **2. Quy trình Rebuild Zero-Downtime 4 bước:**
+          - **Bước 1 (Provision v2):** Tạo bảng `orders_read_v2` (hoặc Elasticsearch index `orders_v2`) kèm dòng checkpoint riêng cho `projector_v2` khởi đầu từ `0`.
+          - **Bước 2 (Catch-up Replay):** Cho worker `v2` đọc tuần tự từ `globalPosition = 1` đến hiện tại và tiếp tục bám luồng live mới nhất cho đến khi `lag == 0`.
+          - **Bước 3 (Verify):** Chạy kiểm tra đối soát số lượng bản ghi và tổng kiểm giữa `v1` và `v2`.
+          - **Bước 4 (Atomic Cutover & Cleanup):** Đổi alias/view hoặc feature flag trỏ truy vấn sang `v2`, giữ `v1` dự phòng ngắn rồi mới xóa.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```sql
+          -- Chuyển đổi tức thì không downtime ở tầng DB/Search bằng View hoặc Alias:
+          CREATE OR REPLACE VIEW orders_read_active AS SELECT * FROM orders_read_v2;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối tránh `TRUNCATE TABLE orders_read` rồi replay trực tiếp lên bảng đang phục vụ live — người dùng sẽ thấy màn hình trống trơn hoặc số liệu nhảy loạn trong suốt thời gian rebuild (có thể kéo dài hàng giờ)!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Vì sao projection phải xử lý idempotent khi cùng một event có thể được giao lại trong lúc khôi phục?"
+        knowledge: "Nguyên lý At-Least-Once Delivery và Idempotent Projection: trong cơ chế catch-up subscription, checkpoint lưu vị trí cuối có thể trễ hơn bước cập nhật dữ liệu hoặc worker bị restart giữa chừng khiến cùng một sự kiện bị đẩy lại; projection phải kiểm tra eventId hoặc lưu lastProcessedPosition/streamVersion ngay trong cùng transaction với dữ liệu read model để bỏ qua sự kiện đã xử lý."
+        answer: |
+          **1. Trả lời trực diện:**
+          Vì cơ chế catch-up subscription và message broker chỉ bảo đảm giao sự kiện **ít nhất một lần (at-least-once)** — khi worker crash giữa lúc ghi Read DB và lưu checkpoint, các sự kiện đã áp dụng sẽ được gửi lại khi khởi động lại. Nếu projection không **idempotent**, các phép cộng dồn (`count++`, `revenue += amount`) sẽ bị tính trùng lặp.
+
+          **2. Hai cách làm Projection Idempotent chuẩn xác:**
+          - **Atomic Checkpoint / Monotonic Guard trong cùng DB Transaction:** Lưu `last_global_position` (hoặc `last_stream_version` trên chính dòng read model) trong cùng ACID transaction với câu lệnh cập nhật dữ liệu; bỏ qua nếu `event.globalPos <= last_global_position`.
+          - **Deduplication Table (`processed_events`):** Chèn `eventId` (PK) cùng transaction với phép cập nhật; nếu trùng PK thì bỏ qua an toàn.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```sql
+          UPDATE account_summary_view
+          SET balance = balance + :delta, last_version = :evtVersion
+          WHERE account_id = :accId AND last_version < :evtVersion; -- Lũy đẳng tự nhiên!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngay cả khi bạn dùng `UPSERT` (như `INSERT ... ON CONFLICT DO UPDATE`), nó chỉ lũy đẳng cho gán giá trị tuyệt đối; nếu bạn viết `balance = balance + delta` mà không kèm điều kiện `last_version < :evtVersion` (hoặc bảng `processed_events`), retry vẫn sẽ cộng tiền 2 lần!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ ngăn replay kích hoạt lại tác dụng phụ như thanh toán hoặc gửi thông báo như thế nào?"
+        knowledge: "Cô lập Side Effects khi Replay (Replay-Safe Boundary): phân biệt rõ Pure State Rebuild / Read Model Projection với Integration Handlers phát tác dụng phụ ra thế giới ngoài; khi chạy rebuild lịch sử phải tắt các handler gửi email/webhook/thanh toán (hoặc kiểm tra cờ isLiveProcessing / tách hẳn pipeline rebuild khỏi live side-effect consumer, kèm idempotency key ở đối tác)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tách biệt hoàn toàn **Read Model Projectors (thuần túy cập nhật bảng đọc)** khỏi **Side-Effect / Integration Handlers (gửi email, gọi cổng thanh toán, bắn webhook)**. Khi chạy replay lịch sử để dựng Aggregate hay rebuild Projection, **chỉ chạy các Projector thuần túy**, không bao giờ kích hoạt lại nhóm Integration Handler tác động ra bên ngoài.
+
+          **2. Ba lớp bảo vệ chống lặp tác dụng phụ khi Replay:**
+          - **Tách riêng Pipeline/Consumer Group:** Rebuild projection dùng consumer/worker độc lập chỉ đọc Event Store và ghi vào Read Store mới, không nối vào topic/handler gửi email hay thanh toán.
+          - **Replay Mode / Catch-up Guard:** Nếu dùng chung framework sự kiện, phân loại rõ `@PureProjection` vs `@LiveSideEffect` (chỉ xử lý sự kiện mới phát sinh gần nhất khi đã bắt kịp HEAD, không chạy trong pha replay lịch sử).
+          - **Idempotency Key tại biên ngoài:** Mọi lệnh gọi cổng thanh toán hoặc email luôn đính kèm `eventId` làm `Idempotency-Key` như lớp phòng thủ cuối cùng.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Khi rebuild lịch sử: chỉ đăng ký PureProjectors, KHÔNG đăng ký Email/PaymentSideEffectHandlers!
+          replayEngine.replay(eventStore, List.of(new OrderSummaryProjector(), new RevenueReportProjector()));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là một trong những câu hỏi phỏng vấn phổ biến nhất về Event Sourcing: *"Nếu replay lại 1 triệu event từ năm ngoái để xây báo cáo mới, khách hàng có bị gửi lại 1 triệu email xác nhận đơn hàng không?"* — Câu trả lời dứt khoát phải là **tách biệt Pure Projection khỏi Live Side-Effect Handlers**.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Khi một event lịch sử không còn được mã hiện tại hiểu, bạn khoanh vùng phiên bản và tiếp tục replay an toàn ra sao?"
+        knowledge: "Chiến lược xử lý Unknown / Deprecated Event trong Replay: tránh làm sập toàn bộ quá trình rebuild chỉ vì sự kiện cũ không còn dùng; phân loại rõ sự kiện đã bị loại bỏ nghiệp vụ (cài đặt trình bỏ qua có chủ đích / tombstoned no-op handler ghi log cảnh báo) với sự kiện lạ ngoài dự kiến (đẩy vào Dead Letter / tạm dừng checkpoint riêng để kiểm tra upcaster) nhằm bảo đảm tính toàn vẹn trạng thái."
+        answer: |
+          **1. Trả lời trực diện:**
+          Phân biệt hai trường hợp để xử lý an toàn mà không làm sập mù toàn bộ replay: nếu là **sự kiện cũ đã ngừng sử dụng có chủ đích (deprecated)**, đăng ký **No-Op / Tombstone handler** (hoặc Upcaster chuyển đổi/lọc bỏ) có ghi log rõ ràng; còn nếu là **sự kiện lạ không mong đợi (unknown schema/type)**, đẩy sang **Dead Letter / Quarantine** (hoặc dừng riêng stream/projection đó) để điều tra thay vì bỏ qua âm thầm làm sai lệch trạng thái.
+
+          **2. Quy trình khoanh vùng khi gặp Event không hiểu:**
+          - **Deprecated Event (đã biết & ngừng nghiệp vụ):** Đánh dấu tường minh trong bảng registry (`DEPRECATED_NO_OP`) để replay bỏ qua an toàn khi xây projection mới không dùng tới nó.
+          - **Unknown Event (có thể do thiếu Upcaster hoặc deploy thiếu code mới):** Không nuốt lỗi! Tăng alert, tạm dừng projection bị ảnh hưởng (hoặc cách ly stream lỗi vào DLQ nếu cho phép) rồi bổ sung Upcaster/handler và tiếp tục từ checkpoint.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          switch (eventRegistry.resolveType(stored.eventType())) {
+              case DEPRECATED_NO_OP -> log.debug("Skipping deprecated event {}", stored.eventType());
+              case UNKNOWN -> throw new MissingUpcasterOrHandlerException(stored.eventType(), stored.schemaVersion());
+              case KNOWN -> applyToProjection(stored);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không bao giờ bật cấu hình mặc định `"ignore any unknown event"` một cách mù quáng cho mọi nơi — nếu một node triển khai thiếu code mới mà âm thầm bỏ qua một sự kiện tài chính quan trọng trong lúc đọc, số dư trên Read Model sẽ lệch âm thầm không ai hay biết!
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế cơ chế đối soát trạng thái aggregate tái dựng với projection để phát hiện sai lệch như thế nào?"
+        knowledge: "Kiểm tra tính nhất quán giữa Write Model và Read Model (Projection Reconciliation): đối chiếu checkpoint projection với globalPosition mới nhất của Event Store để đo lag, chạy kiểm tra đối soát định kỳ (chọn mẫu hoặc so sánh tổng kiểm bất biến như tổng số dư, số lượng đơn theo trạng thái giữa Aggregate rehydrated và bảng projection) để phát hiện sớm lỗi logic projector hoặc mất event."
+        answer: |
+          **1. Trả lời trực diện:**
+          Xây dựng cơ chế **Reconciliation (Đối soát định kỳ)** gồm 3 tầng: theo dõi **Projection Lag** (`maxGlobalPosition - projectionCheckpoint`), chạy **kiểm tra tổng kiểm bất biến (aggregate invariants)** giữa nguồn ghi và bảng đọc (như tổng số dư, tổng số đơn theo trạng thái), và **chọn mẫu ngẫu nhiên các `streamId`** để rehydrate trực tiếp từ Event Store rồi so khớp từng trường với Read Projection.
+
+          **2. Ba kỹ thuật đối soát thực chiến:**
+          - **Position Lag Check:** Đảm bảo không có projection nào đứng im (`lag` tăng liên tục) hoặc bỏ sót `globalPosition`.
+          - **Sample Stream Rehydration Diff:** Mỗi giờ chọn ngẫu nhiên 1% các `streamId` mới cập nhật gần đây (đã qua ngưỡng eventual consistency, ví dụ cập nhật cách đây > 1 phút), rehydrate trực tiếp từ Event Store rồi so sánh từng field với dòng tương ứng trong bảng Projection.
+          - **Checksum / Ledger Totals:** So khớp tổng tiền toàn hệ thống giữa `LedgerAggregate` và `DailyRevenueProjection`.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Reconciliation job cho các stream đã ổn định (updatedAt < now - 1 min):
+          OrderState authoritative = eventStore.rehydrate(streamId);
+          OrderView projected = readRepo.findById(orderId);
+          if (!Objects.equals(authoritative.status(), projected.status())) alertMismatch(orderId);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhớ đặt **cửa sổ trễ an toàn (grace period)** khi đối soát các stream đang hoạt động để không báo động giả do eventual consistency bình thường kéo dài vài trăm mili-giây!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Mở rộng, Kiểm thử, Vận hành và Chuyển đổi từ CRUD"
+    questions:
+      - index: 0
+        question: "Khi số lượng stream và dung lượng event tăng nhanh, bạn đánh giá chỉ mục, phân vùng và truy xuất theo aggregate ra sao?"
+        knowledge: "Chiến lược mở rộng Event Store theo chiều ngang và chỉ mục: thiết kế chỉ mục ghép (stream_id, stream_version) để tải nhanh một Aggregate đơn lẻ mà không quét bảng, chỉ mục global_position cho subscription đọc tuần tự; phân vùng bảng (partitioning/sharding) theo stream_id hoặc theo khoảng thời gian/trạng thái đóng sổ khi bảng lên tới hàng trăm triệu bản ghi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Thiết kế Event Store quanh hai đường truy cập chính bằng chỉ mục ghép **`UNIQUE(stream_id, stream_version)`** (phục vụ tải từng Aggregate trong `O(log N)`) và chỉ mục **`global_position`** (phục vụ subscription đọc tuần tự cho Projection); khi bảng vượt hàng trăm triệu dòng thì kết hợp **sharding theo `stream_id`** và **partitioning theo thời gian/trạng thái đóng sổ**.
+
+          **2. Chiến lược đánh chỉ mục và phân vùng:**
+          - **Chỉ mục đọc ghi Aggregate:** `UNIQUE INDEX idx_stream_ver ON events (stream_id, stream_version)` — vừa phục vụ kiểm soát xung đột OCC, vừa đọc thẳng các sự kiện mới hơn snapshot (`stream_version > ?`).
+          - **Chỉ mục cho Projection:** `global_position` (khóa chính hoặc B-tree tuần tự) giúp quét tiếp lô event mới mà không cần index phụ đắt đỏ.
+          - **Sharding theo `stream_id`:** Đảm bảo 100% sự kiện của một Aggregate nằm trên cùng 1 shard để giữ transaction Batch Append và OCC cục bộ (lưu ý khi đó `global_position` là theo từng shard).
+
+          **3. Ví dụ minh họa ngắn:**
+          ```sql
+          -- Hai đường truy vấn tối ưu hoàn toàn bằng Index Scan, không bao giờ quét toàn bảng:
+          SELECT * FROM events WHERE stream_id = 'Order-101' AND stream_version > 50 ORDER BY stream_version ASC;
+          SELECT * FROM events WHERE global_position > 950000 ORDER BY global_position ASC LIMIT 500;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tránh đánh quá nhiều secondary index (như đánh index lên `payloadJson` hoặc `actorId`) trên bảng `events` ghi nhiều — điều đó làm chậm đáng kể tốc độ `INSERT` append-only; mọi truy vấn tìm kiếm đa chiều nên đẩy sang Read Projection!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn viết kiểm thử kiểu given events, when command, then events để xác minh hành vi nghiệp vụ như thế nào?"
+        knowledge: "Mẫu kiểm thử hành vi đặc thù của Event Sourcing (Given-When-Then Specification Testing): Given nạp chuỗi sự kiện quá khứ để đưa Aggregate về đúng trạng thái tiền đề; When thực thi Command mục tiêu; Then khẳng định chính xác danh sách các sự kiện mới được phát sinh (hoặc ngoại lệ từ chối) mà hoàn toàn không cần mock DB hay kiểm tra trạng thái riêng tư bên trong Aggregate."
+        answer: |
+          **1. Trả lời trực diện:**
+          Viết unit test thuần túy theo mẫu **Given-When-Then Specification**: **`Given`** truyền danh sách các sự kiện lịch sử để tái dựng trạng thái Aggregate ban đầu, **`When`** gửi Command cần kiểm thử, và **`Then`** khẳng định chính xác danh sách Domain Event mới phát ra (hoặc ngoại lệ từ chối) mà không cần mock DB hay đụng vào biến `private`.
+
+          **2. Tại sao mẫu test này cực kỳ mạnh mẽ:**
+          - **Không phụ thuộc hạ tầng:** Chạy hoàn toàn trong RAM với tốc độ micro-giây.
+          - **Độc lập với cấu trúc nội bộ:** Bạn có thể refactor toàn bộ các field `private` bên trong `AggregateState` mà bộ test Given-When-Then vẫn xanh nguyên vẹn miễn hành vi sự kiện không đổi.
+          - **Tài liệu sống (Living Specification):** Đọc test case giống hệt kịch bản nghiệp vụ của BA/Product Owner.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          given(new AccountOpened("A1", 100_000), new MoneyWithdrawn("A1", 40_000))
+              .when(new WithdrawMoney("A1", 70_000))
+              .thenExpectException(InsufficientFundsException.class);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để test `Given-When-Then` luôn sạch sẽ, hãy cung cấp `Clock` cố định (deterministic clock) hoặc bỏ qua trường ngẫu nhiên như `eventId`/`occurredAt` khi so sánh sự kiện kỳ vọng ở `Then`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn các chỉ số về xung đột ghi, tốc độ append, thời gian replay và độ trễ projection để giám sát hệ thống ra sao?"
+        knowledge: "Bộ chỉ số vận hành cốt lõi của hệ thống Event-Sourced (Observability Metrics): theo dõi tỷ lệ lỗi Optimistic Concurrency (phát hiện điểm nóng tranh chấp stream), độ trễ p95/p99 của thao tác append, độ dài trung bình/cực đại của stream và thời gian rehydration (tín hiệu cần snapshot), cùng Projection Lag (khoảng cách vị trí và thời gian giữa Event Store và các read model)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Giám sát sức khỏe hệ thống Event Sourcing qua 4 nhóm metric trọng tâm: **tỷ lệ lỗi OCC (`occ_conflict_rate`)**, **độ trễ & thông lượng ghi (`append_latency_p95/p99`)**, **chi phí tái dựng (`stream_length_max` & `rehydration_duration`)**, và **độ trễ đồng bộ đọc (`projection_lag_events` / `projection_lag_seconds`)**.
+
+          **2. Bảng chỉ số giám sát và ngưỡng hành động:**
+
+          | Chỉ số (Metric) | Ý nghĩa phát hiện sớm | Hành động khắc phục |
+          | --- | --- | --- |
+          | **`occ_conflict_rate` theo loại stream** | Điểm nóng tranh chấp (hot Aggregate stream) | Chia nhỏ Aggregate Boundary hoặc giảm retry |
+          | **`append_latency_p99`** | Tắc nghẽn disk I/O, lock index hoặc batch quá to | Tối ưu index, bỏ index thừa trên payload, shard DB |
+          | **`rehydration_duration_p95` & `stream_len`** | Stream quá dài chưa có Snapshot | Giảm chu kỳ Snapshot `N` hoặc áp dụng Closing the Books |
+          | **`projection_lag_events` & `lag_seconds`** | Consumer đọc bị chậm, treo hoặc gặp poison pill event | Scale consumer, kiểm tra DLQ và truy vấn ghi Read DB |
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Báo động khi một projection đứng yên hoặc tụt quá SLA 10 giây:
+          // projection_lag_events = eventStore.maxGlobalPosition() - projection.lastProcessedPosition();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng chỉ đo `projection_lag_events` (số lượng event trễ) mà bỏ qua `projection_lag_seconds` (thời gian trễ theo đồng hồ): ban đêm ít traffic, `lag = 5` event nhưng nếu consumer đã chết 2 tiếng thì `lag_seconds = 7200s`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi event store gặp sự cố hoặc mất một phần dữ liệu, bạn sẽ kiểm chứng backup, restore và tính toàn vẹn của chuỗi event như thế nào?"
+        knowledge: "Kế hoạch phục hồi thảm họa và kiểm chứng toàn vẹn Event Store: bảo đảm backup nhất quán theo điểm thời gian (PITR) bảo toàn thứ tự toàn cục, kiểm tra tính liên tục của streamVersion (không có lỗ hổng 1, 2, 4 trong một stream) và chuỗi globalPosition, sau đó kích hoạt rebuild các projection bị tụt/lệch hoặc đồng bộ lại từ mốc checkpoint trước thời điểm restore."
+        answer: |
+          **1. Trả lời trực diện:**
+          Cấu hình backup nhất quán theo điểm thời gian (**PITR - Point-In-Time Recovery**), sau khi restore phải chạy **kiểm tra tính liên tục của chuỗi phiên bản** (`streamVersion` không có lỗ hổng `1, 2, 4` và kiểm tra tính đơn điệu của `globalPosition`), đồng thời **đưa các Read Projection lùi về hoặc rebuild lại** để tránh tình trạng Read DB chứa dữ liệu mới hơn mốc Event Store vừa khôi phục.
+
+          **2. Quy trình kiểm chứng sau khôi phục thảm họa:**
+          - **Kiểm tra lỗ hổng stream:** Truy vấn `MAX(stream_version) != COUNT(*)` trên từng `stream_id` (với giả định `streamVersion` bắt đầu từ 1 và tăng +1).
+          - **Kiểm tra lệch pha Write vs Read (RPO Split-Brain):** Nếu Event Store được restore về thời điểm `T - 5 phút` nhưng Read Projection vẫn giữ checkpoint ở `T`, hệ thống đọc đang có "dữ liệu ma" chưa từng tồn tại ở nguồn ghi -> bắt buộc rollback hoặc rebuild Read Projection từ mốc `<= T - 5 phút`!
+          - **Kiểm thử Replay:** Chạy thử rehydrate và Upcaster trên tập mẫu các stream sau khi restore.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```sql
+          -- Phát hiện stream bị đứt quãng hoặc mất một phần dữ liệu sau restore:
+          SELECT stream_id, COUNT(*) AS cnt, MAX(stream_version) AS max_ver
+          FROM events GROUP BY stream_id HAVING COUNT(*) <> MAX(stream_version);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Câu hỏi bẫy rất hay gặp: *"Nếu Event Store bị khôi phục lùi về 10 phút trước nhưng các Read DB và Kafka đã nhận event trong 10 phút đó rồi thì xử lý thế nào?"* — Phải coi **Event Store là nguồn chân lý**, phát hiện các Read Projection có `checkpoint > eventStore.maxGlobalPosition()` và kích hoạt rebuild/rewind về mốc nhất quán!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu chuyển từ mô hình CRUD sang Event Sourcing, bạn lập kế hoạch tạo sự kiện khởi đầu, đối soát và chuyển đổi từng bước ra sao?"
+        knowledge: "Lộ trình di chuyển tăng dần từ CRUD sang Event Sourcing (Strangler Fig & Baseline Migration): không chuyển đổi ồ ạt toàn hệ thống mà chọn đúng một Bounded Context cần lịch sử/kiểm toán cao; chụp trạng thái hiện tại thành sự kiện khởi tạo tổng hợp (Migrated/Initialized event), chạy song song ghi kép/đối soát kết quả giữa bảng cũ và projection mới trước khi cắt chuyển nguồn đọc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Áp dụng lộ trình **Strangler Fig tăng dần** trên từng Bounded Context thực sự có giá trị nghiệp vụ (như sổ cái, đơn hàng) thay vì viết lại toàn bộ hệ thống: (1) dựng **Baseline Event (`MigratedFromCrud` / `AccountInitialized`)** từ trạng thái CRUD hiện tại, (2) chạy song song đối soát kết quả giữa bảng cũ và Read Projection mới, rồi (3) cắt chuyển dần luồng ghi và luồng đọc.
+
+          **2. Lộ trình 4 pha chuyển đổi an toàn:**
+          - **Pha 1 (Chọn phạm vi):** Giữ nguyên các module CRUD đơn giản (danh mục, cấu hình), chỉ chọn 1 Bounded Context trọng yếu cần audit/lịch sử/replay.
+          - **Pha 2 (Baseline Snapshot Event):** Chụp trạng thái hiện hữu tại thời điểm cắt chuyển thành sự kiện mở đầu ở `streamVersion = 1` (ví dụ `AccountBaselineImported(balance=500k, status=ACTIVE)`).
+          - **Pha 3 (Shadow Write & Reconciliation):** Ghi vào Event Store và dựng Projection mới song song, viết job đối soát 100% số liệu giữa bảng CRUD cũ và Projection mới.
+          - **Pha 4 (Cutover):** Khi số liệu khớp hoàn toàn, chuyển luồng đọc sang Projection mới và ngừng ghi vào bảng CRUD cũ.
+
+          **3. Ví dụ minh họa ngắn:**
+          ```java
+          // Đưa trạng thái tài khoản CRUD cũ vào làm event khởi tạo version=1 để tiếp tục nối các event mới:
+          record AccountBaselineImported(String accountId, long openingBalance, Instant migratedAt) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng cố "bịa" lại hàng chục sự kiện chi tiết trong quá khứ từ bảng CRUD cũ vốn không có đủ lịch sử — hãy thừa nhận trung thực ranh giới quá khứ bằng một sự kiện khởi tạo `BaselineImported` tại mốc chuyển đổi và ghi đầy đủ sự kiện chi tiết từ mốc đó trở đi!
+        readmeRelated:
+          anchorList: []

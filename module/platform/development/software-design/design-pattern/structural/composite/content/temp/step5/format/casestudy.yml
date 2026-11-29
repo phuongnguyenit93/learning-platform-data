@@ -1,0 +1,1689 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế hợp đồng Component, duyệt đệ quy và tổng hợp giá trị không trùng lặp"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java quản lý tệp có đối tượng File và Folder, nhưng giao diện phải kiểm tra kiểu ở mọi vị trí để tính tổng dung lượng; khi thêm thư mục nén, nhiều nơi phải bổ sung nhánh điều kiện. Nhóm cần đánh giá cách dùng hợp đồng Component để thao tác thống nhất lên leaf và composite mà vẫn thể hiện đúng tổng dung lượng."
+        resolve: "Định nghĩa interface hoặc abstract class Component với phương thức chung getSize(); File trả về kích thước bản thân, Folder và CompressedFolder duyệt qua danh sách con và cộng dồn child.getSize() (kèm quy đổi theo tỷ lệ hoặc metadata nén nếu có). Chỉ áp dụng khi mọi phần tử đều có nghĩa với thao tác tính dung lượng và client không cần phân biệt cấu trúc bên trong của từng nút."
+        knowledge: "Mẫu Composite mô hình hóa quan hệ phần–toàn thể theo cấu trúc cây để client gọi cùng một hợp đồng trên cả Leaf và Composite, loại bỏ chuỗi instanceof/if-else rải rác và giữ Open/Closed Principle khi bổ sung loại nút mới."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi `File` và `Folder` không chung hợp đồng `FsComponent.getSize()`, UI phải ép kiểu bằng `if (node instanceof FileLeaf) ... else if (node instanceof FolderNode) ...`. Mỗi lần thêm loại nút mới như `CompressedFolder` (tổng dung lượng con nhân tỷ lệ nén), mọi chỗ hiển thị dung lượng đều phải mở ra thêm nhánh `instanceof`, vi phạm **OCP** và làm rò rỉ cấu trúc cây ra client.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class FileSizeCompositeDemo {
+              // === AFTER: Hợp đồng Component thống nhất cho cả Leaf và nhiều loại Composite ===
+              public interface FsComponent {
+                  String name();
+                  long getSize();
+              }
+
+              static final class FileLeaf implements FsComponent {
+                  private final String name;
+                  private final long sizeBytes;
+                  FileLeaf(String name, long sizeBytes) { this.name = name; this.sizeBytes = sizeBytes; }
+                  public String name() { return name; }
+                  public long getSize() { return sizeBytes; }
+              }
+
+              static class FolderComposite implements FsComponent {
+                  private final String name;
+                  protected final List<FsComponent> children = new ArrayList<>();
+                  FolderComposite(String name) { this.name = name; }
+                  void add(FsComponent child) { children.add(Objects.requireNonNull(child)); }
+                  public String name() { return name; }
+                  public long getSize() { return children.stream().mapToLong(FsComponent::getSize).sum(); }
+              }
+
+              // Thêm loại nút nén mới mà client tính dung lượng không cần bất kỳ instanceof nào!
+              static final class CompressedFolderComposite extends FolderComposite {
+                  private final double ratio;
+                  CompressedFolderComposite(String name, double ratio) { super(name); this.ratio = ratio; }
+                  @Override public long getSize() { return Math.round(super.getSize() * ratio); }
+              }
+
+              static long uiCalculateTotal(FsComponent root) { return root.getSize(); } // Zero instanceof!
+
+              public static void main(String[] args) {
+                  FolderComposite root = new FolderComposite("root");
+                  root.add(new FileLeaf("readme.txt", 200));
+
+                  CompressedFolderComposite zip = new CompressedFolderComposite("logs.zip", 0.5);
+                  zip.add(new FileLeaf("app.log", 1000));
+                  root.add(zip);
+
+                  long total = uiCalculateTotal(root);
+                  if (total != 700) throw new AssertionError("Expected 700, got " + total);
+                  System.out.println("PASS Composite FileSize: total=" + total);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac FileSizeCompositeDemo.java && java FileSizeCompositeDemo`
+          - Case biên tự thử: Thêm một `SymbolicLinkLeaf` trả về `0` byte (chỉ lưu link, không tính lặp dung lượng tệp đích) và kiểm tra `uiCalculateTotal(root)` hoạt động tự nhiên không sửa một dòng code nào.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trình thiết kế giao diện có Button, Label và Panel, trong đó Panel có thể chứa nhiều thành phần con; lệnh render hiện chỉ vẽ các phần tử trực tiếp nên widget nằm trong Panel lồng nhau không xuất hiện. Người học cần phân tích trách nhiệm render đệ quy và cách biểu diễn quan hệ phần–toàn thể qua Composite."
+        resolve: "Chuyển trách nhiệm render() vào hợp đồng WidgetComponent: Button và Label tự vẽ giao diện của mình, còn Panel thực hiện vẽ khung nền rồi duyệt đệ quy gọi child.render() trên từng phần tử con theo thứ tự hiển thị. Cần dùng khi cây UI có độ sâu tùy ý và thứ tự vẽ cha trước–con sau quyết định lớp hiển thị."
+        knowledge: "Trong Composite, thao tác trên Composite thực chất là sự ủy quyền đệ quy (recursive delegation) xuống các Component con, giúp Panel lồng nhau nhiều tầng tự động được xử lý mà client chỉ cần gọi render() ở nút gốc."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trong hàm vẽ cũ của `Panel`, vòng lặp chỉ xử lý các `Leaf` trực tiếp hoặc không gọi tiếp `render()` trên `Panel` con (`for (Widget w : directChildren) drawLeaf(w)`), khiến mọi widget nằm bên trong `SubPanel` lồng nhau từ tầng 2 trở đi bị bỏ rơi hoàn toàn trên giao diện.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class UiPanelRecursiveRenderDemo {
+              public interface WidgetComponent {
+                  void render(List<String> out, int depth);
+              }
+
+              static class ButtonLeaf implements WidgetComponent {
+                  private final String label;
+                  ButtonLeaf(String label) { this.label = label; }
+                  public void render(List<String> out, int depth) {
+                      out.add("  ".repeat(depth) + "Button(" + label + ")");
+                  }
+              }
+
+              static class LabelLeaf implements WidgetComponent {
+                  private final String text;
+                  LabelLeaf(String text) { this.text = text; }
+                  public void render(List<String> out, int depth) {
+                      out.add("  ".repeat(depth) + "Label(" + text + ")");
+                  }
+              }
+
+              static class PanelComposite implements WidgetComponent {
+                  private final String id;
+                  private final List<WidgetComponent> children = new ArrayList<>();
+                  PanelComposite(String id) { this.id = id; }
+                  PanelComposite add(WidgetComponent w) { children.add(w); return this; }
+
+                  // Cha vẽ khung trước, rồi ủy quyền đệ quy cho từng con bất kể độ sâu
+                  public void render(List<String> out, int depth) {
+                      out.add("  ".repeat(depth) + "Panel[" + id + "]");
+                      for (WidgetComponent child : children) {
+                          child.render(out, depth + 1);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  PanelComposite nestedPanel = new PanelComposite("toolbar")
+                          .add(new LabelLeaf("Tools"))
+                          .add(new ButtonLeaf("Save"));
+                  PanelComposite window = new PanelComposite("main")
+                          .add(nestedPanel)
+                          .add(new ButtonLeaf("Close"));
+
+                  List<String> rendered = new ArrayList<>();
+                  window.render(rendered, 0);
+
+                  if (rendered.size() != 5 || !rendered.get(3).trim().equals("Button(Save)")) {
+                      throw new AssertionError("Nested widget was not rendered: " + rendered);
+                  }
+                  System.out.println("PASS Recursive UI Render:\n" + String.join("\n", rendered));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac UiPanelRecursiveRenderDemo.java && java UiPanelRecursiveRenderDemo`
+          - Case biên tự thử: Kiểm tra một `PanelComposite("empty")` không chứa widget con nào vẫn vẽ khung của chính nó và lồng thêm 3 tầng `PanelComposite` để xác nhận thứ tự hiển thị cha-trước-con-sau (pre-order) giữ nguyên chuẩn xác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống menu web hỗ trợ MenuItem và SubMenu nhiều cấp; một thao tác ẩn mục quản trị chỉ xử lý một cấp nên mục con vẫn hiển thị với người dùng không có quyền. Đội phát triển cần xác định cách duyệt qua Component và những ràng buộc an toàn phải được giữ tại từng nút của cây."
+        resolve: "Đặt thao tác cập nhật trạng thái hiển thị hoặc kiểm tra quyền truy cập qua MenuComponent để khi ẩn một SubMenu, trạng thái ẩn được lan truyền xuống toàn bộ con cháu hoặc chặn hiển thị ngay tại nhánh cha lẫn điểm render từng nút. Áp dụng khi nút con không được phép tự lộ ra ngoài dù bị gọi trực tiếp hay qua đường dẫn riêng."
+        knowledge: "Duyệt cây qua Component giúp áp dụng chính sách đồng nhất trên toàn bộ cây con (subtree), nhưng các bất biến bảo mật phải được kiểm tra cả ở nhánh cha lẫn từng nút lá để tránh rò rỉ khi có tham chiếu trực tiếp."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi lệnh `adminSubMenu.setVisible(false)` chỉ gán cờ ở chính đối tượng cha mà **không lan truyền xuống cây con** và các nút con không kiểm tra quyền/trạng thái tổ tiên, một đường dẫn trực tiếp (hoặc danh sách phẳng tìm kiếm nhanh) vẫn lấy ra được `MenuItem("Delete User")` và hiển thị cho người dùng thường — gây **lỗi phân quyền bảo mật nghiêm trọng**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class MenuVisibilitySecurityDemo {
+              public interface MenuComponent {
+                  String id();
+                  void setVisible(boolean visible);
+                  boolean isEffectiveVisible(Set<String> userRoles);
+                  List<String> collectVisibleIds(Set<String> userRoles);
+              }
+
+              static class MenuItemLeaf implements MenuComponent {
+                  private final String id;
+                  private final String requiredRole;
+                  private boolean visible = true;
+
+                  MenuItemLeaf(String id, String requiredRole) { this.id = id; this.requiredRole = requiredRole; }
+                  public String id() { return id; }
+                  public void setVisible(boolean visible) { this.visible = visible; }
+                  public boolean isEffectiveVisible(Set<String> roles) {
+                      return visible && (requiredRole == null || roles.contains(requiredRole));
+                  }
+                  public List<String> collectVisibleIds(Set<String> roles) {
+                      return isEffectiveVisible(roles) ? List.of(id) : List.of();
+                  }
+              }
+
+              static class SubMenuComposite implements MenuComponent {
+                  private final String id;
+                  private final String requiredRole;
+                  private boolean visible = true;
+                  private final List<MenuComponent> children = new ArrayList<>();
+
+                  SubMenuComposite(String id, String requiredRole) { this.id = id; this.requiredRole = requiredRole; }
+                  public String id() { return id; }
+                  SubMenuComposite add(MenuComponent c) { children.add(c); return this; }
+
+                  // Lan truyền trạng thái ẩn xuống toàn bộ cây con
+                  public void setVisible(boolean visible) {
+                      this.visible = visible;
+                      for (MenuComponent child : children) child.setVisible(visible);
+                  }
+                  public boolean isEffectiveVisible(Set<String> roles) {
+                      return visible && (requiredRole == null || roles.contains(requiredRole));
+                  }
+                  public List<String> collectVisibleIds(Set<String> roles) {
+                      if (!isEffectiveVisible(roles)) return List.of(); // Chặn từ nhánh cha
+                      List<String> result = new ArrayList<>();
+                      result.add(id);
+                      for (MenuComponent child : children) result.addAll(child.collectVisibleIds(roles));
+                      return result;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  MenuItemLeaf deleteUser = new MenuItemLeaf("delete-user", "ADMIN");
+                  SubMenuComposite securitySub = new SubMenuComposite("security", "ADMIN").add(deleteUser);
+                  SubMenuComposite adminMenu = new SubMenuComposite("admin", "ADMIN").add(securitySub);
+
+                  // Kiểm tra 1: Ẩn mục cha phải lan truyền ẩn luôn nút lá bên dưới dù gọi trực tiếp deleteUser
+                  adminMenu.setVisible(false);
+                  if (deleteUser.isEffectiveVisible(Set.of("ADMIN"))) {
+                      throw new AssertionError("Child item leaked visibility after parent hidden!");
+                  }
+
+                  // Kiểm tra 2: Bật lại nhưng user thường không có quyền ADMIN vẫn bị chặn ở cả cha lẫn lá
+                  adminMenu.setVisible(true);
+                  if (!adminMenu.collectVisibleIds(Set.of("VIEWER")).isEmpty()) {
+                      throw new AssertionError("Viewer should see zero admin items!");
+                  }
+                  if (adminMenu.collectVisibleIds(Set.of("ADMIN")).size() != 3) throw new AssertionError();
+                  System.out.println("PASS Menu Subtree Visibility & Role Enforcement");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac MenuVisibilitySecurityDemo.java && java MenuVisibilitySecurityDemo`
+          - Case biên tự thử: Thử gán `requiredRole = null` cho `deleteUser` để mô phỏng dev quên gán role riêng cho lá, rồi kiểm tra rằng nhánh cha `adminMenu` vẫn chặn hiển thị trong cây, đồng thời nút lá cần kế thừa `requiredRole` từ cha hoặc có chính sách mặc định từ chối (`deny-by-default`) nếu bị truy cập thẳng qua URL/ID.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng nhân sự có Employee và Department, mỗi Department chứa nhân viên hoặc phòng ban con; báo cáo tổng chi phí tính lương đang cộng lặp lương của nhân viên thuộc phòng ban cấp dưới. Nhóm cần làm rõ quan hệ leaf/composite và quy tắc tổng hợp giá trị từ cây mà không đếm trùng."
+        resolve: "Tách rõ vai trò: Employee (leaf) trả về lương cá nhân, Department (composite) chỉ giữ danh sách trực tiếp gồm Employee và Department con rồi tính tổng bằng đúng một lượt cộng child.getSalary() mà không vừa cộng danh sách phẳng toàn cục vừa cộng đệ quy nhánh con. Áp dụng khi mỗi nhân viên thuộc đúng một đơn vị tại thời điểm thống kê."
+        knowledge: "Quy tắc tổng hợp không trùng lặp trong cây Composite đòi hỏi mỗi Composite chỉ chịu trách nhiệm trực tiếp với các con cấp một của nó; kết hợp đồng thời danh sách phẳng và phép duyệt cây sẽ phá vỡ cấu trúc phân cấp và gây đếm lặp."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Lỗi kinh điển xảy ra khi `Department` cấp trên giữ cả **danh sách toàn bộ nhân viên trực thuộc + cấp dưới (`allEmployees`)** lẫn **danh sách `subDepartments`**, rồi hàm tính tổng lại cộng cả `allEmployees` lẫn `sub.totalPayroll()` — khiến lương nhân viên ở phòng ban con bị đếm lặp theo đúng số tầng lồng nhau!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class PayrollNoDoubleCountCompositeDemo {
+              public interface OrgUnit {
+                  String name();
+                  long monthlyPayroll();
+              }
+
+              static class EmployeeLeaf implements OrgUnit {
+                  private final String name;
+                  private final long salary;
+                  EmployeeLeaf(String name, long salary) { this.name = name; this.salary = salary; }
+                  public String name() { return name; }
+                  public long monthlyPayroll() { return salary; }
+              }
+
+              static class DepartmentComposite implements OrgUnit {
+                  private final String name;
+                  // Chỉ giữ các đơn vị con TRỰC TIẾP (direct children) - không gom bản sao phẳng từ cấp dưới
+                  private final List<OrgUnit> directChildren = new ArrayList<>();
+                  DepartmentComposite(String name) { this.name = name; }
+
+                  void addDirectChild(OrgUnit unit) {
+                      if (unit == this) throw new IllegalArgumentException("Self cycle");
+                      directChildren.add(Objects.requireNonNull(unit));
+                  }
+
+                  public String name() { return name; }
+                  public long monthlyPayroll() {
+                      return directChildren.stream().mapToLong(OrgUnit::monthlyPayroll).sum();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  DepartmentComposite backendTeam = new DepartmentComposite("Backend");
+                  backendTeam.addDirectChild(new EmployeeLeaf("An", 3000));
+                  backendTeam.addDirectChild(new EmployeeLeaf("Binh", 2500));
+
+                  DepartmentComposite engineering = new DepartmentComposite("Engineering");
+                  engineering.addDirectChild(new EmployeeLeaf("Chi-CTO", 5000));
+                  engineering.addDirectChild(backendTeam); // Chỉ gắn phòng ban con trực tiếp
+
+                  long total = engineering.monthlyPayroll();
+                  if (total != 10_500) throw new AssertionError("Double-counted or missing salary! got=" + total);
+                  System.out.println("PASS Non-duplicated Payroll Aggregation: total=" + total);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac PayrollNoDoubleCountCompositeDemo.java && java PayrollNoDoubleCountCompositeDemo`
+          - Case biên tự thử: Thêm tầng thứ 3 (`PlatformSquad` dưới `Backend`) với 1 nhân viên lương `2000` và kiểm chứng tổng `Engineering` bằng chính xác `12500`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng bán hàng có sản phẩm đơn và combo sản phẩm lồng nhau; thao tác tính giá combo áp dụng chiết khấu của combo vào từng leaf rồi tiếp tục áp dụng lần nữa ở cấp cha. Người học cần phân tích trách nhiệm tính giá của từng Composite và bất biến nghiệp vụ khi cấu trúc có nhiều tầng."
+        resolve: "Quy định mỗi nút trong cây chỉ tính giá sau chiết khấu của chính cấp mình: SingleProduct trả về giá gốc (hoặc giá riêng), Combo cộng child.getPrice() từ các thành phần con rồi áp dụng mức chiết khấu của Combo đó đúng một lần trước khi trả lên cấp cha. Cần tách rõ quy tắc nghiệp vụ có cho phép cộng dồn chiết khấu theo tầng hay chỉ áp dụng mức cao nhất tại gốc."
+        knowledge: "Mỗi Composite phải đóng gói bất biến nghiệp vụ tại cấp của nó dựa trên kết quả đã hoàn chỉnh từ các con (bottom-up aggregation), tránh sửa đổi trực tiếp trạng thái hoặc áp dụng lại chính sách của cấp cha lên từng Leaf."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trong code lỗi, hàm `applyDiscount(rate)` của `Combo` vừa giảm giá từng `child` (bằng cách gọi `child.discount(rate)` hoặc nhân `1 - rate` xuống từng nút) rồi sau đó lúc tính tổng ở `Combo` cha lại nhân thêm `1 - rate` một lần nữa! Điều đó làm giảm giá bị **áp dụng kép (double discounting)** và làm biến đổi trạng thái giá của Leaf nếu sản phẩm đơn được dùng lại ở chỗ khác.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class ComboPricingBottomUpCompositeDemo {
+              public interface CatalogItem {
+                  long netPriceCents(); // Hợp đồng bất biến: trả về giá sau chiết khấu của chính nút này
+              }
+
+              static class SingleProductLeaf implements CatalogItem {
+                  private final long priceCents;
+                  SingleProductLeaf(long priceCents) { this.priceCents = priceCents; }
+                  public long netPriceCents() { return priceCents; }
+              }
+
+              static class ComboComposite implements CatalogItem {
+                  private final int discountPercent; // Chỉ áp dụng 1 lần ở đúng cấp Combo này
+                  private final List<CatalogItem> items = new ArrayList<>();
+
+                  ComboComposite(int discountPercent) {
+                      if (discountPercent < 0 || discountPercent > 100) throw new IllegalArgumentException();
+                      this.discountPercent = discountPercent;
+                  }
+                  ComboComposite add(CatalogItem item) { items.add(item); return this; }
+
+                  public long netPriceCents() {
+                      long childrenSum = items.stream().mapToLong(CatalogItem::netPriceCents).sum();
+                      return Math.round(childrenSum * (100 - discountPercent) / 100.0);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Combo con (giảm 10%): 100_000 -> còn 90_000
+                  ComboComposite breakfastSet = new ComboComposite(10)
+                          .add(new SingleProductLeaf(60_000))
+                          .add(new SingleProductLeaf(40_000));
+
+                  // Combo cha (giảm 20% trên giá đã tính của con + nước 50_000 = 140_000 -> còn 112_000)
+                  ComboComposite familySet = new ComboComposite(20)
+                          .add(breakfastSet)
+                          .add(new SingleProductLeaf(50_000));
+
+                  long finalPrice = familySet.netPriceCents();
+                  if (finalPrice != 112_000) throw new AssertionError("Expected 112000, got " + finalPrice);
+                  System.out.println("PASS Bottom-up Combo Pricing: breakfast=" + breakfastSet.netPriceCents() + ", family=" + finalPrice);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac ComboPricingBottomUpCompositeDemo.java && java ComboPricingBottomUpCompositeDemo`
+          - Case biên tự thử: Nếu quy tắc kinh doanh yêu cầu *"không cho cộng dồn chiết khấu combo lồng nhau, chỉ lấy giá gốc các leaf rồi áp dụng mức giảm lớn nhất"*, tách thêm phương thức `rawPriceCents()` để phân biệt giá niêm yết gốc với giá sau giảm từng cấp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tính an toàn hợp đồng leaf–composite, chống chu trình và giới hạn độ sâu cây"
+    cases:
+      - index: 0
+        situation: "Một thư viện Java thiết kế Component chứa cả addChild, removeChild và getChild; mọi FileLeaf bắt buộc triển khai các phương thức này bằng cách ném UnsupportedOperationException, khiến client tưởng thao tác nào cũng dùng được. Đội kiến trúc cần đánh giá đánh đổi giữa interface đồng nhất và tính an toàn của hợp đồng leaf/composite."
+        resolve: "Tách hợp đồng theo hướng an toàn (Safety): giữ các thao tác chung như getSize() ở Component, còn addChild, removeChild, getChild chỉ khai báo trên Composite/Folder (hoặc cung cấp phương thức kiểm tra khả năng chứa con). Chỉ giữ thiết kế đồng nhất (Transparency) nếu client thực sự cần thao tác quản lý con mù kiểu và chấp nhận kiểm tra khả năng hỗ trợ rõ ràng thay vì bất ngờ nhận ngoại lệ runtime."
+        knowledge: "Đánh đổi kinh điển của mẫu Composite là Transparency và Type Safety: đưa phương thức quản lý con lên Component giúp mọi nút đồng nhất nhưng vi phạm Interface Segregation Principle và Liskov Substitution Principle với Leaf."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Thiết kế theo hướng **Transparency tuyệt đối** đặt `addChild(c)`, `removeChild(c)`, `getChild(i)` ngay trên `Component` ép `FileLeaf` phải implement các hàm vô nghĩa bằng cách ném `UnsupportedOperationException`. Client nhìn chữ ký `Component` hoàn toàn tin rằng nút nào cũng thêm con được và chỉ phát hiện lỗi bằng crash lúc chạy — vi phạm trực tiếp **ISP** và **LSP**. Chuyển sang **Type-Safe Composite** giải quyết triệt để ngay tại thời điểm biên dịch.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CompositeSafetyVsTransparencyDemo {
+              // === BEFORE (Transparency): Leaf buộc ném UnsupportedOperationException ===
+              interface UnsafeComponent {
+                  long size();
+                  default void add(UnsafeComponent c) { throw new UnsupportedOperationException("Leaf cannot add children"); }
+              }
+
+              // === AFTER (Type Safety): Component chỉ chứa hợp đồng chung; quản lý con nằm ở CompositeNode ===
+              public interface Component {
+                  String name();
+                  long size();
+                  default Optional<CompositeNode> asComposite() { return Optional.empty(); }
+              }
+
+              public interface CompositeNode extends Component {
+                  void add(Component child);
+                  void remove(Component child);
+                  List<Component> children();
+                  @Override default Optional<CompositeNode> asComposite() { return Optional.of(this); }
+              }
+
+              static final class FileLeaf implements Component {
+                  private final String name;
+                  private final long bytes;
+                  FileLeaf(String name, long bytes) { this.name = name; this.bytes = bytes; }
+                  public String name() { return name; }
+                  public long size() { return bytes; }
+                  // Không có add/remove thừa -> lỗi gọi file.add(...) bị bắt ngay lúc compile!
+              }
+
+              static final class FolderComposite implements CompositeNode {
+                  private final String name;
+                  private final List<Component> kids = new ArrayList<>();
+                  FolderComposite(String name) { this.name = name; }
+                  public String name() { return name; }
+                  public long size() { return kids.stream().mapToLong(Component::size).sum(); }
+                  public void add(Component c) { kids.add(c); }
+                  public void remove(Component c) { kids.remove(c); }
+                  public List<Component> children() { return List.copyOf(kids); }
+              }
+
+              public static void main(String[] args) {
+                  FolderComposite folder = new FolderComposite("docs");
+                  Component file = new FileLeaf("spec.pdf", 512);
+                  folder.add(file);
+
+                  // Client kiểm tra năng lực chứa con an toàn qua Optional, không bao giờ nổ UnsupportedOperationException
+                  if (file.asComposite().isPresent()) throw new AssertionError("Leaf must not expose composite ops!");
+                  folder.asComposite().ifPresent(c -> c.add(new FileLeaf("notes.txt", 128)));
+
+                  if (folder.size() != 640) throw new AssertionError(folder.size());
+                  System.out.println("PASS Type-Safe Composite Contract: size=" + folder.size());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac CompositeSafetyVsTransparencyDemo.java && java CompositeSafetyVsTransparencyDemo`
+          - Case biên tự thử: Kiểm tra thử viết một câu lệnh `file.add(...)` trực tiếp trên biến kiểu `FileLeaf` hoặc `Component` — trình biên dịch Java sẽ từ chối biên dịch ngay thay vì để lỗi rò rỉ ra runtime.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống quản lý thư mục cho phép di chuyển một FileLeaf từ Folder A sang Folder B, nhưng phương thức addChild không xóa liên kết với cha cũ, khiến cùng tệp xuất hiện ở hai nơi khi tính dung lượng. Người học cần xác định quyền sở hữu nút con và điều kiện nhất quán khi chuyển cây."
+        resolve: "Khi thiết lập cấu trúc cây sở hữu đơn cha (single-parent), lưu tham chiếu parent ở mỗi nút (hoặc quản lý qua dịch vụ cây); trước khi Folder B.addChild(node) gắn nút vào cha mới, tự động gọi oldParent.removeChild(node) theo giao dịch nhất quán rồi mới cập nhật parent. Chỉ bỏ qua bước tháo khỏi cha cũ nếu bài toán chủ đích cho phép chia sẻ tham chiếu kiểu đồ thị có hướng không chu trình."
+        knowledge: "Cây Composite chuẩn yêu cầu mỗi nút con có tối đa một nút cha (tree invariant); thao tác chuyển vị trí phải duy trì tính nguyên tử giữa việc gỡ liên kết cũ và gắn liên kết mới để không tạo trạng thái mồ côi hoặc đa sở hữu ngoài ý muốn."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trong một **cây đơn cha (Single-Parent Tree)**, nếu `folderB.addChild(file)` chỉ làm `this.children.add(file)` mà không gỡ `file` khỏi `folderA`, thì cùng một đối tượng `file` tồn tại đồng thời ở cả `folderA` và `folderB`! Khi tổng hợp dung lượng ở thư mục gốc chứa cả A và B, kích thước của `file` bị tính gấp đôi và bất biến cây bị phá vỡ.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class SingleParentMoveInvariantDemo {
+              static abstract class TreeNode {
+                  final String name;
+                  protected FolderNode parent;
+                  TreeNode(String name) { this.name = name; }
+                  abstract long size();
+                  FolderNode parent() { return parent; }
+              }
+
+              static class FileNode extends TreeNode {
+                  private final long size;
+                  FileNode(String name, long size) { super(name); this.size = size; }
+                  long size() { return size; }
+              }
+
+              static class FolderNode extends TreeNode {
+                  private final List<TreeNode> children = new ArrayList<>();
+                  FolderNode(String name) { super(name); }
+
+                  void addChild(TreeNode node) {
+                      Objects.requireNonNull(node);
+                      if (node.parent == this) return; // Đã ở đúng cha hiện tại -> idempotent
+                      if (node.parent != null) {
+                          node.parent.removeChild(node); // Bắt buộc gỡ khỏi cha cũ trước khi gắn sang cha mới
+                      }
+                      children.add(node);
+                      node.parent = this;
+                  }
+
+                  void removeChild(TreeNode node) {
+                      if (children.remove(node) && node.parent == this) {
+                          node.parent = null;
+                      }
+                  }
+
+                  List<TreeNode> children() { return List.copyOf(children); }
+                  long size() { return children.stream().mapToLong(TreeNode::size).sum(); }
+              }
+
+              public static void main(String[] args) {
+                  FolderNode root = new FolderNode("root");
+                  FolderNode dirA = new FolderNode("A");
+                  FolderNode dirB = new FolderNode("B");
+                  root.addChild(dirA);
+                  root.addChild(dirB);
+
+                  FileNode f = new FileNode("report.pdf", 400);
+                  dirA.addChild(f);
+                  if (root.size() != 400) throw new AssertionError();
+
+                  // Di chuyển f sang dirB: tự động tháo khỏi dirA nên tổng root vẫn đúng 400
+                  dirB.addChild(f);
+                  if (!dirA.children().isEmpty() || dirB.children().size() != 1 || f.parent() != dirB || root.size() != 400) {
+                      throw new AssertionError("Single-parent invariant broken after move!");
+                  }
+                  System.out.println("PASS Single-Parent Move Invariant: rootSize=" + root.size());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac SingleParentMoveInvariantDemo.java && java SingleParentMoveInvariantDemo`
+          - Case biên tự thử: Thử gọi `dirB.addChild(f)` liên tiếp hai lần (`idempotent`) để kiểm tra `dirB.children()` không bị chèn trùng phần tử `f`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng lập kế hoạch cho phép thêm thư mục A làm con của chính nó thông qua một chuỗi thư mục trung gian; lệnh duyệt đệ quy sau đó chạy không dừng và làm tràn stack. Nhóm cần xác định những trường hợp phải từ chối khi thêm nút con để cây không tạo chu trình."
+        resolve: "Tại điểm addChild(candidate), kiểm tra điều kiện tiên quyết: từ chối nếu candidate == this, nếu candidate là tổ tiên của this (duyệt ngược chuỗi parent lên gốc hoặc kiểm tra this có nằm trong cây con của candidate), và nếu candidate đã có trong danh sách con khi không cho phép trùng. Áp dụng kiểm tra này ở mọi điểm đột biến cấu trúc cây."
+        knowledge: "Mẫu Composite chỉ đảm bảo duyệt đệ quy dừng được khi cấu trúc là cây không chu trình (acyclic tree); phát hiện chu trình phải thực hiện ngay lúc chèn cạnh (write-time invariant) thay vì chờ đến khi duyệt."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nếu phương thức `addChild(candidate)` không kiểm tra chu trình ngay tại thời điểm ghi, chuỗi thao tác `A.add(B); B.add(C); C.add(A);` tạo thành **vòng lặp có hướng (`A -> B -> C -> A`)**. Mọi hàm duyệt đệ quy sau này (`getSize()`, `render()`, `find()`) đều chạy vô hạn cho tới khi ném **`StackOverflowError`** và làm sập luồng xử lý.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class AcyclicCompositeWriteGuardDemo {
+              static class PlanNode {
+                  final String id;
+                  private PlanNode parent;
+                  private final List<PlanNode> children = new ArrayList<>();
+
+                  PlanNode(String id) { this.id = id; }
+
+                  void addChild(PlanNode candidate) {
+                      Objects.requireNonNull(candidate);
+                      if (candidate == this) {
+                          throw new IllegalArgumentException("Self cycle rejected: " + id);
+                      }
+                      // Kiểm tra chu trình bắc cầu: nếu 'candidate' là tổ tiên của 'this' -> sẽ khép vòng!
+                      for (PlanNode cur = this.parent; cur != null; cur = cur.parent) {
+                          if (cur == candidate) {
+                              throw new IllegalArgumentException("Cycle detected: " + candidate.id + " is ancestor of " + this.id);
+                          }
+                      }
+                      if (children.contains(candidate)) {
+                          throw new IllegalArgumentException("Duplicate child rejected: " + candidate.id);
+                      }
+                      if (candidate.parent != null) candidate.parent.children.remove(candidate);
+                      children.add(candidate);
+                      candidate.parent = this;
+                  }
+
+                  int countSubtreeNodes() {
+                      int total = 1;
+                      for (PlanNode c : children) total += c.countSubtreeNodes();
+                      return total;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  PlanNode a = new PlanNode("A"), b = new PlanNode("B"), c = new PlanNode("C");
+                  a.addChild(b);
+                  b.addChild(c);
+
+                  // Cố tình gán A (tổ tiên) làm con của C -> phải bị chặn ngay tại write-time!
+                  boolean cycleBlocked = false;
+                  try { c.addChild(a); } catch (IllegalArgumentException ex) { cycleBlocked = true; }
+                  if (!cycleBlocked) throw new AssertionError("Transitive cycle was allowed!");
+
+                  // Duyệt cây hoàn toàn an toàn, không tràn stack
+                  if (a.countSubtreeNodes() != 3) throw new AssertionError();
+                  System.out.println("PASS Write-time Acyclic Invariant Guard");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac AcyclicCompositeWriteGuardDemo.java && java AcyclicCompositeWriteGuardDemo`
+          - Case biên tự thử: Kiểm tra cả hai trường hợp `a.addChild(a)` (tự tham chiếu) và `a.addChild(b)` lần thứ 2 (chèn trùng) đều bị từ chối rõ ràng bằng `IllegalArgumentException`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một trình quản lý dự án cho phép cùng một TaskLeaf xuất hiện trong hai nhóm công việc khác nhau; báo cáo tổng giờ công ở cây cấp cao cộng TaskLeaf hai lần, trong khi nhóm sản phẩm cho rằng công việc chỉ được tính một lần. Đội phát triển cần làm rõ mô hình cây so với đồ thị có nút dùng chung và ý nghĩa tổng hợp được yêu cầu."
+        resolve: "Làm rõ ngữ nghĩa nghiệp vụ: nếu giờ công của một tác vụ chỉ tính một lần trên toàn dự án dù xuất hiện ở nhiều góc nhìn, giữ định danh duy nhất cho TaskLeaf và truyền tập visitedIds khi tổng hợp (hoặc dùng liên kết tham chiếu ở nhóm phụ thay vì sở hữu); nếu dùng cấu trúc cây thuần túy, chỉ gắn TaskLeaf vào đúng một nhóm sở hữu."
+        knowledge: "Chia sẻ nút con biến cây thành đồ thị có hướng không chu trình (DAG); khi chuyển từ cây sang DAG, các phép tổng hợp không còn thuần túy là phép cộng đệ quy cục bộ mà phải khử trùng theo định danh thực thể."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi cho phép cùng một `TaskLeaf("AUTH-1", 8h)` xuất hiện ở cả `SecurityMilestone` lẫn `BackendMilestone`, cấu trúc dữ liệu không còn là **cây (Tree)** mà đã trở thành **Đồ thị có hướng không chu trình (DAG)**. Nếu vẫn gọi hàm `sum()` đệ quy thuần túy của cây mà không khử trùng theo `taskId`, 8 giờ công của `AUTH-1` bị cộng thành **16 giờ** trên báo cáo dự án!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class DagSharedLeafDeduplicationDemo {
+              public interface WorkItem {
+                  String id();
+                  int estimateHoursDeduplicated(Set<String> visitedTaskIds);
+                  default int totalHours() { return estimateHoursDeduplicated(new HashSet<>()); }
+              }
+
+              static class TaskLeaf implements WorkItem {
+                  private final String id;
+                  private final int hours;
+                  TaskLeaf(String id, int hours) { this.id = id; this.hours = hours; }
+                  public String id() { return id; }
+                  public int estimateHoursDeduplicated(Set<String> visited) {
+                      return visited.add(id) ? hours : 0; // Chỉ tính giờ công đúng 1 lần nếu taskId chưa xuất hiện
+                  }
+              }
+
+              static class WorkGroupComposite implements WorkItem {
+                  private final String id;
+                  private final List<WorkItem> items = new ArrayList<>();
+                  WorkGroupComposite(String id) { this.id = id; }
+                  WorkGroupComposite add(WorkItem item) { items.add(item); return this; }
+                  public String id() { return id; }
+
+                  public int estimateHoursDeduplicated(Set<String> visited) {
+                      int sum = 0;
+                      for (WorkItem child : items) {
+                          sum += child.estimateHoursDeduplicated(visited);
+                      }
+                      return sum;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  TaskLeaf sharedAuthTask = new TaskLeaf("TASK-AUTH", 8);
+                  TaskLeaf uiTask = new TaskLeaf("TASK-UI", 5);
+
+                  WorkGroupComposite backend = new WorkGroupComposite("Backend").add(sharedAuthTask);
+                  WorkGroupComposite security = new WorkGroupComposite("Security").add(sharedAuthTask).add(uiTask);
+                  WorkGroupComposite project = new WorkGroupComposite("Project").add(backend).add(security);
+
+                  // Bản thân từng nhóm con vẫn thấy đúng tổng giờ của riêng nhóm mình:
+                  if (backend.totalHours() != 8 || security.totalHours() != 13) throw new AssertionError();
+
+                  // Còn ở Project cấp cao, TASK-AUTH chỉ được tính đúng 1 lần -> 8 + 5 = 13h (không phải 21h!)
+                  int projectTotal = project.totalHours();
+                  if (projectTotal != 13) throw new AssertionError("Double-counted shared DAG node: " + projectTotal);
+                  System.out.println("PASS DAG Deduplicated Total Hours: " + projectTotal);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac DagSharedLeafDeduplicationDemo.java && java DagSharedLeafDeduplicationDemo`
+          - Case biên tự thử: Cân nhắc phương án thay thế nếu không muốn biến cây thành DAG: giữ `TaskLeaf` sở hữu duy nhất tại một `WorkGroup`, còn các góc nhìn phụ chỉ chứa `TaskReferenceLink` (không mang giờ sở hữu) để tránh nhập nhằng về mặt dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng Java hiển thị menu nhiều cấp bằng đệ quy, nhưng dữ liệu từ đối tác có cấu trúc sâu hơn mười nghìn nút; giao diện bị StackOverflowError dù mỗi mục menu đơn đều hợp lệ. Người học cần phân tích độ sâu cấu trúc, giới hạn đệ quy và lựa chọn cách duyệt có thể kiểm soát tài nguyên."
+        resolve: "Thay thế duyệt đệ quy bằng vòng lặp tường minh dùng Deque hoặc Stack trên heap (iterative DFS/BFS) để loại bỏ giới hạn call stack của JVM, đồng thời cân nhắc áp đặt ngưỡng độ sâu tối đa (maxDepth) khi nạp dữ liệu từ đối tác. Nên áp dụng ngay khi dữ liệu đầu vào do người dùng hoặc bên ngoài cung cấp và không kiểm soát được độ sâu."
+        knowledge: "Đệ quy là cách cài đặt tự nhiên của Composite nhưng tiêu tốn khung ngăn xếp (call stack) tỷ lệ thuận với chiều cao cây; với cây lệch sâu, duyệt lặp trên heap hoặc giới hạn độ sâu là điều kiện bảo đảm độ ổn định tài nguyên."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Ngăn xếp lời gọi (JVM call stack mặc định ~1MB, chỉ chứa được vài nghìn stack frame). Một cây menu lệch sâu **12.000 cấp** từ dữ liệu đối tác tuy hoàn toàn hợp lệ về mặt logic cây nhưng sẽ làm hàm `renderRecursive(node)` ném ngay **`StackOverflowError`**. Chuyển sang **duyệt lặp bằng `ArrayDeque` trên bộ nhớ Heap** (kèm kiểm tra `maxDepth` đầu vào) loại bỏ hoàn toàn nguy cơ tràn stack.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class IterativeDeepCompositeTraversalDemo {
+              public interface MenuNode {
+                  String label();
+                  List<MenuNode> children();
+              }
+
+              static class MenuBranch implements MenuNode {
+                  private final String label;
+                  private final List<MenuNode> children = new ArrayList<>();
+                  MenuBranch(String label) { this.label = label; }
+                  void add(MenuNode n) { children.add(n); }
+                  public String label() { return label; }
+                  public List<MenuNode> children() { return children; }
+              }
+
+              record Frame(MenuNode node, int depth) {}
+
+              // Duyệt DFS Pre-order trên Heap bằng ArrayDeque -> không giới hạn bởi call stack JVM
+              static int countAndValidateIterative(MenuNode root, int maxAllowedDepth) {
+                  Deque<Frame> stack = new ArrayDeque<>();
+                  stack.push(new Frame(root, 0));
+                  int count = 0;
+
+                  while (!stack.isEmpty()) {
+                      Frame cur = stack.pop();
+                      if (cur.depth() > maxAllowedDepth) {
+                          throw new IllegalStateException("Tree depth exceeded limit: " + maxAllowedDepth);
+                      }
+                      count++;
+                      // Đẩy ngược thứ tự từ phải sang trái để pop ra đúng thứ tự trái-sang-phải như đệ quy
+                      List<MenuNode> kids = cur.node().children();
+                      for (int i = kids.size() - 1; i >= 0; i--) {
+                          stack.push(new Frame(kids.get(i), cur.depth() + 1));
+                      }
+                  }
+                  return count;
+              }
+
+              public static void main(String[] args) {
+                  // Dựng cây lệch sâu 15.000 nút nối tiếp (gây StackOverflowError nếu dùng đệ quy chuẩn)
+                  MenuBranch root = new MenuBranch("N-0");
+                  MenuBranch cur = root;
+                  for (int i = 1; i < 15_000; i++) {
+                      MenuBranch next = new MenuBranch("N-" + i);
+                      cur.add(next);
+                      cur = next;
+                  }
+
+                  int visited = countAndValidateIterative(root, 20_000);
+                  if (visited != 15_000) throw new AssertionError("Expected 15000 nodes, got " + visited);
+
+                  // Kiểm tra ngưỡng chặn độ sâu bảo vệ trước dữ liệu đối tác quá sâu
+                  boolean blocked = false;
+                  try { countAndValidateIterative(root, 1000); } catch (IllegalStateException ex) { blocked = true; }
+                  if (!blocked) throw new AssertionError("Depth limit guard failed!");
+
+                  System.out.println("PASS Iterative Traversal: safely traversed " + visited + " deep nodes");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac IterativeDeepCompositeTraversalDemo.java && java IterativeDeepCompositeTraversalDemo`
+          - Case biên tự thử: Thử chạy trên cây có nhánh con rẽ nhánh (không chỉ đường thẳng) để kiểm chứng kỹ thuật đẩy con ngược `i = kids.size() - 1 -> 0` bảo toàn đúng thứ tự duyệt từ trên xuống, từ trái sang phải y hệt đệ quy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý vòng đời nút con, bao đóng danh sách, tìm kiếm và quy tắc phân quyền"
+    cases:
+      - index: 0
+        situation: "Một bộ dựng biểu mẫu tạo các Section chứa Field và Section con; khi xóa một Section khỏi màn hình, các Field con vẫn giữ listener đăng ký vào sự kiện toàn cục và gây rò rỉ bộ nhớ. Nhóm cần xác định trách nhiệm vòng đời của composite đối với các thành phần con khi tháo khỏi cây."
+        resolve: "Bổ sung phương thức vòng đời (như dispose() hoặc detach()) vào hợp đồng FormComponent: Field hủy đăng ký toàn bộ listener và giải phóng tài nguyên cục bộ, còn Section truyền lời gọi đệ quy xuống tất cả con trước khi xóa tham chiếu danh sách con. Áp dụng bắt buộc khi Leaf có giữ tài nguyên ngoài bộ nhớ heap thuần túy hoặc đăng ký vào event bus sống lâu hơn cây."
+        knowledge: "Trong các hệ thống hướng sự kiện hoặc UI, tháo một nút khỏi cây Composite không tự giải phóng các tham chiếu ngược từ observer toàn cục; Composite phải quản lý cả vòng đời dọn dẹp tài nguyên theo cấu trúc cây."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi xóa một `SectionComposite` bằng cách chỉ gọi `parent.children.remove(section)` mà không dọn vòng đời xuống cây con, các `FieldLeaf` bên trong vẫn còn nằm trong danh sách listener của **Global Event Bus**. Vì Event Bus sống suốt vòng đời ứng dụng, nó đóng vai trò GC root giữ kẹt cả nhánh `FieldLeaf` và trạng thái màn hình cũ, gây **rò rỉ bộ nhớ (Observer Memory Leak)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CompositeLifecycleDisposeDemo {
+              static class GlobalEventBus {
+                  private final List<Runnable> listeners = new ArrayList<>();
+                  void subscribe(Runnable r) { listeners.add(r); }
+                  void unsubscribe(Runnable r) { listeners.remove(r); }
+                  int activeCount() { return listeners.size(); }
+              }
+
+              public interface FormComponent {
+                  void dispose(); // Hợp đồng giải phóng đệ quy toàn cây con
+              }
+
+              static class FieldLeaf implements FormComponent {
+                  private final GlobalEventBus bus;
+                  private final Runnable handler = () -> {};
+                  private boolean disposed = false;
+
+                  FieldLeaf(GlobalEventBus bus) { this.bus = bus; bus.subscribe(handler); }
+                  public void dispose() {
+                      if (!disposed) {
+                          bus.unsubscribe(handler); // Hủy tham chiếu ngược từ Event Bus toàn cục
+                          disposed = true;
+                      }
+                  }
+              }
+
+              static class SectionComposite implements FormComponent {
+                  private final List<FormComponent> children = new ArrayList<>();
+                  SectionComposite add(FormComponent c) { children.add(c); return this; }
+                  void removeAndDispose(FormComponent child) {
+                      if (children.remove(child)) child.dispose();
+                  }
+                  public void dispose() {
+                      for (FormComponent child : children) child.dispose(); // Lan truyền xuống toàn bộ con cháu
+                      children.clear();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  GlobalEventBus bus = new GlobalEventBus();
+                  SectionComposite subSection = new SectionComposite()
+                          .add(new FieldLeaf(bus))
+                          .add(new FieldLeaf(bus));
+                  SectionComposite form = new SectionComposite()
+                          .add(subSection)
+                          .add(new FieldLeaf(bus));
+
+                  if (bus.activeCount() != 3) throw new AssertionError();
+                  form.removeAndDispose(subSection); // Xóa subSection -> 2 Field bên trong phải tự hủy subscribe
+                  if (bus.activeCount() != 1) throw new AssertionError("Listener leak! remaining=" + bus.activeCount());
+
+                  form.dispose();
+                  if (bus.activeCount() != 0) throw new AssertionError("Expected 0 listeners after form dispose");
+                  System.out.println("PASS Recursive Dispose Cleanup: remainingListeners=0");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac CompositeLifecycleDisposeDemo.java && java CompositeLifecycleDisposeDemo`
+          - Case biên tự thử: Gọi `form.dispose()` hai lần liên tiếp (`idempotent`) để xác nhận không gây lỗi khi nút đã giải phóng trước đó.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một cây thư mục có thao tác tìm nút theo mã và dừng ngay khi tìm thấy, nhưng cách duyệt hiện vẫn đi qua toàn bộ hàng triệu nút dù kết quả đã được xác định. Đội phát triển cần đánh giá hợp đồng tìm kiếm qua Composite, điều kiện kết thúc và chi phí duyệt cây."
+        resolve: "Thiết kế hợp đồng tìm kiếm trả về kết quả có thể rỗng (như Optional) tại Component: khi Leaf khớp mã thì trả về ngay, còn Composite kiểm tra bản thân rồi duyệt lần lượt từng con và trả về ngay khi nhận được kết quả hợp lệ đầu tiên mà không duyệt các nhánh còn lại. Nếu tìm kiếm theo mã diễn ra thường xuyên trên cây lớn, kết hợp thêm chỉ mục phụ theo mã."
+        knowledge: "Duyệt đệ quy không có cơ chế đoản mạch (short-circuit) biến bài toán tìm kiếm thành duyệt toàn bộ O(N); hợp đồng trả giá trị có điều kiện dừng giúp cắt tỉa nhánh thừa ngay khi thỏa điều kiện."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi viết hàm tìm kiếm theo kiểu `void collectMatches(id, List<Node> out)` không kiểm tra điều kiện thoát sớm, dù nút cần tìm nằm ngay ở phần tử đầu tiên của nhánh thứ nhất, cây vẫn tiếp tục đi hết 999.999 nút còn lại (`O(N)` cứng). Cần thay bằng hợp đồng **đoản mạch (`Optional<Node> findById`)** trả về ngay khi tìm thấy, hoặc kết hợp bảng chỉ mục phụ `O(1)` cho cây lớn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class ShortCircuitSearchCompositeDemo {
+              public interface TreeNode {
+                  String id();
+                  Optional<TreeNode> findById(String targetId, AtomicInteger visitCounter);
+              }
+
+              static class LeafNode implements TreeNode {
+                  private final String id;
+                  LeafNode(String id) { this.id = id; }
+                  public String id() { return id; }
+                  public Optional<TreeNode> findById(String targetId, AtomicInteger visits) {
+                      visits.incrementAndGet();
+                      return id.equals(targetId) ? Optional.of(this) : Optional.empty();
+                  }
+              }
+
+              static class BranchComposite implements TreeNode {
+                  private final String id;
+                  private final List<TreeNode> children = new ArrayList<>();
+                  BranchComposite(String id) { this.id = id; }
+                  BranchComposite add(TreeNode n) { children.add(n); return this; }
+                  public String id() { return id; }
+
+                  public Optional<TreeNode> findById(String targetId, AtomicInteger visits) {
+                      visits.incrementAndGet();
+                      if (id.equals(targetId)) return Optional.of(this);
+                      for (TreeNode child : children) {
+                          Optional<TreeNode> hit = child.findById(targetId, visits);
+                          if (hit.isPresent()) return hit; // Đoản mạch: dừng duyệt ngay khi nhánh này tìm thấy!
+                      }
+                      return Optional.empty();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BranchComposite root = new BranchComposite("root")
+                          .add(new LeafNode("target-1"));
+                  BranchComposite hugeSibling = new BranchComposite("huge");
+                  for (int i = 0; i < 1000; i++) hugeSibling.add(new LeafNode("extra-" + i));
+                  root.add(hugeSibling);
+
+                  AtomicInteger visits = new AtomicInteger();
+                  Optional<TreeNode> found = root.findById("target-1", visits);
+                  if (found.isEmpty() || visits.get() != 2) {
+                      throw new AssertionError("Should stop after visiting 2 nodes (root + target-1), got " + visits.get());
+                  }
+                  System.out.println("PASS Short-Circuit Search: visited=" + visits.get() + " out of 1003 nodes");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac ShortCircuitSearchCompositeDemo.java && java ShortCircuitSearchCompositeDemo`
+          - Case biên tự thử: Tìm kiếm một mã không tồn tại (`"not-found"`) để quan sát độ phức tạp xấu nhất là `O(N)` và mở rộng bằng cách thêm `Map<String, TreeNode> index` ở gốc cây (cập nhật khi `add`/`remove`) để biến truy vấn theo ID thành `O(1)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng sơ đồ tổ chức cho phép kéo thả nhân viên giữa các phòng ban; một luồng đang tính tổng nhân sự trong lúc luồng khác sửa danh sách con, khiến báo cáo thỉnh thoảng bỏ sót hoặc ném ConcurrentModificationException. Người học cần xem xét tính nhất quán của ảnh chụp cây và điều kiện sửa đổi khi đang duyệt."
+        resolve: "Bảo vệ điểm đọc và ghi bằng chiến lược phù hợp: khóa đọc/ghi (ReadWriteLock) bao quanh thao tác sửa cây và phép tính tổng cần tính nhất quán toàn cục trên nhiều tầng, hoặc tạo ảnh chụp bất biến (snapshot) khi duyệt; lưu ý cấu trúc danh sách copy-on-write chỉ tránh ngoại lệ trên từng danh sách chứ không đảm bảo nhất quán xuyên nhiều tầng nếu thiếu khóa mức cây. Áp dụng khi cây có ghi đồng thời với báo cáo tổng hợp."
+        knowledge: "Mẫu Composite mặc định không an toàn đa luồng (thread-safe); duy trì tính nhất quán của phép duyệt đa tầng khi cấu trúc biến đổi đồng thời đòi hỏi cơ chế đồng bộ hóa hoặc ảnh chụp bất biến ở ranh giới nghiệp vụ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi dùng `ArrayList` thông thường, một luồng gọi `moveEmployee(emp, A, B)` trong lúc luồng báo cáo đang duyệt cây gây **`ConcurrentModificationException`**. Ngay cả khi đổi sang `CopyOnWriteArrayList`, hai luồng vẫn bị **lỗi rách dữ liệu xuyên tầng (non-atomic cross-branch tear)**: luồng đọc vừa duyệt xong nhánh A (lúc `emp` chưa chuyển đi) rồi chuyển sang nhánh B (lúc `emp` đã sang B) → nhân viên `emp` bị **đếm 2 lần** (hoặc bỏ sót 0 lần nếu chuyển ngược chiều)! Cần dùng **`ReadWriteLock` bao quanh cả thao tác di chuyển lẫn phép tổng hợp cây**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+          import java.util.concurrent.locks.*;
+
+          public class ThreadSafeCompositeSnapshotDemo {
+              static class OrgTree {
+                  private final ReadWriteLock rwLock = new ReentrantReadWriteLock();
+                  private final Map<String, List<String>> deptEmployees = new LinkedHashMap<>();
+
+                  OrgTree() {
+                      deptEmployees.put("DeptA", new ArrayList<>(List.of("E1", "E2")));
+                      deptEmployees.put("DeptB", new ArrayList<>(List.of("E3")));
+                  }
+
+                  void move(String emp, String fromDept, String toDept) {
+                      rwLock.writeLock().lock();
+                      try {
+                          if (deptEmployees.get(fromDept).remove(emp)) {
+                              deptEmployees.get(toDept).add(emp);
+                          }
+                      } finally { rwLock.writeLock().unlock(); }
+                  }
+
+                  int consistentHeadcount() {
+                      rwLock.readLock().lock();
+                      try {
+                          return deptEmployees.values().stream().mapToInt(List::size).sum();
+                      } finally { rwLock.readLock().unlock(); }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  OrgTree org = new OrgTree();
+                  Thread mover = new Thread(() -> {
+                      for (int i = 0; i < 1000; i++) {
+                          org.move("E1", (i % 2 == 0) ? "DeptA" : "DeptB", (i % 2 == 0) ? "DeptB" : "DeptA");
+                      }
+                  });
+                  mover.start();
+                  while (mover.isAlive()) {
+                      int count = org.consistentHeadcount();
+                      if (count != 3) throw new AssertionError("Inconsistent cross-dept headcount: " + count);
+                  }
+                  mover.join();
+                  System.out.println("PASS ReadWriteLock Cross-Tree Consistency: headcount always 3");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac ThreadSafeCompositeSnapshotDemo.java && java ThreadSafeCompositeSnapshotDemo`
+          - Case biên tự thử: Thử bỏ `rwLock` và thay `ArrayList` bằng `CopyOnWriteArrayList` để tự quan sát thực tế rằng dù không ném `ConcurrentModificationException`, vòng lặp `while (mover.isAlive())` vẫn có thể bắt được khoảnh khắc `count == 2` hoặc `count == 4` do đọc rách giữa hai phòng ban!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một trình biên tập bố cục lưu Composite có danh sách con mutable và trả nguyên danh sách này cho mã giao diện; một màn hình tự xóa phần tử mà không thông qua hàm của nút cha, làm sai số lượng phần tử và bộ nhớ đệm. Nhóm cần đánh giá cách đóng gói thao tác quản lý nút con và bảo vệ bất biến của cấu trúc."
+        resolve: "Chặn rò rỉ trạng thái nội bộ bằng cách giữ danh sách con ở phạm vi private, chỉ trả về bản sao chỉ đọc (unmodifiable view hoặc defensive copy) từ phương thức truy vấn, và bắt buộc mọi thay đổi phải đi qua addChild/removeChild trên Composite để cập nhật đồng bộ bộ đếm và bộ nhớ đệm. Áp dụng cho mọi Composite có duy trì bất biến hoặc dữ liệu dẫn xuất."
+        knowledge: "Bao đóng (encapsulation) trong Composite đòi hỏi không để lộ collection có thể thay đổi trực tiếp; mọi phép đột biến phải đi qua cổng kiểm soát của nút cha để bảo toàn bất biến cấu trúc và trạng thái phụ thuộc."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi `Panel.getChildren()` trả thẳng `return this.children;` (một `ArrayList` nội bộ có thể sửa trực tiếp), mã UI bên ngoài gọi `panel.getChildren().remove(0)` đã lách qua hoàn toàn hàm kiểm soát `removeChild()`, làm **biến đếm `cachedWidgetCount` hoặc tổng chiều rộng layout bị lệch** mà nút cha không hề hay biết.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class EncapsulatedCompositeChildrenDemo {
+              record Widget(String id, int width) {}
+
+              static class EncapsulatedPanel {
+                  private final List<Widget> children = new ArrayList<>();
+                  private int cachedTotalWidth = 0; // Trạng thái dẫn xuất phải đồng bộ 100% với children
+
+                  void addChild(Widget w) {
+                      children.add(Objects.requireNonNull(w));
+                      cachedTotalWidth += w.width();
+                  }
+
+                  boolean removeChild(Widget w) {
+                      boolean removed = children.remove(w);
+                      if (removed) cachedTotalWidth -= w.width();
+                      return removed;
+                  }
+
+                  // Trả về danh sách bất biến: chặn mọi thao tác sửa trộm từ bên ngoài
+                  List<Widget> children() { return List.copyOf(children); }
+                  int cachedTotalWidth() { return cachedTotalWidth; }
+              }
+
+              public static void main(String[] args) {
+                  EncapsulatedPanel panel = new EncapsulatedPanel();
+                  Widget w1 = new Widget("btn", 120), w2 = new Widget("input", 200);
+                  panel.addChild(w1);
+                  panel.addChild(w2);
+
+                  // Cố tình sửa lén qua danh sách getter -> phải ném UnsupportedOperationException!
+                  boolean blocked = false;
+                  try { panel.children().remove(0); } catch (UnsupportedOperationException ex) { blocked = true; }
+                  if (!blocked) throw new AssertionError("Exposed mutable children list!");
+
+                  // Xóa đúng cổng removeChild() -> cache đồng bộ chính xác
+                  panel.removeChild(w1);
+                  if (panel.cachedTotalWidth() != 200 || panel.children().size() != 1) throw new AssertionError();
+                  System.out.println("PASS Encapsulated Children & Synced Cache: width=" + panel.cachedTotalWidth());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac EncapsulatedCompositeChildrenDemo.java && java EncapsulatedCompositeChildrenDemo`
+          - Case biên tự thử: Lưu ý sự khác nhau giữa `Collections.unmodifiableList(children)` (một view sống — nếu caller giữ view đó trong lúc thread khác gọi `addChild`, caller duyệt vẫn có thể gặp sửa đổi) và `List.copyOf(children)` (bản chụp bất biến độc lập tại thời điểm gọi).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống phân quyền tổ chức cấp quyền đọc ở Folder, nhưng một số FileLeaf chứa tài liệu mật cần từ chối quyền ngay cả khi thư mục cha được phép; thao tác đọc hiện chỉ kiểm tra quyền của nút đầu. Đội kiến trúc cần xác định quy tắc kế thừa và ghi đè quyền trong cây mà không giả định mọi thành phần con tương đương nhau."
+        resolve: "Định nghĩa quy tắc đánh giá quyền kết hợp theo đường dẫn và ưu tiên từ chối (explicit deny overrides inherit): thao tác đọc tại Component phải kiểm tra cả quyền kế thừa từ tổ tiên lẫn chính sách riêng trên chính FileLeaf đích (hoặc truyền ngữ cảnh quyền xuống khi duyệt). Chỉ cho phép đọc nếu mọi tầng kiểm tra đều hợp lệ và không có quy tắc từ chối cụ thể."
+        knowledge: "Tính đồng nhất của Component không có nghĩa mọi nút đều có cùng chính sách dữ liệu; trong phân quyền phân cấp, chính sách tại Leaf có thể ghi đè (override) quyền kế thừa từ Composite theo nguyên tắc an toàn mặc định (deny-by-default / explicit deny)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nếu logic kiểm tra quyền chỉ đứng ở thư mục cha (`if (folder.canRead(user)) exposeAllChildren(folder)`), một `SecretFileLeaf("salary-2026.pdf")` nằm trong thư mục `Public-HR` sẽ **bị lộ cho toàn thể nhân viên** dù bản thân file đó đã gắn chính sách cấm đọc! Cần áp dụng quy tắc phân cấp **`Explicit Deny` ở bất kỳ nút nào luôn thắng quyền kế thừa `Allow` từ cha**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class HierarchicalExplicitDenyPermissionDemo {
+              enum Decision { INHERIT, ALLOW, DENY }
+
+              public interface SecureNode {
+                  String name();
+                  List<String> listReadableFiles(String userId, boolean inheritedAllow);
+              }
+
+              static class SecureFileLeaf implements SecureNode {
+                  private final String name;
+                  private final Map<String, Decision> acl;
+                  SecureFileLeaf(String name, Map<String, Decision> acl) { this.name = name; this.acl = acl; }
+                  public String name() { return name; }
+
+                  public List<String> listReadableFiles(String userId, boolean inheritedAllow) {
+                      Decision own = acl.getOrDefault(userId, Decision.INHERIT);
+                      boolean effectiveAllow = (own == Decision.DENY) ? false
+                              : (own == Decision.ALLOW || inheritedAllow);
+                      return effectiveAllow ? List.of(name) : List.of();
+                  }
+              }
+
+              static class SecureFolderComposite implements SecureNode {
+                  private final String name;
+                  private final Map<String, Decision> acl;
+                  private final List<SecureNode> children = new ArrayList<>();
+                  SecureFolderComposite(String name, Map<String, Decision> acl) { this.name = name; this.acl = acl; }
+                  SecureFolderComposite add(SecureNode n) { children.add(n); return this; }
+                  public String name() { return name; }
+
+                  public List<String> listReadableFiles(String userId, boolean inheritedAllow) {
+                      Decision own = acl.getOrDefault(userId, Decision.INHERIT);
+                      if (own == Decision.DENY) return List.of(); // Explicit Deny ở nhánh cha khóa toàn bộ nhánh con
+                      boolean effectiveForChildren = (own == Decision.ALLOW) || inheritedAllow;
+                      List<String> out = new ArrayList<>();
+                      for (SecureNode child : children) out.addAll(child.listReadableFiles(userId, effectiveForChildren));
+                      return out;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  var folder = new SecureFolderComposite("HR-Docs", Map.of("alice", Decision.ALLOW))
+                          .add(new SecureFileLeaf("handbook.pdf", Map.of()))
+                          .add(new SecureFileLeaf("executive-pay.pdf", Map.of("alice", Decision.DENY)));
+
+                  List<String> readable = folder.listReadableFiles("alice", false);
+                  if (!List.of("handbook.pdf").equals(readable)) {
+                      throw new AssertionError("Explicit DENY at leaf was ignored: " + readable);
+                  }
+                  System.out.println("PASS Explicit Deny Overrides Inherit: alice sees " + readable);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac HierarchicalExplicitDenyPermissionDemo.java && java HierarchicalExplicitDenyPermissionDemo`
+          - Case biên tự thử: Thử đặt `Decision.DENY` ở thư mục cha `HR-Docs` trong khi một file con đặt `Decision.ALLOW` cho `"alice"` — kiểm tra nhánh cha chặn sớm không cho phép rò rỉ file con.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bảo toàn thứ tự, nhất quán dữ liệu cache, ngữ nghĩa tổng hợp và quyền sở hữu"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng dựng bảng điều khiển có các GroupWidget chứa các widget con theo thứ tự; sau khi nhóm chuyển sang Set để tránh mục trùng, các widget xuất hiện ngẫu nhiên và thao tác dùng bàn phím đi sai thứ tự. Người học cần đánh giá liệu thứ tự phần tử con là một phần của hợp đồng Composite và cách bảo toàn nó."
+        resolve: "Thay Set không thứ tự bằng cấu trúc bảo toàn thứ tự chèn như List kết hợp kiểm tra trùng trước khi thêm, hoặc LinkedHashSet nếu không cần truy cập theo chỉ số; đồng thời ghi rõ thứ tự phần tử con là một phần hợp đồng của GroupWidget. Chỉ dùng Set không thứ tự khi thứ tự duyệt hoàn toàn không ảnh hưởng hiển thị hay điều hướng."
+        knowledge: "Khi thứ tự các phần tử con mang ý nghĩa giao diện hoặc thực thi (như layout, tab order, pipeline), cấu trúc lưu trữ bên trong Composite trở thành một phần của hợp đồng hành vi chứ không chỉ là chi tiết cài đặt."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Chuyển bộ lưu trữ con từ `List` sang `HashSet` để khử trùng phần tử làm **mất thứ tự chèn (insertion order)**: thứ tự phụ thuộc vào `hashCode()`, khiến các widget trên Dashboard nhảy lung tung mỗi lần render và phá hỏng thứ tự điều hướng phím `Tab`. Với giao diện, **thứ tự phần tử con là một phần bắt buộc của hợp đồng Composite** — phải dùng `LinkedHashSet` hoặc `List` + kiểm tra trùng lặp.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class OrderedUniqueChildrenCompositeDemo {
+              record Widget(String id) {}
+
+              static class OrderedGroupWidget {
+                  // LinkedHashSet vừa chống trùng tuyệt đối O(1), vừa giữ nguyên vẹn thứ tự chèn cho Tab & Render
+                  private final Set<Widget> children = new LinkedHashSet<>();
+
+                  boolean addWidget(Widget w) { return children.add(Objects.requireNonNull(w)); }
+
+                  List<String> tabOrderIds() {
+                      return children.stream().map(Widget::id).toList();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  OrderedGroupWidget group = new OrderedGroupWidget();
+                  group.addWidget(new Widget("username"));
+                  group.addWidget(new Widget("password"));
+                  group.addWidget(new Widget("submit"));
+                  group.addWidget(new Widget("username")); // Cố tình thêm trùng -> bị bỏ qua nhưng không đổi vị trí cũ
+
+                  List<String> order = group.tabOrderIds();
+                  if (!List.of("username", "password", "submit").equals(order)) {
+                      throw new AssertionError("Order broken: " + order);
+                  }
+                  System.out.println("PASS Ordered Unique Composite Children: " + order);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac OrderedUniqueChildrenCompositeDemo.java && java OrderedUniqueChildrenCompositeDemo`
+          - Case biên tự thử: Nếu cần thêm thao tác `insertAt(int index, Widget w)` (chèn vào đúng vị trí chỉ định trong thanh công cụ), chuyển sang dùng `ArrayList<Widget>` kết hợp `Set<String> seenIds` để vừa chèn theo chỉ số `O(N)` vừa chống trùng `O(1)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống quản lý kho lưu các Package chứa sản phẩm đơn hoặc Package con; sau khi sửa khối lượng của một leaf, giá trị tổng được cache ở các package cha không được làm mới nên đơn vận chuyển bị tính thiếu cân. Nhóm cần xác định dữ liệu tổng hợp nào được lưu và cơ chế duy trì tính nhất quán khi cây thay đổi."
+        resolve: "Thiết lập cơ chế vô hiệu hóa cache lan truyền ngược lên cha: mỗi khi khối lượng Leaf thay đổi hoặc nút con được thêm/xóa, nút đó đánh dấu bẩn (dirty) cho bản thân và báo ngược lên chuỗi parent tới gốc để tính lại ở lần đọc kế tiếp; hoặc bỏ cache nếu cây nhỏ và tần suất đọc thấp. Cần đảm bảo mỗi nút có đúng một cha rõ ràng để lan truyền ngược không bỏ sót."
+        knowledge: "Cache giá trị tổng hợp ở Composite giúp giảm chi phí đọc lặp lại nhưng tạo ra dữ liệu dẫn xuất (derived state); mọi điểm đột biến ở Leaf hoặc cấu trúc con đều phải có cơ chế đồng bộ hoặc vô hiệu hóa hướng lên (bottom-up invalidation)."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi `PackageComposite` lưu cache `cachedWeightGrams` sau lần gọi `getWeight()` đầu tiên, nhưng sau đó `ItemLeaf.setWeightGrams(...)` chỉ sửa biến nội bộ của chính lá mà không báo lên nút cha, tất cả các `Package` tổ tiên vẫn trả về giá trị cache lỗi thời (`stale derived state`), dẫn tới tính sai cước vận chuyển. Cần **Bottom-up Cache Invalidation** (đánh dấu `dirty` ngược lên tới gốc mỗi khi lá hoặc cấu trúc con thay đổi).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class BottomUpCacheInvalidationCompositeDemo {
+              static abstract class PackNode {
+                  protected PackageNode parent;
+                  abstract long getWeightGrams();
+                  protected void markAncestorsDirty() {
+                      for (PackageNode p = parent; p != null; p = p.parent) {
+                          p.invalidateCache();
+                      }
+                  }
+              }
+
+              static class ItemLeaf extends PackNode {
+                  private long weightGrams;
+                  ItemLeaf(long weightGrams) { this.weightGrams = weightGrams; }
+                  void updateWeight(long newGrams) {
+                      this.weightGrams = newGrams;
+                      markAncestorsDirty(); // Sửa lá -> tự động vô hiệu hóa cache từ cha tới gốc
+                  }
+                  long getWeightGrams() { return weightGrams; }
+              }
+
+              static class PackageNode extends PackNode {
+                  private final List<PackNode> items = new ArrayList<>();
+                  private Long cachedWeight = null;
+
+                  void add(PackNode child) {
+                      child.parent = this;
+                      items.add(child);
+                      invalidateCache();
+                      markAncestorsDirty();
+                  }
+                  void invalidateCache() { cachedWeight = null; }
+                  long getWeightGrams() {
+                      if (cachedWeight == null) {
+                          cachedWeight = items.stream().mapToLong(PackNode::getWeightGrams).sum();
+                      }
+                      return cachedWeight;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ItemLeaf laptop = new ItemLeaf(1500);
+                  PackageNode innerBox = new PackageNode();
+                  innerBox.add(laptop);
+                  PackageNode pallet = new PackageNode();
+                  pallet.add(innerBox);
+
+                  if (pallet.getWeightGrams() != 1500) throw new AssertionError(); // Cache = 1500 ở cả innerBox & pallet
+
+                  laptop.updateWeight(2200); // Đổi cân nặng lá -> lan truyền vô hiệu hóa cache lên tận pallet
+                  long refreshed = pallet.getWeightGrams();
+                  if (refreshed != 2200) throw new AssertionError("Stale parent cache! expected 2200, got " + refreshed);
+                  System.out.println("PASS Bottom-Up Cache Invalidation: refreshedPallet=" + refreshed + "g");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac BottomUpCacheInvalidationCompositeDemo.java && java BottomUpCacheInvalidationCompositeDemo`
+          - Case biên tự thử: Thêm nút `remove(child)` trên `PackageNode` và kiểm tra rằng xóa một nhánh con cũng gọi `invalidateCache()` + `markAncestorsDirty()` để cập nhật đúng cân nặng ở gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện Java dùng Composite để mô tả các bước validation, trong đó một nhóm yêu cầu tất cả bước đều đạt còn nhóm khác chỉ cần một bước đạt; code gộp cả hai theo phép AND nên từ chối người dùng hợp lệ. Người học cần phân tích ý nghĩa của thao tác trên composite và cách các nút khác nhau kết hợp kết quả của con."
+        resolve: "Mô hình hóa rõ các biến thể Composite theo ngữ nghĩa kết hợp: tách nhóm điều kiện tất cả đều đạt (phép AND) và nhóm ít nhất một bước đạt (phép OR) cùng triển khai hợp đồng ValidatorComponent, đồng thời quy định rõ kết quả với danh sách con rỗng. Áp dụng khi cùng một cây quy tắc chứa nhiều toán tử logic khác nhau."
+        knowledge: "Cùng cấu trúc cây Composite nhưng các Composite cụ thể có thể sở hữu phép tổng hợp (aggregation semantics) khác nhau như AND, OR, SUM, MAX; hợp đồng chỉ thống nhất kiểu trả về chứ không ép mọi Composite dùng chung một công thức gộp."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nếu chỉ có duy nhất một lớp `ValidationGroup` mặc định dùng phép **AND** (`allMatch`), mọi bài toán cần điều kiện lựa chọn **OR** (ví dụ: *"đã xác thực SĐT HOẶC đã xác thực CCCD"*) đều bị từ chối oan nếu người dùng chỉ thỏa mãn 1 trong 2 nhánh. Cùng một interface `RuleSpec<T>`, ta cần các **Composite khác nhau về phép tổng hợp (`AndRule`, `OrRule`)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class AndOrValidationCompositeDemo {
+              record UserProfile(boolean emailVerified, boolean phoneVerified, boolean kycVerified) {}
+
+              public interface ValidationRule<T> {
+                  boolean isSatisfiedBy(T target);
+              }
+
+              static class AllMatchRule<T> implements ValidationRule<T> {
+                  private final List<ValidationRule<T>> rules;
+                  AllMatchRule(List<ValidationRule<T>> rules) { this.rules = List.copyOf(rules); }
+                  public boolean isSatisfiedBy(T target) {
+                      return rules.stream().allMatch(r -> r.isSatisfiedBy(target)); // Rỗng -> true (vacuous truth)
+                  }
+              }
+
+              static class AnyMatchRule<T> implements ValidationRule<T> {
+                  private final List<ValidationRule<T>> rules;
+                  AnyMatchRule(List<ValidationRule<T>> rules) { this.rules = List.copyOf(rules); }
+                  public boolean isSatisfiedBy(T target) {
+                      return !rules.isEmpty() && rules.stream().anyMatch(r -> r.isSatisfiedBy(target));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ValidationRule<UserProfile> emailOk = UserProfile::emailVerified;
+                  ValidationRule<UserProfile> phoneOrKyc = new AnyMatchRule<>(
+                          List.of(UserProfile::phoneVerified, UserProfile::kycVerified));
+                  // Luật rút tiền: (Email OK) AND (Phone OK OR KYC OK)
+                  ValidationRule<UserProfile> withdrawPolicy = new AllMatchRule<>(List.of(emailOk, phoneOrKyc));
+
+                  UserProfile validUser = new UserProfile(true, false, true);
+                  UserProfile invalidUser = new UserProfile(true, false, false);
+                  if (!withdrawPolicy.isSatisfiedBy(validUser)) throw new AssertionError("Valid user rejected!");
+                  if (withdrawPolicy.isSatisfiedBy(invalidUser)) throw new AssertionError("Invalid user accepted!");
+                  System.out.println("PASS AND/OR Composite Rule Evaluation");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac AndOrValidationCompositeDemo.java && java AndOrValidationCompositeDemo`
+          - Case biên tự thử: Bổ sung thêm `NotRule<T>` (Decorator/Unary Composite phủ định một rule con) và thử đánh giá `AllMatchRule(List.of())` vs `AnyMatchRule(List.of())` để làm rõ hợp đồng cho danh sách rỗng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công cụ thiết kế slide áp thao tác thay màu lên một GroupShape gồm nhiều hình con; chỉ các hình trực tiếp được đổi màu, còn hình trong nhóm lồng nhau giữ màu cũ. Đội phát triển cần xác định phạm vi truyền thao tác qua cấu trúc cây và điều kiện có thể loại trừ các leaf không hỗ trợ."
+        resolve: "Cho GroupShape duyệt đệ quy gọi thao tác đổi màu trên mọi thành phần con bất kể độ sâu lồng nhau; với các Leaf không có thuộc tính màu (như ảnh raster hoặc phần tử chỉ đọc), định nghĩa rõ trong hợp đồng là bỏ qua an toàn (no-op) hoặc kiểm tra khả năng hỗ trợ trước khi áp dụng. Áp dụng khi thao tác cần phủ toàn bộ cây con nhưng một số loại lá có ngoại lệ có chủ đích."
+        knowledge: "Thao tác biến đổi trên Composite phải truyền xuyên suốt đến mọi tầng con cháu để đảm bảo tính đệ quy; đối với thao tác mang tính tùy chọn trên một số Leaf, cần quy định rõ ngữ nghĩa no-op hoặc phân tách khả năng thay vì dừng đột ngột."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trong code lỗi, `GroupShape.recolor(color)` dùng vòng lặp kiểm tra `if (child instanceof VectorShape v) v.setColor(color);` mà **bỏ qua `if (child instanceof GroupShape)`**, khiến mọi hình vector nằm trong nhóm con lồng nhau giữ nguyên màu cũ. Ngược lại, nếu ép mọi leaf đều đổi màu sẽ gặp vấn đề với `RasterImageLeaf` (không có màu tô vector) hoặc shape bị khóa — cần **truyền đệ quy xuyên mọi tầng** kèm **chính sách bỏ qua an toàn (`supportsRecolor` / no-op)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class RecursiveSlideRecolorCompositeDemo {
+              public interface SlideElement {
+                  void applyColor(String color);
+              }
+
+              static class VectorShapeLeaf implements SlideElement {
+                  private String color;
+                  private final boolean locked;
+                  VectorShapeLeaf(String initialColor, boolean locked) { this.color = initialColor; this.locked = locked; }
+                  public void applyColor(String newColor) {
+                      if (!locked) this.color = newColor; // Chính sách loại trừ hình đang khóa
+                  }
+                  String color() { return color; }
+              }
+
+              static class RasterImageLeaf implements SlideElement {
+                  public void applyColor(String newColor) {
+                      // Ảnh bitmap không hỗ trợ tô màu vector -> hợp đồng định nghĩa rõ là safe no-op
+                  }
+              }
+
+              static class GroupShapeComposite implements SlideElement {
+                  private final List<SlideElement> elements = new ArrayList<>();
+                  GroupShapeComposite add(SlideElement e) { elements.add(e); return this; }
+                  public void applyColor(String color) {
+                      for (SlideElement e : elements) e.applyColor(color); // Truyền đệ quy không dừng ở cấp 1
+                  }
+              }
+
+              public static void main(String[] args) {
+                  VectorShapeLeaf deepCircle = new VectorShapeLeaf("BLACK", false);
+                  VectorShapeLeaf lockedLogo = new VectorShapeLeaf("GOLD", true);
+                  GroupShapeComposite innerGroup = new GroupShapeComposite()
+                          .add(deepCircle)
+                          .add(new RasterImageLeaf())
+                          .add(lockedLogo);
+                  GroupShapeComposite slideGroup = new GroupShapeComposite().add(innerGroup);
+
+                  slideGroup.applyColor("BLUE");
+                  if (!"BLUE".equals(deepCircle.color())) throw new AssertionError("Deep shape was not recolored!");
+                  if (!"GOLD".equals(lockedLogo.color())) throw new AssertionError("Locked shape must stay GOLD!");
+                  System.out.println("PASS Recursive Slide Recolor: deepCircle=" + deepCircle.color() + ", lockedLogo=" + lockedLogo.color());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac RecursiveSlideRecolorCompositeDemo.java && java RecursiveSlideRecolorCompositeDemo`
+          - Case biên tự thử: Bổ sung giá trị trả về đếm số phần tử thực sự được tô màu (`int applyColor(String color)`) để UI có thể hiển thị chính xác *"Đã đổi màu 1/3 đối tượng (bỏ qua ảnh và mục bị khóa)"*.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng thương mại điện tử cho phép xóa một combo đang được nhiều đơn hàng lịch sử tham chiếu; hàm xóa Composite hiện xóa đệ quy tất cả ProductLeaf, làm mất cả sản phẩm bán độc lập ngoài combo. Nhóm cần đánh giá quyền sở hữu dữ liệu giữa toàn thể và phần tử con trước khi cho phép xóa lan truyền."
+        resolve: "Phân định rạch ròi giữa quan hệ kết tụ (aggregation) và hợp thành (composition): Combo chỉ tham chiếu các sản phẩm trong gói nên khi xóa Combo chỉ gỡ liên kết và xóa bản thân Combo, không xóa lan truyền ProductLeaf dùng chung; với đơn hàng lịch sử, lưu bản chụp thông tin tại thời điểm đặt hoặc dùng xóa mềm (soft delete). Chỉ cascade delete khi Leaf thuộc sở hữu độc quyền của Composite."
+        knowledge: "Mẫu Composite chỉ biểu diễn cấu trúc phân cấp hành vi phần–toàn thể chứ không mặc nhiên đồng nghĩa sở hữu hủy diệt (cascade delete); việc xóa lan truyền phụ thuộc vào ranh giới sở hữu dữ liệu (Aggregation vs Composition) và ràng buộc toàn vẹn tham chiếu."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Nhầm lẫn giữa **Composite pattern (gộp hành vi phần–toàn thể)** với **Composition ownership (sở hữu hủy diệt / Cascade Delete)** khiến lệnh `combo.deleteCascade()` xóa sạch toàn bộ `ProductLeaf` nằm trong combo — hậu quả là các sản phẩm bán lẻ bình thường (`Laptop`, `Chuột`) và dữ liệu sản phẩm trong các đơn hàng lịch sử biến mất theo. Với danh mục sản phẩm dùng chung (Aggregation), xóa Combo chỉ được phép gỡ liên kết/xóa mềm chính Combo đó.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CompositeOwnershipDeleteBoundaryDemo {
+              record Product(String sku, String name, boolean active) {}
+              record Combo(String id, List<String> memberSkus, boolean active) {}
+
+              static class CatalogStore {
+                  final Map<String, Product> products = new HashMap<>();
+                  final Map<String, Combo> combos = new HashMap<>();
+                  final Set<String> orderedComboIds = new HashSet<>();
+
+                  // Xóa Combo theo đúng ranh giới sở hữu Aggregation: KHÔNG xóa lan truyền sang Product độc lập
+                  String removeCombo(String comboId) {
+                      Combo c = combos.get(comboId);
+                      if (c == null) return "NOT_FOUND";
+                      if (orderedComboIds.contains(comboId)) {
+                          // Đã có đơn hàng lịch sử tham chiếu -> soft delete để giữ toàn vẹn lịch sử đối soát
+                          combos.put(comboId, new Combo(c.id(), c.memberSkus(), false));
+                          return "SOFT_DELETED";
+                      }
+                      combos.remove(comboId);
+                      return "HARD_DELETED";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  CatalogStore store = new CatalogStore();
+                  store.products.put("SKU-LAP", new Product("SKU-LAP", "Laptop", true));
+                  store.combos.put("COMBO-WORK", new Combo("COMBO-WORK", List.of("SKU-LAP"), true));
+                  store.orderedComboIds.add("COMBO-WORK");
+
+                  String outcome = store.removeCombo("COMBO-WORK");
+                  if (!"SOFT_DELETED".equals(outcome)) throw new AssertionError(outcome);
+                  // Bất biến cốt lõi: Product bán độc lập vẫn nguyên vẹn, không bị cascade delete!
+                  if (!store.products.containsKey("SKU-LAP") || !store.products.get("SKU-LAP").active()) {
+                      throw new AssertionError("Shared ProductLeaf was deleted with Combo!");
+                  }
+                  System.out.println("PASS Safe Combo Deletion: outcome=" + outcome + ", sharedProductPreserved=true");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac CompositeOwnershipDeleteBoundaryDemo.java && java CompositeOwnershipDeleteBoundaryDemo`
+          - Case biên tự thử: Tạo một combo mới `"COMBO-TEMP"` chưa có đơn hàng nào tham chiếu (`orderedComboIds` không chứa) và xác nhận `removeCombo("COMBO-TEMP")` thực hiện `HARD_DELETED` nhưng vẫn giữ nguyên toàn bộ `products`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xử lý lỗi một phần, khả năng mở rộng thao tác, tuần tự hóa và kiểm thử biên"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng tổ chức sự kiện thực hiện lệnh khóa mọi mục trong một nhóm; khi khóa leaf thứ tư thất bại, ba leaf đầu đã khóa nhưng UI vẫn báo cả nhóm thất bại mà không cho biết phần đã thay đổi. Người học cần xác định hợp đồng thao tác hàng loạt trên Composite và cách xử lý kết quả một phần."
+        resolve: "Xác định rõ hợp đồng nguyên tử hay best-effort cho thao tác hàng loạt trên Composite: nếu yêu cầu tất cả-hoặc-không-có-gì, thực thi trong giao dịch hoặc lưu vết các nút đã khóa để hoàn tác ngược khi gặp lỗi; nếu chấp nhận thành công một phần (best-effort), trả về đối tượng kết quả tổng hợp liệt kê rõ tập thành công và tập thất bại kèm nguyên nhân để UI phản ánh đúng thực trạng."
+        knowledge: "Thao tác ghi đệ quy trên Composite không còn mang tính bất biến như phép đọc; khi có tác dụng phụ trên từng nút, hợp đồng phải định nghĩa rõ ngữ nghĩa thất bại một phần (partial failure), khả năng bù trừ (rollback/compensation) và báo cáo trạng thái."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Hợp đồng `void lockAll()` không diễn đạt được kết quả từng phần: khi lá thứ 4 ném lỗi sau khi 3 lá đầu đã bị khóa, UI chỉ hiện thông báo chung *"Thao tác thất bại"* khiến người dùng tưởng cả 4 mục vẫn đang mở, làm lệch hoàn toàn trạng thái giao diện với dữ liệu thật! Phải chọn rõ chiến lược **Atomic Rollback (bù trừ hoàn tác)** hoặc **Partial Batch Report (báo cáo rõ phần thành công/thất bại)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CompositeBatchPartialFailureDemo {
+              public record FailureDetail(String itemId, String reason) {}
+              public record BatchLockReport(List<String> succeededIds, List<FailureDetail> failures) {}
+
+              public interface EventComponent {
+                  void lockBestEffort(List<String> succeeded, List<FailureDetail> failures);
+                  void lockAllOrRollback(List<Runnable> undoStack);
+              }
+
+              static class BoothLeaf implements EventComponent {
+                  final String id;
+                  private final boolean failOnLock;
+                  private boolean locked = false;
+
+                  BoothLeaf(String id, boolean failOnLock) { this.id = id; this.failOnLock = failOnLock; }
+                  boolean isLocked() { return locked; }
+
+                  public void lockBestEffort(List<String> succeeded, List<FailureDetail> failures) {
+                      if (failOnLock) { failures.add(new FailureDetail(id, "Active booking pending")); return; }
+                      locked = true;
+                      succeeded.add(id);
+                  }
+
+                  public void lockAllOrRollback(List<Runnable> undoStack) {
+                      if (failOnLock) throw new IllegalStateException("Cannot lock " + id);
+                      boolean prev = locked;
+                      locked = true;
+                      undoStack.add(() -> locked = prev);
+                  }
+              }
+
+              static class HallComposite implements EventComponent {
+                  private final List<EventComponent> items = new ArrayList<>();
+                  HallComposite add(EventComponent c) { items.add(c); return this; }
+
+                  public void lockBestEffort(List<String> ok, List<FailureDetail> fail) {
+                      for (EventComponent c : items) c.lockBestEffort(ok, fail);
+                  }
+                  public void lockAllOrRollback(List<Runnable> undoStack) {
+                      for (EventComponent c : items) c.lockAllOrRollback(undoStack);
+                  }
+
+                  BatchLockReport executeBestEffort() {
+                      List<String> ok = new ArrayList<>(); List<FailureDetail> fail = new ArrayList<>();
+                      lockBestEffort(ok, fail);
+                      return new BatchLockReport(ok, fail);
+                  }
+                  boolean executeAtomic() {
+                      List<Runnable> undo = new ArrayList<>();
+                      try { lockAllOrRollback(undo); return true; }
+                      catch (RuntimeException ex) {
+                          for (int i = undo.size() - 1; i >= 0; i--) undo.get(i).run(); // Bù trừ ngược chiều
+                          return false;
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  BoothLeaf b1 = new BoothLeaf("B1", false), b2 = new BoothLeaf("B2", false), b4 = new BoothLeaf("B4", true);
+                  HallComposite atomicHall = new HallComposite().add(b1).add(b2).add(b4);
+                  if (atomicHall.executeAtomic() || b1.isLocked() || b2.isLocked()) {
+                      throw new AssertionError("Atomic rollback failed!");
+                  }
+
+                  BatchLockReport report = atomicHall.executeBestEffort();
+                  if (report.succeededIds().size() != 2 || report.failures().size() != 1) {
+                      throw new AssertionError("Partial failure report incomplete: " + report);
+                  }
+                  System.out.println("PASS Batch Semantics: atomicRolledBack=true | partialReport=" + report);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac CompositeBatchPartialFailureDemo.java && java CompositeBatchPartialFailureDemo`
+          - Case biên tự thử: Thử lồng thêm một `HallComposite` con có 2 booth bên trong để kiểm chứng cả `executeAtomic()` lẫn `executeBestEffort()` đều truyền xuyên nhiều tầng và hoàn tác trọn vẹn khi một booth sâu bị lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống render UI có nhiều Composite lồng nhau; mỗi lần cần thêm thao tác export, kiểm tra accessibility hoặc in thống kê, nhóm phải sửa interface Component và mọi leaf. Đội kiến trúc cần đánh giá điểm thay đổi nào thuộc cấu trúc cây và khi nào một cơ chế thao tác bên ngoài có thể giảm chi phí mở rộng."
+        resolve: "Giữ cấu trúc cây Component ổn định với các thao tác lõi của bài toán UI; khi phải thường xuyên bổ sung thao tác phân tích, xuất dữ liệu hoặc kiểm tra độc lập trong khi tập loại nút ít thay đổi, tách thao tác ra ngoài bằng mẫu Visitor (qua cơ chế accept) hoặc bộ duyệt chuyên biệt đọc trạng thái công khai của nút. Không dùng Visitor nếu tập loại Leaf/Composite mới liên tục phát sinh."
+        knowledge: "Composite dễ mở rộng loại nút mới nhưng khó thêm thao tác mới lên interface Component; kết hợp Composite với Visitor giúp đảo chiều mở rộng sang các thao tác mới mà không làm phình to lớp thực thể cây."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Khi trực tiếp nhồi thêm các hàm `exportHtml()`, `checkAccessibility()`, `countWidgets()` vào interface `UiComponent`, mỗi lần sản phẩm thêm một công cụ kiểm tra/xuất mới, toàn bộ hàng chục lớp Leaf (`Button`, `Input`, `Label`, `Image`...) đều bị ép phải mở ra sửa đổi — làm giao diện lõi phình to vô hạn. Khi **tập loại nút UI ổn định nhưng nhu cầu thêm phép phân tích mới xuất hiện thường xuyên**, tách phép duyệt sang **Visitor** giải quyết triệt để vấn đề này.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CompositeWithVisitorExtensionDemo {
+              public interface UiComponent {
+                  void accept(UiVisitor visitor);
+              }
+
+              public interface UiVisitor {
+                  void visitButton(ButtonNode button);
+                  void visitPanel(PanelNode panel);
+              }
+
+              static final class ButtonNode implements UiComponent {
+                  final String text;
+                  final String ariaLabel;
+                  ButtonNode(String text, String ariaLabel) { this.text = text; this.ariaLabel = ariaLabel; }
+                  public void accept(UiVisitor v) { v.visitButton(this); }
+              }
+
+              static final class PanelNode implements UiComponent {
+                  final String title;
+                  final List<UiComponent> children = new ArrayList<>();
+                  PanelNode(String title) { this.title = title; }
+                  PanelNode add(UiComponent c) { children.add(c); return this; }
+                  public void accept(UiVisitor v) {
+                      v.visitPanel(this);
+                      for (UiComponent child : children) child.accept(v);
+                  }
+              }
+
+              // Thêm thao tác Accessibility Checker mới mà KHÔNG sửa ButtonNode, PanelNode hay UiComponent!
+              static class AccessibilityAuditVisitor implements UiVisitor {
+                  final List<String> warnings = new ArrayList<>();
+                  public void visitButton(ButtonNode b) {
+                      if (b.ariaLabel == null || b.ariaLabel.isBlank()) warnings.add("Missing ariaLabel on: " + b.text);
+                  }
+                  public void visitPanel(PanelNode p) {}
+              }
+
+              public static void main(String[] args) {
+                  PanelNode root = new PanelNode("Main")
+                          .add(new ButtonNode("Save", "Save document"))
+                          .add(new ButtonNode("X", "")); // Thiếu ariaLabel
+
+                  AccessibilityAuditVisitor audit = new AccessibilityAuditVisitor();
+                  root.accept(audit);
+                  if (!List.of("Missing ariaLabel on: X").equals(audit.warnings)) {
+                      throw new AssertionError("Visitor missed accessibility issue: " + audit.warnings);
+                  }
+                  System.out.println("PASS Composite + Visitor: warnings=" + audit.warnings);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac CompositeWithVisitorExtensionDemo.java && java CompositeWithVisitorExtensionDemo`
+          - Case biên tự thử: Tự viết thêm một `HtmlExportVisitor` thứ hai xuất cấu trúc cây ra chuỗi HTML chỉ bằng 1 lớp Visitor mới mà không chạm vào `UiComponent`, `ButtonNode` hay `PanelNode`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java lưu cây danh mục bằng JPA entity với quan hệ cha–con hai chiều; khi trả nguyên composite ra JSON, serializer đi từ cha xuống con rồi ngược lên cha và lặp vô hạn. Nhóm cần phân tích ranh giới giữa mô hình Composite, dữ liệu persistence và cấu trúc response được phép công bố."
+        resolve: "Tách tầng persistence entity khỏi tầng hợp đồng API: ánh xạ cây JPA entity sang cây DTO chuyên biệt chỉ giữ liên kết một chiều từ cha xuống con (kèm giới hạn độ sâu hoặc nạp theo nhu cầu tránh truy vấn lặp) trước khi tuần tự hóa JSON; nếu cần tham chiếu cha ở response, chỉ xuất trường parentId dạng giá trị đơn. Áp dụng cho mọi mô hình dữ liệu hai chiều khi đi qua ranh giới dịch vụ."
+        knowledge: "Cấu trúc Composite trong bộ nhớ hoặc JPA thường có liên kết hai chiều phục vụ điều hướng ngược, nhưng JSON là cấu trúc cây thuần túy không biểu diễn được chu trình tham chiếu; tách DTO một chiều giúp bảo vệ ranh giới miền và tránh lặp vô hạn khi serialize."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Trong mô hình persistence hoặc bộ nhớ hai chiều, nút `CategoryEntity` giữ cả `parent` (ManyToOne) lẫn `children` (OneToMany). Khi serializer tuần tự hóa trực tiếp entity sang JSON, nó đi `root -> child1 -> child1.parent (= root) -> child1 -> ...` dẫn đến **đệ quy vô hạn (`StackOverflowError` / `JsonMappingException`)** và làm lộ cấu trúc DB nội bộ. Phải **ánh xạ sang DTO một chiều (Parent -> Children, chỉ giữ `parentId` dạng scalar)**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class BidirectionalEntityToOneWayDtoDemo {
+              // Mô hình persistence hai chiều (có chu trình tham chiếu bộ nhớ parent <-> children)
+              static class CategoryEntity {
+                  final String id;
+                  final String name;
+                  CategoryEntity parent;
+                  final List<CategoryEntity> children = new ArrayList<>();
+
+                  CategoryEntity(String id, String name) { this.id = id; this.name = name; }
+                  void addChild(CategoryEntity child) { child.parent = this; children.add(child); }
+              }
+
+              // DTO công bố ra API: thuần cây MỘT CHIỀU, chỉ xuất parentId dạng chuỗi để triệt tiêu chu trình
+              public record CategoryDto(String id, String name, String parentId, List<CategoryDto> children) {
+                  String toJson() {
+                      String childrenJson = children.stream().map(CategoryDto::toJson)
+                              .collect(java.util.stream.Collectors.joining(","));
+                      return String.format("{\"id\":\"%s\",\"parentId\":%s,\"children\":[%s]}",
+                              id, parentId == null ? "null" : "\"" + parentId + "\"", childrenJson);
+                  }
+              }
+
+              static CategoryDto toDto(CategoryEntity entity, int remainingDepth) {
+                  String pid = (entity.parent == null) ? null : entity.parent.id;
+                  List<CategoryDto> childDtos = (remainingDepth <= 0) ? List.of()
+                          : entity.children.stream().map(c -> toDto(c, remainingDepth - 1)).toList();
+                  return new CategoryDto(entity.id, entity.name, pid, childDtos);
+              }
+
+              public static void main(String[] args) {
+                  CategoryEntity root = new CategoryEntity("CAT-0", "Electronics");
+                  CategoryEntity phones = new CategoryEntity("CAT-1", "Phones");
+                  root.addChild(phones);
+
+                  // Serializing entity trực tiếp sẽ lặp vô hạn; qua DTO một chiều -> JSON sạch không chu trình
+                  CategoryDto dto = toDto(root, 5);
+                  String json = dto.toJson();
+                  if (!json.contains("\"parentId\":\"CAT-0\"")) throw new AssertionError("Missing parentId scalar: " + json);
+                  System.out.println("PASS Acyclic API DTO Serialization: " + json);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac BidirectionalEntityToOneWayDtoDemo.java && java BidirectionalEntityToOneWayDtoDemo`
+          - Case biên tự thử: Thử truyền `remainingDepth = 0` vào `toDto(root, 0)` để kiểm tra cơ chế cắt ngưỡng độ sâu serialize (chống payload phình quá lớn trên cây sâu).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bộ test Composite chỉ dùng cấu trúc một thư mục chứa một tệp; sau khi triển khai thật, nhóm gặp lỗi ở composite rỗng, nhiều cấp lồng nhau, chuyển con giữa cha và thao tác trên leaf. Người học cần xác định tập tình huống biên để xác minh hợp đồng Component và các bất biến phần–toàn thể."
+        resolve: "Mở rộng bộ kiểm thử bao phủ đầy đủ các ca biên cấu trúc và hành vi: Composite rỗng (0 con), Leaf đứng độc lập ở gốc, cây lồng nhau nhiều cấp và cây lệch sâu, Composite chứa hỗn hợp nhiều loại Leaf và Composite con, thao tác thêm trùng/tạo chu trình/chuyển con giữa hai cha, cùng kiểm tra thứ tự và tính bất biến dữ liệu tổng hợp sau mỗi biến đổi. Áp dụng cho mọi bộ kiểm thử hợp đồng Component."
+        knowledge: "Kiểm thử mẫu Composite phải xác minh nguyên lý thay thế đồng nhất (substitutability) trên cả trường hợp suy biến (cây rỗng, chỉ có một Leaf) lẫn cấu trúc đệ quy nhiều tầng và các bất biến khi cây biến đổi động."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+          Bộ test chỉ dựng đúng 1 cây *"1 Folder chứa 1 File"* bỏ sót toàn bộ các kịch bản suy biến và đột biến cấu trúc: **Composite rỗng (`0` con)** (dễ lỗi chia `0` khi tính trung bình hoặc quên check rỗng), **Leaf làm gốc cây đơn lẻ** (dễ sai giả định root luôn là Composite), **nhiều tầng hỗn hợp**, **chuyển con giữa 2 cha** và **ngăn chu trình**. Cần một bộ kiểm thử bao phủ trọn vẹn ma trận biên cấu trúc & đột biến.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before -> After)**
+          ```java
+          import java.util.*;
+
+          public class CompositeBoundaryTestSuiteDemo {
+              public interface Node { long size(); }
+              static final class Leaf implements Node {
+                  private final long bytes;
+                  Folder parent;
+                  Leaf(long bytes) { this.bytes = bytes; }
+                  public long size() { return bytes; }
+              }
+
+              static final class Folder implements Node {
+                  private final List<Node> children = new ArrayList<>();
+                  Folder parent;
+
+                  void add(Node child) {
+                      if (child == this) throw new IllegalArgumentException("Self cycle");
+                      if (child instanceof Folder f) {
+                          for (Folder a = this.parent; a != null; a = a.parent) {
+                              if (a == f) throw new IllegalArgumentException("Ancestor cycle");
+                          }
+                          if (f.parent != null) f.parent.children.remove(f);
+                          f.parent = this;
+                      } else if (child instanceof Leaf l) {
+                          if (l.parent != null) l.parent.children.remove(l);
+                          l.parent = this;
+                      }
+                      if (!children.contains(child)) children.add(child);
+                  }
+                  public long size() { return children.stream().mapToLong(Node::size).sum(); }
+                  int directChildCount() { return children.size(); }
+              }
+
+              static long readThroughComponent(Node anyComponent) { return anyComponent.size(); }
+
+              public static void main(String[] args) {
+                  // Case 1: Composite rỗng (0 con) -> size = 0, không ném lỗi
+                  Folder emptyFolder = new Folder();
+                  if (readThroughComponent(emptyFolder) != 0) throw new AssertionError("Empty folder failed");
+
+                  // Case 2: Leaf đứng độc lập ở gốc (Substitutability)
+                  Leaf standaloneLeaf = new Leaf(75);
+                  if (readThroughComponent(standaloneLeaf) != 75) throw new AssertionError("Root leaf failed");
+
+                  // Case 3: Cây nhiều tầng hỗn hợp + chuyển con từ A sang B không đếm trùng
+                  Folder a = new Folder(), b = new Folder(), root = new Folder();
+                  root.add(a); root.add(b);
+                  a.add(standaloneLeaf);
+                  b.add(standaloneLeaf); // Chuyển từ A sang B
+                  if (a.directChildCount() != 0 || b.directChildCount() != 1 || root.size() != 75) {
+                      throw new AssertionError("Reparenting failed!");
+                  }
+
+                  // Case 4: Chặn chu trình bắc cầu (b không thể chứa root)
+                  boolean cycleRejected = false;
+                  try { b.add(root); } catch (IllegalArgumentException ex) { cycleRejected = true; }
+                  if (!cycleRejected) throw new AssertionError("Cycle check missing!");
+
+                  System.out.println("PASS All 4 Composite Boundary Suites (empty, standalone-leaf, reparent, cycle-guard)");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+          - Chạy biên dịch và thực thi:
+            `javac CompositeBoundaryTestSuiteDemo.java && java CompositeBoundaryTestSuiteDemo`
+          - Case biên tự thử: Bổ sung Case 5 kiểm thử tính năng **xóa một thư mục con rỗng rồi thêm lại một `Leaf` 0 byte** để kiểm tra không có nhầm lẫn giữa thư mục rỗng và tệp rỗng trong các phép tổng hợp đếm số phần tử.
+        readmeRelated:
+          anchorList: []

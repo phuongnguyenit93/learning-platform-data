@@ -1,0 +1,596 @@
+quiz:
+  - groupID: 1
+    groupName: "Tích hợp thư viện Cloud và Object Storage"
+    questions:
+      - index: 0
+        question: "Các thư viện Spring Cloud cho AWS, Azure và GCP giúp ứng dụng Spring Boot điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo client và cấu hình credential để gọi managed service."
+            explanation: "Đúng vì các starter như Spring Cloud AWS, Azure và GCP tự cấu hình SDK client, credential provider và thuộc tính kết nối để ứng dụng Spring Boot làm việc thuận tiện với managed service."
+          - id: B
+            answer: "Đồng bộ credential giữa provider qua một Spring bean chung."
+            explanation: "Sai vì mỗi cloud provider có cơ chế xác thực và mô hình credential riêng, các thư viện Spring Cloud không tự đồng bộ hóa credential chéo giữa các nhà cung cấp."
+          - id: C
+            answer: "Thay IAM policy bằng annotation Spring Security ở client."
+            explanation: "Sai vì IAM policy được kiểm tra ở phía cloud provider để cấp quyền cho tài nguyên, không thể thay thế bằng annotation Spring Security phía client."
+          - id: D
+            answer: "Áp chung transaction boundary cho API của ba provider."
+            explanation: "Sai vì các managed service đám mây khác nhau về mô hình nhất quán và không hỗ trợ một giao dịch phân tán dùng chung bao trùm cả ba provider."
+        correctAnswerId: A
+      - index: 1
+        question: "Ứng dụng Spring Boot muốn tải tệp lên Amazon S3; thành phần nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring Cloud AWS `SecretsManagerClient` cho object."
+            explanation: "Sai vì `SecretsManagerClient` dùng để quản lý và truy xuất secret trong AWS Secrets Manager, không dùng để lưu trữ object trên Amazon S3."
+          - id: B
+            answer: "AWS `SqsTemplate` để trao đổi message SQS."
+            explanation: "Sai vì `SqsTemplate` phục vụ gửi và nhận message qua hàng đợi Amazon SQS, không phải thao tác tệp trên S3."
+          - id: C
+            answer: "Spring Cloud AWS `SnsTemplate` hoặc AWS SNS client."
+            explanation: "Sai vì `SnsTemplate` và SNS client dùng để phát thông báo pub/sub qua Amazon SNS, không dùng cho object storage."
+          - id: D
+            answer: "Spring Cloud AWS `S3Template` hoặc AWS S3 client."
+            explanation: "Đúng vì `S3Template` (tích hợp cao cấp của Spring Cloud AWS) hoặc `S3Client` của AWS SDK là thành phần chuẩn để upload, download và quản lý object trên S3."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong Spring Cloud Azure, client nào thích hợp để thao tác Blob Storage?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Azure `SecretClient` để đọc dữ liệu từ Key Vault."
+            explanation: "Sai vì `SecretClient` thuộc Azure Key Vault dùng để truy xuất và quản lý secret, không dùng cho Blob Storage."
+          - id: B
+            answer: "Azure `CosmosClient` để thao tác với document database."
+            explanation: "Sai vì `CosmosClient` dùng để kết nối và truy vấn cơ sở dữ liệu NoSQL Azure Cosmos DB, không phải lưu trữ Blob."
+          - id: C
+            answer: "Azure `BlobServiceClient` cho upload và download Blob."
+            explanation: "Đúng vì `BlobServiceClient` là client chuẩn của Azure Storage Blob SDK (được Spring Cloud Azure cấu hình sẵn) để làm việc với container và blob."
+          - id: D
+            answer: "Azure `ServiceBusSenderClient` để gửi dữ liệu tới queue."
+            explanation: "Sai vì `ServiceBusSenderClient` dùng để gửi message vào queue hoặc topic của Azure Service Bus."
+        correctAnswerId: C
+      - index: 3
+        question: "Ứng dụng Spring Boot tích hợp Google Cloud Storage nên dùng client nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Google Cloud `BigQuery` client cho dataset và table."
+            explanation: "Sai vì `BigQuery` client phục vụ kho dữ liệu phân tích và truy vấn SQL trên dataset/table, không dùng cho object storage."
+          - id: B
+            answer: "Google Cloud `Storage` client cho bucket và object."
+            explanation: "Đúng vì `Storage` client (`com.google.cloud.storage.Storage`) là thành phần chính thức để đọc, ghi và quản lý bucket, object trên Google Cloud Storage."
+          - id: C
+            answer: "Google Cloud `Firestore` client cho collection và document."
+            explanation: "Sai vì `Firestore` client dùng cho cơ sở dữ liệu tài liệu NoSQL theo collection và document, không phải Cloud Storage."
+          - id: D
+            answer: "Google Cloud `Publisher` client cho topic và message."
+            explanation: "Sai vì `Publisher` client thuộc Google Cloud Pub/Sub dùng để gửi sự kiện vào topic."
+        correctAnswerId: B
+
+  - groupID: 2
+    groupName: "Danh tính, Phân quyền IAM và Bảo mật tài nguyên"
+    questions:
+      - index: 0
+        question: "Ứng dụng chạy trên AWS cần quyền đọc S3; cách cấp credential nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa token AWS CLI từ máy lập trình viên vào lúc deploy."
+            explanation: "Sai vì token cá nhân của lập trình viên gắn với quyền người dùng, nhanh hết hạn và vi phạm nguyên tắc tách biệt danh tính workload."
+          - id: B
+            answer: "Dùng IAM role của workload qua AWS credential chain."
+            explanation: "Đúng vì gắn IAM role cho EC2, ECS task hay EKS service account giúp AWS SDK tự lấy credential ngắn hạn qua default credential chain mà không cần lưu key tĩnh."
+          - id: C
+            answer: "Cấp role administrator chung cho tất cả replica của app."
+            explanation: "Sai vì cấp quyền administrator vi phạm nguyên tắc tối thiểu quyền hạn (least privilege), làm tăng rủi ro nếu ứng dụng bị xâm nhập."
+          - id: D
+            answer: "Đưa access key dài hạn vào Spring profile của service."
+            explanation: "Sai vì lưu access key dài hạn trong file cấu hình hoặc profile dễ gây rò rỉ bí mật và khó xoay vòng khóa."
+        correctAnswerId: B
+      - index: 1
+        question: "Ứng dụng trên Azure có Managed Identity; cách xác thực nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `DefaultAzureCredential` với identity đã được cấp RBAC."
+            explanation: "Đúng vì `DefaultAzureCredential` tự động tận dụng Managed Identity của workload trên Azure kết hợp quyền RBAC được cấp mà không cần quản lý secret tĩnh."
+          - id: B
+            answer: "Dùng SAS token dùng chung thay cho quyền identity của app."
+            explanation: "Sai vì SAS token dùng chung khó quản lý thu hồi, không tận dụng danh tính riêng của workload và kiểm toán truy cập kém chi tiết hơn RBAC."
+          - id: C
+            answer: "Dùng `ClientSecretCredential` với secret ghi trong source code."
+            explanation: "Sai vì nhúng client secret trực tiếp vào mã nguồn tạo lỗ hổng bảo mật nghiêm trọng."
+          - id: D
+            answer: "Dùng storage account key dài hạn đưa vào application YAML."
+            explanation: "Sai vì storage account key có quyền rộng toàn tài khoản lưu trữ và lưu key dài hạn trong YAML dễ lộ bí mật."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi chạy Spring Boot trên Google Cloud, ADC giúp xác thực thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng API key public để truy cập tài nguyên có IAM."
+            explanation: "Sai vì API key chỉ định danh project cho một số API công khai chứ không đại diện cho danh tính IAM hay xác thực truy cập tài nguyên riêng tư."
+          - id: B
+            answer: "Dùng một file JSON key chung cho các môi trường."
+            explanation: "Sai vì dùng chung một file service account key tĩnh cho nhiều môi trường làm mất cô lập bảo mật và tăng nguy cơ lộ khóa."
+          - id: C
+            answer: "Dùng project ID làm token thay cho service account."
+            explanation: "Sai vì project ID chỉ là tên định danh dự án, hoàn toàn không phải token xác thực hay bằng chứng danh tính."
+          - id: D
+            answer: "Lấy credential từ service account gắn với workload."
+            explanation: "Đúng vì Application Default Credentials (ADC) tự động tìm credential từ metadata server hoặc Workload Identity của service account gắn vào hạ tầng chạy ứng dụng."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn chạy local và production mà không đưa secret vào mã nguồn, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia sẻ file key của developer cho tất cả CI runner."
+            explanation: "Sai vì chia sẻ khóa cá nhân sang CI runner làm lộ thông tin định danh và xóa nhòa ranh giới trách nhiệm giữa các môi trường."
+          - id: B
+            answer: "Dùng credential của production trong cả profile local."
+            explanation: "Sai vì dùng credential production ở máy local khiến thao tác thử nghiệm có thể làm hỏng dữ liệu thật và tăng nguy cơ rò rỉ khóa."
+          - id: C
+            answer: "Đặt access token cố định trong image để tái sử dụng."
+            explanation: "Sai vì đóng gói token cố định vào container image khiến bất kỳ ai pull được image đều có thể trích xuất bí mật."
+          - id: D
+            answer: "Dùng credential chain và identity riêng theo môi trường."
+            explanation: "Đúng vì credential chain cho phép local dùng phiên đăng nhập CLI/emulator còn production dùng IAM role hoặc workload identity riêng biệt mà không chứa secret trong code."
+        correctAnswerId: D
+      - index: 4
+        question: "Service chỉ đọc object trong một bucket; quyền cloud IAM nào hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp quyền đọc đúng bucket hoặc prefix mà workload cần."
+            explanation: "Đúng vì áp dụng nguyên tắc đặc quyền tối thiểu (least privilege), giới hạn cả hành động (chỉ đọc) lẫn phạm vi tài nguyên (đúng bucket hoặc prefix)."
+          - id: B
+            answer: "Cấp quyền quản trị mọi bucket để giảm lỗi permission."
+            explanation: "Sai vì cấp quyền quản trị toàn bộ bucket tạo bề mặt tấn công quá lớn và có thể xóa hoặc chỉnh sửa dữ liệu của dịch vụ khác."
+          - id: C
+            answer: "Cấp quyền ghi và xóa toàn account cho service đọc."
+            explanation: "Sai vì service chỉ đọc không nên được phép ghi hoặc xóa dữ liệu, tránh rủi ro phá hủy dữ liệu khi gặp lỗi hoặc bị tấn công."
+          - id: D
+            answer: "Cấp quyền dựa trên hostname thay vì action và resource."
+            explanation: "Sai vì kiểm soát truy cập IAM chuẩn xác định theo chủ thể, hành động (action) và tài nguyên (resource), không dựa đơn thuần vào hostname."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi triển khai đa region hoặc đa project, cách cấu hình nào tránh truy cập sai tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ region mặc định và thử tên bucket khác nếu lỗi."
+            explanation: "Sai vì thử đổi tên bucket khi giữ sai region vẫn có thể kết nối nhầm vùng dữ liệu hoặc gây lỗi không nhất quán giữa các môi trường."
+          - id: B
+            answer: "Giữ chung một endpoint khi chạy trên nhiều cloud region."
+            explanation: "Sai vì dùng chung một endpoint duy nhất cho nhiều region gây định tuyến chéo vùng, tăng độ trễ và có thể vi phạm vùng lưu trú dữ liệu."
+          - id: C
+            answer: "Chọn region, account hoặc project theo từng môi trường."
+            explanation: "Đúng vì cấu hình rõ ràng region, account hoặc project ID theo từng môi trường triển khai đảm bảo mỗi workload chỉ tương tác đúng phạm vi tài nguyên của nó."
+          - id: D
+            answer: "Thay tên Spring application để provider chọn project."
+            explanation: "Sai vì cloud provider không dựa vào thuộc tính `spring.application.name` để tự động định vị project hay account mục tiêu."
+        correctAnswerId: C
+      - index: 6
+        question: "Cần cho client tải object riêng mà không mở public bucket, giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi bucket sang public-read trong thời gian download."
+            explanation: "Sai vì mở public-read dù tạm thời cũng khiến mọi object trong bucket có thể bị người khác truy cập trái phép."
+          - id: B
+            answer: "Đưa access key backend vào URL để client tự ký request."
+            explanation: "Sai vì gửi access key của backend xuống client làm lộ thông tin xác thực nhạy cảm cho người dùng cuối."
+          - id: C
+            answer: "Cấp URL có chữ ký, hết hạn và giới hạn thao tác."
+            explanation: "Đúng vì presigned URL (AWS), SAS URL (Azure) hoặc signed URL (GCP) cấp quyền tạm thời chỉ cho một object và thao tác đọc cụ thể trong thời hạn ngắn."
+          - id: D
+            answer: "Dùng URL nội bộ không auth và không có thời gian hết hạn."
+            explanation: "Sai vì URL không xác thực và không hết hạn có thể bị chia sẻ và sử dụng vô thời hạn nếu bị lộ."
+        correctAnswerId: C
+      - index: 7
+        question: "Cần mã hóa dữ liệu lưu trong cloud storage bằng khóa do tổ chức quản lý; làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bật server-side encryption dùng KMS hoặc customer-managed key."
+            explanation: "Đúng vì sử dụng server-side encryption với KMS/CMEK giúp dữ liệu lưu trữ (at-rest) được mã hóa bằng khóa do tổ chức kiểm soát quyền truy cập và vòng đời."
+          - id: B
+            answer: "Chỉ dùng presigned URL thay cho cấu hình mã hóa at-rest."
+            explanation: "Sai vì presigned URL chỉ là cơ chế cấp quyền truy cập tạm thời, không cung cấp mã hóa dữ liệu khi lưu trên đĩa."
+          - id: C
+            answer: "Bật TLS khi upload nhưng giữ dữ liệu at-rest chưa mã hóa."
+            explanation: "Sai vì TLS chỉ bảo vệ dữ liệu trên đường truyền (in-transit), không đáp ứng yêu cầu mã hóa dữ liệu lưu trữ bằng khóa riêng."
+          - id: D
+            answer: "Đổi tên bucket theo môi trường để provider đổi khóa mã hóa."
+            explanation: "Sai vì tên bucket không điều khiển việc lựa chọn khóa KMS hay chính sách mã hóa do tổ chức quản lý."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "Cloud Messaging, ACK và Độ tin cậy"
+    questions:
+      - index: 0
+        question: "Consumer xử lý xong message Amazon SQS; bước nào tránh nhận lại message đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đợi visibility timeout kết thúc để SQS tự đánh dấu đã ack."
+            explanation: "Sai vì khi hết visibility timeout mà message chưa bị xóa, SQS sẽ coi như xử lý thất bại và hiển thị lại message để giao cho consumer khác."
+          - id: B
+            answer: "Gọi `basicAck` trên AMQP channel để broker xóa message."
+            explanation: "Sai vì `basicAck` là API của giao thức AMQP (như RabbitMQ), không phải cơ chế xác nhận của Amazon SQS."
+          - id: C
+            answer: "Xóa SNS subscription để queue tự loại message đã nhận."
+            explanation: "Sai vì xóa SNS subscription chỉ ngắt việc nhận sự kiện mới từ SNS topic, không xóa message đang nằm trong hàng đợi SQS."
+          - id: D
+            answer: "Delete message bằng receipt handle sau khi xử lý thành công."
+            explanation: "Đúng vì trong mô hình SQS, consumer phải gọi `DeleteMessage` kèm `receiptHandle` tương ứng để xác nhận hoàn tất và xóa message khỏi queue."
+        correctAnswerId: D
+      - index: 1
+        question: "Muốn một event AWS đến hai queue phục vụ hai hệ thống, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi event vào S3 rồi dùng visibility timeout phân phối."
+            explanation: "Sai vì Amazon S3 là object storage và không có khái niệm visibility timeout để phân phối message tới các queue."
+          - id: B
+            answer: "Gửi message vào một SQS queue với hai consumer group."
+            explanation: "Sai vì Amazon SQS hoạt động theo mô hình point-to-point queue và không có khái niệm consumer group độc lập như Kafka trên cùng một queue."
+          - id: C
+            answer: "Gửi một SQS message để hai consumer lấy cùng bản sao."
+            explanation: "Sai vì trên một hàng đợi SQS, mỗi message chỉ được giao cho một consumer xử lý tại một thời điểm (competing consumers) thay vì phát bản sao cho cả hai hệ thống."
+          - id: D
+            answer: "Publish lên SNS topic đã subscribe tới hai SQS queue."
+            explanation: "Đúng vì mô hình fan-out SNS-to-SQS cho phép phát một sự kiện lên SNS topic để nhân bản message đồng thời tới nhiều SQS queue độc lập."
+        correctAnswerId: D
+      - index: 2
+        question: "Azure Service Bus topic có hai subscription; mô hình phân phối nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Subscription được tạo sớm nhất có ưu tiên độc quyền."
+            explanation: "Sai vì Azure Service Bus topic phân phối bản sao message tới tất cả các subscription khớp bộ lọc chứ không ưu tiên độc quyền cho subscription tạo trước."
+          - id: B
+            answer: "Mỗi subscription nhận bản message phù hợp và ack độc lập."
+            explanation: "Đúng vì mỗi subscription của Service Bus topic hoạt động như một hàng đợi logic riêng, nhận bản sao phù hợp filter và thực hiện complete/ack độc lập."
+          - id: C
+            answer: "Hai subscription chia luân phiên cùng một bản message."
+            explanation: "Sai vì chia luân phiên là hành vi của nhiều consumer cùng đọc một subscription hoặc một queue, không phải giữa hai subscription khác nhau."
+          - id: D
+            answer: "Topic đợi subscription đầu ack rồi mới gửi tới nơi khác."
+            explanation: "Sai vì các subscription nhận và xử lý song song độc lập, topic không chờ subscription này ack mới gửi cho subscription kia."
+        correctAnswerId: B
+      - index: 3
+        question: "Google Cloud Pub/Sub có hai subscription tới cùng topic; điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Publisher nhận phản hồi sẽ thay cả hai subscription tự ACK."
+            explanation: "Sai vì ACK từ publisher khi publish chỉ xác nhận broker đã nhận message, hoàn toàn khác với việc từng subscriber xác nhận đã xử lý xong."
+          - id: B
+            answer: "Mỗi message được route ngẫu nhiên tới một subscription duy nhất."
+            explanation: "Sai vì trong Pub/Sub, mỗi subscription đăng ký trên topic đều nhận bản sao message riêng chứ không chia ngẫu nhiên giữa các subscription."
+          - id: C
+            answer: "Mỗi subscription theo dõi tiến độ ACK riêng cho message."
+            explanation: "Đúng vì mỗi subscription của Google Cloud Pub/Sub duy trì trạng thái giao và ACK độc lập cho các subscriber đọc từ subscription đó."
+          - id: D
+            answer: "ACK một subscription đồng thời xóa message ở subscription kia."
+            explanation: "Sai vì tiến độ ACK của subscription này không làm xóa hay ảnh hưởng đến message đang chờ xử lý ở subscription khác."
+        correctAnswerId: C
+      - index: 4
+        question: "Visibility timeout của SQS ảnh hưởng thế nào khi consumer chưa xóa message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message bị khóa vĩnh viễn tới khi producer publish lại."
+            explanation: "Sai vì SQS không khóa vĩnh viễn message khi chưa xóa; khóa chỉ có hiệu lực trong khoảng thời gian visibility timeout."
+          - id: B
+            answer: "Message bị xóa ngay khi API receive trả về."
+            explanation: "Sai vì hành động receive chỉ tạm ẩn message khỏi các consumer khác chứ chưa xóa message khỏi hàng đợi."
+          - id: C
+            answer: "Message chuyển vào SNS topic để chờ xác nhận từ publisher."
+            explanation: "Sai vì SQS không chuyển ngược message sang SNS topic khi chưa được xóa."
+          - id: D
+            answer: "Message tạm ẩn và có thể được giao lại khi hết hạn."
+            explanation: "Đúng vì trong suốt visibility timeout, các consumer khác không thấy message đó; nếu hết hạn mà chưa gọi delete, message hiện lại để được giao lại."
+        correctAnswerId: D
+      - index: 5
+        question: "Azure Service Bus ở chế độ PeekLock: consumer xử lý thành công nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đợi lock hết hạn để Service Bus tự xác nhận đã xử lý."
+            explanation: "Sai vì khi hết thời gian lock mà chưa Complete, Service Bus trả message về trạng thái khả dụng để giao lại cho consumer khác."
+          - id: B
+            answer: "Defer message để xác nhận hoàn thành thay cho Complete."
+            explanation: "Sai vì `Defer` dùng để tạm hoãn xử lý message và lưu lại lấy theo sequence number sau, không phải xác nhận đã xử lý xong."
+          - id: C
+            answer: "Complete message đang khóa để xác nhận đã xử lý."
+            explanation: "Đúng vì trong chế độ `PeekLock`, consumer phải gọi `Complete` để xác nhận xử lý thành công và xóa message khỏi queue hoặc subscription."
+          - id: D
+            answer: "Abandon message để xóa khỏi queue sau khi hoàn tất."
+            explanation: "Sai vì `Abandon` sẽ giải phóng khóa và đưa message quay lại hàng đợi để xử lý lại chứ không xóa message."
+        correctAnswerId: C
+      - index: 6
+        question: "Handler của Google Pub/Sub xử lý lâu hơn ACK deadline; biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không gửi ACK vì provider tự biết handler đã hoàn thành."
+            explanation: "Sai vì nếu không gửi ACK trước khi hết ACK deadline, Pub/Sub sẽ xem như xử lý thất bại và giao lại message."
+          - id: B
+            answer: "Gia hạn ACK deadline khi cần trong thời gian xử lý."
+            explanation: "Đúng vì sử dụng `modifyAckDeadline` (hoặc cơ chế tự động gia hạn lease của client library) giúp giữ quyền xử lý và tránh redelivery sớm khi tác vụ chạy lâu."
+          - id: C
+            answer: "Xóa subscription sau khi xử lý để tránh redelivery."
+            explanation: "Sai vì xóa subscription sẽ làm mất toàn bộ luồng nhận message và các message chưa xử lý của hệ thống."
+          - id: D
+            answer: "Tăng thời gian lưu topic để ACK deadline tự gia hạn."
+            explanation: "Sai vì retention duration của topic kiểm soát thời gian lưu giữ message chứ không gia hạn ACK deadline cho một message đang được xử lý."
+        correctAnswerId: B
+      - index: 7
+        question: "Consumer cloud messaging có thể nhận lại event sau lỗi mạng; giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng số consumer để sự kiện không bị nhận lặp."
+            explanation: "Sai vì hầu hết hệ thống cloud messaging đảm bảo giao hàng ít nhất một lần (at-least-once), nên tăng số consumer không ngăn được việc nhận trùng."
+          - id: B
+            answer: "Lưu event ID hoặc khóa nghiệp vụ để xử lý idempotent."
+            explanation: "Đúng vì theo dõi trạng thái đã xử lý qua event ID hoặc khóa nghiệp vụ duy nhất giúp đảm bảo xử lý lại nhiều lần vẫn cho kết quả an toàn (idempotent)."
+          - id: C
+            answer: "Dựa vào cờ redelivery để bỏ mọi event được gửi lại."
+            explanation: "Sai vì message được giao lại thường là do lần xử lý trước bị lỗi hoặc timeout trước khi hoàn tất, nên bỏ qua mù quáng sẽ làm mất dữ liệu."
+          - id: D
+            answer: "Chỉ retry bằng cách đổi message ID sau mỗi lần đọc."
+            explanation: "Sai vì đổi message ID ở mỗi lần retry khiến consumer mất khả năng nhận diện trùng lặp và không giải quyết được tính lũy đẳng."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi managed messaging trả lỗi tạm thời, nên thiết kế retry thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ACK trước khi xử lý lại để loại lỗi ở broker."
+            explanation: "Sai vì ACK trước khi xử lý thành công sẽ xóa message khỏi broker, dẫn tới mất sự kiện nếu lần xử lý lại thất bại."
+          - id: B
+            answer: "Đổi tên subscription để broker tự reset lỗi consumer."
+            explanation: "Sai vì đổi tên subscription không xử lý lỗi tạm thời và làm đứt mạch dữ liệu của consumer cũ."
+          - id: C
+            answer: "Giới hạn retry và dùng backoff, jitter cùng DLQ phù hợp."
+            explanation: "Đúng vì backoff kèm jitter giúp tránh thundering herd khi dịch vụ hồi phục, còn giới hạn số lần thử và Dead-Letter Queue giúp cô lập message lỗi dai dẳng."
+          - id: D
+            answer: "Retry không giới hạn ngay lập tức trên cùng một thread."
+            explanation: "Sai vì retry vô hạn không nghỉ làm nghẽn thread xử lý, tăng tải cho broker và gây tiêu tốn tài nguyên."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi chuyển consumer từ SQS FIFO sang dịch vụ messaging cloud khác, cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ kiểm tra giao trùng vì ordering bảo đảm exactly-once."
+            explanation: "Sai vì bảo đảm thứ tự (ordering) không đồng nghĩa loại bỏ hoàn toàn khả năng giao trùng ở phía consumer khi xảy ra lỗi mạng hoặc timeout."
+          - id: B
+            answer: "So sánh bảo đảm thứ tự, ACK và retry của provider đích."
+            explanation: "Đúng vì mỗi provider khác nhau ở cơ chế ordering key/session, cách ACK (delete, complete, ack deadline), giới hạn throughput và hành vi đẩy sang DLQ."
+          - id: C
+            answer: "Dùng chung visibility timeout vì mọi provider đều có SQS API."
+            explanation: "Sai vì các dịch vụ như Azure Service Bus hay Google Pub/Sub có API và khái niệm lease riêng (LockDuration, AckDeadline), không dùng SQS API."
+          - id: D
+            answer: "Giữ ordering key cũ mà không kiểm tra semantics."
+            explanation: "Sai vì khóa phân vùng/ordering key có giới hạn kích thước, phạm vi đồng thời và ngữ nghĩa xử lý lỗi khác nhau giữa các dịch vụ."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Quản lý Secret, Kết nối Dữ liệu và Giao dịch"
+    questions:
+      - index: 0
+        question: "Dịch vụ nào dùng cho secret tương ứng ở AWS, Azure và Google Cloud?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "AWS S3, Azure Blob Storage và Google Cloud Storage."
+            explanation: "Sai vì đây là các dịch vụ lưu trữ đối tượng (object storage), không phải dịch vụ chuyên dụng quản lý và xoay vòng secret."
+          - id: B
+            answer: "AWS Secrets Manager, Azure Key Vault và Google Secret Manager."
+            explanation: "Đúng vì đây là bộ ba dịch vụ managed chuyên dụng để lưu trữ an toàn, kiểm soát quyền IAM và quản lý phiên bản secret trên AWS, Azure và GCP."
+          - id: C
+            answer: "AWS SNS, Azure Service Bus và Google Cloud Pub/Sub."
+            explanation: "Sai vì đây là các dịch vụ nhắn tin và phát sự kiện bất đồng bộ (cloud messaging)."
+          - id: D
+            answer: "AWS CloudWatch, Azure Monitor và Google Cloud Logging."
+            explanation: "Sai vì đây là các dịch vụ thu thập log, metric và giám sát hệ thống."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi một secret được rotate mà ứng dụng cache credential, cần xử lý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm mới credential và kết nối bị ảnh hưởng khi cần."
+            explanation: "Đúng vì ứng dụng phải nạp lại secret mới từ provider (hoặc qua cơ chế refresh/tạo lại connection pool) để các kết nối mới không dùng credential đã hết hạn."
+          - id: B
+            answer: "Tiếp tục dùng secret cũ dù nó đã bị thu hồi."
+            explanation: "Sai vì khi secret cũ bị thu hồi, mọi yêu cầu xác thực bằng credential cũ sẽ bị từ chối và làm lỗi dịch vụ."
+          - id: C
+            answer: "Ghi secret mới vào Git rồi triển khai lại toàn bộ hệ thống."
+            explanation: "Sai vì lưu secret vào Git gây lộ bí mật nghiêm trọng và đi ngược mục đích tự động hóa của dịch vụ quản lý secret."
+          - id: D
+            answer: "Tăng HTTP timeout để secret cũ tiếp tục được chấp nhận."
+            explanation: "Sai vì thời gian timeout không làm cho một credential đã bị thu hồi hoặc hết hạn trở nên hợp lệ trở lại."
+        correctAnswerId: A
+      - index: 2
+        question: "Với API cloud dùng IAM và kết nối TLS, cấu hình bảo mật nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng TLS certificate để thay toàn bộ quyền truy cập resource."
+            explanation: "Sai vì TLS chỉ mã hóa kênh truyền và xác thực máy chủ/client, không thay thế được chính sách phân quyền IAM chi tiết trên từng tài nguyên."
+          - id: B
+            answer: "Xem IAM policy là đủ để bảo vệ dữ liệu khi truyền."
+            explanation: "Sai vì IAM policy chỉ kiểm soát quyền thực hiện API sau xác thực, không mã hóa gói tin trên mạng như TLS."
+          - id: C
+            answer: "Xác minh TLS endpoint và cấp quyền IAM tối thiểu."
+            explanation: "Đúng vì kết hợp xác thực chứng chỉ TLS để chống nghe lén/giả mạo endpoint cùng quyền IAM tối thiểu giúp bảo vệ cả kênh truyền lẫn phạm vi truy cập."
+          - id: D
+            answer: "Ẩn hostname endpoint để request không cần authentication."
+            explanation: "Sai vì giấu hostname (security by obscurity) không bảo vệ được API và không bao giờ thay thế cho cơ chế xác thực thực thụ."
+        correctAnswerId: C
+      - index: 3
+        question: "Spring Boot kết nối PostgreSQL managed trên cloud theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng JDBC DataSource với driver, network, TLS và auth đúng."
+            explanation: "Đúng vì cơ sở dữ liệu PostgreSQL managed vẫn dùng giao thức JDBC chuẩn thông qua DataSource kết hợp đúng đường mạng riêng/connector, TLS và thông tin xác thực."
+          - id: B
+            answer: "Gửi SQL qua S3 client với câu query làm object key."
+            explanation: "Sai vì S3 client chỉ làm việc với tệp trên object storage, không thực thi truy vấn SQL trên PostgreSQL."
+          - id: C
+            answer: "Dùng Secret Manager làm JDBC driver truy vấn database."
+            explanation: "Sai vì Secret Manager chỉ cung cấp mật khẩu hoặc chuỗi kết nối chứ không đóng vai trò JDBC driver thực thi truy vấn SQL."
+          - id: D
+            answer: "Gửi SQL qua Pub/Sub topic để nhận row từ subscriber."
+            explanation: "Sai vì Pub/Sub là hệ thống truyền thông điệp bất đồng bộ, không phải giao thức truy vấn quan hệ cho PostgreSQL."
+        correctAnswerId: A
+      - index: 4
+        question: "Dùng `@Transactional` ghi DB rồi publish cloud message; điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Provider messaging tự rollback database khi publish timeout."
+            explanation: "Sai vì dịch vụ cloud messaging bên ngoài không tham gia vào transaction của cơ sở dữ liệu quan hệ nên không thể kích hoạt rollback DB."
+          - id: B
+            answer: "Commit database sẽ tự ACK message ở provider bên ngoài."
+            explanation: "Sai vì thao tác commit trong JDBC/JPA hoàn toàn tách biệt với giao thức mạng của hệ thống messaging bên ngoài."
+          - id: C
+            answer: "Cho rằng `@Transactional` bao gồm cả bước publish."
+            explanation: "Sai vì `@Transactional` mặc định chỉ quản lý giao dịch cục bộ (như DataSourceTransactionManager) chứ không bọc lời gọi HTTP/SDK tới broker đám mây."
+          - id: D
+            answer: "Transaction DB không tự làm atomic bước publish từ xa."
+            explanation: "Đúng vì DB cục bộ và cloud messaging là hai tài nguyên độc lập không dùng 2PC; publish có thể thành công khi DB rollback hoặc ngược lại."
+        correctAnswerId: D
+      - index: 5
+        question: "Muốn tránh mất event sau khi database commit, giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Publish event trước rồi mới ghi vào DB."
+            explanation: "Sai vì nếu publish thành công nhưng ghi DB bị rollback, hệ thống phát ra sự kiện ma cho dữ liệu không tồn tại."
+          - id: B
+            answer: "Ghi event vào public bucket để thay cơ chế messaging."
+            explanation: "Sai vì ghi vào public bucket vừa làm lộ dữ liệu vừa không giải quyết được tính nguyên tử với giao dịch database."
+          - id: C
+            answer: "Ghi outbox trong transaction DB và publish sau đó."
+            explanation: "Đúng vì mẫu Transactional Outbox lưu bản ghi sự kiện vào cùng transaction DB với dữ liệu nghiệp vụ rồi tiến trình relay đọc và publish đáng tin cậy ra broker."
+          - id: D
+            answer: "Phát event nhiều lần mà không cần kiểm tra bản ghi trùng."
+            explanation: "Sai vì phát lặp lại mà không gắn với trạng thái DB vẫn có thể mất event khi tiến trình sập ngay sau commit DB."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "Kiểm thử tích hợp, Giám sát và Đa đám mây"
+    questions:
+      - index: 0
+        question: "Test local AWS, Azure Blob và Google Pub/Sub; bộ công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "LocalStack, Azurite và Google Pub/Sub emulator."
+            explanation: "Đúng vì đây là ba emulator phổ biến nhất để chạy kiểm thử tích hợp cục bộ (thường kết hợp Testcontainers) cho AWS, Azure Storage và GCP Pub/Sub."
+          - id: B
+            answer: "WireMock, PostgreSQL và H2 thay cloud messaging."
+            explanation: "Sai vì PostgreSQL và H2 là cơ sở dữ liệu quan hệ chứ không giả lập API và hành vi của cloud storage hay cloud messaging."
+          - id: C
+            answer: "LocalStack, Redis và Docker Registry cùng nhau."
+            explanation: "Sai vì Redis và Docker Registry không phải là bộ giả lập chuyên biệt cho Azure Blob Storage và Google Cloud Pub/Sub."
+          - id: D
+            answer: "MinIO, Kafka Streams và Liquibase cho mọi provider."
+            explanation: "Sai vì Kafka Streams và Liquibase không giả lập các API riêng của Azure Blob và Google Pub/Sub."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao emulator chưa đủ để xác nhận hành vi của managed service production?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Emulator có thể khác ở IAM, quota hoặc hành vi edge case."
+            explanation: "Đúng vì các emulator thường đơn giản hóa hoặc bỏ qua kiểm tra IAM chi tiết, giới hạn throughput/quota, TLS thực tế và các tình huống biên của dịch vụ cloud thật."
+          - id: B
+            answer: "Emulator tái hiện đầy đủ IAM và quota production."
+            explanation: "Sai vì phần lớn emulator chạy cục bộ không tái hiện chính xác toàn bộ bộ máy phân quyền IAM và giới hạn quota của cloud provider."
+          - id: C
+            answer: "Emulator dùng chung endpoint và network ACL với production."
+            explanation: "Sai vì emulator chạy tại localhost hoặc container cục bộ với endpoint riêng, không đi qua hạ tầng mạng hay ACL của production."
+          - id: D
+            answer: "Emulator tự nhận workload identity thật trên cloud provider."
+            explanation: "Sai vì môi trường cục bộ với emulator không gắn workload identity thật của cloud runtime trừ khi cấu hình xác thực riêng."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi giám sát hệ thống cloud messaging, nhóm tín hiệu nào sát nhu cầu hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "CPU, RAM, thread pool và log level của JVM ứng dụng."
+            explanation: "Sai vì đây chỉ là chỉ số tài nguyên cục bộ của JVM, chưa phản ánh tình trạng tồn đọng hay lỗi giao nhận của hệ thống messaging."
+          - id: B
+            answer: "Thời gian build image, commit SHA và trạng thái CI."
+            explanation: "Sai vì đây là dữ liệu của quy trình build/CI-CD, không giúp phát hiện nghẽn hay mất thông điệp lúc vận hành."
+          - id: C
+            answer: "Tốc độ upload object, storage quota và bucket lifecycle."
+            explanation: "Sai vì các chỉ số này phục vụ giám sát dịch vụ object storage, không phải cloud messaging."
+          - id: D
+            answer: "Backlog, retry, DLQ, latency và trace/correlation ID."
+            explanation: "Đúng vì các tín hiệu này cho thấy độ trễ xử lý, lượng tin nhắn tồn đọng, tỉ lệ lỗi phải retry hoặc rơi vào DLQ và giúp truy vết xuyên suốt giữa producer và consumer."
+        correctAnswerId: D
+      - index: 3
+        question: "Muốn nghiệp vụ dễ chuyển đổi giữa AWS, Azure và Google Cloud, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho domain model phụ thuộc vào kiểu request AWS SDK."
+            explanation: "Sai vì gắn chặt domain vào kiểu dữ liệu của một SDK cụ thể khiến việc đổi sang Azure hay GCP đòi hỏi sửa lõi nghiệp vụ."
+          - id: B
+            answer: "Tách interface domain khỏi adapter và kiểm thử hợp đồng."
+            explanation: "Đúng vì kiến trúc port/adapter (Hexagonal) giữ logic nghiệp vụ độc lập với SDK cloud và dùng contract test đảm bảo các adapter tuân thủ cùng hành vi mong đợi."
+          - id: C
+            answer: "Giữ nguyên ack và IAM rule khi đổi cloud provider."
+            explanation: "Sai vì mỗi cloud provider có cơ chế ACK, lease và mô hình IAM khác nhau nên không thể bê nguyên cấu hình cũ sang provider mới."
+          - id: D
+            answer: "Đưa cả ba provider SDK vào một service method chung."
+            explanation: "Sai vì nhồi cả ba SDK vào một method làm mã nguồn rối rắm, khó kiểm thử và tăng phụ thuộc không cần thiết."
+        correctAnswerId: B

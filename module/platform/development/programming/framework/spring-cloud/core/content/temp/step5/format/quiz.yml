@@ -1,0 +1,888 @@
+quiz:
+  - groupID: 1
+    groupName: "Nền tảng Spring Cloud, Tương thích và Auto-configuration"
+    questions:
+      - index: 0
+        question: "Spring Cloud release train BOM chủ yếu giúp giải quyết việc gì khi thêm nhiều module Cloud?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự khóa phiên bản Spring Boot và Java cho cả ứng dụng"
+            explanation: "Sai vì Spring Cloud BOM chỉ quản lý version các module Spring Cloud, không khóa phiên bản Spring Boot hay Java."
+          - id: B
+            answer: "Tự thêm toàn bộ Spring Cloud starter vào classpath"
+            explanation: "Sai vì BOM chỉ khai báo dependency management, không tự kéo starter vào classpath nếu không khai báo dependency."
+          - id: C
+            answer: "Quản lý các phiên bản module Spring Cloud tương thích"
+            explanation: "Đúng vì release train BOM đồng bộ phiên bản các dự án con trong Spring Cloud để tránh xung đột khi dùng nhiều module."
+          - id: D
+            answer: "Thay Spring Boot dependency management khi build Maven"
+            explanation: "Sai vì Spring Cloud BOM bổ sung chứ không thay thế Spring Boot BOM trong quá trình quản lý dependency."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao phải kiểm tra Spring Cloud release train với phiên bản Spring Boot hiện tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Train phải tương thích với phiên bản Spring Boot đang dùng"
+            explanation: "Đúng vì mỗi release train được xây dựng và kiểm chứng cho một dải phiên bản Spring Boot cụ thể để tránh lỗi auto-configuration."
+          - id: B
+            answer: "Mọi release train sẽ tự nâng phiên bản Boot trong dự án"
+            explanation: "Sai vì release train không tự động nâng cấp phiên bản Spring Boot mà bạn khai báo trong build."
+          - id: C
+            answer: "Chỉ phiên bản Boot mới nhất mới kết nối được Config Server"
+            explanation: "Sai vì nhiều phiên bản Spring Boot trước đó vẫn kết nối được Config Server miễn là ghép đúng release train tương thích."
+          - id: D
+            answer: "Tương thích Cloud phụ thuộc duy nhất vào cấu hình profile"
+            explanation: "Sai vì tính tương thích phụ thuộc vào phiên bản thư viện và API giữa Boot và Cloud lúc build/startup, không phải profile."
+        correctAnswerId: A
+      - index: 2
+        question: "Điểm khác biệt giữa nhập Spring Cloud BOM và thêm một starter là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "BOM chỉ quản lý bean; starter chỉ bổ sung repository"
+            explanation: "Sai vì BOM không quản lý Spring bean còn starter bổ sung thư viện và auto-configuration chứ không khai báo repository."
+          - id: B
+            answer: "BOM quản lý version; starter bổ sung dependency khi build"
+            explanation: "Đúng vì BOM định nghĩa bảng phiên bản chuẩn trong dependencyManagement, còn starter mới thực sự thêm thư viện vào dự án."
+          - id: C
+            answer: "BOM tự kích hoạt discovery; starter chỉ quản lý phiên bản"
+            explanation: "Sai vì kích hoạt discovery đến từ starter và auto-configuration trên classpath, không phải từ BOM."
+          - id: D
+            answer: "BOM chỉ dùng khi chạy; starter chỉ dùng trong kiểm thử"
+            explanation: "Sai vì cả BOM và starter đều được dùng ở pha quản lý dependency khi build ứng dụng, không giới hạn như vậy."
+        correctAnswerId: B
+      - index: 3
+        question: "Spring Cloud Commons cung cấp giá trị chính nào cho các thành phần Cloud?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực thi Config Server mặc định cho mọi ứng dụng Spring Boot"
+            explanation: "Sai vì Spring Cloud Commons không triển khai hay chạy Config Server mà chỉ cung cấp các abstraction nền tảng."
+          - id: B
+            answer: "Tự triển khai một registry phân tán cho từng ApplicationContext"
+            explanation: "Sai vì Spring Cloud Commons không tự dựng một service registry phân tán riêng cho mỗi context."
+          - id: C
+            answer: "Thay IoC container của Spring Framework bằng container riêng"
+            explanation: "Sai vì toàn bộ hệ sinh thái Spring Cloud vẫn chạy trên IoC container chuẩn của Spring Framework."
+          - id: D
+            answer: "Cung cấp abstraction chung về discovery và load balancing"
+            explanation: "Đúng vì Spring Cloud Commons định nghĩa các interface chuẩn như DiscoveryClient, ServiceRegistry và LoadBalancerClient dùng chung cho nhiều implementation."
+        correctAnswerId: D
+      - index: 4
+        question: "Spring Cloud Context chủ yếu bổ sung khả năng gì cho hệ thống phân tán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực hiện truy vấn registry thay cho DiscoveryClient"
+            explanation: "Sai vì việc truy vấn service instance thuộc về DiscoveryClient trong Commons và các implementation cụ thể, không phải Spring Cloud Context."
+          - id: B
+            answer: "Tự đổi HTTP client sang giao thức gRPC khi startup"
+            explanation: "Sai vì Spring Cloud Context không can thiệp hay chuyển đổi giao thức HTTP sang gRPC."
+          - id: C
+            answer: "Lưu metadata của tất cả service instance vào database"
+            explanation: "Sai vì Spring Cloud Context không lưu trữ metadata service instance vào cơ sở dữ liệu."
+          - id: D
+            answer: "Quản lý bối cảnh cấu hình và cơ chế refresh runtime"
+            explanation: "Đúng vì Spring Cloud Context cung cấp ngữ cảnh cấu hình mở rộng, @RefreshScope và các sự kiện như EnvironmentChangeEvent để làm mới cấu hình lúc chạy."
+        correctAnswerId: D
+      - index: 5
+        question: "Spring Cloud compatibility verifier hữu ích ở tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát hiện cặp phiên bản Spring Boot và Cloud không hỗ trợ"
+            explanation: "Đúng vì CompatibilityVerifier kiểm tra khi khởi động và cảnh báo hoặc chặn nếu phiên bản Spring Boot hiện tại không tương thích với release train."
+          - id: B
+            answer: "Đo khả năng chịu tải của backend qua LoadBalancerClient"
+            explanation: "Sai vì compatibility verifier chỉ kiểm tra tương thích phiên bản lúc startup, không đo hiệu năng hay tải của backend."
+          - id: C
+            answer: "Kiểm tra Config Server trả các property hợp lệ về kiểu"
+            explanation: "Sai vì việc bind và validate kiểu property thuộc về cơ chế @ConfigurationProperties và validation của Spring Boot."
+          - id: D
+            answer: "Kiểm tra service instance có đủ CPU và memory lúc chạy"
+            explanation: "Sai vì compatibility verifier không giám sát tài nguyên phần cứng như CPU hay RAM."
+        correctAnswerId: A
+      - index: 6
+        question: "Sau khi nâng Spring Cloud release train, cách đánh giá tương thích nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh số lượng module Maven trước và sau khi nâng cấp"
+            explanation: "Sai vì số lượng module Maven không phản ánh thay đổi hành vi, deprecated property hay lỗi tương thích khi chạy."
+          - id: B
+            answer: "Kiểm thử startup, auto-config và giao tiếp service"
+            explanation: "Đúng vì cần xác minh ứng dụng khởi động sạch, các bean auto-configuration nạp đúng và luồng discovery, load balancing, config hoạt động bình thường."
+          - id: C
+            answer: "Đổi tên artifact và xem version hiển thị khi chạy build"
+            explanation: "Sai vì đổi tên artifact hay xem version in ra không chứng minh được các thành phần Spring Cloud tương thích lúc runtime."
+          - id: D
+            answer: "Kiểm tra dữ liệu của một profile đơn lẻ trên Config Server"
+            explanation: "Sai vì chỉ kiểm tra một profile trên Config Server bỏ qua phần auto-configuration và giao tiếp dịch vụ phía client."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi kết hợp Spring Boot BOM với Spring Cloud BOM, nên xử lý phiên bản thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc tất cả thư viện Spring Framework dùng bản mới nhất"
+            explanation: "Sai vì ép phiên bản mới nhất tùy tiện dễ phá vỡ ABI hoặc hợp đồng nội bộ giữa Boot và Cloud."
+          - id: B
+            answer: "Loại dependency management của Boot khi đã có Cloud BOM"
+            explanation: "Sai vì bỏ Spring Boot BOM sẽ làm mất quản lý phiên bản chuẩn cho toàn bộ starter của Spring Boot."
+          - id: C
+            answer: "Chọn hai BOM tương thích, tránh override version tùy ý"
+            explanation: "Đúng vì ghép đúng cặp Boot BOM và Cloud BOM theo ma trận hỗ trợ giúp đảm bảo mọi dependency transitive khớp nhau."
+          - id: D
+            answer: "Trộn module từ các Cloud train khác nhau theo từng starter"
+            explanation: "Sai vì trộn module từ nhiều release train khác nhau dễ gây xung đột class và lỗi NoSuchMethodError lúc chạy."
+        correctAnswerId: C
+      - index: 8
+        question: "Một tính năng Spring Cloud thường tự kích hoạt khi có dependency phù hợp nhờ cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Classloader tự tải module chưa khai báo khi chạy"
+            explanation: "Sai vì JVM classloader không tự tải thêm JAR hay module từ mạng khi chưa được khai báo dependency."
+          - id: B
+            answer: "Config Server tự phát sinh bean cho thư viện còn thiếu"
+            explanation: "Sai vì Config Server chỉ phục vụ dữ liệu cấu hình chứ không tạo bean hay bù thư viện phía client."
+          - id: C
+            answer: "DiscoveryClient tự quét class @Configuration của JAR"
+            explanation: "Sai vì DiscoveryClient chỉ phục vụ tra cứu dịch vụ, không quét và đăng ký bean @Configuration."
+          - id: D
+            answer: "Auto-configuration dựa trên classpath và bean hiện có"
+            explanation: "Đúng vì Spring Boot và Spring Cloud dùng @AutoConfiguration cùng các điều kiện @ConditionalOnClass, @ConditionalOnMissingBean để tự cấu hình theo classpath."
+        correctAnswerId: D
+
+  - groupID: 2
+    groupName: "Cấu hình bên ngoài và Config Data API"
+    questions:
+      - index: 0
+        question: "Đối với Spring Cloud Config Client dùng Config Data API, khai báo nguồn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt spring.config.import thành configserver: cùng địa chỉ nguồn"
+            explanation: "Đúng vì từ Spring Boot 2.4+, Config Data API dùng spring.config.import với tiền tố configserver: để nạp cấu hình từ Config Server."
+          - id: B
+            answer: "Chỉ đặt spring.cloud.config.enabled mà không khai báo import"
+            explanation: "Sai vì nếu chỉ bật flag này mà không khai báo spring.config.import (khi không dùng bootstrap), Config Data API sẽ không biết cần import từ Config Server."
+          - id: C
+            answer: "Thay spring.config.import bằng tên bean DiscoveryClient"
+            explanation: "Sai vì spring.config.import nhận location URI/prefix hợp lệ như configserver:, không nhận tên bean DiscoveryClient."
+          - id: D
+            answer: "Khai spring.profiles.active bằng địa chỉ HTTP Config Server"
+            explanation: "Sai vì spring.profiles.active dùng để chỉ định tên profile môi trường như dev hay prod, không phải URL máy chủ cấu hình."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong spring.config.import, tiền tố optional:configserver: có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể tiếp tục startup nếu nguồn config không khả dụng"
+            explanation: "Đúng vì tiền tố optional: cho phép ứng dụng bỏ qua lỗi kết nối hoặc không tìm thấy nguồn cấu hình và tiếp tục khởi động."
+          - id: B
+            answer: "Buộc client đợi Config Server thành công rồi mới startup"
+            explanation: "Sai vì hành vi bắt buộc phải tải được config là mặc định khi không có tiền tố optional:."
+          - id: C
+            answer: "Luôn bỏ qua remote config ngay cả khi server hoạt động"
+            explanation: "Sai vì client vẫn nạp cấu hình từ Config Server bình thường nếu kết nối thành công; optional: chỉ giúp không fail khi server vắng mặt."
+          - id: D
+            answer: "Cho phép tải mọi config mà không xác thực tới server"
+            explanation: "Sai vì optional: không hề vô hiệu hóa cơ chế xác thực hay bảo mật của Config Server."
+        correctAnswerId: A
+      - index: 2
+        question: "Với ứng dụng dùng Config Data API, nhận định nào về bootstrap.yml là đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "bootstrap.yml là cách duy nhất để tải mọi remote property"
+            explanation: "Sai vì Config Data API hỗ trợ tải remote property trực tiếp qua spring.config.import ngay trong application.yml hoặc application.properties."
+          - id: B
+            answer: "File bootstrap.yml luôn có ưu tiên cao hơn command-line"
+            explanation: "Sai vì tham số command-line trong Spring Boot có độ ưu tiên cao hơn các file cấu hình cục bộ."
+          - id: C
+            answer: "Config import chỉ hoạt động khi đã bật bootstrap context"
+            explanation: "Sai vì spring.config.import là cơ chế mặc định thay thế cho bootstrap context truyền thống."
+          - id: D
+            answer: "bootstrap.yml không bắt buộc khi dùng config import"
+            explanation: "Đúng vì khi dùng Config Data API với spring.config.import, ứng dụng không cần file bootstrap.yml hay spring-cloud-starter-bootstrap."
+        correctAnswerId: D
+      - index: 3
+        question: "spring.application.name thường giúp Config Client thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyết định @RefreshScope bean nào được tạo ở lần đầu"
+            explanation: "Sai vì vòng đời khởi tạo bean @RefreshScope phụ thuộc vào thời điểm bean được tham chiếu trong context, không dựa vào tên ứng dụng."
+          - id: B
+            answer: "Định danh ứng dụng khi chọn bộ cấu hình từ nguồn ngoài"
+            explanation: "Đúng vì Config Client gửi spring.application.name như tham số {application} để Config Server trả đúng tập file cấu hình của dịch vụ đó."
+          - id: C
+            answer: "Xác định port cho mọi ServiceInstance cùng tên"
+            explanation: "Sai vì spring.application.name đặt tên logic cho dịch vụ chứ không quy định cổng mạng server.port của từng instance."
+          - id: D
+            answer: "Bắt buộc đặt tên cho tất cả bean trong context"
+            explanation: "Sai vì thuộc tính này định danh ứng dụng trên hệ thống chứ không áp đặt tên cho mọi Spring bean."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi Spring Cloud Config Client sử dụng profile staging, kết quả thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự thay package root của ứng dụng thành staging"
+            explanation: "Sai vì profile không làm thay đổi cấu trúc package Java hay component scan root mặc định."
+          - id: B
+            answer: "Tự đăng ký một registry instance mới cho profile"
+            explanation: "Sai vì profile điều khiển cấu hình và bean theo môi trường, không tạo thêm bản ghi đăng ký service mới trên registry."
+          - id: C
+            answer: "Bỏ mọi property chung của ứng dụng khi bật profile"
+            explanation: "Sai vì cấu hình theo profile staging chỉ ghi đè hoặc bổ sung lên cấu hình mặc định (default), các property chung không bị ghi đè vẫn giữ nguyên."
+          - id: D
+            answer: "Nhận cấu hình ứng dụng tương ứng với profile staging"
+            explanation: "Đúng vì Config Client gửi kèm profile staging để nhận các property đặc thù của môi trường staging bên cạnh cấu hình chung."
+        correctAnswerId: D
+      - index: 5
+        question: "Nếu có một property tại nhiều PropertySource, giá trị nào thường được chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Theo file có thời gian sửa gần nhất bất kể nguồn"
+            explanation: "Sai vì Spring Environment không căn cứ vào timestamp sửa file để quyết định độ ưu tiên."
+          - id: B
+            answer: "Theo bean truy cập property trước tiên khi khởi động"
+            explanation: "Sai vì giá trị property được phân giải từ danh sách PropertySource trong Environment, không phụ thuộc bean nào đọc trước."
+          - id: C
+            answer: "Theo số lượng service instance đã đăng ký vào registry"
+            explanation: "Sai vì thứ tự phân giải property hoàn toàn độc lập với số lượng instance trong service registry."
+          - id: D
+            answer: "Theo thứ tự ưu tiên PropertySource trong Environment"
+            explanation: "Đúng vì Spring duyệt các PropertySource theo thứ tự ưu tiên từ cao xuống thấp và trả về giá trị đầu tiên tìm thấy."
+        correctAnswerId: D
+      - index: 6
+        question: "Nếu Config Server không khả dụng và nguồn được khai báo là bắt buộc, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Client chuyển sang bootstrap mà không cần khai báo"
+            explanation: "Sai vì Config Data API không tự chuyển đổi cơ chế sang legacy bootstrap context khi lỗi kết nối."
+          - id: B
+            answer: "Client tự tạo bản sao Config Server ở cổng mặc định"
+            explanation: "Sai vì ứng dụng client không bao giờ tự khởi chạy một Config Server thay thế."
+          - id: C
+            answer: "Có thể startup lỗi khi thiếu remote config bắt buộc"
+            explanation: "Đúng vì khi nguồn configserver: không gắn optional: và không thể kết nối, Config Data API sẽ ném lỗi khiến quá trình startup thất bại."
+          - id: D
+            answer: "DiscoveryClient tự trả bộ property của backend"
+            explanation: "Sai vì DiscoveryClient chỉ cung cấp danh sách ServiceInstance (host, port, metadata), không chứa các file cấu hình ứng dụng."
+        correctAnswerId: C
+
+  - groupID: 3
+    groupName: "Refresh Scope và Quản lý thay đổi cấu hình"
+    questions:
+      - index: 0
+        question: "@RefreshScope thường có tác dụng gì đối với một bean đọc external properties?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự sửa giá trị của mọi biến static không cần proxy"
+            explanation: "Sai vì Spring không quản lý hay cập nhật các trường static thông qua cơ chế @RefreshScope."
+          - id: B
+            answer: "Cho phép hủy target đã cache và tạo lại sau refresh"
+            explanation: "Đúng vì khi kích hoạt refresh, các target bean nằm trong RefreshScope bị xóa khỏi cache scope để lần truy cập kế tiếp tạo lại instance mới với cấu hình mới."
+          - id: C
+            answer: "Khởi tạo một ApplicationContext mới ở mỗi HTTP request"
+            explanation: "Sai vì @RefreshScope chỉ làm mới các bean được đánh dấu scope này, không tạo lại toàn bộ ApplicationContext theo từng request."
+          - id: D
+            answer: "Lập lịch poll Config Server dù chưa cấu hình sự kiện"
+            explanation: "Sai vì @RefreshScope chỉ phản ứng khi có sự kiện refresh được kích hoạt (như gọi /actuator/refresh), không tự polling định kỳ."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi mở Actuator refresh endpoint, biện pháp vận hành nào cần áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở endpoint công khai để các service tự gọi refresh"
+            explanation: "Sai vì phơi bày endpoint nhạy cảm ra công khai mà không bảo vệ tạo rủi ro bị gọi trái phép hoặc làm gián đoạn dịch vụ."
+          - id: B
+            answer: "Dùng endpoint này thay thế cơ chế lưu secret server"
+            explanation: "Sai vì /actuator/refresh chỉ kích hoạt nạp lại cấu hình, không phải kho lưu trữ hay quản lý bí mật."
+          - id: C
+            answer: "Giới hạn exposure và xác thực quyền thay đổi cấu hình"
+            explanation: "Đúng vì thao tác refresh làm thay đổi hành vi và trạng thái bean runtime nên cần giới hạn exposure mạng và yêu cầu xác thực, phân quyền chặt chẽ."
+          - id: D
+            answer: "Cho endpoint chạy với quyền admin không cần audit"
+            explanation: "Sai vì bỏ qua kiểm soát và audit khiến không thể truy vết ai đã thay đổi cấu hình khi xảy ra sự cố."
+        correctAnswerId: C
+      - index: 2
+        question: "Một @RefreshScope bean thường được truy cập thông qua thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ThreadLocal giữ target bean theo từng HTTP request"
+            explanation: "Sai vì @RefreshScope là scope dùng chung theo vòng đời refresh chứ không cô lập bean theo từng thread hay request như ThreadLocal."
+          - id: B
+            answer: "ServiceRegistry thay thế bean definition khi lookup"
+            explanation: "Sai vì ServiceRegistry dùng để đăng ký instance với hệ thống discovery, không tham gia quản lý bean proxy trong IoC container."
+          - id: C
+            answer: "Proxy quản lý target bean có thể tạo lại khi refresh"
+            explanation: "Đúng vì Spring tiêm một scoped proxy vào các bean phụ thuộc để chuyển hướng lời gọi tới target hiện tại và hoán đổi khi target mới được tạo sau refresh."
+          - id: D
+            answer: "Một prototype được tạo mới khi mọi lần ghi log"
+            explanation: "Sai vì bean @RefreshScope được cache trong scope cho đến khi bị invalidate bởi thao tác refresh, không tạo mới ở mỗi lần ghi log."
+        correctAnswerId: C
+      - index: 3
+        question: "Tại sao một @Value đã inject vào singleton không tự đổi sau khi sửa file cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring Cloud tự bỏ mọi PropertySource sau khi startup"
+            explanation: "Sai vì các PropertySource vẫn tồn tại trong Environment sau khi khởi động, chỉ là bean singleton không đọc lại."
+          - id: B
+            answer: "Singleton không tự inject lại property sau sửa file"
+            explanation: "Đúng vì singleton mặc định chỉ được khởi tạo và inject @Value một lần lúc tạo bean, nên không tự cập nhật nếu thiếu @RefreshScope hoặc cơ chế refresh."
+          - id: C
+            answer: "Giá trị annotation @Value chỉ đọc được lúc compile"
+            explanation: "Sai vì @Value được Spring phân giải lúc runtime khi khởi tạo bean, không phải lúc biên dịch."
+          - id: D
+            answer: "Config Client không cho phép thay đổi file bên ngoài"
+            explanation: "Sai vì nguồn cấu hình bên ngoài hoàn toàn có thể cập nhật, vấn đề nằm ở việc singleton bean không tự re-bind lại."
+        correctAnswerId: B
+      - index: 4
+        question: "EnvironmentChangeEvent trong Spring Cloud Context liên quan tới chức năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo một ServiceInstance mới khi registry thiếu service"
+            explanation: "Sai vì EnvironmentChangeEvent chỉ liên quan đến thay đổi thuộc tính cấu hình trong Environment, không tạo mới ServiceInstance."
+          - id: B
+            answer: "Đóng ApplicationContext sau mọi thay đổi profile"
+            explanation: "Sai vì sự kiện này không đóng ApplicationContext mà giúp cập nhật các thành phần quan tâm tới cấu hình thay đổi."
+          - id: C
+            answer: "Thông báo các key cấu hình thay đổi cho listener"
+            explanation: "Đúng vì ContextRefresher phát EnvironmentChangeEvent chứa tập key thay đổi để các listener như ConfigurationPropertiesRebinder thực hiện re-bind."
+          - id: D
+            answer: "Đặt lại trạng thái circuit breaker của mọi dependency"
+            explanation: "Sai vì EnvironmentChangeEvent không tự động reset trạng thái của circuit breaker."
+        correctAnswerId: C
+      - index: 5
+        question: "Sau khi refresh invalidates target của @RefreshScope, target mới thường có lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi kết thúc mọi HTTP request đang chờ trong server"
+            explanation: "Sai vì việc tạo target mới không đồng bộ theo thời điểm kết thúc toàn bộ HTTP request đang chờ."
+          - id: B
+            answer: "Khi registry đã xác nhận từng instance được restart"
+            explanation: "Sai vì refresh diễn ra trong tiến trình đang chạy mà không cần restart instance hay chờ registry xác nhận."
+          - id: C
+            answer: "Khi JVM tạo classloader mới cho phiên bản ứng dụng"
+            explanation: "Sai vì Spring Cloud refresh không tạo JVM classloader mới như cơ chế hot-deploy mã nguồn."
+          - id: D
+            answer: "Target mới được tạo lúc proxy cần dùng lại bean"
+            explanation: "Đúng vì target cũ bị xóa khỏi cache của RefreshScope và instance mới được khởi tạo lười (lazy) ở lần đầu scoped proxy được gọi lại."
+        correctAnswerId: D
+      - index: 6
+        question: "Vì sao không nên xem refresh là tương đương với restart toàn bộ ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Refresh luôn dựng lại toàn bộ ApplicationContext của tiến trình"
+            explanation: "Sai vì refresh chỉ cập nhật Environment và các bean có @RefreshScope hoặc @ConfigurationProperties, không dựng lại toàn bộ ApplicationContext."
+          - id: B
+            answer: "Một số tài nguyên và giá trị lúc khởi tạo có thể không đổi"
+            explanation: "Đúng vì các singleton thường, connection pool hay dữ liệu đã khởi tạo tĩnh lúc startup có thể không tự tái tạo khi refresh."
+          - id: C
+            answer: "Refresh tự nạp lại classpath và mọi dependency đã nâng"
+            explanation: "Sai vì refresh không tải lại JAR hay thay đổi mã byte trên classpath như khi khởi động lại JVM."
+          - id: D
+            answer: "Refresh bắt buộc đóng database của các replica khác"
+            explanation: "Sai vì refresh chỉ diễn ra cục bộ trong context của instance nhận lệnh, không tác động đóng database dùng chung."
+        correctAnswerId: B
+      - index: 7
+        question: "Cần chẩn đoán giá trị property có hiệu lực, bước nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xem số instance trả về từ DiscoveryClient hiện tại"
+            explanation: "Sai vì DiscoveryClient chỉ cho biết các instance dịch vụ đang đăng ký, không hiển thị giá trị property cấu hình."
+          - id: B
+            answer: "Ghi toàn bộ property nhạy cảm vào log để đối chiếu"
+            explanation: "Sai vì in bí mật như mật khẩu hay API key dạng plaintext ra log gây rò rỉ dữ liệu nghiêm trọng."
+          - id: C
+            answer: "Đổi tên các bean để buộc Environment đọc lại file"
+            explanation: "Sai vì đổi tên bean không làm Environment tải lại file cấu hình và không giúp kiểm tra giá trị đang hiệu lực."
+          - id: D
+            answer: "Kiểm tra Environment và ưu tiên, che dữ liệu nhạy cảm"
+            explanation: "Đúng vì xem thứ tự các PropertySource trong Environment (hoặc Actuator env đã sanitize) giúp xác định nguồn nào đang thắng và tránh lộ secret."
+        correctAnswerId: D
+
+  - groupID: 4
+    groupName: "Service Discovery và ServiceRegistry"
+    questions:
+      - index: 0
+        question: "DiscoveryClient.getInstances(\"billing\") thường cung cấp kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách ServiceInstance của service ID billing"
+            explanation: "Đúng vì getInstances(serviceId) là phương thức chuẩn của DiscoveryClient trả về các ServiceInstance đã đăng ký cho service ID tương ứng."
+          - id: B
+            answer: "Danh sách property nguồn ngoài của ứng dụng billing"
+            explanation: "Sai vì DiscoveryClient truy vấn thông tin mạng của các instance dịch vụ, không đọc property cấu hình của ứng dụng khác."
+          - id: C
+            answer: "Danh sách request vừa qua của HTTP gateway billing"
+            explanation: "Sai vì DiscoveryClient không lưu trữ hay trả về lịch sử HTTP request."
+          - id: D
+            answer: "Danh sách breaker transition của dependency billing"
+            explanation: "Sai vì trạng thái chuyển đổi của circuit breaker thuộc thư viện resilience chứ không thuộc DiscoveryClient."
+        correctAnswerId: A
+      - index: 1
+        question: "DiscoveryClient.getServices() thường trả dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các service ID đã biết qua hệ thống discovery"
+            explanation: "Đúng vì getServices() trả về danh sách các service ID mà discovery client thu nhận được từ registry hoặc cấu hình."
+          - id: B
+            answer: "Danh sách bean @Service trong context cục bộ"
+            explanation: "Sai vì getServices() trả tên dịch vụ phân tán trên hệ thống discovery, không liệt kê Spring bean @Service nội bộ."
+          - id: C
+            answer: "Danh sách ứng dụng đang bật profile production"
+            explanation: "Sai vì DiscoveryClient không lọc hay truy vấn danh sách ứng dụng theo Spring profile đang kích hoạt."
+          - id: D
+            answer: "Danh sách release train đã cài trong JVM"
+            explanation: "Sai vì phương thức này tương tác với service discovery chứ không đọc metadata phiên bản Maven hay BOM trong JVM."
+        correctAnswerId: A
+      - index: 2
+        question: "Một ServiceInstance của Spring Cloud Commons thường mang thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên config profile, timeout và mật khẩu Config Server"
+            explanation: "Sai vì ServiceInstance không chứa thông tin cấu hình hay thông tin xác thực của Config Server."
+          - id: B
+            answer: "Service ID, host, port, URI và metadata của instance"
+            explanation: "Đúng vì interface ServiceInstance chuẩn hóa các thuộc tính định danh và địa chỉ mạng của một node dịch vụ như serviceId, host, port, uri và metadata."
+          - id: C
+            answer: "Tên circuit breaker, số failure và trạng thái OPEN"
+            explanation: "Sai vì các chỉ số vận hành của circuit breaker không nằm trong hợp đồng dữ liệu của ServiceInstance."
+          - id: D
+            answer: "Định nghĩa bean, scope và vòng đời trong context"
+            explanation: "Sai vì thông tin định nghĩa bean và scope là khái niệm nội bộ của Spring BeanFactory, không phải của ServiceInstance."
+        correctAnswerId: B
+      - index: 3
+        question: "ReactiveDiscoveryClient khác DiscoveryClient thường ở khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự lưu cache vào Redis mỗi khi registry thay đổi"
+            explanation: "Sai vì ReactiveDiscoveryClient không mặc định tích hợp hay yêu cầu lưu cache vào Redis."
+          - id: B
+            answer: "Chỉ hỗ trợ instance cấu hình thủ công trong YAML"
+            explanation: "Sai vì ReactiveDiscoveryClient hỗ trợ cả các discovery backend động chứ không giới hạn ở cấu hình tĩnh."
+          - id: C
+            answer: "Luôn trả về RestTemplate đã gắn @LoadBalanced"
+            explanation: "Sai vì ReactiveDiscoveryClient trả về Reactor Flux chứ không trả về RestTemplate."
+          - id: D
+            answer: "Truy vấn instance bằng reactive publisher"
+            explanation: "Đúng vì ReactiveDiscoveryClient trả về các Reactor Publisher như Flux<ServiceInstance> và Flux<String> phù hợp với mô hình non-blocking."
+        correctAnswerId: D
+      - index: 4
+        question: "CompositeDiscoveryClient dùng khi nào là hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo Config Server dự phòng cho mọi profile của app"
+            explanation: "Sai vì CompositeDiscoveryClient phục vụ tra cứu dịch vụ, không liên quan đến dự phòng cho Config Server."
+          - id: B
+            answer: "Buộc mỗi service chỉ có một instance được đăng ký"
+            explanation: "Sai vì CompositeDiscoveryClient gộp kết quả tra cứu từ nhiều nguồn chứ không giới hạn số lượng instance đăng ký."
+          - id: C
+            answer: "Kết hợp nhiều DiscoveryClient theo thứ tự cấu hình"
+            explanation: "Đúng vì CompositeDiscoveryClient tổng hợp danh sách các DiscoveryClient có sẵn (như cấu hình tĩnh và registry động) theo thứ tự ưu tiên."
+          - id: D
+            answer: "Thay discovery bằng round-robin không cần registry"
+            explanation: "Sai vì round-robin là thuật toán chọn instance của load balancer, không phải chức năng thay thế discovery của CompositeDiscoveryClient."
+        correctAnswerId: C
+      - index: 5
+        question: "ServiceRegistry abstraction phục vụ thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn request nào sẽ được chuyển sang HTTP fallback"
+            explanation: "Sai vì định tuyến fallback cho request là nhiệm vụ của tầng resilience hoặc gateway, không thuộc ServiceRegistry."
+          - id: B
+            answer: "Đọc property value từ Config Server theo profile"
+            explanation: "Sai vì ServiceRegistry không dùng để truy xuất cấu hình từ Config Server."
+          - id: C
+            answer: "Đăng ký và hủy đăng ký instance qua Registration"
+            explanation: "Đúng vì ServiceRegistry trong Spring Cloud Commons cung cấp API chuẩn register, deregister và setStatus cho đối tượng Registration."
+          - id: D
+            answer: "Phân tích trace để chọn instance có latency thấp"
+            explanation: "Sai vì ServiceRegistry quản lý vòng đời đăng ký instance chứ không phân tích distributed trace hay định tuyến theo độ trễ."
+        correctAnswerId: C
+      - index: 6
+        question: "Registration trong Spring Cloud Commons biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phiên bản BOM đang được dùng ở mỗi module Maven"
+            explanation: "Sai vì Registration là đối tượng mô tả instance lúc runtime, không biểu thị phiên bản dependency trong BOM."
+          - id: B
+            answer: "Một cấu hình refresh scope áp dụng cho mọi bean"
+            explanation: "Sai vì Registration không liên quan tới cơ chế @RefreshScope của Spring Cloud Context."
+          - id: C
+            answer: "Một phiên gọi HTTP được giữ trong load balancer"
+            explanation: "Sai vì Registration mô tả dịch vụ cần đăng ký chứ không đại diện cho kết nối hay phiên HTTP."
+          - id: D
+            answer: "Thông tin mô tả một instance để đăng ký với registry"
+            explanation: "Đúng vì Registration kế thừa ServiceInstance để đại diện cho thông tin của chính ứng dụng khi đăng ký với ServiceRegistry."
+        correctAnswerId: D
+      - index: 7
+        question: "Với discovery client implementation có auto-configuration, @EnableDiscoveryClient thường thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc có trên mọi method HTTP trong controller"
+            explanation: "Sai vì @EnableDiscoveryClient là annotation cấp cấu hình ứng dụng, không đặt trên các controller method."
+          - id: B
+            answer: "Có thể không cần annotation để kích hoạt discovery"
+            explanation: "Đúng vì từ các bản Spring Cloud gần đây, chỉ cần có discovery client implementation trên classpath là auto-configuration có thể tự kích hoạt discovery mà không bắt buộc gắn @EnableDiscoveryClient."
+          - id: C
+            answer: "Phải đặt trên tất cả ServiceInstance class được tạo"
+            explanation: "Sai vì @EnableDiscoveryClient không đặt trên các model ServiceInstance."
+          - id: D
+            answer: "Cần thay thế BeanFactory bằng DiscoveryClientFactory"
+            explanation: "Sai vì Spring Boot vẫn sử dụng BeanFactory chuẩn và không có yêu cầu thay thế bằng DiscoveryClientFactory."
+        correctAnswerId: B
+      - index: 8
+        question: "SimpleDiscoveryClient thường phù hợp với lựa chọn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách instance tĩnh được khai báo qua properties"
+            explanation: "Đúng vì SimpleDiscoveryClient đọc danh sách instance cấu hình tĩnh từ spring.cloud.discovery.client.simple.instances, tiện cho môi trường nhỏ hoặc kiểm thử không cần registry server."
+          - id: B
+            answer: "Service registry động có leader election tích hợp"
+            explanation: "Sai vì SimpleDiscoveryClient không phải là một registry phân tán có cơ chế đồng thuận hay leader election."
+          - id: C
+            answer: "Registry phân tán tự đăng ký khi node chuyển mạng"
+            explanation: "Sai vì danh sách instance trong SimpleDiscoveryClient là cố định theo cấu hình, không tự cập nhật động khi node đổi địa chỉ."
+          - id: D
+            answer: "Service discovery dựa duy nhất trên HTTP access log"
+            explanation: "Sai vì SimpleDiscoveryClient lấy danh sách instance từ cấu hình properties chứ không phân tích access log."
+        correctAnswerId: A
+      - index: 9
+        question: "Vì sao vẫn cần timeout khi DiscoveryClient trả về một instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "getInstances() tự chạy transaction business để test"
+            explanation: "Sai vì getInstances() chỉ trả dữ liệu danh sách instance hiện biết, không thực thi nghiệp vụ hay kiểm tra transaction đầu cuối."
+          - id: B
+            answer: "ServiceInstance bảo đảm HTTP response sẽ luôn thành công"
+            explanation: "Sai vì thông tin ServiceInstance từ registry không đảm bảo lời gọi mạng thực tế sẽ thành công hay phản hồi kịp thời."
+          - id: C
+            answer: "Registry có thể stale nên vẫn cần timeout và health check"
+            explanation: "Đúng vì cache discovery hoặc trạng thái registry có độ trễ nhất định nên instance trả về có thể đã ngừng hoặc quá tải, cần timeout và health check để bảo vệ client."
+          - id: D
+            answer: "Client-side load balancing tự thay thế mọi TCP timeout"
+            explanation: "Sai vì load balancer chỉ chọn endpoint đích, không thể thay thế cơ chế giới hạn thời gian kết nối và đọc dữ liệu ở tầng HTTP/TCP."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "Load Balancing và Giao tiếp dịch vụ"
+    questions:
+      - index: 0
+        question: "Spring Cloud LoadBalancer thường chọn backend dựa trên thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên configuration class của từng HTTP controller"
+            explanation: "Sai vì LoadBalancer không căn cứ vào tên class controller để định tuyến tới backend."
+          - id: B
+            answer: "Phiên bản release train mà Config Server cung cấp"
+            explanation: "Sai vì phiên bản release train là thông tin dependency lúc build hay startup, không dùng để chọn instance khi gửi request."
+          - id: C
+            answer: "Danh sách property đang bị thay đổi bởi refresh"
+            explanation: "Sai vì sự kiện thay đổi property không phải dữ liệu đầu vào để thuật toán cân bằng tải chọn node."
+          - id: D
+            answer: "Service ID và danh sách instance có thể sử dụng"
+            explanation: "Đúng vì Spring Cloud LoadBalancer nhận service ID từ request và dựa trên ServiceInstanceListSupplier để chọn một instance phù hợp."
+        correctAnswerId: D
+      - index: 1
+        question: "Với RestTemplate gọi URL dạng http://billing, giải pháp nào hỗ trợ cân bằng tải client-side?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ đặt @Profile(\"billing\") trên RestTemplate bean"
+            explanation: "Sai vì @Profile chỉ quyết định khi nào bean được tạo theo môi trường, không gắn interceptor cân bằng tải cho RestTemplate."
+          - id: B
+            answer: "Dùng @LoadBalanced RestTemplate và LoadBalancer"
+            explanation: "Đúng vì annotation @LoadBalanced kết hợp Spring Cloud LoadBalancer trên classpath sẽ gắn interceptor giúp phân giải tên service billing thành host và port của instance được chọn."
+          - id: C
+            answer: "Chỉ tạo bean @RefreshScope cho từng HTTP request"
+            explanation: "Sai vì @RefreshScope chỉ hỗ trợ làm mới cấu hình bean, không phân giải service ID trong URL."
+          - id: D
+            answer: "Gắn tên service vào Basic Auth credentials"
+            explanation: "Sai vì thông tin xác thực Basic Auth dùng cho bảo mật HTTP chứ không liên quan đến phân giải địa chỉ và load balancing."
+        correctAnswerId: B
+      - index: 2
+        question: "Với WebClient gọi URI theo service ID, cách chuẩn bị nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo WebClient.Builder có @LoadBalanced và hạ tầng cần thiết"
+            explanation: "Đúng vì gắn @LoadBalanced lên bean WebClient.Builder giúp tự động chèn ReactorLoadBalancerExchangeFilterFunction để phân giải URI theo service ID."
+          - id: B
+            answer: "Đánh dấu @LoadBalanced lên mọi String chứa URL service"
+            explanation: "Sai vì @LoadBalanced là qualifier annotation dùng cho bean cấu hình HTTP client hay builder, không có tác dụng trên biến String."
+          - id: C
+            answer: "Bật application profile reactive sẽ tự chọn instance"
+            explanation: "Sai vì đặt tên profile là reactive không tự kích hoạt bộ lọc load balancer cho WebClient."
+          - id: D
+            answer: "Gắn @EnableDiscoveryClient vào từng method của WebClient"
+            explanation: "Sai vì @EnableDiscoveryClient không gắn lên method của WebClient và cũng không trực tiếp thêm load balancer filter vào WebClient."
+        correctAnswerId: A
+      - index: 3
+        question: "LoadBalancerClient.choose(\"inventory\") chủ yếu nhận kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Environment của ứng dụng đang chứa profile inventory"
+            explanation: "Sai vì choose(serviceId) không tìm kiếm hay trả về Spring Environment."
+          - id: B
+            answer: "CircuitBreaker theo nhóm dependency tên inventory"
+            explanation: "Sai vì LoadBalancerClient phụ trách chọn node dịch vụ chứ không quản lý hoặc trả về đối tượng CircuitBreaker."
+          - id: C
+            answer: "Trả ServiceInstance đã chọn cho service inventory"
+            explanation: "Đúng vì LoadBalancerClient.choose(\"inventory\") chạy bộ chọn của load balancer và trả về một ServiceInstance hoặc null nếu không có instance khả dụng."
+          - id: D
+            answer: "ApplicationContext của remote inventory instance"
+            explanation: "Sai vì client không bao giờ nhận trực tiếp ApplicationContext nội bộ của một tiến trình dịch vụ từ xa."
+        correctAnswerId: C
+      - index: 4
+        question: "Discovery và load balancing khác nhau chủ yếu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Discovery tìm instance; load balancing chọn nơi gửi request"
+            explanation: "Đúng vì discovery thu thập danh sách các instance khả dụng của một service, còn load balancing quyết định chọn cụ thể instance nào cho từng request."
+          - id: B
+            answer: "Discovery phát request; load balancing đồng bộ Config Server"
+            explanation: "Sai vì cả discovery và load balancing đều không dùng để đồng bộ dữ liệu Config Server, và discovery không tự phát HTTP request nghiệp vụ."
+          - id: C
+            answer: "Discovery chỉ lấy metrics; load balancing cập nhật profile"
+            explanation: "Sai vì nhiệm vụ chính của discovery là tìm địa chỉ instance và load balancing là phân phối lưu lượng, không phải lấy metrics hay đổi profile."
+          - id: D
+            answer: "Discovery chọn trace; load balancing thay circuit breaker"
+            explanation: "Sai vì tracing và circuit breaker là các chức năng quan sát và chịu lỗi riêng biệt, không bị thay thế bởi discovery hay load balancing."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi không có instance cho service ID cần gọi, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xử lý lỗi có kiểm soát hoặc dùng fallback phù hợp"
+            explanation: "Đúng vì cần trả về lỗi rõ ràng, áp dụng fallback hoặc cơ chế suy giảm có kiểm soát thay vì treo hoặc làm sập dây chuyền."
+          - id: B
+            answer: "Chọn một service ID bất kỳ còn trong registry"
+            explanation: "Sai vì gọi nhầm sang một service ID khác sẽ gửi sai ngữ cảnh nghiệp vụ và gây lỗi dữ liệu nghiêm trọng."
+          - id: C
+            answer: "Tạo một ServiceInstance trống và báo thành công"
+            explanation: "Sai vì giả mạo kết quả thành công khi không gọi được backend làm sai lệch trạng thái nghiệp vụ."
+          - id: D
+            answer: "Vô hiệu timeout để request chờ registry vô hạn"
+            explanation: "Sai vì bỏ timeout làm request bị treo vô hạn, nhanh chóng làm cạn kiệt thread pool hoặc tài nguyên hệ thống."
+        correctAnswerId: A
+      - index: 6
+        question: "spring.application.name có vai trò nào đối với hệ thống dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn là host thực được LoadBalancerClient lựa chọn"
+            explanation: "Sai vì host thực khi gửi request là địa chỉ IP hoặc hostname của từng ServiceInstance cụ thể chứ không phải tên logic của ứng dụng."
+          - id: B
+            answer: "Đặt tên logic cho ứng dụng trong config và discovery"
+            explanation: "Đúng vì spring.application.name làm định danh thống nhất giúp Config Server cấp đúng cấu hình và registry đăng ký đúng service ID."
+          - id: C
+            answer: "Luôn là URL Config Server mà mọi replica truy cập"
+            explanation: "Sai vì URL Config Server được cấu hình qua spring.config.import hoặc property riêng, không dùng spring.application.name."
+          - id: D
+            answer: "Buộc mỗi instance dùng cùng cổng và instance ID"
+            explanation: "Sai vì nhiều replica cùng một spring.application.name vẫn có thể chạy trên các host và port khác nhau với instance ID riêng biệt."
+        correctAnswerId: B
+      - index: 7
+        question: "Vì sao service load balancing vẫn cần timeout và retry được kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "LoadBalancer sẽ tự replay mọi request lỗi network"
+            explanation: "Sai vì mặc định LoadBalancer không tự động replay mọi lỗi mạng nếu không cấu hình retry rõ ràng và có kiểm soát."
+          - id: B
+            answer: "Chọn endpoint không bảo đảm lời gọi phản hồi đúng hạn"
+            explanation: "Đúng vì LoadBalancer chỉ phân phối request tới một instance được chọn, còn việc xử lý chậm, nghẽn mạng hay lỗi tạm thời vẫn đòi hỏi timeout và retry hợp lý."
+          - id: C
+            answer: "Một ServiceInstance luôn có trạng thái healthy chính xác"
+            explanation: "Sai vì trạng thái trong registry có thể trễ so với thực tế khi instance vừa gặp sự cố hoặc quá tải."
+          - id: D
+            answer: "DiscoveryClient tự sinh retry policy cho mọi HTTP client"
+            explanation: "Sai vì DiscoveryClient chỉ cung cấp danh sách instance, không tạo chính sách retry cho các HTTP client."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi retry một lệnh ghi qua service client, yếu tố nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng request ID mới ở mỗi retry để tránh ghi trùng"
+            explanation: "Sai vì đổi request ID ở mỗi lần retry khiến server tưởng là các giao dịch khác nhau và thực thi lặp lại."
+          - id: B
+            answer: "Bỏ timeouts vì retry có thể đợi vô hạn để an toàn"
+            explanation: "Sai vì retry không có timeout sẽ làm tăng độ trễ dây chuyền và gây bão request khi hệ thống đang yếu."
+          - id: C
+            answer: "Giữ breaker luôn CLOSED khi có một retry thành công"
+            explanation: "Sai vì giữ breaker luôn CLOSED bất chấp tỉ lệ lỗi làm mất tác dụng ngắt mạch bảo vệ backend."
+          - id: D
+            answer: "Giới hạn retry và giữ idempotency cho tác vụ ghi"
+            explanation: "Đúng vì tác vụ ghi cần giới hạn số lần retry kèm backoff và đảm bảo tính lũy đẳng (như dùng idempotency key) để tránh tạo dữ liệu trùng lặp."
+        correctAnswerId: D
+
+  - groupID: 6
+    groupName: "Kiểm thử và Vận hành Spring Cloud"
+    questions:
+      - index: 0
+        question: "Khi kiểm thử logic chọn instance mà không chạy registry thật, nên chọn cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc truy cập registry production cho unit test"
+            explanation: "Sai vì unit test kết nối tới hạ tầng production vừa không ổn định vừa có nguy cơ ảnh hưởng môi trường thật."
+          - id: B
+            answer: "Chỉ mock Config Server và bỏ danh sách instance"
+            explanation: "Sai vì không có danh sách ServiceInstance thì không thể kiểm tra được logic chọn instance của client hay load balancer."
+          - id: C
+            answer: "Mock DiscoveryClient hoặc supplier trong kiểm thử"
+            explanation: "Đúng vì mock DiscoveryClient hoặc ServiceInstanceListSupplier (hoặc dùng cấu hình tĩnh) cho phép kiểm thử cô lập, nhanh và lặp lại ổn định."
+          - id: D
+            answer: "Chỉ kiểm tra annotation @LoadBalanced không gọi thử"
+            explanation: "Sai vì chỉ kiểm tra sự hiện diện của annotation không xác minh được hành vi chọn instance thực tế khi chạy."
+        correctAnswerId: C
+      - index: 1
+        question: "Để kiểm thử @RefreshScope nhận cấu hình mới, assertion nào có ý nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi property, refresh rồi đọc bean đã tạo mới"
+            explanation: "Đúng vì quy trình này kiểm chứng trọn vẹn việc Environment cập nhật, RefreshScope hủy target cũ và proxy tạo target mới mang giá trị mới."
+          - id: B
+            answer: "Xác minh file YAML có đúng tên profile cần dùng trước khi chạy"
+            explanation: "Sai vì kiểm tra tên file YAML không chứng minh được cơ chế @RefreshScope hoạt động lúc runtime."
+          - id: C
+            answer: "Khởi tạo thêm bean RestTemplate mà không gọi endpoint cấu hình"
+            explanation: "Sai vì tạo thêm bean RestTemplate không kiểm thử được vòng đời làm mới thuộc tính của @RefreshScope."
+          - id: D
+            answer: "Đo số lượng ServiceInstance đang có trong service registry"
+            explanation: "Sai vì số lượng instance trong registry không liên quan đến việc @RefreshScope bean có nhận cấu hình mới hay không."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi health indicator của discovery báo UP, nên diễn giải thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi service đã đăng ký chắc chắn trả HTTP 200"
+            explanation: "Sai vì discovery UP không kiểm tra từng endpoint nghiệp vụ của các service khác xem chúng có trả HTTP 200 hay không."
+          - id: B
+            answer: "Mọi request sẽ không cần timeout hoặc fallback"
+            explanation: "Sai vì lời gọi tới từng service vẫn có thể timeout hoặc lỗi dù hệ thống discovery đang hoạt động."
+          - id: C
+            answer: "UP chỉ phản ánh discovery, không đảm bảo backend khỏe"
+            explanation: "Đúng vì discovery health indicator chủ yếu xác nhận client kết nối và truy vấn được dịch vụ discovery, không bảo đảm mọi backend instance đều khỏe mạnh."
+          - id: D
+            answer: "Service registry sẽ tự sửa toàn bộ instance lỗi"
+            explanation: "Sai vì service registry chỉ theo dõi đăng ký và heartbeat, không tự động khắc phục lỗi bên trong các instance."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong metric của load balancer, lựa chọn tag nào giúp tránh cardinality cao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "URL kèm orderId để mỗi lần gọi có nhãn duy nhất"
+            explanation: "Sai vì orderId biến thiên gần như vô hạn theo từng đơn hàng, làm bùng nổ số lượng chuỗi thời gian metric."
+          - id: B
+            answer: "Dùng service ID ổn định, tránh request ID hoặc token"
+            explanation: "Đúng vì service ID là tập giá trị hữu hạn và ổn định, còn request ID hay token tạo ra cardinality quá lớn gây tốn bộ nhớ hệ thống giám sát."
+          - id: C
+            answer: "Email tài khoản để phân tích lưu lượng từng khách"
+            explanation: "Sai vì email người dùng vừa có cardinality rất cao vừa dễ làm lộ thông tin định danh cá nhân (PII) trong metric."
+          - id: D
+            answer: "API key thật để xác định nguồn metric theo người dùng"
+            explanation: "Sai vì đưa API key thật vào tag metric vừa gây rò rỉ bí mật bảo mật vừa tạo quá nhiều nhãn riêng lẻ."
+        correctAnswerId: B
+      - index: 4
+        question: "ServiceInstance metadata có thể hỗ trợ trường hợp nào khi chọn backend?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cung cấp thuộc tính như zone hoặc version cho bộ chọn instance"
+            explanation: "Đúng vì metadata là cặp key-value đi kèm ServiceInstance để bộ lọc hoặc LoadBalancer ưu tiên cùng zone, canary version hay các quy tắc định tuyến."
+          - id: B
+            answer: "Tự đồng bộ mọi refresh property sang các instance"
+            explanation: "Sai vì metadata của ServiceInstance dùng cho discovery và chọn backend, không phải kênh đồng bộ cấu hình refresh."
+          - id: C
+            answer: "Thay thế SSL certificate của client khi bị thu hồi"
+            explanation: "Sai vì metadata chỉ là thông tin mô tả bổ sung, không có chức năng cấp phát hay thay thế chứng chỉ TLS hay SSL."
+          - id: D
+            answer: "Xóa yêu cầu phân quyền khi routing theo service ID"
+            explanation: "Sai vì metadata hỗ trợ phân loại và chọn instance chứ không miễn trừ các kiểm tra xác thực hay phân quyền."
+        correctAnswerId: A

@@ -1,0 +1,1545 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Các phép đo độ bao phủ và giới hạn của coverage"
+    cases:
+      - index: 0
+        situation: "Một service xét duyệt khoản vay đạt 98% line coverage theo JaCoCo nhưng vẫn cho vay khi khách hàng nằm trong danh sách chặn vì tổ hợp hai điều kiện chưa được kiểm thử. Nhóm cần đánh giá số liệu line và branch coverage cùng tập đầu vào cần có để chứng minh quy tắc nghiệp vụ."
+        resolve: "Không dựa vào line coverage đơn lẻ; kiểm tra cột branch coverage (C1) và báo cáo kim cương màu vàng trong JaCoCo HTML để phát hiện các nhánh điều kiện kép còn thiếu. Thiết kế bảng quyết định (decision table) hoặc parameterized test JUnit bao phủ từng tổ hợp điều kiện đúng/sai (đặc biệt trường hợp khách hàng thuộc danh sách chặn dù các điều kiện tín dụng khác đều đạt), kết hợp đặt ngưỡng branch coverage bắt buộc cho tầng nghiệp vụ."
+        knowledge: "Line coverage chỉ xác nhận mỗi dòng mã có được chạy ít nhất một lần, không phản ánh đủ mọi nhánh rẽ logic khi câu lệnh if chứa nhiều toán tử luận lý (&&, ||). Một dòng code xanh vẫn có thể bỏ sót 50% hoặc 75% tổ hợp điều kiện trong biểu thức ghép."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Giả sử phương thức xét duyệt chứa một câu lệnh gộp: `if (creditScore >= 700 && !blacklisted)` hoặc `return !blacklisted && creditScore >= 700;`.
+          - Nếu bộ test chỉ truyền hai ca `(creditScore = 750, blacklisted = false)` và `(creditScore = 600, blacklisted = false)`, dòng `if` hoặc `return` đã được thực thi nên **Line Coverage đạt 100%**, kéo tổng tỷ lệ lớp lên 98%.
+          - Tuy nhiên tổ hợp nguy hiểm `(creditScore = 750, blacklisted = true)` chưa bao giờ được kiểm tra (nếu lập trình viên viết nhầm `||` hoặc thiếu `!`, lỗi cho vay người bị chặn vẫn lọt). Trên báo cáo JaCoCo HTML, dòng điều kiện này có **kim cương màu vàng** (ví dụ `1 of 4 branches missed`) dù line coverage vẫn xanh.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java + JUnit 5 + JaCoCo Maven Gate):**
+          ```java
+          package com.example.loan;
+
+          public class LoanApprovalService {
+              public boolean approve(int creditScore, boolean blacklisted) {
+                  if (creditScore >= 700 && !blacklisted) {
+                      return true;
+                  }
+                  return false;
+              }
+          }
+          ```
+          ```java
+          package com.example.loan;
+
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class LoanApprovalServiceTest {
+              private final LoanApprovalService service = new LoanApprovalService();
+
+              @ParameterizedTest(name = "score={0}, blacklisted={1} => approved={2}")
+              @CsvSource({
+                  "750, false, true",   // Đủ điểm và không bị chặn -> duyệt
+                  "699, false, false",  // Thiếu điểm tại giá trị biên -> từ chối
+                  "750, true,  false",  // Đủ điểm nhưng thuộc danh sách chặn -> bắt buộc từ chối
+                  "600, true,  false"   // Thiếu điểm và thuộc danh sách chặn -> từ chối
+              })
+              void shouldEvaluateDecisionTableForLoanApproval(int score, boolean blacklisted, boolean expected) {
+                  assertEquals(expected, service.approve(score, blacklisted));
+              }
+          }
+          ```
+          ```xml
+          <!-- Trích pom.xml: ép ngưỡng BRANCH tối thiểu 90% cho tầng nghiệp vụ -->
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.12</version>
+            <executions>
+              <execution>
+                <id>check-business-branch</id>
+                <phase>verify</phase>
+                <goals><goal>check</goal></goals>
+                <configuration>
+                  <rules>
+                    <rule>
+                      <element>PACKAGE</element>
+                      <includes>
+                        <include>com.example.loan</include>
+                      </includes>
+                      <limits>
+                        <limit>
+                          <counter>BRANCH</counter>
+                          <value>COVEREDRATIO</value>
+                          <minimum>0.90</minimum>
+                        </limit>
+                      </limits>
+                    </rule>
+                  </rules>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn clean verify` và mở `target/site/jacoco/com.example.loan/LoanApprovalService.java.html`: quan sát cột **Cov.** (Branch) đạt **100%** và biểu tượng kim cương tại dòng `if` chuyển từ **vàng** sang **xanh lá**.
+          - **Thực hành mở rộng:** Tạm comment dòng `"750, true, false"` trong `@CsvSource`, chạy lại `mvn verify` để kiểm chứng `jacoco:check` fail build vì Branch Coverage tụt xuống 75% (dưới ngưỡng 0.90), sau đó thử mở rộng thành 3 điều kiện (thêm `hasValidIncome`) để thiết kế bảng quyết định MC/DC tương ứng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm Java thấy JaCoCo báo 100% method coverage cho lớp tính phí giao hàng do mỗi phương thức đều được gọi ít nhất một lần; lỗi ở nhánh miễn phí cho vùng xa vẫn lọt qua. Người học cần xác định ý nghĩa thực tế của method coverage và giới hạn khi dùng nó thay cho kiểm tra hành vi."
+        resolve: "Hạ vai trò của method coverage xuống chỉ số kiểm tra sơ bộ xem có phương thức chết hoặc chưa bao giờ được gọi hay không, tuyệt đối không dùng làm tiêu chí chất lượng phát hành. Chuyển trọng tâm đánh giá sang branch coverage và phân vùng tương đương/giá trị biên (ví dụ đầu vào vùng xa, ngưỡng cước miễn phí) kèm assertion đối chiếu trực tiếp mức phí đầu ra."
+        knowledge: "Method coverage ở mức độ hạt (granularity) thô nhất trong các chỉ số JaCoCo: chỉ cần một lời gọi duy nhất vào thân hàm là cả phương thức được tính 100% bất kể bên trong có bao nhiêu nhánh if/else chưa chạy hay kết quả trả về có đúng hay không."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - JaCoCo tính `Method Coverage` theo quy tắc nhị phân thô: nếu một phương thức có ít nhất 1 instruction được thực thi thì phương thức đó được tính là **covered (1/1 = 100%)**.
+          - Trong lớp `ShippingFeeCalculator`, nếu test chỉ gọi `calculateFee(Zone.URBAN, 100_000)` một lần duy nhất, phương thức đạt ngay **100% method coverage**. Nhánh `if (zone == Zone.REMOTE)` (nơi lập trình viên viết nhầm `return 0;` thay vì phụ phí vùng xa `35_000`) chưa bao giờ chạy nhưng chỉ số method vẫn báo xanh toàn phần.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before/After + JUnit 5 + Gradle Gate):**
+          ```java
+          package com.example.shipping;
+
+          public class ShippingFeeCalculator {
+              public enum Zone { URBAN, REMOTE }
+
+              // BEFORE (lỗi): vùng xa vượt 500_000 bị miễn phí hoàn toàn thay vì vẫn thu phụ phí vùng xa
+              // AFTER (đúng): vùng xa luôn cộng phụ phí 35_000 bất kể ngưỡng miễn phí nội thành
+              public int calculateFee(Zone zone, int orderAmount) {
+                  int baseFee = (orderAmount >= 500_000) ? 0 : 25_000;
+                  if (zone == Zone.REMOTE) {
+                      return baseFee + 35_000;
+                  }
+                  return baseFee;
+              }
+          }
+          ```
+          ```java
+          package com.example.shipping;
+
+          import com.example.shipping.ShippingFeeCalculator.Zone;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class ShippingFeeCalculatorTest {
+              private final ShippingFeeCalculator calculator = new ShippingFeeCalculator();
+
+              @ParameterizedTest(name = "zone={0}, amount={1} => fee={2}")
+              @CsvSource({
+                  "URBAN,  499999, 25000",  // Nội thành ngay dưới ngưỡng miễn phí
+                  "URBAN,  500000, 0",      // Nội thành đúng ngưỡng miễn phí
+                  "REMOTE, 499999, 60000",  // Vùng xa dưới ngưỡng: 25_000 + 35_000
+                  "REMOTE, 500000, 35000"   // Vùng xa vượt ngưỡng: vẫn giữ phụ phí 35_000
+              })
+              void shouldCalculateFeeAcrossZonesAndThresholds(Zone zone, int amount, int expectedFee) {
+                  assertEquals(expectedFee, calculator.calculateFee(zone, amount));
+              }
+          }
+          ```
+          ```groovy
+          // build.gradle: thay rule METHOD vô nghĩa bằng rule BRANCH bắt buộc
+          jacocoTestCoverageVerification {
+              violationRules {
+                  rule {
+                      element = 'CLASS'
+                      includes = ['com.example.shipping.*']
+                      limit {
+                          counter = 'BRANCH'
+                          value = 'COVEREDRATIO'
+                          minimum = 0.90
+                      }
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `./gradlew test jacocoTestReport jacocoTestCoverageVerification`, mở `build/reports/jacoco/test/html/index.html` và so sánh cột **Methods** (100%) với cột **Branches** (25% nếu chỉ chạy 1 ca `URBAN`, tăng lên 100% khi đủ 4 ca).
+          - **Thực hành mở rộng:** Bổ sung kiểm tra đầu vào âm (`orderAmount < 0`) ném `IllegalArgumentException` và kiểm thử ngoại lệ bằng `assertThrows`, sau đó xác nhận branch coverage vẫn đạt 100%.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API cập nhật đơn hàng có nhiều lệnh điều kiện ngắn trên cùng một dòng Java; báo cáo line coverage gần như toàn màu xanh nhưng instruction coverage thấp hơn đáng kể. Đội QA cần phân tích cách JaCoCo đếm phần thực thi trong bytecode và vì sao các chỉ số có thể khác nhau."
+        resolve: "Đọc song song báo cáo instruction và branch coverage của JaCoCo thay vì nhìn màu xanh của line coverage, đồng thời tách các toán tử bậc ba lồng nhau hoặc biểu thức điều kiện phức tạp thành các dòng rõ ràng nếu cần truy vết trực quan. Khi đặt rule kiểm tra trong JaCoCo, ưu tiên ngưỡng trên COUNTER=INSTRUCTION và COUNTER=BRANCH."
+        knowledge: "JaCoCo thu thập dữ liệu bằng cách chèn probe trực tiếp vào bytecode JVM (tính theo chỉ thị bytecode - instruction), rồi mới ánh xạ ngược lên số dòng nguồn qua LineNumberTable. Một dòng mã chứa nhiều nhánh (như toán tử ?: hay short-circuit &&/||) chỉ cần thực thi phần đầu đã được tô xanh hoặc vàng ở mức dòng trong khi nhiều bytecode instruction phía sau vẫn chưa chạy."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi viết nhiều toán tử bậc ba hoặc biểu thức ngắn trên cùng 1 dòng nguồn, ví dụ:
+            `int fee = isExpress ? (weight > 10 ? 90_000 : 50_000) : (isVip ? 0 : 25_000);`
+            trình biên dịch `javac` sinh ra hơn **20 bytecode instruction** và **6 nhánh nhảy** đều ánh xạ về **cùng 1 số dòng** trong `LineNumberTable`.
+          - Nếu test chỉ chạy `isExpress = true, weight = 15`, dòng đó được tính là đã chạy (Line Coverage = 1/1 dòng = **100%** nếu nhìn tổng quan), nhưng hơn 70% bytecode instruction thuộc 3 nhánh còn lại chưa hề thực thi, khiến **Instruction Coverage** tụt sâu.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before/After + Test + JaCoCo Rule):**
+          ```java
+          package com.example.order;
+
+          public class OrderFeePolicy {
+              // AFTER: tách nhánh rõ ràng để ánh xạ LineNumberTable chính xác theo từng nhánh,
+              // đồng thời dễ đọc trạng thái đỏ/xanh trực quan trong báo cáo JaCoCo HTML
+              public int resolveShippingFee(boolean express, int weightKg, boolean vip) {
+                  if (express) {
+                      if (weightKg > 10) {
+                          return 90_000;
+                      }
+                      return 50_000;
+                  }
+                  if (vip) {
+                      return 0;
+                  }
+                  return 25_000;
+              }
+          }
+          ```
+          ```java
+          package com.example.order;
+
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class OrderFeePolicyTest {
+              private final OrderFeePolicy policy = new OrderFeePolicy();
+
+              @ParameterizedTest
+              @CsvSource({
+                  "true,  11, false, 90000",
+                  "true,  10, false, 50000",
+                  "false,  5, true,  0",
+                  "false,  5, false, 25000"
+              })
+              void shouldCoverAllBytecodeInstructionsAndBranches(boolean express, int weight, boolean vip, int expected) {
+                  assertEquals(expected, policy.resolveShippingFee(express, weight, vip));
+              }
+          }
+          ```
+          ```xml
+          <!-- Trích pom.xml: khóa chất lượng bằng đồng thời INSTRUCTION và BRANCH -->
+          <limits>
+            <limit>
+              <counter>INSTRUCTION</counter>
+              <value>COVEREDRATIO</value>
+              <minimum>0.95</minimum>
+            </limit>
+            <limit>
+              <counter>BRANCH</counter>
+              <value>COVEREDRATIO</value>
+              <minimum>0.90</minimum>
+            </limit>
+          </limits>
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Biên dịch và soi bytecode bằng `javac OrderFeePolicy.java && javap -c -l OrderFeePolicy` để thấy bảng `LineNumberTable` ánh xạ từng `offset` bytecode sang số dòng; chạy `mvn test jacoco:report` và đối chiếu cột **Missed Instructions** và **Missed Branches**.
+          - **Thực hành mở rộng:** Tạm gộp lại thành một biểu thức bậc ba lồng nhau trên 1 dòng và chỉ chạy duy nhất 1 test case `("true, 11, false")` để tự quan sát hiện tượng Line = 100% nhưng Instruction < 40%.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một module xác thực dùng biểu thức kết hợp điều kiện người dùng đã đăng nhập, còn hiệu lực và đủ quyền; test đều đi qua câu lệnh if nhưng thiếu trường hợp một điều kiện con sai. Nhóm cần đánh giá cách đọc branch coverage và mức đầy đủ của các đường quyết định trước khi chấp nhận chất lượng test."
+        resolve: "Mở chi tiết báo cáo HTML tại dòng if để xem số nhánh thực thi (ví dụ 4 of 6 branches missed tương ứng màu vàng), rồi bổ sung các ca kiểm thử JUnit cô lập từng điều kiện con sai (chưa đăng nhập, tài khoản hết hiệu lực, thiếu quyền) theo tiêu chí MC/DC hoặc condition/decision coverage. Khẳng định cả kết quả boolean lẫn mã lỗi từ chối tương ứng."
+        knowledge: "Với biểu thức gồm N điều kiện nối bằng && hoặc ||, trình biên dịch Java sinh ra 2*N nhánh rẽ nhị phân trong bytecode theo cơ chế đánh giá đoản mạch (short-circuit evaluation). Branch coverage của JaCoCo đếm số nhánh bytecode này; thiếu bất kỳ ca sai độc lập nào đều để lại nhánh chưa phủ."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Biểu thức `if (loggedIn && active && hasRole)` gồm **3 điều kiện** nối bằng `&&`, nên trong bytecode sinh ra **6 nhánh rẽ (2 * 3)**.
+          - Nếu test chỉ chạy hai ca `(true, true, true)` và `(false, true, true)`, ca đầu kích hoạt 3 nhánh `true` và ca hai kích hoạt nhánh `loggedIn == false` rồi đoản mạch bỏ qua 2 điều kiện sau. JaCoCo HTML hiện kim cương vàng **`2 of 6 branches missed`** vì chưa từng kiểm tra riêng trường hợp `active == false` hoặc `hasRole == false`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java + JUnit 5 MC/DC Test Suite):**
+          ```java
+          package com.example.auth;
+
+          public class AccessDecisionService {
+              public enum Status { GRANTED, UNAUTHENTICATED, ACCOUNT_INACTIVE, FORBIDDEN }
+
+              public boolean isAllowed(boolean loggedIn, boolean active, boolean hasRole) {
+                  return loggedIn && active && hasRole;
+              }
+
+              public Status evaluateStatus(boolean loggedIn, boolean active, boolean hasRole) {
+                  if (!loggedIn) return Status.UNAUTHENTICATED;
+                  if (!active) return Status.ACCOUNT_INACTIVE;
+                  if (!hasRole) return Status.FORBIDDEN;
+                  return Status.GRANTED;
+              }
+          }
+          ```
+          ```java
+          package com.example.auth;
+
+          import com.example.auth.AccessDecisionService.Status;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class AccessDecisionServiceTest {
+              private final AccessDecisionService service = new AccessDecisionService();
+
+              // Bộ 4 ca tối thiểu (N + 1 = 4) theo MC/DC phủ trọn 6/6 nhánh bytecode của biểu thức 3 điều kiện
+              @ParameterizedTest(name = "loggedIn={0}, active={1}, hasRole={2} => allowed={3}, status={4}")
+              @CsvSource({
+                  "true,  true,  true,  true,  GRANTED",
+                  "false, true,  true,  false, UNAUTHENTICATED",
+                  "true,  false, true,  false, ACCOUNT_INACTIVE",
+                  "true,  true,  false, false, FORBIDDEN"
+              })
+              void shouldCoverEveryIndependentFalseCondition(
+                      boolean loggedIn, boolean active, boolean hasRole,
+                      boolean expectedAllowed, Status expectedStatus) {
+                  assertEquals(expectedAllowed, service.isAllowed(loggedIn, active, hasRole));
+                  assertEquals(expectedStatus, service.evaluateStatus(loggedIn, active, hasRole));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn test jacoco:report` và di chuột vào biểu tượng kim cương bên trái dòng `return loggedIn && active && hasRole;` trong JaCoCo HTML để xác nhận tooltip hiển thị **`All 6 branches covered`**.
+          - **Thực hành mở rộng:** Thêm điều kiện thứ 4 `mfaVerified` vào biểu thức và tự kiểm chứng xem JaCoCo báo thiếu đúng `2` nhánh mới (tổng 8 nhánh) cho tới khi bổ sung ca `(true, true, true, false)`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hệ thống tính thuế có switch xử lý năm loại chứng từ, nhưng bộ test chỉ chạy hai loại phổ biến; JaCoCo hiển thị các nhánh chưa thực thi và quản lý muốn xóa tất cả nhánh ít gặp để tăng tỷ lệ. Người học cần đánh giá tính hợp lệ của từng nhánh và rủi ro bỏ sót các trường hợp nghiệp vụ hiếm."
+        resolve: "Phản đối việc xóa mã nghiệp vụ chỉ để làm đẹp tỷ lệ coverage; đối chiếu năm nhánh chứng từ với đặc tả nghiệp vụ và quy định thuế hiện hành. Giữ lại các nhánh còn hiệu lực và bổ sung test JUnit parameterized cho ba loại chứng từ còn lại cùng nhánh default; chỉ loại bỏ (kèm quy trình ngừng hỗ trợ chính thức) nếu có xác nhận nghiệp vụ rằng loại chứng từ đó đã ngừng lưu hành hoàn toàn."
+        knowledge: "Coverage là công cụ chẩn đoán vùng mã chưa kiểm thử, không phải mục tiêu tối ưu hóa bằng cách cắt bỏ logic nghiệp vụ. Xóa các nhánh biên ít gặp để tăng phần trăm sẽ đánh mất khả năng xử lý các trường hợp hợp pháp hoặc gây lỗi nghiêm trọng trong hệ thống tài chính/thuế."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trong hệ thống tính thuế, 3 nhánh chứng từ ít gặp (như tờ khai nhập khẩu `IMPORT_DECL`, hóa đơn điều chỉnh giảm `CREDIT_NOTE`, chứng từ miễn thuế `EXEMPT_CERT`) vẫn là quy tắc pháp lý bắt buộc dù tần suất phát sinh thấp.
+          - Nếu xóa 3 nhánh này để branch coverage vọt từ 40% lên 100%, hệ thống sẽ rơi vào `default` (ném lỗi khi xuất hóa đơn hoặc tính sai tiền thuế thành 0), biến chỉ số coverage thành **một cái bẫy Goodhart's Law**: chỉ số đẹp nhưng phần mềm hỏng ở sản xuất.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java + JUnit 5 Parameterized phủ đủ 5 nhánh + default):**
+          ```java
+          package com.example.tax;
+
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class TaxCalculator {
+              public enum DocType { STANDARD_VAT, REDUCED_VAT, EXPORT_INVOICE, IMPORT_DECL, CREDIT_NOTE, LEGACY_PAPER }
+
+              public BigDecimal calculateTax(DocType type, BigDecimal netAmount) {
+                  if (type == null || netAmount == null) {
+                      throw new IllegalArgumentException("Document type and netAmount are required");
+                  }
+                  return switch (type) {
+                      case STANDARD_VAT -> netAmount.multiply(new BigDecimal("0.10")).setScale(0, RoundingMode.HALF_UP);
+                      case REDUCED_VAT -> netAmount.multiply(new BigDecimal("0.08")).setScale(0, RoundingMode.HALF_UP);
+                      case EXPORT_INVOICE -> BigDecimal.ZERO;
+                      case IMPORT_DECL -> netAmount.multiply(new BigDecimal("0.12")).setScale(0, RoundingMode.HALF_UP);
+                      case CREDIT_NOTE -> netAmount.negate().multiply(new BigDecimal("0.10")).setScale(0, RoundingMode.HALF_UP);
+                      default -> throw new UnsupportedOperationException("Unsupported tax doc: " + type);
+                  };
+              }
+          }
+          ```
+          ```java
+          package com.example.tax;
+
+          import com.example.tax.TaxCalculator.DocType;
+          import java.math.BigDecimal;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+          import static org.junit.jupiter.api.Assertions.assertThrows;
+
+          class TaxCalculatorTest {
+              private final TaxCalculator calculator = new TaxCalculator();
+
+              @ParameterizedTest(name = "type={0}, net={1} => tax={2}")
+              @CsvSource({
+                  "STANDARD_VAT,   1000000, 100000",
+                  "REDUCED_VAT,    1000000, 80000",
+                  "EXPORT_INVOICE, 1000000, 0",
+                  "IMPORT_DECL,    1000000, 120000",
+                  "CREDIT_NOTE,    1000000, -100000"
+              })
+              void shouldComputeTaxForAllActiveDocumentTypes(DocType type, BigDecimal net, BigDecimal expectedTax) {
+                  assertEquals(0, expectedTax.compareTo(calculator.calculateTax(type, net)));
+              }
+
+              @Test
+              void shouldRejectUnsupportedOrNullInputs() {
+                  assertThrows(UnsupportedOperationException.class,
+                      () -> calculator.calculateTax(DocType.LEGACY_PAPER, BigDecimal.TEN));
+                  assertThrows(IllegalArgumentException.class,
+                      () -> calculator.calculateTax(null, BigDecimal.TEN));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn test jacoco:report`, kiểm tra dòng `switch (type)` đạt đủ toàn bộ nhánh `lookupswitch`/`tableswitch` mà không xóa bất kỳ nhánh nghiệp vụ hợp lệ nào.
+          - **Thực hành mở rộng:** Nếu nghiệp vụ xác nhận chính thức ngừng hỗ trợ `LEGACY_PAPER` và gỡ khỏi enum + thêm quy tắc kiểm tra tương thích ngược dữ liệu cũ trước khi xóa nhánh.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dự án Spring Boot dùng test JUnit chỉ gọi controller với repository mock nên báo coverage cao cho tầng API; khi triển khai, lỗi mapping JPA khiến dữ liệu mất nhưng quality dashboard vẫn xanh. Nhóm cần phân biệt mức bao phủ mã của unit test và bằng chứng kiểm thử tích hợp cần thiết."
+        resolve: "Tách biệt báo cáo và vai trò của unit test với integration test: giữ mock unit test cho logic thuần túy, đồng thời bổ sung bài kiểm thử tích hợp thật (như @DataJpaTest hoặc @SpringBootTest dùng Testcontainers) đi qua tầng repository, ánh xạ JPA và schema database thực tế. Gộp dữ liệu thực thi của cả hai giai đoạn khi đánh giá mức độ tin cậy trước phát hành."
+        knowledge: "Coverage chỉ đo xem dòng mã trong các lớp mục tiêu có được gọi trong quá trình test hay không, không đo tính chân thực của các phụ thuộc bị mock hay tương tác với cấu hình/database ngoài JVM. Mock tầng persistence khiến câu lệnh SQL, annotation JPA và constraint database nằm hoàn toàn ngoài vùng quan sát của coverage."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trong `@WebMvcTest` khi `@MockitoBean OrderRepository` trả về một đối tượng `OrderEntity` dựng sẵn trong bộ nhớ, toàn bộ tầng HTTP mapping và Controller đạt 95% coverage.
+          - Tuy nhiên các lỗi chết người ở tầng persistence như thiếu setter/getter cho Hibernate, dùng `@Transient` nhầm, thiếu `@Enumerated(EnumType.STRING)` hoặc tên cột trong `@Column(name = "...")` lệch với DB không bao giờ chạy tới vì Mockito đã chặn lời gọi xuống Hibernate/JDBC.
+
+          **2. Hiện vật thực hành hoàn chỉnh (JPA Entity + `@DataJpaTest` thật + Maven Failsafe/JaCoCo gộp):**
+          ```java
+          package com.example.order;
+
+          import jakarta.persistence.*;
+
+          @Entity
+          @Table(name = "orders")
+          public class OrderEntity {
+              @Id
+              private String id;
+
+              @Enumerated(EnumType.STRING)
+              @Column(name = "order_status", nullable = false, length = 32)
+              private OrderStatus status;
+
+              @Column(name = "customer_note", length = 255)
+              private String customerNote;
+
+              protected OrderEntity() {}
+
+              public OrderEntity(String id, OrderStatus status, String customerNote) {
+                  this.id = id;
+                  this.status = status;
+                  this.customerNote = customerNote;
+              }
+              public String getId() { return id; }
+              public OrderStatus getStatus() { return status; }
+              public String getCustomerNote() { return customerNote; }
+              public enum OrderStatus { NEW, PAID, CANCELLED }
+          }
+          ```
+          ```java
+          package com.example.order;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+          import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          @DataJpaTest
+          class OrderRepositoryIT {
+              @Autowired private TestEntityManager em;
+              @Autowired private OrderRepository repository;
+
+              @Test
+              void shouldPersistAndReloadAllJpaMappedFields() {
+                  OrderEntity saved = new OrderEntity("ORD-1", OrderEntity.OrderStatus.PAID, "Giao gio hanh chinh");
+                  repository.save(saved);
+                  em.flush();
+                  em.clear(); // Xóa persistence context L1 để ép Hibernate SELECT lại từ DB thật
+
+                  OrderEntity reloaded = repository.findById("ORD-1").orElseThrow();
+                  assertEquals(OrderEntity.OrderStatus.PAID, reloaded.getStatus());
+                  assertEquals("Giao gio hanh chinh", reloaded.getCustomerNote());
+              }
+          }
+          ```
+          ```xml
+          <!-- Trích pom.xml: Failsafe chạy *IT và JaCoCo gộp report cả Unit + Integration -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-failsafe-plugin</artifactId>
+            <configuration><argLine>@{argLine}</argLine></configuration>
+            <executions>
+              <execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution>
+            </executions>
+          </plugin>
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn verify` để chạy cả Surefire (`*Test`) và Failsafe (`*IT`), dùng `jacoco:merge` (hoặc cấu hình chung 1 `destFile`) trước `jacoco:report` để xác nhận `OrderEntity` và `OrderRepository` có execution data thực.
+          - **Thực hành mở rộng:** Thử đổi nhầm `customerNote` thành `@Transient` rồi chạy lại `OrderRepositoryIT` để thấy `em.flush()` + `em.clear()` bắt ngay lỗi mất dữ liệu sau khi đọc lại từ database.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một bộ test Java đi qua phương thức chuyển tiền nhưng không có assertion về số dư; khi đổi dấu một phép cộng, báo cáo JaCoCo gần như không thay đổi dù kết quả sai. Đội phát triển cần phân tích vì sao coverage không thể thay thế chất lượng của kỳ vọng kiểm thử."
+        resolve: "Rà soát lại các test case để bảo đảm mỗi test đều có assertion mạnh xác minh trạng thái đầu ra và bất biến nghiệp vụ (số dư nguồn giảm, số dư đích tăng, tổng hai tài khoản bảo toàn), không chấp nhận smoke test không có kiểm chứng kết quả. Kết hợp kiểm thử đột biến (Mutation Testing bằng PITest) trên các module nghiệp vụ lõi để đo tỷ lệ đột biến bị tiêu diệt (mutation score) bên cạnh JaCoCo."
+        knowledge: "Code coverage đo lường việc thực thi (execution) chứ không đo lường tính đúng đắn (verification). Một bộ test thiếu assertion vẫn có thể đạt 100% line/branch coverage nhưng hoàn toàn vô dụng trước lỗi logic (checked coverage = 0); chỉ assertion chất lượng và mutation testing mới chứng minh được năng lực bắt lỗi của bộ test."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Nếu test chỉ gọi `service.transfer(from, to, 200)` mà không kiểm tra `from.getBalance()` hay `to.getBalance()`, cả hai nhánh của phương thức vẫn chạy đủ từ đầu đến cuối (**Line = 100%, Branch = 100%**).
+          - Khi lập trình viên viết sai thành `to.balance = to.balance - amount` (cộng nhầm thành trừ), báo cáo JaCoCo vẫn xanh nguyên vẹn vì mọi instruction vẫn được thực thi; lỗi mất tiền chỉ bị lộ khi test có **assertion mạnh** hoặc khi chạy **Mutation Testing**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java + Assertion Bất biến + PITest Mutation Config):**
+          ```java
+          package com.example.wallet;
+
+          public class AccountTransferService {
+              public static class Account {
+                  private long balance;
+                  public Account(long balance) { this.balance = balance; }
+                  public long getBalance() { return balance; }
+                  public void setBalance(long balance) { this.balance = balance; }
+              }
+
+              public void transfer(Account from, Account to, long amount) {
+                  if (amount <= 0 || from.getBalance() < amount) {
+                      throw new IllegalArgumentException("Invalid transfer amount or insufficient balance");
+                  }
+                  from.setBalance(from.getBalance() - amount);
+                  to.setBalance(to.getBalance() + amount);
+              }
+          }
+          ```
+          ```java
+          package com.example.wallet;
+
+          import com.example.wallet.AccountTransferService.Account;
+          import org.junit.jupiter.api.Test;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class AccountTransferServiceTest {
+              private final AccountTransferService service = new AccountTransferService();
+
+              @Test
+              void shouldUpdateBothBalancesAndPreserveTotalInvariant() {
+                  Account from = new Account(1_000);
+                  Account to = new Account(500);
+                  long totalBefore = from.getBalance() + to.getBalance();
+
+                  service.transfer(from, to, 300);
+
+                  // Assertion mạnh: kiểm tra cả số dư từng tài khoản lẫn bất biến tổng tiền
+                  assertEquals(700, from.getBalance());
+                  assertEquals(800, to.getBalance());
+                  assertEquals(totalBefore, from.getBalance() + to.getBalance());
+              }
+
+              @Test
+              void shouldRejectOverdraftWithoutMutatingBalances() {
+                  Account from = new Account(100);
+                  Account to = new Account(500);
+
+                  assertThrows(IllegalArgumentException.class, () -> service.transfer(from, to, 150));
+                  assertEquals(100, from.getBalance());
+                  assertEquals(500, to.getBalance());
+              }
+          }
+          ```
+          ```xml
+          <!-- Trích pom.xml: bổ sung PITest đo Mutation Score thay vì tin vào JaCoCo đơn lẻ -->
+          <plugin>
+            <groupId>org.pitest</groupId>
+            <artifactId>pitest-maven</artifactId>
+            <version>1.16.1</version>
+            <dependencies>
+              <dependency>
+                <groupId>org.pitest</groupId>
+                <artifactId>pitest-junit5-plugin</artifactId>
+                <version>1.2.1</version>
+              </dependency>
+            </dependencies>
+            <configuration>
+              <targetClasses><param>com.example.wallet.*</param></targetClasses>
+              <mutationThreshold>85</mutationThreshold>
+            </configuration>
+          </plugin>
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn test-compile org.pitest:pitest-maven:mutationCoverage`, kiểm tra báo cáo `target/pit-reports/index.html`: các mutant đổi `+` thành `-` và đổi `<` thành `<=` đều bị **KILLED**.
+          - **Thực hành mở rộng:** Xóa tạm `assertEquals(800, to.getBalance())`, chạy lại PITest để thấy mutant `Replaced long addition with subtraction` chuyển ngay sang trạng thái **SURVIVED** dù JaCoCo vẫn báo 100%.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thu thập dữ liệu JaCoCo trong Maven và Gradle"
+    cases:
+      - index: 0
+        situation: "Một nhóm bật JaCoCo trong Maven nhưng bộ test chạy ở một JVM do công cụ kiểm thử tạo riêng và báo cáo cuối chỉ có các lớp được thực thi ở JVM chính. Người học cần xác định những tiến trình nào đã được gắn công cụ đo và đường đi của dữ liệu thực thi trước khi kết luận module thiếu test."
+        resolve: "Kiểm tra danh sách tiến trình JVM được sinh ra trong quá trình test (như Surefire/Failsafe forked JVM hoặc container ứng dụng chạy tách biệt): bảo đảm tham số -javaagent của jacocoagent.jar được truyền vào đúng JVM thực thi mã sản phẩm và cấu hình cùng đường dẫn tệp đầu ra jacoco.exec (hoặc dùng chế độ tcpserver/dump khi đo trên server riêng). Chỉ phân tích báo cáo sau khi xác nhận tệp exec ghi nhận đủ session từ các JVM con."
+        knowledge: "JaCoCo hoạt động bằng JVM agent (on-the-fly instrumentation) gắn vào từng tiến trình JVM cụ thể và ghi dữ liệu probe khi JVM đó tắt hoặc dump định kỳ. Nếu test hoặc ứng dụng chạy trong tiến trình con không nhận cờ -javaagent, mọi lượt thực thi trong tiến trình đó đều vô hình với báo cáo."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi `maven-surefire-plugin` khởi tạo tiến trình con (`forkCount > 0`) hoặc bộ test gọi HTTP sang một JVM ứng dụng chạy riêng (ví dụ Spring Boot jar hay Testcontainer), tiến trình Maven chính không chạy mã nghiệp vụ bên trong tiến trình đích.
+          - Nếu chỉ JVM chính có agent hoặc tiến trình con khởi chạy không mang cờ `-javaagent:...jacocoagent.jar`, toàn bộ class chạy trong JVM đích đều không được instrument nên `jacoco.exec` rỗng hoặc thiếu hẳn module bị test.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Cấu hình Forked JVM & Remote TCP Dump):**
+          ```xml
+          <!-- Phương án A: Gắn agent cho mọi JVM con của Surefire/Failsafe qua prepare-agent -->
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.12</version>
+            <executions>
+              <execution>
+                <id>prepare-unit-agent</id>
+                <goals><goal>prepare-agent</goal></goals>
+                <configuration>
+                  <destFile>${project.build.directory}/jacoco.exec</destFile>
+                  <append>true</append>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+          ```bash
+          # Phương án B: Khi hệ thống dưới test chạy ở JVM/server độc lập (E2E/Blackbox test)
+          # 1. Khởi chạy JVM ứng dụng với jacocoagent ở chế độ tcpserver
+          java -javaagent:/opt/jacoco/lib/jacocoagent.jar=output=tcpserver,address=*,port=6300,includes=com.example.* \
+               -jar target/payment-service.jar &
+
+          # 2. Chạy bộ test API từ JVM test
+          mvn verify -Dtest=PaymentE2ETest
+
+          # 3. Kéo dữ liệu thực thi từ server trước khi sinh báo cáo HTML
+          java -jar /opt/jacoco/lib/jacococli.jar dump --address localhost --port 6300 --destfile target/jacoco-e2e.exec
+          java -jar /opt/jacoco/lib/jacococli.jar report target/jacoco-e2e.exec \
+               --classfiles target/classes --sourcefiles src/main/java --html target/site/jacoco-e2e
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Trong lúc tiến trình đích đang chạy, kiểm tra danh sách JVM bằng `jps -v` để xác nhận cờ `-javaagent:...jacocoagent.jar` gắn đúng PID đang chạy mã sản phẩm; sau đó kiểm tra session đã ghi trong tệp `.exec` bằng `java -jar jacococli.jar execinfo target/jacoco.exec`.
+          - **Thực hành mở rộng:** Thử chạy test với `forkCount=2` mà cố tình đặt `append=false` để quan sát hiện tượng mất dữ liệu giữa các JVM con khi ghi đè cùng một file `.exec`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong dự án Maven, cấu hình của plugin kiểm thử ghi đè toàn bộ tham số JVM và vô tình làm mất tham số agent do JaCoCo tạo; CI vẫn chạy 1.500 test thành công nhưng tệp dữ liệu coverage không tồn tại. Nhóm cần phân tích chuỗi cấu hình khởi chạy và điều kiện để báo cáo hợp lệ."
+        resolve: "Kiểm tra thẻ <argLine> trong maven-surefire-plugin / maven-failsafe-plugin: chèn biến @{argLine} (hoặc tên property tương ứng do goal jacoco:prepare-agent xuất ra) vào đầu chuỗi <argLine> thay vì ghi đè cứng, đồng thời xác nhận goal prepare-agent chạy ở phase trước khi chạy test. Bổ sung kiểm tra sự tồn tại và kích thước tệp jacoco.exec trong CI để pipeline fail rõ ràng nếu agent không được gắn."
+        knowledge: "Goal jacoco:prepare-agent của Maven không tự sửa tệp pom mà gán chuỗi -javaagent:... vào thuộc tính argLine. Khi plugin test tự khai báo <argLine> cố định mà không nội suy @{argLine}, tham số agent bị thay thế hoàn toàn, khiến test vẫn xanh nhưng không sinh dữ liệu đo."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Goal `jacoco:prepare-agent` (mặc định chạy ở phase `initialize`) gán chuỗi `-javaagent:...` vào property `${argLine}`.
+          - Nếu `maven-surefire-plugin` khai báo `<argLine>-Xmx1024m -Dfile.encoding=UTF-8</argLine>`, property `${argLine}` do JaCoCo chuẩn bị bị đè hoàn toàn; 1.500 test vẫn chạy bình thường và báo PASS, nhưng `target/jacoco.exec` không tồn tại khiến `jacoco:report` lặng lẽ bỏ qua với thông báo `Skipping JaCoCo execution due to missing execution data file`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (`pom.xml` Before/After + CI Guard Script):**
+          ```xml
+          <!-- BEFORE (SAI): đè mất -javaagent của JaCoCo -->
+          <!-- <argLine>-Xmx1024m -Dfile.encoding=UTF-8</argLine> -->
+
+          <!-- AFTER (ĐÚNG): khai báo fallback rỗng + dùng cú pháp late-evaluation @{argLine} -->
+          <properties>
+            <argLine></argLine>
+          </properties>
+
+          <build>
+            <plugins>
+              <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>0.8.12</version>
+                <executions>
+                  <execution>
+                    <goals><goal>prepare-agent</goal></goals>
+                  </execution>
+                  <execution>
+                    <id>report</id>
+                    <phase>test</phase>
+                    <goals><goal>report</goal></goals>
+                  </execution>
+                </executions>
+              </plugin>
+              <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                  <argLine>@{argLine} -Xmx1024m -Dfile.encoding=UTF-8</argLine>
+                </configuration>
+              </plugin>
+            </plugins>
+          </build>
+          ```
+          ```bash
+          # Bước kiểm tra bắt buộc trong CI sau `mvn test`: chặn im lặng mất dữ liệu đo
+          mvn test
+          test -s target/jacoco.exec || { echo "ERROR: target/jacoco.exec missing or empty"; exit 1; }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn test -X | grep -E "Forking command line|jacocoagent"` để xác minh lệnh khởi chạy forked JVM thực sự mang cả `-javaagent:...` lẫn `-Xmx1024m`.
+          - **Thực hành mở rộng:** Chạy `mvn test -Djacoco.skip=true` để xác minh tác dụng của `<properties><argLine></argLine></properties>` — nếu thiếu property mặc định này, Surefire sẽ truyền chuỗi literal `"@{argLine}"` khiến JVM fail vì không tìm thấy class chính.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một monorepo gồm sáu module Maven tạo báo cáo coverage riêng từng module; trang tổng hợp của CI chỉ hiển thị kết quả module gateway có ít logic và đạt 95%, trong khi module thanh toán chỉ đạt 42%. Nhóm cần xác định phạm vi báo cáo và cách bảo đảm mọi module quan trọng đều được đánh giá."
+        resolve: "Thêm một module tổng hợp báo cáo chuyên dụng (hoặc chạy goal jacoco:report-aggregate) phụ thuộc vào toàn bộ các module thực thi để sinh báo cáo hợp nhất trên toàn monorepo, đồng thời cấu hình rule jacoco:check riêng cho từng module nghiệp vụ trọng yếu (như thanh toán) thay vì chỉ kiểm tra ở mức tổng hợp. Cấu hình CI nạp đầy đủ đường dẫn báo cáo XML của tất cả các module vào dashboard."
+        knowledge: "Trong Maven đa module, goal jacoco:report mặc định chỉ đọc tệp exec và mã nguồn cục bộ của từng module con. Nếu CI chỉ thu thập một tệp báo cáo hoặc gộp sai phạm vi, các module ít code sẽ làm sai lệch bức tranh chất lượng của những module lõi phức tạp."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trong dự án Maven 6 module (`gateway`, `payment`, `billing`, `notification`, `inventory`, `common`), goal `jacoco:report` chạy độc lập tại từng module và tạo riêng `target/site/jacoco/jacoco.xml`.
+          - Nếu cấu hình CI chỉ trỏ vào `gateway/target/site/jacoco/jacoco.xml` (hoặc plugin CI chỉ lấy file XML đầu tiên tìm thấy), dashboard hiển thị `95%` xanh mướt của `gateway` trong khi `payment` chỉ có `42%` hoàn toàn bị che khuất.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Module `coverage-report` dùng `report-aggregate` + Rule theo Module):**
+          ```xml
+          <!-- coverage-report/pom.xml: module chuyên tổng hợp báo cáo cho cả 6 module -->
+          <project>
+            <parent>
+              <groupId>com.example</groupId>
+              <artifactId>monorepo-parent</artifactId>
+              <version>1.0.0</version>
+            </parent>
+            <artifactId>coverage-report</artifactId>
+            <packaging>pom</packaging>
+
+            <dependencies>
+              <dependency><groupId>com.example</groupId><artifactId>gateway</artifactId><version>1.0.0</version></dependency>
+              <dependency><groupId>com.example</groupId><artifactId>payment</artifactId><version>1.0.0</version></dependency>
+              <!-- Liệt kê đủ 4 module còn lại: billing, notification, inventory, common -->
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.jacoco</groupId>
+                  <artifactId>jacoco-maven-plugin</artifactId>
+                  <version>0.8.12</version>
+                  <executions>
+                    <execution>
+                      <id>report-aggregate</id>
+                      <phase>verify</phase>
+                      <goals><goal>report-aggregate</goal></goals>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          ```
+          ```xml
+          <!-- payment/pom.xml: bảo vệ trực tiếp module lõi bằng rule riêng, không dựa vào trung bình monorepo -->
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>check-payment-critical</id>
+                <phase>verify</phase>
+                <goals><goal>check</goal></goals>
+                <configuration>
+                  <rules>
+                    <rule>
+                      <element>BUNDLE</element>
+                      <limits>
+                        <limit><counter>BRANCH</counter><value>COVEREDRATIO</value><minimum>0.85</minimum></limit>
+                      </limits>
+                    </rule>
+                  </rules>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn clean verify` ở thư mục root, sau đó mở `coverage-report/target/site/jacoco-aggregate/index.html` để xác nhận đủ 6 module đều hiển thị rõ ràng từng dòng; đồng thời xác nhận `payment` tự fail build khi ở mức 42%.
+          - **Thực hành mở rộng:** Trên GitLab/GitHub/SonarQube CI, truyền property gom toàn bộ báo cáo XML bằng pattern `**/target/site/jacoco*/jacoco.xml` và kiểm tra log CI bảo đảm không xuất hiện cảnh báo thiếu file `.xml` của bất kỳ module nào.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án Gradle chạy unit test bằng task test và integration test bằng task riêng; JaCoCo chỉ lấy dữ liệu từ unit test, khiến các đường truy cập database được ghi là chưa chạy dù integration test đã thực thi. Người học cần phân tích nguồn dữ liệu execution của từng task và điều kiện gộp kết quả đúng."
+        resolve: "Kích hoạt jacoco extension cho cả task test lẫn task integrationTest trong Gradle (bảo đảm cả hai đều sinh tệp .exec riêng trong build/jacoco/), sau đó cấu hình executionData trên task jacocoTestReport để nạp toàn bộ danh sách tệp .exec (hoặc dùng plugin jacoco-report-aggregation của Gradle) và khai báo mustRunAfter đúng thứ tự. Xác minh cả lớp test và mã nguồn được gom cùng classDirectories nhất quán."
+        knowledge: "Trong Gradle, plugin jacoco mặc định chỉ cấu hình jacocoTestReport đọc executionData từ task test chuẩn. Các task kiểm thử tùy biến (như integrationTest) sẽ không tự động đóng góp vào báo cáo trừ khi được khai báo tường minh vào nguồn tệp .exec đầu vào."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Mặc định Gradle `jacoco` plugin chỉ cấu hình `jacocoTestReport.executionData(test)`.
+          - Khi team khai báo thêm source set và task `integrationTest`, Gradle tạo `build/jacoco/integrationTest.exec` (nếu có extension) nhưng `jacocoTestReport` chỉ đọc `build/jacoco/test.exec`. Kết quả là toàn bộ lớp DAO/Repository chỉ chạy trong `integrationTest` bị tô đỏ 0% trên báo cáo cuối.
+
+          **2. Hiện vật thực hành hoàn chỉnh (`build.gradle` gộp `test` + `integrationTest` chuẩn xác):**
+          ```groovy
+          plugins {
+              id 'java'
+              id 'jacoco'
+          }
+
+          sourceSets {
+              integrationTest {
+                  compileClasspath += sourceSets.main.output + configurations.testRuntimeClasspath
+                  runtimeClasspath += output + compileClasspath
+              }
+          }
+
+          tasks.register('integrationTest', Test) {
+              description = 'Runs integration tests.'
+              group = 'verification'
+              testClassesDirs = sourceSets.integrationTest.output.classesDirs
+              classpath = sourceSets.integrationTest.runtimeClasspath
+              shouldRunAfter test
+              useJUnitPlatform()
+              jacoco {
+                  enabled = true
+                  destinationFile = layout.buildDirectory.file('jacoco/integrationTest.exec').get().asFile
+              }
+          }
+
+          jacocoTestReport {
+              dependsOn test, integrationTest
+              // Gộp toàn bộ file .exec tồn tại trong build/jacoco/
+              executionData.setFrom(fileTree(layout.buildDirectory.dir('jacoco')).include('*.exec'))
+              reports {
+                  xml.required = true
+                  html.required = true
+              }
+          }
+
+          jacocoTestCoverageVerification {
+              dependsOn jacocoTestReport
+              executionData.setFrom(jacocoTestReport.executionData)
+              violationRules {
+                  rule {
+                      limit {
+                          counter = 'BRANCH'
+                          minimum = 0.80
+                      }
+                  }
+              }
+          }
+          check.dependsOn integrationTest, jacocoTestCoverageVerification
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `./gradlew clean check jacocoTestReport` và kiểm tra thư mục `build/jacoco/` có đủ cả `test.exec` và `integrationTest.exec`, sau đó mở `build/reports/jacoco/test/html/index.html` để thấy các đường truy cập DB đã chuyển màu xanh.
+          - **Thực hành mở rộng:** Với dự án đa module Gradle (với `jvm-test-suite`), áp dụng thêm plugin `'jacoco-report-aggregation'` và task `testCodeCoverageReport` để gộp nhiều subproject mà không cần viết thủ công `fileTree`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phạm vi loại trừ, ánh xạ bytecode và ranh giới đo"
+    cases:
+      - index: 0
+        situation: "Một service có mã được sinh từ OpenAPI và các DTO thuần chiếm phần lớn số dòng; khi đưa toàn bộ vào mẫu số, tỷ lệ coverage giảm mạnh dù bộ test nghiệp vụ giữ nguyên. Nhóm cần xem xét quy tắc tính phạm vi và cách công khai phần loại trừ để chỉ số không gây hiểu nhầm."
+        resolve: "Khai báo danh sách excludes chính xác cho thư mục/package mã sinh tự động từ OpenAPI (hoặc gắn annotation @Generated được JaCoCo nhận diện theo chuẩn retention CLASS/RUNTIME) trong cấu hình báo cáo để loại bỏ khỏi mẫu số. Công khai tiêu chí loại trừ trong tài liệu kỹ thuật/CI và tách riêng kiểm chứng serialization DTO bằng test hợp đồng API thay vì ép viết unit test getter/setter."
+        knowledge: "Đưa mã sinh tự động và POJO/DTO không có logic vào mẫu số coverage tạo ra nhiễu số liệu (dilution), buộc lập trình viên viết test vô nghĩa cho getter/setter hoặc làm che mờ độ phủ thực sự của tầng nghiệp vụ."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Giả sử tầng nghiệp vụ có 500 dòng và được test phủ **90%** (450 dòng), nhưng OpenAPI Generator sinh ra 2.500 dòng model/API interface ở package `com.example.generated` và DTO chỉ chứa getter/setter.
+          - Khi JaCoCo gộp toàn bộ 3.000 dòng vào mẫu số, coverage hiển thị tụt xuống còn `450 / 3000 = 15%`, tạo áp lực sai khiến dev viết hàng trăm bài test vô nghĩa gọi `dto.getName()`, `dto.setName()` thay vì kiểm thử logic thật.
+
+          **2. Hiện vật thực hành hoàn chỉnh (`pom.xml` loại trừ hẹp + Contract/Serialization Test):**
+          ```xml
+          <!-- Trích pom.xml: loại trừ đích danh mã sinh OpenAPI và gói DTO thuần -->
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.12</version>
+            <configuration>
+              <excludes>
+                <exclude>com/example/generated/**</exclude>
+                <exclude>com/example/api/dto/*Dto.class</exclude>
+                <exclude>com/example/Application.class</exclude>
+              </excludes>
+            </configuration>
+          </plugin>
+
+          <!-- Bật @Generated chuẩn trong openapi-generator để JaCoCo tự nhận diện nếu có -->
+          <plugin>
+            <groupId>org.openapitools</groupId>
+            <artifactId>openapi-generator-maven-plugin</artifactId>
+            <configuration>
+              <configOptions>
+                <generatedAnnotation>true</generatedAnnotation>
+              </configOptions>
+            </configuration>
+          </plugin>
+          ```
+          ```java
+          // Thay vì viết test getter/setter, kiểm chứng serialization JSON của DTO bằng @JsonTest
+          package com.example.api.dto;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.json.JsonTest;
+          import org.springframework.boot.test.json.JacksonTester;
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @JsonTest
+          class OrderRequestDtoJsonTest {
+              @Autowired private JacksonTester<OrderRequestDto> json;
+
+              @Test
+              void shouldSerializeAndDeserializeExpectedJsonContract() throws Exception {
+                  String payload = "{\"orderId\":\"ORD-9\",\"totalAmount\":250000}";
+                  OrderRequestDto parsed = json.parseObject(payload);
+                  assertThat(parsed.getOrderId()).isEqualTo("ORD-9");
+                  assertThat(json.write(parsed)).extractingJsonPathNumberValue("$.totalAmount").isEqualTo(250000);
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn clean verify` và mở `target/site/jacoco/jacoco.xml`: xác nhận không còn thẻ `<package name="com/example/generated">` trong mẫu số, đồng thời công khai danh sách `excludes` kèm lý do trong tài liệu `README`/`CONTRIBUTING.md` để reviewer kiểm soát.
+          - **Thực hành mở rộng:** Kiểm tra thử xem có DTO nào chứa phương thức nghiệp vụ tính toán (như `calculateTotal()`) hay không — nếu có, không đặt wildcard `**/dto/**` mà di chuyển logic đó ra class riêng hoặc thu hẹp pattern loại trừ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một tổ chức loại trừ toàn bộ package security khỏi JaCoCo vì có lớp khó giả lập; báo cáo CI tăng từ 65% lên 90% nhưng các lớp xử lý phân quyền mới cũng không còn xuất hiện trong danh sách chưa kiểm thử. Người học cần đánh giá độ rộng của tiêu chí loại trừ và tính tin cậy của quality gate."
+        resolve: "Thu hẹp quy tắc loại trừ xuống mức lớp cấu hình thuần túy hoặc lớp khởi động không có logic rẽ nhánh; đưa toàn bộ các lớp xử lý xác thực, phân quyền và kiểm soát truy cập trở lại phạm vi đo của JaCoCo. Thay vì loại trừ vì khó mock, tái cấu trúc để tách logic quyết định quyền khỏi hạ tầng servlet/filter và bổ sung test tích hợp Spring Security để phủ thật các quy tắc bảo mật."
+        knowledge: "Loại trừ theo gói rộng (package-level exclusion) trên vùng mã rủi ro cao như bảo mật là hành vi làm giả chỉ số (metric gaming), tạo điểm mù nguy hiểm cho quality gate trong CI. Mọi ngoại lệ loại trừ phải hẹp nhất có thể và được xét duyệt tương đương thay đổi cấu hình bảo mật."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khai báo `<exclude>com/example/security/**</exclude>` giúp tỷ lệ coverage của CI nhảy vọt từ `65%` lên `90%`, nhưng khi dev thêm lớp `RolePermissionEvaluator` hoặc sửa logic lọc JWT trong `JwtAuthFilter` bị sai điều kiện cho phép truy cập ẩn danh, JaCoCo hoàn toàn **mù** với các lớp này.
+          - Quality gate trở nên vô giá trị ở đúng lớp mã quan trọng nhất về an toàn hệ thống.
+
+          **2. Hiện vật thực hành hoàn chỉnh (`pom.xml` Before/After + Refactor Tách Logic + `MockMvc` Security Test):**
+          ```xml
+          <!-- BEFORE (SAI): ẩn toàn bộ package bảo mật khỏi kiểm soát chất lượng -->
+          <!-- <exclude>com/example/security/**</exclude> -->
+
+          <!-- AFTER (ĐÚNG): gỡ bỏ loại trừ rộng; chỉ giữ lại nếu cần với class wiring thuần -->
+          <excludes>
+            <exclude>com/example/Application.class</exclude>
+          </excludes>
+          ```
+          ```java
+          // Tách logic quyết định quyền thuần Java để Unit Test 100% không cần mock Servlet
+          package com.example.security;
+
+          import java.util.Set;
+
+          public class AccessPolicyEvaluator {
+              public boolean canApproveRefund(Set<String> roles, long amount, String ownerId, String actorId) {
+                  if (roles == null || ownerId == null || actorId == null) {
+                      return false;
+                  }
+                  if (roles.contains("ROLE_ADMIN")) {
+                      return true;
+                  }
+                  return roles.contains("ROLE_MANAGER") && amount <= 5_000_000L && !ownerId.equals(actorId);
+              }
+          }
+          ```
+          ```java
+          // Bổ sung test tầng HTTP Filter với Spring Security MockMvc
+          package com.example.security;
+
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.security.test.context.support.WithMockUser;
+          import org.springframework.test.web.servlet.MockMvc;
+          import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+          import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+          @SpringBootTest
+          @AutoConfigureMockMvc
+          class SecurityFilterIT {
+              @Autowired private MockMvc mockMvc;
+
+              @Test
+              void shouldRejectUnauthenticatedRequest() throws Exception {
+                  mockMvc.perform(post("/api/admin/refunds/1")).andExpect(status().isUnauthorized());
+              }
+
+              @Test
+              @WithMockUser(roles = "USER")
+              void shouldForbidInsufficientRole() throws Exception {
+                  mockMvc.perform(post("/api/admin/refunds/1")).andExpect(status().isForbidden());
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn clean verify`, kiểm tra báo cáo `target/site/jacoco/com.example.security/index.html` đã hiển thị lại đầy đủ `AccessPolicyEvaluator` và `JwtAuthFilter` với ngưỡng branch >= 90%.
+          - **Thực hành mở rộng:** Thiết lập CODEOWNERS trên Git cho `pom.xml`/`build.gradle` để mọi thay đổi danh sách `<excludes>` đều bắt buộc phải qua phê duyệt của Tech Lead hoặc Security Engineer.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong một lớp Java sử dụng Lombok để sinh getter và builder, phiên bản build mới khiến báo cáo coverage xuất hiện thêm nhiều phương thức mà tester không viết trực tiếp. Nhóm cần xác định những phần là mã sinh, nguyên nhân khác biệt báo cáo và quy ước đánh giá giữa các bản build."
+        resolve: "Kiểm tra cấu hình lombok.config đã bật thuộc tính lombok.addLombokGeneratedAnnotation = true hay chưa để Lombok gắn @lombok.Generated lên các phương thức sinh tự động (như getter, setter, equals, hashCode, builder), giúp JaCoCo (từ bản 0.8.0+) tự động lọc bỏ đồng nhất. Ghim chặt phiên bản Lombok và JaCoCo trong build script để không làm biến động mẫu số giữa các lần build."
+        knowledge: "JaCoCo chỉ tự động bỏ qua phương thức được đánh dấu bằng annotation có tên chứa Generated với mức lưu giữ CLASS hoặc RUNTIME. Nếu tắt tùy chọn thêm annotation của Lombok hoặc nâng phiên bản sinh thêm phương thức phụ, bytecode thay đổi làm mẫu số coverage dao động bất ngờ."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi lớp dùng `@Data`, `@Builder`, `@EqualsAndHashCode`, Lombok có thể sinh ra hàng chục phương thức phụ trong `.class` (`builder()`, `toString()`, `canEqual()`, các method trong `UserBuilder`).
+          - Nếu project thiếu file `lombok.config` bật `lombok.addLombokGeneratedAnnotation = true` (hoặc vô tình ghi đè ở thư mục con), các phương thức sinh tự động không mang `@lombok.Generated` (`RetentionPolicy.CLASS`). JaCoCo không nhận ra đây là mã sinh nên tính toàn bộ vào mẫu số khiến coverage sụt giảm bất ngờ khi nâng cấp Lombok.
+
+          **2. Hiện vật thực hành hoàn chỉnh (`lombok.config` + DTO Lombok + Ghim Version `pom.xml`):**
+          ```ini
+          # Đặt tại thư mục gốc repository: lombok.config
+          config.stopBubbling = true
+          lombok.addLombokGeneratedAnnotation = true
+          ```
+          ```java
+          package com.example.user;
+
+          import lombok.Builder;
+          import lombok.Value;
+
+          @Value
+          @Builder
+          public class CustomerProfile {
+              String customerId;
+              String tier;
+
+              // Phương thức tự viết tay KHÔNG mang @Generated -> JaCoCo vẫn đo coverage đầy đủ
+              public boolean isVip() {
+                  return "VIP".equalsIgnoreCase(tier);
+              }
+          }
+          ```
+          ```xml
+          <!-- Trích pom.xml: ghim chặt phiên bản tránh lệch bytecode sinh ra giữa các runner -->
+          <properties>
+            <lombok.version>1.18.34</lombok.version>
+            <jacoco.version>0.8.12</jacoco.version>
+          </properties>
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Sau khi `mvn clean test-compile`, chạy lệnh soi bytecode:
+            `javap -v target/classes/com/example/user/CustomerProfile.class | grep -i Generated`
+            để xác nhận các phương thức sinh tự động (`getCustomerId`, `equals`, `hashCode`, `builder`) đều có `RuntimeInvisibleAnnotations: @lombok.Generated`.
+          - Chạy `mvn test jacoco:report` và mở HTML của `CustomerProfile`: chỉ duy nhất phương thức `isVip()` xuất hiện trong danh sách tính coverage.
+          - **Thực hành mở rộng:** Thử sửa tạm `lombok.addLombokGeneratedAnnotation = false`, chạy lại `mvn clean test jacoco:report` để chứng kiến hàng loạt phương thức `CustomerProfileBuilder` hiện đỏ 0% ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bộ xử lý sự kiện dùng lambda và stream để lọc giao dịch; báo cáo HTML JaCoCo đánh dấu một số dòng và nhánh khó liên hệ với biểu thức trong source. Người học cần đánh giá cách liên hệ mã nguồn, bytecode và kết quả báo cáo trước khi bổ sung test có chủ đích."
+        resolve: "Mở chi tiết phương thức tổng hợp (lambda$...) trong báo cáo HTML của JaCoCo hoặc đối chiếu bằng javap -c để xác định nhánh điều kiện nào bên trong predicate/optional/stream thực sự chưa được kích hoạt (thường là ca stream rỗng, phần tử không khớp bộ lọc hoặc nhánh orElse). Viết test với tập dữ liệu đầu vào chạm đủ cả trường hợp rỗng, khớp và không khớp bộ lọc."
+        knowledge: "Trình biên dịch Java biên dịch biểu thức lambda thành các phương thức synthetic riêng và tạo thêm nhánh ẩn cho method reference/null-check hoặc luồng stream. Do JaCoCo đo trên bytecode, các chỉ thị bên trong lambda được tổng hợp thành nhánh/dòng riêng cần ánh xạ theo ngữ nghĩa của từng phép lọc/biến đổi."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trong đoạn stream viết gộp:
+            `return events.stream().filter(e -> e.amount() > 0 && e.valid()).map(Event::id).toList();`
+            trình biên dịch `javac` tách phần `e -> e.amount() > 0 && e.valid()` thành một phương thức riêng tên `lambda$filterValidIds$0(Event)` chứa 4 nhánh bytecode.
+          - Khi test chỉ truyền danh sách toàn phần tử `amount <= 0` (hoặc toàn phần tử hợp lệ), dòng `.filter(...)` hiển thị màu vàng trong JaCoCo HTML, đồng thời bảng phương thức của lớp xuất hiện dòng lạ `lambda$filterValidIds$0` khiến người đọc khó hiểu vì sao báo thiếu nhánh dù `events` đã được duyệt qua.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java tách Predicate rõ ràng + JUnit 5 phủ Stream & Lambda):**
+          ```java
+          package com.example.event;
+
+          import java.util.List;
+
+          public class EventProcessor {
+              public record Event(String id, long amount, boolean valid) {}
+
+              public List<String> filterValidIds(List<Event> events) {
+                  if (events == null || events.isEmpty()) {
+                      return List.of();
+                  }
+                  return events.stream()
+                          .filter(this::isEligible) // Method reference dễ đọc ánh xạ báo cáo hơn lambda nhiều điều kiện gộp
+                          .map(Event::id)
+                          .toList();
+              }
+
+              private boolean isEligible(Event e) {
+                  return e != null && e.amount() > 0 && e.valid();
+              }
+          }
+          ```
+          ```java
+          package com.example.event;
+
+          import com.example.event.EventProcessor.Event;
+          import java.util.Arrays;
+          import java.util.List;
+          import org.junit.jupiter.api.Test;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class EventProcessorTest {
+              private final EventProcessor processor = new EventProcessor();
+
+              @Test
+              void shouldHandleNullAndEmptyCollections() {
+                  assertEquals(List.of(), processor.filterValidIds(null));
+                  assertEquals(List.of(), processor.filterValidIds(List.of()));
+              }
+
+              @Test
+              void shouldCoverAllPredicateSubConditionsInsideStream() {
+                  List<Event> inputs = Arrays.asList(
+                      null,                               // Phần tử null
+                      new Event("E1", 0, true),           // amount <= 0 -> false
+                      new Event("E2", 100, false),        // valid == false -> false
+                      new Event("E3", 500, true)          // Khớp đầy đủ -> true
+                  );
+                  assertEquals(List.of("E3"), processor.filterValidIds(inputs));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `javap -p -c target/classes/com/example/event/EventProcessor.class` để quan sát sự khác biệt giữa phương thức synthetic `lambda$...` khi viết inline vs `private boolean isEligible(Event)`.
+          - Chạy `mvn test jacoco:report` và xác nhận tất cả nhánh trong `isEligible` và dòng stream đạt **100% xanh**.
+          - **Thực hành mở rộng:** Nếu mã nguồn vẫn dùng `.orElseGet(() -> fallback())` trên `Optional`, hãy viết thêm cả 2 ca test (Optional có giá trị và Optional rỗng) vì biểu thức lambda trong `orElseGet` chỉ chạy khi Optional rỗng (trái ngược với `orElse`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một hàm Java chứa khối bắt ngoại lệ để hoàn tác thao tác lưu tệp; test chỉ chạy đường thành công nhưng nhóm tin rằng chỉ số branch coverage sẽ tự chỉ rõ mọi đường đi qua catch. Đội QA cần xem xét cách công cụ đo các cấu trúc điều khiển và rủi ro bỏ qua kiểm thử lỗi khi chỉ dựa vào một thước đo."
+        resolve: "Không chỉ nhìn vào chỉ số branch coverage tổng hợp; kiểm tra trực tiếp vùng mã màu đỏ trên dòng trong khối catch ở báo cáo HTML để nhận diện các nhánh xử lý lỗi chưa bao giờ được kích hoạt. Bổ sung test JUnit mô phỏng lỗi I/O (ví dụ giả lập quyền ghi hoặc đĩa đầy) nhằm xác nhận khối catch thực sự thực thi hoàn tác tệp và ném/ghi log đúng kỳ vọng."
+        knowledge: "Trong bytecode JVM, khối try/catch không sinh ra lệnh nhảy điều kiện (if/switch) như cấu trúc rẽ nhánh thông thường mà dùng bảng ngoại lệ (exception table). Vì vậy, đường vào khối catch được phản ánh qua line/instruction coverage bị bỏ lỡ (missed lines) chứ không được tính vào mẫu số branch coverage của JaCoCo."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trong bytecode JVM, `try { writeTemp(); commit(); } catch (IOException ex) { rollbackTemp(); throw ex; }` hoàn toàn **không có lệnh nhảy rẽ nhánh** (`ifeq`/`ifne`); cơ chế chuyển luồng sang `catch` nằm trong `Exception table` ở cuối method.
+          - Nếu bộ test chỉ chạy trường hợp lưu tệp thành công và không có câu lệnh `if` nào trong hàm, JaCoCo báo **`Branches: n/a` (hoặc 100%)** trong khi toàn bộ khối `catch` (rollback tệp tạm) bị tô **đỏ 0% ở cột Line và Instruction**. Đội QA chỉ kiểm tra ngưỡng `BRANCH >= 90%` sẽ bỏ lọt hoàn toàn logic hoàn tác khi gặp lỗi đĩa.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java + JUnit 5 ép kích hoạt `catch` + Dual Counter Gate):**
+          ```java
+          package com.example.storage;
+
+          import java.io.IOException;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+
+          public class TransactionalFileSaver {
+              @FunctionalInterface
+              public interface StorageCommitter {
+                  void moveToTarget(Path tempFile, Path targetFile) throws IOException;
+              }
+
+              public void saveSafely(Path targetFile, byte[] content, StorageCommitter committer) throws IOException {
+                  Path tempFile = Files.createTempFile(targetFile.getParent(), "upload-", ".tmp");
+                  try {
+                      Files.write(tempFile, content);
+                      committer.moveToTarget(tempFile, targetFile);
+                  } catch (IOException ex) {
+                      Files.deleteIfExists(tempFile); // Hoàn tác tệp rác khi ghi/commit lỗi
+                      throw ex;
+                  }
+              }
+          }
+          ```
+          ```java
+          package com.example.storage;
+
+          import java.io.IOException;
+          import java.nio.file.*;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.io.TempDir;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class TransactionalFileSaverTest {
+              private final TransactionalFileSaver saver = new TransactionalFileSaver();
+
+              @Test
+              void shouldCommitFileOnSuccess(@TempDir Path dir) throws IOException {
+                  Path target = dir.resolve("data.txt");
+                  saver.saveSafely(target, "ok".getBytes(), Files::move);
+                  assertEquals("ok", Files.readString(target));
+              }
+
+              @Test
+              void shouldRollbackTempFileWhenCommitFails(@TempDir Path dir) throws IOException {
+                  Path target = dir.resolve("data.txt");
+                  TransactionalFileSaver.StorageCommitter failingCommit = (tmp, dst) -> {
+                      throw new IOException("Simulated disk full");
+                  };
+
+                  assertThrows(IOException.class, () -> saver.saveSafely(target, "bad".getBytes(), failingCommit));
+                  assertFalse(Files.exists(target));
+                  try (var files = Files.list(dir)) {
+                      assertEquals(0, files.count(), "Temp file must be deleted on rollback");
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `javap -c TransactionalFileSaver` để quan sát mục `Exception table:` (thay vì `ifeq` trong bytecode), sau đó chạy `mvn test jacoco:report` và đặt song song hai rule `LINE >= 0.90` và `BRANCH >= 0.90`.
+          - **Thực hành mở rộng:** Tạm bỏ test `shouldRollbackTempFileWhenCommitFails`, chạy lại `mvn test jacoco:report` để thấy `Branch` vẫn không đổi trong khi dòng `Files.deleteIfExists(tempFile)` chuyển sang đỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một test JUnit gọi dịch vụ bất đồng bộ rồi kết thúc ngay sau khi nhận CompletableFuture; callback xử lý kết quả đôi khi chạy sau khi dữ liệu JaCoCo đã được thu thập, làm báo cáo giữa các lần CI không giống nhau. Nhóm cần xác định ranh giới hoàn tất công việc và thời điểm kết thúc phép đo."
+        resolve: "Chỉnh sửa bài test JUnit chờ đồng bộ hoàn tất toàn bộ chuỗi bất đồng bộ trước khi kết thúc phương thức test (ví dụ gọi future.join() hoặc dùng Awaitility chờ điều kiện callback hoàn tất và thực hiện assertion trên kết quả cuối). Tránh để thread nền chạy trôi nổi sau khi test runner kết thúc khiến dữ liệu probe phụ thuộc vào lịch trình CPU."
+        knowledge: "JaCoCo chỉ ghi lại trạng thái các probe tại thời điểm agent dump tệp .exec (thường khi JVM test kết thúc hoặc kết thúc task). Mọi tác vụ bất đồng bộ còn đang chạy trên Executor khác khi hàm test thoát ra có thể thực thi trước hoặc sau thời điểm thu thập, gây dao động ngẫu nhiên (flaky coverage)."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Khi test viết `service.dispatchAsync("ORD-1");` mà không giữ và chờ `CompletableFuture` hoàn tất, hàm `@Test` thoát ra ngay sau vài microsecond.
+          - Nếu JVM runner hoàn tất suite và kích hoạt `ShutdownHook` của `jacocoagent` để ghi `jacoco.exec` trước khi worker thread chạy xong callback `.thenAccept(...)`, các dòng bên trong callback bị đánh dấu là **chưa phủ**; ngược lại lần sau CPU nhanh hơn lại báo **đã phủ** -> kết quả CI dao động bất định (*flaky coverage*).
+
+          **2. Hiện vật thực hành hoàn chỉnh (Async Service + JUnit 5 chờ đồng bộ & Assert kết quả):**
+          ```java
+          package com.example.async;
+
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.Executor;
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class AsyncReceiptDispatcher {
+              private final AtomicReference<String> lastReceipt = new AtomicReference<>();
+
+              public CompletableFuture<String> dispatchAsync(String orderId, Executor executor) {
+                  return CompletableFuture.supplyAsync(() -> "RECEIPT-" + orderId, executor)
+                          .thenApply(receipt -> {
+                              lastReceipt.set(receipt);
+                              return receipt;
+                          });
+              }
+
+              public String getLastReceipt() {
+                  return lastReceipt.get();
+              }
+          }
+          ```
+          ```java
+          package com.example.async;
+
+          import java.util.concurrent.*;
+          import org.junit.jupiter.api.Test;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class AsyncReceiptDispatcherTest {
+              // AFTER (ĐÚNG): quản lý Executor rõ ràng và đợi CompletableFuture hoàn tất có timeout trước khi kết thúc test
+              @Test
+              void shouldWaitForAsyncCallbackBeforeEndingTestAndDumpingCoverage() throws Exception {
+                  ExecutorService executor = Executors.newSingleThreadExecutor();
+                  try {
+                      AsyncReceiptDispatcher dispatcher = new AsyncReceiptDispatcher();
+                      CompletableFuture<String> future = dispatcher.dispatchAsync("ORD-77", executor);
+
+                      String result = future.get(2, TimeUnit.SECONDS); // Chặn tới khi toàn bộ chuỗi callback chạy xong
+                      assertEquals("RECEIPT-ORD-77", result);
+                      assertEquals("RECEIPT-ORD-77", dispatcher.getLastReceipt());
+                  } finally {
+                      executor.shutdownNow();
+                  }
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn clean test jacoco:report` liên tiếp 5 lần với `@RepeatedTest(5)` hoặc trên container CI giới hạn CPU (`1 vCPU`) và kiểm tra tệp `target/site/jacoco/jacoco.xml`: mọi bộ đếm của `AsyncReceiptDispatcher` giữ nguyên ổn định 100%.
+          - **Thực hành mở rộng:** Đối với trường hợp tác vụ không trả về `CompletableFuture` (ví dụ `@Async` void hoặc lắng nghe Kafka/RabbitMQ), hãy dùng thư viện **Awaitility** (`await().atMost(Duration.ofSeconds(3)).untilAsserted(...)`) để khóa chặt ranh giới hoàn tất trước khi JaCoCo dump `.exec`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đọc báo cáo và thiết lập quality gate trong CI"
+    cases:
+      - index: 0
+        situation: "Một pipeline CI đặt ngưỡng JaCoCo 80% cho toàn repository; team thêm module tiện ích đơn giản nhiều getter khiến tỷ lệ trung bình vượt ngưỡng dù coverage ở chức năng duyệt tín dụng giảm mạnh. Người học cần đánh giá tác động của phép tổng hợp và mức ngưỡng phù hợp cho vùng mã rủi ro cao."
+        resolve: "Cấu hình rule jacoco:check theo từng phạm vi PACKAGE hoặc CLASS cho các module/gói nghiệp vụ trọng yếu (như duyệt tín dụng, thanh toán) với ngưỡng cao hơn trên cả BRANCH và LINE, thay vì chỉ đặt một ngưỡng trung bình toàn repository dễ bị pha loãng. Loại bỏ các DTO/getter đơn giản khỏi mẫu số chung để không làm méo số liệu tổng hợp."
+        knowledge: "Chỉ số trung bình cộng trên toàn dự án che khuất sự suy giảm cục bộ ở những module phức tạp nhờ hiện tượng pha loãng mẫu số (denominator dilution). Thiết lập quality gate phân tầng theo mức độ rủi ro nghiệp vụ bảo vệ trực tiếp vùng mã quan trọng."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trước khi thêm module tiện ích: `credit-approval` (1.000 instruction, phủ 78% = 780) bị chặn ở ngưỡng 80%. Sau khi thêm module `common-dto` (1.500 instruction getter/setter phủ 98% = 1.470) hoặc `credit-approval` tụt xuống **55%**, trung bình cộng toàn repo vẫn là `(550 + 1470) / 2500 = 80.8%` -> CI vẫn xanh rực dù bộ não duyệt tín dụng mất gần nửa test.
+
+          **2. Hiện vật thực hành hoàn chỉnh (`pom.xml` Risk-Based Tiered Quality Gate):**
+          ```xml
+          <!-- Trích pom.xml: phân tầng ngưỡng theo mức độ rủi ro thay cho 1 con số trung bình toàn repo -->
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.12</version>
+            <executions>
+              <execution>
+                <id>risk-tiered-quality-gate</id>
+                <phase>verify</phase>
+                <goals><goal>check</goal></goals>
+                <configuration>
+                  <rules>
+                    <!-- Tầng 1 (Critical): Nghiệp vụ duyệt tín dụng & thanh toán bắt buộc cao trên từng CLASS -->
+                    <rule>
+                      <element>CLASS</element>
+                      <includes>
+                        <include>com.example.credit.**</include>
+                        <include>com.example.payment.**</include>
+                      </includes>
+                      <limits>
+                        <limit><counter>BRANCH</counter><value>COVEREDRATIO</value><minimum>0.90</minimum></limit>
+                        <limit><counter>LINE</counter><value>COVEREDRATIO</value><minimum>0.90</minimum></limit>
+                      </limits>
+                    </rule>
+                    <!-- Tầng 2 (Standard): Toàn bộ gói dịch vụ ứng dụng không dưới 80% -->
+                    <rule>
+                      <element>PACKAGE</element>
+                      <excludes>
+                        <exclude>com.example.dto</exclude>
+                      </excludes>
+                      <limits>
+                        <limit><counter>INSTRUCTION</counter><value>COVEREDRATIO</value><minimum>0.80</minimum></limit>
+                      </limits>
+                    </rule>
+                  </rules>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn clean verify`: dù repo trung bình đạt > 85%, chỉ cần 1 class trong `com.example.credit` tụt xuống 84% branch coverage là `jacoco:check` lập tức fail với thông báo rõ tên class vi phạm.
+          - **Thực hành mở rộng:** Kiểm tra lại tác dụng bảo vệ bằng cách thêm một lớp `CreditRiskRule.java` mới trong `com.example.credit` chỉ phủ 50% — xác nhận `element=CLASS` chặn ngay lập tức thay vì bị các lớp 100% khác trong cùng package kéo trung bình lên.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pull request sửa một điều kiện nhỏ trong lớp cũ chỉ đạt 30% coverage, nhưng hàng nghìn dòng lịch sử không thuộc phạm vi thay đổi; chính sách chặn mọi PR dưới 80% khiến nhóm không thể phát hành bản vá. Đội phát triển cần cân nhắc chỉ số toàn bộ mã với phần mã thay đổi và trách nhiệm xử lý nợ kiểm thử."
+        resolve: "Chuyển cơ chế chặn PR trong CI sang đo coverage trên mã mới/mã thay đổi (New Code / Diff Coverage, ví dụ qua SonarQube hoặc plugin đọc git diff kết hợp JaCoCo XML) với yêu cầu >= 80% cho phần chỉnh sửa, đồng thời dùng quy tắc chống tụt giảm (ratchet rule) cho lớp cũ để không giảm dưới mức 30% hiện tại. Lập kế hoạch xử lý nợ kiểm thử dần theo từng đợt refactor cho lớp lịch sử."
+        knowledge: "Áp đặt ngưỡng tuyệt đối toàn cục lên mã di sản (legacy code) làm tê liệt khả năng vá lỗi khẩn cấp mà không cải thiện ngay tính an toàn của thay đổi mới. Chiến lược Clean as You Code (kiểm soát chặt diff coverage + khóa không giảm baseline) giúp cải thiện chất lượng bền vững."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Lớp di sản `LegacyInvoiceEngine` dài 1.500 dòng chỉ có 30% coverage. Một PR hotfix chỉ sửa 6 dòng điều kiện thuế và viết 2 unit test mới phủ 100% 6 dòng đó -> coverage toàn lớp mới tăng từ `30.0%` lên `30.4%`.
+          - Nếu pipeline chạy rule cứng `<minimum>0.80</minimum>` trên toàn lớp cũ, PR bị chặn ngay dù thay đổi mới đã được test 100%, ép đội ngũ hoặc tắt luôn CI gate hoặc viết test giả để qua cửa.
+
+          **2. Hiện vật thực hành hoàn chỉnh (GitHub Actions Diff Coverage + Ratchet Check trên JaCoCo XML):**
+          ```yaml
+          # Trích .github/workflows/pr-quality-gate.yml: kiểm soát New Code >= 80% + Ratchet không tụt baseline
+          name: PR Coverage Gate (Clean as You Code)
+          on: [pull_request]
+          jobs:
+            diff-coverage:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                  with: { fetch-depth: 0 }
+                - run: mvn test jacoco:report
+                - name: Enforce >= 80% coverage on changed lines only
+                  run: |
+                    pip install diff-cover
+                    diff-cover target/site/jacoco/jacoco.xml \
+                      --compare-branch=origin/${{ github.base_ref }} \
+                      --fail-under=80
+          ```
+          ```python
+          # ratchet_check.py: khóa không cho coverage tổng lớp legacy giảm dưới baseline 30%
+          import xml.etree.ElementTree as ET, sys
+
+          tree = ET.parse("target/site/jacoco/jacoco.xml")
+          for cls in tree.findall(".//class[@name='com/example/legacy/LegacyInvoiceEngine']"):
+              line = cls.find("counter[@type='LINE']")
+              missed, covered = int(line.attrib["missed"]), int(line.attrib["covered"])
+              ratio = covered / (missed + covered)
+              print(f"LegacyInvoiceEngine line ratio = {ratio:.4f}")
+              if ratio < 0.30:
+                  sys.exit("FAIL: Coverage dropped below legacy baseline 0.30!")
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `diff-cover target/site/jacoco/jacoco.xml --compare-branch=origin/main --fail-under=80` trên PR vá lỗi: lệnh in ra chi tiết từng dòng mới thêm ở `LegacyInvoiceEngine.java` đạt 100% -> **PASS** trong khi `ratchet_check.py` đảm bảo nền 30% không bị tụt.
+          - **Thực hành mở rộng:** Xóa thử 1 nhánh test cho điều kiện vừa sửa trong PR rồi chạy lại `diff-cover`: xác nhận pipeline chỉ báo lỗi đúng các dòng trong diff mới đạt 50% (< 80%) mà không bắt bẻ 1.000 dòng lịch sử cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm nhận báo cáo JaCoCo HTML có các dòng vàng, đỏ và xanh, nhưng reviewer chỉ chụp tỷ lệ chung để đánh giá một lớp phức tạp chưa từng được test. Người học cần đọc bằng chứng chi tiết theo dòng và nhánh để xác định những hành vi có ý nghĩa cần ưu tiên."
+        resolve: "Yêu cầu reviewer mở báo cáo HTML chi tiết đến cấp lớp và phương thức, ưu tiên kiểm tra các vùng màu đỏ (chưa thực thi hoàn toàn) và biểu tượng kim cương màu vàng (đã chạy dòng nhưng thiếu ít nhất một nhánh rẽ) tại các điểm quyết định nghiệp vụ, ngoại lệ và biên dữ liệu. Di chuột hoặc xem số nhánh missed trên từng dòng vàng để xác định chính xác điều kiện test cần bổ sung."
+        knowledge: "Quy ước màu trong JaCoCo HTML phân biệt trực quan: xanh lá là thực thi đủ cả dòng và tất cả nhánh, vàng là thực thi một phần (còn nhánh hoặc instruction chưa chạy), đỏ là chưa từng được chạm tới. Đọc chi tiết theo dòng giúp chuyển từ con số phần trăm vô hồn sang hành động thiết kế test cụ thể."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Ảnh chụp màn hình báo tỷ lệ chung `76%` không cho biết 24% còn thiếu là các getter vô hại hay là nhánh hủy giao dịch và xử lý gian lận.
+          - Trong JaCoCo HTML, một dòng code có **kim cương màu vàng** (`2 of 4 branches missed`) cho thấy câu lệnh `if` mới chỉ đi qua 1 hướng đúng/sai; còn các khối tô **đỏ** là toàn bộ kịch bản chưa từng được chạm tới trong bất kỳ test nào.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Script bóc tách XML ưu tiên vùng Đỏ/Vàng có `Complexity` cao):**
+          ```python
+          # inspect_jacoco_hotspots.py: đọc trực tiếp target/site/jacoco/jacoco.xml cho Code Review
+          import xml.etree.ElementTree as ET
+
+          tree = ET.parse("target/site/jacoco/jacoco.xml")
+          hotspots = []
+          for pkg in tree.findall("package"):
+              for cls in pkg.findall("class"):
+                  br = cls.find("counter[@type='BRANCH']")
+                  cx = cls.find("counter[@type='COMPLEXITY']")
+                  missed_br = int(br.attrib["missed"]) if br is not None else 0
+                  missed_cx = int(cx.attrib["missed"]) if cx is not None else 0
+                  if missed_br > 0 or missed_cx > 0:
+                      hotspots.append((missed_cx, missed_br, cls.attrib["name"]))
+
+          print("Top classes needing targeted tests (Missed Complexity, Missed Branches):")
+          for m_cx, m_br, name in sorted(hotspots, reverse=True)[:10]:
+              print(f" - {name}: missedCxty={m_cx}, missedBranches={m_br}")
+          ```
+          ```text
+          Bảng tra cứu đọc nhanh báo cáo JaCoCo HTML khi review PR:
+          [Xanh lá + Kim cương xanh] -> Đã chạy hết dòng và mọi nhánh rẽ bytecode tại dòng đó.
+          [Vàng    + Kim cương vàng] -> Đã chạy dòng nhưng thiếu nhánh (di chuột xem "X of Y branches missed").
+          [Đỏ      + Kim cương đỏ  ] -> Chưa từng thực thi lần nào -> ưu tiên kiểm tra nếu nằm ở nhánh nghiệp vụ/catch.
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn test jacoco:report && python3 inspect_jacoco_hotspots.py`, lấy tên lớp đứng đầu danh sách rồi mở trực tiếp file `target/site/jacoco/<package>/<Class>.java.html` để đếm chính xác dòng vàng/đỏ cần bổ sung ca kiểm thử.
+          - **Thực hành mở rộng:** Yêu cầu lập trình viên đính kèm ảnh chụp hoặc log liệt kê các nhánh missed còn lại trong phần mô tả PR kèm lý do (nếu là code phòng thủ không thể chạm tới) thay vì chỉ dán ảnh con số % tổng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Sau khi refactor một lớp tiện ích, JaCoCo hiển thị coverage giảm dù bộ test giữ nguyên; việc tách hàm tạo ra nhiều đường kiểm soát mới và một số phương thức không còn được gọi. Nhóm cần xác định thay đổi mẫu số, phạm vi mã thực thi và cách đối chiếu baseline trước sau."
+        resolve: "So sánh chi tiết bảng báo cáo trước và sau refactor theo từng lớp/phương thức trong JaCoCo XML/HTML: rà soát các phương thức mới phát sinh có 0% coverage (mã chết dư thừa sau khi tách hàm cần xóa hoặc kiểm thử trực tiếp) và các nhánh phòng thủ mới thêm (như kiểm tra null). Xóa mã chết không còn sử dụng và bổ sung test cho các hàm tách mới thực sự cần thiết trước khi đối chiếu lại với baseline."
+        knowledge: "Tỷ lệ coverage là thương số giữa phần đã phủ và tổng kích thước mã (mẫu số). Mọi tái cấu trúc làm tăng số phương thức, điều kiện bảo vệ hoặc để sót hàm không được gọi đều thay đổi mẫu số, khiến tỷ lệ phần trăm giảm dù bộ test cũ không hề bớt ca kiểm thử."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trước refactor, `StringCleaner` có 20 dòng (phủ 18 dòng = **90%**).
+          - Sau refactor, dev tách thành 3 helper nhỏ (thêm chữ ký hàm + `if (s == null) return "";`) và quên xóa 1 helper cũ `legacySanitize()` không còn ai gọi -> tổng dòng tăng lên 32 nhưng số dòng được test cũ chạy qua vẫn là 18 -> coverage tụt xuống `18 / 32 = 56.25%`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before/After xử lý dead code + Lệnh so sánh Baseline CSV):**
+          ```java
+          package com.example.util;
+
+          public class StringCleaner {
+              public static String cleanCode(String raw) {
+                  if (raw == null) { // Nhánh phòng thủ mới phát sinh sau refactor -> cần test riêng!
+                      return "";
+                  }
+                  return normalizeSpaces(raw).toUpperCase();
+              }
+
+              private static String normalizeSpaces(String input) {
+                  return input.trim().replaceAll("\\s+", " ");
+              }
+
+              // BEFORE refactor còn sót lại -> 0% coverage kéo tụt mẫu số:
+              // private static String legacySanitize(String s) { return s.replace("-", ""); }
+              // AFTER: xóa bỏ hoàn toàn mã chết nếu không còn caller nào.
+          }
+          ```
+          ```bash
+          # Xuất và đối chiếu chi tiết baseline trước/sau refactor bằng jacoco.csv
+          # Trước refactor (nhánh main): lưu target/site/jacoco/jacoco.csv -> jacoco-before.csv
+          # Sau refactor (nhánh hiện tại): chạy `mvn test jacoco:report`
+          python3 -c '
+          import csv
+          def load(p):
+              with open(p) as f:
+                  return {r["CLASS"]: r for r in csv.DictReader(f)}
+          b, a = load("jacoco-before.csv"), load("target/site/jacoco/jacoco.csv")
+          for c in a:
+              if c in b:
+                  print(c, "LINE missed:", b[c]["LINE_MISSED"], "->", a[c]["LINE_MISSED"],
+                           "BRANCH missed:", b[c]["BRANCH_MISSED"], "->", a[c]["BRANCH_MISSED"],
+                           "METHOD missed:", b[c]["METHOD_MISSED"], "->", a[c]["METHOD_MISSED"])
+          '
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy script đối chiếu `jacoco.csv`: thấy rõ cột `METHOD_MISSED` tăng thêm 1 (chỉ đúng hàm chết `legacySanitize`) và `BRANCH_MISSED` tăng thêm 2 (nhánh `raw == null`).
+          - Sau khi xóa `legacySanitize` và thêm `@Test void shouldReturnEmptyWhenInputIsNull()`, chạy lại `mvn test jacoco:report` để xác nhận tỷ lệ phủ phục hồi lên >= 90%.
+          - **Thực hành mở rộng:** Kiểm tra thêm các helper chuyển thành `public` vô tình làm lộ API mới chưa có test riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dự án Java chạy coverage tốt trên máy cá nhân nhưng runner CI mới báo thiếu thông tin dòng cho một số class vì artifact được biên dịch khác cấu hình debug. Nhóm cần đánh giá điều kiện liên hệ bytecode với source và vì sao tỷ lệ theo method hoặc instruction có thể còn trong khi báo cáo theo dòng kém tin cậy."
+        resolve: "Kiểm tra lại cờ biên dịch javac trên CI để bảo đảm thông tin gỡ lỗi không bị tắt (tránh dùng -g:none; mặc định giữ đầy đủ -g:lines,vars,source hoặc -g), đồng thời xác minh classDirectories khi tạo báo cáo khớp chính xác với các tệp .class đã được JaCoCo gắn agent lúc chạy test. Chạy lại build sạch trên CI để tái tạo LineNumberTable trước khi đánh giá báo cáo theo dòng."
+        knowledge: "JaCoCo tính instruction và method trực tiếp từ cấu trúc phương thức trong file .class, nhưng cần thuộc tính LineNumberTable và SourceFile trong bytecode để ánh xạ ngược về dòng mã nguồn. Nếu biên dịch bỏ thông tin debug hoặc lệch phiên bản class giữa lúc chạy test và lúc sinh report, chỉ số line coverage sẽ mất hoặc sai lệch."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trên CI mới, profile release hoặc tham số compiler truyền `<debug>false</debug>` (`javac -g:none`), làm file `.class` mất sạch hai bảng metadata là **`SourceFile`** và **`LineNumberTable`**.
+          - JaCoCo vẫn đếm được **Instruction** và **Method** vì cấu trúc bytecode phương thức còn nguyên, nhưng không thể ánh xạ offset bytecode về số dòng nguồn — cột Line hiện `n/a` hoặc báo `Source file not found`, hoặc tệ hơn nếu `.class` bị biên dịch lại khác lần chạy test thì CRC64 lệch hoàn toàn khiến report bỏ qua execution data.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Cấu hình Compiler Debug Symbols Maven/Gradle + Lệnh kiểm tra Bytecode):**
+          ```xml
+          <!-- Trích pom.xml: bảo đảm mọi build sinh bytecode chuẩn có đủ LineNumberTable & SourceFile -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <version>3.13.0</version>
+            <configuration>
+              <debug>true</debug>
+              <debuglevel>lines,vars,source</debuglevel>
+            </configuration>
+          </plugin>
+          ```
+          ```groovy
+          // Tương đương trong build.gradle
+          tasks.withType(JavaCompile).configureEach {
+              options.debug = true
+              options.debugOptions.debugLevel = "source,lines,vars"
+          }
+          ```
+          ```bash
+          # Lệnh triage trực tiếp trên artifact của runner CI
+          javap -v target/classes/com/example/order/OrderService.class | grep -E "SourceFile|LineNumberTable"
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy lệnh `javap -v` ở trên: nếu thiếu `SourceFile:` hoặc `LineNumberTable:`, thủ phạm chắc chắn là cờ `-g:none` của `javac` hoặc bước obfuscate/shrink trước khi report.
+          - Chạy `mvn clean verify` (không dùng cache `.class` cũ giữa hai step khác JDK/compiler) để xác nhận `Line Coverage` và link highlight dòng nguồn trong HTML hiển thị đầy đủ trở lại.
+          - **Thực hành mở rộng:** Kiểm tra log `jacoco:report` tìm thông báo cảnh báo `"Execution data for class ... does not match"` (dấu hiệu class lúc test và lúc report bị biên dịch ở hai thời điểm khác nhau làm đổi Class ID).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một API xử lý webhook có nhiều nhánh lỗi đầu vào, nhưng dữ liệu unit test được tạo ngẫu nhiên mỗi lần; JaCoCo trên CI dao động branch coverage dù không có thay đổi mã. Đội QA cần xác định cách giữ dữ liệu đo ổn định và khả năng tái tạo đúng tập tình huống đã thực thi."
+        resolve: "Loại bỏ dữ liệu ngẫu nhiên không kiểm soát cho các ca kiểm thử nhánh quyết định; thay bằng bộ dữ liệu đầu vào tất định (deterministic parameterized tests) bao phủ tường minh từng nhánh lỗi webhook hợp lệ/không hợp lệ. Nếu dùng fuzzing hoặc property-based testing để mở rộng kiểm thử, cố định seed hoặc lưu riêng thành bộ test bổ sung tách khỏi ngưỡng đo ổn định của quality gate."
+        knowledge: "Độ bao phủ ổn định trong CI đòi hỏi tập đường dẫn thực thi của bộ test phải tất định (deterministic) trên cùng một phiên bản mã. Sinh đầu vào ngẫu nhiên không cố định seed biến số nhánh được kích hoạt thành đại lượng ngẫu nhiên, khiến quality gate mất tính lặp lại."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Trong test webhook, dev dùng `new Random().nextInt(3)` để chọn ngẫu nhiên trạng thái sự kiện (`PAID`, `EXPIRED`, `INVALID_SIG`) nhằm "tiết kiệm viết nhiều test".
+          - Lần chạy CI thứ nhất sinh trúng `PAID` và `INVALID_SIG`, bỏ lỡ nhánh `EXPIRED` -> Branch Coverage đạt **72% (FAIL)**. Lần chạy lại (*re-run*) ngay trên cùng commit lại bốc trúng cả 3 nhánh -> Branch Coverage đạt **88% (PASS)**, biến quality gate thành trò tung đồng xu không thể tái lập.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Webhook Handler + Parameterized Test Tất định Before/After):**
+          ```java
+          package com.example.webhook;
+
+          public class WebhookProcessor {
+              public String process(String eventType, boolean signatureValid) {
+                  if (!signatureValid) {
+                      return "REJECT_INVALID_SIGNATURE";
+                  }
+                  return switch (eventType) {
+                      case "PAID" -> "MARK_ORDER_PAID";
+                      case "EXPIRED" -> "CANCEL_EXPIRED_ORDER";
+                      default -> "IGNORE_UNKNOWN_EVENT";
+                  };
+              }
+          }
+          ```
+          ```java
+          package com.example.webhook;
+
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+          import static org.junit.jupiter.api.Assertions.assertEquals;
+
+          class WebhookProcessorTest {
+              private final WebhookProcessor processor = new WebhookProcessor();
+
+              // AFTER (ĐÚNG): bộ dữ liệu đầu vào tất định 100%, phủ trọn mọi nhánh quyết định ở mỗi lần chạy
+              @ParameterizedTest(name = "event={0}, sigValid={1} => result={2}")
+              @CsvSource({
+                  "PAID,    false, REJECT_INVALID_SIGNATURE",
+                  "PAID,    true,  MARK_ORDER_PAID",
+                  "EXPIRED, true,  CANCEL_EXPIRED_ORDER",
+                  "REFUND,  true,  IGNORE_UNKNOWN_EVENT"
+              })
+              void shouldProcessEveryWebhookBranchDeterministically(
+                      String eventType, boolean signatureValid, String expected) {
+                  assertEquals(expected, processor.process(eventType, signatureValid));
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy 2 lần sạch độc lập và đối chiếu file kết quả bằng lệnh:
+            `mvn clean test jacoco:report && cp target/site/jacoco/jacoco.csv run1.csv && mvn clean test jacoco:report && diff -u run1.csv target/site/jacoco/jacoco.csv`
+            kết quả `diff` phải rỗng tuyệt đối (0 sai khác ở mọi bộ đếm).
+          - **Thực hành mở rộng:** Rà soát thêm các lời gọi `LocalDateTime.now()` hoặc `Instant.now()` trong logic kiểm tra hạn token webhook — tiêm `java.time.Clock` cố định (`Clock.fixed(...)`) trong test để coverage không bị nhảy nhánh bất ngờ vào cuối tháng hay lúc đổi ngày UTC.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một nhóm chuẩn bị phát hành Java service và thấy 92% line coverage, 74% branch coverage, nhiều phương thức rủi ro cao chưa được chạm; quản lý muốn dùng một con số duy nhất làm bằng chứng kiểm thử đủ. Người học cần đánh giá các chỉ số instruction, line, branch, method cùng mức ảnh hưởng nghiệp vụ để quyết định vùng kiểm thử bổ sung."
+        resolve: "Trình bày bảng phân tích đa chiều thay cho một con số tổng hợp: chỉ ra khoảng trống 26% branch coverage và các phương thức rủi ro cao đang ở 0% chính là điểm nghẽn phát hành tiềm ẩn bất kể line coverage đạt 92%. Yêu cầu hoàn thiện kiểm thử (cả unit và tích hợp) cho các phương thức rủi ro cao trước khi phát hành, kết hợp bằng chứng chất lượng assertion và kết quả kiểm thử chức năng."
+        knowledge: "Không một chỉ số đơn lẻ nào (instruction, line, branch hay method) đủ để chứng minh phần mềm sẵn sàng phát hành. Quyết định chất lượng phải kết hợp mức độ hạt mịn nhất (branch/instruction coverage) tại vùng mã rủi ro cao cùng độ tin cậy của assertion và các tầng kiểm thử khác."
+        answer: |
+          **1. Phân tích lỗi & Phản ví dụ:**
+          - Con số đơn lẻ `92% Line Coverage` dễ tạo ảo giác an toàn cho quản lý, che giấu hai sự thật nghiêm trọng: **26% nhánh rẽ logic (Branch)** chưa từng chạy và nhiều phương thức xử lý tiền/đối soát rủi ro cao nằm hoàn toàn ở **0% Method/Line**.
+          - Nếu chỉ lấy `92%` làm dấu tick "Đủ test -> Release", dịch vụ sẽ mang nguyên những nhánh lỗi biên và hàm quan trọng chưa từng kiểm tra ra phục vụ người dùng thật.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Ma trận Đánh giá Release + Gate Kiểm soát Phương thức Rủi ro 0%):**
+          ```text
+          +--------------------------+----------+--------+--------+--------------------------------------+
+          | Module / Vùng mã         | Line %   | Branch%| Method%| Quyết định Release Readiness         |
+          +--------------------------+----------+--------+--------+--------------------------------------+
+          | payment.RefundProcessor  |   40%    |   25%  |  3/6   | NO-GO: 3 hàm hoàn tiền ở 0%          |
+          | ledger.ReconcileService  |   78%    |   52%  |  8/8   | NO-GO: thiếu 48% nhánh lệch số dư    |
+          | catalog.ReadController   |   98%    |   95%  | 12/12  | GO: đã đủ Unit + IT + Assertion      |
+          | Toàn service (trung bình)|   92%    |   74%  |  94%   | TỔNG ĐẸP NHƯNG KHÔNG ĐỦ ĐIỀU KIỆN GO |
+          +--------------------------+----------+--------+--------+--------------------------------------+
+          ```
+          ```xml
+          <!-- Trích pom.xml: kết hợp ngưỡng METHOD = 1.00 (không sót hàm chết/bỏ quên) & BRANCH >= 0.85 tại gói Critical -->
+          <execution>
+            <id>release-readiness-gate</id>
+            <phase>verify</phase>
+            <goals><goal>check</goal></goals>
+            <configuration>
+              <rules>
+                <rule>
+                  <element>CLASS</element>
+                  <includes>
+                    <include>com.example.payment.*</include>
+                    <include>com.example.ledger.*</include>
+                  </includes>
+                  <limits>
+                    <limit><counter>METHOD</counter><value>COVEREDRATIO</value><minimum>1.00</minimum></limit>
+                    <limit><counter>BRANCH</counter><value>COVEREDRATIO</value><minimum>0.85</minimum></limit>
+                    <limit><counter>INSTRUCTION</counter><value>COVEREDRATIO</value><minimum>0.90</minimum></limit>
+                  </limits>
+                </rule>
+              </rules>
+            </configuration>
+          </execution>
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng:**
+          - Chạy `mvn clean verify` và tổng hợp đồng thời báo cáo từ `target/site/jacoco/jacoco.csv` (kiểm tra đủ 4 cột `INSTRUCTION`, `LINE`, `BRANCH`, `METHOD`) cùng kết quả Integration Test và PITest mutation score trước buổi họp Go/No-Go.
+          - **Thực hành mở rộng:** Với bất kỳ nhánh ngoại lệ hạ tầng cực hiếm không thể tái tạo trong test tự động, áp dụng quy trình **Waiver có thời hạn** (ghi rõ tên phương thức, rủi ro tồn đọng, người ký duyệt và ticket theo dõi) thay vì gộp chung vào một con số tổng để bỏ qua.
+        readmeRelated:
+          anchorList: []

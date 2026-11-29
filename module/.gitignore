@@ -1,5 +1,6 @@
 # Per-module transient working files
-**/content/temp/
+**/content/temp/*
+!**/content/temp/step5/
 **/src/main/resources/step7-temp/
 **/content/sheet/*/module.xlsx
 

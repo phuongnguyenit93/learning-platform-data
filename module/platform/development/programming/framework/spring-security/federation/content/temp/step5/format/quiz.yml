@@ -1,0 +1,733 @@
+quiz:
+  - groupID: 1
+    groupName: "SAML 2.0: Vai trò, Registration và Luồng SSO"
+    questions:
+      - index: 0
+        question: "Trong đăng nhập SAML 2.0, ứng dụng Spring Security nhận xác thực từ IdP đóng vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Resource Server bảo vệ API bằng bearer access token"
+            explanation: "Sai vì Resource Server xác thực các API request đến bằng OAuth2 bearer access token, không phải ứng dụng nhận SAML Assertion qua đăng nhập trình duyệt."
+          - id: B
+            answer: "Identity Provider (IdP) xác thực người dùng cho các SP"
+            explanation: "Sai vì Identity Provider (IdP) là hệ thống bên ngoài chịu trách nhiệm xác thực người dùng và phát hành SAML Assertion, không phải ứng dụng Spring tiếp nhận."
+          - id: C
+            answer: "Authorization Server phát hành OAuth2 access token"
+            explanation: "Sai vì Authorization Server phát hành token trong OAuth2/OIDC, còn trong SAML 2.0 SSO ứng dụng nhận khẳng định danh tính đóng vai trò Service Provider."
+          - id: D
+            answer: "Service Provider (SP) tin khẳng định danh tính từ IdP"
+            explanation: "Đúng vì trong kiến trúc SAML 2.0, ứng dụng Spring Security (`saml2Login()`) đóng vai trò Service Provider (SP) hay Relying Party, tin cậy và xác minh Assertion do IdP phát hành."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Spring Security SAML2, repository nào lưu các relying-party registration?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`OAuth2AuthorizedClientService` lưu cấu hình SAML SP/IdP"
+            explanation: "Sai vì `OAuth2AuthorizedClientService` dùng để lưu OAuth2 access/refresh token của client đã ủy quyền, không lưu cấu hình SAML SP/IdP."
+          - id: B
+            answer: "`RelyingPartyRegistrationRepository` lưu cấu hình SP/IdP"
+            explanation: "Đúng vì `RelyingPartyRegistrationRepository` (ví dụ `InMemoryRelyingPartyRegistrationRepository`) lưu các cấu hình `RelyingPartyRegistration` đại diện cho cặp SP và IdP trong Spring Security SAML2."
+          - id: C
+            answer: "`Saml2AuthenticationRequestRepository` lưu cấu hình SAML SP/IdP"
+            explanation: "Sai vì `Saml2AuthenticationRequestRepository` chỉ lưu tạm trạng thái `AuthnRequest` đã gửi đi giữa bước redirect tới IdP và callback về ACS."
+          - id: D
+            answer: "`ClientRegistrationRepository` lưu cấu hình SAML SP/IdP"
+            explanation: "Sai vì `ClientRegistrationRepository` dùng cho OAuth2/OIDC (`oauth2Login()`), không phải repository cấu hình SAML 2.0."
+        correctAnswerId: B
+      - index: 2
+        question: "Một `RelyingPartyRegistration` cần thông số nào để xử lý SAML SSO?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "OIDC issuer URI, client secret và JWKS của IdP"
+            explanation: "Sai vì `issuer-uri`, `client-secret` và JWKS là tham số cấu hình của OpenID Connect / OAuth2, không thuộc cấu hình SAML 2.0."
+          - id: B
+            answer: "IdP logout endpoint, NameIDPolicy và entity ID phía IdP"
+            explanation: "Sai vì cấu hình SAML SSO cốt lõi cần định danh SP (`entityId`), URL tiếp nhận phản hồi (`assertionConsumerServiceLocation`) và thông tin tin cậy IdP (như chứng thư xác minh + SSO location); logout endpoint không đủ để chạy SSO."
+          - id: C
+            answer: "HTTP session cookie, CSRF token và redirect URL"
+            explanation: "Sai vì session cookie và CSRF token là cơ chế bảo vệ HTTP của tầng web cục bộ, không phải thông số định nghĩa `RelyingPartyRegistration`."
+          - id: D
+            answer: "SP entity ID, ACS URL và chứng thư xác minh của IdP"
+            explanation: "Đúng vì `RelyingPartyRegistration` tối thiểu phải biết `entityId` của SP, `assertionConsumerServiceLocation` (ACS URL) để nhận SAML Response và chứng thư công khai đáng tin của IdP (kèm `entityId`/SSO URL của IdP) để xác minh chữ ký."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong ứng dụng có nhiều IdP SAML, `registrationId` giúp Spring Security làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn RelyingPartyRegistration tương ứng với IdP cần dùng"
+            explanation: "Đúng vì `registrationId` là khóa định danh trong `RelyingPartyRegistrationRepository`, được nhúng vào các URL mặc định như `/saml2/authenticate/{registrationId}` và `/login/saml2/sso/{registrationId}` để Spring Security chọn đúng IdP."
+          - id: B
+            answer: "Chọn quyền ADMIN từ thuộc tính NameID của user"
+            explanation: "Sai vì `registrationId` chọn cấu hình IdP cho luồng đăng nhập, không suy ra quyền `ADMIN` từ `NameID`."
+          - id: C
+            answer: "Chọn session ID mới theo tên của SAML response"
+            explanation: "Sai vì session ID do servlet container sinh ra sau khi xác thực hoặc quản lý phiên, không chọn theo tên SAML response thông qua `registrationId`."
+          - id: D
+            answer: "Chọn loại XML Signature từ tham số HTTP redirect"
+            explanation: "Sai vì thuật toán XML Signature được đọc từ phần tử `<ds:Signature>` và cấu hình chứng thư trong `RelyingPartyRegistration`, không lấy từ `registrationId` như tham số redirect."
+        correctAnswerId: A
+      - index: 4
+        question: "Với cấu hình mặc định, đường dẫn nào khởi tạo đăng nhập SAML 2.0 cho một registration?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`/oauth2/authorization/{registrationId}` khởi tạo OAuth2 login"
+            explanation: "Sai vì `/oauth2/authorization/{registrationId}` là endpoint mặc định khởi tạo luồng OAuth2/OIDC login, không phải SAML 2.0."
+          - id: B
+            answer: "`/login/oauth2/code/{registrationId}` tiếp nhận authorization code"
+            explanation: "Sai vì `/login/oauth2/code/{registrationId}` là redirect URI tiếp nhận authorization code của OAuth2/OIDC."
+          - id: C
+            answer: "`/login/saml2/sso/{registrationId}` tiếp nhận SAML Response"
+            explanation: "Sai vì `/login/saml2/sso/{registrationId}` là endpoint ACS tiếp nhận SAML Response gửi từ IdP về SP, không phải điểm khởi tạo AuthnRequest."
+          - id: D
+            answer: "`/saml2/authenticate/{registrationId}` khởi tạo AuthnRequest"
+            explanation: "Đúng vì `Saml2WebSsoAuthenticationRequestFilter` mặc định lắng nghe `/saml2/authenticate/{registrationId}` để tạo `AuthnRequest` và điều hướng trình duyệt tới IdP."
+        correctAnswerId: D
+      - index: 5
+        question: "Theo cấu hình mặc định, endpoint nào nhận SAML Response qua Assertion Consumer Service?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`/saml2/authenticate/{registrationId}` là ACS của Spring Security"
+            explanation: "Sai vì `/saml2/authenticate/{registrationId}` là endpoint khởi tạo yêu cầu đăng nhập SP-initiated (`AuthnRequest`), không phải Assertion Consumer Service."
+          - id: B
+            answer: "`/oauth2/authorization/{registrationId}` là ACS của Spring"
+            explanation: "Sai vì `/oauth2/authorization/{registrationId}` là endpoint khởi tạo đăng nhập OAuth2/OIDC."
+          - id: C
+            answer: "`/login/saml2/sso/{registrationId}` là ACS của Spring Security"
+            explanation: "Đúng vì `Saml2WebSsoAuthenticationFilter` mặc định xử lý POST SAML Response tại Assertion Consumer Service (ACS) có đường dẫn `/login/saml2/sso/{registrationId}`."
+          - id: D
+            answer: "`/login/oauth2/code/{registrationId}` là ACS của Spring"
+            explanation: "Sai vì `/login/oauth2/code/{registrationId}` là callback tiếp nhận authorization code của OAuth2/OIDC."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong SAML SP-initiated SSO, AuthnRequest có chức năng chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SP gửi yêu cầu xác thực tới IdP trước khi nhận Response"
+            explanation: "Đúng vì trong luồng SP-initiated SSO, SP tạo thông điệp `AuthnRequest` (chứa ID yêu cầu, Issuer, ACS URL) gửi qua trình duyệt tới IdP để yêu cầu xác thực người dùng."
+          - id: B
+            answer: "IdP gửi LogoutResponse tới SP sau khi kết thúc phiên"
+            explanation: "Sai vì thông điệp phản hồi kết thúc phiên là `LogoutResponse` trong luồng Single Logout (SLO), không phải `AuthnRequest`."
+          - id: C
+            answer: "IdP gửi chứng nhận SSL tới SP trước khi nhận Response"
+            explanation: "Sai vì chứng thư xác minh được trao đổi trước qua cấu hình/metadata tin cậy, không phải nội dung của `AuthnRequest` do IdP gửi."
+          - id: D
+            answer: "SP gửi JWT access token tới Resource Server để đăng nhập"
+            explanation: "Sai vì JWT access token là thành phần của OAuth2/OIDC, không liên quan đến `AuthnRequest` trong giao thức SAML 2.0."
+        correctAnswerId: A
+      - index: 7
+        question: "Trong SAML 2.0, Assertion được IdP phát hành chủ yếu mang thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Assertion nêu chủ thể, xác thực và attributes liên quan"
+            explanation: "Đúng vì SAML `Assertion` là tuyên bố XML do IdP phát hành chứa `Subject` (như `NameID`), `AuthnStatement` (thông tin xác thực), `Conditions` và `AttributeStatement` (các thuộc tính người dùng)."
+          - id: B
+            answer: "Danh sách private keys IdP và certificates của phía SP"
+            explanation: "Sai vì private key của IdP tuyệt đối không bao giờ gửi ra ngoài trong Assertion, còn certificate của SP thuộc cấu hình tin cậy riêng."
+          - id: C
+            answer: "Các endpoint SSO/SLO và certificates của IdP metadata"
+            explanation: "Sai vì danh sách endpoint SSO/SLO và public certificate của IdP nằm trong tài liệu SAML Metadata (`EntityDescriptor`), không phải trong Assertion của phiên đăng nhập."
+          - id: D
+            answer: "HTTP routing, controller mapping và headers của ứng dụng"
+            explanation: "Sai vì Assertion là tài liệu định danh bảo mật theo chuẩn SAML XML, không chứa thông tin HTTP routing hay mapping controller nội bộ của ứng dụng."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "SAML 2.0: Xác minh chữ ký, Điều kiện, Quyền và Logout"
+    questions:
+      - index: 0
+        question: "Khi kiểm tra SAML Response có chữ ký, khóa nào cần được dùng để xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa bí mật đăng nhập của người dùng vừa nhập ở IdP"
+            explanation: "Sai vì SP không bao giờ biết và cũng không dùng mật khẩu của người dùng để xác minh SAML Response."
+          - id: B
+            answer: "Public key IdP đáng tin đã được gắn với registration"
+            explanation: "Đúng vì SAML Response/Assertion được IdP ký bằng private key của IdP; SP phải dùng public key/chứng thư X.509 đáng tin của IdP đã cấu hình trong `RelyingPartyRegistration` để xác minh chữ ký."
+          - id: C
+            answer: "Khóa ký riêng của SP để xác minh các Response nhận được"
+            explanation: "Sai vì private key ký của SP dùng để SP ký `AuthnRequest` hoặc `LogoutRequest` gửi đi (hoặc giải mã nếu là decryption key), không dùng để xác minh chữ ký do IdP tạo."
+          - id: D
+            answer: "Khóa công khai được gửi từ URL kèm SAML Response chưa tin"
+            explanation: "Sai vì lấy khóa từ URL chưa được kiểm chứng tin cậy đi kèm response cho phép kẻ tấn công tự ký SAML Response giả mạo bằng cặp khóa của chính mình."
+        correctAnswerId: B
+      - index: 1
+        question: "Một SAML Response có XML Signature hợp lệ nhưng claims trích xuất nằm ngoài vùng đã ký; xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào AudienceRestriction để bỏ qua phạm vi chữ ký XML"
+            explanation: "Sai vì `AudienceRestriction` chỉ kiểm tra đối tượng thụ hưởng dự kiến, không thay thế cho đảm bảo toàn vẹn chữ ký XML trên các phần tử chứa claims."
+          - id: B
+            answer: "Từ chối: claims ngoài phần ký chưa có bảo đảm xác thực"
+            explanation: "Đúng vì theo nguyên tắc xác minh chữ ký XML (tránh XML Signature Wrapping), chỉ dữ liệu nằm trong phạm vi phần tử đã được ký và xác minh thành công mới đáng tin; claims nằm ngoài vùng ký phải bị từ chối."
+          - id: C
+            answer: "Coi chữ ký ở phần tử khác là hợp lệ cho claims chưa được ký"
+            explanation: "Sai vì chữ ký hợp lệ ở một node XML khác không bảo vệ tính toàn vẹn của các claims nằm ngoài tham chiếu `<ds:Reference>` của chữ ký đó."
+          - id: D
+            answer: "Dựa vào session cookie để xác nhận các claims không có chữ ký"
+            explanation: "Sai vì session cookie cục bộ không có khả năng chứng thực nguồn gốc và tính toàn vẹn của các claims XML mới nhận từ SAML Response."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong SAML Assertion, AudienceRestriction nên khớp với thông tin nào của SP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định danh entity ID của SP được phép nhận Assertion"
+            explanation: "Đúng vì phần tử `<saml:AudienceRestriction>` giới hạn Assertion chỉ hợp lệ cho đúng các Service Provider được liệt kê, do đó phải khớp với `entityID` của SP nhận Assertion."
+          - id: B
+            answer: "URI của OpenID Connect UserInfo endpoint tại IdP"
+            explanation: "Sai vì UserInfo endpoint là khái niệm của OpenID Connect, không dùng làm giá trị `Audience` trong SAML Assertion."
+          - id: C
+            answer: "Đường dẫn của HTTP logout controller tại ứng dụng"
+            explanation: "Sai vì `AudienceRestriction` kiểm tra định danh logic `entityID` của SP chứ không phải đường dẫn controller logout."
+          - id: D
+            answer: "Tên role mặc định mà ứng dụng Spring cấp cho user"
+            explanation: "Sai vì `AudienceRestriction` xác định SP đích nhận Assertion, không chứa tên role nội bộ của ứng dụng Spring."
+        correctAnswerId: A
+      - index: 3
+        question: "Kiểm tra Recipient của SubjectConfirmationData trong SAML giúp bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Recipient chỉ ra OAuth2 client secret dùng cho OIDC"
+            explanation: "Sai vì `Recipient` là thuộc tính trong SAML `SubjectConfirmationData`, không liên quan đến `client_secret` của OAuth2/OIDC."
+          - id: B
+            answer: "Recipient chỉ ra attributes để ánh xạ role của user"
+            explanation: "Sai vì thông tin ánh xạ role nằm trong `AttributeStatement`, không nằm trong thuộc tính `Recipient`."
+          - id: C
+            answer: "Recipient trỏ đúng ACS endpoint tiếp nhận tại SP"
+            explanation: "Đúng vì kiểm tra `Recipient` bảo đảm Assertion chỉ được gửi đến đúng Assertion Consumer Service (ACS) URL của SP này, ngăn chặn việc chuyển hướng/tái sử dụng Assertion sang một SP hoặc endpoint khác."
+          - id: D
+            answer: "Recipient chỉ ra bản ghi audit lưu ở database SP"
+            explanation: "Sai vì `Recipient` là địa chỉ ACS dự kiến trong thông điệp SAML, không phải định danh bản ghi audit trong DB."
+        correctAnswerId: C
+      - index: 4
+        question: "Với đăng nhập SAML bắt đầu từ SP, `InResponseTo` dùng để kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Response chứa access token cho đúng resource server"
+            explanation: "Sai vì SAML Response không chứa OAuth2 access token cho resource server và `InResponseTo` không dùng để kiểm tra điều đó."
+          - id: B
+            answer: "Response chứa đủ các SAML attributes ứng dụng yêu cầu"
+            explanation: "Sai vì việc kiểm tra đủ SAML attributes thuộc phần đọc `AttributeStatement`, còn `InResponseTo` liên kết phản hồi với yêu cầu."
+          - id: C
+            answer: "`InResponseTo` khớp ID AuthnRequest SP đã gửi"
+            explanation: "Đúng vì trong SP-initiated SSO, SP tạo `AuthnRequest` với một `ID` duy nhất; đối chiếu `InResponseTo` trong SAML Response/SubjectConfirmationData giúp bảo đảm phản hồi tương ứng đúng yêu cầu đã phát ra (chống login CSRF/unsolicited injection)."
+          - id: D
+            answer: "Response dùng đúng URL đăng xuất trên browser hiện tại"
+            explanation: "Sai vì `InResponseTo` trong đăng nhập khớp với `ID` của `AuthnRequest` trước đó chứ không kiểm tra URL đăng xuất."
+        correctAnswerId: C
+      - index: 5
+        question: "Các điều kiện `NotBefore` và `NotOnOrAfter` của SAML Assertion nhằm kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khoảng thời gian refresh token OAuth2 còn được sử dụng"
+            explanation: "Sai vì refresh token thuộc giao thức OAuth2, còn `NotBefore` và `NotOnOrAfter` là điều kiện hiệu lực thời gian của SAML Assertion."
+          - id: B
+            answer: "Khoảng thời gian Assertion được phép sử dụng để xác thực"
+            explanation: "Đúng vì `<saml:Conditions NotBefore=\"...\" NotOnOrAfter=\"...\">` (và trên `SubjectConfirmationData`) xác định cửa sổ thời gian hợp lệ mà Assertion được phép dùng để xác thực (tính cả clock skew cho phép)."
+          - id: C
+            answer: "Khoảng thời gian TLS certificate web server còn hiệu lực"
+            explanation: "Sai vì thời hạn TLS certificate của web server do chứng thư X.509 quy định ở tầng TLS handshake, không phải thuộc tính của SAML Assertion."
+          - id: D
+            answer: "Khoảng thời gian SP giữ cookie remember-me trên trình duyệt"
+            explanation: "Sai vì thời hạn cookie remember-me do cấu hình cookie của ứng dụng Spring quyết định, độc lập với `Conditions` của Assertion."
+        correctAnswerId: B
+      - index: 6
+        question: "Để giảm nguy cơ phát lại Assertion đã được chấp nhận, biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng thời gian lưu HTTP session thay cho kiểm tra replay ID"
+            explanation: "Sai vì kéo dài HTTP session không ngăn được kẻ tấn công gửi lại cùng một SAML Assertion tới ACS để tạo phiên mới."
+          - id: B
+            answer: "Nhận lại Assertion cũ nếu chữ ký IdP vẫn xác minh đúng"
+            explanation: "Sai vì chữ ký trên Assertion cũ vẫn hợp lệ về mặt mật mã cho tới khi hết hạn `NotOnOrAfter`; chấp nhận lại sẽ tạo lỗ hổng replay attack."
+          - id: C
+            answer: "Nới thời gian Assertion để tránh đồng hồ SP và IdP lệch"
+            explanation: "Sai vì nới lỏng thời gian hợp lệ (`clockSkew`) càng làm kéo dài khoảng thời gian Assertion cũ có thể bị phát lại."
+          - id: D
+            answer: "Lưu ID Assertion đã dùng và từ chối replay đến khi hết hạn"
+            explanation: "Đúng vì lưu lại Assertion ID (hoặc `Saml2ResponseValidator` kết hợp cache/replay store) cho đến hết `NotOnOrAfter` và từ chối nếu ID xuất hiện lại giúp chặn phát lại Assertion."
+        correctAnswerId: D
+      - index: 7
+        question: "Trong metadata SAML, `entityID` của IdP có ý nghĩa chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Là URI ACS mà trình duyệt POST SAML Response vào SP"
+            explanation: "Sai vì URI ACS là endpoint của SP (`AssertionConsumerService`), không phải `entityID` của IdP."
+          - id: B
+            answer: "Là mật khẩu quản trị IdP cần đưa vào cấu hình SP"
+            explanation: "Sai vì `entityID` là định danh công khai trong metadata SAML, không phải mật khẩu quản trị bí mật."
+          - id: C
+            answer: "Là session cookie để trình duyệt nối tiếp SSO login"
+            explanation: "Sai vì `entityID` là định danh cố định của thực thể IdP trong cấu hình tin cậy, không phải session cookie trên trình duyệt."
+          - id: D
+            answer: "Định danh thực thể IdP trong quan hệ tin cậy SAML"
+            explanation: "Đúng vì `entityID` là định danh duy nhất toàn cục của IdP trong SAML Metadata và nằm trong phần tử `<saml:Issuer>` của Response/Assertion để SP tra cứu đúng mối quan hệ tin cậy."
+        correctAnswerId: D
+      - index: 8
+        question: "Khi IdP xoay vòng chứng thư ký SAML, SP cần làm gì để giữ xác thực an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cập nhật chứng thư xác minh IdP đáng tin khi chuyển khóa"
+            explanation: "Đúng vì khi IdP xoay vòng chứng thư (key rollover), SP cần nạp thêm/cập nhật chứng thư xác minh đáng tin mới (thường giữ song song chứng thư cũ và mới trong giai đoạn chuyển tiếp) qua metadata hoặc cấu hình `RelyingPartyRegistration`."
+          - id: B
+            answer: "Thay chứng thư xác minh bằng key từ response chưa được tin"
+            explanation: "Sai vì lấy khóa từ response chưa được tin khiến bất kỳ kẻ tấn công nào cũng có thể chèn khóa giả và vượt qua bước xác minh chữ ký."
+          - id: C
+            answer: "Đổi entityID từng user để dùng chứng thư ký mới của IdP"
+            explanation: "Sai vì `entityID` là định danh của SP/IdP chứ không đổi theo từng user hay từng lần xoay vòng chứng thư."
+          - id: D
+            answer: "Bỏ bước kiểm chữ ký trong thời gian xoay vòng chứng thư"
+            explanation: "Sai vì tắt kiểm tra chữ ký trong lúc xoay vòng khóa sẽ mở toang lỗ hổng giả mạo danh tính hoàn toàn."
+        correctAnswerId: A
+      - index: 9
+        question: "Với SAML Assertion được mã hóa cho SP, thành phần nào cần cấu hình để giải mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa riêng của SP tương ứng chứng thư dùng mã hóa"
+            explanation: "Đúng vì IdP mã hóa Assertion bằng public key mã hóa (encryption certificate) của SP, nên SP phải cấu hình cặp private key tương ứng (`decryptionX509Credentials`) trong `RelyingPartyRegistration` để giải mã."
+          - id: B
+            answer: "Khóa công khai ký của IdP lấy từ metadata công bố"
+            explanation: "Sai vì public key ký của IdP chỉ dùng để xác minh chữ ký chứ không thể giải mã dữ liệu đã mã hóa bằng public key của SP."
+          - id: C
+            answer: "Khóa công khai TLS của endpoint ACS trên web server"
+            explanation: "Sai vì khóa TLS của web server phục vụ kết nối HTTPS và public key không thể dùng để giải mã SAML `EncryptedAssertion`."
+          - id: D
+            answer: "Khóa chia sẻ giữa các consumer trong Kafka cluster"
+            explanation: "Sai vì cụm Kafka không liên quan đến giải mã SAML Assertion của trình duyệt tại SP."
+        correctAnswerId: A
+      - index: 10
+        question: "Để ánh xạ SAML attributes thành quyền Spring, nguồn dữ liệu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "HTTP Referer do client đính kèm khi callback SAML"
+            explanation: "Sai vì HTTP `Referer` do trình duyệt gửi và dễ bị giả mạo, không thuộc Assertion đã ký từ IdP."
+          - id: B
+            answer: "Tên XML metadata chưa được kiểm tra nguồn đáng tin cậy"
+            explanation: "Sai vì metadata XML chưa được xác minh nguồn gốc không chứa quyền của từng user đăng nhập và không đáng tin cậy."
+          - id: C
+            answer: "Tham số `role` do trình duyệt gửi trong query string"
+            explanation: "Sai vì tin tham số `role` trong query string cho phép người dùng tự sửa URL để leo thang quyền tùy ý."
+          - id: D
+            answer: "Attributes từ `Saml2AuthenticatedPrincipal` đã xác minh"
+            explanation: "Đúng vì chỉ các attributes trích xuất từ `Saml2AuthenticatedPrincipal` sau khi SAML Response/Assertion đã vượt qua toàn bộ bước xác minh chữ ký và điều kiện mới đáng tin để chuyển thành `GrantedAuthority`."
+        correctAnswerId: D
+      - index: 11
+        question: "Khi xử lý SAML Single Logout, kiểm tra nào quan trọng tại ranh giới tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin NameID nhận qua query string không có signature"
+            explanation: "Sai vì chấp nhận yêu cầu logout chỉ qua `NameID` trên query string không có chữ ký cho phép kẻ tấn công cưỡng bức đăng xuất bất kỳ người dùng nào (Logout CSRF/DoS)."
+          - id: B
+            answer: "Xóa cookie trên client và bỏ qua trạng thái IdP"
+            explanation: "Sai vì chỉ xóa cookie phía client mà không xác thực thông điệp SLO sẽ bỏ qua ranh giới tin cậy giữa SP và IdP."
+          - id: C
+            answer: "Đăng xuất các session theo tên tài khoản chưa xác minh"
+            explanation: "Sai vì đăng xuất theo tên tài khoản chưa xác minh gây rủi ro tấn công hủy phiên trái phép."
+          - id: D
+            answer: "Kiểm thông điệp logout có xác thực và đúng phiên SSO"
+            explanation: "Đúng vì SAML Single Logout (SLO) phải xác minh chữ ký trên `LogoutRequest`/`LogoutResponse` bằng khóa tin cậy của đối tác và đối chiếu đúng `NameID`/`SessionIndex` hoặc `InResponseTo` của phiên SSO hiện tại."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "OIDC: Login, Xác minh ID Token và Ánh xạ quyền"
+    questions:
+      - index: 0
+        question: "Trong Spring Security, cấu hình nào dành cho đăng nhập OIDC dựa trên OAuth2?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`saml2Login()` xử lý authorization code của OIDC Provider"
+            explanation: "Sai vì `saml2Login()` cấu hình xác thực dựa trên SAML 2.0 XML, không xử lý luồng authorization code của OpenID Connect."
+          - id: B
+            answer: "`oauth2Login()` kết nối luồng xác thực với OIDC Provider"
+            explanation: "Đúng vì `http.oauth2Login(...)` trong Spring Security kích hoạt `OAuth2LoginConfigurer`, tự động hỗ trợ cả OAuth2 Login và OpenID Connect 1.0 (khi scope chứa `openid`) với OIDC Provider."
+          - id: C
+            answer: "`oauth2ResourceServer()` khởi tạo đăng nhập browser OIDC"
+            explanation: "Sai vì `oauth2ResourceServer()` dùng để bảo vệ API nhận bearer JWT hoặc opaque token, không phải luồng đăng nhập trình duyệt OIDC."
+          - id: D
+            answer: "`formLogin()` kiểm tra ID Token do OIDC Provider trả về"
+            explanation: "Sai vì `formLogin()` xử lý đăng nhập bằng biểu mẫu username/password truyền thống tại ứng dụng, không xử lý OIDC ID Token."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong OpenID Connect, ID Token chủ yếu chứng minh thông tin nào với RP?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ID Token liệt kê các SAML assertions của nhà cung cấp"
+            explanation: "Sai vì OIDC dùng JWT ID Token theo chuẩn OpenID Connect/JSON, không chứa SAML assertions."
+          - id: B
+            answer: "Access token cấp quyền API của những resource server khác"
+            explanation: "Sai vì việc cấp quyền truy cập API cho resource server là vai trò của access token, không phải mục đích chính của ID Token."
+          - id: C
+            answer: "ID Token mô tả kết quả đăng nhập và danh tính người dùng"
+            explanation: "Đúng vì ID Token là JWT đã ký xác nhận sự kiện xác thực người dùng thành công tại OIDC Provider, chứa các claims về danh tính (`sub`, `iss`, `aud`, `exp`, `auth_time`...)."
+          - id: D
+            answer: "ID Token chứa thông tin client discovery của provider"
+            explanation: "Sai vì thông tin cấu hình provider discovery nằm ở tài liệu `.well-known/openid-configuration`, không phải nội dung chính của ID Token."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong Spring Security OAuth2/OIDC, repository nào chứa cấu hình client và provider?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ReactiveJwtDecoder` lưu client ID và OIDC provider settings"
+            explanation: "Sai vì `ReactiveJwtDecoder` chỉ giải mã và xác minh JWT trên ứng dụng Reactive, không phải kho lưu trữ các `ClientRegistration`."
+          - id: B
+            answer: "`ClientRegistrationRepository` lưu client ID cùng IdP config"
+            explanation: "Đúng vì `ClientRegistrationRepository` (ví dụ `InMemoryClientRegistrationRepository`) lưu danh sách `ClientRegistration` gồm `clientId`, `clientSecret`, `scopes`, `redirectUri` và chi tiết OIDC Provider."
+          - id: C
+            answer: "`OAuth2AuthorizedClientRepository` lưu provider metadata gốc"
+            explanation: "Sai vì `OAuth2AuthorizedClientRepository` lưu trạng thái token (`OAuth2AuthorizedClient` gồm access/refresh token) của từng user đã ủy quyền, không lưu provider metadata gốc."
+          - id: D
+            answer: "`RelyingPartyRegistrationRepository` lưu OIDC client settings"
+            explanation: "Sai vì `RelyingPartyRegistrationRepository` là repository cấu hình của SAML 2.0, không phải OIDC."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi khai báo OIDC `issuer-uri`, cơ chế discovery giúp lấy thông tin nào từ provider?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứng thư ký SAML, ACS URL và NameIDPolicy của IdP"
+            explanation: "Sai vì chứng thư SAML, ACS URL và `NameIDPolicy` thuộc tài liệu SAML Metadata, không phải OIDC discovery."
+          - id: B
+            answer: "UserInfo attributes và ID Token của user đang đăng nhập"
+            explanation: "Sai vì thuộc tính UserInfo và ID Token được trả về khi từng người dùng đăng nhập, không nằm trong tài liệu discovery công khai của provider."
+          - id: C
+            answer: "Dữ liệu HTTP session hiện tại của browser tại ứng dụng"
+            explanation: "Sai vì HTTP session thuộc runtime của web server RP, không đến từ endpoint discovery của IdP."
+          - id: D
+            answer: "Issuer, token/authorization endpoints và JWKS URI của IdP"
+            explanation: "Đúng vì từ `issuer-uri`, `ClientRegistrations.fromIssuerLocation(...)` gọi tới `/.well-known/openid-configuration` để tự động nạp `issuer`, `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint` và `jwks_uri`."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi xác minh ID Token, claim `iss` cần được đối chiếu với giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Địa chỉ IP do proxy chuyển tiếp trong request callback"
+            explanation: "Sai vì địa chỉ IP của proxy mạng không liên quan đến định danh `iss` (issuer) của OIDC Provider trong JWT."
+          - id: B
+            answer: "Issuer đã được tin trong cấu hình client/provider đang dùng"
+            explanation: "Đúng vì `OidcIdTokenValidator` đối chiếu claim `iss` trong ID Token với giá trị `issuerUri` đã cấu hình và tin cậy trên `ClientRegistration` của provider đó."
+          - id: C
+            answer: "Địa chỉ Referer của trình duyệt trước khi redirect tới RP"
+            explanation: "Sai vì header `Referer` của trình duyệt không phải nguồn xác định nhà phát hành ID Token tin cậy."
+          - id: D
+            answer: "Giá trị state được client gửi vào OAuth2 authorization URL"
+            explanation: "Sai vì tham số `state` dùng để gắn kết phiên yêu cầu OAuth2 chống CSRF, không phải giá trị để đối chiếu claim `iss`."
+        correctAnswerId: B
+      - index: 5
+        question: "Trong OIDC ID Token, claim `aud` dùng để kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ID Token nhắm tới SAML ACS endpoint của ứng dụng"
+            explanation: "Sai vì `aud` trong OIDC ID Token không liên quan đến SAML ACS endpoint."
+          - id: B
+            answer: "ID Token nhắm tới client ID đã đăng ký của RP"
+            explanation: "Đúng vì claim `aud` (Audience) xác định danh sách đối tượng được phép nhận ID Token; RP phải kiểm tra `aud` có chứa `clientId` đã đăng ký của mình (và kiểm `azp` nếu có nhiều audience) để chống nhầm lẫn token."
+          - id: C
+            answer: "ID Token nhắm tới Kafka group xử lý login event"
+            explanation: "Sai vì Kafka group không phải đối tượng nhận ID Token trong giao thức OpenID Connect."
+          - id: D
+            answer: "ID Token trỏ tới URL refresh token của trình duyệt"
+            explanation: "Sai vì `aud` chứa định danh `clientId` chứ không phải URL refresh token."
+        correctAnswerId: B
+      - index: 6
+        question: "Nếu ID Token đã vượt `exp` sau khi tính clock skew được phép, RP nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ chối ID Token quá hạn, không tạo phiên đăng nhập"
+            explanation: "Đúng vì claim `exp` đánh dấu thời điểm hết hạn của ID Token; nếu đã quá hạn vượt mức `clockSkew` cho phép, bộ xác thực phải từ chối để ngăn tái sử dụng token cũ."
+          - id: B
+            answer: "Tiếp tục đăng nhập khi chữ ký JWT còn xác minh đúng"
+            explanation: "Sai vì chữ ký hợp lệ chỉ chứng minh token do IdP tạo trước đây; token hết hạn vẫn không còn giá trị để thiết lập phiên đăng nhập mới."
+          - id: C
+            answer: "Đổi claim exp trong payload ID Token trước khi tạo phiên"
+            explanation: "Sai vì sửa payload JWT làm hỏng chữ ký và việc tự gia hạn `exp` phía RP phá vỡ hoàn toàn bảo mật của token."
+          - id: D
+            answer: "Dùng URL trong token header để xin private key giải mã"
+            explanation: "Sai vì ID Token dùng ký bất đối xứng (JWS) được xác minh bằng public key từ JWKS tin cậy, không xin private key từ URL trong header."
+        correctAnswerId: A
+      - index: 7
+        question: "Với OIDC authentication request có `nonce`, kiểm tra nonce trong ID Token giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển access token thành ID Token theo cùng signature"
+            explanation: "Sai vì `nonce` không biến access token thành ID Token; nó là chuỗi ngẫu nhiên dùng để chống token replay."
+          - id: B
+            answer: "Ràng buộc ID Token với yêu cầu đăng nhập đã khởi tạo"
+            explanation: "Đúng vì client tạo `nonce` ngẫu nhiên gắn vào authorization request (và lưu ở session/repository) rồi đối chiếu với claim `nonce` trong ID Token trả về, ràng buộc token với đúng phiên đăng nhập đó."
+          - id: C
+            answer: "Chọn callback URL dựa trên tên người dùng trong ID Token"
+            explanation: "Sai vì callback URL (`redirect_uri`) được cố định theo cấu hình đăng ký client chứ không chọn từ `nonce` hay tên người dùng."
+          - id: D
+            answer: "Xác định thời hạn lưu cookie trên OIDC Provider"
+            explanation: "Sai vì `nonce` là giá trị chống phát lại một lần cho ID Token, không quy định thời hạn cookie trên OIDC Provider."
+        correctAnswerId: B
+      - index: 8
+        question: "Trong authorization code login, tham số OAuth2 `state` chủ yếu bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh XML Signature của SAML Response trước xử lý"
+            explanation: "Sai vì `state` là tham số ngẫu nhiên của OAuth2/OIDC trên HTTP redirect, không phải cơ chế xác minh XML Signature của SAML."
+          - id: B
+            answer: "Gán quyền quản trị theo mã HTTP status của callback"
+            explanation: "Sai vì `state` không mang thông tin gán quyền quản trị hay mã HTTP status."
+          - id: C
+            answer: "Gắn phản hồi với yêu cầu ban đầu để ngăn CSRF"
+            explanation: "Đúng vì RP lưu `state` cục bộ trước khi redirect tới IdP và đối chiếu lại khi nhận `code` ở callback, bảo đảm phản hồi khớp đúng phiên trình duyệt đã khởi tạo yêu cầu và ngăn tấn công CSRF."
+          - id: D
+            answer: "Cấp client secret mới cho mỗi lần redirect login"
+            explanation: "Sai vì `client_secret` là thông tin mật cố định của client (hoặc xoay vòng định kỳ ở kênh quản trị), không cấp mới bằng `state` trên mỗi redirect."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi xác minh chữ ký JWT ID Token, RP nên lấy JWK Set từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JWKS URI tin cậy lấy từ provider metadata đã được kiểm"
+            explanation: "Đúng vì RP chỉ được lấy tập khóa công khai (JWK Set) từ `jwkSetUri` đã cấu hình tĩnh hoặc tải từ OIDC discovery của `issuer-uri` tin cậy."
+          - id: B
+            answer: "Từ giá trị `jku` tùy ý trong JWT header nhận được"
+            explanation: "Sai vì tự động tải khóa từ URL `jku` nằm trong JWT header chưa xác minh cho phép kẻ tấn công trỏ tới server của chính mình và ký JWT giả mạo."
+          - id: C
+            answer: "Từ query param jwks do browser gửi vào HTTP callback"
+            explanation: "Sai vì tham số query từ trình duyệt là đầu vào không đáng tin, hoàn toàn có thể bị người dùng hoặc kẻ tấn công sửa đổi."
+          - id: D
+            answer: "Từ OAuth2 access token của tài khoản chưa liên quan"
+            explanation: "Sai vì OAuth2 access token không dùng để phân phối JWK Set xác minh chữ ký ID Token."
+        correctAnswerId: A
+      - index: 10
+        question: "Về phạm vi sử dụng, access token khác ID Token OIDC ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Access token bảo vệ XML Signature; ID Token chứa SP metadata"
+            explanation: "Sai vì cả access token và ID Token trong OIDC đều không liên quan đến XML Signature hay SAML SP metadata."
+          - id: B
+            answer: "Access token mô tả danh tính; ID Token cấp quyền API trực tiếp"
+            explanation: "Sai vì định nghĩa bị đảo ngược: chính ID Token mới mô tả sự kiện xác thực và danh tính người dùng cho RP, còn access token dùng để gọi API."
+          - id: C
+            answer: "Access token dành cho SAML ACS; ID Token dùng refresh token"
+            explanation: "Sai vì cả hai token đều thuộc hệ sinh thái OAuth2/OIDC, không phải một bên cho SAML ACS."
+          - id: D
+            answer: "Access token dùng ủy quyền API; ID Token nói về đăng nhập"
+            explanation: "Đúng vì trong OIDC, ID Token dành cho Relying Party xác nhận người dùng đã đăng nhập, còn access token được cấp để ủy quyền gọi các API/UserInfo ở Resource Server."
+        correctAnswerId: D
+      - index: 11
+        question: "Trong Spring Security OIDC, service nào có thể nạp UserInfo cho OidcUser sau đăng nhập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JwtAuthenticationConverter` lấy UserInfo bằng AuthnRequest"
+            explanation: "Sai vì `JwtAuthenticationConverter` chuyển JWT bearer thành `Authentication` ở Resource Server, không gọi UserInfo bằng SAML `AuthnRequest`."
+          - id: B
+            answer: "`Saml2AuthenticationToken` dùng UserInfo tạo OidcUser"
+            explanation: "Sai vì `Saml2AuthenticationToken` thuộc luồng xác thực SAML 2.0, không tạo `OidcUser`."
+          - id: C
+            answer: "`OidcUserService` nạp UserInfo để xây OidcUser"
+            explanation: "Đúng vì `OidcUserService` nhận `OidcUserRequest` (gồm `ClientRegistration`, access token và `OidcIdToken`), tùy chọn gọi UserInfo endpoint để hợp nhất claims và tạo đối tượng `OidcUser`."
+          - id: D
+            answer: "`DefaultOAuth2UserService` giải mã SAML Assertion từ IdP"
+            explanation: "Sai vì `DefaultOAuth2UserService` nạp thông tin user OAuth2 thuần túy (không OIDC) chứ không giải mã SAML Assertion."
+        correctAnswerId: C
+      - index: 12
+        question: "Để chuyển authorities nhận từ OIDC thành các quyền Spring, điểm mở rộng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`JwtDecoder` ánh xạ role bằng metadata SAML của ứng dụng"
+            explanation: "Sai vì `JwtDecoder` giải mã và xác minh chữ ký/claims của JWT, không dùng SAML metadata để ánh xạ role cho `oauth2Login()`."
+          - id: B
+            answer: "`RelyingPartyRegistration` ánh xạ role từ URL endpoint ACS"
+            explanation: "Sai vì `RelyingPartyRegistration` là cấu hình SAML 2.0 và không đảm nhận chuyển đổi authorities cho OIDC."
+          - id: C
+            answer: "`GrantedAuthoritiesMapper` ánh xạ authorities khi đăng nhập"
+            explanation: "Đúng vì `GrantedAuthoritiesMapper` (cấu hình trên `userAuthoritiesMapper` của `oauth2Login()` hoặc `OidcUserService`) chuyển đổi tập authorities/claims thô từ IdP sang tập `GrantedAuthority` theo quy ước của ứng dụng."
+          - id: D
+            answer: "`OAuth2AuthorizationRequestResolver` cấp role từ logout request"
+            explanation: "Sai vì `OAuth2AuthorizationRequestResolver` tùy biến authorization request gửi đi lúc bắt đầu login, không ánh xạ authorities từ logout request."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "SSO Logout, Đa tenant và Kiểm thử Ranh giới Tin cậy"
+    questions:
+      - index: 0
+        question: "Để khởi tạo OIDC RP-Initiated Logout tại IdP, handler nào phù hợp khi provider hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SecurityContextLogoutHandler` tự gọi end_session_endpoint của IdP"
+            explanation: "Sai vì `SecurityContextLogoutHandler` chỉ xóa `SecurityContext` và hủy phiên cục bộ, không điều hướng trình duyệt tới `end_session_endpoint` của IdP."
+          - id: B
+            answer: "`CookieClearingLogoutHandler` xóa cookie để gọi end_session_endpoint"
+            explanation: "Sai vì `CookieClearingLogoutHandler` chỉ xóa các cookie HTTP được chỉ định ở phía ứng dụng, không gọi `end_session_endpoint`."
+          - id: C
+            answer: "`Saml2RelyingPartyInitiatedLogoutSuccessHandler` gọi OIDC endpoint"
+            explanation: "Sai vì `Saml2RelyingPartyInitiatedLogoutSuccessHandler` dùng cho SAML 2.0 Single Logout chứ không phải chuẩn OIDC RP-Initiated Logout."
+          - id: D
+            answer: "`OidcClientInitiatedLogoutSuccessHandler` dùng end_session_endpoint"
+            explanation: "Đúng vì `OidcClientInitiatedLogoutSuccessHandler` đọc `end_session_endpoint` từ metadata của `ClientRegistration`, đính kèm `id_token_hint` và `post_logout_redirect_uri` để chuyển hướng đăng xuất tại OIDC Provider."
+        correctAnswerId: D
+      - index: 1
+        question: "Nếu ứng dụng chỉ hủy local HTTP session nhưng IdP SSO session còn hiệu lực, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lần login sau có thể SSO lại mà không nhập mật khẩu"
+            explanation: "Đúng vì nếu phiên SSO tại IdP vẫn còn hiệu lực, khi người dùng quay lại ứng dụng và được chuyển hướng tới IdP, IdP sẽ nhận diện cookie phiên SSO cũ và tự động cấp xác thực lại mà không hỏi mật khẩu."
+          - id: B
+            answer: "Các access token do IdP cấp sẽ bị thu hồi khi SP logout"
+            explanation: "Sai vì hủy HTTP session cục bộ không tự động thông báo cho IdP thu hồi các access token đã cấp trước đó."
+          - id: C
+            answer: "SP từ chối phiên OIDC mới sau khi browser xóa cookie"
+            explanation: "Sai vì SP sẽ bắt đầu một luồng đăng nhập OIDC mới bình thường chứ không từ chối phiên mới chỉ vì cookie cũ đã bị xóa."
+          - id: D
+            answer: "IdP kết thúc các phiên liên quan khi SP xóa cookie local"
+            explanation: "Sai vì xóa cookie cục bộ của SP không làm IdP tự kết thúc phiên SSO đang mở ở domain của IdP."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong ứng dụng SSO đa tenant, cách chọn IdP an toàn hơn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin IdP metadata từ URL do browser gửi cho SP lúc đăng nhập"
+            explanation: "Sai vì tin URL metadata do trình duyệt gửi lên cho phép kẻ tấn công chỉ định IdP giả mạo do mình kiểm soát để đăng nhập vào bất kỳ tenant nào."
+          - id: B
+            answer: "Dùng SAML Issuer trong response chưa ký để tạo trust mới"
+            explanation: "Sai vì không bao giờ được tự động tin tưởng hoặc tạo mới registration chỉ từ trường `Issuer` chưa được xác minh trong một response chưa tin cậy."
+          - id: C
+            answer: "Map host/path đã kiểm soát sang registration trong allowlist"
+            explanation: "Đúng vì ánh xạ từ host/subdomain hoặc path đã kiểm soát (như `{registrationId}`) vào danh sách `ClientRegistration`/`RelyingPartyRegistration` nằm trong allowlist đã đăng ký trước giúp cô lập ranh giới tin cậy cho từng tenant."
+          - id: D
+            answer: "Dùng JWKS từ domain có trong header JWT chưa được tin"
+            explanation: "Sai vì lấy JWKS từ domain bất kỳ trong header JWT mà không đối chiếu allowlist sẽ phá vỡ ranh giới tin cậy đa tenant."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi xử lý OIDC nhiều issuer, cách nào tránh mở rộng trust từ JWT tùy ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho access token quyết định danh sách tenant của hệ thống"
+            explanation: "Sai vì chấp nhận danh sách tenant trực tiếp từ token chưa xác minh ranh giới tin cậy có thể dẫn đến truy cập chéo tenant."
+          - id: B
+            answer: "Giới hạn issuer/registration theo các provider đã tin cậy"
+            explanation: "Đúng vì sử dụng `JwtIssuerAuthenticationManagerResolver` (hoặc allowlist issuer tin cậy) chỉ chấp nhận các `iss` đã đăng ký tường minh, từ chối mọi token có issuer lạ."
+          - id: C
+            answer: "Đọc claim `iss` rồi tải JWKS URI do token gợi ý"
+            explanation: "Sai vì tự động tải JWKS dựa trên claim `iss` do token gợi ý mà không kiểm allowlist khiến ứng dụng dễ bị lừa tin khóa công khai của kẻ tấn công (SSRF/JWT spoofing)."
+          - id: D
+            answer: "Dùng client secret chung cho các issuer không liên quan"
+            explanation: "Sai vì dùng chung secret giữa các issuer không liên quan làm mất cô lập mật mã giữa các tenant/provider."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi ánh xạ group/role từ IdP sang quyền nội bộ, biện pháp nào giảm nguy cơ leo thang quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ánh xạ claims đã xác minh theo policy từng tenant/issuer"
+            explanation: "Đúng vì chỉ sau khi xác minh chữ ký và các điều kiện tin cậy mới trích xuất claims về group/role, đồng thời áp dụng bảng ánh xạ riêng theo từng `tenant`/`issuer` để tránh một tenant tự nhận quyền cao của hệ thống hoặc tenant khác."
+          - id: B
+            answer: "Gộp group từ tenant khác khi tên tài khoản trùng nhau"
+            explanation: "Sai vì gộp quyền dựa trên tên tài khoản trùng giữa các tenant khác nhau gây rò rỉ và leo thang quyền chéo tenant nghiêm trọng."
+          - id: C
+            answer: "Tin role trong cookie khi ID Token thiếu group claims"
+            explanation: "Sai vì cookie từ trình duyệt không được ký bởi IdP và có thể bị chỉnh sửa nếu thiếu bảo vệ, không thể dùng thay cho claims xác thực."
+          - id: D
+            answer: "Dùng query `role=ADMIN` ghi đè group IdP cung cấp"
+            explanation: "Sai vì cho phép tham số query `role=ADMIN` ghi đè quyền từ IdP tạo ra lỗ hổng leo thang quyền trực tiếp."
+        correctAnswerId: A
+      - index: 5
+        question: "Với MockMvc và spring-security-test, postprocessor nào tạo phiên OIDC giả lập để test authorization?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`jwt()` tạo OIDC login session bằng authorization code"
+            explanation: "Sai vì `jwt()` mô phỏng xác thực Bearer JWT cho OAuth2 Resource Server chứ không tạo phiên đăng nhập OIDC (`OidcUser`) với authorization code."
+          - id: B
+            answer: "`saml2Login()` tạo OIDC principal từ JWT ID Token"
+            explanation: "Sai vì `saml2Login()` của `SecurityMockMvcRequestPostProcessors` tạo phiên giả lập cho `Saml2AuthenticatedPrincipal`, không phải `OidcUser`."
+          - id: C
+            answer: "`oidcLogin()` tạo principal OIDC giả với các authorities"
+            explanation: "Đúng vì `SecurityMockMvcRequestPostProcessors.oidcLogin()` tạo sẵn `OidcUser` và `OAuth2AuthenticationToken` với claims/ID Token/authorities giả lập trong `SecurityContext` để kiểm thử phân quyền trên MockMvc."
+          - id: D
+            answer: "`oauth2Client()` xác minh ID Token và login OIDC đầy đủ"
+            explanation: "Sai vì `oauth2Client()` giả lập `OAuth2AuthorizedClient` cho client gọi downstream API, không thực hiện xác minh ID Token hay tạo phiên đăng nhập OIDC."
+        correctAnswerId: C
+      - index: 6
+        question: "Khi kiểm thử negative cases tại ranh giới tin cậy SAML, tổ hợp nào bao quát nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm NameID mapping, group roles và logout redirect"
+            explanation: "Sai vì kiểm tra `NameID`, roles và logout redirect mới tập trung vào luồng chức năng hợp lệ, chưa kiểm thử các điều kiện từ chối tấn công tại ranh giới tin cậy."
+          - id: B
+            answer: "Kiểm redirect URI, cookie flags, session rotation và SameSite"
+            explanation: "Sai vì kiểm tra cờ cookie và SameSite thuộc cấu hình phiên HTTP chung, chưa bao phủ các lỗi mật mã và điều kiện của giao thức SAML."
+          - id: C
+            answer: "Chữ ký sai, sai audience/recipient, hết hạn và replay"
+            explanation: "Đúng vì bộ negative test tại ranh giới tin cậy SAML phải kiểm chứng SP từ chối Response có chữ ký sai/bị sửa XML, sai `Audience`/`Recipient`, quá hạn `NotOnOrAfter` và Assertion bị replay."
+          - id: D
+            answer: "Kiểm signature hợp lệ, metadata load và happy-path login"
+            explanation: "Sai vì chỉ kiểm tra chữ ký hợp lệ và happy-path login sẽ không phát hiện được cấu hình lỏng lẻo khi nhận thông điệp độc hại."
+        correctAnswerId: C

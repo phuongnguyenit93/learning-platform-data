@@ -1,0 +1,1355 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Chọn mô hình lưu trữ và thiết kế mô hình dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định yêu cầu về độ bền, tính nhất quán và khả năng truy vấn trước khi chọn giải pháp persistence cho một ứng dụng như thế nào?"
+        knowledge: "Các trục tiêu chí chọn hệ lưu trữ: mức độ bền vững (durability/WAL/fsync), mô hình nhất quán (ACID mạnh hay eventual consistency), độ phức tạp truy vấn (JOIN, lọc đa chiều, toàn văn), tỉ lệ đọc/ghi và yêu cầu mở rộng."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi chọn công nghệ persistence, tôi khảo sát 4 trục yêu cầu cốt lõi của miền dữ liệu: **mức độ bền vững (durability)**, **mô hình nhất quán (consistency)**, **mẫu truy vấn & quan hệ (access patterns)** và **tải đọc/ghi kèm nhu cầu mở rộng**.
+
+          **Phân tích 4 trục tiêu chí đánh giá:**
+          1. **Độ bền (Durability):** Dữ liệu giao dịch tiền tệ bắt buộc ghi bền vững ngay khi commit (`WAL` + `fsync` + synchronous/quorum replication, chấp nhận mất `0` bản ghi); ngược lại dữ liệu telemetry/session tạm có thể chấp nhận trễ hoặc mất vài giây để đổi lấy thông lượng ghi.
+          2. **Tính nhất quán (Consistency):** Có cần giao dịch ACID đa bảng/đa bản ghi hay chấp nhận *eventual consistency*?
+          3. **Khả năng truy vấn (Query Complexity):** Tra cứu theo khóa chính `O(1)`, lọc đa chiều/sắp xếp động, JOIN nhiều bảng hay tìm kiếm toàn văn?
+          4. **Tỉ lệ đọc/ghi & Tải:** Ghi nối tốc độ cao (append-only) hay đọc phức tạp, cần phân mảnh (sharding) hoặc read replica hay không.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - Ví điện tử / Đơn hàng: Durability=fsync+WAL, Consistency=ACID, Query=JOIN+Filter -> Chọn RDBMS (PostgreSQL).
+          - Phiên đăng nhập / Giỏ hàng tạm: Durability=thấp, Consistency=eventual, Query=Get/Set by ID -> Chọn Redis.
+          - Hóa đơn PDF / Ảnh sản phẩm: File lớn 5MB+, đọc tuần tự -> Lưu Blob trên S3 + lưu metadata URL trong RDBMS.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Chọn NoSQL "vì sợ SQL không scale" trong khi mô hình dữ liệu đầy quan hệ chéo và cần giao dịch ACID — dẫn tới tự phải viết lại cơ chế JOIN và lock phức tạp trên tầng ứng dụng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh lưu trữ quan hệ, document, key-value và tệp dựa trên mô hình truy cập dữ liệu ra sao?"
+        knowledge: "Đặc trưng mô hình truy cập của từng loại lưu trữ: RDBMS (lược đồ chặt, JOIN, giao dịch ACID), Document (dữ liệu lồng nhau theo aggregate, schema linh hoạt), Key-Value (tra cứu theo khóa đơn O(1), thông lượng cao) và File/Object Storage (blob lớn, ghi nối/đọc tuần tự)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn mô hình lưu trữ theo **mẫu truy cập dữ liệu (access pattern)** thay vì sở thích công nghệ: RDBMS tối ưu cho quan hệ và ACID, Document cho aggregate lồng nhau, Key-Value cho tra cứu khóa đơn siêu nhanh, còn File/Object Storage cho dữ liệu nhị phân kích thước lớn.
+
+          **Bảng so sánh 4 mô hình lưu trữ:**
+          - | Mô hình | Đơn vị lưu trữ | Mẫu truy cập tối ưu | Điểm yếu / Tránh dùng khi |
+            | :--- | :--- | :--- | :--- |
+            | **Quan hệ (RDBMS)** | Bảng, hàng, cột | JOIN đa chiều, lọc linh hoạt, giao dịch ACID | Blob lớn hàng chục MB, schema đổi liên tục theo từng tenant |
+            | **Document (MongoDB)** | JSON/BSON aggregate | Đọc/ghi trọn một cụm đối tượng độc lập theo ID | Nhiều quan hệ N-N chéo, cần JOIN/giao dịch phức tạp nhiều collection |
+            | **Key-Value (Redis)** | Cặp `key -> value` | Tra cứu/cập nhật theo khóa đơn `O(1)`, độ trễ dưới ms | Truy vấn lọc theo nhiều thuộc tính không biết trước |
+            | **File / Object (S3)** | Blob/Object theo key | Lưu video, ảnh, PDF, backup; ghi một lần đọc tuần tự | Cập nhật từng phần nhỏ bên trong bản ghi hoặc khóa đồng thời |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Hồ sơ sản phẩm TMĐT:
+            - Tồn kho & giá bán (cần trừ đồng bộ ACID):       PostgreSQL
+            - Thông số kỹ thuật biến đổi theo ngành hàng:    JSONB / Document
+            - Ảnh độ phân giải cao (4MB/ảnh):                Object Storage (S3)
+            - Cache trang chi tiết nóng:                     Redis (Key-Value)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hệ thống thực tế thường kết hợp **Polyglot Persistence** (ví dụ PostgreSQL + S3 + Redis), nhưng chỉ bổ sung engine mới khi có bằng chứng rõ ràng một engine chính không đáp ứng được — mỗi hệ lưu trữ thêm vào làm tăng chi phí đồng bộ và vận hành.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chuyển các quy tắc nghiệp vụ thành thực thể, thuộc tính và quan hệ trong một mô hình dữ liệu như thế nào?"
+        knowledge: "Kỹ thuật mô hình hóa khái niệm (ER modeling): xác định thực thể chính, giá trị thuộc tính, bản số quan hệ (1-1, 1-n, n-n), thực thể liên kết và bất biến nghiệp vụ cần ràng buộc ở tầng dữ liệu."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chuyển quy tắc nghiệp vụ sang mô hình dữ liệu bằng **ER Modeling**: tách danh từ cốt lõi thành **Thực thể**, định danh đặc tính thành **Thuộc tính**, xác định **bản số quan hệ (`1-1`, `1-n`, `n-n`)**, và ánh xạ các quy tắc không thể vi phạm thành **ràng buộc bất biến** ở tầng dữ liệu.
+
+          **Quy trình 4 bước mô hình hóa từ quy tắc nghiệp vụ:**
+          1. **Nhận diện Thực thể & Value Object:** Phân biệt thực thể có vòng đời định danh riêng (`Order`, `Customer`) với thuộc tính giá trị đi kèm (`Address`, `Money`).
+          2. **Xác định Bản số Quan hệ (Cardinality):**
+             - `1-1`: Tách bảng khi một phần dữ liệu ít dùng hoặc cần bảo mật riêng (`User` - `UserKyc`).
+             - `1-n`: Đặt khóa ngoại ở bảng phía "nhiều" (`OrderItem.order_id`).
+             - `n-n`: Luôn tách qua **bảng trung gian (associative entity)** chứa thêm thuộc tính của mối quan hệ (`Enrollment(student_id, course_id, enrolled_at, grade)`).
+          3. **Chuyển quy tắc thành bất biến:** Quy tắc *"mỗi email chỉ thuộc 1 tài khoản"* -> `UNIQUE`; *"số lượng > 0"* -> `CHECK`.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          -- Quy tắc: 1 đơn hàng gồm nhiều sản phẩm, mỗi dòng lưu giá tại thời điểm mua (không phụ thuộc giá hiện tại của Product)
+          CREATE TABLE order_items (
+              order_id   BIGINT NOT NULL REFERENCES orders(id),
+              product_id BIGINT NOT NULL REFERENCES products(id),
+              unit_price BIGINT NOT NULL CHECK (unit_price >= 0),
+              qty        INT    NOT NULL CHECK (qty > 0),
+              PRIMARY KEY (order_id, product_id)
+          );
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Quên lưu ảnh chụp giá (`unit_price`) trên bảng liên kết `order_items` mà lại JOIN sang `products.current_price`, khiến toàn bộ hóa đơn lịch sử tự đổi giá khi sản phẩm tăng giá!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt mô hình dữ liệu logic và lược đồ lưu trữ vật lý khi thiết kế hệ thống ra sao?"
+        knowledge: "Sự tách biệt giữa mô hình dữ liệu logic (thực thể, quan hệ, chuẩn hóa phản ánh miền nghiệp vụ) và lược đồ vật lý (kiểu dữ liệu cụ thể, chỉ mục, phân vùng bảng, sắp xếp lưu trữ và tối ưu hóa I/O theo engine CSDL)."
+        answer: |
+          **Trả lời trực diện:**
+          **Mô hình dữ liệu logic (Logical Model)** mô tả cấu trúc thực thể, thuộc tính, khóa và quan hệ theo ngôn ngữ nghiệp vụ độc lập công nghệ, còn **lược đồ vật lý (Physical Schema)** hiện thực hóa mô hình đó lên một engine CSDL cụ thể kèm kiểu dữ liệu tối ưu, chỉ mục, phân vùng và chiến lược lưu trữ I/O.
+
+          **Bảng so sánh Logical Model vs Physical Schema:**
+          - | Khía cạnh | Mô hình Logic (Logical) | Lược đồ Vật lý (Physical) |
+            | :--- | :--- | :--- |
+            | **Mục tiêu** | Diễn đạt đúng nghiệp vụ, chuẩn hóa | Tối ưu độ trễ truy vấn, dung lượng đĩa, I/O |
+            | **Phụ thuộc CSDL** | Độc lập (không gắn PostgreSQL hay MySQL) | Phụ thuộc chặt engine (`JSONB`, `BIGSERIAL`, tablespace) |
+            | **Thành phần chính** | Thực thể, thuộc tính, PK/FK, quan hệ `1-n`/`n-n` | Kiểu byte cụ thể, B-Tree/GIN index, partitioning, fillfactor |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Logical: Thực thể AuditEvent có (id, occurredAt, payload).
+          Physical trên PostgreSQL:
+            - id: UUID, occurred_at: TIMESTAMPTZ, payload: JSONB
+            - Phân vùng bảng (PARTITION BY RANGE (occurred_at)) theo tháng để DROP partition cũ nhanh.
+            - Tạo GIN index trên payload và BRIN index trên occurred_at.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không nên tối ưu vật lý quá sớm (chia bảng, phi chuẩn hóa, ép kiểu chật hẹp) khi chưa hoàn tất mô hình logic đúng nghiệp vụ — sửa thiết kế logic sai ở giai đoạn sau tốn kém gấp nhiều lần chỉnh index vật lý.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định khi nào chuẩn hóa dữ liệu và khi nào phi chuẩn hóa để tối ưu truy vấn như thế nào?"
+        knowledge: "Đánh đổi giữa chuẩn hóa (1NF–3NF/BCNF giảm dư thừa và bất thường cập nhật) và phi chuẩn hóa có kiểm soát (giảm JOIN ở luồng đọc nóng với điều kiện kiểm soát được chi phí đồng bộ khi ghi)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi luôn bắt đầu bằng **chuẩn hóa (tới 3NF/BCNF)** để bảo vệ tính toàn vẹn và tránh bất thường ghi, và chỉ **phi chuẩn hóa có kiểm soát** trên các đường đọc nóng sau khi đo đạc thấy chi phí `JOIN` vượt ngưỡng độ trễ cho phép và có cơ chế giữ đồng bộ bản sao rõ ràng.
+
+          **So sánh & Tiêu chí đánh đổi:**
+          - **Chuẩn hóa (1NF–3NF):** Loại bỏ dữ liệu trùng lặp, ngăn *update/insert/delete anomaly* (sửa tên khách hàng chỉ sửa 1 nơi). Rất tốt cho hệ thống OLTP nhiều ghi/cập nhật.
+          - **Phi chuẩn hóa có kiểm soát:** Sao chép thêm cột hay dùng bảng tổng hợp sẵn (`order_total`, `customer_name_snapshot`, Materialized View) để giảm số lần JOIN hoặc tránh `COUNT(*)` nặng.
+          - **Điều kiện bắt buộc khi phi chuẩn hóa:** (1) Có bằng chứng đo lường hiệu năng đọc chậm thật; (2) Chọn dữ liệu ít thay đổi hoặc mang tính lịch sử (snapshot); (3) Có cơ chế đồng bộ rõ ràng (cùng transaction, trigger hoặc CDC).
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          -- Chuẩn hóa: tổng tiền đơn có thể SUM từ order_items.
+          -- Phi chuẩn hóa có kiểm soát: lưu sẵn cached_total trên orders để hiển thị danh sách 50 đơn không phải SUM hàng nghìn dòng:
+          ALTER TABLE orders ADD COLUMN cached_total BIGINT NOT NULL DEFAULT 0;
+          -- Mọi hàm thêm/xóa order_item bắt buộc cập nhật cached_total trong CÙNG transaction!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhầm lẫn giữa **phi chuẩn hóa** (sao chép dữ liệu dẫn xuất có thể tính lại) với **snapshot lịch sử** (`unit_price` lúc mua hàng — đây là yêu cầu chuẩn hóa nghiệp vụ, không phải phi chuẩn hóa!).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế lược đồ, khóa và ràng buộc toàn vẹn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn khóa tự nhiên hay khóa thay thế cho một thực thể dựa trên tính ổn định và khả năng tích hợp ra sao?"
+        knowledge: "Tiêu chí chọn khóa chính: Natural key (mang nghĩa nghiệp vụ nhưng có thể thay đổi, nhạy cảm PII hoặc khóa ghép cồng kềnh) so với Surrogate key (UUID/sequence bất biến nội bộ, kích thước ổn định, dễ đổi thuộc tính nghiệp vụ và tích hợp)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi ưu tiên dùng **Surrogate Key** (khóa thay thế nội bộ như `BIGINT` sequence hoặc `UUIDv7`) làm khóa chính trong phần lớn bảng nghiệp vụ vì nó bất biến, gọn nhẹ và an toàn PII, đồng thời giữ **Natural Key** ở cột riêng kèm ràng buộc `UNIQUE` để phục vụ tra cứu và tích hợp.
+
+          **So sánh Natural Key vs Surrogate Key:**
+          - | Tiêu chí | Natural Key (vd: email, số CCCD, mã SKU) | Surrogate Key (vd: `BIGINT`, `UUIDv7`) |
+            | :--- | :--- | :--- |
+            | **Tính ổn định** | Có thể thay đổi (khách đổi email/SĐT) -> kéo theo sửa mọi FK | Bất biến hoàn toàn suốt vòng đời bản ghi |
+            | **Bảo mật PII** | Dễ lộ thông tin cá nhân nếu truyền trên URL/log | Vô nghĩa về nghiệp vụ, không lộ PII |
+            | **Hiệu năng chỉ mục** | Thường là chuỗi dài hoặc khóa ghép nhiều cột -> phình index | Kích thước cố định nhỏ (`8` hoặc `16` bytes), tăng tuần tự tốt cho B-Tree |
+            | **Tích hợp ngoài** | Dễ đối chiếu trực tiếp giữa các hệ thống | Cần lưu thêm cột `external_id` `UNIQUE` khi đồng bộ |
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          CREATE TABLE customers (
+              id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, -- Surrogate key cho mọi FK
+              email      VARCHAR(255) NOT NULL UNIQUE,                    -- Natural key giữ bằng UNIQUE
+              tax_code   VARCHAR(32)  UNIQUE
+          );
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiệu năng với UUIDv4:** Dùng `UUIDv4` ngẫu nhiên làm clustered primary key (như MySQL InnoDB) gây phân mảnh B-Tree và random I/O nặng khi bảng lớn -> nếu cần UUID phân tán, ưu tiên **`UUIDv7`** (có tiền tố thời gian tăng dần) hoặc `ULID`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế các ràng buộc unique, check và not-null để bảo vệ bất biến nghiệp vụ như thế nào?"
+        knowledge: "Cơ chế cưỡng chế toàn vẹn tại tầng CSDL (defense in depth): NOT NULL ngăn thiếu dữ liệu bắt buộc, UNIQUE (gồm cả chỉ mục duy nhất có điều kiện) bảo đảm tính duy nhất, và CHECK ràng buộc miền giá trị/bất biến trên một dòng ngay cả khi ghi từ nhiều dịch vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi đặt các ràng buộc **`NOT NULL`**, **`UNIQUE`** và **`CHECK`** trực tiếp tại tầng lược đồ CSDL (kết hợp cùng validation ở tầng ứng dụng) để bảo vệ các bất biến cốt lõi như một tuyến phòng thủ cuối cùng ngay cả khi nhiều dịch vụ hoặc script cùng ghi vào DB.
+
+          **Vai trò từng loại ràng buộc toàn vẹn:**
+          - **`NOT NULL`:** Ngăn bản ghi thiếu dữ liệu bắt buộc (giá trị rỗng vô nghĩa làm gãy logic downstream).
+          - **`UNIQUE` (kèm Partial Unique Index):** Bảo đảm tính duy nhất như `email`, `idempotency_key`, hoặc chỉ cho phép *"tối đa 1 địa chỉ mặc định đang active cho mỗi user"*.
+          - **`CHECK`:** Cưỡng chế bất biến toán học hoặc miền giá trị trên một dòng (`price >= 0`, `end_at > start_at`, `status IN (...)`).
+
+          **Ví dụ minh họa ngắn (PostgreSQL):**
+          ```sql
+          CREATE TABLE promo_campaigns (
+              id         BIGINT PRIMARY KEY,
+              code       VARCHAR(50) NOT NULL UNIQUE,
+              discount   INT NOT NULL CHECK (discount BETWEEN 1 AND 90),
+              starts_at  TIMESTAMPTZ NOT NULL,
+              ends_at    TIMESTAMPTZ NOT NULL,
+              is_active  BOOLEAN NOT NULL DEFAULT FALSE,
+              CHECK (ends_at > starts_at)
+          );
+          -- Partial Unique Index: mỗi thời điểm chỉ có tối đa 1 chiến dịch flagship active
+          CREATE UNIQUE INDEX uq_single_active_flagship ON promo_campaigns ((1)) WHERE is_active = TRUE;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong SQL chuẩn, hai giá trị `NULL` khác nhau được phép cùng tồn tại trong một cột `UNIQUE` (trừ khi dùng `UNIQUE NULLS NOT DISTINCT` ở PostgreSQL 15+); cần lưu ý điểm này khi thiết kế ràng buộc duy nhất cho cột cho phép null.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết lập khóa ngoại và chính sách xóa dữ liệu liên quan để tránh bản ghi mồ côi ra sao?"
+        knowledge: "Toàn vẹn tham chiếu bằng Foreign Key và các hành vi ON DELETE/ON UPDATE (RESTRICT/NO ACTION, CASCADE, SET NULL): đánh giá rủi ro xóa dây chuyền ngoài ý muốn và sự đánh đổi với soft-delete hoặc xóa theo lô."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi sử dụng **Foreign Key** ở tầng CSDL để ngăn bản ghi mồ côi khi xóa hoặc cập nhật bảng cha, mặc định ưu tiên chính sách an toàn **`ON DELETE RESTRICT / NO ACTION`** và chỉ cân nhắc `CASCADE` cho dữ liệu phụ thuộc chặt chẽ hoặc dùng **soft-delete** có kiểm soát.
+
+          **So sánh các chính sách `ON DELETE` và đánh đổi:**
+          - | Chính sách | Hành vi khi xóa bản ghi cha | Khi nào dùng / Rủi ro |
+            | :--- | :--- | :--- |
+            | **`RESTRICT` / `NO ACTION`** | Từ chối xóa nếu còn bản ghi con | **An toàn nhất (mặc định):** tránh vô tình xóa sạch lịch sử đơn hàng khi xóa nhầm khách hàng |
+            | **`CASCADE`** | Tự động xóa toàn bộ bản ghi con | Chỉ dùng cho phần tử phụ thuộc vòng đời chặt (vd: `order_item` của bản nháp); **rủi ro khóa bảng & xóa dây chuyền hàng triệu dòng** |
+            | **`SET NULL`** | Giữ bản ghi con, đặt FK về `NULL` | Khi con vẫn có nghĩa độc lập (vd: xóa danh mục tạm, sản phẩm thành chưa phân loại) |
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          CREATE TABLE orders (
+              id          BIGINT PRIMARY KEY,
+              customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT
+          );
+          CREATE TABLE order_tags (
+              order_id BIGINT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+              tag      VARCHAR(32) NOT NULL
+          );
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Khi dùng **soft-delete** (`deleted_at IS NOT NULL`), khóa ngoại vật lý `ON DELETE RESTRICT` vẫn coi bản ghi cha "còn tồn tại" và không bảo vệ được logic nghiệp vụ — khi đó phải kiểm tra toàn vẹn ở ứng dụng/trigger, và nhớ thêm `WHERE deleted_at IS NULL` vào mọi `UNIQUE` partial index để không chặn người dùng tạo lại bản ghi mới trùng tên.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt null, giá trị mặc định và giá trị chưa được ghi nhận trong lược đồ dữ liệu như thế nào?"
+        knowledge: "Ngữ nghĩa giá trị thiếu trong lược đồ: phân biệt NULL (không có/chưa biết), DEFAULT (giá trị ngầm định hợp lệ khi bỏ qua lúc insert) và cột trạng thái/lý do bổ sung để tránh nhầm lẫn giá trị bằng 0/chuỗi rỗng với chưa thu thập."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tách bạch rõ ba ngữ nghĩa trong lược đồ: **`NULL`** biểu thị *chưa biết hoặc không áp dụng*, **`DEFAULT`** là *giá trị hợp lệ mặc định khi bỏ qua lúc insert*, và **cột trạng thái/lý do bổ sung** để tránh đánh đồng số `0`/chuỗi rỗng với dữ liệu chưa được thu thập.
+
+          **Cách phân biệt và thiết kế tránh nhập nhằng:**
+          - **Dùng `NULL`:** Khi dữ liệu thực sự chưa tồn tại hoặc không áp dụng (ví dụ `cancelled_at IS NULL` nghĩa là đơn chưa hủy; `discount_score IS NULL` nghĩa là chưa chấm điểm, khác hoàn toàn với điểm `0`!).
+          - **Dùng `DEFAULT`:** Khi có giá trị khởi đầu rõ ràng về nghiệp vụ (`status DEFAULT 'PENDING'`, `retry_count DEFAULT 0`).
+          - **Tách cột trạng thái khi có nhiều lý do thiếu:** Nếu cần biết *"khách từ chối cung cấp"* khác với *"hệ thống chưa hỏi"*, thêm cột `phone_status` (`PROVIDED`, `DECLINED`, `UNVERIFIED`) thay vì nhét chuỗi `"N/A"` vào cột số điện thoại.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          -- SAI: đặt credit_score DEFAULT 0 -> không phân biệt được người bị 0 điểm với khách mới chưa chấm điểm!
+          -- ĐÚNG:
+          CREATE TABLE kyc_profiles (
+              user_id       BIGINT PRIMARY KEY,
+              credit_score  INT NULL CHECK (credit_score BETWEEN 300 AND 850), -- NULL = chưa chấm điểm
+              kyc_status    VARCHAR(20) NOT NULL DEFAULT 'PENDING'
+          );
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy 3-valued logic của SQL (`TRUE`, `FALSE`, `UNKNOWN`):** So sánh `col = NULL` hoặc `col != 'A'` trên dòng có `col IS NULL` đều trả về `UNKNOWN` (bị loại khỏi `WHERE`) -> luôn dùng `IS NULL` / `IS NOT NULL` / `IS DISTINCT FROM`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng mô hình lưu lịch sử chỉnh sửa khi yêu cầu truy xuất trạng thái tại một thời điểm cũ ra sao?"
+        knowledge: "Các mẫu thiết kế lưu vết thời gian (temporal/audit patterns): bảng lịch sử/audit log bất biến (append-only), SCD Type 2 (valid_from/valid_to) hoặc event sourcing để truy xuất chính xác trạng thái tại thời điểm quá khứ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cần truy xuất chính xác trạng thái tại một thời điểm trong quá khứ (*point-in-time audit*), tôi chọn một trong ba mẫu lưu vết thời gian: **bảng lịch sử bất biến (append-only audit log)**, **SCD Type 2 (`valid_from`, `valid_to`)**, hoặc **Event Sourcing** tùy tần suất truy vấn quá khứ.
+
+          **So sánh 3 mẫu lưu lịch sử chỉnh sửa:**
+          - | Mẫu thiết kế | Cơ chế hoạt động | Phù hợp nhất khi |
+            | :--- | :--- | :--- |
+            | **Append-Only Audit Log** | Giữ bảng chính luôn là bản mới nhất + ghi mỗi thay đổi sang bảng `*_history` | Cần tra cứu lịch sử hiếm khi (kiểm toán, CSKH), đường đọc hiện tại phải cực nhanh |
+            | **SCD Type 2 (Temporal Table)** | Mỗi phiên bản là 1 dòng có `valid_from`, `valid_to` (và `valid_to IS NULL` cho bản hiện tại) | Cần truy vấn thường xuyên *"giá/chính sách hiệu lực tại ngày X"* |
+            | **Event Sourcing** | Lưu chuỗi sự kiện bất biến, trạng thái hiện tại suy ra từ replay/projection | Cần tái hiện toàn bộ chuỗi nguyên nhân sự kiện (sổ cái tài chính) |
+
+          **Ví dụ minh họa ngắn (SCD Type 2 truy vấn tại thời điểm `T`):**
+          ```sql
+          CREATE TABLE salary_history (
+              emp_id     BIGINT NOT NULL,
+              amount     BIGINT NOT NULL,
+              valid_from TIMESTAMPTZ NOT NULL,
+              valid_to   TIMESTAMPTZ NULL -- NULL = đang có hiệu lực
+          );
+          -- Truy xuất mức lương hiệu lực tại '2026-06-01T00:00:00Z':
+          SELECT amount FROM salary_history
+          WHERE emp_id = 42 AND valid_from <= '2026-06-01Z' AND (valid_to IS NULL OR valid_to > '2026-06-01Z');
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với SCD Type 2, bẫy hay gặp là hai khoảng thời gian `[valid_from, valid_to)` bị **chồng lấn (overlap)** hoặc có khoảng hở do ghi đồng thời -> trên PostgreSQL có thể dùng `EXCLUDE USING gist` trên `tstzrange(valid_from, valid_to)` để khóa cứng ở tầng DB.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ranh giới persistence và tầng truy cập dữ liệu trong Java"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định ranh giới giữa domain model và persistence model trong kiến trúc Java như thế nào?"
+        knowledge: "Nguyên tắc tách Domain Model (chứa hành vi, bất biến và mô hình nghiệp vụ) khỏi Persistence Model/JPA Entity (gắn với cấu trúc bảng, khóa ngoại, ánh xạ cột và yêu cầu proxy của framework) nhằm giữ domain sạch và dễ tiến hóa độc lập."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi tách **Domain Model** (chứa hành vi nghiệp vụ, Value Object và bất biến miền) khỏi **Persistence Model** (như JPA `@Entity` gắn chặt cấu trúc bảng, khóa ngoại, constructor không tham số và lazy proxy) để nghiệp vụ tiến hóa độc lập với lược đồ CSDL, và chỉ gộp chung ở các module CRUD đơn giản.
+
+          **So sánh & Khi nào nên tách vs gộp:**
+          - | Khía cạnh | Domain Model | Persistence Model (JPA Entity) |
+            | :--- | :--- | :--- |
+            | **Mục tiêu** | Bảo vệ bất biến nghiệp vụ, thuần Java | Ánh xạ bảng/cột SQL, thỏa mãn yêu cầu proxy của ORM |
+            | **Ràng buộc thiết kế** | Bất biến, `record`/VO, kiểm tra trạng thái | Cần `protected` no-arg constructor, non-final, lazy collection |
+            | **Khi nào gộp chung** | Ứng dụng CRUD đơn giản, 1-1 với bảng DB | Nên tách ngay khi logic phức tạp, nhiều bảng gộp thành 1 aggregate hoặc cần đổi schema |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Domain Model thuần (không dính @Entity, @Table):
+          public record Money(long amount, String currency) {}
+          // Persistence Model (nằm ở tầng infrastructure):
+          @Entity @Table(name = "orders")
+          class OrderJpaEntity { @Id Long id; long totalAmount; String currencyCode; }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhồi cả Jackson `@JsonProperty`, JPA `@Entity` và logic tính toán phức tạp vào cùng một class khiến mỗi lần đổi tên cột DB hoặc API response đều có nguy cơ phá vỡ lẫn nhau (và dễ gây *Mass Assignment* / *LazyInitializationException* ở tầng Web).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế repository hoặc cổng truy cập dữ liệu để mã nghiệp vụ ít phụ thuộc vào công nghệ lưu trữ ra sao?"
+        knowledge: "Mẫu thiết kế Repository / Port-Adapter (Hexagonal Architecture): định nghĩa interface lưu trữ theo ngôn ngữ miền nghiệp vụ ở tầng domain/application, còn chi tiết JDBC/JPA/SQL nằm ở lớp adapter để giảm ghép nối."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng **Repository / Port–Adapter (Hexagonal Architecture)**: định nghĩa interface repository theo **ngôn ngữ miền nghiệp vụ** ở tầng Domain/Application, còn mọi chi tiết JDBC, JPA, SQL hay Redis nằm hoàn toàn trong lớp Adapter ở tầng Infrastructure.
+
+          **Nguyên tắc thiết kế Repository sạch:**
+          1. **Interface thuộc về bên tiêu thụ (Domain):** Đặt `OrderRepository` trong package `domain`, nhận và trả về Domain Object (`Order`, `OrderId`), **không** trả `ResultSet`, `JpaSpecification` hay `Page<OrderEntity>`.
+          2. **Adapter thực thi ở Infrastructure:** `JpaOrderRepositoryAdapter` triển khai `OrderRepository`, tự gọi `SpringDataOrderDao` và chuyển đổi (map) sang Domain Object.
+          3. **Ngôn ngữ phương thức theo Use Case:** Dùng `findActivePendingOrdersForRetry(...)` thay vì lộ chi tiết `findByStatusAndDeletedAtIsNull...` hay cho phép truyền câu query tự do từ tầng trên.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Tầng Domain (Port): không import jakarta.persistence hay org.springframework.data
+          public interface OrderRepository {
+              Optional<Order> findById(OrderId id);
+              void save(Order order);
+          }
+          // Tầng Infrastructure (Adapter): implements OrderRepository, dùng JdbcTemplate hoặc JPA bên dưới
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều đội tạo `interface OrderRepository extends JpaRepository<OrderEntity, Long>` ngay trong gói Domain rồi tưởng đó là Hexagonal — thực chất tầng Domain đã phụ thuộc chặt vào Spring Data JPA và rò rỉ toàn bộ `findAll()`, `flush()` ra ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn dùng ORM, SQL trực tiếp hay công cụ truy vấn khác dựa trên mức độ kiểm soát và độ phức tạp như thế nào?"
+        knowledge: "Đánh đổi giữa ORM/JPA (giảm boilerplate CRUD, quản lý quan hệ và dirty checking nhưng ẩn SQL và dễ phát sinh N+1), Query Builder có kiểu an toàn (jOOQ) và SQL thuần/JdbcTemplate (kiểm soát toàn diện truy vấn phức tạp và hiệu năng)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn công cụ theo **mức độ phức tạp truy vấn và nhu cầu kiểm soát SQL**: dùng **ORM/JPA** cho CRUD chuẩn và aggregate nhỏ gọn, dùng **jOOQ** khi cần viết SQL phức tạp nhưng vẫn an toàn kiểu lúc biên dịch, và dùng **SQL thuần / JdbcTemplate** cho báo cáo tổng hợp, xử lý lô hoặc tối ưu hiệu năng sâu.
+
+          **Bảng so sánh 3 lựa chọn truy cập dữ liệu Java:**
+          - | Công cụ | Ưu điểm nổi bật | Nhược điểm / Rủi ro | Phù hợp nhất với |
+            | :--- | :--- | :--- | :--- |
+            | **ORM (JPA / Hibernate)** | Giảm boilerplate CRUD, dirty checking, quan hệ | Ẩn SQL sinh ra, dễ dính N+1, nặng với batch lớn | Aggregate OLTP vừa phải, CRUD chuẩn |
+            | **Type-safe SQL (jOOQ)** | Kiểm tra cú pháp & kiểu cột SQL lúc compile, kiểm soát 100% SQL | Cần bước sinh code từ schema, học DSL SQL | Truy vấn động phức tạp, lọc nhiều điều kiện |
+            | **SQL thuần (`JdbcTemplate`)** | Nhẹ, minh bạch tuyệt đối, tối ưu batch/window function | Viết tay mapping, dễ sai tên cột nếu thiếu test | Báo cáo, bulk insert/update, truy vấn đặc thù |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Trong cùng một ứng dụng có thể kết hợp (CQRS nhẹ):
+          // - Ghi/cập nhật Aggregate: JPA Repository (tận dụng optimistic @Version)
+          // - Đọc màn hình dashboard tổng hợp 5 bảng: JdbcTemplate / jOOQ chiếu thẳng sang SummaryDto
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm phổ biến là cố ép JPA làm báo cáo thống kê phức tạp (kéo cả cây entity nặng nề vào heap rồi mới nhóm trong Java) thay vì đẩy thẳng `GROUP BY`/projection xuống SQL qua `JdbcTemplate` hoặc jOOQ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quản lý vòng đời entity và ngữ cảnh persistence để tránh cập nhật dữ liệu ngoài ý muốn ra sao?"
+        knowledge: "Vòng đời Entity trong JPA/Hibernate (Transient, Managed, Detached, Removed) và cơ chế Persistence Context (1st-level cache, dirty checking, flush tự động): rủi ro tự động ghi thay đổi ngoài ý muốn nếu sửa entity đang Managed trong transaction."
+        answer: |
+          **Trả lời trực diện:**
+          Trong JPA/Hibernate, cần nắm rõ 4 trạng thái vòng đời (**Transient, Managed, Detached, Removed**) và cơ chế **Dirty Checking + Auto-Flush của Persistence Context**: bất kỳ thay đổi nào trên entity đang ở trạng thái *Managed* trong một transaction đều tự động được đồng bộ thành `UPDATE` xuống DB mà không cần gọi `save()`.
+
+          **Cơ chế & Rủi ro cập nhật ngoài ý muốn:**
+          - **Persistence Context (1st-Level Cache):** Tồn tại theo phạm vi transaction (hoặc kéo dài sai cách nếu bật OSIV). Mọi entity load ra trong transaction đều ở trạng thái `Managed`.
+          - **Dirty Checking & Flush:** Trước khi commit (hoặc trước một câu JPQL/SQL liên quan), Hibernate so sánh snapshot lúc load với trạng thái hiện tại của entity và tự phát câu lệnh `UPDATE`.
+          - **Rủi ro thực tế:** Nếu lập trình viên gọi `entity.setTempDiscount(...)` trên một entity đang `Managed` chỉ để hiển thị tạm trên UI mà quên rằng mình đang ở trong `@Transactional` (kể cả không gọi `repository.save()`), giá trị tạm đó vẫn bị ghi đè xuống DB khi commit!
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Transactional
+          public OrderDto previewWithTempDiscount(Long id) {
+              OrderEntity order = repo.findById(id).orElseThrow(); // Trạng thái MANAGED
+              order.setPrice(0); // NGUY HIỂM: dirty checking sẽ tự UPDATE price=0 xuống DB lúc commit dù không gọi repo.save!
+              return OrderDto.from(order);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tắt **Open Session In View** (`spring.jpa.open-in-view=false`) để đóng Persistence Context ngay sau tầng Service, và dùng `@Transactional(readOnly = true)` (kèm projection DTO) cho luồng chỉ đọc để vừa bỏ qua chi phí snapshot dirty checking vừa định tuyến sang Read Replica được.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giao dịch, ACID và mức cô lập dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định một use case cần bao nhiêu giao dịch và đặt ranh giới giao dịch ở đâu như thế nào?"
+        knowledge: "Nguyên tắc xác định ranh giới giao dịch (transaction boundary): đặt ở tầng Use Case / Application Service để bảo vệ một đơn vị bất biến nghiệp vụ trọn vẹn, giữ transaction ngắn nhất có thể và không bao gồm lời gọi mạng/I/O ngoài CSDL."
+        answer: |
+          **Trả lời trực diện:**
+          Mỗi use case nghiệp vụ thường tương ứng **một giao dịch cục bộ duy nhất** đặt ranh giới tại **tầng Application Service / Use Case**, giữ thời gian mở transaction ngắn nhất có thể và tuyệt đối không bao gồm các lời gọi mạng hoặc I/O ngoài CSDL.
+
+          **Nguyên tắc đặt ranh giới Transaction Boundary:**
+          1. **Bảo vệ đúng một đơn vị bất biến (Unit of Work):** Đặt `@Transactional` tại hàm điều phối use case (ví dụ `PlaceOrderUseCase.execute`), không đặt vụn vặt ở từng hàm repository khiến 2 bước ghi tách rời nhau.
+          2. **Không ôm I/O mạng bên trong Transaction:** Gọi HTTP thanh toán, gửi email, gọi AI/Redis nặng trước hoặc sau transaction (kết hợp Outbox / Saga); nếu ôm vào trong sẽ giữ connection pool và row lock suốt nhiều giây chờ mạng.
+          3. **Tách giao dịch khi không cần nguyên tử chung:** Thao tác phụ (ghi log phân tích không quan trọng, gửi thông báo) tách sang bất đồng bộ sau commit (`AFTER_COMMIT`).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // SAI: @Transactional public void pay() { db.deduct(); externalHttp.charge(); } -> giữ DB lock suốt 2s chờ HTTP!
+          // ĐÚNG:
+          public void pay() {
+              txTemplate.executeWithoutResult(s -> db.markPendingAndReserve()); // Ngắn (5ms)
+              PaymentRes res = externalHttp.charge();                           // Ngoài DB transaction
+              txTemplate.executeWithoutResult(s -> db.finalizePayment(res));    // Ngắn (5ms)
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Spring AOP:** Gọi một method `@Transactional` từ một method khác trong cùng class (`this.doInTx()`) sẽ bỏ qua proxy và chạy không có transaction; cần tách bean hoặc dùng `TransactionTemplate`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích tính nguyên tử, nhất quán, cô lập và bền vững của giao dịch qua ví dụ chuyển tiền ra sao?"
+        knowledge: "Bốn thuộc tính ACID gắn với thao tác chuyển tiền: Atomicity (trừ-cộng cùng thành công hoặc cùng rollback), Consistency (bảo toàn tổng số dư và ràng buộc), Isolation (giao dịch song song không nhìn thấy số dư lệch) và Durability (commit xong không mất khi sập nguồn)."
+        answer: |
+          **Trả lời trực diện:**
+          Qua ví dụ chuyển 100k từ tài khoản A sang B, **ACID** bảo đảm: tiền chỉ mất ở A khi đã cộng ở B (**Atomicity**), tổng số dư không âm và không đổi (**Consistency**), giao dịch song song không đọc nhầm số dư dở dang (**Isolation**), và kết quả đã xác nhận không biến mất nếu máy chủ sập nguồn (**Durability**).
+
+          **Giải thích từng thuộc tính gắn với chuyển tiền:**
+          - **Atomicity (Nguyên tử):** Hai lệnh `UPDATE accounts SET balance = balance - 100 WHERE id = A` và `... + 100 WHERE id = B` hoặc cùng thành công, hoặc nếu bước cộng B lỗi thì bước trừ A được rollback hoàn toàn ("all or nothing").
+          - **Consistency (Nhất quán):** Mọi ràng buộc (`CHECK (balance >= 0)`) và bất biến tổng tiền hệ thống đều hợp lệ trước và sau giao dịch (trừ 100 không được làm A âm).
+          - **Isolation (Cô lập):** Trong lúc giao dịch 1 chưa commit bước cộng cho B, giao dịch 2 kiểm tra tổng số dư hoặc chuyển tiền đồng thời không nhìn thấy trạng thái thiếu mất 100k ở giữa chừng.
+          - **Durability (Bền vững):** Ngay khi DB trả về `COMMIT OK`, thay đổi đã được ghi xuống WAL (Write-Ahead Log) và `fsync` ra đĩa bền vững, dù mất điện 1 giây sau đó dữ liệu vẫn được phục hồi đủ.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          BEGIN;
+          UPDATE accounts SET balance = balance - 100 WHERE id = 'A' AND balance >= 100;
+          UPDATE accounts SET balance = balance + 100 WHERE id = 'B';
+          COMMIT; -- Chỉ bền vững sau khi WAL đã fsync xong; nếu lỗi giữa 2 câu lệnh -> ROLLBACK.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Chữ **C (Consistency)** trong ACID (bảo toàn ràng buộc/bất biến dữ liệu qua giao dịch) khác với chữ **C** trong định lý **CAP** (Linearizability — mọi node phân tán đọc được bản ghi mới nhất cùng lúc).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích những trạng thái trung gian nào cần được ngăn chặn nếu một giao dịch thất bại giữa chừng như thế nào?"
+        knowledge: "Phân tích trạng thái trung gian không nhất quán (partial write) khi lỗi giữa chừng (ví dụ đã trừ tiền chưa cộng tiền, đã tạo đơn chưa giữ kho) và vai trò của rollback/savepoint để khôi phục trạng thái tiền giao dịch."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu một giao dịch thất bại giữa chừng, hệ thống bắt buộc phải ngăn chặn mọi **trạng thái ghi dở dang (partial write / inconsistent intermediate state)** như đã trừ tiền nhưng chưa cộng tiền, đã tạo đơn nhưng chưa trừ kho, hoặc đã ghi bản ghi nhưng chưa ghi sự kiện outbox.
+
+          **Các trạng thái trung gian nguy hiểm & Cơ chế ngăn chặn:**
+          - **Partial Write trong cùng DB:** Ví dụ bước 1 tạo dòng `orders` thành công, bước 2 trừ `inventory` thất bại vì hết hàng (`CHECK` lỗi) -> nếu thiếu transaction bao trùm, DB sẽ tồn tại đơn hàng "ma" không có tồn kho!
+          - **Vai trò của `ROLLBACK` và `SAVEPOINT`:**
+            - `ROLLBACK` hoàn tác toàn bộ thay đổi chưa commit về trạng thái sạch ban đầu dựa trên undo/MVCC log.
+            - `SAVEPOINT` cho phép hoàn tác một phần nhỏ bên trong giao dịch (ví dụ thử chèn mã phụ, nếu lỗi thì `ROLLBACK TO SAVEPOINT` để xử lý nhánh thay thế mà không hủy toàn bộ giao dịch chính).
+          - **Trạng thái trung gian rò rỉ ra ngoài DB:** Nếu đã phát message Kafka *trước* khi DB commit rồi DB rollback -> consumer nhận được sự kiện giả của giao dịch chưa từng tồn tại!
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          BEGIN;
+          INSERT INTO orders (id, status) VALUES (901, 'CREATED');
+          SAVEPOINT before_coupon;
+          -- Thử áp mã giảm giá, nếu lỗi ràng buộc -> hoàn tác riêng bước coupon mà vẫn giữ được transaction chính:
+          ROLLBACK TO SAVEPOINT before_coupon;
+          COMMIT;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Spring `@Transactional`:** Mặc định trong Spring, checked exception (như `IOException`, `BusinessException extends Exception`) **KHÔNG** tự động rollback transaction trừ khi khai báo `@Transactional(rollbackFor = Exception.class)`!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt dirty read, non-repeatable read và phantom read qua những tình huống truy vấn nào?"
+        knowledge: "Ba hiện tượng bất thường đọc (read anomalies): Dirty Read (đọc dữ liệu chưa commit có thể bị rollback), Non-Repeatable Read (đọc lại cùng dòng thấy giá trị khác do giao dịch khác commit sửa) và Phantom Read (truy vấn phạm vi xuất hiện/biến mất dòng mới)."
+        answer: |
+          **Trả lời trực diện:**
+          Ba bất thường đọc tăng dần theo mức độ ảnh hưởng: **Dirty Read** đọc dữ liệu *chưa commit* của giao dịch khác, **Non-Repeatable Read** đọc lại cùng một dòng thấy *giá trị đổi* do giao dịch khác đã commit sửa, và **Phantom Read** truy vấn lại cùng điều kiện phạm vi thấy *xuất hiện hoặc biến mất dòng mới*.
+
+          **Bảng so sánh & Tình huống cụ thể:**
+          - | Hiện tượng | Tình huống xảy ra giữa TX1 và TX2 | Mức cô lập tối thiểu ngăn được (theo chuẩn SQL) |
+            | :--- | :--- | :--- |
+            | **Dirty Read** | TX2 sửa số dư từ `100 -> 500` (chưa commit). TX1 đọc `500` để duyệt vay; sau đó TX2 `ROLLBACK` về `100`! | `READ COMMITTED` |
+            | **Non-Repeatable Read** | TX1 đọc dòng `id=1` thấy `qty=10`. TX2 sửa `qty=5` và `COMMIT`. TX1 đọc lại `id=1` trong cùng TX1 thấy `5`! | `REPEATABLE READ` |
+            | **Phantom Read** | TX1 đếm `WHERE dept='IT'` được `5` dòng. TX2 `INSERT` thêm nhân viên `'IT'` và `COMMIT`. TX1 đếm lại được `6` dòng! | `SERIALIZABLE` (PostgreSQL MVCC `REPEATABLE READ` cũng chặn được phantom) |
+
+          **Ví dụ minh họa ngắn (Non-Repeatable Read):**
+          ```text
+          TX1: SELECT balance FROM acc WHERE id = 1;  --> 100
+          TX2: UPDATE acc SET balance = 200 WHERE id = 1; COMMIT;
+          TX1: SELECT balance FROM acc WHERE id = 1;  --> 200 (Read Committed cho phép lệch; Repeatable Read vẫn thấy 100)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Trên PostgreSQL (dùng MVCC Snapshot Isolation), mức `REPEATABLE READ` thực tế **đã chặn luôn cả Phantom Read** (nghiêm ngặt hơn chuẩn ANSI SQL), nhưng vẫn có thể gặp **Write Skew** nên mới cần `SERIALIZABLE` (SSI).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn mức cô lập giao dịch phù hợp khi cân bằng tính chính xác, độ trễ và khả năng tranh chấp ra sao?"
+        knowledge: "Các mức cô lập chuẩn SQL (Read Uncommitted, Read Committed, Repeatable Read, Serializable) và cơ chế cài đặt thực tế (MVCC snapshot isolation vs lock-based 2PL): cân bằng giữa ngăn dị thường dữ liệu với thông lượng và tỉ lệ rollback/khóa."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn mức cô lập theo nhu cầu nhất quán thực tế: mặc định dùng **`READ COMMITTED`** (tối ưu thông lượng và ít khóa cho đa số OLTP), nâng lên **`REPEATABLE READ`** cho báo cáo/đối soát cần ảnh chụp nhất quán nhiều câu đọc, và chỉ dùng **`SERIALIZABLE`** cho luồng tranh chấp logic phức tạp (như Write Skew) kèm cơ chế retry.
+
+          **So sánh 4 mức cô lập & Cơ chế cài đặt (MVCC vs Lock):**
+          - | Mức cô lập | Hành vi trên PostgreSQL (MVCC) / MySQL InnoDB | Đánh đổi hiệu năng & tranh chấp |
+            | :--- | :--- | :--- |
+            | **`READ UNCOMMITTED`** | Hiếm dùng (PostgreSQL xử lý như Read Committed) | Rủi ro đọc dữ liệu rác rollback |
+            | **`READ COMMITTED`** | Mỗi câu lệnh thấy snapshot mới nhất đã commit | Thông lượng cao nhất, ít lỗi serialization retry; cẩn thận Lost Update |
+            | **`REPEATABLE READ`** | Toàn transaction đọc trên 1 snapshot tại đầu TX | Tránh đọc lệch giữa nhiều câu `SELECT`; trên PostgreSQL phải retry khi gặp *concurrent update* (`40001`) |
+            | **`SERIALIZABLE`** | Đảm bảo tương đương chạy tuần tự (SSI / Next-Key Locking) | An toàn cao nhất (chặn cả Write Skew), nhưng tỷ lệ rollback/lock chờ cao hơn |
+
+          **Ví dụ minh họa ngắn (Write Skew chỉ chặn được ở `SERIALIZABLE`):**
+          ```text
+          Quy tắc: luôn phải còn ít nhất 1 bác sĩ trực. Hiện có 2 bác sĩ A và B đang trực.
+          TX1 (bác sĩ A xin nghỉ): đếm thấy 2 người -> UPDATE A nghỉ.
+          TX2 (bác sĩ B xin nghỉ): cùng snapshot thấy 2 người -> UPDATE B nghỉ -> Cả 2 cùng nghỉ (0 người trực)!
+          Chỉ SERIALIZABLE (hoặc khóa chung 1 dòng cha) mới phát hiện và hủy 1 trong 2 TX.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng bật `SERIALIZABLE` toàn cục một cách mù quáng: nếu không viết vòng lặp retry cho lỗi `SQLSTATE 40001` (`serialization_failure`), hệ thống dưới tải cao sẽ văng lỗi `500` hàng loạt cho người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ nhận diện và ngăn lost update khi hai yêu cầu cùng sửa một bản ghi như thế nào?"
+        knowledge: "Hiện tượng Lost Update (hai giao dịch cùng đọc rồi ghi đè kết quả của nhau) và giải pháp ngăn chặn: cập nhật nguyên tử (UPDATE ... SET col = col - x WHERE ...), Serializable, Pessimistic Lock (SELECT FOR UPDATE) hoặc Optimistic Lock (version)."
+        answer: |
+          **Trả lời trực diện:**
+          **Lost Update** xảy ra khi hai giao dịch cùng đọc một giá trị ban đầu, tính toán độc lập trong bộ nhớ ứng dụng rồi ghi đè kết quả của nhau; tôi ngăn chặn triệt để bằng **cập nhật nguyên tử trong SQL**, **Optimistic Lock (`@Version`)**, hoặc **Pessimistic Lock (`FOR UPDATE`)**.
+
+          **Tình huống phản ví dụ & 3 giải pháp ngăn chặn:**
+          - **Tình huống lỗi:** Tồn kho `stock = 10`. TX1 và TX2 cùng đọc `stock = 10`. TX1 tính `10 - 2 = 8` và `UPDATE SET stock = 8`; TX2 tính `10 - 3 = 7` và `UPDATE SET stock = 7` -> mất cập nhật `-2` của TX1 (đáng lẽ còn `5`)!
+          - **3 cách khắc phục chuẩn:**
+            1. **Atomic SQL Update (Nhanh và gọn nhất cho cộng/trừ đơn giản):** `UPDATE products SET stock = stock - 2 WHERE id = ? AND stock >= 2` (CSDL khóa dòng lúc ghi và thực thi tuần tự).
+            2. **Optimistic Locking (`@Version`):** `UPDATE ... SET stock = 7, version = 2 WHERE id = ? AND version = 1` (0 rows affected -> rollback & retry).
+            3. **Pessimistic Locking / `SERIALIZABLE`:** Dùng `SELECT ... FOR UPDATE` khóa dòng từ lúc đọc đến khi commit.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          -- Cách 1 (Atomic Conditional Update - chống cả Lost Update lẫn âm tồn kho):
+          UPDATE products
+          SET stock = stock - :qty
+          WHERE id = :productId AND stock >= :qty;
+          -- Kiểm tra rowsAffected == 1; nếu == 0 nghĩa là không đủ hàng!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều ứng viên trả lời *"nâng lên `READ COMMITTED` là hết Lost Update"* — hoàn toàn **SAI**! `READ COMMITTED` vẫn bị Lost Update trong mô hình Read-Modify-Write ở tầng ứng dụng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm soát đồng thời, khóa và an toàn khi retry"
+    questions:
+      - index: 0
+        question: "Bạn sẽ áp dụng optimistic locking cho dữ liệu ít tranh chấp và xử lý xung đột phiên bản ra sao?"
+        knowledge: "Cơ chế Optimistic Locking: bổ sung cột version/timestamp kiểm tra điều kiện WHERE id = ? AND version = ? khi cập nhật để phát hiện xung đột ghi đồng thời không giữ khóa lâu, và chiến lược xử lý OptimisticLockException (tải lại–tính lại–thử lại hoặc báo xung đột)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi áp dụng **Optimistic Locking** cho dữ liệu ít tranh chấp ghi đồng thời bằng cách gắn một cột `version` (hoặc `@Version` trong JPA) để kiểm tra điều kiện khớp phiên bản lúc cập nhật; khi có xung đột (`OptimisticLockException`), tôi xử lý bằng cách **tải lại dữ liệu mới nhất rồi thử lại có giới hạn** hoặc trả về `409 Conflict` để người dùng quyết định.
+
+          **Cơ chế & Chiến lược xử lý xung đột:**
+          - **Cơ chế:** Không giữ khóa DB trong lúc đọc hay lúc người dùng chỉnh sửa form. Lúc lưu, câu lệnh tự động kèm `WHERE id = ? AND version = ?` và tăng `version = version + 1`. Nếu `rowsAffected == 0` -> đã có giao dịch khác sửa trước đó.
+          - **Chiến lược khi xảy ra xung đột:**
+            - *Tác vụ hệ thống tự động* (cộng điểm, cập nhật trạng thái): retry tối đa 2–3 lần ở **một transaction mới** (tải lại bản ghi mới -> tính lại -> lưu lại).
+            - *Thao tác người dùng sửa form*: tuyệt đối không tự động ghi đè ngầm -> trả `HTTP 409 Conflict` để hiển thị thay đổi mới nhất cho user xác nhận.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          -- Giao dịch đọc được version = 4; khi lưu kiểm tra:
+          UPDATE invoices
+          SET status = 'APPROVED', version = version + 1
+          WHERE id = 101 AND version = 4;
+          -- Nếu rowsAffected == 0 -> ném OptimisticLockException!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy retry trong cùng transaction:** Nếu bắt `OptimisticLockException` và retry ngay **bên trong** cùng transaction đang lỗi (hoặc dùng lại entity cũ chưa refresh trong Hibernate Persistence Context), nó vẫn giữ snapshot cũ và thất bại tiếp; mỗi lần retry phải mở một transaction mới sạch hoàn toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng pessimistic locking trong trường hợp nào và hạn chế thời gian giữ khóa như thế nào?"
+        knowledge: "Cơ chế Pessimistic Locking (FOR UPDATE / NOWAIT / SKIP LOCKED): khóa dòng mục tiêu khi tranh chấp cao hoặc cần độc quyền tức thời, kèm các nguyên tắc giảm nghẽn như giữ transaction thật ngắn, khóa đúng thứ tự và đặt lock timeout."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi sử dụng **Pessimistic Locking (`SELECT ... FOR UPDATE`)** khi tỷ lệ tranh chấp ghi cao (như trừ số dư ví nóng, giữ ghế cuối cùng) hoặc không muốn retry gây trễ, và hạn chế thời gian giữ khóa bằng cách **giữ transaction cực ngắn**, **đặt lock timeout**, và **dùng `SKIP LOCKED` / `NOWAIT`** khi phù hợp.
+
+          **So sánh & Kỹ thuật giảm nghẽn khi dùng Pessimistic Lock:**
+          - | Biến thể khóa | Hành vi khi dòng đang bị khóa | Tình huống phù hợp |
+            | :--- | :--- | :--- |
+            | **`FOR UPDATE`** | Chờ tới khi nhả khóa (hoặc hết `lock_timeout`) | Trừ số dư ví, tồn kho ít dòng nóng |
+            | **`FOR UPDATE NOWAIT`** | Báo lỗi ngay lập tức không chờ | Muốn fail-fast trả "Đang có người thao tác" |
+            | **`FOR UPDATE SKIP LOCKED`** | Bỏ qua dòng đang khóa, lấy dòng rảnh tiếp theo | Hàng đợi công việc trên DB (worker polling / Outbox) |
+          - **3 quy tắc giữ khóa an toàn:** (1) Không gọi HTTP/I/O ngoài khi đang giữ khóa; (2) Luôn đặt `SET LOCAL lock_timeout = '2s'`; (3) Khóa các dòng theo thứ tự ID tăng dần cố định.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          BEGIN;
+          SET LOCAL lock_timeout = '2000ms';
+          SELECT balance FROM wallets WHERE id = 501 FOR UPDATE;
+          UPDATE wallets SET balance = balance - 100 WHERE id = 501 AND balance >= 100;
+          COMMIT;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiệu năng:** `SELECT ... FOR UPDATE` trên cột **không có index** ở một số engine (như MySQL InnoDB) có thể leo thang thành khóa rất nhiều dòng hoặc khóa toàn bảng — luôn đảm bảo điều kiện `WHERE` đi qua index chính xác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ điều tra nguyên nhân deadlock và thiết kế retry an toàn sau khi giao dịch bị hủy ra sao?"
+        knowledge: "Cơ chế phát sinh Deadlock (hai giao dịch giữ khóa và chờ vòng tròn lẫn nhau): chẩn đoán qua lock graph/log CSDL, phòng tránh bằng quy ước thứ tự khóa nhất quán, và thiết kế vòng lặp retry có backoff cho lỗi deadlock/serialization failure."
+        answer: |
+          **Trả lời trực diện:**
+          **Deadlock** xảy ra khi hai giao dịch giữ khóa tài nguyên theo **thứ tự ngược nhau** và cùng chờ nhau vòng tròn; tôi điều tra qua **lock graph trong log CSDL**, phòng ngừa triệt để bằng **quy ước thứ tự khóa nhất quán** (ví dụ sắp xếp ID tăng dần), và cài đặt **retry có jittered backoff** cho riêng mã lỗi deadlock/serialization.
+
+          **Quy trình điều tra & Phòng tránh:**
+          1. **Điều tra nguyên nhân:** Bật/đọc log deadlock (`SHOW ENGINE INNODB STATUS` trong MySQL hoặc `log_lock_waits = on` trong PostgreSQL) để xem 2 câu SQL nào đang giữ khóa gì và chờ khóa gì.
+          2. **Phòng tránh (Lock Ordering):** Nếu giao dịch chuyển tiền khóa tài khoản A và B, luôn khóa `min(A, B)` trước rồi mới khóa `max(A, B)` — phá vỡ hoàn toàn điều kiện chờ vòng tròn!
+          3. **Retry an toàn:** Khi DB chọn 1 giao dịch làm nạn nhân rollback (`SQLSTATE 40P01` deadlock hoặc `40001`), tầng caller bên ngoài transaction mở transaction mới retry tối đa 3 lần với *exponential backoff + jitter*.
+
+          **Ví dụ minh họa ngắn (Phòng tránh Deadlock khi chuyển tiền giữa 2 ví):**
+          ```java
+          long firstLock = Math.min(fromWalletId, toWalletId);
+          long secondLock = Math.max(fromWalletId, toWalletId);
+          // TX1 (A->B) và TX2 (B->A) đều khóa min(A,B) trước -> không bao giờ tạo vòng chờ!
+          walletDao.lockByIdForUpdate(firstLock);
+          walletDao.lockByIdForUpdate(secondLock);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đừng nhầm *Deadlock* (hai TX chờ nhau vĩnh viễn -> DB phát hiện và hủy 1 bên trong tích tắc) với *Lock Contention / Blocking* (nhiều TX xếp hàng chờ 1 TX chạy chậm hoặc bị treo chưa commit -> gây hết connection pool và timeout).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích khác biệt giữa tính nhất quán tại một bản sao đọc và tính nhất quán của giao dịch ghi như thế nào?"
+        knowledge: "Phân biệt Read Consistency trên bản sao đọc (Read Replica có độ trễ sao chép replication lag dẫn tới đọc dữ liệu cũ/stale read) với Write Consistency trên Primary, và kỹ thuật read-your-own-writes khi cần nhất quán phiên."
+        answer: |
+          **Trả lời trực diện:**
+          Giao dịch ghi thực hiện trên **Primary** đảm bảo tính nhất quán mạnh ngay khi commit (**Write Consistency**), còn đọc trên **Read Replica** chịu **độ trễ sao chép (replication lag)** nên chỉ đảm bảo nhất quán cuối cùng (*eventual consistency*), dễ dẫn đến hiện tượng người dùng vừa ghi xong mà đọc lại không thấy dữ liệu của chính mình (*stale read*).
+
+          **So sánh & Kỹ thuật xử lý khi dùng Read Replica:**
+          - | Khía cạnh | Primary (Write + Strong Read) | Read Replica (Scale Read) |
+            | :--- | :--- | :--- |
+            | **Độ tươi dữ liệu** | Mới nhất ngay sau commit (`lag = 0`) | Trễ từ vài mili-giây tới vài giây (hoặc phút khi tải cao) |
+            | **Phù hợp với** | Bước kiểm tra điều kiện trước khi ghi, read-your-own-writes | Báo cáo, tìm kiếm, xem trang công khai chịu được trễ nhỏ |
+          - **Kỹ thuật bảo đảm *Read-Your-Own-Writes*:**
+            - Định tuyến các truy vấn ngay sau lệnh ghi (trong cửa sổ `T` giây, đánh dấu bằng session/cookie/Redis watermark) về **Primary**.
+            - Hoặc trả trực tiếp dữ liệu vừa cập nhật từ phản hồi API ghi (hoặc dùng vị trí LSN/GTID wait trên replica nếu hệ thống hỗ trợ).
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          1. User bấm "Tạo đơn hàng" -> POST /orders ghi lên Primary (TX commit lúc t=0ms).
+          2. UI chuyển hướng ngay -> GET /orders/999 định tuyến nhầm vào Read Replica đang lag 300ms -> trả 404 Not Found!
+          Khắc phục: lưu cờ ryow:{userId} TTL 5s trên Redis để GET /orders/999 đọc tạm từ Primary.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Spring `@Transactional(readOnly = true)`:** Nếu bật cơ chế routing tự động gửi mọi `@Transactional(readOnly = true)` sang Read Replica, tuyệt đối không dùng nó cho các màn hình xác nhận ngay sau thao tác ghi tài chính/đơn hàng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế thao tác ghi có tính idempotent để retry sau timeout không tạo dữ liệu trùng như thế nào?"
+        knowledge: "Thiết kế tính lũy đẳng (Idempotency) ở tầng lưu trữ: dùng idempotency key kết hợp ràng buộc UNIQUE trong bảng lưu trữ hoặc bảng lịch sử yêu cầu để đảm bảo retry sau timeout không tạo bản ghi hoặc trừ/cộng trùng lặp."
+        answer: |
+          **Trả lời trực diện:**
+          Để retry sau lỗi timeout mạng không tạo bản ghi hay trừ tiền trùng lặp, tôi thiết kế thao tác ghi **lũy đẳng (idempotent)** ở tầng lưu trữ bằng **Idempotency Key** gắn ràng buộc **`UNIQUE` trong DB** (hoặc bảng `idempotency_records`), thực hiện kiểm tra và lưu kết quả trong **cùng một giao dịch**.
+
+          **Cơ chế Idempotency an toàn ở tầng CSDL:**
+          1. Client sinh một `Idempotency-Key` duy nhất (UUID) cho mỗi ý định nghiệp vụ (ví dụ 1 lần bấm thanh toán) và giữ nguyên key đó khi retry.
+          2. Trong cùng transaction với thao tác nghiệp vụ, server `INSERT` `idempotency_key` vào bảng khóa (hoặc cột `UNIQUE` trên chính bảng `payments`/`orders`).
+          3. Nếu retry xảy ra sau timeout (lần 1 thực tế đã commit thành công): lệnh `INSERT` lần 2 chạm `UNIQUE constraint` -> server đọc lại kết quả đã lưu của lần 1 và trả về y hệt mà **không** thực thi trừ tiền lần nữa.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          CREATE TABLE payment_requests (
+              id               BIGINT PRIMARY KEY,
+              idempotency_key  VARCHAR(64) NOT NULL UNIQUE,
+              status           VARCHAR(20) NOT NULL,
+              response_payload JSONB NOT NULL
+          );
+          -- Lần retry: INSERT ... ON CONFLICT (idempotency_key) DO NOTHING; nếu không chèn được -> SELECT trả response cũ!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Đừng chỉ check `if (!existsInRedis(key))` rồi mới ghi DB (vẫn dính race condition khi 2 request đến song song, hoặc Redis mất đồng bộ với DB); **ràng buộc `UNIQUE` trong chính transaction DB** mới là chốt chặn nguyên tử đáng tin cậy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Thiết kế và đánh giá chỉ mục"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định điều kiện tạo chỉ mục dựa trên tần suất truy vấn, độ chọn lọc và kích thước bảng ra sao?"
+        knowledge: "Nguyên lý đánh giá tạo chỉ mục (B-Tree): hiệu quả phụ thuộc vào tần suất truy vấn lọc/sắp xếp, độ chọn lọc (selectivity / cardinality của cột so với tổng số dòng) và kích thước bảng (bảng quá nhỏ quét tuần tự có thể nhanh hơn)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chỉ tạo B-Tree index khi hội tụ đủ các yếu tố: cột xuất hiện thường xuyên trong **`WHERE`/`JOIN`/`ORDER BY`**, có **độ chọn lọc (selectivity) cao**, và **kích thước bảng đủ lớn** để chi phí quét cây B-Tree + đọc heap rẻ hơn đáng kể so với quét tuần tự (`Sequential Scan`).
+
+          **3 yếu tố định lượng khi quyết định tạo Index:**
+          1. **Tần suất truy vấn:** Đường đọc nóng chạy hàng trăm/nghìn QPS hoặc truy vấn batch nặng cần tối ưu.
+          2. **Độ chọn lọc (Selectivity / Cardinality):** `Số giá trị phân biệt / Tổng số dòng`.
+             - Cột `email` hoặc `order_code`: độ chọn lọc gần `100%` -> index cực kỳ hiệu quả.
+             - Cột `gender` hay `is_deleted` (chỉ có 2 giá trị, phân bố 50/50): độ chọn lọc quá thấp -> planner thường bỏ qua index vì dùng index còn chậm hơn `Seq Scan` (do random I/O).
+          3. **Kích thước bảng & phân bố nghiêng (Skew):** Bảng nhỏ vài trăm dòng đọc gọn trong 1–2 memory page thì `Seq Scan` luôn nhanh hơn; ngược lại, cột `status` ít giá trị nhưng 99% là `'DONE'` và chỉ 1% là `'FAILED'` -> dùng **Partial Index** `WHERE status = 'FAILED'` sẽ siêu nhỏ và siêu nhanh!
+
+          **Ví dụ minh họa ngắn (Partial Index cho dữ liệu phân bố lệch):**
+          ```sql
+          -- Bảng có 10 triệu dòng, 99.9% là 'COMPLETED', chỉ cần tìm nhanh ~10.000 dòng 'FAILED':
+          CREATE INDEX idx_jobs_failed ON background_jobs (created_at) WHERE status = 'FAILED';
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy viết SQL làm vô hiệu index (Non-Sargable):** Bọc cột đã index trong hàm như `WHERE LOWER(email) = ?` hoặc `WHERE YEAR(created_at) = 2026` sẽ làm CSDL không dùng được B-Tree index chuẩn (phải đổi sang range `>= '2026-01-01' AND < '2027-01-01'` hoặc tạo functional/expression index).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sắp xếp thứ tự cột trong chỉ mục kết hợp để phục vụ bộ lọc và sắp xếp dữ liệu như thế nào?"
+        knowledge: "Quy tắc cột dẫn đầu bên trái (leftmost prefix rule) và quy ước Equality–Sort–Range (ESR) khi sắp xếp thứ tự cột trong Composite Index để tối ưu đồng thời mệnh đề WHERE và ORDER BY."
+        answer: |
+          **Trả lời trực diện:**
+          Khi thiết kế Composite Index (chỉ mục kết hợp nhiều cột), tôi sắp xếp thứ tự cột theo **quy tắc tiền tố trái nhất (Leftmost Prefix)** kết hợp nguyên lý **ESR (`Equality -> Sort -> Range`)**: đặt các cột lọc bằng (`=`) lên trước, tiếp theo là cột sắp xếp (`ORDER BY`), và cuối cùng là cột lọc khoảng (`>`, `<`, `BETWEEN`).
+
+          **Giải thích cơ chế ESR & Leftmost Prefix:**
+          - B-Tree sắp xếp dữ liệu theo thứ tự từ điển từ **trái sang phải** `(col1, col2, col3)`.
+          - **1. Equality (`=`):** Thu hẹp tức thì vào một nhánh phẳng có `col1 = const`.
+          - **2. Sort (`ORDER BY`):** Nếu đặt cột sắp xếp ngay sau các cột `=`, dữ liệu trong nhánh đó đã được sắp sẵn -> loại bỏ bước `Filesort` / `Sort` tốn RAM!
+          - **3. Range (`>`, `<`, `BETWEEN`):** Một khi gặp điều kiện khoảng ở `col2`, các giá trị `col3` phía sau không còn giữ thứ tự liên tục toàn cục để dùng cho `ORDER BY` hay lọc sâu hiệu quả nữa -> luôn đẩy Range ra **sau cùng**.
+          - Ngoài ra, giữa các cột `Equality`, đặt cột có **độ chọn lọc cao hơn** hoặc thường xuất hiện đứng một mình lên trước để tái sử dụng tiền tố trái.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          -- Truy vấn: WHERE tenant_id = ? AND status = 'OPEN' AND created_at >= ? ORDER BY created_at DESC
+          -- Theo quy tắc ESR (Equality: tenant_id, status -> Sort & Range: created_at):
+          CREATE INDEX idx_tickets_tenant_status_created ON tickets (tenant_id, status, created_at DESC);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu bạn đặt cột Range (`created_at`) lên trước cột Equality (`status`): `(tenant_id, created_at, status)`, CSDL phải quét toàn bộ dải `created_at` rồi mới lọc `status`, không tận dụng tối đa khả năng thu hẹp của chỉ mục.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích khi nào chỉ mục có thể giúp truy vấn bao phủ mà không phải đọc thêm bản ghi gốc ra sao?"
+        knowledge: "Cơ chế Covering Index / Index-Only Scan: khi toàn bộ các cột trong SELECT, WHERE và ORDER BY đều nằm trong chỉ mục (hoặc phần INCLUDE), engine CSDL trả kết quả trực tiếp từ cấu trúc index mà không cần truy cập bảng heap."
+        answer: |
+          **Trả lời trực diện:**
+          Một truy vấn đạt trạng thái **Covering Index (`Index-Only Scan`)** khi **toàn bộ các cột xuất hiện trong `SELECT`, `WHERE` và `ORDER BY`** đều nằm gọn trong cấu trúc chỉ mục, cho phép engine trả kết quả trực tiếp từ các trang lá của index mà không cần bước nhảy về bảng heap (*table/heap lookup*) tốn random I/O.
+
+          **Cơ chế & Lợi ích của Covering Index:**
+          - **Truy vấn thường (`Index Scan`):** Tìm vị trí dòng trên B-Tree -> lấy pointer (`ctid` / PK) -> nhảy sang bảng chính đọc các cột còn lại (rất đắt nếu trả về hàng nghìn dòng).
+          - **`Index-Only Scan`:** Toàn bộ dữ liệu cần trả về đã có sẵn trong chỉ mục -> bỏ hoàn toàn random I/O vào bảng chính!
+          - **Kỹ thuật `INCLUDE` (PostgreSQL / SQL Server):** Đặt các cột chỉ dùng để hiển thị ở `SELECT` (không dùng để lọc/sắp xếp) vào mệnh đề `INCLUDE (...)` để giữ cây tìm kiếm B-Tree gọn nhẹ mà vẫn đạt Covering Index.
+
+          **Ví dụ minh họa ngắn (PostgreSQL):**
+          ```sql
+          -- Truy vấn: SELECT total_amount, status FROM orders WHERE customer_id = 42 ORDER BY created_at DESC LIMIT 20;
+          CREATE INDEX idx_orders_cust_created_cover
+          ON orders (customer_id, created_at DESC)
+          INCLUDE (total_amount, status); -- Không nằm trong khóa tìm kiếm B-Tree nhưng vẫn phục vụ Index-Only Scan!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn trên PostgreSQL:** Ngay cả khi tạo đủ Covering Index, PostgreSQL vẫn phải kiểm tra *Visibility Map* (MVCC) xem dòng có bị TX khác sửa chưa — nếu bảng ít được `VACUUM` chạy, `Index-Only Scan` vẫn phải đụng heap (`Heap Fetches > 0` trong `EXPLAIN ANALYZE`)!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá chi phí của quá nhiều chỉ mục đối với ghi dữ liệu, cập nhật và dung lượng lưu trữ như thế nào?"
+        knowledge: "Chi phí ẩn của dư thừa chỉ mục (write amplification): mỗi thao tác INSERT/UPDATE/DELETE phải cập nhật lại toàn bộ các cây chỉ mục liên quan, tăng I/O, tiêu tốn RAM buffer pool/cache và dung lượng lưu trữ."
+        answer: |
+          **Trả lời trực diện:**
+          Tạo quá nhiều chỉ mục gây ra **write amplification** (khuếch đại ghi): mỗi thao tác `INSERT`, `UPDATE` hoặc `DELETE` đều phải cập nhật lại toàn bộ các cây B-Tree liên quan, làm chậm tốc độ ghi, tiêu tốn dung lượng đĩa và chiếm mất RAM *buffer pool* quý giá dùng để cache dữ liệu nóng.
+
+          **Phân tích 3 loại chi phí ẩn của dư thừa Index:**
+          1. **Chi phí ghi (`INSERT`/`DELETE`/`UPDATE`):**
+             - Bảng có 10 index -> 1 lệnh `INSERT` thực chất phải ghi vào bảng chính + cập nhật 10 cây B-Tree (kèm tách trang B-Tree page split).
+             - Trên PostgreSQL, `UPDATE` một cột có index sẽ vô hiệu hóa tối ưu **HOT (Heap-Only Tuple)** update.
+          2. **Áp lực RAM Buffer Pool / Shared Buffers:** Các trang index thừa cạnh tranh chỗ trong bộ nhớ đệm RAM với dữ liệu nóng của các truy vấn thực sự quan trọng, làm giảm cache hit ratio của DB.
+          3. **Chi phí bảo trì & lưu trữ:** Dung lượng đĩa, thời gian `VACUUM`/`ANALYZE`, kích thước backup và băng thông replication (WAL/binlog) đều tăng theo số lượng index.
+
+          **Ví dụ minh họa ngắn (Index thừa cần gộp/xóa):**
+          ```sql
+          -- DƯ THỪA: Đã có composite index (tenant_id, created_at), thì index đơn (tenant_id) là dư thừa
+          -- vì (tenant_id) đã là leftmost prefix của (tenant_id, created_at)!
+          DROP INDEX idx_orders_tenant_only;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Định kỳ kiểm tra các chỉ mục có `idx_scan = 0` (trong `pg_stat_user_indexes` của PostgreSQL) qua nhiều tuần vận hành để phát hiện và dọn bỏ index chết, nhưng luôn cẩn thận giữ lại index phục vụ ràng buộc `UNIQUE` hoặc truy vấn báo cáo tháng/quý ít chạy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tối ưu truy vấn, phân trang và cache"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đọc execution plan và đối chiếu số hàng ước lượng với thực tế để tìm truy vấn chậm ra sao?"
+        knowledge: "Phương pháp phân tích Execution Plan (EXPLAIN ANALYZE): kiểm tra phương thức truy cập (Seq Scan vs Index Scan), kiểu nối (Nested Loop, Hash Join, Merge Join), và phát hiện sai lệch lớn giữa estimated rows và actual rows do thống kê bảng (statistics) lỗi thời."
+        answer: |
+          **Trả lời trực diện:**
+          Khi đọc execution plan (`EXPLAIN ANALYZE`), tôi tập trung vào 3 dấu hiệu: **loại phép quét (`Seq Scan` vs `Index Scan`)**, **chiến lược Join (`Nested Loop` vs `Hash/Merge Join`)**, và **độ lệch giữa `estimated rows` với `actual rows`** (chỉ ra thống kê bảng lỗi thời khiến planner chọn sai plan).
+
+          **Cách phân tích từng dấu hiệu trong `EXPLAIN (ANALYZE, BUFFERS)`:**
+          1. **Sai lệch `rows` (Cardinality Mismatch):** Planner ước lượng `rows=5` nên chọn `Nested Loop`, nhưng thực tế chạy ra `actual rows=250.000` -> `Nested Loop` lặp 250.000 lần cực chậm! Nguyên nhân thường do `ANALYZE` bị trễ hoặc các cột có tương quan chéo chưa có extended statistics.
+          2. **Quét dư thừa & Bộ lọc (`Rows Removed by Filter`):** Đọc 1 triệu dòng rồi lọc bỏ 999.900 dòng -> thiếu index hoặc viết điều kiện *non-sargable*.
+          3. **Chi phí I/O & Memory:** Xem `Buffers: shared hit/read` (đọc từ đĩa hay RAM) và `Sort Method: external merge Disk` (thiếu `work_mem` phải spill ra đĩa).
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Nested Loop  (cost=... rows=10 width=64) (actual time=0.2..4820.5 rows=180000 loops=1)
+            -> Index Scan on orders ... (rows=10 -> actual rows=180000!)
+          # Chẩn đoán: Thống kê bảng lệch -> chạy ANALYZE orders; để planner chuyển sang Hash Join.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** `EXPLAIN` thường chỉ in **ước lượng** (không chạy thật SQL); chỉ có **`EXPLAIN ANALYZE`** mới thực thi thật để cho ra `actual time` và `actual rows` — cẩn thận bọc `BEGIN; EXPLAIN ANALYZE DELETE/UPDATE ...; ROLLBACK;` nếu chạy trên câu lệnh ghi!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý vấn đề N+1 query khi truy xuất quan hệ bằng ORM như thế nào?"
+        knowledge: "Bản chất vấn đề N+1 query trong ORM (1 truy vấn lấy danh sách cha + N truy vấn lazy load cho từng phần tử con) và các hướng giải quyết: JOIN FETCH / EntityGraph, batch fetching (@BatchSize) hoặc truy vấn DTO chiếu trực tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          Vấn đề **N+1 query** xảy ra khi ORM chạy `1` truy vấn lấy danh sách `N` đối tượng cha, rồi khi vòng lặp truy cập quan hệ lazy-loaded trên từng phần tử lại bắn thêm `N` truy vấn con; tôi xử lý bằng **`JOIN FETCH` / `@EntityGraph`**, **`@BatchSize`**, hoặc **chiếu thẳng sang DTO**.
+
+          **So sánh 3 hướng giải quyết N+1 trong JPA/Hibernate:**
+          - | Giải pháp | Cơ chế | Khi nào chọn |
+            | :--- | :--- | :--- |
+            | **`JOIN FETCH` / `@EntityGraph`** | Gộp thành `1` câu `JOIN` tải luôn cha + con | Cần lấy đủ thực thể cha và 1 quan hệ con mà **không phân trang `LIMIT`** trên SQL |
+            | **`@BatchSize(size = 50)`** | Gom `N` query rời rạc thành `N / 50` câu `WHERE parent_id IN (...)` | **Có phân trang (`Pageable`)** hoặc cần tải nhiều quan hệ `@OneToMany` song song |
+            | **DTO Projection (SQL/JPQL)** | `SELECT new Dto(...)` hoặc `JdbcTemplate` trả đúng cột cần dùng | Màn hình đọc/danh sách chỉ hiển thị tổng hợp (hiệu năng cao nhất) |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Cẩn thận: JOIN FETCH trên collection (@OneToMany) + Pageable sẽ khiến Hibernate cảnh báo HHH90003004
+          // và kéo TOÀN BỘ bảng lên RAM để phân trang! Lúc đó dùng 2 bước hoặc @BatchSize:
+          @Query("SELECT o FROM Order o JOIN FETCH o.customer WHERE o.status = :status")
+          List<Order> findWithCustomer(String status); // An toàn vì @ManyToOne không nhân bản dòng!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Bật `spring.jpa.open-in-view=true` làm N+1 âm thầm nổ ngay trong tầng Jackson JSON serialization khi trả response HTTP; luôn tắt OSIV (`false`) và kiểm thử đếm số lượng SQL thực thi (như `hibernate.generate_statistics` / `datasource-proxy`) trong test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn phân trang bằng offset hay cursor khi dữ liệu liên tục thay đổi và lượng bản ghi tăng lớn ra sao?"
+        knowledge: "So sánh Offset Pagination (dễ nhảy trang bất kỳ nhưng chậm dần O(offset + limit) trên trang sâu và bị lệch/trùng dòng khi dữ liệu chèn/xóa) với Keyset/Cursor Pagination (dùng chỉ mục ổn định O(log n), nhất quán khi dữ liệu biến động)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chọn **Cursor/Keyset Pagination** cho danh sách lớn hoặc luồng dữ liệu biến động liên tục vì nó giữ độ phức tạp **`O(log n)` ổn định** và **không bị trùng hay sót bản ghi** khi có chèn/xóa mới, còn **Offset Pagination** chỉ phù hợp cho bảng nhỏ cần nhảy tới số trang tùy ý.
+
+          **Bảng so sánh Offset vs Cursor/Keyset Pagination:**
+          - | Tiêu chí | Offset (`LIMIT 20 OFFSET 100000`) | Cursor / Keyset (`WHERE (created_at, id) < (?, ?) LIMIT 20`) |
+            | :--- | :--- | :--- |
+            | **Hiệu năng trang sâu** | Chậm dần tuyến tính `O(offset + limit)` vì DB phải đếm bỏ 100.000 dòng | Ổn định `O(log n)` ở mọi độ sâu nhờ nhảy thẳng bằng B-Tree index |
+            | **Nhất quán khi có insert/delete** | Dễ lặp dòng cũ hoặc nhảy cóc mất dòng nếu trang trước vừa thêm dòng mới | Nhất quán theo vị trí neo `(created_at, id)` của phần tử cuối |
+            | **Nhảy trang bất kỳ (Trang 1 -> 50)** | Hỗ trợ dễ dàng | Không hỗ trợ nhảy thẳng trang 50 (chỉ Next/Prev/Infinite Scroll) |
+
+          **Ví dụ minh họa ngắn (Keyset an toàn khi có timestamp trùng nhau bằng tie-breaker `id`):**
+          ```sql
+          -- Cần index hỗ trợ: CREATE INDEX idx_feed_cursor ON feed_items (created_at DESC, id DESC);
+          SELECT id, title, created_at FROM feed_items
+          WHERE (created_at, id) < ('2026-11-29T10:00:00Z', 84920)
+          ORDER BY created_at DESC, id DESC
+          LIMIT 20;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nếu dùng `WHERE created_at < :lastCreatedAt` mà **thiếu tie-breaker `id`** khi có nhiều bản ghi cùng chung timestamp đến mili-giây, các bản ghi trùng timestamp sẽ bị nhảy cóc mất khỏi trang sau!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế truy vấn tổng hợp và chiến lược gom lô để giảm số lần trao đổi với cơ sở dữ liệu ra sao?"
+        knowledge: "Kỹ thuật giảm round-trip mạng và số lần gọi CSDL: gộp tính toán tổng hợp xuống SQL (COUNT/SUM/GROUP BY có chỉ mục hỗ trợ) và dùng batch insert/update (JDBC batching, multi-row INSERT) trong giới hạn kích thước lô hợp lý."
+        answer: |
+          **Trả lời trực diện:**
+          Để giảm số lần trao đổi mạng (*network round-trips*) với CSDL, tôi **đẩy các phép tính tổng hợp (`COUNT`, `SUM`, `GROUP BY`) xuống SQL** thay vì kéo danh sách về Java rồi lặp tính, đồng thời gom nhiều lệnh ghi lẻ thành **Batch Insert/Update** theo lô kích thước vừa phải (ví dụ `200–1.000` dòng/lô).
+
+          **Hai kỹ thuật giảm Round-Trip thực tế:**
+          1. **Aggregation tại tầng DB:** Một câu `SELECT customer_id, SUM(amount) FROM orders GROUP BY customer_id` chỉ tốn 1 round-trip thay vì tải 50.000 dòng về heap JVM để `stream().reduce(...)`. Kết hợp Covering Index hoặc bảng tổng hợp định kỳ nếu dữ liệu quá lớn.
+          2. **JDBC / Hibernate Batching:**
+             - Thay vì 1.000 lệnh `INSERT` rời rạc (1.000 RTT mạng), bật `hibernate.jdbc.batch_size=500`, `order_inserts=true`, `order_updates=true` (và `reWriteBatchedInserts=true` cho driver PostgreSQL / `rewriteBatchedStatements=true` cho MySQL).
+             - Không gom lô quá khổng lồ (như 100.000 dòng trong 1 batch) vì sẽ gây giữ lock lâu, phình bộ nhớ undo/WAL và timeout transaction.
+
+          **Ví dụ minh họa ngắn (`JdbcTemplate.batchUpdate`):**
+          ```java
+          jdbcTemplate.batchUpdate(
+              "INSERT INTO audit_events (id, event_type) VALUES (?, ?)",
+              events, 500, // Commit/flush theo lô 500 bản ghi/lần
+              (ps, ev) -> { ps.setLong(1, ev.id()); ps.setString(2, ev.type()); });
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Hibernate Batch Insert:** Nếu `@Entity` dùng `@GeneratedValue(strategy = GenerationType.IDENTITY)` (`AUTO_INCREMENT` / `SERIAL`), Hibernate **tự động vô hiệu hóa JDBC batch insert** vì phải chạy từng `INSERT` để lấy ngay ID trả về — hãy đổi sang `GenerationType.SEQUENCE` (với `allocationSize = 50`) để bật được batching thật sự.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ quyết định dữ liệu nào có thể cache và thiết lập cơ chế vô hiệu hóa cache sau cập nhật như thế nào?"
+        knowledge: "Chiến lược caching dữ liệu bền vững: chọn dữ liệu đọc nhiều–ít đổi/chấp nhận trễ nhỏ, mô hình Cache-Aside hoặc Write-Through, đặt TTL hợp lý kèm cơ chế vô hiệu hóa (invalidation qua sự kiện/commit) và phòng chống cache stampede."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi chỉ cache các dữ liệu **đọc nhiều – ít đổi** và **chấp nhận độ trễ nhất quán nhất định** (như danh mục, cấu hình, hồ sơ ít sửa) theo mẫu **Cache-Aside**, kết hợp đặt **TTL có jitter**, **xóa cache sau khi DB transaction commit (`AFTER_COMMIT`)**, và **single-flight/lock** chống cache stampede.
+
+          **Quyết định dữ liệu nên vs không nên cache & Cơ chế Invalidation:**
+          - **Nên cache:** Danh mục sản phẩm, bảng tỷ giá tham khảo, quyền đọc ít biến động.
+          - **Tránh cache (hoặc TTL cực ngắn/bypass):** Số dư ví, tồn kho giữ chỗ có tranh chấp cao, dữ liệu đòi hỏi nhất quán giao dịch chặt.
+          - **Invalidation an toàn trong Cache-Aside:**
+            1. Cập nhật DB trong transaction.
+            2. Chỉ chạy `DEL`/`UNLINK` cache **sau khi DB `COMMIT` thành công** (`TransactionSynchronization.afterCommit()`) để tránh race condition luồng đọc song song nạp lại bản cũ trước commit.
+            3. Đặt `TTL + random jitter` làm lưới an toàn nếu sự kiện xóa bị rơi.
+
+          **Ví dụ minh họa ngắn (Luồng an toàn tránh stale race):**
+          ```text
+          Writer: BEGIN -> UPDATE products ... -> COMMIT -> redis.unlink("product:42")
+          Reader: GET "product:42" (miss) -> SELECT (sau commit nhận bản mới) -> SET "product:42" EX (1800 + rand(0..120))
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Cache Stampede:** Khi một hot key hết TTL đúng giờ cao điểm, hàng nghìn request miss cùng lúc lao vào DB -> phải dùng per-key single-flight hoặc làm mới trước khi hết hạn (*refresh-ahead*).
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Connection pool, xử lý lỗi và nhất quán phân tán"
+    questions:
+      - index: 0
+        question: "Bạn sẽ định kích thước connection pool theo tải, thời gian chờ và giới hạn kết nối của cơ sở dữ liệu ra sao?"
+        knowledge: "Nguyên lý định cỡ Connection Pool (như HikariCP): không đặt pool quá lớn gây tranh chấp CPU và cạn kết nối CSDL (công thức tham khảo theo số nhân đĩa/CPU và thời gian truy vấn), cấu hình maxPoolSize, connectionTimeout, maxLifetime và giới hạn max_connections tổng của mọi instance."
+        answer: |
+          **Trả lời trực diện:**
+          Không nên đặt connection pool quá lớn; tôi định cỡ pool dựa trên **số lượng nhân CPU/đĩa thực tế của CSDL** (theo công thức tham khảo của HikariCP `connections ≈ (core_count * 2) + effective_spindle_count`), đồng thời kiểm soát tổng `maxPoolSize * số_pod <= max_connections` của DB và cấu hình chặt `connectionTimeout` cùng `maxLifetime`.
+
+          **Nguyên tắc định cỡ Connection Pool (HikariCP):**
+          - **Vì sao pool quá lớn làm hệ thống chậm hơn?** DB chỉ có hữu hạn core CPU (ví dụ 8 vCPU); nếu mở 500 kết nối đồng thời chạy truy vấn, DB mất phần lớn thời gian để *context switch* và tranh chấp lock/buffer thay vì xử lý xong từng truy vấn.
+          - **Ngân sách toàn cụm:** Nếu PostgreSQL giới hạn `max_connections = 200` và ứng dụng chạy `10` pod K8s -> mỗi pod chỉ được cấp tối đa `15–18` connections (chừa chỗ cho admin/migration/monitoring).
+          - **Tham số sống còn:**
+            - `connectionTimeout` (vd `2000ms`): fail-fast khi pool kẹt thay vì treo thread vô hạn.
+            - `maxLifetime` (vd `25–30 phút`): ngắn hơn vài phút so với `wait_timeout`/idle timeout của DB và firewall để tránh dùng kết nối chết.
+
+          **Ví dụ minh họa ngắn (`application.yml`):**
+          ```yaml
+          spring.datasource.hikari:
+            maximum-pool-size: 15
+            minimum-idle: 5
+            connection-timeout: 2000
+            max-lifetime: 1500000 # 25 phút (< 30 phút của DB/proxy)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi microservice scale ngang auto-scaling từ `5` lên `40` pod đột ngột mà mỗi pod giữ `maximum-pool-size: 20`, tổng kết nối vọt lên `800` làm sập PostgreSQL -> cần kết hợp **Connection Pooler ngoài như PgBouncer (transaction pooling mode)**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt lỗi kết nối tạm thời, timeout và lỗi ràng buộc dữ liệu để lựa chọn cách xử lý phù hợp như thế nào?"
+        knowledge: "Phân loại lỗi tầng persistence để xử lý đúng: lỗi tạm thời có thể retry (mất kết nối thoáng qua, deadlock), lỗi timeout (không rõ đã commit chưa, cần idempotency) và lỗi vĩnh viễn không được retry (vi phạm constraint, sai cú pháp SQL)."
+        answer: |
+          **Trả lời trực diện:**
+          Ở tầng persistence, tôi phân loại lỗi thành 3 nhóm để xử lý khác nhau: **lỗi tạm thời** (mất mạng thoáng qua, deadlock -> **có thể retry**), **lỗi timeout** (trạng thái commit bất định -> **chỉ retry khi có idempotency**), và **lỗi ràng buộc/cú pháp vĩnh viễn** (`UniqueViolation`, `CheckViolation` -> **tuyệt đối không retry**, báo lỗi nghiệp vụ ngay).
+
+          **Bảng phân loại lỗi & Hành động chuẩn:**
+          - | Nhóm lỗi | Ví dụ / SQLState | Có được Retry? | Cách xử lý |
+            | :--- | :--- | :--- | :--- |
+            | **Lỗi tạm thời (Transient)** | Connection reset trước khi gửi lệnh, `40P01` Deadlock, `40001` Serialization failure | **Có** (2–3 lần + jittered backoff) | Mở transaction mới sạch hoàn toàn để thử lại |
+            | **Timeout mạng / Socket** | `SQLTimeoutException`, `SocketTimeoutException` khi đang chờ response `COMMIT` | **Có điều kiện** (chỉ khi đã idempotent) | Kiểm tra trạng thái thực tế hoặc dùng Idempotency Key |
+            | **Lỗi vĩnh viễn (Non-Transient)** | `23505` Unique violation, `23514` Check violation, `42601` SQL syntax error | **Không bao giờ** | Rollback ngay, chuyển thành `409 Conflict` / `400 Bad Request` |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          try {
+              orderRepo.insert(order);
+          } catch (DataIntegrityViolationException ex) { // Lỗi ràng buộc vĩnh viễn -> KHÔNG retry
+              throw new DuplicateOrderException(order.id(), ex);
+          } catch (TransientDataAccessException ex) {    // Deadlock / Serialization -> retry có backoff
+              retryWithNewTransaction();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Dùng `@Retryable` mặc định bắt mọi `Exception.class` trên hàm ghi DB -> khi gặp `UniqueViolation` hay `DataIntegrityViolation` cũng retry 3 lần vô ích gây tốn tải DB và làm chậm gấp 3 lần thời gian trả lỗi cho user.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định thao tác nào an toàn để retry và cách tránh nhân đôi tác dụng phụ khi trạng thái commit chưa rõ ra sao?"
+        knowledge: "Xử lý tình huống trạng thái commit bất định (ambiguous commit sau timeout mạng): chỉ retry các phép đọc hoặc thao tác ghi đã có idempotency key/kiểm tra trạng thái thực tế trước khi thực hiện lại."
+        answer: |
+          **Trả lời trực diện:**
+          Khi gặp timeout hoặc đứt kết nối ngay lúc `COMMIT` (trạng thái commit bất định — *ambiguous commit*), chỉ an toàn để retry **các phép đọc thuần (không side-effect)** và **các phép ghi đã được thiết kế lũy đẳng (idempotent)** hoặc có bước truy vấn đối chiếu trạng thái trước khi chạy lại.
+
+          **Kịch bản Ambiguous Commit & Cách phòng chống:**
+          - **Vấn đề:** Client gửi `COMMIT` tới DB; DB thực sự đã commit xong và ghi vào WAL, nhưng gói tin `ACK` trả về client bị rớt mạng -> client nhận `SocketTimeoutException`. Nếu client mù quáng gửi lại lệnh `INSERT`/`UPDATE balance = balance - 100` (không có idempotency), tiền sẽ bị trừ **2 lần**!
+          - **3 nguyên tắc retry an toàn:**
+            1. **Phép đọc (`SELECT`):** An toàn retry ngay (miễn không có side effect ẩn).
+            2. **Phép ghi có Idempotency Key / Natural Unique Key:** Retry dùng cùng `requestId` -> DB chặn ghi trùng bằng `UNIQUE` constraint.
+            3. **Kiểm tra trạng thái trước (Read-before-Retry):** Với thao tác chuyển trạng thái có `expectedCurrentVersion` (Optimistic Lock), nếu lần 1 đã commit lên `version = 2` thì lần retry kiểm tra `WHERE version = 1` sẽ an toàn không khớp nữa.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Client gửi Transfer(reqId="tx-99", amount=100k) -> SocketTimeoutException sau 3s.
+          Retry: Client gửi LẠI đúng reqId="tx-99":
+            - Nếu lần 1 chưa commit -> thực hiện và ghi reqId="tx-99".
+            - Nếu lần 1 đã commit -> đụng UNIQUE(reqId="tx-99") -> trả kết quả thành công của lần 1, KHÔNG trừ thêm 100k!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không bao giờ retry tự động các thao tác không lũy đẳng như `INSERT` tự sinh ID mới hoặc `UPDATE col = col + delta` không có `requestId` / `version` bảo vệ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phối hợp thay đổi dữ liệu với việc phát sự kiện sang dịch vụ khác khi không thể dùng một giao dịch chung như thế nào?"
+        knowledge: "Mẫu Transactional Outbox (kết hợp CDC/polling relay): ghi thay đổi nghiệp vụ và bản ghi sự kiện outbox trong cùng một giao dịch CSDL cục bộ, sau đó phát bất đồng bộ ra message broker kèm xử lý idempotent ở consumer để tránh dual-write."
+        answer: |
+          **Trả lời trực diện:**
+          Khi cần vừa lưu dữ liệu DB vừa phát sự kiện sang dịch vụ khác mà không có giao dịch phân tán chung, tôi dùng mẫu **Transactional Outbox**: ghi thay đổi nghiệp vụ và bản ghi sự kiện vào bảng `outbox_events` trong **cùng một transaction DB cục bộ**, rồi dùng Relay/CDC (như Debezium) đẩy bất đồng bộ ra message broker.
+
+          **Vì sao tránh Dual-Write & Cơ chế của Outbox:**
+          - **Lỗi Dual-Write ngây thơ:** Nếu gọi `kafka.send(...)` bên trong/sau DB transaction mà không có Outbox -> DB commit thành công nhưng Kafka sập (mất sự kiện vĩnh viễn), hoặc Kafka gửi xong nhưng DB rollback (phát sự kiện ma!).
+          - **Luồng Transactional Outbox:**
+            1. Trong `1` DB Transaction: `INSERT/UPDATE` bảng chính + `INSERT INTO outbox_events (...)`. Cả hai cùng thành công hoặc cùng rollback (100% nguyên tử).
+            2. Tiến trình Relay (polling với `FOR UPDATE SKIP LOCKED` hoặc Debezium đọc WAL/binlog) đọc `outbox_events` và phát lên Kafka/RabbitMQ (*at-least-once delivery*).
+            3. Consumer ở dịch vụ nhận xử lý **idempotent** theo `event_id` để khử trùng lặp nếu Relay gửi lại.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          BEGIN;
+          INSERT INTO orders (id, status) VALUES (101, 'PAID');
+          INSERT INTO outbox_events (event_id, aggregate_id, payload) VALUES ('evt-101', '101', '{"orderId":101}');
+          COMMIT; -- Nguyên tử tuyệt đối giữa dữ liệu nghiệp vụ và sự kiện sẽ phát!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Bảng `outbox_events` nếu không dọn dẹp (`DELETE` hoặc partition drop sau khi đã phát xong vài ngày) sẽ phình to hàng trăm triệu dòng làm chậm toàn bộ hệ thống; dùng **CDC (Debezium)** đọc thẳng WAL kết hợp bảng outbox có retention ngắn là giải pháp tối ưu cho tải cao.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích giới hạn của giao dịch cục bộ khi ứng dụng ghi vào nhiều nguồn dữ liệu hoặc nhiều dịch vụ ra sao?"
+        knowledge: "Giới hạn của Local Transaction khi vượt ra ngoài một CSDL đơn lẻ (bỏ qua 2PC nặng nề): đánh đổi sang nhất quán cuối cùng với Saga pattern (choreography/orchestration cùng các hành động bù trừ compensating actions)."
+        answer: |
+          **Trả lời trực diện:**
+          Giao dịch cục bộ (`ACID` đơn lẻ) chỉ đảm bảo tính nguyên tử trong phạm vi **một engine CSDL duy nhất**; khi ứng dụng phải ghi sang nhiều nguồn dữ liệu hoặc nhiều microservice độc lập, thay vì dùng 2PC/XA nặng nề và dễ kẹt khóa, tôi chuyển sang **nhất quán cuối cùng bằng Saga Pattern** với các **hành động bù trừ (compensating actions)**.
+
+          **So sánh 2PC/XA vs Saga Pattern:**
+          - | Khía cạnh | Two-Phase Commit (2PC / XA) | Saga Pattern (Choreography / Orchestration) |
+            | :--- | :--- | :--- |
+            | **Tính nhất quán** | Nguyên tử đồng bộ tức thời | Nhất quán cuối cùng (*eventual consistency*) |
+            | **Độ sẵn sàng & Khóa** | Giữ khóa trên nhiều node chờ coordinator -> dễ treo khi một node chết | Mỗi bước commit local tx ngắn ngay -> thông lượng cao, không khóa chéo |
+            | **Cách hoàn tác khi lỗi** | DB tự rollback ở Phase 2 | Chạy **Compensating Transaction** theo thứ tự ngược lại (vd: hoàn tiền, nhả tồn kho) |
+
+          **Ví dụ minh họa ngắn (Saga đặt vé - Orchestration):**
+          ```text
+          Bước 1 (T1 - OrderDB):   Tạo đơn PENDING
+          Bước 2 (T2 - WalletDB):  Trừ tiền ví thành công
+          Bước 3 (T3 - AirlineDB): Giữ vé thất bại (hết chỗ)
+          -> Chạy bù trừ ngược: C2 (Hoàn tiền vào WalletDB) -> C1 (Đổi đơn thành CANCELLED_FAILED).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thiết kế Saga:** Mỗi hành động bù trừ (như *hoàn tiền*, *nhả kho*) bắt buộc phải thiết kế **lũy đẳng (idempotent)** và không được phép "thất bại vĩnh viễn" (phải retry tới cùng kèm alert thủ công) — đồng thời cần lưu ý **Semantic Lock** (trạng thái `PENDING`) để tránh người dùng xem thấy dữ liệu dở dang giữa các bước Saga.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc đồng bộ và nhất quán cuối cùng khi thiết kế các bản sao đọc hoặc hệ thống phân tán như thế nào?"
+        knowledge: "Đánh đổi CAP/PACELC khi dùng Read Replica hoặc hệ phân tán: giảm tải đọc và tăng độ sẵn sàng nhưng phát sinh replication lag, đòi hỏi định tuyến đọc nhạy cảm về Primary hoặc thiết kế UX/logic chấp nhận eventual consistency."
+        answer: |
+          **Trả lời trực diện:**
+          Khi dùng Read Replica hoặc hệ thống lưu trữ phân tán, ta luôn phải đánh đổi theo định lý **CAP/PACELC**: tăng khả năng mở rộng đọc và tính sẵn sàng đồng nghĩa với chấp nhận **độ trễ đồng bộ (replication lag)** và **nhất quán cuối cùng**; giải pháp thực tế là phân loại đường đọc theo độ nhạy cảm để định tuyến giữa Primary và Replica.
+
+          **Chiến lược cân bằng Nhất quán vs Sẵn sàng/Hiệu năng:**
+          - **Luồng bắt buộc nhất quán mạnh (Strong Consistency):** Kiểm tra số dư trước khi trừ tiền, đọc ngay dữ liệu vừa tạo (*read-your-own-writes*), xác thực quyền vừa thu hồi -> đọc trực tiếp từ **Primary** (hoặc node leader quorum).
+          - **Luồng chấp nhận nhất quán cuối cùng (Eventual Consistency):** Bảng tin tổng hợp, tìm kiếm sản phẩm, thống kê báo cáo, danh mục ít đổi -> định tuyến sang **Read Replica** để giảm tải cho Primary.
+          - **Giám sát vận hành:** Theo dõi liên tục metric `replication_lag_seconds`; nếu lag vượt ngưỡng an toàn (vd `> 5s`), tự động chuyển hướng tạm thời lưu lượng nhạy cảm về Primary hoặc cảnh báo cho ứng dụng.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          - POST /orders (ghi)               -> Primary
+          - GET  /orders/{id} (ngay sau tạo) -> Primary (trong 5s đầu hoặc trả luôn dữ liệu từ response POST)
+          - GET  /reports/monthly-sales      -> Read Replica (chấp nhận trễ 1-2 giây)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Cho rằng chọn *"Synchronous Replication"* sẽ giải quyết hết mọi vấn đề replication lag mà không trả giá — thực tế synchronous replication làm **tăng độ trễ mọi lệnh ghi** (chờ mạng ACK từ replica) và làm giảm tính sẵn sàng nếu replica bị treo (trừ khi dùng cấu hình quorum hợp lý).
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Tiến hóa lược đồ và migration an toàn"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập kế hoạch nâng cấp schema mà phiên bản ứng dụng cũ và mới phải chạy đồng thời ra sao?"
+        knowledge: "Chiến lược Zero-Downtime Schema Migration (Rolling Deployment): mọi thay đổi schema phải tương thích ngược với phiên bản ứng dụng cũ đang chạy song song với phiên bản mới trước khi dọn bỏ phần cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi phiên bản ứng dụng `v1` và `v2` phải chạy song song trong rolling deployment, tôi áp dụng chiến lược **Zero-Downtime Backward-Compatible Schema Migration**: mọi thay đổi schema ở bước deploy đầu phải **tương thích ngược với `v1`**, tách riêng migration phá vỡ (*drop/rename/NOT NULL*) sang các pha sau khi `v1` đã tắt hoàn toàn.
+
+          **Nguyên tắc 4 điểm cho Migration không gián đoạn:**
+          1. **Tách riêng bước Schema và Code:** Áp dụng migration tương thích trước khi rolling update `v2`; tuyệt đối không xóa cột/bảng mà `v1` đang `SELECT`/`INSERT` trong cùng đợt deploy.
+          2. **Tránh khóa bảng dài (Lock Avoidance):** Không chạy `ALTER TABLE ... ADD COLUMN ... DEFAULT ...` kiểu viết lại toàn bảng ở engine cũ, không `CREATE INDEX` thường mà dùng `CREATE INDEX CONCURRENTLY` (PostgreSQL), và luôn đặt `lock_timeout` ngắn (`2s`) để fail-fast thay vì xếp hàng chặn mọi request.
+          3. **Không dùng `SELECT *` trong code ứng dụng:** Liệt kê tường minh tên cột để thêm cột mới không làm gãy mapper/JDBC của `v1`.
+          4. **Hỗ trợ Rollback Code An Toàn:** Khi vừa deploy `v2` gặp sự cố, phải rollback được về `v1` ngay mà không cần chạy ngược script xóa dữ liệu.
+
+          **Ví dụ minh họa ngắn (Đặt lock timeout + tạo index không khóa ghi trên PostgreSQL):**
+          ```sql
+          SET lock_timeout = '2000ms';
+          CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_status ON orders (status);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Lệnh `ALTER TABLE ... ADD CONSTRAINT ... CHECK (...)` mặc định khóa toàn bảng để quét kiểm tra dữ liệu cũ — trên PostgreSQL, hãy thêm `NOT VALID` trước rồi mới chạy `VALIDATE CONSTRAINT` (chỉ cần `SHARE UPDATE EXCLUSIVE`, không chặn đọc/ghi của ứng dụng).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế migration thêm hoặc đổi tên cột theo các bước tương thích và có thể quay lui như thế nào?"
+        knowledge: "Mẫu Expand-and-Contract khi thêm/đổi tên/đổi kiểu cột: bước 1 thêm cột mới nullable (expand), bước 2 ứng dụng ghi kép (dual-write) và backfill, bước 3 chuyển đọc sang cột mới, bước 4 dọn cột cũ (contract) để luôn có đường rollback an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Để thêm mới, đổi tên hoặc đổi kiểu cột mà vẫn giữ tương thích hai phiên bản chạy song song và có thể quay lui an toàn, tôi dùng mẫu **Expand-and-Contract** gồm 4 pha tách biệt: **Expand (mở rộng)** -> **Dual-Write & Backfill** -> **Switch Read** -> **Contract (dọn cột cũ)**.
+
+          **Chi tiết 4 pha Expand-and-Contract (ví dụ đổi tên `full_name` -> `display_name`):**
+          1. **Pha 1 (Expand):** Chạy migration thêm cột mới `display_name` ở trạng thái **`NULL` (hoặc nullable)**; bản `v1` cũ vẫn hoạt động bình thường với `full_name`.
+          2. **Pha 2 (Dual-Write & Backfill):** Triển khai `v2` ghi đồng thời cả `full_name` lẫn `display_name` (đọc ưu tiên `display_name`, fallback sang `full_name` nếu null), sau đó chạy job backfill theo lô nhỏ cho dữ liệu lịch sử cũ. (Nếu lỗi, rollback `v2 -> v1` tức thì vì `full_name` vẫn được ghi đầy đủ!).
+          3. **Pha 3 (Switch Read & Validate):** Xác nhận 100% dòng đã có `display_name`; triển khai `v3` chỉ đọc/ghi `display_name` (bỏ ghi `full_name`).
+          4. **Pha 4 (Contract):** Sau khi chắc chắn không rollback nữa, thêm ràng buộc `NOT NULL` (nếu cần) và `DROP COLUMN full_name`.
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          -- Pha 1 (Expand):
+          ALTER TABLE users ADD COLUMN display_name VARCHAR(255) NULL;
+          -- Pha 2 (v2 code): entity.setFullName(name); entity.setDisplayName(name);
+          -- Pha 4 (Contract, sau khi v3 ổn định):
+          ALTER TABLE users DROP COLUMN full_name;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm phổ biến nhất là gõ thẳng `ALTER TABLE users RENAME COLUMN full_name TO display_name;` — thao tác này tức thì làm `100%` pod `v1` đang chạy song song sập lỗi `column "full_name" does not exist`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thực hiện backfill dữ liệu lớn mà không khóa bảng kéo dài hoặc gây gián đoạn dịch vụ như thế nào?"
+        knowledge: "Kỹ thuật Backfill dữ liệu lớn an toàn: chia lô nhỏ (chunked batching theo khóa chính) có khoảng nghỉ giữa các lô (throttling), tránh khóa bảng toàn cục (ACCESS EXCLUSIVE lock), kiểm soát tải replication và đảm bảo tính idempotent khi chạy lại."
+        answer: |
+          **Trả lời trực diện:**
+          Để backfill hàng chục triệu dòng mà không khóa bảng lâu hay làm quá tải replication/I/O, tôi chia dữ liệu theo **từng lô nhỏ (chunked batching) theo dải khóa chính**, chạy **giãn nhịp (`throttling`) giữa các lô**, tránh mọi khóa bảng toàn cục và bảo đảm script **lũy đẳng (`idempotent`)**.
+
+          **Kỹ thuật 4 lớp cho Backfill an toàn trên Production:**
+          1. **Phân lô theo khóa chính (`id BETWEEN start AND end`):** Tuyệt đối không chạy một lệnh `UPDATE big_table SET new_col = ...;` duy nhất (gây giữ lock hàng triệu dòng, phình WAL/undo và làm chết replica). Mỗi lô chỉ xử lý `1.000–5.000` dòng dựa trên index khóa chính.
+          2. **Giãn nhịp & Giám sát tài nguyên (Throttling):** Nghỉ `50–200ms` giữa các lô; theo dõi CPU DB, replication lag (`< 2s`) và tự tạm dừng nếu hệ thống vào giờ cao điểm.
+          3. **Tính lũy đẳng (Idempotent & Resumable):** Chỉ cập nhật `AND new_col IS NULL`, đồng thời lưu con trỏ `last_processed_id` để nếu job dừng giữa chừng có thể chạy tiếp an toàn.
+          4. **Dọn rác giữa chừng (PostgreSQL):** Chạy `VACUUM` định kỳ trong quá trình backfill lớn để tránh phình bảng (*table bloat*).
+
+          **Ví dụ minh họa ngắn:**
+          ```sql
+          -- Lặp ở worker script cho từng dải [cursor, cursor + 2000):
+          UPDATE orders
+          SET normalized_total = total_cents
+          WHERE id > :lastId AND id <= :lastId + 2000
+            AND normalized_total IS NULL;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Một câu `UPDATE` đơn lẻ trên 50 triệu dòng trong PostgreSQL sinh ra 50 triệu dead tuple cùng lúc; không chỉ khóa dòng lâu mà còn có thể làm **đầy đĩa WAL** và khiến Read Replica rớt kết nối vì replication lag tăng vọt.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác minh dữ liệu sau migration bằng những kiểm tra tổng số, ràng buộc và đối chiếu giá trị như thế nào?"
+        knowledge: "Quy trình kiểm chứng sau migration: so sánh tổng số dòng (row count), kiểm tra toàn vẹn ràng buộc/checksum theo mẫu dữ liệu, xác minh không còn NULL ngoài ý muốn và đối chiếu hành vi ứng dụng trên cả luồng đọc và ghi."
+        answer: |
+          **Trả lời trực diện:**
+          Sau khi chạy migration, tôi không chỉ tin vào thông báo exit code `0` của Flyway/Liquibase mà phải thực hiện bộ kiểm tra đối chiếu 4 lớp: **tổng số dòng (row count)**, **tính hợp lệ ràng buộc/NULL**, **checksum/đối chiếu mẫu dữ liệu**, và **kiểm thử đầu cuối (read/write smoke test)** trên ứng dụng.
+
+          **Checklist xác minh dữ liệu sau Migration:**
+          1. **Đối chiếu số lượng (Row Count & Cardinality):** Kiểm tra số dòng nguồn và đích (khi tách bảng hoặc migrate cột), bảo đảm không mất hoặc nhân đôi bản ghi.
+          2. **Kiểm tra ràng buộc & giá trị bất thường:** Chạy query đếm `COUNT(*) WHERE new_col IS NULL` (trước khi bật `NOT NULL`), kiểm tra bản ghi mồ côi trước khi `VALIDATE` khóa ngoại.
+          3. **Đối chiếu giá trị theo mẫu / Checksum:** So sánh tổng tiền (`SUM(old_col) - SUM(new_col) = 0`) hoặc hash mẫu ngẫu nhiên giữa trường cũ và trường mới trong giai đoạn dual-write.
+          4. **Kiểm chứng luồng đọc/ghi ứng dụng:** Xác nhận cả bản ghi *cũ đã backfill* lẫn bản ghi *vừa tạo mới* sau migration đều đọc/ghi đúng qua API.
+
+          **Ví dụ minh họa ngắn (SQL Verification Script trước Pha Contract):**
+          ```sql
+          SELECT
+            COUNT(*) AS total_rows,
+            COUNT(*) FILTER (WHERE display_name IS NULL) AS missing_new_col,
+            COUNT(*) FILTER (WHERE display_name IS DISTINCT FROM full_name) AS mismatch_rows
+          FROM users;
+          -- Chỉ chuyển sang pha xóa cột cũ khi missing_new_col = 0 và mismatch_rows = 0!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đặc biệt với dữ liệu tài chính khi đổi kiểu (như từ `FLOAT/DOUBLE` sang `DECIMAL(19,4)` hoặc `BIGINT` cents), kiểm tra đối chiếu `SUM` toàn bảng để phát hiện ngay sai số làm tròn tích lũy.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Bảo mật dữ liệu, sao lưu và phục hồi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ áp dụng nguyên tắc đặc quyền tối thiểu, xác thực và mã hóa để bảo vệ dữ liệu lưu trữ ra sao?"
+        knowledge: "Kiểm soát an toàn tầng persistence: nguyên tắc đặc quyền tối thiểu (tách user migration với user ứng dụng chỉ có DML tối thiểu), xác thực TLS kết nối, quản lý bí mật an toàn, mã hóa dữ liệu lúc nghỉ (encryption at rest/column-level) và PreparedStatement chống SQL Injection."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi bảo vệ dữ liệu lưu trữ theo nguyên tắc **phòng vệ đa lớp**: áp dụng **Đặc quyền tối thiểu (Least Privilege)** tách tài khoản migration khỏi tài khoản ứng dụng, mã hóa đường truyền bằng **TLS**, quản lý bí mật qua Vault/Secrets Manager, mã hóa dữ liệu lúc nghỉ (**encryption at rest / column-level**), và chặn SQL Injection bằng **PreparedStatement**.
+
+          **5 lớp kiểm soát bảo mật tầng Persistence:**
+          1. **Tách biệt tài khoản & Đặc quyền tối thiểu:**
+             - `app_rw_user`: chỉ có `SELECT, INSERT, UPDATE, DELETE` trên schema cần thiết (tuyệt đối **không** có `DROP`, `ALTER`, `CREATE`, `SUPERUSER`).
+             - `migrator_user`: chỉ dùng trong job CI/migration có quyền DDL (`ALTER`, `CREATE`).
+          2. **Mã hóa đường truyền (TLS/SSL):** Bắt buộc `sslmode=verify-full` (PostgreSQL) hoặc tương đương để chống nghe lén và giả mạo MITM nội bộ.
+          3. **Quản lý Secret:** Lấy DB password động qua Vault/Cloud IAM auth hoặc xoay vòng định kỳ, không hardcode trong Git/YAML.
+          4. **Encryption at Rest & Column-Level:** Bật mã hóa ổ đĩa/snapshot DB kết hợp mã hóa mức cột (*envelope encryption* qua KMS) cho trường siêu nhạy cảm (số thẻ, token đối tác).
+          5. **Chống SQL Injection:** 100% dùng `PreparedStatement` bind parameter + allowlist cho tên cột động.
+
+          **Ví dụ minh họa ngắn (Tạo role ứng dụng tối thiểu quyền trên PostgreSQL):**
+          ```sql
+          CREATE ROLE app_order_svc LOGIN PASSWORD '...';
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA app TO app_order_svc;
+          GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA app TO app_order_svc; -- Không cấp DROP/ALTER!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nghĩ rằng *"DB nằm trong VPC private subnet nên không cần TLS"* — theo mô hình Zero Trust, nếu một container khác trong cùng cụm bị xâm nhập, kết nối không TLS vẫn có thể bị nghe lén hoặc tấn công từ mạng nội bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế chính sách lưu giữ, xóa và ghi log truy cập cho dữ liệu cá nhân hoặc dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Quản trị dữ liệu nhạy cảm/PII: phân loại dữ liệu, chính sách lưu giữ và xóa/ẩn danh hóa theo vòng đời (retention/deletion/anonymization), tách hoặc che dữ liệu nhạy cảm khỏi log ứng dụng và ghi audit log truy cập bất biến."
+        answer: |
+          **Trả lời trực diện:**
+          Với dữ liệu cá nhân (PII) và dữ liệu nhạy cảm, tôi thiết lập **chính sách vòng đời rõ ràng** (phân loại, thời hạn lưu giữ *retention*, quy trình **xóa hoặc ẩn danh hóa** khi hết hạn/có yêu cầu), tuyệt đối **loại/che PII khỏi log ứng dụng**, và duy trì **audit log truy cập bất biến**.
+
+          **4 trụ cột quản trị PII & Dữ liệu nhạy cảm:**
+          1. **Phân loại & Tối thiểu hóa (Data Classification):** Đánh dấu rõ cột nào là PII (email, SĐT, CCCD) hoặc nhạy cảm (lương, bệnh án); chỉ thu thập và lưu những gì thực sự cần thiết.
+          2. **Retention & Deletion / Anonymization:** Đặt TTL/chính sách lưu giữ theo quy định pháp luật (ví dụ hóa đơn kế toán giữ 10 năm, log phiên giữ 90 ngày). Khi người dùng yêu cầu xóa tài khoản (GDPR Right to Erasure): **ẩn danh hóa** PII trên các bảng tham chiếu kế toán (`email = 'deleted_' || id || '@anon'`) thay vì xóa phá vỡ toàn vẹn khóa ngoại, đồng thời xóa sạch ở DB phụ/cache/search index.
+          3. **Che lọc Log (Log Redaction):** Không ghi raw payload, token, CCCD vào log tập trung.
+          4. **Audit Log Bất Biến:** Ghi nhận *"ai đã xem/xuất/sửa hồ sơ nào, lúc nào"* vào kho lưu trữ *append-only* tách biệt quyền chỉnh sửa của DBA/app.
+
+          **Ví dụ minh họa ngắn (Ẩn danh hóa thay cho xóa phá FK hóa đơn):**
+          ```sql
+          UPDATE customers
+          SET full_name = 'ANONYMIZED', email = 'anon-' || id || '@erased.local',
+              phone = NULL, national_id_encrypted = NULL, erased_at = NOW()
+          WHERE id = 4092;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Khi người dùng yêu cầu xóa dữ liệu cá nhân nhưng DB vẫn giữ bản backup cũ 30 ngày chứa PII đó — cần tài liệu hóa rõ chính sách hết hạn tự nhiên của snapshot backup hoặc dùng *crypto-shredding* (xóa khóa mã hóa riêng của user) nếu cần xóa tức thì cả trong backup.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định mục tiêu RPO và RTO để xây dựng lịch sao lưu và quy trình khôi phục dữ liệu như thế nào?"
+        knowledge: "Liên kết mục tiêu kinh doanh RPO (lượng dữ liệu tối đa chấp nhận mất) và RTO (thời gian khôi phục tối đa) với chiến lược sao lưu: full/incremental snapshot kết hợp lưu trữ WAL/binlog để hỗ trợ Point-in-Time Recovery (PITR)."
+        answer: |
+          **Trả lời trực diện:**
+          Tôi xuất phát từ cam kết nghiệp vụ **RPO** (lượng dữ liệu tối đa chấp nhận mất tính bằng thời gian) và **RTO** (thời gian tối đa khôi phục lại dịch vụ) để thiết kế tần suất **snapshot (Full/Incremental)** kết hợp lưu trữ liên tục **WAL / Binlog** phục vụ **Point-in-Time Recovery (PITR)**.
+
+          **Ánh xạ RPO/RTO sang kiến trúc Backup & Recovery:**
+          - **RPO (Recovery Point Objective — Mất dữ liệu tối đa):**
+            - Nếu `RPO = 1 ngày`: Chỉ cần Full Backup mỗi đêm là đủ.
+            - Nếu `RPO <= 1–5 phút` (hệ thống giao dịch): Bắt buộc bật lưu trữ liên tục **WAL archiving / Binlog** sang Object Storage khác vùng kết hợp Full Snapshot hàng ngày để khôi phục về **đúng giây trước khi sự cố xảy ra (PITR)**.
+            - Nếu `RPO ≈ 0`: Cần thêm Synchronous Replication / Multi-AZ failover.
+          - **RTO (Recovery Time Objective — Thời gian khôi phục tối đa):**
+            - Quyết định bởi tốc độ tải snapshot + thời gian replay WAL từ snapshot gần nhất + thời gian khởi động lại ứng dụng.
+            - Để giữ `RTO` nhỏ, tăng tần suất Incremental Snapshot (ví dụ mỗi 4–6 giờ) để đoạn WAL phải replay không quá dài, hoặc duy trì Standby Replica dự phòng.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Mục tiêu thanh toán: RPO <= 1 phút, RTO <= 30 phút
+            - 02:00 hàng ngày: Full Physical Snapshot (pgBackRest / AWS RDS Snapshot) sang vùng dự phòng.
+            - Liên tục mỗi 60s: Đẩy WAL segment lên S3 khác AZ (bảo toàn RPO <= 1m).
+            - Khi dev chạy nhầm DELETE không có WHERE lúc 14:23:10 -> Restore PITR về đúng 14:23:05!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều người nhầm **Read Replica** là giải pháp backup — hoàn toàn **SAI**! Nếu ai đó chạy nhầm `DROP TABLE` hoặc `DELETE` không `WHERE` trên Primary, lệnh đó lập tức nhân bản và xóa sạch dữ liệu trên cả Read Replica trong vài mili-giây.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức diễn tập phục hồi sau sự cố để kiểm tra bản sao lưu, thứ tự khởi động và tính nhất quán dữ liệu ra sao?"
+        knowledge: "Nguyên tắc diễn tập khôi phục (Backup Restore Drill / Game Day): định kỳ khôi phục bản sao lưu ra môi trường tách biệt, kiểm tra tính toàn vẹn dữ liệu, đo thời gian thực tế so với RTO và xác minh thứ tự khởi động lại dịch vụ phụ thuộc."
+        answer: |
+          **Trả lời trực diện:**
+          Một bản sao lưu chưa từng được thử khôi phục coi như chưa tồn tại; tôi tổ chức **diễn tập phục hồi định kỳ (Restore Drill / Game Day)** trên môi trường tách biệt để kiểm chứng đồng thời **tính toàn vẹn bản sao lưu**, **RTO thực tế**, **thứ tự khởi động dịch vụ**, và **sự nhất quán dữ liệu liên hệ thống**.
+
+          **Quy trình 5 bước Diễn tập Phục hồi Sau Sự cố:**
+          1. **Cô lập môi trường diễn tập:** Dựng cụm DB & namespace staging tách biệt hoàn toàn khỏi production (chặn outbound tới khách hàng/đối tác thật).
+          2. **Thực thi khôi phục từ bản sao lưu (Cold Restore + PITR):** Đo giờ từ lúc bắt đầu tải snapshot + replay WAL đến khi DB sẵn sàng nhận kết nối -> đối chiếu trực tiếp với cam kết **RTO** và **RPO**.
+          3. **Kiểm tra toàn vẹn dữ liệu:** Chạy script kiểm tra số dòng, khóa ngoại, tính cân đối sổ cái và đối chiếu checksum.
+          4. **Kiểm thử thứ tự khởi động (Boot Order & Dependency):** Khởi động theo đúng trình tự (DB & Secrets -> Kafka/Redis -> Core Services -> API Gateway), kiểm tra migration/Outbox relay không gửi lặp sự kiện cũ gây rối loạn.
+          5. **Ghi nhận & Cập nhật Runbook:** Ghi lại mọi điểm nghẽn (quên mật khẩu giải mã backup, quyền IAM thiếu, thời gian replay WAL quá lâu) để sửa runbook ngay.
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          Kết quả Restore Drill Q4 (mục tiêu RTO = 30m):
+            - T+00m: Bắt đầu restore snapshot 400GB + WAL.
+            - T+22m: DB mở kết nối -> phát hiện Outbox relay suýt gửi lại event cũ -> cập nhật runbook dừng Relay trước khi mở DB.
+            - T+28m: Service lên đủ & smoke test pass (Đạt RTO < 30m).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khôi phục DB quay ngược thời gian (PITR về 5 phút trước) trong hệ thống microservice có thể tạo **lệch trạng thái** với các dịch vụ khác không bị quay ngược (ví dụ Redis cache cũ hoặc Kafka đã phát) — diễn tập giúp team luyện luôn quy trình xóa cache và đối soát liên dịch vụ sau restore.
+        readmeRelated:
+          anchorList: []
+  - groupID: 11
+    groupName: "Kiểm thử tải, đồng thời và xử lý sự cố vận hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xây dựng kiểm thử giao dịch đồng thời và đo hiệu năng dưới tải để phát hiện lỗi cô lập và điểm nghẽn như thế nào?"
+        knowledge: "Thiết kế kiểm thử tầng persistence chuyên sâu: dùng cơ sở dữ liệu thật (Testcontainers) kiểm thử giao dịch đồng thời (CountDownLatch/ExecutorService) để tái hiện race condition/mức cô lập, kết hợp load test đo độ trễ p95/p99 và tranh chấp pool/lock."
+        answer: |
+          **Trả lời trực diện:**
+          Để phát hiện lỗi cô lập giao dịch (Lost Update, Deadlock, Write Skew) và điểm nghẽn lock/connection pool trước khi lên production, tôi dùng **cơ sở dữ liệu thật trong Testcontainers** kết hợp **`CountDownLatch` + `ExecutorService`** để kích hoạt va chạm đồng thời có chủ đích, đồng thời chạy **load test** đo độ trễ đuôi (`p95`/`p99`), thời gian chờ pool và số deadlock.
+
+          **Chiến lược kiểm thử 2 lớp cho tầng Persistence:**
+          1. **Concurrency Integration Test (Tái hiện Race Condition):**
+             - Không dùng H2 giả lập (vì cơ chế lock & MVCC của H2 khác hoàn toàn PostgreSQL/MySQL thật); dùng **Testcontainers** chạy đúng engine thật.
+             - Tạo 16–32 luồng giữ tại vạch xuất phát bằng `CountDownLatch`, đồng loạt thả cùng lúc vào cùng một bản ghi (ví dụ 20 luồng cùng rút 100k từ ví chỉ có 500k) -> khẳng định tổng tiền rút ra `<= 500k` và số dư cuối cùng `>= 0`.
+          2. **Load & Bottleneck Profiling:**
+             - Bơm tải thực tế bằng k6/Gatling với dữ liệu có kích thước đại diện production (hàng triệu dòng giả lập để phản ánh đúng `EXPLAIN` plan).
+             - Đo song song: `hikaricp_connections_acquire_seconds` (nghẽn pool), số lượng `deadlock`/`serialization_failure`, và `p95`/`p99` SQL latency.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          CountDownLatch ready = new CountDownLatch(20), go = new CountDownLatch(1);
+          // 20 luồng cùng await(go) rồi gọi walletService.withdraw(walletId, 100)
+          // Assert cuối: totalSucceeded == 5 && walletRepo.getBalance(walletId) == 0 (tuyệt đối không âm hay mất update!)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Chạy load test trên DB chỉ có `100` dòng dữ liệu mẫu sẽ không bao giờ lộ thiếu index (vì 100 dòng nằm gọn trong 1 page RAM nên `Seq Scan` nhanh ngang `Index Scan`), lên production 10 triệu dòng mới sập.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý tình huống sau triển khai, truy vấn chậm tăng mạnh và bản migration mới đồng thời gây lỗi ghi dữ liệu như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố hậu triển khai: ưu tiên khôi phục dịch vụ (dừng rollout/chuyển hướng/rollback mã nếu schema tương thích), cô lập truy vấn chậm hoặc lock nghẽn (pg_stat_activity/kill blocker), phân tích nguyên nhân gốc ở execution plan/migration rồi khắc phục có kiểm soát."
+        answer: |
+          **Trả lời trực diện:**
+          Khi vừa triển khai đã thấy truy vấn chậm tăng vọt kèm migration mới gây lỗi ghi dữ liệu, nguyên tắc ứng phó là **ổn định dịch vụ trước (triage & mitigate), điều tra gốc rễ sau**: kiểm tra `pg_stat_activity`/lock chain, **cô lập hoặc ngắt truy vấn/blocker**, **dừng rollout và rollback mã ứng dụng** (nếu schema tương thích ngược) hoặc xử lý nóng ràng buộc/index migration an toàn.
+
+          **Quy trình xử lý sự cố hậu triển khai theo thứ tự ưu tiên:**
+          1. **Ngăn lan rộng (Contain):** Dừng ngay canary/rolling deployment (`kubectl rollout pause/undo`) để không đẩy thêm pod lỗi; nếu migration là nguyên nhân gây khóa hoặc lỗi ràng buộc cho code cũ, đánh giá rollback code vs hotfix schema.
+          2. **Giải tỏa nghẽn DB ngay lập tức (Mitigate DB Pressure):**
+             - Xem truy vấn đang chạy lâu và chuỗi chặn lock: `SELECT pid, state, wait_event, left(query, 80) FROM pg_stat_activity WHERE state != 'idle'`.
+             - Ngắt phiên migration/query đang giữ `ACCESS EXCLUSIVE` hoặc `idle in transaction` chặn toàn bộ bảng (`pg_terminate_backend(pid)`).
+          3. **Chẩn đoán và khắc phục nguyên nhân gốc:**
+             - *Truy vấn chậm tăng mạnh:* Kiểm tra `EXPLAIN ANALYZE` xem có mất index, thiếu `ANALYZE` trên bảng vừa backfill, hay xuất hiện N+1 query ở bản code mới.
+             - *Migration gây lỗi ghi:* Xem lại constraint `NOT NULL` / `CHECK` / `UNIQUE` mới thêm hoặc đổi kiểu cột khiến bản code cũ/mới không ghi được -> chuyển sang mẫu Expand-and-Contract có bước tương thích trước khi bật ràng buộc cứng.
+
+          **Ví dụ minh họa ngắn (Triage nhanh trên PostgreSQL khi bị nghẽn lock sau deploy):**
+          ```sql
+          -- Tìm PID đang chặn (blocking_pids) các câu ghi khác:
+          SELECT pid, pg_blocking_pids(pid) AS blocked_by, now() - query_start AS duration, left(query, 80)
+          FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0;
+          -- Sau khi xác định PID giữ lock treo là migration/batch lỗi -> SELECT pg_terminate_backend(<blocker_pid>);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Trong cơn hoảng loạn vội vàng chạy lệnh `ROLLBACK` migration xóa cột vừa thêm hoặc xóa bảng mới tạo — nếu bản `v2` đã kịp ghi dữ liệu khách hàng vào cột mới đó trong vài phút chạy canary, chạy script "down migration" mù quáng có thể làm **mất dữ liệu vĩnh viễn**! Luôn rollback ứng dụng (`v2 -> v1`) trên nền schema tương thích ngược thay vì xóa dữ liệu ngay.
+        readmeRelated:
+          anchorList: []

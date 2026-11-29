@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Spring Boot Starters, Auto-configuration và Cấu trúc Dự án"
+    questions:
+      - index: 0
+        question: "Spring Boot bổ sung giá trị chính nào so với cấu hình Spring Framework thủ công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay toàn bộ IoC container bằng một hệ thống quản lý bean mới"
+            explanation: "Sai: Spring Boot vẫn chạy trên chính IoC container (`ApplicationContext` và `BeanFactory`) của Spring Framework, không thay thế bằng container khác."
+          - id: B
+            answer: "Bắt buộc khai báo từng servlet và bean qua XML khi khởi động"
+            explanation: "Sai: Ngược lại, Spring Boot giúp giảm cấu hình XML/boilerplate bằng convention-over-configuration, Java config và auto-configuration."
+          - id: C
+            answer: "Cung cấp starter và auto-configuration theo điều kiện ứng dụng"
+            explanation: "Đúng: Spring Boot cung cấp các starter gom nhóm dependency tương thích sẵn và cơ chế auto-configuration dựa trên các `@Conditional` (classpath, bean hiện có, properties) để cấu hình hạ tầng tự động."
+          - id: D
+            answer: "Thay cơ chế dependency injection bằng truy cập bean tĩnh"
+            explanation: "Sai: Spring Boot khuyến khích sử dụng dependency injection (đặc biệt là constructor injection) của Spring IoC chứ không chuyển sang truy cập tĩnh."
+        correctAnswerId: C
+      - index: 1
+        question: '@SpringBootApplication kết hợp chủ yếu những annotation nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@Service, @Repository và @Controller cho tất cả lớp ứng dụng'
+            explanation: "Sai: `@Service`, `@Repository` và `@Controller` là các stereotype gắn trên từng lớp nghiệp vụ/persistence/web riêng lẻ, không phải ba annotation cấu thành `@SpringBootApplication`."
+          - id: B
+            answer: '@SpringBootConfiguration, @EnableAutoConfiguration và @ComponentScan'
+            explanation: "Đúng: `@SpringBootApplication` là meta-annotation gộp ba thành phần cốt lõi: `@SpringBootConfiguration` (đánh dấu lớp cấu hình chính), `@EnableAutoConfiguration` (bật auto-config) và `@ComponentScan` (quét bean)."
+          - id: C
+            answer: '@ConfigurationProperties, @Profile và @PropertySource'
+            explanation: "Sai: Nhóm annotation này dùng để bind cấu hình hoặc lọc bean theo profile/tệp thuộc tính, không phải định nghĩa của `@SpringBootApplication`."
+          - id: D
+            answer: '@EnableScheduling, @EnableCaching và @EnableAsync'
+            explanation: "Sai: Đây là các annotation bật tính năng tùy chọn (lập lịch, cache, bất đồng bộ), không nằm trong `@SpringBootApplication` mặc định."
+        correctAnswerId: B
+      - index: 2
+        question: "Một Spring Boot starter chủ yếu được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gom các dependency cho cùng một nhóm tính năng"
+            explanation: "Đúng: Starter (như `spring-boot-starter-web`, `spring-boot-starter-data-jpa`) là bộ mô tả dependency (dependency descriptor) gom sẵn các thư viện cần thiết cùng phiên bản đã được kiểm thử tương thích cho một chức năng."
+          - id: B
+            answer: "Chạy thay SpringApplication khi bắt đầu ứng dụng"
+            explanation: "Sai: Starter là tập hợp dependency ở tầng build (Maven/Gradle), không phải lớp thực thi khởi động thay cho `SpringApplication`."
+          - id: C
+            answer: "Khởi tạo mọi bean dù thiếu điều kiện classpath"
+            explanation: "Sai: Các lớp auto-configuration chỉ kích hoạt bean khi điều kiện `@ConditionalOnClass`, `@ConditionalOnMissingBean`... được thỏa mãn, không khởi tạo bất chấp classpath."
+          - id: D
+            answer: "Lưu tham số runtime từ các biến môi trường"
+            explanation: "Sai: Biến môi trường và tham số runtime được quản lý bởi `Environment` và `PropertySource`, không phải chức năng của starter."
+        correctAnswerId: A
+      - index: 3
+        question: "Với spring-boot-starter-web, thành phần nào thường có trên classpath?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring WebFlux cùng Netty được buộc dùng mặc định"
+            explanation: "Sai: Spring WebFlux cùng Netty đi theo `spring-boot-starter-webflux` (reactive stack), không phải `spring-boot-starter-web`."
+          - id: B
+            answer: "Spring Batch cùng JobRepository tạo tự động"
+            explanation: "Sai: Spring Batch cần `spring-boot-starter-batch`, không đi kèm trong `spring-boot-starter-web`."
+          - id: C
+            answer: "Spring Security cùng mọi luật phân quyền mặc định"
+            explanation: "Sai: Bảo mật HTTP mặc định chỉ được thêm khi dự án khai báo `spring-boot-starter-security`."
+          - id: D
+            answer: "Spring MVC cùng web servlet stack được cấu hình"
+            explanation: "Đúng: `spring-boot-starter-web` kéo theo `spring-webmvc`, Jackson và embedded servlet container (mặc định là Tomcat) để xây dựng ứng dụng web theo mô hình Servlet/MVC."
+        correctAnswerId: D
+      - index: 4
+        question: "SpringApplication.run(...) thường trả về đối tượng kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ApplicationRunner chứa các tham số dòng lệnh"
+            explanation: "Sai: `ApplicationRunner` là callback interface được Spring Boot gọi trong lúc khởi động, không phải kiểu trả về của `SpringApplication.run(...)`."
+          - id: B
+            answer: "Trả về ConfigurableApplicationContext đã tạo"
+            explanation: "Đúng: `SpringApplication.run(...)` khởi tạo, cấu hình và refresh container rồi trả về `ConfigurableApplicationContext`, giúp bạn truy xuất bean hoặc chủ động đóng context."
+          - id: C
+            answer: "BeanDefinitionRegistry chứa mọi cấu hình đã tìm"
+            explanation: "Sai: Dù context bên dưới có cài đặt `BeanDefinitionRegistry`, chữ ký trả về chính thức của `SpringApplication.run(...)` là `ConfigurableApplicationContext`."
+          - id: D
+            answer: "EnvironmentPostProcessor chứa property nguồn"
+            explanation: "Sai: `EnvironmentPostProcessor` là extension hook chạy trước khi tạo context để tùy biến `Environment`, không phải kết quả trả về của `run(...)`."
+        correctAnswerId: B
+      - index: 5
+        question: 'Vì sao class @SpringBootApplication thường đặt tại package gốc dự án?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp JVM tự tìm mọi class không cần cơ chế quét"
+            explanation: "Sai: JVM không tự đăng ký Spring bean; chính `@ComponentScan` của Spring Boot mới quét classpath để tìm `@Component`, `@Service`, `@Repository`, `@Controller`..."
+          - id: B
+            answer: "Để component scan bao phủ các subpackage của dự án"
+            explanation: "Đúng: `@ComponentScan` mặc định quét từ package chứa lớp `@SpringBootApplication` trở xuống tất cả package con, giúp tự động phát hiện mọi component mà không cần cấu hình `basePackages` thủ công."
+          - id: C
+            answer: "Làm cấu hình user luôn thắng mọi property ngoài file"
+            explanation: "Sai: Thứ tự ưu tiên của property sources do Spring Boot `ConfigData` và `Environment` quy định, không phụ thuộc vị trí package của main class."
+          - id: D
+            answer: 'Bảo đảm @Bean chỉ được gọi ở package gốc'
+            explanation: "Sai: Lớp `@Configuration` chứa `@Bean` có thể đặt ở bất kỳ subpackage nào miễn nằm trong phạm vi component scan."
+        correctAnswerId: B
+      - index: 6
+        question: "Trong Spring Boot, phạm vi quét component mặc định thường bắt đầu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Package chứa @SpringBootApplication và các nhánh con'
+            explanation: "Đúng: Khi không truyền tham số `scanBasePackages` / `scanBasePackageClasses`, `@ComponentScan` lấy chính package của lớp mang `@SpringBootApplication` làm gốc và quét toàn bộ các subpackage bên dưới."
+          - id: B
+            answer: "Toàn bộ dependency JAR của ứng dụng không cần cấu hình"
+            explanation: "Sai: Quét toàn bộ thư viện bên ngoài sẽ rất chậm và dễ gây xung đột; các thư viện ngoài thường tích hợp qua auto-configuration chứ không qua component scan mặc định."
+          - id: C
+            answer: 'Chỉ package của lớp @ConfigurationProperties đầu tiên'
+            explanation: "Sai: Phạm vi component scan mặc định gắn với package của lớp `@SpringBootApplication`, không phụ thuộc vị trí `@ConfigurationProperties`."
+          - id: D
+            answer: "Chỉ các package được khai trong file application.yml"
+            explanation: "Sai: Package quét component mặc định được suy ra trực tiếp từ vị trí lớp `@SpringBootApplication`, không cần khai báo trong `application.yml`."
+        correctAnswerId: A
+  - groupID: 2
+    groupName: "IoC Container, Bean Stereotype và Dependency Injection"
+    questions:
+      - index: 0
+        question: 'Khác biệt chính của @Bean so với @Component khi đăng ký bean là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@Bean chỉ áp dụng cho interface; @Component dùng cho method'
+            explanation: "Sai: Ngược lại, `@Bean` gắn lên method (trong lớp `@Configuration` hoặc `@Component`), còn `@Component` gắn lên concrete class."
+          - id: B
+            answer: '@Bean đánh dấu factory method; @Component đánh dấu class'
+            explanation: "Đúng: `@Component` (và `@Service`, `@Repository`, `@Controller`) đánh dấu trực tiếp class để component scan tự tạo bean; còn `@Bean` đánh dấu factory method để lập trình viên chủ động khởi tạo và trả về bean (rất hữu ích với thư viện bên thứ ba)."
+          - id: C
+            answer: '@Bean buộc tạo prototype; @Component buộc tạo request scope'
+            explanation: "Sai: Cả `@Bean` và `@Component` đều mặc định có scope là `singleton`, trừ khi được chỉ định khác bằng `@Scope`."
+          - id: D
+            answer: '@Bean tự bật auto-config; @Component tự tắt component scan'
+            explanation: "Sai: Không có annotation nào trong hai annotation này bật auto-config hay tắt component scan."
+        correctAnswerId: B
+      - index: 1
+        question: '@Service trong Spring thường biểu thị ý nghĩa gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Stereotype @Controller chuyên nhận HTTP request từ client'
+            explanation: "Sai: Tiếp nhận HTTP request là vai trò của `@Controller` / `@RestController`, không phải `@Service`."
+          - id: B
+            answer: 'Stereotype @Component dành cho lớp xử lý nghiệp vụ'
+            explanation: "Đúng: `@Service` là một specialization (mở rộng ngữ nghĩa) của `@Component`, đánh dấu lớp thuộc tầng service/business logic để Spring quét và quản lý như một bean."
+          - id: C
+            answer: "Annotation cấu hình dữ liệu của Environment property"
+            explanation: "Sai: Ánh xạ property từ `Environment` vào đối tượng cấu hình dùng `@ConfigurationProperties` hoặc `@Value`, không phải `@Service`."
+          - id: D
+            answer: 'Annotation thay thế @Transactional trên mọi method'
+            explanation: "Sai: `@Service` không tự động bọc transaction cho các phương thức; muốn quản lý giao dịch vẫn phải khai báo `@Transactional`."
+        correctAnswerId: B
+      - index: 2
+        question: '@Repository trên lớp persistence có thêm lợi ích nào khi được hỗ trợ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo REST endpoint cho tất cả câu truy vấn của repository"
+            explanation: "Sai: `@Repository` thuộc tầng truy cập dữ liệu (DAO/persistence), không tự sinh REST endpoint."
+          - id: B
+            answer: "Tự mở transaction mới trước mỗi lần đọc EntityManager"
+            explanation: "Sai: Việc mở/tham gia transaction được điều khiển bởi `@Transactional`, không tự động bật chỉ bằng `@Repository`."
+          - id: C
+            answer: "Cho phép cơ chế dịch exception của tầng truy cập dữ liệu"
+            explanation: "Đúng: Ngoài việc là stereotype của `@Component`, `@Repository` còn là điểm đánh dấu để `PersistenceExceptionTranslationPostProcessor` chuyển đổi các ngoại lệ đặc thù của công nghệ DB (JDBC/JPA/Hibernate) sang hệ thống `DataAccessException` thống nhất của Spring."
+          - id: D
+            answer: "Tự thay thế DataSource bằng connection pool mặc định"
+            explanation: "Sai: `DataSource` và connection pool (như HikariCP) được cấu hình qua `DataSourceAutoConfiguration`, không bị thay thế bởi `@Repository`."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong cơ chế IoC của Spring, ai chịu trách nhiệm quản lý bean và dependency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từng controller tự tạo dependency bằng từ khóa new"
+            explanation: "Sai: Tự khởi tạo bằng `new` là mô hình gắn chặt truyền thống, đi ngược lại nguyên lý Inversion of Control (đảo ngược điều khiển)."
+          - id: B
+            answer: "ApplicationContext tạo bean và inject dependency"
+            explanation: "Đúng: Spring IoC container (`ApplicationContext` / `BeanFactory`) chịu trách nhiệm khởi tạo các bean, giải quyết đồ thị phụ thuộc, tiêm dependency (DI) và quản lý trọn vòng đời của chúng."
+          - id: C
+            answer: "JVM tự gắn dependency theo tên class khi chạy"
+            explanation: "Sai: JVM chỉ nạp bytecode và chạy chương trình; cơ chế DI do Spring container thực hiện."
+          - id: D
+            answer: "Build tool quyết định inject bean vào từng constructor"
+            explanation: "Sai: Maven/Gradle chỉ biên dịch và đóng gói artifact, không thực hiện dependency injection tại runtime."
+        correctAnswerId: B
+      - index: 4
+        question: "Vì sao constructor injection thường được ưu tiên cho dependency bắt buộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tránh hoàn toàn mọi chu trình dependency giữa các bean"
+            explanation: "Sai: Constructor injection không tự xóa bỏ circular dependency; thực tế nếu hai bean phụ thuộc vòng qua constructor, Spring sẽ phát hiện sớm và báo lỗi `BeanCurrentlyInCreationException` khi startup."
+          - id: B
+            answer: "Cho phép container thay đổi field final sau khi khởi tạo"
+            explanation: "Sai: Giá trị truyền qua constructor được gán vào field `final` ngay lúc tạo instance để đảm bảo tính bất biến, không phải để thay đổi sau này."
+          - id: C
+            answer: "Giúp bean truy cập ApplicationContext trong mọi method"
+            explanation: "Sai: Constructor injection chỉ nhận các dependency cần thiết của bean chứ không tự cấp quyền truy cập `ApplicationContext`."
+          - id: D
+            answer: "Giúp biểu diễn dependency rõ ràng và dễ viết unit test"
+            explanation: "Đúng: Constructor injection bắt buộc truyền đủ dependency hợp lệ lúc khởi tạo (hỗ trợ field `final`, bất biến), phơi bày rõ hợp đồng phụ thuộc và cho phép test thuần Java bằng `new MyService(mockRepo)` mà không cần Spring container."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi bean phụ thuộc một dịch vụ tùy chọn có thể không tồn tại, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Inject ObjectProvider để lấy bean khi thực sự cần"
+            explanation: "Đúng: `ObjectProvider<T>` cho phép tra cứu lười (lazy), kiểm tra sự tồn tại bằng `getIfAvailable()` hoặc cung cấp giá trị dự phòng khi bean tùy chọn không có trong context mà không làm lỗi startup."
+          - id: B
+            answer: 'Đánh dấu dependency là @Primary dù bean chưa có'
+            explanation: "Sai: `@Primary` chỉ giải quyết trường hợp có nhiều bean cùng kiểu, không tạo ra bean khi bean đó hoàn toàn vắng mặt."
+          - id: C
+            answer: 'Dùng @Qualifier với tên class không nằm trong context'
+            explanation: "Sai: Nếu bean không tồn tại trong context thì việc gắn `@Qualifier` vẫn khiến container ném `NoSuchBeanDefinitionException`."
+          - id: D
+            answer: 'Dùng @Bean(initMethod=...) để tìm bean lúc compile'
+            explanation: "Sai: `initMethod` chỉ định tên phương thức khởi tạo chạy tại runtime sau khi bean được tạo, không tìm dependency tùy chọn lúc compile."
+        correctAnswerId: A
+      - index: 6
+        question: 'Với class chỉ có một constructor, Spring xử lý @Autowired như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phải gắn @Autowired trên từng parameter constructor'
+            explanation: "Sai: Nếu gắn `@Autowired`, ta gắn lên constructor (hoặc parameter chỉ khi cần kết hợp `@Qualifier`/`@Value`), nhưng với class có đúng 1 constructor thì không bắt buộc phải ghi `@Autowired`."
+          - id: B
+            answer: "Chỉ inject khi constructor được khai báo không tham số"
+            explanation: "Sai: Spring tự động dùng chính constructor duy nhất đó (kể cả có nhiều tham số) để inject các dependency tương ứng."
+          - id: C
+            answer: 'Chỉ inject bằng field nếu không tìm thấy @Autowired'
+            explanation: "Sai: Từ Spring Framework 4.3 trở đi, nếu bean chỉ có duy nhất một constructor, container mặc định dùng constructor đó cho injection."
+          - id: D
+            answer: 'Có thể inject constructor đó dù không ghi @Autowired'
+            explanation: "Đúng: Theo quy ước từ Spring 4.3+, khi một bean class chỉ khai báo đúng một constructor, Spring tự động coi đó là constructor dùng để autowire dependency mà không cần chú thích `@Autowired`."
+        correctAnswerId: D
+      - index: 7
+        question: 'Khi context có nhiều bean cùng interface, @Qualifier dùng để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt bean được chọn vào scope singleton vĩnh viễn"
+            explanation: "Sai: `@Qualifier` dùng để định danh chọn bean lúc injection, không thay đổi scope của bean."
+          - id: B
+            answer: "Chuyển nhiều bean thành danh sách dependency mặc định"
+            explanation: "Sai: Để nhận toàn bộ các bean cùng interface dưới dạng danh sách, chỉ cần inject `List<MyInterface>` hoặc `Map<String, MyInterface>` chứ không dùng `@Qualifier`."
+          - id: C
+            answer: "Chọn bean cụ thể cần inject theo qualifier hoặc tên"
+            explanation: "Đúng: Khi có nhiều ứng viên cùng kiểu (tránh `NoUniqueBeanDefinitionException`), `@Qualifier(\"tênHoặcNhãn\")` chỉ định chính xác bean nào sẽ được inject vào điểm phụ thuộc."
+          - id: D
+            answer: "Buộc auto-configuration tạo bean mới có cùng interface"
+            explanation: "Sai: `@Qualifier` chỉ lựa chọn trong số các bean đã đăng ký, không tạo thêm bean mới."
+        correctAnswerId: C
+      - index: 8
+        question: 'Khi một bean có @Primary trong số nhiều bean cùng kiểu, ý nghĩa nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ toàn bộ bean khác khỏi application context"
+            explanation: "Sai: Các bean khác cùng kiểu vẫn tồn tại bình thường trong context và vẫn có thể được inject bằng `@Qualifier` hoặc inject qua `List<T>`."
+          - id: B
+            answer: "Ưu tiên bean đó khi autowire một ứng viên cùng kiểu"
+            explanation: "Đúng: `@Primary` đánh dấu bean làm lựa chọn mặc định ưu tiên khi có nhiều bean cùng kiểu và điểm inject chỉ yêu cầu một bean duy nhất mà không kèm `@Qualifier`."
+          - id: C
+            answer: "Đảm bảo bean đó được khởi tạo trước mọi singleton"
+            explanation: "Sai: Thứ tự khởi tạo phụ thuộc đồ thị dependency và `@DependsOn`, không phải `@Primary`."
+          - id: D
+            answer: 'Bắt buộc inject bean đó dù có @Qualifier cụ thể khác'
+            explanation: "Sai: `@Qualifier` cụ thể tại điểm inject có độ ưu tiên cao hơn `@Primary`, nên nếu đã chỉ định `@Qualifier` khác thì bean theo qualifier đó sẽ được chọn."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Bean Scope, Lifecycle Callbacks và Khởi động Ứng dụng"
+    questions:
+      - index: 0
+        question: "Scope mặc định của bean do Spring quản lý thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Singleton cho từng bean definition trong container"
+            explanation: "Đúng: Mặc định mọi bean Spring có scope `singleton`, nghĩa là container tạo đúng một instance duy nhất cho mỗi bean definition trong phạm vi một `ApplicationContext` và chia sẻ cho mọi nơi inject."
+          - id: B
+            answer: "Prototype tạo đối tượng mới cho mỗi lần gọi method"
+            explanation: "Sai: `prototype` không phải scope mặc định, và `prototype` tạo instance mới mỗi lần yêu cầu bean từ container chứ không phải mỗi lần gọi method."
+          - id: C
+            answer: "Request tạo đối tượng riêng cho mỗi HTTP request"
+            explanation: "Sai: `request` scope chỉ có trong web-aware context khi được khai báo tường minh (`@RequestScope`), không phải mặc định."
+          - id: D
+            answer: "Session tạo đối tượng riêng cho mỗi phiên người dùng"
+            explanation: "Sai: `session` scope cũng phải khai báo riêng (`@SessionScope`) cho ứng dụng web, không phải scope mặc định."
+        correctAnswerId: A
+      - index: 1
+        question: "Với bean scope prototype, container thường làm gì khi lấy bean nhiều lần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng đúng một instance cho toàn bộ ApplicationContext"
+            explanation: "Sai: Dùng chung một instance duy nhất trong toàn context là hành vi của `singleton` scope."
+          - id: B
+            answer: "Lưu một instance cho mỗi người dùng đăng nhập"
+            explanation: "Sai: Lưu instance theo phiên người dùng tương ứng với `session` scope, không phải `prototype`."
+          - id: C
+            answer: "Tạo lại instance chỉ khi context khởi động lại"
+            explanation: "Sai: Nếu chỉ tạo lại khi context khởi động lại thì đó vẫn là `singleton`."
+          - id: D
+            answer: "Tạo instance mới cho mỗi lần container được yêu cầu"
+            explanation: "Đúng: Mỗi lần gọi `context.getBean(...)`, `ObjectProvider.getObject()` hoặc inject vào một bean mới, container sẽ khởi tạo một instance `prototype` hoàn toàn mới (và không quản lý pha hủy `@PreDestroy` của nó)."
+        correctAnswerId: D
+      - index: 2
+        question: '@PostConstruct thường được dùng ở giai đoạn nào của bean?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trước khi constructor được gọi để đăng ký bean"
+            explanation: "Sai: Không thể gọi phương thức instance (`@PostConstruct`) trước khi đối tượng được khởi tạo bằng constructor."
+          - id: B
+            answer: "Sau khi dependency được inject để khởi tạo tài nguyên"
+            explanation: "Đúng: Spring gọi `@PostConstruct` sau khi bean đã được khởi tạo và toàn bộ dependency (`@Autowired`/setter/field) đã được tiêm vào, trước khi bean được đưa vào phục vụ."
+          - id: C
+            answer: "Sau khi ApplicationContext đóng để hủy tài nguyên"
+            explanation: "Sai: Pha dọn dẹp khi context đóng sử dụng `@PreDestroy` hoặc `DisposableBean`, không phải `@PostConstruct`."
+          - id: D
+            answer: "Sau khi từng HTTP request hoàn tất để dọn dữ liệu"
+            explanation: "Sai: `@PostConstruct` chỉ chạy một lần trong vòng đời khởi tạo của bean, không chạy sau mỗi HTTP request."
+        correctAnswerId: B
+      - index: 3
+        question: 'Với @PreDestroy trên bean singleton được container quản lý, callback thường chạy lúc nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trước khi constructor bean chạy lần đầu trong context"
+            explanation: "Sai: `@PreDestroy` chỉ chạy ở cuối vòng đời bean khi hủy, không phải trước constructor."
+          - id: B
+            answer: "Ngay sau mỗi lần method nghiệp vụ của bean hoàn tất"
+            explanation: "Sai: Singleton bean tồn tại xuyên suốt thời gian sống của context; hàm `@PreDestroy` không chạy sau từng lời gọi nghiệp vụ."
+          - id: C
+            answer: "Khi bean bị hủy trong quá trình đóng application context"
+            explanation: "Đúng: Khi `ApplicationContext.close()` (hoặc JVM shutdown hook) chạy, Spring kích hoạt `@PreDestroy` trên các singleton bean để giải phóng kết nối, thread pool hoặc tài nguyên trước khi dừng."
+          - id: D
+            answer: "Ngay khi một người dùng gửi request cuối cùng"
+            explanation: "Sai: Spring không đoán khi nào là request cuối cùng của người dùng; `@PreDestroy` gắn với sự kiện đóng context."
+        correctAnswerId: C
+      - index: 4
+        question: "ApplicationRunner và CommandLineRunner thường chạy vào thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khởi tạo context, trước ApplicationReadyEvent"
+            explanation: "Đúng: Trong `SpringApplication.run(...)`, các `ApplicationRunner` và `CommandLineRunner` được thực thi ngay sau khi `ApplicationContext` đã refresh xong (sau `ApplicationStartedEvent`) và ngay trước khi phát `ApplicationReadyEvent`."
+          - id: B
+            answer: "Trước khi bean definition bắt đầu được đăng ký"
+            explanation: "Sai: Các runner bản thân là bean trong context nên chỉ tồn tại và chạy được sau khi context đã `refresh()`."
+          - id: C
+            answer: 'Ngay khi JVM tải class chứa @SpringBootApplication'
+            explanation: "Sai: Nạp class tĩnh chưa tạo Spring container; runner chỉ chạy ở giai đoạn cuối của `SpringApplication.run(...)`."
+          - id: D
+            answer: "Sau khi ApplicationContext đã đóng hoàn toàn"
+            explanation: "Sai: Runner dùng để chạy logic khởi động (nạp dữ liệu mẫu, kiểm tra ban đầu) khi ứng dụng bắt đầu chạy, không chạy sau khi context đóng."
+        correctAnswerId: A
+      - index: 5
+        question: "ApplicationReadyEvent thông báo trạng thái nào của ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring mới bắt đầu đọc các bean definitions của ứng dụng"
+            explanation: "Sai: Giai đoạn nạp bean definitions trước khi refresh tương ứng với `ApplicationPreparedEvent`."
+          - id: B
+            answer: "ApplicationContext chuẩn bị được tạo nhưng chưa refresh"
+            explanation: "Sai: Thời điểm trước khi tạo/refresh context là `ApplicationEnvironmentPreparedEvent` hoặc `ApplicationContextInitializedEvent`."
+          - id: C
+            answer: "Graceful shutdown đã ngừng nhận mọi request mới"
+            explanation: "Sai: Tạm ngừng nhận traffic lúc tắt ứng dụng liên quan tới `ReadinessState.REFUSING_TRAFFIC` và `ContextClosedEvent`, không phải `ApplicationReadyEvent`."
+          - id: D
+            answer: "Ứng dụng đã khởi động xong và có thể nhận yêu cầu"
+            explanation: "Đúng: `ApplicationReadyEvent` được phát sau khi context đã refresh và mọi `ApplicationRunner`/`CommandLineRunner` đã chạy xong, báo hiệu ứng dụng hoàn toàn sẵn sàng phục vụ."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Cấu hình Ứng dụng, Profiles và Độ ưu tiên Property"
+    questions:
+      - index: 0
+        question: "File application.yml hoặc application.properties thường giữ vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu trực tiếp các bean instance đã tạo trong heap"
+            explanation: "Sai: Đây là các tệp văn bản chứa cặp khóa-giá trị cấu hình, không phải nơi lưu đối tượng heap của JVM."
+          - id: B
+            answer: 'Biên dịch class @Configuration thành bytecode Java'
+            explanation: "Sai: Việc biên dịch mã nguồn Java thành bytecode do `javac` thực hiện, không phải file cấu hình."
+          - id: C
+            answer: "Cung cấp cấu hình ngoài code cho ứng dụng khi chạy"
+            explanation: "Đúng: `application.yml` và `application.properties` giúp tách các tham số cấu hình (cổng server, datasource, timeout, logging...) ra khỏi mã nguồn Java để dễ điều chỉnh theo môi trường."
+          - id: D
+            answer: "Thay đổi logic business của controller sau khi đóng gói"
+            explanation: "Sai: File cấu hình cung cấp tham số/cờ tính năng đầu vào cho ứng dụng, không tự viết lại logic nghiệp vụ của controller."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi inject một property đơn lẻ vào bean, cú pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@Value với placeholder như ${app.timeout}'
+            explanation: "Đúng: `@Value(\"${app.timeout}\")` tra cứu khóa `app.timeout` từ `Environment` và inject giá trị trực tiếp vào field hoặc tham số constructor/method của bean."
+          - id: B
+            answer: '@Qualifier với tên key như ${app.timeout}'
+            explanation: "Sai: `@Qualifier` dùng để chọn bean theo tên/nhãn khi có nhiều bean cùng kiểu, không dùng để giải quyết property placeholder."
+          - id: C
+            answer: '@Primary với chuỗi tên property mong muốn'
+            explanation: "Sai: `@Primary` chỉ đánh dấu bean ưu tiên, không nhận tên property hay inject cấu hình."
+          - id: D
+            answer: '@ComponentScan với prefix cấu hình cần đọc'
+            explanation: "Sai: `@ComponentScan` chỉ định các package cần quét bean, không inject giá trị cấu hình."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi có nhóm cấu hình cùng prefix, phương án type-safe nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng @ConfigurationProperties để bind vào một class'
+            explanation: "Đúng: `@ConfigurationProperties(prefix = \"...\")` ánh xạ tự động cả nhóm property có cấu trúc (lồng nhau, List, Map, Duration...) vào một Java class/record có kiểm tra kiểu và hỗ trợ Bean Validation (`@Validated`)."
+          - id: B
+            answer: 'Dùng @PostConstruct trên từng field để đọc file'
+            explanation: "Sai: `@PostConstruct` không gắn lên field và tự đọc file thủ công vừa nhiều boilerplate vừa mất cơ chế relaxed binding và độ ưu tiên `Environment` của Spring Boot."
+          - id: C
+            answer: 'Dùng @DependsOn để chuyển mọi YAML thành POJO'
+            explanation: "Sai: `@DependsOn` chỉ kiểm soát thứ tự khởi tạo giữa các bean, không bind cấu hình YAML sang POJO."
+          - id: D
+            answer: 'Dùng @Repository để ánh xạ các property thành entity'
+            explanation: "Sai: `@Repository` đánh dấu tầng truy cập dữ liệu DB, không dùng để bind file cấu hình ứng dụng."
+        correctAnswerId: A
+      - index: 3
+        question: "Để tải thêm application-dev.yml khi profile dev được kích hoạt, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đổi tên @SpringBootApplication thành DevApplication'
+            explanation: "Sai: Tên của main class không ảnh hưởng đến việc Spring Boot chọn profile hay nạp file `application-{profile}.yml`."
+          - id: B
+            answer: 'Thêm @Primary vào tất cả bean của cấu hình dev'
+            explanation: "Sai: `@Primary` chỉ giải quyết xung đột khi autowire nhiều bean cùng kiểu, không kích hoạt profile `dev`."
+          - id: C
+            answer: "Kích hoạt profile dev qua cấu hình hoặc biến môi trường"
+            explanation: "Đúng: Khi đặt `spring.profiles.active=dev` (qua `SPRING_PROFILES_ACTIVE=dev`, tham số `--spring.profiles.active=dev` hoặc file cấu hình), Spring Boot tự động nạp thêm `application-dev.yml` (hoặc `.properties`) và ghi đè các key trùng."
+          - id: D
+            answer: "Đặt giá trị dev trong logging.level.root của ứng dụng"
+            explanation: "Sai: `logging.level.root` chỉ nhận mức log (`INFO`, `DEBUG`, `WARN`...), không phải nơi kích hoạt Spring profile."
+        correctAnswerId: C
+      - index: 4
+        question: '@Profile("test") trên một bean definition có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đổi classpath của JVM sang dependency cho test"
+            explanation: "Sai: `@Profile` là điều kiện runtime trong Spring container, không thay đổi classpath hay dependency JAR của JVM."
+          - id: B
+            answer: 'Chỉ chạy method @PostConstruct ở chế độ test'
+            explanation: "Sai: Nếu profile `test` không active, toàn bộ bean đó không được đăng ký vào context luôn chứ không phải chỉ bỏ qua `@PostConstruct`."
+          - id: C
+            answer: "Tự thay mọi bean cùng tên khi mở Spring Boot Test"
+            explanation: "Sai: `@Profile(\"test\")` chỉ đăng ký bean khi profile `test` được kích hoạt (ví dụ qua `@ActiveProfiles(\"test\")`), không tự động ghi đè mọi bean khác nếu không kích hoạt profile hoặc có xung đột bean."
+          - id: D
+            answer: "Đăng ký bean khi profile test đang được kích hoạt"
+            explanation: "Đúng: `@Profile(\"test\")` sử dụng `@Conditional(ProfileCondition.class)` để chỉ khởi tạo và đăng ký bean (hoặc lớp `@Configuration`) vào `ApplicationContext` khi profile `test` đang active."
+        correctAnswerId: D
+      - index: 5
+        question: "Nếu environment variable và application.properties cùng cấu hình một key, giá trị nào thường ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giá trị trong application.properties vì file luôn ưu tiên hơn"
+            explanation: "Sai: Theo thứ tự `PropertySource` của Spring Boot, cấu hình bên ngoài ở cấp hệ điều hành (biến môi trường) có độ ưu tiên cao hơn file `application.properties` đóng gói hay mặc định."
+          - id: B
+            answer: "Dùng giá trị biến môi trường theo thứ tự ưu tiên"
+            explanation: "Đúng: Trong thang ưu tiên cấu hình của Spring Boot (`Externalized Configuration`), OS environment variables đứng trên `application.properties`/`.yml`, giúp dễ dàng ghi đè cấu hình khi triển khai Docker/Kubernetes mà không sửa file."
+          - id: C
+            answer: "Giá trị nào có tên key dài hơn sau khi relaxed binding"
+            explanation: "Sai: Relaxed binding cho phép ánh xạ tên biến kiểu `MY_KEY` sang `my.key`, nhưng việc chọn giá trị thắng dựa trên thứ tự ưu tiên của `PropertySource` chứ không dựa theo độ dài chuỗi."
+          - id: D
+            answer: "Giá trị của bean được tạo sớm hơn khi startup"
+            explanation: "Sai: `Environment` giải quyết tất cả property sources trước theo thứ tự ưu tiên cố định, không phụ thuộc bean nào khởi tạo sớm hơn."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi truyền --server.port=9090 lúc chạy ứng dụng, điều gì thường xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Server port bị bỏ qua vì phải dùng biến môi trường"
+            explanation: "Sai: Tham số dòng lệnh (`--key=value`) được `CommandLinePropertySource` đọc hợp lệ và thậm chí còn ưu tiên cao hơn biến môi trường."
+          - id: B
+            answer: "Giá trị trong file luôn ghi đè tham số command line"
+            explanation: "Sai: Ngược lại, tham số command-line nằm ở bậc ưu tiên cao hơn so với `application.properties`/`.yml`."
+          - id: C
+            answer: "Tham số command-line ưu tiên hơn giá trị ở file"
+            explanation: "Đúng: Theo thứ tự `Externalized Configuration` của Spring Boot, command-line arguments (`--server.port=9090`) có độ ưu tiên cao hơn biến môi trường và file cấu hình, nên server sẽ chạy ở cổng 9090."
+          - id: D
+            answer: "Port chỉ thay đổi sau khi ApplicationContext refresh lần hai"
+            explanation: "Sai: `CommandLinePropertySource` được nạp vào `Environment` ngay trước khi tạo/refresh context, nên cổng 9090 có hiệu lực ngay từ lần khởi động đầu tiên."
+        correctAnswerId: C
+      - index: 7
+        question: 'Placeholder ${service.timeout:5000} trong cấu hình có ý nghĩa nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng giá trị 5000 nếu service.timeout không tồn tại"
+            explanation: "Đúng: Cú pháp dấu hai chấm (`:`) trong Spring property placeholder quy định giá trị mặc định (`5000`) được dùng khi key `service.timeout` chưa được định nghĩa trong `Environment`."
+          - id: B
+            answer: "Đọc property service.timeout và buộc nó bằng 5000"
+            explanation: "Sai: Nếu `service.timeout` đã có giá trị riêng (ví dụ `10000`), Spring sẽ ưu tiên dùng `10000` chứ không ép bằng `5000`."
+          - id: C
+            answer: "Tạo một bean có tên service.timeout trong context"
+            explanation: "Sai: `${...}` là biểu thức giải quyết chuỗi/giá trị cấu hình từ `PropertyResolver`, không đăng ký bean mới."
+          - id: D
+            answer: "Gán port 5000 cho server dù có property tương ứng"
+            explanation: "Sai: `5000` ở đây là giá trị dự phòng cho chính key `service.timeout`, không liên quan đến `server.port`."
+        correctAnswerId: A
+      - index: 8
+        question: "Cách phù hợp để quản lý mật khẩu database ở môi trường production là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đưa mật khẩu vào source code của @Configuration class'
+            explanation: "Sai: Hardcode mật khẩu trong mã nguồn làm lộ thông tin nhạy cảm ngay trong Git repository và artifact."
+          - id: B
+            answer: "Ghi mật khẩu ra log startup để kiểm tra kết nối"
+            explanation: "Sai: In mật khẩu dạng rõ ra log là lỗi bảo mật nghiêm trọng vì log thường được tập trung và nhiều người/hệ thống có thể đọc."
+          - id: C
+            answer: "Gắn mật khẩu cố định trong artifact JAR phát hành"
+            explanation: "Sai: Nhúng mật khẩu trong JAR khiến bất kỳ ai có quyền truy cập file JAR/Docker image đều giải nén được bí mật, và rất khó xoay vòng (rotate) mật khẩu."
+          - id: D
+            answer: "Dùng secret manager hoặc cấu hình bảo mật riêng"
+            explanation: "Đúng: Nên tách bí mật khỏi mã nguồn và artifact, nạp qua secret manager (Vault, AWS Secrets Manager, Kubernetes Secrets) hoặc biến môi trường/tệp cấu hình được bảo vệ riêng trên hạ tầng."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Logging, Actuator Observability và Đóng gói Thực thi"
+    questions:
+      - index: 0
+        question: "Với Spring Boot starter thông dụng, lựa chọn logging mặc định thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Java Util Logging API với Log4j2 làm backend mặc định"
+            explanation: "Sai: Log4j2 không phải mặc định (muốn dùng phải exclude `spring-boot-starter-logging` và thêm `spring-boot-starter-log4j2`); mặc định Spring Boot dùng SLF4J + Logback."
+          - id: B
+            answer: "Log4j 1.x làm backend bắt buộc cho mọi starter"
+            explanation: "Sai: Log4j 1.x đã lỗi thời và không được Spring Boot sử dụng làm mặc định."
+          - id: C
+            answer: "SLF4J API với Logback làm backend logging"
+            explanation: "Đúng: `spring-boot-starter-logging` tích hợp sẵn trong hầu hết các starter sử dụng SLF4J làm facade API và Logback làm triển khai logging mặc định (cùng các bridge chuyển log từ JUL/JCL/Log4j về SLF4J)."
+          - id: D
+            answer: "System.out.println là framework logging duy nhất"
+            explanation: "Sai: `System.out.println` không hỗ trợ cấp độ log, định dạng chuẩn, xoay file (rolling) hay async appender như Logback."
+        correctAnswerId: C
+      - index: 1
+        question: "Muốn đặt log mức DEBUG cho package com.acme.orders, property nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "logging.pattern.com.acme.orders=DEBUG"
+            explanation: "Sai: Nhóm `logging.pattern.*` dùng để định dạng mẫu chuỗi log (như `logging.pattern.console`), không phải mức độ log."
+          - id: B
+            answer: "spring.profiles.com.acme.orders=DEBUG"
+            explanation: "Sai: `spring.profiles.*` dùng để cấu hình profile, không điều chỉnh logging level."
+          - id: C
+            answer: "logging.level.com.acme.orders=DEBUG"
+            explanation: "Đúng: Spring Boot cấu hình ngưỡng log cho từng logger/package thông qua tiền tố `logging.level.<logger-name>=<LEVEL>`."
+          - id: D
+            answer: "management.level.com.acme.orders=DEBUG"
+            explanation: "Sai: Tiền tố `management.*` dùng cho Spring Boot Actuator, không có khóa `management.level.*`."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi log request có thông tin cá nhân, cách nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Che PII và gắn correlation ID khi ghi log request"
+            explanation: "Đúng: Che/ẩn dữ liệu định danh cá nhân (PII như email, số điện thoại, CMND/CCCD) giúp bảo vệ quyền riêng tư và tuân thủ bảo mật, trong khi correlation/trace ID giúp liên kết xuyên suốt các dòng log của cùng một request."
+          - id: B
+            answer: "Ghi đầy đủ Authorization header cho mỗi request"
+            explanation: "Sai: `Authorization` header chứa Bearer JWT hoặc Basic credential; ghi ra log sẽ làm lộ phiên đăng nhập của người dùng."
+          - id: C
+            answer: "Đẩy nguyên payload người dùng vào mọi error trace"
+            explanation: "Sai: Payload thô có thể chứa mật khẩu, thẻ thanh toán hoặc thông tin nhạy cảm, làm rò rỉ dữ liệu qua log."
+          - id: D
+            answer: "Chuyển tất cả mật khẩu thành message DEBUG"
+            explanation: "Sai: Mật khẩu tuyệt đối không được phép xuất hiện trong log ở bất kỳ mức độ nào kể cả `DEBUG` hay `TRACE`."
+        correctAnswerId: A
+      - index: 3
+        question: "Thêm spring-boot-starter-actuator chủ yếu hỗ trợ việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế web controller bằng giao diện quản trị"
+            explanation: "Sai: Actuator cung cấp các endpoint HTTP/JMX phục vụ giám sát và vận hành, không thay thế các REST/MVC controller nghiệp vụ của ứng dụng."
+          - id: B
+            answer: "Cung cấp endpoint theo dõi và quản lý ứng dụng"
+            explanation: "Đúng: `spring-boot-starter-actuator` bổ sung các tính năng production-ready như health checks, metrics (Micrometer), thông tin build/env, loggers và probes để giám sát và quản lý ứng dụng khi chạy."
+          - id: C
+            answer: "Tự chạy test JUnit sau mỗi lần health check"
+            explanation: "Sai: Health check kiểm tra trạng thái sống và kết nối phụ thuộc runtime của ứng dụng, không chạy lại bộ test JUnit."
+          - id: D
+            answer: "Tự thay đổi thread pool khi CPU vượt ngưỡng"
+            explanation: "Sai: Actuator chỉ thu thập số liệu và phơi bày endpoint quan sát/quản trị chứ không tự động scale thread pool theo CPU."
+        correctAnswerId: B
+      - index: 4
+        question: "Endpoint Actuator nào thường được dùng để kiểm tra health ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "/actuator/beans dùng để gửi thông tin sức khỏe"
+            explanation: "Sai: `/actuator/beans` liệt kê danh sách các Spring bean trong `ApplicationContext` cùng scope và dependency của chúng."
+          - id: B
+            answer: "/actuator/loggers chỉ dùng để kiểm tra DB uptime"
+            explanation: "Sai: `/actuator/loggers` dùng để xem và thay đổi mức log của các logger lúc runtime, không kiểm tra DB uptime."
+          - id: C
+            answer: "Dùng /actuator/health để xem tình trạng ứng dụng"
+            explanation: "Đúng: `/actuator/health` tổng hợp trạng thái từ các `HealthIndicator` (DB, Redis, DiskSpace, Readiness/Liveness...) và trả về `UP`/`DOWN`/`OUT_OF_SERVICE`."
+          - id: D
+            answer: "/actuator/env tự tính trạng thái health của server"
+            explanation: "Sai: `/actuator/env` hiển thị các `PropertySource` và biến cấu hình trong `Environment`, không đánh giá sức khỏe server."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi cần khảo sát metric runtime qua Actuator, endpoint nào có liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "/actuator/metrics nếu được bật và expose phù hợp"
+            explanation: "Đúng: Khi được expose trong `management.endpoints.web.exposure.include`, `/actuator/metrics` (và `/actuator/metrics/{metric.name}`) cung cấp các số đo runtime của JVM, HTTP requests, DB pool, CPU..."
+          - id: B
+            answer: "/actuator/conditions khi cần danh sách counter JVM"
+            explanation: "Sai: `/actuator/conditions` hiển thị báo cáo đánh giá điều kiện auto-configuration (`ConditionEvaluationReport`), không chứa JVM counter."
+          - id: C
+            answer: "/actuator/mappings khi cần biểu đồ heap memory"
+            explanation: "Sai: `/actuator/mappings` liệt kê tất cả URL route mapping của Spring MVC/WebFlux."
+          - id: D
+            answer: "/actuator/configprops khi muốn đo thời gian HTTP"
+            explanation: "Sai: `/actuator/configprops` hiển thị danh sách các `@ConfigurationProperties` bean và giá trị đã bind, không đo thời gian HTTP."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi bật Actuator trên môi trường thật, nguyên tắc bảo mật nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở mọi endpoint quản lý ra Internet để dễ debug"
+            explanation: "Sai: Các endpoint như `/actuator/env`, `/actuator/heapdump`, `/actuator/beans`, `/actuator/shutdown` có thể làm lộ cấu hình, bộ nhớ nhạy cảm hoặc cho phép thao tác nguy hiểm nếu mở công khai."
+          - id: B
+            answer: "Cấp quyền ghi cấu hình cho tất cả HTTP client"
+            explanation: "Sai: Cho phép mọi client thay đổi cấu hình/loggers qua HTTP gây rủi ro mất an toàn và phá hoại hệ thống."
+          - id: C
+            answer: "Cho mọi endpoint in secret để chẩn đoán khi lỗi"
+            explanation: "Sai: Actuator mặc định ẩn/làm mờ (`sanitize`) các giá trị nhạy cảm như password/secret; không bao giờ được tắt bảo vệ đó để in secret ra mạng."
+          - id: D
+            answer: "Giới hạn endpoint expose và kiểm tra quyền truy cập"
+            explanation: "Đúng: Chỉ expose những endpoint thực sự cần thiết (như `health`, `info`, `prometheus`/`metrics`), tách cổng quản trị nội bộ nếu cần và bắt buộc xác thực/phân quyền chặt chẽ."
+        correctAnswerId: D
+      - index: 7
+        question: "Ứng dụng Spring Boot dùng embedded servlet server có lợi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc cài Tomcat riêng trước khi chạy mọi JAR ứng dụng"
+            explanation: "Sai: Ưu điểm của embedded server là không cần cài đặt sẵn ứng dụng server bên ngoài như Tomcat rời."
+          - id: B
+            answer: "Chạy executable JAR với servlet server nhúng"
+            explanation: "Đúng: Embedded server (Tomcat, Jetty hoặc Undertow) được đóng gói ngay trong thư viện của fat/executable JAR, giúp ứng dụng tự khởi động web server chỉ bằng một lệnh `java -jar`."
+          - id: C
+            answer: "Không cần kết nối mạng khi controller xử lý HTTP request"
+            explanation: "Sai: Web server nhúng vẫn mở socket TCP lắng nghe cổng HTTP để nhận request qua mạng như bình thường."
+          - id: D
+            answer: "Tự loại toàn bộ dependency servlet ở thời điểm runtime"
+            explanation: "Sai: Embedded servlet server vẫn cần các lớp Servlet API và engine tương ứng trên classpath khi chạy."
+        correctAnswerId: B
+      - index: 8
+        question: "Với dự án Maven Spring Boot, plugin nào giúp repackage thành executable JAR?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "maven-clean-plugin với phase clean trên artifact"
+            explanation: "Sai: `maven-clean-plugin` chỉ xóa thư mục `target/` trước khi build."
+          - id: B
+            answer: "maven-compiler-plugin với option source đã khai báo"
+            explanation: "Sai: `maven-compiler-plugin` chỉ biên dịch mã nguồn `.java` thành `.class`."
+          - id: C
+            answer: "Dùng spring-boot-maven-plugin cùng goal repackage"
+            explanation: "Đúng: `spring-boot-maven-plugin` chạy goal `repackage` ở pha `package` để đóng gói mã ứng dụng cùng toàn bộ dependency JAR và `JarLauncher` vào một executable (fat) JAR."
+          - id: D
+            answer: "maven-surefire-plugin với mọi test được bỏ qua"
+            explanation: "Sai: `maven-surefire-plugin` dùng để chạy unit test trong pha `test`, không đóng gói fat JAR."
+        correctAnswerId: C
+      - index: 9
+        question: "Khi đã có executable JAR Spring Boot, lệnh chạy thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "mvn test app.jar để khởi chạy server ứng dụng"
+            explanation: "Sai: `mvn test` là lệnh Maven chạy bộ test trên mã nguồn dự án chứ không dùng để chạy file `app.jar`."
+          - id: B
+            answer: "jar cf app.jar để thực thi class SpringApplication"
+            explanation: "Sai: `jar cf` là lệnh tạo mới một file lưu trữ JAR, không phải lệnh thực thi ứng dụng."
+          - id: C
+            answer: "javac app.jar để nạp ApplicationContext runtime"
+            explanation: "Sai: `javac` là trình biên dịch mã nguồn Java, không dùng để chạy file JAR."
+          - id: D
+            answer: "java -jar app.jar trong môi trường đã có Java phù hợp"
+            explanation: "Đúng: Vì executable JAR chứa `Main-Class` (`JarLauncher`) và `Start-Class` trong `MANIFEST.MF`, chỉ cần chạy `java -jar app.jar` trên JRE/JDK tương thích để khởi động ứng dụng."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "Kiểm thử Ứng dụng Spring Boot"
+    questions:
+      - index: 0
+        question: 'Trong ứng dụng Spring Boot, @SpringBootTest thường dùng cho kiểm thử nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Unit test thuần của một method mà không dùng context"
+            explanation: "Sai: Unit test thuần không cần dựng `ApplicationContext` nên chạy trực tiếp bằng JUnit/Mockito sẽ nhanh và nhẹ hơn rất nhiều."
+          - id: B
+            answer: "Test riêng mapping controller và bỏ toàn bộ context"
+            explanation: "Sai: Test riêng lớp MVC slice (controller, filter, converter) sử dụng `@WebMvcTest`, còn `@SpringBootTest` mặc định nạp toàn bộ cấu hình ứng dụng."
+          - id: C
+            answer: "Test chỉ kiểm tra ký tự trong file application.yml"
+            explanation: "Sai: `@SpringBootTest` khởi tạo cả Spring Boot `ApplicationContext`, không dùng chỉ để parse kiểm tra ký tự file YAML."
+          - id: D
+            answer: "Integration test dựng Spring application context"
+            explanation: "Đúng: `@SpringBootTest` tìm lớp `@SpringBootApplication` và dựng toàn bộ `ApplicationContext` (có thể kèm web environment giả lập hoặc cổng thật) để chạy kiểm thử tích hợp end-to-end giữa các tầng."
+        correctAnswerId: D
+      - index: 1
+        question: '@WebMvcTest(SomeController.class) thường phù hợp với mục tiêu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi tạo đầy đủ tất cả service và database bean"
+            explanation: "Sai: `@WebMvcTest` chỉ nạp các bean liên quan tới tầng web MVC; các `@Service`, `@Repository` và kết nối DB không được khởi tạo tự động (thường phải mock bằng `@MockitoBean`/`@MockBean`)."
+          - id: B
+            answer: "Kiểm tra slice Spring MVC và controller đã chọn"
+            explanation: "Đúng: `@WebMvcTest(SomeController.class)` là test slice chỉ khởi tạo tầng web MVC (controller chỉ định, `@ControllerAdvice`, filter, `WebMvcConfigurer`, Jackson, `MockMvc`), giúp kiểm tra routing, validation và serialization rất nhanh."
+          - id: C
+            answer: "Chạy tất cả scheduled jobs để kiểm tra nghiệp vụ"
+            explanation: "Sai: Slice web test không khởi tạo tầng nghiệp vụ/scheduled jobs đầy đủ."
+          - id: D
+            answer: "Kiểm tra transaction JPA và mọi repository thật"
+            explanation: "Sai: Kiểm tra tầng JPA/repository là mục tiêu của `@DataJpaTest`, không phải `@WebMvcTest`."
+        correctAnswerId: B
+      - index: 2
+        question: "MockMvc hỗ trợ kiểm tra điều gì trong Spring MVC test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo HTTP connection thật tới cổng server trên mạng"
+            explanation: "Sai: Để gọi HTTP thật tới cổng mạng (khi dùng `RANDOM_PORT`), thường sử dụng `TestRestTemplate` hoặc `WebTestClient`, không phải `MockMvc`."
+          - id: B
+            answer: "Chạy kiểm thử repository bằng EntityManager riêng"
+            explanation: "Sai: `TestEntityManager` dùng trong `@DataJpaTest` để kiểm tra JPA/ORM, không phải chức năng của `MockMvc`."
+          - id: C
+            answer: "Dựng embedded Kafka để cấp message cho controller"
+            explanation: "Sai: `MockMvc` là công cụ test tầng HTTP/MVC của Spring, không liên quan đến Kafka."
+          - id: D
+            answer: "Giả lập MVC request mà không mở HTTP server thật"
+            explanation: "Đúng: `MockMvc` gửi các yêu cầu HTTP giả lập đi trực tiếp qua `DispatcherServlet`, controller, validation, exception handler và serializer của Spring MVC mà không cần khởi động socket/server mạng."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi viết unit test cho service có Repository dependency, cách nào nhẹ hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chạy @SpringBootTest đầy đủ cho mọi nhánh logic service'
+            explanation: "Sai: Dựng toàn bộ `ApplicationContext` cho từng unit test logic nhỏ làm bộ test chạy chậm và phụ thuộc nhiều hạ tầng không cần thiết."
+          - id: B
+            answer: "Khởi tạo database thật cho từng assert về xử lý chuỗi"
+            explanation: "Sai: Khởi tạo database thật chỉ để test logic thuần trong service gây tốn thời gian và không cần thiết cho phạm vi unit test."
+          - id: C
+            answer: "Chạy toàn bộ ứng dụng trên cổng ngẫu nhiên để mock bean"
+            explanation: "Sai: Mở cả HTTP server trên cổng ngẫu nhiên nặng hơn nhiều so với unit test trực tiếp bằng Mockito."
+          - id: D
+            answer: "Khởi tạo service với mocked repository, không cần context"
+            explanation: "Đúng: Dùng JUnit + Mockito (như `@ExtendWith(MockitoExtension.class)` kết hợp constructor injection) để truyền mock repository vào service giúp chạy nhanh trong vài mili-giây mà không cần khởi động Spring context."
+        correctAnswerId: D
+      - index: 4
+        question: '@DataJpaTest trong Spring Boot tập trung vào loại kiểm thử nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Slice JPA để kiểm tra repository và mapping entity"
+            explanation: "Đúng: `@DataJpaTest` chỉ cấu hình các thành phần tầng persistence (Spring Data JPA repositories, `EntityManager`, `TestEntityManager`, `DataSource`/embedded DB và mặc định rollback sau mỗi test) để kiểm thử truy vấn và entity mapping."
+          - id: B
+            answer: "Slice MVC để kiểm tra mapping từ URL đến controller"
+            explanation: "Sai: Kiểm thử tầng MVC và URL mapping sử dụng `@WebMvcTest`, không phải `@DataJpaTest`."
+          - id: C
+            answer: "Slice HTTP client để kiểm tra response của provider"
+            explanation: "Sai: Kiểm thử slice HTTP client sử dụng `@RestClientTest`, không phải `@DataJpaTest`."
+          - id: D
+            answer: "Slice web security để kiểm tra filter của request"
+            explanation: "Sai: `@DataJpaTest` không nạp tầng web MVC hay bộ lọc bảo mật HTTP."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi cần kích hoạt profile test riêng trong Spring integration test, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@Profile("test") trên từng method assert của JUnit'
+            explanation: "Sai: `@Profile` là điều kiện đăng ký Spring bean, không dùng trên phương thức JUnit để kích hoạt profile khi chạy test."
+          - id: B
+            answer: '@Qualifier("test") trên lớp @SpringBootApplication'
+            explanation: "Sai: `@Qualifier` dùng để phân biệt bean lúc injection, không kích hoạt profile."
+          - id: C
+            answer: '@ActiveProfiles("test") trên lớp kiểm thử Spring'
+            explanation: "Đúng: Gắn `@ActiveProfiles(\"test\")` lên class test (dùng Spring TestContext Framework như `@SpringBootTest`) sẽ kích hoạt profile `test` và nạp cấu hình tương ứng như `application-test.yml`."
+          - id: D
+            answer: '@Primary trên file application-test.yml của dự án'
+            explanation: "Sai: `@Primary` là Java annotation trên bean, không thể gắn lên file YAML."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong HTTP integration test chạy ứng dụng qua cổng ngẫu nhiên, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '@SpringBootTest(webEnvironment=RANDOM_PORT) để khởi động server'
+            explanation: "Đúng: `webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT` khởi chạy embedded web server thực sự trên một cổng trống ngẫu nhiên (tránh đụng độ cổng trên CI) và cho phép inject cổng qua `@LocalServerPort`."
+          - id: B
+            answer: '@WebMvcTest với server.port cố định từ application.yml'
+            explanation: "Sai: `@WebMvcTest` sử dụng môi trường mock servlet chứ không mở cổng HTTP server thật."
+          - id: C
+            answer: '@DataJpaTest để tự mở endpoint MVC ở cổng ngẫu nhiên'
+            explanation: "Sai: `@DataJpaTest` chỉ kiểm thử tầng JPA persistence, không khởi tạo web server hay controller."
+          - id: D
+            answer: '@SpringBootTest(webEnvironment=MOCK) để mở cổng thật'
+            explanation: "Sai: `WebEnvironment.MOCK` dùng `MockMvc` giả lập servlet container chứ không mở cổng TCP/HTTP thật."
+        correctAnswerId: A

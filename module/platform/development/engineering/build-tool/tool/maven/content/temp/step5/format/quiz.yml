@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "POM, tọa độ artifact và vòng đời build"
+    questions:
+      - index: 0
+        question: "Trong Maven, vai trò chính của file `pom.xml` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu trữ log kết quả compile của JVM đang chạy"
+            explanation: "Sai: Log biên dịch được in ra console hoặc lưu ở thư mục output chứ không lưu trong `pom.xml`."
+          - id: "B"
+            answer: "Chứa danh sách class đã biên dịch trong tệp JAR"
+            explanation: "Sai: Các tệp `.class` biên dịch nằm trong `target/classes` và được đóng gói vào JAR, còn `pom.xml` là file khai báo dự án."
+          - id: "C"
+            answer: "Mô tả dependency, plugin và cấu hình build"
+            explanation: "Đúng: Project Object Model (`pom.xml`) là trung tâm cấu hình của dự án Maven, khai báo tọa độ artifact, các thư viện phụ thuộc, plugin, profile và thuộc tính build."
+          - id: "D"
+            answer: "Quản lý thông tin credential để truy cập repository"
+            explanation: "Sai: Thông tin đăng nhập (server credentials) cần giữ riêng ở `~/.m2/settings.xml` của máy/CI thay vì đưa vào `pom.xml` của dự án."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Bộ tọa độ nào thường nhận diện một artifact Maven cụ thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`groupId`, `scope` và tên file class của artifact"
+            explanation: "Sai: `scope` là phạm vi sử dụng dependency khi build, còn tên file `.class` bên trong không phải tọa độ Maven."
+          - id: "B"
+            answer: "`artifactId`, `phase` và `goal` của plugin"
+            explanation: "Sai: `phase` và `goal` thuộc về vòng đời build và plugin execution, không định danh một artifact."
+          - id: "C"
+            answer: "`repository`, `packaging` và tên task mặc định"
+            explanation: "Sai: `repository` là nơi lưu trữ và Maven không dùng `task` làm tọa độ định danh artifact."
+          - id: "D"
+            answer: "Tổ hợp `groupId`, `artifactId` và `version`"
+            explanation: "Đúng: Bộ ba GAV (`groupId`, `artifactId`, `version`, có thể kèm `packaging`/`classifier`) là tọa độ chuẩn xác định duy nhất một artifact trong Maven repository."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu POM không khai báo `<packaging>`, Maven dùng kiểu nào mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểu `pom` dành cho mọi module con mặc định"
+            explanation: "Sai: Kiểu `pom` phải được khai báo tường minh cho POM cha/aggregator; nếu bỏ qua thẻ `<packaging>`, Maven không dùng `pom`."
+          - id: "B"
+            answer: "Kiểu `jar` cho một dự án Java thông thường"
+            explanation: "Đúng: Khi không có thẻ `<packaging>` trong `pom.xml`, giá trị mặc định của Maven là `jar`."
+          - id: "C"
+            answer: "Kiểu `war` dành cho ứng dụng Java bất kỳ"
+            explanation: "Sai: Kiểu `war` chỉ dùng khi khai báo tường minh `<packaging>war</packaging>` cho ứng dụng web servlet."
+          - id: "D"
+            answer: "Kiểu `zip` để gộp cả source và dependency"
+            explanation: "Sai: Maven không dùng `zip` làm kiểu packaging mặc định."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Với bố cục chuẩn Maven, Java source và test source nằm ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`source/main` và `source/test` tương ứng"
+            explanation: "Sai: Theo quy ước Standard Directory Layout của Maven, thư mục gốc là `src` và bên trong phân chia theo ngôn ngữ (`java`, `resources`)."
+          - id: "B"
+            answer: "`classes/main` và `classes/test` tương ứng"
+            explanation: "Sai: `target/classes` và `target/test-classes` là thư mục chứa bytecode đầu ra sau khi compile, không phải nơi đặt mã nguồn."
+          - id: "C"
+            answer: "`main/src` và `test/src` theo thứ tự"
+            explanation: "Sai: Cấu trúc chuẩn đặt `src` ở ngoài cùng rồi mới đến `main` và `test`."
+          - id: "D"
+            answer: "`src/main/java` và `src/test/java`"
+            explanation: "Đúng: Bố cục thư mục chuẩn của Maven đặt mã nguồn chính tại `src/main/java` và mã nguồn kiểm thử tại `src/test/java`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Chạy `mvn package` thường kích hoạt những bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy các phase tới và bao gồm `package`"
+            explanation: "Đúng: Trong vòng đời `default` của Maven, các phase chạy tuần tự; gọi `mvn package` sẽ thực thi mọi phase trước đó (`validate`, `compile`, `test`...) rồi mới chạy `package`."
+          - id: "B"
+            answer: "Chạy riêng phase `package`, bỏ qua phase trước"
+            explanation: "Sai: Chỉ khi gọi trực tiếp một plugin goal (như `jar:jar`) mới chạy đơn lẻ; gọi lifecycle phase `package` luôn chạy tuần tự các phase đứng trước."
+          - id: "C"
+            answer: "Chạy riêng phase `deploy` để đẩy artifact lên kho"
+            explanation: "Sai: Phase `deploy` đứng sau `package` trong lifecycle nên `mvn package` dừng lại sau khi đóng gói và không chạy `deploy`."
+          - id: "D"
+            answer: "Chạy riêng phase `clean` để xóa toàn bộ output"
+            explanation: "Sai: `clean` thuộc lifecycle riêng (`clean` lifecycle) và không tự chạy nếu không truyền `clean` vào lệnh."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Chạy `mvn test` trong lifecycle mặc định có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tạo artifact JAR và chuyển vào local repository"
+            explanation: "Sai: Đóng gói JAR là việc của phase `package` và cài vào local repository là phase `install`, đều đứng sau `test`."
+          - id: "B"
+            answer: "Biên dịch mã cần thiết và chạy test, chưa đóng gói"
+            explanation: "Đúng: `mvn test` chạy tuần tự các phase `validate`, `compile`, `test-compile` và `test` (thực thi unit test qua Surefire), dừng lại trước phase `package`."
+          - id: "C"
+            answer: "Đẩy artifact sau khi kiểm thử lên remote repository"
+            explanation: "Sai: Đẩy lên remote repository là nhiệm vụ của phase `deploy`, không thuộc `mvn test`."
+          - id: "D"
+            answer: "Xóa thư mục target rồi chạy toàn bộ phase deploy"
+            explanation: "Sai: `mvn test` không chạy `clean` và không thực thi đến `deploy`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Lệnh `mvn clean package` khác `mvn package` ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động tải snapshot mới nhất từ mọi repository"
+            explanation: "Sai: Ép cập nhật snapshot ngay lập tức dùng cờ `-U` (`--update-snapshots`), không phải `clean`."
+          - id: "B"
+            answer: "Bỏ qua tất cả bước kiểm thử trong lifecycle"
+            explanation: "Sai: Bỏ qua test dùng `-DskipTests` hoặc `-Dmaven.test.skip=true`, còn `clean` không bỏ qua test."
+          - id: "C"
+            answer: "Tự cài Java compiler vào máy trước khi build"
+            explanation: "Sai: Maven yêu cầu JDK đã cài sẵn trên môi trường chứ `clean` không cài đặt compiler."
+          - id: "D"
+            answer: "Chạy clean trước khi build tới phase package"
+            explanation: "Đúng: `clean` xóa thư mục `target` chứa các artifact và class cũ trước khi thực hiện toàn bộ vòng đời build tới phase `package`, giúp tránh rác build từ lần chạy trước."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Plugin biên dịch, kiểm thử và cấu hình execution"
+    questions:
+      - index: 0
+        question: "Trong Maven, plugin nào thường cấu hình mức Java release khi biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`maven-surefire-plugin` với tham số `release`"
+            explanation: "Sai: `maven-surefire-plugin` dùng để thực thi unit test, không đảm nhận việc biên dịch mã nguồn với tham số `release`."
+          - id: "B"
+            answer: "`maven-deploy-plugin` với tham số `release`"
+            explanation: "Sai: `maven-deploy-plugin` dùng để đẩy artifact đã đóng gói lên remote repository."
+          - id: "C"
+            answer: "`maven-site-plugin` với tham số `release`"
+            explanation: "Sai: `maven-site-plugin` dùng để sinh trang tài liệu dự án, không biên dịch mã nguồn Java."
+          - id: "D"
+            answer: "`maven-compiler-plugin` với tham số `release`"
+            explanation: "Đúng: `maven-compiler-plugin` chịu trách nhiệm gọi `javac` ở phase `compile`/`test-compile`, và `<release>` (hoặc property `maven.compiler.release`) khóa cả phiên bản ngôn ngữ lẫn API JDK đích."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Plugin nào thường chạy unit test trong Maven lifecycle?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`maven-failsafe-plugin` chỉ đóng gói JAR test"
+            explanation: "Sai: `maven-failsafe-plugin` chạy integration test ở phase `integration-test` và kiểm tra kết quả ở `verify`, không phải plugin đóng gói JAR test."
+          - id: "B"
+            answer: "`maven-surefire-plugin` thực thi unit test"
+            explanation: "Đúng: `maven-surefire-plugin` gắn mặc định vào phase `test` để thực thi các unit test (thường theo mẫu tên `*Test.java`, `Test*.java`) và fail build ngay nếu có test lỗi."
+          - id: "C"
+            answer: "`maven-jar-plugin` thực thi unit test"
+            explanation: "Sai: `maven-jar-plugin` chịu trách nhiệm đóng gói file `.jar` ở phase `package`, không chạy unit test."
+          - id: "D"
+            answer: "`maven-clean-plugin` chỉ chạy unit test"
+            explanation: "Sai: `maven-clean-plugin` xóa các thư mục output build (như `target`), không chạy test."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với integration test, Maven Failsafe thường dùng cặp goal nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`compile` và `package` để chạy và kiểm tra"
+            explanation: "Sai: `compile` và `package` là tên các phase trong vòng đời mặc định, không phải cặp goal của `maven-failsafe-plugin`."
+          - id: "B"
+            answer: "`clean` và `install` để chạy và kiểm tra"
+            explanation: "Sai: `clean` và `install` thuộc lifecycle build chuẩn, không phải hai goal của Failsafe."
+          - id: "C"
+            answer: "`site` và `deploy` để chạy và kiểm tra"
+            explanation: "Sai: `site` và `deploy` liên quan đến tài liệu và phát hành artifact, không phải cặp goal của Failsafe."
+          - id: "D"
+            answer: "`integration-test` và `verify` để chạy và kiểm tra"
+            explanation: "Đúng: Failsafe tách làm hai goal: `failsafe:integration-test` chạy bộ test tích hợp (không dừng ngay trước khi dọn dẹp môi trường ở `post-integration-test`), sau đó `failsafe:verify` mới tổng hợp kết quả và đánh rớt build nếu có lỗi."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi kiểm tra artifact trước khi cài vào kho local, `mvn verify` làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi Maven Central để tải các plugin chưa có"
+            explanation: "Sai: Maven tải các plugin cần thiết khi chuẩn bị thực thi build chứ đó không phải mục tiêu đặc trưng của phase `verify`."
+          - id: "B"
+            answer: "Sao chép artifact vào thư mục cache người dùng"
+            explanation: "Sai: Sao chép artifact vào local repository (`~/.m2/repository`) là nhiệm vụ của phase `install` đứng ngay sau `verify`."
+          - id: "C"
+            answer: "Chạy các phase tới `verify` trong lifecycle"
+            explanation: "Đúng: `mvn verify` chạy toàn bộ các phase từ đầu cho đến hết `verify` (gồm `compile`, `test`, `package`, `integration-test` và kiểm tra chất lượng/tích hợp) trước khi sang `install`."
+          - id: "D"
+            answer: "Xuất bản artifact lên kho phân phối từ xa"
+            explanation: "Sai: Xuất bản lên kho từ xa là nhiệm vụ của phase `deploy` ở cuối vòng đời."
+        correctAnswerId: "C"
+      - index: 4
+        question: "`<execution>` trong cấu hình Maven plugin hỗ trợ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn plugin goal vào phase để thực thi"
+            explanation: "Đúng: Thẻ `<execution>` bên trong `<executions>` cho phép cấu hình từng lần chạy riêng biệt của plugin, gắn các `<goal>` vào một `<phase>` cụ thể cùng `<configuration>` tương ứng."
+          - id: "B"
+            answer: "Gắn repository với một groupId và một artifactId"
+            explanation: "Sai: Repository được khai báo ở `<repositories>` hoặc `<distributionManagement>`, không dùng `<execution>`."
+          - id: "C"
+            answer: "Gắn module con với đường dẫn source trong Java"
+            explanation: "Sai: Module con khai báo trong `<modules>` của POM aggregator và thư mục source cấu hình trong `<build>`."
+          - id: "D"
+            answer: "Gắn version phụ thuộc với file manifest của JAR"
+            explanation: "Sai: Cấu hình manifest thuộc phần `<archive>` của `maven-jar-plugin`, không phải ý nghĩa tổng quát của `<execution>`."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Quản lý dependency, scope, BOM và giải quyết xung đột"
+    questions:
+      - index: 0
+        question: "Dependency có Maven scope `compile` thường hiện diện ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giai đoạn chạy test, không ở runtime production"
+            explanation: "Sai: Chỉ hiện diện ở biên dịch và chạy test (không vào runtime đóng gói) là đặc trưng của scope `test`, không phải `compile`."
+          - id: "B"
+            answer: "Classpath compile, test và runtime của dự án"
+            explanation: "Đúng: `compile` là scope mặc định của Maven, có mặt trong tất cả các classpath gồm biên dịch chính, kiểm thử và thực thi runtime (đồng thời được truyền bắc cầu sang các dự án phụ thuộc)."
+          - id: "C"
+            answer: "Bước xuất bản artifact lên kho Maven Central"
+            explanation: "Sai: `compile` quy định phạm vi classpath của thư viện chứ không chỉ dùng ở bước phát hành lên Maven Central."
+          - id: "D"
+            answer: "JVM chạy Maven, không ở ứng dụng biên dịch"
+            explanation: "Sai: Dependency scope `compile` đi vào classpath của chính ứng dụng được biên dịch và chạy."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Scope `provided` phù hợp với thư viện được môi trường chạy cung cấp vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ có trong runtime, không có trên compile classpath"
+            explanation: "Sai: Không có trên compile classpath nhưng có ở runtime là scope `runtime`, ngược với `provided`."
+          - id: "B"
+            answer: "Chỉ tải khi Maven build ở chế độ `--offline`"
+            explanation: "Sai: Chế độ `--offline` chỉ dùng cache local sẵn có, không liên quan đến scope `provided`."
+          - id: "C"
+            answer: "Có lúc compile/test nhưng không vào runtime mặc định"
+            explanation: "Đúng: Dependency scope `provided` (như Servlet API) có mặt trên classpath lúc biên dịch và chạy test, nhưng không được đóng gói theo vào artifact (như WAR/fat JAR) vì container/JDK lúc chạy đã cung cấp sẵn."
+          - id: "D"
+            answer: "Luôn được đóng gói vào JAR của chính module"
+            explanation: "Sai: Các plugin đóng gói ứng dụng sẽ loại trừ dependency `provided` khỏi gói phân phối cuối."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Dependency với scope `test` trong Maven có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng cho biên dịch và chạy mã kiểm thử"
+            explanation: "Đúng: Thư viện gắn scope `test` (như JUnit, Mockito) chỉ xuất hiện trên classpath của `src/test` khi biên dịch và thực thi test, không tham gia mã production và không truyền bắc cầu."
+          - id: "B"
+            answer: "Chỉ dùng để phát hành artifact lên remote repository"
+            explanation: "Sai: Scope `test` không phục vụ việc xuất bản artifact lên remote repository."
+          - id: "C"
+            answer: "Chỉ dùng trong mã production khi JVM khởi động"
+            explanation: "Sai: Mã trong `src/main/java` không nhìn thấy các dependency có scope `test`."
+          - id: "D"
+            answer: "Chỉ dùng để kích hoạt mọi Maven plugin của dự án"
+            explanation: "Sai: Plugin trong `<build><plugins>` có phần `<dependencies>` riêng, độc lập với dependency scope `test`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khối `<dependencyManagement>` trong Maven thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự thêm mọi dependency được khai báo vào classpath"
+            explanation: "Sai: Khai báo trong `<dependencies>` mới trực tiếp thêm vào classpath; `<dependencyManagement>` chỉ định nghĩa chuẩn về version/scope/exclusions."
+          - id: "B"
+            answer: "Chỉ chứa danh sách plugin sẽ chạy ở phase package"
+            explanation: "Sai: Cấu hình quản lý plugin nằm ở `<pluginManagement>`, không phải `<dependencyManagement>`."
+          - id: "C"
+            answer: "Ép mọi dependency thành scope runtime lúc build"
+            explanation: "Sai: `<dependencyManagement>` giữ nguyên scope khai báo hoặc cung cấp scope mặc định cho artifact tương ứng, không ép toàn bộ thành `runtime`."
+          - id: "D"
+            answer: "Quản lý version mà không tự thêm dependency"
+            explanation: "Đúng: `<dependencyManagement>` quy định tập trung version và cấu hình chuẩn cho các dependency để module con hoặc chính POM đó dùng lại trong `<dependencies>` mà không tự động kéo tất cả vào classpath."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để import một BOM Maven vào dependency management, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dependency `type=pom`, `scope=import` trong management"
+            explanation: "Đúng: Khai báo `<type>pom</type>` và `<scope>import</scope>` bên trong `<dependencyManagement><dependencies>` cho phép nhập toàn bộ bảng quản lý phiên bản của BOM vào dự án."
+          - id: "B"
+            answer: "Dependency `type=jar`, `scope=compile` trong management"
+            explanation: "Sai: BOM là một POM thuần (`type=pom`) và muốn hợp nhất bảng `<dependencyManagement>` của nó bắt buộc phải dùng `scope=import`."
+          - id: "C"
+            answer: "Plugin `type=pom`, `scope=test` trong lifecycle"
+            explanation: "Sai: BOM là tập quản lý phiên bản thư viện được nhập qua `<dependencyManagement>`, không khai báo như một plugin."
+          - id: "D"
+            answer: "Repository `type=war`, `scope=provided` trong settings"
+            explanation: "Sai: Thẻ `<repository>` dùng để trỏ địa chỉ kho chứa artifact, không dùng để import BOM."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi hai nhánh Maven kéo hai version cùng artifact, mặc định điều gì quyết định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Version có số lớn nhất luôn được ưu tiên chọn"
+            explanation: "Sai: Khác với Gradle mặc định chọn version cao nhất, Maven không dùng tiêu chí số phiên bản lớn nhất mà dùng chiến lược nearest definition."
+          - id: "B"
+            answer: "Version từ đường phụ thuộc gần root hơn được chọn"
+            explanation: "Đúng: Maven giải quyết xung đột theo nguyên tắc 'nearest definition' (khoảng cách ngắn nhất tính từ POM gốc trong cây phụ thuộc; nếu cùng độ sâu thì lấy khai báo xuất hiện trước)."
+          - id: "C"
+            answer: "Version xuất hiện sau cùng trong metadata được chọn"
+            explanation: "Sai: Khi hai nhánh cùng độ sâu, Maven chọn khai báo xuất hiện trước (first declaration wins), không chọn phần tử sau cùng."
+          - id: "D"
+            answer: "Version tải về cache trước luôn được ưu tiên chọn"
+            explanation: "Sai: Thứ tự tải về local cache không ảnh hưởng tới kết quả phân giải phiên bản của Maven."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Lệnh nào giúp xem cây dependency của dự án Maven?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`mvn dependency:tree` hiển thị nhánh phụ thuộc"
+            explanation: "Đúng: Goal `dependency:tree` của `maven-dependency-plugin` in ra toàn bộ cây phụ thuộc trực tiếp và bắc cầu, rất hữu ích để kiểm tra xung đột phiên bản và nguồn kéo thư viện."
+          - id: "B"
+            answer: "`mvn help:effective-pom` hiển thị log runtime"
+            explanation: "Sai: `help:effective-pom` in ra cấu hình `pom.xml` hợp nhất sau khi kế thừa từ parent POM và Super POM, không in log runtime hay cây dependency."
+          - id: "C"
+            answer: "`mvn compiler:compile` hiển thị các repository"
+            explanation: "Sai: `compiler:compile` chỉ biên dịch mã nguồn chính trong `src/main/java`."
+          - id: "D"
+            answer: "`mvn surefire:test` hiển thị cây dependency"
+            explanation: "Sai: `surefire:test` chạy bộ unit test chứ không in cây phụ thuộc."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Repository, dự án đa module và phát hành artifact"
+    questions:
+      - index: 0
+        question: "Maven mặc định cache dependency tải về tại đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thư mục `target/classes` của từng module"
+            explanation: "Sai: `target/classes` là nơi lưu bytecode biên dịch của module hiện tại, bị xóa mỗi lần chạy `mvn clean`."
+          - id: "B"
+            answer: "Thư mục `src/test/resources` của project"
+            explanation: "Sai: `src/test/resources` chứa tài nguyên cấu hình/dữ liệu phục vụ kiểm thử trong mã nguồn dự án."
+          - id: "C"
+            answer: "Thư mục `~/.m2/repository` theo mặc định"
+            explanation: "Đúng: Theo mặc định (nếu không cấu hình lại `<localRepository>` trong `settings.xml`), Maven lưu cache các dependency và artifact đã cài đặt cục bộ tại `~/.m2/repository`."
+          - id: "D"
+            answer: "Thư mục source Java ở `src/main/java`"
+            explanation: "Sai: `src/main/java` chỉ chứa mã nguồn Java của dự án."
+        correctAnswerId: "C"
+      - index: 1
+        question: "File `settings.xml` của Maven phù hợp lưu loại cấu hình nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo các class Java sẽ được đóng thành JAR"
+            explanation: "Sai: Việc biên dịch và đóng gói class thuộc về mã nguồn dự án và cấu hình plugin trong `pom.xml`."
+          - id: "B"
+            answer: "Thiết lập mirror, server và credential"
+            explanation: "Đúng: `settings.xml` dùng cho cấu hình cấp người dùng/môi trường (máy dev hoặc CI runner) như đường dẫn local repository, proxy, mirror kho nội bộ và thông tin xác thực `<servers>`."
+          - id: "C"
+            answer: "Các phase của lifecycle thay thế cho POM gốc"
+            explanation: "Sai: `settings.xml` không thay thế `pom.xml` hay định nghĩa lại các phase chuẩn của lifecycle."
+          - id: "D"
+            answer: "Các test case và assert của thư viện JUnit"
+            explanation: "Sai: Test case JUnit nằm trong `src/test/java` của từng dự án."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Maven đa module, POM aggregator thường khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`packaging=pom` và danh sách module con"
+            explanation: "Đúng: Aggregator POM ở thư mục gốc bắt buộc dùng `<packaging>pom</packaging>` và liệt kê đường dẫn các module con trong thẻ `<modules><module>...</module></modules>` để Maven reactor build đồng bộ."
+          - id: "B"
+            answer: "`packaging=jar` và danh sách class đã biên dịch"
+            explanation: "Sai: Một dự án aggregator chứa `<modules>` không được phép dùng `<packaging>jar</packaging>`."
+          - id: "C"
+            answer: "`packaging=war` và danh sách toàn bộ unit test"
+            explanation: "Sai: `<packaging>war</packaging>` dùng để đóng gói ứng dụng web chứ không dùng cho aggregator POM."
+          - id: "D"
+            answer: "`packaging=zip` và tên máy chủ artifact"
+            explanation: "Sai: POM aggregator dùng `packaging=pom` và `<modules>`, không dùng `packaging=zip`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Lệnh `mvn -pl :service -am package` thường có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ build dependency bên ngoài đã tải từ Maven Central"
+            explanation: "Sai: Maven không biên dịch lại các dependency nhị phân đã tải từ Maven Central; `-am` chỉ chọn các module nội bộ trong cùng reactor mà `:service` phụ thuộc."
+          - id: "B"
+            answer: "Bỏ toàn bộ module con khỏi reactor rồi đóng JAR"
+            explanation: "Sai: Ngược lại, `-pl :service -am` chọn module `service` và tự động bao gồm thêm các module thượng nguồn nó cần."
+          - id: "C"
+            answer: "Build module `service` với các dependency reactor cần thiết"
+            explanation: "Đúng: Cờ `-pl` (`--projects`) chỉ định module mục tiêu `:service`, còn `-am` (`--also-make`) yêu cầu Maven build kèm tất cả các module khác trong reactor mà `service` phụ thuộc vào."
+          - id: "D"
+            answer: "Đẩy mọi module đã build lên remote repository"
+            explanation: "Sai: Lệnh đang gọi phase `package` nên chỉ đóng gói cục bộ, không gọi `deploy`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "So với `mvn install`, `mvn deploy` khác ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`deploy` chỉ tạo file trong `target/classes` của project"
+            explanation: "Sai: Tạo file biên dịch trong `target/classes` xảy ra từ phase `compile`, còn `deploy` là phase cuối cùng của lifecycle mặc định."
+          - id: "B"
+            answer: "`install` luôn xuất artifact ra repository Maven Central"
+            explanation: "Sai: `mvn install` chỉ cài đặt artifact vào local repository (`~/.m2/repository`) trên chính máy đang chạy."
+          - id: "C"
+            answer: "`deploy` đưa artifact lên remote repo thay vì chỉ local"
+            explanation: "Đúng: `mvn install` chỉ đưa artifact vào local cache `~/.m2/repository`, còn `mvn deploy` chạy tiếp tới cuối lifecycle để tải artifact (và file POM/checksum) lên remote repository (Nexus/Artifactory/Maven Central) khai báo trong `<distributionManagement>`."
+          - id: "D"
+            answer: "`install` chỉ biên dịch source mà không chạy test"
+            explanation: "Sai: Trong vòng đời mặc định, `install` đứng sau `test`, `package` và `verify`, nên vẫn chạy kiểm thử trừ khi truyền cờ bỏ qua test."
+        correctAnswerId: "C"

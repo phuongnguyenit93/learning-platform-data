@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Ubiquitous Language, Subdomain và Bounded Context"
+    questions:
+      - index: 0
+        question: "Hai nhóm gọi “khách hàng” nhưng một nhóm nói người mua, nhóm kia nói người nhận. DDD khuyến nghị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm rõ thuật ngữ trong từng bounded context"
+            explanation: "Đúng: Trong DDD, cùng một từ như `khách hàng` có thể mang ngữ nghĩa và quy tắc khác nhau ở từng ngữ cảnh (như Bán hàng gọi người mua, Giao vận gọi người nhận); cần tách biệt và định nghĩa rõ ngôn ngữ thống nhất trong từng bounded context."
+          - id: "B"
+            answer: "Gộp cả hai nghĩa thành một bảng duy nhất"
+            explanation: "Sai: Ép chung hai khái niệm khác vai trò vào một bảng tạo ra mô hình mập mờ, nhiều cột rỗng tùy ngữ cảnh và xung đột logic khi nghiệp vụ tiến hóa."
+          - id: "C"
+            answer: "Dùng một DTO chung cho mọi màn hình và luồng"
+            explanation: "Sai: Dùng một DTO duy nhất cho cả đặt hàng và giao vận làm lộ thuộc tính thừa và pha trộn hợp đồng dữ liệu của hai nghiệp vụ khác nhau."
+          - id: "D"
+            answer: "Bỏ hội thoại nghiệp vụ và đặt tên theo database"
+            explanation: "Sai: DDD đặt trọng tâm vào việc cộng tác cùng chuyên gia nghiệp vụ để hình thành mô hình đúng miền, không để cấu trúc bảng kỹ thuật dẫn dắt ngôn ngữ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Ubiquitous Language trong DDD được xây dựng chủ yếu từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên class mà framework tự sinh trong quá trình build"
+            explanation: "Sai: Mã do framework sinh ra phản ánh chi tiết kỹ thuật của công cụ, không thể hiện ngôn ngữ nghiệp vụ chung."
+          - id: "B"
+            answer: "Trao đổi nhất quán giữa chuyên gia và đội phát triển"
+            explanation: "Đúng: Ubiquitous Language được chắt lọc liên tục qua đối thoại giữa domain expert và kỹ sư, sau đó phản ánh nhất quán từ tài liệu, hội thoại đến tên class, method và test trong code."
+          - id: "C"
+            answer: "Chỉ danh sách thuật ngữ do database vendor đưa ra"
+            explanation: "Sai: Thuật ngữ của nhà cung cấp CSDL gắn với công nghệ lưu trữ, không mô tả khái niệm đặc thù của bài toán kinh doanh."
+          - id: "D"
+            answer: "Chỉ tên endpoint trong hệ thống API đang triển khai"
+            explanation: "Sai: Tên endpoint chỉ là bề mặt giao tiếp HTTP hiện tại, dễ bị chi phối bởi chuẩn REST kỹ thuật hơn là toàn bộ mô hình miền."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Subdomain nào thường là core domain đối với doanh nghiệp có lợi thế nhờ thuật toán tối ưu tuyến giao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dịch vụ lưu file chung không tạo khác biệt"
+            explanation: "Sai: Lưu trữ tệp là bài toán kỹ thuật phổ thông (generic subdomain), có thể dùng dịch vụ có sẵn và không tạo ưu thế cạnh tranh."
+          - id: "B"
+            answer: "Chức năng đăng nhập phổ thông dùng thư viện sẵn"
+            explanation: "Sai: Xác thực người dùng chuẩn là generic subdomain vì mọi hệ thống đều cần và không tạo lợi thế riêng cho doanh nghiệp vận tải."
+          - id: "C"
+            answer: "Trang quản trị tài khoản với quy tắc CRUD cơ bản"
+            explanation: "Sai: Quản trị CRUD cơ bản thuộc supporting hoặc generic subdomain, không phải yếu tố cốt lõi quyết định năng lực cạnh tranh."
+          - id: "D"
+            answer: "Bài toán tối ưu tuyến tạo lợi thế kinh doanh"
+            explanation: "Đúng: Core domain là phần miền nghiệp vụ mang lại giá trị khác biệt và lợi thế cạnh tranh trực tiếp cho doanh nghiệp, ở đây chính là thuật toán tối ưu tuyến giao hàng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Bounded context trong DDD xác định ranh giới nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ranh giới nơi mô hình và thuật ngữ có nghĩa nhất quán"
+            explanation: "Đúng: Bounded context là ranh giới ngữ nghĩa rõ ràng mà bên trong đó mỗi thuật ngữ của Ubiquitous Language và mô hình miền giữ một ý nghĩa duy nhất, không mơ hồ."
+          - id: "B"
+            answer: "Ranh giới vật lý của từng container được triển khai"
+            explanation: "Sai: Container là đơn vị triển khai hạ tầng; một service hoặc container có thể chứa nhiều module/context hoặc một context có thể triển khai linh hoạt tùy kiến trúc."
+          - id: "C"
+            answer: "Ranh giới bắt buộc giữa các schema của một database"
+            explanation: "Sai: Tách schema database là lựa chọn lưu trữ kỹ thuật, không tự định nghĩa ranh giới ngữ nghĩa của mô hình nghiệp vụ."
+          - id: "D"
+            answer: "Ranh giới tương ứng chính xác với mỗi service đang chạy"
+            explanation: "Sai: Bounded context là ranh giới logic của mô hình, không nhất thiết luôn khớp 1-1 với số lượng microservice đang chạy (có thể là modular monolith)."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao không nên ép một mô hình Order duy nhất cho bán hàng và giao vận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì các context bắt buộc dùng hai ngôn ngữ lập trình"
+            explanation: "Sai: DDD không yêu cầu mỗi bounded context phải viết bằng ngôn ngữ lập trình khác nhau."
+          - id: "B"
+            answer: "Vì cùng tên entity không thể có hai khóa chính"
+            explanation: "Sai: Vấn đề không nằm ở cú pháp khóa chính của bảng mà ở sự khác biệt về hành vi và vòng đời nghiệp vụ."
+          - id: "C"
+            answer: "Vì hai nghiệp vụ có thể có quy tắc Order khác nhau"
+            explanation: "Đúng: Ở Bán hàng, Order quan tâm giá bán, khuyến mãi và thanh toán; ở Giao vận, đơn chú trọng kiện hàng, trọng lượng, địa chỉ và lộ trình. Ép chung một class gây phình to, ràng buộc chéo và khó bảo trì."
+          - id: "D"
+            answer: "Vì một bảng luôn chỉ được phép có một khóa ngoại"
+            explanation: "Sai: Hệ quản trị CSDL quan hệ cho phép một bảng có nhiều khóa ngoại; đây không phải lý do tách mô hình domain."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Context map hỗ trợ nhóm phát triển hiểu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thứ tự các câu SQL ở mỗi bounded context"
+            explanation: "Sai: Context map là công cụ thiết kế chiến lược ở mức kiến trúc liên ngữ cảnh, không mô tả chi tiết truy vấn SQL nội bộ."
+          - id: "B"
+            answer: "Quan hệ, phụ thuộc và cách tích hợp giữa các context"
+            explanation: "Đúng: Context map trực quan hóa toàn cảnh các bounded context, chiều phụ thuộc upstream/downstream và mẫu tích hợp (như ACL, Open Host Service, Shared Kernel, Conformist) giữa chúng."
+          - id: "C"
+            answer: "Danh sách toàn bộ field trong database production"
+            explanation: "Sai: Liệt kê các cột vật lý của bảng là tài liệu lược đồ dữ liệu (ERD/schema), không phải mục đích của context map."
+          - id: "D"
+            answer: "Chỉ cấu hình network của từng service được deploy"
+            explanation: "Sai: Cấu hình mạng và hạ tầng triển khai thuộc sơ đồ vận hành (deployment diagram), không thay thế bản đồ quan hệ mô hình nghiệp vụ."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Entity, Value Object, Aggregate và Repository"
+    questions:
+      - index: 0
+        question: "Một entity thay đổi địa chỉ nhưng vẫn là cùng khách hàng; yếu tố nào giúp xác định tính liên tục?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi trường dữ liệu của khách hàng đều bất biến"
+            explanation: "Sai: Entity được phép thay đổi trạng thái các thuộc tính theo thời gian (như địa chỉ, số điện thoại) mà vẫn là chính đối tượng đó."
+          - id: "B"
+            answer: "Số lượng property trong class giữ nguyên sau sửa"
+            explanation: "Sai: Số lượng thuộc tính của lớp là cấu trúc mã nguồn, không dùng để nhận diện tính liên tục của một thực thể nghiệp vụ."
+          - id: "C"
+            answer: "Danh tính ổn định, không chỉ trạng thái thuộc tính"
+            explanation: "Đúng: Đặc trưng cốt lõi của Entity là Identity (định danh duy nhất và liên tục xuyên suốt vòng đời), giúp phân biệt hai thực thể dù giá trị thuộc tính thay đổi hoặc giống nhau."
+          - id: "D"
+            answer: "Cùng địa chỉ giao hàng với khách hàng trước đó"
+            explanation: "Sai: Hai khách hàng khác nhau có thể ở cùng địa chỉ, và một khách hàng có thể chuyển nhiều địa chỉ khác nhau theo thời gian."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Hai đối tượng Money cùng số tiền và đơn vị tiền tệ; trong mô hình Value Object, so sánh nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So địa chỉ vùng nhớ của từng đối tượng mới"
+            explanation: "Sai: So sánh tham chiếu vùng nhớ (reference equality) làm hai đối tượng `Money(100, VND)` tạo ở hai nơi bị coi là khác nhau, trái với bản chất Value Object."
+          - id: "B"
+            answer: "So thời điểm khởi tạo lần đầu của từng instance"
+            explanation: "Sai: Thời điểm khởi tạo là chi tiết kỹ thuật ngoài miền, không mang ý nghĩa khi đánh giá hai giá trị tiền có bằng nhau hay không."
+          - id: "C"
+            answer: "So khóa định danh riêng do database cấp"
+            explanation: "Sai: Value Object không có danh tính riêng (no identity) và không mang khóa chính độc lập như Entity."
+          - id: "D"
+            answer: "So giá trị các thuộc tính có ý nghĩa nghiệp vụ"
+            explanation: "Đúng: Value Object sử dụng structural equality (so sánh theo giá trị các thuộc tính cấu thành như `amount` và `currency`): cùng giá trị tức là bằng nhau và có thể thay thế cho nhau."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một Value Object như Money được thiết kế bất biến nhằm đạt lợi ích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không cần kiểm tra hợp lệ khi nhận dữ liệu"
+            explanation: "Sai: Value Object vẫn phải tự kiểm tra tính hợp lệ (self-validation) ngay trong constructor/factory khi khởi tạo."
+          - id: "B"
+            answer: "Tránh việc đổi giá trị âm thầm sau khi tạo"
+            explanation: "Đúng: Bất biến (immutability) đảm bảo một khi `Money` đã tạo hợp lệ thì không bị side-effect từ nơi khác sửa đổi ngầm; mọi phép tính như cộng/trừ đều trả về instance mới, giúp an toàn chia sẻ và bảo vệ invariant."
+          - id: "C"
+            answer: "Có thể thay mọi entity bằng class không ID"
+            explanation: "Sai: Những khái niệm cần theo dõi lịch sử, vòng đời và định danh riêng vẫn bắt buộc phải là Entity."
+          - id: "D"
+            answer: "Tự động commit nhiều aggregate trong transaction"
+            explanation: "Sai: Tính bất biến của Value Object không liên quan đến cơ chế commit nhiều aggregate trong một giao dịch."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Aggregate root có trách nhiệm gì trong aggregate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều phối truy cập và bảo vệ bất biến nội bộ"
+            explanation: "Đúng: Aggregate root là thực thể cổng duy nhất nhận lệnh thay đổi từ bên ngoài, kiểm tra mọi quy tắc bất biến (invariant) giữa root và các thành phần con trước khi chấp nhận cập nhật."
+          - id: "B"
+            answer: "Lưu toàn bộ sự kiện của mọi bounded context"
+            explanation: "Sai: Một aggregate root chỉ quản lý trạng thái và phát sự kiện thuộc phạm vi aggregate của chính nó, không lưu trữ sự kiện toàn cục của mọi context."
+          - id: "C"
+            answer: "Chứa cấu hình framework và tất cả adapter ngoài"
+            explanation: "Sai: Domain model nói chung và aggregate root nói riêng cần sạch sẽ, độc lập khỏi cấu hình framework và adapter hạ tầng."
+          - id: "D"
+            answer: "Thực thi mọi phép truy vấn qua các database khác"
+            explanation: "Sai: Aggregate không tự thực hiện truy vấn sang các database bên ngoài; đọc/ghi dữ liệu là vai trò của repository hoặc application service."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Đơn hàng có tổng tiền phải bằng tổng các dòng; cách cập nhật aggregate nào bảo vệ invariant?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho UI sửa tổng tiền độc lập với danh sách dòng"
+            explanation: "Sai: Cho phép UI gửi và ghi tổng tiền tùy ý tách rời các dòng hàng dễ gây sai lệch dữ liệu và phá vỡ ràng buộc nghiệp vụ."
+          - id: "B"
+            answer: "Cho database ghi từng dòng và tổng bằng hai API"
+            explanation: "Sai: Tách thành hai API riêng rẽ khiến trạng thái giữa dòng hàng và tổng tiền có thể mất đồng bộ khi một yêu cầu lỗi hoặc đến lệch nhịp."
+          - id: "C"
+            answer: "Để mỗi OrderLine tự sửa mọi aggregate khác"
+            explanation: "Sai: `OrderLine` là thành phần nội bộ của `Order`, không được phép trực tiếp chỉnh sửa các aggregate khác ngoài ranh giới."
+          - id: "D"
+            answer: "Cập nhật qua root để kiểm soát tổng tiền và các dòng"
+            explanation: "Đúng: Mọi thao tác thêm, xóa hoặc sửa số lượng `OrderLine` phải đi qua phương thức của aggregate root `Order` để tự động tính lại và đảm bảo tổng tiền luôn khớp với tổng các dòng."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Repository trong tactical DDD nên cung cấp abstraction chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy xuất và lưu aggregate theo ngôn ngữ domain"
+            explanation: "Đúng: Repository giả lập một tập hợp trong bộ nhớ cho phép tìm kiếm, lấy và lưu trữ trọn vẹn aggregate root bằng các khái niệm miền, che giấu chi tiết ORM/SQL khỏi tầng domain."
+          - id: "B"
+            answer: "Giao diện dựng màn hình HTML cho mọi ứng dụng"
+            explanation: "Sai: Dựng giao diện HTML là nhiệm vụ của lớp View/presentation, hoàn toàn tách biệt khỏi trách nhiệm lưu trữ và truy xuất aggregate của Repository."
+          - id: "C"
+            answer: "Danh sách câu SQL chi tiết cho mọi controller"
+            explanation: "Sai: Việc để controller làm việc với câu SQL chi tiết phá vỡ phân tầng và trộn lẫn hạ tầng lưu trữ vào lớp điều phối giao tiếp."
+          - id: "D"
+            answer: "Dịch vụ gửi HTTP request tới từng bounded context"
+            explanation: "Sai: Gọi API HTTP sang context khác là nhiệm vụ của integration client hoặc anti-corruption layer adapter, không phải trách nhiệm chính của Repository."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Vì sao repository thường thao tác qua aggregate root?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì entity con không thể có thuộc tính có giá trị"
+            explanation: "Sai: Entity con vẫn có đầy đủ thuộc tính và hành vi nội bộ bình thường."
+          - id: "B"
+            answer: "Vì mọi entity con luôn phải nằm trong một bảng"
+            explanation: "Sai: Khi lưu xuống DB quan hệ, các entity con thường nằm ở các bảng con riêng liên kết khóa ngoại với bảng root."
+          - id: "C"
+            answer: "Vì root là cổng kiểm soát các quy tắc nhất quán"
+            explanation: "Đúng: Nếu cho phép nạp và lưu trực tiếp entity con qua repository riêng, bên ngoài có thể sửa entity con mà bỏ qua kiểm tra invariant của aggregate root; thao tác qua root giữ ranh giới nhất quán trọn vẹn."
+          - id: "D"
+            answer: "Vì repository tự động xóa mọi entity không được đọc"
+            explanation: "Sai: Repository không có cơ chế tự động xóa các entity không được truy vấn."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Domain Event và tích hợp Bounded Context"
+    questions:
+      - index: 0
+        question: "Tên domain event nào diễn đạt đúng một sự kiện nghiệp vụ đã xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CreateOrder vì đây là lệnh yêu cầu tạo đơn"
+            explanation: "Sai: `CreateOrder` mang dạng động từ mệnh lệnh (Command) diễn đạt ý định yêu cầu thực hiện hành động, chưa chắc đã thành công."
+          - id: "B"
+            answer: "OrderPlaced vì đơn đã được đặt thành công"
+            explanation: "Đúng: Domain event luôn đặt tên ở thì quá khứ (như `OrderPlaced`) để biểu thị một sự thật nghiệp vụ đã xảy ra và không thể phủ nhận trong quá khứ."
+          - id: "C"
+            answer: "ValidateOrder vì đây là bước kiểm tra dữ liệu"
+            explanation: "Sai: `ValidateOrder` là tên hành động/tác vụ xử lý chứ không phải kết quả sự kiện đã hoàn tất."
+          - id: "D"
+            answer: "CancelOrder vì đây là lệnh yêu cầu hủy đơn"
+            explanation: "Sai: `CancelOrder` là một Command mang ý định hủy đơn (khác với event `OrderCancelled` sau khi hủy thành công)."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Domain event thường nên mô tả nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ý định thử thực hiện tác vụ trong tương lai"
+            explanation: "Sai: Ý định thực hiện tác vụ trong tương lai tương ứng với Command, còn domain event ghi nhận điều đã thực sự xảy ra."
+          - id: "B"
+            answer: "Chi tiết framework dùng để khởi tạo transaction"
+            explanation: "Sai: Thông tin kỹ thuật về framework hay transaction thuộc tầng hạ tầng, không phải nội dung của ngôn ngữ nghiệp vụ trong domain event."
+          - id: "C"
+            answer: "Sự kiện nghiệp vụ đã xảy ra, có dữ kiện cần thiết"
+            explanation: "Đúng: Domain event mang tên sự kiện ở thì quá khứ kèm thời điểm và các dữ kiện nghiệp vụ cốt lõi liên quan (như `orderId`, `customerId`, `totalAmount`) để các bên quan tâm phản ứng phù hợp."
+          - id: "D"
+            answer: "Mọi tham số của các service không liên quan"
+            explanation: "Sai: Nhồi nhét tham số từ các service không liên quan làm phình event contract và tạo ghép nối chặt không cần thiết."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một context dùng khái niệm “subscriber”, context khác dùng “customer”; khi tích hợp nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi toàn bộ database hai context thành cùng một schema"
+            explanation: "Sai: Hợp nhất schema database gây ghép nối chặt ở tầng lưu trữ, mất tính tự chủ của từng bounded context."
+          - id: "B"
+            answer: "Bắt cả hai context dùng một entity và logic chung"
+            explanation: "Sai: Chia sẻ chung entity và logic nghiệp vụ cho hai khái niệm khác ngữ cảnh sẽ phá vỡ ranh giới ngôn ngữ thống nhất."
+          - id: "C"
+            answer: "Đưa thẳng đối tượng hạ tầng bên ngoài vào domain"
+            explanation: "Sai: Cho model của context ngoài xâm nhập thẳng vào tầng domain khiến mô hình nội bộ bị ô nhiễm bởi thuật ngữ ngoại lai."
+          - id: "D"
+            answer: "Dùng lớp chuyển đổi để giữ ngữ nghĩa từng context"
+            explanation: "Đúng: Áp dụng lớp chuyển đổi như Anti-Corruption Layer (ACL) giúp dịch từ mô hình `subscriber` sang `customer` tại biên tích hợp, bảo vệ sự trong sạch của mô hình nghiệp vụ bên trong."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Quan hệ giữa subdomain và bounded context trong DDD được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chúng luôn đồng nghĩa theo cấu trúc tổ chức code"
+            explanation: "Sai: Subdomain thuộc không gian bài toán (problem space), còn bounded context thuộc không gian giải pháp (solution space), không đồng nghĩa với cấu trúc thư mục code."
+          - id: "B"
+            answer: "Mỗi subdomain bắt buộc tương ứng với một bảng SQL"
+            explanation: "Sai: Một subdomain có thể gồm nhiều aggregate và rất nhiều bảng lưu trữ, không có quy tắc 1-1 với một bảng SQL."
+          - id: "C"
+            answer: "Mỗi bounded context bắt buộc chứa toàn bộ doanh nghiệp"
+            explanation: "Sai: Một bounded context chỉ bao trùm một phạm vi mô hình nhất quán cụ thể, không phải toàn bộ doanh nghiệp."
+          - id: "D"
+            answer: "Đây là hai góc nhìn nghiệp vụ và ranh giới mô hình"
+            explanation: "Đúng: Subdomain phân rã bài toán kinh doanh (problem space: Core, Supporting, Generic), còn Bounded Context xác định ranh giới thiết kế mô hình phần mềm (solution space); lý tưởng có thể gần 1-1 nhưng thực tế có thể nhiều-1 hoặc 1-nhiều tùy lịch sử và đội ngũ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong chiến lược DDD, vì sao cần dành nhiều sự chú ý cho core domain?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì core domain luôn đơn giản nhất để thuê ngoài"
+            explanation: "Sai: Core domain thường phức tạp, mang bí quyết kinh doanh đặc thù và không nên thuê ngoài trọn vẹn; phần dễ thuê ngoài hoặc mua sẵn là generic subdomain."
+          - id: "B"
+            answer: "Vì core domain luôn được tạo bằng CRUD framework"
+            explanation: "Sai: Core domain giàu quy tắc nghiệp vụ phức tạp nên thường không thể giải quyết đơn thuần bằng sinh mã CRUD tự động."
+          - id: "C"
+            answer: "Vì đây là nơi tạo lợi thế và khác biệt chính"
+            explanation: "Đúng: Đầu tư kỹ sư giỏi, thiết kế mô hình sâu và kiểm thử chặt chẽ vào core domain giúp tối ưu hóa giá trị kinh doanh tạo ra lợi thế cạnh tranh trực tiếp cho tổ chức."
+          - id: "D"
+            answer: "Vì core domain không chứa các quy tắc nghiệp vụ"
+            explanation: "Sai: Ngược lại, core domain là nơi tập trung đậm đặc nhất các quy tắc và tri thức nghiệp vụ cốt lõi."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một bounded context thay đổi định nghĩa trạng thái Paid; biện pháp phối hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi ngầm model nội bộ mà không báo context khác"
+            explanation: "Sai: Thay đổi âm thầm ngữ nghĩa trạng thái đang chia sẻ qua API/event sẽ làm hỏng ngầm logic của các downstream consumer."
+          - id: "B"
+            answer: "Rà context map và hợp đồng trao đổi liên quan"
+            explanation: "Đúng: Context map chỉ ra context nào đang phụ thuộc vào trạng thái `Paid` (Published Language/Open Host Service/ACL) để đội phát triển cập nhật phiên bản hợp đồng, truyền thông hoặc giữ lớp tương thích chuyển đổi an toàn."
+          - id: "C"
+            answer: "Buộc tất cả context dùng chung class PaidStatus"
+            explanation: "Sai: Ép dùng chung một class enum giữa mọi context tạo ghép nối nhị phân (binary coupling) và làm mọi context phải phát hành đồng bộ khi một bên thay đổi."
+          - id: "D"
+            answer: "Đổi tên dịch vụ triển khai để không cần cập nhật"
+            explanation: "Sai: Đổi tên service hạ tầng không giải quyết sự lệch pha ngữ nghĩa trong hợp đồng dữ liệu giữa các context."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Thiết kế ranh giới Aggregate và nhất quán liên ngữ cảnh"
+    questions:
+      - index: 0
+        question: "Hai aggregate Order và Inventory cần trao đổi kết quả; thiết kế nào giúp giữ ranh giới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho Order trực tiếp sửa collection nội bộ của Inventory"
+            explanation: "Sai: Sửa trực tiếp cấu trúc nội bộ của aggregate khác bỏ qua aggregate root của `Inventory` và vi phạm hoàn toàn ranh giới đóng gói."
+          - id: "B"
+            answer: "Dùng một transaction SQL xuyên mọi hệ thống liên quan"
+            explanation: "Sai: Transaction phân tán xuyên dịch vụ/hệ thống gây khóa lâu, giảm khả năng mở rộng và làm giảm độ sẵn sàng."
+          - id: "C"
+            answer: "Trao đổi qua định danh và xử lý phối hợp phù hợp"
+            explanation: "Đúng: Các aggregate chỉ tham chiếu nhau bằng ID (ví dụ `productId`/`orderId`) và phối hợp trạng thái thông qua domain service, domain event hoặc saga/process manager trong các giao dịch tách biệt."
+          - id: "D"
+            answer: "Đưa tất cả thông tin tồn kho vào aggregate Order"
+            explanation: "Sai: Gộp tồn kho vào `Order` tạo ra một aggregate khổng lồ, khiến mọi đơn hàng cùng mua một sản phẩm tranh chấp khóa (lock contention) dữ dội."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi nào nên gộp hai entity vào cùng một aggregate?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi invariant của chúng cần được giữ nhất quán cùng lúc"
+            explanation: "Đúng: Tiêu chuẩn quan trọng nhất để gộp chung vào một aggregate là sự tồn tại của true invariant bắt buộc phải nhất quán tức thời (atomic) trong cùng một transaction."
+          - id: "B"
+            answer: "Khi cả hai có tên bắt đầu bằng cùng một tiền tố"
+            explanation: "Sai: Quy ước đặt tên hay tiền tố ký tự không liên quan đến ranh giới nhất quán giao dịch của mô hình miền."
+          - id: "C"
+            answer: "Khi repository có thể trả về danh sách của cả hai"
+            explanation: "Sai: Nhu cầu truy vấn hiển thị danh sách kết hợp có thể giải quyết ở read model/CQRS, không phải lý do gộp aggregate."
+          - id: "D"
+            answer: "Khi hai class đều được dùng trên cùng một giao diện"
+            explanation: "Sai: Giao diện người dùng thường tổng hợp dữ liệu từ nhiều aggregate hoặc thậm chí nhiều context khác nhau, không quyết định ranh giới ghi transactional."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một aggregate quá lớn khiến nhiều thao tác không liên quan tranh chấp ghi; hướng cải thiện nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp tiếp nhiều entity để giảm số repository"
+            explanation: "Sai: Gộp thêm entity càng làm phình kích thước aggregate và tăng mạnh xung đột đồng thời khi ghi."
+          - id: "B"
+            answer: "Cho entity bên trong bị sửa trực tiếp ngoài root"
+            explanation: "Sai: Phá bỏ quy tắc đi qua aggregate root làm mất kiểm soát các bất biến nội bộ."
+          - id: "C"
+            answer: "Thay mọi invariant bằng validation ở UI"
+            explanation: "Sai: Kiểm tra ở UI chỉ hỗ trợ trải nghiệm người dùng và có thể bị vượt qua; toàn vẹn dữ liệu nghiệp vụ vẫn phải được domain bảo vệ."
+          - id: "D"
+            answer: "Xem lại ranh giới theo invariant thực sự cần đồng bộ"
+            explanation: "Đúng: DDD khuyến nghị thiết kế aggregate nhỏ gọn: tách các phần không chia sẻ invariant bắt buộc tức thời thành những aggregate riêng biệt tham chiếu nhau qua ID và phối hợp bất đồng bộ/nhất quán cuối cùng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trường Address gồm đường, phường và mã bưu chính, không cần danh tính riêng; mô hình nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Entity với ID bất biến riêng cho mọi lần nhập địa chỉ"
+            explanation: "Sai: Nếu nghiệp vụ không cần theo dõi lịch sử hay định danh riêng cho từng địa chỉ thì gán ID biến nó thành Entity sẽ dư thừa phức tạp."
+          - id: "B"
+            answer: "Value Object so bằng thuộc tính có ý nghĩa"
+            explanation: "Đúng: `Address` được định nghĩa hoàn toàn bởi tổ hợp giá trị đường, phường, mã bưu chính; khi thay đổi địa chỉ chỉ cần thay bằng một Value Object `Address` bất biến mới."
+          - id: "C"
+            answer: "Aggregate root quản lý toàn bộ khách hàng toàn quốc"
+            explanation: "Sai: Biến một địa chỉ thành aggregate root quản lý tập khách hàng toàn quốc là thiết kế sai vai trò và tạo điểm nghẽn tranh chấp lớn."
+          - id: "D"
+            answer: "Repository độc lập cho từng chuỗi địa chỉ"
+            explanation: "Sai: Repository chỉ phục vụ aggregate root, không tạo repository riêng cho một Value Object."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi một domain event dẫn đến cập nhật ở bounded context khác, điều gì cần chấp nhận trong thiết kế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kết quả có thể nhất quán cuối cùng giữa các context"
+            explanation: "Đúng: Mỗi bounded context tự quản lý ranh giới giao dịch riêng và phản ứng với domain event bất đồng bộ (hoặc qua outbox/broker), nên giữa các context tồn tại độ trễ đồng bộ và đạt eventual consistency."
+          - id: "B"
+            answer: "Sự kiện chỉ được nhận sau khi hai context đồng bộ"
+            explanation: "Sai: Việc phát sự kiện diễn ra sau khi context nguồn commit xong và đẩy sang context đích để context đích tự cập nhật sau đó, không chờ đồng bộ trước khi nhận."
+          - id: "C"
+            answer: "Một aggregate được phép sửa trực tiếp aggregate khác"
+            explanation: "Sai: Ngay cả trong cùng một context, aggregate này cũng không sửa trực tiếp nội bộ aggregate khác; giữa hai bounded context càng phải giao tiếp qua hợp đồng/event."
+          - id: "D"
+            answer: "Hai context luôn cập nhật atomic trong cùng database"
+            explanation: "Sai: Buộc hai bounded context chia sẻ chung transaction trong một database làm mất tính độc lập triển khai, khó mở rộng và tạo nút thắt coupling."
+        correctAnswerId: "A"

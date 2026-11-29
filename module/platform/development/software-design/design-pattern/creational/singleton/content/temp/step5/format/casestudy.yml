@@ -1,0 +1,3131 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Phạm vi duy nhất, khởi tạo đồng thời và vòng đời trạng thái chia sẻ"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java tạo đối tượng quản lý cấu hình ở nhiều module, mỗi module tải phiên bản thiết lập khác nhau từ cùng một tệp và gây kết quả xử lý không nhất quán; nhóm cần đánh giá yêu cầu dùng chung một instance trong phạm vi tiến trình."
+        resolve: "Tập trung hóa việc đọc tệp cấu hình vào một nguồn duy nhất cho toàn tiến trình: ưu tiên khởi tạo một đối tượng cấu hình bất biến ở Composition Root (DI container với phạm vi singleton scope) rồi tiêm giao diện đọc cấu hình vào các module, hoặc áp dụng Singleton chuẩn (như Initialization-on-demand holder hoặc enum) nếu không dùng DI container. Nhờ đó mọi module đều đọc cùng một ảnh chụp cấu hình nhất quán."
+        knowledge: "Mẫu Singleton đảm bảo một lớp chỉ có tối đa một thể hiện trong phạm vi một classloader và tiến trình, đồng thời cung cấp điểm truy cập thống nhất; tuy nhiên trong ứng dụng hiện đại nên ưu tiên kiểm soát vòng đời duy nhất qua DI Container để giảm phụ thuộc toàn cục."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mỗi module tự khởi tạo (`new FileConfigManager()`) và đọc tệp cấu hình ở các thời điểm khác nhau thay vì dùng chung một thực thể cấu hình duy nhất cho toàn tiến trình. Khi tệp cấu hình vừa được cập nhật giữa lúc ứng dụng chạy, Module A giữ bản cũ còn Module B đọc bản mới, gây sai lệch hành vi giữa các bước xử lý trong cùng một tiến trình.
+          - **Phản ví dụ sự cố:**
+            1. Lúc khởi động, tệp cấu hình ghi `discountPercent=10` -> `OrderModule` tải `10%`.
+            2. Một tác vụ nền ghi `discountPercent=20` vào tệp -> `BillingModule` khởi tạo muộn hơn lại tải `20%`.
+            3. Kết quả: đơn hàng tính giảm `10%` ở màn hình đặt hàng nhưng xuất hóa đơn `20%`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `SharedConfigSingletonDemo.java`:
+
+          ```java
+          import java.util.*;
+
+          public class SharedConfigSingletonDemo {
+
+              static class MutableFileSource {
+                  int discountPercent = 10;
+              }
+
+              // BEFORE: Mỗi module tự new đối tượng cấu hình riêng -> đọc ra ảnh chụp khác nhau
+              static class UnsharedFileConfig {
+                  final int discountPercent;
+                  UnsharedFileConfig(MutableFileSource file) { this.discountPercent = file.discountPercent; }
+              }
+
+              // AFTER 1 (Ưu tiên): Đối tượng cấu hình bất biến tạo 1 lần ở Composition Root và tiêm qua interface
+              interface AppConfigReader {
+                  int discountPercent();
+              }
+
+              record ImmutableAppConfig(int discountPercent) implements AppConfigReader {}
+
+              // AFTER 2 (Khi không dùng DI Container): Singleton dùng Initialization-on-Demand Holder
+              static final class ProcessConfigSingleton implements AppConfigReader {
+                  private final int discountPercent;
+
+                  private ProcessConfigSingleton() {
+                      this.discountPercent = 10; // Nạp đúng một lần cho toàn tiến trình
+                  }
+
+                  private static class Holder {
+                      private static final ProcessConfigSingleton INSTANCE = new ProcessConfigSingleton();
+                  }
+
+                  public static ProcessConfigSingleton getInstance() {
+                      return Holder.INSTANCE;
+                  }
+
+                  @Override
+                  public int discountPercent() { return discountPercent; }
+              }
+
+              static class OrderModule {
+                  private final AppConfigReader cfg;
+                  OrderModule(AppConfigReader cfg) { this.cfg = cfg; }
+                  int getDiscount() { return cfg.discountPercent(); }
+              }
+
+              static class BillingModule {
+                  private final AppConfigReader cfg;
+                  BillingModule(AppConfigReader cfg) { this.cfg = cfg; }
+                  int getDiscount() { return cfg.discountPercent(); }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Hai module đọc lệch nhau (10 vs 20)
+                  var fileSource = new MutableFileSource();
+                  var orderCfg = new UnsharedFileConfig(fileSource);
+                  fileSource.discountPercent = 20;
+                  var billingCfg = new UnsharedFileConfig(fileSource);
+                  if (orderCfg.discountPercent == billingCfg.discountPercent) {
+                      throw new AssertionError("Before must demonstrate inconsistent per-module configs");
+                  }
+
+                  // 2. After (DI Singleton Scope tại Composition Root): Cùng 1 instance bất biến -> 100% nhất quán
+                  AppConfigReader rootSingleton = new ImmutableAppConfig(10);
+                  var orderMod = new OrderModule(rootSingleton);
+                  var billingMod = new BillingModule(rootSingleton);
+                  if (orderMod.getDiscount() != billingMod.getDiscount() || orderMod.cfg != billingMod.cfg) {
+                      throw new AssertionError("DI singleton scope must share the exact same config instance");
+                  }
+
+                  // 3. After (Holder Singleton): Mọi nơi gọi đều trỏ cùng 1 instance
+                  if (ProcessConfigSingleton.getInstance() != ProcessConfigSingleton.getInstance()) {
+                      throw new AssertionError("Holder Singleton must return identical reference");
+                  }
+                  System.out.println("SharedConfigSingletonDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac SharedConfigSingletonDemo.java && java SharedConfigSingletonDemo
+            ```
+          - **Case biên tự thử:**
+            1. Viết bài test cho `OrderModule` với lambda `() -> 50`: chứng minh hướng DI (`AppConfigReader`) cho phép test độc lập dễ dàng hơn `ProcessConfigSingleton.getInstance()`.
+            2. Chuyển `ProcessConfigSingleton` sang dạng `enum ProcessConfigEnum implements AppConfigReader { INSTANCE; ... }` và kiểm chứng tính đơn giản của nó.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ thanh toán sử dụng Singleton để giữ số giao dịch đã xử lý, nhưng hai request đồng thời cập nhật cùng bộ đếm khiến kết quả tổng bị thiếu; nhóm cần phân tích sự khác biệt giữa có một đối tượng duy nhất và trạng thái dùng chung an toàn."
+        resolve: "Thay thế biến đếm nguyên thủy không đồng bộ bên trong Singleton bằng cấu trúc nguyên tử an toàn luồng như AtomicLong hoặc LongAdder, hoặc bảo vệ vùng cập nhật bằng cơ chế khóa phù hợp. Nếu số liệu giao dịch cần chính xác qua nhiều tiến trình hoặc sau khi khởi động lại, chuyển sang ghi nhận tại cơ sở dữ liệu hoặc hệ thống đếm phân tán (như Redis hoặc metrics backend)."
+        knowledge: "Singleton chỉ bảo đảm tồn tại một thực thể duy nhất trong bộ nhớ, hoàn toàn không tự động đảm bảo an toàn luồng (thread-safety) cho trạng thái bên trong nó. Phép tăng biến đếm thông thường không nguyên tử nên vẫn gây race condition khi nhiều luồng truy cập cùng một instance."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Ngộ nhận rằng "Singleton chỉ có 1 instance nên tự động an toàn luồng". Phép toán `count++` thực chất gồm 3 bước rời rạc (`read -> add 1 -> write`). Khi hai luồng chạy song song trên cùng một đối tượng Singleton, cả hai cùng đọc cùng một giá trị cũ rồi ghi đè kết quả của nhau, làm mất lượt đếm (**lost update**).
+          - **Phản ví dụ sự cố:**
+            1. `count` ban đầu là `0`.
+            2. Thread 1 đọc `count = 0`; đồng thời Thread 2 cũng đọc `count = 0`.
+            3. Thread 1 ghi `1`; Thread 2 cũng ghi `1` -> 2 giao dịch thành công nhưng tổng chỉ ghi nhận `1`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `ThreadSafeCounterSingletonDemo.java`:
+
+          ```java
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.*;
+
+          public class ThreadSafeCounterSingletonDemo {
+
+              // BEFORE: Singleton dùng biến int/long thường -> mất cập nhật khi 2 luồng đụng độ
+              enum UnsafeCounterSingleton {
+                  INSTANCE;
+                  private long count = 0;
+
+                  void incrementWithRaceWindow(CountDownLatch bothRead) {
+                      long snapshot = count; // Bước 1: Đọc
+                      bothRead.countDown();
+                      try { bothRead.await(200, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+                      count = snapshot + 1;  // Bước 2 & 3: Cộng và ghi đè giá trị cũ của luồng kia!
+                  }
+
+                  long get() { return count; }
+              }
+
+              // AFTER: Singleton giữ trạng thái bằng AtomicLong / LongAdder an toàn luồng
+              enum SafeCounterSingleton {
+                  INSTANCE;
+                  private final LongAdder count = new LongAdder();
+
+                  void increment() { count.increment(); }
+                  long get() { return count.sum(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: 2 luồng cùng tăng 1 lần -> mất update nên tổng chỉ còn 1 thay vì 2
+                  var bothRead = new CountDownLatch(2);
+                  try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                      var f1 = pool.submit(() -> UnsafeCounterSingleton.INSTANCE.incrementWithRaceWindow(bothRead));
+                      var f2 = pool.submit(() -> UnsafeCounterSingleton.INSTANCE.incrementWithRaceWindow(bothRead));
+                      f1.get(); f2.get();
+                  }
+                  if (UnsafeCounterSingleton.INSTANCE.get() != 1) {
+                      throw new AssertionError("Before must demonstrate lost update (expected 1, got "
+                              + UnsafeCounterSingleton.INSTANCE.get() + ")");
+                  }
+
+                  // 2. After: 8 luồng mỗi luồng tăng 10.000 lần -> tổng chính xác tuyệt đối 80.000
+                  int threads = 8;
+                  int perThread = 10_000;
+                  try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+                      var futures = new CompletableFuture<?>[threads];
+                      for (int t = 0; t < threads; t++) {
+                          futures[t] = CompletableFuture.runAsync(() -> {
+                              for (int i = 0; i < perThread; i++) {
+                                  SafeCounterSingleton.INSTANCE.increment();
+                              }
+                          }, pool);
+                      }
+                      CompletableFuture.allOf(futures).get();
+                  }
+                  if (SafeCounterSingleton.INSTANCE.get() != (long) threads * perThread) {
+                      throw new AssertionError("Safe singleton counter must equal exact 80,000");
+                  }
+                  System.out.println("ThreadSafeCounterSingletonDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ThreadSafeCounterSingletonDemo.java && java ThreadSafeCounterSingletonDemo
+            ```
+          - **Case biên tự thử:**
+            1. So sánh khi cần thao tác kiểm tra-rồi-cập-nhật có điều kiện (ví dụ giới hạn `maxDailyTx = 1000`): dùng `AtomicLong.updateAndGet` hoặc `compareAndSet` thay vì `LongAdder` (vì `LongAdder` tối ưu ghi tốc độ cao nhưng `sum()` không mang tính snapshot nguyên tử cho logic điều kiện).
+            2. Đánh giá điều gì xảy ra nếu dịch vụ thanh toán restart giữa ngày: chuyển bộ đếm bền vững ra DB/Redis.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong hệ thống gửi thông báo, Singleton được khởi tạo lần đầu bởi hai thread cùng lúc và log ghi nhận hai lần kết nối tới nhà cung cấp; nhóm cần kiểm tra tính đúng đắn của cơ chế khởi tạo lười khi có truy cập đồng thời."
+        resolve: "Thay thế cơ chế kiểm tra null chưa đồng bộ bằng mẫu Initialization-on-Demand Holder (static inner class được JVM đảm bảo khởi tạo an toàn một lần khi nạp lớp), hoặc dùng enum Singleton nếu không cần nhận tham số lúc chạy, hoặc dùng Double-Checked Locking chuẩn với từ khóa volatile trên biến instance. Nhờ đó hai thread cùng gọi getInstance() lần đầu vẫn chỉ mở đúng một kết nối."
+        knowledge: "Khởi tạo lười (Lazy Initialization) không đồng bộ có cửa sổ tranh chấp (check-then-act race condition): hai luồng cùng vượt qua điều kiện instance == null và tạo hai thực thể riêng biệt. JVM đảm bảo tính nguyên tử và an toàn luồng khi khởi tạo các trường tĩnh trong pha class initialization."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Cài đặt Lazy Initialization bằng kiểm tra `if (instance == null)` không đồng bộ tạo ra cửa sổ tranh chấp **check-then-act**. Khi 2 luồng cùng gọi `getInstance()` lần đầu, cả hai đều thấy `instance == null` và mỗi luồng đều gọi constructor mở một kết nối tới nhà cung cấp thông báo.
+          - **Phản ví dụ sự cố:**
+            1. Thread 1 kiểm tra `instance == null` (`true`).
+            2. Thread 2 kiểm tra `instance == null` (`true`).
+            3. Cả 2 luồng chạy `new NotificationConnector()` -> mở 2 socket/session trùng lặp tới nhà cung cấp và ghi đè `instance` của nhau!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `LazyInitHolderSingletonDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.*;
+
+          public class LazyInitHolderSingletonDemo {
+
+              // BEFORE: Check-then-act không đồng bộ -> mở 2 kết nối khi 2 thread khởi tạo đồng thời
+              static class UnsafeLazyConnector {
+                  static final AtomicInteger connectionOpenedCount = new AtomicInteger(0);
+                  private static UnsafeLazyConnector instance;
+
+                  private UnsafeLazyConnector() {
+                      connectionOpenedCount.incrementAndGet();
+                  }
+
+                  static UnsafeLazyConnector getInstanceWithRace(CountDownLatch bothPassedNullCheck) {
+                      if (instance == null) {
+                          bothPassedNullCheck.countDown();
+                          try { bothPassedNullCheck.await(200, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+                          instance = new UnsafeLazyConnector();
+                      }
+                      return instance;
+                  }
+              }
+
+              // AFTER: Initialization-on-Demand Holder (JVM class-init lock bảo đảm đúng 1 lần duy nhất)
+              static class SafeHolderConnector {
+                  static final AtomicInteger connectionOpenedCount = new AtomicInteger(0);
+
+                  private SafeHolderConnector() {
+                      connectionOpenedCount.incrementAndGet();
+                  }
+
+                  private static class Holder {
+                      private static final SafeHolderConnector INSTANCE = new SafeHolderConnector();
+                  }
+
+                  static SafeHolderConnector getInstance() {
+                      return Holder.INSTANCE;
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: 2 thread cùng qua null check -> mở 2 kết nối và tạo 2 instance khác nhau
+                  var raceLatch = new CountDownLatch(2);
+                  UnsafeLazyConnector u1, u2;
+                  try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                      var f1 = pool.submit(() -> UnsafeLazyConnector.getInstanceWithRace(raceLatch));
+                      var f2 = pool.submit(() -> UnsafeLazyConnector.getInstanceWithRace(raceLatch));
+                      u1 = f1.get();
+                      u2 = f2.get();
+                  }
+                  if (UnsafeLazyConnector.connectionOpenedCount.get() != 2 || u1 == u2) {
+                      throw new AssertionError("Before must demonstrate double connection initialization");
+                  }
+
+                  // 2. After: 16 thread gọi đồng thời lần đầu -> chỉ mở đúng 1 kết nối & trả về đúng 1 instance
+                  Set<SafeHolderConnector> distinctInstances = ConcurrentHashMap.newKeySet();
+                  try (ExecutorService pool = Executors.newFixedThreadPool(16)) {
+                      var startGate = new CountDownLatch(1);
+                      List<Future<?>> futures = new ArrayList<>();
+                      for (int i = 0; i < 16; i++) {
+                          futures.add(pool.submit(() -> {
+                              try { startGate.await(); } catch (InterruptedException ignored) {}
+                              distinctInstances.add(SafeHolderConnector.getInstance());
+                          }));
+                      }
+                      startGate.countDown();
+                      for (var f : futures) f.get();
+                  }
+                  if (SafeHolderConnector.connectionOpenedCount.get() != 1 || distinctInstances.size() != 1) {
+                      throw new AssertionError("Holder singleton must open exactly 1 connection across 16 concurrent threads");
+                  }
+                  System.out.println("LazyInitHolderSingletonDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac LazyInitHolderSingletonDemo.java && java LazyInitHolderSingletonDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử cài đặt biến thể **Double-Checked Locking** (`private static volatile DclConnector instance;`) và chạy lại bài test 16 luồng để so sánh độ phức tạp so với Holder Pattern.
+            2. Đặt `println` trước khi gọi `SafeHolderConnector.getInstance()` để chứng minh lớp `Holder` chưa hề được nạp (lazy) cho đến khi `getInstance()` được gọi lần đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng đặt hàng triển khai trên sáu pod Kubernetes, mỗi pod có một Singleton quản lý số lượng đơn trong ngày, nhưng dashboard tổng hợp báo sáu con số khác nhau; nhóm cần làm rõ phạm vi duy nhất của instance và giới hạn qua nhiều tiến trình."
+        resolve: "Chuyển trạng thái đếm đơn hàng ra khỏi bộ nhớ cục bộ của từng pod sang kho lưu trữ dùng chung cấp cụm như cơ sở dữ liệu quan hệ, Redis (tăng nguyên tử theo ngày) hoặc hệ thống thu thập metric tập trung. Chỉ giữ Singleton trong từng pod cho các tài nguyên bất biến hoặc bộ kết nối cục bộ tới kho chung đó."
+        knowledge: "Phạm vi duy nhất của mẫu Singleton truyền thống bị giới hạn trong một JVM và tiến trình đơn lẻ (thậm chí một ClassLoader). Trong kiến trúc triển khai nhiều bản sao (multi-instance / Kubernetes pods), Singleton không tạo ra trạng thái duy nhất toàn hệ thống mà cần kho lưu trữ tập trung bên ngoài."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn phạm vi duy nhất của Singleton (chỉ trong **một JVM / một tiến trình**) với phạm vi toàn cụm phân tán. Khi chạy 6 pod Kubernetes, hệ thống có 6 tiến trình JVM độc lập — mỗi pod tạo ra một thể hiện Singleton riêng trong RAM cục bộ của nó, dẫn đến 6 bộ đếm rời rạc không khớp nhau.
+          - **Phản ví dụ sự cố:**
+            1. Load balancer chia 60 đơn hàng vào 6 pod: Pod-1 nhận 12 đơn, Pod-2 nhận 8 đơn, ..., Pod-6 nhận 9 đơn.
+            2. Dashboard gọi `GET /stats/today` qua load balancer: F5 lần 1 trúng Pod-1 thấy `12`, F5 lần 2 trúng Pod-2 thấy `8` — không pod nào biết tổng thực tế là `60`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `MultiPodSharedCounterDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.atomic.*;
+
+          public class MultiPodSharedCounterDemo {
+
+              // BEFORE: Mỗi Pod (JVM riêng) giữ một Singleton đếm cục bộ trong RAM -> lệch số giữa các pod
+              static class PodLocalSingletonCounter {
+                  private int dailyOrders = 0; // Cục bộ theo từng JVM pod
+                  void recordOrder() { dailyOrders++; }
+                  int getDailyOrders() { return dailyOrders; }
+              }
+
+              // AFTER: Kho dùng chung cấp cụm (Redis/DB) + mỗi Pod chỉ giữ client adapter cục bộ trỏ tới kho chung
+              static class ClusterSharedRedisCounter {
+                  private final Map<String, AtomicLong> countersByDay = new HashMap<>();
+
+                  synchronized long incrementAndGet(String dayKey) {
+                      return countersByDay.computeIfAbsent(dayKey, k -> new AtomicLong(0)).incrementAndGet();
+                  }
+
+                  synchronized long get(String dayKey) {
+                      AtomicLong v = countersByDay.get(dayKey);
+                      return v == null ? 0 : v.get();
+                  }
+              }
+
+              static class KubernetesOrderPod {
+                  private final ClusterSharedRedisCounter clusterStore;
+                  KubernetesOrderPod(ClusterSharedRedisCounter clusterStore) { this.clusterStore = clusterStore; }
+
+                  void placeOrder(String dayKey) { clusterStore.incrementAndGet(dayKey); }
+                  long readClusterDailyOrders(String dayKey) { return clusterStore.get(dayKey); }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: 6 pod nhận phân bổ tải khác nhau -> 6 dashboard khác nhau
+                  List<PodLocalSingletonCounter> oldPods = new ArrayList<>();
+                  for (int i = 0; i < 6; i++) oldPods.add(new PodLocalSingletonCounter());
+                  for (int order = 0; order < 60; order++) {
+                      oldPods.get(order % 4).recordOrder();
+                  }
+                  long distinctViews = oldPods.stream().map(PodLocalSingletonCounter::getDailyOrders).distinct().count();
+                  if (distinctViews <= 1) {
+                      throw new AssertionError("Before must show inconsistent counts across 6 pods");
+                  }
+
+                  // 2. After: 6 pod ghi và đọc qua kho tập trung cấp cụm -> mọi pod trả về đúng 60
+                  var sharedRedis = new ClusterSharedRedisCounter();
+                  List<KubernetesOrderPod> pods = new ArrayList<>();
+                  for (int i = 0; i < 6; i++) pods.add(new KubernetesOrderPod(sharedRedis));
+
+                  for (int order = 0; order < 60; order++) {
+                      pods.get(order % 6).placeOrder("2026-11-29");
+                  }
+                  for (var pod : pods) {
+                      if (pod.readClusterDailyOrders("2026-11-29") != 60) {
+                          throw new AssertionError("Every pod must observe the unified cluster total 60");
+                      }
+                  }
+                  System.out.println("MultiPodSharedCounterDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac MultiPodSharedCounterDemo.java && java MultiPodSharedCounterDemo
+            ```
+          - **Case biên tự thử:**
+            1. Giả lập Pod-3 bị Kubernetes xóa và tạo lại (`pods.set(2, new KubernetesOrderPod(sharedRedis))`): xác minh tổng đơn hàng `60` vẫn bảo toàn nguyên vẹn ở kho dùng chung ngoài JVM.
+            2. Đặt TTL hết hạn sau 48h cho khóa `dayKey` trên kho dùng chung để không rò rỉ bộ nhớ theo năm tháng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ quản lý hóa đơn giữ cấu hình tính thuế trong Singleton, sau khi bộ phận nghiệp vụ đổi mức thuế ứng dụng vẫn dùng dữ liệu cũ cho đến khi restart; nhóm cần đánh giá vòng đời và độ mới của trạng thái được chia sẻ."
+        resolve: "Không đóng băng cấu hình thuế động trong vòng đời suốt quá trình chạy của Singleton. Thay vào đó, tách dữ liệu cấu hình có thể thay đổi ra khỏi vòng đời đối tượng quản lý: sử dụng cơ chế nạp lại cấu hình động qua tham chiếu bất biến (AtomicReference<TaxConfig> được làm mới định kỳ hoặc khi nhận sự kiện thay đổi), hoặc đọc từ cấu hình tập trung có TTL ngắn kèm ngày hiệu lực."
+        knowledge: "Lưu dữ liệu nghiệp vụ biến động theo thời gian vào Singleton nạp một lần lúc khởi động khiến vòng đời dữ liệu bị trói chặt vào vòng đời tiến trình. Đối với cấu hình động, cần tách lớp truy xuất cấu hình khỏi ảnh chụp dữ liệu có thể thay thế nguyên tử."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trói chặt vòng đời của dữ liệu nghiệp vụ biến động (thuế suất VAT) vào vòng đời của Singleton (nạp một lần lúc khởi động và giữ nguyên mãi trong biến `final`). Hệ thống mất khả năng cập nhật cấu hình nóng (dynamic reload) và buộc phải khởi động lại toàn bộ dịch vụ mỗi lần có thay đổi chính sách.
+          - **Phản ví dụ sự cố:**
+            1. Lúc `00:00` ứng dụng khởi động và nạp `vatPercent = 10` vào `TaxSingleton`.
+            2. Bộ phận kế toán cập nhật biểu thuế sang `8%` trong DB cấu hình trung tâm.
+            3. Trong suốt nhiều ngày chưa restart, `TaxSingleton` vẫn xuất hóa đơn với `10%`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `DynamicTaxConfigRefreshDemo.java`:
+
+          ```java
+          import java.time.Instant;
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class DynamicTaxConfigRefreshDemo {
+
+              static class CentralConfigStore {
+                  volatile int currentVatPercent = 10;
+              }
+
+              // BEFORE: Đóng băng dữ liệu thuế trong vòng đời Singleton lúc khởi động -> không thấy cập nhật mới
+              static final class FrozenTaxSingleton {
+                  private final int vatPercent;
+                  private FrozenTaxSingleton(CentralConfigStore store) { this.vatPercent = store.currentVatPercent; }
+                  int getVatPercent() { return vatPercent; }
+              }
+
+              // AFTER: Singleton quản lý giữ AtomicReference<TaxSnapshot> có TTL để làm mới nóng không cần restart
+              record TaxSnapshot(int vatPercent, Instant expiresAt) {}
+
+              static final class RefreshableTaxConfigManager {
+                  private final CentralConfigStore store;
+                  private final long ttlSeconds;
+                  private final AtomicReference<TaxSnapshot> cached = new AtomicReference<>();
+
+                  RefreshableTaxConfigManager(CentralConfigStore store, long ttlSeconds) {
+                      this.store = store;
+                      this.ttlSeconds = ttlSeconds;
+                  }
+
+                  int getVatPercent(Instant now) {
+                      TaxSnapshot snap = cached.get();
+                      if (snap == null || !now.isBefore(snap.expiresAt())) {
+                          TaxSnapshot fresh = new TaxSnapshot(store.currentVatPercent, now.plusSeconds(ttlSeconds));
+                          cached.set(fresh);
+                          return fresh.vatPercent();
+                      }
+                      return snap.vatPercent();
+                  }
+
+                  void forceInvalidateOnEvent() { cached.set(null); }
+              }
+
+              public static void main(String[] args) {
+                  Instant t0 = Instant.parse("2026-01-01T00:00:00Z");
+                  var centralStore = new CentralConfigStore();
+
+                  // 1. Before: Đổi kho sang 8% nhưng FrozenTaxSingleton vẫn trả 10%
+                  var frozen = new FrozenTaxSingleton(centralStore);
+                  centralStore.currentVatPercent = 8;
+                  if (frozen.getVatPercent() != 10) throw new AssertionError();
+
+                  // 2. After: Nạp lần đầu 10% lúc t0, cập nhật kho sang 8% -> tự làm mới sau TTL hoặc ngay khi có event
+                  centralStore.currentVatPercent = 10;
+                  var manager = new RefreshableTaxConfigManager(centralStore, 60);
+                  if (manager.getVatPercent(t0) != 10) throw new AssertionError();
+
+                  centralStore.currentVatPercent = 8;
+                  // Trong TTL (t0 + 30s) vẫn dùng cache 10%; hết TTL (t0 + 61s) tự động cập nhật sang 8% không cần restart!
+                  if (manager.getVatPercent(t0.plusSeconds(30)) != 10
+                          || manager.getVatPercent(t0.plusSeconds(61)) != 8) {
+                      throw new AssertionError("Manager must serve cached 10% within TTL and refresh to 8% after expiry");
+                  }
+
+                  // Thử thêm làm mới tức thời bằng event invalidation
+                  centralStore.currentVatPercent = 5;
+                  manager.forceInvalidateOnEvent();
+                  if (manager.getVatPercent(t0.plusSeconds(62)) != 5) {
+                      throw new AssertionError("Event invalidation must immediately pick up 5%");
+                  }
+                  System.out.println("DynamicTaxConfigRefreshDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac DynamicTaxConfigRefreshDemo.java && java DynamicTaxConfigRefreshDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thêm trường `effectiveFrom` vào `TaxSnapshot` để cho phép lưu trước cấu hình thuế có hiệu lực đúng `00:00` ngày đầu tháng mà không phụ thuộc độ lệch TTL.
+            2. Bảo vệ thao tác làm mới khi `CentralConfigStore` tạm thời lỗi mạng: giữ lại `snap` cũ làm fallback có cảnh báo thay vì ghi đè `null` làm chết dịch vụ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Rủi ro trạng thái toàn cục trong kiểm thử, yêu cầu song song và bảo toàn tính duy nhất"
+    cases:
+      - index: 0
+        situation: "Một nhóm viết kiểm thử cho module đặt phòng bằng cách thay đổi tham số trong Singleton cấu hình, nhưng bài test kế tiếp kế thừa thiết lập của bài trước nên thất bại tùy thứ tự chạy; nhóm cần phân tích ảnh hưởng của trạng thái toàn cục tới tính độc lập của kiểm thử."
+        resolve: "Loại bỏ việc gọi trực tiếp Singleton toàn cục trong lớp đặt phòng; chuyển sang tiêm đối tượng cấu hình qua constructor (Dependency Injection) để mỗi bài test tự tạo cấu hình riêng biệt hoàn toàn. Nếu bắt buộc giữ Singleton cũ chưa kịp tái cấu trúc, phải bổ sung cơ chế khôi phục trạng thái sạch sau mỗi test và tắt chạy song song cho nhóm test đó."
+        knowledge: "Singleton chứa trạng thái có thể thay đổi (mutable global state) tạo ra sự phụ thuộc ngầm giữa các bài kiểm thử, vi phạm nguyên tắc cô lập (test isolation) và gây kết quả kiểm thử không ổn định phụ thuộc thứ tự thực thi."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp nghiệp vụ `RoomBookingService` đọc cấu hình trực tiếp từ một **Singleton toàn cục có thể thay đổi (`mutable global state`)**. Khi Test A sửa `BookingGlobalConfig.INSTANCE.maxNights = 1` để thử kịch bản giới hạn, giá trị này rò rỉ sang Test B (vốn kỳ vọng mặc định `maxNights = 7`), khiến Test B lúc đậu lúc rớt tùy thứ tự chạy của JUnit/test runner.
+          - **Phản ví dụ sự cố:**
+            1. Chạy riêng `testSevenNightBooking()` -> PASS (`maxNights == 7`).
+            2. Chạy `testOneNightLimit()` trước rồi chạy `testSevenNightBooking()` -> `testSevenNightBooking()` FAIL vì `maxNights` bị Test 1 đổi thành `1`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `TestIsolationConfigInjectionDemo.java`:
+
+          ```java
+          public class TestIsolationConfigInjectionDemo {
+
+              // BEFORE: Mutable Global Singleton -> bài test sau dính bẩn trạng thái của bài test trước
+              enum MutableGlobalConfig {
+                  INSTANCE;
+                  int maxNights = 7;
+              }
+
+              static class CoupledBookingService {
+                  boolean canBook(int nights) { return nights <= MutableGlobalConfig.INSTANCE.maxNights; }
+              }
+
+              // AFTER: Tiêm cấu hình bất biến qua Constructor (Dependency Injection) -> cô lập test 100%
+              record BookingPolicyConfig(int maxNights) {}
+
+              static class IsolatedBookingService {
+                  private final BookingPolicyConfig config;
+                  IsolatedBookingService(BookingPolicyConfig config) { this.config = config; }
+                  boolean canBook(int nights) { return nights <= config.maxNights(); }
+              }
+
+              static boolean runBeforeTest1() {
+                  MutableGlobalConfig.INSTANCE.maxNights = 1; // Sửa global singleton
+                  return !new CoupledBookingService().canBook(2);
+              }
+
+              static boolean runBeforeTest2() {
+                  return new CoupledBookingService().canBook(5); // Kỳ vọng mặc định 7 -> FAIL vì Test1 làm bẩn!
+              }
+
+              static boolean runAfterTest1() {
+                  var svc = new IsolatedBookingService(new BookingPolicyConfig(1));
+                  return !svc.canBook(2);
+              }
+
+              static boolean runAfterTest2() {
+                  var svc = new IsolatedBookingService(new BookingPolicyConfig(7));
+                  return svc.canBook(5); // Luôn PASS bất kể thứ tự hay chạy song song!
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Chạy Test 1 rồi Test 2 -> Test 2 FAIL do nhiễm trạng thái toàn cục
+                  if (!runBeforeTest1()) throw new AssertionError();
+                  if (runBeforeTest2()) {
+                      throw new AssertionError("Before must demonstrate order-dependent test failure");
+                  }
+
+                  // 2. After: Chạy theo bất kỳ thứ tự nào đều PASS 100%
+                  if (!runAfterTest1() || !runAfterTest2() || !runAfterTest2() || !runAfterTest1()) {
+                      throw new AssertionError("Injected immutable config must keep all tests independent");
+                  }
+                  System.out.println("TestIsolationConfigInjectionDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac TestIsolationConfigInjectionDemo.java && java TestIsolationConfigInjectionDemo
+            ```
+          - **Case biên tự thử:**
+            1. Chạy `runAfterTest1()` và `runAfterTest2()` song song trên `ExecutorService` 8 luồng để kiểm chứng không có bất kỳ xung đột nào.
+            2. Trong trường hợp legacy code chưa tiêm được constructor ngay: thêm khối `try { ... } finally { MutableGlobalConfig.INSTANCE.maxNights = original; }` làm giải pháp tạm thời.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Ứng dụng nhân sự dùng Singleton chứa thông tin người dùng hiện tại để các lớp tiện truy cập, khiến hai request song song của nhân viên khác nhau đôi lúc hiển thị sai hồ sơ; nhóm cần đánh giá sự phù hợp của phạm vi lưu trạng thái theo yêu cầu."
+        resolve: "Loại bỏ ngay thông tin người dùng hiện tại khỏi Singleton cấp ứng dụng. Truyền ngữ cảnh người dùng (UserContext/Principal) tường minh qua tham số phương thức và Service, hoặc lưu trong phạm vi Request Scope (hay ThreadLocal được dọn sạch chắc chắn trong khối finally của filter, kèm truyền ngữ cảnh khi chuyển sang tác vụ bất đồng bộ)."
+        knowledge: "Singleton có vòng đời cấp ứng dụng (application-scoped) nên hoàn toàn sai phạm vi đối với dữ liệu thuộc về từng yêu cầu (request-scoped) hoặc từng phiên (session-scoped). Lưu trạng thái theo request vào Singleton gây rò rỉ dữ liệu nghiêm trọng giữa các người dùng đồng thời."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lưu dữ liệu có vòng đời **Request Scope** (`currentUser`) vào một **Singleton có vòng đời cấp ứng dụng (Application Scope)** chỉ để "tiện truy cập mà không phải truyền tham số". Khi Alice và Bob gửi request đồng thời, request của Bob ghi đè `currentUser = "bob"` đúng lúc request của Alice đọc hồ sơ, gây rò rỉ dữ liệu nhân sự nghiêm trọng!
+          - **Phản ví dụ sự cố:**
+            1. Request 1 (Alice) gán `UserContextSingleton.INSTANCE.currentUser = "alice"`.
+            2. Request 2 (Bob) gán `UserContextSingleton.INSTANCE.currentUser = "bob"`.
+            3. Request 1 gọi `profileService.getCurrentProfile()` -> trả về hồ sơ lương của `"bob"` cho `"alice"` xem!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `RequestScopedUserContextDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class RequestScopedUserContextDemo {
+
+              // BEFORE: Lưu User của từng request vào Singleton cấp ứng dụng -> rò rỉ dữ liệu chéo!
+              enum BrokenUserContextSingleton {
+                  INSTANCE;
+                  volatile String currentUser;
+              }
+
+              // AFTER 1 (Chuẩn sạch nhất): Truyền UserContext tường minh qua tham số (an toàn cả sync & async)
+              record UserContext(String userId) {}
+
+              static class ExplicitProfileService {
+                  String fetchProfile(UserContext ctx) { return "PROFILE_OF_" + ctx.userId(); }
+              }
+
+              // AFTER 2 (Khi cần ngữ cảnh ẩn theo luồng): ThreadLocal kèm dọn dẹp bắt buộc trong try-finally
+              static class ThreadLocalContextHolder {
+                  private static final ThreadLocal<UserContext> CTX = new ThreadLocal<>();
+
+                  static void runWithContext(UserContext ctx, Runnable task) {
+                      CTX.set(ctx);
+                      try {
+                          task.run();
+                      } finally {
+                          CTX.remove(); // Bắt buộc remove để không rò sang request sau dùng lại thread pool!
+                      }
+                  }
+
+                  static UserContext current() { return CTX.get(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: Alice và Bob chạy song song trên Singleton -> Alice bị đọc nhầm thành "bob"
+                  var bothSet = new CountDownLatch(2);
+                  String aliceSawBefore;
+                  try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                      var fAlice = pool.submit(() -> {
+                          BrokenUserContextSingleton.INSTANCE.currentUser = "alice";
+                          bothSet.countDown();
+                          try { bothSet.await(200, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+                          // Giả lập Bob ghi sau chút đỉnh
+                          try { Thread.sleep(10); } catch (InterruptedException ignored) {}
+                          return BrokenUserContextSingleton.INSTANCE.currentUser;
+                      });
+                      var fBob = pool.submit(() -> {
+                          bothSet.countDown();
+                          try { bothSet.await(200, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+                          BrokenUserContextSingleton.INSTANCE.currentUser = "bob";
+                          return BrokenUserContextSingleton.INSTANCE.currentUser;
+                      });
+                      aliceSawBefore = fAlice.get();
+                      fBob.get();
+                  }
+                  if (!"bob".equals(aliceSawBefore)) {
+                      throw new AssertionError("Before must demonstrate cross-user data leak (alice saw " + aliceSawBefore + ")");
+                  }
+
+                  // 2. After: Explicit UserContext + ThreadLocal cô lập hoàn toàn và dọn sạch sau request
+                  var svc = new ExplicitProfileService();
+                  try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                      var fA = pool.submit(() -> svc.fetchProfile(new UserContext("alice")));
+                      var fB = pool.submit(() -> svc.fetchProfile(new UserContext("bob")));
+                      if (!"PROFILE_OF_alice".equals(fA.get()) || !"PROFILE_OF_bob".equals(fB.get())) {
+                          throw new AssertionError("Explicit UserContext must isolate concurrent requests");
+                      }
+                  }
+
+                  ThreadLocalContextHolder.runWithContext(new UserContext("alice"), () -> {
+                      if (!"alice".equals(ThreadLocalContextHolder.current().userId())) throw new AssertionError();
+                  });
+                  if (ThreadLocalContextHolder.current() != null) {
+                      throw new AssertionError("ThreadLocal must be cleared after request completes");
+                  }
+                  System.out.println("RequestScopedUserContextDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac RequestScopedUserContextDemo.java && java RequestScopedUserContextDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp gọi tác vụ bất đồng bộ `CompletableFuture.supplyAsync(...)` từ bên trong `ThreadLocalContextHolder`: chứng minh `ThreadLocal` không tự truyền sang worker thread khác, và sửa bằng cách sao chép `UserContext` tường minh vào closure của tác vụ bất đồng bộ.
+            2. Kiểm tra điều gì xảy ra với Thread Pool nếu quên `CTX.remove()` trong khối `finally` khi `task.run()` ném ngoại lệ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công cụ desktop có nhiều cửa sổ cùng sử dụng Singleton lưu danh sách tài liệu đang mở, nhưng khi một cửa sổ đóng thì đối tượng dùng chung xóa cả tài liệu của cửa sổ khác; nhóm cần xem xét quyền sở hữu dữ liệu và vòng đời trạng thái."
+        resolve: "Tách trạng thái danh sách tài liệu đang mở theo từng định danh cửa sổ (WindowSession riêng cho mỗi cửa sổ) thay vì gộp chung một danh sách duy nhất trong Singleton. Nếu vẫn cần một registry trung tâm điều phối nhiều cửa sổ, registry đó chỉ quản lý ánh xạ theo WindowId và thao tác đóng cửa sổ chỉ giải phóng đúng mục thuộc WindowId đó."
+        knowledge: "Việc dùng chung một vùng lưu trữ phẳng trong Singleton cho nhiều thực thể có vòng đời độc lập (như các cửa sổ giao diện) làm mờ ranh giới sở hữu dữ liệu. Vòng đời trạng thái phải khớp với chủ sở hữu thực sự (trạng thái theo từng cửa sổ thay vì toàn cục)."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Gom trạng thái của nhiều thực thể có vòng đời độc lập (các cửa sổ ứng dụng desktop) vào một danh sách phẳng duy nhất trong Singleton (`OpenDocsSingleton.docs`). Vì thiếu phân tách quyền sở hữu theo `windowId`, hành động dọn dẹp khi đóng Cửa sổ 1 (`close()`) lại gọi `docs.clear()` xóa sạch tài liệu đang mở của Cửa sổ 2!
+          - **Phản ví dụ sự cố:**
+            1. `Window-1` mở `spec.md`; `Window-2` mở `budget.xlsx` -> cả 2 nằm chung trong `Singleton.openDocs`.
+            2. Người dùng đóng `Window-1` -> sự kiện `onWindowClose` gọi `Singleton.openDocs.clear()`.
+            3. `Window-2` mất trắng danh sách tài liệu đang chỉnh sửa!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `WindowScopedDocumentRegistryDemo.java`:
+
+          ```java
+          import java.util.*;
+
+          public class WindowScopedDocumentRegistryDemo {
+
+              // BEFORE: Danh sách phẳng dùng chung trong Singleton -> đóng 1 cửa sổ làm mất dữ liệu cửa sổ khác
+              enum FlatDocsSingleton {
+                  INSTANCE;
+                  final List<String> openDocs = new ArrayList<>();
+                  void open(String doc) { openDocs.add(doc); }
+                  void closeWindow() { openDocs.clear(); } // Lỗi: xóa sạch toàn bộ!
+              }
+
+              // AFTER: Tách sở hữu trạng thái theo WindowId trong Registry trung tâm (hoặc WindowSession riêng)
+              static class WindowScopedDocumentRegistry {
+                  private final Map<String, List<String>> docsByWindow = new HashMap<>();
+
+                  void openDocument(String windowId, String docName) {
+                      docsByWindow.computeIfAbsent(windowId, k -> new ArrayList<>()).add(docName);
+                  }
+
+                  List<String> getDocuments(String windowId) {
+                      return Collections.unmodifiableList(docsByWindow.getOrDefault(windowId, List.of()));
+                  }
+
+                  void closeWindow(String windowId) {
+                      docsByWindow.remove(windowId); // Chỉ giải phóng đúng cửa sổ đóng
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Đóng WIN-1 làm mất cả "budget.xlsx" của WIN-2
+                  FlatDocsSingleton.INSTANCE.open("spec.md");
+                  FlatDocsSingleton.INSTANCE.open("budget.xlsx");
+                  FlatDocsSingleton.INSTANCE.closeWindow();
+                  if (!FlatDocsSingleton.INSTANCE.openDocs.isEmpty()) throw new AssertionError();
+
+                  // 2. After: Đóng WIN-1 chỉ giải phóng "spec.md"; WIN-2 vẫn giữ nguyên "budget.xlsx"
+                  var registry = new WindowScopedDocumentRegistry();
+                  registry.openDocument("WIN-1", "spec.md");
+                  registry.openDocument("WIN-2", "budget.xlsx");
+                  registry.closeWindow("WIN-1");
+
+                  if (!registry.getDocuments("WIN-1").isEmpty()
+                          || !registry.getDocuments("WIN-2").equals(List.of("budget.xlsx"))) {
+                      throw new AssertionError("Closing WIN-1 must not affect documents owned by WIN-2");
+                  }
+                  System.out.println("WindowScopedDocumentRegistryDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac WindowScopedDocumentRegistryDemo.java && java WindowScopedDocumentRegistryDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp mở cùng một file `spec.md` ở cả hai cửa sổ: đảm bảo đóng `WIN-1` chỉ gỡ liên kết ở `WIN-1` mà vẫn giữ tài liệu mở trên `WIN-2` (hoặc dùng đếm tham chiếu nếu quản lý khóa file).
+            2. Chuyển thiết kế sang mô hình mỗi cửa sổ giữ một đối tượng `WindowSession` độc lập hoàn toàn mà không cần registry tĩnh nếu không có nhu cầu "liệt kê tất cả cửa sổ đang mở".
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một thư viện Java, lớp Singleton có constructor không công khai nhưng một framework dùng reflection vẫn tạo được instance khác, khiến giả định một đối tượng bị phá vỡ; nhóm cần đánh giá giới hạn bảo đảm tính duy nhất trong môi trường runtime."
+        resolve: "Trong Java, dùng enum Singleton (một phần tử INSTANCE) để ngăn JVM tạo thêm instance qua Reflection vì Constructor.newInstance bị chặn mặc định với enum. Nếu bắt buộc dùng lớp thường, có thể thêm kiểm tra điều kiện tồn tại bên trong constructor private và ném IllegalStateException; đồng thời hiểu giới hạn runtime để ưu tiên kiểm soát tính duy nhất bằng DI Container thay vì phụ thuộc tuyệt đối vào cơ chế chặn truy cập."
+        knowledge: "Constructor private chỉ là kiểm tra ở mức biên dịch và truy cập thông thường; Java Reflection (setAccessible(true)) có thể vượt qua để tạo thể hiện mới của một class thông thường. Theo Joshua Bloch, enum một phần tử cung cấp cơ chế bảo vệ chống Reflection và Serialization tự nhiên nhất trong Java."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Từ khóa `private` trên constructor chỉ ngăn lời gọi `new MySingleton()` trực tiếp lúc biên dịch và từ code thông thường. Ở runtime, framework/công cụ dùng Java Reflection (`Constructor.setAccessible(true)`) có thể vượt qua `private` để gọi `newInstance()`, tạo ra instance thứ hai phá vỡ giả định duy nhất của Singleton class thông thường.
+          - **Phản ví dụ sự cố:**
+            1. `LegacySingleton` có `private LegacySingleton() {}` và `INSTANCE`.
+            2. Một serializer/framework gọi `ctor.setAccessible(true); ctor.newInstance();` -> tạo ra đối tượng mới `second != LegacySingleton.INSTANCE`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `EnumReflectionProofSingletonDemo.java`:
+
+          ```java
+          import java.lang.reflect.Constructor;
+
+          public class EnumReflectionProofSingletonDemo {
+
+              // BEFORE: Class Singleton truyền thống bị Reflection xuyên thủng dễ dàng
+              static class VulnerableSingleton {
+                  static final VulnerableSingleton INSTANCE = new VulnerableSingleton();
+                  private VulnerableSingleton() {}
+              }
+
+              // AFTER 1 (Chuẩn Joshua Bloch): Enum Singleton - JVM tự chặn Reflection tại Constructor.newInstance
+              enum ReflectionProofEnumSingleton {
+                  INSTANCE;
+                  String status() { return "ACTIVE"; }
+              }
+
+              // AFTER 2 (Nếu bắt buộc dùng class thường): Guard trong constructor private
+              static class GuardedClassSingleton {
+                  static final GuardedClassSingleton INSTANCE = new GuardedClassSingleton();
+                  private GuardedClassSingleton() {
+                      if (INSTANCE != null) {
+                          throw new IllegalStateException("Singleton instance already exists!");
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: Reflection tạo được instance thứ 2 khác INSTANCE gốc
+                  Constructor<VulnerableSingleton> c1 = VulnerableSingleton.class.getDeclaredConstructor();
+                  c1.setAccessible(true);
+                  VulnerableSingleton hacked = c1.newInstance();
+                  if (hacked == VulnerableSingleton.INSTANCE) {
+                      throw new AssertionError("Before must show reflection creating a distinct second instance");
+                  }
+
+                  // 2. After 1 (Enum): JVM chặn cứng Reflection (ném IllegalArgumentException)
+                  boolean enumBlocked = false;
+                  try {
+                      // Enum constructor nhận (String name, int ordinal)
+                      Constructor<ReflectionProofEnumSingleton> ec =
+                              ReflectionProofEnumSingleton.class.getDeclaredConstructor(String.class, int.class);
+                      ec.setAccessible(true);
+                      ec.newInstance("HACKED", 1);
+                  } catch (IllegalArgumentException expectedByJvm) {
+                      enumBlocked = true;
+                  }
+                  if (!enumBlocked) {
+                      throw new AssertionError("JVM must block reflective instantiation of enum singleton");
+                  }
+
+                  // 3. After 2 (Guarded class): Reflection cũng bị ném InvocationTargetException bọc IllegalStateException
+                  boolean classGuardBlocked = false;
+                  try {
+                      Constructor<GuardedClassSingleton> c2 = GuardedClassSingleton.class.getDeclaredConstructor();
+                      c2.setAccessible(true);
+                      c2.newInstance();
+                  } catch (Exception ex) {
+                      classGuardBlocked = ex.getCause() instanceof IllegalStateException;
+                  }
+                  if (!classGuardBlocked) {
+                      throw new AssertionError("Guarded constructor must throw IllegalStateException on reflective call");
+                  }
+                  System.out.println("EnumReflectionProofSingletonDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac EnumReflectionProofSingletonDemo.java && java EnumReflectionProofSingletonDemo
+            ```
+          - **Case biên tự thử:**
+            1. Kiểm chứng trường hợp **Serialization/Deserialization** trên `ReflectionProofEnumSingleton`: tuần tự hóa rồi đọc lại bằng `ObjectInputStream` để xác nhận danh tính `==` vẫn giữ nguyên tự nhiên không cần `readResolve()`.
+            2. Thử tấn công ngược thứ tự ở `GuardedClassSingleton` (nếu một framework gọi constructor qua reflection **trước khi** `INSTANCE` được khởi tạo trong lazy initialization): xem xét lý do vì sao `enum` an toàn hơn hẳn guard thủ công.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ cache dùng Singleton chứa bản đồ dữ liệu mutable, hàng trăm request cùng đọc và ghi khiến một số bản ghi bị mất hoặc lỗi khi duyệt; nhóm cần xác định những yêu cầu đồng bộ không được giải quyết chỉ bằng thiết kế Singleton."
+        resolve: "Thay thế HashMap thường bên trong Singleton bằng ConcurrentHashMap (hoặc thư viện cache chuyên dụng an toàn luồng như Caffeine có hỗ trợ đồng thời, TTL và cơ chế loại bỏ mục cũ) cho các thao tác truy cập song song, đồng thời dùng các phương thức nguyên tử như computeIfAbsent và merge thay cho tổ hợp kiểm tra get rồi put tách rời."
+        knowledge: "Đảm bảo chỉ có một instance CacheManager (Singleton) không biến HashMap bên trong nó thành cấu trúc an toàn luồng. Truy cập đồng thời trên cấu trúc dữ liệu không đồng bộ vẫn gây mất cập nhật, vòng lặp lỗi hoặc ConcurrentModificationException."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đặt một `HashMap` không an toàn luồng làm kho lưu trữ mutable bên trong một Singleton. Việc chỉ có duy nhất một `CacheManager` không bảo vệ được cấu trúc dữ liệu bên trong nó khi nhiều luồng cùng đọc/ghi/duyệt (`ConcurrentModificationException`, mất dữ liệu, hoặc check-then-act `if (!map.containsKey(k)) map.put(k, v)` chạy trùng lặp).
+          - **Phản ví dụ sự cố:**
+            1. Luồng A đang duyệt `cache.keySet()` để xuất thống kê cache.
+            2. Đồng thời Luồng B gọi `cache.put("key-new", "val")` làm thay đổi `modCount` của `HashMap`.
+            3. Luồng A lập tức văng `ConcurrentModificationException`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `ConcurrentCacheSingletonDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.*;
+
+          public class ConcurrentCacheSingletonDemo {
+
+              // BEFORE: Singleton dùng HashMap thường -> fail khi duyệt/ghi đồng thời hoặc ghi đè check-then-act
+              enum UnsafeCacheSingleton {
+                  INSTANCE;
+                  final Map<String, String> cache = new HashMap<>();
+              }
+
+              // AFTER: ConcurrentHashMap + phép toán nguyên tử computeIfAbsent / merge
+              enum SafeCacheSingleton {
+                  INSTANCE;
+                  private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
+                  final AtomicInteger loaderCalls = new AtomicInteger(0);
+
+                  String getOrLoad(String key) {
+                      return cache.computeIfAbsent(key, k -> {
+                          loaderCalls.incrementAndGet();
+                          return "VALUE_" + k;
+                      });
+                  }
+
+                  void put(String key, String value) { cache.put(key, value); }
+                  int snapshotCountWhileMutating() { return cache.size(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: Duyệt HashMap trong khi có luồng ghi -> ConcurrentModificationException
+                  UnsafeCacheSingleton.INSTANCE.cache.put("K1", "V1");
+                  UnsafeCacheSingleton.INSTANCE.cache.put("K2", "V2");
+                  boolean cmeCaught = false;
+                  try {
+                      for (String k : UnsafeCacheSingleton.INSTANCE.cache.keySet()) {
+                          UnsafeCacheSingleton.INSTANCE.cache.put("K3", "V3"); // Sửa cấu trúc khi đang duyệt
+                      }
+                  } catch (ConcurrentModificationException ex) {
+                      cmeCaught = true;
+                  }
+                  if (!cmeCaught) {
+                      throw new AssertionError("Before must demonstrate ConcurrentModificationException on HashMap");
+                  }
+
+                  // 2. After: 16 luồng cùng getOrLoad("HOT-KEY") + duyệt song song với ghi -> loader chạy đúng 1 lần & 0 lỗi
+                  try (ExecutorService pool = Executors.newFixedThreadPool(16)) {
+                      var gate = new CountDownLatch(1);
+                      List<Future<String>> futures = new ArrayList<>();
+                      for (int i = 0; i < 16; i++) {
+                          final int idx = i;
+                          futures.add(pool.submit(() -> {
+                              gate.await();
+                              SafeCacheSingleton.INSTANCE.put("EXTRA-" + idx, "X");
+                              // Duyệt đồng thời không bao giờ ném ConcurrentModificationException
+                              int seen = 0;
+                              for (String k : SafeCacheSingleton.INSTANCE.cache.keySet()) {
+                                  if (k != null) seen++;
+                              }
+                              return SafeCacheSingleton.INSTANCE.getOrLoad("HOT-KEY");
+                          }));
+                      }
+                      gate.countDown();
+                      for (var f : futures) {
+                          if (!"VALUE_HOT-KEY".equals(f.get())) throw new AssertionError();
+                      }
+                  }
+                  if (SafeCacheSingleton.INSTANCE.loaderCalls.get() != 1
+                          || SafeCacheSingleton.INSTANCE.snapshotCountWhileMutating() != 17) {
+                      throw new AssertionError("ConcurrentHashMap computeIfAbsent must load HOT-KEY once and retain all 17 keys");
+                  }
+                  System.out.println("ConcurrentCacheSingletonDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ConcurrentCacheSingletonDemo.java && java ConcurrentCacheSingletonDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm giới hạn kích thước tối đa (`maxEntries = 100`) và TTL hết hạn cho từng mục cache: đánh giá khi nào cần dùng thư viện chuyên dụng (như Caffeine) thay cho tự viết `ConcurrentHashMap` thuần để tránh tràn bộ nhớ heap.
+            2. Đảm bảo hàm mapping truyền vào `computeIfAbsent` không gọi đệ quy lại chính `cache` trên cùng bucket để tránh deadlock nội bộ của `ConcurrentHashMap`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Công bố an toàn, quản lý tài nguyên, classloader và ranh giới phạm vi"
+    cases:
+      - index: 0
+        situation: "Ứng dụng quản lý thiết bị dùng Singleton để quản lý một kết nối phần cứng, nhưng khi kết nối hỏng và cần tạo lại, các phần khác vẫn giữ tham chiếu đến instance cũ đã đóng; nhóm cần phân tích vòng đời tài nguyên của đối tượng chia sẻ."
+        resolve: "Không để các module giữ trực tiếp tham chiếu tới đối tượng kết nối vật lý thô lấy từ Singleton; thay vào đó, Singleton đóng vai trò bộ quản lý vòng đời (Connection Manager) điều phối kết nối hiện hành hoặc cấp handle tự phục hồi. Khi kết nối vật lý bị lỗi, bộ quản lý đóng kết nối cũ và thay thế kết nối mới bên trong, còn mã gọi luôn thao tác qua mặt tiền quản lý thay vì lưu bản sao kết nối cũ."
+        knowledge: "Nếu đối tượng Singleton chính là một tài nguyên có thể hết hạn hoặc hỏng (như socket, kết nối phần cứng), thiết kế một instance bất tử suốt đời sẽ mâu thuẫn với nhu cầu tái khởi tạo tài nguyên. Cần tách đối tượng điều phối ổn định khỏi tài nguyên vật lý có thể thay thế bên dưới."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Singleton vừa đóng vai trò điểm truy cập toàn cục, vừa để các module gọi hàm `getRawSocket()` rồi lưu giữ tham chiếu trực tiếp vào biến cục bộ của module đó. Khi kết nối phần cứng rớt mạng và Singleton khởi tạo lại một socket mới, tất cả các module cũ vẫn cầm tham chiếu tới socket cũ đã đóng (`closed == true`) nên tiếp tục lỗi vĩnh viễn.
+          - **Phản ví dụ sự cố:**
+            1. `SensorModule` gọi `DeviceSingleton.getConnection()` lúc khởi động và giữ `Socket#1`.
+            2. `Socket#1` bị đứt -> `DeviceSingleton.reconnect()` tạo `Socket#2`.
+            3. `SensorModule` tiếp tục gọi `socket1.send()` -> ném `ClosedChannelException` dù thiết bị đã kết nối lại thành công!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `HardwareConnectionFacadeDemo.java`:
+
+          ```java
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class HardwareConnectionFacadeDemo {
+
+              static class HardwareChannel {
+                  final int id;
+                  boolean open = true;
+                  HardwareChannel(int id) { this.id = id; }
+                  String send(String cmd) {
+                      if (!open) throw new IllegalStateException("Channel #" + id + " is closed!");
+                      return "ACK#" + id + ":" + cmd;
+                  }
+              }
+
+              // BEFORE: Cấp trực tiếp tham chiếu kênh vật lý -> caller giữ mãi kênh cũ đã đóng
+              enum RawReferenceSingleton {
+                  INSTANCE;
+                  HardwareChannel current = new HardwareChannel(1);
+                  HardwareChannel getRawChannel() { return current; }
+                  void simulateDisconnectAndRecreate() {
+                      current.open = false;
+                      current = new HardwareChannel(2);
+                  }
+              }
+
+              // AFTER: Singleton là Connection Manager ổn định, bọc kênh vật lý có thể thay thế & tự phục hồi
+              enum ManagedDeviceConnectionManager {
+                  INSTANCE;
+                  private int seq = 1;
+                  private final AtomicReference<HardwareChannel> active = new AtomicReference<>(new HardwareChannel(1));
+
+                  synchronized void simulateDrop() {
+                      active.get().open = false;
+                  }
+
+                  String sendCommand(String cmd) {
+                      HardwareChannel ch = active.get();
+                      try {
+                          return ch.send(cmd);
+                      } catch (IllegalStateException closedEx) {
+                          // Tự động tái tạo kênh vật lý mới bên trong Manager
+                          synchronized (this) {
+                              if (active.get() == ch || !active.get().open) {
+                                  active.set(new HardwareChannel(++seq));
+                              }
+                          }
+                          return active.get().send(cmd);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Caller giữ bản sao tham chiếu kênh #1 -> sau reconnect vẫn chết ở kênh #1
+                  HardwareChannel cachedByCaller = RawReferenceSingleton.INSTANCE.getRawChannel();
+                  RawReferenceSingleton.INSTANCE.simulateDisconnectAndRecreate();
+                  boolean staleRefFailed = false;
+                  try {
+                      cachedByCaller.send("PING");
+                  } catch (IllegalStateException ex) {
+                      staleRefFailed = true;
+                  }
+                  if (!staleRefFailed) throw new AssertionError("Before must demonstrate stale closed reference bug");
+
+                  // 2. After: Caller chỉ làm việc với ManagedDeviceConnectionManager -> tự phục hồi sang Channel #2
+                  if (!"ACK#1:PING".equals(ManagedDeviceConnectionManager.INSTANCE.sendCommand("PING"))) {
+                      throw new AssertionError();
+                  }
+                  ManagedDeviceConnectionManager.INSTANCE.simulateDrop();
+                  String recovered = ManagedDeviceConnectionManager.INSTANCE.sendCommand("PING");
+                  if (!"ACK#2:PING".equals(recovered)) {
+                      throw new AssertionError("Manager facade must transparently recreate broken channel, got " + recovered);
+                  }
+                  System.out.println("HardwareConnectionFacadeDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac HardwareConnectionFacadeDemo.java && java HardwareConnectionFacadeDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thêm giới hạn số lần reconnect tối đa (`maxReconnectAttempts = 3`) khi phần cứng rút cáp hẳn, tránh vòng lặp reconnect vô hạn.
+            2. Bổ sung phương thức `shutdown()` đóng sạch kênh vật lý hiện hành khi ứng dụng tắt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm cài đặt Singleton bằng khởi tạo lười và kiểm tra null đơn giản, sau stress test một số thread nhận đối tượng chưa khởi tạo đầy đủ thuộc tính; nhóm cần đánh giá tính an toàn công bố đối tượng trong môi trường nhiều thread."
+        resolve: "Áp dụng Double-Checked Locking đúng chuẩn Java Memory Model bằng cách khai báo trường tĩnh với từ khóa volatile (private static volatile MySingleton instance), hoặc chuyển sang dùng Initialization-on-Demand Holder hay enum Singleton để không phải tự quản lý đồng bộ phức tạp. Điều này ngăn việc tái sắp xếp lệnh làm thread khác nhìn thấy tham chiếu khác null trước khi constructor chạy xong."
+        knowledge: "Trong Java Memory Model, câu lệnh khởi tạo và gán instance không nguyên tử; trình biên dịch hoặc CPU có thể đảo thứ tự gán tham chiếu trước khi khởi tạo xong thuộc tính (unsafe publication). Từ khóa volatile tạo quan hệ happens-before để công bố đối tượng an toàn."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong Java Memory Model (JMM), biểu thức `instance = new MySingleton()` không phải là một thao tác nguyên tử mà gồm 3 bước: (1) cấp phát bộ nhớ, (2) chạy constructor khởi tạo các thuộc tính, (3) gán địa chỉ bộ nhớ vào biến `instance`. Nếu thiếu từ khóa `volatile` trong Double-Checked Locking (hoặc không dùng đồng bộ/Holder/Enum), JIT/CPU có thể **tái sắp xếp bước (3) trước bước (2)** -> một thread khác đọc thấy `instance != null` và sử dụng đối tượng khi các trường bên trong vẫn đang là `null` / `0` (**unsafe publication**)!
+          - **Phản ví dụ sự cố:**
+            1. Thread 1 vào khối `synchronized`, cấp phát vùng nhớ và gán `instance` khác `null` trước khi gán `this.apiKey = "SECRET"`.
+            2. Thread 2 kiểm tra `if (instance == null)` ở vòng ngoài thấy `false` -> trả ngay `instance` với `apiKey == null` -> `NullPointerException` ngẫu nhiên dưới tải cao!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `SafePublicationDclVolatileDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class SafePublicationDclVolatileDemo {
+
+              // BEFORE: DCL thiếu volatile -> cho phép tái sắp xếp lệnh (unsafe publication)
+              static class UnsafeDclSingleton {
+                  private static UnsafeDclSingleton instance; // THIẾU volatile!
+                  final String requiredConfig;
+
+                  private UnsafeDclSingleton() {
+                      this.requiredConfig = "PROD_KEY";
+                  }
+
+                  // Mô phỏng cửa sổ lỗi JMM khi tham chiếu được công bố trước khi trường khởi tạo xong
+                  static UnsafeDclSingleton getBrokenInstanceUnsafe() {
+                      if (instance == null) {
+                          synchronized (UnsafeDclSingleton.class) {
+                              if (instance == null) {
+                                  instance = new UnsafeDclSingleton();
+                              }
+                          }
+                      }
+                      return instance;
+                  }
+              }
+
+              // AFTER 1: Double-Checked Locking chuẩn JMM với volatile + final fields
+              static final class SafeVolatileDclSingleton {
+                  private static volatile SafeVolatileDclSingleton instance; // BẮT BUỘC volatile
+                  private final String requiredConfig;
+
+                  private SafeVolatileDclSingleton() {
+                      this.requiredConfig = "PROD_KEY";
+                  }
+
+                  static SafeVolatileDclSingleton getInstance() {
+                      SafeVolatileDclSingleton local = instance; // Đọc volatile 1 lần tối ưu hiệu năng
+                      if (local == null) {
+                          synchronized (SafeVolatileDclSingleton.class) {
+                              local = instance;
+                              if (local == null) {
+                                  local = new SafeVolatileDclSingleton();
+                                  instance = local; // volatile write tạo happens-before với mọi volatile read sau đó
+                              }
+                          }
+                      }
+                      return local;
+                  }
+
+                  String config() { return requiredConfig; }
+              }
+
+              // AFTER 2 (Khuyến nghị đơn giản hơn DCL): Holder pattern không cần tự viết volatile/synchronized
+              static final class HolderSingleton {
+                  private final String requiredConfig = "PROD_KEY";
+                  private HolderSingleton() {}
+                  private static class Holder {
+                      private static final HolderSingleton INSTANCE = new HolderSingleton();
+                  }
+                  static HolderSingleton getInstance() { return Holder.INSTANCE; }
+                  String config() { return requiredConfig; }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // Kiểm chứng SafeVolatileDclSingleton & HolderSingleton dưới 16 luồng đọc đồng thời
+                  try (ExecutorService pool = Executors.newFixedThreadPool(16)) {
+                      var gate = new CountDownLatch(1);
+                      List<Future<Boolean>> results = new ArrayList<>();
+                      for (int i = 0; i < 16; i++) {
+                          results.add(pool.submit(() -> {
+                              gate.await();
+                              var s1 = SafeVolatileDclSingleton.getInstance();
+                              var s2 = HolderSingleton.getInstance();
+                              return "PROD_KEY".equals(s1.config()) && "PROD_KEY".equals(s2.config());
+                          }));
+                      }
+                      gate.countDown();
+                      for (var f : results) {
+                          if (!f.get()) {
+                              throw new AssertionError("Every thread must observe fully initialized config");
+                          }
+                      }
+                  }
+                  System.out.println("SafePublicationDclVolatileDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac SafePublicationDclVolatileDemo.java && java SafePublicationDclVolatileDemo
+            ```
+          - **Case biên tự thử:**
+            1. Giải thích vì sao gán `SafeVolatileDclSingleton local = instance;` giúp giảm số lần đọc `volatile` trên hot-path từ 2 xuống 1 khi `instance` đã khởi tạo xong.
+            2. Đánh giá lý do trong thực tế Java nên ưu tiên `HolderSingleton` hoặc `enum` trừ khi cần truyền tham số động lúc khởi tạo lần đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hệ thống gửi email sử dụng Singleton giữ bộ đệm nội dung tạm của lần gửi gần nhất, khiến email của khách này đôi lúc chứa dữ liệu của khách khác khi xử lý song song; nhóm cần phân tích rủi ro đặt trạng thái theo request trong đối tượng toàn cục."
+        resolve: "Loại bỏ hoàn toàn trường instance lưu bộ đệm nội dung email trên Singleton EmailSender. Mọi dữ liệu riêng của từng lần gửi (người nhận, tiêu đề, nội dung, tệp đính kèm) phải được tạo thành biến cục bộ trên stack của lời gọi phương thức hoặc đóng gói thành đối tượng EmailMessage bất biến truyền theo từng request."
+        knowledge: "Một Singleton dùng chung đa luồng phải phi trạng thái (stateless) đối với dữ liệu từng yêu cầu. Lưu tạm trạng thái giao dịch trên biến instance của Singleton là lỗi thiết kế nghiêm trọng gây trộn lẫn dữ liệu giữa các luồng chạy song song."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đặt trường dữ liệu tạm theo từng request (`lastRenderedBody`, `currentRecipient`) làm **trường instance mutable** trên một `EmailSender` Singleton. Vì mọi luồng chia sẻ cùng một instance đó, biến instance bị ghi đè chéo giữa hai khách hàng đang xử lý song song (**stateful Singleton anti-pattern**).
+          - **Phản ví dụ sự cố:**
+            1. Thread 1 chuẩn bị gửi hóa đơn cho `Alice`: gán `sender.tempBody = "Hoa don Alice"`.
+            2. Thread 2 chuẩn bị gửi cho `Bob`: gán đè `sender.tempBody = "Hoa don Bob"`.
+            3. Thread 1 gọi `smtpSend(sender.tempBody)` -> gửi nhầm `"Hoa don Bob"` vào hộp thư của `Alice`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `StatelessEmailSenderSingletonDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class StatelessEmailSenderSingletonDemo {
+
+              record SentEmail(String to, String body) {}
+
+              // BEFORE: Stateful Singleton giữ bộ đệm tạm trên instance field -> trộn lẫn nội dung giữa 2 khách hàng
+              enum StatefulEmailSenderSingleton {
+                  INSTANCE;
+                  String tempRecipient;
+                  String tempBody;
+                  final List<SentEmail> sentLog = Collections.synchronizedList(new ArrayList<>());
+
+                  void prepare(String recipient, String body) {
+                      this.tempRecipient = recipient;
+                      this.tempBody = body;
+                  }
+
+                  void sendPrepared() {
+                      sentLog.add(new SentEmail(tempRecipient, tempBody));
+                  }
+              }
+
+              // AFTER: Stateless Singleton - mọi dữ liệu theo từng request nằm trong immutable EmailMessage trên stack
+              record EmailMessage(String to, String subject, String body) {}
+
+              enum StatelessEmailSenderSingleton {
+                  INSTANCE;
+                  final List<SentEmail> sentLog = Collections.synchronizedList(new ArrayList<>());
+
+                  void send(EmailMessage message) {
+                      // Chỉ đọc từ tham số bất biến & biến cục bộ trên stack của từng thread
+                      String rendered = "[" + message.subject() + "] " + message.body();
+                      sentLog.add(new SentEmail(message.to(), rendered));
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: Alice và Bob chạy xen kẽ -> Alice bị gửi nội dung của Bob!
+                  var bothPrepared = new CountDownLatch(2);
+                  try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                      var f1 = pool.submit(() -> {
+                          StatefulEmailSenderSingleton.INSTANCE.prepare("alice@ex.com", "Invoice-Alice");
+                          bothPrepared.countDown();
+                          bothPrepared.await(200, TimeUnit.MILLISECONDS);
+                          Thread.sleep(10); // Bob chuẩn bị sau -> ghi đè tempBody thành Invoice-Bob
+                          StatefulEmailSenderSingleton.INSTANCE.sendPrepared();
+                          return null;
+                      });
+                      var f2 = pool.submit(() -> {
+                          bothPrepared.countDown();
+                          bothPrepared.await(200, TimeUnit.MILLISECONDS);
+                          StatefulEmailSenderSingleton.INSTANCE.prepare("bob@ex.com", "Invoice-Bob");
+                          StatefulEmailSenderSingleton.INSTANCE.sendPrepared();
+                          return null;
+                      });
+                      f1.get(); f2.get();
+                  }
+                  long bobEmailsSent = StatefulEmailSenderSingleton.INSTANCE.sentLog.stream()
+                          .filter(e -> "Invoice-Bob".equals(e.body())).count();
+                  if (bobEmailsSent != 2) {
+                      throw new AssertionError("Before must demonstrate email body collision across threads");
+                  }
+
+                  // 2. After: 20 luồng gửi song song dùng immutable EmailMessage -> 0 rò rỉ chéo
+                  try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+                      List<Future<?>> futures = new ArrayList<>();
+                      for (int i = 0; i < 20; i++) {
+                          final int id = i;
+                          futures.add(pool.submit(() -> StatelessEmailSenderSingleton.INSTANCE.send(
+                                  new EmailMessage("user" + id + "@ex.com", "Receipt", "Body-" + id))));
+                      }
+                      for (var f : futures) f.get();
+                  }
+                  for (int i = 0; i < 20; i++) {
+                      String expectedTo = "user" + i + "@ex.com";
+                      String expectedBody = "[Receipt] Body-" + i;
+                      boolean found = StatelessEmailSenderSingleton.INSTANCE.sentLog.stream()
+                              .anyMatch(e -> e.to().equals(expectedTo) && e.body().equals(expectedBody));
+                      if (!found) throw new AssertionError("Missing exact isolated email for " + expectedTo);
+                  }
+                  System.out.println("StatelessEmailSenderSingletonDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac StatelessEmailSenderSingletonDemo.java && java StatelessEmailSenderSingletonDemo
+            ```
+          - **Case biên tự thử:**
+            1. Nếu `EmailSender` cần dùng chung một `TemplateEngine` đắt tiền: đặt `TemplateEngine` là phụ thuộc **bất biến (thread-safe)** bên trong Singleton, nhưng dữ liệu đầu vào `Map<String, Object> variables` vẫn truyền qua tham số cục bộ của hàm `render(templateName, variables)`.
+            2. Kiểm tra đảm bảo `EmailMessage` dùng bản sao bất biến cho danh sách tệp đính kèm (`List.copyOf(attachments)`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng Spring Boot vừa khai báo service dưới dạng bean singleton mặc định vừa tự tạo instance qua lớp Singleton thủ công, khiến hai đường xử lý sử dụng trạng thái và dependency khác nhau; nhóm cần làm rõ cơ chế quản lý phạm vi của đối tượng."
+        resolve: "Thống nhất một cơ chế quản lý vòng đời duy nhất: xóa bỏ phương thức tĩnh getInstance() và constructor tự quản lý thủ công, giao toàn quyền tạo và tiêm phụ thuộc cho Spring IoC Container qua bean mặc định (singleton scope trong ApplicationContext). Nhờ vậy mọi điểm sử dụng đều dùng chung đúng một bean được tiêm đầy đủ dependency và cấu hình."
+        knowledge: "Singleton của GoF (duy nhất trên một ClassLoader qua trường static) khác với Singleton Scope của DI Container (một thể hiện duy nhất được quản lý trong ngữ cảnh của Container đó). Kết hợp cả hai cơ chế trên cùng một lớp sẽ sinh ra hai instance song song, trong đó instance thủ công thiếu các dependency do container tiêm."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trộn lẫn hai mô hình quản lý vòng đời xung đột nhau trên cùng một lớp: vừa để **IoC Container** tạo một bean singleton scope (tiêm đầy đủ dependency), vừa giữ `public static getInstance()` theo kiểu **GoF Singleton** thủ công (tạo thêm một instance thứ hai nằm ngoài container và không được tiêm dependency). Hai nhánh code chạy trên hai thực thể khác nhau!
+          - **Phản ví dụ sự cố:**
+            1. `Controller` nhận `PricingService` qua DI Container (có `discountRepo != null`).
+            2. Một lớp tiện ích cũ gọi `PricingService.getInstance()` -> lấy phải instance GoF tạo bằng `new PricingService()` với `discountRepo == null` -> văng `NullPointerException` hoặc dùng cache trạng thái riêng biệt!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `UnifiedDiSingletonScopeDemo.java`:
+
+          ```java
+          import java.util.*;
+
+          public class UnifiedDiSingletonScopeDemo {
+
+              interface DiscountRepo {
+                  int rate();
+              }
+
+              // BEFORE: Vừa có getInstance() thủ công, vừa được Container tạo bean -> sinh 2 instance lệch nhau!
+              static class DualManagedPricingService {
+                  private static final DualManagedPricingService GOF_INSTANCE = new DualManagedPricingService(null);
+                  private final DiscountRepo repo;
+
+                  // Container gọi constructor có tham số
+                  DualManagedPricingService(DiscountRepo repo) { this.repo = repo; }
+
+                  // Code cũ gọi getInstance() -> nhận instance KHÔNG có repo!
+                  static DualManagedPricingService getInstance() { return GOF_INSTANCE; }
+
+                  int getDiscount() {
+                      if (repo == null) throw new NullPointerException("DI dependency missing on manual GoF instance!");
+                      return repo.rate();
+                  }
+              }
+
+              // AFTER: Xóa sạch static getInstance(); Container quản lý duy nhất 1 instance và tiêm đầy đủ dependency
+              static class ContainerManagedPricingService {
+                  private final DiscountRepo repo;
+                  ContainerManagedPricingService(DiscountRepo repo) {
+                      this.repo = Objects.requireNonNull(repo);
+                  }
+                  int getDiscount() { return repo.rate(); }
+              }
+
+              // Mô phỏng IoC ApplicationContext với singleton bean scope
+              static class SimpleIocContainer {
+                  private final Map<Class<?>, Object> singletonBeans = new HashMap<>();
+
+                  <T> void registerSingleton(Class<T> type, T bean) { singletonBeans.put(type, bean); }
+                  @SuppressWarnings("unchecked")
+                  <T> T getBean(Class<T> type) { return (T) singletonBeans.get(type); }
+              }
+
+              public static void main(String[] args) {
+                  DiscountRepo prodRepo = () -> 15;
+
+                  // 1. Before: Bean do container tạo != GoF getInstance(), và GoF instance thiếu dependency -> NPE
+                  var containerBean = new DualManagedPricingService(prodRepo);
+                  var gofInstance = DualManagedPricingService.getInstance();
+                  boolean npeOnGof = false;
+                  try { gofInstance.getDiscount(); } catch (NullPointerException ex) { npeOnGof = true; }
+                  if (containerBean == gofInstance || !npeOnGof) {
+                      throw new AssertionError("Before must demonstrate split instances and missing DI dependency");
+                  }
+
+                  // 2. After: Mọi consumer đều nhận cùng 1 bean singleton từ IoC Container với đầy đủ dependency
+                  var ioc = new SimpleIocContainer();
+                  ioc.registerSingleton(ContainerManagedPricingService.class, new ContainerManagedPricingService(prodRepo));
+
+                  var consumer1Ref = ioc.getBean(ContainerManagedPricingService.class);
+                  var consumer2Ref = ioc.getBean(ContainerManagedPricingService.class);
+                  if (consumer1Ref != consumer2Ref || consumer1Ref.getDiscount() != 15) {
+                      throw new AssertionError("IoC container must supply the single fully-wired bean instance");
+                  }
+                  System.out.println("UnifiedDiSingletonScopeDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac UnifiedDiSingletonScopeDemo.java && java UnifiedDiSingletonScopeDemo
+            ```
+          - **Case biên tự thử:**
+            1. Kiểm chứng trong `SimpleIocContainer`: khi cần khởi tạo 2 Spring/IoC Context khác nhau cho 2 bài integration test, DI Singleton Scope tách biệt sạch sẽ giữa 2 context, trong khi GoF `static` dính chéo giữa 2 context.
+            2. Loại bỏ hoàn toàn field injection (`@Autowired` trên field private) để dùng constructor injection, giúp trình biên dịch bắt ngay nếu thiếu dependency.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dự án Java chạy nhiều ứng dụng trong cùng máy chủ với các classloader khác nhau; mỗi ứng dụng đều báo đã tạo Singleton riêng dù cùng tên lớp, khiến nhóm cần xác định phạm vi thực tế của một instance duy nhất."
+        resolve: "Nhận diện đúng phạm vi của ClassLoader: nếu mục đích là chia sẻ tài nguyên chung giữa nhiều ứng dụng web trong cùng container, đặt thư viện chứa Singleton ở thư mục thư viện dùng chung của server (shared ClassLoader) hoặc tách trạng thái chia sẻ ra dịch vụ/kho dữ liệu ngoài JVM (Redis/DB). Ngược lại, nếu mỗi ứng dụng cần cô lập riêng, việc mỗi ClassLoader có một instance riêng là hành vi mong muốn."
+        knowledge: "Trong JVM, danh tính của một lớp không chỉ là tên đầy đủ (package.ClassName) mà là cặp (ClassLoader, ClassName). Do đó một biến static trong Java Singleton thực chất chỉ duy nhất trong phạm vi một ClassLoader chứ không phải toàn bộ JVM nếu có nhiều ClassLoader độc lập."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Trong JVM, danh tính thực sự của một lớp được xác định bởi cặp **`(ClassLoader, BinaryClassName)`**. Khi một máy chủ ứng dụng (như Tomcat, hệ thống OSGi hoặc plugin) chạy hai ứng dụng web với hai `ClassLoader` cô lập nhau và cả hai đều đóng gói cùng file `.jar` chứa lớp `GlobalRegistrySingleton`, JVM sẽ nạp hai bản sao `Class` riêng biệt và tạo ra **hai đối tượng Singleton khác nhau** trong cùng một tiến trình JVM!
+          - **Phản ví dụ sự cố:**
+            1. `WebApp-1` (nạp bởi `LoaderA`) gọi `GlobalRegistrySingleton.getInstance()` -> tạo `Instance@111`.
+            2. `WebApp-2` (nạp bởi `LoaderB`) gọi `GlobalRegistrySingleton.getInstance()` -> tạo `Instance@222`.
+            3. `WebApp-1` đăng ký dữ liệu vào `Instance@111`, `WebApp-2` đọc từ `Instance@222` và thấy trống rỗng!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `ClassLoaderScopeSingletonDemo.java`:
+
+          ```java
+          import java.io.*;
+          import java.util.*;
+
+          public class ClassLoaderScopeSingletonDemo {
+
+              public static class ScopedSingleton {
+                  private static final ScopedSingleton INSTANCE = new ScopedSingleton();
+                  private final String id = UUID.randomUUID().toString();
+                  public static ScopedSingleton getInstance() { return INSTANCE; }
+                  public String getInstanceId() { return id; }
+              }
+
+              // ClassLoader tùy biến nạp lại bytecode của ScopedSingleton một cách cô lập (Child-first)
+              static class IsolatedAppClassLoader extends ClassLoader {
+                  private final String targetClassName;
+                  private final byte[] classBytes;
+
+                  IsolatedAppClassLoader(String targetClassName, byte[] classBytes) {
+                      super(ClassLoaderScopeSingletonDemo.class.getClassLoader());
+                      this.targetClassName = targetClassName;
+                      this.classBytes = classBytes;
+                  }
+
+                  @Override
+                  public Class<?> loadClass(String name) throws ClassNotFoundException {
+                      if (name.equals(targetClassName)) {
+                          return defineClass(name, classBytes, 0, classBytes.length);
+                      }
+                      return super.loadClass(name);
+                  }
+              }
+
+              private static byte[] readClassBytes(Class<?> clazz) throws IOException {
+                  String resource = clazz.getName().replace('.', '/') + ".class";
+                  try (InputStream is = clazz.getClassLoader().getResourceAsStream(resource)) {
+                      return Objects.requireNonNull(is).readAllBytes();
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  byte[] bytes = readClassBytes(ScopedSingleton.class);
+                  String targetName = ScopedSingleton.class.getName();
+
+                  // 1. BEFORE (Hiểu nhầm phạm vi): 2 ClassLoader cô lập nạp cùng 1 lớp -> sinh 2 Singleton khác nhau!
+                  var loaderApp1 = new IsolatedAppClassLoader(targetName, bytes);
+                  var loaderApp2 = new IsolatedAppClassLoader(targetName, bytes);
+
+                  Class<?> cls1 = loaderApp1.loadClass(targetName);
+                  Class<?> cls2 = loaderApp2.loadClass(targetName);
+                  Object inst1 = cls1.getMethod("getInstance").invoke(null);
+                  Object inst2 = cls2.getMethod("getInstance").invoke(null);
+                  String id1 = (String) cls1.getMethod("getInstanceId").invoke(inst1);
+                  String id2 = (String) cls2.getMethod("getInstanceId").invoke(inst2);
+
+                  if (cls1 == cls2 || id1.equals(id2)) {
+                      throw new AssertionError("Isolated ClassLoaders must produce distinct Singleton instances");
+                  }
+
+                  // 2. AFTER (Chia sẻ qua Shared Parent ClassLoader hoặc kho ngoài JVM): 2 ứng dụng nhận cùng 1 instance
+                  var sharedParent = ClassLoaderScopeSingletonDemo.class.getClassLoader();
+                  Class<?> sharedClsA = sharedParent.loadClass(targetName);
+                  Class<?> sharedClsB = sharedParent.loadClass(targetName);
+                  Object sharedInstA = sharedClsA.getMethod("getInstance").invoke(null);
+                  Object sharedInstB = sharedClsB.getMethod("getInstance").invoke(null);
+
+                  if (sharedInstA != sharedInstB) {
+                      throw new AssertionError("Shared parent ClassLoader must return the single shared instance");
+                  }
+                  System.out.println("ClassLoaderScopeSingletonDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ClassLoaderScopeSingletonDemo.java && java ClassLoaderScopeSingletonDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử ép kiểu trực tiếp `ScopedSingleton s = (ScopedSingleton) inst1;`: quan sát JVM ném `ClassCastException` vì cùng tên lớp nhưng khác `ClassLoader` thì JVM coi là hai kiểu dữ liệu khác nhau!
+            2. Thiết kế giải pháp thay thế bằng dịch vụ ngoài JVM (Redis/DB) khi hai ứng dụng chạy ở hai container/JVM hoàn toàn tách biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một hệ thống phân tích sự kiện dùng Singleton để lưu ngưỡng cảnh báo, nhưng bài thử ở tenant A thay ngưỡng làm tenant B nhận nhiều cảnh báo sai; nhóm cần xem xét phạm vi cấu hình và giới hạn chia sẻ trong ứng dụng đa tenant."
+        resolve: "Tái cấu trúc bộ lưu ngưỡng cảnh báo từ cấu hình đơn toàn cục thành kho cấu hình theo khóa TenantId (ví dụ TenantAlertConfigProvider trả về AlertThreshold riêng cho từng tenantId, hoặc nạp theo ngữ cảnh tenant từ DB/cache phân tách theo tenant). Không cho phép một tenant ghi đè giá trị mặc định dùng chung của các tenant khác."
+        knowledge: "Ứng dụng đa khách hàng (multi-tenant) đòi hỏi sự cô lập dữ liệu và cấu hình theo từng tenant. Áp dụng Singleton lưu một bộ tham số phẳng duy nhất cho toàn hệ thống phá vỡ ranh giới cô lập giữa các khách hàng."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lưu ngưỡng cảnh báo (`errorThreshold`) dưới dạng một biến đơn lẻ cấp hệ thống bên trong Singleton dùng chung cho mọi khách hàng (tenant). Trong hệ thống multi-tenant, hành động cấu hình của Tenant A ghi đè trực tiếp giá trị dùng chung, phá vỡ ranh giới cô lập và gây báo động giả cho Tenant B.
+          - **Phản ví dụ sự cố:**
+            1. Ngưỡng mặc định hệ thống là `100 lỗi/phút`.
+            2. Tenant A chạy bài test stress đặt ngưỡng xuống `5 lỗi/phút` trên `AlertSingleton`.
+            3. Tenant B đang có `20 lỗi/phút` (bình thường theo SLA của B) bị bắn hàng loạt cảnh báo giả!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `TenantScopedThresholdProviderDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class TenantScopedThresholdProviderDemo {
+
+              // BEFORE: Một giá trị ngưỡng phẳng trong Singleton dùng chung cho mọi tenant
+              enum GlobalFlatThresholdSingleton {
+                  INSTANCE;
+                  int errorThreshold = 100;
+                  boolean shouldAlert(int errors) { return errors > errorThreshold; }
+              }
+
+              // AFTER: Kho cấu hình phân tách theo tenantId (không cho phép tenant này ghi đè tenant khác)
+              static class TenantAlertConfigProvider {
+                  private final int defaultThreshold;
+                  private final ConcurrentHashMap<String, Integer> thresholdsByTenant = new ConcurrentHashMap<>();
+
+                  TenantAlertConfigProvider(int defaultThreshold) {
+                      this.defaultThreshold = defaultThreshold;
+                  }
+
+                  void setThreshold(String tenantId, int threshold) {
+                      thresholdsByTenant.put(Objects.requireNonNull(tenantId), threshold);
+                  }
+
+                  boolean shouldAlert(String tenantId, int errors) {
+                      int limit = thresholdsByTenant.getOrDefault(tenantId, defaultThreshold);
+                      return errors > limit;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Tenant A hạ ngưỡng xuống 5 -> Tenant B có 20 lỗi bị báo động giả
+                  GlobalFlatThresholdSingleton.INSTANCE.errorThreshold = 5;
+                  if (!GlobalFlatThresholdSingleton.INSTANCE.shouldAlert(20)) {
+                      throw new AssertionError("Before must show tenant A change spilling over to tenant B");
+                  }
+
+                  // 2. After: Tenant A đổi ngưỡng thành 5; Tenant B vẫn giữ ngưỡng mặc định 100 (hoặc riêng 50)
+                  var provider = new TenantAlertConfigProvider(100);
+                  provider.setThreshold("TENANT-A", 5);
+                  provider.setThreshold("TENANT-B", 50);
+
+                  if (!provider.shouldAlert("TENANT-A", 20)) {
+                      throw new AssertionError("TENANT-A with threshold=5 must alert at 20");
+                  }
+                  if (provider.shouldAlert("TENANT-B", 20)) {
+                      throw new AssertionError("TENANT-B with threshold=50 must NOT alert at 20");
+                  }
+                  if (provider.shouldAlert("TENANT-C", 20)) {
+                      throw new AssertionError("TENANT-C using default=100 must NOT alert at 20");
+                  }
+                  System.out.println("TenantScopedThresholdProviderDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac TenantScopedThresholdProviderDemo.java && java TenantScopedThresholdProviderDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp gọi `shouldAlert(null, 20)`: bắt buộc kiểm tra `tenantId != null && !tenantId.isBlank()` tại cổng biên để ngăn lỗi rơi nhầm về cấu hình mặc định khi thiếu header tenant.
+            2. Đảm bảo không có API công khai nào cho phép một tenant sửa `defaultThreshold` toàn hệ thống.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Điểm nghẽn tài nguyên, khởi tạo thất bại, serialization và khả năng kiểm thử"
+    cases:
+      - index: 0
+        situation: "Ứng dụng thanh toán có một Singleton giữ kết nối database duy nhất cho toàn bộ truy vấn, khi tải tăng các yêu cầu phải chờ nhau dù database còn nhiều năng lực; nhóm cần đánh giá liệu yêu cầu chia sẻ bộ quản lý có đồng nghĩa với chia sẻ đúng một tài nguyên hay không."
+        resolve: "Thay thế một kết nối đơn lẻ bằng DataSource và Connection Pool (như HikariCP) — trong đó bản thân đối tượng quản lý pool có thể là duy nhất (singleton-scoped manager), nhưng nó cấp phát và tái sử dụng một tập hợp gồm nhiều kết nối vật lý song song cho các luồng request. Đóng kết nối (trả về pool) ngay sau mỗi truy vấn để tránh giữ khóa lâu."
+        knowledge: "Yêu cầu chia sẻ một bộ điều phối quản lý tài nguyên (shared resource manager) khác hoàn toàn với việc ép mọi luồng dùng chung đúng một tài nguyên vật lý không an toàn luồng (single connection). Connection Pool giải quyết bài toán tái sử dụng kết nối đắt đỏ mà vẫn hỗ trợ xử lý đồng thời."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **"có một bộ quản lý tài nguyên duy nhất (Singleton Pool Manager)"** với **"chỉ giữ một kết nối vật lý duy nhất (Single Connection)"**. Một kết nối DB (`java.sql.Connection`) không an toàn luồng và chỉ chạy tuần tự từng truy vấn một; dùng Singleton giữ đúng 1 kết nối khiến toàn bộ 100 luồng phải xếp hàng chờ nhau dù Database server đủ sức xử lý song song hàng chục kết nối!
+          - **Phản ví dụ sự cố:**
+            1. `DbSingleton` giữ đúng 1 `Connection` với khóa `synchronized` trên `executeQuery()`.
+            2. 8 luồng thanh toán đồng thời chạy truy vấn mất `20ms` mỗi truy vấn -> bị tuần tự hóa thành `8 * 20ms = 160ms` thay vì `20ms`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `SingletonConnectionPoolDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class SingletonConnectionPoolDemo {
+
+              static class SimulatedDbConnection {
+                  final int id;
+                  SimulatedDbConnection(int id) { this.id = id; }
+                  String query(String sql) {
+                      try { Thread.sleep(20); } catch (InterruptedException ignored) {}
+                      return "RES#" + id + ":" + sql;
+                  }
+              }
+
+              // BEFORE: Singleton giữ 1 kết nối vật lý duy nhất -> mọi truy vấn xếp hàng tuần tự
+              static class SingleConnectionSingleton {
+                  private final SimulatedDbConnection onlyConn = new SimulatedDbConnection(1);
+                  synchronized String execute(String sql) {
+                      return onlyConn.query(sql);
+                  }
+              }
+
+              // AFTER: Singleton-scoped Pool Manager quản lý N kết nối song song + trả về pool sau khi dùng
+              static class ConnectionPoolManager {
+                  private final BlockingQueue<SimulatedDbConnection> pool;
+
+                  ConnectionPoolManager(int poolSize) {
+                      this.pool = new ArrayBlockingQueue<>(poolSize);
+                      for (int i = 1; i <= poolSize; i++) pool.add(new SimulatedDbConnection(i));
+                  }
+
+                  String execute(String sql) throws InterruptedException {
+                      SimulatedDbConnection conn = pool.take(); // Mượn 1 kết nối rảnh
+                      try {
+                          return conn.query(sql);
+                      } finally {
+                          pool.offer(conn); // Luôn trả kết nối về pool
+                      }
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  int concurrentQueries = 8;
+
+                  // 1. Before: 8 truy vấn * 20ms trên 1 kết nối -> tốn >= 160ms
+                  var single = new SingleConnectionSingleton();
+                  long t1 = System.nanoTime();
+                  try (ExecutorService ex = Executors.newFixedThreadPool(8)) {
+                      List<Future<String>> fs = new ArrayList<>();
+                      for (int i = 0; i < concurrentQueries; i++) fs.add(ex.submit(() -> single.execute("SELECT 1")));
+                      for (var f : fs) f.get();
+                  }
+                  long beforeMs = (System.nanoTime() - t1) / 1_000_000;
+
+                  // 2. After: 1 Pool Manager (poolSize=8) -> 8 truy vấn chạy song song chỉ tốn ~20-40ms!
+                  var poolManager = new ConnectionPoolManager(8);
+                  long t2 = System.nanoTime();
+                  try (ExecutorService ex = Executors.newFixedThreadPool(8)) {
+                      List<Future<String>> fs = new ArrayList<>();
+                      for (int i = 0; i < concurrentQueries; i++) fs.add(ex.submit(() -> poolManager.execute("SELECT 1")));
+                      for (var f : fs) f.get();
+                  }
+                  long afterMs = (System.nanoTime() - t2) / 1_000_000;
+
+                  if (afterMs >= beforeMs) {
+                      throw new AssertionError("Connection pool must beat single-connection singleton (" + beforeMs + "ms vs " + afterMs + "ms)");
+                  }
+                  System.out.println("SingletonConnectionPoolDemo PASSED (before=" + beforeMs + "ms, after=" + afterMs + "ms)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac SingletonConnectionPoolDemo.java && java SingletonConnectionPoolDemo
+            ```
+          - **Case biên tự thử:**
+            1. Giả lập `conn.query(...)` ném ngoại lệ ở giữa: kiểm chứng khối `finally { pool.offer(conn); }` vẫn trả lại đủ 8 kết nối vào pool, tránh rò rỉ kết nối (connection leak).
+            2. Đặt `pool.poll(100, TimeUnit.MILLISECONDS)` thay cho `pool.take()` vô hạn để fail-fast với `PoolTimeoutException` khi pool cạn kiệt.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một trình xử lý cấu hình có Singleton được nạp lúc khởi động, nhưng lỗi đọc tệp ở lần đầu khiến mọi request sau tiếp tục nhận cùng trạng thái lỗi dù tệp đã được sửa; nhóm cần phân tích hành vi khởi tạo thất bại và khả năng phục hồi."
+        resolve: "Không đặt logic I/O có thể thất bại tạm thời bên trong khối static initializer (vì lỗi trong static block làm JVM đánh dấu lớp hỏng vĩnh viễn với NoClassDefFoundError ở các lần gọi sau). Thay vào đó, tách khởi tạo đối tượng nhẹ khỏi bước tải cấu hình, hoặc thực hiện tải lại có kiểm soát khi lần thử trước thất bại (kèm fallback an toàn) để hệ thống tự phục hồi khi tệp cấu hình được sửa."
+        knowledge: "Lỗi xảy ra trong khối khởi tạo tĩnh (ExceptionInInitializerError) khiến lớp không thể nạp lại trong suốt vòng đời ClassLoader đó. Với các tài nguyên I/O có khả năng lỗi tạm thời, không nên gán cứng thành trạng thái thất bại vĩnh viễn tại thời điểm nạp lớp."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Đặt tác vụ I/O có thể gặp lỗi tạm thời (đọc tệp cấu hình, kết nối mạng) trực tiếp bên trong **static initializer / constructor của Singleton tĩnh**. Theo đặc tả JVM, nếu pha `<clinit>` ném ngoại lệ, lần gọi đầu tiên văng `ExceptionInInitializerError` và lớp bị đánh dấu **hỏng vĩnh viễn** — mọi lần truy cập tiếp theo đều văng `NoClassDefFoundError` cho tới khi restart tiến trình dù tệp đã được khôi phục!
+          - **Phản ví dụ sự cố:**
+            1. Lúc khởi động, ổ đĩa mạng gắn tệp `config.yml` chưa sẵn sàng -> `BrokenStaticConfig.getInstance()` ném `ExceptionInInitializerError`.
+            2. 5 giây sau `config.yml` đã có mặt -> lần gọi kế tiếp vẫn văng `NoClassDefFoundError: Could not initialize class BrokenStaticConfig`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `RecoverableConfigInitializationDemo.java`:
+
+          ```java
+          public class RecoverableConfigInitializationDemo {
+
+              static class ExternalConfigSource {
+                  static volatile boolean fileAvailable = false;
+                  static String readConfig() {
+                      if (!fileAvailable) throw new RuntimeException("Temporary I/O error reading config file");
+                      return "TIMEOUT_MS=3000";
+                  }
+              }
+
+              // BEFORE: Thực hiện I/O trong static initializer -> chết lớp vĩnh viễn (NoClassDefFoundError)
+              static class PoisonedStaticSingleton {
+                  static final String VALUE = ExternalConfigSource.readConfig(); // Lỗi trong <clinit>!
+              }
+
+              // AFTER: Khởi tạo đối tượng nhẹ + Tách bước tải có khả năng phục hồi khi tệp sẵn sàng trở lại
+              static final class RecoverableConfigManager {
+                  private static final RecoverableConfigManager INSTANCE = new RecoverableConfigManager();
+                  private volatile String cachedValue;
+
+                  private RecoverableConfigManager() {} // Nhẹ, không I/O!
+                  static RecoverableConfigManager getInstance() { return INSTANCE; }
+
+                  String getConfigOrThrowRecoverable() {
+                      String v = cachedValue;
+                      if (v == null) {
+                          synchronized (this) {
+                              if (cachedValue == null) {
+                                  cachedValue = ExternalConfigSource.readConfig(); // Thất bại không làm hỏng Class!
+                              }
+                              v = cachedValue;
+                          }
+                      }
+                      return v;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ExternalConfigSource.fileAvailable = false;
+
+                  // 1. Before: Lỗi lần đầu trong static init -> dù fileAvailable=true sau đó, lớp vẫn chết vĩnh viễn!
+                  boolean firstFailed = false;
+                  try { String ignored = PoisonedStaticSingleton.VALUE; } catch (ExceptionInInitializerError e) { firstFailed = true; }
+
+                  ExternalConfigSource.fileAvailable = true; // Tệp đã được sửa!
+                  boolean secondPermFailed = false;
+                  try { String ignored = PoisonedStaticSingleton.VALUE; } catch (NoClassDefFoundError e) { secondPermFailed = true; }
+                  if (!firstFailed || !secondPermFailed) {
+                      throw new AssertionError("Before must demonstrate permanent NoClassDefFoundError poisoning");
+                  }
+
+                  // 2. After: Lỗi lần đầu khi file chưa sẵn sàng; sau khi sửa fileAvailable=true -> phục hồi ngay!
+                  ExternalConfigSource.fileAvailable = false;
+                  boolean transientFailed = false;
+                  try {
+                      RecoverableConfigManager.getInstance().getConfigOrThrowRecoverable();
+                  } catch (RuntimeException ex) {
+                      transientFailed = true;
+                  }
+                  if (!transientFailed) throw new AssertionError();
+
+                  ExternalConfigSource.fileAvailable = true;
+                  String recovered = RecoverableConfigManager.getInstance().getConfigOrThrowRecoverable();
+                  if (!"TIMEOUT_MS=3000".equals(recovered)) {
+                      throw new AssertionError("Recoverable singleton must succeed once file is fixed");
+                  }
+                  System.out.println("RecoverableConfigInitializationDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac RecoverableConfigInitializationDemo.java && java RecoverableConfigInitializationDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thêm chính sách **Safe Default Fallback**: nếu `ExternalConfigSource.readConfig()` lỗi ở lần gọi đầu tiên, trả về giá trị mặc định an toàn kèm cờ cảnh báo thay vì văng ngoại lệ trực tiếp ra API người dùng.
+            2. Đặt cooldown retry (ví dụ không thử đọc lại tệp quá 1 lần/giây) nếu nguồn cấu hình là HTTP server từ xa đang sập.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện xuất báo cáo lưu đối tượng Singleton bằng serialization để cache kết quả khởi động, sau khi khôi phục xuất hiện instance mới khác đối tượng đang chạy; nhóm cần đánh giá hợp đồng duy nhất trong quá trình ghi và đọc đối tượng."
+        resolve: "Nếu Singleton không thực sự cần tuần tự hóa trạng thái, bỏ implements Serializable và chỉ tuần tự hóa đối tượng dữ liệu thuần (DTO). Nếu bắt buộc phải hỗ trợ serialization, cài đặt phương thức private Object readResolve() trả về đúng thể hiện INSTANCE hiện có, hoặc chuyển sang dùng enum Singleton vì Java tự động đảm bảo danh tính duy nhất qua serialization/deserialization."
+        knowledge: "Cơ chế deserialization mặc định của Java (ObjectInputStream) cấp phát một đối tượng mới hoàn toàn trong bộ nhớ mà không gọi constructor, phá vỡ hợp đồng duy nhất của Singleton truyền thống trừ khi có readResolve() hoặc dùng enum."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp Singleton `implements Serializable` mà không cài đặt `readResolve()` (hoặc không dùng `enum`). Khi `ObjectInputStream.readObject()` đọc byte stream từ đĩa, JVM cấp phát một đối tượng mới toanh trên heap bằng cơ chế deserialization mà không đi qua constructor `private` -> tạo ra thể hiện thứ hai khác với `INSTANCE` đang chạy!
+          - **Phản ví dụ sự cố:**
+            1. Ghi `BrokenSerializableSingleton.INSTANCE` ra tệp cache byte.
+            2. Đọc lại bằng `ObjectInputStream.readObject()` -> `restored != BrokenSerializableSingleton.INSTANCE` (`restored.hashCode() != INSTANCE.hashCode()`), làm trạng thái giữa các nơi nắm giữ hai bản sao lệch nhau!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `SerializableSingletonReadResolveDemo.java`:
+
+          ```java
+          import java.io.*;
+
+          public class SerializableSingletonReadResolveDemo {
+
+              // BEFORE: Implements Serializable nhưng thiếu readResolve() -> deserialization tạo instance mới!
+              static class BrokenSerializableSingleton implements Serializable {
+                  static final BrokenSerializableSingleton INSTANCE = new BrokenSerializableSingleton();
+                  private BrokenSerializableSingleton() {}
+              }
+
+              // AFTER 1: Cài đặt readResolve() trả về đúng INSTANCE duy nhất (đồng thời đánh dấu transient các trường không cần lưu)
+              static class ReadResolveSingleton implements Serializable {
+                  static final ReadResolveSingleton INSTANCE = new ReadResolveSingleton();
+                  private ReadResolveSingleton() {}
+
+                  private Object readResolve() {
+                      return INSTANCE;
+                  }
+              }
+
+              // AFTER 2 (Đơn giản và an toàn nhất): Enum Singleton được JVM bảo toàn danh tính khi serialize
+              enum EnumSerializableSingleton {
+                  INSTANCE;
+              }
+
+              private static <T> T roundTripSerialize(T obj) throws Exception {
+                  ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                  try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+                      oos.writeObject(obj);
+                  }
+                  try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(baos.toByteArray()))) {
+                      @SuppressWarnings("unchecked")
+                      T copy = (T) ois.readObject();
+                      return copy;
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: Deserialization tạo ra instance thứ 2 khác INSTANCE gốc
+                  BrokenSerializableSingleton brokenCopy = roundTripSerialize(BrokenSerializableSingleton.INSTANCE);
+                  if (brokenCopy == BrokenSerializableSingleton.INSTANCE) {
+                      throw new AssertionError("Before must demonstrate duplicate instance after deserialization");
+                  }
+
+                  // 2. After 1 (readResolve): Luôn trả về đúng INSTANCE duy nhất
+                  ReadResolveSingleton safeCopy = roundTripSerialize(ReadResolveSingleton.INSTANCE);
+                  if (safeCopy != ReadResolveSingleton.INSTANCE) {
+                      throw new AssertionError("readResolve() must preserve exact singleton identity");
+                  }
+
+                  // 3. After 2 (Enum): Tự động giữ nguyên danh tính == không cần readResolve()
+                  EnumSerializableSingleton enumCopy = roundTripSerialize(EnumSerializableSingleton.INSTANCE);
+                  if (enumCopy != EnumSerializableSingleton.INSTANCE) {
+                      throw new AssertionError("Enum singleton must preserve identity across serialization");
+                  }
+                  System.out.println("SerializableSingletonReadResolveDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac SerializableSingletonReadResolveDemo.java && java SerializableSingletonReadResolveDemo
+            ```
+          - **Case biên tự thử:**
+            1. Kiểm chứng trường hợp tốt hơn về thiết kế: tách dữ liệu báo cáo thành một `record ReportCacheDto(...) implements Serializable` thuần túy để cache xuống đĩa, và bỏ hẳn `Serializable` khỏi lớp dịch vụ Singleton.
+            2. Đánh dấu các trường trạng thái không nên tuần tự hóa bằng `transient` nếu bắt buộc dùng `readResolve()`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong ứng dụng quản lý kho, Singleton phụ thuộc vào một service khác được cấu hình muộn, nhưng instance được truy cập lần đầu trong giai đoạn khởi tạo hệ thống và giữ dependency chưa sẵn sàng; nhóm cần phân tích thứ tự khởi động và ràng buộc vòng đời."
+        resolve: "Loại bỏ việc Singleton tự kéo dependency chưa sẵn sàng qua trạng thái tĩnh lúc nạp lớp; chuyển sang Dependency Injection để IoC Container tự giải quyết đồ thị phụ thuộc theo đúng thứ tự khởi tạo (truyền ConfigService đã sẵn sàng vào constructor). Nếu không dùng DI container, trì hoãn truy cập tới sau khi pha lắp ráp ứng dụng hoàn tất và kiểm tra điều kiện sẵn sàng tường minh."
+        knowledge: "Các Singleton truy cập chéo nhau qua getInstance() tạo ra đồ thị khởi tạo ẩn (hidden initialization order dependency) rất dễ gặp lỗi khi một thành phần được gọi sớm trước pha cấu hình. Dependency Injection tường minh giúp thứ tự khởi tạo xác định và kiểm chứng được lúc khởi động."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Tạo ra **đồ thị phụ thuộc ẩn về thứ tự khởi tạo (`hidden initialization order dependency`)**: `InventorySingleton` tự gọi `ConfigSingleton.getEndpoint()` ngay trong constructor tĩnh của mình, trước khi `Bootstrap` kịp nạp cấu hình vào `ConfigSingleton`. Kết quả là `InventorySingleton` đóng băng giá trị `null` từ lúc khởi tạo sớm!
+          - **Phản ví dụ sự cố:**
+            1. Startup gọi `InventorySingleton.warmup()` trước `ConfigSingleton.init("https://wms.internal")`.
+            2. `InventorySingleton` lưu `this.endpoint = ConfigSingleton.endpoint` (đang là `null`!).
+            3. Sau đó `ConfigSingleton.init(...)` chạy xong, nhưng `InventorySingleton` vẫn giữ `endpoint == null` suốt vòng đời!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `ExplicitDiStartupOrderDemo.java`:
+
+          ```java
+          import java.util.*;
+
+          public class ExplicitDiStartupOrderDemo {
+
+              // BEFORE: Hai Singleton truy cập tĩnh lẫn nhau tạo lỗi thứ tự khởi động ngầm
+              static class ConfigSingleton {
+                  static String endpoint; // Chưa sẵn sàng cho tới khi init() được gọi!
+                  static void init(String url) { endpoint = url; }
+              }
+
+              static class InventorySingleton {
+                  static final InventorySingleton INSTANCE = new InventorySingleton();
+                  final String capturedEndpoint;
+                  private InventorySingleton() {
+                      // Lỗi: Chụp endpoint ngay lúc nạp lớp trước khi ConfigSingleton.init() chạy!
+                      this.capturedEndpoint = ConfigSingleton.endpoint;
+                  }
+              }
+
+              // AFTER: Composition Root ép thứ tự khởi tạo tường minh bằng Dependency Injection
+              record ReadyConfig(String endpoint) {
+                  ReadyConfig {
+                      if (endpoint == null || endpoint.isBlank()) throw new IllegalStateException("Config not ready!");
+                  }
+              }
+
+              static class InventoryService {
+                  private final ReadyConfig config;
+                  // Compiler + Runtime ép buộc ReadyConfig phải tồn tại hợp lệ TRƯỚC khi tạo được InventoryService!
+                  InventoryService(ReadyConfig config) {
+                      this.config = Objects.requireNonNull(config);
+                  }
+                  String endpoint() { return config.endpoint(); }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Truy cập InventorySingleton trước khi ConfigSingleton.init() -> đóng băng null vĩnh viễn
+                  InventorySingleton premature = InventorySingleton.INSTANCE;
+                  ConfigSingleton.init("https://wms.internal");
+                  if (premature.capturedEndpoint != null) {
+                      throw new AssertionError("Before must demonstrate captured null due to startup order bug");
+                  }
+
+                  // 2. After: Composition Root khởi tạo ReadyConfig trước rồi mới tiêm vào InventoryService
+                  ReadyConfig cfg = new ReadyConfig("https://wms.internal");
+                  InventoryService inventory = new InventoryService(cfg);
+                  if (!"https://wms.internal".equals(inventory.endpoint())) {
+                      throw new AssertionError("DI must guarantee initialized dependency before service construction");
+                  }
+                  System.out.println("ExplicitDiStartupOrderDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ExplicitDiStartupOrderDemo.java && java ExplicitDiStartupOrderDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử tạo `new ReadyConfig("")` trước khi nạp xong URL: xác minh hệ thống fail-fast ngay lúc khởi động với `IllegalStateException` thay vì khởi động thành công rồi mới văng `NullPointerException` khi có khách hàng gọi API.
+            2. Vẽ đồ thị khởi tạo của 3 thành phần (`EnvLoader -> ReadyConfig -> InventoryService`) để xác nhận thứ tự luôn đơn hướng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Dịch vụ API giữ một Singleton thống kê request trong bộ nhớ, nhưng sau khi pod restart các chỉ số bị đặt lại và không khớp hệ thống giám sát; nhóm cần đánh giá giới hạn lưu trữ lâu dài của trạng thái gắn với một tiến trình."
+        resolve: "Không coi bộ đếm trong bộ nhớ của một Singleton là nguồn dữ liệu bền vững. Đẩy các chỉ số thống kê sang hệ thống thu thập metric và cơ sở dữ liệu chuỗi thời gian chuyên dụng (như Micrometer/Prometheus hoặc đẩy batch định kỳ ra kho lưu trữ bền vững), để trạng thái trong RAM chỉ phản ánh số liệu theo vòng đời phiên sống của pod hiện tại."
+        knowledge: "Trạng thái lưu thuần túy trong bộ nhớ của Singleton gắn liền với vòng đời tiến trình (volatile in-memory state) và sẽ mất sạch khi tiến trình tắt, gặp sự cố hoặc pod tái tạo. Các số liệu tích lũy dài hạn đòi hỏi lưu trữ bền vững bên ngoài tiến trình."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa **trạng thái tạm trong RAM của tiến trình** (volatile in-memory state gắn với vòng đời pod) và **dữ liệu lịch sử bền vững** (durable state). Khi pod restart do triển khai bản mới hoặc OOM, bộ nhớ heap bị hủy, toàn bộ bộ đếm tích lũy trong Singleton bị đặt lại về `0`.
+          - **Phản ví dụ sự cố:**
+            1. Pod đã phục vụ `5.000` request; `ApiStatsSingleton.totalRequests == 5000`.
+            2. Pod bị Kubernetes restart -> instance mới khởi tạo lại `totalRequests = 0`.
+            3. Báo cáo API thấy tụt từ `5.000` về `12`, không khớp tổng thực tế trên Gateway!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `ExternalMetricsPersistenceDemo.java`:
+
+          ```java
+          import java.util.concurrent.atomic.AtomicLong;
+
+          public class ExternalMetricsPersistenceDemo {
+
+              // BEFORE: Lưu thống kê dài hạn trong RAM của Singleton -> mất sạch khi pod restart
+              static class EphemeralStatsSingleton {
+                  private final AtomicLong totalRequests = new AtomicLong(0);
+                  void record() { totalRequests.incrementAndGet(); }
+                  long total() { return totalRequests.get(); }
+              }
+
+              // AFTER: Đẩy delta/counter ra kho chuỗi thời gian bền vững ngoài tiến trình (Prometheus/TSDB/DB)
+              static class ExternalTimeSeriesStore {
+                  private long persistedTotal = 0;
+                  synchronized void addRequests(long delta) { persistedTotal += delta; }
+                  synchronized long queryCumulativeTotal() { return persistedTotal; }
+              }
+
+              static class PodMetricReporter {
+                  private final AtomicLong unpushedDelta = new AtomicLong(0);
+                  private final ExternalTimeSeriesStore externalStore;
+
+                  PodMetricReporter(ExternalTimeSeriesStore externalStore) { this.externalStore = externalStore; }
+
+                  void recordRequest() { unpushedDelta.incrementAndGet(); }
+
+                  // Scrape định kỳ hoặc flush trước graceful shutdown
+                  void flush() {
+                      long delta = unpushedDelta.getAndSet(0);
+                      if (delta > 0) externalStore.addRequests(delta);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Pod restart -> mất sạch 500 request đã ghi
+                  var oldPod = new EphemeralStatsSingleton();
+                  for (int i = 0; i < 500; i++) oldPod.record();
+                  oldPod = new EphemeralStatsSingleton(); // Pod restart!
+                  if (oldPod.total() != 0) throw new AssertionError();
+
+                  // 2. After: Pod 1 xử lý 500 request, flush ra kho bền vững; Pod 2 thay thế xử lý thêm 200 -> tổng vẫn đủ 700
+                  var externalTsdb = new ExternalTimeSeriesStore();
+                  var pod1 = new PodMetricReporter(externalTsdb);
+                  for (int i = 0; i < 500; i++) pod1.recordRequest();
+                  pod1.flush(); // Graceful shutdown / scrape trước khi pod 1 tắt
+
+                  var pod2 = new PodMetricReporter(externalTsdb);
+                  for (int i = 0; i < 200; i++) pod2.recordRequest();
+                  pod2.flush();
+
+                  if (externalTsdb.queryCumulativeTotal() != 700) {
+                      throw new AssertionError("Cumulative metrics must survive pod restarts via external store");
+                  }
+                  System.out.println("ExternalMetricsPersistenceDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ExternalMetricsPersistenceDemo.java && java ExternalMetricsPersistenceDemo
+            ```
+          - **Case biên tự thử:**
+            1. Mô phỏng trường hợp **crash đột ngột** (`SIGKILL` trước khi kịp gọi `pod1.flush()`): giải thích vì sao khoảng thời gian giữa 2 lần scrape/flush ngắn (ví dụ 15 giây) hoặc dùng `increase()`/`rate()` trên counter đơn điệu của Prometheus giúp hệ thống giám sát vẫn tính đúng xu hướng thay vì phụ thuộc counter tuyệt đối trong RAM.
+            2. Đảm bảo nếu gửi mạng tới `ExternalTimeSeriesStore` thất bại tạm thời thì `unpushedDelta` không bị mất.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm dùng Singleton để cung cấp logger chung nhưng sau khi chạy kiểm thử không thể thay logger bằng bản ghi giả để xác nhận thông báo; nhóm cần phân tích mức độ phụ thuộc toàn cục và khả năng thay thế thành phần trong kiểm thử."
+        resolve: "Tiêm phụ thuộc Logger hoặc cổng ghi nhận sự kiện nghiệp vụ (AuditEventSink) qua constructor thay vì gọi cứng AppLogger.getInstance().log(...) bên trong lớp nghiệp vụ. Trong kiểm thử đơn vị, dễ dàng truyền mock hoặc spy implementation để xác nhận chính xác thông báo đã được ghi."
+        knowledge: "Lời gọi tĩnh tới Singleton.getInstance() tạo ra phụ thuộc cứng (hard-coded static coupling) mà không thể thay thế bằng đa hình khi kiểm thử. Tách biệt giữa duy nhất một thể hiện ở runtime (DI singleton scope) và truy cập toàn cục qua biến tĩnh là chìa khóa để giữ khả năng kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lớp nghiệp vụ gọi tĩnh trực tiếp `AppLogger.getInstance().log(...)` bên trong logic xử lý (**hard-coded static coupling**). Vì lời gọi phương thức tĩnh gắn chặt vào lớp cụ thể lúc biên dịch và không đi qua interface đa hình, bài test đơn vị không thể thay thế Logger bằng bản Spy/Fake để kiểm chứng thông báo kiểm toán đã được ghi đúng hay chưa.
+          - **Phản ví dụ sự cố:**
+            1. `OrderProcessor.cancelOrder()` gọi `AppLogger.getInstance().log("CANCEL:" + id)`.
+            2. Trong unit test, `AppLogger` chỉ in ra `System.out` hoặc ghi file cứng -> test không có cách nào khẳng định `assertLogged("CANCEL:O-1")` một cách cô lập và sạch sẽ!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `InjectableLoggerPortDemo.java`:
+
+          ```java
+          import java.util.*;
+
+          public class InjectableLoggerPortDemo {
+
+              // BEFORE: Gọi tĩnh Singleton cụ thể -> không thể thay thế bằng Spy trong unit test
+              enum HardcodedAppLogger {
+                  INSTANCE;
+                  void log(String msg) { /* Ghi ra console/file cố định */ }
+              }
+
+              static class CoupledOrderProcessor {
+                  void cancelOrder(String orderId) {
+                      HardcodedAppLogger.INSTANCE.log("CANCELLED:" + orderId); // Khó kiểm thử hành vi log!
+                  }
+              }
+
+              // AFTER: Giao diện trừu tượng + Constructor Injection (Production dùng 1 singleton instance, Test dùng Spy)
+              interface AuditSink {
+                  void record(String event);
+              }
+
+              static class TestableOrderProcessor {
+                  private final AuditSink auditSink;
+                  TestableOrderProcessor(AuditSink auditSink) { this.auditSink = auditSink; }
+
+                  void cancelOrder(String orderId) {
+                      auditSink.record("CANCELLED:" + orderId);
+                  }
+              }
+
+              // Test Double (Spy) cực gọn cho Unit Test
+              static class InMemorySpyAuditSink implements AuditSink {
+                  final List<String> capturedEvents = new ArrayList<>();
+                  @Override public void record(String event) { capturedEvents.add(event); }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Gọi được hàm nhưng không thể xác minh nội dung đã log qua interface cô lập
+                  new CoupledOrderProcessor().cancelOrder("O-1");
+
+                  // 2. After: Test tiêm InMemorySpyAuditSink để khẳng định chính xác sự kiện nghiệp vụ được ghi
+                  var spy = new InMemorySpyAuditSink();
+                  var processor = new TestableOrderProcessor(spy);
+                  processor.cancelOrder("O-99");
+
+                  if (!spy.capturedEvents.equals(List.of("CANCELLED:O-99"))) {
+                      throw new AssertionError("Unit test must verify exact audit event via injected Spy");
+                  }
+                  System.out.println("InjectableLoggerPortDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac InjectableLoggerPortDemo.java && java InjectableLoggerPortDemo
+            ```
+          - **Case biên tự thử:**
+            1. Trong môi trường production, tạo một triển khai `ProductionConsoleAuditSink implements AuditSink` cấu hình ở phạm vi singleton của DI container và tiêm vào `TestableOrderProcessor` — vừa đảm bảo chỉ 1 thể hiện duy nhất lúc chạy thật, vừa giữ khả năng test 100%.
+            2. Kiểm tra trường hợp `orderId == null`: viết test xác minh `auditSink.record(...)` **không** bị gọi khi dữ liệu đầu vào không hợp lệ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Ghép cặp toàn cục, giả định một instance và chi phí vòng đời tài nguyên"
+    cases:
+      - index: 0
+        situation: "Ứng dụng game sử dụng Singleton quản lý trạng thái trận đấu đang diễn ra, nhưng khi có hai trận chạy đồng thời trên cùng server thì người chơi trận A nhìn thấy điểm trận B; nhóm cần xác định phạm vi thích hợp của thực thể quản lý phiên chơi."
+        resolve: "Tái mô hình hóa thực thể trận đấu thành một đối tượng miền có định danh (GameSession gắn matchId), quản lý nhiều phiên bản song song trong một MatchRegistry hoặc MatchRepository (ánh xạ matchId sang GameSession). Mọi thao tác cập nhật điểm và đọc trạng thái của người chơi phải truyền đúng matchId của trận đấu mình đang tham gia."
+        knowledge: "Nhầm lẫn giữa hiện tại chỉ có một đối tượng trong kịch bản đơn giản với bản chất nghiệp vụ chỉ tồn tại tối đa một thực thể mãi mãi là sai lầm phổ biến khi lạm dụng Singleton. Phiên chơi, đơn hàng hay giỏ hàng là các thực thể đa thể hiện theo định danh."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhầm lẫn giữa *"ở bản thử nghiệm ban đầu chỉ có 1 trận đấu"* với bất biến *"toàn server chỉ được tồn tại 1 trận đấu mãi mãi"*. Một trận đấu (`GameSession`) là thực thể miền có định danh riêng (`matchId`) và vòng đời riêng — không phải Singleton. Dùng Singleton cho trạng thái trận đấu làm mọi trận chạy đồng thời ghi đè điểm số lên nhau.
+          - **Phản ví dụ sự cố:**
+            1. Trận `MATCH-1` khởi tạo -> ghi `score = 10` vào `CurrentMatchSingleton`.
+            2. Trận `MATCH-2` khởi tạo trên cùng server -> ghi `score = 99` đè lên `CurrentMatchSingleton`.
+            3. Người chơi ở `MATCH-1` thấy bảng điểm nhảy vọt thành `99`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `MatchRegistryMultitonDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class MatchRegistryMultitonDemo {
+
+              // BEFORE: Lạm dụng Singleton cho thực thể phiên chơi -> 2 trận ghi đè điểm của nhau
+              enum BrokenMatchSingleton {
+                  INSTANCE;
+                  int score = 0;
+              }
+
+              // AFTER: Thực thể GameSession theo matchId + MatchRegistry quản lý nhiều phiên song song
+              static class GameSession {
+                  final String matchId;
+                  private int score = 0;
+                  GameSession(String matchId) { this.matchId = matchId; }
+                  synchronized void addScore(int pts) { score += pts; }
+                  synchronized int getScore() { return score; }
+              }
+
+              static class MatchRegistry {
+                  private final ConcurrentHashMap<String, GameSession> activeMatches = new ConcurrentHashMap<>();
+
+                  GameSession createOrGet(String matchId) {
+                      return activeMatches.computeIfAbsent(matchId, GameSession::new);
+                  }
+
+                  void closeMatch(String matchId) { activeMatches.remove(matchId); }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: MATCH-2 cộng điểm làm hỏng điểm của MATCH-1
+                  BrokenMatchSingleton.INSTANCE.score = 10;
+                  BrokenMatchSingleton.INSTANCE.score = 99;
+                  if (BrokenMatchSingleton.INSTANCE.score != 99) throw new AssertionError();
+
+                  // 2. After: MATCH-1 và MATCH-2 chạy đồng thời hoàn toàn độc lập theo matchId
+                  var registry = new MatchRegistry();
+                  registry.createOrGet("MATCH-1").addScore(10);
+                  registry.createOrGet("MATCH-2").addScore(99);
+
+                  if (registry.createOrGet("MATCH-1").getScore() != 10
+                          || registry.createOrGet("MATCH-2").getScore() != 99) {
+                      throw new AssertionError("Each matchId must maintain isolated GameSession state");
+                  }
+                  registry.closeMatch("MATCH-1");
+                  if (registry.activeMatches.size() != 1) {
+                      throw new AssertionError("Closing MATCH-1 must leave MATCH-2 active");
+                  }
+                  System.out.println("MatchRegistryMultitonDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac MatchRegistryMultitonDemo.java && java MatchRegistryMultitonDemo
+            ```
+          - **Case biên tự thử:**
+            1. Gọi `getMatchOrThrow(unknownMatchId)` sau khi trận đã kết thúc và bị `closeMatch`: xác minh API trả lỗi rõ ràng thay vì âm thầm tự tạo lại trận rỗng mới bằng `computeIfAbsent`.
+            2. Đánh giá bước tiếp theo khi mở rộng lên nhiều game server: lưu trạng thái trận vào Redis/DB hoặc định tuyến sticky theo `matchId`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống có nhiều module dùng Singleton lấy cấu hình bằng phương thức tĩnh, khi cần thay đổi nơi lưu cấu hình từ tệp sang dịch vụ từ xa thì hàng chục lớp nghiệp vụ bị ảnh hưởng; nhóm cần xem xét mức độ ghép cặp do điểm truy cập toàn cục."
+        resolve: "Đặt một interface trừu tượng cho nhu cầu cấu hình của từng module (ví dụ PricingConfig, StorageSettings) và tiêm vào các lớp nghiệp vụ qua constructor. Ở tầng cấu hình ứng dụng, triển khai lớp adapter đọc từ tệp hoặc từ dịch vụ cấu hình từ xa mà không đụng tới hàng chục lớp nghiệp vụ bên trong."
+        knowledge: "Truy cập cấu hình qua hàm tĩnh của một lớp Singleton cụ thể vi phạm nguyên lý Đảo ngược phụ thuộc (Dependency Inversion), làm lan truyền chi tiết nguồn lưu trữ (tệp cục bộ hay dịch vụ từ xa) vào tận lõi nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Hàng chục lớp nghiệp vụ gọi trực tiếp phương thức tĩnh của một lớp cấu hình cụ thể (`FileConfigSingleton.readFromIni("tax.ini", "rate")`). Việc này vi phạm **Dependency Inversion Principle (DIP)** và **Interface Segregation Principle (ISP)**: chi tiết nguồn lưu trữ (tệp cục bộ vs dịch vụ HTTP cấu hình từ xa có khả năng timeout) rò rỉ thẳng vào mọi lớp nghiệp vụ.
+          - **Phản ví dụ sự cố:**
+            1. `PricingRule`, `ShippingCalculator`, `InvoicePrinter` đều gọi `FileConfigSingleton.getRaw("local.ini", "shipping.base")`.
+            2. Khi chuyển nguồn cấu hình sang Remote Config Server: phải sửa lời gọi, xử lý ngoại lệ mạng và kiểu dữ liệu ở toàn bộ các lớp nghiệp vụ!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `ConfigAbstractionDipDemo.java`:
+
+          ```java
+          public class ConfigAbstractionDipDemo {
+
+              // BEFORE: Lõi nghiệp vụ gọi tĩnh trực tiếp vào lớp đọc file cụ thể -> đổi nguồn là sửa cả lõi
+              static class FileIniConfigSingleton {
+                  static String readRawKeyFromFile(String fileName, String key) { return "30000"; }
+              }
+
+              static class CoupledShippingCalculator {
+                  long baseFee() {
+                      return Long.parseLong(FileIniConfigSingleton.readRawKeyFromFile("app.ini", "shipping.base"));
+                  }
+              }
+
+              // AFTER: Tách interface cấu hình theo nhu cầu từng module (DIP + ISP) & tiêm Adapter tương ứng
+              interface ShippingSettings {
+                  long baseFeeVnd();
+              }
+
+              static class FileShippingSettingsAdapter implements ShippingSettings {
+                  @Override public long baseFeeVnd() { return 30_000L; }
+              }
+
+              static class RemoteConfigShippingSettingsAdapter implements ShippingSettings {
+                  private final long remoteCachedFee;
+                  RemoteConfigShippingSettingsAdapter(long remoteCachedFee) { this.remoteCachedFee = remoteCachedFee; }
+                  @Override public long baseFeeVnd() { return remoteCachedFee; }
+              }
+
+              static class CleanShippingCalculator {
+                  private final ShippingSettings settings;
+                  CleanShippingCalculator(ShippingSettings settings) { this.settings = settings; }
+                  long calculateTotal(long surcharge) { return settings.baseFeeVnd() + surcharge; }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Phụ thuộc cứng vào FileIniConfigSingleton
+                  if (new CoupledShippingCalculator().baseFee() != 30_000L) throw new AssertionError();
+
+                  // 2. After: Chuyển từ File sang Remote Config không sửa 1 dòng nào trong CleanShippingCalculator!
+                  var fromFile = new CleanShippingCalculator(new FileShippingSettingsAdapter());
+                  var fromRemote = new CleanShippingCalculator(new RemoteConfigShippingSettingsAdapter(35_000L));
+
+                  if (fromFile.calculateTotal(5_000L) != 35_000L
+                          || fromRemote.calculateTotal(5_000L) != 40_000L) {
+                      throw new AssertionError("Business logic must work unchanged across File and Remote config adapters");
+                  }
+                  System.out.println("ConfigAbstractionDipDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ConfigAbstractionDipDemo.java && java ConfigAbstractionDipDemo
+            ```
+          - **Case biên tự thử:**
+            1. Tạo thêm `TaxSettings` riêng cho module Kế toán và `StorageSettings` riêng cho module Tài liệu (theo **ISP**) thay vì gộp 100 hàm vào một interface cấu hình khổng lồ duy nhất.
+            2. Kiểm thử `CleanShippingCalculator` với lambda `() -> 0L` (miễn phí vận chuyển) mà không cần tạo file `.ini` hay server thật.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong ứng dụng nhận dạng tài liệu, một Singleton tải mô hình ML rất lớn để tránh khởi tạo lặp, nhưng khi cần hỗ trợ hai phiên bản mô hình cùng lúc hệ thống chỉ giữ được một bản; nhóm cần đánh giá giả định một instance trước thay đổi yêu cầu."
+        resolve: "Chuyển từ Singleton đơn thể hiện sang mẫu Registry/Multiton có quản lý bộ nhớ (ModelRegistry ánh xạ modelVersion sang LoadedMlModel có giới hạn sức chứa hoặc LRU eviction). Mỗi mô hình nặng vẫn chỉ được tải một lần duy nhất cho mỗi phiên bản để tiết kiệm RAM, nhưng hệ thống hỗ trợ đồng thời nhiều phiên bản A/B hoặc canary."
+        knowledge: "Khi yêu cầu nghiệp vụ tiến hóa từ một thực thể duy nhất sang một thực thể duy nhất cho mỗi khóa hoặc phiên bản, Singleton cứng nhắc không mở rộng được. Mẫu Multiton/Registry giải quyết tái sử dụng tài nguyên nặng theo từng khóa định danh."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Khóa cứng giả định "chỉ tồn tại một mô hình ML duy nhất trong bộ nhớ" bằng mẫu Singleton. Khi nghiệp vụ nâng cấp sang triển khai song song A/B testing hoặc canary (`v1` cho 90% traffic, `v2` cho 10% traffic), Singleton không thể giữ đồng thời hai phiên bản khác nhau theo khóa `modelVersion`.
+          - **Phản ví dụ sự cố:**
+            1. Hệ thống cần chạy `ocr-v1` và `ocr-v2` song song trong cùng tiến trình.
+            2. Với Singleton cũ: nạp `ocr-v2` thì mất `ocr-v1`; nếu nạp mới mỗi request thì tràn RAM và chậm hàng giây mỗi lượt gọi!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `ModelRegistryMultitonDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class ModelRegistryMultitonDemo {
+
+              static class HeavyMlModel {
+                  final String version;
+                  HeavyMlModel(String version) { this.version = version; }
+                  String predict(String doc) { return version + ":EXTRACTED(" + doc + ")"; }
+              }
+
+              // BEFORE: Singleton chỉ giữ được đúng 1 phiên bản mô hình
+              static class SingleModelSingleton {
+                  static final SingleModelSingleton INSTANCE = new SingleModelSingleton();
+                  final HeavyMlModel onlyModel = new HeavyMlModel("v1");
+              }
+
+              // AFTER: Multiton / Registry với giới hạn sức chứa LRU -> mỗi phiên bản chỉ load 1 lần, chạy song song A/B
+              static class BoundedModelRegistry {
+                  private final int maxModelsInRam;
+                  private final LinkedHashMap<String, HeavyMlModel> cache;
+                  final AtomicInteger heavyLoadCount = new AtomicInteger(0);
+
+                  BoundedModelRegistry(int maxModelsInRam) {
+                      this.maxModelsInRam = maxModelsInRam;
+                      this.cache = new LinkedHashMap<>(16, 0.75f, true) {
+                          @Override protected boolean removeEldestEntry(Map.Entry<String, HeavyMlModel> eldest) {
+                              return size() > BoundedModelRegistry.this.maxModelsInRam;
+                          }
+                      };
+                  }
+
+                  synchronized HeavyMlModel getOrLoad(String version) {
+                      HeavyMlModel existing = cache.get(version);
+                      if (existing != null) return existing;
+                      heavyLoadCount.incrementAndGet();
+                      HeavyMlModel loaded = new HeavyMlModel(version);
+                      cache.put(version, loaded);
+                      return loaded;
+                  }
+
+                  synchronized int loadedCount() { return cache.size(); }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Không hỗ trợ v2 song song với v1
+                  if (!"v1".equals(SingleModelSingleton.INSTANCE.onlyModel.version)) throw new AssertionError();
+
+                  // 2. After: Hỗ trợ đồng thời v1 và v2 (chỉ load mỗi bản đúng 1 lần); nạp thêm v3 sẽ giải phóng bản cũ nhất theo LRU
+                  var registry = new BoundedModelRegistry(2);
+                  HeavyMlModel v1a = registry.getOrLoad("v1");
+                  HeavyMlModel v2a = registry.getOrLoad("v2");
+                  HeavyMlModel v1b = registry.getOrLoad("v1"); // Tái sử dụng bản đã nạp -> không nạp lại!
+
+                  if (v1a != v1b || v1a == v2a || registry.heavyLoadCount.get() != 2) {
+                      throw new AssertionError("Multiton must reuse per-version instances and support concurrent v1/v2");
+                  }
+
+                  // Gọi v3 vượt giới hạn 2 mô hình trong RAM -> v2 (ít dùng gần đây nhất vì v1b vừa được gọi) bị đẩy ra
+                  registry.getOrLoad("v3");
+                  if (registry.loadedCount() != 2) {
+                      throw new AssertionError("LRU eviction must cap memory footprint at maxModelsInRam=2");
+                  }
+                  System.out.println("ModelRegistryMultitonDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ModelRegistryMultitonDemo.java && java ModelRegistryMultitonDemo
+            ```
+          - **Case biên tự thử:**
+            1. Xóa lớp rỗng `classBoundedModelRegistry` nếu chỉnh sửa lại file để giữ code gọn nhất (lưu ý chỉ giữ `BoundedModelRegistry`).
+            2. Đảm bảo nếu 2 thread cùng yêu cầu nạp `"v2"` lần đầu tiên đồng thời, `heavyLoadCount` vẫn chỉ tăng đúng 1 lần.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công cụ quản lý tài khoản chạy bài test song song cho nhiều môi trường, nhưng Singleton giữ URL máy chủ và thông tin xác thực của môi trường được truy cập cuối cùng; nhóm cần phân tích rủi ro dùng chung cấu hình khác phạm vi."
+        resolve: "Đóng gói thông tin môi trường (ServerUrl, Credentials) thành đối tượng cấu hình bất biến EnvironmentProfile được tạo mới riêng cho từng luồng hoặc bài kiểm thử và truyền trực tiếp vào AccountClient (không lưu vào Singleton toàn cục). Nhờ đó nhiều bài test chạy song song với staging, sandbox hay dev hoàn toàn độc lập."
+        knowledge: "Khi một tham số cấu hình khác nhau theo ngữ cảnh chạy (môi trường test, khách hàng, vùng dữ liệu), dùng Singleton chia sẻ toàn cục sẽ gây ghi đè trạng thái chéo giữa các luồng thực thi song song."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Lưu cấu hình kết nối môi trường (`serverUrl`, `apiToken`) — vốn khác nhau theo từng ngữ cảnh/bài test — vào một Singleton toàn cục. Khi runner chạy song song test cho `STAGING` và `SANDBOX`, luồng chạy sau ghi đè URL của luồng chạy trước, dẫn đến bài test `STAGING` bắn lệnh vào `SANDBOX` (hoặc tệ hơn là `PROD`)!
+          - **Phản ví dụ sự cố:**
+            1. Thread Test A gán `EnvSingleton.url = "https://staging.api"`.
+            2. Thread Test B gán `EnvSingleton.url = "https://sandbox.api"`.
+            3. Thread Test A gửi lệnh tạo tài khoản test -> gọi nhầm sang `sandbox.api`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `ImmutableEnvironmentProfileDemo.java`:
+
+          ```java
+          import java.util.concurrent.*;
+
+          public class ImmutableEnvironmentProfileDemo {
+
+              // BEFORE: Singleton giữ URL & credentials toàn cục -> luồng song song ghi đè môi trường của nhau
+              enum SharedEnvSingleton {
+                  INSTANCE;
+                  volatile String serverUrl;
+                  volatile String token;
+              }
+
+              // AFTER: Đóng gói bất biến EnvironmentProfile và truyền thẳng vào AccountClient riêng từng luồng
+              record EnvironmentProfile(String name, String serverUrl, String token) {}
+
+              static class AccountClient {
+                  private final EnvironmentProfile profile;
+                  AccountClient(EnvironmentProfile profile) { this.profile = profile; }
+                  String createTestAccount(String user) {
+                      return profile.name() + "@" + profile.serverUrl() + ":" + user;
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: Staging test bị Sandbox ghi đè URL giữa lúc chạy song song
+                  var bothConfigured = new CountDownLatch(2);
+                  String stagingSawUrl;
+                  try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                      var fStaging = pool.submit(() -> {
+                          SharedEnvSingleton.INSTANCE.serverUrl = "https://staging.api";
+                          bothConfigured.countDown();
+                          bothConfigured.await(200, TimeUnit.MILLISECONDS);
+                          Thread.sleep(10);
+                          return SharedEnvSingleton.INSTANCE.serverUrl;
+                      });
+                      var fSandbox = pool.submit(() -> {
+                          bothConfigured.countDown();
+                          bothConfigured.await(200, TimeUnit.MILLISECONDS);
+                          SharedEnvSingleton.INSTANCE.serverUrl = "https://sandbox.api";
+                          return SharedEnvSingleton.INSTANCE.serverUrl;
+                      });
+                      stagingSawUrl = fStaging.get();
+                      fSandbox.get();
+                  }
+                  if (!"https://sandbox.api".equals(stagingSawUrl)) {
+                      throw new AssertionError("Before must demonstrate environment overwrite race");
+                  }
+
+                  // 2. After: Mỗi bài test tạo immutable EnvironmentProfile riêng -> chạy song song an toàn tuyệt đối
+                  var stagingClient = new AccountClient(new EnvironmentProfile("STAGING", "https://staging.api", "TOK-S"));
+                  var sandboxClient = new AccountClient(new EnvironmentProfile("SANDBOX", "https://sandbox.api", "TOK-X"));
+
+                  try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                      var f1 = pool.submit(() -> stagingClient.createTestAccount("u1"));
+                      var f2 = pool.submit(() -> sandboxClient.createTestAccount("u2"));
+                      if (!"STAGING@https://staging.api:u1".equals(f1.get())
+                              || !"SANDBOX@https://sandbox.api:u2".equals(f2.get())) {
+                          throw new AssertionError("Immutable profiles must isolate parallel environment runs");
+                      }
+                  }
+                  System.out.println("ImmutableEnvironmentProfileDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac ImmutableEnvironmentProfileDemo.java && java ImmutableEnvironmentProfileDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thêm hàm kiểm tra an toàn trong `EnvironmentProfile`: chặn chạy bộ test phá hủy dữ liệu (`destructiveTest`) nếu `serverUrl` chứa `"prod"`.
+            2. Đảm bảo `EnvironmentProfile.toString()` ẩn `token` để không lộ bí mật môi trường vào log CI.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Ứng dụng Java có Singleton được tạo sớm khi tải lớp, nhưng bước khởi tạo đọc tài nguyên ngoài chậm khiến thời gian khởi động ứng dụng tăng mạnh dù phần lớn chức năng không dùng tài nguyên đó; nhóm cần đánh giá thời điểm khởi tạo với chi phí hệ thống."
+        resolve: "Chuyển sang khởi tạo lười an toàn luồng (Lazy Initialization bằng Holder pattern hoặc lazy bean khởi tạo khi dùng lần đầu) đối với tài nguyên nặng ít dùng, hoặc tách bước nạp bất đồng bộ sau khi cổng kiểm tra sức khỏe chính đã khởi động. Nhờ đó các chức năng phổ biến không phải gánh chi phí khởi tạo của phần hiếm dùng."
+        knowledge: "Eager Singleton khởi tạo ngay lúc tải lớp giúp đơn giản và an toàn luồng nhưng đẩy toàn bộ chi phí I/O sang thời điểm khởi động ứng dụng. Lazy Initialization phù hợp khi tài nguyên đắt đỏ và không phải mọi luồng chạy đều cần tới nó."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Áp dụng **Eager Singleton** cho một thành phần ít dùng nhưng có chi phí khởi tạo đắt đỏ (tải từ điển lớn, khởi tạo engine PDF/OCR mất 100ms–5s). Khi các request thông thường (`GET /health`, `GET /orders`) chỉ chạm tới lớp này hoặc khi tiến trình khởi động container (serverless/auto-scaling) cần sẵn sàng nhanh, toàn bộ ứng dụng bị kéo chậm thời gian startup một cách lãng phí.
+          - **Phản ví dụ sự cố:**
+            1. `HeavyDictionaryEagerSingleton` nạp từ điển 500MB ngay lúc JVM nạp lớp (`static final INSTANCE = new ...()`).
+            2. 95% request không dùng từ điển nhưng mỗi pod auto-scale đều phải chờ thêm 3 giây để khởi động xong healthcheck!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `LazyVsEagerStartupCostDemo.java`:
+
+          ```java
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class LazyVsEagerStartupCostDemo {
+
+              static final AtomicInteger eagerLoads = new AtomicInteger(0);
+              static final AtomicInteger lazyLoads = new AtomicInteger(0);
+
+              // BEFORE: Eager Singleton - nạp tài nguyên nặng ngay khi chạm tới lớp, dù chưa gọi getData()
+              static class EagerHeavyService {
+                  static final EagerHeavyService INSTANCE = new EagerHeavyService();
+                  private final String heavyData;
+
+                  private EagerHeavyService() {
+                      eagerLoads.incrementAndGet();
+                      try { Thread.sleep(40); } catch (InterruptedException ignored) {}
+                      this.heavyData = "HEAVY_500MB_DICT";
+                  }
+
+                  static String appVersion() { return "1.0"; } // Chỉ hỏi version cũng vô tình kích hoạt <clinit> nặng!
+                  String data() { return heavyData; }
+              }
+
+              // AFTER: Lazy Holder Singleton - startup 0ms cho các luồng không dùng tới tài nguyên nặng
+              static class LazyHeavyService {
+                  private final String heavyData;
+
+                  private LazyHeavyService() {
+                      lazyLoads.incrementAndGet();
+                      try { Thread.sleep(40); } catch (InterruptedException ignored) {}
+                      this.heavyData = "HEAVY_500MB_DICT";
+                  }
+
+                  private static class Holder {
+                      private static final LazyHeavyService INSTANCE = new LazyHeavyService();
+                  }
+
+                  static String appVersion() { return "1.0"; } // Không chạm Holder -> không nạp nặng!
+                  static LazyHeavyService getInstance() { return Holder.INSTANCE; }
+                  String data() { return heavyData; }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Chỉ hỏi appVersion() lúc startup nhưng Eager Singleton đã chạy khởi tạo nặng (eagerLoads == 1)
+                  String v1 = EagerHeavyService.appVersion();
+                  if (!"1.0".equals(v1) || eagerLoads.get() != 1) {
+                      throw new AssertionError("Eager class load must trigger heavy init immediately");
+                  }
+
+                  // 2. After: Hỏi appVersion() / chạy luồng chính -> lazyLoads vẫn bằng 0 (startup tức thì)
+                  String v2 = LazyHeavyService.appVersion();
+                  if (!"1.0".equals(v2) || lazyLoads.get() != 0) {
+                      throw new AssertionError("Lazy Holder must NOT initialize heavy resource until actually needed");
+                  }
+
+                  // Chỉ khi chức năng hiếm dùng gọi getInstance() mới nạp đúng 1 lần
+                  if (!"HEAVY_500MB_DICT".equals(LazyHeavyService.getInstance().data()) || lazyLoads.get() != 1) {
+                      throw new AssertionError("Lazy Holder must initialize exactly once on first real use");
+                  }
+                  System.out.println("LazyVsEagerStartupCostDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac LazyVsEagerStartupCostDemo.java && java LazyVsEagerStartupCostDemo
+            ```
+          - **Case biên tự thử:**
+            1. Đo thời gian thực tế (`System.nanoTime()`) khi 100 request chỉ gọi `appVersion()` trên `LazyHeavyService` so với `EagerHeavyService`.
+            2. Đánh giá nhược điểm của Lazy Initialization: **lần gọi đầu tiên (cold call)** đến tính năng nặng sẽ chịu độ trễ nạp 40ms -> nếu SLA không cho phép cold-call chậm, cân nhắc nạp nền bất đồng bộ sau khi cổng `/health` đã báo `READY`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đội dùng Singleton để quản lý thư mục tạm của tác vụ xuất báo cáo, nhưng một tác vụ dọn dẹp đóng hoặc xóa tài nguyên khi tác vụ khác chưa xử lý xong; nhóm cần phân tích trách nhiệm và vòng đời của tài nguyên toàn cục."
+        resolve: "Không để các tác vụ cùng ghi chung một thư mục tạm phẳng do Singleton tự ý dọn dẹp toàn bộ. Mỗi tác vụ xuất báo cáo tạo một thư mục con hoặc không gian làm việc cô lập theo jobId với vòng đời gắn chặt vào chính tác vụ đó (tự dọn trong khối try-finally khi tác vụ kết thúc), còn tiến trình dọn dẹp định kỳ chỉ xóa các thư mục mồ côi đã quá thời hạn an toàn."
+        knowledge: "Chia sẻ một không gian tài nguyên mutable qua Singleton khiến quyền sở hữu vòng đời (lifecycle ownership) trở nên mập mờ: không rõ thành phần nào có quyền đóng hoặc xóa tài nguyên dùng chung đang được thành phần khác sử dụng."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Nhiều tác vụ song song dùng chung một thư mục tạm phẳng qua Singleton (`TempWorkspaceSingleton.cleanupAll()`). Khi quyền sở hữu vòng đời bị mờ nhạt, tác vụ A chạy xong gọi `cleanupAll()` vô tình xóa sạch tệp tạm mà tác vụ B đang xử lý dở!
+          - **Phản ví dụ sự cố:**
+            1. `Job-A` và `Job-B` cùng ghi vào `/tmp/reports/`.
+            2. `Job-A` hoàn tất sau 1 giây -> gọi `TempSingleton.wipeFolder()` xóa sạch `/tmp/reports/*`.
+            3. `Job-B` (cần 3 giây) đọc lại file trung gian của mình -> `FileNotFoundException`!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `JobScopedTempWorkspaceDemo.java`:
+
+          ```java
+          import java.time.Instant;
+          import java.util.*;
+
+          public class JobScopedTempWorkspaceDemo {
+
+              // BEFORE: Thư mục phẳng dùng chung trong Singleton -> cleanup của Job A xóa mất file của Job B
+              enum FlatTempSingleton {
+                  INSTANCE;
+                  final Map<String, String> flatFiles = new HashMap<>();
+                  void write(String file, String data) { flatFiles.put(file, data); }
+                  void cleanupAll() { flatFiles.clear(); }
+              }
+
+              // AFTER: Mỗi job sở hữu workspace cô lập theo jobId + tự dọn trong try-with-resources + sweeper chỉ dọn mồ côi quá hạn
+              static class TempWorkspaceManager {
+                  record Workspace(String jobId, Instant createdAt, Map<String, String> files) {}
+                  final Map<String, Workspace> workspaces = new HashMap<>();
+
+                  AutoCloseable openWorkspace(String jobId, Instant now) {
+                      workspaces.put(jobId, new Workspace(jobId, now, new HashMap<>()));
+                      return () -> workspaces.remove(jobId); // Chỉ xóa đúng không gian của jobId này
+                  }
+
+                  void writeFile(String jobId, String fileName, String content) {
+                      Workspace ws = workspaces.get(jobId);
+                      if (ws == null) throw new IllegalStateException("Workspace missing: " + jobId);
+                      ws.files().put(fileName, content);
+                  }
+
+                  String readFile(String jobId, String fileName) {
+                      return workspaces.get(jobId).files().get(fileName);
+                  }
+
+                  int sweepExpiredOrphans(Instant now, long maxAgeSeconds) {
+                      int swept = 0;
+                      Iterator<Map.Entry<String, Workspace>> it = workspaces.entrySet().iterator();
+                      while (it.hasNext()) {
+                          if (!now.isBefore(it.next().getValue().createdAt().plusSeconds(maxAgeSeconds))) {
+                              it.remove();
+                              swept++;
+                          }
+                      }
+                      return swept;
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: Job A dọn làm mất file "jobB.tmp" đang chạy
+                  FlatTempSingleton.INSTANCE.write("jobA.tmp", "A");
+                  FlatTempSingleton.INSTANCE.write("jobB.tmp", "B");
+                  FlatTempSingleton.INSTANCE.cleanupAll();
+                  if (FlatTempSingleton.INSTANCE.flatFiles.containsKey("jobB.tmp")) throw new AssertionError();
+
+                  // 2. After: Job A đóng trong try-with-resources -> Job B vẫn đọc đủ dữ liệu của mình
+                  Instant t0 = Instant.parse("2026-01-01T10:00:00Z");
+                  var mgr = new TempWorkspaceManager();
+                  try (var wsB = mgr.openWorkspace("JOB-B", t0)) {
+                      mgr.writeFile("JOB-B", "part1.csv", "DATA-B");
+                      try (var wsA = mgr.openWorkspace("JOB-A", t0)) {
+                          mgr.writeFile("JOB-A", "part1.csv", "DATA-A");
+                      } // JOB-A tự dọn đúng JOB-A
+                      if (!"DATA-B".equals(mgr.readFile("JOB-B", "part1.csv")) || mgr.workspaces.containsKey("JOB-A")) {
+                          throw new AssertionError("Closing JOB-A must not delete JOB-B workspace");
+                      }
+                  }
+
+                  // 3. Quét mồ côi: Nếu JOB-CRASH bị chết không đóng được, chỉ dọn sau khi quá maxAgeSeconds (3600s)
+                  mgr.openWorkspace("JOB-CRASH", t0);
+                  if (mgr.sweepExpiredOrphans(t0.plusSeconds(100), 3600) != 0) throw new AssertionError();
+                  if (mgr.sweepExpiredOrphans(t0.plusSeconds(3601), 3600) != 1) {
+                      throw new AssertionError("Sweeper must clean expired orphan workspace after TTL");
+                  }
+                  System.out.println("JobScopedTempWorkspaceDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac JobScopedTempWorkspaceDemo.java && java JobScopedTempWorkspaceDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử trường hợp trong `JOB-A` ném ngoại lệ giữa chừng: xác minh `try (var wsA = ...)` vẫn tự gọi `close()` giải phóng sạch không gian của `JOB-A` mà không ảnh hưởng `JOB-B`.
+            2. Cho phép `JOB-LONG` gia hạn `lastHeartbeatAt` để sweeper không xóa nhầm một job hợp lệ đang chạy lâu hơn `maxAgeSeconds`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Nhất quán cập nhật, môi trường plugin, tích tụ trách nhiệm và đánh giá áp dụng"
+    cases:
+      - index: 0
+        situation: "Hệ thống quản lý phiên bản cấu hình thay đổi thiết lập qua trang quản trị, nhưng các thread đang xử lý thấy những thuộc tính cũ mới xen kẽ khi Singleton được cập nhật từng trường; nhóm cần đánh giá tính nhất quán của trạng thái khi cập nhật đồng thời."
+        resolve: "Áp dụng mô hình ảnh chụp bất biến kết hợp hoán đổi tham chiếu nguyên tử: gom toàn bộ thuộc tính cấu hình vào một đối tượng bất biến AppConfigSnapshot, giữ một AtomicReference<AppConfigSnapshot>. Khi admin cập nhật cấu hình, tạo mới hoàn chỉnh một AppConfigSnapshot đã kiểm tra hợp lệ rồi hoán đổi nguyên tử vào AtomicReference; các thread xử lý đọc tham chiếu snapshot một lần ở đầu request để thấy bộ thuộc tính đồng nhất hoàn toàn."
+        knowledge: "Cập nhật từng trường rời rạc trên một đối tượng chia sẻ (partial mutation) tạo ra trạng thái lai tạp không nhất quán (torn read) ngay cả khi từng setter có khóa đồng bộ. Kết hợp tính bất biến (Immutability) và hoán đổi nguyên tử đảm bảo mọi người đọc luôn nhìn thấy một phiên bản cấu hình trọn vẹn."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Cập nhật cấu hình trên Singleton bằng cách gọi tuần tự từng setter riêng lẻ (`setCurrency("USD")`, rồi `setRate(25000)`). Dù từng setter có `synchronized`, một thread đọc ở giữa hai lời gọi sẽ gặp hiện tượng **đọc rách / dữ liệu lai tạp (torn read)**: lấy phải tỷ giá mới `25.000` ghép với đơn vị tiền tệ cũ `"VND"`!
+          - **Phản ví dụ sự cố:**
+            1. Cấu hình ban đầu: `{ minOrder: 100_000, discount: 10_000 }` (hợp lệ: giảm tối đa 10%).
+            2. Admin cập nhật sang gói mới `{ minOrder: 1_000_000, discount: 200_000 }`.
+            3. Thread xử lý đọc giữa 2 setter thấy `{ minOrder: 100_000, discount: 200_000 }` -> giảm `200.000đ` cho đơn `100.000đ` (âm tiền)!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `AtomicImmutableConfigSnapshotDemo.java`:
+
+          ```java
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.*;
+
+          public class AtomicImmutableConfigSnapshotDemo {
+
+              // BEFORE: Cập nhật từng trường rời rạc -> reader đọc phải cặp giá trị cũ+mới lai tạp (torn read)
+              enum MutableTornConfigSingleton {
+                  INSTANCE;
+                  volatile long minOrderVnd = 100_000;
+                  volatile long discountVnd = 10_000;
+
+                  void updateWithTornWindow(long newMin, long newDiscount, CountDownLatch readerReady) {
+                      this.discountVnd = newDiscount; // Ghi trường 1 trước
+                      readerReady.countDown();
+                      try { Thread.sleep(20); } catch (InterruptedException ignored) {}
+                      this.minOrderVnd = newMin;      // Ghi trường 2 sau!
+                  }
+              }
+
+              // AFTER: Ảnh chụp bất biến + AtomicReference hoán đổi nguyên tử toàn bộ cấu hình cùng lúc
+              record PromoSnapshot(long minOrderVnd, long discountVnd) {
+                  PromoSnapshot {
+                      if (discountVnd > minOrderVnd) {
+                          throw new IllegalArgumentException("Invariant broken: discount > minOrder!");
+                      }
+                  }
+              }
+
+              enum AtomicSnapshotConfigManager {
+                  INSTANCE;
+                  private final AtomicReference<PromoSnapshot> current =
+                          new AtomicReference<>(new PromoSnapshot(100_000, 10_000));
+
+                  void publishNewVersion(long minOrder, long discount) {
+                      current.set(new PromoSnapshot(minOrder, discount)); // Kiểm tra bất biến + hoán đổi nguyên tử
+                  }
+
+                  PromoSnapshot snapshot() { return current.get(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: Reader đọc đúng khe hở giữa 2 setter -> thấy discount=200_000 > minOrder=100_000!
+                  var halfwayGate = new CountDownLatch(1);
+                  long[] tornTuple;
+                  try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                      var writer = pool.submit(() -> MutableTornConfigSingleton.INSTANCE
+                              .updateWithTornWindow(1_000_000, 200_000, halfwayGate));
+                      var reader = pool.submit(() -> {
+                          halfwayGate.await();
+                          return new long[]{
+                                  MutableTornConfigSingleton.INSTANCE.minOrderVnd,
+                                  MutableTornConfigSingleton.INSTANCE.discountVnd
+                          };
+                      });
+                      tornTuple = reader.get();
+                      writer.get();
+                  }
+                  if (tornTuple[1] <= tornTuple[0]) {
+                      throw new AssertionError("Before must demonstrate torn read (discount > minOrder)");
+                  }
+
+                  // 2. After: 8 reader đọc liên tục trong khi writer hoán đổi sang (1_000_000, 200_000) -> 0 torn read!
+                  try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
+                      var stop = new AtomicBoolean(false);
+                      var readerFuture = pool.submit(() -> {
+                          while (!stop.get()) {
+                              PromoSnapshot snap = AtomicSnapshotConfigManager.INSTANCE.snapshot();
+                              if (snap.discountVnd() > snap.minOrderVnd()) {
+                                  throw new AssertionError("Torn read observed!");
+                              }
+                          }
+                      });
+                      for (int i = 1; i <= 50; i++) {
+                          AtomicSnapshotConfigManager.INSTANCE.publishNewVersion(1_000_000L * i, 200_000L * i);
+                      }
+                      stop.set(true);
+                      readerFuture.get();
+                  }
+                  System.out.println("AtomicImmutableConfigSnapshotDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac AtomicImmutableConfigSnapshotDemo.java && java AtomicImmutableConfigSnapshotDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử gọi `publishNewVersion(100_000, 500_000)`: xác minh compact constructor của `PromoSnapshot` từ chối cấu hình vô lý **trước** khi hoán đổi `AtomicReference`, bảo vệ cấu hình đang chạy khỏi dữ liệu lỗi.
+            2. Đảm bảo trong một request xử lý, code chỉ gọi `PromoSnapshot snap = ...snapshot();` **đúng 1 lần** ở đầu request và truyền `snap` qua các bước, thay vì gọi `.snapshot()` nhiều lần giữa đường.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong một ứng dụng plugin, nhiều plugin có thể nạp bản riêng của cùng thư viện Singleton, dẫn tới mỗi plugin có registry đối tượng khác nhau và không nhìn thấy đăng ký của nhau; nhóm cần đánh giá tác động của môi trường nạp lớp tới giả định duy nhất."
+        resolve: "Đặt API và registry chia sẻ ở ClassLoader cha dùng chung (host application ClassLoader) và cấu hình cơ chế nạp plugin không tự nạp đè bản sao thư viện lõi đó; đồng thời tiêm trực tiếp thể hiện PluginRegistry do host quản lý vào điểm khởi tạo của từng plugin qua hợp đồng SPI thay vì để plugin tự gọi phương thức tĩnh getInstance()."
+        knowledge: "Trong kiến trúc plugin có nhiều ClassLoader cô lập (isolated classloading), mẫu Singleton tĩnh sẽ tạo ra nhiều bản sao độc lập theo từng plugin. Để chia sẻ dữ liệu xuyên plugin, đối tượng điều phối phải do host ClassLoader sở hữu và truyền tường minh qua giao diện SPI."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Mỗi plugin chạy trong một `ClassLoader` cô lập và tự gói bản sao thư viện `StaticPluginRegistry`. Khi Plugin A và Plugin B cùng gọi `StaticPluginRegistry.getInstance()`, mỗi plugin nhận một thể hiện `StaticPluginRegistry` thuộc riêng ClassLoader của mình -> đăng ký của Plugin A hoàn toàn vô hình trước Plugin B và ứng dụng chủ (Host)!
+          - **Phản ví dụ sự cố:**
+            1. `PluginA` (ClassLoader-A) đăng ký `"export-csv"` vào `StaticPluginRegistry.getInstance()`.
+            2. `PluginB` / Host hỏi `StaticPluginRegistry.getInstance().listAll()` -> trả về danh sách rỗng vì đang nhìn vào ClassLoader khác!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `HostSpiPluginRegistryDemo.java`:
+
+          ```java
+          import java.io.*;
+          import java.util.*;
+
+          public class HostSpiPluginRegistryDemo {
+
+              // Hợp đồng SPI đặt ở Host/Shared ClassLoader (không bao giờ nạp trùng bởi Plugin ClassLoader)
+              public interface SharedPluginRegistry {
+                  void register(String pluginCapability);
+                  Set<String> listAll();
+              }
+
+              public interface PluginEntrypoint {
+                  void start(SharedPluginRegistry registry);
+              }
+
+              // BEFORE: Registry dùng static Singleton và bị nạp trùng trong từng Plugin ClassLoader
+              public static class IsolatedStaticRegistry {
+                  private static final IsolatedStaticRegistry INSTANCE = new IsolatedStaticRegistry();
+                  private final Set<String> items = new LinkedHashSet<>();
+                  public static IsolatedStaticRegistry getInstance() { return INSTANCE; }
+                  public void register(String s) { items.add(s); }
+                  public Set<String> listAll() { return items; }
+              }
+
+              // AFTER: Host sở hữu 1 SharedPluginRegistry duy nhất và tiêm vào Plugin qua SPI start(registry)
+              static class HostOwnedRegistry implements SharedPluginRegistry {
+                  private final Set<String> items = new LinkedHashSet<>();
+                  @Override public void register(String cap) { items.add(cap); }
+                  @Override public Set<String> listAll() { return Collections.unmodifiableSet(items); }
+              }
+
+              static class PluginLoader extends ClassLoader {
+                  private final String ownClassPrefix;
+                  private final Map<String, byte[]> bytesMap;
+
+                  PluginLoader(String ownClassPrefix, Map<String, byte[]> bytesMap) {
+                      super(HostSpiPluginRegistryDemo.class.getClassLoader());
+                      this.ownClassPrefix = ownClassPrefix;
+                      this.bytesMap = bytesMap;
+                  }
+
+                  @Override
+                  public Class<?> loadClass(String name) throws ClassNotFoundException {
+                      if (name.equals(ownClassPrefix) && bytesMap.containsKey(name)) {
+                          byte[] b = bytesMap.get(name);
+                          return defineClass(name, b, 0, b.length);
+                      }
+                      return super.loadClass(name); // Giao SharedPluginRegistry & SPI về Host ClassLoader!
+                  }
+              }
+
+              public static class SamplePluginA implements PluginEntrypoint {
+                  @Override public void start(SharedPluginRegistry registry) { registry.register("CSV_EXPORT"); }
+              }
+              public static class SamplePluginB implements PluginEntrypoint {
+                  @Override public void start(SharedPluginRegistry registry) { registry.register("PDF_EXPORT"); }
+              }
+
+              private static byte[] readBytes(Class<?> c) throws IOException {
+                  try (InputStream is = c.getClassLoader().getResourceAsStream(c.getName().replace('.', '/') + ".class")) {
+                      return Objects.requireNonNull(is).readAllBytes();
+                  }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // 1. Before: Nạp IsolatedStaticRegistry ở 2 ClassLoader plugin riêng -> không thấy đăng ký của nhau
+                  byte[] regBytes = readBytes(IsolatedStaticRegistry.class);
+                  String regName = IsolatedStaticRegistry.class.getName();
+                  Class<?> r1 = new PluginLoader(regName, Map.of(regName, regBytes)).loadClass(regName);
+                  Class<?> r2 = new PluginLoader(regName, Map.of(regName, regBytes)).loadClass(regName);
+
+                  Object inst1 = r1.getMethod("getInstance").invoke(null);
+                  Object inst2 = r2.getMethod("getInstance").invoke(null);
+                  r1.getMethod("register", String.class).invoke(inst1, "CSV_EXPORT");
+                  @SuppressWarnings("unchecked")
+                  Set<String> seenByPlugin2 = (Set<String>) r2.getMethod("listAll").invoke(inst2);
+                  if (!seenByPlugin2.isEmpty()) {
+                      throw new AssertionError("Before must demonstrate isolated plugin registries");
+                  }
+
+                  // 2. After: Host tiêm cùng 1 HostOwnedRegistry qua SPI vào PluginA & PluginB đang chạy ở ClassLoader riêng
+                  SharedPluginRegistry hostRegistry = new HostOwnedRegistry();
+                  String pAName = SamplePluginA.class.getName();
+                  String pBName = SamplePluginB.class.getName();
+                  var loaderA = new PluginLoader(pAName, Map.of(pAName, readBytes(SamplePluginA.class)));
+                  var loaderB = new PluginLoader(pBName, Map.of(pBName, readBytes(SamplePluginB.class)));
+
+                  PluginEntrypoint pluginA = (PluginEntrypoint) loaderA.loadClass(pAName).getDeclaredConstructor().newInstance();
+                  PluginEntrypoint pluginB = (PluginEntrypoint) loaderB.loadClass(pBName).getDeclaredConstructor().newInstance();
+                  pluginA.start(hostRegistry);
+                  pluginB.start(hostRegistry);
+
+                  if (!hostRegistry.listAll().equals(Set.of("CSV_EXPORT", "PDF_EXPORT"))) {
+                      throw new AssertionError("SPI injection must unify registrations across isolated plugin classloaders");
+                  }
+                  System.out.println("HostSpiPluginRegistryDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac HostSpiPluginRegistryDemo.java && java HostSpiPluginRegistryDemo
+            ```
+          - **Case biên tự thử:**
+            1. Bổ sung phương thức `stop()` trên `PluginEntrypoint` để Host gỡ các capability của Plugin A khi người dùng gỡ cài đặt (unload) plugin.
+            2. Đảm bảo `SharedPluginRegistry` là an toàn luồng (`ConcurrentHashMap.newKeySet()`) khi nhiều plugin được nạp song song lúc ứng dụng khởi động.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội dùng một Singleton làm nơi lưu mọi tiện ích, từ gửi email, truy cập database đến tính thuế, khiến thay đổi bất kỳ chức năng nào cũng ảnh hưởng nhiều nhóm và khó kiểm thử riêng; kiến trúc sư cần xem xét chi phí của việc gom trách nhiệm vào một đối tượng toàn cục."
+        resolve: "Phân rã God Singleton thành các thành phần có trách nhiệm đơn lẻ (EmailNotifier, OrderRepository, TaxCalculator), mỗi thành phần giữ giao diện rõ ràng và chỉ phụ thuộc vào đúng thứ nó cần qua Dependency Injection. Chỉ những dịch vụ thực sự cần một thể hiện duy nhất trong container mới cấu hình phạm vi singleton scope."
+        knowledge: "Singleton thường dễ trở thành cái cớ để tạo ra God Object hoặc Global Utility Bag vi phạm nghiêm trọng Nguyên lý Đơn trách nhiệm (SRP) và Che giấu phụ thuộc. Giảm phạm vi trách nhiệm và tiêm từng interface nhỏ giúp hệ thống mô-đun hóa và dễ kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Gom toàn bộ chức năng không liên quan (tính thuế, truy cập DB, gửi email) vào một **God Singleton** duy nhất vì sự tiện lợi trước mắt của điểm truy cập toàn cục. Điều này vi phạm **Single Responsibility Principle (SRP)** và **Interface Segregation Principle (ISP)**: sửa mẫu email cũng bắt đội tính thuế kiểm thử lại, và kiểm thử tính thuế thuần túy lại kéo theo kết nối DB & SMTP!
+          - **Phản ví dụ sự cố:**
+            1. `AppPlatformSingleton` có 3 phương thức: `calculateTax()`, `saveOrderToDb()`, `sendEmail()`.
+            2. Đội Test muốn kiểm tra công thức `calculateTax(100_000)` -> khởi tạo `AppPlatformSingleton` làm kích hoạt cả cấu hình DB và SMTP!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `DecomposeGodSingletonSrpDemo.java`:
+
+          ```java
+          import java.util.*;
+
+          public class DecomposeGodSingletonSrpDemo {
+
+              // BEFORE: God Singleton gom cả Tax + DB + Email vào 1 khối -> khó test & lan truyền thay đổi
+              static class GodPlatformSingleton {
+                  static final GodPlatformSingleton INSTANCE = new GodPlatformSingleton();
+                  private GodPlatformSingleton() { /* Khởi tạo nặng cả DB & SMTP */ }
+                  long calculateTax(long amount) { return amount / 10; }
+                  void saveOrder(String id) {}
+                  void sendEmail(String to) {}
+              }
+
+              // AFTER: Tách thành các interface/component đơn trách nhiệm (SRP + DI)
+              interface TaxCalculator { long computeVat(long amount); }
+              interface OrderRepository { void save(String orderId, long total); }
+              interface EmailNotifier { void notifyOrderPlaced(String to, String orderId); }
+
+              static class StandardTaxCalculator implements TaxCalculator {
+                  @Override public long computeVat(long amount) { return amount / 10; }
+              }
+
+              static class OrderCheckoutUseCase {
+                  private final TaxCalculator taxCalculator;
+                  private final OrderRepository orderRepository;
+                  private final EmailNotifier emailNotifier;
+
+                  OrderCheckoutUseCase(TaxCalculator tax, OrderRepository repo, EmailNotifier email) {
+                      this.taxCalculator = tax;
+                      this.orderRepository = repo;
+                      this.emailNotifier = email;
+                  }
+
+                  long placeOrder(String orderId, long subtotal, String customerEmail) {
+                      long total = subtotal + taxCalculator.computeVat(subtotal);
+                      orderRepository.save(orderId, total);
+                      emailNotifier.notifyOrderPlaced(customerEmail, orderId);
+                      return total;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Before: Tax nằm dính chung với DB & Email trong God Singleton
+                  if (GodPlatformSingleton.INSTANCE.calculateTax(1_000_000) != 100_000) throw new AssertionError();
+
+                  // 2. After: Kiểm thử riêng StandardTaxCalculator trong 0ms không cần DB hay Email;
+                  // và kiểm thử OrderCheckoutUseCase bằng stub/spy đơn giản
+                  TaxCalculator tax = new StandardTaxCalculator();
+                  if (tax.computeVat(1_000_000) != 100_000) throw new AssertionError();
+
+                  Map<String, Long> fakeDb = new HashMap<>();
+                  List<String> fakeEmails = new ArrayList<>();
+                  var useCase = new OrderCheckoutUseCase(tax, fakeDb::put, (to, id) -> fakeEmails.add(to + ":" + id));
+
+                  long total = useCase.placeOrder("ORD-1", 1_000_000, "a@b.com");
+                  if (total != 1_100_000 || fakeDb.get("ORD-1") != 1_100_000 || !fakeEmails.equals(List.of("a@b.com:ORD-1"))) {
+                      throw new AssertionError("Decomposed SRP components must compose cleanly and remain independently testable");
+                  }
+                  System.out.println("DecomposeGodSingletonSrpDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac DecomposeGodSingletonSrpDemo.java && java DecomposeGodSingletonSrpDemo
+            ```
+          - **Case biên tự thử:**
+            1. Thử thêm một phương thức mới vào `EmailNotifier` (ví dụ `sendCancellation`): xác minh `StandardTaxCalculator` và `OrderRepository` hoàn toàn không bị ảnh hưởng hay phải biên dịch lại.
+            2. Đánh giá trong 3 component trên, thành phần nào có thể đặt `singleton scope` trong DI Container (cả 3 đều stateless hoặc giữ pool kết nối dùng chung an toàn luồng).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ cần quản lý tập cấu hình bất biến dùng chung, một số thành phần lại lưu trạng thái riêng theo request và doanh nghiệp dự kiến chạy trên nhiều instance; nhóm cần đánh giá khi nào Singleton đáp ứng yêu cầu phạm vi và khi nào giả định đó không phù hợp."
+        resolve: "Phân định rõ theo từng nhóm thành phần: tập cấu hình bất biến dùng chung cục bộ trong mỗi instance (hoặc bộ điều phối stateless như Logger/ObjectMapper) có thể dùng vòng đời singleton do DI container quản lý; các thành phần giữ trạng thái theo request tuyệt đối không dùng Singleton mà phải dùng biến cục bộ hoặc request scope; khi hệ thống chạy đa instance và cần trạng thái nhất quán toàn cụm (bộ đếm, phiên, khóa phân tán), đưa trạng thái ra kho lưu trữ ngoài tiến trình."
+        knowledge: "Singleton phù hợp nhất cho các tài nguyên bất biến, phi trạng thái hoặc bộ điều phối hạ tầng có chi phí khởi tạo lớn trong phạm vi một tiến trình. Nó không phù hợp với dữ liệu có vòng đời ngắn theo request, dữ liệu cần kiểm thử thay thế linh hoạt qua phụ thuộc tĩnh, hoặc trạng thái cần đồng bộ toàn cục qua nhiều node triển khai."
+        answer: |
+          ### 1. Phân tích lỗi và phản ví dụ
+
+          - **Nguyên nhân gốc rễ:** Áp dụng rập khuôn một mẫu Singleton duy nhất cho ba loại trạng thái có phạm vi vòng đời hoàn toàn khác nhau:
+            1. **Cấu hình bất biến dùng chung trong 1 node** -> Hợp lệ cho `Singleton Scope` (DI Container).
+            2. **Ngữ cảnh riêng từng request (`traceId`, `userId`)** -> Sai phạm vi nếu đặt vào Singleton -> Phải là `Request Scope` / tham số hàm.
+            3. **Trạng thái toàn cụm qua nhiều instance (`quota`, `dailyCount`)** -> Sai phạm vi vì Singleton chỉ giới hạn 1 JVM -> Phải đưa ra `External Cluster Store`.
+          - **Phản ví dụ sự cố:**
+            1. Nếu gom cả 3 vào Singleton trên 2 pod: request của user A trộn với user B, và Pod 1 không biết số quota đã dùng trên Pod 2!
+
+          ### 2. Hiện vật thực hành: Refactoring Before -> After bằng Java
+
+          Lưu thành `SingletonScopeDecisionMatrixDemo.java`:
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class SingletonScopeDecisionMatrixDemo {
+
+              // 1. PHÙ HỢP SINGLETON SCOPE (Immutable shared config trong mỗi instance)
+              record ImmutableAppSettings(int maxItemsPerOrder) {}
+
+              // 2. PHẢI LÀ REQUEST SCOPE (Không bao giờ lưu trong Singleton)
+              record RequestContext(String requestId, String userId) {}
+
+              // 3. PHẢI LÀ EXTERNAL CLUSTER STORE (Chia sẻ nhất quán qua nhiều pod/instance)
+              static class ExternalClusterQuotaStore {
+                  private final Map<String, AtomicInteger> usedQuotaByUser = new HashMap<>();
+                  synchronized int incrementAndGet(String userId) {
+                      return usedQuotaByUser.computeIfAbsent(userId, k -> new AtomicInteger(0)).incrementAndGet();
+                  }
+              }
+
+              // Service Pod minh họa sự kết hợp đúng phạm vi của cả 3 thành phần
+              static class OrderServicePod {
+                  private final ImmutableAppSettings singletonSettings; // Singleton scope trong pod
+                  private final ExternalClusterQuotaStore clusterStore; // Chia sẻ toàn cụm
+
+                  OrderServicePod(ImmutableAppSettings singletonSettings, ExternalClusterQuotaStore clusterStore) {
+                      this.singletonSettings = singletonSettings;
+                      this.clusterStore = clusterStore;
+                  }
+
+                  String processOrder(RequestContext reqCtx, int itemCount) {
+                      if (itemCount > singletonSettings.maxItemsPerOrder()) {
+                          return "REJECTED_MAX_ITEMS:" + reqCtx.requestId();
+                      }
+                      int clusterUsage = clusterStore.incrementAndGet(reqCtx.userId());
+                      return "ACCEPTED:" + reqCtx.userId() + ":req=" + reqCtx.requestId() + ":clusterUsage=" + clusterUsage;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  var sharedSettings = new ImmutableAppSettings(5);
+                  var clusterQuota = new ExternalClusterQuotaStore();
+
+                  // Khởi tạo 2 pod độc lập chạy sau Load Balancer
+                  var pod1 = new OrderServicePod(sharedSettings, clusterQuota);
+                  var pod2 = new OrderServicePod(sharedSettings, clusterQuota);
+
+                  // Request 1 của Alice vào Pod 1; Request 2 của Alice vào Pod 2; Request 3 của Bob vào Pod 1
+                  String r1 = pod1.processOrder(new RequestContext("REQ-1", "alice"), 2);
+                  String r2 = pod2.processOrder(new RequestContext("REQ-2", "alice"), 3);
+                  String r3 = pod1.processOrder(new RequestContext("REQ-3", "bob"), 1);
+                  String r4 = pod2.processOrder(new RequestContext("REQ-4", "bob"), 10); // Vượt maxItemsPerOrder=5
+
+                  if (!"ACCEPTED:alice:req=REQ-1:clusterUsage=1".equals(r1)
+                          || !"ACCEPTED:alice:req=REQ-2:clusterUsage=2".equals(r2)
+                          || !"ACCEPTED:bob:req=REQ-3:clusterUsage=1".equals(r3)
+                          || !"REJECTED_MAX_ITEMS:REQ-4".equals(r4)) {
+                      throw new AssertionError("Scoped components did not behave as expected across 2 pods");
+                  }
+                  System.out.println("SingletonScopeDecisionMatrixDemo PASSED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng và thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm thử:**
+            ```bash
+            javac SingletonScopeDecisionMatrixDemo.java && java SingletonScopeDecisionMatrixDemo
+            ```
+          - **Case biên tự thử:**
+            1. Đánh giá thêm thành phần thứ 4 — `ObjectMapper` (JSON serializer) hoặc `HttpClient`: phân tích vì sao chúng hợp lệ làm Singleton (chi phí tạo lớn + thread-safe + stateless sau khi cấu hình).
+            2. Thử bài kiểm tra kiến trúc: rà soát một codebase hiện có và phân loại từng lớp đang đặt `static INSTANCE` / `@Singleton` vào 3 nhóm: *Giữ (Stateless/Immutable)*, *Hạ xuống Request Scope*, hay *Đẩy ra External Store*.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Trách nhiệm, phân tách mối quan tâm, đóng gói và abstraction"
+    questions:
+      - index: 0
+        question: "Lớp InvoiceService vừa tính thuế, vừa gửi email và xuất báo cáo; cải tiến trách nhiệm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho lớp kế thừa một BaseService nhiều chức năng"
+            explanation: "Sai; kế thừa từ một BaseService ôm nhiều nhiệm vụ chỉ chuyển gánh nặng sang lớp cha và làm tăng ghép nối thay vì tách trách nhiệm."
+          - id: B
+            answer: "Đặt cả ba quy tắc trong một constructor"
+            explanation: "Sai; dồn logic nghiệp vụ và I/O vào constructor khiến đối tượng khó khởi tạo, khó kiểm thử và vẫn trộn lẫn ba trách nhiệm."
+          - id: C
+            answer: "Tách các phần có lý do thay đổi độc lập"
+            explanation: "Đúng; quy tắc tính thuế, kênh gửi email và định dạng báo cáo thay đổi vì các tác nhân khác nhau nên cần tách thành các thành phần riêng biệt."
+          - id: D
+            answer: "Giữ một lớp nhưng dời code vào hàm private"
+            explanation: "Sai; tách thành hàm private chỉ cải thiện độ dài hàm nhưng toàn bộ lý do thay đổi vẫn nằm chung trong một lớp InvoiceService."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong separation of concerns, controller HTTP nên chịu trách nhiệm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển request thành lời gọi nghiệp vụ và response"
+            explanation: "Đúng; controller thuộc tầng giao tiếp HTTP nên chỉ phân tích đầu vào, gọi lớp ứng dụng/nghiệp vụ rồi ánh xạ kết quả sang HTTP response."
+          - id: B
+            answer: "Quản lý trực tiếp transaction của từng database"
+            explanation: "Sai; biên giao dịch dữ liệu thuộc tầng ứng dụng hoặc hạ tầng lưu trữ, đặt ở controller sẽ gắn chặt vòng đời DB vào giao thức web."
+          - id: C
+            answer: "Chứa toàn bộ quy tắc tính giá của domain"
+            explanation: "Sai; đặt logic tính giá trong controller làm rò rỉ nghiệp vụ ra tầng trình bày và không thể tái sử dụng ở các kênh khác."
+          - id: D
+            answer: "Khởi tạo và giám sát pool kết nối hạ tầng"
+            explanation: "Sai; quản lý connection pool là trách nhiệm của tầng hạ tầng/cấu hình ứng dụng, hoàn toàn nằm ngoài phạm vi xử lý HTTP của controller."
+        correctAnswerId: A
+      - index: 2
+        question: "Thiết kế nào thể hiện encapsulation tốt khi Account không được có số dư âm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cập nhật số dư qua method kiểm tra bất biến"
+            explanation: "Đúng; che giấu trường balance và chỉ cho thay đổi qua phương thức nghiệp vụ (như withdraw) giúp Account luôn tự bảo vệ bất biến số dư không âm."
+          - id: B
+            answer: "Để giao diện kiểm tra rồi setter nhận mọi giá trị"
+            explanation: "Sai; kiểm tra ở UI rồi mở setter tự do khiến bất kỳ caller nào khác cũng có thể gán giá trị âm, phá vỡ bất biến của đối tượng."
+          - id: C
+            answer: "Cho client gán trực tiếp field balance public"
+            explanation: "Sai; phơi bày field public cho phép mã bên ngoài sửa trực tiếp mà không qua kiểm soát ràng buộc của Account."
+          - id: D
+            answer: "Cho mọi class ghi trực tiếp vào collection nội bộ"
+            explanation: "Sai; cho bên ngoài sửa trực tiếp tập dữ liệu nội bộ (ví dụ danh sách giao dịch) làm mất quyền kiểm soát tính nhất quán trạng thái."
+        correctAnswerId: A
+      - index: 3
+        question: "Một interface nhằm thể hiện abstraction hữu ích nên tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trạng thái private của class triển khai cụ thể"
+            explanation: "Sai; lộ trạng thái nội bộ vào interface phá vỡ tính đóng gói và khiến mọi cài đặt khác bị ép theo cấu trúc dữ liệu riêng."
+          - id: B
+            answer: "Toàn bộ option cấu hình của framework"
+            explanation: "Sai; nhét cấu hình đặc thù của framework vào abstraction làm hợp đồng bị rò rỉ chi tiết kỹ thuật và mất tính độc lập."
+          - id: C
+            answer: "Chi tiết SQL và driver của từng môi trường"
+            explanation: "Sai; câu lệnh SQL hay driver là chi tiết cài đặt tầng lưu trữ, không phải hợp đồng hành vi mà client nghiệp vụ cần biết."
+          - id: D
+            answer: "Năng lực cần dùng, không lộ cách triển khai"
+            explanation: "Đúng; abstraction tốt mô tả hành vi và hợp đồng đầu vào/đầu ra ở mức bài toán mà client cần, tách biệt khỏi cơ chế thực thi bên dưới."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Cohesion, coupling và nguyên tắc SRP, OCP"
+    questions:
+      - index: 0
+        question: "Dấu hiệu nào cho thấy một lớp có cohesion cao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các method giao tiếp với nhiều subsystem không liên quan"
+            explanation: "Sai; gọi tỏa ra nhiều phân hệ rời rạc là dấu hiệu của lớp điều phối ôm đồm và độ liên kết nội bộ thấp."
+          - id: B
+            answer: "Các field được chia sẻ qua nhiều chức năng độc lập"
+            explanation: "Sai; dùng chung tập field rời rạc cho các nhóm chức năng không liên quan thường cho thấy nhiều khái niệm bị gộp gượng ép vào một lớp."
+          - id: C
+            answer: "Các thành phần thay đổi vì nhiều yêu cầu khác nhau"
+            explanation: "Sai; thay đổi theo nhiều trục yêu cầu khác nhau chứng tỏ lớp có cohesion thấp và chứa nhiều trách nhiệm đan xen."
+          - id: D
+            answer: "Các method và field phục vụ cùng trách nhiệm"
+            explanation: "Đúng; high cohesion thể hiện qua việc dữ liệu và hành vi trong lớp gắn kết chặt chẽ, cùng giải quyết một mục đích rõ ràng."
+        correctAnswerId: D
+      - index: 1
+        question: "Service tự `new MySqlCustomerRepository()` trong code nghiệp vụ gây ảnh hưởng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khó thay thế và kiểm thử phụ thuộc lưu trữ"
+            explanation: "Đúng; khởi tạo trực tiếp lớp cụ thể tạo tight coupling với MySQL, khiến unit test không thể truyền fake/stub và khó đổi sang công nghệ lưu trữ khác."
+          - id: B
+            answer: "Loại bỏ nhu cầu quản lý vòng đời repository"
+            explanation: "Sai; tự gọi new trong mỗi hàm hoặc service còn làm vòng đời kết nối và cấu hình bị phân tán, khó kiểm soát hơn."
+          - id: C
+            answer: "Dễ thay repository nhờ phụ thuộc kiểu cụ thể"
+            explanation: "Sai; phụ thuộc trực tiếp vào kiểu cụ thể MySqlCustomerRepository khiến việc thay thế bắt buộc phải sửa mã nguồn của service."
+          - id: D
+            answer: "Tăng đóng gói nhờ client biết cách kết nối"
+            explanation: "Sai; việc service nghiệp vụ biết chi tiết khởi tạo lưu trữ làm lộ thông tin hạ tầng vào domain chứ không phải tăng đóng gói."
+        correctAnswerId: A
+      - index: 2
+        question: "Single Responsibility Principle nên được hiểu chính xác ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một module nên có một lý do thay đổi nhất quán"
+            explanation: "Đúng; SRP gắn với một tác nhân (actor) hoặc một trục trách nhiệm đồng nhất, giúp thay đổi ở một khía cạnh không làm xáo trộn khía cạnh khác."
+          - id: B
+            answer: "Mỗi class phải có một instance tại runtime"
+            explanation: "Sai; việc giới hạn một instance thuộc về mẫu Singleton, hoàn toàn không phải nội dung của nguyên tắc SRP."
+          - id: C
+            answer: "Mỗi hàm được phép gọi tối đa một collaborator"
+            explanation: "Sai; một phương thức điều phối hợp lệ có thể gọi nhiều collaborator miễn là chúng phục vụ cùng một trách nhiệm nhất quán."
+          - id: D
+            answer: "Một class chỉ được khai báo đúng một method"
+            explanation: "Sai; chia nhỏ máy móc thành mỗi lớp một hàm dẫn đến phân mảnh quá mức; một lớp cohesion cao có thể gồm nhiều method liên quan chặt với nhau."
+        correctAnswerId: A
+      - index: 3
+        question: "Ứng dụng cần thêm quy tắc giảm giá mới mà ít sửa code đang ổn định; áp dụng nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sửa chuỗi if trong mọi nơi gọi hàm giảm giá"
+            explanation: "Sai; chèn thêm nhánh if/else ở nhiều nơi mỗi khi có khuyến mãi mới vi phạm Open/Closed Principle và dễ phát sinh lỗi hồi quy."
+          - id: B
+            answer: "Mở rộng qua strategy mới phía sau interface"
+            explanation: "Đúng; áp dụng Open/Closed Principle bằng cách định nghĩa interface tính giảm giá ổn định và bổ sung lớp cài đặt mới cho mỗi quy tắc."
+          - id: C
+            answer: "Tạo một enum trung tâm chứa mọi SQL giảm giá"
+            explanation: "Sai; nhồi truy vấn SQL vào enum vừa trộn lẫn tầng lưu trữ với nghiệp vụ vừa buộc phải sửa enum tập trung khi thêm chính sách mới."
+          - id: D
+            answer: "Sao chép service hiện tại cho mỗi chương trình"
+            explanation: "Sai; nhân bản toàn bộ service tạo trùng lặp mã nguồn lớn, làm chi phí bảo trì tăng nhanh khi logic chung thay đổi."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Liskov Substitution, Interface Segregation và Dependency Inversion"
+    questions:
+      - index: 0
+        question: "Theo Liskov Substitution Principle, lớp con có hành vi nào là đáng ngại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi cách tối ưu bên trong mà không đổi contract"
+            explanation: "Sai; tối ưu cài đặt nội bộ nhưng giữ nguyên hợp đồng đầu vào/đầu ra hoàn toàn tương thích với kỳ vọng của caller đối với lớp cha."
+          - id: B
+            answer: "Giữ nguyên điều kiện đầu vào của lớp cha"
+            explanation: "Sai; chấp nhận cùng tập đầu vào (hoặc nới rộng hơn) tuân thủ đúng LSP vì không từ chối giá trị mà lớp cha vốn cho phép."
+          - id: C
+            answer: "Tự tăng điều kiện đầu vào so với hợp đồng cha"
+            explanation: "Đúng; siết chặt tiền điều kiện (precondition) khiến lớp con từ chối hoặc ném lỗi với dữ liệu hợp lệ ở lớp cha, phá vỡ khả năng thay thế."
+          - id: D
+            answer: "Cung cấp kết quả phù hợp hậu điều kiện cha"
+            explanation: "Sai; đảm bảo (hoặc thắt chặt) hậu điều kiện giúp client dùng qua kiểu cha luôn nhận kết quả đúng như đã cam kết."
+        correctAnswerId: C
+      - index: 1
+        question: "Một interface quá lớn buộc CsvExporter cài method gửi email; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho CsvExporter ném UnsupportedOperationException"
+            explanation: "Sai; cài đặt giả bằng ngoại lệ chỉ che giấu thiết kế interface cồng kềnh và gây lỗi runtime bất ngờ cho caller nếu gọi nhầm."
+          - id: B
+            answer: "Chia interface theo nhóm nhu cầu của client"
+            explanation: "Đúng; theo Interface Segregation Principle, tách thành các interface nhỏ tập trung (như Exporter và EmailSender) để lớp chỉ cài đúng năng lực nó cần."
+          - id: C
+            answer: "Đưa method gửi email vào một static helper"
+            explanation: "Sai; chuyển sang static helper không sửa được bản thân interface phình to mà CsvExporter vẫn đang bị ép triển khai."
+          - id: D
+            answer: "Thêm abstract base class chứa các method rỗng"
+            explanation: "Sai; dùng lớp cơ sở với hàm rỗng để lách compiler vẫn để lại hành vi im lặng sai lệch khi client gọi phương thức không được hỗ trợ."
+        correctAnswerId: B
+      - index: 2
+        question: "Dependency Inversion Principle hướng dependency của domain service về đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Implementation của driver database đang chạy"
+            explanation: "Sai; phụ thuộc vào driver cụ thể là chiều phụ thuộc từ tầng cao xuống chi tiết cấp thấp mà DIP yêu cầu đảo ngược."
+          - id: B
+            answer: "Controller và cách ánh xạ URL của web layer"
+            explanation: "Sai; tầng domain không được phụ thuộc ngược vào chi tiết giao vận HTTP hay cấu hình định tuyến của web layer."
+          - id: C
+            answer: "Class factory framework có nhiều helper runtime"
+            explanation: "Sai; gắn domain service vào factory hoặc helper của framework làm nghiệp vụ phụ thuộc vào hạ tầng thay vì abstraction do domain định nghĩa."
+          - id: D
+            answer: "Abstraction cho collaborator thay vì triển khai cụ thể"
+            explanation: "Đúng; theo DIP, cả tầng nghiệp vụ lẫn tầng chi tiết cài đặt đều phụ thuộc vào interface/abstraction ổn định phục vụ nhu cầu của domain."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu lõi nghiệp vụ phải import REST controller và JDBC adapter, vấn đề thiết kế nào nổi bật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cohesion tăng do tái dùng class của controller"
+            explanation: "Sai; kéo lớp giao thức web vào domain làm trộn lẫn các mối quan tâm khác nhau, khiến cohesion giảm chứ không tăng."
+          - id: B
+            answer: "Chiều phụ thuộc chĩa từ core ra chi tiết"
+            explanation: "Đúng; lõi nghiệp vụ bị lệ thuộc trực tiếp vào chi tiết kỹ thuật bên ngoài (web và DB), trái ngược nguyên lý cô lập core của Clean/Hexagonal Architecture và DIP."
+          - id: C
+            answer: "Chia tầng tốt vì tất cả lớp đều nhìn thấy nhau"
+            explanation: "Sai; mọi tầng tham chiếu chéo nhau tạo kiến trúc rối rắm (big ball of mud), mất ranh giới bảo vệ cho nghiệp vụ."
+          - id: D
+            answer: "Đóng gói tốt vì business gọi trực tiếp adapter"
+            explanation: "Sai; gọi trực tiếp adapter cụ thể làm chi tiết hạ tầng rò rỉ vào core, phá vỡ tính trừu tượng và khả năng thay thế adapter."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Composition, kiểm thử và đánh giá trade-off thiết kế"
+    questions:
+      - index: 0
+        question: "Khi cần thay chiến lược thanh toán mà không đổi OrderService, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "OrderService gọi static method của từng gateway"
+            explanation: "Sai; gọi static method gắn chặt OrderService vào từng lớp gateway cụ thể và không thể hoán đổi đa hình tại runtime."
+          - id: B
+            answer: "OrderService sở hữu PaymentPort rồi ủy quyền"
+            explanation: "Đúng; dùng composition và dependency injection để OrderService giữ tham chiếu tới PaymentPort và ủy quyền xử lý giúp dễ thay đổi nhà cung cấp thanh toán."
+          - id: C
+            answer: "OrderService đọc config và tự dùng SDK tương ứng"
+            explanation: "Sai; để OrderService tự phân nhánh theo config và gọi trực tiếp SDK làm tăng phụ thuộc và vi phạm cả SRP lẫn OCP."
+          - id: D
+            answer: "OrderService kế thừa PaymentGateway cụ thể"
+            explanation: "Sai; kế thừa tạo quan hệ is-a cứng nhắc tại thời điểm biên dịch, không phù hợp để tráo đổi hành vi thanh toán linh hoạt."
+        correctAnswerId: B
+      - index: 1
+        question: "Unit test nghiệp vụ phụ thuộc cổng dữ liệu nên được tổ chức thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mock toàn bộ class nghiệp vụ cần được kiểm tra"
+            explanation: "Sai; mock chính đối tượng đang kiểm thử (SUT) khiến bài test không còn chạy bất kỳ logic thật nào cần xác minh."
+          - id: B
+            answer: "Luôn dùng database production để có dữ liệu thật"
+            explanation: "Sai; kết nối DB production trong unit test vừa chậm, thiếu cô lập vừa tiềm ẩn rủi ro làm hỏng dữ liệu thật."
+          - id: C
+            answer: "Chạy logic thật với fake cho dependency ngoài"
+            explanation: "Đúng; giữ nguyên đối tượng nghiệp vụ thật và thay cổng dữ liệu bằng in-memory fake hoặc stub giúp test chạy nhanh, ổn định và cô lập được lỗi."
+          - id: D
+            answer: "Chỉ kiểm tra mock DAO được tạo không null"
+            explanation: "Sai; kiểm tra đối tượng giả không null không xác minh được quy tắc nghiệp vụ hay kết quả xử lý của phương thức."
+        correctAnswerId: C
+      - index: 2
+        question: "Tạo interface cho mọi class dù chỉ có một triển khai đơn giản có nhược điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm cho mọi dependency đều biến mất khỏi mã"
+            explanation: "Sai; phụ thuộc giữa các thành phần vẫn tồn tại ở mức hợp đồng, chỉ chuyển từ tham chiếu class sang tham chiếu interface."
+          - id: B
+            answer: "Luôn bảo đảm mở rộng không phải sửa code"
+            explanation: "Sai; một interface thiết kế vội vàng khi chưa rõ biến thiên vẫn thường phải sửa chữ ký hàm khi yêu cầu thay đổi."
+          - id: C
+            answer: "Tự động làm các object không còn state mutable"
+            explanation: "Sai; sự tồn tại của interface không kiểm soát tính bất biến (immutability) của trạng thái bên trong lớp triển khai."
+          - id: D
+            answer: "Thêm indirection mà chưa tạo giá trị thay thế"
+            explanation: "Đúng; tạo interface tràn lan khi chưa có nhu cầu đa hình hay tách ranh giới module làm tăng file dư thừa, khó điều hướng mã nguồn mà không đem lại lợi ích tương xứng."
+        correctAnswerId: D
+      - index: 3
+        question: "Sau khi đổi driver lưu trữ mà phải sửa controller, domain và unit test, điều gì nên xem lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phong cách đặt tên biến trong từng controller"
+            explanation: "Sai; tên biến chỉ ảnh hưởng khả năng đọc cục bộ, không phải nguyên nhân khiến thay đổi hạ tầng lan truyền xuyên nhiều tầng."
+          - id: B
+            answer: "Số method private trong lớp kiểm thử domain"
+            explanation: "Sai; số lượng hàm trợ giúp trong file test không quyết định mức độ phụ thuộc của domain và controller vào driver DB."
+          - id: C
+            answer: "Ranh giới abstraction và hướng coupling giữa lớp"
+            explanation: "Đúng; hiệu ứng gợn sóng (ripple effect) khi đổi driver chứng tỏ chi tiết lưu trữ đã rò rỉ qua ranh giới abstraction và chiều phụ thuộc đang trỏ sai hướng."
+          - id: D
+            answer: "Số lượng enum trong tầng ứng dụng khi chạy"
+            explanation: "Sai; số lượng enum tại runtime không gây ra sự phụ thuộc chéo giữa tầng lưu trữ, domain và tầng web."
+        correctAnswerId: C

@@ -1,0 +1,742 @@
+quiz:
+  - groupID: 1
+    groupName: "Parser, Expression và EvaluationContext"
+    questions:
+      - index: 0
+        question: "Để phân tích chuỗi biểu thức SpEL như `person.name`, lớp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`BeanFactoryResolver` tạo Expression từ chuỗi"
+            explanation: "Sai: `BeanFactoryResolver` dùng để tra cứu Spring bean cho toán tử `@beanName` trong `EvaluationContext`, không làm nhiệm vụ parse chuỗi biểu thức."
+          - id: B
+            answer: "`StandardTypeConverter` tạo Expression từ chuỗi"
+            explanation: "Sai: `StandardTypeConverter` dùng để chuyển đổi kiểu dữ liệu trong quá trình đánh giá SpEL, không parse chuỗi biểu thức thành `Expression`."
+          - id: C
+            answer: "`SpelExpressionParser` tạo Expression từ chuỗi"
+            explanation: "Đúng: `SpelExpressionParser` (triển khai `ExpressionParser`) phân tích cú pháp chuỗi biểu thức SpEL thành cây AST đối tượng `Expression`."
+          - id: D
+            answer: "`StandardEvaluationContext` tạo Expression từ chuỗi"
+            explanation: "Sai: `StandardEvaluationContext` chứa root object, biến, resolver khi đánh giá biểu thức, không phải lớp parser chuỗi."
+        correctAnswerId: C
+      - index: 1
+        question: "Sau khi parser đã tạo `Expression` cho chuỗi `name`, API nào lấy giá trị trên đối tượng `person`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`expression.setValue(person)` đọc thuộc tính từ root"
+            explanation: "Sai: `setValue(...)` dùng để gán/ghi giá trị mới vào thuộc tính, không phải đọc giá trị."
+          - id: B
+            answer: "`expression.getValue(person)` đọc thuộc tính từ root"
+            explanation: "Đúng: `expression.getValue(person)` (hoặc truyền thêm kiểu kết quả mong muốn) đánh giá biểu thức trên root object `person` và trả về giá trị thuộc tính `name`."
+          - id: C
+            answer: "`expression.parseExpression(person)` đọc thuộc tính root"
+            explanation: "Sai: `parseExpression(...)` là phương thức trên `ExpressionParser` để phân tích chuỗi, không tồn tại trên `Expression` để đọc `person`."
+          - id: D
+            answer: "`expression.getExpressionString(person)` đọc thuộc tính"
+            explanation: "Sai: `getExpressionString()` không nhận tham số `person` mà chỉ trả lại chuỗi biểu thức gốc ban đầu."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn SpEL ghi giá trị mới vào thuộc tính `name` có setter, thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`expression.getExpressionString(person)` cập nhật thuộc tính"
+            explanation: "Sai: `getExpressionString()` chỉ trả về chuỗi văn bản của biểu thức, không cập nhật thuộc tính."
+          - id: B
+            answer: "`expression.getValue(person, \"Minh\")` cập nhật thuộc tính"
+            explanation: "Sai: `getValue(...)` chỉ đánh giá và đọc kết quả; tham số thứ hai trong `getValue(root, Class<T>)` là kiểu mong muốn chứ không phải giá trị cần ghi."
+          - id: C
+            answer: "`expression.setValue(person, \"Minh\")` cập nhật thuộc tính"
+            explanation: "Đúng: `expression.setValue(person, \"Minh\")` đánh giá biểu thức ở chế độ ghi và gọi setter tương ứng trên `person` để cập nhật `name` thành `\"Minh\"`."
+          - id: D
+            answer: "`expression.isWritable(person, \"Minh\")` cập nhật thuộc tính"
+            explanation: "Sai: `isWritable(...)` chỉ kiểm tra xem biểu thức có hỗ trợ ghi giá trị hay không (trả về `boolean`), không thực hiện gán giá trị."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi muốn đánh giá biểu thức với biến, root và cấu hình mở rộng, dùng context nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`StandardEvaluationContext` cấu hình biến và root"
+            explanation: "Đúng: `StandardEvaluationContext` hỗ trợ đầy đủ root object, biến (`setVariable`), `BeanResolver`, `TypeConverter`, `TypeLocator` và gọi phương thức/constructor."
+          - id: B
+            answer: "`BeanFactoryResolver` lưu biến và root của context"
+            explanation: "Sai: `BeanFactoryResolver` chỉ là một `BeanResolver` gắn vào `EvaluationContext` để giải quyết `@bean`, không quản lý biến hay root."
+          - id: C
+            answer: "`SpelParserConfiguration` lưu bean root và biến"
+            explanation: "Sai: `SpelParserConfiguration` cấu hình hành vi cho `SpelExpressionParser` (như compiler mode, auto-grow null/collection), không lưu biến hay root."
+          - id: D
+            answer: "`TemplateParserContext` cấu hình biến và root SpEL"
+            explanation: "Sai: `TemplateParserContext` là `ParserContext` chỉ định prefix/suffix (mặc định `#{` và `}`) cho parser template, không phải `EvaluationContext`."
+        correctAnswerId: A
+      - index: 4
+        question: "Với dữ liệu nhập không tin cậy chỉ cần đọc property, nên chọn kiểu context nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`StandardEvaluationContext.forReadOnlyDataBinding().build()`"
+            explanation: "Sai: `StandardEvaluationContext` mở mặc định việc truy cập type (`T(...)`), constructor và method tùy ý (và cũng không có builder `forReadOnlyDataBinding()`), rất nguy hiểm với chuỗi từ nguồn không tin cậy."
+          - id: B
+            answer: "`SimpleEvaluationContext.forReadOnlyDataBinding().build()`"
+            explanation: "Đúng: `SimpleEvaluationContext.forReadOnlyDataBinding().build()` giới hạn chặt khả năng của SpEL, chỉ cho phép đọc thuộc tính/data binding cơ bản và vô hiệu hóa tham chiếu kiểu, constructor hay bean resolution."
+          - id: C
+            answer: "`TemplateParserContext.forReadOnlyDataBinding().build()`"
+            explanation: "Sai: `TemplateParserContext` chỉ xác định cặp ký tự mở/đóng cho template khi parse, không phải `EvaluationContext` kiểm soát quyền đánh giá."
+          - id: D
+            answer: "`StandardTypeLocator.forReadOnlyDataBinding().build()`"
+            explanation: "Sai: `StandardTypeLocator` dùng để tìm lớp Java cho toán tử `T(...)`, không phải `EvaluationContext`."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Tham chiếu Bean, Biến, #root, #this và @Value"
+    questions:
+      - index: 0
+        question: "Trong `@Value`, cú pháp nào yêu cầu Spring đánh giá một biểu thức SpEL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@Value(\"@{2 + 3}\")` tính toán biểu thức Spring"
+            explanation: "Sai: `@{...}` không phải ký hiệu SpEL của Spring `@Value` (trong Thymeleaf nó là link URL expression)."
+          - id: B
+            answer: "`@Value(\"${2 + 3}\")` tính toán biểu thức Spring"
+            explanation: "Sai: `${...}` là property placeholder để đọc khóa cấu hình từ `Environment`/file properties, không tự đánh giá biểu thức SpEL."
+          - id: C
+            answer: "`@Value(\"%{2 + 3}\")` tính toán biểu thức Spring"
+            explanation: "Sai: `%{...}` không phải cú pháp đánh dấu SpEL chuẩn trong `@Value`."
+          - id: D
+            answer: "`@Value(\"#{2 + 3}\")` tính toán biểu thức Spring"
+            explanation: "Đúng: `#{...}` báo cho `StandardBeanExpressionResolver` biết nội dung bên trong là biểu thức SpEL cần được parse và tính toán giá trị (như `2 + 3` -> `5`)."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong cấu hình Spring, cú pháp SpEL nào tham chiếu một bean tên `priceService`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@priceService` tham chiếu bean qua BeanResolver"
+            explanation: "Đúng: Trong SpEL của Spring, tiền tố `@` (như `@priceService`) gọi `BeanResolver` để tra cứu bean có tên tương ứng trong `ApplicationContext`."
+          - id: B
+            answer: "`$priceService` tham chiếu bean qua BeanResolver"
+            explanation: "Sai: `$priceService` không phải cú pháp tra cứu bean trong SpEL (`${...}` dùng cho property placeholder)."
+          - id: C
+            answer: "`T(priceService)` tham chiếu bean qua BeanResolver"
+            explanation: "Sai: `T(...)` dùng để tham chiếu một Java class/type (ví dụ `T(java.lang.Math)`), không dùng để tra cứu Spring bean theo tên."
+          - id: D
+            answer: "`#priceService` tham chiếu bean qua BeanResolver"
+            explanation: "Sai: `#priceService` dùng để truy cập biến (variable) hoặc hàm đã đăng ký trong `EvaluationContext`, không phải Spring bean."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi tự tạo `StandardEvaluationContext` ngoài cấu hình bean, muốn dùng `@service`, cần thiết lập gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`setTypeLocator(new BeanFactoryResolver(beanFactory))`"
+            explanation: "Sai: `setTypeLocator(...)` nhận `TypeLocator` để tìm class Java cho `T(...)`, còn `BeanFactoryResolver` triển khai `BeanResolver`."
+          - id: B
+            answer: "`setBeanResolver(new BeanFactoryResolver(beanFactory))`"
+            explanation: "Đúng: `context.setBeanResolver(new BeanFactoryResolver(beanFactory))` gắn bộ giải quyết bean vào `StandardEvaluationContext` để toán tử `@service` tìm được bean từ `BeanFactory`."
+          - id: C
+            answer: "`setTypeConverter(new BeanFactoryResolver(beanFactory))`"
+            explanation: "Sai: `setTypeConverter(...)` nhận `TypeConverter` để ép kiểu dữ liệu, không chấp nhận `BeanFactoryResolver`."
+          - id: D
+            answer: "`setPropertyAccessors(new BeanFactoryResolver(beanFactory))`"
+            explanation: "Sai: `setPropertyAccessors(...)` nhận danh sách `PropertyAccessor` để đọc/ghi thuộc tính đối tượng, không dùng cho `@service`."
+        correctAnswerId: B
+      - index: 3
+        question: "Đã gọi `context.setVariable(\"limit\", 20)`, cú pháp SpEL nào lấy biến đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`T(limit)` đọc biến do EvaluationContext quản lý"
+            explanation: "Sai: `T(limit)` là cú pháp tham chiếu kiểu Java (class), không đọc biến trong `EvaluationContext`."
+          - id: B
+            answer: "`@limit` đọc biến do EvaluationContext quản lý"
+            explanation: "Sai: `@limit` dùng để tra cứu Spring bean thông qua `BeanResolver`."
+          - id: C
+            answer: "`$limit` đọc biến do EvaluationContext quản lý"
+            explanation: "Sai: `$limit` không phải cú pháp truy xuất biến SpEL."
+          - id: D
+            answer: "`#limit` đọc biến do EvaluationContext quản lý"
+            explanation: "Đúng: Biến đăng ký qua `setVariable(\"limit\", 20)` được truy xuất trong SpEL bằng tiền tố `#` (`#limit`)."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi đã đặt đối tượng root vào EvaluationContext, biến dựng sẵn nào trỏ tới root?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`#vars` tham chiếu root object trong biểu thức"
+            explanation: "Sai: SpEL không có biến dựng sẵn tên `#vars` để trỏ tới root object."
+          - id: B
+            answer: "`#bean` tham chiếu root object trong biểu thức"
+            explanation: "Sai: SpEL không có biến dựng sẵn `#bean` (bean được tham chiếu bằng `@beanName`)."
+          - id: C
+            answer: "`#root` tham chiếu đến root object ban đầu"
+            explanation: "Đúng: `#root` là biến dựng sẵn luôn tham chiếu cố định đến root object ban đầu của `EvaluationContext` ngay cả khi ngữ cảnh con thay đổi `#this`."
+          - id: D
+            answer: "`#this` tham chiếu root object trong biểu thức"
+            explanation: "Sai: `#this` tham chiếu tới đối tượng đang được đánh giá ở bước hiện tại (có thể thay đổi bên trong collection selection/projection), khác với `#root` luôn giữ root ban đầu."
+        correctAnswerId: C
+      - index: 5
+        question: "Trong phép chọn phần tử của collection, `#this` thường biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối tượng root ban đầu bất kể vị trí đánh giá"
+            explanation: "Sai: Đối tượng root ban đầu cố định luôn được trỏ bằng `#root`, còn `#this` thay đổi theo ngữ cảnh con hiện tại."
+          - id: B
+            answer: "Bean được tham chiếu gần nhất qua ký hiệu `@`"
+            explanation: "Sai: `#this` không liên quan đến bean được tham chiếu bằng `@`."
+          - id: C
+            answer: "Đối tượng EvaluationContext được cung cấp từ parser"
+            explanation: "Sai: `#this` là phần tử dữ liệu hiện tại trong biểu thức chứ không phải đối tượng `EvaluationContext`."
+          - id: D
+            answer: "Phần tử hiện tại đang được biểu thức con đánh giá"
+            explanation: "Đúng: Khi duyệt từng phần tử trong collection selection (`.?[...]`) hoặc projection (`.![...]`), `#this` trỏ tới chính phần tử hiện đang được biểu thức con đánh giá."
+        correctAnswerId: D
+  - groupID: 3
+    groupName: "Truy cập Property, Collection, Map và Toán tử Null-safe"
+    questions:
+      - index: 0
+        question: "Cho root có `items` là List, cú pháp SpEL nào đọc tên của phần tử đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`items<#0>.name` truy cập chỉ số List từ 0"
+            explanation: "Sai: Cú pháp `<#0>` không hợp lệ trong SpEL để truy cập chỉ số `List`."
+          - id: B
+            answer: "`items[0].name` truy cập chỉ số List từ 0"
+            explanation: "Đúng: SpEL dùng cặp ngoặc vuông `[index]` đánh số từ 0 (`items[0].name`) để truy cập phần tử đầu tiên của `List` hoặc mảng rồi đọc thuộc tính `name`."
+          - id: C
+            answer: "`items(0).name` truy cập chỉ số List từ 0"
+            explanation: "Sai: Cặp ngoặc tròn `items(0)` là cú pháp gọi hàm/phương thức, không phải truy cập chỉ số `List`."
+          - id: D
+            answer: "`items{0}.name` truy cập chỉ số List từ 0"
+            explanation: "Sai: Cặp ngoặc nhọn `{...}` trong SpEL dùng để khai báo inline list/map literals, không dùng để lấy phần tử theo index."
+        correctAnswerId: B
+      - index: 1
+        question: "Cho root có Map `scores`, biểu thức SpEL nào lấy điểm của khóa `math`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`scores['math']` đọc giá trị theo khóa Map"
+            explanation: "Đúng: Với `Map`, SpEL dùng dấu ngoặc vuông cùng key (`scores['math']`) để tra cứu giá trị tương ứng với khóa `\"math\"`."
+          - id: B
+            answer: "`scores{math}` truy cập giá trị theo khóa Map"
+            explanation: "Sai: Dấu ngoặc nhọn `scores{math}` không phải cú pháp truy cập khóa `Map` trong SpEL."
+          - id: C
+            answer: "`scores<#math>` truy cập giá trị theo khóa Map"
+            explanation: "Sai: `scores<#math>` không phải cú pháp hợp lệ trong SpEL."
+          - id: D
+            answer: "`scores('math')` truy cập giá trị theo khóa Map"
+            explanation: "Sai: `scores('math')` hiểu nhầm `scores` là phương thức thay vì `Map`."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi `customer` có thể null, toán tử SpEL nào giúp truy cập `address` an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`customer?.address` dùng safe-navigation operator"
+            explanation: "Đúng: Toán tử safe-navigation `?.` (`customer?.address`) kiểm tra `customer != null` trước khi đọc `address`; nếu `customer` là `null` thì cả biểu thức trả về `null` thay vì ném `SpelEvaluationException`."
+          - id: B
+            answer: "`customer!.address` dùng safe-navigation operator"
+            explanation: "Sai: `!` trong SpEL là phủ định logic hoặc toán tử projection `.![...]`, không có toán tử `!.`."
+          - id: C
+            answer: "`customer?:address` dùng safe-navigation operator"
+            explanation: "Sai: `?:` là toán tử Elvis dùng để trả giá trị mặc định khi vế trái là `null`, không phải safe-navigation truy cập thuộc tính."
+          - id: D
+            answer: "`customer??address` dùng safe-navigation operator"
+            explanation: "Sai: SpEL không hỗ trợ toán tử `??`."
+        correctAnswerId: A
+      - index: 3
+        question: "Nếu cả `customer` và `address` đều có thể null, cách truy cập `city` nào tránh null dereference?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`customer.address.city` bảo vệ cả hai bước truy cập"
+            explanation: "Sai: Không dùng `?.` sẽ ném `SpelEvaluationException` (`PROPERTY_OR_FIELD_NOT_READABLE_ON_NULL`) nếu `customer` hoặc `address` là `null`."
+          - id: B
+            answer: "`customer?.address.city` bảo vệ cả hai bước truy cập"
+            explanation: "Sai: Chỉ bảo vệ `customer?.address` vẫn gây lỗi ở bước `.city` nếu `customer` khác `null` nhưng `address` lại là `null`."
+          - id: C
+            answer: "`customer?.address?.city` bảo vệ cả hai bước truy cập"
+            explanation: "Đúng: Đặt `?.` ở mọi mắt xích có thể `null` (`customer?.address?.city`) đảm bảo trả về `null` an toàn dù `customer` hay `address` bị `null`."
+          - id: D
+            answer: "`customer.address?.city` bảo vệ cả hai bước truy cập"
+            explanation: "Sai: Nếu `customer` là `null` thì `customer.address` sẽ lỗi ngay trước khi kịp tới `?.city`."
+        correctAnswerId: C
+      - index: 4
+        question: "Với `nickname` có thể null, biểu thức SpEL nào thay bằng chuỗi dự phòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`nickname ? 'guest'` dùng toán tử Elvis"
+            explanation: "Sai: Toán tử ba ngôi `? :` bắt buộc phải có đủ cả nhánh đúng và nhánh sai (`cond ? a : b`), viết thiếu nhánh như `nickname ? 'guest'` là sai cú pháp."
+          - id: B
+            answer: "`nickname ?: 'guest'` dùng toán tử Elvis"
+            explanation: "Đúng: Toán tử Elvis `?:` (`nickname ?: 'guest'`) trả về `nickname` nếu nó khác `null`, và trả về `'guest'` nếu `nickname` là `null`."
+          - id: C
+            answer: "`nickname || 'guest'` dùng toán tử Elvis"
+            explanation: "Sai: SpEL dùng `or` hoặc `||` cho biểu thức boolean chứ không dùng `||` để fallback chuỗi khi `null` kiểu JavaScript."
+          - id: D
+            answer: "`nickname ?? 'guest'` dùng toán tử Elvis"
+            explanation: "Sai: SpEL không có toán tử null-coalescing `??` như C# hay PHP."
+        correctAnswerId: B
+      - index: 5
+        question: "Muốn nhận `'adult'` nếu `age >= 18`, ngược lại `'minor'`, dùng biểu thức nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`age >= 18 ? 'adult' : 'minor'` dùng ba ngôi"
+            explanation: "Đúng: Toán tử ba ngôi chuẩn `condition ? trueExpr : falseExpr` (`age >= 18 ? 'adult' : 'minor'`) trả `'adult'` khi điều kiện đúng và `'minor'` khi sai."
+          - id: B
+            answer: "`age >= 18 ?: 'adult' : 'minor'` dùng ba ngôi"
+            explanation: "Sai: `?:` là toán tử Elvis hai ngôi, không thể ghép thêm `: 'minor'` thành ba ngôi."
+          - id: C
+            answer: "`age >= 18 ?? 'adult' : 'minor'` dùng ba ngôi"
+            explanation: "Sai: `??` không phải toán tử hợp lệ trong SpEL."
+          - id: D
+            answer: "`age >= 18 -> 'adult' : 'minor'` dùng ba ngôi"
+            explanation: "Sai: `->` không phải toán tử điều kiện ba ngôi trong SpEL."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Collection Selection và Projection"
+    questions:
+      - index: 0
+        question: "Với List `users`, SpEL nào chọn tất cả phần tử có `active == true`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`users.$[active]` trả các phần tử phù hợp điều kiện"
+            explanation: "Sai: `.$[...]` chỉ chọn duy nhất phần tử cuối cùng khớp điều kiện, không trả về tất cả."
+          - id: B
+            answer: "`users.?[active]` lọc danh sách theo active"
+            explanation: "Đúng: Toán tử collection selection `.?[...]` (`users.?[active]`) lọc và trả về danh sách tất cả phần tử thỏa mãn điều kiện."
+          - id: C
+            answer: "`users.![active]` trả các phần tử phù hợp điều kiện"
+            explanation: "Sai: `.![...]` là toán tử collection projection dùng để biến đổi/trích xuất giá trị từng phần tử chứ không phải lọc."
+          - id: D
+            answer: "`users.^[active]` trả các phần tử phù hợp điều kiện"
+            explanation: "Sai: `.^[...]` chỉ chọn duy nhất phần tử đầu tiên khớp điều kiện."
+        correctAnswerId: B
+      - index: 1
+        question: "Với List `users`, biểu thức nào chọn phần tử đầu tiên có `age > 18`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`users.![age > 18]` lấy phần tử khớp đầu tiên"
+            explanation: "Sai: `.![age > 18]` là projection, trả về danh sách các giá trị boolean `true`/`false` tương ứng từng user chứ không chọn phần tử đầu tiên."
+          - id: B
+            answer: "`users.^[age > 18]` chọn phần tử đầu tiên khớp"
+            explanation: "Đúng: Toán tử `.^[...]` (`users.^[age > 18]`) trả về phần tử đầu tiên trong collection thỏa mãn biểu thức điều kiện (hoặc `null` nếu không có phần tử nào khớp)."
+          - id: C
+            answer: "`users.$[age > 18]` lấy phần tử khớp đầu tiên"
+            explanation: "Sai: `.$[...]` trả về phần tử cuối cùng thỏa điều kiện, không phải phần tử đầu tiên."
+          - id: D
+            answer: "`users.?[age > 18]` lấy phần tử khớp đầu tiên"
+            explanation: "Sai: `.?[...]` trả về toàn bộ danh sách các phần tử thỏa điều kiện thay vì chỉ phần tử đầu tiên."
+        correctAnswerId: B
+      - index: 2
+        question: "Với List `users`, biểu thức nào lấy phần tử cuối cùng có `active` đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`users.?[active]` chọn phần tử khớp cuối cùng"
+            explanation: "Sai: `.?[active]` trả về danh sách tất cả các user đang `active`, không lấy riêng phần tử cuối cùng."
+          - id: B
+            answer: "`users.![active]` chọn phần tử khớp cuối cùng"
+            explanation: "Sai: `.![active]` là projection trích xuất thuộc tính `active` của từng phần tử thành danh sách boolean."
+          - id: C
+            answer: "`users.$[active]` lấy phần tử cuối cùng phù hợp"
+            explanation: "Đúng: Toán tử `.$[...]` (`users.$[active]`) chọn phần tử cuối cùng trong collection thỏa mãn điều kiện `active`."
+          - id: D
+            answer: "`users.^[active]` chọn phần tử khớp cuối cùng"
+            explanation: "Sai: `.^[active]` chọn phần tử đầu tiên thỏa điều kiện, ngược với `.$[...]`."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn biến List `users` thành List tên bằng SpEL, biểu thức nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`users.$[name]` chiếu từng phần tử thành tên"
+            explanation: "Sai: `.$[...]` dùng để chọn phần tử cuối cùng thỏa điều kiện boolean."
+          - id: B
+            answer: "`users.?[name]` chiếu từng phần tử thành tên"
+            explanation: "Sai: `.?[...]` dùng để lọc các phần tử thỏa điều kiện boolean."
+          - id: C
+            answer: "`users.^[name]` chiếu từng phần tử thành tên"
+            explanation: "Sai: `.^[...]` dùng để chọn phần tử đầu tiên thỏa điều kiện boolean."
+          - id: D
+            answer: "`users.![name]` chiếu từng user sang tên của nó"
+            explanation: "Đúng: Toán tử collection projection `.![...]` (`users.![name]`) đánh giá biểu thức `name` trên mỗi phần tử và gom thành `List` kết quả mới."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong phép lọc `users.?[age > #minAge]`, giá trị `#this` tham chiếu đến đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến minAge lưu trong context trước khi chọn phần tử"
+            explanation: "Sai: Biến `minAge` được truy cập qua `#minAge`, không phải `#this`."
+          - id: B
+            answer: "Bean users được lookup ở ApplicationContext hiện tại"
+            explanation: "Sai: `#this` là phần tử đang lặp trong collection, không phải bean `users`."
+          - id: C
+            answer: "List users tổng thể được truyền làm root ban đầu"
+            explanation: "Sai: Toàn bộ danh sách `users` ban đầu gắn với `#root` (hoặc tên thuộc tính `users`), còn bên trong `[...]` thì `#this` trỏ tới từng phần tử."
+          - id: D
+            answer: "User đang được xét trong lần đánh giá điều kiện đó"
+            explanation: "Đúng: Khi duyệt `users`, SpEL gán phần tử `User` đang xét ở mỗi vòng lặp làm đối tượng hiện tại (`#this`) để đánh giá `age > #minAge`."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Toán tử, Gọi phương thức, Constructor và Tham chiếu Kiểu"
+    questions:
+      - index: 0
+        question: "Muốn kiểm tra chuỗi mã chỉ chứa chữ số bằng regex trong SpEL, toán tử nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`code matches '[0-9]+'` kiểm tra mẫu regex"
+            explanation: "Đúng: Toán tử `matches` của SpEL (`code matches '[0-9]+'`) kiểm tra chuỗi bên trái có khớp hoàn toàn biểu thức chính quy bên phải hay không."
+          - id: B
+            answer: "`code contains '[0-9]+'` kiểm tra mẫu regex"
+            explanation: "Sai: SpEL không có toán tử `contains` theo kiểu regex infix (`String.contains` là method kiểm tra chuỗi con thông thường)."
+          - id: C
+            answer: "`code like '[0-9]+'` kiểm tra mẫu regex"
+            explanation: "Sai: `like` là toán tử SQL/JPQL, không phải toán tử regex của SpEL."
+          - id: D
+            answer: "`code =~ '[0-9]+'` kiểm tra mẫu regex"
+            explanation: "Sai: `=~` là toán tử regex của Groovy/Perl, không tồn tại trong SpEL."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong SpEL, cú pháp nào gọi phương thức static `Math.max(2,5)` của Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`T(java.lang.Math).max(2,5)` tham chiếu type Java"
+            explanation: "Đúng: Toán tử `T(fullyQualifiedClassName)` trả về `Class<?>` của Java, cho phép gọi trực tiếp phương thức static như `T(java.lang.Math).max(2,5)` (hoặc `T(Math)` vì `java.lang` được import mặc định)."
+          - id: B
+            answer: "`new java.lang.Math.max(2,5)` tham chiếu type Java"
+            explanation: "Sai: Từ khóa `new` dùng để gọi constructor tạo instance mới, không dùng để gọi static method trên class."
+          - id: C
+            answer: "`@java.lang.Math.max(2,5)` tham chiếu type Java"
+            explanation: "Sai: `@...` dùng để tham chiếu Spring bean theo tên chứ không phải class static method."
+          - id: D
+            answer: "`#java.lang.Math.max(2,5)` tham chiếu type Java"
+            explanation: "Sai: `#...` dùng để tham chiếu biến hoặc function đã đăng ký trong `EvaluationContext`."
+        correctAnswerId: A
+      - index: 2
+        question: "Với StandardEvaluationContext phù hợp, cú pháp nào tạo đối tượng Date mới trong SpEL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@java.util.Date()` dùng constructor Java"
+            explanation: "Sai: `@java.util.Date()` hiểu là gọi tới bean tên `java.util.Date` chứ không phải từ khóa khởi tạo đối tượng."
+          - id: B
+            answer: "`#java.util.Date()` dùng constructor Java"
+            explanation: "Sai: `#java.util.Date()` hiểu là tham chiếu biến/function chứ không khởi tạo constructor Java."
+          - id: C
+            answer: "`T(java.util.Date)()` dùng constructor Java"
+            explanation: "Sai: `T(java.util.Date)` trả về đối tượng `Class`, không thể gọi trực tiếp như hàm `()` để tạo instance mới."
+          - id: D
+            answer: "`new java.util.Date()` gọi constructor Java"
+            explanation: "Đúng: SpEL hỗ trợ từ khóa `new` kèm tên đầy đủ của class (`new java.util.Date()`) để gọi constructor tạo đối tượng mới (với context cho phép constructor resolution)."
+        correctAnswerId: D
+      - index: 3
+        question: "Đã gọi `context.registerFunction(\"normalize\", method)`, cú pháp nào gọi function trong SpEL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@normalize(name)` gọi function đã đăng ký"
+            explanation: "Sai: `@normalize(name)` là cú pháp tìm Spring bean tên `normalize` qua `BeanResolver`."
+          - id: B
+            answer: "`#normalize(name)` gọi function đã đăng ký"
+            explanation: "Đúng: Hàm static đăng ký qua `StandardEvaluationContext.registerFunction(...)` (thực chất lưu như biến `Method` trong context) được gọi bằng tiền tố `#` như `#normalize(name)`."
+          - id: C
+            answer: "`T(normalize)(name)` gọi function đã đăng ký"
+            explanation: "Sai: `T(...)` dùng để tham chiếu kiểu Java (class), không gọi trực tiếp tên hàm đăng ký bằng `registerFunction`."
+          - id: D
+            answer: "`$normalize(name)` gọi function đã đăng ký"
+            explanation: "Sai: `$normalize` không phải cú pháp gọi function của SpEL."
+        correctAnswerId: B
+      - index: 4
+        question: "Với root có property `username`, cú pháp SpEL nào gọi method viết hoa của String?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`username@toUpperCase()` gọi method trên giá trị"
+            explanation: "Sai: `@` không phải toán tử truy cập phương thức trên đối tượng trong SpEL."
+          - id: B
+            answer: "`username::toUpperCase()` gọi method trên giá trị"
+            explanation: "Sai: `::` là method reference trong Java 8, không phải cú pháp gọi method của SpEL."
+          - id: C
+            answer: "`username.toUpperCase()` gọi method trên giá trị"
+            explanation: "Đúng: SpEL dùng dấu chấm `.` giống Java (`username.toUpperCase()`) để gọi phương thức trên đối tượng trả về từ property `username`."
+          - id: D
+            answer: "`username->toUpperCase()` gọi method trên giá trị"
+            explanation: "Sai: `->` không phải toán tử gọi method trong SpEL."
+        correctAnswerId: C
+      - index: 5
+        question: "Biểu thức nào so sánh `age` nằm trong khoảng 18 đến 60, gồm hai đầu mút?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`age within {18, 60}` kiểm tra khoảng đóng"
+            explanation: "Sai: SpEL không hỗ trợ toán tử `within`."
+          - id: B
+            answer: "`age range {18, 60}` kiểm tra khoảng đóng"
+            explanation: "Sai: SpEL không hỗ trợ toán tử `range`."
+          - id: C
+            answer: "`age in {18, 60}` kiểm tra khoảng đóng"
+            explanation: "Sai: Toán tử `in` không có trong SpEL (chỉ kiểm tra tập hợp bằng collection hoặc `contains`)."
+          - id: D
+            answer: "`age between {18, 60}` kiểm tra khoảng đóng"
+            explanation: "Đúng: SpEL cung cấp toán tử `between` với danh sách hai phần tử `{min, max}` (`age between {18, 60}`) kiểm tra khoảng đóng `18 <= age <= 60`."
+        correctAnswerId: D
+      - index: 6
+        question: "Để kiểm tra `'abc'` có thuộc kiểu String bằng SpEL, cách nào hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`'abc' typeof T(java.lang.String)` kiểm tra kiểu"
+            explanation: "Sai: SpEL không dùng từ khóa `typeof`."
+          - id: B
+            answer: "`'abc' is T(java.lang.String)` kiểm tra kiểu"
+            explanation: "Sai: SpEL không dùng toán tử `is` để kiểm tra kiểu."
+          - id: C
+            answer: "`'abc' classof T(java.lang.String)` kiểm tra kiểu"
+            explanation: "Sai: SpEL không có toán tử `classof`."
+          - id: D
+            answer: "`'abc' instanceof T(java.lang.String)` kiểm tra kiểu"
+            explanation: "Đúng: SpEL hỗ trợ toán tử `instanceof` kết hợp tham chiếu kiểu `T(...)` (`'abc' instanceof T(java.lang.String)`) giống Java."
+        correctAnswerId: D
+  - groupID: 6
+    groupName: "SpelParserConfiguration, TemplateParserContext và Chuyển đổi Kiểu"
+    questions:
+      - index: 0
+        question: "Với `SpelParserConfiguration(true, true)`, hai cờ cấu hình bật tính năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tăng tham chiếu null và collection khi truy cập"
+            explanation: "Đúng: Hai tham số boolean đầu tiên của `SpelParserConfiguration(autoGrowNullReferences, autoGrowCollections)` lần lượt bật tự khởi tạo tham chiếu đang `null` và tự mở rộng kích thước `List`/mảng khi truy cập chỉ số vượt độ dài."
+          - id: B
+            answer: "Bật logging SpEL và giới hạn thời gian thực thi"
+            explanation: "Sai: `SpelParserConfiguration` không có cờ bật logging hay timeout thực thi biểu thức."
+          - id: C
+            answer: "Bật compile tức thời và cache cho biểu thức được parse"
+            explanation: "Sai: Chế độ biên dịch SpEL dùng `SpelCompilerMode` (tham số đầu trong constructor nhận `SpelCompilerMode`), không phải cặp `(true, true)`."
+          - id: D
+            answer: "Bật bean reference và gọi constructor theo tên rút gọn"
+            explanation: "Sai: Bean reference do `BeanResolver` đảm nhiệm, không cấu hình qua hai cờ boolean của `SpelParserConfiguration`."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi một chuỗi gồm chữ thường và `#{name}`, cách parse để giữ văn bản lẫn biểu thức là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `TemplateParserContext` làm ParserContext khi parse"
+            explanation: "Đúng: Truyền `new TemplateParserContext()` vào `parser.parseExpression(str, parserContext)` giúp tách phần văn bản tĩnh và chỉ parse/đánh giá các đoạn nằm trong cặp delimiter (mặc định `#{...}`)."
+          - id: B
+            answer: "Dùng `BeanFactoryResolver` làm ParserContext khi parse"
+            explanation: "Sai: `BeanFactoryResolver` triển khai `BeanResolver` cho `EvaluationContext`, không phải `ParserContext`."
+          - id: C
+            answer: "Dùng `StandardTypeConverter` làm ParserContext khi parse"
+            explanation: "Sai: `StandardTypeConverter` triển khai `TypeConverter`, không phải `ParserContext`."
+          - id: D
+            answer: "Dùng `StandardEvaluationContext` làm ParserContext khi parse"
+            explanation: "Sai: `StandardEvaluationContext` dùng lúc đánh giá (`getValue`), không phải `ParserContext` truyền cho `parseExpression`."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong `TemplateParserContext` mặc định, ký hiệu nào bao biểu thức chen vào văn bản?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`${...}` là cặp delimiters của biểu thức template"
+            explanation: "Sai: `${...}` là cú pháp property placeholder của Spring chứ không phải delimiter mặc định của `TemplateParserContext`."
+          - id: B
+            answer: "`@{...}` là cặp delimiters của biểu thức template"
+            explanation: "Sai: `@{...}` không phải delimiter mặc định của `TemplateParserContext`."
+          - id: C
+            answer: "`#{...}` đánh dấu phần SpEL trong template"
+            explanation: "Đúng: Constructor mặc định `new TemplateParserContext()` sử dụng `expressionPrefix = \"#{\"` và `expressionSuffix = \"}\"`."
+          - id: D
+            answer: "`%{...}` là cặp delimiters của biểu thức template"
+            explanation: "Sai: `%{...}` không phải delimiter mặc định của `TemplateParserContext`."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi parser nhận `parseExpression(\"price * 2\")` mà không có ParserContext, chuỗi được hiểu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuỗi sẽ chuyển thành `${...}` khi parse"
+            explanation: "Sai: Parser không tự động biến chuỗi thành `${...}`."
+          - id: B
+            answer: "Toàn chuỗi là template literal và không được tính"
+            explanation: "Sai: Khi không truyền `ParserContext` (tức là `isTemplate() == false`), chuỗi không bị coi là template literal tĩnh mà được phân tích như một biểu thức SpEL."
+          - id: C
+            answer: "Cả chuỗi là biểu thức SpEL để được đánh giá"
+            explanation: "Đúng: Không có `ParserContext`, toàn bộ chuỗi `\"price * 2\"` được parse như một biểu thức SpEL thuần túy để tính toán."
+          - id: D
+            answer: "Chỉ phần trong `#{...}` mới được đưa vào parser"
+            explanation: "Sai: Không có `TemplateParserContext` thì parser không tìm cặp `#{...}` mà parse trực tiếp toàn bộ chuỗi đầu vào."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn áp dụng Spring ConversionService trong StandardEvaluationContext, nên tích hợp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình `StandardTypeLocator` dựa trên ConversionService"
+            explanation: "Sai: `StandardTypeLocator` dùng để định vị class Java theo tên/package, không thực hiện chuyển kiểu thông qua `ConversionService`."
+          - id: B
+            answer: "Cấu hình `TemplateParserContext` dựa trên ConversionService"
+            explanation: "Sai: `TemplateParserContext` chỉ định nghĩa dấu phân tách template khi parse chuỗi."
+          - id: C
+            answer: "Cấu hình `BeanFactoryResolver` dựa trên ConversionService"
+            explanation: "Sai: `BeanFactoryResolver` dùng để tra cứu Spring bean theo `@beanName`."
+          - id: D
+            answer: "Cấu hình `StandardTypeConverter` dựa trên ConversionService"
+            explanation: "Đúng: `new StandardTypeConverter(conversionService)` bọc Spring `ConversionService` và gắn vào `context.setTypeConverter(...)` để SpEL sử dụng các converter đã đăng ký."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi cần tham chiếu class `java.util.UUID` trong SpEL, cú pháp nào chỉ ra kiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`@java.util.UUID` truy cập Java type reference"
+            explanation: "Sai: `@java.util.UUID` tìm Spring bean có tên `java.util.UUID` thay vì lớp Java."
+          - id: B
+            answer: "`#java.util.UUID` truy cập Java type reference"
+            explanation: "Sai: `#java.util.UUID` tham chiếu biến trong `EvaluationContext`."
+          - id: C
+            answer: "`T(java.util.UUID)` truy cập Java type reference"
+            explanation: "Đúng: Toán tử `T(java.util.UUID)` trả về đối tượng `Class<UUID>`, từ đó có thể gọi phương thức static như `T(java.util.UUID).randomUUID()`."
+          - id: D
+            answer: "`new java.util.UUID` truy cập Java type reference"
+            explanation: "Sai: `new java.util.UUID` thiếu tham số constructor hoặc đang khởi tạo instance chứ không phải biểu thức tham chiếu đối tượng `Class`."
+        correctAnswerId: C
+  - groupID: 7
+    groupName: "Biên dịch SpEL, Tối ưu và Kiểm soát Rủi ro Bảo mật"
+    questions:
+      - index: 0
+        question: "`SpelCompilerMode.MIXED` thường vận hành như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Interpret trước; compile rồi có thể quay lại interpret"
+            explanation: "Đúng: Ở chế độ `MIXED`, SpEL chạy bằng interpreter trước để thu thập kiểu thực tế, sau ngưỡng thực thi thì biên dịch sang bytecode JVM, và tự fallback về interpreter nếu gặp ngoại lệ hoặc thay đổi kiểu."
+          - id: B
+            answer: "Chỉ compile biểu thức được đánh dấu `@Value`"
+            explanation: "Sai: `SpelCompilerMode` áp dụng theo cấu hình của `SpelExpressionParser`, không giới hạn riêng cho annotation `@Value`."
+          - id: C
+            answer: "Bỏ qua interpreter và chỉ chạy biểu thức đã biên dịch"
+            explanation: "Sai: Chỉ chạy biểu thức đã biên dịch ngay mà không fallback về interpreter khi thất bại gần với hành vi `IMMEDIATE` hơn `MIXED`."
+          - id: D
+            answer: "Chỉ parse template, không hỗ trợ property access"
+            explanation: "Sai: `SpelCompilerMode` điều khiển cách biên dịch thực thi AST chứ không liên quan tới việc bỏ hỗ trợ property access hay chỉ parse template."
+        correctAnswerId: A
+      - index: 1
+        question: "`SpelCompilerMode.OFF` có ý nghĩa gì với quá trình đánh giá biểu thức?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng compiler rồi fallback khi type thay đổi"
+            explanation: "Sai: Cơ chế compile rồi fallback khi đổi kiểu là hành vi của `SpelCompilerMode.MIXED`."
+          - id: B
+            answer: "Tắt evaluation cả cho biểu thức đã parse"
+            explanation: "Sai: `OFF` chỉ tắt trình biên dịch bytecode, biểu thức vẫn được đánh giá bình thường qua interpreter."
+          - id: C
+            answer: "Dùng interpreter thay vì kích hoạt compiler SpEL"
+            explanation: "Đúng: `SpelCompilerMode.OFF` (mặc định) vô hiệu hóa SpEL bytecode compiler, mọi biểu thức đều được đánh giá thuần túy bằng interpreter."
+          - id: D
+            answer: "Yêu cầu compile ngay khi parser đọc chuỗi đầu vào"
+            explanation: "Sai: Yêu cầu compile ngay lập tức là hướng của `IMMEDIATE`, không phải `OFF`."
+        correctAnswerId: C
+      - index: 2
+        question: "Nếu một biểu thức SpEL được dùng nhiều lần trong request pipeline, tối ưu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo SpelExpressionParser mới trước mỗi lần getValue"
+            explanation: "Sai: Tạo `SpelExpressionParser` mới ở mỗi lần đánh giá gây lãng phí bộ nhớ và chi phí khởi tạo."
+          - id: B
+            answer: "Tạo EvaluationContext mới thay cho việc cache Expression"
+            explanation: "Sai: Không cache `Expression` khiến mỗi request phải parse lại chuỗi biểu thức từ đầu, làm tăng chi phí CPU."
+          - id: C
+            answer: "Bật constructor resolution mỗi request để giảm chi phí"
+            explanation: "Sai: Mở rộng constructor resolution liên quan đến chức năng đánh giá chứ không giảm chi phí parse lặp."
+          - id: D
+            answer: "Lưu và dùng lại Expression đã parse thay vì parse lặp"
+            explanation: "Đúng: `Expression` sau khi parse là thread-safe (có thể tái sử dụng), nên parse một lần rồi cache lại `Expression` giúp loại bỏ chi phí phân tích cú pháp lặp đi lặp lại trên mỗi request."
+        correctAnswerId: D
+      - index: 3
+        question: "Vì sao không nên dùng StandardEvaluationContext để đánh giá chuỗi SpEL tùy ý từ client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Context kiểm tra ACL Spring Security trước mỗi biểu thức"
+            explanation: "Sai: Bản thân `StandardEvaluationContext` không tự kiểm tra ACL Spring Security cho mọi biểu thức tùy ý; trái lại nó mở quyền rất rộng."
+          - id: B
+            answer: "Có thể gọi method, type và truy cập dữ liệu nhạy cảm"
+            explanation: "Đúng: `StandardEvaluationContext` cho phép gọi method Java tùy ý, truy cập kiểu qua `T(...)` (như `T(java.lang.Runtime)`), khởi tạo đối tượng bằng `new` và gọi bean qua `@...`, dẫn đến lỗ hổng Remote Code Execution (SpEL injection)."
+          - id: C
+            answer: "Context chỉ cho phép đọc property nên không thể gọi method"
+            explanation: "Sai: `StandardEvaluationContext` cho phép gọi đầy đủ phương thức chứ không chỉ đọc property (`SimpleEvaluationContext` mới giới hạn)."
+          - id: D
+            answer: "Context chỉ có static method nếu được bật compiler"
+            explanation: "Sai: Khả năng gọi static method qua `T(...)` luôn hoạt động ở `StandardEvaluationContext` ngay cả khi compiler đang `OFF`."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu đầu vào người dùng chỉ chọn một số field cho phép, thiết kế nào giảm rủi ro nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép type reference nhưng chặn các method write"
+            explanation: "Sai: Cho phép `T(...)` vẫn có nguy cơ gọi static method nguy hiểm (như `Runtime`/`System`/`Files`), không an toàn với dữ liệu người dùng."
+          - id: B
+            answer: "Dùng allowlist field, không đánh giá SpEL tùy ý"
+            explanation: "Đúng: Áp dụng allowlist ánh xạ tên field hợp lệ sang thuộc tính/truy vấn định sẵn mà không truyền chuỗi client trực tiếp vào parser SpEL là cách triệt tiêu rủi ro SpEL injection tốt nhất."
+          - id: C
+            answer: "Cho client tự gửi `T(...)` để hoàn thiện query"
+            explanation: "Sai: Để client gửi `T(...)` mở đường trực tiếp cho SpEL injection và RCE."
+          - id: D
+            answer: "Dùng StandardEvaluationContext với chuỗi tùy chọn từ client"
+            explanation: "Sai: Đánh giá chuỗi client bằng `StandardEvaluationContext` là lỗ hổng bảo mật nghiêm trọng."
+        correctAnswerId: B

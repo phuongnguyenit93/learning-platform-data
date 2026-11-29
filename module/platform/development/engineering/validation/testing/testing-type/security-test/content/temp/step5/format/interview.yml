@@ -1,0 +1,1217 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Phạm vi, Threat Model và Thiết kế kiểm thử bảo mật"
+    questions:
+      - index: 0
+        question: "Bạn xác định mục tiêu và phạm vi được phép của một đợt kiểm thử bảo mật ứng dụng như thế nào?"
+        knowledge: "Áp dụng nguyên tắc Authorization & Rules of Engagement (RoE): xác định rõ hệ thống/môi trường được phép kiểm thử (in-scope vs out-of-scope), loại hình kiểm thử được cấp phép, khung thời gian thực hiện, kênh liên hệ khẩn cấp và mục tiêu tuân thủ theo chuẩn như OWASP ASVS/WSTG."
+        answer: |
+          **Trả lời trực diện:** Trước khi chạm vào bất kỳ công cụ nào, tôi luôn lập và ký xác nhận tài liệu **Rules of Engagement (RoE) / Scope Authorization** để chốt rạch ròi **mục tiêu chuẩn tham chiếu** (ví dụ OWASP ASVS Level 2), **ranh giới hệ thống được phép vs bị cấm kiểm thử**, loại phép thử hợp lệ và quy trình xử lý sự cố.
+
+          **5 thành phần bắt buộc khi xác định phạm vi & mục tiêu:**
+          1. **Ủy quyền bằng văn bản (Written Authorization):** Xác nhận quyền sở hữu hoặc phê duyệt chính thức cho từng domain, IP, repo và môi trường (`staging` / `sandbox`, thường cấm chạy quét tích cực trên `production`).
+          2. **Danh sách In-Scope vs Out-of-Scope:** Liệt kê rõ API/service nào được kiểm thử và loại trừ các dịch vụ bên thứ ba dùng chung (SSO công ty, cổng thanh toán thật, hạ tầng cloud ngoài phạm vi).
+          3. **Loại phép thử & Giới hạn kỹ thuật:** Cho phép kiểm thử xác thực/phân quyền/DAST hay không; có cấm DoS/stress test và social engineering hay không.
+          4. **Mục tiêu chuẩn hóa:** Neo theo tiêu chuẩn đo lường cụ thể (OWASP ASVS, OWASP API Security Top 10, PCI-DSS).
+          5. **Khung giờ & Kênh liên hệ khẩn cấp:** Ghi rõ thời điểm test và người trực hệ thống để dừng ngay nếu phát sinh bất thường.
+
+          **Ví dụ minh họa (Trích đoạn Scope Sheet mẫu):**
+          ```yaml
+          engagement: "Order API v2 Pre-release Security Verification"
+          in_scope: ["https://staging-api.company.local/v2/*", "repo:order-service"]
+          out_of_scope: ["https://auth.partner.com/*", "prod-cluster", "DoS/Load testing"]
+          baseline_standard: "OWASP ASVS v4.0 Level 2"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy pháp lý & vận hành:** Quét một subdomain trỏ sang dịch vụ SaaS của bên thứ ba hoặc chạy scanner tự động không có RoE bằng văn bản có thể vi phạm hợp đồng dịch vụ và pháp luật an ninh mạng dù mục đích là "kiểm tra giúp đội nhà".
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trước khi chạy công cụ kiểm thử, bạn cần thống nhất những quy tắc bảo vệ dữ liệu và giới hạn tác động nào?"
+        knowledge: "Thiết lập nguyên tắc An toàn Thực thi & Bảo vệ Dữ liệu: cấm chạy trên production nếu chưa có ủy quyền riêng, dùng dữ liệu tổng hợp thay PII thật, đặt ngưỡng tốc độ/tải để tránh làm sập dịch vụ (DoS), cấm xóa/sửa dữ liệu ngoài tài khoản thử nghiệm và quy định cách lưu trữ an toàn bằng chứng nhạy cảm."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết lập các **ràng buộc an toàn thực thi (Safety Guardrails)** trước khi chạy scanner hoặc kiểm thử thủ công: **cô lập môi trường & dữ liệu tổng hợp**, **giới hạn tốc độ (rate cap)** để không gây DoS, **chỉ thao tác trên tài khoản test riêng**, và **che giấu/mã hóa bằng chứng nhạy cảm**.
+
+          **4 quy tắc bảo vệ dữ liệu và giới hạn tác động cốt lõi:**
+          1. **Không dùng PII/tài chính thật:** Dữ liệu test trên staging phải là dữ liệu tổng hợp hoặc ẩn danh hoàn toàn; tắt tính năng gửi dữ liệu ra cloud/telemetry của công cụ quét nếu không được phép.
+          2. **Giới hạn tải & phạm vi quét:** Cấu hình `maxRequestsPerSecond`, tắt các plugin quét phá hoại/fuzzing nặng trên môi trường dùng chung, và loại trừ các endpoint có tác dụng phụ không thể đảo ngược (như gửi email hàng loạt hoặc xuất hóa đơn thật).
+          3. **Khoanh vùng tài khoản & dữ liệu thử nghiệm:** Mọi phép thử sửa/xóa (BOLA/IDOR) chỉ thực hiện giữa cặp tài khoản test nội bộ (`test-user-a`, `test-user-b`), tuyệt đối không chạm bản ghi của người dùng khác.
+          4. **Quản lý bằng chứng an toàn (Evidence Hygiene):** Che token, cookie và mật khẩu trong screenshot/HAR/log báo cáo và lưu trữ ở kho có kiểm soát truy cập + thời hạn xóa.
+
+          **Ví dụ minh họa:**
+          - Khi cấu hình ZAP/DAST scan trên `staging`: giới hạn `threadPerHost = 2`, `delayInMs = 200`, loại trừ `/api/v1/notifications/broadcast` và `/logout` (tránh tự làm hết hạn session đang chạy quét).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhiều đợt quét DAST vô tình gây "bão email/SMS" hoặc tạo hàng chục nghìn đơn hàng rác kích hoạt alert vận hành vì người chạy quên loại trừ các route gửi thông báo hoặc tạo dữ liệu sang hệ thống ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn tài sản, điểm vào và ranh giới tin cậy để xây dựng threat model ra sao?"
+        knowledge: "Vận dụng phương pháp Threat Modeling (như Data Flow Diagram kết hợp STRIDE): xác định tài sản cần bảo vệ (dữ liệu nhạy cảm, quyền quản trị, giao dịch), liệt kê bề mặt tấn công/điểm vào (API, UI, webhook, queue) và đánh dấu ranh giới tin cậy (Trust Boundaries) nơi dữ liệu đi từ vùng kém tin cậy sang vùng tin cậy hơn."
+        answer: |
+          **Trả lời trực diện:** Tôi dựng **Data Flow Diagram (DFD)** từ kiến trúc thực tế của ứng dụng rồi xác định 3 yếu tố cốt lõi — **Tài sản (Assets)**, **Điểm vào (Entry Points)** và **Ranh giới tin cậy (Trust Boundaries)** — sau đó áp dụng **STRIDE** tại đúng các điểm dữ liệu vượt qua ranh giới tin cậy.
+
+          **Cách xác định 3 thành phần của Threat Model:**
+          - **Tài sản cần bảo vệ (Assets):** Thứ kẻ tấn công nhắm tới hoặc gây thiệt hại lớn nếu mất (token xác thực, PII khách hàng, số dư ví, khóa ký JWT, quyền admin).
+          - **Điểm vào (Entry Points / Attack Surface):** Mọi nơi dữ liệu từ ngoài đi vào hệ thống — REST/GraphQL endpoints, webhook đối tác, upload file, Kafka consumer từ dịch vụ khác, biến cấu hình.
+          - **Ranh giới tin cậy (Trust Boundaries):** Đường phân chia mức độ tin cậy (ví dụ: *Internet -> API Gateway*, *Service A -> Service B*, *App -> Database*, *Partner Webhook -> Internal Worker*). Mọi dữ liệu băng qua ranh giới này đều phải được xác thực, phân quyền và validate lại.
+
+          **Ví dụ minh họa (Luồng Webhook Thanh toán):**
+          ```text
+          [Partner Internet] --(Trust Boundary 1: cần verify HMAC signature)--> [Webhook Controller]
+                             --(Trust Boundary 2: kiểm tra idempotency & state)--> [Order DB]
+          ```
+          - Áp dụng STRIDE tại Boundary 1: **Spoofing** (giả mạo webhook nếu không check chữ ký HMAC) và **Tampering** (sửa `amount` trong payload).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Chỉ vẽ Trust Boundary ở rìa Internet (API Gateway) mà quên vẽ ranh giới giữa các **microservice nội bộ** hoặc giữa **client webhook bên ngoài và internal message broker** — dẫn đến tin cậy mù quáng header `X-User-Id` hay message nội bộ chưa xác thực.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ biến một nguy cơ trong threat model thành ca kiểm thử có đầu vào và kết quả kỳ vọng như thế nào?"
+        knowledge: "Chuyển hóa mối đe dọa thành Security Test Case có thể kiểm chứng: xác định tiền điều kiện (vai trò/ngữ cảnh), hành động kiểm tra lớp kiểm soát phòng vệ tương ứng, và đặc tả kết quả kỳ vọng là hệ thống từ chối an toàn (mã lỗi phù hợp, không lộ dữ liệu, ghi audit log) thay vì chỉ mô tả kịch bản chung chung."
+        answer: |
+          **Trả lời trực diện:** Tôi ánh xạ mỗi mối đe dọa trong Threat Model sang một **Security Test Case định dạng `Given - When - Then`** gồm đầy đủ: **tiền điều kiện danh tính/trạng thái**, **đầu vào kiểm chứng lớp phòng vệ**, và **kết quả kỳ vọng an toàn (từ chối đúng mã lỗi + không thay đổi dữ liệu + có audit log)**.
+
+          **Quy trình 3 bước chuyển Threat -> Test Case thực thi được:**
+          1. **Liên kết mối đe dọa với biện pháp kiểm soát (Mitigation):** Ví dụ nguy cơ *Elevation of Privilege (STRIDE)* -> kiểm soát: API chỉ cho `ROLE_ADMIN` phê duyệt hoàn tiền.
+          2. **Xác định Tiền điều kiện & Đầu vào cụ thể:** Dùng tài khoản `test-user` (`ROLE_USER`), gọi `POST /api/refunds/RF-101/approve` (hoặc gửi thêm `"role": "ADMIN"` vào body cập nhật hồ sơ).
+          3. **Đặc tả Kết quả kỳ vọng đa lớp:** Không chỉ kiểm tra mã HTTP `403 Forbidden`, mà phải kiểm tra **dữ liệu không bị sửa đổi trong DB**, **không lộ stacktrace/thông tin nhạy cảm**, và **có ghi nhận sự kiện từ chối truy cập vào audit log**.
+
+          **Ví dụ minh họa:**
+          ```text
+          Threat ID: TH-04 (BOLA - Xem hóa đơn của khách hàng khác)
+          - Given: User A sở hữu Invoice INV-A; User B đăng nhập hợp lệ với cùng ROLE_USER.
+          - When: User B gửi `GET /api/invoices/INV-A` kèm Bearer token của User B.
+          - Then:
+            1. HTTP status = 403 Forbidden (hoặc 404).
+            2. Response body không chứa số tiền hay thông tin của User A.
+            3. Audit log ghi nhận cảnh báo `ACCESS_DENIED` kèm `actor=userB, target=INV-A`.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khác biệt lớn giữa test chức năng và security test: test chức năng hay dừng ở happy path (`200 OK`), còn security test luôn kiểm tra **đường từ chối an toàn (negative path)** — trong đó phần *không thay đổi trạng thái DB* quan trọng ngang bằng HTTP status `403`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Những yếu tố nào giúp bạn ưu tiên ca kiểm thử bảo mật theo mức ảnh hưởng và khả năng khai thác?"
+        knowledge: "Áp dụng Risk-Based Security Testing: xếp hạng ưu tiên dựa trên độ nhạy cảm của tài sản/dữ liệu, mức độ tiếp xúc công khai của điểm vào, độ phức tạp điều kiện tiền đề cần có, mức ảnh hưởng nghiệp vụ nếu kiểm soát thất bại và tần suất thay đổi mã nguồn ở khu vực đó."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng **Risk-Based Security Testing**, ưu tiên các ca kiểm thử nằm ở giao điểm của **tác động nghiệp vụ cao (Impact)** và **khả năng tiếp cận/khai thác dễ (Exploitability)** — cộng thêm yếu tố **mức độ biến động mã nguồn (Code Churn)** ở các khu vực nhạy cảm.
+
+          **5 tiêu chí chấm điểm ưu tiên kiểm thử bảo mật:**
+          1. **Độ nhạy cảm của tài sản (Asset Criticality):** Luồng thanh toán, xuất PII, thay đổi quyền/mật khẩu, ký token được ưu tiên cao nhất.
+          2. **Mức độ phơi bày bề mặt (Exposure):** Endpoint public không cần đăng nhập hoặc mở cho đối tác Internet có rủi ro cao hơn công cụ nội bộ sau VPN.
+          3. **Điều kiện tiền đề (Prerequisites):** Lỗ hổng khai thác được ngay ở mức ẩn danh hoặc user thường tự đăng ký được xếp cao hơn lỗi đòi hỏi sẵn quyền Admin nội bộ.
+          4. **Tác động dây chuyền (Blast Radius):** Lỗi ảnh hưởng đa tenant hoặc cho phép chiếm quyền hệ thống được ưu tiên hơn lỗi chỉ tác động 1 người dùng đơn lẻ.
+          5. **Tần suất thay đổi code (Change Velocity):** Module vừa viết mới, vừa sửa `SecurityFilterChain`, hoặc mới tích hợp thư viện bên thứ ba.
+
+          **Ví dụ minh họa:**
+          - **Ưu tiên P0:** API `POST /api/payments/webhook` (public Internet, tác động tiền tệ trực tiếp) và `GET /api/tenants/*/invoices` (đa tenant, rủi ro lộ chéo dữ liệu).
+          - **Ưu tiên P2:** Trang tra cứu danh mục sản phẩm công khai chỉ đọc không chứa PII.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một vùng ít người để ý nhưng hay chứa rủi ro P0 là các **chức năng "tạm/ít dùng" như Export CSV, Import hàng loạt, Reset password, và Admin support tools** — chúng thường ít được review kỹ như luồng đặt hàng chính nhưng lại nắm quyền truy cập dữ liệu rất rộng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định sự khác nhau giữa phát hiện lỗ hổng, xác minh lỗ hổng và đánh giá rủi ro như thế nào?"
+        knowledge: "Phân biệt ba bước trong quy trình kiểm thử bảo mật: Phát hiện (công cụ/rà soát chỉ ra dấu hiệu tiềm ẩn, có thể chứa false positive), Xác minh (tái kiểm chứng có kiểm soát để khẳng định điểm yếu thực sự tồn tại trong ngữ cảnh chạy), và Đánh giá rủi ro (xem xét tác động, biện pháp giảm thiểu hiện có và ngữ cảnh nghiệp vụ để quyết định mức ưu tiên xử lý)."
+        answer: |
+          **Trả lời trực diện:** Đây là **3 giai đoạn nối tiếp nhau**: **Phát hiện (Detection)** chỉ ra dấu hiệu khả nghi (còn nhiễu), **Xác minh (Verification)** chứng minh điểm yếu có thật trong ngữ cảnh chạy, và **Đánh giá rủi ro (Risk Assessment)** quyết định mức độ nghiêm trọng thực tế dựa trên tác động nghiệp vụ và các lớp bảo vệ bù trừ.
+
+          **Bảng phân biệt 3 giai đoạn trong quy trình xử lý lỗ hổng:**
+
+          | Giai đoạn | Mục tiêu | Đầu ra | Câu hỏi cốt lõi cần trả lời |
+          | :--- | :--- | :--- | :--- |
+          | **1. Phát hiện (Detection)** | Tìm tín hiệu bất thường qua SAST, DAST, SCA, review | Cảnh báo thô (raw finding, có thể là false positive) | *"Có dấu hiệu khả nghi nào ở code/endpoint/thư viện không?"* |
+          | **2. Xác minh (Verification)** | Kiểm chứng có kiểm soát trong môi trường test | Bằng chứng xác nhận True Positive hay bác bỏ False Positive | *"Điểm yếu này có thực sự tồn tại và đi xuyên qua được lớp phòng vệ không?"* |
+          | **3. Đánh giá rủi ro (Risk Assessment)** | Chấm điểm theo bối cảnh thực tế (CIA + kiểm soát bù trừ) | Mức độ ưu tiên & SLA khắc phục (`Critical`/`High`/`Medium`/`Low`) | *"Nếu bị khai thác trong hệ thống này, thiệt hại thật lớn tới đâu và cần vá gấp mức nào?"* |
+
+          **Ví dụ minh họa:**
+          - *Phát hiện:* SCA báo thư viện XML parser có CVE điểm CVSS `9.8` (Critical).
+          - *Xác minh:* Kiểm tra dependency tree & code -> ứng dụng thực sự có dùng parser đó để đọc file XML từ người dùng upload (**True Positive**).
+          - *Đánh giá rủi ro:* Nhưng nếu endpoint upload đó chỉ cho `SuperAdmin` nội bộ sau VPN và đã tắt `DOCTYPE` ở gateway -> có thể điều chỉnh rủi ro thực tế từ Critical xuống High/Medium thay vì dừng triển khai khẩn cấp mù quáng.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng bao giờ chuyển thẳng output thô từ scanner SAST/DAST thành ticket Jira bắt dev sửa mà không qua bước **Xác minh** — việc đẩy hàng loạt false positive làm mất uy tín của đội bảo mật và gây quá tải cho đội phát triển.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm thử Xác thực và Quản lý Phiên"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập ma trận tài khoản thử nghiệm theo vai trò và mức đặc quyền để kiểm tra xác thực ra sao?"
+        knowledge: "Thiết kế Test Account Matrix bao phủ đầy đủ các cấp độ danh tính: người dùng chưa xác thực (anonymous), tài khoản thường thuộc nhiều vai trò/nhóm khác nhau, tài khoản đã bị vô hiệu hóa/khóa, tài khoản chưa kích hoạt và tài khoản quản trị nhằm kiểm chứng mọi nhánh kiểm tra danh tính."
+        answer: |
+          **Trả lời trực diện:** Tôi xây dựng một **Test Account Matrix** bao phủ không chỉ tài khoản "đang hoạt động", mà toàn bộ **vòng đời trạng thái và cấp bậc danh tính** (ẩn danh, chưa kích hoạt, bị khóa/vô hiệu hóa, user A/B cùng role, multi-tenant, và admin) để không bỏ sót bất kỳ nhánh rẽ nào của bộ kiểm tra xác thực.
+
+          **Các nhóm tài khoản tối thiểu trong Ma trận kiểm thử Xác thực:**
+          1. **Anonymous (Không token / Token rác / Token hết hạn):** Kiểm chứng từ chối `401`.
+          2. **Pending / Unverified (`EMAIL_UNVERIFIED`):** Tài khoản mới tạo chưa kích hoạt -> không được phép đăng nhập hoặc thực hiện giao dịch nhạy cảm.
+          3. **Locked / Suspended / Deleted:** Tài khoản bị khóa bởi admin hoặc nhập sai quá nhiều lần -> phải chặn cả đăng nhập mới lẫn các token/session cũ đang giữ.
+          4. **Standard Users (User A & User B, Tenant 1 & Tenant 2):** Kiểm chứng cả xác thực đúng danh tính lẫn phân quyền ngang (BOLA/IDOR).
+          5. **Privileged Roles (`SUPPORT`, `ADMIN`, `SERVICE_ACCOUNT`):** Kiểm chứng giới hạn đặc quyền dọc và MFA bắt buộc.
+
+          **Ví dụ minh họa (Ma trận tài khoản chuẩn):**
+
+          | Tài khoản test | Trạng thái | Mục tiêu kiểm chứng chính |
+          | :--- | :--- | :--- |
+          | `no-auth` | Không credential | Chặn mọi API bảo vệ (`401`) |
+          | `pending-user` | Chưa xác minh email | Không thể lấy token hoặc tạo đơn hàng |
+          | `locked-user` | Đã bị khóa (`LOCKED`) | Bị từ chối đăng nhập và thu hồi token cũ |
+          | `user-a` / `user-b` | `ACTIVE` (`ROLE_USER`) | Dùng chéo kiểm tra truy cập tài nguyên |
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy thường gặp:** Chỉ tạo 2 tài khoản (`admin` và `user`) để test -> bỏ sót hoàn toàn lỗi nghiêm trọng là **tài khoản đã bị admin khóa (`is_active = false`) vẫn dùng được JWT hoặc Refresh Token cũ** cho đến khi hết hạn!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một ứng dụng hỗ trợ đăng nhập nhiều yếu tố, bạn kiểm tra các nhánh đăng nhập và khôi phục tài khoản thế nào?"
+        knowledge: "Kiểm tra tính đầy đủ của State Machine xác thực đa yếu tố (MFA): xác minh không thể truy cập tài nguyên bảo vệ ở trạng thái đăng nhập dở dang (mới qua bước mật khẩu), kiểm tra giới hạn thử sai/hết hạn mã OTP, tái sử dụng mã cũ và đảm bảo luồng khôi phục/tắt MFA cũng đòi hỏi xác minh tương đương."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử MFA như một **State Machine chặt chẽ**: đảm bảo trạng thái "đã nhập mật khẩu nhưng chưa qua bước 2" **tuyệt đối không thể gọi API bảo vệ**, kiểm tra giới hạn thử sai/hết hạn/chống tái sử dụng OTP, và đặc biệt kiểm tra các **đường vòng (bypass paths)** như quên mật khẩu hoặc tắt MFA.
+
+          **Các nhánh kiểm thử MFA bắt buộc:**
+          1. **Chống bỏ qua bước 2 (Step-skipping / Partial Session):** Khi bước 1 trả về `mfa_pending_token` hoặc session tạm, thử lấy token/cookie đó gọi thẳng `GET /api/profile` hoặc `POST /api/transfers` -> bắt buộc trả `401`/`403`.
+          2. **Kiểm soát OTP/TOTP:** Giới hạn số lần nhập sai (ví dụ khóa bước MFA sau 5 lần sai để chống brute-force mã 6 số), kiểm tra hết hạn TTL (30–180s), và **vô hiệu hóa mã ngay sau 1 lần dùng thành công** (chống replay).
+          3. **Tránh rò rỉ hoặc ràng buộc sai người dùng:** Mã OTP cấp cho User A không thể dùng để xác minh cho User B.
+          4. **Luồng khôi phục & Tắt MFA (Recovery / Disable Flow):** Kiểm tra nếu người dùng "Quên mật khẩu" xong thì có bị tự động bỏ qua bước MFA ở lần đăng nhập kế tiếp không, và thao tác tắt MFA có yêu cầu xác minh lại mật khẩu + OTP/backup code hiện tại hay không.
+
+          **Ví dụ minh họa:**
+          ```text
+          Test Case MFA-03 (Chống nhảy bước):
+          1. POST /auth/login (đúng user/pass) -> nhận `tempToken` (status: MFA_REQUIRED).
+          2. Dùng `Authorization: Bearer <tempToken>` gọi `GET /api/accounts` -> Kỳ vọng: 401/403 (KHÔNG được trả dữ liệu!).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một lỗ hổng MFA kinh điển ngoài thực tế: hệ thống cấp luôn **access token đầy đủ quyền** sau bước nhập mật khẩu và chỉ nhờ **frontend chuyển hướng sang màn hình nhập OTP** — chỉ cần gửi trực tiếp API bằng token ở bước 1 là vượt qua MFA hoàn toàn!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế ca kiểm thử xử lý thông báo lỗi đăng nhập để tránh tiết lộ sự tồn tại của tài khoản ra sao?"
+        knowledge: "Áp dụng nguyên tắc chống Account Enumeration: kiểm tra phản hồi ở các luồng đăng nhập, quên mật khẩu và đăng ký sao cho thông điệp lỗi, mã HTTP trạng thái và thời gian phản hồi đồng nhất giữa trường hợp tài khoản tồn tại và không tồn tại."
+        answer: |
+          **Trả lời trực diện:** Để kiểm tra chống **Account Enumeration**, tôi gửi cặp request đối xứng (1 tài khoản **có tồn tại + sai mật khẩu** và 1 tài khoản **không tồn tại**) trên cả 3 luồng **Đăng nhập, Quên mật khẩu và Đăng ký**, rồi đối chiếu **mã HTTP, nội dung JSON/HTML phản hồi, và độ lệch thời gian xử lý**.
+
+          **3 điểm phải đồng nhất khi kiểm thử chống Account Enumeration:**
+          1. **Thông điệp & Mã lỗi (Message & Error Code Parity):** Cả hai trường hợp phải trả cùng một mã HTTP (`401` khi login, `200`/`202` khi reset password) và cùng thông báo chung (ví dụ *"Email hoặc mật khẩu không đúng"*, *"Nếu email tồn tại, chúng tôi đã gửi hướng dẫn"*), không phân biệt `"Email not found"` vs `"Wrong password"`.
+          2. **Kích thước phản hồi & Header:** Đảm bảo không khác `errorCode` nội bộ hay ẩn ý qua độ dài response.
+          3. **Thời gian phản hồi (Timing Side-Channel):** Nếu tài khoản không tồn tại mà server trả về sau `5ms` còn tài khoản có tồn tại mất `180ms` để băm bcrypt/Argon2, kẻ tấn công có thể phân biệt qua thời gian! Cần kiểm tra xem server có thực hiện phép băm giả (dummy hash) khi không tìm thấy user hay không.
+
+          **Ví dụ minh họa:**
+          ```text
+          So sánh cặp request POST /api/auth/forgot-password:
+          - Input 1: {"email": "existing@company.com"}   -> Kỳ vọng: HTTP 200, {"message": "If registered, check your inbox"}
+          - Input 2: {"email": "not-exist@company.com"}  -> Kỳ vọng: HTTP 200, {"message": "If registered, check your inbox"}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy ở luồng Đăng ký (`POST /register`):** Nếu nghiệp vụ bắt buộc báo *"Email đã được sử dụng"* khi đăng ký thì ít nhất phải có CAPTCHA/Rate limiting chặt và tách riêng luồng login/forgot-password luôn đồng nhất thông báo; với hệ thống nhạy cảm cao (ngân hàng/y tế), ngay cả đăng ký cũng trả thông báo chung và gửi email thông báo riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác minh cơ chế khóa tạm thời hoặc giới hạn tốc độ đăng nhập có cân bằng giữa bảo mật và khả năng sử dụng như thế nào?"
+        knowledge: "Đánh giá cơ chế Brute-force Protection (Rate Limiting, Progressive Delay, Account Lockout): kiểm chứng ngưỡng kích hoạt theo IP/tài khoản, cơ chế tự mở khóa theo thời gian hoặc bước xác minh bổ sung để vừa ngăn thử sai hàng loạt vừa tránh kẻ xấu cố tình khóa tài khoản người dùng hợp lệ (lockout DoS)."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm chứng cơ chế chống brute-force theo cả hai chiều: **chặn được thử sai mật khẩu hàng loạt** (theo tài khoản và theo IP/subnet) nhưng **không biến thành công cụ Lockout DoS** khiến kẻ xấu dễ dàng khóa vĩnh viễn tài khoản của người dùng thật.
+
+          **Các ca kiểm thử cân bằng Bảo mật vs Khả năng sử dụng (Usability):**
+          1. **Ngưỡng khóa / Làm chậm lũy tiến:** Gửi liên tiếp `N` lần sai mật khẩu (ví dụ 5 lần) -> xác nhận hệ thống kích hoạt **progressive delay** (chờ tăng dần) hoặc **khóa tạm thời có TTL** (ví dụ 15 phút) / yêu cầu CAPTCHA/MFA, chứ không khóa vĩnh viễn cần admin mở tay nếu không có lý do đặc biệt.
+          2. **Kiểm tra khả năng tự phục hồi (Self-recovery):** Xác nhận sau khi hết thời gian khóa tạm (dùng `Clock` test) hoặc người dùng bấm link xác minh qua email/MFA, tài khoản đăng nhập lại bình thường; khi đăng nhập đúng trước ngưỡng, bộ đếm sai phải được **reset về 0**.
+          3. **Kiểm tra chống giả mạo IP (`X-Forwarded-For`):** Thử đổi header `X-Forwarded-For` giả ở mỗi request xem cơ chế rate-limit theo IP có bị vượt qua dễ dàng hay không.
+
+          **Ví dụ minh họa:**
+          ```text
+          1. Gửi 5 lần sai pass cho `user-a` -> Lần 6 gửi ĐÚNG pass -> Phải bị từ chối/chặn tạm (hoặc yêu cầu challenge).
+          2. Tiến đồng hồ qua thời gian cooldown (15 phút) -> Gửi ĐÚNG pass -> Đăng nhập thành công & reset counter.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Lockout DoS:** Nếu ứng dụng khóa vĩnh viễn tài khoản sau 5 lần nhập sai chỉ dựa vào `username`, kẻ xấu chỉ cần biết danh sách email công khai là có thể khóa sạch tài khoản của toàn bộ ban giám đốc trong vài giây! Vì vậy cần kết hợp **tự mở khóa sau TTL ngắn** + **progressive delay** + **rate limit theo IP/device**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra vòng đời session từ lúc tạo, làm mới, hết hạn đến đăng xuất bằng các tình huống nào?"
+        knowledge: "Kiểm chứng toàn bộ Session Lifecycle theo OWASP ASVS: sinh session ID đủ độ ngẫu nhiên và đổi mới sau khi đăng nhập (chống session fixation), bảo vệ cookie bằng `HttpOnly`/`Secure`/`SameSite`, kiểm tra idle/absolute timeout, cơ chế xoay vòng refresh token và vô hiệu hóa hoàn toàn session phía server khi đăng xuất."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử trọn vẹn **5 chặng vòng đời của Session/Token** theo OWASP ASVS: **tạo & đổi ID mới khi login**, **cờ bảo vệ cookie**, **idle & absolute timeout**, **refresh token rotation**, và **hủy hoàn toàn hiệu lực ở phía server khi đăng xuất**.
+
+          **5 kịch bản kiểm chứng Session Lifecycle:**
+          1. **Chống Session Fixation (Tạo & Rotate khi đăng nhập):** Nếu ứng dụng cấp `JSESSIONID`/`SID` trước khi đăng nhập (ví dụ giỏ hàng ẩn danh), sau khi `POST /login` thành công **bắt buộc phải cấp Session ID hoàn toàn mới** và hủy ID cũ.
+          2. **Kiểm tra thuộc tính Cookie (`Set-Cookie`):** Xác nhận có đủ `HttpOnly` (chặn JS đọc), `Secure` (chỉ truyền qua HTTPS), `SameSite=Lax` hoặc `Strict`, và `Path`/`Domain` tối thiểu.
+          3. **Idle Timeout & Absolute Timeout:** Quá thời gian không hoạt động (idle, ví dụ 30p) hoặc quá thời gian tối đa (absolute, ví dụ 12h dù vẫn tương tác liên tục) -> session phải hết hiệu lực.
+          4. **Refresh Token Rotation & Reuse Detection:** Dùng `refresh_token_1` lấy access token mới -> cấp ra `refresh_token_2`; nếu dùng lại `refresh_token_1` một lần nữa -> **từ chối và thu hồi cả chuỗi gia đình token đó**.
+          5. **Server-side Logout Invalidation:** Sau khi gọi `POST /logout`, lấy chính session cookie hoặc token vừa dùng gọi lại `GET /api/me` -> phải nhận `401` (không chỉ xóa cookie ở phía trình duyệt!).
+
+          **Ví dụ minh họa:**
+          ```text
+          Test Logout Server-side:
+          1. Lưu cookie `SID=abc123` sau khi login thành công.
+          2. Gọi `POST /api/auth/logout` với `Cookie: SID=abc123`.
+          3. Gửi lại `GET /api/profile` với `Cookie: SID=abc123` (bỏ qua trình duyệt) -> Phải trả HTTP 401!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy JWT "Đăng xuất giả":** Rất nhiều hệ thống dùng JWT stateless khi user bấm Logout chỉ gọi `localStorage.removeItem('token')` ở frontend — trong khi JWT đó vẫn còn hiệu lực suốt nhiều giờ nếu bị sao chép trước đó! Cần kiểm tra cơ chế **denylist/token version hoặc short-lived access token + revocable refresh token** ở server.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi người dùng đổi mật khẩu hoặc bị thu hồi quyền, bạn xác minh token và session cũ được xử lý ra sao?"
+        knowledge: "Áp dụng nguyên tắc Session/Token Invalidation khi thay đổi ngữ cảnh bảo mật: kiểm chứng sau sự kiện đổi mật khẩu, khóa tài khoản hoặc hạ quyền, mọi session cookie cũ và access/refresh token đã cấp trước đó đều bị thu hồi hoặc từ chối kịp thời ở cả luồng web lẫn API."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm tra nguyên tắc **Session & Token Invalidation on Security Context Change**: giữ sẵn phiên/token đang hoạt động ở Thiết bị 1, thực hiện **đổi mật khẩu / hạ quyền / khóa tài khoản** ở Thiết bị 2 (hoặc từ Admin), rồi thử dùng lại phiên/token cũ của Thiết bị 1 để chứng minh hệ thống từ chối kịp thời trên cả Web lẫn API.
+
+          **3 kịch bản thay đổi ngữ cảnh bảo mật cần kiểm thử:**
+          1. **Đổi mật khẩu / Reset mật khẩu:** Toàn bộ session ở các thiết bị khác (và refresh token cũ) phải bị thu hồi; nếu chính sách cho phép giữ phiên hiện tại đang thao tác đổi mật khẩu, phiên đó cũng phải xoay vòng (rotate) session ID mới.
+          2. **Thu hồi / Hạ quyền (`ADMIN -> USER`):** Dùng access token/session cũ của tài khoản vừa bị hạ quyền gọi lại endpoint admin -> phải bị từ chối `403` ngay lập tức (không đợi tới khi JWT hết hạn sau 1 tiếng nếu có kiểm tra quyền/tokenVersion động!).
+          3. **Vô hiệu hóa / Xóa tài khoản:** Tài khoản bị khóa phải mất quyền gọi cả access token, refresh token lẫn API key cá nhân liên kết.
+
+          **Ví dụ minh họa (Cơ chế kiểm tra `tokenVersion` với JWT):**
+          ```text
+          1. User A đăng nhập trên Trình duyệt 1 -> nhận `JWT_1` (claim `ver: 1`).
+          2. Admin khóa User A hoặc User A đổi mật khẩu -> DB tăng `token_version` từ `1 -> 2`.
+          3. Trình duyệt 1 dùng `JWT_1` (`ver: 1`) gọi `GET /api/orders` -> Server đối chiếu `claim.ver < db.token_version` -> Trả HTTP 401!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong phỏng vấn kiến trúc JWT: nếu bài test chứng minh *sau khi admin khóa tài khoản, JWT cũ vẫn gọi được API trong 15 phút còn lại*, cần thảo luận rõ trade-off giữa hiệu năng (stateless không tra DB mỗi request) với rủi ro bảo mật (dùng Redis token-version / short TTL 1–5 phút + thu hồi refresh token ngay lập tức cho thao tác nhạy cảm).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiểm thử Phân quyền và Kiểm soát Truy cập"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt kiểm tra xác thực với kiểm tra phân quyền qua ví dụ API nghiệp vụ nào?"
+        knowledge: "Phân biệt rõ Authentication (xác minh danh tính người gọi — ví dụ từ chối request thiếu hoặc sai token với HTTP 401) với Authorization (xác minh quyền hạn trên thao tác/tài nguyên — ví dụ người dùng đã đăng nhập hợp lệ gọi API quản trị hoặc xem hồ sơ người khác phải bị từ chối với HTTP 403)."
+        answer: |
+          **Trả lời trực diện:** **Kiểm tra Xác thực (Authentication)** trả lời câu hỏi *"Bạn có đúng là người đó không?"* (thiếu/sai/hết hạn credential -> `401 Unauthorized`), còn **Kiểm tra Phân quyền (Authorization)** trả lời câu hỏi *"Danh tính đã xác thực này có được phép thực hiện hành động đó trên tài nguyên này không?"* (sai role hoặc không phải chủ sở hữu -> `403 Forbidden`).
+
+          **Bảng phân biệt qua ví dụ API `POST /api/admin/refunds/{id}/approve`:**
+
+          | Loại kiểm tra | Trạng thái Request | Mã HTTP & Hành vi kỳ vọng |
+          | :--- | :--- | :--- |
+          | **Authentication (Xác thực)** | Không gửi `Authorization` header, hoặc JWT sai chữ ký / hết hạn | **`401 Unauthorized`** — Từ chối ngay tại tầng xác thực, chưa cần biết endpoint đòi role gì |
+          | **Authorization (Phân quyền dọc)** | Gửi JWT hợp lệ của `user-A` (`ROLE_CUSTOMER`) | **`403 Forbidden`** — Server nhận ra `user-A`, nhưng từ chối vì thiếu `ROLE_ADMIN` |
+          | **Authorization (Phân quyền ngang)** | `user-B` (`ROLE_CUSTOMER`) gọi `GET /api/orders/{id_cua_user_A}` | **`403 Forbidden` (hoặc `404`)** — Có đúng role `CUSTOMER` nhưng không sở hữu bản ghi đó |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Test phân biệt rạch ròi 401 vs 403 trên cùng 1 endpoint quản trị
+          mockMvc.perform(post("/api/admin/refunds/10/approve")).andExpect(status().isUnauthorized()); // 401
+          mockMvc.perform(post("/api/admin/refunds/10/approve").with(jwtUser("ROLE_USER")))
+                 .andExpect(status().isForbidden()); // 403
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong HTTP, mã `401 Unauthorized` thực chất mang nghĩa *Unauthenticated* (chưa xác thực), còn `403 Forbidden` mới là thiếu quyền. Dùng nhầm `401` cho lỗi thiếu quyền hoặc `403` cho thiếu token làm sai chuẩn OAuth2/RFC và khiến client tự động refresh token nhầm lúc!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế ma trận quyền cho các thao tác đọc, tạo, sửa và xóa tài nguyên theo vai trò như thế nào?"
+        knowledge: "Xây dựng Authorization Matrix (Role x Resource x Action CRUD): đối chiếu từng endpoint đọc/tạo/sửa/xóa với mọi vai trò (kể cả ẩn danh) và kiểm thử tự động các ô bị cấm để bảo đảm nguyên tắc Deny-by-Default được thực thi nhất quán ở tầng server."
+        answer: |
+          **Trả lời trực diện:** Tôi xây dựng một **Authorization Matrix 3 chiều (`Role x Resource x CRUD Action`)**, kiểm chứng mọi ô trong ma trận bằng **Parameterized Integration Test** đi qua server thật, bảo đảm nguyên tắc **Deny-by-Default** (mọi ô không được cấp phép tường minh đều phải trả `401`/`403`).
+
+          **Quy trình thiết kế và kiểm thử Ma trận Quyền:**
+          1. **Liệt kê đủ tập Vai trò & Tài nguyên:** Gồm `Anonymous`, `Customer`, `SupportStaff`, `TenantAdmin`, `SuperAdmin`.
+          2. **Tách rõ từng hành động CRUD & Sub-action:** Đừng chỉ test `GET` rồi kết luận an toàn — rất nhiều lỗ hổng xảy ra khi `GET` bị khóa nhưng `PUT`/`DELETE`/`PATCH` hoặc endpoint phụ `/export` lại quên gắn guard!
+          3. **Tự động hóa bằng `@ParameterizedTest`:** Chuyển toàn bộ bảng ma trận thành `@CsvSource`/`@MethodSource` để chạy trong CI mỗi khi có PR thêm route hoặc sửa `SecurityFilterChain`.
+
+          **Ví dụ minh họa (Ma trận cho tài nguyên `Invoice`):**
+
+          | Vai trò | `GET /invoices` | `POST /invoices` | `PUT /invoices/{id}` | `DELETE /invoices/{id}` |
+          | :--- | :---: | :---: | :---: | :---: |
+          | `ANONYMOUS` | `401` | `401` | `401` | `401` |
+          | `CUSTOMER` | `200` (chỉ của mình) | `403` | `403` | `403` |
+          | `SUPPORT` | `200` (theo tenant) | `403` | `403` | `403` |
+          | `FINANCE_ADMIN` | `200` | `201` | `200` | `403` (cấm xóa hóa đơn) |
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy HTTP Method Tampering:** Nếu cấu hình quyền chỉ khóa `@PreAuthorize` trên phương thức hoặc viết rule `requestMatchers(HttpMethod.GET, "/api/admin/users")` mà quên `POST`/`DELETE` (hoặc controller dùng `@RequestMapping` không chỉ định `method`), kẻ xấu có thể đổi HTTP method để lọt qua bộ lọc!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi hai tài khoản cùng vai trò sở hữu dữ liệu khác nhau, bạn kiểm thử phân quyền theo đối tượng ra sao?"
+        knowledge: "Vận dụng kiểm thử Horizontal Access Control (phòng chống BOLA/IDOR): sử dụng cặp tài khoản A và B cùng vai trò để gửi yêu cầu đọc, cập nhật hoặc xóa tài nguyên thuộc sở hữu của A bằng phiên của B, đồng thời kiểm tra cả định danh tuần tự lẫn UUID xem server có kiểm tra quyền sở hữu ở từng bản ghi hay không."
+        answer: |
+          **Trả lời trực diện:** Tôi thực hiện kiểm thử **Horizontal Access Control (chống BOLA / IDOR - OWASP API1)** bằng cách tạo cặp tài khoản **User A và User B có cùng vai trò**, dùng token của User B gửi toàn bộ thao tác **Đọc, Sửa, Xóa và Sub-resource** lên tài nguyên thuộc sở hữu của User A, và xác nhận server kiểm tra quyền sở hữu (`owner_id == current_user_id`) ngay tại tầng xử lý/truy vấn.
+
+          **Các điểm phải kiểm tra kỹ trong Horizontal Access Control:**
+          1. **Bao phủ mọi thao tác & sub-resource:** Không chỉ `GET /orders/{id}`, phải test cả `PUT`, `DELETE`, `GET /orders/{id}/receipt.pdf`, `POST /orders/{id}/cancel`, và tham số lồng trong JSON body (`{"targetOrderId": ...}`).
+          2. **Kiểm tra cả khi dùng UUID:** Nhiều nhóm lầm tưởng đổi ID tự tăng (`101`) sang `UUID` là hết IDOR -> nếu server không check `owner_id`, khi UUID bị lộ qua log, email hay URL chia sẻ, User B vẫn chiếm quyền thao tác được bình thường!
+          3. **Batch / Filter Endpoint (`GET /orders?userId=...` hoặc `POST /orders/bulk-fetch`):** Thử truyền danh sách gồm `[id_cua_B, id_cua_A]` xem API hàng loạt có quên lọc từng phần tử hay không.
+
+          **Ví dụ minh họa:**
+          ```java
+          // User A tạo đơn hàng -> lấy `orderA_Id`
+          // Dùng token của User B (cùng ROLE_USER) thực hiện đọc & hủy đơn của User A:
+          mockMvc.perform(get("/api/orders/{id}", orderA_Id).with(userToken(userB)))
+                 .andExpect(status().isForbidden()); // Hoặc 404 Not Found
+          mockMvc.perform(post("/api/orders/{id}/cancel", orderA_Id).with(userToken(userB)))
+                 .andExpect(status().isForbidden());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Trade-off giữa `403` vs `404` khi chống BOLA:** Trả `404 Not Found` (bằng cách query `WHERE id = ? AND owner_id = ?`) có ưu điểm không tiết lộ cho User B biết bản ghi `id` đó có tồn tại hay không; tuy nhiên cả `403` và `404` đều hợp lệ miễn **tuyệt đối không trả dữ liệu hay thực hiện sửa đổi**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác minh giới hạn đặc quyền giữa người dùng thông thường và quản trị viên bằng những ca kiểm thử nào?"
+        knowledge: "Vận dụng kiểm thử Vertical Access Control (phòng chống BFLA/Privilege Escalation): dùng token của tài khoản thường gọi trực tiếp các endpoint chức năng quản trị, thao tác duyệt/phân quyền hoặc gửi thêm thuộc tính nhạy cảm (như nâng vai trò) trong payload cập nhật hồ sơ."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử **Vertical Access Control (chống BFLA & Privilege Escalation)** thông qua hai nhóm ca chính: (1) dùng token user thường gọi trực tiếp mọi **endpoint/chức năng đặc quyền cao** của admin hoặc nội bộ, và (2) thử **leo thang đặc quyền qua dữ liệu** bằng cách chèn các trường nhạy cảm (`role`, `isAdmin`, `permissions`) vào payload cập nhật tài khoản thường.
+
+          **4 nhóm ca kiểm thử Vertical Access Control bắt buộc:**
+          1. **Direct Admin Endpoint Invocation:** User thường gọi trực tiếp `GET /api/admin/users`, `POST /api/users/{id}/lock`, `GET /actuator/env` -> phải trả `403`.
+          2. **Action-level / State-transition Escalation (BFLA):** User thường gọi endpoint duyệt đơn/phát hành hoàn tiền hoặc chuyển `status = APPROVED` trên quy trình vốn chỉ dành cho `APPROVER` / `MANAGER`.
+          3. **Mass Assignment Privilege Escalation:** Trong `PATCH /api/me`, gửi thêm `"role": "ADMIN"`, `"verified": true`, `"accountBalance": 9999999` -> server phải bỏ qua hoặc từ chối, tuyệt đối không nâng quyền trong DB.
+          4. **Forced Browsing & Path Normalization Bypass:** Kiểm tra xem các biến thể đường dẫn (như `/api/admin/users/`, `/api/admin/./users`, hoặc chữ hoa `/api/ADMIN/users` nếu matcher phân biệt hoa-thường) có làm vượt qua rule bảo mật hay không.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Ca kiểm thử Mass Assignment khi user thường tự cập nhật hồ sơ
+          mockMvc.perform(patch("/api/me").with(userToken(normalUser))
+                  .contentType(APPLICATION_JSON)
+                  .content("{\"displayName\":\"An\",\"role\":\"ADMIN\"}"))
+                 .andExpect(status().isOk());
+          assertThat(userRepo.findById(normalUser.id()).getRole()).isEqualTo("USER"); // Role không bị nâng thành ADMIN
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Path Matching trong Spring Security:** Trong Spring Boot 3 / Spring MVC, cần bảo đảm `SecurityFilterChain` và `@RestController` khớp đồng nhất về trailing slash và case-sensitivity; và **luôn đặt bảo vệ kép ở tầng Method Security (`@PreAuthorize("hasRole('ADMIN')")`)** bên cạnh tầng URL filter!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Trong ứng dụng đa tenant, bạn kiểm chứng request không thể truy cập dữ liệu thuộc tenant khác bằng cách nào?"
+        knowledge: "Kiểm tra Tenant Isolation ở cả lớp API và truy vấn dữ liệu: xác minh tenant context luôn được suy ra từ token xác thực phía server thay vì tham số client, kiểm thử truy vấn chéo ID bản ghi, tham số `tenantId` giả mạo, báo cáo tổng hợp và tệp đính kèm thuộc tenant khác."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử **Multi-Tenant Isolation** bằng bộ dữ liệu gồm ít nhất **2 tenant song song (`Tenant-A` và `Tenant-B`)**, xác minh `tenantId` luôn được trích từ **token đã xác thực phía server** (bỏ qua/từ chối `tenantId` giả mạo từ client) và kiểm tra cô lập trên cả **API đơn lẻ, báo cáo tổng hợp, search index, cache Redis và tệp đính kèm**.
+
+          **5 ca kiểm thử Tenant Isolation không thể bỏ sót:**
+          1. **Client-supplied Tenant Spoofing:** User của `Tenant-A` gửi thêm header `X-Tenant-Id: Tenant-B`, query `?tenantId=Tenant-B`, hoặc URL `/tenants/Tenant-B/...` -> phải bị từ chối `403` hoặc bị ghi đè bắt buộc theo `claim.tenant_id` trong JWT của `Tenant-A`.
+          2. **Cross-tenant Record Access:** User `Tenant-A` dùng chính xác `UUID` hóa đơn của `Tenant-B` gọi `GET`/`PUT`/`DELETE` -> phải trả `403`/`404`.
+          3. **Aggregation, Search & Cache Leakage:** Kiểm tra `GET /api/reports/summary` hay Redis cache key (`orders:{id}` thiếu `tenantId`!) không trả số liệu hoặc dữ liệu cache của `Tenant-B` sang cho `Tenant-A`.
+          4. **Async / Background Job & File Storage:** Kiểm tra URL presigned S3, file export CSV hoặc thông báo webhook không trỏ nhầm sang bucket/prefix của tenant khác.
+          5. **Database-level Guard (RLS):** Nếu dùng PostgreSQL Row-Level Security, viết test chứng minh thiếu set `app.current_tenant` thì query trả rỗng (fail-closed) chứ không trả toàn bộ bảng!
+
+          **Ví dụ minh họa:**
+          ```java
+          // User Tenant-A cố tình gửi header X-Tenant-Id: tenant-b để đọc báo cáo
+          mockMvc.perform(get("/api/reports/daily")
+                  .header("X-Tenant-Id", "tenant-b")
+                  .with(jwtWithTenant("tenant-a")))
+                 .andExpect(status().isForbidden()); // Hoặc chỉ trả đúng dữ liệu của tenant-a
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Cache Key Collision trong Multi-tenant:** Một ứng dụng check `tenantId` rất chặt ở controller, nhưng lại gắn `@Cacheable(value = "invoice", key = "#invoiceId")` thiếu `tenantId` trong cache key — nếu `invoiceId` có thể đoán hoặc lặp lại giữa các tenant, dữ liệu tenant B sẽ bị đọc thẳng từ Redis trả cho tenant A!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra phân quyền ở lớp API khi giao diện đã ẩn một chức năng khỏi người dùng không đủ quyền như thế nào?"
+        knowledge: "Áp dụng nguyên tắc UI Hiding Is Not Security: tách rời kiểm thử giao diện khỏi kiểm thử lớp API bằng cách gửi request trực tiếp tới endpoint backend (qua HTTP client/proxy với token của vai trò bị ẩn nút) để xác nhận server vẫn từ chối thực thi chứ không chỉ ẩn hiển thị ở frontend."
+        answer: |
+          **Trả lời trực diện:** Vì **ẩn nút trên giao diện không phải là kiểm soát bảo mật (UI Hiding Is Not Security)**, tôi kiểm thử trực tiếp **tầng API backend** bằng cách lấy chính xác token/cookie của tài khoản bị ẩn chức năng đó và gửi HTTP request thẳng tới endpoint tương ứng qua `curl`/Postman/`MockMvc` để xác nhận server trả về `403 Forbidden`.
+
+          **Quy trình kiểm thử tách biệt UI vs API:**
+          1. **Thu thập toàn bộ danh sách API đặc quyền:** Đọc OpenAPI spec, source code controller (`@RestController`) hoặc thu thập request khi đăng nhập bằng tài khoản `Admin` qua proxy kiểm thử.
+          2. **Phát lại với tài khoản cấp thấp (Replay with Low-Privilege Token):** Dùng bộ sưu tập endpoint của `Admin` đó, thay mỗi `Authorization` header (hoặc `Cookie`) bằng phiên của `Viewer`/`NormalUser` vốn bị frontend ẩn toàn bộ menu quản trị.
+          3. **Kiểm tra cả Response lẫn Tác dụng phụ:** Khẳng định server trả `403` và trạng thái DB không đổi — chú ý cả các API phụ như `export`, `download`, GraphQL mutations, hoặc gRPC/WebSocket actions mà UI chỉ ẩn nút bấm.
+
+          **Ví dụ minh họa:**
+          ```bash
+          # Trên UI nút "Xóa người dùng" bị ẩn với ROLE_STAFF, nhưng vẫn phải test gọi thẳng API:
+          curl -i -X DELETE https://staging-api.company.local/api/admin/users/42 \
+            -H "Authorization: Bearer $STAFF_USER_TOKEN"
+          # Kỳ vọng: HTTP/1.1 403 Forbidden (Nếu trả 200/204 -> Lỗ hổng Broken Function Level Authorization!)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Với **GraphQL**, lỗi này cực kỳ phổ biến: giao diện ẩn màn hình admin nhưng backend chỉ kiểm tra quyền ở `Query`, quên gắn `@PreAuthorize` trên một `Mutation` như `deleteUser` hoặc `updateUserTier` trong cùng một endpoint `/graphql`!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Những trường hợp nào khiến việc tin vào trường userId hoặc role do client gửi lên trở nên nguy hiểm?"
+        knowledge: "Hiểu rủi ro Client-Controlled Identity & Mass Assignment: mọi dữ liệu trong request (header tùy chỉnh, query param, hidden field, JSON body chứa `userId`, `role`, `status`, `price`) đều có thể bị chỉnh sửa trên đường truyền; server bắt buộc lấy danh tính từ session/token đã xác thực và áp dụng allowlist các trường được phép gán."
+        answer: |
+          **Trả lời trực diện:** Vì **mọi dữ liệu đến từ client** (query param, JSON body, hidden form field, custom header như `X-User-Id`, hay cookie chưa ký) đều có thể bị người dùng chỉnh sửa tùy ý trước khi tới server — nên tin vào `userId`, `role` hay `price` do client gửi dẫn trực tiếp tới **giả mạo danh tính, BOLA/IDOR, leo thang đặc quyền và gian lận nghiệp vụ**.
+
+          **4 tình huống nguy hiểm phổ biến khi server tin vào input từ client:**
+          1. **Lấy `userId` / `createdBy` từ request thay vì từ SecurityContext:** Kẻ xấu đổi `{"userId": 101}` thành `{"userId": 102}` khi tạo đơn, đặt lịch hoặc xem hồ sơ -> thao tác mạo danh người khác.
+          2. **Mass Assignment (Auto-binding vào Entity/DTO rộng):** Spring MVC tự bind thẳng JSON vào JPA `@Entity` có sẵn field `role`, `isVerified`, `discountPercent` -> client gửi thêm `"role": "ADMIN"` tự nâng quyền.
+          3. **Tin vào `price` / `discountAmount` / `status` từ client:** Client sửa `"totalAmount": 1` hoặc `"status": "PAID"` trong request tạo đơn thay vì để server tự tính giá từ DB và chỉ cho phép chuyển trạng thái qua cổng thanh toán.
+          4. **Tin vào header nội bộ từ client bên ngoài:** Client tự gắn `X-Forwarded-User: admin` hoặc `X-Internal-Auth: true` khi API Gateway không xóa/ghi đè các header nội bộ trước khi forward.
+
+          **Ví dụ minh họa (So sánh DTO an toàn vs nguy hiểm):**
+          ```java
+          // BAD: Nhận userId và role trực tiếp từ body hoặc bind thẳng vào Entity
+          // GOOD: Tách Request DTO tối giản (allowlist field), lấy userId từ token đã xác thực
+          public record UpdateProfileRequest(@NotBlank String fullName, String phone) {}
+          public void update(Authentication auth, @Valid @RequestBody UpdateProfileRequest req) {
+              String currentUserId = auth.getName(); // Luôn lấy từ token/session phía server
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý đặc biệt với API Gateway / Reverse Proxy:** Nếu kiến trúc dùng Gateway xác thực JWT rồi truyền `X-User-Id` xuống microservice phía sau, phải bảo đảm microservice **không tiếp xúc trực tiếp Internet** và Gateway **luôn strip (xóa sạch) mọi `X-User-*` từ client gửi lên** trước khi gắn giá trị thật!
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm thử Đầu vào, API và Bề mặt Web"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế ca kiểm thử kiểm soát input để phát hiện xử lý thiếu an toàn với dữ liệu bất thường như thế nào?"
+        knowledge: "Áp dụng chiến lược Boundary & Negative Input Validation: kiểm thử dữ liệu vượt độ dài, sai kiểu/định dạng, ký tự điều khiển/encoding đặc biệt, số âm hoặc giá trị rỗng/null ở tầng biên API để xác minh server từ chối sạch sẽ theo allowlist trước khi đi sâu vào logic nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế bộ ca **Boundary & Negative Input Validation** theo nguyên tắc **Allowlist phía server**: thử các đầu vào lệch kiểu, vượt biên độ dài, số âm/tràn số, ký tự điều khiển (`\0`, `\r\n`), và mã hóa bất thường tại ranh giới API để xác nhận server từ chối sạch với HTTP `400` mà không ném stacktrace `500` hay chạy sâu vào nghiệp vụ.
+
+          **5 nhóm đầu vào bất thường bắt buộc đưa vào ma trận test:**
+          1. **Độ dài & Rỗng (`null`, `""`, `"   "`, chuỗi 100.000 ký tự):** Kiểm tra `@NotBlank`, `@Size(max=...)` chống lỗi cắt chuỗi hoặc tràn bộ nhớ.
+          2. **Kiểu & Miền số (`-1`, `0`, `BigDecimal` quá scale, `NaN`/`Infinity`):** Kiểm tra lỗi số lượng âm (`quantity = -5` làm cộng ngược tiền hoàn!) hoặc tràn số nguyên.
+          3. **Ký tự điều khiển & Encoding (`\r\n` CRLF, null-byte `\u0000`, Unicode NFD/NFC):** Kiểm tra chống Header/Log Injection và path traversal.
+          4. **Sai kiểu cấu trúc JSON:** Gửi mảng `[]` hoặc object `{}` vào trường vốn là `string`, hoặc gửi trường `enum` ngoài danh sách allowlist.
+          5. **Kiểm tra tách biệt UI vs Server:** Gửi trực tiếp qua API (bỏ qua HTML5 `maxlength`/`pattern` ở trình duyệt) để bảo đảm validation nằm thực sự ở backend.
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {"{\"qty\":-1}", "{\"qty\":999999999}", "{\"note\":\"abc\\r\\nInjected: true\"}"})
+          void apiMustRejectMalformedOrOutOfBoundsInputCleanly(String badPayload) throws Exception {
+              mockMvc.perform(post("/api/cart/items").contentType(APPLICATION_JSON).content(badPayload))
+                     .andExpect(status().isBadRequest()); // Phải là 400 sạch sẽ, không phải 200 hay 500
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Blacklist Validation:** Nếu ứng dụng chỉ chặn một vài ký tự cố định (ví dụ cấm `<script>` hoặc `--`) thay vì dùng **Allowlist** (chỉ cho phép `[A-Za-z0-9_-]` với mã định danh), các biến thể encoding hoặc ký tự lạ khác rất dễ lọt qua.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi ứng dụng ghép chuỗi vào truy vấn dữ liệu, bạn lựa chọn bằng chứng nào để đánh giá nguy cơ injection trong môi trường kiểm thử?"
+        knowledge: "Đánh giá biện pháp phòng vệ trước SQL/NoSQL/Command Injection thông qua rà soát mã nguồn (SAST) và kiểm tra hành vi an toàn trong môi trường test: xác minh truy vấn có sử dụng parameterized query/prepared statement hay đang nối chuỗi trực tiếp, và quan sát dấu hiệu lỗi cú pháp truy vấn không được kiểm soát hoặc sai lệch ngữ nghĩa truy vấn trên dữ liệu kiểm thử vô hại."
+        answer: |
+          **Trả lời trực diện:** Tôi kết hợp **bằng chứng tĩnh (SAST/code review)** — kiểm tra câu truy vấn có nối chuỗi trực tiếp thay vì dùng **Parameterized Query / PreparedStatement** hay không — với **bằng chứng động an toàn trên môi trường test** bằng các ký tự đánh dấu cú pháp vô hại (như dấu nháy đơn `'`, dấu ngoặc, toán tử NoSQL `$ne`) để xem ứng dụng có ném lỗi cú pháp truy vấn hoặc làm sai lệch kết quả trả về hay không.
+
+          **3 lớp bằng chứng đánh giá nguy cơ Injection an toàn:**
+          1. **Bằng chứng mã nguồn (SAST / White-box):** Tìm các điểm gọi `Statement.executeQuery("..." + input)`, JPQL nối chuỗi `"WHERE name = '" + name + "'"`, hoặc `ORDER BY ` + `sortCol` thiếu allowlist — đây là bằng chứng trực tiếp nhất và không gây rủi ro dữ liệu.
+          2. **Bằng chứng hành vi trên đầu vào ký tự cú pháp vô hại (Test env):** Truyền chuỗi hợp lệ chứa dấu nháy đơn (như tên `"O'Brien"`) hoặc ký tự cấu trúc (`'`, `"`, `\`):
+             - Nếu hệ thống dùng `PreparedStatement` đúng chuẩn: trả về bình thường (`200` hoặc `404` không tìm thấy `"O'Brien"`).
+             - Nếu hệ thống nối chuỗi: phát sinh `SQLSyntaxErrorException` / HTTP `500` hoặc thay đổi số lượng bản ghi trả về bất thường.
+          3. **Kiểm tra cấu hình phòng vệ NoSQL / Command:** Với MongoDB/JSON query, kiểm tra parser có cho phép truyền object `{"$ne": null}` vào field vốn chỉ nhận `string` không; với OS process, kiểm tra có dùng `ProcessBuilder(List.of(...))` tách tham số thay vì gọi shell `sh -c "..."`.
+
+          **Ví dụ minh họa (Bằng chứng kiểm thử an toàn với `"O'Brien"`):**
+          ```java
+          // Đầu vào hoàn toàn vô hại nhưng làm lộ ngay lỗi nối chuỗi SQL:
+          mockMvc.perform(get("/api/customers/search").param("name", "O'Brien"))
+                 .andExpect(status().isOk()); // Nếu nối chuỗi -> vỡ cú pháp SQL trả 500!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý ranh giới Parameterized Query:** `PreparedStatement` chỉ bảo vệ được *giá trị tham số* (`WHERE name = ?`), **không** bảo vệ được tên cột/bảng động trong `ORDER BY` hay `GROUP BY` — ở các vị trí định danh cấu trúc đó, bằng chứng an toàn bắt buộc phải là **Allowlist đóng**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra việc encode dữ liệu hiển thị trên trang web để giảm nguy cơ XSS bằng cách nào?"
+        knowledge: "Vận dụng nguyên tắc Context-Aware Output Encoding và Content Security Policy (CSP): kiểm thử đầu vào chứa ký tự đánh dấu HTML/thuộc tính/JavaScript vô hại trên các điểm phản hồi hoặc lưu trữ để xác minh ứng dụng tự động escape đúng ngữ cảnh hiển thị, tránh chèn mã thực thi ngoài ý muốn."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử bằng cách đưa các chuỗi chứa **ký tự đặc biệt vô hại** (`< > " ' &`) vào mọi điểm nhập liệu (Reflected qua query/URL và Stored qua hồ sơ/bình luận), sau đó kiểm tra **HTML/DOM đầu ra** xem ký tự đã được **encode đúng theo từng ngữ cảnh hiển thị** (HTML body, HTML attribute, JS/JSON inline, URL) và xác minh header **Content-Security-Policy (CSP)** phòng vệ lớp thứ hai.
+
+          **Kiểm tra Output Encoding theo từng ngữ cảnh (Context-Aware):**
+          - **HTML Body (`<div>{{name}}</div>`):** Ký tự `<` và `>` phải được chuyển thành `&lt;` và `&gt;` trong raw HTTP response (hoặc render qua `textContent`, không dùng `innerHTML`/`dangerouslySetInnerHTML`).
+          - **HTML Attribute (`<input value="{{name}}">`):** Dấu nháy kép `"` phải thành `&quot;` và thuộc tính phải luôn nằm trong dấu ngoặc kép.
+          - **URL Context (`<a href="{{url}}">`):** Phải kiểm tra **scheme allowlist (`http://`, `https://`)** để chặn `javascript:` URI (nơi HTML encoding đơn thuần không ngăn được thực thi!).
+          - **CSP Header:** Kiểm tra response có `Content-Security-Policy` hạn chế `script-src` (tránh `'unsafe-inline'`, `'unsafe-eval'`) và `object-src 'none'`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dùng ký tự HTML vô hại để kiểm tra auto-escaping và kiểm tra CSP header
+          mockMvc.perform(get("/profile").param("nickname", "<b>An\"Test</b>"))
+                 .andExpect(status().isOk())
+                 .andExpect(header().exists("Content-Security-Policy"))
+                 .andExpect(content().string(containsString("&lt;b&gt;An&quot;Test&lt;/b&gt;")));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy JSON API trả `Content-Type` sai:** Nếu một API trả JSON chứa chuỗi `<img ...>` nhưng quên đặt `Content-Type: application/json` (hoặc thiếu header `X-Content-Type-Options: nosniff`), trình duyệt cũ có thể MIME-sniff và render chuỗi đó như HTML!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác minh chức năng tải lên file áp dụng đúng quy tắc loại file, kích thước và vị trí lưu trữ ra sao?"
+        knowledge: "Kiểm thử cơ chế Upload Defense-in-Depth: xác minh kiểm tra phần mở rộng theo allowlist kết hợp kiểm tra magic bytes/MIME thực tế phía server, giới hạn dung lượng, làm sạch tên file (tránh path traversal), lưu tách khỏi thư mục thực thi webroot và phục vụ tải xuống với header `Content-Disposition`/`nosniff`."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử upload theo mô hình **Defense-in-Depth** gồm 5 chốt chặn: **Allowlist đuôi file + Magic Bytes thực tế**, **giới hạn kích thước**, **làm sạch tên file chống Path Traversal**, **lưu ngoài thư mục thực thi webroot**, và **header tải xuống an toàn** (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`).
+
+          **5 ca kiểm thử Upload File bắt buộc:**
+          1. **Giả mạo `Content-Type` / Đổi đuôi file:** Gửi một file text/executable nhưng đổi tên thành `avatar.png` hoặc sửa header `Content-Type: image/png` -> Server phải kiểm tra **magic bytes** (chữ ký nhị phân đầu file) và từ chối nếu không đúng định dạng ảnh thật.
+          2. **Kiểm tra đuôi file theo Allowlist:** Thử upload `.html`, `.svg` (có thể chứa script), `.jsp`/`.php`, hoặc tên file kép `doc.pdf.exe` -> chỉ cho phép đúng tập đuôi an toàn (`jpg`, `png`, `pdf`).
+          3. **Path Traversal qua `filename`:** Gửi `filename="../../etc/evil.png"` -> Server phải sinh UUID mới làm key lưu trữ thay vì tin `originalFilename` từ client.
+          4. **Giới hạn dung lượng (`maxFileSize`) & Zip Bomb:** Gửi file vượt ngưỡng (ví dụ > 5MB) -> phải bị chặn sớm trả `413 Payload Too Large` trước khi đọc hết vào RAM.
+          5. **Lưu trữ tách biệt & Header tải xuống:** File lưu trên Object Storage/bucket riêng (không nằm trong thư mục static web có quyền thực thi), và khi tải xuống luôn có `X-Content-Type-Options: nosniff` + `Content-Disposition: attachment`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Gửi file nội dung text thuần nhưng giả mạo Content-Type & đuôi .png -> Server phải từ chối 400/415
+          MockMultipartFile spoofedPng = new MockMultipartFile(
+              "file", "../../bad.png", "image/png", "NOT_A_REAL_PNG_HEADER".getBytes());
+          mockMvc.perform(multipart("/api/files").file(spoofedPng)).andExpect(status().isBadRequest());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với file `.svg`:** Nhiều hệ thống cho upload `.svg` trong danh sách "ảnh" (`image/svg+xml`), nhưng SVG thực chất là tài liệu XML có thể chứa thẻ `<script>` gây Stored XSS nếu được mở trực tiếp trên cùng domain! Nếu phải hỗ trợ SVG, cần sanitize hoặc phục vụ qua domain tách biệt (`usercontent.example.com`) với `Content-Disposition: attachment`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu API chấp nhận URL do người dùng cung cấp, bạn kiểm thử giới hạn truy cập tài nguyên nội bộ theo cách an toàn nào?"
+        knowledge: "Kiểm tra biện pháp chống SSRF một cách an toàn trong môi trường cô lập: kiểm thử xem server có áp dụng allowlist domain/scheme (`https`), chặn địa chỉ loopback/dải IP riêng tư và metadata cloud, vô hiệu hóa hoặc tái kiểm tra sau chuyển hướng (redirect) và không trả về phản hồi thô từ hệ thống đích."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử chống **SSRF (Server-Side Request Forgery - OWASP API7)** hoàn toàn trong **môi trường test cô lập** bằng **dữ liệu địa chỉ nội bộ mô phỏng** (như `http://127.0.0.1`, `file://`, domain ngoài allowlist, và mock redirect server cục bộ) để xác minh server chặn trước khi mở kết nối mạng và **tái kiểm tra IP sau bước phân giải DNS cũng như HTTP redirect**.
+
+          **5 ca kiểm thử phòng vệ SSRF an toàn:**
+          1. **Scheme Allowlist:** Thử truyền `file:///etc/passwd` hoặc `ftp://...` -> Server chỉ chấp nhận `https://` (hoặc `http://` nếu được phép rõ ràng) và từ chối trước khi gọi HTTP client.
+          2. **Chặn dải IP nội bộ & Loopback:** Thử truyền `http://127.0.0.1:8080`, `http://localhost`, `http://[::1]`, `http://169.254.169.254` (cloud metadata), và dải private (`10.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`) -> phải bị từ chối ở tầng cấu hình validator.
+          3. **Domain Allowlist (nếu nghiệp vụ chỉ kết nối đối tác cụ thể):** Truyền domain ngoài danh sách cho phép -> từ chối `400`/`422`.
+          4. **Chống Bypass qua HTTP Redirect (`302`):** Dựng mock server cục bộ trên hợp lệ domain (`allowed.test`) trả về `302 Location: http://127.0.0.1:9999/internal` -> kiểm tra HTTP client của ứng dụng **tắt auto-redirect** hoặc **validate lại URL/IP đích sau mỗi hop redirect**.
+          5. **Không phản xạ nguyên văn response thô (Blind SSRF / Error Leakage):** Xác nhận nếu kết nối thất bại, API không trả về body hay banner lỗi chi tiết từ server nội bộ.
+
+          **Ví dụ minh họa:**
+          ```java
+          @ParameterizedTest
+          @ValueSource(strings = {"file:///tmp/a", "http://127.0.0.1:8080/health", "http://169.254.169.254/latest"})
+          void webhookRegistrationMustRejectInternalOrUnsafeUrls(String unsafeUrl) throws Exception {
+              mockMvc.perform(post("/api/webhooks").contentType(APPLICATION_JSON)
+                      .content("{\"callbackUrl\":\"" + unsafeUrl + "\"}"))
+                     .andExpect(status().isBadRequest());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy DNS Rebinding & Kiểm tra chuỗi đơn thuần:** Nếu ứng dụng chỉ dùng regex kiểm tra chuỗi URL không chứa `127.0.0.1`, một tên miền trỏ bản ghi DNS `A` về `127.0.0.1` sẽ vượt qua regex! Biện pháp chuẩn là kiểm tra **địa chỉ IP đã phân giải (`InetAddress`) ngay tại tầng Socket/DnsResolver** trước khi thiết lập kết nối TCP.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế kiểm thử giới hạn kích thước payload, số yêu cầu và timeout để đánh giá khả năng chống lạm dụng API ra sao?"
+        knowledge: "Áp dụng kiểm thử Resource Consumption & Rate Limit (OWASP API4): kiểm tra giới hạn kích thước request body/upload, độ sâu JSON/XML lồng nhau, giới hạn kích thước trang (`pageSize`), ngưỡng rate limiting theo client và timeout xử lý để ngăn cạn kiệt CPU/RAM/connection."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử chống lạm dụng tài nguyên (**OWASP API4 - Unrestricted Resource Consumption**) ngay trên môi trường test với ngưỡng cấu hình nhỏ để xác minh 4 chốt chặn: **Payload Size Limit**, **Pagination/Batch Cap**, **Rate Limiting (`429`)**, và **Timeout cô lập** — đảm bảo hệ thống từ chối sớm mà không gây cạn RAM/CPU hay sập dịch vụ.
+
+          **4 nhóm kiểm thử chống lạm dụng tài nguyên API:**
+          1. **Giới hạn kích thước Request & Độ sâu cấu trúc:** Gửi body vượt ngưỡng (ví dụ > 1MB lên endpoint JSON thường) -> phải nhận `413 Payload Too Large` ở tầng web server; thử JSON lồng nhau sâu (nested objects) hoặc chuỗi dài quá `StreamReadConstraints` của Jackson.
+          2. **Giới hạn phân trang & Export (`pageSize` / `limit`):** Gửi `GET /api/orders?page=1&size=1000000` -> Server phải giới hạn trần (ví dụ `max = 100`) hoặc trả `400`, tránh truy vấn kéo 1 triệu dòng làm tràn heap JVM!
+          3. **Ngưỡng Rate Limiting:** Bắn chuỗi request hợp lệ vượt quota trên môi trường test (đặt ngưỡng thấp như 5 req/s trong test config) -> xác nhận trả `429 Too Many Requests` kèm header `Retry-After`.
+          4. **Timeout bảo vệ kết nối:** Đảm bảo upload chậm hoặc downstream chậm bị ngắt đúng hạn, không giữ cứng thread pool.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Chặn tham số phân trang khổng lồ làm OOM server
+          mockMvc.perform(get("/api/orders").param("size", "1000000"))
+                 .andExpect(status().isBadRequest()); // Hoặc cap xuống max=100 trong response.pageSize
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với GraphQL / Batch API:** Endpoint REST nhỏ từng cái đều an toàn, nhưng GraphQL cho phép gửi **Alias Batching** (gọi 500 query trong 1 HTTP request) hoặc **Circular Nested Query** (`user -> orders -> user -> orders` sâu 20 tầng) -> cần kiểm thử thêm giới hạn **Query Depth** và **Query Complexity Cost**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi một thao tác thay đổi trạng thái được gửi lại nhiều lần, bạn kiểm tra chống replay và tính idempotent như thế nào?"
+        knowledge: "Kiểm thử Replay Protection & Idempotency (đặc biệt ở giao dịch tài chính/đơn hàng): xác minh thao tác sử dụng idempotency key hoặc nonce một lần, gửi lặp lại cùng request hợp lệ hoặc thay đổi thứ tự trạng thái để bảo đảm hệ thống không xử lý trùng lặp hay bỏ qua kiểm tra trạng thái hiện tại."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm thử qua **3 kịch bản thực tế**: (1) **gửi lặp lại cùng request mang `Idempotency-Key` giống nhau** (kể cả bắn song song 2 thread), (2) **phát lại request chứa `nonce`/mã dùng một lần đã hết hạn hoặc khác payload**, và (3) **gửi sai thứ tự State Machine** (ví dụ hủy hoặc áp dụng mã giảm giá lần 2 lên đơn đã hoàn tất).
+
+          **Chi tiết 3 kịch bản kiểm thử Anti-Replay & Idempotency:**
+          1. **Same Key + Same Payload (Tuần tự & Đồng thời):** Gửi `POST /api/transfers` 2 lần với cùng `Idempotency-Key` -> trả về cùng một kết quả giao dịch ban đầu và số dư DB chỉ bị trừ **đúng 1 lần**.
+          2. **Same Key + Different Payload (Chống tái sử dụng khóa sai mục đích):** Dùng lại `Idempotency-Key` cũ nhưng đổi `amount` từ `100.000` thành `900.000` -> Server phải từ chối `409`/`422`, không được trả kết quả cũ hoặc thực thi mới.
+          3. **One-time Token / Nonce & State Transition Replay:** Gửi lại webhook đã xử lý, gửi lại OTP/voucher dùng 1 lần, hoặc gửi lại `POST /orders/{id}/confirm` khi đơn đã ở trạng thái `CONFIRMED` -> phải từ chối an toàn (`409 Conflict`).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Gửi đồng thời 2 request với cùng Idempotency-Key và cùng voucher/thanh toán
+          // Kiểm chứng: tổng số giao dịch tạo ra == 1, không cộng/trừ tiền 2 lần
+          assertThat(txRepo.countByIdempotencyKey("idem-tx-77")).isEqualTo(1);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Race Condition trong Idempotency":** Kiểm tra `if (existsInRedis(key))` rồi mới thực hiện trừ tiền mà không khóa nguyên tử (`SETNX` hoặc DB `UNIQUE(idempotency_key)`): 2 request đến cùng 1 mili-giây đều thấy key chưa tồn tại và **cả hai cùng thực hiện trừ tiền**! Vì vậy bài test idempotency phải luôn có thêm ca **bắn đồng thời bằng `CountDownLatch`**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá nguy cơ CSRF đối với chức năng dùng cookie xác thực qua các tình huống nào?"
+        knowledge: "Kiểm tra điều kiện phát sinh và phòng vệ CSRF: xác minh các hành động thay đổi trạng thái dùng cookie có yêu cầu anti-CSRF token hợp lệ (gắn với session), kiểm tra cờ `SameSite` trên cookie, không cho phép hành động ghi qua HTTP GET và xác thực header `Origin`/`Referer` phù hợp."
+        answer: |
+          **Trả lời trực diện:** Bất cứ chức năng thay đổi trạng thái nào dựa vào **trình duyệt tự động đính kèm Cookie xác thực** đều có nguy cơ CSRF; tôi kiểm tra toàn bộ 4 lớp phòng vệ: **Anti-CSRF Token gắn session**, **cờ `SameSite=Lax/Strict` trên cookie**, **cấm thao tác ghi qua `GET`**, và **xác thực `Origin`/`Referer`**.
+
+          **5 tình huống kiểm thử phòng chống CSRF:**
+          1. **Thiếu hoặc sai `X-CSRF-TOKEN`:** Gửi `POST`/`PUT`/`DELETE` kèm session cookie hợp lệ nhưng thiếu CSRF token hoặc dùng CSRF token của session khác -> bắt buộc trả `403 Forbidden`.
+          2. **Kiểm tra cờ `SameSite` trên Session Cookie:** Xác minh `Set-Cookie` có `SameSite=Lax` (hoặc `Strict`), tránh để trống hoặc dùng `SameSite=None` bừa bãi cho cookie xác thực chính.
+          3. **State-changing via `GET`:** Thử gọi các endpoint thay đổi trạng thái bằng `GET` (ví dụ `GET /api/account/delete` hoặc `GET /logout`) -> không được phép thực hiện thao tác ghi qua `GET` (vì `SameSite=Lax` vẫn gửi cookie theo link điều hướng top-level `GET`!).
+          4. **Chuyển đổi `Content-Type` (`application/json` -> `application/x-www-form-urlencoded`):** Thử gửi form-encoded hoặc `text/plain` (vốn là *simple request* không kích hoạt CORS preflight) tới endpoint nếu endpoint không kiểm tra chặt `Content-Type: application/json`.
+          5. **Kiểm tra `Origin` header giả mạo / cross-site:** Gửi `Origin: https://evil.example.com` kèm cookie phiên -> phải bị từ chối.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Khi bật Spring Security CSRF: request dùng Cookie hợp lệ nhưng thiếu .with(csrf()) phải bị chặn 403
+          mockMvc.perform(post("/api/account/email").cookie(validSessionCookie)
+                  .contentType(APPLICATION_JSON).content("{\"email\":\"new@mail.com\"}"))
+                 .andExpect(status().isForbidden());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Câu hỏi phân biệt hay gặp:** *"API dùng `Authorization: Bearer <JWT>` (lưu trong bộ nhớ JS, không dùng Cookie) có bị CSRF không?"* -> Về bản chất **không**, vì trình duyệt không tự động đính kèm `Authorization` header trong request cross-site. Tuy nhiên nếu app lưu JWT vào **Cookie** mà lại tắt `csrf().disable()`, lỗ hổng CSRF lập tức xuất hiện trở lại!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm tra chính sách CORS có phù hợp với các origin và credential được phép như thế nào?"
+        knowledge: "Kiểm thử cấu hình `Access-Control-Allow-Origin` và `Access-Control-Allow-Credentials`: gửi request kèm các giá trị `Origin` hợp lệ, không hợp lệ hoặc `null` để xác nhận server đối chiếu theo allowlist chính xác thay vì phản xạ tùy tiện bất kỳ `Origin` nào hay kết hợp wildcard với credentials."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm tra chính sách CORS bằng cách gửi các request `OPTIONS` (preflight) và request thật kèm 4 nhóm giá trị **`Origin`** khác nhau — **hợp lệ**, **lạ**, **tiền tố/hậu tố đánh lừa**, và **`Origin: null`** — để bảo đảm server chỉ đối chiếu theo **Allowlist chính xác** và không bao giờ phản xạ mù quáng `Origin` kèm `Access-Control-Allow-Credentials: true`.
+
+          **4 ca kiểm thử cấu hình CORS chuẩn:**
+          1. **Origin hợp lệ (`https://app.company.com`):** Trả đúng `Access-Control-Allow-Origin: https://app.company.com`, `Vary: Origin`, và `Access-Control-Allow-Credentials: true` (nếu cần cookie/auth).
+          2. **Origin lạ (`https://untrusted.example.com`):** **Tuyệt đối không** phản xạ lại `Access-Control-Allow-Origin: https://untrusted.example.com` (lỗi hay gặp khi code lấy thẳng `request.getHeader("Origin")` gán vào response header!).
+          3. **Regex / Substring Bypass (`https://app.company.com.evil.com` hoặc `https://evil-company.com`):** Thử các domain chứa chuỗi giống domain thật để bắt lỗi dùng `origin.contains("company.com")` hoặc regex thiếu neo `^...$`.
+          4. **`Origin: null`:** Kiểm tra không cho phép `Access-Control-Allow-Origin: null` kèm `Credentials: true` (vì sandboxed `<iframe>` hoặc `file://` có thể phát `Origin: null`).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Origin giả mạo có chứa hậu tố giống domain thật -> Không được trả ACAO header cho origin đó
+          mockMvc.perform(options("/api/me")
+                  .header("Origin", "https://app.company.com.evil.com")
+                  .header("Access-Control-Request-Method", "GET"))
+                 .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhớ nhấn mạnh trong phỏng vấn: **CORS là cơ chế bảo vệ của trình duyệt (SOP relaxation), không phải tường lửa chặn `curl`/server-to-server call** — tức là cấu hình CORS chặt không thay thế cho Authentication/Authorization ở backend, nhưng cấu hình CORS lỏng (arbitrary origin reflection + credentials) lại cho phép trang web lạ đọc trộm dữ liệu người dùng đang đăng nhập!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm thử Dữ liệu Nhạy cảm, Cấu hình và Hạ tầng"
+    questions:
+      - index: 0
+        question: "Bạn xác minh thông tin nhạy cảm không xuất hiện trong URL, response, log hoặc thông báo lỗi ra sao?"
+        knowledge: "Áp dụng kiểm tra Data Exposure & Secret Leakage: rà soát query string (tránh truyền token/PII qua URL bị lưu vào browser history/proxy log), tối giản trường trả về trong API response (chống lộ dữ liệu thừa), kiểm tra masking trong application log và ẩn stack trace chi tiết ở phản hồi lỗi production."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm tra chống rò rỉ dữ liệu nhạy cảm (**Sensitive Data Exposure**) xuyên suốt **4 bề mặt xuất dữ liệu**: **URL/Query String**, **API Response DTO**, **Application Logs**, và **Error Responses** — bảo đảm bí mật và PII không bao giờ bị lộ thô ngay cả khi hệ thống gặp sự cố.
+
+          **4 điểm kiểm tra bắt buộc:**
+          1. **URL & Query String:** Rà soát toàn bộ endpoint (kể cả link xác minh/WebSocket handshake) để chắc chắn `token`, `apiKey`, `password`, `email`, `CCCD` không truyền qua URL (vốn bị lưu vào lịch sử trình duyệt, proxy access log và `Referer` header).
+          2. **API Response (Excessive Data Exposure):** So sánh JSON trả về với nhu cầu hiển thị thực tế của UI — phát hiện trường hợp trả nguyên JPA Entity chứa `passwordHash`, `internalNotes`, `secretSalt` dù UI không hiển thị.
+          3. **Application Logs:** Viết integration test dùng `ListAppender` kích hoạt tình huống lỗi kết nối ngoài và khẳng định log có `traceId` nhưng không chứa `Authorization` token hay PII thô.
+          4. **Error Handling trên Production:** Gửi payload gây lỗi nội bộ hoặc route không tồn tại (`404`/`500`) với profile production để xác nhận response **không trả Java stack trace**, tên bảng SQL, đường dẫn thư mục hay banner phiên bản server (`Server: Apache-Coyote/...`).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Xác minh response lỗi 500 ở profile prod-like KHÔNG lộ stack trace hay tên bảng SQL
+          mockMvc.perform(get("/api/orders/trigger-error"))
+                 .andExpect(status().isInternalServerError())
+                 .andExpect(content().string(not(containsString("org.postgresql"))))
+                 .andExpect(content().string(not(containsString("Exception:"))));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy ở lớp Access Log của Reverse Proxy / Load Balancer:** Dù ứng dụng Spring đã mask log nội bộ, nếu client lỡ gửi `?api_key=secret` trên URL thì Nginx/ALB access log vẫn ghi nguyên văn query string đó ra đĩa! Luôn yêu cầu truyền credential trong HTTP header hoặc POST body.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm tra mã hóa khi truyền và xử lý chứng chỉ TLS trong môi trường thử nghiệm như thế nào?"
+        knowledge: "Kiểm thử Transport Layer Security: xác minh bắt buộc HTTPS (chuyển hướng an toàn và header HSTS), loại bỏ giao thức/cipher suite yếu (như TLS 1.0/1.1), kiểm tra chuỗi chứng chỉ hợp lệ và xác nhận client nội bộ không tắt xác minh hostname/certificate (`TrustAll`) ngoài mục đích cục bộ."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm tra TLS ở **cả hai chiều (Server Endpoint và Outbound Client)**: xác nhận server bắt buộc HTTPS, chỉ bật **TLS 1.2/1.3** với cipher mạnh, gửi header **HSTS**, đồng thời rà soát mã nguồn & test để chắc chắn mọi HTTP client nội bộ **không bao giờ dùng `TrustAll` hay tắt hostname verification**.
+
+          **Checklist kiểm thử TLS ở Server & Client:**
+          1. **Chiều Server (Ingress / Load Balancer / API):**
+             - Thử kết nối HTTP thuần (`http://...`) -> phải chuyển hướng `301`/`308` sang HTTPS (hoặc từ chối trên API thuần).
+             - Quét bằng `testssl.sh` / `openssl s_client -tls1_1` -> xác nhận từ chối TLS 1.0/1.1, SSLv3 và cipher yếu (RC4, 3DES, NULL).
+             - Kiểm tra header `Strict-Transport-Security: max-age=31536000; includeSubDomains` và chuỗi chứng chỉ đầy đủ (không hết hạn, khớp SAN hostname).
+          2. **Chiều Outbound Client (Service gọi đối tác):**
+             - Kiểm tra bằng SAST & test tích hợp trên WireMock HTTPS dùng chứng chỉ tự ký chưa tin cậy / sai hostname -> client **phải ném `SSLHandshakeException`** (chứng minh không ai cài `TrustManager` rỗng hoặc `HostnameVerifier = (h, s) -> true`).
+
+          **Ví dụ minh họa:**
+          ```bash
+          # Kiểm tra server từ chối TLS 1.1 và xác minh chứng chỉ
+          openssl s_client -connect staging.company.local:443 -tls1_1
+          # Kỳ vọng: handshake failure / no protocols available
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Tạm tắt verify SSL trên staging rồi đẩy nhầm lên prod":** Rất nhiều sự cố MITM xuất phát từ một đoạn code dev thêm để test với cert tự ký trên staging rồi quên bọc profile guard — nên kiểm tra TLS verification bằng rule SAST chặn cứng `X509TrustManager` rỗng trong `src/main/**`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi dữ liệu nhạy cảm được lưu trên database hoặc backup, bạn đánh giá yêu cầu mã hóa và quyền đọc như thế nào?"
+        knowledge: "Đánh giá bảo vệ Data-at-Rest: xác minh mật khẩu dùng hàm băm chuyên dụng có salt/work factor (như Argon2/bcrypt) thay vì mã hóa hai chiều, dữ liệu nhạy cảm được mã hóa kèm quản lý khóa tách biệt, và cả bản sao lưu/snapshot đều kế thừa mã hóa cùng quyền truy cập tối thiểu."
+        answer: |
+          **Trả lời trực diện:** Tôi đánh giá bảo vệ **Data-at-Rest** theo 3 trụ cột: **mật khẩu phải băm một chiều chậm có salt (Argon2id/bcrypt)**, **dữ liệu PII/tài chính nhạy cảm phải mã hóa AEAD với khóa tách rời khỏi DB**, và **bản sao lưu/snapshot/replica phải kế thừa mã hóa kèm quyền truy cập tách biệt tối thiểu**.
+
+          **Checklist đánh giá lưu trữ DB & Backup:**
+          1. **Password & Secret Hashing:** Truy vấn kiểm tra cột `password_hash` trên môi trường test — xác nhận định dạng chuẩn `$argon2id$` hoặc `$2a$`/`$2b$` (work factor đủ mạnh), không dùng MD5/SHA-1/SHA-256 thô không salt, và không mã hóa AES hai chiều cho mật khẩu đăng nhập.
+          2. **Application-level / Column Encryption cho PII cực nhạy cảm:** Số CCCD, token đối tác, khóa API lưu trong DB phải được mã hóa AEAD (`AES-GCM` với IV ngẫu nhiên mỗi lần ghi), khóa mã hóa đặt ở KMS/Vault (không nằm chung bảng hoặc config cạnh DB).
+          3. **Volume, Backup & Snapshot Encryption + Access Control:** Kiểm tra disk/RDS storage và tệp backup/WAL archive có bật mã hóa KMS hay không, và tài khoản DB đọc thường (`app_readonly` / BI replica) có bị chặn đọc các cột nhạy cảm chưa giải mã hay không.
+
+          **Ví dụ minh họa:**
+          - Kiểm tra nhanh trong test lưu trữ: tạo 2 user có cùng mật khẩu `"TestPass@123"` -> hai giá trị `password_hash` lưu trong DB **phải khác nhau hoàn toàn** (chứng minh có random salt per-user) và có tiền tố `$argon2id$` / `$2b$12$`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Phân biệt Disk/TDE Encryption vs Column/App Encryption:** Mã hóa đĩa (TDE/EBS encryption) chỉ bảo vệ khi mất ổ cứng vật lý hoặc đánh cắp tệp snapshot thô; một khi kẻ xấu hoặc tài khoản nội bộ có quyền `SELECT` vào DB đang chạy, TDE tự giải mã minh bạch hết — vì vậy secret/PII tối mật cần thêm **mã hóa ở tầng ứng dụng/KMS** và tách quyền đọc!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn cách kiểm thử luồng quên mật khẩu mà không gửi thông tin tới tài khoản ngoài phạm vi ra sao?"
+        knowledge: "Áp dụng cơ chế Email/Notification Sandboxing khi kiểm thử luồng nhạy cảm: sử dụng hộp thư test nội bộ, mail sink cục bộ (như MailHog/Mailpit) hoặc tài khoản test chuyên dụng trong whitelist để kiểm chứng tính ngẫu nhiên, thời hạn ngắn, dùng một lần và vô hiệu hóa token cũ của luồng đặt lại mật khẩu."
+        answer: |
+          **Trả lời trực diện:** Tôi cô lập toàn bộ kênh gửi thông báo bằng **Mail Sandbox cục bộ (MailHog/Mailpit)** hoặc **domain whitelist nội bộ (`@test.local`)**, nhờ đó vừa chặn tuyệt đối email/SMS thoát ra ngoài phạm vi, vừa đọc được trực tiếp token reset từ hộp thư sandbox để kiểm chứng **độ ngẫu nhiên, TTL ngắn, tính dùng một lần và hủy token cũ**.
+
+          **Các bước kiểm thử an toàn luồng Quên mật khẩu (Forgot Password):**
+          1. **Chặn gửi ra ngoài (Notification Sandboxing):** Trỏ `spring.mail.host` trong môi trường test/staging tới Mailpit/MailHog (hoặc mock SMS gateway), kèm allowlist domain nhận thư để dù có nhập nhầm email thật cũng không gửi ra Internet.
+          2. **Kiểm tra đặc tính của Reset Token:**
+             - Token phải sinh từ CSPRNG đủ dài (không phải số 4 chữ số hay chuỗi base64 của `email + timestamp` đoán được!).
+             - Lưu **hash của token** (SHA-256) trong DB thay vì lưu token thô.
+             - Có **TTL ngắn** (15–30 phút) và bị **vô hiệu hóa ngay sau 1 lần sử dụng** hoặc khi có yêu cầu reset mới phát sinh.
+          3. **Kiểm tra chống Account Enumeration & Host Header Injection:** Thông báo phản hồi đồng nhất dù email có tồn tại hay không; link reset trong email dùng base URL cấu hình cố định phía server thay vì lấy từ `Host` / `X-Forwarded-Host` header của request!
+
+          **Ví dụ minh họa:**
+          ```text
+          1. Gửi `POST /api/auth/forgot-password` với `{"email":"alice@test.local"}` và header `X-Forwarded-Host: evil.example`.
+          2. Đọc email từ API của Mailpit (`GET http://localhost:8025/api/v1/messages`).
+          3. Xác nhận link reset trỏ về `https://app.company.local/...` (không dính `evil.example`), sử dụng token 1 lần thành công, thử dùng lại lần 2 -> 400/401!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Host Header Injection trong link Reset Password:** Nhiều framework tự động ghép link từ `request.getServerName()` — nếu reverse proxy chuyển tiếp `X-Forwarded-Host` chưa lọc, email gửi đi có thể chứa đường dẫn trỏ về domain giả mạo! Luôn cố định `app.public-base-url` trong cấu hình server.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn kiểm tra secret, khóa API và thông tin xác thực trong cấu hình triển khai bằng những nguyên tắc nào?"
+        knowledge: "Áp dụng Secret Scanning và Externalized Secret Management: quét lịch sử Git, biến môi trường CI, container image và tệp cấu hình để phát hiện hard-coded credentials; xác minh khóa bí mật được nạp từ Secret Manager/Vault, tách riêng theo môi trường và có cơ chế xoay vòng."
+        answer: |
+          **Trả lời trực diện:** Tôi kiểm tra quản lý secret theo nguyên tắc **Zero Hard-coded Secrets trên toàn bộ vòng đời artifact**: quét từ **lịch sử Git & mã nguồn**, qua **biến môi trường CI/CD và các layer của Docker image**, tới kiểm chứng **nạp động từ Secret Manager/Vault tách biệt theo môi trường**.
+
+          **4 bề mặt rà soát Secret & Credentials:**
+          1. **Mã nguồn & Lịch sử Git:** Chạy `gitleaks` / `trufflehog` trên cả PR diff lẫn **toàn bộ lịch sử commit cũ** (vì xóa secret ở commit mới nhất nhưng không rotate và xóa khỏi lịch sử vẫn bị lộ).
+          2. **Cấu hình triển khai & CI Variables:** Kiểm tra `application*.yml`, `docker-compose.yml`, Helm values, Terraform state không chứa mật khẩu thô; secret trên CI phải được mask trong log và giới hạn phạm vi theo environment (`staging` không dùng chung key với `prod`).
+          3. **Container Image Layers (`docker history` / Trivy):** Xác minh không có bước `COPY .env` hoặc `ARG API_SECRET=...` (vốn bị lưu vĩnh viễn trong metadata layer của Docker image dù có xóa ở step sau!).
+          4. **Externalized & Rotatable Secrets:** Kiểm tra ứng dụng lấy secret lúc khởi động/chạy từ Vault/AWS Secrets Manager/K8s ExternalSecrets và hỗ trợ xoay vòng không downtime.
+
+          **Ví dụ minh họa:**
+          ```bash
+          # Quét secret trong repo + lịch sử Git và quét misconfiguration/secret trong Docker image
+          gitleaks detect --source . --verbose
+          trivy image --scanners vuln,secret,misconfig company/order-service:1.4.0
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với file `.env` và `ARG` trong `Dockerfile`:** Đặt `ARG NPM_TOKEN` để cài gói private trong Dockerfile sẽ lưu lại token đó trong `docker history` cho bất kỳ ai pull image xem được; luôn dùng **BuildKit secret mount** (`RUN --mount=type=secret,id=npmrc ...`) để secret không bao giờ lọt vào image layer.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi phát hiện quyền truy cập hạ tầng quá rộng, bạn xác minh tác động và đề xuất giới hạn đặc quyền như thế nào?"
+        knowledge: "Vận dụng nguyên tắc Least Privilege (Đặc quyền Tối thiểu): đối chiếu quyền thực tế của IAM role, service account, DB user hoặc container capability với nhu cầu vận hành tối thiểu của dịch vụ, xác minh phạm vi tài nguyên bị ảnh hưởng nếu bị lộ và đề xuất thu hẹp theo từng hành động/tài nguyên cụ thể."
+        answer: |
+          **Trả lời trực diện:** Khi phát hiện quyền hạ tầng quá rộng (ví dụ IAM `*:*`, DB user mang quyền superuser, hoặc Pod chạy `privileged: true`), tôi thực hiện **Blast-Radius Impact Analysis** bằng cách đối chiếu quyền đang cấp với quyền thực sự cần thiết từ telemetry/audit log, rồi đề xuất chính sách thu hẹp theo từng **Action + Resource cụ thể (Least Privilege)** kèm lộ trình cắt quyền an toàn.
+
+          **Quy trình 4 bước xác minh tác động và thu hẹp đặc quyền:**
+          1. **Kiểm kê quyền thừa & Đo Blast Radius:** Xác định nếu service bị chiếm quyền thực thi mã hoặc lộ credential thì kẻ xấu chạm tới được gì (ví dụ: service đọc 1 bucket S3 nhưng IAM lại cấp `s3:*` trên `*` -> đọc/xóa được toàn bộ bucket tài chính và backup của công ty!).
+          2. **Thu thập nhu cầu tối thiểu thực tế:** Kiểm tra CloudTrail / IAM Access Analyzer / DB query audit log trong 30 ngày qua để lập danh sách hành động & tài nguyên thực sự được gọi.
+          3. **Đề xuất Policy thu hẹp cụ thể:**
+             - *Cloud IAM:* Thay `"Action": "s3:*", "Resource": "*"` bằng `"Action": ["s3:GetObject", "s3:PutObject"]` chỉ trên `arn:aws:s3:::app-uploads-prod/*`.
+             - *Database:* Tách riêng user chạy **migration DDL** (chỉ dùng lúc deploy) khỏi user **runtime DML** (chỉ `SELECT/INSERT/UPDATE/DELETE` trên các bảng của service đó).
+             - *Kubernetes/Container:* Bật `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`.
+          4. **Kiểm chứng trên Staging trước khi áp dụng:** Áp policy mới lên staging và chạy trọn bộ integration suite để đảm bảo không làm đứt tính năng hợp lệ.
+
+          **Ví dụ minh họa (Thu hẹp K8s SecurityContext):**
+          ```yaml
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng thu hẹp quyền mù quáng thẳng lên production chỉ dựa vào suy đoán: luôn dùng chế độ phân tích log thực tế (IAM Access Analyzer / dry-run) và test đầy đủ trên staging cả các luồng ít chạy (như job batch cuối tháng hoặc xoay vòng log) trước khi khóa quyền.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Công cụ Tự động, Fuzzing và Dữ liệu Thử nghiệm"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt vai trò của SAST, DAST và SCA trong quy trình phát hiện vấn đề bảo mật ra sao?"
+        knowledge: "Hiểu tính bổ trợ của ba trụ cột AppSec Testing: SAST phân tích tĩnh mã nguồn/bytecode sớm ngay khi viết code (white-box), DAST kiểm thử động vào ứng dụng đang chạy từ bên ngoài để tìm lỗi cấu hình/runtime (black-box), và SCA rà soát thư viện bên thứ ba cùng giấy phép để phát hiện lỗ hổng đã công bố (CVE)."
+        answer: |
+          **Trả lời trực diện:** **SAST**, **DAST** và **SCA** là ba lớp kiểm tra bổ trợ lẫn nhau ở các giai đoạn khác nhau: **SAST** soi mã nguồn/bytecode do đội tự viết (white-box, sớm trên IDE/PR), **SCA** soi thư viện bên thứ ba & CVE/license trong dependencies, còn **DAST** kiểm tra ứng dụng đang chạy qua giao thức HTTP/API thực tế (black-box, phát hiện lỗi cấu hình và runtime).
+
+          **Bảng so sánh 3 trụ cột AppSec Testing:**
+
+          | Tiêu chí | SAST (Static) | SCA (Composition) | DAST (Dynamic) |
+          | :--- | :--- | :--- | :--- |
+          | **Đối tượng soi** | Mã nguồn/bytecode tự viết (`src/main`) | Thư viện mã nguồn mở, transitive deps, container image | Ứng dụng đang chạy thật (Staging / Test server) |
+          | **Giai đoạn CI** | Rất sớm (IDE, Pull Request) | Rất sớm (PR, build artifact, và quét liên tục hàng ngày) | Sau khi build & deploy lên môi trường test |
+          | **Điểm mạnh** | Chỉ ra chính xác file + dòng code + dataflow (SQLi, XSS, weak crypto) | Bắt CVE đã biết (Log4j, Jackson) và vi phạm license | Bắt lỗi cấu hình TLS/CORS/headers, auth/session runtime, đường đi thực tế |
+          | **Điểm mù** | Không thấy lỗi cấu hình triển khai, CORS/header, hay logic phân quyền phức tạp | Không kiểm tra logic nghiệp vụ của code tự viết | Không thấy phần code chết hoặc nhánh sâu khó kích hoạt từ UI/API ngoài |
+
+          **Ví dụ minh họa:**
+          - Lỗi nối chuỗi SQL trong `OrderDao.java` -> **SAST** (Semgrep/CodeQL) bắt ngay trên PR.
+          - Thư viện `snakeyaml` dính CVE nghiêm trọng -> **SCA** (Trivy/Dependency-Check) bắt từ `pom.xml`/`build.gradle`.
+          - Server bật nhầm CORS `*` hoặc thiếu header `HSTS` trong Nginx/Spring -> **DAST** (OWASP ZAP) bắt khi quét staging.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không có công cụ nào thay thế hoàn toàn được kiểm tra logic nghiệp vụ thủ công (như BOLA/IDOR hay race condition thanh toán) — SAST/DAST/SCA chỉ là lưới lọc tự động hóa tốt các mẫu lỗi kỹ thuật đã biết.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ diễn giải một cảnh báo SAST để tìm đường dữ liệu và đánh giá khả năng xảy ra lỗi thực tế như thế nào?"
+        knowledge: "Áp dụng phương pháp Taint Analysis Triage (Source -> Sanitizer/Validator -> Sink): truy vết xem dữ liệu đầu vào từ nguồn không tin cậy (Source) có thực sự đi tới hàm nhạy cảm (Sink) hay đã đi qua lớp kiểm tra/encode hợp lệ ở giữa, và đánh giá tính khả thi trong ngữ cảnh triển khai thực để lọc false positive."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng phân tích luồng dữ liệu **Taint Analysis (`Source -> Sanitizer/Validator -> Sink`)**: lần theo đường đi từ điểm nhập không tin cậy (`Source`) tới hàm nhạy cảm (`Sink`), kiểm tra xem có lớp kiểm soát/tham số hóa hiệu lực nào nằm ở giữa không, và xác minh đường gọi đó có thực sự tiếp cận được trong ngữ cảnh triển khai thực tế hay không.
+
+          **Quy trình 4 bước triage một cảnh báo SAST:**
+          1. **Xác định `Source`:** Dữ liệu vào xuất phát từ đâu? (`@RequestParam`, `@RequestBody`, header, Kafka message từ đối tác -> không tin cậy; hay hằng số cấu hình nội bộ -> đáng tin cậy hơn).
+          2. **Kiểm tra `Sanitizer / Validator` dọc đường đi:** Dữ liệu có đi qua ép kiểu chặt (`Long.parseLong`), allowlist enum, `PreparedStatement`, hoặc HTML encoder đúng ngữ cảnh không? Lưu ý: một số hàm như `StringEscapeUtils` hay kiểm tra kiểu yếu chỉ bảo vệ được 1 ngữ cảnh, không bảo vệ ngữ cảnh khác.
+          3. **Xác định `Sink`:** Điểm thực thi nhạy cảm (SQL query, `ProcessBuilder`, `RestClient` URL, `Files.readString`, HTML template) có thực sự dùng biến bị nhiễm làm phần điều khiển cấu trúc không?
+          4. **Đánh giá khả năng tiếp cận & Ngữ cảnh thực (Reachability & Context):** Route chứa hàm này có đang được gắn trên controller thật hay là dead code, và yêu cầu quyền gì mới chạm tới được?
+
+          **Ví dụ minh họa (Lọc True Positive vs False Positive):**
+          - *SAST cảnh báo SQL Injection tại `query(sql)`*: Truy ngược đường dữ liệu thấy biến `sortCol` đi từ `@RequestParam String sort` qua `ALLOWED_COLUMNS.getOrDefault(sort, "id")` (hàm map trả về hằng số cố định) rồi mới vào `ORDER BY` -> Công cụ SAST không hiểu logic `Map` allowlist nên báo **False Positive** (an toàn sau khi xác minh!).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu xác định là **True Positive**, hãy tìm luôn các vị trí anh em (variant analysis) trong cùng repo dùng chung mẫu `Source -> Sink` tương tự bằng Semgrep rule tùy chỉnh để vá triệt để một lần, không chỉ vá riêng 1 dòng bị báo!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi công cụ DAST tạo cảnh báo, bạn chọn bước xác minh thủ công an toàn nào trước khi lập báo cáo?"
+        knowledge: "Áp dụng quy trình Safe Manual Verification: đọc lại cặp request/response gốc từ công cụ quét, đối chiếu với hành vi bình thường của endpoint trong môi trường test, thực hiện kiểm tra lại bằng đầu vào tối thiểu vô hại để loại trừ nhiễu do timeout/redirect hoặc WAF trước khi xác nhận phát hiện."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng quy trình **Safe Manual Verification**: trước hết đọc lại cặp **raw request/response** mà DAST đã ghi nhận, so sánh với phản hồi chuẩn (baseline) của endpoint trên môi trường test, rồi gửi lại một **phép thử tối thiểu, vô hại** để loại trừ nhiễu từ WAF, timeout hoặc chuyển hướng trước khi xác nhận thành finding.
+
+          **4 bước xác minh thủ công an toàn cho cảnh báo DAST:**
+          1. **Kiểm tra Raw Request/Response của Scanner:** Xem DAST dựa vào dấu hiệu gì — ví dụ nhiều scanner kết luận Time-based issue chỉ vì server lúc đó lag mạng hoặc restart pod khiến response chậm 5 giây!
+          2. **So sánh Baseline vs Mutated Input:** Chạy lại request hợp lệ bình thường 2–3 lần để đo thời gian và status chuẩn, sau đó gửi một input sai cú pháp tối giản (vô hại, không phá hủy dữ liệu) để quan sát sự khác biệt thực chất.
+          3. **Kiểm tra ngữ cảnh phản hồi:** Nếu DAST báo XSS chỉ vì thấy chuỗi đầu vào nằm lại trong response JSON với `Content-Type: application/json` và `X-Content-Type-Options: nosniff` (trình duyệt không thực thi script), đó thường là **False Positive** hoặc mức độ rủi ro rất thấp.
+          4. **Kiểm chứng tác động trong giới hạn cho phép:** Chỉ dùng tài khoản test nội bộ, không trích xuất dữ liệu người khác và dừng ngay khi đã đủ bằng chứng tối thiểu chứng minh điểm yếu tồn tại.
+
+          **Ví dụ minh họa:**
+          - DAST báo `Missing Anti-CSRF Token` trên endpoint `POST /api/v1/orders` -> Kiểm tra lại request thấy endpoint dùng `Authorization: Bearer <JWT>` (stateless, không dùng Session Cookie) -> Xác nhận **False Positive** với tài liệu giải thích rõ.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một nguyên nhân cực phổ biến khiến DAST báo sai hàng loạt là **cấu hình sai phiên đăng nhập của scanner**: giữa chừng phiên quét hết hạn, mọi request đều bị redirect `302` về `/login` (hoặc trả `200 OK` trang login HTML), làm DAST hiểu nhầm nhiều endpoint bất thường! Luôn kiểm tra session validity của DAST trước khi đọc kết quả.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm tra dependency bắc cầu và thông tin phiên bản để đánh giá một phát hiện SCA ra sao?"
+        knowledge: "Đánh giá khả năng ảnh hưởng thực tế của cảnh báo SCA (Reachability & Dependency Tree Analysis): dựng cây phụ thuộc (`mvn dependency:tree`/`gradle dependencies`) để tìm thư viện cha kéo vào dependency bắc cầu, kiểm tra xem phiên bản có thực sự nằm trong phạm vi bản build sản phẩm (runtime vs test-only) và hàm chứa lỗi có được gọi tới hay không."
+        answer: |
+          **Trả lời trực diện:** Tôi không xử lý cảnh báo SCA một cách máy móc chỉ theo điểm CVSS thô, mà kiểm tra qua **3 bước phân tích cây phụ thuộc & khả năng chạm tới (Reachability)**: (1) thư viện đó nằm ở **scope runtime** hay chỉ là `testCompile`/build tool, (2) **ai đang kéo nó vào** (`dependencyInsight`), và (3) **lớp/hàm chứa lỗ hổng có thực sự được gọi** trong ngữ cảnh chạy của ứng dụng hay không.
+
+          **Quy trình 4 bước đánh giá phát hiện SCA:**
+          1. **Kiểm tra Scope của Artifact:** Lỗi CVE nằm trong `testcontainers` hay `junit` (`testImplementation` — không đóng gói vào JAR/Docker production) có rủi ro vận hành thấp hơn nhiều so với lỗi trong `runtimeClasspath`.
+          2. **Truy nguồn gốc bắc cầu (Transitive Origin):** Chạy `./gradlew dependencyInsight --configuration runtimeClasspath --dependency <tên>` hoặc `mvn dependency:tree -Dincludes=<group>:<artifact>` để biết module cha nào kéo vào và xem đã có bản nâng cấp hoặc BOM mới chưa.
+          3. **Phân tích Reachability & Điều kiện kích hoạt CVE:** Đọc advisory chi tiết (NVD/GitHub Advisory) xem CVE nằm ở module/phương thức nào (ví dụ CVE trong tính năng XML parsing của thư viện X, nhưng ứng dụng chỉ gọi tính năng JSON của thư viện X và tắt XML).
+          4. **Chọn phương án xử lý:** Ưu tiên nâng cấp thư viện cha hoặc đặt constraint lên bản vá tối thiểu; nếu chưa có bản vá và không reachable, ghi nhận kiểm soát bù trừ (VEX) kèm lịch rà soát.
+
+          **Ví dụ minh họa:**
+          ```bash
+          # Tìm chính xác ai kéo bản thư viện dính CVE vào bản build chạy thật (runtimeClasspath)
+          ./gradlew :payment-service:dependencyInsight --configuration runtimeClasspath --dependency snakeyaml
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy 1 (Đo nhầm trên `compileClasspath` hoặc chỉ đọc `pom.xml`):** Một số thư viện chỉ nằm ở `runtimeOnly` (như JDBC driver) nhưng lại xuất hiện trong JAR production; ngược lại `compileOnly` không có ở runtime. Luôn kiểm tra trên **artifact đóng gói cuối hoặc `runtimeClasspath`**.
+          - **Bẫy 2 (Backport phiên bản của Linux Distro):** Khi quét Docker base image (Debian/Ubuntu/Alpine), Trivy có thể báo CVE theo version gốc upstream dù distro đã backport bản vá (`1.2.3-deb12u4`) — phải đọc thông tin bản vá của OS advisory chứ không chỉ nhìn số version gốc.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Một SBOM giúp bạn xác định thư viện bị ảnh hưởng và phạm vi ứng dụng cần kiểm tra lại như thế nào?"
+        knowledge: "Vận dụng Software Bill of Materials (như CycloneDX/SPDX) trong quản trị lỗ hổng liên tục: lưu trữ bản kê thành phần chuẩn hóa cho từng bản phát hành để khi có công bố lỗ hổng mới (zero-day), tổ chức có thể truy vấn tức thì dịch vụ/container nào chứa thành phần bị ảnh hưởng mà không cần biên dịch hay quét lại toàn bộ mã nguồn."
+        answer: |
+          **Trả lời trực diện:** **SBOM (Software Bill of Materials - chuẩn CycloneDX hoặc SPDX)** đóng vai trò như "bản kê thành phần bất biến" của từng bản phát hành (service, JAR, container image), cho phép khi một lỗ hổng mới (zero-day như Log4Shell) vừa công bố, tôi có thể **truy vấn tức thì trong vài giây** xem những dịch vụ nào đang chạy thư viện bị ảnh hưởng ở phiên bản nào mà không cần clone hay build lại hàng trăm repo.
+
+          **Giá trị vận hành của SBOM trong quy trình bảo mật liên tục:**
+          1. **Sinh tự động lúc Build & Gắn với Release Artifact:** Trong CI, plugin CycloneDX/Syft tạo SBOM liệt kê đủ mọi direct + transitive dependencies, PURL (`pkg:maven/...`), phiên bản và license ngay từ artifact thật.
+          2. **Giám sát liên tục (Continuous Vulnerability Matching):** Đưa SBOM vào nền tảng quản lý như **Dependency-Track** — mỗi khi có CVE mới xuất hiện ở NVD/OSV, hệ thống tự đối chiếu SBOM của các bản đang chạy trên production để phát cảnh báo mà không chờ đến đợt build tiếp theo.
+          3. **Khoanh vùng phạm vi tái kiểm thử (Impact Scoping):** Lọc chính xác danh sách các service chứa `pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1` để chỉ định tái kiểm thử và vá đúng các dịch vụ đó.
+
+          **Ví dụ minh họa (Cấu hình sinh SBOM với CycloneDX Maven/Gradle & truy vấn PURL):**
+          ```bash
+          # Sinh SBOM chuẩn CycloneDX cho toàn bộ runtime dependencies của dự án Gradle
+          ./gradlew cyclonedxBom
+          # Hoặc sinh trực tiếp từ container image đã phát hành bằng Syft:
+          syft company/order-service:1.4.2 -o cyclonedx-json > sbom-order-1.4.2.json
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu ý quan trọng:** SBOM chỉ chính xác khi được sinh **sau khi giải quyết đồ thị dependency thực tế hoặc từ artifact/container đã đóng gói** (không phải parse sơ sài file `pom.xml`/`package.json` chưa có lockfile), và cần kết hợp **VEX (Vulnerability Exploitability eXchange)** để đánh dấu những CVE đã xác minh không ảnh hưởng trên từng service.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế fuzzing với giới hạn tài nguyên và tập dữ liệu kiểm thử để phát hiện lỗi xử lý đầu vào ra sao?"
+        knowledge: "Áp dụng Coverage-Guided / Structured Fuzzing có kiểm soát tài nguyên: khởi đầu bằng bộ seed corpus hợp lệ sát định dạng đầu vào, đặt giới hạn CPU/RAM, thời gian chạy và kích thước input tối đa trong môi trường sandbox để tìm lỗi tràn bộ nhớ, vòng lặp vô hạn, ngoại lệ chưa bắt hoặc crash parser."
+        answer: |
+          **Trả lời trực diện:** Tôi thiết kế fuzzing theo mô hình **Coverage-Guided & Structure-Aware Fuzzing trong sandbox cô lập**: bắt đầu từ **Seed Corpus** các mẫu dữ liệu hợp lệ sát thực tế, đặt **giới hạn cứng cho RAM/CPU/kích thước input/thời gian chạy**, và tập trung vào các hàm parse phức tạp (JSON/XML/CSV/binary/file parser) để phát hiện crash, OOM hoặc vòng lặp vô hạn (ReDoS).
+
+          **4 thành phần cốt lõi của một Fuzzing Setup hiệu quả:**
+          1. **Chọn đúng Target & Viết Fuzz Harness gọn:** Nhắm vào các parser, decoder, validator chuỗi phức tạp, hoặc bộ giải mã giao thức — nơi code dễ dính `IndexOutOfBoundsException`, OOM, ReDoS hoặc crash native.
+          2. **Chuẩn bị Seed Corpus chất lượng:** Không fuzz từ byte ngẫu nhiên trống rỗng (tốn thời gian đoán cú pháp); cung cấp sẵn 20–50 file/payload hợp lệ + biên (file PDF nhỏ, JSON lồng nhau, chuỗi Unicode) để fuzzer (như Jazzer cho Java/JVM) đột biến sâu vào logic bên trong.
+          3. **Giới hạn tài nguyên chặt chẽ (Resource Caps):** Đặt `-max_len=65536` (kích thước input tối đa), `-rss_limit_mb=2048` (RAM), `-timeout=5` (phát hiện vòng lặp vô hạn/ReDoS cho mỗi input) và `-max_total_time=300` trên CI job.
+          4. **Chạy trong Sandbox tách biệt:** Không kết nối DB/mạng thật (hoặc dùng in-memory stub) để giữ tốc độ hàng nghìn exec/giây và tránh tác dụng phụ.
+
+          **Ví dụ minh họa (Jazzer Fuzz Target cho JVM):**
+          ```java
+          public static void fuzzerTestOneInput(FuzzedDataProvider data) {
+              String rawPayload = data.consumeRemainingAsString();
+              try {
+                  OrderCsvParser.parseLine(rawPayload);
+              } catch (InvalidCsvFormatException expected) {
+                  // Ngoại lệ nghiệp vụ hợp lệ được kiểm soát -> bỏ qua; crash/OutOfMemoryError/Hang -> fuzzer bắt ngay!
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lưu lại Corpus & Regression Inputs:** Khi fuzzing tìm ra 1 input gây crash (`crash-abc123`), phải đưa ngay input tối giản đó thành một `@Test` hồi quy trong bộ JUnit thường và giữ các corpus tìm được qua các lần chạy CI (cache corpus) để fuzzer không phải học lại từ đầu mỗi đêm.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi fuzzing gây crash, bạn phân biệt lỗi do harness với lỗi của ứng dụng bằng bằng chứng nào?"
+        knowledge: "Phân tích Stack Trace và Harness Contract sau khi fuzzing phát hiện lỗi: kiểm tra xem điểm phát sinh lỗi nằm trong mã thiết lập/chuyển đổi dữ liệu của fuzz harness (vi phạm tiền điều kiện nội bộ không thể xảy ra qua API công khai) hay nằm trong chính logic phân tích/xử lý của ứng dụng, đồng thời tái hiện trên đầu vào tối giản qua điểm vào thật."
+        answer: |
+          **Trả lời trực diện:** Tôi phân biệt lỗi harness vs lỗi ứng dụng thông qua **3 bằng chứng cụ thể**: **vị trí khung gọi trên Stack Trace**, **kiểm tra vi phạm tiền điều kiện (Harness Contract)** so với điểm vào API công khai, và **tái hiện input tối giản (minimized reproducer)** trực tiếp qua endpoint/hàm thật của ứng dụng.
+
+          **Quy trình 3 bước xác minh nguồn gốc Crash sau Fuzzing:**
+          1. **Đọc Stack Trace từ đỉnh xuống điểm vào:**
+             - Nếu exception (`NullPointerException`, `IllegalArgumentException`) nổ ngay trong code chuyển đổi kiểu/khởi tạo của hàm `fuzzerTestOneInput(...)` trước khi gọi hàm ứng dụng -> khả năng cao là **lỗi harness** (ví dụ quên truyền `Clock` hoặc truyền `null` cho tham số vốn luôn non-null ở caller thật).
+             - Nếu exception nổ sâu bên trong `Parser`, `Deserializer`, hoặc gây treo CPU (> timeout) / `OutOfMemoryError` khi xử lý dữ liệu thô -> dấu hiệu mạnh của **lỗi ứng dụng**.
+          2. **Đối chiếu với biên bảo vệ của điểm vào công khai (Boundary Check):** Kiểm tra xem một request HTTP thật đi qua `@Valid`, giới hạn kích thước Nginx/Tomcat, hay `SecurityFilterChain` có thể tạo ra được trạng thái đầu vào như fuzzer vừa truyền hay không.
+          3. **Minimize & Repro qua API thật:** Dùng tính năng thu gọn input của fuzzer (`-minimize_crash=1`) để lấy chuỗi tối giản nhất, sau đó gói vào một bài integration/unit test chạy thẳng qua API thật (ví dụ `MockMvc`) để xác nhận lỗi tái hiện thực sự.
+
+          **Ví dụ minh họa:**
+          - Fuzzer báo crash với input `size = -5` vào `internalAllocator(int size)` -> Kiểm tra lại thấy mọi HTTP API đều gắn `@Min(1)` và không có đường nào truyền số âm vào `internalAllocator` -> Cập nhật fuzz harness tôn trọng precondition `assumeTrue(size >= 1)` (hoặc thêm `Objects/range check` phòng vệ sâu ở tầng nội bộ nếu cần).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ngay cả khi phát hiện crash xuất phát từ hàm nội bộ vốn có `@Valid` chặn ở controller, vẫn nên cân nhắc áp dụng **Defense-in-Depth** (kiểm tra ràng buộc ngay ở hàm nội bộ nếu hàm đó có thể được gọi từ một consumer Kafka hoặc batch job khác trong tương lai!).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức dữ liệu thử nghiệm để không đưa thông tin cá nhân thật vào các công cụ quét bảo mật như thế nào?"
+        knowledge: "Tuân thủ nguyên tắc Privacy-Safe Security Scanning: tách biệt hoàn toàn cấu hình và tập dữ liệu chạy DAST/SAST/fuzzing khỏi dữ liệu production, dùng bộ dữ liệu tổng hợp hoặc ẩn danh, kiểm soát telemetry/cloud upload của công cụ quét và lọc secret/PII trước khi lưu báo cáo quét."
+        answer: |
+          **Trả lời trực diện:** Tôi áp dụng nguyên tắc **Privacy-Safe Security Scanning**: chạy toàn bộ DAST/fuzzing trên **môi trường riêng dùng 100% dữ liệu tổng hợp (synthetic data)** và tài khoản test giả lập, cấu hình **tắt telemetry/cloud upload dữ liệu nhạy cảm** của công cụ quét, và chạy bộ lọc **redaction** trước khi lưu báo cáo/log quét.
+
+          **4 biện pháp bảo đảm không rò rỉ PII qua công cụ bảo mật:**
+          1. **Cô lập môi trường & Dữ liệu tổng hợp:** Môi trường DAST/fuzzing chỉ nạp dữ liệu do Faker/Factory sinh ra (`@test.local`, số thẻ test sandbox, CCCD giả định theo cấu trúc hợp lệ), cấm đồng bộ snapshot DB production thô sang môi trường chạy scanner.
+          2. **Kiểm soát luồng dữ liệu của Scanner:** Rà soát cài đặt của công cụ SAST/DAST SaaS (tắt gửi snippet code/payload không cần thiết lên dịch vụ đám mây ngoài vùng tuân thủ, hoặc chạy scanner self-hosted trong mạng nội bộ).
+          3. **Ẩn danh báo cáo & HAR/Log lưu trữ:** Trước khi đính kèm HTTP request/response mẫu vào báo cáo bảo mật hay ticket Jira, thay thế mọi `Authorization`, `Cookie`, `Set-Cookie`, API key bằng `<REDACTED>`.
+          4. **Phân quyền truy cập Báo cáo Quét:** Kho lưu artifact báo cáo SAST/DAST/fuzzing trên CI phải đặt quyền riêng tư (chỉ nhóm phát triển và AppSec liên quan được xem, có TTL tự xóa).
+
+          **Ví dụ minh họa:**
+          - Tạo bộ seed corpus cho fuzzing và test account matrix cho ZAP DAST từ kịch bản Java/Python sinh dữ liệu tổng hợp hoàn toàn trong repo (`testdata/synthetic-users.json`) thay vì copy từ log truy cập thật của người dùng.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một điểm hay bị bỏ sót là **lấy log request lỗi thật từ production đưa nguyên văn vào fuzz corpus hoặc bộ test hồi quy** — trong payload log thật đó thường chứa token phiên hoặc thông tin cá nhân của khách hàng, cần phải sanitize triệt để trước khi đưa vào Git.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Báo cáo Rủi ro, Xác nhận Bản sửa, CI/CD và Chuỗi cung ứng"
+    questions:
+      - index: 0
+        question: "Bạn xác định mức nghiêm trọng của một phát hiện dựa trên điều kiện khai thác, tác động và biện pháp bảo vệ hiện có ra sao?"
+        knowledge: "Vận dụng khung chấm điểm rủi ro theo ngữ cảnh (như CVSS kết hợp Context Adjustment): đánh giá độ khó tiếp cận và điều kiện tiền đề (cần xác thực/quyền gì), mức tác động lên tính bí mật/toàn vẹn/sẵn sàng (CIA), và cân nhắc các kiểm soát bù trừ (compensating controls) đang có trong hạ tầng thực tế."
+        answer: |
+          **Trả lời trực diện:** Tôi chấm mức độ nghiêm trọng theo **Khung Rủi ro Theo Ngữ cảnh (CVSS Base + Environmental/Context Adjustment)** — kết hợp **điều kiện tiếp cận & tiền đề** (ẩn danh vs đã đăng nhập admin), **tác động thực tế lên CIA và nghiệp vụ**, cùng các **biện pháp bảo vệ bù trừ (Compensating Controls)** hiện hữu trên hệ thống.
+
+          **3 trục đánh giá mức nghiêm trọng thực tế:**
+          1. **Khả năng khai thác & Tiền điều kiện (Exploitability):** Endpoint mở công khai không cần đăng nhập hay nằm sau VPN nội bộ đòi quyền `SuperAdmin`? Có cần tương tác người dùng hay chuỗi điều kiện hiếm gặp không?
+          2. **Tác động nghiệp vụ & CIA:** Mức độ ảnh hưởng tới **Confidentiality** (lộ dữ liệu đa tenant/PII), **Integrity** (sửa số dư/trạng thái giao dịch), và **Availability** (đánh sập dịch vụ).
+          3. **Kiểm soát bù trừ đang hoạt động (Compensating Controls):** Có WAF, rate limiter, mTLS nội bộ, hay CSP chặt làm giảm khả năng khai thác thành công hoặc thu hẹp bán kính thiệt hại không (nhưng lưu ý kiểm soát bù trừ **không** thay thế cho việc sửa lỗi gốc ở mức Critical/High).
+
+          **Ví dụ minh họa (Điều chỉnh mức độ theo ngữ cảnh):**
+          - Cùng một lỗi lộ thông tin cấu hình qua endpoint chẩn đoán:
+            - Mở công khai trên Internet kèm secret DB -> **Critical**.
+            - Chỉ mở ở port quản trị nội bộ sau VPN và đã mask toàn bộ secret -> hạ xuống **Medium / Low**.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng lấy điểm **CVSS Base Score** thô của CVE/báo cáo làm SLA bắt buộc cho mọi môi trường mà bỏ qua yếu tố **Environmental/Reachability** — ví dụ lỗ hổng thư viện chỉ kích hoạt khi bật tính năng FTP vốn tắt hoàn toàn trong cấu hình sản phẩm không nên đánh đồng mức ưu tiên P0 với lỗi BOLA ngay trên API thanh toán công khai.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn viết báo cáo phát hiện bảo mật để người sửa hiểu vị trí, bằng chứng, phạm vi và cách xác minh như thế nào?"
+        knowledge: "Chuẩn hóa cấu trúc Security Finding Report hướng hành động: nêu rõ điểm yếu và mức rủi ro, vị trí chính xác (endpoint/file/dòng mã/phiên bản), điều kiện tiền đề và bằng chứng quan sát được (request/response đã ẩn bí mật), phạm vi ảnh hưởng tương tự trong hệ thống, hướng khắc phục chuẩn và cách kiểm tra lại sau khi vá."
+        answer: |
+          **Trả lời trực diện:** Tôi viết báo cáo theo mẫu **Actionable Security Finding Report** để kỹ sư nhận ticket có thể tái hiện, xác định đúng phạm vi và tự kiểm tra lại ngay mà không phải hỏi vòng vo — gồm đủ: **Vị trí chính xác**, **Tiền điều kiện & Bằng chứng đã che bí mật**, **Phạm vi tương tự**, **Hướng dẫn vá chuẩn**, và **Cách xác minh sau sửa**.
+
+          **Cấu trúc 6 mục chuẩn của một Security Finding Report:**
+          1. **Tóm tắt & Mức rủi ro:** Tên điểm yếu (gắn CWE/OWASP API Top 10), mức độ nghiêm trọng và tác động nghiệp vụ ngắn gọn.
+          2. **Vị trí chính xác:** Endpoint + HTTP method, hoặc file/dòng mã/commit SHA/Docker image tag.
+          3. **Tiền điều kiện & Bằng chứng quan sát:** Vai trò thực hiện, các bước tái hiện tối thiểu và cặp request/response đã **ẩn toàn bộ token/PII**.
+          4. **Phạm vi mở rộng (Variant Scope):** Liệt kê các endpoint hoặc service anh em có dấu hiệu mắc cùng mẫu lỗi.
+          5. **Khuyến nghị khắc phục chuẩn:** Giải pháp triệt để (ví dụ dùng `PreparedStatement`, thêm kiểm tra `owner_id` ở service) kèm đoạn tham chiếu ngắn.
+          6. **Tiêu chí nghiệm thu / Cách tự kiểm tra lại:** Lệnh `curl` hoặc ca test cụ thể kỳ vọng chuyển từ `200` sang `403`/`400` sau khi vá.
+
+          **Ví dụ minh họa (Tóm tắt một ticket mẫu):**
+          ```markdown
+          - Finding: [High / OWASP API1] Thiếu kiểm tra quyền sở hữu tại `GET /api/v2/invoices/{id}/pdf`
+          - Evidence: User B (`role=CUSTOMER`) tải được PDF của `INV-1001` (thuộc User A) -> HTTP 200 (Token đã <REDACTED>).
+          - Fix: Lọc truy vấn theo `WHERE id = :id AND tenant_id = :tenant AND customer_id = :actorId`.
+          - Verify: Chạy lại request với token User B -> Kỳ vọng HTTP 403/404.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy 1:** Quên nêu **tiền điều kiện** (ví dụ không ghi rõ phải đăng nhập tài khoản loại nào hoặc cần trạng thái đơn hàng ra sao), khiến dev thử gọi ẩn danh thấy `401` rồi đóng ticket với lý do "Cannot reproduce"!
+          - **Bẫy 2:** Dán nguyên JWT/Session cookie thật vào Jira public nội bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi công cụ báo false positive, bạn ghi lại lý do bác bỏ và cách tránh lặp lại đánh giá không cần thiết ra sao?"
+        knowledge: "Thiết lập quy trình Suppression có kiểm soát và truy vết: ghi nhận rõ lý do kỹ thuật chứng minh cảnh báo không áp dụng được, gắn người phê duyệt và thời hạn xem xét lại (expiry/review date) vào tệp suppression/baseline hoặc VEX (Vulnerability Exploitability eXchange) để tránh im lặng che khuất lỗi thực sự về sau."
+        answer: |
+          **Trả lời trực diện:** Tôi xử lý false positive bằng quy trình **Governed Suppression & Baseline**: ghi nhận **bằng chứng kỹ thuật bác bỏ**, **người phê duyệt**, và **ngày hết hạn rà soát (`expiration`)** vào tệp suppression có kiểm soát trong Git (hoặc tài liệu **VEX** cho SCA), kết hợp tinh chỉnh rule để cả team không phải triage lặp lại cùng một cảnh báo ở mỗi PR.
+
+          **4 nguyên tắc quản lý Suppression an toàn (không che giấu lỗi thật):**
+          1. **Khóa phạm vi hẹp nhất có thể (Narrow Scope):** Chỉ suppress đúng `(rule_id, file/package, symbol)` — tuyệt đối không tắt cả rule cho toàn bộ repository!
+          2. **Ghi rõ bằng chứng kỹ thuật & VEX status:** Với SAST, giải thích dữ liệu đã đi qua sanitizer/allowlist nào; với SCA, dùng chuẩn **VEX (`not_affected` + justification như `vulnerable_code_not_in_execute_path`)**.
+          3. **Bắt buộc có Người duyệt & Ngày hết hạn (`expiry`):** Đặt hạn xem xét lại (ví dụ 90–180 ngày) hoặc tự động vô hiệu nếu dòng code đó bị chỉnh sửa (dùng fingerprint/line-context), bảo đảm khi ngữ cảnh thay đổi cảnh báo sẽ nổi lại để đánh giá lại.
+          4. **Tinh chỉnh Rule / Custom Sanitizer:** Nếu một pattern an toàn nội bộ lặp lại ở 20 nơi (như `SafeSqlOrderBy.resolve(...)`), cấu hình định nghĩa sanitizer đó trong SAST (Semgrep/CodeQL) để công cụ hiểu thay vì suppress thủ công 20 lần.
+
+          **Ví dụ minh họa (Suppression XML / VEX có ngày hết hạn & lý do rõ ràng):**
+          ```xml
+          <!-- File: config/dependency-check-suppressions.xml -->
+          <suppress until="2027-03-01Z">
+            <notes>Reviewed by AppSec: CVE-XXXX chỉ ảnh hưởng tính năng XML parser vốn đã tắt qua XMLInputFactory; đã kiểm chứng bằng test XXE.</notes>
+            <packageUrl regex="true">^pkg:maven/com\.example/legacy\-parser@1\.4\.0$</packageUrl>
+            <cve>CVE-2024-XXXX</cve>
+          </suppress>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Forever Suppression":** Dùng `// nosemgrep` không lý do hoặc `<suppress>` không có ngày `until` và không qua AppSec review trên PR là lỗ hổng quy trình — bất kỳ ai cũng có thể tự gắn comment bỏ qua lỗi bảo mật thật để qua cổng CI!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xây dựng ca kiểm thử hồi quy sau bản vá để xác nhận lỗ hổng được sửa mà chức năng khác vẫn hoạt động như thế nào?"
+        knowledge: "Áp dụng Security Regression Testing: chuyển hóa bằng chứng phát hiện ban đầu thành automated test (unit/integration test) để khẳng định trước vá thì fail và sau vá thì bị chặn an toàn, đồng thời chạy tập functional test liên quan để bảo đảm bản vá không làm gãy các luồng nghiệp vụ hợp lệ."
+        answer: |
+          **Trả lời trực diện:** Trước khi đóng ticket vá lỗ hổng, tôi chuyển hóa chính bằng chứng phát hiện thành một **Automated Security Regression Test** (đảm bảo *đỏ trước khi vá, xanh sau khi vá*) và chạy song song bộ **Functional Regression Tests** trên đúng tính năng đó để xác nhận bản vá không làm gãy các ca sử dụng hợp lệ.
+
+          **Quy trình 4 bước kiểm thử hồi quy bản vá bảo mật:**
+          1. **Tái hiện lỗi bằng Test tự động (Red):** Viết JUnit/MockMvc/Integration test tái lập đúng kịch bản khai thác an toàn (ví dụ User B đọc đơn User A -> đang trả `200`, hoặc filename `../../x` không bị chặn) và xác nhận test đó **FAIL trên commit chưa vá**.
+          2. **Xác nhận bản vá (Green):** Chạy lại test đó sau khi áp bản vá -> phải trả về `403`/`400` an toàn, không đổi trạng thái DB và không lộ thông tin.
+          3. **Kiểm tra biến thể lân cận (Variant Edge Cases):** Test thêm các biến thể gần giống (ví dụ đã chặn `GET` thì kiểm tra luôn `PATCH`/`DELETE` cùng tài nguyên; đã chặn viết thường thì kiểm tra chữ hoa/encoding).
+          4. **Xác nhận không làm hỏng nghiệp vụ hợp lệ:** Chạy test happy path (User A đọc đúng đơn của mình, upload ảnh PNG thật hợp lệ, tìm kiếm tên `"O'Brien"`) để chắc chắn bản vá không siết quá tay.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Test
+          void regressionSecurity_BolaOnInvoicePdf_AndValidOwnerStillWorks() throws Exception {
+              // 1. Ca bảo mật (trước vá trả 200 -> sau vá phải trả 403/404)
+              mockMvc.perform(get("/api/invoices/{id}/pdf", invUserA).with(jwtUser(userB)))
+                     .andExpect(status().isForbidden());
+              // 2. Ca chức năng hợp lệ (bảo đảm chủ sở hữu thật vẫn tải bình thường)
+              mockMvc.perform(get("/api/invoices/{id}/pdf", invUserA).with(jwtUser(userA)))
+                     .andExpect(status().isOk());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu lỗi từng xảy ra ở nhiều service/endpoint tương tự, đừng chỉ viết regression test cho đúng 1 endpoint bị báo cáo — hãy đưa thành quy tắc chung ở test base hoặc rule SAST để chặn tái phát trên toàn codebase.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tích hợp kiểm tra SAST, SCA và các phép thử phù hợp vào CI/CD với tiêu chí chặn phát hành ra sao?"
+        knowledge: "Thiết kế Security Quality Gates phân tầng trong CI/CD: đặt các kiểm tra nhanh (secret scan, SAST diff trên PR, SCA cho lỗi nghiêm trọng có bản vá) làm cổng chặn tự động theo ngưỡng mức độ nghiêm trọng và chính sách 'new findings only' để tránh làm tê liệt pipeline bởi nợ kỹ thuật cũ trong khi DAST/fuzzing nặng chạy định kỳ."
+        answer: |
+          **Trả lời trực diện:** Tôi tích hợp bảo mật vào CI/CD theo mô hình **Security Gates phân tầng (Tiered Gates)**: các bước quét nhanh (**Secret Scan, Diff SAST, SCA Critical có bản vá, Security Unit/Integration tests**) chặn trực tiếp trên **PR/Build**, còn các phép thử nặng (**Full DAST, Fuzzing dài**) chạy ở **Staging / Nightly** theo SLA xử lý rõ ràng, áp dụng chính sách **"New findings block, legacy backlog tracked"** để không làm tê liệt phát triển.
+
+          **Thiết kế 3 tầng Security Gate trong CI/CD:**
+
+          | Tầng Pipeline | Công cụ / Phép thử | Tiêu chí chặn (Blocking Criteria) |
+          | :--- | :--- | :--- |
+          | **1. Pre-merge PR Gate** (< 3–5 phút) | Secret scan (`gitleaks`), SAST diff (`semgrep`), Security unit/API auth matrix tests | **Chặn ngay** mọi secret mới lộ, High/Critical finding **mới phát sinh** trong PR, hoặc fail test phân quyền |
+          | **2. Build & Release Gate** | Full SAST, SCA (`trivy`/Dependency-Check), Container image scan, Sinh SBOM & ký artifact | **Chặn phát hành** nếu có CVE Critical/High reachable đã có bản vá (ngoài danh sách suppression hợp lệ) |
+          | **3. Staging / Nightly Gate** | Full DAST (OWASP ZAP), Coverage-guided Fuzzing (Jazzer), TLS/Headers audit | Tạo ticket theo SLA (Critical 24–48h, High 7 ngày); chặn promote lên Production nếu còn Critical |
+
+          **Ví dụ minh họa (Pipeline step dùng Semgrep diff-aware trên PR):**
+          ```yaml
+          - name: SAST Diff Scan on PR
+            run: semgrep ci --baseline-commit ${{ github.event.pull_request.base.sha }}
+            # Chỉ fail PR nếu phát sinh lỗi mới trong code vừa sửa, không fail oan vì nợ kỹ thuật cũ
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy làm đội dev ghét Security CI:** Bật scanner chặn luôn toàn bộ PR ngay ngày đầu tiên vì 200 cảnh báo nợ kỹ thuật cũ (legacy backlog) -> Team sẽ đồng loạt tắt hoặc vượt qua pipeline! Luôn dùng **baseline/diff scanning** cho PR mới, đồng thời lập kế hoạch đốt dần nợ kỹ thuật cũ theo từng sprint.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một bản build có cảnh báo bảo mật mới nhưng chưa đủ bằng chứng, bạn tổ chức quy trình xác minh và quyết định xử lý như thế nào?"
+        knowledge: "Vận dụng quy trình Triage & Exception Handling có quản trị: tạm giữ cổng phát hành hoặc đưa vào hàng đợi xác minh khẩn theo SLA, thu thập thêm ngữ cảnh dữ liệu/đường gọi để xác nhận true vs false positive; nếu cần phát hành khẩn cấp phải có đánh giá rủi ro, kiểm soát bù trừ tạm thời và phê duyệt miễn trừ (risk acceptance) có thời hạn."
+        answer: |
+          **Trả lời trực diện:** Tôi xử lý theo quy trình **Triage & Time-boxed Exception**: **tạm giữ phát hành (hoặc cô lập sang hàng đợi triage khẩn)** để thu thập đủ bằng chứng xác minh `True vs False Positive`; nếu bắt buộc phải phát hành gấp (hotfix sản phẩm) trước khi hoàn tất điều tra hoặc vá, phải có **kiểm soát bù trừ tạm thời**, **Risk Acceptance phê duyệt bởi người có thẩm quyền**, và **thời hạn khắc phục (TTL)** rõ ràng.
+
+          **Quy trình 4 bước xử lý cảnh báo chưa đủ bằng chứng:**
+          1. **Tạm dừng tự động & Phân luồng Triage khẩn:** Không tự ý nhấn "Override/Merge" âm thầm; chuyển ticket sang hàng đợi triage kèm thông tin diff code, dependency tree hoặc raw log.
+          2. **Thu thập bằng chứng bổ sung có mục tiêu:** Kiểm tra dataflow `Source -> Sink` (SAST), reachability (SCA), hoặc chạy phép thử thủ công an toàn trên môi trường staging để phân định True/False Positive trong SLA ngắn (ví dụ 2–4 giờ với Critical).
+          3. **Quyết định theo kết quả:**
+             - *False Positive:* Ghi suppression có lý do kỹ thuật + người duyệt + hạn rà soát -> mở cổng build.
+             - *True Positive:* Sửa ngay trước khi phát hành (mặc định).
+          4. **Ngoại lệ khẩn cấp có kiểm soát (Emergency Risk Exception):** Nếu là sự cố production buộc phải ra bản vá trước, chỉ cho phép đi qua khi có: (a) đánh giá blast radius, (b) biện pháp giảm thiểu tạm thời (WAF rule/feature flag/tắt endpoint phụ), (c) chữ ký chấp nhận rủi ro của Engineering/Security Lead và **ticket bắt buộc vá trong 24–72h**.
+
+          **Ví dụ minh họa (Bản ghi Exception có thời hạn):**
+          ```yaml
+          exceptionId: SEC-EXC-2026-14
+          finding: "High SCA alert on transitive lib foo@2.1.0 (chưa xác nhận hết reachability ở batch job)"
+          compensatingControl: "Batch job chạy nội bộ không nhận input từ Internet"
+          approvedBy: ["appsec-lead", "vp-engineering"]
+          expiresAt: "2026-10-15" # Quá hạn chưa vá/đóng -> CI tự động chặn lại!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Điểm mấu chốt trong phỏng vấn là **"Không có ngoại lệ vĩnh viễn và không có tự duyệt"**: người đề xuất ngoại lệ không được là người tự phê duyệt, và mọi ngoại lệ bắt buộc phải có ngày hết hạn tự động hết hiệu lực trên CI.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm tra tính toàn vẹn, nguồn gốc và quyền phát hành của artifact trong chuỗi cung ứng phần mềm ra sao?"
+        knowledge: "Áp dụng các nguyên tắc Software Supply Chain Security (như SLSA, Artifact Signing): ghim phiên bản dependency qua lockfile/checksum, xác minh chữ ký số của package/container image (như Sigstore/Cosign), tạo provenance attestation gắn artifact với đúng commit/pipeline tin cậy và hạn chế quyền publish registry theo nguyên tắc tối thiểu."
+        answer: |
+          **Trả lời trực diện:** Tôi bảo vệ chuỗi cung ứng phần mềm theo khung **SLSA (Supply-chain Levels for Software Artifacts)** qua 4 chốt kiểm soát: **khóa nguồn vào bằng lockfile + checksum/PGP**, **build trong CI tin cậy sinh Provenance Attestation**, **ký số artifact/container image (Sigstore Cosign)**, và **xác minh chữ ký + khóa quyền publish tối thiểu trước khi deploy**.
+
+          **4 bước kiểm chứng Chuỗi cung ứng từ Source đến Runtime:**
+          1. **Đầu vào (Dependencies & Base Images):** Khóa phiên bản thư viện bằng `gradle.lockfile` / `verification-metadata.xml` (SHA-256/PGP) và ghim container base image theo **digest (`@sha256:...`)** thay vì tag biến động `:latest`.
+          2. **Quá trình Build & Provenance (SLSA):** Artifact chỉ được tạo từ CI runner chuẩn (không build từ laptop cá nhân rồi push tay lên production registry); CI sinh **SLSA Provenance** ghi nhận artifact hash này được tạo từ đúng Git commit SHA và workflow file nào.
+          3. **Ký số Artifact / Image (Signing):** Dùng **Cosign (keyless OIDC hoặc KMS key)** ký container image/SBOM đẩy lên OCI registry.
+          4. **Xác minh trước Deploy & Quyền Publish tối thiểu:** Admission controller trên Kubernetes (Kyverno/OPA Gatekeeper) kiểm tra chữ ký Cosign + provenance hợp lệ mới cho phép Pod chạy; token push registry chỉ cấp qua OIDC cho nhánh `main`/tag release.
+
+          **Ví dụ minh họa (Ký và xác minh Container Image với Cosign):**
+          ```bash
+          # Trong CI sau khi push image theo digest bất biến:
+          cosign sign --yes registry.company.com/order-service@sha256:<digest>
+          # Trước khi deploy lên production (hoặc trong Admission Policy):
+          cosign verify --certificate-identity-regexp="https://github.com/company/order-service/.*" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+            registry.company.com/order-service@sha256:<digest>
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy ký theo Tag thay vì Digest:** Nếu bạn ký `my-app:v1.0.0`, kẻ xấu có quyền ghi đè tag có thể tráo tag `v1.0.0` sang image khác; **luôn ký và triển khai theo `@sha256:<digest>` bất biến**!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Sau khi phát hành, bạn đánh giá hiệu quả chương trình kiểm thử bảo mật qua tỷ lệ sửa, tái diễn lỗi và thời gian khắc phục như thế nào?"
+        knowledge: "Theo dõi các chỉ số vận hành AppSec (Security Metrics): đo lường Mean Time to Remediate (MTTR) theo mức nghiêm trọng, tỷ lệ xử lý đúng SLA, tỷ lệ lỗ hổng tái diễn hoặc lọt ra production (escaped vulnerabilities), tỷ lệ false positive của công cụ và mức độ bao phủ kiểm thử tự động trên các dịch vụ trọng yếu."
+        answer: |
+          **Trả lời trực diện:** Tôi đánh giá chương trình kiểm thử bảo mật bằng các **chỉ số kết quả thực chất (AppSec Outcome Metrics)** theo thời gian: **MTTR & tỷ lệ đạt SLA theo mức nghiêm trọng**, **tỷ lệ lỗ hổng lọt ra production (Escaped Defects) & tái diễn (Recurrence Rate)**, **tỷ lệ False Positive của scanner**, và **độ phủ kiểm thử bảo mật tự động trên các dịch vụ trọng yếu**.
+
+          **Bộ 5 chỉ số cốt lõi đánh giá hiệu quả sau phát hành:**
+          1. **MTTR (Mean Time to Remediate) & SLA Compliance %:** Đo thời gian trung bình từ lúc phát hiện tới lúc bản vá lên production (ví dụ Critical <= 48h, High <= 7 ngày) và `%` ticket giải quyết đúng hạn SLA.
+          2. **Escaped Vulnerabilities (Lỗi lọt ra Production):** Số lỗ hổng được phát hiện qua bug bounty, pentest bên ngoài hoặc sự cố thật trên production — mục tiêu là giảm dần nhờ bị chặn sớm hơn ở tầng PR/Staging.
+          3. **Recurrence Rate (Tỷ lệ tái diễn):** Cùng một loại lỗi (ví dụ BOLA hay missing CSRF) lặp lại nhiều lần -> chứng tỏ thiếu regression test, thiếu thư viện chuẩn an toàn dùng chung hoặc thiếu training đội phát triển.
+          4. **Signal-to-Noise / False Positive Rate:** Nếu scanner báo sai quá >15–20%, đội ngũ sẽ bỏ qua cảnh báo; cần theo dõi để tinh chỉnh rule liên tục.
+          5. **Coverage of Critical Services:** `%` dịch vụ Tier-1 có đủ Threat Model cập nhật, SAST/SCA gate, SBOM và bộ Security Regression Test tự động (Auth/Authz matrix).
+
+          **Ví dụ minh họa (Phản hồi hành động từ Metric):**
+          - Số liệu quý cho thấy lỗi **BOLA/IDOR** chiếm 45% *Escaped Vulnerabilities* và có *Recurrence Rate* cao -> Hành động cải tiến không chỉ là vá từng endpoint, mà là tạo **Annotation/Service Guard kiểm tra `owner_id` dùng chung + template test BOLA bắt buộc** cho mọi controller mới!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Vanity Metrics":** Đừng báo cáo thành tích bằng *"Đã chạy 10.000 lượt quét"* hay *"Tìm được 500 cảnh báo"* — giá trị thật của chương trình kiểm thử bảo mật nằm ở **giảm rủi ro thực tế trên production (ít lỗi lọt/tái diễn)** và **rút ngắn MTTR mà không làm chậm tốc độ phát hành hợp lý của đội kỹ thuật**.
+        readmeRelated:
+          anchorList: []

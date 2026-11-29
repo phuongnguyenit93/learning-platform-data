@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Phân tích thuật toán, tìm kiếm và sắp xếp"
+    questions:
+      - index: 0
+        question: "Trong chứng minh thuật toán, tiền điều kiện và hậu điều kiện dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định thứ tự cấp phát bộ nhớ và thời điểm thu hồi"
+            explanation: "Sai: Việc cấp phát và thu hồi bộ nhớ thuộc quản lý tài nguyên cài đặt, không phải mục tiêu của tiền điều kiện và hậu điều kiện."
+          - id: "B"
+            answer: "Xác định cách đặt tên biến và mẫu chú thích bắt buộc"
+            explanation: "Sai: Quy ước đặt tên biến và chú thích thuộc chuẩn viết mã, không liên quan đến chứng minh tính đúng đắn."
+          - id: "C"
+            answer: "Xác định đầu vào hợp lệ và kết quả cần bảo đảm"
+            explanation: "Đúng: Tiền điều kiện ràng buộc đầu vào hợp lệ trước khi chạy, còn hậu điều kiện mô tả trạng thái kết quả cần bảo đảm khi thuật toán kết thúc."
+          - id: "D"
+            answer: "Xác định thời gian chạy thực nghiệm và số lần đo"
+            explanation: "Sai: Thời gian chạy thực nghiệm thuộc bước đo đạc hiệu năng, khác với đặc tả tính đúng đắn bằng tiền và hậu điều kiện."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Bất biến phù hợp cho binary search chưa tìm thấy khóa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nếu khóa tồn tại, nó luôn nằm bên trái điểm giữa"
+            explanation: "Sai: Nếu khóa lớn hơn phần tử giữa thì nó nằm bên phải điểm giữa, nên không thể luôn nằm bên trái."
+          - id: "B"
+            answer: "Nếu khóa tồn tại, nó luôn nằm trong đoạn tìm kiếm"
+            explanation: "Đúng: Ở mỗi bước chưa tìm thấy, phạm vi tìm kiếm chỉ loại bỏ phần chắc chắn không chứa khóa nên bất biến luôn giữ khóa mục tiêu bên trong đoạn hiện tại nếu nó tồn tại."
+          - id: "C"
+            answer: "Nếu khóa tồn tại, nó luôn nằm bên phải điểm giữa"
+            explanation: "Sai: Nếu khóa nhỏ hơn phần tử giữa thì nó nằm bên trái điểm giữa, nên không thể luôn nằm bên phải."
+          - id: "D"
+            answer: "Nếu khóa tồn tại, nó luôn là phần tử đầu tiên"
+            explanation: "Sai: Vị trí của khóa phụ thuộc vào giá trị trong mảng đã sắp, không cố định ở phần tử đầu tiên."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Điều kiện quan trọng để binary search hoạt động đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu được lưu liên tiếp và không có khóa trùng"
+            explanation: "Sai: Binary search vẫn hoạt động đúng khi có khóa trùng (có thể mở rộng tìm biên trái/phải), nên không cấm khóa trùng."
+          - id: "B"
+            answer: "Dữ liệu có kích thước bằng lũy thừa của hai"
+            explanation: "Sai: Kích thước mảng không cần là lũy thừa của hai vì phép chia đôi làm việc với mọi độ dài nguyên dương."
+          - id: "C"
+            answer: "Dữ liệu đã được chia thành các nhóm kích thước đều"
+            explanation: "Sai: Dữ liệu chỉ cần có thứ tự toàn phần để loại nửa đoạn sau mỗi so sánh, không cần chia sẵn thành các nhóm đều nhau."
+          - id: "D"
+            answer: "Dữ liệu được sắp theo thứ tự so sánh nhất quán"
+            explanation: "Đúng: Nhờ dữ liệu được sắp theo thứ tự so sánh nhất quán, việc so sánh với phần tử giữa mới bảo đảm loại bỏ đúng một nửa không gian tìm kiếm."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một thuật toán sắp xếp được gọi là ổn định khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các phần tử cùng khóa luôn đứng sát nhau sau sắp xếp"
+            explanation: "Sai: Mọi thuật toán sắp xếp đúng đều đưa các phần tử cùng khóa về cạnh nhau, điều đó chưa đủ để gọi là ổn định."
+          - id: "B"
+            answer: "Các phần tử cùng khóa luôn cần bộ nhớ phụ không đổi"
+            explanation: "Sai: Bộ nhớ phụ O(1) là tính chất sắp xếp tại chỗ (in-place), không phải khái niệm ổn định."
+          - id: "C"
+            answer: "Các phần tử cùng khóa giữ thứ tự tương đối ban đầu"
+            explanation: "Đúng: Tính ổn định (stability) bảo toàn thứ tự xuất hiện trước-sau ban đầu giữa các phần tử có khóa bằng nhau."
+          - id: "D"
+            answer: "Các phần tử cùng khóa luôn được so sánh đúng một lần"
+            explanation: "Sai: Số lần so sánh các phần tử cùng khóa phụ thuộc vào thuật toán cụ thể, không định nghĩa tính ổn định."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Merge sort trên mảng thường có thời gian xấu nhất và bộ nhớ phụ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian Theta(n^2), bộ nhớ phụ Theta(n)"
+            explanation: "Sai: Merge sort luôn chia đôi đều và trộn tuyến tính mỗi tầng nên trường hợp xấu nhất không lên tới Theta(n^2)."
+          - id: "B"
+            answer: "Thời gian Theta(n), bộ nhớ phụ Theta(n)"
+            explanation: "Sai: Cây đệ quy có Theta(log n) tầng và mỗi tầng trộn hết Theta(n) phần tử nên tổng thời gian không thể chỉ là Theta(n)."
+          - id: "C"
+            answer: "Thời gian Theta(log n), bộ nhớ phụ Theta(n)"
+            explanation: "Sai: Mỗi lần trộn cần duyệt tuyến tính các phần tử trong đoạn nên tổng thời gian lớn hơn Theta(log n)."
+          - id: "D"
+            answer: "Thời gian Theta(n log n), bộ nhớ phụ Theta(n)"
+            explanation: "Đúng: Merge sort chia đôi dãy qua log n tầng với chi phí trộn Theta(n) mỗi tầng nên đạt Theta(n log n), đồng thời cần mảng phụ Theta(n) khi trộn."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi pivot Quicksort thường tạo hai phần rất lệch, hệ quả chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Độ sâu đệ quy giảm vì không còn bước phân hoạch"
+            explanation: "Sai: Các lần phân hoạch vẫn diễn ra ở mỗi mức đệ quy và độ sâu đệ quy tăng lên chứ không giảm."
+          - id: "B"
+            answer: "Mọi phép so sánh được bỏ qua nhờ phần lớn đã có thứ tự"
+            explanation: "Sai: Quicksort không tự bỏ qua phép so sánh ở phân hoạch lệch mà vẫn phải đối chiếu từng phần tử với pivot."
+          - id: "C"
+            answer: "Độ sâu đệ quy và tổng chi phí phân hoạch có thể tăng"
+            explanation: "Đúng: Phân hoạch lệch liên tục làm số tầng đệ quy tiến tới O(n) và tổng chi phí phân hoạch tăng tới O(n^2)."
+          - id: "D"
+            answer: "Số phần tử cần xử lý tự giảm còn một nửa mỗi bước"
+            explanation: "Sai: Chia đôi đều mới làm kích thước giảm một nửa mỗi bước; khi lệch, một nhánh vẫn giữ gần hết số phần tử."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Chia để trị, tham lam, quy hoạch động và quay lui"
+    questions:
+      - index: 0
+        question: "Mẫu thiết kế chia để trị thường gồm những hoạt động nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia bài toán, giải các phần nhỏ rồi ghép kết quả"
+            explanation: "Đúng: Chia để trị gồm ba bước chuẩn: chia bài toán lớn thành các bài toán con độc lập, giải đệ quy từng phần nhỏ và ghép kết quả lại."
+          - id: "B"
+            answer: "Chia bài toán, thử mọi hoán vị rồi loại trạng thái"
+            explanation: "Sai: Thử mọi hoán vị và loại trạng thái vi phạm là cách làm của quay lui (backtracking), không phải chia để trị."
+          - id: "C"
+            answer: "Chia bài toán, lấy ngay lựa chọn cục bộ đầu tiên"
+            explanation: "Sai: Chọn ngay phương án tốt nhất cục bộ là đặc trưng của thuật toán tham lam (greedy), không phải chia để trị."
+          - id: "D"
+            answer: "Chia bài toán, dùng chung một bảng băm cho mọi nhánh"
+            explanation: "Sai: Chia để trị không bắt buộc dùng bảng băm chung cho các nhánh."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Tính chất greedy-choice trong chứng minh tham lam có nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi lựa chọn cục bộ luôn đúng với mọi hàm mục tiêu"
+            explanation: "Sai: Lựa chọn cục bộ không đúng với mọi hàm mục tiêu; nhiều bài toán cần quy hoạch động hoặc tìm kiếm đầy đủ."
+          - id: "B"
+            answer: "Lựa chọn cục bộ không cần xét ràng buộc còn lại"
+            explanation: "Sai: Lựa chọn tham lam vẫn phải tuân thủ đầy đủ các ràng buộc hợp lệ của bài toán."
+          - id: "C"
+            answer: "Mọi lựa chọn cục bộ đều cho một nghiệm duy nhất"
+            explanation: "Sai: Một bài toán tối ưu có thể có nhiều nghiệm tối ưu cùng giá trị chứ không nhất thiết duy nhất."
+          - id: "D"
+            answer: "Có nghiệm tối ưu chứa lựa chọn tham lam đầu tiên"
+            explanation: "Đúng: Tính chất greedy-choice khẳng định luôn tồn tại ít nhất một nghiệm tối ưu toàn cục bắt đầu bằng lựa chọn tham lam đầu tiên."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với tiền mệnh giá 1, 3, 4 và cần đổi 6, điều nào bác bỏ greedy lấy đồng lớn trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Greedy lấy 4+1+1, còn lời giải tốt hơn là 3+3"
+            explanation: "Đúng: Tham lam chọn 4 trước nên phải dùng 3 đồng (4+1+1), trong khi cách chọn 3+3 chỉ cần 2 đồng nên phản chứng trực tiếp chiến lược tham lam."
+          - id: "B"
+            answer: "Greedy lấy 3+3, còn lời giải tốt hơn là 4+1+1"
+            explanation: "Sai: Tham lam lấy đồng lớn nhất trước sẽ chọn 4 trước chứ không chọn 3+3."
+          - id: "C"
+            answer: "Greedy lấy 1+1+1+3, còn lời giải tốt hơn là 4+1+1"
+            explanation: "Sai: Chiến lược lấy đồng lớn trước chọn 4 đầu tiên (vì 4 <= 6), không bắt đầu bằng 1+1+1+3; hơn nữa 1+1+1+3 gồm 4 đồng nên không tối ưu."
+          - id: "D"
+            answer: "Greedy lấy 4+1+1, còn mọi lời giải khác tốn hơn"
+            explanation: "Sai: Lời giải 3+3 chỉ tốn 2 đồng, ít hơn 3 đồng của 4+1+1."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để chọn nhiều khoảng thời gian không giao nhau nhất, quy tắc tham lam nào chuẩn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn khoảng kết thúc sớm nhất còn tương thích"
+            explanation: "Đúng: Chọn khoảng kết thúc sớm nhất trong số các khoảng tương thích giúp giải phóng tài nguyên sớm nhất và chừa nhiều thời gian nhất cho các khoảng sau."
+          - id: "B"
+            answer: "Chọn khoảng bắt đầu sớm nhất còn tương thích"
+            explanation: "Sai: Một khoảng bắt đầu sớm nhất có thể kéo rất dài và chặn nhiều khoảng ngắn nằm bên trong nó."
+          - id: "C"
+            answer: "Chọn khoảng có độ dài ngắn nhất còn tương thích"
+            explanation: "Sai: Một khoảng ngắn nhất có thể nằm vắt qua điểm giao của hai khoảng khác, làm giảm tổng số khoảng chọn được."
+          - id: "D"
+            answer: "Chọn khoảng có độ dài dài nhất còn tương thích"
+            explanation: "Sai: Chọn khoảng dài nhất chiếm nhiều thời gian nhất nên càng làm ít khoảng không giao nhau được chọn hơn."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Trường hợp nào thường phù hợp với quy hoạch động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bài toán chỉ có một trạng thái không cần tính lại"
+            explanation: "Sai: Nếu không có bài toán con lặp lại thì chỉ cần tính trực tiếp hoặc chia để trị, không cần lưu bảng trạng thái DP."
+          - id: "B"
+            answer: "Bài toán có cấu trúc tối ưu và tiểu bài toán chồng lặp"
+            explanation: "Đúng: Quy hoạch động phát huy hiệu quả khi nghiệm tối ưu ghép từ nghiệm tối ưu của bài toán con (cấu trúc tối ưu) và các bài toán con lặp lại nhiều lần."
+          - id: "C"
+            answer: "Bài toán có lựa chọn cục bộ luôn là nghiệm tối ưu"
+            explanation: "Sai: Khi lựa chọn cục bộ luôn dẫn tới tối ưu toàn cục, thuật toán tham lam thường đơn giản và nhanh hơn quy hoạch động."
+          - id: "D"
+            answer: "Bài toán có tất cả nghiệm đều độc lập hoàn toàn"
+            explanation: "Sai: Nếu các nhánh độc lập hoàn toàn không giao nhau thì chia để trị thuần túy là đủ, không có lợi thế từ việc ghi nhớ trạng thái."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Memoization khác tabulation ở cách tính trạng thái như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính trạng thái theo bảng từ dưới lên ở mọi lần gọi"
+            explanation: "Sai: Tính theo bảng từ dưới lên là cơ chế của tabulation (bottom-up), không phải memoization."
+          - id: "B"
+            answer: "Tính lại trạng thái mỗi lần mà không lưu kết quả"
+            explanation: "Sai: Memoization bắt buộc lưu lại kết quả các trạng thái đã tính để tái sử dụng; không lưu sẽ thành đệ quy thường."
+          - id: "C"
+            answer: "Tính trạng thái theo ngẫu nhiên và không có truy hồi"
+            explanation: "Sai: Cả memoization lẫn tabulation đều dựa trên công thức truy hồi xác định, không tính ngẫu nhiên."
+          - id: "D"
+            answer: "Tính trạng thái khi được gọi và lưu lại kết quả"
+            explanation: "Đúng: Memoization dùng đệ quy từ trên xuống (top-down), chỉ tính giá trị trạng thái khi được gọi đến rồi lưu vào bộ nhớ đệm cho các lần sau."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Với 0/1 knapsack, DP(i,w) thường có nghĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số cách chọn chính xác w món trong i món đầu"
+            explanation: "Sai: DP(i,w) tối ưu tổng giá trị chứ không đếm số cách chọn chính xác w món."
+          - id: "B"
+            answer: "Giá trị tốt nhất khi mỗi món được dùng nhiều lần"
+            explanation: "Sai: Mỗi món dùng nhiều lần thuộc bài toán unbounded knapsack, còn 0/1 knapsack chỉ cho chọn mỗi món tối đa một lần."
+          - id: "C"
+            answer: "Giá trị tốt nhất từ i món đầu với sức chứa w"
+            explanation: "Đúng: Trong 0/1 knapsack chuẩn, DP(i,w) biểu diễn tổng giá trị lớn nhất có thể đạt được khi xét i món đầu với giới hạn sức chứa w."
+          - id: "D"
+            answer: "Số món tối đa có thể xếp vừa bằng đúng giá trị w"
+            explanation: "Sai: Tham số w là giới hạn khối lượng/sức chứa, không phải giá trị mục tiêu hay số món tối đa."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Trong LCS, khi ký tự cuối hai tiền tố khác nhau, công thức nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "min(dp[i-1][j], dp[i][j-1])"
+            explanation: "Sai: Ta cần dãy con chung dài nhất nên phải lấy max chứ không lấy min của hai trường hợp bỏ một ký tự cuối."
+          - id: "B"
+            answer: "dp[i-1][j] + dp[i][j-1]"
+            explanation: "Sai: Cộng hai giá trị sẽ đếm trùng các dãy con chung thay vì lấy độ dài lớn nhất."
+          - id: "C"
+            answer: "max(dp[i-1][j], dp[i-1][j-1])"
+            explanation: "Sai: Phải xét cả hai phương án bỏ ký tự cuối của chuỗi thứ nhất (dp[i-1][j]) hoặc chuỗi thứ hai (dp[i][j-1]), không chỉ xét dp[i-1][j-1]."
+          - id: "D"
+            answer: "max(dp[i-1][j], dp[i][j-1])"
+            explanation: "Đúng: Khi hai ký tự cuối khác nhau, chúng không thể cùng thuộc LCS nên độ dài lớn nhất bằng max giữa việc bỏ ký tự cuối của chuỗi này hoặc chuỗi kia."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Trong quay lui, khi nào có thể cắt một nhánh tìm kiếm an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhánh chưa tạo đủ phần tử nên không thể thành nghiệm"
+            explanation: "Sai: Một nhánh đang xây dựng dở luôn chưa đủ phần tử trước khi đạt độ dài nghiệm, nên chưa thể kết luận nó vô nghiệm."
+          - id: "B"
+            answer: "Nhánh khác nghiệm đầu tiên nên không thể thành nghiệm"
+            explanation: "Sai: Bài toán có thể có nhiều nghiệm hoặc nghiệm tối ưu nằm ở nhánh sau, nên không thể cắt chỉ vì khác nghiệm đầu tiên."
+          - id: "C"
+            answer: "Nhánh vi phạm ràng buộc nên không thể thành nghiệm"
+            explanation: "Đúng: Nếu trạng thái hiện tại đã vi phạm ràng buộc và việc mở rộng tiếp không thể khắc phục vi phạm đó, cắt nhánh bảo đảm không bỏ sót nghiệm hợp lệ."
+          - id: "D"
+            answer: "Nhánh có chi phí hiện tại lớn hơn một bước trước"
+            explanation: "Sai: Khi bài toán tìm giá trị lớn nhất hoặc khi xét tính khả thi, chi phí tăng ở một bước chưa chứng tỏ nhánh không thể dẫn tới nghiệm."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Thuật toán đồ thị"
+    questions:
+      - index: 0
+        question: "Khi đồ thị không trọng số, BFS từ nguồn bảo đảm tìm được điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đường đi ít cạnh từ nguồn tới mỗi đỉnh có thể tới"
+            explanation: "Đúng: BFS duyệt đồ thị theo từng lớp khoảng cách từ nguồn, nên đỉnh nào được thăm lần đầu tiên chắc chắn đi qua số cạnh ít nhất."
+          - id: "B"
+            answer: "Đường đi tổng trọng số nhỏ nhất dù có cạnh âm"
+            explanation: "Sai: BFS không xét trọng số cạnh và sẽ sai nếu áp dụng cho đồ thị có trọng số âm hoặc trọng số khác nhau."
+          - id: "C"
+            answer: "Cây khung nhỏ nhất trên toàn bộ các thành phần"
+            explanation: "Sai: Cây duyệt BFS từ một đỉnh chỉ bao phủ thành phần liên thông chứa nguồn và tối ưu khoảng cách từ nguồn chứ không tối ưu tổng trọng số cây khung."
+          - id: "D"
+            answer: "Chu trình Hamilton bắt đầu tại đỉnh nguồn đã chọn"
+            explanation: "Sai: BFS không tìm chu trình Hamilton đi qua mỗi đỉnh đúng một lần."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Dijkstra chuẩn bảo đảm kết quả đường đi ngắn nhất khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồ thị phải không có chu trình ở mọi thành phần"
+            explanation: "Sai: Dijkstra vẫn hoạt động đúng trên đồ thị có chu trình miễn là các cạnh không có trọng số âm."
+          - id: "B"
+            answer: "Các cạnh có trọng số không âm trong bài toán"
+            explanation: "Đúng: Khi mọi cạnh có trọng số không âm, đỉnh có khoảng cách nhỏ nhất lấy ra từ hàng đợi ưu tiên không thể bị cải thiện thêm bởi đường đi vòng sau đó."
+          - id: "C"
+            answer: "Mỗi đỉnh phải có bậc vào bằng đúng một"
+            explanation: "Sai: Thuật toán không yêu cầu mỗi đỉnh có bậc vào bằng một; nó áp dụng cho đồ thị có hướng hoặc vô hướng tổng quát."
+          - id: "D"
+            answer: "Mỗi cạnh phải có trọng số khác mọi cạnh còn lại"
+            explanation: "Sai: Nhiều cạnh hoàn toàn có thể có trọng số bằng nhau mà không ảnh hưởng đến tính đúng đắn của Dijkstra."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Sau |V|-1 lượt thư giãn trong Bellman-Ford, dấu hiệu nào chỉ chu trình âm tới được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi đỉnh đều có bậc ra lớn hơn bậc vào"
+            explanation: "Sai: Chênh lệch bậc ra và bậc vào không phải điều kiện hay dấu hiệu phát hiện chu trình âm."
+          - id: "B"
+            answer: "Vẫn còn cạnh cải thiện được khoảng cách từ nguồn"
+            explanation: "Đúng: Đường đi đơn dài nhất chỉ có tối đa |V|-1 cạnh, nên nếu sang lượt thứ |V| vẫn còn cạnh rút ngắn được khoảng cách thì chắc chắn tồn tại chu trình âm tới được từ nguồn."
+          - id: "C"
+            answer: "Không còn đỉnh nào có cạnh đi ra khỏi thành phần"
+            explanation: "Sai: Đỉnh không có cạnh ra không tạo được chu trình chứ không phải dấu hiệu của chu trình âm."
+          - id: "D"
+            answer: "Tất cả cạnh đều đã được duyệt đúng một lượt"
+            explanation: "Sai: Mọi lượt trong Bellman-Ford đều duyệt qua toàn bộ tập cạnh, nên việc duyệt hết cạnh một lượt xảy ra ở mọi bước bình thường."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Sắp xếp topo trên DAG cần thỏa ràng buộc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi cạnh u->v phải có v xuất hiện trước u"
+            explanation: "Sai: Đặt v trước u với cạnh u->v là thứ tự đảo ngược của sắp xếp topo."
+          - id: "B"
+            answer: "Mọi đỉnh cùng bậc vào phải xuất hiện kề nhau"
+            explanation: "Sai: Các đỉnh có cùng bậc vào không bắt buộc phải đứng kề nhau trong thứ tự topo."
+          - id: "C"
+            answer: "Mỗi cạnh u->v phải có u xuất hiện trước v"
+            explanation: "Đúng: Theo định nghĩa thứ tự topo trên đồ thị có hướng không chu trình (DAG), mọi cạnh có hướng u->v đều đòi hỏi đỉnh u đứng trước đỉnh v."
+          - id: "D"
+            answer: "Mọi đỉnh có trọng số lớn phải xuất hiện trước"
+            explanation: "Sai: Sắp xếp topo dựa trên quan hệ phụ thuộc theo hướng cạnh, không dựa vào trọng số đỉnh."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong Kruskal, cấu trúc DSU giúp kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai đầu cạnh đang xét có bậc bằng nhau hay không"
+            explanation: "Sai: Kruskal không xét bậc đỉnh khi quyết định thêm cạnh vào cây khung."
+          - id: "B"
+            answer: "Hai đầu cạnh thuộc các thành phần khác nhau"
+            explanation: "Đúng: DSU theo dõi các tập hợp đỉnh liên thông rời nhau, giúp kiểm tra nhanh hai đầu cạnh có nằm ở hai thành phần khác nhau để tránh tạo chu trình khi thêm cạnh."
+          - id: "C"
+            answer: "Hai đầu cạnh đang xét có khoảng cách ngắn nhất"
+            explanation: "Sai: Cây khung nhỏ nhất tối ưu tổng trọng số cạnh, không kiểm tra khoảng cách ngắn nhất giữa hai đầu cạnh bằng DSU."
+          - id: "D"
+            answer: "Hai đầu cạnh đang xét có cùng thứ tự topo không"
+            explanation: "Sai: Thứ tự topo dùng cho đồ thị có hướng không chu trình, không liên quan đến DSU trong Kruskal."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Floyd-Warshall thường dùng để giải bài toán nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cây khung nhỏ nhất trên các thành phần liên thông"
+            explanation: "Sai: Bài toán cây khung nhỏ nhất (MST) được giải bằng Kruskal hoặc Prim, không phải Floyd-Warshall."
+          - id: "B"
+            answer: "Chu trình Hamilton ngắn nhất qua mọi đỉnh một lần"
+            explanation: "Sai: Tìm chu trình Hamilton ngắn nhất (TSP) là bài toán NP-khó không giải trực tiếp bằng Floyd-Warshall."
+          - id: "C"
+            answer: "Tính khoảng cách ngắn nhất giữa mọi cặp đỉnh"
+            explanation: "Đúng: Floyd-Warshall dùng quy hoạch động qua từng đỉnh trung gian k để tìm đường đi ngắn nhất giữa mọi cặp đỉnh (all-pairs shortest paths) trong O(|V|^3)."
+          - id: "D"
+            answer: "Thứ tự topo của tất cả thành phần liên thông"
+            explanation: "Sai: Thứ tự topo được tìm bằng thuật toán Kahn hoặc DFS, không dùng Floyd-Warshall."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Một thành phần liên thông mạnh của đồ thị có hướng có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi cặp đỉnh trong nhóm đều đi tới được nhau"
+            explanation: "Đúng: Thành phần liên thông mạnh (SCC) là tập con tối đại các đỉnh mà với mọi cặp u, v trong tập đều có đường đi có hướng từ u tới v và từ v tới u."
+          - id: "B"
+            answer: "Mọi cặp đỉnh trong nhóm đều có cùng bậc ra"
+            explanation: "Sai: Các đỉnh trong cùng SCC vẫn có thể có bậc ra khác nhau tùy cấu trúc cạnh nối."
+          - id: "C"
+            answer: "Mọi cặp đỉnh trong nhóm đều có cạnh nối trực tiếp"
+            explanation: "Sai: Hai đỉnh chỉ cần đi tới nhau qua một đường đi bất kỳ gồm một hoặc nhiều cạnh, không bắt buộc có cạnh nối trực tiếp."
+          - id: "D"
+            answer: "Mọi cặp đỉnh trong nhóm đều có trọng số bằng nhau"
+            explanation: "Sai: Khái niệm SCC phụ thuộc vào tính liên thông có hướng, không liên quan đến trọng số đỉnh."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Thuật toán chuỗi, số học và tối ưu hóa"
+    questions:
+      - index: 0
+        question: "KMP tăng tốc tìm mẫu chuỗi nhờ thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rolling hash của cửa sổ để bỏ qua vị trí so trùng"
+            explanation: "Sai: Dùng rolling hash để so cửa sổ là cơ chế của thuật toán Rabin-Karp, không phải KMP."
+          - id: "B"
+            answer: "Suffix array đã sắp để tìm vị trí trùng tiếp theo"
+            explanation: "Sai: KMP không xây dựng suffix array của văn bản mà chỉ tiền xử lý trên chuỗi mẫu."
+          - id: "C"
+            answer: "Trie của nhiều mẫu để xử lý tất cả trong một lượt"
+            explanation: "Sai: Dùng Trie cho nhiều mẫu là ý tưởng của Aho-Corasick, còn KMP xử lý một mẫu dựa trên hàm tiền tố."
+          - id: "D"
+            answer: "Tiền tố trùng hậu tố để bỏ qua phần đã so"
+            explanation: "Đúng: KMP dùng mảng LPS (tiền tố dài nhất trùng hậu tố thực sự) để khi không khớp sẽ dịch mẫu sang vị trí kế tiếp hợp lệ mà không lùi con trỏ văn bản."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Rabin-Karp sử dụng cơ chế nào khi tìm mẫu trong chuỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So hash cửa sổ và kiểm tra ký tự khi hash khớp"
+            explanation: "Đúng: Rabin-Karp tính giá trị rolling hash cho từng cửa sổ văn bản trong O(1) mỗi bước dịch và chỉ đối chiếu từng ký tự khi mã hash trùng với mẫu để tránh đụng độ hash."
+          - id: "B"
+            answer: "So bảng prefix và kiểm tra ký tự khi bảng khớp"
+            explanation: "Sai: Dùng bảng tiền tố (prefix function) là kỹ thuật của KMP, không phải Rabin-Karp."
+          - id: "C"
+            answer: "So suffix array và kiểm tra ký tự khi chỉ số khớp"
+            explanation: "Sai: Tìm kiếm bằng suffix array dựa trên sắp xếp hậu tố và tìm kiếm nhị phân, không dùng cơ chế băm cửa sổ của Rabin-Karp."
+          - id: "D"
+            answer: "So Z-array và kiểm tra ký tự khi độ dài khớp"
+            explanation: "Sai: Z-array dùng trong thuật toán Z để đo độ dài tiền tố trùng khớp, khác với cơ chế hash của Rabin-Karp."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Quy tắc lặp cốt lõi của thuật toán Euclid tìm UCLN là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay (a,b) bằng (b,a mod b) đến khi b bằng 0"
+            explanation: "Đúng: Dựa trên đẳng thức gcd(a, b) = gcd(b, a mod b), thuật toán thay (a, b) bằng (b, a mod b) cho tới khi b = 0 thì kết quả là a."
+          - id: "B"
+            answer: "Thay (a,b) bằng (b,a+b) đến khi b bằng 0"
+            explanation: "Sai: Thay b bằng a + b làm giá trị tăng lên và không bảo toàn hay hội tụ về ước chung lớn nhất."
+          - id: "C"
+            answer: "Thay (a,b) bằng (a-b,b) đến khi a bằng 0"
+            explanation: "Sai: Nếu giữ nguyên b và lấy a - b đến khi a = 0 sẽ sai khi a < b và không giảm b về phần dư."
+          - id: "D"
+            answer: "Thay (a,b) bằng (a*b,b) đến khi b bằng 0"
+            explanation: "Sai: Phép nhân a * b không bảo toàn ước chung lớn nhất và không hội tụ về kết quả."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Lũy thừa mô-đun bằng bình phương nhanh giảm số phép nhân bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhân lặp cơ số theo từng số nguyên dưới số mũ"
+            explanation: "Sai: Nhân lặp theo từng số nguyên dưới số mũ tốn O(n) phép nhân thay vì giảm xuống O(log n)."
+          - id: "B"
+            answer: "Bình phương cơ số và duyệt các bit của số mũ"
+            explanation: "Đúng: Bình phương lặp cơ số (binary exponentiation) biểu diễn số mũ theo từng bit nhị phân, mỗi bước bình phương cơ số và chỉ nhân vào kết quả tại các bit 1, giảm số phép nhân xuống O(log e)."
+          - id: "C"
+            answer: "Tính trước mọi giai thừa nhỏ hơn số mũ"
+            explanation: "Sai: Giai thừa của các số nhỏ hơn số mũ không giúp tính trực tiếp lũy thừa mô-đun."
+          - id: "D"
+            answer: "Duyệt mọi ước của số mũ rồi ghép phần dư"
+            explanation: "Sai: Lũy thừa mô-đun không dựa trên việc duyệt mọi ước của số mũ để ghép phần dư."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong branch and bound, khi nào có thể loại một nhánh tối ưu hóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhánh vừa đạt lời giải khả thi đầu tiên của bài toán"
+            explanation: "Sai: Nghiệm khả thi đầu tiên chưa chắc là nghiệm tối ưu toàn cục nên vẫn phải tiếp tục tìm ở các nhánh có triển vọng tốt hơn."
+          - id: "B"
+            answer: "Nhánh đã được duyệt đến một độ sâu chẵn nhất định"
+            explanation: "Sai: Độ sâu chẵn hay lẻ không phản ánh giá trị tối ưu có thể đạt được của nhánh."
+          - id: "C"
+            answer: "Nhánh chứa cạnh có trọng số âm nên bị loại ngay"
+            explanation: "Sai: Trong nhiều bài toán tối ưu hóa, cạnh trọng số âm vẫn có thể hợp lệ hoặc dẫn tới nghiệm tốt hơn nếu mô hình cho phép."
+          - id: "D"
+            answer: "Nhánh có cận không thể cải thiện nghiệm tốt nhất"
+            explanation: "Đúng: Khi cận lạc quan (upper/lower bound tùy bài toán max/min) của nhánh còn kém hơn hoặc không vượt qua nghiệm tốt nhất hiện có, nhánh đó chắc chắn không cho nghiệm tối ưu hơn nên có thể cắt bỏ."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi n rất lớn và giới hạn RAM chặt, nên chọn chiến lược thuật toán dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên mã ngắn và tốc độ chạy trên dữ liệu nhỏ"
+            explanation: "Sai: Thuật toán chạy nhanh trên n nhỏ có thể có độ phức tạp tiệm cận quá lớn khi n rất lớn hoặc vượt quá RAM cho phép."
+          - id: "B"
+            answer: "Cân nhắc thời gian, bộ nhớ và đặc điểm đầu vào thực tế"
+            explanation: "Đúng: Cần đánh giá đồng thời độ phức tạp thời gian theo n lớn, mức tiêu thụ bộ nhớ so với giới hạn RAM và đặc điểm phân bố/cấu trúc dữ liệu đầu vào thực tế."
+          - id: "C"
+            answer: "Dựa vào số phép so sánh đo trên một test đơn lẻ"
+            explanation: "Sai: Đo trên một test đơn lẻ dễ bỏ sót trường hợp xấu nhất hoặc ràng buộc bộ nhớ khi dữ liệu thay đổi."
+          - id: "D"
+            answer: "Tối ưu hằng số nhỏ dù bậc tăng độ phức tạp lớn hơn"
+            explanation: "Sai: Khi n rất lớn, bậc tăng tiệm cận (big-O) chi phối hiệu năng mạnh hơn nhiều so với hằng số nhỏ."
+        correctAnswerId: "B"

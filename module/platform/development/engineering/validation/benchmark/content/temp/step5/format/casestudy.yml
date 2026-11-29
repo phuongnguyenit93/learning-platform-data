@@ -1,0 +1,1916 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Warmup, tối ưu trình biên dịch và cấu hình JMH"
+    cases:
+      - index: 0
+        situation: "Một nhóm tối ưu hàm tính phí giao dịch Java chạy benchmark ngay sau khi khởi động JVM và nhận thời gian rất cao ở các vòng đầu, còn sau vài phút số đo giảm mạnh dù dữ liệu không đổi. Người học cần xác định vai trò của warmup, biên dịch JIT và điều kiện để phép so sánh trước sau có thể tái lập."
+        resolve: "Thay vòng lặp tự viết bằng JMH với cấu hình tách biệt rõ các vòng làm nóng (@Warmup(iterations = ..., time = ...)) khỏi các vòng đo chính thức (@Measurement), kết hợp nhiều tiến trình JVM độc lập (@Fork(value >= 3)) để lấy mẫu qua nhiều lần khởi động JIT khác nhau. Quan sát nhật ký các vòng warmup (hoặc bật -XX:+PrintCompilation khi chẩn đoán) để bảo đảm hiệu năng đã hội tụ ổn định trước khi bước vào pha đo. Chỉ đo giai đoạn cold-start nếu mục tiêu bài toán thực sự là tối ưu thời gian khởi động."
+        knowledge: "JVM thực thi mã bytecode ban đầu bằng trình thông dịch (interpreter), thu thập hồ sơ chạy (profiling ở C1/Tiered Compilation) rồi mới dùng trình biên dịch JIT (C2) tối ưu hóa sâu các nhánh nóng (inlining, escape analysis, loop unrolling). Nếu tính gộp giai đoạn chưa warmup vào số đo, nhiễu từ thông dịch và chi phí biên dịch nền sẽ che lấp hoàn toàn hiệu năng trạng thái ổn định (steady-state) của mã nguồn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Khi JVM vừa khởi động, bytecode của hàm tính phí giao dịch chạy qua trình thông dịch (*interpreter*) chậm hơn nhiều lần so với mã máy. Sau hàng nghìn lần gọi, trình biên dịch phân tầng (*Tiered Compilation*: C1 thu thập profile -> C2 tối ưu sâu bằng *inlining*, *escape analysis*, *loop unrolling*) mới biên dịch thành mã máy tối ưu.
+          * **Phản ví dụ sai thường gặp:**
+            ```java
+            // SAI: Đo ngay vòng lặp đầu sau khi bật JVM -> trộn lẫn chi phí nạp lớp, interpreter và biên dịch JIT nền
+            long start = System.nanoTime();
+            for (int i = 0; i < 10_000; i++) {
+                feeCalculator.calculate(1_000_000L, "VIP");
+            }
+            long elapsedNs = System.nanoTime() - start; // Nhiễu hàng chục ms ở các vòng đầu làm sai lệch kết quả
+            ```
+          * Khi đó, so sánh hai phiên bản code trước/sau trên vòng lặp tự viết không thể tái lập vì còn phụ thuộc tốc độ nền của luồng biên dịch JIT tại thời điểm chạy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Sử dụng **JMH (Java Microbenchmark Harness)** để tách biệt pha làm nóng (`@Warmup`) khỏi pha đo ổn định (`@Measurement`) và lặp trên nhiều tiến trình JVM độc lập (`@Fork`):
+
+          ```xml
+          <!-- pom.xml (trích phần phụ thuộc & plugin JMH chuẩn) -->
+          <properties>
+              <jmh.version>1.37</jmh.version>
+          </properties>
+          <dependencies>
+              <dependency>
+                  <groupId>org.openjdk.jmh</groupId>
+                  <artifactId>jmh-core</artifactId>
+                  <version>${jmh.version}</version>
+              </dependency>
+              <dependency>
+                  <groupId>org.openjdk.jmh</groupId>
+                  <artifactId>jmh-generator-annprocess</artifactId>
+                  <version>${jmh.version}</version>
+                  <scope>provided</scope>
+              </dependency>
+          </dependencies>
+          ```
+
+          ```java
+          package com.example.benchmark;
+
+          import org.openjdk.jmh.annotations.Benchmark;
+          import org.openjdk.jmh.annotations.BenchmarkMode;
+          import org.openjdk.jmh.annotations.Fork;
+          import org.openjdk.jmh.annotations.Measurement;
+          import org.openjdk.jmh.annotations.Mode;
+          import org.openjdk.jmh.annotations.OutputTimeUnit;
+          import org.openjdk.jmh.annotations.Scope;
+          import org.openjdk.jmh.annotations.Setup;
+          import org.openjdk.jmh.annotations.State;
+          import org.openjdk.jmh.annotations.Warmup;
+
+          import java.util.concurrent.TimeUnit;
+
+          @BenchmarkMode(Mode.AverageTime)
+          @OutputTimeUnit(TimeUnit.NANOSECONDS)
+          @Warmup(iterations = 5, time = 2, timeUnit = TimeUnit.SECONDS)
+          @Measurement(iterations = 5, time = 2, timeUnit = TimeUnit.SECONDS)
+          @Fork(value = 3, jvmArgsAppend = {"-Xms1g", "-Xmx1g"})
+          @State(Scope.Thread)
+          public class TransactionFeeBenchmark {
+
+              private long amount;
+              private boolean vip;
+
+              @Setup
+              public void init() {
+                  this.amount = 1_500_000L;
+                  this.vip = true;
+              }
+
+              @Benchmark
+              public long calculateFeeSteadyState() {
+                  long baseRateBps = vip ? 80L : 150L;
+                  long fee = (amount * baseRateBps) / 10_000L;
+                  return Math.max(fee, 1_000L);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh đóng gói và chạy JMH + theo dõi JIT:**
+            ```bash
+            mvn clean package
+            java -jar target/benchmarks.jar TransactionFeeBenchmark -wi 5 -i 5 -f 3 -jvmArgsAppend "-XX:+PrintCompilation"
+            ```
+          * **Tiêu chí đọc kết quả:** Kiểm tra log các vòng `# Warmup Iteration 1..5`; thời gian mỗi lần gọi phải giảm nhanh ở Iteration 1–2 rồi đi ngang ổn định trước khi bước vào `# Iteration 1..5`.
+          * **Bài tập biên tự thử:**
+            1. Thử chạy lại với `-wi 0` (bỏ warmup) để quan sát độ lệch chuẩn (`±` error) phình to ra sao do trộn pha thông dịch.
+            2. Đổi `@BenchmarkMode(Mode.SingleShotTime)` với `@Fork(10)` nếu bài toán thật sự là tối ưu **cold-start** (như AWS Lambda / CLI).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhà phát triển dùng vòng lặp tự viết để đo hàm tính checksum, nhưng kết quả tính toán không được sử dụng và bản build tối ưu chạy gần như tức thì dù dữ liệu lớn. Nhóm cần đánh giá nguy cơ trình biên dịch loại bỏ công việc đo và cách nhận biết benchmark đang đo đúng thao tác mong muốn."
+        resolve: "Sử dụng JMH và luôn trả về giá trị tính được từ phương thức @Benchmark hoặc tiêu thụ tường minh qua Blackhole.consume(result) để buộc trình biên dịch JIT phải thực hiện toàn bộ phép tính checksum. Kiểm tra tính hợp lý của kết quả đo bằng cách đối chiếu thời gian thực thi khi tăng gấp đôi kích thước dữ liệu đầu vào (ví dụ từ 1 KB lên 2 KB) hoặc xem mã hợp ngữ JIT qua -prof perfasm để xác nhận vòng lặp tính toán không bị tối ưu xóa sạch."
+        knowledge: "Trình biên dịch JIT thực hiện loại bỏ mã chết (Dead Code Elimination - DCE): nếu giá trị trả về của một hàm thuần không được sử dụng và không có tác dụng phụ quan sát được, JIT có quyền bỏ qua toàn bộ lời gọi hoặc tính toán trước, khiến thời gian đo tiệm cận 0 ns. Blackhole của JMH tạo một hàng rào tiêu thụ mà JIT không thể chứng minh là vô nghĩa, bảo toàn công việc cần đo."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Trình biên dịch C2 thực hiện **Dead Code Elimination (DCE)**. Khi vòng lặp benchmark gọi hàm thuần tính checksum nhưng không gán, không trả về và không gây tác dụng phụ quan sát được lên giá trị đó, JIT chứng minh được kết quả bị bỏ đi hoàn toàn nên **xóa sạch toàn bộ phép tính** khỏi mã máy.
+          * **Phản ví dụ bị DCE xóa sạch (đo ra ~0 ns bất kể độ dài mảng):**
+            ```java
+            // SAI: Không tiêu thụ giá trị trả về của pureComputeChecksum(data)
+            for (int i = 0; i < 1_000_000; i++) {
+                pureComputeChecksum(payload); // JIT xóa hoàn toàn lời gọi này sau khi inline!
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Dưới đây là cặp mã thực hành: (A) cấu hình **JMH Benchmark chuẩn** dùng `return` hoặc `Blackhole.consume(...)` kèm tham số `@Param({"1024", "4096"})` để kiểm chứng độ dốc tuyến tính $O(N)$, và (B) **chương trình Java thuần độc lập** minh họa phản ví dụ DCE vs cơ chế sink chống DCE:
+
+          ```java
+          package com.example.benchmark;
+
+          import org.openjdk.jmh.annotations.Benchmark;
+          import org.openjdk.jmh.annotations.BenchmarkMode;
+          import org.openjdk.jmh.annotations.Fork;
+          import org.openjdk.jmh.annotations.Level;
+          import org.openjdk.jmh.annotations.Measurement;
+          import org.openjdk.jmh.annotations.Mode;
+          import org.openjdk.jmh.annotations.OutputTimeUnit;
+          import org.openjdk.jmh.annotations.Param;
+          import org.openjdk.jmh.annotations.Scope;
+          import org.openjdk.jmh.annotations.Setup;
+          import org.openjdk.jmh.annotations.State;
+          import org.openjdk.jmh.annotations.Warmup;
+          import org.openjdk.jmh.infra.Blackhole;
+
+          import java.util.Random;
+          import java.util.concurrent.TimeUnit;
+
+          @BenchmarkMode(Mode.AverageTime)
+          @OutputTimeUnit(TimeUnit.NANOSECONDS)
+          @Warmup(iterations = 4, time = 1, timeUnit = TimeUnit.SECONDS)
+          @Measurement(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
+          @Fork(2)
+          @State(Scope.Thread)
+          public class ChecksumDceBenchmark {
+
+              @Param({"1024", "2048", "4096"})
+              public int payloadSize;
+
+              private byte[] payload;
+
+              @Setup(Level.Trial)
+              public void setup() {
+                  payload = new byte[payloadSize];
+                  new Random(42).nextBytes(payload);
+              }
+
+              @Benchmark
+              public void wrongNoConsume() {
+                  // NGUY HIỂM: JIT loại bỏ toàn bộ vòng lặp vì kết quả không dùng tới
+                  computeChecksum(payload);
+              }
+
+              @Benchmark
+              public long rightReturnResult() {
+                  // CHUẨN: JMH tự động đẩy giá trị trả về vào Blackhole ẩn
+                  return computeChecksum(payload);
+              }
+
+              @Benchmark
+              public void rightExplicitBlackhole(Blackhole bh) {
+                  // CHUẨN khi cần tiêu thụ nhiều giá trị trong một lượt đo
+                  bh.consume(computeChecksum(payload));
+              }
+
+              private long computeChecksum(byte[] bytes) {
+                  long sum = 0;
+                  for (byte b : bytes) {
+                      sum = sum * 31 + (b & 0xFF);
+                  }
+                  return sum;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh kiểm chứng theo tỷ lệ kích thước dữ liệu & mã hợp ngữ:**
+            ```bash
+            java -jar target/benchmarks.jar ChecksumDceBenchmark
+            # Tùy chọn nâng cao trên Linux có perf + hsdis để kiểm tra assembly thật:
+            java -jar target/benchmarks.jar ChecksumDceBenchmark.rightReturnResult -prof perfasm
+            ```
+          * **Kiểm tra hợp lý (Sanity check):**
+            * Ở `wrongNoConsume`, thời gian đo ~0.3–1 ns và **không tăng** khi `payloadSize` tăng từ `1024` lên `4096` -> dấu hiệu chắc chắn của DCE.
+            * Ở `rightReturnResult` và `rightExplicitBlackhole`, thời gian phải tăng xấp xỉ **2x** khi `payloadSize` tăng từ `1024` -> `2048` -> `4096`.
+          * **Case biên tự thử:** Thử tính 2 giá trị checksum trên 2 mảng khác nhau rồi cộng lại trước khi `return` vs dùng `bh.consume(a); bh.consume(b);` để xem trường hợp nào tránh gộp phép tính tốt hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong thử nghiệm hiệu năng parser số, nhóm liên tục truyền cùng một chuỗi hằng và quan sát thời gian mỗi lượt thấp khác thường; khi chạy trên đầu vào từ request, tốc độ chậm hơn nhiều. Người học cần phân tích khả năng tối ưu biểu thức hằng và việc chọn dữ liệu động đại diện cho workload thật."
+        resolve: "Đưa dữ liệu đầu vào vào trường không phải final bên trong lớp @State của JMH (hoặc xoay vòng một mảng các chuỗi đa dạng đại diện cho độ dài, dấu thập phân, lỗi định dạng thực tế) thay vì truyền chuỗi literal hằng số trực tiếp trong phương thức @Benchmark. Nếu dùng tập dữ liệu đa dạng, tránh phát sinh chi phí sinh ngẫu nhiên nằm trong thời gian đo bằng cách chuẩn bị sẵn mảng mẫu ở @Setup(Level.Trial)."
+        knowledge: "Khi đầu vào là hằng số biên dịch hoặc trường static final bất biến, trình biên dịch JIT thực hiện gập hằng số (constant folding) và dự đoán nhánh đơn nhất (monomorphic branch prediction), thậm chí tính sẵn kết quả một lần ngoài vòng lặp (loop-invariant code motion). Đầu vào thực tế từ request thay đổi liên tục nên vừa mất tối ưu gập hằng vừa làm lộ chi phí dự đoán nhánh sai và cấp phát chuỗi thật."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Khi truyền trực tiếp `"12345.67"` hoặc hằng `static final`, JIT thực hiện **Constant Folding** (tính sẵn kết quả tại thời điểm biên dịch) và **Loop-Invariant Code Motion (LICM)** (kéo phép parse ra ngoài vòng lặp chỉ chạy 1 lần), đồng thời **Branch Predictor** của CPU luôn đoán đúng 100% cùng một độ dài chuỗi.
+          * **Phản ví dụ gây sai lệch do Constant Folding:**
+            ```java
+            private static final String FIXED_INPUT = "123456.78";
+
+            @Benchmark
+            public BigDecimal wrongConstantFolded() {
+                // SAI: Chuỗi hằng bất biến cho phép JIT tối ưu hóa quá mức và loại bỏ phân nhánh thật
+                return new BigDecimal(FIXED_INPUT);
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chuẩn bị sẵn tập mẫu đa dạng (số nguyên, thập phân dài/ngắn, số âm, ký tự đầu vào thực tế) trong `@Setup(Level.Trial)` ở trường non-final thuộc `@State(Scope.Thread)` và xoay vòng bằng chỉ số bitwise để không kéo chi phí `Random` vào phép đo:
+
+          ```java
+          package com.example.benchmark;
+
+          import org.openjdk.jmh.annotations.Benchmark;
+          import org.openjdk.jmh.annotations.BenchmarkMode;
+          import org.openjdk.jmh.annotations.Fork;
+          import org.openjdk.jmh.annotations.Level;
+          import org.openjdk.jmh.annotations.Measurement;
+          import org.openjdk.jmh.annotations.Mode;
+          import org.openjdk.jmh.annotations.OutputTimeUnit;
+          import org.openjdk.jmh.annotations.Scope;
+          import org.openjdk.jmh.annotations.Setup;
+          import org.openjdk.jmh.annotations.State;
+          import org.openjdk.jmh.annotations.Warmup;
+
+          import java.math.BigDecimal;
+          import java.util.Random;
+          import java.util.concurrent.TimeUnit;
+
+          @BenchmarkMode(Mode.AverageTime)
+          @OutputTimeUnit(TimeUnit.NANOSECONDS)
+          @Warmup(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
+          @Measurement(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
+          @Fork(3)
+          @State(Scope.Thread)
+          public class NumberParserBenchmark {
+
+              private static final int SAMPLE_SIZE = 1024; // Lũy thừa của 2 để dùng mask cực nhanh
+              private String[] dynamicInputs;
+              private int index;
+
+              @Setup(Level.Trial)
+              public void prepareDataset() {
+                  Random rng = new Random(2025L);
+                  dynamicInputs = new String[SAMPLE_SIZE];
+                  for (int i = 0; i < SAMPLE_SIZE; i++) {
+                      // Mô phỏng độ dài, dấu âm và phần thập phân đa dạng như request thật
+                      int whole = rng.nextInt(1_000_000);
+                      int frac = rng.nextInt(10_000);
+                      String prefix = (i % 7 == 0) ? "-" : "";
+                      dynamicInputs[i] = (i % 5 == 0)
+                              ? prefix + whole
+                              : String.format("%s%d.%04d", prefix, whole, frac);
+                  }
+                  index = 0;
+              }
+
+              @Benchmark
+              public BigDecimal parseRealisticWorkload() {
+                  String raw = dynamicInputs[index++ & (SAMPLE_SIZE - 1)];
+                  return new BigDecimal(raw);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Chạy so sánh trực tiếp:**
+            ```bash
+            java -jar target/benchmarks.jar NumberParserBenchmark
+            ```
+          * **Kiểm chứng:** Quan sát chênh lệch thời gian giữa input non-final đơn trị vs mảng `dynamicInputs` nhiều hình thái; đo thêm bằng `-prof perfnorm` để thấy `branch-misses` tăng lên phản ánh đúng thực tế CPU khi xử lý dữ liệu request thay đổi liên tục.
+          * **Case biên tự thử:** Thêm khoảng 5% chuỗi lỗi định dạng (ví dụ `"12.3a"` hoặc `""`) vào `dynamicInputs` để đo chi phí `NumberFormatException` (tạo stack trace rất đắt trên JVM) so với giải pháp kiểm tra ký tự trước khi parse.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm dùng JMH để so sánh hai thuật toán sắp xếp nhưng chưa quy định số fork, thời gian warmup và cách tạo trạng thái dữ liệu; mỗi lần chạy một thuật toán thắng với độ chênh lệch lớn. Đội phát triển cần thiết kế điều kiện đo nhất quán để kết quả có thể được đối chiếu qua các lần chạy."
+        resolve: "Chuẩn hóa cấu hình JMH cố định và lưu trong mã nguồn kiểm soát phiên bản: đặt @Fork(3) trở lên (để bình quân hóa ngẫu nhiên bố trí bộ nhớ/JIT giữa các lần khởi chạy JVM), cấu hình đủ @Warmup và @Measurement, tách rõ hai thuật toán trên cùng tập dữ liệu kiểm thử sinh với seed cố định. Đặc biệt với thuật toán sắp xếp tại chỗ (in-place sort), bắt buộc khôi phục mảng chưa sắp xếp ở @Setup(Level.Invocation) (nếu thao tác đủ lớn) hoặc sao chép từ mảng nguồn sạch mỗi lượt để tránh lượt sau đo trên mảng đã sắp sẵn từ lượt trước."
+        knowledge: "Kết quả microbenchmark JVM dao động mạnh giữa các tiến trình vì bố trí địa chỉ bộ nhớ (ASLR), thứ tự tối ưu JIT và bộ nhớ đệm CPU thay đổi mỗi lần khởi động JVM; một fork duy nhất dễ gặp mẫu ngẫu nhiên cực đoan (bimodal distribution). Đồng thời, nếu trạng thái dữ liệu bị thay đổi qua các lượt gọi mà không reset, phép đo hoàn toàn mất tính công bằng giữa các lần lặp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Hai nguyên nhân gây đảo lộn kết quả giữa các lần chạy:**
+            1. **Thiếu `@Fork` đa tiến trình (`@Fork(1)` hoặc `0`):** ASLR và lịch tối ưu hóa JIT khác nhau mỗi lần bật JVM khiến một thuật toán thỉnh thoảng rơi vào bố trí cache/alignment thuận lợi hơn (*bimodal run*).
+            2. **Ô nhiễm trạng thái đầu vào (In-place state mutation):** Nếu sắp xếp trực tiếp trên cùng một mảng `data`, lượt gọi 1 làm mảng đã có thứ tự, khiến các triệu lượt gọi sau thực chất đo **hiệu năng sắp xếp mảng đã sắp sẵn** (`O(N)` trên TimSort/DualPivot) thay vì mảng ngẫu nhiên ban đầu!
+          * **Phản ví dụ hỏng tính công bằng:**
+            ```java
+            // SAI: Không sao chép hay reset mảng; sau lượt đầu tiên mảng đã sorted!
+            @Benchmark
+            public int[] wrongInPlaceSort() {
+                Arrays.sort(sharedMutableArray);
+                return sharedMutableArray;
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chuẩn hóa đầy đủ trong mã nguồn kiểm soát phiên bản: `@Fork(3)`, `@Warmup(5)`, `@Measurement(5)`, sinh tập dữ liệu với **seed cố định**, và sao chép mảng sạch (hoặc tách `@Param` kích thước để bù trừ chi phí `clone()`):
+
+          ```java
+          package com.example.benchmark;
+
+          import org.openjdk.jmh.annotations.Benchmark;
+          import org.openjdk.jmh.annotations.BenchmarkMode;
+          import org.openjdk.jmh.annotations.Fork;
+          import org.openjdk.jmh.annotations.Level;
+          import org.openjdk.jmh.annotations.Measurement;
+          import org.openjdk.jmh.annotations.Mode;
+          import org.openjdk.jmh.annotations.OutputTimeUnit;
+          import org.openjdk.jmh.annotations.Param;
+          import org.openjdk.jmh.annotations.Scope;
+          import org.openjdk.jmh.annotations.Setup;
+          import org.openjdk.jmh.annotations.State;
+          import org.openjdk.jmh.annotations.Warmup;
+
+          import java.util.Arrays;
+          import java.util.Random;
+          import java.util.concurrent.TimeUnit;
+
+          @BenchmarkMode(Mode.AverageTime)
+          @OutputTimeUnit(TimeUnit.MICROSECONDS)
+          @Warmup(iterations = 5, time = 2, timeUnit = TimeUnit.SECONDS)
+          @Measurement(iterations = 5, time = 2, timeUnit = TimeUnit.SECONDS)
+          @Fork(value = 3, jvmArgsAppend = {"-Xms2g", "-Xmx2g"})
+          @State(Scope.Thread)
+          public class SortComparisonBenchmark {
+
+              @Param({"10000", "100000"})
+              public int size;
+
+              private int[] templateData;
+              private int[] workingCopy;
+
+              @Setup(Level.Trial)
+              public void buildSeededInput() {
+                  // Seed cố định giúp mọi lần chạy/commit test trên đúng cùng phân phối dữ liệu
+                  Random rng = new Random(1337L);
+                  templateData = new int[size];
+                  for (int i = 0; i < size; i++) {
+                      templateData[i] = rng.nextInt();
+                  }
+                  workingCopy = new int[size];
+              }
+
+              @Benchmark
+              public int[] baselineCopyOverhead() {
+                  // Đo riêng chi phí arraycopy để trừ hoặc kiểm chứng tỷ trọng nhỏ hơn nhiều so với sort
+                  System.arraycopy(templateData, 0, workingCopy, 0, size);
+                  return workingCopy;
+              }
+
+              @Benchmark
+              public int[] sequentialSort() {
+                  System.arraycopy(templateData, 0, workingCopy, 0, size);
+                  Arrays.sort(workingCopy);
+                  return workingCopy;
+              }
+
+              @Benchmark
+              public int[] parallelSort() {
+                  System.arraycopy(templateData, 0, workingCopy, 0, size);
+                  Arrays.parallelSort(workingCopy);
+                  return workingCopy;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy và xuất báo cáo JSON để đối chiếu qua các commit:**
+            ```bash
+            java -jar target/benchmarks.jar SortComparisonBenchmark -rf json -rff sort-baseline.json
+            ```
+          * **Lưu ý tránh bẫy `Level.Invocation`:** Với hàm chạy nhanh (< 100 µs), **tránh dùng `@Setup(Level.Invocation)`** vì chi phí đồng bộ/chặn đồng hồ quanh từng lần gọi của JMH lớn hơn chính thời gian hàm; kỹ thuật `System.arraycopy` từ `templateData` sạch và đo riêng `baselineCopyOverhead` cho độ chính xác cao hơn hẳn.
+          * **Case biên tự thử:** Đổi dữ liệu `templateData` sang dạng "gần như đã sắp xếp" (đảo ngẫu nhiên 1% cặp phần tử) để xem thuật toán nào thắng ở kịch bản thực tế đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ Java xử lý 500.000 JSON mỗi phút có thời gian phản hồi tăng theo chu kỳ; báo cáo benchmark chỉ ghi CPU time của thao tác parse nên không giải thích được các đợt dừng khi thu gom rác. Nhóm cần xác định các chỉ số và bằng chứng cần thu thập về cấp phát bộ nhớ, GC và độ trễ toàn bộ yêu cầu."
+        resolve: "Bật profiler bộ nhớ trong JMH bằng -prof gc để đo tốc độ cấp phát mỗi giây (gc.alloc.rate) và số byte cấp phát trên mỗi thao tác (gc.alloc.rate.norm), đồng thời chuyển sang chế độ đo phân phối thời gian từng mẫu (Mode.SampleTime hoặc SingleShotTime với tải thực tế) kết hợp thu thập log GC (-Xlog:gc*) và hồ sơ cấp phát JFR (Java Flight Recorder). Đối chiếu các đỉnh tăng độ trễ p99/p99.9 với các sự kiện Stop-The-World GC trên trục thời gian."
+        knowledge: "Chỉ số trung bình CPU time của riêng thao tác parse bỏ qua toàn bộ chi phí phụ cấp phát đối tượng trung gian (như String, Map, buffer) và chi phí thu gom rác (GC pause / concurrent GC CPU overhead). Dưới thông lượng 500.000 thông điệp/phút, tốc độ cấp phát cao đẩy nhanh chu kỳ GC và tạo ra độ trễ đuôi tuần hoàn ở mức toàn hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Ở thông lượng 500.000 JSON/phút (~8.333 req/s), nếu mỗi lượt parse cấp phát 20 KB đối tượng tạm (chuỗi, `HashMap`, mảng `char[]`), tổng áp lực cấp phát đạt tới **~166 MB/giây (~10 GB/phút)**. `AverageTime` CPU chỉ đo thời gian chạy trong hàm parse, hoàn toàn bỏ qua chu kỳ **Stop-The-World (STW) GC** làm độ trễ phản hồi tăng vọt theo hình răng cưa.
+          * **Phản ví dụ cấu hình thiếu bằng chứng:**
+            * Chỉ chạy `@BenchmarkMode(Mode.AverageTime)` không gắn `-prof gc` và kích hoạt trên heap quá lớn khiến bài đo ngắn không kịp kích hoạt chu kỳ GC nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Dưới đây là cấu hình **JMH kết hợp `Mode.SampleTime`** (thu thập phân phối p90/p99/p99.9) chạy cùng `-prof gc`, và **script/cờ JVM thu thập GC log + JFR** để đối khớp thời điểm tăng độ trễ:
+
+          ```java
+          package com.example.benchmark;
+
+          import org.openjdk.jmh.annotations.Benchmark;
+          import org.openjdk.jmh.annotations.BenchmarkMode;
+          import org.openjdk.jmh.annotations.Fork;
+          import org.openjdk.jmh.annotations.Measurement;
+          import org.openjdk.jmh.annotations.Mode;
+          import org.openjdk.jmh.annotations.OutputTimeUnit;
+          import org.openjdk.jmh.annotations.Scope;
+          import org.openjdk.jmh.annotations.Setup;
+          import org.openjdk.jmh.annotations.State;
+          import org.openjdk.jmh.annotations.Threads;
+          import org.openjdk.jmh.annotations.Warmup;
+
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.concurrent.TimeUnit;
+
+          @BenchmarkMode({Mode.Throughput, Mode.SampleTime})
+          @OutputTimeUnit(TimeUnit.MICROSECONDS)
+          @Warmup(iterations = 3, time = 5, timeUnit = TimeUnit.SECONDS)
+          @Measurement(iterations = 5, time = 10, timeUnit = TimeUnit.SECONDS)
+          @Threads(4)
+          @Fork(value = 2, jvmArgsAppend = {
+              "-Xms512m", "-Xmx512m",
+              "-XX:+UseG1GC",
+              "-Xlog:gc*,safepoint:file=gc-bench.log:time,uptime,level,tags"
+          })
+          @State(Scope.Thread)
+          public class JsonAllocationBenchmark {
+
+              private String sampleLine;
+
+              @Setup
+              public void setup() {
+                  sampleLine = "id=98231,user=alice,amount=145000,currency=VND,status=PAID";
+              }
+
+              @Benchmark
+              public Map<String, String> parseWithHighAllocation() {
+                  // Mô phỏng parser tạo nhiều đối tượng String/Map trung gian mỗi request
+                  Map<String, String> result = new HashMap<>();
+                  for (String pair : sampleLine.split(",")) {
+                      String[] kv = pair.split("=");
+                      result.put(kv[0], kv[1]);
+                  }
+                  return result;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy thu thập đầy đủ GC allocation + JFR profile:**
+            ```bash
+            java -jar target/benchmarks.jar JsonAllocationBenchmark -prof gc -prof jfr:dir=./jfr-out
+            ```
+          * **Các chỉ số bắt buộc phải đọc trong bảng output:**
+            1. `gc.alloc.rate.norm` (B/op): Số byte cấp phát trên **mỗi thao tác** (không phụ thuộc tốc độ CPU).
+            2. `gc.alloc.rate` (MB/sec): Áp lực cấp phát tổng hệ thống dưới tải đồng thời.
+            3. `gc.count` & `gc.time`: Số lần và tổng thời gian dừng thu gom rác trong cửa sổ đo.
+            4. `p0.99`, `p0.999`, `Max` trong kết quả `SampleTime` đối chiếu với timestamp trong `gc-bench.log`.
+          * **Bài tập tối ưu kiểm chứng:** Thay `String.split(...)` bằng quét chỉ số `indexOf(',')`/`indexOf('=')` + truyền vào object đích tái sử dụng để hạ `gc.alloc.rate.norm` và quan sát đỉnh p99.9 biến mất.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Môi trường đo, phân phối thống kê và chỉ số độ trễ - thông lượng"
+    cases:
+      - index: 0
+        situation: "Một máy laptop dùng để chạy benchmark Java cho kết quả thay đổi giữa buổi sáng và buổi chiều, dù cùng commit và tập dữ liệu; khi chạy lâu, nhiệt độ tăng và xung CPU giảm. Người học cần đánh giá cách môi trường phần cứng, chế độ nguồn và tác vụ nền làm sai lệch phép đo."
+        resolve: "Không sử dụng laptop chạy pin/tản nhiệt hạn chế để kết luận benchmark định lượng; chuyển phép đo hiệu năng sang máy chủ hoặc runner chuyên dụng cô lập (bare-metal hoặc instance cố định tài nguyên), tắt Turbo Boost/cố định bộ điều chỉnh xung nhịp CPU (performance governor), tắt tiết kiệm điện và dừng mọi tác vụ nền không liên quan. Luôn ghi lại thông tin phần cứng, nhiệt độ/tần số CPU và thời gian đo ổn định kèm báo cáo."
+        knowledge: "Các laptop hiện đại thay đổi xung nhịp liên tục theo giới hạn nhiệt (thermal throttling) và ngân sách công suất (power/turbo budget), đồng thời các tiến trình nền (trình duyệt, antivirus, sao lưu) tranh chấp CPU và làm nhiễu bộ nhớ đệm L1/L2/L3. Một môi trường đo không cô lập và không ổn định tần số sẽ biến dao động phần cứng thành sai số giả trong kết quả phần mềm."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Laptop ưu tiên tiết kiệm điện và giới hạn tản nhiệt: khi vừa bắt đầu (máy mát), CPU boost lên xung đỉnh (ví dụ 4.6 GHz), sau vài phút nhiệt độ chạm ngưỡng khiến firmware ép hạ xung về 1.9 GHz (*thermal throttling*). Ngoài ra, trình duyệt, họp trực tuyến, antivirus hoặc chế độ chạy pin buổi chiều làm tranh chấp nhân CPU và đẩy dữ liệu ra khỏi L1/L2/L3 cache.
+          * **Phản ví dụ thường gặp:** Chạy commit A vào buổi sáng khi laptop cắm sạc và mát (tổng thời gian 800 ms), chạy commit B vào buổi chiều sau 20 phút build nặng khi máy nóng hoặc chạy pin (ra 1.150 ms) rồi kết luận commit B chậm đi 43%.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script **pre-flight & môi trường cô lập Linux (bare-metal / dedicated CI runner)** dùng để cố định tần số CPU, tắt Turbo Boost, gắn tiến trình lên nhân CPU riêng (`taskset`) và lưu metadata môi trường đi kèm báo cáo JMH:
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          OUT_DIR="${1:-./bench-env-report}"
+          mkdir -p "$OUT_DIR"
+
+          echo "[1/4] Cấu hình CPU governor -> performance & tắt Turbo Boost (Intel pstate)..."
+          if command -v cpupower >/dev/null 2>&1; then
+            sudo cpupower frequency-set -g performance
+          fi
+          if [ -f /sys/devices/system/cpu/intel_pstate/no_turbo ]; then
+            echo 1 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null
+          fi
+
+          echo "[2/4] Thu thập bằng chứng môi trường trước khi đo..."
+          {
+            echo "Timestamp: $(date -Is)"
+            echo "Kernel: $(uname -a)"
+            echo "CPU Model: $(lscpu | grep 'Model name' || true)"
+            echo "Governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo 'N/A')"
+            echo "LoadAvg: $(cat /proc/loadavg)"
+            java -version 2>&1
+          } > "$OUT_DIR/env-metadata.txt"
+
+          echo "[3/4] Ghim benchmark vào các CPU core cố định (core 2-3, tránh OS IRQ ở core 0)..."
+          taskset -c 2,3 java -Xms2g -Xmx2g -jar target/benchmarks.jar \
+            -wi 5 -i 5 -f 3 -rf json -rff "$OUT_DIR/jmh-result.json"
+
+          echo "[4/4] Ghi lại tần số CPU sau khi chạy để phát hiện thermal throttling..."
+          grep "MHz" /proc/cpuinfo > "$OUT_DIR/cpu-freq-after.txt" || true
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Kiểm chứng môi trường trước khi tin kết quả:**
+            ```bash
+            chmod +x run-stable-bench.sh
+            ./run-stable-bench.sh ./run-01
+            cat ./run-01/env-metadata.txt && head -n 4 ./run-01/cpu-freq-after.txt
+            ```
+          * **Điều kiện đạt chuẩn:** Tất cả giá trị `cpu MHz` giữa các core được ghim phải gần như bằng nhau (~base frequency) và độ lệch chuẩn giữa các fork JMH ổn định (< 2–3%).
+          * **Case biên tự thử:** Chạy một lần giữ Turbo Boost bật (`no_turbo = 0`) vs tắt (`no_turbo = 1`) trên tải 60 giây liên tục để quan sát độ biến động `scoreError` giữa các vòng lặp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một pull request giảm thời gian xử lý trung bình từ 12 ms xuống 11,8 ms sau đúng một lần chạy trên máy chia sẻ; nhóm tuyên bố hiệu năng tăng đáng kể mà không có số đo độ phân tán. Người học cần phân tích số lần lặp, độ tin cậy thống kê và mức chênh lệch có ý nghĩa thực tế."
+        resolve: "Chạy lặp lại đủ số mẫu độc lập (nhiều fork/run xen kẽ giữa nhánh baseline và nhánh PR theo thứ tự A/B/A/B) trong môi trường cô lập, báo cáo đầy đủ trung vị, phân vị (p95, p99), độ lệch chuẩn và khoảng tin cậy (confidence interval 95%/99%) hoặc kiểm định thống kê (Mann-Whitney U / Welch t-test). Chỉ kết luận có cải thiện khi mức chênh lệch vượt rõ ràng khoảng tin cậy nhiễu và đạt ngưỡng ý nghĩa thực tế (effect size) cho hệ thống."
+        knowledge: "Một lần chạy đơn lẻ chỉ là một điểm mẫu đơn độc, không cho phép phân biệt cải thiện thật với nhiễu ngẫu nhiên (1,6% chênh lệch nằm gọn trong biến động thông thường của máy chia sẻ). Thống kê suy luận đòi hỏi độ phân tán và khoảng tin cậy không chồng lấn; ngoài ra ý nghĩa thống kê (statistical significance) cần đi kèm ý nghĩa thực tiễn (practical significance)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Mức giảm từ `12.0 ms` xuống `11.8 ms` chỉ tương đương **1.67%** sau **duy nhất 1 lần đo (`n = 1`)** trên máy chia sẻ. Khi độ nhiễu tự nhiên của hạ tầng là `±5%` (tức `11.4 ms` đến `12.6 ms`), sai khác `0.2 ms` nằm hoàn toàn trong vùng nhiễu ngẫu nhiên (*type I error / false positive*).
+          * **Phản ví dụ ngụy biện thường thấy:**
+            * Lấy `mean_PR = 11.8 ms` < `mean_base = 12.0 ms` mà không có `stddev`, `95% CI` hay xen kẽ `A/B/A/B`, dẫn tới merge một thay đổi phức tạp hơn mà thực tế không mang lại cải thiện.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần tự chạy thực hiện **kiểm định Welch's t-test & khoảng tin cậy 95% (95% CI)** trên các lượt chạy xen kẽ A/B giữa `baseline` và `candidate` để kiểm chứng đồng thời **ý nghĩa thống kê** và **ý nghĩa thực tiễn (effect size)**:
+
+          ```java
+          import java.util.Arrays;
+
+          public class BenchmarkSignificanceAnalyzer {
+
+              public static void main(String[] args) {
+                  // 10 mẫu đo xen kẽ A/B/A/B (đơn vị: ms) trên môi trường nhiễu ~3-4%
+                  double[] baselineRuns = {12.10, 11.85, 12.30, 11.95, 12.05, 11.90, 12.25, 11.80, 12.15, 11.98};
+                  double[] prRunsA      = {11.82, 11.92, 11.75, 11.88, 12.02, 11.70, 11.95, 11.85, 11.78, 11.89};
+                  double[] prRunsReal   = {10.12, 10.25, 10.05, 10.18, 10.30, 10.08, 10.22, 10.15, 10.10, 10.20};
+
+                  evaluate("PR Nhiễu (12.0 vs ~11.85 ms)", baselineRuns, prRunsA, 5.0);
+                  evaluate("PR Cải thiện thật (12.0 vs ~10.16 ms)", baselineRuns, prRunsReal, 5.0);
+              }
+
+              static void evaluate(String label, double[] base, double[] cand, double minPracticalPct) {
+                  double m1 = mean(base), v1 = variance(base, m1);
+                  double m2 = mean(cand), v2 = variance(cand, m2);
+                  double se = Math.sqrt(v1 / base.length + v2 / cand.length);
+                  double diff = m1 - m2;
+                  double pct = (diff / m1) * 100.0;
+                  double tStat = diff / se;
+                  // Xấp xỉ z_0.975 = 1.96 (hoặc t ~ 2.10 cho df~18 ở mức tin cậy 95%)
+                  double ci95Margin = 2.10 * se;
+
+                  boolean statisticallySignificant = Math.abs(diff) > ci95Margin;
+                  boolean practicallyMeaningful = Math.abs(pct) >= minPracticalPct;
+
+                  System.out.printf("=== %s ===%n", label);
+                  System.out.printf("Base mean=%.3f (sd=%.3f) | Cand mean=%.3f (sd=%.3f)%n",
+                          m1, Math.sqrt(v1), m2, Math.sqrt(v2));
+                  System.out.printf("Delta=%.3f ms (%.2f%%) | 95%% CI=±%.3f ms | Welch t=%.2f%n",
+                          diff, pct, ci95Margin, tStat);
+                  System.out.printf("Kết luận: StatisticallySignificant=%s | Practical(>=%.1f%%)=%s%n%n",
+                          statisticallySignificant, minPracticalPct, practicallyMeaningful);
+              }
+
+              static double mean(double[] arr) {
+                  return Arrays.stream(arr).average().orElse(0.0);
+              }
+
+              static double variance(double[] arr, double m) {
+                  double sum = 0.0;
+                  for (double x : arr) sum += (x - m) * (x - m);
+                  return sum / (arr.length - 1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac BenchmarkSignificanceAnalyzer.java && java BenchmarkSignificanceAnalyzer
+            ```
+          * **Kết quả mong đợi:** Với `prRunsA`, độ chênh lệch nằm trong khoảng sai số `95% CI` (`StatisticallySignificant=false` hoặc không đạt `Practical=true`), bác bỏ tuyên bố cải thiện; ngược lại `prRunsReal` vượt xa khoảng tin cậy và đạt effect size `> 5%`.
+          * **Case biên tự thử:** Giữ nguyên hiệu số `0.2 ms` nhưng tăng lên `100` mẫu với độ lệch chuẩn nhỏ (`0.05 ms`) để quan sát trường hợp **có ý nghĩa thống kê (`t > 4`) nhưng vẫn không có ý nghĩa thực tế (`1.6% < 5%`)**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API thanh toán có độ trễ trung bình 80 ms và được xem là đạt SLA, nhưng trong giờ cao điểm 1% yêu cầu cuối cùng mất hơn 4 giây, dẫn đến người dùng bấm gửi nhiều lần. Nhóm cần lựa chọn cách báo cáo phân vị độ trễ và liên hệ kết quả đo với trải nghiệm ở đuôi phân phối."
+        resolve: "Bổ sung các phân vị đuôi (tail latency percentiles: p95, p99, p99.9 và max) làm tiêu chí bắt buộc trong báo cáo benchmark và hợp đồng SLO/SLA thay vì chỉ dùng giá trị trung bình. Phân tích riêng nhóm 1% yêu cầu chậm nhất bằng tracing/profiling để tìm nguyên nhân gốc (GC pause, khóa DB, retry mạng hoặc hàng đợi đầu vào) và áp dụng cơ chế chống gửi trùng (idempotency + debounce) cho người dùng."
+        knowledge: "Phân phối độ trễ của hệ thống web luôn lệch phải (right-skewed/long-tailed) chứ không tuân theo phân phối chuẩn đối xứng; giá trị trung bình (mean) dễ bị 99% mẫu nhanh kéo xuống và che lấp hoàn toàn các sự cố ở phần đuôi. Với người dùng thanh toán hoặc hệ thống microservice gọi nhiều nhánh song song (tail-at-scale), p99 quyết định tỷ lệ lỗi timeout và hành vi bấm gửi lại."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Độ trễ hệ thống phân tán tuân theo phân phối **lệch phải (right-skewed / heavy-tailed)**. Nếu 99% yêu cầu xử lý trong `40 ms` và 1% yêu cầu dính GC pause / lock DB mất `4.040 ms`, giá trị trung bình vẫn chỉ là `0.99 * 40 + 0.01 * 4040 = 80 ms` — hoàn toàn đạt SLA trung bình nhưng lại làm 1 trên 100 khách hàng thanh toán chờ > 4 giây và bấm gửi trùng đơn!
+          * **Phản ví dụ cấu hình sai SLA/báo cáo:** Chỉ giám sát `avg(http_request_duration)` hoặc trung bình cộng qua từng phút (*mean of means*).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần tự chạy tạo phân phối độ trễ lệch phải thực tế (99% nhanh + 1% tail spike) để minh họa sự đánh lừa của `Mean` so với `p50/p95/p99/p99.9`, kèm mẫu cấu hình **PromQL SLO Alert cho Tail Latency** và bảng truy vết nguyên nhân:
+
+          ```java
+          import java.util.Arrays;
+          import java.util.Random;
+
+          public class TailLatencyReportDemo {
+
+              public static void main(String[] args) {
+                  int totalRequests = 10_000;
+                  double[] latenciesMs = new double[totalRequests];
+                  Random rng = new Random(99L);
+
+                  for (int i = 0; i < totalRequests; i++) {
+                      if (i % 100 == 0) {
+                          // 1% yêu cầu bị khóa DB / GC pause / retry mạng: 4,000 - 4,800 ms
+                          latenciesMs[i] = 4_000.0 + rng.nextDouble() * 800.0;
+                      } else {
+                          // 99% yêu cầu bình thường: 25 - 55 ms
+                          latenciesMs[i] = 25.0 + rng.nextDouble() * 30.0;
+                      }
+                  }
+
+                  double mean = Arrays.stream(latenciesMs).average().orElse(0);
+                  Arrays.sort(latenciesMs);
+
+                  System.out.printf("Mean  (lừa cảm giác an toàn): %.2f ms%n", mean);
+                  System.out.printf("p50   (Median)              : %.2f ms%n", percentile(latenciesMs, 50.0));
+                  System.out.printf("p95   (Ngưỡng cảnh báo sớm) : %.2f ms%n", percentile(latenciesMs, 95.0));
+                  System.out.printf("p99   (Đuôi 1%% sự cố thật)  : %.2f ms%n", percentile(latenciesMs, 99.0));
+                  System.out.printf("p99.9 (Đuôi cực đoan)       : %.2f ms%n", percentile(latenciesMs, 99.9));
+                  System.out.printf("Max                         : %.2f ms%n", latenciesMs[totalRequests - 1]);
+              }
+
+              static double percentile(double[] sorted, double p) {
+                  int idx = (int) Math.ceil((p / 100.0) * sorted.length) - 1;
+                  return sorted[Math.max(0, Math.min(idx, sorted.length - 1))];
+              }
+          }
+          ```
+
+          ```yaml
+          # Prometheus Alert Rule giám sát Tail Latency + Ngăn bấm gửi trùng
+          groups:
+            - name: payment_tail_latency_slo
+              rules:
+                - alert: PaymentApiP99Breach
+                  expr: histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket{uri="/api/v1/payments"}[5m])) by (le)) > 0.5
+                  for: 3m
+                  annotations:
+                    summary: "p99 thanh toán vượt 500ms dù avg có thể vẫn dưới 100ms"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy kiểm chứng:**
+            ```bash
+            javac TailLatencyReportDemo.java && java TailLatencyReportDemo
+            ```
+          * **Quan sát đầu ra:** `Mean` hiển thị ~84 ms (trông như đạt SLA < 100 ms), nhưng `p99` nhảy vọt lên > 4.000 ms (vượt xa ngưỡng chịu đựng người dùng).
+          * **Case biên tự thử:** Tính xác suất một yêu cầu tổng hợp gọi song song `N = 10` microservice (mỗi service có `p99 = 1s`): xác suất ít nhất 1 nhánh rơi vào đuôi `1%` tăng thành $1 - 0.99^{10} \approx 9.6\%$ (hiệu ứng *tail-at-scale*). Hãy thử mô phỏng trường hợp fan-out này trong `main`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ đồng bộ đơn hàng được cấu hình tăng gấp đôi số request đồng thời; thông lượng tăng 30% nhưng p99 latency tăng gấp năm lần và tỷ lệ timeout cao hơn. Người học cần phân tích quan hệ giữa mức tải, thông lượng và độ trễ khi đánh giá giới hạn hệ thống."
+        resolve: "Thực hiện kiểm thử tải tăng dần theo bậc (step-load / capacity curve test) vẽ đồng thời hai đường thông lượng (RPS) và độ trễ p95/p99 theo mức tải đồng thời để xác định điểm uốn bão hòa (knee point) và ngưỡng an toàn vận hành. Thay vì ép tăng concurrency vượt điểm bão hòa (gây xếp hàng và timeout dây chuyền), giới hạn độ đồng thời tối đa (concurrency limit/rate limit) quanh vùng thông lượng tối ưu và mở rộng ngang hoặc tối ưu điểm nghẽn tài nguyên."
+        knowledge: "Theo định luật Little (L = lambda * W) và mô hình xếp hàng (Universal Scalability Law), khi hệ thống tiến gần bão hòa một tài nguyên (CPU, DB pool, lock), độ dài hàng đợi và thời gian chờ tăng phi tuyến (tiệm cận vô cực) trong khi thông lượng tăng chậm lại hoặc thậm chí suy giảm do tranh chấp (retrograde scaling). Vì vậy tăng concurrency sau điểm bão hòa chỉ đánh đổi thêm ít throughput bằng sự bùng nổ độ trễ đuôi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Theo **Định luật Little ($L = \lambda \cdot W$)** và lý thuyết hàng đợi ($M/M/1$), khi mức sử dụng tài nguyên nghẽn $\rho \to 100\%$ (ví dụ DB connection pool 16 kết nối hoặc CPU bão hòa), tăng gấp đôi số yêu cầu đồng thời ($L$) khiến **hầu hết request phải xếp hàng chờ**, làm thời gian chờ $W$ (đặc biệt $p99$) tăng phi tuyến gấp 5–10 lần trong khi thông lượng hữu ích $\lambda$ chỉ tăng chút ít tới trần hoặc tụt xuống do *context switching* và *timeout retry*.
+          * **Phản ví dụ vận hành sai:** Nhìn thấy CPU mới ~75% hoặc cần thêm RPS nên tăng gấp đôi `server.tomcat.threads.max` / `concurrency` mà không mở rộng DB pool tương ứng -> gây hiệu ứng *queue explosion*.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần mô phỏng hàng đợi tài nguyên hữu hạn (ví dụ `WORKERS = 8` tương đương DB connection pool) khi quét **Step-Load** qua các mức `concurrency` (4 -> 8 -> 16 -> 32 -> 64) để dựng đường cong **Throughput vs p99 Latency** và tìm *knee point*:
+
+          ```java
+          import java.util.Arrays;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Semaphore;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class StepLoadSaturationDemo {
+
+              static final int DB_POOL_CAPACITY = 8;
+              static final int SERVICE_TIME_MS = 10;
+
+              public static void main(String[] args) throws Exception {
+                  int[] concurrencyLevels = {4, 8, 12, 16, 32, 64};
+                  System.out.println("Concurrency | Throughput(req/s) | Avg(ms) | p99(ms) | Timeouts(>50ms)");
+                  for (int c : concurrencyLevels) {
+                      runStep(c, 400);
+                  }
+              }
+
+              static void runStep(int concurrency, int totalRequests) throws Exception {
+                  Semaphore dbPool = new Semaphore(DB_POOL_CAPACITY, true);
+                  ExecutorService clients = Executors.newFixedThreadPool(concurrency);
+                  long[] latenciesMs = new long[totalRequests];
+                  AtomicInteger timeouts = new AtomicInteger();
+                  AtomicInteger idx = new AtomicInteger();
+                  CountDownLatch latch = new CountDownLatch(totalRequests);
+
+                  long tStart = System.nanoTime();
+                  for (int i = 0; i < totalRequests; i++) {
+                      clients.submit(() -> {
+                          long reqStart = System.nanoTime();
+                          try {
+                              dbPool.acquire();
+                              try {
+                                  Thread.sleep(SERVICE_TIME_MS);
+                              } finally {
+                                  dbPool.release();
+                              }
+                          } catch (InterruptedException ignored) {
+                              Thread.currentThread().interrupt();
+                          } finally {
+                              long durMs = (System.nanoTime() - reqStart) / 1_000_000L;
+                              int slot = idx.getAndIncrement();
+                              latenciesMs[slot] = durMs;
+                              if (durMs > 50) timeouts.incrementAndGet();
+                              latch.countDown();
+                          }
+                      });
+                  }
+                  latch.await();
+                  double wallSec = (System.nanoTime() - tStart) / 1e9;
+                  clients.shutdown();
+
+                  Arrays.sort(latenciesMs);
+                  double avg = Arrays.stream(latenciesMs).average().orElse(0);
+                  long p99 = latenciesMs[(int) (totalRequests * 0.99) - 1];
+                  double rps = totalRequests / wallSec;
+
+                  System.out.printf("%11d | %17.1f | %7.1f | %7d | %d%n",
+                          concurrency, rps, avg, p99, timeouts.get());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy tạo bảng Knee Curve:**
+            ```bash
+            javac StepLoadSaturationDemo.java && java StepLoadSaturationDemo
+            ```
+          * **Đọc điểm bão hòa (Knee Point):** Tại `concurrency = 8` (= `DB_POOL_CAPACITY`), throughput chạm trần ~800 req/s và `p99` vẫn ~10–15 ms; từ `16 -> 64`, throughput **không tăng thêm** mà `p99` và `Timeouts` tăng vọt theo cấp số nhân.
+          * **Case biên tự thử:** Thêm giả lập độ trễ *lock contention* (`Thread.sleep` tăng thêm `0.5 * activeWaiting`) hoặc *retry storm* khi `durMs > 50` để quan sát hiện tượng **thông lượng giảm ngược (retrograde scaling)** giống Universal Scalability Law.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế workload, mô hình phát tải và sai lệch đo lường"
+    cases:
+      - index: 0
+        situation: "Một công cụ phát tải HTTP chỉ gửi request mới khi request trước hoàn tất, khiến lượng tải thực tế giảm mạnh đúng lúc server bắt đầu chậm; báo cáo cho thấy độ trễ trung bình vẫn khá tốt. Đội vận hành cần đánh giá mô hình phát tải khép kín và mức phù hợp của nó với lượng request đến độc lập ngoài thực tế."
+        resolve: "Chuyển công cụ phát tải từ mô hình khép kín (closed-loop với số virtual user cố định chờ phản hồi) sang mô hình mở (open-loop / constant arrival rate) phát request theo tốc độ đến độc lập (ví dụ 1.000 req/s theo phân phối Poisson) với đủ worker/kết nối dự phòng để không tự nghẽn ở phía client. Nhờ vậy khi server chậm đi, hàng đợi và độ trễ tích lũy thực sự bộc lộ đúng với lưu lượng người dùng thật ngoài internet."
+        knowledge: "Mô hình phát tải khép kín (closed-loop) điều tiết tốc độ gửi tỷ lệ nghịch với thời gian phản hồi của server: khi server chậm, client tự động chậm theo nên vô tình bảo vệ server khỏi quá tải và làm đẹp giả tạo số liệu độ trễ. Lưu lượng web công cộng thực tế hoạt động theo mô hình mở (open-loop), nơi người dùng mới tiếp tục đến độc lập bất chấp hệ thống đang chậm."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Trong mô hình **khép kín (closed-loop)** với 10 luồng người dùng ảo, mỗi luồng gửi xong phải chờ server trả lời mới gửi request kế tiếp. Khi server xử lý trong `10 ms`, tải đạt `10 / 0.01 = 1.000 req/s`; nhưng khi server chậm xuống `200 ms`, tải thực tế tự động tụt xuống `10 / 0.2 = 50 req/s`, vô tình "giải cứu" server khỏi hàng đợi và che giấu sự sụp đổ thật ngoài internet.
+          * **Phản ví dụ cấu hình sai:** Dùng JMeter/Gatling chỉ cấu hình `10 virtual users` lặp liên tục thay vì giữ `constantUsersPerSec(1000)` (open-loop).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Kịch bản **Gatling Open Workload Model** chuẩn cho HTTP service, kèm chương trình Java thuần mô phỏng trực tiếp sự khác biệt giữa **Closed-Loop** và **Open-Loop** khi server gặp sự cố chậm cục bộ:
+
+          ```scala
+          // Gatling Open Workload Model (constantUsersPerSec giữ tốc độ đến độc lập)
+          setUp(
+            scn.inject(
+              rampUsersPerSec(100).to(1000).during(60),
+              constantUsersPerSec(1000).during(300) // Open-loop: giữ đúng 1000 req/s kể cả khi server chậm
+            ).protocols(httpProtocol)
+          ).maxDuration(400)
+          ```
+
+          ```java
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Semaphore;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class ClosedVsOpenLoopDemo {
+
+              static final int SERVER_CONCURRENCY = 4;
+
+              public static void main(String[] args) throws Exception {
+                  System.out.println("=== 1. CLOSED-LOOP (4 client chờ nhau khi server chậm 80ms) ===");
+                  simulateClosedLoop(4, 40, 80);
+
+                  System.out.println("\n=== 2. OPEN-LOOP (Giữ cố định 100 req/s khi server chỉ tải được 50 req/s) ===");
+                  simulateOpenLoop(100, 40, 80);
+              }
+
+              static void simulateClosedLoop(int vUsers, int totalReqs, int serverWorkMs) throws Exception {
+                  Semaphore serverSlots = new Semaphore(SERVER_CONCURRENCY);
+                  ExecutorService pool = Executors.newFixedThreadPool(vUsers);
+                  AtomicInteger remaining = new AtomicInteger(totalReqs);
+                  CountDownLatch done = new CountDownLatch(vUsers);
+                  long t0 = System.nanoTime();
+
+                  for (int u = 0; u < vUsers; u++) {
+                      pool.submit(() -> {
+                          try {
+                              while (remaining.getAndDecrement() > 0) {
+                                  serverSlots.acquire();
+                                  try { Thread.sleep(serverWorkMs); } finally { serverSlots.release(); }
+                              }
+                          } catch (InterruptedException ignored) {
+                              Thread.currentThread().interrupt();
+                          } finally {
+                              done.countDown();
+                          }
+                      });
+                  }
+                  done.await();
+                  double elapsedSec = (System.nanoTime() - t0) / 1e9;
+                  pool.shutdown();
+                  System.out.printf("Applied Load = %.1f req/s | Server chưa từng tích tụ hàng đợi!%n",
+                          totalReqs / elapsedSec);
+              }
+
+              static void simulateOpenLoop(int targetRps, int totalReqs, int serverWorkMs) throws Exception {
+                  Semaphore serverSlots = new Semaphore(SERVER_CONCURRENCY);
+                  ExecutorService arrivalPool = Executors.newCachedThreadPool();
+                  CountDownLatch done = new CountDownLatch(totalReqs);
+                  long intervalNs = 1_000_000_000L / targetRps;
+                  long maxLatencyNs = 0;
+
+                  long startNs = System.nanoTime();
+                  long[] durationsMs = new long[totalReqs];
+                  for (int i = 0; i < totalReqs; i++) {
+                      long intendedStartNs = startNs + i * intervalNs;
+                      while (System.nanoTime() < intendedStartNs) { Thread.onSpinWait(); }
+                      final int idx = i;
+                      arrivalPool.submit(() -> {
+                          try {
+                              serverSlots.acquire();
+                              try { Thread.sleep(serverWorkMs); } finally { serverSlots.release(); }
+                          } catch (InterruptedException ignored) {
+                              Thread.currentThread().interrupt();
+                          } finally {
+                              durationsMs[idx] = (System.nanoTime() - intendedStartNs) / 1_000_000L;
+                              done.countDown();
+                          }
+                      });
+                  }
+                  done.await();
+                  arrivalPool.shutdown();
+                  for (long d : durationsMs) maxLatencyNs = Math.max(maxLatencyNs, d);
+                  System.out.printf("Target Arrival = %d req/s | Max Queue+Service Latency = %d ms (bộc lộ quá tải thật)%n",
+                          targetRps, maxLatencyNs);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy kiểm chứng mô hình:**
+            ```bash
+            javac ClosedVsOpenLoopDemo.java && java ClosedVsOpenLoopDemo
+            # Hoặc chạy tải HTTP open-loop thực tế bằng wrk2 (giữ cố định 1000 req/s):
+            # wrk2 -t4 -c200 -d60s -R1000 --latency http://localhost:8080/api/orders
+            ```
+          * **Quan sát kết quả:** Closed-loop tự hạ tốc độ xuống ~50 req/s nên độ trễ luôn phẳng ~80 ms; Open-loop giữ đúng 100 req/s vượt năng lực phục vụ 50 req/s nên độ trễ xếp hàng tăng dốc lộ rõ giới hạn hệ thống.
+          * **Case biên tự thử:** Đổi `targetRps` thành `40 req/s` (dưới trần 50 req/s) để xác minh hệ thống open-loop vẫn ổn định khi còn headroom.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống có sự cố treo ngắn 10 giây mỗi giờ nhưng công cụ benchmark không tạo thêm request trong thời gian chờ phản hồi; kết quả percentile che giấu nhiều yêu cầu đáng lẽ phải đến trong lúc treo. Người học cần xem xét sai lệch do phối hợp thời điểm đo và cách diễn giải phân phối độ trễ."
+        resolve: "Dùng công cụ đo có hỗ trợ hiệu chỉnh Coordinated Omission (như wrk2 hoặc HdrHistogram với chế độ đo thời gian từ lúc dự kiến gửi intended start time chứ không chỉ từ lúc gửi thực tế trên socket). Đảm bảo công cụ phát tải chạy theo lịch thời gian cố định (open-loop) và tách biệt đồng hồ phát lệnh khỏi phản hồi để toàn bộ số request lẽ ra phải đến trong 10 giây treo đều được ghi nhận đầy đủ độ trễ xếp hàng vào histogram."
+        knowledge: "Hiện tượng Coordinated Omission xảy ra khi công cụ đo chỉ ghi nhận một mẫu độ trễ cho khoảng thời gian treo 10 giây vì nó ngừng phát request mới trong lúc chờ mẫu bị kẹt đó, thay vì ghi nhận hàng nghìn request đến trong 10 giây ấy đều phải chờ từ 0 đến 10 giây. Điều này làm sai lệch cực lớn các phân vị p99/p99.9 và khiến các đợt dừng GC hoặc khóa dài biến mất khỏi báo cáo."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Đây là bẫy **Coordinated Omission** (Gil Tene). Khi server bị treo `10.000 ms` (Full GC / failover DB), công cụ chỉ gửi một request kế tiếp sau khi nhận xong phản hồi sẽ chỉ ghi **1 mẫu duy nhất** có độ trễ `10.000 ms` trong cả một phiên 100.000 request -> mẫu đó lọt vào 0.001% và biến mất khỏi `p99.9`! Thực tế ở tải 1.000 req/s, có tới **10.000 request** đã đến trong 10 giây treo đó và phải chịu độ trễ từ `10 ms` tới `10.000 ms`.
+          * **Phản ví dụ công cụ bị sai:** `wrk` bản gốc không có `-R` (chỉ có `wrk2` mới ghi nhận theo *intended schedule*).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần tái tạo đúng sự kiện treo 1 lần trên tổng `1.000` nhịp đến dự kiến (10 ms/request) và tính đối chiếu trực tiếp `p99` **trước hiệu chỉnh (bị Coordinated Omission che giấu)** vs **sau hiệu chỉnh theo `intendedStartTime` (thực tế người dùng chịu)**:
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.List;
+
+          public class CoordinatedOmissionDemo {
+
+              public static void main(String[] args) {
+                  long intervalMs = 10L;   // Tải mục tiêu: 100 req/s (mỗi 10 ms 1 request)
+                  long stallDurationMs = 1_000L; // Mô phỏng server treo 1 giây ở giữa phép đo
+                  long totalWindowMs = 10_000L;  // Cửa sổ đo 10 giây (~1.000 request dự kiến)
+
+                  List<Long> uncoordinatedRaw = new ArrayList<>();
+                  List<Long> coordinatedCorrected = new ArrayList<>();
+
+                  long simulatedClockMs = 0;
+                  int requestIndex = 0;
+                  while (simulatedClockMs < totalWindowMs) {
+                      long intendedStartMs = requestIndex * intervalMs;
+                      long serviceMs = (requestIndex == 50) ? stallDurationMs : 2L;
+                      long actualFinishMs = Math.max(simulatedClockMs, intendedStartMs) + serviceMs;
+
+                      // Cách SAI: Chỉ đo actualFinish - actualStart (bỏ quên các request không được gửi lúc treo)
+                      uncoordinatedRaw.add(serviceMs);
+
+                      // Cách ĐÚNG (HdrHistogram / wrk2): Đo thời gian từ intendedStart và bổ sung mọi nhịp bị trễ trong lúc kẹt
+                      coordinatedCorrected.add(actualFinishMs - intendedStartMs);
+                      long nextClockMs = actualFinishMs;
+                      requestIndex++;
+                      while (requestIndex * intervalMs < nextClockMs && requestIndex * intervalMs < totalWindowMs) {
+                          long missedIntendedMs = requestIndex * intervalMs;
+                          // Request đến trong lúc treo cũng phải chờ ít nhất tới khi server hồi phục + serviceMs
+                          coordinatedCorrected.add((nextClockMs + 2L) - missedIntendedMs);
+                          requestIndex++;
+                      }
+                      simulatedClockMs = nextClockMs;
+                  }
+
+                  Collections.sort(uncoordinatedRaw);
+                  Collections.sort(coordinatedCorrected);
+
+                  System.out.printf("Uncoordinated (SAI)     -> count=%d | p95=%d ms | p99=%d ms%n",
+                          uncoordinatedRaw.size(), pct(uncoordinatedRaw, 95), pct(uncoordinatedRaw, 99));
+                  System.out.printf("CO-Corrected (THỰC TẾ)  -> count=%d | p95=%d ms | p99=%d ms%n",
+                          coordinatedCorrected.size(), pct(coordinatedCorrected, 95), pct(coordinatedCorrected, 99));
+              }
+
+              static long pct(List<Long> sorted, double p) {
+                  int idx = (int) Math.ceil((p / 100.0) * sorted.size()) - 1;
+                  return sorted.get(Math.max(0, Math.min(idx, sorted.size() - 1)));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy kiểm chứng:**
+            ```bash
+            javac CoordinatedOmissionDemo.java && java CoordinatedOmissionDemo
+            ```
+          * **Quan sát đầu ra:** Dù có một lần treo `1.000 ms`, `Uncoordinated` báo `p99 = 2 ms` (che giấu hoàn toàn sự cố!), trong khi `CO-Corrected` vạch trần `p95` và `p99` lên hàng trăm ms đúng như trải nghiệm người dùng thật.
+          * **Áp dụng công cụ thực chiến:** Dùng `wrk2 -R<rate> -L` hoặc `Histogram.recordValueWithExpectedInterval(value, expectedIntervalBetweenValueSamples)` trong thư viện `org.hdrhistogram:HdrHistogram`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng tìm kiếm sản phẩm được benchmark bằng 10 từ khóa phổ biến, trong khi dữ liệu production có hàng triệu từ khóa hiếm, bộ lọc phức tạp và tỷ lệ truy vấn lặp khác nhau. Nhóm cần xác định mẫu workload phản ánh phân phối request và khả năng thiên lệch khi dùng dữ liệu thuận lợi."
+        resolve: "Xây dựng bộ workload tổng hợp dựa trên phân tích log truy vấn production (hoặc replay lưu lượng ẩn danh thực tế): tái tạo đúng phân phối tần suất từ khóa kiểu đuôi dài (Zipfian distribution với tỷ lệ từ khóa hiếm thực tế), tỷ lệ các tổ hợp bộ lọc đa điều kiện và tỷ lệ cache hit/miss thật. Tránh dùng danh sách 10 từ khóa tĩnh vốn cho phép mọi tầng cache trả về 100% hit giả tạo."
+        knowledge: "Hiệu năng của hệ thống tìm kiếm và bộ nhớ đệm phụ thuộc rất mạnh vào tỷ lệ phân bố khóa (key skew) và tính đa dạng của truy vấn. Benchmark bằng vài từ khóa phổ biến tạo ra hiện tượng cache hit ảo 100% ở cả ứng dụng lẫn DB/OS page cache, làm lu mờ chi phí truy xuất đĩa, kết hợp inverted index và truy vấn phức tạp ngoài thực tế."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Khi tập mẫu chỉ có 10 từ khóa phổ biến (`"iphone"`, `"laptop"`...), toàn bộ 10 truy vấn lập tức lọt gọn vào Redis/in-memory cache và OS page cache sau giây đầu tiên -> **tỷ lệ cache hit đạt 100% giả tạo**. Trên production, phân phối từ khóa tuân theo **quy luật Zipfian (đuôi dài)**: một nhóm đầu phổ biến, nhưng 30–50% lượt tìm kiếm là từ khóa hiếm + bộ lọc (`price`, `brand`, `in_stock`) gây cache miss và quét chỉ mục nặng nề.
+          * **Phản ví dụ thường gặp:** Dùng mảng `KEYWORDS = {"a", "b", ..., "j"}` lặp vòng tròn để benchmark Elasticsearch hoặc dịch vụ tìm kiếm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần tự chạy tạo bộ sinh workload **Zipfian + bộ lọc tổ hợp đa điều kiện**, chạy đối chiếu tỷ lệ cache hit và độ trễ giữa **10-Hot-Keys** vs **Zipfian Long-Tail (100.000 từ khóa)**:
+
+          ```java
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+          import java.util.Random;
+
+          public class ZipfianWorkloadBenchmark {
+
+              static final int CACHE_CAPACITY = 500;
+
+              public static void main(String[] args) {
+                  runWorkload("SAI: 10 từ khóa phổ biến", 10, 20_000, false);
+                  runWorkload("ĐÚNG: Phân phối Zipfian đuôi dài (50,000 khóa + filter)", 50_000, 20_000, true);
+              }
+
+              static void runWorkload(String title, int keySpace, int queries, boolean useZipfAndFilters) {
+                  Map<String, String> lruCache = new LinkedHashMap<>(CACHE_CAPACITY, 0.75f, true) {
+                      @Override
+                      protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                          return size() > CACHE_CAPACITY;
+                      }
+                  };
+
+                  double[] cdf = useZipfAndFilters ? buildZipfCdf(keySpace, 0.95) : null;
+                  Random rng = new Random(42L);
+                  int hits = 0;
+                  long totalCostUnits = 0;
+
+                  for (int i = 0; i < queries; i++) {
+                      int termId = useZipfAndFilters ? sampleZipf(cdf, rng) : rng.nextInt(keySpace);
+                      String filterSuffix = useZipfAndFilters ? ("|cat=" + rng.nextInt(8) + "|sort=" + (i % 3)) : "";
+                      String queryKey = "q" + termId + filterSuffix;
+
+                      if (lruCache.containsKey(queryKey)) {
+                          hits++;
+                          totalCostUnits += 1; // Cache hit: ~1 ms
+                      } else {
+                          lruCache.put(queryKey, "result");
+                          totalCostUnits += 35; // Cache miss + inverted index scan: ~35 ms
+                      }
+                  }
+
+                  double hitRate = (hits * 100.0) / queries;
+                  double avgCost = (double) totalCostUnits / queries;
+                  System.out.printf("%s -> CacheHit=%.1f%% | AvgCost=%.2f ms/query%n", title, hitRate, avgCost);
+              }
+
+              static double[] buildZipfCdf(int n, double skew) {
+                  double[] cdf = new double[n];
+                  double sum = 0;
+                  for (int i = 1; i <= n; i++) {
+                      sum += 1.0 / Math.pow(i, skew);
+                      cdf[i - 1] = sum;
+                  }
+                  for (int i = 0; i < n; i++) cdf[i] /= sum;
+                  return cdf;
+              }
+
+              static int sampleZipf(double[] cdf, Random rng) {
+                  double u = rng.nextDouble();
+                  int lo = 0, hi = cdf.length - 1;
+                  while (lo < hi) {
+                      int mid = (lo + hi) >>> 1;
+                      if (cdf[mid] < u) lo = mid + 1; else hi = mid;
+                  }
+                  return lo;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy kiểm chứng tác động cache miss và độ trễ trung bình:**
+            ```bash
+            javac ZipfianWorkloadBenchmark.java && java ZipfianWorkloadBenchmark
+            ```
+          * **Kết quả mong đợi:** Mẫu 10 từ khóa cho `CacheHit ~100%` (`~1 ms`), trong khi workload Zipfian 50.000 từ khóa + tổ hợp filter làm tụt CacheHit và tăng chi phí trung bình gấp nhiều lần — sát với thực tế tìm kiếm hơn.
+          * **Case biên tự thử:** Thử giảm tham số `skew` từ `0.95` xuống `0.50` (phân phối phẳng hơn, nhiều truy vấn đuôi dài hơn) và tăng `CACHE_CAPACITY` để tính bài toán chi phí RAM vs SLA tìm kiếm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một thử nghiệm truy vấn cơ sở dữ liệu cho tốc độ rất cao ở lần thứ hai vì trang dữ liệu đã ở bộ nhớ đệm; sau khi khởi động lại server, thời gian truy vấn lần đầu vượt SLA. Nhóm cần phân biệt kịch bản cache nóng, cache lạnh và điều kiện mà mỗi số đo đại diện."
+        resolve: "Tách biệt rõ hai bài đo độc lập trong kịch bản kiểm thử: đo kịch bản cache lạnh (cold-cache: xóa OS page cache, khởi động lại DB hoặc dùng truy vấn chưa từng nạp vào buffer pool) để đánh giá trường hợp xấu nhất sau deploy/khởi động lại, và đo kịch bản cache nóng (warm-cache) đại diện cho trạng thái vận hành ổn định sau warmup. Nếu cold-cache vượt SLA, thiết lập quy trình làm nóng cache chủ động (cache pre-warming) trước khi mở traffic cho node mới và tối ưu chỉ mục giảm I/O đĩa."
+        knowledge: "Tốc độ đọc từ RAM (buffer pool / OS page cache) nhanh hơn đọc từ SSD/đĩa hàng chục đến hàng trăm lần. Kịch bản warm-cache đo hiệu năng ở trạng thái ổn định khi working set đã nằm trong RAM, còn cold-cache đo hiệu năng chịu I/O vật lý thực sự khi bộ đệm trống; gộp chung hoặc chỉ báo cáo warm-cache sẽ che giấu rủi ro sập SLA lúc khởi động lại hoặc chuyển đổi dự phòng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Truy xuất trang dữ liệu từ **Buffer Pool / OS Page Cache (RAM)** chỉ mất vài trăm micro giây, còn đọc từ đĩa vật lý (HDD/SSD) trong tình huống **Cold Cache** mất hàng chục đến hàng trăm mili giây cho mỗi I/O ngẫu nhiên (*random page read*). Nếu phép đo chỉ chạy nối tiếp 5 lần trên cùng ID rồi bỏ lần 1 đi, báo cáo chỉ phản ánh **Warm Cache** và hoàn toàn mù trước rủi ro vượt SLA sau khi restart DB hoặc failover sang replica mới.
+          * **Phản ví dụ cấu hình sai:** Chạy cùng một truy vấn `WHERE category_id = 42` 100 lần rồi lấy giá trị trung bình làm SLA khởi động lại.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Quy trình & script **tách biệt bài đo Cold-Cache vs Warm-Cache trên PostgreSQL/Linux**, kèm **SQL tạo Covering Index / Pre-warming (`pg_prewarm`)** để kiểm soát cả hai kịch bản:
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          SQL_QUERY="SELECT id, sku, price, stock FROM products WHERE category_id = 42 AND active = true ORDER BY updated_at DESC LIMIT 50;"
+
+          echo "=== KỊCH BẢN 1: COLD-CACHE (Khởi động lại DB + Xóa OS Page Cache) ==="
+          sudo systemctl stop postgresql
+          sync && echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
+          sudo systemctl start postgresql
+          psql -U postgres -d appdb -c "EXPLAIN (ANALYZE, BUFFERS) $SQL_QUERY"
+
+          echo "=== KỊCH BẢN 2: WARM-CACHE (Working set đã nằm trong Shared Buffers) ==="
+          psql -U postgres -d appdb -c "EXPLAIN (ANALYZE, BUFFERS) $SQL_QUERY"
+
+          echo "=== KHẮC PHỤC COLD-CACHE: Tối ưu Covering Index + pg_prewarm trước khi nhận traffic ==="
+          psql -U postgres -d appdb -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_products_cat_active_cov ON products (category_id, active, updated_at DESC) INCLUDE (id, sku, price, stock);"
+          psql -U postgres -d appdb -c "CREATE EXTENSION IF NOT EXISTS pg_prewarm; SELECT pg_prewarm('idx_products_cat_active_cov');"
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Bằng chứng bắt buộc đọc trong `EXPLAIN (ANALYZE, BUFFERS)`:**
+            * Ở **Cold-Cache**, để ý dòng `Buffers: shared read=1850` (đọc I/O từ đĩa/OS) và `I/O Timings`.
+            * Ở **Warm-Cache**, dòng tương ứng chuyển thành `Buffers: shared hit=1850` (truy xuất từ RAM) nên thời gian giảm hàng chục lần.
+          * **Case biên tự thử:** Đánh giá độ lớn *working set*: chạy benchmark với tham số ngẫu nhiên `category_id` trải đều trên bảng lớn hơn `shared_buffers` để xem tỷ lệ `shared hit` vs `shared read` khi tải thực tế không đủ RAM chứa toàn bộ dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hai cấu hình xử lý sự kiện Java được đo với cùng tổng số request nhưng một kịch bản có một luồng, kịch bản kia có 64 luồng; cấu hình thắng ở đơn luồng lại kém ở tải thực vì tranh chấp khóa. Người học cần lựa chọn số luồng, mức cạnh tranh và trạng thái chia sẻ phù hợp với mục tiêu benchmark."
+        resolve: "Thiết lập số luồng và mô hình chia sẻ dữ liệu trong JMH (@Threads(N) kết hợp @State(Scope.Benchmark) cho dữ liệu dùng chung và @State(Scope.Thread) cho dữ liệu riêng từng luồng) tương ứng với mức độ đồng thời thực tế của dịch vụ trên production. Đo quét qua nhiều mức luồng (1, 4, 16, 64 luồng) để vẽ đường cong mở rộng (scalability curve) và dùng JFR/async-profiler (-prof lock hoặc wall-clock lock profiling) nhận diện điểm nghẽn tranh chấp khóa (synchronized, ConcurrentHashMap hot bucket, false sharing)."
+        knowledge: "Benchmark đơn luồng (@Threads(1)) chỉ đo chi phí thực thi thuần túy và bỏ qua hoàn toàn chi phí đồng bộ hóa, tranh chấp khóa (lock contention), thao tác atomic CAS và hiện tượng chia sẻ giả dòng cache (false sharing) giữa các nhân CPU. Một thuật toán nhanh ở 1 luồng nhưng dùng khóa toàn cục có thể suy giảm thảm hại khi mở rộng lên 64 luồng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Ở 1 luồng (`@Threads(1)`), các cơ chế khóa như `synchronized`, `ReentrantLock` hay `AtomicLong` hầu như **không có tranh chấp (uncontended)** nên chi phí cực thấp. Khi mở rộng lên `64` luồng trên một cấu trúc dùng chung (`Scope.Benchmark`), hàng chục nhân CPU liên tục giành giật cùng một monitor hoặc một *cache line* (bouncing / CAS retry / context switch), khiến phương án thắng ở 1 luồng bị đảo ngược hoàn toàn.
+          * **Phản ví dụ:** Chạy JMH mặc định (`@Threads(1)`) cho một bộ đếm hoặc bộ đệm sự kiện dùng `synchronized` rồi kết luận nó nhanh hơn `LongAdder` / sharded structure khi deploy lên server 64 core.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần tự chạy thực hiện benchmark quét qua `1 -> 4 -> 16 -> 64` luồng để vẽ đường cong mở rộng giữa **Global `synchronized` Counter** vs **`LongAdder` (striped cells giảm contention)**, kèm cấu hình JMH tương đương:
+
+          ```java
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.atomic.LongAdder;
+
+          public class ThreadContentionScalabilityDemo {
+
+              static final int OPS_PER_THREAD = 200_000;
+
+              static class SynchronizedCounter {
+                  private long count;
+                  synchronized void inc() { count++; }
+                  synchronized long get() { return count; }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  int[] threadCounts = {1, 4, 16, 64};
+                  System.out.println("Threads | Sync(ms) | Sync(Mops/s) | LongAdder(ms) | LongAdder(Mops/s)");
+                  for (int t : threadCounts) {
+                      long syncMs = benchSync(t);
+                      long adderMs = benchAdder(t);
+                      double totalMops = (t * (double) OPS_PER_THREAD) / 1_000_000.0;
+                      System.out.printf("%7d | %8d | %12.2f | %13d | %17.2f%n",
+                              t, syncMs, totalMops / (syncMs / 1000.0),
+                              adderMs, totalMops / (adderMs / 1000.0));
+                  }
+              }
+
+              static long benchSync(int threads) throws Exception {
+                  SynchronizedCounter counter = new SynchronizedCounter();
+                  return runParallel(threads, counter::inc);
+              }
+
+              static long benchAdder(int threads) throws Exception {
+                  LongAdder adder = new LongAdder();
+                  return runParallel(threads, adder::increment);
+              }
+
+              static long runParallel(int threads, Runnable op) throws Exception {
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  CountDownLatch ready = new CountDownLatch(threads);
+                  CountDownLatch start = new CountDownLatch(1);
+                  CountDownLatch done = new CountDownLatch(threads);
+
+                  for (int i = 0; i < threads; i++) {
+                      pool.submit(() -> {
+                          ready.countDown();
+                          try { start.await(); } catch (InterruptedException ignored) {}
+                          for (int k = 0; k < OPS_PER_THREAD; k++) op.run();
+                          done.countDown();
+                      });
+                  }
+                  ready.await();
+                  long t0 = System.nanoTime();
+                  start.countDown();
+                  done.await();
+                  long ms = Math.max(1L, (System.nanoTime() - t0) / 1_000_000L);
+                  pool.shutdown();
+                  return ms;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh biên dịch và chạy quét mức luồng:**
+            ```bash
+            javac ThreadContentionScalabilityDemo.java && java ThreadContentionScalabilityDemo
+            # Hoặc với JMH trên project thực tế (kèm JFR lock contention profiler):
+            # java -jar target/benchmarks.jar -t 1,4,16,64 -prof jfr:dir=./jfr-lock
+            ```
+          * **Quan sát kết quả:** Ở `1` luồng, `SynchronizedCounter` nhanh ngang hoặc nhỉnh hơn nhờ ít cấp phát; từ `16` đến `64` luồng, thông lượng `SynchronizedCounter` sụp đổ trong khi `LongAdder` tiếp tục mở rộng tuyến tính nhờ phân tán ô đếm trên các *cache line* riêng.
+          * **Case biên tự thử:** Đổi phép đo sang dùng `AtomicLong` (lock-free nhưng vẫn tranh chấp cùng 1 địa chỉ bộ nhớ cho lệnh CAS) ở `64` luồng để thấy CAS spinning cũng gây suy giảm mạnh so với sharding (`LongAdder`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm đánh giá tốc độ truy xuất sản phẩm bằng cơ sở dữ liệu chứa 10.000 dòng, nhưng production có 300 triệu dòng và chỉ mục thường xuyên bị cập nhật. Đội phát triển cần xác định quy mô dữ liệu, phân phối khóa và trạng thái lưu trữ cần tái tạo trước khi dùng kết quả để quyết định kiến trúc."
+        resolve: "Tạo tập dữ liệu kiểm thử có quy mô đủ lớn để vượt kích thước RAM buffer pool (hoặc tái tạo cấu trúc phân bố khóa, độ sâu cây B-Tree và tỷ lệ đọc/ghi song song tương đương production trên môi trường staging riêng), thay vì ngoại suy tuyến tính từ bảng 10.000 dòng nằm gọn trong bộ nhớ. Kết hợp đo cùng lúc thao tác ghi/cập nhật nền để phản ánh đúng chi phí phân mảnh chỉ mục, khóa trang và kiểm tra kế hoạch thực thi (EXPLAIN ANALYZE)."
+        knowledge: "Hiệu năng hệ quản trị cơ sở dữ liệu thay đổi phi tuyến theo quy mô dữ liệu vì sự chuyển pha từ nằm hoàn toàn trong RAM (in-memory working set) sang phải truy cập I/O đĩa khi bảng và chỉ mục phình lớn hơn bộ nhớ đệm, đồng thời độ sâu cây chỉ mục B-Tree và mức phân mảnh trang cũng tăng lên. Kết quả từ bảng nhỏ 10.000 dòng thường làm bộ tối ưu chọn kế hoạch khác hẳn bảng 300 triệu dòng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Bảng `10.000` dòng chỉ chiếm vài MB nên **nằm gọn 100% trong RAM buffer pool**, cây B-Tree chỉ sâu 2 tầng và bộ tối ưu truy vấn (*query planner*) thậm chí có thể chọn `Seq Scan` cực nhanh! Khi lên `300 triệu` dòng (vài chục–hàng trăm GB), working set vượt xa RAM, cây B-Tree sâu 4–5 tầng, mỗi cập nhật gây phân mảnh trang (*index bloat / page split*) và tạo áp lực I/O ngẫu nhiên phi tuyến.
+          * **Phản ví dụ sai:** Ngoại suy từ kết quả `0.4 ms` trên DB dev 10.000 dòng sang production 300 triệu dòng không kèm tải ghi đồng thời.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Bộ script **SQL tạo dữ liệu quy mô lớn + phân phối khóa lệch + kiểm tra kế hoạch thực thi**, kết hợp **workload hỗn hợp đọc/ghi `pgbench`** mô phỏng tình trạng vừa truy vấn vừa cập nhật chỉ mục liên tục:
+
+          ```sql
+          -- schema_and_seed.sql (PostgreSQL: mô phỏng quy mô lớn vượt RAM + khóa Zipfian/lệch)
+          CREATE TABLE IF NOT EXISTS products_bench (
+              id          BIGSERIAL PRIMARY KEY,
+              merchant_id INT NOT NULL,
+              category_id INT NOT NULL,
+              price       NUMERIC(12, 2) NOT NULL,
+              stock       INT NOT NULL,
+              updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+          );
+
+          CREATE INDEX IF NOT EXISTS idx_products_merchant_cat
+              ON products_bench (merchant_id, category_id) INCLUDE (price, stock);
+
+          -- Sinh dữ liệu lớn (ví dụ 20M–50M dòng trên staging lớn hơn shared_buffers)
+          INSERT INTO products_bench (merchant_id, category_id, price, stock, updated_at)
+          SELECT
+              -- Phân phối lệch: 20% merchant lớn chiếm phần lớn sản phẩm
+              CASE WHEN random() < 0.8 THEN (random() * 50)::int ELSE (random() * 50000)::int END,
+              (random() * 200)::int,
+              round((random() * 10000 + 10)::numeric, 2),
+              (random() * 500)::int,
+              now() - (random() * interval '365 days')
+          FROM generate_series(1, 20000000);
+
+          ANALYZE products_bench;
+          ```
+
+          ```sql
+          -- mixed_rw_workload.sql (dùng cho pgbench -c 32 -j 8 -T 120 -f mixed_rw_workload.sql)
+          \set m_id random(1, 50)
+          \set c_id random(1, 200)
+          \set p_id random(1, 20000000)
+          SELECT id, price, stock FROM products_bench WHERE merchant_id = :m_id AND category_id = :c_id LIMIT 20;
+          UPDATE products_bench SET stock = stock - 1, updated_at = now() WHERE id = :p_id AND stock > 0;
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy benchmark hỗn hợp đọc/ghi và kiểm tra kế hoạch thực thi:**
+            ```bash
+            psql -U postgres -d benchdb -f schema_and_seed.sql
+            psql -U postgres -d benchdb -c "EXPLAIN (ANALYZE, BUFFERS) SELECT id, price, stock FROM products_bench WHERE merchant_id = 5 AND category_id = 12 LIMIT 20;"
+            pgbench -U postgres -d benchdb -n -c 32 -j 8 -T 120 -f mixed_rw_workload.sql --progress=10
+            ```
+          * **Tiêu chí xác minh:** Quan sát tỷ lệ `Buffers: shared read` vs `hit`, kiểm tra `Index Only Scan` / `Index Scan` có ổn định với cả merchant phổ biến lẫn merchant hiếm không, và theo dõi p99 khi `UPDATE` gây tranh chấp khóa dòng và ghi WAL.
+          * **Case biên tự thử:** Cập nhật cột nằm **trong chính index** (`category_id` thay vì `stock`) ở bước `UPDATE` để đo chi phí bổ sung khi vô hiệu hóa HOT update (*Heap-Only Tuples*) và làm phình chỉ mục B-Tree.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phạm vi đo, trạng thái JMH và bộ chỉ số bộ nhớ - GC"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ Java gọi API tỷ giá bên ngoài; benchmark thay API bằng mock trả kết quả tức thì và báo throughput tăng gấp mười sau một lần refactor, trong khi người dùng vẫn phải chờ mạng và retry. Nhóm cần phân biệt mục tiêu đo từng thành phần với mục tiêu đo hành vi đầu cuối và những độ trễ đang bị loại khỏi phép đo."
+        resolve: "Xác định rạch ròi phạm vi bài đo: dùng mock tức thì chỉ để đo chi phí CPU/serialization nội bộ của dịch vụ (component benchmark), tuyệt đối không dùng kết quả đó để dự báo throughput hay độ trễ đầu cuối cho người dùng. Để đánh giá cải thiện đầu cuối (end-to-end benchmark), chạy kiểm thử tải trên môi trường tích hợp có trình giả lập mạng/dịch vụ ngoài phản ánh đúng phân phối độ trễ mạng, timeout và tỷ lệ lỗi retry thực tế."
+        knowledge: "Theo định luật Amdahl, khi thay phụ thuộc mạng chậm bằng mock trả về trong 0 ms, đã loại bỏ phần chiếm phần lớn thời gian thực thi (dominant bottleneck) khỏi phép đo, khiến mọi cải tiến nhỏ ở phần CPU nội bộ trông như tăng tốc gấp nhiều lần. Component benchmark và end-to-end benchmark trả lời hai câu hỏi khác nhau và không thể thay thế cho nhau."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Khi thay lời gọi API tỷ giá (`~80 ms` mạng + `3%` retry mất `240 ms`) bằng mock trả về trong `0 ms`, phép đo đã **loại bỏ 95% tổng thời gian thực tế** và chỉ còn đo `~2 ms` xử lý CPU nội bộ. Nếu refactor giảm phần CPU nội bộ từ `2 ms` xuống `0.2 ms`, benchmark dùng mock báo tăng tốc **10x**, nhưng ngoài production tổng thời gian đầu cuối chỉ giảm từ `82.0 ms` xuống `80.2 ms` (~2.2%!).
+          * **Phản ví dụ cấu hình sai:**
+            ```java
+            // SAI khi dùng để dự báo SLA người dùng cuối: mock trả tức thì không độ trễ mạng, không lỗi retry
+            FxRateClient fakeClient = currency -> BigDecimal.valueOf(25_400);
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Dưới đây là (A) cấu hình **WireMock Fault & Latency Injection** đại diện chính xác môi trường đầu cuối cho bài đo tích hợp, và (B) chương trình Java thuần kiểm chứng đối chiếu trực tiếp giữa **Component Benchmark (Mock 0 ms)** và **End-to-End Benchmark (Realistic Latency + Retry)**:
+
+          ```json
+          // wiremock/mappings/fx-rate-realistic.json (tiêm độ trễ log-normal + 5% lỗi 503 kích hoạt retry)
+          {
+            "request": { "method": "GET", "urlPath": "/v1/rates/USD-VND" },
+            "response": {
+              "status": 200,
+              "jsonBody": { "rate": 25410.0 },
+              "delayDistribution": { "type": "lognormal", "median": 65.0, "sigma": 0.45 }
+            }
+          }
+          ```
+
+          ```java
+          import java.util.Random;
+
+          public class ComponentVsE2EBenchmarkDemo {
+
+              public static void main(String[] args) {
+                  int ops = 2_000;
+                  // Refactor CPU nội bộ: bản cũ 2.0 ms -> bản mới 0.2 ms (nhanh hơn 10x ở phần CPU!)
+                  double cpuBeforeMs = 2.0;
+                  double cpuAfterMs = 0.2;
+
+                  System.out.println("=== 1. COMPONENT BENCHMARK (Mock 0 ms mạng) ===");
+                  double mockSpeedup = cpuBeforeMs / cpuAfterMs;
+                  System.out.printf("Before=%.2f ms | After=%.2f ms | Tuyên bố ảo=%.1fx%n",
+                          cpuBeforeMs, cpuAfterMs, mockSpeedup);
+
+                  System.out.println("\n=== 2. END-TO-END BENCHMARK (Mạng ~65 ms + 5% retry tốn thêm 130 ms) ===");
+                  Random rng = new Random(7L);
+                  double sumBefore = 0, sumAfter = 0;
+                  for (int i = 0; i < ops; i++) {
+                      double networkMs = 50.0 + rng.nextDouble() * 35.0;
+                      double retryMs = (rng.nextDouble() < 0.05) ? 130.0 : 0.0;
+                      sumBefore += cpuBeforeMs + networkMs + retryMs;
+                      sumAfter += cpuAfterMs + networkMs + retryMs;
+                  }
+                  double avgBefore = sumBefore / ops;
+                  double avgAfter = sumAfter / ops;
+                  System.out.printf("E2E Before=%.2f ms | E2E After=%.2f ms | Lợi ích thực tế=%.2f%%%n",
+                          avgBefore, avgAfter, ((avgBefore - avgAfter) / avgBefore) * 100.0);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy kiểm chứng phép đối chiếu:**
+            ```bash
+            javac ComponentVsE2EBenchmarkDemo.java && java ComponentVsE2EBenchmarkDemo
+            ```
+          * **Quy tắc báo cáo hai tầng:** Luôn gắn nhãn rõ trên mọi biểu đồ: *Micro/Component Metric (Mocked I/O — chỉ đo CPU nội bộ)* vs *End-to-End Metric (Realistic Network + Retry — phản ánh trải nghiệm khách hàng)*.
+          * **Case biên tự thử:** Thử bổ sung tầng **Local TTL Cache (hit rate 90%)** cho API tỷ giá để thấy tốc độ E2E cải thiện nhảy vọt vì tác động đúng vào *dominant bottleneck*.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một benchmark dùng JMH đặt trạng thái mutable chung cho mọi thread, khiến các lượt gọi thay đổi dữ liệu đầu vào và một số lượt phải chờ đồng bộ hóa; số đo không còn đại diện cho hàm thuần ban đầu. Người học cần phân tích phạm vi chia sẻ state, tính cô lập giữa lần chạy và chi phí tranh chấp phát sinh từ bộ đo."
+        resolve: "Đặt đối tượng @State(Scope.Thread) khi mục tiêu là đo hiệu năng nội tại của hàm thuần độc lập ở mỗi luồng, bảo đảm mỗi luồng có bản sao dữ liệu đầu vào riêng không tranh chấp. Nếu hàm thực thi có làm thay đổi trạng thái nội bộ của đầu vào, dùng đầu vào bất biến hoặc reset sạch trạng thái qua @Setup phù hợp (lưu ý Level.Invocation có thể làm nhiễu với hàm quá nhanh, nên ưu tiên thiết kế thao tác bất biến hoặc vòng dữ liệu xoay vòng lớn hơn). Chỉ dùng Scope.Benchmark khi thực sự muốn đo độ tranh chấp trên tài nguyên chia sẻ."
+        knowledge: "Trong JMH, Scope.Benchmark tạo một thể hiện @State duy nhất dùng chung cho mọi worker thread, còn Scope.Thread cấp một thể hiện riêng cho từng luồng. Khi vô tình chia sẻ state khả biến của bộ khung đo giữa các luồng, chi phí đồng bộ hóa và biến đổi dữ liệu đầu vào của chính bộ harness sẽ làm ô nhiễm phép đo hàm thuần."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Đặt `@State(Scope.Benchmark)` cho dữ liệu đầu vào của hàm thuần khi chạy đa luồng (`@Threads(8)`) ép 8 luồng dùng chung đúng một instance trạng thái. Nếu trạng thái đó là `List` / `StringBuilder` / `SimpleDateFormat` bị biến đổi (`mutate`) hoặc có `synchronized`, các worker thread vừa làm sai lệch dữ liệu của nhau vừa chờ khóa do chính **cấu trúc test harness** tạo ra, chứ không phải từ hàm cần đo!
+          * **Phản ví dụ cấu hình JMH bị ô nhiễm bởi `Scope.Benchmark`:**
+            ```java
+            @State(Scope.Benchmark) // SAI cho dữ liệu đầu vào riêng của hàm thuần!
+            public class BrokenSharedState {
+                final StringBuilder buffer = new StringBuilder(); // Bị race condition & phình bộ nhớ vô hạn
+            }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tách bạch hai lớp `@State` rõ ràng trong **JMH**: `ThreadIsolatedState` (`@State(Scope.Thread)`) cho benchmark hàm thuần không tranh chấp, và `ContendedResourceState` (`@State(Scope.Benchmark)`) chỉ khi cố ý đo chi phí cạnh tranh khóa:
+
+          ```java
+          package com.example.benchmark;
+
+          import org.openjdk.jmh.annotations.Benchmark;
+          import org.openjdk.jmh.annotations.BenchmarkMode;
+          import org.openjdk.jmh.annotations.Fork;
+          import org.openjdk.jmh.annotations.Level;
+          import org.openjdk.jmh.annotations.Measurement;
+          import org.openjdk.jmh.annotations.Mode;
+          import org.openjdk.jmh.annotations.OutputTimeUnit;
+          import org.openjdk.jmh.annotations.Scope;
+          import org.openjdk.jmh.annotations.Setup;
+          import org.openjdk.jmh.annotations.State;
+          import org.openjdk.jmh.annotations.Threads;
+          import org.openjdk.jmh.annotations.Warmup;
+
+          import java.util.concurrent.TimeUnit;
+
+          @BenchmarkMode(Mode.AverageTime)
+          @OutputTimeUnit(TimeUnit.NANOSECONDS)
+          @Warmup(iterations = 4, time = 1, timeUnit = TimeUnit.SECONDS)
+          @Measurement(iterations = 5, time = 1, timeUnit = TimeUnit.SECONDS)
+          @Fork(2)
+          @Threads(8)
+          public class JmhStateScopeBenchmark {
+
+              @State(Scope.Thread)
+              public static class ThreadIsolatedState {
+                  // Mỗi trong 8 thread sở hữu bản sao riêng -> không tranh chấp từ harness
+                  StringBuilder reusableBuilder;
+                  String[] inputs;
+                  int idx;
+
+                  @Setup(Level.Iteration)
+                  public void initPerThread() {
+                      reusableBuilder = new StringBuilder(128);
+                      inputs = new String[]{"TX-1001", "TX-1002", "TX-1003", "TX-1004"};
+                      idx = 0;
+                  }
+              }
+
+              @State(Scope.Benchmark)
+              public static class ContendedSharedState {
+                  // CỐ Ý dùng chung cho 8 thread để đo chi phí đồng bộ hóa trên tài nguyên chia sẻ
+                  final StringBuffer threadSafeShared = new StringBuffer(128);
+              }
+
+              @Benchmark
+              public int pureFunctionThreadIsolated(ThreadIsolatedState state) {
+                  // Reset nhẹ độ dài thay vì Level.Invocation để tránh chi phí harness
+                  state.reusableBuilder.setLength(0);
+                  String id = state.inputs[state.idx++ & 3];
+                  state.reusableBuilder.append("ORDER:").append(id).append(":OK");
+                  return state.reusableBuilder.length();
+              }
+
+              @Benchmark
+              public int intentionallyContendedBenchmark(ContendedSharedState state) {
+                  // Chỉ dùng Scope.Benchmark khi bài toán thực sự cần đo synchronized contention
+                  synchronized (state.threadSafeShared) {
+                      state.threadSafeShared.setLength(0);
+                      state.threadSafeShared.append("ORDER:TX:OK");
+                      return state.threadSafeShared.length();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy kiểm chứng ở cả 1 luồng và 8 luồng:**
+            ```bash
+            java -jar target/benchmarks.jar JmhStateScopeBenchmark -t 1
+            java -jar target/benchmarks.jar JmhStateScopeBenchmark -t 8
+            ```
+          * **Tiêu chí xác minh:** Ở `-t 8`, `pureFunctionThreadIsolated` vẫn giữ nguyên độ trễ ~20–30 ns/op (không tăng khi tăng luồng), còn `intentionallyContendedBenchmark` chậm đi hàng chục lần do tranh chấp khóa trên `Scope.Benchmark`.
+          * **Case biên tự thử:** Thử tách biến `idx` sang `Scope.Benchmark` với `volatile int` để quan sát ngay cả một phép đọc/ghi biến đếm chia sẻ giữa 8 luồng cũng gây *cache-line bouncing* làm sai lệch kết quả hàm thuần.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm thay thuật toán tạo đối tượng để giảm lượng cấp phát byte trên mỗi yêu cầu; benchmark chỉ đo thời gian chạy nên không phát hiện mức tiêu thụ bộ nhớ và tần suất GC thay đổi mạnh dưới tải kéo dài. Người học cần xác định tập chỉ số hiệu năng phù hợp với yêu cầu bộ nhớ và độ trễ của ứng dụng."
+        resolve: "Bổ sung bộ chỉ số tài nguyên đầy đủ song song với thời gian chạy: đo số byte cấp phát trên mỗi yêu cầu (gc.alloc.rate.norm từ -prof gc của JMH), lượng heap sống (live set size sau Full GC), tần suất/thời gian dừng GC (-Xlog:gc*) và chạy bài kiểm tra độ bền (soak test) kéo dài hàng giờ dưới tải ổn định. Đối chiếu cả p99 latency lẫn footprint bộ nhớ trước khi chốt phương án thuật toán."
+        knowledge: "Trong JVM, cấp phát đối tượng ngắn hạn trên TLAB có chi phí tức thời rất rẻ nên một phép microbenchmark ngắn dễ bỏ qua sự khác biệt về áp lực bộ nhớ. Tuy nhiên dưới tải kéo dài, tốc độ cấp phát byte/request quyết định trực tiếp tần suất Minor/Major GC, mức tiêu thụ CPU của bộ thu gom rác và các đỉnh độ trễ đuôi (allocation stalls)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Cấp phát đối tượng trên JVM sử dụng con trỏ **TLAB (Thread-Local Allocation Buffer)** rất nhanh (*bump-the-pointer* chỉ vài nan giây), nên phép đo ngắn 5 giây chỉ nhìn vào thời gian CPU trung bình sẽ tưởng hai thuật toán tạo `10 KB/req` vs `200 B/req` nhanh như nhau! Nhưng khi chạy tải kéo dài (*soak test*), thuật toán `10 KB/req` kích hoạt GC liên tục, chiếm CPU nền và đẩy độ trễ `p99` tăng vọt hoặc gây *allocation stall*.
+          * **Phản ví dụ thiếu chỉ số:** Báo cáo chỉ ghi `throughput = 120,000 ops/s` mà bỏ trống `gc.alloc.rate.norm`, `gc.count`, `gc.time` và `live heap footprint`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần tự chạy thực hiện bài đo song hành **Thời gian chạy + Tổng số lần GC + Thời gian dừng GC + Byte cấp phát trên mỗi thao tác** thông qua `ThreadMXBean` (`com.sun.management.ThreadMXBean.getThreadAllocatedBytes`) và `GarbageCollectorMXBean`:
+
+          ```java
+          import java.lang.management.GarbageCollectorMXBean;
+          import java.lang.management.ManagementFactory;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class AllocationAndGcMetricsDemo {
+
+              static volatile long sink;
+
+              public static void main(String[] args) {
+                  int iterations = 150_000;
+                  // Warmup ngắn
+                  for (int i = 0; i < 20_000; i++) {
+                      sink = heavyAllocationOp(i);
+                      sink = lowAllocationOp(i);
+                  }
+
+                  measure("Thuật toán A (Heavy Allocation)", iterations, AllocationAndGcMetricsDemo::heavyAllocationOp);
+                  measure("Thuật toán B (Low Allocation)", iterations, AllocationAndGcMetricsDemo::lowAllocationOp);
+              }
+
+              static long heavyAllocationOp(int n) {
+                  // Tạo nhiều đối tượng tạm trên Heap mỗi lượt gọi
+                  List<String> items = new ArrayList<>(16);
+                  for (int i = 0; i < 16; i++) {
+                      items.add("item-" + (n + i));
+                  }
+                  return items.get(15).length();
+              }
+
+              static long lowAllocationOp(int n) {
+                  // Không cấp phát đối tượng trung gian trên Heap
+                  long acc = 0;
+                  for (int i = 0; i < 16; i++) {
+                      acc += 5 + Integer.toString(n + i).length(); // hoặc đếm chữ số thuần toán học
+                  }
+                  return acc;
+              }
+
+              @FunctionalInterface
+              interface IntOp { long apply(int n); }
+
+              static void measure(String name, int iterations, IntOp op) {
+                  var threadBean = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+                  long tid = Thread.currentThread().threadId();
+                  long gcCountBefore = totalGcCount();
+                  long gcTimeBefore = totalGcTimeMs();
+                  long allocBefore = threadBean.getThreadAllocatedBytes(tid);
+                  long t0 = System.nanoTime();
+
+                  long local = 0;
+                  for (int i = 0; i < iterations; i++) {
+                      local += op.apply(i);
+                  }
+                  sink = local;
+
+                  double elapsedMs = (System.nanoTime() - t0) / 1e6;
+                  long allocBytes = threadBean.getThreadAllocatedBytes(tid) - allocBefore;
+                  long gcCount = totalGcCount() - gcCountBefore;
+                  long gcTimeMs = totalGcTimeMs() - gcTimeBefore;
+
+                  System.out.printf("%s:%n  WallTime=%.2f ms | Alloc/op=%.1f B/op | TotalAlloc=%.1f MB | GC=%d lần (%d ms)%n",
+                          name, elapsedMs, (double) allocBytes / iterations, allocBytes / (1024.0 * 1024.0), gcCount, gcTimeMs);
+              }
+
+              static long totalGcCount() {
+                  long sum = 0;
+                  for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
+                      if (gc.getCollectionCount() > 0) sum += gc.getCollectionCount();
+                  }
+                  return sum;
+              }
+
+              static long totalGcTimeMs() {
+                  long sum = 0;
+                  for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
+                      if (gc.getCollectionTime() > 0) sum += gc.getCollectionTime();
+                  }
+                  return sum;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh biên dịch và chạy dưới giới hạn heap thực tế (`-Xmx128m`) + GC logging:**
+            ```bash
+            javac AllocationAndGcMetricsDemo.java && java -Xms128m -Xmx128m -Xlog:gc AllocationAndGcMetricsDemo
+            ```
+          * **Trong JMH thực chiến:** Luôn chạy kèm `-prof gc` để lấy chuẩn `gc.alloc.rate.norm` (bytes/op) và kết hợp soak test 2–4 giờ theo dõi đồ thị `jvm_gc_pause_seconds` & `jvm_memory_used_bytes{area="heap"}` sau Full GC để phát hiện *memory leak*.
+          * **Case biên tự thử:** Đổi `lowAllocationOp` bỏ cả `Integer.toString(...)` (dùng chia 10 đếm chữ số) để đưa `Alloc/op` về đúng `0.0 B/op` và quan sát số lần GC giảm về `0`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "So sánh baseline, phát hiện suy giảm và đối chiếu đầu cuối"
+    cases:
+      - index: 0
+        situation: "Trong pipeline CI, một thay đổi tạo độ trễ cao hơn baseline khoảng 2%, nhưng kết quả ở 15 lần chạy có mức dao động 5% vì máy dùng chung với các job khác. Đội kỹ thuật cần đánh giá ngưỡng cảnh báo suy giảm và độ mạnh của bằng chứng trước khi chặn bản build."
+        resolve: "Không đặt ngưỡng chặn cứng ở mức 2% khi độ nhiễu nền của hạ tầng đo là 5% vì sẽ gây báo động giả liên tục (false positives). Cần tách quy trình: chạy benchmark kiểm soát suy giảm trên runner chuyên dụng yên tĩnh để kéo nhiễu xuống dưới ngưỡng ý nghĩa, nâng ngưỡng cảnh báo theo tỷ lệ tín hiệu trên nhiễu (ví dụ vượt khoảng tin cậy 99% và tối thiểu 5-10% tùy độ nhạy SLA), hoặc dùng chế độ đánh dấu cảnh báo cần chạy xác nhận lại A/B xen kẽ trước khi chặn merge."
+        knowledge: "Trong phát hiện suy giảm hiệu năng tự động (regression detection), khả năng phát hiện mức chênh lệch nhỏ bị giới hạn bởi phương sai nhiễu của môi trường đo (tỷ lệ signal-to-noise ratio). Nếu độ biến động nền là +-5% thì một sai khác quan sát 2% chưa đủ bằng chứng thống kê để kết luận suy giảm thật mà có thể chỉ là dao động ngẫu nhiên."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Với độ nhiễu nền $\sigma_{\text{rel}} \approx 5\%$ trên runner CI chia sẻ và mẫu $n = 15$, sai số chuẩn là $SE \approx 5\% / \sqrt{15} \approx 1.29\%$, khoảng tin cậy 99% của riêng baseline đã rộng tới $\pm 3.3\%$ (và hiệu giữa hai nhóm còn rộng hơn $\sqrt{2}$ lần $\approx \pm 4.7\%$). Một thay đổi `+2%` hoàn toàn nằm gọn trong vùng nhiễu nền (*Signal-to-Noise Ratio < 1*); chặn build cứng ở ngưỡng `2%` sẽ tạo bão **false positive** khiến team mất niềm tin và tắt hẳn cổng hiệu năng.
+          * **Phản ví dụ cấu hình CI sai:** `if (candMean > baseMean * 1.02) failBuild();` trên runner dùng chung.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần tự chạy thực thi **Cổng phát hiện suy giảm hai điều kiện (Two-Tier Statistical Regression Gate)**: phân tách giữa **INCONCLUSIVE / RETRY-ON-ISOLATED** (khi chênh lệch nằm trong 99% CI của nhiễu), **WARN** và **BLOCK** (chỉ chặn khi vượt đồng thời khoảng tin cậy 99% và ngưỡng hiệu ứng thực tế `minRegressionPct`):
+
+          ```java
+          import java.util.Arrays;
+
+          public class CiRegressionGate {
+
+              enum Verdict { PASS, WARN_RETEST_ISOLATED, FAIL_CONFIRMED_REGRESSION }
+
+              public static void main(String[] args) {
+                  // 15 lần chạy trên runner chia sẻ (dao động ~5%)
+                  double[] baseNoisy = {100.2, 96.5, 104.1, 98.8, 102.0, 95.9, 103.5, 99.1,
+                          101.4, 97.3, 104.8, 96.2, 100.9, 98.5, 101.8};
+                  double[] cand2Pct  = {102.1, 98.4, 105.9, 100.5, 104.2, 97.8, 105.0, 101.1,
+                          103.5, 99.2, 106.1, 98.5, 102.9, 100.4, 103.9};
+
+                  // 15 lần chạy trên runner cô lập (nhiễu < 1%) với suy giảm thật +8%
+                  double[] baseClean = {100.1, 99.8, 100.3, 99.9, 100.0, 99.7, 100.2, 100.1,
+                          99.8, 100.4, 100.0, 99.9, 100.2, 99.8, 100.1};
+                  double[] cand8Pct  = {108.2, 107.9, 108.5, 108.0, 108.3, 107.8, 108.4, 108.1,
+                          107.9, 108.6, 108.0, 108.2, 108.3, 107.9, 108.1};
+
+                  System.out.println("Case 1 (Noisy +2%): " + evaluateGate(baseNoisy, cand2Pct, 5.0));
+                  System.out.println("Case 2 (Clean +8%): " + evaluateGate(baseClean, cand8Pct, 5.0));
+              }
+
+              static Verdict evaluateGate(double[] base, double[] cand, double minPracticalPct) {
+                  double m1 = Arrays.stream(base).average().orElse(0);
+                  double m2 = Arrays.stream(cand).average().orElse(0);
+                  double se = Math.sqrt(var(base, m1) / base.length + var(cand, m2) / cand.length);
+                  double deltaPct = ((m2 - m1) / m1) * 100.0;
+                  double ci99Margin = 2.76 * se; // t_0.995 cho df~28
+
+                  boolean exceeds99Ci = (m2 - m1) > ci99Margin;
+                  boolean exceedsPractical = deltaPct >= minPracticalPct;
+
+                  System.out.printf("  Base=%.2f | Cand=%.2f | Delta=+%.2f%% | 99%% CI Margin=±%.2f | Exceeds99CI=%s%n",
+                          m1, m2, deltaPct, ci99Margin, exceeds99Ci);
+
+                  if (exceeds99Ci && exceedsPractical) return Verdict.FAIL_CONFIRMED_REGRESSION;
+                  if (deltaPct > 0 && !exceeds99Ci) return Verdict.WARN_RETEST_ISOLATED;
+                  return Verdict.PASS;
+              }
+
+              static double var(double[] a, double m) {
+                  double s = 0;
+                  for (double v : a) s += (v - m) * (v - m);
+                  return s / (a.length - 1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh biên dịch và kiểm chứng cổng CI:**
+            ```bash
+            javac CiRegressionGate.java && java CiRegressionGate
+            ```
+          * **Tích hợp quy trình CI chuẩn:** Dùng workflow hai pha — PR thông thường chạy nhanh hoặc cảnh báo mềm (`WARN_RETEST_ISOLATED`), khi nhãn `perf-sensitive` hoặc phát hiện vượt ngưỡng thì trigger job trên **dedicated quiet runner** chạy A/B xen kẽ trước khi block merge.
+          * **Case biên tự thử:** Đổi `cand2Pct` thành suy giảm `+4%` nhưng giảm `var` xuống `0.5` để quan sát khi hạ tầng đủ sạch thì `+4%` vượt `99% CI` ngay cả với `n = 15`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dự án Java chạy benchmark ở hai bản JDK và cấu hình GC khác nhau rồi quy toàn bộ chênh lệch cho commit vừa sửa; kết quả không lặp lại khi dùng cùng JDK ở hai nhánh. Nhóm cần xác định biến kiểm soát và thông tin môi trường cần lưu cùng báo cáo baseline."
+        resolve: "Áp dụng nguyên tắc kiểm soát biến (controlled experiment): chỉ thay đổi duy nhất mã nguồn ứng dụng (commit baseline vs commit mới) trong khi giữ cố định tuyệt đối phiên bản JDK (vendor + build), thuật toán và tham số GC (-XX:+UseG1GC, kích thước heap -Xms/-Xmx), cờ JVM, phần cứng và tập dữ liệu đầu vào. Lưu tự động toàn bộ siêu dữ liệu môi trường (JVM version, GC flags, OS/CPU, JMH config, git commit) kèm mọi kết quả baseline để kiểm toán."
+        knowledge: "Thay đổi đồng thời nhiều biến độc lập (mã nguồn + phiên bản JDK + bộ thu gom rác) tạo ra hiện tượng nhiễu biến (confounding variables), khiến không thể quy kết nguyên nhân chênh lệch hiệu năng cho thay đổi code. Một phép so sánh baseline hợp lệ đòi hỏi mọi yếu tố hạ tầng và runtime đều là hằng số được ghi chép đầy đủ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Thay đổi đồng thời `(git commit)` + `(JDK version: vd Java 17 vs 21)` + `(GC: vd G1GC vs ZGC)` tạo ra **nhiễu biến (confounding variables)**. Ví dụ cải tiến escape analysis hoặc C2 intrinsics giữa hai bản JDK hay đổi hành vi thu gom rác của ZGC có thể tạo chênh lệch 15–30%, khiến nhóm quy nhầm hoàn toàn công lao/tội lỗi cho commit ứng dụng.
+          * **Phản ví dụ báo cáo thiếu kiểm soát:** Lưu file kết quả `baseline.json` từ máy dev chạy JDK 17 + ParallelGC rồi so với nhánh PR trên CI chạy JDK 21 + G1GC.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Script **Controlled A/B Experiment Harness** tự động khóa cứng biến môi trường (`JAVA_HOME`, cờ JVM/GC cố định), ghi đầy đủ bản kê khai **Environment Provenance JSON** (git SHA, JDK build, VM flags, OS/CPU, JMH parameters) và fail-fast nếu baseline & candidate không khớp fingerprint runtime:
+
+          ```bash
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          # CỐ ĐỊNH TUYỆT ĐỐI BIẾN KIỂM SOÁT CHO CẢ BASELINE VÀ CANDIDATE
+          export JAVA_HOME="${FIXED_JAVA_HOME:?Phải chỉ định cố định FIXED_JAVA_HOME (cùng vendor & build)}"
+          JVM_FLAGS="-Xms2g -Xmx2g -XX:+UseG1GC -XX:+AlwaysPreTouch"
+          JMH_ARGS="-wi 5 -i 5 -f 3 -rf json"
+
+          run_controlled() {
+            local label="$1"
+            local commit_ref="$2"
+            local out_dir="artifacts/${label}"
+            mkdir -p "$out_dir"
+
+            git checkout -q "$commit_ref"
+            mvn -q -DskipTests clean package
+
+            # Lưu Environment Provenance đi kèm kết quả để kiểm toán tái lập
+            cat > "${out_dir}/provenance.json" <<EOF
+          {
+            "label": "${label}",
+            "gitCommit": "$(git rev-parse HEAD)",
+            "javaVendorVersion": "$("$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 | grep -E 'java.runtime.version|java.vm.vendor' | tr '\n' ';' | sed 's/"/\\"/g')",
+            "jvmFlags": "${JVM_FLAGS}",
+            "jmhArgs": "${JMH_ARGS}",
+            "cpuModel": "$(lscpu 2>/dev/null | awk -F: '/Model name/ {print $2}' | xargs || uname -m)",
+            "osKernel": "$(uname -sr)"
+          }
+          EOF
+
+            "$JAVA_HOME/bin/java" $JVM_FLAGS -jar target/benchmarks.jar $JMH_ARGS -rff "${out_dir}/jmh.json"
+          }
+
+          run_controlled "baseline" "main"
+          run_controlled "candidate" "HEAD"
+
+          # Kiểm tra đối khớp khóa runtime trước khi so sánh số liệu
+          python3 -c '
+          import json
+          b = json.load(open("artifacts/baseline/provenance.json"))
+          c = json.load(open("artifacts/candidate/provenance.json"))
+          for k in ("javaVendorVersion", "jvmFlags", "jmhArgs", "cpuModel", "osKernel"):
+              assert b[k] == c[k], f"VI PHẠM KIỂM SOÁT BIẾN ở {k}: {b[k]} != {c[k]}"
+          print("PROVENANCE VERIFIED: Baseline & Candidate dùng cùng hoàn toàn JDK/GC/HW.")
+          '
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy thử pipeline kiểm soát biến:**
+            ```bash
+            FIXED_JAVA_HOME=/usr/lib/jvm/temurin-21-jdk ./controlled-ab-bench.sh
+            ```
+          * **Kiểm tra thủ công một binary bất kỳ xem GC và heap đã khóa chưa:**
+            ```bash
+            "$FIXED_JAVA_HOME/bin/java" -Xms2g -Xmx2g -XX:+UseG1GC -XX:+PrintFlagsFinal -version | grep -E "UseG1GC|InitialHeapSize|MaxHeapSize"
+            ```
+          * **Case biên tự thử:** Nếu bắt buộc phải nâng cấp từ JDK 17 lên JDK 21, chạy thí nghiệm **2x2 factorial** (giữ nguyên commit cũ đo trên JDK 17 vs JDK 21 trước để tách phần đóng góp thuần của JDK khỏi thay đổi code).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một API bất đồng bộ trả về CompletableFuture ngay lập tức; phép đo của nhóm dừng đồng hồ ngay khi nhận được future dù phần xử lý và ghi dữ liệu hoàn thành nhiều giây sau. Người học cần xác định thời điểm hoàn tất công việc mà người dùng thực sự chờ và ranh giới thời gian cần đo."
+        resolve: "Di chuyển điểm dừng đồng hồ đo tới thời điểm tác vụ bất đồng bộ thực sự hoàn tất (chờ future.join() / get() hoặc gắn callback whenComplete đo thời gian tới khi dữ liệu đã ghi xong và phản hồi tới client). Nếu muốn đo riêng chi phí nhận lệnh (enqueue/dispatch) so với chi phí hoàn thành đầu cuối (end-to-end completion), tách rõ thành hai chỉ số riêng biệt chứ không dùng thời gian trả CompletableFuture đại diện cho thời gian xử lý."
+        knowledge: "Khi gọi hàm bất đồng bộ, lời gọi ban đầu chỉ đưa tác vụ vào executor/hàng đợi và trả về một tay nắm tương lai (CompletableFuture) trong vài micro giây, còn công việc CPU/I/O thật diễn ra ở luồng nền sau đó. Dừng đồng hồ trước khi CompletableFuture hoàn thành là sai sót ranh giới đo phổ biến khiến kết quả lạc quan giả tạo và che giấu toàn bộ tắc nghẽn ở pool thực thi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Khi gọi phương thức trả về `CompletableFuture<T>`, luồng caller chỉ thực hiện bước đẩy task vào `ExecutorService` queue và trả về đối tượng tham chiếu future trong `~5–50 µs`. Toàn bộ công việc nặng (xử lý, gọi DB, ghi ổ đĩa, chờ hàng đợi khi thread pool bão hòa) chỉ diễn ra ở background thread sau đó. Dừng đồng hồ ngay khi nhận được `CompletableFuture` là đo **dispatch latency**, không phải **completion latency** mà người dùng thực sự chờ!
+          * **Phản ví dụ đo sai ranh giới:**
+            ```java
+            long start = System.nanoTime();
+            CompletableFuture<OrderAck> fut = asyncOrderService.submit(order);
+            long fakeElapsedNs = System.nanoTime() - start; // Luôn ~20 us dù DB ghi mất 3 giây!
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần tự chạy dựng tình huống thực tế với `ExecutorService` giới hạn luồng (`2 workers`) chịu tải đồng thời 16 yêu cầu mất `120 ms` mỗi task: cho thấy **Fake Dispatch Timer** báo `< 1 ms` trong khi **True Completion Timer (đo trong `whenComplete` / sau `allOf(...).join()`)** đo đúng thời gian xếp hàng + thực thi thực tế lên tới gần `1.000 ms`:
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          public class AsyncBoundaryBenchmarkDemo {
+
+              static final ExecutorService BACKEND_POOL = Executors.newFixedThreadPool(2);
+
+              public static void main(String[] args) {
+                  int batchSize = 12;
+                  List<CompletableFuture<Void>> futures = new ArrayList<>();
+                  long[] dispatchNs = new long[batchSize];
+                  long[] completionNs = new long[batchSize];
+
+                  long batchStart = System.nanoTime();
+                  for (int i = 0; i < batchSize; i++) {
+                      final int idx = i;
+                      long tDispatchStart = System.nanoTime();
+
+                      CompletableFuture<String> fut = submitAsyncOrder(idx);
+                      // SAI nếu dùng chỉ số này làm thời gian xử lý API:
+                      dispatchNs[idx] = System.nanoTime() - tDispatchStart;
+
+                      // ĐÚNG: Gắn đồng hồ kết thúc tại thời điểm whenComplete thực sự xong I/O & ghi dữ liệu
+                      CompletableFuture<Void> tracked = fut.whenComplete((res, err) ->
+                              completionNs[idx] = System.nanoTime() - tDispatchStart
+                      ).thenAccept(res -> {});
+                      futures.add(tracked);
+                  }
+
+                  CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+                  long totalWallMs = (System.nanoTime() - batchStart) / 1_000_000L;
+                  BACKEND_POOL.shutdown();
+
+                  System.out.printf("Tổng thời gian batch hoàn tất thực tế: %d ms%n", totalWallMs);
+                  System.out.println("Req | Dispatch(SAI - ms) | TrueCompletion(ĐÚNG - ms)");
+                  for (int i = 0; i < batchSize; i++) {
+                      System.out.printf("%3d | %18.3f | %25.2f%n",
+                              i, dispatchNs[i] / 1e6, completionNs[i] / 1e6);
+                  }
+              }
+
+              static CompletableFuture<String> submitAsyncOrder(int id) {
+                  return CompletableFuture.supplyAsync(() -> {
+                      try { Thread.sleep(120); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                      return "SAVED-" + id;
+                  }, BACKEND_POOL);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy kiểm chứng:**
+            ```bash
+            javac AsyncBoundaryBenchmarkDemo.java && java AsyncBoundaryBenchmarkDemo
+            ```
+          * **Đọc kết quả chuẩn:** Cột `Dispatch` chỉ vài phần nghìn ms cho mọi request; cột `TrueCompletion` phản ánh chính xác thời gian xếp hàng chờ 2 worker (`120 ms` -> `240 ms` -> ... -> `720 ms`).
+          * **Áp dụng trong JMH (`@Benchmark`):** Nếu bắt buộc đo throughput của pipeline async bằng JMH, gọi `.get()`/`.join()` bên trong `@Benchmark` (hoặc dùng `AsyncResult` + `Blackhole` theo batch có kiểm soát) để chắc chắn `JMH` không đếm hàng triệu task tồn đọng làm `OutOfMemoryError` trong hàng đợi `Executor`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm chạy JMH trên runner CI dùng chung với quá trình build và test nặng; sau khi pipeline được thay đổi lịch, cùng một binary Java báo mức thông lượng giảm 25% mà không có sửa đổi thuật toán. Nhóm cần đánh giá ảnh hưởng của tranh chấp tài nguyên và tính ổn định môi trường đo qua các lần phát hành."
+        resolve: "Cô lập hoàn toàn tài nguyên chạy benchmark hiệu năng: cấp một node/runner riêng biệt chỉ chạy một phép đo tại một thời điểm (không chạy song song build/test khác, không chia sẻ CPU với hàng xóm ồn ào trên cloud noisy neighbor), hoặc thực hiện chạy cặp xen kẽ (interleaved baseline vs candidate) trong cùng một cửa sổ trên cùng máy để triệt tiêu phần lớn trôi dạt môi trường. Theo dõi thông số CPU steal và tải hệ thống trong lúc đo để tự động loại bỏ các lượt chạy bị nhiễu."
+        knowledge: "Các runner CI chia sẻ tài nguyên có hiện tượng tranh chấp CPU, băng thông bộ nhớ, I/O đĩa và cache CPU L3 với các job chạy cùng lúc, làm năng lực xử lý khả dụng của một tiến trình sụt giảm mạnh (noisy neighbor effect). So sánh một kết quả hiện tại với baseline cũ được chạy ở điều kiện tải nền khác nhau trên máy chia sẻ sẽ sinh ra các suy giảm giả."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Khi CI chạy song song benchmark JMH với job Docker build / Maven compile trên cùng runner (hoặc VM chia sẻ vCPU có *noisy neighbor*), hai tiến trình cạnh tranh trực tiếp nhân CPU, băng thông RAM và **CPU L3 cache** (làm tỷ lệ cache miss tăng vọt). Vì thế cùng một file JAR không đổi một byte vẫn cho kết quả tụt `25%` chỉ vì lịch chạy pipeline thay đổi.
+          * **Phản ví dụ cấu hình CI sai:** Chạy `java -jar benchmarks.jar` trên `ubuntu-latest` hoặc runner đa slot không kiểm tra tải nền (`loadavg`, `%steal`) rồi so sánh với số baseline lưu từ tuần trước.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình **CI Pipeline cô lập + Guard kiểm tra CPU Steal / LoadAvg trước & sau khi đo + Lịch chạy cặp xen kẽ (Interleaved A/B)**:
+
+          ```yaml
+          # .github/workflows/perf-regression.yml
+          name: Isolated Performance Benchmark
+          on:
+            workflow_dispatch:
+            pull_request:
+              types: [labeled] # Chỉ chạy khi gắn nhãn 'perf-check' hoặc theo nightly riêng
+
+          jobs:
+            benchmark:
+              # Bắt buộc chạy trên bare-metal / dedicated self-hosted runner gắn khóa độc quyền
+              runs-on: [self-hosted, linux, bare-metal, perf-isolated]
+              concurrency:
+                group: perf-runner-exclusive # Bảo đảm chỉ 1 job chạy trên node tại 1 thời điểm
+                cancel-in-progress: false
+              steps:
+                - uses: actions/checkout@v4
+                - name: Pre-flight kiểm tra môi trường yên tĩnh (LoadAvg & CPU Steal)
+                  run: |
+                    LOAD1=$(awk '{print $1}' /proc/loadavg)
+                    STEAL=$(vmstat 1 2 | tail -1 | awk '{print $16}')
+                    echo "Pre-bench load1=$LOAD1, cpu_steal=${STEAL}%"
+                    awk -v l="$LOAD1" -v s="$STEAL" 'BEGIN {
+                      if (l > 0.5 || s > 2) { print "MÔI TRƯỜNG BỊ NHIỄU - HỦY ĐO"; exit 1 }
+                    }'
+                - name: Chạy xen kẽ A/B (Baseline vs Candidate trong cùng cửa sổ)
+                  run: ./scripts/run-interleaved-ab.sh
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh kiểm tra dấu hiệu Noisy Neighbor ngay trên máy Linux:**
+            ```bash
+            mpstat -P ALL 1 5   # Chú ý cột %steal (> 1-2% trên VM cloud = hàng xóm ồn ào) và %iowait
+            cat /proc/loadavg   # Nên < 0.25 trước khi khởi chạy JMH
+            ```
+          * **Nguyên tắc xen kẽ A/B/A/B:** Ngay cả trên runner riêng, nếu vẫn chạy trên hạ tầng cloud có độ trôi nhẹ theo giờ, hãy **build cả 2 bản `baseline.jar` và `candidate.jar`** rồi chạy xen kẽ từng lượt ngắn (`base -> cand -> base -> cand`) thay vì so với con số baseline tĩnh từ tháng trước.
+          * **Case biên tự thử:** Thử ghim `stress-ng --cpu 4 --timeout 20s &` chạy nền cùng lúc với một benchmark JMH có `@Fork(2)` để quan sát sự tụt giảm giả của thông lượng và tăng vọt của cột `Error (99.9%)`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong bài kiểm tra chịu tải, client phát tải Java đã sử dụng hết CPU của chính nó ở mức 20.000 request mỗi giây, trong khi server vẫn còn tài nguyên; nhóm kết luận server không thể vượt mức thông lượng đó. Người học cần phân biệt điểm nghẽn của công cụ đo với điểm nghẽn của hệ thống mục tiêu."
+        resolve: "Luôn giám sát đầy đủ CPU, RAM, số file descriptor/cổng ephemeral và băng thông mạng của cả máy phát tải (load generator) song song với máy chủ mục tiêu (SUT) trong suốt bài kiểm tra. Khi thấy CPU của load generator chạm ngưỡng bão hòa (thường > 70-80%) trong khi server còn rảnh, giảm chi phí phía client (tái sử dụng kết nối, giảm logging, tắt xác thực TLS trùng không cần thiết) hoặc phân tán bộ phát tải ra nhiều máy client độc lập cho tới khi chính server hoặc mạng đến server bộc lộ điểm bão hòa."
+        knowledge: "Mọi phép đo chịu tải đều là một hệ thống gồm hai đầu: bộ phát tải và hệ thống mục tiêu; thông lượng tối đa đo được luôn bị chặn bởi thành phần yếu hơn trong hai đầu đó (min(client_cap, server_cap)). Không kiểm tra tài nguyên phía công cụ phát tải dẫn tới sai lầm quy kết trần năng lực của client thành giới hạn của server."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Một phép đo chịu tải là chuỗi nối tiếp `Load Generator -> Network -> System Under Test (SUT)`. Thông lượng đạt được bị giới hạn bởi $\min(\text{Client Cap}, \text{Network Cap}, \text{SUT Cap})$. Nếu client phát tải Java tự đốt hết 100% CPU ở `20.000 RPS` (ví dụ do mở đóng TCP liên tục không connection pool, ghi log từng request, hoặc dựng JSON mới mỗi lần gửi trên 1 máy yếu) trong khi CPU của server mới chỉ ở mức `35%`, điểm nghẽn nằm ở **chính công cụ đo** chứ không phải server!
+          * **Phản ví dụ vận hành sai:** Chỉ gắn dashboard Grafana cho SUT, không thu thập CPU/sockets/ephemeral ports của máy chạy JMeter/Gatling/k6.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Checklist lệnh **đo đối chứng tài nguyên hai đầu (Client vs SUT)** và chương trình Java thuần **Load Generator Profiler** mô phỏng kiểm tra xem giới hạn xuất phát từ phía client hay server (đo đồng thời `clientCpuLoad` vs `serverSaturation`):
+
+          ```bash
+          # Checklist giám sát SONG SONG cả Load Generator và SUT trong khi chạy tải:
+          # 1. Kiểm tra CPU, Context Switch & Cổng Ephemeral trên máy LOAD GENERATOR:
+          vmstat 1 10
+          ss -tan | awk '{print $1}' | sort | uniq -c   # Cảnh báo nếu TIME_WAIT > 20,000 (hết ephemeral ports!)
+          ulimit -n                                     # Cần >= 65535 file descriptors
+
+          # 2. Nếu CPU Load Generator > 75% trong khi CPU SUT < 60%:
+          #    -> Tắt access/debug log ở client, bật HTTP Keep-Alive / connection pooling,
+          #       hoặc chia đều tải ra 3 node phát tải (Distributed Load Generators).
+          ```
+
+          ```java
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.Semaphore;
+          import java.util.concurrent.atomic.AtomicLong;
+
+          public class ClientVsServerBottleneckDemo {
+
+              public static void main(String[] args) throws Exception {
+                  // SUT đủ sức xử lý đồng thời 32 slots; Client 1 bị giới hạn bởi công việc chuẩn bị nặng
+                  testSetup("Kịch bản A: Client làm việc nặng (bottleneck tại Client)", 2, 200);
+                  testSetup("Kịch bản B: Tối ưu/Phân tán Client (lộ trần thật của Server)", 32, 200);
+              }
+
+              static void testSetup(String label, int clientCapacity, int totalRequests) throws Exception {
+                  Semaphore clientCpuSlots = new Semaphore(clientCapacity);
+                  Semaphore serverCpuSlots = new Semaphore(32); // Server rảnh rất nhiều (32 slots)
+                  AtomicLong serverMaxActive = new AtomicLong();
+                  AtomicLong serverActive = new AtomicLong();
+                  ExecutorService callers = Executors.newCachedThreadPool();
+                  CountDownLatch done = new CountDownLatch(totalRequests);
+
+                  long t0 = System.nanoTime();
+                  for (int i = 0; i < totalRequests; i++) {
+                      callers.submit(() -> {
+                          try {
+                              clientCpuSlots.acquire(); // Nút thắt phía client phát tải
+                              try {
+                                  Thread.sleep(10); // Chi phí serialize / TLS handshake / logging phía client
+                              } finally {
+                                  clientCpuSlots.release();
+                              }
+
+                              serverCpuSlots.acquire();
+                              try {
+                                  long cur = serverActive.incrementAndGet();
+                                  serverMaxActive.accumulateAndGet(cur, Math::max);
+                                  Thread.sleep(10); // Server xử lý thực sự chỉ mất 10ms
+                              } finally {
+                                  serverActive.decrementAndGet();
+                                  serverCpuSlots.release();
+                              }
+                          } catch (InterruptedException ignored) {
+                              Thread.currentThread().interrupt();
+                          } finally {
+                              done.countDown();
+                          }
+                      });
+                  }
+                  done.await();
+                  double wallSec = (System.nanoTime() - t0) / 1e9;
+                  callers.shutdown();
+
+                  System.out.printf("%s:%n  Measured RPS=%.1f req/s | Peak Server Concurrency=%d / 32 (%.1f%% capacity)%n",
+                          label, totalRequests / wallSec, serverMaxActive.get(),
+                          (serverMaxActive.get() * 100.0) / 32.0);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh chạy minh họa:**
+            ```bash
+            javac ClientVsServerBottleneckDemo.java && java ClientVsServerBottleneckDemo
+            ```
+          * **Cách đọc dấu hiệu:** Ở Kịch bản A, dù server có tới 32 slot nhưng `Peak Server Concurrency` chỉ đạt `2 / 32` (`6.25%` năng lực server) — chứng tỏ số `RPS` thấp hoàn toàn do client nghẽn; khi nâng năng lực client (Kịch bản B), server mới lộ năng lực thực sự.
+          * **Case biên tự thử:** Mở rộng bài kiểm tra thực tế bằng cách chạy cùng một lệnh `wrk2` từ **1 node client** vs **2 node client chạy song song** (mỗi node phát 50% tải): nếu tổng RPS cộng lại tăng gần gấp đôi thì chắc chắn 1 node client trước đó đang bị bão hòa.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công ty thay thuật toán mã hóa dữ liệu và JMH cho thấy mỗi thao tác nhanh hơn 40%, nhưng thời gian hoàn tất một đơn hàng gần như không đổi do phần lớn thời gian nằm ở truy vấn cơ sở dữ liệu và truyền mạng. Nhóm cần đối chiếu microbenchmark với phép đo đầu cuối và đánh giá mức lợi ích thực tế của thay đổi."
+        resolve: "Thực hiện profiling toàn luồng xử lý đơn hàng (distributed tracing / flame graph đầu cuối) trước khi tối ưu để xác định tỷ trọng thời gian từng bước (ví dụ DB chiếm 80%, mạng 18%, mã hóa 2%), rồi tính mức cải thiện kỳ vọng theo định luật Amdahl (nhanh hơn 40% trên phần 2% chỉ rút ngắn tổng thời gian ~0.8%). Dồn nỗ lực tối ưu vào phần chi phối lớn nhất (tối ưu truy vấn DB, gom batch, giảm số vòng khứ hồi mạng) và luôn kiểm chứng tác động trên benchmark đầu cuối trước khi đầu tư công sức refactor sâu."
+        knowledge: "Microbenchmark JMH đo tốc độ cô lập của một hàm nhỏ ở thang nan giây/micro giây, rất hữu ích để chọn giữa hai cài đặt cục bộ nhưng không cho biết hàm đó chiếm bao nhiêu phần trăm trong thời gian phản hồi toàn hệ thống. Theo định luật Amdahl, mức tăng tốc tổng thể bị chặn chặt bởi phần công việc không được tối ưu hóa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          * **Nguyên nhân gốc rễ:** Theo **Định luật Amdahl**, nếu phần mã hóa chỉ chiếm $p = 2\%$ tổng thời gian hoàn tất đơn hàng (còn DB chiếm $78\%$ và mạng chiếm $20\%$), thì tối ưu mã hóa nhanh hơn `40%` ($s = 1 / (1 - 0.40) \approx 1.67$) chỉ cho mức tăng tốc toàn luồng là:
+            $$S_{\text{total}} = \frac{1}{(1 - 0.02) + \frac{0.02}{1.67}} \approx 1.008 \text{ (chỉ nhanh hơn } 0.8\%\text{!)}$$
+          * **Phản ví dụ ra quyết định sai:** Nhìn vào báo cáo JMH thấy `"Encrypt faster by 40%!"` rồi dành nhiều sprint tối ưu thuật toán cục bộ thay vì profile flamegraph / distributed trace toàn luồng đơn hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chương trình Java thuần thực hiện **End-to-End Span Profiling + Định luật Amdahl** so sánh hai phương án tối ưu: (1) tối ưu thuật toán mã hóa `-40%` theo gợi ý từ JMH vs (2) gom batch truy vấn DB giảm round-trip từ `100 ms` xuống `35 ms`:
+
+          ```java
+          public class AmdahlE2EImpactCalculator {
+
+              record OrderBreakdown(double dbMs, double networkMs, double cryptoMs) {
+                  double totalMs() { return dbMs + networkMs + cryptoMs; }
+              }
+
+              public static void main(String[] args) {
+                  OrderBreakdown baseline = new OrderBreakdown(96.0, 22.0, 2.0); // Tổng = 120.0 ms (Crypto = 1.67%)
+
+                  // Phương án 1: JMH tối ưu Crypto nhanh hơn 40% (2.0 ms -> 1.2 ms)
+                  OrderBreakdown optCrypto = new OrderBreakdown(96.0, 22.0, 1.2);
+
+                  // Phương án 2: Tối ưu phần chi phối nhất (DB batching + giảm N+1 từ 96 ms -> 36 ms)
+                  OrderBreakdown optDb = new OrderBreakdown(36.0, 22.0, 2.0);
+
+                  report("Baseline", baseline, baseline);
+                  report("Phương án 1 (JMH Crypto -40%)", baseline, optCrypto);
+                  report("Phương án 2 (Tối ưu DB -62.5%)", baseline, optDb);
+              }
+
+              static void report(String label, OrderBreakdown base, OrderBreakdown current) {
+                  double pctSaved = ((base.totalMs() - current.totalMs()) / base.totalMs()) * 100.0;
+                  double speedup = base.totalMs() / current.totalMs();
+                  System.out.printf("%-34s | DB=%.1f Net=%.1f Crypto=%.1f | E2E=%.1f ms | Cải thiện=%.2f%% (%.2fx)%n",
+                          label, current.dbMs, current.networkMs, current.cryptoMs,
+                          current.totalMs(), pctSaved, speedup);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          * **Lệnh biên dịch và chạy phân tích Amdahl:**
+            ```bash
+            javac AmdahlE2EImpactCalculator.java && java AmdahlE2EImpactCalculator
+            ```
+          * **Quy trình chuẩn trước khi mở JMH tối ưu vi mô:**
+            1. Thu thập **End-to-End Trace** (OpenTelemetry) hoặc **Wall-clock FlameGraph** (`async-profiler -e wall -f flame.html`) trên luồng nghiệp vụ thật.
+            2. Chỉ đưa một hàm vào tối ưu bằng JMH khi profiling chứng minh hàm đó chiếm tỷ trọng đáng kể (thường `> 10–15%` CPU/latency) hoặc nằm trên *hot path* tần suất cực cao.
+          * **Case biên tự thử:** Thử giả sử mã hóa chạy trong một vòng lặp gọi **50 lần trên mỗi đơn hàng** (lúc này `cryptoMs = 50 * 2.0 = 100 ms`), tính lại mức cải thiện E2E để thấy **cùng một hàm 2 ms**, bối cảnh gọi quyết định hoàn toàn ROI tối ưu.
+        readmeRelated:
+          anchorList: []

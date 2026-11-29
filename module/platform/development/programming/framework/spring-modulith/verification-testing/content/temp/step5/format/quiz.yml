@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "ApplicationModules, Ranh giới Module và Quy tắc phụ thuộc"
+    questions:
+      - index: 0
+        question: "Với ứng dụng Spring Boot có package gốc `com.acme`, Spring Modulith mặc định nhận diện application module nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi bảng dữ liệu của repository được xem là một module."
+            explanation: "Sai vì Spring Modulith xác định ranh giới module dựa trên cấu trúc package Java bên dưới lớp `@SpringBootApplication`, không chia theo từng bảng dữ liệu."
+          - id: B
+            answer: "Các package con trực tiếp của `com.acme` tạo thành module."
+            explanation: "Đúng vì theo quy ước mặc định, mỗi package con trực tiếp nằm ngay dưới package gốc (`com.acme.*`) được xem là một application module độc lập."
+          - id: C
+            answer: "Các dependency Maven được ánh xạ thành application module."
+            explanation: "Sai vì một application module của Spring Modulith nằm trong cùng artifact/codebase ứng dụng theo package, không phải mỗi thư viện Maven ngoài."
+          - id: D
+            answer: "Mỗi bean `@Service` bên dưới `com.acme` được xem là module."
+            explanation: "Sai vì một module thường gồm nhiều `@Service`, controller, repository và entity trong cùng package gốc của module đó, không phải mỗi `@Service` là một module."
+        correctAnswerId: B
+      - index: 1
+        question: "Lời gọi `ApplicationModules.of(ShopApplication.class)` chủ yếu dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy tất cả integration test nằm trong từng package module."
+            explanation: "Sai vì `ApplicationModules.of(...)` chỉ phân tích bytecode/cấu trúc package để dựng mô hình kiến trúc module chứ không chạy các integration test."
+          - id: B
+            answer: "Đăng ký từng module thành một HTTP service trên mạng."
+            explanation: "Sai vì Spring Modulith tổ chức mô-đun logic trong một ứng dụng monolithic, không đăng ký mỗi module thành một HTTP service riêng trên mạng."
+          - id: C
+            answer: "Xây mô hình các application module dựa trên lớp ứng dụng."
+            explanation: "Đúng vì `ApplicationModules.of(ShopApplication.class)` quét từ package của lớp ứng dụng chính để xây dựng đồ thị các application module, API công khai và quan hệ phụ thuộc."
+          - id: D
+            answer: "Khởi động riêng từng module thành một tiến trình Spring Boot."
+            explanation: "Sai vì `ApplicationModules.of(...)` chỉ tạo mô hình tĩnh đại diện cho kiến trúc ứng dụng, không khởi chạy các tiến trình Spring Boot riêng rẽ."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi chạy `ApplicationModules.of(ShopApplication.class).verify()`, loại lỗi nào được phát hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phụ thuộc vòng và truy cập module API nội bộ trái phép."
+            explanation: "Đúng vì `verify()` dùng ArchUnit ở bên dưới để kiểm tra đồ thị phụ thuộc giữa các module: phát hiện chu trình (cyclic dependencies) và các truy cập trái phép vào kiểu nằm trong subpackage nội bộ của module khác."
+          - id: B
+            answer: "Listener xử lý event lâu hơn giới hạn timeout vận hành."
+            explanation: "Sai vì `verify()` là kiểm tra kiến trúc tĩnh trên bytecode, không đo thời gian thực thi hay timeout của event listener lúc runtime."
+          - id: C
+            answer: "Service thiếu transaction khi update nhiều bảng dữ liệu."
+            explanation: "Sai vì `verify()` không phân tích logic giao dịch nghiệp vụ hay ranh giới `@Transactional` khi cập nhật nhiều bảng."
+          - id: D
+            answer: "Controller trả status HTTP sai cho dữ liệu request."
+            explanation: "Sai vì mã trạng thái HTTP của controller thuộc hành vi tầng web khi chạy test hoặc runtime, không phải nội dung kiểm tra của `ApplicationModules.verify()`."
+        correctAnswerId: A
+      - index: 3
+        question: "Module `orders` phụ thuộc `billing`, còn `billing` lại phụ thuộc `orders`; điều gì xảy ra khi verify?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring Modulith tự đổi chiều phụ thuộc để tạo đồ thị hợp lệ."
+            explanation: "Sai vì Spring Modulith chỉ phân tích và kiểm chứng mã nguồn hiện có chứ không tự tái cấu trúc hay đảo chiều phụ thuộc giữa các module."
+          - id: B
+            answer: "Hệ thống tự gom hai module thành một module để chạy tiếp."
+            explanation: "Sai vì hai package con trực tiếp vẫn được xem là hai module riêng biệt; chúng sẽ bị đánh dấu lỗi kiến trúc thay vì tự gộp lại."
+          - id: C
+            answer: "Module được đổi thành async event nên hết phụ thuộc vòng."
+            explanation: "Sai vì phụ thuộc vòng ở mức import/gọi trực tiếp vẫn tồn tại trong bytecode; Spring Modulith không tự động chuyển lời gọi trực tiếp thành async event."
+          - id: D
+            answer: "Verify báo lỗi chu trình giữa `orders` và `billing`."
+            explanation: "Đúng vì đồ thị phụ thuộc giữa các application module bắt buộc phải là đồ thị có hướng không chu trình (DAG), nên `verify()` sẽ ném `Violations` chỉ ra chu trình `orders <-> billing`."
+        correctAnswerId: D
+      - index: 4
+        question: "Một class trong `orders` import class ở subpackage nội bộ của `inventory`; mặc định verify xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Báo lỗi khi class đích là interface chứ không phải class."
+            explanation: "Sai vì việc vi phạm không phụ thuộc kiểu đích là interface hay class mà phụ thuộc vào vị trí package của kiểu đó có nằm trong API công khai của `inventory` hay không."
+          - id: B
+            answer: "Cho phép nếu class đích có annotation `@Component`."
+            explanation: "Sai vì annotation `@Component` chỉ đăng ký Spring bean trong context, không làm cho một class nằm trong subpackage nội bộ trở thành API công khai của module."
+          - id: C
+            answer: "Báo vi phạm nếu class không được công bố qua module API."
+            explanation: "Đúng vì mặc định mọi subpackage bên dưới package gốc của module đều là nội bộ (internal); mọi tham chiếu từ module khác vào đây đều bị `verify()` báo vi phạm trừ khi package đó được công bố (ví dụ qua `@NamedInterface`)."
+          - id: D
+            answer: "Cho phép vì cả hai package đều nằm trong Spring context."
+            explanation: "Sai vì tuy cả hai cùng nằm trong một `ApplicationContext` khi chạy ứng dụng, mục tiêu chính của `ApplicationModules.verify()` là cưỡng chế đóng gói ranh giới module ở mức kiến trúc."
+        correctAnswerId: C
+      - index: 5
+        question: "Theo quy ước mặc định, thành phần nào thường thuộc API công khai của application module?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các repository trong package internal vì được Spring tạo proxy."
+            explanation: "Sai vì repository nằm trong subpackage nội bộ (như `internal`) vẫn bị xem là thành phần đóng gói kín của module, dù Spring Data có tạo proxy cho bean đó."
+          - id: B
+            answer: "Các kiểu Java trong test package vì có cùng tên module."
+            explanation: "Sai vì test package dùng để kiểm thử chứ không phải bề mặt API công khai để các module sản phẩm khác phụ thuộc vào."
+          - id: C
+            answer: "Các kiểu Java ở mọi subpackage được quét bởi ComponentScan."
+            explanation: "Sai vì `ComponentScan` quét tất cả subpackage để tạo bean, nhưng theo mặc định của Spring Modulith các subpackage con bị ẩn khỏi các module khác."
+          - id: D
+            answer: "Các kiểu Java nằm trực tiếp trong base package của module."
+            explanation: "Đúng vì theo quy ước mặc định của Spring Modulith, chỉ các kiểu Java đặt trực tiếp trong base package của module (ví dụ `com.acme.orders.*`) mới thuộc API công khai; các subpackage sâu hơn mặc định là nội bộ."
+        correctAnswerId: D
+      - index: 6
+        question: "Muốn công bố một package con làm API có tên của module, Spring Modulith hỗ trợ annotation nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn `@Import` lên repository nội bộ thuộc package đó."
+            explanation: "Sai vì `@Import` dùng để nạp cấu hình Spring bean, không có tác dụng công bố một subpackage thành named interface trong mô hình Spring Modulith."
+          - id: B
+            answer: "Gắn `@SpringBootApplication` vào một lớp của package đó."
+            explanation: "Sai vì `@SpringBootApplication` chỉ đặt ở lớp gốc khởi động ứng dụng; đặt trong subpackage của module sẽ làm sai cấu trúc nhận diện module gốc."
+          - id: C
+            answer: "Gắn `@ComponentScan` lên `package-info.java` của package đó."
+            explanation: "Sai vì `@ComponentScan` là annotation cấu hình quét bean trên class cấu hình, không dùng trên `package-info.java` để khai báo module API."
+          - id: D
+            answer: "Đặt `@NamedInterface` trong `package-info.java` của package."
+            explanation: "Đúng vì đặt `@NamedInterface` (có thể chỉ định tên tường minh) trong `package-info.java` của subpackage sẽ công bố package đó như một giao diện có tên thuộc API công khai của module."
+        correctAnswerId: D
+      - index: 7
+        question: "Module `orders` cần phụ thuộc API tên `spi` của `inventory`; ký pháp allowed dependency nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `allowedDependencies = {\"inventory.spi\"}`."
+            explanation: "Sai vì dấu chấm `.` không phải dấu phân tách giữa tên module và named interface trong thuộc tính `allowedDependencies`."
+          - id: B
+            answer: "Dùng `allowedDependencies = {\"inventory::spi\"}`."
+            explanation: "Đúng vì Spring Modulith dùng cú pháp `<moduleName>::<namedInterface>` (như `\"inventory::spi\"`) trong `@ApplicationModule(allowedDependencies = ...)` để giới hạn chỉ phụ thuộc đúng named interface đó."
+          - id: C
+            answer: "Dùng `allowedDependencies = {\"spi::inventory\"}`."
+            explanation: "Sai vì thứ tự bị đảo ngược; tên module (`inventory`) phải đứng trước dấu `::` và tên named interface (`spi`) đứng sau."
+          - id: D
+            answer: "Dùng `allowedDependencies = {\"inventory#spi\"}`."
+            explanation: "Sai vì ký tự `#` không phải dấu phân cách hợp lệ theo đặc tả của `@ApplicationModule(allowedDependencies = ...)`."
+        correctAnswerId: B
+      - index: 8
+        question: "Mục đích của `@ApplicationModule(allowedDependencies=...)` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn những module và named interface được phụ thuộc."
+            explanation: "Đúng vì thuộc tính `allowedDependencies` trên `@ApplicationModule` cho phép liệt kê tường minh danh sách module (hoặc `module::namedInterface`) mà module hiện tại được phép tham chiếu; mọi phụ thuộc ngoài danh sách sẽ bị `verify()` từ chối."
+          - id: B
+            answer: "Chọn những module tự động khởi động khi API nhận request."
+            explanation: "Sai vì `allowedDependencies` là ràng buộc kiến trúc tĩnh cho kiểm chứng phụ thuộc, không điều khiển thứ tự khởi động theo HTTP request."
+          - id: C
+            answer: "Đăng ký những bean repository được phép ghi dữ liệu trong module."
+            explanation: "Sai vì quyền ghi dữ liệu của repository không được cấu hình bằng `allowedDependencies`."
+          - id: D
+            answer: "Chỉ định các Kafka topic mà module được phép publish event."
+            explanation: "Sai vì `allowedDependencies` kiểm soát phụ thuộc kiểu Java giữa các module, không khai báo tên Kafka topic."
+        correctAnswerId: A
+      - index: 9
+        question: "Module cần bổ sung cấu hình kiến trúc ở cấp package thay vì bean; nơi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt `@ApplicationModule` trong `package-info.java`."
+            explanation: "Đúng vì `@ApplicationModule` là annotation gắn ở cấp package (`ElementType.PACKAGE`), do đó phải đặt trong tệp `package-info.java` tại base package của module để cấu hình `displayName`, `allowedDependencies` hoặc `type`."
+          - id: B
+            answer: "Đặt `@ApplicationModule` trên mỗi field của mọi domain event."
+            explanation: "Sai vì `@ApplicationModule` áp dụng cho package trong `package-info.java`, không hợp lệ khi gắn lên field của domain event."
+          - id: C
+            answer: "Đặt `@ApplicationModule` trong file `application.properties`."
+            explanation: "Sai vì `@ApplicationModule` là metadata Java tại thời điểm biên dịch/phân tích bytecode để `ApplicationModules` đọc qua reflection/ArchUnit, không khai báo trong `application.properties`."
+          - id: D
+            answer: "Đặt `@ApplicationModule` vào từng method handler trong module."
+            explanation: "Sai vì `@ApplicationModule` mô tả siêu dữ liệu cho toàn bộ package module chứ không gắn lên từng method handler."
+        correctAnswerId: A
+      - index: 10
+        question: "Code biên dịch Java thành công nhưng import API nội bộ từ module khác; nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring context sẽ tự loại bean vi phạm trước khi test chạy."
+            explanation: "Sai vì Spring context vẫn nạp bình thường mọi bean tìm thấy qua component scan nếu không có kiểm tra kiến trúc; nó không tự loại bỏ bean vi phạm ranh giới module."
+          - id: B
+            answer: "Compile có thể qua, nhưng `verify()` phát hiện vi phạm."
+            explanation: "Đúng vì các class `public` trong subpackage nội bộ vẫn hợp lệ đối với trình biên dịch Java thông thường, nên chỉ khi chạy `ApplicationModules.of(...).verify()` vi phạm ranh giới module mới bị phát hiện."
+          - id: C
+            answer: "Java compiler tự thực thi verify() và từ chối class internal."
+            explanation: "Sai vì trình biên dịch `javac` không biết tới quy ước internal package của Spring Modulith và không tự chạy `verify()`."
+          - id: D
+            answer: "Modulith sẽ đổi import thành event để hợp thức phụ thuộc."
+            explanation: "Sai vì Spring Modulith chỉ kiểm tra và báo lỗi chứ không tự động viết lại code từ import trực tiếp sang phát sự kiện."
+        correctAnswerId: B
+      - index: 11
+        question: "Muốn CI chặn một commit tạo phụ thuộc vòng, bài test tối thiểu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy `MockMvc` với một endpoint health và không verify module."
+            explanation: "Sai vì kiểm thử một endpoint health bằng `MockMvc` không thực thi phân tích đồ thị phụ thuộc module nên không phát hiện được phụ thuộc vòng mới thêm."
+          - id: B
+            answer: "Chạy `ApplicationModules.of(App.class).toString()` trong JUnit test."
+            explanation: "Sai vì `toString()` chỉ in thông tin mô hình các module ra chuỗi, không thực hiện kiểm tra và fail test khi có chu trình hay vi phạm."
+          - id: C
+            answer: "Chạy `@ApplicationModuleTest` mà bỏ kiểm tra phụ thuộc tĩnh."
+            explanation: "Sai vì `@ApplicationModuleTest` chỉ khởi động context cho một module để test hành vi runtime; nếu bỏ `verify()` thì lỗi phụ thuộc vòng ở mức kiến trúc có thể lọt qua CI."
+          - id: D
+            answer: "Chạy `ApplicationModules.of(App.class).verify()` trong JUnit test."
+            explanation: "Đúng vì đưa `ApplicationModules.of(App.class).verify()` vào một JUnit test chạy trong pipeline CI sẽ khiến build thất bại ngay lập tức khi có commit tạo phụ thuộc vòng hoặc xâm phạm API nội bộ."
+        correctAnswerId: D
+      - index: 12
+        question: "Tại sao không nên coi riêng `@ApplicationModuleTest` là thay thế cho `ApplicationModules.verify()`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Verify yêu cầu HTTP server thật còn module test kiểm tra graph."
+            explanation: "Sai vì `verify()` không cần khởi động HTTP server thật, nó phân tích tĩnh cấu trúc module và bytecode."
+          - id: B
+            answer: "Module test kiểm tra runtime, còn `verify()` kiểm tra cấu trúc."
+            explanation: "Đúng vì `@ApplicationModuleTest` kiểm tra hành vi ứng dụng khi nạp Spring context của từng module ở runtime, còn `verify()` phân tích tĩnh toàn bộ đồ thị phụ thuộc và tính đóng gói của tất cả module."
+          - id: C
+            answer: "Verify chỉ kiểm thử database nên cần module test cho import Java."
+            explanation: "Sai vì `verify()` không kiểm thử database mà kiểm tra cấu trúc Java package/class; kiểm thử database mới thuộc về module integration test."
+          - id: D
+            answer: "Module test luôn phát hiện mọi dependency vi phạm dù test không gọi."
+            explanation: "Sai vì một `@ApplicationModuleTest` ở chế độ `STANDALONE` có thể không phát hiện vi phạm nếu luồng test không đụng tới đoạn code vi phạm hoặc khi phụ thuộc vòng xảy ra ở module khác."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "@ApplicationModuleTest và BootstrapMode"
+    questions:
+      - index: 0
+        question: "Để integration test tập trung vào một module Spring Modulith, annotation nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@ApplicationModuleTest` cho class test trong module."
+            explanation: "Đúng vì `@ApplicationModuleTest` tự động giới hạn component scanning và cấu hình Spring Boot theo phạm vi của đúng module chứa class test (và các dependency theo `BootstrapMode`)."
+          - id: B
+            answer: "Dùng `@SpringBootTest` ở mọi class test và bỏ module boundary."
+            explanation: "Sai vì `@SpringBootTest` mặc định nạp toàn bộ ứng dụng và tất cả module, không cô lập được ranh giới module trong bài test."
+          - id: C
+            answer: "Dùng `@DataJpaTest` cho cả gateway, service và event publisher."
+            explanation: "Sai vì `@DataJpaTest` là test slice chỉ nạp tầng JPA/repository, không khởi tạo service, gateway hay event publisher của cả module."
+          - id: D
+            answer: "Dùng `@WebMvcTest` để khởi tạo toàn bộ listener và repository."
+            explanation: "Sai vì `@WebMvcTest` chỉ nạp tầng web MVC (controller/filter), không nạp repository và event listener của module."
+        correctAnswerId: A
+      - index: 1
+        question: "`@ApplicationModuleTest` thường suy ra module đang được test từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ package của class test thuộc module cần kiểm thử."
+            explanation: "Đúng vì khi đặt test trong package của module (ví dụ `com.acme.orders`), `@ApplicationModuleTest` sẽ đối chiếu package đó với mô hình `ApplicationModules` để xác định module cần kiểm thử."
+          - id: B
+            answer: "Từ groupId của message listener đang chạy trong test."
+            explanation: "Sai vì `@ApplicationModuleTest` không suy ra module từ `groupId` của message listener đang chạy."
+          - id: C
+            answer: "Từ tên bean repository được inject vào `ApplicationContext`."
+            explanation: "Sai vì việc chọn module diễn ra trước khi tạo hoàn chỉnh `ApplicationContext` dựa trên vị trí package của test class (hoặc thuộc tính `module` nếu chỉ định), không dựa vào tên bean repository."
+          - id: D
+            answer: "Từ tên method test đầu tiên có annotation `@Test`."
+            explanation: "Sai vì tên method `@Test` không mang thông tin kiến trúc để xác định module."
+        correctAnswerId: A
+      - index: 2
+        question: "Bootstrap mode mặc định `STANDALONE` của `@ApplicationModuleTest` có ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi động toàn bộ application module và mọi dependency gián tiếp."
+            explanation: "Sai vì khởi động toàn bộ cây dependency gián tiếp là hành vi của `BootstrapMode.ALL_DEPENDENCIES`, không phải `STANDALONE`."
+          - id: B
+            answer: "`STANDALONE` nạp module cần test mà không nạp module khác."
+            explanation: "Đúng vì `BootstrapMode.STANDALONE` (mặc định) chỉ nạp các cấu hình và bean thuộc chính module đang test, cô lập nó khỏi các module khác trong ứng dụng."
+          - id: C
+            answer: "Khởi động module được test cùng toàn bộ dependency trực tiếp."
+            explanation: "Sai vì khởi động thêm các module phụ thuộc trực tiếp là hành vi của `BootstrapMode.DIRECT_DEPENDENCIES`."
+          - id: D
+            answer: "Khởi động ứng dụng thành tiến trình khác cho từng module."
+            explanation: "Sai vì `@ApplicationModuleTest` luôn chạy trên một Spring `ApplicationContext` trong cùng JVM test, không tách thành nhiều tiến trình OS."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi module cần bean của module phụ thuộc trực tiếp trong test, chọn bootstrap mode nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn `ALL_DEPENDENCIES` vì nó loại trừ dependency trực tiếp."
+            explanation: "Sai vì `ALL_DEPENDENCIES` nạp cả dependency trực tiếp lẫn bắc cầu (gián tiếp), không phải loại trừ dependency trực tiếp."
+          - id: B
+            answer: "Chọn `STANDALONE` để tự nạp tất cả dependency bên ngoài."
+            explanation: "Sai vì `STANDALONE` không nạp bean của các module khác; nếu thiếu bean phụ thuộc trực tiếp, test sẽ fail khi tạo `ApplicationContext`."
+          - id: C
+            answer: "Dùng `DIRECT_DEPENDENCIES` cho module và dependency trực tiếp."
+            explanation: "Đúng vì `BootstrapMode.DIRECT_DEPENDENCIES` nạp module hiện tại kèm theo các module mà nó phụ thuộc trực tiếp, giữ phạm vi context vừa đủ mà không kéo cả ứng dụng."
+          - id: D
+            answer: "Chọn `NONE` để khởi động module mà không tạo Spring context."
+            explanation: "Sai vì `BootstrapMode` của Spring Modulith không có giá trị `NONE` và `@ApplicationModuleTest` luôn cần Spring context."
+        correctAnswerId: C
+      - index: 4
+        question: "Bootstrap mode `ALL_DEPENDENCIES` hữu ích trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Test cần thay mọi bean được inject thành Mockito mock tự động."
+            explanation: "Sai vì `ALL_DEPENDENCIES` nạp các bean thật của chuỗi dependency thay vì tự động biến mọi bean thành Mockito mock."
+          - id: B
+            answer: "Test cần chạy tất cả module không phụ thuộc vào module đang test."
+            explanation: "Sai vì `ALL_DEPENDENCIES` chỉ nạp các module nằm trong chuỗi phụ thuộc của module đang test, không nạp các module hoàn toàn không liên quan."
+          - id: C
+            answer: "Test cần module cùng toàn bộ chuỗi dependency được phép của nó."
+            explanation: "Đúng vì `BootstrapMode.ALL_DEPENDENCIES` khởi động module đang kiểm thử cùng toàn bộ các module phụ thuộc trực tiếp và bắc cầu theo đồ thị phụ thuộc hợp lệ, phù hợp cho kiểm thử luồng liên module."
+          - id: D
+            answer: "Test cần tắt component scanning và chỉ đọc metadata package."
+            explanation: "Sai vì chế độ này vẫn chạy component scanning và tạo Spring beans cho module cùng toàn bộ cây dependency của nó."
+        correctAnswerId: C
+      - index: 5
+        question: "Một module test ở chế độ `STANDALONE` thiếu bean thuộc module khác; hướng xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi `ApplicationModules.verify()` thành no-op để bean được tạo."
+            explanation: "Sai vì `verify()` kiểm tra kiến trúc độc lập, không ảnh hưởng đến việc thiếu bean trong context của `@ApplicationModuleTest(STANDALONE)`."
+          - id: B
+            answer: "Mock cổng phụ thuộc hoặc chọn bootstrap mode phù hợp."
+            explanation: "Đúng vì trong chế độ `STANDALONE` các module khác không được nạp, nên bạn cần cung cấp mock (`@MockitoBean` / `@MockBean`) cho bean phụ thuộc từ module ngoài hoặc chuyển sang `DIRECT_DEPENDENCIES` / `ALL_DEPENDENCIES`."
+          - id: C
+            answer: "Sửa tên test class để Spring tự sinh bean dependency còn thiếu."
+            explanation: "Sai vì đổi tên test class không làm Spring tự sinh bean thuộc module ngoài đang bị loại trừ khỏi bootstrap scope."
+          - id: D
+            answer: "Thêm quét toàn ứng dụng để vô hiệu hóa giới hạn module test."
+            explanation: "Sai vì mở rộng component scan toàn ứng dụng làm mất ý nghĩa cô lập của `@ApplicationModuleTest`; nên dùng `BootstrapMode` phù hợp hoặc mock."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Kiểm thử Sự kiện, Scenario và Cơ sở dữ liệu"
+    questions:
+      - index: 0
+        question: "Muốn xác minh service phát sự kiện `InvoiceIssued` khi gọi nghiệp vụ, công cụ Modulith nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Inject `PublishedEvents` rồi lọc loại event cần kiểm tra."
+            explanation: "Đúng vì trong `@ApplicationModuleTest`, Spring Modulith tự động đăng ký bean `PublishedEvents` (có thể inject trực tiếp vào method hoặc field test) để thu thập và truy vấn các application event đã phát, như `events.ofType(InvoiceIssued.class)`."
+          - id: B
+            answer: "Inject `ApplicationModules` để lấy danh sách event runtime."
+            explanation: "Sai vì `ApplicationModules` mô tả cấu trúc kiến trúc tĩnh (modules, dependencies), không ghi nhận các event được publish lúc chạy test."
+          - id: C
+            answer: "Inject `BootstrapMode` để đọc event đã phát trong test."
+            explanation: "Sai vì `BootstrapMode` chỉ là enum cấu hình phạm vi khởi động module của `@ApplicationModuleTest`, không phải bean lưu event."
+          - id: D
+            answer: "Inject `Documenter` để đợi listener xử lý event runtime."
+            explanation: "Sai vì `Documenter` dùng để xuất tài liệu kiến trúc (PlantUML/Asciidoc) từ `ApplicationModules`, không thu thập event runtime trong test."
+        correctAnswerId: A
+      - index: 1
+        question: "Với `PublishedEvents`, làm sao kiểm tra event đúng `invoiceId` thay vì chỉ kiểm tra kiểu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng annotation `@NamedInterface` để so khớp payload event."
+            explanation: "Sai vì `@NamedInterface` dùng để đánh dấu package API công khai trong `package-info.java`, không dùng để lọc payload event trong test."
+          - id: B
+            answer: "Dùng `BootstrapMode.ALL_DEPENDENCIES` để tự assert invoiceId."
+            explanation: "Sai vì `BootstrapMode.ALL_DEPENDENCIES` chỉ quyết định những module nào được nạp vào context, không cung cấp cơ chế assert nội dung event."
+          - id: C
+            answer: "Dùng lựa chọn event theo type kết hợp predicate trên nội dung."
+            explanation: "Đúng vì `PublishedEvents.ofType(InvoiceIssued.class).matching(e -> ...)` (hoặc `matchingValue(...)`) cho phép lọc chính xác các event có `invoiceId` mong muốn bằng predicate."
+          - id: D
+            answer: "Dùng `ApplicationModules.verify()` để truy vấn invoiceId từ event."
+            explanation: "Sai vì `ApplicationModules.verify()` chỉ kiểm tra quy tắc phụ thuộc tĩnh giữa các module, không truy vấn dữ liệu event runtime."
+        correctAnswerId: C
+      - index: 2
+        question: "Listener xử lý event bất đồng bộ; test muốn đợi kết quả thay vì `Thread.sleep`; dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `@Transactional` trên test để mọi listener chuyển sang sync."
+            explanation: "Sai vì gắn `@Transactional` trên method test không biến các `@Async` / `@ApplicationModuleListener` chạy trên executor khác thành đồng bộ để test đợi sẵn."
+          - id: B
+            answer: "Dùng `@Order` trên method test để chờ thread async chạy xong."
+            explanation: "Sai vì `@Order` chỉ xác định thứ tự ưu tiên giữa các bean hoặc listener, không làm luồng test chờ một tác vụ bất đồng bộ hoàn tất."
+          - id: C
+            answer: "Dùng `PublishedEvents` rồi coi việc publish là listener đã hoàn tất."
+            explanation: "Sai vì `PublishedEvents` chỉ ghi nhận sự kiện đã được publish ra, chưa bảo đảm listener bất đồng bộ phía sau đã xử lý xong."
+          - id: D
+            answer: "Dùng `Scenario` của Modulith để chờ event hoặc thay đổi trạng thái."
+            explanation: "Đúng vì `Scenario` của Spring Modulith tích hợp cơ chế chờ (Awaitility) như `andWaitForEventOfType(...)` hoặc `andWaitForStateChange(...)`, giúp đợi điều kiện bất đồng bộ một cách tin cậy thay cho `Thread.sleep`."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi dùng `Scenario` để kiểm thử một nghiệp vụ phát event, bước khởi đầu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `Scenario.stimulate(...)` để kích hoạt nghiệp vụ."
+            explanation: "Đúng vì API `Scenario` mở đầu bằng `scenario.stimulate(...)` để thực hiện hành động kích thích ban đầu (gọi service hoặc phát sự kiện), rồi nối tiếp bằng `andWaitFor...` và `toArrive...` để xác minh kết quả."
+          - id: B
+            answer: "Gọi `PublishedEvents.ofType(...)` để kích hoạt nghiệp vụ."
+            explanation: "Sai vì `PublishedEvents.ofType(...)` chỉ dùng để đọc/kiểm tra các sự kiện đã phát, không phải điểm khởi phát hành động của `Scenario`."
+          - id: C
+            answer: "Gọi `@ApplicationModuleTest` bằng reflection để phát event."
+            explanation: "Sai vì `@ApplicationModuleTest` là annotation cấu hình test context trên class, không có API reflection để kích hoạt `Scenario`."
+          - id: D
+            answer: "Gọi `ApplicationModules.verify()` để tự sinh event runtime."
+            explanation: "Sai vì `ApplicationModules.verify()` kiểm tra cấu trúc tĩnh của kiến trúc, không sinh event trong kịch bản runtime."
+        correctAnswerId: A
+      - index: 4
+        question: "Muốn kiểm thử listener nhận event và cập nhật trạng thái đơn hàng trong DB, nên assert điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số lần gọi `publishEvent()` mà không đọc dữ liệu sau xử lý."
+            explanation: "Sai vì kiểm tra `publishEvent()` mới chứng minh sự kiện được phát, không chứng minh listener đã nhận và cập nhật trạng thái đơn hàng xuống DB thành công."
+          - id: B
+            answer: "Tên event class trong log thay vì kết quả nghiệp vụ được lưu."
+            explanation: "Sai vì chỉ nhìn tên class trong log không xác nhận được thay đổi dữ liệu thực tế trong cơ sở dữ liệu."
+          - id: C
+            answer: "Số bean `@EventListener` đã được quét trong ApplicationContext."
+            explanation: "Sai vì số lượng bean `@EventListener` trong context chỉ nói lên cấu hình bean tồn tại, không kiểm chứng hành vi cập nhật đơn hàng khi có sự kiện."
+          - id: D
+            answer: "Trạng thái lưu trong repository sau khi listener xử lý xong."
+            explanation: "Đúng vì mục tiêu của integration test listener là kiểm chứng kết quả cuối cùng, tức trạng thái đơn hàng đọc lại từ repository sau khi listener hoàn tất xử lý."
+        correctAnswerId: D
+      - index: 5
+        question: "Khi kiểm thử `@TransactionalEventListener` pha `AFTER_COMMIT`, test `@Transactional` rollback mặc định gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Listener chạy trước rollback vì test đã phát event thành công."
+            explanation: "Sai vì `@TransactionalEventListener(phase = AFTER_COMMIT)` mặc định chỉ kích hoạt sau khi giao dịch hiện tại commit thành công, không chạy trước khi rollback."
+          - id: B
+            answer: "Listener tự chuyển sang BEFORE_COMMIT để tránh rollback test."
+            explanation: "Sai vì Spring không tự hạ pha `AFTER_COMMIT` xuống `BEFORE_COMMIT` chỉ vì test đang chạy dưới chế độ rollback."
+          - id: C
+            answer: "Transaction test được commit trước khi mỗi assertion thực hiện."
+            explanation: "Sai vì test gắn `@Transactional` mặc định sẽ rollback khi kết thúc method test chứ không commit trước khi thực hiện assertion bên trong method."
+          - id: D
+            answer: "Không có commit thực nên listener AFTER_COMMIT có thể không chạy."
+            explanation: "Đúng vì nếu toàn bộ test nằm trong một giao dịch rollback mặc định, giao dịch không bao giờ commit trước lúc kiểm tra, khiến listener `AFTER_COMMIT` không được kích hoạt."
+        correctAnswerId: D
+      - index: 6
+        question: "Để kiểm chứng listener `AFTER_COMMIT` trong integration test, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Commit giao dịch thật, đợi listener rồi assert dữ liệu."
+            explanation: "Đúng vì cần để nghiệp vụ chạy trong một giao dịch commit thật (ví dụ không gắn `@Transactional` lên method test hoặc tách qua `TransactionTemplate` / `Scenario`), sau đó đợi listener hoàn tất rồi assert trạng thái trong DB."
+          - id: B
+            answer: "Đọc annotation listener rồi bỏ qua việc ghi database."
+            explanation: "Sai vì đọc metadata annotation hay bỏ qua thao tác DB không kiểm chứng được hành vi commit thực tế và logic ghi dữ liệu của listener."
+          - id: C
+            answer: "Bọc toàn bộ test trong transaction rollback mặc định rồi assert."
+            explanation: "Sai vì giao dịch rollback mặc định ngăn `AFTER_COMMIT` chạy, làm test không thể xác minh được listener."
+          - id: D
+            answer: "Mock publisher và coi như listener đã xử lý thành công."
+            explanation: "Sai vì mock publisher sẽ bỏ qua hoàn toàn cơ chế giao dịch và thực thi của listener `AFTER_COMMIT`."
+        correctAnswerId: A
+      - index: 7
+        question: "Tại sao dùng database cùng loại production qua Testcontainers có giá trị trong module test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp thay unit test bằng kiểm thử HTTP mà không tạo repository."
+            explanation: "Sai vì Testcontainers cung cấp cơ sở dữ liệu thật trong container cho test tích hợp, không thay thế unit test bằng kiểm thử HTTP hay bỏ qua repository."
+          - id: B
+            answer: "Giúp mọi listener thành synchronous ngay sau khi tạo container."
+            explanation: "Sai vì cơ chế đồng bộ hay bất đồng bộ của listener phụ thuộc cấu hình `@Async` / `@ApplicationModuleListener`, không bị thay đổi bởi Testcontainers."
+          - id: C
+            answer: "Giúp phát hiện khác biệt SQL, migration và ràng buộc thực tế."
+            explanation: "Đúng vì chạy cùng loại database với production (PostgreSQL, MySQL...) qua Testcontainers giúp phát hiện sớm lỗi SQL đặc thù, script migration (Flyway/Liquibase) và ràng buộc schema mà H2 in-memory thường bỏ sót."
+          - id: D
+            answer: "Giúp Modulith tự sửa dependency vòng khi chạy với DB thật."
+            explanation: "Sai vì giải quyết phụ thuộc vòng giữa các module là trách nhiệm thiết kế kiến trúc và `verify()`, không liên quan đến Testcontainers."
+        correctAnswerId: C
+      - index: 8
+        question: "Module có repository và business transaction; integration test nên tập trung xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh repository proxy được Spring tạo trong context."
+            explanation: "Sai vì chỉ kiểm tra Spring tạo được proxy repository không chứng minh câu truy vấn, mapping entity hay transaction rollback hoạt động đúng."
+          - id: B
+            answer: "Xác minh tên bảng và entity theo convention của package."
+            explanation: "Sai vì đặt tên bảng/entity theo convention chỉ là kiểm tra bề mặt cấu trúc, chưa kiểm chứng hành vi giao dịch và dữ liệu thực."
+          - id: C
+            answer: "Kiểm tra Java compiler chấp nhận annotation JPA."
+            explanation: "Sai vì trình biên dịch chấp nhận annotation JPA chỉ kiểm tra cú pháp compile, không xác minh runtime transaction hay persistence."
+          - id: D
+            answer: "Assert dữ liệu commit/rollback và hành vi repository."
+            explanation: "Đúng vì integration test với DB cần xác minh dữ liệu thực sự được lưu, truy vấn đúng qua repository và hành vi commit/rollback của transaction khi nghiệp vụ thành công hoặc ném lỗi."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Quality Gate, CI và Kiểm thử hồi quy"
+    questions:
+      - index: 0
+        question: "Nếu module test dùng nhiều phụ thuộc không cần thiết, rủi ro đáng chú ý nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Module test tự chuyển thành unit test không dùng Spring context."
+            explanation: "Sai vì thêm nhiều phụ thuộc vào Spring context làm context nặng hơn chứ không biến bài test thành unit test thuần không dùng Spring."
+          - id: B
+            answer: "Java compiler tách test thành nhiều JPMS module khi build."
+            explanation: "Sai vì cấu hình module test của Spring Modulith không làm trình biên dịch Java tách bài test thành các Java Platform Module (JPMS) riêng."
+          - id: C
+            answer: "Nhiều phụ thuộc che vi phạm module và làm test chậm, giòn."
+            explanation: "Đúng vì kéo thêm quá nhiều module/bean không cần thiết làm phình `ApplicationContext`, khiến test chậm, dễ vỡ khi module khác đổi và có thể che giấu việc module đang phụ thuộc ngầm ngoài ranh giới."
+          - id: D
+            answer: "Mọi dependency được khởi tạo lại dưới scope prototype."
+            explanation: "Sai vì việc nạp thêm dependency vào module test không tự đổi scope của các bean sang `prototype`."
+        correctAnswerId: C
+      - index: 1
+        question: "Để làm quality gate CI cho kiến trúc module, pipeline nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy build thành công rồi bỏ qua test vì compiler đã kiểm module."
+            explanation: "Sai vì trình biên dịch Java không kiểm tra ranh giới logic của Spring Modulith; bỏ qua test kiến trúc sẽ để lọt các vi phạm module vào nhánh chính."
+          - id: B
+            answer: "Chạy generate diagrams rồi bỏ qua các vi phạm phụ thuộc module."
+            explanation: "Sai vì chỉ sinh sơ đồ tài liệu (`Documenter`) mà không fail build khi có vi phạm phụ thuộc sẽ không có tác dụng ngăn chặn hồi quy kiến trúc."
+          - id: C
+            answer: "Chạy `verify()` và module integration tests để chặn build lỗi."
+            explanation: "Đúng vì kết hợp `ApplicationModules.of(...).verify()` (chặn vi phạm ranh giới/chu trình tĩnh) cùng bộ `@ApplicationModuleTest` (chặn hồi quy hành vi runtime) làm quality gate bắt buộc trong CI giúp bảo vệ kiến trúc bền vững."
+          - id: D
+            answer: "Chạy smoke test HTTP rồi coi đã kiểm tra mọi dependency nội bộ."
+            explanation: "Sai vì smoke test HTTP chỉ xác nhận ứng dụng khởi động và phản hồi cơ bản, không kiểm chứng được các phụ thuộc nội bộ giữa các module."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi thay package API một module, bước hồi quy nào quan trọng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy test giao diện của module không liên quan tới thay đổi."
+            explanation: "Sai vì chạy test ở module không liên quan sẽ không phát hiện được lỗi tương thích do thay đổi package API gây ra."
+          - id: B
+            answer: "Chạy verify và test các consumer sử dụng API bị đổi."
+            explanation: "Đúng vì khi đổi package API (như đổi vị trí kiểu công khai hoặc `@NamedInterface`), cần chạy lại `verify()` để bảo đảm quy tắc phụ thuộc vẫn đúng và chạy test của các module consumer dùng API đó để phát hiện gãy hợp đồng."
+          - id: C
+            answer: "Đổi tên module trong hình kiến trúc cho đúng tài liệu."
+            explanation: "Sai vì cập nhật tên trên sơ đồ tài liệu chỉ phản ánh hình ảnh mô tả, không kiểm chứng code consumer còn biên dịch và chạy đúng hay không."
+          - id: D
+            answer: "Kiểm tra startup log mà không chạy verify hoặc test module."
+            explanation: "Sai vì chỉ xem log khởi động không kiểm tra được hợp đồng API giữa các module hay các vi phạm ranh giới mới phát sinh."
+        correctAnswerId: B
+      - index: 3
+        question: "Sau khi verify kiến trúc PASS, điều gì vẫn cần kiểm chứng bằng test chạy thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Việc truy cập package internal vì verify bỏ qua dependency."
+            explanation: "Sai vì truy cập trái phép vào package `internal` chính là nội dung được `ApplicationModules.verify()` kiểm tra, không bị bỏ qua."
+          - id: B
+            answer: "Hành vi event, dữ liệu và transaction của module khi tích hợp."
+            explanation: "Đúng vì `verify()` chỉ kiểm chứng cấu trúc phụ thuộc tĩnh; các hành vi lúc chạy như phát/nhận sự kiện liên module, persistence xuống database và ranh giới commit/rollback transaction vẫn phải kiểm thử bằng test chạy thật."
+          - id: C
+            answer: "Việc có chu trình Java package do trình biên dịch đã phát hiện."
+            explanation: "Sai vì chu trình ở cấp module được `verify()` kiểm tra (và trình biên dịch Java thông thường không cấm chu trình package)."
+          - id: D
+            answer: "Việc tên Java class có trùng package của module khác hay không."
+            explanation: "Sai vì cấu trúc package và trùng tên kiểu nằm trong phạm vi phân tích tĩnh của compiler/`ApplicationModules`, không phải lý do chính cần chạy test tích hợp."
+        correctAnswerId: B

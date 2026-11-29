@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "SpringApplication, Sự kiện Startup và Runner"
+    questions:
+      - index: 0
+        question: 'Khi `SpringApplication.run(...)` khởi động thành công, kết quả trả về là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Một `ApplicationArguments` chứa tham số dòng lệnh'
+            explanation: "Sai: `ApplicationArguments` là bean/đối tượng bọc tham số dòng lệnh được đăng ký bên trong context, không phải giá trị trả về của `SpringApplication.run(...)`."
+          - id: B
+            answer: 'Một `Environment` chưa gắn vào application context'
+            explanation: "Sai: `Environment` được chuẩn bị ở giai đoạn đầu startup và gắn vào `ApplicationContext`, nhưng `run(...)` trả về chính context đã khởi chạy xong."
+          - id: C
+            answer: 'Một `ConfigurableApplicationContext` đã được khởi tạo và refresh'
+            explanation: "Đúng: `SpringApplication.run(...)` trả về thể hiện `ConfigurableApplicationContext` đang chạy (sau khi tạo context, refresh và thực thi các runner), cho phép caller lấy bean hoặc gọi `close()` / `SpringApplication.exit(context)`."
+          - id: D
+            answer: 'Một `BeanDefinitionRegistry` chưa khởi tạo các bean'
+            explanation: "Sai: Khi `SpringApplication.run(...)` hoàn tất, các singleton bean đã được khởi tạo trong quá trình `refresh()`, không dừng ở mức `BeanDefinitionRegistry` chưa khởi tạo bean."
+        correctAnswerId: C
+      - index: 1
+        question: "Sự kiện nào được phát sau khi Environment chuẩn bị xong, trước khi tạo ApplicationContext?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ApplicationPreparedEvent` thông báo bean definitions được nạp'
+            explanation: "Sai: `ApplicationPreparedEvent` được phát muộn hơn, sau khi `ApplicationContext` đã được tạo và nạp các bean definition nhưng chưa `refresh()`."
+          - id: B
+            answer: '`ApplicationEnvironmentPreparedEvent` báo môi trường đã sẵn'
+            explanation: "Đúng: `ApplicationEnvironmentPreparedEvent` được phát ngay sau khi `Environment` (và các `PropertySource`/profile) đã được chuẩn bị xong, trước khi `ApplicationContext` được khởi tạo."
+          - id: C
+            answer: '`ApplicationStartedEvent` thông báo context refresh thành công'
+            explanation: "Sai: `ApplicationStartedEvent` chỉ phát sau khi `ApplicationContext` đã hoàn tất `refresh()`."
+          - id: D
+            answer: '`ApplicationReadyEvent` thông báo runner đã hoàn thành'
+            explanation: "Sai: `ApplicationReadyEvent` là sự kiện cuối cùng của quá trình khởi động, sau khi cả context refresh và toàn bộ runner đã chạy xong."
+        correctAnswerId: B
+      - index: 2
+        question: '`ApplicationContextInitializedEvent` xuất hiện ở giai đoạn nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khi tạo tất cả singleton bean và refresh context thành công"
+            explanation: "Sai: Thời điểm sau khi `refresh()` xong tương ứng với `ContextRefreshedEvent` và `ApplicationStartedEvent`, không phải `ApplicationContextInitializedEvent`."
+          - id: B
+            answer: "Sau initializer, trước khi nạp bean definitions vào context"
+            explanation: "Đúng: `ApplicationContextInitializedEvent` được phát ngay sau khi `ApplicationContext` được tạo và các `ApplicationContextInitializer` đã chạy xong, trước khi các bean definition được load vào context."
+          - id: C
+            answer: "Sau khi các runner chạy xong và trạng thái sẵn sàng được phát"
+            explanation: "Sai: Giai đoạn sau khi runner hoàn tất ứng với `ApplicationReadyEvent`."
+          - id: D
+            answer: "Sau khi web server bắt đầu graceful shutdown của ứng dụng"
+            explanation: "Sai: `ApplicationContextInitializedEvent` là sự kiện ở pha khởi tạo startup, không liên quan đến quá trình shutdown."
+        correctAnswerId: B
+      - index: 3
+        question: 'Trong Spring Boot, `ApplicationPreparedEvent` có ý nghĩa thời điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đã nạp bean definitions, context chưa refresh"
+            explanation: "Đúng: `ApplicationPreparedEvent` được phát khi `ApplicationContext` đã được chuẩn bị và nạp xong các bean definitions (từ cấu hình chính), nhưng trước khi gọi `context.refresh()`."
+          - id: B
+            answer: "Web server đã nhận được tín hiệu dừng ứng dụng"
+            explanation: "Sai: Tín hiệu đóng context ứng với `ContextClosedEvent`, còn `ApplicationPreparedEvent` thuộc pha khởi động."
+          - id: C
+            answer: "Environment chưa được tạo và chưa có property source"
+            explanation: "Sai: Tại thời điểm `ApplicationPreparedEvent`, `Environment` đã được chuẩn bị từ lâu (từ trước `ApplicationEnvironmentPreparedEvent`)."
+          - id: D
+            answer: "Context đã refresh và tất cả runner đã thực thi xong"
+            explanation: "Sai: Sau khi refresh và chạy xong runner là thời điểm của `ApplicationReadyEvent`, không phải `ApplicationPreparedEvent`."
+        correctAnswerId: A
+      - index: 4
+        question: 'Muốn can thiệp vào ApplicationContext trước `refresh()`, cơ chế nào thích hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ApplicationRunner` chạy trước khi bean definitions được nạp'
+            explanation: "Sai: `ApplicationRunner` chỉ chạy sau khi `ApplicationContext` đã `refresh()` và các bean đã sẵn sàng."
+          - id: B
+            answer: '`CommandLineRunner` chạy trước khi ApplicationContext được tạo'
+            explanation: "Sai: `CommandLineRunner` là một bean trong context và chỉ được thực thi sau khi `refresh()` hoàn tất."
+          - id: C
+            answer: '`ApplicationContextInitializer` chạy trước khi context refresh'
+            explanation: "Đúng: `ApplicationContextInitializer.initialize(context)` được gọi ngay sau khi tạo `ConfigurableApplicationContext` và trước khi nạp bean definitions cũng như trước `refresh()`, phù hợp để đăng ký initializer/property source/bean programmatically."
+          - id: D
+            answer: '`ContextClosedEvent` chạy trước khi context bắt đầu refresh'
+            explanation: "Sai: `ContextClosedEvent` là sự kiện phát lúc ứng dụng đóng (`close()`), không phải điểm mở rộng trước `refresh()`."
+        correctAnswerId: C
+      - index: 5
+        question: 'Thời điểm của `ApplicationStartedEvent` trong Spring Boot là khi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau refresh của context và trước khi chạy các runner"
+            explanation: "Đúng: `ApplicationStartedEvent` được phát ngay sau khi `ApplicationContext` đã được `refresh()` thành công (các singleton bean và web server đã khởi động) nhưng trước khi gọi `ApplicationRunner` và `CommandLineRunner`."
+          - id: B
+            answer: "Sau khi ContextClosedEvent hoàn tất việc dừng bean"
+            explanation: "Sai: `ContextClosedEvent` xảy ra lúc shutdown chứ không phải startup."
+          - id: C
+            answer: "Trước khi Environment và property sources được chuẩn bị"
+            explanation: "Sai: Trước khi chuẩn bị `Environment` là sự kiện `ApplicationStartingEvent`."
+          - id: D
+            answer: "Sau khi các runner đã kết thúc và ứng dụng ready"
+            explanation: "Sai: Sau khi các runner hoàn thành là sự kiện `ApplicationReadyEvent`."
+        correctAnswerId: A
+      - index: 6
+        question: '`ApplicationReadyEvent` báo hiệu thời điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các runner đã hoàn tất, ứng dụng chuyển sang ready"
+            explanation: "Đúng: `ApplicationReadyEvent` được phát sau khi tất cả `ApplicationRunner` và `CommandLineRunner` chạy xong không lỗi, báo hiệu ứng dụng đã sẵn sàng phục vụ yêu cầu."
+          - id: B
+            answer: "Environment đã chuẩn bị nhưng context chưa được tạo"
+            explanation: "Sai: Thời điểm này tương ứng với `ApplicationEnvironmentPreparedEvent`."
+          - id: C
+            answer: "Ứng dụng vừa nhận yêu cầu dừng từ nền tảng chạy"
+            explanation: "Sai: Yêu cầu dừng gắn với graceful shutdown / `ContextClosedEvent`, không phải `ApplicationReadyEvent`."
+          - id: D
+            answer: "Bean definitions vừa được nạp, còn context chưa refresh"
+            explanation: "Sai: Thời điểm vừa nạp bean definitions trước `refresh()` là `ApplicationPreparedEvent`."
+        correctAnswerId: A
+      - index: 7
+        question: 'Nếu `CommandLineRunner` ném exception chưa được xử lý, ứng dụng thường sẽ thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng báo ready vì các runner được chạy sau ready"
+            explanation: "Sai: Các runner chạy giữa `ApplicationStartedEvent` và `ApplicationReadyEvent`, tức là trước khi ứng dụng được xem là ready."
+          - id: B
+            answer: "Boot chuyển exception thành cảnh báo và tiếp tục startup"
+            explanation: "Sai: Spring Boot không nuốt ngoại lệ chưa xử lý từ runner; lỗi sẽ làm gián đoạn quá trình startup."
+          - id: C
+            answer: 'Startup lỗi, không tới bước phát `ApplicationReadyEvent`'
+            explanation: "Đúng: Ngoại lệ chưa bắt trong `CommandLineRunner` làm `SpringApplication.run(...)` thất bại, phát `ApplicationFailedEvent` và đóng context thay vì tiến tới `ApplicationReadyEvent`."
+          - id: D
+            answer: "Spring tự rollback các side effect của runner bằng JDBC"
+            explanation: "Sai: `CommandLineRunner.run` không tự động nằm trong một transaction JDBC để rollback các side effect đã thực hiện."
+        correctAnswerId: C
+      - index: 8
+        question: '`ApplicationRunner` nhận tham số dòng lệnh ở kiểu dữ liệu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ApplicationArguments` cho option lẫn non-option'
+            explanation: "Đúng: `ApplicationRunner.run(ApplicationArguments args)` nhận đối tượng `ApplicationArguments`, cung cấp API phân tách sẵn các tham số dạng `--key=value` (`getOptionNames`, `getOptionValues`) và non-option args (`getNonOptionArgs`)."
+          - id: B
+            answer: '`JobParameters` gồm các tham số identifying của Job'
+            explanation: "Sai: `JobParameters` là kiểu tham số của Spring Batch khi chạy `Job`, không phải chữ ký của `ApplicationRunner`."
+          - id: C
+            answer: '`String[]` kèm các chuỗi raw do JVM cung cấp'
+            explanation: "Sai: Mảng chuỗi thô `String... args` là tham số của `CommandLineRunner`, còn `ApplicationRunner` dùng `ApplicationArguments`."
+          - id: D
+            answer: '`Environment` chứa system property đã được parse'
+            explanation: "Sai: `Environment` có thể inject vào bean riêng, nhưng không phải tham số truyền vào phương thức `run` của `ApplicationRunner`."
+        correctAnswerId: A
+      - index: 9
+        question: '`CommandLineRunner.run` nhận tham số ứng dụng theo dạng nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Mảng `String... args` được truyền từ lệnh chạy ứng dụng'
+            explanation: "Đúng: `CommandLineRunner` định nghĩa `void run(String... args)`, nhận trực tiếp mảng chuỗi tham số dòng lệnh gốc được truyền vào `SpringApplication.run(...)`."
+          - id: B
+            answer: '`ConfigurableEnvironment` của context sau khi refresh'
+            explanation: "Sai: `CommandLineRunner.run` không nhận `ConfigurableEnvironment` làm tham số."
+          - id: C
+            answer: '`ApplicationEvent` chứa thông tin thời gian bắt đầu'
+            explanation: "Sai: `ApplicationEvent` dùng cho cơ chế event listener, không phải tham số của `CommandLineRunner`."
+          - id: D
+            answer: '`ApplicationArguments` với phương thức `getOptionNames`'
+            explanation: "Sai: `ApplicationArguments` là tham số của `ApplicationRunner`, không phải `CommandLineRunner`."
+        correctAnswerId: A
+      - index: 10
+        question: "Khi có nhiều runner muốn kiểm soát thứ tự chạy, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên các runner theo thứ tự chữ cái trong package"
+            explanation: "Sai: Đặt tên lớp theo bảng chữ cái không đảm bảo thứ tự thực thi của các runner trong Spring."
+          - id: B
+            answer: 'Cấu hình `@Order` hoặc `Ordered` cho từng runner'
+            explanation: "Đúng: Spring Boot sắp xếp danh sách `ApplicationRunner` và `CommandLineRunner` bằng `AnnotationAwareOrderComparator`, nên gắn `@Order(n)` hoặc implement `Ordered` (giá trị nhỏ chạy trước) sẽ xác định đúng thứ tự chạy."
+          - id: C
+            answer: "Dựa vào thứ tự bean discovery khi component scan"
+            explanation: "Sai: Thứ tự quét classpath phụ thuộc filesystem/JAR và không ổn định qua các môi trường build."
+          - id: D
+            answer: 'Đặt các runner vào cùng một `@Async` executor pool'
+            explanation: "Sai: Chạy bất đồng bộ trên thread pool khiến thứ tự hoàn thành trở nên không xác định và còn tách khỏi luồng startup đồng bộ."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Bean Lifecycle, EventListener và Tác vụ nền (@Async/@Scheduled)"
+    questions:
+      - index: 0
+        question: '`@PostConstruct` trên một singleton bean thường được gọi khi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trước khi bean được tạo, ngay khi Spring đọc classpath"
+            explanation: "Sai: Đọc classpath chỉ mới đăng ký `BeanDefinition`; `@PostConstruct` là instance method nên chỉ chạy sau khi đối tượng bean đã được tạo."
+          - id: B
+            answer: "Sau tiêm dependency, khi bean được khởi tạo bởi Spring"
+            explanation: "Đúng: Trong vòng đời bean của Spring (`refresh()`), sau khi khởi tạo instance và inject đầy đủ dependency (`@Autowired`/constructor/setter), `CommonAnnotationBeanPostProcessor` sẽ gọi phương thức `@PostConstruct`."
+          - id: C
+            answer: 'Sau khi nhận `ApplicationReadyEvent` và hoàn thành runner'
+            explanation: "Sai: Singleton bean không lazy được khởi tạo và chạy `@PostConstruct` ngay trong pha `context.refresh()`, trước cả `ApplicationStartedEvent` và các runner."
+          - id: D
+            answer: 'Khi nhận tín hiệu `ContextClosedEvent` trước khi hủy bean'
+            explanation: "Sai: Callback chạy trước khi hủy bean là `@PreDestroy`, còn `@PostConstruct` chạy lúc khởi tạo."
+        correctAnswerId: B
+      - index: 1
+        question: '`InitializingBean.afterPropertiesSet()` thường phục vụ mục đích gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định nghĩa property sources trước khi tạo Environment"
+            explanation: "Sai: `PropertySource` được nạp ở tầng `Environment`/`ApplicationContextInitializer`, trước khi bean được tạo."
+          - id: B
+            answer: "Đăng ký các runner sau khi ApplicationReadyEvent được phát"
+            explanation: "Sai: Các runner phải là bean đã tồn tại từ pha `refresh()` để chạy trước `ApplicationReadyEvent`."
+          - id: C
+            answer: "Chạy callback dừng bean khi ApplicationContext đóng"
+            explanation: "Sai: Callback dừng bean là `DisposableBean.destroy()` hoặc `@PreDestroy`, không phải `InitializingBean.afterPropertiesSet()`."
+          - id: D
+            answer: "Xử lý khởi tạo sau khi các property của bean được gán"
+            explanation: "Đúng: `InitializingBean.afterPropertiesSet()` là callback chuẩn của Spring được container gọi sau khi gán toàn bộ thuộc tính/dependency cho bean (ngay sau `@PostConstruct`), thích hợp để kiểm tra cấu hình hoặc khởi tạo tài nguyên."
+        correctAnswerId: D
+      - index: 2
+        question: '`BeanFactoryPostProcessor` thường tác động vào phần nào của lifecycle?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xử lý HTTP request sau khi server báo sẵn sàng"
+            explanation: "Sai: `BeanFactoryPostProcessor` chạy ở giai đoạn đầu của `context.refresh()`, trước khi khởi tạo bean và mở web server nhận request."
+          - id: B
+            answer: "Gọi callback hủy bean sau khi executor được dừng"
+            explanation: "Sai: Giai đoạn hủy bean sử dụng `DisposableBean` / `@PreDestroy` lúc shutdown, không phải `BeanFactoryPostProcessor`."
+          - id: C
+            answer: "Điều khiển thread của các runner khi bắt đầu startup"
+            explanation: "Sai: `BeanFactoryPostProcessor` không điều phối thread thực thi `ApplicationRunner`/`CommandLineRunner`."
+          - id: D
+            answer: "Chỉnh metadata bean definition trước bước khởi tạo bean"
+            explanation: "Đúng: `BeanFactoryPostProcessor.postProcessBeanFactory(...)` chạy sau khi nạp `BeanDefinition` nhưng trước khi tạo bất kỳ bean thông thường nào, cho phép đọc/sửa metadata (scope, property values, lazyInit...) của các bean definition."
+        correctAnswerId: D
+      - index: 3
+        question: '`ContextRefreshedEvent` cho biết điều gì về context đang chạy?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các tài nguyên của bean vừa được hủy khi đóng context"
+            explanation: "Sai: Việc đóng context và hủy bean phát ra `ContextClosedEvent`, không phải `ContextRefreshedEvent`."
+          - id: B
+            answer: "ApplicationRunner và CommandLineRunner đã thực thi hết"
+            explanation: "Sai: `ContextRefreshedEvent` là sự kiện của Spring Framework phát ở cuối `AbstractApplicationContext.refresh()`, diễn ra trước khi Spring Boot chạy các runner."
+          - id: C
+            answer: "ApplicationContext đã hoàn tất một lần refresh thành công"
+            explanation: "Đúng: `ContextRefreshedEvent` được phát ngay cuối quá trình `refresh()` (khi tất cả singleton bean không lazy và `Lifecycle` bean đã được khởi tạo/start xong)."
+          - id: D
+            answer: "Tín hiệu readiness của Spring Boot đã chuyển sang ready"
+            explanation: "Sai: `ReadinessState.ACCEPTING_TRAFFIC` của Spring Boot được chuyển sau `ApplicationReadyEvent` (tức sau khi các runner đã hoàn tất)."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn khởi động tác vụ sau khi runner hoàn tất, nên lắng nghe sự kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ApplicationPreparedEvent` diễn ra trước khi context refresh'
+            explanation: "Sai: Tại `ApplicationPreparedEvent`, context thậm chí chưa `refresh()` nên các bean và runner chưa hề chạy."
+          - id: B
+            answer: '`ApplicationStartingEvent` diễn ra trước khi chuẩn bị Environment'
+            explanation: "Sai: `ApplicationStartingEvent` phát ở bước đầu tiên của `SpringApplication.run(...)`, trước cả khi tạo `Environment` và `ApplicationContext`."
+          - id: C
+            answer: '`ApplicationStartedEvent` diễn ra trước giai đoạn runner'
+            explanation: "Sai: `ApplicationStartedEvent` phát ngay trước khi Spring Boot gọi các `ApplicationRunner` và `CommandLineRunner`."
+          - id: D
+            answer: '`ApplicationReadyEvent` diễn ra sau giai đoạn chạy runner'
+            explanation: "Đúng: `ApplicationReadyEvent` chỉ được phát sau khi mọi runner đã chạy xong thành công, nên lắng nghe sự kiện này đảm bảo tác vụ khởi động sau giai đoạn runner."
+        correctAnswerId: D
+      - index: 5
+        question: 'Khi chưa có cấu hình async riêng, listener `@EventListener` thường chạy thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy đồng bộ trên luồng phát sự kiện mặc định"
+            explanation: "Đúng: Mặc định `SimpleApplicationEventMulticaster` không có `TaskExecutor` nên `ApplicationEventPublisher.publishEvent(...)` gọi tuần tự và đồng bộ tất cả `@EventListener` trên chính thread đang phát sự kiện (trừ khi kết hợp `@Async` + `@EnableAsync`)."
+          - id: B
+            answer: "Được gọi trên một executor mới tạo cho từng sự kiện"
+            explanation: "Sai: Spring không tự động tạo executor riêng để chạy bất đồng bộ nếu ứng dụng chưa cấu hình `@Async` hoặc `TaskExecutor` cho multicaster."
+          - id: C
+            answer: "Được gọi trên scheduler của web server bất kể nguồn"
+            explanation: "Sai: Listener chạy trên thread của bên gọi `publishEvent` (nếu là HTTP request thì trùng thread web server, nếu là scheduled task thì trùng thread scheduler), không tự chuyển sang web server."
+          - id: D
+            answer: "Được gọi từ một process riêng của event multicaster"
+            explanation: "Sai: Cơ chế event của Spring ApplicationContext diễn ra trong cùng JVM process, không tách process hệ điều hành."
+        correctAnswerId: A
+      - index: 6
+        question: 'Vì sao gọi một method `@Async` từ method khác trong cùng bean có thể không bất đồng bộ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ApplicationContext tắt hết executor trước khi ready"
+            explanation: "Sai: Executor của Spring vẫn hoạt động bình thường trong suốt vòng đời ứng dụng cho tới khi context đóng."
+          - id: B
+            answer: 'Lời gọi trong bean không qua proxy hỗ trợ `@Async`'
+            explanation: "Đúng: `@Async` hoạt động thông qua Spring AOP proxy bọc quanh bean; khi một method gọi trực tiếp `this.asyncMethod()` (self-invocation), lời gọi đi thẳng vào target object mà bỏ qua proxy nên interceptor điều phối sang `TaskExecutor` không chạy."
+          - id: C
+            answer: 'Method nội bộ được đổi thành `@Scheduled` khi khởi tạo'
+            explanation: "Sai: Spring không bao giờ tự chuyển đổi annotation `@Async` thành `@Scheduled`."
+          - id: D
+            answer: 'Spring Boot yêu cầu method `@Async` trả về `void`'
+            explanation: "Sai: Method `@Async` có thể trả về `void` hoặc `Future`/`CompletableFuture`; nguyên nhân mất tính bất đồng bộ khi tự gọi nội bộ là do bỏ qua proxy."
+        correctAnswerId: B
+      - index: 7
+        question: 'Muốn Spring xử lý annotation `@Async` theo cơ chế proxy, cần bật gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@EnableConfigurationProperties` để nạp property bean'
+            explanation: "Sai: `@EnableConfigurationProperties` dùng để bind cấu hình vào `@ConfigurationProperties` bean, không bật proxy cho `@Async`."
+          - id: B
+            answer: '`@EnableTransactionManagement` để khởi tạo transaction'
+            explanation: "Sai: `@EnableTransactionManagement` kích hoạt xử lý `@Transactional`, không liên quan đến `@Async`."
+          - id: C
+            answer: '`@EnableScheduling` để đăng ký các tác vụ định kỳ'
+            explanation: "Sai: `@EnableScheduling` chỉ kích hoạt các phương thức đánh dấu `@Scheduled`, không xử lý `@Async`."
+          - id: D
+            answer: '`@EnableAsync` để đăng ký khả năng xử lý lời gọi bất đồng bộ'
+            explanation: "Đúng: Đặt `@EnableAsync` trên lớp `@Configuration` (hoặc `@SpringBootApplication`) sẽ đăng ký `AsyncAnnotationBeanPostProcessor` để tạo proxy gửi các lời gọi `@Async` vào `TaskExecutor`."
+        correctAnswerId: D
+      - index: 8
+        question: 'Muốn phương thức `@Scheduled` được lên lịch trong Spring, cần bật gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@EnableScheduling` để kích hoạt cơ chế scheduled tasks'
+            explanation: "Đúng: `@EnableScheduling` đăng ký `ScheduledAnnotationBeanPostProcessor` để quét các phương thức `@Scheduled` và lập lịch chạy chúng trên `TaskScheduler`."
+          - id: B
+            answer: '`@EnableAsync` để chuyển tác vụ thành lệnh định kỳ'
+            explanation: "Sai: `@EnableAsync` phục vụ thực thi bất đồng bộ theo lời gọi (`@Async`), không tự lên lịch định kỳ cho `@Scheduled`."
+          - id: C
+            answer: '`@EnableCaching` để lưu kết quả mỗi lần chạy'
+            explanation: "Sai: `@EnableCaching` kích hoạt tầng cache (`@Cacheable`, `@CacheEvict`...), không liên quan đến lập lịch tác vụ."
+          - id: D
+            answer: '`@EnableBatchProcessing` để tạo scheduler cho request'
+            explanation: "Sai: `@EnableBatchProcessing` dùng cho Spring Batch job/step infrastructure, không phải để kích hoạt `@Scheduled`."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "SmartLifecycle và Trạng thái Availability/Probes"
+    questions:
+      - index: 0
+        question: 'Trong startup, một `SmartLifecycle` bean có `isAutoStartup() == true` hỗ trợ gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự mở server socket, tách khỏi vòng đời context của Spring"
+            explanation: "Sai: `SmartLifecycle` là cơ chế gắn chặt với vòng đời của `ApplicationContext`, không phải công cụ tách khỏi context."
+          - id: B
+            answer: "Tự start khi refresh, sau đó được quản lý lúc shutdown"
+            explanation: "Đúng: Khi `isAutoStartup()` trả về `true`, `DefaultLifecycleProcessor` sẽ tự động gọi `start()` của bean trong giai đoạn cuối của `context.refresh()`, và gọi `stop(...)` theo thứ tự phase khi context đóng."
+          - id: C
+            answer: "Tự chạy ApplicationRunner sau khi ApplicationReadyEvent phát"
+            explanation: "Sai: `SmartLifecycle.start()` chạy trong `refresh()`, trước khi `ApplicationRunner` và `ApplicationReadyEvent` diễn ra."
+          - id: D
+            answer: "Tự sinh bean definition trước khi Environment được tạo"
+            explanation: "Sai: `SmartLifecycle` là một bean đã được khởi tạo, nên chỉ hoạt động sau khi `Environment` và bean definitions đã có."
+        correctAnswerId: B
+      - index: 1
+        question: 'Với các `SmartLifecycle` bean, thứ tự phase thường hoạt động thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phase thấp start trước; phase cao được dừng trước"
+            explanation: "Đúng: Theo hợp đồng của `Phased`/`SmartLifecycle`, bean có `getPhase()` nhỏ hơn (thấp hơn, kể cả số âm) được `start()` trước khi khởi động, và ngược lại bean có `phase` lớn hơn được `stop()` trước khi tắt (giống cơ chế ngăn xếp)."
+          - id: B
+            answer: "Phase giống nhau được xử lý bằng thread riêng cho mỗi bean"
+            explanation: "Sai: Giá trị `phase` quy định thứ tự nhóm khi start/stop; việc `start()` thực hiện tuần tự theo nhóm phase chứ không tự mở thread riêng cho mỗi bean."
+          - id: C
+            answer: "Phase là số lượng retry khi callback stop gặp lỗi"
+            explanation: "Sai: `phase` là số nguyên biểu thị thứ tự khởi động/dừng, hoàn toàn không phải số lần retry."
+          - id: D
+            answer: "Phase cao start trước; phase thấp được dừng trước"
+            explanation: "Sai: Thứ tự này bị đảo ngược hoàn toàn so với quy tắc của `DefaultLifecycleProcessor`."
+        correctAnswerId: A
+      - index: 2
+        question: 'Trong `SmartLifecycle.stop(Runnable callback)`, khi nào nên gọi callback?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ngay sau khi nhận lệnh stop dù tác vụ chưa thoát"
+            explanation: "Sai: Nếu gọi `callback.run()` trước khi tài nguyên/tác vụ dừng xong, `LifecycleProcessor` sẽ tưởng phase này đã xong và chuyển sang dừng các bean phụ thuộc ở phase thấp hơn (như DB pool/executor) quá sớm."
+          - id: B
+            answer: 'Sau khi `ApplicationReadyEvent` được phát lần tiếp'
+            explanation: "Sai: `ApplicationReadyEvent` chỉ phát lúc startup, không phát trong lúc shutdown."
+          - id: C
+            answer: 'Trước khi gọi `start()` để tránh giữ lifecycle lock'
+            explanation: "Sai: `callback` là tham số truyền vào phương thức `stop(Runnable callback)` lúc shutdown, không tồn tại lúc `start()`."
+          - id: D
+            answer: "Sau khi dừng xong để Spring tiếp tục các phase"
+            explanation: "Đúng: Khi hoàn tất việc dừng tác vụ/dọn dẹp (đồng bộ hoặc bất đồng bộ), bean gọi `callback.run()` để báo cho `LifecycleProcessor` biết phase này đã xong (tránh phải chờ hết `timeout-per-shutdown-phase`) rồi mới sang phase tiếp theo."
+        correctAnswerId: D
+      - index: 3
+        question: '`ApplicationAvailability` trong Spring Boot giúp quan sát trạng thái nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`EnvironmentState` và `BeanFactoryState` của context'
+            explanation: "Sai: Spring Boot `ApplicationAvailability` không định nghĩa các enum tên `EnvironmentState` hay `BeanFactoryState`."
+          - id: B
+            answer: '`BatchStatus` và `ExitStatus` của Step hiện tại'
+            explanation: "Sai: `BatchStatus` và `ExitStatus` là trạng thái thực thi của Spring Batch job/step."
+          - id: C
+            answer: '`LivenessState` và `ReadinessState` của ứng dụng'
+            explanation: "Đúng: `ApplicationAvailability` lưu trữ và cho phép truy vấn các `AvailabilityState` chuẩn của Spring Boot, trọng tâm là `LivenessState` (tiến trình còn khỏe không) và `ReadinessState` (đã sẵn sàng nhận traffic chưa)."
+          - id: D
+            answer: '`ServerState` và `DatabaseState` của JDBC pool'
+            explanation: "Sai: Tình trạng kết nối DB được kiểm tra qua `HealthIndicator`, không phải cặp trạng thái cốt lõi của `ApplicationAvailability`."
+        correctAnswerId: C
+      - index: 4
+        question: 'Ý nghĩa của `ReadinessState.ACCEPTING_TRAFFIC` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ApplicationContext đã đóng và không nhận thêm request"
+            explanation: "Sai: Khi context đóng hoặc chuẩn bị ngừng nhận request, trạng thái chuyển sang `ReadinessState.REFUSING_TRAFFIC`."
+          - id: B
+            answer: "Ứng dụng đang chạy rollback của một giao dịch JDBC"
+            explanation: "Sai: `ReadinessState` phản ánh khả năng tiếp nhận lưu lượng ở mức ứng dụng, không mô tả trạng thái rollback của từng giao dịch JDBC."
+          - id: C
+            answer: "Ứng dụng đã sẵn sàng nhận lưu lượng phục vụ"
+            explanation: "Đúng: `ReadinessState.ACCEPTING_TRAFFIC` cho biết ứng dụng đã khởi động xong (sau `ApplicationReadyEvent`) và sẵn sàng tiếp nhận request từ load balancer / Kubernetes Service."
+          - id: D
+            answer: "JVM vẫn đang sống nhưng chưa đủ điều kiện phục vụ"
+            explanation: "Sai: JVM còn sống (`LivenessState.CORRECT`) nhưng chưa sẵn sàng phục vụ tương ứng với `ReadinessState.REFUSING_TRAFFIC`."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi cần tạm từ chối traffic dù tiến trình vẫn sống, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phát `AvailabilityChangeEvent` cho `REFUSING_TRAFFIC`'
+            explanation: "Đúng: Phát `AvailabilityChangeEvent.publish(eventPublisher, source, ReadinessState.REFUSING_TRAFFIC)` giúp endpoint `/actuator/health/readiness` trả `OUT_OF_SERVICE` (503) để load balancer ngừng điều hướng traffic mới, trong khi liveness vẫn bình thường để tránh bị restart pod."
+          - id: B
+            answer: 'Phát `ApplicationReadyEvent` một lần nữa từ controller'
+            explanation: "Sai: `ApplicationReadyEvent` báo hiệu sẵn sàng lúc startup, không phải sự kiện để chuyển sang từ chối traffic."
+          - id: C
+            answer: 'Phát `ContextRefreshedEvent` để từ chối HTTP connection'
+            explanation: "Sai: `ContextRefreshedEvent` là sự kiện nội bộ khi context refresh, không làm thay đổi trạng thái readiness sang từ chối traffic."
+          - id: D
+            answer: 'Đặt `LivenessState.BROKEN` cho tác vụ bảo trì ngắn'
+            explanation: "Sai: Đặt `LivenessState.BROKEN` sẽ khiến Kubernetes/nền tảng coi tiến trình bị hỏng và gửi tín hiệu kill/restart container, không phù hợp khi chỉ muốn tạm ngắt traffic."
+        correctAnswerId: A
+      - index: 6
+        question: "Khi probes của Spring Boot Actuator được bật, endpoint nào thường biểu thị readiness?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`/actuator/metrics` thay thế readiness probe'
+            explanation: "Sai: `/actuator/metrics` dùng để đọc số liệu đo lường Micrometer, không phải endpoint health probe."
+          - id: B
+            answer: '`/actuator/health/liveness` phản ánh nhóm readiness'
+            explanation: "Sai: `/actuator/health/liveness` phản ánh nhóm `liveness` (`LivenessState`), không phải `readiness`."
+          - id: C
+            answer: '`/actuator/info` phản ánh lần readiness gần nhất'
+            explanation: "Sai: `/actuator/info` cung cấp thông tin tĩnh/build/git của ứng dụng, không trả trạng thái readiness probe."
+          - id: D
+            answer: '`/actuator/health/readiness` phản ánh nhóm readiness'
+            explanation: "Đúng: Khi bật `management.endpoint.health.probes.enabled=true` (mặc định bật trên môi trường Kubernetes), Actuator mở nhóm health `/actuator/health/readiness` gắn với `ReadinessStateHealthIndicator`."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Chẩn đoán lỗi khởi động và Tối ưu Startup"
+    questions:
+      - index: 0
+        question: '`ApplicationFailedEvent` được dùng để quan sát tình huống nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Exception khiến startup của SpringApplication thất bại"
+            explanation: "Đúng: Nếu quá trình `SpringApplication.run(...)` gặp ngoại lệ không xử lý được (khi tạo context, refresh hoặc chạy runner), Spring Boot phát `ApplicationFailedEvent` chứa `Throwable` gây lỗi trước khi thoát."
+          - id: B
+            answer: "Một scheduled task ném exception khi ứng dụng đang ready"
+            explanation: "Sai: Lỗi trong `@Scheduled` sau khi ứng dụng đã chạy bình thường do `ErrorHandler` của scheduler xử lý, không phát `ApplicationFailedEvent`."
+          - id: C
+            answer: "Một JDBC transaction rollback khi gọi API nghiệp vụ"
+            explanation: "Sai: Lỗi runtime khi xử lý một HTTP request sau startup không kích hoạt `ApplicationFailedEvent`."
+          - id: D
+            answer: "Một HTTP request thất bại sau khi startup hoàn tất"
+            explanation: "Sai: Lỗi trên từng request nghiệp vụ được xử lý bởi tầng web (`@ControllerAdvice` / `ErrorController`), không phải sự kiện lỗi khởi động."
+        correctAnswerId: A
+      - index: 1
+        question: "Muốn báo nguyên nhân lỗi khởi động kèm hướng sửa cụ thể, mở rộng điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Viết `ApplicationRunner` để bắt exception của bean chưa tạo'
+            explanation: "Sai: Nếu việc tạo bean thất bại trong `refresh()` thì `ApplicationRunner` thậm chí còn chưa được thực thi."
+          - id: B
+            answer: 'Viết `FailureAnalyzer` cho loại exception cần chẩn đoán'
+            explanation: "Đúng: Triển khai `FailureAnalyzer` (hoặc `AbstractFailureAnalyzer<T>`) và đăng ký trong `META-INF/spring.factories` cho phép chặn ngoại lệ khởi động và in ra `FailureAnalysis` gồm phần mô tả nguyên nhân (`description`) và gợi ý khắc phục (`action`)."
+          - id: C
+            answer: 'Viết `CommandLineRunner` để thay đổi log JVM đã dừng'
+            explanation: "Sai: `CommandLineRunner` không chạy được khi context refresh lỗi và không can thiệp vào báo cáo lỗi startup của `SpringBootExceptionReporter`."
+          - id: D
+            answer: 'Viết `@PostConstruct` để bắt các bean chưa thể được tạo'
+            explanation: "Sai: `@PostConstruct` nằm trên từng bean riêng lẻ, không phải cơ chế báo cáo phân tích lỗi khởi động tập trung của Spring Boot."
+        correctAnswerId: B
+      - index: 2
+        question: 'Khi bật chế độ `--debug` của Spring Boot để điều tra autoconfiguration, báo cáo gì hữu ích?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ApplicationArguments` liệt kê các bean bị từ chối'
+            explanation: "Sai: `ApplicationArguments` chỉ chứa các tham số dòng lệnh truyền vào ứng dụng, không liệt kê kết quả đánh giá autoconfiguration."
+          - id: B
+            answer: '`ConditionEvaluationReport` cho biết điều kiện autoconfig'
+            explanation: "Đúng: Bật `--debug` (hoặc `debug=true`) sẽ in ra `ConditionEvaluationReport`, liệt kê chi tiết positive matches (autoconfig nào được kích hoạt), negative matches (bị bỏ qua vì điều kiện nào không đạt) và exclusions."
+          - id: C
+            answer: '`ThreadDump` ghi trạng thái thread khi autoconfiguration chạy'
+            explanation: "Sai: Thread dump chỉ chụp stack trace các thread tại một thời điểm, không phân tích lý do `@Conditional...` khớp hay không khớp."
+          - id: D
+            answer: '`HeapHistogram` phân loại bean không được khởi tạo'
+            explanation: "Sai: Heap histogram thống kê đối tượng trong bộ nhớ JVM, không giải thích điều kiện autoconfiguration của Spring Boot."
+        correctAnswerId: B
+      - index: 3
+        question: 'Cấu hình `spring.main.lazy-initialization=true` có đánh đổi startup nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo bean lỗi được phát hiện trước khi HTTP server mở"
+            explanation: "Sai: Ngược lại hoàn toàn; vì bean chưa được tạo lúc startup nên các lỗi cấu hình/khởi tạo bean sẽ bị trì hoãn phát hiện."
+          - id: B
+            answer: "Tắt cơ chế dependency injection của bean chưa được dùng"
+            explanation: "Sai: Dependency injection không bị tắt; khi bean được truy cập lần đầu, Spring vẫn khởi tạo và tiêm đầy đủ dependency như bình thường."
+          - id: C
+            answer: "Buộc các bean singleton tạo trước khi context refresh"
+            explanation: "Sai: `lazy-initialization=true` trì hoãn việc tạo singleton bean cho tới khi chúng thực sự được cần đến, chứ không tạo sớm trước `refresh()`."
+          - id: D
+            answer: "Giảm việc tạo bean ban đầu nhưng có thể làm lộ lỗi muộn"
+            explanation: "Đúng: Lazy initialization giúp rút ngắn thời gian startup và giảm bộ nhớ ban đầu, nhưng đánh đổi bằng việc đẩy độ trễ khởi tạo sang request đầu tiên và làm các lỗi cấu hình bean (thiếu dependency, lỗi `@PostConstruct`) chỉ bộc lộ muộn lúc runtime."
+        correctAnswerId: D
+      - index: 4
+        question: "Để thu thập các bước startup phục vụ phân tích, Spring Boot hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cấu hình `ApplicationRunner` để ghi heap dump từng bean'
+            explanation: "Sai: `ApplicationRunner` chạy ở cuối startup và không tự động đo lường thời gian từng bước tạo bean bên trong `refresh()`."
+          - id: B
+            answer: '`BufferingApplicationStartup` thu thập các `StartupStep`'
+            explanation: "Đúng: Gắn `app.setApplicationStartup(new BufferingApplicationStartup(capacity))` giúp ghi lại chuỗi `StartupStep` (tên bước, thời lượng, tags như tên bean) để đọc trực tiếp hoặc qua Actuator `/actuator/startup`."
+          - id: C
+            answer: 'Cấu hình `ApplicationArguments` để thay thế bean factory'
+            explanation: "Sai: `ApplicationArguments` chỉ đại diện cho tham số CLI, không thu thập dữ liệu đo hiệu năng startup và không thay thế `BeanFactory`."
+          - id: D
+            answer: 'Cấu hình `CommandLineRunner` để đổi phase của lifecycle'
+            explanation: "Sai: `CommandLineRunner` không thay đổi `phase` của `SmartLifecycle` và không thu thập `StartupStep`."
+        correctAnswerId: B
+  - groupID: 5
+    groupName: "Graceful Shutdown, Dọn dẹp tài nguyên và Exit Code"
+    questions:
+      - index: 0
+        question: "Ứng dụng có executor nền riêng ngoài Spring container; khi đóng context cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào cơ chế rollback JDBC để đóng các luồng background"
+            explanation: "Sai: JDBC transaction rollback không có khả năng dừng các `ExecutorService` tự tạo trong JVM."
+          - id: B
+            answer: "Dừng executor và thu hồi tài nguyên khi đóng context"
+            explanation: "Đúng: Vì executor tạo thủ công nằm ngoài sự quản lý tự động của Spring, ứng dụng cần móc vào lifecycle (như `@PreDestroy`, `DisposableBean` hoặc `SmartLifecycle`) để gọi `shutdown()` / `awaitTermination(...)` và thu hồi thread/tài nguyên sạch sẽ."
+          - id: C
+            answer: "Để executor chạy tiếp vì JVM xử lý các task đang chờ"
+            explanation: "Sai: Nếu executor dùng non-daemon thread thì JVM sẽ bị treo không thể thoát sau khi Spring context đóng; nếu dùng daemon thread thì task đang chạy có thể bị cắt ngang đột ngột."
+          - id: D
+            answer: "Đợi ApplicationReadyEvent được phát lại rồi hủy executor"
+            explanation: "Sai: `ApplicationReadyEvent` chỉ phát một lần khi khởi động xong, không bao giờ phát lại lúc tắt ứng dụng."
+        correctAnswerId: B
+      - index: 1
+        question: "Cấu hình nào bật graceful shutdown của web server Spring Boot?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt `management.endpoint.shutdown.enabled=true` cho web'
+            explanation: "Sai: Thuộc tính này chỉ bật Actuator endpoint `/actuator/shutdown` để cho phép kích hoạt tắt ứng dụng qua HTTP, không cấu hình chế độ dừng êm (graceful) của web server."
+          - id: B
+            answer: 'Đặt `spring.application.admin.enabled=true` cho servlet'
+            explanation: "Sai: Thuộc tính này bật JMX admin MBean của Spring Boot, không liên quan đến graceful shutdown."
+          - id: C
+            answer: 'Đặt `server.shutdown=graceful` trong cấu hình ứng dụng'
+            explanation: "Đúng: Thiết lập `server.shutdown=graceful` (mặc định là `immediate` trước đây/tùy phiên bản) bật cơ chế graceful shutdown cho embedded web server (Tomcat, Jetty, Netty, Undertow), kết hợp với `spring.lifecycle.timeout-per-shutdown-phase`."
+          - id: D
+            answer: 'Đặt `spring.main.lazy-initialization=true` cho bean web'
+            explanation: "Sai: `lazy-initialization` kiểm soát thời điểm khởi tạo bean lúc startup, không cấu hình hành vi đóng web server."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong graceful shutdown của embedded web server, điều gì là mục tiêu chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hủy ngay request đang chạy để giải phóng socket trước"
+            explanation: "Sai: Ngắt ngay các request đang xử lý là hành vi của chế độ `immediate`, ngược lại với graceful shutdown."
+          - id: B
+            answer: "Chuyển request dở dang thành ApplicationRunner mới"
+            explanation: "Sai: HTTP request đang chạy không thể và không được chuyển đổi thành `ApplicationRunner`."
+          - id: C
+            answer: "Yêu cầu client gửi lại request trước khi web server đóng"
+            explanation: "Sai: Server cố gắng hoàn thành các request đang xử lý dở thay vì ép client gửi lại khi chưa cần thiết."
+          - id: D
+            answer: "Ngừng nhận request mới, chờ request đang chạy xong"
+            explanation: "Đúng: Khi nhận tín hiệu dừng, web server ngừng tiếp nhận request mới (tùy server sẽ từ chối/đóng kết nối mới) và cấp một khoảng thời gian ân hạn để các request đang in-flight hoàn tất trước khi đóng các bean còn lại."
+        correctAnswerId: D
+      - index: 3
+        question: '`spring.lifecycle.timeout-per-shutdown-phase` điều chỉnh yếu tố nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thời hạn chờ token của một HTTP request riêng lẻ"
+            explanation: "Sai: Timeout từng request hay xác thực token thuộc về cấu hình HTTP client/security, không phải thuộc tính lifecycle shutdown."
+          - id: B
+            answer: "Thời hạn tạo ApplicationContext trước khi refresh"
+            explanation: "Sai: Thuộc tính này chỉ áp dụng trong quá trình tắt (`stop`) các bean `SmartLifecycle`, không áp dụng lúc tạo context."
+          - id: C
+            answer: "Giới hạn chờ cho mỗi phase khi dừng lifecycle"
+            explanation: "Đúng: `spring.lifecycle.timeout-per-shutdown-phase` (mặc định `30s`) quy định thời gian tối đa `DefaultLifecycleProcessor` chờ tất cả bean trong cùng một nhóm `phase` hoàn tất `stop(callback)` (bao gồm cả web server graceful shutdown) trước khi chuyển sang phase kế tiếp."
+          - id: D
+            answer: "Thời hạn mỗi lời gọi ItemReader khi đóng Job"
+            explanation: "Sai: Đây không phải cấu hình riêng cho `ItemReader` của Spring Batch."
+        correctAnswerId: C
+      - index: 4
+        question: '`ContextClosedEvent` thường được phát ở thời điểm nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi ApplicationRunner bắt đầu thực thi sau refresh"
+            explanation: "Sai: Giai đoạn sau refresh và chạy runner thuộc quá trình khởi động (`ApplicationStartedEvent`)."
+          - id: B
+            answer: "Khi SpringApplication bắt đầu nạp Environment"
+            explanation: "Sai: Giai đoạn nạp `Environment` ở đầu quá trình startup, không phải lúc đóng context."
+          - id: C
+            answer: "Khi ApplicationContext phát tín hiệu bắt đầu đóng"
+            explanation: "Đúng: Khi `AbstractApplicationContext.doClose()` chạy (lúc JVM shutdown hook hoặc gọi `context.close()`), Spring phát `ContextClosedEvent` trước khi dừng các `Lifecycle` bean và hủy các singleton bean."
+          - id: D
+            answer: "Khi ApplicationContext chuẩn bị tạo bean definition"
+            explanation: "Sai: Tạo bean definition diễn ra trong bước chuẩn bị context lúc startup."
+        correctAnswerId: C
+      - index: 5
+        question: "Callback nào dùng để giải phóng tài nguyên khi bean được Spring hủy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@PostConstruct` trên phương thức setup của bean'
+            explanation: "Sai: `@PostConstruct` chạy lúc khởi tạo bean sau khi inject dependency, không phải lúc hủy bean."
+          - id: B
+            answer: '`@Bean` trên phương thức tạo singleton ở startup'
+            explanation: "Sai: `@Bean` dùng để khai báo factory method tạo bean (dù có thuộc tính `destroyMethod`, bản thân `@Bean` là annotation tạo bean)."
+          - id: C
+            answer: '`@Order` trên phương thức xử lý ApplicationEvent'
+            explanation: "Sai: `@Order` chỉ định thứ tự ưu tiên, không phải callback dọn dẹp tài nguyên khi bean bị hủy."
+          - id: D
+            answer: '`@PreDestroy` trên phương thức cleanup của bean'
+            explanation: "Đúng: `@PreDestroy` đánh dấu phương thức cleanup được Spring gọi ngay trước khi singleton bean bị gỡ khỏi container lúc đóng context, thích hợp để đóng connection, file handle hoặc executor."
+        correctAnswerId: D
+      - index: 6
+        question: "Một tác vụ background muốn hoàn tất có giới hạn khi context dừng; thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phát ApplicationStartedEvent lại khi nhận tín hiệu dừng"
+            explanation: "Sai: Phát lại `ApplicationStartedEvent` không giúp điều phối dừng tác vụ nền theo phase shutdown."
+          - id: B
+            answer: "Khởi tạo thread daemon rồi bỏ trạng thái lifecycle"
+            explanation: "Sai: Thread daemon bị bỏ mặc ngoài lifecycle sẽ bị JVM cắt ngang khi tiến trình thoát mà không kịp hoàn tất công việc dở dang."
+          - id: C
+            answer: "Đặt tác vụ vào ApplicationRunner đang chạy vô hạn"
+            explanation: "Sai: Nếu `ApplicationRunner` chạy vòng lặp vô hạn không thoát, ứng dụng sẽ bị kẹt mãi trước cả khi phát `ApplicationReadyEvent` và chuyển sang ready."
+          - id: D
+            answer: 'Quản lý qua `SmartLifecycle` và báo xong bằng stop callback'
+            explanation: "Đúng: Bọc tác vụ nền trong `SmartLifecycle` cho phép nhận lệnh dừng có trật tự qua `stop(Runnable callback)`, chờ công việc đang chạy xong trong ngưỡng `timeout-per-shutdown-phase` rồi gọi `callback.run()`."
+        correctAnswerId: D
+      - index: 7
+        question: "Muốn hệ điều hành nhận exit code theo kết quả Spring Boot, cách gọi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`context.refresh()` chuyển exit code của bean lỗi cho OS'
+            explanation: "Sai: `context.refresh()` khởi tạo lại context chứ không trả về exit code hay kết thúc tiến trình JVM."
+          - id: B
+            answer: '`Environment.getProperty(...)` tự kết thúc tiến trình JVM'
+            explanation: "Sai: `Environment.getProperty(...)` chỉ dùng để đọc giá trị cấu hình, không tắt JVM hay trả mã thoát cho hệ điều hành."
+          - id: C
+            answer: '`System.exit(SpringApplication.exit(context))` chuyển mã thoát'
+            explanation: "Đúng: `SpringApplication.exit(context)` đóng context sạch sẽ, thu thập giá trị từ các `ExitCodeGenerator` bean/exception thành mã `int`, sau đó truyền vào `System.exit(...)` để trả đúng exit code cho hệ điều hành (rất hữu ích cho CLI/batch job)."
+          - id: D
+            answer: '`SpringApplication.run(context)` tự đặt exit code của JVM'
+            explanation: "Sai: `SpringApplication.run(...)` khởi chạy ứng dụng và trả về `ConfigurableApplicationContext`, không nhận `context` để xuất exit code."
+        correctAnswerId: C

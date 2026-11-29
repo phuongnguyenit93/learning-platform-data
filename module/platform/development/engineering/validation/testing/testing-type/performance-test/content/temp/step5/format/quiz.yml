@@ -1,0 +1,451 @@
+quiz:
+  - groupID: 1
+    groupName: "Chỉ số Hiệu năng: Độ trễ và Thông lượng"
+    questions:
+      - index: 0
+        question: "Trong báo cáo độ trễ HTTP, p95 = 320 ms được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "95% request có độ trễ lớn hơn mức 320 ms"
+            explanation: "Sai. Ngược với định nghĩa phân vị p95; 320 ms là ngưỡng trên mà 95% request nằm ở mức đó hoặc thấp hơn, chỉ 5% chậm hơn 320 ms."
+          - id: "B"
+            answer: "Độ trễ trung bình của mọi request là 320 ms"
+            explanation: "Sai. p95 là phân vị thứ 95 chứ không phải giá trị trung bình cộng, vốn dễ bị lệch hoặc che lấp bởi phân phối đuôi dài."
+          - id: "C"
+            answer: "Chỉ 5% request trả về thành công trong 320 ms"
+            explanation: "Sai. Phân vị độ trễ phản ánh phân bố thời gian phản hồi của tập request đo được, không có nghĩa 95% request còn lại bị lỗi."
+          - id: "D"
+            answer: "95% request có độ trễ không vượt quá 320 ms"
+            explanation: "Đúng. p95 = 320 ms có nghĩa 95% số request đo được hoàn tất với thời gian nhỏ hơn hoặc bằng 320 ms, còn 5% chậm hơn ngưỡng này."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao cần báo cáo cả p99 bên cạnh độ trễ trung bình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "p99 luôn bằng độ trễ trung bình khi tải ổn định"
+            explanation: "Sai. Ngay cả khi tải ổn định, độ trễ thực tế luôn có độ lệch do GC, mạng hoặc tranh chấp khóa nên p99 thường lớn hơn đáng kể so với trung bình."
+          - id: "B"
+            answer: "p99 giúp nhận diện phần đuôi request rất chậm"
+            explanation: "Đúng. Độ trễ trung bình dễ che khuất nhóm nhỏ request bị treo lâu, trong khi p99 phản ánh rõ 1% trải nghiệm chậm nhất của người dùng."
+          - id: "C"
+            answer: "p99 thể hiện số request được xử lý mỗi giây"
+            explanation: "Sai. Số request xử lý mỗi giây là thông lượng, còn p99 là chỉ số thời gian phản hồi ở phân vị 99."
+          - id: "D"
+            answer: "p99 chỉ phản ánh số lỗi mạng khi chạy kiểm thử"
+            explanation: "Sai. p99 đo thời gian phản hồi của tập request theo phân vị, không phải bộ đếm số lượng lỗi kết nối mạng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Đơn vị nào phù hợp để biểu diễn thông lượng của API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số kết nối đồng thời tồn tại trong một thời điểm"
+            explanation: "Sai. Số kết nối đồng thời đo mức đồng thời tại một thời điểm, không cho biết hệ thống hoàn thành được bao nhiêu yêu cầu mỗi giây."
+          - id: "B"
+            answer: "Độ trễ lớn nhất ghi được trong một lần kiểm thử"
+            explanation: "Sai. Độ trễ lớn nhất là chỉ số thời gian phản hồi của một request đơn lẻ, không phải tốc độ xử lý tổng thể."
+          - id: "C"
+            answer: "Phần trăm bộ nhớ heap còn trống của dịch vụ"
+            explanation: "Sai. Dung lượng heap còn trống phản ánh mức sử dụng tài nguyên bộ nhớ JVM, không biểu diễn lượng công việc API hoàn tất."
+          - id: "D"
+            answer: "Số request hoàn tất mỗi giây trong thời gian đo"
+            explanation: "Đúng. Thông lượng của API thường được đo bằng số request hoàn tất trên mỗi giây (RPS hoặc TPS)."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Các Loại hình Kiểm thử Hiệu năng"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của load test với tải dự kiến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá đáp ứng hệ thống ở mức tải vận hành"
+            explanation: "Đúng. Load test mô phỏng lưu lượng bình thường và cao điểm dự kiến để kiểm chứng độ trễ, thông lượng và tài nguyên có đạt mục tiêu vận hành hay không."
+          - id: "B"
+            answer: "Tăng tải mãi đến khi tìm điểm hệ thống sụp"
+            explanation: "Sai. Đẩy tải vượt ngưỡng đến điểm gãy là mục tiêu của stress test, không phải load test ở tải dự kiến."
+          - id: "C"
+            answer: "Duy trì tải nhiều ngày để dò rò rỉ tài nguyên"
+            explanation: "Sai. Chạy tải kéo dài liên tục qua nhiều giờ hoặc nhiều ngày là đặc trưng của soak test."
+          - id: "D"
+            answer: "Ngắt một dependency để kiểm tra khả năng failover"
+            explanation: "Sai. Chủ động gây sự cố phụ thuộc để kiểm tra chịu lỗi thuộc về kiểm thử chịu lỗi hoặc chaos testing."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong stress test, điều gì cần quan sát khi tải vượt thiết kế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ độ trễ ở một request khi hệ thống rảnh"
+            explanation: "Sai. Đo một request lúc rảnh chỉ cho biết mức nền không tải, hoàn toàn không phản ánh hành vi hệ thống dưới áp lực quá tải."
+          - id: "B"
+            answer: "Điểm bão hòa và cách hồi phục khi hạ tải"
+            explanation: "Đúng. Stress test quan sát ngưỡng hệ thống bắt đầu suy giảm hoặc lỗi (điểm bão hòa), cơ chế hạ cấp và khả năng tự hồi phục khi lưu lượng giảm trở lại."
+          - id: "C"
+            answer: "Chỉ kích thước file kết quả của trình tải ảo"
+            explanation: "Sai. Dung lượng file log của công cụ phát tải không liên quan đến giới hạn chịu tải hay khả năng phục hồi của dịch vụ đích."
+          - id: "D"
+            answer: "Thời gian biên dịch source trước khi chạy test"
+            explanation: "Sai. Thời gian build mã nguồn không phản ánh năng lực xử lý hay độ ổn định runtime khi hệ thống chịu tải vượt thiết kế."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Soak test dùng để phát hiện loại vấn đề nào hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rò rỉ bộ nhớ hay suy giảm khi tải kéo dài"
+            explanation: "Đúng. Duy trì tải ổn định trong thời gian dài giúp lộ ra rò rỉ bộ nhớ, rò rỉ kết nối, đầy đĩa log hoặc suy giảm hiệu năng tích lũy theo thời gian."
+          - id: "B"
+            answer: "Chỉ xung đột version dependency lúc startup"
+            explanation: "Sai. Xung đột thư viện khi khởi động sẽ xuất hiện ngay lúc bật ứng dụng, không cần chạy tải kéo dài nhiều giờ."
+          - id: "C"
+            answer: "Chỉ lỗi hiển thị khi đổi kích thước trình duyệt"
+            explanation: "Sai. Lỗi giao diện theo kích thước màn hình thuộc về kiểm thử UI, không liên quan đến bài kiểm thử chịu tải dài hạn."
+          - id: "D"
+            answer: "Số endpoint chưa khai báo trong tài liệu API"
+            explanation: "Sai. Kiểm tra thiếu đặc tả tài liệu thuộc về rà soát hợp đồng API tĩnh, không phải mục tiêu của soak test."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Kịch bản spike test mô phỏng điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số user tăng đều trong cả ngày mà không giảm"
+            explanation: "Sai. Tải tăng dần đều và giữ nguyên phản ánh tăng tải tuyến tính hoặc tải cao kéo dài, không phải xung đột biến ngắn hạn."
+          - id: "B"
+            answer: "Tốc độ gửi request luôn giữ một hằng số nhỏ"
+            explanation: "Sai. Tốc độ gửi thấp và không đổi không tạo ra cú sốc lưu lượng đột ngột đặc trưng của spike test."
+          - id: "C"
+            answer: "Lượng request tăng đột ngột rồi quay về nền"
+            explanation: "Đúng. Spike test tạo cú tăng lưu lượng rất nhanh trong thời gian ngắn rồi hạ về mức nền để kiểm tra khả năng giãn nở, hàng đợi và phục hồi."
+          - id: "D"
+            answer: "Chạy từng request riêng lẻ không có đồng thời"
+            explanation: "Sai. Gửi tuần tự từng request đơn lẻ không tạo được áp lực đồng thời hay đỉnh lưu lượng đột biến."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Mô hình Tải, Định luật Little và Warm-up"
+    questions:
+      - index: 0
+        question: "Trong mô hình tải open, arrival rate được kiểm soát ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấp lượt đến theo tốc độ, không chờ phản hồi"
+            explanation: "Đúng. Mô hình tải open phát sinh yêu cầu mới theo lịch tốc độ đến cố định, bất kể hệ thống phía sau đang phản hồi chậm hay bị nghẽn."
+          - id: "B"
+            answer: "Mỗi user chỉ gửi lượt mới khi lượt trước đã xong"
+            explanation: "Sai. Đợi lượt trước hoàn tất mới gửi lượt tiếp theo là đặc trưng của mô hình tải đóng (closed workload model)."
+          - id: "C"
+            answer: "Số request mới luôn bằng số thread xử lý sẵn"
+            explanation: "Sai. Số lượng yêu cầu đến trong mô hình open được điều khiển bởi lịch tốc độ đến, không phụ thuộc số thread của server đích."
+          - id: "D"
+            answer: "Lượt đến dừng ngay khi mọi phản hồi hơi chậm"
+            explanation: "Sai. Nếu dừng gửi khi server chậm, lưu lượng sẽ tự giảm theo phản hồi như mô hình đóng thay vì giữ đúng áp lực của mô hình open."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao số virtual user không đồng nghĩa trực tiếp với RPS?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tốc độ phụ thuộc thời gian phản hồi và think time"
+            explanation: "Đúng. Trong mô hình dùng VU, mỗi người dùng ảo mất thời gian chờ phản hồi cộng với think time trước khi lặp lại, nên khi độ trễ tăng thì RPS sẽ giảm."
+          - id: "B"
+            answer: "Mỗi virtual user luôn gửi chính xác một RPS cố định"
+            explanation: "Sai. Nhịp gửi của một VU phụ thuộc vào tổng thời gian xử lý và thời gian nghỉ giữa các thao tác, không cố định bằng một RPS."
+          - id: "C"
+            answer: "Virtual user chỉ tạo kết nối mà không gửi request"
+            explanation: "Sai. Virtual user thực thi đầy đủ kịch bản gửi yêu cầu và nhận phản hồi, không chỉ mở kết nối rỗng."
+          - id: "D"
+            answer: "RPS chỉ do số CPU của máy chạy ứng dụng quyết định"
+            explanation: "Sai. Ngoài CPU của server, RPS đo được còn phụ thuộc vào I/O, cơ sở dữ liệu, độ trễ mạng, số VU và think time phía tải."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Warm-up trước khi đo Java service nhằm giảm sai lệch nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ảnh hưởng duy nhất của phiên bản công cụ JMeter"
+            explanation: "Sai. Phiên bản JMeter không thay đổi trước hay sau warm-up; mục đích warm-up là ổn định trạng thái runtime của dịch vụ được đo."
+          - id: "B"
+            answer: "Thay đổi kết quả do ngẫu nhiên tên endpoint API"
+            explanation: "Sai. Tên endpoint API là cố định trong kịch bản kiểm thử và không tự thay đổi sau giai đoạn làm nóng."
+          - id: "C"
+            answer: "Ảnh hưởng khởi tạo JIT, pool kết nối và cache"
+            explanation: "Đúng. Dịch vụ Java mới khởi động cần thời gian để JIT compiler tối ưu mã chạy nhiều, lấp đầy connection pool và nạp cache nhằm tránh số đo lạnh bị vọt độ trễ giả."
+          - id: "D"
+            answer: "Chênh lệch định dạng log giữa các lần đóng gói"
+            explanation: "Sai. Định dạng log phụ thuộc cấu hình logging khi build hoặc triển khai, không phải yếu tố thay đổi nhờ chạy warm-up."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Theo định luật Little ở trạng thái ổn định, quan hệ nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Throughput bằng số thread chia cho lượng bộ nhớ"
+            explanation: "Sai. Định luật Little liên kết số lượng trong hệ, tốc độ đến và thời gian lưu lại, không phải phép chia giữa số thread và dung lượng RAM."
+          - id: "B"
+            answer: "p99 luôn bằng số kết nối chia cho tần suất lỗi"
+            explanation: "Sai. Phép tính này không có cơ sở lý thuyết; định luật Little sử dụng giá trị trung bình của đồng thời, thông lượng và thời gian đáp ứng."
+          - id: "C"
+            answer: "Số request đồng thời luôn bằng số core vật lý"
+            explanation: "Sai. Số request đồng thời đang nằm trong hệ có thể lớn hơn rất nhiều so với số core vật lý khi có hàng chờ hoặc thao tác I/O."
+          - id: "D"
+            answer: "Số request trong hệ ≈ throughput × thời gian ở hệ"
+            explanation: "Đúng. Định luật Little phát biểu ở trạng thái ổn định L = λ × W, tức số lượng đồng thời trung bình trong hệ xấp xỉ thông lượng nhân với thời gian xử lý trung bình."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Thiết kế Kịch bản và Công cụ JMeter"
+    questions:
+      - index: 0
+        question: "Trong JMeter, Thread Group thường cấu hình thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số byte tối đa của kết quả trả về từ dịch vụ"
+            explanation: "Sai. Giới hạn kích thước phản hồi không phải cấu hình điều phối tải của Thread Group."
+          - id: "B"
+            answer: "Số user ảo, thời gian ramp-up và số vòng lặp"
+            explanation: "Đúng. Thread Group trong JMeter dùng để thiết lập số lượng thread (user ảo), khoảng thời gian tăng tải (ramp-up) và số lần lặp hoặc thời lượng chạy."
+          - id: "C"
+            answer: "Chỉ thứ tự xuất bản các artifact của ứng dụng"
+            explanation: "Sai. Xuất bản artifact thuộc quy trình build/CI-CD, không nằm trong cấu hình Thread Group của JMeter."
+          - id: "D"
+            answer: "Chỉ luật eviction cho cache dữ liệu phía server"
+            explanation: "Sai. Chính sách xóa cache là cấu hình bên trong ứng dụng hoặc bộ nhớ đệm phía server, không cấu hình tại trình phát tải JMeter."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi script tải HTTP có nhiều response 500, cần xử lý kết quả ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi nhận request nhanh nên bỏ toàn bộ lỗi"
+            explanation: "Sai. Các phản hồi lỗi 500 thường kết thúc rất nhanh; bỏ qua lỗi sẽ làm báo cáo độ trễ đẹp giả tạo và che giấu sự cố hệ thống."
+          - id: "B"
+            answer: "Coi mọi phản hồi HTTP là thành công vì có status"
+            explanation: "Sai. Phản hồi HTTP 5xx thể hiện lỗi máy chủ khi xử lý nghiệp vụ; không thể xếp vào nhóm request thành công chỉ vì nhận được mã trạng thái."
+          - id: "C"
+            answer: "Tăng timeout để mọi request tự được xem hợp lệ"
+            explanation: "Sai. Tăng timeout không biến lỗi máy chủ 500 thành thành công, thậm chí còn làm kịch bản chờ lâu hơn khi có nghẽn."
+          - id: "D"
+            answer: "Đếm lỗi HTTP, không coi phản hồi 500 là thành công"
+            explanation: "Đúng. Cần dùng assertion kiểm tra mã trạng thái và nội dung hợp lệ để tính tỷ lệ lỗi chính xác, tách riêng request lỗi khỏi kết quả thành công."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao cần correlation token trong script JMeter hoặc Gatling?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để buộc mọi user chia sẻ chung một session token"
+            explanation: "Sai. Dùng chung một token khiến các user ảo ghi đè trạng thái phiên của nhau và không mô phỏng đúng xác thực độc lập."
+          - id: "B"
+            answer: "Để chặn mọi lần refresh access token hợp lệ"
+            explanation: "Sai. Correlation giúp cập nhật token động liên tục theo phiên, không nhằm mục đích chặn làm mới token."
+          - id: "C"
+            answer: "Để làm tăng đồng thời mà không gửi thêm request"
+            explanation: "Sai. Correlation xử lý dữ liệu động giữa các bước trong luồng request, không phải cơ chế nhân bản đồng thời."
+          - id: "D"
+            answer: "Để lấy giá trị phiên động từ phản hồi trước đó"
+            explanation: "Đúng. Nhiều API cấp CSRF token, session ID hoặc access token động sau khi đăng nhập; correlation trích xuất giá trị đó từ response trước để truyền cho các request sau."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Thêm think time phù hợp trong luồng thao tác giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo thêm độ trễ trên server trước khi chạy SQL"
+            explanation: "Sai. Think time được chèn ở phía trình phát tải giữa các bước của người dùng ảo, không chèn độ trễ vào truy vấn SQL trên server."
+          - id: "B"
+            answer: "Phản ánh khoảng dừng thực tế giữa các thao tác"
+            explanation: "Đúng. Người dùng thật luôn có khoảng nghỉ đọc thông tin hoặc nhập liệu giữa các màn hình; think time giúp mô phỏng đúng nhịp truy cập thực tế thay vì dội request liên tiếp."
+          - id: "C"
+            answer: "Bỏ qua bước đăng nhập để giảm chi phí xác thực"
+            explanation: "Sai. Think time chỉ mô phỏng thời gian dừng giữa các bước, không bỏ qua luồng xác thực."
+          - id: "D"
+            answer: "Giữ tất cả kết nối mạng hoạt động vô thời hạn"
+            explanation: "Sai. Think time không buộc kết nối giữ vô thời hạn; việc tái sử dụng hoặc đóng kết nối phụ thuộc cấu hình HTTP keep-alive và timeout."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Kiểm thử Tải với k6 và Gatling"
+    questions:
+      - index: 0
+        question: "Trong k6, `vus` biểu diễn khái niệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số virtual user thực thi kịch bản tải"
+            explanation: "Đúng. Trong k6, vus là số lượng người dùng ảo chạy song song để thực hiện kịch bản kiểm thử."
+          - id: "B"
+            answer: "Số HTTP response thành công tính theo mỗi phút"
+            explanation: "Sai. Tỷ lệ phản hồi mỗi giây hoặc phút là chỉ số đầu ra thu thập sau khi chạy, không phải tham số vus."
+          - id: "C"
+            answer: "Số máy chủ đích tham gia vào mạng cân bằng tải"
+            explanation: "Sai. vus cấu hình số lượng client ảo tạo tải từ k6, không biểu thị số node backend phía sau load balancer."
+          - id: "D"
+            answer: "Số lần Java garbage collector thu hồi object"
+            explanation: "Sai. vus là thông số người dùng ảo của công cụ k6, không liên quan đến số lần thu gom rác của JVM."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Threshold trong k6 phù hợp để kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự sửa code ứng dụng nếu độ trễ vượt ngưỡng"
+            explanation: "Sai. Threshold chỉ đánh giá số liệu trong hoặc sau khi chạy test, không có khả năng tự động chỉnh sửa mã nguồn ứng dụng."
+          - id: "B"
+            answer: "Sinh cấu hình Redis để loại bỏ bottleneck mạng"
+            explanation: "Sai. Threshold là tiêu chí kiểm định kết quả đo hiệu năng, không sinh cấu hình hạ tầng hay bộ nhớ đệm."
+          - id: "C"
+            answer: "Bộ chỉ số có đáp ứng tiêu chí pass/fail đã đặt"
+            explanation: "Đúng. Threshold cho phép đặt điều kiện cho p95 hoặc tỷ lệ lỗi để k6 tự động kết luận đạt hay không đạt và trả mã thoát phù hợp cho CI."
+          - id: "D"
+            answer: "Đổi build tool tự động khi lỗi HTTP vượt giới hạn"
+            explanation: "Sai. Khi ngưỡng bị vi phạm, k6 đánh dấu bài test thất bại, chứ không thay đổi công cụ build."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Executor `constant-arrival-rate` của k6 kiểm soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số VU cố định chờ xong lượt trước rồi mới lặp"
+            explanation: "Sai. Cơ chế cố định số VU lặp tuần tự sau khi xong lượt trước thuộc mô hình đóng, không phải constant-arrival-rate."
+          - id: "B"
+            answer: "Số response nhận được từ từng máy backend"
+            explanation: "Sai. k6 kiểm soát tốc độ khởi tạo lượt chạy ở phía phát tải; số response phụ thuộc khả năng đáp ứng của backend."
+          - id: "C"
+            answer: "Số iteration khởi tạo theo tốc độ xác định"
+            explanation: "Đúng. constant-arrival-rate đại diện cho mô hình mở, khởi tạo số lượng iteration cố định trên mỗi đơn vị thời gian bất kể thời gian phản hồi của hệ thống."
+          - id: "D"
+            answer: "Tổng dung lượng heap sử dụng bởi load generator"
+            explanation: "Sai. Executor này điều phối tốc độ phát sinh iteration, không dùng để giới hạn bộ nhớ heap."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Trong Gatling, kịch bản người dùng được mô hình hóa qua gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách các file JAR cần triển khai lên test server"
+            explanation: "Sai. Danh sách JAR là gói thư viện ứng dụng, không phải cấu trúc mô hình hóa hành vi người dùng trong Gatling."
+          - id: "B"
+            answer: "Bộ quy tắc Checkstyle dùng kiểm tra định dạng mã"
+            explanation: "Sai. Checkstyle là công cụ kiểm tra quy chuẩn mã Java tĩnh, không liên quan đến DSL kịch bản của Gatling."
+          - id: "C"
+            answer: "Nhóm thread hệ điều hành cần giám sát trên server"
+            explanation: "Sai. Gatling mô tả hành vi client ảo qua kịch bản và profile tải, không khai báo danh sách thread hệ điều hành trên server."
+          - id: "D"
+            answer: "Scenario, các bước request và injection tải"
+            explanation: "Đúng. Trong Gatling, kịch bản được xây dựng từ scenario chứa chuỗi bước request, kiểm tra phản hồi và gắn với hồ sơ bơm tải (injection)."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Phân tích Nút thắt (Metrics, JFR) và CI Gate"
+    questions:
+      - index: 0
+        question: "Để so hai bản release, điều kiện chạy test nào nên nhất quán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cùng mô hình tải, dữ liệu thử và môi trường đo"
+            explanation: "Đúng. Chỉ khi giữ cố định kịch bản tải, tập dữ liệu và cấu hình môi trường thì sự khác biệt giữa hai bản release mới phản ánh đúng thay đổi hiệu năng."
+          - id: "B"
+            answer: "Cùng tên file báo cáo nhưng khác mô hình tải chạy"
+            explanation: "Sai. Đổi mô hình tải làm thay đổi hoàn toàn áp lực lên hệ thống nên không thể so sánh trực tiếp hai kết quả."
+          - id: "C"
+            answer: "Cùng số lượng commit giữa hai phiên bản phát hành"
+            explanation: "Sai. Số lượng commit không ảnh hưởng tới điều kiện đo lường kỹ thuật của bài kiểm thử hiệu năng."
+          - id: "D"
+            answer: "Cùng người thực hiện nhưng đổi cấu hình môi trường"
+            explanation: "Sai. Thay đổi CPU, RAM hoặc giới hạn kết nối giữa hai lần đo sẽ gây nhiễu, không kết luận được bản nào nhanh hay chậm hơn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "CPU gần 100% và hàng chờ tăng theo tải gợi ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bộ nhớ cache đang tự động tăng tỷ lệ hit ratio"
+            explanation: "Sai. CPU chạm trần kèm hàng chờ phình to không phải dấu hiệu tăng hiệu quả cache mà là dấu hiệu quá tải xử lý."
+          - id: "B"
+            answer: "Độ trễ mạng giữa các dịch vụ đã giảm gần về 0"
+            explanation: "Sai. Khi hàng chờ tăng theo tải, thời gian xếp hàng chờ CPU tăng vọt làm tổng độ trễ đi lên chứ không giảm về 0."
+          - id: "C"
+            answer: "Hệ có thể đã bão hòa năng lực xử lý CPU"
+            explanation: "Đúng. CPU tiệm cận 100% đồng thời độ dài hàng chờ và độ trễ leo thang là biểu hiện điển hình của điểm bão hòa CPU."
+          - id: "D"
+            answer: "Ứng dụng đã rơi vào deadlock toàn phần ở các thread"
+            explanation: "Sai. Khi deadlock toàn phần xảy ra, các thread bị treo chờ khóa lẫn nhau nên mức sử dụng CPU thường tụt xuống thấp thay vì duy trì gần 100%."
+        correctAnswerId: "C"
+      - index: 2
+        question: "JFR trên JVM hỗ trợ phân tích hiện tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phiên bản artifact sẽ được xuất bản lên kho lưu trữ"
+            explanation: "Sai. Thông tin phiên bản phát hành nằm trong tệp cấu hình build, không phải dữ liệu profiler của JFR."
+          - id: "B"
+            answer: "Số lượng request ảo được công cụ JMeter phát sinh"
+            explanation: "Sai. JFR ghi nhận sự kiện bên trong tiến trình JVM đích, không phải bộ đếm cấu hình tải của JMeter."
+          - id: "C"
+            answer: "Xem CPU, allocation và sự kiện GC lúc chạy"
+            explanation: "Đúng. Java Flight Recorder thu thập chi phí thấp các dữ liệu runtime như phương thức tốn CPU, cấp phát bộ nhớ (allocation), tranh chấp khóa và sự kiện GC."
+          - id: "D"
+            answer: "Tính hợp lệ của khai báo cấu trúc JSON Schema"
+            explanation: "Sai. Kiểm tra JSON Schema là bước kiểm tra định dạng dữ liệu, không phải nhiệm vụ phân tích runtime của JFR."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi p99 tăng cùng thời gian chờ connection pool, nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng thêm số lượng VU mà bỏ qua timeout database"
+            explanation: "Sai. Đẩy thêm tải khi pool đã nghẽn càng làm hàng chờ xin kết nối phình to và tăng lỗi timeout."
+          - id: "B"
+            answer: "Pool, thời gian giữ kết nối và truy vấn chậm"
+            explanation: "Đúng. Thời gian chờ connection pool tăng thường bắt nguồn từ kích thước pool chưa phù hợp, kết nối bị giữ quá lâu hoặc câu truy vấn chậm."
+          - id: "C"
+            answer: "Đổi màu hiển thị biểu đồ latency trên dashboard"
+            explanation: "Sai. Thay đổi hiển thị trực quan không giải quyết được nguyên nhân tranh chấp kết nối ở tầng dữ liệu."
+          - id: "D"
+            answer: "Đổi tên hiển thị project trong báo cáo hiệu năng"
+            explanation: "Sai. Tên hiển thị báo cáo hoàn toàn không tác động tới hiệu năng truy xuất cơ sở dữ liệu hay connection pool."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi đưa performance gate vào CI, phương án nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh số lượng dòng log giữa hai bản phát hành"
+            explanation: "Sai. Số dòng log không phản ánh độ trễ p95, tỷ lệ lỗi hay mức tiêu thụ tài nguyên dưới tải."
+          - id: "B"
+            answer: "So cùng tải với ngưỡng p95, lỗi và tài nguyên"
+            explanation: "Đúng. Performance gate hiệu quả chạy trên cấu hình tải cố định, đối chiếu đồng thời độ trễ phân vị (p95), tỷ lệ lỗi và mức tài nguyên với ngưỡng chấp nhận."
+          - id: "C"
+            answer: "Kiểm tra task đóng gói chạy xong mà bỏ qua đo API"
+            explanation: "Sai. Đóng gói thành công chỉ xác nhận quá trình build không lỗi, hoàn toàn không đánh giá hiệu năng API khi thực thi."
+          - id: "D"
+            answer: "Đo một request đơn lẻ khi hệ thống không có tải"
+            explanation: "Sai. Một request đơn lẻ lúc không tải không phát hiện được tranh chấp khóa, cạn pool hay suy giảm p95 dưới tải đồng thời."
+        correctAnswerId: "B"

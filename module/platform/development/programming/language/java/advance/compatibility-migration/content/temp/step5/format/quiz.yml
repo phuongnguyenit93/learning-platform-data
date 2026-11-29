@@ -1,0 +1,775 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm tương thích, compiler và class file"
+    questions:
+      - index: 0
+        question: "Khi nâng JDK, khái niệm tương thích nguồn (source compatibility) tập trung vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ứng dụng cũ vẫn trả kết quả và lỗi giống bản trước nâng cấp"
+            explanation: "Sai vì giữ nguyên kết quả đầu ra và hành vi ngoại lệ ở runtime là khái niệm tương thích hành vi (behavioral compatibility), không phải tương thích nguồn."
+          - id: B
+            answer: "Dữ liệu serialized cũ vẫn đọc được sau khi đổi mô hình lớp"
+            explanation: "Sai vì việc đọc lại luồng byte đã tuần tự hóa là tương thích serialization, không phải khả năng biên dịch lại mã nguồn."
+          - id: C
+            answer: "Bytecode cũ vẫn liên kết được với thư viện runtime đang triển khai"
+            explanation: "Sai vì khả năng các file `.class` đã biên dịch tiếp tục liên kết và chạy mà không cần biên dịch lại là tương thích nhị phân (binary compatibility)."
+          - id: D
+            answer: "Mã Java cũ vẫn được biên dịch thành công với compiler mục tiêu"
+            explanation: "Đúng vì tương thích nguồn (source compatibility) đánh giá khả năng mã nguồn `.java` hiện có tiếp tục biên dịch hợp lệ trên phiên bản JDK/thư viện mới (không lỗi cú pháp, từ khóa mới hoặc API bị xóa)."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Một thay đổi API khiến chương trình đã biên dịch không liên kết được ở runtime thường thuộc loại rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tương thích nhị phân giữa bytecode cũ và dependency mới"
+            explanation: "Đúng vì khi chữ ký method/field/class thay đổi không tương thích (ví dụ xóa overload hoặc đổi kiểu trả về), bytecode cũ sẽ gặp `LinkageError` (như `NoSuchMethodError`) ở runtime dù có thể code nguồn vẫn biên dịch được."
+          - id: B
+            answer: "Tương thích ký tự khi ứng dụng đọc file UTF-8 trên đĩa"
+            explanation: "Sai vì vấn đề mã hóa ký tự khi đọc file là thay đổi hành vi I/O/charset, không phải lỗi liên kết (linkage) bytecode."
+          - id: C
+            answer: "Tương thích cú pháp mã nguồn khi dùng Java compiler cũ"
+            explanation: "Sai vì lỗi xảy ra với chương trình đã biên dịch ở giai đoạn liên kết runtime, không phải lỗi cú pháp lúc dùng compiler cũ."
+          - id: D
+            answer: "Tương thích kết quả nghiệp vụ giữa hai cấu hình timezone"
+            explanation: "Sai vì chênh lệch múi giờ là sự khác biệt hành vi dữ liệu, không làm gãy liên kết bytecode ở runtime."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Ứng dụng vẫn compile và chạy nhưng thay đổi cách làm tròn số sau nâng JDK; đây là vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tương thích bytecode cần giải quyết bằng `--release` thấp"
+            explanation: "Sai vì `--release` chỉ khóa định dạng class file và chữ ký API lúc biên dịch, không giữ lại thuật toán/cài đặt runtime của JDK cũ."
+          - id: B
+            answer: "Tương thích source cần khôi phục cú pháp Java đời cũ"
+            explanation: "Sai vì mã nguồn đã biên dịch thành công, vấn đề nằm ở kết quả tính toán khác đi khi chạy."
+          - id: C
+            answer: "Tương thích module cần thêm `requires` cho các package mới"
+            explanation: "Sai vì chỉ thị `requires` của JPMS điều khiển khả năng truy cập module chứ không thay đổi logic làm tròn số."
+          - id: D
+            answer: "Tương thích hành vi cần kiểm bằng test kết quả thực tế"
+            explanation: "Đúng vì thay đổi ngữ nghĩa runtime (như quy tắc locale/CLDR, định dạng số, thuật toán làm tròn hoặc thứ tự tập hợp) thuộc tương thích hành vi (behavioral compatibility) và phải phát hiện bằng kiểm thử hồi quy."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Tác dụng chính của `javac --release 11` khi biên dịch với JDK mới hơn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sinh bytecode JDK hiện tại nhưng kiểm cú pháp theo Java 11"
+            explanation: "Sai vì `--release 11` sinh bytecode tương thích với JVM 11 (major version 55), không sinh bytecode ở version mới hơn."
+          - id: B
+            answer: "Sinh bytecode và giới hạn Java SE API về mức Java 11"
+            explanation: "Đúng vì theo JEP 247, `--release 11` đồng thời đặt mức ngôn ngữ (`-source 11`), phiên bản bytecode (`-target 11`) và đối chiếu với chữ ký API chuẩn của Java 11 (`ct.sym`), ngăn gọi nhầm API mới chỉ có từ JDK 12+."
+          - id: C
+            answer: "Chạy toàn bộ test trên runtime Java 11 sau khi biên dịch"
+            explanation: "Sai vì `javac --release 11` chỉ là tùy chọn của trình biên dịch tạo `.class`, không khởi chạy JVM 11 để thực thi test."
+          - id: D
+            answer: "Sinh bytecode Java 11 nhưng cho phép gọi API JDK mới"
+            explanation: "Sai vì nếu cho phép gọi API JDK mới thì artifact sẽ văng `NoSuchMethodError`/`NoClassDefFoundError` khi chạy trên Java 11; `--release 11` chặn điều này ngay lúc compile."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Vì sao dùng `-source 11 -target 11` trên JDK mới chưa tương đương `--release 11`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bytecode được biên dịch thành class version của JDK mới"
+            explanation: "Sai vì `-target 11` vẫn xuất ra class file version 55 của Java 11."
+          - id: B
+            answer: "Code có thể gọi API mới dù bytecode target Java 11"
+            explanation: "Đúng vì `-source 11 -target 11` không giới hạn bootclasspath/platform API (trừ khi cấu hình thêm), nên trình biên dịch vẫn liên kết với thư viện chuẩn của JDK mới (ví dụ `String.isEmpty` vs `List.getFirst()` trên JDK 21), gây lỗi `NoSuchMethodError` khi chạy trên JRE 11."
+          - id: C
+            answer: "Compiler chọn dependency Java 11 theo target bytecode của project"
+            explanation: "Sai vì `javac` không tự động giải quyết hay thay đổi phiên bản dependency Maven/Gradle."
+          - id: D
+            answer: "Compiler chạy ứng dụng trên JVM 11 trước khi xuất class file"
+            explanation: "Sai vì `javac` chỉ phân tích và sinh mã bytecode, không chạy ứng dụng trên JVM nào cả."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Nếu muốn xây artifact chạy trên Java 11 bằng JDK 21, lựa chọn compiler nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`javac --source 21` để cấp mã nguồn tương thích Java 11"
+            explanation: "Sai vì `--source 21` bật cú pháp Java 21 và không hạ target bytecode hay API nền tảng xuống Java 11."
+          - id: B
+            answer: "`javac --target 21` để chạy trên JVM 11 không cần chuyển đổi"
+            explanation: "Sai vì `--target 21` tạo class file version 65 chỉ chạy được trên JVM 21 trở lên, sẽ gây `UnsupportedClassVersionError` trên JVM 11."
+          - id: C
+            answer: "`javac --release 11` để khóa class format và API nền tảng"
+            explanation: "Đúng vì `--release 11` bảo đảm file `.class` có version 55 hợp lệ trên Java 11 đồng thời chặn các lời gọi tới API chỉ xuất hiện sau Java 11."
+          - id: D
+            answer: "`javac --enable-preview` để bật tương thích ngược Java 11"
+            explanation: "Sai vì `--enable-preview` dùng để bật tính năng thử nghiệm của chính JDK 21, thậm chí gắn minor version `65535` khiến JVM khác từ chối tải."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Class file của Java 17 có major version nào theo JVM specification?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Major version 65 tương ứng class được tạo cho Java 17"
+            explanation: "Sai vì major version 65 tương ứng với Java 21 (quy tắc: `44 + JDK_feature_version`)."
+          - id: B
+            answer: "Major version 61 tương ứng class được tạo cho Java 17"
+            explanation: "Đúng vì theo đặc tả JVM, Java 17 có class file major version là `44 + 17 = 61`."
+          - id: C
+            answer: "Major version 52 tương ứng class được tạo cho Java 17"
+            explanation: "Sai vì major version 52 là của Java 8 (`44 + 8 = 52`)."
+          - id: D
+            answer: "Major version 55 tương ứng class được tạo cho Java 17"
+            explanation: "Sai vì major version 55 là của Java 11 (`44 + 11 = 55`)."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Class file với major version 65 thường yêu cầu JVM tối thiểu thuộc dòng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Java 8 là runtime tương ứng với class file version 65"
+            explanation: "Sai vì Java 8 chỉ hỗ trợ class file tới major version 52."
+          - id: B
+            answer: "Java 21 là runtime tương ứng với class file version 65"
+            explanation: "Đúng vì theo quy ước ánh xạ `major_version = 44 + Java_SE_version`, `65 - 44 = 21` nên class file này yêu cầu tối thiểu JVM 21."
+          - id: C
+            answer: "Java 17 là runtime tương ứng với class file version 65"
+            explanation: "Sai vì Java 17 chỉ hỗ trợ tối đa major version 61."
+          - id: D
+            answer: "Java 11 là runtime tương ứng với class file version 65"
+            explanation: "Sai vì Java 11 chỉ hỗ trợ tối đa major version 55."
+        correctAnswerId: B
+
+      - index: 8
+        question: "Khi JVM 11 tải class biên dịch cho Java 17 và báo version không hỗ trợ, lỗi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`UnsupportedClassVersionError` do class format vượt runtime"
+            explanation: "Đúng vì khi major version của file `.class` (61) lớn hơn phiên bản tối đa JVM 11 hỗ trợ (55), `ClassLoader` ném `java.lang.UnsupportedClassVersionError`."
+          - id: B
+            answer: "`ClassNotFoundException` báo loader không tìm ra tên class"
+            explanation: "Sai vì `ClassNotFoundException` xảy ra khi không tìm thấy file `.class` trên classpath/module path, còn ở đây file đã được tìm thấy nhưng version không hợp lệ."
+          - id: C
+            answer: "`NoSuchMethodError` báo thiếu method lúc linkage runtime"
+            explanation: "Sai vì `NoSuchMethodError` chỉ xảy ra sau khi class đã được tải hợp lệ và tiến hành liên kết lời gọi phương thức."
+          - id: D
+            answer: "`IllegalAccessError` báo truy cập member bị giới hạn"
+            explanation: "Sai vì `IllegalAccessError` liên quan đến quyền truy cập (`private`/`protected`/module encapsulation) khi gọi thành viên, không phải lỗi lệch phiên bản class file."
+        correctAnswerId: A
+
+      - index: 9
+        question: "Để xem major version và descriptor trong class file đã biên dịch, dùng công cụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`jdeprscan` biên dịch lại class với target JDK cũ"
+            explanation: "Sai vì `jdeprscan` là công cụ quét bytecode tìm API deprecated chứ không biên dịch lại class hay in chi tiết header/constant pool."
+          - id: B
+            answer: "`jlink` hiển thị bytecode của các module phụ thuộc"
+            explanation: "Sai vì `jlink` dùng để đóng gói một custom Java runtime image từ các module, không dùng để dịch ngược chi tiết class file."
+          - id: C
+            answer: "`javap -verbose` đọc chi tiết header và constant pool của class"
+            explanation: "Đúng vì `javap -verbose` (hoặc `javap -v`) phân tích file `.class`, hiển thị `major version`, `minor version`, constant pool, chữ ký/descriptor phương thức và lệnh bytecode."
+          - id: D
+            answer: "`jdeps --jdk-internals` in thông tin major version class"
+            explanation: "Sai vì `jdeps --jdk-internals` báo cáo các tham chiếu tới API nội bộ của JDK chứ không phải công cụ kiểm tra major version và constant pool của class."
+        correctAnswerId: C
+
+  - groupID: 2
+    groupName: "Phân tích phụ thuộc và API cũ với jdeps, jdeprscan"
+    questions:
+      - index: 0
+        question: "Công cụ JDK nào phân tích phụ thuộc tĩnh giữa package, class hoặc module của artifact?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`jdeps` khám phá phụ thuộc từ bytecode của JAR/class"
+            explanation: "Đúng vì `jdeps` là công cụ phân tích phụ thuộc tĩnh đi kèm JDK, đọc bytecode của `.class`/`.jar` để xuất đồ thị phụ thuộc ở mức package, class hoặc JDK module."
+          - id: B
+            answer: "`jpackage` phân tích đồ thị imports của class Java"
+            explanation: "Sai vì `jpackage` dùng để đóng gói ứng dụng Java thành bộ cài đặt native (`.msi`, `.dmg`, `.deb`, `.rpm`), không phân tích phụ thuộc bytecode."
+          - id: C
+            answer: "`jdeprscan` phát hiện phụ thuộc tĩnh giữa module bất kỳ"
+            explanation: "Sai vì `jdeprscan` chỉ chuyên tìm các lời gọi tới API Java SE đã bị đánh dấu `@Deprecated`, không vẽ đồ thị phụ thuộc giữa mọi package/module."
+          - id: D
+            answer: "`javap` xây dependency graph của toàn bộ JAR transitive"
+            explanation: "Sai vì `javap` chỉ đọc và disassemble từng class file được chỉ định, không tổng hợp đồ thị phụ thuộc cho cả tập JAR bắc cầu."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Trong đánh giá di trú JDK, option nào của `jdeps` giúp tìm tham chiếu API nội bộ JDK?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`jdeps --release` liệt kê phụ thuộc internal APIs"
+            explanation: "Sai vì `--release` không phải cờ chuyên biệt của `jdeps` để liệt kê JDK internal APIs (cờ này dùng trong `javac`/`jdeprscan`, còn `jdeps` dùng `--multi-release`)."
+          - id: B
+            answer: "`jdeps --summary` liệt kê tham chiếu internal APIs"
+            explanation: "Sai vì `-s`/`--summary` chỉ tóm tắt phụ thuộc ở mức module/JAR tổng quan chứ không lọc và cảnh báo API nội bộ của JDK."
+          - id: C
+            answer: "`jdeps --check` liệt kê tham chiếu internal APIs"
+            explanation: "Sai vì `--check` dùng để kiểm tra các module descriptor (`requires transitive` dư thừa hoặc thiếu), không chuyên tìm JDK internal API."
+          - id: D
+            answer: "`jdeps --jdk-internals` tìm tham chiếu tới JDK internals"
+            explanation: "Đúng vì `jdeps --jdk-internals` quét bytecode để phát hiện các tham chiếu tới package nội bộ như `sun.misc.Unsafe`, `com.sun.*` bị đóng gói bởi JPMS và gợi ý API thay thế chuẩn."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Để phân tích Multi-Release JAR theo runtime Java 17, nên cấu hình `jdeps` ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `jdeps --module-path 17` để chọn versioned classes phù hợp"
+            explanation: "Sai vì `--module-path` nhận đường dẫn thư mục/file JAR của các module, không nhận số phiên bản `17`."
+          - id: B
+            answer: "Dùng `jdeps --jdk-internals 17` để chọn versioned classes phù hợp"
+            explanation: "Sai vì `--jdk-internals` là cờ boolean không nhận tham số phiên bản `17`."
+          - id: C
+            answer: "Dùng `jdeps --multi-release 17` để chọn versioned classes phù hợp"
+            explanation: "Đúng vì Multi-Release JAR (JEP 238) chứa các bản cài đặt theo phiên bản dưới `META-INF/versions/<ver>/`, và `jdeps --multi-release 17` chỉ định phân tích đúng các class sẽ được JVM 17 nạp."
+          - id: D
+            answer: "Dùng `jdeps --release 17` để lựa chọn versioned classes phù hợp"
+            explanation: "Sai vì trong `jdeps`, tham số chuẩn để chọn phiên bản cho Multi-Release JAR là `--multi-release <version>`, không phải `--release`."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Vì sao kết quả `jdeps` chưa đủ để kết luận ứng dụng không phụ thuộc API bị thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích tĩnh có thể bỏ sót reflection và lớp nạp động"
+            explanation: "Đúng vì `jdeps` chỉ đọc tham chiếu tĩnh trong constant pool/bytecode; các lời gọi qua `Class.forName(...)`, `Method.invoke(...)`, `MethodHandles` hay proxy sinh lúc runtime không hiện ra trong phân tích tĩnh."
+          - id: B
+            answer: "Phân tích tĩnh đo tương thích hành vi các nghiệp vụ"
+            explanation: "Sai vì `jdeps` không đo tương thích hành vi nghiệp vụ (ngược lại, đó là một giới hạn khác của phân tích tĩnh)."
+          - id: C
+            answer: "Phân tích tĩnh kiểm thử HTTP routing của production theo JDK"
+            explanation: "Sai vì `jdeps` không chạy kiểm thử HTTP routing."
+          - id: D
+            answer: "Phân tích tĩnh xác minh ServiceLoader providers của runtime"
+            explanation: "Sai vì `jdeps` không thực thi `ServiceLoader` để kiểm chứng toàn bộ provider được nạp động lúc runtime."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Công cụ nào quét bytecode để tìm các API Java SE đã đánh dấu deprecated?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`jdeps` xác định chỗ dùng API JDK bị deprecate"
+            explanation: "Sai vì `jdeps` liệt kê phụ thuộc package/class/internal APIs, không chuyên lọc theo trạng thái `@Deprecated` hoặc `forRemoval = true` của Java SE."
+          - id: B
+            answer: "`javac -g` xác định API JDK bị deprecate qua debug"
+            explanation: "Sai vì `-g` chỉ chèn thông tin debug (local variables, line numbers) khi biên dịch nguồn `.java`."
+          - id: C
+            answer: "`jlink` xác định API JDK bị deprecate qua module set"
+            explanation: "Sai vì `jlink` tạo runtime image tối giản, không quét tìm API deprecated."
+          - id: D
+            answer: "`jdeprscan` xác định chỗ dùng API JDK bị deprecate"
+            explanation: "Đúng vì `jdeprscan` quét các file `.class` hoặc `.jar` để báo cáo mọi tham chiếu tới API Java SE đã bị đánh dấu `@Deprecated` (và đặc biệt lọc được các API sắp bị xóa với `--for-removal`)."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Khi `jdeprscan` không báo gì, kết luận nào thận trọng nhất khi nâng JDK?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua kiểm binary compatibility của dependency bên thứ ba"
+            explanation: "Sai vì `jdeprscan` chỉ kiểm tra API của Java SE JDK, hoàn toàn không kiểm tra tính tương thích nhị phân giữa các thư viện bên thứ ba."
+          - id: B
+            answer: "Không cần chạy kiểm thử reflection vì scan đã bao phủ đầy đủ"
+            explanation: "Sai vì phân tích bytecode tĩnh của `jdeprscan` cũng bỏ sót các truy cập API bằng reflection hoặc chuỗi động."
+          - id: C
+            answer: "Scanner phát hiện các thay đổi hành vi của JDK ở runtime"
+            explanation: "Sai vì `jdeprscan` chỉ kiểm tra chữ ký API bị đánh dấu `@Deprecated`, không phát hiện được thay đổi ngữ nghĩa hay hành vi runtime của API."
+          - id: D
+            answer: "Vẫn chạy hồi quy vì `jdeprscan` không kiểm hết thay đổi runtime"
+            explanation: "Đúng vì ngoài API deprecated, việc nâng JDK còn có thể ảnh hưởng bởi reflection, JPMS encapsulation, thay đổi hành vi (locale/charset/GC) hoặc xung đột thư viện bên thứ ba, nên bộ test hồi quy vẫn bắt buộc."
+        correctAnswerId: D
+
+  - groupID: 3
+    groupName: "Di trú JPMS, đóng gói module và quyền phản chiếu"
+    questions:
+      - index: 0
+        question: "Ứng dụng dùng `javax.xml.bind` trong JDK 8; nâng lên JDK 17 cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm dependency JAXB tương thích vì module đã rời JDK"
+            explanation: "Đúng vì các module Java EE/CORBA như `java.xml.bind` (`javax.xml.bind`) đã bị loại bỏ khỏi JDK từ Java 11 (JEP 320), nên khi lên JDK 17 phải khai báo dependency ngoài (như `jakarta.xml.bind-api` + `jaxb-runtime` hoặc bản `javax` tương ứng)."
+          - id: B
+            answer: "Thêm `--add-opens java.base` để khôi phục toàn bộ JAXB"
+            explanation: "Sai vì module `java.xml.bind` đã bị xóa hẳn khỏi JDK 17 (và `--add-opens` chỉ mở quyền reflection cho package có sẵn trong module chứ không khôi phục module đã xóa)."
+          - id: C
+            answer: "Chỉ bật `--enable-preview` để dùng JAXB trong JDK 17"
+            explanation: "Sai vì `--enable-preview` kích hoạt tính năng xem trước của ngôn ngữ/API mới, không mang lại các API Java EE đã bị gỡ bỏ."
+          - id: D
+            answer: "Đổi class-file version sang 61 sẽ tự bổ sung JAXB"
+            explanation: "Sai vì việc đổi major version class file không bổ sung thư viện còn thiếu vào classpath/module path."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Trong dự án dùng Java Platform Module System, khai báo nào mô tả module phụ thuộc trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`exports` trong module-info.java để đọc module được yêu cầu"
+            explanation: "Sai vì `exports` công bố package của chính module hiện tại ra bên ngoài, không khai báo module mà nó phụ thuộc."
+          - id: B
+            answer: "`opens` trong module-info.java để đọc module được yêu cầu"
+            explanation: "Sai vì `opens` mở quyền reflection lúc runtime cho package của module hiện tại."
+          - id: C
+            answer: "`requires` trong module-info.java để đọc module được yêu cầu"
+            explanation: "Đúng vì từ khóa `requires <module-name>;` trong `module-info.java` khai báo quan hệ phụ thuộc (readability) từ module hiện tại tới module đích cả lúc compile lẫn runtime."
+          - id: D
+            answer: "`provides` trong module-info.java để đọc module được yêu cầu"
+            explanation: "Sai vì `provides ... with ...` dùng để đăng ký cài đặt service provider cho `ServiceLoader`."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Nếu module cần cho các module khác gọi public API của package, directive nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`exports` công bố public types của package cho module khác"
+            explanation: "Đúng vì directive `exports <package>;` (hoặc `exports <package> to <target>;`) trong `module-info.java` cho phép các module khác truy cập `public` type và thành viên `public`/`protected` của package đó cả ở compile-time và runtime."
+          - id: B
+            answer: "`uses` cho phép module khác import toàn bộ type của package"
+            explanation: "Sai vì `uses <service>;` chỉ khai báo module hiện tại tiêu thụ một service interface qua `ServiceLoader`."
+          - id: C
+            answer: "`requires` cho phép public type hiển thị ra các module khác"
+            explanation: "Sai vì `requires` chỉ cho phép module hiện tại đọc module khác, không xuất package của mình ra ngoài."
+          - id: D
+            answer: "`opens` cho phép các module khác gọi public API tại compile time"
+            explanation: "Sai vì `opens` chỉ mở quyền truy cập qua reflection ở runtime, không cho phép module khác biên dịch tham chiếu trực tiếp tới type trong package đó lúc compile-time."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Khi framework cần deep reflection lên non-public members của một package, directive nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`opens` cấp quyền reflective access cho package liên quan"
+            explanation: "Đúng vì directive `opens <package>;` (hoặc `open module`) cho phép mọi thành phần (kể cả `private`, `package-private`) trong package được truy cập bằng reflection (`setAccessible(true)`) ở runtime."
+          - id: B
+            answer: "`uses` cấp reflective access cho private fields trong package"
+            explanation: "Sai vì `uses` chỉ liên quan tới cơ chế `ServiceLoader`, không cấp quyền reflection vào private field."
+          - id: C
+            answer: "`exports` cấp deep reflection cho private members mặc định"
+            explanation: "Sai vì `exports` chỉ cho phép truy cập các thành viên `public`; gọi `setAccessible(true)` lên thành viên non-public trong package chỉ `exports` sẽ bị chặn (trừ khi thêm `opens`)."
+          - id: D
+            answer: "`requires` cấp deep reflection cho private members mặc định"
+            explanation: "Sai vì `requires` chỉ thiết lập quan hệ đọc module, không mở quyền deep reflection vào thành viên private của module đích."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Một thư viện phản chiếu lên JDK internals gặp InaccessibleObjectException; bước chuyển tiếp nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `--add-reads` để mở private fields của JDK package"
+            explanation: "Sai vì `--add-reads` chỉ bổ sung quan hệ đọc giữa các module (tương đương `requires`), không mở quyền deep reflection cho package đóng kín."
+          - id: B
+            answer: "Dùng `--add-opens` có kiểm soát và ưu tiên nâng thư viện"
+            explanation: "Đúng vì `--add-opens <module>/<package>=<target-module>` là giải pháp tạm thời đúng đắn để cấp quyền deep reflection cho gói cụ thể nhằm vượt qua `InaccessibleObjectException` (từ JDK 16+ strong encapsulation), trong khi kế hoạch dài hạn là nâng cấp thư viện không còn dùng JDK internals."
+          - id: C
+            answer: "Dùng `--add-modules` để cấp deep reflection vào JDK base"
+            explanation: "Sai vì `--add-modules` chỉ thêm các root module vào đồ thị resolve khi khởi chạy JVM, không mở khóa package nội bộ của `java.base`."
+          - id: D
+            answer: "Dùng `--limit-modules` để cấp reflective access vào module"
+            explanation: "Sai vì `--limit-modules` thu hẹp tập module có thể quan sát được trong JDK image, không mở quyền reflection."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Để truy cập public type thuộc package chưa được export bởi module, option tạm nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`--patch-module` tự sửa API source của JDK dependency"
+            explanation: "Sai vì `--patch-module` dùng để chèn hoặc ghi đè class/resource vào trong một module hiện có, không phải cờ mở quyền export package."
+          - id: B
+            answer: "`--add-reads` xuất package cho các module khác trong layer"
+            explanation: "Sai vì `--add-reads` bổ sung quyền đọc module nhưng không mở khóa một package chưa được `exports`."
+          - id: C
+            answer: "`--add-exports` cấp truy cập public type trong package chưa export"
+            explanation: "Đúng vì `--add-exports <source-module>/<package>=<target-module>` (truyền cho `javac` hoặc `java`) mở quyền truy cập các `public` type trong một package vốn không được `exports` (nhưng không mở non-public deep reflection như `--add-opens`)."
+          - id: D
+            answer: "`--add-opens` chỉ định type sẽ được compiler tự import"
+            explanation: "Sai vì `--add-opens` chỉ có tác dụng lúc runtime cho reflection và không dùng trên `javac` để cho phép compile truy cập trực tiếp `public` type."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Khi hai named modules có cùng một package trên module path, vấn đề nào cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Split package xung đột trong cấu hình JPMS module graph"
+            explanation: "Đúng vì JPMS nghiêm cấm hiện tượng split package (cùng một tên package xuất hiện ở hơn một named module được cùng một module đọc hoặc trong cùng module layer), khiến JVM/compiler báo lỗi khởi động."
+          - id: B
+            answer: "Compiler tự chuyển cả hai module về classpath chung"
+            explanation: "Sai vì nếu bạn đặt chúng trên `--module-path`, trình biên dịch và JVM không tự động đẩy chúng xuống unnamed module của classpath mà sẽ báo lỗi xung đột."
+          - id: C
+            answer: "Versioned classes của Multi-Release JAR không thể giải mã"
+            explanation: "Sai vì xung đột giữa hai named module cùng tên package là bài toán split package, không liên quan đến định dạng Multi-Release JAR."
+          - id: D
+            answer: "JAR signatures không còn được xác minh vì có hai packages"
+            explanation: "Sai vì chữ ký JAR độc lập với quy tắc kiểm tra split package của JPMS."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Với ServiceLoader trên module path, cấu hình module-info nào hỗ trợ provider discovery?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer khai báo `exports`, provider khai báo `opens`"
+            explanation: "Sai vì `ServiceLoader` trong JPMS cần khai báo hợp đồng dịch vụ tường minh bằng `uses` và `provides ... with ...` chứ không chỉ dựa vào `exports` và `opens`."
+          - id: B
+            answer: "Consumer khai báo `uses`, provider khai báo `provides ... with`"
+            explanation: "Đúng vì trong JPMS, module tiêu thụ phải khai `uses <ServiceInterface>;` để `ServiceLoader` được phép tìm kiếm và module cung cấp phải khai `provides <ServiceInterface> with <ImplClass>;`."
+          - id: C
+            answer: "Consumer khai báo `requires transitive`, provider khai báo `opens`"
+            explanation: "Sai vì `requires transitive` chỉ chuyển tiếp quyền đọc dependency qua API công khai, không đăng ký hay tiêu thụ `ServiceLoader`."
+          - id: D
+            answer: "Consumer khai báo `opens`, provider khai báo `uses`"
+            explanation: "Sai vì vai trò giữa consumer và provider bị đảo ngược và thiếu chỉ thị `provides ... with`."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Lỗi liên kết nhị phân và tương thích serialization"
+    questions:
+      - index: 0
+        question: "Một Java service cũ gọi method đã bị xóa trong JAR mới, lỗi linkage nào thường xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`UnsupportedClassVersionError` do class file quá mới với JVM"
+            explanation: "Sai vì `UnsupportedClassVersionError` xảy ra khi version của `.class` cao hơn JVM đang chạy, không phải do method bị xóa."
+          - id: B
+            answer: "`NumberFormatException` do dữ liệu đầu vào không hợp lệ"
+            explanation: "Sai vì `NumberFormatException` là lỗi parse chuỗi sang số ở tầng ứng dụng."
+          - id: C
+            answer: "`NoSuchMethodError` do descriptor method được gọi không còn"
+            explanation: "Đúng vì bytecode của service cũ vẫn giữ `Methodref` (tên và descriptor tham số/kiểu trả về) cũ; khi liên kết với JAR mới đã xóa hoặc đổi chữ ký method đó, JVM ném `java.lang.NoSuchMethodError`."
+          - id: D
+            answer: "`ClassCastException` do kiểu object không cast được ở runtime"
+            explanation: "Sai vì `ClassCastException` xảy ra khi ép kiểu đối tượng không tương thích chứ không phải khi thiếu chữ ký method trong class."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Một class được tham chiếu trong bytecode nhưng dependency JAR của nó thiếu ở runtime, thường gặp lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`IllegalArgumentException` do giá trị đầu vào không hợp lệ"
+            explanation: "Sai vì `IllegalArgumentException` do code kiểm tra tham số ném ra, không phải lỗi thiếu class lúc liên kết."
+          - id: B
+            answer: "`NoSuchFieldError` khi bytecode tham chiếu field bị đổi tên"
+            explanation: "Sai vì `NoSuchFieldError` xảy ra khi class vẫn tồn tại nhưng thiếu một field cụ thể, còn ở đây thiếu cả class do vắng JAR."
+          - id: C
+            answer: "`AbstractMethodError` khi gọi method chưa triển khai"
+            explanation: "Sai vì `AbstractMethodError` xảy ra khi một lớp cụ thể thiếu cài đặt cho phương thức trừu tượng."
+          - id: D
+            answer: "`NoClassDefFoundError` do JVM thiếu class lúc linkage"
+            explanation: "Đúng vì class tồn tại lúc biên dịch nhưng không có trên classpath/module path lúc JVM tải hoặc liên kết tham chiếu tĩnh từ bytecode, dẫn tới `java.lang.NoClassDefFoundError`."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Một interface thêm abstract method và old implementation chưa triển khai nhưng vẫn được load; khi invoke có thể gặp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`AbstractMethodError` khi gọi method thiếu implementation"
+            explanation: "Đúng vì lớp cài đặt cũ (được biên dịch trước khi interface có thêm abstract method mới) không chứa bytecode thân method mới đó, nên khi gọi method mới trên instance của lớp cũ, JVM ném `java.lang.AbstractMethodError` (đây là lý do Java 8 thêm `default` method cho interface)."
+          - id: B
+            answer: "`NoSuchFieldError` khi JVM tìm không ra field mới"
+            explanation: "Sai vì lỗi phát sinh khi invoke một abstract method chưa được cài đặt chứ không phải thiếu field."
+          - id: C
+            answer: "`ClassNotFoundException` khi reflection không tìm ra type"
+            explanation: "Sai vì cả interface lẫn old implementation đều đã được load hợp lệ."
+          - id: D
+            answer: "`StackOverflowError` khi recursive invocation không dừng"
+            explanation: "Sai vì gọi method thiếu cài đặt không gây đệ quy vô hạn mà ném `AbstractMethodError`."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Khi dependency đổi một class thành interface nhưng caller vẫn dùng bytecode cũ, lỗi nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`InvalidClassException` do serialized UID không trùng"
+            explanation: "Sai vì `InvalidClassException` thuộc luồng `ObjectInputStream` khi deserialize dữ liệu, không phải lỗi linkage bytecode khi đổi class thành interface."
+          - id: B
+            answer: "`SecurityException` do missing runtime security policy"
+            explanation: "Sai vì đổi class thành interface là thay đổi cấu trúc nhị phân (`IncompatibleClassChangeError`), không phải vi phạm security policy."
+          - id: C
+            answer: "`UnsupportedEncodingException` do class metadata thay charset"
+            explanation: "Sai vì `UnsupportedEncodingException` liên quan tới tên bảng mã ký tự I/O."
+          - id: D
+            answer: "`IncompatibleClassChangeError` do class/interface đổi dạng"
+            explanation: "Đúng vì bytecode caller dùng opcode `invokevirtual` (dành cho class) trong khi kiểu đích lúc runtime đã chuyển thành interface (yêu cầu `invokeinterface`), nên JVM ném `java.lang.IncompatibleClassChangeError`."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Một library xóa public static field được tham chiếu bởi bytecode cũ; lỗi nào đặc trưng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`UnsupportedClassVersionError` do field thiếu version"
+            explanation: "Sai vì `UnsupportedClassVersionError` chỉ áp dụng cho version của toàn bộ file `.class`."
+          - id: B
+            answer: "`NoSuchMethodError` do field không có method getter"
+            explanation: "Sai vì bytecode truy cập trực tiếp bằng `getstatic` vào field chứ không gọi method."
+          - id: C
+            answer: "`NoSuchFieldError` do field được gọi không còn trong JAR"
+            explanation: "Đúng vì khi bytecode cũ thực thi `getstatic`/`getfield` tới một trường không còn tồn tại (hoặc bị đổi tên/kiểu) trong bản library mới, JVM ném `java.lang.NoSuchFieldError`."
+          - id: D
+            answer: "`AbstractMethodError` do field không có implementation"
+            explanation: "Sai vì `AbstractMethodError` chỉ liên quan tới method chưa cài đặt, không áp dụng cho field."
+        correctAnswerId: C
+
+      - index: 5
+        question: "Deserialization object cũ sau khi đổi `serialVersionUID` không tương thích thường dẫn đến lỗi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ClassFormatError` khi JSON payload thay đổi schema object"
+            explanation: "Sai vì `ClassFormatError` xảy ra khi JVM đọc file `.class` bị hỏng định dạng bytecode, không liên quan đến `serialVersionUID` hay JSON."
+          - id: B
+            answer: "`NoSuchFieldError` khi stream thiếu field được thêm mới"
+            explanation: "Sai vì khi `serialVersionUID` khớp nhưng stream thiếu field mới, Java serialization gán giá trị mặc định cho field đó chứ không ném `NoSuchFieldError`."
+          - id: C
+            answer: "`IllegalAccessException` khi class được annotate Serializable"
+            explanation: "Sai vì `ObjectInputStream` không ném `IllegalAccessException` do lệch `serialVersionUID`."
+          - id: D
+            answer: "`InvalidClassException` khi `serialVersionUID` khác giữa hai bản"
+            explanation: "Đúng vì `ObjectInputStream` kiểm tra `serialVersionUID` lưu trong stream với `serialVersionUID` của class hiện tại; nếu không khớp sẽ ném `java.io.InvalidClassException`."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Vì sao lưu Java-serialized object lâu dài trong shared cache dễ gây khó khi nâng dependency?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên class sẽ được loader tự ánh xạ sang type cùng trường"
+            explanation: "Sai vì Java serialization lưu đầy đủ tên class (FQCN) và không tự ánh xạ khi đổi tên hay chuyển package."
+          - id: B
+            answer: "Đổi schema class có thể khiến state cũ không deserialize được"
+            explanation: "Đúng vì Java serialization gắn chặt với tên lớp, cấu trúc trường và `serialVersionUID`; khi nâng cấp dependency hoặc refactor domain class (đổi tên, đổi kiểu field, đổi `serialVersionUID`), dữ liệu cũ trong Redis/shared cache dễ lỗi `InvalidClassException`/`ClassNotFoundException` trong lúc rolling deploy."
+          - id: C
+            answer: "Java serialization duy trì schema đọc được qua các bản nâng"
+            explanation: "Sai vì định dạng nhị phân của Java serialization rất mong manh trước thay đổi cấu trúc lớp nếu so với JSON/Protobuf có quản lý schema."
+          - id: D
+            answer: "Serialization tự chuyển schema object mới theo API hiện tại"
+            explanation: "Sai vì `ObjectInputStream` không có cơ chế tự động di trú schema hay chuyển đổi tên package."
+        correctAnswerId: B
+
+  - groupID: 5
+    groupName: "Di trú dependency, kiểm thử hồi quy và triển khai theo giai đoạn"
+    questions:
+      - index: 0
+        question: "Khi nâng từ JDK 17 lên JDK 21, cách nào giúp tránh khác biệt default charset giữa môi trường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `javap -verbose` để ghi charset mong muốn vào class"
+            explanation: "Sai vì `javap` là công cụ chỉ đọc để phân tích class file, không ghi cấu hình charset vào bytecode."
+          - id: B
+            answer: "Chỉ định `StandardCharsets.UTF_8` khi đọc và ghi text"
+            explanation: "Đúng vì từ JDK 18 (JEP 400), `Charset.defaultCharset()` mặc định là UTF-8 trên mọi hệ điều hành thay vì phụ thuộc OS locale (như Windows-1252 ở JDK 17 trở về trước), nên truyền tường minh `StandardCharsets.UTF_8` (hoặc charset mong muốn) vào các API I/O giúp loại bỏ sai lệch giữa môi trường và phiên bản JDK."
+          - id: C
+            answer: "Dùng `Charset.defaultCharset()` trong mỗi nơi cần text"
+            explanation: "Sai vì chính `Charset.defaultCharset()` có thể cho giá trị khác nhau giữa JDK 17 trên Windows/container với JDK 21 (JEP 400)."
+          - id: D
+            answer: "Thêm `-source 17` để cố định default charset của JVM"
+            explanation: "Sai vì cờ biên dịch `-source 17` không điều khiển giá trị `Charset.defaultCharset()` lúc runtime của JVM."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Khi migrate Spring application từ Java EE sang Jakarta EE, trở ngại source nào dễ thấy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên package chuyển từ `java.util` sang `jakarta.util`"
+            explanation: "Sai vì `java.util` là thư viện chuẩn Java SE (`java.base`), không thuộc Java EE nên không đổi sang `jakarta.*`."
+          - id: B
+            answer: "Tên package chuyển từ `org.springframework` sang `jakarta.spring`"
+            explanation: "Sai vì hệ sinh thái Spring Framework vẫn giữ nguyên root package `org.springframework.*`."
+          - id: C
+            answer: "Tên package chuyển từ `javax.servlet` sang `jakarta.servlet`"
+            explanation: "Đúng vì từ Jakarta EE 9 / Spring Boot 3, các đặc tả doanh nghiệp như `javax.servlet`, `javax.persistence`, `javax.validation`, `javax.transaction` đều đổi namespace sang `jakarta.*`, đòi hỏi cập nhật mã nguồn và toàn bộ thư viện bên thứ ba liên quan."
+          - id: D
+            answer: "Tên package chuyển từ `javax.crypto` sang `jakarta.crypto`"
+            explanation: "Sai vì `javax.crypto` (JCA/JCE) nằm trong Java SE JDK chứ không thuộc Jakarta EE."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Khi hai dependency kéo theo các version khác nhau của cùng thư viện, bước điều tra nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ kiểm thử integration vì lỗi liên kết sẽ lộ ở unit test"
+            explanation: "Sai vì unit test chạy cô lập hoặc mock thường không nạp đầy đủ đường dẫn code thực tế khiến lỗi `NoSuchMethodError` chỉ bùng phát ở integration/runtime."
+          - id: B
+            answer: "Đổi `module-info` thành classpath để bỏ kiểm ABI của thư viện"
+            explanation: "Sai vì xung đột phiên bản JAR bắc cầu trên classpath vẫn gây lỗi liên kết ABI ở runtime nếu bản được chọn không tương thích."
+          - id: C
+            answer: "Xem dependency tree để đối chiếu phiên bản đã resolve"
+            explanation: "Đúng vì kiểm tra `mvn dependency:tree` hoặc `gradle dependencies` giúp xác định chính xác phiên bản nào thắng trong quá trình resolve bắc cầu (nearest/highest) và căn chỉnh bằng BOM/`dependencyManagement` hoặc `resolutionStrategy`."
+          - id: D
+            answer: "Hạ `javac --release` để classpath tự chọn bản phụ thuộc phù hợp"
+            explanation: "Sai vì `--release` chỉ quy định target bytecode và API chuẩn Java SE, không điều khiển phiên bản thư viện bên thứ ba trên classpath."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Nếu nâng JDK nhưng phải duy trì artifact chạy trên runtime Java 11, ma trận CI nào có giá trị?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy `jdeps` trên jar mà không khởi chạy runtime Java 11"
+            explanation: "Sai vì `jdeps` không thực thi code để kiểm chứng hành vi thực tế trên JRE 11 (như reflection, SSL/TLS, GC hay thư viện native)."
+          - id: B
+            answer: "Biên dịch với target JVM mới, chạy test trên đúng JVM mới"
+            explanation: "Sai vì artifact biên dịch cho JVM mới sẽ không chạy được trên JVM 11 và không kiểm chứng gì trên runtime Java 11."
+          - id: C
+            answer: "Chạy unit tests trên JDK mới rồi xem như JVM 11 tương thích"
+            explanation: "Sai vì chỉ chạy test trên JDK mới có thể bỏ sót khác biệt hành vi hoặc lỗi liên kết khi artifact chạy thật trên JVM 11."
+          - id: D
+            answer: "Biên dịch `--release 11`, test trên JVM 11 và JVM mới"
+            explanation: "Đúng vì biên dịch với `--release 11` bảo đảm bytecode và API chuẩn tương thích Java 11, đồng thời chạy test matrix trên cả runtime JVM 11 và JVM mới xác nhận hành vi không bị hồi quy ở cả hai môi trường."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Với thay đổi annotation processor khi nâng JDK, cần kiểm chứng điểm nào của build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Runtime behavior sẽ không đổi nếu compile task thành công"
+            explanation: "Sai vì annotation processor (như MapStruct, Lombok, QueryDSL) sinh mã nguồn lúc biên dịch; nếu processor thay đổi phiên bản hoặc bị tắt/lỗi cấu hình, mã sinh ra và hành vi runtime có thể đổi theo."
+          - id: B
+            answer: "Annotation processor nằm trong module graph của JVM production"
+            explanation: "Sai vì annotation processor chỉ chạy trong quá trình biên dịch của `javac` (trên `annotationProcessorPath`) chứ không đóng gói vào runtime production."
+          - id: C
+            answer: "Compiler plugin và processor chạy đúng trên toolchain JDK mới"
+            explanation: "Đúng vì các bản JDK mới thường siết chặt truy cập nội bộ `com.sun.tools.javac.*` (và từ JDK 21/23 thay đổi mặc định `-proc` cho annotation processing), nên cần kiểm tra `maven-compiler-plugin`/Gradle toolchain cùng phiên bản Lombok/MapStruct tương thích."
+          - id: D
+            answer: "Bytecode cần mang version mới hơn runtime để processor hoạt động"
+            explanation: "Sai vì bytecode mới hơn runtime sẽ làm JVM từ chối chạy ứng dụng."
+        correctAnswerId: C
+
+      - index: 5
+        question: "Khi ứng dụng báo lỗi reflective access sau khi nâng JDK, ưu tiên sửa bền vững là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nâng library để bỏ truy cập JDK internals thay vì giữ flag"
+            explanation: "Đúng vì `--add-opens` chỉ là cầu nối chuyển tiếp; hướng giải quyết triệt để và an toàn lâu dài là nâng cấp thư viện/framework lên bản đã dùng API công khai (như `VarHandle`, `MethodHandles.Lookup`) để không phụ thuộc JDK internals."
+          - id: B
+            answer: "Đặt các package vào unnamed module để né cảnh báo reflection"
+            explanation: "Sai vì ngay cả code trong unnamed module (trên classpath) cũng bị strong encapsulation của JDK 16+ chặn deep reflection vào các named module của JDK (trừ khi truyền `--add-opens`)."
+          - id: C
+            answer: "Tắt các test có reflection và tiếp tục triển khai production"
+            explanation: "Sai vì tắt test chỉ che giấu lỗi trước mắt và sẽ gây sập ứng dụng trên production khi code reflection đó được gọi."
+          - id: D
+            answer: "Thêm `--add-opens` vào startup rồi coi migration đã kết thúc"
+            explanation: "Sai vì giữ mãi `--add-opens` duy trì nợ kỹ thuật và có nguy cơ gãy tiếp ở các bản JDK tương lai khi internal API bị xóa hẳn."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Để giảm blast radius khi triển khai bản nâng JDK trên hệ thống nhiều node, kế hoạch nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm class version rồi xóa cơ chế rollback của cluster"
+            explanation: "Sai vì bỏ cơ chế rollback khiến hệ thống không thể phục hồi nhanh nếu phát sinh lỗi hành vi hoặc rò rỉ bộ nhớ dưới tải thật."
+          - id: B
+            answer: "Canary ít traffic, theo dõi lỗi rồi mở rộng hoặc rollback"
+            explanation: "Đúng vì triển khai từng bước theo canary (chỉ một phần nhỏ node/traffic chạy JDK mới), giám sát chặt error rate, latency, GC và exception trước khi mở rộng toàn cụm giúp cô lập rủi ro."
+          - id: C
+            answer: "Thay đồng loạt các node trước khi so sánh telemetry"
+            explanation: "Sai vì thay thế toàn bộ cụm cùng lúc làm tối đa hóa bán kính ảnh hưởng (blast radius) nếu có sự cố tương thích."
+          - id: D
+            answer: "Triển khai build mới và bỏ monitoring vì API không thay đổi"
+            explanation: "Sai vì nâng cấp JDK ảnh hưởng trực tiếp tới GC, JIT, thread scheduling và các thay đổi hành vi tinh vi dù API nghiệp vụ không đổi."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Khi migration thay đổi cả database schema, cách phát hành nào giảm nguy cơ rollback khó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi schema và xóa cột cũ trước khi triển khai bất kỳ node nào"
+            explanation: "Sai vì xóa cột cũ ngay lập tức sẽ làm các node phiên bản cũ đang chạy gãy truy vấn SQL và không thể rollback code."
+          - id: B
+            answer: "Thực hiện expand-contract để bản cũ và mới chạy cùng giai đoạn"
+            explanation: "Đúng vì mẫu Expand-Contract (Parallel Change) bổ sung cấu trúc mới trước (giữ tương thích ngược để bản code cũ và mới cùng chạy song song khi canary/rolling deploy), sau khi rollout ổn định mới dọn bỏ cột/bảng cũ ở pha Contract."
+          - id: C
+            answer: "Chỉ nâng JDBC driver và bỏ kiểm tra truy vấn dữ liệu thực tế"
+            explanation: "Sai vì thay đổi schema mà không kiểm chứng truy vấn thực tế sẽ dẫn tới lỗi SQL runtime."
+          - id: D
+            answer: "Phát hành code mới với schema mới bất chấp bản cũ còn hoạt động"
+            explanation: "Sai vì schema không tương thích ngược sẽ khiến các node bản cũ lỗi hàng loạt trong thời gian triển khai cuốn chiếu."
+        correctAnswerId: B
+
+      - index: 8
+        question: "Khi đánh giá bản nâng JDK đạt chất lượng trước rollout, bộ bằng chứng nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc release notes rồi bỏ các bài test tính tương thích runtime"
+            explanation: "Sai vì release notes chỉ nêu tổng quan thay đổi của JDK, không chứng minh code và dependency cụ thể của ứng dụng vận hành đúng."
+          - id: B
+            answer: "Chỉ chạy một smoke test khởi động, không đo HTTP hoặc latency"
+            explanation: "Sai vì ứng dụng khởi động được không bảo đảm các luồng nghiệp vụ, serialization hay hiệu năng GC/JIT hoạt động ổn định."
+          - id: C
+            answer: "Biên dịch thành công là đủ để suy ra các nghiệp vụ còn đúng"
+            explanation: "Sai vì biên dịch thành công chỉ mới kiểm tra source compatibility, chưa phát hiện được lỗi binary linkage, reflection, JPMS hay thay đổi hành vi runtime."
+          - id: D
+            answer: "Test hồi quy, contract, hiệu năng và telemetry runtime"
+            explanation: "Đúng vì kết hợp kiểm thử hồi quy chức năng, contract/integration test, benchmark hiệu năng (GC/latency/CPU) và quan sát telemetry ở staging/canary cung cấp bằng chứng toàn diện cả về tương thích nhị phân, hành vi lẫn vận hành."
+        correctAnswerId: D

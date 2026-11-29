@@ -1,0 +1,1272 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Composition over Inheritance, phân biệt is-a/has-a và rủi ro của kế thừa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích nguyên tắc ưu tiên composition over inheritance và điều kiện nào khiến nó có ích trong thiết kế Java?"
+        knowledge: "Cần nắm bản chất của nguyên tắc ưu tiên object composition hơn class inheritance: ghép hành vi thông qua tham chiếu tới đối tượng cộng tác qua interface thay vì kế thừa triển khai từ lớp cha. Nguyên tắc này phát huy giá trị khi hành vi cần thay đổi ở runtime, có nhiều chiều biến thể độc lập hoặc lớp cha không được thiết kế chủ đích để cho kế thừa nhằm tránh phá vỡ đóng gói và coupling chặt."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc **Composition over Inheritance** khuyến nghị ghép hành vi bằng cách **giữ tham chiếu tới các đối tượng cộng tác qua interface và ủy quyền (delegation)** thay vì kế thừa triển khai từ lớp cha. Nó đặc biệt hữu ích khi hành vi cần hoán đổi ở runtime, có nhiều trục biến thể độc lập, hoặc khi lớp cha không được thiết kế chủ đích cho kế thừa.
+
+          **So sánh Kế thừa triển khai (Class Inheritance) vs Thành phần (Object Composition):**
+          | Tiêu chí | Kế thừa (`extends`) | Thành phần (`Composition` + Interface) |
+          | --- | --- | --- |
+          | **Thời điểm gắn hành vi** | Cố định lúc biên dịch (static) | Linh hoạt ghép/đổi lúc chạy (dynamic) |
+          | **Mức đóng gói** | Hộp trắng — lớp con phụ thuộc chi tiết `protected`/nội bộ lớp cha | Hộp đen — chỉ phụ thuộc hợp đồng `interface` công khai |
+          | **Đa chiều biến thể** | Bùng nổ tổ hợp lớp con (`M × N`) | Tách từng trục thành interface riêng (`M + N`) |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Thay vì extends TaxCalculator -> tiêm PricingStrategy qua constructor
+          public class OrderCheckout {
+              private final TaxPolicy taxPolicy;
+              public OrderCheckout(TaxPolicy taxPolicy) { this.taxPolicy = taxPolicy; }
+              public BigDecimal total(Order o) { return o.subtotal().add(taxPolicy.taxFor(o)); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý quan trọng:* Nguyên tắc này nhắm vào **kế thừa triển khai (implementation inheritance)**, **không** bài bác việc kế thừa kiểu trừu tượng (`implements Interface` / interface inheritance) vốn là nền tảng của đa hình lỏng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi phân tích hai lớp có quan hệ với nhau, bạn sẽ phân biệt is-a với has-a bằng những câu hỏi về nghiệp vụ nào?"
+        knowledge: "Cần phân biệt quan hệ phân loại thực chất (is-a) với quan hệ sở hữu hoặc sử dụng năng lực (has-a) dựa trên tính thay thế hành vi chứ không chỉ dựa vào cách gọi ngôn ngữ tự nhiên. Các câu hỏi kiểm chứng gồm: lớp con có luôn thỏa mãn mọi hợp đồng và bất biến của lớp cha trong mọi ngữ cảnh không (LSP), quan hệ đó có cố định suốt vòng đời đối tượng không, và lớp mới chỉ mượn một khả năng hay thực sự là một chủng loại chuyên biệt."
+        answer: |
+          **Trả lời trực diện:**
+          Đừng chỉ dựa vào câu nói tiếng Việt/tiếng Anh ("X là một Y"), mà phải kiểm chứng bằng **tính thay thế hành vi (LSP)** và **vòng đời thực tế**: nếu lớp con vi phạm bất biến của lớp cha hoặc vai trò đó có thể đổi giữa chừng, đó là **`has-a` (Composition)** chứ không phải `is-a`.
+
+          **3 câu hỏi nghiệp vụ kiểm chứng `is-a` vs `has-a`:**
+          - **Câu hỏi 1 (LSP / Hợp đồng):** *"Mọi nơi đang nhận `Parent` có thể nhận `Child` mà không cần `if (x instanceof Child)` hay ném `UnsupportedOperationException` không?"* (Ví dụ: `Square extends Rectangle` có thể phá vỡ bất biến `setWidth` độc lập với `setHeight`).
+          - **Câu hỏi 2 (Tính cố định vòng đời):** *"Quan hệ này có bất biến suốt đời đối tượng không?"* (Một `User` có thể từ `Customer` kiêm thêm `Seller`, nếu dùng kế thừa `CustomerUser extends User` sẽ kẹt khi một người vừa mua vừa bán -> nên là `User` **has-a** các vai trò/hồ sơ).
+          - **Câu hỏi 3 (Chuyên biệt hay mượn năng lực?):** *"Lớp mới là một phân loại chuyên biệt của lớp cha, hay chỉ muốn tận dụng tiện ích lưu trữ/gửi tin/tính toán của lớp kia?"*
+
+          **Ví dụ minh họa:**
+          ```java
+          // SAI: class Employee extends Person? Tạm ổn nếu cố định, nhưng:
+          // class Manager extends Employee -> Sai nếu một kỹ sư tạm kiêm Manager hoặc đổi vai trò!
+          // ĐÚNG: Employee has-a RoleAssignment / Capability
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Bị đánh lừa bởi ngôn ngữ tự nhiên ("Stack *là một* danh sách" -> `Stack extends Vector` trong JDK cũ) khiến `Stack` thừa hưởng cả `insertElementAt(index)` và phá vỡ bất biến LIFO!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận biết một quan hệ kế thừa chỉ nhằm tái sử dụng mã thay vì biểu diễn sự thay thế hợp lệ ra sao?"
+        knowledge: "Cần nhận diện các dấu hiệu lạm dụng implementation inheritance (tương tự trường hợp Stack kế thừa Vector): lớp con thừa hưởng các phương thức công khai không phù hợp với khái niệm của mình, phải override phương thức chỉ để ném ngoại lệ không hỗ trợ hoặc vô hiệu hóa hành vi cha, hoặc client không thể thay thế an toàn đối tượng con vào chỗ đối tượng cha mà không gặp lỗi ngữ nghĩa."
+        answer: |
+          **Trả lời trực diện:**
+          Dấu hiệu rõ nhất của kế thừa chỉ để tái sử dụng mã là khi **lớp con phải che giấu, vô hiệu hóa hoặc ném `UnsupportedOperationException` cho các phương thức thừa hưởng từ lớp cha**, và client không thể thay thế lớp con vào chỗ lớp cha một cách an toàn.
+
+          **4 "mùi mã" (Code Smells) nhận diện lạm dụng kế thừa:**
+          - **Refused Bequest (Từ chối tài sản thừa kế):** Lớp con override phương thức lớp cha chỉ để bỏ trống hoặc ném `UnsupportedOperationException` (ví dụ `ReadOnlyList extends ArrayList` ném lỗi ở `add()`).
+          - **Phơi bày API sai bản chất:** `Stack extends Vector` làm client gọi được `stack.remove(0)` hoặc `stack.get(2)` — phá vỡ cấu trúc LIFO.
+          - **`Properties extends Hashtable` trong JDK:** Chấp nhận `properties.put(123, Object)` làm gãy phương thức `getProperty(String)`.
+          - **Lớp cha và lớp con thuộc hai miền khác nhau:** Ví dụ `OrderService extends BaseDatabaseHelper` chỉ để gọi `executeQuery()` cho tiện -> rò rỉ toàn bộ API SQL ra bên ngoài `OrderService`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dấu hiệu Refused Bequest:
+          public class FixedStack<T> extends ArrayList<T> {
+              @Override public void add(int index, T el) { throw new UnsupportedOperationException(); }
+          }
+          // Cách đúng: FixedStack giữ private final List<T> storage = new ArrayList<>(); (Composition!)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Quy tắc kiểm tra nhanh:* Nếu khi chuyển sang `private final Parent helper = new Parent()` (composition) mà API công khai của lớp bạn bỗng nhiên sạch sẽ, gọn hơn hẳn, thì `extends Parent` trước đó chắc chắn là lạm dụng kế thừa!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá liệu lớp con có thực sự giữ được hợp đồng hành vi của lớp cha trong các tình huống biên như thế nào?"
+        knowledge: "Cần vận dụng nguyên lý thay thế Liskov (LSP) theo góc nhìn hợp đồng: kiểm tra xem lớp con có siết chặt tiền điều kiện (precondition), làm suy yếu hậu điều kiện (postcondition), phá vỡ bất biến trạng thái của lớp cha hay ném thêm ngoại lệ nằm ngoài hợp đồng không, đặc biệt với đầu vào biên (null, rỗng, giới hạn số) hoặc khi các phương thức kế thừa và ghi đè tương tác chéo với nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Ta đánh giá dựa trên **Nguyên lý thay thế Liskov (LSP)** ở góc độ Design by Contract: lớp con không được **siết chặt tiền điều kiện**, không được **nới lỏng hậu điều kiện**, không được **phá vỡ bất biến lớp cha**, và không được **ném thêm ngoại lệ nằm ngoài hợp đồng** trên mọi đầu vào biên.
+
+          **Bảng kiểm tra 4 điều kiện hợp đồng LSP:**
+          | Tiêu chí hợp đồng | Quy tắc LSP | Ví dụ vi phạm ở tình huống biên |
+          | --- | --- | --- |
+          | **Tiền điều kiện (Precondition)** | Không được đòi hỏi khắt khe hơn cha | Cha nhận `amount >= 0`, con ném lỗi nếu `amount < 10` |
+          | **Hậu điều kiện (Postcondition)** | Phải đảm bảo ít nhất bằng cha | Cha cam kết trả `List` khác `null`, con trả `null` khi rỗng |
+          | **Bất biến trạng thái (Invariant)** | Giữ nguyên mọi quy luật của cha | `Rectangle` giữ `width` độc lập `height`; `Square` sửa `width` làm đổi luôn `height` |
+          | **Ngoại lệ (Exception)** | Không ném ngoại lệ mới ngoài phạm vi cha | Cha không ném lỗi khi `clear()`, con ném `UnsupportedOperationException` |
+
+          **Ví dụ minh họa (Chạy Contract Test trên cả cha lẫn con):**
+          ```java
+          void verifyRectangleContract(Rectangle r) {
+              r.setWidth(5); r.setHeight(4);
+              assertEquals(20, r.area()); // Sẽ FAIL ngay nếu r là Square ghi đè setHeight làm đổi cả width!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cách kiểm chứng tốt nhất:* Viết một **Contract Test Suite** chạy trên tham số kiểu `BaseClass` và tiêm lần lượt tất cả các `SubClass` vào — nếu bất kỳ `SubClass` nào làm fail test của `BaseClass` thì kế thừa đó đã vi phạm LSP.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một lớp cơ sở thay đổi phương thức protected, những loại tác động dây chuyền nào có thể xảy ra trong hệ phân cấp?"
+        knowledge: "Cần hiểu rằng thành viên protected là một phần hợp đồng mở rộng công khai cho mọi subclass (kể cả ngoài package): thay đổi chữ ký, thời điểm gọi hoặc giả định trạng thái của phương thức protected có thể làm hỏng biên dịch ở lớp con, phá vỡ giả định về vòng đời dữ liệu, gây đệ quy ngầm hoặc làm sai lệch kết quả ở những nhánh con nhiều tầng mà lớp cha không kiểm soát hết."
+        answer: |
+          **Trả lời trực diện:**
+          Từ khóa `protected` trong Java thực chất là một **hợp đồng công khai mở rộng cho mọi lớp con** (kể cả ở package/module bên ngoài). Khi lớp cha thay đổi phương thức `protected`, tác động dây chuyền có thể xảy ra ở 4 mức: **gãy biên dịch**, **lệch giả định trạng thái**, **vòng lặp đệ quy ngầm** và **lỗi âm thầm ở nhánh con sâu**.
+
+          **4 loại tác động dây chuyền cụ thể:**
+          - **1. Gãy biên dịch (Binary/Source Break):** Đổi tên, thêm tham số hoặc thu hẹp kiểu trả về của phương thức `protected` làm hỏng mọi subclass kế thừa nó ở các module khác.
+          - **2. Phá vỡ giả định vòng đời dữ liệu:** Nếu lớp cha đổi thời điểm gọi `protected onBeforeSave()` (từ *trước* validate sang *sau* validate, hoặc gọi nhiều lần trong một batch), logic lớp con viết dựa trên giả định cũ bị sai lệch hoặc chạy trùng.
+          - **3. Đệ quy vô hạn (Infinite Recursion):** Lớp cha trước kia không gọi `protected helper()` từ `public action()`, nay sửa `action()` để gọi `helper()`, trong khi lớp con vốn đang override `helper()` để gọi `super.action()` -> gây `StackOverflowError`!
+          - **4. Bỏ qua kiểm tra an toàn:** Nếu lớp cha giữ field `protected` cho phép lớp con đọc/ghi trực tiếp, thay đổi quy tắc bất biến trên field đó ở lớp cha không ngăn được lớp con ghi sai trực tiếp.
+
+          **Ví dụ minh họa (Rủi ro đệ quy ngầm khi đổi `protected` self-use):**
+          ```java
+          // Cha sửa: addAll() nay gọi add() (trước kia viết vòng lặp trực tiếp)
+          // Con vốn override add() để gọi addAll(List.of(x)) -> bùng nổ StackOverflowError!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bài học từ *Effective Java* (Item 19):* *"Design and document for inheritance or else prohibit it"* — nếu không sẵn sàng cam kết giữ ổn định vĩnh viễn cho mọi hook `protected` và self-use, hãy đặt lớp là `final` hoặc tách điểm mở rộng ra `Strategy` interface.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định dấu hiệu fragile base class khi lớp con phụ thuộc vào thứ tự gọi phương thức nội bộ của lớp cha ra sao?"
+        knowledge: "Cần nắm hiện tượng fragile base class (lớp cơ sở mong manh): khi lớp cha tự gọi một phương thức có thể ghi đè bên trong chính nó (self-use), lớp con override cả hai sẽ đếm trùng hoặc sai logic ngay khi lớp cha thay đổi cách cài đặt nội bộ. Dấu hiệu nhận biết là người viết lớp con phải đọc mã nguồn lớp cha mới đoán được thứ tự gọi nội bộ để tránh xung đột."
+        answer: |
+          **Trả lời trực diện:**
+          Hiện tượng **Fragile Base Class (Lớp cơ sở mong manh)** xảy ra khi hành vi đúng sai của lớp con phụ thuộc ngầm vào **chi tiết cài đặt self-use bên trong lớp cha**. Dấu hiệu nhận biết rõ nhất là: bạn **phải đọc mã nguồn thân hàm của lớp cha** mới biết mình có nên gọi `super` hay không, hoặc mới đoán được vì sao bộ đếm bị đếm gấp đôi.
+
+          **Ví dụ kinh điển (`InstrumentedHashSet` từ *Effective Java*):**
+          - `CountingSet extends HashSet` override cả `add(e)` (tăng `count++` rồi gọi `super.add(e)`) và `addAll(c)` (tăng `count += c.size()` rồi gọi `super.addAll(c)`).
+          - Vì bên trong `HashSet.addAll(c)` lại **tự gọi `this.add(e)` (self-use)** cho từng phần tử, kết quả khi gọi `addAll(List.of(1, 2, 3))` là `count` tăng thành **`6` thay vì `3`**!
+          - Tệ hơn, nếu phiên bản JDK sau tối ưu `HashSet.addAll` không gọi `this.add` nữa, lớp con sửa kiểu bù trừ lại bị sai ngược lại!
+
+          **Ví dụ minh họa (Cách khắc phục bằng Composition / Forwarding):**
+          ```java
+          // Thay vì extends HashSet -> bọc Set<E> bên trong (Composition):
+          public class CountingSet<E> implements Set<E> {
+              private final Set<E> inner;
+              private int count = 0;
+              public boolean add(E e) { count++; return inner.add(e); }
+              public boolean addAll(Collection<? extends E> c) { count += c.size(); return inner.addAll(c); }
+              // inner.addAll() gọi nội bộ trên chính `inner`, KHÔNG bao giờ quay lại CountingSet.add()!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao Composition miễn nhiễm 100% với self-use?* Vì bên trong `inner.addAll()`, con trỏ `this` là `inner` (đối tượng `HashSet` gốc), không phải `CountingSet`, nên không bao giờ phát sinh vòng gọi đa hình bất ngờ quay ngược ra lớp bọc!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Trong thiết kế nhiều tầng kế thừa, bạn sẽ đánh giá chi phí hiểu luồng điều khiển và tìm nguyên nhân lỗi như thế nào?"
+        knowledge: "Cần nhận thức hiệu ứng yo-yo trong cây kế thừa sâu: khi lời gọi đa hình nhảy qua lại giữa lớp cha, lớp trung gian và lớp con qua super và this, người đọc phải ghép mảnh trạng thái và thứ tự khởi tạo/ghi đè trên nhiều file để lần theo luồng thực thi. Điều này làm tăng tải nhận thức khi debug, dễ bỏ sót tác dụng phụ ngầm của lớp tổ tiên và kéo dài thời gian khoanh vùng lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Cây kế thừa sâu (3–5+ tầng) tạo ra **hiệu ứng Yo-Yo (Yo-Yo Problem)**: để hiểu một lời gọi phương thức làm gì, lập trình viên phải nhảy lên xuống liên tục qua nhiều file cha–trung gian–con theo vết `this` và `super`, làm tăng mạnh tải nhận thức và kéo dài thời gian khoanh vùng lỗi.
+
+          **3 chi phí ẩn khi debug cây kế thừa sâu:**
+          - **Luồng điều khiển phân mảnh (Yo-Yo calls):** Lớp `A` gọi `this.step1()`, chạy vào `C.step1()`, bên trong gọi `super.step1()` lên `B`, rồi `B` lại gọi `this.step2()` nhảy xuống `C` hoặc `D` — rất khó đọc tuyến tính từ trên xuống dưới.
+          - **Lỗi thứ tự khởi tạo (Constructor calling overridable method):** Nếu constructor lớp tổ tiên gọi một phương thức `protected` được override ở lớp con, phương thức của lớp con sẽ chạy khi các trường `final` của chính lớp con đó **chưa được khởi tạo** (vẫn mang giá trị `null`/`0`)!
+          - **Trạng thái rải rác nhiều tầng:** Khó xác định field nào thuộc tầng nào và lớp nào chịu trách nhiệm giữ bất biến cho field đó.
+
+          **Ví dụ minh họa (Bẫy gọi hàm override từ Constructor cha):**
+          ```java
+          class Base { Base() { init(); } protected void init() {} }
+          class Child extends Base {
+              private final String label = "OK";
+              @Override protected void init() { System.out.println(label.length()); } // NPE vì label vẫn là null!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Ngưỡng cảnh báo thực tế:* Trong code ứng dụng nghiệp vụ, cây kế thừa sâu quá **2–3 tầng** (trừ phân cấp exception hoặc UI toolkit) là tín hiệu cần phẳng hóa bằng **Composition & Delegation**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chọn kế thừa hay composition khi các biến thể cần kết hợp nhiều hành vi độc lập theo những tiêu chí nào?"
+        knowledge: "Cần đánh giá theo số chiều biến thể độc lập, tính ổn định của cây phân loại và nhu cầu hoán đổi tại runtime: nếu có nhiều trục hành vi độc lập (như vận chuyển, giảm giá và thông báo) thì kế thừa tạo ra số lớp con tăng theo tích Đề-các và gắn cứng lúc biên dịch; ngược lại composition tách mỗi trục thành interface riêng, giảm mạnh số lớp và cho phép ghép động."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một đối tượng có **từ 2 trục biến thể độc lập trở lên** (ví dụ: hình thức vận chuyển × chính sách thuế × kênh thông báo) hoặc cần **bật/tắt/hoán đổi lúc chạy**, **bắt buộc chọn Composition** để tránh bùng nổ lớp con theo tích Đề-các.
+
+          **Bảng tiêu chí lựa chọn Kế thừa vs Composition:**
+          | Tiêu chí | Chọn Kế thừa (`extends`) | Chọn Composition (Interface + Delegate) |
+          | --- | --- | --- |
+          | **Số trục biến thể độc lập** | Chỉ 1 trục phân loại đơn, ổn định | Từ 2 trục độc lập trở lên (tổ hợp `M × N × K`) |
+          | **Tính động ở Runtime** | Cố định tại thời điểm `new` | Cần đổi hành vi hoặc xếp chồng linh hoạt lúc chạy |
+          | **Tái sử dụng chéo** | Khó (Java chỉ đơn kế thừa class) | Rất dễ (nhiều lớp khác nhau dùng chung component) |
+
+          **Ví dụ minh họa (Số lượng lớp cho 3 loại Ship × 4 loại Discount × 3 Kênh thông báo):**
+          ```text
+          - Kế thừa:    3 * 4 * 3 = 36 lớp con tổ hợp!
+          - Composition: 3 + 4 + 3 = 10 lớp cài đặt nhỏ + 1 lớp OrderContext điều phối.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Quy tắc nhớ nhanh:* Kế thừa chỉ cho phép mở rộng theo **1 chiều duy nhất** trong Java (vì không có đa kế thừa class), còn Composition hỗ trợ mở rộng theo **N chiều song song**.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi hai hành vi cần thay đổi độc lập, bạn sẽ thiết kế các đối tượng cộng tác để tránh bùng nổ số lượng lớp con ra sao?"
+        knowledge: "Cần nắm kỹ thuật tách trách nhiệm theo chiều thay đổi (Single Responsibility và Dependency Inversion): rút mỗi trục hành vi biến thiên ra một interface riêng, đặt tham chiếu tới các interface đó làm thành phần cộng tác trong lớp điều phối, và tiêm triển khai cụ thể qua constructor hoặc factory. Nhờ vậy mỗi trục tiến hóa hoặc thêm biến thể mới mà không làm tăng số lớp ở trục còn lại."
+        answer: |
+          **Trả lời trực diện:**
+          Ta áp dụng **SRP + Dependency Inversion**: tách mỗi trục hành vi biến thiên thành một **interface độc lập** (ví dụ `ShippingCalculator` và `DiscountPolicy`), giữ cả hai làm thành phần `private final` trong lớp điều phối (`OrderService`), và **tiêm triển khai cụ thể qua constructor/factory**.
+
+          **3 bước thiết kế tách trục biến thiên:**
+          1. **Nhận diện trục thay đổi (Axes of Variation):** Tách những thứ đổi vì lý do khác nhau (ví dụ: cước phí giao hàng đổi theo đối tác vận chuyển; chiết khấu đổi theo chiến dịch marketing).
+          2. **Định nghĩa interface hẹp cho từng trục:** `ShippingFeeStrategy` và `DiscountStrategy` không hề biết sự tồn tại của nhau.
+          3. **Ghép nối qua Composition tại lớp điều phối:** `CheckoutProcessor` nhận cả hai interface, gọi theo trình tự nghiệp vụ chuẩn mà không cần tạo lớp con nào cho tổ hợp mới.
+
+          **Ví dụ minh họa:**
+          ```java
+          public final class CheckoutProcessor {
+              private final ShippingStrategy shipping;
+              private final DiscountStrategy discount;
+              public CheckoutProcessor(ShippingStrategy shipping, DiscountStrategy discount) {
+                  this.shipping = shipping; this.discount = discount;
+              }
+              public BigDecimal calculate(Order order) {
+                  return discount.apply(order.subtotal()).add(shipping.feeFor(order));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Kết quả mở rộng (OCP):* Khi thêm một đối tác giao hàng mới (`DroneShipping`), bạn chỉ viết **1 class mới** triển khai `ShippingStrategy` — không đụng vào `CheckoutProcessor` và không tạo thêm bất kỳ lớp tổ hợp nào bên phía `DiscountStrategy`.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Thiết kế cơ chế Delegation, hợp đồng Component và quản lý vòng đời trạng thái"
+    questions:
+      - index: 0
+        question: "Bạn sẽ diễn giải delegation khác với việc chỉ lưu một tham chiếu đối tượng trong lớp như thế nào?"
+        knowledge: "Cần phân biệt giữa việc giữ tham chiếu thụ động (chỉ để đọc dữ liệu hoặc gọi tiện ích rời rạc) với delegation có chủ đích trong thiết kế hành vi: trong delegation, đối tượng nhận yêu cầu ủy thác một phần trách nhiệm nghiệp vụ cho delegate thông qua hợp đồng trừu tượng, chuyển tiếp yêu cầu kèm ngữ cảnh cần thiết để delegate thực thi thay và quyết định kết quả."
+        answer: |
+          **Trả lời trực diện:**
+          Giữ một tham chiếu đối tượng đơn thuần có thể chỉ để đọc thuộc tính hoặc dùng như một **cấu trúc dữ liệu chứa (Association/Aggregation)**; còn **Delegation** là cơ chế hành vi có chủ đích: đối tượng nhận lời gọi **ủy thác trực tiếp một phần trách nhiệm xử lý** cho `delegate` thông qua interface để `delegate` thực hiện thay.
+
+          **Bảng phân biệt Giữ tham chiếu dữ liệu vs Delegation:**
+          | Tiêu chí | Giữ tham chiếu dữ liệu (Association) | Delegation có chủ đích |
+          | --- | --- | --- |
+          | **Mục đích** | Lưu quan hệ sở hữu/liên kết dữ liệu (`Order` có `Customer`) | Chia tách thuật toán/hành vi để đối tượng khác làm thay (`Order` ủy thác tính thuế cho `TaxPolicy`) |
+          | **Tính đa hình** | Thường trỏ tới kiểu dữ liệu cụ thể/VO | Trỏ tới `interface`/`abstraction` để hoán đổi hành vi |
+          | **Luồng thực thi** | Lớp chính tự xử lý logic trên dữ liệu lấy từ tham chiếu | Lớp chính chuyển tiếp yêu cầu + ngữ cảnh sang `delegate` và nhận kết quả |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Association: private final Address shippingAddress; (chỉ đọc street, city)
+          // Delegation:  private final PaymentGateway gateway;  -> gateway.charge(amount); (ủy thác thực thi)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Câu hỏi phân biệt nâng cao:* Trong Delegation thuần túy (như ở ngôn ngữ hỗ trợ delegation hoặc mẫu Forwarder), `delegate` không tự động có con trỏ `this` của lớp cha trừ khi lớp cha truyền ngữ cảnh (`self`/DTO) sang một cách tường minh — điểm khác biệt lớn nhất so với Inheritance!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định phương thức nào của component cần được Context ủy quyền và phương thức nào nên giữ trong Context ra sao?"
+        knowledge: "Cần phân tách theo ranh giới trách nhiệm và bất biến nghiệp vụ: Context giữ vai trò điều phối quy trình chung, duy trì bất biến toàn cục và xác thực ngữ cảnh; những bước mang tính biến thiên, thuật toán chuyên biệt hoặc chi tiết hạ tầng được ủy quyền sang component. Không nên ủy quyền máy móc mọi phương thức nếu chúng không thuộc vai trò mở rộng của component, tránh tạo pass-through boilerplate thừa."
+        answer: |
+          **Trả lời trực diện:**
+          **`Context`** nên giữ quyền điều phối quy trình chung, kiểm tra tiền điều kiện và bảo vệ bất biến toàn cục của thực thể; chỉ **ủy quyền (delegate)** những bước mang tính biến thiên, thuật toán chuyên biệt hoặc tương tác hạ tầng sang `Component`, tránh viết các hàm chuyển tiếp thụ động vô nghĩa.
+
+          **Quy tắc phân chia ranh giới Context vs Component:**
+          - **Giữ trong `Context`:**
+            - Bảo vệ bất biến tổng thể (ví dụ: đơn hàng đã hủy thì không được tính phí/thanh toán).
+            - Điều phối thứ tự các bước giữa nhiều component (ví dụ: giảm giá -> tính thuế -> ghi audit).
+            - Đóng gói trạng thái lõi thuộc về chính `Context`.
+          - **Ủy quyền sang `Component`:**
+            - Thuật toán có nhiều biến thể (`calculateShippingFee`, `compress`, `encrypt`).
+            - Giao tiếp hạ tầng bên ngoài (`sendEmail`, `publishEvent`, `persist`).
+
+          **Ví dụ minh họa:**
+          ```java
+          public OrderReceipt pay(Order order) {
+              order.ensurePayable();                          // Giữ ở Context: bất biến toàn cục
+              Money fee = feePolicy.calculate(order);         // Ủy quyền: chính sách biến thiên
+              return paymentGateway.charge(order.total(fee)); // Ủy quyền: tích hợp hạ tầng
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy "Middle Man":* Nếu `Context` chỉ có các phương thức một dòng gọi thẳng `return component.foo()` cho toàn bộ 15 phương thức của `component` mà không thêm bất biến hay điều phối nào, thiết kế đang thừa lớp trung gian và nên cho caller dùng thẳng `component` hoặc thu gọn interface lại.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế interface cho đối tượng được ủy quyền dựa trên nhu cầu của client thay vì tất cả phương thức của lớp hiện có như thế nào?"
+        knowledge: "Cần vận dụng Interface Segregation Principle (ISP) và Dependency Inversion Principle (DIP): interface của component phải do phía gọi (Context/client) định nghĩa theo đúng những thao tác mà quy trình thực sự cần, thay vì sao chép toàn bộ public API của một lớp có sẵn. Cách này tránh rò rỉ chi tiết kỹ thuật của lớp nền, giảm gánh nặng tạo test double và giữ khớp nối lỏng."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng **DIP và ISP**: interface của `delegate` phải được **định nghĩa xuất phát từ nhu cầu tối thiểu của bên gọi (`Context`)**, chỉ gồm 1–3 phương thức thực sự dùng tới, thay vì trích xuất toàn bộ 20 phương thức từ một lớp triển khai cụ thể có sẵn.
+
+          **Vì sao không nên "Extract Interface" máy móc từ lớp triển khai?**
+          - **Tránh rò rỉ chi tiết kỹ thuật:** Lớp `SmtpClientImpl` có `connect()`, `setTlsSocketFactory()`, `flushPool()`, nhưng `OrderNotifier` chỉ cần đúng một hàm `send(EmailMessage)`. Đưa `setTlsSocketFactory()` vào interface làm `OrderNotifier` phụ thuộc ngầm vào hạ tầng SMTP.
+          - **Test double siêu gọn:** Khi interface chỉ có 1–2 phương thức, unit test dùng lambda hoặc stub viết trong 1 dòng thay vì phải giả lập hàng chục phương thức không dùng.
+          - **Dễ thay thế đa dạng:** Một `MockSender` hoặc `WebhookSender` không có khái niệm SMTP pool vẫn triển khai được dễ dàng (tương thích Adapter tự nhiên).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Interface định nghĩa theo nhu cầu của Context (thuộc gói domain/application):
+          @FunctionalInterface
+          public interface ReceiptSender {
+              void send(Receipt receipt); // Không kéo theo connect(), disconnect(), setSmtpHost()!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Dấu hiệu sai hướng:* Đặt tên interface là `S3StorageService` với các kiểu tham số đặc thù của AWS SDK (`PutObjectRequest`) thay vì `FileStorage` nhận `InputStream` và `fileKey` theo ngôn ngữ của `Context`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi các component có yêu cầu đầu vào khác nhau, bạn sẽ giữ hợp đồng cộng tác gọn gàng mà không đẩy kiểm tra kiểu xuống client ra sao?"
+        knowledge: "Cần nắm các kỹ thuật chuẩn hóa tham số cộng tác mà không dùng instanceof hay ép kiểu ở phía gọi: gom dữ liệu chung vào một đối tượng ngữ cảnh bất biến (parameter object), truyền cấu hình đặc thù của từng component ngay lúc khởi tạo (constructor injection) thay vì nhồi vào chữ ký phương thức gọi chung, hoặc dùng Adapter chuyển đổi giao diện trước khi đưa vào luồng cộng tác."
+        answer: |
+          **Trả lời trực diện:**
+          Khi các component cần đầu vào khác nhau, ta **tuyệt đối không dùng `if (strategy instanceof ...)`** ở `Context`, mà tách làm 2 loại tham số: **dữ liệu đặc thù theo cấu hình** đưa vào **constructor của từng ConcreteComponent**, còn **ngữ cảnh thực thi chung** gom vào một **Parameter Object (`ContextData`) bất biến** ở chữ ký interface.
+
+          **3 kỹ thuật giữ chữ ký hợp đồng sạch sẽ:**
+          - **1. Tiêm cấu hình đặc thù lúc khởi tạo (Constructor Injection):** `DistanceShipping` cần `ratePerKm` còn `FlatShipping` không cần -> truyền `ratePerKm` vào `new DistanceShipping(ratePerKm)`, không nhồi vào `calculate(Order, ratePerKm)`!
+          - **2. Dùng Parameter Object (`ShippingQuoteContext`):** Gom tập thuộc tính ngữ cảnh dùng chung (trọng lượng, địa chỉ, giá trị đơn) vào một `record` bất biến; khi có thêm trường ngữ cảnh mới không làm đổi chữ ký interface.
+          - **3. Dùng Adapter ở biên lắp ráp:** Nếu một thư viện ngoài đòi chữ ký khác hẳn, viết một lớp Adapter nhỏ bọc nó lại để khớp với interface chung.
+
+          **Ví dụ minh họa:**
+          ```java
+          public interface ShippingStrategy { BigDecimal fee(OrderSnapshot order); }
+          // Mỗi strategy tự giữ tham số đặc thù trong constructor:
+          public record WeightBasedShipping(BigDecimal pricePerKg) implements ShippingStrategy {
+              @Override public BigDecimal fee(OrderSnapshot o) { return pricePerKg.multiply(o.totalWeight()); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cẩn thận với `Map<String, Object> extraParams` bừa bãi:* Dù tránh được đổi chữ ký, dùng `Map` lỏng lẻo làm mất kiểm tra kiểu tĩnh lúc biên dịch và tạo phụ thuộc ẩn theo key chuỗi — hãy ưu tiên một `record` Parameter Object có kiểu rõ ràng (hoặc các capability accessor an toàn).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ truyền component vào constructor hay cho phép thay thế trong lúc chạy dựa trên bất biến và vòng đời đối tượng như thế nào?"
+        knowledge: "Cần đối chiếu constructor injection với thay thế tại runtime: truyền component qua constructor (trường final, kiểm tra null sớm) bảo đảm đối tượng luôn ở trạng thái hợp lệ, bất biến cấu trúc và an toàn luồng ngay sau khi tạo; chỉ cho phép thay thế trong lúc chạy khi yêu cầu nghiệp vụ thực sự đòi hỏi chuyển đổi chiến lược động trên cùng một thực thể sống lâu dài."
+        answer: |
+          **Trả lời trực diện:**
+          Mặc định luôn ưu tiên **Constructor Injection (`private final`)** để đảm bảo đối tượng hoàn chỉnh ngay lúc khởi tạo, bất biến cấu trúc và thread-safe; chỉ cho phép **thay thế tại runtime (setter/`AtomicReference`)** khi nghiệp vụ thực sự yêu cầu đổi chiến lược động trên **cùng một instance sống lâu dài**.
+
+          **Bảng so sánh Constructor Injection vs Runtime Replacement:**
+          | Tiêu chí | Constructor Injection (`final`) | Thay thế tại Runtime (`setStrategy` / `AtomicReference`) |
+          | --- | --- | --- |
+          | **Tính hợp lệ ngay khi tạo** | **Tuyệt đối** (không bao giờ thiếu dependency, check `Objects.requireNonNull`) | Có nguy cơ quên gọi setter hoặc rơi vào trạng thái rỗng |
+          | **An toàn đa luồng** | Cao (tham chiếu `final` được JVM đảm bảo publish an toàn) | Cần `volatile` / `AtomicReference` hoặc khóa nếu đổi đồng thời |
+          | **Phù hợp khi nào** | Dịch vụ stateless, đối tượng theo từng request, cấu trúc cố định theo phiên | State machine đổi trạng thái, game character đổi vũ khí, hot-reload cấu hình |
+
+          **Ví dụ minh họa:**
+          ```java
+          public final class InvoiceGenerator {
+              private final TaxPolicy taxPolicy;
+              public InvoiceGenerator(TaxPolicy taxPolicy) {
+                  this.taxPolicy = Objects.requireNonNull(taxPolicy, "taxPolicy bat buoc");
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lựa chọn thay thế sạch hơn setter:* Trong nhiều bài toán, thay vì sửa `setStrategy()` trên một đối tượng đang dùng chung, hãy tạo một **instance mới (hoặc trả về đối tượng bất biến mới)** gắn với strategy mới — vừa đổi được hành vi theo phiên, vừa giữ được `final` và không lo xung đột luồng!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi component bị thay giữa một thao tác đang xử lý, bạn sẽ bảo đảm tính nhất quán của hành vi và dữ liệu ra sao?"
+        knowledge: "Cần nắm kỹ thuật cô lập snapshot cho mỗi đơn vị công việc và đồng bộ tham chiếu: đọc tham chiếu component hiện tại (ví dụ trường volatile) một lần ở đầu thao tác vào biến cục bộ và dùng xuyên suốt thao tác đó để tránh nửa đầu chạy component cũ, nửa sau chạy component mới; nếu component gắn với dữ liệu trạng thái liên quan, phải chuyển sang cập nhật nguyên tử hoặc tạo đối tượng mới thay vì sửa dở dang."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh tình trạng "nửa đầu thao tác dùng component A, nửa sau lại nhảy sang component B" (**Torn Execution**), ta phải **chụp tham chiếu component hiện tại vào một biến cục bộ một lần duy nhất ở đầu thao tác** (hoặc gói component + dữ liệu liên quan thành một cặp bất biến cập nhật nguyên tử qua `AtomicReference`).
+
+          **Hai kỹ thuật bảo vệ tính nhất quán khi thay nóng (Hot-swap):**
+          - **1. Local Snapshot Reference cho 1 đơn vị công việc:** Nếu `this.pricingPolicy` có thể bị luồng admin cập nhật bất kỳ lúc nào (khai báo `volatile`), hàm `checkout()` đọc `PricingPolicy policy = this.pricingPolicy;` một lần ở dòng đầu tiên và dùng biến `policy` đó cho cả bước tính preview lẫn bước chốt đơn.
+          - **2. Atomic Bundle (khi Component đi kèm dữ liệu cấu hình liên đới):** Nếu đổi `Encryptor` đồng thời phải đổi `EncryptionKey`, đóng gói cả hai vào `record CryptoContext(Encryptor enc, byte[] key)` giữ trong `AtomicReference<CryptoContext>` để thay đổi nguyên tử cả cặp, không bao giờ dùng `Key` mới với `Encryptor` cũ!
+
+          **Ví dụ minh họa:**
+          ```java
+          private final AtomicReference<PricingBundle> activeBundle = ...;
+          public Receipt process(Order order) {
+              PricingBundle snap = activeBundle.get(); // Đọc nguyên tử 1 lần duy nhất cho trọn request
+              BigDecimal discount = snap.discountPolicy().calc(order);
+              return snap.taxPolicy().finalizeReceipt(order, discount);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Nghĩ rằng gắn `volatile` cho trường `this.strategy` là đủ an toàn -> sai nếu trong cùng một phương thức bạn gọi `this.strategy.step1()` ở dòng 2 rồi gọi tiếp `this.strategy.step2()` ở dòng 5, vì giữa dòng 2 và dòng 5 luồng khác đã tráo `this.strategy`!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá nguy cơ một đối tượng bị gắn quá nhiều component khiến trách nhiệm của nó trở nên mơ hồ như thế nào?"
+        knowledge: "Cần nhận diện dấu hiệu God Coordinator hoặc constructor phình to quá nhiều dependency: khi một lớp điều phối giữ quá nhiều component rời rạc thiếu gắn kết (low cohesion), khó đặt tên vai trò rõ ràng và mọi thay đổi nghiệp vụ đều dồn vào nó. Hướng xử lý là nhóm các component liên quan chặt thành một facade/aggregate có ngữ nghĩa nghiệp vụ cao hơn hoặc tách lớp điều phối theo từng use case."
+        answer: |
+          **Trả lời trực diện:**
+          Lạm dụng Composition mà không nhóm theo trách nhiệm sẽ biến lớp điều phối thành **God Coordinator**: constructor phình to 8–12 tham số, lớp đó chạm vào đủ mọi miền rời rạc (từ thuế, email, PDF đến tracking quảng cáo) và mất tính gắn kết (Low Cohesion).
+
+          **3 dấu hiệu cảnh báo God Coordinator & Cách xử lý:**
+          - **Constructor Bloat (> 5–6 dependencies):** Khó khởi tạo trong test vì phải mock cả chục component dù test chỉ kiểm tra 1 hành vi nhỏ.
+          - **Nhóm phương thức rời rạc dùng các tập component không giao nhau (LCOM cao):** Một nửa phương thức chỉ dùng `{A, B}`, nửa kia chỉ dùng `{C, D}`.
+          - **Hướng tái cấu trúc:**
+            1. **Gom nhóm thành Facade/Sub-service có ngữ nghĩa:** Gom `{PdfRenderer, EmailSender, TemplateEngine}` thành `InvoiceNotificationService`.
+            2. **Tách theo Use Case:** Chia `OrderManager` thành `PlaceOrderUseCase` và `CancelOrderUseCase`, mỗi lớp chỉ nhận đúng 2–3 component mình thực sự cần.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Trước: OrderService(Tax, Discount, Pdf, Email, Sms, Stock, Audit, Analytics) -> 8 deps!
+          // Sau:   PlaceOrderUseCase(PricingFacade, InventoryPort, OrderEventPublisher) -> 3 deps gắn kết!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Thông điệp cốt lõi:* Composition không tự động mang lại thiết kế sạch — nó chỉ tách nhỏ mảnh ghép; chính **High Cohesion** mới quyết định mảnh ghép nào nên đặt chung một lớp điều phối.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi hai component cần chia sẻ trạng thái, bạn sẽ tránh tạo kết dính ngầm qua dữ liệu có thể thay đổi bằng cách nào?"
+        knowledge: "Cần nắm nguyên tắc dòng dữ liệu tường minh (explicit data flow) thay cho mutable shared state: tránh để nhiều component cùng giữ và âm thầm đột biến một đối tượng trạng thái dùng chung; thay vào đó truyền giá trị bất biến hoặc DTO kết quả từ bước trước làm đầu vào tường minh cho bước sau qua Context, hoặc gom trạng thái về một chủ sở hữu duy nhất."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh hai component gắn kết ngầm qua trạng thái chia sẻ khả biến (**Implicit Shared Mutable State**), hãy thiết kế **luồng dữ liệu tường minh (Explicit Data Flow)**: biến mỗi component thành hàm xử lý thuần túy nhận đầu vào bất biến và trả về **DTO kết quả bất biến**, để `Context` truyền kết quả của bước 1 làm đầu vào cho bước 2.
+
+          **So sánh Shared Mutable Context vs Explicit Data Flow:**
+          | Tiêu chí | Shared Mutable Context (Dễ lỗi) | Explicit Data Flow (DTO bất biến) |
+          | --- | --- | --- |
+          | **Cách truyền dữ liệu** | Cả `ComponentA` và `ComponentB` giữ chung `WorkingOrder` rồi tự sửa các field bên trong | `ComponentA` nhận `OrderInput` trả `DiscountedResult`; `Context` truyền nó sang `ComponentB` |
+          | **Độ rõ ràng phụ thuộc** | Ẩn (nhìn chữ ký không biết `B` đọc trường nào mà `A` phải ghi trước) | Tường minh 100% qua kiểu đầu vào/đầu ra |
+          | **Kiểm thử đơn vị** | Phải dựng cả `WorkingOrder` có đủ trường giả cho nhiều bước | Test `ComponentB` chỉ cần truyền đúng `DiscountedResult` |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Luồng dữ liệu tường minh qua Context — không component nào tự mutate chung một object!
+          DiscountResult discounted = discountPolicy.apply(orderSnapshot);
+          TaxResult taxed = taxPolicy.calculate(discounted);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nếu bắt buộc phải có trạng thái thay đổi xuyên suốt nhiều bước (ví dụ Cache hoặc Quota):* Hãy chỉ định **duy nhất 1 chủ sở hữu** quản lý trạng thái đó sau một interface rõ ràng (ví dụ `QuotaLedger`), thay vì để 2 component tự sửa trực tiếp cấu trúc dữ liệu của nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác định ai chịu trách nhiệm tạo, sở hữu và giải phóng tài nguyên của các component được ghép vào một đối tượng ra sao?"
+        knowledge: "Cần phân biệt rõ quyền sử dụng với quyền sở hữu vòng đời (resource ownership): nếu component được tiêm từ bên ngoài (như bean từ DI container hoặc tài nguyên dùng chung), phía tạo lập chịu trách nhiệm đóng và giải phóng để tránh đóng sớm tài nguyên của caller khác; nếu đối tượng cha tự tạo hoặc được chuyển giao toàn quyền sở hữu component triển khai AutoCloseable, nó phải đóng nhất quán trong try-with-resources hoặc finally."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc cốt lõi là **quyền sở hữu vòng đời đi theo nơi tạo lập (Creator Owns Lifecycle)**: nếu component được tiêm từ bên ngoài (DI container hoặc caller dùng chung), `Context` chỉ **mượn dùng** và **không được đóng** nó; ngược lại, nếu `Context` tự tạo mới (hoặc nhận qua factory riêng) các component `AutoCloseable`, `Context` phải đóng chúng trong `close()`.
+
+          **Bảng quy tắc phân định quyền đóng/giải phóng:**
+          | Ai tạo Component? | Ai chịu trách nhiệm `close()`? | Rủi ro nếu làm sai |
+          | --- | --- | --- |
+          | **Bên ngoài / DI Container tạo rồi tiêm vào `Context`** | **Bên ngoài / DI Container** (`@PreDestroy`, `try-with-resources` ở caller) | Nếu `Context.close()` tự tiện đóng `DataSource` dùng chung -> làm chết toàn bộ các `Context` khác! |
+          | **`Context` tự tạo bên trong (hoặc nhận qua `Supplier` nội bộ)** | **Chính `Context`** (triển khai `AutoCloseable`) | Nếu `Context` không đóng -> rò rỉ file handle/socket |
+          | **Chuỗi Decorator bọc tài nguyên (`java.io`)** | Lớp bọc ngoài có hợp đồng chuyển giao quyền sở hữu -> lan truyền `close()` xuống lõi | Đứt chuỗi `close()` gây rò rỉ tài nguyên lõi |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Injected shared DataSource -> Context KHÔNG đóng DataSource!
+          // Per-session Connection tự mở -> Context triển khai AutoCloseable để đóng connection trong try-with-resources
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Giải pháp minh bạch khi viết thư viện:* Như lớp `StreamReader` hoặc `Wrapper`, nếu cho phép truyền tài nguyên vào từ ngoài, hãy công bố rõ trong Javadoc (hoặc thêm cờ `boolean closeDelegate`) xem wrapper có nhận quyền sở hữu đóng tài nguyên đó hay không.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn component bất biến hay có trạng thái trong môi trường nhiều luồng theo các điều kiện nào?"
+        knowledge: "Cần xét khả năng chia sẻ instance và chi phí đồng bộ: component bất biến (stateless hoặc chỉ giữ cấu hình final) tự động an toàn luồng, có thể dùng chung giữa mọi luồng mà không cần lock; chỉ chọn component có trạng thái khi bản thân vai trò đòi hỏi lưu trữ dữ liệu biến đổi (như cache, rate limiter), và khi đó phải cô lập trạng thái theo từng yêu cầu hoặc bảo vệ bằng cấu trúc thread-safe phù hợp."
+        answer: |
+          **Trả lời trực diện:**
+          Trong môi trường đa luồng, mặc định luôn ưu tiên **Component bất biến / Stateless** (chỉ giữ cấu hình `final`) để dùng chung tự do giữa mọi luồng mà không cần khóa; chỉ dùng **Component có trạng thái (Stateful)** khi bản chất vai trò bắt buộc phải tích lũy dữ liệu giữa các lần gọi (như Cache, Rate Limiter, Metrics).
+
+          **Quyết định kiến trúc cho 2 loại Component:**
+          - **Stateless / Immutable Component (Ưu tiên hàng đầu):** Mọi dữ liệu thay đổi truyền qua tham số lời gọi hàm (`calculate(OrderSnapshot)`); kết quả không phụ thuộc lịch sử gọi trước -> **Thread-safe tự nhiên, 0 contention**, phù hợp làm Singleton bean trong DI container.
+          - **Stateful Component (Khi bắt buộc):**
+            - *Cách 1 (Cô lập theo phạm vi request):* Tạo mới một instance component nhẹ cho mỗi request/luồng (ví dụ `BufferAccumulator` per-request).
+            - *Cách 2 (Chia sẻ toàn cục có đồng bộ):* Dùng cấu trúc an toàn luồng chuyên dụng bên trong component (như `ConcurrentHashMap`, `LongAdder`, `AtomicLong`) để `Context` bên ngoài không phải tự lo khóa đồng bộ.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Stateless: dùng chung 1 singleton cho 1000 luồng an toàn tuyệt đối
+          public record PercentDiscount(BigDecimal rate) implements DiscountPolicy {
+              @Override public BigDecimal apply(BigDecimal amount) { return amount.multiply(BigDecimal.ONE.subtract(rate)); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy chết người trong Spring/DI:* Viết một `ConcreteStrategy` (mặc định là **Singleton** bean) nhưng lại khai báo `private BigDecimal runningTotal = BigDecimal.ZERO;` làm biến thành viên -> dưới tải 2 request chạy song song, dữ liệu của khách hàng A bị cộng lẫn sang khách hàng B!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Áp dụng Strategy, Decorator và Bridge để ghép và mở rộng hành vi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng Strategy để thay thế một nhánh lựa chọn thuật toán bằng delegation mà không làm thay đổi kết quả nghiệp vụ như thế nào?"
+        knowledge: "Cần nắm quy trình chuyển cấu trúc if-else hoặc switch lựa chọn thuật toán sang mẫu Strategy: trích xuất chữ ký chung thành interface Strategy, đưa từng nhánh logic vào một ConcreteStrategy bảo toàn nguyên vẹn đầu vào/đầu ra và quy tắc xử lý biên, để Context ủy quyền cho Strategy thay vì tự rẽ nhánh, và xác nhận lại bằng kiểm thử đối chiếu kết quả trước/sau khi tách."
+        answer: |
+          **Trả lời trực diện:**
+          Để thay khối `if-else` / `switch` bằng **Strategy** mà giữ nguyên 100% hành vi nghiệp vụ, ta trích xuất chữ ký chung thành interface `Strategy`, chuyển từng nhánh logic (bao gồm nguyên vẹn các bước làm tròn và xử lý biên) sang một lớp `ConcreteStrategy`, để `Context` ủy quyền thay cho rẽ nhánh và khóa hành vi bằng **characterization tests**.
+
+          **Quy trình 4 bước chuyển đổi an toàn:**
+          1. **Khóa hành vi cũ bằng bộ test đầu vào–đầu ra:** Bao phủ mọi nhánh cũ lẫn giá trị biên (0, âm, làm tròn).
+          2. **Định nghĩa interface Strategy tối giản:** Nhận đúng dữ liệu miền cần thiết (hoặc Parameter Object bất biến).
+          3. **Di chuyển từng nhánh sang `ConcreteStrategy`:** Không thay đổi công thức hay quy tắc làm tròn khi đang di chuyển cấu trúc.
+          4. **Context ủy quyền + đối chiếu kết quả:** `Context` gọi `strategy.execute(input)` rồi chạy lại toàn bộ bộ test để bảo đảm tương đương tuyệt đối.
+
+          **Ví dụ minh họa:**
+          ```java
+          public interface ShippingFeeStrategy { BigDecimal calculate(OrderSummary order); }
+          // Trước: if (type == EXPRESS) ... else if (type == STANDARD) ...
+          // Sau:   BigDecimal fee = shippingFeeStrategy.calculate(order);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý:* Đừng vội "tối ưu lại công thức" trong cùng một commit vừa tách Strategy — hãy tách cấu trúc giữ nguyên hành vi trước, kiểm thử xanh, rồi mới điều chỉnh logic nghiệp vụ ở bước sau.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Trong hệ thống tính phí với nhiều chính sách, bạn sẽ xác định ranh giới interface Strategy và đối tượng chọn chính sách ra sao?"
+        knowledge: "Cần tách bạch hai trách nhiệm riêng: Strategy chỉ thuần túy nhận dữ liệu đơn hàng/ngữ cảnh cần thiết để tính toán chi phí cho một chính sách cụ thể (không tự quyết định điều kiện kích hoạt mình), còn thành phần chọn chính sách (Factory/Resolver hoặc bảng ánh xạ) giữ quy tắc lựa chọn theo loại khách hàng, khu vực hoặc thời điểm. Nhờ đó thêm chính sách mới không làm rối logic tính toán hiện có."
+        answer: |
+          **Trả lời trực diện:**
+          Cần tách rạch ròi hai vai trò: **`FeeStrategy` chỉ chịu trách nhiệm tính con số phí** cho chính sách của nó (không tự quyết định khi nào mình được chọn), còn **`FeePolicyResolver` / `Factory` chịu trách nhiệm chọn ra Strategy phù hợp** dựa trên ngữ cảnh (loại khách hàng, khu vực, ngày lễ).
+
+          **Bảng phân định trách nhiệm:**
+          | Thành phần | Trách nhiệm chính | Biết những gì? |
+          | --- | --- | --- |
+          | **`FeeStrategy` (Thuật toán tính)** | Nhận dữ liệu tính phí -> trả về `BigDecimal` | Chỉ biết công thức của chính mình |
+          | **`FeePolicyResolver` (Chọn chính sách)** | Ánh xạ `(tier, region, date) -> FeeStrategy` | Biết quy tắc kích hoạt/chọn lựa chính sách |
+          | **`BillingContext` (Điều phối)** | Gọi `resolver.resolve(ctx)` rồi gọi `strategy.calculate(...)` | Không chứa `if-else` tính toán lẫn `if-else` chi tiết chính sách |
+
+          **Ví dụ minh họa:**
+          ```java
+          FeeStrategy policy = policyResolver.resolve(order.customerTier(), order.region());
+          BigDecimal fee = policy.calculate(order.metrics());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Vì sao tách Resolver khỏi Strategy?* Nếu để mỗi `FeeStrategy` tự chứa hàm `boolean supports(Order)` chồng chéo điều kiện với nhau, khi có nhiều chính sách cùng khớp điều kiện, thứ tự đăng ký ngẫu nhiên sẽ quyết định kết quả sai lệch — tách `Resolver` tập trung (hoặc ưu tiên rõ ràng) giúp dễ đọc và kiểm soát xung đột.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát một Strategy được chọn sai hoặc không tồn tại mà không âm thầm sử dụng kết quả mặc định như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc fail-fast và hợp đồng tường minh khi phân giải Strategy: dùng ánh xạ đầy đủ (như EnumMap, switch bao phủ hết trên enum/sealed type hoặc kiểm tra đăng ký lúc khởi động), ném ngoại lệ rõ ràng khi không tìm thấy strategy hợp lệ thay vì lặng lẽ fallback sang mặc định gây sai lệch nghiệp vụ, và chỉ dùng chiến lược mặc định khi quy tắc nghiệp vụ cho phép tường minh."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng kỷ luật **Fail-Fast & Exhaustive Mapping**: dùng **`EnumMap`** (kèm kiểm tra đủ khóa lúc khởi động) hoặc **`switch` bao phủ toàn bộ `enum` / `sealed interface`**, và **ném ngoại lệ rõ ràng** khi khóa không tồn tại thay vì âm thầm fallback sang giá trị mặc định dễ gây sai tiền hoặc sai chính sách.
+
+          **3 cơ chế chống "Silent Wrong Default":**
+          - **Kiểm tra bao phủ tại lúc biên dịch / khởi động:** Với Java hiện đại, dùng `switch` expression trên `enum` hoặc `sealed interface` để trình biên dịch báo lỗi ngay nếu thêm chính sách mới mà quên đăng ký; hoặc kiểm tra `strategies.keySet().containsAll(EnumSet.allOf(PolicyType.class))` ngay khi khởi tạo Resolver.
+          - **Fail-fast khi lookup thiếu:** Nếu nhận chuỗi cấu hình từ ngoài không hợp lệ, ném `IllegalArgumentException` / `UnsupportedPolicyException` thay vì `getOrDefault(key, freeStrategy)`!
+          - **Chỉ fallback tường minh qua `DefaultPolicy` khi được phê duyệt:** Nếu nghiệp vụ thực sự có chính sách mặc định (ví dụ `"STANDARD"` cho khách vãng lai), ghi nhận log/metric cảnh báo nếu trước đó là mã cấu hình lạ.
+
+          **Ví dụ minh họa:**
+          ```java
+          ShippingStrategy strategy = registry.get(shippingType);
+          if (strategy == null) {
+              throw new IllegalArgumentException("Khong ho tro loai van chuyen: " + shippingType);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thực tế nguy hiểm:* Dùng `map.getOrDefault(type, defaultZeroFeeStrategy)` -> chỉ cần gõ nhầm chính tả `"EXPRES"` thay vì `"EXPRESS"` trong cấu hình JSON, hệ thống sẽ tính phí giao hàng bằng **`0` đồng** cho toàn bộ đơn hàng mà không báo một dòng lỗi nào!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng Decorator để bổ sung hành vi như ghi log hoặc đo thời gian mà không tạo thêm subclass cho mọi tổ hợp ra sao?"
+        knowledge: "Cần nắm cơ chế ghép chồng của Decorator: định nghĩa các lớp wrapper triển khai cùng interface Component với đối tượng gốc, giữ tham chiếu tới Component được bọc để ủy quyền lời gọi chính và chèn logic ghi log hoặc đo thời gian trước/sau (kèm khối finally cho phép đo). Khi cần nhiều hành vi kết hợp, chỉ cần bọc lồng các decorator độc lập thay vì tạo lớp con cho từng tổ hợp."
+        answer: |
+          **Trả lời trực diện:**
+          **Decorator** cho phép tách từng hành vi chéo (ghi log, đo thời gian, retry, cache) thành một lớp wrapper riêng cùng triển khai interface `Component`, giữ tham chiếu tới `delegate` bên trong để ủy quyền rồi chèn hành vi bổ sung trước/sau (dùng `try-finally` khi đo thời gian) — nhờ đó kết hợp linh hoạt bằng cách bọc lồng nhau thay vì tạo lớp con tổ hợp.
+
+          **Cơ chế ghép lồng Decorator:**
+          - **Cùng giao diện `Component`:** Phía caller chỉ biết đến `PaymentGateway` mà không cần biết bên dưới đang bọc bao nhiêu lớp.
+          - **Đơn trách nhiệm trên mỗi wrapper:** `LoggingGatewayDecorator` chỉ lo log; `TimingGatewayDecorator` chỉ lo đo thời gian; mỗi lớp đều ngắn và dễ test độc lập.
+          - **Kết hợp động theo cấu hình:** Môi trường Dev có thể bọc `Logging + Timing`, còn Production bọc `Metrics + Retry + CircuitBreaker` mà không tạo thêm một subclass kế thừa nào.
+
+          **Ví dụ minh họa:**
+          ```java
+          public class TimingDecorator implements PaymentGateway {
+              private final PaymentGateway inner;
+              public TimingDecorator(PaymentGateway inner) { this.inner = inner; }
+              @Override public Receipt charge(PaymentReq req) {
+                  long start = System.nanoTime();
+                  try { return inner.charge(req); }
+                  finally { metrics.record(System.nanoTime() - start); }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Quên khối `try-finally` trong `TimingDecorator` -> khi `inner.charge()` ném ngoại lệ, toàn bộ các yêu cầu lỗi bị bỏ qua không ghi nhận độ trễ!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt Decorator với wrapper chỉ chuyển tiếp lời gọi theo mục tiêu mở rộng hành vi như thế nào?"
+        knowledge: "Cần phân biệt chủ đích thiết kế của từng dạng wrapper cùng giao diện: Decorator hướng tới cộng dồn và mở rộng động hành vi trước/sau lời gọi gốc qua nhiều lớp lồng nhau; trong khi wrapper chỉ chuyển tiếp thuần túy (như base forwarding class hoặc Adapter/Proxy tối giản) nhằm mục tiêu làm cầu nối tương thích, cô lập phụ thuộc hoặc kiểm soát truy cập/tạo lập đối tượng chứ không chồng lớp tính năng."
+        answer: |
+          **Trả lời trực diện:**
+          Dù đều dùng cơ chế **wrap + delegation**, **Decorator** được tạo ra để **mở rộng và xếp chồng nhiều hành vi động** quanh cùng một interface; còn **Forwarding Wrapper / Adapter / Proxy** thuần túy nhằm **làm lớp nền chuyển tiếp, đổi giao diện tương thích, hoặc kiểm soát truy cập/vòng đời** chứ không nhằm cộng dồn tính năng.
+
+          **Bảng phân biệt các loại Wrapper trong thiết kế:**
+          | Loại Wrapper | Giao diện ngoài vs trong | Mục tiêu thiết kế chính | Xếp chồng nhiều lớp? |
+          | --- | --- | --- | --- |
+          | **Decorator** | **Giống nhau** (`Component`) | Cộng dồn/mở rộng hành vi trước hoặc sau lời gọi gốc lúc chạy | **Có** (chủ đích chính) |
+          | **Forwarding Base Class** | **Giống nhau** (`Component`) | Lớp nền chuyển tiếp 100% phương thức để các Decorator con kế thừa gọn hơn | Không dùng độc lập |
+          | **Proxy** | **Giống nhau** (`Subject`) | Kiểm soát truy cập, lazy init, remote stub thay cho đối tượng thật | Thường chỉ 1 lớp |
+          | **Adapter** | **Khác nhau** (`Target` bọc `Adaptee`) | Chuyển đổi interface không tương thích sang interface client cần | Không |
+
+          **Ví dụ minh họa:**
+          ```java
+          // ForwardingWrapper: chỉ chuyển tiếp nguyên vẹn `return inner.send(msg);` để làm nền
+          // Decorator: mở rộng `LoggingDecorator` bọc ngoài `RetryDecorator` bọc ngoài `CoreSender`
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Câu hỏi hay bị hỏi xoáy:* *"Decorator và Proxy có cấu trúc class diagram gần như giống hệt nhau, phân biệt thế nào?"* -> Hãy trả lời theo **ý định (intent)** và **thời điểm lắp ghép**: Decorator thường do client/builder xếp chồng nhiều lớp mở rộng hành vi linh hoạt, còn Proxy kiểm soát quyền truy cập/vòng đời tới một đối tượng đích (thường tự tạo hoặc quản lý đối tượng đích bên trong).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi có nhiều Decorator xếp chồng, bạn sẽ xem xét thứ tự áp dụng và tác động đến kết quả như thế nào?"
+        knowledge: "Cần hiểu tính không giao hoán (non-commutative) của chuỗi wrapper: lớp bọc ngoài cùng đón yêu cầu đầu tiên và nhận kết quả cuối cùng. Do đó thứ tự đặt (như kiểm tra quyền ngoài cache, retry ngoài hay trong timeout, nén trước mã hóa) ảnh hưởng trực tiếp tới tính đúng đắn, bảo mật, hiệu năng và dữ liệu quan sát, nên thứ tự lắp ghép phải được chuẩn hóa tại factory/builder."
+        answer: |
+          **Trả lời trực diện:**
+          Chuỗi Decorator vận hành theo **mô hình củ hành (LIFO cho hậu xử lý)**: tiền xử lý chạy từ **ngoài vào trong**, hậu xử lý chạy từ **trong ra ngoài**. Vì các thao tác này **không giao hoán**, đảo thứ tự xếp chồng có thể gây lỗ hổng bảo mật, hỏng dữ liệu hoặc sai số liệu giám sát.
+
+          **4 ví dụ kinh điển chứng minh thứ tự quyết định kết quả:**
+          - **Bảo mật (`Auth` ngoài `Cache`):** Nếu đặt `Cache` ở ngoài `Auth`, khi cache hit xảy ra, `Auth` ở bên trong bị bỏ qua hoàn toàn -> người không đủ quyền đọc lậu được dữ liệu cache!
+          - **An toàn dữ liệu (`Masking` ngoài `Logging`):** Nếu `Logging` ở ngoài `Masking`, số thẻ/mật khẩu thô bị ghi vào log trước khi lớp trong kịp che mờ.
+          - **Biến đổi hai chiều (`Compress` trong, `Encrypt` ngoài):** Nén trước khi mã hóa giúp giảm dung lượng tốt; ngược lại mã hóa trước rồi nén gần như không nén được gì (entropy cao) và phải giải theo đúng chiều ngược lại.
+          - **Độ ổn định mạng (`Timeout` vs `Retry`):** `Retry` ngoài `Timeout` áp giới hạn timeout cho *mỗi lần thử*; `Timeout` ngoài `Retry` giới hạn tổng thời gian cho *tất cả các lần thử cộng lại*.
+
+          **Ví dụ minh họa (Đóng gói thứ tự chuẩn tại Builder):**
+          ```java
+          // Không để caller tự lồng tay tùy tiện -> dùng PipelineBuilder khóa thứ tự:
+          Service s = new AuthDecorator(new CacheDecorator(new TimingDecorator(coreService)));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy unit test:* Test từng decorator riêng lẻ luôn xanh dù thứ tự ghép trên production bị ngược -> luôn phải có **integration test kiểm tra cả chuỗi hoàn chỉnh** và xác nhận thứ tự thực thi.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá rủi ro Decorator thay đổi ngoại lệ, trạng thái hoặc các tiền điều kiện của component được bọc ra sao?"
+        knowledge: "Cần kiểm tra tuân thủ nguyên lý thay thế Liskov (LSP) qua từng lớp bọc: Decorator không được nuốt ngoại lệ nghiệp vụ hoặc ném ngoại lệ mới nằm ngoài hợp đồng Component, không được tự siết chặt tiền điều kiện khiến caller hợp lệ bị từ chối, và phải bảo đảm trạng thái/tài nguyên (như stream, lock) luôn nhất quán ngay cả khi component bên trong ném lỗi."
+        answer: |
+          **Trả lời trực diện:**
+          Vì Decorator cài đặt cùng interface `Component` và phải **thay thế được hoàn toàn đối tượng gốc (LSP)**, mỗi lớp bọc bị ràng buộc chặt: không được **siết chặt tiền điều kiện**, không được **nuốt hoặc đổi sai hợp đồng ngoại lệ**, và không được làm **lệch bất biến trạng thái/tài nguyên**.
+
+          **3 rủi ro phá vỡ hợp đồng khi bọc Decorator:**
+          - **Nuốt hoặc biến dạng ngoại lệ:** Ví dụ `LoggingDecorator` bắt `Exception` rồi `return List.of()` khiến caller không phân biệt được "trống dữ liệu" với "lỗi DB"; hoặc ném một checked/runtime exception lạ mà caller không xử lý.
+          - **Siết chặt tiền điều kiện (Precondition Strengthening):** Đối tượng gốc chấp nhận tên có khoảng trắng ở hai đầu (`" An "`), nhưng `ValidationDecorator` bọc ngoài lại từ chối trước khi chuẩn hóa -> vi phạm LSP.
+          - **Bỏ sót phương thức liên quan (Partial Override / Invariant Break):** Ví dụ `InStockFilterDecorator` lọc danh sách trả về ở `getItems()`, nhưng quên override `getCount()` -> trả về tổng số cũ trước lọc làm lệch phân trang.
+
+          **Ví dụ minh họa (Bảo toàn hợp đồng ngoại lệ & tài nguyên):**
+          ```java
+          @Override public void close() throws IOException {
+              try { releaseLocalBuffer(); } finally { delegate.close(); } // Không làm rò rỉ tài nguyên lõi
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Quy tắc vàng:* Chạy bộ **Contract Test Suite** của `Component` qua từng Decorator đơn lẻ lẫn cả chuỗi bọc — bất kỳ Decorator nào làm sai lệch hợp đồng chuẩn sẽ bị bắt ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ vận dụng Bridge để tách một abstraction khỏi nhiều implementation nhằm ngăn hai chiều biến thể tạo quá nhiều lớp như thế nào?"
+        knowledge: "Cần nắm cấu trúc Bridge khi có hai hệ phân cấp độc lập cùng mở rộng: tách phần khái niệm cấp cao (Abstraction và các RefinedAbstraction) giữ tham chiếu tới một interface cấp thấp (Implementor và các ConcreteImplementor). Thay vì tạo cây kế thừa tích Đề-các giữa hai chiều, hai cây phát triển độc lập và kết nối qua composition ở ranh giới Abstraction ủy quyền sang Implementor."
+        answer: |
+          **Trả lời trực diện:**
+          **Bridge Pattern** tách một bài toán có **2 cây phân cấp biến thiên độc lập** thành 2 nhánh riêng biệt nối với nhau bằng Composition: một nhánh là **Abstraction** (khái niệm cấp cao) giữ tham chiếu tới interface **Implementor** (cơ chế thực thi cấp thấp) và ủy quyền thao tác nền tảng sang đó.
+
+          **Cấu trúc Bridge giải quyết bùng nổ `M × N` lớp:**
+          - **Nhánh `Abstraction` (có thể có lớp con `RefinedAbstraction`):** Định nghĩa các thao tác nghiệp vụ cấp cao (ví dụ `Shape` với `Circle`, `Rectangle` hoặc `RemoteControl` với `BasicRemote`, `AdvancedRemote`).
+          - **Nhánh `Implementor` (`interface` + `ConcreteImplementor`):** Định nghĩa các phép toán nguyên thủy cấp thấp theo nền tảng (ví dụ `Renderer` với `VectorRenderer`, `RasterRenderer` hoặc `Device` với `Tv`, `Radio`).
+          - **Cầu nối Composition:** `Shape` giữ `protected final Renderer renderer;` -> giảm số lớp từ `M × N` xuống còn **`M + N`**.
+
+          **Ví dụ minh họa:**
+          ```java
+          public abstract class Shape {
+              protected final Renderer renderer; // Cây cầu Composition nối sang chiều Implementor
+              protected Shape(Renderer renderer) { this.renderer = renderer; }
+              public abstract void draw();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý thiết kế:* Bridge thường được thiết kế **chủ đích ngay từ đầu kiến trúc** khi nhận ra 2 chiều sẽ phát triển song song độc lập (khác với Adapter thường dùng để vá 2 hệ thống có sẵn sau này).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi hệ thống hỗ trợ nhiều loại thông báo và nhiều kênh gửi, bạn sẽ xác định hai chiều biến thể cho Bridge ra sao?"
+        knowledge: "Cần phân tích trục ngữ nghĩa nghiệp vụ làm Abstraction (loại thông báo như cảnh báo bảo mật, hóa đơn, khuyến mãi với cấu trúc nội dung và mức ưu tiên khác nhau) và trục cơ chế truyền tải làm Implementor (kênh gửi như Email, SMS, Push với giao thức riêng). Mỗi loại thông báo ủy quyền thao tác gửi thô cho interface kênh gửi để hai chiều thêm mới độc lập nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Ta tách trục **ngữ nghĩa nghiệp vụ (Loại thông báo)** làm `Abstraction`, và tách trục **cơ chế truyền tải hạ tầng (Kênh gửi)** làm `Implementor`; mỗi loại thông báo tự dựng nội dung/chính sách riêng rồi ủy quyền thao tác gửi thô qua interface `MessageChannel`.
+
+          **Phân định hai trục trong bài toán Thông báo:**
+          - **Trục 1 — `Abstraction` (`Notification`):**
+            - `SecurityAlertNotification` (khẩn cấp, gắn dấu thời gian, yêu cầu xác nhận).
+            - `InvoiceNotification` (gắn mã hóa đơn, số tiền, liên kết tải PDF).
+            - `PromoNotification` (tiêu đề ngắn gọn, mã giảm giá).
+          - **Trục 2 — `Implementor` (`MessageChannel`):**
+            - `EmailChannel` (hỗ trợ tiêu đề + HTML body).
+            - `SmsChannel` (giới hạn độ dài 160 ký tự, plain text).
+            - `PushNotificationChannel` (device token + payload JSON).
+
+          **Ví dụ minh họa:**
+          ```java
+          public interface MessageChannel { void deliver(String recipient, String subject, String body); }
+          public class SecurityAlertNotification extends Notification {
+              public SecurityAlertNotification(MessageChannel channel) { super(channel); }
+              @Override public void send(String user, String detail) {
+                  channel.deliver(user, "[URGENT SECURITY]", "Canh bao: " + detail);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lợi ích mở rộng:* Thêm loại thông báo `OtpNotification` chỉ viết **1 lớp** bên nhánh `Notification`; thêm kênh `ZaloChannel` chỉ viết **1 lớp** triển khai `MessageChannel` — ngay lập tức mọi loại thông báo đều gửi được qua Zalo!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ phân biệt Bridge với Strategy khi thiết kế gồm hai hệ phân cấp có thể tiến hóa độc lập theo những tiêu chí nào?"
+        knowledge: "Cần phân biệt theo cấu trúc hai chiều và ý định kiến trúc: Strategy tập trung vào một Context đơn (thường không có cây kế thừa phức tạp ở phía Context) để hoán đổi các thuật toán cho một điểm mở rộng; Bridge giải quyết bài toán có cả hệ phân cấp Abstraction (nhiều biến thể khái niệm cấp cao) lẫn hệ phân cấp Implementor (nhiều nền tảng/cơ chế thực thi) cần tiến hóa song song mà không bùng nổ lớp."
+        answer: |
+          **Trả lời trực diện:**
+          Dù cả **Bridge** và **Strategy** đều dùng Composition + Delegation qua interface, **Strategy** tập trung vào **1 `Context` đơn** để hoán đổi thuật toán cho một bước xử lý; còn **Bridge** giải quyết cấu trúc **2 hệ phân cấp song song** (cả phía `Abstraction` lẫn phía `Implementor` đều mở rộng độc lập thành nhiều lớp con).
+
+          **Bảng phân biệt Bridge vs Strategy:**
+          | Tiêu chí | Strategy Pattern | Bridge Pattern |
+          | --- | --- | --- |
+          | **Số chiều phân cấp lớp** | **1 chiều mở rộng** ở `Strategy` (`Context` thường là 1 lớp cụ thể duy nhất) | **2 chiều phân cấp** song song: `RefinedAbstraction` × `ConcreteImplementor` |
+          | **Ý định kiến trúc** | Hành vi (Behavioral): hoán đổi thuật toán/chính sách (có thể đổi lúc chạy) | Cấu trúc (Structural): tách khái niệm trừu tượng khỏi nền tảng/cơ chế cài đặt |
+          | **Mức độ trừu tượng hóa** | `Context` ủy quyền một thuật toán cụ thể cho `Strategy` | `Abstraction` định nghĩa lại giao diện cấp cao cho client dựa trên phép toán thô của `Implementor` |
+
+          **Ví dụ minh họa:**
+          ```text
+          - Strategy: 1 lớp `OrderCheckout` giữ `DiscountStrategy` (1 chiều biến thể: VIP, Seasonal, Coupon).
+          - Bridge:   `UrgentNotification / BillingNotification` (chiều 1) giữ `EmailChannel / SmsChannel / PushChannel` (chiều 2).
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Câu trả lời ghi điểm:* Khi chỉ có 1 `Context` dùng `channel`, nó trông rất giống Strategy; nhưng ngay khi phía gọi có nhiều biến thể trừu tượng hóa khác nhau cùng chia sẻ cầu nối tới nhiều nền tảng thực thi khác nhau, bản chất thiết kế chính là **Bridge**.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Kiểm soát độ phức tạp của Composition và xác định ranh giới với Kế thừa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ chọn interface nhỏ cho các component ra sao để giảm ảnh hưởng khi thêm hành vi mới vào một nhóm đối tượng?"
+        knowledge: "Cần áp dụng Interface Segregation Principle (ISP) và tách theo vai trò đơn lẻ: mỗi interface chỉ mô tả một năng lực gắn kết (như gửi thông báo, kiểm tra chính sách, tuần tự hóa) thay vì gộp nhiều phương thức vào một interface phình to. Khi thêm hành vi mới cho một nhóm đối tượng, chỉ bổ sung interface mới và ghép cho các đối tượng cần nó mà không ép mọi implementation cũ sửa theo."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng **Interface Segregation Principle (ISP)**: thiết kế mỗi interface thật nhỏ và gắn kết theo **một năng lực duy nhất** (Role Interface), để khi chỉ một nhóm đối tượng cần thêm hành vi mới, ta bổ sung một interface/component riêng thay vì nhồi phương thức vào interface chung.
+
+          **Lợi ích khi giữ Role Interface nhỏ gọn:**
+          - **Không ép lớp cũ sửa theo:** Nếu `Plugin` tách riêng `Renderable`, `Cacheable`, `Exportable` thay vì gộp vào một `FatPluginInterface`, việc thêm `Auditable` chỉ tác động các plugin có kiểm toán; các plugin chỉ render không phải viết hàm rỗng.
+          - **Tương thích Lambda / Functional Interface trong Java:** Các interface 1 phương thức dễ khởi tạo nhanh trong code thực tế và unit test.
+          - **Giảm phạm vi biên dịch & phụ thuộc (Blast Radius):** Client nào chỉ cần `PriceReader` thì không phụ thuộc vào phương thức ghi hay xuất PDF.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tách nhỏ theo vai trò thay vì 1 interface DocumentHandler có 10 hàm:
+          public interface DocumentValidator { void validate(Document d); }
+          public interface DocumentExporter  { byte[] export(Document d); }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tránh cực đoan ngược lại:* Đừng tách những phương thức **luôn đi cặp bất biến với nhau** (ví dụ `encode` và `decode` của một codec, hay `hasNext` và `next` của `Iterator`) thành hai interface riêng lẻ vô nghĩa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi composition làm phát sinh nhiều tầng chuyển tiếp lời gọi, bạn sẽ đo độ phức tạp và quyết định đơn giản hóa như thế nào?"
+        knowledge: "Cần đánh giá chi phí trung gian (indirection cost) qua các dấu hiệu cụ thể như độ sâu chuỗi ủy quyền thuần túy (middle-man smell), số lớp phải đọc để lần theo một luồng nghiệp vụ và số đối tượng trung gian tạo ra mỗi lần gọi. Khi một tầng ủy quyền không còn mang lại điểm biến thiên thực tế hay logic giá trị, cần gộp tầng hoặc loại bỏ lớp chuyển tiếp thừa."
+        answer: |
+          **Trả lời trực diện:**
+          Khi composition tạo ra nhiều tầng chuyển tiếp chỉ làm nhiệm vụ "chuyền bóng" mà không thêm giá trị (**Middle Man / Over-indirection**), ta đánh giá qua **độ sâu ngăn xếp ủy quyền, số interface chỉ có 1 bản cài đặt cố định và số file phải mở để hiểu 1 luồng** — rồi gộp bỏ những tầng trung gian không có điểm biến thiên thực tế.
+
+          **4 tiêu chí đo độ phức tạp trung gian & Hành động đơn giản hóa:**
+          - **1. Tỷ lệ lớp `1-1` không biến thể:** Nếu `Controller -> OrderFacade -> OrderService -> OrderDelegate -> OrderRepo` chỉ có đúng 1 implementation cho mỗi tầng và không tái sử dụng ở đâu khác -> loại bỏ lớp `OrderFacade` hoặc `OrderDelegate` thừa.
+          - **2. Độ sâu Call Stack / Số file điều hướng:** Nếu đọc 1 luồng nghiệp vụ đơn giản phải nhảy qua > 4–5 lớp ủy quyền thuần túy (`return next.doX(a, b)`), hãy gộp lớp trung gian rỗng.
+          - **3. Khó khởi tạo (Wiring complexity):** Nếu constructor của lớp ngoài cùng cần lắp lồng 6 tầng wrapper cố định, đóng gói lại bằng một lớp gắn kết hoặc Factory gọn.
+          - **4. Áp lực cấp phát đối tượng:** Nếu mỗi request phải tạo mới một chuỗi đối tượng trung gian ngắn hạn trên hot-path mà không dùng tới đa hình, thay bằng hàm hoặc pipeline trực tiếp.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Middle Man thừa: OrderHelper chỉ có duy nhất 1 dòng `return orderRepo.save(o);`
+          // Đơn giản hóa: cho OrderService gọi thẳng `orderRepo.save(o)` (vẫn qua interface Repository!)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nguyên tắc cân bằng:* Mỗi lớp trung gian (indirection) phải **"trả tiền thuê nhà"** bằng một giá trị thực sự: cô lập I/O, hoán đổi nhiều triển khai, hoặc bảo vệ ranh giới module — nếu không, hãy xóa bỏ theo nguyên lý YAGNI.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận biết một mô hình composition đang che giấu chuỗi phụ thuộc quá dài thay vì giảm kết dính bằng cách nào?"
+        knowledge: "Cần nhận diện vi phạm Law of Demeter và chuỗi phụ thuộc bắc cầu: caller phải đi xuyên qua nhiều tầng getter, một wrapper chỉ chuyển tiếp nguyên si tham số qua nhiều lớp trung gian không chuyển đổi ngữ nghĩa, hoặc một thay đổi nhỏ ở component lõi kéo theo việc sửa chữ ký ở hàng loạt lớp điều phối phía ngoài."
+        answer: |
+          **Trả lời trực diện:**
+          Composition bị biến chất thành chuỗi phụ thuộc ẩn khi thấy các dấu hiệu: **vi phạm Law of Demeter** (`a.getB().getC().doWork()`), **hiệu ứng Shotgun Surgery** (đổi 1 tham số ở component lõi buộc phải sửa chữ ký của 4–5 lớp bọc bên ngoài), và **truyền tham số xuyên thấu (Pass-through / Tramp Data)**.
+
+          **3 dấu hiệu nhận diện chuỗi phụ thuộc quá dài:**
+          - **Tramp Data (Dữ liệu quá giang):** Lớp `A` không hề dùng `currencyCode`, nhưng vẫn phải nhận `currencyCode` trong tham số chỉ để truyền cho `B`, rồi `B` truyền cho `C` mới dùng tới!
+          - **Message Chains (Vi phạm Law of Demeter):** Caller lấy component con ra từ bên trong đối tượng bọc để tự gọi tiếp (`orderContext.getShippingProvider().getRateTable().lookup(...)`).
+          - **Đổi một điểm, vỡ dây chuyền:** Thêm một field mới vào interface lõi làm toàn bộ các lớp điều phối trung gian phía trên phải đổi chữ ký tương ứng.
+
+          **Ví dụ minh họa (Thay chuỗi getter bằng Tell, Don't Ask):**
+          ```java
+          // XẤU (vi phạm Law of Demeter): BigDecimal fee = order.getShipping().getZonePolicy().calculate(w);
+          // TỐT (ủy quyền thực sự):      BigDecimal fee = order.calculateShippingFee();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cách sửa gốc:* Nếu `A` phải truyền `X` xuyên qua `B` để tới `C`, hãy **tiêm thẳng `C` (hoặc giá trị `X`) vào cấu trúc cần nó** ở lớp lắp ráp (Composition Root / DI), thay vì bắt `B` làm người vận chuyển trung gian.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định trường hợp kế thừa vẫn thích hợp khi lớp con thật sự chuyên biệt hóa một abstraction ổn định như thế nào?"
+        knowledge: "Cần nắm các điều kiện để kế thừa an toàn và tự nhiên: quan hệ is-a là bản chất cố định và tuân thủ chặt Liskov Substitution; lớp cha là abstraction ổn định được thiết kế chủ đích cho mở rộng (có điểm override rõ ràng hoặc template method, ít đổi cài đặt nội bộ, hoặc dùng cơ chế giới hạn nhánh con như sealed); và chỉ có một trục phân loại duy nhất."
+        answer: |
+          **Trả lời trực diện:**
+          Kế thừa vẫn là lựa chọn tự nhiên và sạch sẽ khi thỏa đồng thời **4 điều kiện**: **(1) quan hệ `is-a` thực chất và cố định suốt vòng đời**, **(2) tuân thủ chặt Liskov Substitution (LSP)**, **(3) lớp cha là abstraction ổn định được thiết kế chủ đích cho mở rộng**, và **(4) chỉ mở rộng theo một trục phân loại duy nhất**.
+
+          **Các trường hợp kế thừa phù hợp trong Java thực tế:**
+          - **Phân cấp Ngoại lệ (`Exception`):** `OrderNotFoundException extends DomainException` — cố định, tương thích `catch (DomainException)`, không đổi hành vi bất biến phức tạp.
+          - **Algebraic Data Types với `sealed interface`/`abstract class`:** `sealed interface PaymentResult permits Success, Failed` — kiểm soát chặt tập lớp con hợp lệ ngay lúc biên dịch.
+          - **Template Method trên `abstract class` nhỏ và ổn định:** Như `AbstractList` / `InputStream` của JDK, nơi lớp cha công bố rõ phương thức trừu tượng nào lớp con cần cài đặt (`read()`) và không phụ thuộc vào self-use ngầm khó đoán.
+
+          **Ví dụ minh họa:**
+          ```java
+          public sealed abstract class DomainEvent permits OrderCreated, OrderCancelled {
+              private final Instant occurredAt = Instant.now();
+              public Instant occurredAt() { return occurredAt; }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý:* Trong Java 17+, `sealed` giúp bạn tận dụng kế thừa để mô hình hóa các biến thể đóng một cách an toàn tuyệt đối mà không lo người ngoài mở rộng bừa bãi gây fragile base class.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt inheritance dùng để mở rộng một framework với composition dùng để ghép hành vi ở cấp ứng dụng ra sao?"
+        knowledge: "Cần phân biệt cơ chế Inversion of Control của framework (kế thừa lớp nền hoặc hook chuẩn do framework gọi vào tại các điểm cố định trong vòng đời) với kiến trúc tầng ứng dụng (nơi quy tắc nghiệp vụ thay đổi liên tục nên ưu tiên composition các component qua interface để linh hoạt hoán đổi, giảm ghép nối với hạ tầng và dễ kiểm thử đơn vị độc lập)."
+        answer: |
+          **Trả lời trực diện:**
+          Ở tầng biên **Framework**, việc kế thừa các lớp nền/hook chuẩn (như `OncePerRequestFilter`, `AbstractRoutingDataSource`, `JpaRepository`) là cơ chế để cắm vào vòng đời IoC của framework; còn ở **tầng nghiệp vụ ứng dụng**, ta dùng **Composition** để ghép hành vi miền độc lập với framework và dễ kiểm thử.
+
+          **Bảng so sánh Inheritance ở Framework vs Composition ở Ứng dụng:**
+          | Khía cạnh | Kế thừa ở Biên Framework | Composition ở Lõi Ứng dụng |
+          | --- | --- | --- |
+          | **Mục đích** | Cắm vào điểm mở rộng vòng đời (IoC hook) do framework kiểm soát | Ghép nối và hoán đổi quy tắc nghiệp vụ, chính sách, cổng tích hợp |
+          | **Tần suất thay đổi** | Ít đổi (theo phiên bản framework) | Thay đổi liên tục theo yêu cầu sản phẩm |
+          | **Chi phí kiểm thử** | Thường cần framework slice test hoặc mock môi trường Servlet/Spring | Unit test thuần Java 0ms bằng cách tiêm stub/fake qua constructor |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Biên framework: kế thừa OncePerRequestFilter, nhưng bên trong chỉ ủy quyền sang component thuần túy:
+          public class AuthFilter extends OncePerRequestFilter {
+              private final TokenVerifier verifier; // Composition! Logic verify không kế thừa gì từ Servlet
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Sai lầm phổ biến:* Cho các lớp Domain/Service nghiệp vụ kế thừa trực tiếp các lớp hạ tầng của framework -> làm toàn bộ logic kinh doanh bị dính chặt vào vòng đời container và không thể nâng cấp hay test tách rời.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một thư viện buộc phải kế thừa lớp cơ sở, bạn sẽ hạn chế phạm vi phụ thuộc vào lớp ấy bằng thiết kế nào?"
+        knowledge: "Cần nắm kỹ thuật cô lập ranh giới thư viện bằng lớp cầu nối mỏng (thin adapter/bridge): giữ lớp kế thừa trực tiếp từ thư viện ở lớp biên ngoài cùng thật gọn, chỉ nhận lời gọi vòng đời từ thư viện rồi ủy quyền toàn bộ xử lý nghiệp vụ sang các POJO/component thuần túy thông qua interface nội bộ của ứng dụng, nhờ đó giữ logic lõi độc lập và dễ kiểm thử."
+        answer: |
+          **Trả lời trực diện:**
+          Ta cô lập phụ thuộc bằng một **Thin Adapter / Bridge Shell ở lớp biên**: chỉ để duy nhất một lớp mỏng kế thừa lớp cơ sở của thư viện để hứng các lời gọi vòng đời, rồi **chuyển đổi tham số và ủy quyền toàn bộ logic nghiệp vụ sang các POJO thuần túy** qua interface nội bộ.
+
+          **Quy trình 3 bước cô lập lớp kế thừa bắt buộc từ thư viện:**
+          1. **Thu hẹp lớp kế thừa (`extends LibraryBase`) thành "vỏ mỏng":** Lớp này không chứa quy tắc kinh doanh, chỉ đọc tham số từ đối tượng của thư viện (ví dụ `HttpServletRequest` hoặc `JobExecutionContext`).
+          2. **Chuyển đổi sang kiểu dữ liệu thuần của ứng dụng:** Đóng gói thành DTO/Command thuần Java không phụ thuộc import của thư viện.
+          3. **Ủy quyền qua Composition sang Core Service:** Core Service hoàn toàn không biết `LibraryBase` tồn tại -> test nhanh không cần khởi động thư viện, và dễ đổi thư viện sau này.
+
+          **Ví dụ minh họa:**
+          ```java
+          public class LegacySdkCallbackAdapter extends ThirdPartySdkJob { // Chỉ 1 lớp mỏng này extends SDK
+              private final SyncInventoryUseCase useCase;
+              @Override protected void onRun(SdkContext ctx) {
+                  useCase.sync(ctx.getWarehouseId()); // Logic lõi là POJO thuần 100%!
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Kiểm chứng mức độ cô lập:* Kiểm tra câu lệnh `import` ở các package `domain` và `application` — không được có bất kỳ `import com.thirdparty.sdk.*` nào lọt vào bên trong!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích vì sao chuyển toàn bộ quan hệ kế thừa sang composition một cách máy móc có thể gây hại như thế nào?"
+        knowledge: "Cần tránh cực đoan thiết kế (over-engineering): thay cả những quan hệ is-a đơn giản, ổn định và không có nhiều trục biến thể sang composition sẽ đẻ ra nhiều lớp bọc, interface nhân tạo và mã chuyển tiếp lặp lại, làm tăng độ phức tạp điều hướng mà không mang lại giá trị hoán đổi thực tế. Nguyên tắc composition over inheritance là ưu tiên khi ghép hành vi, không phải lệnh cấm tuyệt đối kế thừa."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc là *"Ưu tiên composition hơn kế thừa"*, **không phải lệnh cấm tuyệt đối kế thừa**. Nếu áp dụng máy móc vào mọi quan hệ `is-a` đơn giản, ổn định và không có nhiều trục biến thể, bạn sẽ tạo ra **Over-engineering**: thừa interface nhân tạo, boilerplate chuyển tiếp lặp lại và mã nguồn khó đọc hơn.
+
+          **3 tác hại khi lạm dụng Composition máy móc:**
+          - **Boilerplate chuyển tiếp (Forwarding Boilerplate):** Nếu một lớp chỉ cần chuyên biệt hóa nhỏ trên một abstraction 15 phương thức ổn định mà bạn bắt buộc tách sang Composition, bạn phải viết tay 15 hàm chuyển tiếp vô nghĩa.
+          - **Interface nhân tạo (1-to-1 Interface Bloat):** Tạo `UserEntityInterface`, `OrderItemInterface` dù chỉ có duy nhất 1 triển khai và không bao giờ cần hoán đổi -> tăng số file gấp đôi mà không thêm độ linh hoạt nào.
+          - **Khó tận dụng đa hình tự nhiên của ngôn ngữ:** Ví dụ phân cấp `Exception` hoặc `sealed` variant dùng kế thừa gọn gàng hơn nhiều so với bọc lồng đối tượng.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Không cần tách Composition cho phân cấp Exception đơn giản:
+          public class InsufficientFundsException extends BusinessException { ... } // Kế thừa tự nhiên, sạch sẽ!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Câu trả lời cân bằng của Senior:* Chọn kế thừa khi đó là **phân loại đơn trục ổn định tuân thủ LSP**; chuyển sang Composition ngay khi thấy **nhiều chiều kết hợp, nhu cầu hoán đổi động hoặc phụ thuộc chi tiết cài đặt cha**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm thử Delegation, hợp đồng Component và xử lý lỗi cộng tác"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế phép thử để xác nhận đối tượng sử dụng đúng hành vi của component được tiêm thay vì tự triển khai lại logic ra sao?"
+        knowledge: "Cần biết cách kiểm thử ủy quyền có giá trị phân biệt: tiêm một test double (stub trả kết quả đặc trưng khác với logic cố định hoặc spy ghi nhận tham số nhận được) vào Context, rồi khẳng định cả kết quả đầu ra của Context phản ánh đúng giá trị từ component lẫn việc component được gọi với đúng tham số mong đợi, loại trừ khả năng Context tự tính toán lại."
+        answer: |
+          **Trả lời trực diện:**
+          Để chứng minh `Context` thực sự **ủy quyền cho `Component` được tiêm** chứ không tự tính nhẩm lại logic bên trong, ta tiêm một **Stub/Spy trả về giá trị đặc trưng khác biệt hoàn toàn với công thức thật** (và ghi nhận tham số nhận được), rồi kiểm chứng cả đầu ra của `Context` lẫn số lần/tham số lời gọi trên test double.
+
+          **Kỹ thuật kiểm chứng Delegation không thể giả mạo:**
+          - **Dùng Giá trị Đánh dấu (Distinctive Stub Value):** Nếu công thức thật tính thuế `10%` trên `100` ra `10`, đừng cho stub trả về `10` (vì nếu `Context` quên gọi stub mà tự nhân `0.10`, test vẫn xanh!). Hãy cho stub trả về giá trị đặc trưng như `777` -> đầu ra của `Context` bắt buộc phải phản ánh `100 + 777 = 877`.
+          - **Xác minh tương tác (Spy / `verify`):** Kiểm tra `stub.callCount == 1` và tham số truyền vào stub khớp chính xác đối tượng đơn hàng đầu vào.
+          - **Kiểm chứng truyền dẫn lỗi:** Cho stub ném một ngoại lệ giả lập cụ thể để chắc chắn `Context` thực sự gọi qua nó.
+
+          **Ví dụ minh họa:**
+          ```java
+          TaxPolicy distinctiveStub = order -> new BigDecimal("777.00"); // Khác hẳn công thức 10% thật!
+          OrderCheckout checkout = new OrderCheckout(distinctiveStub);
+          assertEquals(new BigDecimal("877.00"), checkout.total(orderOf100));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy unit test phổ biến:* Cấu hình stub trả về đúng kết quả mà hàm thật đang hardcode (ví dụ `10.00`) -> khi ai đó vô tình bỏ quên ủy quyền mà tính cứng ở `Context`, test vẫn báo xanh giả!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng test double để kiểm tra delegation mà không phụ thuộc vào implementation thật như thế nào?"
+        knowledge: "Cần phân biệt vai trò test double (Stub giả lập kết quả/lỗi đầu ra, Fake cung cấp cài đặt nhẹ chạy trong bộ nhớ đúng hợp đồng, Mock/Spy xác minh tương tác): viết unit test gắn với interface của component thay vì lớp thật nặng nề, đồng thời tránh mock quá chi tiết mọi lời gọi nội bộ (over-specification) khiến test dễ gãy khi refactor mà hành vi ngoài không đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Vì `Context` phụ thuộc vào **interface** của component, ta tiêm **Test Double** (`Stub`, `Fake`, `Spy/Mock`) viết theo interface đó để chạy unit test siêu nhanh mà không cần database, HTTP hay lớp triển khai nặng nề; đồng thời tránh mock chi tiết thừa để test không gãy khi refactor nội bộ.
+
+          **Bảng phân biệt các loại Test Double khi kiểm thử Delegation:**
+          | Test Double | Vai trò chính | Ví dụ áp dụng |
+          | --- | --- | --- |
+          | **Stub** | Trả về kết quả cố định hoặc ném ngoại lệ giả lập cho đầu vào cụ thể | `() -> ExchangeRate.of(25000)` |
+          | **Fake** | Cài đặt gọn nhẹ, hoạt động đúng hợp đồng trong RAM | `InMemoryOrderRepository` dùng `HashMap` thay cho PostgreSQL |
+          | **Spy / Mock** | Ghi nhận và xác minh `Context` có gọi `delegate` với đúng tham số hay không | `verify(notifier).send(expectedEmail)` |
+
+          **Ví dụ minh họa (Ưu tiên Fake/Stub thay cho Mock quá chi tiết):**
+          ```java
+          // Nên: test hành vi kết quả qua Fake/Stub
+          NotifierSpy spy = new NotifierSpy();
+          new OrderProcessor(spy).complete("ORD-1");
+          assertEquals(List.of("ORD-1"), spy.sentOrderIds());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy Over-specification (Mock quá đà):* Khẳng định `verify(repo, times(1)).exists(...)` trước `verify(repo).save(...)` hay kiểm tra thứ tự từng lời gọi getter nội bộ -> chỉ cần refactor nhỏ đổi cách gọi vẫn đúng nghiệp vụ là cả bộ test gãy hàng loạt!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết lập bộ kiểm thử hợp đồng chung cho nhiều component thay thế nhau nhằm bảo đảm tính tương thích ra sao?"
+        knowledge: "Cần nắm kỹ thuật Contract Test Suite (lớp test trừu tượng hoặc parameterized test nhận danh sách factory tạo từng implementation của interface): viết một bộ kiểm thử duy nhất xác minh mọi bất biến chung (xử lý đầu vào biên, quy ước giá trị trả về, kiểu ngoại lệ, quản lý tài nguyên) và chạy trên mọi implementation lẫn decorator nhằm bảo đảm khả năng thay thế Liskov."
+        answer: |
+          **Trả lời trực diện:**
+          Ta xây dựng một **Contract Test Suite** (lớp test trừu tượng hoặc `@ParameterizedTest` nhận danh sách các `Supplier<Component>`) định nghĩa toàn bộ bất biến và hành vi biên của interface, rồi chạy tự động bộ test đó trên **tất cả `ConcreteComponent` lẫn `Decorator`** để bảo đảm tính thay thế Liskov (LSP).
+
+          **Những quy tắc bắt buộc trong một Contract Test Suite:**
+          - **Tiền điều kiện & Giá trị biên:** Đầu vào `null`, danh sách rỗng, giá trị `0`/âm đều phải xử lý theo đúng quy ước (ví dụ cùng ném `IllegalArgumentException` hoặc cùng trả `0`, không một bản trả `null` còn bản kia ném `NPE`).
+          - **Bất biến hậu điều kiện & Luồng bất biến:** Collection trả về phải không null, kích thước/trạng thái nhất quán giữa các phương thức liên quan.
+          - **Tài nguyên & Ngoại lệ:** Nếu interface kế thừa `AutoCloseable`, mọi implementation phải an toàn khi gọi `close()` nhiều lần (idempotent).
+
+          **Ví dụ minh họa (Contract Test dùng chung cho mọi implementation):**
+          ```java
+          @ParameterizedTest
+          @MethodSource("allDiscountImplementations")
+          void shouldRejectNegativeAmount(DiscountPolicy policy) {
+              assertThrows(IllegalArgumentException.class, () -> policy.apply(new BigDecimal("-1")));
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Giá trị thực tế:* Khi thêm một implementation thứ 5 cho `CacheStore` hay `DiscountPolicy`, bạn chỉ cần thêm 1 dòng đăng ký factory vào `@MethodSource` là lập tức được kiểm chứng toàn bộ 20 bất biến hợp đồng của hệ thống!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một component ném lỗi, bạn sẽ xác định trách nhiệm chuyển tiếp, chuyển đổi hoặc xử lý lỗi của đối tượng ủy quyền như thế nào?"
+        knowledge: "Cần phân định ranh giới xử lý ngoại lệ giữa Component và Context: nếu lỗi nằm trong kịch bản phục hồi của Context (như fallback sang component dự phòng, retry hoặc dọn dẹp tài nguyên) thì Context xử lý; nếu cần tách chi tiết hạ tầng khỏi caller thì chuyển đổi sang ngoại lệ miền kèm giữ nguyên cause; còn lỗi nghiệp vụ ngoài phạm vi phục hồi phải được chuyển tiếp nguyên vẹn."
+        answer: |
+          **Trả lời trực diện:**
+          Đối tượng ủy quyền (`Context`) xử lý ngoại lệ từ `Component` theo 3 hướng rõ ràng: **(1) Xử lý/Phục hồi** nếu nằm trong kịch bản (retry, chuyển sang component dự phòng, dọn tài nguyên), **(2) Chuyển đổi sang ngoại lệ miền (giữ nguyên `cause`)** nếu là lỗi hạ tầng cần che giấu với tầng trên, và **(3) Chuyển tiếp nguyên vẹn** với lỗi nằm ngoài phạm vi phục hồi.
+
+          **Bảng phân định xử lý ngoại lệ tại Context:**
+          | Loại lỗi từ Component | Hành động của Context | Lý do |
+          | --- | --- | --- |
+          | **Lỗi tạm thời có cơ chế dự phòng** (Primary gateway timeout) | Bắt lỗi, ghi log cảnh báo và gọi **Fallback Component** | `Context` chịu trách nhiệm điều phối độ sẵn sàng |
+          | **Lỗi kỹ thuật hạ tầng** (`SQLException`, `IOException`) | Bọc vào `StorageException(msg, ex)` theo ngôn ngữ miền | Không làm rò rỉ chi tiết JDBC/HTTP sang caller |
+          | **Lỗi hợp đồng / Nghiệp vụ không phục hồi được** | Không nuốt lỗi; thực hiện cleanup (`finally`) rồi **rethrow nguyên vẹn** | Bảo toàn ngữ nghĩa lỗi cho tầng gọi xử lý |
+
+          **Ví dụ minh họa:**
+          ```java
+          try {
+              return primaryChannel.send(msg);
+          } catch (TransientChannelException ex) {
+              log.warn("Primary channel failed, switching to backup", ex);
+              return backupChannel.send(msg);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tuyệt đối tránh:* `catch (Exception e) { log.error(...); return null; }` trong `Context` — biến lỗi thực thi thành `null` khiến caller phía trên bị `NullPointerException` ở nơi không liên quan và che khuất hoàn toàn sự cố!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm thử các tổ hợp Strategy và Decorator để phát hiện tương tác sai mà không thử mọi hoán vị không cần thiết ra sao?"
+        knowledge: "Cần vận dụng chiến lược kiểm thử phân tầng theo rủi ro (risk-based và pairwise testing): kiểm thử cô lập từng Strategy và từng Decorator, kiểm tra hợp đồng chung cho từng thành phần, rồi chọn kiểm thử tích hợp các tổ hợp tiêu biểu có nguy cơ tương tác chéo (như lớp có đoản mạch, biến đổi dữ liệu, retry hoặc các cấu hình thực tế của sản phẩm) thay vì vét cạn mọi hoán vị."
+        answer: |
+          **Trả lời trực diện:**
+          Không thể vét cạn `N!` hoán vị của tất cả `Strategy × Decorator`; thay vào đó ta dùng **chiến lược kiểm thử phân tầng theo rủi ro (Risk-Based & Pairwise Testing)**: kiểm thử đơn vị + Contract Test cho từng thành phần rời, rồi chỉ kiểm thử tích hợp các **cấu hình thật của sản phẩm** và các **cặp có tương tác chéo rủi ro cao**.
+
+          **Chiến lược 3 lớp kiểm thử tổ hợp hiệu quả:**
+          - **Lớp 1 — Unit & Contract Test độc lập (`O(M + N)`):** Chứng minh từng `Strategy` và từng `Decorator` đơn lẻ tuân thủ đúng hợp đồng `Component` (bao gồm tái sử dụng `try-finally`, không nuốt exception).
+          - **Lớp 2 — Pairwise / Risk-Based Interaction Tests:** Tập trung test các cặp mà một lớp có thể phá vỡ giả định của lớp kia:
+            - Lớp **Short-circuit** (`Auth` vs `Cache`, `RateLimit` vs `Timing`).
+            - Lớp **Biến đổi dữ liệu** (`Normalize` vs `Validate`, `Masking` vs `Logging`, `Compress` vs `Encrypt`).
+            - Lớp **Retry** bọc quanh thao tác có side-effect (`Idempotency`).
+          - **Lớp 3 — Production Assembly Test:** Test chính `PipelineFactory` / cấu hình DI đang dùng ngoài thực tế để chắc chắn thứ tự lắp ghép production luôn đúng.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Thay vì thử 5! = 120 hoán vị, test thẳng chuỗi chuẩn từ ProductionFactory:
+          Service prodChain = ServicePipelineFactory.createDefault(fakeCore);
+          // Kiểm chứng: (1) Unauthorized bị chặn trước Cache, (2) PAN bị mask trước Logging, (3) Timeout vẫn ghi Metrics
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Ghi nhớ:* Nếu `PipelineFactory` khóa cứng thứ tự bọc hợp lệ (Builder Pattern), không gian cấu hình hợp lệ thu gọn từ `N!` xuống chỉ còn một vài cấu hình chuẩn cần kiểm thử!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Tái cấu trúc từ Kế thừa sang Composition và đánh giá chi phí thực tế"
+    questions:
+      - index: 0
+        question: "Khi một subclass cũ ghi đè nhiều phương thức, bạn sẽ tách các trách nhiệm thành component theo trình tự refactor nào?"
+        knowledge: "Cần nắm trình tự refactor an toàn từng bước (theo hướng Replace Subclass with Delegate): viết characterization tests khóa hành vi hiện hữu; nhóm các phương thức override theo trục trách nhiệm độc lập; trích xuất interface cho từng trục và chuyển dần phần cài đặt sang lớp component mới trong khi lớp cũ giữ tham chiếu ủy quyền; cuối cùng gỡ bỏ lớp con hoặc quan hệ kế thừa khi phần riêng đã tách hết."
+        answer: |
+          **Trả lời trực diện:**
+          Áp dụng mẫu tái cấu trúc **Replace Subclass with Delegate** theo 5 bước nhỏ an toàn: **(1) Khóa hành vi bằng Characterization Tests**, **(2) Nhóm các phương thức override theo trục trách nhiệm**, **(3) Trích xuất interface & đưa logic vào Delegate**, **(4) Lớp cha giữ tham chiếu ủy quyền**, và **(5) Xóa lớp con sau khi toàn bộ caller đã chuyển sang dùng composition**.
+
+          **Trình tự 5 bước chi tiết:**
+          1. **Characterization Tests:** Viết test phủ mọi hành vi đầu vào/đầu ra và trường hợp biên của tất cả lớp con hiện có.
+          2. **Phân cụm phương thức ghi đè:** Xác định các phương thức override thuộc về cùng một trục biến thiên (ví dụ nhóm `calculateFee`/`tax` riêng với nhóm `formatReport`).
+          3. **Tạo Interface + Concrete Delegate:** Tách phần cài đặt từ các lớp con vào từng lớp `ConcreteComponent` triển khai interface mới.
+          4. **Chuyển lớp cha sang giữ tham chiếu `delegate` (Constructor/Factory Bridge):** Lớp cha tạm thời ủy quyền sang `delegate` để giữ tương thích cho mọi nơi đang gọi; chạy lại test xanh ở mỗi bước.
+          5. **Gỡ bỏ phân cấp lớp con:** Khi các lớp con không còn phương thức riêng nào, thay các lệnh `new SubClass()` bằng `new Context(new ConcreteDelegate())` rồi xóa các lớp con cũ.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Bước 4 chuyển tiếp: lớp con cũ tạm gọi super(new ExpressShippingDelegate())
+          // Bước 5 hoàn tất: xóa ExpressOrder extends Order, caller dùng new Order(new ExpressShippingDelegate())
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi hay mắc khi refactor:* Cố xóa sạch cây kế thừa trong **1 commit khổng lồ** không có bước chuyển tiếp ủy quyền -> gãy hàng trăm file test và caller cùng lúc khiến không thể cô lập lỗi!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn điểm đặt interface khi chuyển một hệ phân cấp Java hiện hữu sang composition mà vẫn giữ API đang được dùng như thế nào?"
+        knowledge: "Cần nắm kỹ thuật giữ tương thích ngược trong quá trình tiến hóa API: bảo toàn kiểu công khai mà caller đang phụ thuộc (hoặc rút interface tại ranh giới caller hiện tại), chuyển thân lớp cũ thành bộ điều phối ủy quyền cho các component ẩn bên trong trước, rồi mới di chuyển caller sang interface tinh gọn theo lộ trình kiểm soát (deprecation) để tránh phá vỡ đồng loạt mã gọi."
+        answer: |
+          **Trả lời trực diện:**
+          Để chuyển sang composition mà **không làm gãy các caller đang dùng API cũ**, ta giữ nguyên chữ ký công khai của lớp hiện hữu làm **lớp mặt tiền điều phối (Facade / Bridge Shell)** ủy quyền xuống các interface component mới ẩn bên trong, rồi mới di chuyển caller dần sang API/Constructor mới qua lộ trình `@Deprecated`.
+
+          **Chiến lược đặt interface giữ tương thích ngược:**
+          - **Bước 1 — Đặt interface mới ở ranh giới cộng tác nội bộ:** Lớp công khai cũ (`OrderProcessor`) giữ nguyên tên lớp và phương thức public mà hàng chục module khác đang gọi, nhưng bên trong rút các phần kế thừa/rẽ nhánh thành `PricingComponent`, `NotifierComponent`.
+          - **Bước 2 — Giữ tương thích chữ ký caller qua Interface trích xuất tại biên caller:** Nếu caller đang nhận `BaseNotifier` (vốn là `abstract class`), đổi dần sang nhận interface `Notifier` cùng tên hoặc dùng adapter tạm để caller không phải sửa đồng loạt.
+          - **Bước 3 — Lộ trình Deprecated an toàn:** Đánh dấu `@Deprecated(forRemoval = true)` cho constructor/phương thức cũ sau khi đã có constructor tiêm component mới, di chuyển từng module caller rồi mới dọn bỏ API cũ.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Deprecated(forRemoval = true)
+          public OrderService() { this(new DefaultTaxPolicy()); } // Giữ tương thích caller cũ
+          public OrderService(TaxPolicy taxPolicy) { this.taxPolicy = taxPolicy; } // API Composition mới
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý với public API/Library:* Nếu `BaseClass` đang được nhiều team khác bên ngoài kế thừa (`extends BaseClass`), việc xóa `BaseClass` đột ngột là breaking change — phải giữ `BaseClass` ủy quyền cho component mới ít nhất 1–2 chu kỳ phát hành để các team kịp migrate.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng kiểm thử hồi quy để chứng minh việc thay override bằng delegation không làm đổi hành vi quan sát được ra sao?"
+        knowledge: "Cần áp dụng characterization testing trước khi tái cấu trúc: bao phủ các luồng chuẩn, giá trị biên, thứ tự tác dụng phụ và kịch bản lỗi từ góc nhìn caller; thực hiện các bước tách delegation nhỏ liên tiếp và chạy lại toàn bộ bộ test hồi quy sau mỗi bước để chứng minh hành vi quan sát được không bị sai lệch."
+        answer: |
+          **Trả lời trực diện:**
+          Ta dùng **Black-box Characterization Regression Suite** viết từ góc nhìn caller **trước khi bắt đầu refactor**: bao phủ đầu ra bình thường, giá trị biên, kịch bản ném ngoại lệ và thứ tự tác dụng phụ, rồi chạy lại bộ test này **sau mỗi bước tách nhỏ** để chứng minh hành vi quan sát được hoàn toàn bất biến.
+
+          **4 khía cạnh bộ test hồi quy phải khóa chặt:**
+          - **Kết quả trả về & giá trị biên:** Kiểm tra cả đầu vào thông thường lẫn đầu vào rỗng, `0`, âm, null trên tất cả biến thể lớp con cũ.
+          - **Kiểu và nội dung ngoại lệ:** Bảo đảm `delegation` ném đúng loại ngoại lệ mà caller đang bắt (ví dụ `IllegalStateException` chứ không đổi thành `NullPointerException`).
+          - **Thứ tự tác dụng phụ (Side-effect Ordering):** Nếu trước đây lớp cha ghi log trước rồi lớp con mới gửi sự kiện (nhờ `super.process()`), kiểm chứng sau khi chuyển sang `Context -> Delegate` thứ tự sự kiện vẫn giữ nguyên.
+          - **Kiểm tra đối chiếu song song (Dual-run / Shadow comparison nếu rủi ro cao):** Với logic tài chính lớn, có thể chạy song song bản cũ và bản delegation trên cùng tập dữ liệu kiểm thử để khẳng định đầu ra trùng khớp 100%.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Test hồi quy chỉ gọi qua API công khai của Order, không phụ thuộc Subclass hay Delegate bên trong:
+          // Chạy trước refactor (trên ExpressOrder) và sau refactor (trên Order(ExpressDelegate)) -> cùng pass!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Điều cấm kỵ khi refactor:* Không chỉnh sửa test hồi quy cũ chỉ để "làm test pass" trong khi đang tách delegation — nếu test cũ fail, đó chính là tín hiệu cho thấy bước tách vừa làm lệch hành vi!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi việc refactor ảnh hưởng đến constructor của nhiều lớp con, bạn sẽ chuyển cách khởi tạo sang truyền dependency an toàn như thế nào?"
+        knowledge: "Cần áp dụng kỹ thuật chuyển tiếp khởi tạo theo nhịp (telescoping constructor / factory bridge): giữ tạm constructor cũ làm cầu nối tự khởi tạo dependency mặc định và chuyển tiếp vào constructor mới nhận component được tiêm, cập nhật dần các caller và test sang constructor/factory mới, bảo đảm kiểm tra null ở đầu vào mới trước khi loại bỏ constructor cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Ta thực hiện chuyển tiếp constructor theo cơ chế **Constructor Chaining + Factory Bridge**: thêm constructor mới nhận các `Component` qua tham số (kèm `Objects.requireNonNull`), giữ tạm constructor cũ để **tạo dependency mặc định và ủy quyền vào constructor mới**, cập nhật dần caller/test rồi mới xóa constructor cũ.
+
+          **Quy trình 4 bước chuyển đổi khởi tạo không gây đứt gãy:**
+          1. **Mở constructor mới nhận dependency:** Validate tất cả component không null ngay đầu constructor mới.
+          2. **Biến constructor cũ thành cầu nối (`this(...)`):** Constructor cũ tự khởi tạo các triển khai mặc định trước đây và chuyển tiếp vào constructor mới (đánh dấu `@Deprecated`).
+          3. **Cung cấp Static Factory cho các tổ hợp phổ biến:** Ví dụ `OrderProcessor.express(...)` để caller không phải tự lắp tay nhiều tham số rườm rà.
+          4. **Di chuyển caller theo từng nhóm & dọn dẹp:** Cập nhật dần unit test và production code sang constructor/factory mới; khi tìm kiếm không còn chỗ gọi constructor cũ mới xóa hẳn.
+
+          **Ví dụ minh họa:**
+          ```java
+          public class ReportService {
+              private final Formatter formatter;
+              @Deprecated public ReportService() { this(new DefaultPdfFormatter()); } // Cầu nối tạm
+              public ReportService(Formatter formatter) {
+                  this.formatter = Objects.requireNonNull(formatter);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy cần tránh:* Nếu constructor cũ trước đây nằm ở lớp cha có tới 10 lớp con cùng gọi `super(...)`, việc giữ constructor cầu nối giúp bạn sửa từng lớp con một mà nhánh code chính vẫn biên dịch và chạy CI xanh liên tục ở mọi commit!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá cách composition hỗ trợ thay thế implementation trong kiểm thử và tác động tới tốc độ phản hồi của nhóm ra sao?"
+        knowledge: "Cần liên hệ thiết kế hướng interface với tốc độ chu kỳ kiểm thử: khi phụ thuộc nặng hoặc bất định (I/O, đồng hồ, dịch vụ ngoài) được tách thành component qua interface, unit test dễ dàng thay bằng fake/stub chạy trong bộ nhớ chỉ tính bằng millisecond, giảm phụ thuộc môi trường tích hợp cồng kềnh và rút ngắn vòng phản hồi CI/CD cho cả nhóm."
+        answer: |
+          **Trả lời trực diện:**
+          Khi các phụ thuộc nặng, chậm hoặc bất định (Database, HTTP API, Clock, Filesystem) được tách thành component qua interface, unit test có thể **hoán đổi chúng bằng Fake/Stub thuần bộ nhớ chạy trong vài mili-giây**, giúp rút ngắn đáng kể chu kỳ phản hồi trên máy dev và pipeline CI/CD.
+
+          **Tác động định lượng tới tốc độ & chất lượng phản hồi của nhóm:**
+          - **Tốc độ chạy test nhanh hơn hàng trăm lần:** Thay vì khởi động container DB/SMTP mất 10–30 giây cho một ca kiểm thử quy tắc tính thuế, unit test tiêm `FakeTaxRateProvider` chạy xong trong `< 5ms`.
+          - **Loại bỏ Flaky Tests (Test chập chờn):** Kiểm soát được hoàn toàn thời gian (`Clock` giả), số ngẫu nhiên (`Random` giả) và lỗi mạng giả lập -> CI không bị đỏ ngẫu nhiên do mạng sandbox chập chờn.
+          - **Phát triển song song giữa các đội:** Đội A viết xong logic `Context` và test đầy đủ với `StubPaymentGateway` ngay khi Đội B chưa hoàn thành tích hợp cổng thanh toán thật.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tiêm Clock giả vào component tính phạt trễ hạn -> test mọi mốc biên 00:00:00 không cần Thread.sleep!
+          LateFeeCalculator calc = new LateFeeCalculator(Clock.fixed(Instant.parse("2026-11-29T00:00:00Z"), ZoneOffset.UTC));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cảnh báo cân bằng (Test Pyramid):* Đừng vì unit test qua Stub nhanh mà bỏ qua hẳn Integration Test với implementation thật — Fake trong bộ nhớ vẫn cần đối chiếu với hành vi thực tế của DB/SDK ở tầng integration!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi bổ sung biến thể hành vi mới, bạn sẽ xác định những lớp cần sửa để đánh giá mức độ mở rộng của thiết kế như thế nào?"
+        knowledge: "Cần vận dụng Open/Closed Principle (OCP) qua phân tích phạm vi thay đổi (change impact analysis): đếm số lớp hiện hữu phải mở ra sửa đổi (nhánh điều kiện, constructor, lớp cha) so với số lớp mới chỉ cần bổ sung khi thêm một biến thể hành vi; thiết kế composition tốt sẽ cô lập phần thay đổi ở lớp mới và điểm lắp ráp/factory mà không chạm vào Context hay các component cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Ta đánh giá mức độ mở rộng theo **Open/Closed Principle (OCP)** bằng **Change Impact Analysis**: đếm xem khi thêm một biến thể hành vi mới, bạn phải **mở ra sửa bao nhiêu lớp hiện hữu** so với chỉ **tạo thêm lớp mới**.
+
+          **Thước đo đánh giá phạm vi thay đổi:**
+          | Thiết kế | Để thêm biến thể mới (ví dụ: `CryptoPayment`) cần làm gì? | Mức độ tuân thủ OCP |
+          | --- | --- | --- |
+          | **Kế thừa / `if-else` tập trung** | Sửa `enum`, sửa `switch/if-else` ở `CheckoutService`, `ReportService`, `RefundService`, thậm chí sửa lớp cha | Thấp — chạm vào nhiều lớp lõi ổn định, rủi ro hồi quy cao |
+          | **Composition + Strategy** | Tạo **1 lớp mới** `CryptoPaymentStrategy implements PaymentMethod` + đăng ký ở điểm lắp ráp (DI / Factory) | Cao — `CheckoutService` và các Strategy cũ **không sửa một dòng nào** |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Thêm biến thể mới: chỉ thêm 1 file CryptoPaymentStrategy và 1 dòng đăng ký trong Factory/Spring Bean
+          // Toàn bộ Context + bộ unit test cũ của các Strategy khác giữ nguyên 100%
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý thực tế:* OCP không có nghĩa là "0 dòng sửa ở mọi nơi" — điểm lắp ráp cấu hình (Composition Root / Factory / DI) vẫn cần biết tới biến thể mới (trừ khi tự quét plugin), nhưng **toàn bộ logic lõi (`Context`) và các biến thể cũ phải đóng kín hoàn toàn trước thay đổi đó**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ so sánh hướng phụ thuộc và mức coupling của thiết kế kế thừa cũ với thiết kế composition mới bằng bằng chứng nào?"
+        knowledge: "Cần dựa trên phân tích đồ thị phụ thuộc tĩnh (compile-time dependency direction, fan-in/fan-out, chu trình package): trong kế thừa cũ, lớp con phụ thuộc chặt vào chi tiết protected và vòng đời nội bộ của lớp cha; trong composition theo Dependency Inversion, cả Context lẫn các ConcreteComponent cùng phụ thuộc vào interface ổn định, giảm số lớp chịu ảnh hưởng khi thay đổi cài đặt."
+        answer: |
+          **Trả lời trực diện:**
+          Ta dùng **bằng chứng định lượng từ đồ thị phụ thuộc tĩnh (Dependency Graph)** và lịch sử thay đổi để so sánh: trong kế thừa cũ, lớp con gắn chặt với lớp cha cụ thể (`extends`) và các gói chi tiết hạ tầng; còn trong Composition áp dụng **Dependency Inversion (DIP)**, mọi mũi tên phụ thuộc đều đảo chiều chĩa vào **abstraction ổn định**.
+
+          **4 bằng chứng cụ thể để so sánh trước & sau refactor:**
+          - **Hướng mũi tên phụ thuộc biên dịch (Import / Package Cycles):** Kiểm tra bằng ArchUnit hoặc IDE dependency matrix: thiết kế cũ có mũi tên từ `Context` trỏ sang lớp cài đặt cụ thể hoặc chu trình phụ thuộc package; thiết kế mới để `Context` và `ConcreteComponent` cùng trỏ vào `Interface` ổn định (không chu trình).
+          - **Chỉ số Fan-out & Couplings (CBO - Coupling Between Objects):** Số lượng lớp cụ thể mà `Context` biết giảm về các interface nhỏ.
+          - **LCOM & Tỷ lệ đồng thay đổi (Change Coupling):** Khi sửa chi tiết cài đặt của một component, số lượng file khác bị sửa/biên dịch lại giảm xuống tối thiểu (không kéo theo lớp cha hay anh em trong cây kế thừa).
+          - **Phạm vi Blast Radius trong CI:** Chỉ test module của component thay đổi cần chạy lại thay vì toàn bộ cây phân cấp.
+
+          **Ví dụ minh họa (Quy tắc kiểm tra kiến trúc bằng ArchUnit):**
+          ```java
+          // Bằng chứng tự động trong CI: gói domain/context không được phụ thuộc vào gói infrastructure/impl
+          noClasses().that().resideInAPackage("..domain..")
+                     .should().dependOnClassesThat().resideInAPackage("..infrastructure..");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Mẹo trả lời thuyết phục:* Khi phỏng vấn, tránh nói chung chung *"Composition giúp loose coupling"* — hãy chỉ thẳng vào **hướng phụ thuộc compile-time (`import`)**, **số lớp chịu ảnh hưởng khi đổi implementation**, và **khả năng thay bằng stub không cần DB**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Trong trường hợp delegation gây chi phí hiệu năng, bạn sẽ đo và cân nhắc đánh đổi trước khi tối ưu như thế nào?"
+        knowledge: "Cần áp dụng nguyên tắc đo lường trước khi tối ưu: dùng JMH và profiler (CPU flame graph, GC allocation) để kiểm chứng xem chi phí thêm một tầng tham chiếu hay lời gọi đa hình qua interface có thực sự vi phạm SLA trên đường nóng hay không (nhiều lời gọi đơn hình được JIT inline). Chỉ tối ưu (như gộp tầng hoặc tái sử dụng component bất biến) khi dữ liệu chứng minh đó là điểm nghẽn thực sự."
+        answer: |
+          **Trả lời trực diện:**
+          Tuân thủ nguyên tắc **Measure First (Đo trước khi tối ưu)**: dùng **JMH microbenchmark** và **Profiler (JFR / CPU Flame Graph / Allocation Profiler)** để kiểm chứng xem chi phí indirection hay đa hình qua interface có thực sự vi phạm SLA trên đường nóng (hot path) hay không trước khi hy sinh tính mô-đun.
+
+          **Thực tế JVM & Các bước cân nhắc tối ưu:**
+          - **JIT Compiler thường tự tối ưu sẵn:** Nếu tại một điểm gọi chỉ có 1–2 triển khai chạy thực tế (monomorphic / bimorphic call site), HotSpot JIT sẽ tự **inline** lời gọi qua interface và xóa bỏ gần như hoàn toàn chi phí delegation.
+          - **Khi nào delegation thực sự gây tốn kém?**
+            1. **Megamorphic call site (`>= 3` implementation tại cùng 1 vị trí trong vòng lặp triệu lần/giây):** JIT không inline được -> tốn dispatch table.
+            2. **Cấp phát đối tượng ngắn hạn trên mỗi request:** Dựng lại chuỗi 5–10 wrapper mới mỗi lần lặp gây áp lực GC.
+          - **Cách tối ưu có kiểm soát (nếu profiler chứng minh nghẽn):** Tái sử dụng singleton stateless component thay vì `new` trong vòng lặp, hoặc chỉ gộp tầng ở đúng hot path (giữ nguyên Composition ở các tầng điều phối ngoài).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đừng new Decorator/Strategy bên trong vòng lặp 1 triệu phần tử:
+          DiscountPolicy cachedPolicy = factory.resolve(tier); // Giải quyết 1 lần ngoài vòng lặp
+          for (OrderItem item : millionItems) { sum = sum.add(cachedPolicy.apply(item)); }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy "Premature Optimization":* Loại bỏ hết interface và Strategy chỉ vì sợ tốn "vài nano-giây gọi virtual method" trong khi nút cổ chai thực sự của hệ thống là query DB (`20ms`) hay network RPC (`50ms`)!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ nhận biết thời điểm nên dừng tái cấu trúc vì mô hình composition đã đủ rõ, dễ kiểm thử và phù hợp với mức thay đổi dự kiến ra sao?"
+        knowledge: "Cần xác định điểm dừng theo giá trị gia tăng và mức biến động dự kiến (YAGNI): dừng refactor khi mọi trục thay đổi thực tế đã tách qua interface gọn gàng, các thành phần kiểm thử cô lập nhanh, luồng đọc không bị phân mảnh qua quá nhiều tầng ủy quyền rỗng, và chi phí tách thêm abstraction vượt quá xác suất thay đổi thực tế của nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Ta **dừng tái cấu trúc** khi thiết kế đạt trạng thái cân bằng: mọi **trục biến thiên thực sự đã có interface gọn gàng**, các thành phần **unit test độc lập nhanh chóng**, luồng đọc **không bị phân mảnh qua quá nhiều lớp trung gian rỗng**, và chi phí tách thêm abstraction mới **vượt quá xác suất thay đổi dự kiến (YAGNI)**.
+
+          **Checklist 4 dấu hiệu cho thấy Composition đã "đủ tốt để dừng":**
+          - **1. Mọi trục thay đổi hiện hữu đều tuân thủ OCP:** Thêm một chiến lược hay kênh tích hợp mới không cần sửa code lõi của `Context`.
+          - **2. Kiểm thử nhanh và cô lập:** Mọi logic nghiệp vụ đều test được thuần bộ nhớ trong vài mili-giây bằng stub/fake mà không cần khởi động hạ tầng nặng.
+          - **3. Không còn God Coordinator hay Middle Man:** Mỗi lớp điều phối giữ số lượng dependency vừa phải, gắn kết rõ ràng; không có tầng chỉ chuyển tiếp nguyên xi không thêm giá trị.
+          - **4. Chi phí vs Xác suất thay đổi hợp lý:** Không tách thêm interface cho những thứ ổn định suốt nhiều năm (như hàm tính tổng cộng hay lớp Value Object đơn giản) chỉ để "đề phòng tương lai mơ hồ".
+
+          **Ví dụ minh họa (Tiêu chí dừng thực tế):**
+          ```text
+          - ĐÃ ĐỦ: OrderCheckout(DiscountPolicy, TaxPolicy, PaymentGateway) -> tách 3 trục thật hay đổi, test 0ms.
+          - NÊN DỪNG: Đừng tách thêm `AdditionStrategy` hay `OrderLineListWrapper` nếu nghiệp vụ không biến thiên ở đó!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Câu chốt kiến trúc:* Mục tiêu của **Composition over Inheritance** là làm cho mã nguồn **dễ thay đổi và dễ hiểu hơn với chi phí thấp nhất**, không phải đạt điểm tuyệt đối về số lượng interface hay design pattern trong một dự án.
+        readmeRelated:
+          anchorList: []

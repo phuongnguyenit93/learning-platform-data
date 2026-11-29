@@ -1,0 +1,1344 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Mẫu Iterator, Iterable và Hợp đồng hasNext/next"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích của mẫu Iterator khi muốn duyệt tập hợp mà không làm lộ cấu trúc lưu trữ bên trong như thế nào?"
+        knowledge: "Nguyên lý đóng gói và tách trách nhiệm duyệt (traversal) khỏi biểu diễn dữ liệu bên trong (mảng, danh sách liên kết, cây, bảng băm): mã sử dụng chỉ làm việc qua giao diện đồng nhất (`hasNext`/`next`), nhờ đó có thể thay đổi cấu trúc lưu trữ hoặc hỗ trợ nhiều cách duyệt mà không sửa code client."
+        answer: |
+          **Trả lời trực diện:**
+          Mẫu **Iterator** cung cấp một giao diện duyệt tuần tự thống nhất (`hasNext()`, `next()`) giúp mã sử dụng lấy từng phần tử mà **không cần biết cấu trúc lưu trữ bên trong** là mảng, danh sách liên kết, cây hay bảng băm — nhờ đó bảo toàn tính đóng gói và tách rời logic duyệt khỏi cấu trúc dữ liệu.
+
+          **Cơ chế & Lợi ích kiến trúc:**
+          - **Che giấu biểu diễn dữ liệu (Encapsulation):** Client không cần gọi `getInternalArray()` hay `head.next`; bạn có thể đổi cấu trúc bên trong từ `ArrayList` sang cây cân bằng mà không phải sửa vòng lặp ở phía người gọi.
+          - **Tách trách nhiệm (SRP):** Tập hợp (`Aggregate`) chỉ tập trung lưu trữ dữ liệu, còn trạng thái con trỏ duyệt và thuật toán bước tiến nằm gọn trong `Iterator`.
+          - **Hỗ trợ đa chiến lược duyệt:** Cùng một tập hợp có thể cấp nhiều kiểu duyệt (xuôi, ngược, lọc, BFS/DFS) qua cùng giao diện `Iterator<T>`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Client chỉ dùng Iterator<Task>, hoàn toàn không biết TaskList dùng mảng hay LinkedList bên dưới:
+          Iterator<Task> it = taskList.iterator();
+          while (it.hasNext()) {
+              process(it.next());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thiết kế phổ biến:* Mở public `getItems()` trả thẳng `List<Task>` nội bộ cho caller tự `for` -> vừa làm lộ cấu trúc lưu trữ, vừa cho phép caller sửa trực tiếp danh sách bên trong (`getItems().clear()`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt vai trò của aggregate, iterator và mã sử dụng trong một ví dụ quản lý danh sách công việc ra sao?"
+        knowledge: "Ba vai trò cốt lõi trong mẫu Iterator (GoF): Aggregate (tập hợp công việc) nắm giữ dữ liệu và cung cấp factory method tạo bộ duyệt; Iterator giữ con trỏ trạng thái lượt duyệt hiện tại và thuật toán bước tiếp; Client/mã sử dụng chỉ nhận giao diện Iterator trừu tượng để lặp mà không phụ thuộc chi tiết lưu trữ."
+        answer: |
+          **Trả lời trực diện:**
+          Trong ví dụ quản lý danh sách công việc (`TaskList`), **`Aggregate` (`TaskBoard`)** nắm giữ dữ liệu và sinh ra bộ duyệt, **`Iterator` (`PendingTaskIterator`)** giữ vị trí con trỏ của riêng lượt duyệt đó, còn **Client** chỉ kéo phần tử qua giao diện chuẩn mà không phụ thuộc cách lưu trữ.
+
+          **Bảng phân biệt 3 vai trò trong ví dụ `TaskBoard`:**
+          | Vai trò GoF | Lớp minh họa | Trách nhiệm cụ thể |
+          | --- | --- | --- |
+          | **Aggregate** (`Iterable<Task>`) | `TaskBoard` | Lưu danh sách `Task` (mảng/cây/map nội bộ) và cài đặt `iterator()` để tạo `Iterator` mới |
+          | **Iterator** (`Iterator<Task>`) | `TaskIterator` | Giữ `currentIndex` / `currentNode`, cài đặt `hasNext()`, `next()` (và `remove()` nếu hỗ trợ) |
+          | **Client** | `NotificationRunner` | Gọi `for (Task t : board)` hoặc `while (it.hasNext())` để xử lý từng công việc |
+
+          **Ví dụ minh họa:**
+          ```java
+          public class TaskBoard implements Iterable<Task> {
+              private final Task[] tasks;
+              @Override public Iterator<Task> iterator() { return new ArrayTaskIterator(tasks); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý quan trọng:* Con trỏ vị trí (`cursor`) **phải nằm trong `TaskIterator`, không nằm trong `TaskBoard`** — nếu đặt `cursor` trong `TaskBoard`, hai vòng lặp chạy cùng lúc trên một `TaskBoard` sẽ dẫm lên con trỏ của nhau!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định khi nào một lớp Java tự quản lý tập hợp nên triển khai Iterable như thế nào?"
+        knowledge: "Tiêu chí triển khai `java.lang.Iterable<T>`: khi đối tượng đại diện cho một tập hợp có thứ tự duyệt tự nhiên, ổn định và cho phép người dùng khởi tạo nhiều lượt duyệt độc lập qua `iterator()` mà không làm rò rỉ collection nội bộ dưới dạng tham chiếu có thể sửa bừa bãi."
+        answer: |
+          **Trả lời trực diện:**
+          Một lớp tự quản lý tập hợp nên triển khai `java.lang.Iterable<T>` khi đối tượng đó **đại diện cho một tập phần tử có cách duyệt mặc định rõ ràng** và bạn muốn hỗ trợ cú pháp `for-each` cùng khả năng **duyệt lặp lại nhiều lần độc lập** mà không làm lộ collection nội bộ.
+
+          **4 tiêu chí quyết định triển khai `Iterable<T>`:**
+          - **Có ngữ nghĩa "chứa một tập phần tử" tự nhiên:** Ví dụ `Playlist` (tập bài hát), `Cart` (tập dòng hàng), `GridRows` (tập dòng bảng); không nên ép những lớp dịch vụ hay đối tượng chỉ có 1–2 quan hệ phụ triển khai `Iterable`.
+          - **Hỗ trợ khởi tạo nhiều lượt duyệt độc lập (Multi-pass):** Mỗi lần gọi `iterator()` phải tạo con trỏ mới từ đầu; nếu nguồn chỉ đọc được đúng 1 lần (như luồng socket), trả về `Iterator<T>` hoặc `Stream<T>` thay vì `Iterable<T>`.
+          - **Bảo toàn đóng gói khi không muốn lộ mutation:** Triển khai `Iterable<T>` (trả về Iterator chỉ đọc) sạch hơn nhiều so với viết `getItems()` trả về `List<T>` mutable.
+          - **Thứ tự duyệt mặc định không gây hiểu nhầm:** Nếu tập hợp có nhiều cách duyệt ngang nhau (ví dụ đồ thị: BFS vs DFS), nên cung cấp phương thức có tên rõ (`breadthFirst(): Iterable<Node>`, `depthFirst(): Iterable<Node>`) thay vì bắt người dùng đoán thứ tự mặc định của `iterator()`.
+
+          **Ví dụ minh họa:**
+          ```java
+          public final class OrderHistory implements Iterable<Order> {
+              private final List<Order> orders = new ArrayList<>();
+              @Override public Iterator<Order> iterator() { return Collections.unmodifiableList(orders).iterator(); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Triển khai `Iterable<T>` nhưng lại cài đặt `iterator()` trả về `this` (tự làm cả `Iterable` lẫn `Iterator`) -> kết quả là vòng lặp `for-each` thứ hai trên cùng đối tượng lập tức rỗng vì con trỏ đã chạy hết ở vòng lặp thứ nhất!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích mối quan hệ giữa Iterable.iterator() và cú pháp for-each của Java ra sao?"
+        knowledge: "Cơ chế desugaring của enhanced `for (T item : collection)` trong trình biên dịch Java: vòng lặp for-each yêu cầu đối tượng là mảng hoặc triển khai `Iterable<T>`, sau đó tự động gọi `iterator()` một lần rồi lặp qua `hasNext()` và `next()` (và không cung cấp trực tiếp quyền gọi `iterator.remove()`)."
+        answer: |
+          **Trả lời trực diện:**
+          Cú pháp enhanced `for (T item : target)` trong Java chỉ là **syntactic sugar**: với đối tượng không phải mảng, trình biên dịch bắt buộc `target` phải triển khai `Iterable<T>`, và biên dịch vòng lặp thành gọi `target.iterator()` **một lần duy nhất**, rồi lặp `while (it.hasNext()) { T item = it.next(); ... }`.
+
+          **Cơ chế dịch của trình biên dịch (`javac`):**
+          - **Trước khi biên dịch:** `for (String s : names) { System.out.println(s); }`
+          - **Sau khi desugar bởi `javac`:**
+            ```java
+            for (Iterator<String> it = names.iterator(); it.hasNext(); ) {
+                String s = it.next();
+                System.out.println(s);
+            }
+            ```
+          - **Hàm ý thực tế:**
+            1. `for-each` không nhận trực tiếp một `Iterator<T>` (trừ khi bạn tự bọc `() -> iterator`, nhưng cách đó chỉ chạy được 1 lần).
+            2. `for-each` **ẩn biến `Iterator`** nên bạn không thể gọi `it.remove()` bên trong vòng lặp; nếu lại gọi `names.remove(s)` trực tiếp trên collection sẽ văng ngay `ConcurrentModificationException`!
+
+          **Ví dụ minh họa (Cách xóa an toàn khi không dùng được `for-each`):**
+          ```java
+          // Khi cần vừa duyệt vừa xóa, phải dùng Iterator tường minh hoặc removeIf():
+          for (Iterator<String> it = names.iterator(); it.hasNext(); ) {
+              if (it.next().isBlank()) it.remove();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý null-safety:* Nếu `target` trong `for (T x : target)` bị `null`, Java ném `NullPointerException` ngay khi gọi `target.iterator()`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế một Iterator có hasNext và next để duyệt từng phần tử theo thứ tự như thế nào?"
+        knowledge: "Cấu trúc trạng thái nội tại của `Iterator<T>`: lưu tham chiếu tới nguồn dữ liệu và chỉ số/nút hiện tại (cursor); `hasNext()` kiểm tra ranh giới còn phần tử chưa duyệt, còn `next()` kiểm tra điều kiện tồn tại, lấy phần tử hiện tại rồi mới dịch chuyển con trỏ sang bước kế tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          Để thiết kế một `Iterator<T>` chuẩn, ta giữ **tham chiếu nguồn dữ liệu** và **con trỏ vị trí (`cursor`)** ở bên trong lớp Iterator: `hasNext()` chỉ kiểm tra điều kiện biên thuần túy (`cursor < size`), còn `next()` kiểm tra `!hasNext()` (ném `NoSuchElementException`), lấy phần tử tại `cursor`, rồi tăng `cursor++` trước khi trả về.
+
+          **Quy trình 4 bước trong thiết kế Iterator:**
+          - **Khởi tạo:** Gán `cursor = 0` (hoặc `current = head` với linked list) trỏ sẵn tới phần tử đầu tiên sẽ đọc.
+          - **`hasNext()`:** Chỉ kiểm tra `cursor < size` (không làm thay đổi `cursor`).
+          - **`next()`:** Kiểm tra nếu `!hasNext()` thì ném `NoSuchElementException`; đọc `T value = elements[cursor]`; tăng `cursor++`; trả `value`.
+          - **Cô lập lỗi cấu trúc (tùy chọn):** Nếu collection có thể bị sửa ngoài ý muốn, lưu thêm `expectedModCount`.
+
+          **Ví dụ minh họa:**
+          ```java
+          private final class ArrayIterator implements Iterator<T> {
+              private int cursor = 0;
+              @Override public boolean hasNext() { return cursor < size; }
+              @Override public T next() {
+                  if (!hasNext()) throw new NoSuchElementException();
+                  return elements[cursor++];
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Viết `if (cursor >= elements.length)` thay vì `if (cursor >= size)` trên mảng động có sức chứa dư (`capacity > size`), dẫn đến đọc cả các ô `null` rác ở phần cuối mảng!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định bất biến của vị trí con trỏ trước và sau mỗi lần gọi next trong một iterator ra sao?"
+        knowledge: "Bất biến con trỏ duyệt (Cursor Invariant): cần xác định rõ con trỏ trỏ tới phần tử sắp trả về tiếp theo (ready-to-read) hay phần tử vừa trả về (last-returned); trạng thái hợp lệ bảo đảm `hasNext()` luôn nhất quán với vị trí hiện tại và khoảng cách giữa `cursor` với biên kết thúc giảm đúng 1 sau mỗi lần `next()` thành công."
+        answer: |
+          **Trả lời trực diện:**
+          **Bất biến con trỏ (Cursor Invariant)** quy định rõ ý nghĩa tại mọi thời điểm: với mô hình `ready-to-read`, `cursor` luôn nằm trong đoạn **`[0, size]`** và trỏ tới **phần tử kế tiếp sắp được trả về** (hoặc `size` khi đã cạn); mỗi lần `next()` thành công làm `cursor` tiến đúng `1` bước và rút ngắn số phần tử còn lại đi `1`.
+
+          **Phân biệt hai con trỏ khi hỗ trợ thêm `remove()`:**
+          - **`cursor` (Next-to-return):** Trước `next()` lần đầu là `0`; sau khi duyệt hết `size` phần tử là `size`; thỏa bất biến `hasNext() == (cursor < size)`.
+          - **`lastReturned` (Phần tử vừa trả về gần nhất):** Khởi tạo là `-1` (hoặc `null`); sau `next()` được gán bằng chỉ số phần tử vừa trả (`cursor - 1`); ngay sau `remove()` phải reset về `-1` (vì phần tử đó đã bị xóa, không thể xóa lại lần nữa).
+
+          **Ví dụ minh họa (Bất biến trước & sau `next()`):**
+          ```text
+          Danh sách [A, B], size = 2:
+          - Ban đầu:    cursor = 0, lastReturned = -1, hasNext() = true
+          - Sau next(): trả "A", cursor = 1, lastReturned = 0, hasNext() = true
+          - Sau next(): trả "B", cursor = 2, lastReturned = 1, hasNext() = false
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lợi ích khi nắm rõ bất biến:* Khi triển khai `remove()` hay `ListIterator`, chỉ cần giữ đúng 2 bất biến `0 <= cursor <= size` và `lastReturned` reset về `-1` sau `remove()`, bạn sẽ không bao giờ bị lỗi off-by-one khi xóa phần tử đầu hay cuối!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý lần gọi next khi không còn phần tử theo hợp đồng Iterator của Java như thế nào?"
+        knowledge: "Hợp đồng `java.util.Iterator.next()`: khi không còn phần tử nào để trả về (`!hasNext()`), bắt buộc ném `java.util.NoSuchElementException` thay vì trả về `null` hoặc lặp lại phần tử cuối, giúp phân biệt rõ hết tập hợp với phần tử mang giá trị `null`."
+        answer: |
+          **Trả lời trực diện:**
+          Theo hợp đồng của `java.util.Iterator.next()`, khi đã hết phần tử (`!hasNext()`), phương thức **bắt buộc phải ném `NoSuchElementException`** — tuyệt đối không trả về `null`, không trả giá trị mặc định, và không tự quay vòng lại phần tử đầu.
+
+          **Vì sao không được trả `null` khi hết phần tử?**
+          - **Nhập nhằng với dữ liệu hợp lệ:** Nhiều tập hợp trong Java (`ArrayList`, `LinkedList`, `HashSet`) cho phép chứa phần tử `null`. Nếu `next()` trả `null` để báo hết, caller không thể biết đó là "phần tử thứ 3 có giá trị `null`" hay "đã kết thúc tập hợp".
+          - **Phát hiện lỗi logic sớm (Fail-Fast):** Client gọi `next()` mà không kiểm tra `hasNext()` là sai hợp đồng; ném `NoSuchElementException` giúp phát hiện bug ngay lập tức thay vì âm thầm truyền `null` đi gây `NullPointerException` ở nơi khác.
+          - **Không để rò rỉ ngoại lệ nội bộ khác:** Không được để `cursor` vượt mảng rồi văng `ArrayIndexOutOfBoundsException` thay cho `NoSuchElementException`.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Override
+          public T next() {
+              if (!hasNext()) {
+                  throw new NoSuchElementException("Khong con phan tu de duyet");
+              }
+              return items[cursor++];
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thường gặp khi tự viết Iterator trên mảng:* Quên dòng `if (!hasNext()) throw new NoSuchElementException();` dẫn đến việc khi hết phần tử, `items[cursor++]` hoặc văng `ArrayIndexOutOfBoundsException`, hoặc trả về `null` nằm ở vùng đệm chưa dùng của mảng!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt cách hasNext kiểm tra sự tồn tại phần tử với cách next lấy phần tử và tiến con trỏ ra sao?"
+        knowledge: "Phân tách truy vấn thuần túy (query) với thao tác thay đổi trạng thái (command): `hasNext()` phải idempotent, không được làm tiêu hao phần tử hay dịch chuyển vị trí hiển thị của lượt duyệt (trừ việc nạp đệm trước không lộ ra ngoài nếu cần), còn `next()` vừa trả giá trị vừa tiến trạng thái duyệt."
+        answer: |
+          **Trả lời trực diện:**
+          Theo nguyên tắc **Command-Query Separation**, `hasNext()` là phép **truy vấn thuần túy mang tính lũy đẳng** (chỉ trả `true/false`, không tiêu hao phần tử), còn `next()` là **lệnh chuyển trạng thái** (trả về phần tử kế tiếp và tiến con trỏ sang bước sau).
+
+          **Bảng so sánh hợp đồng `hasNext()` vs `next()`:**
+          | Tiêu chí | `hasNext()` | `next()` |
+          | --- | --- | --- |
+          | **Mục đích** | Kiểm tra còn phần tử chưa duyệt hay không | Lấy phần tử kế tiếp và tiến lượt duyệt 1 bước |
+          | **Tính lũy đẳng (Idempotent)** | **Bắt buộc**: gọi 1 lần hay 10 lần liên tiếp cho cùng kết quả và không mất phần tử | **Không**: mỗi lần gọi trả một phần tử mới và tiến dần tới kết thúc |
+          | **Khi hết tập hợp** | Trả về `false` an toàn | Ném `NoSuchElementException` |
+
+          **Ví dụ minh họa (Kể cả với Filtering Iterator cần lookahead):**
+          ```java
+          // hasNext() có thể nạp sẵn 1 phần tử vào slot `bufferedNext`, nhưng KHÔNG được xóa slot đó:
+          // Chỉ next() mới tiêu thụ `bufferedNext` và đặt `hasBuffered = false`!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy lớn nhất ở Iterator đọc stream/bộ lọc:* Đặt lệnh đọc dòng tiếp theo (`line = reader.readLine()`) trong `hasNext()` nhưng lại không lưu đệm vào `nextLine` -> mỗi lần gọi `hasNext()` làm trôi mất một dòng dữ liệu thật!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm chứng rằng việc gọi hasNext nhiều lần không tự làm bỏ qua phần tử như thế nào?"
+        knowledge: "Tính lũy đẳng (idempotency) của `hasNext()`: gọi `hasNext()` liên tiếp nhiều lần giữa hai lần `next()` phải trả về cùng một kết quả boolean và lần gọi `next()` ngay sau đó vẫn phải trả về đúng phần tử đầu tiên kế tiếp mà không nhảy cóc; cần kiểm thử trực tiếp chuỗi gọi `hasNext()-hasNext()-next()`."
+        answer: |
+          **Trả lời trực diện:**
+          Ta kiểm chứng tính lũy đẳng của `hasNext()` bằng cách viết các unit test **gọi `hasNext()` nhiều lần liên tiếp ở cả đầu, giữa và cuối chuỗi** (`hasNext() -> hasNext() -> hasNext() -> next()`), xác minh kết quả boolean không đổi và phần tử trả ra bởi `next()` không bị nhảy cóc hay nuốt mất.
+
+          **Các kịch bản kiểm thử lũy đẳng bắt buộc:**
+          - **Đầu danh sách:** Gọi `hasNext()` 3 lần liên tiếp trên tập `[A, B]` -> cả 3 lần phải trả `true`, và `next()` đầu tiên phải trả `"A"` (không phải `"B"`).
+          - **Khi nguồn cần lookahead/lọc hoặc đọc I/O:** Gọi `hasNext()` 5 lần trên `FilteringIterator` hoặc `BufferedReaderIterator` với spy đếm số lần đọc nguồn -> nguồn chỉ được đọc tiến đúng 1 bước cho phần tử `"A"`, không đọc trôi sang `"B"`.
+          - **Cuối danh sách (EOF):** Khi đã hết phần tử, gọi `hasNext()` nhiều lần liên tiếp -> luôn trả `false`, không tự reset lại đầu danh sách.
+
+          **Ví dụ minh họa:**
+          ```java
+          Iterator<String> it = filteringIterable.iterator(); // Tập hợp hợp lệ: ["A", "B"]
+          assertTrue(it.hasNext() && it.hasNext() && it.hasNext());
+          assertEquals("A", it.next()); // Nếu hasNext() làm trôi con trỏ, dòng này sẽ bị ra "B" hoặc lỗi!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Cũng kiểm tra chiều ngược lại:* Client hoàn toàn có quyền gọi thẳng `it.next()` **mà không gọi `it.hasNext()` trước** (khi họ biết chắc còn phần tử) -> vì vậy `next()` không được phụ thuộc vào việc `hasNext()` đã chạy trước đó (nếu dùng lookahead, `next()` phải tự gọi `hasNext()` nếu `hasBuffered == false`)!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ thiết kế iterator cho một tập hợp rỗng để các phương thức trả hành vi nhất quán như thế nào?"
+        knowledge: "Xử lý trường hợp biên tập hợp rỗng (hoặc `Collections.emptyIterator()`): `hasNext()` trả `false` ngay từ đầu và giữ nguyên `false` ở mọi lần gọi sau; gọi `next()` ném `NoSuchElementException`; gọi `remove()` ném `IllegalStateException` (hoặc `UnsupportedOperationException` nếu không hỗ trợ xóa)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi tập hợp rỗng (`size == 0`), `iterator()` vẫn phải **trả về một `Iterator` hợp lệ** (không bao giờ trả `null`!), trong đó `hasNext()` luôn trả `false`, `next()` ném `NoSuchElementException`, và `remove()` ném `IllegalStateException` (hoặc `UnsupportedOperationException`).
+
+          **Bảng hành vi chuẩn cho Empty Iterator:**
+          | Phương thức | Hành vi bắt buộc | Lý do |
+          | --- | --- | --- |
+          | `aggregate.iterator()` | Trả về `Iterator` rỗng (như `Collections.emptyIterator()`) | Tránh `NullPointerException` ở `for-each` của client |
+          | `hasNext()` | Luôn trả `false` | Vòng lặp `while (it.hasNext())` thoát sạch với 0 lần chạy |
+          | `next()` | Ném `NoSuchElementException` | Không có phần tử đầu tiên để trả về |
+          | `remove()` | Ném `IllegalStateException` (hoặc `UnsupportedOperationException`) | Chưa có lần `next()` hợp lệ nào trước đó |
+
+          **Ví dụ minh họa:**
+          ```java
+          @Override
+          public Iterator<Task> iterator() {
+              if (size == 0) return Collections.emptyIterator();
+              return new TaskIterator();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Kiểm tra `if (head == null)` nhưng quên trong constructor hoặc hàm tạo node gốc giả (dummy sentinel node), khiến lần gọi `next()` đầu tiên trên danh sách rỗng lại trả về `null` thay vì ném `NoSuchElementException`!
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ tổ chức nhiều iterator độc lập cùng duyệt một collection mà không chia sẻ nhầm trạng thái vị trí ra sao?"
+        knowledge: "Tách biệt trạng thái duyệt ra khỏi Aggregate: mỗi lần gọi `aggregate.iterator()` phải tạo một thực thể Iterator mới chứa con trỏ/stack riêng của chính lượt duyệt đó, thay vì lưu biến `currentIndex` ngay trên đối tượng Aggregate dùng chung (tránh xung đột khi lồng vòng lặp hoặc nhiều consumer duyệt song song)."
+        answer: |
+          **Trả lời trực diện:**
+          Để nhiều vòng lặp hoặc nhiều consumer cùng duyệt một collection mà không giẫm chân lên nhau, **toàn bộ trạng thái vị trí (`cursor`, `currentNode`, `stack`) phải được cấp phát riêng trong từng instance `Iterator`** được tạo mới mỗi lần gọi `aggregate.iterator()`.
+
+          **Cơ chế tách biệt trạng thái:**
+          - **Aggregate giữ dữ liệu dùng chung (Read-only với lượt duyệt):** `TaskList` chỉ lưu mảng/cây phần tử, tuyệt đối không chứa `currentIndex` hay `visitedSet`.
+          - **Mỗi `iterator()` trả về một đối tượng mới:** Khi chạy 2 vòng lặp lồng nhau (`for (A : list) for (B : list)`), vòng ngoài giữ `it1` (ở vị trí `0`) còn vòng trong giữ `it2` (chạy hết `0..N-1`) hoàn toàn độc lập.
+          - **Không lưu trạng thái duyệt vào field của phần tử (Node):** Trong đồ thị/cây, không gắn biến `boolean visited` trực tiếp lên từng `Node` dùng chung — hãy đặt `Set<Node> visited` hoặc `Deque<Node>` cục bộ bên trong chính instance `Iterator`!
+
+          **Ví dụ minh họa (2 vòng lặp lồng nhau chạy độc lập):**
+          ```java
+          for (String x : myList) {         // Tạo Iterator #1 với cursor1 riêng
+              for (String y : myList) {     // Tạo Iterator #2 với cursor2 riêng
+                  pairs.add(x + "-" + y);   // Đủ N*N cặp, không xung đột vị trí
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy cực hay gặp khi duyệt Graph/Tree:* Đặt cờ `node.visited = true` ngay trên đối tượng `Node` trong đồ thị để làm BFS/DFS Iterator -> lượt duyệt thứ nhất chạy xong để lại `visited = true` trên mọi node, làm lượt duyệt thứ hai (hoặc lượt duyệt song song) trả về tập rỗng!
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xác định khi nào cần trả iterator mới thay vì tái sử dụng iterator đã duyệt một phần như thế nào?"
+        knowledge: "Vòng đời dùng một lần (single-pass) của `Iterator` chuẩn Java so với `Iterable`: bản thân `Iterator` không có phương thức `reset()` chuẩn và lưu trạng thái tiến dần tới cạn; khi cần duyệt lại từ đầu hoặc cung cấp lượt duyệt mới cho người gọi khác, phải trả một `Iterator` mới từ `Iterable.iterator()`."
+        answer: |
+          **Trả lời trực diện:**
+          Theo thiết kế của Java, một đối tượng `Iterator` có vòng đời **tiêu thụ một lần (single-pass)** và không có phương thức `reset()`. Bất cứ khi nào bạn cần duyệt lại từ đầu, hoặc truyền lượt duyệt độc lập cho một hàm/consumer khác, phải gọi `iterable.iterator()` để nhận **một `Iterator` mới**.
+
+          **So sánh Tái sử dụng Iterator cũ vs Tạo Iterator mới:**
+          | Tình huống | Nên dùng tiếp Iterator cũ hay tạo mới? | Lý do |
+          | --- | --- | --- |
+          | **Pause-and-resume** (đọc 5 phần tử đầu, rồi đọc tiếp phần còn lại) | Dùng tiếp cùng `Iterator` | Đúng ngữ nghĩa kéo từng phần trên một con trỏ |
+          | **Duyệt lại từ đầu** hoặc **giao cho hàm khác xử lý toàn bộ tập hợp** | Tạo `Iterator` mới từ `Iterable` | Tránh tình huống hàm kia nhận một iterator đã đi qua nửa đường hoặc đã cạn |
+          | **Nguồn dữ liệu I/O chỉ đọc 1 lần (Socket/Stream)** | Không thể tạo lại từ đầu (trừ khi cache lại) | Phải công bố rõ đây là nguồn single-pass |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Không bao giờ truyền Iterator đã duyệt dở cho hàm cần quét toàn bộ:
+          // Sai: printAll(it); countAll(it); -> countAll nhận 0 vì it đã cạn!
+          // Đúng: truyền Iterable để mỗi hàm tự gọi iterable.iterator() lấy con trỏ mới:
+          printAll(items);
+          int count = countAll(items);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao `java.util.Iterator` không có `reset()`?* Vì rất nhiều `Iterator` bọc quanh luồng mạng, kết quả SQL cursor hoặc generator vô hạn vốn **không thể tua ngược về đầu** — ép có `reset()` sẽ phá vỡ tính tổng quát của interface.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Cấu trúc Phức tạp, Duyệt Lười và So sánh API Java"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế iterator cho cấu trúc cây khi muốn duyệt theo thứ tự tiền tự, trung tự hoặc hậu tự ra sao?"
+        knowledge: "Chiến lược chuyển đổi duyệt cây (Pre-order, In-order, Post-order) sang cơ chế kéo từng bước (pull-based): dùng stack (hoặc con trỏ parent) lưu các nút đang chờ xử lý và trạng thái thăm nhánh trái/phải để mỗi lần `next()` chỉ tạm dừng đúng một bước thay vì duyệt hết trước vào danh sách trung gian."
+        answer: |
+          **Trả lời trực diện:**
+          Để duyệt cây theo cơ chế kéo từng bước (`next()` chỉ trả 1 node rồi tạm dừng), ta thay lời gọi đệ quy bằng một **`Deque<Node>` (stack tường minh)** lưu trạng thái các nhánh đang chờ xử lý, tùy chỉnh thứ tự đẩy/lấy theo **Pre-order**, **In-order** hay **Post-order**.
+
+          **Cách tổ chức stack cho từng thứ tự duyệt:**
+          - **Pre-order (Nút -> Trái -> Phải):** Khởi tạo đẩy `root` vào stack; mỗi lần `next()`, pop `cur`, đẩy `cur.right` rồi `cur.left` vào stack và trả `cur.val`.
+          - **In-order (Trái -> Nút -> Phải):** Giữ hàm helper `pushLeftSpine(node)` đẩy liên tiếp nhánh trái vào stack; khi `next()`, pop `cur`, gọi `pushLeftSpine(cur.right)` rồi trả `cur.val`.
+          - **Post-order (Trái -> Phải -> Nút):** Lưu kèm con trỏ `lastVisited` (hoặc trạng thái `enum Phase { LEFT, RIGHT, SELF }`) trên stack để biết nhánh phải của đỉnh stack đã duyệt xong chưa trước khi trả nút cha.
+
+          **Ví dụ minh họa (In-order Iterator lười cho cây nhị phân):**
+          ```java
+          private void pushLeft(TreeNode n) { while (n != null) { stack.push(n); n = n.left; } }
+          public boolean hasNext() { return !stack.isEmpty(); }
+          public int next() {
+              if (!hasNext()) throw new NoSuchElementException();
+              TreeNode cur = stack.pop();
+              pushLeft(cur.right);
+              return cur.val;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao không dùng đệ quy gom hết vào `List` trong constructor?* Nếu cây có `1` triệu node và client chỉ cần lấy `5` phần tử đầu tiên (ví dụ tìm top-5 BST), việc gom hết trước vừa tốn `O(N)` RAM vừa mất lợi thế dừng sớm!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn sử dụng stack tường minh hay đệ quy khi viết iterator cho cây rất sâu như thế nào?"
+        knowledge: "Đánh đổi bộ nhớ ngăn xếp (Call Stack vs Heap Stack): đệ quy không giữ được trạng thái tạm dừng dễ dàng giữa các lần `next()` trong Java và có nguy cơ `StackOverflowError` khi cây lệch rất sâu; dùng `Deque`/stack tường minh trên heap cho phép tạm dừng ở từng bước và mở rộng an toàn theo kích thước heap."
+        answer: |
+          **Trả lời trực diện:**
+          Với cây rất sâu (ví dụ cây lệch hàng trăm nghìn tầng) và nhu cầu duyệt từng bước kiểu Iterator trong Java, **bắt buộc chọn stack tường minh (`ArrayDeque` trên Heap)** thay vì đệ quy.
+
+          **Bảng so sánh Call Stack (Đệ quy) vs Heap Stack (`ArrayDeque`):**
+          | Tiêu chí | Đệ quy (JVM Call Stack) | Stack tường minh (`ArrayDeque` trên Heap) |
+          | --- | --- | --- |
+          | **Giới hạn độ sâu** | Hẹp (mặc định stack thread ~512KB–1MB -> tràn `StackOverflowError` ở vài nghìn tầng) | Rộng theo bộ nhớ Heap (hàng triệu phần tử) |
+          | **Tạm dừng từng bước `next()`** | Không tự nhiên trong Java (không có generator/yield) | Tự nhiên: trạng thái nằm gọn trong field `stack` giữa các lần `next()` |
+          | **Chi phí khung gọi hàm** | Cao hơn (mỗi tầng đệ quy giữ 1 stack frame JVM) | Gọn nhẹ: chỉ lưu tham chiếu `TreeNode` trong mảng liên tục của `ArrayDeque` |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tránh StackOverflowError khi cây lệch sâu 100.000 node:
+          private final Deque<TreeNode> stack = new ArrayDeque<>(); // Cấp phát trên Heap, tạm dừng từng bước O(1)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý bổ sung:* Nếu cây còn có con trỏ `parent` (như một số cài đặt `TreeMap` dùng cây Đỏ-Đen của JDK), ta thậm chí duyệt được theo In-order với **bộ nhớ phụ `O(1)`** mà không cần cả stack trên Heap!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ biểu diễn iterator cho cấu trúc danh sách liên kết mà không yêu cầu client biết nút hoặc con trỏ nội bộ ra sao?"
+        knowledge: "Đóng gói lớp `Node<T>` (thường là `private static class`) bên trong Aggregate: `Iterator` nội bộ nắm giữ tham chiếu `currentNode`, phương thức `next()` trả về dữ liệu `T` bên trong nút và tự cập nhật `currentNode = currentNode.next`, che giấu hoàn toàn cấu trúc liên kết với mã gọi."
+        answer: |
+          **Trả lời trực diện:**
+          Ta khai báo `Node<T>` là **`private static class` lồng kín bên trong `LinkedAggregate`**, để lớp `Iterator` nội bộ tự giữ tham chiếu `Node<T> current`, còn phương thức `next()` chỉ trả về giá trị miền `T` bên trong nút đó (che giấu hoàn toàn con trỏ `next`/`prev` với client).
+
+          **Cách che giấu cấu trúc liên kết:**
+          - **Ẩn hoàn toàn `Node<T>` khỏi public API:** Không phương thức public nào của Aggregate hay Iterator nhận hoặc trả về `Node<T>`.
+          - **Ủy quyền tiến con trỏ bên trong Iterator:** `Iterator` giữ `private Node<T> current = head;`; `hasNext()` trả `current != null`; `next()` lấy `T item = current.value;`, đẩy `current = current.next;` và trả `item`.
+          - **Giữ con trỏ an toàn nếu hỗ trợ `remove()`:** Với danh sách liên kết đôi (`prev`, `next`), Iterator giữ `lastReturned` để nối lại `prev.next = next` mà không cần duyệt lại từ đầu.
+
+          **Ví dụ minh họa:**
+          ```java
+          public class SinglyLinkedBag<T> implements Iterable<T> {
+              private Node<T> head;
+              private static final class Node<T> { T val; Node<T> next; } // Ẩn hoàn toàn với client
+              @Override public Iterator<T> iterator() {
+                  return new Iterator<>() {
+                      private Node<T> cur = head;
+                      @Override public boolean hasNext() { return cur != null; }
+                      @Override public T next() {
+                          if (cur == null) throw new NoSuchElementException();
+                          T v = cur.val; cur = cur.next; return v;
+                      }
+                  };
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao lợi ích này quan trọng?* Ngày mai bạn có thể thay `Node<T>` đơn thành mảng unrolled linked list (mỗi node chứa mảng 16 phần tử) để tối ưu CPU cache mà **không một dòng code client nào phải biên dịch lại**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế một iterator lọc bỏ phần tử không hợp lệ mà vẫn giữ đúng hợp đồng hasNext và next như thế nào?"
+        knowledge: "Mẫu Lookahead / Buffering Iterator (Filtering Iterator): vì chỉ biết phần tử tiếp theo có thỏa điều kiện lọc hay không khi đọc trước nó, iterator cần giữ một slot đệm (`nextItem` và cờ `hasBuffered` hoặc `advance()`), tìm trước phần tử hợp lệ kế tiếp ở `hasNext()` và tiêu thụ slot đó ở `next()`."
+        answer: |
+          **Trả lời trực diện:**
+          Để lọc phần tử mà vẫn giữ đúng hợp đồng lũy đẳng của `hasNext()`, ta áp dụng **mẫu Lookahead Iterator (1-element buffer)**: giữ một slot đệm (`T bufferedItem`, `boolean hasBuffered`), đọc trước từ nguồn cho tới khi tìm được phần tử hợp lệ kế tiếp ở `hasNext()`, và tiêu thụ slot đó trong `next()`.
+
+          **Vì sao không thể không có slot đệm?**
+          - Bạn chỉ biết nguồn còn phần tử *thỏa điều kiện `predicate`* hay không bằng cách kéo thử phần tử từ iterator gốc (`source.next()`).
+          - Nếu không lưu lại phần tử hợp lệ vừa kéo vào `bufferedItem`, lần gọi `next()` sau đó sẽ làm mất phần tử đó hoặc `hasNext()` lần 2 sẽ nhảy sang phần tử tiếp theo!
+
+          **Ví dụ minh họa (Hỗ trợ cả phần tử `null` hợp lệ nhờ cờ `hasBuffered`):**
+          ```java
+          public class FilteringIterator<T> implements Iterator<T> {
+              private final Iterator<T> src;
+              private final Predicate<T> pred;
+              private T buffered;
+              private boolean hasBuffered = false;
+
+              @Override public boolean hasNext() {
+                  while (!hasBuffered && src.hasNext()) {
+                      T candidate = src.next();
+                      if (pred.test(candidate)) { buffered = candidate; hasBuffered = true; }
+                  }
+                  return hasBuffered;
+              }
+              @Override public T next() {
+                  if (!hasNext()) throw new NoSuchElementException();
+                  hasBuffered = false;
+                  T out = buffered; buffered = null; // Tránh giữ tham chiếu rác cho GC
+                  return out;
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Hai chi tiết tinh tế:* (1) Dùng cờ `boolean hasBuffered` thay vì kiểm tra `buffered != null` để vẫn hỗ trợ trường hợp phần tử hợp lệ là `null`; (2) Xóa `buffered = null` ngay trong `next()` để tránh memory leak cho phần tử vừa tiêu thụ!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xây dựng iterator lười tính toán để chỉ tạo giá trị khi client thật sự yêu cầu ra sao?"
+        knowledge: "Nguyên lý Lazy Evaluation theo mô hình kéo (pull): không tính trước toàn bộ chuỗi kết quả trong constructor; chỉ thực thi hàm sinh/biến đổi hoặc lấy dữ liệu kế tiếp khi `next()` (hoặc `hasNext()` với lookahead tối thiểu 1 phần tử) được gọi, giúp tiết kiệm CPU/RAM khi client dừng sớm."
+        answer: |
+          **Trả lời trực diện:**
+          **Lazy Iterator** vận hành theo **mô hình kéo (pull-based)**: tuyệt đối không sinh hay biến đổi toàn bộ danh sách trong constructor, mà chỉ tính toán đúng **một phần tử tại thời điểm `next()` được gọi** (hoặc tối đa lookahead 1 phần tử trong `hasNext()` khi có điều kiện lọc/dừng).
+
+          **Lợi ích và cách cài đặt chuẩn:**
+          - **Tiết kiệm CPU & RAM khi dừng sớm (Short-circuiting):** Nếu nguồn có `1.000.000` phần tử (hoặc vô hạn) nhưng client chỉ `break` sau 10 lần lặp, chỉ đúng 10 phần tử được tính toán.
+          - **Đặt phép biến đổi (Transform/Map) ngay trong `next()`:** Khi bọc `MappingIterator(source, mapper)`, `hasNext()` chỉ gọi `source.hasNext()` (chưa chạy `mapper`), còn `next()` mới gọi `mapper.apply(source.next())`.
+          - **Tránh tính trước ở constructor:** Constructor chỉ nhận tham số khởi tạo (`seed`, `limit`, `generatorFunction`), không chạy bất kỳ vòng lặp nào.
+
+          **Ví dụ minh họa (`MappingIterator` hoàn toàn lười):**
+          ```java
+          public class MappingIterator<T, R> implements Iterator<R> {
+              private final Iterator<T> src;
+              private final Function<T, R> mapper;
+              public boolean hasNext() { return src.hasNext(); } // Chưa gọi mapper!
+              public R next() { return mapper.apply(src.next()); } // Chỉ tính khi client kéo
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Làm `FilteringIterator` gọi `hasNext()` trong constructor để "làm nóng" phần tử đầu tiên -> nếu nguồn chưa sẵn sàng hoặc phép kiểm tra đầu tiên tốn I/O, việc chỉ *khởi tạo* iterator đã tốn chi phí trước cả khi client quyết định có duyệt hay không!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ nhận diện nguy cơ gọi hasNext kích hoạt I/O hoặc xử lý tốn kém và cách công bố hành vi đó như thế nào?"
+        knowledge: "Tác dụng phụ tiềm ẩn trong `hasNext()`: với iterator lọc hoặc đọc từ stream/DB không biết trước điểm kết thúc, `hasNext()` có thể buộc phải đọc I/O để kiểm tra còn phần tử hay không; cần lưu kết quả vào bộ đệm để gọi `hasNext()` lặp lại không đọc lại I/O, đồng thời ghi rõ đặc tính lazy/I/O và ngoại lệ có thể ném trong tài liệu API."
+        answer: |
+          **Trả lời trực diện:**
+          Với các iterator đọc từ mạng, file hoặc lọc theo điều kiện động, gọi `hasNext()` bắt buộc phải **đọc trước dữ liệu (I/O lookahead)** vì không biết trước nguồn đã hết hay chưa; do đó phải **đệm kết quả** để gọi `hasNext()` lặp lại không đọc lại I/O, chuyển đổi ngoại lệ checked rõ ràng và **tài liệu hóa minh bạch** trong Javadoc/hợp đồng API.
+
+          **Rủi ro & Cách xử lý chuẩn:**
+          - **Nguy cơ chính:** Caller thường mặc định `hasNext()` rất rẻ (`O(1)` trong RAM); nếu nó kích hoạt query SQL hoặc HTTP call bất ngờ, gọi `hasNext()` ở nơi kiểm tra nhẹ (như debug/logging) sẽ gây độ trễ hoặc ném ngoại lệ I/O ngoài dự đoán.
+          - **Giải pháp kỹ thuật:**
+            1. **Đệm 1 phần tử hoặc theo trang:** Đảm bảo gọi `hasNext()` nhiều lần liên tiếp chỉ kích hoạt I/O tối đa 1 lần cho tới khi `next()` được gọi.
+            2. **Xử lý ngoại lệ nhất quán:** Vì chữ ký `Iterator.hasNext()` không cho phép `throws IOException`, bọc lỗi I/O vào `UncheckedIOException` (chuẩn JDK từ Java 8+) kèm thông điệp ngữ cảnh thay vì nuốt lỗi rồi trả `false`!
+            3. **Công bố rõ trong Javadoc:** Ghi chú rõ độ trễ I/O lười và chính sách đóng tài nguyên (`AutoCloseable`).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Không nuốt IOException thành return false (gây mất dữ liệu âm thầm!):
+          try { nextLine = reader.readLine(); }
+          catch (IOException e) { throw new UncheckedIOException("Loi doc dong tiep theo", e); }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy chết người:* Bắt `IOException` trong `hasNext()` rồi `return false;` -> khi mạng đứt giữa chừng, vòng `while (it.hasNext())` thoát êm ru và hệ thống báo *"Đã xử lý xong 100% dữ liệu"* dù thực tế mới đọc được một nửa!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định cách duyệt một tập dữ liệu lớn từ cơ sở dữ liệu theo trang mà không tải toàn bộ vào bộ nhớ ra sao?"
+        knowledge: "Mẫu Paging / Keyset-Pagination Iterator: giữ bộ đệm một trang hiện tại trong bộ nhớ và con trỏ trang/keyset (tránh offset lớn gây chậm hoặc lệch khi chèn xóa); khi bộ đệm trang cạn, tự động truy vấn trang kế tiếp cho đến khi trang trả về rỗng hoặc nhỏ hơn kích thước trang."
+        answer: |
+          **Trả lời trực diện:**
+          Dùng **Keyset Paging Iterator**: bên trong Iterator chỉ giữ **một trang đệm hiện tại (`List<T> pageBuffer`)** và con trỏ khóa cuối cùng (`lastSeenId`); mỗi khi `pageBuffer` cạn, `hasNext()` mới truy vấn DB lấy trang kế tiếp `WHERE id > lastSeenId ORDER BY id LIMIT pageSize` cho tới khi trang trả về rỗng.
+
+          **So sánh Offset Paging vs Keyset Paging cho Iterator:**
+          | Tiêu chí | `OFFSET / LIMIT` | Keyset / Cursor Paging (`WHERE id > lastId`) |
+          | --- | --- | --- |
+          | **Hiệu năng khi duyệt sâu** | Chậm dần (`O(Offset)` vì DB phải quét bỏ qua hàng cũ) | **Ổn định `O(log N)`** ở mọi trang nhờ dùng Index trực tiếp |
+          | **Khi có chèn/xóa lúc đang duyệt** | Bị **trùng lặp hoặc bỏ sót** phần tử do dịch chuyển offset | Không bị dịch chuyển trang giữa chừng |
+          | **Độ phức tạp** | Đơn giản nhất | Yêu cầu cột sắp xếp duy nhất (ví dụ `(createdAt, id)`) |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Trong PagingIterator.hasNext():
+          if (indexInPage >= pageBuffer.size() && !exhausted) {
+              pageBuffer = repo.findNextPageAfter(lastSeenId, pageSize);
+              indexInPage = 0;
+              if (pageBuffer.size() < pageSize) exhausted = true;
+              if (!pageBuffer.isEmpty()) lastSeenId = pageBuffer.get(pageBuffer.size() - 1).id();
+          }
+          return indexInPage < pageBuffer.size();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý điều kiện dừng:* Nếu trang trả về có `size < pageSize`, chắc chắn đó là trang cuối (`exhausted = true`), giúp tiết kiệm thêm 1 truy vấn DB vô ích chỉ để nhận danh sách rỗng `[]`!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quản lý tài nguyên mạng hoặc file khi iterator đang đọc dở và người dùng ngừng duyệt như thế nào?"
+        knowledge: "Quản lý vòng đời tài nguyên cho Iterator gắn I/O (như `Scanner`, `Stream` từ `Files.lines`): hợp đồng `Iterator` chuẩn không kế thừa `AutoCloseable`, nên cần triển khai thêm `AutoCloseable`/`Closeable` trên lớp iterator (hoặc dùng mẫu execute-around / `Stream`) để đóng file/cursor khi duyệt hết hoặc thoát sớm trong khối `try-with-resources`."
+        answer: |
+          **Trả lời trực diện:**
+          Vì `java.util.Iterator` **không kế thừa `AutoCloseable`**, một iterator bọc file/DB cursor có nguy cơ rò rỉ tài nguyên nếu người dùng `break` sớm; giải pháp chuẩn là cho lớp Iterator triển khai thêm **`Closeable`/`AutoCloseable`**, tự đóng khi chạm EOF và ép client dùng **`try-with-resources`** (hoặc trả về `Stream<T>` / mẫu callback Execute-Around).
+
+          **Ba biện pháp bảo vệ chống rò rỉ tài nguyên:**
+          - **Triển khai `AutoCloseable` trên Iterator cụ thể:** Cho phép caller viết `try (ClosableLineIterator it = ...) { ... }` để chắc chắn `close()` luôn chạy kể cả khi `break` hoặc ném ngoại lệ giữa chừng.
+          - **Tự đóng ngay khi hết dữ liệu (Auto-close on EOF):** Khi `readNext()` chạm cuối luồng (`EOF`), tự động giải phóng stream ngay lập tức đề phòng caller quên đóng khi đã duyệt hết.
+          - **Ưu tiên `Stream<T>` hoặc Execute-Around Method:** Trong Java hiện đại, trả về `Stream<T>` (vốn đã là `AutoCloseable`, như `Files.lines(path)`) hoặc nhận `Consumer<Iterator<T>>` để chính nguồn dữ liệu tự mở và tự đóng trong `try-finally`.
+
+          **Ví dụ minh họa (Execute-Around an toàn nhất cho caller):**
+          ```java
+          public void forEachRecord(Consumer<Iterator<Record>> consumer) throws IOException {
+              try (BufferedReader reader = Files.newBufferedReader(path)) {
+                  consumer.accept(new ReaderIterator(reader)); // Tự động đóng reader khi consumer xong hoặc lỗi!
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Bọc một `FileReader` trong `Iterable<String>` để dùng được cú pháp `for (String line : fileLines)` — nhìn rất gọn nhưng **không thể dùng `try-with-resources` trực tiếp với `for-each`**, khiến nếu `break` sớm file handle sẽ bị giữ mở cho tới khi GC chạy (hoặc cạn file descriptor)!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ phân biệt Iterator chỉ duyệt một lần với một collection có thể tạo iterator mới cho nhiều lượt duyệt như thế nào?"
+        knowledge: "Phân biệt con trỏ tiêu thụ một lần (single-use cursor như `Iterator` gắn luồng I/O/generator) với nhà cung cấp tập hợp đa lượt (multi-pass `Iterable`/Collection): mỗi lần gọi `iterable.iterator()` cấp một con trỏ độc lập từ đầu, còn bản thân `Iterator` một khi đã tiến tới cuối thì không quay lại được."
+        answer: |
+          **Trả lời trực diện:**
+          **`Iterator`** là **con trỏ trạng thái tiêu thụ một lần (single-use cursor)** tiến một chiều cho tới khi cạn; còn **`Iterable` / Collection** là **nguồn cung cấp lượt duyệt đa lần (multi-pass factory)** có thể sinh ra bao nhiêu `Iterator` độc lập mới tùy thích.
+
+          **Bảng phân biệt Single-Use Cursor vs Multi-Pass Iterable:**
+          | Đặc điểm | `Iterator<T>` (Con trỏ đơn lượt) | `Iterable<T>` / `Collection<T>` (Đa lượt) |
+          | --- | --- | --- |
+          | **Trạng thái nội bộ** | Giữ vị trí hiện tại đang chạy; tiến tới cuối là hết | Không giữ vị trí duyệt; chỉ giữ tập dữ liệu |
+          | **Khả năng lặp lại** | Không tua lại được | Gọi `iterator()` nhiều lần để duyệt lại độc lập từ đầu |
+          | **Dùng với `for-each`** | Không trực tiếp dùng được | Dùng trực tiếp trong `for (T x : items)` |
+
+          **Ví dụ minh họa:**
+          ```java
+          Iterable<String> multiPass = List.of("A", "B");
+          for (String s : multiPass) { /* Lượt 1: A, B */ }
+          for (String s : multiPass) { /* Lượt 2: vẫn A, B */ }
+
+          Iterator<String> singleUse = multiPass.iterator();
+          while (singleUse.hasNext()) singleUse.next(); // Cạn! Gọi hasNext() sau đó luôn là false
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy thiết kế:* Viết lớp bọc `Iterable<T> wrap(Iterator<T> it) { return () -> it; }` để cố nhét một `Iterator` đơn lượt vào vòng `for-each` — nếu caller truyền kết quả đó qua hai vòng `for-each` hoặc gọi `size` rồi mới lặp, lượt thứ hai sẽ trống rỗng gây lỗi khó hiểu!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ lựa chọn khi nào trả Iterator và khi nào trả Iterable trong API công khai theo nhu cầu người gọi như thế nào?"
+        knowledge: "Tiêu chí thiết kế chữ ký API: trả `Iterable<T>` (hoặc `Collection`) khi nguồn dữ liệu hỗ trợ duyệt nhiều lần và tương thích trực tiếp với vòng `for-each`; chỉ trả `Iterator<T>` (hoặc `Stream<T>`) khi nguồn chỉ có thể đọc tuần tự một lần duy nhất (luồng mạng, cursor một chiều) để tránh người dùng hiểu nhầm có thể lặp lại."
+        answer: |
+          **Trả lời trực diện:**
+          Trong API công khai, hãy trả về **`Iterable<T>`** (hoặc `Collection<T>`/`List<T>` bất biến) khi dữ liệu nằm sẵn trong bộ nhớ và hỗ trợ duyệt lại nhiều lần; ngược lại chỉ trả **`Iterator<T>`** (hoặc `Stream<T>` có `AutoCloseable`) khi nguồn chỉ đọc được một lần duy nhất (như socket stream, DB cursor).
+
+          **Tiêu chí lựa chọn chữ ký trả về:**
+          - **Trả `List<T>` / `Collection<T>` bất biến:** Khi tập hợp nhỏ/vừa đã nằm trong RAM và caller cần cả `size()`, `isEmpty()` hay truy cập ngẫu nhiên.
+          - **Trả `Iterable<T>`:** Khi muốn che giấu cấu trúc lưu trữ hoặc sinh lười từ nguồn có thể lặp lại nhiều lần (ví dụ `Tree` cung cấp `inOrderIterable()`), giúp caller dùng `for-each` tự nhiên.
+          - **Trả `Iterator<T>` hoặc `Stream<T>`:** Khi nguồn là dòng chảy một chiều (one-shot I/O stream, queue tiêu thụ phần tử) — kiểu trả về `Iterator`/`Stream` tự truyền đạt rõ cho caller biết *"chỉ tiêu thụ một lần, không duyệt lại được"*.
+
+          **Ví dụ minh họa:**
+          ```java
+          public Iterable<Node> inOrder() { return InOrderIterator::new; } // Lặp lại nhiều lần được
+          public Stream<LogLine> tailStream() { ... }                      // Dòng chảy I/O chỉ đọc 1 lần
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi hợp đồng API:* Trả về `Iterable<T>` cho một nguồn I/O chỉ đọc 1 lần rồi ném `IllegalStateException("Already iterated")` ở lần gọi `iterator()` thứ hai — điều đó vi phạm kỳ vọng thông thường của mọi lập trình viên về `Iterable`.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ so sánh Iterator với Stream API Java khi xử lý các bước lọc, biến đổi và tổng hợp dữ liệu ra sao?"
+        knowledge: "So sánh External Iteration (`Iterator`: client chủ động điều khiển từng bước kéo, dễ dừng/nhảy/giữ trạng thái phức tạp giữa các bước hoặc xử lý checked exception) với Internal Iteration (`Stream`: pipeline khai báo lười với `filter`/`map`/`reduce`, tối ưu hợp nhất bước và hỗ trợ song song dễ dàng nhưng tiêu thụ một lần)."
+        answer: |
+          **Trả lời trực diện:**
+          **`Iterator`** đại diện cho **External Iteration** (mã gọi chủ động kéo từng phần tử và kiểm soát luồng lệnh), trong khi **`Stream` API** đại diện cho **Internal Iteration** (mã gọi khai báo pipeline `filter/map/collect` để thư viện tự điều phối duyệt và tối ưu hóa).
+
+          **Bảng so sánh Iterator vs Stream API:**
+          | Tiêu chí | `Iterator` (External Iteration) | `Stream API` (Internal Iteration) |
+          | --- | --- | --- |
+          | **Kiểm soát luồng** | Linh hoạt hoàn toàn (`break`, `continue`, kéo 2 iterator song song để zip/merge) | Giới hạn trong phép toán pipeline (`limit`, `takeWhile`) |
+          | **Xử lý Checked Exception & State** | Rất tự nhiên (dùng `try/catch` trực tiếp trong vòng lặp, cập nhật biến cục bộ) | Bất tiện (lambda không ném trực tiếp checked exception, hạn chế mutate biến ngoài) |
+          | **Xử lý song song & Độ gọn** | Thủ công phức tạp; code dài hơn cho chuỗi `filter -> map -> group` | Cực gọn, khai báo rõ ý định, bật `.parallel()` dễ dàng trên nguồn `Spliterator` |
+
+          **Ví dụ minh họa (Trường hợp Iterator vượt trội: trộn 2 luồng đã sắp xếp):**
+          ```java
+          // Kéo xen kẽ 2 nguồn cùng lúc (merge-sort) rất tự nhiên bằng 2 Iterator, khó làm với Stream chuẩn
+          while (itA.hasNext() && itB.hasNext()) { ... }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Khi nào chọn gì?* Dùng **Stream** cho phần lớn pipeline biến đổi/lọc/gom nhóm thuần túy; dùng **Iterator** khi cần kéo đồng thời nhiều luồng (zip/merge), tương tác từng bước (pagination/UI cursor), xử lý checked exception hoặc giữ trạng thái giữa các phần tử.
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ phân biệt iterator tuần tự thông thường với Spliterator khi cần chia dữ liệu để xử lý song song như thế nào?"
+        knowledge: "Khả năng phân rã nguồn dữ liệu: `Iterator` chỉ hỗ trợ tiến tuần tự từng phần tử qua `hasNext()`/`next()`; `Spliterator` kết hợp `tryAdvance()` với `trySplit()` để tách nửa tập dữ liệu thành các đoạn độc lập cho Fork/Join xử lý song song, đồng thời khai báo đặc tính (`ORDERED`, `SIZED`, `IMMUTABLE`...) giúp tối ưu hóa pipeline."
+        answer: |
+          **Trả lời trực diện:**
+          **`Iterator`** chỉ kéo được từng phần tử theo một luồng tuần tự duy nhất, còn **`Spliterator` (Splitable Iterator)** được thiết kế thêm khả năng **tự chặt đôi tập dữ liệu (`trySplit()`)** và khai báo siêu dữ liệu đặc tính (`characteristics()`) để Fork/Join framework xử lý song song nhiều lõi hiệu quả.
+
+          **Bảng so sánh `Iterator` vs `Spliterator`:**
+          | Tiêu chí | `Iterator<T>` | `Spliterator<T>` |
+          | --- | --- | --- |
+          | **Cách duyệt phần tử** | 2 bước: `hasNext()` rồi `next()` | Gộp 1 bước: `tryAdvance(Consumer<? super T>)` (trả `false` khi hết) |
+          | **Chia nhỏ để song song** | Không hỗ trợ | `trySplit()` tách một phần nguồn sang `Spliterator` mới cho thread khác |
+          | **Siêu dữ liệu tối ưu** | Không có | `characteristics()` (`SIZED`, `SORTED`, `DISTINCT`, `IMMUTABLE`, `SUBSIZED`) giúp Stream bỏ qua bước thừa (ví dụ `count()` chạy `O(1)` nếu `SIZED`) |
+
+          **Ví dụ minh họa:**
+          ```java
+          Spliterator<Integer> firstHalf = list.spliterator();
+          Spliterator<Integer> secondHalf = firstHalf.trySplit(); // Chia làm 2 nửa cho 2 luồng chạy độc lập
+          if (secondHalf != null) secondHalf.forEachRemaining(this::process);
+          firstHalf.forEachRemaining(this::process);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy hiệu năng với `Stream.parallel()` từ nguồn chỉ có `Iterator`:* Nếu bạn chuyển một `Iterator` thường sang Stream bằng `Spliterators.spliteratorUnknownSize(it, ...)`, khả năng chia song song bị **kém đi rất nhiều** (phải copy đệm từng batch tuần tự dưới khóa) so với viết trực tiếp `Spliterator` biết chia đôi `O(1)` trên mảng/cây!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Thao tác Xóa và Thay đổi Collection khi Duyệt"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định tiêu chí để một iterator hỗ trợ phương thức remove và cách thông báo nếu thao tác không được hỗ trợ ra sao?"
+        knowledge: "Hợp đồng tùy chọn của `Iterator.remove()`: chỉ hỗ trợ khi collection gốc cho phép thay đổi và việc xóa phần tử hiện tại không phá vỡ nghĩa vụ bất biến hay chi phí/ngữ nghĩa của cấu trúc (ví dụ collection bất biến, snapshot hoặc luồng chỉ đọc thì không hỗ trợ); khi không hỗ trợ, ném `UnsupportedOperationException`."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Java, `Iterator.remove()` là **thao tác tùy chọn (optional operation)**: chỉ nên hỗ trợ khi tập hợp gốc cho phép đột biến tại chỗ và việc xóa vẫn giữ nguyên toàn vẹn cấu trúc lẫn tính rõ ràng ngữ nghĩa; ngược lại, ném **`UnsupportedOperationException`** (hành vi mặc định sẵn trong interface `Iterator` từ Java 8).
+
+          **Tiêu chí hỗ trợ vs từ chối `remove()`:**
+          | Trường hợp | Hỗ trợ `remove()`? | Lý do |
+          | --- | --- | --- |
+          | **Collection khả biến trên RAM (`ArrayList`, `LinkedList`)** | **Có** | Hỗ trợ xóa an toàn ngay trong khi duyệt mà không gây lỗi dịch chỉ số |
+          | **Collection bất biến (`List.of`, `unmodifiableList`)** | **Không** -> ném `UnsupportedOperationException` | Không cho phép thay đổi dữ liệu gốc qua view/iterator |
+          | **Snapshot Iterator (`CopyOnWriteArrayList`) hoặc Stream I/O chỉ đọc** | **Không** -> ném `UnsupportedOperationException` | Snapshot đã tách khỏi mảng thật, còn I/O stream chỉ đọc không có phép xóa ngược |
+
+          **Ví dụ minh họa:**
+          ```java
+          @Override public void remove() {
+              throw new UnsupportedOperationException("Tap hop chi doc khong ho tro remove");
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Bọc `Collections.unmodifiableList(list).iterator()` nhưng quên kiểm tra trước, rồi ở tầng gọi gọi `it.remove()` lúc runtime -> vì `remove()` là optional trên `Iterator`, hệ thống kiểu không chặn ở compile-time nên cần kiểm thử và tài liệu hóa rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm tra điều kiện gọi remove chỉ sau một lần next hợp lệ và tránh gọi remove lặp lại sai hợp đồng như thế nào?"
+        knowledge: "Theo dõi trạng thái `canRemove` (hoặc `lastReturnedIndex != -1`) trong Iterator: khởi tạo là `false`, chỉ bật `true` sau mỗi lần `next()` thành công và đặt lại về `false` ngay khi `remove()` thực thi; nếu `remove()` được gọi khi cờ đang `false` (trước `next()` hoặc gọi hai lần liên tiếp), phải ném `IllegalStateException`."
+        answer: |
+          **Trả lời trực diện:**
+          Theo hợp đồng của `Iterator.remove()`, ta dùng biến trạng thái **`lastReturned` (khởi tạo `-1`)** hoặc cờ **`canRemove` (khởi tạo `false`)**: chỉ bật hợp lệ ngay sau một lần `next()` thành công và reset ngay sau `remove()`; mọi lời gọi `remove()` khi chưa hợp lệ phải ném **`IllegalStateException`**.
+
+          **Vòng đời trạng thái của `canRemove` / `lastReturned`:**
+          - **Lúc khởi tạo Iterator:** `lastReturned = -1` (chưa đọc phần tử nào). Nếu gọi `remove()` lúc này -> ném `IllegalStateException`.
+          - **Trong `next()` thành công:** Lưu `lastReturned = cursor` trước khi tăng `cursor++`.
+          - **Trong `remove()`:** Kiểm tra `if (lastReturned < 0) throw new IllegalStateException();` -> thực hiện xóa tại `lastReturned` -> đặt lại ngay `lastReturned = -1`! Nếu caller gọi `remove()` lần thứ 2 liên tiếp -> `lastReturned` đang là `-1` nên bị chặn ngay.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Override public void remove() {
+              if (lastReturned < 0) {
+                  throw new IllegalStateException("Phai goi next() truoc moi lan remove()");
+              }
+              removeAt(lastReturned);
+              cursor = lastReturned;
+              lastReturned = -1; // Khóa lại ngay để chặn gọi remove() 2 lần liên tiếp!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Chi tiết hay bị sót:* Nếu `next()` ném `NoSuchElementException`, `lastReturned` không được cập nhật (hoặc không được bật `canRemove`); còn trong `ListIterator`, `add()` cũng phải đặt lại `lastReturned = -1` theo đúng đặc tả JDK!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế remove để xóa đúng phần tử vừa trả về mà vị trí duyệt tiếp theo vẫn chính xác ra sao?"
+        knowledge: "Cập nhật chỉ số/liên kết nội bộ khi xóa ở `Iterator.remove()`: xóa phần tử tại vị trí `lastReturned`, đồng thời điều chỉnh `cursor` (như giảm `cursor` đi 1 với danh sách theo mảng hoặc nối con trỏ nút trước–sau với danh sách liên kết) để lần `next()` kế tiếp không bỏ sót phần tử bị dồn lên và cập nhật `expectedModCount`."
+        answer: |
+          **Trả lời trực diện:**
+          Khi xóa phần tử ở `lastReturned`, cấu trúc bên dưới (như mảng động) sẽ dồn các phần tử phía sau về bên trái 1 ô; vì vậy `Iterator.remove()` bắt buộc phải **lùi `cursor = lastReturned` (giảm đi 1)** và **đồng bộ `expectedModCount = modCount`** để phần tử kế tiếp không bị nhảy cóc và chính iterator này không tự báo lỗi `ConcurrentModificationException`.
+
+          **Theo vết chỉ số khi xóa trên mảng `[A, B, C]`:**
+          1. Ban đầu: `cursor = 0, lastReturned = -1`.
+          2. Gọi `next()`: trả `"A"`, cập nhật `lastReturned = 0, cursor = 1`.
+          3. Gọi `remove()`: xóa `"A"` ở vị trí `0` -> mảng thành `[B, C]`. Nếu không lùi `cursor`, `cursor = 1` sẽ trỏ vào `"C"` (**bỏ sót `"B"`**!).
+          4. Đặt `cursor = lastReturned` (`0`) và `lastReturned = -1`: lần `next()` tiếp theo tại `cursor = 0` trả về đúng `"B"`!
+
+          **Ví dụ minh họa (Với mảng động và danh sách liên kết):**
+          ```java
+          // Trên mảng:
+          System.arraycopy(elements, lastReturned + 1, elements, lastReturned, size - lastReturned - 1);
+          elements[--size] = null; // Tránh memory leak (loitering reference)
+          cursor = lastReturned;
+          lastReturned = -1;
+          expectedModCount = ++modCount;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Hai lỗi kinh điển:* (1) Quên đặt `elements[--size] = null` khiến phần tử cuối mảng bị giữ tham chiếu rác không cho GC thu hồi; (2) Với danh sách liên kết đơn, phải giữ thêm con trỏ `prevOfLastReturned` (khó hơn liên kết đôi) mới nối lại được liên kết trong `O(1)`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích nguy cơ sửa trực tiếp collection trong lúc đang duyệt bằng iterator không hỗ trợ thay đổi như thế nào?"
+        knowledge: "Rủi ro sai lệch trạng thái khi thay đổi cấu trúc trực tiếp trên collection trong vòng lặp (như `list.remove(x)` trong `for-each`): làm dịch chuyển chỉ số hoặc ngắt liên kết nút ngoài tầm kiểm soát của iterator, gây bỏ sót phần tử, duyệt lặp, `IndexOutOfBoundsException` hoặc `ConcurrentModificationException`."
+        answer: |
+          **Trả lời trực diện:**
+          Sửa trực tiếp collection (`list.remove(x)` hoặc `list.add(x)`) trong lúc đang duyệt qua `for-each` hoặc một `Iterator` khác làm **mất đồng bộ giữa con trỏ `cursor` của Iterator với cấu trúc thật của collection**, gây ra `ConcurrentModificationException` hoặc (nếu không có fail-fast) lỗi bỏ sót/lặp phần tử thầm lặng.
+
+          **4 hậu quả cụ thể khi sửa trực tiếp collection lúc duyệt:**
+          - **Bỏ sót phần tử kế tiếp:** Xóa phần tử ở vị trí `i` khiến phần tử `i+1` tụt xuống `i`, trong khi vòng lặp tăng chỉ số lên `i+1` -> nhảy qua hẳn phần tử vừa tụt xuống!
+          - **Ném `ConcurrentModificationException`:** Ở `ArrayList`/`HashMap`, `modCount` bị tăng trực tiếp bởi collection nên ở lần `next()` (hoặc `remove()`) kế tiếp của iterator sẽ văng lỗi ngay.
+          - **Duyệt trùng hoặc vô tận:** Nếu `add()` chèn phần tử vào trước vị trí con trỏ hoặc làm `HashMap` rehash bảng băm, phần tử cũ có thể xuất hiện lại nhiều lần.
+          - **Lỗi truy cập ngoài biên (`IndexOutOfBoundsException`):** Nếu `hasNext()` kiểm tra `cursor < size` xong, một đoạn code khác xóa bớt phần tử khiến `size` co lại trước khi `next()` đọc mảng.
+
+          **Ví dụ minh họa (Lỗi kinh điển với `for-each` vs Cách sửa đúng):**
+          ```java
+          // SAI: for (String s : list) { if (s.isEmpty()) list.remove(s); } -> ConcurrentModificationException!
+          // ĐÚNG: Dùng removeIf() hoặc it.remove()
+          list.removeIf(String::isEmpty);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy kinh điển của `ArrayList` trong phỏng vấn:* Nếu xóa **phần tử áp chót (thứ `size - 2`)** trong `for-each`, ngay sau đó `cursor == size` mới nên `hasNext()` trả `false` và vòng lặp **thoát ra mà không ném `ConcurrentModificationException`**, khiến bug tiềm ẩn vượt qua ca test nhỏ!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích điều kiện một iterator kiểu fail-fast có thể ném ConcurrentModificationException và giới hạn bảo đảm của nó ra sao?"
+        knowledge: "Cơ chế `modCount` vs `expectedModCount` của Fail-Fast Iterator trong `java.util`: khi collection bị thay đổi cấu trúc ngoài iterator, bộ đếm lệch nhau và iterator ném `ConcurrentModificationException` sớm để phát hiện lỗi lập trình; tuy nhiên cơ chế này chỉ mang tính best-effort (không đồng bộ nguyên tử) nên không thể dùng làm đảm bảo an toàn đa luồng."
+        answer: |
+          **Trả lời trực diện:**
+          **Fail-Fast Iterator** phát hiện sửa đổi cấu trúc ngoài ý muốn bằng cách so sánh hai bộ đếm **`modCount` (của collection)** và **`expectedModCount` (bản sao lưu trong iterator)**; nếu lệch nhau sẽ ném `ConcurrentModificationException`, nhưng đây chỉ là cơ chế **best-effort để bắt bug lập trình**, **không đảm bảo thread-safety**.
+
+          **Cơ chế hoạt động & Giới hạn quan trọng:**
+          - **Cách kích hoạt:** Mỗi lần collection thay đổi cấu trúc (`add`, `remove`, `clear`), `modCount++`. Khi tạo iterator, `expectedModCount = modCount`. Trước mỗi `next()` và `remove()` (nếu iterator tự `remove()` thì cập nhật cả hai), nó kiểm tra `if (modCount != expectedModCount) throw new ConcurrentModificationException();`.
+          - **3 giới hạn không được ngộ nhận:**
+            1. **Không `volatile` / không đồng bộ:** Trong môi trường đa luồng, luồng đọc có thể nhìn thấy `modCount` cũ trong CPU cache và không hề phát hiện luồng kia đã sửa collection!
+            2. **Có thể bỏ sót phần tử cuối:** Nếu xóa đúng phần tử làm `cursor == size`, `hasNext()` trả `false` trước khi `next()` kịp chạy `checkForComodification()`.
+            3. **Chỉ để phát hiện lỗi (fail early), không dùng để điều khiển luồng:** Tuyệt đối không viết `catch (ConcurrentModificationException)` để retry logic nghiệp vụ.
+
+          **Ví dụ minh họa:**
+          ```java
+          final void checkForComodification() {
+              if (modCount != expectedModCount)
+                  throw new ConcurrentModificationException();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Câu hỏi xoáy phỏng vấn:* *"Tại sao `ConcurrentModificationException` vẫn xảy ra ngay cả trong ứng dụng **chỉ có 1 luồng**?"* -> Vì tên gọi hơi gây hiểu nhầm: nó báo hiệu **cùng lúc vừa duyệt vừa sửa cấu trúc collection** (thường xảy ra ngay trong 1 thread do sửa trực tiếp collection trong `for-each`), chứ không chỉ do đa luồng!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt thay đổi cấu trúc collection với cập nhật giá trị phần tử khi xét tính hợp lệ của iterator như thế nào?"
+        knowledge: "Định nghĩa Structural Modification theo đặc tả Java Collections: thêm hoặc xóa phần tử, hoặc thay đổi kích thước/cấu trúc bảng băm/mảng khiến lượt duyệt có thể sai lệch mới tăng `modCount`; còn ghi đè giá trị phần tử tại vị trí đang có (như `List.set` hoặc đổi thuộc tính bên trong đối tượng) không làm thay đổi cấu trúc nên không kích hoạt fail-fast."
+        answer: |
+          **Trả lời trực diện:**
+          Theo đặc tả Java Collections, chỉ **thay đổi cấu trúc (Structural Modification)** — tức là thêm/xóa phần tử hoặc sắp xếp lại cấu trúc lưu trữ khiến thứ tự/số lượng phần tử bị dịch chuyển — mới tăng `modCount` và làm iterator mất hiệu lực; còn **cập nhật giá trị tại chỗ (`list.set(i, newVal)` hoặc sửa field của phần tử)** không làm thay đổi cấu trúc.
+
+          **Bảng phân biệt Structural Modification vs Value Update:**
+          | Thao tác | Có phải Structural Modification? | Tăng `modCount` / Gây CME? |
+          | --- | --- | --- |
+          | `list.add(x)`, `list.remove(x)`, `list.clear()`, `map.put(newKey, v)` | **Có** | **Có** — làm dịch vị trí hoặc rehash bảng băm |
+          | `list.sort(...)` | **Có** (đảo thứ tự vị trí) | **Có** (trong `ArrayList` tăng `modCount`) |
+          | `list.set(index, newValue)` | **Không** | **Không** — kích thước và khung vị trí giữ nguyên |
+          | `map.put(existingKey, newValue)` | **Không** | **Không** — chỉ thay value của khóa đã có |
+          | `item.setStatus(DONE)` | **Không** | **Không** — chỉ sửa nội dung đối tượng con |
+
+          **Ví dụ minh họa:**
+          ```java
+          Iterator<String> it = list.iterator(); // list = ["A", "B"]
+          list.set(1, "B_UPDATED");              // Cập nhật giá trị tại chỗ -> KHÔNG ném CME!
+          while (it.hasNext()) out.add(it.next()); // Kết quả: ["A", "B_UPDATED"]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Ngoại lệ tinh tế với `HashSet` / `TreeSet` / `HashMap` key:* Nếu bạn sửa thuộc tính của một đối tượng **đang làm khóa (key) trong `HashMap` hoặc phần tử của `HashSet`** làm thay đổi `hashCode()` hoặc `compareTo()` của nó, cấu trúc không tăng `modCount` nhưng khóa đó bị "lạc chỗ" trong bucket và không thể tìm thấy hay xóa được nữa!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Duyệt Đồng thời, Snapshot và Nhất quán Yếu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn dùng snapshot iterator khi cần một lượt duyệt ổn định bất chấp thay đổi bên ngoài như thế nào?"
+        knowledge: "Cơ chế Snapshot Iterator (chụp mảng bất biến hoặc copy-on-write tại thời điểm gọi `iterator()`): cung cấp góc nhìn nhất quán tại một thời điểm (point-in-time view) nên không ném `ConcurrentModificationException` và không cần giữ khóa trong lúc duyệt; đổi lại lượt duyệt không phản ánh các thay đổi phát sinh sau khi tạo iterator."
+        answer: |
+          **Trả lời trực diện:**
+          Ta chọn **Snapshot Iterator** (như `CopyOnWriteArrayList` hoặc tự chụp bản sao bất biến lúc gọi `iterator()`) khi yêu cầu bắt buộc một **góc nhìn nhất quán tại một thời điểm (point-in-time consistency)**, cần duyệt lâu mà **không giữ khóa** và **không bao giờ ném `ConcurrentModificationException`** dù bên ngoài đang thêm/xóa phần tử.
+
+          **Đặc tính & Khi nào nên chọn Snapshot Iterator:**
+          - **Cơ chế:** Lúc gọi `iterator()`, iterator giữ tham chiếu tới một mảng/bản chụp bất biến tại thời điểm đó; mọi thao tác ghi về sau tạo mảng mới nên không ảnh hưởng gì tới lượt duyệt đang chạy.
+          - **Phù hợp lý tưởng cho:** Danh sách Event Listener/Observer (trong khi gửi sự kiện tới các listener, một listener có thể tự hủy đăng ký chính nó mà không làm sập vòng lặp!), danh sách cấu hình đọc nhiều ít sửa.
+          - **Đánh đổi:** Lượt duyệt **không nhìn thấy các phần tử vừa thêm sau khi khởi tạo iterator**, và tốn chi phí bộ nhớ sao chép.
+
+          **Ví dụ minh họa:**
+          ```java
+          List<Runnable> listeners = new CopyOnWriteArrayList<>(List.of(l1, l2));
+          for (Runnable listener : listeners) {
+              listeners.remove(listener); // Tự gỡ đăng ký ngay trong khi duyệt -> KHÔNG lỗi CME!
+              listener.run();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý hợp đồng `remove()` trên Snapshot Iterator:* Iterator của `CopyOnWriteArrayList` **không hỗ trợ `it.remove()`** (ném `UnsupportedOperationException`) vì nó chỉ duyệt trên ảnh chụp chỉ đọc tại thời điểm tạo.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ cân nhắc chi phí sao chép bộ nhớ khi dùng snapshot iterator cho dữ liệu lớn ra sao?"
+        knowledge: "Đánh đổi bộ nhớ và chi phí sao chép `O(n)`: tạo bản sao toàn bộ tập hợp ở mỗi lần duyệt (hoặc mỗi lần ghi với Copy-On-Write) gây áp lực GC và tăng độ trễ đáng kể khi kích thước lớn hoặc ghi thường xuyên; cần cân nhắc dùng paging/chunking, cấu trúc dữ liệu bền vững (persistent/immutable sharing) hoặc weak consistency."
+        answer: |
+          **Trả lời trực diện:**
+          Khi tập dữ liệu lớn (`N` hàng chục nghìn đến hàng triệu phần tử) hoặc tần suất ghi cao, Snapshot Iterator gây chi phí **copy toàn mảng `O(N)` và áp lực GC khổng lồ** — lúc này cần cân nhắc thay thế bằng **Weakly Consistent Iterator**, **Structural Sharing (Persistent Data Structure)** hoặc **Keyset Paging**.
+
+          **Phân tích chi phí theo hai biến thể Snapshot:**
+          - **Copy-on-Iterate (`new ArrayList<>(source).iterator()`):** Mỗi lần duyệt tốn `O(N)` RAM tạm; nếu `100` request/giây cùng duyệt danh sách `100.000` phần tử -> tạo hàng GB rác mỗi giây.
+          - **Copy-on-Write (`CopyOnWriteArrayList`):** Mỗi lần ghi (`add`/`remove`) sao chép toàn bộ mảng `O(N)`; nếu thêm `10.000` phần tử bằng vòng lặp `for`, tổng số phép copy lên tới **`O(N^2)`**!
+
+          **Giải pháp thay thế khi dữ liệu lớn:**
+          - Dùng **`ConcurrentHashMap` / `ConcurrentLinkedQueue`** (nhất quán yếu, `O(1)` không copy toàn tập) nếu không cần point-in-time snapshot tuyệt đối.
+          - Dùng **Persistent Tree / Chunked Immutable List** để chia sẻ các nhánh không đổi khi cần snapshot rẻ.
+
+          **Ví dụ minh họa (Tránh `CopyOnWriteArrayList.add()` lẻ tẻ trong vòng lặp):**
+          ```java
+          // Nạp hàng loạt bằng addAll() (chỉ copy mảng 1 lần) thay vì add() N lần (copy N lần -> O(N^2))
+          cowList.addAll(batchItems);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Quy tắc kiểm tra nhanh:* Snapshot chỉ phù hợp khi **kích thước tập hợp nhỏ/vừa** và tỷ lệ **đọc >> ghi** (ví dụ `> 95%` đọc, `< 5%` ghi).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt iterator fail-fast với iterator có tính nhất quán yếu trong các collection đồng thời của Java như thế nào?"
+        knowledge: "So sánh Fail-Fast (`ArrayList`, `HashMap`: phát hiện thay đổi cấu trúc qua `modCount` và ném `ConcurrentModificationException`) với Weakly Consistent (`ConcurrentHashMap`, `ConcurrentLinkedQueue`: không bao giờ ném `ConcurrentModificationException`, đảm bảo thấy các phần tử tồn tại lúc khởi tạo và có thể thấy một phần cập nhật sau đó mà không trùng lặp)."
+        answer: |
+          **Trả lời trực diện:**
+          **Fail-Fast Iterator** (`ArrayList`, `HashMap`) cố gắng phát hiện thay đổi cấu trúc bên ngoài để ném ngay `ConcurrentModificationException`; trong khi **Weakly Consistent Iterator** (`ConcurrentHashMap`, `ConcurrentLinkedQueue`) cho phép đọc song song với ghi mà **không bao giờ ném `ConcurrentModificationException`**.
+
+          **Bảng so sánh Fail-Fast vs Weakly Consistent vs Snapshot:**
+          | Tiêu chí | Fail-Fast (`ArrayList`, `HashMap`) | Weakly Consistent (`ConcurrentHashMap`) | Snapshot (`CopyOnWriteArrayList`) |
+          | --- | --- | --- | --- |
+          | **Khi collection bị sửa lúc duyệt** | Ném `ConcurrentModificationException` (best-effort) | Không ném lỗi; tiếp tục duyệt an toàn | Không ném lỗi; duyệt ảnh chụp cũ lúc khởi tạo |
+          | **Phần tử bảo đảm nhìn thấy** | Không an toàn nếu sửa đồng thời | Thấy mọi phần tử tồn tại lúc tạo iterator (trừ khi bị xóa); *có thể* thấy phần tử mới thêm sau đó, không trùng lặp | Đúng 100% tập phần tử tại thời điểm tạo iterator |
+          | **Chi phí bộ nhớ phụ** | `O(1)` | `O(1)` | `O(N)` mỗi lần ghi |
+
+          **Ví dụ minh họa:**
+          ```java
+          ConcurrentHashMap<String, Integer> map = new ConcurrentHashMap<>();
+          map.put("A", 1);
+          for (String k : map.keySet()) {
+              map.put("B", 2); // Hợp lệ: không ném CME; "B" có thể xuất hiện hoặc không tùy vị trí bucket
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Hiểu đúng ngữ nghĩa Weakly Consistent:* Nó **không cam kết** nhìn thấy 100% mọi thay đổi xảy ra sau lúc tạo `iterator()`, cũng không cam kết bất biến point-in-time hoàn toàn — nó chỉ đảm bảo an toàn cấu trúc, không kẹt, không lặp trùng phần tử và phản ánh trạng thái tại một thời điểm nào đó kể từ khi tạo iterator.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định liệu iterator của một collection có thể được dùng an toàn bởi nhiều luồng hay không bằng những tiêu chí nào?"
+        knowledge: "Phân biệt an toàn của Collection với an toàn của từng thực thể Iterator: ngay cả với concurrent collection hoặc synchronized collection, bản thân một đối tượng `Iterator` chứa trạng thái con trỏ không đồng bộ và không thread-safe nếu nhiều luồng cùng gọi `next()`/`hasNext()` trên cùng thực thể (trừ trường hợp thiết kế đặc biệt có khóa riêng); mỗi luồng nên tạo iterator riêng."
+        answer: |
+          **Trả lời trực diện:**
+          Cần phân biệt rạch ròi: **collection thread-safe (`ConcurrentHashMap`, `CopyOnWriteArrayList`) KHÔNG làm cho một instance `Iterator` đơn lẻ trở nên thread-safe nếu nhiều luồng chia sẻ cùng một biến `it`**! Một instance `Iterator` tiêu chuẩn luôn chứa con trỏ trạng thái nội bộ nên **chỉ dùng trong 1 luồng**; muốn duyệt đa luồng, mỗi luồng phải tự gọi `collection.iterator()` riêng (hoặc dùng `Spliterator`).
+
+          **3 tiêu chí đánh giá an toàn đa luồng cho Iterator:**
+          - **1. Phạm vi sở hữu instance `Iterator` (Thread Confinement):** Nếu `Iterator` được tạo cục bộ trong phương thức của 1 thread (`for (T x : concurrentMap.values())`), mỗi thread có `cursor` riêng nên an toàn; nếu chia sẻ 1 `Iterator` qua nhiều thread -> race condition ngay (`hasNext()` đúng ở Thread A, Thread B gọi `next()` mất phần tử cuối khiến Thread A văng `NoSuchElementException`!).
+          - **2. Chính sách đồng bộ của `Collections.synchronizedList(...)`:** Đặc tả JDK ghi rõ *bắt buộc* phải bọc toàn bộ vòng lặp duyệt trong khối `synchronized (syncList) { ... }` vì `syncList.iterator()` **không** tự động khóa!
+          - **3. Khả năng chia phần song song (`Spliterator`):** Nếu mục tiêu là nhiều luồng chia nhau xử lý chung một tập dữ liệu, dùng `parallelStream()` / `Spliterator.trySplit()` thay vì chia sẻ 1 `Iterator`.
+
+          **Ví dụ minh họa (Hai luồng dùng sai vs đúng trên `ConcurrentLinkedQueue`):**
+          ```java
+          // SAI: 2 thread cùng gọi sharedIt.hasNext() / sharedIt.next() -> race condition!
+          // ĐÚNG: mỗi thread gọi queue.iterator() riêng, hoặc rút phần tử qua queue.poll() (thread-safe)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn kinh điển với `Collections.synchronizedList`:* Mọi phương thức `add()`, `get()`, `size()` của nó đều `synchronized`, nhưng **`iterator()` thì KHÔNG** — gọi `for (var x : syncList)` khi có thread khác đang `add()` vẫn ném `ConcurrentModificationException` như thường!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế cơ chế đồng bộ khi nhiều luồng cùng sửa collection trong lúc một luồng duyệt như thế nào?"
+        knowledge: "Các chiến lược đồng bộ hóa khi vừa đọc/duyệt vừa ghi đa luồng: giữ khóa đồng bộ bên ngoài (`synchronized` trên collection bọc `Collections.synchronizedList`) trong suốt lượt duyệt, hoặc chuyển sang concurrent collection có iterator nhất quán yếu (`ConcurrentHashMap`/`ConcurrentLinkedQueue`) hay cấu trúc copy-on-write/snapshot tùy yêu cầu nhất quán."
+        answer: |
+          **Trả lời trực diện:**
+          Tùy vào yêu cầu về **tính nhất quán** và **tỷ lệ đọc/ghi**, ta chọn một trong 3 cơ chế chuẩn: **(1) Khóa ngoài trong suốt lượt duyệt** (`synchronized` / `ReadWriteLock`), **(2) Concurrent Collection nhất quán yếu** (`ConcurrentHashMap` / `ConcurrentLinkedQueue`), hoặc **(3) Snapshot / `CopyOnWriteArrayList`**.
+
+          **Bảng chọn chiến lược đồng bộ khi vừa duyệt vừa ghi:**
+          | Yêu cầu bài toán | Cơ chế chọn | Cách triển khai |
+          | --- | --- | --- |
+          | **Cần ảnh chụp nhất quán tuyệt đối lúc duyệt, ít ghi** | `CopyOnWriteArrayList` hoặc Snapshot ngắn dưới lock | Khóa ngắn để copy/đọc tham chiếu mảng bất biến, rồi duyệt ngoài lock |
+          | **Cần thông lượng cao, vừa đọc vừa ghi liên tục, chấp nhận nhất quán yếu** | `ConcurrentHashMap` / `ConcurrentLinkedQueue` | Không khóa vòng lặp; dùng iterator nhất quán yếu |
+          | **Dùng collection chuẩn + Cần chặn mọi ghi trong lúc duyệt** | External Lock (`synchronized(list)` hoặc `ReadWriteLock`) | Luồng duyệt giữ khóa (`readLock` nếu dùng `ReadWriteLock`) xuyên suốt vòng lặp |
+
+          **Ví dụ minh họa (External lock ngắn kết hợp Snapshot để giảm thời gian giữ khóa):**
+          ```java
+          List<Item> snapshot;
+          synchronized (sharedList) {
+              snapshot = List.copyOf(sharedList); // Giữ lock chỉ trong lúc copy nhanh O(N)
+          }
+          for (Item item : snapshot) { processHeavy(item); } // Xử lý nặng hoàn toàn ngoài lock!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Mẹo tối ưu thực tế:* Nếu phần thân `processHeavy(item)` có gọi I/O hoặc mất nhiều mili-giây, **đừng giữ lock xuyên suốt vòng lặp**; hãy chụp nhanh snapshot (hoặc dùng `ConcurrentHashMap`) để không chặn toàn bộ luồng ghi khác.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá việc giữ khóa trong suốt lượt duyệt có thể làm giảm thông lượng hoặc gây deadlock ra sao?"
+        knowledge: "Rủi ro khóa thô (coarse-grained lock) khi giữ lock xuyên suốt vòng lặp duyệt: thời gian giữ khóa tỷ lệ thuận với số phần tử `O(n)` và chi phí xử lý từng phần tử bên trong vòng lặp, làm tắc nghẽn mọi luồng ghi khác; nếu thân vòng lặp gọi callback hoặc lấy thêm khóa khác, dễ tạo đảo ngược thứ tự khóa dẫn tới deadlock."
+        answer: |
+          **Trả lời trực diện:**
+          Giữ khóa (`synchronized` / `Lock`) xuyên suốt toàn bộ vòng lặp duyệt biến khóa thành **khóa thô kéo dài (coarse-grained long-held lock)**: làm **sụt giảm nghiêm trọng thông lượng ghi** (`O(N × workTime)`) và tạo nguy cơ **Deadlock** rất cao nếu thân vòng lặp gọi sang thành phần khác hoặc kích hoạt callback.
+
+          **Hai rủi ro vận hành nghiêm trọng:**
+          - **Nghẽn cổ chai thông lượng (Contention & Tail Latency):** Nếu danh sách có `10.000` phần tử và xử lý mỗi phần tử mất `1ms`, luồng duyệt giữ khóa tới **`10 giây`**, khiến mọi luồng khác muốn `add`/`remove` đều bị treo cứng trong 10 giây.
+          - **Deadlock do gọi mã ngoài (Alien Method / Lock Ordering Inversion):** Nếu bên trong vòng lặp đang giữ `LockA` mà gọi một listener/callback có nhu cầu lấy `LockB`, trong khi một luồng khác đang giữ `LockB` và cố thêm phần tử vào collection (cần `LockA`), hệ thống sẽ **treo vĩnh viễn (deadlock)**!
+
+          **Ví dụ minh họa (Vòng lặp gọi callback dưới khóa dễ gây Deadlock):**
+          ```java
+          // NGUY HIỂM: giữ lock trên listeners trong khi gọi listener.onEvent() (alien call!)
+          synchronized (listeners) {
+              for (Listener l : listeners) l.onEvent(ev); // Nếu l.onEvent() chạm lock khác -> Deadlock!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nguyên tắc "Open Call":* Tuyệt đối không gọi phương thức callback/external service (alien call) trong khi đang giữ khóa đồng bộ trên collection — luôn copy snapshot ra trước rồi mới duyệt gọi ở ngoài khóa, hoặc dùng `CopyOnWriteArrayList`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quyết định khi nào dùng CopyOnWriteArrayList để ưu tiên đọc nhiều hơn ghi trong quá trình duyệt như thế nào?"
+        knowledge: "Đặc tính `CopyOnWriteArrayList`: mọi thao tác ghi đều tạo bản sao mảng mới dưới khóa, còn lượt duyệt đọc trực tiếp trên mảng tham chiếu bất biến tại thời điểm tạo iterator mà không cần khóa và không ném `ConcurrentModificationException`; chỉ phù hợp khi số lượt đọc/duyệt áp đảo số lượt ghi và kích thước danh sách vừa phải (như danh sách listener)."
+        answer: |
+          **Trả lời trực diện:**
+          Ta chọn **`CopyOnWriteArrayList`** khi bài toán thỏa đồng thời 3 điều kiện: **(1) Tần suất đọc/duyệt áp đảo rất nhiều lần tần suất ghi**, **(2) Kích thước danh sách nhỏ hoặc vừa**, và **(3) Cần duyệt an toàn không khóa, không ném `ConcurrentModificationException`**.
+
+          **Cơ chế hoạt động & Đánh đổi:**
+          - **Khi ghi (`add`, `set`, `remove`):** Khóa lại, tạo một bản sao mảng hoàn toàn mới dài `N ± 1`, ghi vào mảng mới rồi hoán đổi tham chiếu `volatile` -> chi phí ghi **`O(N)`** thời gian và bộ nhớ.
+          - **Khi duyệt (`iterator()`):** Đọc thẳng vào mảng bất biến hiện tại (không cần bất kỳ khóa nào) -> duyệt cực nhanh, không bao giờ ném `CME`, an toàn cả khi gọi callback bên trong vòng lặp.
+
+          **Ví dụ minh họa (Use case kinh điển: Danh sách Event Listeners / Routing Rules):**
+          ```java
+          private final List<OrderListener> listeners = new CopyOnWriteArrayList<>();
+          public void publish(OrderEvent ev) {
+              for (OrderListener l : listeners) l.onOrderCreated(ev); // Duyệt không khóa, an toàn tuyệt đối
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Khi nào TUYỆT ĐỐI tránh `CopyOnWriteArrayList`?* Khi danh sách lớn (hàng chục nghìn phần tử trở lên) hoặc có thao tác ghi thường xuyên (như hàng đợi tác vụ, cache biến động liên tục), hoặc khi code cần gọi `iterator.remove()`!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "ListIterator và Các Trường hợp Đặc biệt"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích cách ListIterator hỗ trợ di chuyển tiến và lùi khác với Iterator thông thường ra sao?"
+        knowledge: "Mô hình con trỏ nằm giữa hai phần tử (between-elements cursor) của `java.util.ListIterator<E>`: khác với `Iterator` chỉ đi một chiều tiến và xóa, `ListIterator` cho phép đi hai chiều (`hasPrevious`/`previous` và `hasNext`/`next`), lấy chỉ số vị trí, đồng thời thay thế (`set`) và chèn (`add`) tại vị trí con trỏ."
+        answer: |
+          **Trả lời trực diện:**
+          Khác với `Iterator` chỉ tiến một chiều và chỉ hỗ trợ `remove()`, **`ListIterator<E>`** đặt con trỏ **nằm giữa hai phần tử**, cho phép di chuyển **hai chiều (tiến & lùi)** qua `next()`/`previous()`, tra cứu chỉ số (`nextIndex()`/`previousIndex()`), đồng thời hỗ trợ cả **thay thế (`set`)** và **chèn mới (`add`)** tại vị trí hiện tại.
+
+          **Bảng so sánh `Iterator` vs `ListIterator`:**
+          | Khả năng | `Iterator<E>` | `ListIterator<E>` |
+          | --- | --- | --- |
+          | **Áp dụng cho** | Mọi `Collection` (`List`, `Set`, `Queue`) | Chỉ `List` (truy cập theo thứ tự chỉ số/hai chiều) |
+          | **Chiều duyệt** | Một chiều tiến (`hasNext`/`next`) | Hai chiều (`hasNext`/`next` và `hasPrevious`/`previous`) |
+          | **Thao tác thay đổi** | Chỉ `remove()` | `remove()`, `set(E)`, `add(E)` |
+          | **Vị trí bắt đầu & chỉ số** | Luôn từ đầu, không có index | Có thể khởi tạo từ giữa (`list.listIterator(idx)`), có `nextIndex`/`previousIndex` |
+
+          **Ví dụ minh họa (Duyệt ngược từ cuối danh sách):**
+          ```java
+          ListIterator<String> it = list.listIterator(list.size()); // Đặt con trỏ ở cuối danh sách
+          while (it.hasPrevious()) {
+              System.out.println(it.previous());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy đổi chiều đột ngột:* Vì con trỏ nằm *giữa* các phần tử, nếu bạn vừa gọi `next()` (đi qua `A`) rồi gọi ngay `previous()`, nó sẽ trả về **chính phần tử `A` vừa đi qua**, chứ không phải phần tử đứng trước `A`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý nextIndex và previousIndex khi ListIterator ở đầu hoặc cuối danh sách như thế nào?"
+        knowledge: "Quy ước biên chỉ số trong hợp đồng `ListIterator`: ở đầu danh sách (cursor = 0), `previousIndex()` trả về `-1` và `nextIndex()` trả về `0`; ở cuối danh sách (cursor = `size`), `nextIndex()` trả về `list.size()` và `previousIndex()` trả về `size - 1`, giúp xác định chính xác vị trí chèn hoặc biên duyệt."
+        answer: |
+          **Trả lời trực diện:**
+          Theo hợp đồng chuẩn của `java.util.ListIterator`: khi con trỏ ở **đầu danh sách (`cursor = 0`)**, `previousIndex()` phải trả **`-1`** và `nextIndex()` trả **`0`**; khi ở **cuối danh sách (`cursor = size`)**, `nextIndex()` phải trả **`size`** (không ném ngoại lệ) và `previousIndex()` trả **`size - 1`**.
+
+          **Ý nghĩa quy ước hai đầu biên (cho danh sách kích thước `N`):**
+          - **Tại đầu danh sách (`cursor = 0`):** Không còn phần tử đứng trước -> `previousIndex() == -1`, `hasPrevious() == false`; nếu gọi `add(e)` sẽ chèn vào đúng chỉ số `0` (`nextIndex()`).
+          - **Tại cuối danh sách (`cursor = N`):** Không còn phần tử kế tiếp -> `nextIndex() == N`, `hasNext() == false`; nếu gọi `add(e)` sẽ chèn vào cuối danh sách tại chỉ số `N`.
+          - **Nếu danh sách rỗng (`N = 0`):** `cursor = 0` vừa là đầu vừa là cuối -> `previousIndex() == -1` và `nextIndex() == 0`.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Override public int nextIndex()     { return cursor; }
+          @Override public int previousIndex() { return cursor - 1; }
+          // Với list = ["X", "Y"] (size=2): đầu -> (-1, 0); cuối -> (1, 2)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý hợp đồng quan trọng:* `nextIndex()` và `previousIndex()` **không bao giờ ném `NoSuchElementException`** ở hai đầu biên — người dùng thường gọi `nextIndex()` để biết vị trí mà `add(e)` sẽ chèn vào.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm soát ngữ nghĩa của add, set và remove khi cài đặt một ListIterator có thể sửa danh sách ra sao?"
+        knowledge: "Hợp đồng trạng thái `lastReturned` trong `ListIterator`: `set(e)` và `remove()` chỉ hợp lệ sau `next()` hoặc `previous()` gần nhất và chưa bị ngắt bởi `add()` hay `remove()` trước đó (nếu vi phạm ném `IllegalStateException`); `add(e)` chèn phần tử ngay trước `next` (tăng cursor lên 1) và xóa trạng thái `lastReturned`."
+        answer: |
+          **Trả lời trực diện:**
+          Toàn bộ quy tắc hợp lệ của `add`, `set` và `remove` trong `ListIterator` xoay quanh trạng thái **`lastReturned`** (`-1` khi chưa có phần tử vừa đọc hoặc vừa bị vô hiệu hóa): **`set(e)` và `remove()` chỉ chạy khi `lastReturned != -1`**, còn **`add(e)` luôn chèn ngay trước `cursor`, tăng `cursor++` và đặt lại `lastReturned = -1`**.
+
+          **Bảng quy tắc chuyển trạng thái cho `set`, `remove`, `add`:**
+          | Thao tác | Điều kiện hợp lệ | Tác động lên `cursor` & `lastReturned` |
+          | --- | --- | --- |
+          | **`set(E e)`** | `lastReturned != -1` (sau `next`/`previous`, chưa gọi `add`/`remove`) | Ghi đè phần tử tại `lastReturned`; **giữ nguyên** `cursor` và `lastReturned` (có thể `set` nhiều lần) |
+          | **`remove()`** | `lastReturned != -1` | Xóa tại `lastReturned`; nếu trước đó là `next()` (`lastReturned < cursor`) thì `cursor = lastReturned`, nếu là `previous()` giữ `cursor`; đặt `lastReturned = -1` |
+          | **`add(E e)`** | Luôn hợp lệ (ở bất kỳ vị trí nào) | Chèn tại `cursor`, tăng `cursor++` (để `next()` không trả lại phần tử vừa chèn, nhưng `previous()` sẽ trả về nó); đặt **`lastReturned = -1`** |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Chặn gọi set() hoặc remove() ngay sau add():
+          public void add(E e) {
+              insertAt(cursor++, e);
+              lastReturned = -1; // Bắt buộc! Sau add() phải gọi next()/previous() mới được set()/remove()
+              expectedModCount = ++modCount;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phân biệt `remove()` sau `previous()` vs sau `next()`:* Nếu vừa gọi `next()` rồi `remove()`, phải lùi `cursor` đi 1; nhưng nếu vừa gọi `previous()` (trả về phần tử tại `cursor` sau khi đã giảm `cursor--`), khi `remove()` xóa đúng phần tử tại `lastReturned == cursor`, **`cursor` đã trỏ sẵn tới phần tử kế tiếp nên KHÔNG được giảm `cursor` nữa!**
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xây dựng iterator cho danh sách có phần tử null mà không nhầm null với tín hiệu hết phần tử như thế nào?"
+        knowledge: "Tách biệt giá trị phần tử với cờ báo kết thúc: không dùng `nextItem == null` làm điều kiện dừng trong `hasNext()` hay `next()`; luôn theo dõi bằng chỉ số/biến boolean tường minh (`cursor < size` hoặc `hasBufferedValue`) để phần tử có giá trị `null` vẫn được trả về hợp lệ bởi `next()`."
+        answer: |
+          **Trả lời trực diện:**
+          Để hỗ trợ phần tử `null` hợp lệ trong danh sách, **tuyệt đối không dùng giá trị `null` làm dấu hiệu kết thúc (`sentinel`)**; luôn tách riêng **trạng thái điều khiển** (dùng `cursor < size` hoặc biến `boolean hasBuffered` / `Optional` nội bộ) khỏi **giá trị phần tử**.
+
+          **Ba lỗi hay gặp khi có `null` & Cách xử lý:**
+          - **Trên mảng hoặc LinkedList:** Không viết `while (items[cursor] != null)` — hãy kiểm tra `cursor < size` (với mảng) hoặc `currentNode != null` (với nút liên kết, vì *node* khác `null` ngay cả khi `node.value == null`).
+          - **Trên Filtering / Lookahead Iterator:** Không dùng `if (nextItem != null) return true;` — hãy giữ hai biến `T bufferedItem;` và `boolean hasBuffered;` để phân biệt *"đang đệm phần tử có giá trị `null`"* (`hasBuffered = true, bufferedItem = null`) với *"chưa đệm/hết dữ liệu"* (`hasBuffered = false`).
+          - **Lưu ý với `ArrayDeque` / `ConcurrentHashMap`:** Một số collection của JDK không cho phép phần tử `null` (`List.of`, `ArrayDeque`, `ConcurrentHashMap`), nên không dùng `ArrayDeque` làm hàng đợi đệm lookahead nếu nguồn dữ liệu cho phép `null`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // ĐÚNG: tách biệt node != null với giá trị bên trong node.value (có thể là null!)
+          public boolean hasNext() { return currentNode != null; }
+          public T next() {
+              if (currentNode == null) throw new NoSuchElementException();
+              T value = currentNode.value; // Có thể là null hợp lệ
+              currentNode = currentNode.next;
+              return value;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý kiểm thử:* Luôn thêm ít nhất 1 test case với tập hợp `[null]`, `[ "A", null, "B" ]` cho mọi Iterator tự viết (đặc biệt là Lookahead/Filtering Iterator).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ định nghĩa thứ tự duyệt của một cấu trúc không có thứ tự tự nhiên để người dùng API không đưa ra giả định sai ra sao?"
+        knowledge: "Thiết kế hợp đồng thứ tự cho cấu trúc bất định (như Set/HashMap/Graph): tài liệu hóa rõ thứ tự là không bảo đảm ổn định (unspecified) hoặc chọn một thứ tự tất định (như thứ tự chèn, thứ tự khóa tự nhiên, BFS/DFS quy ước), tránh để người gọi phụ thuộc ngầm vào chi tiết băm nội bộ dễ vỡ khi resize hay đổi cấu trúc."
+        answer: |
+          **Trả lời trực diện:**
+          Với cấu trúc không có thứ tự tự nhiên (như bảng băm hay đồ thị), có hai lựa chọn hợp đồng API minh bạch: hoặc **công bố rõ thứ tự là bất định (unspecified / có thể đổi khi rehash)** để người gọi không phụ thuộc ngầm, hoặc **cam kết một thứ tự tất định tường minh** (như thứ tự chèn, thứ tự khóa tự nhiên, BFS/DFS theo quy ước).
+
+          **Cách tránh bẫy phụ thuộc ngầm (Hyrum's Law):**
+          - **Không để caller đoán mò từ hành vi hiện tại:** `HashSet`/`HashMap` ghi rõ trong Javadoc *"makes no guarantees as to the iteration order of the set; in particular, it does not guarantee that the order will remain constant over time"*.
+          - **Khi cần thứ tự tất định cho UI, test hoặc chữ ký hash:** Dùng cấu trúc giữ thứ tự rõ ràng như `LinkedHashSet`/`LinkedHashMap` (insertion order), `TreeSet` (sorted order), hoặc đặt tên phương thức tường minh như `breadthFirstIterator(startNode)`.
+          - **Trong Graph Iterator:** Quy ước rõ thứ tự duyệt các cạnh kề (ví dụ sắp theo ID đỉnh hoặc theo thứ tự thêm cạnh) để kết quả duyệt lặp lại được (reproducible).
+
+          **Ví dụ minh họa:**
+          ```java
+          /**
+           * Duyệt các thành phần trong túi lưu trữ. Thứ tự duyệt KHÔNG được bảo đảm cố định
+           * và có thể thay đổi khi thêm/xóa phần tử. Nếu cần thứ tự ổn định, gọi sortedIterator().
+           */
+          @Override public Iterator<T> iterator() { ... }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy kinh điển trong test:* Viết test `assertEquals(List.of("A", "B"), toList(myHashSet))` -> chạy qua trên JDK 17 nhưng gãy khi đổi sang JDK khác, đổi dung lượng khởi tạo hoặc kích hoạt rehash!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ cân nhắc cách xử lý khi một iterator duyệt vô hạn hoặc nguồn dữ liệu liên tục sinh phần tử như thế nào?"
+        knowledge: "Nguyên tắc cho Infinite / Unbounded Iterator: `hasNext()` luôn trả `true` nên không bao giờ được gọi các thao tác gom hết vào bộ nhớ (`toList`, `count`, `forEach` không điều kiện dừng); phải thiết kế hỗ trợ dừng sớm (short-circuiting như `limit`/ngưỡng điều kiện), kiểm soát rò rỉ tài nguyên và truyền tín hiệu hủy/timeout."
+        answer: |
+          **Trả lời trực diện:**
+          Với **Infinite / Unbounded Iterator** (như dãy Fibonacci, stream log realtime, bộ sinh ID), `hasNext()` luôn trả `true`; do đó tuyệt đối **không được chạy các thao tác thu thập toàn bộ** (`toList()`, `size()`, `forEach` không thoát), mà phải kết hợp **điều kiện dừng sớm (`limit` / `takeWhile`)**, **cơ chế hủy/timeout** và **giới hạn bộ nhớ đệm `O(1)`**.
+
+          **4 nguyên tắc an toàn cho Iterator vô hạn:**
+          - **Tính toán lười thực sự (`O(1)` bộ nhớ):** Chỉ giữ trạng thái tối thiểu hiện tại (ví dụ 2 số gần nhất cho Fibonacci), không lưu lại lịch sử các số đã sinh.
+          - **Bắt buộc có điều kiện dừng ở caller hoặc wrapper giới hạn:** Cung cấp `LimitedIterator(source, maxItems)` hoặc dùng `Stream.generate(...).limit(N)` để biến luồng vô hạn thành hữu hạn có kiểm soát.
+          - **Hỗ trợ tín hiệu ngắt / hủy (`Cancellation` / `Thread.interrupted()`):** Với nguồn đọc sự kiện liên tục (như Kafka/Socket stream), `hasNext()` hoặc vòng lặp kéo cần kiểm tra cờ `closed`/`cancelled` để thoát êm khi shutdown.
+          - **Tránh tràn số học (Overflow):** Nếu sinh chỉ số/dãy số vô hạn, cân nhắc dùng `BigInteger` hoặc phát hiện tràn số (`Math.addExact`) thay vì để tràn âm im lặng ở `long`.
+
+          **Ví dụ minh họa (`FibonacciIterator` giữ bộ nhớ `O(1)` kết hợp dừng sớm):**
+          ```java
+          public class FibonacciIterator implements Iterator<Long> {
+              private long a = 0, b = 1;
+              @Override public boolean hasNext() { return true; } // Vô hạn!
+              @Override public Long next() { long cur = a; a = b; b = Math.addExact(cur, b); return cur; }
+          }
+          // Caller luôn kết hợp giới hạn: for (int i = 0; i < 10 && fib.hasNext(); i++) ...
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Đưa một `Iterable` vô hạn vào hàm tiện ích chung `CollectionUtils.size(iterable)` hoặc `iterable.forEach(...)` không điều kiện dừng -> treo CPU vô tận hoặc `OutOfMemoryError`!
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Kiểm thử Trường hợp Biên, Xử lý Lỗi và Đánh đổi Thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử lượt duyệt một phần rồi tiếp tục để xác minh iterator không lặp hoặc bỏ sót phần tử ra sao?"
+        knowledge: "Kiểm thử trạng thái bảo toàn con trỏ giữa các nhịp kéo (pause-and-resume): gọi `next()` một số lần, xen kẽ `hasNext()` nhiều lần (hoặc đổi sang vòng lặp khác trên cùng iterator), rồi duyệt phần còn lại; đối chiếu toàn bộ chuỗi phần tử thu được phải khớp 1–1 với tập gốc theo đúng thứ tự."
+        answer: |
+          **Trả lời trực diện:**
+          Ta viết bài test **Pause-and-Resume** mô phỏng thực tế kéo gián đoạn: tạo một `Iterator`, gọi `next()` lấy `K` phần tử đầu, dừng lại gọi xen kẽ `hasNext()` nhiều lần (hoặc chuyển sang phương thức xử lý khác cầm cùng `Iterator`), rồi duyệt nốt phần còn lại và khẳng định **tổng hợp kết quả khớp 1-1 với danh sách gốc** — không lặp, không sót.
+
+          **Kịch bản kiểm thử Pause-and-Resume chuẩn:**
+          - **Giai đoạn 1:** Từ tập `[10, 20, 30, 40, 50]`, gọi `next()` 2 lần -> thu `[10, 20]`.
+          - **Giai đoạn 2 (Gây nhiễu kiểm tra):** Gọi `hasNext()` 3 lần liên tiếp -> phải luôn trả `true` mà không làm trôi mất `30`.
+          - **Giai đoạn 3 (Tiếp tục tới hết):** Duyệt phần còn lại bằng `while (it.hasNext())` -> thu `[30, 40, 50]`.
+          - **Khẳng định cuối:** Ghép 2 nửa thành `[10, 20, 30, 40, 50]`, `it.hasNext()` trả `false`, và gọi thêm `it.next()` ném `NoSuchElementException`.
+
+          **Ví dụ minh họa:**
+          ```java
+          List<Integer> collected = new ArrayList<>();
+          Iterator<Integer> it = dataset.iterator(); // [10, 20, 30, 40]
+          collected.add(it.next());
+          assertTrue(it.hasNext() && it.hasNext()); // Kiểm tra tạm dừng và hỏi nhiều lần
+          it.forEachRemaining(collected::add);
+          assertEquals(List.of(10, 20, 30, 40), collected);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nhớ kiểm tra cả `forEachRemaining(...)`!* Trong Java 8+, `Iterator` có thêm default method `forEachRemaining(Consumer)`; nếu bạn tự override `forEachRemaining` để tối ưu hiệu năng mà quên tôn trọng vị trí `cursor` hiện tại (lại duyệt từ `0` thay vì từ `cursor`), test pause-and-resume sẽ bắt gọn ngay lỗi lặp phần tử!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế unit test cho hasNext, next và remove ở các vị trí biên bằng dữ liệu tối thiểu như thế nào?"
+        knowledge: "Phân hoạch tương đương và giá trị biên tối thiểu: dùng tập dữ liệu 0 phần tử (rỗng), 1 phần tử (xóa phần tử duy nhất), 2–3 phần tử (xóa đầu, giữa, cuối), kiểm tra `next()` khi hết ném `NoSuchElementException`, gọi `remove()` trước `next()` hoặc hai lần liên tiếp ném `IllegalStateException`."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ cần các bộ dữ liệu tối thiểu có kích thước **`0`, `1` và `3` phần tử** là đủ phủ toàn bộ trường hợp biên của `hasNext()`, `next()` và `remove()` (xóa đầu, giữa, cuối và gọi sai thứ tự hợp đồng).
+
+          **Bộ ca test tối thiểu nhưng phủ đủ biên:**
+          | Tập mẫu | Kịch bản kiểm thử | Kết quả mong đợi |
+          | --- | --- | --- |
+          | **0 phần tử `[]`** | `hasNext()`, `next()`, `remove()` | `hasNext() == false`; `next()` ném `NoSuchElementException`; `remove()` ném `IllegalStateException` |
+          | **1 phần tử `[A]`** | `next()` -> `remove()` -> `hasNext()` -> `remove()` lần 2 | Trả `"A"`, collection còn `[]`, `hasNext() == false`; `remove()` lần 2 ném `IllegalStateException` |
+          | **3 phần tử `[A, B, C]`** | Test 3 nhánh riêng: xóa đầu (`A`), xóa giữa (`B`), xóa cuối (`C`) | Các phần tử còn lại tiếp tục được duyệt đủ và đúng thứ tự (`[B, C]`, `[A, C]`, `[A, B]`) |
+
+          **Ví dụ minh họa:**
+          ```java
+          Iterator<String> it = listOf("A").iterator();
+          assertThrows(IllegalStateException.class, it::remove); // Chưa gọi next()
+          assertEquals("A", it.next());
+          it.remove();
+          assertFalse(it.hasNext());
+          assertThrows(IllegalStateException.class, it::remove); // Gọi remove() 2 lần liên tiếp
+          assertThrows(NoSuchElementException.class, it::next);  // Hết phần tử
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Tại sao test `[A, B, C]` xóa đầu/giữa/cuối cực kỳ hiệu quả?* Nếu quên cập nhật `cursor` khi xóa trên mảng, ca xóa đầu (`A`) sẽ bỏ sót `B`; nếu quên xử lý con trỏ `tail` trong LinkedList, ca xóa cuối (`C`) sẽ gãy khi `add()` phần tử mới sau đó!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác minh hai iterator được tạo từ cùng aggregate có thể tiến độc lập và cho kết quả đúng ra sao?"
+        knowledge: "Kiểm thử tính độc lập trạng thái (State Isolation): khởi tạo `it1` và `it2` từ cùng một `Iterable`, bước `it1` đi trước một nửa, tiến `it2` xen kẽ hoặc lồng vòng lặp kép (cartesian product) và xác minh mỗi iterator duyệt trọn vẹn đúng số lượng và thứ tự phần tử mà không làm lệch vị trí của nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Ta kiểm chứng tính độc lập trạng thái bằng hai bài test trực tiếp: **(1) Duyệt xen kẽ (interleaved stepping)** với `it1` chạy trước rồi kéo xen kẽ `it1` và `it2` trên cùng một tập `[1, 2, 3]`, và **(2) Vòng lặp lồng nhau (nested `for-each`)** đối chiếu kết quả tích Đề-các thu được phải đủ `N × N` cặp đúng thứ tự.
+
+          **Các bước khẳng định trong test State Isolation:**
+          - **Test xen kẽ:** Tạo `it1 = agg.iterator()` và `it2 = agg.iterator()`. Kéo `it1.next()` -> `"1"`, `it1.next()` -> `"2"`; sau đó kéo `it2.next()` -> phải vẫn bắt đầu từ `"1"` (không bị nhảy sang `"3"`!).
+          - **Test cạn chéo:** Cho `it1` chạy hết tới `hasNext() == false`, kiểm tra `it2.hasNext()` vẫn là `true` và duyệt đủ phần còn lại.
+          - **Test vòng lặp lồng nhau:** Dùng hai vòng `for (T a : agg) for (T b : agg)` trên tập `3` phần tử để xác nhận thu đủ `9` cặp, không bị cắt ngắn ở vòng trong hay vòng ngoài.
+
+          **Ví dụ minh họa:**
+          ```java
+          Iterator<String> it1 = bag.iterator(); // bag = ["A", "B", "C"]
+          Iterator<String> it2 = bag.iterator();
+          assertEquals("A", it1.next());
+          assertEquals("B", it1.next());
+          assertEquals("A", it2.next()); // it2 hoàn toàn độc lập với tiến độ của it1
+          assertEquals("C", it1.next()); // it1 không bị it2 kéo lùi lại!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lỗi test này hay phát hiện nhất:* Khi ai đó tối ưu bộ nhớ sai cách bằng cách cho `aggregate.iterator()` trả về cùng một instance `this` (hoặc dùng `currentIndex` chung trên Aggregate / cờ `visited` chung trên node đồ thị), bài test xen kẽ sẽ sập ngay lập tức!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm thử iterator khi collection thay đổi giữa hai lần gọi next theo hợp đồng nhất quán đã chọn như thế nào?"
+        knowledge: "Kiểm thử hợp đồng đồng thời/thay đổi cấu trúc theo từng mô hình: với fail-fast kiểm tra thêm/xóa trực tiếp trên aggregate giữa hai lần `next()` phải ném `ConcurrentModificationException` (và kiểm tra ngoại lệ khi chỉ sửa bằng `iterator.remove()`); với snapshot/weakly-consistent xác minh không ném lỗi và phản ánh đúng góc nhìn cam kết."
+        answer: |
+          **Trả lời trực diện:**
+          Bài test phải đối chiếu chính xác **hợp đồng nhất quán đã công bố**: với **Fail-Fast** khẳng định sửa ngoài iterator giữa hai lần `next()` phải ném `ConcurrentModificationException` (còn sửa qua `it.remove()` thì thành công); với **Snapshot** khẳng định không ném lỗi và vẫn trả đúng ảnh chụp ban đầu.
+
+          **Kịch bản kiểm thử theo từng mô hình hợp đồng:**
+          | Mô hình hợp đồng | Hành động giữa 2 lần `next()` | Khẳng định (Assertion) bắt buộc |
+          | --- | --- | --- |
+          | **Fail-Fast** | Gọi `collection.add(...)` hoặc `collection.remove(...)` trực tiếp | Lần `it.next()` (và `it.remove()`) kế tiếp **phải ném `ConcurrentModificationException`**; ngược lại, chỉ xóa bằng `it.remove()` phải chạy sạch |
+          | **Snapshot** | Thêm/xóa trực tiếp trên `collection` | Không ném lỗi; các lần `it.next()` tiếp theo trả **đúng tập phần tử ban đầu** (không chứa phần tử mới thêm); `it.remove()` ném `UnsupportedOperationException` |
+          | **Weakly Consistent** | Một luồng khác `put`/`remove` song song | Không ném lỗi, không lặp trùng phần tử, kết thúc hữu hạn |
+
+          **Ví dụ minh họa (Test Fail-Fast):**
+          ```java
+          Iterator<String> it = myList.iterator(); // ["A", "B", "C"]
+          assertEquals("A", it.next());
+          myList.add("D"); // Sửa trực tiếp cấu trúc ngoài iterator!
+          assertThrows(ConcurrentModificationException.class, it::next);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nhớ test cả trường hợp hợp lệ:* Kiểm tra thêm rằng gọi `myList.set(1, "B2")` (sửa giá trị tại chỗ, không đổi cấu trúc) **không** làm fail-fast iterator ném `ConcurrentModificationException`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế kiểm thử cho iterator đọc theo trang khi nguồn dữ liệu trả trang rỗng, lỗi hoặc thay đổi thứ tự ra sao?"
+        knowledge: "Kiểm thử Paging Iterator với mock/fake data source: giả lập trang đầu rỗng, trang cuối thiếu phần tử (partial page), nguồn ném lỗi I/O ở trang thứ hai (kiểm tra lỗi truyền ra không bị nuốt và tài nguyên đóng sạch), và kịch bản trang sau trả dữ liệu bị lệch/trùng lặp để kiểm chứng logic cursor hoặc cảnh báo."
+        answer: |
+          **Trả lời trực diện:**
+          Ta tiêm một **Fake/Mock `PageSource`** vào `PagingIterator` để mô phỏng chủ động các kịch bản thực tế: **trang đầu rỗng**, **trang cuối thiếu phần tử (`size < pageSize`)**, **lỗi I/O/DB ở giữa trang 2**, và **dữ liệu nguồn bị dịch chuyển/chùng giữa hai trang**.
+
+          **5 ca kiểm thử trọng yếu cho Paging Iterator:**
+          - **Trang đầu rỗng (`[]`):** `hasNext()` trả `false` ngay và `PageSource` chỉ bị gọi đúng `1` lần.
+          - **Trang cuối chưa đầy (`pageSize = 3`, trang 1 có 3, trang 2 có 2):** Sau khi đọc hết 2 phần tử ở trang 2, `hasNext()` tự biết đã hết mà **không gọi dư thêm truy vấn trang 3 rỗng**.
+          - **Chẵn bội số `pageSize` (trang 1 có 3, trang 2 có 0):** Phải gọi sang trang 2 để phát hiện rỗng và dừng sạch.
+          - **Lỗi ở trang 2:** Mock ném ngoại lệ ở lần gọi trang thứ 2 -> kiểm chứng `it.hasNext()` / `it.next()` truyền nguyên ngoại lệ ra ngoài (không nuốt thành `false`) và đóng tài nguyên nguồn sạch sẽ.
+          - **Lệch dữ liệu khi chèn/xóa (Offset vs Keyset):** Kiểm tra cursor `lastSeenId` không bị đọc trùng phần tử khi chèn bản ghi mới vào đầu trang trước.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Spy PageSource đếm số lần query: với tổng 5 phần tử và pageSize=3 -> chỉ query đúng 2 lần!
+          assertEquals(List.of(1, 2, 3, 4, 5), collectAll(new KeysetPagingIterator<>(source, 3)));
+          assertEquals(2, source.queryCount());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Bẫy hay gặp ở `pageSize` chẵn:* Quên test trường hợp tổng số bản ghi chia hết cho `pageSize` (ví dụ `6` phần tử với `pageSize = 3`) -> trang 2 vẫn đủ 3 phần tử nên trang 3 trả về `[]` rỗng; nếu không kiểm tra `page.isEmpty()` ở trang 3 dễ văng `IndexOutOfBoundsException` khi lấy `lastSeenId`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt các lỗi do thuật toán duyệt với lỗi từ nguồn dữ liệu phía sau trong thông báo ngoại lệ như thế nào?"
+        knowledge: "Phân loại ngoại lệ rõ ràng theo trách nhiệm: vi phạm hợp đồng iterator của người gọi dùng ngoại lệ chuẩn (`NoSuchElementException`, `IllegalStateException`, `ConcurrentModificationException`), lỗi bất biến nội bộ thuật toán báo lỗi trạng thái rõ ràng, còn lỗi từ nguồn dữ liệu (IO/SQL/network) phải được giữ nguyên nguyên nhân gốc (cause) hoặc bọc kèm ngữ cảnh trang/vị trí."
+        answer: |
+          **Trả lời trực diện:**
+          Để dễ debug trong vận hành, phải phân tách rõ **3 nhóm ngoại lệ theo nguồn gốc trách nhiệm**: lỗi **caller sai hợp đồng** (dùng ngoại lệ chuẩn `Iterator`), lỗi **bất biến thuật toán duyệt** (`IllegalStateException` có ngữ cảnh con trỏ), và lỗi **nguồn dữ liệu I/O/DB** (bọc kèm nguyên nhân gốc `cause` và vị trí trang, tuyệt đối không biến thành `NoSuchElementException`).
+
+          **Bảng phân loại ngoại lệ chuẩn trong Iterator:**
+          | Nguồn gốc lỗi | Ngoại lệ nên ném | Không được nhầm với |
+          | --- | --- | --- |
+          | **Caller gọi sai hợp đồng** | `NoSuchElementException` (hết phần tử), `IllegalStateException` (remove sai lúc), `ConcurrentModificationException` | `IndexOutOfBoundsException` hay `NullPointerException` |
+          | **Lỗi nguồn dữ liệu (File, DB, HTTP)** | `UncheckedIOException` / `DataAccessException` giữ nguyên **`cause`** + ngữ cảnh (ví dụ `pageCursor`) | **Không** nuốt thành `return false` hay ném `NoSuchElementException` |
+          | **Lỗi logic thuật toán duyệt nội bộ** | `IllegalStateException` / `AssertionError` mô tả bất biến bị phá vỡ | Đổ lỗi cho nguồn dữ liệu |
+
+          **Ví dụ minh họa:**
+          ```java
+          try {
+              return pageSource.fetchAfter(lastSeenId);
+          } catch (IOException ioEx) {
+              throw new UncheckedIOException("Loi doc trang du lieu sau cursor=" + lastSeenId, ioEx);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Nguyên tắc cốt lõi:* Luôn giữ **`cause` (`new XxxException(msg, originalEx)`)** khi chuyển đổi checked exception của I/O/SQL sang unchecked exception trong `Iterator`, nếu không khi sự cố xảy ra trên production đội vận hành sẽ mất hoàn toàn root cause trong stack trace!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá khi nào việc tự xây dựng iterator làm hệ thống phức tạp hơn so với dùng collection hoặc API Java sẵn có ra sao?"
+        knowledge: "Nguyên tắc tránh Over-engineering (YAGNI): chỉ tự viết `Iterator` tùy chỉnh khi có cấu trúc lưu trữ đặc thù cần che giấu, cần duyệt lười/phân trang/lọc theo luồng mà không thể nạp hết vào RAM; nếu dữ liệu đã nằm trong `List`/`Set`/`Map` chuẩn thì ủy quyền `collection.iterator()`, `Collections.unmodifiableList(...)` hoặc `Stream` sẽ ít lỗi và dễ bảo trì hơn."
+        answer: |
+          **Trả lời trực diện:**
+          Không nên tự viết `Iterator` thủ công khi dữ liệu đã nằm gọn trong `List`/`Set`/`Map` chuẩn và vừa trong bộ nhớ; lúc đó hãy **ủy quyền cho `Collections.unmodifiableList(items).iterator()`** hoặc **dùng `Stream` API** để tránh tự tái phát minh bánh xe và giảm rủi ro bug con trỏ/fail-fast.
+
+          **Bảng quyết định Tự viết Iterator vs Dùng API Java sẵn có:**
+          | Tình huống | Nên tự viết `Iterator` hay dùng sẵn có? | Lý do |
+          | --- | --- | --- |
+          | **Dữ liệu bọc quanh `ArrayList` / `LinkedHashMap` sẵn** | **Dùng sẵn có** (`Collections.unmodifiableList(list).iterator()`) | Ít code, chuẩn xác sẵn `NoSuchElementException` & `modCount`, không cần tự test lại cơ chế cơ bản |
+          | **Lọc / Biến đổi tập hợp đã có trong RAM** | **Dùng `Stream` (`filter`/`map`)** | Khai báo gọn, dễ đọc hơn nhiều so với viết `FilteringIterator` thủ công |
+          | **Cấu trúc đặc thù (Tree/Graph), dữ liệu quá lớn cần Paging/Lazy I/O** | **Tự viết `Iterator` (hoặc `Spliterator`)** | Không nạp hết vào RAM được; cần cơ chế kéo lười từng bước hoặc che giấu cấu trúc node |
+
+          **Ví dụ minh họa (Ủy quyền gọn nhẹ khi chỉ muốn che giấu `List` nội bộ):**
+          ```java
+          public final class Playlist implements Iterable<Song> {
+              private final List<Song> songs = new ArrayList<>();
+              @Override public Iterator<Song> iterator() {
+                  return Collections.unmodifiableList(songs).iterator(); // Không cần tự viết lại ArrayIterator!
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - *Lưu ý với `Collections.unmodifiableList(songs).iterator()`:* Dù đã bọc `unmodifiableList` (chặn `it.remove()`), iterator của nó vẫn giữ nguyên **hành vi fail-fast** nếu `songs` gốc bị chỉnh sửa trong lúc client đang duyệt!
+        readmeRelated:
+          anchorList: []

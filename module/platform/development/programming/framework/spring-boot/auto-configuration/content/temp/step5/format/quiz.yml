@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ chế Auto-Configuration và Các Annotation Điều kiện"
+    questions:
+      - index: 0
+        question: "Điều gì khiến Spring Boot chọn áp dụng auto-configuration cho ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ dựa vào tên package chứa Application chính"
+            explanation: "Sai vì component scan bắt đầu từ package của lớp @SpringBootApplication, nhưng danh sách auto-configuration được nạp độc lập từ file imports và lọc qua các condition."
+          - id: B
+            answer: "Chỉ dựa vào số bean đang được Spring tạo ra"
+            explanation: "Sai vì Spring Boot không quyết định kích hoạt auto-configuration dựa trên tổng số bean đang có trong context."
+          - id: C
+            answer: "Đánh giá condition theo classpath, bean và property hiện có"
+            explanation: "Đúng vì Spring Boot đọc danh sách các lớp @AutoConfiguration rồi đánh giá từng @Conditional (như @ConditionalOnClass, @ConditionalOnMissingBean, @ConditionalOnProperty) dựa trên classpath, bean và Environment hiện tại."
+          - id: D
+            answer: "Dựa vào mọi dependency mà không kiểm tra condition"
+            explanation: "Sai vì nếu kích hoạt mù quáng mọi auto-configuration khi có dependency mà không xét condition sẽ gây xung đột bean và lỗi khởi động."
+        correctAnswerId: C
+      - index: 1
+        question: "@SpringBootApplication bao gồm cơ chế nào liên quan đến tự cấu hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế @Configuration bằng tất cả bean mặc định"
+            explanation: "Sai vì @SpringBootApplication tích hợp @SpringBootConfiguration (kế thừa @Configuration) để khai báo cấu hình ứng dụng, không thay thế bằng mọi bean mặc định."
+          - id: B
+            answer: "Bỏ qua các condition trong mọi starter dependency"
+            explanation: "Sai vì @SpringBootApplication vẫn thực thi đầy đủ quá trình đánh giá condition của các starter chứ không bỏ qua chúng."
+          - id: C
+            answer: "Vô hiệu việc khai báo @Bean trong cấu hình người dùng"
+            explanation: "Sai vì người dùng vẫn tự do khai báo @Bean trong lớp @Configuration của mình để tùy biến hoặc ghi đè bean mặc định."
+          - id: D
+            answer: "Kích hoạt @EnableAutoConfiguration cho ứng dụng"
+            explanation: "Đúng vì @SpringBootApplication là meta-annotation gộp @SpringBootConfiguration, @ComponentScan và @EnableAutoConfiguration (kích hoạt cơ chế nạp và lọc auto-configuration)."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi muốn cấu hình chỉ hoạt động nếu thư viện JDBC có mặt, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@ConditionalOnClass với lớp đại diện thư viện JDBC"
+            explanation: "Đúng vì @ConditionalOnClass({DataSource.class, JdbcTemplate.class}) kiểm tra sự tồn tại của lớp đại diện trên classpath trước khi kích hoạt cấu hình liên quan đến JDBC."
+          - id: B
+            answer: "@ConditionalOnBean với tên DataSource chưa được tạo"
+            explanation: "Sai vì @ConditionalOnBean kiểm tra bean đã đăng ký trong ApplicationContext chứ không kiểm tra sự hiện diện của thư viện trên classpath."
+          - id: C
+            answer: "@ConditionalOnProperty với tên package thư viện JDBC"
+            explanation: "Sai vì @ConditionalOnProperty kiểm tra giá trị cấu hình trong Environment, không nhận tên package của thư viện để kiểm tra classpath."
+          - id: D
+            answer: "@ConditionalOnResource với tên class Java cần kiểm tra"
+            explanation: "Sai vì @ConditionalOnResource kiểm tra sự tồn tại của file/resource theo đường dẫn (như classpath:config.xml), không phải annotation chuyên kiểm tra class thư viện."
+        correctAnswerId: A
+      - index: 3
+        question: "Để auto-configuration chỉ áp dụng khi một lớp KHÔNG có trên classpath, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@ConditionalOnMissingBean chỉ rõ kiểu lớp chưa tạo bean"
+            explanation: "Sai vì @ConditionalOnMissingBean kiểm tra sự vắng mặt của bean instance trong BeanFactory/ApplicationContext, còn class vẫn có thể đang tồn tại trên classpath."
+          - id: B
+            answer: "@ConditionalOnClass với lớp cần kiểm tra vắng mặt"
+            explanation: "Sai vì @ConditionalOnClass chỉ khớp khi lớp đó CÓ mặt trên classpath, ngược lại với yêu cầu vắng mặt."
+          - id: C
+            answer: "@ConditionalOnMissingClass chỉ rõ tên lớp cần vắng mặt"
+            explanation: "Đúng vì @ConditionalOnMissingClass nhận tên đầy đủ của class dạng String (để tránh ClassNotFoundException khi nạp annotation) và chỉ khớp khi class đó không tồn tại trên classpath."
+          - id: D
+            answer: "@ConditionalOnProperty với giá trị tên lớp bị thiếu"
+            explanation: "Sai vì @ConditionalOnProperty đọc khóa cấu hình từ Environment chứ không kiểm tra class trên classpath."
+        correctAnswerId: C
+      - index: 4
+        question: "Tại sao bean mặc định thường được đặt dưới @ConditionalOnMissingBean?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để xóa bean của ứng dụng sau khi startup hoàn tất"
+            explanation: "Sai vì @ConditionalOnMissingBean hoạt động ở giai đoạn đăng ký BeanDefinition trước khi hoàn tất startup, hoàn toàn không xóa bean của ứng dụng."
+          - id: B
+            answer: "Để vô hiệu hóa việc bind property cho bean tùy chỉnh"
+            explanation: "Sai vì bean tùy chỉnh của ứng dụng vẫn nhận giá trị property binding bình thường qua @ConfigurationProperties hoặc @Value."
+          - id: C
+            answer: "Để ép Spring tạo thêm bean dù đã có cùng kiểu"
+            explanation: "Sai vì mục đích của @ConditionalOnMissingBean là ngăn không tạo thêm bean mặc định khi đã có bean cùng kiểu/tên trong context."
+          - id: D
+            answer: "Để nhường chỗ khi ứng dụng đã có bean phù hợp về kiểu"
+            explanation: "Đúng vì @ConditionalOnMissingBean giúp auto-configuration tự động lùi lại (back-off) khi nhà phát triển đã chủ động định nghĩa bean tùy chỉnh cùng kiểu trong ứng dụng."
+        correctAnswerId: D
+      - index: 5
+        question: "@ConditionalOnBean phù hợp khi nào trong auto-configuration?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi bean cần tạo chỉ phụ thuộc class có trên classpath"
+            explanation: "Sai vì phụ thuộc class trên classpath được kiểm tra bằng @ConditionalOnClass, không phải @ConditionalOnBean."
+          - id: B
+            answer: "Khi bean cần tạo phụ thuộc key đã khai trong YAML"
+            explanation: "Sai vì kiểm tra key/giá trị trong YAML/Environment dùng @ConditionalOnProperty."
+          - id: C
+            answer: "Khi bean cần tạo chỉ được kích hoạt ngoài web app"
+            explanation: "Sai vì phân biệt môi trường non-web dùng @ConditionalOnNotWebApplication."
+          - id: D
+            answer: "Khi bean cần tạo phụ thuộc sự tồn tại của bean khác"
+            explanation: "Đúng vì @ConditionalOnBean kiểm tra trong BeanFactory đã có sẵn bean thuộc kiểu hoặc tên chỉ định hay chưa trước khi tạo bean phụ thuộc vào nó."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi cần một bean duy nhất đủ điều kiện autowire, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@ConditionalOnMissingBean theo tên mọi bean cùng kiểu"
+            explanation: "Sai vì @ConditionalOnMissingBean dùng để kiểm tra chưa tồn tại bean nào khớp điều kiện, trái với nhu cầu cần sẵn một ứng viên duy nhất để autowire."
+          - id: B
+            answer: "@ConditionalOnSingleCandidate theo kiểu bean được chọn"
+            explanation: "Đúng vì @ConditionalOnSingleCandidate khớp khi trong context có đúng một bean thuộc kiểu đó, hoặc có nhiều bean nhưng chỉ một bean được đánh dấu là @Primary (ứng viên autowire duy nhất)."
+          - id: C
+            answer: "@ConditionalOnClass theo class của bean ưu tiên"
+            explanation: "Sai vì @ConditionalOnClass chỉ kiểm tra class có trên classpath mà không biết có bao nhiêu bean instance trong context."
+          - id: D
+            answer: "@ConditionalOnProperty theo tên bean được đánh dấu"
+            explanation: "Sai vì @ConditionalOnProperty chỉ kiểm tra khóa cấu hình trong Environment chứ không giải quyết ứng viên autowire."
+        correctAnswerId: B
+      - index: 7
+        question: "@ConditionalOnProperty(prefix=\"app.cache\", name=\"enabled\", havingValue=\"true\") kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Property app.cache.enabled không tồn tại trong Environment"
+            explanation: "Sai vì condition này chỉ định havingValue=\"true\" (và matchIfMissing mặc định là false), nên property vắng mặt sẽ không khớp."
+          - id: B
+            answer: "Property app.cache.enabled có giá trị là true"
+            explanation: "Đúng vì prefix=\"app.cache\" và name=\"enabled\" ghép thành key app.cache.enabled, và havingValue=\"true\" yêu cầu giá trị của property này trong Environment phải khớp chuỗi \"true\"."
+          - id: C
+            answer: "Property enabled có bean cùng tên trong Spring context"
+            explanation: "Sai vì @ConditionalOnProperty đối chiếu với Spring Environment/PropertySources chứ không tìm bean cùng tên trong context."
+          - id: D
+            answer: "Property app.cache có class tên enabled trên classpath"
+            explanation: "Sai vì @ConditionalOnProperty không kiểm tra tên class trên classpath."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi matchIfMissing=true trong @ConditionalOnProperty, điều gì thay đổi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều kiện có thể khớp khi property được chỉ định vắng mặt"
+            explanation: "Đúng vì mặc định matchIfMissing=false khiến điều kiện trả về false nếu property chưa được khai báo; đặt matchIfMissing=true cho phép điều kiện vẫn khớp khi property không tồn tại (chỉ fail nếu property có mặt nhưng khác havingValue)."
+          - id: B
+            answer: "Điều kiện bỏ qua havingValue dù property có giá trị khác"
+            explanation: "Sai vì nếu property thực sự tồn tại với giá trị khác havingValue (ví dụ enabled=false khi havingValue=\"true\"), condition vẫn không khớp dù matchIfMissing=true."
+          - id: C
+            answer: "Điều kiện bắt buộc property tồn tại ở file application.yml"
+            explanation: "Sai vì matchIfMissing=true cho phép property vắng mặt hoàn toàn chứ không bắt buộc phải có trong application.yml."
+          - id: D
+            answer: "Điều kiện chỉ khớp khi property đến từ biến môi trường"
+            explanation: "Sai vì @ConditionalOnProperty đọc từ mọi PropertySource của Environment (YAML, properties, biến môi trường, command-line), không giới hạn ở biến môi trường."
+        correctAnswerId: A
+      - index: 9
+        question: "Mặc định, @ConditionalOnProperty có havingValue chưa chỉ định thường khớp khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Property vắng mặt và được mặc định là true"
+            explanation: "Sai vì mặc định matchIfMissing là false nên khi property vắng mặt, @ConditionalOnProperty không khớp."
+          - id: B
+            answer: "Property hiện diện với giá trị khác false trong Environment"
+            explanation: "Đúng vì khi không khai báo havingValue (và matchIfMissing mặc định false), điều kiện sẽ khớp miễn là property có tồn tại trong Environment và giá trị không phải chuỗi \"false\" (không phân biệt hoa thường)."
+          - id: C
+            answer: "Property có mặt và giá trị bắt buộc là true"
+            explanation: "Sai vì khi chưa chỉ định havingValue, các giá trị khác như \"yes\", \"1\" hoặc chuỗi rỗng đều được coi là hợp lệ miễn là khác \"false\"."
+          - id: D
+            answer: "Property có mặt và giá trị bắt buộc rỗng"
+            explanation: "Sai vì property mang giá trị khác rỗng (miễn khác \"false\") vẫn khớp khi chưa chỉ định havingValue."
+        correctAnswerId: B
+      - index: 10
+        question: "Trong @ConditionalOnProperty, prefix giúp thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lấy tên Java package dùng tìm kiếm bean cho condition"
+            explanation: "Sai vì prefix trong @ConditionalOnProperty là tiền tố tên thuộc tính cấu hình (ví dụ app.cache), không phải tên Java package."
+          - id: B
+            answer: "Quy định thứ tự ưu tiên của các PropertySource"
+            explanation: "Sai vì thứ tự ưu tiên các PropertySource do Spring Boot Environment quy định cố định, không bị thay đổi bởi thuộc tính prefix."
+          - id: C
+            answer: "Gắn prefix vào tên bean do @Bean tạo ra"
+            explanation: "Sai vì prefix không dùng để đặt tiền tố cho tên bean @Bean trong Spring container."
+          - id: D
+            answer: "Ghép prefix với name thành tên property cần kiểm tra"
+            explanation: "Đúng vì prefix (kết hợp dấu chấm) được ghép với từng phần tử trong name/value để tạo thành tên property đầy đủ cần tra cứu trong Environment."
+        correctAnswerId: D
+      - index: 11
+        question: "Khi cần điều kiện dựa trên sự tồn tại của file trên classpath, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@ConditionalOnClass với tên file được biên dịch"
+            explanation: "Sai vì @ConditionalOnClass kiểm tra khả năng nạp class Java từ classpath, không kiểm tra file tài nguyên bất kỳ."
+          - id: B
+            answer: "@ConditionalOnBean với nội dung resource làm tên"
+            explanation: "Sai vì @ConditionalOnBean kiểm tra bean trong Spring context, không nhận nội dung file resource."
+          - id: C
+            answer: "@ConditionalOnResource kiểm tra đường dẫn resource tồn tại"
+            explanation: "Đúng vì @ConditionalOnResource(resources = \"classpath:...\") sử dụng ResourceLoader để kiểm tra xem tệp tài nguyên theo đường dẫn chỉ định có tồn tại hay không."
+          - id: D
+            answer: "@ConditionalOnProperty với phần mở rộng của file"
+            explanation: "Sai vì @ConditionalOnProperty kiểm tra khóa cấu hình trong Environment chứ không quét file trên classpath theo phần mở rộng."
+        correctAnswerId: C
+      - index: 12
+        question: "@ConditionalOnWebApplication(type=SERVLET) nhằm giới hạn cấu hình cho đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Application context thuộc loại web servlet"
+            explanation: "Đúng vì Type.SERVLET giới hạn lớp/bean cấu hình chỉ áp dụng khi ứng dụng chạy với Servlet-based WebApplicationContext (ví dụ Spring MVC trên Tomcat/Jetty)."
+          - id: B
+            answer: "Application context thuộc loại web reactive"
+            explanation: "Sai vì ứng dụng web reactive (Spring WebFlux) tương ứng với Type.REACTIVE."
+          - id: C
+            answer: "Application context thuộc loại non-web"
+            explanation: "Sai vì ứng dụng non-web không thuộc nhóm SERVLET và sẽ bị condition này loại bỏ."
+          - id: D
+            answer: "Application context có WebClient nhưng non-web"
+            explanation: "Sai vì sự hiện diện của WebClient trong một ứng dụng non-web không biến context đó thành SERVLET web application."
+        correctAnswerId: A
+      - index: 13
+        question: "@ConditionalOnNotWebApplication thích hợp trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo cấu hình khi ứng dụng chạy server giao thức HTTP"
+            explanation: "Sai vì ứng dụng chạy HTTP server web (Servlet hoặc WebFlux) là web application nên @ConditionalOnNotWebApplication sẽ không khớp."
+          - id: B
+            answer: "Tạo cấu hình khi web app chưa khai báo controller nào"
+            explanation: "Sai vì chỉ cần context là WebApplicationContext thì @ConditionalOnNotWebApplication đã đánh giá false dù chưa có controller nào."
+          - id: C
+            answer: "Tạo cấu hình cho context không phải web application"
+            explanation: "Đúng vì @ConditionalOnNotWebApplication chỉ khớp khi ApplicationContext hiện tại không phải là ứng dụng web (ví dụ CLI runner, batch job hoặc worker nền không mở web server)."
+          - id: D
+            answer: "Tạo cấu hình khi thiếu bean ServletWebServerFactory"
+            explanation: "Sai vì condition này kiểm tra bản chất loại ApplicationContext (không phải Servlet/Reactive web app), không chỉ kiểm tra riêng bean ServletWebServerFactory."
+        correctAnswerId: C
+      - index: 14
+        question: "Khi muốn điều kiện phụ thuộc phiên bản runtime Java, nên dùng annotation nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@ConditionalOnClass với tên biến JAVA_HOME"
+            explanation: "Sai vì @ConditionalOnClass kiểm tra class Java trên classpath chứ không đọc biến môi trường JAVA_HOME."
+          - id: B
+            answer: "@ConditionalOnProperty với tên JDK vendor"
+            explanation: "Sai vì @ConditionalOnProperty chỉ đối chiếu property chuỗi trong Environment, không phân tích ngữ nghĩa version JDK qua Range."
+          - id: C
+            answer: "@ConditionalOnJava với phạm vi version phù hợp"
+            explanation: "Đúng vì @ConditionalOnJava(value = JavaVersion.SEVENTEEN, range = Range.EQUAL_OR_NEWER) cho phép bật cấu hình theo phiên bản Java đang chạy (bằng hoặc mới hơn, hoặc cũ hơn)."
+          - id: D
+            answer: "@ConditionalOnResource với file chứa java.version"
+            explanation: "Sai vì @ConditionalOnResource kiểm tra sự tồn tại của tệp tài nguyên theo đường dẫn chứ không phân tích phiên bản runtime Java."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Tạo Auto-Configuration, Starter và ConfigurationProperties"
+    questions:
+      - index: 0
+        question: "Trong Spring Boot hiện đại, file nào liệt kê class auto-configuration tự viết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "META-INF/spring.factories chứa mọi @Component trong ứng dụng"
+            explanation: "Sai vì từ Spring Boot 2.7/3.x, cơ chế đăng ký auto-configuration mới chuyển sang file AutoConfiguration.imports thay cho khóa EnableAutoConfiguration trong spring.factories, và không liệt kê mọi @Component."
+          - id: B
+            answer: "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports"
+            explanation: "Đúng vì từ Spring Boot 2.7 (và bắt buộc từ Spring Boot 3), các lớp @AutoConfiguration phải được khai báo mỗi dòng một FQCN trong META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports."
+          - id: C
+            answer: "META-INF/services/javax.sql.DataSource chứa lớp cấu hình"
+            explanation: "Sai vì META-INF/services/ là cơ chế ServiceLoader chuẩn của JDK (SPI), không phải nơi Spring Boot đọc danh sách auto-configuration."
+          - id: D
+            answer: "META-INF/spring/application.yml chứa tên cấu hình Java"
+            explanation: "Sai vì application.yml chứa thuộc tính cấu hình runtime của ứng dụng chứ không phải danh sách đăng ký auto-configuration."
+        correctAnswerId: B
+      - index: 1
+        question: "Vai trò của @AutoConfiguration trên một lớp cấu hình là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu lớp chỉ được kích hoạt bởi component scan"
+            explanation: "Sai vì lớp @AutoConfiguration được nạp thông qua AutoConfigurationImportSelector đọc file imports chứ không dựa vào component scan thông thường."
+          - id: B
+            answer: "Đánh dấu lớp cấu hình chỉ chứa bean prototype"
+            explanation: "Sai vì các bean trong lớp @AutoConfiguration vẫn là singleton theo mặc định (trừ khi chỉ định @Scope khác) và thường dùng proxyBeanMethods = false."
+          - id: C
+            answer: "Đánh dấu lớp tham gia cơ chế auto-configuration"
+            explanation: "Đúng vì @AutoConfiguration (từ Spring Boot 2.7+) đánh dấu lớp là cấu hình tự động chuyên biệt, hỗ trợ cấu hình thứ tự before/after và mặc định proxyBeanMethods = false để tối ưu hiệu năng."
+          - id: D
+            answer: "Đánh dấu lớp luôn thay thế cấu hình người dùng"
+            explanation: "Sai vì auto-configuration được thiết kế để nhường chỗ (back-off) cho cấu hình người dùng qua @ConditionalOnMissingBean chứ không ép buộc thay thế."
+        correctAnswerId: C
+      - index: 2
+        question: "Vì sao không nên chỉ trông chờ component scan để đăng ký thư viện auto-config?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Component scan tự bảo đảm đọc mọi file imports"
+            explanation: "Sai vì component scan chỉ quét các @Component trong base package và sub-package của ứng dụng, không tự động đọc file imports cho component scan."
+          - id: B
+            answer: "Component scan chỉ tìm lớp được đánh dấu @Bean"
+            explanation: "Sai vì component scan tìm các lớp gắn @Component/@Configuration/@Service..., không chỉ quét riêng annotation @Bean."
+          - id: C
+            answer: "Package thư viện nằm ngoài base package nên cần file imports"
+            explanation: "Đúng vì thư viện starter/auto-config thường nằm ở package hoàn toàn khác với package gốc của ứng dụng sử dụng, nên phải đăng ký trong AutoConfiguration.imports để @EnableAutoConfiguration nạp được."
+          - id: D
+            answer: "Auto-configuration chỉ tồn tại khi package cùng tên app"
+            explanation: "Sai vì mục tiêu của auto-configuration là dùng lại xuyên suốt nhiều ứng dụng có package khác nhau, không bắt buộc trùng tên package ứng dụng."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong một starter tùy chỉnh, artifact starter thường đảm nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thực thi riêng mọi BeanFactoryPostProcessor cho ứng dụng"
+            explanation: "Sai vì starter thông thường thậm chí là một artifact POM/JAR rỗng không chứa code Java hay BeanFactoryPostProcessor, chỉ đóng vai trò gom dependency."
+          - id: B
+            answer: "Tự cấu hình mọi bean ngay cả khi thiếu class cần thiết"
+            explanation: "Sai vì việc đánh giá điều kiện và tạo bean nằm ở module auto-configuration với các @Conditional, và sẽ tự bỏ qua nếu thiếu class cần thiết."
+          - id: C
+            answer: "Thay thế hoàn toàn module chứa logic auto-configuration"
+            explanation: "Sai vì trong thực hành chuẩn của Spring Boot, starter tách riêng hoặc kéo theo module auto-configuration qua dependency chứ không thay thế logic bên trong."
+          - id: D
+            answer: "Gom các dependency cần thiết để sử dụng tính năng"
+            explanation: "Đúng vì vai trò chính của một starter artifact (ví dụ my-feature-spring-boot-starter) là tổng hợp các dependency tương thích (thư viện lõi + module auto-configuration) vào một khai báo duy nhất."
+        correctAnswerId: D
+      - index: 4
+        question: "Sự khác nhau giữa starter và module auto-configuration thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Starter gom dependency; auto-config khai báo bean có điều kiện"
+            explanation: "Đúng vì theo quy ước kiến trúc Spring Boot, module starter đóng gói tập dependency cần thiết, còn module autoconfigure chứa các lớp @AutoConfiguration, @ConfigurationProperties và @Conditional khai báo bean."
+          - id: B
+            answer: "Starter khai báo condition; auto-config chỉ nạp library JAR"
+            explanation: "Sai vì hai vai trò bị đảo ngược: chính module auto-configuration mới khai báo condition và bean, còn starter kéo về các thư viện phụ thuộc."
+          - id: C
+            answer: "Starter chứa JobRepository; auto-config chỉ dùng Maven plugin"
+            explanation: "Sai vì JobRepository thuộc Spring Batch và Maven plugin là công cụ build, không phải ranh giới phân biệt starter và auto-configuration."
+          - id: D
+            answer: "Starter chỉ dùng runtime; auto-config chỉ dùng khi compile"
+            explanation: "Sai vì cả starter và auto-configuration đều tham gia cấu hình phụ thuộc lúc build/compile và thực thi lúc runtime."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi tạo bean cấu hình từ property có prefix rõ ràng, class nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Class @ConfigurationProperties có các field cần bind"
+            explanation: "Đúng vì @ConfigurationProperties(prefix = \"...\") ánh xạ có kiểu (type-safe binding) toàn bộ nhóm thuộc tính có chung tiền tố vào các trường của một POJO/record Java và hỗ trợ validation."
+          - id: B
+            answer: "Class @Value chỉ khai báo một bean không có field"
+            explanation: "Sai vì @Value chỉ tiêm rời rạc từng biểu thức/property riêng lẻ chứ không hỗ trợ ánh xạ cả cây cấu trúc có prefix hay relaxed binding như @ConfigurationProperties."
+          - id: C
+            answer: "Class @PropertySource được dùng như DTO dữ liệu"
+            explanation: "Sai vì @PropertySource dùng để chỉ định file nguồn thuộc tính nạp thêm vào Environment, không phải đối tượng DTO nhận binding."
+          - id: D
+            answer: "Class @ImportResource dùng để lưu property đã bind"
+            explanation: "Sai vì @ImportResource dùng để nạp file cấu hình Spring XML cũ, không liên quan đến binding property."
+        correctAnswerId: A
+      - index: 6
+        question: "Trong auto-configuration, cách bật bind class @ConfigurationProperties thích hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng @ConditionalOnClass cho kiểu DTO cần bind"
+            explanation: "Sai vì @ConditionalOnClass chỉ kiểm tra sự tồn tại của lớp trên classpath, không kích hoạt cơ chế đăng ký và bind cho lớp @ConfigurationProperties."
+          - id: B
+            answer: "Dùng @AutoConfiguration(before=...) để bắt đầu bind"
+            explanation: "Sai vì @AutoConfiguration(before=...) chỉ quy định thứ tự xử lý giữa các lớp auto-configuration với nhau."
+          - id: C
+            answer: "Dùng @EnableConfigurationProperties cho kiểu cấu hình"
+            explanation: "Đúng vì gắn @EnableConfigurationProperties(MyProperties.class) trên lớp @AutoConfiguration sẽ đăng ký MyProperties thành bean và kích hoạt bộ bind thuộc tính từ Environment vào bean đó."
+          - id: D
+            answer: "Dùng @ComponentScan cho package của thư viện model"
+            explanation: "Sai vì auto-configuration tránh dùng @ComponentScan lên package thư viện để không quét thừa các lớp ngoài ý muốn."
+        correctAnswerId: C
+      - index: 7
+        question: "Nếu user đã cấu hình bean DataSource phù hợp, auto-config DataSource nên ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lùi lại khi @ConditionalOnMissingBean không còn khớp"
+            explanation: "Đúng vì DataSourceAutoConfiguration sử dụng @ConditionalOnMissingBean({DataSource.class, XADataSource.class}) nên khi phát hiện bean DataSource của người dùng, cấu hình mặc định sẽ tự động lùi lại."
+          - id: B
+            answer: "Tạo thêm bean mặc định rồi ghi đè bean do user tạo"
+            explanation: "Sai vì mục tiêu của auto-configuration là tôn trọng cấu hình tường minh của người dùng, không tự ý tạo thêm bản mặc định để ghi đè."
+          - id: C
+            answer: "Xóa định nghĩa bean người dùng trước khi vào context"
+            explanation: "Sai vì Spring Boot không xóa BeanDefinition do người dùng khai báo để nhường cho bean auto-configuration."
+          - id: D
+            answer: "Giữ bean mặc định và bỏ các property của người dùng"
+            explanation: "Sai vì bean mặc định sẽ không được tạo, nhường hoàn toàn quyền kiểm soát cho bean DataSource của người dùng."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Kiểm thử với ApplicationContextRunner và Chẩn đoán Condition Report"
+    questions:
+      - index: 0
+        question: "Muốn kiểm thử riêng auto-configuration trong Spring Boot, công cụ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "SpringApplication.run để mở full server cho mỗi assert"
+            explanation: "Sai vì SpringApplication.run khởi động toàn bộ ứng dụng và server thật gây chậm, nặng và khó cô lập từng điều kiện classpath hay property của một lớp auto-configuration."
+          - id: B
+            answer: "RestTemplate để thay thế BeanFactory trong test"
+            explanation: "Sai vì RestTemplate là HTTP client, không phải công cụ chạy và kiểm tra ApplicationContext trong test."
+          - id: C
+            answer: "TestRestTemplate để tạo lại auto-config imports"
+            explanation: "Sai vì TestRestTemplate dùng để gửi HTTP request trong integration test web, không phải runner kiểm thử context cấu hình tự động."
+          - id: D
+            answer: "ApplicationContextRunner để chạy context tối giản"
+            explanation: "Đúng vì ApplicationContextRunner chạy một ApplicationContext nhẹ, không mở web server, cho phép nạp riêng lớp AutoConfigurations.of(...) và assert sự tồn tại của bean rất nhanh."
+        correctAnswerId: D
+      - index: 1
+        question: "ApplicationContextRunner.withPropertyValues(...) thường dùng nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nạp các class vào classpath mà không tạo ClassLoader"
+            explanation: "Sai vì withPropertyValues(...) chỉ nạp cấu hình thuộc tính vào Environment của test context, không chỉnh sửa ClassLoader hay nạp class."
+          - id: B
+            answer: "Chạy các biến thể property để kiểm tra condition"
+            explanation: "Đúng vì withPropertyValues(\"key=value\") mô phỏng các tổ hợp giá trị trong Environment (như bật/tắt feature flag, đổi cấu hình) để kiểm tra @ConditionalOnProperty và @ConfigurationProperties."
+          - id: C
+            answer: "Thay thế các bean đang tồn tại bằng proxy AOT"
+            explanation: "Sai vì withPropertyValues(...) không tạo proxy AOT cho các bean."
+          - id: D
+            answer: "Buộc toàn bộ context dùng môi trường reactive web"
+            explanation: "Sai vì muốn test ngữ cảnh reactive web cần dùng ReactiveWebApplicationContextRunner chứ không phải withPropertyValues(...)."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong ApplicationContextRunner, withUserConfiguration(...) dùng để kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay đổi classpath bằng danh sách dependency khác"
+            explanation: "Sai vì thay đổi classpath trong ApplicationContextRunner dùng withClassLoader(new FilteredClassLoader(...)), không phải withUserConfiguration(...)."
+          - id: B
+            answer: "Ảnh hưởng của cấu hình người dùng đến auto-config"
+            explanation: "Đúng vì withUserConfiguration(...) truyền vào các lớp @Configuration/@Bean giả lập cấu hình phía người dùng để kiểm chứng xem bean mặc định của auto-configuration có back-off hoặc tích hợp đúng hay không."
+          - id: C
+            answer: "Chỉ lấy thông số runtime của JVM để assert"
+            explanation: "Sai vì withUserConfiguration(...) đăng ký cấu hình Spring vào context chứ không phải hàm đọc thông số JVM."
+          - id: D
+            answer: "Khởi tạo HTTP client để gọi actuator conditions"
+            explanation: "Sai vì ApplicationContextRunner là test runner nội bộ cho Spring context, không khởi tạo HTTP client gọi Actuator."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong test auto-configuration, FilteredClassLoader giúp mô phỏng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ẩn lớp tùy chọn để thử điều kiện classpath khi thiếu"
+            explanation: "Đúng vì FilteredClassLoader chặn việc nạp các class/package chỉ định từ classpath test hiện có, giúp mô phỏng tình huống thư viện tùy chọn vắng mặt để test @ConditionalOnClass và @ConditionalOnMissingClass."
+          - id: B
+            answer: "Thiếu PropertySource tùy chọn trong Environment"
+            explanation: "Sai vì FilteredClassLoader tác động vào việc nạp class/resource của ClassLoader chứ không lọc PropertySource trong Environment."
+          - id: C
+            answer: "Thiếu request HTTP khi chưa vào servlet context"
+            explanation: "Sai vì FilteredClassLoader không mô phỏng HTTP request trong servlet context."
+          - id: D
+            answer: "Thiếu BeanDefinition do bean được đánh dấu lazy"
+            explanation: "Sai vì @Lazy chỉ trì hoãn khởi tạo bean instance chứ BeanDefinition vẫn tồn tại, không liên quan đến FilteredClassLoader."
+        correctAnswerId: A
+      - index: 4
+        question: "Test nào xác thực đúng @ConditionalOnMissingBean hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ user bean và assert context tạo hai bean cùng kiểu"
+            explanation: "Sai vì khi bỏ user bean, @ConditionalOnMissingBean chỉ tạo một bean mặc định duy nhất chứ không tạo hai bean cùng kiểu."
+          - id: B
+            answer: "Thêm user bean rồi kiểm tra bean mặc định lùi lại"
+            explanation: "Đúng vì kịch bản chuẩn để kiểm chứng @ConditionalOnMissingBean là đăng ký thêm user bean cùng kiểu qua withUserConfiguration(...), rồi assert context chỉ có đúng 1 bean và bean đó chính là bean của người dùng."
+          - id: C
+            answer: "Thêm classpath rồi assert mọi condition đều khớp"
+            explanation: "Sai vì sự có mặt của class trên classpath kiểm tra @ConditionalOnClass chứ không chứng minh cơ chế back-off của @ConditionalOnMissingBean."
+          - id: D
+            answer: "Thêm property rồi assert luôn có đúng hai bean"
+            explanation: "Sai vì @ConditionalOnMissingBean không nhằm tạo hai bean cùng kiểu khi thêm property."
+        correctAnswerId: B
+      - index: 5
+        question: "Nếu muốn kiểm tra auto-config tạo bean khi classpath hợp lệ, nên assert gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Context bắt buộc không chứa các bean người dùng"
+            explanation: "Sai vì context hoàn toàn có thể chứa đồng thời các bean khác hoặc bean cấu hình của người dùng; điều cần kiểm tra là bean auto-configuration mong đợi được tạo đúng."
+          - id: B
+            answer: "Context bắt buộc mở cổng HTTP cho mọi cấu hình"
+            explanation: "Sai vì ApplicationContextRunner mặc định chạy non-web context nhẹ và không mở cổng HTTP."
+          - id: C
+            answer: "Context có một bean dù condition property bị tắt"
+            explanation: "Sai vì nếu property bật auto-configuration bị tắt thì bean lẽ ra không được tạo."
+          - id: D
+            answer: "Context có bean dự kiến và khởi động không lỗi"
+            explanation: "Đúng vì với AssertableApplicationContext trong run(context -> ...), cần kiểm tra assertThat(context).hasNotFailed() và assertThat(context).hasSingleBean(...) (cùng các thuộc tính kỳ vọng của bean)."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi bật cờ debug lúc khởi động Spring Boot, lợi ích liên quan auto-config là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hiển thị condition evaluation report để chẩn đoán"
+            explanation: "Đúng vì truyền --debug hoặc đặt debug=true kích hoạt ConditionEvaluationReportLoggingListener in ra báo cáo Positive matches, Negative matches, Exclusions và Unconditional classes khi khởi động."
+          - id: B
+            answer: "Buộc toàn bộ condition trở thành true trong context"
+            explanation: "Sai vì bật debug chỉ hiển thị báo cáo chẩn đoán chứ không làm thay đổi kết quả đánh giá đúng/sai của các @Conditional."
+          - id: C
+            answer: "Tự tải dependency mới khi một class bị thiếu"
+            explanation: "Sai vì Spring Boot không tự tải dependency lúc runtime khi bật debug."
+          - id: D
+            answer: "Bỏ cơ chế back-off cho mọi bean mặc định"
+            explanation: "Sai vì cơ chế back-off (@ConditionalOnMissingBean) vẫn hoạt động bình thường dù bật cờ debug."
+        correctAnswerId: A
+      - index: 7
+        question: "Endpoint Actuator nào giúp xem condition report khi đã được bật và cấp quyền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Endpoint /actuator/beans chỉ hiển thị condition match"
+            explanation: "Sai vì /actuator/beans liệt kê danh sách các bean đã được tạo trong context và dependency giữa chúng, không hiển thị chi tiết condition match/non-match."
+          - id: B
+            answer: "Endpoint /actuator/configprops chỉ hiển thị condition match"
+            explanation: "Sai vì /actuator/configprops hiển thị thông tin ánh xạ các @ConfigurationProperties chứ không hiển thị condition evaluation report."
+          - id: C
+            answer: "Endpoint /actuator/conditions của ứng dụng"
+            explanation: "Đúng vì /actuator/conditions (ConditionsEndpoint) xuất toàn bộ ConditionEvaluationReport của các ApplicationContext theo dạng JSON gồm positiveMatches và negativeMatches."
+          - id: D
+            answer: "Endpoint /actuator/health tự liệt kê cả negative match"
+            explanation: "Sai vì /actuator/health tổng hợp trạng thái sức khỏe (UP/DOWN) của các HealthIndicator, không liệt kê negative match của auto-configuration."
+        correctAnswerId: C
+      - index: 8
+        question: "Trong condition report, negative match thường cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bean đã khởi tạo nhưng bị hủy khi context đóng"
+            explanation: "Sai vì bean bị hủy khi đóng context không nằm trong mục negative matches; negative matches ghi nhận ở giai đoạn đánh giá điều kiện lúc khởi tạo context."
+          - id: B
+            answer: "Điều kiện không thỏa cùng nguyên nhân tương ứng"
+            explanation: "Đúng vì mục Negative matches trong condition report liệt kê các lớp/phương thức auto-configuration không được áp dụng cùng lý do cụ thể (notMatched) như thiếu class trên classpath, thiếu property hoặc đã có user bean."
+          - id: C
+            answer: "Bean bị gọi hai lần trong quá trình xử lý request"
+            explanation: "Sai vì số lần gọi bean trong request là hành vi runtime của ứng dụng, không liên quan đến condition report."
+          - id: D
+            answer: "Một property đã được ghi đè bởi BeanFactoryPostProcessor"
+            explanation: "Sai vì ghi đè property bởi BeanFactoryPostProcessor không phải ý nghĩa của negative match trong condition report."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Loại trừ, Thứ tự xử lý và Tùy biến Auto-Configuration"
+    questions:
+      - index: 0
+        question: "Muốn loại trừ auto-configuration cụ thể ngay tại @SpringBootApplication, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng thuộc tính scanBasePackages với class cần loại"
+            explanation: "Sai vì scanBasePackages dùng để chỉ định các package cho @ComponentScan quét @Component, không dùng để loại trừ auto-configuration."
+          - id: B
+            answer: "Dùng thuộc tính exclude với class auto-configuration"
+            explanation: "Đúng vì @SpringBootApplication(exclude = {SomeAutoConfiguration.class}) (hoặc @EnableAutoConfiguration(exclude = ...)) cho phép chỉ định trực tiếp các lớp auto-configuration cần bỏ qua."
+          - id: C
+            answer: "Dùng thuộc tính proxyBeanMethods=false trên toàn app"
+            explanation: "Sai vì proxyBeanMethods = false tắt việc tạo proxy CGLIB cho các lời gọi nội bộ phương thức @Bean, không loại trừ auto-configuration."
+          - id: D
+            answer: "Dùng thuộc tính name với tên bean auto-config"
+            explanation: "Sai vì @SpringBootApplication không có thuộc tính name để loại trừ bean auto-configuration."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi không thể import class auto-config cần exclude ở source, phương án nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng @ConditionalOnMissingBean với tên của cả package"
+            explanation: "Sai vì @ConditionalOnMissingBean không nhận tên package để loại trừ một lớp auto-configuration khác."
+          - id: B
+            answer: "Dùng scanBasePackages để xóa class khỏi classpath"
+            explanation: "Sai vì scanBasePackages không thể xóa class khỏi classpath và cũng không kiểm soát danh sách AutoConfiguration.imports."
+          - id: C
+            answer: "Dùng excludeName với tên class đầy đủ dạng String"
+            explanation: "Đúng vì thuộc tính excludeName trên @SpringBootApplication/@EnableAutoConfiguration nhận mảng chuỗi tên đầy đủ (FQCN) của lớp auto-configuration, hữu ích khi lớp đó là package-private hoặc không có sẵn ở compile-time."
+          - id: D
+            answer: "Dùng @Import với bean name của lớp cần loại trừ"
+            explanation: "Sai vì @Import dùng để nạp thêm lớp cấu hình vào context chứ không loại trừ lớp auto-configuration."
+        correctAnswerId: C
+      - index: 2
+        question: "Không sửa annotation code, muốn exclude auto-config bằng cấu hình thì dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Property spring.autoconfigure.exclude với tên class đầy đủ"
+            explanation: "Đúng vì spring.autoconfigure.exclude nhận danh sách FQCN phân tách bằng dấu phẩy trong application.properties/yml (hoặc biến môi trường), giúp loại trừ auto-configuration theo từng môi trường mà không phải sửa code Java."
+          - id: B
+            answer: "Property spring.main.lazy-initialization với tên Bean"
+            explanation: "Sai vì spring.main.lazy-initialization chỉ bật chế độ khởi tạo trễ cho các bean chứ không loại trừ auto-configuration."
+          - id: C
+            answer: "Property spring.profiles.active với đường dẫn class JAR"
+            explanation: "Sai vì spring.profiles.active dùng để kích hoạt các Spring profile chứ không nhận đường dẫn JAR để exclude auto-config."
+          - id: D
+            answer: "Property management.endpoints.web.exposure.include"
+            explanation: "Sai vì management.endpoints.web.exposure.include cấu hình các endpoint Actuator được phơi bày qua HTTP."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi exclude một auto-configuration, hiệu lực chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa cả dependency chứa auto-configuration khỏi classpath"
+            explanation: "Sai vì exclude chỉ ngăn Spring Boot nạp lớp cấu hình tự động đó vào ApplicationContext; các thư viện JAR trong dependency vẫn nằm nguyên trên classpath."
+          - id: B
+            answer: "Gỡ mọi bean người dùng có cùng kiểu với default bean"
+            explanation: "Sai vì exclude không xóa các bean do người dùng tự khai báo trong ứng dụng."
+          - id: C
+            answer: "Buộc các auto-configuration khác bỏ qua điều kiện"
+            explanation: "Sai vì các auto-configuration khác vẫn trải qua quá trình đánh giá điều kiện bình thường."
+          - id: D
+            answer: "Chặn cấu hình tự động đó được áp dụng cho context"
+            explanation: "Đúng vì loại trừ một lớp auto-configuration khiến AutoConfigurationImportSelector bỏ qua lớp đó hoàn toàn nên các bean và cấu hình bên trong nó không được đăng ký vào context."
+        correctAnswerId: D
+      - index: 4
+        question: "@AutoConfiguration(after=SomeAutoConfiguration.class) chủ yếu ảnh hưởng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự thực thi mọi phương thức gọi trên bean ứng dụng"
+            explanation: "Sai vì @AutoConfiguration(after=...) chỉ điều chỉnh thứ tự xử lý giữa các lớp auto-configuration lúc nạp cấu hình, không điều khiển thứ tự gọi method trên bean."
+          - id: B
+            answer: "Thứ tự inject các tham số vào constructor của bean"
+            explanation: "Sai vì thứ tự inject tham số constructor được xác định theo chữ ký constructor của từng lớp Java."
+          - id: C
+            answer: "Thứ tự startup của các thread trong TaskExecutor"
+            explanation: "Sai vì thứ tự chạy thread trong TaskExecutor phụ thuộc vào bộ lập lịch luồng của OS/JVM."
+          - id: D
+            answer: "Thứ tự xử lý các class auto-configuration với nhau"
+            explanation: "Đúng vì thuộc tính after/before (hoặc @AutoConfigureAfter/@AutoConfigureBefore) sắp xếp thứ tự đánh giá và đăng ký BeanDefinition giữa các lớp auto-configuration, giúp @ConditionalOnBean/@ConditionalOnMissingBean nhìn thấy định nghĩa bean từ lớp chạy trước."
+        correctAnswerId: D
+      - index: 5
+        question: "Vì sao thứ tự auto-configuration không thay thế @DependsOn khi cần phụ thuộc init?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự cấu hình bảo đảm singleton khởi tạo đúng trình tự"
+            explanation: "Sai vì thứ tự sắp xếp lớp @Configuration/@AutoConfiguration chỉ quyết định thứ tự đăng ký BeanDefinition, không tự ép thứ tự khởi tạo runtime giữa hai bean độc lập."
+          - id: B
+            answer: "Thứ tự cấu hình không đồng nghĩa thứ tự khởi tạo bean"
+            explanation: "Đúng vì thứ tự nạp auto-configuration chi phối thời điểm đăng ký BeanDefinition (quan trọng cho đánh giá condition), còn thứ tự khởi tạo singleton thực tế lúc runtime phụ thuộc vào đồ thị dependency injection hoặc @DependsOn."
+          - id: C
+            answer: "Thứ tự cấu hình chỉ hoạt động với các bean prototype"
+            explanation: "Sai vì thứ tự cấu hình auto-configuration vẫn áp dụng cho lớp chứa bean singleton như bình thường."
+          - id: D
+            answer: "Thứ tự cấu hình tự thêm depends-on cho mọi bean"
+            explanation: "Sai vì @AutoConfiguration(after=...) không tự động chèn thuộc tính depends-on vào BeanDefinition của các bean bên trong."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi @ConditionalOnBean phụ thuộc bean từ một auto-config khác, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt condition vào runner để chờ toàn bộ request xong"
+            explanation: "Sai vì condition được đánh giá ngay trong giai đoạn khởi tạo ApplicationContext (BeanFactoryPostProcessor/ConfigurationClassPostProcessor), không chờ request."
+          - id: B
+            answer: "Đánh dấu bean phụ thuộc @Lazy để bỏ qua mọi condition"
+            explanation: "Sai vì đánh dấu @Lazy không giúp bỏ qua @ConditionalOnBean; nếu bean điều kiện chưa được đăng ký trước đó thì @ConditionalOnBean vẫn fail."
+          - id: C
+            answer: "Bật override mặc định để condition quét classpath lại"
+            explanation: "Sai vì cho phép bean overriding không làm condition nhìn thấy bean được đăng ký ở lớp auto-configuration xử lý sau."
+          - id: D
+            answer: "Thứ tự xử lý để condition thấy bean đã định nghĩa"
+            explanation: "Đúng vì @ConditionalOnBean kiểm tra các BeanDefinition hiện có tại thời điểm xử lý lớp cấu hình; nếu không đặt @AutoConfiguration(after = ...) đúng thứ tự, condition có thể chạy trước khi bean kia được đăng ký và đánh giá sai thành false."
+        correctAnswerId: D
+      - index: 7
+        question: "Để condition về classpath không buộc tải trực tiếp class tùy chọn, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt điều kiện class ở cấu hình riêng trước khi nạp bean"
+            explanation: "Đúng vì tách phương thức @Bean sử dụng kiểu tùy chọn sang một lớp @Configuration lồng (static nested class) hoặc cấu hình riêng có @ConditionalOnClass giúp tránh việc JVM nạp chữ ký phương thức chứa class không tồn tại và gây ArrayStoreException/NoClassDefFoundError khi đọc metadata."
+          - id: B
+            answer: "Đặt type tham số class thiếu vào method @Bean không điều kiện"
+            explanation: "Sai vì đưa thẳng kiểu tùy chọn vào chữ ký phương thức @Bean trên lớp cấu hình chính có thể khiến JVM/ASM phải resolve kiểu đó dù condition không khớp."
+          - id: C
+            answer: "Tạo một bean @Primary để Spring tự bỏ qua class thiếu"
+            explanation: "Sai vì @Primary chỉ giải quyết ưu tiên chọn bean khi có nhiều ứng viên, không ngăn lỗi thiếu class trên classpath."
+          - id: D
+            answer: "Tắt condition classpath rồi xử lý lỗi bằng @PostConstruct"
+            explanation: "Sai vì @PostConstruct chạy sau khi lớp đã được nạp và bean đã tạo; nếu thiếu class trên classpath thì đã lỗi từ bước nạp lớp hoặc tạo bean."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Property Binding, Tương thích, AOT và Chẩn đoán Startup"
+    questions:
+      - index: 0
+        question: "Khi một auto-config tạo bean chỉ nếu property enabled, trường hợp enabled=false cần kiểm thử gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Context tạo bean nhưng chuyển scope thành prototype"
+            explanation: "Sai vì khi condition @ConditionalOnProperty(..., havingValue=\"true\") đánh giá false do enabled=false, bean không được tạo chứ không bị đổi sang scope prototype."
+          - id: B
+            answer: "Context ghi đè property thành true sau khi khởi động"
+            explanation: "Sai vì context không tự ghi đè giá trị cấu hình của người dùng thành true."
+          - id: C
+            answer: "Context không chứa bean đó và vẫn khởi động hợp lệ"
+            explanation: "Đúng vì test cần xác nhận với ApplicationContextRunner rằng khi property enabled=false, assertThat(context).hasNotFailed() và assertThat(context).doesNotHaveBean(...) đều thỏa mãn."
+          - id: D
+            answer: "Context tự tạo bean khác cùng tên rồi ném exception"
+            explanation: "Sai vì tắt một tính năng qua property phải khiến ứng dụng bỏ qua bean đó một cách sạch sẽ, không được ném exception."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi dùng config property có tên dạng kebab-case, binding thường map sang kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trường Java camelCase trong @ConfigurationProperties"
+            explanation: "Đúng vì cơ chế relaxed binding của Spring Boot tự động ánh xạ các tên thuộc tính dạng kebab-case (ví dụ my-timeout-ms) trong YAML/properties sang trường camelCase (myTimeoutMs) trong @ConfigurationProperties."
+          - id: B
+            answer: "Tên bean Java phải trùng nguyên chuỗi kebab-case"
+            explanation: "Sai vì quy ước đặt tên biến/bean trong Java dùng camelCase và không cho phép dấu gạch ngang trong tên định danh Java."
+          - id: C
+            answer: "Tên class phải chứa dấu gạch ngang để Spring tìm thấy"
+            explanation: "Sai vì cú pháp ngôn ngữ Java không cho phép tên class chứa ký tự dấu gạch ngang (-)."
+          - id: D
+            answer: "Biến static không có setter trong mọi cấu hình bind"
+            explanation: "Sai vì @ConfigurationProperties bind vào các trường instance (hoặc constructor parameter với @ConstructorBinding/record), không bind vào biến static."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi thuộc tính bắt buộc sai kiểu dữ liệu, triệu chứng khi bind có thể là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bean được khởi tạo với kiểu đúng do JVM tự chuyển"
+            explanation: "Sai vì nếu chuỗi cấu hình không thể chuyển đổi sang kiểu đích (ví dụ \"abc\" vào trường Integer/Duration), JVM không thể tự ép kiểu hợp lệ."
+          - id: B
+            answer: "Classpath sẽ tự được thêm converter ở runtime"
+            explanation: "Sai vì Spring Boot không tự sinh converter mới ở runtime cho dữ liệu sai định dạng."
+          - id: C
+            answer: "Condition report sẽ thay thế property lỗi bằng default"
+            explanation: "Sai vì condition report chỉ ghi nhận trạng thái đánh giá condition, không âm thầm sửa giá trị property lỗi thành default."
+          - id: D
+            answer: "Lỗi binding hoặc validation khiến startup thất bại"
+            explanation: "Đúng vì cơ chế bind của @ConfigurationProperties sẽ ném BindException (hoặc BindValidationException nếu vi phạm Bean Validation như @NotNull/@Min), và FailureAnalyzer thường báo lỗi rõ ràng làm startup dừng an toàn."
+        correctAnswerId: D
+      - index: 3
+        question: "Để tránh việc auto-configuration tự ý ghi đè hành vi app, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc dùng bean mặc định bằng @Primary trên từng bean"
+            explanation: "Sai vì ép @Primary lên bean mặc định sẽ chiếm quyền ưu tiên ngay cả khi người dùng đã khai báo bean riêng, đi ngược nguyên tắc auto-configuration của Spring Boot."
+          - id: B
+            answer: "Xóa tất cả property bên ngoài trong lúc khởi động"
+            explanation: "Sai vì xóa các thuộc tính bên ngoài khiến người dùng không thể cấu hình hành vi qua application.yml hoặc biến môi trường."
+          - id: C
+            answer: "Cung cấp điểm tùy biến và để user bean được ưu tiên"
+            explanation: "Đúng vì thiết kế tốt phải tôn trọng cấu hình người dùng bằng @ConditionalOnMissingBean, cung cấp các Customizer callback (ví dụ RestClientCustomizer) và cho phép tùy biến qua @ConfigurationProperties."
+          - id: D
+            answer: "Cho bean thư viện cùng tên để luôn ghi đè bean user"
+            explanation: "Sai vì lợi dụng bean name trùng để ghi đè bean người dùng (đặc biệt khi allow-bean-definition-overriding mặc định là false từ Spring Boot 2.1+) sẽ gây lỗi hoặc hành vi khó lường."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong build native image, vì sao reflection của thư viện auto-config cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Native image tự hỗ trợ mọi class reflection lúc runtime"
+            explanation: "Sai vì GraalVM Native Image thực hiện phân tích tĩnh đóng kín (closed-world assumption) lúc build; các lời gọi reflection động không khai báo trước có thể thất bại lúc chạy."
+          - id: B
+            answer: "AOT có thể cần runtime hints cho reflection được sử dụng"
+            explanation: "Đúng vì ở chế độ AOT / Native Image, những lớp, constructor, method hoặc field được truy cập qua reflection động (ngoài những gì Spring AOT tự suy luận được) cần đăng ký RuntimeHints để GraalVM giữ lại metadata trong binary."
+          - id: C
+            answer: "Reflection chỉ ảnh hưởng JVM và không cần xét native"
+            explanation: "Sai vì reflection vẫn dùng phổ biến trong thư viện Java nhưng lại bị hạn chế nghiêm ngặt trong native image nếu thiếu metadata cấu hình."
+          - id: D
+            answer: "Reflection bắt buộc loại mọi @ConfigurationProperties"
+            explanation: "Sai vì @ConfigurationProperties vẫn hoạt động tốt trong Spring Boot AOT/native image vì trình xử lý AOT tự sinh mã binding và hints tương ứng."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi thư viện tạo proxy hoặc dùng resource trong native image, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc dùng @Primary thay cho mọi loại proxy runtime"
+            explanation: "Sai vì @Primary chỉ chỉ định bean ưu tiên khi inject, không thay thế được JDK dynamic proxy hoặc CGLIB proxy hay nạp tài nguyên file."
+          - id: B
+            answer: "Chỉ tăng heap trong JVM là đủ để hỗ trợ native"
+            explanation: "Sai vì lỗi thiếu resource hoặc proxy trong native image là do bị loại bỏ khỏi binary lúc AOT/build chứ không phải do thiếu heap JVM."
+          - id: C
+            answer: "Chỉ thêm property spring.autoconfigure.exclude"
+            explanation: "Sai vì spring.autoconfigure.exclude chỉ tắt luôn cả lớp auto-configuration đó thay vì giúp nó chạy đúng trong native image."
+          - id: D
+            answer: "Khai báo runtime hints tương ứng để hỗ trợ AOT"
+            explanation: "Đúng vì triển khai RuntimeHintsRegistrar (đăng ký qua @ImportRuntimeHints) để khai báo reflection, resource patterns, serialization hoặc JDK proxy hints giúp Spring AOT đóng gói đầy đủ cho native image."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi thử nghiệm tương thích auto-config qua nhiều phiên bản thư viện, trọng tâm là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đo tổng số bean tạo ra trên một classpath duy nhất"
+            explanation: "Sai vì kiểm thử trên một phiên bản/classpath duy nhất không phát hiện được lỗi vỡ tương thích khi ứng dụng nâng cấp hoặc thiếu thư viện tùy chọn."
+          - id: B
+            answer: "Kiểm tra matrix classpath, property, bean và startup"
+            explanation: "Đúng vì kiểm thử tương thích đa phiên bản cần ma trận tổ hợp các phiên bản thư viện/Spring Boot trên classpath cùng các kịch bản property và user bean để đảm bảo context khởi động sạch và tạo đúng bean."
+          - id: C
+            answer: "Chạy lại unit test của business service hiện có"
+            explanation: "Sai vì unit test của business service thường mock phần hạ tầng nên không kiểm tra được condition đánh giá lúc nạp auto-configuration."
+          - id: D
+            answer: "Đổi tên starter mà giữ nguyên phiên bản dependency"
+            explanation: "Sai vì đổi tên starter không kiểm chứng được sự tương thích API hay điều kiện classpath của auto-configuration."
+        correctAnswerId: B
+      - index: 7
+        question: "Nếu auto-config bị loại bởi condition khi startup, bước chẩn đoán đầu tiên nào tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đọc condition report và kiểm tra classpath, property, bean"
+            explanation: "Đúng vì ConditionEvaluationReport (qua --debug hoặc /actuator/conditions) cho thấy chính xác lớp/method bị loại ở Negative matches vì điều kiện nào (thiếu class, property sai giá trị hay đã có bean khác), từ đó đối chiếu trực tiếp classpath, Environment và bean."
+          - id: B
+            answer: "Tăng số lần retry khởi động để condition tự đổi"
+            explanation: "Sai vì condition là tất định theo classpath, Environment và BeanFactory tại lúc khởi động; retry khởi động sẽ cho ra kết quả y hệt."
+          - id: C
+            answer: "Tắt toàn bộ auto-config để xóa dữ liệu trong context"
+            explanation: "Sai vì tắt toàn bộ auto-configuration sẽ làm mất các cấu hình nền tảng cần thiết của ứng dụng thay vì tìm ra nguyên nhân một cấu hình bị loại."
+          - id: D
+            answer: "Đổi scope tất cả bean sang prototype để bỏ điều kiện"
+            explanation: "Sai vì đổi scope sang prototype không liên quan đến việc đánh giá @Conditional trên lớp hay phương thức @AutoConfiguration."
+        correctAnswerId: A

@@ -1,0 +1,1215 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khám phá hành vi: Three Amigos, ngôn ngữ chung và Example Mapping"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích BDD là một quá trình cộng tác khám phá hành vi phần mềm chứ không chỉ là viết test Gherkin như thế nào?"
+        knowledge: "Cần nắm 3 giai đoạn cốt lõi của BDD (Discovery – Formulation – Automation): Gherkin và công cụ tự động chỉ là phần cuối; giá trị chính của BDD nằm ở việc các vai trò cùng đối thoại bằng ví dụ cụ thể trước khi lập trình để xóa bỏ hiểu lầm về quy tắc nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          BDD (Behavior-Driven Development) là quy trình cộng tác giữa nghiệp vụ, phát triển và kiểm thử nhằm **khám phá và thống nhất hành vi hệ thống bằng ví dụ cụ thể trước khi viết mã**; viết Gherkin và chạy Cucumber chỉ là bước tự động hóa ở phần cuối, không phải bản chất của BDD.
+
+          **2. Cơ chế 3 giai đoạn cốt lõi của BDD**
+
+          | Giai đoạn | Mục tiêu chính | Đầu ra |
+          |---|---|---|
+          | **1. Discovery (Khám phá)** | Three Amigos đối thoại, dùng ví dụ cụ thể phát hiện quy tắc, ca biên và câu hỏi mở | Bảng Example Mapping / danh sách ví dụ |
+          | **2. Formulation (Diễn đạt)** | Chuyển các ví dụ đã thống nhất thành đặc tả đọc hiểu chung theo ngôn ngữ miền | Tài liệu Given–When–Then (Gherkin) |
+          | **3. Automation (Tự động hóa)** | Kết nối từng bước Gherkin vào mã kiểm thử để kiểm chứng liên tục | Bộ kiểm thử chạy trên CI & tài liệu sống |
+
+          **3. Ví dụ minh họa**
+          Một đội viết hàng trăm file `.feature` nhưng chỉ do QA viết sau khi Dev đã code xong -> thực chất là *automation muộn* chứ không phải BDD. Ngược lại, khi PO, Dev và QA ngồi 25 phút trước sprint để chốt ví dụ *"Đơn 500k của khách VIP giảm 10% còn 450k, đơn 499k giảm 0%"*, hiểu lầm được loại bỏ ngay từ bước **Discovery**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Cho rằng "dùng Cucumber = làm BDD". Có thể làm BDD rất hiệu quả chỉ với Discovery + Example Mapping mà chưa tự động hóa ngay, nhưng viết Gherkin sau khi code xong thì gần như mất hết giá trị cốt lõi của BDD.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt câu hỏi về giá trị và hành vi người dùng với câu hỏi về cách triển khai kỹ thuật khi bắt đầu một tính năng ra sao?"
+        knowledge: "Cần phân tách không gian vấn đề (mục tiêu, tác nhân, quy tắc đầu vào và kết quả quan sát được) khỏi không gian giải pháp (bảng cơ sở dữ liệu, endpoint, thư viện, giao diện chi tiết) để giữ cuộc thảo luận khám phá tập trung vào hành vi mang lại giá trị."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi bắt đầu tính năng, cần tách bạch **không gian vấn đề (What & Why — giá trị và hành vi người dùng quan sát được)** khỏi **không gian giải pháp (How — bảng DB, API endpoint, thuật toán hay bố cục UI)** để phiên khám phá không bị sa đà vào chi tiết kỹ thuật quá sớm.
+
+          **2. Bảng phân tách câu hỏi Khám phá hành vi vs Triển khai kỹ thuật**
+
+          | Chiều phân tích | Câu hỏi hành vi & giá trị (Làm rõ trước) | Câu hỏi triển khai kỹ thuật (Chốt sau) |
+          |---|---|---|
+          | **Trọng tâm** | Tác nhân nào, điều kiện nào, hệ quả nghiệp vụ gì? | Dùng bảng nào, endpoint REST hay Kafka, cache Redis ra sao? |
+          | **Người trả lời chính** | PO / BA / Domain Expert + QA + Dev | Tech Lead / Dev / Kiến trúc sư |
+          | **Ảnh hưởng lên đặc tả** | Trở thành quy tắc và ví dụ Given–When–Then | Nằm ở thiết kế kiến trúc và step definition adapter |
+
+          **3. Ví dụ minh họa**
+          - *Câu hỏi hành vi:* "Khi khách hàng hủy vé trước giờ khởi hành 24 giờ thì được hoàn 80% hay 100%, và thông báo hiển thị ra sao?"
+          - *Câu hỏi kỹ thuật (gác lại sang bước thiết kế):* "Bảng `refund_ledger` lưu số tiền theo kiểu `DECIMAL(12,2)` và gọi webhook cổng thanh toán đồng bộ hay bất đồng bộ?"
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Dev không nên im lặng ở phiên khám phá — Dev vẫn đặt câu hỏi kỹ thuật dưới góc độ **tính khả thi và ràng buộc dữ liệu** (ví dụ "hệ thống đối tác cần 5 phút mới trả kết quả, vậy hành vi người dùng khi chờ là gì?"), nhưng không bàn chi tiết code hay schema SQL.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ tổ chức buổi Three Amigos để nghiệp vụ, phát triển và kiểm thử cùng hiểu một quy tắc mới như thế nào?"
+        knowledge: "Cần nắm cấu trúc và nhịp độ buổi Three Amigos diễn ra ngắn gọn trước khi viết mã: chuẩn bị trước user story và tiêu chí sơ bộ, cùng đi qua các quy tắc chính, đặt câu hỏi làm rõ trường hợp biên bằng ví dụ cụ thể và chốt các câu hỏi mở cần xác minh."
+        answer: |
+          **1. Trả lời trực diện**
+          Một buổi **Three Amigos** hiệu quả cần ngắn gọn (khoảng 20–30 phút cho mỗi user story), diễn ra **trước khi bắt tay viết mã**, đi theo nhịp: rà mục tiêu story → bóc tách quy tắc → thử bằng ví dụ biên/ngoại lệ → chốt câu hỏi mở.
+
+          **2. Quy trình tổ chức buổi Three Amigos**
+          - **Trước buổi họp (5 phút đọc trước):** PO gửi trước user story và tiêu chí chấp nhận sơ bộ để Dev và QA đọc qua.
+          - **Trong buổi họp (20–30 phút):**
+            1. PO trình bày ngữ cảnh và giá trị mong muốn của story.
+            2. Cả ba liệt kê các quy tắc nghiệp vụ cốt lõi.
+            3. QA và Dev chất vấn từng quy tắc bằng **ví dụ dữ liệu cụ thể** (ca chuẩn, ca biên, ca lỗi).
+            4. Ghi nhận những điểm chưa rõ thành danh sách câu hỏi mở có người chịu trách nhiệm giải đáp.
+          - **Sau buổi họp:** Chỉ đưa story vào phát triển khi các câu hỏi chặn luồng chính đã được làm rõ; chuyển ví dụ chốt thành đặc tả Gherkin.
+
+          **3. Ví dụ minh họa**
+          Với story *"Áp dụng mã miễn phí vận chuyển"*:
+          ```text
+          Quy tắc 1: Đơn >= 300k được miễn phí ship -> VD: 300k => ship 0đ; 299k => ship 25k.
+          Quy tắc 2: Không áp dụng cho hàng cồng kềnh -> VD: Đơn 500k có tủ lạnh => vẫn tính phí ship.
+          Câu hỏi mở: Hàng cồng kềnh mua kèm hàng thường có tách đơn tính ship riêng không? (PO chốt trong ngày)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Gom cả 10–15 người vào họp suốt 2 tiếng như buổi sprint planning. Three Amigos chỉ nên có **3 đại diện** (hoặc nhóm nhỏ theo story) để đối thoại nhanh và giữ nhịp độ trước mỗi story.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ xác định trách nhiệm của từng vai trò trong Three Amigos mà không biến buổi thảo luận thành bước bàn giao tài liệu một chiều ra sao?"
+        knowledge: "Cần phân biệt góc nhìn đóng góp song hành của ba vai trò: đại diện nghiệp vụ làm rõ bài toán và mục tiêu; lập trình viên đặt câu hỏi về điều kiện, ràng buộc hệ thống và tính nhất quán; kiểm thử viên phản biện bằng các ca biên, ngoại lệ và rủi ro nhằm đồng kiến tạo hiểu biết chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh biến Three Amigos thành buổi PO đọc tài liệu còn Dev/QA ngồi chép, mỗi vai trò phải đóng góp một **góc nhìn phản biện song hành** để đồng kiến tạo hiểu biết chung (shared understanding) thay vì nhận bàn giao thụ động.
+
+          **2. Ma trận trách nhiệm song hành của Three Amigos**
+
+          | Vai trò | Câu hỏi trọng tâm đặt ra | Đóng góp giá trị riêng |
+          |---|---|---|
+          | **Nghiệp vụ (PO / BA)** | *Bài toán và giá trị là gì?* | Giải thích mục tiêu, ưu tiên, phân định quy tắc đúng/sai theo nghiệp vụ |
+          | **Phát triển (Dev)** | *Điều kiện, ràng buộc hệ thống và tính nhất quán ra sao?* | Phát hiện mâu thuẫn với trạng thái hiện tại, chi phí kỹ thuật và ca bất đồng bộ |
+          | **Kiểm thử (QA)** | *Điều gì có thể sai hoặc ở ranh giới?* | Đề xuất ca biên, dữ liệu rỗng/sai định dạng, ngoại lệ và kịch bản phá vỡ giả định |
+
+          **3. Ví dụ minh họa**
+          Khi PO nói *"Khách đổi điểm lấy voucher ngay"*:
+          - **PO** chốt mức đổi `100 điểm = 10.000đ`.
+          - **Dev** hỏi: *"Nếu điểm vừa bị trừ ở giao dịch khác 1 giây trước đó thì xử lý tranh chấp thế nào?"*
+          - **QA** hỏi: *"Nếu khách nhập số điểm lẻ như 99 điểm hoặc 0 điểm thì báo lỗi gì?"*
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Không có vai trò nào "ra lệnh" hay chỉ "nghe lệnh". Nếu thấy chỉ một người nói suốt 20 phút, đó là dấu hiệu của **bàn giao thác nước thu nhỏ (mini-waterfall handoff)** chứ không phải Three Amigos.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ phát hiện những thuật ngữ nghiệp vụ mà các thành viên đang dùng với ý nghĩa khác nhau và thống nhất chúng như thế nào?"
+        knowledge: "Cần vận dụng kỹ thuật khai phá ngôn ngữ chung (Ubiquitous Language): chú ý những từ đa nghĩa trong đối thoại (như 'hủy đơn', 'tài khoản kích hoạt'), yêu cầu minh họa bằng ví dụ dữ liệu thật để lộ sự khác biệt ngữ nghĩa rồi chuẩn hóa định nghĩa vào bảng thuật ngữ và tên bước."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách nhanh nhất để phát hiện sự lệch nghĩa thuật ngữ là **bắt mọi từ khóa trừu tượng hoặc đa nghĩa phải đi kèm ví dụ trạng thái dữ liệu thật**, rồi tách thành các thuật ngữ chính xác trong **Ngôn ngữ Chung (Ubiquitous Language)**.
+
+          **2. Cơ chế phát hiện và chuẩn hóa thuật ngữ**
+          - **Nhận diện tín hiệu mơ hồ:** Khi nghe các từ quá chung như *"hủy đơn"*, *"khách hàng hợp lệ"*, *"doanh thu"*, *"kích hoạt"* hoặc khi hai người gật đầu nhưng mô tả hệ quả khác nhau.
+          - **Kiểm tra bằng ví dụ cụ thể:** Hỏi thẳng *"Trong ví dụ đơn đã thanh toán qua thẻ, hành động này tạo trạng thái gì?"* để làm lộ ngay hai cách hiểu khác nhau.
+          - **Chuẩn hóa từ điển miền:** Tách một từ mơ hồ thành các khái niệm rõ ràng, cập nhật vào bảng thuật ngữ dùng chung cho cả hội thoại, Feature file và tên class/method.
+
+          **3. Ví dụ minh họa**
+          Thuật ngữ *"Hủy đơn"* bị hiểu 2 kiểu trong cùng buổi họp -> tách rõ bằng ví dụ:
+          ```text
+          - "Khách tự hủy trước khi đóng gói" -> trạng thái CANCELLED_BY_CUSTOMER (hoàn tiền tự động 100%).
+          - "Hệ thống hủy do hết hàng"       -> trạng thái VOIDED_OUT_OF_STOCK (hoàn tiền + tặng mã xin lỗi).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Thuật ngữ không thống nhất là nguyên nhân số 1 tạo lỗi logic ngầm dù mọi test đều xanh, vì Dev code theo nghĩa A còn QA viết test theo nghĩa B.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ sử dụng ngôn ngữ chung của miền nghiệp vụ để đặt tên kịch bản, bước và kết quả mong đợi ra sao?"
+        knowledge: "Cần nắm nguyên tắc diễn đạt đặc tả theo thuật ngữ miền: dùng động từ và danh từ nghiệp vụ nhất quán trong toàn bộ Feature, tên Scenario và các bước Given–When–Then, loại bỏ thuật ngữ kỹ thuật như thao tác chuột, bảng SQL hay mã HTTP trừ khi đó là yêu cầu nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Toàn bộ tên `Feature`, `Scenario` và từng bước `Given–When–Then` phải sử dụng **danh từ và động từ nhất quán của miền nghiệp vụ** (do chuyên gia nghiệp vụ đọc hiểu được ngay), tránh lọt thuật ngữ kỹ thuật như nút bấm HTML, tên bảng SQL hay mã HTTP.
+
+          **2. Nguyên tắc đặt tên theo Ngôn ngữ Chung**
+
+          | Thành phần | Cách viết kỹ thuật (Nên tránh) | Cách viết theo ngôn ngữ miền (Chuẩn BDD) |
+          |---|---|---|
+          | **Tên Scenario** | `Test POST /api/v1/loans returns 422` | `Từ chối hồ sơ vay khi tỷ lệ nợ vượt 50% thu nhập` |
+          | **Given / When** | `Chèn bản ghi vào bảng users, bấm #btnSubmit` | `Khách hàng có thu nhập 20 triệu nộp đơn vay trả góp 12 triệu/tháng` |
+          | **Then** | `Cột status trong DB là REJECTED` | `Hồ sơ bị từ chối với lý do "Vượt ngưỡng an toàn nợ"` |
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          Scenario: Tự động tạm khóa thẻ khi nhập sai mã PIN ba lần liên tiếp
+            Given thẻ thanh toán của khách hàng đang ở trạng thái "Hoạt động"
+            When khách hàng nhập sai mã PIN 3 lần liên tiếp
+            Then thẻ chuyển sang trạng thái "Tạm khóa"
+            And hệ thống gửi thông báo hướng dẫn mở khóa cho chủ thẻ
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Ngoại lệ thực tế:* Nếu bản thân sản phẩm là **Public API cho đối tác lập trình** (nơi mã lỗi `429 Too Many Requests` hoặc header `Retry-After` chính là ngôn ngữ nghiệp vụ của khách hàng sử dụng API), việc nhắc đến mã HTTP là hợp lý; ngược lại với ứng dụng nghiệp vụ thông thường thì tuyệt đối tránh.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ biến một user story nhiều cách hiểu thành các quy tắc và ví dụ cụ thể bằng Example Mapping như thế nào?"
+        knowledge: "Cần nắm quy trình thực hành Example Mapping trong thời lượng ngắn: xuất phát từ user story, liệt kê từng quy tắc nghiệp vụ tách biệt, gắn dưới mỗi quy tắc các ví dụ dữ liệu cụ thể minh họa cho trường hợp đúng, sai và biên, đồng thời ghi lại các câu hỏi chưa thống nhất."
+        answer: |
+          **1. Trả lời trực diện**
+          **Example Mapping** biến một user story mơ hồ thành cấu trúc phân rã trực quan gồm **Quy tắc → Ví dụ cụ thể → Câu hỏi mở** trong khoảng 25 phút, giúp nhóm chuyển từ tranh luận trừu tượng sang kiểm chứng bằng dữ liệu thật.
+
+          **2. Quy trình 4 bước thực hành Example Mapping**
+          1. **Đặt thẻ Story ở trên cùng:** Nhắc lại mục tiêu và phạm vi của story đang bàn.
+          2. **Liệt kê các thẻ Quy tắc (Rules):** Chia nhỏ tiêu chí chấp nhận thành từng quy tắc đơn lẻ, rõ ràng.
+          3. **Bổ sung thẻ Ví dụ (Examples) dưới mỗi quy tắc:** Với từng quy tắc, đặt ít nhất một ví dụ minh họa cho trường hợp hợp lệ, trường hợp vi phạm và giá trị biên.
+          4. **Ghim thẻ Câu hỏi mở (Questions) khi có bất đồng:** Không tranh luận kéo dài; ghi ngay điểm chưa chốt vào thẻ câu hỏi để xử lý sau, rồi chốt mức độ sẵn sàng của story bằng biểu quyết nhanh (thumb vote).
+
+          **3. Ví dụ minh họa**
+          Story: *"Tính phí giao hàng hỏa tốc"*
+          - **Rule 1:** Nội thành dưới 5 km đồng giá `25.000đ`. → *Ví dụ:* `3 km => 25k`, `5 km => 25k`.
+          - **Rule 2:** Từ km thứ 6 cộng thêm `5.000đ/km`. → *Ví dụ:* `6 km => 30k`, `8 km => 40k`.
+          - **Question:** Khoảng cách `5.2 km` làm tròn lên `6 km` hay tính theo mét?
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Không cố viết cú pháp Gherkin ngay trên bảng Example Mapping — hãy dùng ngôn ngữ bảng dữ liệu ngắn gọn để giữ tốc độ thảo luận nhanh, rồi mới chuyển các ví dụ đạt chuẩn thành Gherkin sau buổi họp.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ giải thích vai trò của thẻ câu chuyện, quy tắc, ví dụ và câu hỏi mở trong Example Mapping ra sao?"
+        knowledge: "Cần nắm ý nghĩa hệ thống bốn loại thẻ trong Example Mapping: thẻ câu chuyện (vàng) xác định phạm vi đang khám phá; thẻ quy tắc (xanh dương) ghi từng quy tắc chấp nhận; thẻ ví dụ (xanh lá) cụ thể hóa quy tắc bằng dữ liệu thật; thẻ câu hỏi mở (đỏ) ghi nhận giả định hoặc điểm còn mơ hồ."
+        answer: |
+          **1. Trả lời trực diện**
+          Example Mapping sử dụng **4 loại thẻ mã hóa theo màu** để phân tách cấu trúc tư duy khám phá: **Vàng** định phạm vi câu chuyện, **Xanh dương** liệt kê quy tắc, **Xanh lá** minh họa bằng ví dụ dữ liệu, và **Đỏ** đánh dấu câu hỏi mở cần giải đáp.
+
+          **2. Bảng vai trò 4 loại thẻ trong Example Mapping**
+
+          | Màu thẻ | Tên gọi | Vai trò & Quy tắc sử dụng | Dấu hiệu cảnh báo |
+          |---|---|---|---|
+          | **Vàng** | Story | Ghi tên User Story, giữ cuộc thảo luận trong đúng phạm vi | Nếu phải đổi phạm vi giữa chừng → cần tách story |
+          | **Xanh dương** | Rule | Tóm tắt một quy tắc nghiệp vụ / tiêu chí chấp nhận cụ thể | Quá nhiều thẻ xanh dương (`> 4–5`) → story quá to |
+          | **Xanh lá** | Example | Ví dụ input → output cụ thể cho một thẻ quy tắc phía trên | Thẻ xanh dương không có thẻ xanh lá → quy tắc còn mơ hồ |
+          | **Đỏ** | Question | Ghi câu hỏi chưa thống nhất hoặc giả định chưa kiểm chứng | Quá nhiều thẻ đỏ → story chưa sẵn sàng để code |
+
+          **3. Ví dụ minh họa**
+          - **Vàng:** *Đổi điểm thưởng lấy mã giảm giá*
+          - **Xanh dương:** *Tối thiểu 100 điểm mới được đổi*
+          - **Xanh lá:** *99 điểm → báo chưa đủ điểm; 100 điểm → đổi được mã 10.000đ*
+          - **Đỏ:** *Điểm sắp hết hạn cuối tháng có được ưu tiên trừ trước không?*
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Mẹo thực tế:* Khi một thẻ xanh lá (ví dụ) lại làm nảy sinh một quy tắc hoàn toàn mới chưa từng nghĩ tới, lập tức tạo thêm một thẻ xanh dương mới thay vì nhồi hai quy tắc vào cùng một ví dụ.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ quyết định khi nào một câu hỏi chưa có lời giải trong Example Mapping cần được giải quyết trước khi viết mã như thế nào?"
+        knowledge: "Cần phân loại mức độ rủi ro của thẻ câu hỏi mở: nếu câu hỏi ảnh hưởng đến hợp đồng hành vi lõi, trường hợp phổ biến hoặc luồng dữ liệu chính thì phải dừng lại làm rõ trước khi đưa story vào phát triển; nếu chỉ là chi tiết phụ tách được, có thể chốt phạm vi tối thiểu và tách thành story sau."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định dựa trên **mức độ tác động tới hợp đồng hành vi lõi và chi phí làm lại**: câu hỏi chạm vào luồng chính, cấu trúc dữ liệu gốc hoặc ca phổ biến phải được giải quyết **trước khi viết mã**; câu hỏi về trường hợp phụ hiếm gặp có thể chốt hướng an toàn tối thiểu hoặc tách thành story riêng.
+
+          **2. Bảng tiêu chí phân loại thẻ Câu hỏi mở (Đỏ)**
+
+          | Mức độ câu hỏi mở | Đặc điểm nhận diện | Quyết định xử lý |
+          |---|---|---|
+          | **Chặn (Blocker)** | Đổi luồng nghiệp vụ chính, schema dữ liệu, quyền hoặc tính tiền | **Dừng kéo story vào dev**, PO giải đáp trong 24h rồi mới chốt |
+          | **Tách được (Splittable)** | Nhánh mở rộng độc lập (ví dụ xuất thêm file Excel, thông báo phụ) | Giữ phần lõi rõ ràng để dev làm; **tách câu hỏi thành story kế tiếp** |
+          | **Chi tiết trình bày nhỏ** | Câu chữ thông báo, màu nút, thứ tự hiển thị phụ | Thống nhất mặc định hợp lý, review trực tiếp trên bản thử nghiệm |
+
+          **3. Ví dụ minh họa**
+          - *Phải giải quyết trước khi code:* "Phí hủy vé trừ theo giá trước thuế hay sau thuế?" (sai là sai toàn bộ logic tính tiền và hóa đơn).
+          - *Có thể tách story sau:* "Ngoài email xác nhận hủy, có cần gửi thêm SMS không?" (có thể làm luồng email trước, tách SMS thành story riêng).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Dev tự đoán câu trả lời cho thẻ đỏ để kịp sprint cho nhanh. Giả định ngầm khi chưa hỏi PO là nguồn gốc tốn chi phí sửa lại (rework) cao nhất trong phát triển phần mềm.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ nhận diện một user story quá lớn thông qua số lượng quy tắc và ví dụ còn chưa rõ ra sao?"
+        knowledge: "Cần dùng tín hiệu trực quan trên bảng Example Mapping để phát hiện story quá cỡ hoặc thiếu chín muồi: quá nhiều thẻ quy tắc cho thấy cần tách nhỏ story theo từng quy tắc; quá nhiều thẻ câu hỏi mở cho thấy yêu cầu chưa đủ rõ để cam kết thực hiện."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên bảng Example Mapping, một user story bị coi là quá lớn hoặc chưa chín muồi khi xuất hiện **quá nhiều thẻ quy tắc (xanh dương) trên một story**, **quá nhiều thẻ câu hỏi mở (đỏ)** chưa chốt, hoặc một quy tắc cần quá nhiều ví dụ rẽ nhánh để giải thích.
+
+          **2. Tín hiệu trực quan & hành động tách nhỏ**
+          - **Quá nhiều thẻ xanh dương (`> 4–5` quy tắc độc lập):** Story đang ôm quá nhiều hành vi khác nhau (ví dụ vừa tạo đơn, vừa áp khuyến mãi, vừa hoàn tiền). → *Hành động:* Cắt theo từng quy tắc nghiệp vụ thành các story nhỏ hơn để mỗi story giao được giá trị độc lập.
+          - **Quá nhiều thẻ đỏ (câu hỏi mở) hoặc hết 25 phút vẫn chưa liệt kê xong ví dụ:** Yêu cầu còn mơ hồ, chưa đủ độ tin cậy để ước lượng và viết mã. → *Hành động:* Trả lại cho PO tinh chỉnh (refinement) thay vì ép vào sprint.
+          - **Một thẻ xanh dương sinh ra quá nhiều thẻ xanh lá phức tạp:** Quy tắc đó thực chất đang gộp nhiều luật con lồng nhau cần tách nhỏ.
+
+          **3. Ví dụ minh họa**
+          Story *"Quản lý hoàn trả hàng"* trên bảng xuất hiện `7` thẻ xanh dương (hoàn tiền ví, hoàn thẻ, đổi size, hàng hư hỏng, quá hạn 7 ngày, voucher đã dùng, phí ship chiều về) và `5` thẻ đỏ -> lập tức tách thành 3 story nhỏ: *(1) Hoàn tiền cơ bản*, *(2) Xử lý mã giảm giá khi hoàn*, *(3) Tính phí vận chuyển hoàn hàng*.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích thực tế:* Example Mapping hoạt động như một **bộ lọc tự nhiên trước sprint** — mất 25 phút để phát hiện story quá to rẻ hơn rất nhiều so với việc dev làm dở 5 ngày mới phát hiện thiếu thông tin.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ lựa chọn ví dụ thông thường, trường hợp biên và ngoại lệ cho một quy tắc áp dụng chiết khấu như thế nào?"
+        knowledge: "Cần vận dụng kỹ thuật phân vùng tương đương và phân tích giá trị biên khi chọn ví dụ BDD: chọn một ví dụ đại diện cho luồng chuẩn, các ví dụ tại đúng ngưỡng chuyển bậc (ngay dưới, bằng và ngay trên mức tối thiểu) và ví dụ ngoại lệ (mã hết hạn, tổng âm, không đủ điều kiện)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bao phủ chặt một quy tắc chiết khấu mà không sinh dư thừa ví dụ, tôi kết hợp **phân vùng tương đương** và **phân tích giá trị biên** để chọn đúng 3 nhóm: **ca chuẩn đại diện**, **các điểm ngay sát/tại ngưỡng chuyển bậc**, và **các ca ngoại lệ/từ chối**.
+
+          **2. Bảng lựa chọn ví dụ cho quy tắc: *"Đơn từ 1.000.000đ trở lên được giảm 10% tối đa 200.000đ"***
+
+          | Nhóm ví dụ | Giá trị đầu vào chọn | Kết quả mong đợi | Mục đích kiểm chứng |
+          |---|---|---|---|
+          | **Biên dưới ngưỡng** | `999.999đ` | Giảm `0đ` | Xác minh không làm tròn nhầm để lọt ngưỡng |
+          | **Đúng ngưỡng** | `1.000.000đ` | Giảm `100.000đ` | Phân biệt `>=` với `>` |
+          | **Luồng chuẩn** | `1.500.000đ` | Giảm `150.000đ` | Minh họa tính 10% bình thường |
+          | **Ngưỡng trần tối đa** | `2.500.000đ` | Giảm `200.000đ` (chạm trần) | Kiểm tra chặn trần `200.000đ` thay vì `250.000đ` |
+          | **Ngoại lệ** | Mã hết hạn hoặc đơn `0đ` | Từ chối áp mã / không giảm | Bảo vệ quy tắc trước đầu vào không hợp lệ |
+
+          **3. Ví dụ minh họa**
+          Thay vì viết 5 ví dụ tương đương nhau (`1.100k`, `1.200k`, `1.300k`, `1.400k`, `1.500k`), chỉ cần **1 ví dụ trong vùng (`1.500k`)** cộng với **các điểm chuyển ngưỡng (`999.999đ`, `1.000.000đ`, `2.000.001đ`)** là đủ phát hiện hầu hết lỗi sai toán tử (`>` vs `>=`, thiếu cap).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chọn quá nhiều ví dụ trong cùng một phân vùng tương đương làm phình bảng `Examples` nhưng không phát hiện thêm lỗi mới ở ranh giới.
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ dùng một ví dụ phản chứng để phát hiện quy tắc nghiệp vụ được phát biểu quá rộng ra sao?"
+        knowledge: "Cần biết cách đặt câu hỏi phản biện bằng phản ví dụ: đưa ra một tình huống cụ thể thỏa mãn câu chữ của quy tắc nhưng cho kết quả vô lý về mặt nghiệp vụ (như hoàn tiền vượt giá trị đã trả), buộc nhóm phải bổ sung điều kiện giới hạn hoặc tách thành hai quy tắc rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một quy tắc được phát biểu quá khái quát, tôi đưa ra một **phản ví dụ (counter-example)** thỏa mãn đúng từng chữ của quy tắc đó nhưng dẫn đến hệ quả vô lý về mặt nghiệp vụ, buộc cả nhóm phải siết điều kiện giới hạn hoặc tách thành hai quy tắc rõ ràng.
+
+          **2. Cơ chế dùng phản ví dụ trong phiên khám phá**
+          - **Bước 1:** Nghe quy tắc tổng quát do PO phát biểu (thường thiếu ngoại lệ hoặc giới hạn biên).
+          - **Bước 2:** Tạo một input cực đoan hoặc tình huống thực tế bất ngờ thỏa mãn đúng câu chữ vừa nêu.
+          - **Bước 3:** Hỏi *"Nếu chạy theo quy tắc vừa nói với dữ liệu này thì kết quả như thế này có chấp nhận được không?"* để lộ phần điều kiện bị ẩn.
+
+          **3. Ví dụ minh họa**
+          - *Quy tắc phát biểu quá rộng:* "Khi khách trả một phần đơn hàng, hoàn lại tiền theo đúng giá niêm yết của món hàng đó."
+          - *Phản ví dụ:* Khách mua áo `500k` dùng voucher giảm `200k` (thực trả `300k`). Nếu trả áo mà hoàn đúng giá niêm yết `500k` → **khách lời 200k tiền mặt!**
+          - *Quy tắc được sửa lại:* "Số tiền hoàn tối đa không vượt quá số tiền thực tế khách đã thanh toán sau khuyến mãi (`300k`)."
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Giá trị phỏng vấn:* Đưa phản ví dụ cụ thể bằng con số dễ thuyết phục người nghiệp vụ hơn nhiều so với tranh luận lý thuyết suông kiểu *"quy tắc này chưa chặt chẽ"*.
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ xác định điều kiện tiền đề thực sự ảnh hưởng kết quả của hành vi và loại bỏ chi tiết không liên quan như thế nào?"
+        knowledge: "Cần áp dụng tư duy cô lập nhân-quả cho ngữ cảnh đầu vào: kiểm tra từng dữ liệu xuất hiện trong ví dụ xem nếu thay đổi giá trị đó thì kết quả có đổi không; chỉ giữ lại các điều kiện thiết yếu quyết định hành vi của quy tắc đang xét để tránh làm nhiễu đặc tả."
+        answer: |
+          **1. Trả lời trực diện**
+          Để lọc bỏ chi tiết thừa trong tiền đề (`Given`), tôi dùng phép thử **cô lập nhân-quả**: với từng thuộc tính xuất hiện trong ví dụ, tự hỏi *"Nếu thay đổi giá trị này sang một giá trị hợp lệ khác, kết quả mong đợi ở `Then` có thay đổi không?"* — nếu không, loại bỏ nó khỏi bước tiền đề.
+
+          **2. Quy trình lọc tiền đề thiết yếu**
+          - **Kiểm tra tính tất yếu:** Giữ lại chỉ những trạng thái và tham số có tham gia trực tiếp vào điều kiện rẽ nhánh hoặc công thức tính của quy tắc đang kiểm chứng.
+          - **Ẩn dữ liệu nền kỹ thuật:** Các trường bắt buộc của database (như `email`, `số điện thoại`, `địa chỉ mặc định`) nếu không ảnh hưởng đến quy tắc đang xét thì để tầng helper/fixture tự điền ngầm, không phơi bày ra Gherkin.
+
+          **3. Ví dụ minh họa**
+          Xét quy tắc *"Khách VIP được miễn phí giao hàng"*:
+          - *Chưa lọc (nhiễu):* `Given khách hàng "Nguyễn Văn A", email "a@mail.com", sinh năm 1995, hạng "VIP", giỏ hàng có 1 áo thun 200k`
+          - *Đã lọc (tinh gọn):* `Given khách hàng có hạng thành viên "VIP"` (vì tên, email, năm sinh không ảnh hưởng việc miễn phí ship).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích bảo trì:* Loại bỏ chi tiết thừa giúp người đọc nhận ra ngay **nguyên nhân – kết quả** của quy tắc, đồng thời ngăn kịch bản vỡ hàng loạt khi ứng dụng thêm trường hồ sơ mới không liên quan.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Viết đặc tả Gherkin, Given–When–Then và ranh giới BDD/ATDD/TDD"
+    questions:
+      - index: 0
+        question: "Bạn sẽ trình bày cấu trúc Given–When–Then để người nghiệp vụ đọc được mà vẫn đủ chính xác cho tự động hóa ra sao?"
+        knowledge: "Cần nắm kỹ thuật diễn đạt đặc tả (Formulation): viết câu văn tự nhiên, súc tích theo ngôn ngữ nghiệp vụ với giá trị dữ liệu cụ thể thay vì mô tả mơ hồ kiểu 'dữ liệu hợp lệ', đồng thời tách rõ bối cảnh, hành động và kết quả để ánh xạ trực tiếp thành step definition có tham số rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để Gherkin vừa dễ đọc cho nghiệp vụ vừa đủ chặt cho tự động hóa, hãy viết bằng **ngôn ngữ miền tự nhiên kết hợp dữ liệu cụ thể (concrete values)**, tuyệt đối tránh cụm từ mơ hồ như *"dữ liệu hợp lệ"* và tách rạch ròi ba phần: bối cảnh (`Given`), sự kiện (`When`), hệ quả (`Then`).
+
+          **2. Nguyên tắc cân bằng Đọc hiểu (Human) & Tự động hóa (Machine)**
+          - **Dùng giá trị cụ thể thay vì tính từ trừu tượng:** Người nghiệp vụ hiểu ngay con số thật, còn step definition nhận trực tiếp tham số (`{int}`, `{string}`) mà không phải đoán ngầm.
+          - **Một mệnh đề — một ý rõ ràng:** Dùng `And` để nối các điều kiện cùng nhóm thay vì nhồi nhiều ý vào một câu dài.
+          - **Ngữ pháp khai báo nhất quán:** Giữ mẫu câu cố định giữa các Scenario để tái sử dụng step definition sạch sẽ.
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          # Mơ hồ: Given tài khoản hợp lệ / When rút tiền hợp lý / Then thành công
+          # Chuẩn Formulation:
+          Given tài khoản "ACC-01" có số dư khả dụng là 2000000 VND
+          When chủ tài khoản thực hiện rút 500000 VND
+          Then giao dịch rút tiền được chấp nhận
+          And số dư khả dụng còn lại là 1500000 VND
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi PO và Dev cùng đọc câu Gherkin mà hiểu ra được ngay input và output mong đợi mà không cần mở file Java step definition bên dưới, lúc đó bước Formulation mới đạt chuẩn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ phân biệt Given mô tả trạng thái ban đầu với When mô tả sự kiện hoặc hành động kích hoạt hành vi như thế nào?"
+        knowledge: "Cần nắm chặt ngữ nghĩa từng từ khóa Gherkin: Given thiết lập trạng thái tiền đề đã tồn tại trước thời điểm kiểm tra; When biểu diễn duy nhất sự kiện hoặc hành động nghiệp vụ kích hoạt thay đổi, tránh trộn nhiều cặp When–Then nối tiếp trong cùng một kịch bản."
+        answer: |
+          **1. Trả lời trực diện**
+          `Given` mô tả **trạng thái thế giới đã tồn tại ở thì quá khứ/hiện tại hoàn thành** trước khi hành vi xảy ra, còn `When` mô tả **hành động hoặc sự kiện kích hoạt duy nhất ở thì hiện tại** làm thay đổi trạng thái hệ thống.
+
+          **2. Bảng phân biệt Given vs When**
+
+          | Tiêu chí | `Given` (Tiền đề / Context) | `When` (Sự kiện kích hoạt / Action) |
+          |---|---|---|
+          | **Ngữ nghĩa thời gian** | Trạng thái đã được thiết lập xong từ trước | Hành động/sự kiện vừa xảy ra ngay lúc kiểm thử |
+          | **Số lượng trong 1 Scenario** | Có thể có nhiều điều kiện (`Given` + `And`) | Lý tưởng là **duy nhất 1 hành động chính** |
+          | **Cách hiện thực hóa** | Thiết lập dữ liệu/trạng thái chuẩn bị | Gọi hành vi trọng tâm đang muốn kiểm chứng |
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          # Sai: Nhét thao tác đăng nhập vào When trước hành động chính cần test
+          # Chuẩn: Đăng nhập/tạo giỏ là trạng thái tiền đề -> đặt ở Given
+          Given khách hàng đã đăng nhập và có sản phẩm "Laptop" trong giỏ hàng
+          When khách hàng xác nhận thanh toán bằng ví điện tử
+          Then đơn hàng được tạo với trạng thái "Đã thanh toán"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Dấu hiệu sai thường gặp:* Viết chuỗi `When ... Then ... When ... Then ...` nhiều lần trong một Scenario -> đó là kịch bản hành trình ghép nhiều quy tắc, cần tách thành các Scenario độc lập.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ viết phần Then phản ánh hệ quả nghiệp vụ có thể quan sát thay vì chi tiết lưu dữ liệu bên trong như thế nào?"
+        knowledge: "Cần hướng phần Then về đầu ra và trạng thái nghiệp vụ có ý nghĩa đối với người dùng hoặc hệ thống ngoài (kết quả trả về, thông báo phát đi, trạng thái đơn hàng cập nhật), tránh khẳng định tên cột, bảng cơ sở dữ liệu, biến nội bộ hay cấu trúc JSON thô."
+        answer: |
+          **1. Trả lời trực diện**
+          Phần `Then` chỉ nên khẳng định **hệ quả nghiệp vụ có thể quan sát được từ bên ngoài** (kết quả trả về, thông báo gửi đi, trạng thái nghiệp vụ mới), tuyệt đối tránh kiểm tra chi tiết cài đặt nội bộ như tên bảng/cột SQL, tên biến hay cấu trúc JSON thô.
+
+          **2. So sánh Then hướng nội bộ vs Then hướng hệ quả quan sát**
+          - **Hướng nội bộ (Giòn, khó hiểu):** `Then cột status_code trong bảng tbl_orders bằng 3 và trường json.meta.flag là true` — chỉ cần đổi tên cột hoặc refactor DB là Gherkin gãy dù nghiệp vụ không đổi.
+          - **Hướng hệ quả nghiệp vụ (Bền vững):** Khẳng định trạng thái nghiệp vụ, thông điệp trả ra cho tác nhân, hoặc sự kiện/tác dụng phụ quan sát được qua giao diện/API/kênh thông báo.
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          # Tránh: Then bản ghi trong bảng audit_logs có action_type = "DEL_SOFT"
+          # Chuẩn:
+          Then hóa đơn "INV-2026-09" không còn xuất hiện trong danh sách hóa đơn hiệu lực
+          And lịch sử kiểm toán ghi nhận lý do hủy là "Sai thông tin thuế"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Step definition bên dưới hoàn toàn có thể truy vấn DB hoặc API đọc trạng thái để xác minh lời khẳng định *"không còn xuất hiện"* hoặc *"lịch sử ghi nhận"*, nhưng câu chữ ở lớp Gherkin phải giữ ở mức **ý nghĩa nghiệp vụ**.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ diễn đạt một kịch bản Gherkin về việc từ chối thanh toán khi vượt hạn mức như thế nào?"
+        knowledge: "Cần biết cấu trúc hóa ví dụ cụ thể theo đúng mẫu Given–When–Then cho ca từ chối: Given số dư hoặc hạn mức cụ thể của tài khoản, When thực hiện thanh toán một số tiền vượt hạn mức đó, Then giao dịch bị từ chối với lý do vượt hạn mức và số dư không đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Một kịch bản Gherkin chuẩn cho ca từ chối thanh toán phải nêu rõ **con số hạn mức/số dư cụ thể** ở `Given`, **số tiền vượt ngưỡng** ở `When`, và ở `Then` phải xác minh **cả thông báo từ chối lẫn bất biến số dư không bị trừ nhầm**.
+
+          **2. Các thành phần không thể thiếu ở ca từ chối (Negative Scenario)**
+          - **Ngữ cảnh ranh giới rõ ràng:** Ghi cả số dư hiện có lẫn hạn mức giao dịch để thấy rõ lý do bị chặn.
+          - **Tác nhân và số tiền kích hoạt:** Nêu chính xác số tiền vượt ngưỡng (ví dụ vượt `1 VND` hoặc vượt rõ ràng).
+          - **Kiểm chứng trạng thái bất biến (Invariant):** Với ca từ chối, không chỉ kiểm tra thông báo lỗi mà phải khẳng định **tác dụng phụ không xảy ra** (số dư không thay đổi, đơn hàng không chuyển sang đã thanh toán).
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          Scenario: Từ chối giao dịch khi số tiền vượt quá hạn mức ngày còn lại
+            Given ví điện tử "W-100" có số dư 10000000 VND
+            And hạn mức thanh toán còn lại trong ngày là 3000000 VND
+            When chủ ví thanh toán hóa đơn trị giá 3500000 VND
+            Then giao dịch bị từ chối với lý do "Vượt hạn mức giao dịch trong ngày"
+            And số dư của ví "W-100" vẫn giữ nguyên là 10000000 VND
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Nhiều ứng viên quên dòng `And số dư vẫn giữ nguyên...` ở `Then` — nếu hệ thống trừ tiền trước rồi mới kiểm tra hạn mức và ném lỗi mà thiếu rollback, test chỉ kiểm tra thông báo lỗi sẽ bỏ sót bug nghiêm trọng.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ giữ một kịch bản tập trung vào một quy tắc thay vì ghép nhiều hành vi và nhiều điều kiện khó đọc ra sao?"
+        knowledge: "Cần tuân thủ nguyên tắc 'mỗi Scenario minh họa một quy tắc hoặc hành vi cụ thể': tránh kịch bản hành trình dài gồm nhiều chuỗi When–Then liên tiếp, giữ độ dài ngắn gọn và đặt tên Scenario tóm tắt rõ quy tắc lẫn hệ quả."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuân thủ nguyên tắc **"Một Scenario = Một quy tắc/hành vi đơn lẻ"**: giữ mỗi kịch bản ngắn gọn (thường 3–7 dòng), chỉ có **một điểm kích hoạt `When`**, và đặt tiêu đề mô tả rõ quy tắc kèm kết quả mong đợi.
+
+          **2. Kỹ thuật tách kịch bản tập trung**
+          - **Dùng từ khóa `Rule` (Gherkin 6+):** Gom các Scenario cùng thuộc một quy tắc nghiệp vụ dưới một `Rule:` để giữ cấu trúc mạch lạc.
+          - **Cắt kịch bản hành trình (End-to-End monster scenario):** Khi thấy một Scenario kéo dài qua 3 bước (tạo giỏ → áp mã → thanh toán → hủy đơn), tách thành các Scenario độc lập và thiết lập trạng thái ban đầu trực tiếp ở `Given`.
+          - **Loại bỏ điều kiện rẽ nhánh "hoặc/nếu" trong câu bước:** Mỗi nhánh điều kiện nghiệp vụ khác nhau là một Scenario (hoặc một dòng `Examples`) riêng.
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          Rule: Chỉ hoàn tiền 100% khi hủy trước giờ khởi hành ít nhất 24 giờ
+            Scenario: Hoàn đủ tiền vé khi hủy trước giờ tàu chạy 30 giờ
+              Given vé "T-01" giá 500000 VND sẽ khởi hành sau 30 giờ
+              When hành khách yêu cầu hủy vé "T-01"
+              Then hành khách được hoàn lại 500000 VND
+
+            Scenario: Thu phí 20% khi hủy trước giờ tàu chạy 10 giờ
+              Given vé "T-02" giá 500000 VND sẽ khởi hành sau 10 giờ
+              When hành khách yêu cầu hủy vé "T-02"
+              Then hành khách được hoàn lại 400000 VND
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Tách nhỏ giúp khi test đỏ biết ngay **đúng quy tắc nào bị gãy**, đổi lại cần hook/fixture thiết lập trạng thái `Given` nhanh mà không cần chạy qua giao diện các bước trước.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ nhận biết dấu hiệu kịch bản Gherkin đang trở thành kịch bản click giao diện thay vì đặc tả hành vi như thế nào?"
+        knowledge: "Cần phân biệt phong cách mệnh lệnh (liệt kê nhập ô, bấm nút, đợi chuyển trang) với phong cách khai báo (mô tả ý định nghiệp vụ như khách hàng xác nhận đặt hàng); phong cách mệnh lệnh khiến Gherkin dài dòng, khó hiểu cho nghiệp vụ và dễ hỏng hàng loạt khi đổi giao diện."
+        answer: |
+          **1. Trả lời trực diện**
+          Dấu hiệu rõ nhất là kịch bản viết theo **phong cách mệnh lệnh (imperative)** — xuất hiện hàng loạt động từ thao tác UI (*nhập ô text, bấm nút, chọn dropdown, cuộn trang, đợi popup*) thay vì **phong cách khai báo (declarative)** mô tả ý định và quy tắc nghiệp vụ.
+
+          **2. Bảng nhận diện Imperative (Click UI) vs Declarative (Hành vi)**
+
+          | Dấu hiệu | Kịch bản click giao diện (Imperative) | Đặc tả hành vi chuẩn BDD (Declarative) |
+          |---|---|---|
+          | **Từ vựng dùng trong bước** | `nhập "a@b.c" vào ô #email`, `nhấn nút "Tiếp tục"`, `chờ modal hiện` | `khách hàng đăng ký tài khoản với email "a@b.c"` |
+          | **Độ dài & khả năng đọc** | Dài 15–30 bước, PO đọc rất mệt và không thấy quy tắc đâu | Ngắn 3–6 bước, quy tắc nghiệp vụ nổi bật ngay |
+          | **Độ bền khi sửa UI** | Đổi nút thành link hoặc chia 2 bước wizard là gãy hàng loạt Feature | File `.feature` giữ nguyên, chỉ sửa lớp Page Object / Driver |
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          # Imperative (Kém):
+          When tôi mở trang "/login"
+          And tôi nhập "an@mail.com" vào ô "Email"
+          And tôi nhập "SaiMatKhau" vào ô "Password"
+          And tôi nhấn nút "Đăng nhập"
+          # Declarative (Chuẩn):
+          When tài khoản "an@mail.com" đăng nhập với mật khẩu không hợp lệ
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Phép thử nhanh khi review:* Tự hỏi *"Nếu ngày mai ứng dụng bỏ web form và chuyển sang dùng qua Mobile App hoặc REST API thì câu Gherkin này có còn đúng nguyên văn không?"* — nếu phải viết lại câu chữ, chứng tỏ Gherkin đang bị dính chặt vào chi tiết giao diện.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ lựa chọn Scenario Outline và Examples khi nhiều trường hợp có cùng hành vi nhưng dữ liệu đầu vào khác nhau ra sao?"
+        knowledge: "Cần nắm đúng mục đích của Scenario Outline: chỉ gom các trường hợp chia sẻ hoàn toàn cùng một cấu trúc Given–When–Then và cùng một quy tắc xử lý (như bảng mức thuế hoặc giá trị biên), đặt tên cột bảng Examples rõ nghĩa để làm nổi bật mối liên hệ giữa đầu vào và đầu ra."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ sử dụng `Scenario Outline` + `Examples` khi nhiều trường hợp kiểm thử có **cùng một quy tắc xử lý và cùng một cấu trúc câu `Given–When–Then`**, chỉ khác nhau ở các bộ giá trị đầu vào và đầu ra tương ứng.
+
+          **2. Quy tắc thiết kế Scenario Outline rõ ràng**
+          - **Tiêu đề cột mang tính nghiệp vụ:** Đặt tên biến `<thu_nhap_thang>`, `<thue_suat>` rõ nghĩa thay vì `<col1>`, `<input>`.
+          - **Phân nhóm Examples theo mục đích (nếu cần):** Có thể chia nhiều khối `Examples:` (ví dụ một bảng cho ca biên, một bảng cho các bậc thuế) kèm tên mô tả để bảng trở thành bảng tra cứu nghiệp vụ sống.
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          Scenario Outline: Tính phí rút tiền theo loại thẻ
+            Given chủ thẻ sở hữu thẻ loại "<loai_the>"
+            When chủ thẻ rút số tiền <so_tien> VND tại ATM liên ngân hàng
+            Then phí giao dịch được tính là <phi> VND
+
+            Examples:
+              | loai_the | so_tien | phi   |
+              | STANDARD | 1000000 | 3300  |
+              | GOLD     | 1000000 | 1100  |
+              | PLATINUM | 1000000 | 0     |
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu bảng `Examples` chỉ có 1–2 dòng thì dùng `Scenario` bình thường sẽ tự nhiên và dễ đọc hơn; đừng ép mọi thứ vào `Scenario Outline`.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ phân biệt các hàng dữ liệu trong bảng Examples với những kịch bản mô tả quy tắc nghiệp vụ khác nhau như thế nào?"
+        knowledge: "Cần tránh lạm dụng Scenario Outline để nhồi nhiều quy tắc khác nhau vào một bảng bằng cột cờ điều kiện; nếu các trường hợp đòi hỏi bước tiền đề hay hệ quả khác nhau, phải tách thành các Scenario độc lập có tiêu đề nêu rõ từng quy tắc."
+        answer: |
+          **1. Trả lời trực diện**
+          Một bảng `Examples` chỉ nên chứa các **biến thể dữ liệu của cùng một quy tắc nghiệp vụ**; nếu phát hiện phải thêm cột cờ điều kiện (`<co_bi_khoa>`, `<la_khach_moi>`) hoặc cột thông báo/hệ quả hoàn toàn khác nhau cho từng hàng, cần tách thành **các `Scenario` độc lập**.
+
+          **2. Dấu hiệu lạm dụng Scenario Outline cần tách riêng**
+          - **Xuất hiện cột boolean điều khiển nhánh:** Ví dụ `| trang_thai_the | so_du | du_dieu_kien | ket_qua |` nhồi cả ca thành công, ca thiếu tiền lẫn ca thẻ hết hạn vào một bảng.
+          - **Step definition phải viết `if/else` bên trong bước:** Để xử lý các hàng khác nhau trong cùng một `Examples`, code Java phải rẽ nhánh dựa trên dữ liệu — làm bước kiểm thử mất tính rõ ràng và che giấu quy tắc.
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          # Lạm dụng (gom 3 quy tắc khác nhau vào 1 bảng):
+          # | card_status | balance | amount | expected_outcome          |
+          # | ACTIVE      | 500000  | 200000 | Thanh toán thành công     |
+          # | LOCKED      | 500000  | 200000 | Từ chối vì thẻ đang khóa  |
+
+          # Tách chuẩn:
+          Scenario: Cho phép thanh toán khi thẻ hoạt động và đủ số dư
+          Scenario: Từ chối thanh toán khi thẻ đang bị khóa dù đủ số dư
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Nguyên tắc vàng:* Tiêu đề của một `Scenario` là nơi tốt nhất để ghi lại **tên quy tắc** trong tài liệu sống. Nhồi nhiều quy tắc vào 1 `Scenario Outline` làm mất toàn bộ khả năng đọc lướt mục lục quy tắc.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ dùng Background khi nào và tránh đưa vào đó quá nhiều thiết lập khiến kịch bản khó đọc ra sao?"
+        knowledge: "Cần nắm giới hạn sử dụng Background trong Gherkin: chỉ đưa vào những điều kiện tiền đề chung thực sự cần thiết cho mọi Scenario trong cùng một tệp Feature và giữ thật ngắn gọn; không nhồi dữ liệu chỉ phục vụ một vài kịch bản hay chi tiết kỹ thuật làm người đọc phải cuộn liên tục."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ dùng `Background` cho **những tiền đề nghiệp vụ ngắn gọn (1–3 bước) thực sự áp dụng cho 100% các `Scenario`** trong cùng một tệp `Feature`; mọi thiết lập chỉ phục vụ vài kịch bản hoặc chi tiết khởi tạo hạ tầng đều không được đưa vào `Background`.
+
+          **2. Quy tắc giữ Background gọn nhẹ và dễ đọc**
+          - **Tự đủ khi đọc từng Scenario:** Người đọc một `Scenario` ở cuối file phải hiểu được ngữ cảnh mà không cần cuộn lên xuống liên tục để đối chiếu `Background` dài 10 dòng.
+          - **Không đặt dữ liệu xung đột giữa các Scenario:** Nếu một Scenario cần *không có* điều kiện trong `Background` (ví dụ Scenario khách vãng lai trong file đang set `Given đã đăng nhập`), hãy tách Scenario đó sang `Feature` hoặc `Rule` khác.
+          - **Chuyển khởi tạo kỹ thuật sang Hook/Fixture:** Dọn DB, khởi chạy server giả lập đặt trong `@Before`, không viết trong `Background`.
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          Feature: Tính hoa hồng đại lý
+            Background:
+              Given bảng tỷ lệ hoa hồng chuẩn năm 2026 đang có hiệu lực
+              And đồng tiền tính toán mặc định là "VND"
+
+            Scenario: Đại lý đạt doanh số bậc 1
+              Given đại lý "DL-01" có doanh số tháng là 100000000 VND
+              When hệ thống chốt hoa hồng cuối tháng
+              Then hoa hồng của "DL-01" là 5000000 VND
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thực tế:* `Background` chạy lại **trước mỗi Scenario** (kể cả mọi dòng của `Scenario Outline`). Nhồi quá nhiều bước tạo dữ liệu vào `Background` sẽ làm bộ test chậm đi theo cấp số nhân.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ tổ chức Feature và các Scenario theo năng lực nghiệp vụ thay vì cấu trúc controller hoặc endpoint như thế nào?"
+        knowledge: "Cần cấu trúc cây thư mục và tệp Feature theo miền nghiệp vụ hoặc năng lực sản phẩm sao cho tương ứng với góc nhìn người dùng và tài liệu sống, tránh chia tệp theo tên lớp Java, đường dẫn API hay số thứ tự sprint."
+        answer: |
+          **1. Trả lời trực diện**
+          Hãy tổ chức cây thư mục và tệp `.feature` theo **năng lực nghiệp vụ / Bounded Context (business capabilities)** để đóng vai trò mục lục hành vi của sản phẩm, thay vì chia theo kiến trúc kỹ thuật (`UserController.feature`, `POST_orders.feature`) hay theo thời gian (`Sprint12.feature`).
+
+          **2. Bảng so sánh cách tổ chức cây thư mục Feature**
+
+          | Cách tổ chức | Ví dụ cấu trúc thư mục | Hệ quả khi dự án lớn lên |
+          |---|---|---|
+          | **Theo Sprint (Nên tránh)** | `features/sprint-01/us-12.feature` | Khi rule cũ sửa ở sprint 15, không biết quy tắc hiện hành nằm đâu |
+          | **Theo Endpoint/Controller (Nên tránh)** | `features/api/OrderController.feature` | Tái cấu trúc API hoặc gộp endpoint làm xáo trộn đặc tả |
+          | **Theo Năng lực nghiệp vụ (Chuẩn)** | `features/checkout/shipping-fee.feature`, `features/checkout/promo-code.feature` | Dễ tìm, phản ánh đúng tài liệu sống của sản phẩm |
+
+          **3. Ví dụ minh họa**
+          ```text
+          src/test/resources/features/
+          ├── onboarding/
+          │   ├── kyc-verification.feature
+          │   └── account-activation.feature
+          ├── payments/
+          │   ├── daily-transfer-limit.feature
+          │   └── refund-calculation.feature
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Khi một User Story mới ở Sprint 20 thay đổi quy tắc của tính năng cũ, **cập nhật trực tiếp vào tệp năng lực tương ứng** (`refund-calculation.feature`) chứ không tạo thêm file mới mang tên `sprint-20-refund-fix.feature`.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ phân biệt phần mô tả Feature dành cho người đọc với các bước kịch bản cần có kết quả kiểm thử cụ thể ra sao?"
+        knowledge: "Cần nắm vai trò hai phần trong tệp Feature: phần mô tả sau từ khóa Feature và Rule cung cấp ngữ cảnh nghiệp vụ, mục tiêu giá trị và quy tắc tổng quát cho người đọc mà không tự động hóa; phần Scenario chứa các bước có dữ liệu cụ thể để công cụ thực thi và kiểm chứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong một tệp `.feature`, phần văn xuôi ngay dưới `Feature:` và `Rule:` là **ngữ cảnh tự do dành cho con người đọc hiểu mục tiêu giá trị** (Cucumber bỏ qua khi chạy), còn phần bên trong `Scenario:` mới là **đặc tả thực thi được** đòi hỏi dữ liệu và khẳng định cụ thể.
+
+          **2. Phân vai hai vùng nội dung trong tệp Feature**
+          - **Vùng mô tả (`Feature` / `Rule` description):** Nêu *"Ai cần gì và để đạt giá trị gì"*, các định nghĩa thuật ngữ hoặc giải thích quy tắc tổng quát — giúp người mới vào dự án hiểu bức tranh lớn trước khi đọc ví dụ.
+          - **Vùng kịch bản (`Scenario` / `Scenario Outline`):** Chứa các bước `Given–When–Then` ánh xạ 1-1 tới step definition Java, bắt buộc có đầu vào rõ ràng và kết quả kiểm chứng xác định.
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          Feature: Cảnh báo tồn kho an toàn
+            Để bộ phận mua hàng kịp thời nhập bổ sung trước khi hết hàng bán,
+            hệ thống cần phát cảnh báo khi tồn khả dụng giảm xuống ngưỡng tối thiểu.
+
+            Rule: Chỉ cảnh báo một lần khi tồn kho vừa vượt xuống ngưỡng
+              Scenario: Phát cảnh báo lần đầu khi tồn kho từ đủ hàng giảm xuống dưới ngưỡng
+                Given sản phẩm "SKU-01" có tồn kho 12 và ngưỡng cảnh báo là 10
+                When xuất kho 3 sản phẩm "SKU-01"
+                Then hệ thống phát 1 cảnh báo thiếu hàng cho "SKU-01"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Nhầm tưởng viết điều kiện ở đoạn văn mô tả dưới `Feature:` là công cụ đã tự kiểm tra! Mọi quy tắc ghi ở phần mô tả đều phải có ít nhất một `Scenario` bên dưới để thực sự được kiểm chứng tự động.
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ quyết định khi nào một ví dụ đủ giá trị để trở thành đặc tả tự động hóa và khi nào chỉ nên lưu trong ghi chú khám phá như thế nào?"
+        knowledge: "Cần sàng lọc ví dụ theo giá trị kiểm chứng lâu dài: đưa vào Gherkin tự động hóa những ví dụ đại diện cho quy tắc cốt lõi, ranh giới nghiệp vụ quan trọng và ca rủi ro cao; các biến thể trùng lặp không thêm thông tin quy tắc mới hoặc chi tiết hiển thị tạm thời chỉ cần giữ trong ghi chú hoặc kiểm thử ở tầng thấp hơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ đưa vào Gherkin tự động hóa những ví dụ **làm rõ một quy tắc nghiệp vụ cốt lõi, một điểm chuyển ngưỡng biên hoặc một rủi ro cao cần bảo vệ lâu dài**; những biến thể trùng lặp hoặc chi tiết trình bày nhất thời chỉ nên giữ ở ghi chú khám phá hoặc đẩy xuống unit test.
+
+          **2. Bộ lọc 3 câu hỏi trước khi đưa ví dụ vào `.feature`**
+          - **Ví dụ này có minh họa một quy tắc hay ca biên mới không?** Nếu cùng phân vùng tương đương với ví dụ đã có → không cần thêm Scenario.
+          - **Người nghiệp vụ có cần đọc ví dụ này trong tài liệu sống không?** Nếu là chi tiết kỹ thuật (validate regex email 20 kiểu, mã hóa UTF-8) → đẩy xuống unit test.
+          - **Chi phí bảo trì kịch bản có xứng với rủi ro lỗi không?** Quy tắc tính tiền, phân quyền, trạng thái đơn → giữ; màu nút hoặc câu chữ banner thay đổi hàng tuần → chỉ ghi chú thiết kế.
+
+          **3. Ví dụ minh họa**
+          Trong buổi Example Mapping tính thuế: nhóm nêu `10` con số thử nghiệm ngẫu nhiên (`12tr`, `15tr`, `16tr`... đều thuộc bậc 10%). Khi chuyển sang Gherkin, chỉ giữ **1 ca đại diện (`15tr`) + các điểm biên chuyển bậc (`10tr`, `10.000.001đ`)**, số còn lại giữ ở bảng nháp khám phá.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Tự động hóa **mọi** ví dụ nảy ra trong buổi họp sẽ tạo ra bộ suite khổng lồ chạy hàng giờ và ngốn công bảo trì, phản tác dụng của tài liệu sống súc tích.
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn sẽ làm rõ các quy tắc đối với trạng thái thiếu, giá trị không hợp lệ và quyền truy cập trước khi triển khai tính năng ra sao?"
+        knowledge: "Cần rà soát có hệ thống các trường hợp phòng thủ trong phiên khám phá: kiểm tra hành vi khi thiếu dữ liệu bắt buộc, dữ liệu sai định dạng hay ngoài miền giá trị, xung đột trạng thái đồng thời và các vai trò không đủ quyền, biểu diễn kết quả nghiệp vụ tường minh thay vì để mặc định mơ hồ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong phiên khám phá, sau khi chốt xong luồng chuẩn (happy path), tôi chủ động dùng một **checklist phòng thủ 4 nhóm** (*thiếu dữ liệu, giá trị sai/ngoài biên, xung đột trạng thái, thiếu quyền*) để hỏi PO kết quả nghiệp vụ mong đợi cho từng trường hợp trước khi code.
+
+          **2. Checklist 4 nhóm ca phòng thủ cần làm rõ**
+
+          | Nhóm kiểm tra | Câu hỏi đặt ra trong Three Amigos | Ví dụ kết quả tường minh cần chốt |
+          |---|---|---|
+          | **1. Thiếu dữ liệu** | Bỏ trống trường X thì chặn hay dùng mặc định? | Thiếu mã thuế → từ chối xuất hóa đơn VAT |
+          | **2. Ngoài miền / sai định dạng** | Số lượng `0`, số âm, ngày quá khứ xử lý sao? | Số lượng `<= 0` → báo lỗi nhập liệu |
+          | **3. Xung đột trạng thái** | Đơn đã hủy/đã giao rồi mà bấm thanh toán lại? | Chặn và giữ nguyên trạng thái đã hủy |
+          | **4. Quyền truy cập** | Nhân viên thường duyệt khoản vượt hạn mức quản lý? | Từ chối thao tác và ghi nhận truy cập trái phép |
+
+          **3. Ví dụ minh họa**
+          ```gherkin
+          Scenario: Nhân viên kho không được phê duyệt phiếu điều chỉnh tồn kho giá trị lớn
+            Given người dùng hiện tại có vai trò "Nhân viên kho"
+            When người dùng phê duyệt phiếu điều chỉnh chênh lệch 50000000 VND
+            Then hệ thống từ chối phê duyệt với lý do "Yêu cầu quyền Quản lý kho"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Không nên biến mọi kiểm tra định dạng nhỏ (như độ dài chuỗi 255 ký tự) thành Scenario Gherkin — hãy thống nhất quy tắc trong phiên khám phá rồi kiểm chứng chi tiết bằng unit/validation test, chỉ giữ các ca từ chối mang ý nghĩa nghiệp vụ rõ rệt ở Gherkin.
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn sẽ xác định cách mô tả hành vi bất đồng bộ trong Gherkin mà không phụ thuộc vào số giây chờ cố định như thế nào?"
+        knowledge: "Cần giữ đặc tả Gherkin ở mức hành vi nghiệp vụ (không viết bước 'đợi 5 giây'), đồng thời ở tầng tự động hóa bên dưới sử dụng cơ chế polling hoặc await có điều kiện với timeout hợp lý hay đồng bộ sự kiện để chờ hệ quả nghiệp vụ xuất hiện ổn định."
+        answer: |
+          **1. Trả lời trực diện**
+          Ở lớp Gherkin, hãy mô tả **hệ quả nghiệp vụ cuối cùng** (hoặc dùng cụm từ tự nhiên như *"cuối cùng / trong thời gian xử lý"*) chứ không viết `"Và tôi đợi 5 giây"`; việc chờ đợi bất đồng bộ được xử lý ở tầng step definition bằng cơ chế **polling có điều kiện (như Awaitility) hoặc lắng nghe sự kiện với timeout tối đa**.
+
+          **2. Cơ chế tách biệt đặc tả và đồng bộ hóa**
+          - **Tại Gherkin:** Giữ nguyên ngôn ngữ nghiệp vụ thuần túy; số giây `Thread.sleep(5000)` là chi tiết kỹ thuật dễ gây chậm toàn bộ bộ test (khi chạy nhanh chỉ mất 100ms) hoặc gây flaky test (khi CI chậm mất 6 giây).
+          - **Tại Step Definition Java:** Dùng thư viện `Awaitility.await().atMost(Duration.ofSeconds(10)).pollInterval(...)` kiểm tra lặp lại cho đến khi điều kiện thỏa mãn, hoặc tiêu thụ message từ queue/event bus test.
+
+          **3. Ví dụ minh họa**
+          *Gherkin sạch:*
+          ```gherkin
+          When đơn hàng "ORD-99" được thanh toán thành công
+          Then hóa đơn điện tử cho "ORD-99" được phát hành cho khách hàng
+          ```
+          *Step definition Java dùng Awaitility (không `Thread.sleep`):*
+          ```java
+          @Then("hóa đơn điện tử cho {string} được phát hành cho khách hàng")
+          public void invoiceShouldBeIssued(String orderId) {
+              Awaitility.await().atMost(Duration.ofSeconds(10))
+                  .until(() -> invoiceClient.findByOrder(orderId).isPresent());
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Ngoại lệ thực tế:* Chỉ nhắc tới thời gian trong Gherkin khi **bản thân thời gian là một quy tắc SLA nghiệp vụ** (ví dụ *"Nếu không xác nhận trong 15 phút, đơn giữ chỗ tự động hủy"*) — khi đó tầng test phải dùng **đồng hồ giả lập (`Clock`)** để tua thời gian tức thì chứ không đợi thật 15 phút!
+        readmeRelated: {anchorList: []}
+      - index: 14
+        question: "Bạn sẽ biến phản hồi từ một kịch bản thất bại thành câu hỏi về nghiệp vụ hoặc lỗi triển khai như thế nào?"
+        knowledge: "Cần nắm hai nhánh chẩn đoán khi Scenario thất bại: đối chiếu kỳ vọng của Scenario với mã thực thi để phân biệt lỗi lập trình (mã chưa đáp ứng đúng quy tắc đã thống nhất) với sự thay đổi hay hiểu sai quy tắc nghiệp vụ (cần họp lại Three Amigos để cập nhật đặc tả hoặc điều chỉnh yêu cầu)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một Scenario thất bại, không vội sửa code hoặc sửa test ngay mà cần **chẩn đoán theo hai nhánh**: đối chiếu kết quả thực tế với quy tắc đã chốt để phân định đây là **lỗi triển khai kỹ thuật** hay **quy tắc nghiệp vụ đã thay đổi / hiểu chưa đúng**.
+
+          **2. Quy trình 2 nhánh chẩn đoán khi Scenario đỏ**
+
+          | Nguyên nhân gốc | Dấu hiệu nhận biết | Hành động xử lý chuẩn |
+          |---|---|---|
+          | **1. Lỗi triển khai / Adapter** | Quy tắc trong `.feature` vẫn đúng nghiệp vụ hiện hành, nhưng code ứng dụng hoặc step definition sai | Sửa mã nguồn ứng dụng (hoặc sửa adapter test nếu UI/API thay đổi cấu trúc) |
+          | **2. Lệch / Đổi quy tắc nghiệp vụ** | Code mới làm theo yêu cầu mới vừa thay đổi, hoặc phát hiện Scenario cũ mô tả sai kỳ vọng thực tế của PO | Mời nhanh **Three Amigos** xác nhận lại quy tắc chuẩn, rồi cập nhật đồng thời Feature và code |
+
+          **3. Ví dụ minh họa**
+          Scenario *"Hoàn 100% khi hủy trước 24h"* đột ngột đỏ sau bản vá mới vì hệ thống hoàn `95%`:
+          - *Nhánh 1:* Dev tính nhầm công thức trừ phí cổng thanh toán -> sửa bug trong `RefundService`.
+          - *Nhánh 2:* PO vừa đổi chính sách thu `5%` phí xử lý nhưng quên báo sửa `.feature` -> chốt lại với Three Amigos rồi cập nhật Scenario thành `95%`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy nguy hiểm:* Thói quen *"sửa nhanh phần `Then` trong `.feature` cho khớp kết quả đang chạy để CI xanh"* mà không hỏi PO — hành động này biến tài liệu sống thành tài liệu giả dối che giấu bug.
+        readmeRelated: {anchorList: []}
+      - index: 15
+        question: "Bạn sẽ so sánh BDD, ATDD và TDD về mục đích khám phá hành vi, tiêu chí chấp nhận và thiết kế mã ra sao?"
+        knowledge: "Cần phân biệt phạm vi và trọng tâm của ba thực hành bổ trợ nhau: ATDD tập trung xác nhận tiêu chí chấp nhận trước khi viết mã; BDD mở rộng ATDD bằng cộng tác khám phá qua ví dụ, ngôn ngữ chung và tài liệu sống; TDD tập trung ở vòng lặp bên trong để dẫn dắt thiết kế đơn vị mã sạch ở mức lớp và hàm."
+        answer: |
+          **1. Trả lời trực diện**
+          **BDD, ATDD và TDD** không thay thế nhau mà lồng vào nhau theo mô hình hai vòng lặp (Double-Loop): **ATDD/BDD** ở vòng ngoài định nghĩa *xây đúng thứ cần làm (build the right thing)*, còn **TDD** ở vòng trong giúp *xây đúng kỹ thuật (build the thing right)*.
+
+          **2. Bảng so sánh TDD vs ATDD vs BDD**
+
+          | Khía cạnh | TDD (Test-Driven Development) | ATDD (Acceptance Test-Driven Dev) | BDD (Behavior-Driven Development) |
+          |---|---|---|---|
+          | **Trọng tâm chính** | Thiết kế mã nguồn sạch, mô-đun hóa ở mức hàm/lớp | Xác minh tiêu chí chấp nhận của tính năng trước khi code | Khám phá quy tắc qua cộng tác, ví dụ, ngôn ngữ chung & tài liệu sống |
+          | **Đối tượng tham gia** | Lập trình viên | Dev + QA + PO | Three Amigos (PO + Dev + QA) xuyên suốt từ Discovery đến Automation |
+          | **Ngôn ngữ thể hiện** | Code unit test (JUnit) | Bảng hoặc test chấp nhận kỹ thuật | Ngôn ngữ miền (Example Mapping, Given–When–Then) |
+          | **Vòng lặp phản hồi** | Vòng trong (vài giây–phút) | Vòng ngoài (theo story) | Vòng ngoài gắn trực tiếp với giao tiếp nghiệp vụ |
+
+          **3. Ví dụ minh họa**
+          Một story *"Tính chiết khấu"* chạy theo Double-Loop:
+          ```text
+          [Vòng ngoài BDD] Chốt ví dụ Gherkin với Three Amigos -> Viết Scenario đỏ (Cucumber)
+             ├── [Vòng trong TDD] Red-Green-Refactor cho DiscountPolicy.calculate(...) (JUnit)
+             └── [Vòng trong TDD] Red-Green-Refactor cho OrderPricingService (JUnit)
+          [Vòng ngoài BDD] Scenario Cucumber chuyển XANH -> Hoàn thành story!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nghĩ rằng làm BDD thì không cần TDD/unit test. Thực tế thiếu vòng trong TDD sẽ khiến code thiết kế xấu và bộ BDD phải gánh hàng trăm ca biên chi tiết chậm chạp.
+        readmeRelated: {anchorList: []}
+      - index: 16
+        question: "Bạn sẽ lựa chọn giới hạn mà các ví dụ BDD cần bao phủ để không biến mọi chi tiết kỹ thuật thành một Scenario như thế nào?"
+        knowledge: "Cần vận dụng mô hình tháp kiểm thử kết hợp BDD: chỉ giữ ở lớp đặc tả BDD các ví dụ có ý nghĩa nghiệp vụ để thống nhất với các bên liên quan; toàn bộ tổ hợp đầu vào phức tạp, chi tiết kỹ thuật nội bộ, thuật toán hay xác thực định dạng chi tiết nên đẩy xuống unit test."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt ranh giới theo **giá trị giao tiếp nghiệp vụ và tháp kiểm thử**: chỉ đưa vào Gherkin những ví dụ cần thống nhất với PO/nghiệp vụ để làm tài liệu sống, còn toàn bộ tổ hợp đầu vào kỹ thuật, thuật toán phức tạp và kiểm tra định dạng chi tiết phải đẩy xuống tầng **Unit Test / Integration Test**.
+
+          **2. Phân tầng ví dụ theo Tháp Kiểm Thử**
+
+          | Tầng kiểm thử | Nên đặt gì ở đây? | Ví dụ cụ thể (Tính năng Đăng ký thẻ) |
+          |---|---|---|
+          | **BDD Scenarios (Đỉnh/Giữa)** | Quy tắc nghiệp vụ cốt lõi & ca từ chối có ý nghĩa với PO | *Từ chối mở thẻ cho khách hàng dưới 18 tuổi* |
+          | **Unit Tests (Đáy rộng)** | Tổ hợp trường rỗng, regex định dạng, kiểm tra checksum, thuật toán | *20 ca test định dạng CCCD 12 số, ngày 29/02, chuỗi Unicode* |
+
+          **3. Ví dụ minh họa**
+          Thay vì viết `Scenario Outline` 25 dòng Gherkin để kiểm tra từng ký tự đặc biệt không hợp lệ của mật khẩu, chỉ giữ **1 Scenario Gherkin** đại diện cho chính sách *"Mật khẩu phải đáp ứng độ phức tạp tối thiểu"*, còn 25 ca chuỗi biên đưa vào `@ParameterizedTest` của JUnit 5.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Câu hỏi chốt ranh giới:* *"Nếu đưa ví dụ này cho PO đọc trong tài liệu sống, PO có quan tâm và thấy hữu ích không?"* — nếu câu trả lời là *"Không, đây là chi tiết code/validate kỹ thuật"*, thì ví dụ đó thuộc về Unit Test chứ không thuộc về Gherkin.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Tự động hóa đặc tả với Cucumber-JVM, step definitions và dữ liệu kiểm thử"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cấu hình Cucumber-JVM để liên kết tệp Feature với các bước Java mà vẫn giữ ngữ nghĩa nghiệp vụ như thế nào?"
+        knowledge: "Cần nắm cấu trúc tích hợp chuẩn của Cucumber-JVM (kết hợp JUnit Platform Suite, trỏ đường dẫn features ở resources và glue package chứa step definitions cùng hooks): tách biệt tệp đặc tả thuần văn bản nghiệp vụ khỏi lớp mã Java kết nối kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong **Cucumber-JVM** (v7+ kết hợp JUnit 5 Platform Suite), ta tách `.feature` thuần văn bản vào `src/test/resources/features` và dùng class runner cấu hình `@Suite`, `@SelectClasspathResource` cùng `@ConfigurationParameter(GLUE_PROPERTY_NAME)` trỏ tới package Java chứa step definitions và hooks.
+
+          **2. Cơ chế liên kết Feature ↔ Java Glue**
+          - **Tách rạch ròi tài liệu và mã:** Người nghiệp vụ chỉ cần đọc thư mục `features/` ở resources mà không thấy code Java.
+          - **Phạm vi `glue` gọn và rõ:** Chỉ định đúng package `com.example.bdd.steps` (và hooks/config) để tránh quét thừa và xung đột bean Spring/PicoContainer.
+          - **Tách `junit-platform.properties` hoặc `@ConfigurationParameter`:** Khai báo plugin báo cáo (`pretty`, `html`, `json`) phục vụ tài liệu sống.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Suite
+          @IncludeEngines("cucumber")
+          @SelectClasspathResource("features")
+          @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "com.example.bdd.steps")
+          @ConfigurationParameter(key = PLUGIN_PROPERTY_NAME, value = "pretty, html:target/cucumber-report.html")
+          public class RunCucumberTest {}
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đặt `glue` ở package cha quá rộng (như `com.example`) có thể kéo theo cấu hình `@SpringBootTest` không mong muốn hoặc làm chậm khởi động; đồng thời nhớ tránh dùng `@RunWith(Cucumber.class)` của JUnit 4 cũ khi dự án đang chạy JUnit 5.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ sử dụng Cucumber Expressions hoặc biểu thức chính quy để nhận dữ liệu bước mà không tạo mẫu khớp quá rộng ra sao?"
+        knowledge: "Cần nắm cách dùng Cucumber Expressions (như {int}, {string}, {word}, ParameterType tùy chỉnh cho kiểu miền) và câu văn chính xác: tránh dùng tham số đại diện quá rộng hoặc regex bắt cả cụm câu khiến nhiều bước khác nghĩa khớp nhầm cùng một hàm Java."
+        answer: |
+          **1. Trả lời trực diện**
+          Ưu tiên dùng **Cucumber Expressions** (`{int}`, `{string}`, `{word}` và `@ParameterType` tùy biến theo miền) kết hợp câu chữ cố định rõ nghĩa; tuyệt đối tránh wildcard quá rộng như `(.*)` hay `{string}` bắt cả cụm mệnh đề dễ gây trùng khớp nhầm giữa các bước.
+
+          **2. Bảng so sánh Cucumber Expressions vs Regex quá rộng**
+
+          | Mẫu khớp bước | Mức an toàn | Hệ quả khi dự án lớn lên |
+          |---|---|---|
+          | `Regex @Given("^khách hàng (.*)$")` | Nguy hiểm | Nuốt mọi câu bắt đầu bằng "khách hàng", gây `AmbiguousStepDefinitionsException` |
+          | `Cucumber Expression @Given("khách hàng hạng {tier} có số dư {int} VND")` | An toàn & Rõ nghĩa | Chỉ khớp đúng từ khóa miền (`VIP`, `STANDARD`), tự convert sang enum/Money |
+
+          **3. Ví dụ minh họa**
+          ```java
+          @ParameterType("STANDARD|GOLD|VIP")
+          public CustomerTier tier(String value) {
+              return CustomerTier.valueOf(value);
+          }
+
+          @Given("tài khoản hạng {tier} có số dư {int} VND")
+          public void accountWithBalance(CustomerTier tier, int balance) {
+              context.createAccount(tier, balance);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích bảo trì:* `@ParameterType` giúp kiểm tra lỗi chính tả giá trị miền ngay lúc chạy đặc tả và biến chuỗi Gherkin thành kiểu dữ liệu mạnh (`enum`, `LocalDate`, `Money`) trước khi vào thân hàm step.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ tổ chức step definition dùng chung vừa đủ để tránh trùng lặp nhưng không gây liên kết khó đoán giữa nhiều Feature như thế nào?"
+        knowledge: "Cần biết cách phân tách step definitions theo đối tượng miền hoặc năng lực nghiệp vụ và dùng cơ chế chia sẻ ngữ cảnh an toàn theo từng kịch bản (như dependency injection của Cucumber) thay vì gom mọi bước vào một lớp khổng lồ hoặc chia sẻ biến tĩnh giữa các kịch bản."
+        answer: |
+          **1. Trả lời trực diện**
+          Hãy nhóm step definitions theo **từng thực thể/năng lực miền** (`OrderSteps`, `PaymentSteps`, `WalletSteps`) và chia sẻ trạng thái giữa các bước trong cùng một Scenario bằng **Scenario-scoped Dependency Injection** (như Cucumber PicoContainer hoặc `@ScenarioScope` của Spring), không dùng biến `static` hay một lớp `CommonSteps` khổng lồ.
+
+          **2. Cơ chế chia sẻ ngữ cảnh an toàn theo Scenario**
+          - **Phân tách theo ngữ cảnh miền:** Bước nào thao tác trên `Order` đặt ở `OrderSteps`; bước khẳng định thanh toán đặt ở `PaymentSteps`.
+          - **Tiêm đối tượng `ScenarioContext` mới cho mỗi Scenario:** Cucumber tự tạo mới instance của các class step và `ScenarioContext` trước mỗi Scenario, bảo đảm dữ liệu tạo ở `OrderSteps` (`Given`) truyền sang `PaymentSteps` (`When`/`Then`) mà không rò rỉ sang Scenario khác.
+
+          **3. Ví dụ minh họa**
+          ```java
+          public class OrderSteps {
+              private final ScenarioContext ctx;
+              public OrderSteps(ScenarioContext ctx) { this.ctx = ctx; } // PicoContainer tự inject mới mỗi Scenario
+
+              @Given("đơn hàng trị giá {int} VND")
+              public void createOrder(int amount) { ctx.setLastOrderId(orderDriver.create(amount)); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tổ chức step definitions theo tên file Feature (`Feature1Steps`, `Feature2Steps`) rất dễ dẫn đến trùng lặp hoặc không tái sử dụng được; ngược lại nhét hết vào 1 file hoặc dùng `static` lại gây lỗi race condition khi chạy song song.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ ngăn step definition tự chứa toàn bộ logic nghiệp vụ thay vì gọi ứng dụng qua một ranh giới kiểm thử rõ ràng ra sao?"
+        knowledge: "Cần giữ step definition mỏng ở vai trò cầu nối: không viết logic tính toán hay kiểm tra điều kiện nghiệp vụ trực tiếp trong hàm step; thay vào đó ủy quyền lời gọi xuống ranh giới ứng dụng (application service, API hoặc UI driver) để thực sự kiểm thử hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+          Giữ các lớp step definition **càng mỏng càng tốt** — chúng chỉ đóng vai trò phiên dịch tham số Gherkin thành lời gọi xuống **ranh giới ứng dụng thật** (Application Service, REST API hoặc UI Driver) và thực hiện assertion kết quả, tuyệt đối không viết câu lệnh tính toán nghiệp vụ hay `if/else` quy tắc bên trong step.
+
+          **2. Dấu hiệu step definition đang "tự test chính nó"**
+          - Bên trong hàm `@When` lại có công thức tính chiết khấu `price * 0.9` rồi tự lưu vào biến tạm, không hề gọi `PricingService` của ứng dụng.
+          - Nếu sản phẩm thật trên production bị sai công thức, bài test Cucumber vẫn xanh vì step đã tự tính!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Sai: Step tự tính chiết khấu thay cho ứng dụng
+          // Chuẩn: Step gọi trực tiếp ranh giới ứng dụng (API/Service)
+          @When("khách hàng thanh toán đơn hàng")
+          public void checkout() {
+              var response = apiDriver.post("/api/orders/" + ctx.orderId() + "/checkout");
+              ctx.setLastResponse(response);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Nguyên tắc kiểm tra:* Nếu xóa toàn bộ thư mục `src/main` của ứng dụng mà file step definition vẫn biên dịch hoặc chạy xanh được, nghĩa là step đang tự chứa logic giả thay vì kiểm thử hệ thống thật.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế lớp hỗ trợ hoặc adapter thử nghiệm để Gherkin không phụ thuộc vào thay đổi HTML và selector như thế nào?"
+        knowledge: "Cần áp dụng mẫu tách tầng điều khiển kiểm thử (như Page Object, Screenplay Pattern hoặc Test Driver): toàn bộ CSS/XPath selector, cấu trúc payload HTTP hay cách thao tác kỹ thuật được đóng gói trong adapter, giúp bước Gherkin ổn định trước thay đổi giao diện."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng lớp trung gian **Test Driver / Page Object / Screenplay Pattern** đứng giữa Step Definition và hệ thống đích: Gherkin mô tả ý định nghiệp vụ, Step gọi các hàm nghiệp vụ của Driver, còn toàn bộ CSS/XPath selector hay payload JSON được đóng gói kín bên trong Driver.
+
+          **2. Kiến trúc 3 tầng tách biệt chi tiết kỹ thuật**
+          ```text
+          [1. Feature (.feature)]   -> "When khách hàng đăng nhập bằng tài khoản 'an@mail.com'"
+                   ↓
+          [2. Step Definition]      -> loginDriver.loginAs(email, validPassword);
+                   ↓
+          [3. Adapter / PageObject] -> page.fill("#email-input", email); page.click("button[type=submit]");
+          ```
+          Khi đội frontend đổi `#email-input` thành `[data-testid="login-email"]` hoặc tách thành 2 màn hình nhập liệu, **chỉ cần sửa đúng 1 chỗ trong Adapter**, toàn bộ hàng chục file `.feature` và step definition giữ nguyên.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Step Definition không biết HTML hay HTTP endpoint:
+          @When("khách hàng đặt mua {string} với số lượng {int}")
+          public void placeOrder(String sku, int qty) {
+              ctx.setOrderReceipt(checkoutDriver.submitOrder(ctx.currentUser(), sku, qty));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích nâng cao:* Nhờ lớp `CheckoutDriver` là một interface, cùng một tệp `.feature` có thể chạy qua `ApiCheckoutDriver` trên CI nhanh hằng ngày và hoán đổi sang `PlaywrightCheckoutDriver` cho vài luồng smoke UI mà không sửa một chữ Gherkin nào.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ chuẩn bị dữ liệu và dọn dẹp trạng thái giữa các Scenario để chúng chạy độc lập theo mọi thứ tự ra sao?"
+        knowledge: "Cần bảo đảm nguyên tắc cô lập tuyệt đối cho từng Scenario: mỗi Scenario tự tạo dữ liệu tối thiểu cần thiết với định danh riêng biệt hoặc đặt lại cơ sở dữ liệu qua hook @Before/@After, không dựa vào kết quả hay thứ tự chạy của Scenario trước đó."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi `Scenario` phải là một **đơn vị cô lập hoàn toàn**: tự tạo dữ liệu tối thiểu bằng định danh duy nhất (hoặc reset DB sạch qua hook `@Before` trước khi chạy), tuyệt đối không phụ thuộc vào dữ liệu do Scenario trước đó tạo ra hay thứ tự thực thi.
+
+          **2. Các kỹ thuật cô lập trạng thái phổ biến**
+          - **Dùng `@Before` để dọn sạch trước mỗi Scenario (Reset-before-each):** Đảm bảo trạng thái sạch ngay cả khi lần chạy trước bị crash giữa chừng (tốt hơn chỉ dọn ở `@After`).
+          - **Sinh dữ liệu định danh duy nhất theo Scenario:** Dùng UUID/suffix ngẫu nhiên cho `email`, `orderCode`, `sku` để hai Scenario chạy song song không đụng khóa `UNIQUE` trong DB.
+          - **Tránh dùng `@Transactional` rollback mù quáng cho test API đa luồng:** Nếu ứng dụng chạy qua HTTP server thật trên thread khác, transaction của thread test sẽ không thấy hoặc không rollback được thay đổi của HTTP handler — cần truncate/clean rõ ràng hoặc dùng dữ liệu cô lập theo ID.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Before
+          public void resetStateBeforeScenario() {
+              databaseCleaner.truncateBusinessTables();
+          }
+
+          @Given("một khách hàng mới đăng ký")
+          public void createUniqueCustomer() {
+              String uniqueEmail = "user-" + UUID.randomUUID() + "@test.local";
+              ctx.setCustomerId(customerDriver.register(uniqueEmail));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Phép thử độc lập:* Thử bật chạy **song song (`cucumber.execution.parallel.enabled=true`)** hoặc đảo ngẫu nhiên thứ tự Scenario — nếu bộ test vẫn xanh 100%, tính cô lập đã đạt chuẩn.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ quyết định nên đặt thiết lập kiểm thử trong Given, hook hay fixture sao cho hành vi được đặc tả vẫn dễ hiểu như thế nào?"
+        knowledge: "Cần phân biệt thiết lập mang ý nghĩa nghiệp vụ với thiết lập hạ tầng kỹ thuật: mọi dữ liệu hay trạng thái ảnh hưởng trực tiếp đến quy tắc đang kiểm chứng phải thể hiện rõ trong Given (hoặc Background ngắn); việc khởi động server, dọn dẹp dữ liệu hay cấu hình môi trường mặc định đặt trong hook hoặc fixture."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy tắc phân định là **tính liên quan nghiệp vụ**: mọi trạng thái ảnh hưởng trực tiếp đến quy tắc đang kiểm chứng phải hiển thị tường minh trong `Given` (hoặc `Background` ngắn); còn thiết lập hạ tầng, dọn dẹp DB hay dữ liệu nền bắt buộc không liên quan quy tắc đặt trong **Hook (`@Before`)** hoặc **Test Fixture**.
+
+          **2. Bảng phân vai Given vs Hook vs Fixture**
+
+          | Nơi đặt thiết lập | Đối tượng chứa | Ví dụ cụ thể |
+          |---|---|---|
+          | **`Given` (trong Scenario)** | Tiền đề quyết định nhánh đúng/sai của quy tắc đang xét | `Given tài khoản có số dư 100000 VND và trạng thái Tạm khóa` |
+          | **Hook (`@Before` / `@After`)** | Vòng đời hạ tầng kỹ thuật | Khởi động WireMock, xóa bảng DB, đóng trình duyệt, chụp ảnh khi fail |
+          | **Fixture / Builder mặc định** | Trường bắt buộc của schema nhưng không ảnh hưởng quy tắc | Tự điền `address="123 Default St"`, `phone="0900000000"` khi tạo khách hàng |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Fixture tạo Customer tự điền các trường kỹ thuật bắt buộc (email, SĐT),
+          // còn tham số nghiệp vụ "hạng VIP" được truyền trực tiếp từ câu @Given:
+          @Given("khách hàng có hạng {string}")
+          public void customerWithTier(String tier) {
+              ctx.setCustomer(CustomerFixture.defaultValid().withTier(tier).save());
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đặt quy tắc nghiệp vụ quan trọng (như *"tài khoản mặc định có 1 triệu"* hay *"ngày hiện tại là ngày lễ"*) ẩn sâu trong `@Before` hook mà không viết ra `Given` — người đọc `.feature` sẽ không hiểu tại sao kết quả `Then` lại ra như vậy (*mystery guest anti-pattern*).
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ quản lý các dependency ngoài hệ thống trong bài kiểm thử Cucumber-JVM để kết quả ổn định và có ý nghĩa như thế nào?"
+        knowledge: "Cần nắm chiến lược kiểm soát ranh giới ngoài khi chạy đặc tả tự động: sử dụng môi trường giả lập kiểm soát được (Testcontainers cho cơ sở dữ liệu hoặc hàng đợi, WireMock cho HTTP bên ngoài hoặc Fake adapter cho dịch vụ ngoài) để tránh bất ổn mạng và kiểm chứng được các ca lỗi biên."
+        answer: |
+          **1. Trả lời trực diện**
+          Để bộ đặc tả Cucumber vừa chạy ổn định (deterministic) vừa có ý nghĩa tích hợp thật, ta **chạy hạ tầng nội bộ bằng Testcontainers** (DB, Kafka/Redis thật) và **giả lập các dịch vụ đối tác bên ngoài ranh giới bằng WireMock hoặc Fake Adapter** có kiểm soát.
+
+          **2. Chiến lược theo từng loại dependency**
+
+          | Loại dependency | Công cụ kiểm soát | Lý do |
+          |---|---|---|
+          | **Database / Message Broker nội bộ** | **Testcontainers** | Kiểm chứng đúng SQL, transaction, constraint thật mà không phụ thuộc môi trường chung |
+          | **API đối tác ngoài (Cổng thanh toán, SMS)** | **WireMock / MockServer** | Tránh mạng chập chờn, không tốn phí thật, dễ giả lập ca lỗi `503`/`Timeout` |
+          | **Thời gian / Tỉ giá ngoại tệ** | **Fake Clock / Stub Provider** | Kiểm thử tức thì các quy tắc quá hạn 24h hoặc biến động tỷ giá |
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Given("cổng thanh toán đối tác đang tạm ngưng phản hồi")
+          public void paymentGatewayDown() {
+              wireMockServer.stubFor(post(urlEqualTo("/v1/charge"))
+                  .willReturn(aResponse().withStatus(503)));
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Tránh mock tầng nội bộ (như mock `OrderRepository`) trong bài test BDD vì sẽ không phát hiện được lỗi SQL/mapping. Chỉ mock/stub tại **ranh giới ngoài tầm kiểm soát của hệ thống**.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn sẽ dùng tag và cách nhóm Scenario để chạy các bộ kiểm thử phù hợp với các điểm kiểm soát trong CI ra sao?"
+        knowledge: "Cần biết cách gắn tag có ngữ nghĩa (ví dụ @smoke, @fast, @slow, @wip) ở cấp Feature hoặc Scenario kết hợp biểu thức lọc trong Cucumber-JVM để chạy bộ nhanh ở mỗi lần đẩy mã và bộ đầy đủ hoặc tích hợp nặng theo lịch hay trước phát hành."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng **tag có ngữ nghĩa nghiệp vụ và tốc độ** (`@smoke`, `@fast`, `@external-integration`, `@wip`) kết hợp biểu thức lọc `cucumber.filter.tags` để phân tầng cổng kiểm soát CI: chạy nhanh trên mỗi Pull Request và chạy toàn diện trước khi phát hành.
+
+          **2. Bảng phân tầng chạy tag trong CI/CD**
+
+          | Cổng kiểm soát CI | Biểu thức tag Cucumber | Mục tiêu & thời gian |
+          |---|---|---|
+          | **Mỗi commit / Pull Request** | `not @wip and not @slow` (hoặc `@smoke`) | Phản hồi nhanh `< 3–5 phút`, chặn lỗi quy tắc cốt lõi |
+          | **Trước khi merge release / Nightly** | `not @wip` | Chạy 100% đặc tả gồm cả luồng nặng, Testcontainers, UI |
+          | **Đang phát triển dở trên nhánh** | `@wip` (bị loại khỏi main CI) | Tránh làm đỏ pipeline chung khi chưa hoàn tất code |
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Chạy trên PR: bỏ qua các ca @wip và @slow
+          ./mvnw test -Dcucumber.filter.tags="not @wip and not @slow"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thực tế:* Đừng để tag `@wip` tồn tại quá 1 sprint trên nhánh `main` — nếu không hoàn thành hoặc không xóa, nó trở thành vùng mù không được kiểm chứng; nên đặt rule CI kiểm tra không có `@wip` khi merge vào nhánh phát hành.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn sẽ phát hiện những kịch bản trùng nội dung nhưng khác câu chữ và hợp nhất chúng mà không làm mất ví dụ quan trọng như thế nào?"
+        knowledge: "Cần nắm phương pháp rà soát đặc tả định kỳ: đối chiếu mục tiêu quy tắc phía sau các Scenario mới được thêm, nhận diện các kịch bản khác diễn đạt nhưng kiểm chứng cùng một hành vi và điều kiện biên, rồi hợp nhất giữ lại câu chữ rõ nhất hoặc chuyển các biến thể dữ liệu trùng lặp thành bảng Examples."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhận diện trùng lặp bằng cách **nhóm Scenario theo `Rule` nghiệp vụ thay vì so câu chữ bề mặt**, đối chiếu xem hai Scenario có đang kiểm tra cùng một điều kiện biên hay không, rồi giữ lại câu diễn đạt chuẩn Ngôn ngữ Chung nhất (hoặc gộp các biến thể dữ liệu hợp lệ vào `Scenario Outline`).
+
+          **2. Quy trình rà soát và hợp nhất an toàn**
+          - **Bước 1 (Gom theo Rule):** Xếp các Scenario cùng kiểm chứng một quy tắc cạnh nhau trong buổi review định kỳ.
+          - **Bước 2 (Đối chiếu giá trị biên):** Nếu Scenario A test đơn `150k` và Scenario B của sprint sau test đơn `160k` cho cùng ngưỡng `>= 100k` với cùng hệ quả → trùng phân vùng tương đương, có thể bỏ bớt 1.
+          - **Bước 3 (Kiểm tra Step Coverage):** Nếu một kịch bản có các biến thể giá trị thực sự mang ý nghĩa (ví dụ các bậc thuế khác nhau), hợp nhất vào `Scenario Outline` + `Examples` để tránh mất ví dụ quan trọng.
+
+          **3. Ví dụ minh họa**
+          Hai Scenario ở 2 file khác nhau: *"Khách mua >= 500k được freeship"* và *"Miễn phí giao hàng cho giỏ hàng từ 500000 VND"* → hợp nhất thành một `Rule` duy nhất có **1 ca chuẩn (`550k`) + 2 ca biên (`499.999đ` và `500.000đ`)**.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Trước khi xóa Scenario trùng, kiểm tra xem nó có đang kiểm chứng một **điều kiện phụ ẩn** nào khác không (ví dụ khác loại tài khoản hay phương thức thanh toán) để tránh xóa nhầm ca bảo vệ biên.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn sẽ xử lý việc step definition khớp mơ hồ với nhiều bước và ngăn tình trạng tên bước ngày càng tổng quát ra sao?"
+        knowledge: "Cần xử lý lỗi khớp mơ hồ (AmbiguousStepDefinitionsException) bằng cách thu hẹp mẫu khớp ngữ nghĩa, tránh lạm dụng biến tham số chung chung hay tái sử dụng bước gượng ép giữa hai ngữ cảnh khác nhau; mỗi câu bước nên giữ rõ ngữ nghĩa miền cụ thể thay vì tham số hóa quá mức."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp `AmbiguousStepDefinitionsException` (một câu Gherkin khớp 2 hàm Java trở lên), hãy **thu hẹp mẫu khớp về đúng ngữ nghĩa miền cụ thể** và từ bỏ thói quen tham số hóa quá mức hoặc cố tái sử dụng một bước cho hai ngữ cảnh khác nhau.
+
+          **2. Nguyên nhân & cách xử lý dứt điểm**
+          - **Xóa pattern quá tham lam:** Thay `{string}` / `(.*)` ở vị trí danh từ cốt lõi bằng cụm từ cố định gắn với thực thể (ví dụ tách `"đơn hàng có trạng thái ..."` và `"hóa đơn có trạng thái ..."`).
+          - **Không tái sử dụng gượng ép:** Đừng tạo một hàm `@Given("{string} có {string} bằng {string}")` dùng chung cho mọi bảng/đối tượng trong hệ thống — vừa dễ đụng độ pattern vừa làm mất hoàn toàn kiểm tra kiểu dữ liệu.
+          - **Dùng IDE plugin (Cucumber for Java / IntelliJ):** Kiểm tra cảnh báo màu vàng/đỏ ngay khi gõ `.feature` trước khi chạy CI.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Gây Ambiguous khi chạy bước: Given khách hàng "An" có trạng thái "ACTIVE"
+          // Hàm 1: @Given("khách hàng {string} có {string}") -> nuốt cả câu!
+          // Hàm 2: @Given("khách hàng {string} có trạng thái {word}")
+
+          // Sửa: Thu hẹp Hàm 1 rõ nghĩa:
+          @Given("khách hàng {string} sở hữu thẻ hạng {string}")
+          public void customerWithCardTier(String name, String tier) { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Nguyên tắc vàng:* Tham số hóa chỉ nên áp dụng cho **dữ liệu đầu vào**, còn **hành động và đối tượng nghiệp vụ** phải giữ nguyên bằng chữ tĩnh để tránh mơ hồ và bảo vệ tính dễ đọc.
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn sẽ quyết định khi nào chuyển xác minh từ UI xuống API hoặc tầng nghiệp vụ để bộ đặc tả chạy nhanh và bớt mong manh như thế nào?"
+        knowledge: "Cần cân nhắc đường đi tối ưu qua ranh giới kiểm thử: chỉ giữ kiểm thử qua giao diện cho một số ít luồng đầu-cuối trọng yếu xác minh tích hợp hiển thị; hầu hết quy tắc tính toán, phân quyền và trạng thái nghiệp vụ nên chạy trực tiếp qua tầng ứng dụng hoặc API để đạt tốc độ cao và ít lỗi vặt."
+        answer: |
+          **1. Trả lời trực diện**
+          Mặc định nên chạy phần lớn đặc tả BDD qua **tầng API hoặc Application Service** để đạt tốc độ nhanh và ổn định; chỉ giữ **tầng UI** cho một số ít luồng trọng yếu thực sự cần xác minh hành vi hiển thị, điều hướng hoặc tích hợp giao diện đầu-cuối.
+
+          **2. Bảng tiêu chí chọn tầng thực thi cho Scenario BDD**
+
+          | Loại quy tắc cần xác minh | Tầng thực thi tối ưu | Lý do |
+          |---|---|---|
+          | Công thức tính phí, thuế, chiết khấu, chuyển trạng thái, phân quyền | **Application Service / REST API** | Chạy nhanh tính bằng mili-giây, không vỡ vì đổi CSS/animation |
+          | Luồng đăng nhập SSO, hiển thị cảnh báo chặn giao dịch trên trình duyệt, luồng thanh toán đầu-cuối chính | **UI (Playwright / Selenium)** — số lượng ít | Xác nhận nút/form thực sự nối đúng tới backend |
+
+          **3. Ví dụ minh họa**
+          Một bộ `discount-rules.feature` có 15 dòng `Examples`: nếu chạy qua trình duyệt mất `180 giây` và hay lỗi timeout render; chuyển `checkoutDriver` sang gọi `POST /api/pricing/preview` mất `1.5 giây` và giữ nguyên 100% nội dung Gherkin, chỉ giữ `1` Scenario `@ui-smoke` kiểm tra trang checkout hiển thị đúng số tiền giảm.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Chuyển xuống API/Service **không làm thay đổi ngôn ngữ Gherkin** — Gherkin vẫn diễn đạt hành vi nghiệp vụ từ góc nhìn người dùng, chỉ thay đổi lớp Adapter thực thi bên dưới.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Tài liệu sống (Living Documentation), báo cáo và cải tiến quy trình"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế báo cáo kiểm thử sao cho một Scenario thất bại cho biết quy tắc nào chưa được đáp ứng và bằng chứng nào hỗ trợ ra sao?"
+        knowledge: "Cần cấu hình báo cáo sống động và giàu ngữ cảnh chẩn đoán: liên kết Scenario với Rule và Feature rõ ràng, hiển thị giá trị kỳ vọng so với thực tế trong khẳng định, đính kèm log tương quan, dữ liệu phản hồi API hoặc ảnh chụp màn hình tại bước lỗi để người đọc hiểu ngay quy tắc nào hỏng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để báo cáo thất bại hữu ích cho cả PO lẫn Dev, cần gắn cấu trúc `Feature → Rule → Scenario`, dùng assertion hiển thị rõ **kỳ vọng vs thực tế**, và đính kèm tự động **bằng chứng chẩn đoán (API payload, log correlationId hoặc screenshot)** vào đúng bước bị lỗi thông qua hook `@After`.
+
+          **2. Cấu phần của báo cáo tài liệu sống giàu ngữ cảnh**
+          - **Cây ngữ nghĩa `Feature / Rule / Scenario`:** Cho biết ngay quy tắc nghiệp vụ nào bị vi phạm thay vì chỉ hiện tên hàm Java.
+          - **Assertion có ngữ cảnh nghiệp vụ:** Nêu rõ *"Kỳ vọng trạng thái ĐÃ HỦY nhưng nhận ĐANG XỬ LÝ"* thay vì `expected true but was false`.
+          - **Đính kèm bằng chứng bằng `scenario.attach(...)`:** Khi `scenario.isFailed()`, tự động đính kèm response JSON hoặc ảnh màn hình để tái hiện lỗi mà không phải chạy lại cục bộ.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @After
+          public void attachEvidenceOnFailure(Scenario scenario) {
+              if (scenario.isFailed() && ctx.lastHttpBody() != null) {
+                  scenario.attach(ctx.lastHttpBody(), "application/json", "API Response & TraceId");
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Tránh cấu hình chỉ chạy báo cáo HTML thô mà không đính kèm `traceId` hoặc dữ liệu response — khi CI fail các ca bất đồng bộ, thiếu bằng chứng đính kèm khiến kỹ sư phải đoán mò nguyên nhân.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ tránh nhầm một báo cáo toàn bộ kịch bản xanh với bằng chứng rằng mọi quy tắc nghiệp vụ đã được khám phá đầy đủ như thế nào?"
+        knowledge: "Cần nhận rõ giới hạn của tỷ lệ đạt tự động: báo cáo xanh chỉ chứng minh những ví dụ đã được viết hiện đang chạy đúng, hoàn toàn không bảo đảm không còn ca biên bị bỏ sót hay yêu cầu chưa khám phá; cần đối chiếu lại kết quả khám phá Example Mapping và phản hồi từ thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Báo cáo 100% Scenario xanh chỉ chứng minh **những ví dụ đã được viết hiện đang chạy khớp với phần mềm**, hoàn toàn không chứng minh **không còn quy tắc hay ca biên bị bỏ sót** (với lỗi phổ biến: bỏ sót chưa khám phá hoặc test viết sơ sài).
+
+          **2. Cách kiểm chứng độ đầy đủ thực chất vượt ra ngoài màu xanh báo cáo**
+          - **Đối chiếu bảng Example Mapping ban đầu:** Kiểm tra xem mọi thẻ xanh dương (Rule) và mọi thẻ đỏ đã giải đáp có đại diện tương ứng trong Feature file hoặc Unit test chưa.
+          - **Mutation / Negative Check & Review chéo:** Thử hỏi *"Nếu xóa dòng điều kiện X trong code sản phẩm, có Scenario nào đỏ không?"* — nếu vẫn xanh, bộ đặc tả đang thiếu ví dụ bảo vệ.
+          - **Đo sự cố lọt lưới (Escaped Defects):** Theo dõi các bug nghiệp vụ phát sinh ở UAT/Production để phát hiện lỗ hổng khám phá.
+
+          **3. Ví dụ minh họa**
+          Bộ báo cáo ghi `45/45 Scenarios Passed (100%)` cho module Hoàn tiền, nhưng tất cả ví dụ chỉ kiểm tra hoàn 100% trong ngày thường, **chưa từng có ví dụ hoàn một phần khi đã dùng voucher** → báo cáo xanh tuyệt đối nhưng khách vẫn báo lỗi tính sai tiền hoàn trên production.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Coi số lượng Scenario hay tỷ lệ `100% pass` là KPI chất lượng duy nhất. Chất lượng của BDD nằm ở **độ sắc bén của ví dụ khám phá**, không nằm ở số lượng test xanh hình thức.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ tổ chức quy trình cập nhật các Feature file khi quy tắc thay đổi để chúng thực sự là tài liệu sống như thế nào?"
+        knowledge: "Cần gắn vòng đời của tệp Feature trực tiếp vào tiêu chí hoàn thành và cùng một kho lưu trữ mã nguồn: mọi thay đổi quy tắc nghiệp vụ phải cập nhật đồng thời tệp Feature và step definitions trong cùng một yêu cầu thay đổi để đặc tả luôn đồng bộ với hành vi thực tế của phần mềm."
+        answer: |
+          **1. Trả lời trực diện**
+          Để `.feature` thực sự là **tài liệu sống (Living Documentation)** không bị lỗi thời, hãy lưu Feature **trong cùng repository với mã nguồn** và đưa việc cập nhật đồng bộ `.feature` + step definitions vào **Definition of Done (DoD)** của mọi Pull Request thay đổi hành vi nghiệp vụ.
+
+          **2. Cơ chế giữ tài liệu sống đồng bộ với code**
+          - **Single Repository & Atomic PR:** Một thay đổi quy tắc luôn sửa cả `.feature` lẫn mã nguồn trong cùng một commit/PR để CI xác nhận cả hai khớp nhau tại mọi thời điểm.
+          - **Không lưu đặc tả ở Wiki/Word tách rời:** Tài liệu trên Confluence nhanh chóng lạc hậu sau 2 sprint vì không gắn với pipeline build.
+          - **Xuất bản tài liệu sống tự động sau merge:** CI xuất báo cáo HTML/Markdown (như Serenity/Cucumber Reports) từ nhánh `main` để PO và bộ phận vận hành tra cứu bản đặc tả mới nhất luôn đúng với phần mềm đang chạy.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Pull Request #418: "Nâng hạn mức miễn phí giao hàng từ 300k lên 500k"
+            ├── modified: src/test/resources/features/checkout/shipping-fee.feature (300k -> 500k)
+            ├── modified: src/main/java/com/example/ShippingPolicy.java
+            └── CI Gate: Cucumber suite PASS -> Tự xuất bản Living Docs v2.14
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy thực tế:* Cho phép Dev/QA tắt (`@ignore`) các Scenario cũ bị gãy khi đổi nghiệp vụ rồi "để sprint sau sửa" — một khi đã tách rời khỏi CI xanh, `.feature` ngay lập tức trở thành tài liệu chết.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ phối hợp review nội dung Feature giữa người nghiệp vụ và lập trình viên mà không buộc người nghiệp vụ đọc mã Java ra sao?"
+        knowledge: "Cần tạo kênh review thân thiện với người phi kỹ thuật: tách phần diễn đạt Gherkin thuần văn bản nghiệp vụ (hoặc xuất báo cáo tài liệu sống HTML từ công cụ BDD) để đại diện nghiệp vụ và kiểm thử kiểm duyệt ngữ nghĩa và độ đầy đủ ví dụ độc lập với phần review mã Java step definition."
+        answer: |
+          **1. Trả lời trực diện**
+          Tách quy trình review thành **hai lớp độc lập**: đại diện nghiệp vụ chỉ duyệt phần **văn bản Gherkin thuần (hoặc trang HTML tài liệu sống được xuất tự động)** để xác nhận quy tắc và ví dụ, còn đội kỹ thuật tự review mã Java step definitions trên Pull Request.
+
+          **2. Cách tổ chức kênh review thân thiện cho PO / BA**
+          - **Trên Git Pull Request:** Lọc hoặc tạo link xem riêng các tệp `*.feature` (vốn là tiếng Việt/Anh tự nhiên dễ đọc) để PO nhận xét trực tiếp ngay trên nội dung kịch bản trước khi merge.
+          - **Qua trang Tài liệu sống HTML (Static Site / CI Artifact):** Sau mỗi lần build, xuất bản giao diện web trình bày `Feature → Rule → Scenario` gọn đẹp không có một dòng code Java nào, giúp PO duyệt định kỳ.
+          - **Phiên duyệt 10 phút sau Formulation:** Đọc nhanh lại file `.feature` mới viết với PO trước khi gắn vào CI nếu PO không quen dùng giao diện Git.
+
+          **3. Ví dụ minh họa**
+          Trong quy trình PR chuẩn:
+          - **Reviewer Nghiệp vụ (PO):** Chỉ xem diff của `features/payments/refund.feature` → xác nhận đủ 3 quy tắc hoàn tiền.
+          - **Reviewer Kỹ thuật (Dev/QA):** Xem `RefundSteps.java`, `RefundApiDriver.java` → xác nhận không viết logic nghiệp vụ trong step và có dọn dữ liệu sạch.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý:* Nếu bắt PO mở IDE hoặc cuộn qua 500 dòng code Java trên GitHub mới thấy file `.feature`, PO sẽ bỏ review hoàn toàn và quay lại viết tài liệu Word rời.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ xác định những chỉ dấu cho thấy BDD đang cải thiện sự hiểu chung và giảm làm lại chứ không chỉ tăng số Scenario như thế nào?"
+        knowledge: "Cần theo dõi các chỉ số hiệu quả quy trình thay vì đếm số kịch bản: tỷ lệ câu hỏi phát sinh giữa chừng khi đang lập trình giảm, số lỗi do hiểu sai yêu cầu ở kiểm thử và production giảm, và thời gian phải làm lại giảm xuống sau các phiên Three Amigos."
+        answer: |
+          **1. Trả lời trực diện**
+          Đo hiệu quả BDD bằng **chỉ số giảm hiểu lầm và giảm làm lại (rework)** chứ không đếm số lượng Scenario: dấu hiệu tích cực là số câu hỏi đột xuất giữa sprint giảm, tỷ lệ bug do *"hiểu sai yêu cầu"* ở UAT/Production giảm, và thời gian từ lúc code xong đến khi PO nghiệm thu rút ngắn.
+
+          **2. Bảng đối chiếu Chỉ số hình thức vs Chỉ dấu hiệu quả thật**
+
+          | Chỉ số hình thức (Vanity Metric) | Chỉ dấu cải thiện thực chất (Outcome Metric) |
+          |---|---|
+          | Tổng số file `.feature` hoặc số Scenario tăng nhanh | **Số lần Dev hỏi lại PO giữa sprint giảm** nhờ làm rõ ở Three Amigos |
+          | Độ phủ bước tự động đạt 100% | **Tỷ lệ bug "lệch nghiệp vụ / hiểu nhầm yêu cầu" giảm rõ rệt** |
+          | Tốc độ viết test nhanh sau khi code | **Thời gian sửa lại (rework) và số vòng ping-pong QA–Dev giảm** |
+
+          **3. Ví dụ minh họa**
+          Trước khi áp dụng Three Amigos + Example Mapping, một tính năng trung bình bị trả về `3–4` lần ở bước UAT vì lệch ca biên (*"tưởng làm tròn lên nhưng PO muốn làm tròn xuống"*). Sau 3 sprint làm BDD đúng quy trình, số bug lệch nghiệp vụ ở UAT giảm từ `12` xuống `2` mỗi release dù số lượng Scenario giữ gọn nhẹ.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khen thưởng đội dựa trên KPI *"viết ít nhất N Scenario mỗi story"* sẽ khiến mọi người đẻ ra hàng loạt kịch bản vụn vô nghĩa và biến bộ BDD thành gánh nặng bảo trì.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ kiểm soát độ dài và chi phí duy trì của bộ đặc tả khi số lượng Feature tăng nhanh theo thời gian ra sao?"
+        knowledge: "Cần áp dụng kỷ luật cắt tỉa và phân tầng bộ đặc tả: định kỳ loại bỏ Scenario trùng lặp hoặc thuộc tính năng đã ngừng dùng, gộp các biến thể cùng quy tắc vào Scenario Outline gọn gàng, và chuyển các kiểm tra kỹ thuật chi tiết xuống unit test để giữ bộ Feature súc tích."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm soát quy mô bộ đặc tả bằng **kỷ luật cắt tỉa định kỳ (pruning) kết hợp đẩy chi tiết kỹ thuật xuống Unit Test**: giữ mỗi `Feature` tập trung vào quy tắc cốt lõi, gộp biến thể cùng luật vào `Scenario Outline`, và xóa ngay kịch bản thuộc tính năng đã ngừng hoạt động.
+
+          **2. Bốn nguyên tắc giữ bộ đặc tả tinh gọn lâu dài**
+          - **Đưa chi tiết tổ hợp về đúng tầng tháp kiểm thử:** Không giữ 20 Scenario chỉ để thử lỗi validate từng ký tự đặc biệt.
+          - **Xóa kịch bản hết hiệu lực (Retire obsolete specs):** Khi tính năng bị loại bỏ hoặc thay thế hoàn toàn, xóa file/Scenario cũ tương ứng thay vì giữ lại cho "đủ số lượng".
+          - **Hợp nhất Scenario trùng lặp theo phân vùng tương đương:** Định kỳ rà soát trong buổi refinement hoặc dọn nợ kỹ thuật mỗi quý.
+          - **Giữ thời gian chạy CI nhanh:** Tách phần lớn quy tắc chạy qua lớp Application Service/API thay vì mở trình duyệt UI cho toàn bộ Scenario.
+
+          **3. Ví dụ minh họa**
+          Sau 1 năm, bộ đặc tả phình lên `800` Scenario chạy mất `45 phút`. Đội tiến hành cắt tỉa: chuyển `350` ca validate định dạng sang JUnit `@ParameterizedTest`, gộp `180` ca lặp vào `30` bảng `Scenario Outline`, xóa `50` Scenario của khuyến mãi cũ → còn `250` Scenario cốt lõi chạy trong `3 phút`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Tài liệu sống càng ngắn gọn, súc tích thì xác suất đội ngũ đọc và duy trì nó càng cao; một kho đặc tả `2.000` Scenario trùng lặp gần như chắc chắn sẽ bị bỏ rơi.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ xử lý tình huống các Scenario vẫn chạy thành công nhưng ví dụ không còn phản ánh quy tắc đang áp dụng trong thực tế như thế nào?"
+        knowledge: "Cần nhận diện rủi ro 'đặc tả chết' (khi mã kiểm thử hoặc dữ liệu giả bị uốn theo để giữ test xanh dù nghiệp vụ đã đổi): đối chiếu định kỳ với hành vi thực tế và các bên liên quan, sửa hoặc viết lại Scenario và adapter kiểm thử để phản ánh đúng quy tắc hiện hành."
+        answer: |
+          **1. Trả lời trực diện**
+          Đây là hiện tượng **"đặc tả chết" (zombie/stale specifications)** — thường xảy ra khi người viết test uốn cong step definition, dùng stub cũ hoặc sửa dữ liệu giả để giữ test xanh dù nghiệp vụ thực tế đã đổi; cần **đối chiếu ngay với Three Amigos và sửa đồng bộ lại Feature lẫn Adapter kiểm thử**.
+
+          **2. Nguyên nhân gốc & quy trình xử lý**
+          - **Truy nguyên nhân giữ xanh giả tạo:** Kiểm tra xem `Step Definition` hoặc `Mock/WireMock` có đang trả kết quả cứng theo quy tắc cũ trong khi ứng dụng production chạy luồng khác (hoặc đang test qua một endpoint/cờ cấu hình cũ không còn dùng ở production).
+          - **Đối chiếu thực tế với PO:** Đưa chính các ví dụ trong file `.feature` ra hỏi PO xem còn đúng chính sách hiện hành không.
+          - **Viết lại đặc tả và xóa mock lỗi thời:** Cập nhật Scenario đúng quy tắc mới, chạy test qua đúng đường dẫn thực thi thật của production (loại bỏ cờ rẽ nhánh chỉ dành cho test).
+
+          **3. Ví dụ minh họa**
+          Feature vẫn test xanh quy tắc *"Mật khẩu tối thiểu 6 ký tự"* vì step definition gọi vào `LegacyAuthStub`, trong khi production đã bật `NewPasswordPolicy` yêu cầu `12 ký tự` -> phải xóa `LegacyAuthStub`, nối Cucumber vào `NewPasswordPolicy` thật và cập nhật Scenario lên `12 ký tự`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Dấu hiệu cảnh báo:* Nếu một thay đổi lớn về nghiệp vụ vừa lên production nhưng **không có bất kỳ Scenario nào bị ảnh hưởng hoặc cần sửa**, rất có thể bộ BDD đã tách rời khỏi hành vi thật của hệ thống.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ dẫn dắt buổi thảo luận khi một lỗi production chỉ ra trường hợp nghiệp vụ chưa từng xuất hiện trong Example Mapping ra sao?"
+        knowledge: "Cần biến sự cố thành vòng học hỏi liên tục của BDD: cùng Three Amigos tái hiện nguyên nhân bỏ sót (thiếu câu hỏi phản biện nào hay giả định ngầm nào chưa được ghi thành thẻ câu hỏi mở), bổ sung quy tắc và ví dụ mới vào Feature để ngăn tái diễn, và cải tiến danh sách kiểm tra khám phá cho các story sau."
+        answer: |
+          **1. Trả lời trực diện**
+          Tiếp cận theo tinh thần **học hỏi không đổ lỗi (blameless feedback loop)**: triệu tập nhanh Three Amigos để **truy ra giả định ngầm nào đã khiến ca nghiệp vụ này bị bỏ sót** trong buổi Example Mapping, bổ sung ví dụ đó thành Scenario hồi quy, và cập nhật checklist khám phá cho các story tương lai.
+
+          **2. Quy trình 4 bước biến sự cố thành vòng lặp cải tiến BDD**
+          1. **Tái hiện ca lỗi bằng ví dụ cụ thể:** Ghi rõ input thực tế trên production và hệ quả sai đã xảy ra.
+          2. **Phân tích khoảng trống Discovery:** Hỏi *"Ở buổi Example Mapping trước, câu hỏi phản biện nào đã thiếu (ví dụ quên hỏi về đa tiền tệ, múi giờ hay đồng thời)? Giả định ngầm nào chưa biến thành thẻ đỏ?"*
+          3. **Bổ sung đặc tả hồi quy (Regression Spec):** Viết ngay Scenario mới (hoặc thêm dòng `Examples`) tái hiện đúng ca lỗi — xác nhận đỏ trước khi vá mã, xanh sau khi vá mã.
+          4. **Cập nhật checklist Three Amigos:** Đưa loại tình huống vừa bỏ sót vào danh sách kiểm tra chuẩn cho các buổi khám phá sau.
+
+          **3. Ví dụ minh họa**
+          Production gặp lỗi *"Khách dùng voucher hết hạn đúng vào lúc chuyển giao 00:00 giờ Việt Nam (UTC+7)"* vì team trước đó chỉ test ngày hết hạn thông thường:
+          - Three Amigos bổ sung Scenario biên *"Voucher hết hạn lúc 23:59:59+07:00"* vào `promo-expiry.feature`.
+          - Bổ sung mục **"Múi giờ & ranh giới nửa đêm"** vào checklist Example Mapping của đội.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Giá trị cốt lõi:* Không có buổi khám phá nào hoàn hảo 100% ngay lần đầu; sức mạnh thực sự của BDD nằm ở chỗ **mỗi lỗi lọt lưới đều đóng kín vĩnh viễn vào bộ tài liệu sống** để cả đội không bao giờ lặp lại cùng một giả định sai.
+        readmeRelated: {anchorList: []}

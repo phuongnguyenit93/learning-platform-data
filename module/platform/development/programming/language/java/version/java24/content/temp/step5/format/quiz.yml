@@ -1,0 +1,1171 @@
+quiz:
+  - groupID: 1
+    groupName: "Stream Gatherers (JEP 485) và biến đổi pipeline tùy chỉnh"
+    questions:
+      - index: 0
+        question: "Một Stream cần biến đổi các phần tử thành nhóm ngay giữa pipeline; API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stream.gather dùng Gatherer làm phép biến đổi trung gian."
+            explanation: "Đúng: Từ Java 24 (JEP 485), `Stream.gather(Gatherer)` là phép toán trung gian chuẩn cho phép biến đổi linh hoạt luồng phần tử (như gom nhóm, cửa sổ trượt, quét tích lũy) ngay giữa pipeline."
+          - id: "B"
+            answer: "Stream.collect thêm bước trung gian có trạng thái vào pipeline."
+            explanation: "Sai: `Stream.collect` là phép toán kết thúc (terminal operation) trả về kết quả gộp cuối cùng chứ không trả về `Stream` cho bước kế tiếp."
+          - id: "C"
+            answer: "Stream.reduce tạo Stream mới cho các bước tiếp theo."
+            explanation: "Sai: `Stream.reduce` cũng là terminal operation rút gọn toàn bộ luồng thành một giá trị duy nhất, không tạo `Stream` mới."
+          - id: "D"
+            answer: "Stream.forEach trả pipeline mới để tiếp tục các bước xử lý."
+            explanation: "Sai: `Stream.forEach` là terminal operation có kiểu trả về `void`, kết thúc pipeline tại chỗ."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Cần gom log thành nhóm liên tiếp tối đa ba item không chồng lấp; dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gatherers.scan(...) tạo nhóm ba sau mỗi lần cộng dồn."
+            explanation: "Sai: `Gatherers.scan` thực hiện phép quét tích lũy trạng thái theo từng phần tử và phát ra kết quả trung gian sau mỗi item chứ không chia lô cố định kích thước 3."
+          - id: "B"
+            answer: "Gatherers.windowFixed(3) tạo nhóm tối đa ba phần tử."
+            explanation: "Đúng: `Gatherers.windowFixed(int windowSize)` chia luồng đầu vào thành các `List` không chồng lấp có kích thước 3 (nhóm cuối có thể ít hơn 3 nếu không chia hết)."
+          - id: "C"
+            answer: "Gatherers.fold(...) tạo nhóm mới sau mỗi item đọc được."
+            explanation: "Sai: `Gatherers.fold` tích lũy toàn bộ phần tử thành một giá trị duy nhất phát ra ở cuối luồng."
+          - id: "D"
+            answer: "Gatherers.windowSliding(3) tạo nhóm ba không chồng lấp."
+            explanation: "Sai: `Gatherers.windowSliding(3)` tạo các cửa sổ trượt chồng lấp nhau (dịch 1 phần tử mỗi bước), không phải các lô tách rời."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Cần cửa sổ ba phép đo chồng lấp và dịch một mẫu mỗi lần; chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Collectors.toList() chia nguồn thành các cửa sổ trượt."
+            explanation: "Sai: `Collectors.toList()` chỉ gom toàn bộ phần tử của luồng thành một `List` duy nhất ở terminal operation."
+          - id: "B"
+            answer: "Gatherers.windowFixed(3) phát cửa sổ dịch một phần tử."
+            explanation: "Sai: `windowFixed(3)` nhảy cóc từng nhóm 3 phần tử không chồng lấp, không dịch từng mẫu một."
+          - id: "C"
+            answer: "Gatherers.windowSliding(3) phát các cửa sổ chồng lấp."
+            explanation: "Đúng: `Gatherers.windowSliding(3)` tạo các `List` liên tiếp kích thước tối đa 3 và dịch đi đúng 1 phần tử ở mỗi cửa sổ kế tiếp."
+          - id: "D"
+            answer: "Gatherers.fold(...) phát cửa sổ ba item theo từng bước."
+            explanation: "Sai: `Gatherers.fold` chỉ phát một giá trị tổng hợp duy nhất sau khi đọc hết luồng."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn phát tổng tích lũy sau từng bản ghi trong Stream, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gatherers.fold(...) phát mọi trạng thái khi tích lũy."
+            explanation: "Sai: `Gatherers.fold` chỉ phát trạng thái tích lũy cuối cùng khi nguồn kết thúc, không phát sau từng bản ghi."
+          - id: "B"
+            answer: "Gatherers.windowFixed(...) tự tính tổng mọi bản ghi cũ."
+            explanation: "Sai: `windowFixed` chỉ nhóm các phần tử thành `List` theo kích thước cố định chứ không tính tổng tích lũy."
+          - id: "C"
+            answer: "Gatherers.mapConcurrent(...) tự tính các tổng trung gian."
+            explanation: "Sai: `mapConcurrent` áp dụng hàm ánh xạ độc lập cho từng phần tử một cách đồng thời, không duy trì tổng tích lũy tuần tự."
+          - id: "D"
+            answer: "Gatherers.scan(...) phát trạng thái tích lũy từng bước."
+            explanation: "Đúng: `Gatherers.scan(initial, scanner)` cập nhật trạng thái với mỗi phần tử đi qua và đẩy ngay giá trị trạng thái mới xuống downstream."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một pipeline chỉ cần kết quả gộp cuối cùng; Gatherer nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gatherers.fold(...) phát giá trị tích lũy cuối cùng."
+            explanation: "Đúng: `Gatherers.fold(initial, folder)` tích lũy mọi phần tử từ đầu đến cuối luồng rồi phát duy nhất kết quả tổng hợp cuối cùng khi nguồn hoàn tất."
+          - id: "B"
+            answer: "Gatherers.windowSliding(...) giảm nguồn về một giá trị."
+            explanation: "Sai: `windowSliding` phát ra một chuỗi các cửa sổ `List`, không gom luồng về một giá trị gộp cuối cùng."
+          - id: "C"
+            answer: "Gatherers.mapConcurrent(...) tự trả một giá trị cuối duy nhất."
+            explanation: "Sai: `mapConcurrent` ánh xạ 1-1 từng phần tử thành một phần tử tương ứng, không thực hiện phép gộp."
+          - id: "D"
+            answer: "Gatherers.scan(...) chỉ phát kết quả sau lúc hoàn tất."
+            explanation: "Sai: `scan` phát ra tất cả các giá trị trung gian ứng với từng phần tử đầu vào, trái ngược với `fold`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Mapper thực hiện I/O và cần giới hạn tám tác vụ đồng thời; nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gatherers.scan(...) luôn chạy đồng thời tám mapper."
+            explanation: "Sai: `scan` thực thi tuần tự dựa trên trạng thái tích lũy từ phần tử trước, không chạy đồng thời."
+          - id: "B"
+            answer: "Gatherers.windowFixed(8) giới hạn concurrency của I/O."
+            explanation: "Sai: `windowFixed(8)` chỉ gom 8 phần tử vào một `List` chứ không điều phối thực thi song song tác vụ I/O."
+          - id: "C"
+            answer: "Gatherers.mapConcurrent(8, ...) giới hạn ánh xạ đồng thời."
+            explanation: "Đúng: `Gatherers.mapConcurrent(maxConcurrency, mapper)` giới hạn tối đa `maxConcurrency` (8) tác vụ chạy đồng thời (dùng virtual threads) mà vẫn giữ đúng thứ tự phần tử đầu ra."
+          - id: "D"
+            answer: "Gatherers.fold(...) dùng executor tối đa tám luồng mặc định."
+            explanation: "Sai: `fold` là phép gộp trạng thái tuần tự và không nhận tham số giới hạn concurrency I/O."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Custom Gatherer cần state riêng khi pipeline được đánh giá; thành phần nào tạo nó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Finisher tạo state trước lúc nhận phần tử đầu tiên."
+            explanation: "Sai: `Finisher` chạy ở cuối cùng sau khi toàn bộ phần tử đầu vào đã được xử lý để xả nốt phần tử còn đọng trong state."
+          - id: "B"
+            answer: "Combiner tạo state mỗi khi integrator nhận phần tử."
+            explanation: "Sai: `Combiner` chỉ dùng để hợp nhất hai state trong luồng song song (parallel stream), không phải nơi khởi tạo state ban đầu."
+          - id: "C"
+            answer: "Initializer khởi tạo state cho lượt chạy Gatherer."
+            explanation: "Đúng: Trong mô hình `Gatherer<T, A, R>`, `initializer()` là `Supplier<A>` được gọi để tạo trạng thái cục bộ mới cho mỗi lần thực thi pipeline."
+          - id: "D"
+            answer: "Downstream tạo state trước khi initializer chạy."
+            explanation: "Sai: `Gatherer.Downstream` chỉ là kênh để `integrator` và `finisher` đẩy phần tử đầu ra xuống bước kế tiếp trong pipeline."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Một pipeline có gatherer nhưng chưa có terminal operation; điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gatherer tự tạo List trước khi terminal operation chạy."
+            explanation: "Sai: Stream không tự thu thập phần tử vào `List` nếu không có terminal operation như `toList()` hoặc `collect(...)`."
+          - id: "B"
+            answer: "Stream khởi tạo executor để chạy Gatherer nền."
+            explanation: "Sai: Không có terminal operation thì pipeline hoàn toàn ở trạng thái lười (lazy), chưa kích hoạt bất kỳ lượt chạy nào."
+          - id: "C"
+            answer: "Gatherer đọc toàn nguồn ngay khi được gắn vào pipeline."
+            explanation: "Sai: Phép toán trung gian `gather(...)` chỉ khai báo bước biến đổi vào pipeline chứ không đọc nguồn ngay."
+          - id: "D"
+            answer: "Phép biến đổi có thể chưa được thực thi do tính lazy."
+            explanation: "Đúng: Vì `Stream.gather` là intermediate operation, toàn bộ `initializer`, `integrator` và `finisher` chỉ được kích hoạt khi một terminal operation bắt đầu tiêu thụ Stream."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Gatherer muốn gộp state khi chạy parallel; thành phần nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Integrator tự hợp nhất mọi state không cần thành phần khác."
+            explanation: "Sai: `Integrator` chỉ xử lý từng phần tử đầu vào cùng state của một phân vùng, không có vai trò gộp state giữa các phân vùng."
+          - id: "B"
+            answer: "Initializer tự gộp state của mọi worker khi hoàn tất."
+            explanation: "Sai: `Initializer` chỉ tạo state rỗng ban đầu cho từng nhánh chứ không hợp nhất kết quả của nhiều nhánh."
+          - id: "C"
+            answer: "Finisher chia sẻ một state mutable giữa các threads."
+            explanation: "Sai: `Finisher` chạy trên state kết quả cuối cùng chứ không chia sẻ state mutable xuyên suốt giữa các worker threads."
+          - id: "D"
+            answer: "Combiner chịu trách nhiệm hợp nhất state từ các phần."
+            explanation: "Đúng: Khi `Gatherer` cung cấp `combiner()` (khác `defaultCombiner()`), runtime của parallel stream có thể xử lý song song từng đoạn rồi hợp nhất hai state lại với nhau."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Một phần tử nguồn không được custom Gatherer phát xuống dưới; điều gì hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gatherer phải phát đúng một output cho mỗi input."
+            explanation: "Sai: Giới hạn 1-1 là đặc trưng của `map`, còn `Gatherer` hỗ trợ quan hệ nhiều-nhiều (0, 1 hoặc nhiều output cho mỗi input)."
+          - id: "B"
+            answer: "Phần tử đó có thể không xuất hiện ở Stream kết quả."
+            explanation: "Đúng: `Integrator` hoàn toàn có thể chỉ cập nhật state nội bộ (hoặc lọc bỏ) mà không gọi `downstream.push(...)` cho phần tử đó."
+          - id: "C"
+            answer: "Phần tử được thay bằng null để giữ số lượng đầu ra."
+            explanation: "Sai: Stream không tự chèn `null` để bù số lượng phần tử khi `integrator` không phát giá trị."
+          - id: "D"
+            answer: "Pipeline lập tức kết thúc khi một input không phát ra."
+            explanation: "Sai: Pipeline chỉ dừng sớm (short-circuit) nếu `integrator` trả về `false` (hoặc downstream từ chối nhận tiếp), không phải vì một lần gọi không push."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Class-File API (JEP 484) và phân tích, biến đổi bytecode"
+    questions:
+      - index: 0
+        question: "Tool cần đọc file .class mà không muốn JVM nạp lớp; dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MethodHandles tự trích toàn bộ thuộc tính class file."
+            explanation: "Sai: `MethodHandles` hoạt động trên các lớp đã được `ClassLoader` nạp vào JVM, không phải công cụ phân tích tệp `.class` thô."
+          - id: "B"
+            answer: "Class-File API đọc được cấu trúc class file."
+            explanation: "Đúng: Class-File API chuẩn hóa ở Java 24 (`java.lang.classfile`, JEP 484) cho phép phân tích trực tiếp mảng byte của tệp `.class` mà không cần nạp lớp vào JVM."
+          - id: "C"
+            answer: "ClassLoader.getResourceAsStream tự tạo ClassModel từ bytes."
+            explanation: "Sai: `getResourceAsStream` chỉ trả về `InputStream` chứa byte thô, không tự phân tích ra `ClassModel`."
+          - id: "D"
+            answer: "Class.forName parse bytecode mà không phải nạp class."
+            explanation: "Sai: `Class.forName` thực hiện nạp (load) và mặc định còn khởi tạo lớp trong JVM."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một framework muốn sinh class bytes bằng API chuẩn Java 24; chức năng nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class-File API tự chạy lớp trước khi tạo class bytes."
+            explanation: "Sai: Class-File API chỉ xây dựng và biến đổi cấu trúc nhị phân của tệp class chứ không thực thi lớp đó."
+          - id: "B"
+            answer: "Class-File API biên dịch class bytes thành native image."
+            explanation: "Sai: Đây là API thao tác bytecode chuẩn JVM, không phải trình biên dịch AOT sang native image."
+          - id: "C"
+            answer: "Class-File API hỗ trợ xây dựng và ghi class file."
+            explanation: "Đúng: Thông qua `ClassFile.of().build(...)` và `transformClass(...)`, Class-File API chuẩn Java 24 hỗ trợ tạo mới hoặc biến đổi cấu trúc để xuất ra `byte[]` class file hợp lệ."
+          - id: "D"
+            answer: "Class-File API cần tạo instance trước rồi sinh class file."
+            explanation: "Sai: Việc sinh class bytes diễn ra ở tầng mô tả dữ liệu/bytecode trước khi lớp tồn tại dưới dạng đối tượng runtime."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Cần xem fields và methods từ file .class; model nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ClassModel biểu diễn các thành phần của class file."
+            explanation: "Đúng: `ClassFile.of().parse(...)` trả về `java.lang.classfile.ClassModel`, từ đó truy cập được `fields()`, `methods()`, `attributes()` và constant pool của class file."
+          - id: "B"
+            answer: "Reflection Class.getMethods phân tích code attributes."
+            explanation: "Sai: Reflection chỉ hoạt động trên lớp đã nạp vào JVM và không cung cấp cấu trúc bytecode bên trong `Code` attribute."
+          - id: "C"
+            answer: "MethodHandles.Lookup đọc trực tiếp mô hình file .class."
+            explanation: "Sai: `MethodHandles.Lookup` dùng để tìm và kiểm tra quyền truy cập handle trên lớp đã nạp, không parse tệp `.class`."
+          - id: "D"
+            answer: "ClassLoader.getDefinedPackages liệt kê fields của class."
+            explanation: "Sai: `getDefinedPackages` chỉ trả về danh sách các package đã được class loader định nghĩa."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi parse class bytes bằng Class-File API, static initializer có phải chạy không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; class loader cần define class trước khi đọc file."
+            explanation: "Sai: Class-File API đọc trực tiếp cấu trúc nhị phân từ `byte[]` hoặc `Path`, hoàn toàn không đi qua `ClassLoader.defineClass`."
+          - id: "B"
+            answer: "Không; phân tích class file không cần khởi tạo lớp."
+            explanation: "Đúng: Quá trình parse bằng `ClassFile.of().parse(...)` chỉ giải mã dữ liệu nhị phân thành mô hình bất biến trong bộ nhớ mà không nạp, liên kết hay chạy khối `static { ... }`."
+          - id: "C"
+            answer: "Không; parser loại bỏ toàn bộ static initializer."
+            explanation: "Sai: Parser vẫn đọc nguyên vẹn phương thức `<clinit>` như một `MethodModel` bình thường chứ không xóa bỏ nó."
+          - id: "D"
+            answer: "Có; static initializer phải chạy trước khi parser trả kết quả."
+            explanation: "Sai: Khối static initializer chỉ chạy khi JVM khởi tạo lớp lúc thực thi, không bao giờ chạy khi parse tĩnh class file."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Class sinh ở JDK 24 không tải được trên JDK 17; cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Major version của file class so với JVM đích."
+            explanation: "Đúng: Mỗi bản JDK chỉ chấp nhận class file có `major_version` không vượt quá mức mình hỗ trợ (JDK 17 tối đa là 61, trong khi JDK 24 mặc định là 68 nếu không đặt version thấp hơn)."
+          - id: "B"
+            answer: "Tên thư mục workspace có trùng tên Java package không."
+            explanation: "Sai: Tên thư mục workspace trên máy build không quyết định khả năng JVM nạp class file đã đóng gói."
+          - id: "C"
+            answer: "Phần mở rộng của JAR có hợp với Windows hoặc Linux không."
+            explanation: "Sai: Định dạng JAR và tệp `.class` độc lập với hệ điều hành Windows hay Linux."
+          - id: "D"
+            answer: "Line endings của mã nguồn trước khi build có khác không."
+            explanation: "Sai: Ký tự xuống dòng CRLF/LF trong mã nguồn không xuất hiện trong cấu trúc nhị phân của file `.class`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Sau transformation, annotation method bị mất; điều gì cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class loader có tự khôi phục annotation sau khi load không."
+            explanation: "Sai: `ClassLoader` chỉ đọc những attribute hiện diện trong byte của class file, không thể tự khôi phục metadata đã bị lược bỏ khi ghi."
+          - id: "B"
+            answer: "JIT có tạo lại annotation sau khi method chạy không."
+            explanation: "Sai: Trình biên dịch JIT tối ưu mã máy chứ không sinh lại annotation metadata."
+          - id: "C"
+            answer: "Có giữ metadata và attributes khi ghi class mới không."
+            explanation: "Đúng: Khi biến đổi class hoặc method bằng builder/transform, nếu tạo lại method mới hoặc lọc bỏ phần tử mà không chuyển tiếp các attribute như `RuntimeVisibleAnnotations`, annotation sẽ bị mất."
+          - id: "D"
+            answer: "GC có thu hồi annotation trước khi reflection đọc không."
+            explanation: "Sai: Garbage Collector không tự xóa annotation runtime của một lớp đang được nạp và tham chiếu."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Muốn đọc requires và exports đã biên dịch trong module-info.class, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ModuleDescriptor tự ghi class file mới khi được đọc."
+            explanation: "Sai: `ModuleDescriptor` là mô hình mô tả chỉ đọc trong `java.lang.module`, không dùng để biến đổi hay ghi tệp class."
+          - id: "B"
+            answer: "Class-File API có thể phân tích metadata module."
+            explanation: "Đúng: `ClassModel` của Class-File API đọc trực tiếp các attribute chuẩn của JPMS như `ModuleAttribute` (chứa `requires`, `exports`, `opens`, `uses`, `provides`) trong `module-info.class`."
+          - id: "C"
+            answer: "jdeps tự tạo module-info.class mỗi lần phân tích class."
+            explanation: "Sai: `jdeps` là công cụ CLI phân tích phụ thuộc chứ không phải API Java để đọc attribute từ `module-info.class`."
+          - id: "D"
+            answer: "ModuleLayer tự phân tích bytes của mọi module descriptor."
+            explanation: "Sai: `ModuleLayer` quản lý đồ thị module đã giải quyết ở runtime chứ không phải trình phân tích mảng byte `.class`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một plugin parse bằng Class-File API thành công; có thể kết luận an toàn thực thi không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; API không thể đọc method của các lớp."
+            explanation: "Sai: Class-File API đọc đầy đủ phương thức và lệnh bytecode bên trong `CodeAttribute`, nhưng cấu trúc hợp lệ không đồng nghĩa với hành vi an toàn."
+          - id: "B"
+            answer: "Không; parse hợp lệ không bảo đảm plugin an toàn."
+            explanation: "Đúng: Parse thành công chỉ chứng minh byte đúng định dạng class file; plugin vẫn có thể chứa mã độc hại, gọi I/O trái phép hoặc lỗi logic khi chạy."
+          - id: "C"
+            answer: "Có; parser tự hạn chế quyền truy cập khi plugin chạy."
+            explanation: "Sai: Class-File API chỉ phân tích/biến đổi file class, không thiết lập sandbox hay kiểm soát quyền thực thi lúc chạy."
+          - id: "D"
+            answer: "Có; class hợp lệ không thể thực hiện I/O nguy hiểm."
+            explanation: "Sai: Một class hợp lệ về mặt cấu trúc bytecode vẫn có thể gọi bất kỳ API hệ thống, mạng hoặc tệp nào mà tiến trình JVM có quyền."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Transformer sinh bytecode nhưng khi nạp lớp gặp VerifyError; nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra bytecode và metadata stack được tạo."
+            explanation: "Đúng: `VerifyError` xảy ra khi trình kiểm chứng bytecode của JVM phát hiện luồng điều khiển, kiểu giá trị trên operand stack/local variables hoặc `StackMapTable` attribute không hợp lệ."
+          - id: "B"
+            answer: "Chỉ cần --add-opens để JVM bỏ qua verification lỗi."
+            explanation: "Sai: `--add-opens` mở quyền deep reflection trong JPMS chứ không tắt bộ kiểm chứng bytecode của JVM."
+          - id: "C"
+            answer: "Chỉ cần đổi --release, không phải kiểm tra stack maps."
+            explanation: "Sai: `--release` là tùy chọn của `javac` khi biên dịch nguồn, không sửa được bytecode sai do transformer sinh ra lúc runtime/build."
+          - id: "D"
+            answer: "Chỉ cần tăng heap để bytecode vừa tạo được verifier."
+            explanation: "Sai: `VerifyError` là lỗi hợp lệ hóa kiểu và ngăn xếp bytecode chứ không phải lỗi thiếu bộ nhớ heap (`OutOfMemoryError`)."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Multi-release JAR có thể chứa bản class riêng theo JDK; cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng bản class ở thư mục gốc của JAR."
+            explanation: "Sai: Bản ở thư mục gốc chỉ là bản nền (base); nhiều API hoặc tối ưu cho JDK mới nằm trong `META-INF/versions/<version>/`."
+          - id: "B"
+            answer: "Để parser tự bỏ mọi class nằm ở thư mục versions."
+            explanation: "Sai: Bỏ qua hoàn toàn `META-INF/versions/` sẽ khiến công cụ phân tích sai hành vi thực tế khi chạy trên các JDK cao hơn."
+          - id: "C"
+            answer: "Luôn lấy class file có major version thấp nhất."
+            explanation: "Sai: Phiên bản class file được chọn phải dựa vào phiên bản runtime mục tiêu theo quy tắc Multi-Release JAR (JEP 238), không phải cứ thấp nhất."
+          - id: "D"
+            answer: "Chọn đúng class variant cho runtime đích."
+            explanation: "Đúng: Khi đọc Multi-Release JAR bằng Class-File API, công cụ cần đối chiếu cấu trúc `META-INF/versions/<N>/` để chọn đúng biến thể class tương ứng với phiên bản JDK đích cần phân tích."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Cải tiến Virtual Threads và giảm pinning monitor (JEP 491)"
+    questions:
+      - index: 0
+        question: "Java 24 cải thiện điều gì ở virtual thread khi dùng synchronized?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấm virtual thread thực hiện synchronized method."
+            explanation: "Sai: `synchronized` vẫn hoạt động bình thường với virtual thread và được tối ưu thêm ở Java 24 chứ không bị cấm."
+          - id: "B"
+            answer: "Bỏ cơ chế mutual exclusion của synchronized."
+            explanation: "Sai: Ngữ nghĩa loại trừ lẫn nhau (mutual exclusion) của `synchronized` vẫn được bảo toàn tuyệt đối."
+          - id: "C"
+            answer: "Giảm pinning do monitor trên các đường chờ."
+            explanation: "Đúng: JEP 491 trên Java 24 cho phép virtual thread giải phóng (unmount) khỏi carrier platform thread khi bị block lúc vào hoặc chờ (`wait`) trên một `synchronized` monitor."
+          - id: "D"
+            answer: "Gắn một carrier cố định với mọi virtual thread."
+            explanation: "Sai: Virtual thread được thiết kế để lập lịch động trên pool carrier threads (M:N); gắn cứng với 1 carrier sẽ làm mất khả năng mở rộng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Có cần thay mọi synchronized bằng ReentrantLock chỉ để tránh pinning ở Java 24?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; synchronized vẫn giữ carrier mỗi lần chờ."
+            explanation: "Sai: Đó là hạn chế ở Java 21; từ Java 24 (JEP 491), JVM đã xử lý được việc unmount virtual thread khi chờ bên trong hoặc tranh chấp `synchronized` monitor."
+          - id: "B"
+            answer: "Có; synchronized không còn hỗ trợ virtual threads."
+            explanation: "Sai: Java 24 cải thiện trực tiếp hỗ trợ `synchronized` cho virtual threads chứ không loại bỏ nó."
+          - id: "C"
+            answer: "Không; Java 24 giảm pinning do monitor."
+            explanation: "Đúng: Nhờ JEP 491, các thư viện và ứng dụng không còn bắt buộc phải viết lại hàng loạt `synchronized` sang `ReentrantLock` chỉ vì lý do monitor pinning."
+          - id: "D"
+            answer: "Không; ReentrantLock đã bị loại khỏi JDK."
+            explanation: "Sai: `ReentrantLock` vẫn là API chuẩn hữu ích khi cần tính năng nâng cao như `tryLock`, `lockInterruptibly`, hay fairness, không hề bị loại bỏ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Virtual thread đang gọi hàm native bị blocking lâu; rủi ro nào còn có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ monitor mới có thể pin virtual thread."
+            explanation: "Sai: JEP 491 giải quyết pinning do `synchronized` monitor, nhưng native frame trên stack (JNI hoặc FFM downcall) vẫn là một nguyên nhân gây pinning."
+          - id: "B"
+            answer: "Native call đổi virtual thread thành platform thread."
+            explanation: "Sai: Virtual thread không biến thành platform thread vĩnh viễn; nó chỉ tạm thời ghim (pin) carrier platform thread đang gánh nó trong suốt lúc chạy hàm native."
+          - id: "C"
+            answer: "Java 24 unmount ngay mọi native call đang chờ."
+            explanation: "Sai: JVM không thể cắt và phục hồi trạng thái stack của mã C/native tùy ý nên vẫn chưa thể unmount virtual thread khi có native frame đang chặn."
+          - id: "D"
+            answer: "Native blocking vẫn có thể làm pin carrier thread."
+            explanation: "Đúng: Khi một virtual thread gọi xuống mã native (hoặc khởi tạo lớp) và bị chặn lâu trong phần native, carrier platform thread tương ứng vẫn bị giữ (pinned)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nhiều request HTTP chủ yếu chờ I/O; virtual threads hữu ích nhất ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự cache mọi phản hồi HTTP ở cấp carrier."
+            explanation: "Sai: Virtual threads là cơ chế điều phối đồng thời của JVM, không có chức năng cache dữ liệu HTTP."
+          - id: "B"
+            answer: "Làm phép tính CPU nhanh hơn theo số virtual threads."
+            explanation: "Sai: Virtual threads không tăng tốc độ xử lý thuần CPU của từng core phần cứng."
+          - id: "C"
+            answer: "Loại bỏ timeout của các socket thuộc hệ điều hành."
+            explanation: "Sai: Các thiết lập timeout của socket I/O vẫn có hiệu lực bình thường khi dùng virtual threads."
+          - id: "D"
+            answer: "Duy trì nhiều tác vụ chờ I/O trên ít carriers."
+            explanation: "Đúng: Khi virtual thread gặp thao tác I/O chặn trong JDK, JVM unmount nó để carrier platform thread rảnh phục vụ hàng nghìn tác vụ chờ I/O khác."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Tác vụ CPU-bound được chạy bằng hàng triệu virtual threads; kỳ vọng nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM dành một core riêng cho mỗi virtual thread."
+            explanation: "Sai: Số core CPU phần cứng là hữu hạn và các virtual thread vẫn phải chia sẻ thời gian chạy trên nhóm carrier threads giới hạn theo số core."
+          - id: "B"
+            answer: "Vẫn bị giới hạn bởi core CPU và workload."
+            explanation: "Đúng: Virtual threads nâng cao thông lượng cho tác vụ chờ I/O chứ không tạo thêm sức mạnh tính toán; tác vụ CPU-bound vẫn bị chặn bởi giới hạn nhân CPU."
+          - id: "C"
+            answer: "Mọi phép toán CPU tự chuyển sang non-blocking I/O."
+            explanation: "Sai: Tính toán CPU thuần túy không phải thao tác I/O và không có điểm dừng chờ để unmount."
+          - id: "D"
+            answer: "Virtual thread không được phép chạy code thuần CPU."
+            explanation: "Sai: Virtual thread vẫn chạy được mọi đoạn mã Java bình thường kể cả tính toán CPU, chỉ là không đem lại lợi thế mở rộng so với pool platform thread cỡ số core."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi nhiều virtual threads cùng chờ monitor, điều gì vẫn đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Monitor không thể đồng thời dùng cho platform thread."
+            explanation: "Sai: Cả platform thread lẫn virtual thread đều đồng bộ hóa hợp lệ trên cùng một object monitor của Java."
+          - id: "B"
+            answer: "Monitor vẫn bảo đảm mutual exclusion."
+            explanation: "Đúng: Tại mỗi thời điểm chỉ có duy nhất một thread (dù là virtual hay platform thread) được giữ khóa monitor để thực thi vùng `synchronized`."
+          - id: "C"
+            answer: "Mỗi virtual thread tự có bản sao riêng của monitor."
+            explanation: "Sai: Nếu mỗi thread có bản sao khóa riêng thì cơ chế đồng bộ hóa dùng chung dữ liệu sẽ mất tác dụng hoàn toàn."
+          - id: "D"
+            answer: "Mọi virtual threads đều được vào vùng khóa song song."
+            explanation: "Sai: Cho phép nhiều thread vào vùng `synchronized` cùng lúc sẽ vi phạm tính loại trừ lẫn nhau và gây race condition."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Service vẫn chậm sau khi giảm monitor pinning; nên điều tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng carrier count mà không đo contention thực tế."
+            explanation: "Sai: Tăng số lượng carrier threads một cách mù quáng không giải quyết được nghẽn cổ chai ở khóa dùng chung hoặc lời gọi native chậm."
+          - id: "B"
+            answer: "Kết luận mọi synchronized vẫn luôn pin carrier."
+            explanation: "Sai: Kết luận này sai với cơ chế JEP 491 trên Java 24 và làm lệch hướng điều tra nguyên nhân chậm thực sự."
+          - id: "C"
+            answer: "Chỉ tăng số virtual threads để bỏ hết thời gian chờ."
+            explanation: "Sai: Sinh thêm virtual threads khi tài nguyên đích bị nghẽn chỉ làm hàng đợi chờ khóa hoặc kết nối dài thêm."
+          - id: "D"
+            answer: "Xem native calls và contention còn tồn tại."
+            explanation: "Đúng: Cần dùng JFR/profiling để kiểm tra xem luồng có đang bị chặn bởi lời gọi native/JNI hay do tranh chấp khóa (lock contention) kéo dài trên tài nguyên dùng chung hay không."
+        correctAnswerId: "D"
+      - index: 7
+        question: "ThreadLocal chứa bộ đệm lớn cho mỗi virtual thread; Java 24 có xóa chi phí này không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; JVM tự gộp ThreadLocal thành buffer dùng chung."
+            explanation: "Sai: `ThreadLocal` theo thiết kế bắt buộc giữ bản sao độc lập cho từng thread nên JVM không thể tự gộp chúng thành bộ nhớ dùng chung."
+          - id: "B"
+            answer: "Có; unmount sẽ tự động xóa mọi giá trị ThreadLocal."
+            explanation: "Sai: Nếu unmount tự xóa `ThreadLocal`, dữ liệu của virtual thread sẽ bị mất khi nó được mount lại để chạy tiếp."
+          - id: "C"
+            answer: "Không; Java 24 cấm ThreadLocal với virtual threads."
+            explanation: "Sai: `ThreadLocal` vẫn được hỗ trợ vì lý do tương thích (trừ khi lập trình viên tự giới hạn bằng cấu hình builder), nhưng không khuyến khích lạm dụng để cache đối tượng lớn."
+          - id: "D"
+            answer: "Không; dữ liệu ThreadLocal vẫn được giữ."
+            explanation: "Đúng: Mỗi virtual thread giữ bản sao `ThreadLocal` riêng trong suốt vòng đời của nó, nên tạo hàng trăm nghìn virtual threads cùng bộ đệm `ThreadLocal` lớn vẫn gây tốn RAM nghiêm trọng."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Đo hiệu quả virtual threads sau nâng JDK; nhóm metric nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo carrier usage, throughput và latency."
+            explanation: "Đúng: Theo dõi mức độ bận/pinning của carrier threads cùng với thông lượng (throughput) và độ trễ (latency p95/p99) phản ánh trực tiếp hiệu quả mở rộng thực tế."
+          - id: "B"
+            answer: "Chỉ CPU lúc build mà không đo latency tại runtime."
+            explanation: "Sai: CPU lúc biên dịch không liên quan đến hiệu năng điều phối virtual threads khi ứng dụng chạy."
+          - id: "C"
+            answer: "Chỉ số thread tạo mới, bỏ qua mức độ chờ của task."
+            explanation: "Sai: Số lượng virtual thread được tạo nhiều không đồng nghĩa với hiệu năng tốt nếu các tác vụ bị nghẽn hoặc xếp hàng chờ."
+          - id: "D"
+            answer: "Chỉ tổng số virtual threads, không đo carrier blocking."
+            explanation: "Sai: Bỏ qua tình trạng nghẽn carrier thread sẽ che khuất đúng điểm nghẽn pinning hoặc CPU saturation quan trọng nhất."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Sau cải tiến monitor, virtual thread vẫn chờ khóa lâu; giải thích nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm pinning không đồng nghĩa xóa lock contention."
+            explanation: "Đúng: JEP 491 giúp virtual thread trả lại carrier cho tác vụ khác trong lúc chờ khóa, nhưng bản thân virtual thread đó vẫn phải xếp hàng đợi nếu nhiều luồng cùng tranh chấp một monitor giữ quá lâu."
+          - id: "B"
+            answer: "Platform thread không thể tranh chấp monitor."
+            explanation: "Sai: Platform thread hoàn toàn có thể giữ hoặc tranh chấp cùng monitor với virtual thread."
+          - id: "C"
+            answer: "Monitor không còn duy trì trạng thái khóa ở Java 24."
+            explanation: "Sai: Monitor vẫn theo dõi chủ sở hữu khóa và hàng đợi các thread đang chờ vào critical section."
+          - id: "D"
+            answer: "Mỗi virtual thread có lock riêng không chia sẻ."
+            explanation: "Sai: Các thread đồng bộ trên cùng một tham chiếu đối tượng vẫn dùng chung một monitor duy nhất."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "AOT Class Loading & Linking (JEP 483) và tối ưu khởi động"
+    questions:
+      - index: 0
+        question: "Service startup chậm do nạp nhiều class; tính năng Java 24 nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CDS cache tự tối ưu mọi hot method trước khi chạy."
+            explanation: "Sai: CDS truyền thống lưu dữ liệu metadata lớp đã phân tích sơ bộ chứ không tự tối ưu toàn bộ hot method trước khi chạy."
+          - id: "B"
+            answer: "AOT cache tự tạo native executable từ mọi class."
+            explanation: "Sai: JEP 483 tạo tệp AOT cache cho JVM HotSpot, không biên dịch toàn bộ ứng dụng thành tệp thực thi native độc lập."
+          - id: "C"
+            answer: "JIT profile cache giữ mọi class của plugin chưa tải."
+            explanation: "Sai: Cache AOT chỉ ghi nhận những lớp thực sự được nạp và liên kết trong lần chạy huấn luyện (training run)."
+          - id: "D"
+            answer: "AOT Class Loading & Linking hỗ trợ cache việc nạp lớp."
+            explanation: "Đúng: JEP 483 mở rộng cơ chế CDS thành AOT cache lưu sẵn trạng thái lớp đã được nạp (loaded) và liên kết (linked) từ lần chạy huấn luyện để rút ngắn thời gian startup."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi training để tạo AOT cache, workload nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng workload khởi động đại diện thực tế."
+            explanation: "Đúng: Training run cần kích hoạt đúng luồng khởi động và các đường dẫn lớp tiêu biểu của ứng dụng để AOT cache ghi lại đầy đủ các lớp cần thiết lúc startup."
+          - id: "B"
+            answer: "Chỉ gọi một helper không thuộc startup flow chính."
+            explanation: "Sai: Chạy một hàm phụ rời rạc sẽ không nạp các framework và lớp cốt lõi của quá trình startup, khiến cache gần như vô ích."
+          - id: "C"
+            answer: "Chỉ đo kích thước heap khi service chưa khởi động."
+            explanation: "Sai: Đo kích thước heap không phải thao tác chạy ứng dụng để JVM ghi nhận danh sách lớp được nạp và liên kết."
+          - id: "D"
+            answer: "Chỉ chạy java -version để tải toàn bộ lớp ứng dụng."
+            explanation: "Sai: Lệnh `java -version` chỉ in thông tin phiên bản JVM rồi thoát, không hề nạp bất kỳ lớp nào của ứng dụng."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Dependency của ứng dụng thay đổi sau lúc tạo AOT cache; điều gì nên làm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đổi tên cache theo tên bản release là đủ."
+            explanation: "Sai: Đổi tên tệp cache không cập nhật lại cấu trúc lớp và bytecode đã thay đổi trong dependency mới."
+          - id: "B"
+            answer: "JVM luôn tự thêm class mới vào cache lúc startup."
+            explanation: "Sai: Tệp AOT cache đã đóng gói sẵn ở bước build/training sẽ không tự động ghi đè bổ sung tại thời điểm chạy production."
+          - id: "C"
+            answer: "Xác minh cache có còn hợp với classpath mới."
+            explanation: "Đúng: AOT cache phụ thuộc chặt chẽ vào phiên bản JDK, các tùy chọn VM và tập classpath/module path; khi dependency đổi, cần kiểm tra tương thích và tạo lại cache."
+          - id: "D"
+            answer: "AOT cache không phụ thuộc classpath và dependency."
+            explanation: "Sai: Trái lại, nếu classpath hoặc nội dung JAR lệch với lúc training, JVM có thể vô hiệu hóa cache hoặc không tận dụng được các lớp đã thay đổi."
+        correctAnswerId: "C"
+      - index: 3
+        question: "AOT Class Loading & Linking có tạo native executable độc lập không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; ứng dụng vẫn cần JVM và có thể dùng cache."
+            explanation: "Đúng: JEP 483 vẫn thực thi trên JVM HotSpot tiêu chuẩn (giữ nguyên tính năng động, JFR, JIT) nhưng tận dụng AOT cache để bỏ qua phần lớn chi phí đọc, parse và link lớp lúc khởi động."
+          - id: "B"
+            answer: "Có; ứng dụng không còn cần Java runtime khi chạy."
+            explanation: "Sai: Việc đóng gói không cần JVM là hướng của native image (như GraalVM Native Image), không phải JEP 483."
+          - id: "C"
+            answer: "Có; mọi method được dịch thành mã máy trong AOT."
+            explanation: "Sai: JEP 483 tập trung vào lưu trạng thái nạp và liên kết lớp (class loading & linking), chưa biến mọi method thành tệp thực thi mã máy độc lập."
+          - id: "D"
+            answer: "Không; tính năng chỉ tồn tại trong compiler javac."
+            explanation: "Sai: Đây là tính năng của JVM runtime (`java -XX:AOTMode=...` / `-XX:AOTCache=...`), không phải của `javac`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Đánh giá lợi ích AOT class loading, metric nào trực tiếp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo cold startup đến khi service sẵn sàng."
+            explanation: "Đúng: Mục tiêu trực tiếp của AOT Class Loading & Linking là rút ngắn thời gian từ lúc khởi chạy tiến trình JVM đến khi ứng dụng sẵn sàng phục vụ (time-to-ready)."
+          - id: "B"
+            answer: "Kích thước public key của crypto provider."
+            explanation: "Sai: Kích thước khóa mật mã không liên quan đến tốc độ nạp và liên kết lớp của JVM."
+          - id: "C"
+            answer: "Số phần tử được Gatherer phát trong pipeline."
+            explanation: "Sai: Số phần tử xử lý bởi `Gatherer` thuộc logic nghiệp vụ Stream, không phản ánh hiệu quả khởi động."
+          - id: "D"
+            answer: "Số lần hashCode chạy sau nhiều giờ xử lý."
+            explanation: "Sai: Chỉ số lời gọi `hashCode` trong steady state không đo lường lợi ích tăng tốc lúc startup."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một plugin chưa từng được nạp khi training AOT cache; điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Plugin không thể hoạt động nếu không có trong cache."
+            explanation: "Sai: Vì vẫn chạy trên JVM đầy đủ, các lớp không nằm trong AOT cache vẫn được nạp động từ classpath/plugin loader như bình thường."
+          - id: "B"
+            answer: "Plugin chắc chắn đã được AOT cache nạp sẵn."
+            explanation: "Sai: Nếu plugin chưa từng được nạp trong quá trình training run thì không thể xuất hiện sẵn trong AOT cache."
+          - id: "C"
+            answer: "JVM tự sinh một cache riêng cho plugin khi chạy."
+            explanation: "Sai: Chạy bình thường với AOT cache không tự động ghi thêm cache mới cho plugin phát sinh."
+          - id: "D"
+            answer: "Đường nạp plugin không được cache bao phủ."
+            explanation: "Đúng: Những lớp chỉ được nạp muộn bởi plugin chưa chạy trong training run sẽ không được hưởng lợi tăng tốc từ AOT cache và được nạp theo cơ chế thông thường."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Nếu không đóng gói AOT cache vào production image, hệ quả có thể là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ứng dụng không thể chạy nếu thiếu cache tùy chọn."
+            explanation: "Sai: Ứng dụng Java vẫn khởi chạy bình thường từ các JAR/class trên classpath nếu không dùng AOT cache (trừ khi cấu hình cờ bắt buộc thất bại khi thiếu cache)."
+          - id: "B"
+            answer: "JVM tự tải cache từ vendor bằng HTTP khi cần."
+            explanation: "Sai: JVM không có cơ chế tự động tải AOT cache qua mạng từ bên ngoài."
+          - id: "C"
+            answer: "Có thể mất lợi ích tăng tốc startup."
+            explanation: "Đúng: Thiếu tệp AOT cache trong image triển khai khiến JVM phải lặp lại toàn bộ quá trình tìm, đọc, kiểm chứng và liên kết từng lớp khi khởi động."
+          - id: "D"
+            answer: "Mọi class chỉ có thể chạy bằng interpreter."
+            explanation: "Sai: JIT compiler của HotSpot vẫn biên dịch mã nóng lúc chạy bình thường bất kể có dùng AOT cache hay không."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Cache AOT được tạo với JDK khác môi trường production; cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tên package của mỗi lớp trong cache AOT."
+            explanation: "Sai: Kiểm tra tên package không phát hiện được sự sai lệch phiên bản JVM hay định dạng cache giữa hai bản JDK."
+          - id: "B"
+            answer: "Chỉ CPU quota của máy được dùng làm training."
+            explanation: "Sai: CPU quota chỉ ảnh hưởng thời gian tạo cache lúc build, không quyết định tính hợp lệ định dạng nhị phân của cache với runtime."
+          - id: "C"
+            answer: "Chỉ tên file cache mà không so JDK và classpath."
+            explanation: "Sai: Tên tệp cache không đảm bảo sự tương thích về JDK version, flags hoặc classpath."
+          - id: "D"
+            answer: "Tính tương thích của cache với build và runtime."
+            explanation: "Đúng: AOT cache gắn liền với đúng bản dựng JDK, cấu hình bộ nhớ/GC nhất định và tập classpath tương ứng; tốt nhất nên tạo cache ngay trên cùng base JDK image của production."
+        correctAnswerId: "D"
+      - index: 8
+        question: "AOT Class Loading & Linking khác JIT ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AOT tối ưu nạp lớp; JIT tối ưu mã chạy."
+            explanation: "Đúng: JEP 483 chuẩn bị sẵn trạng thái lớp đã nạp và liên kết để giảm chi phí khởi động ban đầu, còn JIT biên dịch và tối ưu hóa bytecode thành mã máy theo profile thực thi nóng lúc runtime."
+          - id: "B"
+            answer: "AOT tạo executable, JIT chỉ tạo tệp JAR."
+            explanation: "Sai: Cả JEP 483 lẫn JIT đều không tạo tệp thực thi native độc lập hay tệp JAR."
+          - id: "C"
+            answer: "AOT chỉ tối ưu hot methods, JIT chỉ quản lý modules."
+            explanation: "Sai: Mô tả bị đảo ngược và sai chức năng: JIT mới là thành phần tối ưu hot methods lúc chạy."
+          - id: "D"
+            answer: "AOT thay thế class loader, JIT chỉ xử lý JSON input."
+            explanation: "Sai: JIT compiler biên dịch bytecode Java chứ không xử lý dữ liệu JSON, và AOT cache làm việc phối hợp với cơ chế nạp lớp của JVM."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Service có p99 cao sau khi chạy nhiều giờ; có nên mặc định dùng AOT cache không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; AOT luôn tăng tốc mọi phép tính CPU của ứng dụng."
+            explanation: "Sai: AOT Class Loading & Linking nhắm vào thời gian khởi động ban đầu chứ không trực tiếp giải quyết mọi nút thắt CPU trong trạng thái ổn định."
+          - id: "B"
+            answer: "Chưa; cần đo bottleneck tại steady state."
+            explanation: "Đúng: Sau nhiều giờ chạy, độ trễ p99 cao thường bắt nguồn từ GC pause, I/O chậm, lock contention hoặc truy vấn DB; cần profiling tại steady state thay vì mặc định cho rằng AOT startup cache sẽ giải quyết được."
+          - id: "C"
+            answer: "Có; cache lớn hơn sẽ loại mọi độ trễ network."
+            explanation: "Sai: Độ trễ mạng phụ thuộc hạ tầng và dịch vụ đối tác, không thể triệt tiêu bằng việc tăng kích thước AOT cache."
+          - id: "D"
+            answer: "Không; AOT luôn làm throughput giảm trong mọi workload."
+            explanation: "Sai: Không có quy luật AOT cache làm giảm throughput trong mọi trường hợp; vấn đề ở đây là phải xác định đúng nguyên nhân gây p99 cao."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Mật mã hậu lượng tử ML-KEM và ML-DSA (JEP 496, 497)"
+    questions:
+      - index: 0
+        question: "ML-KEM trong Java 24 phục vụ mục đích mật mã nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa đối xứng tập tin bằng AES-GCM."
+            explanation: "Sai: AES-GCM là thuật toán mã hóa đối xứng có xác thực (AEAD) dùng shared key, còn ML-KEM dùng để thiết lập bí mật chung ban đầu."
+          - id: "B"
+            answer: "Dẫn xuất password bằng hàm memory-hard."
+            explanation: "Sai: Dẫn xuất mật khẩu dùng các hàm như Argon2, scrypt hoặc PBKDF2, không phải ML-KEM."
+          - id: "C"
+            answer: "Tạo chữ ký số bằng private signing key."
+            explanation: "Sai: Chữ ký số hậu lượng tử trong bộ chuẩn Java 24 là ML-DSA (JEP 497), không phải ML-KEM."
+          - id: "D"
+            answer: "Key encapsulation dùng để trao đổi bí mật phiên."
+            explanation: "Đúng: ML-KEM (FIPS 203, JEP 496) là cơ chế đóng gói khóa (Key Encapsulation Mechanism) kháng lượng tử dùng để thiết lập shared secret giữa hai bên trên kênh công khai."
+        correctAnswerId: "D"
+      - index: 1
+        question: "ML-DSA trong Java 24 hỗ trợ nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dẫn xuất mật khẩu yếu thành private key."
+            explanation: "Sai: ML-DSA là thuật toán chữ ký số bất đối xứng, không phải hàm dẫn xuất khóa từ mật khẩu."
+          - id: "B"
+            answer: "Thỏa thuận shared secret qua key encapsulation."
+            explanation: "Sai: Vai trò key encapsulation thuộc về ML-KEM (JEP 496), không phải ML-DSA."
+          - id: "C"
+            answer: "Tạo và kiểm tra chữ ký số hậu lượng tử."
+            explanation: "Đúng: ML-DSA (FIPS 204, JEP 497) là thuật toán chữ ký số kháng lượng tử dùng để ký bằng private key và xác minh tính toàn vẹn, nguồn gốc dữ liệu bằng public key."
+          - id: "D"
+            answer: "Mã hóa dữ liệu phiên bằng thuật toán AES-GCM."
+            explanation: "Sai: ML-DSA không thực hiện mã hóa bảo mật dữ liệu (encryption) mà chỉ thực hiện ký số và xác minh."
+        correctAnswerId: "C"
+      - index: 2
+        question: "API mật mã Java nào dùng để thực hiện ML-KEM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "java.security.Signature cho key encapsulation."
+            explanation: "Sai: `Signature` dành cho thuật toán chữ ký số như ML-DSA, ECDSA hoặc RSA signature."
+          - id: "B"
+            answer: "java.security.MessageDigest cho encapsulation bytes."
+            explanation: "Sai: `MessageDigest` chỉ dùng để tính hàm băm mật mã một chiều (như SHA-256, SHA-3)."
+          - id: "C"
+            answer: "javax.crypto.KEM cho encapsulate và decapsulate."
+            explanation: "Đúng: Java cung cấp API `javax.crypto.KEM` (giới thiệu từ JDK 21) để lấy `KEM.getInstance(\"ML-KEM\")`, tạo `Encapsulator` (encapsulate) và `Decapsulator` (decapsulate)."
+          - id: "D"
+            answer: "javax.crypto.Cipher để ký các message bằng ML-KEM."
+            explanation: "Sai: `Cipher` dùng cho mã hóa/giải mã đối xứng hoặc bất đối xứng truyền thống, không dùng API chuẩn cho ML-KEM encapsulation."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để xác minh ML-DSA signature trong Java, dùng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "java.security.MessageDigest để giải mã signature."
+            explanation: "Sai: `MessageDigest` chỉ tạo giá trị băm chứ không có khả năng xác minh chữ ký bất đối xứng."
+          - id: "B"
+            answer: "RandomGenerator có seed để đối chiếu dữ liệu."
+            explanation: "Sai: `RandomGenerator` dùng sinh số giả ngẫu nhiên chứ không thực hiện xác minh chữ ký số."
+          - id: "C"
+            answer: "javax.crypto.KEM cùng public key để verify chữ ký."
+            explanation: "Sai: `javax.crypto.KEM` chỉ dùng cho key encapsulation (ML-KEM), không dùng để verify chữ ký ML-DSA."
+          - id: "D"
+            answer: "java.security.Signature cùng public key của bên ký."
+            explanation: "Đúng: Thuật toán ML-DSA tích hợp vào API chuẩn `java.security.Signature` (ví dụ `Signature.getInstance(\"ML-DSA\")`), gọi `initVerify(publicKey)`, `update(...)` và `verify(sigBytes)`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Bên nhận file cập nhật có ML-DSA signature cần những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nội dung đã ký, chữ ký và public key được tin cậy."
+            explanation: "Đúng: Quá trình xác minh chữ ký số đòi hỏi đầy đủ 3 yếu tố: dữ liệu gốc cần kiểm tra, chữ ký ML-DSA đi kèm và khóa công khai đáng tin cậy của bên phát hành."
+          - id: "B"
+            answer: "Seed dùng tạo dữ liệu demo trong CI của bản build."
+            explanation: "Sai: Seed ngẫu nhiên không dùng để xác minh chữ ký và không bao giờ được dùng lại dữ liệu thử nghiệm thay cho khóa tin cậy."
+          - id: "C"
+            answer: "Private key của mọi client đã tải artifact."
+            explanation: "Sai: Client không bao giờ cần chia sẻ hay sử dụng private key để kiểm tra chữ ký phát hành."
+          - id: "D"
+            answer: "Shared secret ML-KEM dùng trong phiên hiện tại."
+            explanation: "Sai: Xác minh chữ ký ML-DSA độc lập với bí mật phiên ML-KEM."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Trong ML-KEM, bên gửi encapsulate bằng khóa nào của bên nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Private key của bên nhận; phía nhận dùng public key."
+            explanation: "Sai: Bên nhận không được lộ private key cho bên gửi; vai trò hai khóa trong KEM hoàn toàn ngược lại."
+          - id: "B"
+            answer: "Cùng public key cho cả encapsulation và decapsulation."
+            explanation: "Sai: Nếu ai có public key cũng decapsulate được thì shared secret không còn bí mật đối với kẻ nghe lén."
+          - id: "C"
+            answer: "Public key của bên nhận; phía nhận decapsulate bằng private key."
+            explanation: "Đúng: Bên gửi dùng public key của bên nhận để `encapsulate()`, tạo ra shared secret và bản đóng gói (encapsulation); bên nhận dùng private key của mình để `decapsulate()` khôi phục cùng shared secret đó."
+          - id: "D"
+            answer: "Cùng private key được chia sẻ cho mọi bên tham gia."
+            explanation: "Sai: Chia sẻ trước private key phá vỡ mô hình trao đổi khóa bất đối xứng của KEM."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Sau khi ML-KEM tạo shared secret, ứng dụng cần làm gì tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng secret trong một giao thức bảo vệ dữ liệu phù hợp."
+            explanation: "Đúng: ML-KEM chỉ cung cấp `SecretKey` (shared secret) và encapsulation ciphertext; ứng dụng cần đưa secret này qua KDF/giao thức (như mã hóa AEAD bằng AES-GCM) để bảo vệ dữ liệu thực tế."
+          - id: "B"
+            answer: "ML-KEM tự xác minh danh tính server từ shared secret."
+            explanation: "Sai: KEM chỉ thiết lập bí mật chung dựa trên khóa công khai đầu vào; việc xác thực danh tính server cần cơ chế chứng thư hoặc chữ ký số đi kèm."
+          - id: "C"
+            answer: "ML-KEM tự tạo chữ ký số cho mỗi HTTP message."
+            explanation: "Sai: ML-KEM không có chức năng ký số thông điệp HTTP."
+          - id: "D"
+            answer: "Mọi payload tự động được ML-KEM mã hóa ngay khi tạo secret."
+            explanation: "Sai: ML-KEM không tự động mã hóa payload ứng dụng; lập trình viên phải truyền khóa dẫn xuất sang `Cipher` hoặc tầng TLS."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Encapsulation data ML-KEM được gửi cho phía nhận với vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp phía nhận tái lập cùng shared secret."
+            explanation: "Đúng: Dữ liệu encapsulation (`encapsulated.encapsulation()`) là bản mã hóa đóng gói mà bên nhận truyền vào `decapsulate(...)` cùng private key để tái tạo chính xác shared secret giống bên gửi."
+          - id: "B"
+            answer: "Chứa ciphertext của toàn bộ payload ứng dụng."
+            explanation: "Sai: Encapsulation của ML-KEM chỉ mang thông tin thiết lập khóa phiên, không chứa dữ liệu payload nghiệp vụ."
+          - id: "C"
+            answer: "Giúp xác minh signature mà không cần public key."
+            explanation: "Sai: ML-KEM encapsulation không liên quan đến việc xác minh chữ ký số."
+          - id: "D"
+            answer: "Là bản sao public key để thay cho private key."
+            explanation: "Sai: Không thể dùng bản sao public key thay thế private key trong thao tác `decapsulate`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "JDK có ML-KEM thì tất cả TLS tự động dùng hậu lượng tử không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; JVM tự thay mọi TLS key exchange bằng ML-KEM."
+            explanation: "Sai: JEP 496 cung cấp thuật toán ML-KEM ở tầng JCA/JCE, không tự động ép mọi kết nối TLS đổi sang dùng ML-KEM nếu giao thức và bên kia không hỗ trợ."
+          - id: "B"
+            answer: "Có; TLS provider cũ bị vô hiệu khi Java 24 khởi động."
+            explanation: "Sai: Các bộ trao đổi khóa TLS cổ điển (như ECDHE) vẫn hoạt động bình thường để đảm bảo tương thích với hạ tầng hiện tại."
+          - id: "C"
+            answer: "Không; ML-KEM không thể dùng trong giao thức TLS."
+            explanation: "Sai: ML-KEM (và các nhóm lai ghép như X25519MLKEM768) hoàn toàn có thể tích hợp vào TLS 1.3 khi hai đầu hỗ trợ."
+          - id: "D"
+            answer: "Không; giao thức và đối tác phải hỗ trợ cùng thuật toán."
+            explanation: "Đúng: Để TLS sử dụng trao đổi khóa hậu lượng tử, cả cấu hình TLS provider/phiên bản giao thức (như TLS 1.3) lẫn phía đối tác bắt tay đều phải hỗ trợ và đàm phán thành công thuật toán đó."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Chữ ký ML-DSA hợp lệ có xác nhận luôn danh tính bên ký không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; signature hợp lệ thay được cả chuỗi certificate."
+            explanation: "Sai: Bản thân chữ ký chỉ chứng minh nó được tạo bởi khóa riêng tương ứng với khóa công khai đang kiểm tra, không tự chứng minh khóa công khai đó thuộc về ai."
+          - id: "B"
+            answer: "Không; verifier bắt buộc biết private key của signer."
+            explanation: "Sai: Verifier chỉ sử dụng public key để xác minh chữ ký, tuyệt đối không biết private key của người ký."
+          - id: "C"
+            answer: "Không; public key cần được gắn với chủ thể tin cậy."
+            explanation: "Đúng: Muốn tin cậy danh tính người ký, public key ML-DSA phải được xác thực nguồn gốc qua PKI/certificate chain hoặc danh sách khóa tin cậy đã ghim sẵn."
+          - id: "D"
+            answer: "Có; public key ML-DSA luôn mang danh tính được xác thực."
+            explanation: "Sai: Một cặp khóa ML-DSA thuần túy chỉ là dữ liệu toán học, không chứa thông tin định danh được chứng thực nếu thiếu chứng thư số."
+        correctAnswerId: "C"
+      - index: 10
+        question: "Benchmark hậu lượng tử cần đo những thông số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thời gian tải crypto provider lúc khởi động."
+            explanation: "Sai: Thời gian nạp provider chỉ là chi phí một lần, không phản ánh chi phí tính toán và băng thông của từng thao tác ký/đóng gói khóa."
+          - id: "B"
+            answer: "CPU và kích thước key, encapsulation, signature."
+            explanation: "Đúng: Thuật toán hậu lượng tử như ML-KEM và ML-DSA có kích thước public key, encapsulation và signature lớn hơn đáng kể so với ECC/RSA, nên cần đo cả chi phí CPU lẫn kích thước truyền tải/lưu trữ."
+          - id: "C"
+            answer: "Chỉ throughput CPU mà bỏ kích thước key và chữ ký."
+            explanation: "Sai: Bỏ qua kích thước dữ liệu có thể khiến gói tin bắt tay hoặc token phình to vượt giới hạn MTU/header mạng."
+          - id: "D"
+            answer: "Chỉ kích thước của JAR cung cấp crypto provider."
+            explanation: "Sai: Kích thước JAR thư viện không cho biết chi phí CPU hay dung lượng gói tin mật mã khi vận hành."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Dùng PRNG seed đoán được để sinh ML-DSA private key có rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Signature tự trở thành hash không thể kiểm chứng."
+            explanation: "Sai: Quá trình ký vẫn chạy đúng về mặt cú pháp thuật toán nhưng lại bị lộ bí mật khóa."
+          - id: "B"
+            answer: "JVM tự chuyển thuật toán từ ML-DSA sang RSA."
+            explanation: "Sai: JVM không tự động đổi thuật toán mật mã dựa trên chất lượng seed."
+          - id: "C"
+            answer: "Khóa riêng có thể bị đoán do entropy không an toàn."
+            explanation: "Đúng: Sinh khóa mật mã phải dùng `SecureRandom` chuẩn với nguồn entropy an toàn; nếu dùng PRNG dự đoán được hoặc seed cố định, kẻ tấn công có thể tái tạo lại đúng private key."
+          - id: "D"
+            answer: "Key pair tự ghi vào mọi AOT cache của JVM."
+            explanation: "Sai: Việc sinh cặp khóa không tự động lưu khóa vào AOT cache."
+        correctAnswerId: "C"
+      - index: 12
+        question: "Hai JDK vendor dùng ML-KEM và cần giao tiếp; nên đối chiếu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Provider, algorithm và encoding key/encapsulation."
+            explanation: "Đúng: Để trao đổi liên thông (interoperability) ổn định giữa các vendor/hệ thống, cần kiểm tra cùng parameter set (như ML-KEM-768), định dạng mã hóa khóa (X.509/PKCS#8) và kích thước encapsulation."
+          - id: "B"
+            answer: "Internal class name của provider luôn phải giống."
+            explanation: "Sai: Tên lớp triển khai nội bộ của từng security provider có thể khác nhau miễn là cùng tuân thủ chuẩn thuật toán và định dạng chuẩn."
+          - id: "C"
+            answer: "Chỉ cần so Object.hashCode giữa hai bên."
+            explanation: "Sai: `hashCode()` của đối tượng Java không phải cơ chế kiểm chứng tương thích hay toàn vẹn mật mã liên tiến trình."
+          - id: "D"
+            answer: "Các key pair phải giống nhau nếu JDK version trùng."
+            explanation: "Sai: Mỗi lần sinh cặp khóa ngẫu nhiên an toàn phải tạo ra cặp khóa khác nhau, không phụ thuộc vào việc hai bên dùng cùng phiên bản JDK."
+        correctAnswerId: "A"
+      - index: 13
+        question: "ML-DSA có thay trực tiếp ML-KEM để thiết lập shared secret không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; ML-KEM chỉ dùng để lưu key trong keystore."
+            explanation: "Sai: Keystore dùng để lưu trữ khóa/chứng thư, còn ML-KEM là thuật toán đóng gói khóa dùng để thiết lập bí mật chung."
+          - id: "B"
+            answer: "Không; ML-DSA dùng chữ ký, ML-KEM dùng encapsulation."
+            explanation: "Đúng: Hai thuật toán phục vụ hai mục đích mật mã khác nhau: ML-DSA tạo và xác minh chữ ký số (xác thực/toàn vẹn), còn ML-KEM thiết lập bí mật chung qua cơ chế encapsulation."
+          - id: "C"
+            answer: "Có; mọi chữ ký số đều tự sinh shared secret."
+            explanation: "Sai: Chữ ký số chỉ xác nhận tính xác thực của dữ liệu và không tạo ra bí mật dùng chung bảo mật giữa hai bên."
+          - id: "D"
+            answer: "Có; signature có thể khôi phục private key đối tác."
+            explanation: "Sai: Một thuật toán chữ ký số an toàn tuyệt đối không cho phép suy ngược ra private key từ chữ ký."
+        correctAnswerId: "B"
+      - index: 14
+        question: "Service dùng ML-DSA ký artifact cần bảo vệ thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Public key xác minh phải được giữ bí mật."
+            explanation: "Sai: Public key được phân phối công khai để các bên nhận có thể xác minh chữ ký."
+          - id: "B"
+            answer: "Private signing key trong kho khóa với quyền hạn chế."
+            explanation: "Đúng: Nếu private signing key bị lộ, kẻ xấu có thể giả mạo chữ ký ML-DSA hợp lệ cho artifact độc hại; do đó phải lưu trong keystore/HSM an toàn với kiểm soát truy cập nghiêm ngặt."
+          - id: "C"
+            answer: "Signature phải được giấu để tránh bị sao chép."
+            explanation: "Sai: Chữ ký số được gửi kèm công khai với artifact và gắn chặt với nội dung dữ liệu đó nên không thể tái sử dụng cho nội dung giả mạo."
+          - id: "D"
+            answer: "Tên thuật toán phải bí mật để verifier tin cậy."
+            explanation: "Sai: Mật mã hiện đại không dựa vào việc giấu tên thuật toán (security through obscurity); verifier cần biết rõ tên thuật toán/parameter set để kiểm chứng."
+        correctAnswerId: "B"
+      - index: 15
+        question: "Client cũ chưa hỗ trợ ML-KEM khi server nâng cấp; cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả định client cũ tự có ML-KEM khi server nâng."
+            explanation: "Sai: Client chạy trên JDK/thư viện cũ chưa triển khai ML-KEM sẽ không thể thực hiện bắt tay hay gọi thuật toán này."
+          - id: "B"
+            answer: "Chia sẻ private key cho client cũ để decapsulate."
+            explanation: "Sai: Phát tán private key cho client hoàn toàn phá vỡ tính bí mật của hệ thống mật mã khóa công khai."
+          - id: "C"
+            answer: "Thỏa thuận thuật toán và kiểm tra khả năng hỗ trợ hai bên."
+            explanation: "Đúng: Trong giai đoạn chuyển tiếp, cần có cơ chế thương lượng (negotiation) và kế hoạch hỗ trợ thuật toán tương thích hoặc nâng cấp đồng bộ client thay vì ngắt kết nối đột ngột."
+          - id: "D"
+            answer: "Bỏ chứng thư vì ML-KEM đã thay mọi dạng xác thực."
+            explanation: "Sai: ML-KEM chỉ lo phần thiết lập khóa bí mật, không thay thế vai trò xác thực danh tính của chứng thư số."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Đóng gói jlink, tương thích phiên bản và kiểm thử nâng cấp"
+    questions:
+      - index: 0
+        question: "jlink trong Java 24 có cải tiến gì liên quan runtime image?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể sinh class file trực tiếp từ JFR."
+            explanation: "Sai: `jlink` dùng để liên kết module tạo runtime image tùy chỉnh, không sinh class file từ dữ liệu JFR."
+          - id: "B"
+            answer: "Có thể liên kết image mà không cần bộ JMOD riêng."
+            explanation: "Đúng: Theo JEP 493 trên Java 24, `jlink` (khi JDK được build hỗ trợ) có thể tạo runtime image tùy chỉnh trực tiếp từ tài nguyên của bản cài đặt JDK hiện tại mà không cần đóng gói kèm các tệp `.jmod` rời, giúp giảm dung lượng JDK."
+          - id: "C"
+            answer: "Có thể tạo native executable không phụ thuộc JVM."
+            explanation: "Sai: `jlink` vẫn tạo runtime image chứa JVM thu gọn chứ không biên dịch ứng dụng thành tệp thực thi native độc lập."
+          - id: "D"
+            answer: "Có thể dịch mọi thư viện C thành Java bytecode."
+            explanation: "Sai: `jlink` không biên dịch mã nguồn C sang bytecode Java."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một runtime image tối giản thiếu module ứng dụng cần; nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ thứ tự imports trong mã Java nguồn."
+            explanation: "Sai: Thứ tự các dòng `import` trong file `.java` không quyết định module nào được đưa vào image của `jlink`."
+          - id: "B"
+            answer: "Đồ thị module và API thực sự cần trong image."
+            explanation: "Đúng: Cần dùng công cụ như `jdeps` và rà soát cả các phụ thuộc động (ví dụ `ServiceLoader`, `jdk.crypto.ec`, `java.sql`...) để đưa đủ danh sách `--add-modules` vào `jlink`."
+          - id: "C"
+            answer: "Chỉ tên file README của bản release."
+            explanation: "Sai: Tên tệp tài liệu không phản ánh đồ thị phụ thuộc module thực tế của ứng dụng."
+          - id: "D"
+            answer: "Chỉ collector được chọn trong IDE."
+            explanation: "Sai: Lựa chọn Garbage Collector là cờ runtime và không bổ sung các module JDK bị thiếu trong image."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Build trên Java 24 nhưng cần chạy ở Java 21; cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng --release phù hợp và kiểm tra API trên runtime đích."
+            explanation: "Đúng: Sử dụng `javac --release 21` để ràng buộc ngôn ngữ, API thư viện chuẩn và bytecode version ở mức Java 21, đồng thời chạy test trực tiếp trên JVM 21 đích."
+          - id: "B"
+            answer: "Thêm module import để JVM tự giảm class-file version."
+            explanation: "Sai: Chỉ thị `import module` không làm giảm phiên bản bytecode; muốn chạy trên Java 21 bắt buộc phải biên dịch nhắm đích 21 qua `--release 21`."
+          - id: "C"
+            answer: "Chỉ tắt JFR events để JVM cũ đọc được bytecode."
+            explanation: "Sai: JVM 21 sẽ từ chối nạp ngay từ phần header `major_version` của class file Java 24 bất kể cấu hình JFR."
+          - id: "D"
+            answer: "Đổi tên file JAR thành hậu tố Java 21 là đủ."
+            explanation: "Sai: Tên tệp JAR không thay đổi phiên bản bytecode hoặc API đã gọi bên trong các tệp `.class`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Bytecode agent cũ không đọc class Java 24; cần rà soát gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tên JAR, bỏ qua class-file version trong JAR."
+            explanation: "Sai: Vấn đề nằm ở trình phân tích bytecode bên trong agent (ví dụ ASM cũ) không nhận diện được `class-file major version` mới của Java 24."
+          - id: "B"
+            answer: "Hỗ trợ class-file version và metadata mới của agent."
+            explanation: "Đúng: Các Java agent instrumentation/profiling cũ thường thất bại khi gặp class file version 68 (Java 24) hoặc attribute mới, nên cần nâng cấp phiên bản agent tương thích."
+          - id: "C"
+            answer: "Chỉ tên class loader, bỏ qua major version."
+            explanation: "Sai: Tên `ClassLoader` không phải nguyên nhân khiến thư viện đọc bytecode ném lỗi không hỗ trợ version."
+          - id: "D"
+            answer: "Chỉ quyền reflective access của agent lúc chạy."
+            explanation: "Sai: Quyền reflection khác với khả năng giải mã cấu trúc bytecode của tệp class Java 24."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi API mới còn ở preview trên Java 24, cách xử lý phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi preview là hợp đồng cố định cho mọi phiên bản JDK."
+            explanation: "Sai: Tính năng preview/incubator chưa ổn định, có thể thay đổi chữ ký API hoặc thậm chí bị rút lại ở bản JDK tiếp theo và yêu cầu cờ `--enable-preview`."
+          - id: "B"
+            answer: "Xem bản chính thức và những thay đổi API trên JDK mới."
+            explanation: "Đúng: Chỉ nên dùng preview cho thử nghiệm và luôn đối chiếu xem tính năng đó đã trở thành chuẩn ở JDK nào hoặc thay đổi chữ ký ra sao trước khi đưa vào sản phẩm dài hạn."
+          - id: "C"
+            answer: "Bật preview cho mọi API đã chính thức trong Java 24."
+            explanation: "Sai: Các tính năng đã chính thức trong Java 24 (như Gatherers hay Class-File API) dùng trực tiếp mà không cần `--enable-preview`."
+          - id: "D"
+            answer: "Ghép preview nhiều bản JDK trong một JAR phát hành."
+            explanation: "Sai: Bytecode preview gắn chặt với đúng một phiên bản major của JDK, không thể chạy chéo trên phiên bản JDK khác."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một service dùng Gatherers, Class-File API và ML-KEM; cần test nâng cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kết quả java -version ở máy developer."
+            explanation: "Sai: Phiên bản trên máy developer không bảo đảm môi trường CI/CD, container production, crypto provider và các agent đi kèm đều tương thích."
+          - id: "B"
+            answer: "Chỉ tạo AOT cache rồi coi mọi API tương thích."
+            explanation: "Sai: AOT cache không tự động kiểm chứng hành vi runtime của Stream Gatherers, bytecode transform hay thuật toán mật mã."
+          - id: "C"
+            answer: "Chỉ tổng số dòng source sau khi nâng cấp."
+            explanation: "Sai: Số dòng mã nguồn không đo lường tính đúng đắn hay tương thích môi trường."
+          - id: "D"
+            answer: "JDK tối thiểu, provider, tooling và hành vi runtime."
+            explanation: "Đúng: Vì cả ba tính năng đều chỉ ổn định từ Java 24+, cần kiểm thử đồng bộ phiên bản JDK tối thiểu trên toàn pipeline, crypto provider cho ML-KEM, công cụ/agent đọc bytecode và hành vi thực tế."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Sau thay đổi virtual-thread pinning, điều gì vẫn cần test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số carrier mà bỏ thời gian lock contention."
+            explanation: "Sai: Bỏ qua lock contention sẽ khiến hệ thống vẫn có thể bị nghẽn độ trễ ở các vùng đồng bộ hóa nóng."
+          - id: "B"
+            answer: "Chỉ throughput mà bỏ kiểm tra tính đúng của lock."
+            explanation: "Sai: Hiệu năng cao không có ý nghĩa nếu xảy ra race condition hoặc sai lệch dữ liệu đồng bộ."
+          - id: "C"
+            answer: "Chỉ GC pause mà bỏ đường native blocking."
+            explanation: "Sai: Lời gọi native bị chặn vẫn gây pinning carrier thread ở Java 24 nên không thể bỏ qua."
+          - id: "D"
+            answer: "Thread safety và các đường native blocking còn lại."
+            explanation: "Đúng: Dù giảm monitor pinning, ứng dụng vẫn cần kiểm thử an toàn đồng thời (thread safety, tránh deadlock/race) và rà soát các lời gọi native/JNI có nguy cơ chặn carrier thread."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Ứng dụng nâng JDK và dependency cùng lúc, muốn xác định cải thiện từ đâu; nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp các thay đổi rồi quy hết lợi ích cho JDK."
+            explanation: "Sai: Gộp chung khiến không thể phân biệt cải thiện do JVM/JDK hay do tối ưu trong phiên bản thư viện mới."
+          - id: "B"
+            answer: "Chỉ so kích thước AOT cache sau hai phiên bản."
+            explanation: "Sai: Kích thước tệp AOT cache không cho biết nguyên nhân tăng tốc hiệu năng runtime."
+          - id: "C"
+            answer: "Tách các thay đổi khi đo để đánh giá riêng từng tác động."
+            explanation: "Đúng: Thay đổi từng biến độc lập (đo baseline trước, nâng JDK riêng, rồi nâng dependency riêng) giúp cô lập và đánh giá chính xác đóng góp hiệu năng của mỗi nâng cấp."
+          - id: "D"
+            answer: "Chỉ đo một lần startup rồi suy ra cả throughput."
+            explanation: "Sai: Thời gian startup và throughput/latency khi chạy ổn định chịu chi phối bởi các cơ chế hoàn toàn khác nhau."
+        correctAnswerId: "C"

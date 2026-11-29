@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Cơ chế lazy, vòng đời Stream, filter, map, flatMap và mapMulti"
+    questions:
+      - index: 0
+        question: "Với `Stream.of(1, 2, 3).map(x -> x * 2)` chưa có terminal operation, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phép map chạy trên một thread riêng trước khi có terminal."
+            explanation: "Sai vì phép `map` là thao tác trung gian (intermediate operation) đánh giá lười (lazy), không tự sinh thread chạy trước khi gọi terminal operation."
+          - id: "B"
+            answer: "Map chưa xử lý phần tử vì chưa có terminal operation."
+            explanation: "Đúng vì pipeline của Java Stream hoạt động theo cơ chế lazy: `map(...)` chỉ đăng ký bước biến đổi vào pipeline chứ chưa kéo dữ liệu từ nguồn cho tới khi gọi một terminal operation (như `toList()`, `collect()`, `forEach()`)."
+          - id: "C"
+            answer: "Phép map lưu sẵn kết quả vào List sau khi được khai báo."
+            explanation: "Sai vì Stream không phải cấu trúc lưu trữ dữ liệu và không tính trước ra `List` khi chưa có terminal operation."
+          - id: "D"
+            answer: "Phép map tính xong ba kết quả ngay lúc tạo pipeline."
+            explanation: "Sai vì nếu chưa có terminal operation thì hàm `x -> x * 2` thậm chí chưa được gọi lần nào."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong các lời gọi sau trên `Stream<String>`, đâu là terminal operation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`filter(s -> !s.isEmpty())` lọc phần tử trong stream."
+            explanation: "Sai vì `filter` trả về một `Stream<String>` mới nên đây là thao tác trung gian (intermediate operation) mang tính lazy."
+          - id: "B"
+            answer: "`map(String::trim)` tạo một stream đã biến đổi."
+            explanation: "Sai vì `map` vẫn trả về một `Stream` để nối tiếp pipeline nên là thao tác trung gian."
+          - id: "C"
+            answer: "`collect(Collectors.toList())` là terminal operation."
+            explanation: "Đúng vì `collect(...)` kích hoạt thực thi toàn bộ pipeline, tiêu thụ `Stream` và trả về kết quả cuối cùng không phải `Stream` (ở đây là `List<String>`)."
+          - id: "D"
+            answer: "`peek(System.out::println)` quan sát phần tử đi qua."
+            explanation: "Sai vì `peek` trả về `Stream<String>` và chỉ chạy khi có terminal operation phía sau nên là thao tác trung gian."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với `Stream<Integer> s = Stream.of(1, 2); s.count();`, gọi tiếp `s.toList()` sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo lại pipeline từ nguồn rồi tính lại danh sách."
+            explanation: "Sai vì Stream chỉ dùng một lần (one-shot); muốn chạy pipeline mới phải tạo lại `Stream` mới từ nguồn ban đầu (như `Collection.stream()`)."
+          - id: "B"
+            answer: "`s.toList()` ném `IllegalStateException` vì s đã tiêu thụ."
+            explanation: "Đúng vì một `Stream` chỉ được tiêu thụ bởi tối đa một terminal operation (`count()`); gọi thêm `s.toList()` trên cùng tham chiếu `s` sẽ ném `IllegalStateException: stream has already been operated upon or closed`."
+          - id: "C"
+            answer: "Trả List gồm 1 và 2 vì nguồn vẫn còn phần tử."
+            explanation: "Sai vì `count()` đã đóng và tiêu thụ toàn bộ pipeline của đối tượng `Stream` `s`."
+          - id: "D"
+            answer: "Trả List rỗng vì count đã dịch con trỏ tới cuối."
+            explanation: "Sai vì Java Stream không trả kết quả rỗng âm thầm khi tái sử dụng mà báo lỗi rõ ràng qua `IllegalStateException`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Kết quả `Stream.of(1,2,3,4).filter(n -> n % 2 == 0).map(n -> n * 3).toList()` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List `[6, 12]` gồm các số chẵn sau khi nhân ba."
+            explanation: "Đúng vì `filter(n -> n % 2 == 0)` giữ lại các số chẵn `[2, 4]`, sau đó `map(n -> n * 3)` nhân từng số lên 3 tạo thành `[6, 12]`."
+          - id: "B"
+            answer: "List `[3, 6, 9, 12]` vì map chạy trước filter."
+            explanation: "Sai vì thứ tự pipeline chạy theo trình tự khai báo từ trái sang phải (`filter` trước rồi mới tới `map`), nên các số lẻ `1, 3` bị loại bỏ."
+          - id: "C"
+            answer: "List `[2, 4]` gồm các số chẵn trước khi nhân ba."
+            explanation: "Sai vì chưa áp dụng bước biến đổi `map(n -> n * 3)`."
+          - id: "D"
+            answer: "List `[1, 2, 3, 4]` vì filter không có tác dụng."
+            explanation: "Sai vì `filter` loại mọi phần tử mà predicate trả về `false`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với `List<List<Integer>> groups`, thao tác nào tạo `Stream<Integer>` từ các phần tử bên trong?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`groups.stream().map(List::stream)` trả các Integer."
+            explanation: "Sai vì `map(List::stream)` cho kết quả lồng nhau là `Stream<Stream<Integer>>`, chưa làm phẳng thành `Stream<Integer>`."
+          - id: "B"
+            answer: "`groups.stream().filter(List::stream)` trả các Integer."
+            explanation: "Sai vì `filter` đòi hỏi `Predicate<List<Integer>>` trả về `boolean`, không nhận `List::stream`."
+          - id: "C"
+            answer: "`groups.stream().flatMap(List::stream)` trả các Integer."
+            explanation: "Đúng vì `flatMap(List::stream)` ánh xạ mỗi `List<Integer>` thành một `Stream<Integer>` rồi ghép phẳng toàn bộ chúng thành một `Stream<Integer>` duy nhất."
+          - id: "D"
+            answer: "`groups.stream().peek(List::stream)` trả các Integer."
+            explanation: "Sai vì `peek` nhận `Consumer` để quan sát phần tử mà không biến đổi kiểu `Stream<List<Integer>>`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "`Stream.mapMulti` hữu ích khi một phần tử đầu vào sinh nhiều hoặc không sinh phần tử nào vì lý do gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Callback có thể đẩy không, một hoặc nhiều output tới consumer."
+            explanation: "Đúng vì `mapMulti(BiConsumer<T, Consumer<R>>)` (từ Java 16) cho phép đẩy 0, 1 hoặc nhiều giá trị vào `Consumer` theo kiểu mệnh lệnh mà không phải cấp phát đối tượng `Stream` trung gian cho từng phần tử như `flatMap`."
+          - id: "B"
+            answer: "Callback chỉ biến đổi kiểu phần tử mà giữ nguyên số lượng."
+            explanation: "Sai vì phép ánh xạ 1-1 giữ nguyên số lượng phần tử là chức năng của `map`, còn `mapMulti` hỗ trợ ánh xạ 1-nhiều (0..N)."
+          - id: "C"
+            answer: "Callback phải trả một stream mới cho mỗi phần tử đầu vào."
+            explanation: "Sai vì việc trả về một `Stream` cho mỗi phần tử là cơ chế của `flatMap`, chính điều mà `mapMulti` muốn tránh chi phí cấp phát."
+          - id: "D"
+            answer: "Callback tự động gọi terminal để chuyển dữ liệu thành List."
+            explanation: "Sai vì `mapMulti` là thao tác trung gian (intermediate operation) trả về `Stream<R>`, không gọi terminal operation."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Nguồn vô hạn, short-circuit, encounter order, distinct, sorted và peek"
+    questions:
+      - index: 0
+        question: "Biểu thức `Stream.iterate(1, n -> n + 1).limit(3).toList()` trả về gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List `[1, 2, 3]` lấy ba phần tử đầu của luồng vô hạn."
+            explanation: "Đúng vì `Stream.iterate(1, n -> n + 1)` sinh dãy vô hạn `1, 2, 3, 4, ...` bắt đầu từ seed `1`, và thao tác short-circuit `limit(3)` cắt lấy đúng 3 phần tử đầu tiên là `[1, 2, 3]`."
+          - id: "B"
+            answer: "List `[0, 1, 2]` vì giới hạn đếm trước phần tử khởi đầu."
+            explanation: "Sai vì phần tử đầu tiên của `Stream.iterate(seed, f)` luôn là `seed` (ở đây là `1`), không phải `0`."
+          - id: "C"
+            answer: "List `[1, 2]` vì limit(3) loại phần tử có giá trị bằng 3."
+            explanation: "Sai vì `limit(3)` giới hạn số lượng phần tử tối đa là 3 phần tử đầu tiên chứ không so sánh giá trị phần tử với số 3."
+          - id: "D"
+            answer: "Không kết thúc vì iterate là nguồn vô hạn không thể giới hạn."
+            explanation: "Sai vì đặt `limit(3)` trước terminal operation giúp dừng kéo phần tử sau phần tử thứ 3 nên pipeline kết thúc bình thường."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trên stream tuần tự, `anyMatch(p)` có thể dừng sớm khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi đã gặp phần tử đầu tiên không thỏa p."
+            explanation: "Sai vì một phần tử không thỏa không loại trừ khả năng phần tử đứng sau thỏa `p`; dừng ngay khi gặp phần tử không thỏa là hành vi của `allMatch(p)`."
+          - id: "B"
+            answer: "Khi đã xử lý toàn bộ các phần tử thỏa p."
+            explanation: "Sai vì `anyMatch` là thao tác terminal rút gọn (short-circuiting), không cần duyệt hết toàn bộ phần tử thỏa khi đã có một phần tử đạt điều kiện."
+          - id: "C"
+            answer: "Khi một phần tử bất kỳ bị loại bởi filter trước đó."
+            explanation: "Sai vì phần tử bị `filter` loại thậm chí không truyền xuống tới bước kiểm tra `anyMatch`."
+          - id: "D"
+            answer: "Khi gặp phần tử thỏa p và xác định kết quả true."
+            explanation: "Đúng vì chỉ cần một phần tử thỏa vị từ `p`, giá trị trả về của `anyMatch(p)` chắc chắn là `true` nên pipeline dừng xử lý các phần tử còn lại."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trên parallel stream có encounter order, cách nào yêu cầu chọn phần tử đầu theo thứ tự đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `parallel().findAny()` để bảo đảm chọn phần tử đầu."
+            explanation: "Sai vì `findAny()` được phép trả về bất kỳ phần tử nào tìm thấy trước trên bất kỳ worker thread nào nhằm tối ưu hiệu năng song song."
+          - id: "B"
+            answer: "Dùng `unordered().findFirst()` để khôi phục thứ tự gốc."
+            explanation: "Sai vì gọi `unordered()` làm mất cam kết encounter order, khi đó ngay cả `findFirst()` cũng có thể trả phần tử bất kỳ."
+          - id: "C"
+            answer: "Dùng `findFirst()` vì nó tôn trọng encounter order."
+            explanation: "Đúng vì theo đặc tả Stream API, `findFirst()` luôn trả về phần tử đầu tiên theo encounter order ngay cả khi chạy trên `parallel()` stream (dù phải phối hợp đồng bộ giữa các nhánh)."
+          - id: "D"
+            answer: "Dùng `findAny()` thay vì `findFirst()` để giữ ngữ nghĩa thứ tự."
+            explanation: "Sai vì `findAny()` chủ đích từ bỏ ràng buộc thứ tự để tăng tốc độ trong xử lý song song."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với ordered stream các object trùng nội dung theo `equals`, `distinct()` hoạt động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ phần tử đầu cho mỗi giá trị bằng nhau theo `equals`."
+            explanation: "Đúng vì đặc tả `Stream.distinct()` quy định đối với ordered stream, phần tử xuất hiện đầu tiên trong thứ tự gặp mặt sẽ được giữ lại cho mỗi nhóm các phần tử bằng nhau theo `Object.equals(Object)`."
+          - id: "B"
+            answer: "Sắp xếp object rồi dùng Comparator để xét trùng."
+            explanation: "Sai vì `distinct()` không sắp xếp lại phần tử và không sử dụng `Comparator` mà dựa vào `equals()`/`hashCode()`."
+          - id: "C"
+            answer: "Loại các object cùng tham chiếu theo toán tử `==`."
+            explanation: "Sai vì hai đối tượng khác địa chỉ bộ nhớ nhưng có `equals()` trả `true` vẫn bị `distinct()` coi là trùng."
+          - id: "D"
+            answer: "Giữ lần cuối của các object có cùng class để tránh trùng."
+            explanation: "Sai vì `distinct()` xét bằng `equals()` chứ không xét bằng lớp, và giữ bản đầu tiên thay vì bản cuối trên ordered stream."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Kết quả của `Stream.of(\"b\", \"a\", \"c\").sorted().toList()` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List `[a, c, b]` vì sorted ưu tiên chuỗi đầu vào."
+            explanation: "Sai vì `sorted()` sắp xếp theo thứ tự tự nhiên của chuỗi chứ không giữ vị trí ưu tiên ban đầu."
+          - id: "B"
+            answer: "List `[b, a, c]` vì sorted không đổi encounter order."
+            explanation: "Sai vì `sorted()` là stateful intermediate operation thiết lập encounter order mới theo thứ tự đã sắp xếp."
+          - id: "C"
+            answer: "List `[c, b, a]` vì sorted mặc định giảm dần."
+            explanation: "Sai vì `sorted()` không tham số dùng natural ordering tăng dần (`Comparable`), muốn giảm dần phải truyền `Comparator.reverseOrder()`."
+          - id: "D"
+            answer: "List `[a, b, c]` theo natural order của String."
+            explanation: "Đúng vì `String` cài đặt `Comparable<String>` theo thứ tự từ điển tăng dần, nên `sorted()` sắp xếp thành `[a, b, c]`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Vì sao không nên dùng `peek` làm nơi duy nhất cập nhật trạng thái nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Peek cam kết gọi callback đúng một lần mỗi phần tử nguồn."
+            explanation: "Sai vì đặc tả Javadoc nêu rõ trong một số tối ưu hóa (ví dụ `count()` trên nguồn đã biết kích thước từ Java 9+), JVM có quyền bỏ qua hoàn toàn các thao tác trung gian không ảnh hưởng tới kết quả đếm như `peek`."
+          - id: "B"
+            answer: "Peek là terminal operation nên callback chạy ngay khi tạo."
+            explanation: "Sai vì `peek` là thao tác trung gian (intermediate operation) mang tính lazy."
+          - id: "C"
+            answer: "Peek tự đồng bộ trạng thái mutable giữa parallel workers."
+            explanation: "Sai vì `peek` không hề khóa hay bảo vệ biến chia sẻ mutable khi chạy song song, dễ gây race condition."
+          - id: "D"
+            answer: "Peek có thể không chạy nếu không cần thực thi phần tử."
+            explanation: "Đúng vì `peek` chỉ dùng để debug; do tối ưu hóa pipeline (như `count()` trên stream `SIZED`, hoặc short-circuit `findFirst()`/`limit()`), callback của `peek` có thể không chạy cho toàn bộ hoặc bất kỳ phần tử nào."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Reduce, Collectors tích hợp và Collector tùy chỉnh"
+    questions:
+      - index: 0
+        question: "Giá trị của `Stream.of(1,2,3).reduce(0, Integer::sum)` là bao nhiêu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`1` vì reduce dừng sau phần tử đầu tiên."
+            explanation: "Sai vì `reduce` không phải thao tác short-circuit; nó gộp tất cả phần tử trong stream."
+          - id: "B"
+            answer: "`0` vì identity được giữ nguyên dù có phần tử."
+            explanation: "Sai vì `0` chỉ là giá trị khởi đầu (identity) khi bắt đầu gộp: `0 + 1 + 2 + 3 = 6`."
+          - id: "C"
+            answer: "`6` là tổng ba phần tử với identity bằng 0."
+            explanation: "Đúng vì phép `reduce(0, Integer::sum)` bắt đầu từ giá trị đơn vị `0` và cộng dồn từng phần tử `1`, `2`, `3` cho kết quả `6`."
+          - id: "D"
+            answer: "`3` vì reduce chỉ lấy phần tử cuối của stream."
+            explanation: "Sai vì hàm gộp là `Integer::sum` cộng các giá trị lại chứ không lấy phần tử cuối."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi gọi `Stream.<Integer>empty().reduce(Integer::sum)`, kết quả thuộc trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Optional.of(0)` vì phép cộng tự dùng identity 0."
+            explanation: "Sai vì overload 1 tham số `reduce(BinaryOperator<T>)` không nhận giá trị `identity` nào nên không biết trả về `0` khi rỗng."
+          - id: "B"
+            answer: "`Optional.of(1)` vì sum bắt đầu với giá trị mặc định."
+            explanation: "Sai vì `reduce` một tham số không đặt giá trị mặc định nào."
+          - id: "C"
+            answer: "`Optional.empty()` vì stream không có phần tử để gộp."
+            explanation: "Đúng vì overload `reduce(BinaryOperator<T>)` không có giá trị identity phải trả về `Optional<T>`, và trên stream rỗng sẽ trả về `Optional.empty()`."
+          - id: "D"
+            answer: "`null` vì reduce không trả về Optional trên stream rỗng."
+            explanation: "Sai vì phương thức này được thiết kế trả về `Optional<T>` chính xác để tránh trả `null` khi stream rỗng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với `List<Integer> xs = Stream.of(1, 2).toList();`, `xs.add(3)` gây điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`add(3)` ném `UnsupportedOperationException`."
+            explanation: "Đúng vì từ Java 16, `Stream.toList()` trả về một `List` không thể chỉnh sửa (unmodifiable list, cho phép phần tử `null` nhưng cấm sửa đổi), nên gọi `xs.add(3)` ném `UnsupportedOperationException`."
+          - id: "B"
+            answer: "Trả false vì List từ Stream chỉ chặn phần tử khác kiểu."
+            explanation: "Sai vì `3` cùng kiểu `Integer`, nhưng danh sách không hỗ trợ mọi thao tác làm thay đổi cấu trúc nên ném ngoại lệ chứ không trả `false`."
+          - id: "C"
+            answer: "Thêm 3 vào xs vì Stream.toList trả ArrayList mutable."
+            explanation: "Sai vì `Stream.toList()` cố tình trả về danh sách unmodifiable (khác với thói quen dùng `ArrayList` ở nhiều nơi)."
+          - id: "D"
+            answer: "Thêm 3 vào stream gốc rồi tạo lại danh sách kết quả."
+            explanation: "Sai vì `xs` chỉ là danh sách kết quả tách rời sau khi stream đã kết thúc."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Về List trả từ `Collectors.toList()`, API Java cam kết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cam kết List có thread-safe iterator và random access."
+            explanation: "Sai vì Javadoc của `Collectors.toList()` không đưa ra cam kết nào về tính thread-safe hay `RandomAccess`."
+          - id: "B"
+            answer: "Cam kết List không thể chỉnh sửa như Stream.toList()."
+            explanation: "Sai vì cam kết unmodifiable thuộc về `Stream.toList()` hoặc `Collectors.toUnmodifiableList()`, còn `Collectors.toList()` không cam kết điều này."
+          - id: "C"
+            answer: "Cam kết List luôn là một ArrayList có thể thêm phần tử."
+            explanation: "Sai vì dù triển khai hiện tại thường dùng `ArrayList`, đặc tả API ghi rõ không bảo đảm kiểu lớp cụ thể, tính khả biến (mutability) hay tính serializable."
+          - id: "D"
+            answer: "Không cam kết kiểu List hay khả năng sửa đổi."
+            explanation: "Đúng vì theo Javadoc chính thức của `Collectors.toList()`: 'There are no guarantees on the type, mutability, serializability, or thread-safety of the List returned'; muốn kiểm soát chặt phải dùng `toCollection(ArrayList::new)` hoặc `toUnmodifiableList()`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Với `Stream.of(\"a\",\"bb\",\"c\").collect(groupingBy(String::length))`, `get(1)` nhận gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List `[a, c]` của các chuỗi có độ dài bằng 1."
+            explanation: "Đúng vì hàm phân nhóm `String::length` tạo khóa `1` cho `\"a\"` và `\"c\"`, khóa `2` cho `\"bb\"`; `groupingBy` mặc định gom các phần tử cùng khóa vào một `List`, nên `get(1)` trả về `[a, c]`."
+          - id: "B"
+            answer: "Giá trị số `2` biểu thị số chuỗi độ dài 1."
+            explanation: "Sai vì kết quả chỉ là số lượng khi truyền thêm downstream collector `Collectors.counting()`."
+          - id: "C"
+            answer: "List `[bb]` của chuỗi có độ dài bằng 2."
+            explanation: "Sai vì `[bb]` nằm ở khóa `2` (`get(2)`), không phải `get(1)`."
+          - id: "D"
+            answer: "List `[a, bb, c]` vì groupingBy không thực hiện nhóm."
+            explanation: "Sai vì `groupingBy` chia phần tử vào các nhóm theo giá trị trả về của classifier `String::length`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "`Collectors.partitioningBy(n -> n % 2 == 0)` tạo kết quả dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List hai phần tử Boolean cho mỗi đầu vào của stream."
+            explanation: "Sai vì `partitioningBy` gom toàn bộ phần tử vào một `Map<Boolean, List<T>>`, không phải `List` các giá trị `Boolean`."
+          - id: "B"
+            answer: "Map với khóa Integer đại diện phần dư phép chia."
+            explanation: "Sai vì `partitioningBy` nhận một `Predicate` nên khóa của `Map` luôn là `Boolean` (`true` và `false`), không phải `Integer`."
+          - id: "C"
+            answer: "Map với hai khóa Boolean nhóm phần tử theo predicate."
+            explanation: "Đúng vì `partitioningBy(Predicate)` trả về `Map<Boolean, List<T>>` luôn có đủ hai khóa `Boolean.TRUE` và `Boolean.FALSE` (ngay cả khi một nhánh có danh sách rỗng)."
+          - id: "D"
+            answer: "Set chứa các phần tử thỏa predicate và bỏ phần còn lại."
+            explanation: "Sai vì giữ riêng phần tử thỏa là việc của `filter(...)`, còn `partitioningBy` giữ cả hai nhóm `true` và `false`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "`Collectors.toMap(Item::id, Item::name)` gặp hai Item trùng id khác tên, mặc định gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném `IllegalStateException` vì khóa trùng không có merge."
+            explanation: "Đúng vì bản `Collectors.toMap(keyMapper, valueMapper)` hai tham số mặc định dùng hàm gộp `throwingMerger()`, sẽ ném `IllegalStateException` (Duplicate key) ngay khi gặp hai phần tử sinh ra cùng một khóa."
+          - id: "B"
+            answer: "Nối hai tên thành một String khi khóa id bị trùng."
+            explanation: "Sai vì `toMap` không tự ý nối chuỗi trừ khi lập trình viên cung cấp merge function `(a, b) -> a + b` ở tham số thứ ba."
+          - id: "C"
+            answer: "Giữ item đầu tiên khi khóa bị trùng mà không cần merge."
+            explanation: "Sai vì muốn giữ phần tử đầu tiên phải truyền tường minh merge function `(a, b) -> a`."
+          - id: "D"
+            answer: "Giữ item cuối cùng khi khóa id bị trùng nhau."
+            explanation: "Sai vì không giống `Map.put` ghi đè âm thầm, `Collectors.toMap` hai tham số từ chối trùng khóa bằng ngoại lệ."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Với `Stream.of(\"a\",\"b\")` tuần tự, `toMap(String::length, x->x, (a,b)->a+b).get(1)` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi `\"a\"` vì toMap giữ phần tử có khóa 1 đầu tiên."
+            explanation: "Sai vì ở đây có merge function `(a, b) -> a + b` thực hiện nối chuỗi thay vì chỉ giữ `a`."
+          - id: "B"
+            answer: "Chuỗi `\"ab\"` vì merge nối các giá trị cùng khóa 1."
+            explanation: "Đúng vì cả `\"a\"` và `\"b\"` đều có độ dài `1`; trên luồng tuần tự `\"a\"` vào trước và `\"b\"` vào sau nên merge function `(a, b) -> a + b` kết hợp thành `\"ab\"`."
+          - id: "C"
+            answer: "Ném exception vì toMap không chấp nhận merge function."
+            explanation: "Sai vì `Collectors.toMap(keyMapper, valueMapper, mergeFunction)` là overload chuẩn để giải quyết trùng khóa."
+          - id: "D"
+            answer: "Chuỗi `\"b\"` vì toMap ghi đè bằng phần tử cuối."
+            explanation: "Sai vì giá trị mới phụ thuộc vào merge function truyền vào, ở đây là phép nối `a + b`."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Trong collector `groupingBy(Person::dept, mapping(Person::name, toList()))`, giá trị map là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Map chỉ đếm số lượng người trong từng phòng ban."
+            explanation: "Sai vì đếm số lượng là tác dụng của downstream collector `counting()`, còn ở đây dùng `mapping(Person::name, toList())`."
+          - id: "B"
+            answer: "Một tên duy nhất được chọn cho mỗi phòng ban."
+            explanation: "Sai vì `toList()` thu thập toàn bộ danh sách tên thay vì chọn một giá trị duy nhất."
+          - id: "C"
+            answer: "List tên người thuộc từng phòng ban theo khóa dept."
+            explanation: "Đúng vì `mapping(Person::name, toList())` chuyển đổi từng `Person` trong nhóm phòng ban thành `String` tên rồi gom vào `List<String>`, nên kết quả có kiểu `Map<Dept, List<String>>`."
+          - id: "D"
+            answer: "List đối tượng Person thuộc từng phòng ban theo dept."
+            explanation: "Sai vì bước `mapping(Person::name, ...)` đã trích xuất thuộc tính tên trước khi đưa vào `toList()`."
+        correctAnswerId: "C"
+      - index: 9
+        question: "`Collectors.teeing(c1, c2, merger)` được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn c1 hoặc c2 tùy giá trị phần tử đầu tiên."
+            explanation: "Sai vì `teeing` không chọn một trong hai collector mà thực thi đồng thời cả hai trên toàn bộ stream."
+          - id: "B"
+            answer: "Chạy c1 trước rồi dùng kết quả c1 làm stream đầu vào c2."
+            explanation: "Sai vì cả `c1` và `c2` cùng nhận chung các phần tử từ một stream đầu vào duy nhất trong một lượt duyệt."
+          - id: "C"
+            answer: "Chia phần tử vào hai nhánh dựa trên một predicate Boolean."
+            explanation: "Sai vì chia theo predicate là chức năng của `partitioningBy`, còn `teeing` gửi mọi phần tử tới cả hai collector."
+          - id: "D"
+            answer: "Chạy hai downstream collector và gộp kết quả bằng merger."
+            explanation: "Đúng vì `Collectors.teeing` (từ Java 12) chuyển từng phần tử của stream cho cả `c1` và `c2` song song về mặt logic trong một lần duyệt (ví dụ vừa tính `sum` vừa tính `counting`), rồi dùng `BiFunction merger` kết hợp hai kết quả (ví dụ tính trung bình)."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Trong custom Collector dùng trên parallel stream, `combiner` có nhiệm vụ chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm một phần tử stream vào container đang xử lý."
+            explanation: "Sai vì thêm một phần tử `T` vào accumulator `A` là nhiệm vụ của `accumulator()` (`BiConsumer<A, T>`)."
+          - id: "B"
+            answer: "Gộp các accumulator cục bộ trong parallel pipeline."
+            explanation: "Đúng vì khi chạy song song, mỗi phân đoạn tạo một container tích lũy `A` riêng nhờ `supplier()`; `combiner()` (`BinaryOperator<A>`) gộp hai container cục bộ đó lại thành một."
+          - id: "C"
+            answer: "Chuyển container cuối thành kiểu kết quả sau khi gom."
+            explanation: "Sai vì chuyển đổi từ container trung gian `A` sang kết quả cuối `R` là nhiệm vụ của `finisher()` (`Function<A, R>`)."
+          - id: "D"
+            answer: "Tạo container đầu tiên cho một lần thu thập."
+            explanation: "Sai vì khởi tạo container rỗng mới là trách nhiệm của `supplier()` (`Supplier<A>`)."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Đặc tính `Collector.Characteristics.IDENTITY_FINISH` nói gì về finisher?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Collector tự đồng bộ khi nhiều thread cùng cập nhật."
+            explanation: "Sai vì đặc tính mô tả collector an toàn cho cập nhật đồng thời trên cùng một container là `CONCURRENT`, không phải `IDENTITY_FINISH`."
+          - id: "B"
+            answer: "Finisher phải tạo object mới từ mỗi accumulator."
+            explanation: "Sai vì ngược lại, `IDENTITY_FINISH` cho phép bỏ qua bước chuyển đổi tạo đối tượng mới."
+          - id: "C"
+            answer: "Accumulator có thể dùng trực tiếp làm kết quả."
+            explanation: "Đúng vì `IDENTITY_FINISH` báo cho Stream framework biết kiểu tích lũy `A` tương thích trực tiếp với kiểu kết quả `R` (hàm `finisher` là hàm đồng nhất `x -> x`), nên có thể ép kiểu trực tiếp mà không cần gọi `finisher().apply(...)`."
+          - id: "D"
+            answer: "Collector bỏ qua accumulator và chỉ dùng combiner."
+            explanation: "Sai vì `accumulator()` vẫn là bắt buộc để nạp các phần tử của stream vào container."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Parallel stream, Spliterator, tài nguyên và Stream Gatherers"
+    questions:
+      - index: 0
+        question: "Với ordered parallel stream, `forEach` có đảm bảo thứ tự encounter không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có; forEach giữ đúng encounter order trên mọi stream."
+            explanation: "Sai vì `forEach` chủ đích không cam kết thứ tự trên parallel stream để tận dụng tối đa khả năng chạy song song."
+          - id: "B"
+            answer: "Không; các callback có thể thực thi khác thứ tự nguồn."
+            explanation: "Đúng vì trên parallel stream, các phần tử được chia cho nhiều worker trong `ForkJoinPool` xử lý đồng thời và gọi `Consumer` ngay khi xong, nên thứ tự chạy hoàn toàn không theo encounter order."
+          - id: "C"
+            answer: "Không; forEach chỉ chạy một callback dù có nhiều phần tử."
+            explanation: "Sai vì `forEach` thực thi `Consumer` trên mọi phần tử của stream, chỉ là không bảo đảm thứ tự thực thi."
+          - id: "D"
+            answer: "Có; forEach ép toàn bộ pipeline chạy trên một thread."
+            explanation: "Sai vì `forEach` vẫn phân bổ công việc lên nhiều thread trong parallel stream."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với ordered parallel stream, `forEachOrdered` khác `forEach` ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến stream thành unordered trước khi thực hiện action."
+            explanation: "Sai vì `forEachOrdered` làm điều ngược lại: tôn trọng encounter order nếu stream có thứ tự."
+          - id: "B"
+            answer: "Tôn trọng encounter order khi chạy action trên phần tử."
+            explanation: "Đúng vì nếu stream có encounter order, `forEachOrdered` bảo đảm callback được gọi theo đúng thứ tự nguồn (dù các bước trung gian như `map`/`filter` vẫn có thể chạy song song trước khi đồng bộ lại ở bước cuối)."
+          - id: "C"
+            answer: "Trả về List mới thay vì thực hiện terminal action."
+            explanation: "Sai vì `forEachOrdered` là hàm `void` thực thi side-effect của `Consumer` giống `forEach`, không trả về `List`."
+          - id: "D"
+            answer: "Bỏ qua những phần tử xử lý chậm để hoàn tất sớm."
+            explanation: "Sai vì để giữ thứ tự, các phần tử phía sau phải chờ phần tử phía trước hoàn tất bước xuất tuần tự chứ không bị bỏ qua."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao thêm phần tử vào một `ArrayList` dùng chung từ `parallelStream().forEach(...)` có thể lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ArrayList tự biến thành immutable khi tạo stream song song."
+            explanation: "Sai vì `ArrayList` vẫn là danh sách có thể thay đổi bình thường trong bộ nhớ."
+          - id: "B"
+            answer: "Parallel stream ngăn truy cập vào mọi object có thể sửa."
+            explanation: "Sai vì Java compiler/runtime không chặn truy cập biến tham chiếu `effectively final` trỏ tới đối tượng mutable trong lambda; người lập trình phải tự tránh non-thread-safe side-effect."
+          - id: "C"
+            answer: "ForEach trên parallel stream chỉ cho phép thread-local array."
+            explanation: "Sai vì không có ràng buộc cú pháp nào bắt dùng mảng cục bộ trong `forEach`, nhưng dùng `collect(Collectors.toList())` mới là cách an toàn và chuẩn."
+          - id: "D"
+            answer: "ArrayList không đồng bộ cho thao tác ghi đồng thời."
+            explanation: "Đúng vì nhiều worker thread gọi `list.add(...)` cùng lúc trên một `ArrayList` không thread-safe sẽ gây race condition, mất phần tử, hỏng mảng nội bộ hoặc ném `ArrayIndexOutOfBoundsException`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "`Spliterator.tryAdvance(action)` trả boolean với ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`true` khi đã xử lý toàn bộ phần tử còn lại."
+            explanation: "Sai vì xử lý toàn bộ phần tử còn lại là hành vi của `forEachRemaining(action)`, còn `tryAdvance` chỉ lấy tối đa một phần tử."
+          - id: "B"
+            answer: "`true` nếu đã xử lý một phần tử, `false` khi hết."
+            explanation: "Đúng vì `tryAdvance(Consumer)` kiểm tra nếu còn phần tử thì truyền đúng phần tử kế tiếp vào `action` và trả `true`, ngược lại nếu không còn phần tử nào thì trả `false`."
+          - id: "C"
+            answer: "`false` khi Spliterator có đặc tính `ORDERED`."
+            explanation: "Sai vì đặc tính `ORDERED` chỉ mô tả thứ tự phần tử qua `characteristics()`, không khiến `tryAdvance` trả `false`."
+          - id: "D"
+            answer: "`false` khi action không thay đổi phần tử được truyền."
+            explanation: "Sai vì giá trị trả về của `tryAdvance` chỉ phản ánh việc có còn phần tử để tiêu thụ hay không."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi `trySplit()` thành công trên một ordered Spliterator, kết quả thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Iterator mới bỏ qua mọi phần tử đã chia trước đó."
+            explanation: "Sai vì hai `Spliterator` chia nhau toàn bộ tập phần tử còn lại sao cho không mất và không trùng phần tử nào."
+          - id: "B"
+            answer: "Spliterator mới chứa prefix, bản gốc giữ phần còn lại."
+            explanation: "Đúng vì theo hợp đồng `Spliterator.trySplit()`, trên nguồn `ORDERED`, `Spliterator` mới trả về bao phủ một đoạn tiền tố chặt chẽ (strict prefix) các phần tử đứng trước, còn `Spliterator` gốc giữ đoạn hậu tố phía sau để bảo toàn encounter order khi gộp song song."
+          - id: "C"
+            answer: "Collector mới chứa kết quả sau khi chạy terminal operation."
+            explanation: "Sai vì `trySplit()` chỉ chia nhỏ nguồn duyệt dữ liệu phục vụ xử lý song song, không phải một `Collector`."
+          - id: "D"
+            answer: "Spliterator mới chứa toàn bộ phần tử và bản gốc giữ nguyên."
+            explanation: "Sai vì nếu cả hai cùng giữ toàn bộ phần tử thì mọi phần tử sẽ bị xử lý lặp lại hai lần."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi đọc file bằng `Files.lines(path)` để xử lý qua stream, nên quản lý tài nguyên thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng try-with-resources để đóng stream sau khi xử lý."
+            explanation: "Đúng vì `Stream<String>` trả từ `Files.lines(path)` kế thừa `BaseStream` -> `AutoCloseable` và giữ `BufferedReader`/file descriptor đang mở; dùng `try (Stream<String> lines = Files.lines(path))` bảo đảm tệp được đóng ngay cả khi ném lỗi hoặc short-circuit."
+          - id: "B"
+            answer: "Chỉ đóng Path vì stream không giữ tài nguyên hệ thống."
+            explanation: "Sai vì `java.nio.file.Path` chỉ là đối tượng đại diện đường dẫn (không phải `AutoCloseable`), chính `Stream` từ `Files.lines` mới giữ file handle hệ điều hành."
+          - id: "C"
+            answer: "Đợi garbage collector đóng stream thay cho ứng dụng."
+            explanation: "Sai vì việc thu gom rác không có thời điểm xác định và file descriptor bị rò rỉ có thể làm hệ thống hết giới hạn open files."
+          - id: "D"
+            answer: "Gọi `parallel()` để JVM tự đóng nguồn file sau terminal."
+            explanation: "Sai vì `parallel()` không tự động gọi `stream.close()` sau khi terminal operation kết thúc."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trên JDK 24+, `stream.gather(Gatherers.windowFixed(3))` tạo kiểu dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các List có đúng ba phần tử kể cả cửa sổ cuối."
+            explanation: "Sai vì nếu tổng số phần tử không chia hết cho 3 thì cửa sổ cuối cùng chỉ chứa 1 hoặc 2 phần tử còn lại chứ không tự đệm hay bỏ."
+          - id: "B"
+            answer: "Ba Stream riêng biệt chạy song song với nhau."
+            explanation: "Sai vì `Gatherers.windowFixed(3)` trả về một `Stream<List<T>>` gom từng lô tối đa 3 phần tử chứ không chia thành 3 `Stream`."
+          - id: "C"
+            answer: "Một List chứa ba phần tử đầu, các phần tử sau bỏ qua."
+            explanation: "Sai vì `windowFixed` chia toàn bộ phần tử của stream thành nhiều cửa sổ nối tiếp nhau, không phải `limit(3)`."
+          - id: "D"
+            answer: "Các List cửa sổ tối đa ba phần tử theo thứ tự nguồn."
+            explanation: "Đúng vì `Gatherers.windowFixed(int windowSize)` (chuẩn hóa trong JEP 485 ở Java 24) nhóm các phần tử liên tiếp thành các `List<T>` không trùng lặp kích thước tối đa 3 (cửa sổ cuối có thể nhỏ hơn 3 nếu không chia hết)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Trên JDK 24+, `Stream.of(1,2,3).gather(Gatherers.scan(() -> 0, Integer::sum)).toList()` trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "List `[0, 1, 3, 6]` có thêm identity trước dữ liệu."
+            explanation: "Sai vì `Gatherers.scan` chỉ phát ra một phần tử đầu ra ứng với mỗi phần tử đầu vào sau khi áp dụng hàm quét, không phát thêm giá trị seed `0` ở đầu."
+          - id: "B"
+            answer: "List `[6]` chứa kết quả sau khi gom toàn bộ stream."
+            explanation: "Sai vì trả về một giá trị tổng kết duy nhất `6` là hành vi của `reduce`/`Gatherers.fold`, không phải `scan`."
+          - id: "C"
+            answer: "List `[1, 2, 3]` giữ nguyên các giá trị đầu vào."
+            explanation: "Sai vì `scan` cộng dồn trạng thái từ phần tử trước sang phần tử sau."
+          - id: "D"
+            answer: "List `[1, 3, 6]` là các tổng tích lũy theo phần tử."
+            explanation: "Đúng vì `Gatherers.scan(() -> 0, Integer::sum)` tính tổng tích lũy (prefix scan) qua từng bước: `0+1=1`, `1+2=3`, `3+3=6`, tạo thành danh sách `[1, 3, 6]`."
+        correctAnswerId: "D"

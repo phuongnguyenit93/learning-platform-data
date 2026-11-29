@@ -1,0 +1,1232 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và Các vai trò trong mẫu Command"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục đích của mẫu Command khi muốn biến một thao tác thành đối tượng độc lập như thế nào?"
+        knowledge: "Nguyên lý cốt lõi của mẫu Command (reifying an action as an object): đóng gói lời gọi phương thức cùng đối tượng đích và tham số thành thực thể bậc nhất (first-class object), giúp tách rời bên yêu cầu khỏi bên thực thi và mở đường cho xếp hàng, lập lịch, ghi nhật ký, hỗ trợ undo/redo hoặc thực thi trì hoãn."
+        answer: |
+          **1. Trả lời trực diện**
+          Mẫu **Command** biến một lời gọi hành động (cùng đối tượng đích và tham số) thành một **đối tượng độc lập (first-class object)** nhằm tách rời hoàn toàn bên phát sinh yêu cầu khỏi bên thực thi nghiệp vụ.
+
+          **2. Cơ chế và giá trị khi biến hành động thành đối tượng**
+          - **Tách rời không gian và thời gian:** Bên gọi không cần biết đối tượng thực thi là ai hay phương thức cụ thể nào được gọi; thời điểm tạo lệnh có thể tách khỏi thời điểm thực thi.
+          - **Mở khóa các năng lực nâng cao:** Một khi yêu cầu là đối tượng, ta có thể **lưu vào hàng đợi (queue)**, **lập lịch chạy sau**, **ghi nhật ký kiểm toán**, **nhóm thành chuỗi (`MacroCommand`)**, hoặc **hoàn tác (`undo/redo`)** điều mà lời gọi hàm trực tiếp không làm được.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Lời gọi trực tiếp: document.deleteSelection(); -> không xếp hàng hay undo được
+          // Command: đóng gói hành động + tham số thành đối tượng để lưu stack & hoàn tác
+          Command cmd = new DeleteTextCommand(document, cursorPos, length);
+          historyInvoker.run(cmd);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Nếu ứng dụng chỉ cần gọi thẳng một service đồng bộ tại chỗ mà không cần xếp hàng, undo, lịch sử hay tách rời UI khỏi nghiệp vụ, bọc mọi thao tác thành Command class sẽ gây dư thừa lớp không cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định vai trò Command, ConcreteCommand, Invoker, Receiver và Client qua một chức năng chỉnh sửa tài liệu ra sao?"
+        knowledge: "Phân định 5 thành phần chuẩn trong mẫu Command qua bài toán trình soạn thảo: Client khởi tạo và lắp ghép lệnh; Command định nghĩa giao diện trừu tượng; ConcreteCommand gắn kết tham số với hành động cụ thể; Invoker (nút bấm, phím tắt, bộ quản lý lịch sử) kích hoạt lệnh; Receiver (Document/Buffer) chứa logic thao tác dữ liệu thực sự."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong bài toán trình soạn thảo văn bản (ví dụ chức năng **In đậm / Chèn chữ**), 5 vai trò của mẫu Command được phân công rõ ràng từ khâu lắp ghép, kích hoạt cho tới thực thi dữ liệu.
+
+          **2. Bảng phân định 5 vai trò trong trình soạn thảo tài liệu**
+          | Vai trò | Thành phần tương ứng | Trách nhiệm cụ thể |
+          | :--- | :--- | :--- |
+          | **Client** | `EditorController` / Bộ lắp ráp UI | Tạo `InsertTextCommand` gắn với `Document` + chuỗi cần chèn, gắn vào nút/phím tắt |
+          | **Command** | `interface EditorCommand` | Khai báo hợp đồng chung `execute()` (và `undo()` nếu hỗ trợ) |
+          | **ConcreteCommand** | `InsertTextCommand` | Giữ tham số (`offset`, `text`), gọi phương thức phù hợp trên `Document` và lưu vết để undo |
+          | **Invoker** | `ToolbarButton` / `CommandHistory` | Chỉ biết `EditorCommand`, gọi `execute()`, đẩy vào stack lịch sử mà không biết `Document` |
+          | **Receiver** | `DocumentBuffer` | Nắm dữ liệu văn bản thật và thực thi `insert(offset, text)` / `delete(offset, len)` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Client lắp ghép: Invoker không hề biết Receiver (DocumentBuffer)
+          EditorCommand cmd = new InsertTextCommand(docBuffer, 0, "Hello");
+          toolbarButton.setCommand(cmd);
+          toolbarButton.onClick(); // Invoker gọi cmd.execute() -> docBuffer.insert(...)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Điểm dễ nhầm:* Ứng viên hay nhầm **Client** với **Invoker**. Client là nơi biết cụ thể `ConcreteCommand` nào đi với `Receiver` nào để khởi tạo và gán lệnh; Invoker chỉ kích hoạt lệnh qua interface chung mà không biết chi tiết cài đặt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả luồng gọi từ người dùng đến Invoker, Command và Receiver khi thực hiện một thao tác như thế nào?"
+        knowledge: "Trình tự tương tác thời gian chạy (runtime call flow): ở pha lắp ghép, Client tạo ConcreteCommand trỏ tới Receiver và gắn vào Invoker; ở pha kích hoạt, tương tác người dùng khiến Invoker gọi phương thức trừu tượng execute() trên Command, và ConcreteCommand ủy quyền thao tác tương ứng sang Receiver mà Invoker không biết Receiver là ai."
+        answer: |
+          **1. Trả lời trực diện**
+          Luồng chạy của mẫu Command tách thành hai pha rõ rệt: **Pha lắp ghép (Wiring)** do Client thực hiện trước, và **Pha kích hoạt (Execution)** khi người dùng tương tác qua `Invoker -> Command -> Receiver`.
+
+          **2. Trình tự tương tác tại runtime**
+          1. **Pha lắp ghép (Client):** Client khởi tạo `ConcreteCommand` kèm tham số và tham chiếu tới `Receiver`, rồi gắn (hoặc gửi) `Command` đó cho `Invoker`.
+          2. **Người dùng thao tác:** Người dùng bấm nút trên UI hoặc gửi yêu cầu API tới `Invoker`.
+          3. **Invoker kích hoạt:** `Invoker` gọi `command.execute()` qua giao diện trừu tượng (có thể kèm ghi log hoặc đẩy vào stack lịch sử).
+          4. **Command ủy quyền sang Receiver:** `ConcreteCommand` gọi đúng phương thức nghiệp vụ trên `Receiver` với tham số đã đóng gói.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          [Pha lắp ghép] Client ──new──▶ BoldTextCommand(receiver=doc, range) ──gắn vào──▶ MenuItem (Invoker)
+          [Pha kích hoạt] User click ─▶ MenuItem ─execute()─▶ BoldTextCommand ─applyBold(range)─▶ Document (Receiver)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Trong mô hình Web/API hiện đại, Client và Invoker có thể trông gần nhau: Controller đóng vai Client tạo `PlaceOrderCommand` từ HTTP DTO rồi đẩy vào `CommandBus` (đóng vai Invoker) để tách rời khâu tiếp nhận HTTP khỏi xử lý nghiệp vụ và cross-cutting concerns.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt nơi tạo lệnh, nơi yêu cầu thực thi và nơi thực hiện nghiệp vụ trong thiết kế Java ra sao?"
+        knowledge: "Tách bạch ba trách nhiệm theo chiều không gian và thời gian trong mã Java: tầng lắp ghép/Controller (Client) quyết định tạo lệnh gì với tham số nào; tầng điều phối/UI/Scheduler (Invoker) quyết định khi nào gọi execute() và lưu lịch sử; tầng Domain/Service (Receiver) nắm giữ bất biến và thực thi logic nghiệp vụ lõi."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong thiết kế Java chuẩn, ba trách nhiệm này được tách bạch theo từng tầng để mỗi thành phần chỉ thay đổi vì một lý do duy nhất: **Client** tạo lệnh (*cái gì*), **Invoker** điều phối thời điểm (*khi nào*), và **Receiver** thực thi nghiệp vụ (*như thế nào*).
+
+          **2. Bảng phân tách 3 trách nhiệm trong ứng dụng Java**
+          | Trách nhiệm | Thành phần Java | Câu hỏi nó trả lời | Ví dụ thực tế |
+          | :--- | :--- | :--- | :--- |
+          | **Nơi tạo lệnh (Client)** | Controller / UI Action Builder / Factory | Tạo lệnh nào với tham số đầu vào gì? | Tạo `CancelOrderCommand(orderId, reason)` từ HTTP JSON |
+          | **Nơi yêu cầu thực thi (Invoker)** | `CommandBus` / `Executor` / `HistoryManager` | Khi nào chạy, xếp hàng, retry, log, undo? | Kiểm tra quyền, mở `@Transactional`, gọi `execute()` |
+          | **Nơi thực hiện nghiệp vụ (Receiver)** | Domain Entity / Domain Service | Nghiệp vụ và bất biến thay đổi ra sao? | `order.cancel(reason)` kiểm tra chưa giao hàng rồi đổi trạng thái |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Client (Controller) tạo lệnh -> Invoker (CommandBus) điều phối -> Receiver (Order) thực thi
+          CancelOrderCommand cmd = new CancelOrderCommand(orderId, req.reason());
+          commandBus.dispatch(cmd); // Invoker kiểm tra quyền, mở transaction rồi mới gọi cmd.execute()
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý thiết kế:* Nếu `ConcreteCommand` tự viết luôn toàn bộ logic kiểm tra bất biến nghiệp vụ và SQL mà không ủy quyền cho `Receiver`, hệ thống sẽ biến thành các class Command khổng lồ khó tái sử dụng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thiết kế Command, Invoker, Receiver và So sánh mẫu liên quan"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế interface Command với phương thức execute để các lệnh khác nhau có thể được gọi thống nhất như thế nào?"
+        knowledge: "Nguyên tắc đa hình và Interface Segregation cho giao diện Command: chuẩn hóa chữ ký thống nhất (như execute() hoặc execute(Context)), giữ giao diện tối giản để Invoker xử lý đồng nhất mọi loại lệnh, đồng thời tách giao diện mở rộng (như UndoableCommand) khi không phải lệnh nào cũng hỗ trợ hoàn tác."
+        answer: |
+          **1. Trả lời trực diện**
+          Interface `Command` cần có **chữ ký tối giản và đồng nhất** (như `execute()` hoặc `execute(CommandContext ctx)`) để mọi `Invoker` xử lý đa hình mọi loại lệnh như nhau, đồng thời tách các năng lực tùy chọn (như `UndoableCommand`) thành interface mở rộng riêng theo nguyên lý ISP.
+
+          **2. Nguyên tắc thiết kế hợp đồng interface Command**
+          - **Chữ ký thống nhất:** Không nhận tham số đặc thù của từng nghiệp vụ trong `execute()` — toàn bộ tham số riêng của lệnh phải đóng gói sẵn trong từng `ConcreteCommand`.
+          - **Tách interface theo khả năng (ISP):** Không ép mọi lệnh (như `SendEmailCommand` hay `PrintLogCommand`) phải cài đặt `undo()` rồi ném `UnsupportedOperationException`; hãy để `UndoableCommand extends Command` khai báo thêm `undo()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public interface Command { void execute(); }
+          public interface UndoableCommand extends Command { void undo(); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lựa chọn `execute()` không tham số vs `execute(ExecutionContext)`:* Dùng `execute()` khi chạy đồng bộ trong bộ nhớ; dùng `execute(ExecutionContext)` khi lệnh cần nhận tài nguyên động lúc chạy (như `Clock`, `Principal`, hoặc `ServiceRegistry` sau khi giải tuần tự hóa từ queue).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định dữ liệu nào nên được đóng gói trong đối tượng Command và dữ liệu nào cần lấy khi thực thi ra sao?"
+        knowledge: "Phân biệt dữ liệu tĩnh tại thời điểm tạo lệnh (tham số đầu vào do người dùng cung cấp, định danh mục tiêu) với dữ liệu động tại thời điểm chạy (trạng thái hiện hành của hệ thống hoặc tài nguyên phiên làm việc truyền qua ngữ cảnh hoặc truy vấn lúc execute()), tránh chụp dữ liệu dễ lỗi thời nếu lệnh được xếp hàng lâu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đóng gói trong đối tượng `Command` **ý định và tham số đầu vào tại thời điểm yêu cầu** (như `orderId`, `quantity`, `requestedBy`), còn **trạng thái hiện hành của hệ thống và tài nguyên kết nối** phải được truy vấn hoặc cung cấp tại thời điểm `execute()`.
+
+          **2. Bảng phân loại dữ liệu trong Command**
+          | Loại dữ liệu | Thời điểm lấy | Lý do |
+          | :--- | :--- | :--- |
+          | **Tham số yêu cầu** (`sku`, `qty`, `targetId`) | Lúc tạo Command | Xác định *yêu cầu làm gì*, không đổi khi lệnh nằm chờ |
+          | **Trạng thái hệ thống** (tồn kho hiện tại, số dư ví) | Lúc `execute()` chạy | Tránh dùng dữ liệu cũ (stale) nếu lệnh xếp hàng đợi nhiều giây/phút |
+          | **Tài nguyên runtime** (`Connection`, `Clock`, `Repository`) | Lúc `execute()` / tiêm từ Worker | Không thể serialize qua queue và dễ hết hạn trước khi chạy |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Chỉ lưu productId và qty; tồn kho & giá hiện hành đọc từ Inventory khi execute() chạy
+          public record ReserveStockCommand(String productId, int quantity) implements Serializable {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Ngoại lệ có chủ đích:* Nếu nghiệp vụ yêu cầu khóa cứng mức giá mà khách đã thấy lúc bấm mua (price lock), hãy lưu `quotedPriceSnapshot` vào Command rồi kiểm tra hạn hiệu lực của báo giá đó khi `execute()`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định trách nhiệm của Receiver để tránh chuyển toàn bộ logic nghiệp vụ vào ConcreteCommand như thế nào?"
+        knowledge: "Giới hạn vai trò của ConcreteCommand chỉ như lớp cầu nối mỏng (thin adapter) lưu tham số, ghi nhận trạng thái phục vụ undo và ủy quyền lời gọi sang Receiver; toàn bộ quy tắc nghiệp vụ, kiểm tra bất biến và thao tác trên trạng thái cốt lõi phải nằm trong Receiver để tái sử dụng được mà không cần đi qua Command."
+        answer: |
+          **1. Trả lời trực diện**
+          **Receiver** phải là nơi chứa toàn bộ logic nghiệp vụ cốt lõi, kiểm tra bất biến và thao tác dữ liệu, còn **ConcreteCommand** chỉ đóng vai trò một **lớp cầu nối mỏng (thin adapter)** lưu tham số, chụp vết undo và ủy quyền lời gọi sang Receiver.
+
+          **2. Dấu hiệu phân công đúng giữa ConcreteCommand và Receiver**
+          - **Receiver độc lập với Command:** Ta có thể gọi trực tiếp `account.withdraw(amount)` hoặc `orderService.cancel(...)` từ một quy trình khác mà không bắt buộc phải khởi tạo `WithdrawCommand`.
+          - **ConcreteCommand ngắn gọn:** Thường chỉ dài vài dòng: lấy dữ liệu cũ phục vụ `undo()` (nếu cần), gọi phương thức trên Receiver, và lưu lại kết quả.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ConcreteCommand mỏng: chỉ lưu tham số, giữ trạng thái undo và gọi Receiver (TextDocument)
+          public void execute() {
+              this.previousText = document.readText();
+              document.append(textToAdd); // Logic sửa nội dung & kiểm tra giới hạn nằm trong Receiver
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Chống phình Command:* Khi thấy một lớp `ConcreteCommand` dài hàng trăm dòng chứa đầy `if/else` nghiệp vụ hoặc tự truy vấn nhiều bảng, hãy trích phần logic đó về `Receiver` hoặc `DomainService` để tránh trùng lặp quy tắc giữa các Command tương tự.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn cách truyền Receiver vào constructor của Command hay tra cứu từ ngữ cảnh thực thi dựa trên tiêu chí nào?"
+        knowledge: "Đánh đổi giữa gắn Receiver qua constructor (tiện cho lệnh chạy ngay trong bộ nhớ, phụ thuộc rõ ràng và dễ kiểm thử) với tra cứu theo ID từ ngữ cảnh hoặc service locator lúc thực thi (cần thiết khi Command phải tuần tự hóa qua hàng đợi, lưu lịch sử dài hạn hoặc tránh giữ tham chiếu tới tài nguyên có vòng đời ngắn)."
+        answer: |
+          **1. Trả lời trực diện**
+          Truyền `Receiver` qua **constructor** phù hợp cho lệnh thực thi trực tiếp trong bộ nhớ (UI desktop, thao tác tức thời), còn **tra cứu `Receiver` từ ngữ cảnh thực thi (hoặc tách thành `Command` dữ liệu + `CommandHandler`)** là bắt buộc khi lệnh cần tuần tự hóa qua hàng đợi, lưu dài hạn hoặc chạy bất đồng bộ.
+
+          **2. Bảng so sánh hai cách gắn Receiver**
+          | Tiêu chí | Truyền Receiver qua Constructor | Tra cứu Receiver lúc thực thi (`Handler` / `Context`) |
+          | :--- | :--- | :--- |
+          | **Độ gọn & Testability** | Rất dễ đọc, dễ truyền mock trực tiếp trong Unit Test | Cần bước ánh xạ hoặc DI `CommandHandler<C>` |
+          | **Tuần tự hóa (Queue/DB)** | Không được (vì Receiver thường là Service/Connection không serialize được) | **Tốt**: Command chỉ là DTO thuần chứa `targetId` |
+          | **Vòng đời tài nguyên** | Nguy cơ giữ tham chiếu tới đối tượng/phiên đã đóng | An toàn: worker luôn phân giải Receiver mới đúng scope |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Kiến trúc Command Bus hiện đại: Command là dữ liệu thuần; Handler (được DI tiêm Receiver) thực thi
+          public record ShipOrderCommand(String orderId, String carrier) {}
+          class ShipOrderHandler {
+              private final OrderRepository repo; // Tiêm bởi DI container, không nằm trong Command
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Mô hình Java/Spring phổ biến:* Trong hệ thống backend dùng DI, tách `Command` (POJO dữ liệu bất biến) và `CommandHandler<C>` (stateless bean giữ `Receiver`) giải quyết triệt để cả bài toán tuần tự hóa lẫn bài toán quản lý vòng đời bean.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế Invoker để có thể kích hoạt lệnh mà không biết chi tiết các loại lệnh cụ thể ra sao?"
+        knowledge: "Nguyên lý Đảo ngược Phụ thuộc (Dependency Inversion) tại Invoker: Invoker chỉ giữ tham chiếu tới interface Command, bổ sung các mối quan tâm cắt ngang (cross-cutting concerns) như đo thời gian, ghi log hay đẩy vào stack lịch sử mà không dùng instanceof hay ép kiểu xuống lớp ConcreteCommand cụ thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Để `Invoker` hoàn toàn tách rời khỏi từng loại lệnh cụ thể, ta áp dụng **Dependency Inversion**: `Invoker` chỉ làm việc với giao diện trừu tượng `Command` (hoặc `CommandBus` qua generic `Command<R>`) và tuyệt đối không dùng `instanceof` hay `switch` trên tên lớp lệnh.
+
+          **2. Thiết kế Invoker sạch và mở rộng dễ dàng**
+          - **Chỉ phụ thuộc trừu tượng:** Invoker nhận `Command` qua constructor, setter hoặc phương thức `dispatch(Command cmd)`.
+          - **Xử lý mối quan tâm cắt ngang tại Invoker:** Mọi logic chung (đo thời gian thực thi, ghi log tên lệnh qua `cmd.getClass().getSimpleName()`, đẩy vào `UndoStack`, retry) đều bọc xung quanh lời gọi `cmd.execute()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public class CommandInvoker {
+              private final Deque<UndoableCommand> history = new ArrayDeque<>();
+              public void invoke(Command cmd) {
+                  cmd.execute();
+                  if (cmd instanceof UndoableCommand u) history.push(u); // Chỉ kiểm tra capability interface, không kiểm tra ConcreteCommand
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Nếu thấy trong `Invoker` có đoạn `if (cmd instanceof DeleteOrderCommand) { checkAdmin(); }` thì Invoker đang bị rò rỉ tri thức cụ thể — hãy chuyển kiểm tra quyền thành metadata/annotation trên lệnh hoặc interceptor đăng ký theo chính sách phân quyền chung.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ so sánh Command với việc truyền lambda hoặc hàm callback trong Java khi chỉ cần một thao tác đơn giản như thế nào?"
+        knowledge: "Đánh đổi giữa đối tượng Command đầy đủ và Functional Interface/Lambda trong Java: lambda gọn nhẹ cho callback tức thời một phương thức không trạng thái; lớp Command tường minh vượt trội khi thao tác cần mang nhiều phương thức (undo, redo, validate), lưu trữ siêu dữ liệu, tuần tự hóa, bình đẳng giá trị hoặc dễ nhận diện khi gỡ lỗi."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Java hiện đại, **Lambda / Functional Interface** (`Runnable`, `Consumer`) là lựa chọn tối ưu cho các thao tác đơn giản chạy ngay với một hành vi duy nhất; còn **lớp Command tường minh** chỉ đáng dùng khi lệnh cần nhiều phương thức (`undo`/`validate`), mang metadata, tuần tự hóa hoặc cần kiểm soát trạng thái.
+
+          **2. Bảng so sánh Command Class vs. Lambda / Callback**
+          | Tiêu chí | Lớp Command tường minh (`class ...`) | Lambda / Method Reference (`() -> ...`) |
+          | :--- | :--- | :--- |
+          | **Số lượng phương thức** | Hỗ trợ nhiều phương thức (`execute`, `undo`, `validate`) | Chỉ giới hạn 1 phương thức trừu tượng (SAM) |
+          | **Tuần tự hóa & Lưu trữ** | Dễ cấu trúc thành DTO/JSON rõ schema | Lambda khó/rủi ro cao khi serialize qua mạng hoặc DB |
+          | **Debug & Audit Log** | Tên lớp rõ ràng (`CancelOrderCommand`), có `equals`/`toString` | Tên sinh ngầm (`$$Lambda$14`), khó đọc trong log & stack trace |
+          | **Độ gọn nhẹ** | Tốn thêm file/class | Cực kỳ gọn cho nút bấm UI hoặc callback ngắn |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Lambda đủ tốt khi chỉ chạy ngay không cần undo/serialize:
+          scheduler.schedule(() -> cache.evictAll());
+          // Lớp Command tường minh cần thiết khi có undo và audit metadata:
+          history.run(new RenameFileCommand(fileId, oldName, newName));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý thực dụng:* Nếu interface `Command` chỉ có đúng một hàm `void execute()`, Java vẫn cho phép truyền lambda vào khi viết unit test hoặc thao tác đơn giản không cần undo, giúp kết hợp được sự gọn nhẹ của lambda với cấu trúc chuẩn của Command.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt Command với Strategy dựa trên mục đích đóng gói yêu cầu và lựa chọn thuật toán ra sao?"
+        knowledge: "Khác biệt về ý định thiết kế giữa Command và Strategy: Strategy đóng gói các thuật toán hoặc cách làm thay thế nhau cho cùng một mục tiêu (how) để hoán đổi hành vi bên trong một đối tượng; Command đóng gói một yêu cầu hành động cụ thể kèm tham số và đích nhận (what & to whom) để trì hoãn, xếp hàng, ghi nhật ký hoặc hoàn tác."
+        answer: |
+          **1. Trả lời trực diện**
+          Dù cấu trúc UML trông gần giống nhau (cùng dùng đa hình qua một interface), **Strategy** đóng gói *cách làm (HOW)* — các thuật toán thay thế nhau cho cùng một mục tiêu, còn **Command** đóng gói *yêu cầu làm gì và cho ai (WHAT & TO WHOM)* để trì hoãn, xếp hàng, ghi log hoặc hoàn tác.
+
+          **2. Bảng phân biệt Command và Strategy**
+          | Tiêu chí | Command Pattern | Strategy Pattern |
+          | :--- | :--- | :--- |
+          | **Ý định (Intent)** | Biến một yêu cầu/thao tác cụ thể thành đối tượng | Hoán đổi thuật toán thực hiện cùng một nhiệm vụ |
+          | **Nội dung đóng gói** | Hành động + Tham số riêng + Receiver đích | Chỉ thuật toán xử lý (đầu vào thường truyền lúc gọi) |
+          | **Vòng đời đặc trưng** | Xếp hàng, lập lịch, audit log, `MacroCommand`, `undo/redo` | Thay thế lúc cấu hình/runtime (`ShippingFeeStrategy`) |
+          | **Ví dụ** | `PlaceOrderCommand`, `DeleteLineCommand` | `BubbleSortStrategy` vs `QuickSortStrategy`; `StandardTax` vs `ExportTax` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Strategy: cùng mục tiêu tính phí, chỉ đổi thuật toán
+          long fee = shippingStrategy.calculate(order);
+          // Command: đóng gói một yêu cầu cụ thể để đưa vào hàng đợi hoặc hoàn tác sau
+          queue.enqueue(new RefundOrderCommand("ORD-99", 150_000));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Câu hỏi xoáy phỏng vấn:* Hai mẫu có thể kết hợp không? **Có**: một `CalculateQuoteCommand` (Command) có thể gọi tới một `PricingStrategy` bên trong `Receiver` để tính giá theo chiến lược hiện hành.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ so sánh Command với Chain of Responsibility khi nhiều thao tác cần được xử lý theo một trình tự như thế nào?"
+        knowledge: "Phân biệt cơ chế điều phối của Command và Chain of Responsibility: Chain of Responsibility truyền một yêu cầu dọc chuỗi các bộ xử lý (handler) để từng nút quyết định xử lý, bổ sung hay chuyển tiếp mà không biết nút cuối; Command đóng gói sẵn yêu cầu hướng tới Receiver xác định và nếu cần chuỗi bước thì dùng MacroCommand hoặc hàng đợi lệnh."
+        answer: |
+          **1. Trả lời trực diện**
+          **Chain of Responsibility (CoR)** đẩy một yêu cầu đi qua một chuỗi các bộ xử lý để từng nút tự quyết định có xử lý hay chuyển tiếp, còn **Command** đóng gói sẵn đích nhận cụ thể và khi cần chạy nhiều thao tác theo trình tự sẽ gom bằng `MacroCommand` hoặc hàng đợi.
+
+          **2. Bảng so sánh cơ chế điều phối theo trình tự**
+          | Tiêu chí | Command (`MacroCommand` / Queue) | Chain of Responsibility |
+          | :--- | :--- | :--- |
+          | **Người gửi có biết đích?** | Có (mỗi Command gắn với Receiver xác định) | Không (request đi dọc chuỗi cho tới handler phù hợp) |
+          | **Quyền ngắt / định tuyến** | `MacroCommand` chạy tuần tự danh sách lệnh đã định sẵn | Mỗi handler quyết định tự xử lý, lọc, hoặc gọi `next.handle()` |
+          | **Mục đích chính** | Thực thi theo lô, lịch sử, hoàn tác từng bước | Pipeline middleware (auth, rate-limit, validation), định tuyến sự kiện |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          CoR: Request ─▶ AuthFilter ─▶ RateLimitFilter ─▶ LoggingFilter ─▶ Controller (có thể chặn ở bất kỳ khâu nào)
+          Command: MacroCommand([ReserveStockCmd, ChargeCardCmd, SendReceiptCmd]) (thất bại có thể undo ngược)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Kết hợp phổ biến:* Trong kiến trúc **Command Bus**, chính bản thân `CommandBus` thường cài đặt bằng **Chain of Responsibility** (các Middleware: Logging -> Auth -> Validation -> Transaction) bao quanh bước cuối cùng là gọi `Command.execute()`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ tổ chức nhiều ConcreteCommand để thêm chức năng mới mà không sửa mã của bộ điều khiển giao diện ra sao?"
+        knowledge: "Áp dụng nguyên lý Open/Closed (OCP) với mẫu Command: tách bộ điều khiển giao diện thành Invoker tổng quát gắn với bảng ánh xạ (registry/map theo mã hành động hoặc cấu hình DI), giúp thêm tính năng mới chỉ bằng cách bổ sung lớp ConcreteCommand và đăng ký ánh xạ mà không sửa mã nguồn của Invoker."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thêm lệnh mới mà không chạm vào bộ điều khiển giao diện, ta để `Invoker`/Controller làm việc qua một **bảng ánh xạ động (`CommandRegistry` / `Map<ActionKey, CommandFactory>`)** được nạp qua cấu hình hoặc Dependency Injection.
+
+          **2. Cơ chế đạt chuẩn Open/Closed (OCP)**
+          - **Loại bỏ `switch(actionName)` khỏi Controller:** Bộ điều khiển chỉ nhận `actionKey` và `payload`, tra cứu `Command` hoặc `Supplier<Command>` từ `CommandRegistry` rồi gọi `execute()`.
+          - **Tự động đăng ký (DI / Plugin):** Mỗi `ConcreteCommand` mới (hoặc `CommandHandler`) chỉ cần thêm lớp mới và khai báo bean với khóa hành động tương ứng (ví dụ `@Bean("EXPORT_PDF")`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Controller không chứa switch-case; thêm lệnh mới chỉ cần đăng ký vào Map/DI
+          void onAction(String actionId, String payload) {
+              Command cmd = registry.create(actionId, payload); // Tra cứu từ Map<String, Function<String, Command>>
+              invoker.invoke(cmd);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý xử lý lỗi:* Khi khóa `actionId` gửi từ UI/API không tồn tại trong registry, phải fail-fast bằng thông báo lỗi rõ ràng (`UnsupportedActionException` -> HTTP `400`/`404`) thay vì trả `null` gây `NullPointerException` ở `Invoker`.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định khi nào một đối tượng lệnh cần bất biến để tránh thay đổi tham số sau khi được xếp lịch như thế nào?"
+        knowledge: "Tính bất biến (Immutability) của đối tượng Command: bắt buộc khi lệnh được đưa vào hàng đợi bất đồng bộ, chia sẻ giữa nhiều luồng hoặc lưu vào lịch sử audit/undo để ngăn đột biến tham số làm sai lệch kết quả thực thi muộn hay khôi phục lịch sử, trừ phần trạng thái snapshot phục vụ undo nếu tách riêng khỏi tham số đầu vào."
+        answer: |
+          **1. Trả lời trực diện**
+          Đối tượng `Command` **bắt buộc phải bất biến (immutable)** về tham số đầu vào bất cứ khi nào nó được **đưa vào hàng đợi bất đồng bộ, chia sẻ giữa nhiều luồng, lưu nhật ký audit hoặc dùng lại cho `redo`/`retry`**.
+
+          **2. Tại sao cần bất biến & cách tách phần trạng thái Undo**
+          - **Tránh lỗi ngầm khi chạy trễ:** Nếu `Command` giữ tham chiếu tới một `List` hoặc `Map` khả biến do caller tạo, caller sửa `List` đó sau khi xếp hàng sẽ làm lệnh chạy sai dữ liệu lúc worker lấy ra.
+          - **Tách tham số đầu vào khỏi trạng thái Undo:** Trong Java, các tham số đầu vào đặt trong `final` field / `record` (deep copy các collection đầu vào bằng `List.copyOf(...)`); nếu cần lưu snapshot để `undo()`, lưu trong bản ghi lịch sử (`HistoryEntry(command, undoMemento)`) hoặc trạng thái nội bộ chỉ gán một lần lúc `execute()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Bất biến tham số đầu vào: sao chép phòng thủ List.copyOf để caller không sửa được sau khi enqueue
+          public record BatchApproveCommand(List<String> orderIds) {
+              public BatchApproveCommand { orderIds = List.copyOf(orderIds); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy kinh điển trong Java:* Dùng `final List<String> items;` hoặc `record` chưa đủ nếu caller truyền `new ArrayList<>(...)` vào mà không gọi `List.copyOf(...)` — caller vẫn có thể `list.add(...)` sau khi lệnh đã nằm trong queue!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kết quả, Validation, Giao dịch và MacroCommand"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế giá trị trả về và biểu diễn lỗi khi các Command có kết quả nghiệp vụ khác nhau ra sao?"
+        knowledge: "Thiết kế kết quả thực thi cho Command (Command Result / Outcome Pattern): dùng kiểu tổng quát như Command<R> hoặc đối tượng kết quả hợp nhất (Result<T, Error>) thay cho void thuần túy khi bên gọi cần phản hồi, giúp phân tách rõ kết quả thành công, lỗi nghiệp vụ dự kiến và ngoại lệ hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi bên gọi cần nhận phản hồi cụ thể từ từng loại lệnh, ta tham số hóa giao diện bằng **Generic (`Command<R>`)** hoặc trả về **Result Object (`Result<T, DomainError>`)** để phân tách rõ thành công, lỗi nghiệp vụ dự kiến và ngoại lệ hạ tầng.
+
+          **2. Hai mẫu biểu diễn kết quả Command phổ biến**
+          - **Typed Generic `Command<R>`:** Mỗi lệnh khai báo sẵn kiểu kết quả của nó (ví dụ `PlaceOrderCommand implements Command<OrderReceipt>`), giúp `CommandBus.dispatch(cmd)` an toàn kiểu tại compile-time.
+          - **Outcome / Result Union (`sealed interface CommandResult<T>`):** Khi xử lý đồng nhất qua hàng đợi hoặc muốn tránh dùng exception cho lỗi nghiệp vụ thường gặp, bọc kết quả vào `Success<T>` hoặc `Failure(errorCode, message)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public interface Command<R> { R execute(); }
+          public record CreateOrderCommand(String sku, int qty) implements Command<OrderReceipt> { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy CQRS:* Trong hệ thống theo chuẩn CQRS chặt chẽ, Command chỉ nên trả về `void` hoặc thông tin định danh/version tối thiểu (`CommandAck`), còn dữ liệu đọc chi tiết để cho **Query** đảm nhiệm để không trộn lẫn đường ghi và đường đọc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt lỗi tham số đầu vào, lỗi nghiệp vụ và lỗi hạ tầng trong kết quả thực thi Command như thế nào?"
+        knowledge: "Phân tầng ngữ nghĩa lỗi trong Command để quyết định hành động tiếp theo: lỗi tham số (dữ liệu sai định dạng hoặc thiếu trường — từ chối ngay không retry), lỗi nghiệp vụ (vi phạm quy tắc miền như hết tồn kho — phản hồi người dùng hoặc chuyển nhánh xử lý) và lỗi hạ tầng (mất kết nối DB/mạng — có thể retry hoặc kích hoạt circuit breaker)."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân loại rõ 3 nhóm lỗi giúp `Invoker`/Worker biết chính xác **có nên retry hay không**, **có cần rollback/cảnh báo SRE hay chỉ báo lỗi cho người dùng**.
+
+          **2. Bảng phân tầng ngữ nghĩa lỗi trong vòng đời Command**
+          | Loại lỗi | Nguyên nhân | Có Retry? | Phản hồi / Xử lý |
+          | :--- | :--- | :---: | :--- |
+          | **Lỗi tham số đầu vào** | Thiếu trường, định dạng sai, số âm | **Không** | Từ chối ngay (Fast-fail, HTTP `400`) trước khi xếp hàng |
+          | **Lỗi nghiệp vụ (Domain)** | Hết tồn kho, đơn đã hủy, vượt hạn mức | **Không** | Trả mã lỗi nghiệp vụ (`409`/`422`) hoặc chuyển nhánh xử lý |
+          | **Lỗi hạ tầng / Tạm thời** | Timeout mạng, deadlock DB, mất kết nối broker | **Có (có giới hạn)** | Retry với exponential backoff + jitter; quá ngưỡng đẩy vào DLQ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try { bus.dispatch(cmd); }
+          catch (InvalidInputException | DomainRuleException nonRetryable) { deadLetterOrReject(nonRetryable); }
+          catch (TransientInfraException retryable) { scheduleRetryWithBackoff(cmd); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy vận hành phổ biến:* Nếu worker coi mọi `Exception` như nhau và retry cả `InsufficientBalanceException` hoặc `NullPointerException`, hàng đợi sẽ bị nghẽn bởi các lệnh chắc chắn thất bại vô ích (*poison pills*).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn cách xác thực điều kiện tiên quyết của Command trước khi đưa vào hàng đợi hay khi thực thi như thế nào?"
+        knowledge: "Chiến lược xác thực hai pha cho Command xếp hàng: kiểm tra tính hợp lệ cấu trúc và quyền hạn cơ bản (fast-fail validation) ngay trước khi xếp hàng để phản hồi sớm; đồng thời luôn kiểm tra lại điều kiện tiên quyết theo trạng thái thực tế tại thời điểm execute() vì dữ liệu hệ thống có thể đã thay đổi trong thời gian lệnh nằm chờ."
+        answer: |
+          **1. Trả lời trực diện**
+          Với Command xếp hàng đợi, bắt buộc áp dụng **xác thực hai pha (Two-phase Validation)**: kiểm tra cú pháp, phạm vi và quyền hạn ngay lúc nhận lệnh để từ chối sớm, nhưng **luôn kiểm tra lại điều kiện trạng thái thực tế tại thời điểm `execute()`**.
+
+          **2. Lý do phải xác thực ở cả hai thời điểm**
+          - **Trước khi xếp hàng (Fast-fail):** Chặn ngay request sai định dạng (`qty <= 0`), thiếu trường hoặc người dùng không có quyền, giúp tiết kiệm tài nguyên hàng đợi và phản hồi tức thì cho client.
+          - **Tại thời điểm `execute()` (Authoritative Check):** Trong khoảng thời gian lệnh nằm chờ trong queue, dữ liệu hệ thống có thể đã thay đổi (ví dụ khách khác đã mua hết món hàng cuối cùng, hoặc đơn đã bị hủy bởi một lệnh khác). Kiểm tra ở lúc tạo lệnh không còn đáng tin cậy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. Pre-enqueue: qty > 0 && user.canPlaceOrder() -> Đẩy vào Queue (trả 202 Accepted).
+          2. At execute(): stock.available(sku) >= qty && !order.isCancelled() -> Nếu không đạt thì fail nghiệp vụ!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không bao giờ tin rằng *"lệnh đã qua validation ở Controller rồi nên Worker cứ thế trừ kho không cần check lại"* — đây là lỗi race condition kinh điển của mọi hệ thống bất đồng bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết kế cơ chế phân quyền để người dùng không thể gửi Command thực hiện thao tác vượt quyền ra sao?"
+        knowledge: "Bảo vệ ranh giới thực thi lệnh (Authorization in Command Pipeline): gắn ngữ cảnh danh tính người dùng/chủ thể (principal) vào metadata hoặc ngữ cảnh chạy, áp dụng kiểm tra quyền (RBAC/ABAC trên loại lệnh và tài nguyên mục tiêu) tại tầng điều phối trung gian (Command Bus/Interceptor) hoặc ngay trước thao tác Receiver để không bỏ sót điểm gọi nào."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta gắn **ngữ cảnh danh tính chủ thể (`Principal`/`ActorContext`)** vào metadata của lệnh và thực hiện kiểm tra phân quyền **tập trung trong đường ống `CommandBus` (RBAC/Interceptor)** kết hợp kiểm tra sở hữu tài nguyên (ABAC) ngay trước khi `Receiver` thay đổi dữ liệu.
+
+          **2. Hai lớp bảo vệ phân quyền cho Command**
+          - **Kiểm tra quyền theo loại lệnh (Command-level RBAC):** Middleware trong `CommandBus` kiểm tra xem `actor.roles()` có được phép chạy `ApproveLoanCommand` hay `RefundCommand` không trước khi gọi Handler.
+          - **Kiểm tra quyền trên tài nguyên cụ thể (Resource-level ABAC):** Handler/Receiver kiểm tra `targetOrder.belongsTo(actor.userId())` ngay trên bản ghi nạp từ DB để chặn tấn công IDOR.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Interceptor trong CommandBus chạy trước mọi Command
+          if (!policy.isAllowed(ctx.actor(), command.requiredPermission())) {
+              throw new UnauthorizedCommandException("Không đủ quyền thực thi " + command.getClass().getSimpleName());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy Command qua hàng đợi:* Khi Command chạy bất đồng bộ ở worker nền, `SecurityContextHolder` của HTTP thread đã không còn; do đó phải tuần tự hóa `actorId`/quyền hạn (hoặc token xác thực có chữ ký) vào **Command Metadata** một cách an toàn thay vì phụ thuộc thread-local.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định ranh giới giao dịch khi một Command thay đổi nhiều thực thể nghiệp vụ như thế nào?"
+        knowledge: "Định nghĩa Command như một ranh giới đơn vị công việc (Unit of Work / Transaction Boundary): một Command cục bộ thường bọc trong một giao dịch ACID để bảo toàn tính nguyên tử giữa các thực thể liên quan; nếu vượt quá một kho dữ liệu hoặc một aggregate phân tán, cần giới hạn phạm vi đồng bộ và điều phối phần còn lại bằng sự kiện hoặc Saga."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi `Command` nên tương ứng với **một đơn vị công việc hoàn chỉnh (Unit of Work)** và được bọc trong **một giao dịch ACID duy nhất** tại tầng `CommandBus` hoặc `CommandHandler` nếu tất cả thực thể nằm trong cùng một cơ sở dữ liệu cục bộ.
+
+          **2. Quy tắc xác định phạm vi Transaction cho Command**
+          - **Cùng 1 DB cục bộ:** `TransactionalInterceptor` trên `CommandBus` mở 1 transaction trước `execute()` và commit/rollback trọn vẹn sau `execute()`, bảo toàn tính nguyên tử giữa các bảng liên quan.
+          - **Xuyên dịch vụ / Xuyên kho dữ liệu:** Không cố ép 2PC/distributed transaction nặng nề; chỉ giữ giao dịch cục bộ trên thực thể sở hữu Command (kèm ghi **Outbox event** cùng transaction) và để các dịch vụ khác phản ứng bất đồng bộ qua Event/Saga.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          TransferFundsCommand (cùng 1 DB): [BEGIN TX -> debit(A) -> credit(B) -> COMMIT/ROLLBACK]
+          PlaceOrderCommand (đa service): [BEGIN TX -> save(Order) + save(OutboxEvent) -> COMMIT] -> Kafka -> InventoryService
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Tránh để một Command tự gọi nhiều lời gọi HTTP đồng bộ tới các service ngoài ngay bên trong transaction DB cục bộ, vì độ trễ mạng sẽ khóa kết nối DB và làm lan truyền lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức một MacroCommand gồm nhiều lệnh con và xác định thứ tự thực thi ra sao?"
+        knowledge: "Kết hợp mẫu Command và Composite tạo MacroCommand: cài đặt cùng giao diện Command để Invoker gọi như một lệnh đơn, lưu danh sách lệnh con có thứ tự xác định (List<Command>) và thực thi tuần tự từ đầu đến cuối (cũng như hoàn tác theo chiều ngược lại từ cuối về đầu khi hỗ trợ undo)."
+        answer: |
+          **1. Trả lời trực diện**
+          `MacroCommand` là sự kết hợp giữa **Command Pattern** và **Composite Pattern**: nó cài đặt cùng giao diện `Command` như một lệnh đơn, giữ danh sách `List<Command>` có thứ tự và thực thi tuần tự `0 -> N-1` (cũng như `undo()` theo chiều ngược `N-1 -> 0`).
+
+          **2. Cấu trúc tổ chức MacroCommand chuẩn**
+          - **Trong suốt với Invoker:** Invoker gọi `macro.execute()` y hệt lệnh đơn mà không cần biết bên trong có bao nhiêu lệnh con.
+          - **Thứ tự thực thi tất định:** Lưu lệnh con trong `List<Command>` bất biến (`List.copyOf(steps)`), tuyệt đối không dùng `Set` làm mất thứ tự chạy.
+          - **Thứ tự hoàn tác đối xứng (LIFO):** Nếu lệnh chạy theo thứ tự `A -> B -> C`, thì `undo()` phải chạy ngược `C.undo() -> B.undo() -> A.undo()` để tháo gỡ đúng các phụ thuộc trạng thái.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public class MacroCommand implements UndoableCommand {
+              private final List<UndoableCommand> steps;
+              public void execute() { for (UndoableCommand step : steps) step.execute(); }
+              public void undo() { for (int i = steps.size() - 1; i >= 0; i--) steps.get(i).undo(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong vòng lặp `undo()` của `MacroCommand`, nếu lỡ hoàn tác theo chiều xuôi (`0 -> N-1`) thay vì chiều ngược (`N-1 -> 0`), các bước phụ thuộc nhau (ví dụ: Tạo file rồi Viết nội dung -> undo tạo file trước khi undo viết nội dung) sẽ bị lỗi hoặc sai trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế chính sách xử lý khi lệnh thứ ba trong một MacroCommand thất bại sau hai lệnh đã thành công như thế nào?"
+        knowledge: "Chiến lược xử lý lỗi cục bộ trong chuỗi lệnh tổng hợp: dừng thực thi phần còn lại và khôi phục tính nhất quán bằng cách rollback giao dịch chung (nếu cùng DB), gọi undo() hoặc lệnh bù trừ theo thứ tự ngược lại cho các lệnh con đã thành công (lệnh 2 rồi lệnh 1), hoặc ghi nhận trạng thái dở dang nếu tác dụng phụ không thể hoàn tác."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lệnh thứ 3 trong `MacroCommand` thất bại, phải **dừng ngay các lệnh tiếp theo** và khôi phục trạng thái nhất quán bằng **rollback giao dịch DB chung** (nếu cùng DB) hoặc **gọi `undo()` / bù trừ ngược từ lệnh thứ 2 rồi lệnh thứ 1** (theo stack các lệnh đã chạy thành công).
+
+          **2. Cơ chế theo dõi & hoàn tác an toàn khi thất bại giữa chừng**
+          - **Chỉ hoàn tác phần đã thành công:** Dùng một `Deque<UndoableCommand> executed = new ArrayDeque<>()` ghi nhận từng bước chạy xong; khi bước `k` ném ngoại lệ, chỉ lặp `while (!executed.isEmpty()) executed.pop().undo()` cho các bước `k-1 .. 1` (không gọi `undo()` trên lệnh `k` bị lỗi hoặc các lệnh chưa chạy).
+          - **Bảo vệ quá trình rollback:** Bọc từng bước `undo()` trong `try-catch` để nếu bước hoàn tác 2 gặp sự cố, vẫn cố gắng hoàn tác tiếp bước 1 và ghi log/cảnh báo trạng thái dở dang để xử lý thủ công.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Deque<UndoableCommand> done = new ArrayDeque<>();
+          try {
+              for (UndoableCommand step : steps) { step.execute(); done.push(step); }
+          } catch (RuntimeException ex) {
+              while (!done.isEmpty()) { done.pop().undo(); } // Chỉ undo lệnh 2 rồi lệnh 1
+              throw ex;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lỗi kinh điển:* Quên theo dõi `done` và gọi `undo()` cho toàn bộ danh sách `steps` khi bước 3 lỗi, dẫn tới `undo()` chạy nhầm lên bước 3, 4 chưa từng thực thi thành công!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ quyết định dùng một transaction hay các thao tác bù trừ cho chuỗi lệnh tổng hợp dựa trên điều kiện nào?"
+        knowledge: "Tiêu chí chọn giao dịch ACID chung so với cơ chế bù trừ (Compensation/Saga): dùng một transaction duy nhất khi mọi lệnh con tác động trên cùng nguồn dữ liệu cục bộ và thời gian giữ khóa ngắn; dùng thao tác bù trừ khi chuỗi lệnh trải dài qua nhiều dịch vụ độc lập, API ngoài hoặc tác vụ kéo dài không thể khóa tài nguyên lâu."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **một Transaction ACID duy nhất** khi toàn bộ lệnh con thao tác trên **cùng một cơ sở dữ liệu cục bộ** với thời gian giữ khóa ngắn; chuyển sang **thao tác bù trừ (Compensation / Saga)** khi chuỗi lệnh đi qua nhiều dịch vụ độc lập, API bên thứ ba hoặc tác vụ chạy dài.
+
+          **2. Bảng tiêu chí lựa chọn Transaction ACID vs. Compensation**
+          | Tiêu chí | Một Transaction ACID chung | Bù trừ / Saga (Backward Recovery) |
+          | :--- | :--- | :--- |
+          | **Phạm vi tài nguyên** | Cùng 1 database / transaction manager | Đa database, microservices, API đối tác ngoài |
+          | **Thời gian giữ khóa** | Rất ngắn (vài ms), không gọi mạng | Có thể kéo dài (giây/phút), không khóa tài nguyên chéo |
+          | **Tính cô lập (Isolation)** | Đạt chuẩn ACID, không lộ trạng thái trung gian | Eventual consistency (có thể thấy trạng thái trung gian `PENDING`) |
+          | **Độ phức tạp code** | Thấp (rollback tự động bởi DB) | Cao (mỗi lệnh phải có lệnh bù trừ idempotent riêng) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Trừ ví + ghi sổ cái nội bộ (cùng Postgres): 1 @Transactional ACID là tối ưu.
+          - Đặt vé máy bay + Đặt khách sạn + Thanh toán Stripe (đa đối tác): Dùng Saga bù trừ (CancelHotel, RefundStripe).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý về bù trừ:* Bù trừ **không phải quay ngược thời gian** (không xóa bỏ quá khứ trên sổ cái tài chính) mà là thực thi một giao dịch mới mang tác dụng ngược lại (ví dụ tạo bút toán `Refund` sau `Capture`), và mọi lệnh bù trừ phải hỗ trợ **idempotency** để retry an toàn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cơ chế Undo/Redo và Quản lý lịch sử lệnh"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích các điều kiện để một Command có thể hỗ trợ undo một cách an toàn như thế nào?"
+        knowledge: "Điều kiện tiên quyết để hoàn tác an toàn: lệnh phải lưu lại đầy đủ thông tin trước khi biến đổi (snapshot/delta hoặc tham số nghịch đảo), phép đảo ngược phải đưa trạng thái về tương đương chính xác, không gây xung đột với thay đổi đồng thời từ tác nhân khác và không chứa tác dụng phụ bên ngoài không thể thu hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          Một `Command` chỉ có thể hỗ trợ `undo()` an toàn khi thỏa mãn 3 điều kiện: **chụp đủ trạng thái tiền thực thi (hoặc phép nghịch đảo chính xác)**, **không xung đột với chỉnh sửa đồng thời từ tác nhân khác**, và **không tạo tác dụng phụ bất khả nghịch ra thế giới ngoài**.
+
+          **2. Phân tích 3 điều kiện tiên quyết**
+          - **Bảo toàn thông tin trước biến đổi:** Nếu một thao tác làm mất thông tin (như `setPrice(0)` hoặc `deleteSelection()` mà không lưu giá cũ/đoạn văn bản bị xóa), không thể hoàn tác chính xác.
+          - **Tính nhất quán đồng thời:** Trong môi trường nhiều người sửa cùng lúc, `undo()` phải kiểm tra hậu điều kiện/version để không âm thầm ghi đè công việc của người khác.
+          - **Không tác dụng phụ ngoài ranh giới thu hồi:** Gửi SMS, bắn email hay nạp tiền thật không thể "quay ngược"; hoặc phải tách khỏi chuỗi `UndoableCommand` hoặc xử lý bằng trì hoãn/bù trừ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // An toàn để undo: lưu deletedText trước khi xóa để undo() chèn lại đúng vị trí
+          public void execute() { this.deletedText = doc.substring(pos, pos + len); doc.delete(pos, len); }
+          public void undo() { doc.insert(pos, deletedText); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không nên gọi `undo()` trên một lệnh mà trước đó `execute()` của nó đã ném ngoại lệ thất bại — chỉ những lệnh đã `execute()` thành công mới được phép đẩy vào ngăn xếp lịch sử undo.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định cần lưu những dữ liệu trước khi thực thi để có thể hoàn tác thay đổi trạng thái ra sao?"
+        knowledge: "Quy tắc chụp ngữ cảnh tiền thực thi (Pre-execution State Capture): chỉ ghi nhận phần trạng thái bị lệnh thay đổi (giá trị cũ, vị trí con trỏ, danh sách phần tử bị xóa) ngay tại thời điểm execute() chạy thành công thay vì lúc khởi tạo lệnh, giúp đảm bảo dữ liệu khôi phục khớp đúng trạng thái ngay trước lúc biến đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chỉ lưu **phần trạng thái tối thiểu bị lệnh thay đổi** (giá trị cũ, vị trí con trỏ, danh sách phần tử bị xóa) và **phải chụp ngay bên trong `execute()` trước khi biến đổi**, tuyệt đối không chụp sớm ở constructor lúc khởi tạo lệnh.
+
+          **2. Tại sao phải chụp ngay lúc `execute()` thay vì ở Constructor?**
+          - **Tránh dữ liệu cũ (Stale Snapshot):** Nếu lệnh được tạo ra rồi nằm chờ trong hàng đợi hoặc được gọi lại qua `redo()`, trạng thái của `Receiver` trước khi lệnh chạy lần này có thể đã khác so với lúc `new Command()`.
+          - **Tối giản dữ liệu lưu trữ:** Chỉ chụp đúng phần bị ảnh hưởng (ví dụ: `oldFontColor` và `oldCursorPos`) thay vì sao chép toàn bộ tài liệu hàng chục megabyte.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Chụp oldValue ngay trong execute() trước khi gán newValue
+          public void execute() {
+              this.previousColor = shape.getColor(); // Không chụp ở constructor!
+              shape.setColor(newColor);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy `redo()` kinh điển:* Khi thực hiện `redo()`, hãy gọi lại `execute()` (nó sẽ tự chụp lại `previousState` hiện tại một lần nữa) thay vì bỏ qua bước chụp trạng thái, nhờ vậy sau đó `undo()` lần nữa vẫn khôi phục chuẩn xác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt khôi phục snapshot trạng thái cũ với thực hiện một thao tác nghịch đảo trong cơ chế undo như thế nào?"
+        knowledge: "Đánh đổi giữa hai chiến lược undo: Khôi phục snapshot (kết hợp mẫu Memento — lưu trạng thái trước đó của đối tượng, đơn giản và ít lỗi logic với biến đổi phức tạp nhưng tốn bộ nhớ khi đối tượng lớn) so với Thao tác nghịch đảo (inverse operation — chỉ lưu tham số đảo như x - delta, tiết kiệm bộ nhớ nhưng khó xử lý khi phép toán mất thông tin hoặc phụ thuộc thứ tự)."
+        answer: |
+          **1. Trả lời trực diện**
+          Hai chiến lược cài đặt `undo()` là **Khôi phục Snapshot (Memento)** — lưu trạng thái cũ để ghi đè lại, và **Thao tác Nghịch đảo (Inverse / Delta Operation)** — thực thi phép toán ngược lại để triệt tiêu thay đổi.
+
+          **2. Bảng so sánh Snapshot (Memento) vs. Thao tác Nghịch đảo**
+          | Tiêu chí | Snapshot / Memento | Thao tác Nghịch đảo (Inverse Operation) |
+          | :--- | :--- | :--- |
+          | **Bộ nhớ tiêu tốn** | Cao (tỷ lệ với kích thước đối tượng được chụp) | Rất thấp (chỉ lưu delta nhỏ: `+10` -> `-10`, `insert` -> `delete`) |
+          | **Độ an toàn với phép toán phức tạp** | Cao (dễ khôi phục các thay đổi hàng loạt/không khả nghịch) | Khó nếu phép toán làm mất thông tin (như gán đè `x = 0`, làm tròn số) |
+          | **Khả năng cộng tác đa người dùng** | Kém (khôi phục toàn bộ snapshot dễ đè thay đổi của người khác) | Tốt hơn (chỉ tác động đúng delta của lệnh đó) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Inverse Operation: tiết kiệm RAM cho di chuyển hình khối
+          void execute() { shape.moveBy(dx, dy); }
+          void undo()    { shape.moveBy(-dx, -dy); }
+          // Snapshot (Memento): bắt buộc dùng cho thao tác phức tạp như "Sort toàn bảng" hoặc "Auto-format code"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Kết hợp thông minh:* Trong ứng dụng thực tế (như IDE hoặc Photoshop), dùng **Inverse/Delta** cho thao tác nhỏ tần suất cao (gõ phím, kéo thả) và dùng **Partial Memento** cho thao tác biến đổi diện rộng (find-and-replace toàn file).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xử lý trường hợp undo thất bại vì trạng thái dữ liệu đã bị người khác thay đổi như thế nào?"
+        knowledge: "Xử lý xung đột hoàn tác trong môi trường đa người dùng hoặc chỉnh sửa đồng thời: phát hiện sai khác bằng kiểm tra phiên bản (optimistic version/ETag) hoặc đối chiếu trạng thái hiện tại với hậu điều kiện của lệnh trước đó; khi xung đột xảy ra thì từ chối undo âm thầm, thông báo người dùng hoặc yêu cầu giải quyết hợp nhất theo miền (như Operational Transformation/CRDT hoặc lệnh bù trừ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dữ liệu đã bị tác nhân khác chỉnh sửa sau lúc lệnh chạy, tuyệt đối **không ép hoàn tác mù quáng (silent overwrite)**; cần **phát hiện xung đột bằng kiểm tra version/hậu điều kiện** rồi từ chối hoàn tác an toàn, thông báo người dùng hoặc chuyển sang cơ chế hợp nhất/bù trừ theo nghiệp vụ.
+
+          **2. Cơ chế phát hiện và xử lý xung đột Undo**
+          - **Kiểm tra Optimistic Version / Post-condition:** Lệnh ghi nhận `expectedAfterState` hoặc `resultingVersion` lúc `execute()` xong. Trước khi chạy `undo()`, kiểm tra xem trạng thái hiện tại trên `Receiver` còn khớp với `resultingVersion` không.
+          - **Phản ứng khi phát hiện xung đột:**
+            1. *Dữ liệu nghiệp vụ dùng chung (ERP/Kho):* Từ chối undo (`UndoConflictException`), giữ nguyên lịch sử và đề nghị người dùng dùng một lệnh mới hoặc lệnh bù trừ phù hợp hiện trạng.
+            2. *Trình soạn thảo cộng tác (Google Docs):* Dùng kỹ thuật biến đổi thao tác (**Operational Transformation / CRDT**) để dịch vị trí hoàn tác thay vì ghi đè toàn bộ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public void undo() {
+              if (!doc.currentVersion().equals(this.versionAfterExecute)) {
+                  throw new UndoConflictException("Dữ liệu đã được người khác chỉnh sửa, không thể tự động hoàn tác!");
+              }
+              doc.restore(previousSnapshot);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu dùng bài toán đa người dùng trong hệ thống quản trị đơn hàng mà ứng viên vẫn trả lời "cứ lấy snapshot cũ đè lên", đó là lỗi mất dữ liệu (*lost update*) cực kỳ nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế lịch sử undo và redo khi người dùng thực hiện một lệnh mới sau khi đã undo như thế nào?"
+        knowledge: "Cấu trúc hai ngăn xếp Undo/Redo (Undo Stack & Redo Stack): khi execute() chạy thành công, đẩy lệnh vào Undo Stack và xóa sạch Redo Stack (cắt nhánh lịch sử rẽ mới để giữ tuyến tính nhất quán); khi undo(), bật lệnh từ Undo sang Redo; khi redo(), thực thi lại từ Redo đẩy về Undo (hoặc dùng mô hình lịch sử dạng cây nếu cần giữ mọi nhánh)."
+        answer: |
+          **1. Trả lời trực diện**
+          Mô hình chuẩn là dùng **hai ngăn xếp (`undoStack` và `redoStack`)**: khi người dùng thực thi một **lệnh mới** sau khi đã `undo()`, ta đẩy lệnh mới vào `undoStack` và **xóa sạch `redoStack`** để cắt nhánh tương lai cũ, giữ lịch sử tuyến tính nhất quán.
+
+          **2. Luật chuyển đổi trạng thái trên 2 ngăn xếp**
+          - **`execute(cmd)` mới:** Chạy `cmd.execute()` thành công -> `undoStack.push(cmd)` -> **`redoStack.clear()`**.
+          - **`undo()`:** Nếu `undoStack` không rỗng -> `cmd = undoStack.pop()` -> `cmd.undo()` -> `redoStack.push(cmd)`.
+          - **`redo()`:** Nếu `redoStack` không rỗng -> `cmd = redoStack.pop()` -> `cmd.execute()` -> `undoStack.push(cmd)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. Execute A, B     -> Undo=[A, B], Redo=[]
+          2. Undo()           -> Undo=[A],    Redo=[B]
+          3. Execute C (mới)  -> Undo=[A, C], Redo=[]   <-- Redo=[B] bị xóa để tránh timeline mâu thuẫn!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Ngoại lệ nâng cao:* Nếu ứng dụng yêu cầu không bao giờ mất các nhánh đã undo (như lịch sử của Emacs hoặc phần mềm đồ họa chuyên sâu), ta chuyển từ mô hình 2 stack tuyến tính sang **History Tree (cây lịch sử các nhánh rẽ)**; nhưng 95% ứng dụng thông thường dùng mô hình xóa `redoStack`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giới hạn dung lượng và thời gian sống của lịch sử lệnh để tránh tăng bộ nhớ không kiểm soát ra sao?"
+        knowledge: "Kiểm soát tài nguyên cho Command History: áp dụng hàng đợi vòng hoặc ngăn xếp giới hạn kích thước tối đa (bounded history / max steps) để loại bỏ lệnh cũ nhất, thiết lập TTL hoặc dọn theo phiên làm việc, gộp nhiều thao tác nhỏ liên tiếp (command coalescing như gõ từng ký tự) và ưu tiên lưu delta gọn nhẹ thay vì snapshot toàn bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn tràn bộ nhớ (`OutOfMemoryError`) khi lịch sử lệnh tích tụ lâu dài, cần kết hợp **bộ đệm giới hạn kích thước (`Bounded Deque`)**, **gộp lệnh liên tiếp (`Command Coalescing`)**, **ưu tiên lưu delta gọn**, và **dọn dẹp theo TTL/phiên làm việc**.
+
+          **2. Bốn kỹ thuật kiểm soát bộ nhớ hiệu quả**
+          - **Bounded History (Ví dụ tối đa 50–100 bước):** Dùng `ArrayDeque` kiểm tra `if (undoStack.size() >= maxSteps) undoStack.removeLast()` để đẩy bỏ lệnh cũ nhất ở đáy stack (lưu ý `Deque` làm stack: `addFirst`/`removeFirst` ở đỉnh và `removeLast` ở đáy).
+          - **Command Coalescing (Gộp lệnh nhỏ liên tiếp):** Khi người dùng gõ liên tiếp từng ký tự `"H"`, `"e"`, `"l"`, `"l"`, `"o"` trong cùng 500ms, gộp thành một `InsertTextCommand("Hello")` duy nhất.
+          - **Lưu Delta thay vì Full Snapshot:** Chỉ lưu phần chênh lệch thay đổi thay vì nhân bản toàn bộ trạng thái đối tượng lớn.
+          - **TTL / Clear on Session End:** Giải phóng stack lịch sử khi đóng tab/tài liệu hoặc hết phiên làm việc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (undoDeque.size() >= maxCapacity) {
+              undoDeque.removeLast(); // Loại bỏ lệnh cũ nhất ở đáy lịch sử để giữ RAM ổn định O(maxCapacity)
+          }
+          undoDeque.addFirst(executedCommand);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy cấu trúc dữ liệu Java:* `java.util.Stack` không tự loại bỏ đáy theo giới hạn dung lượng; dùng `ArrayDeque` (`addFirst` làm `push`, `removeFirst` làm `pop`, `removeLast` để cắt đáy) vừa nhanh hơn vừa dễ giới hạn dung lượng `O(1)`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định thao tác nào không thể hoàn tác hoàn toàn, chẳng hạn gửi email, và cách hiển thị giới hạn đó như thế nào?"
+        knowledge: "Phân loại khả năng hoàn tác (Reversible vs Irreversible / Compensatable commands): tách riêng giao diện lệnh không hỗ trợ undo, chặn hoặc cảnh báo xác nhận trước khi thực thi tác dụng phụ ra thế giới ngoài (gửi email, thanh toán, xóa vĩnh viễn), hoặc chuyển sang cơ chế trì hoãn trước khi gửi thật (delayed send window) hay phát lệnh bù trừ kèm thông báo minh bạch trong lịch sử."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi thao tác tạo **tác dụng phụ ra hệ thống bên ngoài hoặc phá hủy dữ liệu không thể phục hồi** (gửi email, thanh toán ngân hàng, xóa vĩnh viễn) đều thuộc nhóm **Irreversible Command**: ta tách riêng chúng khỏi `UndoableCommand` và xử lý bằng xác nhận trước, cửa sổ trì hoãn (*Undo Send*) hoặc lệnh bù trừ minh bạch.
+
+          **2. Cách phân loại và thể hiện giới hạn cho người dùng**
+          - **Tách rạch ròi ở mức thiết kế:** Chỉ những lệnh thuần nội bộ có thể đảo ngược mới triển khai `UndoableCommand`; các lệnh ra ngoài (`SendEmailCommand`, `ChargeCardCommand`) chỉ cài đặt `Command`.
+          - **Cơ chế giảm thiểu rủi ro trước khi chạy thật:**
+            1. *Xác nhận trước & Xóa lịch sử undo cũ:* Cảnh báo người dùng *"Thao tác này không thể hoàn tác"*.
+            2. *Delayed Send Window (như Gmail):* Giữ lệnh gửi email trong hàng đợi chờ 10 giây trước khi chuyển cho SMTP thật; bấm "Hoàn tác" trong 10 giây đó thực chất là **hủy lệnh đang chờ** trước khi gửi.
+            3. *Bù trừ (Compensation):* Khi đã gửi/thu tiền thật, giao diện hiển thị nút *"Hoàn tiền / Gửi đính chính"* chứ không giả vờ là `Undo` biến mất lịch sử.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Trong 10s đầu (Delayed Queue): Bấm "Hoàn tác" -> CancelQueuedCommand (chưa gửi SMTP thật).
+          - Sau 10s (Đã gửi): Lịch sử đánh dấu "Không thể Undo"; chỉ cung cấp tác vụ bù trừ tường minh.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên tắc UX & An toàn dữ liệu:* Đừng bao giờ để `undo()` trên lệnh không thể hoàn tác thực hiện im lặng (`no-op`) khiến người dùng tưởng thao tác đã được thu hồi; phải tách giao diện hoặc thông báo rõ ràng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hàng đợi, Xử lý bất đồng bộ, Retry và Idempotency"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế Command có thể tuần tự hóa để lưu vào nhật ký hoặc hàng đợi mà không mang theo đối tượng không thể tái tạo ra sao?"
+        knowledge: "Nguyên tắc thiết kế Serializable Command: chỉ lưu dữ liệu thuần túy (kiểu nguyên thủy, DTO bất biến, aggregateId, tên loại lệnh và phiên bản schema), tuyệt đối không nhúng tham chiếu sống tới Receiver, Connection, stream hay dịch vụ DI; khi giải tuần tự hóa ở worker mới phân giải lại Receiver phù hợp từ ngữ cảnh chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tuần tự hóa (JSON/Protobuf) an toàn vào hàng đợi hoặc nhật ký, `Command` phải là **mô hình dữ liệu thuần túy (pure data payload)** chỉ chứa tham số nguyên thủy, `aggregateId`, tên loại lệnh và phiên bản schema, tuyệt đối **không nhúng tham chiếu sống** tới `Receiver`, `Connection` hay Spring Bean.
+
+          **2. Nguyên tắc thiết kế Serializable Command**
+          - **Tách dữ liệu lệnh khỏi bộ thực thi:** `Command` chỉ mô tả *ý định và tham số*; khi worker đọc từ queue và giải tuần tự hóa, nó tra cứu `CommandHandler<C>` (nơi đã được tiêm sẵn `Receiver`/Repository mới nhất) để thực thi.
+          - **Hỗ trợ tiến hóa schema (Versioning):** Gắn trường `schemaVersion` (hoặc dùng tên trường tương thích ngược) để các lệnh cũ nằm trong hàng đợi vẫn giải mã được khi hệ thống vừa deploy phiên bản mới.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Serializable Command thuần dữ liệu — KHÔNG chứa OrderService hay DataSource
+          public record ShipOrderCommand(String commandId, int schemaVersion, String orderId, String trackingCode) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy Java Serialization:* Tránh dùng `java.io.Serializable` mặc định của Java cho hàng đợi dài hạn vì rất dễ gãy `InvalidClassException` khi đổi class và tiềm ẩn lỗ hổng bảo mật deserialization; hãy ưu tiên JSON/Protobuf với `record`/DTO rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt nội dung Command với sự kiện mô tả việc đã xảy ra trong một hệ thống bất đồng bộ như thế nào?"
+        knowledge: "Khác biệt ngữ nghĩa giữa Command và Event: Command mang tính mệnh lệnh ở thì hiện tại/tương lai (CreateOrder), hướng tới một đích xử lý cụ thể và có thể bị từ chối vì vi phạm quy tắc; Event mang tính sự thật đã xảy ra ở thì quá khứ (OrderCreated), phát tán cho mọi bên quan tâm và không thể bị bên nhận từ chối lịch sử đó."
+        answer: |
+          **1. Trả lời trực diện**
+          **Command** là một **mệnh lệnh** yêu cầu thực hiện một hành động ở hiện tại/tương lai và **có thể bị từ chối**, còn **Event** là một **sự thật đã xảy ra** trong quá khứ được phát tán cho nhiều bên quan tâm và **không thể từ chối**.
+
+          **2. Bảng phân biệt Command và Event trong hệ thống bất đồng bộ**
+          | Tiêu chí | Command | Domain / Integration Event |
+          | :--- | :--- | :--- |
+          | **Đặt tên (Thì ngữ pháp)** | Động từ mệnh lệnh (`PlaceOrder`, `DebitWallet`) | Thì quá khứ (`OrderPlaced`, `WalletDebited`) |
+          | **Số lượng bên xử lý** | Đúng **1 đích nhận** (1-1) | **0 hoặc nhiều bên** đăng ký lắng nghe (1-N pub/sub) |
+          | **Khả năng từ chối** | Có thể bị từ chối nếu vi phạm quy tắc/trạng thái | Không thể từ chối (sự việc đã xảy ra rồi) |
+          | **Mức độ gắn kết** | Bên gửi kỳ vọng một hành vi cụ thể ở bên nhận | Bên phát không biết ai sẽ lắng nghe sự kiện |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          1. Client gửi Command: DebitAccountCommand(accId, 500k) -> Receiver kiểm tra số dư.
+          2. Nếu thành công, Receiver phát Event: AccountDebitedEvent(accId, 500k) -> Notification & Audit lắng nghe độc lập.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thiết kế phổ biến:* Gửi một message đặt tên là `OrderCreatedEvent` nhưng thực chất dùng để ra lệnh cho service khác phải trừ kho; nếu bên nhận muốn có quyền phản hồi đồng ý/từ chối rõ ràng, cần mô hình hóa thành Command hoặc Request-Reply.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế bộ xử lý Command chạy nền sao cho Invoker không phải đợi Receiver hoàn thành ngay như thế nào?"
+        knowledge: "Mô hình Command Bus / Queue-backed Asynchronous Executor: Invoker đẩy đối tượng lệnh vào hàng đợi nội bộ (BlockingQueue/ExecutorService) hoặc message broker rồi trả về ngay một mã theo dõi (commandId hoặc CompletableFuture), trong khi một nhóm worker độc lập lấy lệnh ra phân giải Receiver và thực thi bất đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách quá trình nhận lệnh và thực thi qua một **Asynchronous Command Bus (kèm hàng đợi nội bộ hoặc Message Broker)**: `Invoker` chỉ xác thực cơ bản, lưu/đẩy lệnh vào hàng đợi rồi trả về ngay `commandId` hoặc `CompletableFuture`, còn `Worker` nền sẽ lấy lệnh ra thực thi sau.
+
+          **2. Kiến trúc luồng xử lý bất đồng bộ**
+          - **Tiếp nhận nhanh (`Non-blocking Dispatch`):** Controller/Invoker tạo `commandId`, ghi nhận trạng thái ban đầu `PENDING`, đẩy lệnh vào `BlockingQueue` (nội bộ) hoặc Kafka/RabbitMQ (bền vững), rồi trả ngay HTTP `202 Accepted` kèm `commandId`.
+          - **Thực thi nền (`Worker Pool`):** Các worker độc lập lấy lệnh theo tốc độ chịu tải (backpressure), phân giải `Receiver`/`Handler` và cập nhật kết quả vào kho trạng thái.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public CompletableFuture<OrderAck> dispatchAsync(Command<OrderAck> cmd) {
+              return CompletableFuture.supplyAsync(cmd::execute, workerPool); // Invoker không bị block bởi Receiver
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Cảnh báo mất dữ liệu:* Hàng đợi chỉ nằm trong RAM (`BlockingQueue` / `ExecutorService`) sẽ mất toàn bộ lệnh đang chờ nếu server restart hoặc crash; với tác vụ nghiệp vụ quan trọng (đơn hàng, thanh toán), phải lưu lệnh xuống DB (Outbox/Job table) hoặc persistent broker trước khi trả `202 Accepted`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định trạng thái chờ, đang thực thi, thành công và thất bại cho một Command bất đồng bộ ra sao?"
+        knowledge: "Máy trạng thái vòng đời (Lifecycle State Machine) của Command bất đồng bộ: định nghĩa rõ các trạng thái chuyển tiếp hợp lệ (PENDING/QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED) kèm dấu thời gian, thông tin lỗi và mã truy vết trong kho lưu trạng thái để client truy vấn tiến độ hoặc nhận thông báo hoàn tất."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần mô hình hóa một **máy trạng thái vòng đời (Lifecycle State Machine)** tường minh cho mỗi `commandId` trong kho lưu trữ trạng thái (`CommandStatusStore`), ghi nhận đủ các mốc thời gian chuyển tiếp và lý do lỗi để client tra cứu hoặc nhận webhook hoàn tất.
+
+          **2. Sơ đồ chuyển tiếp trạng thái chuẩn của Command bất đồng bộ**
+          - **`PENDING / QUEUED`:** Đã tiếp nhận và lưu hàng đợi, đang chờ worker.
+          - **`RUNNING`:** Worker đã nhận xử lý (lưu `startedAt`, `workerId`, `attemptCount`).
+          - **`SUCCEEDED`:** Thực thi xong (lưu `completedAt`, `resultSummary`).
+          - **`FAILED`:** Thất bại sau khi hết retry hoặc gặp lỗi nghiệp vụ không thể retry (lưu `errorCode`, `errorMessage`).
+          - **`CANCELLED`:** Bị hủy khi đang ở trạng thái `PENDING`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          PENDING ──(worker claim)──▶ RUNNING ──(ok)──▶ SUCCEEDED
+             │                           └──(error & no retry left)──▶ FAILED
+             └──(cancel before run)──▶ CANCELLED
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy đồng thời:* Dùng cập nhật có điều kiện (*Compare-And-Set*) khi chuyển từ `PENDING -> RUNNING` (`UPDATE commands SET status = 'RUNNING' WHERE id = ? AND status = 'PENDING'`) để tránh hai worker cùng bốc chạy một lệnh hoặc chạy một lệnh vừa bị `CANCELLED`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý retry khi worker không biết Command trước đã thực thi thành công hay chưa như thế nào?"
+        knowledge: "Giải quyết tình huống bất định sau lỗi mạng hoặc crash (ambiguous outcome under at-least-once retry): áp dụng chiến lược retry có giới hạn kèm exponential backoff và jitter, đồng thời thiết kế thao tác xử lý lệnh theo tính lũy đẳng hoặc kiểm tra trạng thái đã hoàn tất trước đó tại Receiver để tránh thực thi trùng nếu lần trước thực sự đã thành công."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp trạng thái bất định (worker timeout hoặc crash sau khi gửi yêu cầu), cần kết hợp **Retry có giới hạn (Exponential Backoff + Jitter)** với **xử lý lũy đẳng (Idempotent Execution)** tại Receiver để lần chạy lại không tạo tác dụng phụ kép nếu lần trước đã thành công.
+
+          **2. Quy trình xử lý an toàn dưới cơ chế At-Least-Once Delivery**
+          - **Phân loại lỗi trước khi retry:** Chỉ retry lỗi hạ tầng/mạng tạm thời; không retry lỗi dữ liệu hoặc quy tắc nghiệp vụ.
+          - **Exponential Backoff + Jitter:** Giãn dần thời gian chờ giữa các lần thử (`1s -> 2s -> 4s + random jitter`) để tránh bão retry (*thundering herd*) đánh sập hệ thống vừa phục hồi.
+          - **Kiểm tra trạng thái / Idempotency tại Receiver:** Trước khi thực thi lại, Receiver kiểm tra xem `commandId` đã hoàn tất trước đó chưa (hoặc truy vấn trạng thái giao dịch tại đối tác bằng `idempotencyKey`); quá số lần retry tối đa thì đẩy sang Dead Letter Queue (DLQ).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Attempt 1: Worker gọi Receiver -> DB đã commit nhưng mạng đứt trước khi trả ACK!
+          Attempt 2 (Retry): Worker gửi lại cùng commandId -> Receiver thấy commandId đã SUCCEEDED -> trả kết quả cũ, KHÔNG chạy lại!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên tắc vàng:* **Retry mà thiếu Idempotency** chắc chắn dẫn đến trừ tiền hai lần hoặc tạo đơn hàng trùng lặp; hai cơ chế này luôn phải đi cặp với nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tạo idempotency key và kiểm soát thực thi trùng để Command từ hàng đợi không gây tác dụng phụ lặp lại ra sao?"
+        knowledge: "Cơ chế chống thực thi trùng (Idempotent Command Execution): sinh commandId/idempotencyKey duy nhất ngay từ phía client hoặc trước khi xếp hàng, lưu khóa này cùng kết quả trong bảng hoặc bộ nhớ kiểm soát trùng lặp nằm chung giao dịch với thay đổi nghiệp vụ tại Receiver để trả lại kết quả cũ hoặc bỏ qua an toàn khi nhận lặp."
+        answer: |
+          **1. Trả lời trực diện**
+          Sinh một **`commandId` / `idempotencyKey` duy nhất (UUID)** ngay tại điểm phát sinh yêu cầu (trước khi vào hàng đợi), rồi lưu khóa đó vào bảng `processed_commands` **trong cùng một transaction ACID** với thay đổi dữ liệu nghiệp vụ tại Receiver.
+
+          **2. Cơ chế đảm bảo chống thực thi trùng nguyên tử**
+          1. **Sinh khóa sớm:** Client hoặc API Gateway sinh `idempotencyKey` (không sinh lại mỗi lần retry!).
+          2. **Khóa duy nhất trong cùng Transaction:** Receiver thực hiện `INSERT INTO processed_commands(command_id, result) ...` với ràng buộc `PRIMARY KEY / UNIQUE(command_id)` chung transaction với nghiệp vụ (như trừ số dư tài khoản).
+          3. **Phản ứng khi trùng:** Nếu `INSERT` đụng `UniqueConstraintViolation`, transaction tự rollback phần thay đổi dư thừa và đọc lại kết quả đã lưu để trả về cho worker một cách an toàn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Transactional
+          public Receipt execute(DebitCommand cmd) {
+              if (processedRepo.exists(cmd.commandId())) return processedRepo.getResult(cmd.commandId());
+              account.debit(cmd.amount());
+              return processedRepo.saveAndReturn(cmd.commandId(), receipt); // Chung 1 ACID transaction + UNIQUE key
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Chỉ dùng `if (!redis.exists(key))` ngoài transaction DB không đủ an toàn tuyệt đối (nếu Redis mất dữ liệu hoặc lỗi giữa bước ghi DB và ghi Redis); chốt chặn `UNIQUE(command_id)` trong cùng transaction với dữ liệu nghiệp vụ mới là bảo đảm mạnh nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân tích yêu cầu bảo đảm thứ tự khi nhiều Command cùng cập nhật một đối tượng nghiệp vụ như thế nào?"
+        knowledge: "Quản trị thứ tự xử lý lệnh trên cùng thực thể: định tuyến các lệnh có cùng khóa mục tiêu (aggregateId) vào cùng một phân vùng hoặc hàng đợi tuần tự (single-writer / sharded actor queue), kết hợp số thứ tự phiên bản kỳ vọng (expected version) để phát hiện và từ chối hoặc sắp xếp lại lệnh đến lệch thứ tự."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhiều `Command` tác động lên cùng một đối tượng nghiệp vụ (ví dụ `ApproveOrder` và `CancelOrder` trên cùng `orderId`), ta phải kết hợp **định tuyến theo khóa phân vùng (`partitionKey = aggregateId`)** để xử lý tuần tự với **kiểm tra `expectedVersion`** nhằm phát hiện lệnh đến lệch thứ tự.
+
+          **2. Hai cơ chế giữ thứ tự cho Command trên cùng Aggregate**
+          - **Single-Writer / Partitioned Queue:** Băm `aggregateId` (ví dụ `hash(orderId) % numPartitions`) để mọi lệnh nhắm tới cùng `orderId` luôn rơi vào cùng một partition/worker xử lý tuần tự, trong khi các `orderId` khác nhau vẫn chạy song song tối đa.
+          - **Expected Version Check:** Lệnh mang theo `expectedVersion` (trạng thái mà người gửi nhìn thấy). Nếu một lệnh đến chậm mang `expectedVersion = 1` trong khi đối tượng đã lên `version = 2`, Receiver từ chối ngay thay vì ghi đè mù quáng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kafka Partitioning: Key = orderId ("ORD-100")
+            -> Partition 3 nhận tuần tự: [Create(v0) -> Pay(v1) -> Ship(v2)] (không bị 2 worker đảo thứ tự)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Trade-off hiệu năng:* Đừng dùng 1 hàng đợi đơn toàn cục (1 thread) cho toàn hệ thống để giữ thứ tự; hãy phân mảnh theo `aggregateId` để vừa đảm bảo tuần tự trên từng thực thể, vừa giữ thông lượng song song cao giữa hàng triệu thực thể khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xử lý tranh chấp dữ liệu khi nhiều worker thực thi các Command khác nhau trên cùng một Receiver ra sao?"
+        knowledge: "Kiểm soát đồng thời (Concurrency Control) tại Receiver: dùng khóa lạc quan (optimistic locking qua cột version) để phát hiện ghi đè và retry lệnh thua cuộc, dùng khóa bi quan hoặc phân mảnh theo khóa thực thể (striped lock / distributed lock) cho tài nguyên không hợp nhất được, và giữ thiết kế Receiver thread-safe nếu chia sẻ trong bộ nhớ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn mất dữ liệu (*lost update*) khi nhiều worker cùng chạm vào một `Receiver`, ta áp dụng kiểm soát đồng thời ngay tại tầng dữ liệu/Receiver bằng **Optimistic Locking (`@Version`)** (ưu tiên mặc định) hoặc **Pessimistic / Striped Locking** khi xung đột ghi cao.
+
+          **2. Bảng lựa chọn cơ chế kiểm soát đồng thời tại Receiver**
+          | Cơ chế | Cách hoạt động | Khi nào ưu tiên dùng? |
+          | :--- | :--- | :--- |
+          | **Optimistic Locking (`version`)** | `UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?`; thua thì retry | Xung đột thấp–trung bình (90% trường hợp nghiệp vụ chuẩn) |
+          | **Pessimistic / Striped Lock** | `SELECT ... FOR UPDATE` hoặc `StripedLock` theo `entityId` | Điểm nóng tranh chấp cao (tài khoản quỹ tổng, ghế cuối) |
+          | **Thread-safe In-Memory Receiver** | `ConcurrentHashMap`, `Atomic*`, immutable state | Receiver nằm trong bộ nhớ JVM dùng chung nhiều thread |
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Optimistic Locking ở Receiver/DB ngăn hai Command trừ trùng số dư cùng lúc
+          UPDATE wallets SET balance = balance - 100, version = version + 1 WHERE id = 'W1' AND version = 5;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy đồng bộ hóa quá thô:* Dùng từ khóa `synchronized` trên toàn bộ phương thức của một Service singleton dùng chung sẽ khóa cả các `orderId` hoàn toàn không liên quan; nếu khóa trong bộ nhớ, hãy khóa theo từng `id` (striped lock) hoặc chuyển trách nhiệm khóa xuống `version` của DB.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế hủy một Command đang chờ và xác định điều gì xảy ra nếu nó đã bắt đầu thực thi như thế nào?"
+        knowledge: "Cơ chế hủy lệnh cộng tác (Cooperative Cancellation): nếu lệnh còn trong hàng đợi thì chuyển trạng thái sang CANCELLED và bỏ qua khi worker lấy tới; nếu đã chạy thì truyền tín hiệu ngắt/token hủy (Future.cancel(true) hoặc cancellation flag) để dừng ở điểm kiểm tra an toàn hoặc hoàn tất rồi chạy bù trừ nếu đã qua điểm không thể quay lại."
+        answer: |
+          **1. Trả lời trực diện**
+          Hủy lệnh bất đồng bộ phải thiết kế theo mô hình **hủy cộng tác (Cooperative Cancellation)** tùy thuộc vào trạng thái hiện tại của lệnh: hủy bỏ ngay nếu đang chờ (`PENDING`), ngắt an toàn nếu đang chạy sớm, hoặc chạy bù trừ nếu đã vượt qua điểm không thể quay lại.
+
+          **2. Xử lý theo từng trạng thái khi nhận yêu cầu hủy**
+          - **Đang chờ (`PENDING`):** Cập nhật nguyên tử `PENDING -> CANCELLED` (dùng CAS `WHERE status = 'PENDING'`). Khi worker bốc tới lệnh này trong queue, thấy trạng thái `CANCELLED` thì bỏ qua không chạy.
+          - **Đang thực thi (`RUNNING`):** Truyền một `CancellationToken` (hoặc `Future.cancel(true)` nếu hỗ trợ interrupt) để worker kiểm tra `if (token.isCancelled())` ở các điểm ranh giới an toàn rồi dừng và rollback cục bộ.
+          - **Đã hoàn tất hoặc qua điểm không thể quay lại:** Từ chối hủy trực tiếp và kích hoạt một **Compensating Command** (lệnh bù trừ) riêng biệt.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          for (BatchItem item : items) {
+              if (cancellationToken.isCancelled()) { rollbackPartial(); return CommandStatus.CANCELLED; }
+              processItem(item);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy đa luồng Java:* Đừng bao giờ dùng `Thread.stop()` (đã deprecated/removed vì làm hỏng khóa và trạng thái bộ nhớ); luôn dùng `CancellationToken` hoặc xử lý đúng `InterruptedException`.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ quản lý timeout của Command khi Receiver phụ thuộc vào một dịch vụ bên ngoài như thế nào?"
+        knowledge: "Kiểm soát thời hạn thực thi (Deadline & Timeout Propagation): gắn thời gian hết hạn cho lệnh ngay khi xếp hàng (bỏ qua lệnh quá cũ trước khi chạy) và đặt timeout ở lời gọi mạng của Receiver, kết hợp cơ chế ngắt luồng hoặc tác vụ quá hạn, giải phóng tài nguyên và cập nhật trạng thái timeout rõ ràng thay vì để worker bị treo vô hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải áp dụng **Deadline Propagation ở hai cấp**: kiểm tra hạn hiệu lực (`expiresAt`) trước khi bắt đầu chạy lệnh từ hàng đợi, và cấu hình **timeout cứng cho mọi lời gọi mạng** bên trong `Receiver` để worker không bao giờ bị treo vô hạn.
+
+          **2. Cơ chế quản lý Timeout toàn diện cho Command**
+          - **Queue Expiration (`expiresAt` / TTL):** Lệnh đặt giá hoặc OTP nằm chờ quá thời hạn khi worker lấy tới sẽ bị hủy với trạng thái `EXPIRED` thay vì xử lý muộn gây hại.
+          - **Network & Execution Timeout:** Mọi HTTP/gRPC client trong Receiver phải có `connectTimeout` và `readTimeout` (hoặc `CompletableFuture.orTimeout(...)`) nhỏ hơn thời gian tối đa của worker.
+          - **Dọn tài nguyên & Trạng thái rõ ràng:** Khi quá hạn, đóng stream/connection qua `try-with-resources`, cập nhật trạng thái `TIMED_OUT` và quyết định retry có kiểm soát (kèm idempotency key).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (Instant.now().isAfter(cmd.expiresAt())) {
+              statusStore.markExpired(cmd.commandId());
+              return; // Bỏ qua lệnh quá hạn ngay trước khi gọi Receiver
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Đặt timeout ở API Gateway/Caller (ví dụ 5s) nhưng quên truyền/đặt timeout xuống tầng Receiver (mặc định vô hạn trong nhiều HTTP client cũ), khiến caller đã báo lỗi nhưng worker vẫn treo giữ thread và thực thi ngầm thành công rất lâu sau đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Truy vết, Bảo mật, Vòng đời tài nguyên và Dependency Injection"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng thông tin định danh, thời điểm tạo và người yêu cầu để truy vết mỗi lần thực thi Command ra sao?"
+        knowledge: "Mẫu Command Audit & Tracing Metadata: đóng gói siêu dữ liệu bất biến (như commandId, correlationId, requestedBy, createdAt, nguồn phát sinh) tách biệt với payload nghiệp vụ để mọi lớp ghi log, interceptor và audit trail tự động liên kết được ai đã kích hoạt thao tác nào vào lúc nào xuyên suốt chuỗi gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đóng gói **siêu dữ liệu truy vết bất biến (`CommandMetadata`)** gồm `commandId`, `correlationId`, `causationId`, `requestedBy` và `createdAt` tách biệt với payload nghiệp vụ, để tầng điều phối (`CommandBus` / Interceptor) tự động gắn vào log và audit trail trên mọi lần chạy.
+
+          **2. Cơ chế liên kết truy vết xuyên suốt**
+          - **`commandId`:** Định danh duy nhất của bản thân lệnh này (phục vụ idempotency và tra cứu log thực thi).
+          - **`correlationId`:** Mã xâu chuỗi toàn bộ giao dịch từ lúc người dùng bấm nút qua nhiều Command/Event liên tiếp.
+          - **`causationId`:** Mã của lệnh hoặc sự kiện cha đã sinh ra lệnh này (giúp vẽ lại cây nhân quả).
+          - **`requestedBy` & `createdAt`:** Xác định rõ *ai* phát sinh thao tác và *lúc nào* để phục vụ kiểm toán.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public record CommandMetadata(String commandId, String correlationId, String requestedBy, Instant createdAt) {}
+          public record CommandEnvelope<C>(CommandMetadata metadata, C payload) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý đa luồng:* Trong Worker xử lý bất đồng bộ, phải đặt `correlationId` và `commandId` vào **MDC (`MDC.put(...)`)** ở đầu tác vụ và nhớ gọi `MDC.clear()` trong khối `finally` để không làm lẫn ngữ cảnh log sang tác vụ kế tiếp của cùng worker thread.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ ngăn dữ liệu nhạy cảm trong tham số Command bị lộ qua log, lịch sử undo hoặc hàng đợi như thế nào?"
+        knowledge: "Bảo vệ dữ liệu nhạy cảm (Secret/PII Protection) trong vòng đời Command: không lưu trực tiếp mật khẩu hoặc token thô trong lịch sử undo hay nhật ký lệnh dài hạn, che mờ hoặc loại bỏ trường nhạy cảm khi ghi toString()/audit log, mã hóa payload khi lưu hàng đợi/DB và giới hạn quyền truy cập kho lịch sử."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần áp dụng bảo vệ đa lớp cho dữ liệu nhạy cảm trong vòng đời `Command`: **che mờ (masking) trong `toString()` và audit log**, **không lưu mật khẩu/PIN thô vào lịch sử undo hoặc nhật ký dài hạn**, và **mã hóa payload** khi đẩy qua hàng đợi hay lưu DB.
+
+          **2. Các chốt chặn bảo mật cho Command chứa PII / Secret**
+          - **Chặn rò rỉ qua `toString()` & Logger:** Java `record` tự sinh `toString()` in toàn bộ các trường — với lệnh như `ChangePasswordCommand`, bắt buộc ghi đè `toString()` để che `newPassword=***` hoặc dùng annotation `@Masked` trong serializer audit.
+          - **Tách bí mật khỏi Command lưu trữ dài hạn:** Các lệnh xác thực không lưu vào `UndoStack` hay bảng lịch sử audit dưới dạng nguyên văn; thay bằng tham chiếu token một lần hoặc băm/xóa trường bí mật trước khi lưu vết.
+          - **Mã hóa khi truyền & lưu (Encryption in transit/at rest):** Bật TLS cho broker và mã hóa cột `payload` nhạy cảm nếu hàng đợi lưu vào DB.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public record LoginCommand(String username, char[] password) {
+              @Override public String toString() { return "LoginCommand[username=" + username + ", password=***]"; }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy kinh điển với Java `record`:* Lập trình viên hay chuyển DTO sang `record` cho gọn và log thẳng `logger.info("Dispatching {}", cmd)`, vô tình gọi `toString()` mặc định in sạch số thẻ tín dụng, CCCD hoặc mật khẩu ra file log tập trung.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế quyền sở hữu đối tượng và vòng đời tài nguyên để Command không giữ tham chiếu đến Receiver đã đóng ra sao?"
+        knowledge: "Quản trị vòng đời và tránh rò rỉ tài nguyên (Resource Lifecycle & Dangling Reference): không giữ tham chiếu trực tiếp tới kết nối DB, file handle hay giao diện đã đóng bên trong Command lưu dài hạn; thay bằng định danh mục tiêu và phân giải Receiver/tài nguyên theo phạm vi thực thi (scoped resolution / try-with-resources) mỗi lần chạy."
+        answer: |
+          **1. Trả lời trực diện**
+          Một `Command` lưu trong lịch sử dài hạn hoặc hàng đợi **không được giữ tham chiếu trực tiếp tới tài nguyên có vòng đời ngắn** (kết nối DB, `InputStream`, socket hay màn hình UI đã đóng); thay vào đó chỉ giữ **định danh mục tiêu (`targetId`)** và phân giải Receiver/tài nguyên mới theo phạm vi thực thi mỗi khi chạy.
+
+          **2. Cơ chế quản trị vòng đời tài nguyên an toàn**
+          - **Thay tham chiếu sống bằng ID:** Lưu `documentId` hoặc `accountId` thay vì giữ con trỏ tới một `DatabaseSession` hay cửa sổ UI có thể bị người dùng đóng sau 5 phút.
+          - **Phân giải theo phạm vi (`Scoped Resolution`):** Khi `execute()` hoặc `undo()` chạy, Command/Handler lấy tài nguyên mới từ pool hoặc `Repository` và giải phóng ngay bằng `try-with-resources` khi kết thúc.
+          - **Kiểm tra trạng thái tồn tại:** Nếu đối tượng mục tiêu đã bị đóng hoặc xóa khỏi hệ thống trước lúc `undo()`, xử lý lỗi rõ ràng (`TargetNoLongerExistsException`) thay vì treo hoặc ghi vào đối tượng đã giải phóng (tránh memory leak giữ cửa sổ UI không cho GC thu hồi).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // SAI: Giữ trực tiếp FileWriter trong Command nằm trong UndoStack -> rò rỉ file handle & lỗi Stream closed!
+          // ĐÚNG: Chỉ giữ Path filePath; mỗi lần execute()/undo() mở FileWriter ngắn hạn trong try-with-resources
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy rò rỉ bộ nhớ (Memory Leak) trong UI:* Nếu `UndoStack` giữ `Command` trỏ trực tiếp tới một `Panel`/`View` đã đóng (nhưng vẫn giữ listener), Garbage Collector không thu hồi được toàn bộ cây UI cũ đó.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng dependency injection để tạo ConcreteCommand và gắn Receiver phù hợp trong ứng dụng Java như thế nào?"
+        knowledge: "Kết hợp Dependency Injection (DI) với mẫu Command trong Java: tránh inject trực tiếp Command có trạng thái phiên vào Invoker singleton; thay vào đó đăng ký các CommandHandler<C> stateless qua DI container và dùng CommandFactory hoặc CommandBus ánh xạ loại lệnh với handler/Receiver đúng vòng đời tại thời điểm tạo hoặc điều phối."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong ứng dụng dùng DI container (như Spring), ta **không đăng ký `ConcreteCommand` có trạng thái từng request làm singleton bean**; thay vào đó, `Command` là đối tượng dữ liệu tạo mới mỗi yêu cầu, còn **`CommandHandler<C>` stateless được DI container quản lý** và tiêm sẵn `Receiver`/Repository.
+
+          **2. Mô hình kết hợp DI + Command chuẩn (Command + Handler + CommandBus)**
+          - **`Command` (Request-scoped POJO/Record):** Mang tham số của riêng từng lần gọi, tạo bằng `new` ở Client/Controller (không phải Spring bean).
+          - **`CommandHandler<C>` (Singleton Bean):** Chứa `private final Receiver` được tiêm qua constructor; thực thi logic `handle(C cmd)`.
+          - **`CommandBus` (Singleton Invoker):** Tự động thu thập `List<CommandHandler<?>>` từ DI container, lập bảng ánh xạ `Class<Command> -> CommandHandler`, chạy các middleware (log, transaction, auth) rồi gọi đúng handler.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Component
+          public class CancelOrderHandler implements CommandHandler<CancelOrderCommand> {
+              private final OrderRepository repo; // DI tiêm Receiver cho Handler, không tiêm vào Command
+              public CancelOrderHandler(OrderRepository repo) { this.repo = repo; }
+              public void handle(CancelOrderCommand cmd) { repo.findById(cmd.orderId()).cancel(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy vòng đời bean (Captive Dependency):* Nếu lỡ gắn `@Component` (singleton) lên một lớp `ConcreteCommand` có field `orderId` thay đổi theo request, mọi người dùng đồng thời sẽ ghi đè tham số của nhau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử, Tái cấu trúc và Đánh giá thiết kế Command"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm thử đơn vị một Command bằng Receiver giả lập và kiểm chứng đúng tham số, số lần gọi như thế nào?"
+        knowledge: "Kiểm thử đơn vị cô lập cho ConcreteCommand: truyền Receiver giả lập (mock hoặc stub) vào Command, gọi execute() và undo() với bộ tham số xác định, rồi xác minh tương tác đúng phương thức, đúng giá trị tham số và đúng số lần gọi trên Receiver cũng như hành vi khi Receiver ném ngoại lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kiểm thử đơn vị `ConcreteCommand` hoàn toàn độc lập bằng cách tiêm một **Receiver giả lập (Mockito Mock hoặc Fake)** vào Command, gọi `execute()` và `undo()`, rồi xác minh đúng tên phương thức, tham số, số lần gọi và cách truyền ngoại lệ.
+
+          **2. Các ca kiểm thử cốt lõi cho một ConcreteCommand**
+          - **Happy Path (`execute()`):** Xác nhận Command gọi đúng phương thức trên mock Receiver **đúng 1 lần** với đúng tham số đóng gói ban đầu (`verify(receiver, times(1)).applyDiscount("VIP10")`).
+          - **Hoàn tác (`undo()`):** Xác nhận sau `execute()` rồi `undo()`, Receiver nhận đúng thao tác khôi phục giá trị trước đó.
+          - **Đường lỗi (Error Propagation):** Giả lập Receiver ném `IllegalStateException` (`doThrow(...)`) và kiểm chứng Command truyền lỗi đúng hoặc không cập nhật trạng thái undo giả.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Test
+          void executeShouldDelegateWithExactArgs() {
+              Document doc = mock(Document.class);
+              when(doc.readText()).thenReturn("old");
+              ReplaceTextCommand cmd = new ReplaceTextCommand(doc, "new");
+              cmd.execute();
+              verify(doc, times(1)).writeText("new");
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bổ sung giá trị:* Với các bài toán có `Receiver` nhẹ trong bộ nhớ (như `DocumentBuffer`), ưu tiên dùng **Fake/In-memory Receiver thật** hơn là chỉ dùng mock, vì nó kiểm chứng được trạng thái thực sự sau chuỗi `execute() -> undo() -> redo()` thay vì chỉ kiểm tra lời gọi hàm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ kiểm thử Invoker mà không phụ thuộc vào nghiệp vụ của từng Command cụ thể ra sao?"
+        knowledge: "Kiểm thử hành vi điều phối của Invoker bằng Test Double: tạo stub/spy cài đặt giao diện Command tối giản để kiểm chứng Invoker gọi đúng execute(), cập nhật đúng thứ tự ngăn xếp undo/redo, áp dụng đúng chính sách hàng đợi, retry hay interceptor bảo mật mà không cần dựng Receiver nghiệp vụ thật."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì `Invoker` chỉ phụ thuộc vào giao diện trừu tượng `Command`, ta kiểm thử hoàn toàn logic điều phối của `Invoker` bằng các **Test Double tối giản (Stub/Spy Command hoặc lambda)** ghi nhận lịch sử gọi `execute()`/`undo()` mà không cần chạm vào nghiệp vụ thật.
+
+          **2. Những hành vi của Invoker cần kiểm chứng cô lập**
+          - **Kích hoạt & Ghi lịch sử:** Kiểm tra `invoker.run(spyCmd)` gọi `spyCmd.execute()` đúng 1 lần và đưa vào stack undo (hoặc *không* đưa vào stack nếu `spyCmd.execute()` ném lỗi).
+          - **Chính sách hàng đợi & Retry:** Dùng một `StubCommand` ném lỗi ở 2 lần gọi đầu và thành công ở lần thứ 3 để kiểm tra logic retry/backoff của Invoker.
+          - **Interceptor / Security:** Kiểm tra nếu AuthInterceptor từ chối thì `spyCmd.execute()` có số lần gọi bằng `0`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Test
+          void failedCommandShouldNotBePushedToUndoStack() {
+              UndoableCommand failing = new FailingStubCommand(); // ném RuntimeException trong execute()
+              assertThrows(RuntimeException.class, () -> invoker.execute(failing));
+              assertFalse(invoker.canUndo()); // Đảm bảo stack lịch sử không bị bẩn
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lợi ích tách biệt:* Giữ bài test Invoker không phụ thuộc `OrderService` hay DB giúp test chạy cực nhanh và tách bạch rõ ràng nếu test đỏ: lỗi nằm ở bộ điều phối (Invoker) chứ không phải do logic miền thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm thử MacroCommand trong các tình huống toàn bộ thành công, thất bại giữa chừng và bù trừ thất bại như thế nào?"
+        knowledge: "Thiết kế ma trận ca kiểm thử cho MacroCommand: kiểm tra chuỗi thành công chạy đúng thứ tự 1..N; tiêm lỗi ở lệnh thứ k để xác minh các lệnh sau k không chạy và lệnh 1..k-1 được hoàn tác theo thứ tự ngược; và mô phỏng tình huống lỗi ngay trong bước hoàn tác/bù trừ để kiểm chứng cơ chế ghi nhận lỗi và báo cáo trạng thái nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng **ma trận 3 kịch bản kiểm thử** dùng một danh sách `List<String> traceLog` chung để ghi vết thứ tự chạy thực tế của các lệnh giả lập: **(1) Toàn bộ thành công**, **(2) Thất bại ở bước thứ `k`**, và **(3) Lỗi xảy ra ngay trong lúc `undo()`**.
+
+          **2. Ma trận 3 ca kiểm thử bắt buộc cho MacroCommand**
+          | Kịch bản | Thiết lập Test Double | Khẳng định (Assertion) kỳ vọng |
+          | :--- | :--- | :--- |
+          | **1. Tất cả thành công** | 3 lệnh A, B, C ghi `"EXEC_A"`, `"EXEC_B"`, `"EXEC_C"` | `traceLog` đúng thứ tự `[EXEC_A, EXEC_B, EXEC_C]` |
+          | **2. Lệnh 3 (C) thất bại** | C ném ngoại lệ ở `execute()` | C không chạy xong; `traceLog` chứa `[EXEC_A, EXEC_B, UNDO_B, UNDO_A]` (đúng thứ tự ngược, không có `UNDO_C`) |
+          | **3. Lỗi ngay khi `undo()` B** | C lỗi `execute()`, B lỗi tiếp trong `undo()` | Vẫn tiếp tục `UNDO_A`, không bỏ sót A, và ném/ghi nhận ngoại lệ tổng hợp rõ ràng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          List<String> trace = new ArrayList<>();
+          MacroCommand macro = new MacroCommand(List.of(okCmd("A", trace), okCmd("B", trace), failCmd("C", trace)));
+          assertThrows(IllegalStateException.class, macro::execute);
+          assertEquals(List.of("EXEC_A", "EXEC_B", "UNDO_B", "UNDO_A"), trace);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Chi tiết thường bị hỏi xoáy:* Việc dùng `List<String> trace` (hoặc Mockito `InOrder`) là bắt buộc; nếu chỉ assert `verify(cmdA).undo()` và `verify(cmdB).undo()` riêng lẻ, bạn sẽ không phát hiện ra lỗi hoàn tác sai thứ tự `UNDO_A` trước `UNDO_B`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm thử các chuỗi thao tác execute, undo, redo để tìm lỗi cập nhật lịch sử và trạng thái như thế nào?"
+        knowledge: "Kiểm thử chuỗi trạng thái (State-sequence & Property-based Testing) cho Undo/Redo: thử nghiệm các kịch bản biên như undo khi rỗng, redo khi rỗng, execute rồi undo rồi execute mới (xác minh nhánh redo cũ bị xóa), chạm giới hạn dung lượng lịch sử và kiểm chứng tính bất biến trạng thái Receiver sau các cặp execute + undo + redo."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta sử dụng **kiểm thử chuỗi chuyển tiếp trạng thái (State-sequence Testing)** và **kiểm thử thuộc tính bất biến (Property-based Invariants)** trên một mô hình `Receiver` thật nhẹ để phát hiện lỗi rò rỉ nhánh `redo` hoặc sai lệch trạng thái sau nhiều lần đảo chiều.
+
+          **2. Danh sách các kịch bản biên và bất biến phải kiểm thử**
+          - **Biên rỗng:** Gọi `undo()` khi chưa có lệnh hoặc `redo()` khi `redoStack` rỗng phải an toàn (no-op hoặc trả `false`, không ném `EmptyStackException`).
+          - **Cắt nhánh Redo (`Execute A -> B -> Undo -> Execute C`):** Kiểm tra `canRedo() == false`, và trạng thái Receiver đúng bằng sau `A -> C` (không còn dấu vết B).
+          - **Đảo chiều nhiều lần (`Execute -> Undo -> Redo -> Undo`):** Trạng thái Receiver sau cặp `execute + undo` phải quay về chính xác `initialState`, và sau `redo` phải khớp `afterExecuteState`.
+          - **Chạm trần dung lượng (`maxSteps`):** Đẩy `maxSteps + 5` lệnh rồi `undo()` tối đa `maxSteps` lần, kiểm tra không vượt giới hạn RAM và 5 lệnh cũ nhất không còn trong stack.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          invoker.run(append("A")); invoker.run(append("B")); invoker.undo(); // còn "A"
+          invoker.run(append("C")); // Phải xóa B khỏi RedoStack -> trạng thái là "AC"
+          assertFalse(invoker.canRedo());
+          assertEquals("AC", doc.content());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Mẹo nâng cao:* Với trình soạn thảo phức tạp, có thể dùng **Property-based Testing** (sinh ngẫu nhiên chuỗi 100 thao tác `execute/undo/redo`) đối chiếu trạng thái thực với mô hình tham chiếu đơn giản để lôi ra các bug góc khuất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đánh giá nguy cơ tạo quá nhiều lớp Command chỉ để bọc các lời gọi đơn giản và chọn cách giảm độ phức tạp ra sao?"
+        knowledge: "Nhận diện lạm dụng mẫu Command (Class Explosion / Over-engineering): cân nhắc liệu hệ thống có thực sự cần xếp hàng, undo, lịch sử hay tách rời thời gian không; nếu chỉ để kích hoạt hành động đơn giản tại chỗ, có thể dùng lambda/method reference, hợp nhất theo handler có tham số hóa hoặc giữ lời gọi dịch vụ trực tiếp để giảm số lớp dư thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Rủi ro lớn nhất khi lạm dụng Command là **Class Explosion (bùng nổ số lượng lớp)** — sinh ra hàng trăm cặp `FooCommand` / `FooHandler` chỉ để bọc những lời gọi hàm đồng bộ đơn giản vốn không cần xếp hàng, undo hay lịch sử.
+
+          **2. Cách đánh giá và giảm độ phức tạp hợp lý**
+          - **Checklist quyết định có đáng dùng Command Class không:** Hệ thống có cần ít nhất 1 trong 4 nhu cầu sau không: *(1) Undo/Redo, (2) Hàng đợi bất đồng bộ / Lập lịch, (3) Audit log/MacroCommand thống nhất, (4) Tách rời UI action khỏi nhiều kênh?* Nếu **Không** cho cả 4 -> **gọi Service trực tiếp**.
+          - **Ba kỹ thuật giảm số lớp thừa trong Java:**
+            1. **Dùng Lambda / Method Reference** cho các callback/action đơn giản không cần undo hay serialize.
+            2. **Tham số hóa (Parameterized Command):** Gộp nhiều lớp tương tự (như `SetFontSize12Command`, `SetFontSize14Command`) thành một lớp `SetFontSizeCommand(int size)`.
+            3. **Giữ Handler nhẹ hoặc gom nhóm** các thao tác CRUD thuần túy thay vì ép mọi query đọc đi qua Command Bus.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thay vì tạo 3 class con SetRedCommand, SetBlueCommand, SetGreenCommand:
+          invoker.run(new SetColorCommand(shape, Color.RED)); // Một lớp tham số hóa là đủ!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Tư duy kiến trúc:* Mẫu thiết kế là công cụ giải quyết lực tác động thực tế, không phải mục tiêu sưu tầm; dùng `Command` ở đúng vùng cần hoàn tác/bất đồng bộ và giữ lời gọi trực tiếp ở những nơi đơn giản sẽ cân bằng tốt nhất giữa linh hoạt và dễ bảo trì.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chuyển một hệ thống giao diện có nhiều nhánh switch xử lý nút bấm sang Command mà vẫn giữ hành vi như thế nào?"
+        knowledge: "Kỹ thuật tái cấu trúc dần (Incremental Refactoring) từ switch/case sang Command: trích xuất từng nhánh xử lý thành một ConcreteCommand giữ nguyên hành vi cũ, dựng bảng ánh xạ từ khóa nút bấm sang Command (Command Registry/Factory), chuyển bộ điều khiển sang gọi thống nhất qua Command kèm bộ kiểm thử đặc tả (characterization tests) đối chiếu trước và sau khi tách."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thực hiện **tái cấu trúc tăng dần từng nhánh một (Incremental Strangler)** thay vì đập bỏ toàn bộ cùng lúc: khóa hành vi bằng Characterization Tests trước, trích từng `case` thành `ConcreteCommand`, rồi thay dần `switch` bằng bảng ánh xạ `CommandRegistry`.
+
+          **2. Quy trình 4 bước tái cấu trúc an toàn**
+          1. **Khóa hành vi hiện tại:** Viết bộ test đặc tả gọi `handleButtonClick(buttonId, context)` cho tất cả các nút bấm hiện có để khóa chặt đầu ra và tác dụng phụ.
+          2. **Trích từng nhánh `case` thành `ConcreteCommand`:** Với từng `case "SAVE"`, tạo `SaveDocumentCommand` giữ nguyên y hệt lời gọi xử lý cũ.
+          3. **Dựng bảng ánh xạ song song (`Map<String, CommandFactory>`):** Đăng ký các lệnh đã trích vào `CommandRegistry`; trong hàm `switch` cũ, cho nhánh `default` (hoặc kiểm tra đầu hàm) tra cứu trong Registry trước khi rơi về `switch` còn lại.
+          4. **Xóa `switch` khi đã chuyển hết:** Khi 100% nhánh đã sang Command và bộ test đặc tả xanh hoàn toàn, xóa khối `switch` cũ để Controller chỉ còn 2 dòng tra cứu và thực thi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Chuyển dần từng case sang registry; phần còn lại giữ tạm trong fallback switch cho tới khi di cư hết
+          Optional<Command> cmd = registry.tryCreate(buttonId, ctx);
+          if (cmd.isPresent()) { invoker.invoke(cmd.get()); return; }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Đừng cố nhồi thêm tính năng `undo()` hoặc sửa lại logic nghiệp vụ bên trong lúc đang tách `switch -> Command`; hãy giữ **Two Hats** (chỉ tái cấu trúc giữ nguyên hành vi trước, bổ sung undo ở PR sau).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ điều tra tình huống Command được thực thi hai lần do retry nhưng lịch sử undo chỉ ghi nhận một lần như thế nào?"
+        knowledge: "Phân tích sai lệch giữa tầng thực thi (retry/worker) và tầng ghi nhận lịch sử (Invoker/History): kiểm tra ranh giới đặt logic đẩy vào undo stack (Invoker đẩy một lần trước khi hàng đợi retry hay worker đẩy sau mỗi lần chạy), xác minh xem idempotencyKey có hoạt động đúng ở Receiver không và đối chiếu log commandId/attempt để tìm nguyên nhân thực thi kép nhưng ghi lịch sử đơn."
+        answer: |
+          **1. Trả lời trực diện**
+          Hiện tượng *"chạy thực tế 2 lần nhưng undo stack chỉ có 1 bản ghi"* xảy ra khi **lỗi lệch pha giữa ranh giới ghi lịch sử (`Invoker`) và ranh giới thử lại (`Retry/Worker`)**, kết hợp với việc `Receiver` **không kiểm tra `idempotencyKey`**.
+
+          **2. Quy trình 4 bước khoanh vùng và điều tra nguyên nhân**
+          1. **Đối chiếu log theo `commandId` và `attemptNo`:** Xác nhận xem cả 2 lần thực thi cùng mang một `commandId` (do retry mạng/timeout) hay bị Client tạo hai lệnh khác nhau.
+          2. **Kiểm tra vị trí đẩy vào `UndoStack`:** Nếu `Invoker` đẩy lệnh vào `UndoStack` **một lần ở lớp ngoài** rồi giao cho lớp retry bên trong chạy lại `execute()` 2 lần (lần 1 timeout sau khi đã ghi DB, lần 2 retry thành công), lịch sử chỉ ghi 1 mục nhưng dữ liệu bị tác động 2 lần!
+          3. **Kiểm tra Idempotency tại `Receiver`:** Xác minh vì sao lần retry thứ 2 vẫn làm biến đổi dữ liệu Receiver thay vì nhận ra `commandId` đã hoàn tất ở lần 1.
+          4. **Kiểm tra khả năng `undo()` tương ứng:** Xác nhận xem `previousSnapshot` trong Command có bị lần retry 2 ghi đè mất giá trị gốc ban đầu không (nếu lần 2 chụp lại trạng thái sau khi lần 1 đã sửa!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sai lệch: Invoker.push(cmd) [1 lần] -> RetryLoop chạy cmd.execute() 2 lần (do ACK timeout):
+            - Lần 1: balance 100 -> 80 (lưu prev=100, mạng timeout!)
+            - Lần 2: balance 80 -> 60 (ghi đè prev=80!) -> UndoStack có 1 lệnh nhưng mất 40, undo chỉ về 80!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bài học kiến trúc chốt:* **Idempotency tại Receiver** phải chặn được lần chạy 2; đồng thời `pre-execution snapshot` chỉ được ghi nhận **một lần duy nhất** cho mỗi `commandId` chứ không để lần retry ghi đè mất trạng thái gốc.
+        readmeRelated:
+          anchorList: []

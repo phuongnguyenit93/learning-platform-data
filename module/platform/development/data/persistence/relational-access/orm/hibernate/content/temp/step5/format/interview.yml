@@ -1,0 +1,1605 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Hibernate/JPA và mapping entity cơ bản"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Hibernate ORM với đặc tả JPA và JDBC thuần khi lựa chọn công nghệ truy cập dữ liệu Java như thế nào?"
+        knowledge: "Phân tầng công nghệ truy cập dữ liệu Java: JDBC (API mức thấp làm việc trực tiếp với SQL/Connection/ResultSet), JPA (đặc tả chuẩn hóa ORM interface) và Hibernate ORM (bộ triển khai JPA kèm tính năng mở rộng như Session, StatelessSession, batching, filter)."
+        answer: |
+          **1. Trả lời trực diện**
+          JDBC là API mức thấp làm việc trực tiếp với SQL và `ResultSet`, JPA là bộ đặc tả (interface/annotation chuẩn hóa ORM không tự chạy được), còn Hibernate ORM là một implementation cụ thể của JPA kèm nhiều tính năng mở rộng hiệu năng riêng.
+
+          **2. Giải thích cơ chế & so sánh**
+          | Tiêu chí | JDBC thuần | JPA (Jakarta Persistence) | Hibernate ORM |
+          | :--- | :--- | :--- | :--- |
+          | **Bản chất** | API giao tiếp CSDL mức thấp | Đặc tả chuẩn (`jakarta.persistence.*`) | Framework ORM triển khai JPA + mở rộng |
+          | **Kiểm soát SQL** | Toàn quyền từng câu SQL | Qua JPQL/Criteria/Native SQL | HQL mở rộng, `@Filter`, `StatelessSession` |
+          | **Quản lý trạng thái** | Thủ công toàn bộ | `EntityManager` + Persistence Context | `Session` + Dirty Checking + 2nd-level Cache |
+          | **Trường hợp chọn** | Batch cực lớn, báo cáo SQL phức tạp | Cần chuẩn hóa, tránh khóa chặt vendor | Cần toàn bộ sức mạnh ORM, batching, cache |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Giao tiếp qua chuẩn JPA nhưng dưới nền vẫn là Hibernate Session
+          EntityManager em = entityManagerFactory.createEntityManager();
+          // Mở khóa tính năng riêng của Hibernate khi cần (StatelessSession, @Filter)
+          Session hibernateSession = em.unwrap(Session.class);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy phổ biến:** Nhiều ứng viên nhầm JPA là thư viện chạy độc lập; thực chất phải có provider như Hibernate hoặc EclipseLink mới thực thi được.
+          * **Trade-off:** Trong dự án thực tế nên ưu tiên code theo API chuẩn JPA để dễ bảo trì, và chỉ `unwrap(Session.class)` ở các điểm nóng cần tính năng đặc thù như `StatelessSession` hay `Session.enableFilter`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vai trò của SessionFactory, Session và EntityManager trong vòng đời một yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Kiến trúc lõi Hibernate/JPA: SessionFactory/EntityManagerFactory (thread-safe, nặng, khởi tạo 1 lần chứa metadata và cache cấp 2) và Session/EntityManager (gắn với một unit of work/request, nhẹ, không thread-safe, giữ Persistence Context)."
+        answer: |
+          **1. Trả lời trực diện**
+          `SessionFactory` (tương ứng `EntityManagerFactory` của JPA) là đối tượng nặng, thread-safe được khởi tạo **một lần** lúc boot ứng dụng, còn `Session` (`EntityManager`) là phiên làm việc nhẹ, **không thread-safe** được mở cho từng yêu cầu hoặc Unit of Work để giữ Persistence Context.
+
+          **2. Giải thích cơ chế & so sánh**
+          * **`SessionFactory` / `EntityManagerFactory`:** Biên dịch mapping entity, giữ connection pool reference, câu lệnh SQL dựng sẵn và Second-Level Cache; dùng chung toàn ứng dụng.
+          * **`Session` / `EntityManager`:** Đại diện cho một **Unit of Work** (thường gắn vòng đời một HTTP request/transaction), chứa **First-Level Cache (Persistence Context)** để theo dõi entity, thực hiện dirty checking và flush xuống DB.
+          * Trong Spring/Jakarta EE, bean `EntityManager` tiêm qua `@PersistenceContext` thực chất là một **proxy** trỏ tới `Session` gắn theo `ThreadLocal` của transaction hiện tại.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khởi tạo 1 lần toàn ứng dụng
+          SessionFactory sf = metadata.buildSessionFactory();
+          // Mở mới cho mỗi giao dịch nghiệp vụ (Unit of Work)
+          try (Session session = sf.openSession()) {
+              Transaction tx = session.beginTransaction();
+              Order order = session.get(Order.class, 1L); // Nằm trong 1st-level cache của session này
+              tx.commit();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Tuyệt đối không chia sẻ** một instance `Session`/`EntityManager` thật giữa nhiều thread vì Persistence Context không đồng bộ hóa.
+          * **Bẫy phỏng vấn:** Nếu giải thích `@PersistenceContext EntityManager` là singleton dùng chung cho mọi request mà không nói nó là *shared proxy* ủy quyền cho transaction hiện tại, người hỏi xoáy sẽ bắt lỗi thread-safety ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định một entity, thuộc tính định danh và bảng tương ứng trong Hibernate dựa trên mô hình nghiệp vụ ra sao?"
+        knowledge: "Quy tắc ánh xạ thực thể (@Entity, @Table, @Id): phân biệt thực thể có vòng đời định danh độc lập với bảng dữ liệu, chọn khóa chính ổn định và ánh xạ tên bảng/cột rõ ràng theo chiến lược đặt tên."
+        answer: |
+          **1. Trả lời trực diện**
+          Một lớp chỉ nên đánh dấu `@Entity` khi nó đại diện cho khái niệm nghiệp vụ có **định danh riêng (`@Id`) và vòng đời độc lập**; sau đó ánh xạ rõ ràng tên bảng/cột qua `@Table`, `@Column` và chiến lược đặt tên nhất quán (ví dụ `snake_case`).
+
+          **2. Giải thích cơ chế & quy tắc**
+          * **Định danh (`@Id`):** Ưu tiên dùng **surrogate key** (số nguyên `Long` từ `SEQUENCE` hoặc `UUID`) bất biến thay cho natural key dễ đổi (email, số CMND) để tránh kéo theo cập nhật khóa ngoại dây chuyền.
+          * **Ánh xạ tên:** Dùng `@Table(name = "orders", indexes = ...)` tránh từ khóa dành riêng SQL (như `user`, `order`) và giữ nhất quán quy tắc `PhysicalNamingStrategy` của Hibernate.
+          * **Ràng buộc Java bắt buộc:** Entity phải có constructor không tham số (ít nhất `protected`), không phải `final` class và các trường bền vững không `final` để Hibernate có thể tạo proxy và nạp dữ liệu qua reflection.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Entity
+          @Table(name = "app_orders")
+          public class Order {
+              @Id
+              @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "order_seq")
+              private Long id;
+
+              @Column(name = "order_code", nullable = false, unique = true, length = 32)
+              private String orderCode;
+
+              protected Order() {} // Bắt buộc cho JPA/Hibernate proxy
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy đặt tên bảng:** Đặt `@Entity public class Order` mà quên `@Table(name = "app_orders")` sẽ gây lỗi cú pháp SQL trên PostgreSQL/MySQL vì `ORDER` là từ khóa dự phòng (`ORDER BY`).
+          * **Không biến mọi bảng thành Entity tùy tiện:** Bảng trung gian không có hành vi riêng hoặc cột giá trị phụ thuộc nên cân nhắc `@ElementCollection` / `@Embeddable` thay vì tạo quá nhiều Entity rời rạc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế chiến lược sinh khóa chính như IDENTITY, SEQUENCE hoặc khóa do ứng dụng tạo và đánh giá ảnh hưởng đến batching như thế nào?"
+        knowledge: "Cơ chế sinh khóa chính trong Hibernate: IDENTITY (dựa vào auto-increment nên buộc Hibernate phải INSERT ngay lúc persist, vô hiệu hóa JDBC insert batching), SEQUENCE (hỗ trợ pre-allocation/pooled optimizer nên giữ nguyên batching) và khóa tự gán (assigned/UUID)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ưu tiên dùng `GenerationType.SEQUENCE` (trên PostgreSQL/Oracle) hoặc khóa do ứng dụng tạo (UUIDv7/assigned) để Hibernate biết trước ID trước khi `INSERT` và giữ nguyên được **JDBC insert batching**, tránh `IDENTITY` nếu hệ thống cần ghi hàng loạt hiệu năng cao.
+
+          **2. Giải thích cơ chế & so sánh**
+          | Chiến lược | Thời điểm biết ID | Ảnh hưởng tới JDBC Insert Batching |
+          | :--- | :--- | :--- |
+          | **`IDENTITY`** | Chỉ biết **sau** khi `INSERT` thực thi | **Vô hiệu hóa hoàn toàn** insert batching (buộc flush từng câu một) |
+          | **`SEQUENCE`** | Lấy trước từ DB sequence (`pooled` / `hi/lo` theo `allocationSize`) | **Hỗ trợ tốt** batching; giảm số round-trip lấy sequence |
+          | **App-assigned (UUID/TSID)** | Có ngay trong bộ nhớ Java trước khi `persist()` | **Hỗ trợ tốt nhất** batching; không tốn round-trip lấy ID |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Id
+          @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "invoice_seq")
+          @SequenceGenerator(name = "invoice_seq", sequenceName = "invoice_id_seq", allocationSize = 50)
+          private Long id; // Mỗi lần gọi nextval cấp phát sẵn 50 ID -> gom được 50 INSERT vào 1 batch!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy `allocationSize`:** Mặc định `@SequenceGenerator` có `allocationSize = 50`; nếu DB sequence tạo với `INCREMENT BY 1` mà không đồng bộ `INCREMENT BY 50`, Hibernate dùng optimizer `pooled` có thể sinh ID trùng hoặc âm!
+          * **MySQL không có Sequence (trước bản hỗ trợ / truyền thống):** Nếu buộc dùng MySQL và cần batching lớn, cân nhắc TSID/UUIDv7 sinh từ ứng dụng (lưu `BINARY(16)` hoặc `BIGINT`) thay cho `IDENTITY`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn kiểu dữ liệu cho thuộc tính entity để ánh xạ chính xác các cột số, tiền tệ và thời gian ra sao?"
+        knowledge: "Ánh xạ kiểu dữ liệu an toàn giữa Java và SQL: dùng BigDecimal/long minor unit (kèm precision/scale) cho số tiền tệ thay vì float/double, và dùng các kiểu java.time (Instant, LocalDate, OffsetDateTime) kết hợp cấu hình múi giờ JDBC nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          Với tiền tệ tuyệt đối dùng `BigDecimal` (khai báo rõ `precision`, `scale`) hoặc số nguyên đơn vị nhỏ nhất (`Long` minor units), còn với thời gian nên dùng `java.time.Instant` / `OffsetDateTime` / `LocalDate` đồng bộ múi giờ UTC ở cả JVM và JDBC driver.
+
+          **2. Giải thích cơ chế & bảng ánh xạ chuẩn**
+          | Nhóm dữ liệu | Kiểu Java khuyến nghị | Kiểu SQL tương ứng | Kiểu cần tránh |
+          | :--- | :--- | :--- | :--- |
+          | **Tiền tệ / Tỉ giá** | `BigDecimal` (`precision=19, scale=4`) hoặc `Long` (xu/đồng) | `NUMERIC(19,4)` / `BIGINT` | `float`, `double` (sai số nhị phân IEEE 754) |
+          | **Mốc sự kiện hệ thống** | `Instant` / `OffsetDateTime` | `TIMESTAMPTZ` (PostgreSQL) | `java.util.Date`, `LocalDateTime` (mất timezone) |
+          | **Ngày sinh / Ngày lịch** | `LocalDate` | `DATE` | `String`, `Instant` (lệch ngày theo timezone) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Column(nullable = false, precision = 19, scale = 4)
+          private BigDecimal totalAmount;
+
+          @Column(name = "created_at", nullable = false, updatable = false)
+          private Instant createdAt; // Cấu hình kèm hibernate.jdbc.time_zone=UTC
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy múi giờ JDBC:** Nếu không đặt `hibernate.jdbc.time_zone=UTC` (và JVM `-Duser.timezone=UTC`), Hibernate có thể quy đổi `Instant` sang giờ địa phương của máy chủ ứng dụng trước khi truyền vào `PreparedStatement`.
+          * **Bẫy `BigDecimal.equals` trong `equals()` entity:** Không dùng `BigDecimal.equals()` so sánh tiền tệ vì `new BigDecimal("10.0").equals(new BigDecimal("10.00"))` trả về `false`; luôn dùng `compareTo() == 0`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức mapping cho value object bằng embeddable hoặc converter thay vì tách thành entity khi nào?"
+        knowledge: "Phân biệt Entity và Value Object trong Hibernate: dùng @Embeddable/@Embedded cho nhóm thuộc tính phụ thuộc vòng đời entity cha (không có ID riêng, lưu cùng bảng) hoặc AttributeConverter cho kiểu giá trị đơn ánh xạ 1 cột."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng `@Embeddable`/`@Embedded` khi khái niệm đó **không có định danh (`@Id`) riêng**, phụ thuộc hoàn toàn vòng đời entity cha và cần gom nhóm nhiều cột (như `Address`, `Money`); dùng `AttributeConverter` khi chỉ ánh xạ một kiểu giá trị Java đơn lẻ vào **đúng 1 cột** bảng.
+
+          **2. Giải thích cơ chế & so sánh**
+          * **`@Embeddable` + `@Embedded`:** Dữ liệu phẳng hóa vào chính các cột của bảng entity cha (không tốn thêm bảng và không cần `JOIN`), có thể dùng lại ở nhiều entity kết hợp `@AttributeOverride` để đổi tên cột tránh trùng.
+          * **`AttributeConverter<X, Y>`:** Chuyển đổi 1-1 giữa một Value Object Java bất biến (ví dụ `Email`, `CurrencyCode`, `EncryptedString`) và một cột cơ bản (`VARCHAR`, `INTEGER`) trong DB.
+          * **Khi nào phải tách thành `@Entity` riêng:** Khi đối tượng cần được tham chiếu độc lập, chia sẻ giữa nhiều cha hoặc cần phân trang/truy vấn riêng theo ID.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Embeddable
+          public record Money(BigDecimal amount, String currency) {}
+
+          @Entity
+          public class Invoice {
+              @Id private Long id;
+              @Embedded
+              @AttributeOverride(name = "amount", column = @Column(name = "net_amount"))
+              @AttributeOverride(name = "currency", column = @Column(name = "net_currency"))
+              private Money netTotal;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Cẩn thận giá trị null toàn phần:** Nếu tất cả cột thuộc `@Embedded` trong DB đều `NULL`, Hibernate mặc định gán cả object `@Embedded` thành `null` khi đọc lại.
+          * **Tránh `@ElementCollection` cho tập lớn:** Nếu cần lưu danh sách Value Object thay đổi thường xuyên, Hibernate hay `DELETE` toàn bộ danh sách cũ rồi `INSERT` lại từ đầu; với collection lớn nên cân nhắc `@Entity` con hoặc cột `JSONB`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định ranh giới aggregate và tránh để entity chứa quá nhiều quan hệ phụ thuộc như thế nào?"
+        knowledge: "Nguyên tắc thiết kế ranh giới Aggregate trong ORM: tránh đồ thị đối tượng (object graph) quá sâu liên kết chéo nhiều bảng, ưu tiên tham chiếu bằng ID giữa các aggregate độc lập để kiểm soát tải bộ nhớ và ranh giới giao dịch."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ giữ ánh xạ quan hệ ORM trực tiếp (`@OneToMany`/`@ManyToOne`) cho các thành phần **cùng chung ranh giới nhất quán giao dịch (Aggregate)**; giữa các Aggregate độc lập khác nhau, hãy tham chiếu bằng **trường ID thuần túy** (ví dụ `Long customerId`) thay vì trỏ thẳng object `@ManyToOne Customer`.
+
+          **2. Giải thích cơ chế & nguyên tắc thiết kế**
+          * **Rủi ro của đồ thị đối tượng khổng lồ (God Entity):** Nếu `Customer` trỏ sang `List<Order>`, `Order` trỏ sang `List<OrderItem>`, `OrderItem` trỏ `Product`, `Product` trỏ `Category`..., bất kỳ lệnh `merge`, `cascade` hay lỗi lazy-load đều dễ kéo theo hàng chục bảng và mở rộng phạm vi khóa ngoài dự kiến.
+          * **Tham chiếu qua ID giữa Aggregate:** Giữ `Order` chỉ chứa `customerId` (và `OrderItem` là thực thể con nằm trong Aggregate `Order`). Khi màn hình cần hiển thị tên khách hàng, dùng truy vấn `JOIN` tường minh sang DTO projection thay vì duyệt đồ thị đối tượng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Entity
+          public class Order {
+              @Id private Long id;
+              @Column(name = "customer_id", nullable = false)
+              private Long customerId; // Tham chiếu Aggregate khác bằng ID, KHÔNG giữ @ManyToOne Customer
+
+              @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+              private List<OrderLine> lines = new ArrayList<>(); // Thực thể nội bộ của Aggregate Order
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Câu hỏi bẫy:** "Không dùng `@ManyToOne Customer` thì làm sao lấy tên khách hàng?" — Trả lời: Dùng truy vấn JPQL/Criteria/SQL `JOIN` chiếu trực tiếp ra **DTO Projection** cho màn hình đọc, còn luồng ghi nghiệp vụ chỉ thao tác trong Aggregate `Order`.
+          * Giữ collection `@OneToMany` trong Aggregate chỉ khi số lượng phần tử con hữu hạn (vài chục đến vài trăm dòng); nếu có hàng triệu dòng (như `Log`, `Transaction`) tuyệt đối không đặt `@OneToMany` trên entity cha.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ánh xạ quan hệ, cascade, kế thừa và định danh entity"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn giữa quan hệ một chiều và hai chiều khi ánh xạ @OneToMany hoặc @ManyToOne theo nhu cầu truy vấn ra sao?"
+        knowledge: "Đánh đổi giữa quan hệ một chiều (@ManyToOne chỉ từ phía con là đủ cho đa số trường hợp) và hai chiều (thêm @OneToMany mappedBy chỉ khi nghiệp vụ cần duyệt từ cha sang con), tránh @OneToMany một chiều phát sinh bảng nối hoặc UPDATE thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Mặc định hãy ưu tiên **`@ManyToOne` một chiều** từ phía bảng con trỏ về cha (với `FetchType.LAZY`); chỉ nâng cấp lên hai chiều (thêm `@OneToMany(mappedBy = ...)` ở cha) khi nghiệp vụ thật sự cần duyệt hoặc cascade tập con từ đối tượng cha, và **tránh `@OneToMany` một chiều**.
+
+          **2. Giải thích cơ chế & so sánh**
+          * **`@ManyToOne` một chiều:** Chỉ có 1 cột khóa ngoại ở bảng con, không cần tải collection trên cha, tránh rò rỉ bộ nhớ khi cha có hàng nghìn con; khi cần lấy con theo cha chỉ việc query `WHERE child.parent.id = :parentId`.
+          * **`@OneToMany` một chiều (không có `@ManyToOne` ngược lại):** Nếu không kèm `@JoinColumn`, Hibernate tạo thêm bảng nối thứ 3; nếu có `@JoinColumn`, Hibernate phải `INSERT` con với FK `NULL` rồi chạy thêm `UPDATE` gán FK (kém hiệu năng và lỗi nếu FK `NOT NULL`).
+          * **Hai chiều (`@ManyToOne` + `@OneToMany(mappedBy=...)`):** Hợp lý cho quan hệ cha-con gắn bó chặt (như `Order`–`OrderItem`), nhưng bắt buộc đồng bộ cả 2 đầu trong bộ nhớ Java.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Lựa chọn mặc định sạch nhất: @ManyToOne một chiều trên phía con
+          @Entity
+          public class Comment {
+              @Id private Long id;
+              @ManyToOne(fetch = FetchType.LAZY, optional = false)
+              @JoinColumn(name = "post_id")
+              private Post post;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy mặc định JPA:** `@ManyToOne` (và `@OneToOne`) mặc định là **`FetchType.EAGER`** trong đặc tả JPA, nên luôn phải tường minh ghi `fetch = FetchType.LAZY` để tránh tải dây chuyền ngoài ý muốn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích phía sở hữu quan hệ trong mapping hai chiều và cách cập nhật cả hai phía trong mã Java như thế nào?"
+        knowledge: "Khái niệm phía sở hữu (owning side, chứa khóa ngoại @JoinColumn, quyết định SQL ghi nhận) và phía nghịch đảo (mappedBy) trong quan hệ hai chiều: phải đồng bộ tham chiếu cả hai phía trong bộ nhớ Java qua helper methods để nhất quán trước khi flush."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong quan hệ hai chiều, **phía sở hữu (owning side)** là phía giữ cột khóa ngoại (`@JoinColumn`, thường là `@ManyToOne`) và là nơi duy nhất Hibernate đọc để phát SQL cập nhật khóa ngoại; còn phía nghịch đảo (`mappedBy`) chỉ để duyệt đối tượng, nhưng mã Java **phải cập nhật đồng bộ cả hai phía** qua helper method.
+
+          **2. Giải thích cơ chế**
+          * Khi flush, Hibernate **bỏ qua** thay đổi chỉ xảy ra ở phía `mappedBy` nếu phía sở hữu (`child.setParent(...)`) không được gán.
+          * Ngược lại, nếu chỉ gọi `child.setParent(parent)` mà quên `parent.getChildren().add(child)`, DB có khóa ngoại đúng sau flush nhưng **trong cùng `Session` (Persistence Context)** `parent.getChildren()` vẫn rỗng/thiếu phần tử vừa thêm!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Entity
+          public class Order {
+              @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+              private List<OrderItem> items = new ArrayList<>();
+
+              // Helper method đồng bộ 2 chiều ngay trong bộ nhớ
+              public void addItem(OrderItem item) {
+                  items.add(item);
+                  item.setOrder(this); // Cập nhật owning side!
+              }
+              public void removeItem(OrderItem item) {
+                  items.remove(item);
+                  item.setOrder(null);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy kinh điển:** Đặt `mappedBy` ở **cả hai phía** (lỗi khởi động) hoặc không đặt `mappedBy` ở phía `@OneToMany` (Hibernate tưởng 2 quan hệ một chiều tách biệt và đòi bảng nối).
+          * Không gọi `addItem`/`removeItem` trong vòng lặp `for-each` trực tiếp trên `items` để tránh `ConcurrentModificationException`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt cascade persist, merge, remove và orphan removal về tác động đến dữ liệu liên quan ra sao?"
+        knowledge: "Ngữ nghĩa các loại Cascade (PERSIST lan truyền lưu mới, MERGE lan truyền hợp nhất, REMOVE lan truyền xóa toàn bộ con) so với orphanRemoval=true (tự động xóa bản ghi con khi bị gỡ khỏi collection của cha dù không xóa cha)."
+        answer: |
+          **1. Trả lời trực diện**
+          `CascadeType.PERSIST/MERGE/REMOVE` lan truyền các thao tác vòng đời (`persist`, `merge`, `remove`) từ cha sang con, còn `orphanRemoval = true` tự động phát `DELETE` bản ghi con khi con **bị gỡ khỏi tham chiếu/collection của cha** dù bản thân entity cha vẫn giữ nguyên.
+
+          **2. Giải thích cơ chế & so sánh**
+          | Cơ chế | Hành vi khi gọi lên cha | Khi gọi `parent.getItems().remove(item)` |
+          | :--- | :--- | :--- |
+          | **`CascadeType.PERSIST`** | `persist(parent)` tự gọi `persist(child)` cho con mới | Không tự xóa con khỏi DB |
+          | **`CascadeType.MERGE`** | `merge(parent)` tự hợp nhất các thay đổi của con | Không tự xóa con khỏi DB |
+          | **`CascadeType.REMOVE`** | `remove(parent)` xóa hết các con liên quan | Không xóa con nếu cha không bị xóa |
+          | **`orphanRemoval = true`** | Cũng xóa con khi xóa cha | **Tự động `DELETE` dòng con** khi bị ngắt khỏi cha |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @OneToMany(mappedBy = "order", cascade = {CascadeType.PERSIST, CascadeType.MERGE}, orphanRemoval = true)
+          private List<OrderItem> items = new ArrayList<>();
+          // Khi chạy order.removeItem(item) và flush -> Hibernate tự phát: DELETE FROM order_items WHERE id = ?
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `CascadeType.ALL` mù quáng:** `ALL` bao gồm cả `REMOVE`, rất nguy hiểm nếu gắn trên `@ManyToOne` (xóa 1 dòng con lại cascade xóa luôn cha dùng chung!) hoặc `@ManyToMany`.
+          * **Hiệu năng xóa con:** `CascadeType.REMOVE` buộc Hibernate nạp các entity con vào bộ nhớ rồi `DELETE` từng dòng; với hàng nghìn con, hãy dùng HQL bulk delete hoặc `ON DELETE CASCADE` ở DB.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ngăn việc xóa nhầm dữ liệu khi áp dụng cascade trên quan hệ many-to-many như thế nào?"
+        knowledge: "Rủi ro dây chuyền của CascadeType.REMOVE/ALL trên @ManyToMany (xóa một thực thể có thể kéo theo xóa luôn thực thể dùng chung và các liên kết của bản ghi khác): chỉ nên cascade PERSIST/MERGE hoặc quản lý qua entity trung gian."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên quan hệ `@ManyToMany`, **tuyệt đối không dùng `CascadeType.REMOVE` hay `CascadeType.ALL`**; chỉ giới hạn tối đa ở `{CascadeType.PERSIST, CascadeType.MERGE}` (hoặc tách thành entity trung gian) và khi muốn gỡ liên kết thì chỉ xóa phần tử khỏi collection thay vì xóa thực thể đích.
+
+          **2. Giải thích cơ chế & rủi ro**
+          * Giả sử `Post` có quan hệ `@ManyToMany` với `Tag` (ví dụ tag `"Java"` được 500 bài viết dùng chung). Nếu đặt `CascadeType.ALL` trên `Post.tags`, khi bạn xóa **1 bài viết**, Hibernate sẽ chạy `remove()` sang `Tag("Java")` và nếu `Tag` cũng cascade ngược hoặc có liên kết khác, nó có thể xóa luôn `Tag` dùng chung hoặc lan truyền xóa dây chuyền sang các bài viết khác!
+          * Cách sạch nhất: dùng `Set<Tag>` (thay vì `List` để tránh xóa sạch bảng nối rồi insert lại khi gỡ 1 phần tử), chỉ cho phép `PERSIST`/`MERGE`, hoặc phân rã thành Join Entity `PostTag`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @ManyToMany(cascade = {CascadeType.PERSIST, CascadeType.MERGE}) // CẤM REMOVE và ALL!
+          @JoinTable(name = "post_tags",
+              joinColumns = @JoinColumn(name = "post_id"),
+              inverseJoinColumns = @JoinColumn(name = "tag_id"))
+          private Set<Tag> tags = new HashSet<>(); // Dùng Set thay List để DELETE đúng 1 dòng trong post_tags
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiệu năng `List` trong `@ManyToMany`:** Nếu dùng `List<Tag>` và xóa 1 tag, Hibernate thường phát `DELETE FROM post_tags WHERE post_id = ?` (xóa sạch cả bảng nối của post đó) rồi `INSERT` lại N-1 tag còn lại; dùng `Set<Tag>` giúp Hibernate `DELETE` chính xác 1 dòng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn ánh xạ quan hệ nhiều-nhiều có thuộc tính bổ sung bằng entity liên kết như thế nào?"
+        knowledge: "Mẫu phân rã @ManyToMany thành hai quan hệ @OneToMany–@ManyToOne thông qua một Join Entity tường minh (chứa khóa ngoại kép hoặc surrogate ID và các cột thuộc tính bổ sung như ngày tạo, vai trò, trạng thái)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi bảng nối có thêm cột nghiệp vụ (như `joinedAt`, `role`, `quantity`), không thể dùng `@ManyToMany` mà phải **phân rã thành một Join Entity tường minh** nối hai chiều `@OneToMany` – `@ManyToOne` tới hai thực thể gốc.
+
+          **2. Giải thích cơ chế & thiết kế khóa chính Join Entity**
+          * **Lựa chọn 1 (Composite Key `@EmbeddedId`):** Dùng cặp `(studentId, courseId)` làm khóa chính ghép kết hợp `@MapsId` trên hai trường `@ManyToOne`; ngăn trùng lặp tự nhiên ở tầng PK và không sinh thêm cột ID thừa.
+          * **Lựa chọn 2 (Surrogate ID + `UNIQUE`):** Dùng `Long id` riêng kèm `@UniqueConstraint(columnNames = {"student_id", "course_id"})` nếu chính cặp liên kết đó cần được một bảng thứ 3 tham chiếu hoặc một cặp có thể đăng ký lại nhiều lần theo thời gian.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Entity @Table(name = "enrollments")
+          public class Enrollment {
+              @EmbeddedId private EnrollmentId id = new EnrollmentId();
+
+              @ManyToOne(fetch = FetchType.LAZY) @MapsId("studentId")
+              private Student student;
+
+              @ManyToOne(fetch = FetchType.LAZY) @MapsId("courseId")
+              private Course course;
+
+              private String role;
+              private Instant enrolledAt;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * Nhớ cài đặt đúng `equals`/`hashCode` cho lớp `@Embeddable EnrollmentId` dựa trên cả hai thành phần khóa.
+          * Trên `Student` và `Course`, chỉ khai báo `@OneToMany(mappedBy = ...)` khi thực sự cần duyệt ngược từ một phía, tránh biến bảng trung gian lớn thành collection khổng lồ trong bộ nhớ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn các chiến lược kế thừa entity và đánh giá ảnh hưởng đến schema cùng truy vấn ra sao?"
+        knowledge: "Ba chiến lược kế thừa JPA (SINGLE_TABLE: truy vấn nhanh không JOIN nhưng cột lớp con phải nullable; JOINED: chuẩn hóa tốt nhưng cần JOIN nhiều bảng; TABLE_PER_CLASS: tránh dùng với đa hình do UNION tốn kém) theo phân bố truy vấn đa hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn `SINGLE_TABLE` khi ưu tiên tốc độ truy vấn đa hình (không cần `JOIN`) và chấp nhận cột lớp con cho phép `NULL`; chọn `JOINED` khi cần chuẩn hóa chặt `NOT NULL` theo từng lớp con; và tránh `TABLE_PER_CLASS` nếu có truy vấn đa hình trên lớp cha.
+
+          **2. Giải thích cơ chế & bảng so sánh**
+          | Chiến lược | Thiết kế Schema | Truy vấn đa hình (`FROM Payment`) | Nhược điểm chính |
+          | :--- | :--- | :--- | :--- |
+          | **`SINGLE_TABLE`** | 1 bảng chung + cột `@DiscriminatorColumn` | **Nhanh nhất** (1 bảng, không JOIN) | Cột riêng của lớp con **không thể đặt `NOT NULL`** ở DB |
+          | **`JOINED`** | 1 bảng cha + N bảng con chung PK/FK | Phát sinh nhiều `LEFT JOIN` | Chậm dần khi cây kế thừa sâu; `INSERT` cần 2 câu SQL |
+          | **`TABLE_PER_CLASS`** | Mỗi lớp con 1 bảng đầy đủ cột riêng | Phải dùng `UNION ALL` tốn kém | Truy vấn đa hình chậm, khó quản lý khóa ngoại trỏ vào cha |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Entity
+          @Inheritance(strategy = InheritanceType.JOINED)
+          public abstract class Payment {
+              @Id @GeneratedValue(strategy = GenerationType.SEQUENCE)
+              private Long id;
+              @Column(nullable = false) private BigDecimal amount;
+          }
+          @Entity
+          public class CardPayment extends Payment {
+              @Column(nullable = false) private String last4Digits; // Bảo đảm NOT NULL ở DB nhờ JOINED
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Lựa chọn thứ 4 (`@MappedSuperclass`):** Nếu chỉ muốn chia sẻ các cột chung như `createdAt`, `updatedAt` mà **không bao giờ** cần truy vấn đa hình (`SELECT FROM BaseEntity`) hay tham chiếu quan hệ tới lớp cha, dùng `@MappedSuperclass` thay cho `@Inheritance` để đơn giản hoàn toàn schema.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý equals và hashCode của entity có ID được sinh sau khi lưu để tránh lỗi trong collection như thế nào?"
+        knowledge: "Hợp đồng equals/hashCode cho JPA Entity dùng khóa sinh tự động: tránh dùng ID null làm hashCode (gây mất phần tử trong HashSet/HashMap sau khi persist); ưu tiên natural/business key bất biến hoặc hashCode hằng số theo lớp kết hợp kiểm tra ID khác null và Hibernate.getClass()."
+        answer: |
+          **1. Trả lời trực diện**
+          Với entity có `@Id` sinh sau khi lưu (`SEQUENCE`/`IDENTITY`), tuyệt đối **không tính `hashCode()` dựa trên `id`** (vì `id` đổi từ `null` sang số sau `persist()`, làm rớt phần tử khỏi `HashSet`/`HashMap`); thay vào đó dùng **natural key bất biến** hoặc trả về **`hashCode()` hằng số theo lớp** (`getClass().hashCode()`).
+
+          **2. Giải thích cơ chế & lỗi kinh điển**
+          * Giả sử bạn thêm một entity mới (`id == null`) vào `Set<OrderItem>` rồi gọi `persist(order)`. Sau khi Hibernate gán `id = 101L`, nếu `hashCode()` dùng `Objects.hash(id)`, bucket băm của phần tử bị thay đổi trong khi `HashSet` vẫn để nó ở bucket cũ — gọi `set.contains(item)` hoặc `set.remove(item)` sẽ trả về `false`!
+          * Ngoài ra, khi làm việc với Lazy Proxy (lớp con sinh bởi ByteBuddy), phải so sánh bằng `Hibernate.getClass(this) == Hibernate.getClass(o)` (hoặc `o instanceof Order other` + getter `other.getId()`) thay vì `getClass() != o.getClass()` và truy cập field trực tiếp `other.id` (sẽ là `null` trên proxy chưa init!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Override
+          public boolean equals(Object o) {
+              if (this == o) return true;
+              if (o == null || org.hibernate.Hibernate.getClass(this) != org.hibernate.Hibernate.getClass(o)) {
+                  return false;
+              }
+              OrderItem that = (OrderItem) o;
+              return getId() != null && Objects.equals(getId(), that.getId());
+          }
+
+          @Override
+          public int hashCode() {
+              return getClass().hashCode(); // Bất biến qua cả transient -> managed -> detached!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Trade-off:** Trả `getClass().hashCode()` có nghĩa mọi phần tử cùng class rơi vào 1 bucket, nhưng hoàn toàn an toàn cho collection nhỏ/vừa (`Set` của `@OneToMany`); nếu đưa hàng chục nghìn entity vào `HashSet`, hãy dùng **UUID/TSID gán sẵn lúc khởi tạo** hoặc **natural business key bất biến** (như `sku`, `uuid`) cho cả `equals` lẫn `hashCode`.
+          * **Cảnh báo Lombok:** Tuyệt đối không dùng `@Data` hoặc `@EqualsAndHashCode` mặc định của Lombok trên `@Entity` (vì nó sinh `equals`/`hashCode` trên mọi field kể cả lazy association, vừa gây lỗi `HashSet` vừa kích hoạt N+1 / `StackOverflowError`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Vòng đời entity, Session, unit of work và cơ chế flush"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vòng đời transient, managed, detached và removed của entity bằng những thao tác điển hình như thế nào?"
+        knowledge: "Bốn trạng thái vòng đời Entity trong Persistence Context: Transient (mới tạo bằng new, chưa gắn DB/Session), Managed (được Session theo dõi và đồng bộ), Detached (từng quản lý nhưng Session đã đóng/clear/evict) và Removed (được đánh dấu xóa chờ flush)."
+        answer: |
+          **1. Trả lời trực diện**
+          Entity trong Hibernate chuyển qua 4 trạng thái: **Transient** (chưa gắn Session/DB), **Managed** (đang được Persistence Context theo dõi và tự đồng bộ khi flush), **Detached** (đã tách khỏi Session sau khi đóng/clear) và **Removed** (được đánh dấu xóa, chờ phát `DELETE`).
+
+          **2. Giải thích cơ chế & sơ đồ chuyển trạng thái**
+          | Trạng thái | Có đại diện dòng DB? | Được Session theo dõi dirty checking? | Thao tác chuyển trạng thái điển hình |
+          | :--- | :--- | :--- | :--- |
+          | **Transient** | Chưa | Không | `new Order(...)` -> gọi `persist()` thành Managed |
+          | **Managed** | Có (hoặc sắp `INSERT`) | **Có** | `find()`, `persist()`, `merge()`, truy vấn HQL |
+          | **Detached** | Có | Không | `session.close()`, `clear()`, `detach(entity)` -> gọi `merge()` để về Managed |
+          | **Removed** | Sẽ bị xóa khi flush | Đang chờ `DELETE` | `remove(managedEntity)` -> có thể hủy bằng `persist()` trước flush |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Order o = new Order("ORD-1"); // 1. Transient
+          em.persist(o);                // 2. Managed (lưu snapshot)
+          o.setStatus("PAID");          // Tự cập nhật lúc flush
+          em.detach(o);                 // 3. Detached (sửa o lúc này không tự xuống DB)
+          Order managedCopy = em.merge(o); // Gắn lại bản sao Managed vào Session
+          em.remove(managedCopy);       // 4. Removed (phát DELETE khi flush)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy gọi `remove()` trên entity Detached:** Trong JPA chuẩn, `em.remove(detachedEntity)` ném `IllegalArgumentException`; cần tìm hoặc `merge()` về Managed trước khi xóa.
+          * Sửa đổi field trên entity **Managed** không cần gọi `save()` lại — dirty checking tự phát `UPDATE` khi flush.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt persist và merge khi làm việc với entity mới hoặc detached, đặc biệt giá trị đối tượng trả về ra sao?"
+        knowledge: "Sự khác biệt giữa persist() (chỉ nhận transient, chuyển chính đối tượng truyền vào sang managed, không trả về) và merge() (nhận cả detached, sao chép trạng thái vào bản managed trong Session và trả về tham chiếu bản managed mới)."
+        answer: |
+          **1. Trả lời trực diện**
+          `persist()` là `void` và chuyển **chính instance truyền vào** từ Transient sang Managed (sẽ báo lỗi nếu truyền entity Detached), trong khi `merge()` sao chép trạng thái từ entity truyền vào sang một **instance Managed mới** (hoặc đang nằm trong Session) và **trả về tham chiếu bản Managed đó**.
+
+          **2. Giải thích cơ chế & so sánh**
+          | Tiêu chí | `em.persist(entity)` | `em.merge(entity)` |
+          | :--- | :--- | :--- |
+          | **Đầu vào hợp lệ** | Entity mới (Transient) | Cả Transient lẫn **Detached** |
+          | **Giá trị trả về** | `void` | **Trả về instance Managed mới** |
+          | **Thay đổi sau khi gọi** | Sửa trực tiếp `entity` -> **được theo dõi** | Sửa trên biến `entity` cũ -> **KHÔNG xuống DB** (phải sửa trên kết quả trả về!) |
+          | **SQL phát sinh thêm** | Không `SELECT` trước | Với Detached thường phát `SELECT` nạp bản DB hiện tại vào Session để copy |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Order detached = loadAndCloseSession();
+          detached.setNote("Updated");
+
+          // SAI: em.merge(detached); detached.setNote("Again"); -> "Again" bị mất!
+          // ĐÚNG: luôn hứng tham chiếu Managed trả về từ merge()
+          Order managed = em.merge(detached);
+          managed.setNote("Again"); // Thay đổi này mới được dirty checking ghi nhận
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy Spring Data JPA `SimpleJpaRepository.save()`:** Hàm `save(entity)` của Spring tự kiểm tra `entityInformation.isNew(entity)` — nếu mới thì gọi `persist()`, nếu đã có ID thì gọi `merge()`. Vì vậy khi tạo entity gán sẵn UUID/ID từ ứng dụng mà không triển khai `Persistable<ID>` hoặc `@Version`, `save()` sẽ gọi nhầm `merge()`, tốn thêm 1 câu `SELECT` thừa trước mỗi `INSERT`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lý giải cơ chế dirty checking và cách Hibernate xác định thay đổi cần phát SQL UPDATE như thế nào?"
+        knowledge: "Cơ chế Dirty Checking (kiểm tra thay đổi tự động): khi nạp entity vào Persistence Context, Hibernate lưu bản chụp trạng thái ban đầu (loaded state snapshot), lúc flush sẽ so sánh từng thuộc tính của bản managed để tự sinh SQL UPDATE nếu có khác biệt."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một entity được nạp hoặc `persist()` vào Persistence Context, Hibernate lưu một **bản chụp mảng giá trị ban đầu (loaded state snapshot)**; đến lúc `flush`, nó quét các entity Managed và so sánh từng thuộc tính hiện tại với snapshot để tự động sinh SQL `UPDATE` nếu có thay đổi.
+
+          **2. Giải thích cơ chế & tối ưu**
+          * **Cơ chế mặc định:** Dùng reflection/property accessor so sánh tuần tự tất cả entity đang Managed trong Session (`O(N * số thuộc tính)`). Nếu Persistence Context giữ hàng chục nghìn entity, chi phí quét dirty checking sẽ rất lớn.
+          * **Tối ưu hóa:**
+            1. Đánh dấu `@Transactional(readOnly = true)` (hoặc `session.setDefaultReadOnly(true)` / `QueryHints.HINT_READONLY`): Hibernate bỏ qua việc tạo snapshot và không chạy dirty checking.
+            2. Bật **Bytecode Enhancement Dirty Tracking**: lớp entity tự ghi dấu thuộc tính bị sửa (`$$_hibernate_trackChange`), giảm độ phức tạp từ quét toàn bộ xuống `O(1)`.
+            3. Dùng `@DynamicUpdate` khi bảng có rất nhiều cột nhưng chỉ sửa vài cột (đổi lại tốn cache prepared statement plan).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Transactional
+          public void renameCustomer(Long id, String newName) {
+              Customer c = em.find(Customer.class, id); // Hibernate lưu snapshot: [id, "Old Name"]
+              c.setName(newName); // Không cần gọi repository.save(c)
+          } // Lúc commit -> auto flush so sánh thấy name đổi -> phát: UPDATE customers SET name = ? WHERE id = ?
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy sửa đối tượng tham chiếu bên trong (như `Date` cũ hoặc `Map` JSON):** Nếu bạn thay đổi nội bộ một mutable field mà giữ nguyên tham chiếu nhưng `Type` không phát hiện equals khác, hoặc ngược lại trả về bản sao mới mỗi lần getter được gọi, dirty checking có thể bỏ sót hoặc phát `UPDATE` thừa mỗi lần flush!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định phạm vi persistence context để bảo đảm cùng một bản ghi được quản lý nhất quán trong một transaction ra sao?"
+        knowledge: "Vai trò của Persistence Context (First-Level Cache / Identity Map): bảo đảm trong phạm vi một Session/transaction, cùng một khóa chính luôn trả về đúng một instance Java (repeatable read ở mức object reference) tránh xung đột bản sao."
+        answer: |
+          **1. Trả lời trực diện**
+          Persistence Context đóng vai trò **Identity Map (First-Level Cache)** gắn chặt với phạm vi một `Session`/transaction, bảo đảm mọi lần tra cứu theo cùng khóa chính `(EntityClass, id)` trong cùng giao dịch luôn trả về **đúng một tham chiếu đối tượng Java duy nhất (`==`)**.
+
+          **2. Giải thích cơ chế**
+          * **Cơ chế chống mất đồng bộ trong bộ nhớ:** Nếu `ServiceA` và `ServiceB` trong cùng một transaction đều gọi `em.find(Account.class, 1L)`, lần đầu Hibernate truy vấn DB và đưa vào Map `(Account.class, 1L) -> instance`; lần thứ hai Hibernate trả thẳng instance đó trong bộ nhớ (`a == b` là `true`). Mọi thay đổi của `ServiceA` hiển thị tức thì cho `ServiceB` trước khi flush.
+          * **Phạm vi chuẩn:** `Transaction-scoped` (mở khi vào `@Transactional`, đóng ngay khi kết thúc transaction). Không nên dùng `Extended Persistence Context` cho API web stateless vì dễ giữ dữ liệu cũ và phình bộ nhớ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Transactional
+          public void verifyIdentityMap(Long id) {
+              Account a = em.find(Account.class, id); // Phát 1 câu SELECT
+              Account b = em.find(Account.class, id); // Hit First-Level Cache (0 SQL)
+              assert a == b; // Cùng 1 object reference trong JVM!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy truy vấn JPQL/HQL trên First-Level Cache:** Khác với `em.find()` tra cứu theo ID, một câu query JPQL (`SELECT a FROM Account a WHERE a.email = :e`) **luôn chạy SQL xuống DB**, nhưng khi nhận `ResultSet`, nếu ID đó đã có trong Persistence Context thì Hibernate **giữ lại instance đang Managed trong bộ nhớ** chứ không ghi đè bằng dữ liệu vừa đọc từ DB (trừ khi dùng `refresh()`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt flush với commit và giải thích thời điểm Hibernate gửi SQL xuống cơ sở dữ liệu như thế nào?"
+        knowledge: "Phân biệt Flush (đồng bộ các thay đổi đang chờ trong ActionQueue thành SQL gửi xuống DB trong giao dịch hiện tại, vẫn có thể rollback) với Commit (kết thúc giao dịch ở DB làm thay đổi bền vững)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Flush** là quá trình Hibernate đồng bộ các thay đổi đang xếp trong bộ nhớ (`ActionQueue`) thành các câu lệnh SQL (`INSERT`/`UPDATE`/`DELETE`) gửi xuống kết nối DB trong cùng transaction hiện tại (**vẫn rollback được**), còn **Commit** là lệnh kết thúc transaction ở mức CSDL để lưu bền vững vĩnh viễn và giải phóng khóa.
+
+          **2. Giải thích cơ chế & thời điểm Hibernate tự động flush**
+          Trong chế độ mặc định (`FlushModeType.AUTO`), Hibernate **chì hoãn** việc gửi SQL càng muộn càng tốt (Write-behind) và tự động flush tại 3 thời điểm:
+          1. **Trước khi thực thi truy vấn JPQL/HQL** đụng tới các bảng có thay đổi đang chờ trong Session (để kết quả query nhìn thấy dữ liệu mới vừa sửa trong bộ nhớ).
+          2. **Trước khi `transaction.commit()`** (kích hoạt flush cuối cùng rồi mới commit DB).
+          3. Khi ứng dụng gọi tường minh **`em.flush()`**. *(Ngoại lệ: `GenerationType.IDENTITY` buộc `INSERT` ngay lúc gọi `persist()` để lấy ID).*
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Transactional
+          public void demoFlushVsCommit() {
+              em.persist(new Order("ORD-1")); // Nằm trong ActionQueue, chưa gửi SQL
+              em.flush();                     // Gửi INSERT xuống DB (cùng TX, session khác chưa thấy)
+              throw new RuntimeException();   // Rollback -> dữ liệu đã flush cũng bị hoàn tác sạch!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy phổ biến:** Nghĩ rằng `em.flush()` đã lưu vĩnh viễn dữ liệu xuống DB; thực chất nếu có exception sau `flush()`, toàn bộ SQL đã flush vẫn bị rollback theo transaction.
+          * Flush giúp phát hiện sớm lỗi ràng buộc `UNIQUE`/`NOT NULL`/`CHECK` ngay tại dòng `flush()` thay vì nổ muộn khi rời khỏi hàm `@Transactional`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn flush mode và quyết định khi nào cần flush tường minh mà không làm suy giảm hiệu năng ra sao?"
+        knowledge: "Các chế độ FlushMode (AUTO: tự flush trước truy vấn để đảm bảo đọc nhất quán; COMMIT: chỉ flush lúc commit; MANUAL/ALWAYS): chỉ dùng flush() tường minh khi cần lấy ID/kiểm tra ràng buộc DB ngay hoặc trước native query/batch clear."
+        answer: |
+          **1. Trả lời trực diện**
+          Mặc định giữ `FlushMode.AUTO` để truy vấn đọc được dữ liệu vừa ghi trong cùng Session, chuyển sang `FlushMode.COMMIT` (hoặc `MANUAL`) ở các luồng đọc nhiều không cần đọc lại thay đổi mới để tránh flush thừa, và chỉ gọi `em.flush()` tường minh trước `clear()` trong batching, trước native SQL hoặc khi cần bắt lỗi ràng buộc DB ngay lập tức.
+
+          **2. Giải thích cơ chế & so sánh các FlushMode**
+          | FlushMode | Hành vi | Khi nào nên dùng |
+          | :--- | :--- | :--- |
+          | **`AUTO`** (Mặc định) | Tự flush trước query nếu bảng truy vấn có dirty state | Hầu hết các use case CRUD đảm bảo read-your-writes |
+          | **`COMMIT`** | Bỏ qua flush trước query, chỉ flush khi commit | Các luồng chạy nhiều query đan xen ghi nhưng không cần đọc lại dữ liệu mới |
+          | **`ALWAYS`** (Hibernate) | Flush trước **mọi** truy vấn kể cả native SQL | Ít dùng do tốn chi phí flush liên tục |
+          | **`MANUAL`** (Hibernate) | Chỉ flush khi gọi `session.flush()` | Kiểm soát chặt batching hoặc long conversation |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khi chạy Native SQL có điều kiện đọc dữ liệu vừa persist trước đó:
+          em.persist(newInvoice);
+          em.flush(); // Bảo đảm Native Query nhìn thấy dòng mới trong cùng transaction
+          BigDecimal sum = (BigDecimal) em.createNativeQuery("SELECT SUM(amount) FROM invoices").getSingleResult();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy gọi `flush()` trong vòng lặp thông thường:** Gọi `saveAndFlush()` bên trong vòng `for` từng phần tử sẽ phá vỡ cơ chế gom câu lệnh (write-behind) và triệt tiêu lợi ích của JDBC batching; trong batch chỉ nên `flush()` + `clear()` sau mỗi `N = batch_size` phần tử.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích thứ tự các lệnh INSERT, UPDATE và DELETE trong action queue khi dữ liệu có ràng buộc khóa ngoại như thế nào?"
+        knowledge: "Thứ tự thực thi chuẩn trong ActionQueue của Hibernate khi flush (Inserts -> Updates -> Collection removals/updates -> Deletions) và nguyên nhân xung đột ràng buộc khóa ngoại/unique khi thứ tự thao tác nghiệp vụ cần flush trung gian."
+        answer: |
+          **1. Trả lời trực diện**
+          Hibernate không phát SQL theo thứ tự dòng code Java bạn gọi, mà gom tất cả vào `ActionQueue` và thực thi khi flush theo thứ tự cố định: **`INSERT` -> `UPDATE` -> gỡ/cập nhật collection -> `DELETE`**.
+
+          **2. Giải thích cơ chế & trường hợp xung đột khóa**
+          * Thứ tự cố định của `ActionQueue` giúp Hibernate sắp xếp và gom JDBC batch tối ưu nhất.
+          * **Tình huống xung đột kinh điển (Unique Key Conflict):** Bạn xóa một bản ghi `User("alice@corp.vn")` rồi ngay trong cùng transaction tạo một bản ghi `User("alice@corp.vn")` mới. Dù code gọi `remove(oldUser)` *trước* `persist(newUser)`, khi flush Hibernate lại chạy **`INSERT` trước `DELETE`**, làm DB ném lỗi `UniqueConstraintViolation`!
+          * **Xung đột khóa ngoại:** Nếu cập nhật/xóa quan hệ phụ thuộc vòng hoặc trỏ nhầm thứ tự trong cùng flush, cần tách thao tác xóa bằng một `em.flush()` trung gian trước khi `INSERT`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          em.remove(oldConfigWithKeyA);
+          em.flush(); // Ép phát DELETE trước khỏi ActionQueue!
+          em.persist(newConfigWithKeyA); // Nếu không có flush() ở giữa, Hibernate chạy INSERT trước DELETE -> lỗi UNIQUE!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy phỏng vấn:** Rất nhiều lập trình viên mất hàng giờ debug vì thấy rõ ràng code đã gọi `repository.delete(old)` ở dòng 1 và `repository.save(new)` ở dòng 2 mà vẫn bị lỗi trùng khóa `UNIQUE` ở DB — nguyên nhân chính là thứ tự cố định `Inserts -> Updates -> Deletions` của `ActionQueue`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Giao dịch, xử lý ngoại lệ và kiểm soát đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế transaction ở tầng service để nhiều thao tác Hibernate cùng thành công hoặc cùng rollback như thế nào?"
+        knowledge: "Thiết kế ranh giới giao dịch (@Transactional) ở tầng Service/Application để bao bọc trọn vẹn một Unit of Work của Session, tránh mở nhiều transaction nhỏ lẻ cho từng repository call hoặc giữ transaction mở qua tác vụ I/O ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt ranh giới `@Transactional` ở **tầng Service/Use Case** để gom toàn bộ các thao tác đọc-ghi của một nghiệp vụ vào **cùng một Persistence Context và một DB transaction**, đồng thời giữ transaction thật ngắn (tuyệt đối không gọi HTTP/email ra ngoài bên trong transaction).
+
+          **2. Giải thích cơ chế & nguyên tắc thiết kế**
+          * **Tại sao đặt ở Service chứ không phải Repository:** Nếu chỉ đặt `@Transactional` ở từng method Repository, một use case chuyển tiền (`trừ tài khoản A` + `cộng tài khoản B`) sẽ mở **2 transaction tách biệt** — nếu bước 2 lỗi, bước 1 đã commit không rollback được!
+          * **Tách I/O ngoài khỏi Transaction:** Gọi REST API thanh toán hoặc gửi mail bên trong `@Transactional` làm giữ kết nối JDBC/HikariCP và khóa dòng DB suốt thời gian chờ mạng. Hãy gọi I/O ngoài trước (hoặc sau khi commit qua Transactional Outbox / `@TransactionalEventListener(phase = AFTER_COMMIT)`).
+          * **Quy tắc rollback:** Nhớ chỉ định `rollbackFor = Exception.class` nếu luồng có ném checked exception, và tránh gọi nội bộ `this.method()` làm mất Spring AOP proxy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Service
+          public class TransferService {
+              @Transactional(rollbackFor = Exception.class)
+              public void transfer(Long fromId, Long toId, BigDecimal amount) {
+                  Account from = accountRepo.findById(fromId).orElseThrow();
+                  Account to = accountRepo.findById(toId).orElseThrow();
+                  from.debit(amount);  // Dirty checking cùng 1 Session
+                  to.credit(amount);   // Cùng commit hoặc cùng rollback nguyên tử
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy Spring AOP Proxy:** Gọi `this.transfer(...)` từ một method không có `@Transactional` trong cùng class sẽ **không mở transaction**, và `try { ... } catch (Exception e) { ... }` nuốt exception bên trong method `@Transactional` cũng khiến transaction không tự rollback.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý trạng thái Session và entity sau khi một transaction ném ngoại lệ để tránh sử dụng tiếp dữ liệu không còn tin cậy ra sao?"
+        knowledge: "Nguyên tắc xử lý Session sau ngoại lệ (HibernateException / PersistenceException): khi lỗi xảy ra, giao dịch phải rollback và Persistence Context không còn nhất quán (do trạng thái bộ nhớ và DB lệch nhau), bắt buộc hủy bỏ Session hiện tại và không tái sử dụng các entity bên trong."
+        answer: |
+          **1. Trả lời trực diện**
+          Ngay khi `Session` phát sinh `HibernateException` hoặc `PersistenceException`, phải **rollback transaction và đóng/hủy bỏ ngay `Session` hiện tại**; tuyệt đối không bắt ngoại lệ rồi dùng tiếp cùng `Session` hay các entity đang gắn bên trong vì bộ nhớ Persistence Context và DB đã mất đồng bộ.
+
+          **2. Giải thích cơ chế**
+          * Khi một câu SQL lúc flush bị lỗi (ví dụ `ConstraintViolationException`), DB đã từ chối thay đổi nhưng các entity trong Persistence Context vẫn mang trạng thái đã sửa trước đó (`id` đã gán, collection đã thêm, `version` trong bộ nhớ chưa khớp DB).
+          * Nếu bạn `catch (PersistenceException e)` trong cùng `@Transactional` và tiếp tục gọi thêm thao tác trên `EntityManager` cũ, trạng thái giao dịch bị đánh dấu `rollback-only` (trên PostgreSQL connection còn rơi vào trạng thái *aborted transaction* từ chối mọi SQL tiếp theo cho tới khi `ROLLBACK`), gây lỗi dây chuyền `UnexpectedRollbackException`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Mở Session/Transaction mới hoàn toàn để ghi log lỗi hoặc retry sau rollback
+          try {
+              orderService.placeOrder(cmd); // Nếu lỗi -> rollback & đóng Session 1
+          } catch (DataIntegrityViolationException ex) {
+              auditService.recordFailureInNewTx(cmd.id(), ex.getMessage()); // Mở Session 2 độc lập
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy kinh điển trong Spring:** Bắt `RuntimeException` bên trong một `@Transactional` gọi sang một bean `@Transactional` khác (cùng `Propagation.REQUIRED`). Bean con đánh dấu transaction chung là `rollbackOnly = true`, nên dù bean cha bắt `try/catch` để trả về bình thường, cuối hàm Spring vẫn ném `UnexpectedRollbackException`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt optimistic locking bằng @Version với pessimistic locking khi nhiều yêu cầu cùng cập nhật một entity như thế nào?"
+        knowledge: "So sánh Optimistic Locking (@Version tự động thêm điều kiện WHERE version = ? và tăng version khi UPDATE, không giữ khóa DB) với Pessimistic Locking (LockModeType.PESSIMISTIC_WRITE phát SELECT FOR UPDATE khóa dòng trực tiếp khi tranh chấp cao)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Optimistic Locking (`@Version`)** không giữ khóa trên DB mà kiểm tra xung đột lúc cập nhật qua `WHERE version = ?` (phù hợp khi tỷ lệ đụng độ thấp); còn **Pessimistic Locking (`PESSIMISTIC_WRITE`)** phát `SELECT ... FOR UPDATE` giữ khóa ghi trực tiếp trên dòng DB ngay từ lúc đọc (phù hợp khi tranh chấp cao, cần xếp hàng tuần tự).
+
+          **2. Giải thích cơ chế & so sánh**
+          | Tiêu chí | Optimistic Locking (`@Version`) | Pessimistic Locking (`PESSIMISTIC_WRITE`) |
+          | :--- | :--- | :--- |
+          | **Cơ chế SQL** | `UPDATE tbl SET ..., version = version + 1 WHERE id = ? AND version = ?` | `SELECT ... FROM tbl WHERE id = ? FOR UPDATE` |
+          | **Khóa ở DB** | Không giữ khóa khi đọc/xử lý | Giữ row-level exclusive lock suốt transaction |
+          | **Hành vi khi đụng độ** | Giao dịch đến sau nhận `OptimisticLockException` (row count = 0) | Giao dịch đến sau bị chặn chờ đến khi giao dịch trước commit/timeout |
+          | **Rủi ro chính** | Tốn công retry nếu tranh chấp quá cao | Giảm throughput, nguy cơ **Deadlock** nếu khóa nhiều dòng khác thứ tự |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Optimistic: gắn @Version trên Entity
+          @Version private Long version;
+
+          // Pessimistic: khóa ghi dòng tài khoản khi trừ tiền đồng thời mật độ cao
+          Account acc = em.find(Account.class, id, LockModeType.PESSIMISTIC_WRITE,
+                  Map.of("jakarta.persistence.lock.timeout", 3000));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên đặt `lock.timeout`:** Dùng `PESSIMISTIC_WRITE` không giới hạn timeout có thể làm các luồng treo chờ khóa kéo theo cạn kiệt HikariCP pool; luôn đặt lock timeout (ví dụ `NOWAIT` hoặc `3000ms`) và sắp xếp thứ tự khóa theo ID tăng dần (như chuyển tiền từ `min(id1, id2)` trước) để tránh Deadlock.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi xảy ra OptimisticLockException, bạn quyết định thử lại hay yêu cầu người dùng giải quyết xung đột theo tiêu chí nào?"
+        knowledge: "Chiến lược xử lý OptimisticLockException: phân biệt tác vụ tự động có thể retry an toàn (đọc lại phiên bản mới, áp dụng lại logic idempotent) với thao tác người dùng đang sửa biểu mẫu cần báo xung đột để họ hợp nhất thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          **Tự động retry** (giới hạn số lần + backoff) khi tác vụ mang tính hệ thống dựa trên giá trị delta/trạng thái mới nhất (như cộng điểm, trừ tồn kho); còn **trả lỗi xung đột (`409 Conflict`) để người dùng quyết định** khi hai người cùng sửa một biểu mẫu dựa trên dữ liệu cũ mà người dùng vừa xem.
+
+          **2. Giải thích tiêu chí & cơ chế thực thi**
+          * **Khi nào được Retry tự động:** Phép toán là *tương đối/lũy đẳng* theo trạng thái mới nhất (ví dụ: đọc lại số dư mới nhất `500k`, kiểm tra vẫn đủ trừ `100k` -> trừ thành `400k`). Bắt buộc mở **transaction/Session hoàn toàn mới** khi retry để đọc được `version` mới nhất từ DB (không retry bên trong `Session` đã lỗi).
+          * **Khi nào phải báo lỗi `409 Conflict` cho người dùng:** Khi người dùng A và B cùng mở một đơn hàng/bài viết trên UI, A sửa giá và lưu trước (`v1 -> v2`), B bấm lưu trên dữ liệu `v1` cũ. Nếu hệ thống tự động retry đọc `v2` rồi ghi đè dữ liệu của B lên, sửa đổi của A sẽ bị ghi đè mất (**lost update về mặt nghiệp vụ**!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đặt retry BÊN NGOÀI @Transactional để mỗi lần thử lại là 1 Session + Transaction mới tinh
+          public void creditPointsWithRetry(Long walletId, int delta) {
+              for (int attempt = 1; attempt <= 3; attempt++) {
+                  try {
+                      walletTxService.applyDeltaInNewTx(walletId, delta);
+                      return;
+                  } catch (ObjectOptimisticLockingFailureException ex) {
+                      if (attempt == 3) throw ex;
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy đặt `@Retryable` cùng chỗ với `@Transactional`:** Nếu retry xảy ra *bên trong* một transaction đã mở, `Session` vẫn giữ snapshot cũ trong First-Level Cache nên lần thử lại vẫn dùng `version` cũ và tiếp tục fail!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích sự khác biệt giữa transaction isolation của cơ sở dữ liệu và các bảo đảm mà Hibernate cung cấp như thế nào?"
+        knowledge: "Mối quan hệ giữa Isolation Level của CSDL (bảo vệ giữa các giao dịch đồng thời khỏi dirty/non-repeatable/phantom read) và First-Level Cache của Hibernate (cung cấp repeatable identity trong phạm vi một Session nhưng có thể che giấu thay đổi từ DB nếu gọi native/bulk hoặc giữ Session quá lâu)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Transaction Isolation của CSDL** điều phối khả năng nhìn thấy dữ liệu và khóa *giữa các giao dịch đồng thời khác nhau* (`READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`), còn **Hibernate** chỉ bảo đảm tính nhất quán tham chiếu đối tượng (`Identity Map`) *bên trong một `Session`* và cung cấp `@Version` cho optimistic concurrency.
+
+          **2. Giải thích cơ chế & điểm dễ nhầm lẫn**
+          * **Hiệu ứng Repeatable Read giả của First-Level Cache:** Dưới mức cô lập mặc định `READ COMMITTED` của PostgreSQL, nếu giao dịch B vừa sửa và commit dòng `id = 1`, giao dịch A vẫn trong cùng `Session` gọi lại `em.find(Order.class, 1L)` vẫn nhận **giá trị cũ** từ First-Level Cache! Điều này khiến lập trình viên tưởng lầm Hibernate nâng isolation lên `REPEATABLE READ`, nhưng nếu A chạy câu truy vấn JPQL hoặc `UPDATE` thì nó lại đọc/ghi đè lên phiên bản đã commit của B (trừ khi có `@Version`).
+          * **Phối hợp đúng:** Dùng Isolation Level của DB để kiểm soát đọc bẩn/phantom read ở mức truy vấn SQL, dùng `@Version` của Hibernate để chống lost update cho quy trình đọc-rồi-ghi (read-modify-write) kéo dài qua nhiều bước hoặc qua HTTP.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dù DB là READ_COMMITTED, em.find() lần 2 trả từ First-Level Cache (giá trị cũ lúc đầu TX A)
+          Order o1 = em.find(Order.class, 1L);
+          // ... lúc này TX B đã commit status = "CANCELLED" ...
+          Order o2 = em.find(Order.class, 1L); // Vẫn trả instance o1 cũ trừ khi gọi em.refresh(o1)!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `em.refresh()` bừa bãi:** `refresh(entity)` ghi đè toàn bộ thay đổi chưa flush trên entity bằng dữ liệu hiện tại từ DB; chỉ gọi khi thực sự muốn bỏ thay đổi trong bộ nhớ và lấy trạng thái DB mới nhất.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Chiến lược fetch, xử lý N+1 và thiết kế ranh giới tải dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn LAZY hoặc EAGER cho từng association dựa trên đường truy cập dữ liệu của use case như thế nào?"
+        knowledge: "Chiến lược thiết lập FetchType mặc định: luôn ưu tiên FetchType.LAZY cho tất cả các quan hệ (kể cả @ManyToOne/@OneToOne vốn mặc định EAGER trong JPA) để tránh nạp dây chuyền ngoài ý muốn, chỉ nạp quan hệ theo nhu cầu từng use case."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn cấu hình **`FetchType.LAZY` làm mặc định cho tất cả mọi association** (kể cả `@ManyToOne` và `@OneToOne` vốn mặc định `EAGER` trong JPA), sau đó chỉ định nạp theo nhu cầu từng use case bằng `JOIN FETCH` hoặc `@EntityGraph`.
+
+          **2. Giải thích cơ chế & quy tắc chọn**
+          | Annotation | Mặc định JPA | Nên cấu hình | Lý do |
+          | :--- | :--- | :--- | :--- |
+          | **`@OneToMany` / `@ManyToMany`** | `LAZY` | `LAZY` | Tránh nạp hàng loạt tập con không dùng tới |
+          | **`@ManyToOne` / `@OneToOne`** | **`EAGER`** | **`LAZY`** | Mặc định `EAGER` gây `SELECT` dây chuyền theo chuỗi khi truy vấn JPQL |
+
+          * **Vì sao không nên dùng `EAGER` tĩnh trên entity:** `EAGER` ép mọi use case (kể cả API chỉ cần đếm hoặc lấy 2 cột) phải tải thêm bảng liên kết; nếu quên `JOIN FETCH` trong JPQL, `EAGER` sẽ tự phát sinh N+1 câu `SELECT` phụ ngay lúc đọc kết quả!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Entity
+          public class OrderItem {
+              @ManyToOne(fetch = FetchType.LAZY, optional = false) // Ghi đè EAGER mặc định của JPA!
+              @JoinColumn(name = "order_id")
+              private Order order;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy `@OneToOne(mappedBy = ...)` phía không giữ khóa ngoại:** Dù đặt `FetchType.LAZY`, phía nghịch đảo của `@OneToOne` vẫn buộc Hibernate phát một `SELECT` phụ khi tải cha vì Hibernate không biết con có `NULL` hay không để quyết định tạo proxy hay gán `null` (khắc phục bằng bỏ chiều ngược hoặc dùng `@MapsId` / Bytecode Enhancement).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện N+1 query từ log SQL hoặc thống kê Hibernate và truy tìm quan hệ gây ra nó ra sao?"
+        knowledge: "Cách phát hiện N+1 query: bật Hibernate Statistics (kiểm tra số query execution count so với số entity loaded) hoặc phân tích log SQL thực tế để phát hiện mẫu 1 câu SELECT cha kèm N câu SELECT lặp lại theo khóa ngoại/chính trên vòng lặp truy cập lazy association."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhận diện N+1 query bằng cách bật **Hibernate Statistics** (so sánh `prepareStatementCount` với số lượng entity cha) hoặc xem log SQL / datasource-proxy (như `QuickPerf` / `p6spy`) để phát hiện **1 câu `SELECT` danh sách N bản ghi cha theo sau bởi N câu `SELECT ... WHERE fk = ?` lặp lại**.
+
+          **2. Giải thích cơ chế & quy trình truy tìm**
+          * **Dấu hiệu trong log SQL:** Một câu `SELECT * FROM orders` trả về 50 dòng, ngay sau đó xuất hiện 50 câu `SELECT * FROM order_items WHERE order_id = ?` (hoặc `SELECT * FROM customers WHERE id = ?` nếu `@ManyToOne` là `EAGER`).
+          * **Truy tìm nguyên nhân gốc:** Gắn thêm comment SQL (`hibernate.use_sql_comments=true`) hoặc bật `Thread` stack trace logging trong `datasource-proxy` / IDE debugger tại điểm phát SQL thứ 2 để tìm chính xác dòng getter hoặc mapper JSON (Jackson) vừa chạm vào lazy proxy trong vòng lặp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # Cấu hình bật thống kê chẩn đoán trong test/staging
+          spring.jpa.properties.hibernate.generate_statistics: true
+          logging.level.org.hibernate.stat: DEBUG
+          ```
+          ```java
+          Statistics stats = sessionFactory.getStatistics();
+          stats.clear();
+          orderService.listOrdersWithItems();
+          assert stats.getPrepareStatementCount() <= 2; // Chặn N+1 ngay trong integration test!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy kinh điển ở tầng Jackson Serializer:** Service trả thẳng Entity ra Controller (khi bật OSIV) -> Jackson tuần tự hóa tất cả getter -> âm thầm kích hoạt N+1 ngay bên ngoài tầng Service mà code Java không hề có vòng `for` nào!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng fetch join, EntityGraph hoặc batch fetching để xử lý N+1 trong những tình huống khác nhau như thế nào?"
+        knowledge: "Ba kỹ thuật triệt tiêu N+1 theo ngữ cảnh: JOIN FETCH (nạp 1 câu SQL duy nhất cho truy vấn đích danh), @EntityGraph (khai báo kế hoạch nạp tách biệt khỏi entity), và @BatchSize / IN-clause batch fetching (giảm N câu xuống ceil(N/batch_size) khi không thể join)."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **`JOIN FETCH`** khi cần tải gọn trong 1 câu SQL cho truy vấn JPQL cụ thể, dùng **`@EntityGraph`** khi muốn tái sử dụng repository method với nhiều kế hoạch nạp linh hoạt theo từng use case, và dùng **`@BatchSize` / `default_batch_fetch_size`** khi gặp collection lồng sâu hoặc phân trang mà không join trực tiếp được.
+
+          **2. Giải thích cơ chế & so sánh**
+          | Kỹ thuật | Số câu SQL (N cha) | Khi nào chọn |
+          | :--- | :--- | :--- |
+          | **`JOIN FETCH`** | **1 câu** (`JOIN`) | Tải đúng 1 quan hệ/collection trong query không phân trang trên collection |
+          | **`@EntityGraph`** | **1 câu** (`LEFT JOIN`) | Dùng với Spring Data JPA method (`findBy...`) mà không cần viết lại toàn bộ HQL |
+          | **`@BatchSize(size = 50)`** | **`1 + ceil(N / 50)`** (`WHERE id IN (?,...)`) | Nhiều collection cùng lúc, phân trang với `JOIN FETCH` bị cấm, hoặc lazy load rải rác |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // 1. JOIN FETCH trong JPQL
+          @Query("SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.items WHERE o.status = :st")
+          List<Order> findWithItems(@Param("st") String status);
+
+          // 2. @EntityGraph khai báo tách biệt theo use case
+          @EntityGraph(attributePaths = {"items", "customer"})
+          Optional<Order> findDetailedById(Long id);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `JOIN FETCH` với `INNER JOIN`:** Mặc định `JOIN FETCH` là `INNER JOIN` — nếu một `Order` không có `item` nào, nó sẽ **biến mất** khỏi kết quả! Luôn dùng `LEFT JOIN FETCH` khi quan hệ có thể rỗng.
+          * Từ Hibernate 6, `DISTINCT` trong JPQL tự động khử trùng tham chiếu entity trong bộ nhớ mà không bắt buộc đẩy từ khóa `DISTINCT` xuống SQL.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích rủi ro cartesian product khi fetch nhiều collection cùng lúc và điều chỉnh truy vấn ra sao?"
+        knowledge: "Hiện tượng Cartesian Product (và MultipleBagFetchException với List) khi JOIN FETCH đồng thời nhiều collection @OneToMany: số dòng trả về tăng theo tích kích thước các collection, giải quyết bằng tách thành nhiều truy vấn theo từng collection trong cùng Session hoặc dùng batch fetching."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi `JOIN FETCH` đồng thời từ **2 collection `@OneToMany` trở lên** (ví dụ `orders JOIN items JOIN payments`), SQL sinh ra **Cartesian Product** làm số dòng kết quả phình to theo phép nhân (`N * M * K`), đồng thời Hibernate ném `MultipleBagFetchException` nếu các collection đều khai báo là `List`.
+
+          **2. Giải thích cơ chế & cách khắc phục**
+          * **Cơ chế nổ dữ liệu:** 1 `Order` có 10 `items` và 5 `payments` sẽ trả về `10 * 5 = 50` dòng lặp đi lặp lại toàn bộ cột của `Order` qua mạng và ngốn bộ nhớ ORM để giải trùng.
+          * **Hai cách xử lý chuẩn (không dùng `Set` để ép qua mặt rồi vẫn dính Cartesian Product!):**
+            1. **Tách thành nhiều truy vấn tuần tự trong cùng `Session`:** Truy vấn 1 `LEFT JOIN FETCH o.items WHERE o.id IN :ids`, truy vấn 2 `LEFT JOIN FETCH o.payments WHERE o.id IN :ids` — nhờ Persistence Context (First-Level Cache) tự hợp nhất, tổng số dòng truyền chỉ là `10 + 5 = 15` thay vì `50`.
+            2. **Dùng `@BatchSize` / `hibernate.default_batch_fetch_size=50`:** Giữ query chính gọn nhẹ, Hibernate nạp từng collection bằng `IN (...)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Tách 2 query trong cùng @Transactional (1 Session tự gắn kết quả vào cùng Order instance)
+          List<Order> orders = em.createQuery(
+                  "SELECT o FROM Order o LEFT JOIN FETCH o.items WHERE o.customerId = :cid", Order.class)
+                  .setParameter("cid", customerId).getResultList();
+          if (!orders.isEmpty()) {
+              em.createQuery("SELECT o FROM Order o LEFT JOIN FETCH o.payments WHERE o IN :orders", Order.class)
+                      .setParameter("orders", orders).getResultList();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy đổi `List` sang `Set` để né `MultipleBagFetchException`:** Đây là sai lầm cực phổ biến khi phỏng vấn! Đổi sang `Set` chỉ làm hết exception lúc boot, nhưng câu SQL bên dưới **vẫn tạo Cartesian Product** cực chậm nếu các collection có nhiều phần tử.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cần phân trang danh sách cha và nạp nhiều con, bạn thiết kế truy vấn để không phân trang sai do fetch join như thế nào?"
+        knowledge: "Lỗi phân trang trên bộ nhớ (HHH90003004: firstResult/maxResults applied in memory) khi kết hợp JOIN FETCH collection với Pageable/setMaxResults: khắc phục bằng mẫu 2 bước (truy vấn phân trang lấy danh sách ID cha trước, rồi fetch join theo IN (:ids))."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ kết hợp `JOIN FETCH` trên collection với `LIMIT/OFFSET` (`Pageable`), vì Hibernate buộc phải kéo toàn bộ bảng về RAM để phân trang (`HHH90003004`); hãy dùng **mẫu truy vấn 2 bước**: Bước 1 phân trang lấy danh sách `ID` của cha, Bước 2 dùng `JOIN FETCH` nạp đầy đủ con theo `WHERE p.id IN (:ids)`.
+
+          **2. Giải thích cơ chế**
+          * **Tại sao SQL `LIMIT` sai khi join `@OneToMany`:** Một `Order` có 5 `items` chiếm 5 dòng trong `ResultSet`. Nếu đặt `LIMIT 10` ở SQL, DB chỉ trả 10 dòng `OrderItem` (tương đương chỉ 2 `Order`!) chứ không phải 10 `Order`. Để trả đúng 10 `Order`, Hibernate buộc phải **bỏ `LIMIT` khỏi SQL**, tải toàn bộ bảng về heap JVM rồi mới cắt trang trên RAM — cực kỳ nguy hiểm gây `OutOfMemoryError`!
+          * **Mẫu 2 bước giải quyết triệt để:** Query 1 chạy `SELECT o.id ... ORDER BY ...` có `LIMIT/OFFSET` chuẩn ở DB; Query 2 lấy chi tiết + collection cho đúng `pageSize` ID vừa lọc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Bước 1: Phân trang chính xác ở DB chỉ lấy ID (không JOIN collection)
+          Page<Long> idPage = orderRepo.findOrderIdsByStatus("PAID", PageRequest.of(0, 20, Sort.by("id").descending()));
+          // Bước 2: Nạp cha + con bằng LEFT JOIN FETCH đúng theo 20 ID (nhớ giữ lại ORDER BY!)
+          List<Order> orders = idPage.isEmpty() ? List.of()
+                  : orderRepo.findAllWithItemsByIdIn(idPage.getContent());
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy mất thứ tự sắp xếp ở Bước 2:** Khi chạy `WHERE o.id IN (:ids)`, DB **không đảm bảo** trả đúng thứ tự của danh sách `ids` từ Bước 1; luôn phải lặp lại mệnh đề `ORDER BY` ở Bước 2 (hoặc sắp xếp lại trong Java theo thứ tự `idPage`).
+          * Phương án thay thế khác: dùng `@BatchSize` trên collection kết hợp phân trang bình thường trên entity cha.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích nguyên nhân LazyInitializationException và thiết kế lớp service hoặc DTO để xử lý đúng ranh giới Session ra sao?"
+        knowledge: "Bản chất LazyInitializationException (truy cập proxy/collection chưa khởi tạo sau khi Session đã đóng) và giải pháp kiến trúc: khởi tạo đủ dữ liệu cần thiết hoặc chiếu thẳng sang DTO ngay trong ranh giới transaction của tầng Service."
+        answer: |
+          **1. Trả lời trực diện**
+          `LazyInitializationException` xảy ra khi code ở tầng Controller/View hoặc serializer chạm vào một lazy proxy/collection **sau khi `Session` (Transaction) đã đóng**; cách xử lý chuẩn là **nạp đủ dữ liệu cần dùng hoặc map sang DTO ngay bên trong `@Transactional` của tầng Service**.
+
+          **2. Giải thích cơ chế & các cách giải quyết đúng kiến trúc**
+          * **Cơ chế:** Khi `order` được tải ở chế độ `LAZY`, thuộc tính `order.getItems()` chỉ là một `PersistentBag` chứa tham chiếu tới `Session`. Khi hàm `@Transactional` ở Service kết thúc, `Session` đóng lại. Ra ngoài Service, mọi lệnh gọi `order.getItems().size()` không có kết nối DB để chạy `SELECT` nên Hibernate ném `LazyInitializationException: could not initialize proxy - no Session`.
+          * **Giải pháp chuẩn:**
+            1. **DTO Projection / Mapper trong Service:** Tốt nhất là chiếu trực tiếp từ DB ra `record OrderDetailDto(...)` bằng JPQL hoặc map sang DTO khi vẫn đang trong `@Transactional`.
+            2. **Fetch Plan tường minh:** Dùng `JOIN FETCH` hoặc `@EntityGraph` ở Repository theo đúng dữ liệu use case cần, rồi mới rời khỏi Service.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Transactional(readOnly = true)
+          public OrderDto getOrderDetail(Long id) {
+              // Nạp đủ bằng EntityGraph/JOIN FETCH và chuyển sang DTO trước khi Session đóng
+              Order order = orderRepo.findWithItemsById(id).orElseThrow();
+              return new OrderDto(order.getId(), order.getItems().stream().map(ItemDto::from).toList());
+          } // Controller nhận OrderDto thuần túy, không bao giờ dính LazyInitializationException!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Anti-pattern cần tránh:** Không bật `hibernate.enable_lazy_load_no_trans=true` để "chữa cháy", vì nó mở một connection/transaction tạm thời cho **mỗi lần gọi getter**, gây N+1 cực nặng và thiếu nhất quán dữ liệu giữa các lần đọc.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn đánh giá mặt lợi và chi phí của Open Session in View khi view có thể truy cập association chưa được tải như thế nào?"
+        knowledge: "Đánh đổi của Open Session in View (OSIV): tiện lợi tránh LazyInitializationException ở tầng view/JSON serializer nhưng giữ kết nối CSDL suốt thời gian render/mạng, dễ gây phát sinh N+1 ngầm ngoài kiểm soát và cạn kiệt connection pool dưới tải cao."
+        answer: |
+          **1. Trả lời trực diện**
+          **Open Session in View (OSIV)** giúp tránh `LazyInitializationException` ở tầng View/JSON bằng cách giữ `Session` mở suốt vòng đời HTTP request, nhưng cái giá phải trả rất đắt là **giữ kết nối DB lâu qua cả quá trình render/mạng và che giấu N+1 query ngầm** — nên **tắt OSIV (`spring.jpa.open-in-view=false`)** trong các hệ thống chịu tải cao.
+
+          **2. Giải thích cơ chế & bảng đánh đổi**
+          | Khía cạnh | Bật OSIV (`true` - mặc định Spring Boot) | Tắt OSIV (`false` - khuyến nghị production) |
+          | :--- | :--- | :--- |
+          | **Tiện lợi phát triển** | Truy cập lazy field ở Controller/Thymeleaf không bị exception | Bắt buộc nạp đủ dữ liệu hoặc dùng DTO trong Service |
+          | **Connection Pool** | Giữ connection DB suốt lúc serialize JSON, gọi API ngoài hoặc mạng chậm -> dễ cạn pool | Connection được trả về pool **ngay khi Service xong** |
+          | **Phát hiện N+1** | Dễ phát sinh `SELECT` ngoài transaction (auto-commit) ở tầng View khó kiểm soát | Lộ ngay `LazyInitializationException` khi phát triển/test nếu thiếu fetch plan |
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # Khuyến nghị cho API/Microservice chịu tải cao trong application.yml
+          spring:
+            jpa:
+              open-in-view: false
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy phỏng vấn:** Nhiều người lầm tưởng tắt OSIV làm hệ thống chậm hơn hoặc gây lỗi; thực tế tắt OSIV **rút ngắn thời gian giữ JDBC connection** đáng kể và ép kiến trúc tầng Service trả về DTO sạch, không rò rỉ ORM entity ra tầng presentation.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn projection DTO thay vì nạp đầy đủ entity để tạo API trả dữ liệu chỉ đọc trong trường hợp nào?"
+        knowledge: "Ưu thế của DTO Projection (JPQL constructor expression, Spring interface/record projection hoặc Blaze-Persistence/jOOQ) cho luồng chỉ đọc: chỉ SELECT đúng cột cần dùng, bỏ qua hoàn toàn overhead của Persistence Context, dirty checking và proxy."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn ưu tiên **DTO Projection** cho mọi API chỉ đọc (danh sách tìm kiếm, báo cáo, dashboard) khi không cần sửa đổi trạng thái entity, để chỉ `SELECT` đúng vài cột cần thiết và **bỏ qua toàn bộ chi phí của Persistence Context, snapshot dirty checking và lazy proxy**.
+
+          **2. Giải thích cơ chế & so sánh**
+          * **Entity + `@Transactional(readOnly = true)`:** Tuy `readOnly` bỏ qua dirty checking, Hibernate vẫn phải tải tất cả cột của entity, quản lý trong First-Level Cache và đối mặt nguy cơ lazy loading.
+          * **DTO Projection (JPQL `SELECT new ...`, Java Record, Spring Interface Projection):** Database chỉ đọc và truyền qua mạng đúng 3–4 cột cần hiển thị (có thể tận dụng **Covering Index** ở DB), Hibernate không tạo snapshot, tiêu tốn ít RAM hơn hẳn và tránh tuyệt đối `LazyInitializationException`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public record OrderSummaryDto(Long id, String orderCode, BigDecimal totalAmount) {}
+
+          @Query("""
+              SELECT new com.example.order.OrderSummaryDto(o.id, o.orderCode, o.totalAmount)
+              FROM Order o WHERE o.customerId = :cid ORDER BY o.createdAt DESC
+              """)
+          List<OrderSummaryDto> findSummariesByCustomer(@Param("cid") Long customerId);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy Interface-based Projection trong Spring Data JPA:** Nếu đặt biểu thức SpEL (`@Value("#{target.firstName + ' ' + target.lastName}")`) trên interface projection, Spring buộc phải tải **toàn bộ Entity** (*open projection*) rồi mới tính chuỗi, làm mất hoàn toàn lợi ích tối ưu cột của projection! Luôn dùng *closed projection* hoặc Java `record` / constructor expression.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Truy vấn HQL, Criteria API và thao tác hàng loạt"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt HQL với SQL và cách HQL tham chiếu entity cùng thuộc tính thay vì tên bảng như thế nào?"
+        knowledge: "Sự khác biệt giữa HQL/JPQL (ngôn ngữ truy vấn hướng đối tượng thao tác trên tên Entity và thuộc tính Java, độc lập dialect DB) và Native SQL (thao tác trực tiếp tên bảng/cột và tận dụng cú pháp đặc thù của engine CSDL)."
+        answer: |
+          **1. Trả lời trực diện**
+          **HQL/JPQL** là ngôn ngữ truy vấn hướng đối tượng tham chiếu **tên lớp Entity và tên thuộc tính Java** (được Hibernate dịch sang SQL tùy theo Dialect của từng DB), còn **Native SQL** làm việc trực tiếp với **tên bảng, tên cột và cú pháp đặc thù** của engine CSDL.
+
+          **2. Giải thích cơ chế & so sánh**
+          | Tiêu chí | HQL / JPQL | Native SQL (`createNativeQuery`) |
+          | :--- | :--- | :--- |
+          | **Đối tượng tham chiếu** | Tên `@Entity`, thuộc tính Java (`o.customer.email`) | Tên bảng vật lý, tên cột DB (`app_orders`, `email`) |
+          | **Tính phân biệt hoa/thường** | Tên Entity/property **phân biệt hoa thường**; từ khóa không | Phụ thuộc quy ước DB |
+          | **Tương thích đa DB** | Cao (dịch qua `Dialect`) | Thấp nếu dùng cú pháp riêng (CTE đệ quy nâng cao, `JSONB @>`, `ON CONFLICT`) |
+          | **Quản lý Entity** | Trả về Managed Entity trực tiếp trong Session | Mặc định trả `Object[]` / Tuple (trừ khi map `@SqlResultSetMapping` / entity class) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // HQL: Dùng tên lớp `Order` và thuộc tính `customer.id`, Hibernate tự dịch JOIN theo mapping
+          List<Order> orders = session.createQuery(
+                  "SELECT o FROM Order o WHERE o.customer.id = :cid AND o.status = 'PAID'", Order.class)
+                  .setParameter("cid", 42L)
+                  .getResultList();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy Implicit Join trong HQL:** Viết `WHERE o.customer.tier = 'VIP'` tuy ngắn nhưng khiến Hibernate sinh thêm `INNER JOIN` ngầm; nếu `o.customer` có thể `null` hãy viết tường minh `LEFT JOIN o.customer c WHERE c.tier = 'VIP'`.
+          * Đừng cố ép các báo cáo cửa sổ phức tạp (`WINDOW FUNCTION`, `CTE`, `JSONB`) vào HQL nếu Native SQL (hoặc jOOQ) rõ ràng và tối ưu hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng tham số có tên trong HQL để phòng ngừa SQL injection và xử lý bộ lọc động ra sao?"
+        knowledge: "Cơ chế Named Parameters (:paramName) trong HQL: truyền giá trị qua bind variable của PreparedStatement để chống SQL Injection triệt để và cho phép DB tái sử dụng query execution plan, kèm lưu ý xử lý danh sách rỗng trong toán tử IN."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn truyền giá trị lọc vào HQL bằng **Named Parameters (`:paramName`)** thay vì nối chuỗi để giá trị được bind qua `PreparedStatement` (chống SQL Injection 100% và tái sử dụng execution plan), đồng thời kiểm tra **danh sách rỗng trước khi truyền vào toán tử `IN (:list)`**.
+
+          **2. Giải thích cơ chế & lưu ý lọc động**
+          * **Chống SQL Injection & tối ưu Plan Cache:** Với `:status`, giá trị người dùng nhập được gửi tách biệt khỏi khung câu SQL (driver truyền qua bind variable `?`), không bao giờ bị parse thành mã lệnh SQL.
+          * **Bẫy danh sách rỗng trong `IN (:ids)`:** Trong SQL chuẩn, `WHERE id IN ()` là **lỗi cú pháp**! Trước khi chạy query có `IN (:ids)`, luôn kiểm tra `if (ids == null || ids.isEmpty()) return List.of();` để vừa an toàn vừa tiết kiệm 1 round-trip xuống DB.
+          * **Bẫy nối chuỗi `ORDER BY` động:** Tham số `:sortField` không truyền được cho tên cột `ORDER BY` hay tên bảng; phải đối chiếu qua một **allowlist (Map cột hợp lệ)** trước khi ghép vào query.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (statuses == null || statuses.isEmpty()) {
+              return List.of(); // Chặn lỗi SQL `IN ()`
+          }
+          return em.createQuery(
+                  "SELECT o FROM Order o WHERE o.status IN (:statuses) AND (:minAmt IS NULL OR o.totalAmount >= :minAmt)",
+                  Order.class)
+                  .setParameter("statuses", statuses)
+                  .setParameter("minAmt", minAmount)
+                  .getResultList();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiệu năng mẫu `(:param IS NULL OR col = :param)` trên PostgreSQL/Oracle:** Dùng một câu HQL cố định nhét quá nhiều điều kiện `IS NULL OR ...` có thể làm trình tối ưu DB không dùng được index tốt (plan caching cho tham số đầu tiên) — khi bộ lọc phức tạp, hãy dựng câu query động bằng **Criteria API / Querydsl** để chỉ sinh các mệnh đề `WHERE` thực sự khác `null`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn Criteria API hoặc HQL khi phải kết hợp nhiều điều kiện truy vấn tùy chọn như thế nào?"
+        knowledge: "Đánh đổi giữa HQL/JPQL (ngắn gọn, dễ đọc cho truy vấn tĩnh hoặc ít điều kiện tùy chọn) và JPA Criteria API (xây dựng cây biểu thức động an toàn kiểu lúc biên dịch cho bộ lọc tìm kiếm phức tạp nhưng cú pháp dài dòng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **HQL/JPQL** cho các truy vấn cố định hoặc chỉ có 1–2 tham số lọc đơn giản vì ngắn gọn và dễ kiểm soát SQL sinh ra; chọn **JPA Criteria API** (hoặc Spring Data `Specification` / Querydsl) khi màn hình tìm kiếm có **nhiều bộ lọc tùy chọn động** cần ghép nối an toàn kiểu (type-safe) lúc biên dịch.
+
+          **2. Giải thích cơ chế & so sánh**
+          | Tiêu chí | HQL / JPQL | Criteria API / Specification |
+          | :--- | :--- | :--- |
+          | **Độ dễ đọc** | Rất dễ đọc giống SQL | Dài dòng (boilerplate `Root`, `CriteriaBuilder`) |
+          | **Điều kiện động (5–10 filter)** | Dễ rối nếu nối chuỗi hoặc lạm dụng `IS NULL OR` | **Tốt**: chỉ thêm `Predicate` cho filter có giá trị |
+          | **An toàn kiểu (Type-safety)** | Kiểm tra chuỗi lúc khởi động/runtime | Kiểm tra lúc compile (đặc biệt khi dùng JPA Metamodel `Order_.status`) |
+          | **Tái sử dụng điều kiện** | Khó ghép mảnh điều kiện | Rất dễ ghép qua `Specification.where(a).and(b)` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Spring Data JPA Specification (bọc Criteria API gọn gàng cho nhiều filter tùy chọn)
+          Specification<Order> spec = (root, query, cb) -> {
+              List<Predicate> preds = new ArrayList<>();
+              if (filter.status() != null) preds.add(cb.equal(root.get("status"), filter.status()));
+              if (filter.fromDate() != null) preds.add(cb.greaterThanOrEqualTo(root.get("createdAt"), filter.fromDate()));
+              return cb.and(preds.toArray(Predicate[]::new));
+          };
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `Specification` kết hợp `count` query khi phân trang + `fetch`:** Nếu viết `root.fetch("items")` thẳng trong `Specification`, Hibernate sẽ báo lỗi `query specified join fetching, but the owner of the fetched association was not present in the select list` ở câu `SELECT COUNT(*)`! Phải kiểm tra `query.getResultType() != Long.class` trước khi gọi `root.fetch(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế bulk update hoặc delete bằng HQL và xử lý sự lệch trạng thái của persistence context sau đó ra sao?"
+        knowledge: "Đặc trưng của HQL Bulk Update/Delete (executeUpdate): gửi thẳng lệnh DML xuống DB, bỏ qua First-Level Cache, dirty checking, @Version tự động và cascade; do đó cần flush trước khi gọi và clear() Persistence Context sau khi chạy để tránh entity cũ lệch DB."
+        answer: |
+          **1. Trả lời trực diện**
+          HQL Bulk Update/Delete (`executeUpdate()`) gửi thẳng câu SQL `UPDATE`/`DELETE` xuống database và **bỏ qua hoàn toàn Persistence Context (First-Level Cache), `@Version` tự động lẫn `Cascade`**; vì vậy phải **`flush()` trước khi chạy** (để không mất thay đổi đang chờ) và **`clear()` Persistence Context ngay sau đó** (hoặc dùng `clearAutomatically = true` trong Spring Data JPA).
+
+          **2. Giải thích cơ chế & rủi ro lệch trạng thái**
+          * Nếu trước khi gọi bulk update bạn đã tải `Order(id=1, status="PENDING")` vào Persistence Context, sau đó chạy `UPDATE Order o SET o.status = 'EXPIRED' WHERE ...`, DB đã đổi thành `'EXPIRED'` nhưng trong bộ nhớ Session biến `order` vẫn giữ `'PENDING'`! Nếu hàm tiếp tục đọc `em.find(Order.class, 1L)` hoặc kết thúc TX có dirty checking, dữ liệu cũ trong Session có thể gây sai logic hoặc ghi đè lại DB.
+          * Ngoài ra, bulk `UPDATE` **không tự tăng `@Version`** (phải viết `SET o.status = :st, o.version = o.version + 1` trong HQL nếu có `@Version`), và bulk `DELETE` **không chạy `CascadeType.REMOVE`**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Cách 1 (JPA thuần):
+          em.flush(); // Đẩy các thay đổi trước đó xuống DB
+          int updated = em.createQuery("UPDATE Order o SET o.status = 'EXPIRED' WHERE o.expiresAt < :now")
+                  .setParameter("now", Instant.now()).executeUpdate();
+          em.clear(); // Xóa bản sao cũ trong First-Level Cache để các lệnh đọc sau lấy đúng từ DB
+
+          // Cách 2 (Spring Data JPA):
+          @Modifying(flushAutomatically = true, clearAutomatically = true)
+          @Query("UPDATE Order o SET o.status = 'EXPIRED' WHERE o.expiresAt < :now")
+          int expireOldOrders(@Param("now") Instant now);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên mất thay đổi chưa lưu khi dùng `clearAutomatically = true`:** Nếu trước khi gọi `@Modifying(clearAutomatically = true)` bạn có sửa một entity *khác* chưa flush, lệnh `clear()` sẽ xóa sạch thay đổi đó nếu không bật kèm `flushAutomatically = true`!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Cơ chế cache trong Hibernate"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt cache cấp một, cache cấp hai và query cache theo phạm vi, vòng đời và điều kiện vô hiệu ra sao?"
+        knowledge: "Phân biệt 3 tầng cache Hibernate: First-Level Cache (bắt buộc gắn với Session/transaction), Second-Level Cache (tùy chọn cấp SessionFactory dùng chung giữa các Session cho entity/collection theo ID) và Query Cache (lưu danh sách ID kết quả truy vấn theo tham số, phụ thuộc UpdateTimestampsCache)."
+        answer: |
+          **1. Trả lời trực diện**
+          **First-Level Cache** là bộ nhớ đệm bắt buộc gắn theo từng `Session` (mất khi đóng Session), **Second-Level Cache** là cache tùy chọn cấp `SessionFactory` dùng chung toàn ứng dụng cho entity/collection theo ID, còn **Query Cache** lưu danh sách ID kết quả của truy vấn (phụ thuộc tham số và bị vô hiệu hóa mỗi khi bảng liên quan có ghi mới).
+
+          **2. Giải thích cơ chế & bảng so sánh**
+          | Tiêu chí | First-Level Cache (1LC) | Second-Level Cache (2LC) | Query Cache |
+          | :--- | :--- | :--- | :--- |
+          | **Phạm vi & Vòng đời** | 1 `Session` / 1 Transaction | Toàn `SessionFactory` (nhiều Session) | Toàn `SessionFactory` (đi kèm 2LC) |
+          | **Trạng thái mặc định** | **Luôn bật**, không thể tắt | Tắt mặc định (`use_second_level_cache`) | Tắt mặc định (`use_query_cache`) |
+          | **Dữ liệu lưu** | Instance Entity đang Managed | Dữ liệu tách rời (dehydrated state) theo ID | Chuỗi `(HQL + params) -> List<ID>` |
+          | **Vô hiệu hóa (Eviction)** | `clear()`, `evict()`, đóng Session | Khi SessionFactory cập nhật/xóa ID đó hoặc TTL | `UpdateTimestampsCache` mỗi khi bảng nguồn có `INSERT/UPDATE/DELETE` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          spring.jpa.properties:
+            hibernate.cache.use_second_level_cache: true
+            hibernate.cache.use_query_cache: true
+            hibernate.cache.region.factory_class: org.hibernate.cache.jcache.JCacheRegionFactory
+          ```
+          ```java
+          // Bật cache cho từng query cụ thể (chỉ hiệu quả với bảng ít ghi)
+          em.createQuery("SELECT c FROM Country c", Country.class)
+            .setHint("org.hibernate.cacheable", true).getResultList();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy bật Query Cache mà quên bật 2LC cho Entity:** Query Cache chỉ lưu **danh sách ID**, nên nếu entity đó không được cache ở 2LC, mỗi lần Query Cache hit lại gây ra **N câu `SELECT ... WHERE id = ?`** cực chậm!
+          * Query Cache bị vô hiệu hóa toàn cục theo bảng mỗi khi có bất kỳ lệnh ghi nào xuống bảng đó (`UpdateTimestampsCache`), nên bảng ghi thường xuyên sẽ có tỷ lệ hit rất thấp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn entity nào được cache cấp hai và thiết lập chính sách nhất quán khi dữ liệu thay đổi thường xuyên như thế nào?"
+        knowledge: "Tiêu chí chọn dữ liệu cho Second-Level Cache (dữ liệu tham chiếu đọc rất nhiều, ít ghi, không quá lớn) và chiến lược đồng bộ (READ_ONLY, NONSTRICT_READ_WRITE, READ_WRITE dùng soft-lock, TRANSACTIONAL) tùy tần suất cập nhật và yêu cầu nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ đưa vào **Second-Level Cache (2LC)** các entity tham chiếu **đọc cực nhiều, ít thay đổi, kích thước vừa phải** (như `Country`, `Currency`, `PlanConfig`), tuyệt đối không cache bảng giao dịch thay đổi liên tục; và chọn `CacheConcurrencyStrategy` theo mức độ chấp nhận sai lệch và tần suất ghi.
+
+          **2. Giải thích cơ chế & so sánh chiến lược nhất quán**
+          | Chiến lược | Cơ chế đồng bộ | Khi nào dùng |
+          | :--- | :--- | :--- |
+          | **`READ_ONLY`** | Không khóa, cấm mọi `UPDATE`/`DELETE` | Dữ liệu tĩnh bất biến (danh mục quốc gia, mã lỗi) — nhanh nhất |
+          | **`NONSTRICT_READ_WRITE`** | Cập nhật cache sau commit, không soft-lock | Dữ liệu rất hiếm sửa và chấp nhận đọc lệch ngắn trong tích tắc |
+          | **`READ_WRITE`** | Đặt **soft-lock** lúc cập nhật để chuyển người đọc sang DB cho đến khi commit xong | Dữ liệu có thể sửa thỉnh thoảng nhưng cần nhất quán `READ_COMMITTED` |
+          | **`TRANSACTIONAL`** | Tham gia giao dịch phân tán JTA/XA | Môi trường JTA cần nhất quán giao dịch chặt với cache |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Entity
+          @jakarta.persistence.Cacheable
+          @org.hibernate.annotations.Cache(usage = CacheConcurrencyStrategy.READ_WRITE, region = "currencies")
+          public class CurrencyRateConfig {
+              @Id private String code;
+              private int minorUnitDigits;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng 2LC cục bộ (như Ehcache local) khi deploy nhiều pod/instance:** Nếu Pod A cập nhật entity và cập nhật 2LC trong RAM của Pod A, Pod B không biết và tiếp tục phục vụ dữ liệu cũ trừ khi dùng **distributed cache** (Redis/Infinispan/Hazelcast) hoặc invalidation bus.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích nguy cơ dữ liệu cũ khi ứng dụng khác cập nhật trực tiếp bảng đang được Hibernate cache ra sao?"
+        knowledge: "Rủi ro Stale Data (dữ liệu cũ) khi hệ thống bên ngoài hoặc native SQL/bulk update sửa bảng mà không đi qua SessionFactory quản lý 2nd-level cache: cache không nhận được tín hiệu vô hiệu hóa, dẫn tới đọc dữ liệu lỗi thời cho tới khi hết TTL hoặc evict thủ công."
+        answer: |
+          **1. Trả lời trực diện**
+          Second-Level Cache của Hibernate chỉ biết các thay đổi đi qua chính `SessionFactory` quản lý nó; nếu một dịch vụ khác, script DBA hoặc `Native SQL` cập nhật trực tiếp bảng DB, cache **không nhận được tín hiệu xóa/cập nhật** và sẽ tiếp tục trả về **dữ liệu cũ (stale data)** cho tới khi hết TTL hoặc bị evict thủ công.
+
+          **2. Giải thích cơ chế & biện pháp phòng ngừa**
+          * **Tại sao xảy ra stale data:** Hibernate hook sự kiện vô hiệu hóa cache vào vòng đời flush của `Session`/`ActionQueue` và HQL bulk update (Hibernate biết bảng nào bị đụng). Nhưng DB trigger, cron SQL ngoài, hoặc một service Python/Go khác ghi vào cùng bảng sẽ hoàn toàn nằm ngoài tầm quan sát của `SessionFactory`.
+          * **Cách xử lý thực tế:**
+            1. **Không bật 2LC** cho bảng có nhiều ứng dụng cùng ghi (shared-database writer).
+            2. Đặt **TTL (Time-To-Live)** đủ ngắn ở tầng cache provider để giới hạn cửa sổ dữ liệu cũ.
+            3. Với bulk Native SQL chạy từ chính ứng dụng, gọi `sessionFactory.getCache().evictEntityData(MyEntity.class)` (hoặc `evictAllRegions()`) sau khi commit.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sau khi chạy Native SQL/Stored Procedure thay đổi bảng tham chiếu đang bật 2LC:
+          em.createNativeQuery("UPDATE tax_rules SET rate = 0.08 WHERE region = 'VN'").executeUpdate();
+          sessionFactory.getCache().evictEntityData(TaxRule.class);
+          sessionFactory.getCache().evictQueryRegion("taxRulesQuery");
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy phân quyền cache vùng:** Khi kiểm tra trên production, luôn đo `SecondLevelCacheHitCount` vs `MissCount` và kiểm kê rõ **mọi nguồn ghi (writers)** vào bảng trước khi quyết định bật `@Cache` cho một entity.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "JDBC batching và xử lý dữ liệu lớn"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế cơ chế ghi hàng loạt với JDBC batching của Hibernate và kiểm tra tác động của khóa sinh tự động như thế nào?"
+        knowledge: "Cấu hình JDBC Batching trong Hibernate (hibernate.jdbc.batch_size, order_inserts, order_updates, batch_versioned_data) và điều kiện tiên quyết là chiến lược sinh ID không dùng IDENTITY để Hibernate gom nhiều lệnh DML vào một lần gửi JDBC."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kích hoạt JDBC Batching hiệu quả, phải cấu hình `hibernate.jdbc.batch_size` (ví dụ `50`) kèm `order_inserts=true`, `order_updates=true`, và **bắt buộc dùng `SEQUENCE` (với `allocationSize >= batch_size`) hoặc ID tự gán**, tuyệt đối không dùng `GenerationType.IDENTITY`.
+
+          **2. Giải thích cơ chế & các tham số bắt buộc**
+          * **Tại sao `IDENTITY` vô hiệu hóa batching:** `IDENTITY` buộc DB sinh ID khi chạy từng `INSERT`, nên Hibernate không thể trì hoãn gom câu lệnh vào `PreparedStatement.addBatch()`.
+          * **Tại sao cần `order_inserts` và `order_updates`:** Nếu bạn xen kẽ `persist(order)` rồi `persist(orderItem)` trong vòng lặp, thiếu `order_inserts=true` sẽ khiến Hibernate ngắt batch liên tục mỗi khi đổi loại bảng! Bật cờ này giúp Hibernate gom tất cả `INSERT INTO orders` lại với nhau rồi mới tới `INSERT INTO order_items`.
+          * **`batch_versioned_data=true`:** Cho phép batch cả các entity có `@Version` (một số JDBC driver cũ không trả về row count từng phần tử trong batch nên mặc định một số bản cũ thận trọng).
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          spring.jpa.properties.hibernate:
+            jdbc.batch_size: 50
+            order_inserts: true
+            order_updates: true
+            jdbc.batch_versioned_data: true
+          ```
+          ```properties
+          # Với PostgreSQL JDBC driver, bật rewrite để tăng tốc multi-row insert đáng kể:
+          spring.datasource.hikari.data-source-properties.reWriteBatchedInserts=true
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Cách kiểm chứng batching thực sự chạy:** Bật log `org.hibernate.orm.jdbc.batch=TRACE` hoặc kiểm tra `Statistics.getPrepareStatementCount()` / log `datasource-proxy` (`batchSize:50`) — không nhìn `org.hibernate.SQL` thuần vì `org.hibernate.SQL` vẫn in từng câu SQL rời dù chúng được gửi chung 1 batch!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giới hạn kích thước persistence context khi nhập hàng chục nghìn bản ghi để tránh tăng bộ nhớ do entity được quản lý ra sao?"
+        knowledge: "Quản lý bộ nhớ khi xử lý hàng loạt bằng Session chuẩn: mọi entity sau persist/merge đều bị giữ trong Persistence Context gây phình heap và chậm dirty checking, cần định kỳ gọi flush() và clear() theo từng chu kỳ kích thước bằng batch_size."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhập hàng chục nghìn bản ghi qua `EntityManager`/`Session` chuẩn, mọi entity đã `persist()` đều bị giữ lại trong First-Level Cache và snapshot map; cần **gọi `em.flush()` theo sau bởi `em.clear()` sau mỗi `batch_size` bản ghi** (ví dụ mỗi 50 bản ghi) để giải phóng heap và giữ thời gian dirty checking ở mức hằng số.
+
+          **2. Giải thích cơ chế**
+          * **Tác hại nếu không `clear()`:** Nếu chèn `50.000` entity trong một vòng `for` mà không `clear()`, Persistence Context giữ cả `50.000` object + `50.000` bản chụp snapshot. Mỗi lần `flush()` lại quét lại hàng chục nghìn entity khiến CPU tăng theo hàm bậc hai `O(N^2)` và dễ sập `OutOfMemoryError`.
+          * **Quy trình chuẩn:** Đếm `i` từ `1`; mỗi khi `i % batchSize == 0`, gọi `em.flush()` (đẩy batch JDBC xuống DB) rồi `em.clear()` (làm trống Persistence Context cho GC thu hồi toàn bộ 50 entity vừa xử lý).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          int batchSize = 50;
+          for (int i = 0; i < records.size(); i++) {
+              em.persist(toEntity(records.get(i)));
+              if ((i + 1) % batchSize == 0) {
+                  em.flush(); // Đẩy đủ 1 batch JDBC
+                  em.clear(); // Giải phóng 50 entity khỏi First-Level Cache!
+              }
+          }
+          em.flush();
+          em.clear();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy mất tham chiếu Managed sau `clear()`:** Sau `em.clear()`, mọi entity đã lấy trước vòng lặp (như một `BatchJob` hoặc `Category` cha) cũng trở thành **Detached**. Hoặc chỉ giữ `id` của cha và dùng `em.getReference(Category.class, catId)` (không tốn `SELECT`) khi cần gắn quan hệ, hoặc xử lý từng chunk trong một `TransactionTemplate` nhỏ để không giữ transaction DB mở quá lâu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn cân nhắc sử dụng StatelessSession hoặc truy vấn streaming cho tác vụ xử lý dữ liệu lớn dựa trên giới hạn tính năng nào?"
+        knowledge: "Cân nhắc dùng StatelessSession (không có Persistence Context/1st-level cache, không dirty checking, không cascade, không 2nd-level cache) và ScrollableResults/Stream (kèm fetch_size JDBC) để đọc-ghi dữ liệu lớn với bộ nhớ O(1)."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **`StatelessSession`** và truy vấn streaming (`ScrollableResults` / `Stream` kèm `jdbc.fetch_size`) cho các job ETL/batch đọc-ghi hàng trăm nghìn dòng cần bộ nhớ **`O(1)`**, khi bạn chấp nhận đánh đổi **không có First-Level Cache, không dirty checking, không lazy loading và không cascade**.
+
+          **2. Giải thích cơ chế & bảng giới hạn tính năng**
+          | Tính năng | `Session` chuẩn | `StatelessSession` |
+          | :--- | :--- | :--- |
+          | **Persistence Context / 1LC** | Có (cần `flush`/`clear` thủ công) | **Không** (bộ nhớ `O(1)`) |
+          | **Dirty Checking** | Tự động khi flush | **Không** (phải gọi `stateless.update(entity)` tường minh) |
+          | **Lazy Loading / Cascade** | Có hỗ trợ | **Không** (chạm vào lazy relation ngoài query sẽ lỗi; không tự cascade) |
+          | **2nd-Level Cache / Listener** | Có tương tác | **Bỏ qua hoàn toàn** 2LC và entity listeners |
+
+          * **Streaming đọc dữ liệu lớn:** Với PostgreSQL/MySQL, cần đặt `fetchSize` hợp lý (ví dụ `500` trên PostgreSQL yêu cầu `autoCommit = false` bên trong `@Transactional(readOnly = true)`) để JDBC driver không kéo toàn bộ triệu dòng `ResultSet` vào RAM cùng lúc trước khi stream.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          try (StatelessSession ss = sessionFactory.openStatelessSession()) {
+              Transaction tx = ss.beginTransaction();
+              try (ScrollableResults<Invoice> cursor = ss.createQuery("FROM Invoice i WHERE i.archived = false", Invoice.class)
+                      .setFetchSize(500).scroll(ScrollMode.FORWARD_ONLY)) {
+                  while (cursor.next()) {
+                      Invoice inv = cursor.get();
+                      inv.markArchived();
+                      ss.update(inv); // Phải gọi update() tường minh vì không có dirty checking
+                  }
+              }
+              tx.commit();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy quên tắt `autoCommit` khi stream PostgreSQL:** Trên PostgreSQL JDBC driver, `setFetchSize(500)` bị **bỏ qua hoàn toàn** nếu `autoCommit = true` — driver vẫn tải hết toàn bộ bảng vào heap JVM rồi mới trả về `Stream`! Luôn bọc hàm streaming trong `@Transactional(readOnly = true)`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kết nối, proxy, custom mapping và tiến hóa schema"
+    questions:
+      - index: 0
+        question: "Bạn giải thích cách Hibernate sử dụng connection pool, thời điểm lấy kết nối và rủi ro của transaction kéo dài như thế nào?"
+        knowledge: "Cơ chế quản lý kết nối của Hibernate (ConnectionAcquisitionMode / AS_NEEDED, DELAYED_ACQUISITION_AND_RELEASE): thời điểm mượn kết nối từ pool (HikariCP) và hệ quả của transaction dài (như gọi API ngoài trong transaction) làm giữ kết nối gây nghẽn toàn hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+          Hibernate sử dụng chế độ mặc định **`DELAYED_ACQUISITION_AND_RELEASE`** — chỉ mượn kết nối JDBC từ HikariCP khi thực sự phát câu SQL đầu tiên và **giữ nguyên kết nối đó cho tới khi transaction kết thúc (`commit`/`rollback`)**; vì vậy mọi transaction kéo dài (như gọi REST API ngoài) sẽ giữ nghẽn connection pool toàn hệ thống.
+
+          **2. Giải thích cơ chế & giải pháp giảm thời gian giữ kết nối**
+          * **Thời điểm mượn kết nối:** Mở `@Transactional` với Spring + HikariCP kết hợp `spring.datasource.hikari.auto-commit=false` và `hibernate.connection.provider_disables_autocommit=true` giúp Hibernate **trì hoãn** việc lấy kết nối từ pool cho đến khi câu SQL đầu tiên chạy (nhưng một khi đã lấy trong transaction ghi, kết nối bị giữ đến hết transaction!).
+          * **Rủi ro lớn nhất:** Gọi dịch vụ thanh toán mất `2 giây` bên trong `@Transactional` làm 1 kết nối DB nằm im suốt 2 giây; với pool `10` kết nối và 10 request đồng thời, toàn bộ ứng dụng treo cứng chờ `connection-timeout`.
+          * **Cách khắc phục:** Tách tác vụ gọi mạng ra khỏi `@Transactional` hoặc dùng `@TransactionalEventListener` / Outbox; giữ transaction DB thuần túy chỉ vài mili-giây.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # Giúp Hibernate không tốn 1 lần gọi setAutoCommit(false) khi lấy connection từ HikariCP
+          spring.datasource.hikari.auto-commit: false
+          spring.jpa.properties.hibernate.connection.provider_disables_autocommit: true
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy kinh điển với Spring `@Transactional`:** Nếu bạn đặt `@Transactional` ở method ngoài cùng chỉ để kiểm tra cache Redis hoặc validate input rồi mới gọi HTTP ra ngoài mà không chạy SQL nào trước đó, Hibernate vẫn có thể mượn connection ngay khi Spring `JpaTransactionManager` khởi tạo giao dịch trừ khi bật cấu hình trì hoãn (`LazyConnectionDataSourceProxy` kết hợp `provider_disables_autocommit=true`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết lập timeout, read-only và cơ chế hủy công việc để tránh truy vấn Hibernate chiếm tài nguyên quá lâu ra sao?"
+        knowledge: "Các cơ chế giới hạn tài nguyên truy vấn: thiết lập query timeout (jakarta.persistence.query.timeout), transaction timeout, đánh dấu giao dịch/truy vấn readOnly (bỏ qua dirty checking và tối ưu read-only hint) và cơ chế cancel statement."
+        answer: |
+          **1. Trả lời trực diện**
+          Bảo vệ tài nguyên DB bằng 3 lớp kiểm soát: đặt **`jakarta.persistence.query.timeout`** (gửi `Statement.setQueryTimeout` để hủy query treo), đặt **`@Transactional(timeout = ...)`** giới hạn tổng thời gian giao dịch, và gắn **`readOnly = true`** cho luồng đọc để bỏ qua snapshot dirty checking.
+
+          **2. Giải thích cơ chế từng lớp**
+          * **Query Timeout (`jakarta.persistence.query.timeout`):** Ánh xạ xuống JDBC `Statement.setQueryTimeout(seconds)` (lưu ý một số driver tính theo giây, Hibernate 6 chuẩn hóa millisecond qua `jakarta.persistence.query.timeout`). Khi quá hạn, driver gửi lệnh hủy `Statement.cancel()` xuống DB.
+          * **DB-level Statement Timeout (bảo vệ sâu hơn):** Với PostgreSQL, cấu hình thêm `SET LOCAL statement_timeout = '3000'` hoặc tham số `options=-c%20statement_timeout=3000` trên JDBC URL để ngay cả query kẹt phía DB cũng tự cắt.
+          * **`@Transactional(readOnly = true)`:** Đặt `FlushMode.MANUAL` trên Hibernate `Session`, bỏ qua tạo snapshot dirty checking và (khi kết hợp `LazyConnectionDataSourceProxy`/routing) có thể điều hướng sang **Read Replica**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Transactional(readOnly = true, timeout = 5)
+          public List<Order> findRecentOrders() {
+              return em.createQuery("SELECT o FROM Order o ORDER BY o.createdAt DESC", Order.class)
+                      .setHint("jakarta.persistence.query.timeout", 3000) // 3000 ms
+                      .setHint("org.hibernate.readOnly", true)
+                      .setMaxResults(100)
+                      .getResultList();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiểu nhầm `@Transactional(timeout = 5)`:** Timeout của Spring Transaction chỉ kiểm tra khi **mỗi statement mới bắt đầu** hoặc lúc kết thúc; nếu một câu SQL đơn lẻ chạy kẹt 60 giây trong DB, `@Transactional(timeout = 5)` không ngắt được giữa chừng nếu thiếu `query.timeout` hoặc `statement_timeout` ở tầng DB!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá tác động của lazy proxy và bytecode enhancement đối với khả năng truy cập thuộc tính cũng như kiểm thử như thế nào?"
+        knowledge: "Tác động của Hibernate Lazy Proxy (tạo lớp con động lúc runtime qua ByteBuddy, không hỗ trợ final class/method, cần cẩn thận instanceof/unproxy) so với Bytecode Enhancement (hỗ trợ lazy cho thuộc tính cơ bản, tối ưu dirty tracking mà không cần proxy lớp con)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Lazy Proxy mặc định** tạo lớp con động qua ByteBuddy nên cấm dùng `final` trên Entity/method và dễ gây bẫy với `getClass()`/`instanceof` trên kế thừa, còn **Bytecode Enhancement** sửa trực tiếp bytecode lúc biên dịch để hỗ trợ lazy cho từng cột nặng (như BLOB) và dirty tracking `O(1)` mà không cần bọc proxy lớp con.
+
+          **2. Giải thích cơ chế & so sánh**
+          | Tiêu chí | Runtime Lazy Proxy (Mặc định) | Bytecode Enhancement (Compile-time) |
+          | :--- | :--- | :--- |
+          | **Cơ chế** | ByteBuddy sinh subclass kế thừa Entity lúc runtime | Plugin Maven/Gradle sửa trực tiếp `.class` lúc build |
+          | **Lazy cho cột cơ bản (`@Basic(fetch=LAZY)`)** | **Không hỗ trợ** thực sự nếu không enhance | **Hỗ trợ tốt** (như cột `byte[]` hoặc `TEXT` lớn) |
+          | **Ràng buộc `final` & Đa hình** | Cấm `final class/method`; `getClass()` trả lớp proxy | Không dùng subclass proxy -> giảm rắc rối `instanceof` |
+          | **Kiểm thử (Testing)** | Test đơn giản, không cần bước plugin build | Cần cấu hình plugin build chạy trước khi chạy test trong IDE/CI |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khi làm việc với Lazy Proxy của đa hình (kế thừa), luôn unproxy trước khi ép kiểu!
+          Payment unproxied = (Payment) Hibernate.unproxy(order.getPayment());
+          if (unproxied instanceof CardPayment card) {
+              // An toàn: nếu không unproxy, order.getPayment() là Payment$HibernateProxy -> instanceof CardPayment trả FALSE!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy `instanceof` trên quan hệ đa hình `LAZY`:** Nếu `Order` có `@ManyToOne(fetch = LAZY) Payment payment`, `order.getPayment()` trả về `Payment$HibernateProxy`, nên `payment instanceof CardPayment` trả về **`false`** dù DB lưu `CardPayment`! Luôn gọi `Hibernate.unproxy(...)` trước khi pattern-matching.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng AttributeConverter hoặc kiểu mapping tùy chỉnh để lưu enum và giá trị nghiệp vụ ổn định khi mã thay đổi ra sao?"
+        knowledge: "Sử dụng AttributeConverter<EntityAttr, DbColumn> (hoặc @JdbcTypeCode/UserType của Hibernate) để tách biệt biểu diễn enum/value object trong Java với mã lưu ổn định ở DB (tránh @Enumerated(EnumType.ORDINAL) dễ hỏng khi đổi thứ tự enum)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối tránh `@Enumerated(EnumType.ORDINAL)` vì dễ sai lệch toàn bộ dữ liệu cũ khi thêm hoặc đổi vị trí phần tử enum; hãy dùng **`AttributeConverter<MyEnum, String/Integer>`** (kèm `@Converter(autoApply = true)`) để gắn mỗi giá trị enum với một **mã DB bất biến** ngay cả khi đổi tên biến enum trong Java.
+
+          **2. Giải thích cơ chế & lợi ích**
+          * **`EnumType.ORDINAL`:** Lưu số thứ tự `0, 1, 2`. Chỉ cần chèn một enum mới vào giữa danh sách là toàn bộ dữ liệu cũ đọc lên bị lệch nghĩa!
+          * **`EnumType.STRING`:** An toàn hơn `ORDINAL` nhưng vẫn bị khóa chặt vào tên hằng số Java — nếu refactor đổi tên `PENDING` -> `AWAITING_PAYMENT`, dữ liệu cũ trong DB sẽ ném `IllegalArgumentException`.
+          * **`AttributeConverter`:** Tách rời hoàn toàn tên hằng số Java (`AWAITING_PAYMENT`) với mã cố định lưu trong DB (`"PND"` hoặc `10`), đồng thời tái sử dụng dễ dàng cho Value Object (như `Email`, `MoneyCurrency`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public enum OrderStatus {
+              AWAITING_PAYMENT("PND"), PAID("PD");
+              private final String dbCode;
+              OrderStatus(String dbCode) { this.dbCode = dbCode; }
+              public String dbCode() { return dbCode; }
+          }
+
+          @Converter(autoApply = true)
+          public class OrderStatusConverter implements AttributeConverter<OrderStatus, String> {
+              @Override public String convertToDatabaseColumn(OrderStatus attr) { return attr == null ? null : attr.dbCode(); }
+              @Override public OrderStatus convertToEntityAttribute(String dbData) {
+                  if (dbData == null) return null;
+                  return Arrays.stream(OrderStatus.values()).filter(s -> s.dbCode().equals(dbData)).findFirst()
+                          .orElseThrow(() -> new IllegalArgumentException("Unknown code: " + dbData));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy khi viết HQL với `AttributeConverter`:** Trong HQL/JPQL, luôn truyền tham số bằng **kiểu Java (`OrderStatus.PAID`)** chứ không truyền chuỗi thô `"PD"`, để Hibernate tự gọi `convertToDatabaseColumn` khi bind tham số.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế chiến lược thay đổi schema khi một phiên bản entity mới phải hoạt động cùng ứng dụng đang chạy phiên bản cũ như thế nào?"
+        knowledge: "Chiến lược tiến hóa schema tương thích với Hibernate khi rolling deploy: tránh dựa vào hbm2ddl.auto=update trên production, dùng công cụ migration (Flyway/Liquibase) theo mẫu expand-and-contract để entity phiên bản cũ và mới cùng chạy an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Không dùng `hbm2ddl.auto=update` trên production; quản lý mọi thay đổi bằng Flyway/Liquibase theo **chiến lược Expand-and-Contract** gồm nhiều pha để **cả entity phiên bản cũ (N) và mới (N+1) cùng đọc-ghi được trên cùng một schema** trong lúc rolling deployment.
+
+          **2. Giải thích cơ chế các pha Expand-and-Contract**
+          Giả sử cần đổi tên cột `full_name` -> `display_name` hoặc thêm cột `NOT NULL`:
+          1. **Pha Expand (Migration 1):** Thêm cột mới `display_name` ở trạng thái **`NULLABLE`** (hoặc có `DEFAULT`), chưa xóa `full_name`. Pod cũ (v1) vẫn chạy bình thường.
+          2. **Pha Dual-Write & Backfill (App v2):** Deploy App v2 đọc ưu tiên `display_name` (fallback sang `full_name` nếu null) và ghi đồng thời cả 2 cột; chạy batch backfill các dòng cũ.
+          3. **Pha Contract (Migration 2 + App v3):** Chỉ sau khi toàn bộ pod v1 đã tắt và dữ liệu backfill xong 100%, mới đặt `NOT NULL` lên `display_name` và xóa cột `full_name`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # Production: CHỈ validate schema, tuyệt đối không để Hibernate tự sửa bảng!
+          spring.flyway.enabled: true
+          spring.jpa.hibernate.ddl-auto: validate
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng `ddl-auto: validate` khi Rolling Deploy:** Nếu Migration 1 chỉ *thêm cột mới* (chưa xóa cột cũ), Hibernate `ddl-auto: validate` ở App v1 cũ **vẫn khởi động thành công** (vì validate chỉ kiểm tra các cột được Entity map có tồn tại hay không, không cấm DB có thêm cột mới)! Nhờ vậy v1 và v2 cùng sống chung an toàn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Chẩn đoán lỗi, tối ưu SQL, kiểm thử và vận hành"
+    questions:
+      - index: 0
+        question: "Khi Hibernate báo lỗi mapping lúc khởi động, bạn kiểm tra annotation, quan hệ, tên cột và kiểu dữ liệu theo thứ tự nào?"
+        knowledge: "Quy trình chẩn đoán lỗi mapping lúc khởi tạo SessionFactory: kiểm tra theo thứ tự cấu hình quét @Entity, chữ ký constructor không tham số, @Id và chiến lược sinh khóa, tên bảng/cột và dialect, phía sở hữu mappedBy/@JoinColumn, và độ khớp kiểu dữ liệu với DDL."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi `SessionFactory` báo lỗi mapping lúc khởi động, tôi kiểm tra theo thứ tự từ cấu trúc cơ bản đến chi tiết: **(1) Quét `@Entity` & constructor không tham số -> (2) `@Id` & generator -> (3) Tham chiếu `mappedBy` / `@JoinColumn` -> (4) Tên bảng/cột, Dialect và đối chiếu kiểu DDL trong `SchemaManagementException`**.
+
+          **2. Giải thích quy trình 4 bước xử lý nhanh**
+          1. **Cấu trúc Entity:** Kiểm tra entity có nằm trong `@EntityScan` không, có `protected`/`public` no-arg constructor không, và class có bị đánh dấu `final` không.
+          2. **Định danh (`@Id`):** Kiểm tra thiếu `@Id`, sai tên `sequenceName` trong `@SequenceGenerator`, hoặc thiếu `equals`/`hashCode`/`Serializable` trên `@IdClass`/`@EmbeddedId`.
+          3. **Quan hệ (`AnnotationException`):** Kiểm tra `mappedBy` có trỏ đúng tên **field Java** (không phải tên cột DB!) ở phía sở hữu không, có bị đặt `mappedBy` cả 2 chiều hay trùng `@JoinColumn(name=...)` thiếu `insertable=false, updatable=false` không.
+          4. **Đối chiếu DDL (`Schema-validation`):** Đọc đúng dòng `missing table` / `missing column` / `wrong column type` trong log `ddl-auto: validate` để kiểm tra `PhysicalNamingStrategy` (camelCase -> snake_case), từ khóa SQL dự phòng và độ khớp kiểu (`BIGINT` vs `INT`, `NUMERIC(19,2)` vs `DOUBLE`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Lỗi hay gặp: mappedBy trỏ tên cột SQL "order_id" thay vì tên field Java "order" -> AnnotationException!
+          @OneToMany(mappedBy = "order") // ĐÚNG: khớp với `private Order order;` ở lớp con
+          private List<OrderItem> items;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy lệch kiểu `validate` giữa `columnDefinition` và Flyway:** Tránh lạm dụng `columnDefinition = "VARCHAR(32)"` trên `@Column` vì khi chạy test hoặc đổi dialect, `ddl-auto: validate` rất dễ báo `found [bpchar], but expecting [varchar(32)]` (đặc biệt giữa `CHAR` và `VARCHAR`, hay `SMALLINT` vs `INTEGER`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn cấu hình log SQL, bind parameter và thống kê Hibernate để chẩn đoán hiệu năng mà không để lộ dữ liệu nhạy cảm như thế nào?"
+        knowledge: "Cấu hình quan sát Hibernate an toàn trên môi trường chẩn đoán: bật logging SQL qua logger (org.hibernate.SQL) hoặc datasource proxy thay vì stdout show_sql, chỉ bật log bind parameter (org.hibernate.orm.jdbc.bind) ở môi trường kiểm thử/có lọc che dữ liệu nhạy cảm PII."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối **không dùng `spring.jpa.show-sql=true`** (vì ghi thẳng ra `System.out` không kiểm soát được log level); hãy dùng logger **`org.hibernate.SQL=DEBUG`** (hoặc `datasource-proxy`) và **chỉ bật log bind parameter (`org.hibernate.orm.jdbc.bind`) ở local/test** hoặc qua bộ lọc che giấu PII để không rò rỉ mật khẩu, CCCD, số thẻ vào log production.
+
+          **2. Giải thích cơ chế & cấu hình an toàn theo môi trường**
+          * **Local / Integration Test:** Bật `org.hibernate.SQL=DEBUG`, `org.hibernate.orm.jdbc.bind=TRACE` (Hibernate 6; bản 5 dùng `org.hibernate.type.descriptor.sql.BasicBinder`), `hibernate.format_sql=true` và `hibernate.generate_statistics=true` để xem rõ từng tham số `?` và đếm số câu SQL.
+          * **Production:** Tắt hoàn toàn `bind` parameter log! Chỉ thu thập metric tổng hợp qua Micrometer (`hibernate.query.executions`, `hibernate.sessions.open`) và log các câu SQL chậm vượt ngưỡng (`hibernate.session.events.log.LOG_QUERIES_SLOWER_THAN_MS=200`) chỉ chứa khung SQL `?` (không kèm giá trị tham số nhạy cảm).
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # Cấu hình chẩn đoán an toàn cho production (chỉ log khung SQL chậm > 200ms, KHÔNG log bind value PII)
+          spring.jpa.properties.hibernate.session.events.log.LOG_QUERIES_SLOWER_THAN_MS: 200
+          logging.level.org.hibernate.SQL: WARN
+          logging.level.org.hibernate.orm.jdbc.bind: OFF
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy hiệu năng của `generate_statistics=true`:** Thống kê Hibernate thu thập số liệu bằng các bộ đếm nguyên tử có chi phí nhất định (~vài phần trăm CPU dưới tải cực cao), nên thường chỉ bật ở test/staging hoặc khi cần profile ngắn hạn chứ không nên bật kèm log chi tiết mặc định trên mọi node production.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kết hợp số câu SQL do Hibernate phát sinh với EXPLAIN của cơ sở dữ liệu để tối ưu truy vấn và index ra sao?"
+        knowledge: "Phương pháp tối ưu tổng thể SQL sinh bởi Hibernate: kết hợp thống kê số lượng câu SQL/thời gian chạy từ Hibernate Statistics với phân tích kế hoạch thực thi EXPLAIN ANALYZE của CSDL để sửa cả cách fetch ở ORM lẫn thiết kế chỉ mục ở DB."
+        answer: |
+          **1. Trả lời trực diện**
+          Tối ưu Hibernate gồm 2 bước bắt buộc nối tiếp nhau: đầu tiên giảm **số lượng câu SQL thừa ở tầng ORM** (diệt N+1, chuyển sang DTO projection, batching) qua Hibernate Statistics, sau đó lấy chính câu SQL cuối cùng chạy **`EXPLAIN (ANALYZE, BUFFERS)`** trên DB thật để xử lý **`Seq Scan`**, lỗi hàm bọc cột mất index hay lỗi `Sort` tốn bộ nhớ.
+
+          **2. Giải thích quy trình chẩn đoán kết hợp**
+          * **Bước 1 (Tầng ORM - Số lượng SQL):** Kiểm tra `prepareStatementCount` / `datasource-proxy`. Nếu 1 API phát `51` câu SQL -> sửa ở ORM (`JOIN FETCH` / `@EntityGraph` / DTO Projection) xuống còn `1–2` câu.
+          * **Bước 2 (Tầng DB - Kế hoạch thực thi từng câu SQL):** Copy SQL do Hibernate sinh ra kèm tham số đại diện thực tế, chạy `EXPLAIN (ANALYZE, BUFFERS)` trên PostgreSQL (hoặc `EXPLAIN ANALYZE` trên MySQL 8) với dữ liệu kích thước giống production:
+            - Thấy `Seq Scan` trên bảng lớn -> kiểm tra thiếu index hoặc HQL viết `LOWER(o.email) = ...` làm mất index (sửa bằng functional index hoặc chuẩn hóa dữ liệu trước khi lưu).
+            - Thấy `Sort` lớn cho `ORDER BY` + `LIMIT` -> tạo composite index `(filter_col, sort_col DESC, id DESC)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```sql
+          -- Lấy SQL từ Hibernate log và đo bằng dữ liệu thật:
+          EXPLAIN (ANALYZE, BUFFERS)
+          SELECT o.id, o.order_code, o.total_amount
+          FROM app_orders o
+          WHERE o.customer_id = 42 AND o.status = 'PAID'
+          ORDER BY o.created_at DESC LIMIT 20;
+          -- Nếu thấy Seq Scan -> tạo composite index khớp thứ tự lọc và sort:
+          CREATE INDEX idx_orders_cust_status_created ON app_orders(customer_id, status, created_at DESC);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chạy `EXPLAIN` trên bảng test chỉ có 10 dòng:** Với 10 dòng, PostgreSQL luôn chọn `Seq Scan` nhanh hơn `Index Scan`; luôn đánh giá `EXPLAIN ANALYZE` trên tập dữ liệu đủ lớn (hàng chục/trăm nghìn dòng) và so sánh `Buffers: shared hit/read`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế kiểm thử tích hợp Hibernate để phát hiện lỗi flush, cascade, lazy loading và transaction bằng cơ sở dữ liệu thực như thế nào?"
+        knowledge: "Thiết kế Integration Test cho Hibernate: chạy trên CSDL đích thực tế (như Testcontainers) thay vì H2 khác biệt hành vi lock/dialect, tách transaction ghi và transaction kiểm chứng (hoặc flush+clear) để bắt đúng lỗi lazy loading, cascade và flush."
+        answer: |
+          **1. Trả lời trực diện**
+          Chạy integration test trên **Testcontainers đúng database sản xuất** (không dùng H2), tắt `@Transactional` bao ngoài khi test luồng HTTP/service commit thật, và **tách riêng transaction ghi với transaction kiểm chứng** (hoặc gọi `flush()` + `clear()` giữa Arrange/Act/Assert) để phơi bày toàn bộ lỗi lazy loading, cascade, dirty checking và ràng buộc DB.
+
+          **2. Giải thích cơ chế & các bẫy test thường che giấu lỗi**
+          * **Vì sao test hay "xanh giả":** Nếu dùng `@DataJpaTest` mặc định có `@Transactional` và quên `flush()` + `clear()`, toàn bộ `findById()` ở bước Assert đọc lại **đúng object trong First-Level Cache**, bỏ qua `SQL INSERT/UPDATE`, bỏ qua `LazyInitializationException` (vì Session vẫn mở!) và bỏ qua kiểm tra khóa `UNIQUE`/`FK`.
+          * **Cách thiết kế chuẩn:**
+            1. Dùng `PostgreSQLContainer` + `ddl-auto: validate` + Flyway chạy từ đầu.
+            2. Dùng `TransactionTemplate` (hoặc gọi qua HTTP `MockMvc` với `open-in-view=false`) để transaction thực sự **commit và đóng Session** trước khi Assert.
+            3. Kết hợp assert số câu SQL (`hibernate.generate_statistics=true` hoặc `SQLStatementCountValidator`) để chặn hồi quy N+1 ngay trong CI.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tách transaction bằng TransactionTemplate để Session đóng thật giữa Arrange -> Act -> Assert
+          Long orderId = txTemplate.execute(s -> {
+              Order o = new Order("ORD-1"); o.addItem(new OrderItem("SKU-1"));
+              em.persist(o); return o.getId();
+          });
+          // Ngoài transaction -> đọc lại từ DB thật và xác minh cascade persist + lazy boundary!
+          assertThatThrownBy(() -> orderRepo.findById(orderId).orElseThrow().getItems().size())
+                  .isInstanceOf(LazyInitializationException.class);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy dùng H2 `MODE=PostgreSQL` cho test Hibernate:** H2 khác PostgreSQL về sequence, lock `FOR UPDATE`, `DEFERRABLE` constraints và cách sinh SQL của Hibernate Dialect; mọi lỗi locking/cascade/migration thực sự phải được test trên Testcontainers.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo đảm điều kiện lọc tenant được áp dụng nhất quán cho truy vấn entity trong ứng dụng đa khách hàng như thế nào?"
+        knowledge: "Cơ chế bảo đảm cô lập dữ liệu đa khách hàng (Multi-tenancy): phân biệt các chiến lược tách DB/Schema/Discriminator, sử dụng @TenantId hoặc Hibernate @Filter kết hợp interceptor thiết lập tenant context chặt chẽ (kèm lưu ý bulk query/native SQL)."
+        answer: |
+          **1. Trả lời trực diện**
+          Với mô hình dùng chung bảng (Discriminator), hãy sử dụng **`@TenantId` của Hibernate 6** (hoặc `@Filter` kích hoạt tự động trên `Session` qua AOP/interceptor) kết hợp `CurrentTenantIdentifierResolver` bắt buộc có tenant hợp lệ — đồng thời **phòng thủ thêm ở tầng DB bằng Row-Level Security (RLS)** cho các truy vấn Native SQL và Bulk DML.
+
+          **2. Giải thích cơ chế & các lỗ hổng cần bịt**
+          * **`@TenantId` (Hibernate 6+):** Tự động chèn `WHERE tenant_id = ?` vào mọi câu `SELECT`, `UPDATE`, `DELETE` thực thể và tự gán giá trị khi `persist()`, ngăn lỗi quên điều kiện lọc ở từng query lẻ.
+          * **Lỗ hổng của `@Filter` cũ:** `@Filter` mặc định **tắt** trên `Session` mới (phải bật lại mỗi transaction), **không tự động áp dụng cho `em.find(Entity.class, id)`** (Hibernate 5/cũ) và **không bảo vệ được Native SQL**.
+          * **Phòng thủ chiều sâu bằng PostgreSQL RLS:** Đặt `SET LOCAL app.current_tenant = '...'` trên kết nối JDBC của transaction để ngay cả Native SQL hay HQL thiếu điều kiện cũng bị PostgreSQL chặn ở tầng engine.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Entity
+          public class Invoice {
+              @Id private Long id;
+
+              @TenantId // Hibernate 6 tự động lọc tenant_id cho mọi truy vấn & tự gán khi persist
+              @Column(name = "tenant_id", nullable = false, updatable = false)
+              private String tenantId;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy Second-Level Cache trong Multi-tenancy:** Nếu dùng 2LC chung giữa các tenant, nhớ bảo đảm khóa cache bao gồm `tenantId` (hoặc bật `hibernate.cache.use_reference_entries=false` với tenant isolation chuẩn) để Tenant A không đọc nhầm cache của Tenant B.
+          * Luôn viết integration test chứng minh Tenant A gọi `findById(invoiceIdOfTenantB)` trả về empty/404.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đo số lần tải entity, cache hit, số câu SQL, p95 latency và bộ nhớ để đánh giá một thay đổi tối ưu Hibernate như thế nào?"
+        knowledge: "Bộ chỉ số định lượng đánh giá hiệu quả tối ưu Hibernate: theo dõi số lần phát SQL trên mỗi request, số lượng entity được load, tỷ lệ 2nd-level/query cache hit, độ trễ phân vị p95/p99, mức chiếm giữ connection pool và dung lượng heap."
+        answer: |
+          **1. Trả lời trực diện**
+          Không đánh giá tối ưu Hibernate bằng cảm tính; luôn thiết lập baseline trước-sau trên bộ dữ liệu sát production theo 4 nhóm chỉ số định lượng: **(1) Số câu SQL & Entity load per request**, **(2) Cache hit ratio**, **(3) Độ trễ `p95`/`p99` & thời gian giữ HikariCP connection**, và **(4) Heap allocation / GC pause**.
+
+          **2. Giải thích bộ chỉ số & công cụ thu thập**
+          | Nhóm chỉ số | Chỉ số cụ thể (Hibernate / Micrometer / DB) | Mục tiêu sau tối ưu |
+          | :--- | :--- | :--- |
+          | **Tầng ORM** | `prepareStatementCount`, `entityLoadCount`, `collectionFetchCount` | Giảm N+1 về hằng số `O(1)` câu SQL/request |
+          | **Tầng Cache** | `secondLevelCacheHitCount / (Hit + Miss)`, `queryCacheHitCount` | Hit ratio cao (> 80–90%) trên dữ liệu đọc nhiều |
+          | **Connection & Latency** | `hikaricp.connections.active`, `acquire`, `p95`/`p99` latency | Giảm connection hold time; cắt đuôi `p95`/`p99` |
+          | **Bộ nhớ & DB** | JVM Heap/GC allocation rate, PostgreSQL `shared_blks_read` / CPU | Giảm heap nhờ DTO projection / `flush+clear` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Baseline snapshot trong benchmark/staging test với Hibernate Statistics:
+          Statistics stats = sessionFactory.getStatistics();
+          stats.clear();
+          long t0 = System.nanoTime();
+          reportService.exportMonthlySummary();
+          long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+          log.info("SQL={}, entitiesLoaded={}, 2lcHit={}, elapsedMs={}",
+                  stats.getPrepareStatementCount(), stats.getEntityLoadCount(),
+                  stats.getSecondLevelCacheHitCount(), elapsedMs);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          * **Bẫy chỉ đo `mean` (trung bình) hoặc đo khi cache nóng 100% trên 5 dòng dữ liệu:** Cần đo cả trạng thái *cold cache* lẫn *warm cache* dưới tải đồng thời (load test) để theo dõi **`p95`/`p99` latency** và mức tranh chấp connection pool thực tế.
+        readmeRelated:
+          anchorList: []

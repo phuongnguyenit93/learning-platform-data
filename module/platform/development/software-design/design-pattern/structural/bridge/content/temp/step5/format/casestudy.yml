@@ -1,0 +1,2535 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nhận diện hai chiều biến thể độc lập và tránh bùng nổ lớp con"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java tạo thông báo NormalEmail, UrgentEmail, NormalSms và UrgentSms; khi thêm thông báo định kỳ và kênh push, số lớp con phải nhân theo số loại thông báo và phương thức gửi. Nhóm cần xác định hai chiều biến thể độc lập và cách tách abstraction khỏi implementation bằng Bridge thay vì tiếp tục kế thừa."
+        resolve: "Tách chiều loại thông báo thành hệ phân cấp Abstraction (`Notification` với các lớp con `NormalNotification`, `UrgentNotification`, `PeriodicNotification`) và chiều phương thức gửi thành giao diện Implementor (`MessageSender` với `EmailSender`, `SmsSender`, `PushSender`). Lớp `Notification` giữ tham chiếu `MessageSender` qua composition và ủy quyền bước gửi thực tế cho đối tượng này; nhờ đó thêm loại thông báo hoặc kênh mới chỉ tạo thêm một lớp ở đúng trục tương ứng (M + N thay vì M x N). Chỉ áp dụng khi cả hai trục nghiệp vụ và kênh gửi đều có kế hoạch mở rộng độc lập."
+        knowledge: "Mẫu Bridge chuyển đổi quan hệ từ kế thừa đa chiều sang kết hợp đối tượng (composition over inheritance) bằng cách tách phần trừu tượng (Abstraction) khỏi phần triển khai (Implementor). Khi một hệ thống có hai chiều biến thể trực giao (orthogonal dimensions), kế thừa làm bùng nổ lớp con theo tích Descartes (M x N), còn Bridge giữ mức tăng trưởng tuyến tính (M + N)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Thiết kế hiện tại đang gắn cứng hai trục biến thể trực giao là **loại thông báo** (`Normal`, `Urgent`, `Periodic` — $M = 3$) và **kênh gửi** (`Email`, `SMS`, `Push` — $N = 3$) vào cùng một cây kế thừa đơn.
+          - **Phản ví dụ gây bùng nổ lớp con**: Khi ban đầu chỉ có 2 loại × 2 kênh ta đã có `NormalEmail`, `UrgentEmail`, `NormalSms`, `UrgentSms` (4 lớp). Thêm `Periodic` và `Push` lập tức ép tạo thêm `PeriodicEmail`, `PeriodicSms`, `NormalPush`, `UrgentPush`, `PeriodicPush` (lên 9 lớp, tức $M \times N$), đồng thời logic định dạng `[URGENT]` hoặc logic retry SMTP bị nhân bản rải rác ở nhiều lớp con.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          // ===== BEFORE: Kế thừa đa chiều gây bùng nổ M x N =====
+          abstract class LegacyNotification {
+              abstract String send(String recipient, String body);
+          }
+          class LegacyUrgentEmail extends LegacyNotification {
+              @Override String send(String recipient, String body) { return "[EMAIL] [URGENT] -> " + recipient + ": " + body; }
+          }
+          class LegacyUrgentSms extends LegacyNotification {
+              @Override String send(String recipient, String body) { return "[SMS] [URGENT] -> " + recipient + ": " + body; }
+          }
+          // Muốn thêm Periodic + Push phải tạo thêm nhiều lớp kết hợp mới...
+
+          // ===== AFTER: Bridge tách Abstraction (Notification) x Implementor (MessageSender) =====
+          interface MessageSender {
+              String deliver(String recipient, String formattedMessage);
+          }
+
+          class EmailSender implements MessageSender {
+              @Override public String deliver(String recipient, String msg) { return "[EMAIL] -> " + recipient + ": " + msg; }
+          }
+
+          class SmsSender implements MessageSender {
+              @Override public String deliver(String recipient, String msg) { return "[SMS] -> " + recipient + ": " + msg; }
+          }
+
+          class PushSender implements MessageSender {
+              @Override public String deliver(String recipient, String msg) { return "[PUSH] -> " + recipient + ": " + msg; }
+          }
+
+          abstract class Notification {
+              protected final MessageSender sender;
+              protected Notification(MessageSender sender) {
+                  if (sender == null) throw new IllegalArgumentException("MessageSender cannot be null");
+                  this.sender = sender;
+              }
+              public abstract String notifyUser(String recipient, String content);
+          }
+
+          class NormalNotification extends Notification {
+              public NormalNotification(MessageSender sender) { super(sender); }
+              @Override public String notifyUser(String recipient, String content) {
+                  return sender.deliver(recipient, "[NORMAL] " + content);
+              }
+          }
+
+          class UrgentNotification extends Notification {
+              public UrgentNotification(MessageSender sender) { super(sender); }
+              @Override public String notifyUser(String recipient, String content) {
+                  return sender.deliver(recipient, "[URGENT] " + content.toUpperCase());
+              }
+          }
+
+          class PeriodicNotification extends Notification {
+              private final String schedule;
+              public PeriodicNotification(MessageSender sender, String schedule) {
+                  super(sender);
+                  this.schedule = schedule;
+              }
+              @Override public String notifyUser(String recipient, String content) {
+                  return sender.deliver(recipient, "[PERIODIC:" + schedule + "] " + content);
+              }
+          }
+
+          public class NotificationBridgeDemo {
+              public static void main(String[] args) {
+                  List<String> results = new ArrayList<>();
+                  Notification urgentEmail = new UrgentNotification(new EmailSender());
+                  Notification periodicPush = new PeriodicNotification(new PushSender(), "DAILY_08H");
+                  Notification normalSms = new NormalNotification(new SmsSender());
+
+                  results.add(urgentEmail.notifyUser("ops@corp.vn", "cpu high"));
+                  results.add(periodicPush.notifyUser("dev_token_1", "Daily digest"));
+                  results.add(normalSms.notifyUser("+84901234567", "OTP 1234"));
+
+                  if (!results.get(0).equals("[EMAIL] -> ops@corp.vn: [URGENT] CPU HIGH")) throw new AssertionError("UrgentEmail mismatch");
+                  if (!results.get(1).equals("[PUSH] -> dev_token_1: [PERIODIC:DAILY_08H] Daily digest")) throw new AssertionError("PeriodicPush mismatch");
+                  if (!results.get(2).equals("[SMS] -> +84901234567: [NORMAL] OTP 1234")) throw new AssertionError("NormalSms mismatch");
+                  System.out.println("PASS: 3+3=6 classes cover 3x3=9 combinations cleanly.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac NotificationBridgeDemo.java && java NotificationBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thêm một kênh gửi mới (`SlackSender`) mà không sửa bất kỳ lớp con nào của `Notification`.
+            2. Thêm một loại thông báo mới (`MarketingNotification`) kiểm tra điều kiện từ chối nhận quảng cáo trước khi gọi `sender.deliver(...)` và xác nhận hoạt động với cả `EmailSender` lẫn `PushSender`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công cụ đồ họa phải vẽ hình tròn, hình chữ nhật và đa giác lên màn hình, máy in và file SVG; code hiện tạo class cho từng tổ hợp hình với thiết bị. Người học cần đánh giá cách giao diện Renderer và các lớp Shape phối hợp bằng composition để thêm hình hoặc thiết bị mà không sửa toàn bộ tổ hợp."
+        resolve: "Thiết kế lớp trừu tượng `Shape` giữ một tham chiếu tới giao diện `Renderer` (được truyền vào qua constructor), trong đó các lớp con `Circle`, `Rectangle`, `Polygon` mô tả dữ liệu hình học và gọi các phép vẽ cơ bản trên `Renderer` (`renderCircle`, `renderPolygon`, v.v.). Các lớp triển khai `ScreenRenderer`, `PrinterRenderer`, `SvgRenderer` cài đặt giao diện `Renderer` riêng biệt, cho phép thêm hình mới hoặc thiết bị xuất mới mà không sửa tổ hợp cũ; cần đảm bảo bộ phép vẽ nguyên thủy trên `Renderer` đủ dùng cho mọi hình."
+        knowledge: "Trong Bridge, Abstraction định nghĩa logic cấp cao dựa trên tập các thao tác nguyên thủy (primitive operations) do Implementor cung cấp. Nhờ liên kết lỏng qua composition giữa `Shape` và `Renderer`, hai hệ phân cấp tiến hóa độc lập mà vẫn tuân thủ nguyên lý Mở/Đóng (Open/Closed Principle)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Mô hình kế thừa cũ hợp nhất dữ liệu hình học (bán kính, đỉnh đa giác) với cơ chế kết xuất thiết bị vào các lớp kiểu `SvgCircle`, `PrinterRectangle`, `ScreenPolygon` (3 × 3 = 9 lớp).
+          - **Hệ quả khi mở rộng**: Nếu bổ sung một định dạng xuất mới như `CanvasRenderer` hoặc thêm hình `Triangle`, lập trình viên phải viết lại toàn bộ các tổ hợp tương ứng và chạm vào cả code của các thiết bị đang chạy ổn định. Cần chú ý thêm là giao diện `Renderer` phải cung cấp bộ phép vẽ nguyên thủy đủ khái quát (ví dụ `drawCircle` và `drawPolygon` theo danh sách tọa độ, thay vì viết riêng cho từng hình cụ thể quá chi tiết nếu hình sau quy về đa giác).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.List;
+          import java.util.stream.Collectors;
+
+          // ===== BEFORE: Kế thừa kết hợp Shape x Device =====
+          interface LegacyDrawable { String draw(); }
+          class LegacyScreenCircle implements LegacyDrawable {
+              @Override public String draw() { return "Screen:Circle(5)"; }
+          }
+          class LegacySvgCircle implements LegacyDrawable {
+              @Override public String draw() { return "<circle r='5'/>"; }
+          }
+
+          // ===== AFTER: Bridge tách Shape (Abstraction) và Renderer (Implementor) =====
+          interface Renderer {
+              String renderCircle(double x, double y, double radius);
+              String renderPolygon(List<double[]> vertices);
+          }
+
+          class ScreenRenderer implements Renderer {
+              @Override public String renderCircle(double x, double y, double r) {
+                  return String.format("SCREEN[circle @(%.1f,%.1f) r=%.1f]", x, y, r);
+              }
+              @Override public String renderPolygon(List<double[]> pts) {
+                  return "SCREEN[polygon vertices=" + pts.size() + "]";
+              }
+          }
+
+          class PrinterRenderer implements Renderer {
+              @Override public String renderCircle(double x, double y, double r) {
+                  return String.format("PRINTER[dpi=300 circle @(%.1f,%.1f) r=%.1f]", x, y, r);
+              }
+              @Override public String renderPolygon(List<double[]> pts) {
+                  return "PRINTER[dpi=300 polygon vertices=" + pts.size() + "]";
+              }
+          }
+
+          class SvgRenderer implements Renderer {
+              @Override public String renderCircle(double x, double y, double r) {
+                  return String.format("<circle cx=\"%.1f\" cy=\"%.1f\" r=\"%.1f\"/>", x, y, r);
+              }
+              @Override public String renderPolygon(List<double[]> pts) {
+                  String points = pts.stream()
+                          .map(p -> String.format("%.1f,%.1f", p[0], p[1]))
+                          .collect(Collectors.joining(" "));
+                  return "<polygon points=\"" + points + "\"/>";
+              }
+          }
+
+          abstract class Shape {
+              protected final Renderer renderer;
+              protected Shape(Renderer renderer) {
+                  if (renderer == null) throw new IllegalArgumentException("Renderer required");
+                  this.renderer = renderer;
+              }
+              public abstract String draw();
+          }
+
+          class Circle extends Shape {
+              private final double x, y, radius;
+              public Circle(Renderer renderer, double x, double y, double radius) {
+                  super(renderer);
+                  if (radius <= 0) throw new IllegalArgumentException("Radius must be positive");
+                  this.x = x; this.y = y; this.radius = radius;
+              }
+              @Override public String draw() { return renderer.renderCircle(x, y, radius); }
+          }
+
+          class Rectangle extends Shape {
+              private final double x, y, width, height;
+              public Rectangle(Renderer renderer, double x, double y, double width, double height) {
+                  super(renderer);
+                  this.x = x; this.y = y; this.width = width; this.height = height;
+              }
+              @Override public String draw() {
+                  return renderer.renderPolygon(List.of(
+                          new double[]{x, y},
+                          new double[]{x + width, y},
+                          new double[]{x + width, y + height},
+                          new double[]{x, y + height}
+                  ));
+              }
+          }
+
+          class Polygon extends Shape {
+              private final List<double[]> vertices;
+              public Polygon(Renderer renderer, List<double[]> vertices) {
+                  super(renderer);
+                  if (vertices == null || vertices.size() < 3) throw new IllegalArgumentException("Need >= 3 vertices");
+                  this.vertices = List.copyOf(vertices);
+              }
+              @Override public String draw() { return renderer.renderPolygon(vertices); }
+          }
+
+          public class GraphicsBridgeDemo {
+              public static void main(String[] args) {
+                  Renderer svg = new SvgRenderer();
+                  Renderer printer = new PrinterRenderer();
+
+                  Shape circleSvg = new Circle(svg, 10, 20, 5);
+                  Shape rectSvg = new Rectangle(svg, 0, 0, 10, 5);
+                  Shape polyPrint = new Polygon(printer, List.of(new double[]{0, 0}, new double[]{4, 0}, new double[]{2, 3}));
+
+                  if (!circleSvg.draw().equals("<circle cx=\"10.0\" cy=\"20.0\" r=\"5.0\"/>")) throw new AssertionError("SVG circle failed");
+                  if (!rectSvg.draw().contains("<polygon points=\"0.0,0.0 10.0,0.0 10.0,5.0 0.0,5.0\"/>")) throw new AssertionError("SVG rectangle failed");
+                  if (!polyPrint.draw().equals("PRINTER[dpi=300 polygon vertices=3]")) throw new AssertionError("Printer polygon failed");
+                  System.out.println("PASS: Shape x Renderer decoupled via primitive rendering contract.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac GraphicsBridgeDemo.java && java GraphicsBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thêm hình `Triangle` (kế thừa `Shape` và gọi lại `renderer.renderPolygon(...)`) mà không sửa một dòng nào trong `Renderer`, `ScreenRenderer`, `PrinterRenderer` hay `SvgRenderer`.
+            2. Đánh giá điều gì xảy ra nếu thêm `drawText(...)` vào `Shape` nhưng quên hỗ trợ phép vẽ chữ trong `Renderer` (bất lợi khi thay đổi giao diện Implementor).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện điều khiển thiết bị có BasicRemote và AdvancedRemote cho TV hoặc máy chiếu; khi thêm chức năng đặt lịch tắt máy, nhóm sao chép logic sang nhiều subclass của từng thiết bị. Đội phát triển cần phân tích nơi đặt điều khiển cấp cao và hợp đồng thao tác thấp của implementation."
+        resolve: "Đưa logic điều khiển cấp cao như đặt lịch tắt máy (`schedulePowerOff`), tăng/giảm theo mức hoặc mute vào các lớp Refined Abstraction (`AdvancedRemote`, `ScheduledRemote`) kế thừa từ `RemoteControl`, thay vì nhân bản vào từng subclass theo thiết bị. Giao diện Implementor `Device` chỉ giữ các thao tác phần cứng mức thấp (`turnOn`, `turnOff`, `setChannel`, `setVolume`) để `Tv` và `Projector` triển khai, giúp tính năng điều khiển mới tự động hoạt động với mọi thiết bị tương thích."
+        knowledge: "Bridge phân tách rạch ròi giữa Refined Abstraction (nơi chứa các hành vi điều phối cấp cao, tiện ích người dùng) và Implementor (hợp đồng thao tác cấp thấp gần phần cứng hoặc nền tảng). Cách phân tầng này loại bỏ trùng lặp mã điều khiển trên nhiều biến thể thiết bị và giữ giao diện Implementor gọn nhẹ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Nhóm đã nhầm lẫn vai trò giữa lớp điều phối tiện ích và lớp điều khiển phần cứng: mỗi khi thêm tính năng cấp cao (như `mute()`, `schedulePowerOff(minutes)`), họ lại sao chép logic vào `ScheduledTvRemote`, `ScheduledProjectorRemote`, làm logic đếm ngược và kiểm tra trạng thái bật/tắt bị trùng lặp khắp nơi.
+          - **Phản ví dụ**: Thay đổi quy tắc "chỉ đặt lịch tắt nếu thiết bị đang bật" buộc phải sửa đồng thời cả nhánh TV và nhánh Máy chiếu, rất dễ bỏ sót một nhánh và gây lỗi nhất quán.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          // ===== BEFORE: Nhân bản logic cấp cao vào từng subclass theo thiết bị =====
+          abstract class LegacyTvRemote {
+              protected boolean on;
+              void scheduleOff(int minutes) { if (on && minutes > 0) on = false; } // Bị copy sang ProjectorRemote
+          }
+          abstract class LegacyProjectorRemote {
+              protected boolean on;
+              void scheduleOff(int minutes) { if (on && minutes > 0) on = false; } // Trùng lặp logic
+          }
+
+          // ===== AFTER: Bridge tách RemoteControl (Refined Abstraction) và Device (Implementor) =====
+          interface Device {
+              boolean isEnabled();
+              void enable();
+              void disable();
+              int getVolume();
+              void setVolume(int percent);
+          }
+
+          class Tv implements Device {
+              private boolean enabled = false;
+              private int volume = 30;
+              @Override public boolean isEnabled() { return enabled; }
+              @Override public void enable() { enabled = true; }
+              @Override public void disable() { enabled = false; }
+              @Override public int getVolume() { return volume; }
+              @Override public void setVolume(int percent) { volume = Math.max(0, Math.min(100, percent)); }
+          }
+
+          class Projector implements Device {
+              private boolean enabled = false;
+              private int volume = 15;
+              @Override public boolean isEnabled() { return enabled; }
+              @Override public void enable() { enabled = true; }
+              @Override public void disable() { enabled = false; }
+              @Override public int getVolume() { return volume; }
+              @Override public void setVolume(int percent) { volume = Math.max(0, Math.min(100, percent)); }
+          }
+
+          class BasicRemote {
+              protected final Device device;
+              public BasicRemote(Device device) {
+                  if (device == null) throw new IllegalArgumentException("Device required");
+                  this.device = device;
+              }
+              public void togglePower() {
+                  if (device.isEnabled()) device.disable(); else device.enable();
+              }
+              public void volumeUp() { device.setVolume(device.getVolume() + 10); }
+          }
+
+          class AdvancedRemote extends BasicRemote {
+              public AdvancedRemote(Device device) { super(device); }
+              public void mute() { device.setVolume(0); }
+          }
+
+          class ScheduledRemote extends AdvancedRemote {
+              private int scheduledOffMinutes = -1;
+              public ScheduledRemote(Device device) { super(device); }
+              public void schedulePowerOff(int minutes) {
+                  if (!device.isEnabled()) throw new IllegalStateException("Cannot schedule off when device is already off");
+                  if (minutes <= 0) throw new IllegalArgumentException("Minutes must be > 0");
+                  this.scheduledOffMinutes = minutes;
+              }
+              public void simulateTimePassed(int elapsedMinutes) {
+                  if (scheduledOffMinutes > 0 && elapsedMinutes >= scheduledOffMinutes) {
+                      device.disable();
+                      scheduledOffMinutes = -1;
+                  }
+              }
+              public int getScheduledOffMinutes() { return scheduledOffMinutes; }
+          }
+
+          public class RemoteBridgeDemo {
+              public static void main(String[] args) {
+                  Device tv = new Tv();
+                  ScheduledRemote tvRemote = new ScheduledRemote(tv);
+                  tvRemote.togglePower();
+                  tvRemote.mute();
+                  tvRemote.schedulePowerOff(30);
+                  tvRemote.simulateTimePassed(30);
+                  if (tv.isEnabled() || tv.getVolume() != 0) throw new AssertionError("TV scheduled off/mute failed");
+
+                  Device projector = new Projector();
+                  ScheduledRemote projRemote = new ScheduledRemote(projector);
+                  projRemote.togglePower();
+                  projRemote.schedulePowerOff(15);
+                  projRemote.simulateTimePassed(10);
+                  if (!projector.isEnabled()) throw new AssertionError("Projector turned off too early");
+                  projRemote.simulateTimePassed(15);
+                  if (projector.isEnabled()) throw new AssertionError("Projector did not turn off");
+
+                  System.out.println("PASS: High-level scheduling logic shared once across Tv & Projector.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac RemoteBridgeDemo.java && java RemoteBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử gọi `schedulePowerOff(10)` khi `device` đang tắt và xác nhận ngoại lệ `IllegalStateException` ngăn đặt lịch vô nghĩa.
+            2. Thêm thiết bị `SmartSpeaker` triển khai `Device` và kiểm chứng ngay việc chạy cùng `ScheduledRemote` mà không cần thêm subclass `ScheduledSpeakerRemote`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hệ thống xuất báo cáo có các mức báo cáo tổng quan, chi tiết và kiểm toán, mỗi mức phải xuất qua PDF hoặc Excel; nhóm tổ chức tất cả dưới một cây kế thừa khiến thay đổi định dạng ảnh hưởng cả quy tắc tổng hợp dữ liệu. Người học cần nhận diện abstraction của báo cáo và chiều triển khai định dạng có thể phát triển riêng."
+        resolve: "Tách tầng nghiệp vụ tổng hợp dữ liệu thành Abstraction `Report` (với `SummaryReport`, `DetailedReport`, `AuditReport`) và tách định dạng xuất thành Implementor `ReportFormatter` (với `PdfFormatter`, `ExcelFormatter`). Mỗi lớp báo cáo thực hiện truy vấn, lọc và chuẩn hóa cấu trúc dữ liệu trung gian rồi ủy quyền bước kết xuất cho `ReportFormatter`, đảm bảo thay đổi thư viện PDF/Excel hoặc thêm định dạng mới không chạm vào quy tắc tổng hợp."
+        knowledge: "Nguyên lý Đơn trách nhiệm (SRP) kết hợp với Bridge yêu cầu tách biến đổi về nghiệp vụ (chọn lọc, tính toán dữ liệu báo cáo) khỏi biến đổi về biểu diễn kỹ thuật (định dạng đầu ra). Sự tách biệt này ngăn lan truyền thay đổi (ripple effect) từ lớp kỹ thuật sang lõi nghiệp vụ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Hai lý do thay đổi khác nhau — **quy tắc tính toán/lọc dữ liệu báo cáo** (thay đổi theo yêu cầu kế toán/kiểm toán) và **công nghệ kết xuất file** (thay đổi khi nâng cấp thư viện PDF/Excel hoặc thêm CSV) — bị gộp vào cùng một lớp (`AuditPdfReport`, `AuditExcelReport`).
+          - **Hậu quả**: Sửa cách đánh dấu trang PDF vô tình đụng chạm vào file chứa công thức tổng hợp kiểm toán; đồng thời công thức lọc bản ghi kiểm toán bị lặp lại ở cả `AuditPdfReport` và `AuditExcelReport`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.List;
+
+          // ===== BEFORE: Trộn quy tắc tổng hợp và định dạng PDF trong cùng class =====
+          class LegacyAuditPdfReport {
+              String export(List<Double> amounts) {
+                  double sum = amounts.stream().filter(a -> a > 1000).mapToDouble(Double::doubleValue).sum();
+                  return "%PDF-1.7 AUDIT sum=" + sum; // Muốn xuất Excel phải copy lại điều kiện > 1000
+              }
+          }
+
+          // ===== AFTER: Bridge tách Report (nghiệp vụ) và ReportFormatter (biểu diễn) =====
+          record ReportSection(String title, List<String> headers, List<List<String>> rows) {}
+
+          interface ReportFormatter {
+              String format(ReportSection section);
+          }
+
+          class PdfFormatter implements ReportFormatter {
+              @Override public String format(ReportSection s) {
+                  return "PDF[" + s.title() + "|cols=" + s.headers().size() + "|rows=" + s.rows().size() + "]";
+              }
+          }
+
+          class ExcelFormatter implements ReportFormatter {
+              @Override public String format(ReportSection s) {
+                  return "XLSX[" + s.title() + "|headers=" + String.join(",", s.headers()) + "|rows=" + s.rows().size() + "]";
+              }
+          }
+
+          abstract class Report {
+              protected final ReportFormatter formatter;
+              protected Report(ReportFormatter formatter) {
+                  if (formatter == null) throw new IllegalArgumentException("Formatter required");
+                  this.formatter = formatter;
+              }
+              public final String generate(List<Double> transactions) {
+                  ReportSection prepared = buildSection(transactions);
+                  return formatter.format(prepared);
+              }
+              protected abstract ReportSection buildSection(List<Double> transactions);
+          }
+
+          class SummaryReport extends Report {
+              public SummaryReport(ReportFormatter formatter) { super(formatter); }
+              @Override protected ReportSection buildSection(List<Double> tx) {
+                  double total = tx.stream().mapToDouble(Double::doubleValue).sum();
+                  return new ReportSection("Summary", List.of("Count", "Total"),
+                          List.of(List.of(String.valueOf(tx.size()), String.format("%.2f", total))));
+              }
+          }
+
+          class AuditReport extends Report {
+              private final double threshold;
+              public AuditReport(ReportFormatter formatter, double threshold) {
+                  super(formatter);
+                  this.threshold = threshold;
+              }
+              @Override protected ReportSection buildSection(List<Double> tx) {
+                  List<List<String>> flagged = tx.stream()
+                          .filter(v -> v >= threshold)
+                          .map(v -> List.of("HIGH_VALUE", String.format("%.2f", v)))
+                          .toList();
+                  return new ReportSection("Audit", List.of("Flag", "Amount"), flagged);
+              }
+          }
+
+          public class ReportBridgeDemo {
+              public static void main(String[] args) {
+                  List<Double> data = List.of(200.0, 1500.0, 3200.0);
+                  Report summaryPdf = new SummaryReport(new PdfFormatter());
+                  Report auditExcel = new AuditReport(new ExcelFormatter(), 1000.0);
+
+                  if (!summaryPdf.generate(data).equals("PDF[Summary|cols=2|rows=1]")) throw new AssertionError("Summary PDF failed");
+                  if (!auditExcel.generate(data).equals("XLSX[Audit|headers=Flag,Amount|rows=2]")) throw new AssertionError("Audit Excel failed");
+                  System.out.println("PASS: Report business aggregation completely isolated from PDF/Excel formatting.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac ReportBridgeDemo.java && java ReportBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thêm `DetailedReport` (hiển thị từng dòng giao dịch cùng tổng lũy kế) và xuất ra cả `PdfFormatter` lẫn `ExcelFormatter`.
+            2. Thêm `CsvFormatter` triển khai `ReportFormatter` (thoát dấu phẩy trong ô dữ liệu) để xác nhận tầng nghiệp vụ `SummaryReport`/`AuditReport` không phải sửa bất kỳ dòng code nào.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng thanh toán có hai lớp hành vi thanh toán một lần và thanh toán định kỳ, trong khi hạ tầng xử lý dùng hai bộ kết nối ngân hàng khác nhau; nhóm định gộp tất cả trong class PaymentProcessorBankARecurring. Nhóm cần phân tích biến thể nghiệp vụ so với biến thể hạ tầng và xác định mối liên hệ phù hợp."
+        resolve: "Không tạo lớp gộp như `PaymentProcessorBankARecurring`; hãy tách thanh toán một lần (`OneTimePayment`) và định kỳ (`RecurringPayment`) thành các Refined Abstraction kế thừa `Payment`, còn hai bộ kết nối ngân hàng thành hai `PaymentGateway` Implementor. Lớp `Payment` điều phối vòng đời giao dịch (lập lịch, kiểm tra trạng thái, ghi nhận hóa đơn) và gọi các thao tác thanh toán lõi trên `PaymentGateway`, phù hợp khi cả chính sách thanh toán lẫn đối tác ngân hàng đều có thể thay đổi độc lập."
+        knowledge: "Tên lớp kết hợp nhiều khái niệm nghiệp vụ và hạ tầng (như `...BankARecurring`) là dấu hiệu nhận biết vi phạm tách chiều biến thể trong thiết kế hướng đối tượng. Bridge mô hình hóa mối quan hệ 'has-a' giữa chiều nghiệp vụ (Abstraction) và chiều hạ tầng (Implementor) để tránh khóa chặt quy trình vào một nhà cung cấp cụ thể."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Class `PaymentProcessorBankARecurring` ghép cứng **chính sách thanh toán nghiệp vụ** (`OneTime` vs `Recurring` — chu kỳ, số lần gia hạn, kiểm tra hợp lệ) với **cổng kết nối ngân hàng cụ thể** (`BankA`, `BankB` — endpoint, token ủy nhiệm chi).
+          - **Tác động xấu**: Khi Ngân hàng B đổi quy tắc hoặc công ty bổ sung Ngân hàng C, ta phải nhân bản logic vòng đời định kỳ (tính chu kỳ kế tiếp, đếm số kỳ còn lại) sang `PaymentProcessorBankCRecurring`, tạo rủi ro sai lệch trừ tiền giữa các ngân hàng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          // ===== BEFORE: Tên lớp ghép cả biến thể nghiệp vụ và đối tác hạ tầng =====
+          class PaymentProcessorBankARecurring {
+              String process(String account, double amount, int cycles) {
+                  // Trộn vòng lặp định kỳ nghiệp vụ với API riêng của Bank A
+                  return "BankA recurring x" + cycles + " amount=" + amount + " for " + account;
+              }
+          }
+
+          // ===== AFTER: Bridge tách Payment (nghiệp vụ) has-a PaymentGateway (hạ tầng) =====
+          interface PaymentGateway {
+              String authorizeAndCapture(String account, long amountMinorUnits, String reference);
+              String chargeToken(String recurringToken, long amountMinorUnits, String cycleRef);
+          }
+
+          class BankAGateway implements PaymentGateway {
+              @Override public String authorizeAndCapture(String acc, long amt, String ref) {
+                  return "BANK_A:CAPTURED:" + acc + ":" + amt + ":" + ref;
+              }
+              @Override public String chargeToken(String token, long amt, String cycleRef) {
+                  return "BANK_A:SUB_CHARGED:" + token + ":" + amt + ":" + cycleRef;
+              }
+          }
+
+          class BankBGateway implements PaymentGateway {
+              @Override public String authorizeAndCapture(String acc, long amt, String ref) {
+                  return "BANK_B:CAPTURED:" + acc + ":" + amt + ":" + ref;
+              }
+              @Override public String chargeToken(String token, long amt, String cycleRef) {
+                  return "BANK_B:SUB_CHARGED:" + token + ":" + amt + ":" + cycleRef;
+              }
+          }
+
+          abstract class Payment {
+              protected final PaymentGateway gateway;
+              protected Payment(PaymentGateway gateway) {
+                  if (gateway == null) throw new IllegalArgumentException("PaymentGateway required");
+                  this.gateway = gateway;
+              }
+              public abstract String execute(String accountOrToken, long amountMinorUnits);
+          }
+
+          class OneTimePayment extends Payment {
+              private final String orderId;
+              public OneTimePayment(PaymentGateway gateway, String orderId) {
+                  super(gateway);
+                  this.orderId = orderId;
+              }
+              @Override public String execute(String account, long amountMinorUnits) {
+                  if (amountMinorUnits <= 0) throw new IllegalArgumentException("Amount must be > 0");
+                  return gateway.authorizeAndCapture(account, amountMinorUnits, orderId);
+              }
+          }
+
+          class RecurringPayment extends Payment {
+              private final String subscriptionId;
+              private final int remainingCycles;
+              public RecurringPayment(PaymentGateway gateway, String subscriptionId, int remainingCycles) {
+                  super(gateway);
+                  if (remainingCycles <= 0) throw new IllegalArgumentException("No remaining cycles");
+                  this.subscriptionId = subscriptionId;
+                  this.remainingCycles = remainingCycles;
+              }
+              @Override public String execute(String token, long amountMinorUnits) {
+                  if (amountMinorUnits <= 0) throw new IllegalArgumentException("Amount must be > 0");
+                  return gateway.chargeToken(token, amountMinorUnits, subscriptionId + "#C" + remainingCycles);
+              }
+          }
+
+          public class PaymentBridgeDemo {
+              public static void main(String[] args) {
+                  Payment oneTimeA = new OneTimePayment(new BankAGateway(), "ORD-100");
+                  Payment recurringB = new RecurringPayment(new BankBGateway(), "SUB-9", 3);
+
+                  if (!oneTimeA.execute("ACC-1", 50000).equals("BANK_A:CAPTURED:ACC-1:50000:ORD-100")) throw new AssertionError("OneTime BankA failed");
+                  if (!recurringB.execute("TOK-99", 99000).equals("BANK_B:SUB_CHARGED:TOK-99:99000:SUB-9#C3")) throw new AssertionError("Recurring BankB failed");
+                  System.out.println("PASS: Payment policy (OneTime/Recurring) decoupled from BankA/BankB.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac PaymentBridgeDemo.java && java PaymentBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử khởi tạo `RecurringPayment` với `remainingCycles = 0` để kiểm chứng bất biến nghiệp vụ được bảo vệ tập trung ở lớp Abstraction thay vì phụ thuộc ngân hàng.
+            2. Chuyển một khách hàng `RecurringPayment` từ `BankAGateway` sang `BankBGateway` chỉ bằng cách thay đối tượng truyền vào constructor.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 2
+    groupName: "Ranh giới ghép nối composition và tách biệt phụ thuộc triển khai"
+    cases:
+      - index: 0
+        situation: "Một thư viện Java dùng Bridge cho hệ thống ghi log, nhưng lớp BusinessLogger vẫn import trực tiếp các kiểu của SLF4J và Log4j để quyết định cú pháp placeholder; thay nhà cung cấp vẫn buộc sửa abstraction. Đội kiến trúc cần đánh giá ranh giới implementation và mức độ che giấu chi tiết kỹ thuật qua interface."
+        resolve: "Loại bỏ toàn bộ import và phụ thuộc tới SLF4J/Log4j khỏi lớp `BusinessLogger` và các Refined Abstraction; định nghĩa giao diện `LogImplementor` với hợp đồng trung lập (nhận thông điệp chuẩn hóa và danh sách tham số hoặc cấu trúc `LogRecord`). Mỗi `Slf4jLogImplementor` hoặc `Log4jLogImplementor` tự chịu trách nhiệm chuyển đổi sang cú pháp placeholder riêng của thư viện nền, đảm bảo Abstraction chỉ phụ thuộc vào interface nội bộ."
+        knowledge: "Để Bridge phát huy tác dụng, Abstraction chỉ được phép phụ thuộc vào giao diện Implementor trung lập chứ không được rò rỉ kiểu dữ liệu hoặc thư viện của Concrete Implementor (nguyên lý Đảo ngược Phụ thuộc - DIP). Rò rỉ phụ thuộc hạ tầng làm mất tính thay thế độc lập của hai hệ phân cấp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Dù đã tạo interface Implementor nhưng tầng Abstraction (`BusinessLogger`) vẫn giữ các kiểu đặc thù của thư viện logging (`org.slf4j.Marker`, hằng số `Log4jLevel` hoặc tự rẽ nhánh `if ("SLF4J")` để chèn `{}` vs `%s`).
+          - **Phản ví dụ rò rỉ phụ thuộc**: Khi chuyển sang một thư viện log mới (như `java.util.logging`), ta buộc phải sửa câu lệnh `import` và logic định dạng ngay trong lớp `BusinessLogger` và toàn bộ các lớp con của nó, vi phạm nguyên lý Đảo ngược Phụ thuộc (DIP).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.List;
+
+          // ===== BEFORE: Abstraction rò rỉ chi tiết cú pháp và enum của thư viện nền =====
+          class LegacyBusinessLogger {
+              enum VendorType { SLF4J, LOG4J }
+              String formatAndLog(VendorType vendor, String msgPrefix, String arg) {
+                  if (vendor == VendorType.SLF4J) return "SLF4J: " + msgPrefix + " {} -> " + arg;
+                  return "LOG4J: " + msgPrefix + " %s -> " + arg; // Rò rỉ vendor vào Abstraction!
+              }
+          }
+
+          // ===== AFTER: Abstraction phụ thuộc duy nhất vào LogImplementor trung lập =====
+          record LogEntry(String level, String eventCode, String template, List<Object> args) {}
+
+          interface LogImplementor {
+              String write(LogEntry entry);
+          }
+
+          // Các Implementor tự dịch LogEntry trung lập sang cú pháp của từng vendor (không rò rỉ lên trên)
+          class Slf4jLikeImplementor implements LogImplementor {
+              @Override public String write(LogEntry entry) {
+                  String msg = entry.template().replace("{0}", "{}");
+                  return "[SLF4J][" + entry.level() + "][" + entry.eventCode() + "] " + msg + " | args=" + entry.args();
+              }
+          }
+
+          class Log4jLikeImplementor implements LogImplementor {
+              @Override public String write(LogEntry entry) {
+                  String rendered = entry.template();
+                  for (int i = 0; i < entry.args().size(); i++) {
+                      rendered = rendered.replace("{" + i + "}", String.valueOf(entry.args().get(i)));
+                  }
+                  return "[LOG4J][" + entry.level() + "][" + entry.eventCode() + "] " + rendered;
+              }
+          }
+
+          abstract class BusinessLogger {
+              protected final LogImplementor implementor;
+              protected BusinessLogger(LogImplementor implementor) {
+                  if (implementor == null) throw new IllegalArgumentException("LogImplementor required");
+                  this.implementor = implementor;
+              }
+              public abstract String logEvent(String eventCode, String template, List<Object> args);
+          }
+
+          class AuditBusinessLogger extends BusinessLogger {
+              public AuditBusinessLogger(LogImplementor implementor) { super(implementor); }
+              @Override public String logEvent(String eventCode, String template, List<Object> args) {
+                  return implementor.write(new LogEntry("AUDIT", eventCode, template, args));
+              }
+          }
+
+          public class LoggerBridgeDemo {
+              public static void main(String[] args) {
+                  BusinessLogger slf4jAudit = new AuditBusinessLogger(new Slf4jLikeImplementor());
+                  BusinessLogger log4jAudit = new AuditBusinessLogger(new Log4jLikeImplementor());
+
+                  String out1 = slf4jAudit.logEvent("USER_LOGIN", "User {0} signed in", List.of("alice"));
+                  String out2 = log4jAudit.logEvent("USER_LOGIN", "User {0} signed in", List.of("alice"));
+
+                  if (!out1.equals("[SLF4J][AUDIT][USER_LOGIN] User {} signed in | args=[alice]")) throw new AssertionError("SLF4J implementor failed");
+                  if (!out2.equals("[LOG4J][AUDIT][USER_LOGIN] User alice signed in")) throw new AssertionError("Log4j implementor failed");
+                  System.out.println("PASS: BusinessLogger depends solely on neutral LogImplementor.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac LoggerBridgeDemo.java && java LoggerBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thêm `JsonLogImplementor` xuất chuỗi dạng JSON có cấu trúc từ `LogEntry` mà không chạm vào `BusinessLogger` hay `AuditBusinessLogger`.
+            2. Thêm `SecurityBusinessLogger` tự động che (mask) tham số nhạy cảm trước khi tạo `LogEntry` đưa cho `LogImplementor`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng dùng abstraction Report với implementation Writer nhưng Report tự tạo PdfWriter bằng new trong constructor; khi muốn xuất Excel tại runtime, mỗi nơi phải sửa mã khởi tạo. Người học cần xác định cách ghép implementation với abstraction và điều kiện cho phép thay implementation độc lập."
+        resolve: "Áp dụng Dependency Injection bằng cách truyền đối tượng `Writer` qua constructor (hoặc setter/factory nếu cần đổi lúc runtime) cho lớp `Report`, thay vì tự khởi tạo `new PdfWriter()` bên trong. Việc khởi tạo và ghép cặp cụ thể giữa `Report` và `PdfWriter` hay `ExcelWriter` được đẩy ra tầng cấu hình hoặc lớp Factory/Builder bên ngoài, giúp thay thế implementation tại runtime mà không sửa mã nguồn của `Report`."
+        knowledge: "Bridge chỉ đạt được tính liên kết lỏng khi quá trình lắp ghép (wiring) giữa Abstraction và Implementor được tách khỏi thân lớp Abstraction thông qua Dependency Injection. Nếu Abstraction tự gọi `new` Concrete Implementor, quan hệ composition bị gắn cứng tại thời điểm biên dịch (compile-time coupling)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Lớp `Report` tự gọi `this.writer = new PdfWriter()` bên trong constructor (Hard-coded Dependency). Dù có khai báo biến kiểu interface `Writer`, việc khởi tạo trực tiếp lớp cụ thể đã khóa chặt `Report` với `PdfWriter` tại thời điểm biên dịch.
+          - **Phản ví dụ**: Để xuất Excel, lập trình viên phải sửa source code của `Report` hoặc thêm cờ `boolean isExcel` vào constructor, làm mất hoàn toàn khả năng hoán đổi triển khai tại runtime hay khi kiểm thử.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.Map;
+
+          // ===== BEFORE: Abstraction tự new Concrete Implementor bên trong =====
+          interface LegacyWriter { String write(String data); }
+          class LegacyPdfWriter implements LegacyWriter {
+              @Override public String write(String data) { return "PDF:" + data; }
+          }
+          class LegacyReport {
+              private final LegacyWriter writer = new LegacyPdfWriter(); // Khóa cứng lúc compile!
+              String export(String title) { return writer.write(title); }
+          }
+
+          // ===== AFTER: Tách wiring qua Dependency Injection + Factory bên ngoài =====
+          interface Writer {
+              String writeContent(String title, String body);
+          }
+
+          class PdfWriter implements Writer {
+              @Override public String writeContent(String title, String body) {
+                  return "[PDF] " + title + " :: " + body;
+              }
+          }
+
+          class ExcelWriter implements Writer {
+              @Override public String writeContent(String title, String body) {
+                  return "[XLSX] " + title + " :: " + body;
+              }
+          }
+
+          abstract class InjectableReport {
+              protected Writer writer;
+              protected InjectableReport(Writer writer) {
+                  setWriter(writer);
+              }
+              // Hỗ trợ thay đổi implementation an toàn tại runtime nếu ngữ cảnh yêu cầu
+              public final void setWriter(Writer writer) {
+                  if (writer == null) throw new IllegalArgumentException("Writer cannot be null");
+                  this.writer = writer;
+              }
+              public abstract String render(String data);
+          }
+
+          class SalesReport extends InjectableReport {
+              public SalesReport(Writer writer) { super(writer); }
+              @Override public String render(String data) {
+                  return writer.writeContent("Monthly Sales", data.toUpperCase());
+              }
+          }
+
+          // Assembler / Factory bên ngoài tách khỏi thân lớp Report
+          class ReportFactory {
+              private static final Map<String, Writer> WRITERS = Map.of(
+                      "pdf", new PdfWriter(),
+                      "excel", new ExcelWriter()
+              );
+              static InjectableReport createSalesReport(String format) {
+                  Writer selected = WRITERS.get(format.toLowerCase());
+                  if (selected == null) throw new IllegalArgumentException("Unsupported format: " + format);
+                  return new SalesReport(selected);
+              }
+          }
+
+          public class WiringBridgeDemo {
+              public static void main(String[] args) {
+                  InjectableReport pdfReport = ReportFactory.createSalesReport("pdf");
+                  if (!pdfReport.render("rev=100").equals("[PDF] Monthly Sales :: REV=100")) throw new AssertionError("PDF wiring failed");
+
+                  // Đổi sang Excel ngay tại runtime mà không đụng mã lớp SalesReport
+                  pdfReport.setWriter(new ExcelWriter());
+                  if (!pdfReport.render("rev=100").equals("[XLSX] Monthly Sales :: REV=100")) throw new AssertionError("Runtime swap failed");
+
+                  InjectableReport excelReport = ReportFactory.createSalesReport("excel");
+                  if (!excelReport.render("rev=200").equals("[XLSX] Monthly Sales :: REV=200")) throw new AssertionError("Excel factory failed");
+                  System.out.println("PASS: Dependency Injection + external Factory decouples wiring from Report.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac WiringBridgeDemo.java && java WiringBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Truyền `null` vào `new SalesReport(null)` hoặc format không hợp lệ vào `ReportFactory.createSalesReport("xml")` để kiểm tra fail-fast validation.
+            2. Đánh giá trade-off giữa constructor injection thuần (`final Writer` bất biến, thread-safe hơn) và bổ sung `setWriter(...)` để hoán đổi nóng trong môi trường đa luồng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sản phẩm hỗ trợ ba loại màn hình dữ liệu và hai nền tảng desktop, web; mỗi loại màn hình đang kế thừa class UI nền tảng cụ thể, khiến giao diện web và desktop phát triển lệch chức năng. Nhóm cần đánh giá tách trách nhiệm hiển thị khỏi hành vi màn hình thông qua Bridge có phù hợp với cấu trúc đối tượng hiện tại không."
+        resolve: "Tái cấu trúc bằng cách giữ ba loại màn hình làm hệ phân cấp Abstraction chứa logic nghiệp vụ, luồng tương tác và dữ liệu hiển thị chung, còn các thao tác dựng giao diện của desktop và web chuyển thành hệ phân cấp `PlatformUI` Implementor. Trước khi áp dụng Bridge, cần rà soát mô hình tương tác (đồng bộ sự kiện desktop so với request/response hoặc mô hình trạng thái web) để thiết kế hợp đồng `PlatformUI` đủ trừu tượng cho cả hai nền tảng, tránh ép hai nền tảng quá khác biệt vào một giao diện gượng ép."
+        knowledge: "Bridge đặc biệt hiệu quả cho bài toán đa nền tảng (cross-platform UI/windowing) khi các màn hình chia sẻ cùng hành vi nghiệp vụ nhưng khác cơ chế kết xuất. Tuy nhiên, điều kiện tiên quyết là phải có một tập thao tác hiển thị chung khả thi giữa các nền tảng để Abstraction vận hành nhất quán."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Ba màn hình (`Dashboard`, `TableList`, `DetailForm`) kế thừa trực tiếp từ lớp UI nền tảng (`DesktopWindow`, `WebComponent`), nên mọi logic lọc dữ liệu, phân quyền nút thao tác hoặc kiểm tra điều kiện hiển thị bị viết hai lần cho Desktop và Web và nhanh chóng lệch nhau.
+          - **Ranh giới cần kiểm tra trước khi áp dụng Bridge**: Mô hình tương tác giữa Desktop (stateful event loop) và Web (HTML DOM / request-response) có điểm khác biệt; hợp đồng `PlatformUI` phải mô tả **các thành phần giao diện khai báo trung lập** (như `renderHeader`, `renderTable`, `renderActionButton`, `showValidationError`) thay vì phơi bày khái niệm riêng của một nền tảng (như `HWND` hay `HttpServletResponse`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.List;
+
+          // ===== BEFORE: Màn hình kế thừa trực tiếp lớp nền tảng cụ thể -> lệch logic giữa Web và Desktop =====
+          abstract class LegacyDesktopWindow { abstract String paintDesktop(); }
+          class LegacyDesktopTableScreen extends LegacyDesktopWindow {
+              @Override String paintDesktop() { return "DesktopWindow: [filter>0] Rows=2"; } // Lệch nếu Web lọc khác!
+          }
+
+          // ===== AFTER: Screen Abstraction giữ logic chung, PlatformUI Implementor chịu trách nhiệm hiển thị =====
+          interface PlatformUI {
+              String renderPanel(String title, List<String> lines, boolean canEdit);
+          }
+
+          class DesktopPlatformUI implements PlatformUI {
+              @Override public String renderPanel(String title, List<String> lines, boolean canEdit) {
+                  return "DESKTOP_FRAME{title='" + title + "', rows=" + lines + ", editToolbar=" + canEdit + "}";
+              }
+          }
+
+          class WebPlatformUI implements PlatformUI {
+              @Override public String renderPanel(String title, List<String> lines, boolean canEdit) {
+                  return "<section data-title='" + title + "' data-editable='" + canEdit + "'>"
+                          + String.join("|", lines) + "</section>";
+              }
+          }
+
+          abstract class DataScreen {
+              protected final PlatformUI ui;
+              protected DataScreen(PlatformUI ui) {
+                  if (ui == null) throw new IllegalArgumentException("PlatformUI required");
+                  this.ui = ui;
+              }
+              public abstract String display(String userRole, List<String> rawRecords);
+          }
+
+          class OrderListScreen extends DataScreen {
+              public OrderListScreen(PlatformUI ui) { super(ui); }
+              @Override public String display(String userRole, List<String> rawRecords) {
+                  // Logic nghiệp vụ dùng chung: loại bỏ bản ghi nháp DRAFT và chỉ cho ADMIN/MANAGER sửa
+                  List<String> visible = rawRecords.stream().filter(r -> !r.startsWith("DRAFT:")).toList();
+                  boolean canEdit = "ADMIN".equals(userRole) || "MANAGER".equals(userRole);
+                  return ui.renderPanel("Orders", visible, canEdit);
+              }
+          }
+
+          class DashboardScreen extends DataScreen {
+              public DashboardScreen(PlatformUI ui) { super(ui); }
+              @Override public String display(String userRole, List<String> metrics) {
+                  boolean canConfigure = "ADMIN".equals(userRole);
+                  return ui.renderPanel("KPI Dashboard", metrics, canConfigure);
+              }
+          }
+
+          public class CrossPlatformUiBridgeDemo {
+              public static void main(String[] args) {
+                  List<String> orders = List.of("DRAFT:001", "PAID:002", "SHIPPED:003");
+                  DataScreen desktopList = new OrderListScreen(new DesktopPlatformUI());
+                  DataScreen webList = new OrderListScreen(new WebPlatformUI());
+
+                  String dOut = desktopList.display("MANAGER", orders);
+                  String wOut = webList.display("VIEWER", orders);
+
+                  if (!dOut.equals("DESKTOP_FRAME{title='Orders', rows=[PAID:002, SHIPPED:003], editToolbar=true}"))
+                      throw new AssertionError("Desktop screen failed");
+                  if (!wOut.equals("<section data-title='Orders' data-editable='false'>PAID:002|SHIPPED:003</section>"))
+                      throw new AssertionError("Web screen failed");
+                  System.out.println("PASS: Business filtering & permissions shared identically across Desktop and Web.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac CrossPlatformUiBridgeDemo.java && java CrossPlatformUiBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thêm màn hình thứ ba `DetailFormScreen` (kế thừa `DataScreen`) và chạy thử trên cả `DesktopPlatformUI` lẫn `WebPlatformUI`.
+            2. Thử thêm thao tác `dragAndDrop` chỉ có trên Desktop để đánh giá dấu hiệu hợp đồng `PlatformUI` bị ép gượng nếu Web không hỗ trợ tương đương.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 3
+    groupName: "Thiết kế hợp đồng implementation, chuẩn hóa ranh giới và vòng đời tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một hệ thống gửi thông báo cho khách hàng dùng bridge giữa loại thông báo và kênh gửi; implementation gửi SMS không hỗ trợ nội dung định dạng giàu như email, nhưng abstraction vẫn yêu cầu mọi kênh xử lý HTML. Người học cần xem xét mức trừu tượng của hợp đồng implementation và trường hợp các biến thể không thể thay thế cho nhau."
+        resolve: "Nâng mức trừu tượng của dữ liệu truyền qua giao diện `MessageSender`: thay vì truyền chuỗi HTML gắn chặt với email, Abstraction tạo một đối tượng thông điệp có cấu trúc ngữ nghĩa (tiêu đề, đoạn văn, mức ưu tiên, liên kết). Mỗi Concrete Implementor tự chuyển đổi cấu trúc đó sang định dạng phù hợp (email render HTML, SMS rút gọn thành plain text kèm liên kết); nếu một Refined Abstraction bắt buộc phải có định dạng giàu, cần tách rõ khả năng hỗ trợ (capability) hoặc ràng buộc chỉ ghép với kênh đáp ứng được."
+        knowledge: "Hợp đồng Implementor trong Bridge phải phản ánh mẫu số chung về mặt ngữ nghĩa giữa các triển khai thay vì áp đặt chi tiết đặc thù của một kênh (leaky abstraction). Khi một Concrete Implementor không thể thực hiện đúng hợp đồng mà phải bỏ qua hoặc làm sai lệch dữ liệu, thiết kế đang vi phạm nguyên lý Thay thế Liskov (LSP)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Giao diện `MessageSender` định nghĩa `sendHtml(String htmlBody)` — đây là một **Leaky Abstraction** phản ánh chi tiết kỹ thuật riêng của Email.
+          - **Phản ví dụ vi phạm LSP**: Khi gửi HTML `"<b>Cảnh báo</b> <a href='https://ex.com'>Xem</a>"` sang `SmsSender`, `SmsSender` hoặc gửi nguyên thẻ HTML thô gây khó đọc cho người nhận SMS, hoặc âm thầm strip tag làm mất hoàn toàn URL liên kết!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          // ===== BEFORE: Hợp đồng Implementor ép mọi kênh phải nhận chuỗi HTML đặc thù Email =====
+          interface LegacySender { String sendHtml(String recipient, String rawHtml); }
+          class LegacySmsSender implements LegacySender {
+              @Override public String sendHtml(String recipient, String rawHtml) {
+                  return "SMS:" + rawHtml; // Rò rỉ thẻ <b>, <a> thô ra tin nhắn SMS!
+              }
+          }
+
+          // ===== AFTER: Dùng Semantic Message (cấu trúc trung lập) + Capability cho thông báo bắt buộc rich-text =====
+          record SemanticMessage(String subject, String bodyText, String actionUrl, boolean urgent) {}
+
+          interface ChannelSender {
+              String send(String recipient, SemanticMessage message);
+          }
+
+          // Capability mở rộng cho các kênh thực sự hỗ trợ bố cục giàu (bảng biểu, tệp đính kèm...)
+          interface RichDocumentSender extends ChannelSender {
+              String sendRichAttachment(String recipient, SemanticMessage message, String htmlTemplate);
+          }
+
+          class RichEmailSender implements RichDocumentSender {
+              @Override public String send(String recipient, SemanticMessage msg) {
+                  return "EMAIL(html) to=" + recipient + " <h1>" + msg.subject() + "</h1><p>"
+                          + msg.bodyText() + "</p><a href='" + msg.actionUrl() + "'>Open</a>";
+              }
+              @Override public String sendRichAttachment(String recipient, SemanticMessage msg, String htmlTpl) {
+                  return "EMAIL(rich-tpl) to=" + recipient + " body=" + htmlTpl;
+              }
+          }
+
+          class PlainSmsSender implements ChannelSender {
+              @Override public String send(String recipient, SemanticMessage msg) {
+                  String prefix = msg.urgent() ? "[URGENT] " : "";
+                  return "SMS(text) to=" + recipient + ": " + prefix + msg.subject()
+                          + " - " + msg.bodyText() + " (" + msg.actionUrl() + ")";
+              }
+          }
+
+          abstract class SemanticNotification {
+              protected final ChannelSender sender;
+              protected SemanticNotification(ChannelSender sender) {
+                  if (sender == null) throw new IllegalArgumentException("ChannelSender required");
+                  this.sender = sender;
+              }
+              public abstract String dispatch(String recipient, String detail, String link);
+          }
+
+          class AlertNotification extends SemanticNotification {
+              public AlertNotification(ChannelSender sender) { super(sender); }
+              @Override public String dispatch(String recipient, String detail, String link) {
+                  return sender.send(recipient, new SemanticMessage("Canh bao", detail, link, true));
+              }
+          }
+
+          // Refined Abstraction yêu cầu năng lực rich-text: ràng buộc ngay bằng kiểu RichDocumentSender!
+          class MonthlyInvoiceEmailNotification {
+              private final RichDocumentSender richSender;
+              public MonthlyInvoiceEmailNotification(RichDocumentSender richSender) {
+                  if (richSender == null) throw new IllegalArgumentException("RichDocumentSender required");
+                  this.richSender = richSender;
+              }
+              public String dispatchInvoice(String recipient, String invoiceId) {
+                  SemanticMessage msg = new SemanticMessage("Hoa don " + invoiceId, "Chi tiet dinh kem", "https://pay.ex/" + invoiceId, false);
+                  return richSender.sendRichAttachment(recipient, msg, "<table>" + invoiceId + "</table>");
+              }
+          }
+
+          public class SemanticSenderBridgeDemo {
+              public static void main(String[] args) {
+                  SemanticNotification smsAlert = new AlertNotification(new PlainSmsSender());
+                  SemanticNotification emailAlert = new AlertNotification(new RichEmailSender());
+
+                  String smsOut = smsAlert.dispatch("+8490", "Vuot nguong CPU", "https://ops.ex/1");
+                  String emailOut = emailAlert.dispatch("ops@ex.vn", "Vuot nguong CPU", "https://ops.ex/1");
+
+                  if (smsOut.contains("<h1>") || !smsOut.contains("https://ops.ex/1"))
+                      throw new AssertionError("SMS leaked HTML or lost link: " + smsOut);
+                  if (!emailOut.contains("<h1>Canh bao</h1>"))
+                      throw new AssertionError("Email HTML rendering failed");
+
+                  MonthlyInvoiceEmailNotification invoice = new MonthlyInvoiceEmailNotification(new RichEmailSender());
+                  if (!invoice.dispatchInvoice("ketoan@ex.vn", "INV-9").contains("<table>INV-9</table>"))
+                      throw new AssertionError("Rich attachment notification failed");
+
+                  System.out.println("PASS: SemanticMessage preserves LSP across Email/SMS; RichDocumentSender enforces capability safely.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac SemanticSenderBridgeDemo.java && java SemanticSenderBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử truyền `new PlainSmsSender()` vào `new MonthlyInvoiceEmailNotification(...)` để thấy trình biên dịch Java ngăn chặn ngay lúc compile thay vì chờ lỗi lúc chạy.
+            2. Thêm giới hạn 160 ký tự vào `PlainSmsSender` khi cắt ngắn `bodyText` nhưng vẫn bảo toàn nguyên vẹn `actionUrl`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java có abstraction Notification và hai implementation gửi email, SMS; khi gửi email lỗi, nhóm thêm logic retry, kiểm tra quota và thay nhà cung cấp trực tiếp vào lớp Notification. Đội phát triển cần phân biệt chính sách chung của abstraction với chi tiết triển khai kênh và nơi xử lý lỗi thực tế."
+        resolve: "Phân định rạch ròi: giữ các chính sách nghiệp vụ cấp cao dùng chung (như mức độ ưu tiên, quy tắc chống gửi trùng cho cùng sự kiện, độ trễ thông báo) ở lớp `Notification`, còn retry theo mã lỗi HTTP/SMTP, giới hạn quota theo nhà cung cấp và cơ chế chuyển dự phòng sang provider khác phải đặt trong lớp Concrete Implementor (hoặc decorator bọc quanh Implementor). Nhờ đó `Notification` không cần biết giao thức lỗi hay cơ chế giới hạn riêng của từng kênh."
+        knowledge: "Trong Bridge, Abstraction quản lý chính sách nghiệp vụ (what & when ở tầng miền nghiệp vụ) còn Implementor chịu trách nhiệm cơ chế thực thi và xử lý sự cố kỹ thuật đặc thù của từng phương tiện (how ở tầng hạ tầng). Đưa chi tiết kỹ thuật của một kênh vào Abstraction sẽ phá vỡ ranh giới phân tách."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Lớp `Notification` (Abstraction) đã ôm luôn chi tiết hạ tầng của từng kênh: kiểm tra `smtpErrorCode == 421`, trừ bộ đếm quota của nhà cung cấp SMS, và tự rẽ nhánh `if (channel == "EMAIL") switchToBackupSmtp()`.
+          - **Hậu quả**: Mỗi lần đổi nhà cung cấp SMTP/SMS hoặc thay đổi chính sách rate-limit HTTP 429, ta phải sửa lớp nghiệp vụ `Notification`, làm lẫn lộn chính sách miền (chống trùng sự kiện) với lỗi giao thức mạng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.HashSet;
+          import java.util.Set;
+
+          // ===== BEFORE: Abstraction chứa trực tiếp mã lỗi SMTP và quota của kênh =====
+          class LegacyNotification {
+              int smtpFailures = 0;
+              String send(String channel, String msg) {
+                  if ("EMAIL".equals(channel)) {
+                      smtpFailures++; // Rò rỉ cơ chế retry/failover SMTP vào Abstraction
+                      if (smtpFailures > 1) return "BACKUP_SMTP:" + msg;
+                  }
+                  return channel + ":" + msg;
+              }
+          }
+
+          // ===== AFTER: Abstraction giữ chính sách nghiệp vụ (deduplication), Implementor xử lý retry/quota/failover =====
+          interface DeliveryChannel {
+              String deliver(String recipient, String payload);
+          }
+
+          class ResilientEmailChannel implements DeliveryChannel {
+              private int primaryFailuresRemaining;
+              private int primaryQuotaRemaining;
+
+              public ResilientEmailChannel(int primaryFailuresRemaining, int primaryQuotaRemaining) {
+                  this.primaryFailuresRemaining = primaryFailuresRemaining;
+                  this.primaryQuotaRemaining = primaryQuotaRemaining;
+              }
+
+              @Override public String deliver(String recipient, String payload) {
+                  // Chi tiết hạ tầng: kiểm tra quota, retry lỗi tạm thời (421/429), failover nhà cung cấp dự phòng
+                  if (primaryQuotaRemaining <= 0) {
+                      return "BACKUP_SMTP->(" + recipient + "):" + payload + "[reason=QUOTA_EXCEEDED]";
+                  }
+                  for (int attempt = 1; attempt <= 2; attempt++) {
+                      if (primaryFailuresRemaining > 0) {
+                          primaryFailuresRemaining--;
+                          continue; // Retry nội bộ trong phạm vi Implementor
+                      }
+                      primaryQuotaRemaining--;
+                      return "PRIMARY_SMTP(attempt=" + attempt + ")->(" + recipient + "):" + payload;
+                  }
+                  return "BACKUP_SMTP->(" + recipient + "):" + payload + "[reason=PRIMARY_FAILED]";
+              }
+          }
+
+          class QuotaSmsChannel implements DeliveryChannel {
+              private int remainingQuota;
+              public QuotaSmsChannel(int remainingQuota) { this.remainingQuota = remainingQuota; }
+              @Override public String deliver(String recipient, String payload) {
+                  if (remainingQuota <= 0) throw new IllegalStateException("SMS quota exhausted");
+                  remainingQuota--;
+                  return "SMS->(" + recipient + "):" + payload;
+              }
+          }
+
+          abstract class PolicyNotification {
+              protected final DeliveryChannel channel;
+              private final Set<String> sentEventKeys = new HashSet<>(); // Chính sách nghiệp vụ chung: chống gửi trùng
+
+              protected PolicyNotification(DeliveryChannel channel) {
+                  if (channel == null) throw new IllegalArgumentException("DeliveryChannel required");
+                  this.channel = channel;
+              }
+
+              public final String sendOnce(String eventId, String recipient, String text) {
+                  if (!sentEventKeys.add(eventId)) {
+                      return "DEDUP_SKIPPED:" + eventId;
+                  }
+                  return channel.deliver(recipient, formatText(text));
+              }
+
+              protected abstract String formatText(String text);
+          }
+
+          class OrderAlertNotification extends PolicyNotification {
+              public OrderAlertNotification(DeliveryChannel channel) { super(channel); }
+              @Override protected String formatText(String text) { return "[ORDER_ALERT] " + text; }
+          }
+
+          public class PolicyVsTransportBridgeDemo {
+              public static void main(String[] args) {
+                  // Lần thử 1 của primary email lỗi tạm -> Implementor tự retry lần 2 thành công
+                  DeliveryChannel email = new ResilientEmailChannel(1, 5);
+                  PolicyNotification alert = new OrderAlertNotification(email);
+
+                  String first = alert.sendOnce("EVT-1", "u@ex.vn", "Order paid");
+                  String duplicate = alert.sendOnce("EVT-1", "u@ex.vn", "Order paid");
+                  if (!first.equals("PRIMARY_SMTP(attempt=2)->(u@ex.vn):[ORDER_ALERT] Order paid"))
+                      throw new AssertionError("Expected internal retry success, got: " + first);
+                  if (!duplicate.equals("DEDUP_SKIPPED:EVT-1"))
+                      throw new AssertionError("Business deduplication policy failed");
+
+                  // Khi primary lỗi 3 lần > số lần retry -> tự chuyển failover trong Implementor
+                  PolicyNotification failoverAlert = new OrderAlertNotification(new ResilientEmailChannel(3, 5));
+                  String second = failoverAlert.sendOnce("EVT-2", "u@ex.vn", "Order shipped");
+                  if (!second.contains("BACKUP_SMTP") || !second.contains("PRIMARY_FAILED"))
+                      throw new AssertionError("Failover inside implementor failed: " + second);
+
+                  System.out.println("PASS: Abstraction handles deduplication; Implementor isolates retry/quota/failover.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac PolicyVsTransportBridgeDemo.java && java PolicyVsTransportBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử khởi tạo `new ResilientEmailChannel(0, 0)` để kiểm tra nhánh chuyển sang `BACKUP_SMTP` khi hết quota ở nhà cung cấp chính.
+            2. Bọc `QuotaSmsChannel` bằng một lớp `RetryingDeliveryChannel` (Decorator cho Implementor) để tái sử dụng cơ chế retry chung cho nhiều kênh mà không sửa lớp `PolicyNotification`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một framework vẽ bản đồ có layer đường phố, vệ tinh và giao thông, mỗi layer dùng engine hiển thị đồ họa khác nhau; khi chuyển engine, tọa độ và màu sắc bị diễn giải khác khiến cùng dữ liệu cho bản đồ không nhất quán. Nhóm cần đánh giá hợp đồng của lớp implementation và các thuộc tính phải được chuẩn hóa ở ranh giới Bridge."
+        resolve: "Chuẩn hóa toàn bộ hệ quy chiếu và đơn vị dữ liệu ngay tại hợp đồng ranh giới của `MapRenderEngine`: quy định rõ hệ tọa độ chuẩn (ví dụ pixel chuẩn hóa hoặc WGS84/Web Mercator kèm hệ số scale), không gian màu thống nhất (ví dụ RGBA sRGB 0-255) và thứ tự vẽ lớp. Từng engine cụ thể tự thực hiện phép biến đổi nội bộ từ chuẩn chung sang API đồ họa gốc của mình (OpenGL, Canvas, SVG) để đảm bảo cùng dữ liệu đầu vào cho kết quả nhất quán."
+        knowledge: "Hợp đồng của Implementor không chỉ gồm chữ ký phương thức mà còn bao gồm ngữ nghĩa dữ liệu, đơn vị đo và bất biến (invariants) tại ranh giới giao tiếp. Thiếu chuẩn hóa dữ liệu ở ranh giới Bridge sẽ gây sai lệch hành vi giữa các Concrete Implementor dù biên dịch vẫn hợp lệ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Giao diện engine chỉ nhận `drawLine(double x1, double y1, double x2, double y2, String color)`, nhưng không quy định rõ đơn vị tọa độ hay định dạng màu ở ranh giới.
+          - **Phản ví dụ lệch ngữ nghĩa**: `OpenGlEngine` hiểu tọa độ thuộc đoạn chuẩn hóa $[-1.0, 1.0]$ với gốc ở giữa màn hình và trục Y hướng lên, còn `CanvasEngine` lại hiểu tọa độ là pixel $[0, 800]$ gốc trên-trái và trục Y hướng xuống. Cùng một `TrafficLayer` truyền `(10, 20)` sẽ vẽ đúng trên Canvas nhưng văng ra ngoài khung nhìn của OpenGL!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          // ===== BEFORE: Không chuẩn hóa đơn vị và hệ quy chiếu tại ranh giới Implementor =====
+          interface UnnormalizedEngine {
+              String drawPoint(double x, double y, String color); // Tọa độ là pixel hay NDC? Màu hex hay RGB?
+          }
+
+          // ===== AFTER: Canonical Contract tại ranh giới MapRenderEngine (Normalized [0..1] top-left, RGBA 0..255) =====
+          record NormalizedPoint(double nx, double ny) {
+              public NormalizedPoint {
+                  if (nx < 0.0 || nx > 1.0 || ny < 0.0 || ny > 1.0)
+                      throw new IllegalArgumentException("Normalized coordinate must be in [0.0, 1.0]");
+              }
+          }
+
+          record RgbaColor(int r, int g, int b, int a) {
+              public RgbaColor {
+                  if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255 || a < 0 || a > 255)
+                      throw new IllegalArgumentException("RGBA channels must be 0..255");
+              }
+          }
+
+          interface MapRenderEngine {
+              // Hợp đồng chuẩn: tọa độ chuẩn hóa [0..1] gốc trên-trái, màu RGBA sRGB, zIndex tăng dần
+              String renderSegment(int zIndex, NormalizedPoint from, NormalizedPoint to, RgbaColor color);
+          }
+
+          class CanvasPixelEngine implements MapRenderEngine {
+              private final int widthPx, heightPx;
+              public CanvasPixelEngine(int widthPx, int heightPx) {
+                  this.widthPx = widthPx;
+                  this.heightPx = heightPx;
+              }
+              @Override public String renderSegment(int zIndex, NormalizedPoint a, NormalizedPoint b, RgbaColor c) {
+                  int x1 = (int) Math.round(a.nx() * widthPx);
+                  int y1 = (int) Math.round(a.ny() * heightPx); // Y hướng xuống
+                  int x2 = (int) Math.round(b.nx() * widthPx);
+                  int y2 = (int) Math.round(b.ny() * heightPx);
+                  return String.format("CANVAS[z=%d (%d,%d)->(%d,%d) rgba(%d,%d,%d,%d)]",
+                          zIndex, x1, y1, x2, y2, c.r(), c.g(), c.b(), c.a());
+              }
+          }
+
+          class OpenGlNdcEngine implements MapRenderEngine {
+              @Override public String renderSegment(int zIndex, NormalizedPoint a, NormalizedPoint b, RgbaColor c) {
+                  // Chuyển nội bộ sang NDC [-1, 1] gốc giữa, trục Y hướng lên, màu float [0..1]
+                  double x1 = a.nx() * 2.0 - 1.0;
+                  double y1 = 1.0 - a.ny() * 2.0;
+                  double x2 = b.nx() * 2.0 - 1.0;
+                  double y2 = 1.0 - b.ny() * 2.0;
+                  return String.format("GL[z=%d (%.2f,%.2f)->(%.2f,%.2f) vec4(%.2f,%.2f,%.2f,%.2f)]",
+                          zIndex, x1, y1, x2, y2, c.r() / 255.0, c.g() / 255.0, c.b() / 255.0, c.a() / 255.0);
+              }
+          }
+
+          abstract class MapLayer {
+              protected final MapRenderEngine engine;
+              protected MapLayer(MapRenderEngine engine) {
+                  if (engine == null) throw new IllegalArgumentException("Engine required");
+                  this.engine = engine;
+              }
+              public abstract String draw();
+          }
+
+          class TrafficLayer extends MapLayer {
+              public TrafficLayer(MapRenderEngine engine) { super(engine); }
+              @Override public String draw() {
+                  // Đường kẻ từ góc trên-trái (0,0) tới tâm bản đồ (0.5, 0.5) màu đỏ đậm
+                  return engine.renderSegment(10, new NormalizedPoint(0.0, 0.0), new NormalizedPoint(0.5, 0.5),
+                          new RgbaColor(255, 0, 0, 255));
+              }
+          }
+
+          public class MapContractBridgeDemo {
+              public static void main(String[] args) {
+                  MapLayer canvasTraffic = new TrafficLayer(new CanvasPixelEngine(1000, 800));
+                  MapLayer glTraffic = new TrafficLayer(new OpenGlNdcEngine());
+
+                  String cOut = canvasTraffic.draw();
+                  String gOut = glTraffic.draw();
+
+                  if (!cOut.equals("CANVAS[z=10 (0,0)->(500,400) rgba(255,0,0,255)]"))
+                      throw new AssertionError("Canvas transform mismatch: " + cOut);
+                  if (!gOut.equals("GL[z=10 (-1.00,1.00)->(0.00,0.00) vec4(1.00,0.00,0.00,1.00)]"))
+                      throw new AssertionError("OpenGL transform mismatch: " + gOut);
+
+                  System.out.println("PASS: Both Canvas (0,0)->(500,400) and OpenGL (-1,1)->(0,0) represent identical geometry.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac MapContractBridgeDemo.java && java MapContractBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử truyền `new NormalizedPoint(1.2, 0.5)` hoặc `new RgbaColor(300, 0, 0, 255)` để kiểm chứng Value Object ở ranh giới Bridge chặn ngay dữ liệu sai đơn vị.
+            2. Thêm `StreetLayer` (zIndex = 1) và `SatelliteLayer` (zIndex = 0) rồi viết `SvgMapEngine` để xác minh tất cả layer hiển thị đúng thứ tự và vị trí.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng chỉnh sửa hình ảnh muốn thay renderer lúc runtime, nhưng abstraction đã giữ tham chiếu tới tài nguyên native của renderer trước và không giải phóng bộ nhớ GPU khi chuyển. Người học cần xác định trách nhiệm vòng đời implementation và điều kiện an toàn khi thay thành phần đang hoạt động."
+        resolve: "Không để Abstraction trực tiếp nắm giữ hay quản lý con trỏ hoặc handle tài nguyên GPU đặc thù của từng renderer; mọi tài nguyên native (texture, framebuffer, shader) phải do chính `Renderer` Implementor quản lý vòng đời nội bộ thông qua giao diện trừu tượng (ví dụ triển khai `AutoCloseable`/`dispose()`). Khi cần hoán đổi renderer tại runtime, Abstraction phải thực hiện theo quy trình an toàn: đồng bộ hóa hoàn tất tác vụ vẽ hiện tại, giữ trạng thái ảnh trung lập, đóng (`dispose`) renderer cũ để giải phóng bộ nhớ GPU rồi mới gắn và khởi tạo tài nguyên cho renderer mới."
+        knowledge: "Bridge cho phép thay đổi Implementor tại runtime, nhưng chỉ an toàn khi tách biệt hoàn toàn dữ liệu trạng thái trung lập (do Abstraction giữ) khỏi tài nguyên thực thi cấp thấp (do Implementor sở hữu và giải phóng). Quản lý vòng đời tài nguyên không nhất quán khi hoán đổi sẽ dẫn đến rò rỉ bộ nhớ (resource leak) hoặc lỗi truy cập tài nguyên đã hủy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Abstraction giữ trực tiếp `long openglTextureHandle` của renderer cũ và khi thay thế `this.renderer = newVulkanRenderer`, nó không gọi giải phóng renderer cũ (gây **GPU memory leak**) đồng thời vẫn gửi handle OpenGL sang Vulkan (gây **crash/truy cập sai tài nguyên**).
+          - **Nguyên tắc khắc phục**: Dữ liệu ảnh trung lập (pixel buffer, kích thước, bộ lọc đang chọn) thuộc quyền sở hữu của Abstraction (`ImageDocument`), còn tài nguyên phần cứng (GPU texture/shader) nằm gói gọn bên trong `GpuRenderer extends AutoCloseable` và được đóng an toàn trước khi hoán đổi dưới khóa đồng bộ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.concurrent.locks.ReentrantLock;
+
+          // ===== BEFORE: Abstraction giữ raw GPU handle và bỏ quên tài nguyên cũ khi swap =====
+          class LegacyEditor {
+              long rawOpenGlHandle = 1001L; // Rò rỉ ranh giới & leak khi thay renderer!
+          }
+
+          // ===== AFTER: Neutral state ở Abstraction, lifecycle GPU gói trong Implementor (AutoCloseable) =====
+          record ImageBuffer(String imageId, int width, int height) {}
+
+          interface GpuRenderer extends AutoCloseable {
+              void init();
+              String renderFrame(ImageBuffer neutralBuffer, int brightness);
+              boolean isDisposed();
+              @Override void close();
+          }
+
+          class OpenGlRenderer implements GpuRenderer {
+              private long gpuTextureHandle = -1;
+              private boolean disposed = false;
+
+              @Override public void init() { gpuTextureHandle = 4096L; }
+              @Override public String renderFrame(ImageBuffer buf, int brightness) {
+                  if (disposed || gpuTextureHandle < 0) throw new IllegalStateException("OpenGL renderer not ready/disposed");
+                  return "OPENGL[tex=" + gpuTextureHandle + ", img=" + buf.imageId() + ", brightness=" + brightness + "]";
+              }
+              @Override public boolean isDisposed() { return disposed; }
+              @Override public void close() {
+                  gpuTextureHandle = -1;
+                  disposed = true;
+              }
+          }
+
+          class MetalRenderer implements GpuRenderer {
+              private boolean initialized = false;
+              private boolean disposed = false;
+
+              @Override public void init() { initialized = true; }
+              @Override public String renderFrame(ImageBuffer buf, int brightness) {
+                  if (disposed || !initialized) throw new IllegalStateException("Metal renderer not ready/disposed");
+                  return "METAL[img=" + buf.imageId() + ", brightness=" + brightness + "]";
+              }
+              @Override public boolean isDisposed() { return disposed; }
+              @Override public void close() {
+                  initialized = false;
+                  disposed = true;
+              }
+          }
+
+          class ImageEditorSession implements AutoCloseable {
+              private final ImageBuffer buffer;
+              private int brightness = 100;
+              private final ReentrantLock renderLock = new ReentrantLock();
+              private GpuRenderer renderer;
+
+              public ImageEditorSession(ImageBuffer buffer, GpuRenderer initialRenderer) {
+                  if (buffer == null || initialRenderer == null) throw new IllegalArgumentException("Buffer and renderer required");
+                  this.buffer = buffer;
+                  this.renderer = initialRenderer;
+                  this.renderer.init();
+              }
+
+              public void setBrightness(int brightness) { this.brightness = brightness; }
+
+              public String preview() {
+                  renderLock.lock();
+                  try {
+                      return renderer.renderFrame(buffer, brightness);
+                  } finally {
+                      renderLock.unlock();
+                  }
+              }
+
+              // Quy trình hoán đổi an toàn lúc runtime: khóa render -> đóng renderer cũ -> gắn & init renderer mới
+              public void switchRenderer(GpuRenderer nextRenderer) {
+                  if (nextRenderer == null) throw new IllegalArgumentException("Next renderer cannot be null");
+                  renderLock.lock();
+                  try {
+                      GpuRenderer old = this.renderer;
+                      if (old != null) old.close();
+                      nextRenderer.init();
+                      this.renderer = nextRenderer;
+                  } finally {
+                      renderLock.unlock();
+                  }
+              }
+
+              @Override public void close() {
+                  renderLock.lock();
+                  try {
+                      if (renderer != null) renderer.close();
+                  } finally {
+                      renderLock.unlock();
+                  }
+              }
+          }
+
+          public class LifecycleBridgeDemo {
+              public static void main(String[] args) {
+                  OpenGlRenderer gl = new OpenGlRenderer();
+                  MetalRenderer metal = new MetalRenderer();
+                  try (ImageEditorSession session = new ImageEditorSession(new ImageBuffer("photo.png", 1920, 1080), gl)) {
+                      session.setBrightness(120);
+                      if (!session.preview().equals("OPENGL[tex=4096, img=photo.png, brightness=120]"))
+                          throw new AssertionError("Initial OpenGL preview failed");
+
+                      session.switchRenderer(metal);
+                      if (!gl.isDisposed()) throw new AssertionError("Old OpenGL GPU resource leaked (not disposed)!");
+                      if (!session.preview().equals("METAL[img=photo.png, brightness=120]"))
+                          throw new AssertionError("Switched Metal preview failed");
+                  }
+                  if (!metal.isDisposed()) throw new AssertionError("Metal renderer not disposed on session close!");
+                  System.out.println("PASS: Runtime renderer swap disposed GPU resources cleanly without state loss.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac LifecycleBridgeDemo.java && java LifecycleBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử gọi `gl.renderFrame(...)` sau khi `session.switchRenderer(metal)` để xác nhận tài nguyên cũ đã đóng chặt (`IllegalStateException`), tránh use-after-free.
+            2. Bổ sung rollback an toàn nếu `nextRenderer.init()` ném lỗi khi hoán đổi (ví dụ giữ lại trạng thái trung lập và thông báo lỗi rõ ràng mà không rơi vào trạng thái `renderer == null`).
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 4
+    groupName: "Đánh giá điều kiện áp dụng và phân biệt Bridge với Adapter, Strategy"
+    cases:
+      - index: 0
+        situation: "Một hệ thống quản lý hồ sơ có loại tài liệu cá nhân, doanh nghiệp và cơ quan; mỗi loại gửi lên lưu trữ cục bộ hoặc cloud, nhưng service hiện kiểm tra hai loại bằng các chuỗi if lồng nhau. Nhóm cần xác định liệu hai trục này thật sự tiến hóa độc lập và cách Bridge giảm bùng nổ tổ hợp thay vì chỉ di chuyển điều kiện sang class khác."
+        resolve: "Trước tiên xác minh xem loại tài liệu (quy tắc kiểm tra hợp lệ, metadata, ký số) và nơi lưu (cơ chế ghi, phân quyền, mã hóa đường truyền) có thật sự phát triển độc lập hay không. Nếu có, thay chuỗi `if` lồng nhau bằng Abstraction `Document` (3 lớp con) giữ tham chiếu `StorageBackend` (`LocalStorage`, `CloudStorage`): mỗi `Document` chuẩn hóa gói dữ liệu và metadata rồi gọi `storage.save(...)`, giúp loại bỏ phân nhánh M x N và không chỉ đơn thuần dời `if` sang lớp khác."
+        knowledge: "Bridge xóa bỏ cấu trúc rẽ nhánh tổ hợp M x N nhờ cơ chế đa hình kép (chọn Abstraction ở lớp gọi và chọn Implementor qua composition) thay vì kiểm tra điều kiện lồng nhau. Tuy nhiên, nếu hành vi lưu trữ phụ thuộc chặt vào từng cặp cụ thể (không phân tách được quy tắc chung), Bridge sẽ không phù hợp bằng các bảng ánh xạ hoặc chiến lược theo từng cặp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Service dùng chuỗi `if/else` lồng nhau cho 3 loại tài liệu (`PERSONAL`, `CORPORATE`, `GOVERNMENT`) × 2 backend (`LOCAL`, `CLOUD`) — thực chất là 6 nhánh logic đan xen chặt nhau. Nếu chỉ thay chuỗi `if` này bằng một `switch` khác bên trong lớp storage thì ta chỉ mới *dời* câu lệnh `if`, chứ chưa tách được hai chiều biến thể.
+          - **Điều kiện áp dụng thực sự**: Hai trục độc lập khi quy tắc tài liệu (ví dụ cá nhân cần CMND/CCCD, doanh nghiệp cần mã số thuế, cơ quan cần chữ ký số) có thể chuyển đổi thành một **gói dữ liệu lưu trữ chuẩn (`StoragePacket`)** mà bất kỳ `StorageBackend` nào cũng lưu được mà không cần biết tài liệu thuộc loại gì.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.Map;
+
+          // ===== BEFORE: Chuỗi if lồng nhau tổ hợp M x N =====
+          class LegacyDocumentService {
+              String submit(String docType, String storageType, String id, String content) {
+                  if ("PERSONAL".equals(docType)) {
+                      if ("LOCAL".equals(storageType)) return "LOCAL:/personal/" + id;
+                      else return "S3:bucket/personal/" + id;
+                  } else if ("CORPORATE".equals(docType)) {
+                      if ("LOCAL".equals(storageType)) return "LOCAL:/corp-tax/" + id;
+                      else return "S3:bucket/corp-tax/" + id;
+                  }
+                  throw new IllegalArgumentException("Unsupported combination");
+              }
+          }
+
+          // ===== AFTER: Double dispatch qua Bridge - xóa hoàn toàn nhánh if M x N =====
+          record StoragePacket(String namespace, String docKey, Map<String, String> metadata, String payload) {}
+
+          interface StorageBackend {
+              String save(StoragePacket packet);
+          }
+
+          class LocalStorageBackend implements StorageBackend {
+              @Override public String save(StoragePacket p) {
+                  return "LOCAL:/var/docs/" + p.namespace() + "/" + p.docKey() + "|meta=" + p.metadata().size();
+              }
+          }
+
+          class CloudStorageBackend implements StorageBackend {
+              @Override public String save(StoragePacket p) {
+                  return "CLOUD:s3://archive/" + p.namespace() + "/" + p.docKey() + "|encrypted=AES256|meta=" + p.metadata().size();
+              }
+          }
+
+          abstract class Document {
+              protected final StorageBackend backend;
+              protected Document(StorageBackend backend) {
+                  if (backend == null) throw new IllegalArgumentException("StorageBackend required");
+                  this.backend = backend;
+              }
+              public final String submit(String docKey, String payload) {
+                  validate(payload);
+                  return backend.save(buildPacket(docKey, payload));
+              }
+              protected abstract void validate(String payload);
+              protected abstract StoragePacket buildPacket(String docKey, String payload);
+          }
+
+          class PersonalDocument extends Document {
+              private final String nationalId;
+              public PersonalDocument(StorageBackend backend, String nationalId) {
+                  super(backend);
+                  this.nationalId = nationalId;
+              }
+              @Override protected void validate(String payload) {
+                  if (nationalId == null || nationalId.isBlank()) throw new IllegalArgumentException("National ID required");
+              }
+              @Override protected StoragePacket buildPacket(String key, String payload) {
+                  return new StoragePacket("personal", key, Map.of("nationalId", nationalId), payload);
+              }
+          }
+
+          class CorporateDocument extends Document {
+              private final String taxCode;
+              public CorporateDocument(StorageBackend backend, String taxCode) {
+                  super(backend);
+                  this.taxCode = taxCode;
+              }
+              @Override protected void validate(String payload) {
+                  if (taxCode == null || !taxCode.startsWith("TAX-")) throw new IllegalArgumentException("Invalid tax code");
+              }
+              @Override protected StoragePacket buildPacket(String key, String payload) {
+                  return new StoragePacket("corporate", key, Map.of("taxCode", taxCode), payload);
+              }
+          }
+
+          class GovernmentDocument extends Document {
+              private final String digitalSignature;
+              public GovernmentDocument(StorageBackend backend, String digitalSignature) {
+                  super(backend);
+                  this.digitalSignature = digitalSignature;
+              }
+              @Override protected void validate(String payload) {
+                  if (digitalSignature == null || digitalSignature.isBlank()) throw new IllegalArgumentException("Digital signature required");
+              }
+              @Override protected StoragePacket buildPacket(String key, String payload) {
+                  return new StoragePacket("government", key, Map.of("sig", digitalSignature, "retention", "30Y"), payload);
+              }
+          }
+
+          public class DocumentStorageBridgeDemo {
+              public static void main(String[] args) {
+                  Document personalLocal = new PersonalDocument(new LocalStorageBackend(), "079095001122");
+                  Document govCloud = new GovernmentDocument(new CloudStorageBackend(), "RSA-SIG-881");
+
+                  String r1 = personalLocal.submit("HS-01", "Hop dong lao dong");
+                  String r2 = govCloud.submit("CV-99", "Quyet dinh phe duyet");
+
+                  if (!r1.equals("LOCAL:/var/docs/personal/HS-01|meta=1")) throw new AssertionError("Personal local failed: " + r1);
+                  if (!r2.equals("CLOUD:s3://archive/government/CV-99|encrypted=AES256|meta=2")) throw new AssertionError("Gov cloud failed: " + r2);
+                  System.out.println("PASS: 3 Document rules x 2 Storage backends resolved with zero nested ifs.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac DocumentStorageBridgeDemo.java && java DocumentStorageBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử khởi tạo `new CorporateDocument(new CloudStorageBackend(), "BAD")` để xác nhận kiểm tra hợp lệ đặc thù của hồ sơ doanh nghiệp chạy độc lập với nơi lưu.
+            2. Cân nhắc tình huống phản chứng: nếu hồ sơ `Government` khi lưu `Cloud` bắt buộc dùng một kho HSM lưu trữ riêng chỉ tồn tại ở Cloud chứ không thể ánh xạ qua `StoragePacket` chung -> đây là dấu hiệu hai trục không hoàn toàn trực giao.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội phát triển dùng Bridge để kết nối API mới với một SDK cũ có phương thức không tương thích và không có nhu cầu thay đổi abstraction hoặc implementation theo hai trục riêng. Người học cần phân biệt vấn đề thích nghi giao diện của Adapter với mục tiêu thiết kế hai hệ phân cấp độc lập của Bridge."
+        resolve: "Thay vì dựng cấu trúc Bridge cồng kềnh với hai hệ phân cấp, hãy dùng mẫu Adapter (bọc SDK cũ trong một lớp triển khai giao diện đích mà API mới mong đợi). Chỉ chuyển sang Bridge khi bài toán thực sự xuất hiện cả hai chiều biến thể cần mở rộng độc lập (nhiều biến thể Abstraction và nhiều biến thể Implementor cùng phát triển song song)."
+        knowledge: "Dù Bridge và Adapter đều dùng composition để ủy quyền lời gọi, chúng khác nhau về mục đích và thời điểm áp dụng: Adapter là giải pháp tái sử dụng nhằm làm hai giao diện sẵn có nhưng không tương thích khớp với nhau, còn Bridge được thiết kế chủ động ngay từ đầu để hai hệ phân cấp Abstraction và Implementor tiến hóa độc lập."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Đội phát triển thấy mình viết một lớp wrapper ủy quyền nên gán nhãn đó là Bridge, rồi tạo thêm tầng `AbstractConverter` và `ConverterImplementor` rườm rà dù thực chất chỉ cần chuyển chữ ký một hàm đơn lẻ của SDK cũ (`sendLegacyXml(byte[])`) sang giao diện mới (`sendOrder(OrderDto)`).
+          - **Phản ví dụ nhầm mục đích**: Khi không có trục Abstraction đa dạng (chỉ có 1 giao diện đích duy nhất) và không thiết kế hai nhánh mở rộng độc lập từ đầu, dựng Bridge tạo ra lớp thừa vô ích; bài toán thực sự ở đây là **khớp hai giao diện không tương thích (Adapter)**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          // SDK bên thứ ba có sẵn, không thể sửa mã nguồn và không tương thích chữ ký
+          final class LegacyShippingSdk {
+              String pushXmlPayload(String xmlBody, int retryFlag) {
+                  return "LEGACY_SENT[retry=" + retryFlag + "]:" + xmlBody;
+              }
+          }
+
+          // Giao diện đích mới mà ứng dụng mong đợi (chỉ 1 giao diện, không có 2 trục tiến hóa)
+          interface ShippingClient {
+              String dispatchShipment(String orderId, String address);
+          }
+
+          // ===== BEFORE: Gắn nhầm cấu trúc Bridge dư thừa (Abstraction + Implementor cho 1 SDK duy nhất) =====
+          abstract class OverengineeredShippingBridge {
+              protected final LegacySdkImplementor impl;
+              protected OverengineeredShippingBridge(LegacySdkImplementor impl) { this.impl = impl; }
+              abstract String send(String orderId, String address);
+          }
+          interface LegacySdkImplementor { String transmit(String xml); }
+
+          // ===== AFTER: Dùng Adapter gọn nhẹ để khớp LegacyShippingSdk vào ShippingClient =====
+          class LegacyShippingSdkAdapter implements ShippingClient {
+              private final LegacyShippingSdk legacySdk;
+              public LegacyShippingSdkAdapter(LegacyShippingSdk legacySdk) {
+                  if (legacySdk == null) throw new IllegalArgumentException("Legacy SDK required");
+                  this.legacySdk = legacySdk;
+              }
+              @Override public String dispatchShipment(String orderId, String address) {
+                  // Trách nhiệm duy nhất: chuyển đổi tham số và định dạng không tương thích
+                  String xml = "<shipment><id>" + orderId + "</id><addr>" + address + "</addr></shipment>";
+                  return legacySdk.pushXmlPayload(xml, 1);
+              }
+          }
+
+          public class BridgeVsAdapterDemo {
+              public static void main(String[] args) {
+                  ShippingClient client = new LegacyShippingSdkAdapter(new LegacyShippingSdk());
+                  String res = client.dispatchShipment("ORD-77", "Ha Noi");
+
+                  if (!res.equals("LEGACY_SENT[retry=1]:<shipment><id>ORD-77</id><addr>Ha Noi</addr></shipment>"))
+                      throw new AssertionError("Adapter conversion mismatch: " + res);
+                  System.out.println("PASS: Adapter solves incompatible interface cleanly without redundant Bridge hierarchy.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac BridgeVsAdapterDemo.java && java BridgeVsAdapterDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Hãy đặt câu hỏi kiểm chứng: nếu sau này sản phẩm thêm nhiều loại quy trình giao vận (giao nhanh, giao thu hộ COD, giao quốc tế) VÀ mỗi loại phải chạy qua nhiều hãng vận chuyển khác nhau -> lúc đó hãy nâng cấp `ShippingClient` thành Bridge với Abstraction (loại vận đơn) + Implementor (hãng vận chuyển, dùng Adapter bọc từng SDK hãng).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java hỗ trợ nhiều cách nén ảnh bằng interface CompressionAlgorithm và một lớp ImageCompressor duy nhất; nhóm cho rằng cứ dùng một interface có thể thay thuật toán là Bridge. Đội kiến trúc cần đánh giá khi nào chỉ là Strategy và khi nào abstraction cùng implementation là hai chiều biến thể riêng cần được tách."
+        resolve: "Giữ nguyên mô hình Strategy hiện tại vì hệ thống chỉ có một trục biến đổi là thuật toán nén và một lớp ngữ cảnh `ImageCompressor` không có kế hoạch mở rộng thành nhiều lớp con Abstraction. Chỉ cân nhắc nâng cấp lên Bridge nếu trong tương lai xuất hiện thêm trục Abstraction độc lập (ví dụ nhiều loại bộ xử lý ảnh như `BatchImageCompressor`, `StreamingImageCompressor`, `ThumbnailCompressor` có hành vi điều phối riêng biệt cùng dùng chung các thuật toán nén)."
+        knowledge: "Strategy và Bridge có sơ đồ cấu trúc gần giống nhau (một lớp chứa tham chiếu tới một interface), nhưng Strategy tập trung tách một chiều biến thể là thuật toán hoán đổi cho một Context đơn lẻ, còn Bridge kết nối hai hệ phân cấp độc lập (Refined Abstraction và Concrete Implementor) cùng có khả năng mở rộng theo hai chiều."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Strategy và Bridge nhìn qua sơ đồ lớp khá giống nhau vì đều có một lớp giữ tham chiếu tới một interface qua composition. Tuy nhiên, gọi `ImageCompressor` + `CompressionAlgorithm` là Bridge là **nhận diện sai mẫu thiết kế**, vì ở đây chỉ có **1 trục biến thể** (thuật toán nén JPEG/WebP/AVIF) cho **1 lớp Context đơn lẻ** (`ImageCompressor`).
+          - **Khi nào mới thật sự là Bridge**: Chỉ khi xuất hiện **trục biến thể thứ hai** ở phía Abstraction (ví dụ cần các quy trình xử lý ảnh khác nhau như `ThumbnailProcessor` cắt kích thước trước khi nén, `WatermarkProcessor` đóng dấu bản quyền rồi mới nén) và hai trục này phát triển độc lập thì mới là cấu trúc Bridge đích thực.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.List;
+
+          // ===== Mức 1 (HIỆN TẠI - Đủ dùng): STRATEGY (1 Context đơn lẻ x N thuật toán nén) =====
+          interface CompressionAlgorithm {
+              byte[] compress(byte[] rawPixels);
+              String codecName();
+          }
+
+          class WebPCompression implements CompressionAlgorithm {
+              @Override public byte[] compress(byte[] raw) { return new byte[Math.max(1, raw.length / 3)]; }
+              @Override public String codecName() { return "WEBP"; }
+          }
+
+          class AvifCompression implements CompressionAlgorithm {
+              @Override public byte[] compress(byte[] raw) { return new byte[Math.max(1, raw.length / 4)]; }
+              @Override public String codecName() { return "AVIF"; }
+          }
+
+          // Context đơn lẻ của Strategy: chưa cần tách thành cây Refined Abstraction
+          final class ImageCompressor {
+              private final CompressionAlgorithm algorithm;
+              public ImageCompressor(CompressionAlgorithm algorithm) {
+                  if (algorithm == null) throw new IllegalArgumentException("Algorithm required");
+                  this.algorithm = algorithm;
+              }
+              public String export(byte[] raw) {
+                  byte[] out = algorithm.compress(raw);
+                  return algorithm.codecName() + ":" + out.length + "B";
+              }
+          }
+
+          // ===== Mức 2 (CHỈ KHI CẦN MỞ RỘNG TRỤC ABSTRACTION): BRIDGE (M Processor x N Algorithm) =====
+          abstract class ImageProcessorBridge {
+              protected final CompressionAlgorithm codec;
+              protected ImageProcessorBridge(CompressionAlgorithm codec) { this.codec = codec; }
+              public abstract String process(byte[] raw);
+          }
+
+          class ThumbnailProcessor extends ImageProcessorBridge {
+              public ThumbnailProcessor(CompressionAlgorithm codec) { super(codec); }
+              @Override public String process(byte[] raw) {
+                  byte[] resized = new byte[Math.max(1, raw.length / 2)];
+                  return "THUMB->" + codec.codecName() + ":" + codec.compress(resized).length + "B";
+              }
+          }
+
+          class WatermarkProcessor extends ImageProcessorBridge {
+              private final String brand;
+              public WatermarkProcessor(CompressionAlgorithm codec, String brand) {
+                  super(codec);
+                  this.brand = brand;
+              }
+              @Override public String process(byte[] raw) {
+                  return "WATERMARK[" + brand + "]->" + codec.codecName() + ":" + codec.compress(raw).length + "B";
+              }
+          }
+
+          public class BridgeVsStrategyDemo {
+              public static void main(String[] args) {
+                  byte[] raw = new byte[120];
+                  // 1 trục biến đổi -> dùng Strategy đơn giản
+                  ImageCompressor strategyCompressor = new ImageCompressor(new WebPCompression());
+                  if (!strategyCompressor.export(raw).equals("WEBP:40B"))
+                      throw new AssertionError("Strategy compressor mismatch");
+
+                  // 2 trục biến đổi (Thumbnail/Watermark x WebP/AVIF) -> Bridge thực sự có giá trị
+                  List<ImageProcessorBridge> pipeline = List.of(
+                          new ThumbnailProcessor(new WebPCompression()),
+                          new WatermarkProcessor(new AvifCompression(), "MY_CORP")
+                  );
+                  if (!pipeline.get(0).process(raw).equals("THUMB->WEBP:20B"))
+                      throw new AssertionError("Bridge Thumbnail failed");
+                  if (!pipeline.get(1).process(raw).equals("WATERMARK[MY_CORP]->AVIF:30B"))
+                      throw new AssertionError("Bridge Watermark failed");
+
+                  System.out.println("PASS: Strategy covers 1 variation axis; Bridge justifies 2 independent axes.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac BridgeVsStrategyDemo.java && java BridgeVsStrategyDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Đọc lại dự án thực tế của bạn và tìm một cặp `Service` + `StrategyInterface`: kiểm tra xem `Service` có thực sự cần lớp con hay không — nếu không, đừng gán nhãn Bridge hay đẻ thêm lớp `AbstractService` vô ích.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 5
+    groupName: "Trách nhiệm Refined Abstraction, trạng thái dùng chung và tương thích hành vi"
+    cases:
+      - index: 0
+        situation: "Một hệ thống điều khiển nhà thông minh có loại remote thông thường và remote có lịch tự động, với các implementation cho đèn và điều hòa; một developer muốn mọi chức năng lịch chạy ngay trong Device interface, làm thiết bị đơn giản phải triển khai phương thức không hỗ trợ. Nhóm cần phân tích trách nhiệm của refined abstraction và độ ổn định của interface implementation."
+        resolve: "Giữ giao diện `Device` ở mức tối giản với các lệnh cốt lõi mà mọi thiết bị đều có (`turnOn`, `turnOff`, `isEnabled`) để tránh vi phạm nguyên lý Phân tách Giao diện (ISP). Đưa toàn bộ logic lập lịch (bộ đếm thời gian, kiểm tra khung giờ, kích hoạt bật/tắt định kỳ) lên lớp Refined Abstraction `ScheduledRemote`; nếu thiết bị phần cứng có bộ nhớ lịch nội bộ cần tận dụng, mới tách thành giao diện mở rộng tùy chọn thay vì ép vào `Device` chung."
+        knowledge: "Refined Abstraction tồn tại để bổ sung hành vi điều phối cấp cao dựa trên tập phép toán cơ bản ổn định của Implementor. Nhồi nhét tính năng của Refined Abstraction xuống giao diện Implementor sẽ phá vỡ tính ổn định của hợp đồng nền tảng và buộc các Concrete Implementor phải ném ngoại lệ `UnsupportedOperationException`."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Đưa hàm `scheduleAtHour(int hour)` xuống giao diện `SmartDevice` chung khiến những thiết bị đơn giản như bóng đèn cơ bản (`SimpleLight`) không có chip hẹn giờ buộc phải triển khai phương thức thừa rồi ném `UnsupportedOperationException`.
+          - **Hậu quả**: Giao diện Implementor trở nên phình to, thiếu ổn định (vi phạm ISP) và làm vỡ tính đa hình an toàn ở tầng gọi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          // ===== BEFORE: Nhồi tính năng cấp cao xuống Implementor interface gây UnsupportedOperationException =====
+          interface BloatedSmartDevice {
+              void turnOn();
+              void scheduleTurnOn(int hour); // Đèn đơn giản không hỗ trợ!
+          }
+          class LegacySimpleLight implements BloatedSmartDevice {
+              @Override public void turnOn() {}
+              @Override public void scheduleTurnOn(int hour) {
+                  throw new UnsupportedOperationException("Light has no timer hardware!");
+              }
+          }
+
+          // ===== AFTER: Giữ SmartDevice tối giản, đặt logic lịch ở Refined Abstraction ScheduledHomeRemote =====
+          interface SmartDevice {
+              void turnOn();
+              void turnOff();
+              boolean isOn();
+              String name();
+          }
+
+          class CeilingLight implements SmartDevice {
+              private boolean on = false;
+              @Override public void turnOn() { on = true; }
+              @Override public void turnOff() { on = false; }
+              @Override public boolean isOn() { return on; }
+              @Override public String name() { return "CeilingLight"; }
+          }
+
+          class AirConditioner implements SmartDevice {
+              private boolean on = false;
+              @Override public void turnOn() { on = true; }
+              @Override public void turnOff() { on = false; }
+              @Override public boolean isOn() { return on; }
+              @Override public String name() { return "AirConditioner"; }
+          }
+
+          class BasicHomeRemote {
+              protected final SmartDevice device;
+              public BasicHomeRemote(SmartDevice device) {
+                  if (device == null) throw new IllegalArgumentException("SmartDevice required");
+                  this.device = device;
+              }
+              public void powerOn() { device.turnOn(); }
+              public void powerOff() { device.turnOff(); }
+          }
+
+          class ScheduledHomeRemote extends BasicHomeRemote {
+              private int turnOnHour = -1;
+              private int turnOffHour = -1;
+              public ScheduledHomeRemote(SmartDevice device) { super(device); }
+
+              public void configureSchedule(int onHour, int offHour) {
+                  if (onHour < 0 || onHour > 23 || offHour < 0 || offHour > 23)
+                      throw new IllegalArgumentException("Hour must be 0..23");
+                  this.turnOnHour = onHour;
+                  this.turnOffHour = offHour;
+              }
+
+              // Refined Abstraction tự điều phối theo giờ trên nền turnOn/turnOff tối giản của mọi Device
+              public void tickHour(int currentHour) {
+                  if (currentHour == turnOnHour) device.turnOn();
+                  else if (currentHour == turnOffHour) device.turnOff();
+              }
+          }
+
+          public class SmartHomeIspBridgeDemo {
+              public static void main(String[] args) {
+                  SmartDevice light = new CeilingLight();
+                  SmartDevice ac = new AirConditioner();
+
+                  ScheduledHomeRemote lightRemote = new ScheduledHomeRemote(light);
+                  ScheduledHomeRemote acRemote = new ScheduledHomeRemote(ac);
+
+                  lightRemote.configureSchedule(18, 23);
+                  acRemote.configureSchedule(21, 6);
+
+                  lightRemote.tickHour(18);
+                  acRemote.tickHour(18);
+                  if (!light.isOn() || ac.isOn()) throw new AssertionError("18h state mismatch");
+
+                  lightRemote.tickHour(23);
+                  acRemote.tickHour(21);
+                  if (light.isOn() || !ac.isOn()) throw new AssertionError("21h/23h state mismatch");
+
+                  System.out.println("PASS: Minimal SmartDevice contract works cleanly with ScheduledHomeRemote.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac SmartHomeIspBridgeDemo.java && java SmartHomeIspBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử tạo thêm `SmartPlug` chỉ triển khai 4 hàm cơ bản của `SmartDevice` và chạy cùng `ScheduledHomeRemote`.
+            2. Đặt thêm giao diện phụ tùy chọn `HardwareSchedulable` để thử nghiệm tình huống `ScheduledHomeRemote` có thể ủy quyền xuống phần cứng nếu có, hoặc fallback bằng vòng lặp điều phối ở Abstraction.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công cụ tạo báo cáo có các lớp báo cáo khác nhau giữ tham chiếu cùng một Writer mutable; khi hai tác vụ Java chạy đồng thời, cấu hình ngôn ngữ của tác vụ này lọt sang file của tác vụ kia. Người học cần xác định quy tắc chia sẻ implementation qua composition và ranh giới trạng thái theo từng lần thực thi."
+        resolve: "Loại bỏ trạng thái biến đổi theo từng lần chạy (như locale/ngôn ngữ, luồng ghi, cấu hình định dạng tạm) khỏi đối tượng `Writer` dùng chung: hoặc thiết kế `Writer` không trạng thái (stateless) bằng cách truyền `ExportContext` chứa cấu hình ngôn ngữ vào từng phương thức ghi, hoặc tạo một thực thể `Writer` riêng cho mỗi lần thực thi báo cáo. Nhờ đó, nhiều đối tượng `Report` chạy song song vẫn an toàn luồng mà không làm rò rỉ dữ liệu giữa các tác vụ."
+        knowledge: "Khi dùng composition để chia sẻ một Implementor cho nhiều Abstraction trong môi trường đa luồng (concurrent), Implementor dùng chung bắt buộc phải bất biến (immutable) hoặc phi trạng thái (stateless). Lưu trữ trạng thái theo phiên (per-request/per-task state) trong thành phần dùng chung là nguyên nhân phổ biến gây race condition và nhiễm chéo dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Hai đối tượng `Report` chạy trên hai thread song song lại dùng chung một singleton `MutablePdfWriter` có biến thực thể `private String currentLocale`.
+          - **Phản ví dụ race condition**: Thread A gọi `writer.setLocale("vi-VN")` rồi chuẩn bị xuất báo cáo tiếng Việt; đúng lúc đó Thread B gọi `writer.setLocale("en-US")`. Khi Thread A gọi `writer.write(...)`, file của tác vụ A bị xuất nhầm nhãn tiếng Anh!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          // ===== BEFORE: Shared Mutable Implementor giữ per-task locale -> nhiễm chéo trạng thái đa luồng =====
+          class UnsafeMutableWriter {
+              private String locale = "en";
+              void setLocale(String locale) { this.locale = locale; }
+              String write(String title) { return "[" + locale + "]" + title; } // Thread-unsafe!
+          }
+
+          // ===== AFTER: Stateless & Immutable Implementor nhận ExportContext riêng cho từng lần thực thi =====
+          record ExportContext(String locale, String requestId) {}
+
+          interface ThreadSafeReportWriter {
+              // Không giữ trạng thái phiên trên đối tượng Writer; mọi thông số phiên truyền qua ExportContext
+              String write(ExportContext ctx, String sectionTitle, double totalAmount);
+          }
+
+          class StatelessPdfWriter implements ThreadSafeReportWriter {
+              @Override public String write(ExportContext ctx, String sectionTitle, double total) {
+                  String label = "vi-VN".equals(ctx.locale()) ? "Tong" : "Total";
+                  return "PDF[" + ctx.requestId() + "|" + ctx.locale() + "] " + sectionTitle + " " + label + "=" + (long) total;
+              }
+          }
+
+          abstract class ConcurrentReport {
+              protected final ThreadSafeReportWriter sharedWriter;
+              protected ConcurrentReport(ThreadSafeReportWriter sharedWriter) {
+                  if (sharedWriter == null) throw new IllegalArgumentException("Writer required");
+                  this.sharedWriter = sharedWriter;
+              }
+              public abstract String export(ExportContext ctx, double value);
+          }
+
+          class RevenueConcurrentReport extends ConcurrentReport {
+              public RevenueConcurrentReport(ThreadSafeReportWriter writer) { super(writer); }
+              @Override public String export(ExportContext ctx, double value) {
+                  return sharedWriter.write(ctx, "Revenue", value);
+              }
+          }
+
+          public class ThreadSafeImplementorBridgeDemo {
+              public static void main(String[] args) throws Exception {
+                  // Chia sẻ duy nhất một StatelessPdfWriter cho 2 tác vụ chạy đồng thời
+                  ThreadSafeReportWriter sharedSingleton = new StatelessPdfWriter();
+                  ConcurrentReport report = new RevenueConcurrentReport(sharedSingleton);
+
+                  ExecutorService pool = Executors.newFixedThreadPool(4);
+                  try {
+                      for (int i = 0; i < 50; i++) {
+                          final int idx = i;
+                          CompletableFuture<String> viFuture = CompletableFuture.supplyAsync(
+                                  () -> report.export(new ExportContext("vi-VN", "REQ-VI-" + idx), 1000), pool);
+                          CompletableFuture<String> enFuture = CompletableFuture.supplyAsync(
+                                  () -> report.export(new ExportContext("en-US", "REQ-EN-" + idx), 1000), pool);
+
+                          String viOut = viFuture.get();
+                          String enOut = enFuture.get();
+                          if (!viOut.equals("PDF[REQ-VI-" + idx + "|vi-VN] Revenue Tong=1000"))
+                              throw new AssertionError("Cross-task locale leak in VI output: " + viOut);
+                          if (!enOut.equals("PDF[REQ-EN-" + idx + "|en-US] Revenue Total=1000"))
+                              throw new AssertionError("Cross-task locale leak in EN output: " + enOut);
+                      }
+                  } finally {
+                      pool.shutdown();
+                  }
+                  System.out.println("PASS: Shared stateless Implementor produced zero cross-thread state leaks across 100 concurrent runs.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac ThreadSafeImplementorBridgeDemo.java && java ThreadSafeImplementorBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Cố tình sửa `StatelessPdfWriter` để lưu tạm `this.lastLocale = ctx.locale()` và chạy vòng lặp đa luồng để tự chứng kiến lỗi race condition xuất hiện.
+            2. Đánh giá phương án thay thế: nếu thư viện nền bắt buộc giữ đối tượng stateful (như một `OutputStream` đang mở), hãy dùng `ImplementorFactory.openWriter(...)` tạo một `Writer` mới cho mỗi lần gọi `export(...)` và đóng bằng `try-with-resources`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng xuất hóa đơn thay implementation lưu file từ ổ đĩa cục bộ sang dịch vụ đám mây, nhưng các abstraction cũ đang giả định thao tác ghi hoàn thành tức thì và luôn có đường dẫn nội bộ. Nhóm cần đánh giá sự tương thích hành vi của implementation và hợp đồng abstraction cần duy trì."
+        resolve: "Rà soát và tái thiết kế hợp đồng giữa Abstraction và `InvoiceStorage` Implementor sao cho phản ánh đúng bản chất phân tán: thay đường dẫn tệp cục bộ bằng định danh trừu tượng (như URI, `StorageKey` hoặc stream đọc lại) và chuẩn hóa ngữ nghĩa ghi (hoàn tất bất đồng bộ qua `CompletableFuture` hoặc trạng thái xác nhận lưu trữ, kèm ngoại lệ/retry mạng rõ ràng). Cập nhật các Abstraction phụ thuộc để không giả định độ trễ bằng không hoặc tồn tại hệ thống tệp cục bộ."
+        knowledge: "Tương thích chữ ký phương thức chưa đủ để bảo đảm thay thế được Concrete Implementor; các biến thể còn phải tương thích về ngữ nghĩa hành vi (như độ trễ, mô hình lỗi, tính đồng bộ và biểu diễn tài nguyên). Giả định ngầm của Abstraction về cơ chế cục bộ sẽ gãy vỡ khi chuyển sang Implementor từ xa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Hợp đồng cũ trả về `String localPath` và `InvoiceExporter` mặc định ngay dòng kế tiếp gọi `new File(localPath).exists()` — một giả định ngầm chỉ đúng với ổ đĩa cục bộ.
+          - **Phản ví dụ gãy hành vi**: Khi hoán đổi sang `CloudInvoiceStorage`, phương thức trả về `"s3://invoices/INV-1.pdf"`, khiến `new File(...)` báo không tồn tại; đồng thời cloud có độ trễ mạng và lỗi tạm thời nên thao tác ghi cần mô hình xác nhận lưu trữ (`StorageReceipt` / `CompletableFuture`) thay vì mặc nhiên tức thì.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.net.URI;
+          import java.nio.charset.StandardCharsets;
+          import java.util.HashMap;
+          import java.util.Map;
+          import java.util.concurrent.CompletableFuture;
+
+          // ===== BEFORE: Abstraction giả định đường dẫn file nội bộ và ghi đồng bộ tức thì =====
+          interface LegacyStorage { String saveAndReturnFilePath(String name, byte[] bytes); }
+
+          // ===== AFTER: Hợp đồng phân tán dùng StorageLocation (URI) + StoredObjectReader + CompletableFuture =====
+          record StorageReceipt(URI location, long byteSize, boolean durable) {}
+
+          interface InvoiceStorage {
+              CompletableFuture<StorageReceipt> storeAsync(String objectKey, byte[] content);
+              CompletableFuture<byte[]> fetchAsync(URI location);
+          }
+
+          class LocalDiskInvoiceStorage implements InvoiceStorage {
+              private final Map<URI, byte[]> diskSim = new HashMap<>();
+              @Override public CompletableFuture<StorageReceipt> storeAsync(String key, byte[] content) {
+                  URI uri = URI.create("file:///var/invoices/" + key);
+                  diskSim.put(uri, content.clone());
+                  return CompletableFuture.completedFuture(new StorageReceipt(uri, content.length, true));
+              }
+              @Override public CompletableFuture<byte[]> fetchAsync(URI location) {
+                  byte[] found = diskSim.get(location);
+                  if (found == null) return CompletableFuture.failedFuture(new IllegalStateException("File not found: " + location));
+                  return CompletableFuture.completedFuture(found.clone());
+              }
+          }
+
+          class CloudObjectInvoiceStorage implements InvoiceStorage {
+              private final Map<URI, byte[]> bucketSim = new HashMap<>();
+              @Override public CompletableFuture<StorageReceipt> storeAsync(String key, byte[] content) {
+                  return CompletableFuture.supplyAsync(() -> {
+                      URI uri = URI.create("https://cdn.cloud.example/invoices/" + key);
+                      bucketSim.put(uri, content.clone());
+                      return new StorageReceipt(uri, content.length, true);
+                  });
+              }
+              @Override public CompletableFuture<byte[]> fetchAsync(URI location) {
+                  return CompletableFuture.supplyAsync(() -> {
+                      byte[] found = bucketSim.get(location);
+                      if (found == null) throw new IllegalStateException("Cloud object missing: " + location);
+                      return found.clone();
+                  });
+              }
+          }
+
+          abstract class InvoiceWorkflow {
+              protected final InvoiceStorage storage;
+              protected InvoiceWorkflow(InvoiceStorage storage) {
+                  if (storage == null) throw new IllegalArgumentException("InvoiceStorage required");
+                  this.storage = storage;
+              }
+              public CompletableFuture<String> issueAndVerify(String invoiceId, String body) {
+                  byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                  // Không còn dùng java.io.File; đọc xác minh qua chính URI trừu tượng của InvoiceStorage
+                  return storage.storeAsync(invoiceId + ".txt", bytes)
+                          .thenCompose(receipt -> storage.fetchAsync(receipt.location())
+                                  .thenApply(readBack -> receipt.location() + "|bytes=" + readBack.length));
+              }
+          }
+
+          class VatInvoiceWorkflow extends InvoiceWorkflow {
+              public VatInvoiceWorkflow(InvoiceStorage storage) { super(storage); }
+          }
+
+          public class BehavioralCompatibilityBridgeDemo {
+              public static void main(String[] args) throws Exception {
+                  InvoiceWorkflow localFlow = new VatInvoiceWorkflow(new LocalDiskInvoiceStorage());
+                  InvoiceWorkflow cloudFlow = new VatInvoiceWorkflow(new CloudObjectInvoiceStorage());
+
+                  String localRes = localFlow.issueAndVerify("INV-01", "VAT=10%").get();
+                  String cloudRes = cloudFlow.issueAndVerify("INV-02", "VAT=10%").get();
+
+                  if (!localRes.equals("file:///var/invoices/INV-01.txt|bytes=7"))
+                      throw new AssertionError("Local workflow failed: " + localRes);
+                  if (!cloudRes.equals("https://cdn.cloud.example/invoices/INV-02.txt|bytes=7"))
+                      throw new AssertionError("Cloud workflow failed: " + cloudRes);
+
+                  System.out.println("PASS: Abstraction depends on URI + async storage contract instead of local File assumptions.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac BehavioralCompatibilityBridgeDemo.java && java BehavioralCompatibilityBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Mô phỏng lỗi mạng trong `CloudObjectInvoiceStorage` (`CompletableFuture.failedFuture(...)`) và bổ sung xử lý lỗi/timeout ở `InvoiceWorkflow`.
+            2. Đánh giá điều gì xảy ra nếu lưu lên Cloud bị trễ nhất quán (eventual consistency) khiến `fetchAsync` ngay sau `storeAsync` đôi khi chưa thấy object — hợp đồng nên quy định rõ strong read-after-write consistency hoặc trả `StorageReceipt` làm bằng chứng ghi xong.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dự án Java có lớp AdvancedRemote dùng trực tiếp các phương thức đặc biệt của SmartTvImpl ngoài giao diện Device chung; khi ghép AdvancedRemote với ProjectorImpl, mã chạy lỗi vì implementation không có chức năng đó. Đội phát triển cần xác định cách refined abstraction phụ thuộc vào năng lực được công bố thay vì class cụ thể."
+        resolve: "Xóa bỏ mọi lệnh kiểm tra `instanceof` và ép kiểu xuống `SmartTvImpl` trong `AdvancedRemote`. Nếu tính năng nâng cao là chung cho nhiều thiết bị, chuẩn hóa nó vào giao diện `Device` (hoặc một giao diện năng lực mở rộng như `SmartCapable` mà `AdvancedRemote` khai báo phụ thuộc rõ ràng qua kiểu tham số hoặc kiểm tra năng lực an toàn), đảm bảo mọi cặp Abstraction-Implementor hợp lệ đều chạy an toàn không lỗi `ClassCastException`."
+        knowledge: "Refined Abstraction chỉ được giao tiếp với Implementor thông qua hợp đồng công khai đã khai báo, tuyệt đối không phụ thuộc vào lớp cụ thể bên dưới. Việc ép kiểu (downcasting) trong Abstraction làm mất tính đóng gói của Bridge, gây lỗi lúc chạy khi ghép tổ hợp mới và vi phạm nguyên lý Thay thế Liskov."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: `AdvancedRemote` phá vỡ ranh giới Implementor bằng cách ép kiểu trực tiếp `((SmartTvImpl) device).openYoutubeApp()`.
+          - **Phản ví dụ gây crash runtime**: Khi người gọi ghép `new AdvancedRemote(new ProjectorImpl())`, code vẫn biên dịch trơn tru nhưng ném `ClassCastException` ngay lúc chạy vì `ProjectorImpl` không kế thừa `SmartTvImpl`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          // ===== BEFORE: Refined Abstraction ép kiểu trực tiếp xuống Concrete Implementor =====
+          interface LegacyDevice { void powerOn(); }
+          class SmartTvImpl implements LegacyDevice {
+              @Override public void powerOn() {}
+              void launchStreamingApp(String app) {}
+          }
+          class ProjectorImpl implements LegacyDevice {
+              @Override public void powerOn() {}
+          }
+          class BrokenAdvancedRemote {
+              private final LegacyDevice device;
+              BrokenAdvancedRemote(LegacyDevice d) { this.device = d; }
+              void openApp(String app) {
+                  ((SmartTvImpl) device).launchStreamingApp(app); // Ném ClassCastException với ProjectorImpl!
+              }
+          }
+
+          // ===== AFTER: Tách giao diện năng lực công khai (Capability Interface) thay cho downcast =====
+          interface MediaDevice {
+              void powerOn();
+              void setVolume(int level);
+              int getVolume();
+          }
+
+          interface AppLaunchCapable extends MediaDevice {
+              String launchApp(String appName);
+          }
+
+          class SafeSmartTv implements AppLaunchCapable {
+              private int volume = 20;
+              @Override public void powerOn() {}
+              @Override public void setVolume(int level) { volume = level; }
+              @Override public int getVolume() { return volume; }
+              @Override public String launchApp(String appName) { return "TV launching " + appName; }
+          }
+
+          class SafeProjector implements MediaDevice {
+              private int volume = 10;
+              @Override public void powerOn() {}
+              @Override public void setVolume(int level) { volume = level; }
+              @Override public int getVolume() { return volume; }
+          }
+
+          class SafeAdvancedRemote {
+              protected final MediaDevice device;
+              public SafeAdvancedRemote(MediaDevice device) {
+                  if (device == null) throw new IllegalArgumentException("MediaDevice required");
+                  this.device = device;
+              }
+              public void mute() { device.setVolume(0); }
+          }
+
+          // Refined Abstraction chuyên biệt: khai báo rõ ràng trên constructor kiểu AppLaunchCapable -> an toàn kiểu lúc compile!
+          class SmartStreamingRemote extends SafeAdvancedRemote {
+              private final AppLaunchCapable smartDevice;
+              public SmartStreamingRemote(AppLaunchCapable smartDevice) {
+                  super(smartDevice);
+                  this.smartDevice = smartDevice;
+              }
+              public String openStreamingApp(String appName) {
+                  return smartDevice.launchApp(appName);
+              }
+          }
+
+          public class NoDowncastBridgeDemo {
+              public static void main(String[] args) {
+                  SafeProjector projector = new SafeProjector();
+                  SafeAdvancedRemote projRemote = new SafeAdvancedRemote(projector);
+                  projRemote.mute();
+                  if (projector.getVolume() != 0) throw new AssertionError("Projector mute failed");
+
+                  // SmartStreamingRemote không thể bị ghép nhầm với SafeProjector ngay từ lúc biên dịch
+                  SmartStreamingRemote tvRemote = new SmartStreamingRemote(new SafeSmartTv());
+                  if (!tvRemote.openStreamingApp("Netflix").equals("TV launching Netflix"))
+                      throw new AssertionError("SmartTV app launch failed");
+
+                  System.out.println("PASS: Capability interface prevents ClassCastException at compile time.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac NoDowncastBridgeDemo.java && java NoDowncastBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử viết `new SmartStreamingRemote(new SafeProjector())` và xác nhận trình biên dịch báo lỗi kiểu ngay lập tức thay vì để lọt `ClassCastException` ra production.
+            2. Nếu sau này `Projector` thế hệ mới hỗ trợ cài app, chỉ cần `implements AppLaunchCapable` là chạy được ngay với `SmartStreamingRemote`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một ứng dụng phân tích dữ liệu có hai nhóm báo cáo và hai backend tính toán; các nhóm đều mong giữ interface riêng nhưng hai backend trả dữ liệu ở cấu trúc khác nhau, khiến lớp abstraction liên tục phải ép kiểu. Người học cần thiết kế hợp đồng chung đủ rõ để hai hệ phân cấp có thể tiến hóa mà không rò rỉ kiểu cụ thể."
+        resolve: "Định nghĩa một mô hình dữ liệu trung gian thống nhất (Canonical Data Model / DTO chung như `AnalyticsResultSet`) trong gói hợp đồng của `AnalyticsBackend` Implementor. Mỗi backend tự ánh xạ kết quả thô đặc thù của mình sang `AnalyticsResultSet` trước khi trả về, nhờ đó hai nhóm báo cáo ở tầng Abstraction chỉ làm việc trên một kiểu dữ liệu nhất quán và tiến hóa độc lập mà không cần ép kiểu."
+        knowledge: "Ranh giới giữa Abstraction và Implementor cần đi kèm các kiểu dữ liệu trao đổi trung lập (canonical types) độc lập với công nghệ backend. Nếu Implementor trả về cấu trúc đặc thù của hạ tầng, tầng Abstraction bị buộc phải biết chi tiết từng backend và mất khả năng mở rộng độc lập."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: `AnalyticsBackend.executeQuery(...)` trả về `Object` (trong đó Backend SQL trả `List<Map<String, Object>>` còn Backend OLAP trả `CubeMatrix` tự định nghĩa). Kết quả là mọi lớp báo cáo ở tầng Abstraction đều phải viết chuỗi `if (raw instanceof CubeMatrix) ... else ...` cực kỳ mong manh.
+          - **Hậu quả**: Thêm Backend thứ ba (ví dụ Spark) buộc phải sửa toàn bộ các lớp báo cáo hiện có để thêm nhánh `instanceof` mới.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.List;
+          import java.util.Map;
+
+          // ===== BEFORE: Implementor trả Object đặc thù hạ tầng -> Abstraction ép kiểu liên tục =====
+          interface LeakyAnalyticsBackend { Object queryRaw(String metric); }
+
+          // ===== AFTER: Canonical Data Model (AnalyticsResultSet) tại ranh giới Bridge =====
+          record AnalyticsRow(String dimension, double value) {}
+          record AnalyticsResultSet(String metricName, List<AnalyticsRow> rows) {}
+
+          interface AnalyticsBackend {
+              AnalyticsResultSet query(String metricName, String period);
+          }
+
+          class SqlAnalyticsBackend implements AnalyticsBackend {
+              // Dữ liệu thô nội bộ kiểu JDBC Map: hoàn toàn ẩn bên trong SqlAnalyticsBackend
+              private List<Map<String, Object>> fetchSqlRows(String metric) {
+                  return List.of(Map.of("region", "NORTH", "amt", 120.0), Map.of("region", "SOUTH", "amt", 80.0));
+              }
+              @Override public AnalyticsResultSet query(String metricName, String period) {
+                  List<AnalyticsRow> mapped = fetchSqlRows(metricName).stream()
+                          .map(m -> new AnalyticsRow((String) m.get("region"), (Double) m.get("amt")))
+                          .toList();
+                  return new AnalyticsResultSet(metricName, mapped);
+              }
+          }
+
+          class OlapCubeBackend implements AnalyticsBackend {
+              // Dữ liệu thô nội bộ kiểu ma trận cột song song: ẩn bên trong OlapCubeBackend
+              private record RawCube(String[] dims, double[] vals) {}
+              @Override public AnalyticsResultSet query(String metricName, String period) {
+                  RawCube cube = new RawCube(new String[]{"NORTH", "SOUTH"}, new double[]{120.0, 80.0});
+                  java.util.ArrayList<AnalyticsRow> rows = new java.util.ArrayList<>();
+                  for (int i = 0; i < cube.dims().length; i++) {
+                      rows.add(new AnalyticsRow(cube.dims()[i], cube.vals()[i]));
+                  }
+                  return new AnalyticsResultSet(metricName, List.copyOf(rows));
+              }
+          }
+
+          abstract class AnalyticsReport {
+              protected final AnalyticsBackend backend;
+              protected AnalyticsReport(AnalyticsBackend backend) {
+                  if (backend == null) throw new IllegalArgumentException("AnalyticsBackend required");
+                  this.backend = backend;
+              }
+              public abstract String build(String period);
+          }
+
+          class ExecutiveSummaryReport extends AnalyticsReport {
+              public ExecutiveSummaryReport(AnalyticsBackend backend) { super(backend); }
+              @Override public String build(String period) {
+                  AnalyticsResultSet rs = backend.query("revenue", period);
+                  double total = rs.rows().stream().mapToDouble(AnalyticsRow::value).sum();
+                  return "EXEC[" + period + "]:total=" + (long) total;
+              }
+          }
+
+          class RegionalBreakdownReport extends AnalyticsReport {
+              public RegionalBreakdownReport(AnalyticsBackend backend) { super(backend); }
+              @Override public String build(String period) {
+                  AnalyticsResultSet rs = backend.query("revenue", period);
+                  return "REGIONAL[" + period + "]:" + rs.rows().stream()
+                          .map(r -> r.dimension() + "=" + (long) r.value())
+                          .reduce((a, b) -> a + "," + b).orElse("");
+              }
+          }
+
+          public class CanonicalModelBridgeDemo {
+              public static void main(String[] args) {
+                  AnalyticsReport sqlExec = new ExecutiveSummaryReport(new SqlAnalyticsBackend());
+                  AnalyticsReport olapExec = new ExecutiveSummaryReport(new OlapCubeBackend());
+                  AnalyticsReport olapReg = new RegionalBreakdownReport(new OlapCubeBackend());
+
+                  if (!sqlExec.build("2026-Q4").equals(olapExec.build("2026-Q4")))
+                      throw new AssertionError("Canonical model produced inconsistent totals across SQL and OLAP");
+                  if (!olapReg.build("2026-Q4").equals("REGIONAL[2026-Q4]:NORTH=120,SOUTH=80"))
+                      throw new AssertionError("Regional breakdown mismatch");
+
+                  System.out.println("PASS: Canonical AnalyticsResultSet eliminates downcasting across both backends.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac CanonicalModelBridgeDemo.java && java CanonicalModelBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thêm `SparkAnalyticsBackend` trả dữ liệu từ mảng chuỗi CSV nội bộ và ánh xạ sang `AnalyticsResultSet` để kiểm chứng hai lớp báo cáo hoạt động ngay không cần sửa một ký tự nào.
+            2. Chú ý chi phí ánh xạ (mapping overhead): khi tập dữ liệu cực lớn (hàng triệu dòng), cân nhắc chuẩn hóa ở cấp `Stream<AnalyticsRow>` hoặc phân trang ngay tại hợp đồng `AnalyticsBackend`.
+        readmeRelated:
+          anchorList: []
+
+  - groupID: 6
+    groupName: "Đánh đổi độ phức tạp, khả năng kiểm thử và ma trận tương thích tổ hợp"
+    cases:
+      - index: 0
+        situation: "Một team đề xuất tạo Bridge với một abstraction và một implementation duy nhất cho module không có kế hoạch thay đổi hai chiều, khiến thêm năm interface chỉ để gọi một hàm. Nhóm cần đánh giá chi phí nhận thức, số lượng lớp và điều kiện biến thể thực tế để quyết định mức trừu tượng thích hợp."
+        resolve: "Từ chối áp dụng Bridge ở thời điểm hiện tại để tránh thiết kế dư thừa (over-engineering); dùng trực tiếp một lớp dịch vụ rõ ràng hoặc tách tối đa một interface đơn giản nếu chỉ cần mock khi kiểm thử. Ghi nhận điểm mở rộng tiềm năng và chỉ refactor sang Bridge khi thực sự xuất hiện yêu cầu biến thể độc lập ở cả hai chiều (quy tắc YAGNI)."
+        knowledge: "Bridge làm tăng số lượng lớp, interface và tầng gián tiếp (indirection), dẫn đến chi phí nhận thức và bảo trì cao hơn. Theo nguyên tắc YAGNI (You Aren't Gonna Need It), không nên áp dụng Bridge khi hệ thống chỉ có một chiều biến đổi hoặc số biến thể bằng 1 ở hiện tại và tương lai gần."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Áp dụng mẫu Bridge theo phong trào cho bài toán chỉ có 1 loại nghiệp vụ (`TaxCalculator`) và 1 cách thực thi (`FlatVatRule`), tạo ra chuỗi chuyển tiếp `AbstractTaxService` -> `DefaultTaxService` -> `TaxImplementor` -> `DefaultTaxImplementor` -> `RuleEngine` chỉ để tính `amount * 0.1`.
+          - **Tác hại thực tế**: Tăng số lượng file, tăng độ sâu call-stack khi debug (tốn thời gian đọc code của thành viên mới) mà không đổi được bất kỳ linh hoạt nào thực sự cần dùng (vi phạm YAGNI). Khi cần vẫn có thể refactor lên Bridge dễ dàng nếu chỉ giữ một interface biên duy nhất khi thực sự cần mock.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          // ===== BEFORE (Over-engineering): 5 class/interface chỉ để nhân thuế suất 10% cho 1 trường hợp =====
+          interface LegacyTaxBridgeImpl { long compute(long amount); }
+          class DefaultTaxBridgeImpl implements LegacyTaxBridgeImpl {
+              @Override public long compute(long amount) { return Math.round(amount * 0.10); }
+          }
+          abstract class AbstractTaxBridge {
+              protected final LegacyTaxBridgeImpl impl;
+              protected AbstractTaxBridge(LegacyTaxBridgeImpl impl) { this.impl = impl; }
+              abstract long calculate(long amount);
+          }
+          class StandardTaxBridge extends AbstractTaxBridge {
+              StandardTaxBridge(LegacyTaxBridgeImpl impl) { super(impl); }
+              @Override long calculate(long amount) { return impl.compute(amount); }
+          }
+
+          // ===== AFTER (YAGNI hợp lý): 1 class trực tiếp rõ ràng (+ 1 port nhỏ nếu cần mock test) =====
+          final class VatCalculatorService {
+              private final double vatRate;
+              public VatCalculatorService(double vatRate) {
+                  if (vatRate < 0 || vatRate > 1.0) throw new IllegalArgumentException("Invalid VAT rate");
+                  this.vatRate = vatRate;
+              }
+              public long calculateVat(long netAmountMinorUnits) {
+                  if (netAmountMinorUnits < 0) throw new IllegalArgumentException("Amount cannot be negative");
+                  return Math.round(netAmountMinorUnits * vatRate);
+              }
+          }
+
+          public class YagniBridgeDecisionDemo {
+              public static void main(String[] args) {
+                  VatCalculatorService vat = new VatCalculatorService(0.10);
+                  long tax = vat.calculateVat(250_000L);
+                  if (tax != 25_000L) throw new AssertionError("VAT calculation mismatch");
+                  System.out.println("PASS: Simple domain kept clean without premature 5-type Bridge hierarchy.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac YagniBridgeDecisionDemo.java && java YagniBridgeDecisionDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Đặt ngưỡng quyết định (Decision Gate): chỉ mở khóa Bridge khi hệ thống thực sự có $\ge 2$ loại Abstraction VÀ $\ge 2$ Implementor độc lập theo roadmap sản phẩm.
+            2. So sánh thời gian nhảy định nghĩa (`Go to Implementation`) giữa thiết kế trực tiếp và thiết kế có 5 tầng gián tiếp không cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống bán vé cần kiểm thử màn hình máy bán vé với hai phương án in: in thật và in mô phỏng; hiện mỗi loại màn hình khởi tạo máy in vật lý khiến test tự động cần có phần cứng. Người học cần xác định điểm thay implementation và các phép kiểm tra hành vi abstraction độc lập với thiết bị."
+        resolve: "Tách phần điều khiển in phần cứng thành giao diện `TicketPrinter` Implementor và tiêm nó vào các lớp Abstraction `TicketScreen` thông qua constructor. Trong kiểm thử tự động, tiêm một `MockTicketPrinter` hoặc `SimulatedPrinter` để kiểm tra độc lập logic nghiệp vụ của từng màn hình (nội dung vé, trạng thái giao dịch, xử lý lỗi từ máy in giả lập), tách riêng bài kiểm thử tích hợp với `PhysicalTicketPrinter` khi có thiết bị thật."
+        knowledge: "Một lợi ích thực tiễn quan trọng của Bridge là nâng cao khả năng kiểm thử (testability): bằng cách tách Abstraction khỏi Implementor qua composition và Dependency Injection, toàn bộ logic ở tầng Abstraction có thể được unit test nhanh chóng với test double/mock mà không phụ thuộc phần cứng hay dịch vụ ngoài."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Lớp màn hình (`CinemaTicketScreen`, `BusTicketScreen`) khởi tạo cứng `new SerialPortThermalPrinter("COM3")` ngay bên trong phương thức bán vé.
+          - **Hậu quả kiểm thử**: Không thể chạy unit test trên CI/CD Linux không gắn máy in nhiệt thật; đồng thời không mô phỏng được tình huống lỗi kẹt giấy để kiểm tra màn hình có hoàn tiền/chuyển trạng thái đúng hay không.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          // ===== BEFORE: Screen khởi tạo trực tiếp driver máy in vật lý -> không test được không có phần cứng =====
+          class LegacyBusScreen {
+              String issueTicket(String seat) {
+                  // new SerialThermalPrinter("COM3").print(seat); -> treo hoặc lỗi thiết bị trên CI!
+                  return "UNABLE_TO_TEST_WITHOUT_HARDWARE";
+              }
+          }
+
+          // ===== AFTER: Tách TicketPrinter Implementor để tiêm SimulatedPrinter trong test tự động =====
+          interface TicketPrinter {
+              void printLine(String text);
+              boolean isPaperReady();
+          }
+
+          class PhysicalThermalPrinterStub implements TicketPrinter {
+              @Override public void printLine(String text) { /* Gọi JNI / Serial COM3 */ }
+              @Override public boolean isPaperReady() { return true; }
+          }
+
+          // Test Double ghi lại lịch sử in và cho phép giả lập sự cố phần cứng có kiểm soát
+          class SimulatedTicketPrinter implements TicketPrinter {
+              private boolean paperReady = true;
+              private final List<String> printedLines = new ArrayList<>();
+
+              void simulatePaperJam(boolean jammed) { this.paperReady = !jammed; }
+              List<String> getPrintedLines() { return List.copyOf(printedLines); }
+
+              @Override public boolean isPaperReady() { return paperReady; }
+              @Override public void printLine(String text) {
+                  if (!paperReady) throw new IllegalStateException("Printer paper jam!");
+                  printedLines.add(text);
+              }
+          }
+
+          abstract class TicketScreen {
+              protected final TicketPrinter printer;
+              protected TicketScreen(TicketPrinter printer) {
+                  if (printer == null) throw new IllegalArgumentException("TicketPrinter required");
+                  this.printer = printer;
+              }
+              public final String issue(String ticketCode, long priceVnd) {
+                  if (priceVnd <= 0) return "REJECTED:INVALID_PRICE";
+                  if (!printer.isPaperReady()) return "FAILED:PRINTER_OUT_OF_PAPER_REFUND_TRIGGERED";
+                  String formatted = formatTicket(ticketCode, priceVnd);
+                  printer.printLine(formatted);
+                  return "ISSUED:" + ticketCode;
+              }
+              protected abstract String formatTicket(String ticketCode, long priceVnd);
+          }
+
+          class CinemaTicketScreen extends TicketScreen {
+              private final String movieTitle;
+              public CinemaTicketScreen(TicketPrinter printer, String movieTitle) {
+                  super(printer);
+                  this.movieTitle = movieTitle;
+              }
+              @Override protected String formatTicket(String code, long price) {
+                  return "CINEMA|" + movieTitle + "|" + code + "|" + price + "VND";
+              }
+          }
+
+          public class TestablePrinterBridgeDemo {
+              public static void main(String[] args) {
+                  SimulatedTicketPrinter sim = new SimulatedTicketPrinter();
+                  TicketScreen screen = new CinemaTicketScreen(sim, "Inception");
+
+                  // Test 1: Luồng in vé thành công không cần máy in thật
+                  String ok = screen.issue("T-001", 95000);
+                  if (!ok.equals("ISSUED:T-001") || sim.getPrintedLines().size() != 1)
+                      throw new AssertionError("Happy path print assertion failed");
+                  if (!sim.getPrintedLines().get(0).equals("CINEMA|Inception|T-001|95000VND"))
+                      throw new AssertionError("Formatted ticket mismatch");
+
+                  // Test 2: Giả lập hết giấy -> kiểm tra màn hình xử lý lỗi hoàn tiền an toàn
+                  sim.simulatePaperJam(true);
+                  String jam = screen.issue("T-002", 95000);
+                  if (!jam.equals("FAILED:PRINTER_OUT_OF_PAPER_REFUND_TRIGGERED"))
+                      throw new AssertionError("Paper jam handling failed: " + jam);
+                  if (sim.getPrintedLines().size() != 1)
+                      throw new AssertionError("Should not print line when out of paper");
+
+                  System.out.println("PASS: SimulatedTicketPrinter verifies business & failure logic cleanly without hardware.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac TestablePrinterBridgeDemo.java && java TestablePrinterBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thêm `BusTicketScreen` (kèm số tuyến và giờ khởi hành) và chạy các test case tương tự với `SimulatedTicketPrinter`.
+            2. Giả lập lỗi mất kết nối giữa lúc đang in (`printLine` ném `RuntimeException`) để kiểm tra quy tắc bù trừ giao dịch ở tầng `TicketScreen`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng gửi thông báo quốc tế có nhóm thông báo khẩn cấp và thông báo thông thường cùng các kênh email, push, SMS; lớp thông báo khẩn cấp yêu cầu xác nhận đã nhận, trong khi một số kênh chỉ biết đã gửi. Đội kiến trúc cần phân tích khả năng của interface implementation và trường hợp hợp đồng abstraction không thể bảo đảm bằng mọi kênh."
+        resolve: "Phân tích năng lực thực tế của từng kênh để tránh hứa hẹn sai ở tầng Abstraction: không cho `UrgentNotification` ghép mù quáng với kênh chỉ hỗ trợ 'đã gửi'. Có hai hướng xử lý: (1) chỉ cho phép `UrgentNotification` nhận Implementor triển khai giao diện mở rộng `AcknowledgeableSender` (ràng buộc tương thích ngay tại kiểu tham số), hoặc (2) thiết kế cơ chế kết hợp kênh dự phòng/báo cáo rõ trạng thái `SENT_UNCONFIRMED` thay vì giả vờ đã nhận."
+        knowledge: "Bridge không đảm bảo mọi tổ hợp trong tích Descartes M x N đều hợp lệ về mặt ngữ nghĩa nếu các Concrete Implementor có năng lực không đồng đều. Kiến trúc sư cần mô hình hóa rõ ràng giới hạn năng lực (capability matrix) bằng hệ thống kiểu hoặc cơ chế kiểm tra tương thích thay vì ngầm bỏ qua yêu cầu của Abstraction."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Kiến trúc sư cho rằng vì đã dùng Bridge nên bất kỳ `Notification` nào cũng ghép được với bất kỳ `Sender` nào trong ma trận $2 \times 3$. Thế nhưng `CriticalAlert` hứa với nghiệp vụ "bắt buộc có xác nhận đã nhận (`ACK_RECEIVED`)", trong khi `BasicSmsSender` chỉ gửi một chiều (`FIRE_AND_FORGET`) và không có biên nhận đọc.
+          - **Phản ví dụ nguy hiểm**: Nếu `BasicSmsSender` giả vờ trả về `true` cho hàm `waitForAck()`, hệ thống y tế/an ninh tưởng bác sĩ đã xác nhận cảnh báo khẩn cấp dù tin nhắn có thể bị trôi mất!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          // ===== BEFORE: Giả vờ đồng nhất M x N, kênh 1 chiều trả ACK giả cho thông báo khẩn =====
+          interface DishonestSender {
+              boolean sendAndConfirmAck(String to, String msg);
+          }
+          class DishonestSmsSender implements DishonestSender {
+              @Override public boolean sendAndConfirmAck(String to, String msg) {
+                  return true; // Nguy hiểm: SMS chuẩn không có receipt đọc thực sự!
+              }
+          }
+
+          // ===== AFTER: Mô hình hóa Capability Interface & kết quả trung thực (AckStatus) =====
+          enum DeliveryStatus { DISPATCHED_UNCONFIRMED, ACK_CONFIRMED }
+
+          interface BaseSender {
+              DeliveryStatus send(String target, String message);
+          }
+
+          // Chỉ các kênh thực sự có cơ chế biên nhận 2 chiều mới triển khai giao diện này
+          interface AcknowledgeableSender extends BaseSender {
+              DeliveryStatus sendWithRequiredAck(String target, String message);
+          }
+
+          class PushAckSender implements AcknowledgeableSender {
+              @Override public DeliveryStatus send(String target, String msg) { return sendWithRequiredAck(target, msg); }
+              @Override public DeliveryStatus sendWithRequiredAck(String target, String msg) {
+                  return DeliveryStatus.ACK_CONFIRMED;
+              }
+          }
+
+          class BasicSmsSender implements BaseSender {
+              @Override public DeliveryStatus send(String target, String msg) {
+                  return DeliveryStatus.DISPATCHED_UNCONFIRMED; // Trung thực với năng lực thực tế
+              }
+          }
+
+          class StandardInfoNotification {
+              protected final BaseSender sender;
+              public StandardInfoNotification(BaseSender sender) { this.sender = sender; }
+              public DeliveryStatus sendNotice(String target, String text) {
+                  return sender.send(target, text);
+              }
+          }
+
+          // CriticalAckNotification ràng buộc chặt lúc biên dịch chỉ nhận AcknowledgeableSender,
+          // hoặc cung cấp kênh dự phòng có ACK khi kênh chính không hỗ trợ.
+          class CriticalAckNotification {
+              private final AcknowledgeableSender guaranteedSender;
+              public CriticalAckNotification(AcknowledgeableSender guaranteedSender) {
+                  if (guaranteedSender == null) throw new IllegalArgumentException("AcknowledgeableSender required");
+                  this.guaranteedSender = guaranteedSender;
+              }
+              public DeliveryStatus sendCritical(String target, String text) {
+                  return guaranteedSender.sendWithRequiredAck(target, "[CRITICAL] " + text);
+              }
+          }
+
+          public class CapabilityMatrixBridgeDemo {
+              public static void main(String[] args) {
+                  StandardInfoNotification normalSms = new StandardInfoNotification(new BasicSmsSender());
+                  if (normalSms.sendNotice("+8490", "Promo") != DeliveryStatus.DISPATCHED_UNCONFIRMED)
+                      throw new AssertionError("SMS should honestly report DISPATCHED_UNCONFIRMED");
+
+                  CriticalAckNotification criticalPush = new CriticalAckNotification(new PushAckSender());
+                  if (criticalPush.sendCritical("device_1", "Server down") != DeliveryStatus.ACK_CONFIRMED)
+                      throw new AssertionError("Critical push must confirm ACK");
+
+                  // new CriticalAckNotification(new BasicSmsSender()); -> Bị chặn ngay bởi type system lúc compile!
+                  System.out.println("PASS: Capability-typed Bridge prevents invalid M x N semantic pairings.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac CapabilityMatrixBridgeDemo.java && java CapabilityMatrixBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Bỏ comment dòng `new CriticalAckNotification(new BasicSmsSender())` để thấy lỗi compile-time ngăn chặn cặp tổ hợp sai ngữ nghĩa.
+            2. Thiết kế biến thể `FallbackCriticalNotification` nhận cả `BaseSender` chính và một `AcknowledgeableSender` dự phòng: nếu kênh chính trả `DISPATCHED_UNCONFIRMED`, tự động gọi thêm kênh dự phòng để đạt `ACK_CONFIRMED`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng đã dùng Bridge để tách loại báo cáo và cơ chế lưu trữ; sau khi thêm loại báo cáo mới, đội QA chỉ kiểm thử với cơ chế lưu cục bộ, khiến lỗi serialize xuất hiện khi ghép với cloud. Nhóm cần xác định ma trận kết hợp các abstraction và implementation cần được kiểm chứng mà không biến kiểm thử thành một khối tổ hợp không kiểm soát."
+        resolve: "Xây dựng chiến lược kiểm thử hai tầng thay vì nhân bản toàn bộ test nghiệp vụ cho mọi tổ hợp: (1) Contract Test dùng chung để kiểm chứng mọi `StorageImplementor` (cục bộ và cloud) đều tuân thủ cùng quy tắc serialize, kích thước tối đa, ký tự đặc biệt và xử lý lỗi trên các mẫu payload đại diện; (2) Kiểm thử đơn vị từng `Report` Abstraction với storage giả lập kiểm tra hợp đồng payload, kết hợp chạy smoke test tích hợp trên các tổ hợp trọng yếu (critical pairs) trong ma trận tương thích."
+        knowledge: "Mặc dù Bridge giảm số lượng lớp từ M x N xuống M + N, không gian hành vi lúc chạy vẫn gồm M x N cặp kết hợp tiềm năng. Áp dụng Contract Tests cho giao diện Implementor kết hợp với kiểm thử ma trận có chọn lọc (risk-based matrix testing) giúp phát hiện lỗi tích hợp như serialize mà không gây bùng nổ chi phí kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+          - **Nguyên nhân gốc rễ**: Số lớp chỉ là $M + N$ nhưng số tổ hợp hành vi runtime vẫn là $M \times N$. Báo cáo mới (`UnicodeAuditReport`) tạo chuỗi chứa ký tự UTF-8 tiếng Việt và xuống dòng `\n`, chạy qua `LocalFileStorage` bình thường nhưng khi ghép với `CloudJsonStorage` lại làm vỡ JSON serialization vì backend cloud tự nối chuỗi JSON không escape ký tự đặc biệt!
+          - **Vấn đề kiểm thử**: Không cần chạy $M \times N$ bộ test nghiệp vụ đầy đủ, nhưng nếu chỉ test báo cáo mới với 1 backend cục bộ thì bỏ sót hoàn toàn lỗi hợp đồng serialize của backend cloud. Giải pháp là **Contract Test dùng chung cho mọi Implementor** + **Smoke Matrix trọng yếu**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Runnable Java Before -> After)
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          // ===== BEFORE: CloudStorage nối chuỗi JSON thô, không qua Contract Test ký tự đặc biệt =====
+          class BuggyCloudStorage {
+              String serialize(String title, String content) {
+                  return "{\"title\":\"" + title + "\",\"body\":\"" + content + "\"}"; // Gãy nếu content chứa dấu " hoặc \n!
+              }
+          }
+
+          // ===== AFTER: Contract Test chuẩn hóa cho mọi ReportStorage + Smoke test ma trận có chọn lọc =====
+          record ReportPayload(String id, String utf8Content) {}
+
+          interface ReportStorage {
+              String save(ReportPayload payload);
+              ReportPayload load(String id);
+          }
+
+          class LocalReportStorage implements ReportStorage {
+              private final Map<String, byte[]> store = new HashMap<>();
+              @Override public String save(ReportPayload p) {
+                  store.put(p.id(), p.utf8Content().getBytes(StandardCharsets.UTF_8));
+                  return p.id();
+              }
+              @Override public ReportPayload load(String id) {
+                  return new ReportPayload(id, new String(store.get(id), StandardCharsets.UTF_8));
+              }
+          }
+
+          class SafeCloudReportStorage implements ReportStorage {
+              private final Map<String, String> encodedStore = new HashMap<>();
+              @Override public String save(ReportPayload p) {
+                  // Mã hóa Base64/escape đúng chuẩn để bảo toàn 100% ký tự đặc biệt & UTF-8
+                  String encoded = java.util.Base64.getEncoder()
+                          .encodeToString(p.utf8Content().getBytes(StandardCharsets.UTF_8));
+                  encodedStore.put(p.id(), encoded);
+                  return p.id();
+              }
+              @Override public ReportPayload load(String id) {
+                  String text = new String(java.util.Base64.getDecoder().decode(encodedStore.get(id)), StandardCharsets.UTF_8);
+                  return new ReportPayload(id, text);
+              }
+          }
+
+          abstract class ExportableReport {
+              protected final ReportStorage storage;
+              protected ExportableReport(ReportStorage storage) { this.storage = storage; }
+              public abstract String export(String id);
+          }
+
+          class UnicodeAuditReport extends ExportableReport {
+              public UnicodeAuditReport(ReportStorage storage) { super(storage); }
+              @Override public String export(String id) {
+                  String complexText = "Báo cáo \"Kiểm toán\"\nDòng 2: 100% đạt";
+                  return storage.save(new ReportPayload(id, complexText));
+              }
+          }
+
+          // Bộ Contract Test dùng chung chạy cho MỌI Implementor (tỉ lệ tuyến tính N thay vì M x N)
+          class StorageContractSuite {
+              static void verifyImplementor(ReportStorage storage, String implName) {
+                  List<ReportPayload> edgePayloads = List.of(
+                          new ReportPayload("k1", "Simple ASCII"),
+                          new ReportPayload("k2", "Tiếng Việt có dấu & \"quotes\" \n newline \\ backslash"),
+                          new ReportPayload("k3", "")
+                  );
+                  for (ReportPayload expected : edgePayloads) {
+                      storage.save(expected);
+                      ReportPayload actual = storage.load(expected.id());
+                      if (!expected.equals(actual)) {
+                          throw new AssertionError("Contract round-trip failed on " + implName + " for " + expected.id());
+                      }
+                  }
+              }
+          }
+
+          public class MatrixContractTestBridgeDemo {
+              public static void main(String[] args) {
+                  List<ReportStorage> allImplementors = List.of(new LocalReportStorage(), new SafeCloudReportStorage());
+
+                  // Tầng 1: Chạy Contract Test cho từng Implementor (N lần)
+                  for (ReportStorage impl : allImplementors) {
+                      StorageContractSuite.verifyImplementor(impl, impl.getClass().getSimpleName());
+                  }
+
+                  // Tầng 2: Smoke test tổ hợp trọng yếu (Báo cáo mới UnicodeAuditReport x Cloud)
+                  SafeCloudReportStorage cloud = new SafeCloudReportStorage();
+                  ExportableReport auditOnCloud = new UnicodeAuditReport(cloud);
+                  auditOnCloud.export("AUD-2026");
+                  ReportPayload loaded = cloud.load("AUD-2026");
+                  if (!loaded.utf8Content().contains("\"Kiểm toán\"\nDòng 2"))
+                      throw new AssertionError("Smoke matrix failed for UnicodeAuditReport x Cloud");
+
+                  System.out.println("PASS: Shared Implementor Contract Suite + Critical Smoke Matrix catches serialization bugs efficiently.");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh biên dịch & chạy**:
+            ```bash
+            javac MatrixContractTestBridgeDemo.java && java MatrixContractTestBridgeDemo
+            ```
+          - **Thực hành mở rộng**:
+            1. Thử viết một `BrokenCloudStorage` tự nối chuỗi JSON hoặc cắt cụt chuỗi tại ký tự `\n`, rồi đưa vào `StorageContractSuite.verifyImplementor(...)` để quan sát bộ contract test bắt lỗi ngay lập tức.
+            2. Bổ sung thêm testcase biên kích thước lớn (ví dụ 100 KB payload) vào `StorageContractSuite` để xác minh giới hạn chunk/size đồng nhất giữa ổ đĩa cục bộ và cloud.
+        readmeRelated:
+          anchorList: []

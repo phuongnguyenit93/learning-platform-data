@@ -1,0 +1,2406 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Mục tiêu chất lượng, phân tích rủi ro và phân bổ cấp độ kiểm thử"
+    cases:
+      - index: 0
+        situation: "Một nhóm phát triển ví điện tử chuẩn bị ra mắt chức năng chuyển tiền, nhưng kế hoạch kiểm thử chia đều số ca cho mọi màn hình trong khi lỗi tính số dư có thể gây mất tiền; trưởng nhóm cần xác định ưu tiên theo mức ảnh hưởng và khả năng xảy ra sự cố."
+        resolve: "Cần bỏ cách chia đều số ca kiểm thử và lập bảng phân tích rủi ro sản phẩm để xếp hạng tính năng theo xác suất lỗi (tính toán phức tạp, xử lý đồng thời, mã mới thay đổi) và mức tác động tài chính/pháp lý. Luồng chuyển tiền và cập nhật số dư phải nhận mức ưu tiên cao nhất với các ca biên, kiểm tra đồng thời, hoàn tác khi lỗi mạng và đối soát số dư, còn các màn hình ít rủi ro chỉ giữ kiểm tra cơ bản; áp dụng ngay từ khâu lập kế hoạch kiểm thử trước phát hành."
+        knowledge: "Chiến lược kiểm thử dựa trên rủi ro (Risk-based Testing) dùng mức rủi ro (Risk = Likelihood x Impact) để phân bổ ngân sách thời gian, độ sâu kỹ thuật thiết kế test và thứ tự thực thi. Phân bổ nguồn lực đồng đều cho mọi màn hình tạo ra dư thừa ở vùng ít rủi ro và bỏ trống vùng có hậu quả nghiêm trọng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Giả sử nhóm có ngân sách `100` giờ kiểm thử cho 4 vùng chức năng (`Chuyển tiền & Số dư`, `Lịch sử giao dịch`, `Cài đặt giao diện`, `Trang FAQ`).
+          - **Phản ví dụ chia đều:** Mỗi màn hình nhận `25` giờ và `20` test case. Kết quả: trang `FAQ` được test thừa thãi, còn luồng `Chuyển tiền` chỉ kịp kiểm tra happy path, bỏ sót race condition trừ tiền 2 lần khi bấm chuyển song song và lỗi làm tròn lẻ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java phân bổ ngân sách kiểm thử theo ma trận rủi ro `Risk = Likelihood × Impact` và kiểm chứng bất biến chuyển tiền (`RiskBasedTestAllocator.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class RiskBasedTestAllocator {
+              public enum Depth { DEEP_CONCURRENCY_BOUNDARY_RECON, STANDARD_API_UI, SMOKE_ONLY }
+              public record FeatureRisk(String name, int likelihood1to5, int impact1to5) {
+                  public int riskScore() { return likelihood1to5 * impact1to5; }
+                  public Depth recommendedDepth() {
+                      int score = riskScore();
+                      if (score >= 15) return Depth.DEEP_CONCURRENCY_BOUNDARY_RECON;
+                      if (score >= 8)  return Depth.STANDARD_API_UI;
+                      return Depth.SMOKE_ONLY;
+                  }
+              }
+
+              public static Map<String, Integer> allocateBudgetHours(List<FeatureRisk> features, int totalHours) {
+                  int sumScore = features.stream().mapToInt(FeatureRisk::riskScore).sum();
+                  Map<String, Integer> plan = new LinkedHashMap<>();
+                  for (FeatureRisk f : features) {
+                      int hours = (int) Math.round((double) f.riskScore() * totalHours / sumScore);
+                      plan.put(f.name(), Math.max(2, hours));
+                  }
+                  return plan;
+              }
+
+              public static void main(String[] args) {
+                  List<FeatureRisk> features = List.of(
+                      new FeatureRisk("WalletTransferAndBalance", 5, 5), // Risk = 25 (cao nhất)
+                      new FeatureRisk("TransactionHistory",       3, 3), // Risk = 9
+                      new FeatureRisk("ProfileThemeSettings",     2, 1), // Risk = 2
+                      new FeatureRisk("StaticFaqPage",            1, 1)  // Risk = 1
+                  );
+                  Map<String, Integer> hours = allocateBudgetHours(features, 100);
+                  for (FeatureRisk f : features) {
+                      System.out.printf("%-26s | score=%2d | depth=%-32s | budget=%2dh%n",
+                          f.name(), f.riskScore(), f.recommendedDepth(), hours.get(f.name()));
+                  }
+                  if (hours.get("WalletTransferAndBalance") <= hours.get("StaticFaqPage") * 5) {
+                      throw new AssertionError("Vùng rủi ro tài chính cao phải nhận ngân sách vượt trội!");
+                  }
+                  System.out.println("PASS: Phân bổ rủi ro ưu tiên tuyệt đối luồng chuyển tiền & số dư");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy công cụ phân bổ rủi ro và kiểm tra danh sách ưu tiên:
+             ```bash
+             javac RiskBasedTestAllocator.java && java RiskBasedTestAllocator
+             ```
+          2. Với vùng `DEEP_CONCURRENCY_BOUNDARY_RECON` (`WalletTransferAndBalance`), bắt buộc có đủ 4 loại ca: (a) số tiền biên (`0`, `-1`, `0.01`, vượt số dư), (b) 2 request chuyển tiền đồng thời từ cùng ví (chống double-spend), (c) timeout/mạng ngắt giữa chừng (idempotency), (d) đối soát `sum(debit) == sum(credit)`.
+          3. **Case biên tự thử:**
+             - Một màn hình ít lỗi trước đây (`likelihood = 1`) vừa refactor toàn bộ code hoặc đổi thư viện DB: phải tăng tạm `likelihood` lên `4` trong chu kỳ phát hành hiện tại.
+             - Ghi nhận tiêu chí sắp xếp thứ tự thực thi: chạy bộ `Risk >= 15` trước tiên ngay sau khi build để fail-fast.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một sản phẩm mới chỉ có ba lập trình viên và hai tuần trước khi phát hành; các bên muốn có thật nhiều E2E, nhưng thời gian chạy và bảo trì vượt quá nguồn lực, khiến nhóm phải chọn phạm vi kiểm thử có giá trị cao nhất."
+        resolve: "Nhóm cần thống nhất với các bên dựa trên giới hạn nguồn lực: chỉ xây dựng bộ smoke E2E gọn nhẹ cho vài hành trình sống còn (như đăng ký, luồng chính, thanh toán), còn logic nghiệp vụ và rẽ nhánh đẩy xuống unit/API test vốn chạy nhanh và ít tốn công sửa. Các trường hợp ít lặp hoặc giao diện đang đổi nên dùng kiểm thử khám phá thủ công trong hai tuần cuối; phù hợp cho đội nhỏ cần tối đa hóa khả năng phát hiện lỗi trên mỗi giờ công."
+        knowledge: "Khi thời gian và nhân lực hạn chế, chiến lược kiểm thử phải tối ưu tỷ suất giá trị theo kim tự tháp kiểm thử: tăng lớp test nhanh, ổn định ở tầng dưới và giới hạn E2E đắt đỏ cho hành trình cốt lõi. Mở rộng ồ ạt E2E cận ngày phát hành thường khiến chi phí bảo trì và thời gian chờ CI tăng vọt mà không bảo vệ tốt hơn vùng logic sâu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Với đội 3 người và 10 ngày làm việc còn lại:
+          - **Phản ví dụ:** Dành 8 ngày viết 80 kịch bản E2E UI bằng Playwright/Selenium cho mọi biến thể giảm giá, validation form và trang phụ. Khi giao diện thay đổi ở ngày thứ 9, 30/80 E2E bị đỏ do đổi CSS selector, đội mất sạch thời gian sửa test thay vì sửa lỗi thật và pipeline mất 45 phút/lần chạy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bản phân bổ chiến lược gọn nhẹ trong 2 tuần (`two-week-lean-strategy.yaml`):**
+
+          ```yaml
+          constraints:
+            developers: 3
+            daysRemaining: 10
+          testAllocation:
+            unitAndDomainLogic:
+              target: "Toàn bộ rule tính giá, khuyến mãi, validation biên (chạy < 10s)"
+            apiIntegration:
+              target: "Auth, tạo đơn, webhook thanh toán (chạy < 60s)"
+            e2eCriticalSmoke:
+              maxScenarios: 3
+              flows:
+                - "1. Đăng ký / Đăng nhập"
+                - "2. Tìm sản phẩm -> Thêm giỏ -> Đặt hàng"
+                - "3. Thanh toán thành công & xem biên nhận"
+            exploratoryManualSessions:
+              cadence: "2 phiên x 45 phút/ngày trong tuần cuối cho UI mới đổi & edge case"
+          ```
+
+          **B. Bộ Smoke E2E tối giản cho đúng 3 hành trình sống còn (`tests/critical-smoke.spec.ts`):**
+
+          ```ts
+          import { test, expect } from '@playwright/test';
+
+          test.describe('Lean Release Smoke (<= 3 luồng sống còn)', () => {
+            test('hành trình cốt lõi: đăng nhập -> đặt hàng -> thanh toán thành công', async ({ page }) => {
+              await page.goto('/login');
+              await page.getByLabel('Email').fill('smoke@example.com');
+              await page.getByLabel('Mật khẩu').fill('Pass1234!');
+              await page.getByRole('button', { name: 'Đăng nhập' }).click();
+              await expect(page).toHaveURL(/dashboard/);
+
+              await page.getByRole('button', { name: 'Đặt ngay' }).click();
+              await page.getByRole('button', { name: 'Thanh toán' }).click();
+              await expect(page.getByTestId('receipt-status')).toHaveText('PAID');
+            });
+          });
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Kiểm tra thời gian chạy bộ Unit + API + Smoke E2E bảo đảm tổng thời gian CI `< 5 phút`:
+             ```bash
+             npx playwright test tests/critical-smoke.spec.ts
+             ```
+          2. Di chuyển mọi ma trận rẽ nhánh (mã giảm giá A/B/C, phí vận chuyển theo vùng, thuế) xuống Unit/API test tham số hóa (`@ParameterizedTest`).
+          3. **Case biên tự thử:**
+             - Khi stakeholder yêu cầu "phủ 100% E2E mọi màn hình": dùng bảng tính chi phí bảo trì (số giờ viết + sửa E2E mỗi sprint) để thương lượng giữ trần `<= 5` E2E critical paths và dùng SBTM (Session-Based Test Management) cho phần còn lại.
+             - Đánh dấu `data-testid` ổn định cho 3 luồng E2E smoke để không gãy khi đổi CSS/layout ở phút chót.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Sau nhiều năm mở rộng, hệ thống quản lý kho có hàng nghìn unit test nhưng vẫn thường lỗi khi giao tiếp với cơ sở dữ liệu và dịch vụ vận chuyển; đội phải đánh giá lại sự phân bổ các cấp kiểm thử."
+        resolve: "Cần tái cân bằng danh mục kiểm thử bằng cách rà soát cắt giảm các unit test dư thừa hoặc lạm dụng mock, đồng thời đầu tư bổ sung integration test chạy với cơ sở dữ liệu thật (kiểm tra câu truy vấn, khóa ngoại, giao dịch, hiệu năng) và contract/sandbox test cho dịch vụ vận chuyển ngoài. Đặc biệt cần bao phủ các tình huống ranh giới mạng như timeout, retry và sai lệch cấu trúc phản hồi; áp dụng khi hệ thống ngày càng phụ thuộc nhiều tích hợp và lưu trữ."
+        knowledge: "Unit test dùng mock chỉ kiểm tra logic nội bộ dựa trên giả định về hành vi bên ngoài, nên không thể phát hiện lỗi ở ranh giới tích hợp như ánh xạ ORM, truy vấn SQL, serialization hay timeout mạng. Một chiến lược bền vững cần phân bổ đủ Integration Testing và Contract Testing để kiểm chứng tương tác thực tế giữa các thành phần."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          **Phản ví dụ lạm dụng mock trong unit test:**
+          ```java
+          // Unit test mock cả Repository lẫn ShippingClient -> luôn PASS dù SQL sai hoặc Shipping API timeout!
+          when(stockRepo.reserve(sku, 5)).thenReturn(true);
+          when(shippingClient.createLabel(order)).thenReturn("LBL-1");
+          ```
+          Khi chạy thật với PostgreSQL và API vận chuyển:
+          1. Câu SQL thiếu `FOR UPDATE` hoặc sai tên cột mapping Hibernate -> lỗi hoặc mất dữ liệu khi chạy song song.
+          2. API vận chuyển phản hồi chậm `> 3s` gây `SocketTimeoutException`, nhưng giao dịch DB không rollback (hoặc retry tạo 2 vận đơn trùng!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bài kiểm thử tích hợp ranh giới thật bằng JUnit 5 + Testcontainers PostgreSQL + WireMock (`WarehouseShippingIntegrationTest.java`):**
+
+          ```java
+          import com.github.tomakehurst.wiremock.WireMockServer;
+          import org.junit.jupiter.api.*;
+          import org.testcontainers.containers.PostgreSQLContainer;
+          import java.net.URI;
+          import java.net.http.*;
+          import java.sql.*;
+          import java.time.Duration;
+
+          import static com.github.tomakehurst.wiremock.client.WireMock.*;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class WarehouseShippingIntegrationTest {
+              static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+              static WireMockServer shippingMock = new WireMockServer(0);
+
+              @BeforeAll
+              static void startInfra() throws Exception {
+                  postgres.start();
+                  shippingMock.start();
+                  try (Connection c = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+                       Statement st = c.createStatement()) {
+                      st.execute("CREATE TABLE stock (sku VARCHAR(32) PRIMARY KEY, qty INT NOT NULL CHECK (qty >= 0))");
+                      st.execute("INSERT INTO stock VALUES ('SKU-1', 5)");
+                  }
+              }
+
+              @AfterAll
+              static void stopInfra() {
+                  shippingMock.stop();
+                  postgres.stop();
+              }
+
+              @Test
+              void shouldRollbackDbReservationWhenShippingApiTimesOut() throws Exception {
+                  // Giả lập đối tác vận chuyển treo quá timeout 500ms
+                  shippingMock.stubFor(post("/labels")
+                      .willReturn(aResponse().withFixedDelay(1500).withStatus(200)));
+
+                  try (Connection conn = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {
+                      conn.setAutoCommit(false);
+                      try (PreparedStatement ps = conn.prepareStatement("UPDATE stock SET qty = qty - 2 WHERE sku = 'SKU-1'")) {
+                          ps.executeUpdate();
+                      }
+                      HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(500)).build();
+                      HttpRequest req = HttpRequest.newBuilder(URI.create(shippingMock.baseUrl() + "/labels"))
+                          .timeout(Duration.ofMillis(500))
+                          .POST(HttpRequest.BodyPublishers.ofString("{\"sku\":\"SKU-1\"}"))
+                          .build();
+
+                      assertThrows(HttpTimeoutException.class, () -> client.send(req, HttpResponse.BodyHandlers.ofString()));
+                      conn.rollback();
+
+                      try (Statement st = conn.createStatement();
+                           ResultSet rs = st.executeQuery("SELECT qty FROM stock WHERE sku = 'SKU-1'")) {
+                          assertTrue(rs.next());
+                          assertEquals(5, rs.getInt(1)); // Bảo toàn tồn kho nhờ rollback thật trên DB
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy integration test với Docker/Testcontainers + WireMock:
+             ```bash
+             mvn test -Dtest=WarehouseShippingIntegrationTest
+             ```
+          2. Cắt giảm các unit test chỉ kiểm tra getter/setter hoặc test lại hành vi của framework mock, chuyển quỹ thời gian sang Testcontainers (DB thật, migration thật) và WireMock (lỗi mạng 429, 502, JSON dị biệt).
+          3. **Case biên tự thử:**
+             - Thử kịch bản **partial failure**: Shipping API đã tạo vận đơn thành công rồi mới rớt kết nối trước khi client nhận response -> test cơ chế `Idempotency-Key` khi retry.
+             - Kiểm tra ràng buộc `CHECK (qty >= 0)` ở DB khi 2 luồng trừ kho đồng thời.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng đặt lịch có nhiều màn hình và ít quy tắc xử lý phức tạp, nhưng các lỗi gần đây đều xuất hiện trong hành trình đăng nhập rồi đặt lịch; chiến lược hiện tại dành gần hết thời gian cho các hàm xử lý đơn lẻ."
+        resolve: "Nhóm cần điều chỉnh trọng tâm chiến lược từ việc dồn công sức viết unit test cho các hàm đơn giản sang kiểm thử tích hợp API theo luồng (API workflow tests) và kiểm thử hệ thống/E2E cho các hành trình người dùng trọng yếu (đăng nhập -> chọn lịch -> xác nhận -> duy trì phiên). Unit test chỉ giữ lại cho phần kiểm tra xung đột khung giờ hoặc quy tắc nghiệp vụ thực sự có logic phức tạp; phù hợp cho ứng dụng thiên về điều phối luồng và giao diện."
+        knowledge: "Không có một tỷ lệ phân bổ cấp độ cố định áp dụng máy móc cho mọi sản phẩm; chiến lược kiểm thử phải bám theo kiến trúc và vị trí lỗi thực tế. Với ứng dụng ít tính toán nội tại nhưng nhiều tương tác màn hình, trạng thái phiên và chuyển bước, mô hình ưu tiên kiểm thử tích hợp và hành trình đầu cuối mang lại hiệu quả phát hiện lỗi cao hơn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Ứng dụng đặt lịch chỉ có các hàm CRUD đơn giản nhưng luồng người dùng gồm 4 bước: `Login (Set-Cookie/JWT) -> Chọn bác sĩ/slot -> Giữ chỗ tạm -> Xác nhận đặt lịch`.
+          - Đội dành 85% thời gian test riêng lẻ từng hàm `validateEmail()`, `formatSlot()`, `buildDto()` — mọi unit test xanh.
+          - Thực tế lỗi liên tục nổ ở điểm nối giữa các bước: cookie `SameSite` bị mất khi redirect từ trang đăng nhập, token hết hạn giữa bước chọn lịch, hoặc bước xác nhận không đọc được `holdId` từ phiên trước!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ API Workflow Integration Test kiểm chứng trọn vẹn trạng thái phiên và chuyển bước (`booking-workflow.spec.ts`):**
+
+          ```ts
+          import { test, expect } from '@playwright/test';
+
+          test('hành trình API đa bước: đăng nhập -> giữ chỗ -> xác nhận -> duy trì phiên', async ({ request }) => {
+            // Bước 1: Đăng nhập nhận session cookie / bearer token thật
+            const loginRes = await request.post('/api/auth/login', {
+              data: { email: 'patient@example.com', password: 'SecretPassword1!' },
+            });
+            expect(loginRes.status()).toBe(200);
+
+            // Bước 2: Tìm khung giờ trống và tạo hold tạm thời với phiên hiện tại
+            const slotsRes = await request.get('/api/slots?date=2026-12-05');
+            expect(slotsRes.status()).toBe(200);
+            const { slots } = await slotsRes.json();
+            expect(slots.length).toBeGreaterThan(0);
+
+            const holdRes = await request.post('/api/bookings/hold', {
+              data: { slotId: slots[0].id },
+            });
+            expect(holdRes.status()).toBe(201);
+            const { holdId } = await holdRes.json();
+
+            // Bước 3: Xác nhận đặt lịch dùng holdId từ bước trước
+            const confirmRes = await request.post(`/api/bookings/${holdId}/confirm`);
+            expect(confirmRes.status()).toBe(200);
+            const confirmed = await confirmRes.json();
+            expect(confirmed.status).toBe('CONFIRMED');
+
+            // Bước 4: Đọc lại danh sách lịch hẹn để xác nhận phiên & lưu trữ bền vững
+            const myBookingsRes = await request.get('/api/bookings/me');
+            expect(myBookingsRes.status()).toBe(200);
+            const list = await myBookingsRes.json();
+            expect(list.some((b: { holdId: string }) => b.holdId === holdId)).toBe(true);
+          });
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy bộ API workflow tests (nhanh hơn nhiều so với UI E2E nhưng kiểm tra trọn vẹn session/state transition):
+             ```bash
+             npx playwright test tests/booking-workflow.spec.ts
+             ```
+          2. Giữ lại unit test tập trung cho hàm thực sự có logic (ví dụ thuật toán phát hiện trùng khung giờ/múi giờ), còn các màn hình/CRUD mỏng chuyển sang API workflow + E2E hành trình chính.
+          3. **Case biên tự thử:**
+             - Người dùng mở 2 tab cùng lúc: Tab A giữ chỗ `slotId`, Tab B cố giữ cùng `slotId` -> phải trả `409 Conflict` thay vì cho đặt trùng.
+             - Hết hạn phiên (session timeout) giữa bước 2 và bước 3 -> frontend nhận `401` phải giữ lại trạng thái lựa chọn và điều hướng đăng nhập lại mượt mà.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Đội quản lý sản phẩm yêu cầu mọi tính năng đều đạt 100% line coverage trước khi merge; các lỗi phân quyền vẫn lọt ra sản xuất dù ngưỡng coverage tăng, buộc nhóm làm rõ các mục tiêu chất lượng có thể đo được."
+        resolve: "Nhóm cần bỏ quy định cứng 100% line coverage vì dễ tạo ra test hình thức thiếu kiểm chứng thực chất, thay bằng bộ mục tiêu chất lượng gắn với rủi ro: độ phủ nhánh/điều kiện ở module trọng yếu, bộ test phân quyền tự động theo ma trận vai trò-tài nguyên (đặc biệt test âm truy cập chéo tài khoản) và theo dõi tỷ lệ lỗi thoát ra sản xuất theo từng loại. Chỉ số coverage chỉ nên dùng để phát hiện vùng mã chưa chạm tới chứ không làm điều kiện merge duy nhất."
+        knowledge: "Line coverage chỉ phản ánh dòng mã nào đã chạy qua khi thực thi test, không đo chất lượng assertion, không phát hiện nhánh điều kiện bị thiếu trong thiết kế và không đại diện cho yêu cầu phi chức năng như phân quyền. Theo định luật Goodhart, khi một chỉ số kỹ thuật như 100% coverage bị biến thành mục tiêu bắt buộc tuyệt đối, nó không còn bảo đảm chất lượng sản phẩm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Xét hàm tải hóa đơn sau:
+          ```java
+          public Invoice getInvoice(String userId, String invoiceId) {
+              return invoiceStore.get(invoiceId); // THIẾU kiểm tra: invoice.ownerId().equals(userId)!
+          }
+          ```
+          - Một test gọi `getInvoice("userA", "INV-A")` chạy qua **100% số dòng (1/1 line = 100% line coverage)**!
+          - Không có dòng kiểm tra quyền sở hữu nào tồn tại để coverage phát hiện là "thiếu", và test hình thức cũng không gọi `getInvoice("userB", "INV-A")` -> lỗ hổng **BOLA/IDOR** nghiêm trọng lọt thẳng ra production dù dashboard báo **100% coverage**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java minh họa test ma trận phân quyền âm (Positive + Negative Cross-Tenant Matrix) thay thế chỉ số coverage hình thức (`AuthorizationMatrixTest.java`):**
+
+          ```java
+          import java.util.Map;
+
+          public class AuthorizationMatrixTest {
+              record Invoice(String id, String ownerId, long amount) {}
+              enum Role { CUSTOMER, SUPPORT_ADMIN }
+
+              static final Map<String, Invoice> STORE = Map.of(
+                  "INV-A", new Invoice("INV-A", "USER-A", 500_000),
+                  "INV-B", new Invoice("INV-B", "USER-B", 900_000)
+              );
+
+              // Phiên bản lỗi: vẫn đạt 100% line coverage nếu chỉ test happy path USER-A -> INV-A!
+              public static Invoice getInvoiceInsecure(String callerId, String invoiceId) {
+                  return STORE.get(invoiceId);
+              }
+
+              // Phiên bản đúng: kiểm tra sở hữu hoặc vai trò hợp lệ
+              public static Invoice getInvoiceSecure(String callerId, Role role, String invoiceId) {
+                  Invoice inv = STORE.get(invoiceId);
+                  if (inv == null) throw new IllegalArgumentException("404 Not Found");
+                  if (role == Role.SUPPORT_ADMIN || inv.ownerId().equals(callerId)) {
+                      return inv;
+                  }
+                  throw new SecurityException("403 Forbidden: " + callerId + " không có quyền truy cập " + invoiceId);
+              }
+
+              public static void main(String[] args) {
+                  // Ma trận kiểm thử phân quyền bắt buộc cho mọi endpoint tài nguyên
+                  // 1. Chủ sở hữu đọc hóa đơn của mình -> ALLOW
+                  Invoice own = getInvoiceSecure("USER-A", Role.CUSTOMER, "INV-A");
+                  if (!"INV-A".equals(own.id())) throw new AssertionError("Chủ sở hữu phải đọc được!");
+
+                  // 2. Truy cập chéo tài khoản (IDOR negative test) -> PHẢI CHẶN 403
+                  try {
+                      getInvoiceSecure("USER-A", Role.CUSTOMER, "INV-B");
+                      throw new AssertionError("Lỗ hổng IDOR: USER-A đọc được hóa đơn của USER-B!");
+                  } catch (SecurityException expected) {
+                      System.out.println("PASS negative IDOR test: " + expected.getMessage());
+                  }
+
+                  // 3. Support Admin hợp lệ -> ALLOW
+                  Invoice adminView = getInvoiceSecure("ADMIN-1", Role.SUPPORT_ADMIN, "INV-B");
+                  if (!"INV-B".equals(adminView.id())) throw new AssertionError("Admin phải đọc được!");
+                  System.out.println("PASS toàn bộ ma trận phân quyền (Role x Resource Ownership)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng ma trận phân quyền:
+             ```bash
+             javac AuthorizationMatrixTest.java && java AuthorizationMatrixTest
+             ```
+          2. Thay cổng chất lượng CI từ `100% line coverage` thành bộ chỉ tiêu có nghĩa: (a) branch coverage >= 80% trên domain core + mutation testing (PITest) cho module quan trọng, (b) 100% endpoint dữ liệu nhạy cảm có ít nhất 1 ca test âm cross-tenant, (c) theo dõi `Escaped Defect Rate`.
+          3. **Case biên tự thử:**
+             - Thử gọi `getInvoiceInsecure("USER-A", "INV-B")` trong test để thấy hàm đạt 100% line coverage vẫn fail ngay bài kiểm tra bảo mật.
+             - Đưa thêm cột `unauthenticated` (caller = null) và `deleted/archived` resource vào ma trận phân quyền.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng ngân hàng có quy tắc làm tròn tiền thay đổi theo sản phẩm; nhóm chỉ có kết quả từ vài ví dụ do chuyên viên nghiệp vụ cung cấp và cần xác định cách tìm ranh giới, tổ hợp điều kiện và dữ liệu đối chứng."
+        resolve: "Nhóm không được dừng ở việc lặp lại vài ví dụ mẫu có sẵn mà phải phối hợp chuyên viên nghiệp vụ trích xuất đầy đủ công thức, quy tắc làm tròn (half-up, half-even, cắt lẻ), đơn vị tiền và quy tắc cộng dồn theo từng loại sản phẩm. Sau đó lập bảng quyết định cho các tổ hợp sản phẩm-giao dịch, chọn giá trị biên quanh ngưỡng làm tròn (như .005, .004, số âm, tổng nhiều dòng) và kiểm chứng thêm bằng bất biến kế toán (tổng thành phần khớp tổng hóa đơn); áp dụng cho mọi bài toán tính tiền đa biến thể."
+        knowledge: "Vài ví dụ từ nghiệp vụ chỉ minh họa trường hợp điển hình, không đủ làm test oracle toàn diện cho vùng biên và tương tác nhiều điều kiện. Kết hợp kỹ thuật thiết kế hộp đen (BVA, Decision Table) với kiểm chứng bất biến tài chính (invariant/metamorphic checks) giúp phát hiện sai số làm tròn tích lũy mà ví dụ rời rạc bỏ sót."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          BA chỉ đưa 2 ví dụ điển hình: lãi suất trên `1,000,000` ra số chẵn nên `HALF_UP`, `HALF_EVEN` (Banker's Rounding) và `DOWN` đều cho cùng kết quả!
+          - Khi ra production với giá trị điểm giữa `.005` (`12.345` vs `12.355` USD) hoặc phân bổ chiết khấu trên nhiều dòng giao dịch, sản phẩm cần `HALF_EVEN` lại bị code thành `HALF_UP`, và tổng tiền sau khi làm tròn từng dòng lệch `0.02 USD` so với làm tròn tổng hóa đơn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java thiết kế Bảng quyết định + BVA điểm giữa + Kiểm chứng bất biến phân bổ kế toán (`BankingRoundingOracleTest.java`):**
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+          import java.util.*;
+
+          public class BankingRoundingOracleTest {
+              public enum ProductType { SAVINGS_INTEREST, FX_SETTLEMENT, FEE_REBATE }
+
+              // Bảng quyết định quy tắc làm tròn và số chữ số thập phân theo sản phẩm & tiền tệ
+              public static BigDecimal applyProductRounding(BigDecimal rawAmount, ProductType product, String currency) {
+                  int scale = "VND".equals(currency) ? 0 : 2;
+                  RoundingMode mode = switch (product) {
+                      case SAVINGS_INTEREST -> RoundingMode.HALF_EVEN; // Banker's rounding giảm thiên lệch thống kê
+                      case FX_SETTLEMENT    -> RoundingMode.HALF_UP;
+                      case FEE_REBATE       -> RoundingMode.DOWN;      // Cắt lẻ không làm tròn lên
+                  };
+                  return rawAmount.setScale(scale, mode);
+              }
+
+              // Chia đều 1 khoản tiền thành N phần sao cho bất biến: tổng các phần == tổng gốc (Largest Remainder)
+              public static List<BigDecimal> allocateWithoutPennyLeak(BigDecimal totalCentsAmount, int parts) {
+                  BigDecimal totalCents = totalCentsAmount.movePointRight(2);
+                  long total = totalCents.longValueExact();
+                  long base = total / parts;
+                  long remainder = total % parts;
+                  List<BigDecimal> result = new ArrayList<>();
+                  for (int i = 0; i < parts; i++) {
+                      long cents = base + (i < remainder ? 1 : 0);
+                      result.add(BigDecimal.valueOf(cents, 2));
+                  }
+                  return result;
+              }
+
+              public static void main(String[] args) {
+                  // 1. Kiểm tra giá trị biên điểm giữa (.005) phân biệt rõ HALF_EVEN vs HALF_UP vs DOWN
+                  BigDecimal evenMid = new BigDecimal("12.345"); // Chữ số trước là 4 (chẵn)
+                  BigDecimal oddMid  = new BigDecimal("12.355"); // Chữ số trước là 5 (lẻ)
+
+                  BigDecimal rEven1 = applyProductRounding(evenMid, ProductType.SAVINGS_INTEREST, "USD"); // 12.34
+                  BigDecimal rEven2 = applyProductRounding(oddMid,  ProductType.SAVINGS_INTEREST, "USD"); // 12.36
+                  BigDecimal rUp1   = applyProductRounding(evenMid, ProductType.FX_SETTLEMENT,    "USD"); // 12.35
+                  BigDecimal rDown1 = applyProductRounding(new BigDecimal("12.349"), ProductType.FEE_REBATE, "USD"); // 12.34
+
+                  if (!rEven1.equals(new BigDecimal("12.34")) || !rEven2.equals(new BigDecimal("12.36"))
+                      || !rUp1.equals(new BigDecimal("12.35")) || !rDown1.equals(new BigDecimal("12.34"))) {
+                      throw new AssertionError("Sai kết quả làm tròn biên!");
+                  }
+
+                  // 2. Bất biến kế toán (Invariant Oracle): tổng các khoản phân bổ phải khớp tuyệt đối 100.00 USD
+                  BigDecimal total = new BigDecimal("100.00");
+                  List<BigDecimal> shares = allocateWithoutPennyLeak(total, 3); // [33.34, 33.33, 33.33]
+                  BigDecimal sum = shares.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+                  if (sum.compareTo(total) != 0) {
+                      throw new AssertionError("Mất xu sau phân bổ: sum=" + sum + " != " + total);
+                  }
+                  System.out.println("PASS: BVA rounding & Accounting invariant verified: shares=" + shares + ", sum=" + sum);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng bảng quyết định & bất biến kế toán:
+             ```bash
+             javac BankingRoundingOracleTest.java && java BankingRoundingOracleTest
+             ```
+          2. Với mỗi quy tắc mới từ nghiệp vụ, luôn lập bảng quyết định `(ProductType × CurrencyScale × Sign × Midpoint)` và yêu cầu BA ký duyệt các giá trị biên `.5`, `.005`, `.004`, số âm (`-12.345` với `HALF_UP` vs `CEILING`).
+          3. **Case biên tự thử:**
+             - Đồng tiền có 3 chữ số thập phân (`JOD`, `BHD`, `KWD`) và 0 chữ số (`VND`, `JPY`).
+             - Phép hoàn tiền (số âm): kiểm tra xem `RoundingMode.DOWN` (tiến về 0) hay `RoundingMode.FLOOR` (tiến về âm vô cực) mới đúng quy định kế toán cho giao dịch đảo.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Ma trận cấu hình, dữ liệu kiểm thử và môi trường"
+    cases:
+      - index: 0
+        situation: "Một công ty bán hàng trực tuyến nhận phản ánh rằng thanh toán thất bại trên một trình duyệt hiếm dùng; nhóm cần đánh giá phạm vi trình duyệt, thiết bị và hệ điều hành phù hợp với người dùng thật khi ngân sách kiểm thử có hạn."
+        resolve: "Nhóm cần trích xuất số liệu lưu lượng truy cập và doanh thu thực tế (analytics) để xếp hạng các tổ hợp trình duyệt, thiết bị và hệ điều hành theo tỷ trọng người dùng thực và giá trị đơn hàng. Thiết kế ma trận hỗ trợ phân tầng: chạy đầy đủ hồi quy thanh toán trên nhóm phổ biến nhất (Tier 1), dùng ma trận pairwise smoke trên nhóm phổ biến trung bình (Tier 2), và công bố rõ giới hạn hỗ trợ hoặc xử lý theo sự cố đối với trình duyệt quá hiếm dùng (Tier 3) thay vì dàn trải ngân sách."
+        knowledge: "Ma trận tương thích cấu hình (Configuration Matrix) phải được xây dựng từ dữ liệu người dùng thật và mức rủi ro kinh doanh thay vì cố kiểm tra mọi tổ hợp có thể khi ngân sách hữu hạn. Phân tầng hỗ trợ kết hợp kỹ thuật tổ hợp theo cặp (pairwise) giúp bảo vệ tối đa doanh thu cốt lõi mà vẫn giữ chi phí thực thi trong tầm kiểm soát."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Doanh nghiệp thương mại điện tử có 10 cấu hình trình duyệt-OS. Một trình duyệt hiếm dùng (ví dụ Opera Mini cũ hoặc trình duyệt nội bộ chiếm `0.08%` traffic, `0.02%` GMV) gặp lỗi CSS nút thanh toán:
+          - **Phản ví dụ:** Sau sự cố, quản lý yêu cầu thêm mọi trình duyệt lạ vào full E2E CI -> chi phí runner tăng gấp 4 lần, thời gian chạy kéo dài và ngân sách bị dàn mỏng khỏi Chrome Mobile / Safari iOS (nơi chiếm `86%` doanh thu thanh toán).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java phân tầng ma trận cấu hình dựa trên Traffic & GMV thực tế (`TrafficTieredBrowserMatrix.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class TrafficTieredBrowserMatrix {
+              public enum SupportTier {
+                  TIER_1_FULL_REGRESSION_PER_PR,
+                  TIER_2_PAIRWISE_SMOKE_NIGHTLY,
+                  TIER_3_BEST_EFFORT_INCIDENT_ONLY
+              }
+
+              public record EnvSegment(String id, double trafficPct, double gmvPct) {}
+
+              public static SupportTier classify(EnvSegment seg) {
+                  // Ưu tiên cả lưu lượng lẫn giá trị doanh thu (GMV) thực tế
+                  if (seg.gmvPct() >= 10.0 || seg.trafficPct() >= 10.0) {
+                      return SupportTier.TIER_1_FULL_REGRESSION_PER_PR;
+                  }
+                  if (seg.gmvPct() >= 1.0 || seg.trafficPct() >= 1.0) {
+                      return SupportTier.TIER_2_PAIRWISE_SMOKE_NIGHTLY;
+                  }
+                  return SupportTier.TIER_3_BEST_EFFORT_INCIDENT_ONLY;
+              }
+
+              public static void main(String[] args) {
+                  List<EnvSegment> segments = List.of(
+                      new EnvSegment("Chrome-Android",   44.0, 40.0),
+                      new EnvSegment("Safari-iOS",       31.0, 38.0),
+                      new EnvSegment("Chrome-Windows",   15.0, 14.0),
+                      new EnvSegment("Firefox-Windows",   4.5,  4.0),
+                      new EnvSegment("Edge-Windows",      3.5,  3.0),
+                      new EnvSegment("RareLegacyBrowser", 0.08, 0.02)
+                  );
+
+                  double tier1Plus2Gmv = 0;
+                  for (EnvSegment s : segments) {
+                      SupportTier tier = classify(s);
+                      if (tier != SupportTier.TIER_3_BEST_EFFORT_INCIDENT_ONLY) {
+                          tier1Plus2Gmv += s.gmvPct();
+                      }
+                      System.out.printf("%-20s | traffic=%5.2f%% | gmv=%5.2f%% -> %s%n",
+                          s.id(), s.trafficPct(), s.gmvPct(), tier);
+                  }
+                  if (tier1Plus2Gmv < 98.0) {
+                      throw new AssertionError("Tier 1 + Tier 2 phải bảo vệ >= 98% GMV: " + tier1Plus2Gmv);
+                  }
+                  System.out.printf("PASS: Tier 1+2 bao phủ %.2f%% doanh thu mà không dàn trải vào trình duyệt hiếm%n", tier1Plus2Gmv);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy công cụ phân tầng ma trận theo dữ liệu analytics:
+             ```bash
+             javac TrafficTieredBrowserMatrix.java && java TrafficTieredBrowserMatrix
+             ```
+          2. Công bố công khai trang "Supported Browsers" cho khách hàng và gắn banner cảnh báo nhẹ trên trình duyệt Tier 3 không còn hỗ trợ chính thức thay vì hứa hỗ trợ mọi trình duyệt vô điều kiện.
+          3. **Case biên tự thử:**
+             - Một trình duyệt thị phần nhỏ (`0.8%` traffic) nhưng tập trung nhóm khách hàng B2B giá trị đơn hàng cực lớn (`12%` GMV): hàm `classify` tự động nâng lên `TIER_1` nhờ kiểm tra `seg.gmvPct() >= 10.0`.
+             - Kiểm tra sự kiện thanh toán bằng thẻ 3DS/popup trên WebView trong app mạng xã hội (Facebook/Zalo/TikTok In-App Browser) — thường chiếm tỷ trọng cao trong TMĐT nhưng hay bị bỏ quên khỏi ma trận desktop.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng học trực tuyến mở rộng sang nhiều thị trường với múi giờ, ngôn ngữ và định dạng tiền tệ khác nhau; bộ kiểm thử hiện chỉ dùng tiếng Việt và giờ máy chủ, khiến nhóm phải xác định ma trận cấu hình quan trọng."
+        resolve: "Cần mở rộng ma trận cấu hình theo các lớp tương đương quốc tế hóa (i18n/l10n): kiểm tra chuyển đổi múi giờ âm/dương và quy ước đổi giờ mùa hè (DST) cho lịch học/hạn nộp bài, kiểm tra bộ ký tự đa ngôn ngữ (chuỗi dài, Unicode, định dạng ngày DD/MM so với MM/DD), và các loại tiền tệ có số chữ số thập phân khác nhau (0 lẻ như VND so với 2 lẻ như USD). Tự động hóa phần tính toán ngày-tiền tệ ở tầng API/unit, còn kiểm tra hiển thị giao diện thực hiện trên các locale đại diện có độ dài chuỗi cực đại."
+        knowledge: "Kiểm thử đa thị trường không dừng ở dịch văn bản mà bao gồm chuẩn hóa thời gian (lưu UTC, hiển thị theo múi giờ người dùng, ranh giới qua ngày), định dạng số-ngày theo locale và độ chính xác đơn vị tiền tệ. Chọn đại diện theo từng nhóm đặc tính văn hóa-kỹ thuật giúp thu gọn ma trận kiểm thử mà vẫn bắt được lỗi bản địa hóa trọng yếu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nền tảng mở rộng từ Việt Nam (`Asia/Ho_Chi_Minh`, `VND`, `vi-VN`) sang Mỹ (`America/New_York`, `USD`, `en-US`) và Nhật (`Asia/Tokyo`, `JPY`, `ja-JP`):
+          - Lỗi 1 (DST): Lịch học lặp lại mỗi thứ Hai `09:00` cộng cố định `7 * 24` giờ (`Duration.ofDays(7)`) -> qua ngày đổi giờ mùa hè DST tại New York, lớp học nhảy sang `10:00` hoặc `08:00`!
+          - Lỗi 2 (Tiền tệ): Lưu giá bằng `long` chia `100` cho mọi tiền tệ -> `299,000 VND` biến thành `2,990.00 VND` (hoặc `19.99 USD` bị làm tròn thành `20`)!
+          - Lỗi 3 (UI overflow): Chuỗi tiếng Đức/tiếng Việt dài hơn tiếng Anh 40% làm vỡ nút bấm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java kiểm chứng lớp tương đương đa thị trường (UTC/DST + Currency Scale + Pseudo-l10n) (`I18nMarketEquivalenceTest.java`):**
+
+          ```java
+          import java.math.BigDecimal;
+          import java.time.*;
+          import java.util.Currency;
+          import java.util.Locale;
+
+          public class I18nMarketEquivalenceTest {
+              // Phản ví dụ sai: cộng Duration 7*24h khi lịch học lặp lại theo giờ địa phương qua mốc DST
+              public static ZonedDateTime addWeeksWrongAcrossDst(ZonedDateTime start) {
+                  return start.plus(Duration.ofDays(7));
+              }
+
+              // Cách ĐÚNG: dùng Period.ofWeeks(1) trên ZonedDateTime để giữ nguyên wall-clock 09:00 địa phương
+              public static ZonedDateTime addWeeksSafeAcrossDst(ZonedDateTime start) {
+                  return start.plus(Period.ofWeeks(1));
+              }
+
+              public static BigDecimal toMinorUnitsAwareAmount(long minorUnits, String isoCurrencyCode) {
+                  int fractionDigits = Currency.getInstance(isoCurrencyCode).getDefaultFractionDigits();
+                  return BigDecimal.valueOf(minorUnits, fractionDigits);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Kiểm tra ranh giới chuyển giờ mùa hè (DST) ở New York ngày 2026-03-08
+                  ZoneId ny = ZoneId.of("America/New_York");
+                  ZonedDateTime beforeDst = ZonedDateTime.of(2026, 3, 2, 9, 0, 0, 0, ny);
+                  ZonedDateTime wrongNext = addWeeksWrongAcrossDst(beforeDst); // 10:00!
+                  ZonedDateTime safeNext  = addWeeksSafeAcrossDst(beforeDst);  // Vẫn 09:00!
+                  if (wrongNext.getHour() == 9 || safeNext.getHour() != 9) {
+                      throw new AssertionError("Sai kiểm chứng DST: wrong=" + wrongNext + ", safe=" + safeNext);
+                  }
+
+                  // 2. Kiểm tra số chữ số thập phân tiền tệ: VND/JPY (0 lẻ) vs USD (2 lẻ) vs KWD (3 lẻ)
+                  BigDecimal vnd = toMinorUnitsAwareAmount(299000, "VND");
+                  BigDecimal usd = toMinorUnitsAwareAmount(1999, "USD");
+                  if (!"299000".equals(vnd.toPlainString()) || !"19.99".equals(usd.toPlainString())) {
+                      throw new AssertionError("Sai quy đổi tiền tệ: vnd=" + vnd + ", usd=" + usd);
+                  }
+                  System.out.println("PASS i18n matrix: DST wall-clock=" + safeNext.toLocalTime()
+                      + " | VND=" + vnd + " | USD=" + usd + " | Locale=" + Locale.forLanguageTag("vi-VN"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình kiểm chứng quy tắc múi giờ DST và tiền tệ:
+             ```bash
+             javac I18nMarketEquivalenceTest.java && java I18nMarketEquivalenceTest
+             ```
+          2. Với giao diện UI, chọn 3–4 đại diện phân vùng tương đương thay vì test mọi ngôn ngữ: `en-US` (chuẩn ngắn, `MM/DD`), `vi-VN` (dấu thanh Unicode, `DD/MM`, `0` lẻ VND), `de-DE` (chuỗi rất dài gây tràn layout, dấu `,` thập phân), và `ar-SA` (nếu có hỗ trợ RTL).
+          3. **Case biên tự thử:**
+             - Giờ không tồn tại (Spring Forward `02:30` ngày đổi DST tại Mỹ) và giờ lặp lại 2 lần (Fall Back `01:30` tháng 11): xác định cách chọn offset đầu/sau.
+             - Sắp xếp danh sách học viên tiếng Việt (`Đ`, `Â`, `Ơ`) theo `Collator.getInstance(Locale.forLanguageTag("vi-VN"))` thay vì so sánh thứ tự mã ASCII/UTF-16.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Trong hệ thống hồ sơ y tế, nhiều ca kiểm thử dùng bản sao dữ liệu khách hàng thật để tái hiện lỗi; đội chất lượng phải cân nhắc tính đại diện của dữ liệu, quyền riêng tư và khả năng tái tạo môi trường."
+        resolve: "Nhóm phải ngừng sao chép trực tiếp hồ sơ y tế thật vào môi trường kiểm thử và chuyển sang sử dụng dữ liệu tổng hợp (synthetic data) hoặc quy trình ẩn danh/giả danh hóa dữ liệu (data masking/anonymization) có bảo toàn phân bố thống kê, độ dài trường và các mẫu dị biệt từng gây lỗi. Toàn bộ dữ liệu nền cần được quản lý bằng kịch bản seed có kiểm soát phiên bản để mọi môi trường test tái tạo được kết quả ổn định mà vẫn bảo vệ quyền riêng tư; áp dụng bắt buộc với dữ liệu nhạy cảm."
+        knowledge: "Đưa dữ liệu khách hàng thật chưa ẩn danh sang môi trường kiểm thử tiềm ẩn rủi ro rò rỉ thông tin nhạy cảm, vi phạm quy định bảo mật (như GDPR, HIPAA) và làm test khó tái lập khi dữ liệu thay đổi. Dữ liệu kiểm thử đạt chuẩn cần đồng thời thỏa mãn bảo vệ riêng tư, tính đại diện cho hành vi thực tế và khả năng tái tạo lặp lại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Sao chép dump database production chứa họ tên thật, số BHYT/CCCD, SĐT và chẩn đoán bệnh của bệnh nhân sang môi trường QA/Dev:
+          - Vi phạm nghiêm trọng quy định bảo mật dữ liệu y tế (HIPAA / Nghị định 13/2023/NĐ-CP về bảo vệ dữ liệu cá nhân).
+          - Khi QA dùng bản dump ngày khác, bộ test tự động bị lỗi vì dữ liệu nền thay đổi — không tái tạo được lặp lại trên CI!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ sinh dữ liệu y tế tổng hợp tất định (Deterministic Synthetic Data Seeder) bảo toàn dị biệt biên & không chứa PHI thật (`SyntheticMedicalDataSeeder.java`):**
+
+          ```java
+          import java.time.LocalDate;
+          import java.util.*;
+
+          public class SyntheticMedicalDataSeeder {
+              public record SyntheticPatient(
+                  String patientCode, String fullName, LocalDate dob,
+                  String bloodGroup, boolean hasRareAllergyEdgeCase
+              ) {}
+
+              // Dùng seed cố định để bất kỳ máy CI/local nào cũng tái tạo chính xác cùng bộ dữ liệu
+              public static List<SyntheticPatient> generateDeterministicDataset(long seed, int count) {
+                  Random rng = new Random(seed);
+                  String[] firstNames = {"Nguyễn", "Trần", "Lê", "Phạm", "Hoàng"};
+                  String[] lastNames = {"An-Bình", "Thị Phương Anh (Đăk Lăk)", "Minh O'Connor", "Đức Thắng"};
+                  String[] bloodGroups = {"O+", "A+", "B+", "AB-"};
+
+                  List<SyntheticPatient> out = new ArrayList<>();
+                  // Luôn cài sẵn các mẫu dị biệt biên từng gây lỗi thực tế (tên dài Unicode, năm nhuận)
+                  out.add(new SyntheticPatient("SYN-EDGE-01", "Nguyễn Công Tôn Nữ Tạ Thị Thanh Thúy-Vân",
+                      LocalDate.of(2000, 2, 29), "AB-", true));
+
+                  for (int i = 1; i < count; i++) {
+                      String name = firstNames[rng.nextInt(firstNames.length)] + " "
+                          + lastNames[rng.nextInt(lastNames.length)] + " #" + i;
+                      LocalDate dob = LocalDate.of(1955 + rng.nextInt(65), 1 + rng.nextInt(12), 1 + rng.nextInt(28));
+                      String bg = bloodGroups[rng.nextInt(bloodGroups.length)];
+                      out.add(new SyntheticPatient(String.format("SYN-%05d", i), name, dob, bg, i % 10 == 0));
+                  }
+                  return out;
+              }
+
+              public static void main(String[] args) {
+                  List<SyntheticPatient> run1 = generateDeterministicDataset(20261129L, 5);
+                  List<SyntheticPatient> run2 = generateDeterministicDataset(20261129L, 5);
+                  if (!run1.equals(run2)) {
+                      throw new AssertionError("Dữ liệu seed không tất định giữa 2 lần chạy!");
+                  }
+                  for (SyntheticPatient p : run1) {
+                      if (p.patientCode().startsWith("REAL-")) {
+                          throw new AssertionError("Không được chứa mã bệnh nhân thật!");
+                      }
+                  }
+                  System.out.println("PASS: Sinh " + run1.size() + " hồ sơ tổng hợp tất định, mẫu đầu=" + run1.get(0));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy bộ sinh dữ liệu tổng hợp tất định:
+             ```bash
+             javac SyntheticMedicalDataSeeder.java && java SyntheticMedicalDataSeeder
+             ```
+          2. Nếu cần tái hiện lỗi từ dữ liệu production phức tạp (ví dụ phân bố skew dữ liệu lớn), chỉ xuất hồ sơ lỗi sau khi đã chạy pipeline **ẩn danh/giả danh không thể đảo ngược** (masking PII/PHI bằng HMAC-SHA256 kèm salt dùng một lần hoặc thay bằng tên/SĐT giả lập) rồi chuyển thành fixture phiên bản hóa trong Git.
+          3. **Case biên tự thử:**
+             - Bảo toàn **tính toàn vẹn tham chiếu (referential integrity)** khi ẩn danh hóa nhiều bảng: cùng một `real_patient_id` trên bảng `patients` và `lab_results` phải ánh xạ ra cùng một `synthetic_patient_id`.
+             - Kiểm tra quy mô dữ liệu cho test hiệu năng (ví dụ sinh 100,000 bản ghi tổng hợp với phân bố 80/20 thay vì chỉ 10 bản ghi).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Nhóm QA dùng một bộ dữ liệu mẫu duy nhất cho kiểm thử đơn vị, tích hợp và E2E; khi dữ liệu thay đổi để phục vụ một ca mới, hàng chục bài khác thất bại dù mã nguồn không thay đổi."
+        resolve: "Cần tách biệt và cô lập dữ liệu kiểm thử theo từng cấp độ và từng ca chạy: unit test tự tạo dữ liệu tối thiểu ngay trong bộ nhớ; integration test tự sinh dữ liệu riêng trong phạm vi test case rồi rollback hoặc dọn dẹp sau khi chạy; còn E2E trên môi trường chung chỉ dùng dữ liệu nền cố định (read-only baseline) kết hợp bước tự khởi tạo bản ghi định danh riêng (unique ID/prefix) cho mỗi kịch bản. Cách tổ chức này loại bỏ xung đột dữ liệu và cho phép chạy test song song."
+        knowledge: "Dùng chung một tập dữ liệu có thể bị thay đổi (mutable shared test data) tạo ra sự phụ thuộc ngầm giữa các bài kiểm thử và gây lỗi giả hàng loạt. Nguyên tắc cô lập dữ liệu kiểm thử (Test Data Isolation) yêu cầu mỗi ca test tự quản lý dữ liệu biến đổi của riêng mình hoặc chỉ đọc từ dữ liệu nền bất biến."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Ba bài test cùng dùng tài khoản cố định `user_demo_1` trong DB dùng chung:
+          - Test A (`đổi mật khẩu`) sửa password của `user_demo_1` -> Test B (`đăng nhập bằng mật khẩu cũ`) fail dây chuyền!
+          - Test C (`khóa tài khoản sau 5 lần sai`) làm `user_demo_1` bị khóa -> toàn bộ 15 kịch bản E2E khác dùng `user_demo_1` đỏ hàng loạt khi chạy song song!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java minh họa kiến trúc cô lập dữ liệu theo 3 tầng & chạy song song không xung đột (`IsolatedTestDataFactory.java`):**
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class IsolatedTestDataFactory {
+              static class UserStore {
+                  private final ConcurrentHashMap<String, String> users = new ConcurrentHashMap<>();
+                  void createUser(String username, String password) { users.put(username, password); }
+                  void changePassword(String username, String newPass) { users.put(username, newPass); }
+                  boolean login(String username, String password) { return password.equals(users.get(username)); }
+              }
+
+              // Mỗi ca test tự cấp phát namespace riêng (UUID/sequence) -> an toàn chạy song song
+              private static final AtomicInteger SEQ = new AtomicInteger();
+              public static String uniqueUsername(String testName) {
+                  return testName + "_" + SEQ.incrementAndGet() + "_" + UUID.randomUUID().toString().substring(0, 6);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  UserStore sharedEnvStore = new UserStore();
+                  // Dữ liệu nền chỉ đọc (Read-only baseline): KHÔNG BAO GIỜ bị sửa bởi các ca test đột biến
+                  sharedEnvStore.createUser("ro_catalog_viewer", "ReadOnly123");
+
+                  ExecutorService pool = Executors.newFixedThreadPool(4);
+                  List<Callable<Void>> parallelTests = List.of(
+                      () -> {
+                          String u = uniqueUsername("changePassTest");
+                          sharedEnvStore.createUser(u, "Init123");
+                          sharedEnvStore.changePassword(u, "NewPass456");
+                          if (!sharedEnvStore.login(u, "NewPass456")) {
+                              throw new AssertionError("Change password test failed!");
+                          }
+                          return null;
+                      },
+                      () -> {
+                          String u = uniqueUsername("loginTest");
+                          sharedEnvStore.createUser(u, "Init123");
+                          if (!sharedEnvStore.login(u, "Init123")) {
+                              throw new AssertionError("Login test failed!");
+                          }
+                          return null;
+                      }
+                  );
+
+                  for (Future<Void> f : pool.invokeAll(parallelTests)) {
+                      f.get(); // Sẽ ném lỗi nếu có xung đột dữ liệu giữa các luồng song song
+                  }
+                  pool.shutdown();
+                  System.out.println("PASS: Hai kịch bản đột biến chạy song song trên cùng store không xung đột");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy kiểm thử song song mô phỏng cô lập dữ liệu:
+             ```bash
+             javac IsolatedTestDataFactory.java && java IsolatedTestDataFactory
+             ```
+          2. Quy ước tách bạch 3 tầng:
+             - **Unit test:** builder/factory trong RAM (`TestDataBuilder.anOrder().build()`), không đụng DB.
+             - **Integration test:** mỗi test chạy trong transaction tự `rollback` hoặc schema/container riêng.
+             - **E2E trên staging:** tách 2 nhóm rõ ràng: *Read-Only Baseline Seed* (danh mục sản phẩm tĩnh) vs *Per-Test Ephemeral Data* (tài khoản/đơn hàng sinh mới qua API setup với prefix `e2e_<runId>_`).
+          3. **Case biên tự thử:**
+             - Dữ liệu E2E tự tạo tích tụ làm phình DB staging: gắn TTL/nhãn `is_ephemeral_test = true` và job dọn dẹp theo `created_at < NOW() - 24h`.
+             - Kiểm thử các tính năng toàn cục (như thống kê "Top 10 bán chạy"): không chạy trên staging đang chia sẻ song song các ca tạo đơn ngẫu nhiên; dùng môi trường hoặc DB snapshot riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Staging dùng cơ sở dữ liệu nhỏ và chỉ một instance ứng dụng, trong khi production chạy nhiều instance cùng broker; các lỗi cạnh tranh và xử lý thông điệp lặp thường chỉ xuất hiện sau triển khai."
+        resolve: "Nhóm cần thu hẹp khoảng cách môi trường bằng cách dựng ít nhất một môi trường kiểm thử tiền phát hành/tải có cấu trúc phân tán đại diện cho production: chạy đa instance sau load balancer, kết nối cùng loại message broker và nạp tập dữ liệu nền đủ lớn. Song song, bổ sung bộ integration/concurrency test trong CI chủ động gửi request đồng thời, bắn trùng thông điệp từ broker và kiểm tra khóa dữ liệu (locking/idempotency) để phát hiện lỗi phân tán trước khi triển khai."
+        knowledge: "Chênh lệch cấu trúc môi trường (Environment Parity gap) giữa staging đơn nút và production phân tán làm che khuất các lỗi cạnh tranh tài nguyên (race condition), deadlock cơ sở dữ liệu và xử lý thông điệp lặp/lệch thứ tự trong cơ chế at-least-once delivery. Chiến lược kiểm thử hệ thống phân tán phải bao gồm bài kiểm tra tính idempotent và tranh chấp đồng thời."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Ứng dụng dùng khóa trong bộ nhớ JVM (`synchronized` hoặc `ConcurrentHashMap`) và xử lý thông điệp Kafka mà không lưu bảng `processed_events`:
+          - Trên Staging **1 instance**, hai request trừ ví hoặc 1 thông điệp vào cùng pod được đồng bộ hóa -> mọi test PASS.
+          - Trên Production **4 instances**, request 1 vào Pod A, request 2 (hoặc message redelivery) vào Pod B cùng lúc -> `synchronized` vô tác dụng giữa 2 JVM khác nhau, gây trừ tiền 2 lần!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Docker Compose tiền phát hành đa instance đại diện cấu trúc phân tán (`docker-compose.parity.yml`):**
+
+          ```yaml
+          services:
+            db:
+              image: postgres:16-alpine
+              environment:
+                POSTGRES_PASSWORD: pass
+            app-node-1:
+              image: myapp:candidate
+              environment: { NODE_ID: "node-1", DB_HOST: "db" }
+            app-node-2:
+              image: myapp:candidate
+              environment: { NODE_ID: "node-2", DB_HOST: "db" }
+            nginx-lb:
+              image: nginx:1.27-alpine
+              ports: ["8080:80"]
+              depends_on: [app-node-1, app-node-2]
+          ```
+
+          **B. Bài test cạnh tranh đồng thời & at-least-once duplicate delivery trong CI (`ConcurrencyIdempotencyTest.java`):**
+
+          ```java
+          import java.util.*;
+          import java.util.concurrent.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class ConcurrencyIdempotencyTest {
+              static class DistributedLikeLedger {
+                  private final Set<String> processedMessageIds = ConcurrentHashMap.newKeySet();
+                  private final AtomicInteger balance = new AtomicInteger(1000);
+
+                  // Mô phỏng consumer có kiểm tra idempotency ở tầng lưu trữ dùng chung
+                  public boolean applyDebitIdempotent(String messageId, int amount) {
+                      if (!processedMessageIds.add(messageId)) {
+                          return false; // Bỏ qua thông điệp lặp từ broker (at-least-once)
+                      }
+                      while (true) {
+                          int current = balance.get();
+                          if (current < amount) return false;
+                          if (balance.compareAndSet(current, current - amount)) return true;
+                      }
+                  }
+                  int getBalance() { return balance.get(); }
+              }
+
+              public static void main(String[] args) throws Exception {
+                  DistributedLikeLedger ledger = new DistributedLikeLedger();
+                  int threads = 16;
+                  CountDownLatch startGate = new CountDownLatch(1);
+                  ExecutorService pool = Executors.newFixedThreadPool(threads);
+                  List<Future<Boolean>> futures = new ArrayList<>();
+
+                  // Bắn đồng thời 16 bản sao của CÙNG MỘT messageId trừ 200
+                  for (int i = 0; i < threads; i++) {
+                      futures.add(pool.submit(() -> {
+                          startGate.await();
+                          return ledger.applyDebitIdempotent("MSG-DUP-99", 200);
+                      }));
+                  }
+                  startGate.countDown();
+
+                  int appliedCount = 0;
+                  for (Future<Boolean> f : futures) {
+                      if (f.get()) appliedCount++;
+                  }
+                  pool.shutdown();
+
+                  if (appliedCount != 1 || ledger.getBalance() != 800) {
+                      throw new AssertionError("Lỗi xử lý trùng/cạnh tranh: applied=" + appliedCount
+                          + ", balance=" + ledger.getBalance());
+                  }
+                  System.out.println("PASS: 16 worker đồng thời xử lý đúng 1 lần duy nhất, balance=800");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy test cạnh tranh & thông điệp lặp trong CI:
+             ```bash
+             javac ConcurrencyIdempotencyTest.java && java ConcurrencyIdempotencyTest
+             ```
+          2. Chạy bài kiểm thử tích hợp với DB thật (PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` hoặc `SELECT ... FOR UPDATE`) và kiểm thử tải qua `nginx-lb` trỏ vào >= 2 instance ứng dụng trước khi phát hành thay đổi liên quan đến tiền/tồn kho/consumer.
+          3. **Case biên tự thử:**
+             - Hai request khác `messageId` nhưng cùng trừ một ví khi số dư chỉ đủ cho 1 request (`1000` trừ `700` x 2 luồng đồng thời): đảm bảo chỉ 1 luồng thành công và số dư không bao giờ âm.
+             - Thứ tự thông điệp từ broker bị đảo ngược (`OrderShipped` đến trước `OrderCreated`): kiểm tra cơ chế retry/defer hoặc lưu bảng pending event.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một ứng dụng giao hàng phụ thuộc API bản đồ ngoài tổ chức, nhưng môi trường kiểm thử thường không thể gọi nhà cung cấp do giới hạn truy cập; nhóm cần xác định ở cấp nào dùng đối tác thật và ở cấp nào dùng mô phỏng."
+        resolve: "Cần phân tầng chiến lược kiểm thử phụ thuộc ngoài: ở unit test và bộ hồi quy CI hằng ngày, sử dụng stub/mock cục bộ (như WireMock) để giả lập cả phản hồi chuẩn lẫn các tình huống lỗi timeout, giới hạn tốc độ (429) và lỗi 5xx giúp pipeline nhanh và ổn định; ở tầng hợp đồng, duy trì contract test đối chiếu schema; còn trên môi trường staging có cấp quyền hạn chế, chạy bộ smoke integration nhỏ định kỳ với sandbox hoặc API thật của đối tác để phát hiện thay đổi bất ngờ."
+        knowledge: "Phụ thuộc trực tiếp vào API bên thứ ba trong mọi bài test CI làm pipeline chậm, tốn chi phí gọi API và dễ hỏng khi mạng hoặc sandbox đối tác trục trặc. Kết hợp test double ở tầng phản hồi nhanh, giả lập kịch bản lỗi mạng và kiểm thử smoke có kiểm soát với hệ thống thật giúp cân bằng tính ổn định CI và độ tin cậy tích hợp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mọi test tích hợp của ứng dụng giao hàng đều gọi trực tiếp `https://maps-vendor.com/v1/route`:
+          - Mạng runner CI bị firewall chặn outbound hoặc hết quota API key -> toàn bộ 200 PR build trong ngày đều FAIL dù code nội bộ không sai!
+          - Ngoài ra, API thật của nhà cung cấp rất khó ép trả về mã lỗi `429 Too Many Requests` hay treo `5 giây` để kiểm tra logic circuit breaker/fallback của ứng dụng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bộ test phân tầng với WireMock (PR CI hàng ngày: happy path + 429 + timeout) (`MapProviderLayeredTest.java`):**
+
+          ```java
+          import com.github.tomakehurst.wiremock.WireMockServer;
+          import org.junit.jupiter.api.*;
+          import java.net.URI;
+          import java.net.http.*;
+          import java.time.Duration;
+
+          import static com.github.tomakehurst.wiremock.client.WireMock.*;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class MapProviderLayeredTest {
+              static WireMockServer mapsStub = new WireMockServer(0);
+
+              @BeforeAll static void up() { mapsStub.start(); }
+              @AfterAll static void down() { mapsStub.stop(); }
+
+              @Test
+              void shouldFallbackWhenVendorReturns429RateLimit() throws Exception {
+                  mapsStub.stubFor(get(urlPathEqualTo("/route"))
+                      .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "5")));
+
+                  HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+                  HttpResponse<String> res = client.send(
+                      HttpRequest.newBuilder(URI.create(mapsStub.baseUrl() + "/route")).GET().build(),
+                      HttpResponse.BodyHandlers.ofString());
+
+                  assertEquals(429, res.statusCode());
+                  assertEquals("5", res.headers().firstValue("Retry-After").orElse(""));
+              }
+          }
+          ```
+
+          **B. Phân tách lịch chạy CI (PR dùng Stub vs Nightly Smoke gọi Sandbox thật có kiểm soát) (`.github/workflows/external-vendor-strategy.yml`):**
+
+          ```yaml
+          jobs:
+            pr-fast-with-wiremock:
+              if: github.event_name == 'pull_request'
+              runs-on: ubuntu-latest
+              steps:
+                - run: mvn -B test -Dtest=MapProviderLayeredTest
+
+            nightly-real-sandbox-smoke:
+              if: github.event_name == 'schedule'
+              runs-on: ubuntu-latest
+              steps:
+                - name: Run minimal 2-case smoke against real partner sandbox
+                  env:
+                    MAPS_API_KEY: ${{ secrets.PARTNER_SANDBOX_KEY }}
+                  run: mvn -B test -Dgroups=external-sandbox-smoke
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy bộ kiểm thử stub trên PR (`mvn -B test -Dtest=MapProviderLayeredTest`) và gắn tag `@Tag("external-sandbox-smoke")` cho 2–3 test nhẹ chạy theo lịch ban đêm trên môi trường được cấp whitelist/API key riêng.
+          2. Lưu giữ phản hồi JSON mẫu ghi từ sandbox thật vào thư mục fixtures của WireMock và đối chiếu schema định kỳ để stub không bị lệch thực tế.
+          3. **Case biên tự thử:**
+             - Nhà cung cấp trả về `HTTP 200 OK` nhưng body chứa `{"status": "OVER_QUERY_LIMIT", "routes": []}` thay vì HTTP 429: bổ sung stub trường hợp này để kiểm tra lớp adapter nhận diện đúng lỗi mềm.
+             - Cạn quota sandbox vào cuối tháng: giới hạn tần suất nightly smoke (`1-2 request/ngày`) và đánh dấu cảnh báo riêng thay vì chặn phát hành khẩn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tự động hóa, pipeline CI, hồi quy và tích hợp hợp đồng"
+    cases:
+      - index: 0
+        situation: "Sau mỗi commit, pipeline chạy toàn bộ unit, integration và E2E trong hơn một giờ; đội phát triển muốn nhận phản hồi sớm nhưng quản lý lo bỏ lọt lỗi quan trọng nếu giảm phạm vi kiểm thử ở pull request."
+        resolve: "Nhóm nên chia pipeline CI thành nhiều tầng theo tốc độ và mức rủi ro: ở pull request/commit chỉ chạy kiểm tra tĩnh, unit test, contract test và tập smoke/integration thiết yếu trong khoảng 10-15 phút để dev sửa lỗi tức thì; các bộ integration đầy đủ và E2E dài chuyển sang chạy khi merge vào nhánh chính, chạy định kỳ ban đêm (nightly) hoặc làm cổng chặn trước khi cắt bản phát hành. Cách phân tầng này vừa giữ tốc độ phản hồi nhanh vừa giữ nguyên độ sâu kiểm chứng trước phát hành."
+        knowledge: "Pipeline CI/CD hiệu quả vận hành theo nguyên tắc phản hồi phân tầng (staged feedback): bài test nhanh, độc lập chạy sớm ở mọi commit để phát hiện lỗi sớm (shift-left), còn bài test chậm nhiều phụ thuộc chạy ở tầng sau với tần suất phù hợp. Chạy đồng bộ toàn bộ bộ test một giờ trên mọi commit gây nghẽn quy trình phát triển mà không tăng hiệu quả phát hiện lỗi sớm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi mỗi commit đều chờ 65 phút chạy tuần tự `Unit (3m) -> Full Integration (18m) -> Full E2E 120 kịch bản (44m)`:
+          - Lập trình viên mất ngữ cảnh công việc trong lúc chờ đợi, gom nhiều thay đổi lớn vào 1 commit để né chờ CI -> càng làm merge conflict và lỗi phức tạp hơn.
+          - Nếu một lỗi cú pháp hoặc hợp đồng API đơn giản xảy ra, người viết vẫn phải chờ xong pipeline hoặc lỡ cơ hội sửa ngay trong 5 phút đầu.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline phân tầng tốc độ – rủi ro trong GitHub Actions (`.github/workflows/staged-ci.yml`):**
+
+          ```yaml
+          name: Staged CI Feedback
+          on:
+            pull_request:
+            push:
+              branches: [main]
+            schedule:
+              - cron: '0 1 * * *' # Nightly 01:00 UTC
+
+          jobs:
+            tier1-pr-fast-gate:
+              # Chạy trên mọi PR/commit: phản hồi < 12 phút
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with: { distribution: temurin, java-version: '17' }
+                - name: Static checks + Unit + Contract + Critical Smoke
+                  run: mvn -B test -Dgroups="unit|contract|pr-smoke"
+
+            tier2-main-full-integration:
+              if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+              needs: tier1-pr-fast-gate
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Full Integration & E2E Core Flows
+                  run: mvn -B verify -Dgroups="integration|e2e-core"
+
+            tier3-nightly-exhaustive:
+              if: github.event_name == 'schedule'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Full E2E Cross-Browser + Load/Migration Suite
+                  run: mvn -B verify
+          ```
+
+          **B. Phân nhóm tag JUnit 5 cho Maven Surefire (`pom.xml`):**
+
+          ```xml
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>3.5.1</version>
+            <configuration>
+              <!-- Mặc định PR chạy nhanh; release/nightly bỏ filter để chạy toàn bộ -->
+              <groups>${test.groups}</groups>
+            </configuration>
+          </plugin>
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy thử từng tầng cục bộ để đo chính xác thời gian thực thi mục tiêu (`< 12 phút` cho Tier 1):
+             ```bash
+             mvn -B test -Dgroups="unit|contract|pr-smoke"
+             mvn -B verify
+             ```
+          2. Đặt **Release Gate**: không được cắt tag/deploy production từ commit trên `main` nếu `tier2-main-full-integration` chưa xanh và `tier3-nightly-exhaustive` của đêm gần nhất đang có lỗi mở.
+          3. **Case biên tự thử:**
+             - PR sửa file cấu hình trọng yếu (như `db/migration/*` hoặc `security/*`): dùng path filter kích hoạt thêm bộ test integration tương ứng ngay trên PR thay vì chờ tới đêm.
+             - PR sửa duy nhất `README.md` / `docs/`: bỏ qua bước chạy E2E nặng để tiết kiệm runner.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Hệ thống có bộ E2E thường thất bại ngẫu nhiên khi tải CI cao; nhóm cho phép chạy lại đến khi pass và tỷ lệ pipeline xanh tăng, nhưng không rõ chất lượng sản phẩm hay độ ổn định kiểm thử có thực sự cải thiện."
+        resolve: "Nhóm cần nhận thức rằng việc bật retry tự động chỉ che giấu vấn đề chứ không nâng cao chất lượng; cần tách các bài E2E hay lỗi ngẫu nhiên vào nhóm cách ly (quarantine) để đo riêng tỷ lệ flaky và xử lý triệt để nguyên nhân gốc (như chờ cứng theo thời gian, selector giao diện mong manh, dữ liệu dùng chung hoặc CI quá tải). Đồng thời chuyển bớt phần xác minh nghiệp vụ xuống API/integration test ổn định hơn và gắn hạn xử lý cho mọi test bị cách ly."
+        knowledge: "Flaky tests (bài kiểm thử lúc đạt lúc trượt trên cùng phiên bản mã) làm mất lòng tin vào hệ thống CI và dễ khiến lỗi thật bị bỏ qua do thói quen bấm chạy lại. Tỷ lệ pipeline xanh nhờ retry là một chỉ số đánh lừa (vanity metric), phản ánh sự che lấp bất ổn chứ không chứng minh độ ổn định phần mềm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          **Phản ví dụ test E2E flaky được che bằng `retries: 3`:**
+          ```ts
+          // SAI: Chờ cứng 1500ms + CSS selector mong manh -> khi CI tải cao API mất 1800ms là fail ngẫu nhiên!
+          await page.click('.btn-primary.mt-2');
+          await page.waitForTimeout(1500);
+          expect(await page.textContent('.toast-body')).toBe('Đã lưu');
+          ```
+          Khi bật `retries: 3`, lần 1 fail, lần 2 pass -> báo cáo CI báo "100% Green". Nhưng thực chất có khi sản phẩm bị race condition thật (chỉ xuất hiện 1/3 số lần!) và vẫn lọt qua nhờ retry tự động!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Sửa triệt để nguyên nhân flaky (Auto-waiting assertion + stable locator) & tách Quarantine (`e2e-stability.spec.ts`):**
+
+          ```ts
+          import { test, expect } from '@playwright/test';
+
+          // ĐÚNG: Dùng role/testid ổn định và web-first auto-waiting assertion thay vì waitForTimeout cứng
+          test('lưu đơn hàng ổn định dưới tải CI cao (non-flaky)', async ({ page }) => {
+            await page.goto('/orders/new');
+            await page.getByTestId('save-order-btn').click();
+            // Tự động retry DOM polling thông minh trong timeout cấu hình, không sleep cứng
+            await expect(page.getByRole('status')).toHaveText('Đã lưu', { timeout: 10_000 });
+          });
+
+          // Cách ly bài test đang điều tra nguyên nhân flaky (chạy báo cáo riêng, không làm mờ tỷ lệ thật)
+          test('kịch bản thanh toán 3DS đang xử lý flaky @quarantine', async ({ page }) => {
+            test.info().annotations.push({ type: 'quarantine-sla', description: 'Fix before 2026-12-06' });
+            await page.goto('/checkout');
+          });
+          ```
+
+          **B. Script theo dõi tỷ lệ Flaky thật (First-Attempt Pass Rate vs Retry Pass Rate) (`flaky-metrics.mjs`):**
+
+          ```js
+          // Đọc báo cáo JSON của Playwright để đo đúng First-Attempt Pass Rate thay vì chỉ nhìn final green rate
+          import fs from 'node:fs';
+
+          const report = JSON.parse(fs.readFileSync('playwright-report.json', 'utf8'));
+          let total = 0;
+          let flaky = 0;
+
+          for (const suite of report.suites || []) {
+            for (const spec of suite.specs || []) {
+              for (const t of spec.tests || []) {
+                total++;
+                if (t.outcome === 'flaky') flaky++;
+              }
+            }
+          }
+          const flakyPct = total === 0 ? 0 : (flaky * 100) / total;
+          console.log(`Total=${total}, Flaky=${flaky} (${flakyPct.toFixed(2)}%)`);
+          if (flakyPct > 2.0) {
+            console.error('FAIL: Tỷ lệ flaky vượt ngưỡng 2% — yêu cầu xử lý hoặc cách ly ngay!');
+            process.exit(1);
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy tách riêng bộ chính (`--grep-invert @quarantine`) và bộ quarantine (`--grep @quarantine` với `continue-on-error: true`), đồng thời xuất JSON report để chạy `node flaky-metrics.mjs`.
+          2. Áp đặt **SLA Quarantine 7 ngày**: mọi test gắn `@quarantine` quá 7 ngày không sửa xong phải chuyển xuống API/Unit test hoặc xóa bỏ thay vì giữ vô thời hạn.
+          3. **Case biên tự thử:**
+             - Test chạy đơn lẻ pass 100%, chỉ fail khi chạy `--workers=4`: dấu hiệu **dữ liệu dùng chung bị xung đột** giữa các worker -> cô lập dữ liệu mỗi worker/test case.
+             - Chạy lại 1 test nghi flaky 20 lần liên tiếp (`npx playwright test --repeat-each=20`) để tái hiện xác suất lỗi trước khi xác nhận đã sửa dứt điểm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nhóm phát triển mới thêm kiểm thử tự động cho mọi lỗi được ghi nhận, nhưng thời gian bảo trì tăng nhanh và nhiều bài cùng kiểm tra một hành vi; nhóm cần đánh giá mục đích và phạm vi thích hợp của kiểm thử hồi quy."
+        resolve: "Thay vì mặc định cứ mỗi lỗi lại tạo thêm một kịch bản E2E mới, nhóm cần phân tích nguyên nhân gốc của lỗi để đặt ca kiểm thử ở tầng thấp nhất phát hiện được nó (ưu tiên unit hoặc API test) và ưu tiên bổ sung trường hợp biên vào bộ test hiện có nếu cùng hành vi. Định kỳ rà soát để gộp, tham số hóa hoặc loại bỏ các ca hồi quy trùng lặp, lỗi thời hoặc tốn chi phí bảo trì vượt quá giá trị phòng ngừa rủi ro."
+        knowledge: "Bộ kiểm thử hồi quy có chi phí duy trì tăng theo thời gian; việc cộng dồn tuyến tính mọi ca lỗi thành test riêng lẻ gây phình to và trùng lặp (test suite bloat). Kiểm thử hồi quy hiệu quả đòi hỏi chọn đúng cấp độ kiểm chứng, tái sử dụng thông qua tham số hóa và quản trị vòng đời bộ test dựa trên rủi ro thay đổi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Mỗi khi có bug tính chiết khấu sai (bug #101 sai ở ngưỡng 500k, bug #108 sai ở mã VIP, bug #115 sai ở đơn 0đ), đội viết thêm **3 kịch bản E2E trình duyệt mới** đều phải đăng nhập -> thêm giỏ hàng -> vào trang thanh toán -> kiểm tra tổng tiền!
+          - Kết quả: 3 E2E mất 90 giây chỉ để test 1 hàm `calculateDiscount()` chạy trong 1 mili-giây, trùng lặp 95% bước dựng giao diện và hễ đổi form checkout là cả 3 cùng gãy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chuyển 3 E2E trùng lặp thành 1 bộ Unit/Domain Test tham số hóa gọn nhẹ kèm quy tắc triage (`ParameterizedDiscountRegressionTest.java`):**
+
+          ```java
+          import java.util.List;
+
+          public class ParameterizedDiscountRegressionTest {
+              record DiscountCase(String bugRef, long orderTotal, boolean isVip, long expectedDiscount) {}
+
+              public static long calculateDiscount(long orderTotal, boolean isVip) {
+                  if (orderTotal <= 0) return 0;
+                  if (orderTotal >= 500_000) {
+                      return isVip ? Math.round(orderTotal * 0.15) : Math.round(orderTotal * 0.10);
+                  }
+                  return isVip ? Math.round(orderTotal * 0.05) : 0;
+              }
+
+              public static void main(String[] args) {
+                  // Gộp toàn bộ ca hồi quy cùng hành vi vào một bảng dữ liệu duy nhất thay vì copy-paste nhiều E2E
+                  List<DiscountCase> regressionTable = List.of(
+                      new DiscountCase("BUG-101-boundary-500k", 500_000, false, 50_000),
+                      new DiscountCase("BUG-108-vip-tier",      500_000, true,  75_000),
+                      new DiscountCase("BUG-115-zero-order",          0, true,       0),
+                      new DiscountCase("Below-threshold-non-vip", 499_999, false,    0)
+                  );
+
+                  for (DiscountCase tc : regressionTable) {
+                      long actual = calculateDiscount(tc.orderTotal(), tc.isVip());
+                      if (actual != tc.expectedDiscount()) {
+                          throw new AssertionError("Hồi quy thất bại tại " + tc.bugRef()
+                              + ": expected=" + tc.expectedDiscount() + ", actual=" + actual);
+                      }
+                  }
+                  System.out.println("PASS: Đã kiểm chứng " + regressionTable.size()
+                      + " ca hồi quy tham số hóa trong < 5ms (thay cho nhiều E2E trùng lặp)");
+              }
+          }
+          ```
+
+          **Checklist quyết định đặt test hồi quy khi có bug mới (`regression-placement-rule.md`):**
+
+          ```markdown
+          1. Lỗi logic/biên tính toán -> Thêm dòng mới vào bảng @ParameterizedTest ở Unit Test (KHÔNG tạo E2E mới).
+          2. Lỗi mapping/SQL/status code -> Thêm ca vào API/Integration Test hiện có.
+          3. Lỗi chỉ tái hiện qua tương tác DOM/trình duyệt thật -> Bổ sung đúng 1 assertion vào E2E hành trình liên quan.
+          4. Kiểm toán bộ test mỗi quý: gộp test trùng hành vi, xóa test của tính năng đã gỡ bỏ.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Biên dịch và chạy bảng test tham số hóa:
+             ```bash
+             javac ParameterizedDiscountRegressionTest.java && java ParameterizedDiscountRegressionTest
+             ```
+          2. Khi dùng JUnit 5, dùng `@ParameterizedTest` + `@CsvSource` để ghi rõ `bugRef` trên từng dòng dữ liệu phục vụ truy vết mà không nhân bản code test.
+          3. **Case biên tự thử:**
+             - Khi một tính năng cũ bị loại bỏ (sunset): đảm bảo xóa cả test hồi quy của nó thay vì sửa assertion cho có để giữ coverage.
+             - Cố tình phá một nhánh trong `calculateDiscount` (ví dụ đổi `>= 500_000` thành `> 500_000`) để xác nhận bảng tham số hóa bắt được hồi quy `BUG-101` tức thì.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một chức năng xuất hóa đơn có nhiều phụ thuộc và thay đổi ít, trong khi chức năng áp mã ưu đãi thay đổi hằng tuần; chiến lược đang kiểm thử hai vùng này với cùng tần suất và mức chi tiết."
+        resolve: "Cần phân hóa chiến lược kiểm thử theo tần suất biến động và mức phụ thuộc: vùng áp mã ưu đãi đổi hằng tuần cần bộ test nhanh, dễ bảo trì theo bảng quyết định ở tầng unit/API kết hợp kiểm thử khám phá mỗi khi ra quy tắc mới; trong khi vùng xuất hóa đơn ổn định nhưng nhiều phụ thuộc nên giữ bộ contract/integration test bảo vệ các điểm giao tiếp chạy ở CI và chạy kiểm tra chi tiết đầu ra định kỳ hoặc khi có thay đổi liên quan đến thư viện/dữ liệu hóa đơn."
+        knowledge: "Phân bổ nỗ lực hồi quy phải dựa trên hai trục: tần suất thay đổi (churn) và mức độ rủi ro/phụ thuộc (coupling). Vùng thay đổi liên tục cần phản hồi nhanh và tránh phụ thuộc quá nhiều vào test UI dễ gãy, còn vùng ổn định có nhiều phụ thuộc cần bảo vệ hợp đồng tích hợp mà không lãng phí công sức chạy lại toàn bộ chi tiết sau mỗi thay đổi không liên quan."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - Vùng **Áp mã ưu đãi (High Churn, Low Coupling)**: quy tắc thay đổi mỗi tuần. Nếu viết test chi tiết bằng E2E UI, tuần nào UI cũng sửa -> test bảo trì liên tục; ngược lại nếu chỉ chạy hàng tuần thì lọt lỗi công thức mới.
+          - Vùng **Xuất hóa đơn (Low Churn, High Coupling — phụ thuộc Tax Engine, PDF Renderer, Cơ quan thuế)**: nếu mỗi PR sửa khuyến mãi đều chạy cả bộ kiểm tra render từng pixel PDF hóa đơn 20 phút -> lãng phí CI khổng lồ dù mã hóa đơn không hề chạm tới!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Công cụ phân loại chiến lược theo trục Churn × Coupling (`ChurnCouplingTestPlanner.java`):**
+
+          ```java
+          public class ChurnCouplingTestPlanner {
+              public enum Strategy {
+                  FAST_DECISION_TABLE_AND_EXPLORATORY, // High churn, low coupling (Promo)
+                  CONTRACT_GUARD_ON_PR_PLUS_CHANGE_TRIGGERED_DEEP // Low churn, high coupling (Invoicing)
+              }
+
+              public static Strategy recommend(int changesPerQuarter, int externalDependencyCount) {
+                  if (changesPerQuarter >= 10 && externalDependencyCount <= 2) {
+                      return Strategy.FAST_DECISION_TABLE_AND_EXPLORATORY;
+                  }
+                  if (changesPerQuarter < 5 && externalDependencyCount >= 3) {
+                      return Strategy.CONTRACT_GUARD_ON_PR_PLUS_CHANGE_TRIGGERED_DEEP;
+                  }
+                  return Strategy.FAST_DECISION_TABLE_AND_EXPLORATORY;
+              }
+
+              public static void main(String[] args) {
+                  Strategy promo = recommend(12, 1);
+                  Strategy invoice = recommend(1, 5);
+                  if (promo != Strategy.FAST_DECISION_TABLE_AND_EXPLORATORY
+                      || invoice != Strategy.CONTRACT_GUARD_ON_PR_PLUS_CHANGE_TRIGGERED_DEEP) {
+                      throw new AssertionError("Sai phân loại chiến lược Churn x Coupling!");
+                  }
+                  System.out.println("PASS: Promo -> " + promo + " | Invoice -> " + invoice);
+              }
+          }
+          ```
+
+          **B. Pipeline kích hoạt thông minh theo vùng thay đổi + bảo vệ hợp đồng (`.github/workflows/churn-coupling-ci.yml`):**
+
+          ```yaml
+          jobs:
+            promo-fast-unit-api:
+              runs-on: ubuntu-latest
+              steps:
+                - run: mvn -B test -Dtest="*Promo*Test,*Coupon*Test"
+
+            invoice-contract-always:
+              runs-on: ubuntu-latest
+              steps:
+                - run: mvn -B test -Dtest="*InvoiceContractTest"
+
+            invoice-deep-pdf-and-tax-integration:
+              # Chỉ chạy bộ nặng xuất PDF/Tax khi có thay đổi thư mục invoicing hoặc pom.xml, hoặc lịch hàng đêm
+              if: github.event_name == 'schedule' || contains(github.event.head_commit.message, '[invoice-deep]')
+              runs-on: ubuntu-latest
+              steps:
+                - run: mvn -B verify -Dtest="*InvoiceDeepIT"
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy chương trình phân loại chiến lược:
+             ```bash
+             javac ChurnCouplingTestPlanner.java && java ChurnCouplingTestPlanner
+             ```
+          2. Dùng `dorny/paths-filter` trong GitHub Actions để tự động kích hoạt `invoice-deep-pdf-and-tax-integration` khi PR sửa `src/main/java/**/invoicing/**` hoặc nâng cấp `pom.xml`/`package-lock.json`.
+          3. **Case biên tự thử:**
+             - Module `Áp mã ưu đãi` thay đổi đầu ra làm thay đổi dòng thuế/giảm giá truyền sang `Xuất hóa đơn`: bộ `InvoiceContractTest` chạy trên mọi PR sẽ bắt ngay nếu payload giao tiếp bị phá vỡ!
+             - Đánh giá lại số liệu churn mỗi quý từ `git log --stat` để điều chỉnh chiến lược nếu một module ổn định bỗng bước vào giai đoạn refactor lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Sau đợt nâng thư viện xác thực, mọi unit test đạt nhưng một số API không còn chấp nhận token hợp lệ; nhóm phải quyết định những giao diện và ranh giới tích hợp nào cần kiểm tra trước khi nâng phiên bản phụ thuộc."
+        resolve: "Trước khi nâng cấp thư viện cốt lõi như xác thực, nhóm phải bổ sung và chạy kiểm thử tích hợp tại toàn bộ ranh giới kết nối thực tế dùng thư viện đó: chuỗi filter/middleware giải mã token thật trên API, khả năng tương thích ngược với token đang lưu hành (thuật toán ký, trường claim bắt buộc, sai lệch đồng hồ, header HTTP) và giao tiếp xác thực giữa gateway với các dịch vụ nội bộ. Những ca integration ranh giới này cần trở thành cổng kiểm tra bắt buộc cho mọi bản cập nhật dependency bảo mật."
+        knowledge: "Nâng cấp thư viện phụ thuộc thường thay đổi hành vi mặc định ở tầng cấu hình, kiểm tra chuẩn hoặc phân tích dữ liệu mà unit test dùng mock sẽ hoàn toàn bỏ sót. Kiểm thử ranh giới tích hợp (boundary integration testing) với cấu hình vận hành thật là phương tiện cốt lõi để xác nhận tương thích khi thay đổi thành phần nền tảng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nâng cấp thư viện JWT/Spring Security từ `5.x` lên `6.x` (hoặc `jjwt 0.11` -> `0.12`):
+          - Unit test của Controller dùng `@WithMockUser` hoặc mock `SecurityContext` nên **100% PASS** (bỏ qua hoàn toàn chuỗi filter xác thực thật!).
+          - Khi deploy: thư viện mới siết mặc định bắt buộc claim `iss`/`aud`, đổi `clockSkew` mặc định từ `300s` về `0s`, hoặc đổi cách đọc tiền tố `ROLE_` / header -> các token hợp lệ đã cấp trước khi deploy đồng loạt bị từ chối `401 Unauthorized`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ kiểm thử ranh giới tích hợp xác thực chạy Filter + Decoder thật (không mock SecurityContext) (`AuthLibraryUpgradeBoundaryTest.java`):**
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.springframework.beans.factory.annotation.Autowired;
+          import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+          import org.springframework.boot.test.context.SpringBootTest;
+          import org.springframework.test.web.servlet.MockMvc;
+
+          import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+          import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+          @SpringBootTest
+          @AutoConfigureMockMvc // Kích hoạt TOÀN BỘ SecurityFilterChain thật, KHÔNG bypass bằng @WithMockUser
+          class AuthLibraryUpgradeBoundaryTest {
+
+              @Autowired
+              private MockMvc mockMvc;
+
+              @Test
+              void shouldAcceptLegacyIssuedTokenWithinConfiguredClockSkew() throws Exception {
+                  // Token mẫu thực tế được ký bằng cấu hình bản phát hành trước (golden legacy token fixture)
+                  String legacyValidToken = TestJwtFixtures.issuedByPreviousReleaseWith20sClockSkew();
+
+                  mockMvc.perform(get("/api/v1/orders")
+                          .header("Authorization", "Bearer " + legacyValidToken))
+                      .andExpect(status().isOk());
+              }
+
+              @Test
+              void shouldRejectTamperedOrNoneAlgorithmToken() throws Exception {
+                  String noneAlgToken = TestJwtFixtures.unsignedNoneAlgToken();
+
+                  mockMvc.perform(get("/api/v1/orders")
+                          .header("Authorization", "Bearer " + noneAlgToken))
+                      .andExpect(status().isUnauthorized());
+              }
+          }
+          ```
+
+          **Checklist ranh giới bắt buộc kiểm tra khi nâng cấp thư viện Auth/Security:**
+
+          ```markdown
+          - [ ] SecurityFilterChain thật xử lý HTTP header `Authorization: Bearer ...` (case-insensitive scheme).
+          - [ ] Xác thực thành công golden token do bản N-1 phát hành trước lúc deploy.
+          - [ ] Clock skew tolerance (ví dụ 30-60s) giữa Auth Server và Resource Server.
+          - [ ] Tương thích claim `scope` / `roles` / `sub` và mã lỗi trả về (`401` vs `403`).
+          - [ ] Chuyển tiếp token/identity header qua API Gateway tới internal microservice.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy riêng nhóm boundary test trước khi merge bất kỳ PR Dependabot/Renovate nào nâng thư viện bảo mật:
+             ```bash
+             mvn -B test -Dtest=AuthLibraryUpgradeBoundaryTest
+             ```
+          2. Duy trì ít nhất một tập **Golden Pre-Upgrade Token** (tạo từ bản thư viện cũ bằng test fixture thời hạn dài cho test môi trường hoặc clock-injected `Clock.fixed(...)`) để kiểm chứng khả năng giải mã sau nâng cấp.
+          3. **Case biên tự thử:**
+             - Endpoint công khai (`permitAll`) nhận request có gắn sẵn header `Authorization` đã hết hạn: kiểm tra thư viện mới có ném `401` trước khi vào controller hay cho qua như thiết kế mong muốn.
+             - Key rotation JWKS khi trường `alg` bị lược bỏ trong JWK (thư viện mới có thể từ chối key không có `alg` hoặc `use: sig`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hai đội backend và frontend phát triển song song một hợp đồng API; mỗi đội test với dữ liệu giả do mình tự tạo, đến cuối sprint mới phát hiện khác biệt về trường bắt buộc và ý nghĩa trạng thái lỗi."
+        resolve: "Hai đội cần áp dụng quy trình phát triển dựa trên hợp đồng (Contract-First hoặc Consumer-Driven Contract Testing): thống nhất đặc tả API chuẩn (OpenAPI/JSON Schema ghi rõ trường bắt buộc, kiểu dữ liệu và mã/ý nghĩa trạng thái lỗi) lưu chung trong kho mã từ đầu sprint, sinh mock từ chính hợp đồng đó cho frontend và chạy kiểm thử hợp đồng tự động trên CI để xác nhận backend trả đúng định dạng và frontend xử lý đúng các mã lỗi quy định. Mọi thay đổi hợp đồng phải qua review và kiểm tra chéo trước khi merge."
+        knowledge: "Khi các đội làm việc song song trên mock tự tạo tách rời (disconnected mocks), sai lệch giả định về schema và ngữ nghĩa lỗi bị che khuất cho đến pha tích hợp cuối kỳ. Contract Testing tự động giữ cho kỳ vọng của consumer và cài đặt thực tế của producer luôn đồng bộ, phát hiện sớm bất tương thích API ngay trong CI."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Backend và Frontend phát triển song song tính năng đặt hàng:
+          - **Frontend tự tạo mock:** giả định lỗi hết hàng trả `HTTP 400 {"errorCode": "OUT_OF_STOCK"}`.
+          - **Backend tự cài đặt:** trả `HTTP 409 {"code": "INSUFFICIENT_STOCK", "missingItems": [...]}`.
+          - Hai bên đều xanh trên mock riêng suốt 2 tuần; đến ngày ghép môi trường staging cuối sprint, frontend không nhận diện được mã lỗi `409` và hiển thị màn hình trắng hoặc lỗi chung!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Hợp đồng OpenAPI 3.1 dùng chung từ đầu sprint (`contracts/order-api.yaml` — nguồn sinh mock cho FE & verify cho BE):**
+
+          ```yaml
+          openapi: 3.1.0
+          info: { title: Order API Contract, version: 1.0.0 }
+          paths:
+            /api/v1/orders:
+              post:
+                responses:
+                  '201':
+                    description: Tạo đơn thành công
+                  '409':
+                    description: Hết tồn kho — frontend bắt buộc hiển thị danh sách sản phẩm thiếu
+                    content:
+                      application/json:
+                        schema:
+                          $ref: '#/components/schemas/OutOfStockError'
+          components:
+            schemas:
+              OutOfStockError:
+                type: object
+                required: [errorCode, missingSkus]
+                additionalProperties: false
+                properties:
+                  errorCode:
+                    type: string
+                    enum: [INSUFFICIENT_STOCK]
+                  missingSkus:
+                    type: array
+                    minItems: 1
+                    items: { type: string }
+          ```
+
+          **B. Chương trình Java kiểm chứng hợp đồng phía Producer & Consumer tránh lệch payload (`ContractSchemaSyncCheck.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class ContractSchemaSyncCheck {
+              // Hợp đồng chuẩn hóa duy nhất: cả Backend producer và Frontend consumer đều kiểm chứng trên tập khóa & mã này
+              static final Set<String> REQUIRED_409_FIELDS = Set.of("errorCode", "missingSkus");
+              static final Set<String> ALLOWED_ERROR_CODES = Set.of("INSUFFICIENT_STOCK");
+
+              public static void verifyBackend409Payload(int httpStatus, Map<String, Object> body) {
+                  if (httpStatus != 409) {
+                      throw new AssertionError("Kỳ vọng HTTP 409 cho lỗi hết hàng, nhận: " + httpStatus);
+                  }
+                  if (!body.keySet().containsAll(REQUIRED_409_FIELDS)) {
+                      throw new AssertionError("Thiếu trường bắt buộc theo hợp đồng: " + REQUIRED_409_FIELDS);
+                  }
+                  if (!ALLOWED_ERROR_CODES.contains(String.valueOf(body.get("errorCode")))) {
+                      throw new AssertionError("Sai errorCode hợp đồng: " + body.get("errorCode"));
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ mock cũ bị lệch sẽ bị chặn ngay trong CI
+                  try {
+                      verifyBackend409Payload(400, Map.of("code", "OUT_OF_STOCK"));
+                      throw new AssertionError("Phải chặn lệch mã HTTP và tên trường!");
+                  } catch (AssertionError expected) {
+                      System.out.println("PASS phát hiện lệch hợp đồng: " + expected.getMessage());
+                  }
+
+                  // Hợp đồng thống nhất giữa FE và BE
+                  verifyBackend409Payload(409, Map.of("errorCode", "INSUFFICIENT_STOCK", "missingSkus", List.of("SKU-1")));
+                  System.out.println("PASS: Producer & Consumer đồng bộ trên hợp đồng 409 INSUFFICIENT_STOCK");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy kiểm thử đồng bộ hợp đồng và sinh mock server trực tiếp từ file `contracts/order-api.yaml` (dùng Prism) thay vì để Frontend tự gõ file JSON mock tay:
+             ```bash
+             npx @stoplight/prism-cli mock contracts/order-api.yaml
+             javac ContractSchemaSyncCheck.java && java ContractSchemaSyncCheck
+             ```
+          2. Áp dụng nguyên tắc `CODEOWNERS`: mọi PR sửa `contracts/order-api.yaml` bắt buộc có 1 review từ Backend Lead và 1 review từ Frontend Lead.
+          3. **Case biên tự thử:**
+             - Validation error `422 Unprocessable Entity` trả mảng lỗi từng field (`fieldErrors: [{field, code}]`): phải đặc tả rõ trong OpenAPI chứ không chỉ đặc tả response `200/201` happy path.
+             - Frontend sinh TypeScript types tự động từ `order-api.yaml` (`openapi-typescript`) để trình biên dịch bắt ngay nếu tên trường thay đổi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Kiểm thử phi chức năng, khả dụng, feature flag và migration"
+    cases:
+      - index: 0
+        situation: "Nhóm phát triển sản phẩm tài chính có các yêu cầu về khả năng kiểm toán và xử lý sự cố, nhưng kế hoạch kiểm thử chỉ liệt kê các hành vi đúng; trưởng nhóm cần làm rõ bằng chứng chất lượng cho tình huống sai, mất kết nối và phục hồi."
+        resolve: "Cần bổ sung vào kế hoạch kiểm thử nhóm kịch bản phi chức năng về tính chịu lỗi và khả năng kiểm toán: kiểm tra hành vi khi mất kết nối giữa chừng giao dịch, timeout từ đối tác thanh toán, gửi lặp yêu cầu để xác minh idempotency không ghi nhận trùng, luồng đối soát/phục hồi giao dịch treo và xác minh audit log ghi nhận đầy đủ ai làm, lúc nào, giá trị trước/sau một cách bất biến. Tiêu chí đạt phải kiểm chứng cả nhật ký kiểm toán lẫn tính nhất quán số dư sau khi sự cố được khôi phục."
+        knowledge: "Đối với phần mềm tài chính, chất lượng không chỉ nằm ở đường đi thuận lợi (happy path) mà quyết định bởi khả năng xử lý lỗi an toàn (fault tolerance, recovery) và tính minh bạch kiểm toán (auditability). Chiến lược kiểm thử phải quy định rõ bằng chứng kiểm thử cho các tình huống ngoại lệ, gián đoạn hạ tầng và tính toàn vẹn dấu vết lịch sử."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Kế hoạch kiểm thử ví/thanh toán chỉ có 5 ca happy path (`chuyển tiền thành công`, `nạp tiền thành công`...):
+          - Khi đối tác thanh toán bị timeout sau khi đã trừ tiền nguồn hoặc client bấm gửi lại 2 lần do rớt mạng 4G: hệ thống hoặc trừ tiền 2 lần, hoặc treo giao dịch ở trạng thái `PENDING` vĩnh viễn mà không có dấu vết `actor`, `beforeBalance`, `afterBalance` để kiểm toán viên truy vết!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java kiểm chứng Fault Tolerance (Timeout/Retry/Idempotency/Recovery) & Audit Trail bất biến (`FinancialFaultAndAuditTest.java`):**
+
+          ```java
+          import java.time.Instant;
+          import java.util.*;
+
+          public class FinancialFaultAndAuditTest {
+              record AuditRecord(String txId, String actor, Instant at, long beforeBal, long afterBal, String status) {}
+
+              static class FaultTolerantLedger {
+                  private long balance = 1_000_000L;
+                  private final Map<String, String> idempotencyOutcomes = new HashMap<>();
+                  private final List<AuditRecord> immutableAuditLog = new ArrayList<>();
+
+                  public String debitWithRecovery(String idempotencyKey, String actor, long amount, boolean simulateNetworkDrop) {
+                      if (idempotencyOutcomes.containsKey(idempotencyKey)) {
+                          return idempotencyOutcomes.get(idempotencyKey); // Không trừ lại khi retry
+                      }
+                      long before = balance;
+                      if (simulateNetworkDrop) {
+                          immutableAuditLog.add(new AuditRecord(idempotencyKey, actor, Instant.now(), before, before, "PENDING_TIMEOUT"));
+                          return "PENDING_TIMEOUT";
+                      }
+                      if (balance < amount) {
+                          immutableAuditLog.add(new AuditRecord(idempotencyKey, actor, Instant.now(), before, before, "REJECTED_NSF"));
+                          idempotencyOutcomes.put(idempotencyKey, "REJECTED_NSF");
+                          return "REJECTED_NSF";
+                      }
+                      balance -= amount;
+                      immutableAuditLog.add(new AuditRecord(idempotencyKey, actor, Instant.now(), before, balance, "SETTLED"));
+                      idempotencyOutcomes.put(idempotencyKey, "SETTLED");
+                      return "SETTLED";
+                  }
+
+                  long getBalance() { return balance; }
+                  List<AuditRecord> getAuditLog() { return Collections.unmodifiableList(immutableAuditLog); }
+              }
+
+              public static void main(String[] args) {
+                  FaultTolerantLedger ledger = new FaultTolerantLedger();
+
+                  // 1. Lần 1 mất kết nối giữa chừng -> bảo toàn số dư & ghi dấu PENDING_TIMEOUT
+                  String s1 = ledger.debitWithRecovery("IDEM-001", "user-7", 200_000, true);
+                  if (!"PENDING_TIMEOUT".equals(s1) || ledger.getBalance() != 1_000_000L) {
+                      throw new AssertionError("Mất kết nối không được trừ tiền sai!");
+                  }
+
+                  // 2. Client/worker phục hồi retry với CÙNG idempotencyKey -> thành công đúng 1 lần
+                  String s2 = ledger.debitWithRecovery("IDEM-001", "user-7", 200_000, false);
+                  String s3 = ledger.debitWithRecovery("IDEM-001", "user-7", 200_000, false); // Retry trùng sau khi đã SETTLED
+                  if (!"SETTLED".equals(s2) || !"SETTLED".equals(s3) || ledger.getBalance() != 800_000L) {
+                      throw new AssertionError("Retry idempotency bị trừ tiền 2 lần!");
+                  }
+
+                  // 3. Kiểm chứng dấu vết kiểm toán bất biến (append-only: còn cả PENDING_TIMEOUT lẫn SETTLED)
+                  List<AuditRecord> logs = ledger.getAuditLog();
+                  if (logs.size() != 2 || logs.get(1).beforeBal() != 1_000_000L || logs.get(1).afterBal() != 800_000L) {
+                      throw new AssertionError("Audit log thiếu tính toàn vẹn: " + logs);
+                  }
+                  System.out.println("PASS: Timeout -> Recovery -> Idempotent Retry -> Immutable Audit Log (" + logs.size() + " records)");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy bài kiểm thử chịu lỗi và đối soát dấu vết kiểm toán:
+             ```bash
+             javac FinancialFaultAndAuditTest.java && java FinancialFaultAndAuditTest
+             ```
+          2. Đưa vào tiêu chí phát hành tài chính: **100% ca sự cố mạng** (timeout trước/sau commit DB, double-click retry, job đối soát giao dịch treo `PENDING > 5m`) phải có bằng chứng test PASS + kiểm tra quyền `INSERT`-only (cấm `UPDATE`/`DELETE`) trên bảng `audit_logs`.
+          3. **Case biên tự thử:**
+             - Retry với **cùng `idempotencyKey` nhưng khác số tiền `amount`** (lỗi lập trình hoặc tấn công): hệ thống phải trả `422/409 Idempotency Payload Mismatch` thay vì trả kết quả cũ một cách mù quáng!
+             - Quá trình đối soát phát hiện đối tác đã thu tiền của một giao dịch `PENDING_TIMEOUT`: chạy nhánh bù trừ sang `SETTLED` và ghi thêm dòng audit mới thay vì sửa đè dòng cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nền tảng có lượng người dùng tăng nhanh, nhưng tất cả bài kiểm thử chỉ xác nhận tính năng trên một người dùng mỗi lần; trong chiến dịch lớn, tốc độ phản hồi và giới hạn kết nối trở thành vấn đề chính."
+        resolve: "Nhóm cần tích hợp kiểm thử hiệu năng và chịu tải (load, stress, soak testing) vào kế hoạch phát hành trước các chiến dịch tăng trưởng: xây dựng kịch bản tải mô phỏng lưu lượng đồng thời thực tế trên môi trường có kích thước hạ tầng và dữ liệu nền tương xứng để đo phân vị độ trễ (p95, p99), tỷ lệ lỗi, thông số connection pool DB và bộ nhớ. Đặt ngưỡng hiệu năng tự động làm tiêu chí chặn release nhằm phát hiện sớm nút thắt tài nguyên; áp dụng trước mọi đợt cao điểm hoặc mở rộng quy mô người dùng."
+        knowledge: "Kiểm thử chức năng đơn người dùng không thể phát hiện tắc nghẽn do tranh chấp khóa DB, cạn kiệt connection pool, rò rỉ bộ nhớ hay giới hạn băng thông khi tải tăng đột biến. Kiểm thử hiệu năng (Performance Testing) theo các chỉ tiêu định lượng SLA là bắt buộc để bảo đảm khả năng mở rộng và độ ổn định vận hành."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Toàn bộ test tự động chạy tuần tự 1 request/lần với bảng DB chỉ có 50 dòng -> thời gian phản hồi `25ms`.
+          - Vào ngày Flash Sale với `500` người dùng đồng thời trên bảng `10 triệu` dòng: câu truy vấn thiếu index cộng với một transaction giữ kết nối quá lâu làm cạn sạch HikariCP pool (`maximum-pool-size: 10`), khiến `p99` nhảy lên `12 giây` và trả về hàng loạt `503 Connection is not available, request timed out after 30000ms`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Kịch bản kiểm thử chịu tải k6 với ngưỡng SLA chặn Release tự động (`load-test-campaign.js`):**
+
+          ```javascript
+          import http from 'k6/http';
+          import { check, sleep } from 'k6';
+
+          export const options = {
+            stages: [
+              { duration: '2m', target: 100 }, // Ramp-up tải bình thường
+              { duration: '5m', target: 500 }, // Tải đỉnh chiến dịch
+              { duration: '2m', target: 0 },   // Ramp-down
+            ],
+            // Ngưỡng định lượng chặn phát hành (Release Gate Thresholds)
+            thresholds: {
+              http_req_failed: ['rate<0.01'],           // Tỷ lệ lỗi < 1%
+              http_req_duration: ['p(95)<300', 'p(99)<800'], // p95 < 300ms, p99 < 800ms
+            },
+          };
+
+          export default function () {
+            const payload = JSON.stringify({ productId: 'SKU-FLASH-1', qty: 1 });
+            const res = http.post('https://perf-staging.example.com/api/v1/orders', payload, {
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${__ENV.PERF_TOKEN}`,
+              },
+            });
+            check(res, {
+              'status is 201 or 409 out-of-stock': (r) => r.status === 201 || r.status === 409,
+            });
+            sleep(0.5);
+          }
+          ```
+
+          **Cấu hình theo dõi connection pool & JVM khi chạy load test (`application-perf.yml`):**
+
+          ```yaml
+          spring:
+            datasource:
+              hikari:
+                maximum-pool-size: 20
+                connection-timeout: 3000
+                leak-detection-threshold: 5000
+          management:
+            endpoints:
+              web:
+                exposure:
+                  include: health,metrics,prometheus
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy kịch bản tải k6 trên môi trường tiền phát hành có kích thước dữ liệu tương đương production (kèm thu thập metrics HikariCP `hikaricp_connections_pending` và JVM GC):
+             ```bash
+             k6 run -e PERF_TOKEN="$PERF_TOKEN" load-test-campaign.js
+             ```
+             Nếu vi phạm `p(95) < 300ms` hoặc `http_req_failed < 1%`, `k6` tự động trả exit code khác 0 để chặn pipeline phát hành.
+          2. Thực hiện thêm **Soak Test** (chạy tải ổn định 2–4 giờ) trước các chiến dịch dài ngày để phát hiện rò rỉ bộ nhớ (memory leak) hoặc rò rỉ kết nối DB.
+          3. **Case biên tự thử:**
+             - Thử **Stress Test** vượt `150%` tải dự kiến để xác nhận hệ thống suy giảm có kiểm soát (graceful degradation với rate limit `429` thay vì sập chết toàn bộ pod OOMKilled).
+             - Kiểm tra hiện tượng cache stampede khi hàng nghìn request cùng vào lúc key Redis vừa hết hạn TTL.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Ứng dụng chứa dữ liệu nhạy cảm nhưng kiểm thử phát hành tập trung vào CRUD và hiển thị giao diện; một lỗi phân quyền giữa các tài khoản xuất hiện sau deploy làm lộ dữ liệu khách hàng."
+        resolve: "Nhóm cần bổ sung bộ kiểm thử phân quyền tự động ở tầng API vào cổng kiểm tra phát hành: lập ma trận kiểm soát truy cập theo vai trò và phạm vi dữ liệu, bắt buộc có các ca kiểm thử âm cho lỗ hổng truy cập chéo đối tượng (IDOR/BOLA — lấy token của người dùng A thử đọc, sửa, xóa hoặc xuất dữ liệu mang ID của người dùng B) cùng các bộ lọc tìm kiếm. Không coi việc ẩn nút hay lọc danh sách ở giao diện là cơ chế kiểm tra phân quyền hợp lệ."
+        knowledge: "Kiểm thử CRUD cơ bản chỉ xác nhận người có quyền làm được thao tác, dễ bỏ sót lỗi kiểm soát truy cập ở mức đối tượng (Broken Object Level Authorization - BOLA/IDOR) vốn là nguyên nhân phổ biến gây rò rỉ dữ liệu. Chiến lược kiểm thử cho dữ liệu nhạy cảm bắt buộc phải kiểm chứng ranh giới phân quyền trực tiếp tại tầng API/backend."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Frontend chỉ hiển thị danh sách đơn hàng của chính người dùng hiện tại và ẩn nút "Xuất PDF" với tài khoản thường:
+          - Bộ test E2E bấm qua UI chỉ thấy dữ liệu của chính mình nên PASS.
+          - Thực tế endpoint `GET /api/v1/customers/{customerId}/medical-records` và `GET /api/v1/records/search?accountId=USER_B` ở backend **không kiểm tra** `callerId.equals(targetCustomerId)` -> kẻ tấn công đổi ID trên URL hoặc tham số lọc API đọc toàn bộ hồ sơ nhạy cảm của người dùng khác!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ kiểm thử API phân quyền âm BOLA/IDOR tự động chặn Release (`tests/bola-security-gate.spec.ts`):**
+
+          ```ts
+          import { test, expect } from '@playwright/test';
+
+          test.describe('Release Gate: BOLA / IDOR Cross-Account Authorization', () => {
+            test('User A không thể đọc, sửa hoặc lọc dữ liệu nhạy cảm của User B trực tiếp qua API', async ({ request }) => {
+              const tokenA = process.env.USER_A_JWT!;
+              const userBRecordId = process.env.USER_B_RECORD_ID!;
+              const userBAccountId = process.env.USER_B_ACCOUNT_ID!;
+
+              // 1. Đọc trực tiếp tài nguyên của User B bằng token User A -> PHẢI trả 403 hoặc 404 (cấm 200)
+              const readRes = await request.get(`/api/v1/records/${userBRecordId}`, {
+                headers: { Authorization: `Bearer ${tokenA}` },
+              });
+              expect([403, 404]).toContain(readRes.status());
+
+              // 2. Thử sửa / xóa tài nguyên của User B -> PHẢI bị từ chối
+              const patchRes = await request.patch(`/api/v1/records/${userBRecordId}`, {
+                headers: { Authorization: `Bearer ${tokenA}` },
+                data: { note: 'tampered' },
+              });
+              expect([403, 404]).toContain(patchRes.status());
+
+              // 3. Thử vượt mặt qua query filter tìm kiếm hoặc export hàng loạt
+              const searchRes = await request.get(`/api/v1/records?accountId=${userBAccountId}`, {
+                headers: { Authorization: `Bearer ${tokenA}` },
+              });
+              if (searchRes.status() === 200) {
+                const body = await searchRes.json();
+                expect(body.items).toEqual([]); // Nếu trả 200 thì tuyệt đối không được chứa bản ghi của User B
+              } else {
+                expect([400, 403]).toContain(searchRes.status());
+              }
+            });
+          });
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy bộ test phân quyền API bắt buộc trong mỗi pipeline trước khi phát hành:
+             ```bash
+             npx playwright test tests/bola-security-gate.spec.ts
+             ```
+          2. Lập **Ma trận Role × Endpoint × Ownership Scope** (mọi endpoint mới thêm vào OpenAPI đều phải có dòng ánh xạ tới ca test BOLA tương ứng trong PR review checklist).
+          3. **Case biên tự thử:**
+             - Lỗi **Mass Assignment / BOPLA**: User A gửi `{"ownerId": "USER_B", ...}` hoặc `{"role": "ADMIN"}` trong body `POST/PUT` để leo thang đặc quyền -> kiểm tra backend bỏ qua hoặc từ chối các trường đặc quyền.
+             - Tài nguyên trong cùng tổ chức/multi-tenant: thử dùng Admin của **Tenant A** đọc dữ liệu của **Tenant B** để kiểm chứng cách ly tenant.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Người dùng liên tục phàn nàn thao tác thanh toán khó hiểu dù chức năng kỹ thuật hoạt động đúng; đội chất lượng phải cân nhắc các phương pháp đánh giá khả dụng và trải nghiệm bên cạnh kiểm thử tự động."
+        resolve: "Đội QA cần kết hợp các phương pháp đánh giá khả năng sử dụng (usability) song song với bộ test tự động: thực hiện rà soát theo nguyên tắc thiết kế khả dụng (heuristic evaluation) trên luồng thanh toán, tổ chức kiểm thử người dùng (usability testing) với nhóm khách hàng đại diện để quan sát điểm vướng, thời gian hoàn thành và tỷ lệ tự khắc phục lỗi nhập liệu, đồng thời đối chiếu dữ liệu phễu rơi rớt (drop-off analytics) hoặc thử nghiệm A/B. Các trở ngại trải nghiệm lớn cần được phân loại và ưu tiên khắc phục như lỗi phát hành."
+        knowledge: "Kiểm thử tự động chỉ xác minh hành vi kỹ thuật theo kịch bản lập trình sẵn, không đo được mức độ dễ hiểu, luồng thông tin trực quan hay gánh nặng nhận thức của người dùng thật. Đánh giá khả dụng (Usability Testing / Heuristic Evaluation) giúp lấp khoảng trống Validation giữa sản phẩm chạy đúng kỹ thuật và sản phẩm dễ sử dụng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Toàn bộ test Playwright của trang thanh toán đều xanh vì robot luôn điền đúng dữ liệu theo selector định sẵn.
+          - Ngoài thực tế, người dùng thật bỏ giỏ hàng hàng loạt ở bước chọn phương thức thanh toán vì: thông báo lỗi "Invalid input" không chỉ rõ sai ô nào, nút "Áp dụng mã giảm giá" nằm dưới nút "Thanh toán ngay", và phí vận chuyển chỉ hiện sau khi đã nhập thẻ! Đây là **lỗi Validation trải nghiệm/khả dụng**, không phải lỗi chức năng kỹ thuật.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bộ giao thức Đánh giá Khả dụng & Heuristic (Áp dụng trước Release cho luồng Checkout) (`usability-checkout-protocol.md`):**
+
+          ```markdown
+          ### Phần 1: Heuristic Checklist (Nielsen's Usability Heuristics cho Checkout)
+          1. Visibility of System Status: Tổng tiền cuối cùng (gồm VAT + phí ship) hiển thị rõ TRƯỚC khi nhập thẻ?
+          2. Error Prevention & Recovery: Thông báo lỗi chỉ rõ tên ô sai, giữ nguyên dữ liệu các ô đã nhập đúng?
+          3. Consistency & Recognition: Nhãn nút "Tiếp tục" vs "Xác nhận thanh toán trừ tiền" không gây hiểu nhầm?
+
+          ### Phần 2: Usability Testing Task Script (5–8 người dùng đại diện, đo lường định lượng)
+          - Task 1: "Mua sản phẩm X, áp mã giảm giá và chọn thanh toán bằng ví điện tử."
+          - Task 2: "Cố tình nhập sai số thẻ/OTP rồi tự sửa để hoàn tất đơn."
+          - Ngưỡng đạt (Usability Release Criteria):
+            * Task Completion Rate (không cần gợi ý) >= 90%
+            * Error Recovery Rate >= 95%
+            * Median Time-on-Task <= 90 giây
+          ```
+
+          **B. Script SQL đo phễu rơi rớt (Drop-off Analytics) & lỗi nhập liệu thực địa (`checkout_usability_funnel.sql`):**
+
+          ```sql
+          CREATE TABLE checkout_telemetry_events (
+              session_id VARCHAR(32) NOT NULL,
+              step_name VARCHAR(32) NOT NULL,
+              event_type VARCHAR(24) NOT NULL -- STEP_VIEWED, VALIDATION_ERROR, ORDER_PAID
+          );
+
+          INSERT INTO checkout_telemetry_events VALUES
+              ('S1', 'CART_REVIEW', 'STEP_VIEWED'),
+              ('S1', 'PAYMENT_FORM', 'STEP_VIEWED'),
+              ('S1', 'PAYMENT_FORM', 'VALIDATION_ERROR'),
+              ('S2', 'CART_REVIEW', 'STEP_VIEWED'),
+              ('S2', 'PAYMENT_FORM', 'STEP_VIEWED'),
+              ('S2', 'CONFIRMATION', 'ORDER_PAID');
+
+          SELECT
+              COUNT(DISTINCT session_id) FILTER (WHERE step_name = 'CART_REVIEW') AS entered_checkout,
+              COUNT(DISTINCT session_id) FILTER (WHERE step_name = 'PAYMENT_FORM' AND event_type = 'VALIDATION_ERROR') AS hit_validation_friction,
+              COUNT(DISTINCT session_id) FILTER (WHERE event_type = 'ORDER_PAID') AS completed_paid
+          FROM checkout_telemetry_events;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `checkout_usability_funnel.sql` trên dữ liệu sự kiện thực tế để khoanh vùng đúng bước có tỷ lệ rơi rớt và lỗi nhập liệu cao nhất trước khi thiết kế phiên usability testing.
+          2. Gắn nhãn phân loại cho các vấn đề khả dụng nghiêm trọng (`Severity 3-4 Usability Defect`: người dùng không hoàn tất được thanh toán dù không có lỗi 500) để đưa vào backlog chặn/ưu tiên ngang với lỗi chức năng.
+          3. **Case biên tự thử:**
+             - Người dùng sử dụng trình đọc màn hình / bàn phím thuần (Accessibility WCAG AA) hoặc người dùng lớn tuổi trên màn hình chữ phóng to 150%.
+             - Thử nghiệm A/B có giới hạn thời gian và cỡ mẫu có ý nghĩa thống kê giữa giao diện checkout cũ và mới trước khi bật 100%.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm áp dụng feature flag để mở chức năng đặt trước cho một số khách hàng; kiểm thử chỉ chạy với cờ bật hoàn toàn, bỏ qua các kết hợp cờ và dữ liệu cũ tồn tại trong quá trình triển khai."
+        resolve: "Chiến lược kiểm thử cho feature flag phải bao phủ các trạng thái vận hành thực tế: cờ tắt hoàn toàn (không ảnh hưởng chức năng cũ), cờ bật hoàn toàn và trạng thái hỗn hợp khi hai nhóm người dùng dùng song song hoặc dữ liệu cũ tương tác với luồng mới. Ngoài ra, cần kiểm thử thao tác tắt cờ khẩn cấp (kill-switch) để chắc hệ thống quay về luồng cũ không vỡ dữ liệu, đồng thời dọn dẹp cờ hết hạn định kỳ nhằm tránh bùng nổ tổ hợp kiểm thử."
+        knowledge: "Feature flag giúp tách rời triển khai mã khỏi phát hành tính năng nhưng tạo ra nhiều nhánh logic song song và bài toán tương thích dữ liệu cũ-mới trong giai đoạn chuyển tiếp. Kiểm thử cần xác minh tính tương thích hai chiều của dữ liệu và giữ số lượng cờ sống ở mức tối thiểu để tránh độ phức tạp tổ hợp tăng theo cấp số nhân."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nhóm thêm cờ `ENABLE_PREORDER_V2`:
+          - Trong CI chỉ test khi `ENABLE_PREORDER_V2 = true` trên dữ liệu mới tạo.
+          - Khi bật canary cho 10% khách hàng ở production:
+            1. Đơn đặt trước tạo bởi khách hàng trong nhóm bật cờ lưu trường `preorderReleaseDate` mới; khi sự cố xảy ra và vận hành **tắt kill-switch (`flag = false`)**, luồng cũ đọc đơn vừa tạo bị crash vì không biết xử lý trạng thái `PREORDER_DEPOSIT`!
+            2. Một số khách có giỏ hàng cũ (`null` metadata) bật cờ lên bị `NullPointerException`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java kiểm chứng 4 trạng thái Feature Flag (OFF, ON, Mixed Legacy Data, và Kill-Switch Rollback) (`FeatureFlagMatrixTest.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class FeatureFlagMatrixTest {
+              record OrderRecord(String id, String mode, String preorderReleaseDate) {}
+
+              static class CheckoutService {
+                  boolean enablePreorderFlag;
+                  CheckoutService(boolean flag) { this.enablePreorderFlag = flag; }
+
+                  OrderRecord createOrder(String id, boolean wantsPreorder) {
+                      if (enablePreorderFlag && wantsPreorder) {
+                          return new OrderRecord(id, "PREORDER_DEPOSIT", "2026-12-20");
+                      }
+                      return new OrderRecord(id, "STANDARD", null);
+                  }
+
+                  // Luồng đọc đơn PHẢI tương thích cả khi cờ vừa bị tắt khẩn cấp (kill-switch)!
+                  String renderOrderSummarySafe(OrderRecord order) {
+                      if ("PREORDER_DEPOSIT".equals(order.mode())) {
+                          // Dù cờ hiện tại đang OFF (sau kill-switch), đơn đã tạo vẫn phải hiển thị an toàn
+                          String eta = order.preorderReleaseDate() != null ? order.preorderReleaseDate() : "TBD";
+                          return order.id() + ": Đặt trước (dự kiến " + eta + ")";
+                      }
+                      return order.id() + ": Đơn tiêu chuẩn";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // 1. Trạng thái OFF: luồng chuẩn không bị ảnh hưởng
+                  CheckoutService svc = new CheckoutService(false);
+                  OrderRecord std = svc.createOrder("O1", true);
+                  if (!"STANDARD".equals(std.mode())) throw new AssertionError("Cờ OFF không được tạo preorder!");
+
+                  // 2. Trạng thái ON: tạo đơn đặt trước
+                  svc.enablePreorderFlag = true;
+                  OrderRecord pre = svc.createOrder("O2", true);
+                  if (!"PREORDER_DEPOSIT".equals(pre.mode())) throw new AssertionError("Cờ ON phải tạo được preorder!");
+
+                  // 3. Kill-switch tắt cờ khẩn cấp -> vẫn đọc được CẢ đơn mới O2 lẫn đơn cũ có field null
+                  svc.enablePreorderFlag = false;
+                  OrderRecord legacyNull = new OrderRecord("O0", null, null);
+                  String sPre = svc.renderOrderSummarySafe(pre);
+                  String sLegacy = svc.renderOrderSummarySafe(legacyNull);
+                  if (!sPre.contains("2026-12-20") || !sLegacy.contains("Đơn tiêu chuẩn")) {
+                      throw new AssertionError("Kill-switch hoặc đọc dữ liệu cũ thất bại!");
+                  }
+                  System.out.println("PASS 4 trạng thái Feature Flag: " + sPre + " | " + sLegacy);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy bài test ma trận feature flag:
+             ```bash
+             javac FeatureFlagMatrixTest.java && java FeatureFlagMatrixTest
+             ```
+          2. Khai báo **TTL (ngày hết hạn)** cho mọi feature flag ngay khi tạo (ví dụ tối đa 30 ngày sau khi rollout 100%) và thiết lập cảnh báo kỹ thuật nhắc dọn dẹp cờ cũ nhằm tránh bùng nổ `2^N` tổ hợp.
+          3. **Case biên tự thử:**
+             - Hai cờ liên quan tương tác chéo (`ENABLE_PREORDER_V2 = true` kết hợp `ENABLE_NEW_DISCOUNT = true`): kiểm tra ma trận cặp (pairwise) thay vì chỉ test từng cờ đơn lẻ.
+             - Cờ thay đổi giá trị giữa phiên làm việc của người dùng (lúc vào giỏ hàng cờ đang ON, lúc bấm thanh toán cờ vừa tắt).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Khi đổi cấu trúc bảng giao dịch, nhà phát triển kiểm thử chỉ đường nâng cấp từ dữ liệu sạch; các hệ thống khách hàng có dữ liệu nhiều năm đôi lúc thất bại ở bước migration hoặc quay lại phiên bản cũ."
+        resolve: "Nhóm cần bổ sung kiểm thử migration vào quy trình thay đổi cơ sở dữ liệu: chạy thử kịch bản nâng cấp schema trên tập dữ liệu ẩn danh mô phỏng đủ kích thước, độ tuổi và các ngoại lệ lịch sử nhiều năm (giá trị rỗng cũ, bản ghi thiếu tham chiếu, dữ liệu lớn) để đo thời gian chạy và khóa bảng. Đồng thời kiểm tra tương thích ngược giữa mã cũ và schema mới theo mô hình expand-contract để triển khai an toàn, kèm diễn tập rollback sau khi đã ghi dữ liệu mới."
+        knowledge: "Migration trên cơ sở dữ liệu trống chỉ xác nhận cú pháp kịch bản mà không phát hiện được dữ liệu dị biệt tích lũy lâu năm hay nguy cơ khóa bảng kéo dài khi nâng cấp trực tiếp. Chiến lược kiểm thử nâng cấp dữ liệu an toàn đòi hỏi dữ liệu đại diện theo lịch sử thực tế, kiểm chứng tương thích hai chiều khi deploy và khả năng phục hồi khi sự cố."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Nhà phát triển chỉ chạy Flyway/Liquibase trên DB trống ở local -> PASS trong `0.2s`.
+          - Khi chạy trên DB khách hàng 5 năm tuổi (`50 triệu dòng`):
+            1. Chạy thẳng `ALTER TABLE transactions ALTER COLUMN merchant_code SET NOT NULL;` -> **thất bại** vì dữ liệu năm 2021 có `4,000` dòng `merchant_code IS NULL`!
+            2. Chạy `CREATE INDEX idx_tx_date ON transactions(tx_date);` thiếu `CONCURRENTLY` -> khóa ghi toàn bảng suốt `8 phút` làm treo production!
+            3. Đổi tên cột trực tiếp `RENAME COLUMN amount TO total_amount` -> nếu cần rollback ứng dụng về bản cũ, ứng dụng cũ sập ngay vì mất cột `amount`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL diễn tập Migration Expand-and-Contract trên dữ liệu lịch sử bẩn (`migration_expand_contract_test.sql`):**
+
+          ```sql
+          -- 1. Dựng dữ liệu lịch sử 5 năm có dị biệt thực tế (NULL cũ)
+          CREATE TABLE transactions (
+              tx_id VARCHAR(32) PRIMARY KEY,
+              merchant_code VARCHAR(32), -- Dữ liệu 2021 từng cho phép NULL
+              amount NUMERIC(18,2) NOT NULL
+          );
+          INSERT INTO transactions VALUES
+              ('TX-2021-OLD', NULL, 100.00),
+              ('TX-2026-NEW', 'M-9', 250.00);
+
+          -- 2. PHA EXPAND (An toàn cho cả app cũ N-1 lẫn app mới N, KHÔNG đổi/xóa cột cũ ngay)
+          ALTER TABLE transactions ADD COLUMN IF NOT EXISTS total_amount NUMERIC(18,2);
+          ALTER TABLE transactions ADD COLUMN IF NOT EXISTS normalized_merchant_code VARCHAR(32);
+
+          -- 3. Backfill xử lý an toàn dữ liệu NULL lịch sử theo lô
+          UPDATE transactions
+          SET total_amount = amount,
+              normalized_merchant_code = COALESCE(merchant_code, 'LEGACY_UNKNOWN')
+          WHERE total_amount IS NULL OR normalized_merchant_code IS NULL;
+
+          -- 4. Kiểm chứng tương thích rollback: bản app cũ N-1 vẫn đọc/ghi được cột 'amount' & 'merchant_code'
+          INSERT INTO transactions (tx_id, merchant_code, amount) VALUES ('TX-ROLLBACK-BY-OLD-APP', 'M-10', 300.00);
+
+          -- 5. Kiểm chứng chất lượng dữ liệu trước khi chuẩn bị Pha Contract (chưa drop cột cũ cho tới khi hết cửa sổ rollback)
+          SELECT
+              COUNT(*) FILTER (WHERE normalized_merchant_code IS NULL) AS unexpected_nulls, -- Kỳ vọng 0 cho các dòng đã backfill
+              COUNT(*) AS total_rows
+          FROM transactions;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `migration_expand_contract_test.sql` trên bản sao dữ liệu ẩn danh có dung lượng lớn trong môi trường staging/CI (đo thời gian thực thi + kiểm tra `pg_locks` xem có `AccessExclusiveLock` kéo dài không).
+          2. Đưa quy tắc kiểm thử migration 3 bước vào CI: `Seed historical dirty data -> Migrate Expand -> Run N-1 & N integration queries -> Simulate Rollback`.
+          3. **Case biên tự thử:**
+             - Với PostgreSQL, dùng `ADD CONSTRAINT ... CHECK (...) NOT VALID` trước rồi mới chạy `VALIDATE CONSTRAINT` sau để tránh khóa toàn bảng khi thêm ràng buộc `NOT NULL`/FK trên bảng chục triệu dòng.
+             - Cú pháp `CREATE INDEX CONCURRENTLY` không chạy được bên trong block `TRANSACTION` mặc định của Flyway -> cần cấu hình non-transactional migration riêng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tiêu chí phát hành, giám sát sau triển khai và cải tiến quy trình"
+    cases:
+      - index: 0
+        situation: "Đội phải xử lý một bản vá bảo mật khẩn cấp trong vài giờ, trong khi quy trình hiện tại yêu cầu chạy toàn bộ bộ test dài trước khi phát hành; người phụ trách phải đánh giá mức rủi ro có thể chấp nhận và bằng chứng cần có cho quyết định phát hành."
+        resolve: "Nhóm cần chuẩn hóa quy trình phát hành khẩn cấp (hotfix fast-track) trong chiến lược kiểm thử thay vì bỏ qua kiểm thử cảm tính: chạy kiểm thử xác nhận bản vá bảo mật (tái hiện thành công rồi chặn được kịch bản khai thác), kiểm tra quét bảo mật tĩnh và bộ smoke + regression chọn lọc theo phân tích tác động vùng mã vừa sửa để kịp tiến độ vài giờ. Đi kèm điều kiện bù trừ rủi ro: triển khai từng bước (canary) có giám sát cảnh báo chặt và chạy bù toàn bộ bộ hồi quy đầy đủ ngay sau phát hành."
+        knowledge: "Tiêu chí phát hành (Release Criteria) cần có chế độ linh hoạt theo bối cảnh rủi ro: khi rủi ro lỗ hổng bảo mật đang mở lớn hơn rủi ro hồi quy nhỏ, tổ chức có thể chấp nhận bằng chứng từ kiểm thử tác động mục tiêu kết hợp kiểm soát triển khai an toàn và xác minh bù sau đó, miễn là quyết định được ghi nhận minh bạch."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Lỗ hổng RCE/Auth Bypass nghiêm trọng đang bị khai thác trên production cần vá trong `2 giờ`, nhưng pipeline release tiêu chuẩn chạy `4.5 giờ`:
+          - **Hai sai lầm phổ biến:** (1) Chờ chạy hết `4.5 giờ` để lộ lỗ hổng thêm nửa ngày; (2) Tắt sạch mọi CI check và đẩy thẳng code sửa lên production (nếu bản vá làm sập trang đăng nhập hoặc không thực sự chặn được exploit, sự cố chồng sự cố!).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline Hotfix Fast-Track chạy trong < 15 phút kèm Post-Deploy Full Regression (`.github/workflows/hotfix-fasttrack.yml`):**
+
+          ```yaml
+          name: Security Hotfix Fast-Track
+          on:
+            push:
+              branches: ['hotfix/**']
+
+          jobs:
+            fasttrack-evidence-gate:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: 1. Verify Security Exploit Regression Test PASS (reproduces & blocks)
+                  run: mvn -B test -Dtest="*SecurityHotfix*Test"
+                - name: 2. Static Security Scan (SAST / Dependency check on changed scope)
+                  run: mvn -B org.owasp:dependency-check-maven:check -DfailBuildOnCVSS=7
+                - name: 3. Impacted Module Unit + Critical Smoke Suite (< 10m)
+                  run: mvn -B test -Dgroups="unit|pr-smoke" -pl "${{ vars.IMPACTED_MODULES }}"
+
+            canary-deploy-and-compensating-full-suite:
+              needs: fasttrack-evidence-gate
+              runs-on: ubuntu-latest
+              steps:
+                - run: echo "Deploy canary 5% -> monitor error rate 15m -> promote 100%"
+                - name: 4. Compensating Full Regression (chạy bù ngay sau canary/release)
+                  run: mvn -B verify
+          ```
+
+          **B. Biên bản Bằng chứng & Phê duyệt Rủi ro Hotfix (`hotfix-release-evidence.md`):**
+
+          ```markdown
+          - Mã lỗ hổng & Tác động: CVE/Internal ID, mức độ khai thác đang mở.
+          - Bằng chứng tái hiện & vá lỗi: Log test thất bại trước vá -> PASS sau vá.
+          - Phạm vi test rút gọn đã chạy: Unit + SAST + Smoke luồng sống còn + Impacted modules.
+          - Biện pháp bù trừ (Compensating Controls): Canary 5% trong 15 phút + Rollback 1-click + Chạy bù full regression trong 2 giờ sau deploy.
+          - Người phê duyệt chấp nhận rủi ro: Tech Lead + Security/QA Lead + Release Owner.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Diễn tập quy trình `hotfix-fasttrack.yml` định kỳ mỗi quý (GameDay) để đo thời gian thực tế từ lúc mở nhánh `hotfix/*` tới lúc canary hoàn tất.
+          2. Đảm bảo test xác nhận lỗ hổng (`*SecurityHotfix*Test`) có bằng chứng fail trên commit trước bản vá (`git checkout HEAD~1`) rồi pass trên commit vá.
+          3. **Case biên tự thử:**
+             - Bản vá bảo mật chạm vào thư viện dùng chung (`common-auth`) ảnh hưởng toàn bộ 10 service: `IMPACTED_MODULES` phải mở rộng tới boundary integration test của cả 10 service thay vì chỉ module `common-auth`.
+             - Nếu full regression chạy bù phát hiện lỗi phụ ở vùng không khẩn cấp: mở ticket hotfix/patch nối tiếp ngay trong ngày thay vì rollback làm mở lại lỗ hổng bảo mật nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một release được chấp thuận vì tất cả ca kiểm thử bắt buộc đều xanh, nhưng nhiều lỗi mức trung bình chưa giải quyết có cùng tác động lên một hành trình chính; nhóm cần xác định tiêu chí phát hành gắn với tác động tổng hợp của lỗi tồn đọng."
+        resolve: "Nhóm cần sửa đổi tiêu chí thoát phát hành từ việc xét từng lỗi riêng lẻ theo nhãn mức độ sang đánh giá tác động cộng dồn theo từng hành trình người dùng chính. Trước khi duyệt release, đại diện QA, Dev và PO phải gom nhóm toàn bộ lỗi mở theo luồng nghiệp vụ; nếu nhiều lỗi trung bình cùng tập trung vào một hành trình trọng yếu làm suy giảm độ tin cậy hoặc trải nghiệm tương đương lỗi nghiêm trọng, phải chặn phát hành đến khi xử lý xuống dưới ngưỡng chấp nhận."
+        knowledge: "Tiêu chí phát hành dựa trên số đếm lỗi đơn lẻ (ví dụ 0 lỗi High/Critical) bỏ qua hiệu ứng cộng hưởng khi nhiều lỗi nhỏ tích tụ trên cùng một luồng cốt lõi. Đánh giá rủi ro tồn đọng (residual risk assessment) theo hành trình đầu cuối phản ánh chính xác hơn chất lượng thực cảm nhận bởi người dùng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Quy tắc phát hành cũ ghi: `0 Critical, 0 High -> APPROVE`.
+          - Trước ngày release, luồng **Thanh toán & Xác nhận đơn** đang tồn đọng 4 lỗi gắn nhãn `Medium`: (1) chậm tải nút Áp mã 3 giây, (2) thông báo lỗi sai số thẻ hiển thị bằng mã kỹ thuật, (3) mất dữ liệu địa chỉ khi bấm quay lại, (4) biên nhận email gửi trễ 20 phút.
+          - Từng lỗi đứng riêng chỉ ở mức `Medium`, nhưng khi cộng hưởng trên cùng một hành trình thanh toán chính, tỷ lệ khách bỏ đơn tăng vọt như một sự cố `Critical`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java đánh giá Tiêu chí Phát hành theo Tác động Cộng dồn từng Hành trình (`CumulativeJourneyReleaseGate.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class CumulativeJourneyReleaseGate {
+              public enum Severity { LOW(1), MEDIUM(3), HIGH(8), CRITICAL(20);
+                  final int weight;
+                  Severity(int weight) { this.weight = weight; }
+              }
+
+              public record OpenBug(String id, String journey, Severity severity, boolean criticalJourney) {}
+              public record GateDecision(boolean approved, List<String> blockingReasons) {}
+
+              public static GateDecision evaluateRelease(List<OpenBug> openBugs) {
+                  List<String> blockers = new ArrayList<>();
+                  Map<String, Integer> journeyRiskPoints = new HashMap<>();
+                  Map<String, Integer> journeyMediumCount = new HashMap<>();
+
+                  for (OpenBug bug : openBugs) {
+                      if (bug.severity() == Severity.CRITICAL || bug.severity() == Severity.HIGH) {
+                          blockers.add("Lỗi đơn lẻ mức " + bug.severity() + ": " + bug.id() + " (" + bug.journey() + ")");
+                      }
+                      journeyRiskPoints.merge(bug.journey(), bug.severity().weight, Integer::sum);
+                      if (bug.severity() == Severity.MEDIUM && bug.criticalJourney()) {
+                          journeyMediumCount.merge(bug.journey(), 1, Integer::sum);
+                      }
+                  }
+
+                  // Quy tắc cộng dồn: một hành trình chính có >= 3 lỗi MEDIUM hoặc tổng điểm rủi ro >= 9 sẽ CHẶN release
+                  for (var entry : journeyRiskPoints.entrySet()) {
+                      String journey = entry.getKey();
+                      int pts = entry.getValue();
+                      int medCount = journeyMediumCount.getOrDefault(journey, 0);
+                      if (medCount >= 3 || pts >= 9) {
+                          blockers.add(String.format(
+                              "Tác động cộng dồn vượt ngưỡng trên hành trình '%s' (points=%d, mediumCount=%d)",
+                              journey, pts, medCount));
+                      }
+                  }
+                  return new GateDecision(blockers.isEmpty(), blockers);
+              }
+
+              public static void main(String[] args) {
+                  // 4 lỗi MEDIUM trên cùng hành trình Checkout -> không có Critical/High nhưng vẫn phải CHẶN
+                  List<OpenBug> bugs = List.of(
+                      new OpenBug("BUG-1", "Checkout", Severity.MEDIUM, true),
+                      new OpenBug("BUG-2", "Checkout", Severity.MEDIUM, true),
+                      new OpenBug("BUG-3", "Checkout", Severity.MEDIUM, true),
+                      new OpenBug("BUG-4", "ProfileSettings", Severity.LOW, false)
+                  );
+                  GateDecision decision = evaluateRelease(bugs);
+                  if (decision.approved()) {
+                      throw new AssertionError("Kỳ vọng phải CHẶN release do cộng hưởng 3 lỗi Medium trên Checkout!");
+                  }
+                  System.out.println("PASS: Release Gate chặn đúng rủi ro cộng dồn -> " + decision.blockingReasons());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy công cụ kiểm tra tiêu chí phát hành cộng dồn:
+             ```bash
+             javac CumulativeJourneyReleaseGate.java && java CumulativeJourneyReleaseGate
+             ```
+          2. Cấu hình bộ lọc Jira/Linear theo trường `User Journey` trong bảng Go/No-Go Release Checklist để bắt buộc gom nhóm lỗi mở theo từng luồng nghiệp vụ trước mỗi buổi duyệt release.
+          3. **Case biên tự thử:**
+             - Hai lỗi `Medium` trên cùng 1 luồng kèm **tỷ lệ tái hiện cao** (> 30% người dùng gặp phải): đánh trọng số bổ sung cho `prevalence` để chặn sớm từ mức 2 lỗi.
+             - Nếu PO buộc phải phát hành vì hạn chót sự kiện: phải có **Waiver Sign-off** ghi rõ phương án giảm nhẹ (workaround) và cam kết sửa ngay trong hotfix/sprint kế.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một sản phẩm triển khai nhiều lần mỗi ngày và bật tính năng theo từng nhóm người dùng; các sự cố chỉ xuất hiện sau khi tăng tỷ lệ sử dụng, khiến nhóm cần liên kết kiểm thử trước phát hành với quan sát, phát hiện và rollback sau triển khai."
+        resolve: "Nhóm cần kết nối chặt chẽ kiểm thử trước phát hành với vận hành quan sát sau triển khai thành vòng khép kín: giữ bộ tự động nhanh (unit, contract, smoke) trước khi deploy, sau đó mở tính năng theo từng nấc (canary/progressive rollout 1% -> 10% -> 50% -> 100%) gắn ngưỡng cảnh báo tự động cho tỷ lệ lỗi, độ trễ p95 và chỉ số nghiệp vụ. Khi vượt ngưỡng, tự động tắt feature flag hoặc rollback ngay lập tức, đồng thời chuyển dữ liệu sự cố đó về bổ sung vào bộ kiểm thử tải và hồi quy."
+        knowledge: "Trong mô hình triển khai liên tục (Continuous Delivery), kiểm thử trước phát hành không thể mô phỏng trọn vẹn mọi điều kiện lưu lượng thực. Kết hợp Progressive Rollout, khả năng quan sát hệ thống (Observability — logs, metrics, traces) và cơ chế rollback nhanh tạo nên chiến lược kiểm soát rủi ro toàn vòng đời (shift-left kết hợp shift-right)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Đội triển khai Continuous Delivery 5 lần/ngày: bộ test trước khi deploy chạy 100% xanh với vài user test. Sau khi bật feature flag thẳng từ `0% -> 100%` người dùng thật, lưu lượng cao làm lộ lỗi rò rỉ kết nối Redis và tỷ lệ thanh toán thành công rớt từ `98%` xuống `71%` — mất 40 phút mới có người phát hiện vì thiếu ngưỡng tự động theo dõi trong quá trình rollout!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Cấu hình Argo Rollouts Progressive Delivery gắn ngưỡng Prometheus Auto-Rollback (`progressive-rollout-gate.yaml`):**
+
+          ```yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: AnalysisTemplate
+          metadata:
+            name: checkout-release-guard
+          spec:
+            metrics:
+              - name: http-5xx-error-rate
+                interval: 1m
+                failureLimit: 2
+                successCondition: result[0] < 0.01
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring:9090
+                    query: |
+                      sum(rate(http_server_requests_seconds_count{service="checkout",status=~"5.."}[2m]))
+                      /
+                      sum(rate(http_server_requests_seconds_count{service="checkout"}[2m]))
+              - name: checkout-p95-latency-ms
+                interval: 1m
+                failureLimit: 2
+                successCondition: result[0] < 400
+                provider:
+                  prometheus:
+                    address: http://prometheus.monitoring:9090
+                    query: |
+                      histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{service="checkout"}[2m])) by (le)) * 1000
+          ---
+          apiVersion: argoproj.io/v1alpha1
+          kind: Rollout
+          metadata:
+            name: checkout-service
+          spec:
+            strategy:
+              canary:
+                steps:
+                  - setWeight: 5
+                  - pause: { duration: 10m }
+                  - analysis: { templates: [{ templateName: checkout-release-guard }] }
+                  - setWeight: 25
+                  - pause: { duration: 15m }
+                  - analysis: { templates: [{ templateName: checkout-release-guard }] }
+                  - setWeight: 100
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Kiểm tra cú pháp manifest Kubernetes/Argo Rollouts và diễn tập rollback tự động trên staging bằng cách cố tình tạo lỗi `5xx > 1%` ở canary `5%`:
+             ```bash
+             kubectl apply --dry-run=client -f progressive-rollout-gate.yaml
+             ```
+          2. Bổ sung **chỉ số nghiệp vụ (Business KPI Guard)** bên cạnh lỗi HTTP 5xx (ví dụ: tỷ lệ tạo đơn thành công / số lượt bấm thanh toán) để phát hiện lỗi logic âm thầm vẫn trả `HTTP 200` nhưng không tạo được đơn.
+          3. **Case biên tự thử:**
+             - Ở bước canary `1–5%` vào khung giờ thấp điểm (nửa đêm), mẫu request quá ít (`< 20 req/phút`) khiến 1 lỗi đơn lẻ làm tỷ lệ nhảy lên `5%` -> thêm điều kiện mẫu tối thiểu (`and sum(rate(...)) > 0.5`) để tránh rollback giả.
+             - Khép vòng phản hồi (Shift-right -> Shift-left): mỗi lần canary bị abort, xuất trace/payload lỗi đưa vào bộ k6 load test hoặc integration test trước khi mở lại rollout.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một quản lý dùng số lượng ca test và tỷ lệ test pass để so sánh chất lượng giữa các đội; nhóm có nhiều bài kiểm tra nhỏ trông tốt hơn dù số sự cố nghiêm trọng sau phát hành cao hơn."
+        resolve: "Cần loại bỏ việc dùng số lượng test case và tỷ lệ pass thô để xếp hạng hay so sánh giữa các đội vì dễ tạo động lực sai lệch (viết nhiều bài nhỏ vô thưởng vô phạt). Thay thế bằng hệ thống chỉ số kết quả chất lượng và hiệu quả rủi ro: tỷ lệ lỗi thoát ra sản xuất theo mức nghiêm trọng (Defect Escape Rate), tỷ lệ sự cố trên vùng nghiệp vụ trọng yếu, thời gian phát hiện và khôi phục sự cố (MTTD/MTTR) cũng như mức độ bao phủ yêu cầu rủi ro cao trong bối cảnh riêng của từng đội."
+        knowledge: "Số lượng ca kiểm thử và tỷ lệ đạt là chỉ số đầu ra hình thức (vanity metrics), không phản ánh khả năng ngăn chặn sự cố người dùng thực tế. Đo lường chất lượng chiến lược kiểm thử cần ưu tiên các chỉ số kết quả gắn với rủi ro và sản xuất (outcome metrics) để khuyến khích đầu tư vào các bài kiểm thử có giá trị phát hiện lỗi thật."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          - **Đội A:** 2,000 test case nhỏ kiểm tra getter/label UI, tỷ lệ pass `99.8%` -> nhưng quý này có `12` sự cố Critical/High trên production (`Defect Escape Rate = 30%`)!
+          - **Đội B:** 600 test case tập trung rủi ro tích hợp, bảo mật và biên nghiệp vụ, tỷ lệ pass `96%` (bắt được nhiều lỗi trước khi release!) -> chỉ `1` sự cố thoát ra production (`Defect Escape Rate = 2%`).
+          - Dùng số lượng test case và tỷ lệ pass để đánh giá khiến Đội B bị đánh giá thấp hơn Đội A và đẩy các đội vào cuộc đua viết test hình thức!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Script SQL tính bộ Chỉ số Kết quả Chất lượng (Outcome Metrics) thay thế Vanity Metrics (`qa_outcome_metrics.sql`):**
+
+          ```sql
+          CREATE TABLE defects (
+              defect_id VARCHAR(32) PRIMARY KEY,
+              team_name VARCHAR(24) NOT NULL,
+              severity VARCHAR(16) NOT NULL CHECK (severity IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL')),
+              found_stage VARCHAR(16) NOT NULL CHECK (found_stage IN ('PRE_RELEASE', 'PRODUCTION')),
+              detected_at TIMESTAMPTZ NOT NULL,
+              resolved_at TIMESTAMPTZ
+          );
+
+          INSERT INTO defects VALUES
+              ('D1', 'Team-A', 'CRITICAL', 'PRODUCTION',  '2026-11-01 10:00+00', '2026-11-01 16:00+00'),
+              ('D2', 'Team-A', 'HIGH',     'PRODUCTION',  '2026-11-05 08:00+00', '2026-11-05 14:00+00'),
+              ('D3', 'Team-A', 'HIGH',     'PRE_RELEASE', '2026-11-06 09:00+00', '2026-11-06 11:00+00'),
+              ('D4', 'Team-B', 'CRITICAL', 'PRE_RELEASE', '2026-11-02 09:00+00', '2026-11-02 10:00+00'),
+              ('D5', 'Team-B', 'HIGH',     'PRE_RELEASE', '2026-11-03 09:00+00', '2026-11-03 10:00+00'),
+              ('D6', 'Team-B', 'MEDIUM',   'PRODUCTION',  '2026-11-04 09:00+00', '2026-11-04 10:00+00');
+
+          -- QUERY ĐÚNG: Đo tỷ lệ lỗi nghiêm trọng thoát ra production (Defect Escape Rate) và MTTR
+          SELECT
+              team_name,
+              COUNT(*) FILTER (WHERE severity IN ('HIGH', 'CRITICAL')) AS total_severe_defects,
+              COUNT(*) FILTER (WHERE severity IN ('HIGH', 'CRITICAL') AND found_stage = 'PRODUCTION')
+                  AS escaped_severe_defects,
+              ROUND(100.0 * COUNT(*) FILTER (WHERE severity IN ('HIGH', 'CRITICAL') AND found_stage = 'PRODUCTION')
+                  / NULLIF(COUNT(*) FILTER (WHERE severity IN ('HIGH', 'CRITICAL')), 0), 2)
+                  AS severe_defect_escape_rate_pct, -- Team-A: 66.67% vs Team-B: 0.00%
+              ROUND(AVG(EXTRACT(EPOCH FROM (resolved_at - detected_at)) / 3600.0)
+                  FILTER (WHERE found_stage = 'PRODUCTION'), 2) AS prod_mttr_hours
+          FROM defects
+          GROUP BY team_name
+          ORDER BY team_name;
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `qa_outcome_metrics.sql` trên PostgreSQL để thấy rõ bức tranh thật (`Team-A severe_defect_escape_rate_pct = 66.67%`, `Team-B = 0.00%`).
+          2. Cấm dùng chỉ số chất lượng để phạt/xếp hạng cá nhân hoặc so sánh máy móc giữa hai đội có miền rủi ro khác nhau (ví dụ đội Core Payment vs đội Internal Admin); dùng chỉ số để theo dõi **xu hướng cải tiến theo thời gian của chính đội đó**.
+          3. **Case biên tự thử:**
+             - Một đội cố tình không log lỗi nhỏ tìm thấy trước release (`PRE_RELEASE`) để làm đẹp số liệu: sử dụng kết hợp số tuyệt đối `Escaped Critical/High Incidents per 100 Deployments` (không thể giấu được lỗi production) để tránh gian lận mẫu số.
+             - Đo thêm `Change Failure Rate` (tỷ lệ bản deploy cần hotfix/rollback).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Các lỗi production được ghi nhận bằng mô tả ngắn, nhưng không ai liên kết chúng với yêu cầu và ca kiểm thử đã tồn tại; sau vài quý, cùng một loại lỗi liên tục tái xuất hiện mà không có thay đổi rõ trong chiến lược."
+        resolve: "Nhóm cần thiết lập quy trình phân tích lỗi thoát (escaped defect analysis) bắt buộc cho các sự cố nghiêm trọng hoặc lặp lại: liên kết mỗi lỗi production với mã yêu cầu gốc, bộ test hiện có và phân loại nguyên nhân vì sao lưới kiểm thử đã để lọt (thiếu tiêu chí chấp nhận, thiếu ca biên, thiếu integration, sai môi trường hoặc chưa tự động hóa). Tổng hợp dữ liệu nguyên nhân gốc theo định kỳ quý để cập nhật checklist thiết kế test, bổ sung ca hồi quy và điều chỉnh chiến lược đầu tư kiểm thử."
+        knowledge: "Lỗi sản xuất lặp lại qua nhiều chu kỳ cho thấy đội chỉ đang sửa mã cục bộ mà thiếu phân tích nguyên nhân gốc (Root Cause Analysis - RCA) và truy vết vào khoảng trống quy trình. Khả năng truy vết hai chiều từ sự cố thực tế ngược về yêu cầu và bộ test cung cấp bằng chứng định lượng để cải tiến chiến lược kiểm thử liên tục."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Ticket sự cố production chỉ ghi: `"Lỗi 500 khi xuất báo cáo -> Đã sửa null check và đóng ticket"`.
+          - Không có trường liên kết tới Story gốc (`REQ-204`), không truy vết ca test nào đáng lẽ phải bắt được nó, và không phân loại lỗ hổng quy trình (`Missing Acceptance Criteria` vs `Missing Boundary Test` vs `Environment Parity`).
+          - Kết quả: 3 quý liên tiếp vẫn lặp lại cùng nhóm lỗi `NullPointerException` ở dữ liệu rỗng lịch sử khi xuất báo cáo mới!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Biểu mẫu truy vết hai chiều & phân loại khoảng trống lưới kiểm thử (`escaped-defect-rca.yaml`):**
+
+          ```yaml
+          incidentId: INC-2026-114
+          severity: HIGH
+          linkedRequirementId: REQ-204-export-report
+          linkedExistingTestIds: ["TC-REP-01", "ExportControllerTest#happyPath"]
+          escapeRootCauseCategory: MISSING_BOUNDARY_AND_NULL_HISTORICAL_DATA # [MISSING_AC | MISSING_BOUNDARY | MISSING_INTEGRATION | ENV_PARITY_GAP | FLAKY_IGNORED]
+          preventiveActions:
+            - "Thêm ca dữ liệu rỗng lịch sử vào ExportServiceTest"
+            - "Cập nhật PR Review Checklist: bắt buộc test giá trị null/empty cho mọi query báo cáo"
+          addedRegressionTestId: "ExportServiceTest#shouldHandleLegacyNullFields"
+          ```
+
+          **B. Script SQL tổng hợp cụm nguyên nhân gốc hàng quý để điều chỉnh chiến lược (`escaped_defect_rca_report.sql`):**
+
+          ```sql
+          CREATE TABLE escaped_defect_rca (
+              incident_id VARCHAR(32) PRIMARY KEY,
+              quarter VARCHAR(8) NOT NULL,
+              requirement_id VARCHAR(32) NOT NULL,
+              escape_category VARCHAR(40) NOT NULL CHECK (escape_category IN (
+                  'MISSING_ACCEPTANCE_CRITERIA',
+                  'MISSING_BOUNDARY_CASE',
+                  'MISSING_INTEGRATION_TEST',
+                  'ENV_PARITY_GAP',
+                  'REGRESSION_NOT_AUTOMATED'
+              )),
+              added_regression_test VARCHAR(120)
+          );
+
+          INSERT INTO escaped_defect_rca VALUES
+              ('INC-1', '2026-Q4', 'REQ-10', 'MISSING_INTEGRATION_TEST', 'OrderRepoIT#testLock'),
+              ('INC-2', '2026-Q4', 'REQ-14', 'MISSING_INTEGRATION_TEST', 'ShippingClientIT#testTimeout'),
+              ('INC-3', '2026-Q4', 'REQ-21', 'MISSING_BOUNDARY_CASE',    'RoundingTest#testZero');
+
+          -- Tổng hợp bằng chứng định lượng cho buổi Strategy Review cuối quý
+          SELECT
+              quarter,
+              escape_category,
+              COUNT(*) AS escaped_count,
+              ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (PARTITION BY quarter), 1) AS share_pct
+          FROM escaped_defect_rca
+          GROUP BY quarter, escape_category
+          ORDER BY escaped_count DESC;
+          -- 66.7% lỗi thoát đến từ MISSING_INTEGRATION_TEST -> đầu tư ngay vào Integration test!
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy `escaped_defect_rca_report.sql` trên PostgreSQL và thiết lập quy tắc trong Jira/Linear: không cho chuyển trạng thái `Done/Closed` cho bug production `High/Critical` nếu để trống `linkedRequirementId`, `escape_category`, hoặc `added_regression_test`.
+          2. Tổ chức buổi **Quarterly Escaped Defect Review** (45 phút) dùng chính bảng xếp hạng `escape_category` để cập nhật Definition of Done và checklist review PR.
+          3. **Case biên tự thử:**
+             - Sự cố do nhiều nguyên nhân kết hợp (vừa thiếu Acceptance Criteria vừa không có integration test): ghi nguyên nhân sớm nhất trong vòng đời phát triển (Shift-left root cause = `MISSING_ACCEPTANCE_CRITERIA`) và hành động khắc phục cho cả hai tầng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một đội thường xuyên gặp sự cố vì dữ liệu thời gian thực đến sai thứ tự, nhưng sau mỗi sprint chỉ bổ sung thêm kịch bản E2E trên giao diện; họ cần phân tích nguyên nhân gốc và chọn cấp kiểm thử phù hợp cho lỗi phối hợp dữ liệu."
+        resolve: "Nhóm cần dừng việc đắp thêm test E2E giao diện cho loại lỗi này vì UI test chậm, khó điều khiển chính xác thứ tự gói tin và không cô lập được logic xử lý luồng. Thay vào đó, phân tích nguyên nhân gốc ở tầng xử lý sự kiện/service (thiếu sắp xếp theo thời gian sự kiện, thiếu idempotency hoặc xử lý thông điệp trễ), rồi viết unit và integration test trực tiếp ở tầng service/message consumer để chủ động bơm chuỗi sự kiện lệch thứ tự, trễ hoặc trùng lặp nhằm xác minh tính đúng đắn."
+        knowledge: "Đẩy mọi lỗi phát hiện được thành kịch bản E2E giao diện tạo ra mô hình phản tác dụng (ice-cream cone anti-pattern), làm bộ test nặng nề nhưng vẫn yếu ở khả năng tái hiện các điều kiện bất đồng bộ. Chiến lược cải tiến đúng đắn yêu cầu chọn cấp độ kiểm thử khớp với bản chất kỹ thuật của nguyên nhân gốc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong hệ thống giao vận thời gian thực, sự kiện `DELIVERED (seq=3)` đôi khi từ mạng 4G về server trước `IN_TRANSIT (seq=2)`:
+          - Code consumer ghi đè trạng thái theo thứ tự nhận (`last-write-wins`) nên trạng thái đơn bị quay ngược từ `DELIVERED` về `IN_TRANSIT`!
+          - **Phản ví dụ (Ice-cream cone anti-pattern):** Đội thêm 10 bài Playwright bấm giao diện chờ webhook thật -> không điều khiển chính xác được thứ tự mạng bất đồng bộ, test chạy vừa chậm vừa không tái hiện ổn định được tình huống `seq=3` đến trước `seq=2`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chuyển từ E2E UI sang Unit/Service Event-Ordering Test bơm trực tiếp chuỗi sự kiện lệch thứ tự & trùng lặp (`OutOfOrderEventConsumerTest.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class OutOfOrderEventConsumerTest {
+              public enum Status { CREATED(1), IN_TRANSIT(2), DELIVERED(3);
+                  final int orderRank;
+                  Status(int r) { this.orderRank = r; }
+              }
+              public record ShipmentEvent(String eventId, String shipmentId, Status status, long eventSequence) {}
+
+              static class ShipmentProjectionService {
+                  private final Set<String> processedEventIds = new HashSet<>();
+                  private final Map<String, ShipmentEvent> latestState = new HashMap<>();
+
+                  public void onEvent(ShipmentEvent ev) {
+                      if (!processedEventIds.add(ev.eventId())) {
+                          return; // Idempotent: bỏ qua sự kiện trùng lặp
+                      }
+                      ShipmentEvent current = latestState.get(ev.shipmentId());
+                      // Chỉ cập nhật trạng thái hiển thị nếu eventSequence mới hơn trạng thái hiện tại
+                      if (current == null || ev.eventSequence() > current.eventSequence()) {
+                          latestState.put(ev.shipmentId(), ev);
+                      }
+                  }
+
+                  public Status currentStatus(String shipmentId) {
+                      return latestState.get(shipmentId).status();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  ShipmentProjectionService svc = new ShipmentProjectionService();
+
+                  // Bơm chủ động chuỗi sự kiện: seq=1 -> seq=3 (đến sớm!) -> seq=2 (đến muộn!) -> seq=3 (lặp)
+                  svc.onEvent(new ShipmentEvent("E1", "SHP-9", Status.CREATED, 1));
+                  svc.onEvent(new ShipmentEvent("E3", "SHP-9", Status.DELIVERED, 3));
+                  svc.onEvent(new ShipmentEvent("E2", "SHP-9", Status.IN_TRANSIT, 2)); // Lệch thứ tự!
+                  svc.onEvent(new ShipmentEvent("E3", "SHP-9", Status.DELIVERED, 3)); // Trùng lặp!
+
+                  if (svc.currentStatus("SHP-9") != Status.DELIVERED) {
+                      throw new AssertionError("Trạng thái bị quay ngược do sự kiện đến muộn seq=2!");
+                  }
+                  System.out.println("PASS: Bơm chuỗi out-of-order & duplicate ở tầng Service hoàn tất trong < 2ms, status="
+                      + svc.currentStatus("SHP-9"));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy bài test xử lý sự kiện lệch thứ tự ở tầng service:
+             ```bash
+             javac OutOfOrderEventConsumerTest.java && java OutOfOrderEventConsumerTest
+             ```
+          2. Gỡ bỏ các test E2E giao diện thừa không kiểm soát được timing bất đồng bộ; giữ lại duy nhất 1 E2E xác minh WebSocket/UI cập nhật trạng thái khi server phát sự kiện chuẩn.
+          3. **Case biên tự thử:**
+             - Sự kiện đến trễ (`seq=2`) vẫn cần được lưu vào bảng `shipment_timeline_history` để hiển thị đúng mốc thời gian quá khứ dù không ghi đè trạng thái hiện tại (`DELIVERED`).
+             - Hai sự kiện có cùng `eventSequence` nhưng khác timestamp hoặc do 2 producer không đồng bộ đồng hồ: dùng `(eventSequence, sourcePriority)` hoặc vector clock/version từ DB.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Kiểm thử thủ công khám phá ra nhiều trường hợp ngoài yêu cầu ban đầu, song kế hoạch sprint chỉ tính điểm dựa trên số kịch bản tự động hóa; lãnh đạo phải cân đối kiểm thử khám phá, tự động hóa và công việc phân tích rủi ro."
+        resolve: "Lãnh đạo cần điều chỉnh cơ chế ghi nhận công việc QA trong sprint để không ép mọi nỗ lực dồn vào viết script tự động hóa: phân bổ quỹ thời gian rõ ràng và ghi nhận kết quả cho cả ba hoạt động gồm phân tích rủi ro/review yêu cầu đầu sprint, kiểm thử khám phá theo phiên có mục tiêu (session-based testing kèm charter và báo cáo phát hiện), và tự động hóa các kịch bản ổn định có giá trị hồi quy dài hạn. Đánh giá hiệu quả dựa trên rủi ro được phát hiện sớm và chất lượng phát hành."
+        knowledge: "Tự động hóa thực chất là hoạt động kiểm tra lặp lại (checking) những kịch bản đã biết, không thay thế được tư duy điều tra, đặt giả thuyết và phát hiện lỗ hổng ngoài đặc tả của kiểm thử khám phá (exploratory testing) và phân tích rủi ro. Nếu hệ thống KPI sprint chỉ đo sản lượng kịch bản tự động, đội ngũ sẽ bỏ qua khoảng trống yêu cầu tiềm ẩn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi KPI Sprint chấm điểm QA bằng `Số lượng automated test case mới >= 15/sprint`:
+          - QA ngừng tham gia review yêu cầu đầu sprint (Three Amigos) và ngừng kiểm thử khám phá (Exploratory Testing) vì "không có điểm KPI".
+          - Hậu quả: các kịch bản tự động chạy đúng theo đặc tả thiếu sót (ví dụ quên luồng hủy giữa chừng khi mất mạng hoặc 2 tab mở song song), để lọt hàng loạt lỗi nghiệp vụ ngoài đặc tả mà kiểm thử khám phá có thể bắt trong 30 phút!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Khung phân bổ năng lực QA cân bằng trong Sprint (`sprint-qa-capacity.yaml`):**
+
+          ```yaml
+          sprintDurationDays: 10
+          qaCapacityAllocation:
+            riskAnalysisAndRefinement:
+              sharePercent: 20
+              outputs: ["Risk Matrix trên Story", "Acceptance Criteria gaps resolved"]
+            exploratoryTestingSBTM:
+              sharePercent: 35
+              outputs: ["Session Charters hoàn tất", "Edge-case bugs & UX friction logged"]
+            regressionAutomation:
+              sharePercent: 45
+              outputs: ["Automated checks ở đúng tầng Pyramid cho các luồng ổn định"]
+          ```
+
+          **B. Mẫu Charter Kiểm thử Khám phá theo Phiên — SBTM (`exploratory-session-charter.md`):**
+
+          ```markdown
+          - **Session ID:** SBTM-2026-S14-01 | **Timebox:** 60 phút (không ngắt quãng)
+          - **Charter (Mục tiêu):** Khám phá luồng *Thanh toán ví liên kết* dưới các điều kiện ngắt mạng, quay lại nút Back trình duyệt, và mở 2 tab song song để tìm lỗ hổng trạng thái ngoài Acceptance Criteria.
+          - **Test Notes / Kết quả điều tra:**
+            1. Thử bấm Back ngay khi chuyển từ cổng OTP -> tạo 2 đơn hàng trạng thái `PENDING` trùng (BUG-881).
+            2. Thử đổi mã khuyến mãi ở Tab 1 sau khi Tab 2 đã vào bước xác nhận -> tổng tiền hiển thị lệch với số tiền trừ ví (BUG-882).
+          - **Phân bổ sau phiên:** Chuyển BUG-881 & BUG-882 thành automated API concurrency test trong sprint kế tiếp.
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Đưa `Session Charter` và `Risk Analysis Notes` làm đầu ra hợp lệ ngang hàng với `Automation PR` trên bảng công việc Jira/Sprint Review.
+          2. Đo lường giá trị của từng hoạt động qua tỷ lệ lỗi nghiêm trọng được phát hiện **trước khi code xong / trước khi release** thay vì đếm số lượng script tự động hóa.
+          3. **Case biên tự thử:**
+             - Chuyển giao tri thức từ Exploratory -> Automation: cuối mỗi phiên SBTM 60 phút, đánh dấu rõ lỗi nào mang tính lặp lại cao cần tự động hóa ở tầng API/Unit và lỗi nào chỉ là kiểm chứng trải nghiệm một lần.
+             - Tính năng giao diện thay đổi liên tục trong tuần đầu (prototype): dồn 80% sang Exploratory Testing và hoãn viết UI E2E tự động cho đến khi luồng ổn định.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Sau sáu tháng áp dụng chiến lược mới, độ bao phủ tăng và thời gian pipeline giảm nhưng lỗi nghiêm trọng sau phát hành không thay đổi; nhóm cần đánh giá các chỉ số, sự thay đổi rủi ro và bằng chứng thực tế để điều chỉnh đầu tư kiểm thử."
+        resolve: "Nhóm cần thực hiện đánh giá lại chiến lược kiểm thử bằng cách đối chiếu toàn bộ sự cố nghiêm trọng trên production trong 6 tháng với vùng đã được tăng độ phủ: phân tích xem sự cố tập trung ở khu vực nào (lỗi tích hợp hệ thống ngoài, migration dữ liệu, hiệu năng, phân quyền hay đặc tả mơ hồ) mà bộ test nhanh ở tầng thấp chưa chạm tới. Từ bằng chứng thực tế đó, cắt giảm phần đầu tư tăng coverage không hiệu quả và tái phân bổ nguồn lực vào đúng cấp kiểm thử, dữ liệu đại diện và tiêu chí phát hành còn thiếu."
+        knowledge: "Đánh giá chiến lược kiểm thử không thể chỉ nhìn vào các chỉ số nội bộ thuận mắt (coverage tăng, pipeline nhanh hơn) mà phải đối chiếu với kết quả cuối cùng là xu hướng sự cố nghiêm trọng và rủi ro vận hành thực tế. Theo vòng lặp cải tiến liên tục (PDCA), dữ liệu sự cố thực tế là bằng chứng quan trọng nhất để điều chỉnh giả định rủi ro và tái phân bổ đầu tư kiểm thử."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Báo cáo 6 tháng cho thấy: `Unit coverage` tăng từ `60% -> 88%`, thời gian CI giảm từ `35m -> 12m`, nhưng số sự cố `Sev-1/Sev-2` trên production giữ nguyên `~6 vụ/quý`!
+          - Khi đối chiếu danh sách 12 sự cố trong 6 tháng: `5 vụ` do DB migration khóa bảng/dữ liệu cũ, `4 vụ` do timeout/sai schema đối tác ngoài, `3 vụ` do phân quyền IDOR — **không có vụ nào nằm trong phạm vi logic nội bộ của unit test**! Việc chỉ ăn mừng tăng coverage và giảm thời gian CI đã che lấp điểm mù đầu tư!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình Java thực hiện Kiểm toán Chiến lược PDCA dựa trên bằng chứng Sự cố 6 tháng (`StrategyPdcaAudit.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class StrategyPdcaAudit {
+              public enum BlindSpotArea {
+                  UNIT_LOGIC, INTEGRATION_EXTERNAL, DB_MIGRATION, AUTH_SECURITY, PERFORMANCE_LOAD
+              }
+
+              public record ProdIncident(String id, BlindSpotArea rootArea, double unitCoverageOfModulePct) {}
+
+              public static Map<BlindSpotArea, Long> summarizeBlindSpots(List<ProdIncident> incidents) {
+                  Map<BlindSpotArea, Long> counts = new EnumMap<>(BlindSpotArea.class);
+                  for (ProdIncident inc : incidents) {
+                      counts.merge(inc.rootArea(), 1L, Long::sum);
+                  }
+                  return counts;
+              }
+
+              public static String recommendReallocation(Map<BlindSpotArea, Long> counts) {
+                  BlindSpotArea topGap = counts.entrySet().stream()
+                      .max(Map.Entry.comparingByValue())
+                      .map(Map.Entry::getKey)
+                      .orElse(BlindSpotArea.UNIT_LOGIC);
+                  return switch (topGap) {
+                      case DB_MIGRATION -> "Tái phân bổ đầu tư vào Migration Test trên dữ liệu ẩn danh lịch sử & Expand-Contract";
+                      case INTEGRATION_EXTERNAL -> "Đầu tư vào Contract Test + WireMock fault injection & Sandbox Smoke";
+                      case AUTH_SECURITY -> "Bắt buộc thêm API BOLA/IDOR matrix vào Release Gate";
+                      case PERFORMANCE_LOAD -> "Bổ sung k6 Load/Pool Stress Test trước phát hành";
+                      case UNIT_LOGIC -> "Tăng cường thiết kế ca biên BVA/Decision Table & Mutation Testing";
+                  };
+              }
+
+              public static void main(String[] args) {
+                  List<ProdIncident> sixMonthIncidents = List.of(
+                      new ProdIncident("INC-1", BlindSpotArea.DB_MIGRATION, 91.0),
+                      new ProdIncident("INC-2", BlindSpotArea.DB_MIGRATION, 89.0),
+                      new ProdIncident("INC-3", BlindSpotArea.DB_MIGRATION, 92.0),
+                      new ProdIncident("INC-4", BlindSpotArea.INTEGRATION_EXTERNAL, 88.0),
+                      new ProdIncident("INC-5", BlindSpotArea.AUTH_SECURITY, 94.0)
+                  );
+
+                  Map<BlindSpotArea, Long> summary = summarizeBlindSpots(sixMonthIncidents);
+                  String action = recommendReallocation(summary);
+                  System.out.println("Phân bố điểm mù 6 tháng: " + summary);
+                  System.out.println("Quyết định điều chỉnh chiến lược PDCA: " + action);
+                  if (!action.contains("Migration Test")) {
+                      throw new AssertionError("Kỳ vọng ưu tiên xử lý điểm mù lớn nhất DB_MIGRATION!");
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & Thực hành mở rộng
+
+          1. Chạy công cụ kiểm toán PDCA trên dữ liệu sự cố 6 tháng:
+             ```bash
+             javac StrategyPdcaAudit.java && java StrategyPdcaAudit
+             ```
+          2. Đưa buổi **Half-Year Test Strategy Review** vào lịch kỹ thuật định kỳ: trình bày song song 2 biểu đồ *(a) Pipeline Speed & Coverage* và *(b) Production Incident Trend by Root Area* — nếu *(a)* đẹp lên mà *(b)* không giảm, bắt buộc tái phân bổ ngân sách từ tầng đã bão hòa sang vùng điểm mù.
+          3. **Case biên tự thử:**
+             - Sản phẩm có vùng code cũ thay đổi ít nhưng vừa đổi hạ tầng (lên Kubernetes/DB mới): rủi ro đã dịch chuyển từ code logic sang hạ tầng -> phải cập nhật lại bảng phân bổ chiến lược ngay thay vì giữ nguyên giả định rủi ro của 6 tháng trước.
+        readmeRelated:
+          anchorList: []

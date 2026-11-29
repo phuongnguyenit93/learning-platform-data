@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Xác thực tên miền gửi thư (SPF, DKIM, DMARC), template và bảo mật"
+    questions:
+      - index: 0
+        question: "Bản ghi SPF giúp hệ thống nhận thư kiểm chứng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nội dung email không bị thay đổi trong đường truyền"
+            explanation: "Sai vì bảo toàn tính toàn vẹn nội dung header/body là vai trò của chữ ký số DKIM, không phải bản ghi SPF."
+          - id: "B"
+            answer: "Máy chủ gửi có được phép gửi cho domain envelope"
+            explanation: "Đúng vì bản ghi TXT SPF (`v=spf1 ...`) liệt kê các địa chỉ IP/subnet hoặc cơ chế (`include:`, `a`, `mx`) được phép phát thư thay mặt cho domain của địa chỉ `Return-Path` (MAIL FROM / envelope sender)."
+          - id: "C"
+            answer: "Địa chỉ From luôn khớp DKIM dù chưa xác thực"
+            explanation: "Sai vì SPF kiểm tra IP gửi theo domain envelope chứ không xác nhận DKIM hay tự động bảo đảm alignment với header `From`."
+          - id: "D"
+            answer: "Người nhận đã đồng ý nhận thông báo từ ứng dụng"
+            explanation: "Sai vì xác thực SPF là kiểm tra kỹ thuật ở mức DNS–IP máy chủ gửi, không phản ánh trạng thái đồng ý (opt-in/consent) của người nhận."
+        correctAnswerId: "B"
+      - index: 1
+        question: "DKIM chủ yếu hỗ trợ xác thực email bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra chữ ký trên header/body với khóa DNS"
+            explanation: "Đúng vì máy chủ gửi ký mã băm của phần body và các header được chọn bằng private key rồi đính kèm vào header `DKIM-Signature`; máy chủ nhận truy vấn public key từ bản ghi TXT `<selector>._domainkey.<domain>` trên DNS để xác minh danh tính miền gửi và tính toàn vẹn nội dung."
+          - id: "B"
+            answer: "Mã hóa toàn bộ nội dung thư để chỉ người nhận đọc"
+            explanation: "Sai vì DKIM chỉ tạo chữ ký số xác thực nguồn gốc và chống sửa đổi, không mã hóa bảo mật nội dung email (việc mã hóa đầu cuối dùng S/MIME hoặc PGP)."
+          - id: "C"
+            answer: "Chỉ so địa chỉ IP server với bản ghi MX domain"
+            explanation: "Sai vì bản ghi MX chỉ định server nhận thư đến chứ không dùng để kiểm chứng chữ ký DKIM (và kiểm tra IP nguồn là phần của SPF)."
+          - id: "D"
+            answer: "Xác minh mailbox người nhận còn hoạt động"
+            explanation: "Sai vì DKIM xác thực người gửi dựa trên khóa mật mã, không kiểm tra sự tồn tại của hộp thư đích."
+        correctAnswerId: "A"
+      - index: 2
+        question: "DMARC liên hệ với SPF và DKIM theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa SMTP password bằng khóa DNS của domain"
+            explanation: "Sai vì DMARC là chính sách xác thực danh tính người gửi công bố trên DNS (`_dmarc.<domain>`), không mã hóa mật khẩu SMTP."
+          - id: "B"
+            answer: "Áp chính sách theo SPF hoặc DKIM aligned với From"
+            explanation: "Đúng vì DMARC yêu cầu ít nhất một trong hai cơ chế SPF hoặc DKIM vượt qua kiểm tra VÀ phải aligned (trùng domain/subdomain theo chế độ relaxed hoặc strict) với địa chỉ header `From:` hiển thị cho người dùng, từ đó áp dụng chính sách `p=none|quarantine|reject` và gửi báo cáo."
+          - id: "C"
+            answer: "Tự thay danh sách địa chỉ được phép gửi của SPF"
+            explanation: "Sai vì DMARC dựa trên kết quả đánh giá của SPF và DKIM sẵn có chứ không thay thế bản ghi SPF."
+          - id: "D"
+            answer: "Kiểm tra bản dịch nội dung email theo template"
+            explanation: "Sai vì DMARC là chuẩn giao thức xác thực email ở tầng DNS/MTA, không liên quan đến template hay ngôn ngữ nội dung."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Template HTML chứa tên khách hàng do người dùng nhập; biện pháp nào cần làm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin cậy chuỗi biến vì template đã được duyệt"
+            explanation: "Sai vì dù khung template do lập trình viên viết, giá trị biến do người dùng nhập có thể chứa thẻ HTML hoặc script gây HTML injection/XSS trên webmail."
+          - id: "B"
+            answer: "Escape dữ liệu biến trước khi chèn vào HTML email"
+            explanation: "Đúng vì cần HTML-escape các ký tự đặc biệt (`<`, `>`, `&`, `\"`, `'`) hoặc dùng cơ chế auto-escaping mặc định của template engine (như Thymeleaf `th:text` thay vì `th:utext`) để ngăn chèn mã HTML/liên kết giả mạo vào email."
+          - id: "C"
+            answer: "Chỉ lọc phần subject, không lọc HTML body"
+            explanation: "Sai vì phần HTML body chính là nơi dễ bị chèn thẻ `<a>`, `<img>` giả mạo hoặc phá vỡ cấu trúc email nhất (còn subject cũng cần chống CRLF header injection)."
+          - id: "D"
+            answer: "Tự dùng biến làm tên thẻ để giữ định dạng"
+            explanation: "Sai vì đưa dữ liệu người dùng vào tên thẻ HTML sẽ mở đường cho injection trực tiếp."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn gửi email cá nhân hóa cho nhiều người mà vẫn giữ riêng tư, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu dữ liệu nhạy cảm vào header để dễ đối soát"
+            explanation: "Sai vì email header hiển thị ở phía người nhận (và đi qua các relay trung gian dạng rõ), tuyệt đối không chứa dữ liệu nhạy cảm của người khác."
+          - id: "B"
+            answer: "Đặt toàn bộ địa chỉ khách hàng vào trường To"
+            explanation: "Sai vì đưa tất cả email vào `To` (hoặc `Cc`) sẽ làm lộ toàn bộ danh sách địa chỉ email khách hàng cho mọi người nhận thấy."
+          - id: "C"
+            answer: "Đưa token đăng nhập chung vào mọi template email"
+            explanation: "Sai vì dùng chung token đăng nhập tạo lỗ hổng chiếm quyền tài khoản giữa các người nhận."
+          - id: "D"
+            answer: "Render nội dung riêng, tránh lộ danh sách người nhận"
+            explanation: "Đúng vì gửi tách từng thông điệp/lệnh gửi riêng (hoặc dùng batch personalizations của API provider) cho mỗi người nhận vừa giúp chèn dữ liệu cá nhân hóa chính xác vừa bảo mật hoàn toàn địa chỉ email của những người còn lại."
+        correctAnswerId: "D"
+      - index: 5
+        question: "SMTP credential và nội dung thư nhạy cảm nên được bảo vệ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi nội dung thư đầy đủ vào mọi dòng log gửi"
+            explanation: "Sai vì ghi nguyên văn nội dung (OTP, liên kết reset mật khẩu, thông tin cá nhân) vào log làm lộ dữ liệu nhạy cảm qua hệ thống lưu trữ log."
+          - id: "B"
+            answer: "Lưu secret an toàn, dùng TLS và hạn chế log"
+            explanation: "Đúng vì cần giữ mật khẩu SMTP/API key trong secret manager hoặc biến môi trường bảo mật, bắt buộc mã hóa kết nối bằng STARTTLS/TLS khi gửi thư, và chỉ log metadata cần thiết (message ID, trạng thái, mã lỗi đã che PII)."
+          - id: "C"
+            answer: "Chuyển tất cả credential sang header email hiển thị"
+            explanation: "Sai vì đưa credential vào header email sẽ gửi thẳng thông tin xác thực mật tới hộp thư người nhận."
+          - id: "D"
+            answer: "Nhúng mật khẩu vào source để dễ tái tạo lỗi"
+            explanation: "Sai vì hardcode mật khẩu trong mã nguồn gây rò rỉ thông tin xác thực cho bất kỳ ai truy cập repository."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Hàng đợi gửi thư, retry, idempotency và giới hạn tốc độ"
+    questions:
+      - index: 0
+        question: "SMTP trả mã lỗi 4xx tạm thời; hàng đợi nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chặn địa chỉ nhận vĩnh viễn sau lỗi đầu tiên"
+            explanation: "Sai vì mã SMTP 4xx (như 421, 450, 451) biểu thị lỗi tạm thời như greylisting hay bận tải, khác với lỗi vĩnh viễn 5xx; chặn ngay sẽ bỏ lỡ người nhận hợp lệ."
+          - id: "B"
+            answer: "Gửi lặp liên tục không chờ và không giới hạn"
+            explanation: "Sai vì retry dồn dập không có khoảng nghỉ sẽ khiến máy chủ nhận chặn IP gửi do spam hoặc làm nghẽn worker."
+          - id: "C"
+            answer: "Retry giới hạn với backoff phù hợp chính sách"
+            explanation: "Đúng vì mã 4xx mang tính tạm thời nên cần đưa thông điệp vào hàng đợi thử lại theo exponential backoff (kèm jitter) đến ngưỡng tối đa trước khi chuyển sang dead-letter queue."
+          - id: "D"
+            answer: "Coi email đã giao thành công và xóa khỏi queue"
+            explanation: "Sai vì mã 4xx nghĩa là máy chủ nhận chưa tiếp nhận thư, xóa khỏi queue mà không gửi lại sẽ làm mất thông báo."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong hệ thống queue email, idempotency key giúp giải quyết gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tránh gửi trùng một thông báo khi job retry"
+            explanation: "Đúng vì trong xử lý at-least-once của message queue, worker có thể crash sau khi gọi provider nhưng trước khi ack message; idempotency key (lưu ở DB hoặc truyền qua header API provider) đảm bảo cùng một sự kiện thông báo không bị gửi lặp hai lần tới người dùng."
+          - id: "B"
+            answer: "Tự sửa nội dung template khi người dùng đổi email"
+            explanation: "Sai vì idempotency key dùng để khử trùng lặp tác vụ gửi, không cập nhật địa chỉ email hay nội dung template."
+          - id: "C"
+            answer: "Bỏ yêu cầu lưu trạng thái cho mỗi job đang gửi"
+            explanation: "Sai vì để kiểm tra trùng lặp, hệ thống vẫn cần lưu trữ hoặc tra cứu trạng thái đã xử lý gắn với idempotency key."
+          - id: "D"
+            answer: "Bảo đảm thư không bao giờ bị provider lọc spam"
+            explanation: "Sai vì lọc spam phụ thuộc vào danh tiếng tên miền, SPF/DKIM/DMARC và nội dung thư chứ không phụ thuộc idempotency key nội bộ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi provider áp giới hạn số email mỗi phút, cách vận hành nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho worker gửi không giới hạn để đo sức chịu tải"
+            explanation: "Sai vì đẩy vượt mức rate limit trên môi trường thật sẽ làm phần lớn request bị từ chối với HTTP 429/SMTP 421 và làm backlog phình to vì retry."
+          - id: "B"
+            answer: "Tăng số kết nối mà không điều chỉnh tốc độ gửi"
+            explanation: "Sai vì mở thêm kết nối đồng thời còn khiến vượt ngưỡng song song và rate limit nhanh hơn."
+          - id: "C"
+            answer: "Bỏ thống kê rate limit vì không ảnh hưởng người nhận"
+            explanation: "Sai vì bị giới hạn tốc độ làm tăng độ trễ giao nhận (nhất là email OTP/xác thực thời gian thực) và cần được giám sát sát sao."
+          - id: "D"
+            answer: "Điều tiết tốc độ tiêu thụ queue và quan sát backlog"
+            explanation: "Đúng vì áp dụng rate limiter (như token bucket) ở consumer/worker theo quota của provider, tách hàng đợi ưu tiên (email giao dịch/OTP riêng với email marketing hàng loạt) và theo dõi kích thước backlog giúp gửi ổn định."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Theo dõi trạng thái chuyển phát và xử lý webhook"
+    questions:
+      - index: 0
+        question: "Provider trả trạng thái đã nhận yêu cầu gửi email; kết luận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu được nhận, chưa chứng minh thư đã tới hộp"
+            explanation: "Đúng vì phản hồi tiếp nhận ban đầu (như HTTP 202 Accepted hoặc SMTP `250 OK` tại relay đầu tiên) chỉ xác nhận provider đã đưa thư vào hàng đợi xử lý; thư vẫn có thể bị defer, bounce hoặc rơi vào spam ở chặng chuyển phát sau."
+          - id: "B"
+            answer: "Hộp thư người nhận đã xác nhận phát thành công"
+            explanation: "Sai vì chỉ khi nhận sự kiện `delivered` từ webhook/log chuyển phát của chặng giao tới MX đích mới biết máy chủ nhận đã chấp nhận thư."
+          - id: "C"
+            answer: "Tên miền gửi đã qua kiểm tra SPF và DMARC"
+            explanation: "Sai vì kiểm tra SPF và DMARC do máy chủ nhận thực hiện lúc thư tới nơi, không nằm trong phản hồi tiếp nhận request của API provider."
+          - id: "D"
+            answer: "Thư chắc chắn được người nhận mở và đọc"
+            explanation: "Sai vì việc mở thư phụ thuộc hành động của người dùng (và tracking pixel nếu có), không thể suy ra từ trạng thái đã nhận yêu cầu gửi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Lệnh gửi email trả thành công qua API provider; cách theo dõi phát thư nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu duy nhất thời gian render template nội bộ"
+            explanation: "Sai vì thời gian render template cục bộ không giúp đối chiếu kết quả chuyển phát ở phía provider."
+          - id: "B"
+            answer: "Chỉ dựa trên HTTP status đã nhận để kết luận delivered"
+            explanation: "Sai vì HTTP 200/202 từ API chỉ xác nhận đã xếp hàng gửi thành công, chưa phản ánh kết quả giao thực tế (`delivered`, `bounced`, `deferred`)."
+          - id: "C"
+            answer: "Đánh dấu mọi email delivered trước khi gọi API"
+            explanation: "Sai vì đánh dấu thành công trước khi gửi sẽ tạo dữ liệu sai hoàn toàn nếu lời gọi API thất bại hoặc email bị bounce."
+          - id: "D"
+            answer: "Gắn message ID và cập nhật theo delivery event"
+            explanation: "Đúng vì lưu lại `Message-ID` / `providerMessageId` trả về từ API cùng bản ghi thông báo, sau đó lắng nghe webhook sự kiện từ provider để cập nhật chính xác trạng thái chuyển phát bất đồng bộ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Webhook báo delivered/bounced từ provider nên được tiếp nhận thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận event không cần đối chiếu message ID của job"
+            explanation: "Sai vì không đối chiếu `messageId`/metadata sẽ không biết sự kiện thuộc về thông báo nào để cập nhật đúng bản ghi."
+          - id: "B"
+            answer: "Thay trạng thái bất kể thứ tự hay thời điểm event"
+            explanation: "Sai vì webhook có thể đến trễ hoặc sai thứ tự; ghi đè mù quáng có thể khiến trạng thái mới nhất bị event cũ phủ lên."
+          - id: "C"
+            answer: "Xác thực callback và loại bỏ event trùng"
+            explanation: "Đúng vì endpoint webhook mở ra Internet phải kiểm tra chữ ký HMAC/header xác thực của provider để chống giả mạo, đồng thời xử lý idempotent theo `eventId` vì provider thường gửi webhook lặp lại (at-least-once)."
+          - id: "D"
+            answer: "Tin mọi HTTP POST có tên event tương tự provider"
+            explanation: "Sai vì kẻ tấn công có thể giả mạo JSON payload có cấu trúc giống hệt provider nếu endpoint không kiểm tra chữ ký."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Hai callback giao hàng đến không đúng thứ tự, cập nhật trạng thái thế nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn lấy event đến sau làm sự thật dù timestamp cũ"
+            explanation: "Sai vì mạng và hàng đợi webhook không bảo đảm thứ tự giao; lấy event đến sau dù timestamp cũ hơn sẽ làm tụt lùi trạng thái (ví dụ `delivered` bị `queued`/`deferred` ghi đè)."
+          - id: "B"
+            answer: "Dùng nội dung subject để đoán event nào mới nhất"
+            explanation: "Sai vì tiêu đề email giống nhau giữa các lần xử lý và không chứa thông tin thứ tự thời gian chuyển phát."
+          - id: "C"
+            answer: "Xóa log event trước rồi tính lại từ email template"
+            explanation: "Sai vì template chỉ chứa nội dung tạo email ban đầu, không lưu trạng thái chuyển phát."
+          - id: "D"
+            answer: "Áp quy tắc chuyển trạng thái để tránh sự kiện cũ ghi đè"
+            explanation: "Đúng vì xây dựng state machine hợp lệ (so sánh `eventTimestamp` và thứ bậc trạng thái, ví dụ không cho trạng thái trung gian `processed`/`deferred` ghi đè trạng thái kết thúc `delivered`/`bounced`) giữ dữ liệu nhất quán."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Quản lý bounce, complaint và giám sát vận hành"
+    questions:
+      - index: 0
+        question: "Một địa chỉ báo hard bounce vì mailbox không tồn tại; nên hành động gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng tần suất gửi để kiểm tra mailbox hồi phục"
+            explanation: "Sai vì gửi lặp lại vào địa chỉ không tồn tại càng làm giảm uy tín IP/domain gửi và tăng nguy cơ bị provider khóa tài khoản."
+          - id: "B"
+            answer: "Thử lại không giới hạn vì email chắc chắn bị chậm"
+            explanation: "Sai vì hard bounce (mã SMTP 5xx) là lỗi vĩnh viễn do sai địa chỉ hoặc domain không tồn tại, không phải chậm tạm thời."
+          - id: "C"
+            answer: "Dừng gửi tới địa chỉ đó và ghi lý do suppression"
+            explanation: "Đúng vì cần đưa địa chỉ bị hard bounce vào danh sách chặn gửi (suppression list) kèm lý do/thời điểm để bảo vệ sender reputation và cảnh báo người dùng cập nhật email."
+          - id: "D"
+            answer: "Xóa toàn bộ tài khoản của người dùng trên ứng dụng"
+            explanation: "Sai vì email hỏng chỉ cần đánh dấu không hợp lệ hoặc chặn gửi thư, không tự động xóa dữ liệu tài khoản của người dùng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi có feedback complaint rằng người nhận đánh dấu spam, điều gì quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi complaint và cân nhắc chặn gửi tiếp tới địa chỉ"
+            explanation: "Đúng vì tỷ lệ spam complaint cao nhanh chóng phá hủy điểm uy tín tên miền và khiến các thư khác (kể cả OTP/hóa đơn) bị đưa vào thư mục spam; cần ghi nhận vào suppression list và kiểm tra quy trình hủy đăng ký/chọn lọc danh sách."
+          - id: "B"
+            answer: "Thay From ngẫu nhiên để tiếp tục gửi ngay"
+            explanation: "Sai vì đổi địa chỉ `From` bừa bãi để né complaint là hành vi vi phạm chuẩn xác thực và dễ bị lọc chặn nặng hơn."
+          - id: "C"
+            answer: "Chuyển complaint thành trạng thái delivered mới"
+            explanation: "Sai vì đây là hai tín hiệu phản hồi khác nhau; ghi đè thành `delivered` sẽ che mất cảnh báo khiếu nại spam."
+          - id: "D"
+            answer: "Bỏ qua vì không liên quan chất lượng danh sách"
+            explanation: "Sai vì complaint là tín hiệu trực tiếp phản ánh người nhận không mong muốn email đó hoặc danh sách gửi chưa được xác thực opt-in tốt."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Nhóm metric nào hữu ích để giám sát vận hành gửi email?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tỷ lệ cache hit của hệ thống dịch thuật tài liệu"
+            explanation: "Sai vì metric cache dịch thuật không phản ánh sức khỏe hay khả năng chuyển phát của hệ thống gửi email."
+          - id: "B"
+            answer: "Số lượng class Java và tổng số interface đang dùng"
+            explanation: "Sai vì thống kê số lượng class là chỉ số mã nguồn tĩnh, không dùng để theo dõi vận hành gửi thư."
+          - id: "C"
+            answer: "Tỷ lệ bounce/complaint, độ trễ và backlog queue"
+            explanation: "Đúng vì theo dõi tỷ lệ `hard/soft bounce`, `complaint rate`, độ trễ từ lúc đưa vào queue tới lúc provider nhận/giao, tỷ lệ lỗi 4xx/5xx và độ sâu hàng đợi (backlog) giúp phát hiện sớm suy giảm uy tín gửi hoặc tắc nghẽn worker."
+          - id: "D"
+            answer: "Mức CPU của IDE lập trình trên máy cá nhân"
+            explanation: "Sai vì tài nguyên máy cá nhân của lập trình viên không liên quan đến hệ thống gửi email production."
+        correctAnswerId: "C"

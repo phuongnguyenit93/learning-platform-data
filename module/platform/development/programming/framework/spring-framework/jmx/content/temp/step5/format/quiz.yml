@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc JMX, MBeanServer, MBeanExporter và ObjectName"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính khi tích hợp JMX vào ứng dụng Spring là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay cơ chế Spring MVC xử lý HTTP request của ứng dụng."
+            explanation: "Sai vì JMX là giao thức quản trị và giám sát JVM ở lớp vận hành, không xử lý định tuyến hay HTTP request như Spring MVC."
+          - id: "B"
+            answer: "Quan sát thuộc tính và gọi thao tác quản trị qua MBean."
+            explanation: "Đúng vì Spring JMX cho phép xuất các Spring bean thành Managed Bean (MBean) để công cụ quản trị (như JConsole) theo dõi trạng thái qua attribute, nhận notification và kích hoạt operation lúc runtime."
+          - id: "C"
+            answer: "Định nghĩa transaction JPA cho các repository được quản lý."
+            explanation: "Sai vì việc quản lý giao dịch JPA thuộc về `PlatformTransactionManager` và `@Transactional`, không liên quan tới JMX."
+          - id: "D"
+            answer: "Thay thế BeanFactory trong việc khởi tạo bean theo scope."
+            explanation: "Sai vì JMX chỉ phơi bày các bean sẵn có của container ra `MBeanServer`, không thay thế cơ chế IoC của `BeanFactory`."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong kiến trúc JMX, `MBeanServer` đảm nhiệm việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh class Java proxy cho các bean trong ApplicationContext."
+            explanation: "Sai vì việc sinh proxy cho Spring bean là nhiệm vụ của Spring AOP (`BeanPostProcessor`), không phải `MBeanServer`."
+          - id: "B"
+            answer: "Tạo HTTP controller từ các operation của từng MBean."
+            explanation: "Sai vì `MBeanServer` là registry JMX chuẩn của JVM, không tự động biến MBean operation thành HTTP controller."
+          - id: "C"
+            answer: "Giữ registry MBean và cho phép truy cập qua ObjectName."
+            explanation: "Đúng vì `javax.management.MBeanServer` đóng vai trò agent/registry trung tâm lưu trữ các MBean đã đăng ký theo `ObjectName` và điều phối các lệnh `getAttribute`, `setAttribute`, `invoke` từ client."
+          - id: "D"
+            answer: "Thực thi tác vụ scheduling của bean theo chu kỳ cấu hình."
+            explanation: "Sai vì chạy tác vụ định kỳ thuộc về `TaskScheduler` / `@Scheduled`, không phải trách nhiệm của `MBeanServer`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vai trò của Spring `MBeanExporter` khi cấu hình JMX là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển các MBean operation thành endpoint Spring MVC."
+            explanation: "Sai vì `MBeanExporter` không tạo endpoint REST/MVC cho Spring Web."
+          - id: "B"
+            answer: "Đăng ký Spring bean thành MBean với MBeanServer."
+            explanation: "Đúng vì `MBeanExporter` (và lớp con `AnnotationMBeanExporter`) tự động bọc các Spring bean thành `ModelMBean` dựa trên chiến lược lắp ráp `MBeanInfoAssembler` rồi đăng ký chúng vào `MBeanServer` với `ObjectName` tương ứng."
+          - id: "C"
+            answer: "Đóng vai trò JConsole và hiển thị biểu đồ của bean."
+            explanation: "Sai vì JConsole là công cụ client giao diện đồ họa tách biệt dùng để kết nối tới `MBeanServer`, không phải chức năng của `MBeanExporter`."
+          - id: "D"
+            answer: "Gửi email cảnh báo mỗi khi một JMX attribute thay đổi."
+            explanation: "Sai vì `MBeanExporter` chỉ thực hiện đăng ký và quản lý vòng đời MBean trên server chứ không gửi email."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Annotation cấu hình nào giúp bật hỗ trợ export MBean theo annotation trong Spring?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt `@EnableAsync` lên class cấu hình thích hợp."
+            explanation: "Sai vì `@EnableAsync` kích hoạt thực thi bất đồng bộ cho các method gắn `@Async`, không liên quan tới JMX."
+          - id: "B"
+            answer: "Đặt `@EnableTransactionManagement` lên class cấu hình."
+            explanation: "Sai vì `@EnableTransactionManagement` bật xử lý `@Transactional`, không đăng ký `AnnotationMBeanExporter`."
+          - id: "C"
+            answer: "Đặt `@EnableScheduling` lên class cấu hình thích hợp."
+            explanation: "Sai vì `@EnableScheduling` kích hoạt lập lịch `@Scheduled`, không bật JMX export."
+          - id: "D"
+            answer: "Đặt `@EnableMBeanExport` lên class cấu hình thích hợp."
+            explanation: "Đúng vì `@EnableMBeanExport` nạp cấu hình đăng ký `AnnotationMBeanExporter`, tự động phát hiện và export các bean có `@ManagedResource` sang `MBeanServer`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trên class Spring bean, `@ManagedResource` thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bean sẽ tự tạo connection pool cho các JMX client."
+            explanation: "Sai vì `@ManagedResource` không tạo connection pool; kết nối JMX do JMX connector/agent của JVM đảm nhiệm."
+          - id: "B"
+            answer: "Bean được khai báo là listener nhận Spring application event."
+            explanation: "Sai vì để lắng nghe sự kiện nội bộ Spring cần `@EventListener` hoặc `ApplicationListener`, không phải `@ManagedResource`."
+          - id: "C"
+            answer: "Bean được mô tả làm JMX managed resource để export."
+            explanation: "Đúng vì `@ManagedResource` đánh dấu một Spring bean là tài nguyên quản trị JMX (có thể kèm `objectName`, `description`, `log`, v.v.) để `AnnotationMBeanExporter` nhận diện và đăng ký."
+          - id: "D"
+            answer: "Bean sẽ tự mở HTTP endpoint quản trị bằng REST."
+            explanation: "Sai vì `@ManagedResource` chỉ công bố bean qua JMX chứ không tạo REST controller."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Chuỗi nào là `ObjectName` JMX hợp lệ cho một cache tên primary?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`com.example:type=Cache,name=primary` trong một domain."
+            explanation: "Đúng vì cú pháp chuẩn của `javax.management.ObjectName` là `<domain>:<key1>=<value1>,<key2>=<value2>`, dùng dấu hai chấm `:` ngăn cách domain với danh sách thuộc tính và dấu phẩy `,` ngăn cách các cặp key-value."
+          - id: "B"
+            answer: "`com.example:type=Cache:name=primary` trong một domain."
+            explanation: "Sai vì phần key properties không được chứa thêm dấu hai chấm `:` không trích dẫn để ngăn cách các cặp thuộc tính; phải dùng dấu phẩy `,`."
+          - id: "C"
+            answer: "`com.example/type=Cache,name=primary` trong một domain."
+            explanation: "Sai vì `ObjectName` dùng dấu hai chấm `:` sau tên domain chứ không dùng dấu gạch chéo `/`."
+          - id: "D"
+            answer: "`com.example,type=Cache,name=primary` trong một domain."
+            explanation: "Sai vì thiếu dấu hai chấm `:` phân tách giữa domain (`com.example`) và phần danh sách key properties."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Hai MBean đăng ký vào cùng server với cùng `ObjectName` gây vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai MBean tự hợp nhất attribute và operation theo tên."
+            explanation: "Sai vì `MBeanServer` không gộp hai MBean lại khi trùng `ObjectName` mà coi là trùng khóa định danh."
+          - id: "B"
+            answer: "JConsole đổi nhãn hiển thị còn registry không xung đột."
+            explanation: "Sai vì xung đột xảy ra ngay tại tầng `MBeanServer` khi `registerMBean` ném `InstanceAlreadyExistsException` (nếu chính sách mặc định `FAIL_ON_EXISTING`)."
+          - id: "C"
+            answer: "Server tự thêm timestamp cho ObjectName để không bị trùng."
+            explanation: "Sai vì `MBeanServer` không tự động sửa `ObjectName` bằng timestamp."
+          - id: "D"
+            answer: "Xảy ra xung đột tên; cần tên riêng hoặc chính sách xử lý."
+            explanation: "Đúng vì mỗi MBean trong một `MBeanServer` phải có `ObjectName` duy nhất; nếu trùng sẽ xảy ra xung đột (`InstanceAlreadyExistsException`), cần đặt `ObjectName` khác biệt hoặc cấu hình `RegistrationPolicy` (như `IGNORE_EXISTING` hay `REPLACE_EXISTING`)."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Muốn lấy tên MBean từ `@ManagedResource(objectName=...)`, naming strategy nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Spring `MetadataNamingStrategy` đọc metadata quản trị."
+            explanation: "Đúng vì `MetadataNamingStrategy` kết hợp với `JmxAttributeSource` (như `AnnotationJmxAttributeSource`) đọc thuộc tính `objectName` khai báo trên `@ManagedResource` để tạo `ObjectName` (và fallback sang quy ước mặc định nếu không chỉ định)."
+          - id: "B"
+            answer: "Dùng Spring `KeyNamingStrategy` đọc thuộc tính entity ID."
+            explanation: "Sai vì `KeyNamingStrategy` tra cứu `ObjectName` từ một tệp `Properties` ánh xạ key-name chứ không đọc từ annotation `@ManagedResource`."
+          - id: "C"
+            answer: "Dùng Spring `BeanNameGenerator` để tạo tên JMX từ URL."
+            explanation: "Sai vì `BeanNameGenerator` sinh tên Spring bean trong `BeanFactory`, không phải `ObjectNamingStrategy` của JMX."
+          - id: "D"
+            answer: "Dùng Spring `PropertyPlaceholderConfigurer` để gọi operation."
+            explanation: "Sai vì `PropertyPlaceholderConfigurer` (nay đã deprecated) dùng để thay thế placeholder cấu hình trong `BeanDefinition`, không tạo `ObjectName` JMX."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Công bố thuộc tính, thao tác, metric và chính sách đăng ký"
+    questions:
+      - index: 0
+        question: "Trên getter `getActiveCount()`, `@ManagedAttribute` được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng counter khi JConsole thực hiện thao tác gọi getter."
+            explanation: "Sai vì `@ManagedAttribute` chỉ phơi bày getter ra dưới dạng thuộc tính JMX để đọc giá trị hiện tại, không làm thay đổi logic tăng biến đếm bên trong getter."
+          - id: "B"
+            answer: "Công bố getter thành listener nhận notification từ MBean."
+            explanation: "Sai vì `@ManagedAttribute` xuất thuộc tính dữ liệu (attribute) của MBean, không đăng ký `NotificationListener`."
+          - id: "C"
+            answer: "Công bố giá trị activeCount thành thuộc tính đọc qua JMX."
+            explanation: "Đúng vì gắn `@ManagedAttribute` lên getter `getActiveCount()` giúp `MetadataMBeanInfoAssembler` ánh xạ nó thành một JMX attribute `ActiveCount` có thể đọc (read-only nếu không có setter gắn `@ManagedAttribute`)."
+          - id: "D"
+            answer: "Đăng ký lại MBean sau khi giá trị của getter thay đổi."
+            explanation: "Sai vì mỗi lần client đọc attribute, `MBeanServer` gọi trực tiếp getter trên bean hiện hữu mà không cần đăng ký lại MBean."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn JConsole chỉnh được thuộc tính `threshold` của MBean, thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi ObjectName thành threshold để server cho phép sửa value."
+            explanation: "Sai vì `ObjectName` chỉ là định danh MBean, không quyết định quyền đọc/ghi của từng attribute."
+          - id: "B"
+            answer: "Khai báo notification có tên threshold rồi chờ JConsole."
+            explanation: "Sai vì notification dùng để MBean phát cảnh báo sự kiện chứ không biến một thuộc tính thành có thể chỉnh sửa."
+          - id: "C"
+            answer: "Export getter và setter thích hợp cho thuộc tính có thể ghi."
+            explanation: "Đúng vì `MetadataMBeanInfoAssembler` yêu cầu gắn `@ManagedAttribute` cho cả `getThreshold()` và `setThreshold(...)` (hoặc ít nhất setter) để `ModelMBeanAttributeInfo` đánh dấu `isWritable = true` cho phép JConsole sửa giá trị."
+          - id: "D"
+            answer: "Export getter và giả định JConsole suy ra setter Java."
+            explanation: "Sai vì nếu chỉ gắn `@ManagedAttribute` lên getter mà không export setter trong metadata MBean thì attribute chỉ ở trạng thái read-only trên JConsole."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với method `resetCounters()`, annotation nào dùng để công bố thành JMX operation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu method bằng `@ManagedNotification` để nhận command."
+            explanation: "Sai vì `@ManagedNotification` dùng ở cấp class (thường trong `@ManagedNotifications`) để mô tả loại thông báo mà MBean có thể phát ra."
+          - id: "B"
+            answer: "Đánh dấu method bằng `@ManagedAttribute` như field đọc thuần."
+            explanation: "Sai vì `@ManagedAttribute` dành cho cặp getter/setter của thuộc tính chứ không dùng cho hành động nghiệp vụ như `resetCounters()`."
+          - id: "C"
+            answer: "Đánh dấu method bằng `@ManagedResource` thay cho class bean."
+            explanation: "Sai vì `@ManagedResource` là annotation ở mức class (`@Target(ElementType.TYPE)`), không gắn lên method."
+          - id: "D"
+            answer: "Đánh dấu method bằng `@ManagedOperation` khi export bean."
+            explanation: "Đúng vì `@ManagedOperation` chỉ định cho Spring JMX xuất phương thức `resetCounters()` thành một JMX operation có thể kích hoạt trực tiếp từ JConsole hoặc `MBeanServer.invoke(...)`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "`@ManagedOperationParameter` trong Spring JMX chủ yếu cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị mặc định để JVM tự gọi operation khi không có input."
+            explanation: "Sai vì `@ManagedOperationParameter` chỉ có `name` và `description`, không định nghĩa giá trị mặc định để tự chạy operation."
+          - id: "B"
+            answer: "Cơ chế validation dành cho tham số nhận từ JConsole."
+            explanation: "Sai vì `@ManagedOperationParameter` không thực hiện Bean Validation lên tham số đầu vào."
+          - id: "C"
+            answer: "Quyền truy cập theo role cho từng tham số của operation."
+            explanation: "Sai vì annotation này chỉ cung cấp thông tin mô tả chứ không kiểm soát phân quyền theo role."
+          - id: "D"
+            answer: "Metadata tên và mô tả tham số của operation được export."
+            explanation: "Đúng vì `@ManagedOperationParameter(name = ..., description = ...)` (đặt trong `@ManagedOperationParameters`) bổ sung `MBeanParameterInfo` rõ ràng để JConsole và client hiển thị đúng tên/mô tả từng tham số thay vì `p0`, `p1`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi gắn `@ManagedMetric(metricType=MetricType.COUNTER)`, mục tiêu phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công bố metric kèm metadata kiểu counter cho công cụ JMX."
+            explanation: "Đúng vì `@ManagedMetric` xuất getter thành JMX attribute kèm descriptor bổ sung (`metricType=COUNTER` hoặc `GAUGE`, `unit`, `displayName`, `category`) để các công cụ giám sát JMX hiểu đúng ngữ nghĩa số đo."
+          - id: "B"
+            answer: "Đặt metric vào transaction để rollback mỗi khi client đọc."
+            explanation: "Sai vì đọc JMX metric không liên quan đến giao dịch DB hay cơ chế rollback."
+          - id: "C"
+            answer: "Chuyển metric thành Prometheus endpoint mà không cần exporter."
+            explanation: "Sai vì `@ManagedMetric` chỉ công bố qua JMX descriptor; để xuất sang Prometheus cần cầu nối như JMX Exporter hoặc Micrometer."
+          - id: "D"
+            answer: "Tạo scheduler để tăng giá trị metric theo thời gian."
+            explanation: "Sai vì `@ManagedMetric` không tự tạo lịch trình cập nhật giá trị; code ứng dụng vẫn tự cập nhật biến đếm."
+        correctAnswerId: "A"
+      - index: 5
+        question: "`@ManagedNotification` trên managed resource giúp mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo durable queue cho các notification của Spring bean."
+            explanation: "Sai vì JMX notification không tạo hàng đợi bền vững (durable queue)."
+          - id: "B"
+            answer: "Khai báo loại notification được MBean hỗ trợ trong metadata."
+            explanation: "Đúng vì `@ManagedNotification(name = ..., notificationTypes = ...)` điền thông tin `MBeanNotificationInfo` vào `MBeanInfo` để `MBeanExporter` công bố rõ các loại sự kiện mà MBean có thể phát."
+          - id: "C"
+            answer: "Gửi notification mỗi khi getter được gọi mà không cần code."
+            explanation: "Sai vì `@ManagedNotification` chỉ là metadata khai báo; việc phát thực tế vẫn phải gọi `NotificationPublisher.sendNotification(...)`."
+          - id: "D"
+            answer: "Đăng ký HTTP webhook nhận notification từ hệ thống khác."
+            explanation: "Sai vì JMX notification hoạt động qua `MBeanServer` và `NotificationListener`, không đăng ký HTTP webhook."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi client gọi `MBeanServer.getMBeanInfo(name)`, thường nhận dữ liệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Metadata về attribute, operation và notification của MBean."
+            explanation: "Đúng vì `getMBeanInfo(ObjectName)` trả về đối tượng `MBeanInfo` mô tả tên lớp, mô tả, danh sách `MBeanAttributeInfo`, `MBeanOperationInfo`, `MBeanConstructorInfo` và `MBeanNotificationInfo`."
+          - id: "B"
+            answer: "Giá trị hiện tại của các attribute dưới dạng JSON."
+            explanation: "Sai vì `getMBeanInfo` chỉ trả về siêu dữ liệu (schema) của MBean, còn muốn đọc giá trị hiện tại phải gọi `getAttribute` hoặc `getAttributes`."
+          - id: "C"
+            answer: "Lịch sử các lần client đã gọi MBean operation trên server."
+            explanation: "Sai vì `MBeanInfo` không lưu nhật ký lịch sử gọi hàm."
+          - id: "D"
+            answer: "Danh sách các HTTP endpoint thuộc Spring ApplicationContext."
+            explanation: "Sai vì `MBeanServer` quản lý các MBean JMX chứ không liệt kê HTTP endpoint của ứng dụng web."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi dùng metadata annotation để build JMX ModelMBeanInfo, Spring class nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `BeanPropertyRowMapper` đọc annotation từ ResultSet."
+            explanation: "Sai vì `BeanPropertyRowMapper` thuộc Spring JDBC dùng để ánh xạ dòng `ResultSet` SQL sang Java bean."
+          - id: "B"
+            answer: "Dùng `SimpleMappingExceptionResolver` ánh xạ operation."
+            explanation: "Sai vì `SimpleMappingExceptionResolver` dùng để ánh xạ ngoại lệ sang tên view trong Spring MVC."
+          - id: "C"
+            answer: "Dùng `MethodValidationPostProcessor` sinh JMX ModelMBeanInfo."
+            explanation: "Sai vì `MethodValidationPostProcessor` dùng cho Bean Validation (`@Validated`) trên method, không tạo `ModelMBeanInfo`."
+          - id: "D"
+            answer: "Dùng `MetadataMBeanInfoAssembler` xử lý metadata annotation JMX."
+            explanation: "Đúng vì `MetadataMBeanInfoAssembler` đọc metadata từ `JmxAttributeSource` (cụ thể là `AnnotationJmxAttributeSource` cho `@ManagedResource`, `@ManagedAttribute`, `@ManagedOperation`, `@ManagedMetric`) để dựng `ModelMBeanInfo`."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Nếu muốn export một bean thủ công qua `MBeanExporter` thay vì tự động dò, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt bean vào map `advice` của AOP proxy rồi gọi exporter."
+            explanation: "Sai vì `MBeanExporter` không nhận map `advice` của AOP proxy để đăng ký MBean."
+          - id: "B"
+            answer: "Đưa bean và ObjectName vào map `beans` của exporter."
+            explanation: "Đúng vì `MBeanExporter.setBeans(Map<String, Object>)` (và tắt autodetect qua `setAutodetect(false)` nếu chỉ muốn export thủ công) ánh xạ trực tiếp chuỗi `ObjectName` tới bean (hoặc bean name) cần công bố."
+          - id: "C"
+            answer: "Gán bean vào `ApplicationEventMulticaster` để mở operation."
+            explanation: "Sai vì `ApplicationEventMulticaster` dùng để phân phối sự kiện nội bộ Spring chứ không đăng ký MBean."
+          - id: "D"
+            answer: "Đăng ký bean vào `ViewResolver` để MBeanServer tra cứu."
+            explanation: "Sai vì `ViewResolver` thuộc tầng render giao diện của Spring MVC, không liên quan đến `MBeanExporter`."
+        correctAnswerId: "B"
+      - index: 9
+        question: "`RegistrationPolicy.IGNORE_EXISTING` dùng với MBeanExporter có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa MBean cũ trước khi đăng ký object mới cùng ObjectName."
+            explanation: "Sai vì hành vi hủy MBean cũ để thay thế bằng MBean mới là của `RegistrationPolicy.REPLACE_EXISTING`."
+          - id: "B"
+            answer: "Đổi ObjectName hiện hữu sang tên tự động để nhận bean mới."
+            explanation: "Sai vì `IGNORE_EXISTING` không đổi tên `ObjectName` của MBean đang tồn tại."
+          - id: "C"
+            answer: "Đưa các operation từ hai bean trùng tên vào một MBean."
+            explanation: "Sai vì `MBeanExporter` không trộn operation của hai bean vào chung một MBean."
+          - id: "D"
+            answer: "Bỏ qua đăng ký mới nếu ObjectName đã tồn tại trên server."
+            explanation: "Đúng vì khi gặp `ObjectName` đã tồn tại trong `MBeanServer`, `RegistrationPolicy.IGNORE_EXISTING` giữ nguyên MBean cũ và bỏ qua việc đăng ký MBean mới thay vì ném lỗi như `FAIL_ON_EXISTING`."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Truy cập MBeanServer và phát nhận JMX Notification"
+    questions:
+      - index: 0
+        question: "JMX client muốn đọc attribute `ActiveCount` đã export; lệnh `MBeanServer` nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `getAttribute(objectName, \"ActiveCount\")` trên server."
+            explanation: "Đúng vì `MBeanServer.getAttribute(ObjectName name, String attribute)` (hoặc `MBeanServerConnection.getAttribute`) truy xuất giá trị hiện tại của thuộc tính `ActiveCount` từ MBean đã đăng ký."
+          - id: "B"
+            answer: "Gọi `queryNames(objectName, null)` để nhận giá trị counter."
+            explanation: "Sai vì `queryNames` chỉ trả về `Set<ObjectName>` của các MBean khớp mẫu tìm kiếm chứ không đọc giá trị attribute."
+          - id: "C"
+            answer: "Gọi `invoke(objectName, \"ActiveCount\", ...)` như một operation."
+            explanation: "Sai vì `invoke` dùng để gọi MBean operation; nếu gọi với tên attribute như một operation sẽ ném ngoại lệ không tìm thấy operation (trừ khi cố ý export getter như operation)."
+          - id: "D"
+            answer: "Gọi `getMBeanInfo(objectName)` rồi coi metadata là counter."
+            explanation: "Sai vì `getMBeanInfo` chỉ trả về mô tả cấu trúc (`MBeanInfo`) của MBean, không chứa giá trị runtime của `ActiveCount`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Để JMX client thực thi operation `resetCounters`, API nào của `MBeanServer` phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `getAttribute(objectName, \"resetCounters\")` để thực thi."
+            explanation: "Sai vì `getAttribute` dùng để đọc thuộc tính dữ liệu, không dùng để gọi operation `resetCounters`."
+          - id: "B"
+            answer: "Gọi `invoke(objectName, \"resetCounters\", params, signature)`."
+            explanation: "Đúng vì `MBeanServer.invoke(ObjectName name, String operationName, Object[] params, String[] signature)` là API chuẩn của JMX để kích hoạt một MBean operation trên server."
+          - id: "C"
+            answer: "Gọi `queryNames(objectName, null)` để trigger operation."
+            explanation: "Sai vì `queryNames` chỉ tìm kiếm các `ObjectName`, không thực thi bất kỳ operation nào."
+          - id: "D"
+            answer: "Gọi `addNotificationListener` để chạy operation lập tức."
+            explanation: "Sai vì `addNotificationListener` dùng để đăng ký lắng nghe thông báo từ MBean chứ không gọi operation."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Muốn liệt kê các MBean trong domain `com.example`, thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `invoke` với operation `listMBeans` do JMX tự tạo."
+            explanation: "Sai vì MBeanServer không tự tạo một operation chuẩn tên `listMBeans` trên các MBean."
+          - id: "B"
+            answer: "Gọi `queryNames` với một `ObjectName` pattern thích hợp."
+            explanation: "Đúng vì `MBeanServer.queryNames(new ObjectName(\"com.example:*\"), null)` trả về tập hợp toàn bộ `ObjectName` thuộc domain `com.example` khớp wildcard pattern."
+          - id: "C"
+            answer: "Gọi `setAttribute` trên domain để đọc danh sách bean."
+            explanation: "Sai vì `setAttribute` dùng để ghi giá trị cho một thuộc tính của một MBean cụ thể, không liệt kê các MBean theo domain."
+          - id: "D"
+            answer: "Gọi `getAttribute` bằng tên domain nhưng không có property."
+            explanation: "Sai vì `getAttribute` yêu cầu một `ObjectName` cụ thể (không phải pattern) và tên attribute, không dùng để duyệt MBean trong domain."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Spring bean muốn chủ động phát JMX notification, interface nào có thể implement?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Triển khai `MBeanServerConnection` để nhận event từ publisher."
+            explanation: "Sai vì `MBeanServerConnection` là interface client để giao tiếp tới `MBeanServer`, không phải callback nhận `NotificationPublisher` cho managed bean."
+          - id: "B"
+            answer: "Triển khai `ApplicationListener` để nhận remote JMX listener."
+            explanation: "Sai vì `ApplicationListener` nhận sự kiện nội bộ của Spring `ApplicationContext`, không cung cấp cơ chế phát JMX `Notification`."
+          - id: "C"
+            answer: "Triển khai `NotificationPublisherAware` để nhận publisher."
+            explanation: "Đúng vì khi bean được export làm MBean và triển khai `org.springframework.jmx.export.notification.NotificationPublisherAware`, `MBeanExporter` tự động tiêm `NotificationPublisher` qua `setNotificationPublisher(...)`."
+          - id: "D"
+            answer: "Triển khai `BeanNameAware` để tự động phát notification."
+            explanation: "Sai vì `BeanNameAware` chỉ cung cấp tên bean trong Spring `BeanFactory`, không cấp `NotificationPublisher`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Sau khi Spring cấp `NotificationPublisher`, bean phát sự kiện JMX bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo `Notification` rồi gọi `sendNotification` trên publisher."
+            explanation: "Đúng vì bean tạo đối tượng `javax.management.Notification` (hoặc `AttributeChangeNotification`) với type, source, sequenceNumber và message rồi gọi `notificationPublisher.sendNotification(notification)` để đẩy tới các listener."
+          - id: "B"
+            answer: "Gọi `@ManagedNotification` trực tiếp trên instance của bean."
+            explanation: "Sai vì `@ManagedNotification` là annotation metadata khai báo trên class chứ không phải phương thức để gọi lúc runtime."
+          - id: "C"
+            answer: "Gọi `ObjectName.getKeyPropertyList()` để broadcast message."
+            explanation: "Sai vì `ObjectName.getKeyPropertyList()` chỉ đọc bảng thuộc tính định danh của `ObjectName`, không phát notification."
+          - id: "D"
+            answer: "Gọi `MBeanServer.queryNames` để phát event đến listener."
+            explanation: "Sai vì `queryNames` chỉ truy vấn danh sách MBean đang đăng ký."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một công cụ JMX muốn đăng ký nhận notification từ MBean, cần dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn `ApplicationEventPublisher` qua `getMBeanInfo`."
+            explanation: "Sai vì `getMBeanInfo` chỉ đọc metadata và không nhận `ApplicationEventPublisher`."
+          - id: "B"
+            answer: "Gắn `NotificationListener` qua `addNotificationListener`."
+            explanation: "Đúng vì JMX client gọi `MBeanServerConnection.addNotificationListener(objectName, listener, filter, handback)` (hoặc nhấn Subscribe trong JConsole) để đăng ký `javax.management.NotificationListener` nhận thông báo từ MBean."
+          - id: "C"
+            answer: "Gắn `RowCallbackHandler` qua `MBeanServer.registerMBean`."
+            explanation: "Sai vì `RowCallbackHandler` thuộc Spring JDBC để duyệt kết quả SQL, không liên quan đến JMX notification."
+          - id: "D"
+            answer: "Gắn `TaskScheduler` qua `MBeanServer.queryNames` của bean."
+            explanation: "Sai vì `queryNames` không nhận `TaskScheduler` và không dùng để đăng ký lắng nghe notification."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi client ngắt kết nối JMX đúng lúc có notification, điều nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Notification được ghi vào database nhờ MBeanExporter mặc định."
+            explanation: "Sai vì `MBeanExporter` không lưu lịch sử JMX notification vào cơ sở dữ liệu."
+          - id: "B"
+            answer: "JMX giữ notification chưa ACK đến khi client kết nối lại."
+            explanation: "Sai vì JMX notification chuẩn không có giao thức ACK bền vững hay replay hàng đợi cho client đã ngắt kết nối."
+          - id: "C"
+            answer: "Notification thông thường không có cơ chế lưu và phát lại bền vững."
+            explanation: "Đúng vì JMX notification hoạt động theo cơ chế phát sự kiện trực tiếp tới các listener đang đăng ký và kết nối; thông báo phát ra lúc client offline sẽ bị mất."
+          - id: "D"
+            answer: "Client nhận lại notification đã mất khi chạy getMBeanInfo."
+            explanation: "Sai vì `getMBeanInfo` chỉ trả về metadata mô tả MBean chứ không phát lại các notification cũ."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "JMX Proxy, JConsole, bảo mật và kiểm thử"
+    questions:
+      - index: 0
+        question: "Muốn gọi MBean như một Java interface từ client Spring, bean hỗ trợ nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `MBeanExporter` để tạo client proxy từ HTTP controller."
+            explanation: "Sai vì `MBeanExporter` dùng ở phía server để đăng ký Spring bean lên `MBeanServer`, không tạo proxy phía client."
+          - id: "B"
+            answer: "Dùng `MBeanServerFactoryBean` để sinh proxy của HTTP service."
+            explanation: "Sai vì `MBeanServerFactoryBean` tạo hoặc định vị instance `MBeanServer`, không tạo proxy theo Java interface cho một MBean từ xa."
+          - id: "C"
+            answer: "Dùng `JmxAttributeSource` thay cho Java interface proxy."
+            explanation: "Sai vì `JmxAttributeSource` là SPI trích xuất metadata JMX từ mã nguồn/annotation, không phải factory tạo client proxy."
+          - id: "D"
+            answer: "Dùng `MBeanProxyFactoryBean` cấu hình ObjectName và interface."
+            explanation: "Đúng vì `MBeanProxyFactoryBean` (kết hợp `server`/`MBeanServerConnection`, `objectName` và `proxyInterface`) tạo một dynamic proxy cài đặt Java interface để client gọi trực tiếp tới thuộc tính và thao tác của MBean mà không cần dùng API phản chiếu thấp của `MBeanServerConnection`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "`MBeanServerConnection` chủ yếu hữu ích cho kịch bản nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client truy cập attribute và operation MBean qua kết nối JMX."
+            explanation: "Đúng vì `javax.management.MBeanServerConnection` là giao diện trừu tượng chung cho phép client (local hoặc remote qua `JMXConnector`) đọc/ghi attribute, gọi `invoke` operation, truy vấn `ObjectName` và đăng ký `NotificationListener`."
+          - id: "B"
+            answer: "Exporter đóng gói Notification thành HTTP response của MVC."
+            explanation: "Sai vì `MBeanServerConnection` giao tiếp qua giao thức JMX (thường RMI/JMXMP), không chuyển notification thành HTTP response."
+          - id: "C"
+            answer: "JConsole tự sinh Spring bean từ MBean attribute trên server."
+            explanation: "Sai vì JConsole chỉ hiển thị và tương tác với MBean chứ không sinh Spring bean."
+          - id: "D"
+            answer: "Service khởi tạo DataSource rồi tự mở transaction của MBean."
+            explanation: "Sai vì `MBeanServerConnection` không quản lý `DataSource` hay giao dịch cơ sở dữ liệu."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với JConsole, người vận hành thường quan sát MBean tùy chỉnh ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn tab `Classes` để chỉnh JMX ObjectName của Spring bean."
+            explanation: "Sai vì tab `Classes` trong JConsole chỉ thống kê số lượng class đã nạp/dỡ của JVM."
+          - id: "B"
+            answer: "Chọn tab `VM Summary` để gọi method resetCounters của MBean."
+            explanation: "Sai vì tab `VM Summary` chỉ hiển thị thông tin tổng quan về JVM, hệ điều hành và tham số khởi chạy."
+          - id: "C"
+            answer: "Chọn tab `Threads` để xem các repository REST endpoint."
+            explanation: "Sai vì tab `Threads` hiển thị danh sách luồng JVM và stack trace chứ không quản lý REST endpoint hay MBean."
+          - id: "D"
+            answer: "Chọn tab `MBeans` để xem thuộc tính và gọi operation."
+            explanation: "Đúng vì tab `MBeans` trong JConsole hiển thị cây phân cấp theo domain/`ObjectName`, cho phép xem/sửa `Attributes`, gọi `Operations` và đăng ký nhận `Notifications`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Ứng dụng không có endpoint HTTP quản trị nhưng MBean đã đăng ký; nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JConsole cần `DispatcherServlet` để gọi MBean operation."
+            explanation: "Sai vì JConsole kết nối trực tiếp tới JVM JMX agent (`MBeanServer`) thông qua cơ chế attach local hoặc JMX RMI connector, không đi qua `DispatcherServlet`."
+          - id: "B"
+            answer: "MBeanServer tạo route Spring MVC cho managed bean."
+            explanation: "Sai vì `MBeanServer` độc lập hoàn toàn với tầng web Spring MVC."
+          - id: "C"
+            answer: "MBean có thể được quản lý qua JMX mà không cần REST endpoint."
+            explanation: "Đúng vì JMX hoạt động trên `MBeanServer` và giao thức JMX riêng (local attach hoặc JMX remote connector), hoàn toàn độc lập với HTTP/REST hay `spring-boot-starter-web`."
+          - id: "D"
+            answer: "JMX yêu cầu bean được gắn `@RestController` để hoạt động."
+            explanation: "Sai vì bất kỳ Spring bean nào được export qua `MBeanExporter` hoặc `@ManagedResource` đều có thể quản trị qua JMX mà không cần `@RestController`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi bật remote JMX cho production, cấu hình an toàn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi cổng mặc định rồi bỏ kiểm soát truy cập JMX."
+            explanation: "Sai vì chỉ đổi cổng (security through obscurity) mà tắt xác thực khiến bất kỳ ai quét được cổng đều có thể gọi operation quản trị và lấy dữ liệu nhạy cảm."
+          - id: "B"
+            answer: "Bật xác thực, TLS và giới hạn truy cập mạng tới JMX."
+            explanation: "Đúng vì JMX remote có quyền điều khiển rất sâu vào JVM và bean ứng dụng; production bắt buộc bật `authenticate=true` (password/access file hoặc cơ chế xác thực mạnh), mã hóa `ssl=true` (TLS) và giới hạn qua firewall/VPN/SSH tunnel."
+          - id: "C"
+            answer: "Tắt xác thực để JConsole có thể kết nối từ mọi máy."
+            explanation: "Sai vì tắt xác thực (`com.sun.management.jmxremote.authenticate=false`) trên mạng production mở toang lỗ hổng thực thi và thao tác trái phép từ xa."
+          - id: "D"
+            answer: "Bật JMX agent và bỏ kiểm tra chứng chỉ khi dùng TLS."
+            explanation: "Sai vì bỏ qua xác minh chứng chỉ khiến kết nối TLS dễ bị tấn công trung gian (MITM)."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một MBean có thể hiển thị chuỗi kết nối chứa password; lựa chọn thiết kế nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào việc JConsole ẩn field nếu attribute có tên password."
+            explanation: "Sai vì JConsole hiển thị nguyên giá trị chuỗi do attribute trả về chứ không tự động che mật khẩu dựa vào tên thuộc tính."
+          - id: "B"
+            answer: "Đặt password vào ObjectName để tránh expose như attribute."
+            explanation: "Sai vì `ObjectName` được liệt kê công khai khi gọi `queryNames(...)` cho mọi JMX client, còn lộ mật khẩu nghiêm trọng hơn."
+          - id: "C"
+            answer: "Không export secret thô, đồng thời giới hạn quyền đọc JMX."
+            explanation: "Đúng vì nguyên tắc an toàn là không bao giờ phơi bày bí mật/mật khẩu thô qua `@ManagedAttribute` (nếu cần hiển thị URL thì phải mask thông tin nhạy cảm) và áp dụng phân quyền `readonly`/`readwrite` chặt chẽ cho JMX."
+          - id: "D"
+            answer: "Đổi kiểu attribute sang String và coi TLS ngăn đọc nội bộ."
+            explanation: "Sai vì TLS chỉ mã hóa đường truyền chứ không ngăn người dùng có quyền kết nối JMX đọc được giá trị secret thô từ attribute."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Muốn kiểm thử Spring JMX export và operation thực sự hoạt động, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi động Spring context, query MBeanServer rồi đọc/gọi MBean."
+            explanation: "Đúng vì test tích hợp khởi động `ApplicationContext` thật (có `@EnableMBeanExport` / `MBeanExporter`), lấy `MBeanServer`, kiểm tra `isRegistered(objectName)` rồi gọi `getAttribute`, `setAttribute`, `invoke` hoặc kiểm tra `NotificationListener` để xác minh cả metadata lẫn runtime behavior."
+          - id: "B"
+            answer: "Test HTTP controller thay vì chạy quản lý MBean."
+            explanation: "Sai vì kiểm thử HTTP controller không xác minh được quá trình export MBean, `ObjectName` hay `MBeanInfo` trên `MBeanServer`."
+          - id: "C"
+            answer: "Kiểm tra annotation trên class nhưng không đăng ký MBean."
+            explanation: "Sai vì chỉ đọc annotation bằng reflection không phát hiện được lỗi cấu hình exporter, trùng `ObjectName` hay lỗi chữ ký getter/setter khi đăng ký lên `MBeanServer`."
+          - id: "D"
+            answer: "Mock `NotificationPublisher` rồi suy ra MBeanServer đã sẵn sàng."
+            explanation: "Sai vì mock `NotificationPublisher` trong unit test thuần bỏ qua toàn bộ `MBeanExporter` và không chứng minh bean thực sự đã đăng ký trên `MBeanServer`."
+        correctAnswerId: "A"

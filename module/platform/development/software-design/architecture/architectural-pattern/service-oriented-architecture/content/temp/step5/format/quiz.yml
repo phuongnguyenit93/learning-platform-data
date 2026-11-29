@@ -1,0 +1,304 @@
+quiz:
+  - groupID: 1
+    groupName: "Ranh giới Dịch vụ, Service Contract và Giao tiếp SOAP/REST"
+    questions:
+      - index: 0
+        question: "Khi tách hệ thống theo SOA, ranh giới service nên dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi class Java thành một dịch vụ độc lập"
+            explanation: "Sai. Chia mỗi class Java thành một service khiến hệ thống quá vụn, tăng chi phí gọi mạng và phá vỡ tính tự chủ của năng lực nghiệp vụ."
+          - id: B
+            answer: "Mỗi bảng dữ liệu thành một endpoint riêng"
+            explanation: "Sai. Tách mỗi bảng dữ liệu thành một endpoint riêng biến service thành lớp CRUD thuần túy và làm lộ mô hình dữ liệu vật lý ra ngoài."
+          - id: C
+            answer: "Từng giao diện web thành một cơ sở dữ liệu"
+            explanation: "Sai. Giao diện web thuộc tầng trình bày, không phải cơ sở để phân rã năng lực nghiệp vụ hay áp đặt mỗi màn hình một cơ sở dữ liệu."
+          - id: D
+            answer: "Năng lực nghiệp vụ với hợp đồng rõ ràng"
+            explanation: "Đúng. SOA tổ chức dịch vụ theo năng lực nghiệp vụ (business capability) hoàn chỉnh, giao tiếp qua service contract rõ ràng và độc lập cài đặt bên trong."
+        correctAnswerId: D
+      - index: 1
+        question: "Hợp đồng dịch vụ (service contract) cần công bố những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách câu SQL được gọi trong mỗi operation"
+            explanation: "Sai. Câu lệnh SQL là chi tiết triển khai lưu trữ nội bộ; công bố SQL buộc consumer phụ thuộc vào cấu trúc database của provider."
+          - id: B
+            answer: "Operation, schema thông điệp và quy tắc lỗi"
+            explanation: "Đúng. Hợp đồng dịch vụ công bố các operation được hỗ trợ, schema dữ liệu vào/ra và cấu trúc mã/quy tắc lỗi để consumer tích hợp chính xác."
+          - id: C
+            answer: "Cấu trúc folder source và tên framework server"
+            explanation: "Sai. Cấu trúc thư mục source và framework máy chủ là chi tiết kỹ thuật nội bộ, không thuộc giao diện hợp đồng giữa các dịch vụ."
+          - id: D
+            answer: "Chi tiết thread pool và class triển khai bên trong"
+            explanation: "Sai. Thread pool và class triển khai bên trong phải được đóng gói kín để provider tự do tối ưu hoặc thay đổi mà không ảnh hưởng consumer."
+        correctAnswerId: B
+      - index: 2
+        question: "Lựa chọn nào tăng loose coupling giữa consumer và service?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer dựa vào hợp đồng thay vì code nội bộ"
+            explanation: "Đúng. Khi consumer chỉ phụ thuộc vào service contract công khai, provider có thể thay đổi cài đặt bên trong hoặc công nghệ mà không làm gãy consumer."
+          - id: B
+            answer: "Consumer gắn vào phiên bản class Java nội bộ"
+            explanation: "Sai. Gắn chặt vào phiên bản class Java nội bộ tạo coupling mức nhị phân/mã nguồn, khiến hai bên khó nâng cấp độc lập."
+          - id: C
+            answer: "Consumer đọc trực tiếp bảng của service khác"
+            explanation: "Sai. Đọc trực tiếp bảng của service khác gắn chặt consumer vào schema lưu trữ nội bộ và bỏ qua quy tắc nghiệp vụ của provider."
+          - id: D
+            answer: "Consumer import adapter persistence của provider"
+            explanation: "Sai. Import adapter persistence của provider làm rò rỉ chi tiết truy cập dữ liệu và tạo phụ thuộc biên dịch chéo giữa hai dịch vụ."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong hệ sinh thái SOAP, WSDL chủ yếu mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các index vật lý và ràng buộc của database"
+            explanation: "Sai. Index vật lý và ràng buộc bảng thuộc về DDL của cơ sở dữ liệu, không nằm trong đặc tả hợp đồng WSDL."
+          - id: B
+            answer: "Các operation, message và binding của service"
+            explanation: "Đúng. WSDL (Web Services Description Language) dùng XML để mô tả các operation (portType/interface), cấu trúc message/types và binding giao thức/endpoint của SOAP service."
+          - id: C
+            answer: "Các Docker image cần cài cho phía consumer"
+            explanation: "Sai. WSDL là tài liệu mô tả giao diện dịch vụ độc lập nền tảng, không khai báo container image hay môi trường cài đặt của consumer."
+          - id: D
+            answer: "Các sự kiện đã ghi trong hàng đợi nội bộ"
+            explanation: "Sai. Hàng đợi nội bộ là cơ chế lưu chuyển thông điệp bên trong hạ tầng, không phải nội dung đặc tả giao diện dịch vụ của WSDL."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi thiết kế REST qua HTTP, cách tổ chức nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dồn mọi thao tác vào một phương thức GET"
+            explanation: "Sai. Dồn cả thao tác thay đổi trạng thái vào GET vi phạm ngữ nghĩa an toàn/idempotent của HTTP và dễ gặp sự cố cache hoặc prefetch."
+          - id: B
+            answer: "Bỏ HTTP status để chỉ dùng body tùy ý"
+            explanation: "Sai. Bỏ qua mã trạng thái HTTP làm mất khả năng tận dụng ngữ nghĩa giao thức chuẩn của client, proxy và gateway khi xử lý thành công hay lỗi."
+          - id: C
+            answer: "Dùng URI resource và phương thức HTTP có nghĩa"
+            explanation: "Đúng. Thiết kế REST chuẩn mô hình hóa tài nguyên qua URI danh từ và dùng đúng phương thức HTTP (GET, POST, PUT, PATCH, DELETE) kết hợp status code chuẩn."
+          - id: D
+            answer: "Nhúng schema database thật vào từng URL"
+            explanation: "Sai. Nhúng tên bảng hay schema database thật vào URL làm lộ cấu trúc lưu trữ nội bộ và tăng coupling khi cần tái cấu trúc dữ liệu."
+        correctAnswerId: C
+
+  - groupID: 2
+    groupName: "Orchestration, Choreography và Vai trò ESB"
+    questions:
+      - index: 0
+        question: "Orchestration giữa nhiều dịch vụ có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một coordinator điều phối thứ tự các bước"
+            explanation: "Đúng. Trong orchestration, một thành phần điều phối trung tâm (coordinator/orchestrator) chủ động gọi, theo dõi trạng thái và quyết định thứ tự từng bước của workflow."
+          - id: B
+            answer: "Không có bên nào biết trạng thái workflow"
+            explanation: "Sai. Orchestrator nắm rõ trạng thái hiện tại của toàn bộ luồng xử lý; việc không có bên nào giữ bức tranh tổng thể là đặc điểm của choreography."
+          - id: C
+            answer: "Các service độc lập phản ứng sự kiện tự do"
+            explanation: "Sai. Các dịch vụ phản ứng tự do theo sự kiện phát ra mà không có bộ điều phối trung tâm là mô hình choreography, không phải orchestration."
+          - id: D
+            answer: "Mọi service phải cùng dùng một database"
+            explanation: "Sai. Orchestration chỉ điều phối lời gọi giữa các service qua hợp đồng, không yêu cầu các service dùng chung một database."
+        correctAnswerId: A
+      - index: 1
+        question: "Choreography phối hợp các service chủ yếu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một central controller gọi tuần tự các service"
+            explanation: "Sai. Một central controller gọi tuần tự các service là mô hình orchestration chứ không phải choreography."
+          - id: B
+            answer: "Mọi service đọc biến global trong cùng process"
+            explanation: "Sai. Các service trong SOA chạy độc lập qua biên mạng, không chia sẻ biến toàn cục trong cùng một tiến trình."
+          - id: C
+            answer: "Mỗi service phản ứng theo sự kiện đã công bố"
+            explanation: "Đúng. Trong choreography, không có bộ điều phối trung tâm; mỗi service lắng nghe sự kiện nghiệp vụ được phát ra và tự kích hoạt phần việc của mình."
+          - id: D
+            answer: "Mỗi service gọi trực tiếp DB của service khác"
+            explanation: "Sai. Gọi trực tiếp database của service khác vi phạm ranh giới sở hữu dữ liệu và không phải cơ chế phối hợp hướng sự kiện của choreography."
+        correctAnswerId: C
+      - index: 2
+        question: "ESB có giá trị khi tích hợp nhiều hệ thống legacy vì điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại bỏ mọi chi phí truyền nhận thông điệp"
+            explanation: "Sai. ESB không thể triệt tiêu chi phí truyền nhận mạng; ngược lại, đi qua bus trung gian còn thêm một bước trung chuyển."
+          - id: B
+            answer: "Bắt từng ứng dụng phải dùng cùng ngôn ngữ"
+            explanation: "Sai. Một ưu điểm của tích hợp qua ESB là kết nối được các ứng dụng viết bằng công nghệ và ngôn ngữ khác nhau mà không ép đồng nhất."
+          - id: C
+            answer: "Thay hết mọi service contract bằng bảng chung"
+            explanation: "Sai. ESB giúp trung gian hóa và chuyển đổi giữa các hợp đồng, không thay thế service contract bằng một bảng dữ liệu chung."
+          - id: D
+            answer: "Hỗ trợ routing và chuyển đổi giao thức"
+            explanation: "Đúng. ESB cung cấp khả năng định tuyến thông điệp (routing), chuyển đổi định dạng dữ liệu và cầu nối giao thức giữa nhiều hệ thống legacy không đồng nhất."
+        correctAnswerId: D
+      - index: 3
+        question: "Nếu dồn mọi quy tắc nghiệp vụ vào ESB, rủi ro thường thấy là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không còn phải đo hiệu năng tích hợp"
+            explanation: "Sai. Khi dồn nhiều xử lý vào ESB, việc theo dõi hiệu năng và độ trễ tích hợp càng trở nên cấp thiết hơn."
+          - id: B
+            answer: "Tăng coupling và tạo nút cổ chai tại bus"
+            explanation: "Đúng. Nhồi logic nghiệp vụ vào bus tạo ra kiến trúc 'smart pipes, dumb endpoints', làm tăng coupling tập trung, khó kiểm thử và biến ESB thành nút cổ chai hiệu năng lẫn triển khai."
+          - id: C
+            answer: "Service tự chủ hơn mà không cần governance"
+            explanation: "Sai. Nghiệp vụ tập trung trong ESB khiến các service mất tính tự chủ và đòi hỏi quy trình governance nặng nề mỗi lần chỉnh sửa."
+          - id: D
+            answer: "Dịch vụ không còn cần thay đổi contract"
+            explanation: "Sai. Thay đổi quy tắc nghiệp vụ trong ESB vẫn kéo theo yêu cầu cập nhật hoặc phối hợp lại hợp đồng dữ liệu với các hệ thống liên quan."
+        correctAnswerId: B
+
+  - groupID: 3
+    groupName: "Tiến hóa Hợp đồng, Bảo mật và Xử lý Lỗi Phân tán"
+    questions:
+      - index: 0
+        question: "Khi tiến hóa API, cách nào giúp consumer cũ tiếp tục hoạt động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi tên required field mà không báo trước"
+            explanation: "Sai. Đổi tên trường bắt buộc mà không báo trước là thay đổi phá vỡ hợp đồng (breaking change), khiến consumer cũ giải mã lỗi ngay lập tức."
+          - id: B
+            answer: "Xóa operation cũ ngay sau khi phát hành"
+            explanation: "Sai. Xóa operation cũ ngay khi phát hành bản mới không cho consumer thời gian chuyển đổi và làm gián đoạn tích hợp đang chạy."
+          - id: C
+            answer: "Giữ backward compatibility hoặc hỗ trợ version"
+            explanation: "Đúng. Duy trì tương thích ngược (như chỉ thêm trường tùy chọn) hoặc vận hành song song phiên bản API cũ/mới theo lộ trình deprecation giúp consumer cũ tiếp tục chạy ổn định."
+          - id: D
+            answer: "Buộc client luôn đọc schema của server"
+            explanation: "Sai. Buộc client đọc động schema từ server không tự sửa được mã nguồn hay hợp đồng tĩnh đã biên dịch sẵn ở phía consumer."
+        correctAnswerId: C
+      - index: 1
+        question: "Một service có chức năng tạo giao dịch cần kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tin tưởng mọi request trong mạng nội bộ"
+            explanation: "Sai. Mạng nội bộ vẫn có nguy cơ bị xâm nhập hoặc gọi nhầm từ dịch vụ không đủ quyền; mô hình tin cậy cần xác minh ở từng ranh giới service."
+          - id: B
+            answer: "Ghi token truy cập nguyên văn ra log"
+            explanation: "Sai. Ghi nguyên văn token truy cập ra log làm lộ thông tin xác thực nhạy cảm và tạo rủi ro bị chiếm quyền sử dụng lại."
+          - id: C
+            answer: "Chỉ kiểm soát nút bấm ở phía giao diện"
+            explanation: "Sai. Kiểm soát ở giao diện người dùng dễ bị bỏ qua khi caller gọi thẳng vào API dịch vụ qua mạng."
+          - id: D
+            answer: "Xác thực caller và phân quyền thao tác"
+            explanation: "Đúng. Service xử lý giao dịch phải tự xác thực danh tính caller (qua token/mTLS) và kiểm tra phân quyền thao tác ngay tại phía service trước khi thực thi."
+        correctAnswerId: D
+      - index: 2
+        question: "Workflow gồm thanh toán và giao hàng ở hai service không có transaction chung nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ ghi lại bước đã hoàn thành trong workflow"
+            explanation: "Sai. Không lưu vết các bước đã xong khiến hệ thống không biết cần tiếp tục hay hoàn tác bước nào khi sự cố xảy ra."
+          - id: B
+            answer: "Giả định database tự rollback cả hai service"
+            explanation: "Sai. Database của hai service độc lập không tự rollback giao dịch cục bộ của nhau khi bước sau thất bại."
+          - id: C
+            answer: "Gọi retry vô hạn cho mọi lời gọi thất bại"
+            explanation: "Sai. Retry vô hạn với lỗi nghiệp vụ (như hết hàng hoặc từ chối thanh toán) không giải quyết được lỗi mà chỉ gây quá tải hệ thống."
+          - id: D
+            answer: "Theo dõi trạng thái và hành động bù khi lỗi"
+            explanation: "Đúng. Cần quản lý trạng thái từng bước của workflow (như mẫu Saga) và kích hoạt hành động bù trừ (ví dụ hoàn tiền nếu giao hàng thất bại) để đảm bảo nhất quán cuối cùng."
+        correctAnswerId: D
+
+  - groupID: 4
+    groupName: "Kiểm thử Hợp đồng, Ranh giới Sở hữu Dữ liệu và Quan sát"
+    questions:
+      - index: 0
+        question: "Consumer-driven contract test hữu ích để xác nhận điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Provider còn đáp ứng nhu cầu consumer đã công bố"
+            explanation: "Đúng. Consumer-driven contract test ghi nhận kỳ vọng thực tế của từng consumer thành hợp đồng để provider kiểm tra trong CI, bảo đảm thay đổi mới không làm gãy consumer."
+          - id: B
+            answer: "Provider dùng đúng tên class private như trước"
+            explanation: "Sai. Kiểm thử hợp đồng chỉ xác minh giao diện tương tác bên ngoài, không kiểm tra tên class private bên trong provider."
+          - id: C
+            answer: "Consumer có thể đọc trực tiếp bảng của provider"
+            explanation: "Sai. Hợp đồng kiểm thử xác nhận giao tiếp qua API/message, không hợp thức hóa việc consumer đọc trực tiếp bảng dữ liệu của provider."
+          - id: D
+            answer: "Hai service bắt buộc dùng chung thư viện ORM"
+            explanation: "Sai. Hai service hoàn toàn độc lập về công nghệ lưu trữ và không cần dùng chung thư viện ORM để kiểm thử hợp đồng."
+        correctAnswerId: A
+      - index: 1
+        question: "Tách một nghiệp vụ thành quá nhiều service rất nhỏ có thể gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không còn cần thiết kế contract giao tiếp"
+            explanation: "Sai. Càng nhiều service nhỏ thì số lượng hợp đồng giao tiếp cần thiết kế và duy trì càng tăng lên."
+          - id: B
+            answer: "Loại bỏ chi phí quản trị phiên bản service"
+            explanation: "Sai. Chia nhỏ quá mức làm tăng số lượng phiên bản API và ma trận phụ thuộc cần quản trị giữa các dịch vụ."
+          - id: C
+            answer: "Tăng round-trip mạng và phụ thuộc giữa service"
+            explanation: "Đúng. Phân rã quá mịn biến các lời gọi trong bộ nhớ thành nhiều round-trip qua mạng, làm tăng độ trễ, chi phí tuần tự hóa và độ phức tạp phụ thuộc."
+          - id: D
+            answer: "Giảm mọi lỗi partial failure của hệ thống"
+            explanation: "Sai. Càng nhiều lời gọi mạng nối tiếp nhau thì xác suất gặp lỗi một phần (partial failure) của toàn luồng càng tăng chứ không giảm."
+        correctAnswerId: C
+      - index: 2
+        question: "Service A ghi trực tiếp bảng sở hữu của service B gây vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép B tự đổi schema mà không ảnh hưởng A"
+            explanation: "Sai. Khi A ghi trực tiếp bảng của B, mọi thay đổi cột, ràng buộc hay bảng của B đều có thể làm hỏng A ngay lập tức."
+          - id: B
+            answer: "Làm chặt coupling vào schema nội bộ của B"
+            explanation: "Đúng. Truy cập chéo vào cơ sở dữ liệu tạo coupling chặt vào schema nội bộ của B, bỏ qua validation/logic nghiệp vụ của B và phá vỡ tính tự chủ dịch vụ."
+          - id: C
+            answer: "Tự bảo đảm hợp đồng API của B tương thích"
+            explanation: "Sai. Ghi thẳng vào database đi vòng qua API của B nên hoàn toàn không đảm bảo hay kiểm chứng được hợp đồng API của B."
+          - id: D
+            answer: "Bảo đảm giao dịch phân tán trở nên nguyên tử"
+            explanation: "Sai. Việc A ghi vào bảng của B không tự tạo giao dịch phân tán nguyên tử giữa hai hệ thống độc lập, mà còn dễ gây khóa bảng và sai lệch dữ liệu."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi một request đi qua nhiều service, nên thu thập tín hiệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Correlation ID và trace theo luồng request"
+            explanation: "Đúng. Truyền correlation ID xuyên suốt và thu thập distributed trace (trace/span) giúp ghép nối toàn bộ hành trình request qua các service để khoanh vùng điểm chậm hoặc lỗi."
+          - id: B
+            answer: "Số lượng phương thức public của từng module"
+            explanation: "Sai. Số lượng phương thức public là chỉ số tĩnh của mã nguồn, không giúp truy vết luồng thực thi runtime của một request."
+          - id: C
+            answer: "Log từ request đầu tiên tại API gateway"
+            explanation: "Sai. Chỉ giữ log tại API gateway không cho biết request đã đi qua những service nào phía sau và thất bại ở bước nội bộ nào."
+          - id: D
+            answer: "Mức sử dụng RAM tại một server bất kỳ"
+            explanation: "Sai. Mức RAM của một server đơn lẻ chỉ phản ánh tài nguyên cục bộ tại một nút, không thể hiện được luồng xử lý phân tán của request."
+        correctAnswerId: A

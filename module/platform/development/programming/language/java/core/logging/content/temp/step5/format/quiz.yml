@@ -1,0 +1,1177 @@
+quiz:
+  - groupID: 1
+    groupName: "java.util.logging (JUL): Logger, Handler, Filter và Formatter"
+    questions:
+      - index: 0
+        question: "Trong JUL, Logger có level null sử dụng ngưỡng hiệu lực nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy level của Handler đầu tiên được gắn trực tiếp."
+            explanation: "Sai vì `Handler` có ngưỡng lọc riêng ở đích xuất và không truyền ngược level lên `Logger`."
+          - id: "B"
+            answer: "Tự chuyển về INFO dù các logger cha đặt mức khác."
+            explanation: "Sai vì chỉ `RootLogger` mặc định có mức `INFO` (khi chưa cấu hình khác), còn logger con có `level == null` không ép cứng về `INFO` mà đi theo cha."
+          - id: "C"
+            answer: "Kế thừa level của logger tổ tiên đã cấu hình."
+            explanation: "Đúng vì trong hệ thống phân cấp theo dấu chấm của JUL (`com.app.service` -> `com.app` -> `\"\"`), khi `logger.getLevel()` là `null`, `Logger` đi ngược cây tổ tiên tới `Logger` gần nhất có mức khác `null` làm ngưỡng hiệu lực."
+          - id: "D"
+            answer: "Lấy level của bản ghi được xuất gần nhất trên thread."
+            explanation: "Sai vì mức hiệu lực của `Logger` thuộc cấu trúc cây logger do `LogManager` quản lý, không phụ thuộc lịch sử bản ghi trên thread."
+        correctAnswerId: "C"
+      - index: 1
+        question: "LogRecord qua ngưỡng Logger nhưng không xuất hiện trong file JUL; cần xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên package của class chứa lời gọi logging hiện tại."
+            explanation: "Sai vì một khi `LogRecord` đã vượt qua ngưỡng kiểm tra của `Logger` thì tên package không chặn sự kiện tại bước xuất file."
+          - id: "B"
+            answer: "Ngưỡng level và Filter của Handler ghi ra file."
+            explanation: "Đúng vì pipeline của JUL kiểm tra lọc hai tầng: sau khi qua `Logger` (và `Filter` của `Logger`), `LogRecord` tiếp tục đi qua `Handler.isLoggable(record)` để kiểm tra `Handler.getLevel()` và `Handler.getFilter()` trước khi format và ghi file."
+          - id: "C"
+            answer: "Thứ tự các class được JVM nạp khi bắt đầu chạy."
+            explanation: "Sai vì thứ tự nạp lớp không quyết định việc `FileHandler` có chấp nhận xuất `LogRecord` hay không."
+          - id: "D"
+            answer: "Độ ưu tiên của thread thực hiện câu lệnh ghi log."
+            explanation: "Sai vì `Thread.getPriority()` chỉ gợi ý lập lịch CPU của OS, không phải bộ lọc ghi `LogRecord` của JUL."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Filter gắn vào Handler của JUL có nhiệm vụ chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự chỉnh level của mọi Logger trong cùng package."
+            explanation: "Sai vì `java.util.logging.Filter` chỉ có phương thức `isLoggable(LogRecord)` trả về boolean chứ không thay đổi cấu hình mức của `Logger`."
+          - id: "B"
+            answer: "Thay thế message bằng tên class tạo LogRecord."
+            explanation: "Sai vì định dạng hay biến đổi nội dung xuất là công việc của `Formatter`, không phải của `Filter`."
+          - id: "C"
+            answer: "Tạo một Formatter mới cho mọi event đến Handler."
+            explanation: "Sai vì `Filter` không khởi tạo hay thay thế `Formatter` trên `Handler`."
+          - id: "D"
+            answer: "Chấp nhận hay loại từng LogRecord tại Handler."
+            explanation: "Đúng vì `Filter.isLoggable(LogRecord)` cho phép kiểm tra chi tiết nội dung, tham số, nguồn hoặc thuộc tính của từng `LogRecord` để quyết định `Handler` có xuất bản ghi đó hay bỏ qua."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Vì sao một event JUL bị ghi hai lần khi Logger có Handler riêng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức WARNING luôn làm JUL xuất cùng LogRecord hai lần."
+            explanation: "Sai vì mức độ nghiêm trọng không tự nhân đôi bản ghi."
+          - id: "B"
+            answer: "Formatter mặc định phát dòng text và dòng JSON riêng."
+            explanation: "Sai vì `SimpleFormatter` chỉ xuất định dạng văn bản một kiểu cho mỗi `Handler`, không phát hai định dạng."
+          - id: "C"
+            answer: "Root Logger tự tạo bản sao khi gặp nhiều thread ghi."
+            explanation: "Sai vì việc đa luồng ghi log không tạo bản sao sự kiện."
+          - id: "D"
+            answer: "Bản ghi còn được chuyển lên các Handler của logger cha."
+            explanation: "Đúng vì mặc định `useParentHandlers` của JUL `Logger` là `true`: sau khi chạy các `Handler` gắn trực tiếp trên logger con, sự kiện tiếp tục lan truyền lên `Logger` cha (thường là `RootLogger` có sẵn `ConsoleHandler`) trừ khi gọi `setUseParentHandlers(false)`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "JUL Formatter có trách nhiệm chính nào trong pipeline logging?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyết định mở và đóng file cho tất cả các Handler."
+            explanation: "Sai vì quản lý luồng I/O, mở/đóng và xoay tệp là nhiệm vụ của `Handler` (như `FileHandler`), không phải `Formatter`."
+          - id: "B"
+            answer: "Thiết lập level tối thiểu cho toàn bộ logger con."
+            explanation: "Sai vì mức tối thiểu được cấu hình trên `Logger` hoặc `Handler`, không nằm ở `Formatter`."
+          - id: "C"
+            answer: "Định dạng LogRecord thành biểu diễn đầu ra."
+            explanation: "Đúng vì `java.util.logging.Formatter` (như `SimpleFormatter` hoặc `XMLFormatter`) chuyển đổi đối tượng `LogRecord` (thời gian, level, message, `Throwable`) thành chuỗi ký tự hoàn chỉnh để `Handler` ghi ra đích."
+          - id: "D"
+            answer: "Quản lý permission của người dùng đọc bản ghi log."
+            explanation: "Sai vì quyền đọc tệp log do hệ điều hành quản lý chứ không do `Formatter`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Cặp mức độ nghiêm trọng JUL nào được sắp theo đúng thứ tự tăng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "WARNING thấp hơn CONFIG, còn CONFIG thấp hơn FINE."
+            explanation: "Sai vì giá trị số trong `java.util.logging.Level` ngược lại: `FINE (500) < CONFIG (700) < INFO (800) < WARNING (900) < SEVERE (1000)`."
+          - id: "B"
+            answer: "SEVERE thấp hơn INFO, còn INFO thấp hơn WARNING."
+            explanation: "Sai vì `SEVERE` là mức nghiêm trọng cao nhất trong các mức chuẩn trên (1000), cao hơn cả `WARNING` (900) và `INFO` (800)."
+          - id: "C"
+            answer: "FINE cao hơn SEVERE, còn SEVERE cao hơn CONFIG."
+            explanation: "Sai vì `FINE` (500) là mức chi tiết gỡ lỗi thấp hơn cả `CONFIG` (700) và `SEVERE` (1000)."
+          - id: "D"
+            answer: "INFO, WARNING, SEVERE theo mức độ tăng dần."
+            explanation: "Đúng vì thứ tự tăng dần giá trị nghiêm trọng trong JUL là `FINEST (300) < FINER (400) < FINE (500) < CONFIG (700) < INFO (800) < WARNING (900) < SEVERE (1000)`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Một Logger JUL có level INFO nhận lời gọi FINE; điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bản FINE bị logger chặn trước khi tới Handler."
+            explanation: "Đúng vì mức hiệu lực của `Logger` là `INFO` (800) lớn hơn `FINE` (500), nên `logger.isLoggable(Level.FINE)` trả về `false` và sự kiện bị loại bỏ ngay tại `Logger` trước khi tạo/gửi `LogRecord` tới bất kỳ `Handler` nào."
+          - id: "B"
+            answer: "FileHandler mức FINE vẫn bắt buộc nhận bản này."
+            explanation: "Sai vì bản ghi chỉ chuyển đến các `Handler` sau khi đã vượt qua ngưỡng kiểm tra ở `Logger` (và ngưỡng ở `Handler` nếu có)."
+          - id: "C"
+            answer: "Logger nâng FINE thành INFO rồi mới gửi xuống đích."
+            explanation: "Sai vì `Logger` không tự thay đổi mức độ nghiêm trọng của sự kiện."
+          - id: "D"
+            answer: "Event đợi trong bộ đệm tới khi level được giảm."
+            explanation: "Sai vì sự kiện không vượt qua ngưỡng level bị bỏ qua ngay lập tức chứ không giữ lại trong bộ đệm chờ."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Với JUL, Supplier<String> trong lời gọi log có lợi ích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trì hoãn dựng message khi mức log không bật."
+            explanation: "Đúng vì các overload như `logger.fine(() -> expensiveBuild())` chỉ gọi `msgSupplier.get()` sau khi kiểm tra `isLoggable(level)` trả `true`, tránh tốn CPU và cấp phát chuỗi khi mức log đó đang tắt."
+          - id: "B"
+            answer: "Buộc message luôn được sinh trước khi xét level."
+            explanation: "Sai vì trái lại, `Supplier<String>` được thiết kế để đánh giá lười (lazy evaluation) sau bước kiểm tra level."
+          - id: "C"
+            answer: "Chuyển mọi lần ghi log sang executor riêng."
+            explanation: "Sai vì `Supplier<String>` vẫn thực thi đồng bộ trên thread gọi nếu `isLoggable` đúng, không tạo cơ chế ghi bất đồng bộ."
+          - id: "D"
+            answer: "Tự thử lại bản ghi nếu Handler gặp lỗi I/O."
+            explanation: "Sai vì `Supplier<String>` chỉ cung cấp chuỗi thông điệp, không quản lý retry I/O của `Handler`."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "SLF4J, parameterized logging, chọn mức log và ghi exception"
+    questions:
+      - index: 0
+        question: "SLF4J đóng vai trò gì trong thiết kế logging Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công cụ tạo file log không cần backend đi kèm."
+            explanation: "Sai vì bản thân `slf4j-api` không ghi log ra file mà chỉ là lớp mặt nạ (facade); cần một provider như Logback, Log4j2 hay `slf4j-simple` để ghi thật."
+          - id: "B"
+            answer: "Bộ Formatter thay thế mọi Handler của JUL trong JVM."
+            explanation: "Sai vì SLF4J là facade độc lập với JUL, không phải lớp con của `Formatter` trong JUL."
+          - id: "C"
+            answer: "SLF4J cung cấp API, provider thực hiện việc ghi log."
+            explanation: "Đúng vì SLF4J (Simple Logging Facade for Java) giúp mã ứng dụng và thư viện chỉ phụ thuộc vào một bộ API thống nhất, tách rời việc lựa chọn và cấu hình backend ghi log (Logback, Log4j2, JUL...) lúc triển khai."
+          - id: "D"
+            answer: "Bộ quản lý appender và rolling policy chung cho mọi backend."
+            explanation: "Sai vì cấu hình appender và rolling policy đặc thù theo từng backend (như `logback.xml` hoặc `log4j2.xml`), SLF4J API không chuẩn hóa phần cấu hình này."
+        correctAnswerId: "C"
+      - index: 1
+        question: "SLF4J 2.x thường phát hiện backend triển khai bằng cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tích mục root Logger trong file logback.xml."
+            explanation: "Sai vì tệp `logback.xml` là cấu hình riêng của Logback sau khi chính Logback provider đã được SLF4J liên kết."
+          - id: "B"
+            answer: "Lấy ConsoleHandler đầu tiên do JUL đã tạo."
+            explanation: "Sai vì SLF4J không tự động gắn vào `ConsoleHandler` của JUL trừ khi dùng provider `slf4j-jdk14`."
+          - id: "C"
+            answer: "ServiceLoader tìm provider trên runtime classpath."
+            explanation: "Đúng vì từ SLF4J 2.0, thay cho cơ chế tìm `StaticLoggerBinder` tĩnh của 1.7, `LoggerFactory` sử dụng chuẩn Java `ServiceLoader` để tải các triển khai `org.slf4j.spi.SLF4JServiceProvider` trên classpath/module-path."
+          - id: "D"
+            answer: "Tìm lớp bất kỳ có tên tận cùng bằng LoggerFactory."
+            explanation: "Sai vì `ServiceLoader` tra cứu file khai báo dịch vụ `META-INF/services/org.slf4j.spi.SLF4JServiceProvider` (hoặc `provides` trong `module-info`), không quét theo tên lớp kết thúc bằng `LoggerFactory`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nếu ứng dụng SLF4J 2.x không có provider hợp lệ, hệ quả thường gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM tự mở file log mặc định trong thư mục chạy."
+            explanation: "Sai vì `slf4j-api` không tự tạo tệp log mặc định trên đĩa."
+          - id: "B"
+            answer: "Javac dừng biên dịch vì thiếu XML cấu hình."
+            explanation: "Sai vì thiếu provider là tình huống xảy ra trên runtime classpath chứ không làm `javac` lỗi biên dịch."
+          - id: "C"
+            answer: "Tự chuyển tất cả event tới syslog trên máy chủ."
+            explanation: "Sai vì SLF4J không gửi log tới syslog khi chưa có backend hỗ trợ."
+          - id: "D"
+            answer: "Cảnh báo và chuyển các lời gọi log sang NOP logger."
+            explanation: "Đúng vì khi không tìm thấy `SLF4JServiceProvider` nào, SLF4J in cảnh báo lên `System.err` (`No SLF4J providers were found. Defaulting to no-operation (NOP) logger implementation`) và âm thầm bỏ qua mọi bản log qua `NOPLogger`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "SLF4J parameterized logging thường dùng placeholder nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ký hiệu %s được diễn giải bằng String.format."
+            explanation: "Sai vì `%s` là cú pháp của `String.format`/`Formatter`; SLF4J dùng `{}` nhanh hơn và chỉ nội suy chuỗi khi mức log được bật."
+          - id: "B"
+            answer: "Dấu hỏi ? dùng cơ chế giống JDBC PreparedStatement."
+            explanation: "Sai vì dấu `?` là tham số vị trí của JDBC SQL, không phải placeholder trong SLF4J."
+          - id: "C"
+            answer: "Cặp ngoặc nhọn {} cho các đối số theo thứ tự."
+            explanation: "Đúng vì SLF4J thay thế tuần tự các cặp `{}` trong mẫu thông điệp bằng các đối số truyền sau (chỉ chuyển đổi `toString()` khi mức log thực sự được bật)."
+          - id: "D"
+            answer: "Biểu thức ${} được shell mở rộng khi runtime chạy."
+            explanation: "Sai vì `${}` thường dùng để nội suy biến cấu hình/lookup trong file cấu hình (như XML Log4j2/Logback), không phải placeholder tham số của API SLF4J."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Đối số logger.debug tạo báo cáo tốn CPU dù DEBUG tắt; nguyên nhân nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SLF4J tính mọi đối số trong Formatter sau khi ghi file."
+            explanation: "Sai vì nếu DEBUG tắt thì sự kiện thậm chí không bao giờ tới tầng Formatter hay Appender."
+          - id: "B"
+            answer: "Appender tự gọi lại phương thức tạo đối số bằng reflection."
+            explanation: "Sai vì tham số được truyền vào theo giá trị tại vị trí gọi hàm chứ Appender không dùng reflection gọi lại."
+          - id: "C"
+            answer: "Biểu thức tạo đối số chạy trước khi gọi logger.debug."
+            explanation: "Đúng vì Java đánh giá tham số theo cơ chế call-by-value (eager evaluation) trước khi thân hàm `logger.debug(...)` chạy; dù parameterized `{}` tránh được nối chuỗi nhưng hàm tính báo cáo vẫn bị gọi trước (nên bọc `if (logger.isDebugEnabled())` hoặc dùng fluent API `logger.atDebug().addArgument(() -> ...)` ở SLF4J 2.x)."
+          - id: "D"
+            answer: "Backend yêu cầu tạo thread mới cho mọi đối số phức tạp."
+            explanation: "Sai vì việc tính toán đối số xảy ra ngay trên caller thread trước khi backend kiểm tra mức log."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Cách ghi exception nào giúp giữ stack trace để chẩn đoán?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truyền Throwable tới Logger để giữ lại stack trace."
+            explanation: "Đúng vì khi truyền `Throwable` làm đối số cuối cùng (ví dụ `logger.error(\"Order {} failed\", orderId, ex)`), SLF4J tách riêng `Throwable` khỏi danh sách `{}` để backend in đầy đủ loại lỗi, thông điệp, stack trace và chuỗi `Caused by`."
+          - id: "B"
+            answer: "Chỉ truyền message của lỗi sau khi gọi getMessage."
+            explanation: "Sai vì `ex.getMessage()` thường ngắn hoặc thậm chí `null` (như `NullPointerException` ở một số trường hợp), làm mất hoàn toàn dòng code và chuỗi nguyên nhân gốc."
+          - id: "C"
+            answer: "Chỉ lưu tên class exception vào metadata context."
+            explanation: "Sai vì chỉ biết tên lớp ngoại lệ mà không có stack trace thì không thể biết lỗi xảy ra ở phương thức và dòng nào."
+          - id: "D"
+            answer: "Chỉ ghi mã HTTP mà API liên quan đã trả về."
+            explanation: "Sai vì mã trạng thái HTTP không mô tả được nguyên nhân nội tại phía Java gây ra ngoại lệ."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Vì sao đặt tên logger theo class hoặc package giúp vận hành tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm log đúng thứ tự các class được nạp vào JVM."
+            explanation: "Sai vì tên logger không sắp xếp hay bảo đảm thứ tự nạp lớp của `ClassLoader`."
+          - id: "B"
+            answer: "Cấu hình level theo package mà không sửa mã nguồn."
+            explanation: "Đúng vì các backend dùng cấu trúc phân cấp theo dấu chấm trên tên logger (ví dụ `com.acme.payment.OrderService`); nhờ đó vận hành có thể bật `DEBUG` riêng cho `com.acme.payment` hoặc giảm nhiễu thư viện bên thứ ba ngay trong file cấu hình/JMX mà không cần sửa code."
+          - id: "C"
+            answer: "Bảo đảm backend khử trùng các event có cùng message."
+            explanation: "Sai vì tên logger chỉ hỗ trợ lọc và phân loại phân cấp, không tự khử trùng bản ghi."
+          - id: "D"
+            answer: "Bắt buộc mọi Logger dùng chung mức INFO cố định."
+            explanation: "Sai vì mục đích chính của phân cấp tên logger là cho phép gán các mức khác nhau theo từng module/package."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Với lỗi validation do request sai định dạng thường xuyên, nên chọn mức log ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi mức ERROR cho mọi lần nhập sai để dễ thống kê."
+            explanation: "Sai vì lỗi do người dùng gửi sai dữ liệu đầu vào là tình huống bình thường của nghiệp vụ (4xx); ghi `ERROR` sẽ làm ngập cảnh báo, che lấp sự cố hệ thống thật (5xx) và kích hoạt on-call sai."
+          - id: "B"
+            answer: "Đánh giá tác động trước khi gán mức ERROR cho lỗi."
+            explanation: "Đúng vì mức `ERROR` dành cho lỗi cần đội ngũ kỹ thuật can thiệp/xử lý bất thường; các lỗi validation thường xuyên từ phía client nên ghi ở `DEBUG` hoặc `INFO`/`WARN` kèm thống kê metrics thay vì gây nhiễu `ERROR`."
+          - id: "C"
+            answer: "Ghi mức TRACE cho mọi lỗi và coi đó là audit đầy đủ."
+            explanation: "Sai vì `TRACE` thường tắt ở production và log lỗi kỹ thuật không thay thế được audit log bảo mật có cấu trúc."
+          - id: "D"
+            answer: "Bỏ toàn bộ log request vì đều là dữ liệu khách gửi."
+            explanation: "Sai vì vẫn cần ghi nhận hợp lý (ở mức thấp hoặc đếm số liệu, tránh lộ dữ liệu nhạy cảm) để theo dõi tỷ lệ lỗi client và chẩn đoán tích hợp."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Cấu hình Logback: Additivity, Appender, Encoder, Rolling và Async"
+    questions:
+      - index: 0
+        question: "Trong Logback, event xuất ở cả appender con và appender cha do cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Encoder ghi event thành cả text và JSON theo mặc định."
+            explanation: "Sai vì một `Encoder` chỉ chuyển đổi `ILoggingEvent` sang một định dạng luồng byte duy nhất."
+          - id: "B"
+            answer: "Logback phát sinh hai lần mọi thông điệp có mức INFO."
+            explanation: "Sai vì Logback không nhân đôi sự kiện theo mức log."
+          - id: "C"
+            answer: "Root Logger tự nhân event cho mỗi thread đang chạy."
+            explanation: "Sai vì số lượng thread không làm nhân bản một sự kiện log đơn lẻ."
+          - id: "D"
+            answer: "Additivity khiến event tiếp tục qua các Logger cha."
+            explanation: "Đúng vì mặc định `additivity=\"true\"` trên mọi `<logger>` trong Logback: sự kiện sau khi ghi vào appender của logger con sẽ tiếp tục chuyển lên appender của các logger tổ tiên (bao gồm `root`), gây ghi lặp nếu không đặt `additivity=\"false\"`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Appender và Encoder của Logback khác nhau chủ yếu ở vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Encoder chọn file đích, còn Appender chỉ tính level."
+            explanation: "Sai vì vai trò đã bị hoán đổi: `Appender` mới là thành phần quản lý đích xuất dữ liệu."
+          - id: "B"
+            answer: "Appender chọn đích, Encoder tạo byte đầu ra."
+            explanation: "Đúng vì `Appender` (như `ConsoleAppender`, `RollingFileAppender`) chịu trách nhiệm gửi sự kiện đến đích (console, file, socket), còn `Encoder` chịu trách nhiệm chuyển `ILoggingEvent` thành mảng byte để ghi vào `OutputStream` của appender."
+          - id: "C"
+            answer: "Appender sửa message, còn Encoder quản lý tên logger."
+            explanation: "Sai vì định dạng message thuộc phần việc của `Encoder`/`Layout`, không phải `Appender`."
+          - id: "D"
+            answer: "Encoder tạo LogEvent, còn Appender cấp phát thread."
+            explanation: "Sai vì `Logger` tạo sự kiện log chứ không phải `Encoder`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "PatternLayoutEncoder hỗ trợ nhu cầu nào trong Logback?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh requestId giống nhau xuyên nhiều dịch vụ phân tán."
+            explanation: "Sai vì sinh và truyền `requestId` qua HTTP/messaging là việc của tầng ứng dụng/tracing kết hợp MDC; `PatternLayoutEncoder` chỉ đọc giá trị MDC như `%X{requestId}` để in ra."
+          - id: "B"
+            answer: "Định dạng thời gian, level, thread cùng message."
+            explanation: "Đúng vì `PatternLayoutEncoder` dùng chuỗi mẫu (như `%d{ISO8601} %-5level [%thread] %logger - %msg%n`) để định dạng các trường của `ILoggingEvent` thành văn bản có cấu trúc đọc được."
+          - id: "C"
+            answer: "Đổi mức log dựa trên lượng CPU đang dùng trong JVM."
+            explanation: "Sai vì `PatternLayoutEncoder` chỉ định dạng bản ghi chứ không giám sát CPU hay thay đổi log level."
+          - id: "D"
+            answer: "Phân quyền đọc file theo danh tính người gửi request."
+            explanation: "Sai vì phân quyền đọc tệp log do hệ điều hành/nền tảng lưu trữ quyết định."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Logback cần xoay file mỗi ngày và giữ lịch sử giới hạn; nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rolling policy theo ngày và giới hạn file lưu giữ."
+            explanation: "Đúng vì `RollingFileAppender` với `TimeBasedRollingPolicy` (dùng mẫu `%d{yyyy-MM-dd}`, thiết lập `maxHistory` và `totalSizeCap`) tự động xoay file mới mỗi ngày, nén file cũ (`.gz`) và xóa lịch sử quá hạn."
+          - id: "B"
+            answer: "Một Logger mới được tạo mỗi ngày trong class nghiệp vụ."
+            explanation: "Sai vì tên `Logger` gắn với thành phần mã nguồn, không dùng để tạo hay xoay tệp vật lý theo ngày."
+          - id: "C"
+            answer: "Pattern encoder tự đổi tên file sau khi sinh timestamp."
+            explanation: "Sai vì `Encoder` chỉ định dạng nội dung bên trong từng dòng log, không đổi tên tệp hay dọn file cũ."
+          - id: "D"
+            answer: "Một MDC key chứa ngày để appender tự xóa file cũ."
+            explanation: "Sai vì MDC lưu ngữ cảnh theo từng thread cho nội dung log, không điều khiển vòng đời xóa tệp lịch sử."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn xoay file theo cả dung lượng và thời gian, cần xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một Formatter khác nhau cho mỗi tên thread ứng dụng."
+            explanation: "Sai vì `Formatter` không quản lý kích thước hay chu kỳ thời gian của tệp log."
+          - id: "B"
+            answer: "Một Logger mới khi request đầu ngày được xử lý."
+            explanation: "Sai vì việc tạo `Logger` mới không xoay tệp theo dung lượng hay thời gian."
+          - id: "C"
+            answer: "Rolling policy gộp ngưỡng size và mốc thời gian."
+            explanation: "Đúng vì Logback cung cấp `SizeAndTimeBasedRollingPolicy` kết hợp cả mẫu ngày `%d{yyyy-MM-dd}` với chỉ số phần `%i` và `maxFileSize`, giúp xoay file ngay khi hết ngày hoặc khi kích thước vượt ngưỡng (kèm `maxHistory` và `totalSizeCap`)."
+          - id: "D"
+            answer: "Một MDC key ghi số byte đã truyền đến collector."
+            explanation: "Sai vì MDC không đo dung lượng tệp trên đĩa hay kích hoạt xoay file."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi dùng Logback AsyncAppender, yếu tố nào quyết định hành vi dưới tải lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi Formatter luôn ghi trên chính thread gọi log."
+            explanation: "Sai vì `AsyncAppender` đẩy `ILoggingEvent` vào hàng đợi và chuyển việc gọi các appender con (cùng Encoder/Formatter) sang worker thread nền."
+          - id: "B"
+            answer: "Queue, cách phản ứng khi đầy và xả log lúc dừng."
+            explanation: "Đúng vì cần cấu hình kích thước `queueSize`, chính sách `discardingThreshold` / `neverBlock` (chặn caller hay chấp nhận bỏ bớt log mức thấp khi đầy hàng đợi) và `maxFlushTime` để xả nốt sự kiện khi shutdown."
+          - id: "C"
+            answer: "MDC tự biến mất trước khi event được đẩy vào queue."
+            explanation: "Sai vì `AsyncAppender` gọi `prepareForDeferredProcessing()` để sao chép bản chụp MDC vào `ILoggingEvent` trước khi đưa vào queue."
+          - id: "D"
+            answer: "Mọi sự kiện được lưu bền dù process bị dừng đột ngột."
+            explanation: "Sai vì hàng đợi của `AsyncAppender` nằm trong bộ nhớ RAM (in-memory blocking queue); nếu tiến trình bị `SIGKILL` hoặc crash đột ngột thì các sự kiện chưa xả xuống đĩa sẽ mất."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Logger bật DEBUG nhưng appender chỉ nhận WARN; chuyện gì xảy ra với debug event?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Appender tự nâng DEBUG thành WARN để bảo toàn sự kiện."
+            explanation: "Sai vì bộ lọc tại appender không làm thay đổi mức độ nghiêm trọng của bản ghi."
+          - id: "B"
+            answer: "Cấu hình Logger luôn bỏ qua mọi mức filter tại appender."
+            explanation: "Sai vì filter gắn trên từng appender (như `ThresholdFilter`) chạy độc lập sau bước lọc ở `Logger`."
+          - id: "C"
+            answer: "Appender có thể chặn DEBUG dù Logger đã bật mức đó."
+            explanation: "Đúng vì lọc theo mức ở `Logger` chỉ là bước đầu; khi sự kiện tới appender có `ThresholdFilter` mức `WARN`, sự kiện `DEBUG` bị appender này từ chối ghi (trong khi một appender khác không có ngưỡng này vẫn có thể ghi được)."
+          - id: "D"
+            answer: "Event sẽ chờ cho tới khi appender hạ ngưỡng xuống DEBUG."
+            explanation: "Sai vì sự kiện bị filter từ chối sẽ bị loại bỏ ngay chứ không xếp hàng chờ."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Logback có hai appender cùng nhận một event; kết quả thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ appender nhanh nhất được phép ghi mỗi LogEvent."
+            explanation: "Sai vì Logback duyệt tuần tự tất cả các appender gắn với logger (và cha nếu `additivity=true`) để gửi sự kiện tới mọi appender phù hợp."
+          - id: "B"
+            answer: "Logback luôn báo lỗi nếu một Logger có hai đích ghi."
+            explanation: "Sai vì gắn nhiều appender (ví dụ vừa ghi `STDOUT` vừa ghi `FILE` hoặc `ERROR_FILE`) là mô hình sử dụng rất phổ biến trong Logback."
+          - id: "C"
+            answer: "Các appender có thể ghi một bản cho cùng một event."
+            explanation: "Đúng vì mỗi appender nhận bản sao/tham chiếu `ILoggingEvent` riêng và xuất một bản ghi ra đích của mình (nếu vượt qua filter của chính appender đó)."
+          - id: "D"
+            answer: "Hai appender bắt buộc dùng chung đúng một file đích."
+            explanation: "Sai vì hai `FileAppender` không nên trỏ vào cùng một tệp vật lý (trừ chế độ prudent rất hạn chế), thông thường mỗi appender ghi ra một đích khác nhau."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Log4j2, Marker, Bridge và xử lý xung đột provider"
+    questions:
+      - index: 0
+        question: "Log4j2 AsyncLogger đem lại đánh đổi vận hành nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách I/O khỏi caller nhưng vẫn phải quản lý queue."
+            explanation: "Đúng vì `AsyncLogger` (dùng LMAX Disruptor ring buffer) giảm mạnh độ trễ và tăng thông lượng cho thread nghiệp vụ nhờ đẩy I/O sang thread nền, nhưng vẫn đòi hỏi cấu hình kích thước ring buffer, chính sách khi đầy (`AsyncQueueFullPolicy`), và shutdown hook xả log."
+          - id: "B"
+            answer: "Mọi event luôn bền vững ngay khi đã vào queue của logger."
+            explanation: "Sai vì ring buffer nằm trong bộ nhớ; nếu JVM chết đột ngột trước khi thread tiêu thụ ghi xuống đĩa/mạng thì các sự kiện còn trong buffer vẫn có thể mất."
+          - id: "C"
+            answer: "Mọi bản ghi từ nhiều tiến trình được sắp xếp toàn cục."
+            explanation: "Sai vì ring buffer của `AsyncLogger` chỉ hoạt động trong phạm vi một tiến trình JVM chứ không sắp xếp xuyên nhiều tiến trình."
+          - id: "D"
+            answer: "Không còn cần cấu hình appender hoặc chính sách ghi."
+            explanation: "Sai vì `AsyncLogger` vẫn phải định tuyến sự kiện tới các `Appender` và tuân thủ chiến lược xoay file/xử lý lỗi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Log4j2 ThreadContext thường chứa dạng dữ liệu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã bytecode của class đang gọi phương thức ghi log."
+            explanation: "Sai vì `ThreadContext` lưu các cặp khóa-giá trị ngữ cảnh (map/stack) do ứng dụng đặt, không lưu bytecode lớp."
+          - id: "B"
+            answer: "Metadata request như requestId được gắn vào LogEvent."
+            explanation: "Đúng vì `ThreadContext` trong Log4j2 (tương ứng với MDC/NDC của SLF4J) lưu trữ dữ liệu theo luồng như `requestId`, `userId`, `tenantId` để tự động đính kèm vào mọi `LogEvent` sinh ra trên luồng đó."
+          - id: "C"
+            answer: "Danh sách FileHandler JUL được đăng ký trong JVM."
+            explanation: "Sai vì `ThreadContext` không quản lý các `Handler` của `java.util.logging`."
+          - id: "D"
+            answer: "Chứng chỉ TLS được tự động sinh cho mỗi bản ghi log."
+            explanation: "Sai vì `ThreadContext` chỉ là bản đồ/ngăn xếp ngữ cảnh gắn với thread, không sinh chứng chỉ TLS."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Ứng dụng muốn log JSON truy vấn được bằng Log4j2; cách thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép chuỗi tự do có dấu ngoặc rồi coi là JSON hợp lệ."
+            explanation: "Sai vì nối chuỗi thủ công dễ vỡ định dạng JSON khi dữ liệu chứa dấu ngoặc kép `\"`, ký tự xuống dòng `\\n` hoặc ký tự điều khiển chưa escape."
+          - id: "B"
+            answer: "Structured layout và schema cho từng trường dữ liệu."
+            explanation: "Đúng vì dùng layout có cấu trúc chính thống của Log4j2 (như `JsonTemplateLayout`) bảo đảm escape JSON chuẩn xác và giữ nhất quán tên/kiểu dữ liệu cho từng trường khi truy vấn tập trung."
+          - id: "C"
+            answer: "Đổi file .log thành .json và giữ nguyên formatter text."
+            explanation: "Sai vì đổi phần mở rộng tệp không biến các dòng text tự do thành đối tượng JSON hợp lệ để parser phân tích."
+          - id: "D"
+            answer: "Bỏ level và timestamp, chỉ xuất nội dung message."
+            explanation: "Sai vì lược bỏ `timestamp` và `level` làm mất các trường quan trọng nhất để lọc, sắp xếp và cảnh báo sự cố."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Log4j2 Filter gắn với một appender có thể thực hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay tên class của method đang gọi logger trên JVM."
+            explanation: "Sai vì `Filter` trong Log4j2 đánh giá `LogEvent` để trả về `ACCEPT`, `DENY`, hoặc `NEUTRAL`, không chỉnh sửa tên lớp trong stack frame JVM."
+          - id: "B"
+            answer: "Buộc thay provider SLF4J cho toàn bộ classpath chạy."
+            explanation: "Sai vì lựa chọn provider SLF4J diễn ra lúc khởi tạo `LoggerFactory` thông qua `ServiceLoader`, không thể đổi từ một `Filter` của Log4j2."
+          - id: "C"
+            answer: "Áp dụng một Layout JSON chung cho các appender đang chạy."
+            explanation: "Sai vì `Layout` được cấu hình trực tiếp bên trong từng `Appender`, không do `Filter` áp đặt sang appender khác."
+          - id: "D"
+            answer: "Cho phép hoặc chặn LogEvent tại appender đó."
+            explanation: "Đúng vì khi gắn `Filter` (như `ThresholdFilter`, `MarkerFilter`, `ThreadContextMapFilter`) vào một `Appender`, Log4j2 chỉ cho phép ghi sự kiện tại appender đó nếu kết quả lọc không phải `DENY`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Marker trong SLF4J/Log4j2 có ích trong tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế Throwable bằng mã lỗi chỉ có trong MDC."
+            explanation: "Sai vì `Marker` là thẻ gắn lên từng sự kiện log, không thay thế đối tượng `Throwable` mang stack trace."
+          - id: "B"
+            answer: "Tự tạo traceId hợp lệ và truyền qua mọi network hop."
+            explanation: "Sai vì `Marker` không sinh `traceId` hay truyền ngữ cảnh qua mạng HTTP/gRPC."
+          - id: "C"
+            answer: "Bảo đảm một sự kiện chỉ được ghi một lần trong JVM."
+            explanation: "Sai vì `Marker` không phải bộ lọc khử trùng sự kiện."
+          - id: "D"
+            answer: "Nhãn giúp backend phân loại, lọc hoặc định tuyến event."
+            explanation: "Đúng vì gắn `Marker` (ví dụ `SECURITY_AUDIT`, `SQL`, `BILLING`) lên lời gọi log cho phép `MarkerFilter` trong Logback/Log4j2 định tuyến sự kiện sang appender riêng (như file audit) hoặc bật/tắt nhóm log độc lập với tên class."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Log4j2 ghi event ở appender logger con và logger cha; cần xem cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số placeholder trong message được cung cấp bởi caller."
+            explanation: "Sai vì số lượng placeholder `{}` chỉ ảnh hưởng nội suy thông điệp chứ không nhân đôi số appender nhận sự kiện."
+          - id: "B"
+            answer: "Additivity và cấu hình appender của Logger cha."
+            explanation: "Đúng vì giống Logback, các `<Logger>` trong Log4j2 mặc định có `additivity=\"true\"`, khiến `LogEvent` lan truyền lên cả `Logger` cha (`Root`) và ghi thêm một lần ở các appender của cha."
+          - id: "C"
+            answer: "Thời điểm bytecode class gọi Logger được JVM biên dịch."
+            explanation: "Sai vì biên dịch JIT hay nạp lớp không liên quan đến việc nhân đôi bản ghi giữa hai appender."
+          - id: "D"
+            answer: "Thứ tự ánh xạ placeholder vào message của lời gọi Logger."
+            explanation: "Sai vì thứ tự đối số chỉ quyết định chuỗi nội suy cuối cùng."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi chuyển bản ghi JUL vào SLF4J bằng bridge, cấu hình nào cần tránh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai bridge ngược chiều có thể tạo vòng lặp log."
+            explanation: "Đúng vì nếu vừa cài `jul-to-slf4j` (đẩy JUL sang SLF4J) vừa gắn `slf4j-jdk14` (SLF4J đẩy lại về JUL), mỗi sự kiện log sẽ chạy vòng tròn vô hạn dẫn đến `StackOverflowError` hoặc treo hệ thống."
+          - id: "B"
+            answer: "Bridge JUL sang SLF4J cùng một provider được hỗ trợ."
+            explanation: "Sai vì định tuyến JUL sang SLF4J kết hợp với một provider đích hợp lệ (như Logback qua `logback-classic` hay Log4j2 qua `log4j-slf4j2-impl`) là mô hình chuẩn cần dùng."
+          - id: "C"
+            answer: "Kiểm tra ánh xạ mức log giữa JUL và backend đích."
+            explanation: "Sai vì đối chiếu mapping mức độ (`FINE -> DEBUG`, `SEVERE -> ERROR`) là việc nên làm để không sót log."
+          - id: "D"
+            answer: "Kiểm tra duplication khi các Handler cũ vẫn tồn tại."
+            explanation: "Sai vì gỡ `ConsoleHandler` mặc định của JUL (`SLF4JBridgeHandler.removeHandlersForRootLogger()`) trước khi cài bridge là bước đúng cần thực hiện để tránh in trùng."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Ứng dụng vô tình có hai SLF4J 2.x provider trên classpath; nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mặc định gửi mỗi event tới cả hai backend để tăng dự phòng."
+            explanation: "Sai vì SLF4J chỉ liên kết với một provider duy nhất khi khởi động và in cảnh báo nhiều provider tìm thấy trên classpath."
+          - id: "B"
+            answer: "Hạ mọi mức log xuống WARN để tự xử lý việc chọn provider."
+            explanation: "Sai vì đổi log level không loại bỏ xung đột dependency trên classpath."
+          - id: "C"
+            answer: "Giữ một provider sau khi đã kiểm tra xung đột."
+            explanation: "Đúng vì cần rà soát cây phụ thuộc (Maven/Gradle dependency tree), loại trừ (`exclude`) provider thừa do thư viện kéo theo và chỉ giữ đúng một provider SLF4J duy nhất để hành vi logging nhất quán."
+          - id: "D"
+            answer: "Xóa mọi appender vì facade tự chuyển sang System.out."
+            explanation: "Sai vì xóa cấu hình appender không giải quyết xung đột provider và làm mất đầu ra log mong muốn."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "MDC, ThreadContext, bất đồng bộ, virtual threads và correlation ID"
+    questions:
+      - index: 0
+        question: "Thread pool tái sử dụng thread và MDC còn userId từ request trước; cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên MDC vì cùng thread phải phục vụ đúng một user."
+            explanation: "Sai vì thread pool tái sử dụng cùng một worker thread cho nhiều request của các user khác nhau kế tiếp nhau."
+          - id: "B"
+            answer: "Tạo Logger mới mỗi request để tự reset metadata thread."
+            explanation: "Sai vì MDC lưu trong `ThreadLocal` gắn với thread chứ không gắn với đối tượng `Logger`; tạo `Logger` mới không xóa MDC và còn gây tốn bộ nhớ."
+          - id: "C"
+            answer: "Đưa userId vào tên file để không cần làm sạch MDC."
+            explanation: "Sai vì không dọn MDC sẽ làm các bản ghi log về sau gắn nhầm `userId` của request trước đó."
+          - id: "D"
+            answer: "Xóa hoặc khôi phục MDC khi tác vụ kết thúc, kể cả lỗi."
+            explanation: "Đúng vì bắt buộc phải dọn hoặc khôi phục snapshot MDC trong khối `finally` (hoặc `try (MDC.MDCCloseable ...)`) ngay khi kết thúc xử lý request/task để không rò rỉ ngữ cảnh sang request tiếp theo trên cùng thread."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi CompletableFuture chuyển sang executor khác, MDC thường cần xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MDC tự đồng bộ mọi thread mà không cần thao tác nào."
+            explanation: "Sai vì MDC dùng `ThreadLocal` nên không tự động lan truyền sang thread khác của `ForkJoinPool` hay `ExecutorService`."
+          - id: "B"
+            answer: "Truyền context sang executor, khôi phục sau tác vụ."
+            explanation: "Đúng vì cần chụp bản đồ ngữ cảnh (`MDC.getCopyOfContextMap()`) ở luồng gọi trước khi submit, thiết lập lại (`MDC.setContextMap`) trong wrapper khi task chạy trên thread đích và khôi phục/xóa lại trong `finally`."
+          - id: "C"
+            answer: "Chỉ đổi tên thread để MDC hiện diện ở callback mới."
+            explanation: "Sai vì `Thread.setName` không sao chép dữ liệu `ThreadLocal` của MDC sang thread thực thi callback."
+          - id: "D"
+            answer: "Gọi Thread.sleep cho tới khi metadata tự chuyển qua."
+            explanation: "Sai vì tạm dừng thread không làm `ThreadLocal` tự di chuyển giữa các thread."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Dùng MDC với virtual threads cần lưu ý điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi virtual thread tự chia sẻ context của request khác."
+            explanation: "Sai vì mỗi virtual thread có không gian `ThreadLocal` tách biệt với các virtual thread khác chứ không tự dùng chung."
+          - id: "B"
+            answer: "MDC bị vô hiệu hóa trên tất cả virtual threads."
+            explanation: "Sai vì virtual thread vẫn hỗ trợ `ThreadLocal` (và từ Java 21+ còn có `ScopedValue`), nên MDC vẫn hoạt động nếu thiết lập đúng trên từng virtual thread."
+          - id: "C"
+            answer: "Mỗi virtual thread tự tạo trace ID dùng xuyên mạng."
+            explanation: "Sai vì virtual thread không tự động sinh hay truyền distributed trace ID."
+          - id: "D"
+            answer: "Thiết lập context cho đúng virtual thread và vòng đời tác vụ."
+            explanation: "Đúng vì khi tách nhiều tác vụ con sang các virtual thread mới (như structured concurrency/executor), ngữ cảnh MDC không tự chuyển trừ khi được sao chép/truyền vào từng virtual thread (hoặc dùng cơ chế kế thừa/context propagation phù hợp) và dọn sạch theo vòng đời tác vụ; đồng thời cần chú ý tránh appender gây pinning carrier thread."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Ứng dụng kết hợp JUL, SLF4J và Log4j2; giả định nào cần tránh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả định cả ba thư viện có một MDC chung mặc định."
+            explanation: "Đúng vì JUL thậm chí không có MDC chuẩn tích hợp sẵn, còn SLF4J `MDC` và Log4j2 `ThreadContext` là hai API riêng biệt (chỉ đồng bộ khi cấu hình đúng provider/adapter SLF4J->Log4j2); giả định chúng tự dùng chung sẽ làm mất trường ngữ cảnh."
+          - id: "B"
+            answer: "Mỗi hệ thống có cách ghi metadata ngữ cảnh riêng."
+            explanation: "Sai vì đây là nhận thức đúng cần nắm, không phải giả định sai cần tránh."
+          - id: "C"
+            answer: "Cần kiểm tra bridge khi nhiều backend cùng được dùng."
+            explanation: "Sai vì kiểm tra bridge giữa các framework là thực hành đúng cần làm."
+          - id: "D"
+            answer: "Context được dọn khi vòng đời tác vụ kết thúc."
+            explanation: "Sai vì đây là kỷ luật cần thực hiện để tránh rò rỉ dữ liệu giữa các tác vụ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Một request đi qua nhiều service; chính sách correlation ID nào tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ ID từ biên hoặc tạo mới, rồi chuyển tới các service."
+            explanation: "Đúng vì cổng biên (gateway/ingress) giữ lại correlation ID hợp lệ từ header đến (hoặc sinh mới nếu chưa có/không tin cậy), lưu vào MDC để gắn mọi bản ghi log và tiếp tục đính kèm vào lời gọi outbound (HTTP/message) tới các service phía sau."
+          - id: "B"
+            answer: "Mỗi service tự tạo ID khác mà không cần quan hệ liên kết."
+            explanation: "Sai vì nếu mỗi service tự tạo ID độc lập không liên kết thì không thể truy vết cùng một request xuyên suốt các service."
+          - id: "C"
+            answer: "Dùng hashCode của Logger làm ID cho toàn hệ thống."
+            explanation: "Sai vì `Logger` là singleton dùng chung cho mọi request nên `hashCode()` của nó giống nhau với tất cả người dùng."
+          - id: "D"
+            answer: "Ghép các log chỉ dựa trên timestamp phát sinh gần nhau."
+            explanation: "Sai vì dưới tải đồng thời và lệch đồng hồ giữa các máy chủ, hàng nghìn request chạy song song cùng thời điểm nên không thể phân biệt chỉ bằng timestamp."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi đã có distributed tracing, trường nào thường nối log với trace?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên class Logger và số ký tự trong từng message."
+            explanation: "Sai vì hai thông tin này không định danh duy nhất một request hay span trong hệ thống phân tán."
+          - id: "B"
+            answer: "Request ID cục bộ và tên Logger ở mỗi service."
+            explanation: "Sai vì ID cục bộ riêng lẻ ở mỗi service không tự nối trực tiếp vào cây trace/span phân tán."
+          - id: "C"
+            answer: "Trace ID và span ID theo đúng context hiện hành của request."
+            explanation: "Đúng vì chèn `traceId` và `spanId` (ví dụ chuẩn W3C Trace Context qua OpenTelemetry vào MDC) cho phép công cụ quan sát liên kết ngay từ một span bị chậm/lỗi sang toàn bộ dòng log của span đó và ngược lại."
+          - id: "D"
+            answer: "Mức nghiêm trọng cao nhất được cấu hình ở backend."
+            explanation: "Sai vì mức log cấu hình tĩnh không thể liên kết log với một trace cụ thể."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Structured logging, timestamp, sampling và kiểm soát chi phí"
+    questions:
+      - index: 0
+        question: "Schema structured logging nên quản lý tên trường ổn định vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để không cần mức log hoặc filter ở bất kỳ backend nào."
+            explanation: "Sai vì vẫn cần mức log (`INFO`, `WARN`, `ERROR`) và bộ lọc để kiểm soát lượng dữ liệu phát ra."
+          - id: "B"
+            answer: "Để collector tự giải mã mọi bí mật chứa trong message."
+            explanation: "Sai vì bí mật không được phép đưa vào log chứ không dựa vào schema để collector giải mã."
+          - id: "C"
+            answer: "Để JVM tự ghi các request theo đúng thứ tự nghiệp vụ."
+            explanation: "Sai vì tên trường schema không điều khiển thứ tự thực thi thread của JVM."
+          - id: "D"
+            answer: "Để dashboard và truy vấn ổn định khi message thay đổi."
+            explanation: "Đúng vì khi dữ liệu được tách thành các trường có tên và kiểu nhất quán (như `orderId`, `httpStatus`, `durationMs`), các truy vấn tìm kiếm, cảnh báo và dashboard vẫn hoạt động bền vững kể cả khi câu chữ mô tả trong `message` được chỉnh sửa."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một trường latencyMs được ghi là chuỗi JSON; rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Collector chắc chắn chuyển chuỗi thành số millisecond."
+            explanation: "Sai vì nhiều hệ thống thu thập giữ nguyên kiểu dữ liệu JSON hoặc từ chối index (mapping conflict) nếu một index trước đó quy định kiểu số hay kiểu chuỗi."
+          - id: "B"
+            answer: "Trường được tự động xem thành severity của sự kiện."
+            explanation: "Sai vì tên trường `latencyMs` không bị hiểu nhầm thành mức độ nghiêm trọng (`level`/`severity`)."
+          - id: "C"
+            answer: "Mọi giá trị sẽ được sắp theo timestamp của request."
+            explanation: "Sai vì kiểu dữ liệu của trường `latencyMs` không làm thay đổi cách sắp xếp theo `timestamp`."
+          - id: "D"
+            answer: "Tính toán và phân vị khó hoặc sai do mất kiểu số."
+            explanation: "Đúng vì khi lưu `\"latencyMs\": \"120\"` dưới dạng string, hệ thống lưu trữ khó thực hiện phép cộng, trung bình, lọc phạm vi `> 500` hoặc tính phân vị p95/p99, thậm chí sắp xếp theo thứ tự từ điển (`\"90\" > \"120\"`) dẫn tới kết quả sai."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Event phát sinh trước lúc collector nhận khá lâu; cần phân biệt gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian event xảy ra và thời gian ingest vào hệ log."
+            explanation: "Đúng vì khi có trễ mạng, retry hoặc buffer cục bộ, thời điểm sự kiện thực sự xảy ra tại ứng dụng (`eventTimestamp`) có thể lệch xa thời điểm collector/index tiếp nhận (`ingestTimestamp`); phân biệt hai mốc này giúp điều tra đúng trình tự sự cố."
+          - id: "B"
+            answer: "Thời gian ingest luôn chính là lúc nghiệp vụ kết thúc."
+            explanation: "Sai vì nếu agent thu log chậm hoặc mất kết nối tạm thời rồi gửi bù thì thời gian ingest có thể trễ hơn rất nhiều so với lúc nghiệp vụ chạy."
+          - id: "C"
+            answer: "Thứ tự trong file thay thế được mọi trường timestamp."
+            explanation: "Sai vì khi gộp log từ nhiều node hoặc chạy bất đồng bộ, thứ tự dòng không cho biết thời gian thực của sự kiện."
+          - id: "D"
+            answer: "Thread ID cho biết chính xác thời điểm event phát sinh."
+            explanation: "Sai vì Thread ID chỉ định danh luồng thực thi chứ không mang thông tin thời gian."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Log từ nhiều múi giờ cần chọn quy ước timestamp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ timezone vì collector luôn đoán đúng theo vị trí host."
+            explanation: "Sai vì thiếu offset/timezone khi chạy đa vùng địa lý hoặc container đặt UTC/giờ địa phương khác nhau sẽ làm collector hiểu sai thời điểm thực tế."
+          - id: "B"
+            answer: "Ghi timezone rõ ràng và chuẩn hóa khi phân tích truy vấn."
+            explanation: "Đúng vì sử dụng chuẩn ISO-8601 kèm múi giờ rõ ràng (tốt nhất là chuẩn hóa về UTC kết thúc bằng `Z` hoặc kèm offset `+07:00`) giúp đối chiếu chính xác các sự kiện từ nhiều máy chủ ở nhiều khu vực khác nhau."
+          - id: "C"
+            answer: "Dùng giờ local không offset làm chuẩn chung của hệ thống."
+            explanation: "Sai vì giờ địa phương không kèm offset gây trùng giờ khi đổi giờ tiết kiệm ánh sáng (DST) và lệch múi giờ giữa các cụm máy chủ."
+          - id: "D"
+            answer: "Chỉ ghi ngày, bỏ giờ để tránh nhầm thời điểm trong ngày."
+            explanation: "Sai vì thiếu giờ-phút-giây-mili giây thì không thể sắp xếp hay phân tích sự cố theo thời gian."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Endpoint phát rất nhiều DEBUG event; giải pháp chi phí nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sampling tùy ý cả audit bắt buộc để giảm dung lượng."
+            explanation: "Sai vì bản ghi audit mang tính tuân thủ/bảo mật không được phép lấy mẫu bỏ bớt tùy tiện."
+          - id: "B"
+            answer: "Nâng DEBUG thành ERROR để hệ thống tự lọc bớt."
+            explanation: "Sai vì nâng lên `ERROR` không giảm được lưu lượng mà còn gây báo động giả."
+          - id: "C"
+            answer: "Ghi cùng event vào nhiều appender để không bỏ sót."
+            explanation: "Sai vì nhân bản sang nhiều appender chỉ làm tăng gấp bội chi phí lưu trữ và I/O."
+          - id: "D"
+            answer: "Lấy mẫu debug, giữ thống kê tổng hợp có ý nghĩa."
+            explanation: "Đúng vì ở production có thể tắt hoặc lấy mẫu (sampling theo tỷ lệ/rate limit) các bản ghi `DEBUG` lưu lượng cao, đồng thời dùng metrics (counter/histogram) để giữ số liệu tổng hợp chính xác mà không đội chi phí log."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trường nào làm metrics label tăng cardinality mạnh nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng mã loại lỗi trong một tập hữu hạn làm nhãn."
+            explanation: "Sai vì tập mã lỗi hữu hạn (vài chục đến vài trăm giá trị) tạo số chuỗi thời gian nhỏ và kiểm soát được."
+          - id: "B"
+            answer: "Dùng tên môi trường dev hoặc prod làm nhãn."
+            explanation: "Sai vì số lượng môi trường rất nhỏ và cố định (cardinality cực thấp)."
+          - id: "C"
+            answer: "Dùng requestId riêng từng request làm nhãn lâu dài."
+            explanation: "Đúng vì `requestId` (cũng như `userId`, UUID, timestamp) có số lượng giá trị không giới hạn (unbounded cardinality); đưa vào label của hệ thống metrics sẽ làm bùng nổ số lượng time series gây tràn RAM và sập backend metrics (nên giữ `requestId` trong log/trace thay vì metrics label)."
+          - id: "D"
+            answer: "Dùng tên service ổn định do cấu hình quản lý."
+            explanation: "Sai vì danh sách service trong hệ thống tương đối nhỏ và ổn định."
+        correctAnswerId: "C"
+  - groupID: 7
+    groupName: "Bảo vệ dữ liệu nhạy cảm, audit log và vận hành pipeline tập trung"
+    questions:
+      - index: 0
+        question: "Trước khi đưa event có token vào pipeline log, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đợi collector lưu rồi chỉ ẩn token trên dashboard."
+            explanation: "Sai vì token gốc đã bị ghi xuống đĩa cục bộ, truyền qua mạng và lưu trữ trong backend log; bất kỳ ai truy cập dữ liệu thô hoặc hệ thống lưu trữ đều đọc được."
+          - id: "B"
+            answer: "Đưa token vào MDC vì JSON layout tự mã hóa mọi key."
+            explanation: "Sai vì JSON layout xuất nguyên giá trị chuỗi từ MDC ra log chứ không tự động mã hóa hay che bí mật."
+          - id: "C"
+            answer: "Chỉ ghi token ở TRACE vì mức này không thể bị lưu."
+            explanation: "Sai vì khi bật `TRACE` để gỡ lỗi, các tệp/collector vẫn lưu toàn bộ nội dung phát ra."
+          - id: "D"
+            answer: "Che hoặc giảm dữ liệu nhạy cảm trước khi ghi vào sink."
+            explanation: "Đúng vì nguyên tắc an toàn là lọc/che (mask/redact, ví dụ chỉ giữ 4 ký tự cuối hoặc bỏ hẳn) thông tin xác thực, token, dữ liệu cá nhân ngay tại nguồn ứng dụng trước khi đẩy vào appender/sink."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi debug lỗi xác thực, chính sách với password/API key nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi nguyên secret trong TRACE rồi xóa MDC khi xong."
+            explanation: "Sai vì xóa MDC sau lời gọi không xóa được dòng log chứa secret đã xuất ra file hoặc gửi tới collector trước đó."
+          - id: "B"
+            answer: "Không ghi giá trị gốc ngay cả khi DEBUG được bật."
+            explanation: "Đúng vì mật khẩu, khóa riêng và API key không bao giờ được phép xuất hiện ở dạng nguyên bản trong log ở bất kỳ mức nào; chỉ nên ghi nhận trạng thái thất bại, mã lỗi hoặc định danh an toàn."
+          - id: "C"
+            answer: "Đổi secret thành Base64 để được xem là đã bảo mật."
+            explanation: "Sai vì Base64 chỉ là phép mã hóa biểu diễn hai chiều có thể giải ngược tức thì, không phải cơ chế bảo mật."
+          - id: "D"
+            answer: "Ghi secret vào file nhưng chỉ xoay file mỗi ngày."
+            explanation: "Sai vì giữ bí mật trong file log dù chỉ một ngày vẫn tạo rủi ro lộ lọt nghiêm trọng qua backup, nhân viên vận hành hoặc lỗ hổng đọc tệp."
+        correctAnswerId: "B"
+      - index: 2
+        question: "User input chứa CRLF được ghép vào text log; rủi ro nào cần kiểm soát?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể chèn dòng giả hoặc làm parser nhật ký đọc sai."
+            explanation: "Đúng vì lỗ hổng Log Injection (CRLF injection): ký tự `\\r` và `\\n` từ dữ liệu người dùng có thể tách một thông điệp thành nhiều dòng giả mạo các sự kiện hệ thống khác hoặc phá vỡ cấu trúc phân tích theo dòng của log parser."
+          - id: "B"
+            answer: "Chỉ thay đổi hiển thị, không tác động đến quá trình parse file."
+            explanation: "Sai vì hầu hết log parser văn bản tách từng bản ghi bằng dấu xuống dòng, nên chèn thêm xuống dòng làm tách nhầm bản ghi và sai lệch dữ liệu phân tích."
+          - id: "C"
+            answer: "Mọi backend tự lọc toàn bộ CRLF không cần cấu hình."
+            explanation: "Sai vì nhiều layout văn bản mặc định ghi thẳng ký tự xuống dòng nếu không cấu hình thay thế/escape (như `%replace` hoặc dùng JSON layout)."
+          - id: "D"
+            answer: "Formatter text luôn tự escape newline của dữ liệu người dùng."
+            explanation: "Sai vì `PatternLayout` văn bản truyền thống mặc định không tự escape `\\r`/`\\n` trong tham số người dùng truyền vào."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Log có dữ liệu cá nhân cần chính sách vận hành nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu vô hạn vì dung lượng lưu trữ có thể được mở rộng."
+            explanation: "Sai vì lưu trữ dữ liệu cá nhân (PII) vô hạn vừa tốn chi phí vừa vi phạm nguyên tắc tối thiểu dữ liệu và các quy định bảo vệ dữ liệu như GDPR."
+          - id: "B"
+            answer: "Ẩn dữ liệu trên dashboard, vẫn cho đọc file gốc tự do."
+            explanation: "Sai vì bảo vệ cần thực thi đồng nhất ở cả lớp lưu trữ gốc lẫn giao diện truy vấn."
+          - id: "C"
+            answer: "Giảm dữ liệu, hạn lưu trữ và quyền đọc theo mục đích."
+            explanation: "Đúng vì với dữ liệu cá nhân (PII), cần tối giản hóa/ẩn ngay khi ghi (data minimization), đặt thời gian lưu giữ hữu hạn (retention policy) và kiểm soát quyền truy cập chặt chẽ theo vai trò (RBAC)."
+          - id: "D"
+            answer: "Đổi log sang TRACE để thông tin tự được bảo mật."
+            explanation: "Sai vì mức log chỉ phân loại độ chi tiết chứ không mã hóa hay bảo vệ quyền riêng tư."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Audit log cho thao tác đổi quyền khác debug log ở yêu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể bỏ tùy ý khi queue đầy như mọi debug event."
+            explanation: "Sai vì làm rơi audit log khi tải cao sẽ tạo điểm mù tuân thủ và mất dấu vết điều tra bảo mật."
+          - id: "B"
+            answer: "Cần toàn vẹn, truy vết và quyền đọc chặt chẽ hơn."
+            explanation: "Đúng vì audit log ghi lại các hành động nhạy cảm (ai đã làm gì, trên tài nguyên nào, kết quả ra sao, lúc nào), do đó đòi hỏi độ tin cậy cao không được tự ý drop, chống giả mạo/sửa xóa (append-only/tamper-evident) và giới hạn quyền xem/sửa."
+          - id: "C"
+            answer: "Không cần actor hoặc kết quả nếu đã có timestamp."
+            explanation: "Sai vì thiếu chủ thể thực hiện (actor) và kết quả (thành công/thất bại) thì bản ghi audit không có giá trị truy vết."
+          - id: "D"
+            answer: "Phải dùng TRACE để giảm dung lượng dữ liệu ghi."
+            explanation: "Sai vì mức `TRACE` thường bị tắt mặc định ở môi trường production, trong khi audit log phải luôn được ghi nhận."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Ứng dụng chuyển log tới collector qua mạng nên chú ý biện pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi phần mở rộng file từ .log thành .json trước khi gửi."
+            explanation: "Sai vì tên phần mở rộng không bảo vệ dữ liệu khi truyền qua mạng."
+          - id: "B"
+            answer: "Xác thực collector và mã hóa kết nối vận chuyển log."
+            explanation: "Đúng vì log qua mạng có thể chứa thông tin nội bộ quan trọng, cần mã hóa đường truyền (TLS/mTLS) và xác thực lẫn nhau (hoặc token/API key hợp lệ) để tránh nghe lén hoặc gửi log giả mạo tới collector."
+          - id: "C"
+            answer: "Giảm mức WARN xuống INFO để tránh bị đọc nội dung."
+            explanation: "Sai vì thay đổi mức log không mã hóa gói tin mạng."
+          - id: "D"
+            answer: "Chỉ dùng cổng TCP mặc định để xác nhận collector tin cậy."
+            explanation: "Sai vì số cổng TCP không chứng minh được danh tính hay độ tin cậy của máy chủ đích."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi collector tạm ngừng hoạt động, phương án nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ hàng đợi trong heap vô hạn đến khi collector quay lại."
+            explanation: "Sai vì hàng đợi không giới hạn trên heap sẽ nhanh chóng gây `OutOfMemoryError` và đánh sập ứng dụng chính khi collector mất kết nối kéo dài."
+          - id: "B"
+            answer: "Chặn mọi request vô thời hạn vì event DEBUG luôn bắt buộc."
+            explanation: "Sai vì chặn toàn bộ luồng nghiệp vụ chỉ để chờ xuất log `DEBUG` sẽ làm gián đoạn dịch vụ không đáng có."
+          - id: "C"
+            answer: "Bỏ toàn bộ audit event khi mất kết nối mà không báo."
+            explanation: "Sai vì mất dữ liệu audit âm thầm vi phạm yêu cầu truy vết và không cảnh báo cho vận hành biết."
+          - id: "D"
+            answer: "Bộ đệm hữu hạn, retry và chính sách ứng phó quá tải."
+            explanation: "Đúng vì pipeline gửi log qua mạng cần dùng buffer giới hạn kích thước (trên bộ nhớ hoặc đĩa cục bộ), thử lại có backoff (retry/circuit breaker) và chính sách rớt có chọn lọc (ưu tiên giữ lại audit/ERROR, bỏ bớt DEBUG) kèm metric đếm số bản ghi mất."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Đội vận hành cần giảm chi phí logging tập trung; cách nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý level, sampling, kích thước event và thời gian giữ."
+            explanation: "Đúng vì chi phí thu thập, đánh chỉ mục và lưu trữ tỉ lệ thuận với tổng dung lượng ingest và thời gian giữ: tắt `DEBUG`/`TRACE` thừa, lấy mẫu log ồn ào, cắt bớt payload dài và đặt chính sách retention theo từng nhóm log giúp tối ưu chi phí hiệu quả."
+          - id: "B"
+            answer: "Nhân bản cùng thông điệp vào nhiều index để tiện truy vấn."
+            explanation: "Sai vì nhân bản dữ liệu làm tăng gấp nhiều lần chi phí lưu trữ và xử lý ingest."
+          - id: "C"
+            answer: "Bật TRACE liên tục cho mọi thư viện trong production."
+            explanation: "Sai vì bật `TRACE` toàn cục tạo ra khối lượng log khổng lồ, gây nghẽn mạng/đĩa và tăng vọt hóa đơn hệ thống log."
+          - id: "D"
+            answer: "Chuyển các trường số thành chuỗi dài để giữ chi tiết."
+            explanation: "Sai vì lưu số dưới dạng chuỗi dài làm tăng kích thước và tốn thêm dung lượng đánh chỉ mục từ."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Vai trò của logs, metrics và traces khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Logs chính xác tuyệt đối, metrics chỉ dành cho ứng dụng desktop."
+            explanation: "Sai vì metrics là trụ cột giám sát cốt lõi cho mọi hệ thống server/cloud phân tán, còn logs vẫn có thể bị lấy mẫu hoặc trễ I/O."
+          - id: "B"
+            answer: "Traces thay thế được mọi bản ghi audit có yêu cầu bảo toàn."
+            explanation: "Sai vì distributed traces thường được lấy mẫu (sampling) và giữ ngắn ngày để theo dõi hiệu năng, không thay thế audit log đầy đủ."
+          - id: "C"
+            answer: "Metrics giữ từng event chi tiết, logs chỉ lưu số liệu tổng hợp."
+            explanation: "Sai vì mô tả bị đảo ngược: metrics lưu số đo tổng hợp theo thời gian, còn logs ghi từng sự kiện rời rạc."
+          - id: "D"
+            answer: "Logs ghi event; metrics tổng hợp; traces liên kết luồng request."
+            explanation: "Đúng vì đây là ba trụ cột bổ trợ nhau trong observability: logs ghi nhận chi tiết từng sự kiện rời rạc, metrics tổng hợp xu hướng số lượng/độ trễ chi phí thấp, và traces dựng lại đường đi xuyên dịch vụ của từng request."
+        correctAnswerId: "D"
+  - groupID: 8
+    groupName: "Kỷ luật ghi exception, vòng đời async, container, JFR và kiểm thử log"
+    questions:
+      - index: 0
+        question: "Cùng một exception bị log ở nhiều tầng rồi ném tiếp; tác động nào thường có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM loại bản sao stack trace trước khi chuyển cho backend."
+            explanation: "Sai vì JVM không theo dõi lịch sử gọi logger của một đối tượng `Throwable` để tự khử trùng lặp."
+          - id: "B"
+            answer: "Backend tự khử trùng khi Throwable vẫn cùng instance."
+            explanation: "Sai vì mỗi lệnh `logger.error(..., ex)` tạo ra một sự kiện `LogEvent` độc lập được ghi ra sink bình thường."
+          - id: "C"
+            answer: "Nhiều event trùng lỗi làm tăng nhiễu và chi phí điều tra."
+            explanation: "Đúng vì mô hình 'log and rethrow' khiến cùng một sự cố sinh ra hàng loạt dòng stack trace dài lặp lại qua tầng DAO, Service, Controller, làm rối log, sai lệch bộ đếm lỗi và tốn dung lượng lưu trữ."
+          - id: "D"
+            answer: "Exception mất chuỗi nguyên nhân sau lần log thứ hai."
+            explanation: "Sai vì việc đọc và in `Throwable` không xóa trường `cause` bên trong đối tượng ngoại lệ."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Chỉ ghi exception.getMessage() khi có lỗi production dễ thiếu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thiếu loại exception, stack trace và chuỗi cause gốc."
+            explanation: "Đúng vì `getMessage()` chỉ trả về mô tả văn bản ngắn (thậm chí có thể là `null`), làm mất tên lớp ngoại lệ, vị trí dòng code phát sinh trong stack trace và ngoại lệ gốc (`Caused by`) nằm sâu bên dưới."
+          - id: "B"
+            answer: "Thiếu tên appender cùng thời điểm cuộn file gần nhất."
+            explanation: "Sai vì thông tin cấu hình appender không phải nội dung chẩn đoán thuộc về đối tượng `Throwable`."
+          - id: "C"
+            answer: "Thiếu số placeholder đã thay trong message của Logger."
+            explanation: "Sai vì số lượng placeholder trong câu log không giúp truy vết lỗi bên trong ngoại lệ."
+          - id: "D"
+            answer: "Thiếu độ ưu tiên của thread ở thời điểm ghi event."
+            explanation: "Sai vì độ ưu tiên thread hiếm khi có ý nghĩa trong chẩn đoán stack trace ngoại lệ Java."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một service ghi ERROR rồi ném lại để API layer cũng ghi; nên rà điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn điểm chịu trách nhiệm ghi lỗi để tránh log trùng nhau."
+            explanation: "Đúng vì nguyên tắc chuẩn là hoặc xử lý và ghi log tại điểm bắt cuối cùng (như global exception handler ở tầng API), hoặc nếu tầng dưới cần bổ sung ngữ cảnh thì bọc (wrap) thông tin vào exception mới rồi ném lên mà không log trùng `ERROR` nhiều lần."
+          - id: "B"
+            answer: "Ghi thêm ERROR tại mọi method để giữ thứ tự call stack."
+            explanation: "Sai vì bản thân stack trace của `Throwable` khi ghi một lần tại tầng biên đã chứa đầy đủ chuỗi phương thức gọi từ gốc đến ngọn."
+          - id: "C"
+            answer: "Tắt stack trace vì hai tầng đã có bản tin cho cùng lỗi."
+            explanation: "Sai vì tắt stack trace sẽ làm mất khả năng xác định chính xác dòng code gây lỗi."
+          - id: "D"
+            answer: "Đổi tên Logger để backend tự loại những bản ghi giống."
+            explanation: "Sai vì đặt tên logger khác nhau chỉ làm bản ghi xuất hiện dưới các nguồn khác nhau chứ không tự động khử trùng lặp."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong vòng lặp xử lý hàng triệu bản ghi, cách ghi log nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi TRACE cho từng phép gán rồi gửi toàn bộ lên collector."
+            explanation: "Sai vì phát hàng triệu sự kiện trên mỗi vòng lặp sẽ làm bão hòa I/O, CPU và đường truyền log nếu bật mức chi tiết."
+          - id: "B"
+            answer: "Ghi một event vào nhiều appender để tăng độ tin cậy."
+            explanation: "Sai vì ghi nhiều appender trong vòng lặp triệu lần càng nhân bội tắc nghẽn."
+          - id: "C"
+            answer: "Gộp thống kê theo lô và ghi rõ những lỗi quan trọng."
+            explanation: "Đúng vì thay vì log từng phần tử, ứng dụng nên ghi log tóm tắt tiến độ theo lô/khoảng thời gian (ví dụ mỗi N nghìn bản ghi hoặc khi kết thúc batch kèm tổng thành công/thất bại) và chỉ log chi tiết các bản ghi lỗi trọng yếu (có kiểm soát tốc độ)."
+          - id: "D"
+            answer: "Bỏ toàn bộ số liệu lỗi để không tốn CPU định dạng log."
+            explanation: "Sai vì bỏ qua hoàn toàn báo cáo lỗi sẽ khiến quá trình xử lý lô thất bại âm thầm mà không ai biết."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Một lỗi lặp lại hàng nghìn lần mỗi phút; cách xử lý nhiễu nào tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn tốc độ và đếm những sự kiện bị lược bỏ."
+            explanation: "Đúng vì áp dụng rate-limiting / log throttling (ví dụ chỉ ghi tối đa K lần mỗi phút cho cùng một lỗi và ghi nhận số lần đã bỏ qua ở lần xuất kế tiếp hoặc qua counter metric) giúp ngăn bão log (log storm) làm sập đĩa/collector mà vẫn nắm được tần suất sự cố."
+          - id: "B"
+            answer: "Đổi WARN thành INFO nhưng vẫn phát mọi bản log cũ."
+            explanation: "Sai vì đổi nhãn mức độ mà không giảm số lượng sự kiện vẫn gây tràn dung lượng và tốn chi phí I/O tương tự."
+          - id: "C"
+            answer: "Tạo Logger mới cho từng lần cảnh báo để chia đều tải."
+            explanation: "Sai vì tạo hàng nghìn thực thể `Logger` động vừa gây rò rỉ bộ nhớ `LoggerContext` vừa không giảm tổng số bản ghi phát ra."
+          - id: "D"
+            answer: "Đính kèm exception giả để các event được ưu tiên hơn."
+            explanation: "Sai vì gắn thêm stack trace giả làm thông điệp phình to gấp nhiều lần và gây nhiễu quá trình điều tra."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Vì sao không suy thứ tự nghiệp vụ từ log của nhiều worker async?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Async logging tự sắp toàn bộ event theo timestamp gốc."
+            explanation: "Sai vì async appender ghi theo thứ tự sự kiện được tiêu thụ từ hàng đợi chứ không giữ lại để sắp xếp toàn cục."
+          - id: "B"
+            answer: "Backend luôn sắp theo tên Logger trước lúc xuất bất kỳ file."
+            explanation: "Sai vì các appender ghi nối tiếp sự kiện theo thời điểm nhận được chứ không sắp xếp theo tên logger."
+          - id: "C"
+            answer: "Correlation ID tự khóa thứ tự ghi xuyên các máy chủ."
+            explanation: "Sai vì Correlation ID chỉ là chuỗi định danh để gom nhóm truy vấn, không tạo cơ chế đồng bộ thứ tự ghi."
+          - id: "D"
+            answer: "Lịch thread và queue có thể làm event tới đích lệch thứ tự."
+            explanation: "Đúng vì giữa các worker thread khác nhau (hoặc khi chuyển qua nhiều queue/collector phân tán), việc lập lịch của hệ điều hành và thời gian đưa vào hàng đợi không bảo đảm thứ tự ghi ra đích trùng khớp với thứ tự nghiệp vụ (cần sequence number hoặc version nghiệp vụ nếu thứ tự quan trọng)."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Trước khi shutdown ứng dụng dùng async logging, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dừng JVM ngay vì queue tự có khả năng phục hồi bền vững."
+            explanation: "Sai vì hàng đợi async mặc định nằm trong RAM; dừng JVM đột ngột sẽ làm mất sạch các sự kiện lỗi cuối cùng ngay trước lúc tắt."
+          - id: "B"
+            answer: "Gỡ mọi appender trước khi chờ xả để tránh log lặp."
+            explanation: "Sai vì gỡ appender trước khi xả sẽ khiến các sự kiện trong hàng đợi không còn đích ghi và bị mất."
+          - id: "C"
+            answer: "Xử lý event còn trong queue và đóng backend đúng vòng đời."
+            explanation: "Đúng vì khi graceful shutdown (thông qua Spring lifecycle, shutdown hook hoặc `LoggerContext.stop()` / `LogManager.shutdown()`), backend cần ngừng nhận log mới hoặc xả hết hàng đợi trong thời gian cho phép trước khi đóng file/socket để không mất log lúc tắt."
+          - id: "D"
+            answer: "Bật TRACE trong giai đoạn dừng để khôi phục event đã mất."
+            explanation: "Sai vì đổi mức sang `TRACE` lúc tắt chỉ sinh thêm sự kiện mới chứ không khôi phục được dữ liệu đã mất."
+        correctAnswerId: "C"
+      - index: 7
+        question: "File log chạy nhiều ngày cần cơ chế vận hành nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rotation, nén, retention và giới hạn dung lượng lưu."
+            explanation: "Đúng vì thiếu xoay tệp, nén (`.gz`), thời gian lưu giữ và trần tổng dung lượng (`totalSizeCap`) sẽ khiến file log phình to không kiểm soát và làm đầy ổ đĩa máy chủ (disk full)."
+          - id: "B"
+            answer: "Một file duy nhất không giới hạn kích thước trong cả đời JVM."
+            explanation: "Sai vì một file khổng lồ duy nhất rất khó đọc/mở, không thể xóa dần phần cũ an toàn và dễ làm cạn không gian lưu trữ."
+          - id: "C"
+            answer: "Chỉ chuyển mức WARN thành INFO để tự xóa lịch sử."
+            explanation: "Sai vì mức `INFO` thực tế còn ghi nhiều hơn `WARN` và không hề có chức năng xóa tệp lịch sử cũ."
+          - id: "D"
+            answer: "Tăng số thread ghi đĩa để dữ liệu cũ được loại bỏ."
+            explanation: "Sai vì tăng thread chỉ ghi nhanh hơn chứ không tự xoay hay xóa bỏ file log cũ."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Với container đã có công cụ thu stdout, định hướng nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc ghi file vào filesystem tạm của container đang chạy."
+            explanation: "Sai vì filesystem bên trong container là tạm thời (ephemeral, mất khi pod bị xóa/khởi động lại) và dễ phình đầy dung lượng node nếu không xoay tệp."
+          - id: "B"
+            answer: "Ghi stdout/stderr để nền tảng thu thập và quản lý log."
+            explanation: "Đúng vì theo thực hành Twelve-Factor App trên Kubernetes/Docker, ứng dụng chỉ cần ghi log (thường định dạng JSON một dòng) ra `stdout`/`stderr`, để daemon/agent của nền tảng thu gom, xoay file ở host và đẩy về hệ thống tập trung."
+          - id: "C"
+            answer: "Tạo một file cho mỗi virtual thread và giữ tới khi deploy."
+            explanation: "Sai vì hàng chục nghìn virtual thread sẽ làm cạn file descriptor và tạo hàng loạt tệp rác trong container."
+          - id: "D"
+            answer: "Chỉ giữ file log cục bộ, không cấu hình collector tập trung."
+            explanation: "Sai vì khi container tự động co giãn hoặc thay thế, log cục bộ sẽ biến mất khiến không thể điều tra sự cố sau đó."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Java Flight Recorder bổ sung gì cho application logging?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế hoàn toàn các audit log cần lưu vết có toàn vẹn."
+            explanation: "Sai vì JFR thu thập sự kiện chẩn đoán hiệu năng ở bộ đệm vòng JVM với chi phí thấp, không phải hệ thống lưu vết audit nghiệp vụ có tính toàn vẹn dài hạn."
+          - id: "B"
+            answer: "Telemetry JVM chuyên sâu bên cạnh event nghiệp vụ từ log."
+            explanation: "Đúng vì JFR cung cấp dữ liệu nội tại của runtime JVM chi phí rất thấp (tạm dừng GC, phân bổ bộ nhớ, thread contention/lock, I/O socket, biên dịch JIT) mà application log thông thường không ghi nhận được."
+          - id: "C"
+            answer: "Tự ghi toàn bộ nghiệp vụ nếu ứng dụng bật mức TRACE."
+            explanation: "Sai vì JFR hoạt động độc lập với mức `TRACE` của SLF4J/Logback và chỉ ghi các sự kiện JVM hoặc custom `jdk.jfr.Event` được định nghĩa riêng."
+          - id: "D"
+            answer: "JFR chỉ ghi những event nghiệp vụ đã qua Logger của ứng dụng."
+            explanation: "Sai vì mục đích chính của JFR là ghi lại các sự kiện mức JVM và hệ điều hành chứ không phụ thuộc vào lời gọi `Logger`."
+        correctAnswerId: "B"
+      - index: 10
+        question: "Muốn unit test level và structured fields của event, cách nào bền?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng test appender để kiểm tra level và metadata thực tế."
+            explanation: "Đúng vì gắn một `ListAppender` (Logback) hoặc appender ghi nhớ trong test cho phép khẳng định trực tiếp trên đối tượng `ILoggingEvent`/`LogEvent` (kiểm tra `level`, `MDC`, `Marker`, tham số và cấu trúc trường) mà không phụ thuộc định dạng hiển thị."
+          - id: "B"
+            answer: "So khớp toàn bộ stdout tới từng dấu cách và timestamp."
+            explanation: "Sai vì kiểm tra chuỗi `stdout` nguyên văn rất mong manh: dễ gãy mỗi khi đổi format mẫu, khác múi giờ hay thời gian chạy."
+          - id: "C"
+            answer: "Kiểm tra số dòng xuất ra, không xác minh field trong event."
+            explanation: "Sai vì chỉ đếm số dòng không phát hiện được việc ghi sai mức log hoặc thiếu trường metadata/correlation ID quan trọng."
+          - id: "D"
+            answer: "Bật TRACE mọi thư viện rồi coi không có lỗi là đủ."
+            explanation: "Sai vì bật `TRACE` không chứng minh mã nghiệp vụ đã phát đúng sự kiện log ở mức độ và trường dữ liệu kỳ vọng."
+        correctAnswerId: "A"

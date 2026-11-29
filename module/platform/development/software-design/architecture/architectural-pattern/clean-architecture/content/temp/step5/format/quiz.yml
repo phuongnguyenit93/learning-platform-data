@@ -1,0 +1,448 @@
+quiz:
+  - groupID: 1
+    groupName: "Dependency Rule và các lớp cốt lõi"
+    questions:
+      - index: 0
+        question: "Dependency Rule trong Clean Architecture yêu cầu hướng phụ thuộc mã nguồn ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Use case import repository triển khai của database"
+            explanation: "Sai. Lớp triển khai database nằm ở vòng ngoài; nếu use case import trực tiếp thì vòng trong đang phụ thuộc vào chi tiết hạ tầng vòng ngoài."
+          - id: "B"
+            answer: "Lớp ngoài phụ thuộc abstraction thuộc lớp trong"
+            explanation: "Đúng. Dependency Rule quy định mọi phụ thuộc mã nguồn chỉ được hướng từ vòng ngoài (UI, DB, framework) vào vòng trong (use case, entity) thông qua abstraction ở lớp trong."
+          - id: "C"
+            answer: "Entity nghiệp vụ import controller để nhận request"
+            explanation: "Sai. Controller thuộc tầng Interface Adapters phía ngoài, entity ở vòng trong cùng tuyệt đối không biết đến controller hay HTTP request."
+          - id: "D"
+            answer: "Lớp trong phụ thuộc trực tiếp framework phía ngoài"
+            explanation: "Sai. Để lớp trong phụ thuộc trực tiếp vào framework sẽ khiến chính sách nghiệp vụ bị khóa chặt vào công cụ và khó kiểm thử độc lập."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Entity theo nghĩa Clean Architecture cần hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lớp gắn annotation @Entity của thư viện ORM"
+            explanation: "Sai. Lớp gắn @Entity (JPA/Hibernate) là mô hình lưu trữ gắn với ORM ở tầng hạ tầng ngoài, không phải khái niệm domain entity thuần túy."
+          - id: "B"
+            answer: "Bảng vật lý mà cơ sở dữ liệu cấp khóa chính"
+            explanation: "Sai. Thiết kế bảng và khóa chính là chi tiết của hệ quản trị cơ sở dữ liệu quan hệ ở vòng ngoài."
+          - id: "C"
+            answer: "Lớp chứa logic chuyển đổi JSON cho API web"
+            explanation: "Sai. Chuyển đổi JSON thuộc trách nhiệm của DTO/Controller/Presenter ở tầng Interface Adapters."
+          - id: "D"
+            answer: "Cốt lõi nghiệp vụ, độc lập công nghệ ORM"
+            explanation: "Đúng. Entity trong Clean Architecture đóng gói các quy tắc và bất biến nghiệp vụ cấp doanh nghiệp (enterprise business rules) dưới dạng đối tượng thuần, không phụ thuộc ORM hay giao diện."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong một luồng đặt hàng, lớp use case phù hợp nhất để thực hiện việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Format response JSON và mã status HTTP"
+            explanation: "Sai. Định dạng JSON và chọn HTTP status code là trách nhiệm của Presenter và Web Controller ở tầng adapter ngoài."
+          - id: "B"
+            answer: "Cấu hình kết nối JDBC tới cơ sở dữ liệu"
+            explanation: "Sai. Thiết lập kết nối JDBC nằm ở tầng Frameworks & Drivers phía ngoài cùng."
+          - id: "C"
+            answer: "Điều phối các quy tắc của thao tác đặt hàng"
+            explanation: "Đúng. Use case (interactor) đại diện cho quy tắc nghiệp vụ cấp ứng dụng: nhận dữ liệu đầu vào, gọi entity thực thi quy tắc cốt lõi, làm việc qua port lưu trữ/thông báo và trả kết quả qua output boundary."
+          - id: "D"
+            answer: "Khai báo route cho các controller web"
+            explanation: "Sai. Định tuyến URL cho web là chi tiết giao thức giao tiếp của tầng web framework ngoài."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Controller HTTP trong Clean Architecture nên tương tác với phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi trực tiếp các entity qua SQL driver"
+            explanation: "Sai. Controller không được bỏ qua use case hay tự mở SQL driver để thao tác trực tiếp dữ liệu."
+          - id: "B"
+            answer: "Gọi input boundary hoặc use case phù hợp"
+            explanation: "Đúng. Controller chuyển đổi HTTP request thành input model thuần rồi gọi input boundary (interface do tầng use case định nghĩa) để kích hoạt luồng nghiệp vụ."
+          - id: "C"
+            answer: "Định nghĩa schema database cho từng request"
+            explanation: "Sai. Schema database là chi tiết lưu trữ ở tầng hạ tầng, không thuộc trách nhiệm xử lý request của controller."
+          - id: "D"
+            answer: "Tự quyết định quy tắc giá và chiết khấu"
+            explanation: "Sai. Đặt quy tắc giá và chiết khấu vào controller sẽ làm logic nghiệp vụ gắn chặt với web và không tái sử dụng được cho CLI hay worker."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Port lưu trữ, Adapter và Composition Root"
+    questions:
+      - index: 0
+        question: "Khi use case cần lưu Order, giao diện persistence gateway thường được định nghĩa ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lớp trong, nơi use case cần port lưu trữ"
+            explanation: "Đúng. Theo nguyên lý đảo ngược phụ thuộc (DIP), use case tự định nghĩa output port (gateway interface) theo nhu cầu nghiệp vụ của mình ở vòng trong, còn lớp ngoài chỉ việc cài đặt interface đó."
+          - id: "B"
+            answer: "Lớp ngoài chỉ nơi cụ thể dùng ORM nào"
+            explanation: "Sai. Nếu đặt interface ở lớp ngoài hoặc gắn kiểu trả về của ORM vào interface thì use case sẽ phụ thuộc ngược ra ngoài."
+          - id: "C"
+            answer: "Màn hình web trực tiếp nơi nhận đơn hàng"
+            explanation: "Sai. Giao diện web chỉ thu thập đầu vào người dùng, không định nghĩa hợp đồng lưu trữ cho use case."
+          - id: "D"
+            answer: "Lớp framework cung cấp mặc định một gateway"
+            explanation: "Sai. Phụ thuộc trực tiếp vào interface đặc thù của framework (như JpaRepository) làm tầng use case bị ràng buộc vào công nghệ lưu trữ đó."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vai trò của repository adapter ngoài cùng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định quy tắc nghiệp vụ cốt lõi của Order"
+            explanation: "Sai. Quy tắc nghiệp vụ cốt lõi của Order phải nằm ở Entity và Use Case ở vòng trong, không đặt trong adapter lưu trữ."
+          - id: "B"
+            answer: "Buộc entity domain gọi trực tiếp cơ sở dữ liệu"
+            explanation: "Sai. Adapter giúp tách domain khỏi cơ sở dữ liệu chứ không buộc entity tự truy vấn."
+          - id: "C"
+            answer: "Tạo DTO giao diện thay cho toàn bộ use case"
+            explanation: "Sai. DTO giao diện thuộc tầng trình diễn (controller/presenter), không phải nhiệm vụ của repository adapter."
+          - id: "D"
+            answer: "Hiện thực gateway bằng adapter lưu trữ cụ thể"
+            explanation: "Đúng. Repository adapter cài đặt persistence gateway interface do tầng trong định nghĩa, ánh xạ qua lại giữa domain entity và mô hình bảng/document của công nghệ lưu trữ cụ thể."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi thay PostgreSQL bằng kho lưu trữ khác, thiết kế nào ít ảnh hưởng use case?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Use case phụ thuộc port lưu trữ ổn định"
+            explanation: "Đúng. Khi use case chỉ giao tiếp qua gateway interface ổn định và độc lập công nghệ, nhóm chỉ cần viết adapter mới cho kho lưu trữ mới mà không sửa mã use case."
+          - id: "B"
+            answer: "Use case tạo trực tiếp JDBC connection mới"
+            explanation: "Sai. Mở JDBC trực tiếp trong use case khiến use case phụ thuộc vào SQL driver và cơ chế kết nối quan hệ, phải sửa lớn khi đổi kho lưu trữ."
+          - id: "C"
+            answer: "Entity chứa câu SQL dùng cú pháp PostgreSQL"
+            explanation: "Sai. Đặt SQL đặc thù PostgreSQL trong entity vi phạm nghiêm trọng ranh giới kiến trúc và làm đổi database kéo theo sửa toàn bộ domain."
+          - id: "D"
+            answer: "Controller giữ chi tiết khóa chính của database"
+            explanation: "Sai. Rò rỉ chi tiết vật lý của database lên controller không bảo vệ được use case và làm tăng ghép nối xuyên tầng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Composition root trong Clean Architecture chủ yếu làm nhiệm vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định tất cả business rule trong entity"
+            explanation: "Sai. Business rule được định nghĩa trong tầng Entity/Domain, không phải trong nơi lắp ráp khởi tạo ứng dụng."
+          - id: "B"
+            answer: "Chứa truy vấn SQL đặc thù của từng use case"
+            explanation: "Sai. Truy vấn SQL nằm trong repository adapter, không đặt trong composition root."
+          - id: "C"
+            answer: "Lắp ráp port và adapter khi khởi tạo hệ thống"
+            explanation: "Đúng. Composition root (thường ở Main/Startup) là điểm duy nhất ở vòng ngoài cùng biết tất cả cài đặt cụ thể để khởi tạo adapter, tiêm vào port của use case và nối vào controller."
+          - id: "D"
+            answer: "Thay mọi controller bằng một entity chung"
+            explanation: "Sai. Composition root kết nối các thành phần đã tách biệt, không gộp controller thành entity."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Kiểm soát vi phạm phụ thuộc và tách biệt Framework"
+    questions:
+      - index: 0
+        question: "Điều gì vi phạm Dependency Rule ở lớp nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Controller ánh xạ JSON thành input model"
+            explanation: "Sai. Controller thuộc vòng ngoài ánh xạ sang input model ở vòng trong là hướng phụ thuộc hoàn toàn hợp lệ."
+          - id: "B"
+            answer: "Adapter gọi input boundary của use case"
+            explanation: "Sai. Adapter vòng ngoài phụ thuộc và gọi vào input boundary của use case là đúng chuẩn Dependency Rule."
+          - id: "C"
+            answer: "Main module khởi tạo adapter cho ứng dụng"
+            explanation: "Sai. Main (composition root) nằm ở tầng ngoài cùng nên được phép biết và khởi tạo mọi adapter."
+          - id: "D"
+            answer: "Use case import HTTP controller bên ngoài"
+            explanation: "Đúng. Use case ở vòng trong nhưng lại import lớp controller ở vòng ngoài làm đảo ngược sai hướng mũi tên phụ thuộc, vi phạm trực tiếp Dependency Rule."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao không nên để use case trả trực tiếp kiểu framework response như ResponseEntity?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Vì use case không thể tạo bất kỳ giá trị trả về"
+            explanation: "Sai. Use case hoàn toàn có thể trả về output model thuần hoặc truyền kết quả qua output boundary."
+          - id: "B"
+            answer: "Vì làm nghiệp vụ phụ thuộc framework web"
+            explanation: "Đúng. Đưa ResponseEntity (Spring Web) vào chữ ký của use case làm tầng nghiệp vụ phụ thuộc vào thư viện HTTP framework, khó tái sử dụng cho gRPC/CLI/queue và kéo theo dependency web vào unit test."
+          - id: "C"
+            answer: "Vì response HTTP luôn là dữ liệu bất biến"
+            explanation: "Sai. Tính bất biến của dữ liệu trả về là điều tốt, lý do kiêng kỵ là sự ràng buộc phụ thuộc vào kiểu dữ liệu của web framework."
+          - id: "D"
+            answer: "Vì chỉ adapter database mới trả được dữ liệu"
+            explanation: "Sai. Adapter database chỉ trả dữ liệu lưu trữ cho use case, còn use case tạo output model thuần cho presenter hoặc controller."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một dự án có đúng bốn tầng thư mục nhưng business rule vẫn import ORM; kết luận nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đã là Clean Architecture vì đủ bốn tầng"
+            explanation: "Sai. Chia thư mục đủ bốn tên chỉ là hình thức bề ngoài nếu hướng import bên trong mã nguồn vẫn vi phạm Dependency Rule."
+          - id: "B"
+            answer: "Tầng ngoài luôn được phép gọi ngược vào domain"
+            explanation: "Sai. Tầng ngoài gọi vào domain là hợp lệ; vấn đề ở đây là chiều ngược lại: business rule ở domain đang import thư viện ORM ở tầng ngoài."
+          - id: "C"
+            answer: "Cần xem hướng phụ thuộc, số tầng chưa đủ"
+            explanation: "Đúng. Bản chất của Clean Architecture nằm ở đồ thị phụ thuộc mã nguồn hướng vào trong và khả năng cô lập nghiệp vụ khỏi chi tiết hạ tầng, không phải số lượng package hay thư mục."
+          - id: "D"
+            answer: "Chỉ cần đổi tên thư mục để hợp lệ kiến trúc"
+            explanation: "Sai. Đổi tên thư mục không thay đổi lệnh import hay sự phụ thuộc biên dịch vào ORM của lớp nghiệp vụ."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi đổi web framework, thiết kế nào giúp giữ use case ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Use case nhận trực tiếp HttpServletRequest"
+            explanation: "Sai. Nhận HttpServletRequest gắn chặt use case vào Servlet API, phải sửa cả use case khi chuyển sang reactive hoặc framework khác."
+          - id: "B"
+            answer: "Adapter web mới vẫn gọi cùng input boundary"
+            explanation: "Đúng. Vì use case chỉ nhận input model thuần qua input boundary độc lập giao thức, khi thay web framework chỉ cần viết controller/presenter mới gọi vào cùng boundary đó."
+          - id: "C"
+            answer: "Entity đọc thông tin session của framework cũ"
+            explanation: "Sai. Để entity đọc session framework cũ là vi phạm nặng Dependency Rule và làm domain sụp đổ khi đổi framework."
+          - id: "D"
+            answer: "Controller cũ được copy toàn bộ vào domain"
+            explanation: "Sai. Sao chép code controller vào domain làm trộn lẫn xử lý HTTP với quy tắc nghiệp vụ cốt lõi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn unit test use case không kết nối database thật, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Fake implementation của gateway được tiêm vào"
+            explanation: "Đúng. Do use case phụ thuộc vào gateway interface thay vì cài đặt database thật, bài unit test có thể tiêm bản fake in-memory (hoặc stub/mock) để chạy nhanh và cô lập hoàn toàn."
+          - id: "B"
+            answer: "Controller production trỏ tới database chính"
+            explanation: "Sai. Gọi controller production trỏ vào DB thật biến bài unit test thành kiểm thử tích hợp nguy hiểm trên dữ liệu thật."
+          - id: "C"
+            answer: "Entity tự gọi repository tĩnh ở môi trường test"
+            explanation: "Sai. Dùng lời gọi tĩnh từ entity tới repository gây ghép nối cứng (tight coupling), rất khó thay thế bằng fake trong unit test."
+          - id: "D"
+            answer: "Mỗi test khởi tạo toàn bộ application server"
+            explanation: "Sai. Khởi tạo cả application server làm unit test chậm và thừa thãi khi mục tiêu chỉ là kiểm thử logic use case."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Để tự động phát hiện domain import package infrastructure, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng unit test chỉ xác minh số bản ghi lưu"
+            explanation: "Sai. Test chức năng lưu dữ liệu không kiểm tra đồ thị phụ thuộc giữa các package trong mã nguồn."
+          - id: "B"
+            answer: "Chỉ kiểm tra file README sau mỗi lần merge"
+            explanation: "Sai. Rà soát tài liệu README không phát hiện được lệnh import vi phạm trong code."
+          - id: "C"
+            answer: "Dùng formatter để đổi tên package theo chuẩn"
+            explanation: "Sai. Formatter chỉ định dạng trình bày mã nguồn, không kiểm soát hay ngăn chặn phụ thuộc trái chiều giữa các tầng."
+          - id: "D"
+            answer: "Thêm kiểm thử phụ thuộc kiến trúc trên CI"
+            explanation: "Đúng. Sử dụng công cụ kiểm thử kiến trúc (như ArchUnit ở Java) hoặc tách multi-module Maven/Gradle chạy tự động trên CI giúp chặn ngay lập tức mọi import từ domain/use case ra package infrastructure."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Mở rộng Port cho giao dịch, sự kiện và Output Boundary"
+    questions:
+      - index: 0
+        question: "Use case cần giao dịch nhưng không muốn phụ thuộc thư viện transaction; hướng thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định nghĩa port giao dịch, thực hiện ở lớp ngoài"
+            explanation: "Đúng. Định nghĩa abstraction điều phối giao dịch (hoặc decorator/unit-of-work port) ở vòng trong, còn lớp adapter bên ngoài cài đặt bằng cơ chế transaction của framework hay database."
+          - id: "B"
+            answer: "Nhúng annotation ORM vào mọi entity nghiệp vụ"
+            explanation: "Sai. Nhúng annotation ORM vào entity đưa dependency hạ tầng trực tiếp vào vòng trong cùng."
+          - id: "C"
+            answer: "Bắt controller trực tiếp commit từng câu SQL"
+            explanation: "Sai. Để controller quản lý giao dịch SQL làm rò rỉ chi tiết lưu trữ lên tầng giao diện."
+          - id: "D"
+            answer: "Loại bỏ mọi transaction khi lưu nhiều bản ghi"
+            explanation: "Sai. Bỏ transaction sẽ làm mất tính toàn vẹn dữ liệu nghiệp vụ khi ghi nhiều bảng hoặc nhiều thực thể cùng lúc."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu use case phát sự kiện nghiệp vụ và cần gửi tới message broker, nên tổ chức thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Domain tạo connection tới broker mỗi khi phát sự kiện"
+            explanation: "Sai. Để domain mở kết nối mạng tới broker làm nghiệp vụ phụ thuộc trực tiếp vào hạ tầng nhắn tin."
+          - id: "B"
+            answer: "Entity chuyển sự kiện trực tiếp sang bytecode broker"
+            explanation: "Sai. Entity không nên biết cách tuần tự hóa hay giao thức truyền tải của message broker."
+          - id: "C"
+            answer: "Use case gọi port, adapter ngoài gửi tới broker"
+            explanation: "Đúng. Use case phát biểu diễn sự kiện nghiệp vụ qua một output port (EventPublisher), còn adapter ở vòng ngoài mới chịu trách nhiệm chuyển đổi và gửi tới Kafka/RabbitMQ."
+          - id: "D"
+            answer: "Web controller luôn phát event thay mọi use case"
+            explanation: "Sai. Đặt logic phát sự kiện nghiệp vụ ở web controller sẽ bị thiếu khi use case được gọi từ job nền hoặc CLI."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Output boundary dùng để đưa kết quả từ use case ra ngoài; adapter nào có thể implement nó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Domain entity được đánh dấu làm HTTP route"
+            explanation: "Sai. Domain entity không bao giờ đóng vai trò route HTTP hay adapter trình diễn đầu ra."
+          - id: "B"
+            answer: "Gateway database trực tiếp kết xuất HTML"
+            explanation: "Sai. Gateway database chỉ lo lưu trữ dữ liệu, không đảm nhiệm việc định dạng giao diện HTML."
+          - id: "C"
+            answer: "Presenter chuyển output thành view model"
+            explanation: "Đúng. Presenter thuộc tầng Interface Adapters cài đặt output boundary để tiếp nhận dữ liệu kết quả thuần từ use case và định dạng thành view model hoặc payload phù hợp cho giao diện/API."
+          - id: "D"
+            answer: "Mọi lớp framework đều cần kế thừa use case"
+            explanation: "Sai. Clean Architecture ưu tiên hợp thành và đảo ngược phụ thuộc qua boundary interface thay vì để framework kế thừa use case."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Database schema và cấu hình ORM thuộc khu vực nào trong cách nhìn Clean Architecture?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chi tiết hạ tầng ở lớp ngoài của ứng dụng"
+            explanation: "Đúng. Trong Clean Architecture, cơ sở dữ liệu là một chi tiết cài đặt (detail) nằm ở vòng ngoài cùng, phải phục vụ mô hình nghiệp vụ chứ không quyết định cấu trúc domain."
+          - id: "B"
+            answer: "Quy tắc nghiệp vụ cốt lõi ở entity domain"
+            explanation: "Sai. Quy tắc nghiệp vụ cốt lõi độc lập với cách dữ liệu được tổ chức thành bảng, chỉ mục hay cấu hình ánh xạ ORM."
+          - id: "C"
+            answer: "Định nghĩa input boundary của mọi use case"
+            explanation: "Sai. Input boundary mô tả hợp đồng đầu vào của ca sử dụng nghiệp vụ, không chứa schema hay cấu hình ORM."
+          - id: "D"
+            answer: "Trách nhiệm chính của presentation interface"
+            explanation: "Sai. Presentation chỉ phụ trách hiển thị và giao tiếp với người dùng hoặc hệ thống gọi vào, không quản lý schema lưu trữ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi nghiệp vụ cần gọi dịch vụ thanh toán bên ngoài, cách nào giữ use case độc lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Use case biết rõ URL và HTTP client của đối tác"
+            explanation: "Sai. Nhúng URL, SDK hay HTTP client của nhà cung cấp vào use case khiến nghiệp vụ bị vỡ mỗi khi đối tác đổi API hoặc đổi nhà cung cấp thanh toán."
+          - id: "B"
+            answer: "Entity lưu cấu hình API key cùng business rule"
+            explanation: "Sai. API key là cấu hình triển khai nhạy cảm ở tầng ngoài, không thuộc quy tắc nghiệp vụ trong entity."
+          - id: "C"
+            answer: "Controller tự thanh toán trước khi gọi use case"
+            explanation: "Sai. Đẩy bước thanh toán ra controller làm phân mảnh quy trình nghiệp vụ khỏi use case điều phối."
+          - id: "D"
+            answer: "Use case gọi port thanh toán, adapter thực thi"
+            explanation: "Đúng. Use case chỉ làm việc với PaymentGateway interface theo ngôn ngữ nghiệp vụ của ứng dụng, còn payment adapter ở ngoài mới gọi SDK/HTTP tới cổng thanh toán thật."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một use case cần dữ liệu từ hai gateway; cách wiring nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiêm cả hai port, ghép implementation ở root"
+            explanation: "Đúng. Use case khai báo phụ thuộc vào hai port interface qua constructor, và composition root tạo hai adapter cụ thể để tiêm vào khi khởi động."
+          - id: "B"
+            answer: "Gộp cả hai database adapter vào entity nghiệp vụ"
+            explanation: "Sai. Đưa adapter hạ tầng vào entity làm entity bị ô nhiễm công nghệ lưu trữ và vi phạm Dependency Rule."
+          - id: "C"
+            answer: "Để gateway A tự import controller của gateway B"
+            explanation: "Sai. Các gateway lưu trữ không phụ thuộc chéo qua lại hay phụ thuộc vào controller."
+          - id: "D"
+            answer: "Tạo dependency ngược từ use case vào module web"
+            explanation: "Sai. Use case không được phép phụ thuộc ngược vào module web để lấy dữ liệu."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Input Model, tái sử dụng nghiệp vụ và dấu hiệu coupling"
+    questions:
+      - index: 0
+        question: "Dùng input model riêng cho use case có lợi ích đặc trưng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Use case cần biết mọi field của HTTP request"
+            explanation: "Sai. Ngược lại, input model che giấu chi tiết HTTP (header, path param, query param) khỏi tầng use case."
+          - id: "B"
+            answer: "Dữ liệu đúng nhu cầu, độc lập giao thức web"
+            explanation: "Đúng. Input model chỉ chứa đúng các trường dữ liệu nghiệp vụ mà use case cần, giúp use case tách khỏi JSON DTO của web và dễ được gọi từ REST, gRPC, message consumer hay test."
+          - id: "C"
+            answer: "Buộc mọi adapter dùng DTO của framework web"
+            explanation: "Sai. Mỗi adapter đầu vào (CLI, queue listener, web) có định dạng riêng và tự chuyển đổi về cùng input model thuần của use case."
+          - id: "D"
+            answer: "Loại bỏ hoàn toàn bước validate đầu vào"
+            explanation: "Sai. Vẫn cần validate cả cú pháp ở adapter lẫn bất biến/quy tắc nghiệp vụ trong use case và entity."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Khi thay dịch vụ gửi email thực bằng giả lập trong test, điều gì giúp thực hiện dễ dàng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Use case tự khởi tạo SMTP client mới"
+            explanation: "Sai. Tự khởi tạo SMTP client bên trong use case làm mất điểm nối để thay thế bằng bản giả lập khi test."
+          - id: "B"
+            answer: "Entity gọi trực tiếp thư viện gửi email"
+            explanation: "Sai. Entity không nên thực hiện I/O hay phụ thuộc thư viện gửi email."
+          - id: "C"
+            answer: "Port email cho phép thay adapter khi test"
+            explanation: "Đúng. Tách giao tiếp gửi email thành EmailSender port giúp production dùng SMTP/API adapter thật, còn bộ test chỉ cần truyền fake/spy adapter để ghi nhận email trong bộ nhớ."
+          - id: "D"
+            answer: "Controller luôn tắt toàn bộ logic gửi email"
+            explanation: "Sai. Tắt logic ở controller không kiểm chứng được liệu use case có gọi gửi email đúng thời điểm và nội dung hay không."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong luồng tạo đơn, đặt kiểm tra quy tắc hạn mức tín dụng ở đâu để nhiều UI dùng chung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ở mã JavaScript phía giao diện người dùng"
+            explanation: "Sai. Đặt quy tắc ở JavaScript chỉ chạy trên một giao diện web, dễ bị bỏ qua và không dùng chung cho app di động, API đối tác hay batch job."
+          - id: "B"
+            answer: "Ở controller HTTP dành cho ứng dụng web"
+            explanation: "Sai. Logic đặt trong một HTTP controller cụ thể sẽ phải lặp lại nếu có kênh nhập liệu khác như gRPC hoặc message queue."
+          - id: "C"
+            answer: "Trong ràng buộc dữ liệu của cơ sở dữ liệu"
+            explanation: "Sai. Ràng buộc bảng DB khó diễn đạt quy tắc nghiệp vụ phức tạp theo ngữ cảnh và biến quy tắc doanh nghiệp thành chi tiết lưu trữ."
+          - id: "D"
+            answer: "Trong entity hoặc use case giữ quy tắc nghiệp vụ"
+            explanation: "Đúng. Đặt quy tắc hạn mức tín dụng ở Entity/Use Case ở tầng trong bảo đảm mọi kênh đầu vào (web, mobile, batch, API) đều đi qua một nguồn chân lý nghiệp vụ duy nhất."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Dấu hiệu nào cho thấy entity đang gắn quá chặt với cơ chế lưu trữ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Entity tự kiểm tra tổng số tiền phải không âm"
+            explanation: "Sai. Tự kiểm tra bất biến trạng thái như tổng tiền không âm là hành vi đúng chuẩn của domain entity."
+          - id: "B"
+            answer: "Entity import Hibernate Session để tự query"
+            explanation: "Đúng. Entity ở vòng trong cùng nhưng lại import trực tiếp Hibernate Session và gọi query là dấu hiệu vi phạm Dependency Rule và mẫu Active Record gắn chặt vào ORM."
+          - id: "C"
+            answer: "Use case gọi entity để áp dụng quy tắc giảm giá"
+            explanation: "Sai. Use case ủy thác tính toán quy tắc nghiệp vụ cho entity là cách phân tách trách nhiệm chuẩn trong Clean Architecture."
+          - id: "D"
+            answer: "Gateway mapping dữ liệu sang object domain"
+            explanation: "Sai. Adapter/gateway ở vòng ngoài chuyển đổi dữ liệu lưu trữ sang object domain thuần chính là cách giữ domain sạch khỏi cơ chế lưu trữ."
+        correctAnswerId: "B"

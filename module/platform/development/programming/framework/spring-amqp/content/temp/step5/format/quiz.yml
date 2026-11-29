@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Exchange, Queue, Binding và Định tuyến RabbitMQ"
+    questions:
+      - index: 0
+        question: '`RabbitTemplate.convertAndSend(exchange, routingKey, payload)` thực hiện thao tác nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi trực tiếp payload vào queue và bỏ qua exchange."
+            explanation: "Sai: Trong mô hình AMQP/RabbitMQ, producer luôn publish message tới một `exchange` (ngay cả khi tên exchange là chuỗi rỗng `\"\"` thì đó vẫn là default exchange của broker), không bao giờ bỏ qua exchange."
+          - id: B
+            answer: "Chờ consumer xử lý xong payload mới trả kết quả."
+            explanation: "Sai: `convertAndSend` là lời gọi bất đồng bộ kiểu fire-and-forget theo góc nhìn xử lý consumer (khác với mẫu request-reply `convertSendAndReceive`), không chờ consumer xử lý xong."
+          - id: C
+            answer: "Chuyển payload thành message rồi gửi tới exchange theo routing key."
+            explanation: "Đúng: `convertAndSend` dùng `MessageConverter` (mặc định như `SimpleMessageConverter` hoặc `Jackson2JsonMessageConverter` nếu cấu hình) để chuyển Java object thành AMQP `Message` rồi publish tới `exchange` kèm `routingKey`."
+          - id: D
+            answer: "Tạo queue mới từ routing key trước khi gửi message."
+            explanation: "Sai: `convertAndSend` chỉ gửi message tới exchange; việc khai báo queue là trách nhiệm của `RabbitAdmin` hoặc cấu hình trên broker."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi gửi vào default exchange có tên rỗng, routing key thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên queue đích mà broker đã tự binding sẵn."
+            explanation: "Đúng: Default exchange (`\"\"`) là một direct exchange dựng sẵn; RabbitMQ tự động bind mọi queue vào nó với binding key trùng đúng tên queue, nên `routingKey` chính là tên queue đích."
+          - id: B
+            answer: "Tên consumer đang nhận message của queue đích."
+            explanation: "Sai: Producer gửi tới queue chứ không định tuyến theo tên hay consumer tag của từng consumer."
+          - id: C
+            answer: "Tên kết nối TCP từ producer tới RabbitMQ broker."
+            explanation: "Sai: Tên kết nối TCP chỉ phục vụ quản trị/giám sát connection, không liên quan đến khóa định tuyến của default exchange."
+          - id: D
+            answer: 'Tên bean `RabbitTemplate` được tạo bởi Spring.'
+            explanation: "Sai: Tên bean Spring của `RabbitTemplate` là khái niệm nội bộ trong Spring IoC container, broker không dùng giá trị này để định tuyến."
+        correctAnswerId: A
+      - index: 2
+        question: "Với direct exchange, thông điệp được định tuyến dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự queue được khai báo trong ứng dụng Spring."
+            explanation: "Sai: Direct exchange định tuyến dựa trên khóa so khớp chứ không phụ thuộc thứ tự khai báo bean queue."
+          - id: B
+            answer: "Routing key khớp một phần prefix của binding key."
+            explanation: "Sai: Khớp theo mẫu/tiền tố dấu chấm là đặc trưng của `topic` exchange (dùng `*`, `#`), không phải `direct` exchange."
+          - id: C
+            answer: "Routing key khớp chính xác binding key của queue."
+            explanation: "Đúng: Direct exchange chuyển bản sao message vào mọi queue có `bindingKey` bằng chính xác (exact match) với `routingKey` của message."
+          - id: D
+            answer: "Số lượng consumer đang đọc từng queue liên kết."
+            explanation: "Sai: Việc có bao nhiêu consumer đang lắng nghe queue không quyết định quy tắc định tuyến từ direct exchange vào queue."
+        correctAnswerId: C
+      - index: 3
+        question: 'Trong topic exchange, wildcard `*` trong binding key có ý nghĩa gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khớp chuỗi ký tự tự do có thể chứa nhiều dấu chấm."
+            explanation: "Sai: `*` không khớp qua dấu chấm `.`; để khớp nhiều từ phân cách bởi dấu chấm cần dùng ký tự `#`."
+          - id: B
+            answer: "Khớp từ không đến nhiều từ phân cách bằng dấu chấm."
+            explanation: "Sai: Khớp từ 0 đến nhiều từ là ý nghĩa của wildcard `#`, không phải `*`."
+          - id: C
+            answer: "Khớp đúng một từ được phân cách bởi dấu chấm."
+            explanation: "Đúng: Trong topic exchange của AMQP, `*` (star) đại diện cho đúng 1 từ (segment không chứa dấu chấm `.`) tại vị trí tương ứng trong binding key."
+          - id: D
+            answer: "Khớp mọi routing key có cùng tiền tố trước dấu chấm."
+            explanation: "Sai: Nếu binding có 3 phần như `a.*.c`, `*` chỉ khớp đúng 1 từ ở giữa chứ không khớp mọi key có cùng tiền tố bất kể độ dài."
+        correctAnswerId: C
+      - index: 4
+        question: 'Với topic exchange, binding `orders.#` có thể nhận routing key nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ nhận đúng `orders.created` một tầng phía sau.'
+            explanation: "Sai: `#` khớp từ 0 đến nhiều từ, nên `orders.#` nhận được cả `orders`, `orders.created`, `orders.eu.created`... chứ không giới hạn chỉ 1 tầng."
+          - id: B
+            answer: "Chỉ nhận key có đúng một dấu chấm trong tên."
+            explanation: "Sai: Ràng buộc đúng 1 từ sau `orders.` là hành vi của `orders.*`, còn `orders.#` chấp nhận 0, 1 hoặc nhiều dấu chấm phía sau."
+          - id: C
+            answer: 'Chỉ nhận key bằng `#` do producer trực tiếp gửi.'
+            explanation: "Sai: `#` là ký tự đại diện trong binding key chứ không phải nghĩa đen bắt buộc producer phải gửi đúng chuỗi `#`."
+          - id: D
+            answer: 'Nhận `orders` hoặc các key bắt đầu `orders.`.'
+            explanation: "Đúng: Vì `#` khớp 0 hoặc nhiều từ sau dấu chấm, `orders.#` khớp cả `orders` (0 từ theo sau) lẫn mọi key như `orders.created`, `orders.v1.paid`."
+        correctAnswerId: D
+      - index: 5
+        question: "Fanout exchange phân phối một message đến các queue như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi một bản sao theo vòng lặp giữa các queue."
+            explanation: "Sai: Round-robin phân phối giữa các consumer trên cùng một queue, còn fanout exchange phát đồng thời (broadcast) tới tất cả queue gắn với nó."
+          - id: B
+            answer: "Chỉ gửi tới queue có consumer kết nối sớm nhất."
+            explanation: "Sai: Fanout exchange không chọn một queue duy nhất theo thời điểm kết nối của consumer."
+          - id: C
+            answer: "Chỉ gửi tới queue có binding key trùng routing key."
+            explanation: "Sai: Fanout exchange bỏ qua hoàn toàn `routingKey` và `bindingKey` khi định tuyến."
+          - id: D
+            answer: "Gửi bản sao tới từng queue được binding với exchange."
+            explanation: "Đúng: Fanout exchange sao chép và đẩy message tới toàn bộ các queue đã được bind vào exchange đó, không phân biệt routing key."
+        correctAnswerId: D
+      - index: 6
+        question: "Vai trò của binding giữa exchange và queue trong RabbitMQ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ bản sao message trong một bảng của database."
+            explanation: "Sai: Binding là quy tắc định tuyến trên broker, không phải bảng lưu trữ bản sao dữ liệu trong database ứng dụng."
+          - id: B
+            answer: "Thiết lập quan hệ định tuyến từ exchange đến queue."
+            explanation: "Đúng: Binding là liên kết (kèm `bindingKey` hoặc `arguments` như với headers exchange) quy định cách `exchange` chuyển tiếp message vào `queue` đích."
+          - id: C
+            answer: "Thiết lập một connection riêng cho từng producer."
+            explanation: "Sai: Producer dùng `ConnectionFactory` và channel để giao tiếp với broker; binding không tạo TCP connection riêng."
+          - id: D
+            answer: "Thay consumer acknowledgment bằng publisher confirm."
+            explanation: "Sai: Acknowledgment và publisher confirm là cơ chế xác nhận giao nhận ở hai đầu producer/consumer, không liên quan đến chức năng của binding."
+        correctAnswerId: B
+      - index: 7
+        question: "Khi khai báo queue durable, điều nào đúng về tính bền vững?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer không cần kết nối lại sau khi broker vừa restart."
+            explanation: "Sai: Khi broker restart, mọi kết nối TCP/AMQP đều bị ngắt và client phải thực hiện kết nối lại (`CachingConnectionFactory` / listener container sẽ tự reconnect)."
+          - id: B
+            answer: "Queue có thể tồn tại qua restart, chưa đủ đảm bảo message."
+            explanation: "Đúng: Thuộc tính `durable = true` chỉ đảm bảo metadata định nghĩa của queue được lưu để tồn tại sau khi broker khởi động lại; để message trong queue cũng tồn tại, bản thân message phải được gửi với delivery mode `PERSISTENT` (và kết hợp publisher confirm)."
+          - id: C
+            answer: "Mọi message trong queue tự được ack ngay khi broker restart."
+            explanation: "Sai: Broker không tự ý ack các message bền vững khi restart; message persistent chưa ack sẽ được giữ lại để giao tiếp."
+          - id: D
+            answer: "Mọi message gửi tới queue đều chuyển sang delivery transient."
+            explanation: "Sai: Durable queue không ép chuyển message sang `transient` (non-persistent); delivery mode do thuộc tính của từng message quyết định."
+        correctAnswerId: B
+      - index: 8
+        question: "Muốn message có khả năng sống sót khi broker khởi động lại, cấu hình nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng temporary queue và giữ một consumer luôn kết nối."
+            explanation: "Sai: Temporary queue (non-durable / exclusive / auto-delete) sẽ bị xóa ngay khi kết nối mất hoặc broker khởi động lại."
+          - id: B
+            answer: "Dùng queue non-durable với message gửi bằng fanout exchange."
+            explanation: "Sai: Queue non-durable bị mất hoàn toàn sau khi broker restart bất kể loại exchange đã dùng để route."
+          - id: C
+            answer: "Dùng queue auto-delete và đặt prefetch số lượng lớn."
+            explanation: "Sai: Queue `auto-delete` sẽ tự xóa khi consumer cuối cùng ngắt kết nối, còn `prefetch` chỉ kiểm soát số lượng message unacked gửi trước cho consumer."
+          - id: D
+            answer: "Dùng queue durable và message delivery mode persistent."
+            explanation: "Đúng: Kết hợp queue `durable=true` (và exchange durable nếu cần) cùng `MessageDeliveryMode.PERSISTENT` giúp RabbitMQ ghi message xuống đĩa để phục hồi sau restart (kết hợp publisher confirm để đảm bảo đã được lưu)."
+        correctAnswerId: D
+      - index: 9
+        question: 'Trong Spring AMQP, `RabbitAdmin` có thể hỗ trợ bước nào khi startup?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đồng bộ toàn bộ backlog message sang queue DLQ."
+            explanation: "Sai: `RabbitAdmin` quản lý khai báo cấu trúc hạ tầng AMQP, không tự động chuyển backlog message sang DLQ."
+          - id: B
+            answer: "Ghi lại transaction ở mọi database của consumer."
+            explanation: "Sai: `RabbitAdmin` chỉ làm việc với RabbitMQ broker thông qua AMQP `declare`/`delete`, không quản lý database transaction."
+          - id: C
+            answer: "Khai báo queue, exchange và binding đã cấu hình."
+            explanation: "Đúng: `RabbitAdmin` tự động tìm các bean `Queue`, `Exchange`, `Binding` (và `Declarables`) trong Spring `ApplicationContext` để khai báo lên RabbitMQ broker khi kết nối được thiết lập lúc startup."
+          - id: D
+            answer: "Tự xác nhận từng message thay listener trong ứng dụng."
+            explanation: "Sai: Việc tiêu thụ và ack message thuộc về `MessageListenerContainer` / `@RabbitListener`, không phải `RabbitAdmin`."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Consumer với @RabbitListener, Converter và Acknowledgment"
+    questions:
+      - index: 0
+        question: 'Annotation `@RabbitListener(queues = "tasks.in")` khai báo điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cấu hình `RabbitTemplate` kết nối server `tasks.in`.'
+            explanation: "Sai: `RabbitTemplate` là thành phần phía producer, còn chuỗi `\"tasks.in\"` là tên queue trên broker chứ không phải địa chỉ server."
+          - id: B
+            answer: 'Tạo publisher gửi message vào exchange `tasks.in`.'
+            explanation: "Sai: `@RabbitListener` dùng ở phía consumer để nhận và xử lý message từ queue, không tạo publisher."
+          - id: C
+            answer: 'Đăng ký method xử lý message từ queue `tasks.in`.'
+            explanation: "Đúng: `@RabbitListener(queues = \"tasks.in\")` đánh dấu phương thức (hoặc class kèm `@RabbitHandler`) để Spring AMQP tạo listener container đăng ký tiêu thụ message từ queue `tasks.in`."
+          - id: D
+            answer: "Gắn routing key mặc định cho tất cả exchange."
+            explanation: "Sai: Routing key mặc định của producer được cấu hình trên `RabbitTemplate`, không phải qua `@RabbitListener`."
+        correctAnswerId: C
+      - index: 1
+        question: "Producer gửi một Java object, consumer muốn nhận object tương ứng. Cần đồng bộ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấu hình cùng tên handler bean cho hai ứng dụng."
+            explanation: "Sai: Tên bean Spring nội bộ ở mỗi microservice không ảnh hưởng đến việc tuần tự hóa (serialize/deserialize) payload qua mạng."
+          - id: B
+            answer: "Cấu hình cùng số prefetch cho producer và consumer."
+            explanation: "Sai: `prefetch` là tham số QoS của consumer để kiểm soát số message chưa ack, không liên quan đến cấu trúc payload hay chuyển đổi object."
+          - id: C
+            answer: "Cấu hình cùng thời gian timeout của hai listener."
+            explanation: "Sai: Thời gian timeout không giải quyết việc chuyển đổi byte/JSON thành Java DTO."
+          - id: D
+            answer: "Cấu hình message converter và định dạng payload hai bên."
+            explanation: "Đúng: Producer và consumer phải dùng `MessageConverter` tương thích (phổ biến là `Jackson2JsonMessageConverter` với JSON schema/header `__TypeId__` hoặc cấu hình type mapping phù hợp) để serialize và deserialize đúng kiểu Java object."
+        correctAnswerId: D
+      - index: 2
+        question: "Thành phần nào thường dùng để cấu hình consumer concurrency và ack mode?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`BindingBuilder` được gọi lúc khai báo exchange.'
+            explanation: "Sai: `BindingBuilder` chỉ dùng để tạo đối tượng `Binding` giữa `Exchange` và `Queue`."
+          - id: B
+            answer: '`CorrelationData` được truyền khi publisher gửi.'
+            explanation: "Sai: `CorrelationData` dùng ở phía producer để đối chiếu kết quả publisher confirm."
+          - id: C
+            answer: '`RabbitTemplate` được cấu hình để gửi message.'
+            explanation: "Sai: `RabbitTemplate` phụ trách gửi (và request-reply phía client), không cấu hình số thread consumer hay ack mode của `@RabbitListener`."
+          - id: D
+            answer: '`SimpleRabbitListenerContainerFactory` của listener.'
+            explanation: "Đúng: `SimpleRabbitListenerContainerFactory` (hoặc `DirectRabbitListenerContainerFactory`) tạo ra các listener container cho `@RabbitListener`, nơi cấu hình `concurrentConsumers`, `maxConcurrentConsumers`, `acknowledgeMode`, `prefetchCount`, `messageConverter`..."
+        correctAnswerId: D
+      - index: 3
+        question: 'Với container `AcknowledgeMode.AUTO`, listener xử lý thành công thì điều gì xảy ra?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Container gửi acknowledgment sau khi listener hoàn tất."
+            explanation: "Đúng: Ở `AcknowledgeMode.AUTO`, Spring AMQP listener container tự động gửi `basicAck` tới RabbitMQ sau khi phương thức `@RabbitListener` chạy xong bình thường mà không ném ngoại lệ."
+          - id: B
+            answer: "Container chỉ xác nhận khi producer nhận publisher confirm."
+            explanation: "Sai: Consumer acknowledgment và publisher confirm là hai cơ chế độc lập; broker không đợi confirm của producer để ack từ consumer."
+          - id: C
+            answer: 'Broker chờ ứng dụng gọi `channel.basicAck()` thủ công.'
+            explanation: "Sai: Việc ứng dụng tự gọi `channel.basicAck()` chỉ áp dụng khi cấu hình `AcknowledgeMode.MANUAL`."
+          - id: D
+            answer: "Broker xác nhận message ngay khi bắt đầu TCP handshake."
+            explanation: "Sai: Xác nhận tự động ngay lúc broker đẩy message đi là hành vi của `AcknowledgeMode.NONE` (auto-ack ở tầng AMQP), không phải `AcknowledgeMode.AUTO` của Spring."
+        correctAnswerId: A
+      - index: 4
+        question: 'Ở chế độ `AcknowledgeMode.MANUAL`, sau xử lý thành công nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi `basicAck(deliveryTag, false)` trên channel phù hợp.'
+            explanation: "Đúng: Khi dùng `AcknowledgeMode.MANUAL`, listener cần nhận `Channel` và `deliveryTag` (qua `@Header(AmqpHeaders.DELIVERY_TAG)`) rồi gọi `channel.basicAck(deliveryTag, false)` sau khi xử lý xong để broker xóa message khỏi hàng đợi."
+          - id: B
+            answer: 'Gọi `basicRecover` để yêu cầu gửi lại message hiện tại.'
+            explanation: "Sai: `basicRecover` yêu cầu broker phát lại các message chưa được ack, dùng khi phục hồi/thất bại chứ không phải để xác nhận thành công."
+          - id: C
+            answer: 'Gọi `basicPublish` với routing key ban đầu của message.'
+            explanation: "Sai: `basicPublish` gửi thêm một message mới vào exchange, không xác nhận message đang xử lý nên message cũ vẫn nằm ở trạng thái unacked."
+          - id: D
+            answer: 'Gọi `basicCancel` để đóng consumer trước khi xác nhận.'
+            explanation: "Sai: `basicCancel` hủy đăng ký consumer trên channel, không phải thao tác ack message thành công."
+        correctAnswerId: A
+      - index: 5
+        question: 'Khi gọi `basicNack(deliveryTag, false, false)`, broker thường xử lý gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự đảm bảo lưu message sang database của consumer."
+            explanation: "Sai: RabbitMQ broker chỉ định tuyến hoặc loại bỏ message theo cấu hình queue/DLX, không tự động ghi vào database ứng dụng."
+          - id: B
+            answer: "Từ chối rồi luôn đưa message trở lại đầu queue gốc."
+            explanation: "Sai: Tham số thứ ba là `requeue = false`, tức là không đưa message trở lại queue gốc (`requeue = true` mới đưa lại queue gốc)."
+          - id: C
+            answer: "Tự phát publisher confirm cho message vừa tiêu thụ."
+            explanation: "Sai: `basicNack` trên consumer channel từ chối giao nhận message phía consumer, không liên quan tới publisher confirm."
+          - id: D
+            answer: "Từ chối không requeue; có thể dead-letter nếu đã cấu hình."
+            explanation: "Đúng: Tham số `multiple = false` chỉ từ chối message có `deliveryTag` này và `requeue = false` yêu cầu không trả về queue gốc; nếu queue có `x-dead-letter-exchange`, RabbitMQ sẽ dead-letter message sang DLX (ngược lại sẽ hủy bỏ)."
+        correctAnswerId: D
+      - index: 6
+        question: 'Đặt `defaultRequeueRejected=false` cho listener container có ý nghĩa gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi producer sẽ tự ngừng publish đến cùng exchange."
+            explanation: "Sai: Thuộc tính `defaultRequeueRejected` chỉ cấu hình cách listener container phản hồi reject với broker ở phía consumer, không dừng producer."
+          - id: B
+            answer: "Message bị reject do lỗi sẽ không mặc định requeue."
+            explanation: "Đúng: Mặc định trong Spring AMQP `defaultRequeueRejected` là `true` (khi listener ném exception sẽ reject với `requeue=true`, dễ gây vòng lặp vô hạn); đặt `false` khiến container gửi `requeue=false` để message đi sang DLX hoặc bị loại."
+          - id: C
+            answer: "Message listener xử lý thành công sẽ không được ack."
+            explanation: "Sai: Message xử lý thành công vẫn được ack bình thường; cấu hình này chỉ áp dụng khi listener ném lỗi và message bị reject."
+          - id: D
+            answer: "Toàn bộ queue sẽ tự chuyển sang chế độ auto-delete."
+            explanation: "Sai: `defaultRequeueRejected` không thay đổi thuộc tính khai báo `auto-delete` của queue trên broker."
+        correctAnswerId: B
+      - index: 7
+        question: '`AmqpRejectAndDontRequeueException` thường dùng trong trường hợp nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu reject mà không requeue một message lỗi."
+            explanation: "Đúng: Khi `defaultRequeueRejected=true` nhưng với một lỗi cụ thể (như payload hỏng/lỗi nghiệp vụ vĩnh viễn) bạn muốn từ chối ngay mà không requeue lại queue gốc, ném `AmqpRejectAndDontRequeueException` sẽ ép container reject với `requeue=false`."
+          - id: B
+            answer: "Yêu cầu xác nhận thủ công message đã được xử lý."
+            explanation: "Sai: Ngoại lệ này báo xử lý thất bại và từ chối message, trái ngược với việc xác nhận (`basicAck`) đã xử lý thành công."
+          - id: C
+            answer: "Yêu cầu rollback giao dịch ở mọi cơ sở dữ liệu."
+            explanation: "Sai: Đây là ngoại lệ điều khiển hành vi reject của Spring AMQP listener container, không phải cơ chế rollback phân tán trên mọi database."
+          - id: D
+            answer: "Yêu cầu gửi lại message với routing key vừa nhận."
+            explanation: "Sai: Mục đích của ngoại lệ này là không đưa lại vào queue gốc (`dontRequeue`), chứ không phải tái gửi message."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Publisher Confirm, Returned Message và Idempotency"
+    questions:
+      - index: 0
+        question: "Publisher confirm ACK từ RabbitMQ biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Broker đã chấp nhận publish theo cơ chế confirm."
+            explanation: "Đúng: Publisher confirm `ack=true` xác nhận RabbitMQ broker đã nhận trách nhiệm xử lý message (với message persistent và queue durable là đã chuyển vào các queue khớp binding hoặc ghi đĩa thành công)."
+          - id: B
+            answer: "Message đã được ghi vào database của ứng dụng."
+            explanation: "Sai: RabbitMQ confirm chỉ phản ánh trạng thái tiếp nhận trên message broker, không liên quan đến database của ứng dụng."
+          - id: C
+            answer: "Consumer đã commit thành công tác vụ nghiệp vụ."
+            explanation: "Sai: Publisher confirm xảy ra giữa producer và broker, hoàn toàn độc lập với việc consumer đã nhận hay xử lý xong message chưa."
+          - id: D
+            answer: "Message đã đến đúng queue dù không có binding nào."
+            explanation: "Sai: Nếu không có queue nào khớp binding, RabbitMQ vẫn có thể trả confirm ACK cho exchange nhận message; muốn phát hiện message không route được cần bật `mandatory` và `ReturnsCallback`."
+        correctAnswerId: A
+      - index: 1
+        question: "Muốn phát hiện message không được route đến queue nào, producer cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra publisher confirm có trạng thái ACK."
+            explanation: "Sai: Exchange nhận message không khớp binding nào vẫn trả confirm ACK; chỉ dựa vào confirm ACK sẽ không biết message bị rơi do unroutable."
+          - id: B
+            answer: "Bật mandatory và xử lý returned message callback."
+            explanation: "Đúng: Khi bật `mandatory=true` (qua `spring.rabbitmq.template.mandatory=true` hoặc `rabbitTemplate.setMandatory(true)`) cùng `ReturnsCallback`, nếu exchange không route được message tới bất kỳ queue nào, broker sẽ trả message về kèm thông tin lỗi định tuyến."
+          - id: C
+            answer: "Chỉ cấu hình prefetch count trên listener container."
+            explanation: "Sai: `prefetchCount` thuộc về phía consumer đọc queue, không phát hiện được message bị rơi tại exchange trước khi vào queue."
+          - id: D
+            answer: "Chỉ tăng delivery mode lên persistent cho message."
+            explanation: "Sai: `PERSISTENT` chỉ yêu cầu lưu đĩa khi message đã vào durable queue; nếu unroutable thì message vẫn bị bỏ rơi nếu không bật `mandatory`."
+        correctAnswerId: B
+      - index: 2
+        question: 'Dùng `CorrelationData` trong publisher confirm chủ yếu để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu phản hồi confirm với lượt publish tương ứng."
+            explanation: "Đúng: Vì `ConfirmCallback` nhận phản hồi bất đồng bộ, truyền `CorrelationData(id)` lúc gọi `convertAndSend` giúp producer biết chính xác phản hồi ACK/NACK đó thuộc về message hoặc giao dịch gửi nào (và có thể chờ qua `correlationData.getFuture()`)."
+          - id: B
+            answer: "Thay thế routing key trong binding của topic exchange."
+            explanation: "Sai: `CorrelationData` chỉ lưu metadata đối soát ở phía producer và callback, không tham gia định tuyến trên exchange."
+          - id: C
+            answer: "Chuyển đổi payload object sang định dạng JSON mặc định."
+            explanation: "Sai: Việc chuyển đổi payload sang JSON là nhiệm vụ của `MessageConverter`, không phải `CorrelationData`."
+          - id: D
+            answer: "Xác thực danh tính user đang đọc queue tại consumer."
+            explanation: "Sai: `CorrelationData` không truyền sang consumer làm thông tin xác thực user."
+        correctAnswerId: A
+      - index: 3
+        question: "Do mất kết nối trước ack, cùng một message có thể được giao lại. Receiver nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua mọi message có cờ redelivered dù chưa từng xử lý."
+            explanation: "Sai: Cờ `redelivered=true` có thể xảy ra khi consumer trước đó vừa nhận message rồi crash trước khi kịp xử lý nghiệp vụ; bỏ qua mù quáng sẽ làm mất dữ liệu."
+          - id: B
+            answer: "Tin mỗi lần broker giao message đều chỉ xảy ra đúng một lần."
+            explanation: "Sai: RabbitMQ mặc định đảm bảo tối thiểu một lần (at-least-once), nên việc giao trùng khi mất kết nối hoặc timeout ack hoàn toàn có thể xảy ra."
+          - id: C
+            answer: "Xử lý idempotent dựa trên message ID hoặc khóa nghiệp vụ."
+            explanation: "Đúng: Để an toàn dưới ngữ nghĩa at-least-once, consumer cần thiết kế idempotent (ví dụ lưu khóa duy nhất/messageId đã xử lý trong DB cùng transaction nghiệp vụ) để không tạo hiệu ứng lặp nếu nhận cùng message nhiều lần."
+          - id: D
+            answer: "Chỉ tăng concurrency để tránh hoàn toàn việc giao trùng."
+            explanation: "Sai: Tăng concurrency chỉ tăng số thread đọc song song chứ không loại bỏ tình huống broker gửi lại message khi đứt kết nối trước lúc ack."
+        correctAnswerId: C
+  - groupID: 4
+    groupName: "Retry, Dead-Letter Exchange (DLX) và x-death"
+    questions:
+      - index: 0
+        question: "Khi lỗi downstream tạm thời, chiến lược retry nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Retry giới hạn với backoff, có lối thoát cho message lỗi."
+            explanation: "Đúng: Kết hợp số lần thử lại giới hạn với thời gian giãn cách (exponential backoff) giúp downstream có thời gian phục hồi, và khi hết lượt vẫn có lối thoát (như `RepublishMessageRecoverer` hoặc DLQ) để không kẹt queue."
+          - id: B
+            answer: "Retry liên tục không giới hạn ngay trên cùng một consumer."
+            explanation: "Sai: Retry vô hạn làm consumer thread bị chiếm dụng mãi cho một message lỗi, chặn toàn bộ backlog phía sau."
+          - id: C
+            answer: "Đặt TTL về không để vô hiệu hóa toàn bộ cơ chế redelivery."
+            explanation: "Sai: `TTL = 0` làm message hết hạn ngay nếu không có consumer sẵn sàng nhận ngay, không giải quyết được retry cho lỗi tạm thời."
+          - id: D
+            answer: "Requeue ngay lập tức để mọi consumer nhận lại thật nhanh."
+            explanation: "Sai: Requeue ngay lập tức tạo ra vòng lặp nóng (tight loop) đập liên tục vào hệ thống downstream đang quá tải hoặc lỗi tạm thời."
+        correctAnswerId: A
+      - index: 1
+        question: "Với payload lỗi vĩnh viễn, cách xử lý nào giúp tránh vòng lặp giao lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ publisher confirm để broker tự loại message lỗi."
+            explanation: "Sai: Publisher confirm chỉ xác nhận lúc gửi từ producer lên broker, không xử lý hay loại bỏ message lỗi ở phía consumer."
+          - id: B
+            answer: "Không requeue, đưa qua luồng xử lý lỗi hoặc DLQ."
+            explanation: "Đúng: Payload hỏng (poison message, lỗi deserialize hoặc sai quy tắc dữ liệu vĩnh viễn) có thử lại cũng vẫn thất bại; cần reject với `requeue=false` để chuyển sang Dead-Letter Queue (DLQ) hoặc parking-lot queue phục vụ điều tra."
+          - id: C
+            answer: "Luôn requeue liên tục mà không lưu thông tin chẩn đoán."
+            explanation: "Sai: Requeue liên tục poison message sẽ gây vòng lặp giao lại vô tận, tiêu tốn CPU/log và làm tắc nghẽn queue."
+          - id: D
+            answer: "Tăng số consumer để cùng xử lý lại payload hỏng."
+            explanation: "Sai: Thêm nhiều consumer chỉ khiến các worker khác cũng lặp lại đúng lỗi cũ với payload hỏng đó."
+        correctAnswerId: B
+      - index: 2
+        question: 'Cấu hình `x-dead-letter-exchange` trên queue nhằm mục đích gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ định exchange giữ tất cả message trước khi routing."
+            explanation: "Sai: Message mới publish đi vào exchange đích do producer chỉ định; `x-dead-letter-exchange` chỉ kích hoạt khi message bị dead-letter khỏi queue."
+          - id: B
+            answer: "Chỉ định exchange nhận message bị dead-letter từ queue."
+            explanation: "Đúng: Argument `x-dead-letter-exchange` trên queue khai báo tên exchange (DLX) mà RabbitMQ sẽ chuyển tiếp message tới khi message bị reject/nack với `requeue=false`, hết TTL hoặc vượt quá `x-max-length`."
+          - id: C
+            answer: "Chỉ định exchange quản lý connection pool của producer."
+            explanation: "Sai: Connection pool thuộc về `CachingConnectionFactory` ở phía ứng dụng, không liên quan tới DLX."
+          - id: D
+            answer: "Chỉ định exchange sẽ tự xác nhận mọi consumer message."
+            explanation: "Sai: DLX chỉ nhận và định tuyến tiếp các message đã bị dead-letter, không thay thế cơ chế ack của consumer."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi message hết TTL trong queue có DLX được cấu hình, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Message tự được đưa ngược lại producer với confirm ACK."
+            explanation: "Sai: Broker không đẩy message hết hạn quay ngược lại producer thông qua kênh publisher confirm."
+          - id: B
+            answer: "Message bắt buộc quay lại đúng queue gốc ngay lập tức."
+            explanation: "Sai: Hết TTL sẽ đẩy message ra khỏi queue gốc sang DLX; chỉ khi DLX đó bind ngược về queue gốc (mẫu delayed retry) thì message mới quay lại."
+          - id: C
+            answer: 'Message luôn tự được retry bởi `@RabbitListener` của app.'
+            explanation: "Sai: Hết TTL là sự kiện diễn ra ngay trên RabbitMQ broker (kể cả khi không có consumer nào chạy), không phải do `@RabbitListener` thực hiện."
+          - id: D
+            answer: "Message có thể được dead-letter qua DLX đã chỉ định."
+            explanation: "Đúng: Khi message hết hạn (per-message hoặc per-queue TTL) và tới đầu queue hoặc bị loại theo quy tắc broker, RabbitMQ sẽ xuất bản nó sang `x-dead-letter-exchange` (kèm `x-dead-letter-routing-key` nếu cấu hình)."
+        correctAnswerId: D
+      - index: 4
+        question: 'Header `x-death` được RabbitMQ bổ sung trong hoàn cảnh nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi listener nhận message lần đầu không cần reject."
+            explanation: "Sai: Message đi qua luồng bình thường ở lần giao đầu tiên chưa từng bị dead-letter nên không có header `x-death`."
+          - id: B
+            answer: "Khi producer tạo request HTTP để publish message."
+            explanation: "Sai: Header `x-death` do RabbitMQ broker tự chèn trong quá trình dead-lettering trên queue, không phải lúc producer gửi."
+          - id: C
+            answer: "Khi message đã trải qua cơ chế dead-letter ở broker."
+            explanation: "Đúng: Mỗi lần message bị dead-letter (do rejected, expired, maxlen...), RabbitMQ thêm/cập nhật danh sách thông tin trong header `x-death` (gồm queue gốc, `reason`, `count`, `time`, `exchange`...) để consumer hoặc retry logic kiểm tra số lần đã chết."
+          - id: D
+            answer: "Khi broker tạo TCP connection mới cho consumer."
+            explanation: "Sai: Việc mở kết nối TCP không tạo ra header `x-death` trên các message."
+        correctAnswerId: C
+  - groupID: 5
+    groupName: "Prefetch, Concurrency, Transaction, Kiểm thử và Quan sát"
+    questions:
+      - index: 0
+        question: 'Trong RabbitMQ, `prefetchCount` chủ yếu kiểm soát điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số exchange được phép binding với một queue duy nhất."
+            explanation: "Sai: Broker không dùng `prefetchCount` để giới hạn số lượng exchange binding vào queue."
+          - id: B
+            answer: "Số byte tối đa trong mỗi frame AMQP của message."
+            explanation: "Sai: Kích thước tối đa của frame AMQP được thương lượng qua tham số `frame_max`, không phải `prefetchCount`."
+          - id: C
+            answer: "Số message chưa ack được cấp trước cho consumer."
+            explanation: "Đúng: `prefetchCount` (AMQP `basic.qos`) giới hạn số lượng message ở trạng thái chưa được xác nhận (`unacked`) tối đa mà broker đẩy trước cho một consumer/channel, giúp cân bằng tải và tránh tràn bộ nhớ consumer."
+          - id: D
+            answer: "Số lần producer có thể tự retry sau publisher confirm."
+            explanation: "Sai: `prefetchCount` chỉ áp dụng cho luồng tiêu thụ ở consumer, không kiểm soát số lần retry của producer."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi tăng concurrency cho listener ghi database, nguyên tắc nào nên áp dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi queue sang auto-delete để mở thêm nhiều consumer."
+            explanation: "Sai: `auto-delete` chỉ làm queue bị xóa khi hết consumer, không giúp tăng khả năng chịu tải hay an toàn concurrency."
+          - id: B
+            answer: "Cân theo năng lực database và số message đang xử lý."
+            explanation: "Đúng: Tăng `concurrency` trên `@RabbitListener` sẽ tăng đồng thời số kết nối/giao dịch ghi xuống database; cần điều chỉnh tương xứng với kích thước DB connection pool, khóa bảng (lock contention) và độ trễ DB để tránh quá tải."
+          - id: C
+            answer: "Giữ vô hạn message unacked để cân bằng các worker."
+            explanation: "Sai: Đặt prefetch không giới hạn (`0`) khiến một worker có thể ôm hết backlog, gây mất cân bằng tải và tăng nguy cơ hết RAM."
+          - id: D
+            answer: "Tăng đến giới hạn CPU, không cần xét độ trễ của database."
+            explanation: "Sai: Tác vụ ghi database bị nghẽn chủ yếu ở I/O, connection pool và lock của DB; tăng concurrency vượt ngưỡng chịu đựng của DB sẽ làm latency tăng vọt và timeout hàng loạt."
+        correctAnswerId: B
+      - index: 2
+        question: "Một transaction RabbitMQ và transaction database riêng có bảo đảm atomic không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Có; `@Transactional` luôn tạo distributed transaction.'
+            explanation: "Sai: `@Transactional` thông thường chỉ quản lý giao dịch cục bộ của một `TransactionManager` (như JPA/JDBC hoặc `RabbitTransactionManager`), không tự tạo giao dịch phân tán hai pha (2PC/XA) giữa DB và RabbitMQ."
+          - id: B
+            answer: "Có; RabbitMQ tự rollback database khi broker có lỗi."
+            explanation: "Sai: RabbitMQ không có quyền hay giao thức điều khiển transaction của database ứng dụng để tự rollback."
+          - id: C
+            answer: "Có; publisher confirm đồng nghĩa DB đã được commit."
+            explanation: "Sai: Publisher confirm chỉ xác nhận broker đã nhận message, không đảm bảo giao dịch DB trước hoặc sau đó không bị lỗi khi commit."
+          - id: D
+            answer: "Không; cần cơ chế như outbox để đồng bộ hai hệ thống."
+            explanation: "Đúng: Vì DB và RabbitMQ là hai hệ thống tài nguyên tách biệt, commit thành công ở bên này vẫn có thể thất bại ở bên kia; mẫu Transactional Outbox (ghi sự kiện vào bảng outbox chung DB transaction rồi relay sang RabbitMQ kèm idempotency) giúp bảo đảm nhất quán dữ liệu."
+        correctAnswerId: D
+      - index: 3
+        question: 'Để kiểm chứng retry, reject và DLQ của `@RabbitListener`, bài test nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ mock `RabbitTemplate` rồi kiểm tra annotation.'
+            explanation: "Sai: Mock `RabbitTemplate` không kiểm tra được hành vi thực tế của listener container, `MessageConverter`, `AcknowledgeMode`, `requeue` hay định tuyến sang DLX/DLQ trên broker."
+          - id: B
+            answer: "Chạy RabbitMQ thật, tạo lỗi và kiểm tra ack cùng DLQ."
+            explanation: "Đúng: Integration test với broker thật (ví dụ qua Testcontainers RabbitMQ) và chủ động kích hoạt lỗi giúp kiểm chứng trọn vẹn luồng retry, cơ chế reject (`requeue=false`), định tuyến sang DLQ và header `x-death`."
+          - id: C
+            answer: "Chỉ so file cấu hình của Spring trước khi khởi động."
+            explanation: "Sai: Đọc file YAML/properties không phát hiện được sai lệch logic runtime hay cấu hình argument `x-dead-letter-exchange` trên broker."
+          - id: D
+            answer: "Chỉ đo thời gian startup mà không gửi message lỗi."
+            explanation: "Sai: Không gửi message gây lỗi thì nhánh xử lý retry, reject và DLQ chưa hề được thực thi để kiểm chứng."
+        correctAnswerId: B
+      - index: 4
+        question: "Khi vận hành Spring AMQP, nhóm số liệu nào giúp phát hiện backlog và lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Queue depth, unacked, redelivery, DLQ và consumer rate."
+            explanation: "Đúng: Theo dõi độ sâu hàng đợi (`queue depth`/`messages_ready`), số message đang xử lý (`messages_unacknowledged`), tỷ lệ giao lại (`redeliver`), số lượng tăng lên ở `DLQ` và tốc độ tiêu thụ (`ack rate`) phản ánh trực tiếp tình trạng nghẽn backlog và lỗi xử lý."
+          - id: B
+            answer: "Tốc độ publish, số exchange, binding và thời gian uptime."
+            explanation: "Sai: Số exchange/binding hay uptime ít thay đổi và không cho biết consumer có đang bị kẹt backlog hay đẩy lỗi sang DLQ hay không."
+          - id: C
+            answer: "Thread listener, heap, network RTT và số socket đang mở."
+            explanation: "Sai: Đây chỉ là chỉ số tài nguyên JVM/mạng chung, không trực tiếp đo lường backlog trong queue hay số message lỗi rớt vào DLQ."
+          - id: D
+            answer: "Số kết nối, heartbeat, publisher confirms và CPU broker."
+            explanation: "Sai: Nhóm chỉ số này phản ánh sức khỏe kết nối và tải publish/broker, thiếu các tín hiệu trực tiếp về tồn đọng hàng đợi và lỗi tiêu thụ như queue depth hay DLQ."
+        correctAnswerId: A

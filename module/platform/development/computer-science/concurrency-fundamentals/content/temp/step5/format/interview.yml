@@ -1,0 +1,1455 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: Nền tảng đồng thời và thứ tự thực thi
+    questions:
+      - index: 0
+        question: "Bạn phân biệt concurrency và parallelism như thế nào, và trong trường hợp nào chương trình có concurrency dù chỉ chạy trên một lõi xử lý?"
+        knowledge: "Khái niệm concurrency (tổ chức và quản lý nhiều tác vụ có vòng đời chồng lấn về mặt cấu trúc) so với parallelism (thực thi đồng thời nhiều tác vụ tại cùng một thời điểm vật lý trên nhiều phần tử xử lý), cơ chế time-slicing/preemptive scheduling và mô hình bất đồng bộ dựa trên I/O trên một lõi CPU."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Concurrency** là cách tổ chức cấu trúc chương trình để quản lý nhiều tác vụ có vòng đời chồng lấn nhau, còn **parallelism** là việc thực thi thực sự nhiều tác vụ tại cùng một thời điểm vật lý trên nhiều lõi CPU. Một chương trình vẫn có concurrency trên **1 lõi CPU duy nhất** thông qua lập lịch xen kẽ (*time-slicing*) hoặc I/O bất đồng bộ (*event loop*).
+
+          ### 2. So sánh cơ chế
+
+          | Tiêu chí | Concurrency (Đồng thời) | Parallelism (Song song) |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Cấu trúc điều phối (dealing with lots of things at once) | Thực thi vật lý (doing lots of things at once) |
+          | **Điều kiện phần cứng** | Chỉ cần **1 lõi CPU** trở lên | Bắt buộc **≥ 2 lõi/phần tử xử lý** |
+          | **Cơ chế điển hình** | Preemptive time-slicing, coroutine, non-blocking I/O | Multi-core threads, SIMD, GPU, cluster |
+          | **Bài toán phù hợp** | I/O-bound (chờ mạng, DB, đĩa), UI responsive | CPU-bound (tính toán ma trận, nén, xử lý ảnh) |
+
+          - **Trên 1 lõi CPU:** Bộ lập lịch OS chia nhỏ CPU thành các *time quantum* vài mili-giây và chuyển ngữ cảnh luân phiên giữa các luồng, hoặc một event loop đơn luồng chuyển sang tác vụ khác ngay khi tác vụ hiện tại đang chờ phản hồi mạng.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // 1 lõi / 1 luồng điều phối vẫn xử lý 2 yêu cầu I/O đồng thời (chồng lấn thời gian chờ)
+          CompletableFuture<String> apiA = fetchAsync("https://service-a"); // gửi rồi trả luồng ngay
+          CompletableFuture<String> apiB = fetchAsync("https://service-b"); // gửi tiếp không đợi apiA
+          CompletableFuture.allOf(apiA, apiB).join(); // tổng thời gian ≈ max(T_A, T_B) thay vì T_A + T_B
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhiều ứng viên trả lời *"Concurrency là đa luồng giả, Parallelism là đa luồng thật"*. Cách nói chính xác hơn: concurrency nói về **tính đúng đắn và điều phối** (có thể chạy trên 1 hoặc nhiều lõi), còn parallelism là **chiến lược phần cứng để tăng tốc độ**; một hệ thống có thể concurrent nhưng không parallel (1 lõi), hoặc parallel nhưng không giải quyết bài toán phối hợp (SIMD dữ liệu độc lập).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích sự khác biệt giữa tiến trình, luồng và tác vụ bất đồng bộ khi tổ chức công việc đồng thời ra sao?"
+        knowledge: "Đặc điểm không gian địa chỉ, tài nguyên hệ điều hành, chi phí tạo và chuyển ngữ cảnh giữa tiến trình (process - bộ nhớ tách biệt), luồng (thread - dùng chung heap, tách biệt stack/register) và tác vụ bất đồng bộ/user-space task (event loop, state machine, hợp tác nhường quyền khi chờ I/O)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Tiến trình (process)** cô lập hoàn toàn không gian bộ nhớ ở mức hệ điều hành, **luồng (thread)** là đơn vị lập lịch dùng chung bộ nhớ heap bên trong một tiến trình, còn **tác vụ bất đồng bộ (user-space task / coroutine / event-loop task)** được runtime quản lý ở tầng ứng dụng và tự nhường quyền khi chờ I/O với chi phí rất thấp.
+
+          ### 2. So sánh đặc điểm tổ chức
+
+          | Tiêu chí | Process (Tiến trình) | OS Thread (Luồng) | Async Task / User-space Task |
+          | :--- | :--- | :--- | :--- |
+          | **Không gian bộ nhớ** | Tách biệt hoàn toàn (IPC mới trao đổi) | Chung Heap/Static; riêng Stack & Registers | Chung Heap; lưu trạng thái trên Heap/state machine |
+          | **Chi phí tạo & RAM** | Rất lớn (vài MB+, bảng trang riêng) | Trung bình–cao (thường ~1 MB stack/thread) | Rất nhỏ (vài trăm byte – vài KB) |
+          | **Chuyển ngữ cảnh** | Đắt nhất (đổi page table, flush TLB) | Đắt (syscall vào kernel, lưu/nạp register) | Rẻ (user-space, không qua kernel) |
+          | **Lập lịch** | OS Preemptive | OS Preemptive | Cooperative (nhường khi `await` / I/O) hoặc M:N runtime |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Virtual Thread / Async task cho phép chạy hàng chục nghìn tác vụ chờ I/O
+          // thay vì mở 10.000 OS Thread gây cạn kiệt RAM cho call stack:
+          try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+              for (int i = 0; i < 10_000; i++) {
+                  executor.submit(() -> { Thread.sleep(100); return 1; }); // Tự nhường carrier thread khi chờ
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Luồng nhẹ hay tác vụ bất đồng bộ **không tự làm tác vụ CPU-bound chạy nhanh hơn** số lõi vật lý, và không loại bỏ nhu cầu đồng bộ hóa nếu nhiều tác vụ cùng sửa dữ liệu dùng chung trên heap.
+          - **Lựa chọn thực tế:** Dùng **Process** khi cần cô lập lỗi/bảo mật tuyệt đối; dùng **OS Thread pool cố định** cho tính toán CPU; dùng **Async/Virtual Thread** cho khối lượng kết nối I/O lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đánh giá những lợi ích và chi phí của việc chia một chương trình tuần tự thành nhiều tác vụ đồng thời như thế nào?"
+        knowledge: "Lợi ích về khả năng đáp ứng (responsiveness), tận dụng thời gian chờ I/O và khai thác đa nhân so với các chi phí phát sinh gồm context switch, cấp phát bộ nhớ cho stack/trạng thái tác vụ, đồng bộ hóa dữ liệu dùng chung và độ phức tạp gỡ lỗi không tất định."
+        answer: |
+          ### 1. Trả lời trực diện
+          Chia chương trình tuần tự thành nhiều tác vụ đồng thời giúp tăng **độ phản hồi (responsiveness)**, ẩn thời gian chờ I/O và tận dụng đa nhân CPU; nhưng đổi lại phát sinh chi phí **chuyển ngữ cảnh, bộ nhớ stack, đồng bộ hóa dữ liệu dùng chung** và **độ phức tạp kiểm thử không tất định**.
+
+          ### 2. Lợi ích và chi phí đánh đổi
+
+          - **Lợi ích chính:**
+            - *Tăng thông lượng & tận dụng phần cứng:* Khai thác nhiều lõi cho tác vụ nặng tính toán và giữ CPU làm việc trong lúc luồng khác đang đợi I/O.
+            - *Tách biệt trách nhiệm & độ phản hồi:* Luồng UI/API chính không bị đóng băng khi tác vụ nền đang chạy.
+          - **Chi phí ẩn phải trả:**
+            - *Overhead lập lịch & bộ nhớ:* Tạo luồng, cấp phát stack, chuyển ngữ cảnh và mất hiệu quả CPU cache (cache cold/invalidation).
+            - *Chi phí phối hợp & đồng bộ:* Khóa (lock contention), rào chắn bộ nhớ (memory barrier), truyền thông điệp làm chậm đường găng.
+            - *Rủi ro đúng đắn & bảo trì:* Race condition, deadlock, starvation rất khó tái hiện bằng unit test thông thường.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Phản tác dụng khi chia nhỏ tác vụ quá mức (over-decomposition):
+          // Mỗi task chỉ cộng 10 phần tử nhưng phải trả chi phí submit + queue + synchronization
+          IntStream.range(0, 100).parallel().map(x -> x + 1).sum(); // Overhead chia task lớn hơn lợi ích CPU
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Nguyên tắc quyết định:** Chỉ tách đồng thời khi **lợi ích ẩn I/O hoặc tăng tốc đa lõi vượt xa chi phí điều phối** (theo định luật Amdahl); với dữ liệu nhỏ hoặc thuật toán tuần tự cao, chạy đơn luồng thường nhanh và ít lỗi hơn.
+          - **Bẫy phỏng vấn:** Đừng quên nhắc tới **tail latency** và **chi phí vận hành/debug production** (thread dump, tracing phân tán) khi đánh giá chi phí tổng thể.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả cách bộ lập lịch và việc chuyển ngữ cảnh có thể tác động đến thứ tự thực thi và kết quả của chương trình ra sao?"
+        knowledge: "Cơ chế lập lịch chiếm quyền (preemptive scheduling), khái niệm lát cắt thời gian (time quantum), lưu/khôi phục ngữ cảnh thanh ghi và con trỏ lệnh, dẫn đến thứ tự thực thi giữa các luồng là không tất định (non-deterministic) và làm bộc lộ lỗi phụ thuộc thứ tự."
+        answer: |
+          ### 1. Trả lời trực diện
+          Bộ lập lịch hệ điều hành phân chia CPU bằng cơ chế **chiếm quyền (preemptive scheduling)** theo các lát cắt thời gian (*time quantum*) và thực hiện **chuyển ngữ cảnh (context switch)** tại những điểm bất kỳ, làm thứ tự thực thi đan xen giữa các luồng trở nên **không tất định (non-deterministic)** giữa các lần chạy.
+
+          ### 2. Cơ chế tác động lên thứ tự thực thi
+
+          - **Cắt ngang tại ranh giới chỉ thị máy:** Một câu lệnh cấp cao (như `balance -= amount`) gồm nhiều chỉ thị nạp–tính–ghi; bộ lập lịch có thể tước CPU của Luồng A ngay giữa chừng để cho Luồng B chạy.
+          - **Lưu/khôi phục ngữ cảnh:** Khi hết *time quantum* hoặc gặp lệnh chờ I/O/lock, OS lưu con trỏ lệnh (PC) và thanh ghi của luồng hiện tại vào khối điều khiển luồng (TCB) rồi nạp ngữ cảnh luồng khác.
+          - **Hệ quả:** Nếu hai luồng cùng đọc/ghi một biến dùng chung mà không có đồng bộ, việc Luồng A chạy xong trước hay Luồng B chen ngang phụ thuộc vào tải CPU nền, ngắt phần cứng và lịch OS — khiến chương trình có thể chạy đúng 999 lần và sai ở lần thứ 1.000.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Luồng 1 và Luồng 2 đều thực hiện: if (ready) use(data);
+          // Lần chạy 1: T1 ghi data -> T1 ghi ready=true -> T2 đọc ready=true -> ĐÚNG
+          // Lần chạy 2 (bị OS đổi ngữ cảnh): T2 kiểm tra ready=false (bỏ qua) trước khi T1 kịp chạy -> KẾT QUẢ KHÁC!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Một chương trình đồng thời đúng đắn phải đúng dưới **mọi lịch lập lịch hợp lệ**, không được dựa vào giả định *"luồng khởi tạo trước sẽ xong trước"* hay chèn `Thread.sleep(10)` để cầu may cho thứ tự thực thi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi hai lần chạy cùng một đầu vào cho kết quả khác nhau, bạn xác định vai trò của interleaving như thế nào?"
+        knowledge: "Khái niệm interleaving (sự đan xen các bước thực thi ở mức chỉ thị giữa nhiều luồng), tính không tất định do lịch lập lịch thay đổi giữa các lần chạy, và cách truy vết các điểm chuyển giao trạng thái dùng chung nơi kết quả phụ thuộc vào thứ tự đan xen."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi cùng một đầu vào nhưng hai lần chạy cho ra hai kết quả khác nhau, nguyên nhân cốt lõi thường là **sự đan xen chỉ thị khác nhau (interleaving)** tại các điểm truy cập trạng thái dùng chung chưa được đồng bộ, khiến thứ tự đọc–ghi thay đổi theo lịch lập lịch của CPU/OS.
+
+          ### 2. Cách truy vết vai trò của interleaving
+
+          - **Phân rã ở mức bước nguyên tử:** Chia các hàm đang chạy đồng thời thành từng thao tác đọc/ghi riêng lẻ lên biến dùng chung (heap, static, file, DB row).
+          - **Xác định cửa sổ nhạy cảm thứ tự:** Tìm cặp thao tác mà chỉ cần hoán đổi thứ tự thực hiện của Luồng A và Luồng B thì kết quả cuối đổi khác:
+            - *Đọc–ghi đan xen:* A đọc giá trị cũ -> B ghi giá trị mới -> A ghi đè bằng tính toán từ giá trị cũ.
+            - *Ghi–ghi không nguyên tử:* Hai luồng cùng cập nhật hai trường liên quan khiến kết quả mang nửa trạng thái của A, nửa trạng thái của B.
+          - **Tái hiện bằng cách khóa điểm dừng:** Dùng `CountDownLatch` / `CyclicBarrier` cố định một kịch bản interleaving xấu trong bài test để chứng minh lỗi không phải do dữ liệu đầu vào.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```text
+          Ban đầu x = 0.
+          Interleaving 1: A đọc(0) -> A ghi(1) -> B đọc(1) -> B ghi(2)  ==> x = 2
+          Interleaving 2: A đọc(0) -> B đọc(0) -> A ghi(1) -> B ghi(1)  ==> x = 1 (khác kết quả!)
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Phân biệt nguyên nhân:** Ngoài *interleaving* trên dữ liệu dùng chung (race condition), kết quả khác nhau giữa các lần chạy song song còn có thể do **thứ tự gộp số thực dấu phẩy động (`double`)** (không có tính kết hợp) hoặc hàm ngẫu nhiên không cố định seed.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt tính đúng đắn về safety và khả năng tiến triển về liveness bằng những ví dụ nào?"
+        knowledge: "Hai thuộc tính hình thức của hệ thống đồng thời: safety ('điều xấu không bao giờ xảy ra' — bảo toàn bất biến, không hỏng dữ liệu) và liveness ('điều tốt cuối cùng sẽ xảy ra' — tác vụ không bị treo vĩnh viễn bởi deadlock, livelock hay starvation), cùng sự đánh đổi giữa chúng."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Safety** bảo đảm *"điều xấu không bao giờ xảy ra"* (dữ liệu và bất biến nghiệp vụ luôn đúng ở mọi trạng thái), còn **liveness** bảo đảm *"điều tốt cuối cùng sẽ xảy ra"* (hệ thống tiếp tục tiến triển đến kết quả chứ không bị kẹt hay bỏ đói vĩnh viễn).
+
+          ### 2. So sánh Safety và Liveness
+
+          | Thuộc tính | Safety (Tính an toàn) | Liveness (Khả năng tiến triển) |
+          | :--- | :--- | :--- |
+          | **Câu hỏi kiểm tra** | Chương trình có bao giờ sai trạng thái không? | Chương trình có bao giờ hoàn thành/tiến lên không? |
+          | **Lỗi vi phạm điển hình** | Race condition, lost update, đọc dữ liệu hỏng, bán âm tồn kho | Deadlock, livelock, starvation, treo vô hạn |
+          | **Thời điểm phát hiện** | Phát hiện ngay tại một tiền sử hữu hạn (trace sai) | Chỉ kết luận được trên toàn bộ diễn tiến tương lai |
+
+          - **Đánh đổi thường gặp:** Khóa quá rộng (coarse lock) dễ đạt *safety* nhưng làm giảm *liveness* (nguy cơ treo/chờ kéo dài); ngược lại bỏ khóa để tăng *liveness* dễ phá vỡ *safety*.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Vi phạm Safety: trừ kho không đồng bộ -> tồn kho thành -1 (trạng thái xấu đã xảy ra).
+          // Đạt Safety nhưng vi phạm Liveness: giữ lockA chờ lockB trong khi luồng khác giữ lockB chờ lockA
+          // -> tồn kho không bao giờ âm (Safety giữ nguyên), nhưng hệ thống đứng im mãi mãi (mất Liveness)!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng nhầm lẫn *"không deadlock"* là chương trình đã đúng — một chương trình chạy rất nhanh và không bao giờ treo vẫn vô dụng nếu vi phạm **safety** (trả sai số dư); ngược lại bảo vệ quá mức bằng khóa có thể giữ *safety* tuyệt đối nhưng làm sập **liveness**.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định các giả định về thứ tự thực thi nào khiến một chương trình có vẻ đúng khi chạy đơn luồng nhưng sai khi chạy đồng thời?"
+        knowledge: "Các giả định ngầm trong lập trình tuần tự bị phá vỡ khi chạy đồng thời: tính liên tục của chuỗi lệnh, tính nguyên tử của thao tác đọc-sửa-ghi, quan sát tức thời mọi thay đổi bộ nhớ và thứ tự hoàn thành cố định giữa các bước phụ thuộc."
+        answer: |
+          ### 1. Trả lời trực diện
+          Một chương trình chạy đúng trên đơn luồng thường ngầm giả định rằng **chuỗi lệnh chạy liền mạch không bị chen ngang**, **các thao tác đọc–sửa–ghi là nguyên tử**, **mọi ghi nhớ hiển thị ngay lập tức** và **thứ tự thực thi luôn khớp thứ tự viết mã** — cả bốn giả định này đều bị phá vỡ khi chạy đồng thời.
+
+          ### 2. Bốn giả định ngầm bị phá vỡ trong đồng thời
+
+          1. **Giả định không bị chen ngang (Non-interleaving):** Trong đơn luồng, giữa dòng `if (x > 0)` và `x--` không ai sửa `x`. Trong đa luồng, luồng khác có thể thay đổi `x` ngay ở khoảng hở này (*check-then-act*).
+          2. **Giả định tính nguyên tử (Atomicity):** `count++` hay cập nhật hai trường `(firstName, lastName)` trông như một bước nhưng thực chất gồm nhiều chỉ thị rời rạc.
+          3. **Giả định hiển thị bộ nhớ tức thời (Sequential Consistency / Visibility):** Đơn luồng luôn đọc được giá trị vừa ghi. Đa luồng thiếu *happens-before* có thể đọc giá trị cũ từ cache CPU hoặc thanh ghi (*JIT hoisting*).
+          4. **Giả định thứ tự hoàn thành cố định:** Trong đơn luồng, hàm gọi trước xong trước. Trong đa luồng/bất đồng bộ, tác vụ khởi chạy trước có thể hoàn thành sau tác vụ khởi chạy sau.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Đơn luồng luôn đúng; đa luồng sai ở cả visibility lẫn reordering:
+          int data = 0; boolean ready = false;
+          // Thread 1: data = 42; ready = true;
+          // Thread 2: while (!ready) {} print(data); // Có thể treo mãi (visibility) hoặc in 0 (reordering)!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Ghi nhớ nhanh:** Khi review code đa luồng, luôn đặt 3 câu hỏi cho mọi biến dùng chung: *(1) Ai đọc/ghi nó? (2) Bất biến nào ràng buộc nó với biến khác? (3) Quan hệ happens-before nào bảo vệ nó?*
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: Race condition, critical section và tính nguyên tử
+    questions:
+      - index: 0
+        question: "Bạn phân biệt data race và race condition về bản chất và hậu quả như thế nào?"
+        knowledge: "Định nghĩa data race (hai luồng trở lên truy cập cùng vùng nhớ, ít nhất một ghi, không có đồng bộ thiết lập thứ tự) so với race condition (kết quả đúng sai phụ thuộc vào thời điểm/thứ tự tương đối giữa các luồng, có thể xảy ra ngay cả khi từng thao tác đơn lẻ đã có khóa)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Data race** là khái niệm ở mức **mô hình bộ nhớ** (hai luồng truy cập cùng một ô nhớ, ít nhất một luồng ghi, không có đồng bộ thiết lập thứ tự), còn **race condition** là khái niệm ở mức **logic nghiệp vụ** (kết quả đúng/sai phụ thuộc vào thứ tự đan xen giữa các luồng). Có thể xảy ra race condition dù không có data race, và ngược lại.
+
+          ### 2. Bảng phân biệt Data Race và Race Condition
+
+          | Tiêu chí | Data Race | Race Condition |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Truy cập ô nhớ xung đột thiếu đồng bộ (*happens-before*) | Lỗi logic do thứ tự thời gian/đan xen thực thi (*TOCTOU*, *check-then-act*) |
+          | **Phạm vi phát hiện** | Công cụ bộ nhớ (TSan, JMM rules) | Kiểm chứng bất biến nghiệp vụ |
+          | **Quan hệ bao hàm** | Dùng khóa cho từng hàm riêng lẻ -> **không có data race**, nhưng **vẫn có thể có race condition**! | Đọc một biến thống kê không đồng bộ có thể là data race vô hại (benign) nhưng vẫn là UB ở C/C++ |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Không có data race (mọi phương thức của Vector/Atomic đều thread-safe), NHƯNG vẫn dính Race Condition!
+          if (!vector.contains(item)) {   // Bước 1: khóa -> kiểm tra -> nhả khóa
+              vector.add(item);           // Bước 2: luồng khác đã chen vào add trước -> bị thêm trùng!
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn cực phổ biến:** *"Nếu tôi thay `HashMap` bằng `ConcurrentHashMap` thì code đã hết race condition chưa?"* — **Chưa!** `ConcurrentHashMap` loại bỏ **data race** nội bộ, nhưng nếu viết `if (!map.containsKey(k)) map.put(k, v)` thì vẫn bị **race condition** (phải dùng `map.putIfAbsent` hoặc `computeIfAbsent`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu nhiều luồng cùng tăng một biến đếm, bạn giải thích vì sao kết quả cuối có thể nhỏ hơn số lần tăng dự kiến?"
+        knowledge: "Bản chất không nguyên tử của thao tác read-modify-write (nạp giá trị, cộng, ghi lại) ở mức chỉ thị máy và hiện tượng lost update khi hai luồng cùng đọc một giá trị cũ trước khi ghi đè kết quả của nhau."
+        answer: |
+          ### 1. Trả lời trực diện
+          Phép tăng biến đếm (`count++`) không phải một thao tác nguyên tử mà là chuỗi **read–modify–write** gồm 3 bước tách biệt ở mức CPU. Khi nhiều luồng cùng đọc một giá trị cũ trước khi luồng nào kịp ghi lại, các luồng sau sẽ **ghi đè kết quả của nhau (lost update)** làm tổng cuối nhỏ hơn số lần tăng thực tế.
+
+          ### 2. Cơ chế mất lượt cập nhật (Lost Update)
+
+          - **3 bước ở mức chỉ thị máy:**
+            1. **Read:** Nạp `count` từ bộ nhớ vào thanh ghi riêng của luồng (`R1 = count`).
+            2. **Modify:** Cộng 1 trong thanh ghi (`R1 = R1 + 1`).
+            3. **Write:** Ghi giá trị từ thanh ghi xuống bộ nhớ (`count = R1`).
+          - **Kịch bản sụt giảm:** Giả sử `count = 10`. Luồng A đọc `10`, Luồng B cũng đọc `10`. Cả hai cộng lên `11` trong thanh ghi riêng rồi lần lượt ghi `11` xuống bộ nhớ. Hai lượt tăng chỉ làm `count` tăng thêm `1` thay vì `2`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Sai (Lost update):
+          volatile int count = 0; // Kể cả volatile cũng chỉ đảm bảo visibility, KHÔNG đảm bảo atomicity cho count++
+          count++;
+
+          // Đúng (Atomic read-modify-write ở phần cứng):
+          LongAdder counter = new LongAdder(); // Hoặc AtomicLong khi ít tranh chấp
+          counter.increment();
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng nhầm rằng thêm `volatile` sẽ sửa được `count++`. `volatile` chỉ bảo đảm các luồng đọc thấy giá trị mới nhất, nhưng vẫn không ngăn được hai luồng cùng đọc chung một giá trị mới nhất đó rồi cùng ghi đè.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định critical section trong một luồng xử lý có cập nhật nhiều trường dữ liệu liên quan như thế nào?"
+        knowledge: "Khái niệm critical section (đoạn mã truy cập tài nguyên dùng chung cần thực thi loại trừ lẫn nhau) và bất biến trạng thái (state invariant) ràng buộc nhiều trường dữ liệu phải được đọc hoặc chuyển trạng thái nhất quán như một khối."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để xác định **critical section (vùng găng)** cho nhiều trường dữ liệu liên quan, hãy bắt đầu từ **các bất biến trạng thái (state invariants)** ràng buộc những trường đó với nhau: toàn bộ chuỗi đọc hoặc chuyển đổi từ trạng thái hợp lệ này sang trạng thái hợp lệ kế tiếp đều phải nằm trong cùng một ranh giới loại trừ lẫn nhau.
+
+          ### 2. Quy trình xác định vùng găng chuẩn
+
+          1. **Liệt kê bất biến đa biến:** Ví dụ trong khoảng `[lower, upper]` bất biến là `lower <= upper`; trong chuyển khoản ngân hàng bất biến là `from.balance + to.balance == const`; trong cache là `map` và `lruList` khớp nhau.
+          2. **Bao phủ toàn bộ trạng thái chuyển tiếp:** Nếu thao tác cập nhật tạm thời phá vỡ bất biến giữa chừng (ví dụ trừ `from` trước khi cộng `to`), toàn bộ thao tác phải nằm trọn trong một critical section duy nhất để không luồng đọc nào nhìn thấy trạng thái trung gian.
+          3. **Khóa thống nhất mọi điểm đọc và ghi:** Bất kỳ hàm đọc nào truy cập đồng thời nhiều trường của bất biến cũng phải dùng chung khóa (hoặc snapshot bất biến) với hàm ghi.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          class NumberRange {
+              private int lower = 0, upper = 10; // Bất biến: lower <= upper
+              synchronized void setRange(int newLower, int newUpper) {
+                  if (newLower > newUpper) throw new IllegalArgumentException();
+                  this.lower = newLower; // Không ai thấy trạng thái nửa vời giữa 2 dòng gán
+                  this.upper = newUpper;
+              }
+              synchronized boolean isInRange(int v) { return v >= lower && v <= upper; }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Lỗi hay gặp:** Chỉ khóa hàm `setLower()` và `setUpper()` riêng lẻ mà không khóa thành một hàm `setRange()` gộp, khiến hai luồng gọi `setLower(5)` và `setUpper(4)` riêng đều hợp lệ lúc kiểm tra nhưng phá vỡ `lower <= upper` khi gộp lại.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích tính atomic của một thao tác khác gì so với tính atomic của cả một chuỗi thao tác như thế nào?"
+        knowledge: "Tính nguyên tử (atomicity - thực thi toàn vẹn không thể chia cắt hoặc quan sát trạng thái trung gian) ở mức một thao tác đơn lẻ so với tính nguyên tử hợp thành (composite atomicity) cho một chuỗi thao tác liên hoàn nhằm bảo vệ bất biến xuyên suốt chuỗi bước."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Tính atomic của một thao tác đơn lẻ** bảo đảm từng bước riêng rẽ (như `get` hoặc `put` đơn lẻ trên `ConcurrentHashMap`) diễn ra toàn vẹn không bị chia cắt, còn **tính atomic hợp thành (composite atomicity)** đòi hỏi cả một chuỗi nhiều thao tác liên hoàn phải xuất hiện như một khối duy nhất đối với mọi luồng khác để bảo vệ bất biến xuyên suốt chuỗi bước.
+
+          ### 2. So sánh hai cấp độ Atomicity
+
+          | Cấp độ | Phạm vi bảo vệ | Cách đạt được | Ví dụ |
+          | :--- | :--- | :--- | :--- |
+          | **Single-Operation Atomicity** | 1 lần đọc, 1 lần ghi hoặc 1 lần CAS | `AtomicInteger`, từng method của `ConcurrentHashMap` | `map.put(k, v)`, `atomic.get()` |
+          | **Composite Atomicity** | Chuỗi nhiều thao tác phụ thuộc lẫn nhau | Khóa bao trọn chuỗi, phương thức hợp thành nguyên tử (`compute`), transaction | Chuyển tiền (`debit` + `credit`), `check-then-act` |
+
+          - Hai thao tác đơn lẻ đều atomic **không suy ra** chuỗi nối tiếp hai thao tác đó sẽ atomic (atomicity không tự động cộng tính nếu không có khóa/giao dịch bao ngoài).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Từng method đều atomic, nhưng chuỗi check-then-act KHÔNG composite atomic:
+          if (!map.containsKey(k)) { map.put(k, compute(k)); } // Sai dưới đa luồng!
+
+          // Đạt composite atomicity cho thao tác tìm-hoặc-chèn:
+          map.computeIfAbsent(k, key -> compute(key));
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** `Collections.synchronizedList` chỉ bảo đảm từng lời gọi riêng lẻ (như `size()`, `get(i)`) là atomic; nếu viết vòng lặp `for (int i = 0; i < list.size(); i++) list.get(i)` mà không khóa bên ngoài toàn bộ vòng lặp thì vẫn có thể lỗi `IndexOutOfBoundsException` khi luồng khác xóa phần tử ở giữa.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một thao tác kiểm tra điều kiện rồi mới cập nhật dữ liệu, bạn phát hiện và khắc phục lỗi check-then-act ra sao?"
+        knowledge: "Mẫu lỗi check-then-act (khoảng trống thời gian giữa bước kiểm tra điều kiện và bước hành động khiến trạng thái bị thay đổi ở giữa) và nguyên tắc gộp kiểm tra cùng cập nhật vào một đơn vị nguyên tử bằng khóa hoặc thao tác nguyên tử có điều kiện (như CAS)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Lỗi **check-then-act** (TOCTOU — *Time-of-Check to Time-of-Use*) phát sinh khi tồn tại khoảng hở giữa bước kiểm tra điều kiện và bước cập nhật dữ liệu cho phép luồng khác làm thay đổi điều kiện ở giữa; cách khắc phục triệt để là **gộp cả bước kiểm tra và bước cập nhật thành một đơn vị nguyên tử** bằng khóa đồng bộ hoặc CAS có điều kiện.
+
+          ### 2. Cách phát hiện và khắc phục
+
+          - **Dấu hiệu nhận biết khi review code:**
+            - Mẫu `if (state.isValid()) { state.mutate(); }` nằm ngoài vùng khóa chung.
+            - Dùng `AtomicReference`/`ConcurrentHashMap` nhưng gọi hai hàm rời nhau (`get` rồi mới `set`, `containsKey` rồi mới `put`).
+          - **Ba cách khắc phục chuẩn:**
+            1. **Lock bao trọn:** Đặt cả điều kiện `if` và khối cập nhật vào cùng một khối `synchronized` / `ReentrantLock`.
+            2. **Conditional Atomic / CAS loop:** Đọc giá trị cũ `oldVal`, kiểm tra điều kiện trên `oldVal`, rồi `compareAndSet(oldVal, newVal)` trong vòng lặp nếu điều kiện còn đúng.
+            3. **Atomic API bậc cao / SQL có điều kiện:** Dùng `computeIfAbsent`, `replace(k, oldV, newV)` hoặc `UPDATE ... WHERE stock >= ?`.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Sai (Check-then-act):
+          if (stock.get() >= qty) { stock.addAndGet(-qty); }
+
+          // Đúng (Gộp check và act trong CAS loop):
+          int cur;
+          do {
+              cur = stock.get();
+              if (cur < qty) return false;
+          } while (!stock.compareAndSet(cur, cur - qty));
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Kiểm tra `if (stock.get() >= qty)` trước rồi dùng `synchronized` chỉ để bao quanh dòng trừ `stock` vẫn **không sửa được lỗi**; toàn bộ khối `if` bắt buộc phải nằm bên trong khóa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: Memory model, tính hiển thị và phép toán nguyên tử
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao một luồng có thể không nhìn thấy giá trị vừa được luồng khác cập nhật dù cả hai cùng dùng chung bộ nhớ?"
+        knowledge: "Phân cấp bộ nhớ hiện đại (thanh ghi CPU, bộ đệm L1/L2/L3, store buffer, invalidation queue), sự tách biệt giữa bộ nhớ cục bộ của lõi với bộ nhớ chính, và khái niệm memory visibility khi thiếu rào chắn đồng bộ (memory barrier)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Một luồng có thể không nhìn thấy giá trị luồng khác vừa ghi vì dữ liệu mới có thể vẫn nằm trong **thanh ghi CPU, bộ đệm cục bộ (L1/L2 cache), *store buffer*** của lõi ghi, hoặc luồng đọc đang đọc từ *cache line* cũ/thanh ghi riêng mà chưa có **rào chắn bộ nhớ (memory barrier)** bắt buộc đồng bộ.
+
+          ### 2. Cơ chế phân cấp bộ nhớ gây mất hiển thị (Visibility)
+
+          - **Phía trình biên dịch (JIT/Compiler):** Khi không có đồng bộ, trình biên dịch có thể giữ biến trong thanh ghi CPU suốt vòng lặp hoặc nâng (*hoist*) lệnh đọc ra ngoài vòng lặp.
+          - **Phía phần cứng CPU đa lõi:**
+            - *Store Buffer:* Lõi ghi đẩy giá trị mới vào *store buffer* cục bộ trước khi xả ra L1/L3 cache để tránh dừng đường ống lệnh.
+            - *Invalidation Queue:* Lõi đọc có thể trì hoãn xử lý thông điệp hủy cache cũ (*MESI invalidation*), tiếp tục đọc bản sao cũ trong L1 cache của mình.
+          - **Vai trò Memory Barrier:** Các cấu trúc như `volatile`, `synchronized`, hay `atomic` chèn chỉ thị rào chắn (như `MFENCE` hoặc acquire/release semantics) buộc xả *store buffer* và làm mới dữ liệu nhìn thấy giữa các lõi.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Thiếu volatile -> luồng worker có thể đọc flag = false mãi mãi từ thanh ghi/cache:
+          private /* volatile */ boolean stopRequested = false;
+          void stop() { stopRequested = true; }        // Luồng quản trị ghi
+          void run()  { while (!stopRequested) {} }    // Luồng worker đọc
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng giải thích theo kiểu *"mỗi luồng Java có một vùng RAM riêng"* — chính xác hơn, mọi luồng dùng chung RAM heap, nhưng kiến trúc **Memory Model + Cache CPU + Compiler optimization** cho phép lưu bản sao tạm thời nếu thiếu quan hệ *happens-before*.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích tác động của việc sắp xếp lại lệnh bởi trình biên dịch hoặc bộ xử lý đối với chương trình đồng thời như thế nào?"
+        knowledge: "Quy tắc as-if-serial giúp tối ưu hóa tái sắp xếp lệnh (compiler/CPU instruction reordering) giữ đúng ngữ nghĩa đơn luồng nhưng phá vỡ kỳ vọng thứ tự quan sát của luồng khác (như mô hình publication cờ báo hiệu trước dữ liệu), và vai trò của memory barrier."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trình biên dịch và CPU được phép **sắp xếp lại lệnh (instruction reordering)** miễn sao giữ nguyên kết quả cho riêng luồng đó theo quy tắc **as-if-serial**. Tuy nhiên, việc đảo thứ tự hai lệnh độc lập cục bộ có thể khiến luồng khác quan sát thấy cờ báo hiệu đã bật trước khi dữ liệu thực tế kịp ghi xuống — phá vỡ tính đúng đắn của chương trình đồng thời.
+
+          ### 2. Cơ chế và tác động lên mô hình Publication
+
+          - **Quy tắc `as-if-serial`:** Trên đơn luồng, hai phép gán `payload = 42;` và `ready = true;` không phụ thuộc dữ liệu nhau, nên trình biên dịch hoặc CPU có thể thực thi `ready = true;` trước để tối ưu pipeline/dự đoán nhánh.
+          - **Tác động đa luồng:** Nếu Luồng B kiểm tra `if (ready) use(payload);`, nó có thể thấy `ready == true` trong khi `payload` vẫn mang giá trị cũ `0`!
+          - **Vai trò của Memory Barrier:** Khai báo `ready` là `volatile` (hoặc atomic release-acquire) cấm việc đẩy các lệnh ghi đứng trước `ready = true` xuống sau nó (*StoreStore / LoadStore barrier*) và cấm đẩy các lệnh đọc sau `ready` lên trước (*LoadLoad / LoadStore barrier*).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          int configValue = 0;
+          boolean initialized = false; // Nếu không volatile/synchronized:
+          // Thread A: configValue = 100; initialized = true; // Có thể bị reorder thành initialized=true trước!
+          // Thread B: if (initialized) System.out.println(configValue); // Có thể in ra 0!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhiều người nghĩ chỉ `volatile` mới chống reordering quanh chính nó — thực tế với quy tắc **release-acquire** của JMM/C++20, ghi `volatile ready = true` tạo rào chắn kéo theo toàn bộ các ghi thường trước đó (`configValue = 100`) không bị đẩy xuống sau.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn vận dụng quan hệ happens-before để lập luận về tính hiển thị và thứ tự quan sát dữ liệu ra sao?"
+        knowledge: "Quan hệ thứ tự bộ phận happens-before trong mô hình bộ nhớ (program order, lock/unlock, volatile/atomic release-acquire, thread start/join và tính bắc cầu) để chứng minh một thao tác ghi chắc chắn hiển thị đối với thao tác đọc."
+        answer: |
+          ### 1. Trả lời trực diện
+          Quan hệ **happens-before** là một thứ tự bộ phận (partial order) trong mô hình bộ nhớ quy định rằng: nếu thao tác ghi `A` *happens-before* thao tác đọc `B`, thì kết quả của `A` **chắc chắn hiển thị** với `B` bất chấp tối ưu hóa compiler hay cache CPU.
+
+          ### 2. Các quy tắc Happens-Before cốt lõi để lập luận
+
+          | Quy tắc | Ý nghĩa thực tế |
+          | :--- | :--- |
+          | **Program Order** | Trong cùng 1 luồng, lệnh `A` viết trước lệnh `B` thì `A hb B` (theo ngữ nghĩa tuần tự). |
+          | **Monitor Lock / Mutex** | `unlock(M)` của luồng trước *hb* `lock(M)` tiếp theo của luồng sau trên cùng khóa `M`. |
+          | **Volatile / Atomic Release-Acquire** | Lần ghi `volatile` (hoặc atomic release) *hb* mọi lần đọc `volatile` (acquire) kế tiếp thấy giá trị đó. |
+          | **Thread Start & Join** | `t.start()` *hb* mọi lệnh trong luồng `t`; mọi lệnh trong `t` *hb* `t.join()` trả về ở luồng gọi. |
+          | **Transitivity (Tính bắc cầu)** | Nếu `A hb B` và `B hb C` thì chắc chắn `A hb C` (rất mạnh để chứng minh công bố dữ liệu!). |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          int data = 0;
+          volatile boolean ready = false;
+          // Thread 1: data = 42; (1)  -->  ready = true; (2)   [Program order: (1) hb (2)]
+          // Thread 2: if (ready) (3)   -->  use(data); (4)     [Volatile: (2) hb (3); Program: (3) hb (4)]
+          // Theo tính bắc cầu: (1) hb (4) => Thread 2 thấy ready==true thì CHẮC CHẮN thấy data == 42!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** *Happens-before* là **khái niệm quan hệ thứ tự bộ nhớ**, không phải đồng hồ vật lý! Nếu hai luồng không nối với nhau qua bất kỳ cạnh happens-before nào (dù luồng A chạy trước về thời gian đồng hồ 10ms), kết quả vẫn có thể không hiển thị.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một cờ trạng thái được nhiều luồng đọc và ghi, bạn quyết định cần đồng bộ bộ nhớ bằng cách nào?"
+        knowledge: "Phân biệt nhu cầu chỉ bảo đảm visibility/ordering cho biến trạng thái đơn lẻ (volatile/atomic load-store với ngữ nghĩa acquire-release) so với nhu cầu bảo đảm atomicity cho thao tác phức hợp phụ thuộc giá trị cũ hoặc nhiều biến."
+        answer: |
+          ### 1. Trả lời trực diện
+          Với một cờ trạng thái được nhiều luồng đọc và ghi, cần phân biệt xem thao tác có phụ thuộc vào giá trị cũ hay liên quan đến biến khác không: nếu chỉ **ghi đè độc lập** (như `stop = true`), dùng **`volatile` / atomic load-store** là đủ; nếu cần **chuyển trạng thái có điều kiện** (như `RUNNING -> STOPPING` chỉ một lần), phải dùng **`AtomicBoolean` / CAS** hoặc khóa.
+
+          ### 2. Tiêu chí lựa chọn cơ chế đồng bộ
+
+          - **Dùng `volatile` (hoặc `AtomicBoolean.get/set`):**
+            - Khi chỉ cần **visibility và ordering** cho một biến đơn lẻ.
+            - Phù hợp cho cờ tín hiệu một chiều (`shutdown = true`) hoặc mẫu *Single Writer / Multiple Readers* không phụ thuộc trạng thái cũ.
+          - **Dùng `AtomicBoolean.compareAndSet` / `AtomicReference`:**
+            - Khi nhiều luồng cùng tranh chấp chuyển trạng thái theo điều kiện (`if (state == INIT) state = STARTED` — kiểm tra rồi ghi một lần duy nhất).
+          - **Dùng `synchronized` / `Lock`:**
+            - Khi cờ trạng thái gắn liền với một **bất biến đa biến** (đổi cờ đồng thời phải cập nhật danh sách tác vụ hoặc gọi `notifyAll()`).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Dùng volatile nếu chỉ cần dừng đơn giản:
+          volatile boolean cancelled = false;
+
+          // Dùng AtomicBoolean.compareAndSet nếu đảm bảo logic dọn dẹp chỉ chạy ĐÚNG 1 LẦN:
+          AtomicBoolean started = new AtomicBoolean(false);
+          if (started.compareAndSet(false, true)) { startEngine(); }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Cẩn trọng với mẫu `if (!flag) { flag = true; ... }` trên biến `volatile` — dù `flag` là `volatile`, hai luồng vẫn có thể cùng thấy `!flag` và cùng chạy khối bên trong hai lần! Phải dùng `compareAndSet(false, true)`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn phép toán nguyên tử thay cho lock trong những trường hợp nào và cần lưu ý giới hạn gì?"
+        knowledge: "Đặc điểm các phép toán nguyên tử phần cứng (atomic load/store, fetch-and-add, CAS), sự phù hợp với trạng thái đơn biến ít tranh chấp so với giới hạn khi bảo vệ bất biến đa biến, vòng lặp spin dưới tranh chấp cao và chi phí đồng bộ cache line."
+        answer: |
+          ### 1. Trả lời trực diện
+          Nên chọn **phép toán nguyên tử (atomics)** thay cho **lock** khi trạng thái cần bảo vệ chỉ gói gọn trong **một biến đơn lẻ** (bộ đếm, cờ trạng thái, tham chiếu snapshot) ở mức tranh chấp thấp đến trung bình; ngược lại, phải dùng **lock** khi bảo vệ **bất biến đa biến**, cần chờ điều kiện (`Condition`), hoặc vùng tranh chấp cực cao.
+
+          ### 2. Khi nào dùng Atomics và các giới hạn cần lưu ý
+
+          | Tiêu chí | Phép toán nguyên tử (`Atomic*`, CAS) | Khóa truyền thống (`synchronized`, `Lock`) |
+          | :--- | :--- | :--- |
+          | **Phạm vi trạng thái** | **1 biến đơn lẻ** (hoặc 1 pointer swap) | **Nhiều biến / nhiều cấu trúc** có bất biến chung |
+          | **Hành vi khi tranh chấp** | Quay vòng thử lại (*spin/CAS retry*), không ngủ OS | Đưa luồng vào hàng đợi ngủ (*blocking*), giải phóng CPU |
+          | **Rủi ro tiến triển** | Không deadlock, nhưng có thể *CAS storm* / *ABA* | Có thể *deadlock* nếu giữ nhiều khóa sai thứ tự |
+
+          - **Giới hạn của Atomics:**
+            1. **Không ghép nhiều biến:** Cập nhật hai `AtomicInteger` liên tiếp không tạo thành thao tác nguyên tử chung.
+            2. **Suy giảm dưới tranh chấp cao:** Nhiều luồng cùng CAS một ô nhớ gây *cache line bouncing* và đốt CPU (nên đổi sang `LongAdder` hoặc sharding).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Phù hợp Atomic (1 biến đơn):
+          AtomicLong requestCount = new AtomicLong();
+          requestCount.incrementAndGet();
+
+          // Phải dùng Lock (bất biến 2 biến liên kết): sum luôn cố định
+          synchronized (this) { accountA -= x; accountB += x; }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** *"Lock-free lúc nào cũng nhanh hơn Lock?"* — **Sai!** Khi có 16–64 luồng cùng tranh chấp gắt một ô nhớ (high contention), vòng lặp CAS thất bại liên tục tốn CPU và chậm hơn cả khóa bi quan cho luồng ngủ chờ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn giải thích cơ chế compare-and-swap và phân tích tình huống ABA khi thiết kế cấu trúc dữ liệu đồng thời như thế nào?"
+        knowledge: "Cơ chế nguyên tử 3 toán hạng của Compare-And-Swap (địa chỉ, giá trị kỳ vọng, giá trị mới), bản chất lạc quan (optimistic concurrency) và bài toán ABA (giá trị đổi từ A sang B rồi về A khiến CAS nhận nhầm trạng thái không đổi) cùng cách khắc phục bằng version tag/stamp."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Compare-And-Swap (CAS)** là chỉ thị phần cứng nguyên tử nhận 3 toán hạng `(địa chỉ nhớ, giá trị kỳ vọng, giá trị mới)`: chỉ ghi `giá trị mới` nếu giá trị hiện tại vẫn đúng bằng `giá trị kỳ vọng`, còn không thì trả thất bại để luồng tự thử lại. **Vấn đề ABA** xảy ra khi biến bị luồng khác đổi từ `A -> B -> A` ở giữa chừng khiến CAS hiểu nhầm trạng thái chưa hề thay đổi.
+
+          ### 2. Cơ chế CAS và bài toán ABA
+
+          - **Vòng lặp lạc quan (Optimistic CAS):** Luồng đọc `old = ref.get()`, tính `next`, rồi gọi `CAS(ref, old, next)`. Nếu thất bại (do luồng khác vừa sửa), đọc lại và thử lại mà không cần khóa luồng.
+          - **Diễn tiến lỗi ABA (thường gặp ở Lock-Free Stack/Pool tái sử dụng nút):**
+            1. Luồng 1 đọc đỉnh stack là `A` (trỏ tới `B`), chuẩn bị `CAS(top, A, B)`.
+            2. Luồng 2 pop `A`, pop `B`, sửa `A.next = C`, rồi push `A` lại lên đỉnh stack!
+            3. Luồng 1 tiếp tục: thấy `top == A` vẫn khớp nên `CAS(top, A, B)` **thành công giả**, làm `top` trỏ về `B` đã bị thu hồi và làm mất `C`!
+          - **Cách khắc phục:** Gắn thêm bộ đếm phiên bản đơn điệu tăng (**stamp/version tag**) qua `AtomicStampedReference` (hoặc double-width CAS / hazard pointers).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          AtomicStampedReference<Node> top = new AtomicStampedReference<>(head, 0);
+          int[] stamp = new int[1];
+          Node oldHead = top.get(stamp);
+          // Dù oldHead đổi từ A -> B -> A, stamp đã tăng lên 2 != stamp[0] nên CAS bị chặn:
+          boolean ok = top.compareAndSet(oldHead, oldHead.next, stamp[0], stamp[0] + 1);
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Với một bộ đếm số nguyên đơn thuần (`AtomicInteger` tăng giá trị), ABA có thể không gây hại; ABA chỉ nguy hiểm khi **giá trị bằng nhau nhưng ngữ cảnh/cấu trúc con trỏ phía sau đã đổi** (như địa chỉ vùng nhớ tái sử dụng).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân biệt yêu cầu về memory ordering và yêu cầu về mutual exclusion khi chọn công cụ đồng bộ ra sao?"
+        knowledge: "Sự khác nhau giữa memory ordering (kiểm soát thứ tự quan sát và hiển thị bộ nhớ giữa các luồng qua các mức relaxed, acquire-release, sequential consistency) và mutual exclusion (ngăn các luồng thực thi đồng thời critical section để giữ tính toàn vẹn trạng thái)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Memory ordering** giải quyết bài toán **nhìn thấy dữ liệu và thứ tự quan sát** giữa các luồng (các thao tác đọc/ghi có bị đổi chỗ hay ẩn trong cache không), còn **mutual exclusion** giải quyết bài toán **loại trừ lẫn nhau khi thực thi** (không cho hai luồng cùng bước vào một critical section tại cùng thời điểm).
+
+          ### 2. Bảng phân biệt Memory Ordering và Mutual Exclusion
+
+          | Tiêu chí | Memory Ordering (`volatile`, `acquire-release`, `seq_cst`) | Mutual Exclusion (`synchronized`, `Mutex`, `ReentrantLock`) |
+          | :--- | :--- | :--- |
+          | **Mục tiêu chính** | Thiết lập rào chắn thứ tự & tính hiển thị bộ nhớ (*happens-before*) | Chỉ cho **tối đa 1 luồng** thực thi vùng găng tại một thời điểm |
+          | **Cho phép chạy song song?** | Các luồng vẫn chạy song song trên nhiều lõi (có thể đọc đồng thời) | **Không** trong vùng găng (tuần tự hóa các luồng tranh chấp khóa) |
+          | **Bảo vệ chuỗi RMW đa biến?** | **Không tự động** (hai luồng vẫn có thể đan xen giữa các lệnh) | **Có** (bao trọn mọi biến và bất biến trong vùng khóa) |
+
+          - Lưu ý rằng cơ chế **Mutual Exclusion** chuẩn (như `synchronized`/`Lock`) thường **tự động bao hàm cả Memory Ordering** (giải phóng khóa có ngữ nghĩa release, nhận khóa có ngữ nghĩa acquire), nhưng chiều ngược lại thì không.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Chỉ dùng Memory Ordering (volatile) -> không đủ bảo vệ vùng găng chuyển tiền:
+          volatile int balanceA = 100, balanceB = 100; // Hai luồng vẫn chạy đan xen vào balanceA -= x; balanceB += x;
+
+          // Dùng Mutual Exclusion (synchronized) -> vừa độc quyền thực thi, vừa đảm bảo memory visibility khi mở/đóng khóa:
+          synchronized (bankLock) { balanceA -= x; balanceB += x; }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong C++/Rust có thêm mức `memory_order_relaxed` (chỉ nguyên tử phép toán đơn, không bảo đảm ordering cho biến xung quanh — dùng cho bộ đếm thống kê) so với `acquire-release` (dùng cho đồng bộ cờ/con trỏ). Tránh dùng `relaxed` nếu không chứng minh được hoàn toàn không có phụ thuộc dữ liệu đi kèm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: Thiết kế khóa và bảo vệ bất biến
+    questions:
+      - index: 0
+        question: "Bạn thiết kế phạm vi khóa để bảo vệ bất biến của dữ liệu dùng chung mà vẫn tránh giữ khóa quá lâu như thế nào?"
+        knowledge: "Nguyên tắc xác định ranh giới critical section tối thiểu bao phủ mọi bất biến phụ thuộc nhau, tách các công việc nặng không chia sẻ trạng thái (I/O, tính toán thuần, gọi callback ngoài) ra khỏi vùng giữ khóa để giảm contention."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để vừa bảo vệ trọn vẹn bất biến dữ liệu vừa tránh giữ khóa quá lâu, nguyên tắc vàng là xác định **phạm vi vùng găng tối thiểu (minimal critical section)** chỉ bao gồm phần đọc/cập nhật trạng thái dùng chung, và **đẩy toàn bộ công việc nặng không chia sẻ trạng thái (I/O mạng, ghi đĩa, tính toán dài, callback ngoài) ra ngoài khóa**.
+
+          ### 2. Chiến lược thiết kế phạm vi khóa hiệu quả
+
+          1. **Chuẩn bị trước khi khóa:** Tính toán, parse JSON, tạo đối tượng mới ở biến cục bộ trước khi vào khóa.
+          2. **Giữ khóa ngắn nhất có thể:** Trong vùng khóa chỉ hoán đổi tham chiếu, kiểm tra điều kiện và cập nhật trạng thái bộ nhớ để giữ bất biến.
+          3. **Tuyệt đối tránh I/O hoặc gọi hàm bên ngoài (alien method) dưới khóa:** Tránh kéo dài *lock hold time* theo độ trễ mạng không đoán trước và ngăn nguy cơ deadlock ngược khi callback xin khóa khác.
+          4. **Rút việc trước, xử lý sau:** Với worker queue, chỉ khóa để lấy việc ra (và đánh dấu trạng thái `IN_PROGRESS`), nhả khóa rồi mới gọi API bên ngoài.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Sai: gọi HTTP chậm khi đang giữ lock
+          synchronized (lock) { Data d = prepare(); httpClient.post(d); cache.put(d.id(), d); }
+
+          // Đúng: tách tính toán & I/O ra ngoài khóa, chỉ khóa lúc cập nhật cache dùng chung
+          Data d = prepare();
+          httpClient.post(d); // I/O ngoài lock!
+          synchronized (lock) { cache.put(d.id(), d); }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Thu hẹp phạm vi khóa **không có nghĩa là tách một bất biến ra làm hai khóa rời nhau**! Nếu kiểm tra điều kiện và cập nhật thuộc cùng một bất biến (*check-then-act*), bắt buộc phải giữ trong cùng một lần khóa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá tác động của độ hạt khóa lên mức tranh chấp, độ phức tạp và khả năng mở rộng ra sao?"
+        knowledge: "Sự đánh đổi giữa coarse-grained locking (đơn giản, dễ giữ bất biến nhưng giới hạn tính song song) và fine-grained locking / lock striping (tăng khả năng mở rộng, giảm contention nhưng tăng chi phí bộ nhớ khóa, độ phức tạp và nguy cơ deadlock)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Độ hạt khóa (lock granularity)** là sự đánh đổi trực tiếp giữa **tính đơn giản/an toàn bất biến** (khóa thô) và **mức độ song song/giảm tranh chấp** (khóa mịn / lock striping): khóa càng mịn thì càng ít tranh chấp nhưng càng tốn bộ nhớ quản lý khóa, phức tạp khi giữ bất biến chéo và dễ dính deadlock nếu cần giữ nhiều khóa cùng lúc.
+
+          ### 2. So sánh các mức độ hạt khóa
+
+          | Mức độ hạt | Mô tả | Ưu điểm | Nhược điểm & rủi ro |
+          | :--- | :--- | :--- | :--- |
+          | **Coarse-grained** (Khóa thô) | 1 khóa bảo vệ cả đối tượng/bảng lớn | Đơn giản, dễ giữ bất biến toàn cục, không lo deadlock chéo | Nút thắt tuần tự hóa khi nhiều luồng truy cập phần dữ liệu không liên quan |
+          | **Lock Striping** (Phân dải) | `K` khóa cho `N` bucket (`hash % K`) | Giảm tranh chấp `K` lần, chi phí bộ nhớ khóa cố định (như `ConcurrentHashMap` Java 7) | Khó thực hiện thao tác toàn bảng (phải khóa tất cả các stripe theo thứ tự!) |
+          | **Fine-grained** (Khóa mịn) | Mỗi phần tử/tài khoản có 1 khóa riêng | Song song tối đa trên các phần tử khác nhau | Tốn RAM cho nhiều object lock; phải duy trì lock ordering để tránh deadlock |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Lock Striping 16 dải khóa cho bảng đếm lớn: giảm tranh chấp 16x mà không cần tạo 1 triệu object Lock
+          private final Object[] stripes = new Object[16];
+          void incrementBucket(int key) {
+              synchronized (stripes[Math.floorMod(key, stripes.length)]) { counts[key]++; }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Không phải cứ làm khóa thật mịn là chạy nhanh hơn — khi cần thực hiện thao tác đa phần tử (như `size()` chính xác hoặc chuyển dữ liệu giữa 2 bucket), khóa mịn buộc phải xin nhiều khóa theo thứ tự toàn cục và làm chi phí đồng bộ tăng vọt. Hãy đo contention trước khi chia nhỏ khóa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân tích lợi ích và rủi ro của reentrant lock khi một lời gọi có thể đi qua nhiều method cùng sử dụng khóa như thế nào?"
+        knowledge: "Cơ chế cho phép luồng đang giữ khóa tái nhập mà không tự deadlock nhờ bộ đếm sở hữu (ownership & recursion count), bên cạnh rủi ro che giấu lời gọi lồng nhau phá vỡ bất biến trung gian hoặc giữ khóa kéo dài ngoài dự kiến."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Reentrant lock** (khóa tái nhập, như `synchronized` và `ReentrantLock` trong Java) cho phép một luồng **xin lại chính khóa mà nó đang nắm giữ** mà không tự làm mình deadlock nhờ lưu *luồng sở hữu (owner)* và *bộ đếm tái nhập (hold count)*. Tuy nhiên, tính tái nhập có thể **che giấu lời gọi lồng nhau làm phá vỡ bất biến trung gian** hoặc làm khóa bị giữ lâu hơn dự kiến.
+
+          ### 2. Cơ chế hoạt động và rủi ro thiết kế
+
+          - **Cơ chế hoạt động:**
+            - Lần đầu `lock()`: nếu khóa rảnh, gán `owner = currentThread`, `holdCount = 1`.
+            - Khi luồng `owner` gọi tiếp một method khác cũng xin cùng khóa: kiểm tra `owner == currentThread` -> tăng `holdCount++` và đi tiếp ngay.
+            - Khóa chỉ thực sự được giải phóng cho luồng khác khi `unlock()` được gọi đủ số lần để `holdCount == 0`.
+          - **Lợi ích:** Rất tự nhiên cho lập trình hướng đối tượng (subclass gọi `super.method()` cùng khóa, hoặc các method nội bộ gọi lẫn nhau).
+          - **Rủi ro tiềm ẩn:**
+            - Nếu Method A đang sửa dở dữ liệu (bất biến tạm thời bị vỡ) rồi gọi callback/Method B tái nhập lại chính đối tượng đó, Method B có thể đọc nhầm trạng thái nửa vời mà khóa tái nhập không hề chặn!
+            - Nếu quên một lệnh `unlock()` ở tầng lồng nhau, `holdCount` không về `0` khiến khóa rò rỉ vĩnh viễn.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          class Widget {
+              synchronized void outer() {
+                  // holdCount = 1
+                  inner(); // Không tự deadlock nhờ tính reentrant (holdCount = 2)
+              }
+              synchronized void inner() { /* thực thi dưới cùng ownership */ }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Ngược lại với Java, một số mutex mặc định ở C/C++ (`std::mutex`, `pthread_mutex_t` mặc định) là **non-reentrant** (tái nhập sẽ tự deadlock hoặc Undefined Behavior ngay). Luôn phân biệt rõ loại mutex của ngôn ngữ đang dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Nếu một tác vụ ném ngoại lệ khi đang giữ khóa, bạn thiết kế việc giải phóng tài nguyên và khôi phục trạng thái ra sao?"
+        knowledge: "Mẫu giải phóng khóa tất định khi thoát bất thường (RAII / try-finally) để tránh rò rỉ khóa gây treo hệ thống, kết hợp với nguyên tắc giữ nguyên hoặc khôi phục bất biến dữ liệu (exception safety) trước khi nhả khóa."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi tác vụ ném ngoại lệ trong lúc giữ khóa, bắt buộc phải bảo đảm **nhả khóa tất định bằng `try-finally`** (hoặc `synchronized` / RAII guard trong C++) để tránh rò rỉ khóa làm treo toàn bộ hệ thống; đồng thời phải bảo đảm **exception safety** — không để lại dữ liệu dùng chung ở trạng thái phá vỡ bất biến trước khi nhả khóa.
+
+          ### 2. Hai nguyên tắc an toàn khi có ngoại lệ dưới khóa
+
+          1. **Giải phóng khóa tất định (Deterministic Unlock):**
+             - Với `synchronized`, JVM tự động giải phóng monitor khi thoát khối bất thường.
+             - Với `ReentrantLock`, **luôn đặt `lock.lock()` ngay trước khối `try`** và đặt `lock.unlock()` ở dòng đầu tiên của `finally` (không đặt `lock()` bên trong `try` vì nếu `lockInterruptibly()` ném ngoại lệ trước khi lấy được khóa thì `finally` gọi `unlock()` sẽ nổ `IllegalMonitorStateException`).
+          2. **Bảo toàn bất biến dữ liệu (Strong / Basic Exception Safety):**
+             - Kiểm tra điều kiện hợp lệ (validation) và thực hiện các bước có nguy cơ ném ngoại lệ (như cấp phát, parse, gọi tính toán) **trước khi sửa đổi dữ liệu dùng chung**, hoặc rollback lại các thay đổi dở dang trong `catch` trước khi `finally` nhả khóa.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          lock.lock();
+          try {
+              validate(input);         // Ném exception trước khi chạm vào state -> Strong exception safety!
+              state.applyUpdate(input);
+          } finally {
+              lock.unlock();           // Luôn nhả khóa dù validate hay applyUpdate ném ngoại lệ
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhiều ứng viên đặt `lock.lock()` bên trong khối `try`. Với `lock()` thường ít thấy lỗi ngay, nhưng nếu dùng `lockInterruptibly()` hoặc `tryLock()`, đặt trong `try` sẽ làm `finally` gọi `unlock()` khi luồng chưa hề sở hữu khóa!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: Deadlock, lỗi tiến triển và lập lịch khóa
+    questions:
+      - index: 0
+        question: "Bạn mô tả cách hình thành deadlock khi các tác vụ giữ nhiều khóa và chờ tài nguyên của nhau như thế nào?"
+        knowledge: "Mô hình đồ thị cấp phát tài nguyên (resource allocation graph / wait-for graph) và cơ chế tạo chu trình chờ đợi khép kín khi các luồng chiếm giữ một phần khóa và đồng thời yêu cầu khóa đang bị luồng khác nắm giữ."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Deadlock** hình thành khi một nhóm tác vụ tạo thành **chu trình khép kín trong đồ thị chờ đợi (Wait-For Graph)**: mỗi tác vụ đang nắm giữ ít nhất một khóa không thể bị tước đoạt và đồng thời bị chặn chờ một khóa khác đang nằm trong tay tác vụ kế tiếp trên chu trình.
+
+          ### 2. Cơ chế hình thành qua đồ thị cấp phát tài nguyên
+
+          - **Resource Allocation Graph / Wait-For Graph:**
+            - Cạnh `R_1 -> T_1`: Tài nguyên `R_1` đang được cấp cho luồng `T_1`.
+            - Cạnh `T_1 -> R_2`: Luồng `T_1` đang yêu cầu và chờ tài nguyên `R_2`.
+          - **Diễn tiến tạo chu trình:**
+            1. `T_1` xin thành công `Lock A`, rồi bị OS chuyển ngữ cảnh trước khi xin `Lock B`.
+            2. `T_2` xin thành công `Lock B`, rồi xin `Lock A` -> bị chặn vì `T_1` đang giữ `A`.
+            3. `T_1` chạy tiếp và xin `Lock B` -> bị chặn vì `T_2` đang giữ `B`.
+            4. Đồ thị xuất hiện chu trình `T_1 -> Lock B -> T_2 -> Lock A -> T_1`: không luồng nào tự thoát được để nhả khóa.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // T1 gọi transfer(acc1, acc2); T2 gọi transfer(acc2, acc1)
+          // T1: synchronized(acc1) { /* chờ acc2 */ synchronized(acc2) {} }
+          // T2: synchronized(acc2) { /* chờ acc1 */ synchronized(acc1) {} }
+          // => Tạo chu trình T1 -> acc2 -> T2 -> acc1 -> T1 (Deadlock!)
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Một hệ thống có nhiều luồng chờ nhau nhưng đồ thị là **cây (DAG không có chu trình)** thì **không phải deadlock** — khi luồng ở đầu dây chuyền làm xong và nhả khóa, các luồng sau sẽ lần lượt chạy tiếp; chỉ khi tồn tại **chu trình khép kín** mới là deadlock thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn áp dụng các điều kiện cần của deadlock để nhận diện điểm rủi ro trong một thiết kế cụ thể ra sao?"
+        knowledge: "Bốn điều kiện Coffman dẫn đến deadlock (mutual exclusion, hold and wait, no preemption, circular wait) và cách kiểm tra từng điều kiện trong thiết kế thực tế để phát hiện điểm nghẽn hoặc phá vỡ ít nhất một điều kiện nhằm phòng ngừa."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để deadlock xảy ra bắt buộc phải hội đủ **4 điều kiện Coffman**: *(1) Loại trừ tương hỗ, (2) Giữ và chờ, (3) Không tước đoạt, (4) Chờ vòng tròn*. Khi review thiết kế, ta rà soát xem hệ thống có giữ cùng lúc nhiều tài nguyên hay không; chỉ cần **phá vỡ triệt để ít nhất 1 trong 4 điều kiện** là loại bỏ được deadlock.
+
+          ### 2. Áp dụng 4 điều kiện Coffman để nhận diện & phòng ngừa
+
+          | Điều kiện Coffman | Điểm rủi ro cần soi trong thiết kế | Biện pháp phá vỡ phổ biến |
+          | :--- | :--- | :--- |
+          | **1. Mutual Exclusion** | Nhiều luồng phải độc quyền cùng tài nguyên | Dùng cấu trúc *lock-free* (`Atomic*`), bất biến hoặc *ThreadLocal* khi có thể |
+          | **2. Hold and Wait** | Vừa giữ khóa A vừa xin thêm khóa B/C ở bên trong | Xin đủ tất cả khóa cùng lúc (all-or-nothing) hoặc nhả hết trước khi xin mới |
+          | **3. No Preemption** | Khóa bị giữ vô thời hạn, không thể thu hồi | Dùng `tryLock(timeout)` -> nếu thất bại thì **nhả khóa đang giữ** và lùi lại |
+          | **4. Circular Wait** | Các luồng xin khóa theo thứ tự phụ thuộc tham số động | Áp đặt **thứ tự khóa toàn cục (Lock Ordering)** tăng dần theo ID ổn định |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Phá điều kiện "No Preemption" + "Hold & Wait" bằng tryLock() có hoàn tác:
+          if (lockA.tryLock()) {
+              try {
+                  if (lockB.tryLock()) {
+                      try { doWork(); return true; } finally { lockB.unlock(); }
+                  }
+              } finally { lockA.unlock(); } // Không giữ A nếu không lấy được B!
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong thực tế ứng dụng đa luồng, ta hiếm khi bỏ được điều kiện 1 (Mutual Exclusion) vì bất biến dữ liệu cần độc quyền; biện pháp thực tế và ít tốn kém nhất thường là phá điều kiện 4 (**Lock Ordering**) hoặc điều kiện 2 & 3 (**tryLock + nhả khóa + backoff**).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng và duy trì quy tắc thứ tự lấy khóa trong hệ thống có nhiều tài nguyên dùng chung như thế nào?"
+        knowledge: "Kỹ thuật áp đặt thứ tự toàn phần (total ordering / lock ordering) dựa trên định danh ổn định của tài nguyên để triệt tiêu circular wait, cũng như thách thức khi xử lý tham số động, thứ tự nghịch chiều hoặc callback bên ngoài."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để duy trì **lock ordering** trong hệ thống nhiều tài nguyên, ta quy ước một **thứ tự toàn phần (total ordering)** dựa trên định danh ổn định, bất biến của tài nguyên (như `accountId`, `System.identityHashCode` kèm khóa hòa) và bắt buộc mọi điểm khóa nhiều tài nguyên đi qua một hàm điều phối chung lấy khóa theo thứ tự tăng dần.
+
+          ### 2. Kỹ thuật triển khai và các thách thức thực tế
+
+          - **Quy tắc chuẩn hóa thứ tự:**
+            - Nếu tài nguyên có khóa tự nhiên duy nhất (như `Long id`): luôn khóa `id` nhỏ trước, `id` lớn sau.
+            - Nếu không có ID duy nhất: dùng `System.identityHashCode(obj)`, và xử lý tình huống trùng mã băm (*hash collision*) bằng một `tieLock` toàn cục bao ngoài hai lần khóa.
+          - **Ba thách thức hay làm gãy quy tắc trong thực tế:**
+            1. *Tham số động nghịch chiều:* Như `transfer(from, to)` vs `transfer(to, from)` — không được khóa theo thứ tự tham số truyền vào.
+            2. *Gọi hàm ẩn bên ngoài (alien/callback method) khi đang giữ khóa:* Không biết callback bên ngoài sẽ xin thêm khóa gì, dễ tạo cạnh nghịch thứ tự ngầm -> giải pháp là **open call** (gọi callback ngoài khóa).
+            3. *Tái nhập qua nhiều tầng dịch vụ:* Tầng A giữ `LockX` gọi Tầng B xin `LockY`, trong khi luồng khác từ Tầng B giữ `LockY` gọi ngược lại Tầng A.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          private static final Object TIE_LOCK = new Object();
+          void lockBoth(Object a, Object b, Runnable action) {
+              int hA = System.identityHashCode(a), hB = System.identityHashCode(b);
+              if (hA < hB)      { synchronized (a) { synchronized (b) { action.run(); } } }
+              else if (hB < hA) { synchronized (b) { synchronized (a) { action.run(); } } }
+              else synchronized (TIE_LOCK) { synchronized (a) { synchronized (b) { action.run(); } } }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Quên xử lý trường hợp `a == b` (tự chuyển cho chính mình) hoặc trường hợp **trùng `identityHashCode`** (hai đối tượng khác nhau vẫn có xác suất trùng `identityHashCode`, nếu bỏ qua `TIE_LOCK` vẫn có thể deadlock!).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt deadlock, livelock và starvation qua biểu hiện khi chương trình chạy như thế nào?"
+        knowledge: "Đặc điểm hành vi runtime của deadlock (các luồng bị block hoàn toàn, mức dùng CPU gần 0), livelock (các luồng liên tục đổi trạng thái phản hồi nhau nhưng không tiến triển, tiêu tốn CPU) và starvation (một luồng hợp lệ không được cấp tài nguyên/CPU kéo dài dù hệ thống vẫn chạy)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ba lỗi tiến triển (*liveness*) phân biệt rõ qua hành vi runtime: **Deadlock** là các luồng ngủ chặn hoàn toàn (`CPU ≈ 0%`); **Livelock** là các luồng vẫn chạy, đổi trạng thái liên tục để nhường nhau (`CPU cao`) nhưng không hoàn thành việc; còn **Starvation** là hệ thống vẫn tiến triển bình thường nhưng một luồng cụ thể bị bỏ đói tài nguyên kéo dài.
+
+          ### 2. Bảng phân biệt Deadlock, Livelock và Starvation
+
+          | Hiện tượng | Trạng thái luồng (Thread Dump) | Mức dùng CPU | Tiến độ toàn hệ thống |
+          | :--- | :--- | :--- | :--- |
+          | **Deadlock** | `BLOCKED` / `WAITING` bất động theo chu trình | **Gần 0%** (trừ spinning) | **Đứng yên hoàn toàn** |
+          | **Livelock** | `RUNNABLE`, liên tục chạy vòng lặp phản ứng nhau | **Cao** (đốt CPU vô ích) | **Đứng yên** (không tác vụ nào xong) |
+          | **Starvation** | Một luồng kẹt lâu ở `BLOCKED`/`WAITING` hoặc `RUNNABLE` không được lập lịch | Có công việc hoàn thành | **Nhóm khác vẫn chạy**, riêng luồng nạn nhân bị bỏ đói |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```text
+          - Deadlock:   T1 giữ A đợi B; T2 giữ B đợi A -> cả 2 ngủ mãi.
+          - Livelock:   T1 thấy T2 cần A liền nhả A thử lại; T2 thấy T1 cần B liền nhả B thử lại -> lặp vô tận.
+          - Starvation: ReentrantReadWriteLock không công bằng -> luồng đọc chen liên tục làm luồng ghi chờ mãi.
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhiều ứng viên nhìn thấy CPU 100% liền loại trừ lỗi tiến triển và chỉ nghĩ tới deadlock — thực chất **livelock** (hoặc *spin-lock / CAS storm* vô hạn) chính là lỗi tiến triển làm CPU tăng vọt mà throughput bằng 0!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một tác vụ liên tục nhường quyền nhưng không hoàn thành, bạn điều tra và khắc phục vấn đề tiến triển ra sao?"
+        knowledge: "Phân tích vòng lặp thử lại đối xứng gây livelock hoặc starvation do ưu tiên lập lịch, và các biện pháp phá vỡ đối xứng như randomized exponential backoff, giới hạn số lần thử lại hoặc chuyển sang cơ chế xếp hàng tuần tự."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi một tác vụ liên tục nhường quyền rồi thử lại mà không hoàn thành (dấu hiệu điển hình của **livelock** hoặc **starvation** dưới tranh chấp đối xứng), cách xử lý là điều tra vòng lặp thử lại qua profiling/thread dump, sau đó **phá vỡ tính đối xứng** bằng **randomized exponential backoff**, quy tắc ưu tiên bất đối xứng, giới hạn số lần thử lại hoặc chuyển sang hàng đợi tuần tự.
+
+          ### 2. Quy trình điều tra và khắc phục
+
+          - **Bước điều tra:**
+            1. Chụp nhiều `thread dump` cách nhau 1–2 giây hoặc xem CPU profiling: xác định các luồng `RUNNABLE` đang quay vòng ở cùng đoạn `tryLock` / CAS / retry loop.
+            2. Ghi đếm số lần thử lại (`retryCount`) và phát hiện xem hai luồng có đang đổi trạng thái đối xứng cùng nhịp thời gian hay không.
+          - **Bốn biện pháp khắc phục:**
+            1. **Randomized Exponential Backoff:** Chờ ngẫu nhiên `base * 2^attempt + jitter` để hai luồng lệch pha nhau ở lần thử kế tiếp.
+            2. **Asymmetric Tie-Breaking:** Quy định luồng có ID/timestamp nhỏ hơn giữ tài nguyên, luồng kia bắt buộc lùi lại.
+            3. **Giới hạn thử lại (Max Retries) & Fallback:** Sau `K` lần thất bại, chuyển sang lấy khóa chặn (blocking lock) hoặc trả lỗi quá tải.
+            4. **Xếp hàng tuần tự (FIFO Queue):** Thay tranh chấp tự do bằng hàng đợi có thứ tự.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          int attempt = 0;
+          while (!tryAcquireBoth()) {
+              long backoffMs = (1L << Math.min(attempt++, 6)) + ThreadLocalRandom.current().nextInt(5, 25);
+              Thread.sleep(backoffMs); // Jitter ngẫu nhiên phá vỡ nhịp đồng bộ gây livelock
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Dùng backoff **cố định** (`Thread.sleep(10)`) thường **không giải quyết được livelock** vì hai luồng có thể ngủ cùng 10ms rồi thức dậy va chạm lại đúng như cũ; bắt buộc phải có yếu tố **ngẫu nhiên (jitter)** hoặc **bất đối xứng**.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá sự đánh đổi giữa tính công bằng khi cấp khóa và thông lượng xử lý của hệ thống như thế nào?"
+        knowledge: "So sánh fair lock (cấp khóa theo thứ tự FIFO để chống starvation nhưng tăng chi phí chuyển ngữ cảnh và giảm tận dụng cache) với non-fair/barging lock (cho phép luồng đang chạy chiếm khóa ngay để tối đa hóa throughput nhưng có nguy cơ gây trễ đuôi dài cho luồng chờ)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Cấp khóa **công bằng (`fair = true`)** phân phối theo thứ tự FIFO để chống bỏ đói và giữ **tail latency** ổn định, nhưng đổi lại làm **giảm thông lượng (throughput)** vì tăng chuyển ngữ cảnh và mất tính ấm của CPU cache; ngược lại, **non-fair / barging lock** ưu tiên throughput tối đa nhưng có nguy cơ gây độ trễ đuôi dài cho luồng chờ.
+
+          ### 2. Bảng đánh đổi Fair Lock vs Non-Fair Lock
+
+          | Tiêu chí | Fair Lock (`ReentrantLock(true)`) | Non-Fair / Barging Lock (`ReentrantLock(false)`, `synchronized`) |
+          | :--- | :--- | :--- |
+          | **Thứ tự cấp khóa** | Đúng thứ tự đến (FIFO) | Luồng đang chạy có thể **chen ngang (barge)** lấy ngay khóa vừa nhả |
+          | **Thông lượng (Throughput)** | Thấp hơn (bắt buộc đánh thức luồng kế tiếp và context switch) | **Cao hơn nhiều** (luồng đang chạy nóng cache làm tiếp ngay không cần đợi OS đánh thức) |
+          | **Độ công bằng / Tail latency** | Rất tốt, triệt tiêu starvation | Có thể làm một luồng trong hàng đợi bị bỏ đói tạm thời |
+
+          - **Lý do Non-Fair thắng về throughput:** Từ lúc khóa nhả đến lúc luồng ngủ trong hàng đợi được OS đánh thức và chạy lại mất hàng micro-giây (*wakeup latency*). Non-fair lock cho phép luồng đang chạy sẵn trên CPU tranh thủ vào lấy khóa, xử lý xong và nhả ra trước khi luồng kia kịp thức dậy!
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Mặc định (non-fair) cho throughput cao nhất ở đa số service:
+          Lock fastLock = new ReentrantLock(false);
+          // Bật fair=true khi SLA yêu cầu chặt chẽ thứ tự phục vụ hoặc chống writer starvation:
+          Lock fairLock = new ReentrantLock(true);
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Ngay cả trên `ReentrantLock(true)`, phương thức **`tryLock()` không tham số vẫn chen ngang (barging)** không tuân thủ hàng đợi công bằng! Nếu muốn giữ công bằng khi thử khóa có kiểm tra hàng đợi, phải dùng `tryLock(0, TimeUnit.SECONDS)`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Nếu một luồng ưu tiên cao bị chặn bởi luồng ưu tiên thấp đang giữ khóa, bạn giải thích và xử lý priority inversion ra sao?"
+        knowledge: "Hiện tượng priority inversion (luồng ưu tiên trung bình chiếm CPU khiến luồng ưu tiên thấp giữ khóa không thể chạy để nhả khóa cho luồng ưu tiên cao) và các giải pháp như priority inheritance, priority ceiling protocol hoặc tránh chia sẻ khóa giữa các mức ưu tiên."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Priority inversion** xảy ra khi một luồng ưu tiên cao (`High`) bị chặn chờ một khóa đang do luồng ưu tiên thấp (`Low`) giữ, nhưng một luồng ưu tiên trung bình (`Medium`) lại chiếm hết CPU khiến `Low` không thể chạy để nhả khóa — làm `High` bị đình trệ gián tiếp bởi `Medium`.
+
+          ### 2. Cơ chế và cách xử lý Priority Inversion
+
+          - **Diễn tiến sự cố (nổi tiếng trong sự cố tàu Mars Pathfinder):**
+            1. `Low` giữ khóa `Mutex M`.
+            2. `High` tỉnh dậy cần `M`, bị block chờ `Low`.
+            3. `Medium` (không cần `M`) sẵn sàng chạy và có độ ưu tiên cao hơn `Low`, nên **chiếm CPU của `Low`**. Kết quả: `Low` không xong việc để nhả `M`, làm `High` kẹt chờ sau `Medium`!
+          - **Các giải pháp chuẩn:**
+            1. **Priority Inheritance Protocol (Kế thừa ưu tiên):** Khi `High` bị chặn chờ `M` do `Low` giữ, hệ điều hành/mutex tạm thời **nâng độ ưu tiên của `Low` lên bằng `High`** để `Medium` không thể chen ngang, giúp `Low` chạy xong nhanh và nhả `M`.
+            2. **Priority Ceiling Protocol:** Gán cho mỗi khóa một trần ưu tiên bằng mức cao nhất của mọi luồng có thể xin nó.
+            3. **Tránh chia sẻ khóa giữa các mức ưu tiên:** Dùng hàng đợi lock-free hoặc truyền thông điệp thay cho mutex dùng chung.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```text
+          Không kế thừa ưu tiên:  Low(giữ M) -> bị Medium chiếm CPU -> High(chờ M) kẹt sau Medium!
+          Có Priority Inheritance: Low(giữ M) được nâng tạm lên mức High -> chạy trước Medium -> nhả M -> High chạy!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong Java chuẩn trên OS phổ thông (Linux CFS / Windows), `Thread.setPriority` chỉ là gợi ý nhẹ cho OS và JVM không cam kết *priority inheritance* cho `synchronized`; vì vậy với hệ thống thời gian thực nhạy cảm độ trễ, giải pháp thiết kế tốt nhất là **không để luồng tác vụ nền giữ khóa dùng chung với luồng đường găng ưu tiên cao**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: Phối hợp tác vụ và chia sẻ dữ liệu an toàn
+    questions:
+      - index: 0
+        question: "Bạn sử dụng condition variable hoặc cơ chế chờ-thông báo như thế nào để tránh missed signal và thức dậy giả?"
+        knowledge: "Nguyên tắc gắn chặt condition variable với mutex bảo vệ biến vị từ (predicate), luôn chờ trong vòng lặp `while (!predicate)` để xử lý spurious wakeup, và cập nhật trạng thái dưới khóa trước khi gửi tín hiệu nhằm ngăn missed signal."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để tránh **missed signal** (tín hiệu bị bắn trước khi luồng kịp chờ) và **spurious wakeup** (thức dậy giả hoặc bị luồng khác cướp mất điều kiện), luôn phải bảo vệ biến trạng thái (predicate) bằng **mutex/lock dùng chung**, cập nhật trạng thái rồi mới gọi `signal/notify` **bên trong khóa**, và luôn đặt `wait()/await()` trong vòng lặp **`while (!predicate)`**.
+
+          ### 2. Ba quy tắc vàng với Condition Variable
+
+          1. **Chống Missed Signal:** Luồng chờ kiểm tra `!predicate` và đi vào `await()` dưới **cùng một khóa** với luồng báo hiệu cập nhật `predicate = true` rồi `signalAll()`. Nhờ khóa độc quyền, không thể có chuyện luồng báo hiệu bắn tín hiệu đúng vào khe hở giữa lúc luồng chờ kiểm tra xong `!predicate` và trước lúc ngủ.
+          2. **Chống Spurious & Stolen Wakeup:** Từ lúc được đánh thức đến lúc giành lại được mutex, một luồng thứ ba có thể đã vào cướp mất trạng thái; ngoài ra OS có thể đánh thức giả không có tín hiệu. Vòng lặp `while (!predicate)` buộc luồng thức dậy **kiểm tra lại điều kiện** trước khi tiếp tục.
+          3. **Dùng `notifyAll()` / `signalAll()` khi có nhiều loại điều kiện:** Tránh đánh thức nhầm một luồng không đủ điều kiện rồi ngủ lại làm mất tín hiệu cho luồng đúng.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          lock.lock();
+          try {
+              while (queue.isEmpty()) { // KHÔNG dùng if!
+                  notEmpty.await();
+              }
+              return queue.removeFirst();
+          } finally { lock.unlock(); }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Gọi `wait()`/`notify()` ngoài khối `synchronized` trong Java sẽ ném ngay `IllegalMonitorStateException` — bản chất thiết kế này là để ép người lập trình phải bảo vệ cặp kiểm tra–ngủ và cập nhật–báo hiệu dưới cùng một khóa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế bài toán producer-consumer với bộ đệm hữu hạn để giữ đúng thứ tự và tránh mất dữ liệu như thế nào?"
+        knowledge: "Cấu trúc hàng đợi vòng hữu hạn (bounded buffer), đồng bộ hóa hai điều kiện không đầy (not-full) và không rỗng (not-empty) bằng mutex + hai condition variable hoặc hai semaphore đếm kết hợp mutex để đảm bảo thứ tự FIFO và không ghi đè/đọc rỗng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để thiết kế bài toán **Producer–Consumer với bộ đệm hữu hạn** giữ đúng thứ tự FIFO và không mất dữ liệu, ta dùng **mảng vòng (ring buffer)** hoặc hàng đợi cố định dung lượng `N`, đồng bộ bằng **1 mutex bảo vệ buffer** kết hợp **2 condition variable riêng biệt (`notFull` và `notEmpty`)** (hoặc 2 semaphore đếm chỗ trống/phần tử + 1 mutex).
+
+          ### 2. Cơ chế đồng bộ hóa hai chiều
+
+          - **Với `Lock` + 2 `Condition` (`notFull`, `notEmpty`):**
+            - *Producer:* giữ `lock` -> `while (count == N) notFull.await()` -> ghi vào `tail`, tăng `count`, cập nhật `tail = (tail + 1) % N` -> `notEmpty.signal()` -> nhả `lock`.
+            - *Consumer:* giữ `lock` -> `while (count == 0) notEmpty.await()` -> đọc từ `head`, giảm `count`, cập nhật `head = (head + 1) % N` -> `notFull.signal()` -> nhả `lock`.
+          - **Lý do tách 2 `Condition`:** Nếu chỉ dùng 1 monitor với `notifyAll()`, producer thêm 1 phần tử có thể đánh thức nhầm một producer khác thay vì consumer. Tách `notFull` và `notEmpty` giúp đánh thức chính xác nhóm luồng cần thiết.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Trong thực tế Java, ArrayBlockingQueue cài đặt chính xác kiến trúc ring buffer + 1 Lock + 2 Conditions:
+          BlockingQueue<Task> queue = new ArrayBlockingQueue<>(1024);
+          queue.put(task);      // Chờ trên notFull nếu đầy, đảm bảo FIFO và happens-before
+          Task t = queue.take(); // Chờ trên notEmpty nếu rỗng
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nếu tự cài đặt bằng **2 `Semaphore` (`emptySlots = N`, `filledSlots = 0`) + 1 `Mutex`**, thứ tự xin khóa **bắt buộc phải là `semaphore.acquire()` TRƯỚC rồi mới `mutex.lock()`**. Nếu đảo ngược (giữ `mutex` trước rồi gọi `emptySlots.acquire()` khi buffer đầy), producer giữ chết `mutex` khiến consumer không bao giờ vào lấy hàng được -> **deadlock ngay lập tức**!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn semaphore, mutex và barrier cho các yêu cầu phối hợp tác vụ khác nhau dựa trên tiêu chí nào?"
+        knowledge: "Bản chất từng công cụ: mutex (quyền sở hữu loại trừ lẫn nhau thuộc về luồng giữ khóa), semaphore (đếm giấy phép điều tiết mức độ đồng thời hoặc báo hiệu không ràng buộc quyền sở hữu) và barrier/latch (điểm hẹn đồng bộ theo pha cho một nhóm tác vụ)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Chọn **Mutex** khi cần quyền sở hữu độc quyền bảo vệ vùng găng dữ liệu; chọn **Semaphore** khi cần đếm và giới hạn số lượng giấy phép truy cập tài nguyên dùng chung (không gắn quyền sở hữu luồng); và chọn **Barrier / Latch** khi cần đồng bộ điểm hẹn theo pha hoặc chờ một nhóm tác vụ hoàn thành.
+
+          ### 2. Bảng tiêu chí lựa chọn công cụ đồng bộ
+
+          | Công cụ | Bản chất & Quyền sở hữu | Trường hợp sử dụng điển hình |
+          | :--- | :--- | :--- |
+          | **Mutex (`ReentrantLock`, `synchronized`)** | **Có chủ sở hữu (ownership):** chỉ luồng đã khóa mới được nhả khóa | Bảo vệ bất biến critical section, loại trừ tương hỗ 1-1 |
+          | **Semaphore (`Semaphore(permits)`)** | **Không có ownership:** luồng A `acquire()`, luồng B có thể `release()` | Giới hạn pool kết nối (rate/concurrency limiting), tín hiệu đếm |
+          | **Latch (`CountDownLatch`)** | Đếm ngược **1 lần duy nhất** (mở cổng khi về 0, không tái sử dụng) | Chờ `K` dịch vụ khởi tạo xong trước khi mở API; đồng loạt xuất phát test |
+          | **Barrier (`CyclicBarrier`, `Phaser`)** | Điểm hẹn **tái sử dụng nhiều pha** giữa các luồng đồng cấp | Tính toán mô phỏng theo từng bước lặp (step 1 xong hết mới sang step 2) |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          Semaphore dbPoolLimit = new Semaphore(10, true); // Giới hạn tối đa 10 kết nối DB đồng thời
+          dbPoolLimit.acquire();
+          try { queryDb(); } finally { dbPoolLimit.release(); }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** *"Binary Semaphore (`Semaphore(1)`) có thay thế hoàn toàn được Mutex không?"* — **Không hoàn toàn!** Binary semaphore không có khái niệm **ownership** (luồng khác có thể vô tình gọi `release()` phá hỏng loại trừ lẫn nhau), không hỗ trợ **reentrant** (tái nhập sẽ tự deadlock) và không có *priority inheritance*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi nhiều tác vụ phải hoàn thành một giai đoạn trước khi bước tiếp, bạn tổ chức cơ chế đồng bộ và xử lý tác vụ thất bại ra sao?"
+        knowledge: "Cơ chế đồng bộ theo pha (barrier, countdown latch, phaser) và vấn đề gãy rào cản (broken barrier / deadlock chờ vĩnh viễn) khi một tác vụ thành viên gặp lỗi hoặc bị hủy, đòi hỏi cơ chế lan truyền lỗi, timeout hoặc hủy đăng ký thành viên."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi các tác vụ phải hội tụ tại một giai đoạn trước khi bước tiếp, ta dùng **rào chắn theo pha (`CyclicBarrier` / `Phaser`)** hoặc `CountDownLatch`; để tránh toàn nhóm bị **treo vĩnh viễn khi một thành viên thất bại**, bắt buộc phải kết hợp **khối `finally`**, **timeout có giới hạn**, **lan truyền trạng thái hỏng (`BrokenBarrierException` / `Phaser.forceTermination`)** và cơ chế **fail-fast hủy các nhánh còn lại**.
+
+          ### 2. Cơ chế tổ chức đồng bộ pha an toàn trước lỗi
+
+          - **Rủi ro mặc định:** Nếu Worker 1 ném ngoại lệ trước khi gọi `barrier.await()` hoặc `latch.countDown()`, các worker khác đứng chờ mãi ở điểm hẹn.
+          - **Ba lớp phòng thủ chuẩn:**
+            1. **Cam kết giải phóng / báo hủy trong `finally`:** Với `CountDownLatch`, đặt `countDown()` trong `finally` kèm biến `AtomicReference<Throwable> firstError` ghi nhận lỗi. Với `Phaser`, gọi `phaser.arriveAndDeregister()` hoặc `phaser.forceTermination()` khi gặp lỗi.
+            2. **Giới hạn timeout khi chờ:** Dùng `await(timeout, unit)` thay vì chờ vô thời hạn.
+            3. **Fail-fast cancellation:** Khi một nhánh thất bại (hoặc dùng `CompletableFuture.allOf` / Structured Concurrency), phát tín hiệu hủy (`interrupt` / `cancel`) tới các nhánh anh em để dừng tính toán vô ích.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          try {
+              doPhaseWork();
+              barrier.await(5, TimeUnit.SECONDS);
+          } catch (Throwable ex) {
+              errorRef.compareAndSet(null, ex);
+              barrier.reset(); // Phá vỡ rào chắn để đánh thức ngay các worker khác bằng BrokenBarrierException
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Dùng `CountDownLatch` không kiểm tra biến lỗi sau khi `await()` trả về khiến luồng chính tưởng nhầm tất cả các worker đều thành công trong khi một worker đã ghi `countDown()` từ nhánh `catch`/`finally`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn so sánh chia sẻ trạng thái có khóa với truyền thông điệp khi thiết kế các thành phần xử lý đồng thời như thế nào?"
+        knowledge: "Mô hình shared-memory với khóa (truy cập trực tiếp chi phí thấp nhưng gắn kết chặt và dễ dính race/deadlock) so với message passing / actor model (tách biệt sở hữu trạng thái, giao tiếp qua kênh giúp dễ suy luận nhưng có chi phí sao chép/tuần tự hóa thông điệp và quản lý tắc nghẽn hàng đợi)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **Shared-memory với khóa** cho phép truy cập trực tiếp bộ nhớ với độ trễ thấp nhất khi không tranh chấp, nhưng ghép nối chặt các luồng và dễ phát sinh data race/deadlock; **Message Passing / Actor Model** tách biệt hoàn toàn quyền sở hữu trạng thái và giao tiếp qua hàng đợi/kênh nên dễ suy luận đúng đắn, nhưng có chi phí đóng gói/sao chép thông điệp và cần kiểm soát tắc nghẽn hàng đợi.
+
+          ### 2. Bảng so sánh hai mô hình thiết kế
+
+          | Tiêu chí | Shared-Memory + Locks | Message Passing / Actor Model |
+          | :--- | :--- | :--- |
+          | **Quyền sở hữu dữ liệu** | Nhiều luồng dùng chung và tự khóa bảo vệ | Mỗi actor/task **độc quyền sở hữu** trạng thái riêng, không chia sẻ mutable state |
+          | **Chi phí truyền dữ liệu** | Thấp (đọc trực tiếp con trỏ tại chỗ) | Có chi phí gửi/nhận qua queue, cần dữ liệu bất biến hoặc chuyển quyền sở hữu |
+          | **Rủi ro đồng thời** | Data race, deadlock khi giữ nhiều khóa, lock contention | Tràn hàng đợi (nếu unbounded), *deadlock logic* khi 2 actor chờ reply của nhau |
+          | **Khả năng mở rộng phân tán** | Chỉ gói gọn trong 1 máy / 1 tiến trình | Dễ mở rộng sang nhiều máy/node vì đã giao tiếp qua thông điệp |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Message Passing: không cần khóa map trạng thái vì chỉ duy nhất 1 luồng consumer sở hữu và sửa map đó
+          BlockingQueue<Command> inbox = new ArrayBlockingQueue<>(1024);
+          // Producer chỉ gửi bản ghi bất biến: inbox.put(new UpdateBalance("ACC1", +50));
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Message passing **không miễn nhiễm hoàn toàn với race condition và deadlock**! Nếu gửi đối tượng khả biến (mutable) qua queue rồi producer vẫn giữ tham chiếu sửa tiếp thì vẫn dính data race; còn nếu hai actor gửi request đồng bộ chờ nhau thì vẫn bị deadlock.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đánh giá các bảo đảm về thread safety của một queue đồng thời trước khi dùng nó để trao đổi công việc như thế nào?"
+        knowledge: "Các tiêu chí kiểm tra hợp đồng thread safety: tính nguyên tử của từng thao tác đơn lẻ so với chuỗi thao tác kết hợp (như check-then-put), ngữ nghĩa happens-before khi chuyển giao phần tử, chính sách chặn/không chặn khi đầy hoặc rỗng và hành vi khi đóng hàng đợi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trước khi dùng một queue đồng thời làm kênh trao đổi công việc, cần đánh giá 4 khía cạnh trong **hợp đồng thread safety**: *(1) tính nguyên tử đơn lẻ vs thao tác kép, (2) quan hệ happens-before khi bàn giao phần tử, (3) cơ chế chặn/không chặn và giới hạn bộ nhớ, và (4) hành vi khi đóng hàng đợi*.
+
+          ### 2. Bộ tiêu chí đánh giá hợp đồng Thread Safety
+
+          1. **Độ nguyên tử đơn lẻ vs Hợp thành:** Các hàm như `offer`, `poll`, `put`, `take` có atomic không? Lưu ý hàm `size()` hoặc `isEmpty()` trên các queue không khóa (như `ConcurrentLinkedQueue`) thường chỉ có độ chính xác xấp xỉ (`O(N)`) và không thể ghép thành `if (!q.isEmpty()) q.poll()` (phải gọi thẳng `T item = q.poll(); if (item != null)`).
+          2. **Ngữ nghĩa Memory Consistency (Happens-Before):** Việc một luồng đưa đối tượng `T` vào queue (`offer`/`put`) phải thiết lập cạnh *happens-before* với luồng lấy `T` ra (`poll`/`take`), bảo đảm mọi trường dữ liệu của `T` hiển thị đầy đủ sang bên nhận.
+          3. **Chính sách dung lượng & Backpressure:** Hàng đợi hữu hạn (`ArrayBlockingQueue`) hay vô hạn (`ConcurrentLinkedQueue`)? Khi đầy/rỗng sẽ block (`put`/`take`), trả về `false`/`null` (`offer`/`poll`) hay ném exception (`add`/`remove`)?
+          4. **Hành vi Shutdown / Poison Pill:** Hàng đợi có hỗ trợ đóng sạch để consumer nhận biết hết việc hay phải dùng tín hiệu kết thúc đặc biệt (*poison pill*)?
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Sai (check-then-act trên ConcurrentLinkedQueue):
+          if (!queue.isEmpty()) { Task t = queue.poll(); t.run(); } // Có thể NullPointerException!
+          // Đúng (Atomic poll rồi mới kiểm tra null):
+          Task t = queue.poll();
+          if (t != null) { t.run(); }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Không được phép đưa `null` vào hầu hết các `BlockingQueue` chuẩn trong Java (vì `poll()` dùng `null` để báo hiệu hàng đợi rỗng) — gọi `queue.put(null)` sẽ ném `NullPointerException`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn tận dụng dữ liệu bất biến và sở hữu trạng thái theo từng tác vụ để giảm nhu cầu đồng bộ ra sao?"
+        knowledge: "Chiến lược tránh chia sẻ trạng thái khả biến: bất biến (immutability — đối tượng không đổi sau khởi tạo nên đọc đồng thời an toàn không cần khóa) và cô lập tác vụ (thread confinement / ownership transfer — mỗi thời điểm chỉ một tác vụ sở hữu quyền ghi dữ liệu)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Hai chiến lược triệt để nhất để giảm nhu cầu đồng bộ là **Bất biến (Immutability)** — đối tượng không thể sửa đổi sau khởi tạo nên đọc đồng thời không bao giờ gây race condition — và **Cô lập luồng / Chuyển giao quyền sở hữu (Thread Confinement / Ownership Transfer)** — tại mỗi thời điểm chỉ có duy nhất một tác vụ giữ quyền ghi vào dữ liệu.
+
+          ### 2. Cơ chế áp dụng hai chiến lược
+
+          - **Dữ liệu bất biến (Immutable Objects):**
+            - Mọi trường đều `final`, không có setter, sao chép phòng vệ (*defensive copy*) với các trường collection đầu vào/đầu ra (`List.copyOf`).
+            - Lợi ích: JMM bảo đảm khởi tạo an toàn cho trường `final`; hàng trăm luồng có thể đọc chung thoải mái không cần khóa. Khi cần cập nhật, tạo phiên bản mới rồi hoán đổi tham chiếu qua `volatile`/`AtomicReference`.
+          - **Thread Confinement & Ownership Transfer:**
+            - *Thread Confinement:* Dữ liệu chỉ sống trong biến cục bộ của stack hoặc `ThreadLocal` (nhớ dọn `remove()` trên pool), hay thuộc sở hữu riêng của một actor/shard worker.
+            - *Ownership Transfer:* Luồng A tạo đối tượng mutable, đẩy qua `BlockingQueue` (tạo *happens-before*) cho Luồng B rồi **từ bỏ hoàn toàn tham chiếu**, từ đó chỉ Luồng B được quyền sửa đổi.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Dữ liệu bất biến (Java record + copyOf): chia sẻ tự do cho mọi luồng đọc không cần lock
+          public record RouteTable(int version, Map<String, String> routes) {
+              public RouteTable { routes = Map.copyOf(routes); }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Một đối tượng có tất cả các trường là `final` **vẫn không phải bất biến** nếu một trường `final` trỏ tới đối tượng khả biến (như `final List<String> items = new ArrayList<>()`). Phải bảo đảm bất biến sâu (*deep immutability*).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một đối tượng được tạo trong một luồng rồi chia sẻ cho luồng khác, bạn bảo đảm việc công bố đối tượng an toàn như thế nào?"
+        knowledge: "Vấn đề unsafe publication (luồng đọc thấy tham chiếu đối tượng trước khi các trường bên trong được ghi xong hoặc hiển thị) và các phương thức safe publication dựa trên happens-before (khởi tạo xong qua static/final/immutable đúng quy tắc, qua khóa, volatile reference hoặc hàng đợi đồng bộ)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để công bố một đối tượng từ luồng tạo sang các luồng khác một cách an toàn (**safe publication**), cả tham chiếu đối tượng lẫn giá trị mọi trường bên trong nó phải được đồng bộ qua một **cạnh happens-before**, tránh việc luồng đọc thấy tham chiếu khác `null` nhưng lại đọc phải các trường chưa khởi tạo xong.
+
+          ### 2. Bốn cách công bố đối tượng an toàn chuẩn
+
+          | Cơ chế Safe Publication | Cách hoạt động |
+          | :--- | :--- |
+          | **1. `static` Initializer** | Khởi tạo trong `static final INSTANCE = new ...` (JVM khóa khởi tạo lớp bảo đảm hiển thị toàn bộ) |
+          | **2. `volatile` / `AtomicReference`** | Luồng tạo khởi tạo xong rồi gọi `ref.set(obj)` hoặc `volatileRef = obj` |
+          | **3. Khóa (`synchronized` / `Lock`)** | Cả luồng ghi tham chiếu và luồng đọc tham chiếu đều đi qua cùng một khóa |
+          | **4. Thread-safe Collection / Queue** | Đẩy đối tượng vào `BlockingQueue`, `ConcurrentHashMap`, `CopyOnWriteArrayList` |
+
+          - Ngoài ra, riêng với đối tượng **bất biến thực sự (properly constructed immutable object)** có mọi trường `final` và **không rò rỉ `this` trong constructor**, JMM bảo đảm *initialization safety* cho phép các luồng đọc thấy đúng giá trị các trường `final` ngay cả khi tham chiếu được công bố không qua đồng bộ tường minh (tuy nhiên vẫn nên kết hợp `volatile`/`AtomicReference` cho chặt chẽ).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Unsafe publication: tham chiếu có thể lộ trước khi constructor chạy xong hoặc trước khi ghi fields hiển thị
+          public static Config unsafeCfg; // Sai!
+
+          // Safe publication:
+          public static final AtomicReference<Config> SAFE_CFG = new AtomicReference<>();
+          SAFE_CFG.set(new Config("prod", 5000)); // Happens-before bảo đảm luồng khác đọc qua get() thấy đủ field
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Rò rỉ `this` bên trong constructor (ví dụ đăng ký `eventBus.register(this)` hoặc khởi chạy `new Thread(this).start()` ngay trong constructor) sẽ phá hủy hoàn toàn *initialization safety* của các trường `final`!
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: Quản lý vòng đời, tài nguyên và hiệu năng đồng thời
+    questions:
+      - index: 0
+        question: "Bạn thiết kế cơ chế hủy tác vụ để tránh bỏ dở trạng thái nhất quán và không gây rò rỉ tài nguyên ra sao?"
+        knowledge: "Nguyên tắc hợp tác hủy (cooperative cancellation qua cờ hủy/interrupt token) thay vì ép dừng luồng đột ngột (thread termination gây hỏng khóa và bất biến), kết hợp kiểm tra điểm hủy an toàn và dọn dẹp tài nguyên có trật tự."
+        answer: |
+          ### 1. Trả lời trực diện
+          Hủy tác vụ an toàn phải dùng cơ chế **hủy hợp tác (cooperative cancellation)** qua cờ hủy hoặc tín hiệu ngắt (*interrupt token*), tuyệt đối tránh ép giết luồng đột ngột (như `Thread.stop()`) vốn làm rò rỉ khóa và phá hỏng bất biến dữ liệu. Tác vụ chủ động kiểm tra tín hiệu hủy tại các điểm an toàn rồi thoát có trật tự qua khối `finally`.
+
+          ### 2. Cơ chế hủy hợp tác và bảo toàn nhất quán
+
+          1. **Không cưỡng bức giết luồng:** Ép dừng luồng giữa chừng khiến mọi khóa luồng đó đang giữ bị nhả ra trong khi dữ liệu bên trong đang sửa dở dang (hỏng bất biến), đồng thời làm rò rỉ socket/file descriptor.
+          2. **Kiểm tra cờ hủy định kỳ:** Trong vòng lặp CPU-bound, kiểm tra `Thread.currentThread().isInterrupted()` (hoặc `CancellationToken`); trong thao tác blocking, bắt `InterruptedException`, **khôi phục cờ ngắt (`interrupt()`)** nếu cần truyền lên trên rồi thoát ngay.
+          3. **Dọn dẹp trong `finally` / `try-with-resources`:** Đóng stream, xóa tệp tạm chưa hoàn chỉnh hoặc rollback giao dịch dở dang trước khi luồng kết thúc.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          try (OutputStream out = openTempFile()) {
+              for (Record r : records) {
+                  if (Thread.currentThread().isInterrupted()) { deleteTempFile(); return; }
+                  writeRecord(out, r);
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Một số thao tác I/O chặn truyền thống (như `InputStream.read()` trên socket cũ) không phản ứng với `Thread.interrupt()`; khi thiết kế hủy cho I/O chặn, phải kết hợp đặt **socket read timeout** hoặc đóng kênh (`close()`) từ ngoài để đánh thức tác vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Nếu một tác vụ chờ khóa hoặc phản hồi quá lâu, bạn sử dụng timeout và chính sách thử lại theo nguyên tắc nào?"
+        knowledge: "Kỹ thuật bounded waiting (try-lock/chờ có giới hạn thời gian) để phá vỡ khả năng treo vô hạn, kết hợp giới hạn số lần thử lại, exponential backoff kèm jitter nhằm tránh bão thử lại (retry storm) và xử lý đúng tính lũy đẳng (idempotency)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi tác vụ chờ khóa hoặc phản hồi quá lâu, ta áp dụng **bounded waiting** (`tryLock(timeout)` / deadline toàn cục) để phá vỡ nguy cơ treo vô hạn, kết hợp **giới hạn số lần thử lại**, **exponential backoff kèm jitter ngẫu nhiên** để tránh bão thử lại (*retry storm*), và chỉ thử lại khi thao tác bảo đảm tính **lũy đẳng (idempotency)**.
+
+          ### 2. Bốn nguyên tắc thiết kế Timeout và Retry an toàn
+
+          - **1. Bounded Waiting (`tryLock(timeout)`):** Không chờ khóa vô thời hạn; nếu hết thời gian chờ cho phép của request (time budget), nhả mọi khóa đang giữ và thoát nhanh.
+          - **2. Exponential Backoff + Full Jitter:** Tăng thời gian nghỉ theo cấp số nhân (`min(cap, base * 2^attempt)`) cộng thêm độ lệch ngẫu nhiên để tránh hàng trăm tác vụ cùng thức dậy đập vào tài nguyên tại cùng một thời điểm (*thundering herd / retry storm*).
+          - **3. Giới hạn thử lại (Max Retries) & Deadline Budget:** Ngừng retry ngay khi vượt quá số lần tối đa hoặc thời gian SLA còn lại của request đã cạn.
+          - **4. Idempotency (Lũy đẳng):** Chỉ tự động retry khi thao tác an toàn nếu chạy lại (ví dụ gắn `idempotencyKey` cho thanh toán/đặt hàng), tránh trừ tiền 2 lần khi timeout xảy ra sau lúc server đã xử lý.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          if (lock.tryLock(50, TimeUnit.MILLISECONDS)) {
+              try { process(); } finally { lock.unlock(); }
+          } else {
+              long wait = ThreadLocalRandom.current().nextLong(10, 10L << Math.min(attempt, 5));
+              Thread.sleep(wait); // Retry nếu còn retry budget và thao tác idempotent
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Retry mù quáng ở mọi tầng (Client retry 3 lần × API Gateway retry 3 lần × Service retry 3 lần = `27` lần gọi!) sẽ khuếch đại tải gấp hàng chục lần lúc hệ thống đang yếu. Luôn kiểm soát **retry budget** theo tầng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức quy trình shutdown để các tác vụ đang chạy có thể hoàn thành hoặc dừng an toàn như thế nào?"
+        knowledge: "Quy trình graceful shutdown nhiều pha: ngừng nhận tác vụ mới, xả hoặc xử lý nốt hàng đợi đang chờ trong thời gian ân hạn (grace period), phát tín hiệu hủy hợp tác cho tác vụ quá hạn và đợi join trước khi giải phóng tài nguyên dùng chung."
+        answer: |
+          ### 1. Trả lời trực diện
+          Quy trình **graceful shutdown** chuẩn gồm 4 pha tuần tự: *(1) ngừng tiếp nhận yêu cầu mới, (2) xả hết công việc đang chạy và đang chờ trong hàng đợi trong giới hạn thời gian ân hạn (grace period), (3) phát tín hiệu hủy hợp tác cho các tác vụ quá hạn, và (4) đợi các luồng thoát sạch rồi mới giải phóng tài nguyên dùng chung*.
+
+          ### 2. Quy trình 4 pha dừng hệ thống an toàn
+
+          1. **Pha 1 – Đóng cửa đầu vào:** Gọi `pool.shutdown()` (và gỡ node khỏi load balancer / readiness probe = `false`) để từ chối tác vụ mới, trong khi vẫn giữ tác vụ đã nằm trong hàng đợi.
+          2. **Pha 2 – Xả hàng đợi (Drain within Grace Period):** Chờ `pool.awaitTermination(gracePeriod)` cho tác vụ đang chạy và tác vụ chờ hoàn tất tự nhiên.
+          3. **Pha 3 – Ngắt hợp tác khi quá hạn:** Nếu `awaitTermination` trả `false` (vẫn còn tác vụ kẹt quá lâu), gọi `pool.shutdownNow()` để gửi `interrupt()` tới các worker đang chạy và ghi nhận danh sách tác vụ chưa chạy để xử lý bù.
+          4. **Pha 4 – Đợi kết thúc & Dọn tài nguyên:** Gọi tiếp `awaitTermination` ngắn rồi mới đóng DB connection pool, file handle và flush metrics/log.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          pool.shutdown();
+          if (!pool.awaitTermination(30, TimeUnit.SECONDS)) {
+              List<Runnable> dropped = pool.shutdownNow();
+              log.warn("Forced shutdown, dropped tasks: {}", dropped.size());
+              pool.awaitTermination(5, TimeUnit.SECONDS);
+          }
+          dataSource.close(); // Chỉ đóng DB sau khi worker đã thoát!
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đóng `DataSource` / Redis client **trước** khi dừng worker pool sẽ làm các tác vụ đang xả nốt trong `gracePeriod` đồng loạt văng lỗi mất kết nối. Luôn dừng theo thứ tự ngược lại với lúc khởi tạo (Ingress -> Worker Pool -> Downstream Pools).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chọn kích thước thread pool và hàng đợi công việc dựa trên đặc điểm tác vụ CPU-bound hay I/O-bound ra sao?"
+        knowledge: "Ảnh hưởng của tỷ lệ thời gian chờ trên thời gian tính toán (W/C) lên kích thước pool tối ưu (xấp xỉ số lõi CPU cho CPU-bound để tránh overhead chuyển ngữ cảnh; lớn hơn cho I/O-bound dựa trên mức độ đồng thời mục tiêu) và tác động của loại hàng đợi (hữu hạn, vô hạn, chuyển giao trực tiếp)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Kích thước thread pool phụ thuộc vào bản chất tải: với **CPU-bound**, kích thước tối ưu xấp xỉ **số lõi CPU (`N_cores` hoặc `N_cores + 1`)** để tránh lãng phí chuyển ngữ cảnh; với **I/O-bound**, cần nhiều luồng hơn theo công thức tham chiếu **`N_cores × U × (1 + W/C)`** (hoặc dùng Virtual Threads), kết hợp chọn đúng loại hàng đợi theo chiến lược điều tiết tải.
+
+          ### 2. Bảng hướng dẫn chọn Pool Size và Queue
+
+          | Loại tác vụ | Kích thước Thread Pool tối ưu | Lý do |
+          | :--- | :--- | :--- |
+          | **CPU-bound** | `N_cores` (hoặc `N_cores + 1`) | Thêm luồng vượt số lõi chỉ tăng context switch và tranh chấp CPU cache |
+          | **I/O-bound** | `N_cores × (1 + W/C)` (với `W/C` là tỷ lệ thời gian chờ / tính toán), có trần bảo vệ DB/OS | Luồng ngủ chờ I/O không chiếm CPU, cần đủ luồng giữ CPU bận |
+
+          - **Lựa chọn loại hàng đợi (Queue):**
+            - *Bounded Queue (`ArrayBlockingQueue`):* Lựa chọn an toàn mặc định cho dịch vụ thực tế để giới hạn RAM và kích hoạt backpressure/load shedding.
+            - *Unbounded Queue (`LinkedBlockingQueue`):* Dễ gây `OutOfMemoryError` khi producer nhanh hơn consumer; tránh dùng nếu không có giới hạn ở tầng trước.
+            - *Direct Handoff (`SynchronousQueue`):* Không giữ hàng đợi — buộc tạo luồng mới ngay (tới `maxPoolSize`) hoặc từ chối tức thì; hợp với pool mở rộng linh hoạt theo tải ngắn.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // 8 lõi CPU; tác vụ gọi DB tốn 45ms chờ (W) và 5ms xử lý (C) => W/C = 9 -> 8 * (1 + 9) = 80 luồng
+          // Nếu không chắc chính xác W/C trên prod, dùng benchmark thực nghiệm + Bounded Queue:
+          new ThreadPoolExecutor(16, 64, 60L, TimeUnit.SECONDS, new ArrayBlockingQueue<>(500));
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong `ThreadPoolExecutor` của Java, khi dùng hàng đợi hữu hạn lớn, **pool chỉ mở rộng vượt `corePoolSize` SAU KHI hàng đợi đã đầy hoàn toàn!** Nhiều người đặt `core = 10, max = 100, queue = 10_000` rồi thắc mắc sao pool mãi chỉ chạy 10 luồng dù tải cao.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi tốc độ tạo công việc vượt quá tốc độ xử lý, bạn thiết kế backpressure và giới hạn tải như thế nào?"
+        knowledge: "Định luật Little và rủi ro tràn bộ nhớ khi dùng hàng đợi vô hạn, kết hợp các cơ chế điều tiết tải như bounded queue, chặn producer, chính sách từ chối/loại bỏ có chọn lọc (caller-runs, drop, reject) và tín hiệu phản hồi ngược tốc độ (backpressure)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi tốc độ sinh công việc vượt quá tốc độ tiêu thụ (theo định luật Little $L = \lambda W$, hàng đợi và độ trễ sẽ tăng vọt dẫn đến cạn kiệt bộ nhớ), bắt buộc phải áp đặt **hàng đợi hữu hạn (bounded queue)** kết hợp **backpressure** (làm chậm nguồn phát) hoặc **load shedding** (từ chối/bỏ bớt có chọn lọc).
+
+          ### 2. Các chiến lược điều tiết tải và Backpressure
+
+          1. **Giới hạn dung lượng đệm (Bounded Buffer):** Thiết lập trần rõ ràng cho bộ nhớ đệm thay vì để queue tăng vô hạn đến `OOM`.
+          2. **Đẩy áp lực ngược lên Producer (Backpressure):**
+             - Dùng `queue.put()` để chặn luồng nhận nếu producer cùng tiến trình có thể chờ.
+             - Dùng `CallerRunsPolicy` trong `ThreadPoolExecutor`: bắt chính luồng tiếp nhận tự chạy tác vụ khi pool và queue đều đầy, tự động làm giảm tốc độ đọc socket đầu vào.
+             - Ở tầng mạng/reactive: dùng tín hiệu `request(n)` (Reactive Streams) hoặc HTTP `429 Too Many Requests` / TCP backpressure.
+          3. **Từ chối hoặc loại bỏ có chọn lọc (Load Shedding):**
+             - `AbortPolicy` (trả lỗi nhanh bảo vệ độ trễ đuôi cho các yêu cầu đã nhận).
+             - Loại bỏ dữ liệu cũ/kém ưu tiên (ví dụ với dữ liệu cảm biến/metrics thời gian thực, giữ bản mới nhất và bỏ bản cũ trong queue).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          ThreadPoolExecutor pool = new ThreadPoolExecutor(
+              4, 4, 0L, TimeUnit.MILLISECONDS,
+              new ArrayBlockingQueue<>(200),
+              new ThreadPoolExecutor.CallerRunsPolicy() // Đẩy ngược áp lực về luồng gọi khi đầy 200 việc
+          );
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Coi chừng dùng `CallerRunsPolicy` nếu luồng gọi lại là **luồng Event Loop / Netty I/O thread hoặc luồng UI**! Chạy tác vụ nặng trên chính luồng đó sẽ làm đóng băng toàn bộ kết nối mạng khác của ứng dụng — khi đó nên dùng **load shedding** (trả `429`/`503` ngay).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định nguyên nhân tăng độ trễ khi số luồng tăng nhưng thông lượng không cải thiện ra sao?"
+        knowledge: "Mô hình suy giảm mở rộng (Amdahl's Law và Universal Scalability Law) giải thích tác động của phần tuần tự bắt buộc, tranh chấp khóa (lock contention), bật nhảy dòng cache giữa các lõi (cache coherence / false sharing) và chi phí lập lịch khi oversubscription."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi tăng số luồng nhưng thông lượng không tăng (hoặc tụt giảm) và độ trễ tăng, nguyên nhân đến từ **phần tuần tự bắt buộc (Định luật Amdahl)** cộng với hai chi phí phi tuyến trong **Universal Scalability Law (USL)**: **tranh chấp khóa (contention)** và **đồng bộ cache giữa các lõi (coherency / false sharing)** cùng chi phí lập lịch khi quá tải luồng (*oversubscription*).
+
+          ### 2. Phân tích 4 nguyên nhân cốt lõi
+
+          1. **Phần tuần tự bắt buộc (Amdahl's Law):** Nếu `10%` chương trình phải chạy tuần tự, speedup tối đa không bao giờ vượt quá `10x` bất kể thêm bao nhiêu lõi.
+          2. **Lock Contention (`alpha` trong USL):** Nhiều luồng xếp hàng chờ chung một khóa độc quyền làm các luồng bị chặn nối tiếp nhau, tăng thời gian chờ (*queueing delay*).
+          3. **Cache Coherency & False Sharing (`beta` trong USL):** Các lõi liên tục vô hiệu hóa *cache line* (64 byte) của nhau khi cùng ghi vào một biến nguyên tử hoặc thậm chí hai biến độc lập nhưng nằm **chung một cache line** (*false sharing*).
+          4. **Oversubscription & Context Switching:** Số luồng hoạt động vượt xa số lõi vật lý khiến CPU tốn chu kỳ lưu/nạp ngữ cảnh và làm nguội L1/L2 cache.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // False sharing: 2 luồng tăng 2 biến độc lập counter[0] và counter[1],
+          // nhưng cả hai nằm chung 1 cache line 64-byte -> cache bouncing liên tục giữa 2 lõi!
+          // Giải pháp: dùng LongAdder hoặc tách padding (@Contended) / biến cục bộ trên stack rồi mới gộp.
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Khi gặp hiện tượng này trên production, phản xạ sai là *"tăng tiếp thread pool lên gấp đôi"* — điều này chỉ làm tăng $\alpha$ và $\beta$, đẩy hệ thống trượt sâu vào vùng suy giảm thông lượng (*retrograde scalability*). Phải giảm luồng về điểm bão hòa rồi profile xem khóa/biến nào gây contention.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn quyết định phần nào của một thuật toán có thể chạy song song và phần nào bắt buộc giữ thứ tự dựa trên phụ thuộc dữ liệu như thế nào?"
+        knowledge: "Phân tích đồ thị phụ thuộc dữ liệu (RAW - read-after-write, WAR, WAW) và phần tử nút thắt tuần tự để tách các nhánh độc lập chạy song song, áp dụng kỹ thuật phân rã dữ liệu (map-reduce, fork-join) hoặc loại bỏ phụ thuộc giả."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ta quyết định phần nào chạy song song và phần nào giữ thứ tự bằng cách phân tích **đồ thị phụ thuộc dữ liệu (Data Dependency Graph)** dựa trên 3 loại phụ thuộc kinh điển (**RAW, WAR, WAW**): chỉ các nhánh không có cạnh phụ thuộc (hoặc chỉ có phụ thuộc giả có thể khử bằng bản sao riêng) mới an toàn để phân rã chạy song song.
+
+          ### 2. Phân tích 3 loại phụ thuộc dữ liệu & cách tách song song
+
+          - **1. RAW (Read-After-Write — Phụ thuộc thật / True Dependency):** Bước 2 cần đọc kết quả bước 1 vừa ghi (`x = f(); y = g(x);`). **Bắt buộc giữ thứ tự** hoặc tổ chức dạng *pipeline* nối tiếp.
+          - **2. WAR (Write-After-Read) & WAW (Write-After-Write — Phụ thuộc giả / False Dependency):** Xảy ra chỉ vì hai nhánh dùng chung một biến tạm/bộ đệm (`buf` dùng lại). Có thể **loại bỏ hoàn toàn** bằng cách cấp biến cục bộ/bộ đệm riêng cho từng nhánh (*renaming / privatization*) để chạy song song.
+          - **3. Phép toán kết hợp (Associative Reduction):** Tổng `sum += a[i]` nhìn có vẻ phụ thuộc chuỗi RAW nối tiếp, nhưng vì phép cộng có tính kết hợp nên có thể tách cho mỗi worker cộng cục bộ rồi gộp kết quả cuối (*Map-Reduce / Fork-Join*).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Khử phụ thuộc giả bằng biến cục bộ trên từng nhánh (Map-Reduce / Fork-Join):
+          long total = items.parallelStream()
+              .mapToLong(Item::computeScore) // Các nhánh độc lập hoàn toàn -> chạy song song
+              .sum();                        // Phép cộng kết hợp -> gộp cục bộ rồi tổng hợp
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Cẩn trọng với các phép toán tưởng có tính kết hợp nhưng thực chất **không kết hợp** (như cộng `double` IEEE 754 nếu cần chính xác từng bit, hoặc thao tác làm thay đổi trạng thái ngoài *side-effect* bên trong `map`).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn đánh giá lợi ích và rủi ro của thuật toán lock-free so với thiết kế sử dụng khóa truyền thống ra sao?"
+        knowledge: "Định nghĩa bảo đảm tiến triển không chặn (lock-free, wait-free — ít nhất một luồng tiến triển bất kể luồng khác dừng), lợi thế tránh deadlock/priority inversion so với rủi ro độ phức tạp chứng minh tính đúng đắn, bài toán ABA, quản lý vòng đời bộ nhớ an toàn và tiêu tốn CPU khi CAS lặp."
+        answer: |
+          ### 1. Trả lời trực diện
+          Thuật toán **lock-free** bảo đảm toàn hệ thống luôn có ít nhất một luồng tiến triển bất kể các luồng khác bị tạm dừng (loại bỏ deadlock và priority inversion), nhưng đổi lại có **độ phức tạp chứng minh tính đúng đắn rất cao**, rủi ro **ABA**, khó quản lý giải phóng bộ nhớ an toàn và có thể kém hiệu năng hơn khóa khi tranh chấp cực cao.
+
+          ### 2. So sánh Lock-Free / Wait-Free với Thiết kế dùng Khóa
+
+          | Tiêu chí | Lock-Free / Wait-Free | Thiết kế dùng Khóa (Mutex / Lock) |
+          | :--- | :--- | :--- |
+          | **Bảo đảm tiến triển** | *Lock-free:* ≥ 1 luồng luôn tiến triển; *Wait-free:* mọi luồng xong trong số bước hữu hạn | Có thể bị chặn lâu bởi luồng giữ khóa bị ngủ, deadlock, priority inversion |
+          | **Độ phức tạp thiết kế** | Rất khó (dễ sai memory ordering, lỗi **ABA**, rò rỉ bộ nhớ nếu không có GC/Hazard Pointer) | Dễ suy luận, dễ bảo vệ bất biến đa biến |
+          | **Hiệu năng dưới tải** | Xuất sắc ở tranh chấp thấp–vừa; **suy giảm ở tranh chấp cực cao** do CAS retry storm | Ổn định dưới tranh chấp cao nhờ OS cho luồng ngủ chờ thay vì đốt CPU |
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Trong thực tế, chỉ tự viết lock-free cho cấu trúc đơn giản (như CAS 1 biến);
+          // với cấu trúc phức tạp hãy dùng thư viện đã được kiểm chứng:
+          ConcurrentLinkedQueue<Job> lockFreeQueue = new ConcurrentLinkedQueue<>();
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng đánh đồng **lock-free** với **wait-free**. Hầu hết các thuật toán CAS loop đều là *lock-free* (một luồng đơn lẻ vẫn có thể bị *starvation* nếu luồng khác luôn thắng CAS trước nó!), chỉ khi mọi luồng chắc chắn hoàn thành trong số bước hữu hạn mới gọi là *wait-free*.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi một tác vụ trong nhóm tác vụ đồng thời thất bại, bạn xác định cách lan truyền lỗi và hủy các tác vụ liên quan như thế nào?"
+        knowledge: "Tư duy đồng thời có cấu trúc (structured concurrency): ràng buộc vòng đời tác vụ con trong phạm vi tác vụ cha, chính sách failure propagation (fail-fast hủy anh em khi một nhánh lỗi hoặc thu thập lỗi tổng hợp) để tránh tác vụ mồ côi và rò rỉ tài nguyên."
+        answer: |
+          ### 1. Trả lời trực diện
+          Theo tư duy **đồng thời có cấu trúc (Structured Concurrency)**, vòng đời mọi tác vụ con phải bị **ràng buộc chặt bên trong phạm vi tác vụ cha**: khi một nhánh thất bại, chính sách lan truyền lỗi (như **fail-fast** hủy ngay các nhánh anh em còn lại, hoặc thu thập đủ lỗi) bảo đảm không để sót các tác vụ mồ côi chạy ngầm gây rò rỉ tài nguyên.
+
+          ### 2. Hai chính sách lan truyền lỗi chuẩn
+
+          1. **Fail-Fast (Shutdown on Failure):** Dùng khi cần **tất cả các nhánh cùng thành công** (ví dụ gọi đồng thời Service User và Service Permission để dựng response). Ngay khi 1 nhánh ném ngoại lệ, hủy (`cancel/interrupt`) toàn bộ các nhánh anh em đang chạy để tiết kiệm CPU/mạng và trả lỗi ngay lập tức.
+          2. **Collect-All / Best-Effort (Shutdown on Success hoặc Aggregate):**
+             - *Hủy khi có kết quả đầu tiên:* Gửi 2 bản sao đọc sang 2 replica, cái nào xong trước thì hủy cái còn lại.
+             - *Thu thập lỗi tổng hợp:* Chờ tất cả nhánh kết thúc rồi gom mọi ngoại lệ (ví dụ xử lý lô độc lập).
+          - **Nguyên tắc chung:** Tác vụ cha **không bao giờ thoát khỏi scope** trước khi mọi tác vụ con đã thực sự dừng và dọn dẹp xong (tránh *thread/task leak*).
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Mẫu fail-fast với CompletableFuture (hoặc StructuredTaskScope.ShutdownOnFailure trong Java hiện đại):
+          CompletableFuture<User> fUser = CompletableFuture.supplyAsync(this::loadUser, pool);
+          CompletableFuture<Order> fOrder = CompletableFuture.supplyAsync(this::loadOrder, pool);
+          fUser.exceptionally(ex -> { fOrder.cancel(true); return null; });
+          fOrder.exceptionally(ex -> { fUser.cancel(true); return null; });
+          CompletableFuture.allOf(fUser, fOrder).join();
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Chỉ gọi `CompletableFuture.allOf(f1, f2).join()` mặc định **KHÔNG hủy `f2` khi `f1` lỗi sớm** — `allOf` vẫn đợi `f2` chạy xong hoàn toàn rồi mới ném ngoại lệ của `f1`, gây lãng phí tài nguyên nếu không gắn logic hủy chéo hoặc dùng `StructuredTaskScope`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: Kiểm thử và chẩn đoán lỗi đồng thời
+    questions:
+      - index: 0
+        question: "Bạn xây dựng stress test có khả năng phơi bày lỗi tranh chấp dữ liệu vốn ít xuất hiện trong chạy thử thông thường ra sao?"
+        knowledge: "Nguyên tắc khuếch đại xác suất đan xen bất thường: tăng số luồng vượt số lõi, dùng rào cản đồng bộ (barrier/latch) để các luồng xuất phát đồng loạt vào cùng điểm tranh chấp, lặp lại nhiều lần với tải cao và kiểm tra bất biến sau mỗi lượt chạy."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để xây dựng **concurrency stress test** phơi bày lỗi hiếm gặp trong chạy thử thông thường, ta cần chủ động **khuếch đại xác suất va chạm**: dùng rào cản đồng bộ (`CyclicBarrier`/`CountDownLatch`) ép các luồng xuất phát đồng loạt vào cùng điểm tranh chấp, chạy với số luồng lớn hơn số lõi CPU, lặp lại hàng nghìn lượt và **kiểm tra bất biến hậu điều kiện** sau mỗi lượt.
+
+          ### 2. Bốn kỹ thuật thiết kế Stress Test hiệu quả
+
+          1. **Đồng bộ điểm xuất phát (`CyclicBarrier`):** Không để luồng 1 chạy xong trước khi luồng 2 kịp khởi tạo xong — giữ tất cả các luồng tại cổng barrier rồi thả cùng một lúc để tối đa hóa va chạm tại critical section.
+          2. **Oversubscription (Số luồng > số lõi):** Ép bộ lập lịch OS thực hiện nhiều *context switch* giữa các bước đọc/ghi hơn, làm lộ các cửa sổ *interleaving* nhỏ.
+          3. **Lặp nhiều lượt với trạng thái sạch:** Mỗi vòng tạo dữ liệu mới, chạy song song, rồi kiểm tra ngay bất biến (như `totalBalance == initialTotal`, không trùng ID, không giá trị âm).
+          4. **Hạn chế I/O / `println` trong vùng nóng:** Ghi log trong vòng lặp test làm tuần tự hóa ngầm và che mất race condition.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          CyclicBarrier gate = new CyclicBarrier(threads);
+          for (int t = 0; t < threads; t++) {
+              pool.submit(() -> { gate.await(); for (int i = 0; i < 10_000; i++) counter.inc(); return null; });
+          }
+          // Kiểm tra bất biến sau khi join tất cả: assert counter.get() == threads * 10_000L;
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nếu stress test chạy 100 lượt mà pass, điều đó **không chứng minh 100% không có lỗi đồng thời** (chỉ làm giảm xác suất bỏ sót). Vì vậy cần kết hợp thêm công cụ ép lịch thực thi ở mức JMM (như **JCStress**) và review bất biến tĩnh.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn dùng điều khiển lịch thực thi, kiểm thử bất biến hoặc mô hình hóa trạng thái để tìm lỗi đồng thời như thế nào?"
+        knowledge: "Các kỹ thuật xác minh mang tính hệ thống: kiểm thử tất định bằng chèn điểm điều phối lịch thực thi (deterministic schedule testing / fuzzing interleaving), kiểm chứng tính chất tuyến tính (linearizability) và bất biến trạng thái, hoặc kiểm tra mô hình hình thức (model checking)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Vì stress test ngẫu nhiên vẫn có thể bỏ sót những lịch xen kẽ hiếm, ta kết hợp ba kỹ thuật xác minh có hệ thống: **điều khiển lịch thực thi tất định** (chèn điểm dừng/hook để ép thứ tự đan xen xấu), **kiểm thử bất biến & linearizability** (đối chiếu lịch sử thực thi với mô hình tuần tự tương đương), và **kiểm tra mô hình hình thức (model checking)**.
+
+          ### 2. Ba phương pháp kiểm chứng mang tính hệ thống
+
+          1. **Deterministic Schedule Testing (Kiểm soát lịch thực thi):** Tiêm *hook* hoặc dùng `CountDownLatch`/`Phaser` trong môi trường test để đóng băng Luồng A ngay sau bước kiểm tra điều kiện, cho Luồng B chạy sửa trạng thái rồi mới thả Luồng A chạy tiếp (tái hiện 100% lỗi TOCTOU), hoặc dùng công cụ điều phối interleaving (như **JCStress**, **Lincheck**).
+          2. **Kiểm thử bất biến & Linearizability:** Ghi nhận lịch sử lời gọi `(invoke, return)` của các luồng trên cấu trúc dữ liệu đồng thời (Queue, Map), rồi kiểm chứng xem lịch sử đó có thể sắp xếp lại thành một chuỗi tuần tự hợp lệ tôn trọng thứ tự thời gian thực không.
+          3. **Model Checking (như TLA+, Spin, Java PathFinder):** Mô hình hóa hệ thống thành máy trạng thái hữu hạn và duyệt toàn bộ các trạng thái có thể để chứng minh tính đúng đắn về *safety* và *liveness* trước khi viết code.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```java
+          // Tiêm hook kiểm soát lịch trong test để ép đúng kịch bản A-check -> B-mutate -> A-act:
+          if (isThreadA()) { aCheckedLatch.countDown(); bMutatedLatch.await(); }
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong Java, nếu dùng *ThreadSanitizer* hay *JCStress*, cần lưu ý một số lỗi visibility thuần JMM (như CPU reordering) có thể không bao giờ lộ trên máy x86-64 (vốn có mô hình bộ nhớ mạnh TSO) nhưng lại **nổ trên ARM64** (Apple Silicon, AWS Graviton) — nên ưu tiên test trên cả ARM hoặc dùng **JCStress** với các cấu hình ép reordering.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi hệ thống production thỉnh thoảng treo hoặc trả dữ liệu không nhất quán, bạn thu thập dấu vết và khoanh vùng vấn đề đồng thời ra sao?"
+        knowledge: "Quy trình chẩn đoán không xâm lấn trên production: chụp thread dump/stack trace nhiều thời điểm để phát hiện chu trình giữ-chờ khóa hoặc điểm nghẽn, dùng bộ phát hiện data race (sanitizer) trong môi trường tái lập, đối chiếu log tương quan theo trace/thread ID và theo dõi chỉ số độ trễ/hàng đợi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Trên môi trường production, không được gắn debugger hay thêm log dày đặc làm thay đổi nhịp chạy; quy trình chuẩn là **chụp chuỗi thread dump nhiều thời điểm liên tiếp**, đối chiếu **log có gắn `traceId`/`threadId`**, theo dõi **metrics độ trễ/hàng đợi/lock contention**, rồi **tái lập lỗi ngoài prod bằng sanitizer/stress test**.
+
+          ### 2. Quy trình chẩn đoán không xâm lấn 4 bước
+
+          1. **Chụp nhiều Thread Dump cách nhau 3–5 giây (`jcmd <pid> Thread.print` / `kill -3`):**
+             - Tìm phần báo cáo *Found one Java-level deadlock* (chu trình giữ–chờ khóa).
+             - So sánh giữa nhiều dump: nếu một luồng đứng mãi ở cùng dòng code ở trạng thái `BLOCKED` (chỉ ra nút thắt khóa) hoặc `RUNNABLE` trong vòng lặp retry (nghi vấn *livelock* / *CAS spin*).
+          2. **Profile Lock Contention & CPU (Java Flight Recorder - JFR / async-profiler):** Xác định chính xác khóa nào có tổng thời gian chờ cao nhất (*Monitor Enter / Park*) mà chi phí hiệu năng rất thấp (< 1–2%).
+          3. **Đối chiếu Metrics & Correlated Logs:** Xem chỉ số *queue depth*, *active threads*, *tail latency p99* và lọc log theo cùng `entityId`/`traceId` kèm `threadName` + timestamp micro-giây để tìm dấu hiệu *out-of-order* hoặc *ThreadLocal leakage*.
+          4. **Tái lập ở môi trường Staging/Test:** Đưa kịch bản nghi ngờ về chạy với **ThreadSanitizer (TSan)** (C/C++/Go/Java) hoặc stress test kèm latch kiểm soát lịch.
+
+          ### 3. Ví dụ minh họa ngắn
+          ```bash
+          # Thu thập thread dump và bản ghi JFR nhẹ trên production mà không dừng dịch vụ:
+          jcmd <PID> Thread.print > td_1.txt && sleep 5 && jcmd <PID> Thread.print > td_2.txt
+          jcmd <PID> JFR.start duration=60s settings=profile filename=prod_trace.jfr
+          ```
+
+          ### 4. Lưu ý thực tế & bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Chỉ chụp **1 thread dump duy nhất** rất dễ kết luận nhầm một luồng đang xử lý bình thường là bị kẹt! Luôn cần **2–3 dump cách nhau vài giây** để phân biệt luồng đang tiến triển qua các bước khác nhau với luồng thực sự bị treo.
+        readmeRelated:
+          anchorList: []

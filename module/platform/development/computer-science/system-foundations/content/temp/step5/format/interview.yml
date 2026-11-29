@@ -1,0 +1,1095 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Biểu diễn dữ liệu nhị phân và ký tự"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao mọi loại dữ liệu trong máy tính cuối cùng được biểu diễn bằng các bit như thế nào?"
+        knowledge: "Nền tảng điện tử số sử dụng hai mức điện áp rời rạc (0 và 1) giúp mạch bán dẫn ổn định trước nhiễu và dễ thiết kế cổng logic. Bản chất của dữ liệu nằm ở tầng quy ước giải mã: cùng một chuỗi bit có thể là số nguyên, ký tự, điểm ảnh hay chỉ thị máy tùy vào ngữ cảnh kiểu dữ liệu mà chương trình hoặc phần cứng diễn giải."
+        answer: |
+          Mọi dữ liệu trong máy tính đều quy về **bit (`0` và `1`)** vì phần cứng bán dẫn hoạt động ổn định và chống nhiễu tốt nhất khi phân biệt **hai mức điện áp rời rạc** (thấp/cao); còn ý nghĩa của dữ liệu hoàn toàn do **quy ước giải mã ở tầng phần mềm/kiểu dữ liệu** quyết định.
+
+          **Cơ chế từ vật lý đến tầng dữ liệu:**
+          - **Tầng vật lý (Chống nhiễu):** Nếu biểu diễn 10 mức điện áp khác nhau cho hệ thập phân, chỉ cần sụt áp hoặc nhiễu nhẹ là giá trị bị đọc nhầm. Dùng 2 mức (bật/tắt transistor) tạo biên độ an toàn lớn và thiết kế cổng logic đơn giản.
+          - **Tầng giải mã (Context-dependent interpretation):** Bản thân dãy bit trong RAM không mang nhãn kiểu dữ liệu; chính tập lệnh CPU và kiểu biến của chương trình quyết định cách đọc dãy bit đó.
+
+          **Ví dụ minh họa cùng một byte `0100_0001` (`0x41`):**
+          - Đọc như số nguyên không dấu `uint8`: giá trị **`65`**.
+          - Đọc như ký tự ASCII/UTF-8: chữ cái **`'A'`**.
+          - Đọc như opcode máy x86-64 / màu sắc / bitmap cờ: mang ý nghĩa tương ứng của định dạng đó.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm hay gặp khi đọc dữ liệu nhị phân giữa hai hệ thống là **lệch quy ước giải mã** (ví dụ bên gửi ghi `uint32` nhưng bên nhận đọc như `int32` hoặc sai bảng mã ký tự) dù không hề có bit nào bị lỗi trên đường truyền.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chuyển một số nguyên giữa hệ nhị phân và hệ thập phân rồi kiểm tra kết quả bằng cách nào?"
+        knowledge: "Áp dụng biểu diễn theo cơ số: chuyển từ nhị phân sang thập phân bằng tổng trọng số lũy thừa của 2 tại các bit bằng 1; chuyển từ thập phân sang nhị phân bằng phép chia liên tiếp cho 2 lấy phần dư (hoặc tách thành tổng các lũy thừa của 2 giảm dần). Kiểm tra chéo bằng phép tính ngược lại và đối chiếu tính chẵn lẻ qua bit trọng số thấp nhất (LSB)."
+        answer: |
+          Ta chuyển **nhị phân sang thập phân** bằng cách cộng trọng số `2^i` tại các vị trí bit bằng `1`, chuyển **thập phân sang nhị phân** bằng phép **chia liên tiếp cho `2` lấy phần dư** (hoặc tách tổng các lũy thừa của `2` giảm dần), và **kiểm tra chéo** bằng phép tính ngược lại cùng bit trọng số thấp nhất (LSB).
+
+          **Quy trình chuyển đổi & kiểm tra chéo:**
+          - **Nhị phân -> Thập phân:** Đánh chỉ số `i` từ phải sang trái bắt đầu từ `0`, cộng `2^i` tại mọi bit có giá trị `1`.
+          - **Thập phân -> Nhị phân:** Chia nguyên liên tiếp cho `2`, ghi lại số dư (`0` hoặc `1`) rồi đọc các số dư theo thứ tự **từ dưới lên trên** (dư cuối là MSB, dư đầu là LSB).
+          - **Kiểm tra nhanh:**
+            1. Số lẻ luôn có bit cuối (LSB) bằng `1`, số chẵn có LSB bằng `0`.
+            2. Cộng ngược các lũy thừa của 2 từ kết quả nhị phân xem có khớp đúng số thập phân ban đầu không.
+
+          **Ví dụ minh họa với số `45`:**
+          - Chia 2 lấy dư: `45/2=22 dư 1` -> `22/2=11 dư 0` -> `11/2=5 dư 1` -> `5/2=2 dư 1` -> `2/2=1 dư 0` -> `1/2=0 dư 1`.
+          - Đọc ngược từ cuối lên: **`101101`** (6 bit).
+          - Kiểm tra chéo: `1*32 + 0*16 + 1*8 + 1*4 + 0*2 + 1*1 = 32 + 8 + 4 + 1 = 45` (và `45` là số lẻ khớp LSB = `1`).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để chuyển nhanh sang hệ thập lục phân (**Hex**) khi đọc log/memory dump, chỉ cần nhóm từng cụm **4 bit** từ phải sang trái (`101101` -> `0010 1101` = `0x2D`) — nhanh và ít sai hơn chia thập phân.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả cách biểu diễn số nguyên có dấu bằng bù hai và hệ quả khi xảy ra tràn số ra sao?"
+        knowledge: "Biểu diễn bù hai (two's complement) dùng bit trọng số cao nhất mang giá trị âm (-2^(n-1)), cho phép dùng chung mạch cộng cho cả số âm và dương, chỉ có duy nhất một giá trị 0, với miền [-2^(n-1), 2^(n-1)-1]. Tràn số (overflow) xảy ra khi kết quả vượt biên miền biểu diễn (cộng hai số cùng dấu cho kết quả khác dấu), gây quay vòng giá trị trong số học mô-đun 2^n."
+        answer: |
+          Biểu diễn **bù hai (Two's Complement)** gán trọng số âm **`-2^(n-1)`** cho bit cao nhất (MSB), giúp dùng chung một mạch cộng cho cả số âm và dương với đúng **một giá trị `0`** trong miền `[-2^(n-1), 2^(n-1) - 1]`; khi kết quả vượt miền này sẽ xảy ra **tràn số (overflow)** làm quay vòng dấu.
+
+          **Đặc điểm cốt lõi của Bù hai trên `n` bit:**
+          - **Duy nhất một số `0`:** Toàn bộ bit `0` là `0` (khác với *sign-magnitude* hay *one's complement* có `+0` và `-0`).
+          - **Tính số đối (`-x`):** Đảo toàn bộ bit rồi cộng `1` (`~x + 1`).
+          - **Miền giá trị bất đối xứng:** Trên 8-bit là `[-128, +127]` (`-128` là `1000_0000`, không có `+128` tương ứng -> `Math.abs(Integer.MIN_VALUE)` vẫn ra âm!).
+          - **Nhận biết tràn số (Signed Overflow):** Cộng hai số **cùng dấu** mà kết quả ra **khác dấu** (hoặc bit nhớ vào bit dấu khác bit nhớ ra khỏi bit dấu).
+
+          **Ví dụ minh họa trên 8-bit có dấu:**
+          - `127 (0111_1111) + 1 (0000_0001) = 1000_0000` -> quay vòng thành **`-128`** (hai số dương cộng ra số âm -> tràn!).
+          - Phép trừ `5 + (-3)`: `0000_0101 + 1111_1101 = (1) 0000_0010` (bỏ bit nhớ thứ 9) -> **`+2`**.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong C/C++, tràn số nguyên **có dấu** là *Undefined Behavior (UB)* khiến trình biên dịch có thể tối ưu hóa xóa mất câu lệnh kiểm tra tràn kiểu `if (x + 1 < x)`! Trong Java/Rust hoặc khi kiểm tra trước, cần dùng `Math.addExact` hoặc kiểm tra trước khi cộng (`a > MAX - b`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao phép tính số thực dấu phẩy động có thể cho kết quả khác tính toán thập phân chính xác như thế nào?"
+        knowledge: "Theo chuẩn IEEE 754, số dấu phẩy động biểu diễn giá trị ở cơ số 2 gồm bit dấu, phần mũ và phần định trị hữu hạn bit. Nhiều phân số thập phân đơn giản (như 0.1) là chuỗi nhị phân tuần hoàn vô hạn nên bị làm tròn ngay khi lưu, cộng thêm sai số triệt tiêu hoặc mất chữ số có nghĩa khi cộng hai số chênh lệch độ lớn quá nhiều."
+        answer: |
+          Theo chuẩn **IEEE 754**, số thực dấu phẩy động biểu diễn giá trị theo **cơ số 2** (bit dấu, phần mũ và phần định trị hữu hạn), nên các phân số thập phân đơn giản như `0.1` trở thành **nhị phân tuần hoàn vô hạn** và bị làm tròn ngay khi lưu trữ, gây sai lệch so với tính toán thập phân chính xác.
+
+          **Ba nguyên nhân gây sai số của dấu phẩy động (`float` / `double`):**
+          1. **Sai số biểu diễn cơ số 2:** Chỉ các phân số có mẫu là lũy thừa của `2` (`0.5`, `0.25`, `0.125`) mới biểu diễn chính xác tuyệt đối; `0.1` (`1/10`) là `0.0001100110011..._2` nên bị cắt cụt ở bit thứ 23 (`float`) hoặc 52 (`double`).
+          2. **Mất chữ số có nghĩa (Absorption):** Khi cộng một số rất lớn (`10^16`) với một số rất nhỏ (`0.5`), phần định trị của số nhỏ bị dịch phải vượt quá 52 bit và biến mất hoàn toàn (`1e16 + 1.0 == 1e16`).
+          3. **Không có tính kết hợp (Non-associative):** `(a + b) + c` có thể khác `a + (b + c)` do làm tròn ở mỗi bước trung gian.
+
+          **Ví dụ minh họa:**
+          - Trong hầu hết ngôn ngữ dùng IEEE 754 64-bit: `0.1 + 0.2 == 0.30000000000000004` (`!= 0.3`).
+          - `0.1 + 0.2 == 0.3` trả về **`false`**.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không dùng `float`/`double` cho **tiền tệ, kế toán** (phải dùng `int64` đơn vị xu/đồng hoặc `BigDecimal` khởi tạo từ `String`), và không bao giờ so sánh bằng `a == b` với số thực khoa học mà phải so sánh qua sai số `Math.abs(a - b) < epsilon`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt byte, word, thứ tự byte và căn chỉnh dữ liệu khi đọc một vùng nhớ như thế nào?"
+        knowledge: "Phân biệt byte (đơn vị đánh địa chỉ nhỏ nhất 8 bit) với word (kích thước xử lý tự nhiên của kiến trúc CPU, ví dụ 32/64 bit). Nắm quy ước thứ tự byte (endianness: little-endian đặt byte thấp ở địa chỉ nhỏ, big-endian đặt byte cao ở địa chỉ nhỏ) và căn chỉnh bộ nhớ (alignment: đặt dữ liệu tại địa chỉ chia hết kích thước để tránh đọc hai chu kỳ hoặc lỗi bus)."
+        answer: |
+          **Byte** là đơn vị đánh địa chỉ nhỏ nhất (`8 bit`), **word** là kích thước xử lý tự nhiên của CPU (`32/64 bit`), **endianness** quy định thứ tự sắp xếp các byte trong một word nhiều byte, còn **alignment** yêu cầu địa chỉ bắt đầu của dữ liệu chia hết cho kích thước của nó để CPU đọc trong một chu kỳ duy nhất.
+
+          **Bảng tổng hợp bốn khái niệm tổ chức bộ nhớ:**
+
+          | Khái niệm | Bản chất | Ý nghĩa khi đọc vùng nhớ |
+          | --- | --- | --- |
+          | **Byte** | Đơn vị cơ sở `8 bit` có địa chỉ riêng | Mọi con trỏ trỏ tới từng byte trong RAM |
+          | **Word** | Độ rộng thanh ghi / bus dữ liệu CPU (vd: 64-bit = 8 bytes) | Kích thước thao tác tự nhiên nhanh nhất của CPU |
+          | **Endianness** | **Little-Endian** (LSB ở địa chỉ thấp, x86/ARM) vs **Big-Endian** (MSB ở địa chỉ thấp, Network byte order) | Quyết định cách ghép 4 byte `[0A, 0B, 0C, 0D]` thành số `int32` |
+          | **Alignment** | Địa chỉ `% size == 0` (vd: `int32` ở địa chỉ chia hết 4) | Dữ liệu không căn chỉnh nằm vắt qua 2 word/cache line gây đọc 2 lần hoặc lỗi bus |
+
+          **Ví dụ minh họa số `0x12345678` tại địa chỉ `0x100..0x103`:**
+          - **Big-Endian:** `0x100: 12`, `0x101: 34`, `0x102: 56`, `0x103: 78` (giống thứ tự viết của người, dùng trong header TCP/IP).
+          - **Little-Endian:** `0x100: 78`, `0x101: 56`, `0x102: 34`, `0x103: 12` (x86-64).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trình biên dịch C/C++/Rust thường tự chèn **padding bytes** vào giữa các trường của `struct` để bảo đảm *alignment* — sắp xếp các trường trong struct từ **lớn đến nhỏ** (`long` -> `int` -> `short` -> `byte`) giúp giảm padding thừa và tiết kiệm đáng kể RAM/cache.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một chuỗi Unicode đi qua hệ thống, bạn sẽ giải thích vai trò của mã hóa ký tự như UTF-8 ra sao?"
+        knowledge: "Tách biệt bảng mã Unicode gán điểm mã (code point) duy nhất cho mỗi ký tự với chuẩn mã hóa chuyển điểm mã thành chuỗi byte truyền tải hoặc lưu trữ. UTF-8 mã hóa độ dài biến thiên (1 đến 4 byte), tương thích ngược với ASCII, không phụ thuộc endianness và tự đồng bộ biên ký tự; lỗi hiển thị thường do giải mã sai bảng mã giữa các tầng hệ thống."
+        answer: |
+          **Unicode** đóng vai trò **bảng mã trừu tượng** gán cho mỗi ký tự một *code point* duy nhất (như `U+1EC7`), còn **UTF-8** là **chuẩn mã hóa** biến các *code point* đó thành chuỗi `1–4 byte` tương thích ngược với ASCII và không phụ thuộc endianness để lưu trữ hoặc truyền mạng.
+
+          **Vì sao UTF-8 trở thành chuẩn thống trị:**
+          - **Tương thích ASCII hoàn toàn:** Mọi ký tự ASCII (`0x00..0x7F`) vẫn giữ nguyên đúng 1 byte trong UTF-8.
+          - **Độ dài biến thiên (1–4 byte):** Ký tự Latin có dấu/Hy Lạp/Cyrillic thường tốn 2 byte; tiếng Việt có dấu, CJK tốn 3 byte; emoji tốn 4 byte.
+          - **Không phụ thuộc Endianness & Tự đồng bộ:** Đọc theo luồng từng byte (khác với UTF-16/UTF-32 cần biết Big hay Little Endian) và nhìn bit đầu của một byte (`0xxxxxxx`, `110xxxxx`, `10xxxxxx`) biết ngay đó là byte mở đầu hay byte nối tiếp.
+
+          **Ví dụ minh họa (`"Aệ😀"`):**
+          - `'A'` (`U+0041`) -> `1 byte` (`0x41`)
+          - `'ệ'` (`U+1EC7`) -> `3 bytes` (`0xE1 0xBB 0x87`)
+          - `'😀'` (`U+1F600`) -> `4 bytes` (`0xF0 0x9F 0x98 0x80`)
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi hiển thị chữ (*mojibake*) thường do **ghi bằng UTF-8 nhưng đọc bằng ISO-8859-1 / Windows-1252**; ngoài ra khi kiểm tra độ dài chuỗi người dùng hay khóa duy nhất tiếng Việt, cần chuẩn hóa **Unicode NFC** trước và đếm theo **code point / grapheme** thay vì đếm số byte UTF-8.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Logic số và mạch phần cứng cơ bản"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng bảng chân trị để mô tả hoạt động của các cổng logic cơ bản như thế nào?"
+        knowledge: "Bảng chân trị liệt kê đầy đủ mọi tổ hợp đầu vào nhị phân (2^k hàng với k đầu vào) và giá trị đầu ra tương ứng để định nghĩa chính xác hàm Boolean của cổng (AND, OR, NOT, NAND, NOR, XOR). Từ bảng chân trị có thể viết biểu thức chuẩn (SOP/POS) và kiểm chứng sự tương đương của mạch logic."
+        answer: |
+          **Bảng chân trị (Truth Table)** liệt kê toàn bộ `2^k` tổ hợp đầu vào nhị phân cùng giá trị đầu ra tương ứng, đóng vai trò đặc tả hình thức giúp định nghĩa chính xác từng cổng logic (`AND`, `OR`, `NOT`, `NAND`, `NOR`, `XOR`), viết biểu thức chuẩn (`SOP`/`POS`) và chứng minh hai mạch logic tương đương nhau.
+
+          **Bảng chân trị các cổng logic 2 đầu vào cơ bản (`A, B`):**
+
+          | `A` | `B` | `AND (A·B)` | `OR (A+B)` | `NAND` | `NOR` | `XOR (A⊕B)` |
+          | --- | --- | --- | --- | --- | --- | --- |
+          | `0` | `0` | `0` | `0` | `1` | `1` | `0` |
+          | `0` | `1` | `0` | `1` | `1` | `0` | `1` |
+          | `1` | `0` | `0` | `1` | `1` | `0` | `1` |
+          | `1` | `1` | `1` | `1` | `0` | `0` | `0` |
+
+          **Cách sử dụng từ bảng chân trị sang mạch:**
+          - Chọn các hàng có đầu ra bằng `1` để viết dạng **Sum of Products (SOP)** rồi rút gọn bằng đại số Boolean hoặc bìa Karnaugh trước khi lắp ghép thành cổng.
+          - Để chứng minh hai biểu thức (như `!(A && B)` và `!A || !B`) tương đương, chỉ cần kiểm tra cột đầu ra trên tất cả `2^k` hàng trùng khớp hoàn toàn.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **`NAND` và `NOR`** được gọi là **cổng phổ quát (universal gates)** vì mọi cổng khác (`NOT`, `AND`, `OR`, `XOR`) đều có thể xây dựng chỉ từ duy nhất `NAND` (hoặc duy nhất `NOR`) — lý do thực tế chip CMOS rất chuộng dùng `NAND` vì tốn ít transistor và chuyển mạch nhanh.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt mạch tổ hợp và mạch tuần tự thông qua vai trò của trạng thái lưu trữ ra sao?"
+        knowledge: "Mạch tổ hợp (combinational circuit) có đầu ra chỉ phụ thuộc tức thời vào tổ hợp đầu vào hiện tại (như bộ cộng, bộ chọn kênh MUX). Mạch tuần tự (sequential circuit) có thêm phần tử nhớ lưu trạng thái quá khứ cùng vòng hồi tiếp, nên đầu ra phụ thuộc cả đầu vào hiện tại lẫn trạng thái trước đó."
+        answer: |
+          **Mạch tổ hợp (Combinational Circuit)** có đầu ra **chỉ phụ thuộc tức thời vào đầu vào hiện tại**, còn **mạch tuần tự (Sequential Circuit)** có thêm **phần tử nhớ và vòng hồi tiếp** nên đầu ra phụ thuộc cả đầu vào hiện tại lẫn trạng thái quá khứ đã lưu.
+
+          **Bảng so sánh hai loại mạch logic số:**
+
+          | Tiêu chí | Mạch tổ hợp (Combinational) | Mạch tuần tự (Sequential) |
+          | --- | --- | --- |
+          | **Bộ nhớ trạng thái** | Không có (stateless) | Có (Latch, Flip-Flop, Register) |
+          | **Vòng hồi tiếp** | Không có (đồ thị không chu trình) | Có đường hồi tiếp từ đầu ra/trạng thái về đầu vào |
+          | **Đồng bộ xung nhịp** | Không cần xung nhịp (chỉ có độ trễ lan truyền) | Thường đồng bộ theo cạnh xung nhịp (`clock edge`) |
+          | **Ví dụ phần cứng** | Bộ cộng (Adder), MUX, Decoder, khối tính ALU | Thanh ghi, bộ đếm (Counter), máy trạng thái FSM, SRAM |
+
+          **Ví dụ minh họa:**
+          - Bộ cộng `A + B`: hễ thay đổi `A` hoặc `B`, sau một khoảng trễ cổng logic thì `Sum` tự đổi ngay mà không nhớ phép cộng trước đó.
+          - Bộ đếm (Counter `0 -> 1 -> 2`): không có đầu vào số mới mà mỗi xung nhịp tự tăng thêm `1` dựa vào trạng thái cũ lưu trong các Flip-Flop.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một CPU thực thụ luôn là sự kết hợp xen kẽ của cả hai: **thanh ghi (mạch tuần tự)** giữ trạng thái giữa các chu kỳ xung nhịp, còn **ALU / giải mã lệnh (mạch tổ hợp)** thực hiện biến đổi dữ liệu nằm giữa các tầng thanh ghi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích xung nhịp, thanh ghi và flip-flop tác động đến tiến trình tính toán như thế nào?"
+        knowledge: "Flip-flop là phần tử nhớ 1 bit chỉ cập nhật trạng thái tại cạnh xung nhịp (clock edge), nhóm nhiều flip-flop tạo thành thanh ghi (register) lưu dữ liệu giữa các tầng mạch tổ hợp. Chu kỳ xung nhịp quyết định thời gian tối đa cho tín hiệu truyền ổn định qua đường dài nhất của mạch tổ hợp trước khi được chốt vào thanh ghi kế tiếp."
+        answer: |
+          **Flip-flop** là phần tử nhớ `1 bit` chỉ cập nhật trạng thái tại **cạnh xung nhịp (clock edge)**, nhiều flip-flop ghép lại thành **thanh ghi (register)**, còn **chu kỳ xung nhịp (`T_clk`)** phải đủ dài hơn đường truyền trễ dài nhất của mạch tổ hợp nằm giữa hai tầng thanh ghi để tín hiệu kịp ổn định trước khi chốt.
+
+          **Cơ chế phối hợp trong mạch đồng bộ:**
+          - **Flip-flop & Thanh ghi:** Giữ nguyên giá trị đầu ra ổn định suốt chu kỳ, chỉ lấy mẫu đầu vào `D` đúng khoảnh khắc cạnh lên (rising edge) của đồng hồ, giúp chặn nhiễu quá độ (*glitches*) của mạch tổ hợp phía trước lan truyền lung tung.
+          - **Đường găng (Critical Path) & Tần số xung nhịp (`f = 1 / T_clk`):** Tín hiệu đi từ Thanh ghi nguồn -> qua mạch tổ hợp (`t_comb`) -> tới đầu vào Thanh ghi đích (thỏa thời gian thiết lập `t_setup`). Do đó điều kiện bắt buộc là **`T_clk >= t_clk_to_q + t_comb_max + t_setup`**.
+
+          **Ví dụ minh họa:**
+          - Nếu đường dài nhất qua khối ALU mất `0.4ns`, thời gian chốt thanh ghi mất `0.1ns` -> chu kỳ tối thiểu là `0.5ns`, tức tần số tối đa lý thuyết là **`2 GHz`**. Muốn tăng lên `4 GHz`, kiến trúc sư phải **chia nhỏ mạch tổ hợp thành nhiều tầng pipeline** đặt thêm thanh ghi trung gian.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tại sao CPU không thể tăng xung nhịp mãi lên 10 GHz? Vì tăng tần số `f` làm **công suất động tăng mạnh (`P ∝ C * V^2 * f`)** dẫn tới quá ngưỡng tản nhiệt (*Power Wall*), buộc ngành công nghiệp chuyển sang tăng số lõi và IPC thay vì chỉ chạy đua GHz.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả cách bộ cộng nhị phân được xây dựng từ các phép logic đơn giản ra sao?"
+        knowledge: "Xây dựng phân tầng từ cổng cơ bản: bộ bán cộng (half-adder) dùng XOR tính bit tổng và AND tính bit nhớ; ghép hai bán cộng với OR tạo bộ cộng toàn phần (full-adder) xử lý thêm bit nhớ vào; nối chuỗi các bộ cộng toàn phần thành bộ cộng gợn sóng (ripple-carry) hoặc dùng mạch dự đoán nhớ (carry lookahead) để giảm độ trễ."
+        answer: |
+          Bộ cộng nhị phân được xây dựng phân tầng từ các cổng cơ bản: **Half-Adder** dùng `XOR` tính bit tổng và `AND` tính bit nhớ; ghép hai Half-Adder với `OR` thành **Full-Adder** nhận thêm bit nhớ vào; rồi nối nhiều Full-Adder thành bộ cộng `n`-bit (từ **Ripple-Carry** đến **Carry-Lookahead**).
+
+          **Cấu trúc phân tầng của bộ cộng:**
+          1. **Half-Adder (cộng 2 bit `A, B`):**
+             - `Sum = A ⊕ B` (`XOR`)
+             - `Carry = A · B` (`AND`)
+          2. **Full-Adder (cộng 3 bit `A, B, Cin`):**
+             - `Sum = A ⊕ B ⊕ Cin`
+             - `Cout = (A · B) + (Cin · (A ⊕ B))`
+          3. **Bộ cộng `n`-bit:**
+             - **Ripple-Carry Adder:** Nối `Cout` của bit `i` vào `Cin` của bit `i+1`. Đơn giản nhưng chậm (`O(n)` độ trễ lan truyền bit nhớ).
+             - **Carry-Lookahead Adder:** Tính song song trước các tín hiệu *Generate* (`G = A·B`) và *Propagate* (`P = A⊕B`) để rút độ trễ xuống `O(log n)`.
+
+          **Ví dụ minh họa cộng `1 + 1 + Cin=1` ở một Full-Adder:**
+          - `Sum = 1 ⊕ 1 ⊕ 1 = 1`
+          - `Cout = (1 · 1) + (1 · (1 ⊕ 1)) = 1 + 0 = 1` -> Kết quả nhị phân `11_2 = 3`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Mạch cộng này còn thực hiện luôn cả **phép trừ (`A - B`)** không cần mạch riêng: nhờ biểu diễn **bù hai**, chỉ cần đảo bit `B` (qua cổng `XOR` với tín hiệu điều khiển `Sub = 1`) và đặt `Cin = 1` ở bit đầu tiên để tính `A + (~B) + 1`!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Kiến trúc CPU và thực thi lệnh"
+    questions:
+      - index: 0
+        question: "Bạn sẽ diễn giải vai trò của ALU, thanh ghi và đơn vị điều khiển trong một CPU như thế nào?"
+        knowledge: "Phân tách chức năng ba khối lõi: tập thanh ghi (registers) lưu tạm toán hạng, con trỏ lệnh PC và cờ trạng thái với tốc độ truy cập nhanh nhất; ALU thực hiện các phép toán số học và logic trên toán hạng; đơn vị điều khiển (Control Unit) giải mã lệnh và phát tín hiệu điều phối luồng dữ liệu qua bus, MUX và bộ nhớ."
+        answer: |
+          Trong kiến trúc CPU, **Tập thanh ghi (Registers)** là bộ nhớ tốc độ cao nhất giữ tạm toán hạng và địa chỉ lệnh, **ALU** trực tiếp thực hiện các phép toán số học và logic, còn **Đơn vị điều khiển (Control Unit)** giải mã lệnh để phát tín hiệu điều phối đường đi dữ liệu giữa ba khối.
+
+          **Vai trò chi tiết của từng khối lõi:**
+          - **Registers:** Nằm ngay bên trong lõi CPU (truy cập trong 1 chu kỳ), gồm thanh ghi đa dụng (chứa dữ liệu tính toán) và thanh ghi chuyên dụng như **PC (Program Counter)** giữ địa chỉ lệnh kế tiếp, **IR (Instruction Register)** giữ lệnh đang giải mã, và thanh ghi cờ trạng thái (`Zero`, `Carry`, `Overflow`, `Sign`).
+          - **ALU (Arithmetic Logic Unit):** Nhận hai toán hạng từ thanh ghi/MUX và mã điều khiển phép toán từ Control Unit để tính `+`, `-`, `AND`, `OR`, dịch bit, so sánh, đồng thời cập nhật cờ trạng thái.
+          - **Control Unit (CU):** Đọc opcode từ IR và phát các tín hiệu điều khiển (mở đường bus, chọn đầu vào MUX, bật cờ ghi thanh ghi hay đọc/ghi bộ nhớ) theo từng pha thực thi.
+
+          **Ví dụ minh họa (`ADD R1, R2, R3`):**
+          - CU đọc lệnh từ IR, ra lệnh đọc `R2` và `R3` đưa vào hai ngõ vào ALU, cấu hình ALU thực hiện phép cộng, và bật tín hiệu ghi kết quả từ đầu ra ALU vào `R1`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Thanh ghi không chỉ nhanh hơn RAM hàng trăm lần (0.3ns vs ~80ns) mà còn được đặt **tường minh trong tập lệnh (ISA)**, khác với Cache L1/L2 vốn ẩn với lập trình viên và do phần cứng quản lý tự động.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ theo dõi một chỉ thị qua các giai đoạn nạp, giải mã và thực thi bằng ví dụ nào?"
+        knowledge: "Theo dõi chu trình lệnh (instruction cycle) với thanh ghi PC, IR và thanh ghi dữ liệu: Nạp (Fetch) đọc mã máy tại địa chỉ PC và tăng PC; Giải mã (Decode) tách opcode/toán hạng và đọc giá trị từ thanh ghi nguồn; Thực thi (Execute) để ALU tính toán hoặc truy cập bộ nhớ rồi ghi kết quả về thanh ghi đích (Write-back)."
+        answer: |
+          Một chỉ thị máy đi qua chu trình **Fetch -> Decode -> Execute -> (Memory) -> Write-back**, trong đó thanh ghi **PC** trỏ địa chỉ lệnh, **IR** giữ lệnh hiện hành, và **ALU/thanh ghi dữ liệu** hoàn tất tính toán rồi ghi kết quả về thanh ghi đích.
+
+          **Theo dõi chi tiết lệnh giả định `ADD R3, R1, R2` (`R1=10`, `R2=25`, lệnh đặt tại địa chỉ `0x1000`, dài 4 byte):**
+          1. **Fetch (Nạp lệnh):** CPU gửi địa chỉ trong `PC = 0x1000` tới bộ nhớ lệnh (I-Cache), nạp mã máy của lệnh vào `IR`, và tự động tăng `PC` lên `0x1004` (trỏ tới lệnh kế tiếp).
+          2. **Decode (Giải mã):** Control Unit tách opcode `ADD` cùng các chỉ số thanh ghi nguồn `R1, R2`, thanh ghi đích `R3`, rồi đọc hai giá trị `10` và `25` từ Register File.
+          3. **Execute (Thực thi):** ALU cộng hai toán hạng `10 + 25 = 35` và cập nhật cờ trạng thái (ví dụ `Zero = 0`).
+          4. **Memory / Write-back (Ghi kết quả):** Vì là lệnh số học thuần nên bỏ qua truy cập RAM dữ liệu; kết quả `35` được ghi vào thanh ghi đích `R3`.
+
+          **Ví dụ minh họa thêm trường hợp lệnh nhánh/tải (`LW` / `BEQ`):**
+          - Với lệnh `LW R1, 8(R2)`: pha Execute dùng ALU cộng `R2 + 8` để ra địa chỉ hiệu dụng, pha Memory đọc giá trị từ D-Cache tại địa chỉ đó, rồi pha Write-back mới ghi vào `R1`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Ở các CPU hiện đại, nhiều lệnh không chạy tuần tự xong hẳn lệnh này mới tới lệnh sau mà chạy gối đầu theo **pipeline nhiều tầng**, thậm chí đổi thứ tự bên trong (**Out-of-Order Execution**) miễn là giữ nguyên kết quả kiến trúc nhìn thấy được từ ngoài.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt kiến trúc tập lệnh ISA và cách hiện thực vi kiến trúc của CPU như thế nào?"
+        knowledge: "ISA (Instruction Set Architecture) là giao diện trừu tượng giữa phần mềm và phần cứng, quy định tập lệnh, thanh ghi kiến trúc, chế độ định địa chỉ và mô hình bộ nhớ. Vi kiến trúc (microarchitecture) là cách thiết kế phần cứng cụ thể để thực thi ISA đó (pipeline, out-of-order, kích thước cache, bộ dự đoán nhánh), giúp hai CPU cùng ISA có hiệu năng khác hẳn nhau."
+        answer: |
+          **ISA (Instruction Set Architecture)** là **bản hợp đồng trừu tượng** giữa phần mềm và phần cứng (tập lệnh, thanh ghi, kiểu dữ liệu, chế độ địa chỉ), còn **Vi kiến trúc (Microarchitecture)** là **cách thiết kế mạch phần cứng cụ thể** để thực thi ISA đó (pipeline, cache, branch predictor, out-of-order).
+
+          **Bảng so sánh ISA vs Microarchitecture:**
+
+          | Tiêu chí | ISA (Kiến trúc tập lệnh) | Microarchitecture (Vi kiến trúc) |
+          | --- | --- | --- |
+          | **Vai trò** | Giao diện lập trình mức máy (x86-64, ARM64, RISC-V) | Thiết kế vật lý bên trong một dòng chip cụ thể |
+          | **Thành phần** | Tập opcode, số thanh ghi kiến trúc, quy ước endianness, ngắt | Số tầng pipeline, kích thước L1/L2, bộ dự đoán nhánh, ALU song song |
+          | **Khả năng tương thích** | Phần mềm biên dịch cho ISA chạy được trên mọi chip cùng ISA | Khác hẳn nhau giữa các thế hệ chip |
+
+          **Ví dụ minh họa:**
+          - Chip **Intel Core** và **AMD Ryzen** (hoặc **Apple M-series** và **Raspberry Pi ARM**) dùng chung một ISA (x86-64 hoặc ARM64) nên chạy cùng một tệp nhị phân thực thi, nhưng **vi kiến trúc** khác nhau dẫn đến IPC, hiệu năng cache và mức tiêu thụ điện hoàn toàn khác nhau.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tại sao **RISC-V / ARM** thường dễ thiết kế tiết kiệm điện hơn x86? Ở tầng ISA, lệnh độ dài cố định (fixed-length) của RISC giúp tầng Decode của vi kiến trúc đơn giản hơn nhiều so với lệnh độ dài biến thiên (1–15 byte) của x86, vốn đòi hỏi nhiều phần cứng giải mã phức tạp (biến đổi thành các *micro-ops* RISC-like bên trong).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích lợi ích cùng các nguy cơ về phụ thuộc dữ liệu và nhánh trong pipeline CPU ra sao?"
+        knowledge: "Pipeline chia quá trình xử lý lệnh thành nhiều tầng chồng gối để tăng thông lượng (throughput) dù độ trễ từng lệnh không giảm. Ba loại xung đột (hazards) làm nghẽn pipeline gồm: xung đột cấu trúc (tranh chấp phần cứng), xung đột dữ liệu (RAW/WAR/WAW cần forwarding hoặc stall) và xung đột điều khiển tại lệnh rẽ nhánh (giảm bằng branch prediction hoặc xả pipeline khi đoán sai)."
+        answer: |
+          **Pipeline CPU** chia quá trình thực thi lệnh thành nhiều tầng gối đầu nhau để tăng **thông lượng lệnh hoàn tất mỗi giây (IPC/throughput)**, nhưng phải đối mặt với ba loại xung đột (**Structural, Data, Control hazards**) có thể làm nghẽn hoặc xả bỏ đường ống.
+
+          **Phân tích ba loại xung đột (Pipeline Hazards) và cách xử lý:**
+          1. **Structural Hazard (Xung đột cấu trúc):** Hai lệnh ở các tầng khác nhau cùng đòi dùng một khối phần cứng (ví dụ cùng đọc bộ nhớ lệnh và dữ liệu nếu chỉ có 1 cổng RAM). *Giải pháp:* Tách L1 I-Cache và D-Cache (Harvard architecture ở tầng L1).
+          2. **Data Hazard (Xung đột dữ liệu — RAW, WAR, WAW):** Lệnh sau cần kết quả của lệnh trước chưa kịp ghi vào thanh ghi (`ADD R1, R2, R3` theo sau bởi `SUB R4, R1, R5`). *Giải pháp:* Dùng đường truyền tắt (**Forwarding/Bypassing**) từ đầu ra ALU thẳng về đầu vào ALU lệnh sau, hoặc chèn **Pipeline Stall (bubble)** nếu là lệnh đọc RAM (`load-use hazard`).
+          3. **Control Hazard (Xung đột điều khiển tại lệnh rẽ nhánh):** CPU chưa biết nhánh nhảy có được chọn hay không để nạp lệnh kế tiếp. *Giải pháp:* Dùng **Branch Prediction** dự đoán hướng nhảy; nếu đoán sai thì xả bỏ (*flush*) các lệnh đang chạy dở trên đường ống.
+
+          **Ví dụ minh họa Data Forwarding:**
+          ```text
+          Lệnh 1: ADD R1, R2, R3   [IF][ID][EX][MEM][WB]
+          Lệnh 2: SUB R4, R1, R5       [IF][ID][EX]... (nhận R1 trực tiếp từ cuối EX lệnh 1 qua forwarding!)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Pipeline **không làm giảm độ trễ (latency) của một lệnh đơn lẻ** (thậm chí tăng nhẹ do thanh ghi giữa các tầng); nó chỉ tăng **thông lượng (throughput)** khi có dòng lệnh liên tiếp chảy qua.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi hai chương trình có số chỉ thị tương đương nhưng tốc độ khác nhau, bạn sẽ tìm những nguyên nhân phần cứng nào?"
+        knowledge: "Áp dụng phương trình hiệu năng CPU: Thời gian = Số lệnh * CPI * Chu kỳ xung nhịp. Khi số lệnh và xung nhịp tương đương, chênh lệch nằm ở CPI thực tế do tỷ lệ cache miss/TLB miss, tỷ lệ đoán sai nhánh (branch misprediction), phụ thuộc dữ liệu dài gây stall pipeline, xung đột tài nguyên thực thi (IPC) hoặc tiết lưu tần số (thermal throttling)."
+        answer: |
+          Theo phương trình hiệu năng CPU **`Time = Instruction_Count × CPI × Clock_Cycle`**, khi số lệnh và xung nhịp tương đương, sự chênh lệch tốc độ đến từ **CPI thực tế** bị đẩy lên bởi **cache miss, TLB miss, đoán sai nhánh, phụ thuộc dữ liệu gây stall** hoặc **giảm xung do quá nhiệt (thermal throttling)**.
+
+          **Các nguyên nhân phần cứng chính làm tăng CPI:**
+          - **Cache Miss & TLB Miss:** Một lần truy cập trúng L1 tốn ~1ns (~4 chu kỳ), nhưng miss ra RAM tốn ~80–100ns (~300+ chu kỳ CPU đứng chờ dữ liệu!). Cấu trúc dữ liệu rời rạc như LinkedList có số lệnh tương đương mảng nhưng tỷ lệ cache/TLB miss cao gấp hàng chục lần.
+          - **Branch Misprediction:** Code có điều kiện `if/else` ngẫu nhiên trên dữ liệu chưa sắp xếp khiến bộ dự đoán nhánh đoán sai liên tục, buộc CPU xả sạch pipeline 14–20 tầng mỗi lần sai.
+          - **Data Dependency Chains & Instruction-Level Parallelism (ILP):** Chuỗi lệnh phụ thuộc nối đuôi nhau không cho phép CPU chạy song song Out-of-Order (IPC giảm xuống ~1 thay vì 3–4).
+          - **Thermal / Power Throttling & Memory Bandwidth Saturation:** Chip tự hạ xung nhịp thực tế khi nóng hoặc các lõi khác đang chiếm hết băng thông RAM.
+
+          **Ví dụ minh họa kinh điển:**
+          - Duyệt và tính tổng `if (arr[i] >= 128)` trên mảng ngẫu nhiên **chưa sắp xếp** chậm hơn nhiều lần so với **đã sắp xếp** dù số chỉ thị giống hệt nhau, do mảng chưa sắp xếp gây bão **branch misprediction**!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để đo chính xác nguyên nhân nào đang chi phối CPI trên Linux, kỹ sư hiệu năng dùng **Hardware Performance Counters (`perf stat`)** theo dõi trực tiếp `instructions`, `cycles` (IPC), `cache-misses`, `branch-misses` và `dTLB-load-misses` thay vì đoán mò.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Bộ nhớ đệm, bộ nhớ ảo và dịch địa chỉ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao tính cục bộ thời gian và không gian ảnh hưởng mạnh đến hiệu quả cache như thế nào?"
+        knowledge: "Phân cấp bộ nhớ dựa trên đánh đổi dung lượng và độ trễ (L1/L2/L3 so với RAM). Cục bộ thời gian (temporal locality - dữ liệu vừa dùng sớm được dùng lại) giúp dữ liệu còn nằm trong cache hit; cục bộ không gian (spatial locality - các ô nhớ liền kề sớm được truy cập) giúp khai thác tối đa toàn bộ cache line nạp từ RAM."
+        answer: |
+          **Tính cục bộ thời gian (temporal locality)** và **cục bộ không gian (spatial locality)** giúp giữ phần lớn truy cập bộ nhớ nằm gọn trong các tầng **Cache L1/L2/L3** siêu nhanh (vài chu kỳ) thay vì phải ra RAM chậm gấp hàng chục đến hàng trăm lần.
+
+          **Cơ chế khai thác hai tính chất cục bộ của Cache:**
+          - **Cục bộ thời gian:** Dữ liệu vừa được truy cập rất có khả năng sớm được dùng lại (biến đếm vòng lặp, đầu ngăn xếp, nút gốc cây). Cache giữ các khối dữ liệu mới dùng gần nhất (theo chính sách thay thế gần giống LRU) để các lần truy cập sau đạt **cache hit**.
+          - **Cục bộ không gian:** Khi chương trình truy cập địa chỉ `X`, nhiều khả năng ngay sau đó nó sẽ truy cập `X+1, X+2...`. Do đó khi xảy ra cache miss, CPU **không nạp 1 byte lẻ mà nạp cả một Cache Line (thường 64 byte liên tiếp)** -> các phần tử kế tiếp trong mảng tự động được **cache hit miễn phí**!
+
+          **Ví dụ minh họa (`int[1024][1024]`):**
+          - Duyệt theo hàng `a[i][j]`: các phần tử nằm liền kề trên bộ nhớ -> tận dụng tối đa 64-byte cache line (spatial locality) -> cực nhanh.
+          - Duyệt theo cột `a[j][i]`: mỗi bước nhảy cách `4 KB` -> mỗi phần tử mới văng khỏi cache line vừa nạp -> tỷ lệ cache miss gần 100%, chậm hơn nhiều lần!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là lý do trong hệ thống hiệu năng cao, cấu trúc dữ liệu liền mạch (**Array / Vector / Flat Hash Table / SoA - Struct of Arrays**) thường vượt trội **LinkedList / Pointer-chasing Tree** dù độ phức tạp Big-O lý thuyết tương đương.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt cache miss, băng thông bộ nhớ và độ trễ truy cập khi phân tích hiệu năng ra sao?"
+        knowledge: "Tách ba khái niệm đo lường: độ trễ (latency) là thời gian chờ một yêu cầu đơn lẻ từ lúc phát đến khi nhận byte đầu tiên; băng thông (bandwidth) là tổng lượng dữ liệu truyền mỗi giây; cache miss (compulsory, capacity, conflict) là sự kiện dữ liệu không có trong cache làm chương trình phải trả giá độ trễ RAM hoặc bão hòa băng thông bộ nhớ."
+        answer: |
+          **Độ trễ (latency)** là thời gian chờ hoàn tất một lần truy cập đơn lẻ, **băng thông (bandwidth)** là tổng lượng byte truyền được mỗi giây, còn **cache miss** là sự kiện dữ liệu vắng mặt trong cache buộc CPU phải gánh độ trễ truy cập tầng dưới và tiêu tốn băng thông RAM.
+
+          **Bảng phân biệt ba khái niệm và 3 loại Cache Miss (Mô hình 3C):**
+
+          | Khái niệm | Bản chất | Ảnh hưởng khi phân tích hiệu năng |
+          | --- | --- | --- |
+          | **Latency** | Thời gian từ lúc phát yêu cầu đến khi có dữ liệu (L1 ~1ns, L3 ~15ns, RAM ~80ns) | Chi phối chuỗi truy cập phụ thuộc nối đuôi (pointer chasing) |
+          | **Bandwidth** | Tốc độ truyền tối đa (vd: DDR5 ~50–80 GB/s) | Chi phối tác vụ streaming/quét mảng khổng lồ đa lõi |
+          | **Cache Miss** | **Compulsory** (lần đầu nạp), **Capacity** (working set > dung lượng cache), **Conflict** (trùng set associative) | Mỗi miss làm tăng vọt độ trễ thực tế hoặc làm bão hòa bus RAM |
+
+          **Ví dụ minh họa:**
+          - Một thuật toán duyệt `LinkedList` có thể dùng **băng thông rất thấp** (chỉ đọc vài MB/s) nhưng **cực kỳ chậm** vì mỗi bước `node = node.next` phải chờ trọn vẹn **80ns RAM latency** nối tiếp nhau (*latency-bound*).
+          - Ngược lại, copy mảng `memcpy` 10 GB trên 16 luồng tận dụng hardware prefetcher tốt nên không bị kẹt từng latency đơn lẻ mà đụng trần **băng thông RAM** (*bandwidth-bound*).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Hardware Prefetcher** của CPU có thể che giấu rất tốt độ trễ RAM cho các mẫu truy cập tuần tự hoặc bước nhảy cố định (stride), nhưng hoàn toàn bó tay trước truy cập ngẫu nhiên qua con trỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích vấn đề nhất quán cache có thể phát sinh khi nhiều lõi CPU cùng truy cập dữ liệu như thế nào?"
+        knowledge: "Mỗi lõi CPU có cache L1/L2 riêng nên cùng một địa chỉ RAM có thể tồn tại nhiều bản sao không đồng bộ khi có thao tác ghi. Phần cứng dùng giao thức nhất quán cache (như MESI) để vô hiệu hóa hoặc cập nhật bản sao trên lõi khác, đồng thời cần lưu ý hiện tượng false sharing khi hai lõi sửa hai biến độc lập nằm chung một cache line."
+        answer: |
+          Vì mỗi lõi CPU có **L1/L2 cache riêng**, một địa chỉ RAM có thể tồn tại nhiều bản sao không đồng bộ khi có thao tác ghi; phần cứng giải quyết bằng **giao thức nhất quán cache (như MESI)** để vô hiệu hóa bản sao cũ trên lõi khác, nhưng điều này gây ra bẫy hiệu năng **False Sharing** nếu hai biến độc lập nằm chung một cache line.
+
+          **Cơ chế giao thức MESI & Hiện tượng False Sharing:**
+          - **Giao thức MESI (`Modified`, `Exclusive`, `Shared`, `Invalid`):** Khi Lõi 1 ghi vào một cache line đang ở trạng thái `Shared` trên cả Lõi 1 và Lõi 2, phần cứng phát tín hiệu *Invalidate* buộc cache line tương ứng ở Lõi 2 chuyển sang `Invalid`, ép Lõi 2 phải nạp lại dữ liệu mới ở lần đọc kế tiếp.
+          - **False Sharing (Chia sẻ giả):** Khi Lõi 1 liên tục cập nhật biến `counterA` và Lõi 2 liên tục cập nhật biến `counterB` (hai biến hoàn toàn độc lập về logic!), nhưng chúng nằm **cạnh nhau trong cùng một cache line 64-byte**. Hai lõi liên tục đánh dấu `Invalid` cache line của nhau khiến cache line bị đẩy qua lại (*cache ping-pong*), hiệu năng tụt thê thảm dù không hề có khóa phần mềm!
+
+          **Ví dụ minh họa cách chống False Sharing:**
+          ```java
+          // Thêm padding (hoặc @Contended trong JDK) để tách hai bộ đếm ra hai cache line 64-byte khác nhau
+          class PaddedCounter {
+              volatile long value;
+              long p1, p2, p3, p4, p5, p6, p7; // padding 56 bytes -> tổng >= 64 bytes
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cẩn thận phân biệt **Cache Coherence** (phần cứng bảo đảm mọi lõi nhìn thấy trình tự ghi nhất quán trên *cùng một ô nhớ*, tự động có trên x86/ARM) với **Memory Consistency Model / Race Condition** (thứ tự nhìn thấy giữa *nhiều ô nhớ khác nhau* và tính nguyên tử của chuỗi read-modify-write vẫn cần `atomic`/`volatile`/`mutex`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả cách địa chỉ ảo được ánh xạ sang bộ nhớ vật lý và vai trò của bảng trang ra sao?"
+        knowledge: "MMU chia không gian địa chỉ ảo và vật lý thành các trang (page) và khung trang (frame) cố định, tách địa chỉ ảo thành số trang ảo (VPN) và độ dời (offset). Bảng trang (page table, thường dạng nhiều cấp do hệ điều hành quản lý) ánh xạ VPN sang PFN kèm các bit kiểm soát quyền đọc/ghi/thực thi và trạng thái hiện diện."
+        answer: |
+          **MMU (Memory Management Unit)** chia bộ nhớ thành các **trang ảo (Page)** và **khung trang vật lý (Frame)** kích thước cố định (thường 4 KB), tách địa chỉ ảo thành **VPN (Virtual Page Number)** và **Offset**, rồi tra **Bảng trang (Page Table)** do hệ điều hành quản lý để đổi `VPN -> PFN` giữ nguyên `Offset`.
+
+          **Quy trình dịch địa chỉ ảo 64-bit (phân trang nhiều cấp):**
+          1. CPU tạo địa chỉ ảo gồm `[VPN | Page Offset]` (với trang 4 KB = `2^12`, 12 bit thấp là `Offset`, phần cao là `VPN`).
+          2. Vì không gian ảo rất lớn, HĐH dùng **Page Table nhiều cấp** (ví dụ x86-64 dùng 4 hoặc 5 cấp: PML4 -> PDPT -> PD -> PT) để chỉ cấp phát bảng cho vùng nhớ thực sự sử dụng, với thanh ghi `CR3` trỏ tới bảng gốc của tiến trình hiện tại.
+          3. Mỗi mục trong bảng trang (**PTE**) chứa `PFN` (Physical Frame Number) cùng các cờ bảo vệ: `Present` (có trong RAM chưa), `R/W` (cho phép ghi), `U/S` (user/kernel), `NX` (cấm thực thi mã).
+          4. Ghép `[PFN | Offset]` thu được **địa chỉ vật lý** gửi ra RAM.
+
+          **Ví dụ minh họa (Trang 4 KB = `0x1000`):**
+          - Địa chỉ ảo `0x0000_2345`: `VPN = 0x2`, `Offset = 0x345`.
+          - Tra bảng trang thấy `VPN 0x2 -> PFN 0x8A`.
+          - Địa chỉ vật lý tương ứng là **`0x0008_A345`** (12 bit `Offset = 0x345` giữ nguyên không đổi).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhờ cơ chế này mà mỗi tiến trình có **không gian địa chỉ ảo tách biệt** và **cùng một địa chỉ ảo `0x400000` ở hai tiến trình** ánh xạ sang hai khung vật lý hoàn toàn khác nhau — vừa bảo vệ cách ly bộ nhớ vừa hỗ trợ chia sẻ thư viện động (`.so`) bằng cách trỏ `PTE` của nhiều tiến trình về cùng một khung `PFN` read-only.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi xảy ra page fault, bạn sẽ lần theo các bước xử lý và tác động đến độ trễ chương trình như thế nào?"
+        knowledge: "Khi MMU thấy bit hiện diện bằng 0, phần cứng phát ngoại lệ chuyển quyền cho nhân hệ điều hành: xác định hợp lệ địa chỉ (nếu sai phát SIGSEGV), chọn khung trang trống (hoặc đẩy trang cũ ra swap nếu hết RAM), nạp trang từ đĩa hoặc ánh xạ trang rỗng (major so với minor page fault), cập nhật bảng trang và chạy lại lệnh bị ngắt. Major page fault gây độ trễ I/O đĩa gấp hàng nghìn lần truy cập RAM."
+        answer: |
+          Khi MMU tra bảng trang thấy bit **`Present = 0`**, phần cứng phát ngoại lệ **Page Fault** chuyển quyền vào nhân HĐH để kiểm tra tính hợp lệ, cấp khung trang trống (hoặc hoán đổi ra swap nếu thiếu RAM), nạp trang, cập nhật bảng trang rồi **chạy lại chính chỉ thị vừa bị ngắt**.
+
+          **Các bước xử lý Page Fault và phân loại tác động:**
+          1. **Bẫy vào Kernel:** CPU lưu trạng thái lệnh hiện tại và địa chỉ lỗi (ví dụ thanh ghi `CR2` trên x86), nhảy vào trình xử lý Page Fault của nhân.
+          2. **Kiểm tra hợp lệ (`VMA` của tiến trình):**
+             - Nếu địa chỉ không thuộc vùng cấp phát hợp lệ hoặc sai quyền (ghi vào trang read-only không phải Copy-on-Write) -> Kernel gửi **`SIGSEGV` (Segmentation Fault)** kết thúc tiến trình.
+             - Nếu hợp lệ, phân thành hai loại:
+               - **Minor (Soft) Page Fault:** Trang đã có sẵn trong RAM (ví dụ page cache hoặc trang zero cấp phát lười *demand paging*, hoặc Copy-on-Write sau `fork()`). Chỉ tốn vài micro-giây để cập nhật PTE.
+               - **Major (Hard) Page Fault:** Dữ liệu trang chưa nằm trong RAM mà phải **đọc từ đĩa/swap** -> luồng bị block chờ I/O đĩa (tốn vài trăm micro-giây tới hàng mili-giây, chậm gấp hàng chục nghìn lần truy cập RAM!).
+          3. **Khôi phục thực thi:** Cập nhật `PTE` (`Present = 1`, `PFN`), trả về user mode chạy lại đúng lệnh gây fault.
+
+          **Ví dụ minh họa thực tế:**
+          - Khi gọi `malloc(100 MB)` hoặc `mmap` tệp trên Linux, HĐH thường chưa cấp khung RAM ngay; chỉ khi chương trình chạm tới từng trang 4 KB lần đầu mới phát sinh **minor page fault** (cấp trang rỗng) hoặc **major page fault** (đọc từ tệp đĩa).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu tập trang làm việc (*working set*) vượt quá RAM vật lý, hệ thống rơi vào **Thrashing** (major page fault liên tục đẩy trang ra vào swap) khiến CPU rảnh rỗi chờ đĩa và độ trễ ứng dụng tăng vọt hàng trăm lần.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ giải thích TLB hỗ trợ dịch địa chỉ và vì sao tỷ lệ TLB miss ảnh hưởng đến tốc độ ra sao?"
+        knowledge: "TLB (Translation Lookaside Buffer) là bộ nhớ đệm phần cứng lưu các cặp ánh xạ VPN-PFN gần nhất ngay trong MMU. Nếu TLB hit, việc dịch địa chỉ diễn ra trong cùng chu kỳ truy cập; khi TLB miss, CPU phải thực hiện page table walk nhiều cấp trong bộ nhớ chính (tốn nhiều chu kỳ truy cập trước khi lấy được dữ liệu thật), làm giảm mạnh hiệu năng với cấu trúc dữ liệu phân tán rộng."
+        answer: |
+          **TLB (Translation Lookaside Buffer)** là bộ nhớ đệm phần cứng siêu nhỏ nằm ngay trong MMU lưu các cặp ánh xạ `VPN -> PFN` gần nhất để dịch địa chỉ trong **1 chu kỳ**; khi **TLB miss**, CPU phải thực hiện **Page Table Walk** nhiều cấp trong RAM trước khi lấy được dữ liệu thật, làm tăng vọt độ trễ.
+
+          **Tác động của TLB hit vs TLB miss:**
+          - **Khi TLB Hit:** MMU dịch địa chỉ ảo sang vật lý ngay lập tức song song với quá trình tra L1 cache — gần như 0 chu kỳ phạt.
+          - **Khi TLB Miss:** Do Page Table trên x86-64 có 4 cấp nằm trong bộ nhớ, phần cứng (hardware page table walker) phải thực hiện **tới 4 lượt truy cập bộ nhớ tuần tự** chỉ để tìm `PFN`, rồi mới thực hiện lượt truy cập thứ 5 để lấy dữ liệu thật (hoặc tốn hàng trăm chu kỳ nếu các cấp bảng trang không nằm trong L1/L2/L3)!
+          - **Mối liên hệ với Context Switch:** Khi đổi sang tiến trình khác (đổi `CR3`), các mục TLB cũ không còn hợp lệ (trừ khi dùng thẻ **PCID/ASID**), gây bão TLB miss tạm thời.
+
+          **Ví dụ minh họa:**
+          - Với trang chuẩn `4 KB` và TLB giữ `64–1536` mục, một tiến trình quét ngẫu nhiên mảng `1 GB` sẽ văng khỏi phạm vi bao phủ của TLB liên tục -> giải pháp hiệu năng cao (như JVM `-XX:+UseLargePages` hay PostgreSQL/DPDK) sử dụng **Huge Pages (`2 MB` hoặc `1 GB`)** để 1 mục TLB bao phủ vùng nhớ lớn gấp `512` lần!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng nhầm **TLB miss** với **Page Fault**: khi TLB miss xảy ra nhưng trang vẫn đang có mặt trong RAM (`Present = 1` trong bảng trang), phần cứng chỉ tốn thời gian *page table walk* để nạp lại vào TLB chứ **không cần bẫy vào OS kernel** như Page Fault.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Biên dịch, liên kết và tương tác hệ điều hành"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt biên dịch, hợp dịch, liên kết và nạp chương trình trong quá trình tạo tệp thực thi như thế nào?"
+        knowledge: "Theo dõi chuỗi công cụ xây dựng chương trình: trình biên dịch (compiler) dịch mã nguồn cấp cao sang hợp ngữ; trình hợp dịch (assembler) chuyển hợp ngữ sang tệp đối tượng chứa mã máy và bảng ký hiệu chưa phân giải; trình liên kết (linker) gộp các tệp đối tượng và phân giải ký hiệu để tạo tệp thực thi; trình nạp (loader) đưa đoạn mã/dữ liệu vào không gian địa chỉ ảo và nhảy đến điểm vào."
+        answer: |
+          Chuỗi biến đổi từ mã nguồn thành tiến trình chạy gồm bốn bước nối tiếp: **Compiler** dịch mã nguồn sang hợp ngữ, **Assembler** tạo tệp đối tượng (`.o`) kèm bảng ký hiệu chưa phân giải, **Linker** gộp các `.o`/thư viện thành tệp thực thi hoàn chỉnh địa chỉ, và **Loader** nạp các phân đoạn vào bộ nhớ ảo để bắt đầu thực thi.
+
+          **Bảng tổng hợp bốn công đoạn xây dựng & chạy chương trình:**
+
+          | Giai đoạn | Đầu vào -> Đầu ra | Trách nhiệm chính |
+          | --- | --- | --- |
+          | **1. Biên dịch (Compiler)** | `main.c` -> `main.s` (hợp ngữ) | Phân tích cú pháp/ngữ nghĩa, tối ưu hóa IR, sinh mã hợp ngữ |
+          | **2. Hợp dịch (Assembler)** | `main.s` -> `main.o` (object file) | Chuyển lệnh hợp ngữ sang mã máy nhị phân + bảng ký hiệu (*symbol table*) & bảng định vị (*relocation*) |
+          | **3. Liên kết (Linker)** | `main.o + util.o + libc` -> `app` (ELF/PE) | Phân giải tham chiếu ký hiệu chéo giữa các tệp (`.o`), gộp các section (`.text`, `.data`) và ấn định địa chỉ ảo |
+          | **4. Nạp (Loader - OS)** | `app` -> Tiến trình trong RAM | Đọc header ELF, ánh xạ phân đoạn mã/dữ liệu vào không gian ảo (`mmap`), nạp thư viện động, lập `stack`, nhảy vào `_start` -> `main` |
+
+          **Ví dụ minh họa (`gcc main.c util.c -o app`):**
+          - `main.o` gọi hàm `compute()` định nghĩa ở `util.o`: ở bước Assembler, `main.o` chưa biết địa chỉ của `compute` nên để chỗ trống trong bảng relocation; bước Linker sẽ gắn chính xác địa chỉ `compute` từ `util.o` vào lời gọi `call` trong `main.o`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phân biệt lỗi **`Compiler error`** (sai cú pháp, sai kiểu tham số), **`Linker error`** (`undefined reference to ...` hoặc `multiple definition` — hợp lệ về cú pháp từng tệp nhưng thiếu/trùng định nghĩa khi ghép), và **`Loader / Runtime error`** (thiếu `.so`/`.dll` lúc khởi chạy).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một chương trình báo thiếu thư viện lúc khởi động, bạn sẽ phân tích trách nhiệm của linker và loader ra sao?"
+        knowledge: "Phân biệt liên kết tĩnh (static linking - nhúng mã thư viện trực tiếp lúc build) với liên kết động (dynamic linking - chỉ ghi tham chiếu thư viện chia sẻ .so/.dll ở bước linker). Lỗi thiếu thư viện lúc khởi động thuộc trách nhiệm của dynamic linker/loader khi tìm tệp thư viện theo đường dẫn tìm kiếm (như LD_LIBRARY_PATH, rpath, ldconfig) hoặc đối chiếu tương thích ABI và phiên bản."
+        answer: |
+          Lỗi thiếu thư viện lúc **khởi động chương trình** (khi bước build đã thành công) thuộc trách nhiệm của **Dynamic Linker / Loader** (như `ld-linux.so` trên Linux hoặc Windows Loader) vì ở bước build, **Linker chỉ ghi tên tham chiếu thư viện chia sẻ (`.so`/`.dll`)** chứ không nhúng mã thư viện vào tệp thực thi.
+
+          **Phân biệt trách nhiệm Static vs Dynamic Linking:**
+          - **Linker (lúc build):**
+            - *Liên kết tĩnh (`-static`):* Chép thẳng mã máy từ `.a`/`.lib` vào tệp thực thi -> tệp nặng nhưng không phụ thuộc `.so` bên ngoài lúc chạy.
+            - *Liên kết động (mặc định):* Linker kiểm tra ký hiệu tồn tại trong `.so`/`.dll` lúc build rồi chỉ ghi tên thư viện cần tìm (ví dụ `NEEDED libcrypto.so.3` trong ELF header).
+          - **Dynamic Linker / Loader (lúc khởi chạy):** Đọc danh sách thư viện `NEEDED`, tìm tệp `.so` theo thứ tự ưu tiên (`DT_RPATH`/`DT_RUNPATH`, biến `LD_LIBRARY_PATH`, cache `/etc/ld.so.cache` từ `ldconfig`, `/lib`, `/usr/lib`), đối chiếu **phiên bản ABI / ký hiệu (`soname`)** và ánh xạ vào không gian địa chỉ ảo tiến trình.
+
+          **Ví dụ minh họa chẩn đoán lỗi Linux (`error while loading shared libraries: libfoo.so.1: cannot open shared object file`):**
+          ```bash
+          ldd ./my_app          # Liệt kê từng thư viện động được tìm thấy ở đâu hay "not found"
+          readelf -d ./my_app   # Kiểm tra NEEDED và RUNPATH/RPATH nhúng trong binary
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một lỗi kinh điển khác ở tầng triển khai container là **lệch thư viện C (ABI mismatch)**: biên dịch binary động trên Ubuntu (`glibc`) rồi đem chép vào image `alpine` (`musl libc`) — dù file binary tồn tại trong container nhưng Loader báo `"No such file or directory"` vì trình thông dịch động `/lib64/ld-linux-x86-64.so.2` không có mặt trên Alpine!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ giải thích ranh giới giữa chế độ người dùng và chế độ nhân hệ điều hành bảo vệ tài nguyên như thế nào?"
+        knowledge: "CPU cung cấp các vòng đặc quyền phần cứng (user mode và kernel mode): mã ứng dụng chạy ở user mode bị MMU giới hạn trong không gian địa chỉ ảo riêng và không thể thực thi lệnh đặc quyền (truy cập I/O, sửa bảng trang, ngắt). Mọi tương tác phần cứng phải đi qua cổng kiểm soát an toàn của kernel để ngăn một tiến trình làm hỏng hệ thống hoặc đọc trộm dữ liệu tiến trình khác."
+        answer: |
+          CPU cung cấp **vòng đặc quyền phần cứng** tách biệt **User Mode (Ring 3)** và **Kernel Mode (Ring 0)**: mã ứng dụng chạy ở User Mode bị MMU khóa trong không gian địa chỉ ảo riêng và bị **cấm thực thi lệnh đặc quyền**, buộc mọi truy cập phần cứng phải đi qua cổng kiểm soát an toàn của nhân hệ điều hành.
+
+          **Bảng so sánh hai chế độ thực thi phần cứng:**
+
+          | Tiêu chí | User Mode (Chế độ người dùng) | Kernel Mode (Chế độ nhân) |
+          | --- | --- | --- |
+          | **Phạm vi bộ nhớ** | Chỉ không gian ảo của tiến trình hiện tại (MMU bảo vệ) | Toàn bộ bộ nhớ vật lý và cấu trúc nhân |
+          | **Lệnh đặc quyền** | **Bị cấm** (sửa bảng trang `CR3`, tắt ngắt, truy cập port I/O trực tiếp) | **Được phép** thực thi toàn bộ tập lệnh CPU |
+          | **Khi có lỗi nghiêm trọng** | Chỉ làm sập tiến trình đó (`SIGSEGV`) | Có thể gây treo/sập toàn máy (*Kernel Panic* / BSOD) |
+          | **Cách chuyển đổi** | Chỉ chuyển vào Kernel qua **System Call / Interrupt / Exception** | Trở về User Mode qua `sysret` / `iret` |
+
+          **Ví dụ minh họa:**
+          - Nếu một tiến trình ứng dụng ở User Mode tự ý thực thi lệnh thay đổi thanh ghi bảng trang `CR3` hoặc truy cập trực tiếp bộ điều khiển đĩa, phần cứng CPU lập tức phát ngoại lệ **General Protection Fault**, nhân OS chặn lại và kết thúc tiến trình vi phạm ngay lập tức.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chuyển đổi qua lại giữa User Mode và Kernel Mode (khi gọi system call) tốn chi phí lưu/khôi phục thanh ghi và kiểm tra bảo mật (đặc biệt sau các bản vá lỗ hổng Meltdown/Spectre như KPTI); đó là lý do các kỹ thuật hiệu năng cao như **`io_uring`**, **buffered I/O**, hay **`vDSO`** (`clock_gettime` chạy thẳng ở user space) được sinh ra để giảm số lần chuyển mode.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ theo dõi một system call đọc tệp từ mã ứng dụng đến hệ điều hành theo các bước nào?"
+        knowledge: "Lần theo luồng chuyển tiếp user-kernel: ứng dụng gọi hàm thư viện chuẩn (wrapper như read), đặt mã system call và tham số vào thanh ghi rồi kích hoạt lệnh bẫy phần cứng (syscall/trap). CPU chuyển sang kernel mode, lưu ngữ cảnh người dùng, tra bảng system call, kiểm tra quyền/file descriptor, lấy dữ liệu qua page cache hoặc trình điều khiển đĩa, chép vào buffer người dùng rồi phục hồi ngữ cảnh trở về user mode."
+        answer: |
+          Một lời gọi đọc tệp đi từ ứng dụng qua **hàm thư viện chuẩn (wrapper) -> lệnh bẫy phần cứng (`syscall`/`trap`) -> chuyển sang Kernel Mode -> tra File Descriptor & Page Cache (hoặc driver đĩa) -> chép dữ liệu về buffer người dùng -> trả về User Mode**.
+
+          **Các bước chi tiết của một `read(fd, buf, count)` trên Linux:**
+          1. **User Mode (Wrapper `libc`):** Chương trình gọi `read(fd, buf, count)`. Thư viện `glibc` nạp số hiệu syscall (`SYS_read`) và các tham số (`fd`, con trỏ `buf`, `count`) vào các thanh ghi quy ước (`rax`, `rdi`, `rsi`, `rdx` trên x86-64).
+          2. **Chuyển chế độ (`syscall` instruction):** CPU lưu địa chỉ trả về (`rip`) và cờ trạng thái, chuyển sang **Kernel Mode** và nhảy vào điểm xử lý system call của nhân.
+          3. **Kiểm tra & Định tuyến trong Kernel:** Nhân tra bảng `sys_call_table`, tìm cấu trúc tệp mở tương ứng với `fd` trong bảng file descriptor của tiến trình, kiểm tra quyền đọc và tính hợp lệ của vùng đệm `buf` ở user space.
+          4. **Lấy dữ liệu (Page Cache / Disk Driver):**
+             - Nếu trang dữ liệu đã nằm sẵn trong **Page Cache** của nhân (cache hit): sao chép ngay vào `buf`.
+             - Nếu chưa có (cache miss): trình điều khiển khối (NVMe/SATA) + DMA đọc từ đĩa vào Page Cache (luồng tạm chuyển sang trạng thái chờ I/O nếu đọc đồng bộ) rồi sao chép vào `buf`.
+          5. **Trả về User Mode:** Nhân đặt số byte đã đọc vào thanh ghi trả về (`rax`), gọi `sysret` phục hồi ngữ cảnh và tiếp tục chạy mã người dùng.
+
+          **Ví dụ minh họa (`strace` quan sát syscall):**
+          ```text
+          openat(AT_FDCWD, "data.txt", O_RDONLY) = 3
+          read(3, "hello...", 4096)              = 8
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Để tránh chi phí sao chép hai lần (`Disk -> Kernel Page Cache -> User Buffer -> Socket Buffer`) khi gửi tệp qua mạng, hệ điều hành cung cấp **`sendfile` / `splice` (zero-copy)** truyền trực tiếp từ Page Cache sang card mạng qua DMA mà không cần đưa dữ liệu lên User Mode.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Tiến trình, luồng, lập lịch và đồng bộ hóa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt tiến trình và luồng về không gian địa chỉ, trạng thái và chi phí chuyển đổi ra sao?"
+        knowledge: "Tiến trình (process) là đơn vị cô lập tài nguyên sở hữu không gian địa chỉ ảo, bảng mô tả tệp và môi trường riêng; luồng (thread) là đơn vị thực thi nằm trong tiến trình, dùng chung vùng heap, mã và tệp mở nhưng có thanh ghi, PC và ngăn xếp (stack) riêng. Chuyển đổi giữa hai tiến trình đắt hơn nhiều vì phải đổi bảng trang và làm giảm hiệu quả TLB/cache."
+        answer: |
+          **Tiến trình (Process)** là đơn vị **cô lập tài nguyên** sở hữu không gian địa chỉ ảo, bảng file descriptor và môi trường riêng, còn **Luồng (Thread)** là đơn vị **thực thi** nằm trong tiến trình — chia sẻ chung vùng nhớ **Heap, mã lệnh và tệp mở** nhưng có **thanh ghi, PC và Stack riêng**, nên chuyển đổi giữa các luồng rẻ hơn nhiều so với chuyển đổi tiến trình.
+
+          **Bảng so sánh Tiến trình vs Luồng:**
+
+          | Tiêu chí | Tiến trình (Process) | Luồng (Thread) |
+          | --- | --- | --- |
+          | **Không gian địa chỉ ảo** | Tách biệt hoàn toàn (MMU cô lập) | Dùng chung không gian địa chỉ với các thread cùng tiến trình |
+          | **Tài nguyên riêng** | Toàn bộ: Heap, Data, Code, FDs, Stack | Chỉ **PC, tập thanh ghi, Stack riêng** (và TLS) |
+          | **Giao tiếp dữ liệu** | Phải qua IPC (Pipe, Socket, Shared Memory) | Đọc/ghi trực tiếp biến trên Heap (nhưng cần đồng bộ!) |
+          | **Chi phí Context Switch** | **Đắt:** phải đổi bảng trang (`CR3`), làm nguội TLB và cache | **Rẻ hơn:** giữ nguyên không gian địa chỉ và ánh xạ TLB |
+          | **Ảnh hưởng khi sập** | Một tiến trình crash không làm chết tiến trình khác | Một thread lỗi bộ nhớ / uncaught exception có thể kéo sập cả tiến trình |
+
+          **Ví dụ minh họa:**
+          - Một trình duyệt mở mỗi tab là một **Process** riêng (tab này crash hoặc bị tấn công không đọc trộm được mật khẩu ở tab ngân hàng), còn bên trong mỗi tab có nhiều **Thread** (render, network, JS) dùng chung dữ liệu trang web để phối hợp nhanh.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trên Linux, nhân hệ điều hành xem cả Process và Thread đều là task (`task_struct` tạo bởi `clone()`): điểm khác nhau chỉ nằm ở tập cờ chia sẻ tài nguyên (`CLONE_VM`, `CLONE_FILES`, `CLONE_SIGHAND` được bật cho thread).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi nhiều tiến trình cùng chạy, bộ lập lịch của hệ điều hành phải cân nhắc thông lượng, công bằng và độ trễ như thế nào?"
+        knowledge: "Phân tích bài toán đánh đổi đa mục tiêu của bộ lập lịch: tối đa hóa thông lượng và tận dụng CPU (giảm tần suất đổi ngữ cảnh), giảm thời gian phản hồi cho tác vụ tương tác (ưu tiên độ trễ thấp, phân biệt CPU-bound và I/O-bound), đồng thời đảm bảo tính công bằng tránh tình trạng bỏ đói (starvation) qua các cơ chế như CFS hoặc hàng đợi đa mức."
+        answer: |
+          Bộ lập lịch hệ điều hành luôn phải cân bằng ba mục tiêu mâu thuẫn nhau: tối đa hóa **thông lượng CPU** (giảm đổi ngữ cảnh), giữ **độ trễ phản hồi thấp** cho tác vụ tương tác/I/O-bound, và bảo đảm **công bằng** tránh bỏ đói (**starvation**) qua các thuật toán như **CFS/EEVDF** hoặc **MLFQ**.
+
+          **Ba trục đánh đổi của Bộ lập lịch (OS Scheduler):**
+          - **Thông lượng (Throughput) vs Độ trễ (Latency):**
+            - *Time slice (quantum)* lớn giúp giảm chi phí context switch và giữ cache nóng (tăng thông lượng cho tác vụ CPU-bound), nhưng làm các tác vụ tương tác (gõ phím, xử lý HTTP request) phải chờ lâu (tăng độ trễ đuôi).
+            - *Time slice* nhỏ cho độ phản hồi nhanh nhưng tốn nhiều thời gian chuyển ngữ cảnh.
+          - **Ưu tiên tác vụ I/O-bound:** Tác vụ I/O-bound chạy một chút rồi tự nhường CPU để chờ đĩa/mạng -> bộ lập lịch (như MLFQ hoặc cơ chế `vruntime` của Linux CFS) ưu tiên đánh thức sớm tác vụ này để cả CPU lẫn thiết bị I/O cùng bận rộn tối đa.
+          - **Công bằng & Chống bỏ đói (Anti-starvation):** Nếu chỉ ưu tiên cứng tác vụ ưu tiên cao, tác vụ ưu tiên thấp có thể không bao giờ được chạy. Linux CFS theo dõi thời gian CPU ảo đã tiêu thụ (`vruntime`) để luôn chọn tiến trình có `vruntime` nhỏ nhất, còn MLFQ dùng *priority boost* định kỳ.
+
+          **Ví dụ minh họa:**
+          - Linux kernel (từ bản 6.6 thay CFS bằng **EEVDF** — Earliest Eligible Virtual Deadline First) kết hợp theo dõi công bằng `vruntime` với khái niệm *virtual deadline* để các tác vụ cần phản hồi nhanh với lát thời gian ngắn được phục vụ đúng hạn mà không cướp hết CPU của tác vụ nặng dài.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong container/server chạy **nhiều tác vụ CPU-bound hơn số nhân vật lý**, bộ lập lịch chia nhỏ lát thời gian liên tục gây *CFS bandwidth throttling* hoặc tranh chấp `run-queue`, làm p99 latency của các API nhẹ nằm chung máy tăng đột biến dù không hề có lỗi code.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích ảnh hưởng của context switch tới hiệu năng của một ứng dụng nhiều luồng ra sao?"
+        knowledge: "Tách chi phí chuyển ngữ cảnh thành chi phí trực tiếp (lưu và khôi phục thanh ghi, chạy mã bộ lập lịch trong kernel) và chi phí gián tiếp lớn hơn nhiều (mất dữ liệu nóng trong L1/L2 cache, TLB và bộ dự đoán nhánh). Khi số luồng vượt quá số lõi vật lý với tác vụ CPU-bound, context switch dày đặc gây sụt giảm thông lượng rõ rệt."
+        answer: |
+          **Context switch** gây ra hai lớp chi phí: **chi phí trực tiếp** (lưu/khôi phục thanh ghi, chạy nhân scheduler) và **chi phí gián tiếp lớn hơn nhiều** là làm nguội **L1/L2 cache, TLB và bộ dự đoán nhánh**, khiến thông lượng ứng dụng đa luồng tụt giảm mạnh khi số luồng CPU-bound vượt quá số lõi vật lý.
+
+          **Phân tích hai loại chi phí khi chuyển ngữ cảnh:**
+          - **Chi phí trực tiếp (~vài micro-giây):** Chuyển sang Kernel Mode, lưu toàn bộ thanh ghi/PC/stack pointer của luồng A vào cấu trúc điều khiển (TCB/PCB), chọn luồng B, nạp thanh ghi của B (và đổi bảng trang nếu khác tiến trình).
+          - **Chi phí gián tiếp (hàng chục đến hàng trăm micro-giây):**
+            - **Cache pollution:** Luồng B chạy và ghi đè các cache line nóng của luồng A trong L1/L2 -> khi luồng A quay lại, nó phải gánh hàng loạt **cache miss** từ RAM/L3.
+            - **TLB & Branch Predictor flush:** Nếu chuyển tiến trình (hoặc xáo trộn mẫu nhảy), TLB và bảng dự đoán nhánh mất trạng thái tối ưu trước đó.
+
+          **Ví dụ minh họa:**
+          - Chạy một tác vụ tính toán thuần CPU trên máy `8 core`: dùng `8` thread cho thông lượng tối đa; nhưng nếu tạo `500` thread cùng chạy tính toán CPU, OS buộc phải cắt lát chuyển ngữ cảnh liên tục giữa 500 thread -> tổng thời gian hoàn thành **chậm hơn rõ rệt** so với `8` thread (chưa kể tốn thêm ~500 MB RAM chỉ cho thread stack!).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đây là lý do thiết kế các mô hình **Thread Pool kích thước khớp số lõi CPU** cho tác vụ CPU-bound, và **Event-Loop / Non-blocking I/O / Virtual Threads** để tránh giữ hàng nghìn OS thread chuyển ngữ cảnh vô ích cho tác vụ I/O-bound.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ nhận diện race condition trong một thao tác đọc, sửa và ghi biến chia sẻ bằng cách nào?"
+        knowledge: "Xác định tính không nguyên tử của chuỗi đọc-sửa-ghi (read-modify-write): khi hai luồng xen kẽ thực thi mà không có đồng bộ hóa, cả hai cùng đọc giá trị cũ trước khi ghi đè lẫn nhau khiến kết quả phụ thuộc vào thứ tự lập lịch. Phân tích bằng biểu đồ xen kẽ lệnh máy và kết hợp kiểm tra bằng công cụ phát hiện data race (như ThreadSanitizer)."
+        answer: |
+          **Race condition** trong thao tác đọc-sửa-ghi (`count++` hoặc kiểm tra-rồi-cập-nhật) xảy ra vì chuỗi **Load -> Add -> Store** không có tính nguyên tử ở mức lệnh máy; khi hai luồng xen kẽ nhau cùng đọc giá trị cũ trước khi ghi, một bản cập nhật bị ghi đè mất.
+
+          **Cách nhận diện qua biểu đồ xen kẽ lệnh máy (`count = 0` ban đầu):**
+          - Luồng 1 thực hiện `LOAD R1, [count]` -> đọc được `0`.
+          - OS ngắt Luồng 1, chuyển sang Luồng 2: Luồng 2 cũng `LOAD R2, [count]` -> đọc được `0`, `ADD R2, 1`, `STORE [count], 1`.
+          - OS quay lại Luồng 1: `ADD R1, 1` -> `1`, `STORE [count], 1` -> ghi đè `1` lên `1`! Kết quả cuối là **`1`** thay vì **`2`**.
+
+          **Cách phát hiện và kiểm chứng trong thực tế:**
+          1. **Review code theo mẫu nguy hiểm:** Tìm mọi cặp **Read-Modify-Write** (`x++`, `map.putIfAbsent` tự viết bằng `if (!contains) put`) trên biến chia sẻ giữa các luồng mà không nằm trong `synchronized`/Lock hoặc biến `Atomic*`.
+          2. **Chạy công cụ phát hiện động (Dynamic Analysis):** Dùng **ThreadSanitizer (TSan)** trong C/C++/Go (`-fsanitize=thread`, `-race`) để phát hiện tự động mọi *data race* (hai luồng truy cập cùng ô nhớ không có quan hệ *happens-before*, ít nhất 1 là ghi).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Từ khóa **`volatile` trong Java (hay `std::atomic` chỉ load/store)** chỉ đảm bảo tính nhìn thấy giữa các luồng chứ **KHÔNG làm cho phép `count++` trở thành nguyên tử**! Vẫn bắt buộc phải dùng `AtomicInteger.incrementAndGet()` (CAS) hoặc khóa `mutex`/`synchronized`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn mutex, semaphore hoặc biến điều kiện cho những tình huống đồng bộ khác nhau như thế nào?"
+        knowledge: "Phân biệt vai trò từng công cụ đồng bộ: mutex bảo vệ vùng găng với khái niệm quyền sở hữu (ai khóa người đó mở) để đảm bảo loại trừ tương hỗ; semaphore dùng bộ đếm kiểm soát số lượng luồng vào tài nguyên hoặc báo hiệu giữa luồng; biến điều kiện (condition variable) đi kèm mutex để luồng ngủ chờ một điều kiện trạng thái đúng (luôn kiểm tra trong vòng lặp while chống spurious wakeup)."
+        answer: |
+          **Mutex** dùng để bảo vệ vùng găng theo nguyên tắc **loại trừ tương hỗ có chủ sở hữu** (luồng nào khóa thì chính luồng đó mở), **Semaphore** dùng bộ đếm để **giới hạn số luồng truy cập đồng thời hoặc phát tín hiệu**, còn **Condition Variable** đi kèm mutex để luồng **ngủ chờ một điều kiện trạng thái đúng**.
+
+          **Bảng lựa chọn ba công cụ đồng bộ hóa:**
+
+          | Công cụ | Cơ chế & Sở hữu | Tình huống sử dụng chuẩn |
+          | --- | --- | --- |
+          | **Mutex** (`ReentrantLock`, `synchronized`) | Khóa nhị phân **có chủ sở hữu** (chỉ luồng giữ khóa mới được mở) | Bảo vệ cấu trúc dữ liệu chia sẻ / vùng găng chỉ 1 luồng vào tại 1 thời điểm |
+          | **Semaphore** (`Semaphore(k)`) | Bộ đếm `k` giấy phép, **không có chủ sở hữu** (luồng khác có thể `release()`) | Giới hạn pool tối đa `k` kết nối/tác vụ đồng thời, hoặc báo hiệu producer -> consumer |
+          | **Condition Variable** (`Condition`, `wait/notifyAll`) | Hàng đợi chờ gắn liền với một **Mutex** | Chờ trạng thái phức hợp (ví dụ hàng đợi rỗng/đầy trong Bounded Buffer) |
+
+          **Ví dụ minh họa mẫu chuẩn với Condition Variable (luôn dùng `while`, không dùng `if`):**
+          ```java
+          lock.lock();
+          try {
+              while (queue.isEmpty()) { // BẮT BUỘC dùng while để chống spurious wakeup & luồng khác cướp trước
+                  notEmpty.await();
+              }
+              return queue.remove();
+          } finally { lock.unlock(); }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phỏng vấn viên rất hay hỏi: *\"Tại sao `await()` / `wait()` phải nằm trong vòng `while` mà không phải `if`?\"* — Có hai lý do: (1) OS có thể đánh thức giả (**spurious wakeup**), và (2) từ lúc được đánh thức tới lúc giành lại được mutex, một luồng khác có thể đã tiêu thụ mất phần tử khiến điều kiện sai trở lại!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ mô tả các điều kiện dẫn đến deadlock và xây dựng cách ngăn hoặc phát hiện chúng ra sao?"
+        knowledge: "Dựa trên bốn điều kiện Coffman phải đồng thời xảy ra để có deadlock: loại trừ tương hỗ, giữ và chờ, không trưng dụng và chờ vòng tròn. Phòng ngừa bằng cách phá vỡ ít nhất một điều kiện (phổ biến nhất là áp đặt thứ tự khóa toàn cục để triệt tiêu chờ vòng tròn hoặc dùng try-lock kèm timeout), hoặc phát hiện bằng đồ thị chờ tài nguyên."
+        answer: |
+          **Deadlock** xảy ra khi bốn điều kiện **Coffman** đồng thời thỏa mãn — **Mutual Exclusion, Hold and Wait, No Preemption, và Circular Wait**; để phòng ngừa thực tế hiệu quả nhất, ta phá vỡ điều kiện **Circular Wait** bằng **thứ tự khóa toàn cục**, hoặc dùng **`tryLock` kèm timeout**, hoặc phát hiện qua đồ thị chờ tài nguyên.
+
+          **Bốn điều kiện Coffman và cách phá vỡ từng điều kiện:**
+          1. **Mutual Exclusion (Loại trừ tương hỗ):** Tài nguyên chỉ 1 luồng giữ -> khó bỏ với tài nguyên không chia sẻ được (hoặc chuyển sang cấu trúc lock-free/CAS).
+          2. **Hold and Wait (Giữ và chờ):** Luồng đang giữ khóa A lại xin thêm khóa B -> phá vỡ bằng cách yêu cầu xin **toàn bộ khóa cùng lúc** hoặc nhả A nếu không lấy được B.
+          3. **No Preemption (Không trưng dụng):** Khóa không bị giật lại cưỡng bức -> phá vỡ bằng **`tryLock(timeout)`**: nếu không lấy được khóa thứ hai sau một khoảng thời gian thì tự nhả khóa đang giữ và backoff thử lại.
+          4. **Circular Wait (Chờ vòng tròn — dễ phá vỡ nhất!):** Luồng 1 giữ A chờ B, Luồng 2 giữ B chờ A -> phá vỡ triệt để bằng cách **áp đặt thứ tự khóa toàn cục** (mọi luồng luôn phải khóa tài nguyên có ID nhỏ trước, ID lớn sau).
+
+          **Ví dụ minh họa chuyển tiền giữa hai tài khoản tránh Deadlock:**
+          ```java
+          // Luôn khóa tài khoản có ID nhỏ hơn trước -> triệt tiêu vĩnh viễn vòng tròn chờ!
+          Account first = from.id() < to.id() ? from : to;
+          Account second = from.id() < to.id() ? to : from;
+          synchronized (first) {
+              synchronized (second) { transferInternal(from, to, amount); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Cẩn thận trường hợp `from.id() == to.id()` (tự chuyển cho chính mình) hoặc hash collision nếu sắp thứ tự khóa bằng `System.identityHashCode`: cần có nhánh xử lý trùng nhau (như thêm tie-breaker lock) để tránh hai luồng khác cặp vẫn tranh chấp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Hệ thống tệp, thiết bị lưu trữ và I/O phần cứng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao hệ thống tệp cần quản lý metadata, thư mục và quyền truy cập ngoài nội dung tệp như thế nào?"
+        knowledge: "Hệ thống tệp biến dải khối byte thô trên thiết bị thành mô hình tệp và thư mục có cấu trúc. Cấu trúc metadata (như inode) lưu kích thước, dấu thời gian, liên kết đến khối dữ liệu và quyền sở hữu/truy cập (UID/GID, rwx/ACL), còn thư mục đóng vai trò bảng ánh xạ tên dễ đọc sang mã định danh nội bộ của tệp."
+        answer: |
+          Hệ thống tệp (Filesystem) phải quản lý **metadata (inode)**, **thư mục (directory)** và **quyền truy cập** để biến dải block byte thô trên đĩa thành các tệp có tên dễ đọc, tra cứu vị trí block nhanh chóng và phân quyền bảo mật giữa các tiến trình/người dùng.
+
+          **Vai trò từng thành phần trong kiến trúc tệp (ví dụ ext4/POSIX):**
+          - **Metadata (`inode`):** Lưu mọi thuộc tính của tệp trừ tên tệp — gồm kích thước, dấu thời gian (`atime`, `mtime`, `ctime`), số lượng hard link, chủ sở hữu (`UID`/`GID`), quyền (`rwx`/ACL) và danh sách con trỏ/extent trỏ tới các data block vật lý trên đĩa.
+          - **Thư mục (Directory):** Thực chất là một bảng ánh xạ `tên tệp -> số inode`. Tách tên khỏi `inode` giúp hỗ trợ *hard link* (nhiều tên trong các thư mục trỏ về cùng một `inode`), đổi tên tệp trong O(1) mà không phải di chuyển dữ liệu, và tổ chức cây phân cấp.
+          - **Quyền truy cập (`rwx`, ACL):** Nhân hệ điều hành kiểm tra ngay tại syscall `open`/`read`/`write`/`exec` để ngăn người dùng thường đọc tệp hệ thống nhạy cảm (như `/etc/shadow`) hay ghi đè mã thực thi.
+
+          **Ví dụ minh họa trên Linux:**
+          ```text
+          Thư mục /app:   "config.yml" -> inode #4092
+          Inode #4092:    size=512B, uid=1000, mode=0640 (-rw-r-----), extents=[block 88120]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một câu hỏi bẫy kinh điển: *\"Tại sao xóa một tệp 10 GB (`rm big.log`) đang được tiến trình chạy mở mà `df` vẫn báo hết dung lượng đĩa?\"* — Vì `rm` chỉ xóa mục ánh xạ tên trong thư mục (`unlink`) và giảm link count về 0, nhưng **inode và các data block chỉ thực sự được giải phóng khi mọi tiến trình đang giữ file descriptor của tệp đó đóng lại**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi máy mất điện giữa thao tác ghi tệp, bạn sẽ phân tích rủi ro dữ liệu và cơ chế phục hồi như thế nào?"
+        knowledge: "Ghi tệp thường qua bộ nhớ đệm trang (page cache) và cập nhật rời rạc nhiều khối (dữ liệu, bitmap khối trống, inode, thư mục), nên mất điện đột ngột dễ gây hỏng cấu trúc hệ thống tệp hoặc ghi dở dang. Phân tích vai trò của fsync đẩy dữ liệu xuống đĩa bền vững, kỹ thuật ghi nhật ký trước (journaling/WAL) và copy-on-write để phục hồi nhất quán sau sự cố."
+        answer: |
+          Khi mất điện giữa thao tác ghi, dữ liệu đang nằm trong **Page Cache (RAM)** có nguy cơ bị mất và việc cập nhật rời rạc nhiều khối (dữ liệu, bitmap, inode, thư mục) dễ làm **hỏng cấu trúc hệ thống tệp**; do đó cần kết hợp **`fsync`** ở ứng dụng với **Journaling (WAL)** hoặc **Copy-on-Write (CoW)** ở filesystem để phục hồi nhất quán.
+
+          **Rủi ro mất điện và các lớp bảo vệ Crash Consistency:**
+          - **Rủi ro khi không đồng bộ:** `write()` chỉ ghi vào Page Cache trên RAM rồi trả về ngay cho ứng dụng. Nếu OS mới kịp ghi `inode` (trỏ tới block mới) mà chưa ghi nội dung data block hoặc chưa cập nhật bitmap khối trống trước lúc sập nguồn, sau khi khởi động lại tệp sẽ chứa dữ liệu rác hoặc hai tệp trỏ nhầm vào cùng một block!
+          - **Cơ chế bảo vệ ở tầng Filesystem:**
+            - **Journaling / Write-Ahead Logging (`ext4`, `NTFS`, `XFS`):** Ghi trước mô tả thay đổi metadata (và tùy chọn cả data) vào nhật ký tuần tự (journal) -> đánh dấu commit -> mới ghi về vị trí chính. Khi mất điện, OS phát lại hoặc hoàn tác các giao dịch dở dang trong journal trong vài giây thay vì quét toàn bộ đĩa (`fsck`).
+            - **Copy-on-Write (`ZFS`, `Btrfs`, `APFS`):** Không ghi đè block cũ mà ghi dữ liệu mới vào block trống mới, sau đó cập nhật con trỏ gốc một cách nguyên tử.
+          - **Cơ chế bảo vệ ở tầng Ứng dụng (`fsync` + Write-Temp-Rename):** Gọi `fsync()` ép Page Cache đẩy xuống đĩa vật lý (hoặc WAL của DB), và dùng cặp ghi tệp tạm + `fsync()` + `rename()` nguyên tử khi cập nhật cấu hình.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hãy phân biệt **`fflush()`** (chỉ đẩy từ buffer thư viện ngôn ngữ/libc sang Kernel Page Cache, vẫn mất khi mất điện!) với **`fsync()`** (ép Kernel đẩy từ Page Cache xuống bộ nhớ bất biến của ổ đĩa).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ so sánh đặc điểm của SSD và HDD để giải thích sự khác nhau giữa truy cập tuần tự và ngẫu nhiên ra sao?"
+        knowledge: "HDD lưu trữ cơ học với đầu đọc quay nên truy cập ngẫu nhiên tốn thời gian tìm rãnh (seek time) và chờ quay (rotational latency) rất lớn so với đọc tuần tự. SSD dùng bộ nhớ flash NAND không có bộ phận chuyển động cho IOPS ngẫu nhiên cao hơn nhiều, nhưng vẫn chịu tác động bởi đọc/ghi theo trang-khối xóa (erase block), bộ điều khiển song song, khuếch đại ghi và đọc trước tuần tự."
+        answer: |
+          **HDD** đọc/ghi cơ học bằng đầu từ quay nên truy cập ngẫu nhiên phải chịu **seek time** và **rotational latency** rất lớn (chỉ đạt ~100–200 IOPS), còn **SSD (NAND Flash)** không có bộ phận chuyển động cho **IOPS ngẫu nhiên cao gấp hàng trăm lần**, nhưng vẫn chịu ràng buộc bởi ghi theo **trang/khối xóa (erase block)** và **khuếch đại ghi**.
+
+          **Bảng so sánh kiến trúc lưu trữ HDD vs SSD:**
+
+          | Tiêu chí | HDD (Đĩa từ cơ học) | SSD (NAND Flash) |
+          | --- | --- | --- |
+          | **Truy cập tuần tự vs ngẫu nhiên** | Tuần tự (~150 MB/s) nhanh gấp hàng trăm lần ngẫu nhiên (vì tốn seek + quay đĩa ~8–10ms/lượt) | Ngẫu nhiên nhanh vượt trội (~50k–1M IOPS, độ trễ ~50–100µs), tuần tự vẫn nhanh hơn (vài GB/s NVMe) |
+          | **Đơn vị đọc/ghi/xóa** | Theo sector (512B/4KB) ghi đè trực tiếp tại chỗ | Đọc/ghi theo **Page (4–16KB)**, nhưng **xóa theo Block lớn (vài MB)** — không ghi đè trực tiếp |
+          | **Đặc điểm hao mòn & hiệu năng** | Không giới hạn số lần ghi đè; phân mảnh file làm chậm mạnh | Có **Write Amplification**, cần **FTL + Garbage Collection + TRIM** để giữ hiệu năng và tuổi thọ |
+
+          **Ví dụ minh họa tác động lên thiết kế phần mềm:**
+          - Với HDD, CSDL và hệ thống log (như Kafka, WAL, LSM-Tree) thiết kế ghi nối tiếp (**append-only sequential write**) để né seek time cơ học.
+          - Với SSD NVMe, song song hóa nhiều hàng đợi I/O (multi-queue NVMe) giúp khai thác tối đa các chip NAND song song bên trong bộ điều khiển, nhưng ghi ngẫu nhiên nhỏ lẻ liên tục vẫn làm tăng *write amplification* nếu không gom batch hợp lý.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Dù SSD nhanh hơn HDD rất nhiều, **độ trễ truy cập tuần tự trên SSD vẫn tốt hơn ngẫu nhiên** nhờ tận dụng *read-ahead* của OS, *prefetch* và giảm số lần bẫy system call — và SSD vẫn chậm hơn RAM hàng trăm đến hàng nghìn lần.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vai trò của ngắt phần cứng và DMA khi thiết bị ngoại vi trao đổi dữ liệu với bộ nhớ như thế nào?"
+        knowledge: "Thay vì CPU phải thăm dò liên tục (polling) gây lãng phí chu kỳ xử lý, thiết bị dùng ngắt phần cứng (interrupt) để báo hiệu khi sẵn sàng hoặc hoàn tất tác vụ. Kết hợp với DMA (Direct Memory Access), bộ điều khiển truyền trực tiếp khối dữ liệu lớn giữa thiết bị và RAM mà không qua từng lệnh CPU, giải phóng CPU làm việc khác trong lúc chờ I/O."
+        answer: |
+          **Ngắt phần cứng (Hardware Interrupt)** giúp thiết bị ngoại vi chủ động báo cho CPU biết khi dữ liệu sẵn sàng (thay cho *polling* lãng phí chu kỳ), còn **DMA (Direct Memory Access)** cho phép bộ điều khiển thiết bị chuyển trực tiếp khối dữ liệu lớn vào/ra **RAM** mà không cần CPU sao chép từng word.
+
+          **So sánh luồng truyền dữ liệu có và không có Interrupt + DMA:**
+          - **Polling (Thăm dò liên tục):** CPU liên tục đọc thanh ghi trạng thái của card mạng/ổ đĩa trong vòng lặp -> chiếm 100% một lõi CPU chỉ để chờ đợi.
+          - **Interrupt thuần (PIO - Programmed I/O):** Thiết bị báo ngắt khi sẵn sàng, nhưng CPU vẫn phải tự tay đọc từng 4–8 byte từ thiết bị và ghi vào RAM -> tốn quá nhiều chu kỳ CPU nếu truyền GB/s.
+          - **Interrupt + DMA (Chuẩn hiện đại):**
+            1. CPU nạp cấu hình vào DMA controller: *"Đọc N byte từ đĩa/NIC ghi thẳng vào địa chỉ RAM vật lý X"*.
+            2. CPU quay lại thực thi các tiến trình khác hoàn toàn bình thường.
+            3. DMA controller tự làm chủ bus bộ nhớ, truyền toàn bộ khối dữ liệu thẳng vào RAM.
+            4. Khi truyền xong toàn bộ khối, thiết bị phát **đúng 1 ngắt phần cứng** để CPU đánh thức tiến trình đang chờ I/O!
+
+          **Ví dụ minh họa thực tế:**
+          - Khi card mạng 10 Gbps nhận gói tin liên tục: nếu cứ mỗi gói tin lại bắn 1 ngắt phần cứng sẽ gây bão ngắt (*interrupt storm*), nên Linux NAPI kết hợp **DMA ring buffer + Interrupt coalescing** (tắt ngắt tạm thời khi tải cực cao để gom xử lý theo lô từ ring buffer trong RAM).
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - DMA làm việc trực tiếp với **địa chỉ RAM vật lý** (thông qua IOMMU nếu có ảo hóa), vì vậy các buffer dùng cho DMA phải được **ghim (pin)** không cho OS đẩy ra swap trong lúc thiết bị đang truyền dữ liệu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Mạng máy tính và giao thức truyền tải"
+    questions:
+      - index: 0
+        question: "Bạn sẽ mô tả hành trình một gói tin qua các tầng mạng từ ứng dụng đến đường truyền vật lý ra sao?"
+        knowledge: "Áp dụng mô hình đóng gói phân tầng (TCP/IP): dữ liệu tầng ứng dụng được thêm tiêu đề cổng ở tầng giao vận (segment/datagram), thêm địa chỉ IP định tuyến ở tầng mạng (packet), thêm địa chỉ MAC và kiểm tra khung ở tầng liên kết (frame) rồi chuyển thành tín hiệu điện/quang/sóng ở tầng vật lý; phía nhận thực hiện giải đóng gói theo chiều ngược lại."
+        answer: |
+          Một thông điệp từ ứng dụng đi qua mô hình **TCP/IP** bằng quá trình **đóng gói phân tầng (encapsulation)**: thêm header cổng ở tầng **Transport** (`Segment`/`Datagram`), thêm địa chỉ IP định tuyến ở tầng **Network** (`Packet`), thêm địa chỉ MAC & kiểm tra lỗi ở tầng **Link** (`Frame`), rồi biến đổi thành tín hiệu trên tầng **Physical** (và giải đóng gói ngược lại ở bên nhận).
+
+          **Hành trình đóng gói từ trên xuống dưới (Sender -> Network -> Receiver):**
+          1. **Application Layer (HTTP/gRPC/DNS):** Tạo dữ liệu thông điệp (ví dụ HTTP `GET /users`).
+          2. **Transport Layer (TCP/UDP):** Chia luồng và gắn **TCP/UDP Header** chứa `Source Port`, `Destination Port`, `Sequence Number` -> tạo thành **Segment** (hoặc Datagram).
+          3. **Internet/Network Layer (IP):** Gắn **IP Header** chứa `Source IP`, `Destination IP`, `TTL` để các router chuyển tiếp xuyên liên mạng -> tạo thành **Packet**.
+          4. **Data Link Layer (Ethernet/Wi-Fi):** Gắn **MAC Header** (`Source MAC`, `Next-Hop MAC` tìm qua ARP) và **FCS trailer** (checksum CRC phát hiện lỗi bit trên chặng vật lý) -> tạo thành **Frame**.
+          5. **Physical Layer:** Truyền chuỗi bit `Frame` thành xung điện, xung ánh sáng (cáp quang) hoặc sóng vô tuyến.
+
+          **Ví dụ minh họa sự thay đổi địa chỉ qua mỗi chặng Router:**
+          - Khi gói tin đi qua 3 router trung gian: **`Source/Dest IP` giữ nguyên đầu-cuối** (trừ khi có NAT), nhưng **`Source/Dest MAC` ở tầng Link thay đổi ở mỗi chặng (hop-by-hop)** để đi tới router kế tiếp!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hãy nắm rõ **MTU (Maximum Transmission Unit — thường 1500 byte trên Ethernet)**: nếu gói IP vượt quá MTU mà đặt cờ *Don't Fragment (DF)*, router sẽ hủy gói và trả về ICMP *Fragmentation Needed* (cơ sở của Path MTU Discovery).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt địa chỉ IP, cổng ứng dụng và tên miền khi xác định đích của một kết nối như thế nào?"
+        knowledge: "Phân tách ba lớp định danh: tên miền là nhãn gợi nhớ cho con người được DNS phân giải thành địa chỉ IP; địa chỉ IP định danh giao diện mạng của máy chủ để định tuyến xuyên mạng; cổng (port 16-bit) kết hợp với IP và giao thức tạo thành socket định danh đúng tiến trình dịch vụ đang lắng nghe trên máy đích."
+        answer: |
+          Khi xác định đích của một kết nối mạng, **tên miền** là nhãn gợi nhớ được DNS phân giải thành IP, **địa chỉ IP** định danh máy chủ/giao diện mạng để định tuyến xuyên mạng, còn **cổng ứng dụng (port 16-bit)** kết hợp với IP và giao thức tạo thành **socket** trỏ đúng tới tiến trình đang lắng nghe trên máy đó.
+
+          **Bảng phân biệt ba lớp định danh:**
+
+          | Lớp định danh | Phạm vi tác dụng | Ví dụ & Cơ chế ánh xạ |
+          | --- | --- | --- |
+          | **Tên miền (Domain Name)** | Định danh logic dễ đọc cho người dùng và định tuyến TLS SNI / Virtual Host | `api.example.com` -> DNS phân giải sang IP (`93.184.216.34`) |
+          | **Địa chỉ IP (IPv4/IPv6)** | Tầng Network — định danh host/NIC trên mạng để router chuyển gói tin tới đúng máy | `93.184.216.34` (32-bit) hoặc `2001:db8::1` (128-bit) |
+          | **Cổng (Port `0–65535`)** | Tầng Transport — phân tách nhiều dịch vụ chạy đồng thời trên cùng một máy chủ | `:443` (HTTPS), `:5432` (PostgreSQL) |
+
+          **Ví dụ minh họa bộ 5 định danh của một kết nối TCP (5-tuple):**
+          - `(Protocol=TCP, SrcIP=192.168.1.10, SrcPort=54321, DstIP=93.184.216.34, DstPort=443)` — nhờ **5-tuple** này mà hàng nghìn tab trình duyệt trên cùng 1 máy client có thể kết nối tới cùng cổng `443` của cùng 1 server mà kernel vẫn định tuyến dữ liệu về đúng socket tiến trình.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trên máy chủ có nhiều dịch vụ web chạy sau một IP duy nhất tại cùng cổng `443`, tên miền còn đi vào **TLS SNI (Server Name Indication)** và **HTTP `Host` header** để reverse proxy (Nginx/Envoy) biết chuyển tiếp về đúng backend nào sau khi kết nối IP:Port đã thiết lập.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một yêu cầu mạng bị chậm, bạn sẽ tách ảnh hưởng của DNS, định tuyến, độ trễ và băng thông bằng cách nào?"
+        knowledge: "Phân rã tổng thời gian phản hồi mạng thành từng chặng độc lập: thời gian phân giải DNS (lookup), RTT bắt tay TCP/TLS, số bước nhảy định tuyến (traceroute/MTR), độ trễ truyền dẫn so với thời gian truyền tải dữ liệu phụ thuộc băng thông (kích thước tải trên thông lượng khả dụng) và thời gian xử lý tại máy chủ đích."
+        answer: |
+          Để chẩn đoán một yêu cầu mạng bị chậm, ta tách tổng thời gian thành từng chặng độc lập bằng công cụ đo phân rã (`curl -w`, `dig`, `mtr`/`traceroute`): **thời gian phân giải DNS**, **RTT bắt tay TCP/TLS**, **số bước nhảy & mất gói định tuyến**, **thời gian truyền tải theo băng thông**, và **thời gian xử lý của server**.
+
+          **Công thức phân rã và công cụ cô lập từng nút thắt:**
+          1. **DNS Lookup (`time_namelookup`):** Đo bằng `dig` hoặc `curl -w`. Nếu chậm bất thường (> 50–100ms), kiểm tra DNS server nội bộ, cache TTL hoặc cấu hình `ndots:5` trong Kubernetes khiến mỗi tên miền bị thử nối nhiều search domain thừa!
+          2. **RTT & Định tuyến (`time_connect` - `time_namelookup`):** Đo độ trễ 1 vòng khứ hồi TCP SYN/SYN-ACK; dùng `mtr` / `traceroute` xem có đi đường vòng xuyên lục địa hay bị rớt gói ở một hop nào không.
+          3. **TLS Handshake (`time_appconnect` - `time_connect`):** Tốn thêm `1–2 RTT` tùy TLS 1.3 vs 1.2 (và có dùng TLS Session Resumption hay không).
+          4. **Xử lý Server (TTFB = `time_starttransfer` - `time_pretransfer`):** Khoảng chờ từ lúc gửi xong HTTP request tới khi nhận byte phản hồi đầu tiên -> phản ánh tốc độ code/DB ở server.
+          5. **Truyền tải dữ liệu theo băng thông (`time_total` - `time_starttransfer`):** Bằng `Payload_Size / Available_Bandwidth` — chỉ lớn khi payload nặng (MB/GB) hoặc băng thông nghẽn.
+
+          **Ví dụ minh họa lệnh `curl` tách ngay các mốc thời gian:**
+          ```bash
+          curl -o /dev/null -s -w "dns=%{time_namelookup}s tcp=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s total=%{time_total}s\n" https://example.com
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu `ttfb` thấp nhưng `time_total` cao khi tải file lớn, vấn đề nằm ở **băng thông / kích thước payload / TCP window**; ngược lại nếu payload nhỏ xíu mà `time_total` cao do có 20 lệnh gọi tuần tự, vấn đề nằm ở **RTT × số lượt khứ hồi** hoặc server xử lý chậm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích TCP sử dụng xác nhận, truyền lại và kiểm soát luồng để tạo kênh truyền tin cậy như thế nào?"
+        knowledge: "TCP bảo đảm luồng byte có thứ tự và không mất mát trên tầng IP không tin cậy thông qua đánh số thứ tự (sequence number), gói xác nhận (ACK/SACK) kèm bộ đếm thời gian để truyền lại khi mất gói, kiểm soát luồng (flow control bằng cửa sổ nhận rwnd chống tràn bộ đệm bên nhận) và kiểm soát tắc nghẽn (cwnd thích ứng dung lượng mạng)."
+        answer: |
+          **TCP** xây dựng kênh truyền byte **tin cậy và đúng thứ tự** trên tầng IP không tin cậy bằng bốn cơ chế phối hợp: **đánh số thứ tự (`Sequence Number`)**, **xác nhận & truyền lại (`ACK`/`SACK` + timeout)**, **kiểm soát luồng (`rwnd`)** và **kiểm soát tắc nghẽn (`cwnd`)**.
+
+          **Bốn trụ cột giúp TCP tin cậy và ổn định:**
+          - **Sequence Number & Reordering:** Mỗi byte được đánh số thứ tự; phía nhận dùng số này để sắp xếp lại các segment đến sai thứ tự và loại bỏ gói trùng lặp.
+          - **ACK / SACK & Retransmission:** Phía nhận gửi `ACK` xác nhận đã nhận đủ tới byte `X` (hoặc `SACK` báo chính xác các khối không liên tiếp đã nhận). Nếu hết `RTO` (Retransmission Timeout) hoặc nhận 3 `Dup-ACK` (Fast Retransmit), phía gửi truyền lại gói bị mất.
+          - **Flow Control (`rwnd` - Receive Window):** Phía nhận quảng bá dung lượng bộ đệm còn trống trong header TCP để phía gửi không đẩy nhanh quá làm tràn bộ nhớ bên nhận (cơ sở mạng của backpressure!).
+          - **Congestion Control (`cwnd` - Congestion Window):** Phía gửi tự giới hạn số byte đang bay trên đường truyền (`min(cwnd, rwnd)`) thông qua Slow Start, Congestion Avoidance và giảm tốc khi phát hiện mất gói/ECN để không làm sập router mạng.
+
+          **Ví dụ minh họa (`rwnd` vs `cwnd`):**
+          - Ngay cả khi bên nhận khỏe (bộ đệm `rwnd = 1 MB`), nếu mạng trục đang nghẽn chỉ cho phép `cwnd = 64 KB`, bên gửi chỉ được đẩy tối đa **`min(64 KB, 1 MB) = 64 KB`** chưa ACK trên mạng cùng lúc.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Hay bị hỏi phân biệt **Flow Control** (bảo vệ **bên nhận** chậm thông qua `rwnd`) với **Congestion Control** (bảo vệ **hạ tầng mạng** ở giữa thông qua `cwnd`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ so sánh TCP và UDP khi thiết kế ứng dụng ưu tiên độ trễ hoặc độ tin cậy ra sao?"
+        knowledge: "So sánh đánh đổi giữa độ tin cậy tích hợp và độ trễ đuôi: TCP thiết lập kết nối, bảo đảm đủ gói theo đúng thứ tự nhưng dễ gặp nghẽn đầu hàng (head-of-line blocking) khi mất một gói làm trễ các gói sau; UDP truyền từng gói độc lập không bắt tay hay truyền lại tự động, phù hợp cho thời gian thực (VoIP, game, DNS, nền tảng của QUIC) khi ứng dụng tự xử lý mất gói hoặc chấp nhận bỏ qua gói cũ."
+        answer: |
+          **TCP** thiết lập kết nối, bảo đảm đủ dữ liệu theo đúng thứ tự nhưng dễ bị **nghẽn đầu hàng (Head-of-Line Blocking)** khi mất gói, còn **UDP** gửi từng datagram độc lập **không bắt tay, không truyền lại tự động**, giúp tối ưu **độ trễ thấp** cho thời gian thực khi ứng dụng chấp nhận mất gói cũ hoặc tự xử lý độ tin cậy (như QUIC).
+
+          **Bảng so sánh TCP vs UDP:**
+
+          | Tiêu chí | TCP | UDP |
+          | --- | --- | --- |
+          | **Thiết lập kết nối** | Có bắt tay 3 bước (`1 RTT` trước khi gửi dữ liệu; +TLS thêm RTT) | **Không kết nối** (gửi gói ngay ở 0 RTT) |
+          | **Mô hình dữ liệu** | Luồng byte liên tục (cần tự framing) | Từng gói **Datagram** giữ nguyên ranh giới thông điệp |
+          | **Độ tin cậy & Thứ tự** | Tự động ACK, truyền lại và xếp lại đúng thứ tự | Best-effort (có thể mất, trùng, đảo thứ tự) |
+          | **Head-of-Line Blocking** | **Có:** mất 1 gói làm toàn bộ các gói đến sau phải chờ truyền lại | **Không:** gói sau không bị chặn bởi gói trước bị mất |
+          | **Use case phù hợp** | HTTP/1.1-2, REST, DB, chuyển tệp, giao dịch cần toàn vẹn | VoIP, livestream, game multiplayer thời gian thực, DNS, **QUIC (HTTP/3)** |
+
+          **Ví dụ tình huống:**
+          - Trong cuộc gọi video hoặc game bắn súng: nếu gói khung hình ở giây `10.1` bị mất trên mạng, chờ TCP truyền lại mất `150ms` sẽ làm cả video khựng cứng; dùng **UDP** cho phép bỏ qua khung hình cũ đó và hiển thị ngay khung hình mới ở giây `10.2`!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **QUIC (nền tảng của HTTP/3)** chạy trên **UDP** nhưng tự cài đặt cơ chế mã hóa TLS 1.3, kiểm soát tắc nghẽn và truyền lại độc lập theo từng **stream** riêng rẽ — nhờ vậy khắc phục triệt để lỗi *TCP Head-of-Line Blocking* giữa các request ghép kênh trong HTTP/2!
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Ảo hóa và container"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vai trò của hypervisor trong việc ảo hóa CPU, bộ nhớ và thiết bị như thế nào?"
+        knowledge: "Hypervisor (Type 1 hoặc Type 2) đóng vai trò lớp điều phối phần cứng cho nhiều máy ảo độc lập: dùng hỗ trợ ảo hóa phần cứng (như Intel VT-x/AMD-V) để lập lịch vCPU và bẫy lệnh nhạy cảm; quản lý ánh xạ địa chỉ ảo khách sang vật lý khách rồi sang vật lý thật (EPT/NPT); và mô phỏng hoặc chuyển tiếp thiết bị I/O (paravirtualization/virtio, SR-IOV)."
+        answer: |
+          **Hypervisor** (Type 1 bare-metal như KVM/ESXi hoặc Type 2 trên OS chủ) điều phối phần cứng vật lý cho nhiều máy ảo độc lập bằng cách dùng **hỗ trợ ảo hóa phần cứng CPU (VT-x/AMD-V)** để chạy vCPU an toàn, **dịch địa chỉ hai tầng (EPT/NPT)** cho RAM, và **paravirtualization (`virtio`) / pass-through (`SR-IOV`)** cho thiết bị I/O.
+
+          **Cơ chế ảo hóa ba trụ cột phần cứng:**
+          - **Ảo hóa CPU:** Tập lệnh hỗ trợ phần cứng (Intel VT-x / AMD-V) bổ sung chế độ *VMX root* (hypervisor) và *VMX non-root* (OS khách). Phần lớn lệnh thông thường của VM chạy trực tiếp trên CPU vật lý ở tốc độ gốc; chỉ khi OS khách chạm lệnh nhạy cảm (như sửa bảng trang, I/O, ngắt), CPU tự động kích hoạt **VM-Exit** chuyển quyền cho Hypervisor xử lý rồi **VM-Entry** quay lại VM.
+          - **Ảo hóa Bộ nhớ:** Vì OS khách có bảng trang riêng (`Guest Virtual -> Guest Physical`), Hypervisor kết hợp phần cứng **EPT / NPT (Extended/Nested Page Tables)** để dịch tiếp `Guest Physical -> Host Physical` hoàn toàn bằng phần cứng MMU, giảm mạnh chi phí bẫy vào hypervisor.
+          - **Ảo hóa Thiết bị I/O:** Thay vì mô phỏng chậm chạp phần cứng cũ (như card mạng E1000), OS khách dùng driver **paravirtualized (`virtio-net`, `virtio-blk`)** chia sẻ ring buffer trực tiếp với Hypervisor, hoặc **SR-IOV** cấp thẳng một Virtual Function phần cứng của NIC/NVMe vào cho VM.
+
+          **Ví dụ minh họa (`KVM + QEMU` trên Linux):**
+          - Mỗi VM chạy như một tiến trình QEMU trên host, trong đó mỗi vCPU tương ứng một OS thread được nhân KVM lập lịch trực tiếp lên lõi CPU vật lý thông qua `/dev/kvm`.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong môi trường đám mây, cần tránh **CPU Steal Time (`%st` trong `top`)**: chỉ số này cao chứng tỏ vCPU của VM bạn đang sẵn sàng chạy nhưng phải đứng chờ Hypervisor cấp lõi vật lý do máy chủ vật lý đang bị *overcommit* quá nhiều VM hàng xóm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt máy ảo và container về kernel, mức cách ly và chi phí vận hành ra sao?"
+        knowledge: "Máy ảo chạy một hệ điều hành khách hoàn chỉnh kèm nhân riêng trên phần cứng ảo hóa, cho mức cô lập bảo mật mạnh nhưng tốn bộ nhớ nền, thời gian khởi động chậm và dung lượng ảnh lớn. Container chia sẻ chung nhân hệ điều hành máy chủ và chạy như tiến trình được cô lập, nên nhẹ và khởi động nhanh hơn nhưng biên giới bảo mật phụ thuộc vào nhân dùng chung."
+        answer: |
+          **Máy ảo (VM)** chạy một **hệ điều hành khách hoàn chỉnh kèm nhân (kernel) riêng** trên phần cứng ảo hóa nên cô lập bảo mật rất mạnh nhưng nặng và khởi động chậm, còn **Container** **chia sẻ chung nhân OS máy chủ** dưới dạng tiến trình được cách ly, nên siêu nhẹ và khởi động trong mili-giây nhưng biên giới bảo mật phụ thuộc vào nhân dùng chung.
+
+          **Bảng so sánh Máy ảo (VM) vs Container:**
+
+          | Tiêu chí | Máy ảo (Virtual Machine) | Container (Docker / OCI) |
+          | --- | --- | --- |
+          | **Kiến trúc nhân (Kernel)** | Mỗi VM có **Guest Kernel riêng** | **Chia sẻ chung Host Kernel** |
+          | **Mức cô lập bảo mật** | Rất cao (ranh giới phần cứng Hypervisor VT-x/EPT) | Trung bình–Cao (dựa vào Namespace, Cgroup, Seccomp trên cùng kernel) |
+          | **Dung lượng & RAM nền** | Hàng GB image + RAM chạy cả OS khách | Vài MB–trăm MB (chỉ chứa app & thư viện user-space) |
+          | **Thời gian khởi động** | Chục giây đến vài phút (boot BIOS/kernel) | Vài chục mili-giây đến dưới 1 giây (chỉ tạo tiến trình) |
+          | **Chạy khác OS (vd: Windows trên Linux)** | **Được** (ảo hóa phần cứng đầy đủ) | **Không** (Linux container đòi hỏi Linux kernel; Docker Desktop phải chạy qua một Linux VM ngầm) |
+
+          **Ví dụ tình huống chọn lựa:**
+          - Hạ tầng **Multi-tenant chạy mã không tin cậy** (như cloud serverless chạy code của nhiều khách hàng khác nhau) thường dùng **MicroVM (Firecracker / Kata Containers)** để kết hợp tốc độ khởi động gần container với biên cô lập phần cứng của VM!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Container **không phải là một chiếc máy ảo thu nhỏ**: mọi system call bên trong container đều đi thẳng vào **Host Kernel** — nếu nhân máy chủ có lỗ hổng leo thang đặc quyền (kernel exploit), kẻ tấn công có thể thoát khỏi container (*container escape*) nếu không bật thêm Seccomp, AppArmor/SELinux và chạy non-root.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ mô tả vai trò của namespace và cgroup đối với khả năng cách ly và giới hạn tài nguyên container như thế nào?"
+        knowledge: "Container Linux dựa trên hai cơ chế nhân cốt lõi: namespaces tạo góc nhìn cô lập về tài nguyên hệ thống cho tiến trình (PID, NET, MNT, UTS, IPC, USER) khiến tiến trình thấy như đang chạy trên máy riêng; cgroups (control groups) đo đếm và áp đặt hạn mức tiêu thụ tài nguyên vật lý (CPU quota, memory limit, blkio) để ngăn một container chiếm hết tài nguyên máy chủ."
+        answer: |
+          Container Linux được dựng trên hai trụ cột nhân: **Namespaces** tạo **góc nhìn cô lập** về tài nguyên hệ thống (tiến trình, mạng, mount, hostname) khiến tiến trình tưởng đang chạy trên máy riêng, còn **Cgroups (Control Groups)** **đo đếm và áp trần tiêu thụ tài nguyên vật lý** (CPU, RAM, I/O) để chống một container nuốt hết tài nguyên máy chủ.
+
+          **Phân tách vai trò hai cơ chế cốt lõi:**
+          - **Namespaces (Cô lập tầm nhìn — *What you can see*):**
+            - `PID`: Tiến trình chính trong container có `PID = 1`, không nhìn thấy tiến trình của host hay container khác.
+            - `NET`: Giao diện mạng, địa chỉ IP, bảng định tuyến và dải cổng riêng (ví dụ 2 container cùng lắng nghe cổng `8080` không đụng độ).
+            - `MNT`: Hệ thống tệp gốc (`/`) tách biệt qua OverlayFS / `pivot_root`.
+            - `UTS`, `IPC`, `USER`: Cô lập hostname, vùng IPC và ánh xạ UID/GID (cho phép `root` trong container ánh xạ ra user thường bên ngoài host).
+          - **Cgroups (Giới hạn mức dùng — *How much you can use*):**
+            - `memory.max`: Giới hạn RAM tối đa; nếu vượt quá, nhân kích hoạt **OOM Killer** kết thúc riêng tiến trình trong container đó thay vì làm sập cả node.
+            - `cpu.max` (CFS quota/period): Giới hạn phần trăm CPU tối đa; nếu vượt quá trong chu kỳ (thường 100ms), container bị **CPU throttling** cho tới chu kỳ kế tiếp.
+
+          **Ví dụ minh họa (`docker run --cpus=1.5 --memory=512m ...`):**
+          - Docker cấu hình cgroup giới hạn CPU quota `150ms` mỗi `100ms` (tối đa 1.5 core) và trần RAM `512 MB`, đồng thời tạo bộ namespaces `PID/NET/MNT/IPC/UTS` riêng cho tiến trình container.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Một bẫy kinh điển với Java/Node cũ trong container: nếu runtime đọc `/proc/cpuinfo` hoặc `/proc/meminfo` (thông số **cả máy chủ vật lý**) thay vì đọc giới hạn từ **Cgroup (`/sys/fs/cgroup/...`)**, JVM sẽ cấp phát Heap quá lớn so với `memory.max` và bị **OOMKilled (exit code 137)** ngay khi tải tăng! (JVM hiện đại từ Java 11+ đã hỗ trợ đọc cgroup mặc định qua `UseContainerSupport`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một container chạy tốt ở máy cá nhân nhưng thất bại khi triển khai, bạn sẽ kiểm tra những khác biệt môi trường nào?"
+        knowledge: "Kiểm tra các yếu tố nằm ngoài phạm vi đóng gói của container image: kiến trúc CPU đích (arm64 so với amd64), phiên bản và tính năng nhân Linux dùng chung, giới hạn tài nguyên cgroup (OOMKill do RAM thấp, CPU throttling), cấu hình mạng/DNS/tường lửa/volume mount thực tế, biến môi trường/bí mật và quyền người dùng chạy container (rootless, read-only filesystem)."
+        answer: |
+          Container image chỉ đóng gói **tầng user-space (mã ứng dụng, thư viện và cấu hình mặc định)** chứ **không đóng gói phần cứng, nhân Linux hay tài nguyên vận hành**, nên khi chạy tốt ở máy cá nhân mà lỗi trên server ta phải kiểm tra **kiến trúc CPU, giới hạn Cgroup, mạng/DNS, quyền bảo mật và cấu hình môi trường thực tế**.
+
+          **Checklist 6 điểm khác biệt môi trường cần kiểm tra:**
+          1. **Kiến trúc CPU (`arm64` vs `amd64`):** Build image trên máy Mac Apple Silicon (`arm64`) rồi đẩy lên server Linux `x86_64` gây lỗi `exec format error`.
+          2. **Giới hạn Cgroup (RAM & CPU):** Máy dev có 16–32 GB RAM, nhưng production đặt `memory limit = 512 MB` -> app bị **OOMKill (exit code 137)** hoặc bị **CPU throttling** nặng do thread pool/GC khởi tạo quá nhiều so với quota.
+          3. **Host Kernel & Filesystem:** Phiên bản nhân Linux khác nhau (thiếu syscall mới như `io_uring`, khác kernel parameter `ulimit`/`somaxconn`), hoặc production bật **read-only root filesystem** khiến app ghi file log/temp vào `/app` bị `Permission denied`.
+          4. **Quyền User (Rootless / Non-root UID):** Ở máy dev container chạy `root`, lên Kubernetes production bị `SecurityContext` ép chạy UID `1000` không có quyền mở cổng `< 1024` (như cổng 80) hoặc không đọc được volume mount.
+          5. **Mạng, DNS & Firewall:** Khác tên service DNS nội bộ (`localhost` ở dev vs tên service trong Docker/K8s), thiếu CA certificate nội bộ, hoặc proxy/Security Group chặn outbound.
+          6. **Biến môi trường, Secrets & Volume Mount:** Thiếu env var, lệch line ending (`CRLF` từ Windows trong entrypoint `.sh`), hoặc mount volume đè mất thư mục có sẵn trong image.
+
+          **Ví dụ minh họa chẩn đoán nhanh:**
+          ```bash
+          kubectl describe pod <pod>   # xem Last State: Reason: OOMKilled (Exit Code 137) hay CreateContainerError
+          docker inspect <container>   # kiểm tra Architecture, Env, Mounts, SecurityOpt
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Lỗi `Exit Code 137` (`128 + 9 SIGKILL`) hầu như luôn là dấu hiệu của **OOMKilled bởi cgroup** (hoặc bị orchestrator kill cưỡng bức), còn `Exit Code 139` (`128 + 11`) là `SIGSEGV` — đọc đúng mã thoát giúp khoanh vùng sự cố cực nhanh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Hệ phân tán và điều tra hiệu năng tổng thể"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao trong hệ phân tán lỗi mạng và lỗi máy thành phần phải được xem là tình huống bình thường như thế nào?"
+        knowledge: "Khi mở rộng ra hàng chục hoặc hàng nghìn nút qua mạng không tin cậy, xác suất có ít nhất một nút hoặc đường truyền gặp sự cố tại một thời điểm tiến gần tới chắc chắn. Hệ phân tán tồn tại trạng thái lỗi cục bộ (partial failure) nơi nút gọi không thể phân biệt nút nhận đã chết, mạng bị đứt hay phản hồi chỉ đang đến chậm, buộc thiết kế phải có khả năng chịu lỗi ngay từ đầu."
+        answer: |
+          Trong một hệ phân tán có hàng chục đến hàng nghìn nút giao tiếp qua mạng không tin cậy, xác suất có ít nhất một máy hoặc đường truyền trục trặc tại một thời điểm tiến gần tới **100%**, tạo ra trạng thái **lỗi cục bộ (partial failure)** buộc kiến trúc phải coi lỗi là điều bình thường và thiết kế khả năng chịu lỗi ngay từ đầu.
+
+          **Bản chất khác biệt giữa máy đơn và hệ phân tán:**
+          - **Trên máy đơn (Single node):** Lỗi phần cứng (mất điện, lỗi RAM) thường làm toàn bộ tiến trình chết hẳn (*fail-stop* toàn phần — hoặc chạy đúng hoàn toàn hoặc dừng hẳn).
+          - **Trên hệ phân tán (Partial failure):** Một số nút vẫn khỏe trong khi nút khác chết, hoặc liên kết mạng bị đứt/chậm (**asynchronous network**). Bên gọi gửi yêu cầu đi rồi không nhận được hồi âm sẽ **không thể phân biệt được** giữa: (1) nút đích đã chết trước khi nhận, (2) nút đích đã xử lý xong nhưng gói trả về bị mất, hay (3) nút đích/mạng chỉ đang bị trễ (GC pause dài, nghẽn switch).
+
+          **Ví dụ minh họa tính xác suất (Toán học hệ lớn):**
+          - Giả sử mỗi máy chủ có độ tin cậy `99.9%` trong một ngày (`0.1%` xác suất gặp sự cố). Nếu hệ thống có `1.000` máy chủ độc lập, xác suất **cả 1.000 máy đều không lỗi trong ngày** là `0.999^1000 ≈ 36.8%` -> tức **`~63.2%` khả năng có ít nhất 1 máy gặp lỗi mỗi ngày**!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Chính vì *partial failure* là tất yếu, mọi giao tiếp giữa các dịch vụ bắt buộc phải có **timeout hữu hạn**, **retry có backoff + jitter + idempotency**, **circuit breaker** và **cơ chế đồng thuận / heartbeat có lease** thay vì giả định mạng tin cậy (Fallacies of Distributed Computing).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi các máy có đồng hồ không đồng bộ, bạn sẽ xác định thứ tự sự kiện và xử lý dấu thời gian bằng cách nào?"
+        knowledge: "Đồng hồ vật lý (wall-clock) giữa các máy luôn có độ trôi và NTP có thể nhảy giật lùi, nên không thể dùng dấu thời gian đơn thuần để suy luận quan hệ nhân quả. Cần phân biệt đồng hồ đơn điệu (monotonic clock) để đo khoảng thời gian cục bộ với đồng hồ logic (Lamport timestamps, Vector Clocks) hoặc mô hình đồng bộ có giới hạn sai số để xác định thứ tự sự kiện phân tán."
+        answer: |
+          Do **đồng hồ vật lý (wall-clock)** giữa các máy luôn bị trôi lệch và **NTP có thể nhảy giật lùi**, không thể tin tưởng dấu thời gian vật lý đơn thuần để suy luận thứ tự nhân quả; ta phải dùng **Monotonic Clock** để đo khoảng thời gian cục bộ và **Logical Clocks (Lamport / Vector Clocks)** (hoặc cơ chế đồng bộ giới hạn sai số như TrueTime) để xác định thứ tự sự kiện phân tán.
+
+          **Phân biệt các loại đồng hồ và ứng dụng:**
+          - **Wall-Clock (`System.currentTimeMillis()`, `CLOCK_REALTIME`):** Trả về giờ lịch hiện tại để hiển thị log/UTC timestamp, nhưng có thể bị NTP chỉnh nhảy tiến hoặc **nhảy lùi** -> tuyệt đối không dùng để tính `elapsed = end - start` hay hết hạn timeout (dễ ra số âm!).
+          - **Monotonic Clock (`System.nanoTime()`, `CLOCK_MONOTONIC`):** Chỉ tăng đều theo thời gian trôi trên **cùng một máy**, miễn nhiễm với việc NTP chỉnh giờ -> chuẩn để đo độ trễ và timeout cục bộ (nhưng vô nghĩa khi so sánh giữa hai máy khác nhau!).
+          - **Logical Clocks (Lamport Timestamps & Vector Clocks):** Theo dõi quan hệ **happened-before (`A -> B`)** dựa trên chuỗi truyền thông điệp chứ không cần đồng hồ vật lý đồng bộ:
+            - *Lamport Clock:* Nếu `A -> B` thì `L(A) < L(B)`, nhưng chiều ngược lại không suy ra được nhân quả (không phân biệt được `A -> B` với hai sự kiện đồng thời *concurrent*).
+            - *Vector Clock:* Lưu vector bộ đếm của mọi nút, phân biệt chính xác cả quan hệ nhân quả lẫn hai sự kiện xảy ra đồng thời (**xung đột cần hòa giải** như trong Dynamo/CRDT).
+
+          **Ví dụ minh họa (`Last-Write-Wins` sai lầm bằng wall-clock):**
+          - Máy A (đồng hồ chạy nhanh 200ms) ghi `x = 1` lúc `12:00:00.250`. Sau đó Máy B nhận được thông báo từ A và ghi đè `x = 2`, nhưng đồng hồ Máy B chạy chậm nên gắn timestamp `12:00:00.100`. Nếu hệ thống chọn bản ghi có wall-clock lớn hơn, `x = 1` sẽ **đè ngược lại `x = 2`** gây mất dữ liệu!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Khi câu hỏi chạm tới hệ CSDL phân tán toàn cầu như Google Spanner: nó dùng **TrueTime (GPS + đồng hồ nguyên tử)** để giữ sai số đồng hồ bị kẹp trong khoảng `[earliest, latest]` nhỏ (~vài ms) rồi **chờ qua khoảng bất định (`commit wait`)** để bảo đảm thứ tự thời gian thực cho giao dịch *External Consistency*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân tích nguy cơ thực hiện trùng thao tác khi ứng dụng tự động thử lại yêu cầu mạng như thế nào?"
+        knowledge: "Trong mạng không chắc chắn, phản hồi bị mất khiến client thử lại một yêu cầu thực chất đã được server xử lý, dễ gây trừ tiền hai lần hoặc tạo bản ghi trùng. Cần nắm ba ngữ nghĩa chuyển giao (at-most-once, at-least-once, exactly-once đạt được qua at-least-once kết hợp tính lũy đẳng), dùng idempotency key và chiến lược exponential backoff kèm jitter tránh bão thử lại."
+        answer: |
+          Khi mạng không chắc chắn khiến gói phản hồi bị mất, cơ chế tự động thử lại (**retry**) biến giao nhận thành **at-least-once** — làm tăng nguy cơ thực hiện trùng giao dịch (trừ tiền 2 lần, tạo đơn kép) và gây **bão thử lại (retry storm)**; giải pháp chuẩn là kết hợp **Idempotency Key** ở server với **Exponential Backoff + Jitter** ở client.
+
+          **Ba ngữ nghĩa chuyển giao (Delivery Semantics) và giải pháp:**
+          - **At-most-once:** Gửi một lần không retry -> không bao giờ trùng, nhưng có thể mất yêu cầu khi mạng rớt.
+          - **At-least-once:** Có retry khi timeout/lỗi tạm thời -> không mất yêu cầu, nhưng có thể gửi trùng lặp khi phản hồi bị mất hoặc xử lý chậm.
+          - **Effectively-once (Xử lý đúng 1 lần về mặt nghiệp vụ):** Trong mạng bất đồng bộ không thể có *exactly-once delivery* thuần túy ở tầng vận chuyển, mà đạt được bằng **`At-least-once` + `Idempotency` (tính lũy đẳng) ở đầu nhận**.
+
+          **Quy trình thiết kế chống trùng & chống bão retry:**
+          1. Client gắn một `Idempotency-Key` duy nhất cho giao dịch (giữ cố định qua mọi lần retry).
+          2. Server lưu `Idempotency-Key` + kết quả trong cùng giao dịch nguyên tử / ràng buộc `UNIQUE` -> nếu nhận lại key cũ thì trả về ngay kết quả cũ mà không chạy lại nghiệp vụ.
+          3. Client chỉ retry các lỗi tạm thời (timeout, 503) với **Exponential Backoff + Jitter** và đặt trần `maxAttempts` + Circuit Breaker để tránh nhân tải lên hàng chục lần khi server đang quá tải (*retry amplification*).
+
+          **Ví dụ minh họa (`Idempotency-Key` trong HTTP API):**
+          ```http
+          POST /v1/payments
+          Idempotency-Key: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nếu có nhiều tầng dịch vụ nối tiếp nhau (`Gateway -> Service A -> Service B -> Service C`), **mỗi tầng đều retry 3 lần** sẽ tạo hiệu ứng khuếch đại **`3 × 3 × 3 = 27` lần tải** tới Service C! Khuyến nghị chỉ retry tại **một tầng phù hợp nhất** (hoặc kèm tổng *retry budget* / *deadline propagation*).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ so sánh các mức nhất quán dữ liệu khi sao chép trạng thái giữa nhiều nút như thế nào?"
+        knowledge: "Đặt các mô hình nhất quán trên phổ đánh đổi giữa độ dễ lập trình và hiệu năng/độ trễ: từ nhất quán mạnh (linearizability - mọi đọc đều thấy bản ghi mới nhất toàn cục, tốn đồng thuận hoặc khóa), nhất quán tuần tự, nhất quán nhân quả hoặc read-your-writes theo phiên, đến nhất quán cuối cùng (eventual consistency - chấp nhận đọc dữ liệu cũ tạm thời để đổi lấy độ trễ thấp và khả dụng cao)."
+        answer: |
+          Khi sao chép dữ liệu trên nhiều nút, các mô hình nhất quán tạo thành một **phổ đánh đổi giữa tính đúng đắn trực quan với độ trễ và khả năng mở rộng**: từ **Linearizability** (nhất quán mạnh nhất), **Sequential / Causal Consistency** đến **Eventual Consistency** (nhất quán cuối cùng).
+
+          **Bảng so sánh các mức nhất quán dữ liệu phổ biến:**
+
+          | Mức nhất quán | Bảo đảm cho ứng dụng | Chi phí & Độ trễ |
+          | --- | --- | --- |
+          | **Linearizability (Strong)** | Như chỉ có **1 bản sao duy nhất**: ngay khi ghi xong, mọi đọc sau đó trên mọi nút đều thấy giá trị mới nhất | Cao nhất: cần đồng thuận (Raft/Paxos) hoặc quorum chặt, tăng độ trễ theo RTT liên nút |
+          | **Sequential Consistency** | Mọi nút thấy cùng một thứ tự các phép ghi, nhưng không bắt buộc khớp thời gian thực toàn cục | Trung bình-Cao |
+          | **Causal / Session (`Read-your-writes`)** | Giữ đúng thứ tự nhân quả (câu trả lời luôn thấy sau câu hỏi) và người dùng luôn đọc thấy dữ liệu chính mình vừa ghi | Trung bình: thường gắn với version vector hoặc sticky/primary read theo phiên |
+          | **Eventual Consistency** | Nếu ngừng ghi, sau một khoảng thời gian mọi bản sao sẽ hội tụ về cùng giá trị; tạm thời có thể đọc dữ liệu cũ (*stale read*) | Thấp nhất: đọc cục bộ cực nhanh, khả dụng cao ngay cả khi rớt mạng |
+
+          **Ví dụ minh họa chọn mức phù hợp:**
+          - **Số dư ví điện tử / khóa phân tán (Distributed Lock):** Bắt buộc **Linearizability** (dùng Raft/etcd/ZooKeeper hoặc single-leader synchronous quorum) để không bao giờ hai nút cùng giữ một khóa.
+          - **Bộ đếm lượt thích (Likes) hoặc bảng tin mạng xã hội:** Chọn **Eventual Consistency** (hoặc **Read-your-writes** cho chính tác giả bài đăng) để đạt độ trễ vài mili-giây trên toàn cầu.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Rất dễ nhầm **Linearizability** (mô hình nhất quán trên *một đối tượng đơn lẻ* theo thời gian thực trong hệ phân tán) với **Serializability** (mức cô lập của *giao dịch nhiều bước trên nhiều đối tượng* trong CSDL); kết hợp cả hai ta có **Strict Serializability**. 
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi thiết kế một dịch vụ nhiều nút, bạn sẽ cân nhắc đánh đổi giữa khả dụng, nhất quán và khả năng chịu phân hoạch ra sao?"
+        knowledge: "Vận dụng định lý CAP và mở rộng PACELC: vì phân hoạch mạng (P) không thể tránh khỏi trong hệ phân tán, khi xảy ra phân hoạch hệ thống buộc phải chọn hoặc giữ nhất quán tuyến tính (CP - từ chối phục vụ ở nhánh cô lập) hoặc giữ khả dụng (AP - cho phép trả lời dữ liệu có thể cũ và hòa giải xung đột sau); ngay cả khi không phân hoạch (E), vẫn phải cân nhắc đánh đổi giữa độ trễ (L) và tính nhất quán (C)."
+        answer: |
+          Theo **định lý CAP** và mô hình mở rộng **PACELC**, vì **phân hoạch mạng (`P`)** luôn có thể xảy ra trong hệ phân tán nên khi có `P` ta buộc phải chọn giữa **Nhất quán tuyến tính (`CP`)** hoặc **Khả dụng (`AP`)**; ngay cả khi mạng bình thường (`Else`), vẫn phải đánh đổi giữa **Độ trễ (`L`)** và **Nhất quán (`C`)**.
+
+          **Phân tích mô hình CAP và PACELC khi thiết kế dịch vụ nhiều nút:**
+          - **CAP Theorem (Khi có Partition `P`):**
+            - **Chọn `CP` (Consistency over Availability):** Các nút ở nhánh thiểu số bị cô lập từ chối phục vụ ghi (và đọc tuyến tính) để tránh *split-brain* gây sai lệch dữ liệu (ví dụ: `etcd`, `ZooKeeper`, hệ thống thanh toán/đăng ký leader).
+            - **Chọn `AP` (Availability over Consistency):** Mọi nhánh vẫn nhận đọc/ghi cục bộ để giữ dịch vụ online 100%, chấp nhận trả dữ liệu hơi cũ và dùng cơ chế hòa giải xung đột sau khi mạng thông lại (như Last-Write-Wins, Vector Clocks, CRDTs — ví dụ giỏ hàng Dynamo, DNS).
+          - **PACELC (Mở rộng thực tế hơn CAP):**
+            - *If Partition (`P`), choose `A` or `C`; Else (`E`), choose `L` (Latency) or `C` (Consistency).*
+            - Lý giải vì sao ngay cả khi mạng không đứt, các hệ thống như Dynamo/Cassandra (`PA/EL`) chọn phản hồi ngay ở nút cục bộ (độ trễ thấp `L`) thay vì đợi xác nhận đa vùng (`PC/EC` như Spanner/CockroachDB).
+
+          **Ví dụ minh họa (Quorum `R + W > N`):**
+          - Với cụm `N = 3` bản sao: nếu chọn `W = 2, R = 2` (`2 + 2 > 3`), ta ưu tiên **Consistency** (đọc luôn giao với ít nhất 1 bản sao đã ghi mới nhất), nhưng nếu 2 nút rớt chỉ còn 1 nút thì không đủ quorum -> từ chối phục vụ (hành vi `CP`). Nếu chọn `W = 1, R = 1`, ta ưu tiên **Availability & Latency** nhưng có thể đọc dữ liệu cũ.
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - CAP **không** nói rằng *"hệ thống chọn 2 trong 3 giữa C, A, P"* theo nghĩa bạn có thể bỏ `P` để có cả `C` và `A`! Trong hệ phân tán qua mạng thực tế, **phân hoạch mạng (`P`) là sự cố vật lý không thể loại bỏ**, nên lựa chọn thực chất luôn là **`CP` hay `AP`** khi `P` xảy ra (và **`L` hay `C`** khi mạng ổn).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ điều tra một API phản hồi chậm bằng cách liên kết số liệu CPU, bộ nhớ, đĩa, mạng và lịch chạy luồng như thế nào?"
+        knowledge: "Áp dụng phương pháp điều tra có hệ thống (như USE Method - Utilization, Saturation, Errors kết hợp phân rã độ trễ theo dấu vết phân tán hoặc flame graph): tách biệt thời gian chờ nội bộ (CPU chạy, chờ khóa hoặc lập lịch luồng trong run-queue, GC/page fault do thiếu RAM, chờ I/O đĩa) với thời gian chờ I/O mạng ra phụ thuộc ngoài để định vị đúng tài nguyên bị bão hòa."
+        answer: |
+          Để điều tra một API chậm một cách có hệ thống, ta áp dụng **USE Method (Utilization, Saturation, Errors)** trên hạ tầng kết hợp **Distributed Tracing / Flame Graph** để tách rạch ròi độ trễ nằm ở **nội bộ tiến trình** (CPU, khóa, GC/page fault, hàng đợi thread, đĩa) hay **I/O mạng ra phụ thuộc ngoài**.
+
+          **Quy trình điều tra liên kết 5 lớp số liệu:**
+          1. **Phân rã độ trễ theo Tracing (Span Breakdown):** Xem thời gian nằm ở tầng Gateway, chính Service, hay downstream DB/API ngoài (`DNS/TCP/TLS/TTFB`). Nếu 90% nằm ở downstream, tập trung điều tra dịch vụ đích hoặc connection pool.
+          2. **Kiểm tra CPU & Lập lịch luồng (`mpstat`, `pidstat`, `vmstat`, Flame Graph):**
+             - *Utilization cao (~100% CPU):* Chụp CPU Flame Graph xem hàm nào đốt CPU (JSON parse, regex, vòng lặp, GC liên tục).
+             - *CPU thấp nhưng latency cao & `run-queue` dài / `context switch` cao / `blocked threads`:* Kiểm tra **tranh chấp khóa (`lock contention`)** hoặc **CPU throttling trong container (`nr_throttled`)** dù CPU host còn rảnh!
+          3. **Kiểm tra Bộ nhớ & GC (`free -m`, `vmstat si/so`, GC logs):** Xem có bị **Major Page Fault / Swap thrashing** hoặc **Stop-The-World GC pause** do thiếu RAM hay rò rỉ bộ nhớ không.
+          4. **Kiểm tra Đĩa & I/O (`iostat -xz`):** Theo dõi `%util`, `await` (độ trễ đĩa), `aqu-sz` (độ sâu hàng đợi) và `%iowait` để phát hiện nghẽn ghi log/DB cục bộ.
+          5. **Kiểm tra Mạng & Socket (`ss -s`, `netstat -s`, `nicstat`):** Kiểm tra `SYN backlog`, TCP retransmissions (mất gói gây nhảy `RTO`), cạn ephemeral ports hay `pendingAcquire` của HTTP/DB connection pool.
+
+          **Ví dụ tình huống liên kết đa chỉ số:**
+          - Thấy API chậm ngắt quãng mỗi 5 giây, `%CPU` thấp, `iowait` thấp, nhưng trong trace thấy mọi luồng dừng đồng loạt `400ms` và log GC báo `Allocation Failure` / `vmstat` báo `si/so > 0` -> nguyên nhân gốc là **JVM Heap thiếu RAM / bị OS đẩy trang sang Swap gây đóng băng toàn bộ luồng khi GC quét Heap**!
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tuyệt đối không chỉ nhìn mỗi chỉ số trung bình (`%CPU` trung bình 1 phút là 20%) rồi kết luận CPU ổn: một đợt **micro-burst** hoặc **CPU throttling theo cửa sổ 100ms của cgroup** vẫn đủ làm p99 latency vọt lên hàng trăm mili-giây dù trung bình 1 phút trông rất thấp!
+        readmeRelated:
+          anchorList: []

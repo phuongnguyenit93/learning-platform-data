@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Các chiều chất lượng cốt lõi và thiết kế mô-đun"
+    questions:
+      - index: 0
+        question: "Trong đánh giá chất lượng mã, ví dụ nào thể hiện tính đúng đắn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên biến mô tả đúng các khái niệm nghiệp vụ"
+            explanation: "Sai. Đặt tên biến rõ nghĩa thể hiện khả năng đọc (readability) và tính rõ ràng trong miền nghiệp vụ, chứ chưa chứng minh kết quả tính toán của hàm là đúng."
+          - id: "B"
+            answer: "Độ trễ API giảm sau khi thêm bộ nhớ đệm"
+            explanation: "Sai. Giảm độ trễ nhờ bộ nhớ đệm phản ánh chiều chất lượng hiệu năng (performance), không phải tính đúng đắn (correctness)."
+          - id: "C"
+            answer: "Hàm trả đúng kết quả ở các trường hợp biên"
+            explanation: "Đúng. Tính đúng đắn (correctness) đo mức độ mã nguồn thực thi chính xác theo đặc tả yêu cầu, đặc biệt tại các giá trị biên như rỗng, bằng 0, âm hoặc cận giới hạn."
+          - id: "D"
+            answer: "Số tệp mã giảm sau khi chia lại các module"
+            explanation: "Sai. Giảm số lượng tệp liên quan đến tổ chức cấu trúc module, không trực tiếp khẳng định hành vi xử lý của chương trình đúng theo yêu cầu."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Đổi biến x thành totalPrice với cùng giá trị, cải thiện trực tiếp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên mới bộc lộ ý nghĩa của giá trị đang giữ"
+            explanation: "Đúng. Đặt tên có chủ đích (`totalPrice`) giúp người đọc và người bảo trì nhận biết ngay vai trò nghiệp vụ của biến mà không cần dò ngược công thức gán giá trị."
+          - id: "B"
+            answer: "Ràng buộc nhập liệu được kiểm tra sớm hơn"
+            explanation: "Sai. Đổi tên biến không bổ sung câu lệnh kiểm tra dữ liệu đầu vào (validation) lúc chạy."
+          - id: "C"
+            answer: "Bộ nhớ của đối tượng được giải phóng sớm"
+            explanation: "Sai. Tên biến cục bộ sau khi biên dịch không làm thay đổi vòng đời bộ nhớ hay thời điểm thu gom rác (GC)."
+          - id: "D"
+            answer: "Thời gian tính giá trị được rút ngắn đáng kể"
+            explanation: "Sai. Tên định danh không ảnh hưởng đến độ phức tạp thuật toán hay tốc độ thực thi của CPU."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi đặt tên phương thức nghiệp vụ, tiêu chí nào cải thiện khả năng đọc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt tên ngắn nhất để giảm số ký tự"
+            explanation: "Sai. Tên quá ngắn hoặc viết tắt mơ hồ (như `calc()` hay `proc()`) buộc người đọc phải mở phần thân hàm mới hiểu được mục đích."
+          - id: "B"
+            answer: "Giữ tên trùng với tên kiểu trả về"
+            explanation: "Sai. Tên phương thức cần mô tả hành động hoặc kết quả nghiệp vụ (thường bắt đầu bằng động từ), chứ không phản ánh thuần túy kiểu dữ liệu trả về như `bigDecimal()`."
+          - id: "C"
+            answer: "Đưa hết tham số vào chuỗi tên hàm"
+            explanation: "Sai. Nhồi nhét toàn bộ tên tham số vào tên hàm làm tên dài dòng, cứng nhắc và dễ lỗi thời khi thay đổi chữ ký phương thức."
+          - id: "D"
+            answer: "Diễn đạt đúng mục đích trong miền nghiệp vụ"
+            explanation: "Đúng. Tên hàm dùng ngôn ngữ thống nhất (ubiquitous language) diễn đạt rõ hành động và kết quả nghiệp vụ (ví dụ `calculateShippingFee`) giúp mã tự giải thích."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Thay một quy tắc nghiệp vụ mà phải sửa nhiều lớp không liên quan báo hiệu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hệ thống đang sử dụng ít lớp trừu tượng"
+            explanation: "Sai. Vấn đề không nằm ở số lượng lớp trừu tượng nhiều hay ít một cách máy móc, mà ở việc logic của cùng một quy tắc đang bị phân tán và gắn chặt sai chỗ."
+          - id: "B"
+            answer: "Ứng dụng đã được kiểm thử đầy đủ hơn"
+            explanation: "Sai. Việc một thay đổi nhỏ lan tỏa sang nhiều lớp không liên quan thường làm tăng rủi ro lỗi và khiến bộ test khó bảo trì hơn, không phải dấu hiệu kiểm thử tốt."
+          - id: "C"
+            answer: "Bộ nhớ được chia sẻ giữa các thread tốt"
+            explanation: "Sai. Sự lan tỏa thay đổi giữa các lớp là đặc điểm về thiết kế phụ thuộc (coupling/cohesion), không liên quan đến đồng bộ bộ nhớ đa luồng."
+          - id: "D"
+            answer: "Mã khó bảo trì do phụ thuộc lan rộng"
+            explanation: "Đúng. Hiện tượng này (thường gọi là Shotgun Surgery hoặc high coupling) cho thấy logic nghiệp vụ bị rò rỉ hoặc nhân bản qua nhiều lớp không liên quan, làm giảm khả năng bảo trì."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một lớp vừa xử lý thanh toán vừa dựng giao diện thường vi phạm nguyên tắc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nguyên tắc chỉ nên dùng kiểu dữ liệu bất biến"
+            explanation: "Sai. Tính bất biến (immutability) áp dụng cho đối tượng giá trị/trạng thái, không phải nguyên tắc tách biệt tầng nghiệp vụ với tầng trình bày."
+          - id: "B"
+            answer: "Nguyên tắc luôn giảm tối đa số phương thức"
+            explanation: "Sai. Số lượng phương thức ít không đồng nghĩa với thiết kế tốt nếu một lớp đang ôm nhiều mối quan tâm khác nhau."
+          - id: "C"
+            answer: "Nguyên tắc một trách nhiệm chính cho lớp"
+            explanation: "Đúng. Theo Single Responsibility Principle (SRP) và tách biệt mối quan tâm (separation of concerns), lớp xử lý thanh toán và lớp hiển thị UI có hai lý do thay đổi hoàn toàn khác nhau nên cần tách riêng."
+          - id: "D"
+            answer: "Nguyên tắc tránh mọi constructor có tham số"
+            explanation: "Sai. Constructor có tham số lại là cách phổ biến để truyền dependency (Constructor Injection) giúp tách trách nhiệm rõ ràng hơn."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Tầng domain import lớp UI, còn UI lại import domain có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm ràng buộc kiểu dữ liệu lúc biên dịch"
+            explanation: "Sai. Vấn đề chính của phụ thuộc hai chiều không phải tăng cường an toàn kiểu, mà là phá vỡ ranh giới kiến trúc."
+          - id: "B"
+            answer: "Tăng khả năng tái sử dụng dịch vụ nghiệp vụ"
+            explanation: "Sai. Khi tầng domain phụ thuộc ngược vào lớp UI, ta không thể tái sử dụng domain cho batch job, CLI hay API khác mà không kéo theo UI."
+          - id: "C"
+            answer: "Tăng tính cô lập giữa tầng giao diện và lõi"
+            explanation: "Sai. Phụ thuộc chéo làm hai tầng gắn chặt vào nhau thay vì cô lập độc lập."
+          - id: "D"
+            answer: "Tạo chu trình phụ thuộc giữa các tầng"
+            explanation: "Đúng. Việc UI và domain cùng phụ thuộc lẫn nhau tạo ra vòng phụ thuộc (cyclic dependency), gây khó biên dịch tách module, khó kiểm thử độc lập và phá vỡ kiến trúc phân tầng."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Code Smell, Nợ kỹ thuật, Bảo mật và Hiệu năng"
+    questions:
+      - index: 0
+        question: "Một phương thức chứa nhiều nhánh và dài hàng trăm dòng thường có code smell nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Long Method: phương thức gánh quá nhiều bước"
+            explanation: "Đúng. `Long Method` xảy ra khi một hàm tích tụ quá nhiều bước xử lý và nhánh rẽ, khiến người đọc khó nắm bắt luồng chính và khó viết unit test cô lập từng phần."
+          - id: "B"
+            answer: "Data Clumps: nhiều nhóm tham số đi cùng"
+            explanation: "Sai. `Data Clumps` chỉ nhóm các trường dữ liệu luôn xuất hiện cùng nhau ở nhiều nơi (như `city`, `street`, `zip`) nhưng chưa được gom thành một đối tượng riêng."
+          - id: "C"
+            answer: "Lazy Class: lớp có rất ít trách nhiệm"
+            explanation: "Sai. `Lazy Class` là lớp quá nhỏ hoặc làm quá ít việc đến mức không đáng duy trì tách biệt, ngược lại với một phương thức quá dài."
+          - id: "D"
+            answer: "Primitive Obsession: lạm dụng kiểu cơ bản"
+            explanation: "Sai. `Primitive Obsession` mô tả việc dùng chuỗi/số nguyên thủy thay cho các value object nghiệp vụ (như `Money` hoặc `Email`), không trực tiếp mô tả độ dài hàng trăm dòng của phương thức."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Phương thức chủ yếu đọc trường và gọi logic của lớp khác gợi ý smell nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Data Clumps: nhóm tham số lặp ở nhiều nơi"
+            explanation: "Sai. `Data Clumps` liên quan đến bộ dữ liệu lặp đi lặp lại trong chữ ký hàm hoặc trường lớp, không phải việc một hàm quá phụ thuộc vào dữ liệu của lớp khác."
+          - id: "B"
+            answer: "Feature Envy: thao tác nhiều với lớp khác"
+            explanation: "Đúng. `Feature Envy` xuất hiện khi một phương thức quan tâm đến dữ liệu và hành vi của lớp khác nhiều hơn chính lớp chứa nó, gợi ý nên di chuyển phương thức đó sang lớp sở hữu dữ liệu."
+          - id: "C"
+            answer: "Shotgun Surgery: sửa một việc ở nhiều tệp"
+            explanation: "Sai. `Shotgun Surgery` là tình trạng một thay đổi nghiệp vụ kéo theo phải chỉnh sửa nhỏ ở rất nhiều lớp khác nhau."
+          - id: "D"
+            answer: "Long Parameter List: nhận quá nhiều tham số"
+            explanation: "Sai. `Long Parameter List` nói về danh sách tham số đầu vào dài của hàm chứ không phản ánh việc thân hàm bám vào dữ liệu của lớp khác."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khác biệt hợp lý nhất giữa code smell và bug là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Smell báo nguy cơ thiết kế, chưa chắc gây lỗi"
+            explanation: "Đúng. Code smell là dấu hiệu cấu trúc mã có vấn đề về khả năng đọc hoặc bảo trì (có thể vẫn đang chạy đúng yêu cầu hiện tại), còn bug là sai lệch hành vi thực tế so với đặc tả."
+          - id: "B"
+            answer: "Smell luôn khiến hệ thống dừng ngay khi chạy"
+            explanation: "Sai. Chương trình chứa nhiều code smell như `Long Method` hay trùng lặp vẫn có thể biên dịch và chạy bình thường mà không bị crash."
+          - id: "C"
+            answer: "Bug chỉ ảnh hưởng khả năng đọc của mã nguồn"
+            explanation: "Sai. Bug gây sai kết quả, lỗi bảo mật hoặc gián đoạn chức năng ở runtime chứ không chỉ làm khó đọc."
+          - id: "D"
+            answer: "Bug không cần kiểm chứng bằng trường hợp cụ thể"
+            explanation: "Sai. Khi báo cáo hoặc sửa bug, ta luôn cần bước tái hiện và test case cụ thể để xác nhận lỗi đã được khắc phục."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong dự án phần mềm, nợ kỹ thuật thường chỉ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chi phí sửa đổi tương lai do giải pháp tạm"
+            explanation: "Đúng. Nợ kỹ thuật (technical debt) phản ánh phần chi phí phát sinh thêm về thời gian, công sức bảo trì và rủi ro lỗi trong tương lai khi nhóm chọn giải pháp nhanh hoặc thiếu chuẩn thiết kế ở hiện tại."
+          - id: "B"
+            answer: "Số chi phí hạ tầng đã trả cho nhà cung cấp"
+            explanation: "Sai. Hóa đơn máy chủ hay dịch vụ đám mây là chi phí vận hành hạ tầng (infrastructure cost), không phải nợ kỹ thuật của mã nguồn."
+          - id: "C"
+            answer: "Các lỗi runtime đã được ghi nhận trong log"
+            explanation: "Sai. Log lỗi runtime là sự cố vận hành hoặc bug hiện hữu, khác với khái niệm chi phí thiết kế/bảo trì tích tụ trong mã nguồn."
+          - id: "D"
+            answer: "Số nhiệm vụ còn mở trên bảng công việc"
+            explanation: "Sai. Backlog tính năng chưa làm xong không đồng nghĩa với nợ kỹ thuật nếu mã hiện tại vẫn sạch và dễ mở rộng."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi nhận dữ liệu từ request, cách giảm lỗi và rủi ro bảo mật là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin dữ liệu vì đã qua giao diện web"
+            explanation: "Sai. Kẻ tấn công hoặc client tự động hoàn toàn có thể gửi request trực tiếp qua curl/script và bỏ qua mọi kiểm tra trên giao diện trình duyệt."
+          - id: "B"
+            answer: "Kiểm tra kiểu, độ dài và phạm vi đầu vào"
+            explanation: "Đúng. Xác thực đầu vào chặt chẽ ở ranh giới hệ thống (allow-list kiểu dữ liệu, giới hạn độ dài, khoảng giá trị hợp lệ) giúp chặn dữ liệu sai định dạng, tràn tải và nhiều dạng tấn công injection."
+          - id: "C"
+            answer: "Chỉ kiểm tra đầu vào sau khi lưu xuống DB"
+            explanation: "Sai. Đợi lưu xuống DB mới kiểm tra khiến dữ liệu bẩn hoặc độc hại đã đi xuyên qua tầng xử lý nghiệp vụ và gây lỗi/rò rỉ trước đó."
+          - id: "D"
+            answer: "Cho mọi tham số tự chuyển đổi không giới hạn"
+            explanation: "Sai. Ép kiểu hoặc bind tham số tùy ý không giới hạn dễ dẫn đến mass assignment, lỗi ép kiểu runtime hoặc tiêu tốn bộ nhớ quá mức."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi API bị chậm, hành động nào có căn cứ hơn phỏng đoán tối ưu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi mọi collection sang cấu trúc khác"
+            explanation: "Sai. Thay đổi cấu trúc dữ liệu theo cảm tính khi chưa đo đạc thường tốn công sửa mã mà không trúng điểm nghẽn thực sự (ví dụ nghẽn ở câu truy vấn DB hoặc I/O mạng)."
+          - id: "B"
+            answer: "Tăng số thread dù chưa đo chi phí khóa"
+            explanation: "Sai. Tăng thread tùy tiện khi đang tranh chấp khóa (lock contention) hoặc nghẽn DB có thể làm hiệu năng tệ hơn do context switching."
+          - id: "C"
+            answer: "Đo CPU, I/O và độ trễ trên tải đại diện"
+            explanation: "Đúng. Sử dụng profiling, tracing và benchmark với dữ liệu/tải đại diện giúp định vị chính xác điểm nghẽn (CPU hotspot, truy vấn N+1, chờ I/O) trước khi tối ưu."
+          - id: "D"
+            answer: "Xóa toàn bộ logging để giảm thời gian"
+            explanation: "Sai. Xóa sạch logging vừa làm mất khả năng quan sát hệ thống khi có sự cố vừa hiếm khi giải quyết vấn đề hiệu năng cốt lõi nếu không có số liệu đo."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Code Review, Refactor an toàn và Khả năng kiểm thử"
+    questions:
+      - index: 0
+        question: "Một nhận xét code review nào giúp tác giả sửa vấn đề rõ ràng nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu viết lại vì bản cũ trông không đẹp"
+            explanation: "Sai. Nhận xét cảm tính không nêu rõ vấn đề kỹ thuật hay rủi ro cụ thể khiến tác giả không biết cần sửa theo tiêu chí nào."
+          - id: "B"
+            answer: "Nêu trường hợp hỏng, gợi ý cách kiểm chứng"
+            explanation: "Đúng. Nhận xét mang tính xây dựng chỉ ra chính xác kịch bản gây lỗi/biên bị thiếu và gợi ý hướng sửa hoặc ca test kiểm chứng giúp tác giả xử lý nhanh và chuẩn xác."
+          - id: "C"
+            answer: "Chỉ ghi chung là cần làm sạch toàn bộ hàm"
+            explanation: "Sai. Góp ý chung chung thiếu điểm bám cụ thể dễ gây hiểu nhầm và mất nhiều vòng review qua lại."
+          - id: "D"
+            answer: "Chặn merge vì không giống sở thích cá nhân"
+            explanation: "Sai. Review nên dựa trên chuẩn chung của nhóm, tính đúng đắn và khả năng bảo trì thay vì áp đặt sở thích cá nhân."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Review thay đổi hàm tính phí cần chú ý điều gì ngoài kiểu mã?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm số dòng chỉnh sửa trên mỗi tệp Java"
+            explanation: "Sai. Số dòng thay đổi chỉ phản ánh quy mô diff chứ không kiểm chứng được tính chính xác của công thức tính phí."
+          - id: "B"
+            answer: "Kiểm tra độ dài tên biến theo quy ước"
+            explanation: "Sai. Độ dài tên biến thuộc phần quy ước hình thức (style), không đủ để phát hiện sai lệch tính toán tài chính."
+          - id: "C"
+            answer: "Kiểm tra thứ tự import của các package"
+            explanation: "Sai. Thứ tự import là vấn đề định dạng do IDE/formatter xử lý, không ảnh hưởng tới logic tính phí."
+          - id: "D"
+            answer: "Xét quy tắc làm tròn và trường hợp biên"
+            explanation: "Đúng. Các phép tính phí/tiền tệ rất nhạy cảm với kiểu số thực (nên dùng `BigDecimal`), chế độ làm tròn (`RoundingMode`), giá trị 0, số âm, tràn số hoặc ngưỡng bậc phí."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Hai chức năng lặp đoạn xử lý tính chiết khấu, cách refactor hợp lý nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhân bản thêm đoạn mã để sửa từng nơi"
+            explanation: "Sai. Tiếp tục copy-paste làm tăng số điểm phải đồng bộ sau này và dễ phát sinh sai lệch quy tắc chiết khấu giữa các luồng."
+          - id: "B"
+            answer: "Trích phần chung và kiểm thử hồi quy"
+            explanation: "Đúng. Vì cả hai cùng chia sẻ một quy tắc nghiệp vụ tính chiết khấu, cần trích xuất thành hàm/service dùng chung (Extract Method/Class) và chạy bộ test hồi quy để đảm bảo hành vi giữ nguyên."
+          - id: "C"
+            answer: "Gộp tất cả lớp vào một lớp tiện ích"
+            explanation: "Sai. Nhồi nhét toàn bộ các lớp vào một God Utility Class làm mất cấu trúc hướng đối tượng và tạo phụ thuộc hỗn độn."
+          - id: "D"
+            answer: "Đổi tên phương thức mà giữ nguyên lặp"
+            explanation: "Sai. Đổi tên không loại bỏ sự trùng lặp logic và vẫn giữ nguyên gánh nặng bảo trì ở hai chỗ."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trước khi refactor một nhánh tính thuế đang chạy tốt, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi toàn bộ tên hàm rồi mới chạy build"
+            explanation: "Sai. Đổi tên hàm hàng loạt chỉ kiểm tra được tính hợp lệ biên dịch (compile), không phát hiện được sai lệch logic tính thuế."
+          - id: "B"
+            answer: "Xóa test cũ vì cấu trúc lớp đã thay đổi"
+            explanation: "Sai. Xóa test hiện có trước khi refactor làm mất lưới an toàn kiểm chứng hành vi nghiệp vụ không bị phá vỡ."
+          - id: "C"
+            answer: "Tạo kiểm thử hành vi làm mốc so sánh"
+            explanation: "Đúng. Viết hoặc bổ sung characterization/unit test ghi nhận đúng hành vi đầu ra hiện tại tạo thành lưới an toàn để tự tin refactor mà không làm sai logic."
+          - id: "D"
+            answer: "Chỉ so số dòng mã trước và sau sửa đổi"
+            explanation: "Sai. Số dòng mã giảm đi không chứng minh được công thức tính thuế sau refactor vẫn cho kết quả giống trước."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi refactor một module có nhiều người sử dụng, cách làm nào giảm hồi quy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách thay đổi nhỏ và chạy test sau mỗi bước"
+            explanation: "Đúng. Chia refactor thành các bước nhỏ giữ nguyên tương thích giao diện (hoặc chuyển tiếp dần) và chạy bộ test liên tục sau mỗi bước giúp khoanh vùng lỗi tức thì và dễ review."
+          - id: "B"
+            answer: "Viết lại toàn bộ module trong một lần merge"
+            explanation: "Sai. Thay đổi lớn trong một PR duy nhất (big-bang rewrite) rất khó review, dễ tạo xung đột nhánh và khó truy nguyên nếu phát sinh hồi quy."
+          - id: "C"
+            answer: "Chuyển hết lỗi phát hiện sang đợt sau"
+            explanation: "Sai. Để lại lỗi hồi quy trên một module dùng chung sẽ làm hỏng các dịch vụ hoặc tính năng đang phụ thuộc vào nó."
+          - id: "D"
+            answer: "Tắt kiểm tra hợp đồng API trong giai đoạn sửa"
+            explanation: "Sai. Hợp đồng API (contract test) chính là công cụ bảo vệ các consumer đang dùng module không bị vỡ khi cấu trúc bên trong thay đổi."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Thiết kế nào giúp kiểm thử lớp xử lý thanh toán độc lập hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi tạo kết nối DB thật ngay trong constructor"
+            explanation: "Sai. Tự tạo kết nối DB thật bên trong constructor khiến mọi bài test đều bị buộc vào hạ tầng cơ sở dữ liệu, chạy chậm và khó kiểm soát trạng thái."
+          - id: "B"
+            answer: "Tách phụ thuộc để thay bằng fake khi kiểm thử"
+            explanation: "Đúng. Đưa các phụ thuộc hạ tầng (như cổng thanh toán, repository) ra sau interface và tiêm vào qua constructor (Dependency Inversion/Injection) cho phép dùng fake/stub trong unit test."
+          - id: "C"
+            answer: "Đưa mọi logic vào một phương thức static lớn"
+            explanation: "Sai. Phương thức static lớn gắn chặt phụ thuộc khó thay thế bằng mock/fake và thường trộn lẫn nhiều trách nhiệm."
+          - id: "D"
+            answer: "Gọi trực tiếp dịch vụ bên ngoài trong unit test"
+            explanation: "Sai. Phụ thuộc vào dịch vụ mạng bên ngoài làm unit test thiếu tính cô lập, chậm và dễ fail ngẫu nhiên (flaky)."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Chỉ số chất lượng, Phân tích tĩnh và Cải tiến tự động"
+    questions:
+      - index: 0
+        question: "Chỉ số cyclomatic complexity gần với điều gì nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số đường đi độc lập do các nhánh quyết định"
+            explanation: "Đúng. Cyclomatic complexity (McCabe) đo số lượng tuyến đường thực thi độc lập tuyến tính qua đồ thị luồng điều khiển dựa trên các điểm rẽ nhánh (`if`, `for`, `while`, `case`, `catch`, `&&`, `||`)."
+          - id: "B"
+            answer: "Số package Java được tham chiếu trực tiếp"
+            explanation: "Sai. Số lượng package được import phản ánh mức độ kết nối phụ thuộc giữa các gói (efferent coupling), không phải cyclomatic complexity."
+          - id: "C"
+            answer: "Số bytecode sinh ra từ trình biên dịch"
+            explanation: "Sai. Kích thước bytecode đo dung lượng mã biên dịch, không đo số nhánh rẽ quyết định trong luồng điều khiển."
+          - id: "D"
+            answer: "Số lần gọi hàm đến các thư viện ngoài"
+            explanation: "Sai. Số lần gọi thư viện ngoài không làm tăng số nhánh rẽ điều kiện nếu không kèm các câu lệnh điều khiển luồng."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Vì sao coverage 95% chưa đủ chứng minh hệ thống không có lỗi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coverage không chạy được trên mã Java mới"
+            explanation: "Sai. Các công cụ coverage hiện đại như JaCoCo hỗ trợ các phiên bản Java mới; hạn chế nằm ở bản chất chỉ số coverage chứ không phải tương thích ngôn ngữ."
+          - id: "B"
+            answer: "Coverage chỉ dùng được khi hệ thống không có CI"
+            explanation: "Sai. Trái lại, coverage được tích hợp rất phổ biến trong pipeline CI để sinh báo cáo tự động."
+          - id: "C"
+            answer: "Coverage tự bỏ qua các hàm mang giá trị trả về"
+            explanation: "Sai. Công cụ đo coverage ghi nhận cả các phương thức void lẫn phương thức có giá trị trả về khi được thực thi."
+          - id: "D"
+            answer: "Test có thể chạy qua mã nhưng assert chưa đủ"
+            explanation: "Đúng. Coverage chỉ cho biết các dòng/nhánh đã được thực thi qua, chứ không đánh giá test có assertion đúng hay kiểm tra hết tổ hợp đầu vào, điều kiện biên và phần 5% mã chưa phủ (nơi có thể chứa luồng lỗi quan trọng)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Công cụ phân tích tĩnh thường phát hiện vấn đề bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi toàn bộ request thật đến môi trường chạy"
+            explanation: "Sai. Gửi request tới ứng dụng đang chạy thuộc về kiểm thử động (dynamic testing / DAST), không phải phân tích tĩnh."
+          - id: "B"
+            answer: "Chạy kiểm thử hiệu năng trên hệ thống phát hành"
+            explanation: "Sai. Kiểm thử hiệu năng thực thi chương trình dưới tải giả lập ở runtime, khác với kỹ thuật phân tích tĩnh."
+          - id: "C"
+            answer: "Phân tích mã mà không thực thi nhánh đó"
+            explanation: "Đúng. Static analysis quét trực tiếp mã nguồn, cây cú pháp trừu tượng (AST), đồ thị luồng điều khiển/dữ liệu hoặc bytecode để phát hiện lỗi tiềm ẩn, lỗ hổng và code smell mà không cần chạy chương trình."
+          - id: "D"
+            answer: "So sánh kết quả UI qua các lượt chạy trình duyệt"
+            explanation: "Sai. Kiểm tra giao diện trên trình duyệt là kiểm thử UI/E2E ở runtime."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi cần ưu tiên xử lý cảnh báo chất lượng, tiêu chí nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn cảnh báo theo thứ tự tên quy tắc"
+            explanation: "Sai. Sắp xếp theo bảng chữ cái của rule ID mang tính ngẫu nhiên, dễ làm đội ngũ sửa những cảnh báo nhẹ trước các lỗi bảo mật nghiêm trọng."
+          - id: "B"
+            answer: "Xếp theo tác động và khả năng gây lỗi"
+            explanation: "Đúng. Ưu tiên theo mức độ nghiêm trọng (lỗi bảo mật, lỗi logic/crash cao ở luồng trọng yếu) giúp giảm nhanh rủi ro vận hành trên cùng một quỹ thời gian xử lý."
+          - id: "C"
+            answer: "Xử lý theo thứ tự xuất hiện ở editor"
+            explanation: "Sai. Vị trí dòng code mở trong editor không phản ánh mức độ nguy hiểm hay tác động nghiệp vụ của cảnh báo."
+          - id: "D"
+            answer: "Chọn tệp có số dòng ngắn nhất trước"
+            explanation: "Sai. Độ dài của tệp không liên quan tới mức độ ưu tiên rủi ro của một cảnh báo chất lượng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn ngăn lỗi chất lượng tái xuất hiện ở nhánh chính, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dựa vào trí nhớ của người code review"
+            explanation: "Sai. Con người dễ mệt mỏi hoặc bỏ sót các lỗi lặp lại theo thời gian, đặc biệt khi số lượng PR tăng cao."
+          - id: "B"
+            answer: "Đợi đến sát ngày release mới rà soát"
+            explanation: "Sai. Dồn kiểm tra đến sát ngày phát hành khiến chi phí sửa lỗi cao và dễ gây trễ tiến độ hoặc bỏ sót."
+          - id: "C"
+            answer: "Tự động chạy kiểm tra, test và gate trên CI"
+            explanation: "Đúng. Biến các quy tắc thành kiểm tra tự động (test hồi quy, linter/static analysis và Quality Gate chặn merge trên CI) giúp phát hiện và ngăn lỗi tái phát một cách nhất quán."
+          - id: "D"
+            answer: "Chỉ ghi quy định chất lượng trong wiki dự án"
+            explanation: "Sai. Tài liệu hướng dẫn trên wiki không tự động kiểm tra hay ngăn được đoạn mã vi phạm được merge vào nhánh chính."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi dùng số lượng cảnh báo và coverage để đánh giá chất lượng, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chốt chất lượng theo một ngưỡng LOC cố định"
+            explanation: "Sai. Số dòng mã (LOC) không đo lường giá trị hay độ tin cậy của phần mềm; ép ngưỡng LOC dễ dẫn tới viết mã rườm rà hoặc nhồi dòng."
+          - id: "B"
+            answer: "Dùng coverage duy nhất để xếp hạng nhóm"
+            explanation: "Sai. Lấy một chỉ số đơn lẻ làm mục tiêu đánh giá nhân sự (Goodhart's law) dễ khiến test bị viết đối phó thiếu assertion để chạy theo con số."
+          - id: "C"
+            answer: "Đếm mọi cảnh báo mà bỏ qua mức độ nặng"
+            explanation: "Sai. Gộp chung một lỗi bảo mật nghiêm trọng ngang hàng với một cảnh báo định dạng nhỏ sẽ làm sai lệch đánh giá rủi ro."
+          - id: "D"
+            answer: "Xem xu hướng chỉ số cùng bối cảnh thay đổi"
+            explanation: "Đúng. Kết hợp theo dõi xu hướng nhiều chỉ số (mật độ issue theo severity, coverage trên New Code, độ phức tạp) gắn với ngữ cảnh thay đổi nghiệp vụ giúp đưa ra quyết định cải tiến thực chất."
+        correctAnswerId: "D"

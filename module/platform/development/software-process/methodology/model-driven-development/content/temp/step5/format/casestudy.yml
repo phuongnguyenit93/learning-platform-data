@@ -1,0 +1,2723 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Thiết kế mô hình miền, metamodel, DSL và ranh giới mã sinh tự động"
+    cases:
+      - index: 0
+        situation: "Một bệnh viện mô hình hóa hồ sơ khám với các thực thể bệnh nhân, lượt khám và kết quả xét nghiệm, nhưng công cụ sinh mã lại gộp nhiều lượt khám vào một bản ghi bệnh nhân; nhóm cần đánh giá chỗ mô hình miền chưa thể hiện đúng quan hệ và vòng đời dữ liệu."
+        resolve: "Kiểm tra lại bản chất quan hệ và vòng đời trong mô hình miền: tách `Patient` (thực thể định danh dài hạn) khỏi `Visit` (thực thể sự kiện có quan hệ 1–N với `Patient`) và gắn `LabResult` vào `Visit` thay vì nhúng thành thuộc tính lồng trực tiếp trong `Patient`. Bổ sung kiểm thử ánh xạ từ mô hình miền sang lược đồ bảng và đối tượng Java trước khi sinh mã."
+        knowledge: "Trong Model-Driven Development, chất lượng mã sinh ra phụ thuộc trực tiếp vào độ chính xác của mô hình miền (bản chất thực thể, bội số quan hệ và ranh giới vòng đời aggregate). Nếu mô hình không phân biệt thực thể gốc với sự kiện phát sinh theo thời gian, công cụ sinh mã sẽ tạo cấu trúc lưu trữ sai lệch."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nguyên nhân nằm ở mô hình miền gộp thuộc tính sự kiện vào thực thể định danh:
+          - Phản ví dụ mô hình sai: khai báo `Patient` chứa trực tiếp các trường `visitDate`, `diagnosis`, `labTestCode`, `labValue` (hoặc quan hệ `1..1` nhúng phẳng).
+          - Khi công cụ sinh mã ánh xạ `Patient` thành 1 bảng duy nhất `patients`, bệnh nhân khám lần 2 sẽ **ghi đè** dữ liệu lượt khám lần 1 hoặc nhồi nhiều kết quả xét nghiệm vào cùng một cột chuỗi, làm mất toàn bộ lịch sử y khoa theo thời gian.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Mô hình miền chuẩn hóa (`hospital-domain-model.yml`) tách rõ vòng đời và bội số:**
+
+          ```yaml
+          domain: HospitalClinical
+          entities:
+            - name: Patient
+              lifecycle: MASTER_AGGREGATE
+              attributes:
+                - { name: patientId, type: UUID, key: true }
+                - { name: fullName, type: String, required: true }
+              relations:
+                - { target: Visit, multiplicity: "1..*", ownership: REFERENCE_BY_ID }
+
+            - name: Visit
+              lifecycle: TRANSACTIONAL_EVENT
+              attributes:
+                - { name: visitId, type: UUID, key: true }
+                - { name: patientId, type: UUID, foreignKey: Patient.patientId }
+                - { name: visitedAt, type: Instant, required: true }
+              relations:
+                - { target: LabResult, multiplicity: "0..*", ownership: COMPOSITION }
+
+            - name: LabResult
+              lifecycle: SUB_ENTITY
+              attributes:
+                - { name: labResultId, type: UUID, key: true }
+                - { name: visitId, type: UUID, foreignKey: Visit.visitId }
+                - { name: testCode, type: String, required: true }
+                - { name: numericValue, type: BigDecimal, required: true }
+          ```
+
+          **B. Lược đồ SQL sinh chuẩn tương ứng (`hospital_schema.sql`):**
+
+          ```sql
+          CREATE TABLE patients (
+              patient_id VARCHAR(36) PRIMARY KEY,
+              full_name  VARCHAR(150) NOT NULL
+          );
+
+          CREATE TABLE visits (
+              visit_id   VARCHAR(36) PRIMARY KEY,
+              patient_id VARCHAR(36) NOT NULL REFERENCES patients(patient_id),
+              visited_at TIMESTAMP NOT NULL
+          );
+
+          CREATE TABLE lab_results (
+              lab_result_id VARCHAR(36) PRIMARY KEY,
+              visit_id      VARCHAR(36) NOT NULL REFERENCES visits(visit_id),
+              test_code     VARCHAR(50) NOT NULL,
+              numeric_value DECIMAL(12,4) NOT NULL
+          );
+          ```
+
+          **C. Kiểm chứng ánh xạ mô hình miền trước sinh mã (`HospitalDomainMappingCheck.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class HospitalDomainMappingCheck {
+              record Patient(String patientId, String fullName) {}
+              record Visit(String visitId, String patientId, String visitedAt, List<LabResult> labResults) {}
+              record LabResult(String labResultId, String testCode, double value) {}
+
+              public static void main(String[] args) {
+                  Patient p = new Patient("PAT-001", "Nguyễn Văn An");
+                  Visit v1 = new Visit("VIS-101", p.patientId(), "2026-11-01T08:30:00Z",
+                          List.of(new LabResult("LAB-1", "GLUCOSE", 5.4)));
+                  Visit v2 = new Visit("VIS-102", p.patientId(), "2026-11-15T09:00:00Z",
+                          List.of(new LabResult("LAB-2", "GLUCOSE", 5.1), new LabResult("LAB-3", "HBA1C", 5.8)));
+
+                  List<Visit> patientVisits = List.of(v1, v2);
+                  if (patientVisits.size() != 2) {
+                      throw new AssertionError("Một bệnh nhân phải lưu độc lập nhiều lượt khám!");
+                  }
+                  if (patientVisits.get(0).labResults().size() != 1 || patientVisits.get(1).labResults().size() != 2) {
+                      throw new AssertionError("Kết quả xét nghiệm phải gắn theo từng lượt khám (Visit)!");
+                  }
+                  System.out.println("PASS: Tách Patient -> 1..N Visit -> 0..N LabResult bảo toàn lịch sử khám.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac HospitalDomainMappingCheck.java && java HospitalDomainMappingCheck
+            ```
+          - **Tiêu chí nghiệm thu mô hình & case biên tự thử:**
+            1. Kiểm tra lược đồ SQL sinh ra luôn có tối thiểu 3 bảng (`patients`, `visits`, `lab_results`) với khóa ngoại `visits.patient_id` và `lab_results.visit_id`, không nhúng cột mảng JSON mất chuẩn hóa.
+            2. Thử trường hợp bệnh nhân đăng ký mới chưa có lượt khám (`0` `Visit`) hoặc một lượt khám chỉ tư vấn không có xét nghiệm (`0` `LabResult`): xác nhận bội số `0..*` không gây lỗi ràng buộc `NOT NULL`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng thương mại điện tử sinh lớp xử lý đơn hàng từ sơ đồ trạng thái, nhưng bản sinh ra cho phép chuyển thẳng từ mới tạo sang đã giao mà không qua xác nhận thanh toán; đội nghiệp vụ cần xác định cách biểu diễn và kiểm chứng quy tắc chuyển trạng thái trong mô hình."
+        resolve: "Rà soát lại đồ thị chuyển trạng thái trong mô hình đơn hàng: chỉ khai báo tường minh các cung chuyển đổi hợp lệ (`Created -> Paid -> Shipped -> Delivered`), gắn điều kiện bảo vệ (guard condition, như đã có xác nhận thanh toán) cho mỗi cung chuyển trạng thái và bỏ cơ chế cho phép gán tự do trường `status` trong mã sinh. Đồng thời viết kiểm thử xác nhận mô hình từ chối mọi cung chuyển không hợp lệ ngay ở bước kiểm tra mô hình."
+        knowledge: "Máy trạng thái (State Machine Model) là hình thức đặc tả chính xác hành vi vòng đời thực thể trong MDD; nếu lớp sinh ra vẫn để mở setter trực tiếp cho trạng thái hoặc thiếu guard condition trên transition, tính toàn vẹn quy tắc chuyển trạng thái sẽ bị vô hiệu hóa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Lỗi phát sinh từ hai điểm trong mô hình và template sinh mã:
+          - Phản ví dụ 1 (thiếu guard trên transition): sơ đồ trạng thái cho phép cung `CREATED -> DELIVERED` hoặc không gắn `guard: paymentConfirmed == true` cho bước giao hàng.
+          - Phản ví dụ 2 (rò rỉ đóng gói ở mã sinh): template sinh lớp `Order` lại tạo `public void setStatus(OrderStatus status)` nên bất kỳ service nào cũng gọi thẳng `order.setStatus(OrderStatus.DELIVERED)` mà không đi qua máy trạng thái.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ma trận chuyển trạng thái chuẩn hóa trong mô hình (`order-statemachine.yml`):**
+
+          ```yaml
+          stateMachine: OrderLifecycle
+          initialState: CREATED
+          states: [CREATED, PAID, SHIPPED, DELIVERED, CANCELLED]
+          transitions:
+            - { from: CREATED, event: CONFIRM_PAYMENT, to: PAID,      guard: "paymentTxId != null && paidAmount >= totalAmount" }
+            - { from: CREATED, event: CANCEL,          to: CANCELLED, guard: "true" }
+            - { from: PAID,    event: DISPATCH,        to: SHIPPED,   guard: "trackingCode != null" }
+            - { from: SHIPPED, event: MARK_DELIVERED,  to: DELIVERED, guard: "podSigned == true" }
+          forbiddenDirectTransitions:
+            - "CREATED -> SHIPPED"
+            - "CREATED -> DELIVERED"
+          ```
+
+          **B. Lớp Java sinh theo mô hình đóng gói trạng thái (`OrderLifecycleCheck.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class OrderLifecycleCheck {
+              enum OrderStatus { CREATED, PAID, SHIPPED, DELIVERED, CANCELLED }
+              enum OrderEvent { CONFIRM_PAYMENT, CANCEL, DISPATCH, MARK_DELIVERED }
+              record TransitionContext(boolean paymentConfirmed, String trackingCode, boolean podSigned) {}
+
+              static final class GeneratedOrder {
+                  private OrderStatus status = OrderStatus.CREATED;
+
+                  // Tuyệt đối KHÔNG sinh public setStatus(...)!
+                  public OrderStatus getStatus() { return status; }
+
+                  public void apply(OrderEvent event, TransitionContext ctx) {
+                      switch (status) {
+                          case CREATED -> {
+                              if (event == OrderEvent.CONFIRM_PAYMENT && ctx.paymentConfirmed()) {
+                                  status = OrderStatus.PAID;
+                              } else if (event == OrderEvent.CANCEL) {
+                                  status = OrderStatus.CANCELLED;
+                              } else {
+                                  throw new IllegalStateException("Chuyển trạng thái không hợp lệ từ CREATED với event=" + event);
+                              }
+                          }
+                          case PAID -> {
+                              if (event == OrderEvent.DISPATCH && ctx.trackingCode() != null && !ctx.trackingCode().isBlank()) {
+                                  status = OrderStatus.SHIPPED;
+                              } else {
+                                  throw new IllegalStateException("Chuyển trạng thái không hợp lệ từ PAID với event=" + event);
+                              }
+                          }
+                          case SHIPPED -> {
+                              if (event == OrderEvent.MARK_DELIVERED && ctx.podSigned()) {
+                                  status = OrderStatus.DELIVERED;
+                              } else {
+                                  throw new IllegalStateException("Chuyển trạng thái không hợp lệ từ SHIPPED với event=" + event);
+                              }
+                          }
+                          default -> throw new IllegalStateException("Trạng thái kết thúc " + status + " không nhận event=" + event);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  GeneratedOrder invalidOrder = new GeneratedOrder();
+                  try {
+                      invalidOrder.apply(OrderEvent.MARK_DELIVERED, new TransitionContext(false, null, true));
+                      throw new AssertionError("Lẽ ra phải chặn CREATED -> DELIVERED!");
+                  } catch (IllegalStateException expected) {
+                      // Đúng kỳ vọng: chặn nhảy cóc chưa thanh toán
+                  }
+
+                  GeneratedOrder validOrder = new GeneratedOrder();
+                  validOrder.apply(OrderEvent.CONFIRM_PAYMENT, new TransitionContext(true, null, false));
+                  validOrder.apply(OrderEvent.DISPATCH, new TransitionContext(true, "VNPOST-881", false));
+                  validOrder.apply(OrderEvent.MARK_DELIVERED, new TransitionContext(true, "VNPOST-881", true));
+                  if (validOrder.getStatus() != OrderStatus.DELIVERED) {
+                      throw new AssertionError("Đơn hợp lệ phải đạt DELIVERED");
+                  }
+                  System.out.println("PASS: Máy trạng thái chặn CREATED -> DELIVERED và chạy đúng chuỗi hợp lệ.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac OrderLifecycleCheck.java && java OrderLifecycleCheck
+            ```
+          - **Case biên cần tự thử:**
+            1. Gọi `CONFIRM_PAYMENT` khi `paymentConfirmed = false` để kiểm tra guard condition từ chối chuyển sang `PAID`.
+            2. Bổ sung kiểm tra tĩnh trên bộ sinh mã: cấm template sinh bất kỳ phương thức `setStatus` công khai nào trên thực thể có gắn `@StateMachine`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Hai nhóm phát triển dùng cùng một metamodel cho trường dữ liệu bắt buộc, nhưng nhóm thứ nhất hiểu rỗng là không có giá trị còn nhóm thứ hai coi chuỗi trống là hợp lệ; kiến trúc sư cần làm rõ ngữ nghĩa và các ràng buộc của ngôn ngữ mô hình."
+        resolve: "Bổ sung định nghĩa ngữ nghĩa chuẩn hóa trực tiếp vào tài liệu đặc tả của metamodel và bộ ràng buộc OCL/Validator dùng chung: quy định rõ với kiểu chuỗi thì trường `required` bắt buộc vừa khác `null` vừa `non-blank` (hoặc tách hai thuộc tính `nullable` và `allowBlank` riêng). Phát hành bộ validation test chung để cả hai nhóm chạy xác minh bộ sinh mã của mình."
+        knowledge: "Metamodel chỉ có cú pháp trừu tượng (abstract syntax) là chưa đủ; cần đi kèm ngữ nghĩa tĩnh (static semantics) và ràng buộc toàn vẹn (như OCL) để tránh hiểu khác nhau giữa các đội khi hiện thực hóa generator."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Metamodel chỉ định nghĩa trừu tượng `attribute required: Boolean` mà không có bảng ngữ nghĩa theo kiểu dữ liệu:
+          - Nhóm A sinh Bean Validation `@NotBlank` (từ chối `null`, `""`, `"   "`).
+          - Nhóm B sinh `@NotNull` (chấp nhận `""` và `"   "` là hợp lệ).
+          Kết quả cùng một mô hình nhập liệu `customerName: String { required = true }`, hệ thống của nhóm B cho lưu tên khách hàng toàn khoảng trắng `"   "`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Đặc tả ngữ nghĩa Metamodel & ràng buộc OCL (`string-semantics-metamodel.yml`):**
+
+          ```yaml
+          metamodel: FieldConstraintSemantics
+          version: "1.2"
+          attributes:
+            - name: required
+              type: Boolean
+            - name: allowBlank
+              type: Boolean
+              default: false
+          semanticRules:
+            - targetType: String
+              ocl: |
+                context StringField
+                inv RequiredImpliesNonBlank:
+                  self.required = true implies (self.nullable = false and self.allowBlank = false)
+              targetMappings:
+                javaBeanValidation: "@jakarta.validation.constraints.NotBlank"
+                openApiSchema: "minLength: 1, pattern: '.*\\S.*'"
+                sqlConstraint: "NOT NULL AND LENGTH(TRIM(col)) > 0"
+          ```
+
+          **B. Bộ kiểm thử tuân thủ dùng chung cho mọi đội (`MetamodelStringComplianceTest.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class MetamodelStringComplianceTest {
+              record FieldSpec(String name, String type, boolean required, boolean allowBlank) {}
+
+              static boolean validateGeneratedStringRule(FieldSpec spec, String value) {
+                  if (spec.required() && spec.allowBlank()) {
+                      throw new IllegalArgumentException("Vi phạm OCL metamodel: required=true không thể đi cùng allowBlank=true");
+                  }
+                  if (!spec.required()) {
+                      return true;
+                  }
+                  if (value == null) return false;
+                  return spec.allowBlank() || !value.isBlank();
+              }
+
+              public static void main(String[] args) {
+                  FieldSpec requiredName = new FieldSpec("customerName", "String", true, false);
+                  Map<String, Boolean> expectedMatrix = new LinkedHashMap<>();
+                  expectedMatrix.put(null, false);
+                  expectedMatrix.put("", false);
+                  expectedMatrix.put("   ", false);
+                  expectedMatrix.put("An", true);
+
+                  for (var entry : expectedMatrix.entrySet()) {
+                      boolean actual = validateGeneratedStringRule(requiredName, entry.getKey());
+                      if (actual != entry.getValue()) {
+                          throw new AssertionError("Sai ngữ nghĩa với input='" + entry.getKey()
+                                  + "': expected=" + entry.getValue() + ", actual=" + actual);
+                      }
+                  }
+                  System.out.println("PASS: Cả hai nhóm tuân thủ cùng bộ test vector chuẩn hóa (null/empty/blank đều bị từ chối).");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy bộ kiểm chứng tuân thủ:**
+            ```bash
+            javac MetamodelStringComplianceTest.java && java MetamodelStringComplianceTest
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tạo `FieldSpec("note", "String", true, true)` để xác nhận tầng kiểm tra OCL từ chối mâu thuẫn ngữ nghĩa ngay trước khi sinh mã.
+            2. Bổ sung trường tùy chọn `FieldSpec("middleName", "String", false, true)` và kiểm tra chấp nhận cả `null` lẫn `""`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhà bán lẻ xây DSL để khai báo chương trình khuyến mãi, nhưng người dùng nghiệp vụ có thể chọn đồng thời hai loại giảm giá loại trừ nhau và công cụ vẫn sinh mã thành công; nhóm cần đánh giá khả năng phát hiện tổ hợp mô hình không hợp lệ trước khi tạo ứng dụng."
+        resolve: "Bổ sung tầng kiểm tra ràng buộc ngữ nghĩa (semantic validation rules / OCL constraints) ngay trong trình phân tích và kiểm chứng mô hình của DSL trước khi gọi generator, để mọi tổ hợp giảm giá loại trừ nhau bị từ chối kèm thông báo lỗi nghiệp vụ rõ ràng cho người dùng. Thiết kế lại cú pháp DSL để biểu diễn nhóm giảm giá loại trừ nhau như một lựa chọn đơn thay vì hai cờ rời rạc."
+        knowledge: "Trong DSL và MDD, phát hiện lỗi ngay ở bước kiểm chứng mô hình (model validation trước code generation) giúp ngăn tạo ra ứng dụng sai logic từ đầu. Thiết kế ngữ pháp hợp lý kết hợp ràng buộc ngữ nghĩa sẽ thu hẹp không gian mô hình không hợp lệ ngay lúc soạn thảo."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Phản ví dụ cú pháp DSL cho phép khai báo hai khối giảm giá loại trừ nhau cùng lúc:
+          ```yaml
+          promotion: "TET_2026"
+          percentDiscount: 15
+          fixedAmountDiscount: 50000   # Loại trừ với percentDiscount nhưng DSL vẫn hợp lệ cú pháp!
+          ```
+          Vì trình sinh mã không có pha **Semantic Validation** trước pha **Code Generation**, nó sinh ra lớp tính giá áp dụng cả hai ưu đãi (hoặc âm thầm lấy dòng sau ghi đè dòng trước).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ngữ pháp DSL chuẩn hóa dùng `oneOf` loại trừ lẫn nhau (`promotion-dsl.schema.yml`):**
+
+          ```yaml
+          # Cú pháp mới ép chọn duy nhất 1 cơ chế giảm giá ở tầng cấu trúc
+          promotion:
+            code: "TET_2026"
+            discountPolicy:
+              mode: PERCENT_OFF   # enum: PERCENT_OFF | FIXED_AMOUNT
+              value: 15           # 1..100 nếu PERCENT_OFF, > 0 nếu FIXED_AMOUNT
+          ```
+
+          **B. Bộ kiểm chứng ngữ nghĩa DSL chặn trước khi sinh mã (`PromotionDslValidator.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class PromotionDslValidator {
+              record RawPromoDsl(String code, Integer percentOff, Integer fixedAmountOff) {}
+
+              public static List<String> validateBeforeGenerate(RawPromoDsl dsl) {
+                  List<String> errors = new ArrayList<>();
+                  if (dsl.code() == null || dsl.code().isBlank()) {
+                      errors.add("E001: Mã khuyến mãi không được rỗng.");
+                  }
+                  boolean hasPercent = dsl.percentOff() != null;
+                  boolean hasFixed = dsl.fixedAmountOff() != null;
+
+                  if (hasPercent && hasFixed) {
+                      errors.add("E002: Không được cấu hình đồng thời percentOff và fixedAmountOff (hai loại giảm giá loại trừ nhau).");
+                  } else if (!hasPercent && !hasFixed) {
+                      errors.add("E003: Phải chọn đúng một loại giảm giá (percentOff hoặc fixedAmountOff).");
+                  }
+                  if (hasPercent && (dsl.percentOff() <= 0 || dsl.percentOff() > 100)) {
+                      errors.add("E004: percentOff phải nằm trong khoảng 1..100.");
+                  }
+                  if (hasFixed && dsl.fixedAmountOff() <= 0) {
+                      errors.add("E005: fixedAmountOff phải > 0.");
+                  }
+                  return errors;
+              }
+
+              public static String generateOrFail(RawPromoDsl dsl) {
+                  List<String> errors = validateBeforeGenerate(dsl);
+                  if (!errors.isEmpty()) {
+                      throw new IllegalStateException("Chặn sinh mã do lỗi ngữ nghĩa DSL: " + String.join(" | ", errors));
+                  }
+                  return "GeneratedRule[" + dsl.code() + "]";
+              }
+
+              public static void main(String[] args) {
+                  RawPromoDsl conflicting = new RawPromoDsl("TET_2026", 15, 50000);
+                  try {
+                      generateOrFail(conflicting);
+                      throw new AssertionError("Lẽ ra phải chặn tổ hợp giảm giá xung đột!");
+                  } catch (IllegalStateException ex) {
+                      if (!ex.getMessage().contains("E002")) {
+                          throw new AssertionError("Thiếu mã lỗi E002");
+                      }
+                  }
+                  String out = generateOrFail(new RawPromoDsl("TET_2026", 15, null));
+                  System.out.println("PASS: Chặn tổ hợp loại trừ E002 trước sinh mã; sinh thành công -> " + out);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy validator:**
+            ```bash
+            javac PromotionDslValidator.java && java PromotionDslValidator
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử truyền `percentOff = 120` hoặc `fixedAmountOff = -1000` để kiểm chứng mã lỗi `E004`/`E005`.
+            2. Thử trường hợp không chọn loại giảm giá nào (`null, null`) để kiểm chứng thông báo lỗi `E003` hướng dẫn người dùng nghiệp vụ sửa ngay trên trình soạn thảo DSL.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dự án dùng sơ đồ miền để sinh API cho các đội web và mobile, nhưng đội mobile đổi tên thuộc tính trực tiếp trong mã đã sinh còn sơ đồ nguồn không thay đổi; nhóm cần phân tích nguồn sự thật và cách nhận biết sai lệch giữa mô hình với mã triển khai."
+        resolve: "Thiết lập mô hình miền làm nguồn chân lý duy nhất (Single Source of Truth) cho hợp đồng API: mọi thay đổi tên thuộc tính phải thực hiện trên mô hình nguồn rồi chạy lại pipeline sinh mã cho cả web và mobile. Bổ sung bước kiểm tra CI phát hiện chỉnh sửa thủ công trực tiếp trên các tệp được đánh dấu `@Generated` (tái sinh và kiểm tra `git diff` sạch)."
+        knowledge: "Chỉnh sửa trực tiếp mã đã sinh làm phá vỡ tính đồng nhất của mô hình nguồn sự thật (model-code drift) và tạo ra sai lệch hợp đồng giữa các nền tảng tiêu thụ. Quy trình MDD hiệu quả phải chặn sửa tay các tệp sinh thuần túy ngay trên CI."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi đội mobile sửa tay trực tiếp `generated/mobile/OrderDto.kt` đổi trường `totalPrice` thành `orderAmount` mà không sửa `domain/order-api.model.yml`:
+          - Backend và Web sinh từ model vẫn trả JSON key `"totalPrice"`.
+          - Mobile parse `"orderAmount"` nhận giá trị `0` / `null` trên production (**model-code drift**).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Quy tắc CI phát hiện sửa tay tệp sinh (`ci-model-drift-gate.yml`):**
+
+          ```yaml
+          name: MDD Single Source of Truth Drift Gate
+          on: [pull_request]
+          jobs:
+            verify-no-manual-edit-on-generated:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Regenerate Web & Mobile API contracts from domain model
+                  run: ./scripts/mdd-generate.sh domain/order-api.model.yml
+                - name: Fail build if generated artifacts diverge from model
+                  run: |
+                    if ! git diff --exit-code generated/; then
+                      echo "ERROR: Phát hiện sai lệch giữa mô hình nguồn và mã đã sinh (model-code drift)!"
+                      echo "Hãy sửa trên domain/order-api.model.yml và chạy lại generator."
+                      exit 1
+                    fi
+          ```
+
+          **B. Bảng quy trình xử lý thay đổi hợp đồng API đa nền tảng:**
+
+          | Bước | Hành động bắt buộc | Chủ thể | Cổng kiểm tra |
+          |---|---|---|---|
+          | 1 | Sửa/thêm thuộc tính trên `domain/order-api.model.yml` | Backend / Mobile | Review PR mô hình |
+          | 2 | Chạy generator sinh đồng bộ `generated/backend`, `generated/web`, `generated/mobile` | CI / Local script | `git diff --exit-code generated/` |
+          | 3 | Chạy contract test chéo giữa JSON backend với DTO web & mobile | CI | 100% PASS |
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra cục bộ trước khi tạo PR:**
+            ```bash
+            ./scripts/mdd-generate.sh domain/order-api.model.yml && git diff --exit-code generated/
+            ```
+          - **Case biên cần tự thử:**
+            1. Cố tình sửa 1 ký tự trong thư mục `generated/mobile/` và chạy lệnh `git diff --exit-code generated/` để xác nhận pipeline trả mã thoát khác `0` và chặn merge.
+            2. Nếu đổi tên trường phá vỡ tương thích với bản mobile cũ đang phát hành trên Store, giữ trường cũ đánh dấu `deprecated: true` trong model qua 1 chu kỳ release thay vì xóa ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Hệ thống đặt lịch tự sinh các lớp Java và tệp cấu hình từ một mô hình quy trình, nhưng kỹ sư thường sửa tay phần xử lý lỗi trong tệp sinh ra rồi mất toàn bộ chỉnh sửa mỗi lần tái sinh; nhóm cần xác định ranh giới giữa phần máy tạo và phần phát triển thủ công."
+        resolve: "Tách rõ ranh giới giữa mã sinh tự động và mã viết tay bằng một trong các cơ chế chuẩn: mẫu Generation Gap (generator sinh lớp nền `BaseXxx`, lập trình viên viết lớp kế thừa `Xxx` để tùy biến xử lý lỗi), hoặc cung cấp điểm mở rộng qua interface/Strategy tiêm từ bên ngoài vào lớp sinh. Tuyệt đối không sửa trực tiếp vào tệp được tái sinh toàn phần."
+        knowledge: "Mẫu kiến trúc Generation Gap và tách điểm mở rộng (extension points) là nguyên lý cốt lõi để kết hợp sinh mã tự động với logic tùy biến thủ công trong MDD. Nhờ tách file viết tay khỏi file tái sinh, mô hình có thể tái sinh lặp lại không mất công sức chỉnh sửa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi generator xuất toàn bộ logic quy trình và xử lý lỗi vào duy nhất file `src/main/java/BookingWorkflow.java` rồi cho phép kỹ sư thêm `try { ... } catch (CalendarApiException e) { retry(); }` trực tiếp vào file đó:
+          - Mọi chỉnh sửa thủ công nằm chung vùng với mã sinh lại 100%.
+          - Khi nghiệp vụ thêm một bước đặt lịch mới và chạy lại generator, toàn bộ file `BookingWorkflow.java` bị ghi đè trắng, mất sạch logic xử lý lỗi.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Áp dụng mẫu **Generation Gap** tách 2 thư mục riêng (`generated-src/` chỉ đọc vs `src/main/java/` viết tay):
+
+          **Chương trình minh họa (`GenerationGapDemo.java`):**
+
+          ```java
+          public class GenerationGapDemo {
+
+              // === TỆP SINH TỰ ĐỘNG (build/generated-sources/mdd) — Tái sinh ghi đè hoàn toàn ===
+              static abstract class GeneratedBaseBookingWorkflow {
+                  public final String executeStep(String slotId) {
+                      try {
+                          return reserveSlotCore(slotId);
+                      } catch (RuntimeException ex) {
+                          return handleStepError(slotId, ex);
+                      }
+                  }
+
+                  private String reserveSlotCore(String slotId) {
+                      if (slotId == null || slotId.startsWith("ERR")) {
+                          throw new IllegalStateException("Calendar lock conflict: " + slotId);
+                      }
+                      return "BOOKED:" + slotId;
+                  }
+
+                  // Extension point được mô hình hóa tường minh
+                  protected abstract String handleStepError(String slotId, RuntimeException ex);
+              }
+
+              // === TỆP VIẾT TAY (src/main/java) — Không bao giờ bị generator ghi đè ===
+              static final class CustomBookingWorkflow extends GeneratedBaseBookingWorkflow {
+                  @Override
+                  protected String handleStepError(String slotId, RuntimeException ex) {
+                      // Logic xử lý lỗi tùy biến an toàn qua mọi lần tái sinh lớp Base
+                      return "FALLBACK_QUEUED:" + slotId + " (" + ex.getMessage() + ")";
+                  }
+              }
+
+              public static void main(String[] args) {
+                  GeneratedBaseBookingWorkflow workflow = new CustomBookingWorkflow();
+                  String ok = workflow.executeStep("SLOT-10");
+                  String recovered = workflow.executeStep("ERR-99");
+
+                  if (!"BOOKED:SLOT-10".equals(ok)) {
+                      throw new AssertionError("Sai luồng chuẩn: " + ok);
+                  }
+                  if (!recovered.startsWith("FALLBACK_QUEUED:ERR-99")) {
+                      throw new AssertionError("Mất xử lý lỗi tùy biến: " + recovered);
+                  }
+                  System.out.println("PASS: Generation Gap giữ nguyên handleStepError viết tay khi tái sinh Base.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac GenerationGapDemo.java && java GenerationGapDemo
+            ```
+          - **Quy ước cấu trúc thư mục khuyến nghị:** đặt toàn bộ mã sinh vào `target/generated-sources/mdd` (hoặc đánh dấu `.gitattributes` / `CODEOWNERS` cấm sửa tay) và chỉ commit mã mở rộng tùy biến trong `src/main/java`.
+          - **Case biên cần tự thử:**
+            1. Thay đổi chữ ký `handleStepError(String slotId, String stepName, RuntimeException ex)` trên lớp `GeneratedBaseBookingWorkflow` mô phỏng lần tái sinh mới -> trình biên dịch `javac` báo lỗi ngay tại `CustomBookingWorkflow`, ép đồng bộ an toàn lúc compile.
+            2. Thử chuyển từ kế thừa (Generation Gap) sang tiêm interface `BookingErrorPolicy` qua constructor để dễ mock trong unit test.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Chuyển đổi mô hình đa tầng, bảo toàn ngữ nghĩa và độc lập nền tảng"
+    cases:
+      - index: 0
+        situation: "Một nền tảng bảo hiểm đổi từ một địa chỉ liên hệ sang nhiều địa chỉ trong mô hình nghiệp vụ, nhưng lần sinh mã mới chỉ cập nhật đối tượng ứng dụng mà không xử lý dữ liệu cũ trong database; nhóm cần đánh giá tính đầy đủ của quá trình chuyển đổi mô hình qua các lớp dữ liệu."
+        resolve: "Mở rộng pipeline chuyển đổi mô hình để bao phủ cả tầng lưu trữ và tiến hóa dữ liệu: ngoài sinh lớp ứng dụng, công cụ cần so sánh phiên bản mô hình cũ–mới (model diff) để sinh khung script chuyển đổi lược đồ và di trú dữ liệu cũ sang cấu trúc mới, đồng thời yêu cầu kiểm tra kịch bản rollback trước khi phát hành."
+        knowledge: "Trong MDD, mô hình miền không chỉ ánh xạ sang mã ứng dụng mà còn sang lược đồ dữ liệu (CIM/PIM -> PSM). Khi mô hình thay đổi cấu trúc thực thể có trạng thái bền vững, thiếu bước chuyển đổi lược đồ và di trú dữ liệu (schema & data migration) sẽ làm đứt gãy tính đầy đủ giữa mô hình và hệ thống chạy thực tế."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi đổi mô hình `PolicyHolder` từ `contactAddress: String (1..1)` sang `addresses: List<Address> (1..*)`, generator chỉ tái sinh class Java `PolicyHolder` gắn `@OneToMany` trỏ tới bảng mới `policyholder_addresses`:
+          - Bảng cũ `policyholders` vẫn chỉ có cột `contact_address` còn bảng mới `policyholder_addresses` hoàn toàn trống (hoặc chưa được tạo).
+          - Khi ứng dụng mới đọc hợp đồng bảo hiểm cũ, truy vấn bảng `policyholder_addresses` trả `0` địa chỉ, gây lỗi nghiệp vụ hoặc mất dữ liệu liên hệ của hàng trăm nghìn khách hàng hiện hữu.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng Model Diff (`v1` -> `v2`) làm đầu vào sinh Migration:**
+
+          | Thực thể | Mô hình v1 | Mô hình v2 | Tác động dữ liệu cũ | Hành động pipeline sinh bắt buộc |
+          |---|---|---|---|---|
+          | `PolicyHolder` | `contact_address` (`1..1`) | Bảng con `policyholder_addresses` (`1..*`) | Có bản ghi cũ đang lưu ở cột đơn | Sinh `V2__migrate_addresses.sql` + `V2__rollback.sql` theo mô hình Expand-and-Contract |
+
+          **B. Script chuyển đổi lược đồ & di trú dữ liệu sinh theo Model Diff (`V2__migrate_addresses.sql`):**
+
+          ```sql
+          -- PHA 1 (EXPAND): Tạo bảng mới và sao chép nguyên vẹn dữ liệu cũ
+          CREATE TABLE policyholder_addresses (
+              address_id       VARCHAR(36) PRIMARY KEY,
+              policyholder_id  VARCHAR(36) NOT NULL REFERENCES policyholders(policyholder_id),
+              address_type     VARCHAR(20) NOT NULL DEFAULT 'PRIMARY',
+              full_address     VARCHAR(500) NOT NULL,
+              is_default       BOOLEAN NOT NULL DEFAULT TRUE
+          );
+
+          INSERT INTO policyholder_addresses (address_id, policyholder_id, address_type, full_address, is_default)
+          SELECT CONCAT('MIG-', policyholder_id), policyholder_id, 'PRIMARY', contact_address, TRUE
+          FROM policyholders
+          WHERE contact_address IS NOT NULL AND TRIM(contact_address) <> '';
+
+          -- Kiểm chứng đếm số lượng trước khi chuyển sang pha Contract (xóa cột cũ ở bản phát hành sau)
+          -- SELECT COUNT(*) FROM policyholders WHERE contact_address IS NOT NULL;
+          -- SELECT COUNT(*) FROM policyholder_addresses;
+          ```
+
+          **C. Kịch bản Rollback tương ứng (`V2__rollback_addresses.sql`):**
+
+          ```sql
+          UPDATE policyholders p
+          SET contact_address = (
+              SELECT a.full_address FROM policyholder_addresses a
+              WHERE a.policyholder_id = p.policyholder_id AND a.is_default = TRUE
+              LIMIT 1
+          )
+          WHERE p.contact_address IS NULL;
+
+          DROP TABLE IF EXISTS policyholder_addresses;
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm chứng trên môi trường staging (bản sao dữ liệu thật):**
+            1. Thực thi `V2__migrate_addresses.sql` -> kiểm tra `COUNT(policyholder_addresses)` khớp 100% số `policyholders` có `contact_address` khác rỗng.
+            2. Chạy thử `V2__rollback_addresses.sql` -> xác nhận khôi phục nguyên trạng 100% dữ liệu trước khi phê duyệt lên production.
+          - **Case biên cần tự thử:**
+            1. Khách hàng cũ có `contact_address = NULL` hoặc `""`: quyết định rõ trong model migration là giữ `0` dòng ở `policyholder_addresses` hay tạo bản ghi `PLACEHOLDER`.
+            2. Áp dụng triển khai **2 pha (Expand -> Backfill -> Deploy App v2 -> Contract)** để không làm gián đoạn ứng dụng v1 trong lúc rolling update.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một công ty phát triển sản phẩm trên web và thiết bị di động từ cùng mô hình biểu mẫu, nhưng quy tắc kiểm tra ngày tháng được sinh khác nhau ở hai nền tảng khiến dữ liệu được chấp nhận không nhất quán; nhóm cần phân tích tính tương đương của các phép chuyển đổi."
+        resolve: "Chuẩn hóa đặc tả ngữ nghĩa của quy tắc kiểm tra ngày (múi giờ, định dạng ISO, ranh giới so sánh bao gồm hay loại trừ ngày hiện tại) trong mô hình dùng chung, rồi xây dựng bộ test kiểm chứng tương đương (cross-platform conformance tests) chạy cùng tập dữ liệu biên trên cả mã sinh cho web và mobile. Đặt tầng kiểm tra chuẩn hóa cuối cùng tại backend như nguồn chốt hợp lệ."
+        knowledge: "Chuyển đổi mô hình sang nhiều nền tảng (Model-to-Text / Model-to-Platform) đòi hỏi bảo toàn tính tương đương ngữ nghĩa (semantic equivalence) giữa các target. Nếu mỗi template sinh mã tự diễn giải quy tắc ngày tháng theo thư viện riêng của nền tảng, sự nhất quán của một mô hình gốc duy nhất sẽ bị phá vỡ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Mô hình biểu mẫu chỉ ghi mơ hồ `effectiveDate: { rule: "notInPast" }`:
+          - Template Web (TypeScript) kiểm tra `inputDate >= new Date()` theo **giờ trình duyệt UTC** có phần giờ-phút-giây, nên lúc 10:00 sáng chọn đúng ngày hôm nay bị từ chối vì `00:00:00 < 10:00:00`.
+          - Template Mobile (Kotlin) kiểm tra `LocalDate.now()` theo **giờ thiết bị địa phương**, nên chấp nhận ngày hôm nay.
+          Cùng một biểu mẫu nhưng Web chặn còn Mobile cho qua, hoặc khách hàng đổi giờ điện thoại lùi lại 1 ngày để vượt qua kiểm tra.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Đặc tả ngữ nghĩa ngày chuẩn trong mô hình dùng chung (`date-semantics-spec.yml`):**
+
+          ```yaml
+          field: effectiveDate
+          semanticType: CalendarDate
+          format: "yyyy-MM-dd"
+          referenceTimezone: "Asia/Ho_Chi_Minh"
+          constraint:
+            rule: NOT_BEFORE_REFERENCE_DATE
+            includeToday: true          # Tức inputDate >= today(Asia/Ho_Chi_Minh)
+            authoritativeTier: BACKEND  # Backend luôn là nguồn chốt cuối
+          ```
+
+          **B. Bộ test vector tương đương đa nền tảng (`CrossPlatformDateConformanceCheck.java`):**
+
+          ```java
+          import java.time.*;
+          import java.time.format.DateTimeParseException;
+          import java.util.*;
+
+          public class CrossPlatformDateConformanceCheck {
+              static final ZoneId REF_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
+              // Mô phỏng chuẩn hóa logic mà cả Web, Mobile và Backend đều phải sinh tương đương
+              static boolean isValidEffectiveDate(String isoDate, Instant serverNow, boolean includeToday) {
+                  if (isoDate == null || !isoDate.matches("\\d{4}-\\d{2}-\\d{2}")) return false;
+                  try {
+                      LocalDate input = LocalDate.parse(isoDate);
+                      LocalDate todayRef = serverNow.atZone(REF_ZONE).toLocalDate();
+                      return includeToday ? !input.isBefore(todayRef) : input.isAfter(todayRef);
+                  } catch (DateTimeParseException ex) {
+                      return false;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Server lúc 2026-11-29 18:00 UTC = 2026-11-30 01:00 +07:00 (đã sang ngày 30/11 ở VN)
+                  Instant now = Instant.parse("2026-11-29T18:00:00Z");
+
+                  record TestCase(String input, boolean expectedValid) {}
+                  List<TestCase> vectors = List.of(
+                          new TestCase("2026-11-29", false), // Hôm qua theo giờ VN
+                          new TestCase("2026-11-30", true),  // Hôm nay theo giờ VN (includeToday=true)
+                          new TestCase("2026-12-01", true),  // Tương lai
+                          new TestCase("2026-02-29", false), // Năm 2026 không nhuận
+                          new TestCase("30/11/2026", false)  // Sai định dạng ISO
+                  );
+
+                  for (TestCase tc : vectors) {
+                      boolean actual = isValidEffectiveDate(tc.input(), now, true);
+                      if (actual != tc.expectedValid()) {
+                          throw new AssertionError("Lệch vector " + tc.input() + ": expected=" + tc.expectedValid());
+                      }
+                  }
+                  System.out.println("PASS: Bộ test vector ngày tháng đạt tương đương ngữ nghĩa (includeToday=true, +07:00).");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng test vector:**
+            ```bash
+            javac CrossPlatformDateConformanceCheck.java && java CrossPlatformDateConformanceCheck
+            ```
+          - **Tích hợp CI:** xuất bộ vector JSON từ đặc tả trên để chạy đồng thời trên Jest (Web), JUnit (Android/Backend) và XCTest (iOS) sau mỗi lần sửa template sinh mã.
+          - **Case biên cần tự thử:**
+            1. Đổi `includeToday: false` (chỉ nhận từ ngày mai) và chạy lại vector `"2026-11-30"` để xác nhận kết quả chuyển thành `false` đồng nhất trên cả 3 nền tảng.
+            2. Người dùng chỉnh đồng hồ điện thoại lùi về `2026-11-20`: backend dùng `serverNow` vẫn chặn dứt điểm khi submit API.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một generator tạo tệp theo thứ tự không cố định sau mỗi lần chạy dù mô hình nguồn không đổi, làm pull request xuất hiện hàng trăm dòng khác biệt giả; đội nền tảng cần đánh giá tính tái lập và khả năng kiểm chứng bản sinh mã."
+        resolve: "Khắc phục trình sinh mã để đảm bảo tính tất định (deterministic code generation): sắp xếp ổn định mọi tập hợp (như danh sách trường, phương thức, import, khóa cấu hình) theo tiêu chí cố định trước khi xuất tệp, loại bỏ các dấu thời gian biến động hoặc ID ngẫu nhiên khỏi header tệp sinh. Thêm bài test idempotency chạy generator hai lần liên tiếp và khẳng định kết quả giống hệt nhau từng byte."
+        knowledge: "Tính tất định và khả năng tái lập (reproducibility / determinism) là yêu cầu bắt buộc đối với generator chuyên nghiệp trong MDD. Mã sinh không ổn định gây nhiễu code review, làm hỏng cache build và khiến việc đối chiếu thay đổi thực sự từ mô hình trở nên bất khả thi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nguyên nhân phổ biến gây mất tính tất định trong trình sinh mã:
+          - Duyệt `HashSet<Field>` / `HashMap<String, Type>` (thứ tự băm thay đổi giữa các lần chạy JVM).
+          - In dấu thời gian `// Generated at: 2026-11-29T20:10:03Z` hoặc `UUID.randomUUID()` ở đầu file sinh.
+          Kết quả: chạy lại generator trên cùng một mô hình không đổi tạo ra 400 dòng diff giả trong Pull Request.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Chương trình minh họa Generator Tất Định & Kiểm thử Idempotency (`DeterministicGeneratorCheck.java`):**
+
+          ```java
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+          import java.util.*;
+
+          public class DeterministicGeneratorCheck {
+              record Field(String name, String javaType) {}
+              record EntityModel(String name, Set<Field> fields) {}
+
+              // Chuẩn hóa thứ tự ổn định (TreeSet/Comparator) và header KHÔNG chứa timestamp động
+              static String generateJavaEntity(EntityModel model) {
+                  List<Field> sortedFields = model.fields().stream()
+                          .sorted(Comparator.comparing(Field::name).thenComparing(Field::javaType))
+                          .toList();
+
+                  StringBuilder sb = new StringBuilder();
+                  sb.append("// @Generated by MDD-Platform (deterministic output)\n");
+                  sb.append("public class ").append(model.name()).append(" {\n");
+                  for (Field f : sortedFields) {
+                      sb.append("    private ").append(f.javaType()).append(" ").append(f.name()).append(";\n");
+                  }
+                  sb.append("}\n");
+                  return sb.toString();
+              }
+
+              static String sha256(String content) throws Exception {
+                  byte[] hash = MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8));
+                  return HexFormat.of().formatHex(hash);
+              }
+
+              public static void main(String[] args) throws Exception {
+                  // Giả lập 2 lần đọc mô hình trả về HashSet có thứ tự chèn khác nhau
+                  EntityModel run1Model = new EntityModel("Invoice", new HashSet<>(List.of(
+                          new Field("totalAmount", "BigDecimal"),
+                          new Field("currency", "String"),
+                          new Field("invoiceId", "UUID")
+                  )));
+                  EntityModel run2Model = new EntityModel("Invoice", new LinkedHashSet<>(List.of(
+                          new Field("invoiceId", "UUID"),
+                          new Field("currency", "String"),
+                          new Field("totalAmount", "BigDecimal")
+                  )));
+
+                  String out1 = generateJavaEntity(run1Model);
+                  String out2 = generateJavaEntity(run2Model);
+
+                  if (!out1.equals(out2) || !sha256(out1).equals(sha256(out2))) {
+                      throw new AssertionError("Generator không tất định! Hai lần chạy ra byte khác nhau.");
+                  }
+                  System.out.println("PASS: Byte-for-byte identical output, SHA-256=" + sha256(out1));
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng idempotency:**
+            ```bash
+            javac DeterministicGeneratorCheck.java && java DeterministicGeneratorCheck
+            ```
+          - **Kiểm tra trên CI:** chạy generator 2 lần liên tiếp và so sánh `sha256sum generated/*` của hai lần chạy (phải trùng nhau 100%).
+          - **Case biên cần tự thử:**
+            1. Với tệp sinh trên Windows vs Linux, cố định ký tự xuống dòng `\n` (LF) trong generator thay vì `System.lineSeparator()` để tránh diff `CRLF` vs `LF`.
+            2. Khi sinh danh sách `import`, sắp xếp theo bảng chữ cái và loại bỏ import trùng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp bổ sung bước phê duyệt vào mô hình quy trình mua sắm, nhưng pipeline phát hành chỉ kiểm thử mã Java và không ghi nhận phiên bản mô hình đã dùng; nhóm cần xác định bằng chứng truy vết từ quyết định nghiệp vụ đến artifact triển khai."
+        resolve: "Tích hợp bước kiểm chứng và đóng gói mô hình vào chính CI/CD pipeline: lưu trữ tệp mô hình trong cùng kho mã (hoặc gắn hash phiên bản mô hình vào metadata của artifact Java sinh ra), chạy generator trong build CI để xác minh mã khớp mô hình nguồn, và gắn bài kiểm thử tự động ánh xạ thẳng tới phiên bản quy trình phê duyệt vừa thêm."
+        knowledge: "Trong MDD, mô hình là mã nguồn cấp cao nhất; nếu pipeline phát hành bỏ qua phiên bản mô hình và chỉ theo dõi mã đích, chuỗi truy vết từ quyết định nghiệp vụ tới phần mềm triển khai bị đứt đoạn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Pipeline CI chỉ chạy `mvn test && mvn package` trên thư mục mã Java:
+          - Không lưu `modelVersion` hay `SHA-256` của tệp `procurement-workflow.model.yml` trong artifact `.jar` hoặc release notes.
+          - Khi kiểm toán hoặc xảy ra sự cố thiếu bước phê duyệt `APPROVAL_FINANCE`, không thể chứng minh bản `.jar` đang chạy trên production được sinh từ mô hình phiên bản nào (`v1.3` hay `v1.4`).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Pipeline CI gắn truy vết mô hình tới artifact phát hành (`ci-mdd-traceability.yml`):**
+
+          ```yaml
+          name: Procurement MDD Build & Provenance
+          on: [push]
+          jobs:
+            build-and-attest:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - name: Compute Model Provenance Metadata
+                  id: model_meta
+                  run: |
+                    MODEL_HASH=$(sha256sum models/procurement-workflow.model.yml | awk '{print $1}')
+                    MODEL_VER=$(grep '^version:' models/procurement-workflow.model.yml | awk '{print $2}')
+                    echo "hash=$MODEL_HASH" >> "$GITHUB_OUTPUT"
+                    echo "ver=$MODEL_VER" >> "$GITHUB_OUTPUT"
+                - name: Verify Generated Code Matches Model
+                  run: ./scripts/generate.sh models/procurement-workflow.model.yml && git diff --exit-code generated/
+                - name: Run Approval Rule Acceptance Tests
+                  run: ./mvnw test -Dtest=ProcurementApprovalTraceTest
+                - name: Write Provenance Into Build Metadata
+                  run: |
+                    mkdir -p target/classes/META-INF
+                    cat <<EOF > target/classes/META-INF/mdd-provenance.properties
+                    model.file=models/procurement-workflow.model.yml
+                    model.version=${{ steps.model_meta.outputs.ver }}
+                    model.sha256=${{ steps.model_meta.outputs.hash }}
+                    git.commit=${{ github.sha }}
+                    EOF
+          ```
+
+          **B. Ma trận truy vết từ quyết định nghiệp vụ đến artifact triển khai:**
+
+          | ID Quyết định nghiệp vụ | Phiên bản mô hình | Mã quy tắc trong mô hình | Bài kiểm thử ánh xạ | Metadata trong `.jar` |
+          |---|---|---|---|---|
+          | `REQ-PROC-2026-09` (Thêm duyệt Tài chính > 50M) | `v1.4.0` | `STEP_FINANCE_APPROVAL` | `ProcurementApprovalTraceTest#mustRequireFinanceApprovalAbove50M` | `META-INF/mdd-provenance.properties` (`model.sha256`) |
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Kiểm tra truy vết trên artifact đã build:**
+            ```bash
+            unzip -p target/procurement-app.jar META-INF/mdd-provenance.properties
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thay đổi ngưỡng duyệt trong `models/procurement-workflow.model.yml` mà không chạy lại `./scripts/generate.sh` -> pipeline phải fail ngay ở bước `git diff --exit-code generated/`.
+            2. Expose `model.version` và `model.sha256` qua endpoint `/actuator/info` để đội vận hành tra cứu trực tiếp phiên bản mô hình đang chạy trên từng pod.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một DSL nội bộ cho phép mô tả báo cáo doanh thu bằng những thuật ngữ ngắn gọn, nhưng bộ phận kế toán và kỹ thuật hiểu khác nhau về khái niệm doanh thu đã ghi nhận; nhóm cần đánh giá mức phù hợp của từ vựng miền trước khi tiếp tục mở rộng cú pháp."
+        resolve: "Tạm dừng mở rộng cú pháp DSL; tổ chức phiên thống nhất Ngôn ngữ Chung (Ubiquitous Language) giữa kế toán và kỹ thuật để định nghĩa chính xác từng từ khóa trong từ điển thuật ngữ miền (ví dụ tách rõ doanh thu đã đặt hàng với doanh thu đã ghi nhận kèm công thức và điều kiện ghi nhận). Chỉ chuẩn hóa cú pháp DSL sau khi khái niệm miền được hai bên xác nhận không mơ hồ."
+        knowledge: "Sức mạnh của DSL nằm ở việc phản ánh chính xác từ vựng miền của chuyên gia (Ubiquitous Language). Nếu thuật ngữ trong DSL ngắn gọn nhưng nhập nhằng về mặt nghiệp vụ, công cụ tự động chỉ nhân rộng sự hiểu sai nhanh hơn."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          DSL dùng một từ khóa ngắn gọn nhưng mơ hồ:
+          ```text
+          report MonthlySummary { metric revenue = sum(orders.amount) }
+          ```
+          - Đội kỹ thuật hiểu `revenue` là tổng tiền đơn hàng có trạng thái `PAID` (bao gồm đơn chưa giao và chưa xuất hóa đơn).
+          - Bộ phận kế toán hiểu **"doanh thu đã ghi nhận" (Recognized Revenue)** chỉ tính khi đã hoàn tất giao hàng + xuất hóa đơn (`DELIVERED` & `INVOICED`) và trừ khoản hoàn trả (`CREDIT_MEMO`).
+          Mở rộng thêm cú pháp báo cáo trên từ vựng mơ hồ này sẽ sinh hàng loạt báo cáo tài chính sai chuẩn kế toán.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Từ điển Ngôn ngữ Chung (Ubiquitous Language Glossary) ký xác nhận giữa Kế toán & Kỹ thuật:**
+
+          | Từ khóa DSL mới (Không mơ hồ) | Định nghĩa nghiệp vụ chuẩn | Điều kiện trạng thái | Công thức chuẩn | Thay thế cho từ khóa cũ |
+          |---|---|---|---|---|
+          | `booked_order_value` | Giá trị đơn hàng đã đặt cọc/thanh toán | `status IN (PAID, SHIPPED, DELIVERED)` | `SUM(order_total)` | Thay cho `revenue` ở báo cáo bán hàng |
+          | `recognized_revenue` | Doanh thu đã ghi nhận theo chuẩn kế toán | `delivered_at IN period AND invoiced = true` | `SUM(invoice_net_amount) - SUM(refund_net_amount)` | Dùng cho báo cáo tài chính |
+
+          **B. Đặc tả DSL sau khi chuẩn hóa từ vựng (`finance-report-dsl.yml`):**
+
+          ```yaml
+          dslVersion: "2.0"
+          glossaryRef: "FIN-UL-2026-v3"
+          reports:
+            - name: MonthlyFinancialRecognition
+              metrics:
+                - alias: recognized_revenue
+                  source: InvoiceLedger
+                  filter: "delivered == true && invoiced == true && period == currentMonth"
+                  formula: "sum(netAmount) - sum(creditMemoAmount)"
+            - name: DailySalesPipeline
+              metrics:
+                - alias: booked_order_value
+                  source: SalesOrder
+                  filter: "status in ['PAID', 'SHIPPED', 'DELIVERED']"
+                  formula: "sum(grossAmount)"
+          forbiddenDeprecatedKeywords: ["revenue"]
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Cổng kiểm tra trước khi mở rộng cú pháp DSL (Pre-Syntax Review Checklist):**
+            1. Mọi từ khóa mới trong DSL phải có 1 dòng tương ứng trong Từ điển Ngôn ngữ Chung kèm `Ký duyệt bởi Domain Expert (Kế toán)` và `Ví dụ số liệu kiểm chứng`.
+            2. Bộ phân tích DSL từ chối từ khóa mơ hồ `revenue` đã gắn cờ `forbiddenDeprecatedKeywords`.
+          - **Case biên cần tự thử:**
+            1. Tính thử trên cùng bộ dữ liệu mẫu: `10` đơn `PAID` (`100M`), trong đó `7` đơn đã giao & xuất hóa đơn (`70M`), `1` đơn hoàn trả (`5M`) -> xác nhận `booked_order_value = 100M` và `recognized_revenue = 65M`.
+            2. Đưa bộ số liệu mẫu này thành bài test hồi quy cho generator báo cáo.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một công cụ biến đổi sơ đồ quan hệ thành lớp dữ liệu xử lý sai liên kết nhiều-nhiều giữa khóa học và giảng viên, khiến mã được sinh giả định mỗi khóa chỉ có một giảng viên; nhóm cần kiểm tra việc bảo toàn bội số và ràng buộc quan hệ khi chuyển mô hình."
+        resolve: "Sửa luật ánh xạ chuyển đổi (model-to-model / model-to-code transformation rule) để xử lý đầy đủ các bội số quan hệ (`1-1`, `1-N`, `N-M` kể cả trường hợp có thuộc tính trên bảng liên kết) thay vì gộp nhầm thành tham chiếu đơn. Bổ sung bộ test biến đổi cho từng mẫu bội số quan hệ vào bộ test đơn vị của chính công cụ generator."
+        knowledge: "Một phép chuyển đổi mô hình chuẩn xác phải bảo toàn mọi ràng buộc cấu trúc và bội số (cardinality preservation) của metamodel nguồn. Lỗi trong quy tắc chuyển đổi sẽ nhân bản sai sót hệ thống trên mọi thực thể có quan hệ tương ứng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Phản ví dụ trong luật ánh xạ của công cụ sinh mã:
+          ```text
+          // Luật sai: chỉ kiểm tra isTargetSingle() dựa trên tên hoặc lấy phần tử đầu tiên của associationEnd!
+          if (rel.sourceMultiplicity == "*") -> sinh khóa ngoại đơn `instructor_id` trên bảng `courses`
+          ```
+          Với quan hệ `Course (0..*) <---> (1..*) Instructor`, công cụ sinh ra `private Instructor instructor;` (1-N ngược) thay vì tập hợp `Set<Instructor>` và bảng nối `course_instructors`, làm mất khả năng phân công nhiều giảng viên cho một khóa học.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng quy tắc bảo toàn bội số khi chuyển đổi Mô hình -> Java & SQL:**
+
+          | Bội số nguồn (`A <-> B`) | Thuộc tính trên liên kết | Cấu trúc Java sinh chuẩn | Lược đồ SQL sinh chuẩn |
+          |---|---|---|---|
+          | `1 <-> 1` | Không | Tham chiếu đơn + `@OneToOne` | `FK UNIQUE` |
+          | `1 <-> 0..*` | Không | `List<B>` phía `1`, `A` phía `*` | `FK` ở bảng phía `*` |
+          | `0..* <-> 0..*` | Không | `Set<B>` ở `A` và `Set<A>` ở `B` | Bảng nối `a_b (a_id, b_id)` PK kép |
+          | `0..* <-> 0..*` | Có (vd `role`, `assignedAt`) | Thực thể trung gian `CourseInstructor` | Bảng `course_instructors (course_id, instructor_id, role)` |
+
+          **B. Bộ kiểm thử đơn vị cho chính công cụ biến đổi (`CardinalityTransformRuleTest.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class CardinalityTransformRuleTest {
+              enum Multiplicity { ONE, MANY }
+              record Relation(String source, Multiplicity sourceMult, String target, Multiplicity targetMult, List<String> linkAttrs) {}
+              record TransformOutput(String javaFieldDecl, String sqlJoinTable) {}
+
+              static TransformOutput transformRelation(Relation rel) {
+                  if (rel.sourceMult() == Multiplicity.MANY && rel.targetMult() == Multiplicity.MANY) {
+                      if (!rel.linkAttrs().isEmpty()) {
+                          return new TransformOutput(
+                                  "Set<" + rel.source() + rel.target() + "Assignment>",
+                                  "CREATE TABLE " + rel.source().toLowerCase() + "_" + rel.target().toLowerCase() + "s");
+                      }
+                      return new TransformOutput(
+                              "Set<" + rel.target() + ">",
+                              "CREATE TABLE " + rel.source().toLowerCase() + "_" + rel.target().toLowerCase() + "s");
+                  }
+                  if (rel.sourceMult() == Multiplicity.MANY && rel.targetMult() == Multiplicity.ONE) {
+                      return new TransformOutput(rel.target() + " " + rel.target().toLowerCase(), null);
+                  }
+                  return new TransformOutput("Set<" + rel.target() + ">", null);
+              }
+
+              public static void main(String[] args) {
+                  Relation nm = new Relation("Course", Multiplicity.MANY, "Instructor", Multiplicity.MANY, List.of("teachingRole"));
+                  TransformOutput out = transformRelation(nm);
+
+                  if (!out.javaFieldDecl().contains("Set<") || out.sqlJoinTable() == null) {
+                      throw new AssertionError("Vi phạm bảo toàn bội số N-M: " + out);
+                  }
+                  System.out.println("PASS: N-M bảo toàn bằng " + out.javaFieldDecl() + " + " + out.sqlJoinTable());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy unit test của generator:**
+            ```bash
+            javac CardinalityTransformRuleTest.java && java CardinalityTransformRuleTest
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử quan hệ `N-M` tự tham chiếu (ví dụ `Course` có nhiều `prerequisiteCourses`): kiểm tra tên bảng nối không bị trùng cột `course_id` với `course_id` (`course_id, prerequisite_course_id`).
+            2. Thử quan hệ `N-M` không có thuộc tính liên kết (`linkAttrs` rỗng) và xác nhận sinh `Set<Instructor>`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Ứng dụng giao nhận dùng mô hình nghiệp vụ độc lập hạ tầng để sinh triển khai cho hai nền tảng cloud, nhưng một mô hình lại chứa trực tiếp tên dịch vụ lưu trữ của một nhà cung cấp; nhóm cần phân tích sự phụ thuộc công nghệ đang làm mất khả năng tái sử dụng."
+        resolve: "Loại bỏ tên dịch vụ nhà cung cấp cụ thể khỏi mô hình độc lập nền tảng (PIM), thay bằng khái niệm trừu tượng miền như `ObjectStorage` hoặc thuộc tính yêu cầu dịch vụ (`durability`, `encryption`). Đưa việc ánh xạ `ObjectStorage` sang dịch vụ cụ thể của từng nhà cung cấp cloud vào tầng mô hình đặc thù nền tảng (PSM) và cấu hình chuyển đổi riêng."
+        knowledge: "Phân tầng của MDA (Model-Driven Architecture) tách biệt Platform-Independent Model (PIM) khỏi Platform-Specific Model (PSM). Rò rỉ chi tiết hạ tầng cụ thể vào PIM làm mất tính di động và khả năng tái sử dụng đa nền tảng của mô hình."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Phản ví dụ khi mô hình PIM giao nhận ghi thẳng tên dịch vụ nhà cung cấp:
+          ```yaml
+          # logistics-pim.yml (SAI: rò rỉ vendor cloud vào PIM!)
+          deliveryProofStorage:
+            service: "aws-s3-standard-ia"
+            iamRoleArn: "arn:aws:iam::123456:role/pod-proof"
+          ```
+          Khi cần sinh cấu hình triển khai sang Google Cloud Platform (hoặc Azure/On-prem MinIO), template đích không hiểu `aws-s3-standard-ia` và `iamRoleArn` -> mất hoàn toàn tính di động đa nền tảng.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Tách rạch ròi PIM (chỉ chứa yêu cầu trừu tượng) và PSM (ánh xạ theo từng cloud):**
+
+          ```yaml
+          # 1. logistics-pim.yml (Platform-Independent Model)
+          capabilities:
+            deliveryProofStorage:
+              kind: ObjectStorage
+              retentionDays: 1825
+              encryption: AES256
+              accessMode: PRIVATE_SIGNED_URL
+
+          ---
+          # 2. psm-aws.mapping.yml (Platform-Specific Model cho AWS)
+          mappings:
+            ObjectStorage:
+              providerService: AWS_S3
+              storageClass: STANDARD_IA
+              authMechanism: IAM_ROLE_FOR_SERVICE_ACCOUNT
+
+          ---
+          # 3. psm-gcp.mapping.yml (Platform-Specific Model cho GCP)
+          mappings:
+            ObjectStorage:
+              providerService: GOOGLE_CLOUD_STORAGE
+              storageClass: NEARLINE
+              authMechanism: WORKLOAD_IDENTITY
+          ```
+
+          **B. Công cụ kiểm tra độ thuần khiết của PIM (`PimPurityGate.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class PimPurityGate {
+              private static final Set<String> VENDOR_LEAK_TOKENS = Set.of(
+                      "aws", "s3", "arn:", "iamrole", "azure", "blob", "gcp", "gcs", "bigquery"
+              );
+
+              public static List<String> scanPimForVendorLeak(String pimYamlContent) {
+                  String lower = pimYamlContent.toLowerCase(Locale.ROOT);
+                  List<String> leaks = new ArrayList<>();
+                  for (String token : VENDOR_LEAK_TOKENS) {
+                      if (lower.contains(token)) {
+                          leaks.add("Phát hiện từ khóa hạ tầng cụ thể trong PIM: '" + token + "'");
+                      }
+                  }
+                  return leaks;
+              }
+
+              public static void main(String[] args) {
+                  String dirtyPim = "storage:\n  service: aws-s3\n  arn: arn:aws:s3:::proofs";
+                  String cleanPim = "storage:\n  kind: ObjectStorage\n  encryption: AES256";
+
+                  if (scanPimForVendorLeak(dirtyPim).isEmpty()) {
+                      throw new AssertionError("Lẽ ra phải phát hiện rò rỉ AWS trong PIM!");
+                  }
+                  if (!scanPimForVendorLeak(cleanPim).isEmpty()) {
+                      throw new AssertionError("PIM sạch không được báo lỗi!");
+                  }
+                  System.out.println("PASS: PIM Purity Gate chặn rò rỉ vendor cloud trước khi chuyển sang PSM.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm tra độ sạch PIM:**
+            ```bash
+            javac PimPurityGate.java && java PimPurityGate
+            ```
+          - **Case biên cần tự thử:**
+            1. Chạy biến đổi từ cùng một `logistics-pim.yml` qua 2 cấu hình `psm-aws.mapping.yml` và `psm-gcp.mapping.yml` để xác nhận sinh ra cấu hình Terraform/Spring tương ứng mà không sửa một dòng nào trong PIM.
+            2. Bổ sung vào danh sách `VENDOR_LEAK_TOKENS` các tên driver cụ thể như `postgresql`, `kafka` nếu PIM định hướng độc lập hoàn toàn công nghệ lưu trữ/broker.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Hệ thống nhập liệu có metamodel mô tả trường, kiểu dữ liệu và quy tắc kiểm tra, nhưng màn hình được sinh chỉ kiểm tra độ dài còn backend yêu cầu thêm điều kiện duy nhất; nhóm cần đánh giá cách các thuộc tính mô hình được ánh xạ tới nhiều tầng thực thi."
+        resolve: "Phân loại các ràng buộc trong metamodel theo phạm vi thực thi (ràng buộc cục bộ từng trường như độ dài/định dạng vs ràng buộc toàn cục như tính duy nhất) và ánh xạ đúng tầng: template UI sinh kiểm tra độ dài để phản hồi nhanh, template backend sinh kiểm tra toàn bộ cả độ dài lẫn tính duy nhất (kèm ràng buộc `UNIQUE` ở tầng DB). Ghi rõ trong tài liệu ánh xạ quy tắc nào chạy ở tầng nào."
+        knowledge: "Một đặc tả mô hình duy nhất thường ánh xạ tới nhiều tầng kiến trúc khác nhau (UI, API, Domain, Database), nhưng không phải mọi ràng buộc đều có thể thực thi cục bộ ở frontend. Thiết kế phép ánh xạ đa tầng phải phân định rõ trách nhiệm bảo đảm bất biến ở tầng phù hợp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi metamodel chỉ có danh sách phẳng `constraints: [maxLength(32), unique]` mà không phân loại phạm vi thực thi:
+          - Template UI bỏ qua `unique` (vì trình duyệt không tự kiểm tra toàn bộ bảng DB khi người dùng gõ).
+          - Template Backend lại chỉ ánh xạ một phần hoặc thiếu `UNIQUE` ở tầng DB, khiến hai request đồng thời chèn trùng mã và gây lỗi dữ liệu.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ma trận phân định ánh xạ ràng buộc đa tầng (Multi-Tier Constraint Matrix):**
+
+          | Ràng buộc trong Metamodel | Phạm vi (Scope) | UI (Phản hồi nhanh) | Backend API / Domain (Chốt bảo vệ) | Database (Bất biến bền vững) |
+          |---|---|---|---|---|
+          | `required`, `maxLength: 32`, `pattern` | `FIELD_LOCAL` | Sinh validator form (`maxlength=32`) | Sinh Bean Validation (`@NotBlank`, `@Size(max=32)`) | Sinh `VARCHAR(32) NOT NULL` |
+          | `unique: true` | `GLOBAL_PERSISTENCE` | Không tự kiểm tra (hoặc gọi API gợi ý bất đồng bộ) | Sinh kiểm tra tồn tại + bắt lỗi trùng trả `409 Conflict` | Sinh `CONSTRAINT uq_... UNIQUE (...)` |
+
+          **B. Kiểm chứng quy tắc sinh đa tầng (`MultiTierConstraintMapperCheck.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class MultiTierConstraintMapperCheck {
+              enum ConstraintScope { FIELD_LOCAL, GLOBAL_PERSISTENCE }
+              record ConstraintRule(String name, ConstraintScope scope) {}
+              record TargetArtifacts(List<String> uiRules, List<String> backendRules, List<String> dbDdl) {}
+
+              static TargetArtifacts mapToTiers(String fieldName, List<ConstraintRule> rules) {
+                  List<String> ui = new ArrayList<>();
+                  List<String> be = new ArrayList<>();
+                  List<String> db = new ArrayList<>();
+
+                  for (ConstraintRule r : rules) {
+                      if (r.scope() == ConstraintScope.FIELD_LOCAL) {
+                          ui.add("ui:" + r.name());
+                      }
+                      // Backend luôn thực thi cả cục bộ lẫn toàn cục (Defense-in-Depth)
+                      be.add("be:" + r.name());
+                      if ("unique".equals(r.name())) {
+                          db.add("CONSTRAINT uq_" + fieldName + " UNIQUE (" + fieldName + ")");
+                      } else if ("maxLength32".equals(r.name())) {
+                          db.add(fieldName + " VARCHAR(32)");
+                      }
+                  }
+                  return new TargetArtifacts(ui, be, db);
+              }
+
+              public static void main(String[] args) {
+                  var rules = List.of(
+                          new ConstraintRule("maxLength32", ConstraintScope.FIELD_LOCAL),
+                          new ConstraintRule("unique", ConstraintScope.GLOBAL_PERSISTENCE)
+                  );
+                  TargetArtifacts out = mapToTiers("tax_code", rules);
+
+                  if (out.uiRules().contains("ui:unique")) {
+                      throw new AssertionError("UI không được tự giả lập ràng buộc unique toàn cục!");
+                  }
+                  if (!out.backendRules().contains("be:unique") || out.dbDdl().stream().noneMatch(s -> s.contains("UNIQUE"))) {
+                      throw new AssertionError("Backend và DB bắt buộc thực thi tính duy nhất!");
+                  }
+                  System.out.println("PASS: Ánh xạ đa tầng UI=" + out.uiRules() + " | BE=" + out.backendRules() + " | DB=" + out.dbDdl());
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng ánh xạ đa tầng:**
+            ```bash
+            javac MultiTierConstraintMapperCheck.java && java MultiTierConstraintMapperCheck
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm ràng buộc liên thực thể (cross-entity, ví dụ `orderAmount <= customerCreditLimit`): phân loại vào `GLOBAL_PERSISTENCE` chỉ sinh ở tầng Backend Domain Service, không sinh ở UI form đơn lẻ.
+            2. Kiểm tra hành vi khi 2 request gửi đồng thời cùng `tax_code`: tầng Backend bắt `DataIntegrityViolationException` từ `UNIQUE` index của DB và trả `409 Conflict` chuẩn xác.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Quản lý phiên bản, hợp nhất, kiểm chứng mô hình và chi phí sinh mã"
+    cases:
+      - index: 0
+        situation: "Một đội phát triển quản lý hàng nghìn biểu mẫu bằng DSL, sau khi thêm một thuộc tính chung thì quy trình kiểm tra và sinh lại toàn bộ mã mất hơn một giờ; nhóm cần phân tích chi phí biến đổi mô hình và ảnh hưởng đến nhịp phát hành."
+        resolve: "Chuyển trình kiểm chứng và sinh mã từ cơ chế quét toàn bộ (full rebuild) sang biến đổi tăng dần (incremental validation & generation) dựa trên đồ thị phụ thuộc mô hình: chỉ kiểm tra và tái sinh những biểu mẫu thực sự bị ảnh hưởng bởi thuộc tính chung, kết hợp lưu cache kết quả trung gian và chạy song song theo phân vùng biểu mẫu trong CI."
+        knowledge: "Khi quy mô mô hình phình to (hàng nghìn thực thể hoặc biểu mẫu), chi phí toàn phần của quá trình kiểm chứng và sinh mã trở thành nút thắt tốc độ phát hành. Thiết kế mô hình mô-đun hóa và chuyển đổi tăng dần (incremental transformation) giúp duy trì vòng phản hồi nhanh."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Giả sử hệ thống có `2.000` biểu mẫu DSL, trung bình mỗi biểu mẫu mất `2 giây` để phân tích, kiểm chứng liên kết và sinh mã:
+          - **Full Rebuild tuần tự:** `2.000 * 2s = 4.000s (~66,7 phút)` cho mỗi lần sửa một thuộc tính ở fragment dùng chung, làm nghẽn toàn bộ pipeline PR trong giờ làm việc.
+          - Nguyên nhân: generator không lưu đồ thị phụ thuộc (`form -> sharedHeader`) và không lưu cache hash, nên sửa 1 fragment dùng chung cho 40 biểu mẫu vẫn ép tái sinh cả `1.960` biểu mẫu không liên quan.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng so sánh chi phí Full Rebuild vs Incremental + Parallel Generation (2.000 biểu mẫu):**
+
+          | Phương án | Phạm vi xử lý khi sửa 1 fragment (ảnh hưởng 40 form) | Số luồng CI | Thời gian ước tính | Phù hợp nhịp PR? |
+          |---|---|---|---|---|
+          | Full Rebuild tuần tự | `2.000` biểu mẫu | `1` | `4.000 giây` (~67 phút) | Không (tắc pipeline) |
+          | Incremental + Cache (1 worker) | `40` biểu mẫu bị ảnh hưởng | `1` | `80 giây` (~1.3 phút) | Đạt |
+          | Incremental + 4 workers song song | `40` biểu mẫu chia 4 phân vùng | `4` | `20 giây` | Tối ưu |
+
+          **B. Bộ lập lịch tái sinh tăng dần theo đồ thị phụ thuộc (`IncrementalModelPlanner.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class IncrementalModelPlanner {
+              public static Set<String> computeImpactedForms(
+                      Map<String, List<String>> formDependencies,
+                      Set<String> changedModels) {
+                  Set<String> impacted = new LinkedHashSet<>();
+                  for (var entry : formDependencies.entrySet()) {
+                      String formId = entry.getKey();
+                      List<String> deps = entry.getValue();
+                      boolean directlyChanged = changedModels.contains(formId);
+                      boolean depChanged = deps.stream().anyMatch(changedModels::contains);
+                      if (directlyChanged || depChanged) {
+                          impacted.add(formId);
+                      }
+                  }
+                  return impacted;
+              }
+
+              public static void main(String[] args) {
+                  Map<String, List<String>> deps = Map.of(
+                          "FORM_LOAN_01", List.of("FRAG_COMMON_TAX", "FRAG_ADDRESS"),
+                          "FORM_LOAN_02", List.of("FRAG_COMMON_TAX"),
+                          "FORM_HR_01",   List.of("FRAG_EMPLOYEE_ID"),
+                          "FORM_HR_02",   List.of("FRAG_EMPLOYEE_ID")
+                  );
+                  Set<String> impacted = computeImpactedForms(deps, Set.of("FRAG_COMMON_TAX"));
+                  if (!impacted.equals(Set.of("FORM_LOAN_01", "FORM_LOAN_02"))) {
+                      throw new AssertionError("Sai tập biểu mẫu bị ảnh hưởng: " + impacted);
+                  }
+                  System.out.println("PASS: Chỉ tái sinh " + impacted.size() + "/4 biểu mẫu bị ảnh hưởng -> " + impacted);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng planner:**
+            ```bash
+            javac IncrementalModelPlanner.java && java IncrementalModelPlanner
+            ```
+          - **Case biên cần tự thử:**
+            1. Trường hợp sửa trực tiếp phiên bản của chính **generator/template lõi** (không phải sửa file DSL): hệ thống phải tự gắn cờ `generatorHashChanged = true` để ép full rebuild một lần có chủ đích.
+            2. Bổ sung khóa phụ thuộc bắc cầu (transitive dependency: `Form -> SubFragment -> BaseFragment`) bằng duyệt BFS/DFS trên đồ thị phụ thuộc ngược.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Nền tảng thanh toán sinh hợp đồng sự kiện từ mô hình giao dịch, nhưng một phiên bản mới làm thuộc tính trước đây tùy chọn trở thành bắt buộc trong khi consumer cũ còn hoạt động; nhóm cần đánh giá tính tương thích của mô hình qua các phiên bản."
+        resolve: "Áp dụng bộ kiểm tra tương thích ngược giữa hai phiên bản mô hình (model compatibility checker) trong CI để chặn hoặc cảnh báo các thay đổi phá vỡ hợp đồng (breaking changes như nâng optional thành required hay đổi kiểu trường). Khi bắt buộc thay đổi, áp dụng chiến lược tiến hóa hai pha: tạo phiên bản sự kiện mới (`v2`), giữ song song `v1` hoặc cung cấp giá trị mặc định cho tới khi toàn bộ consumer chuyển đổi xong."
+        knowledge: "Sinh hợp đồng tự động từ mô hình không miễn trừ bài toán tiến hóa lược đồ và tương thích ngược (schema evolution). Phiên bản mô hình tạo ra hợp đồng công khai phải tuân thủ kỷ luật versioning giống như API viết tay."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong mô hình `PaymentCapturedEvent`:
+          - `v1`: `merchantReference: String (optional)`
+          - `v2` sửa thẳng tại chỗ thành `merchantReference: String (required)` và tái sinh JSON Schema / Java DTO.
+          Consumer cũ (được sinh từ `v1` hoặc gửi event thiếu `merchantReference`) lập tức bị từ chối bởi schema validator của broker với lỗi `Missing required property: merchantReference`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng quy tắc kiểm tra tương thích mô hình sự kiện (Event Model Compatibility Rules):**
+
+          | Thay đổi trên mô hình v1 -> v2 | Phân loại | Cho phép giữ cùng `v1`? | Giải pháp chuẩn |
+          |---|---|---|---|
+          | Nâng `optional` -> `required` (không có default) | `BREAKING` | Cấm | Phát hành `PaymentCapturedEvent.v2` song song `v1` |
+          | Đổi kiểu trường (`String` -> `Long`) hoặc xóa trường | `BREAKING` | Cấm | Tạo trường mới hoặc phiên bản `v2` |
+          | Thêm trường `optional` mới | `BACKWARD_COMPATIBLE` | Cho phép | Giữ nguyên phiên bản `v1` |
+
+          **B. Cổng kiểm tra tương thích mô hình trong CI (`EventModelCompatibilityCheck.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class EventModelCompatibilityCheck {
+              record FieldDef(String name, String type, boolean required) {}
+
+              public static List<String> detectBreakingChanges(List<FieldDef> v1, List<FieldDef> v2) {
+                  Map<String, FieldDef> v2Map = new HashMap<>();
+                  v2.forEach(f -> v2Map.put(f.name(), f));
+
+                  List<String> breaking = new ArrayList<>();
+                  for (FieldDef oldF : v1) {
+                      FieldDef newF = v2Map.get(oldF.name());
+                      if (newF == null) {
+                          breaking.add("BREAKING: Xóa trường '" + oldF.name() + "'");
+                          continue;
+                      }
+                      if (!oldF.type().equals(newF.type())) {
+                          breaking.add("BREAKING: Đổi kiểu '" + oldF.name() + "' từ " + oldF.type() + " -> " + newF.type());
+                      }
+                      if (!oldF.required() && newF.required()) {
+                          breaking.add("BREAKING: Nâng '" + oldF.name() + "' từ optional thành required");
+                      }
+                  }
+                  return breaking;
+              }
+
+              public static void main(String[] args) {
+                  var v1 = List.of(new FieldDef("txId", "String", true), new FieldDef("merchantRef", "String", false));
+                  var v2Bad = List.of(new FieldDef("txId", "String", true), new FieldDef("merchantRef", "String", true));
+                  var v2Good = List.of(
+                          new FieldDef("txId", "String", true),
+                          new FieldDef("merchantRef", "String", false),
+                          new FieldDef("channel", "String", false));
+
+                  if (detectBreakingChanges(v1, v2Bad).isEmpty()) {
+                      throw new AssertionError("Phải chặn việc nâng optional -> required!");
+                  }
+                  if (!detectBreakingChanges(v1, v2Good).isEmpty()) {
+                      throw new AssertionError("Thêm trường optional phải tương thích ngược!");
+                  }
+                  System.out.println("PASS: Compatibility checker chặn breaking change optional->required và cho phép thêm optional.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy compatibility checker:**
+            ```bash
+            javac EventModelCompatibilityCheck.java && java EventModelCompatibilityCheck
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm một trường mới đánh dấu `required: true` vào `v2` (chưa từng tồn tại ở `v1`): mở rộng hàm `detectBreakingChanges` để bắt cả trường mới bắt buộc làm gãy các producer `v1` chưa gửi trường đó.
+            2. Thiết lập chiến lược chuyển tiếp: chạy song song topic/schema `v1` và `v2` kèm adapter chuyển đổi, chỉ ngừng `v1` khi metric consumer `v1` về `0` trong 14 ngày liên tục.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống quản lý kho mô hình hóa đầy đủ thực thể và quan hệ nhưng không mô tả được quy tắc chặn xuất kho khi hàng đang kiểm kê, khiến mã sinh ra vẫn phải chứa nhiều kiểm tra viết tay; nhóm cần xác định giới hạn của phần nghiệp vụ có thể hình thức hóa."
+        resolve: "Xác định rõ ranh giới phần phù hợp để mô hình hóa (cấu trúc thực thể, máy trạng thái, luồng quy trình chuẩn) với phần nghiệp vụ phức tạp hoặc biến đổi tinh vi nên viết bằng ngôn ngữ lập trình đầy đủ sức biểu đạt (Java) thông qua các điểm móc mở rộng (policy/validator hooks) được mô hình tham chiếu tới. Tránh cố nhồi nhét mọi logic rẽ nhánh phức tạp vào mô hình bằng cú pháp gượng ép."
+        knowledge: "Không phải mọi quy tắc nghiệp vụ đều mang lại lợi ích khi hình thức hóa hoàn toàn trong mô hình hoặc DSL (tính đánh đổi sức biểu đạt so với độ phức tạp công cụ). Mô hình kết hợp điểm mở rộng bằng mã truyền thống thường thực tế hơn một DSL cồng kềnh khó bảo trì."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi đội dự án cố mở rộng DSL cấu trúc để diễn đạt quy tắc nghiệp vụ phức tạp như *"Chặn xuất kho nếu mặt hàng nằm trong vùng đang kiểm kê (Cycle Count), trừ các đơn trả hàng khẩn cấp đã có phê duyệt của trưởng ca kho và chưa quá ngưỡng giữ chỗ"*:
+          - DSL biến thành một ngôn ngữ lập trình nửa mùa khó đọc, thiếu IDE debug và kéo chi phí bảo trì generator tăng vọt.
+          - Ngược lại, nếu viết tay rải rác không qua điểm móc chuẩn trong mô hình, mỗi lần tái sinh lại mất hoặc đứt kết nối.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ma trận ranh giới Hình thức hóa (Model/DSL) vs Mã truyền thống (Policy Hook):**
+
+          | Loại tri thức nghiệp vụ | Nên đặt trong Mô hình / DSL? | Cơ chế kết nối khuyến nghị |
+          |---|---|---|
+          | Thực thể (`WarehouseItem`, `StockIssue`), bội số, vòng đời trạng thái chuẩn | Có (sinh tự động 100%) | Sinh Entity, Repository, DTO, State Machine khung |
+          | Quy tắc kiểm tra ngoại lệ liên thực thể & điều kiện vận hành tinh vi (chặn xuất khi kiểm kê) | Không (chỉ khai báo tham chiếu hook) | Sinh interface `StockIssueGuardPolicy` và gọi tại điểm chuyển trạng thái trong mã sinh |
+
+          **B. Đặc tả mô hình tham chiếu Policy Hook & Lớp kiểm chứng (`WarehousePolicyHookDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class WarehousePolicyHookDemo {
+              record IssueRequest(String sku, String binLocation, boolean emergencyApproved) {}
+
+              // Interface sinh từ model dựa trên khai báo: hooks: [StockIssueGuardPolicy]
+              interface StockIssueGuardPolicy {
+                  void verifyAllowed(IssueRequest req);
+              }
+
+              // Lớp sinh tự động từ mô hình quy trình xuất kho
+              static final class GeneratedStockIssueService {
+                  private final List<StockIssueGuardPolicy> policies;
+                  GeneratedStockIssueService(List<StockIssueGuardPolicy> policies) { this.policies = policies; }
+
+                  public String issueStock(IssueRequest req) {
+                      for (StockIssueGuardPolicy p : policies) {
+                          p.verifyAllowed(req);
+                      }
+                      return "ISSUED:" + req.sku();
+                  }
+              }
+
+              // Mã viết tay thuần Java cho quy tắc nghiệp vụ phức tạp (dễ đọc, dễ unit test)
+              static final class CycleCountLockPolicy implements StockIssueGuardPolicy {
+                  private final Set<String> binsUnderCycleCount;
+                  CycleCountLockPolicy(Set<String> binsUnderCycleCount) { this.binsUnderCycleCount = binsUnderCycleCount; }
+
+                  @Override
+                  public void verifyAllowed(IssueRequest req) {
+                      if (binsUnderCycleCount.contains(req.binLocation()) && !req.emergencyApproved()) {
+                          throw new IllegalStateException("Chặn xuất kho: vị trí " + req.binLocation() + " đang kiểm kê!");
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  var service = new GeneratedStockIssueService(List.of(new CycleCountLockPolicy(Set.of("ZONE-A-01"))));
+                  try {
+                      service.issueStock(new IssueRequest("SKU-10", "ZONE-A-01", false));
+                      throw new AssertionError("Phải chặn xuất kho khi đang kiểm kê!");
+                  } catch (IllegalStateException expected) {
+                      // Đúng kỳ vọng
+                  }
+                  String ok = service.issueStock(new IssueRequest("SKU-10", "ZONE-A-01", true));
+                  if (!"ISSUED:SKU-10".equals(ok)) throw new AssertionError("Lẽ ra cho phép đơn khẩn cấp đã duyệt");
+                  System.out.println("PASS: Mô hình giữ cấu trúc gọn, ủy quyền quy tắc tinh vi qua Policy Hook.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng Policy Hook:**
+            ```bash
+            javac WarehousePolicyHookDemo.java && java WarehousePolicyHookDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thêm chính sách thứ 2 (`ExpiryDateGuardPolicy`) vào danh sách `policies` để xác nhận mã sinh tự động thực thi tuần tự mọi hook mà không cần sửa generator.
+            2. Đánh giá quy tắc mới trước khi đưa vào DSL bằng tiêu chí: *"Có lặp lại trên >= 5 thực thể với cấu trúc tham số cố định không?"* — nếu không, giữ ở Policy Hook Java.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Trong một dự án chịu yêu cầu kiểm toán, sơ đồ mô hình ghi rõ quy tắc phê duyệt thanh toán nhưng không có bằng chứng quy tắc đó đã được chuyển đúng sang mã chạy; đội kiểm toán cần đánh giá khả năng truy vết và kiểm chứng giữa đặc tả với chương trình."
+        resolve: "Thiết lập chuỗi truy vết kiểm chứng tự động (traceability & verification pipeline): gắn định danh quy tắc trong mô hình vào mã sinh và các bài kiểm thử chấp nhận được sinh kèm (model-based test generation), lưu báo cáo liên kết giữa ID quy tắc mô hình, mã nguồn sinh và kết quả chạy test cho từng bản dựng phát hành để cung cấp bằng chứng khách quan cho kiểm toán."
+        knowledge: "Trong hệ thống yêu cầu kiểm toán cao, mô hình đặc tả và chương trình chạy thực tế cần cầu nối chứng minh tương ứng (verification & traceability links). Sinh kèm test từ mô hình và lưu dấu vết pipeline biến đổi giúp chứng minh mã chạy đúng đặc tả."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi kiểm toán viên đối chiếu sơ đồ quy trình có quy tắc `PAY_APPROVAL_DUAL_CONTROL (> 100M VND phải có 2 chữ ký)` với hệ thống đang chạy:
+          - Mã sinh không mang ID quy tắc nguồn.
+          - Không có báo cáo liên kết giữa `RuleID` trên mô hình với kết quả chạy test tự động của bản phát hành hiện tại -> đội kiểm toán kết luận **không có bằng chứng chứng minh mã thực thi khớp đặc tả**.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Báo cáo truy vết kiểm chứng tự động (`audit-traceability-report.json` sinh trong mỗi build CI):**
+
+          ```json
+          {
+            "modelFile": "models/payment-approval.model.yml",
+            "modelVersion": "3.1.0",
+            "buildId": "ci-20261129-42",
+            "rules": [
+              {
+                "ruleId": "PAY_APPROVAL_DUAL_CONTROL",
+                "modelCondition": "amount > 100000000 => requiredApprovers >= 2",
+                "generatedTarget": "PaymentApprovalEngine#verifyDualControl",
+                "generatedTest": "PaymentApprovalComplianceTest#shouldRejectSingleApproverAbove100M",
+                "testStatus": "PASSED"
+              }
+            ]
+          }
+          ```
+
+          **B. Bộ kiểm chứng tính đầy đủ truy vết trước phát hành (`AuditTraceabilityGate.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class AuditTraceabilityGate {
+              record TraceEntry(String ruleId, String generatedMethod, String generatedTest, boolean testPassed) {}
+
+              public static void verifyAuditCompleteness(Set<String> modelRuleIds, List<TraceEntry> report) {
+                  Map<String, TraceEntry> byRule = new HashMap<>();
+                  for (TraceEntry e : report) {
+                      byRule.put(e.ruleId(), e);
+                  }
+                  for (String ruleId : modelRuleIds) {
+                      TraceEntry entry = byRule.get(ruleId);
+                      if (entry == null) {
+                          throw new AssertionError("THIẾU TRUY VẾT: Quy tắc " + ruleId + " chưa được ánh xạ sang mã & test!");
+                      }
+                      if (entry.generatedMethod() == null || entry.generatedTest() == null || !entry.testPassed()) {
+                          throw new AssertionError("BẰNG CHỨNG KHÔNG ĐẠT cho " + ruleId + ": " + entry);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Set<String> modelRules = Set.of("PAY_APPROVAL_SINGLE", "PAY_APPROVAL_DUAL_CONTROL");
+                  List<TraceEntry> validReport = List.of(
+                          new TraceEntry("PAY_APPROVAL_SINGLE", "PaymentApprovalEngine#verifySingle", "Test#single", true),
+                          new TraceEntry("PAY_APPROVAL_DUAL_CONTROL", "PaymentApprovalEngine#verifyDualControl", "Test#dualAbove100M", true)
+                  );
+                  verifyAuditCompleteness(modelRules, validReport);
+
+                  try {
+                      verifyAuditCompleteness(modelRules, List.of(validReport.get(0)));
+                      throw new AssertionError("Phải chặn phát hành khi thiếu bằng chứng truy vết!");
+                  } catch (AssertionError expected) {
+                      // Đúng kỳ vọng
+                  }
+                  System.out.println("PASS: 100% quy tắc mô hình có truy vết mã sinh + test PASS trong báo cáo kiểm toán.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy cổng kiểm toán truy vết:**
+            ```bash
+            javac AuditTraceabilityGate.java && java AuditTraceabilityGate
+            ```
+          - **Case biên cần tự thử:**
+            1. Một quy tắc mới được thêm vào mô hình nhưng bài kiểm thử sinh kèm bị đánh dấu `@Disabled` hoặc `testPassed = false`: cổng `AuditTraceabilityGate` phải chặn build phát hành.
+            2. Lưu trữ file `audit-traceability-report.json` cùng artifact release trên kho lưu trữ bất biến (Artifact Registry) tối thiểu theo thời hạn lưu vết kiểm toán quy định.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một generator dùng chung tạo màn hình đăng nhập cho hàng chục ứng dụng, sau khi phát hiện một trường nhạy cảm bị ghi vào log, mọi ứng dụng sinh từ template cũ đều có nguy cơ ảnh hưởng; nhóm cần phân tích phạm vi tác động của lỗi trong công cụ sinh mã."
+        resolve: "Quản lý generator và bộ template như một sản phẩm thư viện có phiên bản (versioned platform artifact) kèm danh mục các ứng dụng sử dụng từng phiên bản template. Khi phát hiện lỗ hổng bảo mật trong template, vá lỗi và phát hành phiên bản generator mới kèm quy trình tái sinh hàng loạt và kiểm tra bảo mật tự động trong pipeline của toàn bộ ứng dụng phụ thuộc."
+        knowledge: "Lỗi hoặc lỗ hổng trong template sinh mã tạo ra rủi ro nhân bản quy mô lớn (amplified blast radius) trên toàn bộ ứng dụng dùng chung nó. Generator phải được kiểm thử bảo mật nghiêm ngặt và quản lý phát hành tập trung như hạ tầng lõi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Template dùng chung `login-controller.ftl` chứa dòng:
+          ```java
+          log.info("Login attempt for user={} with password={}", req.username(), req.password());
+          ```
+          Vì `35` ứng dụng nội bộ đều sao chép hoặc dùng template này mà không có quản lý phiên bản generator tập trung (`platform-generator BOM`):
+          - Lỗ hổng lộ mật khẩu ra log nhân bản trên cả `35` ứng dụng (**amplified blast radius**).
+          - Không có danh mục thống kê ứng dụng nào đang dùng bản template lỗi để vá đồng loạt.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Kiểm tra bảo mật tĩnh ngay trong test của Generator (`TemplateSecurityLintCheck.java`):**
+
+          ```java
+          import java.util.*;
+          import java.util.regex.*;
+
+          public class TemplateSecurityLintCheck {
+              private static final Pattern SENSITIVE_LOG_PATTERN =
+                      Pattern.compile("log\\.(info|debug|warn|error).*\\b(password|secret|token|pin|cvv)\\b", Pattern.CASE_INSENSITIVE);
+
+              public static List<String> lintGeneratedSource(String generatedCode) {
+                  List<String> findings = new ArrayList<>();
+                  String[] lines = generatedCode.split("\\R");
+                  for (int i = 0; i < lines.length; i++) {
+                      if (SENSITIVE_LOG_PATTERN.matcher(lines[i]).find()) {
+                          findings.add("SECURITY-LINT Dòng " + (i + 1) + ": Ghi trường nhạy cảm vào log -> " + lines[i].trim());
+                      }
+                  }
+                  return findings;
+              }
+
+              public static void main(String[] args) {
+                  String vulnerableOut = "log.info(\"Login user={}, password={}\", u, req.password());";
+                  String fixedOut = "log.info(\"Login attempt user={}\", u);";
+
+                  if (lintGeneratedSource(vulnerableOut).isEmpty()) {
+                      throw new AssertionError("Phải chặn template sinh dòng log chứa password!");
+                  }
+                  if (!lintGeneratedSource(fixedOut).isEmpty()) {
+                      throw new AssertionError("Mã sạch không được báo lỗi!");
+                  }
+                  System.out.println("PASS: Security Lint chặn lỗ hổng log nhạy cảm ngay tại pipeline của Generator.");
+              }
+          }
+          ```
+
+          **B. Runbook ứng phó lỗ hổng Template trên toàn bộ 35 ứng dụng phụ thuộc:**
+
+          | Mốc | Hành động | Công cụ / Bằng chứng |
+          |---|---|---|
+          | `T+15m` | Xác định phạm vi ảnh hưởng qua SBOM / `mdd-generator-catalog.yml` | Liệt kê 35 repo dùng `mdd-auth-templates < 2.1.1` |
+          | `T+1h` | Vá template + bổ sung `TemplateSecurityLintCheck` vào test generator -> phát hành `v2.1.1` | Tag release `v2.1.1` PASS security lint |
+          | `T+3h` | Kích hoạt bot tạo PR nâng cấp `generator.version=2.1.1` và tái sinh tự động cho 35 repo | 35/35 repo xác nhận `mdd-provenance` >= `v2.1.1` |
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm tra security lint cho generator:**
+            ```bash
+            javac TemplateSecurityLintCheck.java && java TemplateSecurityLintCheck
+            ```
+          - **Case biên cần tự thử:**
+            1. Mở rộng `SENSITIVE_LOG_PATTERN` để bắt cả trường hợp truyền nguyên object `log.debug("req={}", loginRequest)` khi `LoginRequest` có chứa trường `password`.
+            2. Thiết lập chính sách CI trên các repo ứng dụng: từ chối build nếu phiên bản `mdd-auth-templates` nằm trong danh sách phiên bản có CVE/thu hồi.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một dự án hiện đại hóa hệ thống ngân hàng dùng mô hình miền mới để sinh các đối tượng tích hợp, nhưng dữ liệu từ hệ thống cũ có nhiều trạng thái không tồn tại trong metamodel mới; nhóm cần đánh giá tính đầy đủ của ánh xạ và các giả định mất dữ liệu."
+        resolve: "Phân tích dữ liệu thực tế từ hệ thống cũ trước khi chốt metamodel mới để lập bảng ánh xạ trạng thái đầy đủ (exhaustive state mapping table), xác định rõ trạng thái cũ nào ánh xạ tương đương, trạng thái nào gom nhóm hoặc cần mở rộng metamodel mới để tiếp nhận. Với các trạng thái không thể ánh xạ tự động, định nghĩa quy tắc xử lý ngoại lệ rõ ràng thay vì làm rơi dữ liệu."
+        knowledge: "Chuyển đổi dữ liệu kế thừa sang mô hình mới thường thất bại nếu mô hình mới được thiết kế lý tưởng hóa mà bỏ qua các trạng thái lịch sử thực tế. Đánh giá tính đầy đủ của ánh xạ (mapping completeness) giúp ngăn mất mát ngữ nghĩa khi tích hợp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Metamodel ngân hàng mới chỉ định nghĩa 3 trạng thái sạch: `[ACTIVE, SUSPENDED, CLOSED]`.
+          Khi đồng bộ từ core banking cũ có các trạng thái thực tế `DORMANT_EOD`, `FROZEN_LEGAL`, `PENDING_KYC_UPGRADE`, `WRITE_OFF`:
+          - Code tích hợp sinh ra dùng `switch` có nhánh `default -> return null;` (hoặc ném lỗi làm rớt message đồng bộ), gây mất trạng thái pháp lý `FROZEN_LEGAL` hoặc làm rơi hàng nghìn tài khoản lịch sử.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng ánh xạ trạng thái đầy đủ (Exhaustive Legacy State Mapping Table):**
+
+          | Trạng thái Core cũ (`SELECT DISTINCT status`) | Trạng thái đích Metamodel mới | Chiến lược ánh xạ | Trường lưu vết gốc bắt buộc |
+          |---|---|---|---|
+          | `OPEN`, `NORMAL` | `ACTIVE` | Trực tiếp | `legacyStatusCode` |
+          | `DORMANT_EOD` | `DORMANT` (mở rộng metamodel) | Bổ sung vào metamodel | `legacyStatusCode` |
+          | `FROZEN_LEGAL`, `AML_HOLD` | `RESTRICTED_HOLD` | Gom nhóm + giữ cờ chi tiết `holdReason` | `legacyStatusCode` + `holdReason` |
+          | `CLOSED`, `WRITE_OFF` | `CLOSED` | Gom nhóm kèm `closureReason` | `legacyStatusCode` |
+
+          **B. Kiểm chứng tính đầy đủ ánh xạ không cho phép `default` nuốt lỗi (`LegacyStateMappingCompletenessCheck.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class LegacyStateMappingCompletenessCheck {
+              enum NewAccountState { ACTIVE, DORMANT, RESTRICTED_HOLD, SUSPENDED, CLOSED }
+              record MappedResult(NewAccountState state, String legacyCode, String detailFlag) {}
+
+              static final Map<String, MappedResult> EXHAUSTIVE_TABLE = Map.of(
+                      "OPEN", new MappedResult(NewAccountState.ACTIVE, "OPEN", "NONE"),
+                      "DORMANT_EOD", new MappedResult(NewAccountState.DORMANT, "DORMANT_EOD", "INACTIVE_EOD"),
+                      "FROZEN_LEGAL", new MappedResult(NewAccountState.RESTRICTED_HOLD, "FROZEN_LEGAL", "LEGAL_ORDER"),
+                      "AML_HOLD", new MappedResult(NewAccountState.RESTRICTED_HOLD, "AML_HOLD", "AML_REVIEW"),
+                      "WRITE_OFF", new MappedResult(NewAccountState.CLOSED, "WRITE_OFF", "WRITTEN_OFF")
+              );
+
+              public static void assertCompleteCoverage(Set<String> distinctLegacyStatesInDb) {
+                  List<String> unmapped = distinctLegacyStatesInDb.stream()
+                          .filter(s -> !EXHAUSTIVE_TABLE.containsKey(s))
+                          .sorted()
+                          .toList();
+                  if (!unmapped.isEmpty()) {
+                      throw new IllegalStateException("CHẶN TÍCH HỢP: Phát hiện trạng thái cũ chưa có ánh xạ trong metamodel mới: " + unmapped);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Set<String> prodLegacyStates = Set.of("OPEN", "DORMANT_EOD", "FROZEN_LEGAL", "AML_HOLD", "WRITE_OFF");
+                  assertCompleteCoverage(prodLegacyStates);
+
+                  try {
+                      assertCompleteCoverage(Set.of("OPEN", "UNKNOWN_LEGACY_99"));
+                      throw new AssertionError("Phải chặn trạng thái chưa ánh xạ!");
+                  } catch (IllegalStateException expected) {
+                      // Đúng kỳ vọng
+                  }
+                  System.out.println("PASS: 100% trạng thái hệ thống cũ đã được ánh xạ đầy đủ, không mất ngữ nghĩa.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm tra độ phủ ánh xạ:**
+            ```bash
+            javac LegacyStateMappingCompletenessCheck.java && java LegacyStateMappingCompletenessCheck
+            ```
+          - **Case biên cần tự thử:**
+            1. Chạy truy vấn profiling `SELECT status, COUNT(*) FROM legacy_accounts GROUP BY status` trên bản sao dữ liệu thật trước mỗi đợt release tích hợp để phát hiện mã trạng thái lịch sử mới xuất hiện.
+            2. Với bản ghi thực sự bất thường ở runtime, định tuyến sang **Quarantine / Exception Queue** kèm `legacyStatusCode` gốc thay vì chuyển ngầm thành `ACTIVE`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Hai nhóm cùng sửa mô hình kiến trúc của nền tảng học tập, một bên đổi kiểu quan hệ giữa khóa học và học viên còn bên kia thêm thuộc tính vào quan hệ cũ; nhóm cần phân tích cách phát hiện xung đột ngữ nghĩa khi hợp nhất phiên bản mô hình."
+        resolve: "Sử dụng công cụ so sánh và hợp nhất theo ngữ nghĩa mô hình (semantic model diff/merge dựa trên ID phần tử thay vì diff dòng XML/XMI thô), kết hợp chạy bộ kiểm chứng toàn vẹn mô hình ngay sau khi merge để phát hiện thuộc tính mồ côi gắn vào quan hệ đã đổi kiểu. Phân rã mô hình lớn thành nhiều tệp theo Bounded Context để giảm đụng độ khi sửa song song."
+        knowledge: "Hợp nhất mô hình (model merging) dựa trên so sánh văn bản thuần túy dễ tạo xung đột giả hoặc lọt lỗi xung đột ngữ nghĩa khi hai nhánh sửa cùng một phần tử theo hai chiều khác nhau. Cần công cụ merge nhận thức cấu trúc metamodel và kiểm tra toàn vẹn sau hợp nhất."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi hai nhánh cùng sửa tệp XMI/YAML mô hình học tập:
+          - Nhánh A đổi quan hệ `rel-course-student` từ `ASSOCIATION_CLASS` (`Enrollment`) sang `SIMPLE_LINK` (không hỗ trợ thuộc tính trên liên kết).
+          - Nhánh B thêm thuộc tính `completionPercent: Double` vào `ownerRelationId: rel-course-student`.
+          Git merge dạng text thấy hai thay đổi nằm ở **hai dòng khác nhau** nên báo `Auto-merging succeeded`! Nhưng kết quả sau merge sinh ra mô hình hỏng ngữ nghĩa: thuộc tính `completionPercent` trỏ vào một liên kết đơn không được phép mang thuộc tính.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bộ kiểm tra toàn vẹn sau hợp nhất mô hình (`SemanticModelMergeValidator.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class SemanticModelMergeValidator {
+              enum RelationKind { SIMPLE_LINK, ASSOCIATION_CLASS }
+              record Relation(String id, String name, RelationKind kind) {}
+              record RelationAttribute(String id, String ownerRelationId, String attrName) {}
+
+              public static List<String> validateMergedModel(List<Relation> relations, List<RelationAttribute> attrs) {
+                  Map<String, Relation> relMap = new HashMap<>();
+                  for (Relation r : relations) {
+                      relMap.put(r.id(), r);
+                  }
+                  List<String> conflicts = new ArrayList<>();
+                  for (RelationAttribute a : attrs) {
+                      Relation owner = relMap.get(a.ownerRelationId());
+                      if (owner == null) {
+                          conflicts.add("XUNG ĐỘT MỒ CÔI: Thuộc tính '" + a.attrName() + "' trỏ tới relationId không tồn tại: " + a.ownerRelationId());
+                      } else if (owner.kind() != RelationKind.ASSOCIATION_CLASS) {
+                          conflicts.add("XUNG ĐỘT NGỮ NGHĨA: Thuộc tính '" + a.attrName()
+                                  + "' không thể gắn vào '" + owner.name() + "' vì kiểu đã đổi thành " + owner.kind());
+                      }
+                  }
+                  return conflicts;
+              }
+
+              public static void main(String[] args) {
+                  // Kết quả sau khi Git text-merge hai nhánh A và B
+                  var mergedRelations = List.of(new Relation("rel-cs", "CourseStudent", RelationKind.SIMPLE_LINK));
+                  var mergedAttrs = List.of(new RelationAttribute("attr-1", "rel-cs", "completionPercent"));
+
+                  List<String> conflicts = validateMergedModel(mergedRelations, mergedAttrs);
+                  if (conflicts.isEmpty()) {
+                      throw new AssertionError("Lẽ ra phải phát hiện xung đột ngữ nghĩa sau merge!");
+                  }
+                  System.out.println("PASS: Phát hiện xung đột ngữ nghĩa sau merge -> " + conflicts.get(0));
+              }
+          }
+          ```
+
+          **B. Quy tắc tổ chức mô hình giảm xung đột song song:**
+          - Tách mô hình đơn khối thành các mô-đun theo Bounded Context: `catalog.model.yml`, `enrollment.model.yml`, `assessment.model.yml`.
+          - Chạy bước `Post-Merge Semantic Integrity Check` bắt buộc trên mọi PR và commit merge.
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng xung đột ngữ nghĩa:**
+            ```bash
+            javac SemanticModelMergeValidator.java && java SemanticModelMergeValidator
+            ```
+          - **Case biên cần tự thử:**
+            1. Nhánh A xóa hẳn `rel-cs` trong khi nhánh B thêm `completionPercent` vào `rel-cs` -> kiểm chứng phát hiện lỗi `XUNG ĐỘT MỒ CÔI`.
+            2. Đổi phần tử sang `ASSOCIATION_CLASS` (`Enrollment`) khi giải quyết xung đột và chạy lại để xác nhận `conflicts.isEmpty() == true`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        situation: "Một DSL mô tả quy trình đối soát hỗ trợ bước lặp và rẽ nhánh, nhưng người phân tích tạo một nhánh quay về chính nó không có điều kiện dừng và mã sinh chạy mãi; nhóm cần xem xét khả năng kiểm tra mô hình trước khi triển khai."
+        resolve: "Bổ sung thuật toán kiểm tra tĩnh đồ thị luồng điều khiển (static graph analysis) vào bước kiểm chứng mô hình DSL: phát hiện các chu trình không có điều kiện thoát (infinite loop detection), nút không tới được hoặc bế tắc trước khi cho phép sinh mã. Kèm theo đó, yêu cầu cấu trúc vòng lặp trong DSL phải khai báo tường minh điều kiện dừng và giới hạn số lần lặp tối đa."
+        knowledge: "Kiểm chứng hình thức ở mức mô hình (model checking / static analysis) có thể phát hiện các lỗi cấu trúc luồng như vòng lặp vô hạn sớm hơn và rẻ hơn nhiều so với chờ lỗi treo xảy ra ở mã chạy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Người phân tích vẽ/khai báo quy trình đối soát:
+          ```yaml
+          steps:
+            - id: FETCH_BANK_TX
+              next: MATCH_LEDGER
+            - id: MATCH_LEDGER
+              branches:
+                - condition: "unmatched"
+                  target: MATCH_LEDGER   # Tự trỏ về chính nó và KHÔNG có nhánh thoát / maxRetries!
+          ```
+          Nếu công cụ sinh thẳng thành vòng lặp `while`, hệ thống đối soát treo CPU 100% khi gặp một giao dịch không khớp.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Xây dựng bộ phân tích tĩnh đồ thị luồng (`ReconciliationFlowChecker.java`): kiểm tra trước khi sinh mã để phát hiện: (1) self-loop / chu trình không có đường thoát tới `END`, (2) thiếu `maxIterations`, (3) nút không tới được từ `START`.
+
+          ```java
+          import java.util.*;
+
+          public class ReconciliationFlowChecker {
+              record Edge(String to, String condition) {}
+              record FlowNode(String id, boolean isEnd, Integer maxIterations, List<Edge> outgoing) {}
+
+              public static List<String> analyzeBeforeCodeGen(String startId, Map<String, FlowNode> graph) {
+                  List<String> errors = new ArrayList<>();
+
+                  // 1. Tính tập nút có thể đi tới END bằng BFS ngược
+                  Set<String> canReachEnd = new HashSet<>();
+                  Queue<String> q = new ArrayDeque<>();
+                  for (FlowNode n : graph.values()) {
+                      if (n.isEnd()) {
+                          canReachEnd.add(n.id());
+                          q.add(n.id());
+                      }
+                  }
+                  while (!q.isEmpty()) {
+                      String target = q.poll();
+                      for (FlowNode candidate : graph.values()) {
+                          if (!canReachEnd.contains(candidate.id())
+                                  && candidate.outgoing().stream().anyMatch(e -> e.to().equals(target))) {
+                              canReachEnd.add(candidate.id());
+                              q.add(candidate.id());
+                          }
+                      }
+                  }
+
+                  // 2. Duyệt các nút đi được từ START
+                  Set<String> visited = new HashSet<>();
+                  Deque<String> stack = new ArrayDeque<>();
+                  stack.push(startId);
+                  while (!stack.isEmpty()) {
+                      String currId = stack.pop();
+                      if (!visited.add(currId)) continue;
+                      FlowNode curr = graph.get(currId);
+                      if (curr == null) continue;
+
+                      if (!curr.isEnd() && !canReachEnd.contains(currId)) {
+                          errors.add("INFINITE_LOOP_OR_DEADEND: Từ nút '" + currId + "' không có đường thoát tới END!");
+                      }
+                      for (Edge e : curr.outgoing()) {
+                          if (e.to().equals(currId) && (curr.maxIterations() == null || curr.maxIterations() <= 0)) {
+                              errors.add("UNBOUNDED_SELF_LOOP: Nút '" + currId + "' tự lặp nhưng thiếu maxIterations > 0!");
+                          }
+                          stack.push(e.to());
+                      }
+                  }
+                  return errors;
+              }
+
+              public static void main(String[] args) {
+                  Map<String, FlowNode> badGraph = Map.of(
+                          "START", new FlowNode("START", false, null, List.of(new Edge("MATCH", "always"))),
+                          "MATCH", new FlowNode("MATCH", false, null, List.of(new Edge("MATCH", "unmatched"))),
+                          "END",   new FlowNode("END", true, null, List.of())
+                  );
+
+                  List<String> errs = analyzeBeforeCodeGen("START", badGraph);
+                  if (errs.size() < 2) {
+                      throw new AssertionError("Phải bắt cả INFINITE_LOOP_OR_DEADEND và UNBOUNDED_SELF_LOOP: " + errs);
+                  }
+                  System.out.println("PASS: Model checker phát hiện trước sinh mã -> " + errs);
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy trình phân tích tĩnh đồ thị:**
+            ```bash
+            javac ReconciliationFlowChecker.java && java ReconciliationFlowChecker
+            ```
+          - **Case biên cần tự thử:**
+            1. Sửa `MATCH` có nhánh thoát `matched -> END` và `unmatched -> MATCH` kèm `maxIterations = 3`, thêm nhánh fallback `maxIterationsExceeded -> MANUAL_REVIEW -> END`, chạy lại để xác nhận `errors.isEmpty() == true`.
+            2. Thử chu trình 2 bước `A -> B -> A` không có cạnh nào rời khỏi `{A, B}` tới `END` để kiểm tra luật `INFINITE_LOOP_OR_DEADEND` bắt chính xác.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Đồng bộ hai chiều, nhất quán liên mô hình và biểu đạt thuộc tính kiến trúc"
+    cases:
+      - index: 0
+        situation: "Hệ thống quản lý nhân sự cho phép lập trình viên sửa trực tiếp lớp domain đã được sinh để xử lý trường hợp ngoại lệ, nhưng lần kiểm tra mô hình sau đó không nhận diện những hành vi mới xuất hiện trong mã; nhóm cần đánh giá giới hạn của việc đồng bộ hai chiều."
+        resolve: "Từ bỏ kỳ vọng đồng bộ hai chiều tự động hoàn toàn (round-trip engineering) đối với các thay đổi hành vi phức tạp trong mã; thay vào đó chuẩn hóa mô hình chuyển đổi một chiều (forward engineering) kết hợp vùng mở rộng tách biệt (Generation Gap / Policy interfaces). Nếu bắt buộc đồng bộ ngược, chỉ giới hạn ở chữ ký cấu trúc có gắn chú thích chuẩn chứ không suy diễn logic nghiệp vụ tự do."
+        knowledge: "Đồng bộ hai chiều đầy đủ giữa mô hình trừu tượng và mã nguồn viết tay tự do (arbitrary round-trip engineering) rất mong manh vì mã nguồn có mức chi tiết cao hơn mô hình (information loss). Tách biệt mã sinh và mã tùy biến ổn định hơn nhiều so với cố dịch ngược mọi thay đổi từ code về mô hình."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi kỹ sư mở trực tiếp lớp `PayrollCalculator.java` được sinh từ mô hình và viết thêm nhánh `if (employee.isOnSabbatical() && years >= 5) { ... }`:
+          - Mô hình nguồn nằm ở mức trừu tượng cao không có ngữ pháp biểu diễn biểu thức Java tự do.
+          - Trình dịch ngược (reverse parser) trong chế độ round-trip bỏ qua hoặc làm hỏng nội dung thân hàm khi đồng bộ lại mô hình -> **information loss** làm sai lệch giữa mô hình và chương trình.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng so sánh chiến lược đồng bộ Mô hình <-> Mã nguồn:**
+
+          | Tiêu chí | Arbitrary Round-Trip Engineering | Forward Engineering + Extension Interface |
+          |---|---|---|
+          | Hỗ trợ logic ngoại lệ phức tạp | Mong manh, dễ mất body hàm khi reverse | An toàn 100%, viết bằng Java chuẩn |
+          | Nguồn chân lý (Single Source of Truth) | Mơ hồ (cả model lẫn code cùng sửa) | Rõ ràng (Model sinh khung + Hook viết tay) |
+          | Khả năng tái sinh trong CI | Rất khó kiểm chứng tự động | Tái sinh 100% tất định, `git diff` sạch |
+
+          **B. Mẫu Forward Engineering + Extension Interface (`HrPayrollExtensionDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class HrPayrollExtensionDemo {
+              record EmployeeContext(String empId, int baseSalary, boolean onSabbatical, int tenureYears) {}
+
+              // Điểm mở rộng do generator sinh chữ ký từ model (Forward Engineering)
+              interface PayrollExceptionRule {
+                  int adjustSalary(EmployeeContext ctx, int computedSalary);
+              }
+
+              // Lớp sinh thuần túy — KHÔNG BAO GIỜ sửa tay trực tiếp
+              static final class GeneratedPayrollEngine {
+                  private final List<PayrollExceptionRule> exceptionRules;
+                  GeneratedPayrollEngine(List<PayrollExceptionRule> rules) { this.exceptionRules = rules; }
+
+                  public int calculateNet(EmployeeContext ctx) {
+                      int amount = ctx.baseSalary();
+                      for (PayrollExceptionRule rule : exceptionRules) {
+                          amount = rule.adjustSalary(ctx, amount);
+                      }
+                      return amount;
+                  }
+              }
+
+              // Lớp viết tay riêng cho trường hợp ngoại lệ nhân sự
+              static final class SabbaticalTenureRule implements PayrollExceptionRule {
+                  @Override
+                  public int adjustSalary(EmployeeContext ctx, int computedSalary) {
+                      if (ctx.onSabbatical() && ctx.tenureYears() >= 5) {
+                          return (int) Math.round(computedSalary * 0.5);
+                      }
+                      return computedSalary;
+                  }
+              }
+
+              public static void main(String[] args) {
+                  var engine = new GeneratedPayrollEngine(List.of(new SabbaticalTenureRule()));
+                  int pay = engine.calculateNet(new EmployeeContext("EMP-01", 20_000_000, true, 6));
+                  if (pay != 10_000_000) {
+                      throw new AssertionError("Sai kết quả ngoại lệ nghỉ phép dài hạn: " + pay);
+                  }
+                  System.out.println("PASS: Forward engineering + Extension Rule thay thế hoàn toàn round-trip tự do.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng:**
+            ```bash
+            javac HrPayrollExtensionDemo.java && java HrPayrollExtensionDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thêm 1 trường mới `departmentCode` trên `EmployeeContext` ở mô hình nguồn và chạy lại tái sinh `GeneratedPayrollEngine` -> toàn bộ mã ngoại lệ trong `SabbaticalTenureRule` giữ nguyên vẹn không mất một dòng.
+            2. Đưa quy tắc kiểm tra CI cấm chỉnh sửa các class nằm trong package `com.example.hr.generated`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ sinh mã từ mô hình giao diện tạo sẵn kiểm thử cho các trường bắt buộc, nhưng không sinh trường hợp ngày hiệu lực nằm ngoài hợp đồng nghiệp vụ và lỗi lọt tới production; nhóm cần phân tích phạm vi bảo đảm của kiểm chứng tự động dựa trên mô hình."
+        resolve: "Làm rõ phạm vi bảo đảm của các bài kiểm thử sinh tự động: test sinh từ mô hình giao diện chỉ xác nhận những gì được biểu đạt trong mô hình giao diện (ràng buộc trường bắt buộc, định dạng nhập), không thay thế cho kiểm thử quy tắc nghiệp vụ sâu ở tầng miền và tích hợp. Bổ sung đặc tả ràng buộc liên trường vào mô hình miền hoặc viết bộ kiểm thử nghiệp vụ chuyên biệt cho điều kiện hợp đồng."
+        knowledge: "Kiểm thử sinh từ mô hình (Model-Based Testing) chỉ tốt bằng chính mức độ chi tiết của mô hình đầu vào; nó bảo vệ chống lỗi hiện thực hóa mô hình nhưng không phát hiện được những yêu cầu chưa từng đưa vào mô hình."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Mô hình giao diện (`UI Form Model`) chỉ chứa `effectiveDate: { required: true, type: Date }` mà không mô tả ràng buộc liên thực thể `"effectiveDate phải nằm trong [contract.startDate, contract.endDate]"`.
+          Bộ Model-Based Testing sinh tự động chỉ tạo test `effectiveDate = null -> 400`, nên lỗi chọn `effectiveDate` vượt quá ngày hết hạn hợp đồng lọt thẳng lên production.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ma trận phân định phạm vi bảo đảm kiểm thử (Testing Coverage Scope Matrix):**
+
+          | Tầng mô hình | Nội dung được mô hình hóa | Test sinh tự động bảo đảm được | Khoảng trống cần bổ sung |
+          |---|---|---|---|
+          | Mô hình Giao diện (UI Form) | Kiểu nhập, `required`, `maxLength` | Kiểm tra nhập trống / sai định dạng | Không biết quy tắc nghiệp vụ liên thực thể |
+          | Mô hình Miền (Domain Invariant) | `contractStart <= effectiveDate <= contractEnd` | Sinh/viết đặc tả BDD & Domain Test cho điều kiện biên hợp đồng | Cần chạy trên dữ liệu tích hợp thực tế |
+
+          **B. Đặc tả kiểm thử nghiệp vụ bổ sung theo BDD (Gherkin) & Kiểm chứng Java (`ContractDateInvariantTest.java`):**
+
+          ```gherkin
+          Feature: Kiểm tra ngày hiệu lực trong phạm vi hợp đồng
+            Scenario Outline: Từ chối ngày hiệu lực nằm ngoài thời hạn hợp đồng
+              Given hợp đồng có hiệu lực từ "<start>" đến "<end>"
+              When người dùng gửi biểu mẫu với ngày hiệu lực "<effective>"
+              Then hệ thống phải từ chối với lỗi "EFFECTIVE_DATE_OUT_OF_CONTRACT_RANGE"
+              Examples:
+                | start      | end        | effective  |
+                | 2026-01-01 | 2026-12-31 | 2025-12-31 |
+                | 2026-01-01 | 2026-12-31 | 2027-01-01 |
+          ```
+
+          ```java
+          import java.time.LocalDate;
+
+          public class ContractDateInvariantTest {
+              record Contract(LocalDate startDate, LocalDate endDate) {}
+
+              static void validateEffectiveDate(Contract contract, LocalDate effectiveDate) {
+                  if (effectiveDate == null) {
+                      throw new IllegalArgumentException("REQUIRED_EFFECTIVE_DATE");
+                  }
+                  if (effectiveDate.isBefore(contract.startDate()) || effectiveDate.isAfter(contract.endDate())) {
+                      throw new IllegalArgumentException("EFFECTIVE_DATE_OUT_OF_CONTRACT_RANGE");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  Contract c = new Contract(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
+                  validateEffectiveDate(c, LocalDate.of(2026, 1, 1));
+                  validateEffectiveDate(c, LocalDate.of(2026, 12, 31));
+
+                  for (LocalDate bad : new LocalDate[]{LocalDate.of(2025, 12, 31), LocalDate.of(2027, 1, 1)}) {
+                      try {
+                          validateEffectiveDate(c, bad);
+                          throw new AssertionError("Lẽ ra phải chặn ngày ngoài hợp đồng: " + bad);
+                      } catch (IllegalArgumentException ex) {
+                          if (!"EFFECTIVE_DATE_OUT_OF_CONTRACT_RANGE".equals(ex.getMessage())) {
+                              throw new AssertionError("Sai mã lỗi: " + ex.getMessage());
+                          }
+                      }
+                  }
+                  System.out.println("PASS: Bổ sung invariant hợp đồng khắc phục lỗ hổng của UI Model-Based Test.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng invariant hợp đồng:**
+            ```bash
+            javac ContractDateInvariantTest.java && java ContractDateInvariantTest
+            ```
+          - **Case biên cần tự thử:**
+            1. Đưa ràng buộc `invariant: effectiveDate between contract.startDate and contract.endDate` trực tiếp vào mô hình miền để công cụ sinh kiểm thử tạo cả test biên `startDate - 1 day` và `endDate + 1 day`.
+            2. Đảm bảo Definition of Done (DoD) yêu cầu mỗi yêu cầu nghiệp vụ mới phải có test miền/tích hợp độc lập, không chỉ dựa vào test sinh từ mô hình UI.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng B2B có mô hình chung cho khách hàng, đơn hàng và thanh toán của nhiều tenant, nhưng một ràng buộc chỉ áp dụng cho một loại doanh nghiệp lại được sinh thành quy tắc chung; nhóm cần đánh giá ranh giới miền và phạm vi hiệu lực trong mô hình."
+        resolve: "Bổ sung khái niệm phạm vi hiệu lực và mô hình biến thể (scope / feature model / tenant profile) vào metamodel: tách phần lõi bất biến chung cho mọi tenant khỏi các quy tắc điều kiện gắn với từng loại hình doanh nghiệp. Khi sinh mã, quy tắc đặc thù chỉ được kích hoạt theo ngữ cảnh loại doanh nghiệp hoặc cài đặt dưới dạng Strategy riêng."
+        knowledge: "Xác định sai ranh giới miền (domain boundary) và phạm vi áp dụng của ràng buộc trong mô hình chung sẽ biến ngoại lệ cục bộ thành quy tắc cưỡng bức toàn cục. Mô hình đa sản phẩm hoặc đa tenant cần tách rõ phần chung (commonality) và phần biến thiên (variability)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Doanh nghiệp `ENTERPRISE` yêu cầu bắt buộc nhập `purchaseOrderNumber` khi đặt hàng B2B, nhưng mô hình đặt thẳng:
+          ```yaml
+          entity: Order
+          fields:
+            - { name: purchaseOrderNumber, required: true }   # Bị áp dụng toàn cục cho cả SME & RETAIL!
+          ```
+          Kết quả: toàn bộ khách hàng `SME` không sử dụng số PO nội bộ bị chặn không đặt được đơn hàng sau đợt sinh mã mới.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Tách Commonality vs Variability theo Scope trong Metamodel (`b2b-order-variability.yml`):**
+
+          ```yaml
+          domain: B2BOrder
+          coreInvariants:
+            - { field: orderTotal, rule: "orderTotal > 0", scope: ALL_TENANTS }
+          scopedRules:
+            - id: REQUIRE_PO_NUMBER
+              field: purchaseOrderNumber
+              rule: "nonBlank"
+              applicableTenantTypes: [ENTERPRISE]
+          ```
+
+          **B. Kiểm chứng thực thi quy tắc theo ngữ cảnh Tenant (`TenantScopedRuleEngine.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class TenantScopedRuleEngine {
+              enum TenantType { SME, ENTERPRISE }
+              record OrderDraft(TenantType tenantType, double orderTotal, String poNumber) {}
+
+              static void validateOrder(OrderDraft order) {
+                  // Phần lõi chung cho mọi tenant
+                  if (order.orderTotal() <= 0) {
+                      throw new IllegalArgumentException("CORE: orderTotal phải > 0");
+                  }
+                  // Quy tắc biến thể chỉ áp dụng đúng phạm vi ENTERPRISE
+                  if (order.tenantType() == TenantType.ENTERPRISE
+                          && (order.poNumber() == null || order.poNumber().isBlank())) {
+                      throw new IllegalArgumentException("SCOPE_ENTERPRISE: Bắt buộc có purchaseOrderNumber");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // SME không có PO -> hợp lệ
+                  validateOrder(new OrderDraft(TenantType.SME, 1_500_000, null));
+
+                  // ENTERPRISE thiếu PO -> bị chặn
+                  try {
+                      validateOrder(new OrderDraft(TenantType.ENTERPRISE, 50_000_000, ""));
+                      throw new AssertionError("ENTERPRISE thiếu PO phải bị chặn!");
+                  } catch (IllegalArgumentException expected) {
+                      // Đúng kỳ vọng
+                  }
+                  System.out.println("PASS: Quy tắc lõi áp dụng chung, quy tắc đặc thù chỉ kích hoạt đúng phạm vi ENTERPRISE.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng phạm vi tenant:**
+            ```bash
+            javac TenantScopedRuleEngine.java && java TenantScopedRuleEngine
+            ```
+          - **Case biên cần tự thử:**
+            1. Trong một lần đánh giá biến thể mới, thử gán cấu hình `scopedRules` cho từng tenant cụ thể qua Feature Flag thay vì chỉ cố định theo `TenantType`.
+            2. Đặt quy tắc kiểm tra khi review mô hình: mọi ràng buộc mới phải điền trường `applicableTenantTypes` (mặc định không được để `ALL` nếu chưa có xác nhận đa tenant).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một công cụ mô hình hóa hệ thống cho phép người dùng nghiệp vụ thay đổi biểu đồ quy trình bằng thao tác kéo thả, nhưng các thành phần được đặt tên tùy ý làm generator không phân biệt được hành động với điều kiện; nhóm cần xem xét mối quan hệ giữa giao diện mô hình hóa và metamodel."
+        resolve: "Tách biệt cú pháp cụ thể trực quan (concrete syntax trên giao diện kéo thả) khỏi ngữ nghĩa cấu trúc của metamodel: cung cấp các loại phần tử phân biệt rõ ràng trên bảng vẽ (`ActionNode`, `DecisionGateway`, `EventNode`) thay vì dùng một khối chung rồi đoán vai trò qua tên tự do. Chỉ cho phép nối luồng hợp lệ giữa các loại nút theo quy tắc metamodel."
+        knowledge: "Giao diện mô hình hóa (concrete syntax) phải ánh xạ tường minh vào các khái niệm phân định rõ trong metamodel (abstract syntax). Phụ thuộc vào quy ước đặt tên tự do của người dùng thay cho kiểu phần tử có cấu trúc sẽ làm trình sinh mã mất độ tin cậy."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Công cụ vẽ sơ đồ chỉ có một khối chung `Box` và generator đoán loại nút dựa trên nhãn chữ:
+          ```text
+          if (box.label.endsWith("?")) -> sinh câu lệnh if/else (Decision)
+          else -> sinh hàm thực thi (Action)
+          ```
+          Khi người dùng nghiệp vụ đặt tên một điều kiện là `"Kiểm tra hạn mức tín dụng"` (không có dấu `?`) hoặc đặt tên một bước gửi email là `"Gửi thông báo?"`, generator sinh nhầm câu lệnh rẽ nhánh thành hành động và ngược lại.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Ánh xạ tường minh Concrete Syntax -> Metamodel (`typed-diagram-metamodel.yml`):**
+
+          ```yaml
+          metamodel: TypedProcessDiagram
+          nodeTypes:
+            - type: EVENT_START
+              paletteShape: CircleGreen
+              allowedOutgoing: [1..1]
+            - type: ACTION_TASK
+              paletteShape: RoundedRectangle
+              requiredAttributes: [operationRef]
+              allowedOutgoing: [1..1]
+            - type: DECISION_GATEWAY
+              paletteShape: Diamond
+              allowedOutgoing: [2..*]
+              edgeRequirement: "Mỗi cạnh ra bắt buộc có guardExpression"
+          ```
+
+          **B. Bộ kiểm chứng cấu trúc nút có kiểu mạnh (`TypedMetamodelDiagramCheck.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class TypedMetamodelDiagramCheck {
+              enum NodeType { EVENT_START, ACTION_TASK, DECISION_GATEWAY, EVENT_END }
+              record Edge(String fromId, String toId, String guardExpression) {}
+              record DiagramNode(String id, NodeType type, String label) {}
+
+              public static void validateDiagram(List<DiagramNode> nodes, List<Edge> edges) {
+                  for (DiagramNode n : nodes) {
+                      List<Edge> out = edges.stream().filter(e -> e.fromId().equals(n.id())).toList();
+                      if (n.type() == NodeType.ACTION_TASK && out.size() != 1) {
+                          throw new IllegalArgumentException("ACTION_TASK '" + n.label() + "' phải có đúng 1 nhánh đi ra!");
+                      }
+                      if (n.type() == NodeType.DECISION_GATEWAY) {
+                          if (out.size() < 2) {
+                              throw new IllegalArgumentException("DECISION_GATEWAY '" + n.label() + "' phải có ít nhất 2 nhánh rẽ!");
+                          }
+                          for (Edge e : out) {
+                              if (e.guardExpression() == null || e.guardExpression().isBlank()) {
+                                  throw new IllegalArgumentException("Nhánh ra từ DECISION_GATEWAY '" + n.label() + "' thiếu guardExpression!");
+                              }
+                          }
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  var nodes = List.of(
+                          new DiagramNode("n1", NodeType.DECISION_GATEWAY, "Kiểm tra hạn mức tín dụng"), // Không cần dấu '?'
+                          new DiagramNode("n2", NodeType.ACTION_TASK, "Duyệt tự động"),
+                          new DiagramNode("n3", NodeType.ACTION_TASK, "Chuyển thẩm định")
+                  );
+                  var validEdges = List.of(
+                          new Edge("n1", "n2", "amount <= limit"),
+                          new Edge("n1", "n3", "amount > limit")
+                  );
+                  validateDiagram(nodes, validEdges);
+
+                  try {
+                      validateDiagram(nodes, List.of(new Edge("n1", "n2", "")));
+                      throw new AssertionError("Phải chặn gateway thiếu nhánh hoặc thiếu guard!");
+                  } catch (IllegalArgumentException expected) {
+                      // Đúng kỳ vọng
+                  }
+                  System.out.println("PASS: Generator dựa trên NodeType của metamodel thay vì đoán qua tên tự do.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng cấu trúc node:**
+            ```bash
+            javac TypedMetamodelDiagramCheck.java && java TypedMetamodelDiagramCheck
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử đổi tên `DECISION_GATEWAY` thành chuỗi tiếng Việt bất kỳ không có dấu `?` và xác nhận generator vẫn sinh đúng khối rẽ nhánh `if/else`.
+            2. Khóa quy tắc kéo thả ngay trên UI editor: không cho người dùng vẽ nhánh thứ 2 đi ra từ `ACTION_TASK`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong ứng dụng đặt phòng, một thuộc tính được khai báo tùy chọn ở mô hình phân tích nhưng bị ánh xạ thành trường không thể null ở lớp lưu trữ; khi khách chưa cung cấp thông tin, quy trình sinh mã gây lỗi lúc ghi dữ liệu và nhóm cần đánh giá tính nhất quán xuyên các mô hình."
+        resolve: "Thiết lập bộ kiểm tra tính nhất quán liên mô hình (cross-model consistency checks) trong quá trình chuyển đổi từ mô hình phân tích sang mô hình lưu trữ: đảm bảo tính tùy chọn (`multiplicity 0..1`) phải được bảo toàn thành cột cho phép `NULL` hoặc có giá trị mặc định hợp lệ ở tầng dữ liệu. Chặn sinh cấu hình database nếu phát hiện ràng buộc lưu trữ thắt chặt hơn mô hình nghiệp vụ mà không có quy tắc chuyển đổi đi kèm."
+        knowledge: "Khi một hệ thống trải qua nhiều mức mô hình (phân tích -> thiết kế -> lưu trữ), các bất biến về tính bắt buộc/tùy chọn phải nhất quán xuyên suốt (inter-model consistency). Nếu tầng dưới đặt ràng buộc chặt hơn tầng trên mà không có phép biến đổi hợp lệ, lỗi sẽ bùng phát khi thực thi."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong ứng dụng đặt phòng:
+          - Mô hình phân tích (PIM): `specialRequest: String [0..1]` (tùy chọn).
+          - Mô hình lưu trữ (PSM/DDL): `special_request VARCHAR(255) NOT NULL` (mặc định template sinh SQL gán `NOT NULL` cho mọi cột chuỗi nếu quên đọc cờ `nullable`).
+          Khi khách bỏ trống `specialRequest`, API chấp nhận payload `null` ở tầng đầu vào rồi sập `SQLIntegrityConstraintViolationException` lúc `INSERT`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          Xây dựng bộ kiểm chứng **Inter-Model Multiplicity Consistency Gate** (`CrossModelNullabilityGate.java`) chạy giữa pha PIM -> PSM/DDL trước khi sinh file SQL và Entity.
+
+          ```java
+          import java.util.*;
+
+          public class CrossModelNullabilityGate {
+              record AnalysisAttr(String name, String multiplicity) {} // "1..1" hoặc "0..1"
+              record StorageColumn(String columnName, boolean notNull, String defaultValue) {}
+
+              public static void assertInterModelConsistency(AnalysisAttr analysis, StorageColumn storage) {
+                  boolean analysisOptional = "0..1".equals(analysis.multiplicity());
+                  boolean hasDefault = storage.defaultValue() != null;
+
+                  if (analysisOptional && storage.notNull() && !hasDefault) {
+                      throw new IllegalStateException(
+                              "MÂU THUẪN LIÊN MÔ HÌNH ở trường '" + analysis.name()
+                                      + "': phân tích là 0..1 (tùy chọn) nhưng cột '" + storage.columnName()
+                                      + "' là NOT NULL và không có defaultValue!");
+                  }
+                  if (!analysisOptional && !storage.notNull()) {
+                      throw new IllegalStateException(
+                              "LỎNG RÀNG BUỘC LIÊN MÔ HÌNH ở trường '" + analysis.name()
+                                      + "': phân tích là 1..1 (bắt buộc) nhưng cột lưu trữ cho phép NULL!");
+                  }
+              }
+
+              public static void main(String[] args) {
+                  AnalysisAttr specialReq = new AnalysisAttr("specialRequest", "0..1");
+                  StorageColumn badCol = new StorageColumn("special_request", true, null);
+                  StorageColumn goodNullableCol = new StorageColumn("special_request", false, null);
+                  StorageColumn goodDefaultCol = new StorageColumn("special_request", true, "");
+
+                  try {
+                      assertInterModelConsistency(specialReq, badCol);
+                      throw new AssertionError("Phải chặn mâu thuẫn 0..1 -> NOT NULL không có default!");
+                  } catch (IllegalStateException expected) {
+                      // Đúng kỳ vọng
+                  }
+                  assertInterModelConsistency(specialReq, goodNullableCol);
+                  assertInterModelConsistency(specialReq, goodDefaultCol);
+                  System.out.println("PASS: Cross-model consistency check bảo toàn tính tùy chọn 0..1 xuyên qua tầng lưu trữ.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm tra nhất quán liên mô hình:**
+            ```bash
+            javac CrossModelNullabilityGate.java && java CrossModelNullabilityGate
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử trường bắt buộc `checkInDate [1..1]` nhưng cột DB lại để `NULL` -> cổng kiểm tra cũng phải chặn vì tầng dưới làm lỏng bất biến của tầng trên.
+            2. Mở rộng kiểm tra cho cả độ dài (`maxLength = 500` ở mô hình phân tích không được ánh xạ thành `VARCHAR(100)` ở tầng DB).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một doanh nghiệp mô hình hóa kiến trúc triển khai gồm API, hàng đợi và database để sinh cấu hình môi trường, nhưng sơ đồ không thể hiện giới hạn tài nguyên và yêu cầu kết nối nên bản triển khai chạy sai ở tải cao; nhóm cần phân tích những thuộc tính kiến trúc cần biểu đạt."
+        resolve: "Mở rộng metamodel triển khai (Deployment Metamodel) để biểu đạt các thuộc tính phi chức năng bắt buộc ở tầng vận hành: giới hạn CPU/RAM, kích thước connection pool, timeout, chính sách retry/backpressure và thông số mở rộng tự động (autoscaling), kèm giá trị mặc định an toàn theo hồ sơ môi trường (staging vs production). Xác nhận cấu hình sinh ra bằng thử nghiệm tải trước khi phát hành."
+        knowledge: "Mô hình kiến trúc triển khai chỉ hữu ích cho tự động hóa vận hành khi biểu đạt được cả tô-pô kết nối lẫn các thuộc tính chất lượng dịch vụ (QoS: tài nguyên, ngưỡng kết nối, độ chịu lỗi). Bỏ sót thuộc tính phi chức năng khiến cấu hình sinh ra chỉ chạy đúng ở tải thấp."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Sơ đồ triển khai chỉ mô tả tô-pô hộp và mũi tên: `ApiService -> RabbitMQ -> PostgresDB`.
+          Khi generator sinh manifest Kubernetes và `application.yml`:
+          - Không có `resources.limits` (API bị OOMKill khi spike lưu lượng).
+          - Dùng mặc định `HikariCP maximum-pool-size: 10` và `timeout: infinite` -> ở tải cao 500 RPS, tổng kết nối từ 20 pod API (`20 * 10 = 200`) làm cạn kết nối Postgres hoặc nghẽn thread chờ vô hạn.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Metamodel triển khai mở rộng thuộc tính QoS (`deployment-qos-metamodel.yml`):**
+
+          ```yaml
+          deploymentModel: OrderPlatformProd
+          profile: production
+          components:
+            apiService:
+              replicas: { min: 4, max: 16, targetCpuPercent: 65 }
+              resources: { cpuRequest: "500m", cpuLimit: "1000m", memoryLimit: "1Gi" }
+              httpClientTimeoutMs: 5000
+            postgresDb:
+              maxTotalConnections: 160
+              perPodPoolSize: 8        # Bắt buộc: replicas.max * perPodPoolSize <= maxTotalConnections (16*8=128 <= 160)
+            messageQueue:
+              prefetchCount: 20
+              maxRetries: 3
+              dlqEnabled: true
+          ```
+
+          **B. Trình kiểm chứng thuộc tính phi chức năng trước sinh cấu hình (`DeploymentQosValidator.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class DeploymentQosValidator {
+              record DeploymentSpec(int maxReplicas, int perPodPoolSize, int dbMaxConnections, int httpTimeoutMs, boolean dlqEnabled) {}
+
+              public static List<String> validateQos(DeploymentSpec spec) {
+                  List<String> errors = new ArrayList<>();
+                  if (spec.maxReplicas() <= 0 || spec.perPodPoolSize() <= 0) {
+                      errors.add("QOS01: Thiếu cấu hình maxReplicas hoặc perPodPoolSize");
+                  }
+                  int worstCaseConnections = spec.maxReplicas() * spec.perPodPoolSize();
+                  if (worstCaseConnections > spec.dbMaxConnections()) {
+                      errors.add("QOS02: Rủi ro cạn connection DB ở tải cao: maxReplicas*pool="
+                              + worstCaseConnections + " > dbMaxConnections=" + spec.dbMaxConnections());
+                  }
+                  if (spec.httpTimeoutMs() <= 0 || spec.httpTimeoutMs() > 30000) {
+                      errors.add("QOS03: httpTimeoutMs phải nằm trong (0..30000]");
+                  }
+                  if (!spec.dlqEnabled()) {
+                      errors.add("QOS04: Production queue bắt buộc bật dlqEnabled=true");
+                  }
+                  return errors;
+              }
+
+              public static void main(String[] args) {
+                  var badProd = new DeploymentSpec(20, 10, 160, 0, false);
+                  var goodProd = new DeploymentSpec(16, 8, 160, 5000, true);
+
+                  if (validateQos(badProd).size() < 3) {
+                      throw new AssertionError("Phải phát hiện các thiếu sót QoS ở badProd!");
+                  }
+                  if (!validateQos(goodProd).isEmpty()) {
+                      throw new AssertionError("goodProd hợp lệ không được báo lỗi!");
+                  }
+                  System.out.println("PASS: Deployment Metamodel kiểm chứng đầy đủ connection budget, timeout và DLQ.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm tra QoS:**
+            ```bash
+            javac DeploymentQosValidator.java && java DeploymentQosValidator
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử tăng `maxReplicas` lên `25` khi giữ `perPodPoolSize = 8` -> bộ kiểm tra `QOS02` phải chặn ngay vì `25 * 8 = 200 > 160`.
+            2. Sau khi sinh manifest K8s và `application-prod.yml`, chạy bài kiểm thử tải (k6/JMeter) ở mức `2x` tải đỉnh để xác nhận `autoscaling` và `backpressure` hoạt động đúng như mô hình.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Tiến hóa DSL, truy vết chuyển đổi và đánh giá giá trị thực tế của MDD"
+    cases:
+      - index: 0
+        situation: "Một nhóm nhỏ làm hệ thống CRUD ổn định với chỉ bốn màn hình, nhưng phải duy trì metamodel, DSL, generator và quy trình nâng cấp riêng dù mã nguồn thay đổi rất ít; nhóm cần đánh giá lợi ích tự động hóa so với chi phí xây dựng và vận hành công cụ."
+        resolve: "Đánh giá lại tổng chi phí sở hữu (TCO): với một ứng dụng 4 màn hình ổn định, chi phí xây dựng và bảo trì metamodel, DSL và generator lớn hơn nhiều so với lợi ích tự động hóa. Khuyến nghị dừng mở rộng hạ tầng MDD riêng, chuyển xuất bản lần cuối thành mã Java chuẩn dễ đọc (one-time code ejection) hoặc dùng framework CRUD có sẵn để đội ngũ tập trung vào giá trị sản phẩm."
+        knowledge: "Model-Driven Development chỉ mang lại hiệu quả kinh tế khi chi phí đầu tư nền tảng mô hình và generator được bù đắp bởi số lượng biến thể lớn, tần suất tái sinh cao hoặc yêu cầu nhất quán đa nền tảng quy mô lớn. Áp dụng MDD cho bài toán nhỏ và ít biến động là lạm dụng kỹ thuật (over-engineering)."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nhóm `3` kỹ sư xây hệ thống quản lý danh mục gồm đúng **`4` màn hình CRUD ổn định** (trung bình chỉ sửa `1–2` trường mỗi quý), nhưng lại tự xây bộ Metamodel, DSL parser và Generator riêng. Chi phí duy trì công cụ nền tảng (nâng cấp template khi lên JDK/Spring mới, sửa lỗi parser, viết tài liệu DSL) chiếm phần lớn thời gian mà giá trị tự động hóa trên 4 màn hình gần như bằng không (**over-engineering**).
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Bảng tính TCO / Điểm hòa vốn trong 24 tháng (4 màn hình CRUD ổn định):**
+
+          | Hạng mục chi phí (ước tính theo giờ kỹ sư) | Tự duy trì MDD riêng (Metamodel + DSL + Generator) | Viết thẳng trên Framework CRUD chuẩn (Spring Boot + JPA) |
+          |---|---|---|
+          | Chi phí xây dựng ban đầu | `160h` (dựng metamodel, parser, template + 4 màn hình) | `48h` (4 màn hình CRUD + test chuẩn) |
+          | Chi phí thay đổi nghiệp vụ (8 lần/24 tháng) | `8 * 2h = 16h` | `8 * 4h = 32h` |
+          | Chi phí bảo trì công cụ & nâng cấp dependency (`24 tháng`) | `24 * 12h = 288h` (bảo trì DSL/generator) | `24 * 1h = 24h` (nâng cấp framework chuẩn) |
+          | **Tổng TCO 24 tháng** | **`464 giờ`** | **`104 giờ`** |
+          | **Chênh lệch hiệu quả** | **Lỗ `360 giờ` (~9 tuần công kỹ sư)** | **Tiết kiệm `77.6%` chi phí** |
+
+          **B. Công cụ tính TCO / Điểm hòa vốn MDD (`MddTcoEvaluator.java`) & Runbook Thoát MDD:**
+
+          ```java
+          public class MddTcoEvaluator {
+              static long calcMddTcoHours(int screens, int changesPer24m, int maintenanceHoursPerMonth) {
+                  long initialSetup = 120L + screens * 10L;
+                  long changeCost = changesPer24m * 2L;
+                  long toolMaintenance = 24L * maintenanceHoursPerMonth;
+                  return initialSetup + changeCost + toolMaintenance;
+              }
+
+              static long calcStandardCrudTcoHours(int screens, int changesPer24m) {
+                  long initialSetup = screens * 12L;
+                  long changeCost = changesPer24m * 4L;
+                  long frameworkUpgrade = 24L;
+                  return initialSetup + changeCost + frameworkUpgrade;
+              }
+
+              public static void main(String[] args) {
+                  long mdd4Screens = calcMddTcoHours(4, 8, 12);
+                  long crud4Screens = calcStandardCrudTcoHours(4, 8);
+                  if (mdd4Screens != 464L || crud4Screens != 104L) {
+                      throw new AssertionError("Sai công thức TCO: mdd=" + mdd4Screens + ", crud=" + crud4Screens);
+                  }
+                  if (mdd4Screens <= crud4Screens) {
+                      throw new AssertionError("Với 4 màn hình ổn định, MDD tự xây phải lỗ TCO so với CRUD chuẩn!");
+                  }
+                  System.out.println("PASS: TCO 24 tháng (4 màn hình): MDD=" + mdd4Screens + "h vs CRUD=" + crud4Screens
+                          + "h -> Đề xuất One-Time Code Ejection.");
+              }
+          }
+          ```
+
+          **C. Checklist & Lệnh Thoát MDD An Toàn (One-Time Code Ejection Runbook):**
+
+          ```bash
+          # 1. Xuất bản lần cuối toàn bộ 4 màn hình vào src/main/java và xác minh test PASS
+          ./mvnw mdd:generate && cp -r target/generated-sources/mdd/* src/main/java/
+          # 2. Gỡ annotation @Generated và dependency DSL/generator khỏi pom.xml, sau đó chạy test hồi quy
+          ./mvnw clean test
+          ```
+
+          | Bước | Hành động thực thi | Tiêu chí nghiệm thu |
+          |---|---|---|
+          | 1 | Chạy generator xuất bản cuối cùng toàn bộ `4` màn hình vào `src/main/java` | Build & toàn bộ test hiện có PASS |
+          | 2 | Loại bỏ chú thích `@Generated` / dependency tới runtime DSL, format mã theo chuẩn Java thông thường | Không còn thư viện parser/generator trong `pom.xml` |
+          | 3 | Lưu trữ (archive) repo metamodel/DSL cũ ở trạng thái chỉ đọc | Nhóm phát triển chỉnh sửa trực tiếp mã Java từ sprint kế tiếp |
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy bộ tính TCO kiểm chứng quyết định kiến trúc:**
+            ```bash
+            javac MddTcoEvaluator.java && java MddTcoEvaluator
+            ```
+          - **Quy tắc kiểm chứng ROI trước khi quyết định dùng MDD cho dự án mới:** chỉ đầu tư xây dựng DSL/Generator riêng khi thỏa mãn tối thiểu 2 trong 3 điều kiện: (1) số thực thể/biểu mẫu `>= 30`; (2) cần sinh đồng bộ `>= 2` nền tảng khác nhau; (3) tần suất tái sinh/biến thể sản phẩm diễn ra hàng tuần.
+          - **Case biên cần tự thử:**
+            1. Chạy lại `calcMddTcoHours(120, 80, 12)` vs `calcStandardCrudTcoHours(120, 80)` để quan sát ngưỡng quy mô nơi MDD bắt đầu mang lại lợi ích ròng.
+            2. Đảm bảo sau khi One-Time Ejection, mã xuất ra sạch sẽ, không chứa lớp trung gian khó hiểu do generator để lại.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội thiết kế DSL cho quy tắc tính thuế, sau khi bổ sung cú pháp mới thì những mô hình đã lưu từ năm trước không thể được công cụ hiện tại phân tích lại; nhóm cần đánh giá tính tương thích và khả năng tiến hóa ngôn ngữ đặc tả."
+        resolve: "Áp dụng quản lý phiên bản cho chính ngôn ngữ DSL (khai báo phiên bản ngôn ngữ trong đầu tệp mô hình) và cung cấp bộ chuyển đổi mô hình tự động (model-to-model migrator) nâng cấp tệp đặc tả cũ lên cú pháp mới, hoặc giữ trình phân tích hỗ trợ tương thích ngược cho các phiên bản cú pháp cũ đang lưu hành. Thiết lập kho mô hình hồi quy chạy kiểm tra mỗi khi sửa ngữ pháp DSL."
+        knowledge: "Sự tiến hóa của ngôn ngữ mô hình (Metamodel/DSL Evolution) kéo theo bài toán di trú mô hình hiện hữu (model co-evolution). Thay đổi cú pháp hoặc metamodel mà không có chiến lược nâng cấp tự động hoặc tương thích ngược sẽ làm vô hiệu hóa tài sản đặc tả tích lũy qua nhiều năm."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi các tệp quy tắc thuế lưu từ năm 2025 viết:
+          ```text
+          taxRule VAT_STANDARD { rate = 10% }
+          ```
+          Năm 2026 đội kỹ thuật đổi ngữ pháp DSL sang `rateSpec { type = FLAT; percent = 10 }` mà **không gắn `dslVersion` ở đầu file** và không viết bộ nâng cấp mô hình -> toàn bộ kho đặc tả thuế năm 2025 hỏng `SyntaxError` khi mở lại.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Header khai báo phiên bản ngôn ngữ trong tệp mô hình & Bộ di trú tự động (`TaxDslMigrator.java`):**
+
+          ```java
+          import java.util.*;
+          import java.util.regex.*;
+
+          public class TaxDslMigrator {
+              private static final Pattern V1_RATE_PATTERN =
+                      Pattern.compile("rate\\s*=\\s*(\\d+(?:\\.\\d+)?)%");
+
+              public static String migrateToLatest(String dslContent) {
+                  if (dslContent.contains("dslVersion \"2.0\"")) {
+                      return dslContent;
+                  }
+                  if (!dslContent.contains("dslVersion \"1.0\"")) {
+                      throw new IllegalArgumentException("Thiếu khai báo dslVersion hợp lệ ở đầu tệp mô hình!");
+                  }
+                  String upgraded = dslContent.replace("dslVersion \"1.0\"", "dslVersion \"2.0\"");
+                  Matcher m = V1_RATE_PATTERN.matcher(upgraded);
+                  StringBuffer sb = new StringBuffer();
+                  while (m.find()) {
+                      String replacement = "rateSpec { type = FLAT; percent = " + m.group(1) + " }";
+                      m.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+                  }
+                  m.appendTail(sb);
+                  return sb.toString();
+              }
+
+              public static void main(String[] args) {
+                  String legacy2025Model = """
+                          dslVersion "1.0"
+                          taxRule VAT_STANDARD { rate = 10% }
+                          """;
+                  String migrated = migrateToLatest(legacy2025Model);
+
+                  if (!migrated.contains("dslVersion \"2.0\"")
+                          || !migrated.contains("rateSpec { type = FLAT; percent = 10 }")) {
+                      throw new AssertionError("Migration v1.0 -> v2.0 thất bại: " + migrated);
+                  }
+                  // Kiểm chứng idempotency: chạy migrator lần 2 trên file đã v2.0 không làm hỏng
+                  if (!migrated.equals(migrateToLatest(migrated))) {
+                      throw new AssertionError("Migrator phải idempotent!");
+                  }
+                  System.out.println("PASS: Di trú tự động DSL v1.0 -> v2.0 bảo toàn tài sản mô hình năm trước.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy migrator kiểm chứng kho hồi quy:**
+            ```bash
+            javac TaxDslMigrator.java && java TaxDslMigrator
+            ```
+          - **Kho mô hình hồi quy (Regression Corpus) trên CI:** lưu ít nhất 10 tệp đặc tả mẫu qua các phiên bản (`corpus/v1.0/*.tax`, `corpus/v2.0/*.tax`) và ép CI chạy `migrateToLatest` + parser hiện tại trên toàn bộ corpus mỗi khi sửa ngữ pháp DSL.
+          - **Case biên cần tự thử:**
+            1. Tệp năm cũ không có dòng `dslVersion` (legacy pre-versioned): xác định chính sách fallback giả định là `v1.0` hoặc yêu cầu gắn header trước khi chạy migrator.
+            2. Đưa từ khóa cũ bị xóa hoàn toàn không thể suy diễn tự động -> migrator báo rõ dòng cần con người bổ sung thay vì chuyển đổi sai ngữ nghĩa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng quản lý hợp đồng sinh cả API và tài liệu từ cùng mô hình, nhưng tài liệu mô tả một trạng thái đã bị xóa trong mã vì có bước chỉnh sửa thủ công ở cuối pipeline; nhóm cần xác định bằng chứng nào đủ để so sánh kết quả chuyển đổi với nguồn gốc."
+        resolve: "Loại bỏ bước chỉnh sửa thủ công ở cuối pipeline để mọi đầu ra (API và tài liệu) cùng được sinh trực tiếp từ một trạng thái mô hình đã cập nhật; nếu cần ẩn trạng thái theo môi trường hay khách hàng, biểu diễn điều kiện đó bằng thuộc tính lọc ngay trong mô hình nguồn. Kiểm chứng đối chiếu bằng công cụ so sánh tự động giữa schema API thực tế và tài liệu sinh ra sau mỗi lần build."
+        knowledge: "Mọi can thiệp thủ công hậu sinh mã (post-generation manual patching) trên một nhánh đầu ra sẽ phá vỡ cam kết nhất quán của chuỗi chuyển đổi đa đích. Bằng chứng truy vết chỉ đáng tin cậy khi có đối chiếu tự động từ cùng một nguồn mô hình gốc tới toàn bộ artifact đầu ra."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Pipeline đang có bước vá thủ công ở cuối nhánh API:
+          `Model (có trạng thái ARCHIVED_LEGACY) -> Sinh API -> Script sed/manual xóa ARCHIVED_LEGACY`
+          Trong khi nhánh Tài liệu đi thẳng:
+          `Model -> Sinh Markdown Docs (vẫn còn ARCHIVED_LEGACY!)`
+          Kết quả đối tác tích hợp đọc tài liệu gửi trạng thái `ARCHIVED_LEGACY` lên API và bị lỗi `400 Bad Request`.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Đưa điều kiện lọc trực tiếp vào Mô hình nguồn (`contract-model.yml`) thay cho patch cuối pipeline:**
+
+          ```yaml
+          model: ContractLifecycle
+          states:
+            - { name: DRAFT, exposedInPublicApi: true }
+            - { name: ACTIVE, exposedInPublicApi: true }
+            - { name: ARCHIVED_LEGACY, exposedInPublicApi: false, deprecationNote: "Ngừng nhận mới" }
+          ```
+
+          **B. Bộ kiểm chứng đối chiếu tương ứng giữa Nguồn -> API -> Tài liệu (`MultiTargetParityCheck.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class MultiTargetParityCheck {
+              record ModelState(String name, boolean exposedInPublicApi) {}
+
+              static Set<String> generatePublicApiEnum(List<ModelState> states) {
+                  Set<String> apiStates = new LinkedHashSet<>();
+                  for (ModelState s : states) {
+                      if (s.exposedInPublicApi()) apiStates.add(s.name());
+                  }
+                  return apiStates;
+              }
+
+              static Set<String> generatePublicDocsEnum(List<ModelState> states) {
+                  Set<String> docStates = new LinkedHashSet<>();
+                  for (ModelState s : states) {
+                      if (s.exposedInPublicApi()) docStates.add(s.name());
+                  }
+                  return docStates;
+              }
+
+              public static void assertParity(Set<String> expectedExposed, Set<String> apiEnum, Set<String> docEnum) {
+                  if (!expectedExposed.equals(apiEnum) || !expectedExposed.equals(docEnum)) {
+                      throw new AssertionError("LỆCH ĐẦU RA CHUYỂN ĐỔI! model=" + expectedExposed
+                              + ", api=" + apiEnum + ", docs=" + docEnum);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<ModelState> model = List.of(
+                          new ModelState("DRAFT", true),
+                          new ModelState("ACTIVE", true),
+                          new ModelState("ARCHIVED_LEGACY", false)
+                  );
+                  Set<String> expected = Set.of("DRAFT", "ACTIVE");
+                  Set<String> api = generatePublicApiEnum(model);
+                  Set<String> docs = generatePublicDocsEnum(model);
+
+                  assertParity(expected, api, docs);
+                  System.out.println("PASS: Model == API == Docs (" + expected + "), không có bước patch thủ công lệch pha.");
+              }
+          }
+          ```
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng đối xứng đa đích:**
+            ```bash
+            javac MultiTargetParityCheck.java && java MultiTargetParityCheck
+            ```
+          - **Bằng chứng kiểm chứng bắt buộc trong mỗi build CI:**
+            1. Chạy bộ so sánh parse tệp `openapi.yaml` sinh ra với bảng enum trong `docs/contract-states.md` sinh ra -> tập giá trị phải trùng khớp 100%.
+            2. Cấm bất kỳ step nào sửa tệp trong `generated/api/` hoặc `generated/docs/` sau bước `mdd-generate`.
+          - **Case biên cần tự thử:**
+            1. Giả lập một script lỗi tự thêm/xóa 1 trạng thái chỉ ở nhánh API -> `assertParity` phải fail build ngay lập tức.
+            2. Nếu tài liệu nội bộ cần xem cả trạng thái `ARCHIVED_LEGACY`, tạo target riêng `internal-docs` lọc theo `allStates` nhưng đánh dấu rõ `[INTERNAL ONLY — NOT IN PUBLIC API]`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một doanh nghiệp muốn dùng Model-Driven Development cho nhiều dòng sản phẩm có khác biệt về quy tắc thu phí và giao diện, nhưng các dự án trước từng phát sinh mã thủ công khó bảo trì sau khi sinh; nhóm cần đánh giá khả năng mô hình hóa biến thể, mức bao phủ tự động hóa và điều kiện để phương pháp mang lại giá trị."
+        resolve: "Áp dụng MDD có chọn lọc theo dòng sản phẩm (Software Product Line): đầu tư mô hình hóa phần có quy luật lặp lại cao (cấu trúc dữ liệu, quy tắc thu phí tham số hóa theo biến thể sản phẩm, hợp đồng API), giữ giao diện phức tạp hoặc logic đặc thù ở mã viết tay thông qua kiến trúc plug-in/Strategy và quy tắc Generation Gap nghiêm ngặt. Đặt KPI đo lường tỷ lệ mã sinh lại được không cần sửa tay và thời gian ra mắt dòng sản phẩm mới để kiểm chứng giá trị thực tế."
+        knowledge: "MDD thành công trong thực tế không đòi hỏi sinh 100% mã nguồn ứng dụng, mà tập trung tự động hóa phần cấu trúc lặp lại và biến thể có quy luật rõ ràng (80/20). Kết hợp quản lý biến thể (feature modeling) với ranh giới tách biệt mã sinh–mã viết tay là điều kiện để phương pháp bền vững."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nguyên nhân thất bại ở các dự án trước là theo đuổi mục tiêu **"sinh 100% ứng dụng kể cả giao diện đặc thù"** rồi dùng công cụ chỉnh tay vào mã sinh:
+          - Phần giao diện tùy biến theo từng dòng sản phẩm (UI layout, animation, tương tác đặc biệt) không có quy luật lặp lại -> mã sinh cồng kềnh, kỹ sư sửa tay trực tiếp -> đứt gãy tái sinh.
+          - Trong khi đó, phần thực sự mang lại giá trị tự động hóa cao nhất là **mô hình biến thể thu phí + cấu trúc dữ liệu + hợp đồng API** lại bị lẫn vào mã thủ công.
+
+          ---
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **A. Chiến lược phân vùng tự động hóa 80/20 theo Software Product Line (SPL):**
+
+          | Thành phần hệ thống | Cách tiếp cận | Tỷ lệ sinh tự động | Cơ chế bảo vệ |
+          |---|---|---|---|
+          | Thực thể cốt lõi, hợp đồng API, bảng công thức thu phí tham số hóa theo biến thể | Mô hình hóa bằng Feature Model + Fee DSL | `100%` (tái sinh tự động, cấm sửa tay) | CI `git diff --exit-code generated/` |
+          | Giao diện tương tác phức tạp & xử lý ngoại lệ từng sản phẩm | Viết tay theo plug-in / Strategy interface | `0%` sinh toàn phần (chỉ sinh interface hợp đồng) | Generation Gap / Dependency Injection |
+
+          **B. Feature Model mô tả biến thể dòng sản phẩm (`spl-product-variants.yml`):**
+
+          ```yaml
+          productLine: FinancialProducts
+          coreFeatures: [KYCVerification, LedgerPosting]
+          variants:
+            - productId: CONSUMER_WALLET
+              feeModel: { mode: TIERED_PERCENT, ratePercent: 0.5, minFeeVnd: 1000 }
+              customUiPlugin: "ConsumerWalletCheckoutView"
+            - productId: CORPORATE_TREASURY
+              feeModel: { mode: FLAT_PER_TX, flatFeeVnd: 11000, waiveAboveVolume: 500 }
+              customUiPlugin: "CorporateBatchApprovalView"
+          ```
+
+          **C. Kiểm chứng sinh bộ tính phí theo biến thể & KPI đánh giá giá trị thực tế (`SplFeeVariantDemo.java`):**
+
+          ```java
+          import java.util.*;
+
+          public class SplFeeVariantDemo {
+              interface FeeCalculator { long computeFee(long amountVnd, int monthlyTxCount); }
+
+              // Sinh tự động từ Feature Model theo từng biến thể sản phẩm
+              static FeeCalculator generateFeeCalculator(String mode, double ratePercent, long minOrFlat, int waiveVolume) {
+                  return switch (mode) {
+                      case "TIERED_PERCENT" -> (amount, txCount) ->
+                              Math.max(minOrFlat, Math.round(amount * (ratePercent / 100.0)));
+                      case "FLAT_PER_TX" -> (amount, txCount) ->
+                              (waiveVolume > 0 && txCount >= waiveVolume) ? 0L : minOrFlat;
+                      default -> throw new IllegalArgumentException("Chưa hỗ trợ feeMode=" + mode);
+                  };
+              }
+
+              public static void main(String[] args) {
+                  FeeCalculator consumer = generateFeeCalculator("TIERED_PERCENT", 0.5, 1000, 0);
+                  FeeCalculator corporate = generateFeeCalculator("FLAT_PER_TX", 0, 11000, 500);
+
+                  if (consumer.computeFee(1_000_000, 1) != 5000L) throw new AssertionError("Sai phí Consumer");
+                  if (corporate.computeFee(100_000_000, 600) != 0L) throw new AssertionError("Sai miễn phí Corporate");
+                  System.out.println("PASS: Biến thể thu phí sinh sạch từ Feature Model, tách khỏi UI viết tay.");
+              }
+          }
+          ```
+
+          **D. Bảng KPI nghiệm thu hiệu quả MDD thực tế (đo theo quý):**
+
+          | Chỉ số KPI | Ngưỡng mục tiêu | Cách đo |
+          |---|---|---|
+          | `RegenerableArtifactRate` | `100%` ở tầng generated (0 sửa tay) | CI `git diff --exit-code generated/` |
+          | `NewProductVariantLeadTime` | Giảm `>= 50%` so với làm thủ công | Thời gian từ chốt bảng phí đến triển khai staging |
+          | `CrossVariantParityDefects` | `0` lỗi lệch công thức giữa API & UI | Số bug sai công thức thu phí trên production |
+
+          ---
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Biên dịch và chạy kiểm chứng biến thể dòng sản phẩm:**
+            ```bash
+            javac SplFeeVariantDemo.java && java SplFeeVariantDemo
+            ```
+          - **Case biên cần tự thử:**
+            1. Thử thêm dòng sản phẩm thứ 3 (`SME_MERCHANT`) vào `spl-product-variants.yml` chỉ bằng tham số mới mà không sửa code cốt lõi của generator -> đo thời gian ra mắt thực tế.
+            2. Nếu một sản phẩm mới cần công thức thu phí hoàn toàn khác quy luật tham số hiện tại (ngoài 80%), đăng ký `FeeCalculator` viết tay qua SPI/Strategy Hook thay vì nhồi cú pháp rối rắm vào DSL.
+        readmeRelated:
+          anchorList: []

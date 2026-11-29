@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Nguyên lý serialization, Unicode và biểu diễn nhị phân"
+    questions:
+      - index: 0
+        question: "Khi gửi dữ liệu giữa hai tiến trình, serialization thực hiện bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển dữ liệu đầu vào thành khóa mã hóa bí mật"
+            explanation: "Sai vì tạo khóa bí mật hay mã hóa dữ liệu thuộc chức năng mật mã học (encryption/key derivation), không phải mục đích của serialization."
+          - id: B
+            answer: "Chuyển giao địa chỉ heap của đối tượng qua mạng"
+            explanation: "Sai vì địa chỉ con trỏ trên heap chỉ có ý nghĩa trong không gian địa chỉ ảo của một tiến trình cục bộ và hoàn toàn vô nghĩa ở tiến trình hoặc máy khác."
+          - id: C
+            answer: "Chuyển dữ liệu có cấu trúc thành lệnh SQL truy vấn"
+            explanation: "Sai vì serialization đóng gói trạng thái đối tượng hoặc cấu trúc dữ liệu thành luồng byte/chuỗi trung lập, không biến chúng thành câu lệnh SQL."
+          - id: D
+            answer: "Chuyển dữ liệu có cấu trúc sang định dạng truyền"
+            explanation: "Đúng vì serialization tuần tự hóa đồ thị đối tượng hoặc cấu trúc dữ liệu trong bộ nhớ thành chuỗi byte hoặc văn bản (như JSON, XML, Protobuf) để lưu trữ hoặc truyền qua mạng rồi khôi phục lại bằng deserialization."
+        correctAnswerId: D
+      - index: 1
+        question: "Khác biệt đúng giữa Unicode code point và byte trong UTF-8 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một code point luôn đúng một byte UTF-8"
+            explanation: "Sai vì chỉ các ký tự ASCII (U+0000 đến U+007F) mới chiếm 1 byte trong UTF-8; các ký tự tiếng Việt có dấu hay emoji cần từ 2 đến 4 byte."
+          - id: B
+            answer: "Một code point có thể cần nhiều byte"
+            explanation: "Đúng vì UTF-8 là bảng mã độ dài biến thiên (variable-length encoding): mỗi Unicode code point được mã hóa thành 1, 2, 3 hoặc 4 byte tùy dải giá trị."
+          - id: C
+            answer: "Byte luôn tương ứng với một ký tự nhìn thấy"
+            explanation: "Sai vì một ký tự nhìn thấy (grapheme cluster) có thể gồm nhiều byte UTF-8 hoặc thậm chí nhiều Unicode code point (như ký tự ghép dấu tổ hợp hoặc emoji)."
+          - id: D
+            answer: "UTF-8 chỉ mã hóa các code point ASCII"
+            explanation: "Sai vì UTF-8 mã hóa được toàn bộ không gian Unicode (từ U+0000 đến U+10FFFF) đồng thời tương thích ngược với ASCII."
+        correctAnswerId: B
+      - index: 2
+        question: "Với UTF-8, nhận định nào chính xác về độ dài mã hóa một code point hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một code point hợp lệ cần 1 đến 4 byte"
+            explanation: "Đúng vì chuẩn UTF-8 (RFC 3629) sử dụng tối đa 4 byte cho bất kỳ Unicode code point hợp lệ nào từ U+0000 đến U+10FFFF."
+          - id: B
+            answer: "Một code point luôn được mã hóa bằng 2 byte"
+            explanation: "Sai vì ký tự ASCII chỉ tốn 1 byte trong UTF-8, còn các ký tự ngoài BMP hoặc chữ CJK có thể tốn 3 hoặc 4 byte."
+          - id: C
+            answer: "Mỗi code point luôn được mã hóa bằng 4 byte"
+            explanation: "Sai vì dùng cố định 4 byte cho mọi code point là đặc điểm của UTF-32, không phải UTF-8."
+          - id: D
+            answer: "Mọi code point đều dùng số byte cố định"
+            explanation: "Sai vì UTF-8 được thiết kế với độ dài biến thiên (1–4 byte) để vừa tiết kiệm dung lượng cho ASCII vừa bao phủ trọn vẹn Unicode."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi trao đổi số nguyên 32 bit ở định dạng nhị phân, endianness quyết định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự các bit bên trong một byte đơn lẻ"
+            explanation: "Sai vì endianness trong lưu trữ bộ nhớ và giao thức mạng quy định thứ tự sắp xếp các byte của một giá trị nhiều byte, không đảo thứ tự bit bên trong từng byte."
+          - id: B
+            answer: "Thứ tự byte của giá trị nhiều byte"
+            explanation: "Đúng vì endianness xác định byte có trọng số lớn nhất (MSB) hay nhỏ nhất (LSB) được ghi trước trong luồng byte (big-endian hay little-endian), giúp hai hệ thống đọc đúng cùng giá trị số."
+          - id: C
+            answer: "Số bit biểu diễn dấu của số nguyên"
+            explanation: "Sai vì số nguyên có dấu bù hai chỉ dùng 1 bit dấu cao nhất bất kể dùng big-endian hay little-endian."
+          - id: D
+            answer: "Kiểu checksum đính kèm vào bản tin"
+            explanation: "Sai vì endianness chỉ liên quan đến thứ tự byte của số nhiều byte, không quyết định thuật toán checksum."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "Định dạng văn bản và nhị phân (JSON, XML, CSV, YAML)"
+    questions:
+      - index: 0
+        question: "Trong JSON, hai giá trị 42 và \"42\" khác nhau cơ bản ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai đều là string sau khi được parser đọc"
+            explanation: "Sai vì JSON phân biệt kiểu dữ liệu ở mức cú pháp: 42 không có dấu nháy là number, còn \"42\" nằm trong ngoặc kép là string."
+          - id: B
+            answer: "Giá trị 42 luôn là một Boolean trong cấu trúc"
+            explanation: "Sai vì kiểu Boolean trong JSON chỉ có hai literal là true và false, không phải số 42."
+          - id: C
+            answer: "Một giá trị là number, giá trị kia là string"
+            explanation: "Đúng vì theo RFC 8259, 42 là kiểu số (number) còn \"42\" là kiểu chuỗi (string), nên ứng dụng đọc schema chặt sẽ xử lý hoặc ép kiểu khác nhau."
+          - id: D
+            answer: "Giá trị \"42\" luôn được parser tự chuyển thành số"
+            explanation: "Sai vì JSON parser chuẩn giữ nguyên \"42\" dưới dạng chuỗi; việc chuyển đổi sang số (nếu có) phụ thuộc cấu hình ép kiểu của thư viện ánh xạ."
+        correctAnswerId: C
+      - index: 1
+        question: "Một tài liệu JSON chuẩn có thể chứa chú thích dạng // trong văn bản không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, nếu chú thích được đặt sau dấu phẩy"
+            explanation: "Sai vì đặc tả JSON chuẩn (RFC 8259) không cho phép bất kỳ cú pháp chú thích nào ở bất kỳ vị trí nào (kèm dấu phẩy thừa ở cuối cũng bị lỗi)."
+          - id: B
+            answer: "Có, nếu chú thích chỉ xuất hiện ở dòng cuối"
+            explanation: "Sai vì parser JSON chuẩn sẽ báo lỗi cú pháp ngay khi gặp ký tự // ngoài chuỗi."
+          - id: C
+            answer: "Không, vì JSON chỉ cho phép chú thích dạng /* */"
+            explanation: "Sai vì JSON chuẩn không hỗ trợ cả // lẫn /* */; chỉ các biến thể mở rộng như JSONC hoặc JSON5 mới hỗ trợ chú thích."
+          - id: D
+            answer: "Không, JSON chuẩn không có cú pháp chú thích"
+            explanation: "Đúng vì RFC 8259 cố tình loại bỏ comment khỏi cú pháp JSON để giữ định dạng tối giản, tránh nhầm lẫn khi trao đổi dữ liệu giữa các hệ thống."
+        correctAnswerId: D
+      - index: 2
+        question: "Vì sao cần phân biệt trường JSON bị thiếu và trường có giá trị null?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì trường thiếu luôn tự tạo giá trị số bằng không"
+            explanation: "Sai vì việc gán giá trị mặc định 0 chỉ xảy ra nếu kiểu đích Java là primitive int, không phải quy tắc chung của JSON."
+          - id: B
+            answer: "Vì null luôn mang nghĩa chuỗi ký tự rỗng"
+            explanation: "Sai vì null biểu thị sự vắng mặt giá trị hoặc yêu cầu xóa giá trị, hoàn toàn khác với chuỗi rỗng \"\"."
+          - id: C
+            answer: "Vì hai trạng thái có thể mang ngữ nghĩa khác nhau"
+            explanation: "Đúng vì trong nhiều giao thức (như JSON Merge Patch hoặc cập nhật từng phần), bỏ qua trường nghĩa là giữ nguyên không đổi, còn truyền tường minh null nghĩa là xóa hoặc đặt lại thành rỗng."
+          - id: D
+            answer: "Vì trường thiếu luôn khiến toàn bộ JSON không hợp lệ"
+            explanation: "Sai vì tính hợp lệ cú pháp JSON không bắt buộc mọi object phải có đủ mọi khóa trừ khi JSON Schema hoặc nghiệp vụ quy định required."
+        correctAnswerId: C
+      - index: 3
+        question: "Trong XML, namespace giúp xử lý trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tránh xung đột tên phần tử giữa các bộ từ vựng"
+            explanation: "Đúng vì XML namespace gắn định danh URI (thường qua prefix như soap:Body hoặc ns1:item) để phân biệt các thẻ trùng tên cục bộ khi kết hợp nhiều schema XML khác nhau trong cùng tài liệu."
+          - id: B
+            answer: "Biến mọi thuộc tính XML thành giá trị số nguyên"
+            explanation: "Sai vì namespace dùng để định danh phạm vi tên thẻ và thuộc tính, không ép kiểu giá trị thuộc tính sang số nguyên."
+          - id: C
+            answer: "Bắt mọi phần tử XML dùng chung một tên cục bộ"
+            explanation: "Sai vì namespace không ép các thẻ dùng cùng một tên mà cho phép phân biệt chúng một cách rạch ròi khi tình cờ trùng tên."
+          - id: D
+            answer: "Thay thế hoàn toàn việc kiểm tra schema tài liệu"
+            explanation: "Sai vì XML namespace chỉ định danh không gian tên; việc kiểm tra cấu trúc và kiểu vẫn cần XSD hoặc schema validator."
+        correctAnswerId: A
+      - index: 4
+        question: "Với CSV có dấu phẩy làm delimiter, một ô chứa dấu phẩy thường được ghi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi dấu phẩy trong nội dung thành dấu chấm"
+            explanation: "Sai vì thay đổi dấu phẩy thành dấu chấm sẽ làm sai lệch dữ liệu gốc (nhất là địa chỉ, mô tả hoặc số thập phân theo locale)."
+          - id: B
+            answer: "Bao trường bằng dấu nháy theo quy tắc CSV"
+            explanation: "Đúng vì theo RFC 4180, khi giá trị ô chứa dấu phân cách (,), dấu xuống dòng hoặc dấu ngoặc kép, toàn bộ ô phải được bọc trong cặp dấu ngoặc kép \"...\" (và dấu \" bên trong được escape thành \"\")."
+          - id: C
+            answer: "Chia trường thành hai cột không có dấu nháy"
+            explanation: "Sai vì nếu không bọc ngoặc kép, parser sẽ hiểu nhầm dấu phẩy trong nội dung là ranh giới cột và làm lệch số cột của cả dòng."
+          - id: D
+            answer: "Đặt ký tự tab ở đầu mỗi dòng cần xử lý"
+            explanation: "Sai vì thêm ký tự tab ở đầu dòng không ngăn được dấu phẩy bên trong ô tách nhầm thành hai cột khi delimiter là dấu phẩy."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi đọc YAML không tin cậy bằng thư viện có khả năng dựng đối tượng, lựa chọn an toàn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép tự khởi tạo mọi lớp qua tag tùy ý"
+            explanation: "Sai vì cho phép tag YAML (như !!javax.script.ScriptEngineManager hay lớp bất kỳ) khởi tạo lớp tùy ý có thể dẫn tới lỗ hổng thực thi mã từ xa (RCE)."
+          - id: B
+            answer: "Bỏ mọi giới hạn độ sâu và kích thước tài liệu"
+            explanation: "Sai vì YAML hỗ trợ alias/anchor lồng nhau (tấn công Billion Laughs) và cấu trúc lồng sâu có thể làm cạn kiệt RAM/stack gây DoS."
+          - id: C
+            answer: "Tự động chạy constructor của các tag không biết"
+            explanation: "Sai vì tự ý kích hoạt constructor cho tag lạ tạo ra bề mặt tấn công deserialization cực kỳ nguy hiểm."
+          - id: D
+            answer: "Dùng safe loader và giới hạn kiểu dữ liệu"
+            explanation: "Đúng vì cần dùng chế độ safe loader (như SafeConstructor trong SnakeYAML) chỉ cho phép các kiểu dữ liệu cơ bản hoặc danh sách lớp được whitelist, kèm giới hạn kích thước, độ sâu và số lượng alias."
+        correctAnswerId: D
+      - index: 6
+        question: "Lợi thế thường gặp của định dạng serialization nhị phân có schema là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biểu diễn gọn và ánh xạ trường có quy tắc rõ"
+            explanation: "Đúng vì các định dạng nhị phân có schema (như Protobuf, Avro) không lặp lại tên trường dạng văn bản, mã hóa số gọn (varint) nên giảm kích thước payload, tăng tốc parse và có hợp đồng schema rõ ràng."
+          - id: B
+            answer: "Luôn cho phép đọc bằng mắt mà không cần công cụ"
+            explanation: "Sai vì dữ liệu nhị phân không phải văn bản thuần nên con người không thể đọc trực tiếp nếu thiếu schema hoặc công cụ giải mã."
+          - id: C
+            answer: "Không bao giờ cần lưu mô tả schema qua phiên bản"
+            explanation: "Sai vì các định dạng nhị phân có schema vẫn cần quản lý file schema (như .proto/.avsc) hoặc schema registry để đọc hiểu và tiến hóa qua các phiên bản."
+          - id: D
+            answer: "Luôn tương thích mọi thay đổi kiểu dữ liệu tùy ý"
+            explanation: "Sai vì ngay cả với định dạng có schema, đổi kiểu không tương thích hoặc tái sử dụng field tag vẫn gây hỏng giải mã."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Schema, tương thích phiên bản và kiểm thử round-trip"
+    questions:
+      - index: 0
+        question: "Một phiên bản mới thêm trường optional vào bản tin. Khi nào reader cũ dễ tiếp tục đọc được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi schema mới đổi nghĩa mọi trường cũ"
+            explanation: "Sai vì thay đổi ý nghĩa các trường cũ sẽ phá vỡ tính tương thích ngữ nghĩa khiến reader cũ hiểu sai dữ liệu."
+          - id: B
+            answer: "Khi reader cũ buộc phải hiểu mọi trường mới"
+            explanation: "Sai vì reader cũ được triển khai trước khi trường mới tồn tại nên không thể biết trước ý nghĩa trường mới."
+          - id: C
+            answer: "Khi tất cả trường cũ bị đổi ID để tránh trùng"
+            explanation: "Sai vì đổi field ID hoặc tên trường cũ sẽ làm reader cũ không tìm thấy các trường mà nó đang đọc."
+          - id: D
+            answer: "Khi reader cũ có thể bỏ qua trường lạ"
+            explanation: "Đúng vì đây là nguyên lý tương thích tiến (forward compatibility): nếu reader cũ bỏ qua các khóa JSON hoặc field tag chưa biết mà không ném lỗi (như ignoreUnknown), nó vẫn đọc trọn vẹn các trường cũ."
+        correctAnswerId: D
+      - index: 1
+        question: "Backward compatibility trong trao đổi dữ liệu thường có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Reader cũ đọc được dữ liệu do writer mới tạo"
+            explanation: "Sai vì reader cũ đọc được dữ liệu do writer mới sinh ra được gọi là forward compatibility (tương thích tiến), không phải backward compatibility."
+          - id: B
+            answer: "Writer cũ bắt buộc hiểu schema của writer mới"
+            explanation: "Sai vì writer cũ chỉ phát dữ liệu theo schema cũ, không cần hiểu schema mới."
+          - id: C
+            answer: "Reader mới đọc được dữ liệu writer cũ đã tạo"
+            explanation: "Đúng vì backward compatibility (tương thích ngược) đảm bảo mã nguồn/reader phiên bản mới vẫn giải mã và xử lý đúng dữ liệu lịch sử do writer phiên bản cũ tạo ra."
+          - id: D
+            answer: "Writer mới phải phát đúng byte như writer cũ"
+            explanation: "Sai vì writer mới có thể thêm trường optional mới miễn là dữ liệu cũ vẫn được reader mới đọc đúng."
+        correctAnswerId: C
+      - index: 2
+        question: "Kiểm thử round-trip serialize rồi deserialize nên kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuỗi byte đầu ra luôn trùng từng byte với input"
+            explanation: "Sai vì round-trip đối tượng -> byte -> đối tượng so sánh giá trị đối tượng trước và sau; ngay cả với byte -> đối tượng -> byte thì thứ tự khóa, khoảng trắng hoặc dấu phẩy động có thể khác nhau."
+          - id: B
+            answer: "Giá trị đọc lại tương đương về ngữ nghĩa"
+            explanation: "Đúng vì mục tiêu của kiểm thử round-trip là xác minh đối tượng sau khi serialize rồi deserialize vẫn bảo toàn đầy đủ giá trị, kiểu dữ liệu, độ chính xác số/thời gian và cấu trúc lồng nhau tương đương bản gốc."
+          - id: C
+            answer: "Mọi định dạng đều giữ nguyên thứ tự khóa JSON"
+            explanation: "Sai vì theo đặc tả JSON, object là tập hợp cặp key-value không có thứ tự cố định; các parser dùng HashMap có thể thay đổi thứ tự khóa."
+          - id: D
+            answer: "Bộ parser luôn sinh lại cùng địa chỉ đối tượng"
+            explanation: "Sai vì quá trình deserialize tạo ra một thực thể đối tượng mới trong bộ nhớ nên tham chiếu địa chỉ (==) sẽ khác với đối tượng ban đầu."
+        correctAnswerId: B
+      - index: 3
+        question: "Khi serialize một mốc thời gian cần chia sẻ liên hệ múi giờ, cách làm nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi tên ngày trong tuần mà bỏ giờ phút giây"
+            explanation: "Sai vì chỉ ghi thứ trong tuần không xác định được mốc thời gian cụ thể."
+          - id: B
+            answer: "Ghi thời gian máy cục bộ nhưng bỏ mọi thông tin zone"
+            explanation: "Sai vì chuỗi ngày giờ không kèm múi giờ (như LocalDateTime) sẽ gây mơ hồ khi máy gửi và máy nhận chạy ở các múi giờ khác nhau."
+          - id: C
+            answer: "Dùng định dạng thời gian rõ UTC hoặc offset"
+            explanation: "Đúng vì chuẩn ISO-8601 có hậu tố Z (UTC) hoặc offset rõ ràng (ví dụ 2026-11-28T12:00:00+07:00) hay epoch timestamp chuẩn UTC loại bỏ mọi nhập nhằng múi giờ giữa các hệ thống."
+          - id: D
+            answer: "Chuyển mọi timestamp thành số giây trong một ngày"
+            explanation: "Sai vì chỉ lưu số giây trong ngày làm mất hoàn toàn thông tin ngày tháng năm và múi giờ."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi API cho phép partial update, việc phân biệt missing field với explicit null giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân biệt không sửa với yêu cầu xóa một giá trị"
+            explanation: "Đúng vì trong PATCH/partial update, trường vắng mặt (missing) cho biết client không muốn đụng tới trường đó, còn trường mang giá trị null tường minh biểu thị ý định xóa trắng giá trị hiện tại."
+          - id: B
+            answer: "Buộc mọi trường không xuất hiện phải mang số 0"
+            explanation: "Sai vì nếu gán mặc định số 0 cho trường thiếu trong partial update sẽ vô tình ghi đè dữ liệu cũ đang lưu trên server."
+          - id: C
+            answer: "Bảo đảm mọi trường nullable đều được ghi đè"
+            explanation: "Sai vì trường không được gửi lên (missing) cần giữ nguyên giá trị hiện có chứ không ghi đè."
+          - id: D
+            answer: "Loại bỏ hoàn toàn nhu cầu định nghĩa hợp đồng API"
+            explanation: "Sai vì việc xử lý missing vs explicit null chính là một phần quan trọng cần quy ước rõ trong hợp đồng API."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Streaming, an toàn đầu vào và Java Serialization"
+    questions:
+      - index: 0
+        question: "Vì sao streaming parser có lợi khi đọc tệp JSON rất lớn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Parser sẽ luôn giữ toàn bộ cây tài liệu trong RAM"
+            explanation: "Sai vì giữ toàn bộ cây DOM trong bộ nhớ là đặc trưng của tree-model parser (như đọc thành JsonNode), dễ gây tràn RAM (OutOfMemoryError) với tệp lớn."
+          - id: B
+            answer: "Parser chỉ có thể đọc các tệp định dạng nhị phân"
+            explanation: "Sai vì streaming parser hỗ trợ rất tốt cho cả định dạng văn bản như JSON (Jackson JsonParser) và XML (StAX)."
+          - id: C
+            answer: "Parser buộc các object JSON có cùng số trường"
+            explanation: "Sai vì streaming parser đọc tuần tự theo luồng token/sự kiện, không áp đặt các object JSON phải có cấu trúc trường đồng nhất."
+          - id: D
+            answer: "Parser xử lý từng phần mà không giữ cả cây"
+            explanation: "Đúng vì streaming parser (pull/event parser) đọc luồng token theo từng mảnh dữ liệu và giải phóng ngay sau khi xử lý xong từng bản ghi, giữ mức tiêu thụ RAM ở ngưỡng O(1) hoặc rất nhỏ."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi nhận dữ liệu serialization từ client, hạn chế độ sâu và kích thước giúp giảm nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm tiêu thụ tài nguyên do payload độc hại"
+            explanation: "Đúng vì payload cố tình gửi kích thước khổng lồ hoặc lồng ngoặc/mảng sâu hàng nghìn tầng có thể gây tràn stack (StackOverflowError), cạn kiệt RAM hoặc treo CPU dẫn đến từ chối dịch vụ (DoS)."
+          - id: B
+            answer: "Tăng tốc mọi thuật toán xuống thời gian hằng"
+            explanation: "Sai vì giới hạn đầu vào bảo vệ hệ thống trước tải cực đoan chứ không làm giảm độ phức tạp tiệm cận của thuật toán xử lý về O(1)."
+          - id: C
+            answer: "Bỏ hoàn toàn mọi lỗi do phiên bản schema khác"
+            explanation: "Sai vì kiểm soát độ sâu và kích thước không giải quyết xung đột schema giữa các phiên bản."
+          - id: D
+            answer: "Thay thế nhu cầu phân quyền trên các endpoint"
+            explanation: "Sai vì giới hạn kích thước payload là biện pháp chống lạm dụng tài nguyên ở tầng parser, không thay thế kiểm soát xác thực và phân quyền."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao việc deserialize Java ObjectInputStream từ nguồn không tin cậy nguy hiểm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì Java Serialization không hỗ trợ đối tượng có trường"
+            explanation: "Sai vì Java Serialization hỗ trợ đầy đủ các trường instance không transient của đối tượng."
+          - id: B
+            answer: "Vì quá trình dựng đối tượng có thể gọi gadget"
+            explanation: "Đúng vì ObjectInputStream.readObject() tự động khởi tạo lớp theo tên ghi trong luồng byte và gọi các phương thức vòng đời (như readObject, hashCode, equals), cho phép kẻ tấn công xâu chuỗi các lớp có sẵn trên classpath (gadget chains) để thực thi mã tùy ý (RCE)."
+          - id: C
+            answer: "Vì ObjectInputStream chỉ có thể đọc JSON và XML"
+            explanation: "Sai vì ObjectInputStream đọc định dạng luồng nhị phân đặc thù của Java Serialization chứ không phải JSON hay XML."
+          - id: D
+            answer: "Vì Java Serialization tự xác thực mọi payload đầu vào"
+            explanation: "Sai vì Java Serialization mặc định không xác thực nguồn gốc hay tính an toàn của luồng byte trước khi khởi tạo đối tượng."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong Java Serialization, serialVersionUID thường dùng nhằm mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối chiếu phiên bản khi đọc lớp đã serialize"
+            explanation: "Đúng vì ObjectInputStream so sánh serialVersionUID trong luồng byte với serialVersionUID của lớp hiện tại; nếu không khớp sẽ ném InvalidClassException để tránh đọc sai cấu trúc lớp."
+          - id: B
+            answer: "Mã hóa dữ liệu thành bản tin bí mật theo một khóa"
+            explanation: "Sai vì serialVersionUID là một định danh phiên bản kiểu long (64-bit) lưu công khai trong luồng dữ liệu, không phải khóa mã hóa."
+          - id: C
+            answer: "Tự sinh mã định danh duy nhất cho mọi instance"
+            explanation: "Sai vì serialVersionUID là hằng số gắn với định nghĩa lớp (class), không phải mã định danh riêng cho từng đối tượng (instance)."
+          - id: D
+            answer: "Định nghĩa thứ tự các trường trong toàn bộ JSON"
+            explanation: "Sai vì serialVersionUID là cơ chế của Java Serialization nhị phân, không áp dụng cho định dạng JSON."
+        correctAnswerId: A
+      - index: 4
+        question: "Với cơ chế Java default serialization, thuộc tính instance đánh dấu transient có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn được ghi ra cùng các thuộc tính bình thường"
+            explanation: "Sai vì từ khóa transient được dùng chính để loại trừ trường khỏi quá trình tuần tự hóa mặc định."
+          - id: B
+            answer: "Được ghi ra nhưng dưới dạng trường bí mật"
+            explanation: "Sai vì cơ chế mặc định không mã hóa hay ẩn trường transient mà bỏ qua hoàn toàn việc ghi giá trị của trường đó."
+          - id: C
+            answer: "Bị bỏ qua khi serialize mặc định đối tượng"
+            explanation: "Đúng vì trường đánh dấu transient (cùng với các trường static) không được ghi vào luồng byte mặc định; khi deserialize, trường transient nhận giá trị mặc định của kiểu dữ liệu (null, 0, false)."
+          - id: D
+            answer: "Tự được ghi trở lại bằng giá trị runtime mới"
+            explanation: "Sai vì khi deserialize mặc định, JVM không tự suy ra giá trị runtime cũ mà gán giá trị khởi tạo mặc định (trừ khi lập trình viên tự khôi phục trong readObject)."
+        correctAnswerId: C
+      - index: 5
+        question: "Nếu buộc phải nhận Java serialized data từ nguồn hạn chế, biện pháp nào giảm rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận mọi class vì đã có serialVersionUID"
+            explanation: "Sai vì serialVersionUID chỉ kiểm tra khớp phiên bản lớp chứ không ngăn được các lớp độc hại hoặc gadget chain có sẵn trên classpath."
+          - id: B
+            answer: "Đọc mà không giới hạn số lượng đối tượng lồng"
+            explanation: "Sai vì không giới hạn độ sâu đồ thị đối tượng hoặc số lượng tham chiếu rất dễ dẫn tới tấn công DoS (StackOverflowError/OOM)."
+          - id: C
+            answer: "Chuyển cảnh báo deserialization thành log thông thường"
+            explanation: "Sai vì chỉ ghi log không chặn được quá trình readObject() thực thi gadget độc hại."
+          - id: D
+            answer: "Áp dụng ObjectInputFilter với giới hạn cụ thể"
+            explanation: "Đúng vì ObjectInputFilter (từ Java 9) cho phép thiết lập danh sách trắng (allowlist) các lớp được phép deserialize, đồng thời giới hạn độ sâu đồ thị (maxdepth), số tham chiếu (maxrefs), độ dài mảng (maxarray) và số byte (maxbytes)."
+        correctAnswerId: D
+      - index: 6
+        question: "Trước khi đưa dữ liệu đã deserialize vào xử lý nghiệp vụ, kiểm tra nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kiểm tra chuỗi JSON có thụt đầu dòng chuẩn"
+            explanation: "Sai vì khoảng trắng hay thụt đầu dòng không ảnh hưởng tới tính đúng đắn hay an toàn của dữ liệu nghiệp vụ."
+          - id: B
+            answer: "Kiểm tra kiểu, trường bắt buộc và giới hạn giá trị"
+            explanation: "Đúng vì dữ liệu parse đúng cú pháp vẫn có thể thiếu trường bắt buộc, mang giá trị âm vô lý, chuỗi quá dài hoặc vi phạm bất biến nghiệp vụ; cần xác thực đầy đủ trước khi sử dụng."
+          - id: C
+            answer: "Chỉ đảm bảo tên file truyền tải có phần mở rộng đúng"
+            explanation: "Sai vì phần mở rộng tên tệp không đảm bảo nội dung đã deserialize bên trong hợp lệ."
+          - id: D
+            answer: "Kiểm tra thứ tự khóa trong đối tượng sau khi parse"
+            explanation: "Sai vì thứ tự khóa không quyết định tính hợp lệ nghiệp vụ của dữ liệu."
+        correctAnswerId: B
+      - index: 7
+        question: "Checksum gắn với payload được dùng phù hợp nhất để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực chắc chắn tác giả trước đối thủ chủ động"
+            explanation: "Sai vì kẻ tấn công sửa payload hoàn toàn có thể tự tính lại checksum mới; muốn chống giả mạo trước đối thủ chủ động phải dùng HMAC hoặc chữ ký số (digital signature)."
+          - id: B
+            answer: "Ngăn hoàn toàn thay đổi dữ liệu do người dùng gửi"
+            explanation: "Sai vì checksum không ngăn được người gửi tạo payload khác kèm checksum tương ứng."
+          - id: C
+            answer: "Phát hiện lỗi dữ liệu khi truyền tải hoặc lưu trữ"
+            explanation: "Đúng vì checksum (như CRC32) giúp phát hiện nhanh dữ liệu bị hỏng bit, cắt cụt hoặc sai lệch ngẫu nhiên trong quá trình truyền tải hay lưu trữ."
+          - id: D
+            answer: "Thay thế việc kiểm thử tương thích phiên bản schema"
+            explanation: "Sai vì checksum chỉ kiểm tra toàn vẹn mức byte, không kiểm tra cấu trúc hay khả năng tương thích giữa các phiên bản schema."
+        correctAnswerId: C

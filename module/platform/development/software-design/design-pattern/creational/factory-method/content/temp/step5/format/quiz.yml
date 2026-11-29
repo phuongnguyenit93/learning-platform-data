@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và cơ chế đa hình trong Java"
+    questions:
+      - index: 0
+        question: "Ý tưởng cốt lõi của Factory Method trong GoF là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để một singleton cung cấp mọi sản phẩm cho toàn hệ thống"
+            explanation: "Sai vì Singleton chỉ bảo đảm một thể hiện duy nhất cho một lớp, không phải cơ chế để lớp con quyết định loại sản phẩm cần tạo."
+          - id: B
+            answer: "Để lớp con quyết định kiểu sản phẩm cụ thể được tạo"
+            explanation: "Đúng vì Factory Method định nghĩa một giao diện tạo đối tượng trong lớp cha Creator nhưng ủy quyền cho các lớp con (ConcreteCreator) quyết định khởi tạo lớp ConcreteProduct nào."
+          - id: C
+            answer: "Để mỗi đối tượng mới được sao chép từ một mẫu đã có"
+            explanation: "Sai vì tạo đối tượng bằng cách sao chép từ bản mẫu là ý tưởng của mẫu Prototype."
+          - id: D
+            answer: "Để client thiết lập từng trường qua một builder fluent"
+            explanation: "Sai vì lắp ghép từng bước các tham số cấu hình cho một đối tượng phức tạp là mục đích của mẫu Builder."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong Factory Method, `Product` thường đóng vai trò nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giao diện chung cho các sản phẩm do factory tạo"
+            explanation: "Đúng vì Product (interface hoặc abstract class) định nghĩa hợp đồng hành vi chung mà Creator và client làm việc cùng, giúp che giấu lớp ConcreteProduct cụ thể."
+          - id: B
+            answer: "Bộ điều phối thứ tự các bước tạo sản phẩm phức tạp"
+            explanation: "Sai vì vai trò điều phối các bước tạo từng phần thuộc về Director trong mẫu Builder, không phải Product."
+          - id: C
+            answer: "Bản ghi lưu mọi instance đã tạo trong registry"
+            explanation: "Sai vì Product mô tả kiểu sản phẩm được tạo ra chứ không phải kho lưu trữ danh sách instance."
+          - id: D
+            answer: "Đối tượng giữ trạng thái dùng chung giữa các creator"
+            explanation: "Sai vì mỗi Product đại diện cho thực thể sản phẩm trả về bởi factory method, không giữ trạng thái chia sẻ giữa các Creator."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong GoF Factory Method, `Creator` thường định nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một bảng cấu hình duy nhất ánh xạ tên vào class"
+            explanation: "Sai vì bảng ánh xạ theo tên thuộc biến thể registry/factory tham số chứ không phải cấu trúc GoF Factory Method chuẩn dựa trên kế thừa."
+          - id: B
+            answer: "Một constructor public cho mọi sản phẩm triển khai"
+            explanation: "Sai vì Creator là lớp trừu tượng khai báo factory method chứ không cung cấp constructor chung cho các Product."
+          - id: C
+            answer: "Một method sao chép object theo cùng dữ liệu đầu vào"
+            explanation: "Sai vì sao chép bản thể là hợp đồng clone của Prototype, không phải Creator trong Factory Method."
+          - id: D
+            answer: "Một phương thức tạo sản phẩm trả về kiểu Product chung"
+            explanation: "Đúng vì Creator khai báo factory method trả về kiểu trừu tượng Product (kèm nghiệp vụ dùng Product đó nếu có), để các lớp con ghi đè và trả về sản phẩm cụ thể."
+        correctAnswerId: D
+      - index: 3
+        question: "Một `ConcreteCreator` thường tùy biến cách tạo sản phẩm bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Override factory method để khởi tạo ConcreteProduct"
+            explanation: "Đúng vì mỗi ConcreteCreator ghi đè (override) factory method của lớp Creator để trả về đúng thể hiện ConcreteProduct tương ứng."
+          - id: B
+            answer: "Override tất cả constructor của lớp cha để thay sản phẩm"
+            explanation: "Sai vì trong Java constructor không được kế thừa và không thể override như phương thức thông thường."
+          - id: C
+            answer: "Thay đổi trực tiếp private field của Product từ client"
+            explanation: "Sai vì truy cập trực tiếp trường private từ bên ngoài vừa không hợp lệ vừa phá vỡ đóng gói."
+          - id: D
+            answer: "Đưa mọi cấu hình sản phẩm vào biến static toàn cục"
+            explanation: "Sai vì dùng biến static toàn cục tạo phụ thuộc ẩn và xung đột trạng thái thay vì mở rộng qua đa hình."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong quy trình `export()`, vì sao Creator gọi `createWriter()` thay vì `new PdfWriter()`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mọi lần export tái dùng đúng một Writer duy nhất"
+            explanation: "Sai vì `createWriter()` là điểm mở rộng tạo đối tượng theo từng ConcreteCreator, không ép buộc dùng chung một instance duy nhất."
+          - id: B
+            answer: "Cho phép client bỏ qua interface Writer và sửa trạng thái"
+            explanation: "Sai vì Creator làm việc thông qua chính interface/abstract `Writer` để giữ trừu tượng chứ không bỏ qua nó."
+          - id: C
+            answer: "Bảo đảm writer luôn chạy bất đồng bộ sau khi export"
+            explanation: "Sai vì factory method chỉ tách phần khởi tạo đối tượng, không quy định cơ chế đồng bộ hay bất đồng bộ của `Writer`."
+          - id: D
+            answer: "Cho phép thay Writer bằng đa hình mà không sửa quy trình"
+            explanation: "Đúng vì quy trình `export()` nằm ở lớp Creator sẽ tự động dùng đúng loại `Writer` (PDF, CSV, Excel...) do từng lớp con tạo ra qua `createWriter()` mà không phải sửa code `export()`."
+        correctAnswerId: D
+      - index: 5
+        question: "Trong Java, lời gọi `createWriter()` được override sẽ chọn triển khai theo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểu tĩnh của biến `Writer` ở bên trái phép gán"
+            explanation: "Sai vì kiểu biến `Writer` bên trái chỉ là kiểu trả về trừu tượng, không quyết định phiên bản `createWriter()` nào được chạy trên đối tượng Creator."
+          - id: B
+            answer: "Tên method xuất hiện trước trong file nguồn Java"
+            explanation: "Sai vì thứ tự khai báo phương thức trong tệp nguồn không ảnh hưởng tới điều phối đa hình của JVM."
+          - id: C
+            answer: "Kiểu thực tế của đối tượng Creator tại thời điểm chạy"
+            explanation: "Đúng vì Java áp dụng dynamic method dispatch: với instance method không phải private/final/static, JVM chọn đúng bản override `createWriter()` dựa trên runtime class của đối tượng Creator."
+          - id: D
+            answer: "Thứ tự class con được biên dịch bởi build tool"
+            explanation: "Sai vì thứ tự biên dịch các lớp không làm thay đổi cơ chế liên kết động (dynamic binding) khi thực thi."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "So sánh Simple Factory, quy tắc kế thừa và nguyên lý thiết kế"
+    questions:
+      - index: 0
+        question: "Điểm khác giữa Factory Method và Simple Factory dùng `switch(type)` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Factory Method luôn dùng `switch` trong một class chung"
+            explanation: "Sai vì dùng `switch(type)` tập trung trong một lớp là đặc trưng của Simple Factory, còn Factory Method tách mỗi biến thể thành lớp con."
+          - id: B
+            answer: "Simple Factory bắt buộc tạo một subclass cho mỗi creator"
+            explanation: "Sai vì Simple Factory đặt toàn bộ logic chọn lớp trong một hàm/lớp tạo duy nhất mà không cần phân cấp subclass creator."
+          - id: C
+            answer: "Simple Factory tự hỗ trợ đa hình chỉ bằng constructor"
+            explanation: "Sai vì Simple Factory dựa vào câu lệnh điều kiện `if`/`switch` theo tham số chứ không dùng đa hình kế thừa ở creator."
+          - id: D
+            answer: "Factory Method mở rộng cách tạo thông qua kế thừa"
+            explanation: "Đúng vì để thêm sản phẩm mới trong Factory Method, ta tạo thêm subclass Creator mới thay vì sửa lại khối `switch(type)` như ở Simple Factory."
+        correctAnswerId: D
+      - index: 1
+        question: "Trong Java, phương thức `static` có thể override như factory method ảo không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, static chọn override theo runtime type của instance"
+            explanation: "Sai vì static method gắn với lớp tại thời điểm biên dịch (static binding), không tham gia dynamic dispatch theo instance."
+          - id: B
+            answer: "Có, chỉ cần đánh dấu static method là `protected`"
+            explanation: "Sai vì mức độ truy cập `protected` không biến static method thành phương thức ảo có thể override."
+          - id: C
+            answer: "Không, vì Java không cho phép static tạo object mới"
+            explanation: "Sai vì static method hoàn toàn tạo được object mới (ví dụ static factory method như `List.of()`), chỉ là không hỗ trợ override đa hình."
+          - id: D
+            answer: "Không, static bị che tên chứ không dispatch đa hình"
+            explanation: "Đúng vì nếu lớp con khai báo cùng chữ ký static với lớp cha thì đó chỉ là method hiding (che tên), lời gọi qua lớp cha vẫn gọi bản của lớp cha chứ không đa hình."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi thêm định dạng ảnh PNG, cách mở rộng nào hợp Factory Method?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo `PngCreator` trả về `PngImage` qua phương thức tạo"
+            explanation: "Đúng vì mở rộng bằng cách thêm cặp `PngImage` (triển khai `Image`) và `PngCreator` (kế thừa `ImageCreator` và override factory method) giúp không phải sửa các creator hiện có."
+          - id: B
+            answer: "Sửa tất cả client để gọi trực tiếp `new PngImage()`"
+            explanation: "Sai vì để client phụ thuộc trực tiếp vào `new PngImage()` phá vỡ tính trừu tượng hóa khởi tạo của Factory Method."
+          - id: C
+            answer: "Bắt Product interface định nghĩa riêng constructor PNG"
+            explanation: "Sai vì interface trong Java không có constructor và Product interface không nên biết tới từng định dạng cụ thể."
+          - id: D
+            answer: "Đổi mọi Creator thành singleton để nhận sản phẩm PNG"
+            explanation: "Sai vì chuyển Creator thành singleton không tạo thêm cơ chế mở rộng cho định dạng ảnh mới."
+        correctAnswerId: A
+      - index: 3
+        question: "Factory Method tuân thủ Open/Closed Principle chủ yếu bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép thêm creator mới thay vì sửa thuật toán dùng Product"
+            explanation: "Đúng vì phần code xử lý nghiệp vụ trên `Creator` và `Product` đóng với việc sửa đổi, đồng thời mở cho việc mở rộng khi chỉ cần thêm `ConcreteCreator` và `ConcreteProduct` mới."
+          - id: B
+            answer: "Buộc module client tự kiểm tra mọi subclass bằng if-else"
+            explanation: "Sai vì kiểm tra từng subclass bằng if-else trong client vi phạm nguyên tắc Open/Closed."
+          - id: C
+            answer: "Bảo đảm không class nào cần sửa dù giao diện Product thay đổi"
+            explanation: "Sai vì nếu thay đổi hợp đồng của chính interface Product thì các lớp triển khai và sử dụng hợp đồng đó vẫn phải cập nhật."
+          - id: D
+            answer: "Chuyển mọi quy tắc tạo sản phẩm vào một database chung"
+            explanation: "Sai vì Factory Method là mẫu thiết kế hướng đối tượng dựa trên kế thừa/đa hình, không dựa vào lưu quy tắc trong database."
+        correctAnswerId: A
+      - index: 4
+        question: "Vì sao Factory Method thường được đặt cạnh một phương thức xử lý của Creator?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Creator phải gọi trực tiếp tất cả constructor có sẵn"
+            explanation: "Sai vì Creator không gọi trực tiếp constructor của các ConcreteProduct mà ủy quyền việc đó qua factory method."
+          - id: B
+            answer: "Product cần quyết định subclass của Creator để chạy"
+            explanation: "Sai vì chiều phụ thuộc đúng là ConcreteCreator tạo ra ConcreteProduct, không phải Product chọn Creator."
+          - id: C
+            answer: "Thuật toán chung sử dụng Product mà không biết lớp cụ thể"
+            explanation: "Đúng vì giá trị chính của GoF Factory Method nằm ở việc phương thức nghiệp vụ trong Creator có thể tái sử dụng luồng xử lý chung trên interface Product do lớp con tạo ra."
+          - id: D
+            answer: "Factory method bắt buộc trả về một chuỗi mô tả sản phẩm"
+            explanation: "Sai vì factory method trả về đối tượng kiểu Product chứ không phải chuỗi mô tả."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi viết unit test, subclass Creator có factory method giả giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ hoàn toàn việc xác minh output trong test"
+            explanation: "Sai vì test vẫn cần kiểm tra hành vi và kết quả đầu ra của thuật toán trong Creator."
+          - id: B
+            answer: "Đảm bảo class được test không bao giờ cần interface"
+            explanation: "Sai vì chính nhờ factory method trả về interface/abstract Product nên mới thay thế được bằng fake."
+          - id: C
+            answer: "Thay Product bằng fake để thử thuật toán của Creator"
+            explanation: "Đúng vì override factory method trong một lớp Creator giả dùng cho test cho phép tiêm FakeProduct/MockProduct, giúp kiểm thử cô lập logic xử lý của Creator mà không kéo theo tài nguyên thật."
+          - id: D
+            answer: "Ép test chạy logic thật của mọi thư viện bên ngoài"
+            explanation: "Sai vì mục đích dùng fake trong unit test là tách bỏ phụ thuộc nặng bên ngoài chứ không ép chạy thật."
+        correctAnswerId: C
+  - groupID: 3
+    groupName: "So sánh với các mẫu Creational khác và biến thể Creator"
+    questions:
+      - index: 0
+        question: "Factory Method khác Abstract Factory ở phạm vi tạo sản phẩm thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Factory Method chỉ tạo primitive; Abstract Factory tạo object"
+            explanation: "Sai vì cả hai mẫu đều dùng để tạo các đối tượng (Product) chứ không phân biệt giữa kiểu nguyên thủy và object."
+          - id: B
+            answer: "Factory Method tạo một Product; Abstract Factory tạo họ sản phẩm"
+            explanation: "Đúng vì Factory Method tập trung vào một phương thức tạo cho một loại Product thông qua kế thừa, còn Abstract Factory gom nhiều phương thức tạo trong một interface để sinh ra cả một họ các sản phẩm tương thích với nhau."
+          - id: C
+            answer: "Factory Method luôn tạo qua static; Abstract Factory qua clone"
+            explanation: "Sai vì Factory Method dùng instance method có thể override chứ không dùng static, còn tạo qua clone là Prototype."
+          - id: D
+            answer: "Factory Method không dùng kế thừa; Abstract Factory bắt buộc"
+            explanation: "Sai vì ngược lại, GoF Factory Method dựa trực tiếp vào kế thừa Creator, còn Abstract Factory thường được tiêm qua composition."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong ứng dụng nhiều theme, Abstract Factory hữu ích hơn Factory Method đơn lẻ khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ cần tạo một loại Parser có nhiều triển khai khác nhau"
+            explanation: "Sai vì nếu chỉ cần tạo một dòng sản phẩm đơn lẻ (Parser), một Factory Method là đủ gọn."
+          - id: B
+            answer: "Cần tạo một Object với nhiều tham số cấu hình tùy chọn"
+            explanation: "Sai vì bài toán cấu hình nhiều tham số tùy chọn theo từng bước phù hợp với Builder hơn."
+          - id: C
+            answer: "Cần sao chép một cây object đã được cấu hình sẵn"
+            explanation: "Sai vì nhân bản một cây đối tượng đã cấu hình sẵn là thế mạnh của mẫu Prototype."
+          - id: D
+            answer: "Cần tạo đồng bộ nhiều thành phần thuộc một họ giao diện"
+            explanation: "Đúng vì một theme gồm nhiều thành phần đi cặp với nhau (Button, Checkbox, Dialog); Abstract Factory bảo đảm mọi thành phần được tạo thuộc cùng một theme đồng nhất."
+        correctAnswerId: D
+      - index: 2
+        question: "Factory Method khác Builder ở mục tiêu chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Builder chỉ chọn class bằng override còn Factory đi từng bước"
+            explanation: "Sai vì phát biểu này đảo ngược vai trò của hai mẫu."
+          - id: B
+            answer: "Chọn sản phẩm qua điểm mở rộng thay vì cấu hình từng bước"
+            explanation: "Đúng vì Factory Method giải bài toán chọn loại ConcreteProduct nào để tạo thông qua lớp con, trong khi Builder tách quy trình lắp ráp phức tạp từng phần/tham số của một đối tượng."
+          - id: C
+            answer: "Factory Method bắt buộc gọi nhiều setter trước khi trả Product"
+            explanation: "Sai vì Factory Method trả trực tiếp Product hoàn chỉnh sau một lời gọi mà không ép client gọi chuỗi setter."
+          - id: D
+            answer: "Builder sao chép mẫu còn Factory Method dùng event sourcing"
+            explanation: "Sai vì Builder lắp ráp từng phần chứ không sao chép mẫu (Prototype), và Factory Method không liên quan tới event sourcing."
+        correctAnswerId: B
+      - index: 3
+        question: "Factory Method khác Prototype khi tạo sản phẩm ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Factory Method phải có clone, Prototype phải gọi constructor ảo"
+            explanation: "Sai vì Prototype mới là mẫu dùng cơ chế clone/copy, còn Factory Method dùng phương thức tạo đa hình."
+          - id: B
+            answer: "Factory Method chỉ dùng một instance; Prototype tạo singleton"
+            explanation: "Sai vì cả hai mẫu đều thường tạo các thể hiện mới theo yêu cầu chứ không ép buộc singleton."
+          - id: C
+            answer: "Tạo qua factory method; Prototype tạo bằng việc sao chép mẫu"
+            explanation: "Đúng vì Factory Method ủy quyền việc khởi tạo lớp cụ thể cho subclass Creator, còn Prototype tạo đối tượng mới bằng cách nhân bản (clone) từ một nguyên mẫu đã cấu hình sẵn."
+          - id: D
+            answer: "Hai mẫu đều yêu cầu copy sâu mọi field trước khi tạo"
+            explanation: "Sai vì Factory Method khởi tạo trực tiếp qua factory method chứ không đòi hỏi sao chép sâu từ bản mẫu."
+        correctAnswerId: C
+      - index: 4
+        question: "Trong framework có bước mở rộng `createHandler()`, lợi ích nào thiết thực?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Framework cần sửa code khi ứng dụng thêm Handler mới"
+            explanation: "Sai vì mục tiêu của framework hook `createHandler()` là để ứng dụng mở rộng mà không phải sửa mã nguồn framework."
+          - id: B
+            answer: "Ứng dụng tùy biến Handler mà giữ logic điều phối chung"
+            explanation: "Đúng vì framework giữ nguyên vòng đời tiếp nhận request, xử lý lỗi và gọi `createHandler()`, còn ứng dụng chỉ cần kế thừa và trả về Handler riêng."
+          - id: C
+            answer: "Mọi Handler phải cùng chia sẻ trạng thái singleton mutable"
+            explanation: "Sai vì dùng chung trạng thái mutable singleton có thể gây lỗi đồng bộ, không phải lợi ích của `createHandler()`."
+          - id: D
+            answer: "Client phải biết class Handler cụ thể trong mọi lời gọi"
+            explanation: "Sai vì framework chỉ làm việc với giao diện Handler chung do `createHandler()` trả về."
+        correctAnswerId: B
+      - index: 5
+        question: "Nếu lớp cha `Creator` có implementation mặc định cho factory method, điều đó có hợp lệ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không, Factory Method bắt buộc là abstract ở mọi trường hợp"
+            explanation: "Sai vì trong GoF, lớp Creator có thể là lớp cụ thể cung cấp sẵn một Product mặc định hoặc lớp abstract không có cài đặt mặc định."
+          - id: B
+            answer: "Có, lớp con có thể dùng mặc định hoặc override khi cần"
+            explanation: "Đúng vì cung cấp cài đặt mặc định cho factory method ở lớp cha vẫn hợp lệ theo GoF: các trường hợp phổ thông dùng luôn sản phẩm mặc định, còn trường hợp đặc biệt chỉ việc kế thừa và override."
+          - id: C
+            answer: "Không, vì Java không cho method tạo trả về interface"
+            explanation: "Sai vì phương thức trong Java hoàn toàn trả về kiểu interface hợp lệ."
+          - id: D
+            answer: "Có, nhưng khi đó tất cả sản phẩm phải là một singleton"
+            explanation: "Sai vì cài đặt mặc định hoàn toàn có thể trả về một instance mới mỗi lần gọi chứ không bắt buộc là singleton."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Thực hành nâng cao, kiểu trả về và đánh đổi kiến trúc"
+    questions:
+      - index: 0
+        question: "Đối tượng trả về Factory Method có bắt buộc được tạo bằng `new` ngay tại method không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có, vì mọi factory method phải gọi trực tiếp constructor"
+            explanation: "Sai vì đây là một trong những lý do dùng factory method thay cho gọi `new` trực tiếp: method có quyền kiểm soát nguồn gốc đối tượng trả về."
+          - id: B
+            answer: "Có, vì không được trả về object được truyền từ ngoài"
+            explanation: "Sai vì factory method có thể lấy đối tượng từ pool, cache, cấu hình sẵn hoặc nguồn cung cấp phù hợp miễn là thỏa kiểu Product."
+          - id: C
+            answer: "Không, nhưng chỉ được sao chép một instance toàn cục"
+            explanation: "Sai vì factory method không bị giới hạn chỉ sao chép một instance toàn cục; nó có thể tạo mới, tái sử dụng từ pool hoặc tạo qua builder."
+          - id: D
+            answer: "Không, method có thể lấy từ cache hay nguồn tạo khác"
+            explanation: "Đúng vì che giấu cách tạo đằng sau factory method cho phép trả về instance mới, instance dùng chung từ object pool/cache hoặc proxy mà caller không cần biết."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi nào Factory Method có thể làm thiết kế nặng nề không cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có nhiều subclass cần chọn Product tùy từng triển khai"
+            explanation: "Sai vì có nhiều biến thể Product theo từng Creator chính là ngữ cảnh phù hợp để dùng Factory Method."
+          - id: B
+            answer: "Có khung xử lý chung nhưng cách tạo đối tượng thay đổi"
+            explanation: "Sai vì tách điểm khởi tạo thay đổi ra khỏi khung xử lý chung là thế mạnh đúng bài của Factory Method."
+          - id: C
+            answer: "Chỉ có một loại Product và không cần mở rộng"
+            explanation: "Đúng vì nếu chỉ có duy nhất một lớp sản phẩm cố định và không có nhu cầu thay thế hay mở rộng, tạo thêm phân cấp Creator/ConcreteCreator sẽ gây thừa lớp (over-engineering)."
+          - id: D
+            answer: "Thư viện cần test thuật toán với Product thay thế"
+            explanation: "Sai vì nhu cầu hoán đổi Product bằng fake/stub khi kiểm thử là lý do chính đáng để giữ điểm mở rộng factory method."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong Java, kiểu trả về covariant giúp ConcreteCreator làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Override method trả subtype của Product mà vẫn hợp lệ"
+            explanation: "Đúng vì covariant return type trong Java cho phép phương thức ghi đè ở ConcreteCreator khai báo kiểu trả về hẹp hơn (chính ConcreteProduct là lớp con của Product) mà vẫn giữ tương thích đa hình với Creator."
+          - id: B
+            answer: "Override method static bằng instance method cùng tên"
+            explanation: "Sai vì Java không cho phép instance method ghi đè static method của lớp cha và đây không phải khái niệm covariant return type."
+          - id: C
+            answer: "Dùng kiểu trả về không liên quan đến method của cha"
+            explanation: "Sai vì kiểu trả về không phải subtype của Product sẽ gây lỗi biên dịch khi override."
+          - id: D
+            answer: "Tạo instance mà không phải thỏa hợp đồng Product"
+            explanation: "Sai vì kiểu trả về covariant bắt buộc phải kế thừa hoặc triển khai Product nên luôn phải thỏa hợp đồng Product."
+        correctAnswerId: A
+      - index: 3
+        question: "Lợi ích của việc để client làm việc với interface Product là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm phụ thuộc vào implementation cụ thể của sản phẩm"
+            explanation: "Đúng vì lập trình theo abstraction (`Product`) giúp client tách rời khỏi tên lớp và chi tiết cài đặt cụ thể (`ConcreteProduct`), dễ thay thế hoặc thêm loại sản phẩm mới."
+          - id: B
+            answer: "Bảo đảm Product không bao giờ có trạng thái mutable"
+            explanation: "Sai vì làm việc qua interface chỉ ẩn cài đặt, không tự động biến các lớp triển khai thành immutable."
+          - id: C
+            answer: "Buộc mọi client phải biết tên ConcreteCreator đang chạy"
+            explanation: "Sai vì mục tiêu của abstraction là giúp phần xử lý chính của client không cần quan tâm đến từng lớp cụ thể."
+          - id: D
+            answer: "Cho phép client truy cập trực tiếp field private của Product"
+            explanation: "Sai vì interface ẩn chi tiết nội bộ và không cho phép truy cập các trường private của lớp triển khai."
+        correctAnswerId: A
+      - index: 4
+        question: "Nếu phải chọn sản phẩm theo chuỗi cấu hình lúc runtime, cần cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt tạo một subclass mới cho từng giá trị input runtime"
+            explanation: "Sai vì vẫn phải có bước ánh xạ chuỗi cấu hình runtime sang ConcreteCreator tương ứng, nếu lạm dụng sẽ khiến cây kế thừa cồng kềnh."
+          - id: B
+            answer: "Dùng registry hoặc factory tham số nếu hợp hơn kế thừa"
+            explanation: "Đúng vì khi việc chọn loại sản phẩm phụ thuộc thuần túy vào dữ liệu cấu hình động (như Map<String, Supplier<Product>> hoặc factory tham số), registry/map gọn nhẹ hơn nhiều so với tạo hàng loạt subclass Creator."
+          - id: C
+            answer: "Chuyển mọi constructor thành private static không đối số"
+            explanation: "Sai vì Java không có khái niệm constructor `static`."
+          - id: D
+            answer: "Dùng Factory Method mà không cần chọn ConcreteCreator"
+            explanation: "Sai vì tại một điểm khởi tạo nào đó trong hệ thống vẫn phải quyết định dùng ConcreteCreator hoặc cấu hình cụ thể nào."
+        correctAnswerId: B
+      - index: 5
+        question: "Đánh đổi dễ gặp của Factory Method khi số biến thể tăng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm mọi Product mất khả năng triển khai qua interface"
+            explanation: "Sai vì các ConcreteProduct vẫn tiếp tục triển khai interface Product bình thường khi số biến thể tăng."
+          - id: B
+            answer: "Buộc từng request phải mở kết nối database riêng"
+            explanation: "Sai vì số lượng biến thể Creator/Product không ép buộc mở kết nối cơ sở dữ liệu theo từng request."
+          - id: C
+            answer: "Tăng số subclass Creator cần duy trì và điều hướng"
+            explanation: "Đúng vì mỗi ConcreteProduct mới thường kéo theo một ConcreteCreator tương ứng (hệ thống phân cấp lớp song song), làm tăng số lượng class cần bảo trì và cấu hình chọn creator."
+          - id: D
+            answer: "Làm các phương thức xử lý chung không thể tái sử dụng"
+            explanation: "Sai vì các phương thức xử lý chung trên lớp Creator vẫn được toàn bộ subclass kế thừa và tái sử dụng."
+        correctAnswerId: C

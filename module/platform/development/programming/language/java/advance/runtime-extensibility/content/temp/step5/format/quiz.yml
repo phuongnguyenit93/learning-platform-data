@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiến trúc SPI và quy ước khai báo trên Classpath"
+    questions:
+      - index: 0
+        question: "Mục đích chính của một Service Provider Interface (SPI) trong kiến trúc Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo mỗi plugin chạy trong một tiến trình riêng"
+            explanation: "Sai vì SPI là cơ chế tách hợp đồng giao diện và triển khai ngay trong cùng một JVM chứ không tạo hay cô lập tiến trình hệ điều hành riêng cho từng plugin."
+          - id: "B"
+            answer: "Định nghĩa hợp đồng chung cho các implementations khác nhau"
+            explanation: "Đúng vì SPI cung cấp bộ interface hoặc abstract class ổn định để ứng dụng host tương tác với nhiều triển khai thay thế nhau tại runtime mà không bị gắn chặt vào lớp cụ thể."
+          - id: "C"
+            answer: "Gắn implementation cố định tại thời điểm biên dịch"
+            explanation: "Sai vì mục tiêu của SPI là đảo ngược phụ thuộc để có thể khám phá và nạp implementation linh hoạt lúc chạy thông qua `ServiceLoader` hoặc DI, thay vì gắn cứng lúc biên dịch."
+          - id: "D"
+            answer: "Đặt thuật toán của từng provider vào interface chung"
+            explanation: "Sai vì SPI chỉ mô tả hợp đồng API chung; phần thuật toán cụ thể phải nằm ở các module/JAR provider riêng biệt triển khai SPI đó."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Để host gọi plugin mà không phụ thuộc class triển khai, kiểu nào nên nằm trong API chung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Factory private của plugin được host import khi build"
+            explanation: "Sai vì một lớp private trong plugin vừa không truy cập được từ bên ngoài vừa làm host phụ thuộc trực tiếp vào mã nguồn triển khai của plugin lúc biên dịch."
+          - id: "B"
+            answer: "Service interface dùng chung giữa host và các providers"
+            explanation: "Đúng vì cả host lẫn mọi provider đều chỉ phụ thuộc vào module/JAR chứa service interface (SPI) và các kiểu dữ liệu trao đổi công khai, giúp tách rời hoàn toàn lớp triển khai."
+          - id: "C"
+            answer: "Class nội bộ của một provider được host gọi trực tiếp"
+            explanation: "Sai vì gọi trực tiếp lớp nội bộ của provider sẽ phá vỡ tính tách biệt SPI và khiến host không biên dịch hoặc không chạy được khi thay đổi provider."
+          - id: "D"
+            answer: "Class loader cụ thể của plugin được nhúng vào SPI"
+            explanation: "Sai vì hợp đồng SPI cần độc lập với cơ chế nạp lớp; việc quản lý `ClassLoader` của plugin thuộc về tầng hạ tầng của host."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trên classpath, file nào khai báo các provider cho SPI `com.acme.spi.Encoder`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`META-INF/services/com.acme.spi.Encoder` trong JAR provider"
+            explanation: "Đúng vì theo chuẩn `java.util.ServiceLoader` trên classpath, tệp cấu hình dịch vụ phải đặt tại `META-INF/services/<binary-name-cua-SPI>` bên trong JAR chứa provider."
+          - id: "B"
+            answer: "`META-INF/spring/com.acme.spi.Encoder` trong JAR host"
+            explanation: "Sai vì `META-INF/spring/` là quy ước riêng của Spring Framework chứ không phải vị trí chuẩn của `ServiceLoader`, đồng thời file khai báo phải nằm ở JAR provider chứ không phải JAR host."
+          - id: "C"
+            answer: "`META-INF/modules/com.acme.spi.Encoder` trong runtime image"
+            explanation: "Sai vì `META-INF/modules/` không phải đường dẫn tra cứu của `ServiceLoader` (trong JPMS, dịch vụ được khai báo bằng `provides ... with ...` trong `module-info.java`)."
+          - id: "D"
+            answer: "`META-INF/providers/com.acme.spi.Encoder` trong JAR app"
+            explanation: "Sai vì thư mục chuẩn do `ServiceLoader` đọc trên classpath là `META-INF/services/`, không phải `META-INF/providers/`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong file `META-INF/services` truyền thống, một dòng provider hợp lệ chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đường dẫn tương đối tới file class trong thư mục resources"
+            explanation: "Sai vì `ServiceLoader` nạp lớp qua tên lớp đầy đủ bằng `Class.forName` / `ClassLoader`, không nhận đường dẫn tệp có dấu `/` và đuôi `.class`."
+          - id: "B"
+            answer: "Tên bean đăng ký trong Spring context của ứng dụng host"
+            explanation: "Sai vì `ServiceLoader` thuộc thư viện chuẩn JDK, hoạt động độc lập và không tra cứu tên bean từ Spring container."
+          - id: "C"
+            answer: "Tên class triển khai fully qualified của service provider"
+            explanation: "Đúng vì mỗi dòng (bỏ qua phần trống và chú thích bắt đầu bằng `#`) trong tệp `META-INF/services/...` phải ghi tên binary đầy đủ (fully qualified class name, ví dụ `com.acme.impl.JsonEncoder`) của lớp triển khai."
+          - id: "D"
+            answer: "Tên package của SPI để JVM tìm các class bằng reflection"
+            explanation: "Sai vì `ServiceLoader` không quét toàn bộ package để dò lớp triển khai, mà yêu cầu liệt kê chính xác từng lớp provider cụ thể."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Provider class nằm trên classpath để ServiceLoader khởi tạo theo quy ước cơ bản cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Là interface kế thừa SPI với method factory private"
+            explanation: "Sai vì `ServiceLoader` cần tạo một đối tượng thực thể của provider, không thể khởi tạo trực tiếp một interface hay gọi method `private` khi dùng quy ước constructor truyền thống."
+          - id: "B"
+            answer: "Là concrete class implements SPI, có public no-argument constructor"
+            explanation: "Đúng vì trên classpath không có `module-info.java`, `ServiceLoader` tạo instance mặc định bằng cách gọi constructor `public` không tham số trên một lớp cụ thể (concrete) gán được vào kiểu SPI."
+          - id: "C"
+            answer: "Là abstract class implements SPI, có constructor protected"
+            explanation: "Sai vì lớp `abstract` không thể khởi tạo trực tiếp, và constructor `protected` cũng không đáp ứng yêu cầu constructor `public` không tham số."
+          - id: "D"
+            answer: "Là final class định nghĩa static method `provider()` ở classpath"
+            explanation: "Sai vì cơ chế static factory method `public static <T> provider()` chỉ được `ServiceLoader` hỗ trợ cho các service provider khai báo trong named module (JPMS), không áp dụng cho tệp `META-INF/services` trên classpath."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Cơ chế nạp dịch vụ với ServiceLoader"
+    questions:
+      - index: 0
+        question: "`ServiceLoader.load(Codec.class)` dùng class loader nào theo overload một tham số?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bootstrap class loader dù SPI ở classpath ứng dụng"
+            explanation: "Sai vì bootstrap class loader không thấy classpath ứng dụng và chỉ được dùng làm fallback nếu thread context class loader bị `null` (khiến nó chuyển về system class loader trước)."
+          - id: "B"
+            answer: "Class loader của `Codec` làm lựa chọn trực tiếp"
+            explanation: "Sai vì overload một tham số `ServiceLoader.load(Class<S>)` không lấy `Codec.class.getClassLoader()` mà lấy `Thread.currentThread().getContextClassLoader()`."
+          - id: "C"
+            answer: "System class loader bất kể context loader hiện tại"
+            explanation: "Sai vì `ServiceLoader.load(Class<S>)` chỉ dùng system class loader nếu `Thread.currentThread().getContextClassLoader()` trả về `null`, không bỏ qua context class loader đang đặt."
+          - id: "D"
+            answer: "Thread context ClassLoader hiện tại khi gọi hàm `load`"
+            explanation: "Đúng vì theo đặc tả JDK, `ServiceLoader.load(service)` tương đương với `ServiceLoader.load(service, Thread.currentThread().getContextClassLoader())`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi SPI được nạp bởi host nhưng provider nằm trong plugin ClassLoader riêng, API nào giúp chọn loader?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ServiceLoader.load(Codec.class, pluginLoader)` chỉ định loader"
+            explanation: "Đúng vì overload hai tham số `ServiceLoader.load(Class<S>, ClassLoader)` cho phép truyền tường minh `pluginLoader` để tìm tệp cấu hình dịch vụ và nạp các lớp provider trong không gian của plugin."
+          - id: "B"
+            answer: "`ServiceLoader.reload(pluginLoader)` thay loader của instance"
+            explanation: "Sai vì phương thức `reload()` của `ServiceLoader` không nhận tham số `ClassLoader` nào."
+          - id: "C"
+            answer: "`Codec.class.getModule().addReads(pluginLoader)` chọn loader"
+            explanation: "Sai vì `Module.addReads` nhận một `Module` khác để thiết lập quan hệ đọc trong JPMS, không nhận `ClassLoader` và không tạo `ServiceLoader`."
+          - id: "D"
+            answer: "`ServiceLoader.load(Codec.class)` chọn pluginLoader từ tham số"
+            explanation: "Sai vì overload một tham số không nhận `pluginLoader` mà mặc định dựa vào `Thread.currentThread().getContextClassLoader()`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vì sao chỉ gọi `ServiceLoader.load(Service.class)` chưa có nghĩa tất cả provider đã tạo instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ServiceLoader chỉ trả metadata và không tạo provider instance"
+            explanation: "Sai vì `ServiceLoader` thực sự tạo instance của provider thông qua `iterator()` hoặc `Provider.get()`, chỉ là quá trình này diễn ra lười (lazy) chứ không phải không bao giờ tạo."
+          - id: "B"
+            answer: "Phương thức load trả về danh sách provider đã gọi constructor"
+            explanation: "Sai vì `ServiceLoader.load` chỉ tạo đối tượng `ServiceLoader` mới với bộ đệm rỗng chứ chưa đọc hết hoặc gọi constructor của các provider."
+          - id: "C"
+            answer: "Phương thức load khởi tạo trước provider ở thư mục META-INF"
+            explanation: "Sai vì không có bước khởi tạo trước nào cho các provider trong `META-INF/services` ngay tại thời điểm gọi `load()`."
+          - id: "D"
+            answer: "Provider được tìm và khởi tạo lười khi bắt đầu duyệt"
+            explanation: "Đúng vì `ServiceLoader` thực hiện lazy lookup và lazy instantiation: các provider chỉ được tìm và khởi tạo từng phần tử một khi ứng dụng duyệt qua `iterator()` hoặc gọi `Provider.get()` trong `stream()`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi metadata dịch vụ chứa tên provider không tải được, lỗi nào ServiceLoader có thể ném khi duyệt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`NoSuchFieldError` khi service descriptor bị sai tên"
+            explanation: "Sai vì `NoSuchFieldError` là lỗi liên kết khi bytecode truy cập một field không còn tồn tại trên class, không phải ngoại lệ chuẩn của `ServiceLoader` khi nạp provider."
+          - id: "B"
+            answer: "`ServiceConfigurationError` khi load hoặc tạo provider lỗi"
+            explanation: "Đúng vì theo hợp đồng của `ServiceLoader`, mọi lỗi định dạng tệp cấu hình dịch vụ, không tìm thấy lớp provider, không khớp kiểu SPI hoặc constructor ném ngoại lệ đều được bọc thành `ServiceConfigurationError` khi duyệt."
+          - id: "C"
+            answer: "`IllegalMonitorStateException` khi provider thiếu lock"
+            explanation: "Sai vì `IllegalMonitorStateException` liên quan tới việc gọi `wait`/`notify` khi thread chưa giữ monitor của object, không liên quan tới tải provider."
+          - id: "D"
+            answer: "`UnsupportedClassVersionError` với các metadata sai format"
+            explanation: "Sai vì `UnsupportedClassVersionError` chỉ xảy ra khi phiên bản class file `.class` cao hơn JVM hiện tại, không dùng để báo metadata tệp text `META-INF/services` sai tên."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Mục đích của `ServiceLoader.reload()` trên loader hiện có là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay service interface của loader bằng API mới tương thích"
+            explanation: "Sai vì đối tượng `ServiceLoader` luôn gắn cố định với lớp service ban đầu truyền vào lúc `load`."
+          - id: "B"
+            answer: "Đóng các connection của các provider đang được sử dụng"
+            explanation: "Sai vì `ServiceLoader` không quản lý vòng đời tài nguyên hay connection bên trong từng provider instance."
+          - id: "C"
+            answer: "Gỡ các class đã tải khỏi JVM và đóng plugin ClassLoader"
+            explanation: "Sai vì `reload()` không đóng `ClassLoader` và cũng không tự động unload các lớp đã định nghĩa khỏi JVM."
+          - id: "D"
+            answer: "Xóa cache provider để lần duyệt mới tra cứu lại"
+            explanation: "Đúng vì `ServiceLoader` lưu cache các provider đã khởi tạo trong những lần duyệt trước; gọi `reload()` sẽ xóa bộ đệm này để lần duyệt tiếp theo khám phá và khởi tạo lại danh sách provider."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với `ServiceLoader.stream()`, thao tác nào lấy type provider mà chưa cần gọi `get()` tạo service?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `ServiceLoader.reload()` rồi truy cập field `type`"
+            explanation: "Sai vì `ServiceLoader.reload()` trả về `void` và không có field công khai tên `type`."
+          - id: "B"
+            answer: "Dùng `Provider.get()` để đọc riêng metadata kiểu class"
+            explanation: "Sai vì `Provider.get()` sẽ thực sự khởi tạo và trả về instance của service provider, đi ngược lại mục tiêu chưa tạo service."
+          - id: "C"
+            answer: "Dùng `Class.forName()` lên service type để lấy provider"
+            explanation: "Sai vì `Class.forName()` trên SPI chỉ nạp lại chính interface dịch vụ, không liệt kê được các lớp provider cụ thể."
+          - id: "D"
+            answer: "Dùng `Provider.type()` để đọc kiểu mà không tạo service instance"
+            explanation: "Đúng vì mỗi phần tử `ServiceLoader.Provider<S>` từ `stream()` cung cấp phương thức `type()` trả về `Class<? extends S>` giúp kiểm tra metadata (như annotation hoặc tên lớp) trước khi quyết định có gọi `get()` hay không."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Mở rộng với JPMS và ModuleLayer"
+    questions:
+      - index: 0
+        question: "Trong module tiêu thụ SPI qua JPMS, directive nào khai báo ứng dụng dùng service?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`uses com.acme.spi.Encoder;` trong module-info.java"
+            explanation: "Đúng vì trong `module-info.java`, chỉ thị `uses <SPI>` cho hệ thống module JPMS biết module này sẽ gọi `ServiceLoader.load` cho dịch vụ đó, giúp JPMS tự động resolve các module cung cấp tương ứng."
+          - id: "B"
+            answer: "`exports com.acme.spi.Encoder;` trong module-info.java"
+            explanation: "Sai vì `exports` dùng để công khai cả một package (không phải tên lớp đơn lẻ) cho các module khác truy cập, không phải khai báo tiêu thụ dịch vụ."
+          - id: "C"
+            answer: "`provides com.acme.spi.Encoder;` trong module-info.java"
+            explanation: "Sai vì `provides ... with ...` dùng ở module cung cấp triển khai (provider), không phải ở module tiêu thụ (consumer) và cú pháp thiếu mệnh đề `with`."
+          - id: "D"
+            answer: "`opens com.acme.spi.Encoder;` trong module-info.java"
+            explanation: "Sai vì `opens` dùng để mở một package cho deep reflection lúc chạy, không phải để khai báo sử dụng SPI."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong named module cung cấp `JsonEncoder`, directive JPMS nào đăng ký implementation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`requires Encoder with JsonEncoder;` gắn service implementation"
+            explanation: "Sai vì `requires` chỉ khai báo sự phụ thuộc đọc vào một module khác, không hỗ trợ cú pháp `with` để đăng ký provider."
+          - id: "B"
+            answer: "`exports Encoder with JsonEncoder;` công bố service implementation"
+            explanation: "Sai vì `exports` công bố package ra ngoài và không có cú pháp `with` để đăng ký service provider."
+          - id: "C"
+            answer: "`provides Encoder with JsonEncoder;` khai báo service provider"
+            explanation: "Đúng vì trong `module-info.java`, chỉ thị `provides <SPI> with <Impl>` đăng ký `JsonEncoder` làm triển khai dịch vụ cho `Encoder` để `ServiceLoader` nạp theo JPMS."
+          - id: "D"
+            answer: "`uses Encoder with JsonEncoder;` đăng ký service provider"
+            explanation: "Sai vì `uses <SPI>` chỉ nằm ở module tiêu thụ dịch vụ và không đi kèm mệnh đề `with`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với provider trong named module, điều nào đúng về package chứa implementation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phải đặt implementation vào package trùng tên interface SPI"
+            explanation: "Sai vì nếu đặt cùng tên package với module chứa SPI, hệ thống JPMS sẽ báo lỗi xung đột split package; lớp triển khai thường nằm ở package riêng của provider module."
+          - id: "B"
+            answer: "Không cần export package chứa lớp triển khai cho người dùng"
+            explanation: "Đúng vì `ServiceLoader` có đặc quyền của hệ thống module để khởi tạo lớp được khai báo qua `provides ... with ...`, nên module provider có thể giữ kín hoàn toàn package triển khai mà không cần `exports`."
+          - id: "C"
+            answer: "Không cho phép ẩn package nếu muốn ServiceLoader tạo instance"
+            explanation: "Sai vì đây chính là lợi thế đóng gói của JPMS: package chứa implementation hoàn toàn có thể ẩn với mọi module khác mà `ServiceLoader` vẫn khởi tạo được instance."
+          - id: "D"
+            answer: "Phải opens package triển khai để class được module system đọc"
+            explanation: "Sai vì `ServiceLoader` không đòi hỏi `opens` cho package chứa implementation đã khai báo hợp lệ bằng `provides ... with ...`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Muốn dò providers trong một `ModuleLayer` mới được tạo, overload nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ServiceLoader.load(layer.findLoader(\"p\"))` truyền tham số loader"
+            explanation: "Sai vì `ServiceLoader.load` không có overload chỉ nhận một `ClassLoader` mà thiếu tham số `Class<S>` đầu tiên."
+          - id: "B"
+            answer: "`ServiceLoader.reload(layer, Encoder.class)` chọn module layer"
+            explanation: "Sai vì `reload()` là instance method không tham số của `ServiceLoader`, không phải static method nhận `ModuleLayer`."
+          - id: "C"
+            answer: "`ServiceLoader.load(layer, Encoder.class)` tìm theo layer"
+            explanation: "Đúng vì JDK cung cấp `ServiceLoader.load(ModuleLayer, Class<S>)` để tìm tất cả các provider của `Encoder` nằm trong `ModuleLayer` chỉ định và các layer cha của nó."
+          - id: "D"
+            answer: "`ServiceLoader.loadInstalled(layer)` nhận module layer runtime"
+            explanation: "Sai vì `ServiceLoader.loadInstalled(Class<S>)` chỉ nhận một `Class<S>` (nạp từ platform/system extension loader), không nhận tham số `ModuleLayer`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Lời gọi nào trả về boot layer chứa các modules hệ thống khi JVM khởi động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ModuleLayer.root()` lấy boot layer của JVM mặc định"
+            explanation: "Sai vì lớp `java.lang.ModuleLayer` không có phương thức tĩnh `root()`."
+          - id: "B"
+            answer: "`ModuleLayer.platform()` tạo boot layer từ classpath"
+            explanation: "Sai vì lớp `ModuleLayer` không có phương thức tĩnh `platform()`."
+          - id: "C"
+            answer: "`ModuleLayer.empty()` trả boot layer của ứng dụng đang chạy"
+            explanation: "Sai vì `ModuleLayer.empty()` trả về một layer rỗng không chứa module nào, thường chỉ dùng làm gốc giả định hoặc kiểm thử chứ không chứa các module hệ thống."
+          - id: "D"
+            answer: "`ModuleLayer.boot()` lấy boot module layer của JVM"
+            explanation: "Đúng vì `ModuleLayer.boot()` trả về layer khởi động chứa các module nền tảng của JDK cùng các module ứng dụng được nạp khi khởi chạy JVM."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi plugin được phân phối thành modular JAR ở một thư mục, API nào có thể tìm module ở đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ModuleFinder.of(path)` tìm modules ở vị trí được cho"
+            explanation: "Đúng vì `java.lang.module.ModuleFinder.of(Path...)` tạo một `ModuleFinder` quét các modular JAR hoặc exploded module trong thư mục chỉ định để phục vụ bước resolve `Configuration`."
+          - id: "B"
+            answer: "`ClassLoader.getSystemModule(path)` phát hiện modular JAR"
+            explanation: "Sai vì lớp `ClassLoader` không có phương thức `getSystemModule(Path)`."
+          - id: "C"
+            answer: "`ModuleLayer.boot(path)` tải module mới vào boot layer"
+            explanation: "Sai vì `ModuleLayer.boot()` không nhận tham số `Path` và boot layer là bất biến sau khi JVM khởi động."
+          - id: "D"
+            answer: "`ServiceLoader.load(path)` tạo danh sách module descriptors"
+            explanation: "Sai vì `ServiceLoader.load` chỉ nhận `Class<S>` (kèm `ClassLoader` hoặc `ModuleLayer`), không nhận `Path`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trước khi định nghĩa layer plugin bằng JPMS, đối tượng nào biểu diễn đồ thị module đã resolve?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ModuleDescriptor` chứa class loader cho từng plugin module"
+            explanation: "Sai vì `ModuleDescriptor` chỉ mô tả siêu dữ liệu tĩnh (tên, `requires`, `exports`...) của một module đơn lẻ, không biểu diễn đồ thị phụ thuộc đã resolve và không chứa `ClassLoader`."
+          - id: "B"
+            answer: "`ModuleFinder` định nghĩa lớp cho nhóm resolved modules"
+            explanation: "Sai vì `ModuleFinder` chỉ làm nhiệm vụ tìm kiếm `ModuleReference` từ đĩa hoặc bộ nhớ chứ không thực hiện resolve đồ thị hay định nghĩa class."
+          - id: "C"
+            answer: "`Configuration` mô tả các module và requires đã resolve"
+            explanation: "Đúng vì `parentConfig.resolve(beforeFinder, afterFinder, roots)` tạo ra đối tượng `java.lang.module.Configuration` chứa đồ thị đọc (readability graph) đã kiểm chứng hợp lệ trước khi gắn vào `ModuleLayer`."
+          - id: "D"
+            answer: "`ServiceLoader` chứa dependency graph của JPMS layer"
+            explanation: "Sai vì `ServiceLoader` dùng để nạp service implementation chứ không xây dựng hay lưu trữ đồ thị phụ thuộc module."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi muốn các modules plugin trong cùng layer dùng chung một class loader, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ModuleFinder.of` liên kết các modules vào bootstrap"
+            explanation: "Sai vì `ModuleFinder.of` chỉ tìm module trên hệ thống tệp, không tạo layer hay gán `ClassLoader`."
+          - id: "B"
+            answer: "`defineModulesWithOneLoader` gán loader chung cho layer"
+            explanation: "Đúng vì `ModuleLayer.defineModulesWithOneLoader(Configuration, List<ModuleLayer>, ClassLoader)` tạo một `ModuleLayer` mới trong đó tất cả các module của layer đó được ánh xạ tới cùng một `ClassLoader`."
+          - id: "C"
+            answer: "`ModuleLayer.boot` cấp loader tùy chỉnh cho layer mới"
+            explanation: "Sai vì `ModuleLayer.boot()` chỉ trả về layer khởi động hiện có của JVM chứ không tạo layer mới với loader chung."
+          - id: "D"
+            answer: "`defineModulesWithManyLoaders` dùng chung loader cho layer"
+            explanation: "Sai vì `defineModulesWithManyLoaders` cấp mỗi module một `ClassLoader` riêng biệt chứ không dùng chung một loader."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Điểm khác của `defineModulesWithManyLoaders` so với phiên bản OneLoader là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi module trong layer mới có ClassLoader riêng"
+            explanation: "Đúng vì `defineModulesWithManyLoaders` cấp một `ClassLoader` riêng biệt cho từng module được định nghĩa trong layer mới (nhờ vậy cô lập tốt hơn ở tầng loader giữa các module cùng layer)."
+          - id: "B"
+            answer: "Đặt các packages thành exports để gọi chéo module"
+            explanation: "Sai vì quyền `exports` được quy định trong `module-info.java` của từng module, không phải do `defineModulesWithManyLoaders` tự động thêm vào."
+          - id: "C"
+            answer: "Gán một loader chung cho nhóm module trong layer mới"
+            explanation: "Sai vì đây là hành vi của `defineModulesWithOneLoader`, ngược lại với `defineModulesWithManyLoaders`."
+          - id: "D"
+            answer: "Bỏ kiểm tra dependencies giữa các named modules plugin"
+            explanation: "Sai vì mọi `ModuleLayer` vẫn dựa trên `Configuration` đã resolve và tuân thủ đầy đủ kiểm tra phụ thuộc, đóng gói của JPMS."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Trong JPMS, module A cần gọi public API trong module B, điều kiện cơ bản nào cần xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "A cùng `ModuleLayer` với B là đủ, không cần khai báo reads"
+            explanation: "Sai vì trong JPMS, việc nằm cùng `ModuleLayer` không tự động cho phép module này truy cập mã của module kia nếu thiếu quan hệ readability (`requires`)."
+          - id: "B"
+            answer: "B dùng `opens` package là đủ để Java call biên dịch được"
+            explanation: "Sai vì `opens` chỉ cho phép truy cập qua reflection tại runtime chứ không cho phép truy cập tĩnh khi biên dịch (việc đó đòi hỏi `exports`)."
+          - id: "C"
+            answer: "A đọc B và package API của B đã được export phù hợp"
+            explanation: "Đúng vì JPMS yêu cầu cả hai điều kiện: module A phải có quyền đọc (readability, qua `requires` hoặc `requires transitive`) module B, và package chứa kiểu `public` đó của B phải được `exports` (hoặc `exports ... to A`)."
+          - id: "D"
+            answer: "A tìm class B bằng ClassLoader mà không cần exports"
+            explanation: "Sai vì từ Java 9 trở đi, ranh giới truy cập `exports` của JPMS được JVM thực thi ở cả tầng liên kết bytecode và reflection, không thể vượt qua chỉ bằng `ClassLoader`."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Cơ chế ClassLoader, định danh kiểu và cô lập phụ thuộc"
+    questions:
+      - index: 0
+        question: "Theo implementation mặc định của `ClassLoader.loadClass`, thứ tự tra cứu class thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Load class tại boot layer trước rồi bỏ qua parent loader chain"
+            explanation: "Sai vì `ClassLoader.loadClass` duyệt ngược chuỗi `parent` theo cây phân cấp loader chứ không bỏ qua chuỗi parent."
+          - id: "B"
+            answer: "Khởi tạo class mới mỗi lần dù parent đã từng trả Class"
+            explanation: "Sai vì `loadClass` luôn kiểm tra cache `findLoadedClass` và trả về lại đối tượng `Class<?>` đã nạp trước đó để bảo đảm mỗi lớp chỉ định nghĩa một lần trên mỗi loader."
+          - id: "C"
+            answer: "Thử parent loader trước rồi mới tìm tại loader hiện tại"
+            explanation: "Đúng vì theo mô hình parent-delegation mặc định trong `ClassLoader.loadClass`, loader kiểm tra xem lớp đã nạp chưa, sau đó ủy quyền cho `parent.loadClass`, và chỉ tự gọi `findClass` nếu các lớp cha không tìm thấy."
+          - id: "D"
+            answer: "Tìm bản local trước, chỉ ủy quyền nếu class được đánh dấu final"
+            explanation: "Sai vì cơ chế ủy quyền của `ClassLoader` không phụ thuộc vào từ khóa `final` của lớp."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Hai loader khác nhau thực sự định nghĩa class cùng binary name; JVM phân biệt type bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự tải class của các thread trong JVM process"
+            explanation: "Sai vì danh tính kiểu trong JVM là bất biến theo cặp định danh nạp lớp, không phụ thuộc thread nào gọi nạp trước."
+          - id: "B"
+            answer: "Tên package kết hợp với checksum của bytecode class"
+            explanation: "Sai vì ngay cả khi hai `ClassLoader` nạp cùng một file `.class` (cùng checksum bytecode), JVM vẫn coi đó là hai kiểu runtime tách biệt."
+          - id: "C"
+            answer: "Tên class vì JVM hợp nhất các type có tên giống nhau"
+            explanation: "Sai vì JVM không hợp nhất các lớp cùng tên nếu chúng được định nghĩa bởi hai `ClassLoader` khác nhau."
+          - id: "D"
+            answer: "Binary name và defining ClassLoader tạo thành class identity"
+            explanation: "Đúng vì theo đặc tả JVM, định danh duy nhất của một kiểu tại runtime được xác định bởi cặp `(binary name, defining ClassLoader)`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Plugin object implements SPI nhưng host ép kiểu thất bại dù tên interface trùng nhau; nguyên nhân nào có thể là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "SPI có default method nên JDK không hỗ trợ ép kiểu runtime"
+            explanation: "Sai vì `default method` trên interface hoàn toàn bình thường trong Java và không gây lỗi ép kiểu."
+          - id: "B"
+            answer: "SPI không nằm trong boot layer dù cùng ClassLoader"
+            explanation: "Sai vì nếu host và plugin dùng chung đúng một `Class<?>` của SPI (cùng defining `ClassLoader`), việc ép kiểu vẫn thành công dù SPI nằm ở app loader hay layer khác."
+          - id: "C"
+            answer: "Hai loaders định nghĩa riêng SPI khiến type identity khác"
+            explanation: "Đúng vì nếu JAR plugin cũng đóng gói kèm bản sao SPI và `ClassLoader` của plugin tự định nghĩa interface SPI riêng thay vì ủy quyền lên loader cha của host, JVM sẽ coi hai kiểu khác nhau và ném `ClassCastException`."
+          - id: "D"
+            answer: "Plugin class được nạp lười và chưa khởi chạy static init"
+            explanation: "Sai vì nếu đã tạo được plugin object để host ép kiểu thì lớp triển khai chắc chắn đã được nạp và khởi tạo rồi."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để tránh xung đột type giữa host và plugin, nên đặt SPI classes trong loader nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loader cha chung được cả host và plugin dùng để nạp SPI"
+            explanation: "Đúng vì khi đặt các lớp API/SPI ở loader cha chung (và cấu hình plugin loader ủy quyền SPI lên cha, không tự đóng gói trùng), cả host và mọi plugin đều dùng chung một `Class<?>` duy nhất cho SPI."
+          - id: "B"
+            answer: "Loader mới tạo cho từng request gọi plugin implementation"
+            explanation: "Sai vì tạo loader mới cho mỗi request sẽ định nghĩa lại bản sao SPI mới liên tục, vừa rò rỉ Metaspace vừa gây `ClassCastException` khi truyền qua host."
+          - id: "C"
+            answer: "Loader chỉ tải dependency của plugin không thấy host API"
+            explanation: "Sai vì nếu loader của plugin không nhìn thấy SPI của host thì plugin không thể triển khai hợp đồng SPI chung để host sử dụng."
+          - id: "D"
+            answer: "Loader riêng của từng plugin để cô lập cả type SPI"
+            explanation: "Sai vì cô lập luôn cả type SPI cho mỗi plugin sẽ khiến kiểu SPI của plugin khác với kiểu SPI mà host giữ, làm gãy tương tác đa hình."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nếu hai named modules cùng layer chứa cùng một package, nguy cơ gì cần xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Runtime chuyển cả hai modules về unnamed module để tiếp tục"
+            explanation: "Sai vì JPMS không tự động hạ cấp các named module bị trùng package xuống unnamed module mà sẽ từ chối khởi tạo layer."
+          - id: "B"
+            answer: "ServiceLoader hợp nhất các classes cùng tên thành một package"
+            explanation: "Sai vì `ServiceLoader` không hợp nhất hay sửa cấu trúc package của các module."
+          - id: "C"
+            answer: "JVM đổi package name của module thứ hai để tránh xung đột"
+            explanation: "Sai vì JVM không tự ý sửa đổi binary name hay package name bên trong bytecode đã biên dịch."
+          - id: "D"
+            answer: "Xung đột split package trong JPMS resolution/layer creation"
+            explanation: "Đúng vì JPMS nghiêm cấm hiện tượng split package (hai module có cùng một `ClassLoader` hoặc cùng có thể thấy một package trùng tên), làm thất bại quá trình tạo `Configuration` hoặc `ModuleLayer` với `LayerInstantiationException`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một plugin phụ thuộc thư viện không nằm trong module graph được resolve, vấn đề gì có thể xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Resolution fail hoặc thiếu class khi chạy plugin"
+            explanation: "Đúng vì nếu thiếu module khai báo trong `requires` khi resolve `Configuration`, JPMS sẽ báo `FindException`/`ResolutionException`, còn nếu dùng classpath/optional thiếu JAR thì sẽ gặp `NoClassDefFoundError` lúc plugin chạy."
+          - id: "B"
+            answer: "ServiceLoader tự tải các JAR từ Maven Central lúc startup"
+            explanation: "Sai vì `ServiceLoader` và JPMS chỉ làm việc với các artifact đã có sẵn tại chỗ, không tự động tải phụ thuộc từ kho Maven từ xa."
+          - id: "C"
+            answer: "Java compiler tự nhúng thư viện còn thiếu vào modular JAR"
+            explanation: "Sai vì `javac` chỉ kiểm tra phụ thuộc khi biên dịch chứ không tự động đóng gói gộp (fat-jar) thư viện bên ngoài vào modular JAR."
+          - id: "D"
+            answer: "Plugin dùng dependency của host mà không cần API đọc"
+            explanation: "Sai vì nếu phụ thuộc đó không được khai báo trong đồ thị module hoặc không mở qua API chung thì plugin không thể liên kết tới lớp của host."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Nếu hai plugin cần hai phiên bản khác nhau của một library, cách thiết kế nào giúp giảm xung đột?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt các plugin dùng singleton class loader của boot layer"
+            explanation: "Sai vì dùng chung một `ClassLoader` duy nhất chỉ nạp được một phiên bản của một lớp tại một tên binary, gây xung đột phiên bản ngay lập tức."
+          - id: "B"
+            answer: "Cô lập dependency bằng loader/layer riêng cho từng plugin"
+            explanation: "Đúng vì tách riêng `ClassLoader` (hoặc `ModuleLayer` con riêng) cho từng plugin giúp mỗi plugin nạp phiên bản thư viện riêng của mình mà vẫn dùng chung lớp SPI ở loader cha chung."
+          - id: "C"
+            answer: "Đặt tên jar khác nhau để JVM phân biệt class binary names"
+            explanation: "Sai vì tên tệp `.jar` không phải một phần của binary name hay định danh kiểu trong JVM; nạp hai JAR khác tên vào cùng một `ClassLoader` vẫn đụng độ lớp."
+          - id: "D"
+            answer: "Đưa cả hai version lên system classpath cùng một package"
+            explanation: "Sai vì đặt hai phiên bản lên cùng system classpath sẽ khiến `ClassLoader` chỉ nạp bản đầu tiên tìm thấy, gây lỗi `NoSuchMethodError` cho plugin dùng bản còn lại."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Tương thích phiên bản, vòng đời Plugin và Unload"
+    questions:
+      - index: 0
+        question: "Khi host nâng API plugin từ v1 lên v2, chiến lược nào giảm lỗi liên kết runtime?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ép các plugin nạp bằng bootstrap loader để ổn định API"
+            explanation: "Sai vì bootstrap loader chỉ dùng cho module lõi của JDK và hoàn toàn không giải quyết được lỗi thay đổi chữ ký phương thức giữa SPI v1 và v2."
+          - id: "B"
+            answer: "Chỉ đổi tên file plugin mà giữ mã nhị phân và interface"
+            explanation: "Sai vì đổi tên file JAR không thay đổi chữ ký bytecode bên trong khi API của host đã đổi sang v2."
+          - id: "C"
+            answer: "Bỏ kiểm thử provider vì SPI interface vẫn có cùng tên"
+            explanation: "Sai vì dù giữ nguyên tên interface, việc xóa method, đổi kiểu tham số hoặc đổi kiểu trả về đều phá vỡ khả năng liên kết nhị phân (binary compatibility)."
+          - id: "D"
+            answer: "Quản lý API version và kiểm tra binary compatibility trước deploy"
+            explanation: "Đúng vì áp dụng Semantic Versioning (chỉ mở rộng tương thích ngược trong cùng major version như thêm `default` method, kiểm tra khai báo phiên bản hợp đồng của plugin và chạy công cụ kiểm tra binary compatibility) giúp ngăn lỗi liên kết lúc chạy."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi thêm abstract method mới vào SPI interface, plugin cũ chưa triển khai và bị gọi method đó có thể gặp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ClassNotFoundException` vì interface tăng số method"
+            explanation: "Sai vì lớp plugin cũ vẫn tồn tại và nạp được bình thường; `ClassNotFoundException` chỉ xảy ra khi không tìm thấy file `.class` của lớp."
+          - id: "B"
+            answer: "`AbstractMethodError` khi implementation chưa có method mới"
+            explanation: "Đúng vì lớp plugin cũ được biên dịch với interface v1 không cài đặt method abstract mới thêm ở v2; khi host gọi method mới đó trên instance cũ, JVM ném `java.lang.AbstractMethodError`."
+          - id: "C"
+            answer: "`UnsupportedClassVersionError` vì method abstract không có bytecode"
+            explanation: "Sai vì `UnsupportedClassVersionError` liên quan đến sự chênh lệch phiên bản class file (major/minor version) so với JVM chạy, không liên quan đến method chưa cài đặt."
+          - id: "D"
+            answer: "`StackOverflowError` do ServiceLoader gọi plugin hai lần"
+            explanation: "Sai vì thiếu cài đặt method trên interface không gây đệ quy vô hạn hay làm `ServiceLoader` gọi lặp lại."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Một provider khởi tạo thất bại tại runtime; host mở rộng được nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa các plugin còn lại và cập nhật SPI trong JVM"
+            explanation: "Sai vì lỗi cục bộ ở một plugin không nên vô hiệu hóa toàn bộ các plugin khỏe mạnh khác hay tự sửa SPI trong lúc chạy."
+          - id: "B"
+            answer: "Bỏ qua exception nhưng tiếp tục dùng provider chưa tạo"
+            explanation: "Sai vì nếu khởi tạo thất bại thì đối tượng provider không tồn tại (hoặc ở trạng thái lỗi nửa vời), tiếp tục dùng sẽ gây `NullPointerException` hoặc hành vi sai lệch."
+          - id: "C"
+            answer: "Bắt lỗi provider, ghi log và chuyển sang fallback thích hợp"
+            explanation: "Đúng vì nguyên tắc fault isolation cho hệ thống plugin yêu cầu host bắt lỗi khởi tạo (như `ServiceConfigurationError`), ghi nhận chẩn đoán đầy đủ và bỏ qua plugin lỗi hoặc chuyển sang fallback để không đánh sập toàn bộ ứng dụng."
+          - id: "D"
+            answer: "Bắt các request chờ vô hạn cho tới khi provider tạo được"
+            explanation: "Sai vì một lỗi cấu hình hoặc thiếu dependency ở plugin sẽ không tự khỏi, làm nghẽn toàn bộ request và treo hệ thống."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để quản lý vòng đời plugin có tài nguyên, host nên quy định hợp đồng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào `finalize()` để gọi shutdown sau khi plugin unload"
+            explanation: "Sai vì `finalize()` đã bị deprecated (không bảo đảm thời điểm chạy và chính nó có thể cản trở việc unload) nên không thể dùng để giải phóng tài nguyên một cách xác định."
+          - id: "B"
+            answer: "Có hook `start`/`stop` hoặc `close` với thứ tự rõ ràng"
+            explanation: "Đúng vì định nghĩa giao diện vòng đời tường minh (như `init`/`start`/`stop` hoặc `AutoCloseable`) giúp host kiểm soát thời điểm cấp phát và thu hồi thread pool, file handle, socket trước khi gỡ plugin."
+          - id: "C"
+            answer: "Chỉ một method `execute` và để JVM thu hồi resources"
+            explanation: "Sai vì GC của JVM chỉ thu hồi bộ nhớ heap chứ không tự động đóng kết nối mạng, thread đang chạy hay tệp đang mở kịp thời khi plugin ngừng hoạt động."
+          - id: "D"
+            answer: "Bắt các providers dùng static initializer để mở sockets"
+            explanation: "Sai vì mở kết nối trong khối `static {}` làm lẫn lộn pha nạp lớp với vòng đời dịch vụ, khó kiểm soát lỗi và không có cơ chế đóng chủ động khi dừng plugin."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi thay plugin đang phục vụ request, cách cập nhật nào tránh cắt ngang công việc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng class loader cũ trước khi các task đang chạy kết thúc"
+            explanation: "Sai vì đóng `URLClassLoader` trong khi các task vẫn đang chạy có thể khiến việc nạp bổ sung lớp/tài nguyên cần thiết bị lỗi giữa chừng."
+          - id: "B"
+            answer: "Xóa JAR cũ ngay khi phát hiện version mới tại thư mục"
+            explanation: "Sai vì xóa tệp JAR đang được `ClassLoader` mở đọc sẽ gây lỗi I/O (như `ZipException`) hoặc không thể xóa trên hệ điều hành khóa file như Windows."
+          - id: "C"
+            answer: "Chuyển thread cũ sang bytecode mới giữa lúc đang gọi method"
+            explanation: "Sai vì JVM chuẩn không tự chuyển đổi các stack frame đang thực thi trên instance của `ClassLoader` cũ sang instance của `ClassLoader` mới."
+          - id: "D"
+            answer: "Ngừng nhận việc mới, drain in-flight rồi mới stop plugin"
+            explanation: "Đúng vì quy trình graceful swap định tuyến traffic mới sang phiên bản mới (hoặc hàng đợi), chờ các tác vụ đang xử lý (in-flight) trên plugin cũ hoàn tất rồi mới gọi `stop`/đóng loader cũ."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Plugin tự tạo `ExecutorService` và thread; vì sao cần shutdown trước khi unload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JVM hủy thread khi `ServiceLoader.reload()` được gọi"
+            explanation: "Sai vì `ServiceLoader.reload()` chỉ xóa bộ đệm provider trong đối tượng `ServiceLoader`, hoàn toàn không tác động tới các thread đang chạy."
+          - id: "B"
+            answer: "Thread plugin được chuyển sang host thread pool khi reload"
+            explanation: "Sai vì các thread do plugin tự tạo nằm trong `ExecutorService` riêng của nó, không tự động di chuyển sang pool của host."
+          - id: "C"
+            answer: "ExecutorService gắn với GC và tự đóng khi xóa file JAR"
+            explanation: "Sai vì các worker thread đang chạy (non-terminated) tự thân chúng là GC root, nên GC không thể thu hồi `ExecutorService` dù file JAR trên đĩa bị xóa."
+          - id: "D"
+            answer: "Thread sống và context loader giữ references tới plugin cũ"
+            explanation: "Đúng vì mọi thread còn sống đều là GC root; nó giữ tham chiếu tới tác vụ, lớp của plugin và thường cả `contextClassLoader`, khiến toàn bộ class và `ClassLoader` của plugin cũ bị rò rỉ trong Metaspace."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi nào các class và class loader của plugin cũ có cơ hội được unload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi lần `ServiceLoader.reload()` kết thúc việc duyệt"
+            explanation: "Sai vì nếu bên ngoài vẫn còn giữ tham chiếu tới `ClassLoader`, đối tượng `Class<?>` hoặc bất kỳ instance nào của plugin, chúng vẫn không được unload."
+          - id: "B"
+            answer: "Ngay sau khi `URLClassLoader.close()` trả về thành công"
+            explanation: "Sai vì `URLClassLoader.close()` chỉ giải phóng file descriptor của các tệp JAR chứ không trực tiếp xóa các lớp đã nạp khỏi JVM."
+          - id: "C"
+            answer: "Khi loader và classes không còn strong references từ GC roots"
+            explanation: "Đúng vì một `ClassLoader` và toàn bộ các `Class<?>` do nó định nghĩa chỉ đủ điều kiện được GC thu gom (class unloading) khi không còn bất kỳ strong reference nào từ các GC root trỏ tới loader, tới các đối tượng `Class` hay tới bất kỳ instance nào của các lớp đó."
+          - id: "D"
+            answer: "Ngay sau khi file JAR được thay thế bằng một bản mới"
+            explanation: "Sai vì việc thay thế tệp trên hệ thống tập tin không giải phóng các cấu trúc lớp đã nạp sẵn trong bộ nhớ JVM."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Host giữ instance plugin trong singleton static cache; hậu quả nào có thể xảy ra khi hot reload?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cache giữ instance làm class loader cũ chưa được thu hồi"
+            explanation: "Đúng vì biến `static` là một GC root mạnh; nếu cache vẫn giữ instance plugin cũ, instance đó giữ tham chiếu tới `Class<?>` và `ClassLoader` cũ, gây rò rỉ bộ nhớ và Metaspace qua mỗi lần hot reload."
+          - id: "B"
+            answer: "Cache ép JVM đổi class identity của provider mới"
+            explanation: "Sai vì cache chỉ giữ tham chiếu tới đối tượng cũ, không làm thay đổi định danh `(binary name, ClassLoader)` của các lớp mới nạp ở lần reload sau."
+          - id: "C"
+            answer: "Cache làm service descriptor biến mất khỏi các JAR plugin"
+            explanation: "Sai vì dữ liệu tĩnh trong bộ nhớ của host không làm thay đổi nội dung tệp JAR trên đĩa."
+          - id: "D"
+            answer: "Cache cấm lời gọi method sau lần reload đầu tiên"
+            explanation: "Sai vì các lời gọi method trên đối tượng lưu trong cache vẫn chạy bình thường (thậm chí chạy nhầm phiên bản cũ), chứ không bị JVM cấm gọi."
+        correctAnswerId: "A"
+  - groupID: 6
+    groupName: "Bảo mật, đồng thời và kiểm thử thành phần mở rộng"
+    questions:
+      - index: 0
+        question: "Tại sao custom ClassLoader không đủ làm ranh giới bảo mật cho plugin không tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ClassLoader cấp security policy mạnh hơn cô lập process riêng"
+            explanation: "Sai vì cô lập ở cấp tiến trình (OS process / container) mới tạo ranh giới tài nguyên và quyền hệ thống mạnh hơn nhiều so với chạy chung một JVM."
+          - id: "B"
+            answer: "Cô lập tên class không tương đương sandbox quyền hệ thống"
+            explanation: "Đúng vì `ClassLoader` chỉ tách biệt không gian tên và đồ thị lớp trong JVM; một khi code plugin đã chạy trong cùng tiến trình JVM (nhất là từ khi `SecurityManager` bị loại bỏ), nó vẫn có thể gọi API hệ thống, đọc file, mở socket hoặc gọi `System.exit`."
+          - id: "C"
+            answer: "ClassLoader chỉ tải Java module được đánh dấu trusted"
+            explanation: "Sai vì `ClassLoader` mặc định không có cơ chế đánh giá hay từ chối nạp JAR chỉ dựa trên nhãn tin cậy (trusted)."
+          - id: "D"
+            answer: "ClassLoader tự chặn I/O và network khi plugin không ký số"
+            explanation: "Sai vì bản thân `ClassLoader` không kiểm soát hay chặn các lời gọi I/O, mạng của mã đã nạp."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với plugin tải từ nguồn bên ngoài, bước kiểm soát supply chain nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm provenance, chữ ký/checksum và phê duyệt quyền triển khai"
+            explanation: "Đúng vì xác minh nguồn gốc xuất xứ (provenance), kiểm tra chữ ký số hoặc SHA-256 checksum toàn vẹn cùng quy trình allowlist trước khi nạp giúp ngăn chặn JAR giả mạo hoặc bị chèn mã độc."
+          - id: "B"
+            answer: "Kiểm tra module descriptor có trường `requires` hợp lệ là đủ"
+            explanation: "Sai vì một plugin độc hại vẫn có thể khai báo `module-info.java` hợp lệ về mặt cú pháp và cấu trúc `requires`."
+          - id: "C"
+            answer: "Tin cậy JAR vì JVM verifier đã kiểm chứng bytecode khi load"
+            explanation: "Sai vì bytecode verifier chỉ bảo đảm tính hợp lệ an toàn kiểu và stack của JVM chứ không kiểm tra mục đích độc hại hay nguồn gốc tin cậy của mã."
+          - id: "D"
+            answer: "Kiểm tra tên file plugin trùng ID của provider đã đăng ký"
+            explanation: "Sai vì tên file rất dễ bị giả mạo và không chứng minh được tính toàn vẹn hay danh tính tác giả của artifact."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một ServiceLoader instance được nhiều thread duyệt và reload đồng thời, biện pháp nào an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ hoặc dùng loader riêng vì ServiceLoader không thread-safe"
+            explanation: "Đúng vì theo tài liệu chính thức của JDK, `ServiceLoader` không an toàn cho nhiều thread truy cập đồng thời (not thread-safe); cần đồng bộ hóa truy cập bên ngoài hoặc tạo instance `ServiceLoader` riêng khi nạp lại."
+          - id: "B"
+            answer: "Dùng chung không khóa vì iterator tự đồng bộ nội bộ"
+            explanation: "Sai vì iterator và cache nội bộ của `ServiceLoader` không có cơ chế khóa đồng bộ cho các thao tác duyệt và `reload()` song song."
+          - id: "C"
+            answer: "Chỉ thêm `volatile` cho biến ServiceLoader là đủ an toàn"
+            explanation: "Sai vì `volatile` chỉ bảo đảm tính khả kiến của tham chiếu biến `ServiceLoader` chứ không bảo vệ trạng thái danh sách cache bên trong khi nhiều thread cùng duyệt hoặc gọi `reload()`."
+          - id: "D"
+            answer: "Bật `parallelStream()` trên loader để giải quyết reload race"
+            explanation: "Sai vì `parallelStream()` trên một nguồn không thread-safe không thể ngăn chặn race condition khi gọi `reload()` song song, thậm chí còn làm tăng truy cập đồng thời không an toàn."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Để kiểm thử hot reload plugin có khác phiên bản dependency, tình huống nào đáng ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test interface bằng mock mà không tạo ClassLoader plugin"
+            explanation: "Sai vì dùng mock trên cùng classpath của test hoàn toàn bỏ qua các lỗi thực tế về xung đột `ClassLoader`, `ClassCastException` hay khác phiên bản thư viện."
+          - id: "B"
+            answer: "Đổi tên JAR rồi xác nhận file tồn tại trong thư mục"
+            explanation: "Sai vì kiểm tra sự tồn tại của tệp trên đĩa không chứng minh được plugin nạp thành công, chạy đúng hợp đồng hay cô lập được phiên bản dependency."
+          - id: "C"
+            answer: "Nạp bằng loader riêng, chạy contract test rồi kiểm cleanup"
+            explanation: "Đúng vì bài test tích hợp nạp plugin v1 và v2 bằng `ClassLoader`/`ModuleLayer` cô lập, xác minh hợp đồng SPI hoạt động đúng với cả hai phiên bản dependency rồi kích hoạt unload/GC để kiểm chứng không rò rỉ tài nguyên hay loader cũ."
+          - id: "D"
+            answer: "Kiểm tra phiên bản JDK trên máy build, bỏ qua gọi API provider"
+            explanation: "Sai vì chỉ kiểm tra phiên bản JDK lúc build không xác minh được hành vi nạp lớp động, thực thi API hay khả năng giải phóng plugin lúc chạy."
+        correctAnswerId: "C"

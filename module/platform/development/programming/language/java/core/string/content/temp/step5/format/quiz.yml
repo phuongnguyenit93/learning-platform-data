@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: 'String bất biến, String Pool và so sánh Locale'
+    questions:
+      - index: 0
+        question: 'Với `String s = "ab"; s.concat("c");`, giá trị của `s` sau đó là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thành `"c"` vì concat thay thế chuỗi cũ bằng tham số.'
+            explanation: 'Sai vì `concat` không thay thế chuỗi gốc bằng đối số mà tạo ra chuỗi nối mới ở giá trị trả về.'
+          - id: B
+            answer: 'Thành `null` vì kết quả concat không được giữ trong biến.'
+            explanation: 'Sai vì bỏ qua giá trị trả về của phương thức không làm biến tham chiếu `s` biến thành `null`.'
+          - id: C
+            answer: 'Thành `"abc"` vì concat thay đổi nội dung của String gốc.'
+            explanation: 'Sai vì `java.lang.String` là lớp bất biến (immutable); không có phương thức nào sửa trực tiếp mảng byte/ký tự bên trong `s`.'
+          - id: D
+            answer: 'Vẫn là `"ab"` vì kết quả concat không được gán lại.'
+            explanation: 'Đúng vì `String` bất biến nên `s.concat("c")` tạo đối tượng `"abc"` mới rồi trả về; do không gán lại vào `s` nên `s` vẫn trỏ tới `"ab"`.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Biểu thức `"ja" + "va" == "java"` có giá trị nào trong Java?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`true` vì JVM so nội dung hai String khi dùng toán tử ==.'
+            explanation: 'Sai vì toán tử `==` trên tham chiếu luôn so sánh địa chỉ/danh tính đối tượng, không bao giờ so sánh từng ký tự nội dung.'
+          - id: B
+            answer: '`false` vì toán tử `==` không áp dụng cho kiểu String.'
+            explanation: 'Sai vì `String` là kiểu tham chiếu hợp lệ để dùng với toán tử `==`.'
+          - id: C
+            answer: '`true` vì phép nối hằng được gộp ở compile time.'
+            explanation: 'Đúng vì cả `"ja"` và `"va"` đều là constant expression nên trình biên dịch gộp sẵn thành hằng `"java"` trong constant pool, khiến hai vế trỏ cùng một đối tượng trong string pool.'
+          - id: D
+            answer: '`false` vì phép nối luôn tạo một String mới ở runtime.'
+            explanation: 'Sai vì chỉ phép nối có ít nhất một biến không phải hằng biên dịch mới tạo chuỗi mới ở runtime; phép nối toàn literal được gộp ngay khi biên dịch.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Với `String a = new String("cat"); String b = "cat";`, nhận định nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cả `equals` và `==` đều true do nội dung giống nhau.'
+            explanation: 'Sai vì `new String("cat")` ép cấp phát một đối tượng `String` mới trên heap tách biệt khỏi `"cat"` trong string pool, nên `a == b` là `false`.'
+          - id: B
+            answer: '`equals` true, `==` false vì a và b khác tham chiếu.'
+            explanation: 'Đúng vì `a` trỏ tới instance mới tạo bởi `new String(...)` trên heap còn `b` trỏ tới literal trong string pool nên `a == b` là `false`, trong khi `a.equals(b)` so nội dung ký tự trả về `true`.'
+          - id: C
+            answer: '`equals` false, `==` true do String a lấy từ pool.'
+            explanation: 'Sai vì ngược lại hoàn toàn: `new String(...)` luôn tạo instance ngoài pool, còn nội dung chuỗi vẫn bằng nhau theo `equals`.'
+          - id: D
+            answer: 'Cả `equals` và `==` đều false vì a được tạo bằng new.'
+            explanation: 'Sai vì `a.equals(b)` kiểm tra chuỗi ký tự bên trong đối tượng nên vẫn trả về `true`.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Với `String s = new String("hi").intern();`, điều gì đúng về `s`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`s == "hi"` false vì intern chỉ trả về bản sao không nằm trong pool.'
+            explanation: 'Sai vì mục đích chính của `intern()` là tìm hoặc đưa đại diện duy nhất vào string pool.'
+          - id: B
+            answer: '`s.length()` bằng 0 vì intern chỉ lưu metadata của chuỗi.'
+            explanation: 'Sai vì `intern()` trả về đối tượng `String` có đầy đủ nội dung `"hi"` (`length() == 2`).'
+          - id: C
+            answer: '`s == "hi"` true vì intern trả tham chiếu canonical trong pool.'
+            explanation: 'Đúng vì literal `"hi"` đã nằm sẵn trong string pool, nên `.intern()` trả về đúng tham chiếu canonical đó và `s == "hi"` cho kết quả `true`.'
+          - id: D
+            answer: '`s.equals("hi")` false vì intern thay đổi các ký tự gốc.'
+            explanation: 'Sai vì `intern()` không làm thay đổi nội dung ký tự của chuỗi.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Với `String x = "a"; String y = x + "b";`, nhận định nào đúng về `y`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`y.equals("ab")` true và `y == "ab"` false trong tình huống này.'
+            explanation: 'Đúng vì `x` không phải `final` constant nên `x + "b"` được nối tại runtime tạo đối tượng `String` mới ngoài pool; nội dung bằng `"ab"` (`equals` là `true`) nhưng khác tham chiếu với literal `"ab"` (`==` là `false`).'
+          - id: B
+            answer: '`y.equals("ab")` false và `y == "ab"` false vì phép nối không hợp lệ.'
+            explanation: 'Sai vì phép nối `x + "b"` hoàn toàn hợp lệ và tạo ra chuỗi có nội dung `"ab"`.'
+          - id: C
+            answer: '`y.equals("ab")` true và `y == "ab"` true vì x là String.'
+            explanation: 'Sai vì `x` không phải biến `final` constant expression nên trình biên dịch không gộp hằng được, dẫn đến `y` không tự nằm trong string pool.'
+          - id: D
+            answer: '`y.equals("ab")` false và `y == "ab"` true vì literal được intern.'
+            explanation: 'Sai vì bất kỳ chuỗi nào có `==` là `true` thì `equals` cũng phải `true`, và phép nối runtime này không trả tham chiếu trong pool.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Giá trị của biểu thức `"Java".equals("java")` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`true` vì `equals` so nội dung không xét chữ hoa.'
+            explanation: 'Sai vì so sánh bỏ qua hoa thường là chức năng của `equalsIgnoreCase`, không phải `equals`.'
+          - id: B
+            answer: '`false` vì `equals` chỉ áp dụng cho cùng tham chiếu.'
+            explanation: 'Sai vì `String.equals` so sánh từng đơn vị ký tự bên trong chuỗi bất kể tham chiếu có giống nhau hay không.'
+          - id: C
+            answer: '`true` vì hai String được chuẩn hóa sang chữ thường.'
+            explanation: 'Sai vì `String.equals` so sánh nguyên trạng từng ký tự UTF-16 chứ không tự chuyển chữ thường.'
+          - id: D
+            answer: '`false` vì `equals` phân biệt chữ hoa và chữ thường.'
+            explanation: 'Đúng vì `String.equals` đối chiếu chính xác từng đơn vị `char`, nên `"J"` và `"j"` khác nhau và trả về `false`.'
+        correctAnswerId: D
+      - index: 6
+        question: 'Khi cần chuyển chuỗi thành chữ thường không phụ thuộc locale mặc định của máy, nên dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `s.toUpperCase(Locale.ROOT)` để tạo chữ thường theo chuẩn chung.'
+            explanation: 'Sai vì `toUpperCase` chuyển chuỗi thành chữ HOA chứ không phải chữ thường.'
+          - id: B
+            answer: 'Dùng `s.toLowerCase()` vì nó mặc định ép dùng Locale.ROOT.'
+            explanation: 'Sai vì `s.toLowerCase()` không tham số thực tế gọi `toLowerCase(Locale.getDefault())`, có thể sai khác ở một số locale như tiếng Thổ Nhĩ Kỳ (`I` -> `ı`).'
+          - id: C
+            answer: 'Dùng `s.toLowerCase(Locale.getDefault())` để loại bỏ ảnh hưởng locale.'
+            explanation: 'Sai vì truyền `Locale.getDefault()` vẫn phụ thuộc vào cấu hình locale mặc định của máy chạy JVM.'
+          - id: D
+            answer: 'Dùng `s.toLowerCase(Locale.ROOT)` để không lệ thuộc locale máy.'
+            explanation: 'Đúng vì `Locale.ROOT` áp dụng quy tắc chuyển đổi chữ hoa/thường trung lập độc lập với ngôn ngữ vùng của hệ thống.'
+        correctAnswerId: D
+  - groupID: 2
+    groupName: 'Biểu diễn Unicode và UTF-16 code point'
+    questions:
+      - index: 0
+        question: 'Với `String s = "😀";`, `s.length()` trả giá trị nào trên Java?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`2` vì emoji ngoài BMP cần hai đơn vị UTF-16.'
+            explanation: 'Đúng vì `String.length()` đếm số đơn vị mã UTF-16 (`char`); emoji `😀` (`U+1F600`) nằm ngoài BMP nên được biểu diễn bằng một cặp surrogate gồm 2 `char`.'
+          - id: B
+            answer: '`1` vì String.length đếm các Unicode code point đầy đủ.'
+            explanation: 'Sai vì `String.length()` đếm UTF-16 code unit; muốn đếm số Unicode code point phải gọi `s.codePointCount(0, s.length())`.'
+          - id: C
+            answer: '`4` vì emoji được mã hóa thành bốn byte UTF-8 thông thường.'
+            explanation: 'Sai vì `length()` không đếm số byte UTF-8 (dù `s.getBytes(UTF_8).length` đúng là `4`).'
+          - id: D
+            answer: '`0` vì emoji không phải ký tự thuộc bảng mã Latin-1.'
+            explanation: 'Sai vì chuỗi `"😀"` không rỗng và được lưu bằng bộ mã hóa UTF-16 (Compact Strings dùng `byte[]` với coder UTF16).'
+        correctAnswerId: A
+      - index: 1
+        question: 'Với `String s = "😀";`, `s.codePointCount(0, s.length())` trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`2` vì phương thức đếm các đơn vị char trong UTF-16.'
+            explanation: 'Sai vì đếm đơn vị `char` UTF-16 là hành vi của `s.length()`, không phải `codePointCount`.'
+          - id: B
+            answer: '`1` vì cặp surrogate biểu diễn một Unicode code point.'
+            explanation: 'Đúng vì `codePointCount(0, s.length())` ghép cặp high-low surrogate của `"😀"` thành 1 Unicode code point duy nhất (`U+1F600`).'
+          - id: C
+            answer: '`0` vì emoji nằm ngoài Basic Multilingual Plane.'
+            explanation: 'Sai vì các ký tự ngoài BMP vẫn là các Unicode code point hợp lệ và được đếm bình thường.'
+          - id: D
+            answer: '`4` vì phương thức đếm số byte UTF-8 của emoji.'
+            explanation: 'Sai vì `codePointCount` đếm số ký tự Unicode logic (code point) chứ không đếm byte UTF-8.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Với `String s = "😀";`, nhận định nào đúng về `s.charAt(0)`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả về `char` high surrogate, không phải toàn bộ emoji.'
+            explanation: 'Đúng vì `charAt(0)` trả về `char` 16-bit đầu tiên (`\uD83D`, phần high surrogate) của cặp surrogate tạo nên emoji `😀`; muốn lấy đủ code point phải dùng `s.codePointAt(0)`.'
+          - id: B
+            answer: 'Trả về `int` mang Unicode code point U+1F600 đầy đủ.'
+            explanation: 'Sai vì phương thức trả về `int` chứa code point đầy đủ là `s.codePointAt(0)`, còn `charAt(0)` trả về kiểu `char` 16-bit.'
+          - id: C
+            answer: 'Trả về `String` chứa một ký tự emoji hoàn chỉnh.'
+            explanation: 'Sai vì `charAt(int)` có kiểu trả về là `char`, không phải `String`.'
+          - id: D
+            answer: 'Trả về byte đầu tiên trong chuỗi mã hóa UTF-8.'
+            explanation: 'Sai vì `String` trong Java API hoạt động theo đơn vị UTF-16 `char`, không trả về byte UTF-8 qua `charAt`.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Với `String s = "😀A";`, giá trị `s.offsetByCodePoints(0, 1)` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`2`, vị trí UTF-16 ngay sau cặp surrogate emoji.'
+            explanation: 'Đúng vì code point đầu tiên là emoji `😀` chiếm 2 đơn vị UTF-16 (chỉ số 0 và 1), nên dịch tiến 1 code point từ vị trí 0 sẽ trỏ tới chỉ số `2` (vị trí của `A`).'
+          - id: B
+            answer: '`4`, là số byte UTF-8 dùng để mã hóa emoji.'
+            explanation: 'Sai vì `offsetByCodePoints` trả về chỉ số theo đơn vị `char` UTF-16 chứ không tính theo byte UTF-8.'
+          - id: C
+            answer: '`1`, là vị trí UTF-16 của low surrogate trong emoji.'
+            explanation: 'Sai vì chỉ số `1` nằm giữa cặp surrogate của emoji chứ chưa đi hết 1 code point.'
+          - id: D
+            answer: '`3`, là tổng số UTF-16 code unit của cả chuỗi.'
+            explanation: 'Sai vì `3` là `s.length()` (sau cả emoji và `''A''`), ứng với `offsetByCodePoints(0, 2)`.'
+        correctAnswerId: A
+  - groupID: 3
+    groupName: 'Cắt chuỗi, tìm kiếm và xử lý khoảng trắng'
+    questions:
+      - index: 0
+        question: 'Với `"ABCDE".substring(1, 3)`, kết quả là chuỗi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`"BCD"` do cả chỉ số bắt đầu và kết thúc đều được lấy.'
+            explanation: 'Sai vì `substring(beginIndex, endIndex)` dùng nửa khoảng `[beginIndex, endIndex)`, không bao gồm ký tự tại `endIndex`.'
+          - id: B
+            answer: '`"AB"` do substring bắt đầu từ ký tự thứ nhất.'
+            explanation: 'Sai vì chỉ số trong Java đánh từ `0`, nên vị trí `1` là `B` chứ không phải `A`.'
+          - id: C
+            answer: '`"CD"` do substring bắt đầu sau chỉ số đầu vào.'
+            explanation: 'Sai vì `beginIndex` là bao gồm (inclusive), nên bắt đầu tại `B` ở vị trí `1`.'
+          - id: D
+            answer: '`"BC"`, lấy từ index 1 nhưng không lấy index 3.'
+            explanation: 'Đúng vì vị trí `1` là `B`, vị trí `2` là `C` và dừng trước vị trí `3` (`D`), tạo ra chuỗi `"BC"` dài `3 - 1 = 2`.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Với `"banana".indexOf("na")`, kết quả là chỉ số nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`1`, vị trí chữ a xuất hiện trước cụm `na` đầu tiên.'
+            explanation: 'Sai vì tại chỉ số `1` là `"an"`, còn `"na"` đầu tiên bắt đầu tại chỉ số `2`.'
+          - id: B
+            answer: '`4`, vị trí bắt đầu của lần xuất hiện `na` cuối cùng.'
+            explanation: 'Sai vì tìm lần xuất hiện cuối cùng (`4`) là hành vi của `lastIndexOf("na")`, còn `indexOf` tìm từ trái sang phải.'
+          - id: C
+            answer: '`2`, vị trí bắt đầu của lần xuất hiện `na` đầu tiên.'
+            explanation: 'Đúng vì trong `"banana"` (`b`=0, `a`=1, `n`=2, `a`=3, `n`=4, `a`=5), chuỗi con `"na"` xuất hiện lần đầu tại chỉ số `2`.'
+          - id: D
+            answer: '`-1`, vì String.indexOf chỉ nhận một ký tự char.'
+            explanation: 'Sai vì `String.indexOf` có overload nhận `String` để tìm chuỗi con bình thường.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Với `"banana".lastIndexOf("na")`, kết quả là chỉ số nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`5`, nơi ký tự cuối của chuỗi banana nằm.'
+            explanation: 'Sai vì vị trí `5` là chữ `a` cuối cùng, còn cụm `"na"` dài 2 ký tự bắt đầu từ vị trí `4`.'
+          - id: B
+            answer: '`2`, nơi cụm `na` xuất hiện đầu tiên trong chuỗi.'
+            explanation: 'Sai vì `2` là kết quả của `indexOf("na")`, còn `lastIndexOf` tìm từ cuối về đầu.'
+          - id: C
+            answer: '`-1`, do lastIndexOf chỉ hỗ trợ một ký tự char.'
+            explanation: 'Sai vì `lastIndexOf` có overload `lastIndexOf(String)` hỗ trợ tìm chuỗi con.'
+          - id: D
+            answer: '`4`, vị trí bắt đầu của cụm `na` cuối cùng.'
+            explanation: 'Đúng vì `lastIndexOf("na")` tìm lần xuất hiện cuối cùng của `"na"` trong `"banana"`, bắt đầu tại chỉ số `4`.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Kết quả của `"hello".contains("He")` trong Java là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`true` vì chuỗi con được chuẩn hóa thành chữ thường.'
+            explanation: 'Sai vì `String.contains` không chuẩn hóa hoa/thường trước khi tìm kiếm.'
+          - id: B
+            answer: '`false` vì contains chỉ tìm được chuỗi có cùng độ dài.'
+            explanation: 'Sai vì `contains` tìm chuỗi con có độ dài nhỏ hơn hoặc bằng chuỗi gốc; lý do trả về `false` ở đây là khác chữ hoa `H`.'
+          - id: C
+            answer: '`true` vì contains bỏ qua sự khác nhau về chữ hoa thường.'
+            explanation: 'Sai vì `contains` gọi nội bộ `indexOf(...) > -1` nên luôn phân biệt chữ hoa và chữ thường.'
+          - id: D
+            answer: '`false` vì contains phân biệt hoa và thường.'
+            explanation: 'Đúng vì `"hello"` không chứa chuỗi con `"He"` khớp chính xác hoa/thường nên `contains` trả về `false`.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Kết quả của `"\u2003hi\u2003".strip()` là gì, với `\u2003` là EM SPACE?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`"hi"` vì strip loại bỏ Unicode whitespace ở hai đầu.'
+            explanation: 'Đúng vì từ Java 11, `String.strip()` dùng `Character.isWhitespace(int)` nên loại bỏ được cả các khoảng trắng Unicode như EM SPACE (`\u2003`), khác với `trim()` chỉ cắt mã `<= \u0020`.'
+          - id: B
+            answer: '`"hi\u2003"` vì strip chỉ xử lý whitespace phía trước.'
+            explanation: 'Sai vì cắt chỉ khoảng trắng đầu là hành vi của `stripLeading()`, còn `strip()` cắt cả hai đầu.'
+          - id: C
+            answer: '`"\u2003hi"` vì strip không bỏ whitespace phía trước.'
+            explanation: 'Sai vì cắt chỉ khoảng trắng cuối là hành vi của `stripTrailing()`, còn `strip()` cắt cả hai đầu.'
+          - id: D
+            answer: '`"\u2003hi\u2003"` vì strip giữ lại khoảng EM SPACE.'
+            explanation: 'Sai vì giữ nguyên `\u2003` là hạn chế của `trim()`, không phải `strip()`.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Với `String s = " \t ";`, biểu thức `s.isBlank()` có kết quả nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`true` vì isBlank tự gọi trim rồi xóa nội dung String gốc.'
+            explanation: 'Sai vì `String` bất biến nên `isBlank()` không hề thay đổi nội dung của `s`, và `isBlank()` kiểm tra theo `Character.isWhitespace` chứ không gọi `trim()`.'
+          - id: B
+            answer: '`false` vì tab ngăn isBlank xem s là toàn khoảng trắng.'
+            explanation: 'Sai vì ký tự tab (`\t`) được `Character.isWhitespace` công nhận là khoảng trắng.'
+          - id: C
+            answer: '`true` vì khoảng trắng và tab đều là whitespace ở đây.'
+            explanation: 'Đúng vì từ Java 11, `isBlank()` trả về `true` nếu chuỗi rỗng hoặc chỉ toàn ký tự Unicode whitespace (bao gồm dấu cách và `\t`).'
+          - id: D
+            answer: '`false` vì isBlank chỉ đúng với String có length bằng 0.'
+            explanation: 'Sai vì điều kiện `length() == 0` là của `isEmpty()`, còn `isBlank()` chấp nhận cả chuỗi chỉ chứa khoảng trắng.'
+        correctAnswerId: C
+  - groupID: 4
+    groupName: 'StringBuilder, nối chuỗi và định dạng văn bản'
+    questions:
+      - index: 0
+        question: 'Khi nối nhiều mảnh văn bản trong vòng lặp một luồng, `StringBuilder` có ưu điểm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`append` thay đổi builder, tránh tạo String mới mỗi lượt.'
+            explanation: 'Đúng vì `StringBuilder` dùng mảng đệm nội bộ có thể thay đổi (mutable), giúp nối chuỗi theo chi phí tiệm cận O(n) thay vì cấp phát lại chuỗi O(n^2) như toán tử `+` trong vòng lặp.'
+          - id: B
+            answer: '`append` đồng bộ hóa từng thao tác để nhiều thread cùng ghi.'
+            explanation: 'Sai vì `StringBuilder` không đồng bộ (non-synchronized) để tối ưu hiệu năng đơn luồng; lớp đồng bộ là `StringBuffer`.'
+          - id: C
+            answer: '`append` buộc JVM mã hóa dữ liệu dưới dạng UTF-8 bytes.'
+            explanation: 'Sai vì nội bộ `StringBuilder` (Compact Strings từ Java 9) dùng Latin-1 hoặc UTF-16 tương tự `String`, không dùng UTF-8.'
+          - id: D
+            answer: '`append` tự động intern mọi chuỗi mới tạo trong string pool.'
+            explanation: 'Sai vì `StringBuilder` không tự `intern()` chuỗi nào; ngay cả `toString()` cũng tạo đối tượng `String` thường trên heap.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Điểm khác biệt cơ bản giữa `StringBuilder` và `StringBuffer` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`StringBuffer` immutable nên append trả ra object mới.'
+            explanation: 'Sai vì cả `StringBuffer` và `StringBuilder` đều là lớp mutable kế thừa `AbstractStringBuilder`.'
+          - id: B
+            answer: '`StringBuffer` đồng bộ method; `StringBuilder` thì không.'
+            explanation: 'Đúng vì các phương thức công khai của `StringBuffer` có từ khóa `synchronized` để an toàn luồng (nhưng tốn chi phí khóa), còn `StringBuilder` không đồng bộ nên nhanh hơn trong ngữ cảnh một luồng.'
+          - id: C
+            answer: '`StringBuilder` đồng bộ từng thao tác còn Buffer thì không.'
+            explanation: 'Sai vì mô tả này đảo ngược hoàn toàn giữa hai lớp.'
+          - id: D
+            answer: '`StringBuilder` lưu char, còn Buffer bắt buộc lưu UTF-8.'
+            explanation: 'Sai vì cả hai lớp đều chia sẻ cùng cơ chế lưu trữ nội bộ từ `AbstractStringBuilder`.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Với `StringBuilder b = new StringBuilder("A"); b.append((String) null);`, kết quả b.toString() là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`"A0"` vì null được chuyển sang ký tự số 0 khi nối.'
+            explanation: 'Sai vì `StringBuilder` không chuyển `null` thành ký tự `''0''`.'
+          - id: B
+            answer: '`"A"` vì append(String) bỏ qua đối số có giá trị null.'
+            explanation: 'Sai vì `append(String)` không bỏ qua `null` mà nối thêm chuỗi 4 ký tự `"null"`.'
+          - id: C
+            answer: '`"Anull"` vì append(String) chuyển null thành chữ `null`.'
+            explanation: 'Đúng vì `AbstractStringBuilder.append(String)` gọi `appendNull()` khi tham số là `null`, chèn bốn ký tự `n`, `u`, `l`, `l` nên kết quả là `"Anull"`.'
+          - id: D
+            answer: '`"A"` rồi ném NullPointerException ngay khi gọi append.'
+            explanation: 'Sai vì `append((String) null)` không ném `NullPointerException` (lưu ý chỉ `new StringBuilder((String) null)` mới ném `NullPointerException`, hoặc `append((char[]) null)`).'
+        correctAnswerId: C
+      - index: 3
+        question: 'Với biểu thức `"ha".repeat(3)`, kết quả chuỗi nào là đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`"hhh"` vì repeat chỉ lặp ký tự đầu tiên.'
+            explanation: 'Sai vì `String.repeat(int count)` lặp toàn bộ nội dung của chuỗi nhận, không chỉ ký tự đầu.'
+          - id: B
+            answer: '`"hahaha"` vì nội dung ha được lặp lại ba lần.'
+            explanation: 'Đúng vì từ Java 11, `"ha".repeat(3)` tạo chuỗi mới ghép chuỗi `"ha"` liên tiếp đúng 3 lần thành `"hahaha"`.'
+          - id: C
+            answer: '`"haha"` vì repeat tính tổng số chuỗi bằng 3 gồm gốc.'
+            explanation: 'Sai vì `count` trong `repeat(count)` là số lần lặp tổng cộng của chuỗi (`3` lần `"ha"`), không phải lặp thêm `count - 1` lần.'
+          - id: D
+            answer: '`"ha3"` vì repeat ghép đối số vào cuối String.'
+            explanation: 'Sai vì `repeat` không chuyển số `3` thành chuỗi để nối vào cuối.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Kết quả của `String.join("|", "red", "blue")` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`"red,blue"` vì join dùng dấu phẩy khi các phần tử là String.'
+            explanation: 'Sai vì `String.join` luôn dùng đúng delimiter truyền ở tham số đầu (`"|"`), không đổi thành dấu phẩy.'
+          - id: B
+            answer: '`"redblue|"` vì delimiter được nối vào sau phần tử cuối.'
+            explanation: 'Sai vì dấu phân tách chỉ chèn ở giữa các phần tử chứ không gắn sau phần tử cuối.'
+          - id: C
+            answer: '`"|red|blue|"` vì delimiter được thêm cả đầu lẫn cuối.'
+            explanation: 'Sai vì `String.join` không đặt tiền tố hay hậu tố (muốn có prefix/suffix phải dùng `StringJoiner`).'
+          - id: D
+            answer: '`"red|blue"` vì ký tự phân tách đặt giữa hai phần tử.'
+            explanation: 'Đúng vì `String.join(delimiter, elements...)` chèn `"|"` vào giữa `"red"` và `"blue"`, trả về `"red|blue"`.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Với `String.format(Locale.US, "%.2f", 1.5)`, kết quả là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`"1,50"` vì formatter dùng dấu phẩy theo Locale.US.'
+            explanation: 'Sai vì `Locale.US` dùng dấu chấm `.` làm dấu thập phân (dấu phẩy `,` dùng ở một số locale châu Âu như `Locale.FRANCE` hoặc `vi-VN`).'
+          - id: B
+            answer: '`"1.5"` vì định dạng %.2f không thêm chữ số 0.'
+            explanation: 'Sai vì bộ định dạng `%.2f` bắt buộc hiển thị đúng 2 chữ số sau dấu thập phân bằng cách đệm thêm số `0`.'
+          - id: C
+            answer: '`"1.50"` vì %.2f in hai số lẻ theo Locale.US.'
+            explanation: 'Đúng vì `Locale.US` dùng dấu chấm thập phân và `%.2f` định dạng số thực với chính xác 2 chữ số phần thập phân nên kết quả là `"1.50"`.'
+          - id: D
+            answer: '`"1.500"` vì %.2f làm tròn đến ba chữ số thập phân.'
+            explanation: 'Sai vì `.2` chỉ định 2 chữ số sau dấu thập phân, không phải 3.'
+        correctAnswerId: C
+  - groupID: 5
+    groupName: 'Regex, tách chuỗi, UTF-8 và chuẩn hóa Unicode'
+    questions:
+      - index: 0
+        question: 'Trong `"a.b".replace(".", "-")`, dấu chấm được hiểu như thế nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Regex wildcard, nên kết quả là `"---"`.'
+            explanation: 'Sai vì đó là hành vi của `replaceAll(".", "-")`, không phải `replace(".", "-")`.'
+          - id: B
+            answer: 'Chuỗi literal `"."`, nên kết quả là `"a-b"`.'
+            explanation: 'Đúng vì `String.replace(CharSequence, CharSequence)` thay thế mọi lần xuất hiện của chuỗi văn bản thuần `"."` bằng `"-"`, không biên dịch biểu thức chính quy.'
+          - id: C
+            answer: 'Regex chỉ định mọi dấu cách, nên kết quả là `"a.b"`.'
+            explanation: 'Sai vì `replace` không dùng regex và dấu chấm trong regex cũng khớp mọi ký tự (trừ xuống dòng mặc định) chứ không chỉ dấu cách.'
+          - id: D
+            answer: 'Regex chỉ định cuối dòng, nên chuỗi vẫn là `"a.b"`.'
+            explanation: 'Sai vì ký tự cuối dòng trong regex là `$` chứ không phải `.`, và `replace` không diễn giải regex.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Với `"a.b".replaceAll(".", "-")`, kết quả nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`"---"` vì dấu chấm regex match từng ký tự.'
+            explanation: 'Đúng vì `replaceAll` nhận tham số đầu là regex; ký tự `.` là wildcard khớp lần lượt cả 3 ký tự `a`, `.`, `b` nên kết quả là `"---"`.'
+          - id: B
+            answer: '`"a.b"` vì replaceAll chỉ tìm ở cuối chuỗi.'
+            explanation: 'Sai vì `replaceAll` tìm và thay thế tất cả các vị trí khớp xuyên suốt toàn bộ chuỗi.'
+          - id: C
+            answer: '`"a-b"` vì replaceAll xem dấu chấm là literal.'
+            explanation: 'Sai vì muốn thay dấu chấm literal bằng `replaceAll` phải thoát ký tự thành `"\\."` hoặc dùng `replace(".", "-")`.'
+          - id: D
+            answer: '`"-"` vì replaceAll chỉ thay match đầu tiên.'
+            explanation: 'Sai vì ngay cả `replaceFirst(".", "-")` cũng chỉ thay ký tự đầu thành `"-.b"`, còn `replaceAll` thay toàn bộ từng ký tự khớp thành `"---"`.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Với `"abc123".matches("\\d+")`, kết quả là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`true` vì regex chỉ cần xuất hiện một đoạn chứa số.'
+            explanation: 'Sai vì tìm đoạn con khớp ở bất kỳ vị trí nào là hành vi của `Matcher.find()`, không phải `String.matches()`.'
+          - id: B
+            answer: '`false` vì matches đòi regex khớp toàn bộ chuỗi.'
+            explanation: 'Đúng vì `String.matches(regex)` yêu cầu toàn bộ chuỗi từ đầu đến cuối phải khớp với mẫu `\\d+`; chuỗi `"abc123"` có chữ cái nên trả về `false`.'
+          - id: C
+            answer: '`true` vì matches tự bỏ phần chữ cái trước các số.'
+            explanation: 'Sai vì `matches` không cắt bỏ tiền tố nào mà kiểm tra toàn bộ chuỗi.'
+          - id: D
+            answer: '`false` vì \d chỉ khớp một chữ số và không có +.'
+            explanation: 'Sai vì mẫu trong câu hỏi đúng là có lượng từ `+` (`\\d+`), lý do trả về `false` là vì `"abc"` không phải chữ số.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Với `Pattern.compile("\\d+").matcher("a12b").find()`, kết quả là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`false` vì find cũng cần khớp hết chuỗi nguồn.'
+            explanation: 'Sai vì khớp toàn bộ chuỗi là yêu cầu của `matcher.matches()`, còn `matcher.find()` tìm chuỗi con khớp bên trong chuỗi nguồn.'
+          - id: B
+            answer: '`false` vì matcher chỉ khớp ở đầu chuỗi nguồn.'
+            explanation: 'Sai vì chỉ khớp bắt buộc từ đầu chuỗi là hành vi của `matcher.lookingAt()`, không phải `find()`.'
+          - id: C
+            answer: '`true` vì find khớp đoạn `12` trong chuỗi.'
+            explanation: 'Đúng vì `Matcher.find()` quét tìm chuỗi con tiếp theo khớp với `\\d+`, tìm thấy `"12"` trong `"a12b"` và trả về `true`.'
+          - id: D
+            answer: '`true` vì regex \d+ khớp cả chữ cái a và b.'
+            explanation: 'Sai vì `\\d+` chỉ khớp các chữ số (`0-9`), không khớp chữ cái `a` và `b`.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Với `"a,b,".split(",")`, kích thước mảng nhận được là bao nhiêu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`1` vì split trả toàn bộ chuỗi trước dấu phẩy đầu.'
+            explanation: 'Sai vì `split(",")` tách tại mọi dấu phẩy thành `"a"` và `"b"` (chỉ khi truyền `limit = 1` mới trả mảng 1 phần tử).'
+          - id: B
+            answer: '`3` vì split mặc định giữ cả phần tử rỗng cuối.'
+            explanation: 'Sai vì giữ các chuỗi rỗng ở cuối mảng chỉ xảy ra khi truyền `limit < 0`, ví dụ `split(",", -1)`.'
+          - id: C
+            answer: '`4` vì mỗi dấu phẩy tạo thêm hai phần tử rỗng.'
+            explanation: 'Sai vì với chuỗi `"a,b,"` chỉ có tối đa 3 phần: `"a"`, `"b"` và `""`.'
+          - id: D
+            answer: '`2` vì split mặc định loại các chuỗi rỗng ở cuối.'
+            explanation: 'Đúng vì `split(regex)` tương đương `split(regex, 0)`, tự động cắt bỏ các chuỗi rỗng ở cuối mảng kết quả nên chỉ còn `["a", "b"]` có độ dài `2`.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Với `"a,b,".split(",", -1)`, kích thước mảng là bao nhiêu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`4` vì limit âm tách thêm phần tử trước dấu đầu.'
+            explanation: 'Sai vì không có dấu phẩy ở đầu chuỗi nên mảng chỉ có 3 phần tử `["a", "b", ""]`.'
+          - id: B
+            answer: '`3` vì limit âm giúp giữ phần tử rỗng ở cuối.'
+            explanation: 'Đúng vì tham số `limit = -1` áp dụng mẫu tách nhiều lần nhất có thể và giữ nguyên mọi chuỗi rỗng ở cuối mảng, cho kết quả `["a", "b", ""]` có kích thước `3`.'
+          - id: C
+            answer: '`2` vì limit âm vẫn bỏ phần tử rỗng cuối.'
+            explanation: 'Sai vì bỏ chuỗi rỗng ở cuối chỉ xảy ra khi `limit == 0`.'
+          - id: D
+            answer: '`1` vì limit âm chỉ trả phần tử đầu tiên.'
+            explanation: 'Sai vì trả về mảng 1 phần tử không tách là khi `limit == 1`.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Để tìm một chuỗi do người dùng nhập như văn bản literal trong regex, nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `Pattern.compile(input)` vì mặc định không xử lý regex.'
+            explanation: 'Sai vì `Pattern.compile(input)` biên dịch `input` thành regex, nên các ký tự như `.`, `*`, `+`, `[` trong `input` vẫn mang nghĩa đặc biệt hoặc gây `PatternSyntaxException`.'
+          - id: B
+            answer: 'Dùng `input.toLowerCase()` để biến regex thành literal.'
+            explanation: 'Sai vì chuyển chữ thường không làm mất ý nghĩa đặc biệt của các metacharacter regex.'
+          - id: C
+            answer: 'Dùng `Pattern.quote(input)` để thoát các metacharacter.'
+            explanation: 'Đúng vì `Pattern.quote(input)` bọc chuỗi bằng `\Q...\E` (kèm xử lý an toàn nếu có `\E` bên trong), bảo đảm mọi ký tự đặc biệt đều được khớp như văn bản literal.'
+          - id: D
+            answer: 'Dùng `input.trim()` để xóa mọi metacharacter của regex.'
+            explanation: 'Sai vì `trim()` chỉ xóa khoảng trắng ở hai đầu chuỗi chứ không xử lý ký tự đặc biệt regex.'
+        correctAnswerId: C
+      - index: 7
+        question: 'Với `"é".getBytes(StandardCharsets.UTF_8).length`, kết quả nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`3` vì mọi ký tự có dấu cần ba byte UTF-8.'
+            explanation: 'Sai vì các code point từ `U+0800` đến `U+FFFF` (như nhiều chữ Việt có dấu kép hoặc chữ CJK) mới cần 3 byte UTF-8, còn `é` (`U+00E9`) nằm trong vùng `U+0080..U+07FF`.'
+          - id: B
+            answer: '`2` vì U+00E9 được mã hóa thành hai byte UTF-8.'
+            explanation: 'Đúng vì ký tự `é` có mã điểm `U+00E9` (nằm trong khoảng `U+0080` đến `U+07FF`) nên UTF-8 mã hóa thành đúng 2 byte (`0xC3 0xA9`).'
+          - id: C
+            answer: '`1` vì UTF-8 luôn dùng một byte cho mỗi Java char.'
+            explanation: 'Sai vì UTF-8 chỉ dùng 1 byte cho dải ASCII (`U+0000..U+007F`), còn các ký tự ngoài ASCII cần từ 2 đến 4 byte.'
+          - id: D
+            answer: '`4` vì Java String mặc định dùng UTF-32 khi mã hóa.'
+            explanation: 'Sai vì `getBytes(StandardCharsets.UTF_8)` mã hóa theo UTF-8 chứ không dùng UTF-32.'
+        correctAnswerId: B
+      - index: 8
+        question: 'Hai chuỗi `"é"` và `"e\u0301"` trông giống nhau; cách nào so sánh nội dung chuẩn hơn?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuẩn hóa Unicode bằng NFC trước khi so bằng equals.'
+            explanation: 'Đúng vì `"é"` (`U+00E9`, dạng dựng sẵn) và `"e\u0301"` (`U+0065 U+0301`, dạng tổ hợp) tương đương chính tắc trong Unicode nhưng khác đơn vị `char`; chuẩn hóa bằng `Normalizer.normalize(s, Normalizer.Form.NFC)` đưa cả hai về cùng biểu diễn trước khi gọi `equals`.'
+          - id: B
+            answer: 'Gọi intern lên hai chuỗi vì string pool chuẩn hóa Unicode.'
+            explanation: 'Sai vì `String.intern()` chỉ đối chiếu các chuỗi theo đúng chuỗi `char` UTF-16 chứ không thực hiện chuẩn hóa Unicode.'
+          - id: C
+            answer: 'Chuyển cả hai sang UTF-8 rồi so số byte của hai chuỗi.'
+            explanation: 'Sai vì hai chuỗi khác dạng tổ hợp vẫn có độ dài byte UTF-8 khác nhau (2 byte so với 3 byte) và so độ dài cũng không kiểm tra nội dung.'
+          - id: D
+            answer: 'Gọi equals trực tiếp vì Java tự chuẩn hóa các dấu kết hợp.'
+            explanation: 'Sai vì `String.equals` chỉ so sánh từng code unit thô mà không tự chuẩn hóa Unicode.'
+        correctAnswerId: A

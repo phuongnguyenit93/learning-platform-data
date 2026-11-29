@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan kiểm thử hợp đồng và DSL"
+    questions:
+      - index: 0
+        question: "Mục tiêu của kiểm thử hợp đồng giữa hai dịch vụ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm kích thước heap của consumer khi gọi dịch vụ"
+            explanation: "Sai: Kiểm thử hợp đồng tập trung vào tính tương thích giao tiếp API/thông điệp giữa các dịch vụ chứ không đo mức dùng heap JVM."
+          - id: "B"
+            answer: "Xác minh hành vi request/response mà hai phía đã cam kết"
+            explanation: "Đúng: Contract testing xác minh cả producer và consumer cùng tuân thủ đúng định dạng request/response (hoặc message) đã thỏa thuận, giúp phát hiện breaking change sớm mà không cần dựng toàn bộ hệ thống end-to-end."
+          - id: "C"
+            answer: "Đo throughput HTTP khi tăng số kết nối đồng thời"
+            explanation: "Sai: Đo thông lượng và khả năng chịu tải là mục tiêu của load/performance testing, không phải contract testing."
+          - id: "D"
+            answer: "Đánh giá cách producer tổ chức transaction nội bộ"
+            explanation: "Sai: Hợp đồng chỉ kiểm soát giao diện công khai bên ngoài, không can thiệp vào chi tiết cài đặt transaction nội bộ của producer."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với Spring Cloud Contract, producer cần xác minh điều gì trên build của mình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stub Runner đã dùng hết cổng mạng khả dụng trong CI"
+            explanation: "Sai: Stub Runner chạy ở phía consumer test chứ không phải công cụ xác minh implementation phía producer."
+          - id: "B"
+            answer: "Consumer có thể ghi trực tiếp vào database của producer"
+            explanation: "Sai: Các microservice giao tiếp qua API/message theo hợp đồng chứ không ghi trực tiếp vào database của nhau."
+          - id: "C"
+            answer: "Implementation thực tế đáp ứng những contract đã công bố"
+            explanation: "Đúng: Plugin Spring Cloud Contract trên build của producer tự động sinh các bài test từ file contract và chạy trực tiếp vào controller/message producer thật để chứng minh mã nguồn thực tế khớp với hợp đồng trước khi publish stub."
+          - id: "D"
+            answer: "Controller của producer được gọi trực tiếp từ consumer test"
+            explanation: "Sai: Consumer test sử dụng stub do producer phát hành (qua Stub Runner), không gọi trực tiếp controller thật của producer."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Consumer kiểm thử tích hợp với stub có lợi thế chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế toàn bộ unit test của ứng dụng phía consumer"
+            explanation: "Sai: Stub test kiểm tra lớp tích hợp client/consumer với hợp đồng API, không thay thế unit test cho logic nghiệp vụ nội bộ."
+          - id: "B"
+            answer: "Chứng minh các contract chưa công bố đều tương thích"
+            explanation: "Sai: Stub chỉ phản ánh đúng các hợp đồng đã được định nghĩa và phát hành, không kiểm chứng được các endpoint hay hành vi chưa có trong contract."
+          - id: "C"
+            answer: "Kiểm logic lưu trữ nội bộ của producer trên database thật"
+            explanation: "Sai: Stub là giả lập HTTP/message dựa trên contract, không chạy producer hay database thật."
+          - id: "D"
+            answer: "Kiểm mã gọi API mà không cần chạy producer thực tế"
+            explanation: "Đúng: Consumer dùng Stub Runner chạy stub đã được producer xác minh để test serialization, header, URL và xử lý response của client nhanh, ổn định và độc lập với môi trường/database của producer."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong Groovy DSL của HTTP contract, cặp cấu phần nào mô tả hành vi chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`buildscript` mô tả status và `dependencies` mô tả method"
+            explanation: "Sai: `buildscript` và `dependencies` là cú pháp cấu hình build của Gradle, không phải thành phần mô tả HTTP contract."
+          - id: "B"
+            answer: "`request` mô tả đầu vào và `response` mô tả đầu ra"
+            explanation: "Đúng: Trong `Contract.make { ... }` cho HTTP, khối `request { ... }` quy định điều kiện đầu vào (method, url, headers, body) và khối `response { ... }` quy định kết quả mong đợi (status, headers, body)."
+          - id: "C"
+            answer: "`triggeredBy` mô tả URL và `outputMessage` mô tả status"
+            explanation: "Sai: `triggeredBy` và `outputMessage` là cấu phần của hợp đồng thông điệp bất đồng bộ (messaging contract), không dùng cho HTTP contract."
+          - id: "D"
+            answer: "`baseClass` mô tả HTTP body và `stubRunner` mô tả header"
+            explanation: "Sai: `baseClass` thuộc cấu hình Maven/Gradle plugin cho generated tests, còn `stubRunner` là thành phần chạy stub phía consumer."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Groovy DSL và YAML DSL của Spring Cloud Contract được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Điều khiển thread pool HTTP trong producer lúc khởi động"
+            explanation: "Sai: Thread pool HTTP do cấu hình web server (Tomcat/Netty) quản lý, không định nghĩa bằng Contract DSL."
+          - id: "B"
+            answer: "Biểu diễn hợp đồng hành vi để sinh test và stub tương ứng"
+            explanation: "Đúng: Cả Groovy DSL và YAML DSL đều là ngôn ngữ khai báo hợp đồng đầu vào cho `spring-cloud-contract-verifier` nhằm tự động sinh bộ contract test phía producer và WireMock/message stub cho consumer."
+          - id: "C"
+            answer: "Phân phối schema database cho các worker của consumer"
+            explanation: "Sai: Schema database được quản lý bởi công cụ migration (Flyway/Liquibase), không dùng Contract DSL."
+          - id: "D"
+            answer: "Thay thế controller bằng response cache ở môi trường thật"
+            explanation: "Sai: Contract DSL chỉ phục vụ kiểm thử và sinh stub trong quá trình build/test, không thay thế controller trên production."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Định nghĩa HTTP Contract và Matcher"
+    questions:
+      - index: 0
+        question: "Muốn contract HTTP áp dụng cho `POST /orders`, cần khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "HTTP method POST và đường dẫn `/orders` trong request"
+            explanation: "Đúng: Trong khối `request` của contract, khai báo `method POST()` (hoặc `method: POST`) và `url '/orders'` xác định chính xác endpoint đầu vào cần kiểm thử và khớp stub."
+          - id: "B"
+            answer: "HTTP status 201 và đường dẫn `/orders` trong request"
+            explanation: "Sai: HTTP status (như `201`) là thông tin kết quả trả về thuộc khối `response`, không nằm trong `request`."
+          - id: "C"
+            answer: "HTTP header Location và đường dẫn `/orders` trong response"
+            explanation: "Sai: Đường dẫn đích cần gọi và HTTP method phải được định nghĩa trong `request`, không phải trong `response`."
+          - id: "D"
+            answer: "HTTP method GET và đường dẫn `/orders` trong response"
+            explanation: "Sai: Endpoint yêu cầu phương thức `POST` ở phần `request`, không phải `GET` ở phần `response`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Đối với body JSON đầu vào có mã đơn hàng thay đổi, loại kiểm tra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ kiểm JSON và chỉ đối chiếu HTTP status của producer"
+            explanation: "Sai: Bỏ kiểm tra JSON body sẽ làm mất tác dụng kiểm định cấu trúc dữ liệu mà consumer gửi lên."
+          - id: "B"
+            answer: "Dùng matcher/regex để chấp nhận giá trị theo mẫu hợp lệ"
+            explanation: "Đúng: Sử dụng `byRegex(...)` hoặc matcher tích hợp (như `uuid()`, `nonEmpty()`) ở phía consumer matcher giúp stub chấp nhận các mã đơn hàng hợp lệ khác nhau, đồng thời cung cấp giá trị cụ thể khi sinh test cho producer."
+          - id: "C"
+            answer: "Gán cứng mã đơn hàng vào yêu cầu hợp lệ khi test"
+            explanation: "Sai: Gán cứng một mã cố định khiến consumer test dễ bị lỗi (không khớp stub) mỗi khi tạo dữ liệu test động."
+          - id: "D"
+            answer: "Chỉ so độ dài response mà không kiểm request body"
+            explanation: "Sai: Không kiểm tra request body sẽ không phát hiện được khi consumer gửi sai tên trường hoặc sai định dạng JSON."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Contract mô tả tạo đơn hàng thành công nên kiểm những gì ở response?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên controller và số dòng Java trong service producer"
+            explanation: "Sai: Tên lớp nội bộ hay số dòng code không thuộc giao diện HTTP công khai và không được trả về trong response."
+          - id: "B"
+            answer: "Chiều dài stack trace cùng tên package khi chạy test"
+            explanation: "Sai: Phản hồi thành công không có stack trace và hợp đồng không ràng buộc cấu trúc package Java nội bộ."
+          - id: "C"
+            answer: "HTTP status cùng các trường body/header đã cam kết"
+            explanation: "Đúng: Hợp đồng HTTP ở phần `response` cần khẳng định đúng status (ví dụ 201 Created), các header cần thiết (`Content-Type`, `Location`...) và các trường JSON trong body mà consumer phụ thuộc."
+          - id: "D"
+            answer: "Số kết nối JDBC và dung lượng heap sau mỗi lần gọi"
+            explanation: "Sai: Thông số hạ tầng nội bộ như JDBC pool hay heap không nằm trong hợp đồng HTTP response."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Muốn kiểm trường hợp GET đơn hàng không tồn tại, contract nên mô tả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cấu hình bộ mock database mà không khai báo HTTP"
+            explanation: "Sai: Không khai báo cặp HTTP `request`/`response` thì contract không sinh được test HTTP và không tạo được WireMock mapping."
+          - id: "B"
+            answer: "Chỉ đặt timeout trong Stub Runner mà không nêu response"
+            explanation: "Sai: Đặt timeout không mô tả được kịch bản 404 Not Found và nội dung lỗi mà API trả về."
+          - id: "C"
+            answer: "Request xác định và response lỗi với status phù hợp"
+            explanation: "Đúng: Cần mô tả một `request` rõ ràng cho ID không tồn tại (ví dụ `GET /orders/9999`) và `response` tương ứng với status lỗi (như `404`) cùng cấu trúc body lỗi nếu có, để cả producer và consumer xử lý nhất quán."
+          - id: "D"
+            answer: "Request hợp lệ và response thành công được cache từ trước"
+            explanation: "Sai: Trường hợp không tồn tại phải kỳ vọng response lỗi chứ không phải response thành công được cache."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi API cam kết response JSON, phần header nào nên có trong contract?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Authorization` ghi checksum của response JSON đã trả"
+            explanation: "Sai: `Authorization` là request header dùng để truyền thông tin xác thực của client, không phải response header chứa checksum JSON."
+          - id: "B"
+            answer: "`Accept` chỉ khai báo danh sách profile của producer"
+            explanation: "Sai: `Accept` là request header báo định dạng media type client muốn nhận, không chứa danh sách Spring profile."
+          - id: "C"
+            answer: "`Connection` lưu phiên bản schema database của consumer"
+            explanation: "Sai: `Connection` là header điều khiển kết nối HTTP (keep-alive/close), không lưu phiên bản schema database."
+          - id: "D"
+            answer: "`Content-Type` tương ứng kiểu nội dung JSON được trả"
+            explanation: "Đúng: Khai báo `Content-Type: application/json` trong khối `headers` của `response` đảm bảo producer trả đúng media type và stub trả về đúng header để HTTP client của consumer deserialize JSON."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Một field response chứa timestamp không cố định; cách viết contract nào giảm test giòn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác minh định dạng bằng matcher thay vì thời gian cố định"
+            explanation: "Đúng: Dùng matcher như `isoDateTime()` hoặc `byTimestamp()` / regex kiểm tra đúng định dạng thời gian trong `stubMatchers` / `testMatchers` giúp test phía producer không bị fail vì lệch mili-giây trong khi stub vẫn trả về mẫu hợp lệ."
+          - id: "B"
+            answer: "Cố định timestamp bằng cách đổi thời gian của build agent"
+            explanation: "Sai: Can thiệp đồng hồ hệ điều hành trên CI agent vừa không an toàn vừa gây ảnh hưởng các tiến trình khác và chứng chỉ TLS."
+          - id: "C"
+            answer: "Loại bỏ kiểm response cho các field ngoài timestamp"
+            explanation: "Sai: Bỏ kiểm tra các field khác sẽ làm hợp đồng mất tác dụng xác minh dữ liệu trả về."
+          - id: "D"
+            answer: "Thay timestamp thành tên endpoint để stub dễ trả về hơn"
+            explanation: "Sai: Đổi kiểu/ngữ nghĩa giá trị thành tên endpoint sẽ làm consumer deserialize sai định dạng timestamp thực tế."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi cần kiểm thuộc tính lồng nhau trong request JSON, matcher thường dựa vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên class DTO mà client đã ghi trong application.yml"
+            explanation: "Sai: Contract hoạt động trên cấu trúc JSON qua HTTP, độc lập với tên class DTO nội bộ."
+          - id: "B"
+            answer: "Đường dẫn thư mục Maven tới file contract tạo test"
+            explanation: "Sai: Đường dẫn file contract trên đĩa chỉ dùng để tổ chức test suite, không dùng để truy xuất trường JSON."
+          - id: "C"
+            answer: "Tên bean Spring của controller xử lý request hiện tại"
+            explanation: "Sai: Tên bean Spring không liên quan đến cấu trúc JSON payload."
+          - id: "D"
+            answer: "Đường dẫn JSONPath tới trường cần xác minh trong body"
+            explanation: "Đúng: Trong `bodyMatchers`, Spring Cloud Contract sử dụng biểu thức `jsonPath('$.customer.id', ...)` để trỏ chính xác vào thuộc tính lồng nhau cần áp dụng matcher."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Contract HTTP có query parameter bắt buộc `page`; nên mô tả ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong artifact metadata thay cho HTTP request matcher"
+            explanation: "Sai: Metadata của artifact Maven không tham gia định nghĩa tham số truy vấn của một HTTP endpoint."
+          - id: "B"
+            answer: "Trong phần request với tham số query cần so khớp"
+            explanation: "Đúng: Query parameter là một phần của URL đầu vào, được khai báo trong `request { urlPath(...) { queryParameters { parameter 'page': ... } } }` (hoặc `queryParameters` trong YAML DSL) để test gửi đúng tham số và stub khớp đúng request."
+          - id: "C"
+            answer: "Trong phần response status thay cho điều kiện request"
+            explanation: "Sai: Khối `response` chỉ mô tả kết quả trả về từ server, không nhận query parameter đầu vào."
+          - id: "D"
+            answer: "Trong cấu hình test base class thay cho HTTP request"
+            explanation: "Sai: Base test class chỉ chuẩn bị môi trường chạy test (MockMvc, mock service), không thay thế đặc tả tham số của từng contract."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi contract có authorization header, test tốt nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa access token production vào contract đã commit"
+            explanation: "Sai: Đưa token thật lên Git làm lộ bí mật bảo mật nghiêm trọng và test sẽ hỏng khi token hết hạn."
+          - id: "B"
+            answer: "Bỏ header trong request vì Stub Runner tự cấp token"
+            explanation: "Sai: Stub Runner chỉ đối chiếu điều kiện đã khai báo trong stub mapping, không tự sinh token cho những header bị bỏ qua."
+          - id: "C"
+            answer: "Chỉ kiểm cookie session thay vì header mà API yêu cầu"
+            explanation: "Sai: Nếu API sử dụng `Authorization` header (Bearer token) thì contract phải phản ánh đúng header đó thay vì đổi sang cookie."
+          - id: "D"
+            answer: "Kiểm header hiện diện/đúng mẫu, tránh nhúng token thật"
+            explanation: "Đúng: Dùng giá trị giả lập theo mẫu (như `Bearer ...` kết hợp `matching` regex hoặc header stub) đảm bảo kiểm tra hợp đồng có yêu cầu `Authorization` header mà không làm rò rỉ credential thật."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Vì sao không nên ghi cứng một UUID sinh ngẫu nhiên vào kỳ vọng response?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị biến động khiến test dễ thất bại dù API đúng"
+            explanation: "Đúng: Mỗi lần producer xử lý tạo mới sẽ sinh ra một UUID khác nhau; nếu contract so khớp giá trị cứng thì generated test phía producer sẽ fail mặc dù định dạng UUID hoàn toàn hợp lệ (nên dùng `uuid()` matcher)."
+          - id: "B"
+            answer: "Giá trị biến động làm Maven không xuất bản được stub JAR"
+            explanation: "Sai: Maven vẫn đóng gói stub JAR bình thường nếu file hợp đồng hợp lệ; vấn đề là generated test bị giòn khi so sánh giá trị."
+          - id: "C"
+            answer: "Giá trị biến động khiến producer không thể trả mã HTTP"
+            explanation: "Sai: Producer vẫn trả mã HTTP bình thường, chỉ có bước assertion trên trường UUID bị sai lệch."
+          - id: "D"
+            answer: "Giá trị biến động buộc WireMock đóng cổng sau mỗi lần gọi"
+            explanation: "Sai: WireMock không đóng cổng vì nội dung UUID trong JSON response."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Sinh và chạy Contract Test phía Producer"
+    questions:
+      - index: 0
+        question: "Theo cấu hình mặc định, producer thường đặt các file contract ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trong `.mvn/repository/contracts` bên trong dự án"
+            explanation: "Sai: `.mvn/` dùng cho cấu hình Maven Wrapper chứ không phải thư mục mặc định chứa contract."
+          - id: "B"
+            answer: "Trong `src/test/resources/contracts` của dự án producer"
+            explanation: "Đúng: Theo quy ước mặc định của `spring-cloud-contract-maven-plugin` / Gradle plugin, các file contract Groovy/YAML được đặt trong `src/test/resources/contracts` để plugin tự động quét sinh test và đóng gói stub."
+          - id: "C"
+            answer: "Trong `src/main/java/contracts` của dự án producer"
+            explanation: "Sai: `src/main/java` chứa mã nguồn Java sản phẩm; đặt contract ở đây sẽ đóng gói nhầm vào mã chính và không khớp đường dẫn mặc định của plugin."
+          - id: "D"
+            answer: "Trong `target/classes/contracts` như file Java chính"
+            explanation: "Sai: `target/` là thư mục đầu ra khi build (bị xóa khi `mvn clean`), không phải nơi lưu mã nguồn/contract."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Contract plugin dùng HTTP DSL để tạo loại kiểm thử nào phía producer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test kiểm tính ổn định CPU của từng thread web server"
+            explanation: "Sai: Contract plugin sinh test kiểm tra hành vi chức năng HTTP (request/response), không đo hiệu năng CPU."
+          - id: "B"
+            answer: "Test xác nhận HTTP implementation tuân thủ contract"
+            explanation: "Đúng: Trong pha `generateTests`, plugin chuyển mỗi file contract HTTP thành một test method (thường dùng RestAssured / `RestAssuredMockMvc`) gửi request vào ứng dụng producer và assert status, header, body trả về."
+          - id: "C"
+            answer: "Test xác nhận schema database theo migration mới nhất"
+            explanation: "Sai: Hợp đồng HTTP không trực tiếp kiểm tra cấu trúc bảng hay script migration trong database."
+          - id: "D"
+            answer: "Test thay producer bằng stub không gọi API implementation"
+            explanation: "Sai: Phía producer phải chạy test vào implementation thật của mình (controller/handler), chỉ phía consumer mới dùng stub."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Producer sửa response status từ 200 sang 201 trái contract; tín hiệu nào mong đợi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Generated contract test thất bại vì status không khớp"
+            explanation: "Đúng: Test được sinh ra từ contract đang assert `statusCode == 200`; khi controller thực tế trả `201`, assertion thất bại ngay trên build của producer và ngăn xuất bản stub sai lệch."
+          - id: "B"
+            answer: "Client tự chuyển response về status đã công bố"
+            explanation: "Sai: Generated test kiểm tra trực tiếp phản hồi từ server producer chứ không tự sửa mã trạng thái nhận được."
+          - id: "C"
+            answer: "Contract test chỉ kiểm body nên không phát hiện status"
+            explanation: "Sai: Generated contract test luôn kiểm tra cả HTTP status code bên cạnh headers và body."
+          - id: "D"
+            answer: "Stub Runner tự sửa contract sang status mới của server"
+            explanation: "Sai: Stub Runner không bao giờ tự động chỉnh sửa file contract của producer."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi test sinh ra cần gọi controller trong ngữ cảnh Spring MVC, base test nên chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một artifact stub đã deploy để thay implementation thật"
+            explanation: "Sai: Base test phía producer phải kiểm tra controller thật của producer chứ không dùng stub thay thế chính mình."
+          - id: "B"
+            answer: "Một broker message thay cho các request tới controller"
+            explanation: "Sai: Kiểm thử HTTP controller qua Spring MVC không dùng message broker để chuyển tiếp HTTP request."
+          - id: "C"
+            answer: "MockMvc hoặc môi trường HTTP thích hợp cho generated test"
+            explanation: "Đúng: Lớp base test (cấu hình qua `baseClassForTests` hoặc `packageWithBaseClasses`) thường khởi tạo `RestAssuredMockMvc.standaloneSetup(...)` hoặc `webAppContextSetup(...)` (hoặc server HTTP đầy đủ với `RestAssured`) cùng các mock service cần thiết để generated test thực thi."
+          - id: "D"
+            answer: "Worker thread chạy mỗi contract như một scheduled task"
+            explanation: "Sai: Các test sinh ra chạy như JUnit test thông thường trong pha `test`, không cần chuyển thành scheduled task."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Contract test sinh ra phía producer khác unit test của service chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nó chỉ đánh giá thuật toán tính toán của method private"
+            explanation: "Sai: Contract test gọi qua điểm vào bên ngoài (HTTP endpoint hoặc messaging boundary), không gọi trực tiếp method private."
+          - id: "B"
+            answer: "Nó chỉ đo thời gian kết nối JDBC của service nội bộ"
+            explanation: "Sai: Contract test không tập trung đo kết nối JDBC; ở lớp base test thường thậm chí có thể mock repository/service nếu muốn cô lập tầng API."
+          - id: "C"
+            answer: "Nó xác minh interface được cam kết qua hành vi bên ngoài"
+            explanation: "Đúng: Unit test kiểm tra logic nội tại của từng lớp/hàm, còn generated contract test xác minh ranh giới giao tiếp công khai (route, serialization, status, header, schema/message) đúng như hợp đồng đã chia sẻ với consumer."
+          - id: "D"
+            answer: "Nó chỉ kiểm trường hợp không liên quan tới HTTP contract"
+            explanation: "Sai: Mục đích duy nhất của generated contract test là xác minh chính các kịch bản đã định nghĩa trong contract."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Phát hành Stub và dùng Stub Runner"
+    questions:
+      - index: 0
+        question: "Từ HTTP contract, loại stub nào thường được sinh để dùng cho consumer?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "WireMock mapping mô phỏng request và response theo DSL"
+            explanation: "Đúng: Spring Cloud Contract chuyển các HTTP contract sang tập tin JSON mapping của WireMock (đóng gói vào JAR với classifier `stubs`) để Stub Runner khởi chạy mock HTTP server phía consumer."
+          - id: "B"
+            answer: "Một binary JVM chứa class controller của producer"
+            explanation: "Sai: Stub JAR chỉ chứa các file contract và WireMock JSON mapping, không đóng gói class controller hay code nghiệp vụ của producer."
+          - id: "C"
+            answer: "Một cấu hình Spring Security bật toàn bộ authorization"
+            explanation: "Sai: Stub không chứa cấu hình Spring Security của producer."
+          - id: "D"
+            answer: "Một bản sao đầy đủ của database và business service"
+            explanation: "Sai: Toàn bộ giá trị của stub là tránh phải dựng bản sao nặng nề của database và service producer trong consumer test."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi publish stub của producer dưới dạng Maven artifact, classifier thường dùng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Classifier `tests` để phân biệt artifact stub của service"
+            explanation: "Sai: Classifier `tests` thường dùng cho test-jar thông thường của Maven, không phải quy ước mặc định của Spring Cloud Contract stub."
+          - id: "B"
+            answer: "Classifier `sources` để phân biệt artifact stub của service"
+            explanation: "Sai: Classifier `sources` dùng để đóng gói mã nguồn `.java` phục vụ IDE/tài liệu."
+          - id: "C"
+            answer: "Classifier `stubs` để phân biệt artifact stub của service"
+            explanation: "Đúng: Theo mặc định của `spring-cloud-contract-maven-plugin`, artifact stub được gắn classifier `stubs` (tọa độ `groupId:artifactId:version:stubs`) để Stub Runner tải đúng gói mapping."
+          - id: "D"
+            answer: "Classifier `javadoc` để phân biệt artifact stub của service"
+            explanation: "Sai: Classifier `javadoc` dùng cho tài liệu API HTML chứ không chứa stub WireMock."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao dùng version rõ ràng khi publish stub artifact trong CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer tự phát hiện database schema mà không cần API"
+            explanation: "Sai: Stub artifact chỉ mô tả hợp đồng API/message, không cung cấp database schema."
+          - id: "B"
+            answer: "Producer tự đổi cổng web server theo classifier artifact"
+            explanation: "Sai: Version và classifier dùng để định danh gói thư viện trên repository, không điều chỉnh cổng web server của producer."
+          - id: "C"
+            answer: "Consumer có thể chọn hợp đồng theo đúng phiên bản producer"
+            explanation: "Đúng: Gắn version rõ ràng cho stub artifact (ví dụ theo phiên bản release hoặc commit/build) giúp consumer test kéo đúng phiên bản hợp đồng tương ứng của producer, hỗ trợ truy vết và kiểm tra tương thích ngược."
+          - id: "D"
+            answer: "Producer tự cập nhật các dependency runtime ở consumer"
+            explanation: "Sai: Publish stub là xuất bản artifact kiểm thử lên Maven repository, không tự sửa dependency runtime của consumer."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi consumer test cần mô phỏng producer từ stub artifact, thành phần nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ApplicationRunner thay thế logic HTTP client của consumer"
+            explanation: "Sai: `ApplicationRunner` là callback chạy lúc khởi động ứng dụng Spring Boot, không tải hoặc chạy WireMock stub."
+          - id: "B"
+            answer: "Actuator nạp artifact rồi tự ghi kết quả vào producer"
+            explanation: "Sai: Spring Boot Actuator dùng để quan sát/giám sát ứng dụng, không nạp stub contract artifact."
+          - id: "C"
+            answer: "JobLauncher đọc contract rồi sinh dữ liệu cho database"
+            explanation: "Sai: `JobLauncher` là thành phần chạy job của Spring Batch, không liên quan đến stub artifact."
+          - id: "D"
+            answer: "Stub Runner tải và khởi chạy stub phục vụ HTTP"
+            explanation: "Đúng: Spring Cloud Contract Stub Runner tự động tải stub JAR từ local/remote repository, giải nén các WireMock mapping (hoặc message route) và mở HTTP server giả lập phục vụ consumer test."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Annotation Spring Cloud Contract thường dùng để thiết lập Stub Runner cho test là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`@EnableFeignClients` cấu hình stub server của producer"
+            explanation: "Sai: `@EnableFeignClients` dùng để quét và tạo các HTTP client interface của OpenFeign, không khởi chạy Stub Runner."
+          - id: "B"
+            answer: "`@AutoConfigureStubRunner` cấu hình stub server cho test"
+            explanation: "Đúng: `@AutoConfigureStubRunner(ids = \"group:artifact:+:stubs:port\", stubsMode = ...)` tự động cấu hình và khởi chạy Stub Runner trong ngữ cảnh kiểm thử Spring Boot."
+          - id: "C"
+            answer: "`@AutoConfigureMockMvc` cấu hình stub server của producer"
+            explanation: "Sai: `@AutoConfigureMockMvc` cấu hình `MockMvc` để test controller trong chính ứng dụng hiện tại, không tải stub của producer khác."
+          - id: "D"
+            answer: "`@EnableDiscoveryClient` cấu hình stub server cho test"
+            explanation: "Sai: `@EnableDiscoveryClient` kích hoạt service discovery (Eureka/Consul...), không khởi chạy Stub Runner."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Chế độ Stub Runner nào phù hợp khi artifact stub đã nằm trong local Maven repository?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`StubsMode.LOCAL` đọc stub artifact từ repository máy"
+            explanation: "Đúng: `StubsMode.LOCAL` yêu cầu Stub Runner tìm kiếm và nạp stub JAR trực tiếp từ local Maven repository (`~/.m2/repository`) trên máy mà không cần gọi lên remote repository."
+          - id: "B"
+            answer: "`StubsMode.REMOTE` đọc stub artifact từ repository máy"
+            explanation: "Sai: `StubsMode.REMOTE` được dùng để tải stub artifact từ remote Maven/Artifact repository (như Nexus/Artifactory) qua mạng."
+          - id: "C"
+            answer: "`StubsMode.CLASSPATH` truy cập repository Maven qua mạng"
+            explanation: "Sai: `StubsMode.CLASSPATH` tìm các stub nằm sẵn trên classpath kiểm thử của dự án chứ không tải qua mạng."
+          - id: "D"
+            answer: "`StubsMode.PRODUCER` đọc artifact từ repository máy"
+            explanation: "Sai: `StubsMode` của Spring Cloud Contract không có giá trị enum tên là `PRODUCER` (chỉ có `CLASSPATH`, `LOCAL`, `REMOTE`)."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Nếu CI cần lấy stub artifact từ repository chia sẻ, cấu hình hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng classpath test để thay nội dung artifact trên server"
+            explanation: "Sai: Cách đó chỉ dùng file cục bộ trên classpath, không tận dụng được các bản stub đã publish lên repository dùng chung."
+          - id: "B"
+            answer: "Dùng một mock controller viết tay thay cho stub version"
+            explanation: "Sai: Viết tay mock controller có nguy cơ lệch với contract thật của producer."
+          - id: "C"
+            answer: "Dùng LOCAL và khóa toàn bộ truy cập network ở CI"
+            explanation: "Sai: Trên một CI runner mới hoặc tách biệt giữa repo consumer và producer, local `.m2` thường chưa có sẵn stub JAR của producer nên `LOCAL` sẽ không tìm thấy."
+          - id: "D"
+            answer: "Dùng REMOTE và cấu hình repository artifact truy cập được"
+            explanation: "Đúng: Đặt `stubsMode = StubsMode.REMOTE` kèm `repositoryRoot` (hoặc cấu hình `settings.xml` / repository URL và credential hợp lệ) giúp CI tải đúng phiên bản stub artifact từ repository chia sẻ."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Stub Runner được cấp cổng ngẫu nhiên; consumer test nên tìm cổng như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Suy cổng từ tên contract rồi cộng số phiên bản artifact"
+            explanation: "Sai: Cổng ngẫu nhiên do OS/Stub Runner cấp động lúc chạy để tránh đụng độ, không tính được từ tên contract hay version."
+          - id: "B"
+            answer: "Gắn cứng cổng 8080 trong test ở từng môi trường CI"
+            explanation: "Sai: Gắn cứng cổng 8080 rất dễ xung đột khi ứng dụng test hoặc các job CI khác cùng sử dụng cổng này."
+          - id: "C"
+            answer: "Đọc cổng quản trị từ JobRepository của producer đang chạy"
+            explanation: "Sai: `JobRepository` thuộc Spring Batch và producer thật cũng không chạy trong consumer stub test."
+          - id: "D"
+            answer: "Tra cổng của stub đang chạy qua API/đăng ký Stub Runner"
+            explanation: "Đúng: Có thể tiêm `@StubRunnerPort(\"artifactId\")` hoặc dùng `StubFinder.findStubUrl(...)` (hoặc tích hợp Service Discovery của Stub Runner) để lấy đúng URL/cổng động của stub server vừa khởi chạy."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Trong consumer test, stub HTTP chứng minh chắc chắn điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client xử lý các hành vi được mô phỏng từ contract"
+            explanation: "Đúng: Stub HTTP xác minh rằng HTTP client của consumer gửi đúng request (method, path, header, body) khớp với hợp đồng và parse/xử lý đúng các response (thành công lẫn lỗi) như stub mô phỏng."
+          - id: "B"
+            answer: "Producer đang triển khai chính xác từng endpoint trên production"
+            explanation: "Sai: Trạng thái triển khai thực tế trên môi trường production nằm ngoài phạm vi của stub test; bản thân producer phải chạy contract test và quy trình triển khai riêng."
+          - id: "C"
+            answer: "Hệ thống database producer đang giữ dữ liệu nhất quán"
+            explanation: "Sai: Stub chỉ giả lập lớp HTTP theo hợp đồng, không kết nối hay kiểm tra database của producer."
+          - id: "D"
+            answer: "Mạng thật giữa hai dịch vụ không có lỗi trong production"
+            explanation: "Sai: Stub chạy cục bộ trong tiến trình test nên không kiểm chứng được hạ tầng mạng, DNS, firewall hay TLS trên production."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Nếu consumer gọi URL không có mapping trong HTTP stub, nên kiểm gì trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên branch Git được checkout khi client code biên dịch"
+            explanation: "Sai: Tên branch Git không ảnh hưởng trực tiếp tới việc WireMock so khớp HTTP request (trừ khi kéo nhầm version stub)."
+          - id: "B"
+            answer: "Số thread dành cho message listener của service consumer"
+            explanation: "Sai: Thread của message listener không liên quan đến việc WireMock HTTP stub không khớp URL/request."
+          - id: "C"
+            answer: "Method, path, body và header so với mapping được phát hành"
+            explanation: "Đúng: Khi WireMock trả 404 \"Request was not matched\", nguyên nhân phổ biến nhất là request thực tế của client bị lệch ở HTTP method, URL path/query params, header (`Content-Type`, `Accept`) hoặc cấu trúc JSON body so với file mapping trong stub."
+          - id: "D"
+            answer: "Thứ tự các migration của database bên phía producer"
+            explanation: "Sai: HTTP stub không chạy database migration nên sự cố không khớp mapping phải đối chiếu từ thông số HTTP request."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Hợp đồng thông điệp bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Đối với contract thông điệp bất đồng bộ, DSL có thể khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình servlet filter để ánh xạ message sang HTTP"
+            explanation: "Sai: Hợp đồng messaging mô tả thông điệp qua broker/kênh truyền, không cấu hình servlet filter HTTP."
+          - id: "B"
+            answer: "Đường dẫn GET đóng vai trò destination của message"
+            explanation: "Sai: Destination của message là tên topic/queue/channel (qua `sentTo(...)`), không phải HTTP GET path."
+          - id: "C"
+            answer: "Điều kiện kích hoạt và message đầu ra được kỳ vọng"
+            explanation: "Đúng: Trong messaging contract DSL, ta khai báo khối `input` (ví dụ `triggeredBy` chỉ tên hàm kích hoạt trên producer hoặc `messageFrom`) và `outputMessage` (gồm `sentTo`, `headers`, `body`) để kiểm tra sự kiện phát đi."
+          - id: "D"
+            answer: "JDBC transaction của consumer dùng khi đọc endpoint"
+            explanation: "Sai: Contract bất đồng bộ không quy định chi tiết cài đặt JDBC transaction nội bộ phía consumer."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Trong message contract, `triggeredBy` thường mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Địa chỉ URL của consumer dùng để gọi HTTP producer"
+            explanation: "Sai: `triggeredBy` không phải URL HTTP; nó chỉ tên phương thức Java trong base test phía producer."
+          - id: "B"
+            answer: "Phương thức deserialize dữ liệu ở consumer runtime"
+            explanation: "Sai: `triggeredBy` dùng ở phía producer để sinh lời gọi kích hoạt phát event, không phải hàm deserialize ở consumer."
+          - id: "C"
+            answer: "Artifact classifier dùng để đóng gói stub lên Maven"
+            explanation: "Sai: Classifier đóng gói stub là cấu hình plugin build (mặc định `stubs`), không phải `triggeredBy`."
+          - id: "D"
+            answer: "Thao tác phía producer kích hoạt phát một message"
+            explanation: "Đúng: Trong khối `input`, `triggeredBy('emitOrderCreated()')` chỉ định tên phương thức trên base test class của producer sẽ được generated test gọi để kích hoạt việc gửi message cần kiểm tra."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong message contract, `sentTo` thường xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đích nhận thông điệp trong output message"
+            explanation: "Đúng: Trong khối `outputMessage`, `sentTo('orders.topic')` xác định tên kênh/topic/exchange/destination mà producer phải gửi thông điệp tới và consumer stub sẽ lắng nghe theo nhãn đó."
+          - id: "B"
+            answer: "Tên base class của generated test phía producer"
+            explanation: "Sai: Tên base class được cấu hình trong Maven/Gradle plugin (`baseClassForTests`), không phải qua `sentTo`."
+          - id: "C"
+            answer: "Tên dependency được Stub Runner tải từ Maven"
+            explanation: "Sai: Stub Runner tải artifact theo tọa độ `ids` (`groupId:artifactId:version:classifier`), không phải trường `sentTo` trong contract."
+          - id: "D"
+            answer: "Port HTTP mà producer dùng cho REST endpoint"
+            explanation: "Sai: `sentTo` dùng cho destination của message bất đồng bộ, không liên quan đến cổng HTTP."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi producer phát event, hợp đồng message nên kiểm thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Destination, header và body đã thỏa thuận giữa hai phía"
+            explanation: "Đúng: Hai dịch vụ giao tiếp qua event chỉ phụ thuộc vào tên destination (`sentTo`), các metadata `headers` (như `contentType`, `eventType`, `correlationId`) và cấu trúc `body` của thông điệp."
+          - id: "B"
+            answer: "Tên package Java chứa method xử lý message nội bộ"
+            explanation: "Sai: Package Java nội bộ là chi tiết triển khai riêng của từng dịch vụ, không đưa vào hợp đồng message."
+          - id: "C"
+            answer: "Thông số connection pool của database phía consumer"
+            explanation: "Sai: Cấu hình pool database phía consumer hoàn toàn độc lập với hợp đồng sự kiện."
+          - id: "D"
+            answer: "Đường dẫn servlet context của HTTP producer service"
+            explanation: "Sai: Servlet context path thuộc tầng HTTP web chứ không phải thông tin của message contract."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để kiểm message thật được phát từ producer, test sinh ra cần tích hợp với gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bean `ViewResolver` của ứng dụng Spring MVC hiện tại"
+            explanation: "Sai: `ViewResolver` dùng để render view HTML trong Spring MVC, không xử lý message bất đồng bộ."
+          - id: "B"
+            answer: "JPA schema migrator chạy trước consumer HTTP test"
+            explanation: "Sai: Schema migrator phục vụ database, không giúp thu và xác minh thông điệp phát từ producer."
+          - id: "C"
+            answer: "Web server Stub Runner thay producer message thật"
+            explanation: "Sai: Phía producer test cần xác minh thông điệp do chính producer phát ra, không dùng web server Stub Runner thay thế."
+          - id: "D"
+            answer: "Cơ chế test message verifier/broker adapter phù hợp"
+            explanation: "Đúng: Kết hợp `@AutoConfigureMessageVerifier` và `ContractVerifierMessaging` (cùng tích hợp tương ứng cho Spring Integration, Spring Cloud Stream, RabbitMQ hoặc Kafka) cho phép generated test thu nhận và kiểm tra message thực sự được producer gửi đi."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Tích hợp CI và tương thích API"
+    questions:
+      - index: 0
+        question: "Producer thêm một field bắt buộc vào request khiến consumer cũ không gửi được; điều gì cần đánh giá?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định dạng version Git của release pipeline producer"
+            explanation: "Sai: Định dạng tên/version trong Git không giải quyết được vấn đề phá vỡ hợp đồng API đối với các consumer đang chạy."
+          - id: "B"
+            answer: "Thứ tự các message listener trong consumer test"
+            explanation: "Sai: Đây là thay đổi phá vỡ tương thích ngược của request HTTP/API, không liên quan đến thứ tự message listener."
+          - id: "C"
+            answer: "Thông số heap của Stub Runner khi tải artifact version cũ"
+            explanation: "Sai: Thay đổi yêu cầu dữ liệu đầu vào là lỗi tương thích hợp đồng API chứ không phải vấn đề bộ nhớ heap của Stub Runner."
+          - id: "D"
+            answer: "Khả năng tương thích với các contract consumer đang dùng"
+            explanation: "Đúng: Thêm trường bắt buộc mới vào request là một breaking change vì các consumer hiện hữu chưa gửi trường đó sẽ bị từ chối; cần đối chiếu với các contract đang dùng để giữ tương thích ngược (như đặt mặc định/optional) hoặc versioning API."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Với API có response lỗi nghiệp vụ 422, nên đưa vào contract như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cấu hình HTTP timeout mà không ghi status lỗi"
+            explanation: "Sai: Timeout không mô tả được phản hồi nghiệp vụ HTTP 422 Unprocessable Entity."
+          - id: "B"
+            answer: "Chỉ đưa response thành công vào contract để test ổn định"
+            explanation: "Sai: Bỏ qua các ca lỗi khiến consumer không thể kiểm chứng logic bắt ngoại lệ và đọc mã lỗi nghiệp vụ từ stub."
+          - id: "C"
+            answer: "Mô tả request lỗi và kỳ vọng status/body 422 tương ứng"
+            explanation: "Đúng: Định nghĩa riêng một contract (với request kích hoạt lỗi nghiệp vụ cụ thể và response `status 422` kèm body lỗi cam kết) giúp bảo đảm producer trả đúng định dạng lỗi và consumer xử lý được kịch bản thất bại qua stub."
+          - id: "D"
+            answer: "Để consumer tự đoán body lỗi từ annotation controller"
+            explanation: "Sai: Consumer không truy cập mã nguồn controller của producer và hợp đồng phải khai báo tường minh định dạng lỗi."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong pipeline CI, thứ tự nào giúp phát hiện API breaking change trước khi phát hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Producer publish artifact rồi bỏ qua kiểm thử contract"
+            explanation: "Sai: Nếu bỏ qua chạy contract test trước khi publish, stub phát hành có thể không khớp với code thật của producer."
+          - id: "B"
+            answer: "Producer chạy generated tests rồi publish versioned stubs"
+            explanation: "Đúng: Producer build phải chạy toàn bộ generated contract tests (xác nhận implementation khớp contract) trước khi đóng gói và publish stub có gắn version lên repository để các consumer pipeline kiểm thử theo."
+          - id: "C"
+            answer: "Consumer đổi contract trong cache và bỏ bước test producer"
+            explanation: "Sai: Consumer tự sửa stub cục bộ và bỏ qua kiểm tra phía producer sẽ làm mất sự đồng bộ giữa hai dịch vụ."
+          - id: "D"
+            answer: "Producer triển khai production trước rồi cập nhật stub từ log"
+            explanation: "Sai: Đưa lên production trước mới phát hiện lệch API sẽ gây sự cố trực tiếp cho người dùng; mục tiêu của CI contract testing là chặn lỗi trước khi release."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Consumer dùng một stub version mới chưa được kiểm trên producer; rủi ro chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stub có thể mô tả hành vi mà implementation chưa đáp ứng"
+            explanation: "Đúng: Nếu stub được tạo từ contract chưa vượt qua generated test trên mã nguồn producer (hoặc viết tay không qua verify), consumer test vẫn pass với stub nhưng khi tích hợp với producer thật sẽ gặp lỗi sai API."
+          - id: "B"
+            answer: "Stub có thể tự mở các port khác với cấu hình CI"
+            explanation: "Sai: Cơ chế cấp cổng của Stub Runner không liên quan đến việc contract đã được producer xác minh hay chưa."
+          - id: "C"
+            answer: "Stub có thể xóa version cũ trong repository Maven"
+            explanation: "Sai: Consumer dùng stub chỉ đọc artifact, không xóa các phiên bản cũ trên Maven repository."
+          - id: "D"
+            answer: "Stub có thể tạo các database migration ngoài ý muốn"
+            explanation: "Sai: Stub chỉ chứa mock mapping HTTP/message, không chạy database migration."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Kết hợp provider contract tests và consumer stub tests mang lại bảo đảm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh giá trạng thái mạng và database production cùng lúc"
+            explanation: "Sai: Cả hai loại test đều chạy trong môi trường build/test cô lập, không kiểm tra hạ tầng mạng hay database production."
+          - id: "B"
+            answer: "Hai phía được kiểm theo cùng contract, nhưng vẫn cần test tích hợp"
+            explanation: "Đúng: Contract testing bảo đảm producer và consumer khớp cùng một hợp đồng giao tiếp (request/response/message), nhưng vẫn cần bổ sung test tích hợp/smoke end-to-end ở mức phù hợp để kiểm chứng hạ tầng thật, cấu hình mạng, bảo mật và luồng nghiệp vụ liên dịch vụ."
+          - id: "C"
+            answer: "Đồng bộ thời điểm deploy hai dịch vụ khi release mới"
+            explanation: "Sai: Ngược lại, một lợi ích lớn của contract testing là giúp hai dịch vụ có thể kiểm chứng tương thích và deploy độc lập thay vì phải khóa thời điểm release cùng lúc."
+          - id: "D"
+            answer: "Xác minh thay đổi chưa được mô tả trong contract hiện tại"
+            explanation: "Sai: Contract test chỉ xác minh những hành vi đã được mô tả trong hợp đồng; thay đổi ngoài contract cần được bổ sung vào contract hoặc kiểm bằng integration test."
+        correctAnswerId: "B"

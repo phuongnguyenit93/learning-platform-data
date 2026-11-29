@@ -1,0 +1,927 @@
+quiz:
+  - groupID: 1
+    groupName: "Khởi tạo Java Agent với premain và agentmain"
+    questions:
+      - index: 0
+        question: "Khi cần chạy Java Agent từ lúc ứng dụng bắt đầu, tùy chọn JVM nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng -classpath:agent.jar để JVM gọi premain sớm"
+            explanation: "Sai vì -classpath (hoặc -cp) chỉ chỉ định đường dẫn nạp class và tài nguyên, JVM không đọc Premain-Class hay gọi premain từ tùy chọn này."
+          - id: B
+            answer: "Dùng -agentlib:agent.jar để đọc manifest Java agent"
+            explanation: "Sai vì -agentlib dùng để nạp native agent (thư viện C/C++ qua JVMTI như .so hoặc .dll), không dùng để nạp Java Agent dạng .jar."
+          - id: C
+            answer: "Dùng -javaagent:agent.jar khi khởi động JVM"
+            explanation: "Đúng vì tùy chọn -javaagent:<jarpath>[=<options>] báo cho JVM nạp Java Agent JAR lúc khởi động và gọi phương thức premain trước main."
+          - id: D
+            answer: "Dùng -Xbootclasspath:agent.jar để gọi agentmain"
+            explanation: "Sai vì -Xbootclasspath chỉ bổ sung đường dẫn vào bootstrap classpath, không kích hoạt Java Agent và cũng không gọi agentmain."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Đối với Java Agent tải lúc startup, thuộc tính manifest nào chỉ ra entry class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Premain-Class khai báo lớp có entrypoint premain"
+            explanation: "Đúng vì đặc tả java.lang.instrument quy định thuộc tính Premain-Class trong META-INF/MANIFEST.MF trỏ tới lớp chứa phương thức premain."
+          - id: B
+            answer: "Main-Class khai báo lớp sẽ xử lý ClassFileTransformer"
+            explanation: "Sai vì Main-Class chỉ định lớp có hàm main khi chạy JAR thực thi qua java -jar, không phải entrypoint của Java Agent lúc startup."
+          - id: C
+            answer: "Agent-Class khai báo lớp premain cho startup agent"
+            explanation: "Sai vì Agent-Class dùng cho agent được attach động vào JVM đang chạy (agentmain), không phải thuộc tính khởi động qua -javaagent."
+          - id: D
+            answer: "Automatic-Module-Name khai báo hàm premain của JAR"
+            explanation: "Sai vì Automatic-Module-Name chỉ đặt tên module JPMS cho JAR trên module path, không liên quan tới khai báo premain."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Chữ ký entrypoint nào được Java Instrumentation hỗ trợ để nhận đối tượng Instrumentation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "public Instrumentation premain(String args, ClassLoader loader)"
+            explanation: "Sai vì premain phải là phương thức static kiểu trả về void và nhận (String agentArgs, Instrumentation inst) chứ không trả về Instrumentation hay nhận ClassLoader."
+          - id: B
+            answer: "public static boolean premain(Instrumentation inst, String args)"
+            explanation: "Sai vì kiểu trả về của premain phải là void (không phải boolean) và thứ tự tham số đúng là (String, Instrumentation)."
+          - id: C
+            answer: "public static void main(Instrumentation inst, String args)"
+            explanation: "Sai vì JVM tìm phương thức tên premain cho startup agent, còn main là entrypoint của ứng dụng thông thường với tham số String[]."
+          - id: D
+            answer: "public static void premain(String args, Instrumentation inst)"
+            explanation: "Đúng vì java.lang.instrument hỗ trợ public static void premain(String agentArgs, Instrumentation inst) để nhận tùy chọn agent và đối tượng Instrumentation."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Trong startup agent hợp lệ, premain thường được gọi ở thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sau khi main của ứng dụng trả về nhưng trước khi shutdown"
+            explanation: "Sai vì premain dùng để thiết lập ClassFileTransformer trước khi lớp ứng dụng thực thi, không chạy sau khi main kết thúc."
+          - id: B
+            answer: "premain chạy trước main, nhưng sau một số class JVM"
+            explanation: "Đúng vì JVM khởi tạo môi trường lõi và nạp một số lớp hệ thống cần thiết trước, rồi gọi premain của agent trước khi gọi main của ứng dụng."
+          - id: C
+            answer: "Chỉ sau khi JVM đã nạp toàn bộ class của mọi module"
+            explanation: "Sai vì hầu hết lớp ứng dụng được nạp lười (lazy) theo nhu cầu sau đó; premain chạy trước main để kịp chặn quá trình nạp lớp."
+          - id: D
+            answer: "Chỉ khi JIT phát hiện class của ứng dụng cần tối ưu"
+            explanation: "Sai vì premain chạy ngay trong giai đoạn khởi động JVM trước main, không phụ thuộc vào việc trình biên dịch JIT tối ưu hóa lớp."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Với cú pháp -javaagent:agent.jar=mode=trace, chuỗi nào được truyền đến tham số args của premain?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên file agent.jar cùng với manifest đầy đủ của nó"
+            explanation: "Sai vì tên file agent.jar và nội dung manifest không được truyền vào chuỗi agentArgs."
+          - id: B
+            answer: "Giá trị mode=trace từ phần tùy chọn agent sau dấu bằng"
+            explanation: "Đúng vì theo đặc tả -javaagent:jarpath[=options], phần chuỗi đứng sau dấu = đầu tiên (mode=trace) được truyền nguyên vẹn vào tham số agentArgs."
+          - id: C
+            answer: "Giá trị -javaagent:agent.jar gồm cả toàn bộ JVM option"
+            explanation: "Sai vì JVM tách tên đường dẫn JAR và không truyền cờ -javaagent hay các tùy chọn JVM khác vào agentArgs."
+          - id: D
+            answer: "Một danh sách mọi application argument truyền vào main"
+            explanation: "Sai vì các tham số dòng lệnh của ứng dụng thuộc về String[] args của hàm main, tách biệt hoàn toàn với tùy chọn của -javaagent."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Nếu JAR dùng với -javaagent thiếu Premain-Class hợp lệ, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JVM tự tìm main của ứng dụng để gọi như premain"
+            explanation: "Sai vì JVM không tự suy diễn hàm main của ứng dụng để thay thế Premain-Class khi khởi tạo Java Agent."
+          - id: B
+            answer: "JVM chuyển sang Agent-Class để gọi agentmain mặc định"
+            explanation: "Sai vì -javaagent chỉ tìm Premain-Class; Agent-Class chỉ dùng cho cơ chế attach động (agentmain), không dùng làm fallback."
+          - id: C
+            answer: "JVM bỏ agent rồi chạy ứng dụng không thông báo lỗi"
+            explanation: "Sai vì lỗi thiếu hoặc sai Premain-Class làm thất bại quá trình khởi tạo agent và JVM sẽ dừng khởi động chứ không âm thầm bỏ qua."
+          - id: D
+            answer: "JVM báo lỗi khởi tạo agent và không chạy ứng dụng"
+            explanation: "Đúng vì khi không tìm thấy thuộc tính Premain-Class hợp lệ hoặc không thể gọi premain, JVM báo lỗi khởi tạo agent và hủy tiến trình."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Khi JVM cho phép nạp agent vào tiến trình đang chạy, manifest thường khai gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Premain-Class luôn tự thay Agent-Class lúc attach runtime"
+            explanation: "Sai vì Premain-Class chỉ phục vụ startup -javaagent; khi attach động vào JVM đang chạy, JVM tìm Agent-Class chứ không thay bằng Premain-Class."
+          - id: B
+            answer: "Main-Class trỏ tới hàm static transform trên class"
+            explanation: "Sai vì Main-Class không liên quan tới dynamic attach và cũng không có chuẩn hàm static transform trong manifest agent."
+          - id: C
+            answer: "Agent-Class trỏ tới lớp cung cấp agentmain của agent"
+            explanation: "Đúng vì cơ chế Attach API khi gọi loadAgent yêu cầu manifest của agent JAR khai báo Agent-Class trỏ tới lớp có phương thức agentmain."
+          - id: D
+            answer: "Launcher-Agent-Class chỉ dùng để khai mọi dynamic attach"
+            explanation: "Sai vì Launcher-Agent-Class dùng cho executable JAR tự kích hoạt agent khi chạy java -jar, không phải thuộc tính chuẩn cho mọi dynamic attach."
+        correctAnswerId: C
+
+      - index: 7
+        question: "Điểm khác biệt chính giữa premain và agentmain trong Java Agent là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "premain chạy sau GC; agentmain chạy trước parser của javac"
+            explanation: "Sai vì cả hai đều là entrypoint runtime của Java Agent trong JVM, không gắn với chu kỳ GC hay giai đoạn phân tích cú pháp của javac."
+          - id: B
+            answer: "premain cho startup; agentmain cho agent được nạp vào JVM đang chạy"
+            explanation: "Đúng vì premain được gọi khi khởi động JVM qua -javaagent trước main, còn agentmain được gọi khi agent được nạp động vào JVM đang chạy."
+          - id: C
+            answer: "premain dành cho native library; agentmain dành cho bytecode"
+            explanation: "Sai vì cả premain và agentmain đều chạy mã Java dùng Instrumentation để xử lý bytecode, không phải cơ chế native library."
+          - id: D
+            answer: "premain xử lý method call; agentmain chỉ được đọc field"
+            explanation: "Sai vì cả hai đều nhận đối tượng Instrumentation và có thể đăng ký ClassFileTransformer để biến đổi bytecode phương thức, không bị giới hạn chỉ đọc field."
+        correctAnswerId: B
+
+      - index: 8
+        question: "Nếu công cụ attach định nạp agent vào một JVM đang chạy, điều kiện nào phải được xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Agent phải được biên dịch thành class file version thấp nhất"
+            explanation: "Sai vì JVM chỉ cần class file version của agent tương thích với phiên bản JVM đích (không cao hơn version JVM hỗ trợ), không cần thấp nhất."
+          - id: B
+            answer: "Quyền attach và chính sách nạp agent của JVM đích"
+            explanation: "Đúng vì việc attach đòi hỏi quyền hệ điều hành/người dùng phù hợp với tiến trình đích và chính sách của JVM (như cờ -XX:+EnableDynamicAgentLoading hoặc hạn chế trên JDK mới)."
+          - id: C
+            answer: "Cả tiến trình JVM đích phải tắt kiểm tra class verifier"
+            explanation: "Sai vì Java Agent hoạt động cùng cơ chế bytecode verification bình thường của JVM, không yêu cầu tắt verifier."
+          - id: D
+            answer: "Tất cả thread của ứng dụng phải đang ở trạng thái WAITING"
+            explanation: "Sai vì Attach API giao tiếp qua socket/pipe nội bộ và safepoint của JVM, không đòi hỏi toàn bộ thread ứng dụng phải ở trạng thái WAITING."
+        correctAnswerId: B
+
+  - groupID: 2
+    groupName: "ClassFileTransformer và thao tác bytecode"
+    questions:
+      - index: 0
+        question: "Khả năng retransform được một JVM cung cấp nên xác minh thế nào trước khi dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi isRetransformClassesSupported() trên đối tượng Instrumentation"
+            explanation: "Đúng vì Instrumentation.isRetransformClassesSupported() trả về boolean cho biết JVM và manifest của agent (Can-Retransform-Classes) có cho phép retransformation hay không."
+          - id: B
+            answer: "Kiểm tra manifest JAR có thuộc tính Main-Class hay không"
+            explanation: "Sai vì Main-Class chỉ định lớp chạy ứng dụng qua java -jar, không liên quan đến khả năng retransform của JVM."
+          - id: C
+            answer: "Gọi isModifiableModule() trên module java.base của runtime"
+            explanation: "Sai vì isModifiableModule() kiểm tra khả năng sửa cấu trúc module JPMS (như exports/opens) qua redefineModule, không kiểm tra khả năng retransform bytecode."
+          - id: D
+            answer: "Kiểm tra lớp mục tiêu có phương thức main hay không"
+            explanation: "Sai vì sự tồn tại của phương thức main không ảnh hưởng đến việc JVM có hỗ trợ retransformClasses hay không."
+        correctAnswerId: A
+
+      - index: 1
+        question: "Để đăng ký transformer tham gia retransformation khi được hỗ trợ, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "addTransformer(transformer, false) để bật retransform mặc định"
+            explanation: "Sai vì tham số thứ hai canRetransform bằng false nghĩa là transformer này không được gọi lại trong các đợt retransformClasses."
+          - id: B
+            answer: "redefineClasses(transformer) để biến transformer thành listener"
+            explanation: "Sai vì redefineClasses nhận mảng ClassDefinition chứa Class<?> và bytecode mới để thay thế trực tiếp, không dùng để đăng ký ClassFileTransformer."
+          - id: C
+            answer: "addTransformer(transformer, true) sau khi xác nhận khả năng JVM"
+            explanation: "Đúng vì addTransformer(transformer, true) đăng ký ClassFileTransformer với cờ canRetransform = true sau khi đã kiểm tra isRetransformClassesSupported()."
+          - id: D
+            answer: "appendToSystemClassLoaderSearch(transformer) để hook class load"
+            explanation: "Sai vì appendToSystemClassLoaderSearch chỉ nhận JarFile để mở rộng phạm vi tìm kiếm của system ClassLoader, không đăng ký transformer."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Khi ClassFileTransformer.transform trả null, ý nghĩa thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu JVM xóa class đã được xác minh khỏi bộ nhớ"
+            explanation: "Sai vì trả về null không bao giờ gỡ hay xóa lớp khỏi bộ nhớ JVM."
+          - id: B
+            answer: "Buộc JVM nạp lại class bằng một ClassLoader mới"
+            explanation: "Sai vì transform trả null chỉ giữ nguyên bytecode đầu vào, không kích hoạt nạp lại lớp bằng ClassLoader khác."
+          - id: C
+            answer: "Không đổi bytecode tại bước transformer hiện tại"
+            explanation: "Đúng vì theo hợp đồng của ClassFileTransformer.transform, trả về null báo cho JVM rằng transformer hiện tại không thực hiện biến đổi nào trên mảng byte đầu vào."
+          - id: D
+            answer: "Dừng toàn bộ chuỗi transformer vì agent đã hoàn tất"
+            explanation: "Sai vì khi một transformer trả null, JVM vẫn tiếp tục chuyển bytecode hiện có sang các transformer tiếp theo trong chuỗi."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Khi transform class lúc load lần đầu, classBeingRedefined thường có giá trị nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "null khi class chưa được định nghĩa lần đầu"
+            explanation: "Đúng vì theo Javadoc của ClassFileTransformer.transform, classBeingRedefined là null khi lớp đang được nạp lần đầu, và khác null khi đang redefine hoặc retransform."
+          - id: B
+            answer: "Class<?> đã được gán cho class sau khi Java main chạy"
+            explanation: "Sai vì ở thời điểm nạp lớp lần đầu, đối tượng Class<?> chưa hoàn tất định nghĩa nên tham số classBeingRedefined phải là null."
+          - id: C
+            answer: "Đối tượng Class<?> đại diện cho transformer đã đăng ký"
+            explanation: "Sai vì tham số classBeingRedefined đại diện cho lớp mục tiêu đang bị redefine hoặc retransform, không phải lớp ClassFileTransformer."
+          - id: D
+            answer: "ClassLoader object được ép sang kiểu Class<?> tại runtime"
+            explanation: "Sai vì ClassLoader được truyền qua tham số riêng là loader, không có chuyện ép kiểu ClassLoader sang Class<?>."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Trong ClassFileTransformer, tên className thông thường dùng định dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên nội bộ với dấu / như com/example/Service"
+            explanation: "Đúng vì className trong transform sử dụng internal form của JVM với dấu / phân tách package (như com/example/Service), đúng theo định dạng trong constant pool."
+          - id: B
+            answer: "Tên binary với dấu . như com.example.Service"
+            explanation: "Sai vì tên binary dùng dấu chấm (com.example.Service) dùng trong Class.forName hoặc ClassLoader.loadClass, không phải tham số className của transform."
+          - id: C
+            answer: "Tên resource .java như com/example/Service.java"
+            explanation: "Sai vì className là tên nội bộ của lớp trong file .class và không kèm đuôi tệp mã nguồn .java."
+          - id: D
+            answer: "Tên module và version như com.example@Service:1"
+            explanation: "Sai vì đối tượng Module được truyền ở tham số riêng trong overload Java 9+, không gộp thành chuỗi dạng module@class:version."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Trong transform, classfileBuffer chứa dữ liệu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bytecode JIT máy native đã tối ưu trên CPU hiện tại"
+            explanation: "Sai vì JIT biên dịch bytecode sang mã máy native ở giai đoạn thực thi sau này, còn classfileBuffer là bytecode chuẩn định dạng .class."
+          - id: B
+            answer: "Nguồn Java đầy đủ trước khi javac phân tích cú pháp"
+            explanation: "Sai vì transform xử lý dữ liệu class file đã biên dịch, không chứa mã nguồn .java."
+          - id: C
+            answer: "Vùng heap chứa các instance của class đang được nạp"
+            explanation: "Sai vì heap lưu các đối tượng thực thể lúc chạy, không phải mảng byte định nghĩa cấu trúc lớp."
+          - id: D
+            answer: "Bytecode class đầu vào của transformer hiện tại"
+            explanation: "Đúng vì classfileBuffer là mảng byte[] chứa nội dung class file đầu vào truyền cho transformer hiện tại (từ nguồn nạp hoặc từ đầu ra của transformer đứng trước)."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Nếu transformer tạo bytecode mới, cách trả kết quả nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả mảng byte[] class file mới hợp lệ với thay đổi cần thiết"
+            explanation: "Đúng vì transformer phải trả về một mảng byte[] mới chứa cấu trúc class file hợp lệ sau khi biến đổi, không sửa trực tiếp buffer đầu vào."
+          - id: B
+            answer: "Trả đối tượng Class<?> đã nạp lại bằng ClassLoader mặc định"
+            explanation: "Sai vì chữ ký phương thức transform quy định kiểu trả về là byte[], không phải Class<?>."
+          - id: C
+            answer: "Thay đổi classfileBuffer tại chỗ rồi bắt buộc trả null"
+            explanation: "Sai vì theo đặc tả, không được sửa trực tiếp mảng classfileBuffer tại chỗ; nếu trả null, JVM coi như transformer không thay đổi gì."
+          - id: D
+            answer: "Trả danh sách phương thức JIT đã được inline trên JVM"
+            explanation: "Sai vì transform trả về mảng byte của class file để JVM định nghĩa lớp, không trả danh sách thông tin inlining của JIT."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Vì sao nên tránh class loading phức tạp ngay trong transform?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì mọi class mới load sẽ buộc JVM chạy toàn bộ premain lại"
+            explanation: "Sai vì việc nạp thêm lớp bên trong transform không khiến JVM gọi lại premain."
+          - id: B
+            answer: "Vì có thể gây tái nhập transformer, deadlock hoặc lỗi liên kết"
+            explanation: "Đúng vì nạp lớp phức tạp trong transform dễ gây đệ quy gọi lại chính transform, tranh chấp khóa ClassLoader dẫn đến deadlock hoặc lỗi ClassCircularityError/LinkageError."
+          - id: C
+            answer: "Vì JVM luôn cấm tải class bằng bootstrap ClassLoader ở đây"
+            explanation: "Sai vì bootstrap ClassLoader vẫn hoạt động bình thường; rủi ro nằm ở tái nhập (re-entrancy), khóa nạp lớp và phụ thuộc vòng."
+          - id: D
+            answer: "Vì Java Agent tự động tắt việc kiểm tra verifier sau load"
+            explanation: "Sai vì Java Agent không vô hiệu hóa bộ kiểm tra bytecode verifier của JVM."
+        correctAnswerId: B
+
+      - index: 8
+        question: "Nếu transformer được gọi từ nhiều luồng, yêu cầu thiết kế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giả định mọi lời gọi transform đều nằm trên một thread duy nhất"
+            explanation: "Sai vì nhiều luồng ứng dụng có thể nạp lớp đồng thời, khiến transform bị gọi song song trên nhiều thread khác nhau."
+          - id: B
+            answer: "Lưu bộ đếm vào biến local static mà không cần đồng bộ"
+            explanation: "Sai vì biến static dùng chung giữa các luồng nếu cập nhật không đồng bộ sẽ gây race condition và sai lệch dữ liệu."
+          - id: C
+            answer: "Bắt buộc chạy tất cả transform trong EDT của ứng dụng GUI"
+            explanation: "Sai vì việc nạp lớp xảy ra trên bất kỳ thread nào kích hoạt class loading (HTTP thread, worker thread...), không thể ép chạy trong EDT."
+          - id: D
+            answer: "Đảm bảo state và cache của transformer an toàn đồng thời"
+            explanation: "Đúng vì ClassFileTransformer.transform có thể bị gọi đồng thời từ nhiều luồng nạp lớp, nên mọi trạng thái dùng chung và cache bên trong phải thread-safe."
+        correctAnswerId: D
+
+      - index: 9
+        question: "Để tránh biến đổi lặp chính bytecode mà agent đã instrument, cách nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn chèn cùng logging code mỗi lần transform chạy lại"
+            explanation: "Sai vì chèn lại cùng đoạn mã mỗi lần chạy sẽ gây nhân đôi logic (double-instrumentation) khi lớp bị retransform hoặc đi qua nhiều lần."
+          - id: B
+            answer: "Bỏ qua className và chỉ dựa vào tên method trong stacktrace"
+            explanation: "Sai vì bỏ qua className làm mất bộ lọc phạm vi lớp, còn kiểm tra stacktrace vừa tốn chi phí vừa không nhận biết được bytecode đã chèn."
+          - id: C
+            answer: "Phát hiện marker hoặc mẫu bytecode đã chèn trước khi sửa tiếp"
+            explanation: "Đúng vì kiểm tra dấu hiệu nhận biết (marker như annotation, field, custom attribute hoặc mẫu bytecode đặc trưng) giúp phát hiện lớp/phương thức đã instrument để tránh sửa lặp."
+          - id: D
+            answer: "Tự tăng classfile version sau mỗi lần transformer được gọi"
+            explanation: "Sai vì tăng classfile version tùy tiện không ngăn được tái biến đổi và có thể khiến JVM từ chối lớp nếu vượt quá version runtime hỗ trợ."
+        correctAnswerId: C
+
+      - index: 10
+        question: "Thư viện nào thường hỗ trợ thao tác bytecode trong Java Agent?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "ASM hoặc Byte Buddy để tạo và chỉnh bytecode JVM"
+            explanation: "Đúng vì ASM (mức thấp, hiệu năng cao) và Byte Buddy (DSL mức cao xây dựng trên ASM) là các thư viện phổ biến nhất để phân tích và biến đổi bytecode trong Java Agent."
+          - id: B
+            answer: "javap hoặc jdeps để ghi các instruction mới vào .class"
+            explanation: "Sai vì javap là công cụ disassembler để đọc bytecode và jdeps để phân tích phụ thuộc gói, cả hai không dùng để chỉnh sửa bytecode trong agent."
+          - id: C
+            answer: "JavaCompiler hoặc jlink để gắn transformer lúc tải class"
+            explanation: "Sai vì JavaCompiler biên dịch mã nguồn .java còn jlink đóng gói custom runtime image, không phải thư viện biến đổi bytecode lúc nạp lớp."
+          - id: D
+            answer: "JFR hoặc JMX để sinh bytecode class thay thế lúc load"
+            explanation: "Sai vì JFR (Java Flight Recorder) và JMX phục vụ thu thập telemetry và quản trị/giám sát JVM, không dùng để sinh hay sửa bytecode."
+        correctAnswerId: A
+
+      - index: 11
+        question: "Khi biến đổi method có control-flow phức tạp, yếu tố bytecode nào cần giữ hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mã constant pool và mọi method descriptor đều phải xóa"
+            explanation: "Sai vì constant pool và method descriptor là phần bắt buộc của cấu trúc .class; xóa chúng sẽ làm class file hỏng hoàn toàn."
+          - id: B
+            answer: "Stack map frames và các ràng buộc của verifier JVM"
+            explanation: "Đúng vì từ Java 7+, bytecode verifier yêu cầu StackMapTable (stack map frames) tại các điểm nhảy/rẽ nhánh cùng tính nhất quán của operand stack và local variables phải khớp hoàn toàn với control-flow mới."
+          - id: C
+            answer: "Bộ đếm JVM breakpoint thay cho mọi StackMapTable"
+            explanation: "Sai vì JVM không dùng bộ đếm breakpoint để thay thế StackMapTable khi xác minh kiểu dữ liệu trên stack."
+          - id: D
+            answer: "Tên class loader và module đủ để bỏ qua verifier"
+            explanation: "Sai vì tên ClassLoader hay module không giúp bỏ qua bước xác minh bytecode của verifier."
+        correctAnswerId: B
+
+      - index: 12
+        question: "Nếu transformer phát sinh class file sai định dạng, kết quả nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JVM luôn sửa mọi bytecode sai và vẫn chạy như cũ"
+            explanation: "Sai vì JVM không tự động sửa bytecode lỗi; nếu sai định dạng hoặc sai trạng thái stack, việc nạp lớp sẽ thất bại."
+          - id: B
+            answer: "javac tự biên dịch lại source trong cùng tiến trình"
+            explanation: "Sai vì file .class không chứa mã nguồn .java và JVM cũng không gọi javac để biên dịch lại."
+          - id: C
+            answer: "JVM có thể từ chối vì lỗi format hoặc verifier"
+            explanation: "Đúng vì JVM sẽ từ chối mảng byte không hợp lệ và ném lỗi như ClassFormatError hoặc VerifyError (hoặc truyền lỗi tương ứng khi retransform/redefine)."
+          - id: D
+            answer: "Agent tự chuyển class sai thành hidden class hợp lệ"
+            explanation: "Sai vì hidden class (Lookup.defineHiddenClass) vẫn phải tuân thủ đầy đủ định dạng class file và vượt qua verifier như lớp bình thường."
+        correctAnswerId: C
+
+  - groupID: 3
+    groupName: "Retransformation, Redefinition và Instrumentation API"
+    questions:
+      - index: 0
+        question: "Muốn xem những class hiện đã được JVM nạp, Instrumentation cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "addTransformer() trả về Class<?> của mọi class đã tải"
+            explanation: "Sai vì addTransformer() có kiểu trả về void, chỉ dùng để đăng ký ClassFileTransformer."
+          - id: B
+            answer: "isRedefineClassesSupported() liệt kê class đã tải"
+            explanation: "Sai vì isRedefineClassesSupported() chỉ trả về boolean cho biết JVM có hỗ trợ redefineClasses hay không."
+          - id: C
+            answer: "redefineModule() trả về class của module đang hoạt động"
+            explanation: "Sai vì redefineModule() có kiểu trả về void và dùng để cập nhật quan hệ reads, exports, opens của một module JPMS."
+          - id: D
+            answer: "getAllLoadedClasses() trả về các Class<?> đã được tải"
+            explanation: "Đúng vì Instrumentation.getAllLoadedClasses() trả về mảng Class<?>[] gồm tất cả các lớp hiện đang được JVM nạp."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Khi cần biết class nào có thể bị retransform, nên kết hợp bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra isModifiableClass trước retransformation"
+            explanation: "Đúng vì cần kiểm tra Instrumentation.isModifiableClass(clazz) trước khi gọi retransformClasses, do một số lớp (như kiểu mảng, nguyên thủy hoặc hidden class) không thể sửa đổi."
+          - id: B
+            answer: "Dùng getObjectSize để xác nhận class có sửa được"
+            explanation: "Sai vì getObjectSize chỉ ước lượng kích thước nông của một instance trên heap, không kiểm tra khả năng retransform của Class<?>."
+          - id: C
+            answer: "Kiểm tra class có constructor public không tham số"
+            explanation: "Sai vì khả năng retransform không phụ thuộc vào việc lớp có constructor public không tham số hay không."
+          - id: D
+            answer: "Kiểm tra module có xuất package tới unnamed module"
+            explanation: "Sai vì quyền export của module JPMS kiểm soát khả năng truy cập API giữa các module, không quyết định isModifiableClass."
+        correctAnswerId: A
+
+      - index: 2
+        question: "retransformClasses(classes...) khác biến đổi ở lần load đầu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Áp transform lại lên class đã được JVM định nghĩa, nếu hỗ trợ"
+            explanation: "Đúng vì retransformClasses kích hoạt chạy lại các transformer hỗ trợ retransform (canRetransform = true) trên những lớp vốn đã được JVM định nghĩa từ trước mà không cần nạp lại lớp."
+          - id: B
+            answer: "Đổi file .java trên disk rồi yêu cầu compiler chạy lại"
+            explanation: "Sai vì retransformClasses thao tác trên bytecode trong bộ nhớ JVM, không sửa file .java trên đĩa hay gọi trình biên dịch."
+          - id: C
+            answer: "Tạo ClassLoader con để định nghĩa class cùng tên mới"
+            explanation: "Sai vì retransformClasses cập nhật định nghĩa của chính đối tượng Class<?> hiện hữu trong JVM, không tạo ClassLoader mới."
+          - id: D
+            answer: "Chỉ chạy transform trên source chưa được JVM biên dịch"
+            explanation: "Sai vì quá trình này xử lý bytecode của lớp đã biên dịch và đã tồn tại trong JVM."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Với class đã được nạp, ranh giới nào thường áp dụng khi retransform/redefine?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có thể tự do đổi superclass của class đã được load"
+            explanation: "Sai vì hầu hết JVM (như HotSpot chuẩn) không cho phép thay đổi superclass hoặc cây kế thừa khi retransform hay redefine lớp đã nạp."
+          - id: B
+            answer: "Không thể đổi cấu trúc field/method của class đã nạp"
+            explanation: "Đúng vì theo đặc tả Instrumentation, retransformation/redefinition không được thêm, xóa hoặc đổi tên field/method, đổi chữ ký phương thức hay thay đổi cấu trúc kế thừa, mà chủ yếu chỉ đổi phần thân phương thức."
+          - id: C
+            answer: "Có thể đổi mọi method descriptor mà không gây lỗi"
+            explanation: "Sai vì thay đổi method descriptor (kiểu trả về hoặc tham số) trên lớp đã nạp sẽ bị JVM từ chối bằng UnsupportedOperationException."
+          - id: D
+            answer: "Có thể xóa mọi interface đã khai mà không cần verifier"
+            explanation: "Sai vì không thể tự ý xóa hay thay đổi danh sách interface của lớp đã nạp, và bytecode mới vẫn phải vượt qua verifier."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Trong Instrumentation API, redefineClasses nhận loại đầu vào nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các JavaFileObject chứa source mới để javac tự biên dịch"
+            explanation: "Sai vì JavaFileObject thuộc javax.tools dùng cho trình biên dịch mã nguồn, không phải đầu vào của redefineClasses."
+          - id: B
+            answer: "Các AnnotationMirror mô tả annotation cần thêm vào class"
+            explanation: "Sai vì AnnotationMirror thuộc API xử lý annotation lúc biên dịch (javax.lang.model), không dùng để cung cấp bytecode thay thế."
+          - id: C
+            answer: "Các ClassDefinition chứa Class<?> và bytecode thay thế"
+            explanation: "Đúng vì redefineClasses(ClassDefinition... definitions) nhận các đối tượng java.lang.instrument.ClassDefinition, mỗi đối tượng gói cặp Class<?> mục tiêu và mảng byte[] class file mới."
+          - id: D
+            answer: "Các ClassLoader khác nhau nhưng không cần bytecode"
+            explanation: "Sai vì để redefine lớp đã nạp, JVM bắt buộc cần mảng byte[] bytecode mới thông qua ClassDefinition."
+        correctAnswerId: C
+
+      - index: 5
+        question: "Nếu JVM hỗ trợ redefineClasses, phương thức nào cho biết khả năng đó?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "isRetransformClassesSupported() tự khẳng định redefine"
+            explanation: "Sai vì isRetransformClassesSupported() chỉ kiểm tra khả năng retransformClasses (Can-Retransform-Classes), tách biệt với redefineClasses."
+          - id: B
+            answer: "isRedefineClassesSupported() trên Instrumentation"
+            explanation: "Đúng vì Instrumentation.isRedefineClassesSupported() trả về true khi JVM và thuộc tính manifest Can-Redefine-Classes cho phép gọi redefineClasses."
+          - id: C
+            answer: "isNativeMethodPrefixSupported() bảo đảm redefine được"
+            explanation: "Sai vì isNativeMethodPrefixSupported() chỉ cho biết có thể đặt tiền tố phân giải phương thức native qua setNativeMethodPrefix hay không."
+          - id: D
+            answer: "isModifiableModule() cho biết redefine bytecode hỗ trợ"
+            explanation: "Sai vì isModifiableModule() kiểm tra quyền chỉnh sửa quan hệ module JPMS qua redefineModule, không phản ánh hỗ trợ redefineClasses."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Sau khi redefine một method lúc nó đang thực thi trên stack, điều gì thường đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Active frame lập tức đổi instruction pointer sang bytecode mới"
+            explanation: "Sai vì các stack frame đang chạy vẫn tiếp tục thực thi phiên bản bytecode cũ cho tới khi kết thúc lời gọi đó."
+          - id: B
+            answer: "Active frame chạy code cũ, lần gọi mới dùng code mới"
+            explanation: "Đúng vì theo đặc tả redefineClasses/retransformClasses, mọi frame đang thực thi trên stack tiếp tục chạy mã cũ đến khi return, còn các lời gọi mới tiếp theo sẽ dùng bytecode mới."
+          - id: C
+            answer: "JVM bắt buộc hủy mọi thread đang thực thi method đó"
+            explanation: "Sai vì JVM hoán đổi định nghĩa phương thức an toàn tại safepoint mà không hủy hay giết thread đang chạy mã cũ."
+          - id: D
+            answer: "ClassLoader tự tạo class mới có tên khác cho mỗi active frame"
+            explanation: "Sai vì định nghĩa lớp được cập nhật trực tiếp cho chính Class<?> đó, không sinh lớp mới có tên khác."
+        correctAnswerId: B
+
+      - index: 7
+        question: "Khi có nhiều transformer đăng ký, class bytes được xử lý theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi transformer luôn nhìn cùng bytes cuối cùng sau tất cả hook"
+            explanation: "Sai vì các transformer chạy tuần tự dạng chuỗi (pipeline); mỗi transformer nhận đầu ra của transformer đứng trước chứ không cùng thấy bản cuối."
+          - id: B
+            answer: "JVM chỉ chạy transformer mới đăng ký và bỏ các hook cũ"
+            explanation: "Sai vì toàn bộ các transformer đã đăng ký (còn hiệu lực) đều được gọi theo thứ tự đăng ký, hook mới không tự loại bỏ hook cũ."
+          - id: C
+            answer: "Output transformer trước trở thành input transformer tiếp theo"
+            explanation: "Đúng vì các transformer được gọi tuần tự theo thứ tự addTransformer: mảng byte[] khác null do transformer trước trả về sẽ trở thành classfileBuffer đầu vào cho transformer kế tiếp."
+          - id: D
+            answer: "Các transformer chỉ chạy đồng thời rồi XOR output với nhau"
+            explanation: "Sai vì transformer chạy nối tiếp trên một class tại thời điểm biến đổi và không có phép XOR bytecode nào."
+        correctAnswerId: C
+
+      - index: 8
+        question: "Nếu transformer được đăng ký không hỗ trợ retransformation, khi retransform class, hành vi nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JVM buộc đăng ký lại transformer đó dưới chế độ hỗ trợ retransform"
+            explanation: "Sai vì JVM tôn trọng cờ canRetransform = false lúc đăng ký và không tự đổi chế độ của transformer."
+          - id: B
+            answer: "JVM tự xóa mọi biến đổi trước đó để có source bytes ban đầu"
+            explanation: "Sai vì khi retransform, JVM chỉ loại bỏ các biến đổi từng đến từ transformer có canRetransform = true, còn kết quả của transformer canRetransform = false vẫn được giữ lại làm nền."
+          - id: C
+            answer: "Các biến đổi đã áp trước đó được JVM tái dùng mà không gọi lại hook đó"
+            explanation: "Đúng vì theo đặc tả retransformClasses, JVM giữ lại kết quả biến đổi trước đó của các transformer không hỗ trợ retransform (canRetransform = false), không gọi lại chúng, rồi mới đưa qua các transformer có canRetransform = true."
+          - id: D
+            answer: "JVM gọi lại transformer đó với Class<?> luôn là null"
+            explanation: "Sai vì transformer có canRetransform = false hoàn toàn không được gọi lại trong pha retransformation."
+        correctAnswerId: C
+
+      - index: 9
+        question: "Instrumentation.removeTransformer trả giá trị true thể hiện điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các class trước đó đã được tự khôi phục bytecode gốc"
+            explanation: "Sai vì removeTransformer chỉ gỡ transformer khỏi danh sách gọi trong tương lai, không tự động khôi phục bytecode các lớp đã biến đổi."
+          - id: B
+            answer: "JVM đã hủy toàn bộ object của transformer trong heap"
+            explanation: "Sai vì JVM không chủ động hủy object trong heap khi gọi removeTransformer; bộ thu gom rác (GC) vẫn quản lý vòng đời object."
+          - id: C
+            answer: "Các method đã instrument được reset trước khi return"
+            explanation: "Sai vì các phương thức đã nạp vẫn giữ nguyên bytecode đã biến đổi trừ khi thực hiện retransformClasses hoặc redefineClasses tường minh."
+          - id: D
+            answer: "Transformer đã được gỡ khỏi danh sách đăng ký nếu có"
+            explanation: "Đúng vì removeTransformer(transformer) trả về true khi tìm thấy và gỡ thành công transformer đó khỏi danh sách đăng ký (và false nếu không tìm thấy)."
+        correctAnswerId: D
+
+      - index: 10
+        question: "Với getObjectSize(obj), giá trị nên được hiểu theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kích thước toàn bộ object graph được duyệt đệ quy từ obj"
+            explanation: "Sai vì getObjectSize chỉ tính kích thước nông (shallow size) của riêng đối tượng đó, không cộng dồn đệ quy các đối tượng mà nó tham chiếu tới."
+          - id: B
+            answer: "Số byte của classfile đang dùng để định nghĩa class object"
+            explanation: "Sai vì phương thức ước lượng dung lượng vùng nhớ của instance object trong JVM (header, fields, alignment), không phải kích thước file .class."
+          - id: C
+            answer: "Dung lượng heap của mọi instance cùng type với object"
+            explanation: "Sai vì tham số truyền vào là một object instance cụ thể và kết quả chỉ ước lượng cho riêng đối tượng đó."
+          - id: D
+            answer: "Ước lượng kích thước object, không tính graph tham chiếu"
+            explanation: "Đúng vì Instrumentation.getObjectSize(objectToSize) trả về giá trị ước lượng (phụ thuộc implementation JVM) cho shallow size của riêng đối tượng đó, không tính đồ thị tham chiếu."
+        correctAnswerId: D
+
+      - index: 11
+        question: "Instrumentation.getInitiatedClasses(loader) trả thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ class được định nghĩa trực tiếp bằng defineClass của loader"
+            explanation: "Sai vì cần phân biệt initiating loader và defining loader: một ClassLoader có thể ủy quyền (delegate) cho loader cha định nghĩa lớp, nhưng chính nó vẫn là initiating loader của lớp đó."
+          - id: B
+            answer: "Mọi class hiện đang nằm trên classpath của toàn ứng dụng"
+            explanation: "Sai vì phương thức chỉ lọc các lớp đã được nạp qua initiating ClassLoader được truyền vào (hoặc bootstrap loader nếu truyền null), không liệt kê classpath chưa nạp."
+          - id: C
+            answer: "Các class mà ClassLoader chỉ định đã từng initiate việc tải"
+            explanation: "Đúng vì getInitiatedClasses(loader) trả về mảng các Class<?> đã được nạp mà ClassLoader chỉ định đóng vai trò là initiating loader (từng khởi xướng việc tải lớp đó)."
+          - id: D
+            answer: "Các class vừa được JIT tối ưu hóa trong cùng ClassLoader"
+            explanation: "Sai vì phương thức phản ánh danh sách lớp gắn với initiating ClassLoader, không liên quan tới trạng thái biên dịch JIT."
+        correctAnswerId: C
+
+  - groupID: 4
+    groupName: "ClassLoader, vùng tìm kiếm và ranh giới JPMS"
+    questions:
+      - index: 0
+        question: "Vì sao tên class giống nhau vẫn có thể đại diện hai type khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên binary và defining ClassLoader cùng xác định type"
+            explanation: "Đúng vì trong JVM, danh tính runtime (runtime type identity) của một lớp được xác định bởi cặp (tên binary của lớp, defining ClassLoader); hai lớp cùng tên nạp bởi hai defining loader khác nhau là hai kiểu tách biệt."
+          - id: B
+            answer: "JVM chỉ phân biệt type nhờ hashCode của các instance"
+            explanation: "Sai vì hashCode của instance chỉ phục vụ băm đối tượng trên heap, không dùng để định danh kiểu Class<?> trong JVM."
+          - id: C
+            answer: "Class identity của JVM chỉ dựa trên đường dẫn file .java"
+            explanation: "Sai vì JVM ở runtime chỉ làm việc với bytecode và defining ClassLoader, không dựa vào đường dẫn mã nguồn .java."
+          - id: D
+            answer: "Mỗi class được định danh theo ThreadLocal tạo ra instance"
+            explanation: "Sai vì ThreadLocal chỉ lưu dữ liệu cục bộ theo luồng, không tham gia vào quy tắc định danh lớp của JVM."
+        correctAnswerId: A
+
+      - index: 1
+        question: "appendToBootstrapClassLoaderSearch(JarFile) phục vụ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi mọi loaded class về ClassLoader hệ thống lúc runtime"
+            explanation: "Sai vì phương thức không di chuyển hay thay đổi ClassLoader của các lớp đã được nạp trước đó."
+          - id: B
+            answer: "Nạp toàn bộ JAR và tự chạy premain cho mỗi class bên trong"
+            explanation: "Sai vì các lớp trong JAR chỉ được tìm nạp theo nhu cầu khi bootstrap loader cần tới, không tự động chạy premain cho từng lớp."
+          - id: C
+            answer: "Cấp quyền deep reflection mặc định cho module java.base"
+            explanation: "Sai vì đây là API mở rộng phạm vi tìm lớp của bootstrap ClassLoader, không cấp quyền deep reflection cho module java.base."
+          - id: D
+            answer: "Thêm JAR vào phạm vi tìm class của bootstrap ClassLoader"
+            explanation: "Đúng vì appendToBootstrapClassLoaderSearch(JarFile) bổ sung JAR được chỉ định vào phạm vi tìm kiếm của bootstrap ClassLoader, thường dùng để các lớp bootstrap (như java.base) có thể gọi tới lớp runtime của agent."
+        correctAnswerId: D
+
+      - index: 2
+        question: "appendToSystemClassLoaderSearch(JarFile) tác động chủ yếu tới đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo class loader mới cho mỗi entry của JAR được append"
+            explanation: "Sai vì phương thức không tạo ClassLoader mới cho từng entry mà bổ sung JAR vào đường tìm kiếm của system/application ClassLoader hiện có."
+          - id: B
+            answer: "Xóa cache bytecode của bootstrap ClassLoader ngay lập tức"
+            explanation: "Sai vì nó tác động lên system ClassLoader, không xóa cache bytecode của bootstrap ClassLoader."
+          - id: C
+            answer: "Đặt toàn bộ package của JAR thành module java.base"
+            explanation: "Sai vì các lớp nạp qua cơ chế này không tự động được sáp nhập vào module java.base."
+          - id: D
+            answer: "Mở rộng đường tìm class của system ClassLoader bằng JAR"
+            explanation: "Đúng vì appendToSystemClassLoaderSearch(JarFile) thêm file JAR vào phạm vi tìm lớp của system ClassLoader sau khi không tìm thấy ở vùng tìm kiếm chính."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Khi code agent cần deep reflection vào package của named module, API nào có thể trợ giúp nếu được cấu hình đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Instrumentation.getAllLoadedClasses tự mở mọi package đã tải"
+            explanation: "Sai vì getAllLoadedClasses chỉ liệt kê danh sách lớp đã nạp, không thay đổi quyền truy cập opens hay exports của JPMS."
+          - id: B
+            answer: "Instrumentation.getObjectSize cho phép setAccessible trên private"
+            explanation: "Sai vì getObjectSize chỉ ước lượng dung lượng nông của object, không có tác dụng mở quyền cho setAccessible."
+          - id: C
+            answer: "Instrumentation.redefineModule mở package tới module đích được chỉ định"
+            explanation: "Đúng vì từ Java 9, Instrumentation.redefineModule cho phép agent (nếu isModifiableModule là true) bổ sung extraReads, extraExports và extraOpens để mở package cho module đích thực hiện deep reflection."
+          - id: D
+            answer: "Instrumentation.removeTransformer cấp mọi quyền opens cho agent"
+            explanation: "Sai vì removeTransformer chỉ gỡ ClassFileTransformer khỏi danh sách đăng ký, không cấp quyền module."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Khi instrument class trong named module có strong encapsulation, nhận định nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi named module mặc định mở private member cho mọi Java Agent"
+            explanation: "Sai vì strong encapsulation của JPMS vẫn ngăn truy cập phản xạ vào thành viên không được opens, kể cả với mã chạy từ Java Agent nếu chưa được mở quyền."
+          - id: B
+            answer: "Cần reads/opens phù hợp; agent không bỏ qua module boundary"
+            explanation: "Đúng vì Java Agent vẫn phải tuân thủ ranh giới module JPMS: muốn mã được chèn hoặc mã agent truy cập các package đóng gói chặt cần có quan hệ reads/exports/opens hợp lệ (ví dụ qua redefineModule hoặc cờ JVM)."
+          - id: C
+            answer: "Agent được tải bằng -javaagent sẽ tự thay module-info.class"
+            explanation: "Sai vì -javaagent không tự động viết lại module-info.class của các named module trên module path."
+          - id: D
+            answer: "Chỉ cần có className thì mọi reflection đều hợp lệ"
+            explanation: "Sai vì nắm giữ Class<?> hay className không đủ để vượt qua kiểm tra truy cập và setAccessible của JPMS trên Java 9+."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Khi lọc class để biến đổi, quy tắc nào giảm rủi ro recursion và overhead?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến đổi mọi class java.base để tăng độ phủ của agent"
+            explanation: "Sai vì biến đổi toàn bộ java.base không chọn lọc làm tăng mạnh thời gian khởi động, chi phí bộ nhớ và rất dễ gây đệ quy khi code instrument gọi lại lớp chuẩn JDK."
+          - id: B
+            answer: "Bỏ qua tên loader và biến đổi tất cả module giống nhau"
+            explanation: "Sai vì bỏ qua ngữ cảnh ClassLoader và biến đổi đại trà mọi module sẽ gây overhead lớn và rủi ro xung đột phạm vi lớp."
+          - id: C
+            answer: "Bỏ qua package agent và chỉ instrument nhóm class cần thiết"
+            explanation: "Đúng vì loại trừ các package nội bộ của chính agent (cùng các thư viện phụ trợ hoặc lớp JDK không cần thiết) và lọc đúng nhóm lớp mục tiêu giúp ngăn vòng lặp tái nhập và giảm overhead."
+          - id: D
+            answer: "Đặt mọi class được tải vào cache có strong reference vô hạn"
+            explanation: "Sai vì giữ strong reference vô hạn tới mọi Class<?> đã nạp sẽ ngăn GC thu hồi các ClassLoader động, gây rò rỉ Metaspace."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Với class được nạp bởi nhiều custom ClassLoader, cache agent nên cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng khóa định danh phù hợp loader và tránh giữ class/loader quá lâu"
+            explanation: "Đúng vì một tên lớp có thể tồn tại nhiều phiên bản ở các ClassLoader khác nhau, nên khóa cache phải phân biệt theo ClassLoader và dùng tham chiếu yếu (như WeakHashMap/WeakReference) để không cản trở GC thu hồi ClassLoader khi unload."
+          - id: B
+            answer: "Chỉ dùng tên class để nhận diện nên mọi loader cùng một type"
+            explanation: "Sai vì chỉ dùng tên lớp làm khóa sẽ gộp nhầm metadata của hai kiểu khác nhau thuộc hai ClassLoader tách biệt."
+          - id: C
+            answer: "Gắn mọi class vào static HashMap có strong reference mãi mãi"
+            explanation: "Sai vì giữ strong reference vĩnh viễn tới Class<?> hoặc ClassLoader trong static HashMap sẽ gây rò rỉ Metaspace khi ứng dụng reload hoặc hủy custom ClassLoader."
+          - id: D
+            answer: "Tự ép mọi loader về bootstrap loader trước khi cache dữ liệu"
+            explanation: "Sai vì không thể và không nên ép các lớp ứng dụng từ custom ClassLoader chuyển về bootstrap ClassLoader."
+        correctAnswerId: A
+
+  - groupID: 5
+    groupName: "Hiệu năng, kiểm thử và xử lý lỗi Java Agent"
+    questions:
+      - index: 0
+        question: "Vì sao transformer cần hạn chế I/O đồng bộ trên hot path tải class?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì mọi lời gọi I/O đều làm bytecode tự mất StackMapTable"
+            explanation: "Sai vì thao tác I/O không làm hỏng hay làm mất bảng StackMapTable trong mảng byte .class."
+          - id: B
+            answer: "Vì có thể tăng latency khởi tạo và gây nghẽn khi class loading"
+            explanation: "Đúng vì transform chạy đồng bộ trên đường dẫn nạp lớp và thường nằm trong vùng khóa của ClassLoader; I/O chậm (đọc đĩa, gọi mạng, ghi log đồng bộ nặng) làm tăng đáng kể độ trễ khởi tạo và dễ gây tắc nghẽn đa luồng."
+          - id: C
+            answer: "Vì thao tác đọc file tự biến Java Agent thành native agent"
+            explanation: "Sai vì việc đọc file trong mã Java không thể biến một Java Agent thành native agent."
+          - id: D
+            answer: "Vì JVM không cho phép logging trong Java Agent ở runtime"
+            explanation: "Sai vì JVM không cấm logging trong Java Agent, nhưng cần tránh ghi log hay I/O đồng bộ nặng trực tiếp trên đường dẫn nạp lớp nóng."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Để đánh giá chi phí instrument method, phép đo nào có giá trị nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So số file Java trước và sau instrument rồi kết luận overhead"
+            explanation: "Sai vì số lượng file .java không phản ánh tần suất thực thi phương thức hay chi phí CPU/bộ nhớ khi ứng dụng chạy."
+          - id: B
+            answer: "Chỉ đếm tổng số method được khai trong source code dự án"
+            explanation: "Sai vì đếm số phương thức khai báo trong mã nguồn không đo được tác động lên đường nóng (hot path) hay cản trở JIT inlining."
+          - id: C
+            answer: "Chỉ so kích thước JAR của agent với JAR ứng dụng chính"
+            explanation: "Sai vì kích thước file JAR không phản ánh overhead thực thi của bytecode được chèn vào lúc chạy."
+          - id: D
+            answer: "So baseline và bản có agent trên cùng workload, đo latency/CPU"
+            explanation: "Đúng vì so sánh giữa bản baseline (không agent) và bản có agent trên cùng workload đại diện để đo thông lượng, độ trễ (latency) và mức dùng CPU/bộ nhớ/GC mới phản ánh đúng chi phí thực tế của instrumentation."
+        correctAnswerId: D
+
+      - index: 2
+        question: "Khi cần gắn agent vào ứng dụng production đang chạy, cách tiếp cận nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giả định mọi JVM đều bật dynamic attach mặc định mãi mãi"
+            explanation: "Sai vì trên các bản JDK mới hơn (như JDK 21+), dynamic agent loading có thể phát cảnh báo hoặc bị tắt theo chính sách bảo mật nếu không cấu hình cho phép."
+          - id: B
+            answer: "Tự tắt bytecode verification để agent có thể load mọi class"
+            explanation: "Sai vì không được tắt bytecode verification trên production; làm vậy tạo rủi ro nghiêm trọng về an toàn bộ nhớ và ổn định JVM."
+          - id: C
+            answer: "Đưa JAR agent vào classpath rồi gọi premain từ HTTP request"
+            explanation: "Sai vì premain chỉ do JVM gọi lúc khởi động qua -javaagent, không thể kích hoạt từ một HTTP request trong ứng dụng đã chạy."
+          - id: D
+            answer: "Xác nhận attach được phép và giới hạn quyền, rollout có kiểm soát"
+            explanation: "Đúng vì cần kiểm tra JVM đích có cho phép attach và tuân thủ giới hạn quyền tiến trình, đồng thời triển khai từng bước (canary và kiểm soát phạm vi lớp) để quan sát rủi ro."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Vì sao đo metrics trong transform() có thể làm nhiễu số liệu hiệu năng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì đo metrics trong transform có thể tăng thời gian nạp class"
+            explanation: "Đúng vì chính logic thu thập hoặc ghi nhận metrics bên trong transform() (nhất là khi cấp phát đối tượng, đồng bộ hóa hoặc I/O) tiêu tốn thêm CPU và kéo dài thời gian nạp lớp, làm sai lệch số đo chi phí thuần của biến đổi."
+          - id: B
+            answer: "Vì mọi metric tự sửa return value của method gốc"
+            explanation: "Sai vì đọc hay ghi metrics trong transform không tự ý thay đổi giá trị trả về của các phương thức nghiệp vụ."
+          - id: C
+            answer: "Vì Java Agent thay JIT compiler nên mọi metric đều bằng 0"
+            explanation: "Sai vì Java Agent không thay thế trình biên dịch JIT của JVM và không làm mọi chỉ số hiệu năng bằng 0."
+          - id: D
+            answer: "Vì ghi metric buộc phải tạo một ClassLoader mới cho mỗi call"
+            explanation: "Sai vì việc ghi metric không bắt buộc tạo ClassLoader mới cho mỗi lần gọi."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Khi kiểm thử agent startup, cách kiểm chứng tối thiểu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biên dịch agent.jar rồi coi tất cả class đã được instrument"
+            explanation: "Sai vì chỉ biên dịch ra agent.jar chưa kiểm chứng được manifest (Premain-Class), chữ ký premain hay việc transformer có thực sự chạy trong JVM hay không."
+          - id: B
+            answer: "Chạy app có/vắng -javaagent và so log, kết quả"
+            explanation: "Đúng vì chạy ứng dụng mẫu ở hai chế độ có và không có -javaagent rồi đối chiếu log khởi tạo agent và kết quả thực thi giúp xác nhận premain, manifest và tác dụng instrumentation hoạt động đúng."
+          - id: C
+            answer: "Kiểm tra Premain-Class trong manifest mà không cần chạy JVM"
+            explanation: "Sai vì kiểm tra tĩnh manifest không phát hiện được lỗi runtime như sai chữ ký premain, thiếu quyền hoặc lỗi trong ClassFileTransformer."
+          - id: D
+            answer: "Chạy unit test business method không nạp Java Agent"
+            explanation: "Sai vì chạy unit test thông thường mà không gắn -javaagent sẽ không kích hoạt Java Agent."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Khi muốn xác minh agent không phá hành vi ứng dụng, test nào nên có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So kết quả và exception khi bật/tắt instrumentation"
+            explanation: "Đúng vì đối chiếu giá trị trả về, trạng thái đầu ra và ngoại lệ (exception) phát sinh trên cùng bộ kịch bản khi bật so với khi tắt agent giúp chứng minh instrumentation giữ nguyên ngữ nghĩa nghiệp vụ."
+          - id: B
+            answer: "Kiểm tra class file có tăng kích thước sau transform"
+            explanation: "Sai vì kích thước file .class tăng lên chỉ cho thấy có thêm bytecode, không chứng minh logic sau biến đổi vẫn đúng."
+          - id: C
+            answer: "Kiểm tra tần suất log phát sinh lúc JVM khởi động"
+            explanation: "Sai vì tần suất log lúc khởi động không kiểm chứng được tính đúng đắn của kết quả và luồng xử lý ngoại lệ trong các hàm nghiệp vụ."
+          - id: D
+            answer: "Đếm số lượng transformer đã gọi addTransformer"
+            explanation: "Sai vì số lần gọi addTransformer chỉ kiểm tra bước đăng ký ban đầu, không kiểm tra hành vi của mã đã được biến đổi."
+        correctAnswerId: A
+
+      - index: 6
+        question: "Khi transformer có lỗi ở một class cụ thể, chiến lược kiểm soát phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua mọi lỗi mà không ghi nhận để tránh tăng overhead"
+            explanation: "Sai vì nuốt lỗi im lặng khiến việc chẩn đoán sự cố thiếu dữ liệu hoặc mất instrumentation một cách âm thầm."
+          - id: B
+            answer: "Để agent thử lại vô hạn cho tới khi class load thành công"
+            explanation: "Sai vì thử lại vô hạn trong pha nạp lớp dễ làm treo tiến trình hoặc gây vòng lặp lỗi liên tục."
+          - id: C
+            answer: "Tự biến class lỗi thành Object mà không thay đổi business logic"
+            explanation: "Sai vì không thể và không hợp lệ khi biến một lớp bất kỳ thành java.lang.Object trong transformer."
+          - id: D
+            answer: "Ghi lỗi đủ ngữ cảnh, dùng chính sách fail hoặc bỏ qua"
+            explanation: "Đúng vì cần ghi nhận lỗi kèm đầy đủ ngữ cảnh (tên lớp, ClassLoader, stacktrace) và áp dụng chính sách rõ ràng tùy môi trường: dừng sớm (fail-fast) khi kiểm thử hoặc bỏ qua an toàn (trả về null) để không làm sập ứng dụng production."
+        correctAnswerId: D

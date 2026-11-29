@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Gradle Wrapper, cấu trúc project và build script"
+    questions:
+      - index: 0
+        question: "Vì sao dự án Java nên commit Gradle Wrapper vào repository?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng phiên bản Gradle đã chốt khi chạy `./gradlew`"
+            explanation: "Đúng vì Gradle Wrapper (gồm gradlew, gradlew.bat, gradle-wrapper.jar và gradle-wrapper.properties) đảm bảo mọi lập trình viên và máy CI chạy đúng phiên bản Gradle đã định sẵn mà không cần cài Gradle thủ công."
+          - id: B
+            answer: "Bỏ qua mọi dependency chưa có trong cache local"
+            explanation: "Sai vì bỏ qua mạng để dùng cache cục bộ là chức năng của cờ --offline, không phải mục đích của Gradle Wrapper."
+          - id: C
+            answer: "Tự chuyển đổi toàn bộ build script sang Kotlin DSL"
+            explanation: "Sai vì Gradle Wrapper chỉ tải và khởi chạy đúng phiên bản Gradle, hoàn toàn không chuyển đổi cú pháp script giữa Groovy và Kotlin DSL."
+          - id: D
+            answer: "Giữ riêng artifact sau khi build trong Wrapper JAR"
+            explanation: "Sai vì gradle-wrapper.jar chỉ là trình khởi chạy gọn nhẹ để tải và chạy bản phân phối Gradle, không chứa artifact của dự án."
+        correctAnswerId: A
+      - index: 1
+        question: "Trong Gradle Wrapper, `distributionUrl` xác định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "URL repository chứa dependency của ứng dụng"
+            explanation: "Sai vì URL kho chứa dependency (như Maven Central) được khai báo trong khối repositories { ... } của build script hoặc settings."
+          - id: B
+            answer: "Địa chỉ kho artifact để plugin xuất bản JAR"
+            explanation: "Sai vì URL xuất bản artifact được khai báo trong khối publishing.repositories của plugin maven-publish."
+          - id: C
+            answer: "Nguồn tải bản phân phối Gradle cần sử dụng"
+            explanation: "Đúng vì thuộc tính distributionUrl trong tệp gradle/wrapper/gradle-wrapper.properties chỉ định URL gói ZIP bản phân phối Gradle (bin hoặc all) và phiên bản mà Wrapper sẽ tải về."
+          - id: D
+            answer: "URL endpoint test của dịch vụ Java đang build"
+            explanation: "Sai vì distributionUrl chỉ phục vụ quá trình thiết lập bản phân phối Gradle của Wrapper, không liên quan đến endpoint kiểm thử ứng dụng."
+        correctAnswerId: C
+      - index: 2
+        question: "Trong `settings.gradle.kts`, lệnh `include(\":core\")` thực hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa JAR `core` vào compile classpath trực tiếp"
+            explanation: "Sai vì để dùng mã nguồn của module :core trên compile classpath, module khác phải khai báo dependencies { implementation(project(\":core\")) } trong build.gradle.kts."
+          - id: B
+            answer: "Thêm một task `core` vào mọi project trong build"
+            explanation: "Sai vì include(\":core\") đăng ký một subproject chứ không tạo task tên là core."
+          - id: C
+            answer: "Đưa project `core` vào một multi-project build"
+            explanation: "Đúng vì tệp settings.gradle.kts định nghĩa cấu trúc cây dự án ở pha initialization; lời gọi include(\":core\") bổ sung subproject :core vào tập project tham gia quá trình build."
+          - id: D
+            answer: "Yêu cầu Gradle tự phát hành artifact `core`"
+            explanation: "Sai vì việc phát hành artifact cần cấu hình plugin publish và gọi task tương ứng (như publish), không phải lệnh include trong settings."
+        correctAnswerId: C
+      - index: 3
+        question: "Vai trò phổ biến của `build.gradle.kts` trong một project là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn mọi project con của toàn bộ build đa module"
+            explanation: "Sai vì khai báo danh sách subproject của multi-project build là nhiệm vụ của settings.gradle.kts."
+          - id: B
+            answer: "Khai báo plugin, dependency và task của project"
+            explanation: "Đúng vì build.gradle.kts là kịch bản cấu hình chính của từng project (root hoặc subproject) để áp plugin, khai báo thư viện phụ thuộc, thuộc tính biên dịch và tùy biến các task."
+          - id: C
+            answer: "Lưu file cấu hình JVM trước khi cài Gradle"
+            explanation: "Sai vì cấu hình JVM cho Gradle Daemon (như org.gradle.jvmargs) thường nằm trong gradle.properties."
+          - id: D
+            answer: "Chứa kết quả biên dịch của task Java compile"
+            explanation: "Sai vì kết quả biên dịch .class và JAR được xuất ra thư mục build/, còn build.gradle.kts là tệp định nghĩa cấu hình."
+        correctAnswerId: B
+      - index: 4
+        question: "Đuôi file nào thường đại diện cho build script Gradle Kotlin DSL?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`build.gradle` sử dụng cú pháp Kotlin thuần"
+            explanation: "Sai vì tệp build.gradle sử dụng Groovy DSL, không phải Kotlin DSL."
+          - id: B
+            answer: "`build.xml` sử dụng cú pháp Kotlin theo XML"
+            explanation: "Sai vì build.xml là tệp cấu hình truyền thống của Apache Ant theo định dạng XML."
+          - id: C
+            answer: "`build.gradle.kts` sử dụng cú pháp Kotlin"
+            explanation: "Đúng vì phần mở rộng .kts (Kotlin Script) đánh dấu build script viết bằng Gradle Kotlin DSL, mang lại kiểm tra kiểu tĩnh và gợi ý IDE tốt."
+          - id: D
+            answer: "`pom.xml` sử dụng cú pháp Kotlin theo POM"
+            explanation: "Sai vì pom.xml là tệp cấu hình Project Object Model của Apache Maven viết bằng XML."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Plugin, vòng đời task và cấu hình đồ thị thực thi"
+    questions:
+      - index: 0
+        question: "Khi áp plugin `java` của Gradle, điều gì được cung cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo source Java từ mọi dependency tải về"
+            explanation: "Sai vì plugin java biên dịch và đóng gói mã nguồn Java do dự án tự viết hoặc đã sinh sẵn, không tự sinh mã nguồn từ dependency."
+          - id: B
+            answer: "Buộc mọi task của dự án chạy theo thứ tự tên"
+            explanation: "Sai vì Gradle thực thi các task theo đồ thị phụ thuộc (DAG) chứ không sắp xếp chạy theo thứ tự bảng chữ cái."
+          - id: C
+            answer: "Thêm task như `compileJava`, `test` và `jar`"
+            explanation: "Đúng vì plugin java thiết lập quy ước thư mục (src/main/java, src/test/java), tạo các configuration dependency và đăng ký chuỗi task vòng đời chuẩn như compileJava, processResources, test, jar, build."
+          - id: D
+            answer: "Đưa artifact lên repository Maven ngay khi build"
+            explanation: "Sai vì muốn xuất bản artifact lên kho Maven cần áp thêm plugin maven-publish và cấu hình repository đích."
+        correctAnswerId: C
+      - index: 1
+        question: "Quan hệ `dependsOn` giữa hai Gradle task mang ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Task được phụ thuộc chạy trước task yêu cầu nó"
+            explanation: "Đúng vì khi task A khai báo dependsOn(B), Gradle bắt buộc đưa B vào đồ thị thực thi và chạy xong B trước khi bắt đầu A."
+          - id: B
+            answer: "Task được phụ thuộc chỉ chạy sau khi task kia fail"
+            explanation: "Sai vì dependsOn xác định điều kiện tiên quyết phải chạy trước; chạy sau khi một task khác kết thúc (dù thành công hay lỗi) là hành vi của finalizedBy."
+          - id: C
+            answer: "Hai task bắt buộc cùng được publish thành một JAR"
+            explanation: "Sai vì dependsOn chỉ thiết lập cạnh phụ thuộc trong đồ thị task thực thi, không liên quan đến đóng gói hay publish JAR."
+          - id: D
+            answer: "Task được phụ thuộc luôn chạy trong một JVM riêng"
+            explanation: "Sai vì việc khởi chạy tiến trình JVM riêng do loại task quyết định (như Test hay JavaExec), không phải hệ quả của dependsOn."
+        correctAnswerId: A
+      - index: 2
+        question: "So với `dependsOn`, `mustRunAfter` khác ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn làm task khác trở thành dependency bắt buộc"
+            explanation: "Sai vì đây chính là hành vi của dependsOn; mustRunAfter không kéo thêm task kia vào đồ thị thực thi nếu người dùng không yêu cầu chạy nó."
+          - id: B
+            answer: "Tự chạy các task khi kết thúc giai đoạn cấu hình"
+            explanation: "Sai vì mọi task chỉ thực thi ở pha execution khi nằm trong đồ thị task được chọn, không tự chạy ở cuối pha configuration."
+          - id: C
+            answer: "Chỉ hỗ trợ task được tạo từ plugin Java tiêu chuẩn"
+            explanation: "Sai vì mustRunAfter áp dụng được cho mọi Gradle task, kể cả task tự định nghĩa."
+          - id: D
+            answer: "Chỉ quy định thứ tự nếu cả hai task được chạy"
+            explanation: "Đúng vì A.mustRunAfter(B) không tạo quan hệ phụ thuộc bắt buộc; chỉ khi cả A và B cùng có mặt trong kế hoạch thực thi thì Gradle mới bảo đảm B chạy trước A."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong Gradle, cấu hình `onlyIf` của task có tác dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc task phải có ít nhất một dependency được tải"
+            explanation: "Sai vì onlyIf nhận một điều kiện predicate để quyết định có bỏ qua thực thi task hay không, không bắt buộc tải dependency."
+          - id: B
+            answer: "Bỏ qua thực thi task khi điều kiện đánh giá false"
+            explanation: "Đúng vì ở pha execution, trước khi chạy action của task, Gradle kiểm tra predicate trong onlyIf; nếu trả về false thì task được đánh dấu SKIPPED và không chạy."
+          - id: C
+            answer: "Chạy task sau mọi task khác bất kể task graph"
+            explanation: "Sai vì onlyIf kiểm soát việc chạy hay bỏ qua task chứ không sắp xếp thứ tự trong task graph."
+          - id: D
+            answer: "Đánh dấu task luôn được tính là up-to-date"
+            explanation: "Sai vì khi onlyIf trả về false thì task có trạng thái SKIPPED (bỏ qua theo điều kiện), khác với UP-TO-DATE (đầu vào/đầu ra không đổi)."
+        correctAnswerId: B
+      - index: 4
+        question: "Hai giai đoạn configuration và execution khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Configuration dựng task graph; execution chạy task"
+            explanation: "Đúng vì vòng đời Gradle gồm 3 pha: Initialization (xác định project tham gia), Configuration (đánh giá build script để cấu hình và dựng đồ thị DAG các task cần chạy) và Execution (thực thi các task đã chọn theo thứ tự đồ thị)."
+          - id: B
+            answer: "Configuration chạy test; execution chỉ tải plugin"
+            explanation: "Sai vì tải và áp plugin diễn ra ở pha Configuration (hoặc settings), còn chạy task test diễn ra ở pha Execution."
+          - id: C
+            answer: "Configuration đóng JAR; execution công bố artifact"
+            explanation: "Sai vì cả đóng JAR (task jar) và công bố artifact (task publish) đều là hành động của task chạy ở pha Execution."
+          - id: D
+            answer: "Configuration chỉ chạy khi dùng Kotlin DSL của Gradle"
+            explanation: "Sai vì cả Groovy DSL và Kotlin DSL đều tuân theo cùng mô hình vòng đời Initialization -> Configuration -> Execution."
+        correctAnswerId: A
+      - index: 5
+        question: "Lệnh `./gradlew tasks` hữu ích khi cần biết thông tin gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách class cần đưa vào Java runtime image"
+            explanation: "Sai vì danh sách class runtime thuộc công cụ phân tích module Java như jdeps hoặc jlink, không phải đầu ra của task tasks."
+          - id: B
+            answer: "Danh sách task Gradle có thể gọi trong project"
+            explanation: "Đúng vì ./gradlew tasks liệt kê các task được đăng ký trong project phân theo nhóm (Build, Verification, Help...) kèm mô tả ngắn giúp khám phá lệnh có sẵn."
+          - id: C
+            answer: "Danh sách lỗi static analysis của mọi module"
+            explanation: "Sai vì muốn xem kết quả phân tích tĩnh cần chạy task kiểm tra chuyên biệt (như checkstyle, spotbugs) chứ không phải tasks."
+          - id: D
+            answer: "Danh sách version artifact vừa có trên Maven Central"
+            explanation: "Sai vì ./gradlew tasks chỉ đọc cấu hình project cục bộ, không truy vấn danh mục phiên bản mới trên Maven Central."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Quản lý dependency và Java Toolchains"
+    questions:
+      - index: 0
+        question: "Lệnh `./gradlew dependencies` thường cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tất cả file nguồn thay đổi kể từ bản commit mới nhất"
+            explanation: "Sai vì liệt kê file nguồn thay đổi là nhiệm vụ của Git (như git status/diff), không phải Gradle dependencies."
+          - id: B
+            answer: "Toàn bộ nội dung log runtime của Java application"
+            explanation: "Sai vì ./gradlew dependencies là task báo cáo cấu hình build, không chạy ứng dụng hay thu thập log runtime."
+          - id: C
+            answer: "Sơ đồ quan hệ gọi hàm giữa các class Java trong JAR"
+            explanation: "Sai vì Gradle dependencies hiển thị đồ thị thư viện phụ thuộc ở mức artifact, không phân tích call graph giữa các class."
+          - id: D
+            answer: "Cây dependency theo từng cấu hình được Gradle liệt kê"
+            explanation: "Đúng vì task dependencies in ra cây phụ thuộc trực tiếp và bắc cầu (transitive) cho từng configuration (như compileClasspath, runtimeClasspath, testCompileClasspath) kèm thông tin giải quyết xung đột phiên bản."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi Gradle chọn version thư viện không mong đợi, nên dùng công cụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`tasks` để kiểm tra những task có cùng tên thư viện"
+            explanation: "Sai vì task tasks chỉ liệt kê danh sách các Gradle task của dự án, không phân tích lý do chọn phiên bản dependency."
+          - id: B
+            answer: "`properties` để kiểm tra class nào đã tải thư viện"
+            explanation: "Sai vì task properties chỉ in các thuộc tính cấu hình của project Gradle."
+          - id: C
+            answer: "`test` để in ra danh sách toàn bộ dependency jar"
+            explanation: "Sai vì task test dùng để chạy kiểm thử tự động chứ không truy vết nguồn gốc xung đột phiên bản thư viện."
+          - id: D
+            answer: "`dependencyInsight` để xem lý do chọn phiên bản"
+            explanation: "Đúng vì `./gradlew dependencyInsight --dependency <tên> --configuration <tên>` hiển thị chi tiết mọi nhánh yêu cầu thư viện đó, xung đột và quy tắc nào đã dẫn tới phiên bản cuối cùng được chọn."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong plugin `java-library`, khai báo `api` khác `implementation` thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`api` đưa dependency lên compile classpath của consumer"
+            explanation: "Đúng vì dependency khai báo bằng api được xem là một phần chữ ký công khai của thư viện nên lộ sang compile classpath của module phụ thuộc vào nó, còn implementation bị ẩn khỏi compile classpath của consumer (chỉ có ở runtime) giúp giảm phạm vi biên dịch lại."
+          - id: B
+            answer: "`implementation` luôn làm dependency xuất hiện tại mọi API"
+            explanation: "Sai vì ngược lại: implementation đóng gói dependency làm chi tiết cài đặt nội bộ và không phơi bày ra compile classpath của module tiêu thụ."
+          - id: C
+            answer: "`api` chỉ được resolve khi chạy ứng dụng trong production"
+            explanation: "Sai vì api có mặt ngay tại thời điểm biên dịch (compile classpath) lẫn chạy (runtime classpath) của cả thư viện và consumer."
+          - id: D
+            answer: "`implementation` cấm dependency xuất hiện tại runtime"
+            explanation: "Sai vì implementation vẫn đưa dependency vào runtime classpath của cả module hiện tại và module consumer."
+        correctAnswerId: A
+      - index: 3
+        question: "Khi hai nhánh Gradle yêu cầu version khác nhau, mặc định thường chọn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ưu tiên phiên bản được khai báo ở nhánh đầu tiên"
+            explanation: "Sai vì chọn theo thứ tự khai báo hay khoảng cách gần nhất (nearest wins) là cơ chế mặc định của Maven, không phải mặc định của Gradle."
+          - id: B
+            answer: "Ưu tiên phiên bản cao hơn nếu không có ràng buộc khác"
+            explanation: "Đúng vì chiến lược giải quyết xung đột mặc định của Gradle là highest version wins (chọn phiên bản mới nhất tương thích) trừ khi cấu hình strict version, force hoặc resolutionStrategy khác."
+          - id: C
+            answer: "Ưu tiên phiên bản gần root project hơn trên cây phụ thuộc"
+            explanation: "Sai vì nguyên tắc nearest definition thuộc về Apache Maven, trong khi Gradle mặc định giải quyết xung đột theo phiên bản cao nhất."
+          - id: D
+            answer: "Ưu tiên phiên bản từng được tải trong cache trước đó"
+            explanation: "Sai vì Gradle giải quyết đồ thị phiên bản dựa trên metadata và quy tắc xung đột nhất quán chứ không chọn tùy tiện theo bản nào có sẵn trong cache."
+        correctAnswerId: B
+      - index: 4
+        question: "Khai báo `runtimeOnly` có ảnh hưởng gì đến classpath?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có mặt ở compile nhưng bị loại khỏi runtime classpath"
+            explanation: "Sai vì có mặt ở lúc biên dịch nhưng không đưa vào runtime classpath là hành vi của compileOnly, ngược với runtimeOnly."
+          - id: B
+            answer: "Có mặt ở runtime nhưng không nằm trên compile classpath"
+            explanation: "Đúng vì runtimeOnly dành cho các thư viện chỉ cần lúc chạy (như JDBC driver hoặc SLF4J implementation), giúp mã nguồn không vô tình phụ thuộc trực tiếp vào lớp cài đặt lúc biên dịch."
+          - id: C
+            answer: "Chỉ có mặt khi ứng dụng được xuất bản lên repository"
+            explanation: "Sai vì runtimeOnly tham gia trực tiếp vào quá trình chạy kiểm thử và đóng gói/chạy ứng dụng cục bộ lẫn production."
+          - id: D
+            answer: "Chỉ có mặt ở Gradle buildscript chứ không ở ứng dụng"
+            explanation: "Sai vì dependency cho bản thân build script được khai báo ở khối buildscript/plugins chứ không phải runtimeOnly của project."
+        correctAnswerId: B
+      - index: 5
+        question: "Java Toolchains trong Gradle giúp quản lý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn plugin nào được tải từ kho Maven ngoài mạng"
+            explanation: "Sai vì Java Toolchains cấu hình phiên bản và nhà cung cấp JDK cho các công cụ Java (javac, java, javadoc), không quản lý plugin tải từ kho."
+          - id: B
+            answer: "Chọn thời gian hết hạn của cache kết quả build"
+            explanation: "Sai vì chính sách dọn dẹp cache Gradle được cấu hình qua init script hoặc settings, không phải nhiệm vụ của Java Toolchains."
+          - id: C
+            answer: "Chọn số bản phát hành artifact cần giữ trên server"
+            explanation: "Sai vì chính sách lưu giữ artifact thuộc về repository manager (như Nexus, Artifactory), không phải Java Toolchains."
+          - id: D
+            answer: "Chọn JDK phù hợp cho tác vụ biên dịch và kiểm thử"
+            explanation: "Đúng vì Java Toolchains tách bạch JDK chạy Gradle Daemon khỏi JDK dùng để biên dịch, chạy test và JavaExec (theo languageVersion, vendor), giúp build nhất quán giữa máy cá nhân và CI."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Build tăng dần, cache, tái lập, kiểm thử và xuất bản artifact"
+    questions:
+      - index: 0
+        question: "Khi nào Gradle có thể ghi nhận một task `UP-TO-DATE`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Task đã chạy ít nhất một lần trong IDE của người dùng"
+            explanation: "Sai vì Gradle không đánh dấu UP-TO-DATE chỉ vì từng chạy một lần nếu đầu vào hoặc đầu ra sau đó đã bị thay đổi."
+          - id: B
+            answer: "Task từng thành công ở một repository không liên quan"
+            explanation: "Sai vì cơ chế incremental build (UP-TO-DATE) so sánh snapshot đầu vào/đầu ra ngay trong thư mục build của chính workspace hiện tại."
+          - id: C
+            answer: "Đầu vào và đầu ra đã khai báo không đổi phù hợp"
+            explanation: "Đúng vì Gradle băm nội dung toàn bộ input và output đã đăng ký từ lần chạy trước; nếu khớp nhau hoàn toàn (và không có điều kiện làm mất hiệu lực), task được bỏ qua với nhãn UP-TO-DATE."
+          - id: D
+            answer: "Task nằm cuối đồ thị dependency được người dùng gọi"
+            explanation: "Sai vì vị trí trong đồ thị dependency không quyết định trạng thái UP-TO-DATE của task."
+        correctAnswerId: C
+      - index: 1
+        question: "Build cache của Gradle hữu ích trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tái dùng output mọi task bất kể nội dung input thay đổi"
+            explanation: "Sai vì Build cache tính khóa (cache key) từ toàn bộ input và cấu hình của task; nếu input đổi thì khóa đổi và Gradle sẽ chạy lại task để đảm bảo đúng đắn."
+          - id: B
+            answer: "Lưu kết quả test làm mặc định cho mọi phiên bản dự án"
+            explanation: "Sai vì Build cache chỉ khôi phục output khi khóa cache khớp hoàn toàn về mã nguồn, dependency và tham số chạy, không dùng chung cho các phiên bản có input khác nhau."
+          - id: C
+            answer: "Tái sử dụng output của task cacheable theo input tương ứng"
+            explanation: "Đúng vì với các task hỗ trợ cache (@CacheableTask như compileJava, test), Build cache (cục bộ hoặc remote trên CI) lưu output theo khóa băm của input để khôi phục nhanh kể cả sau khi chạy clean hoặc chuyển nhánh Git."
+          - id: D
+            answer: "Thay thế hoàn toàn source Java cần dùng khi compile"
+            explanation: "Sai vì vẫn cần source code để tính khóa đầu vào (hoặc biên dịch lại khi cache miss)."
+        correctAnswerId: C
+      - index: 2
+        question: "`--configuration-cache` có mục tiêu hiệu năng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy toàn bộ task trong graph thành một luồng duy nhất"
+            explanation: "Sai vì ngược lại, configuration cache còn cho phép Gradle thực thi song song các task độc lập hiệu quả hơn."
+          - id: B
+            answer: "Tái dùng kết quả cấu hình khi điều kiện cache phù hợp"
+            explanation: "Đúng vì configuration cache lưu lại đồ thị task và trạng thái cấu hình từ pha Configuration; ở các lần build kế tiếp nếu build script và input cấu hình không đổi, Gradle bỏ qua pha Configuration và chạy thẳng Execution."
+          - id: C
+            answer: "Bỏ qua mọi bước resolve dependency khi online"
+            explanation: "Sai vì kiểm tra và resolve dependency thay đổi vẫn được thực hiện khi cần chứ không vô hiệu hóa quản lý dependency."
+          - id: D
+            answer: "Tự nâng phiên bản JVM ở thời điểm bắt đầu build"
+            explanation: "Sai vì --configuration-cache là cờ tối ưu pha cấu hình build, không nâng cấp JVM."
+        correctAnswerId: B
+      - index: 3
+        question: "Chạy `./gradlew --offline build` yêu cầu điều kiện nào để thành công?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi dependency phải vừa được tải mới từ Internet"
+            explanation: "Sai vì --offline yêu cầu Gradle không kết nối tới các repository từ xa trên mạng."
+          - id: B
+            answer: "Không project nào có thể khai báo dependency bắc cầu"
+            explanation: "Sai vì dự án vẫn dùng dependency bắc cầu bình thường miễn là các artifact và metadata của chúng đã nằm sẵn trong cache cục bộ."
+          - id: C
+            answer: "Chỉ plugin Kotlin DSL mới được phép hoạt động offline"
+            explanation: "Sai vì chế độ --offline áp dụng cho cả dự án dùng Groovy DSL lẫn Kotlin DSL."
+          - id: D
+            answer: "Các dependency cần thiết có sẵn trong cache cục bộ"
+            explanation: "Đúng vì khi bật --offline, Gradle chỉ tra cứu artifact, POM/module metadata và plugin trong Gradle cache cục bộ (~/.gradle/caches) và sẽ báo lỗi nếu thiếu bất kỳ thành phần nào chưa được tải trước đó."
+        correctAnswerId: D
+      - index: 4
+        question: "Dependency locking của Gradle hỗ trợ mục tiêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Loại hết mọi dependency bắc cầu khỏi runtime classpath"
+            explanation: "Sai vì dependency locking giữ nguyên tập dependency bắc cầu cần thiết nhưng cố định chính xác phiên bản của chúng."
+          - id: B
+            answer: "Ép tất cả library dùng version cao nhất có trên mạng"
+            explanation: "Sai vì ngược lại, dependency locking ngăn việc phiên bản mới bất ngờ xuất hiện trên kho mạng làm thay đổi bản build khi dùng dải phiên bản động (như 1.+)."
+          - id: C
+            answer: "Bỏ qua version catalog của những project khác"
+            explanation: "Sai vì dependency locking bổ trợ cho version catalog bằng cách chốt phiên bản thực tế đã resolve ra tệp lockfile."
+          - id: D
+            answer: "Ghi lại phiên bản đã resolve để tái lập dependency"
+            explanation: "Đúng vì dependency locking lưu danh sách phiên bản chính xác đã được phân giải (vào tệp gradle.lockfile) để đảm bảo các lần build sau trên CI hay máy khác tạo ra đúng cùng một tập dependency tái lập."
+        correctAnswerId: D
+      - index: 5
+        question: "Task `test` của plugin Java Gradle có mục đích chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy test thuộc test source set của project Java"
+            explanation: "Đúng vì plugin java tạo source set test (mặc định src/test/java) và task test kiểu Test để biên dịch rồi thực thi các bài kiểm thử tự động (JUnit/TestNG) kèm sinh báo cáo kết quả."
+          - id: B
+            answer: "Đóng gói Java source thành một file JAR để publish"
+            explanation: "Sai vì đóng gói lớp đã biên dịch thành JAR là nhiệm vụ của task jar (hoặc sourcesJar cho mã nguồn)."
+          - id: C
+            answer: "Tải và khóa tất cả dependency trên Maven Central"
+            explanation: "Sai vì tải và khóa dependency thuộc quy trình resolve và cờ --write-locks, không phải mục đích của task test."
+          - id: D
+            answer: "Sinh file `settings.gradle` cho dự án đa module"
+            explanation: "Sai vì khởi tạo cấu trúc dự án mới do task init thực hiện, không phải task test."
+        correctAnswerId: A
+      - index: 6
+        question: "Muốn xuất bản artifact Gradle theo định dạng Maven, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Plugin `maven-publish` cùng publication và repository"
+            explanation: "Đúng vì plugin maven-publish cung cấp khối publishing để định nghĩa MavenPublication (tọa độ GAV, artifact như JAR/POM/Gradle Module Metadata) và repositories đích (Maven local hoặc remote HTTP repository)."
+          - id: B
+            answer: "Plugin `java` với task `test` nhưng không có repository"
+            explanation: "Sai vì nếu không có plugin xuất bản và repository đích thì Gradle chỉ build cục bộ trong thư mục build/ mà không publish ra kho Maven."
+          - id: C
+            answer: "Task `jar` rồi chỉ nén source mà không khai báo metadata"
+            explanation: "Sai vì xuất bản chuẩn Maven đòi hỏi metadata như tệp pom.xml (khai báo groupId, artifactId, version và dependencies) do maven-publish sinh tự động."
+          - id: D
+            answer: "Task `clean` kết hợp `dependencies` để upload artifact"
+            explanation: "Sai vì clean chỉ xóa thư mục build/ còn dependencies chỉ in cây phụ thuộc, cả hai đều không upload artifact."
+        correctAnswerId: A

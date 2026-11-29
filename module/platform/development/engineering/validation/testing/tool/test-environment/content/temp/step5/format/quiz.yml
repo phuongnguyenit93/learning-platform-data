@@ -1,0 +1,442 @@
+quiz:
+  - groupID: 1
+    groupName: "Khởi tạo môi trường cô lập với Docker Compose và Testcontainers"
+    questions:
+      - index: 0
+        question: "Docker Compose khởi chạy database trước ứng dụng; điều kiện nào xác nhận database đã sẵn sàng nhận kết nối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo thứ tự khởi chạy mặc định giữa các dịch vụ"
+            explanation: "Sai. depends_on mặc định chỉ chờ container database được start, không bảo đảm tiến trình DB bên trong đã khởi tạo xong và sẵn sàng nhận truy vấn."
+          - id: "B"
+            answer: "Chờ một khoảng thời gian cố định sau lệnh khởi động"
+            explanation: "Sai. Ngủ một khoảng cố định dễ bị quá ngắn khi máy CI chậm (gây lỗi kết nối) hoặc quá dài khi DB khởi động nhanh."
+          - id: "C"
+            answer: "Chờ trạng thái container chuyển sang `running`"
+            explanation: "Sai. Trạng thái running chỉ cho biết process chính đã bật, chưa khẳng định DB đã mở cổng và hoàn tất nạp dữ liệu/schema ban đầu."
+          - id: "D"
+            answer: "Dùng healthcheck và chờ trạng thái healthy"
+            explanation: "Đúng. Khai báo healthcheck (như pg_isready hoặc mysqladmin ping) kết hợp depends_on với condition: service_healthy bảo đảm DB thực sự sẵn sàng nhận kết nối."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Testcontainers ánh xạ cổng 5432 trong container; test Java nên lấy cổng kết nối qua đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn kết nối trực tiếp localhost:5432"
+            explanation: "Sai. Testcontainers mặc định ánh xạ cổng container sang một cổng ngẫu nhiên trên host để tránh đụng độ, không dùng trực tiếp localhost:5432."
+          - id: "B"
+            answer: "Đọc mapped port thực tế từ container"
+            explanation: "Đúng. Cần gọi API lấy mapped port thực tế tại runtime (như getMappedPort(5432) hoặc getJdbcUrl()) rồi truyền vào cấu hình test."
+          - id: "C"
+            answer: "Tự giả định cổng theo thứ tự các test"
+            explanation: "Sai. Hệ điều hành/Docker cấp phát cổng động, không thể đoán trước theo thứ tự các bài test."
+          - id: "D"
+            answer: "Lấy cổng trong file cấu hình production"
+            explanation: "Sai. File cấu hình production trỏ vào hạ tầng production cố định, hoàn toàn không khớp cổng động của container test."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Tại sao WaitStrategy kiểm tra kết nối hoặc health endpoint tốt hơn sleep cố định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đợi tín hiệu sẵn sàng thay vì đoán thời gian"
+            explanation: "Đúng. WaitStrategy chủ động kiểm tra cổng TCP, HTTP health endpoint hoặc log sẵn sàng theo chu kỳ có timeout, giúp test tiếp tục ngay khi dịch vụ sẵn sàng mà không đoán mò thời gian."
+          - id: "B"
+            answer: "Không còn cần timeout cho thao tác khởi động"
+            explanation: "Sai. WaitStrategy vẫn cần cấu hình startup timeout để fail nhanh và rõ ràng nếu container bị lỗi không thể khởi động."
+          - id: "C"
+            answer: "Đảm bảo dịch vụ luôn khởi động trong một giây"
+            explanation: "Sai. WaitStrategy chỉ phát hiện thời điểm dịch vụ sẵn sàng chứ không rút ngắn thời gian khởi động thực tế xuống cố định 1 giây."
+          - id: "D"
+            answer: "Tự thay thế dịch vụ thật thành một server giả"
+            explanation: "Sai. Dịch vụ bên trong Testcontainers vẫn là container thật, không bị thay bằng server giả."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Hai pipeline CI cùng chạy Docker Compose trên một host; cách nào giảm xung đột tên tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho cả hai dùng tên project giống nhau"
+            explanation: "Sai. Dùng cùng project name khiến hai lượt chạy ghi đè hoặc xóa nhầm container, network và volume của nhau."
+          - id: "B"
+            answer: "Gán project name riêng cho mỗi lượt chạy"
+            explanation: "Đúng. Gán tên project riêng (ví dụ qua -p / COMPOSE_PROJECT_NAME theo job ID hoặc run ID) giúp Docker Compose tách biệt tên container, network và volume giữa các pipeline."
+          - id: "C"
+            answer: "Cố định mọi host port bằng cùng một giá trị"
+            explanation: "Sai. Cố định cùng một host port khiến pipeline thứ hai lỗi bind port đã có tiến trình sử dụng."
+          - id: "D"
+            answer: "Dùng chung thư mục dữ liệu đang có ghi"
+            explanation: "Sai. Dùng chung thư mục dữ liệu đang ghi gây xung đột khóa tệp và nhiễm dữ liệu giữa hai pipeline."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Test tạo đơn cần trạng thái tồn kho xác định trước; cách chuẩn bị dữ liệu nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tận dụng dữ liệu còn lại từ test trước đó"
+            explanation: "Sai. Dựa vào dữ liệu dư từ test trước làm các test phụ thuộc thứ tự chạy và dễ fail khi chạy riêng lẻ."
+          - id: "B"
+            answer: "Đọc dữ liệu bất kỳ từ môi trường staging"
+            explanation: "Sai. Đọc dữ liệu ngẫu nhiên từ staging khiến kết quả test phụ thuộc môi trường bên ngoài và thiếu tính lặp lại."
+          - id: "C"
+            answer: "Seed dữ liệu đầu vào đã biết trước mỗi ca"
+            explanation: "Đúng. Seed dữ liệu tồn kho xác định ngay trước mỗi ca kiểm thử (bằng fixture, SQL hoặc API thiết lập) bảo đảm trạng thái đầu vào luôn tái lập được."
+          - id: "D"
+            answer: "Giữ nguyên bản ghi tồn kho sau mọi lần chạy"
+            explanation: "Sai. Giữ nguyên bản ghi tồn kho qua mọi lần chạy khiến số lượng bị thay đổi tích lũy và làm các lần chạy sau sai lệch."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một test khởi chạy container để kiểm tra API rồi kết thúc; thao tác nào giúp không rò tài nguyên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ container chạy để các test sau dùng tạm"
+            explanation: "Sai. Giữ container chạy tự do sau khi test kết thúc khiến tài nguyên RAM, CPU và cổng trên máy CI bị cạn kiệt dần."
+          - id: "B"
+            answer: "Chỉ dọn container khi bài test bị thất bại"
+            explanation: "Sai. Dù test pass hay fail, container vẫn phải được dọn để không rò tài nguyên sau mỗi job."
+          - id: "C"
+            answer: "Ghi lại ID container mà không gọi hàm dừng"
+            explanation: "Sai. Chỉ ghi lại ID container mà không dừng/xóa vẫn để container chạy ngầm tốn tài nguyên."
+          - id: "D"
+            answer: "Dừng và xóa container sau khi test kết thúc"
+            explanation: "Đúng. Đóng vòng đời bằng try-with-resources, hook @AfterAll/@AfterEach hoặc cơ chế Ryuk của Testcontainers bảo đảm container được dừng và xóa sạch sau khi chạy."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Dùng container tái sử dụng giữa các test giúp nhanh hơn nhưng có rủi ro nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ảnh container mất khả năng truy cập mạng nội bộ"
+            explanation: "Sai. Tái sử dụng container không làm mất khả năng giao tiếp mạng nội bộ Docker."
+          - id: "B"
+            answer: "Cấu hình image tự đổi theo mỗi lần khởi động"
+            explanation: "Sai. Image của container tái sử dụng không tự thay đổi cấu hình giữa các lần test."
+          - id: "C"
+            answer: "Trạng thái từ lượt chạy trước có thể còn lại"
+            explanation: "Đúng. Tái sử dụng container giúp tiết kiệm thời gian khởi động, nhưng dữ liệu DB, message trong queue hoặc cache từ lượt test trước còn sót lại có thể làm test sau fail nếu không reset sạch."
+          - id: "D"
+            answer: "JUnit không thể khởi tạo test instance mới"
+            explanation: "Sai. Cơ chế tạo instance test mới của JUnit (PER_METHOD/PER_CLASS) hoạt động độc lập với việc tái sử dụng container."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Mục tiêu chính khi dùng Testcontainers thay cho database giả lập đơn giản là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra với dịch vụ thật chạy trong container"
+            explanation: "Đúng. Testcontainers chạy đúng engine dịch vụ thật (như PostgreSQL, Kafka, Redis) trong container cô lập, giúp phát hiện lỗi dialect SQL, locking và serialization mà giả lập đơn giản bỏ sót."
+          - id: "B"
+            answer: "Không cần cấu hình kết nối mạng cho ứng dụng"
+            explanation: "Sai. Ứng dụng vẫn cần kết nối qua mạng/cổng được ánh xạ từ container."
+          - id: "C"
+            answer: "Tự động thay mọi assertion bằng kết quả build"
+            explanation: "Sai. Testcontainers cung cấp hạ tầng phụ thuộc thật, không thay thế các assertion xác minh hành vi trong bài test."
+          - id: "D"
+            answer: "Không còn cần chạy database migration khi test"
+            explanation: "Sai. Khi chạy database thật trong container, ứng dụng vẫn cần chạy migration (Flyway/Liquibase) để dựng đúng schema."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Cơ sở dữ liệu thật, cấu hình kết nối, readiness và quản lý trạng thái"
+    questions:
+      - index: 0
+        question: "Vì sao test tích hợp SQL với database thật có thể phát hiện lỗi mà repository mock bỏ sót?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mock luôn chạy được mọi database migration mới"
+            explanation: "Sai. Mock repository không thực thi SQL hay migration lên engine database nên không kiểm tra được lỗi DDL hoặc DML."
+          - id: "B"
+            answer: "DB thật kiểm tra cú pháp SQL và constraint"
+            explanation: "Đúng. Chạy SQL trên database thật kiểm chứng được cú pháp đặc thù của từng hệ quản trị, kiểu dữ liệu, chỉ mục, khóa ngoại và các ràng buộc unique/check."
+          - id: "C"
+            answer: "Mock tự động đảm bảo transaction isolation đúng"
+            explanation: "Sai. Mock không mô phỏng được cơ chế lock, MVCC hay mức cô lập giao dịch của database thật."
+          - id: "D"
+            answer: "DB thật không bao giờ cần chuẩn bị dữ liệu test"
+            explanation: "Sai. Database thật vẫn đòi hỏi chuẩn bị dữ liệu fixture đầy đủ trước khi truy vấn kiểm chứng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Cần cấu hình password cho database thử nghiệm bằng Docker Compose; cách nào tiện thay giữa môi trường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi password cố định vào mã nguồn ứng dụng"
+            explanation: "Sai. Ghi cứng mật khẩu vào mã nguồn vừa kém bảo mật vừa khó thay đổi giữa local và CI."
+          - id: "B"
+            answer: "Đặt cùng mật khẩu trong tất cả Docker images"
+            explanation: "Sai. Đưa mật khẩu cố định vào Docker image làm mất tính linh hoạt và rò rỉ thông tin cấu hình trong image."
+          - id: "C"
+            answer: "Nhập tay mật khẩu khi từng test bắt đầu chạy"
+            explanation: "Sai. Nhập tay mật khẩu không thể tự động hóa trong pipeline CI."
+          - id: "D"
+            answer: "Truyền biến môi trường hoặc file cấu hình"
+            explanation: "Đúng. Truyền thông tin nhạy cảm hoặc khác biệt theo môi trường qua biến môi trường (.env, environment trong Docker Compose) giúp dễ đổi và tách biệt cấu hình khỏi mã nguồn."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Test chạy trên host muốn kết nối container có mapped port động; thông tin kết nối nên xây dựng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng host và mapped port được cấp tại runtime"
+            explanation: "Đúng. Test trên host cần kết hợp host (như container.getHost()) và cổng đã ánh xạ động (getMappedPort(...)) lấy tại thời điểm chạy để kết nối đúng container."
+          - id: "B"
+            answer: "Dùng tên container và cổng nội bộ từ mọi host"
+            explanation: "Sai. Tên service/container và cổng nội bộ chỉ phân giải được bên trong Docker network nội bộ, không dùng trực tiếp từ tiến trình trên host."
+          - id: "C"
+            answer: "Luôn dùng IP cố định của image đã build trước đó"
+            explanation: "Sai. Địa chỉ IP của container được cấp động khi khởi chạy chứ không gắn cố định vào image."
+          - id: "D"
+            answer: "Chỉ dựa vào cổng mặc định ghi trong tài liệu"
+            explanation: "Sai. Cổng mặc định trong tài liệu dễ trùng với cổng dịch vụ trên host và không khớp cổng động đã ánh xạ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Database container có volume bền vững; điều gì có thể xảy ra khi xóa container mà giữ volume?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Schema trở về trạng thái chưa từng khởi tạo"
+            explanation: "Sai. Khi volume được giữ lại và gắn vào container mới, schema đã khởi tạo trước đó vẫn còn nguyên trên volume."
+          - id: "B"
+            answer: "Mọi bảng được tự động xóa sau khi container dừng"
+            explanation: "Sai. Dừng hoặc xóa container không xóa dữ liệu đang lưu trên named volume nếu không xóa volume kèm theo."
+          - id: "C"
+            answer: "Dữ liệu mất theo bộ nhớ của tiến trình database"
+            explanation: "Sai. Dữ liệu ghi ra volume bền vững nằm trên ổ đĩa host/storage driver chứ không mất theo RAM của tiến trình DB."
+          - id: "D"
+            answer: "Volume vẫn giữ dữ liệu cho lượt chạy sau"
+            explanation: "Đúng. Nếu xóa container mà giữ lại persistent volume rồi gắn lại cho lần chạy sau, dữ liệu và schema cũ vẫn tồn tại, dễ gây rò trạng thái giữa các lần test."
+        correctAnswerId: "D"
+      - index: 4
+        question: "TCP port mở nhưng API vẫn đang chạy migration; kiểm tra nào xác nhận sẵn sàng hợp lý hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra tiến trình container đã xuất hiện trong `docker ps`"
+            explanation: "Sai. docker ps chỉ xác nhận container đang chạy, không cho biết ứng dụng bên trong đã migration xong hay chưa."
+          - id: "B"
+            answer: "Kiểm tra giá trị host port được cấp đã khác số không"
+            explanation: "Sai. Host port khác 0 chỉ là việc cấp phát cổng thành công ở mức mạng, chưa phản ánh ứng dụng đã sẵn sàng phục vụ."
+          - id: "C"
+            answer: "Health endpoint phản ánh ứng dụng đã sẵn sàng"
+            explanation: "Đúng. Endpoint health (readiness probe như /actuator/health/readiness) chỉ trả trạng thái UP sau khi migration và các thành phần thiết yếu khởi tạo xong, tránh gửi request test quá sớm."
+          - id: "D"
+            answer: "Kiểm tra tệp Dockerfile đã tồn tại trong repository"
+            explanation: "Sai. Sự tồn tại của Dockerfile trong repo chỉ là file định nghĩa build, không liên quan trạng thái runtime."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với JUnit Jupiter, thao tác reset fixture trước từng test thường đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phương thức có annotation @AfterAll"
+            explanation: "Sai. @AfterAll chạy một lần duy nhất sau khi toàn bộ các test method trong class kết thúc, không reset trước từng ca."
+          - id: "B"
+            answer: "Phương thức có annotation @BeforeEach"
+            explanation: "Đúng. @BeforeEach chạy trước mỗi test method, là vị trí chuẩn để dọn sạch hoặc seed lại fixture cho từng bài test độc lập."
+          - id: "C"
+            answer: "Phương thức có annotation @AfterEach"
+            explanation: "Sai. @AfterEach chạy sau mỗi test method để dọn dẹp hậu kỳ, còn việc thiết lập trạng thái đầu vào trước từng ca đặt ở @BeforeEach."
+          - id: "D"
+            answer: "Phương thức có annotation @BeforeAll"
+            explanation: "Sai. @BeforeAll chạy một lần trước toàn bộ class test (thường dùng khởi tạo tài nguyên nặng dùng chung), không chạy lặp trước từng test."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi chạy test song song trên cùng database server, kỹ thuật nào giảm việc test này ảnh hưởng dữ liệu test khác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cùng truy cập một bảng và tự tăng mọi ID"
+            explanation: "Sai. Truy cập chung một bảng và dùng auto-increment khiến các test chạy song song tranh chấp dữ liệu và lệch ID mong đợi."
+          - id: "B"
+            answer: "Cho mọi test dùng một tài khoản admin chung"
+            explanation: "Sai. Dùng chung tài khoản admin không tạo ranh giới cô lập dữ liệu giữa các test chạy đồng thời."
+          - id: "C"
+            answer: "Tách schema hoặc ID dữ liệu theo từng test"
+            explanation: "Đúng. Tách biệt schema/database riêng hoặc sinh khóa chính/tenant ID duy nhất theo từng ca test giúp các luồng song song không đọc/ghi đè dữ liệu của nhau."
+          - id: "D"
+            answer: "Chỉ đổi thứ tự khởi chạy trong pipeline CI"
+            explanation: "Sai. Đổi thứ tự khởi chạy không giải quyết được xung đột khi nhiều test thực thi song song cùng lúc."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Cố định port host cho mọi container kiểm thử cùng loại dễ gây gì trên CI song song?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xung đột cổng; nên dùng mapped port động"
+            explanation: "Đúng. Nếu nhiều container cùng loại cố định cùng một host port trên cùng runner CI song song, tiến trình sau sẽ lỗi bind port; dùng cổng động khắc phục triệt để xung đột này."
+          - id: "B"
+            answer: "Tăng chi phí parse JSON của ứng dụng test"
+            explanation: "Sai. Việc cố định host port không làm thay đổi chi phí phân tích cú pháp JSON."
+          - id: "C"
+            answer: "Thay đổi transaction isolation trong database"
+            explanation: "Sai. Cổng mạng host không ảnh hưởng đến transaction isolation level bên trong database."
+          - id: "D"
+            answer: "Thay đổi thứ tự các assertion mà JUnit thực thi"
+            explanation: "Sai. Thứ tự thực thi assertion trong JUnit không phụ thuộc vào host port của container."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Test database thực hiện thay đổi trong một transaction riêng và rollback khi kết thúc; điều gì được kỳ vọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi từ process ngoài transaction cũng bị hủy"
+            explanation: "Sai. Các thao tác ghi chạy trong connection/process ngoài transaction đó đã commit độc lập nên không bị rollback theo."
+          - id: "B"
+            answer: "Sự kiện đã gửi ra queue được tự động thu hồi"
+            explanation: "Sai. Message đã gửi ra message broker bên ngoài không nằm trong transaction DB nên không tự thu hồi khi rollback DB."
+          - id: "C"
+            answer: "Các file ghi lên đĩa ngoài DB cũng được rollback"
+            explanation: "Sai. File ghi lên hệ thống tệp bên ngoài database không thuộc phạm vi quản lý rollback của transaction DB."
+          - id: "D"
+            answer: "Ghi của transaction đó bị hủy sau rollback"
+            explanation: "Đúng. Rollback chỉ hủy bỏ các thay đổi dữ liệu nằm bên trong chính transaction database đó, trả các bảng liên quan về trạng thái trước transaction."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Kiểm soát bất định, ghim phiên bản và dọn tài nguyên trên CI"
+    questions:
+      - index: 0
+        question: "Môi trường test dùng chung với môi trường phát hành tiềm ẩn nguy cơ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Test có thể ghi nhầm dữ liệu production"
+            explanation: "Đúng. Dùng chung hạ tầng với môi trường phát hành/production có nguy cơ rất cao làm test ghi rác, sửa hoặc xóa nhầm dữ liệu thật của người dùng."
+          - id: "B"
+            answer: "Mọi thao tác ghi của test luôn tự cách ly khỏi dữ liệu thật"
+            explanation: "Sai. Thao tác ghi từ test không tự động cách ly nếu đang trỏ chung vào database hay dịch vụ của môi trường phát hành."
+          - id: "C"
+            answer: "Dữ liệu test sẽ bị xóa sau mỗi lần deploy"
+            explanation: "Sai. Không có cơ chế tự xóa dữ liệu test sau deploy; dữ liệu test trộn vào dữ liệu thật sẽ gây sai lệch lâu dài."
+          - id: "D"
+            answer: "Container không thể cấu hình biến môi trường"
+            explanation: "Sai. Container vẫn cấu hình được biến môi trường bình thường; vấn đề nằm ở ranh giới an toàn môi trường."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Test tích hợp phụ thuộc API Internet và thỉnh thoảng lỗi do mạng; cách giảm tính bất định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra startup mà không cần response"
+            explanation: "Sai. Chỉ kiểm tra ứng dụng khởi động mà không kiểm tra response sẽ bỏ sót toàn bộ logic xử lý phản hồi và lỗi từ API ngoài."
+          - id: "B"
+            answer: "Stub các đường kiểm thử không cần API thật"
+            explanation: "Đúng. Dùng HTTP stub cục bộ (như WireMock hoặc MockServer trong container) cho phần lớn test giúp loại bỏ biến động mạng Internet và kiểm soát cả tình huống lỗi/timeout."
+          - id: "C"
+            answer: "Tăng timeout lên vô hạn rồi thử chạy lại"
+            explanation: "Sai. Tăng timeout lên vô hạn có thể làm job CI treo hàng giờ mà vẫn thất bại nếu mạng đứt hoặc dịch vụ ngoài sập."
+          - id: "D"
+            answer: "Chạy test thủ công ở máy có kết nối mạnh"
+            explanation: "Sai. Chạy thủ công ở máy mạng mạnh không giải quyết được độ ổn định cho pipeline CI tự động."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Logic hết hạn token dựa vào giờ hiện tại; cách nào giúp test tái lập ở các máy CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiêm clock cố định cho logic được kiểm thử"
+            explanation: "Đúng. Tiêm java.time.Clock (ví dụ Clock.fixed(...)) vào logic cần test giúp kiểm soát chính xác mốc thời gian hiện tại và tua nhanh thời gian hết hạn một cách tất định trên mọi máy CI."
+          - id: "B"
+            answer: "Buộc mọi test chạy vào đúng thời điểm nửa đêm"
+            explanation: "Sai. Ép test chỉ chạy vào nửa đêm không khả thi trong quy trình CI liên tục và không test được nhiều mốc thời gian chuyển tiếp."
+          - id: "C"
+            answer: "Chỉ tăng timeout cho các assertion thời gian"
+            explanation: "Sai. Tăng timeout không kiểm soát được logic so sánh thời điểm hết hạn token."
+          - id: "D"
+            answer: "Chỉ chạy test nếu timezone của máy là UTC"
+            explanation: "Sai. Dù máy dùng UTC, thời gian thực vẫn trôi liên tục nên test phụ thuộc đồng hồ hệ thống vẫn dễ lệch ranh giới hoặc chậm."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Dùng image tag latest cho database test có rủi ro gì và nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tag latest luôn bị Docker từ chối khi chạy"
+            explanation: "Sai. Docker vẫn kéo và chạy tag latest bình thường nếu không bị chính sách nội bộ chặn, vấn đề là nội dung tag này thay đổi theo thời gian."
+          - id: "B"
+            answer: "Tag latest bảo đảm cùng phiên bản trên các máy"
+            explanation: "Sai. Tag latest trỏ tới bản phát hành mới nhất tại thời điểm pull nên các máy hoặc các lần chạy khác nhau có thể kéo nhầm phiên bản khác nhau."
+          - id: "C"
+            answer: "Phiên bản có thể đổi; nên ghim tag cụ thể"
+            explanation: "Đúng. Tag latest có thể âm thầm đổi phiên bản major/minor theo thời gian gây lỗi bất ngờ trên CI; cần ghim tag phiên bản cụ thể (hoặc digest) để tái lập môi trường."
+          - id: "D"
+            answer: "Tag latest chỉ sử dụng được với Docker Compose"
+            explanation: "Sai. Tag latest dùng được với mọi công cụ container (Docker CLI, Docker Compose, Testcontainers), không giới hạn riêng Compose."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong CI, test bị lỗi trước khi vào bước assert; cách bảo đảm dọn tài nguyên phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dọn container sau khi test thành công"
+            explanation: "Sai. Nếu chỉ dọn khi test thành công, mọi lần test fail giữa chừng sẽ bỏ lại container và tài nguyên treo trên runner CI."
+          - id: "B"
+            answer: "Chỉ dọn khi nhánh thay đổi được merge lên main"
+            explanation: "Sai. Chờ tới khi merge lên main mới dọn sẽ làm rò rỉ tài nguyên trên tất cả các nhánh PR chạy kiểm thử."
+          - id: "C"
+            answer: "Để job tiếp theo tìm và xóa container thừa"
+            explanation: "Sai. Đẩy việc dọn dẹp cho job sau làm tăng rủi ro xung đột tài nguyên và khó xác định container nào còn đang dùng."
+          - id: "D"
+            answer: "Dùng teardown chạy cả khi test thất bại"
+            explanation: "Đúng. Đặt logic teardown trong khối finally, @AfterEach/@AfterAll, Closeable hoặc Docker Compose down ở bước always() của CI để bảo đảm dọn sạch kể cả khi test thất bại."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Container đổi host/port mỗi lần chạy; test nên truyền JDBC URL vào ứng dụng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi JDBC URL bên trong JAR đã build xong"
+            explanation: "Sai. Sửa file bên trong JAR đã đóng gói rất phức tạp, phá vỡ tính bất biến của artifact build và không phù hợp với cổng động mỗi lần chạy."
+          - id: "B"
+            answer: "Tiêm URL từ container vào cấu hình test"
+            explanation: "Đúng. Lấy JDBC URL động từ container vừa khởi tạo (như @DynamicPropertySource trong Spring hoặc truyền property hệ thống) để tiêm vào cấu hình ứng dụng trong lúc chạy test."
+          - id: "C"
+            answer: "Dùng URL cố định từ CI của lượt chạy trước"
+            explanation: "Sai. Cổng container thay đổi ở mỗi lần chạy nên URL của lượt chạy trước trên CI sẽ không còn đúng."
+          - id: "D"
+            answer: "Sao chép URL của database production vào test"
+            explanation: "Sai. Không bao giờ sao chép URL database production vào cấu hình test."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Integration test ổn trên máy dev nhưng thất bại ngẫu nhiên ở CI; kiểm tra nền tảng nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ so số dòng code giữa hai môi trường"
+            explanation: "Sai. So số dòng code không giải thích nguyên nhân test chạy ổn ở local nhưng flaky trên CI."
+          - id: "B"
+            answer: "Xóa log để tất cả test chạy nhanh hơn"
+            explanation: "Sai. Xóa log làm mất bằng chứng chẩn đoán lỗi thay vì giải quyết nguyên nhân gốc rễ."
+          - id: "C"
+            answer: "Xem readiness, dữ liệu và cô lập tài nguyên"
+            explanation: "Đúng. Flaky test trên CI thường bắt nguồn từ việc kiểm tra readiness chưa đủ (máy CI tài nguyên yếu khởi động chậm hơn), rò dữ liệu giữa các ca test hoặc xung đột cổng/tài nguyên khi chạy song song."
+          - id: "D"
+            answer: "Chỉ tăng số worker mà không đo nguyên nhân"
+            explanation: "Sai. Tăng số worker mù quáng khi chưa cô lập tài nguyên thậm chí làm tình trạng tranh chấp và flaky trên CI nặng thêm."
+        correctAnswerId: "C"

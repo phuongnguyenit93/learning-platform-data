@@ -1,0 +1,452 @@
+quiz:
+  - groupID: 1
+    groupName: "Vòng đời Test trong JUnit Jupiter"
+    questions:
+      - index: 0
+        question: "Trong JUnit Jupiter, annotation nào trực tiếp đánh dấu một phương thức là test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@Test đánh dấu phương thức cần kiểm thử"
+            explanation: "Đúng: Annotation `@Test` (`org.junit.jupiter.api.Test`) khai báo phương thức là một test case độc lập để JUnit Platform phát hiện và thực thi."
+          - id: B
+            answer: "@BeforeEach đánh dấu phương thức test"
+            explanation: "Sai: `@BeforeEach` đánh dấu lifecycle method chuẩn bị môi trường trước từng `@Test`, bản thân nó không phải bài test."
+          - id: C
+            answer: "@AfterEach tự sinh test từ phương thức"
+            explanation: "Sai: `@AfterEach` là lifecycle callback dọn dẹp chạy sau mỗi test, không sinh ra test case."
+          - id: D
+            answer: "@TestFactory đánh dấu mọi phương thức test"
+            explanation: "Sai: `@TestFactory` dùng riêng cho các phương thức trả về `DynamicTest` (dynamic tests), không phải annotation mặc định cho phương thức test thông thường."
+        correctAnswerId: A
+      - index: 1
+        question: "Nếu cần tạo fixture mới trước mỗi test JUnit Jupiter, nên dùng hook nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@BeforeAll trước mỗi phương thức kiểm thử"
+            explanation: "Sai: `@BeforeAll` chỉ chạy một lần duy nhất trước toàn bộ các test trong lớp chứ không chạy lại trước từng phương thức."
+          - id: B
+            answer: "@BeforeEach trước từng phương thức test"
+            explanation: "Đúng: `@BeforeEach` được gọi lại ngay trước mỗi `@Test`, giúp tạo fixture sạch và tách biệt hoàn toàn giữa các ca kiểm thử."
+          - id: C
+            answer: "@AfterEach trước từng phương thức test"
+            explanation: "Sai: `@AfterEach` chạy sau khi phương thức test kết thúc, không phải trước lúc chạy."
+          - id: D
+            answer: "@AfterAll trước khi test đầu tiên chạy"
+            explanation: "Sai: `@AfterAll` chạy một lần sau khi toàn bộ test trong lớp đã hoàn tất."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn giải phóng tài nguyên sau từng test, lifecycle callback nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@BeforeAll, chạy một lần trước mọi test"
+            explanation: "Sai: `@BeforeAll` dùng để khởi tạo tài nguyên dùng chung đầu vòng đời lớp test, không chạy sau từng test để dọn dẹp."
+          - id: B
+            answer: "@AfterAll, chạy sau mỗi invocation của test"
+            explanation: "Sai: `@AfterAll` chỉ chạy một lần duy nhất sau khi toàn bộ test của lớp kết thúc chứ không chạy sau từng invocation."
+          - id: C
+            answer: "@BeforeEach, chạy ngay sau mỗi test"
+            explanation: "Sai: `@BeforeEach` chạy trước mỗi bài test để thiết lập trạng thái ban đầu."
+          - id: D
+            answer: "@AfterEach, chạy sau từng phương thức test"
+            explanation: "Đúng: `@AfterEach` luôn thực thi sau mỗi phương thức test (kể cả khi test fail), phù hợp để đóng kết nối, xóa dữ liệu tạm hoặc khôi phục mock."
+        correctAnswerId: D
+      - index: 3
+        question: "Mặc định @BeforeAll phải static trong JUnit Jupiter; khi nào có thể khai báo non-static?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khi dùng @TestInstance(PER_CLASS) cho lớp test"
+            explanation: "Đúng: Mặc định `PER_METHOD` tạo instance lớp test mới cho mỗi `@Test` nên `@BeforeAll` phải `static`; đặt `@TestInstance(Lifecycle.PER_CLASS)` dùng chung một instance nên `@BeforeAll` có thể là non-static."
+          - id: B
+            answer: "Khi đặt @DisplayName trên phương thức liên quan"
+            explanation: "Sai: `@DisplayName` chỉ đổi tên hiển thị trong báo cáo, không thay đổi vòng đời khởi tạo instance của lớp test."
+          - id: C
+            answer: "Khi dùng @Tag để đánh dấu nhóm test riêng"
+            explanation: "Sai: `@Tag` dùng để phân loại và lọc chạy test, không ảnh hưởng tới yêu cầu `static` của `@BeforeAll`."
+          - id: D
+            answer: "Khi mọi phương thức test được khai báo final"
+            explanation: "Sai: Từ khóa `final` không làm thay đổi chế độ vòng đời `TestInstance.Lifecycle` của JUnit Jupiter."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Assertion nâng cao và Kiểm thử tham số hóa"
+    questions:
+      - index: 0
+        question: "Cần kiểm tra loại exception và thông điệp; cách viết nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ gọi hàm cần test mà không dùng assertion"
+            explanation: "Sai: Gọi thẳng hàm ném ngoại lệ sẽ khiến bài test fail do uncaught exception thay vì xác nhận đúng loại lỗi."
+          - id: B
+            answer: "Dùng assertDoesNotThrow rồi so message lỗi"
+            explanation: "Sai: `assertDoesNotThrow` yêu cầu đoạn mã không được ném ngoại lệ, hoàn toàn trái ngược mục đích kiểm thử lỗi."
+          - id: C
+            answer: "Dùng assertThrows và kiểm tra exception trả về"
+            explanation: "Đúng: `assertThrows(MyException.class, () -> ...)` bắt và xác minh đúng lớp ngoại lệ, đồng thời trả về đối tượng exception để kiểm tra `getMessage()` hoặc cause."
+          - id: D
+            answer: "Dùng assertEquals cho tên lớp khi chưa gọi hàm"
+            explanation: "Sai: Chưa thực thi hàm cần kiểm thử thì không xác nhận được hàm có thực sự ném ngoại lệ khi gặp đầu vào lỗi hay không."
+        correctAnswerId: C
+      - index: 1
+        question: "Một test cần báo nhiều lỗi assertion độc lập trong cùng lần chạy; API nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "assertTimeout để nhóm mọi phép so sánh"
+            explanation: "Sai: `assertTimeout` dùng để kiểm tra thời gian thực thi tối đa của một khối lệnh."
+          - id: B
+            answer: "assertAll để chạy và báo nhiều assertion"
+            explanation: "Đúng: `assertAll(...)` thực thi tất cả các executable assertion bên trong ngay cả khi cái đầu tiên thất bại, rồi gom toàn bộ lỗi vào một `MultipleFailuresError`."
+          - id: C
+            answer: "assertSame để nhóm nhiều đối tượng khác nhau"
+            explanation: "Sai: `assertSame` chỉ kiểm tra hai tham chiếu có trỏ tới cùng một instance trong bộ nhớ hay không."
+          - id: D
+            answer: "assertNotNull để thực hiện toàn bộ phép so"
+            explanation: "Sai: `assertNotNull` chỉ kiểm tra một đối tượng khác `null`, không gom nhóm nhiều assertion độc lập."
+        correctAnswerId: B
+      - index: 2
+        question: "Trong JUnit Jupiter, assertTimeout khác assertTimeoutPreemptively về điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai luôn chạy test trong cùng thread mới"
+            explanation: "Sai: `assertTimeout` thực thi khối lệnh trên chính thread hiện tại của bài test chứ không tạo thread mới."
+          - id: B
+            answer: "Cả hai bắt buộc hủy đoạn mã ở thời điểm timeout"
+            explanation: "Sai: `assertTimeout` chờ đoạn mã chạy xong mới báo lỗi vượt ngưỡng, chỉ `assertTimeoutPreemptively` mới chủ động ngắt/hủy khi hết giờ."
+          - id: C
+            answer: "Bản preemptive có thể chạy mã ở thread riêng"
+            explanation: "Đúng: `assertTimeoutPreemptively` thực thi tác vụ trên một thread khác để ngắt ngay khi quá hạn (lưu ý cẩn thận với `ThreadLocal` như transaction Spring), còn `assertTimeout` chạy trên cùng thread."
+          - id: D
+            answer: "Bản preemptive chỉ đo thời gian sau khi đã chạy"
+            explanation: "Sai: Đo thời gian sau khi tác vụ tự hoàn tất là cách hoạt động của `assertTimeout`, ngược với `assertTimeoutPreemptively`."
+        correctAnswerId: C
+      - index: 3
+        question: "Muốn chạy cùng test với nhiều hàng gồm userId và status trong JUnit, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo nhiều @Test trùng tên và cùng nội dung"
+            explanation: "Sai: Sao chép nhiều phương thức test giống nhau gây lặp code và Java cũng không cho phép các method trùng chữ ký trong cùng lớp."
+          - id: B
+            answer: "Dùng @ValueSource cho hai tham số mỗi hàng"
+            explanation: "Sai: `@ValueSource` chỉ cấp danh sách giá trị đơn cho một tham số duy nhất chứ không ghép cặp hai tham số mỗi hàng."
+          - id: C
+            answer: "Chỉ dùng @BeforeEach để thay dữ liệu thủ công"
+            explanation: "Sai: `@BeforeEach` chạy cố định trước một `@Test`, không cung cấp cơ chế lặp qua nhiều bộ tham số khác nhau."
+          - id: D
+            answer: "Dùng @ParameterizedTest kết hợp @CsvSource"
+            explanation: "Đúng: `@ParameterizedTest` đi cùng `@CsvSource` cho phép truyền nhiều cột (`userId`, `status`) trên từng dòng và hiển thị rõ từng ca trong báo cáo."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi dữ liệu tham số là đối tượng phức tạp, JUnit @MethodSource giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc mọi tham số chỉ được là String"
+            explanation: "Sai: `@CsvSource` hoặc `@ValueSource` thường giới hạn kiểu đơn giản, còn `@MethodSource` hỗ trợ đối tượng Java tùy ý."
+          - id: B
+            answer: "Cung cấp argument từ phương thức nguồn dữ liệu"
+            explanation: "Đúng: `@MethodSource` trỏ tới một factory method trả về `Stream<Arguments>` (hoặc collection/mảng) chứa các đối tượng phức tạp để tiêm vào từng lượt chạy."
+          - id: C
+            answer: "Sinh input từ tên biến local trong test"
+            explanation: "Sai: `@MethodSource` đọc dữ liệu trả về từ phương thức nguồn, không suy diễn giá trị từ tên biến local."
+          - id: D
+            answer: "Chạy cả nguồn dữ liệu mà không cần test method"
+            explanation: "Sai: `@MethodSource` phải gắn cùng `@ParameterizedTest` để cung cấp đầu vào cho phương thức test thực thi."
+        correctAnswerId: B
+      - index: 5
+        question: "Một phương thức cần được test khi đầu vào null; annotation nguồn nào hỗ trợ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@NullSource cung cấp một lượt dữ liệu null"
+            explanation: "Đúng: `@NullSource` tự động truyền một giá trị `null` vào tham số của `@ParameterizedTest` (và có thể ghép với `@EmptySource` thành `@NullAndEmptySource`)."
+          - id: B
+            answer: "@EmptySource luôn cung cấp giá trị null"
+            explanation: "Sai: `@EmptySource` cung cấp giá trị rỗng (như `\"\"`, list rỗng, map rỗng) chứ không phải `null`."
+          - id: C
+            answer: "@CsvSource tạo giá trị null cho mọi cột"
+            explanation: "Sai: `@CsvSource` truyền các chuỗi CSV bạn khai báo; mặc định không tự chuyển mọi cột thành `null` trừ khi cấu hình `nullValues`."
+          - id: D
+            answer: "@ValueSource chỉ tạo một giá trị null"
+            explanation: "Sai: Trong Java, tham số mảng của annotation `@ValueSource` không cho phép chứa hằng `null`."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "TestNG, Extension và Kiểm thử điều kiện"
+    questions:
+      - index: 0
+        question: "Trong TestNG, cách phổ biến cấp nhiều bộ tham số cho một @Test là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng @Factory thay cho tất cả argument"
+            explanation: "Sai: `@Factory` dùng để sinh nhiều instance của lớp test với tham số constructor, còn cấp bộ tham số cho một `@Test` method phổ biến nhất là `@DataProvider`."
+          - id: B
+            answer: "Dùng dependsOnMethods để tạo các argument"
+            explanation: "Sai: `dependsOnMethods` chỉ quy định thứ tự phụ thuộc thực thi giữa các test chứ không truyền dữ liệu tham số."
+          - id: C
+            answer: "Dùng @BeforeSuite để trả về mảng dữ liệu"
+            explanation: "Sai: `@BeforeSuite` là hook thiết lập một lần trước toàn suite, không dùng để cung cấp bộ tham số cho phương thức `@Test`."
+          - id: D
+            answer: "Dùng @DataProvider gắn với phương thức test"
+            explanation: "Đúng: `@DataProvider` trả về `Object[][]` hoặc `Iterator<Object[]>` và liên kết qua `@Test(dataProvider = \"...\")` để chạy lặp theo từng bộ dữ liệu."
+        correctAnswerId: D
+      - index: 1
+        question: "Nếu mỗi phương thức TestNG cần setup riêng, lifecycle hook nào thường được dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@BeforeMethod chạy trước từng test method"
+            explanation: "Đúng: Trong TestNG, `@BeforeMethod` tương đương `@BeforeEach` của JUnit Jupiter, chạy trước mỗi phương thức `@Test`."
+          - id: B
+            answer: "@BeforeTest chỉ chạy trước từng test method"
+            explanation: "Sai: Trong TestNG, `@BeforeTest` chạy trước thẻ `<test>` trong file `testng.xml`, tức trước nhóm nhiều class chứ không phải trước từng method."
+          - id: C
+            answer: "@BeforeSuite chạy trước mỗi invocation"
+            explanation: "Sai: `@BeforeSuite` chỉ chạy một lần duy nhất trước toàn bộ `<suite>`."
+          - id: D
+            answer: "@AfterMethod chạy trước mỗi test method"
+            explanation: "Sai: `@AfterMethod` chạy sau khi mỗi phương thức test hoàn thành."
+        correctAnswerId: A
+      - index: 2
+        question: "Trong JUnit Jupiter, extension có thể tham gia lifecycle test qua cách đăng ký nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ kế thừa trực tiếp lớp java.lang.Thread"
+            explanation: "Sai: Kế thừa `Thread` không đăng ký extension vào mô hình mở rộng của JUnit Jupiter."
+          - id: B
+            answer: "Chỉ dùng @Disabled trên toàn bộ lớp test"
+            explanation: "Sai: `@Disabled` dùng để bỏ qua lớp hoặc phương thức test, không phải cơ chế đăng ký extension."
+          - id: C
+            answer: "Dùng @ExtendWith với extension phù hợp"
+            explanation: "Đúng: `@ExtendWith(MyExtension.class)` (cùng với `@RegisterExtension` hoặc ServiceLoader) đăng ký các extension triển khai `BeforeEachCallback`, `ParameterResolver`, v.v."
+          - id: D
+            answer: "Dùng @DisplayName để tự đăng ký extension"
+            explanation: "Sai: `@DisplayName` chỉ đặt nhãn mô tả dễ đọc cho test, không nạp extension."
+        correctAnswerId: C
+      - index: 3
+        question: "Test thao tác tệp cần thư mục tạm độc lập, JUnit Jupiter hỗ trợ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@TempDir chỉ để so sánh nội dung chuỗi"
+            explanation: "Sai: `@TempDir` cung cấp đường dẫn thư mục vật lý (`Path` hoặc `File`), không phải công cụ so sánh chuỗi."
+          - id: B
+            answer: "@TempDir cấp thư mục tạm cho test"
+            explanation: "Đúng: Extension tích hợp `@TempDir` tự động tạo thư mục tạm riêng cho test/class và dọn xóa sạch sẽ sau khi chạy xong."
+          - id: C
+            answer: "@Tag tự tạo thư mục tạm theo tên nhóm"
+            explanation: "Sai: `@Tag` chỉ là nhãn phân loại test, không thao tác với hệ thống tệp."
+          - id: D
+            answer: "@Timeout luôn tạo thư mục mới trên đĩa"
+            explanation: "Sai: `@Timeout` giới hạn thời gian thực thi bài test, không tạo thư mục tạm."
+        correctAnswerId: B
+      - index: 4
+        question: "Một phép kiểm tra Boolean cần khẳng định biểu thức là true; assertion phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "assertSame so tham chiếu đến đối tượng boolean"
+            explanation: "Sai: `assertSame` so sánh bằng toán tử `==` trên tham chiếu đối tượng (`Boolean.TRUE` vs boxing khác), không phải cách chuẩn kiểm tra điều kiện logic."
+          - id: B
+            answer: "assertNotNull kiểm tra biểu thức có giá trị"
+            explanation: "Sai: Biểu thức `false` khi đóng gói thành `Boolean.FALSE` vẫn khác `null` nên `assertNotNull` sẽ pass nhầm."
+          - id: C
+            answer: "assertTrue kiểm tra biểu thức Boolean có giá trị true"
+            explanation: "Đúng: `assertTrue(condition)` xác nhận chính xác biểu thức boolean đánh giá ra `true` và báo lỗi rõ ràng nếu nhận `false`."
+          - id: D
+            answer: "assertThrows kiểm tra biểu thức ném lỗi"
+            explanation: "Sai: `assertThrows` dùng để bắt ngoại lệ được ném ra, không kiểm tra giá trị boolean trả về."
+        correctAnswerId: C
+
+  - groupID: 4
+    groupName: "Cô lập trạng thái và Thực thi song song"
+    questions:
+      - index: 0
+        question: "Vì sao các test tạo dữ liệu trên cơ sở dữ liệu cần teardown độc lập?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để giữ lại dữ liệu cũ cho lượt chạy sau"
+            explanation: "Sai: Giữ lại dữ liệu cũ làm môi trường bị ô nhiễm, khiến bài test sau dễ trùng khóa hoặc đọc nhầm bản ghi tồn dư."
+          - id: B
+            answer: "Để tăng số test phụ thuộc thứ tự thực thi"
+            explanation: "Sai: Thiết kế test tốt luôn tránh phụ thuộc thứ tự để chạy đơn lẻ hay song song đều ổn định."
+          - id: C
+            answer: "Để biến bài kiểm thử thành integration test"
+            explanation: "Sai: Việc dọn dẹp dữ liệu không làm thay đổi phân loại tầng kiểm thử mà nhằm bảo đảm tính cô lập."
+          - id: D
+            answer: "Để tránh làm bẩn trạng thái của các test khác"
+            explanation: "Đúng: Teardown độc lập (rollback transaction hoặc xóa dữ liệu vừa tạo) giữ trạng thái sạch cho mọi bài test xung quanh."
+        correctAnswerId: D
+      - index: 1
+        question: "Một suite được bật thực thi song song, lỗi xuất hiện khi test ghi chung static list. Cách sửa đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay mọi assertion bằng logging để tránh race"
+            explanation: "Sai: Bỏ assertion làm mất tác dụng kiểm chứng kết quả và vẫn giữ nguyên lỗi tranh chấp dữ liệu."
+          - id: B
+            answer: "Buộc các test khác nhau dùng chung một list"
+            explanation: "Sai: Dùng chung một biến `static` không đồng bộ chính là nguyên nhân gốc gây `ConcurrentModificationException` và dữ liệu nhiễu."
+          - id: C
+            answer: "Chỉ tăng số thread để lỗi xảy ra nhanh hơn"
+            explanation: "Sai: Tăng số thread chỉ làm race condition nghiêm trọng hơn chứ không sửa được tranh chấp."
+          - id: D
+            answer: "Cô lập dữ liệu hoặc đồng bộ truy cập hợp lý"
+            explanation: "Đúng: Loại bỏ shared mutable state bằng cách cấp danh sách riêng cho từng test (hoặc dùng cấu trúc thread-safe/khóa `@ResourceLock` khi thật sự cần chia sẻ)."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi không cấu hình thứ tự trong JUnit Jupiter, nên giả định gì giữa các test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên phương thức trong source luôn quyết định thứ tự chạy"
+            explanation: "Sai: JUnit Jupiter mặc định dùng thứ tự tất định nội bộ nhưng không cam kết chạy theo bảng chữ cái nếu không gắn `@TestMethodOrder(MethodOrderer.MethodName.class)`."
+          - id: B
+            answer: "Thứ tự luôn theo số dòng của annotation @Test"
+            explanation: "Sai: Reflection trong JVM không bảo đảm giữ nguyên thứ tự dòng khai báo trong file `.java`."
+          - id: C
+            answer: "Không phụ thuộc thứ tự để bảo đảm độc lập"
+            explanation: "Đúng: Mỗi test phải tự chuẩn bị và dọn dẹp trạng thái riêng để có thể chạy theo bất kỳ thứ tự nào hoặc chạy song song."
+          - id: D
+            answer: "Thứ tự luôn ngẫu nhiên trong mọi lần chạy"
+            explanation: "Sai: Mặc định JUnit không xáo trộn ngẫu nhiên trừ khi bật `MethodOrderer.Random`; tuy nhiên viết test độc lập thứ tự mới là nguyên tắc đúng."
+        correctAnswerId: C
+
+  - groupID: 5
+    groupName: "Tích hợp Maven/Gradle, Tổ chức Suite, Báo cáo và CI"
+    questions:
+      - index: 0
+        question: "Dùng Gradle để thực thi JUnit Jupiter, cấu hình tác vụ test thường cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "useTestNG() để chạy tất cả Jupiter test"
+            explanation: "Sai: `useTestNG()` cấu hình Gradle chạy framework TestNG chứ không phải JUnit Platform/Jupiter."
+          - id: B
+            answer: "useJUnitPlatform() để dùng JUnit Platform"
+            explanation: "Đúng: Trong `tasks.test` (hoặc `tasks.withType<Test>()`), gọi `useJUnitPlatform()` kích hoạt JUnit Platform Launcher để phát hiện và chạy các bài test JUnit 5."
+          - id: C
+            answer: "Chỉ bật compileJava mà không gọi test"
+            explanation: "Sai: `compileJava` chỉ biên dịch mã nguồn chính, không biên dịch hay thực thi bộ kiểm thử."
+          - id: D
+            answer: "Đăng ký tác vụ test mới trong mọi class"
+            explanation: "Sai: Không đăng ký Gradle task trong từng lớp test Java mà cấu hình chung trong `build.gradle` / `build.gradle.kts`."
+        correctAnswerId: B
+      - index: 1
+        question: "Trong Maven, thành phần nào thường thực thi test JUnit trên lifecycle test?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "maven-compiler-plugin thay thế toàn bộ test"
+            explanation: "Sai: `maven-compiler-plugin` chỉ thực hiện biên dịch mã nguồn và mã test, không chạy test."
+          - id: B
+            answer: "maven-jar-plugin xử lý assertion trong unit test"
+            explanation: "Sai: `maven-jar-plugin` đóng gói file `.jar`, không thực thi assertion kiểm thử."
+          - id: C
+            answer: "maven-surefire-plugin với hỗ trợ JUnit Platform"
+            explanation: "Đúng: `maven-surefire-plugin` (phiên bản hỗ trợ JUnit 5/Platform) tự động thực thi các unit test ở pha `test` trong vòng đời build Maven."
+          - id: D
+            answer: "maven-deploy-plugin sinh kết quả unit test"
+            explanation: "Sai: `maven-deploy-plugin` xuất bản artifact lên repository từ xa ở cuối vòng đời."
+        correctAnswerId: C
+      - index: 2
+        question: "Muốn CI chạy riêng các test smoke đã gắn nhãn trong JUnit Jupiter, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gắn @Tag và cấu hình bộ lọc tag khi chạy"
+            explanation: "Đúng: Gắn `@Tag(\"smoke\")` lên lớp hoặc phương thức test rồi truyền tham số `-Dgroups=smoke` (Maven Surefire) hoặc `includeTags(\"smoke\")` (Gradle)."
+          - id: B
+            answer: "Đặt mọi smoke test vào thư mục resources"
+            explanation: "Sai: Mã trong `src/test/resources` không được biên dịch thành bytecode Java để JUnit thực thi."
+          - id: C
+            answer: "Đổi annotation @Test thành @BeforeAll"
+            explanation: "Sai: `@BeforeAll` chỉ chạy một lần đầu lớp và không tính là ca kiểm thử độc lập."
+          - id: D
+            answer: "Bỏ mọi assertion của các test không phải smoke"
+            explanation: "Sai: Xóa assertion phá hỏng phần kiểm thử còn lại thay vì chọn lọc chạy theo nhóm."
+        correctAnswerId: A
+      - index: 3
+        question: "Trong TestNG, nhóm các test regression để chạy có chọn lọc thường dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "@BeforeGroups chỉ để gán test vào nhóm"
+            explanation: "Sai: `@BeforeGroups` là hook chạy trước một nhóm test đã tồn tại, không dùng để gắn nhãn nhóm cho ca test."
+          - id: B
+            answer: "@Parameters dùng thay mọi cấu hình nhóm"
+            explanation: "Sai: `@Parameters` dùng để truyền tham số từ `testng.xml` vào phương thức test chứ không phân nhóm test."
+          - id: C
+            answer: "@DataProvider tự đánh dấu nhóm regression"
+            explanation: "Sai: `@DataProvider` cấp dữ liệu đầu vào lặp cho `@Test`, không cấu hình thuộc tính nhóm."
+          - id: D
+            answer: "groups trong @Test và cấu hình suite phù hợp"
+            explanation: "Đúng: Khai báo `@Test(groups = \"regression\")` rồi dùng thẻ `<groups><run><include name=\"regression\"/></run></groups>` trong `testng.xml` (hoặc cấu hình Maven/Gradle)."
+        correctAnswerId: D
+      - index: 4
+        question: "Vì sao cần xuất báo cáo kết quả test dạng XML tiêu chuẩn trên CI?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để thay mọi assertion bằng thông báo console"
+            explanation: "Sai: Báo cáo XML ghi nhận kết quả thực thi của các assertion, không thay thế việc viết assertion."
+          - id: B
+            answer: "Để CI tổng hợp ca pass, fail và thời gian chạy"
+            explanation: "Đúng: Định dạng JUnit XML chuẩn (`TEST-*.xml`) giúp các hệ thống CI phân tích tự động số ca pass/fail/skip, stack trace lỗi và xu hướng thời gian chạy."
+          - id: C
+            answer: "Để tự sinh lại code cần test khi build thất bại"
+            explanation: "Sai: Báo cáo XML phục vụ tổng hợp kết quả và truy vết lỗi chứ không tự sinh mã nguồn."
+          - id: D
+            answer: "Để đảm bảo toàn bộ test dùng một database thật"
+            explanation: "Sai: Định dạng xuất báo cáo không liên quan tới việc test dùng mock hay database thật."
+        correctAnswerId: B
+      - index: 5
+        question: "Một bộ test chỉ chạy ổn trên máy tác giả; bước cải thiện tính tái lập nào đáng ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khóa phiên bản, seed dữ liệu và tránh phụ thuộc giờ"
+            explanation: "Đúng: Cố định phiên bản JDK/dependency, khởi tạo seed dữ liệu xác định và tiêm `Clock` thay cho thời gian hệ thống giúp bộ test chạy nhất quán giữa máy cá nhân và CI."
+          - id: B
+            answer: "Tăng timeout mọi test mà không tìm nguồn lỗi"
+            explanation: "Sai: Tăng timeout bừa bãi chỉ che tạm triệu chứng chậm hoặc race condition chứ không làm môi trường thực thi tái lập được."
+          - id: C
+            answer: "Chạy test theo thứ tự lớp ở máy tác giả"
+            explanation: "Sai: Ép thứ tự ngầm của máy cá nhân càng che giấu sự phụ thuộc trạng thái giữa các bài test."
+          - id: D
+            answer: "Giữ lại trạng thái test trước để tiết kiệm setup"
+            explanation: "Sai: Giữ trạng thái thừa giữa các test khiến kết quả phụ thuộc lịch sử chạy trước đó và dễ fail khi chạy trên CI sạch."
+        correctAnswerId: A

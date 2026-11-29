@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "Path, Files, charset và định dạng bản ghi"
+    questions:
+      - index: 0
+        question: "Trong Java NIO, kiểu nào biểu diễn vị trí tệp độc lập với nội dung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "FileChannel dùng để biểu diễn đường dẫn trong hệ thống file"
+            explanation: "Sai vì FileChannel là kênh đọc ghi dữ liệu ở mức byte trên một tệp đang mở, không dùng để đại diện cho đường dẫn."
+          - id: B
+            answer: "ByteBuffer dùng để biểu diễn đường dẫn trong hệ thống file"
+            explanation: "Sai vì ByteBuffer là vùng đệm bộ nhớ chứa dữ liệu byte khi đọc hoặc ghi qua kênh, không biểu diễn vị trí tệp."
+          - id: C
+            answer: "Charset dùng để biểu diễn đường dẫn trong hệ thống file"
+            explanation: "Sai vì Charset định nghĩa bảng mã ký tự dùng để mã hóa và giải mã giữa chuỗi Unicode và mảng byte."
+          - id: D
+            answer: "Path dùng để biểu diễn đường dẫn trong hệ thống file"
+            explanation: "Đúng vì java.nio.file.Path là đối tượng bất biến biểu diễn đường dẫn phân cấp tới tệp hoặc thư mục, độc lập với nội dung và trạng thái tồn tại của tệp."
+        correctAnswerId: D
+      - index: 1
+        question: "Khi cần tạo cả các thư mục cha còn thiếu, API Java nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Files.createDirectory(path) để tạo mọi thư mục cha"
+            explanation: "Sai vì Files.createDirectory chỉ tạo một cấp thư mục cuối cùng và ném NoSuchFileException nếu thư mục cha chưa tồn tại."
+          - id: B
+            answer: "Files.createDirectories(path) để tạo theo cây thư mục"
+            explanation: "Đúng vì Files.createDirectories tự động tạo lần lượt toàn bộ các thư mục cha còn thiếu dọc theo đường dẫn và không báo lỗi nếu thư mục đã tồn tại."
+          - id: C
+            answer: "Files.newOutputStream(path) để tạo các thư mục cha"
+            explanation: "Sai vì Files.newOutputStream chỉ mở hoặc tạo tệp đích, sẽ ném NoSuchFileException nếu thư mục cha chứa tệp chưa tồn tại."
+          - id: D
+            answer: "Files.createTempFile(path) để tạo mọi thư mục cha"
+            explanation: "Sai vì Files.createTempFile dùng để tạo tệp tạm trong thư mục đã có (hoặc thư mục tạm mặc định), không tạo cây thư mục cha."
+        correctAnswerId: B
+      - index: 2
+        question: "Muốn ghi chuỗi tiếng Việt xuống file có thể đọc ổn định, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng charset mặc định từ mỗi tiến trình Java khác nhau"
+            explanation: "Sai vì charset mặc định có thể khác nhau giữa các hệ điều hành, locale hoặc phiên bản JDK cũ, gây lỗi font (mojibake) khi đọc lại ở môi trường khác."
+          - id: B
+            answer: "Mã hóa với charset của terminal bất kể file metadata"
+            explanation: "Sai vì bảng mã terminal phụ thuộc cấu hình shell người dùng (ví dụ Cp1252 hay OEM trên Windows), không đảm bảo tính nhất quán khi lưu trữ bền vững."
+          - id: C
+            answer: "Đổi mọi ký tự không ASCII thành dấu hỏi trước khi ghi"
+            explanation: "Sai vì thay ký tự có dấu tiếng Việt bằng dấu hỏi làm mất hoàn toàn thông tin gốc không thể khôi phục."
+          - id: D
+            answer: "Chỉ định UTF-8 nhất quán cho thao tác ghi và đọc"
+            explanation: "Đúng vì chỉ định tường minh StandardCharsets.UTF_8 ở cả phía ghi và phía đọc giúp mã hóa trọn vẹn ký tự tiếng Việt và tránh phụ thuộc môi trường hệ điều hành."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong định dạng bản ghi theo dòng, trường có newline cần xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xóa newline trên dữ liệu để bộ đọc không phải kiểm tra"
+            explanation: "Sai vì tự ý xóa newline sẽ làm biến dạng nội dung gốc của người dùng hoặc hệ thống."
+          - id: B
+            answer: "Thêm newline tự do rồi coi mỗi dòng là một bản ghi"
+            explanation: "Sai vì chứa ký tự xuống dòng thô bên trong bản ghi khiến bộ đọc theo dòng tách nhầm một bản ghi thành nhiều bản ghi hỏng."
+          - id: C
+            answer: "Escape hoặc đóng gói theo quy ước có thể đọc ngược"
+            explanation: "Đúng vì escape ký tự đặc biệt (như \\n trong JSON/NDJSON hoặc đóng dấu ngoặc kép theo chuẩn RFC 4180 của CSV) giúp giữ nguyên dữ liệu khi giải mã ngược."
+          - id: D
+            answer: "Bỏ trường có newline khỏi bản ghi để giữ định dạng"
+            explanation: "Sai vì lược bỏ hẳn trường dữ liệu gây mất mát thông tin nghiệp vụ nghiêm trọng."
+        correctAnswerId: C
+      - index: 4
+        question: "Khi dùng Files.newOutputStream với CREATE_NEW, ý nghĩa chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mở file đích cũ và nối thêm dữ liệu vào cuối file"
+            explanation: "Sai vì nối thêm dữ liệu vào cuối tệp là tác dụng của tùy chọn StandardOpenOption.APPEND."
+          - id: B
+            answer: "Mở file đích cũ và thay nội dung hiện tại bằng dữ liệu"
+            explanation: "Sai vì cắt bỏ nội dung cũ để ghi đè từ đầu là hành vi của TRUNCATE_EXISTING kết hợp WRITE, không phải CREATE_NEW."
+          - id: C
+            answer: "Tạo file nếu thiếu và luôn đồng bộ xuống thiết bị"
+            explanation: "Sai vì CREATE_NEW không tự thực hiện sync xuống thiết bị (việc đồng bộ cần SYNC/DSYNC hoặc FileChannel.force)."
+          - id: D
+            answer: "Lỗi nếu file đích đã tồn tại tại thời điểm tạo"
+            explanation: "Đúng vì StandardOpenOption.CREATE_NEW thực hiện kiểm tra và tạo mới tệp nguyên tử ở mức hệ điều hành, ném FileAlreadyExistsException nếu tệp đã tồn tại để tránh ghi đè ngoài ý muốn."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Ghi nguyên tử, rename và fsync"
+    questions:
+      - index: 0
+        question: "Vì sao nên ghi bản mới vào file tạm rồi mới publish file chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giúp mọi thao tác ghi file trở thành giao dịch đa file"
+            explanation: "Sai vì mẫu ghi tạm rồi rename chỉ bảo vệ tính nguyên tử cho một tệp đơn lẻ, không tạo giao dịch đa tệp."
+          - id: B
+            answer: "Tránh người đọc thấy file chính đang ghi dở"
+            explanation: "Đúng vì ghi trực tiếp lên tệp chính có thể khiến tiến trình đọc thấy dữ liệu bị cắt cụt hoặc lẫn cũ-mới nếu đọc đồng thời hoặc crash giữa chừng; ghi xong ra tệp tạm rồi rename giúp hoán đổi toàn vẹn."
+          - id: C
+            answer: "Giúp tự phục hồi toàn bộ dữ liệu dù không có backup"
+            explanation: "Sai vì mẫu ghi tệp tạm không thay thế được backup nếu bản thân thiết bị lưu trữ hỏng hoặc người dùng xóa nhầm tệp."
+          - id: D
+            answer: "Giúp hệ thống xác minh checksum mà không đọc file"
+            explanation: "Sai vì để tính và đối chiếu checksum dữ liệu thì hệ thống vẫn bắt buộc phải đọc các byte của tệp."
+        correctAnswerId: B
+      - index: 1
+        question: "Files.move với ATOMIC_MOVE trong Java có giới hạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hoạt động xuyên filesystem mà không cần fallback"
+            explanation: "Sai vì thao tác di chuyển nguyên tử chỉ đổi liên kết thư mục trong cùng một filesystem; nếu khác mount point hoặc ổ đĩa, hệ điều hành thường từ chối bằng AtomicMoveNotSupportedException."
+          - id: B
+            answer: "Đồng bộ dữ liệu file vào thiết bị lưu trữ vật lý"
+            explanation: "Sai vì ATOMIC_MOVE chỉ yêu cầu thao tác đổi tên/di chuyển không bị chia cắt về mặt hiển thị thư mục, không tự động gọi fsync đẩy dữ liệu xuống đĩa."
+          - id: C
+            answer: "Có thể không được filesystem hỗ trợ và phải xử lý lỗi"
+            explanation: "Đúng vì hỗ trợ ATOMIC_MOVE phụ thuộc hệ điều hành và hệ thống tệp; Java có thể ném AtomicMoveNotSupportedException nên ứng dụng cần phương án xử lý hoặc fallback phù hợp."
+          - id: D
+            answer: "Tự động khóa file nguồn ở cấp hệ điều hành"
+            explanation: "Sai vì ATOMIC_MOVE không tự động cấp phát FileLock ngăn các tiến trình khác mở hoặc sửa tệp nguồn."
+        correctAnswerId: C
+      - index: 2
+        question: "Để tăng khả năng rename atomically, file tạm nên đặt ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trên ổ đĩa mạng khác để tách thao tác ghi chính"
+            explanation: "Sai vì đặt tệp tạm ở ổ đĩa hoặc mount point khác buộc hệ thống phải copy từng byte thay vì đổi liên kết thư mục, làm mất tính nguyên tử và chậm hơn."
+          - id: B
+            answer: "Cùng filesystem với file đích, thường cùng thư mục"
+            explanation: "Đúng vì khi tệp tạm nằm cùng filesystem (tốt nhất ngay trong cùng thư mục đích), thao tác rename chỉ cập nhật con trỏ metadata trong thư mục, đạt tốc độ cao và khả năng nguyên tử cao nhất."
+          - id: C
+            answer: "Trong thư mục hệ thống bất kỳ, không cần kiểm tra"
+            explanation: "Sai vì thư mục tạm hệ thống (như /tmp) thường nằm trên phân vùng/tmpfs khác với thư mục dữ liệu ứng dụng."
+          - id: D
+            answer: "Trong bộ nhớ heap để rename không cần I/O"
+            explanation: "Sai vì dữ liệu trong bộ nhớ heap Java không phải là tệp trên filesystem nên không thể dùng Files.move để publish xuống đĩa."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong Java, FileChannel.force(true) được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Yêu cầu tiến trình khác nhả mọi file lock đang giữ"
+            explanation: "Sai vì FileChannel.force(true) chỉ tác động tới việc đồng bộ bộ đệm I/O của kênh hiện tại xuống thiết bị, không thu hồi lock của tiến trình khác."
+          - id: B
+            answer: "Yêu cầu chuyển file sang đường dẫn mới bằng thao tác atomic"
+            explanation: "Sai vì di chuyển đường dẫn tệp do Files.move thực hiện, không phải FileChannel.force."
+          - id: C
+            answer: "Yêu cầu tự phục hồi bản ghi lỗi bằng checksum có sẵn"
+            explanation: "Sai vì force không kiểm tra định dạng hay sửa lỗi nội dung bản ghi ứng dụng."
+          - id: D
+            answer: "Yêu cầu đẩy nội dung và metadata file xuống thiết bị"
+            explanation: "Đúng vì FileChannel.force(true) gọi cơ chế đồng bộ mức hệ điều hành (như fsync) để ép ghi cả dữ liệu tệp lẫn metadata (như kích thước, timestamp) từ page cache xuống thiết bị lưu trữ."
+        correctAnswerId: D
+      - index: 4
+        question: "Sau khi rename file tạm thành file chính, độ bền khi mất điện còn phụ thuộc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Việc gọi System.gc() để hủy mọi bộ đệm Java còn lại"
+            explanation: "Sai vì System.gc() chỉ gợi ý thu gom rác trong JVM heap, hoàn toàn không đồng bộ page cache của hệ điều hành xuống đĩa."
+          - id: B
+            answer: "Việc sắp xếp tên file theo thứ tự chữ cái trước khi đóng"
+            explanation: "Sai vì thứ tự đặt tên tệp không liên quan đến độ bền metadata thư mục khi mất điện."
+          - id: C
+            answer: "Việc đồng bộ metadata thư mục khi môi trường hỗ trợ"
+            explanation: "Đúng vì thao tác rename sửa đổi mục nhập trong thư mục cha; nếu không fsync thư mục cha (trên các hệ điều hành hỗ trợ như Linux), thay đổi tên tệp có thể vẫn nằm trong cache và bị mất khi sập nguồn."
+          - id: D
+            answer: "Việc tăng độ ưu tiên của thread xử lý thao tác rename"
+            explanation: "Sai vì thread priority chỉ ảnh hưởng lập lịch CPU, không ép phần cứng hoặc kernel ghi metadata thư mục xuống bộ nhớ bền vững."
+        correctAnswerId: C
+      - index: 5
+        question: "Sự khác nhau giữa close() và đảm bảo dữ liệu bền vững trên đĩa là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đóng tài nguyên luôn tương đương với sync toàn bộ thiết bị"
+            explanation: "Sai vì close() chỉ giải phóng file descriptor và đẩy buffer phía ứng dụng (nếu có BufferedStream) xuống kernel page cache chứ không tự gọi fsync."
+          - id: B
+            answer: "Đóng tài nguyên không mặc nhiên bảo đảm flush xuống đĩa"
+            explanation: "Đúng vì sau khi gọi close(), dữ liệu thường vẫn nằm trong page cache của hệ điều hành hoặc write cache của ổ đĩa và chỉ được ghi xuống đĩa vật lý về sau; muốn bền vững ngay cần force/fsync."
+          - id: C
+            answer: "Đóng tài nguyên khiến hệ thống tự tạo một bản backup"
+            explanation: "Sai vì thao tác đóng luồng I/O không tạo ra bản sao lưu nào."
+          - id: D
+            answer: "Đóng tài nguyên tự đồng bộ cả thư mục chứa file trên đĩa"
+            explanation: "Sai vì close() trên một tệp thậm chí không fsync chính tệp đó chứ đừng nói đến metadata của thư mục cha."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Bảo mật đường dẫn và khóa liên tiến trình"
+    questions:
+      - index: 0
+        question: "Vì sao phải kiểm tra đường dẫn file do người dùng cung cấp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để tránh mọi file có phần mở rộng khác .txt được lưu"
+            explanation: "Sai vì kiểm tra đường dẫn nhằm ngăn truy cập ngoài phạm vi thư mục cho phép, không giới hạn cứng mọi hệ thống chỉ dùng đuôi .txt."
+          - id: B
+            answer: "Để tránh mọi tên file có dấu cách trong đường dẫn"
+            explanation: "Sai vì khoảng trắng là ký tự hợp lệ trên các hệ thống tệp hiện đại nếu được truyền qua Path/API chuẩn thay vì nối chuỗi shell."
+          - id: C
+            answer: "Để tránh path traversal vượt khỏi thư mục được phép"
+            explanation: "Đúng vì đầu vào chứa chuỗi như ../ hoặc đường dẫn tuyệt đối có thể lợi dụng lỗ hổng path traversal để đọc ghi trái phép tệp nhạy cảm của hệ thống bên ngoài thư mục gốc."
+          - id: D
+            answer: "Để tránh mọi file có dung lượng lớn hơn bộ nhớ heap"
+            explanation: "Sai vì kiểm tra đường dẫn xác thực vị trí đích chứ không kiểm soát kích thước nội dung tệp."
+        correctAnswerId: C
+      - index: 1
+        question: "Vì sao chỉ gọi normalize() có thể chưa đủ để chống traversal?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Symlink vẫn có thể trỏ ra ngoài cây thư mục tin cậy"
+            explanation: "Đúng vì Path.normalize() chỉ rút gọn các đoạn . và .. về mặt cú pháp chuỗi chứ không truy cập filesystem để giải quyết symbolic link; cần dùng toRealPath() (hoặc kiểm tra symlink) kết hợp startsWith(baseRealPath)."
+          - id: B
+            answer: "Thao tác tự mở file nên gây xung đột lock trên máy"
+            explanation: "Sai vì normalize() chỉ xử lý chuỗi đường dẫn thuần túy trong bộ nhớ, không mở tệp hay tạo file lock."
+          - id: C
+            answer: "Việc chuẩn hóa tự mã hóa đường dẫn theo charset máy"
+            explanation: "Sai vì normalize() không thay đổi bảng mã ký tự của đường dẫn theo cách gây mất an toàn traversal."
+          - id: D
+            answer: "Phương thức tự xóa file gốc khi gặp ký tự phân cách"
+            explanation: "Sai vì normalize() là phép biến đổi đường dẫn không làm thay đổi hay xóa bất kỳ tệp nào trên đĩa."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi nhiều tiến trình Java cùng ghi một file, cần cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng synchronized trên một object ở mỗi tiến trình"
+            explanation: "Sai vì từ khóa synchronized chỉ có tác dụng giữa các thread trong cùng một JVM, hoàn toàn vô hiệu giữa các tiến trình JVM độc lập."
+          - id: B
+            answer: "Đặt volatile cho biến chứa Path ở mỗi tiến trình"
+            explanation: "Sai vì volatile chỉ đảm bảo tính nhìn thấy bộ nhớ giữa các thread trong cùng một JVM, không đồng bộ được nhiều tiến trình ghi đĩa."
+          - id: C
+            answer: "Phối hợp file lock hoặc single-writer theo thiết kế"
+            explanation: "Đúng vì để tránh ghi đè chéo giữa nhiều tiến trình, cần điều phối qua khóa mức hệ điều hành (FileChannel.lock/tryLock) hoặc kiến trúc single-writer (một tiến trình/dịch vụ duy nhất giữ quyền ghi)."
+          - id: D
+            answer: "Tăng kích thước buffer để các lần ghi không trùng"
+            explanation: "Sai vì buffer lớn hơn chỉ làm giảm số lần syscall, không giải quyết xung đột ghi đồng thời giữa nhiều tiến trình."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi dùng FileChannel.lock() xuyên tiến trình, điều gì phải lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lock là giao dịch ACID cho mọi file cùng thư mục"
+            explanation: "Sai vì FileLock chỉ điều phối truy cập trên từng tệp (hoặc vùng byte) đã khóa, không cung cấp giao dịch ACID cho nhiều tệp."
+          - id: B
+            answer: "Ngữ nghĩa lock tùy hệ điều hành và filesystem"
+            explanation: "Đúng vì trên Linux/POSIX file lock thường là advisory (chỉ có tác dụng khi các tiến trình cùng tự giác kiểm tra lock), còn trên Windows thường là mandatory; ngoài ra trên NFS/mạng có thể khác biệt hoặc không ổn định."
+          - id: C
+            answer: "Lock luôn áp dụng cho mọi reader mà không cần phối hợp"
+            explanation: "Sai vì với advisory locking phổ biến trên Unix/Linux, một tiến trình đọc không xin lock vẫn có thể đọc trực tiếp nội dung tệp."
+          - id: D
+            answer: "Lock tự xóa mọi file tạm của tiến trình bị crash"
+            explanation: "Sai vì khi tiến trình crash, hệ điều hành chỉ thu hồi khóa trên file descriptor bị đóng chứ không tự động dọn dẹp các tệp tạm do ứng dụng tạo ra."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Khôi phục sự cố, WAL và toàn vẹn bản ghi"
+    questions:
+      - index: 0
+        question: "Để phát hiện bản ghi bị ghi dở khi chương trình crash giữa chừng, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên trường dữ liệu đặt ngắn để giảm số byte phải ghi"
+            explanation: "Sai vì rút ngắn tên trường không giúp phân biệt bản ghi đã ghi đủ hay mới ghi được một nửa khi mất điện."
+          - id: B
+            answer: "Một ký tự phân tách bất kỳ không có quy tắc kiểm tra"
+            explanation: "Sai vì dữ liệu bên trong có thể chứa ký tự đó hoặc bản ghi cắt cụt đúng trước ký tự phân tách vẫn có thể bị hiểu nhầm nếu không có kiểm tra toàn vẹn."
+          - id: C
+            answer: "Độ dài bản ghi và checksum hoặc dấu kết thúc hợp lệ"
+            explanation: "Đúng vì kết hợp tiền tố độ dài (length prefix) với checksum (như CRC32) hoặc framing kết thúc chuẩn giúp bộ đọc phát hiện chính xác bản ghi bị cắt cụt hay hỏng byte ở phần đuôi."
+          - id: D
+            answer: "Giảm số lần gọi flush để loại bỏ mọi bản ghi dở"
+            explanation: "Sai vì giảm flush chỉ làm tăng nguy cơ mất nhiều dữ liệu hơn khi crash chứ không giúp phát hiện bản ghi bị ghi dở."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi đọc file log append-only sau crash, xử lý phần đuôi hỏng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chấp nhận mọi byte cuối cùng làm một bản ghi hoàn chỉnh"
+            explanation: "Sai vì phần đuôi bị ghi dở chứa dữ liệu thiếu hoặc sai lệch, nạp vào trạng thái sẽ làm hỏng toàn bộ dữ liệu."
+          - id: B
+            answer: "Bỏ toàn bộ log cũ dù chỉ lỗi một bản ghi cuối"
+            explanation: "Sai vì xóa toàn bộ log sẽ làm mất sạch mọi dữ liệu hợp lệ đã ghi và commit trước thời điểm gặp sự cố."
+          - id: C
+            answer: "Tạo bản ghi mới từ nội dung hỏng mà không kiểm tra"
+            explanation: "Sai vì diễn giải tùy tiện các byte hỏng sẽ sinh ra bản ghi sai sự thật hoặc gây lỗi giải mã."
+          - id: D
+            answer: "Khôi phục tới bản ghi hợp lệ cuối cùng theo định dạng"
+            explanation: "Đúng vì khi replay tệp log append-only sau crash, cần đọc tuần tự kiểm tra framing/checksum và dừng (hoặc truncate phần đuôi hỏng) tại ranh giới bản ghi hợp lệ cuối cùng."
+        correctAnswerId: D
+      - index: 2
+        question: "Mục đích của write-ahead log trước khi cập nhật file dữ liệu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ ghi log sau khi mọi file đã được cập nhật xong"
+            explanation: "Sai vì nếu chỉ ghi log sau khi đã sửa dữ liệu chính thì khi crash giữa lúc sửa dữ liệu chính, hệ thống sẽ không có nhật ký để khôi phục."
+          - id: B
+            answer: "Dùng log để tự nén dữ liệu mà không phải ghi file chính"
+            explanation: "Sai vì WAL là nhật ký bảo đảm độ bền và phục hồi sự cố, không phải thuật toán nén để bỏ qua việc cập nhật trạng thái chính."
+          - id: C
+            answer: "Dùng log để tránh hoàn toàn mọi lần đồng bộ thiết bị"
+            explanation: "Sai vì WAL chính là nơi bắt buộc phải flush/fsync bền vững trước khi sửa tệp dữ liệu chính."
+          - id: D
+            answer: "Ghi thay đổi đủ để phục hồi trước khi sửa dữ liệu chính"
+            explanation: "Đúng vì nguyên tắc của Write-Ahead Logging (WAL) là ghi nhận và đồng bộ bản ghi thay đổi vào nhật ký trước khi áp dụng lên tệp dữ liệu chính, giúp redo hoặc undo an toàn sau crash."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi replay WAL nhiều lần sau sự cố, cần đảm bảo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cấp lại một ID ngẫu nhiên mới cho bản ghi khi replay"
+            explanation: "Sai vì sinh ID ngẫu nhiên mới trong lúc replay sẽ tạo ra các bản ghi trùng lặp khác mã định danh sau mỗi lần khôi phục."
+          - id: B
+            answer: "Áp dụng thay đổi idempotent hoặc theo sequence/checkpoint"
+            explanation: "Đúng vì quá trình khôi phục có thể bị ngắt giữa chừng và chạy lại nhiều lần; thiết kế thao tác lũy đẳng (idempotent) hoặc đối chiếu số thứ tự LSN/sequence và checkpoint tránh áp dụng trùng lặp."
+          - id: C
+            answer: "Cộng dồn số dư thêm một lần mới ở các lượt replay"
+            explanation: "Sai vì cộng dồn tương đối nhiều lần sẽ làm sai lệch số dư sau mỗi lần chạy lại WAL."
+          - id: D
+            answer: "Đảo thứ tự các mục log khi replay để tránh trùng"
+            explanation: "Sai vì đảo thứ tự nhật ký sẽ phá vỡ thứ tự nhân quả của các thao tác cập nhật tuần tự."
+        correctAnswerId: B
+      - index: 4
+        question: "Nếu phải cập nhật nhất quán nhiều file, một lần rename có đủ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần giao thức commit vì rename chỉ xử lý được một file"
+            explanation: "Đúng vì hệ điều hành chỉ hỗ trợ rename nguyên tử trên từng tệp riêng lẻ; khi cần đồng bộ nhiều tệp cùng lúc, phải dùng WAL, file manifest/pointer hoặc giao thức commit có trạng thái hoàn tất rõ ràng."
+          - id: B
+            answer: "Đủ vì một lần rename tự giao dịch mọi file trong thư mục"
+            explanation: "Sai vì rename một tệp không tự động gắn kết trạng thái của các tệp khác trong cùng thư mục."
+          - id: C
+            answer: "Đủ nếu các file đều có phần mở rộng giống nhau"
+            explanation: "Sai vì phần mở rộng tên tệp không tạo ra cơ chế giao dịch đa tệp nào ở cấp filesystem."
+          - id: D
+            answer: "Chưa đủ nên chỉ cần gọi flush() lần lượt từng file"
+            explanation: "Sai vì gọi flush() lần lượt từng tệp vẫn có thể bị crash ở giữa khiến tệp thứ nhất đã mang dữ liệu mới còn tệp thứ hai vẫn ở trạng thái cũ."
+        correctAnswerId: A
+      - index: 5
+        question: "Với file nhị phân dùng chung giữa Java và hệ khác, phải quy định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự byte, độ dài trường và phiên bản định dạng"
+            explanation: "Đúng vì giao tiếp tệp nhị phân đa nền tảng bắt buộc phải đặc tả rõ endianness (big/little-endian), kích thước cố định hoặc độ dài từng trường, mã hóa chuỗi và version định dạng."
+          - id: B
+            answer: "Thứ tự import Java, tên package và mức log của JVM"
+            explanation: "Sai vì import, tên package hay cấu hình log là chi tiết mã nguồn Java, không tồn tại trong định dạng tệp nhị phân trao đổi."
+          - id: C
+            answer: "Thứ tự thread, kích thước heap và số core CPU"
+            explanation: "Sai vì đây là thông số phần cứng và runtime của tiến trình, không phải đặc tả bố cục byte của tệp."
+          - id: D
+            answer: "Thứ tự gọi constructor, tên getter và màu chữ"
+            explanation: "Sai vì các khái niệm OOP hoặc giao diện này không quyết định cách đọc ghi cấu trúc nhị phân giữa các hệ thống."
+        correctAnswerId: A
+      - index: 6
+        question: "Checksum giúp đánh giá đặc tính nào của dữ liệu lưu file?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực danh tính người ghi file trong mọi môi trường"
+            explanation: "Sai vì checksum thông thường (như CRC32 hay SHA-256 không kèm khóa bí mật) không xác thực được danh tính tác giả."
+          - id: B
+            answer: "Bảo đảm file luôn đúng schema mà không cần parse"
+            explanation: "Sai vì checksum chỉ kiểm tra chuỗi byte không bị biến đổi so với lúc tính mã, không kiểm tra cấu trúc ngữ nghĩa hay schema dữ liệu."
+          - id: C
+            answer: "Bảo đảm file không thể bị sửa sau lần ghi đầu tiên"
+            explanation: "Sai vì checksum không khóa quyền ghi tệp; kẻ sửa đổi tệp cũng có thể tính lại checksum mới nếu không có chữ ký số hay HMAC."
+          - id: D
+            answer: "Phát hiện thay đổi ngẫu nhiên nhưng không xác thực tác giả"
+            explanation: "Đúng vì checksum (như CRC32) rất hiệu quả để phát hiện lỗi bit rot, ghi dở hoặc hỏng đĩa ngẫu nhiên, nhưng không chống giả mạo có chủ đích hay xác thực danh tính người ghi."
+        correctAnswerId: D
+  - groupID: 5
+    groupName: "Schema evolution, backup, bảo mật và kiểm thử độ bền"
+    questions:
+      - index: 0
+        question: "Khi đổi schema của bản ghi file, cách nào hỗ trợ đọc dữ liệu cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có version và đường nâng cấp/giải mã tương thích"
+            explanation: "Đúng vì gắn trường format/schema version vào header hoặc từng bản ghi kết hợp bộ giải mã theo phiên bản (hoặc công cụ migrate) giúp đọc được tệp lịch sử khi cấu trúc tiến hóa."
+          - id: B
+            answer: "Dùng class Java mới và bỏ trường version trong file"
+            explanation: "Sai vì bỏ trường version (hoặc dùng Java Serialization mặc định không kiểm soát tương thích) dễ gây lỗi giải mã khi đổi trường lớp mới."
+          - id: C
+            answer: "Chuyển mọi trường sang String không giới hạn độ dài"
+            explanation: "Sai vì biến mọi trường thành String không giải quyết việc thêm, xóa hoặc đổi ý nghĩa trường giữa các phiên bản schema."
+          - id: D
+            answer: "Đổi tên file cũ và yêu cầu người dùng nhập lại dữ liệu"
+            explanation: "Sai vì bắt người dùng nhập lại dữ liệu lịch sử là phá vỡ tính tương thích ngược và gây gián đoạn vận hành."
+        correctAnswerId: A
+      - index: 1
+        question: "Nếu file backup được sao chép khi file chính đang thay đổi, nguy cơ nào có thật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Backup sẽ tự động được filesystem biến thành snapshot atomic"
+            explanation: "Sai vì sao chép tệp thông thường (file copy) đọc từng khối theo thời gian, không tự tạo snapshot nguyên tử trừ khi dùng cơ chế snapshot chuyên biệt của filesystem/volume."
+          - id: B
+            answer: "Backup có thể chứa trạng thái không nhất quán giữa các bước"
+            explanation: "Đúng vì nếu dữ liệu đang được cập nhật dở trong lúc sao chép, bản backup có thể chứa nửa đầu của trạng thái cũ và nửa sau của trạng thái mới (torn/inconsistent backup)."
+          - id: C
+            answer: "Backup sẽ tự động chặn mọi luồng ghi khác tới database"
+            explanation: "Sai vì lệnh copy thông thường không tự đặt khóa ngăn các tiến trình khác ghi song song vào tệp."
+          - id: D
+            answer: "Backup sẽ luôn chứa đầy đủ bản ghi chưa commit của ứng dụng"
+            explanation: "Sai vì dữ liệu chưa commit có thể mới nằm trong bộ nhớ ứng dụng chứ chưa ghi xuống tệp, hoặc chỉ ghi được một phần."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi thiết kế backup, phép kiểm thử quan trọng nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thử restore và xác minh kết quả khôi phục"
+            explanation: "Đúng vì bản backup chỉ thực sự có giá trị khi khôi phục (restore) thành công sang môi trường kiểm chứng và xác minh được dữ liệu đọc lên đúng, đầy đủ."
+          - id: B
+            answer: "Đo kích thước backup và so với dung lượng file nguồn"
+            explanation: "Sai vì kích thước khớp nhau không chứng minh dữ liệu bên trong bản backup không bị hỏng hay có thể giải mã khôi phục được."
+          - id: C
+            answer: "Kiểm tra lịch chạy backup và phiên bản công cụ tạo file"
+            explanation: "Sai vì job backup chạy đúng lịch nhưng tệp tạo ra bị rỗng hoặc lỗi cấu trúc vẫn dẫn đến mất dữ liệu khi gặp sự cố."
+          - id: D
+            answer: "Xác minh checksum bản backup mà chưa thử phục hồi"
+            explanation: "Sai vì checksum chỉ xác nhận tệp backup giống lúc xuất ra chứ không kiểm chứng được bản backup đó có chứa trạng thái nhất quán và khôi phục chạy được hay không."
+        correctAnswerId: A
+      - index: 3
+        question: "Để bảo vệ dữ liệu nhạy cảm lưu bằng file, biện pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt phần mở rộng lạ và ẩn tên file trong ứng dụng"
+            explanation: "Sai vì đổi đuôi tệp hoặc ẩn tên chỉ là security by obscurity, bất kỳ ai có quyền đọc thư mục đều đọc được nội dung thô."
+          - id: B
+            answer: "Đổi tên thư mục lưu file và hạn chế đường dẫn công khai"
+            explanation: "Sai vì che giấu tên thư mục không bảo vệ được tệp nếu tiến trình khác trên máy chủ hoặc kẻ tấn công truy cập được hệ thống tệp."
+          - id: C
+            answer: "Giới hạn quyền truy cập và mã hóa dữ liệu lưu file"
+            explanation: "Đúng vì áp dụng phân quyền hệ điều hành tối thiểu (POSIX permissions/ACL) kết hợp mã hóa dữ liệu khi lưu trữ (encryption at rest với quản lý khóa an toàn) giúp bảo vệ dữ liệu nhạy cảm ngay cả khi lộ tệp."
+          - id: D
+            answer: "Đưa file ra ổ đĩa khác mà không đổi chính sách quyền"
+            explanation: "Sai vì chuyển sang ổ đĩa khác nhưng giữ nguyên quyền rộng rãi vẫn để lộ dữ liệu thô."
+        correctAnswerId: C
+      - index: 4
+        question: "Nếu dung lượng đĩa hết lúc ghi file tạm, cách xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt lỗi, giữ file chính và dọn phần ghi tạm"
+            explanation: "Đúng vì khi hết đĩa (IOException), tệp chính cũ vẫn còn nguyên vẹn; ứng dụng cần báo lỗi rõ ràng, tuyệt đối không rename đè và cố gắng xóa tệp tạm dang dở để giải phóng chỗ trống."
+          - id: B
+            answer: "Publish file tạm và đánh dấu đầu ra là đã hoàn thành"
+            explanation: "Sai vì publish tệp tạm bị thiếu dữ liệu sẽ ghi đè phá hỏng bản dữ liệu hoàn chỉnh đang có ở tệp chính."
+          - id: C
+            answer: "Đổi tên file chính rồi bổ sung nội dung thiếu trực tiếp"
+            explanation: "Sai vì đĩa đã hết dung lượng nên không thể ghi bổ sung, và sửa trực tiếp tệp chính dễ làm hỏng dữ liệu cũ."
+          - id: D
+            answer: "Coi file đã tồn tại là đã ghi đủ dữ liệu cần thiết"
+            explanation: "Sai vì tệp tạm mới tạo chỉ chứa một phần dữ liệu bị ngắt giữa chừng do hết dung lượng."
+        correctAnswerId: A
+      - index: 5
+        question: "Kiểm thử độ bền file nên mô phỏng những tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi ghi giữa chừng, crash trước rename và file bị hỏng"
+            explanation: "Đúng vì fault-injection testing mô phỏng ghi nửa chừng (partial write), crash trước/sau rename, hỏng byte đuôi log hay hết đĩa giúp xác minh thực tế khả năng tự phục hồi và bảo toàn dữ liệu."
+          - id: B
+            answer: "Đọc lặp nhiều lần các file nhỏ sau một lần ghi thành công"
+            explanation: "Sai vì chỉ đọc lại tệp trong kịch bản bình thường (happy path) không kiểm chứng được cơ chế phục hồi khi gặp sự cố I/O hay crash."
+          - id: C
+            answer: "Đo tốc độ đọc tuần tự lúc không có tác vụ ghi song song"
+            explanation: "Sai vì đây là bài đo hiệu năng I/O (benchmark), không phải kiểm thử độ bền và toàn vẹn dữ liệu khi lỗi."
+          - id: D
+            answer: "So sánh tên file trong thư mục sau các lần mở ứng dụng"
+            explanation: "Sai vì chỉ kiểm tra tên tệp tồn tại không phát hiện được dữ liệu bên trong bị cắt cụt, hỏng checksum hay sai trạng thái."
+        correctAnswerId: A

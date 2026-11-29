@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "IoC Container, BeanFactory, ApplicationContext và Cấu hình Bean"
+    questions:
+      - index: 0
+        question: "Khi dùng Spring IoC Container, trách nhiệm nào thường được chuyển từ mã ứng dụng sang container?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý transaction SQL cho mọi đối tượng Java"
+            explanation: "Sai vì quản lý giao dịch SQL thuộc về lớp tích hợp transaction (`PlatformTransactionManager` / `@Transactional`), không phải trách nhiệm mặc định của lõi IoC cho mọi POJO."
+          - id: "B"
+            answer: "Biên dịch bytecode của toàn bộ class trong dự án"
+            explanation: "Sai vì việc biên dịch mã nguồn sang bytecode là nhiệm vụ của Java compiler (`javac`), không phải của Spring IoC Container."
+          - id: "C"
+            answer: "Tạo và nối các bean theo cấu hình dependency"
+            explanation: "Đúng vì nguyên lý Inversion of Control (IoC) và Dependency Injection giao cho container trách nhiệm khởi tạo instance bean, quản lý vòng đời và tiêm các dependency phù hợp."
+          - id: "D"
+            answer: "Tự tạo REST endpoint cho mỗi interface service"
+            explanation: "Sai vì việc phơi bày HTTP/REST endpoint thuộc về Spring MVC/WebFlux qua `@RestController`, không phải chức năng của Core IoC Container."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Điểm mạnh của constructor injection với dependency bắt buộc là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bean có thể thay dependency bất kỳ lúc nào sau khởi tạo"
+            explanation: "Sai vì constructor injection cho phép khai báo field `final` bất biến (immutable) sau khi khởi tạo; khả năng thay đổi sau đó thuộc về setter injection."
+          - id: "B"
+            answer: "Mọi vòng phụ thuộc constructor sẽ được container giải quyết"
+            explanation: "Sai vì constructor injection giữa hai bean phụ thuộc lẫn nhau tạo thành circular dependency không thể giải quyết tự động bằng proxy thông thường và ném `BeanCurrentlyInCreationException`."
+          - id: "C"
+            answer: "Không cần khai báo bean cho loại dependency được truyền"
+            explanation: "Sai vì container vẫn yêu cầu các dependency bắt buộc phải được đăng ký thành bean (hoặc cung cấp giá trị hợp lệ) trong context."
+          - id: "D"
+            answer: "Phụ thuộc được xác lập khi tạo object và dễ kiểm thử"
+            explanation: "Đúng vì constructor injection đảm bảo object luôn ở trạng thái hợp lệ ngay khi khởi tạo (có thể dùng `final`), bộc lộ rõ các dependency và cho phép unit test gọi `new` trực tiếp với mock mà không cần reflection hay container."
+        correctAnswerId: "D"
+      - index: 2
+        question: "ApplicationContext mở rộng khả năng của BeanFactory chủ yếu ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bổ sung event, resource và hỗ trợ cấu hình ứng dụng"
+            explanation: "Đúng vì `ApplicationContext` kế thừa `BeanFactory` và bổ sung `ApplicationEventPublisher`, `ResourcePatternResolver`, `MessageSource` (i18n), `Environment` cùng khả năng tự đăng ký `BeanPostProcessor`/`BeanFactoryPostProcessor`."
+          - id: "B"
+            answer: "Chỉ cho phép tạo bean bằng XML thay vì annotation"
+            explanation: "Sai vì `ApplicationContext` hỗ trợ đầy đủ Java Config (`AnnotationConfigApplicationContext`), annotation và cả XML."
+          - id: "C"
+            answer: "Dùng một cơ chế DI riêng không liên quan BeanFactory"
+            explanation: "Sai vì `ApplicationContext` vẫn ủy quyền quản lý bean definition và dependency injection cho một `BeanFactory` bên dưới (như `DefaultListableBeanFactory`)."
+          - id: "D"
+            answer: "Chỉ tạo bean prototype và cấm đăng ký singleton"
+            explanation: "Sai vì scope mặc định trong cả `BeanFactory` lẫn `ApplicationContext` đều là `singleton`, và `ApplicationContext` còn khởi tạo sớm singleton lúc refresh."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với ApplicationContext được refresh bình thường, bean singleton không @Lazy thường được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ được tạo ở lần getBean đầu tiên trong mọi cấu hình"
+            explanation: "Sai vì hành vi chỉ tạo khi `getBean` lần đầu là của `BeanFactory` thuần hoặc khi bean được gắn `@Lazy`."
+          - id: "B"
+            answer: "Được khởi tạo sớm trong quá trình context refresh"
+            explanation: "Đúng vì trong `AbstractApplicationContext.refresh()`, bước `finishBeanFactoryInitialization` gọi `preInstantiateSingletons()` để tạo sớm mọi singleton non-lazy, giúp phát hiện lỗi cấu hình ngay lúc khởi động."
+          - id: "C"
+            answer: "Được tạo lại một lần cho mỗi lần tiêm dependency"
+            explanation: "Sai vì singleton chỉ tạo một instance duy nhất cho mỗi bean definition trong container và chia sẻ cho mọi điểm inject."
+          - id: "D"
+            answer: "Chỉ được tạo sau khi ApplicationContext đã close"
+            explanation: "Sai vì khi `close()`, container thực hiện hủy các singleton đã tạo chứ không khởi tạo mới."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nếu getBean theo một interface có hai bean cùng kiểu và không có cách phân giải, điều gì dễ xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Container luôn chọn bean có tên ngắn nhất"
+            explanation: "Sai vì Spring không dùng độ dài tên bean làm quy tắc chọn khi có nhiều ứng viên cùng kiểu."
+          - id: "B"
+            answer: "Container mặc định chọn bean có thứ tự scan trước"
+            explanation: "Sai vì container không tự ý lấy bean scan trước khi `getBean(Interface.class)` yêu cầu một instance duy nhất."
+          - id: "C"
+            answer: "Container tạo instance thứ ba để thay thế hai bean"
+            explanation: "Sai vì Spring không tự tạo một implementation mới để thay thế hai bean hiện có."
+          - id: "D"
+            answer: "Container báo lỗi vì tìm thấy nhiều ứng viên bean"
+            explanation: "Đúng vì nếu không có `@Primary` hoặc tiêu chí phân giải duy nhất, `getBean(Class<T>)` (và autowire đơn trị không `@Qualifier`) sẽ ném `NoUniqueBeanDefinitionException`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "@ComponentScan thường giúp ApplicationContext làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo bean chỉ từ các phương thức @Bean được gọi trực tiếp"
+            explanation: "Sai vì `@Bean` được xử lý bởi `ConfigurationClassPostProcessor` trong lớp `@Configuration`, không phải mục đích của `@ComponentScan`."
+          - id: "B"
+            answer: "Đọc và chạy tất cả script SQL dưới thư mục package"
+            explanation: "Sai vì `@ComponentScan` quét các lớp Java trên classpath để đăng ký bean definition, không thực thi file SQL."
+          - id: "C"
+            answer: "Tìm và đăng ký các lớp component trong vùng quét"
+            explanation: "Đúng vì `@ComponentScan` quét các package cấu hình để tìm các lớp có `@Component` (và stereotype như `@Service`, `@Repository`, `@Controller`, `@Configuration`) rồi đăng ký thành `BeanDefinition`."
+          - id: "D"
+            answer: "Bật scan toàn classpath bất kể base package đã cấu hình"
+            explanation: "Sai vì `@ComponentScan` chỉ quét trong package của lớp cấu hình (mặc định) hoặc các package chỉ định qua `basePackages`/`basePackageClasses`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi cần tạo bean cho một thư viện không thể sửa source, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm @Component lên lớp thư viện lúc runtime"
+            explanation: "Sai vì class từ thư viện ngoài đã biên dịch thành bytecode trong JAR; không thể gắn annotation `@Component` lên source code của nó."
+          - id: "B"
+            answer: "Đăng ký mọi class của thư viện bằng @Autowired"
+            explanation: "Sai vì `@Autowired` dùng để tiêm dependency đã có trong container chứ không dùng để định nghĩa/đăng ký bean mới."
+          - id: "C"
+            answer: "Tạo một @Qualifier ở interface thư viện là đủ"
+            explanation: "Sai vì `@Qualifier` chỉ đặt nhãn phân biệt bean, không tạo ra bean definition cho lớp ngoài thư viện."
+          - id: "D"
+            answer: "Khai báo @Bean trong một lớp cấu hình Spring"
+            explanation: "Đúng vì phương thức `@Bean` trong lớp `@Configuration` cho phép tự khởi tạo và cấu hình instance của lớp bên thứ ba (như `ObjectMapper`, `RestClient`) rồi đưa vào container quản lý."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Với @Configuration(proxyBeanMethods=true), gọi một @Bean method từ @Bean method khác có đặc điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lời gọi sẽ tạo object mới ở mọi lần dù bean singleton"
+            explanation: "Sai vì hành vi gọi trực tiếp tạo object mới mỗi lần chỉ xảy ra khi tắt proxy (`proxyBeanMethods = false`, chế độ lite)."
+          - id: "B"
+            answer: "Lời gọi được quản lý để lấy bean từ container"
+            explanation: "Đúng vì với `proxyBeanMethods = true` (mặc định, chế độ full), Spring tạo CGLIB proxy cho lớp `@Configuration` để chặn lời gọi nội bộ giữa các method `@Bean` và trả về cùng singleton bean đang quản lý trong container."
+          - id: "C"
+            answer: "Lời gọi sẽ tạo proxy JDK của mọi giá trị trả về"
+            explanation: "Sai vì CGLIB được áp dụng lên chính lớp `@Configuration` để điều phối lấy bean, không bọc mọi giá trị trả về bằng JDK dynamic proxy."
+          - id: "D"
+            answer: "Lời gọi chỉ hợp lệ nếu mỗi @Bean dùng scope prototype"
+            explanation: "Sai vì cơ chế chặn lời gọi qua CGLIB của `@Configuration` được thiết kế chủ yếu để đảm bảo tính singleton cho các bean gọi chéo nhau."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Annotation @Import trên lớp cấu hình Spring thường dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt tên alias cho toàn bộ bean trong ApplicationContext"
+            explanation: "Sai vì `@Import` nạp thêm lớp cấu hình/component vào context chứ không đặt alias hàng loạt cho các bean."
+          - id: "B"
+            answer: "Bật dependency injection cho class nằm ngoài JVM"
+            explanation: "Sai vì Spring DI chỉ quản lý các bean Java trong JVM của `ApplicationContext` hiện tại."
+          - id: "C"
+            answer: "Đưa cấu hình hoặc component được chỉ định vào context"
+            explanation: "Đúng vì `@Import` cho phép ghép nối tường minh các lớp `@Configuration`, `@Component`, `ImportSelector` hoặc `ImportBeanDefinitionRegistrar` vào `ApplicationContext`."
+          - id: "D"
+            answer: "Thay component scanning bằng tìm mọi file jar"
+            explanation: "Sai vì `@Import` chỉ nạp danh sách class được chỉ định cụ thể chứ không quét mọi file JAR trên classpath."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Dependency Injection, Qualifier, Environment và Profile"
+    questions:
+      - index: 0
+        question: "Khi có nhiều bean cùng kiểu và một bean được @Primary, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bean @Primary bị loại khỏi mọi collection injection"
+            explanation: "Sai vì khi inject `List<T>` hoặc `Map<String, T>`, bean `@Primary` vẫn nằm đầy đủ trong collection cùng các bean khác."
+          - id: "B"
+            answer: "Bean @Primary luôn được tạo sau bean cùng kiểu"
+            explanation: "Sai vì `@Primary` quy định mức ưu tiên chọn ứng viên khi autowire đơn trị, không quy định thứ tự khởi tạo sau cùng."
+          - id: "C"
+            answer: "Bean @Primary được ưu tiên cho injection một giá trị"
+            explanation: "Đúng vì khi có nhiều ứng viên khớp kiểu tại điểm inject đơn giá trị mà không chỉ định `@Qualifier`, Spring chọn bean mang `@Primary`."
+          - id: "D"
+            answer: "Bean @Primary thay tên của mọi bean còn lại"
+            explanation: "Sai vì tên của từng bean trong `BeanFactory` vẫn giữ nguyên và vẫn truy xuất được qua `@Qualifier` hoặc `Map<String, T>`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi muốn chọn chính xác bean được đánh dấu một qualifier giữa nhiều bean cùng kiểu, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@Qualifier với giá trị phù hợp tại injection point"
+            explanation: "Đúng vì `@Qualifier(\"...\")` (hoặc custom qualifier annotation) tại tham số constructor/field giúp Spring thu hẹp và chọn đúng bean mong muốn ngay cả khi có bean khác là `@Primary`."
+          - id: "B"
+            answer: "@Primary trên class nhận dependency để chọn field"
+            explanation: "Sai vì `@Primary` đặt trên bean được cung cấp (provider), không đặt trên class tiêu thụ để chọn field."
+          - id: "C"
+            answer: "@Lazy trên interface để chọn bean ít được dùng"
+            explanation: "Sai vì `@Lazy` trì hoãn việc khởi tạo/tạo proxy cho dependency chứ không phân giải xung đột giữa nhiều bean cùng kiểu."
+          - id: "D"
+            answer: "@DependsOn trên field để loại tất cả bean khác"
+            explanation: "Sai vì `@DependsOn` chỉ ép thứ tự khởi tạo bean và không dùng để lựa chọn ứng viên autowiring."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một class chỉ có một constructor phù hợp, Spring thường xử lý injection thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc gắn @Autowired trên từng tham số constructor"
+            explanation: "Sai vì không cần đặt `@Autowired` lên từng tham số (và từ Spring 4.3 thậm chí không cần `@Autowired` trên constructor duy nhất)."
+          - id: "B"
+            answer: "Chỉ autowire constructor không tham số sau khi component scan"
+            explanation: "Sai vì nếu class chỉ có một constructor có tham số, Spring sẽ dùng chính constructor đó để inject các dependency."
+          - id: "C"
+            answer: "Có thể autowire constructor đó dù không có @Autowired"
+            explanation: "Đúng vì từ Spring 4.3, khi một Spring bean chỉ định nghĩa duy nhất một constructor, container tự động sử dụng constructor đó cho dependency injection mà không cần `@Autowired`."
+          - id: "D"
+            answer: "Cấm constructor injection nếu class có @Component"
+            explanation: "Sai vì `@Component` kết hợp với constructor injection chính là cách chuẩn và được khuyến nghị nhất trong Spring."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi dependency có thể không tồn tại và service vẫn hoạt động, kiểu tham số nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "T bắt buộc rồi bỏ qua lỗi thiếu bean lúc context refresh"
+            explanation: "Sai vì tham số kiểu `T` mặc định là bắt buộc (`required = true`), container sẽ ném `NoSuchBeanDefinitionException` và dừng khởi động context nếu thiếu bean."
+          - id: "B"
+            answer: "List<T> với điều kiện phải có ít nhất hai bean"
+            explanation: "Sai vì `List<T>` chấp nhận 0, 1 hoặc nhiều bean và dùng cho trường hợp tổng hợp danh sách chứ không biểu diễn rõ một dependency đơn tùy chọn."
+          - id: "C"
+            answer: "Supplier<T> tự tìm mọi implementation trong classpath"
+            explanation: "Sai vì `java.util.function.Supplier<T>` không phải cơ chế chuẩn của Spring DI để đánh dấu một bean tùy chọn hay tự quét classpath."
+          - id: "D"
+            answer: "Optional<T> cho constructor parameter tùy chọn"
+            explanation: "Đúng vì Spring hỗ trợ `Optional<T>` (hoặc `@Autowired(required = false)` / `ObjectProvider<T>`) để truyền `Optional.empty()` khi không có bean nào khớp kiểu `T` trong context."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi inject List<PaymentHandler>, Spring thường cung cấp gì nếu có nhiều bean phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bean PaymentHandler duy nhất được đánh dấu @Primary"
+            explanation: "Sai vì collection injection gom tất cả các bean tương thích chứ không lọc chỉ giữ lại mỗi bean `@Primary`."
+          - id: "B"
+            answer: "Danh sách tên class Java nhưng không có object thực"
+            explanation: "Sai vì Spring inject các bean instance thực sự đã được khởi tạo theo kiểu `PaymentHandler`."
+          - id: "C"
+            answer: "Một proxy đại diện bean đầu tiên tìm thấy khi scan"
+            explanation: "Sai vì `List<PaymentHandler>` chứa từng bean instance thực tế phù hợp (có thể sắp xếp theo `@Order`)."
+          - id: "D"
+            answer: "Collection các bean PaymentHandler khả dụng trong context"
+            explanation: "Đúng vì khi khai báo `List<PaymentHandler>` (hoặc `Set`/`Collection`), Spring tự động thu thập toàn bộ bean tương thích kiểu `PaymentHandler` trong container (sắp xếp theo `@Order` nếu có)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi inject Map<String, Formatter> vào Spring bean, key thường biểu diễn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên package của từng implementation Formatter"
+            explanation: "Sai vì key của `Map<String, T>` không phải tên package Java."
+          - id: "B"
+            answer: "Đường dẫn classfile chứa implementation trong jar"
+            explanation: "Sai vì Spring không dùng đường dẫn file `.class` làm key cho `Map` bean injection."
+          - id: "C"
+            answer: "Tên bean tương ứng với mỗi Formatter trong container"
+            explanation: "Đúng vì khi inject `Map<String, Formatter>`, Spring lấy `beanName` làm key và instance bean `Formatter` làm value, rất tiện cho mẫu Strategy lookup theo tên."
+          - id: "D"
+            answer: "Thứ tự ưu tiên của bean dưới dạng chuỗi số"
+            explanation: "Sai vì giá trị `@Order` không được chuyển thành chuỗi số để làm key của `Map`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi @Value sử dụng placeholder app.mode với mặc định dev, tác dụng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo profile dev mới rồi kích hoạt trong context"
+            explanation: "Sai vì `@Value(\"${app.mode:dev}\")` chỉ đọc giá trị chuỗi cấu hình chứ không kích hoạt Spring profile."
+          - id: "B"
+            answer: "Đọc property app.mode với giá trị mặc định dev"
+            explanation: "Đúng vì cú pháp placeholder `${app.mode:dev}` trong `@Value` tra cứu khóa `app.mode` từ `Environment`; nếu chưa được định nghĩa ở bất kỳ `PropertySource` nào thì trả về giá trị dự phòng `dev`."
+          - id: "C"
+            answer: "Đổi tên bean thành app.mode khi container refresh"
+            explanation: "Sai vì `@Value` tiêm giá trị vào trường/tham số chứ không thay đổi tên bean."
+          - id: "D"
+            answer: "Thêm giá trị mode vào dependency graph dưới dạng type"
+            explanation: "Sai vì giá trị chuỗi cấu hình không tạo thành một kiểu bean mới trong đồ thị dependency."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Environment của Spring thường hữu ích cho tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo bean proxy mới cho mọi method trong class"
+            explanation: "Sai vì việc tạo proxy AOP thuộc về `BeanPostProcessor` (như `AbstractAutoProxyCreator`), không phải `Environment`."
+          - id: "B"
+            answer: "Chọn SQL dialect cho từng @Repository method"
+            explanation: "Sai vì chọn SQL dialect là nhiệm vụ của tầng ORM/JPA hoặc JDBC chứ không phải chức năng trực tiếp của `Environment`."
+          - id: "C"
+            answer: "Thay thế BeanFactory để chạy lệnh lifecycle"
+            explanation: "Sai vì `Environment` cung cấp thông tin cấu hình và profile cho container, không thay thế `BeanFactory`."
+          - id: "D"
+            answer: "Đọc property và kiểm tra active profiles"
+            explanation: "Đúng vì `org.springframework.core.env.Environment` hợp nhất `PropertyResolver` (đọc property theo thứ tự ưu tiên các `PropertySource`) và quản lý danh sách profile đang kích hoạt (`getActiveProfiles()`, `acceptsProfiles(...)`)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "@PropertySource trên lớp @Configuration thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bổ sung nguồn property vào Environment của context"
+            explanation: "Đúng vì `@PropertySource(\"classpath:...\")` nạp tệp cấu hình (mặc định `.properties`) thành một `PropertySource` trong `Environment`, giúp `@Value` và `environment.getProperty(...)` đọc được."
+          - id: "B"
+            answer: "Định nghĩa transaction scope cho các bean mới tạo"
+            explanation: "Sai vì `@PropertySource` chỉ nạp cấu hình key-value, không liên quan tới phạm vi giao dịch."
+          - id: "C"
+            answer: "Tạo alias cho tất cả property bean lúc khởi động"
+            explanation: "Sai vì `@PropertySource` không tạo alias cho bean."
+          - id: "D"
+            answer: "Bật @ComponentScan trong package của file properties"
+            explanation: "Sai vì việc quét component do `@ComponentScan` phụ trách, không phải `@PropertySource`."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Với @Profile(\"prod\") trên một @Bean method, bean đó được đăng ký khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi profile prod đang hoạt động trong context"
+            explanation: "Đúng vì `@Profile(\"prod\")` dùng `ProfileCondition` kiểm tra `Environment`; bean chỉ được đăng ký vào `BeanFactory` khi profile `prod` đang active."
+          - id: "B"
+            answer: "Khi tên package của method chứa chuỗi prod"
+            explanation: "Sai vì `@Profile` dựa trên active profiles của `Environment`, không kiểm tra tên package Java."
+          - id: "C"
+            answer: "Khi bean được gọi lần đầu dù profile không active"
+            explanation: "Sai vì nếu profile không active, bean definition đó không được đăng ký vào container ngay từ đầu."
+          - id: "D"
+            answer: "Khi tất cả bean khác đã tạo xong trong context"
+            explanation: "Sai vì `@Profile` là điều kiện có đăng ký bean hay không lúc đọc cấu hình, không phải cơ chế trì hoãn thứ tự khởi tạo."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Nếu @Bean không chỉ rõ tên trong một phương thức cấu hình, tên mặc định thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên class cấu hình chứa phương thức @Bean"
+            explanation: "Sai vì tên lớp `@Configuration` là tên của bean cấu hình chứ không dùng làm tên cho từng `@Bean` method bên trong."
+          - id: "B"
+            answer: "Tên phương thức được khai báo @Bean"
+            explanation: "Đúng vì theo quy ước mặc định của Spring, tên bean được lấy trùng với tên của phương thức gắn `@Bean` (trừ khi khai báo thuộc tính `name` hoặc `value`)."
+          - id: "C"
+            answer: "Tên package đầu tiên được component scan"
+            explanation: "Sai vì tên package không được dùng làm tên bean cho phương thức `@Bean`."
+          - id: "D"
+            answer: "Tên kiểu trả về viết thường của đối tượng"
+            explanation: "Sai vì quy ước viết thường tên lớp áp dụng cho class gắn `@Component`, còn với method `@Bean` thì tên mặc định là tên phương thức."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Trong core container, @Conditional trên @Bean thường điều khiển điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động retry method @Bean nếu constructor báo lỗi"
+            explanation: "Sai vì `@Conditional` không phải cơ chế thử lại khi khởi tạo gặp ngoại lệ."
+          - id: "B"
+            answer: "Đăng ký bean tùy vào kết quả của một Condition"
+            explanation: "Đúng vì `@Conditional(MyCondition.class)` đánh giá `Condition.matches(ConditionContext, AnnotatedTypeMetadata)` trong pha đọc cấu hình; bean chỉ được đăng ký nếu trả về `true`."
+          - id: "C"
+            answer: "Thay đổi scope của bean giữa singleton và prototype"
+            explanation: "Sai vì việc chọn scope do `@Scope` quy định, không phải `@Conditional`."
+          - id: "D"
+            answer: "Chạy body của bean method sau mỗi HTTP request"
+            explanation: "Sai vì `@Conditional` chỉ được đánh giá lúc container đăng ký bean definition chứ không chạy theo từng HTTP request."
+        correctAnswerId: "B"
+      - index: 12
+        question: "Khi muốn component scan ngoài package mặc định của cấu hình, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt @Primary lên package cần Spring quét thêm"
+            explanation: "Sai vì `@Primary` là annotation dùng cho bean ưu tiên khi autowire, không cấu hình phạm vi `@ComponentScan`."
+          - id: "B"
+            answer: "Chỉ khai @Lazy trên lớp cần phát hiện từ xa"
+            explanation: "Sai vì nếu lớp nằm ngoài vùng quét của `@ComponentScan`, việc gắn `@Lazy` không giúp container tìm thấy lớp đó."
+          - id: "C"
+            answer: "Chỉ định basePackages hoặc basePackageClasses phù hợp"
+            explanation: "Đúng vì thuộc tính `basePackages` (chuỗi tên package) hoặc `basePackageClasses` (type-safe theo package của class marker) trên `@ComponentScan` mở rộng chính xác các gốc package cần quét."
+          - id: "D"
+            answer: "Đổi tên BeanFactory để container tìm mọi package"
+            explanation: "Sai vì đổi tên `BeanFactory` không làm thay đổi phạm vi quét của `@ComponentScan`."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Scope của Bean và Lazy Initialization"
+    questions:
+      - index: 0
+        question: "@Lazy gắn lên singleton bean thường tác động thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hoãn tạo bean đến khi cần, nếu không bị yêu cầu sớm"
+            explanation: "Đúng vì `@Lazy` đánh dấu bean không được khởi tạo trong pha `preInstantiateSingletons()` lúc refresh; nó chỉ được tạo khi có `getBean()` hoặc bị một bean eager khác phụ thuộc vào."
+          - id: "B"
+            answer: "Chuyển singleton thành prototype sau lần truy xuất đầu"
+            explanation: "Sai vì `@Lazy` chỉ thay đổi thời điểm khởi tạo (trì hoãn) chứ không đổi scope; sau khi tạo, bean vẫn là singleton."
+          - id: "C"
+            answer: "Bỏ qua mọi callback init và destroy của bean"
+            explanation: "Sai vì một khi bean `@Lazy` được khởi tạo, container vẫn chạy đầy đủ `@PostConstruct`, `InitializingBean` và hủy qua `@PreDestroy` khi đóng context."
+          - id: "D"
+            answer: "Cho phép bean tồn tại dù dependency bắt buộc bị thiếu"
+            explanation: "Sai vì `@Lazy` không biến dependency bắt buộc thành tùy chọn; nếu thiếu dependency khi khởi tạo bean, container vẫn báo lỗi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Scope singleton trong Spring thường mang ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một instance dùng chung giữa mọi ApplicationContext trong JVM"
+            explanation: "Sai vì khác với GoF Singleton trên toàn JVM/ClassLoader, Spring singleton chỉ giới hạn trong phạm vi một `ApplicationContext` (container)."
+          - id: "B"
+            answer: "Một instance mới cho từng thread sử dụng bean"
+            explanation: "Sai vì mỗi thread có instance riêng là đặc trưng của `SimpleThreadScope`, không phải `singleton`."
+          - id: "C"
+            answer: "Một instance mới cho mỗi lần gọi getBean trong context"
+            explanation: "Sai vì tạo instance mới ở mỗi lần `getBean` là hành vi của scope `prototype`."
+          - id: "D"
+            answer: "Một instance cho mỗi bean definition trong container"
+            explanation: "Đúng vì Spring IoC tạo và cache đúng một instance dùng chung cho mỗi `BeanDefinition` mang scope `singleton` trong một `ApplicationContext` (có thể có nhiều instance cùng class nếu đăng ký nhiều bean name khác nhau)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Scope prototype thường tạo bean theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng chung một instance trong mọi context từ classpath"
+            explanation: "Sai vì `prototype` không lưu cache dùng chung instance giữa các lần yêu cầu."
+          - id: "B"
+            answer: "Tạo instance mới mỗi lần container được yêu cầu bean"
+            explanation: "Đúng vì với `prototype`, mỗi lần gọi `getBean()`, `ObjectProvider.getObject()` hoặc inject vào một bean mới, container đều khởi tạo và inject một đối tượng hoàn toàn mới."
+          - id: "C"
+            answer: "Tạo instance theo từng HTTP session đang hoạt động"
+            explanation: "Sai vì tạo theo từng HTTP session là hành vi của web scope `session`."
+          - id: "D"
+            answer: "Tạo instance một lần rồi đóng ngay khi @Autowired"
+            explanation: "Sai vì container không tạo một lần cho prototype và cũng không tự đóng/hủy prototype sau khi tiêm."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Một prototype bean được inject trực tiếp vào constructor singleton thường ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spring tự thay prototype mới vào field ở mỗi lời gọi method"
+            explanation: "Sai vì nếu không dùng scoped proxy, `@Lookup` hoặc `ObjectProvider`, Spring không tự động thay mới tham chiếu prototype sau mỗi lần gọi method của singleton."
+          - id: "B"
+            answer: "Singleton được chuyển thành prototype sau khi injection"
+            explanation: "Sai vì scope của bean phụ thuộc (`singleton`) không bị biến đổi bởi scope của dependency (`prototype`)."
+          - id: "C"
+            answer: "Dependency được resolve lúc tạo singleton và giữ tham chiếu đó"
+            explanation: "Đúng vì singleton chỉ được khởi tạo một lần lúc container dựng bean; prototype dependency được tạo đúng một lần tại thời điểm inject đó và gắn cố định vào singleton."
+          - id: "D"
+            answer: "Mỗi lần đọc field đều chạy BeanFactory.getBean tự động"
+            explanation: "Sai vì tham chiếu thông thường trên Java object chỉ trỏ tới cùng một instance đã được tiêm lúc khởi tạo."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Muốn singleton lấy prototype mới theo nhu cầu, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inject một prototype field rồi đọc lại nhiều lần"
+            explanation: "Sai vì đọc lại cùng một field vẫn trả về đúng instance prototype duy nhất đã tiêm khi singleton được tạo."
+          - id: "B"
+            answer: "Inject ObjectProvider<T> rồi gọi getObject khi cần"
+            explanation: "Đúng vì `ObjectProvider<T>` (hoặc `@Lookup` method / `ScopedProxyMode`) cho phép singleton tra cứu từ container để nhận một instance prototype mới ở mỗi lần gọi `getObject()` mà không cần phụ thuộc trực tiếp vào `ApplicationContext`."
+          - id: "C"
+            answer: "Đánh dấu prototype bằng @Primary để tự tạo mới"
+            explanation: "Sai vì `@Primary` chỉ giải quyết xung đột khi có nhiều bean cùng kiểu, không tạo mới prototype trong singleton."
+          - id: "D"
+            answer: "Đặt @DependsOn trên singleton để refresh dependency"
+            explanation: "Sai vì `@DependsOn` chỉ chỉnh thứ tự khởi tạo ban đầu chứ không tạo lại prototype bean ở mỗi lời gọi."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với bean scope request dùng ngoài request đang active, lỗi nào có thể gặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Container tự đổi request bean thành singleton"
+            explanation: "Sai vì Spring không tự hạ cấp bean `request` thành `singleton` khi không có HTTP request."
+          - id: "B"
+            answer: "Mọi request bean sẽ được giữ cho tới JVM shutdown"
+            explanation: "Sai vì request-scoped bean gắn vòng đời với từng HTTP request chứ không giữ tới khi tắt JVM."
+          - id: "C"
+            answer: "Spring tạo HTTP request giả từ ApplicationContext"
+            explanation: "Sai vì Spring không tự tạo HTTP request giả trong runtime sản phẩm (trừ môi trường test chủ động mock)."
+          - id: "D"
+            answer: "Không có request scope hiện hành để resolve bean"
+            explanation: "Đúng vì `RequestScope` tra cứu `RequestContextHolder.currentRequestAttributes()`; nếu gọi ngoài luồng xử lý web request (như background thread `@Scheduled`/`@Async` hoặc lúc khởi động), Spring sẽ ném lỗi vì không có request scope đang hoạt động."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi singleton cần dùng bean request-scoped, phương án nào thường thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Inject scoped proxy hoặc provider để lấy theo request"
+            explanation: "Đúng vì khai báo `proxyMode = ScopedProxyMode.TARGET_CLASS` (hoặc `INTERFACES`) hay dùng `ObjectProvider<T>` giúp singleton giữ proxy/provider ổn định và ủy quyền lấy đúng bean của request hiện tại lúc thực thi."
+          - id: "B"
+            answer: "Chuyển mọi request bean thành singleton mặc định"
+            explanation: "Sai vì biến dữ liệu theo từng request thành singleton sẽ gây rò rỉ và trộn lẫn trạng thái giữa các người dùng/request đồng thời."
+          - id: "C"
+            answer: "Tạo bean request trực tiếp bằng new trong constructor"
+            explanation: "Sai vì dùng `new` trực tiếp khiến đối tượng nằm ngoài quản lý DI, AOP và vòng đời request scope của Spring."
+          - id: "D"
+            answer: "Đưa @PostConstruct lên request bean để lưu toàn cục"
+            explanation: "Sai vì lưu trạng thái request bean vào biến toàn cục phá vỡ tính cô lập theo từng HTTP request."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi prototype bean được tạo bởi Spring, ai thường chịu trách nhiệm gọi cleanup sau sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client giữ bean tự quản lý phần hủy sau khi dùng"
+            explanation: "Đúng vì Spring container khởi tạo, tiêm dependency và chạy callback init cho prototype bean rồi bàn giao lại mà không lưu giữ tham chiếu để theo dõi hủy; client sử dụng phải tự dọn dẹp tài nguyên."
+          - id: "B"
+            answer: "Container tự gọi @PreDestroy cho mọi prototype lúc close"
+            explanation: "Sai vì container chỉ gọi `@PreDestroy`/`DisposableBean.destroy()` cho các bean do container giữ vòng đời đầy đủ (như singleton), không gọi cho prototype."
+          - id: "C"
+            answer: "BeanFactory mặc định giữ và hủy mọi prototype đã cấp"
+            explanation: "Sai vì nếu `BeanFactory` giữ mọi prototype đã tạo để chờ hủy lúc close thì sẽ gây rò rỉ bộ nhớ nghiêm trọng."
+          - id: "D"
+            answer: "Spring gộp prototype vào singleton để hủy một lần"
+            explanation: "Sai vì container không gom các prototype instance lại để hủy cùng singleton."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Muốn bổ sung một custom scope trong Spring, thao tác nào cần thiết?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo enum scope và để Spring tự quét classpath"
+            explanation: "Sai vì Spring không đăng ký custom scope chỉ bằng cách quét một Java `enum`."
+          - id: "B"
+            answer: "Đặt @Primary lên scope class rồi để factory tự phát hiện"
+            explanation: "Sai vì `@Primary` không phải cơ chế đăng ký `org.springframework.beans.factory.config.Scope`."
+          - id: "C"
+            answer: "Chỉ đổi beanName thành tên scope trong mọi @Bean method"
+            explanation: "Sai vì tên bean không tạo ra một cài đặt `Scope` mới cho container."
+          - id: "D"
+            answer: "Đăng ký Scope implementation với bean factory"
+            explanation: "Đúng vì cần cài đặt interface `org.springframework.beans.factory.config.Scope` và đăng ký qua `ConfigurableBeanFactory.registerScope(scopeName, scope)` (thường qua `BeanFactoryPostProcessor` hoặc `CustomScopeConfigurer`)."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Vòng đời Bean và xử lý phụ thuộc vòng"
+    questions:
+      - index: 0
+        question: "@PostConstruct trên bean thông thường được gọi ở giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sau inject dependency và trước khi bean sẵn sàng sử dụng"
+            explanation: "Đúng vì `CommonAnnotationBeanPostProcessor` gọi `@PostConstruct` trong pha `postProcessBeforeInitialization`, sau khi bean đã được khởi tạo, tiêm đủ dependency (`populateBean`) và chạy xong các `*Aware`, trước `afterPropertiesSet()` và khi bean được đưa vào sử dụng."
+          - id: "B"
+            answer: "Trước khi Spring gọi constructor của bean trong container"
+            explanation: "Sai vì không thể gọi instance method `@PostConstruct` trước khi đối tượng được khởi tạo qua constructor."
+          - id: "C"
+            answer: "Chỉ sau khi ApplicationContext đóng và bean đã bị hủy"
+            explanation: "Sai vì callback khi đóng context là `@PreDestroy`/`DisposableBean.destroy()`, không phải `@PostConstruct`."
+          - id: "D"
+            answer: "Trước mọi BeanPostProcessor postProcessBeforeInitialization"
+            explanation: "Sai vì bản thân `@PostConstruct` được thực thi bên trong `CommonAnnotationBeanPostProcessor.postProcessBeforeInitialization(...)`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Với singleton được container quản lý, @PreDestroy thường được gọi khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi container đóng và thực hiện quy trình hủy bean"
+            explanation: "Đúng vì khi gọi `ConfigurableApplicationContext.close()` (hoặc `registerShutdownHook()`), `CommonAnnotationBeanPostProcessor` kích hoạt `@PreDestroy` trước khi hủy các singleton bean."
+          - id: "B"
+            answer: "Mỗi lần bean được inject vào một dependency mới"
+            explanation: "Sai vì inject dependency diễn ra lúc khởi tạo đồ thị bean, không phải lúc hủy."
+          - id: "C"
+            answer: "Ngay trước mỗi lần method public được gọi"
+            explanation: "Sai vì `@PreDestroy` là callback hủy vòng đời một lần khi đóng container, không chạy trước mỗi lời gọi method."
+          - id: "D"
+            answer: "Sau mỗi lần ApplicationContext.getBean hoàn thành"
+            explanation: "Sai vì `getBean` trả về bean để sử dụng chứ không hủy singleton sau mỗi lần lấy."
+        correctAnswerId: "A"
+      - index: 2
+        question: "InitializingBean.afterPropertiesSet() dùng cho việc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực thi callback ngay trước constructor bean"
+            explanation: "Sai vì constructor chạy ở bước tạo instance (`instantiateBean`), trước khi các property được gán và trước `afterPropertiesSet()`."
+          - id: "B"
+            answer: "Thực thi callback khởi tạo sau khi property được set"
+            explanation: "Đúng vì `BeanFactory` gọi `InitializingBean.afterPropertiesSet()` trong bước `invokeInitMethods` ngay sau khi hoàn tất tiêm các thuộc tính/dependency và chạy `postProcessBeforeInitialization`."
+          - id: "C"
+            answer: "Tự thay thế tên bean sau khi context refresh"
+            explanation: "Sai vì `afterPropertiesSet()` dùng để kiểm tra hoặc khởi tạo tài nguyên cho bean, không đổi tên bean."
+          - id: "D"
+            answer: "Chạy callback hủy sau khi đóng ApplicationContext"
+            explanation: "Sai vì callback hủy khi đóng context là `DisposableBean.destroy()`, không phải `afterPropertiesSet()`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "DisposableBean.destroy() thường tham gia bước nào của vòng đời bean?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Callback hủy đối với bean thuộc vòng đời do container quản lý"
+            explanation: "Đúng vì khi đóng container, `DisposableBeanAdapter` gọi `DisposableBean.destroy()` (sau `@PreDestroy` và trước `destroyMethod`) cho các bean singleton do container quản lý để giải phóng tài nguyên."
+          - id: "B"
+            answer: "Tạo bean mới khi một dependency không tìm thấy"
+            explanation: "Sai vì `DisposableBean` chỉ liên quan đến pha dọn dẹp khi hủy bean."
+          - id: "C"
+            answer: "Chuyển bean từ singleton sang prototype khi lấy ra"
+            explanation: "Sai vì `DisposableBean` không thay đổi scope của bean."
+          - id: "D"
+            answer: "Đăng ký bean definition trước khi component scan"
+            explanation: "Sai vì đăng ký `BeanDefinition` xảy ra ở pha đọc cấu hình trước khi tạo instance, còn `destroy()` chạy ở cuối vòng đời."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi có @PostConstruct, afterPropertiesSet và custom init method, thứ tự thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Custom init method, @PostConstruct rồi afterPropertiesSet"
+            explanation: "Sai vì custom `initMethod` luôn chạy sau `@PostConstruct` và `afterPropertiesSet()`."
+          - id: "B"
+            answer: "afterPropertiesSet, custom init method rồi @PostConstruct"
+            explanation: "Sai vì `@PostConstruct` chạy trong `postProcessBeforeInitialization` trước khi `invokeInitMethods` gọi `afterPropertiesSet()`."
+          - id: "C"
+            answer: "@PostConstruct, custom init method rồi afterPropertiesSet"
+            explanation: "Sai vì trong `AbstractAutowireCapableBeanFactory.invokeInitMethods`, `InitializingBean.afterPropertiesSet()` được gọi trước custom `initMethod`."
+          - id: "D"
+            answer: "@PostConstruct, afterPropertiesSet rồi custom init method"
+            explanation: "Đúng vì thứ tự chuẩn trong `initializeBean` là: `postProcessBeforeInitialization` (`@PostConstruct`) -> `InitializingBean.afterPropertiesSet()` -> custom `initMethod` (như `@Bean(initMethod = ...)`)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "@DependsOn(\"cacheConfig\") giúp kiểm soát hành vi nào khi tạo bean?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu bean cacheConfig được khởi tạo trước bean phụ thuộc"
+            explanation: "Đúng vì `@DependsOn(\"cacheConfig\")` buộc container khởi tạo (và hủy sau) bean `cacheConfig` trước khi tạo bean hiện tại, rất hữu ích khi có phụ thuộc gián tiếp về thứ tự mà không inject trực tiếp qua constructor/field."
+          - id: "B"
+            answer: "Bắt buộc bean cacheConfig luôn là dependency của constructor"
+            explanation: "Sai vì `@DependsOn` chỉ định thứ tự khởi tạo/hủy mà không bắt buộc phải truyền `cacheConfig` vào constructor."
+          - id: "C"
+            answer: "Tạo lại cacheConfig mỗi khi bean phụ thuộc được gọi"
+            explanation: "Sai vì `@DependsOn` không làm `cacheConfig` khởi tạo lại ở mỗi lời gọi method."
+          - id: "D"
+            answer: "Thay @Autowired khi có nhiều bean cùng type cacheConfig"
+            explanation: "Sai vì `@DependsOn` không thực hiện tiêm dependency vào field/constructor như `@Autowired`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Nếu bean A và B phụ thuộc constructor trực tiếp lẫn nhau, kết quả thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Container tự tạo đầy đủ hai object không cần proxy"
+            explanation: "Sai vì muốn tạo A cần instance B truyền vào constructor và ngược lại, nên không thể hoàn thành constructor của cả hai mà không có sự can thiệp phá vòng."
+          - id: "B"
+            answer: "Lỗi circular dependency trong quá trình tạo bean"
+            explanation: "Đúng vì Spring không thể giải quyết vòng phụ thuộc constructor thuần túy giữa A và B (cả hai đều cần đối tượng kia trước khi hoàn tất `new`), dẫn tới `UnsatisfiedDependencyException` / `BeanCurrentlyInCreationException`."
+          - id: "C"
+            answer: "Spring tự dùng một constructor rỗng dù không tồn tại"
+            explanation: "Sai vì JVM và Spring không thể bịa ra constructor không tham số nếu class không khai báo nó."
+          - id: "D"
+            answer: "Hai bean tự động chuyển thành prototype để tách vòng"
+            explanation: "Sai vì chuyển sang prototype cũng không phá được vòng phụ thuộc constructor (và container không tự đổi scope)."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi gặp vòng phụ thuộc constructor A↔B, hướng thiết kế nào nên ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật @Primary trên cả hai bean để loại bỏ vòng"
+            explanation: "Sai vì `@Primary` dùng để chọn bean ưu tiên khi nhiều bean cùng kiểu, không phá bỏ phụ thuộc vòng giữa hai class khác nhau."
+          - id: "B"
+            answer: "Tách trách nhiệm hoặc tái cấu trúc dependency graph"
+            explanation: "Đúng vì phụ thuộc vòng thường là dấu hiệu thiết kế ghép chặt (tight coupling); tách phần logic dùng chung sang bean thứ ba hoặc giao tiếp qua event/interface giúp đồ thị dependency trở thành DAG sạch và dễ test."
+          - id: "C"
+            answer: "Thêm @DependsOn ngược chiều để cho phép vòng"
+            explanation: "Sai vì `@DependsOn` càng siết chặt ràng buộc thứ tự khởi tạo và cũng báo lỗi vòng phụ thuộc."
+          - id: "D"
+            answer: "Tăng số lượt component scan đến khi hết vòng"
+            explanation: "Sai vì component scan chỉ đăng ký `BeanDefinition`; quét nhiều lần không làm biến mất phụ thuộc vòng trong constructor."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Điểm mở rộng Container, FactoryBean và Aware"
+    questions:
+      - index: 0
+        question: "BeanPostProcessor được dùng để can thiệp chủ yếu ở thời điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trước hoặc sau initialization của từng bean instance"
+            explanation: "Đúng vì `BeanPostProcessor` cung cấp hai hook `postProcessBeforeInitialization` và `postProcessAfterInitialization` (ví dụ bọc AOP proxy) chạy quanh pha khởi tạo của từng bean instance."
+          - id: "B"
+            answer: "Trước khi tất cả bean definitions được nạp vào factory"
+            explanation: "Sai vì can thiệp trước hoặc lên `BeanDefinition` thuộc về `BeanDefinitionRegistryPostProcessor` và `BeanFactoryPostProcessor`."
+          - id: "C"
+            answer: "Trong lúc Java compiler tạo bytecode cho @Component"
+            explanation: "Sai vì `BeanPostProcessor` chạy lúc runtime trong vòng đời `ApplicationContext`, không phải lúc biên dịch Java."
+          - id: "D"
+            answer: "Khi context đóng để hủy schema của mọi bean"
+            explanation: "Sai vì `BeanPostProcessor` can thiệp lúc khởi tạo bean (hoặc `DestructionAwareBeanPostProcessor` cho callback hủy instance), không phải hủy schema."
+        correctAnswerId: "A"
+      - index: 1
+        question: "BeanFactoryPostProcessor khác BeanPostProcessor ở đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn nhận bean instance sau khi init method hoàn tất"
+            explanation: "Sai vì nhận bean instance quanh `init` method là nhiệm vụ của `BeanPostProcessor`, không phải `BeanFactoryPostProcessor`."
+          - id: "B"
+            answer: "Chỉ làm việc với prototype bean khi gọi getBean"
+            explanation: "Sai vì `BeanFactoryPostProcessor` chạy một lần trong `refresh()` trên `ConfigurableListableBeanFactory` cho các metadata `BeanDefinition`, không chạy theo từng lần `getBean`."
+          - id: "C"
+            answer: "Xử lý bean definition trước khi các bean thường được tạo"
+            explanation: "Đúng vì `BeanFactoryPostProcessor.postProcessBeanFactory(...)` chạy ở bước `invokeBeanFactoryPostProcessors` trong `refresh()` để đọc/sửa metadata `BeanDefinition` trước khi container khởi tạo các singleton bean thông thường."
+          - id: "D"
+            answer: "Chỉ hoạt động khi Java reflection bị tắt"
+            explanation: "Sai vì `BeanFactoryPostProcessor` là một SPI chuẩn của Spring hoạt động bình thường cùng reflection và cấu hình."
+        correctAnswerId: "C"
+      - index: 2
+        question: "BeanDefinitionRegistryPostProcessor phù hợp với tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay đổi return value của bean method lúc runtime"
+            explanation: "Sai vì thay đổi giá trị trả về của method lúc runtime là công việc của AOP proxy/`MethodInterceptor`, không phải `BeanDefinitionRegistryPostProcessor`."
+          - id: "B"
+            answer: "Xóa bean instance đang hoạt động sau khi init"
+            explanation: "Sai vì `BeanDefinitionRegistryPostProcessor` thao tác với `BeanDefinitionRegistry` trước khi các bean thường được khởi tạo."
+          - id: "C"
+            answer: "Tạo lại toàn bộ ApplicationContext cho mỗi HTTP request"
+            explanation: "Sai vì không nên và không dùng `BeanDefinitionRegistryPostProcessor` để dựng lại context cho mỗi request."
+          - id: "D"
+            answer: "Bổ sung bean definition vào registry ở giai đoạn cấu hình"
+            explanation: "Đúng vì `BeanDefinitionRegistryPostProcessor` mở rộng `BeanFactoryPostProcessor` với phương thức `postProcessBeanDefinitionRegistry(BeanDefinitionRegistry)` (được `ConfigurationClassPostProcessor` dùng để đăng ký `@Bean`/`@ComponentScan`)."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một class triển khai FactoryBean<T> có nhiệm vụ chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự quản lý vòng đời của ApplicationContext cấp cha"
+            explanation: "Sai vì `FactoryBean<T>` chỉ chịu trách nhiệm tạo đối tượng sản phẩm loại `T`, không quản lý context cha."
+          - id: "B"
+            answer: "Tự tìm mọi component cùng package mà không scan"
+            explanation: "Sai vì việc quét component do `@ComponentScan` và `ClassPathBeanDefinitionScanner` đảm nhiệm."
+          - id: "C"
+            answer: "Chỉ cho phép tạo object trong scope prototype"
+            explanation: "Sai vì `FactoryBean.isSingleton()` mặc định trả về `true`, nghĩa là sản phẩm có thể là singleton hoặc prototype tùy cấu hình."
+          - id: "D"
+            answer: "Tạo object thông qua getObject cho bean được đăng ký"
+            explanation: "Đúng vì `FactoryBean<T>` đóng gói logic khởi tạo phức tạp bên trong `getObject()` để container cung cấp đối tượng sản phẩm kiểu `T` cho các bean phụ thuộc."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong Spring, getBean(\"reportFactory\") và getBean(\"&reportFactory\") khác nhau thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên thường lấy FactoryBean, thêm & lấy product object"
+            explanation: "Sai vì ý nghĩa bị đảo ngược: tiền tố `&` (`BeanFactory.FACTORY_BEAN_PREFIX`) mới là cách lấy chính `FactoryBean`."
+          - id: "B"
+            answer: "Cả hai trả một object giống nhau ở mọi cấu hình"
+            explanation: "Sai vì một bên trả về sản phẩm do `getObject()` tạo ra, còn bên kia trả về chính instance `FactoryBean`."
+          - id: "C"
+            answer: "Tên thường lấy product, thêm & lấy chính FactoryBean"
+            explanation: "Đúng vì theo quy ước của `BeanFactory`, gọi `getBean(\"reportFactory\")` trả về kết quả từ `reportFactory.getObject()`, còn `getBean(\"&reportFactory\")` trả về bản thân đối tượng `FactoryBean`."
+          - id: "D"
+            answer: "Ký tự & làm Spring tạo thêm scope mới cho factory"
+            explanation: "Sai vì `&` là tiền tố định danh của `BeanFactory`, không tạo ra scope mới."
+        correctAnswerId: "C"
+      - index: 5
+        question: "FactoryBean.getObjectType() hỗ trợ container giải quyết nhu cầu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biết loại SQL transaction cần mở khi getObject chạy"
+            explanation: "Sai vì `getObjectType()` trả về `Class<?>` của sản phẩm chứ không mang thông tin transaction SQL."
+          - id: "B"
+            answer: "Nhận biết kiểu của object sản phẩm do factory cung cấp"
+            explanation: "Đúng vì `getObjectType()` giúp `BeanFactory` biết trước kiểu `Class<?>` của đối tượng sản phẩm để matching khi autowire theo kiểu hoặc `getBeansOfType(...)` mà chưa cần gọi `getObject()` sớm."
+          - id: "C"
+            answer: "Chọn ApplicationContext cha để đăng ký bean lần nữa"
+            explanation: "Sai vì `getObjectType()` không chọn context cha để đăng ký lại bean."
+          - id: "D"
+            answer: "Xác định package cần scan khi tải file cấu hình"
+            explanation: "Sai vì `getObjectType()` chỉ mô tả kiểu trả về của `FactoryBean`, không cấu hình package scan."
+        correctAnswerId: "B"
+      - index: 6
+        question: "SmartInitializingSingleton.afterSingletonsInstantiated() phù hợp để chạy lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trước khi bất kỳ bean definition nào được đăng ký"
+            explanation: "Sai vì tại thời điểm `afterSingletonsInstantiated()`, toàn bộ singleton non-lazy đã được tạo xong."
+          - id: "B"
+            answer: "Ngay sau constructor của mỗi prototype bean"
+            explanation: "Sai vì `SmartInitializingSingleton` chỉ chạy một lần cho ngữ cảnh singleton ở cuối pha khởi tạo singleton, không chạy cho mỗi prototype."
+          - id: "C"
+            answer: "Sau khi pre-instantiate các singleton thường hoàn tất"
+            explanation: "Đúng vì ở cuối `DefaultListableBeanFactory.preInstantiateSingletons()`, Spring gọi `afterSingletonsInstantiated()`, đảm bảo mọi singleton non-lazy đã khởi tạo xong và sẵn sàng để kiểm tra hoặc đăng ký chéo an toàn."
+          - id: "D"
+            answer: "Chỉ khi ApplicationContext đóng để giải phóng bean"
+            explanation: "Sai vì callback khi đóng container là `DisposableBean.destroy()` hoặc `@PreDestroy`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "ApplicationEventPublisher giúp bean trong ApplicationContext làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay constructor injection bằng Java event sourcing"
+            explanation: "Sai vì `ApplicationEventPublisher` dùng để giao tiếp hướng sự kiện lỏng lẻo giữa các bean, không thay thế việc tiêm dependency bắt buộc qua constructor."
+          - id: "B"
+            answer: "Tạo BeanFactory khác để chứa event handler"
+            explanation: "Sai vì `ApplicationEventPublisher` phát sự kiện ngay trong context hiện tại qua `ApplicationEventMulticaster`, không tạo `BeanFactory` mới."
+          - id: "C"
+            answer: "Phát sự kiện để các listener trong context nhận xử lý"
+            explanation: "Đúng vì `ApplicationEventPublisher.publishEvent(...)` cho phép bean phát sự kiện nội bộ tới các `@EventListener`/`ApplicationListener` đã đăng ký mà không cần phụ thuộc trực tiếp vào từng lớp xử lý."
+          - id: "D"
+            answer: "Ép tất cả listener chạy bất đồng bộ mặc định"
+            explanation: "Sai vì mặc định các listener nhận sự kiện từ `ApplicationEventPublisher` chạy đồng bộ trên cùng thread trừ khi cấu hình executor hoặc `@Async`."
+        correctAnswerId: "C"
+      - index: 8
+        question: "BeanNameAware.setBeanName() được dùng khi bean cần biết thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên profile đang active lúc AppContext shutdown"
+            explanation: "Sai vì để đọc active profile cần dùng `EnvironmentAware` hoặc inject `Environment`, không phải `BeanNameAware`."
+          - id: "B"
+            answer: "Tên bean được container gán cho instance đó"
+            explanation: "Đúng vì `BeanNameAware.setBeanName(String name)` được `BeanFactory` gọi trong bước `invokeAwareMethods` để truyền đúng `beanName` mà container dùng để quản lý bean này."
+          - id: "C"
+            answer: "Tên package sẽ được dùng cho component scanning"
+            explanation: "Sai vì `BeanNameAware` chỉ truyền tên bean định danh trong factory, không truyền tên package của `@ComponentScan`."
+          - id: "D"
+            answer: "Tên parent ApplicationContext tạo root bean"
+            explanation: "Sai vì `BeanNameAware` không trả về tên hay tham chiếu của parent `ApplicationContext` (tham chiếu context dùng `ApplicationContextAware`)."
+        correctAnswerId: "B"

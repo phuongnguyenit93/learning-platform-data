@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "IntegrationFlow và quản lý vòng đời runtime"
+    questions:
+      - index: 0
+        question: "Một IntegrationFlow được khai báo bằng Java DSL thường biểu diễn điều gì khi ứng dụng chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuỗi endpoint và channel được container khởi tạo quản lý"
+            explanation: "Đúng: Java DSL khai báo cấu trúc nối kết giữa các IntegrationEndpoint và MessageChannel để Spring Integration container đăng ký và điều phối ở runtime."
+          - id: B
+            answer: "Một thread riêng được tạo cho mỗi dòng trong DSL"
+            explanation: "Sai: Các bước trong DSL mô tả đồ thị xử lý chứ không tự cấp phát một thread riêng cho từng dòng lệnh; threading phụ thuộc vào loại channel, poller hoặc TaskExecutor."
+          - id: C
+            answer: "Một broker message được nhúng ngay trong ApplicationContext"
+            explanation: "Sai: IntegrationFlow điều phối message trong ứng dụng Spring chứ không tự nhúng một message broker độc lập như RabbitMQ hay Kafka."
+          - id: D
+            answer: "Một JMS session độc lập cho mỗi method của flow"
+            explanation: "Sai: DSL là mô hình tổng quát của Spring Integration, không gắn mặc định hay tạo JMS session riêng cho từng method trong chuỗi xử lý."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi khai báo @Bean trả về IntegrationFlow, Spring Integration thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chạy method DSL mỗi lần có một Message mới"
+            explanation: "Sai: Method @Bean IntegrationFlow được dựng trong quá trình khởi tạo context để xây định nghĩa flow, không phải chạy lại DSL builder cho mỗi Message."
+          - id: B
+            answer: "Đăng ký các thành phần flow vào ApplicationContext"
+            explanation: "Đúng: IntegrationFlowBeanPostProcessor phân giải IntegrationFlow và đăng ký các endpoint, channel, handler tương ứng thành bean được Spring container quản lý."
+          - id: C
+            answer: "Tạo một JDBC schema lưu toàn bộ definition của flow"
+            explanation: "Sai: Định nghĩa flow nằm trong ApplicationContext dưới dạng bean cấu hình runtime, không tự sinh bảng hay schema JDBC để lưu DSL."
+          - id: D
+            answer: "Biến flow thành một REST controller không cần endpoint"
+            explanation: "Sai: Khai báo IntegrationFlow không tự biến nó thành HTTP controller; muốn nhận HTTP phải cấu hình inbound adapter hoặc gateway phù hợp."
+        correctAnswerId: B
+      - index: 2
+        question: "Một message-producing endpoint triển khai SmartLifecycle có autoStartup=true thường được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chạy sau lời gọi start() thủ công từ mỗi sender"
+            explanation: "Sai: Với autoStartup=true, container tự khởi động endpoint theo cơ chế SmartLifecycle mà không cần gọi start() thủ công."
+          - id: B
+            answer: "Tự tạo scheduler cố định cho tất cả inbound gateway"
+            explanation: "Sai: SmartLifecycle chỉ điều khiển pha khởi động/dừng của endpoint trong ApplicationContext, không ép mọi inbound gateway dùng scheduler cố định."
+          - id: C
+            answer: "Bắt đầu chạy chỉ sau khi ApplicationContext đã đóng"
+            explanation: "Sai: Khi ApplicationContext đóng thì các SmartLifecycle bean bị stop(), còn khởi động diễn ra ở bước context refresh."
+          - id: D
+            answer: "Được khởi động khi context refresh theo lifecycle"
+            explanation: "Đúng: Spring LifecycleProcessor tự gọi start() trên các bean SmartLifecycle có autoStartup=true theo thứ tự phase khi ApplicationContext hoàn tất refresh."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi cần cấu hình inbound endpoint không tự nhận dữ liệu sau startup, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt replyTimeout=0 để listener không được khởi động"
+            explanation: "Sai: replyTimeout chỉ giới hạn thời gian chờ phản hồi ở gateway hoặc request-reply, không ngăn inbound endpoint khởi động lúc startup."
+          - id: B
+            answer: "Chuyển channel thành DirectChannel và bỏ MessageSource"
+            explanation: "Sai: Đổi loại channel hay xóa MessageSource làm thay đổi hoặc mất nguồn dữ liệu của flow chứ không kiểm soát trạng thái khởi động của inbound endpoint."
+          - id: C
+            answer: "Đặt autoStartup=false rồi chủ động start khi sẵn sàng"
+            explanation: "Đúng: Cấu hình autoStartup=false ngăn container tự start() endpoint khi refresh context, cho phép ứng dụng gọi start() hoặc kích hoạt qua control bus khi đã sẵn sàng."
+          - id: D
+            answer: "Bỏ hẳn ConsumerEndpointFactoryBean ra khỏi context"
+            explanation: "Sai: Loại bỏ ConsumerEndpointFactoryBean khiến endpoint không còn tồn tại để khởi động hay vận hành về sau."
+        correctAnswerId: C
+      - index: 4
+        question: "Muốn thêm IntegrationFlow trong lúc ứng dụng đang chạy, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng BeanFactoryPostProcessor sau khi context refresh"
+            explanation: "Sai: BeanFactoryPostProcessor chỉ chạy trong giai đoạn khởi tạo trước khi tạo singleton bean, không dùng để đăng ký flow động sau khi ứng dụng đã chạy."
+          - id: B
+            answer: "Dùng MessageHeaders tạo endpoint mỗi lần gửi Message"
+            explanation: "Sai: MessageHeaders chỉ chứa metadata đi kèm Message, không có chức năng đăng ký hay khởi tạo IntegrationFlow mới."
+          - id: C
+            answer: "Dùng IntegrationFlowContext để đăng ký flow động"
+            explanation: "Đúng: IntegrationFlowContext (qua registration(flow).register()) hỗ trợ đăng ký, khởi tạo và quản lý vòng đời các IntegrationFlow mới ngay ở runtime."
+          - id: D
+            answer: "Dùng MessageStore đăng ký bean definition mới"
+            explanation: "Sai: MessageStore dùng để lưu trữ Message hoặc MessageGroup bền vững/tạm thời, không phải registry để tạo IntegrationFlow bean."
+        correctAnswerId: C
+      - index: 5
+        question: "Sau khi đăng ký flow động và muốn gỡ nó an toàn, thao tác nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ gọi System.gc() để JVM giải phóng các endpoint"
+            explanation: "Sai: System.gc() không dừng lifecycle endpoint đang chạy hay hủy đăng ký bean khỏi ApplicationContext và IntegrationFlowContext."
+          - id: B
+            answer: "Xóa tên channel trong payload của Message kế tiếp"
+            explanation: "Sai: Payload của Message là dữ liệu nghiệp vụ, không điều khiển việc stop hay gỡ bỏ một IntegrationFlow đã đăng ký trong container."
+          - id: C
+            answer: "Đóng DataSource để mọi flow khác tự hủy theo"
+            explanation: "Sai: Đóng DataSource làm hỏng kết nối cơ sở dữ liệu toàn ứng dụng chứ không gỡ có chọn lọc một flow động cụ thể."
+          - id: D
+            answer: "Dùng IntegrationFlowRegistration.destroy() để gỡ flow"
+            explanation: "Đúng: IntegrationFlowRegistration.destroy() (hoặc remove theo flowId trên IntegrationFlowContext) sẽ stop các endpoint liên quan và dọn sạch bean của flow động."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi gửi biểu thức @ordersEndpoint.stop() vào control bus, mục tiêu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Điều khiển ordersEndpoint.stop() qua control bus của ứng dụng"
+            explanation: "Đúng: Control bus đánh giá biểu thức SpEL trên bean được quản lý trong context (như @ordersEndpoint.stop()) để dừng endpoint đó lúc runtime."
+          - id: B
+            answer: "Xóa toàn bộ Message đã từng được xử lý bởi endpoint"
+            explanation: "Sai: Phương thức stop() chỉ chuyển trạng thái lifecycle của endpoint sang dừng nhận/xử lý mới, không xóa lịch sử dữ liệu đã xử lý."
+          - id: C
+            answer: "Hủy bean definition mà không quan tâm lifecycle hiện tại"
+            explanation: "Sai: Gọi stop() qua control bus giữ nguyên bean trong ApplicationContext để có thể start() lại sau, không xóa bean definition."
+          - id: D
+            answer: "Bắt đầu một transaction mới cho mọi handler trong flow"
+            explanation: "Sai: Biểu thức @ordersEndpoint.stop() tác động vào vòng đời SmartLifecycle/Lifecycle của endpoint, không tạo transaction."
+        correctAnswerId: A
+      - index: 7
+        question: "Khi một Service Activator tiêu thụ Message, endpoint thường gọi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "MessageSource.receive() để tạo một nguồn polling mới"
+            explanation: "Sai: MessageSource.receive() thuộc về inbound polling adapter tạo Message nguồn, không phải cơ chế tiêu thụ của Service Activator."
+          - id: B
+            answer: "MessageHandler thực thi nghiệp vụ từ message nhận"
+            explanation: "Đúng: Service Activator là endpoint bọc một MessageHandler (như ServiceActivatingHandler) để xử lý Message nhận được và gọi logic nghiệp vụ."
+          - id: C
+            answer: "TransactionManager.commit() trước khi đọc payload"
+            explanation: "Sai: Commit transaction diễn ra sau khi xử lý hoàn tất nếu có advice transaction, không phải gọi commit() trước khi đọc payload."
+          - id: D
+            answer: "ReplyChannel.subscribe() để tự định nghĩa handler mới"
+            explanation: "Sai: Service Activator nhận Message từ input channel rồi gửi kết quả sang output/reply channel nếu có, không gọi subscribe() lên ReplyChannel để tạo handler."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "MessageChannel, Consumer, Poller và Executor"
+    questions:
+      - index: 0
+        question: "DirectChannel mặc định thực hiện dispatch tới handler bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi handler đồng bộ trong thread đang gửi Message"
+            explanation: "Đúng: DirectChannel sử dụng UnicastingDispatcher mặc định chạy đồng bộ trực tiếp trên thread gọi send(), chọn một subscriber theo LoadBalancingStrategy (mặc định round-robin)."
+          - id: B
+            answer: "Đưa Message vào queue để worker chủ động receive()"
+            explanation: "Sai: Cơ chế đệm queue và gọi receive() là đặc trưng của PollableChannel như QueueChannel, không phải DirectChannel."
+          - id: C
+            answer: "Chuyển xử lý sang executor pool khác theo cấu hình"
+            explanation: "Sai: Chuyển dispatch sang TaskExecutor ở thread khác là hành vi của ExecutorChannel, không phải mặc định của DirectChannel."
+          - id: D
+            answer: "Phát bản sao Message tới mọi consumer cùng đăng ký"
+            explanation: "Sai: DirectChannel là point-to-point (unicast) chỉ giao cho một consumer mỗi lần gửi, khác với PublishSubscribeChannel."
+        correctAnswerId: A
+      - index: 1
+        question: "ExecutorChannel tạo ra khác biệt quan trọng nào so với DirectChannel?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa handler sang TaskExecutor và có thể đổi thread"
+            explanation: "Đúng: ExecutorChannel ủy quyền việc gọi MessageHandler cho TaskExecutor được cấu hình, tách thread thực thi handler khỏi thread của sender."
+          - id: B
+            answer: "Mặc định persist Message trước khi gọi MessageHandler"
+            explanation: "Sai: ExecutorChannel chỉ đổi ngữ cảnh thực thi sang TaskExecutor trong bộ nhớ, không tự persist Message xuống store."
+          - id: C
+            answer: "Gọi mọi handler trên cùng sender thread theo thứ tự"
+            explanation: "Sai: Việc chạy đồng bộ trên sender thread là hành vi của DirectChannel, còn ExecutorChannel giao tác vụ cho executor pool."
+          - id: D
+            answer: "Tự tạo một reply Message khi handler không trả kết quả"
+            explanation: "Sai: ExecutorChannel không tự sinh reply Message; nếu handler không trả về kết quả thì flow dừng hoặc không gửi gì tới reply channel."
+        correctAnswerId: A
+      - index: 2
+        question: "QueueChannel phù hợp khi bên nhận muốn làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận callback ngay khi đăng ký MessageHandler subscribe"
+            explanation: "Sai: QueueChannel là PollableChannel nên không hỗ trợ SubscribableChannel callback trực tiếp khi send()."
+          - id: B
+            answer: "Nhận broadcast copy cùng lúc với mọi subscriber"
+            explanation: "Sai: Broadcast tới mọi subscriber là vai trò của PublishSubscribeChannel, còn mỗi Message trong QueueChannel chỉ được một consumer lấy ra."
+          - id: C
+            answer: "Gọi receive() để chủ động lấy Message từ queue"
+            explanation: "Đúng: QueueChannel lưu Message vào hàng đợi nội bộ (hoặc MessageGroupStore) để polling consumer hoặc mã nguồn chủ động gọi receive() lấy ra theo nhịp riêng."
+          - id: D
+            answer: "Tự tạo HTTP response cho inbound MessageGateway"
+            explanation: "Sai: QueueChannel chỉ là kênh đệm trung gian dạng pollable, không phụ trách dựng HTTP response cho gateway."
+        correctAnswerId: C
+      - index: 3
+        question: "PublishSubscribeChannel thường phù hợp cho tình huống nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đảm bảo một Message chỉ có một consumer trên channel"
+            explanation: "Sai: Point-to-point một consumer mỗi Message là đặc tính của DirectChannel hoặc QueueChannel, ngược với publish-subscribe."
+          - id: B
+            answer: "Bắt mỗi subscriber poll MessageSource theo fixedRate"
+            explanation: "Sai: PublishSubscribeChannel là SubscribableChannel đẩy Message đến các subscriber đã đăng ký, không bắt subscriber tự poll MessageSource."
+          - id: C
+            answer: "Lưu Message bền vững vào database theo mặc định"
+            explanation: "Sai: PublishSubscribeChannel truyền Message trực tiếp trong bộ nhớ qua BroadcastingDispatcher, không tự lưu vào database."
+          - id: D
+            answer: "Phát một Message đến nhiều subscriber của channel"
+            explanation: "Đúng: PublishSubscribeChannel dùng BroadcastingDispatcher gửi cùng Message đến tất cả MessageHandler đã subscribe trên channel đó."
+        correctAnswerId: D
+      - index: 4
+        question: "Với QueueChannel có capacity giới hạn và đã đầy, send có thể chịu ảnh hưởng của gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chờ gửi hoặc thất bại nếu QueueChannel đã đầy"
+            explanation: "Đúng: Khi hàng đợi đạt giới hạn capacity, send(message, timeout) sẽ block tối đa theo timeout hoặc trả về false/ném exception từ MessageChannelTemplate nếu hết thời gian chờ."
+          - id: B
+            answer: "Reply timeout của một gateway không liên quan queue"
+            explanation: "Sai: Điểm nghẽn tại QueueChannel đầy phụ thuộc sendTimeout và capacity của chính queue đó, không do replyTimeout của một gateway khác."
+          - id: C
+            answer: "Số lượng topic mà JMS broker đang quảng bá"
+            explanation: "Sai: QueueChannel hoạt động dựa trên capacity nội bộ hoặc ChannelMessageStore của chính nó, không phụ thuộc số topic của JMS broker."
+          - id: D
+            answer: "Kiểu scalar của payload trong MessageHeaders"
+            explanation: "Sai: Dung lượng QueueChannel đếm theo số lượng Message trong hàng đợi chứ không do kiểu scalar trong MessageHeaders quyết định."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi muốn bỏ Message có chủ đích mà không chuyển cho consumer thật, channel nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "nullChannel xử lý theo hướng bỏ Message được gửi đến"
+            explanation: "Đúng: Bean nullChannel (NullChannel) chấp nhận lệnh send() và trả về thành công nhưng bỏ qua Message mà không gọi consumer nào, tương tự /dev/null."
+          - id: B
+            answer: "QueueChannel chờ đến khi consumer nhận Message"
+            explanation: "Sai: QueueChannel giữ Message lại trong hàng đợi chờ consumer đọc, sẽ tích tụ backlog nếu không có ai tiêu thụ."
+          - id: C
+            answer: "ExecutorChannel tiếp tục chạy business logic nền"
+            explanation: "Sai: ExecutorChannel vẫn chuyển Message tới handler đã đăng ký để xử lý tiếp chứ không dùng để hủy bỏ Message."
+          - id: D
+            answer: "PublishSubscribeChannel phát tới mọi subscriber đã đăng ký"
+            explanation: "Sai: PublishSubscribeChannel phân phát Message cho tất cả subscriber, không mang ý nghĩa channel hủy bỏ có chủ đích."
+        correctAnswerId: A
+      - index: 6
+        question: "WireTap gắn vào channel thường hỗ trợ nhu cầu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay payload chính bằng một bản ghi của MessageStore"
+            explanation: "Sai: WireTap là ChannelInterceptor chỉ quan sát luồng đi qua channel chứ không thay thế payload của Message chính."
+          - id: B
+            answer: "Tự retry mọi endpoint bị lỗi phía sau channel"
+            explanation: "Sai: Cơ chế retry thuộc về advice như RequestHandlerRetryAdvice, không phải chức năng của WireTap."
+          - id: C
+            answer: "Gửi bản sao Message sang kênh quan sát riêng"
+            explanation: "Đúng: WireTap chèn trước khi send trên channel chính để chuyển một bản Message sang secondary channel phục vụ logging, audit hoặc metrics mà vẫn giữ luồng chính."
+          - id: D
+            answer: "Chuyển mọi channel từ đồng bộ sang bất đồng bộ"
+            explanation: "Sai: WireTap không biến đổi cơ chế dispatch của channel chính thành bất đồng bộ."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi PublishSubscribeChannel không cấu hình executor, điều gì dễ xảy ra nếu một subscriber xử lý chậm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mỗi subscriber mặc định được chạy trên một thread riêng"
+            explanation: "Sai: Khi không gắn TaskExecutor, PublishSubscribeChannel gọi tuần tự các subscriber ngay trên thread của sender."
+          - id: B
+            answer: "Sender phải chờ subscriber chậm trong quá trình dispatch"
+            explanation: "Đúng: Không có executor, BroadcastingDispatcher lặp và gọi từng subscriber đồng bộ trên sender thread nên một subscriber chậm sẽ block các subscriber sau và cả sender."
+          - id: C
+            answer: "Channel tự loại subscriber chậm và chuyển sang poller"
+            explanation: "Sai: PublishSubscribeChannel không tự động hủy đăng ký subscriber chậm hay chuyển sang cơ chế poller."
+          - id: D
+            answer: "Message được ghi xuống JDBC store trước khi phát"
+            explanation: "Sai: Việc không cấu hình executor không làm PublishSubscribeChannel tự lưu Message xuống JDBC."
+        correctAnswerId: B
+      - index: 8
+        question: "Một polling consumer khác message-driven consumer chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Polling consumer nhận callback ngay khi Message được gửi"
+            explanation: "Sai: Nhận callback ngay lúc send() là đặc trưng của event-driven/message-driven consumer gắn vào SubscribableChannel."
+          - id: B
+            answer: "Consumer chủ động nhận từ PollableChannel theo poller"
+            explanation: "Đúng: PollingConsumer sử dụng trigger của poller (như fixedDelay, cron) để định kỳ gọi receive() kéo Message từ PollableChannel thay vì chờ đẩy trực tiếp."
+          - id: C
+            answer: "Message-driven consumer bắt buộc dùng cron cho mỗi message"
+            explanation: "Sai: Message-driven consumer phản ứng thụ động theo sự kiện nhận được từ channel hoặc adapter mà không cần cron poller."
+          - id: D
+            answer: "Message-driven consumer chỉ xử lý được Message từ JDBC"
+            explanation: "Sai: Message-driven consumer hoạt động với nhiều loại SubscribableChannel và inbound listener khác nhau như JMS, AMQP, HTTP hay in-memory."
+        correctAnswerId: B
+      - index: 9
+        question: "Khi poller có fixedDelay, thời điểm lần kích hoạt tiếp thường tính thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Từ thời điểm ứng dụng khởi động không xét lượt chạy"
+            explanation: "Sai: fixedDelay luôn đo khoảng nghỉ dựa trên thời điểm hoàn thành của lượt chạy liền trước, không bỏ qua thời gian thực thi."
+          - id: B
+            answer: "Từ lúc JMS consumer gửi acknowledgement tới broker"
+            explanation: "Sai: Trigger fixedDelay thuộc Spring TaskScheduler quản lý chu kỳ poll, không phụ thuộc giao thức ack của JMS."
+          - id: C
+            answer: "Từ sau mỗi lần gateway nhận reply trong cùng flow"
+            explanation: "Sai: Chu kỳ của poller độc lập với thời điểm nhận reply của một gateway khác trong ứng dụng."
+          - id: D
+            answer: "Từ khi lần chạy trước kết thúc rồi chờ khoảng delay"
+            explanation: "Đúng: Với fixedDelay, PeriodicTrigger đo khoảng trễ kể từ lúc tác vụ poll trước hoàn tất đến khi bắt đầu tác vụ poll kế tiếp, tránh chồng lấn trên cùng scheduler."
+        correctAnswerId: D
+      - index: 10
+        question: "maxMessagesPerPoll=5 trên poller nên được hiểu là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hàng đợi QueueChannel được giới hạn đúng năm phần tử"
+            explanation: "Sai: Giới hạn sức chứa của QueueChannel được cấu hình bởi thuộc tính capacity của channel, không phải maxMessagesPerPoll trên poller."
+          - id: B
+            answer: "Mỗi lần kích hoạt poller lấy tối đa năm Message"
+            explanation: "Đúng: Trong một chu kỳ trigger, PollingConsumer lặp nhận và xử lý tối đa 5 Message (dừng sớm hơn nếu nguồn/channel trả về null)."
+          - id: C
+            answer: "Mỗi endpoint chỉ được gửi năm Message trong đời ứng dụng"
+            explanation: "Sai: maxMessagesPerPoll chỉ giới hạn số lượng trong một lượt poll, các lượt poll kế tiếp vẫn tiếp tục lấy thêm Message."
+          - id: D
+            answer: "Mọi message payload bị giới hạn trong năm kilobyte"
+            explanation: "Sai: Tham số này tính theo số lượng Message mỗi lần poll, không liên quan tới kích thước byte của payload."
+        correctAnswerId: B
+      - index: 11
+        question: "Khi gắn TaskExecutor vào poller để xử lý đồng thời, điều gì cần quan tâm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi Message được bảo đảm xử lý theo thứ tự poll ban đầu"
+            explanation: "Sai: Khi đẩy tác vụ sang nhiều worker thread trong TaskExecutor, tốc độ xử lý khác nhau khiến thứ tự hoàn tất không còn bảo đảm tuần tự."
+          - id: B
+            answer: "Các tác vụ poll có thể chồng lấn thời gian và tranh tài nguyên"
+            explanation: "Đúng: Vì TaskExecutor chạy bất đồng bộ nên scheduler có thể kích hoạt lượt poll mới khi lượt trước chưa xong, gây chồng lấn, cạn pool hoặc tranh chấp tài nguyên chung."
+          - id: C
+            answer: "Transaction JDBC của scheduler luôn truyền sang thread mới"
+            explanation: "Sai: TransactionContext của Spring gắn với ThreadLocal nên không tự truyền từ thread scheduler sang worker thread của TaskExecutor."
+          - id: D
+            answer: "Poller tự duy trì một session global cho mọi handler"
+            explanation: "Sai: Poller chỉ giao task qua TaskExecutor chứ không tạo hay quản lý một session dùng chung toàn cục cho các handler."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Correlation, Message Store và Idempotency"
+    questions:
+      - index: 0
+        question: "Khi một splitter phát nhiều phần tử từ một Message, header nào thường phục vụ ghép nhóm lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "replyTimeout, sendTimeout và channel capacity của flow"
+            explanation: "Sai: Đây là các tham số cấu hình timeout và sức chứa kênh truyền, không phải header định danh nhóm phân mảnh trên Message."
+          - id: B
+            answer: "contentType, fileName và lastModified của source"
+            explanation: "Sai: Các header này mô tả định dạng nội dung hoặc metadata của tệp nguồn, không dùng để aggregator ghép nhóm fragment mặc định."
+          - id: C
+            answer: "priority, errorChannel và integrationFlowId của bean"
+            explanation: "Sai: Các thông tin này phục vụ độ ưu tiên, định tuyến lỗi hoặc định danh flow chứ không thể hiện quan hệ tách-ghép của splitter."
+          - id: D
+            answer: "correlationId cùng sequenceNumber và sequenceSize"
+            explanation: "Đúng: Mặc định AbstractMessageSplitter gắn bộ header correlationId, sequenceNumber và sequenceSize để Aggregator nhận diện nhóm và kiểm tra đủ số phần tử."
+        correctAnswerId: D
+      - index: 1
+        question: "Aggregator dùng correlation strategy chủ yếu để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn TaskExecutor để chuyển việc xử lý giữa các thread"
+            explanation: "Sai: Việc phân phối thread do ExecutorChannel hoặc poller cấu hình, không phải nhiệm vụ của CorrelationStrategy."
+          - id: B
+            answer: "Gán các Message liên quan vào cùng một message group"
+            explanation: "Đúng: CorrelationStrategy tính ra correlation key từ Message (mặc định đọc header correlationId) để gom các Message chung khóa vào cùng MessageGroup trong store."
+          - id: C
+            answer: "Xác định bean lifecycle nào phải start trước broker"
+            explanation: "Sai: Thứ tự khởi động bean được điều khiển bởi phase trong SmartLifecycle, không liên quan đến correlation strategy."
+          - id: D
+            answer: "Biến Message payload thành JDBC ResultSet từ metadata"
+            explanation: "Sai: CorrelationStrategy chỉ trích xuất khóa nhóm chứ không chuyển đổi payload thành ResultSet."
+        correctAnswerId: B
+      - index: 2
+        question: "ReleaseStrategy của aggregator quyết định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên MessageChannel mà splitter sẽ gửi fragment"
+            explanation: "Sai: Kênh đầu ra của splitter do outputChannel cấu hình trên splitter, không do ReleaseStrategy quyết định."
+          - id: B
+            answer: "Kích thước queue sẽ được lưu vào một MessageStore"
+            explanation: "Sai: Dung lượng queue hay kích thước bộ đệm thuộc cấu hình channel hoặc store, không phải vai trò của ReleaseStrategy."
+          - id: C
+            answer: "Điều kiện khi nào một message group đủ để phát kết quả"
+            explanation: "Đúng: ReleaseStrategy (canRelease(MessageGroup)) kiểm tra trạng thái nhóm sau mỗi Message đến để xác định đã đủ điều kiện tổng hợp và phát ra Message kết quả hay chưa."
+          - id: D
+            answer: "Bắt buộc transaction manager commit trước khi nhận"
+            explanation: "Sai: ReleaseStrategy đánh giá logic hoàn tất nhóm trên MessageGroup, không ra lệnh commit cho transaction manager."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu aggregator phải xử lý nhóm chưa đủ fragment sau một khoảng thời gian, cần cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt autoStartup=false trên toàn ApplicationContext"
+            explanation: "Sai: Tắt autoStartup khiến cả hệ thống không tự khởi động, không giải quyết bài toán nhóm bị treo do thiếu fragment."
+          - id: B
+            answer: "Group timeout và policy release một phần hoặc loại"
+            explanation: "Đúng: Cấu hình groupTimeout kết hợp sendPartialResultOnExpiry và discardChannel giúp aggregator giải phóng nhóm quá hạn (phát phần có sẵn hoặc chuyển vào discard) để tránh rò rỉ bộ nhớ/store."
+          - id: C
+            answer: "Dùng DirectChannel để mặc định sinh missing fragment"
+            explanation: "Sai: DirectChannel chỉ truyền Message đồng bộ chứ không tự tạo ra các mảnh dữ liệu bị thiếu."
+          - id: D
+            answer: "Tắt correlation header cho những fragment chưa đến"
+            explanation: "Sai: Không có cơ chế tắt header cho fragment chưa đến, và thiếu correlationId thì aggregator càng không thể gom nhóm."
+        correctAnswerId: B
+      - index: 4
+        question: "MessageGroupStore trong runtime Spring Integration phục vụ nhu cầu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu định nghĩa Java bean của mọi IntegrationFlow"
+            explanation: "Sai: Định nghĩa bean thuộc trách nhiệm của BeanFactory/ApplicationContext, không nằm trong MessageGroupStore."
+          - id: B
+            answer: "Lưu trạng thái các nhóm Message phục vụ aggregator"
+            explanation: "Đúng: MessageGroupStore lưu trữ các MessageGroup (tập Message theo groupId) cho aggregator, resequencer hoặc các endpoint giữ trạng thái nhóm qua bộ nhớ hay backend bền vững."
+          - id: C
+            answer: "Lưu tất cả Java thread và stack trace của poller"
+            explanation: "Sai: MessageGroupStore chỉ lưu Message và MessageGroup, không lưu thread hay stack trace của JVM."
+          - id: D
+            answer: "Thay message converter để chuyển object thành JSON"
+            explanation: "Sai: Việc chuyển đổi định dạng JSON do MessageConverter hoặc transformer đảm nhiệm, không phải MessageGroupStore."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi QueueChannel cần lưu message bền vững hơn in-memory, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng DirectChannel vì nó luôn ghi message vào database"
+            explanation: "Sai: DirectChannel không giữ hàng đợi và không ghi Message xuống database."
+          - id: B
+            answer: "Đặt @Transactional trên DTO để tự lưu payload"
+            explanation: "Sai: @Transactional trên DTO không tự tạo hàng đợi bền vững cho QueueChannel."
+          - id: C
+            answer: "Cấu hình ChannelMessageStore có backend bền vững"
+            explanation: "Đúng: Truyền một ChannelMessageStore bền vững (như JdbcChannelMessageStore, RedisChannelMessageStore hoặc MongoDbChannelMessageStore) vào QueueChannel giúp lưu Message ngoài RAM để chịu được restart."
+          - id: D
+            answer: "Bật replyChannel để message không mất sau restart"
+            explanation: "Sai: replyChannel chỉ định kênh trả lời cho request-reply, không có tác dụng lưu trữ bền vững khi ứng dụng khởi động lại."
+        correctAnswerId: C
+      - index: 6
+        question: "MetadataStore thường phù hợp để lưu loại trạng thái nào của flow?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Toàn bộ object graph bean và classloader của flow"
+            explanation: "Sai: MetadataStore lưu các cặp key-value nhẹ dạng chuỗi để theo dõi trạng thái xử lý, không lưu object graph bean hay classloader."
+          - id: B
+            answer: "Mọi Message payload của một QueueChannel không cấu hình"
+            explanation: "Sai: Lưu Message của QueueChannel là nhiệm vụ của ChannelMessageStore/MessageGroupStore, không phải MetadataStore."
+          - id: C
+            answer: "Mọi HTTP response trong ApplicationContext cache"
+            explanation: "Sai: MetadataStore không đóng vai trò HTTP response cache tổng quát cho ApplicationContext."
+          - id: D
+            answer: "Lưu metadata xử lý hoặc khóa phục vụ phát hiện trùng lặp"
+            explanation: "Đúng: MetadataStore (như PropertiesPersistingMetadataStore, JdbcMetadataStore, RedisMetadataStore) lưu cặp key-value phục vụ lọc file đã đọc, checkpoint hoặc kiểm tra idempotency."
+        correctAnswerId: D
+      - index: 7
+        question: "IdempotentReceiverInterceptor có thể giúp flow kiểm soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự tạo transaction XA cho mỗi message mới nhận"
+            explanation: "Sai: IdempotentReceiverInterceptor kiểm soát trùng lặp dựa trên MetadataStore chứ không thiết lập giao dịch phân tán XA."
+          - id: B
+            answer: "Thay Poller bằng WebSocket message-driven source"
+            explanation: "Sai: Đây là interceptor gắn vào endpoint xử lý Message, không thay đổi cơ chế transport hay polling."
+          - id: C
+            answer: "Phát hiện Message trùng qua idempotency key"
+            explanation: "Đúng: IdempotentReceiverInterceptor tính khóa từ Message (selector/value strategy) và tra cứu MetadataStore để phát hiện bản trùng, từ đó bỏ qua hoặc định tuyến sang discard channel."
+          - id: D
+            answer: "Bảo đảm broker không bao giờ gửi lại cùng payload"
+            explanation: "Sai: Interceptor hoạt động ở phía consumer trong Spring Integration để lọc bản trùng sau khi nhận, không ngăn được broker thực hiện redelivery."
+        correctAnswerId: C
+      - index: 8
+        question: "Nếu một message có thể được giao lại do retry hoặc broker redelivery, handler nên có đặc điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dựa vào MessageHeaders.ID mặc định để bảo đảm exactly-once"
+            explanation: "Sai: Mỗi lần tạo lại Message từ broker hoặc inbound adapter có thể sinh MessageHeaders.ID (UUID) mới, nên ID mặc định không chống trùng lặp nghiệp vụ."
+          - id: B
+            answer: "Idempotent theo khóa nghiệp vụ để tránh side effect trùng"
+            explanation: "Đúng: Handler cần xử lý idempotent theo khóa nghiệp vụ (như orderId, paymentId) bằng ràng buộc DB hoặc store kiểm tra trùng để an toàn dưới cơ chế at-least-once delivery."
+          - id: C
+            answer: "Bắt mọi exception rồi luôn ghi kết quả thành công"
+            explanation: "Sai: Nuốt exception khiến hệ thống mất tín hiệu lỗi, không kích hoạt retry/DLQ và làm sai lệch dữ liệu."
+          - id: D
+            answer: "Dùng QueueChannel vô hạn để không cần deduplication"
+            explanation: "Sai: QueueChannel không giới hạn không loại bỏ Message trùng và còn tiềm ẩn rủi ro tràn bộ nhớ OutOfMemoryError."
+        correctAnswerId: B
+  - groupID: 4
+    groupName: "Xử lý lỗi, Retry và Transaction"
+    questions:
+      - index: 0
+        question: "Với DirectChannel đồng bộ, nếu handler ném exception và không có advice bắt lỗi, sender thường thấy gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Exception có thể lan ngược về lời gọi send của sender"
+            explanation: "Đúng: Vì DirectChannel gọi handler trực tiếp trên cùng thread của sender nên exception chưa được advice xử lý sẽ lan thẳng theo call stack về lời gọi send()."
+          - id: B
+            answer: "Lỗi được lưu bền vào queue và sender luôn thành công"
+            explanation: "Sai: DirectChannel không tự đẩy lỗi vào hàng đợi bền vững hay nuốt exception để báo thành công giả cho sender."
+          - id: C
+            answer: "Message luôn bị broker gửi lại mà không cần transaction"
+            explanation: "Sai: Hành vi redelivery của broker chỉ xảy ra khi có inbound adapter/broker listener và cơ chế ack/transaction phù hợp, không tự có trên DirectChannel nội bộ."
+          - id: D
+            answer: "Gateway tự trả phản hồi thành công dù handler thất bại"
+            explanation: "Sai: Khi exception lan ngược lên gateway (mà không có errorChannel xử lý phục hồi), lời gọi gateway sẽ thất bại với exception."
+        correctAnswerId: A
+      - index: 1
+        question: "Khi xử lý trong ExecutorChannel bị lỗi ngoài thread sender, cơ chế nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ném cùng Throwable trực tiếp vào stack của sender"
+            explanation: "Sai: Sau khi TaskExecutor nhận task và sender đã thoát lời gọi send(), worker thread không thể ném exception ngược vào call stack đã kết thúc của sender."
+          - id: B
+            answer: "Đặt replyTimeout để tự convert mọi lỗi thành JSON"
+            explanation: "Sai: replyTimeout chỉ điều chỉnh thời gian chờ phản hồi ở gateway, không có tác dụng chuyển lỗi thành JSON."
+          - id: C
+            answer: "Gọi DirectChannel.send lần nữa trên thread của caller"
+            explanation: "Sai: Worker thread chạy tách biệt không tự quay lại gọi trên caller thread để xử lý exception."
+          - id: D
+            answer: "Phát ErrorMessage tới errorChannel được cấu hình"
+            explanation: "Đúng: Khi thực thi bất đồng bộ qua ExecutorChannel hoặc poller gặp lỗi, ErrorHandlingTaskExecutor/ErrorMessageSendingRecoverer sẽ đóng gói Throwable thành ErrorMessage và gửi tới errorChannel (header errorChannel hoặc bean errorChannel mặc định)."
+        correctAnswerId: D
+      - index: 2
+        question: "ErrorMessage trong Spring Messaging thường mang payload kiểu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "TransactionStatus dùng để commit message bị lỗi"
+            explanation: "Sai: TransactionStatus thuộc tầng quản lý giao dịch Spring Transaction, không phải payload của ErrorMessage."
+          - id: B
+            answer: "MessageChannel chứa danh sách subscriber gặp lỗi"
+            explanation: "Sai: ErrorMessage không chứa MessageChannel hay danh sách subscriber làm payload."
+          - id: C
+            answer: "MessageGroupStore chứa các fragment đã release"
+            explanation: "Sai: MessageGroupStore là thành phần lưu nhóm Message cho aggregator/resequencer, không phải payload lỗi."
+          - id: D
+            answer: "Throwable chứa thông tin lỗi của quá trình xử lý"
+            explanation: "Đúng: ErrorMessage kế thừa GenericMessage<Throwable>, mang đối tượng Throwable (thường là MessagingException chứa failedMessage và nguyên nhân gốc) làm payload."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi endpoint được cấu hình errorChannel riêng, mục đích chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Định tuyến thông tin lỗi tới flow xử lý sự cố đã chọn"
+            explanation: "Đúng: Cấu hình errorChannel riêng (hoặc header errorChannel) giúp cô lập và điều hướng ErrorMessage của endpoint/flow đó tới nhánh xử lý lỗi, cảnh báo hoặc DLQ chuyên biệt thay vì kênh mặc định chung."
+          - id: B
+            answer: "Chuyển mọi lời gọi đồng bộ thành transaction XA"
+            explanation: "Sai: errorChannel chỉ định tuyến ErrorMessage khi có lỗi xảy ra, không biến đổi giao dịch sang giao thức hai pha XA."
+          - id: C
+            answer: "Thay thế replyChannel bằng queue lưu mọi message"
+            explanation: "Sai: errorChannel chỉ nhận ErrorMessage khi phát sinh exception, không thay thế replyChannel cho kết quả thành công."
+          - id: D
+            answer: "Bật retry vô hạn cho message trước khi báo lỗi"
+            explanation: "Sai: errorChannel tiếp nhận lỗi sau khi xảy ra (hoặc sau khi hết retry), bản thân nó không tạo vòng lặp retry vô hạn."
+        correctAnswerId: A
+      - index: 4
+        question: "RequestHandlerRetryAdvice chủ yếu được áp dụng ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bên trong MessageSource để tăng maxMessagesPerPoll"
+            explanation: "Sai: RequestHandlerRetryAdvice không nằm trong MessageSource và cũng không thay đổi cấu hình maxMessagesPerPoll."
+          - id: B
+            answer: "Trên MessageChannel để thay toàn bộ channel type"
+            explanation: "Sai: Advice này gắn vào endpoint advice chain quanh MessageHandler, không làm thay đổi kiểu MessageChannel."
+          - id: C
+            answer: "Retry quanh lời gọi của MessageHandler"
+            explanation: "Đúng: RequestHandlerRetryAdvice bọc quanh phương thức handleRequestMessage của AbstractReplyProducingMessageHandler (MessageHandler) bằng Spring RetryTemplate."
+          - id: D
+            answer: "Trên ApplicationContext để retry refresh bean"
+            explanation: "Sai: ApplicationContext không dùng RequestHandlerRetryAdvice để thử lại quá trình refresh bean."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi retry của một handler đã hết lượt mà vẫn lỗi, lựa chọn vận hành nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tiếp tục retry vô hạn để broker tự hủy message"
+            explanation: "Sai: Retry vô hạn làm nghẽn thread/consumer với các lỗi không tự phục hồi (poison pill) và broker không tự hiểu để hủy theo ý muốn."
+          - id: B
+            answer: "Đưa lỗi sau lượt retry cuối vào recoverer hoặc error flow"
+            explanation: "Đúng: Cấu hình RecoveryCallback (như ErrorMessageSendingRecoverer) hoặc đẩy sang DLQ/error flow sau khi cạn số lần retry giúp ghi nhận sự cố và giải phóng luồng xử lý chính."
+          - id: C
+            answer: "Commit mọi transaction ngoài bất kể exception cuối"
+            explanation: "Sai: Commit mù quáng sau khi xử lý thất bại gây mất tính nhất quán dữ liệu giữa các hệ thống."
+          - id: D
+            answer: "Bỏ correlationId để lỗi không truyền đến caller"
+            explanation: "Sai: Xóa correlationId chỉ làm mất khả năng truy vết và đối chiếu nhóm, không xử lý được tình huống cạn lượt retry."
+        correctAnswerId: B
+      - index: 6
+        question: "Khi dùng retry advice với downstream không idempotent, rủi ro nào cần chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Advice tự đảm bảo external API chỉ được gọi một lần"
+            explanation: "Sai: Retry advice thực hiện gọi lại handler khi gặp exception nên external API có thể bị gọi nhiều lần."
+          - id: B
+            answer: "Retry mặc định rollback mọi HTTP side effect trước đó"
+            explanation: "Sai: Giao thức HTTP gọi ra dịch vụ ngoài không nằm trong local transaction nên retry không thể tự rollback side effect đã xảy ra ở lượt gọi trước."
+          - id: C
+            answer: "Lời gọi lặp có thể tạo side effect nghiệp vụ trùng"
+            explanation: "Đúng: Nếu lần gọi trước đã thành công ở downstream nhưng lỗi timeout/mạng khi trả về, retry sẽ gửi lại yêu cầu và gây tác dụng phụ trùng (như trừ tiền hoặc tạo đơn hai lần)."
+          - id: D
+            answer: "Retry luôn tạo message ID mới và loại được bản trùng"
+            explanation: "Sai: RequestHandlerRetryAdvice giữ nguyên Message đầu vào qua các lượt thử lại và cũng không tự khử trùng ở hệ thống đích."
+        correctAnswerId: C
+      - index: 7
+        question: "Khi poller dùng transactional advice và flow downstream chạy đồng bộ, phạm vi transaction thường như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bao bước polling và xử lý downstream đồng bộ trong transaction"
+            explanation: "Đúng: TransactionInterceptor bọc quanh lượt poll và toàn bộ chuỗi DirectChannel/handler chạy đồng bộ trên cùng thread đó cho tới khi kết thúc hoặc rollback."
+          - id: B
+            answer: "Chỉ bao scheduler trước khi bất kỳ Message nào được đọc"
+            explanation: "Sai: Transaction được mở để bao cả thao tác nhận Message (ví dụ JDBC/JMS receive) và chuỗi xử lý đồng bộ phía sau."
+          - id: C
+            answer: "Bao cả TaskExecutor ở thread khác mà không cần context"
+            explanation: "Sai: Ngay khi Message đi qua ExecutorChannel hoặc QueueChannel sang thread khác, ngữ cảnh transaction ThreadLocal không tự động mở rộng sang thread mới."
+          - id: D
+            answer: "Tự gộp mọi broker transaction vào cùng một XA global"
+            explanation: "Sai: Transaction thông thường dùng local PlatformTransactionManager chứ không tự nâng cấp thành XA phân tán."
+        correctAnswerId: A
+      - index: 8
+        question: "Khi flow qua ExecutorChannel, transaction JDBC gắn ThreadLocal ở sender sẽ ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn tiếp tục trên thread worker với cùng JDBC Connection"
+            explanation: "Sai: Spring TransactionSynchronizationManager lưu tài nguyên JDBC Connection theo ThreadLocal, nên worker thread mới sẽ không thấy connection của sender thread."
+          - id: B
+            answer: "Tự commit vào lúc executor chấp nhận Message"
+            explanation: "Sai: Transaction của sender chỉ commit hoặc rollback theo vòng đời transaction trên chính sender thread, không commit ngay tại thời điểm submit vào executor."
+          - id: C
+            answer: "Được giữ nguyên trong MessageHeaders mặc định của Spring"
+            explanation: "Sai: MessageHeaders không mang JDBC Connection hay trạng thái TransactionSynchronizationManager mặc định giữa các thread."
+          - id: D
+            answer: "Không tự mang transaction từ sender sang thread mới"
+            explanation: "Đúng: Do TransactionSynchronizationManager gắn với ThreadLocal của sender thread, khi chuyển sang thread của TaskExecutor qua ExecutorChannel thì handler chạy ngoài transaction cũ."
+        correctAnswerId: D
+      - index: 9
+        question: "Trong một flow ghi database rồi gửi message ra broker khác, điều nào cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Local transaction không commit nguyên tử cả hai resource"
+            explanation: "Đúng: DB và broker là hai resource độc lập nên local transaction không bảo đảm atomic 2-phase; cần cân nhắc mẫu Outbox, bù trừ hoặc cấu hình XA/Best-Effort tùy yêu cầu."
+          - id: B
+            answer: "Một @Transactional JDBC sẽ commit luôn broker transaction"
+            explanation: "Sai: DataSourceTransactionManager chỉ quản lý JDBC Connection, không điều phối commit nguyên tử cho session của broker khác."
+          - id: C
+            answer: "DirectChannel tự biến hai resource thành XA transaction"
+            explanation: "Sai: DirectChannel chỉ gọi handler đồng bộ trên cùng thread chứ không cung cấp JTA/XA transaction coordinator."
+          - id: D
+            answer: "ErrorChannel sẽ rollback các side effect đã commit"
+            explanation: "Sai: ErrorChannel chỉ nhận ErrorMessage để xử lý lỗi sau sự cố, không thể tự hoàn tác các giao dịch DB hay message đã commit."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Gateway, Truy vết, Chẩn đoán và Kiểm thử runtime"
+    questions:
+      - index: 0
+        question: "Khi gateway Java gọi flow request-reply, replyChannel header thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu đường dẫn file mà endpoint vừa xử lý xong"
+            explanation: "Sai: Thông tin tệp được lưu ở các header như file_originalFile hay file_name, không phải replyChannel."
+          - id: B
+            answer: "Gán transaction manager cho mọi downstream consumer"
+            explanation: "Sai: replyChannel chỉ định kênh phản hồi chứ không cấu hình transaction manager."
+          - id: C
+            answer: "Chỉ nơi gửi Message phản hồi về gateway đang chờ"
+            explanation: "Đúng: MessagingGatewaySupport tạo một TemporaryReplyChannel tạm cho mỗi lời gọi và đặt vào header replyChannel để endpoint cuối gửi kết quả trả về đúng caller."
+          - id: D
+            answer: "Xác định số thread tối đa của poller đang chạy"
+            explanation: "Sai: Số thread của poller do TaskExecutor quy định, không liên quan đến header replyChannel."
+        correctAnswerId: C
+      - index: 1
+        question: "Khi gateway đang đợi phản hồi nhưng flow không gửi reply, tùy chọn nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "maxMessagesPerPoll giới hạn thời gian gateway chờ reply"
+            explanation: "Sai: maxMessagesPerPoll là số lượng Message tối đa mỗi lượt poll trên poller, không phải timeout chờ reply của gateway."
+          - id: B
+            answer: "fixedDelay quyết định timeout của một gateway interface"
+            explanation: "Sai: fixedDelay điều khiển nhịp giữa các lần chạy poller, không kiểm soát thời gian chờ phản hồi của gateway."
+          - id: C
+            answer: "poller.receiveTimeout quyết định reply của mọi gateway"
+            explanation: "Sai: poller.receiveTimeout là thời gian poller chờ lấy Message từ PollableChannel, không điều chỉnh thời gian đợi reply trên TemporaryReplyChannel của gateway."
+          - id: D
+            answer: "replyTimeout giới hạn thời gian gateway chờ kết quả"
+            explanation: "Đúng: Thuộc tính replyTimeout (trên @MessagingGateway hoặc GatewayProxyFactoryBean) quy định khoảng thời gian tối đa gateway đợi Message phản hồi trước khi trả về null hoặc hết chờ."
+        correctAnswerId: D
+      - index: 2
+        question: "Khi splitter và aggregator dùng correlationId, giá trị này thường giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nhận biết fragment thuộc cùng nhóm message gốc"
+            explanation: "Đúng: Tất cả các mảnh sinh ra từ cùng một Message gốc được gán chung correlationId để aggregator đối chiếu và gom đúng nhóm ngay cả khi chạy bất đồng bộ hoặc xen kẽ nhiều luồng."
+          - id: B
+            answer: "Chọn MessageChannel executor có nhiều worker nhất"
+            explanation: "Sai: correlationId là khóa logic ghép nhóm Message, không dùng để chọn TaskExecutor."
+          - id: C
+            answer: "Xác định replyTimeout cho mỗi gateway đang đợi"
+            explanation: "Sai: replyTimeout là cấu hình thời gian chờ của gateway, không suy ra từ correlationId."
+          - id: D
+            answer: "Thay thế sequenceSize trong mọi release strategy"
+            explanation: "Sai: correlationId chỉ gom nhóm các phần tử liên quan; để biết nhóm đã đủ số lượng mặc định vẫn cần sequenceSize hoặc chiến lược release tùy biến."
+        correctAnswerId: A
+      - index: 3
+        question: "MessageHistory header trong Spring Integration có giá trị thực tế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu bytecode của các bean được tạo trong ApplicationContext"
+            explanation: "Sai: MessageHistory chỉ ghi lại tên, loại thành phần và timestamp dọc đường đi của Message, không lưu bytecode."
+          - id: B
+            answer: "Tự retry lời gọi handler theo danh sách component"
+            explanation: "Sai: MessageHistory dùng cho mục đích quan sát và truy vết, không kích hoạt retry handler."
+          - id: C
+            answer: "Bảo đảm message được persist để phục hồi sau restart"
+            explanation: "Sai: MessageHistory nằm trong header của Message đang di chuyển, không đảm nhận việc persist xuống disk hay DB."
+          - id: D
+            answer: "Giúp truy vết các component flow Message đã đi qua"
+            explanation: "Đúng: Khi bật @EnableMessageHistory, mỗi channel và endpoint mà Message đi qua sẽ thêm bản ghi vào header history để thuận tiện debug và đối chiếu đường đi ở runtime."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi cần hình dung các node và cạnh đang có trong runtime, thành phần nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "RequestHandlerRetryAdvice tạo sơ đồ từ RetryContext"
+            explanation: "Sai: RequestHandlerRetryAdvice chỉ quản lý vòng lặp thử lại cho một handler, không dựng đồ thị tổng thể của ứng dụng."
+          - id: B
+            answer: "MessageGroupStore tự dựng bản đồ Java package"
+            explanation: "Sai: MessageGroupStore chỉ lưu nhóm Message, không dựng mô hình kiến trúc runtime."
+          - id: C
+            answer: "IntegrationGraphServer cung cấp mô hình đồ thị tích hợp"
+            explanation: "Đúng: IntegrationGraphServer dựng đối tượng IntegrationGraph chứa toàn bộ node (endpoint, channel, gateway) và link kết nối thực tế ở runtime (thường xuất qua Actuator endpoint /integrationgraph)."
+          - id: D
+            answer: "QueueChannel tự liệt kê mọi dependency của bean"
+            explanation: "Sai: QueueChannel chỉ quản lý hàng đợi Message của riêng nó, không cung cấp đồ thị toàn bộ flow tích hợp."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi muốn quan sát số message và thời gian xử lý qua endpoint, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng MessageHeaders.ID để suy ra trực tiếp latency"
+            explanation: "Sai: MessageHeaders.ID là UUID định danh duy nhất cho Message chứ không đo thời lượng xử lý qua từng endpoint."
+          - id: B
+            answer: "Đặt tất cả channel thành QueueChannel không giới hạn"
+            explanation: "Sai: Chuyển toàn bộ sang QueueChannel không giới hạn làm thay đổi mô hình threading và gây nguy cơ tràn bộ nhớ chứ không cung cấp metrics."
+          - id: C
+            answer: "Kích hoạt metrics cho endpoint hỗ trợ IntegrationManagement"
+            explanation: "Đúng: Bật @EnableIntegrationManagement (hoặc tích hợp Micrometer qua IntegrationManagement) giúp các channel và handler ghi nhận bộ đếm send/error và timer latency để giám sát."
+          - id: D
+            answer: "Giữ mọi Message trong heap để đếm khi shutdown"
+            explanation: "Sai: Giữ toàn bộ Message trong heap dẫn tới rò rỉ bộ nhớ và không cho số liệu quan sát theo thời gian thực."
+        correctAnswerId: C
+      - index: 6
+        question: "Nếu QueueChannel tăng độ sâu nhanh hơn tốc độ consumer, biện pháp nào nên cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tăng độ sâu queue không giới hạn để không mất thứ tự"
+            explanation: "Sai: Queue vô hạn chỉ che giấu tắc nghẽn tạm thời và dễ dẫn tới OutOfMemoryError khi producer tiếp tục đẩy nhanh hơn consumer."
+          - id: B
+            answer: "Tắt errorChannel để hệ thống tự tiêu thụ nhanh hơn"
+            explanation: "Sai: Tắt errorChannel không làm tăng tốc độ consumer mà còn làm mất khả năng bắt và xử lý sự cố."
+          - id: C
+            answer: "Chuyển mọi message thành nullChannel mà không đánh giá nghiệp vụ"
+            explanation: "Sai: Đẩy sang nullChannel làm mất dữ liệu nghiệp vụ một cách tùy tiện nếu chưa có chính sách drop hợp lệ."
+          - id: D
+            answer: "Theo dõi backlog, giới hạn capacity hay scale consumer"
+            explanation: "Đúng: Giám sát queue size, đặt capacity để tạo backpressure hợp lý, kết hợp tăng concurrency/maxMessagesPerPoll hoặc tối ưu consumer giúp cân bằng tốc độ sản xuất và tiêu thụ."
+        correctAnswerId: D
+      - index: 7
+        question: "Để kiểm thử flow bị lỗi hoặc retry ở runtime, phương pháp nào đáng tin cậy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xác nhận bean IntegrationFlow có trong ApplicationContext"
+            explanation: "Sai: Kiểm tra bean tồn tại chỉ xác minh wiring cơ bản, không chứng minh được hành vi xử lý lỗi, số lần retry hay recoverer ở runtime."
+          - id: B
+            answer: "Inject Message rồi xác minh output, lỗi và các lượt retry"
+            explanation: "Đúng: Sử dụng SpringIntegrationTest (như MockIntegration, OutputChannel/QueueChannel hoặc TestExecution) gửi Message thực tế qua flow để kiểm chứng số lần gọi handler, retry, recoverer và errorChannel."
+          - id: C
+            answer: "Chỉ chạy compile Java và giả định retry hoạt động đúng"
+            explanation: "Sai: Biên dịch thành công không kiểm tra được cấu hình backoff, maxAttempts, exception matcher hay luồng errorChannel lúc chạy."
+          - id: D
+            answer: "Chỉ mock handler rồi bỏ qua channel và poller trong kiểm thử"
+            explanation: "Sai: Bỏ qua channel, advice và poller đồng nghĩa không kiểm thử phần điều phối runtime, transaction và retry của Spring Integration."
+        correctAnswerId: B
+      - index: 8
+        question: "Khi kiểm tra một endpoint triển khai SmartLifecycle còn chạy không, API nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "isRunning() trả trạng thái lifecycle hiện tại của endpoint"
+            explanation: "Đúng: Phương thức isRunning() từ giao diện Lifecycle/SmartLifecycle phản ánh trực tiếp endpoint đang ở trạng thái hoạt động hay đã bị dừng."
+          - id: B
+            answer: "isAutoStartup() xác nhận endpoint đang chạy tức thời"
+            explanation: "Sai: isAutoStartup() chỉ cho biết cấu hình có tự khởi động lúc refresh context hay không, không phản ánh endpoint đã bị stop() hay vẫn đang chạy."
+          - id: C
+            answer: "getPhase() cho biết endpoint còn message đang đợi"
+            explanation: "Sai: getPhase() chỉ trả về thứ tự ưu tiên khởi động/dừng giữa các SmartLifecycle bean, không cho biết trạng thái chạy hay số Message tồn đọng."
+          - id: D
+            answer: "getBeanName() xác nhận endpoint có consumer hoạt động"
+            explanation: "Sai: getBeanName() chỉ trả về tên bean trong ApplicationContext, không liên quan tới trạng thái chạy hay consumer đang hoạt động."
+        correctAnswerId: A

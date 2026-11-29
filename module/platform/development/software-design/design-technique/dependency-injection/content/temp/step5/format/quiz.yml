@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm DI, IoC, Composition Root và DIP"
+    questions:
+      - index: 0
+        question: "Dependency Injection (DI) thay đổi cách đối tượng nghiệp vụ nhận phụ thuộc như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đối tượng tự tạo mọi phụ thuộc bằng new ở từng method"
+            explanation: "Sai. Tự gọi new bên trong method khiến lớp nghiệp vụ gắn cứng vào implementation cụ thể và không thể thay bằng bản giả khi test."
+          - id: B
+            answer: "Đối tượng lấy phụ thuộc từ một biến static dùng chung"
+            explanation: "Sai. Truy cập biến static toàn cục tạo phụ thuộc ẩn và rủi ro xung đột trạng thái chứ không phải tiêm phụ thuộc."
+          - id: C
+            answer: "Đối tượng tìm mọi dịch vụ qua singleton registry"
+            explanation: "Sai. Chủ động đi tra cứu trong registry toàn cục là mẫu Service Locator, vẫn làm đối tượng tự kéo phụ thuộc thay vì được tiêm."
+          - id: D
+            answer: "Phụ thuộc được cung cấp từ bên ngoài lúc lắp ghép"
+            explanation: "Đúng. Với DI, đối tượng chỉ khai báo phụ thuộc mình cần (thường qua constructor hoặc setter) và nhận chúng từ thành phần lắp ghép bên ngoài."
+        correctAnswerId: D
+      - index: 1
+        question: "Điểm cốt lõi của Inversion of Control (IoC) trong việc lắp ghép ứng dụng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền điều phối tạo và nối đối tượng chuyển ra ngoài"
+            explanation: "Đúng. Thay vì lớp nghiệp vụ tự quyết định khởi tạo và kết nối các dependency, trách nhiệm điều phối đó được đảo ngược ra cho composition root hoặc container."
+          - id: B
+            answer: "Từng service tự chọn container để giải quyết phụ thuộc"
+            explanation: "Sai. Nếu service tự gọi container để lấy dependency thì quyền kiểm soát vẫn nằm trong service và làm code dính chặt vào API của container."
+          - id: C
+            answer: "Mọi interface tự sinh implementation trong lúc chạy"
+            explanation: "Sai. IoC không tự động sinh logic cài đặt cho interface mà chỉ quản lý việc khởi tạo và nối các cài đặt đã có."
+          - id: D
+            answer: "Mỗi nghiệp vụ tạo một dependency graph riêng mỗi lần"
+            explanation: "Sai. IoC cho phép tái sử dụng và cấu hình nhiều vòng đời khác nhau (singleton, scoped, transient), không bắt buộc dựng lại toàn bộ đồ thị mỗi lần."
+        correctAnswerId: A
+      - index: 2
+        question: "Composition root trong một ứng dụng Java có vai trò chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chứa nghiệp vụ xử lý đơn hàng của tất cả các tầng"
+            explanation: "Sai. Composition root chỉ phụ trách lắp ghép cấu trúc phụ thuộc, không chứa logic nghiệp vụ miền."
+          - id: B
+            answer: "Định nghĩa toàn bộ SQL mà mỗi repository sử dụng"
+            explanation: "Sai. Truy vấn SQL thuộc trách nhiệm tầng persistence/repository chứ không thuộc điểm lắp ghép ứng dụng."
+          - id: C
+            answer: "Tạo và nối các implementation vào object graph"
+            explanation: "Đúng. Composition root là nơi duy nhất gần điểm khởi động ứng dụng (như main hoặc lớp cấu hình) biết tới các lớp cụ thể để khởi tạo và tiêm vào nhau."
+          - id: D
+            answer: "Chỉ khai báo interface mà không tạo bất kỳ đối tượng nào"
+            explanation: "Sai. Nếu không khởi tạo concrete class ở composition root thì ứng dụng sẽ không có thực thể thật để chạy."
+        correctAnswerId: C
+      - index: 3
+        question: "Nếu không dùng Spring hay một DI container, có thể thực hành DI bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc viết class loader riêng thay Java runtime"
+            explanation: "Sai. DI là kỹ thuật thiết kế hướng đối tượng, hoàn toàn không yêu cầu can thiệp vào class loader."
+          - id: B
+            answer: "Tạo static service locator rồi cho mọi lớp gọi tới"
+            explanation: "Sai. Static service locator che giấu phụ thuộc và gây khó kiểm thử, khác với DI tường minh."
+          - id: C
+            answer: "Dùng Java thuần truyền dependency qua constructor"
+            explanation: "Đúng. Pure DI chỉ cần khởi tạo các implementation tại main/factory và truyền qua tham số constructor, không phụ thuộc bất kỳ framework nào."
+          - id: D
+            answer: "Chuyển toàn bộ service sang method static không tham số"
+            explanation: "Sai. Dùng hàm static không thể hiện tính đa hình và không tiêm được implementation thay thế."
+        correctAnswerId: C
+      - index: 4
+        question: "Mẫu Service Locator thường kém minh bạch hơn constructor injection vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Các phụ thuộc được tìm ẩn trong thân phương thức"
+            explanation: "Đúng. Nhìn từ bên ngoài chữ ký lớp, người dùng không biết lớp cần những dependency nào cho tới khi đọc thân hàm hoặc gặp lỗi thiếu đăng ký lúc runtime."
+          - id: B
+            answer: "Bắt service khai báo rõ mọi phụ thuộc ở constructor"
+            explanation: "Sai. Đây là đặc điểm của constructor injection giúp tăng minh bạch, không phải nhược điểm của Service Locator."
+          - id: C
+            answer: "Loại bỏ hoàn toàn khả năng cấu hình dependency scope"
+            explanation: "Sai. Service Locator vẫn có thể cấu hình scope bên trong registry, vấn đề chính là tính ẩn danh của dependency."
+          - id: D
+            answer: "Buộc phải sử dụng nhiều interface không có implementation"
+            explanation: "Sai. Service Locator vẫn phải đăng ký cài đặt cụ thể để trả về khi được tra cứu."
+        correctAnswerId: A
+      - index: 5
+        question: "Phân biệt DI và Dependency Inversion Principle (DIP) thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "DI chỉ dùng khi có DI container, DIP chỉ dùng cho Java"
+            explanation: "Sai. Cả DI (Java thuần hay container) và DIP đều là tư tưởng thiết kế tổng quát áp dụng được cho nhiều ngôn ngữ OOP."
+          - id: B
+            answer: "Cả hai đều yêu cầu mỗi đối tượng phải là singleton"
+            explanation: "Sai. Cả DI lẫn DIP đều không ép các đối tượng phải dùng vòng đời singleton."
+          - id: C
+            answer: "DIP là cơ chế framework tự sinh class và interface"
+            explanation: "Sai. DIP là nguyên lý thiết kế về hướng phụ thuộc vào abstraction, không phải tính năng sinh mã của framework."
+          - id: D
+            answer: "DI là cách cấp phụ thuộc; DIP nói về hướng phụ thuộc"
+            explanation: "Đúng. DI là kỹ thuật đưa phụ thuộc từ ngoài vào đối tượng, còn DIP quy định module cấp cao và chi tiết cấp thấp cùng phụ thuộc vào abstraction thay vì phụ thuộc ngược."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Kỹ thuật tiêm phụ thuộc và thiết kế cấu trúc"
+    questions:
+      - index: 0
+        question: "Vì sao constructor injection thường thích hợp cho phụ thuộc bắt buộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép tạo object chưa đủ deps rồi gán vào sau"
+            explanation: "Sai. Tạo object thiếu phụ thuộc rồi gán sau là đặc điểm của setter injection, dễ tạo ra đối tượng ở trạng thái chưa hợp lệ."
+          - id: B
+            answer: "Đặt rõ yêu cầu khi khởi tạo và dễ kiểm tra tính hợp lệ"
+            explanation: "Đúng. Constructor injection công bố rõ mọi phụ thuộc bắt buộc ngay chữ ký khởi tạo, cho phép gắn final field và kiểm tra null sớm (fail-fast)."
+          - id: C
+            answer: "Làm phụ thuộc được nạp lại ở mỗi lần gọi method"
+            explanation: "Sai. Phụ thuộc tiêm qua constructor thường được giữ làm field cho vòng đời của đối tượng chứ không nạp lại ở mỗi lời gọi method."
+          - id: D
+            answer: "Buộc mọi implementation phải kế thừa một base class"
+            explanation: "Sai. Constructor injection làm việc tốt với interface hoặc concrete class mà không yêu cầu kế thừa chung một lớp cha."
+        correctAnswerId: B
+      - index: 1
+        question: "Một service không thể hoạt động nếu thiếu Repository; nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra Repository ngay khi khởi tạo service"
+            explanation: "Đúng. Kiểm tra null (ví dụ Objects.requireNonNull) ngay trong constructor giúp phát hiện cấu hình wiring sai tức thì thay vì hỏng muộn giữa luồng nghiệp vụ."
+          - id: B
+            answer: "Chỉ chờ đến khi gọi method rồi trả kết quả rỗng"
+            explanation: "Sai. Trả kết quả rỗng khi thiếu phụ thuộc bắt buộc sẽ âm thầm che giấu lỗi cấu hình nghiêm trọng."
+          - id: C
+            answer: "Tạo Repository ngẫu nhiên khi reference bằng null"
+            explanation: "Sai. Tự dựng đối tượng thay thế ngầm vừa sai hành vi vừa phá vỡ kiểm soát phụ thuộc."
+          - id: D
+            answer: "Đưa thiếu Repository thành cảnh báo log rồi chạy tiếp"
+            explanation: "Sai. Service chắc chắn không thể vận hành đúng nếu thiếu Repository, tiếp tục chạy chỉ dẫn đến NullPointerException muộn hơn."
+        correctAnswerId: A
+      - index: 2
+        question: "Một OrderService tự gọi new HttpPaymentGateway() trong constructor; hệ quả gì về thiết kế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm ràng buộc vì service luôn tự kiểm soát việc tạo"
+            explanation: "Sai. Tự gọi new tạo ra ghép nối cứng (tight coupling) trực tiếp vào HttpPaymentGateway chứ không hề giảm ràng buộc."
+          - id: B
+            answer: "Dễ test hơn vì gateway thật luôn được khởi tạo"
+            explanation: "Sai. Khởi tạo gateway thật khiến unit test chạm mạng thật hoặc không kiểm soát được phản hồi thanh toán."
+          - id: C
+            answer: "Bảo đảm có thể đổi gateway mà không sửa service"
+            explanation: "Sai. Muốn đổi sang cổng thanh toán khác hoặc bản giả lập bắt buộc phải sửa mã nguồn của OrderService."
+          - id: D
+            answer: "Service bị gắn chặt với implementation cụ thể"
+            explanation: "Đúng. OrderService phụ thuộc trực tiếp vào lớp cụ thể HttpPaymentGateway và cấu hình khởi tạo của nó thay vì nhận PaymentGateway từ bên ngoài."
+        correctAnswerId: D
+      - index: 3
+        question: "Khi một dependency có thể tùy chọn và thay sau khởi tạo, kỹ thuật nào có thể phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng constructor chỉ chứa mọi tham số tùy chọn"
+            explanation: "Sai. Constructor với quá nhiều tham số tùy chọn dễ làm bùng nổ overload và gây nhầm lẫn với phụ thuộc bắt buộc."
+          - id: B
+            answer: "Tạo biến static cho mọi dependency còn thiếu"
+            explanation: "Sai. Biến static tạo trạng thái chia sẻ toàn cục và làm mất khả năng thay đổi riêng theo từng instance."
+          - id: C
+            answer: "Setter injection với quy tắc trạng thái rõ ràng"
+            explanation: "Đúng. Setter injection phù hợp cho phụ thuộc không bắt buộc hoặc có thể đổi cấu hình sau khởi tạo, kèm giá trị mặc định an toàn hoặc kiểm tra hợp lệ."
+          - id: D
+            answer: "Buộc container phải khởi tạo lại toàn bộ ứng dụng"
+            explanation: "Sai. Khởi tạo lại cả ứng dụng quá nặng nề và không cần thiết cho một phụ thuộc tùy chọn."
+        correctAnswerId: C
+      - index: 4
+        question: "Một lớp dùng field injection ẩn các phụ thuộc mà không có constructor; nhược điểm thường gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm hẳn khả năng thay implementation của interface"
+            explanation: "Sai. Field injection vẫn có thể tiêm các implementation khác nhau của interface qua container, vấn đề nằm ở tính minh bạch và khả năng khởi tạo ngoài container."
+          - id: B
+            answer: "Khó thấy các phụ thuộc bắt buộc và khởi tạo thủ công"
+            explanation: "Đúng. Không có constructor nhận tham số khiến bên ngoài (kể cả unit test Java thuần) không thể tạo đối tượng hợp lệ nếu không dùng reflection hoặc container, đồng thời không dùng được final."
+          - id: C
+            answer: "Làm mọi phụ thuộc được tự động immutable ở runtime"
+            explanation: "Sai. Ngược lại, field injection không cho phép khai báo field là final nên phụ thuộc không thể bất biến."
+          - id: D
+            answer: "Không thể dùng annotation với field trong Java"
+            explanation: "Sai. Java hoàn toàn cho phép đặt annotation lên field; nhiều framework hỗ trợ field injection chính bằng annotation."
+        correctAnswerId: B
+      - index: 5
+        question: "Hai service A và B phụ thuộc constructor lẫn nhau; dấu hiệu thiết kế nào nên xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đây là yêu cầu mặc định khi dùng constructor injection"
+            explanation: "Sai. Constructor injection tốt thường tạo thành đồ thị có hướng không chu trình (DAG), không phải vòng phụ thuộc."
+          - id: B
+            answer: "A và B luôn phải chia sẻ một cùng transaction database"
+            explanation: "Sai. Phụ thuộc vòng giữa hai lớp là vấn đề cấu trúc trách nhiệm chứ không suy ra việc dùng chung transaction DB."
+          - id: C
+            answer: "Quan hệ phụ thuộc vòng có thể cần tách trách nhiệm"
+            explanation: "Đúng. Khi A cần B và B lại cần A để khởi tạo, hai lớp đang trộn lẫn trách nhiệm hoặc thiếu một thành phần trung gian/sự kiện để phá vỡ chu trình."
+          - id: D
+            answer: "Mọi vòng tham chiếu đều được Java tự giải quyết"
+            explanation: "Sai. Trong Java thuần không thể khởi tạo hai đối tượng đều đòi đối tượng kia trong constructor trước khi một trong hai tồn tại."
+        correctAnswerId: C
+      - index: 6
+        question: "DI có bắt buộc mọi class phải có interface riêng không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; cần abstraction khi nó mang giá trị thiết kế"
+            explanation: "Đúng. Có thể tiêm trực tiếp concrete class (như Value Object hay helper nội bộ ổn định) khi chưa có nhu cầu đa hình hoặc thay thế ranh giới."
+          - id: B
+            answer: "Có; container chỉ hỗ trợ class implements interface"
+            explanation: "Sai. Các DI container phổ biến hoàn toàn có thể quản lý và tiêm các concrete class thông thường."
+          - id: C
+            answer: "Có; Java không cho constructor nhận concrete class"
+            explanation: "Sai. Constructor trong Java nhận bất kỳ kiểu tham chiếu hợp lệ nào, bao gồm cả concrete class."
+          - id: D
+            answer: "Không; vì DI chỉ dùng được với các static method"
+            explanation: "Sai. DI hoạt động dựa trên tham chiếu đối tượng thể hiện (instance), không phải static method."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Scope, vòng đời và giải quyết phụ thuộc động"
+    questions:
+      - index: 0
+        question: "Một singleton service chứa biến lastRequestId có thể bị thay bởi nhiều request; vấn đề nào đáng chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Singleton luôn được runtime tạo lại cho mỗi request"
+            explanation: "Sai. Singleton chỉ có một instance dùng chung trong suốt vòng đời container/ứng dụng, không tạo lại theo từng request."
+          - id: B
+            answer: "Singleton tự cung cấp bộ nhớ riêng cho từng thread"
+            explanation: "Sai. Instance fields thông thường của singleton nằm trên heap dùng chung giữa mọi thread xử lý request."
+          - id: C
+            answer: "DI container bảo đảm mọi field đều được khóa đồng bộ"
+            explanation: "Sai. DI container chỉ quản lý việc khởi tạo và tiêm bean chứ không tự thêm đồng bộ hóa vào truy cập field."
+          - id: D
+            answer: "State dùng chung có nguy cơ lẫn dữ liệu và race"
+            explanation: "Đúng. Khi nhiều request đồng thời đọc và ghi đè lastRequestId trên cùng một singleton, dữ liệu giữa các người dùng sẽ bị trộn lẫn và xảy ra race condition."
+        correctAnswerId: D
+      - index: 1
+        question: "Vì sao dependency có scope theo request không nên bị lưu trực tiếp như state trong singleton lâu dài?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì có thể giữ sai dữ liệu sau khi request kết thúc"
+            explanation: "Đúng. Singleton sống suốt thời gian chạy ứng dụng nên nếu giữ tham chiếu tới một request-scoped object (captive dependency), nó sẽ dùng lại dữ liệu cũ cho các request sau."
+          - id: B
+            answer: "Vì mọi request bắt buộc phải chạy trên cùng thread"
+            explanation: "Sai. Web server thường dùng thread pool để xử lý nhiều request song song trên nhiều thread khác nhau."
+          - id: C
+            answer: "Vì singleton không được phép sử dụng bất kỳ interface"
+            explanation: "Sai. Singleton hoàn toàn có thể phụ thuộc vào interface miễn là vòng đời của phụ thuộc tương thích."
+          - id: D
+            answer: "Vì scope request chỉ áp dụng cho các lớp có SQL"
+            explanation: "Sai. Request scope áp dụng cho mọi dữ liệu gắn với vòng đời một HTTP request (như ngữ cảnh người dùng, trace ID), không giới hạn ở lớp SQL."
+        correctAnswerId: A
+      - index: 2
+        question: "Một service singleton cần truy cập thông tin request hiện tại; cơ chế nào thích hợp hơn lưu một instance request cố định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi request object thành global singleton mutable"
+            explanation: "Sai. Biến request thành global singleton mutable gây xung đột dữ liệu nghiêm trọng giữa các request chạy đồng thời."
+          - id: B
+            answer: "Lưu request đầu tiên để dùng cho mọi người dùng"
+            explanation: "Sai. Dùng request đầu tiên cho mọi người dùng sau đó sẽ trả sai thông tin phiên và bảo mật."
+          - id: C
+            answer: "Tạo request object mới bằng reflection khi app khởi động"
+            explanation: "Sai. Dữ liệu request chỉ phát sinh khi có HTTP request thực tế gửi tới, không tồn tại lúc app mới khởi động."
+          - id: D
+            answer: "Dùng scoped provider/proxy lấy đúng instance hiện tại"
+            explanation: "Đúng. Tiêm một Provider hoặc scoped proxy giúp singleton tra cứu đúng đối tượng gắn với request đang thực thi tại thời điểm gọi."
+        correctAnswerId: D
+      - index: 3
+        question: "Ứng dụng chọn bộ tính phí theo thị trường mỗi lần xử lý; cách tổ chức DI nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Inject một implementation duy nhất và không được đổi"
+            explanation: "Sai. Nếu chỉ tiêm cố định một implementation thì không đáp ứng được yêu cầu thay đổi bộ tính phí theo thị trường ở mỗi lần xử lý."
+          - id: B
+            answer: "Inject factory/resolver tạo strategy theo thị trường"
+            explanation: "Đúng. Service giữ tham chiếu tới factory hoặc map các chiến lược đã được DI lắp sẵn để chọn đúng bộ tính phí theo khóa thị trường đầu vào."
+          - id: C
+            answer: "Cho service tự tạo mọi implementation qua new"
+            explanation: "Sai. Tự new toàn bộ strategy trong service làm service phải biết mọi chi tiết khởi tạo và phụ thuộc của từng thị trường."
+          - id: D
+            answer: "Đặt mọi thuật toán vào một switch trong controller"
+            explanation: "Sai. Nhét thuật toán tính phí vào switch ở controller phá vỡ tính đóng gói nghiệp vụ và nguyên tắc Open/Closed."
+        correctAnswerId: B
+      - index: 4
+        question: "Một dependency mở socket cần được đóng khi application dừng. Ai nên quản lý lifecycle?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bất kỳ consumer nào gọi method cũng phải close ngay"
+            explanation: "Sai. Nếu một consumer đóng socket dùng chung ngay sau khi gọi, các consumer khác dùng chung dependency đó sẽ bị lỗi."
+          - id: B
+            answer: "Mỗi lần container trả bean phải mở socket mới"
+            explanation: "Sai. Mở socket mới mỗi lần tra bean mà không đóng đúng chỗ dễ gây cạn kiệt file descriptor/kết nối."
+          - id: C
+            answer: "Bộ test luôn chịu trách nhiệm dọn cả môi trường production"
+            explanation: "Sai. Bộ test chỉ quản lý tài nguyên trong phạm vi chạy test, không quản lý vòng đời tiến trình production."
+          - id: D
+            answer: "Thành phần sở hữu lifecycle/scope của dependency"
+            explanation: "Đúng. Ai tạo và kiểm soát vòng đời/scope của tài nguyên (composition root hoặc DI container qua hook shutdown/destroy) thì người đó chịu trách nhiệm đóng an toàn."
+        correctAnswerId: D
+      - index: 5
+        question: "Dependency rất tốn tài nguyên và chỉ dùng trong một nhánh hiếm; cách nào có thể trì hoãn khởi tạo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc tạo tại startup dù chưa có consumer nào cần"
+            explanation: "Sai. Tạo sớm tại startup gây lãng phí tài nguyên cho một nhánh hiếm khi chạy."
+          - id: B
+            answer: "Tạo singleton chứa sẵn mọi phiên bản của dependency"
+            explanation: "Sai. Tạo sẵn mọi phiên bản càng làm tăng chi phí khởi tạo và tiêu tốn bộ nhớ vô ích."
+          - id: C
+            answer: "Inject provider/factory rồi lấy instance khi cần"
+            explanation: "Đúng. Tiêm Supplier/Provider hoặc factory trì hoãn việc khởi tạo dependency nặng cho đến khi nhánh hiếm thực sự được thực thi."
+          - id: D
+            answer: "Tạo phụ thuộc bằng new bên trong mọi method dùng nó"
+            explanation: "Sai. Gọi new trực tiếp trong method làm service gắn chặt với concrete class và mất khả năng thay thế khi test."
+        correctAnswerId: C
+      - index: 6
+        question: "Container thấy hai implementation cùng một interface; cách lắp ghép nào giảm mơ hồ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng qualifier hoặc cấu hình chọn implementation"
+            explanation: "Đúng. Chỉ định rõ bằng qualifier/tên bean hoặc cấu hình ở composition root giúp container nối chính xác implementation mong muốn."
+          - id: B
+            answer: "Để container tự chọn ngẫu nhiên theo thứ tự scan"
+            explanation: "Sai. Chọn theo thứ tự classpath scan là hành vi bất định và các DI container thường báo lỗi mơ hồ ngay khi khởi động."
+          - id: C
+            answer: "Xóa contract interface rồi cast sang Object"
+            explanation: "Sai. Bỏ interface và ép kiểu sang Object làm mất an toàn kiểu tĩnh và phá vỡ thiết kế trừu tượng."
+          - id: D
+            answer: "Tạo lại cả hai implementation khi mỗi request tới"
+            explanation: "Sai. Tạo lại cả hai không giải quyết được câu hỏi consumer cần tiêm bản nào."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Kiểm thử với Java thuần và kiểm chứng wiring"
+    questions:
+      - index: 0
+        question: "Muốn unit test OrderService nhưng không gửi HTTP thật, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng gateway production rồi chặn kết nối ở router"
+            explanation: "Sai. Phụ thuộc vào cấu hình mạng/router làm unit test chậm, không tự chủ và dễ lỗi ngẫu nhiên."
+          - id: B
+            answer: "Tiêm fake PaymentGateway có kết quả điều khiển được"
+            explanation: "Đúng. Nhờ OrderService nhận interface PaymentGateway qua constructor, test chỉ cần truyền một bản fake trả kết quả thành công/thất bại theo kịch bản."
+          - id: C
+            answer: "Chuyển test thành kiểm tra nội dung file bytecode"
+            explanation: "Sai. Kiểm tra bytecode không xác minh được hành vi nghiệp vụ khi OrderService xử lý đơn hàng."
+          - id: D
+            answer: "Giữ new HttpPaymentGateway và kiểm tra log gửi tiền"
+            explanation: "Sai. Giữ nguyên HttpPaymentGateway thật vẫn phát sinh lời gọi HTTP ra ngoài trong unit test."
+        correctAnswerId: B
+      - index: 1
+        question: "Kiểm thử service có constructor injection giúp tách framework theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bắt buộc bật full Spring context ở mọi unit test"
+            explanation: "Sai. Bật full context cho mọi unit test làm thời gian chạy test chậm và gắn chặt test vào framework."
+          - id: B
+            answer: "Có thể tạo service trực tiếp bằng fake dependencies"
+            explanation: "Đúng. Chỉ cần gọi trực tiếp constructor của service bằng Java thuần với các fake/stub trong unit test mà không cần khởi động DI container."
+          - id: C
+            answer: "Không cần assertion vì constructor xác minh nghiệp vụ"
+            explanation: "Sai. Constructor chỉ kiểm tra tính hợp lệ đầu vào khi khởi tạo, unit test vẫn cần assertion để kiểm chứng kết quả các phương thức nghiệp vụ."
+          - id: D
+            answer: "Không thể thay dependency khi lớp đã được khởi tạo"
+            explanation: "Sai. Trong mỗi test case ta chủ động truyền tổ hợp fake dependency mới khi khởi tạo đối tượng test, đó là lợi thế chứ không phải trở ngại tách framework."
+        correctAnswerId: B
+      - index: 2
+        question: "Một service dùng thời gian hiện tại để kiểm tra hạn token; nên inject gì để test lặp lại ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một static currentTimeMillis gọi trực tiếp từ service"
+            explanation: "Sai. Gọi trực tiếp đồng hồ hệ thống khiến kết quả test thay đổi theo thời gian thực và khó kiểm thử các mốc vừa hết hạn."
+          - id: B
+            answer: "Clock có thể cố định trong test và thay ở runtime"
+            explanation: "Đúng. Tiêm java.time.Clock (hoặc abstraction thời gian) cho phép test dùng Clock.fixed xác định tuyệt đối, còn production dùng Clock hệ thống."
+          - id: C
+            answer: "Một thread pool chạy timer theo đồng hồ của CI"
+            explanation: "Sai. Dùng timer phụ thuộc đồng hồ máy CI vẫn gây kết quả bất định và chậm chạp."
+          - id: D
+            answer: "Một constructor khác tạo ngẫu nhiên timestamp đầu vào"
+            explanation: "Sai. Timestamp ngẫu nhiên làm test không lặp lại được kết quả nhất quán."
+        correctAnswerId: B
+      - index: 3
+        question: "Sau khi lắp object graph tại composition root, kiểm thử nào phát hiện wiring sai mà unit test có fake không thấy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ chạy unit test của từng lớp mà không cấu hình DI"
+            explanation: "Sai. Unit test dùng fake bỏ qua composition root nên sẽ không phát hiện thiếu binding, sai qualifier hoặc phụ thuộc vòng khi lắp thật."
+          - id: B
+            answer: "Kiểm tra code style của tất cả file constructor"
+            explanation: "Sai. Code style không xác minh được các implementation có được nối đúng với nhau tại runtime hay không."
+          - id: C
+            answer: "Khởi động cấu hình thật và kiểm tra các bean/dependency"
+            explanation: "Đúng. Integration/wiring test chạy chính composition root hoặc cấu hình DI thật giúp phát hiện sớm lỗi thiếu bean, mơ hồ qualifier hoặc sai vòng đời."
+          - id: D
+            answer: "Chỉ so số method trên interface và implementation"
+            explanation: "Sai. Trình biên dịch đã kiểm tra hợp đồng phương thức của interface; cái cần kiểm chứng là đồ thị phụ thuộc được lắp đúng."
+        correctAnswerId: C

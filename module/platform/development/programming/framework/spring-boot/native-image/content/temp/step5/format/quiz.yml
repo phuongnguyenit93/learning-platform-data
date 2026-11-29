@@ -1,0 +1,736 @@
+quiz:
+  - groupID: 1
+    groupName: "GraalVM Native Image, Spring AOT và đánh giá hiệu năng"
+    questions:
+      - index: 0
+        question: "Kết quả chính của GraalVM Native Image khi biên dịch ứng dụng Spring Boot là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Image chứa JDK HotSpot để thực thi lệnh `java -jar`"
+            explanation: "Sai vì mô tả đó là cách đóng gói JVM container truyền thống (chạy bytecode trên HotSpot), không phải kết quả biên dịch AOT thành mã máy của GraalVM Native Image."
+          - id: "B"
+            answer: "Tệp JAR bytecode có thêm cấu hình classpath lúc chạy"
+            explanation: "Sai vì tệp JAR chứa bytecode là sản phẩm của trình biên dịch javac và plugin đóng gói JAR trước bước native-image, không phải file thực thi native đầu ra."
+          - id: "C"
+            answer: "Bộ mã nguồn Java sinh ra từ toàn bộ Spring bean"
+            explanation: "Sai vì bước Spring AOT có sinh thêm mã nguồn Java hỗ trợ khởi tạo bean, nhưng đích cuối của GraalVM Native Image là biên dịch toàn bộ thành tệp thực thi mã máy."
+          - id: "D"
+            answer: "Binary native cho nền tảng biên dịch đích"
+            explanation: "Đúng vì GraalVM Native Image biên dịch trước (AOT) mã ứng dụng, thư viện và thành phần Substrate VM cần thiết thành một tệp thực thi mã máy (native executable) chạy trực tiếp trên OS và CPU đích."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Spring AOT đóng vai trò gì trong quá trình chuẩn bị ứng dụng cho native build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh mã AOT và gợi ý truy cập khi build"
+            explanation: "Đúng vì pha Spring AOT phân tích ApplicationContext ở thời điểm build để đánh giá trước điều kiện bean, sinh mã đăng ký bean tường minh (thay cho quét classpath/reflection nặng) và xuất runtime hints cho GraalVM."
+          - id: "B"
+            answer: "Thay thế quy trình kiểm thử bằng bước build image"
+            explanation: "Sai vì Spring AOT chỉ xử lý và sinh mã chuẩn bị cho biên dịch gốc, hoàn toàn không thay thế unit test hay kiểm thử tương thích native."
+          - id: "C"
+            answer: "Chuyển các class nghiệp vụ thành file cấu hình YAML"
+            explanation: "Sai vì Spring AOT sinh mã nguồn Java và tệp metadata JSON (như reflect-config.json), không chuyển logic nghiệp vụ thành YAML."
+          - id: "D"
+            answer: "Quét toàn bộ bean bằng reflection sau mỗi request"
+            explanation: "Sai vì Spring không quét bean theo từng request, và mục tiêu của Spring AOT là giảm thiểu tối đa reflection và quét động ngay từ lúc build."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với mô hình closed-world của Native Image, vấn đề nào cần xử lý cẩn thận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Classpath tự mở rộng theo plugin mới khi ứng dụng chạy"
+            explanation: "Sai vì giả định closed-world yêu cầu toàn bộ mã và lớp sử dụng phải biết trước tại thời điểm build, không hỗ trợ tự nạp thêm plugin bytecode mới ở runtime."
+          - id: "B"
+            answer: "Bean definitions tự cập nhật khi thư viện JAR được thêm"
+            explanation: "Sai vì trong bản native không có cơ chế gắn thêm JAR ngoài để quét lại bean definition lúc chạy như trên JVM động."
+          - id: "C"
+            answer: "Model class được biên dịch lại sau khi ứng dụng deploy"
+            explanation: "Sai vì native image không mang theo trình biên dịch JIT hay javac để biên dịch lại lớp sau khi triển khai."
+          - id: "D"
+            answer: "Các kiểu được tải động cần có thông tin reachability"
+            explanation: "Đúng vì phân tích tĩnh của Native Image chỉ giữ lại các lớp/method nhìn thấy có thể tới được; những lời gọi reflection, proxy, JNI hay resource tải động phải được khai báo reachability metadata để không bị loại bỏ."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khác biệt cơ bản khi chạy ứng dụng native so với JAR Spring Boot là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy bytecode được đóng gói bằng lệnh `java -jar`"
+            explanation: "Sai vì lệnh java -jar là cách khởi chạy tệp JAR chứa bytecode trên JVM, không áp dụng cho native binary."
+          - id: "B"
+            answer: "Thực thi binary mà không khởi động HotSpot JVM"
+            explanation: "Đúng vì native binary chứa sẵn mã máy đã biên dịch cùng Substrate VM gọn nhẹ, chạy trực tiếp dưới dạng tiến trình hệ điều hành mà không cần nạp và khởi động HotSpot JVM."
+          - id: "C"
+            answer: "Thực thi class Java qua JIT sau vài request đầu"
+            explanation: "Sai vì biên dịch JIT trong lúc chạy là cơ chế của HotSpot JVM, còn bản native đã biên dịch toàn bộ sang mã máy bằng AOT trước khi chạy."
+          - id: "D"
+            answer: "Chạy JAR qua cùng JVM nhưng với một classloader mới"
+            explanation: "Sai vì ứng dụng native không đóng gói thành JAR và không dùng hệ thống nạp lớp động của JVM thông thường."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao ứng dụng Native Image thường khởi động nhanh hơn bản JVM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "AOT chuẩn bị sẵn nhiều bước ngay trong lúc build"
+            explanation: "Đúng vì lúc build đã hoàn tất phân tích tĩnh, biên dịch mã máy, xử lý trước cấu hình Spring AOT và dựng sẵn ảnh heap khởi tạo, giúp lúc chạy bỏ qua được bước nạp lớp, quét annotation và thông dịch/JIT ban đầu."
+          - id: "B"
+            answer: "Web server tự bỏ bước đăng ký endpoint lúc chạy"
+            explanation: "Sai vì web server nhúng vẫn phải đăng ký và ánh xạ đầy đủ các endpoint xử lý request khi khởi động."
+          - id: "C"
+            answer: "Spring bỏ cơ chế quản lý vòng đời ApplicationContext"
+            explanation: "Sai vì Spring vẫn khởi tạo và quản lý vòng đời bean trong ApplicationContext, chỉ là các định nghĩa bean đã được mã AOT chuẩn bị sẵn."
+          - id: "D"
+            answer: "JVM được cấu hình heap lớn hơn khi nhận request đầu"
+            explanation: "Sai vì ứng dụng native không chạy trên HotSpot JVM và tăng kích thước heap không làm quy trình nạp lớp/JIT khởi động nhanh hơn."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Muốn kiểm nhận định native tiết kiệm bộ nhớ, nên đo chỉ số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo kích thước file source Java trước khi biên dịch"
+            explanation: "Sai vì kích thước mã nguồn trên đĩa không phản ánh dung lượng RAM mà tiến trình tiêu thụ khi chạy."
+          - id: "B"
+            answer: "Đo số dependency khai báo trong `pom.xml` của dự án"
+            explanation: "Sai vì số lượng dependency chỉ là thông tin phụ thuộc lúc build, không đo mức sử dụng bộ nhớ thực tế ở runtime."
+          - id: "C"
+            answer: "Đo số dòng log tạo ra trong giai đoạn ứng dụng startup"
+            explanation: "Sai vì số lượng dòng log không cho biết mức tiêu thụ RAM (RSS) của tiến trình JVM hay native."
+          - id: "D"
+            answer: "Đo RSS với workload và cấu hình như nhau"
+            explanation: "Đúng vì Resident Set Size (RSS) đo toàn bộ bộ nhớ vật lý tiến trình thực sự chiếm trên hệ điều hành (bao gồm heap, metaspace/code cache/runtime), giúp so sánh công bằng giữa bản JVM và bản native."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Một đánh đổi thường gặp khi build GraalVM Native Image là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Build không cần kiểm tra phiên bản của các dependency"
+            explanation: "Sai vì build native vẫn cần quản lý phiên bản dependency tương thích (đặc biệt để khớp AOT và reachability metadata)."
+          - id: "B"
+            answer: "Build bỏ qua bước liên kết mã của các thư viện dự án"
+            explanation: "Sai vì native-image bắt buộc phải phân tích và liên kết toàn bộ mã ứng dụng lẫn thư viện vào tệp thực thi cuối cùng."
+          - id: "C"
+            answer: "Build tự giảm kích thước dataset của ứng dụng đang dùng"
+            explanation: "Sai vì quá trình biên dịch mã nguồn không làm thay đổi kích thước dữ liệu nghiệp vụ trong database hay hệ thống."
+          - id: "D"
+            answer: "Build tốn thêm thời gian và bộ nhớ cho phân tích mã"
+            explanation: "Đúng vì bước points-to analysis toàn chương trình (closed-world) và tối ưu hóa biên dịch AOT của GraalVM tiêu tốn nhiều CPU, vài GB RAM và kéo dài thời gian build hơn nhiều so với build JAR."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Sau khi chuyển sang native, có thể kết luận throughput tốt hơn chỉ từ startup nhanh hơn không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Suy luận throughput từ kích thước file executable"
+            explanation: "Sai vì dung lượng tệp binary không cho biết hiệu năng xử lý request đồng thời của ứng dụng dưới tải."
+          - id: "B"
+            answer: "Ước lượng throughput từ số resource hint đã khai báo"
+            explanation: "Sai vì resource hint chỉ giúp đóng gói đủ tài nguyên vào image, không liên quan đến năng lực thông lượng xử lý."
+          - id: "C"
+            answer: "Benchmark riêng throughput dưới tải có tính đại diện"
+            explanation: "Đúng vì khởi động nhanh không đồng nghĩa throughput đỉnh cao hơn: trên workload chạy dài, JIT của HotSpot có thể tối ưu hóa theo profile runtime (PGO động) vượt trội hơn AOT mặc định, nên cần đo tải thực tế."
+          - id: "D"
+            answer: "Đánh giá throughput từ thời gian JVM khởi tạo bean"
+            explanation: "Sai vì thời gian khởi tạo bean chỉ phản ánh giai đoạn startup một lần, không phản ánh năng lực xử lý liên tục khi tải cao."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Build Native với Maven, Gradle, Buildpacks và môi trường CI"
+    questions:
+      - index: 0
+        question: "Với Maven và GraalVM Native Build Tools đã cấu hình, lệnh nào tạo native executable?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy `mvn test` để tạo executable từ kết quả unit test"
+            explanation: "Sai vì mvn test chỉ chạy kiểm thử trên JVM mặc định, không kích hoạt profile native hay trình biên dịch native-image."
+          - id: "B"
+            answer: "Chạy `mvn package -DskipTests` để ép đầu ra thành native"
+            explanation: "Sai vì thiếu profile -Pnative (hoặc cấu hình plugin native-maven-plugin gắn vào package), lệnh mvn package chỉ đóng gói tệp JAR thông thường."
+          - id: "C"
+            answer: "Chạy `mvn -Pnative native:compile` để biên dịch native"
+            explanation: "Đúng vì profile native do spring-boot-starter-parent cung cấp kích hoạt bước Spring AOT và cấu hình native-maven-plugin, còn goal native:compile gọi native-image tạo tệp binary."
+          - id: "D"
+            answer: "Chạy `mvn dependency:tree` để tạo binary cho hệ đích"
+            explanation: "Sai vì dependency:tree chỉ in ra cây thư viện phụ thuộc trên console chứ không biên dịch ứng dụng."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với Gradle GraalVM Native Build Tools, task nào biên dịch ứng dụng native?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `nativeCompile` để tạo executable native"
+            explanation: "Đúng vì plugin org.graalvm.buildtools.native kết hợp với Spring Boot AOT cung cấp task nativeCompile để chạy trình biên dịch GraalVM và xuất ra tệp thực thi native trong build/native/nativeCompile."
+          - id: "B"
+            answer: "Dùng `processResources` để biên dịch executable native"
+            explanation: "Sai vì processResources chỉ sao chép và lọc tệp tài nguyên vào thư mục build, không biên dịch mã máy."
+          - id: "C"
+            answer: "Dùng `bootRun` để build executable native"
+            explanation: "Sai vì bootRun dùng để khởi chạy trực tiếp ứng dụng Spring Boot trên JVM trong lúc phát triển."
+          - id: "D"
+            answer: "Dùng `dependencies` để biên dịch executable native"
+            explanation: "Sai vì task dependencies chỉ liệt kê các thư viện phụ thuộc của dự án Gradle."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi dùng Cloud Native Buildpacks để đóng gói bản Spring Boot native, bước nào là trọng tâm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Builder cần chèn bộ compiler vào runtime container khi chạy"
+            explanation: "Sai vì runtime image chỉ chứa tệp thực thi native kết quả chứ không mang theo bộ GraalVM compiler nặng nề."
+          - id: "B"
+            answer: "Builder cần chuyển metadata AOT thành profile Spring"
+            explanation: "Sai vì metadata AOT (hints và mã sinh) được dùng làm đầu vào cho trình biên dịch native-image chứ không chuyển đổi thành Spring profile."
+          - id: "C"
+            answer: "Builder cần bật JIT profiling trong JVM của runtime image"
+            explanation: "Sai vì image native không chạy bằng HotSpot JVM nên không có JIT profiling trong runtime container."
+          - id: "D"
+            answer: "Builder cần được cấu hình thực hiện native-image build"
+            explanation: "Đúng vì cần cấu hình biến môi trường BP_NATIVE_IMAGE=true (hoặc dùng profile/plugin tương ứng với builder hỗ trợ GraalVM) để Paketo Buildpacks chạy native-image và đóng gói binary vào container."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một máy CI biên dịch Native Image cần điều kiện nào ngoài JDK chạy ứng dụng thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Toolchain Native Image và thư viện hệ thống tương thích"
+            explanation: "Đúng vì biên dịch native đòi hỏi GraalVM JDK có công cụ native-image cùng trình biên dịch C (gcc/clang), zlib và header hệ thống (libc-dev/zlib1g-dev) để liên kết tệp thực thi."
+          - id: "B"
+            answer: "Một servlet container đã khởi chạy ở mỗi node CI"
+            explanation: "Sai vì Spring Boot đóng gói embedded server bên trong ứng dụng và bước biên dịch không cần servlet container chạy sẵn."
+          - id: "C"
+            answer: "Một vector database phục vụ cho AOT bean generator"
+            explanation: "Sai vì quá trình sinh mã Spring AOT hoàn toàn không dùng đến vector database."
+          - id: "D"
+            answer: "Một process Spring Boot chạy trước khi bắt đầu compile"
+            explanation: "Sai vì Spring AOT và GraalVM phân tích tĩnh và chạy quy trình build độc lập mà không cần ứng dụng đang chạy sẵn."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao không nên dùng trực tiếp cùng một binary native cho mọi nền tảng triển khai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Binary chỉ nhận được request qua localhost khi chạy"
+            explanation: "Sai vì địa chỉ bind mạng do cấu hình như server.address quyết định, không phải nguyên nhân khiến binary bị khóa theo nền tảng."
+          - id: "B"
+            answer: "Binary chứa tên active profile của máy developer"
+            explanation: "Sai vì active profile có thể cấu hình qua biến môi trường hoặc đối số dòng lệnh lúc chạy."
+          - id: "C"
+            answer: "Binary phụ thuộc hệ điều hành và kiến trúc được biên dịch"
+            explanation: "Đúng vì GraalVM tạo mã máy thuần gắn với hệ điều hành (Linux/macOS/Windows), libc (glibc/musl) và kiến trúc CPU (x86_64/arm64) của môi trường biên dịch, không có tính viết một lần chạy mọi nơi như bytecode JVM."
+          - id: "D"
+            answer: "Binary phụ thuộc phiên bản của từng file cấu hình YAML"
+            explanation: "Sai vì tệp cấu hình YAML bên ngoài có thể thay đổi lúc chạy mà không làm binary mất khả năng tương thích nền tảng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Nếu native build thất bại do thiếu RAM trên CI, cách xử lý nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm timeout HTTP của endpoint đang được benchmark"
+            explanation: "Sai vì lỗi hết bộ nhớ xảy ra ngay trong giai đoạn biên dịch trên CI chứ không phải lúc chạy benchmark HTTP."
+          - id: "B"
+            answer: "Cấp đủ RAM cho giai đoạn native compilation"
+            explanation: "Đúng vì quá trình phân tích tĩnh và tối ưu hóa của native-image rất ngốn bộ nhớ; cần tăng RAM cho runner/container CI (hoặc giới hạn tham số -J-Xmx hợp lý tương ứng dung lượng máy)."
+          - id: "C"
+            answer: "Đổi giá trị `server.port` trong `application.yml`"
+            explanation: "Sai vì cấu hình cổng HTTP của ứng dụng không liên quan đến mức tiêu thụ RAM của trình biên dịch GraalVM."
+          - id: "D"
+            answer: "Tăng heap của web server sau khi ứng dụng đã startup"
+            explanation: "Sai vì tiến trình biên dịch thất bại trước khi tạo ra được binary để khởi chạy web server."
+        correctAnswerId: "B"
+  - groupID: 3
+    groupName: "Cấu hình Reflection, Resource, Proxy và RuntimeHints"
+    questions:
+      - index: 0
+        question: "Khi một thư viện gọi method bằng reflection nhưng native runtime báo không tìm thấy, nên kiểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm resource hint cho file chứa tên method đó"
+            explanation: "Sai vì resource hint chỉ dùng để đưa tệp tài nguyên vào classpath của native image, không mở khóa quyền truy cập reflection cho phương thức Java."
+          - id: "B"
+            answer: "Đăng ký JDK proxy cho class chứa method được gọi"
+            explanation: "Sai vì proxy hint chỉ đăng ký tập interface cho java.lang.reflect.Proxy.newProxyInstance, không cấp quyền gọi method thông thường qua Method.invoke."
+          - id: "C"
+            answer: "Thêm reflection hint cho member được gọi"
+            explanation: "Đúng vì GraalVM yêu cầu khai báo tường minh class và thành phần (method, field, constructor) được truy cập qua reflection (ví dụ qua MemberCategory.INVOKE_DECLARED_METHODS trong RuntimeHints) để không bị cắt bỏ."
+          - id: "D"
+            answer: "Chỉ dùng constructor hint thay cho phương thức lỗi"
+            explanation: "Sai vì cấp quyền reflection cho constructor chỉ cho phép khởi tạo đối tượng (newInstance), không tự động bao gồm quyền tra cứu hay gọi các method khác."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Ứng dụng tạo tên class từ cấu hình và dùng `Class.forName`; rủi ro chính khi native build là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Native binary tự tải thêm bytecode từ JAR được gắn ngoài"
+            explanation: "Sai vì theo mô hình closed-world, native binary không có khả năng tự nạp thêm lớp bytecode từ JAR ngoài lúc chạy."
+          - id: "B"
+            answer: "Tên class tự chuyển thành tên bean để Spring tạo proxy"
+            explanation: "Sai vì Class.forName là lời gọi nạp lớp chuẩn của Java theo tên đầy đủ, không tự động biến thành định nghĩa Spring bean hay proxy."
+          - id: "C"
+            answer: "Kiểu nạp động có thể thiếu trong tập reachability lúc build"
+            explanation: "Đúng vì khi tên lớp được lắp ghép từ biến hoặc cấu hình lúc chạy, bộ phân tích tĩnh không thấy tham chiếu trực tiếp nên lớp đó có thể bị loại khỏi binary hoặc thiếu metadata reflection nếu không đăng ký hint."
+          - id: "D"
+            answer: "JVM classloader sẽ biên dịch class mới sau khi deploy"
+            explanation: "Sai vì bản native không có HotSpot JVM classloader động hay trình biên dịch lớp tại runtime."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Muốn cho phép gọi constructor qua reflection ở bản native, cần đăng ký gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Proxy hint cho chuỗi các interface được cài đặt"
+            explanation: "Sai vì proxy hint phục vụ cho việc tạo JDK dynamic proxy trên các interface chứ không mở quyền gọi constructor của một lớp cụ thể."
+          - id: "B"
+            answer: "Serialization hint cho payload gửi qua socket"
+            explanation: "Sai vì serialization hint phục vụ cho Java Object Serialization (ObjectInputStream/ObjectOutputStream), không phục vụ gọi constructor qua reflection."
+          - id: "C"
+            answer: "Resource hint cho file được tải qua classpath"
+            explanation: "Sai vì resource hint chỉ bảo đảm tệp dữ liệu (YAML, XML, HTML) được đóng gói vào binary."
+          - id: "D"
+            answer: "Reflection hint cho constructor được truy cập động"
+            explanation: "Đúng vì cần đăng ký reflection hint cho lớp đó với quyền truy cập constructor (như MemberCategory.INVOKE_DECLARED_CONSTRUCTORS hoặc INVOKE_PUBLIC_CONSTRUCTORS) để native runtime tra cứu và khởi tạo được."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong Spring AOT, loại tích hợp nào khai báo các runtime hints tùy chỉnh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Triển khai `ApplicationRunner` để sinh hints khi server ready"
+            explanation: "Sai vì ApplicationRunner chỉ chạy sau khi ứng dụng đã khởi động ở runtime, quá muộn so với bước build AOT cần metadata."
+          - id: "B"
+            answer: "Triển khai `RuntimeHintsRegistrar` cho mã cần truy cập động"
+            explanation: "Đúng vì RuntimeHintsRegistrar cung cấp phương thức registerHints(RuntimeHints hints, ClassLoader classLoader) được Spring AOT thực thi ở pha build để xuất cấu hình reflection, resource, proxy và serialization cho GraalVM."
+          - id: "C"
+            answer: "Triển khai `CommandLineRunner` để ghi hints sau deploy"
+            explanation: "Sai vì CommandLineRunner chạy khi ứng dụng đã thực thi sau deploy, không thể cung cấp metadata cho bước biên dịch native đã kết thúc trước đó."
+          - id: "D"
+            answer: "Triển khai `BeanPostProcessor` để biên dịch lại executable"
+            explanation: "Sai vì BeanPostProcessor xử lý vòng đời bean trong runtime/container, không phải API chuẩn để khai báo hints hay biên dịch lại binary."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn đưa một `RuntimeHintsRegistrar` vào quá trình AOT của cấu hình Spring, annotation nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `@ImportRuntimeHints` để đăng ký registrar"
+            explanation: "Đúng vì gắn @ImportRuntimeHints(MyHintsRegistrar.class) lên lớp @Configuration hoặc @Bean/component sẽ kích hoạt registrar đó trong quá trình xử lý Spring AOT."
+          - id: "B"
+            answer: "Dùng `@Profile` để đăng ký registrar"
+            explanation: "Sai vì @Profile chỉ dùng để bật/tắt việc tạo bean theo môi trường, không dùng để khai báo RuntimeHintsRegistrar."
+          - id: "C"
+            answer: "Dùng `@ImportResource` để đăng ký registrar"
+            explanation: "Sai vì @ImportResource dùng để nạp tệp cấu hình Spring XML cũ, không liên quan đến RuntimeHintsRegistrar."
+          - id: "D"
+            answer: "Dùng `@EnableScheduling` để đăng ký registrar"
+            explanation: "Sai vì @EnableScheduling dùng để kích hoạt cơ chế chạy tác vụ định kỳ (@Scheduled), không đăng ký runtime hints."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Ứng dụng đọc template từ classpath bằng `getResourceAsStream`, nhưng native thiếu file; hướng sửa nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay reflection constructor cho các lớp controller"
+            explanation: "Sai vì lỗi thiếu tệp tài nguyên trên classpath không liên quan đến constructor của lớp controller."
+          - id: "B"
+            answer: "Đổi `server.port` để classpath được quét lại khi chạy"
+            explanation: "Sai vì các tài nguyên không được đăng ký sẽ không hề được đóng gói vào tệp thực thi native ngay từ lúc build."
+          - id: "C"
+            answer: "Đăng ký JDK proxy cho các interface của template"
+            explanation: "Sai vì đọc tệp qua getResourceAsStream cần đóng gói resource chứ không tạo JDK dynamic proxy."
+          - id: "D"
+            answer: "Đăng ký resource pattern cho classpath template"
+            explanation: "Đúng vì mặc định GraalVM không nhúng mọi file từ classpath vào native image; cần dùng hints.resources().registerPattern(...) (hoặc resource-config.json) để giữ lại các template cần đọc."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi ứng dụng dùng `ResourceBundle` cho bản dịch, dạng runtime metadata nào cần xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký resource bundle phục vụ tra cứu thông điệp"
+            explanation: "Đúng vì Spring RuntimeHints có API chuyên biệt hints.resources().registerResourceBundle(...) để GraalVM giữ lại và lập chỉ mục các tệp .properties đa ngôn ngữ theo base name của ResourceBundle."
+          - id: "B"
+            answer: "Đăng ký proxy interface cho các file thông điệp"
+            explanation: "Sai vì ResourceBundle đọc các tệp properties theo locale chứ không tạo JDK dynamic proxy."
+          - id: "C"
+            answer: "Đăng ký constructor của servlet filter ở build time"
+            explanation: "Sai vì servlet filter không liên quan đến việc đóng gói các tệp ResourceBundle bản dịch."
+          - id: "D"
+            answer: "Đăng ký tên bean vào bảng routing của web server"
+            explanation: "Sai vì bảng định tuyến HTTP không quản lý danh sách tệp thông điệp đa ngôn ngữ của ResourceBundle."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Thành phần `RuntimeHints` nào liên quan đến JDK dynamic proxy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhóm reflection hints tự tạo proxy trong servlet container"
+            explanation: "Sai vì reflection hints chỉ mở quyền phản chiếu trên lớp/member có sẵn, không tạo ra lớp proxy cho danh sách interface."
+          - id: "B"
+            answer: "Nhóm proxy hints khai báo các interface được proxy"
+            explanation: "Đúng vì GraalVM cần biết trước danh sách theo đúng thứ tự các interface truyền vào Proxy.newProxyInstance thông qua hints.proxies().registerJdkProxy(...) để sinh sẵn lớp proxy lúc build."
+          - id: "C"
+            answer: "Nhóm resource hints khai báo đường dẫn của proxy class"
+            explanation: "Sai vì JDK dynamic proxy là các lớp tổng hợp theo tổ hợp interface chứ không phải tệp tài nguyên tĩnh trên classpath."
+          - id: "D"
+            answer: "Nhóm serialization hints khai báo thứ tự HTTP filter"
+            explanation: "Sai vì serialization hints dùng cho cơ chế serialize/deserialize đối tượng Java, không dùng cho JDK dynamic proxy hay HTTP filter."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Vì sao tập interface quan trọng khi một thư viện tạo JDK proxy trong native image?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Proxy động cần metadata cho tổ hợp interface được dùng"
+            explanation: "Đúng vì trong native image không thể sinh bytecode lớp proxy mới tại runtime; GraalVM phải sinh sẵn lớp proxy lúc build cho chính xác bộ (và thứ tự) interface đã khai báo trong proxy hint."
+          - id: "B"
+            answer: "Proxy thay class concrete thành source Java tại runtime"
+            explanation: "Sai vì native image không sinh hay biên dịch mã nguồn Java tại runtime, và JDK proxy chỉ bọc các interface."
+          - id: "C"
+            answer: "Proxy buộc Spring tắt dependency injection trong native"
+            explanation: "Sai vì Spring vẫn thực hiện dependency injection đầy đủ trong chế độ native, kể cả với các bean được bọc proxy."
+          - id: "D"
+            answer: "Proxy tự tra cứu class mới từ internet lúc startup"
+            explanation: "Sai vì native binary không tải lớp Java từ mạng lúc khởi động."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Một thư viện JSON truy cập các DTO bằng reflection ngoài đường AOT nhận biết; cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đảm bảo các DTO và member có reflection hints phù hợp"
+            explanation: "Đúng vì nếu DTO không được tham chiếu trực tiếp tại signature mà Spring AOT quét (ví dụ kiểu trả về Object/Map hoặc đọc thủ công), cần gắn @RegisterReflectionForBinding hoặc đăng ký reflection hints cho các field/getter/constructor của DTO."
+          - id: "B"
+            answer: "Thêm JIT compiler vào container để parse JSON động"
+            explanation: "Sai vì không thể gắn JIT compiler vào native binary để xử lý reflection thiếu metadata."
+          - id: "C"
+            answer: "Chỉ đổi `@RestController` sang `@Controller` rồi build"
+            explanation: "Sai vì việc đổi annotation controller không bổ sung reflection metadata cho lớp DTO nằm ngoài phân tích tĩnh."
+          - id: "D"
+            answer: "Chỉ bật debug logging trong `application.properties`"
+            explanation: "Sai vì bật log chi tiết chỉ giúp quan sát lỗi chứ không làm thư viện JSON truy cập được trường của DTO khi thiếu reflection hints."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Tracing Agent, Reachability Metadata và khởi tạo AOT/Runtime"
+    questions:
+      - index: 0
+        question: "GraalVM tracing agent hữu ích trong công đoạn nào của native migration?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển file thực thi native thành source code Java"
+            explanation: "Sai vì tracing agent chạy kèm JVM trên ứng dụng bytecode, không dịch ngược tệp binary native ra mã Java."
+          - id: "B"
+            answer: "Thay Spring AOT sinh toàn bộ endpoint theo OpenAPI"
+            explanation: "Sai vì tracing agent chỉ quan sát các thao tác động của JVM chứ không sinh mã endpoint từ đặc tả OpenAPI."
+          - id: "C"
+            answer: "Agent ghi lại thao tác động thực sự chạy để gợi ý metadata"
+            explanation: "Đúng vì khi chạy ứng dụng/test trên JVM kèm -agentlib:native-image-agent, agent tự động theo dõi mọi lời gọi reflection, proxy, JNI, resource và serialization được thực thi để xuất ra các file JSON metadata tham khảo."
+          - id: "D"
+            answer: "Biên dịch binary native bên trong một request HTTP"
+            explanation: "Sai vì việc biên dịch native image luôn diễn ra ở bước build ngoại tuyến, không thực hiện bên trong request HTTP."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Vì sao kết quả ghi của tracing agent chưa bảo đảm đủ metadata?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Agent loại bỏ metadata của thư viện không dùng tới"
+            explanation: "Sai vì vấn đề của tracing agent là nó chỉ ghi nhận những gì thực sự được chạy trong phiên quan sát, không phải nó chủ động xóa bỏ metadata có sẵn."
+          - id: "B"
+            answer: "Agent tự kích hoạt các profile chưa chạy trên CI"
+            explanation: "Sai vì agent không tự ý chuyển đổi Spring profile nếu kịch bản chạy thử không kích hoạt profile đó."
+          - id: "C"
+            answer: "Agent đánh giá độ đúng nghiệp vụ thay cho test suite"
+            explanation: "Sai vì agent chỉ ghi nhận truy cập kỹ thuật ở tầng JVM chứ không kiểm tra tính đúng sai của logic nghiệp vụ."
+          - id: "D"
+            answer: "Các nhánh chưa được chạy có thể chưa được quan sát"
+            explanation: "Đúng vì tracing agent là công cụ phân tích động (dynamic); bất kỳ nhánh xử lý lỗi, điều kiện hiếm hoặc tính năng nào không được kích hoạt trong lúc chạy thu thập đều sẽ thiếu trong file metadata sinh ra."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi dependency đã cung cấp GraalVM reachability metadata, lợi ích nào thường có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay build native bằng vòng lặp thực thi HotSpot JVM"
+            explanation: "Sai vì reachability metadata phục vụ trực tiếp cho quá trình biên dịch GraalVM Native Image chứ không chuyển ứng dụng về chạy HotSpot."
+          - id: "B"
+            answer: "Bỏ nhu cầu kiểm thử các API tích hợp của thư viện"
+            explanation: "Sai vì dù có metadata đi kèm từ tác giả hoặc kho GraalVM Reachability Metadata Repository, vẫn cần chạy test trên bản native để xác minh cấu hình cụ thể của dự án."
+          - id: "C"
+            answer: "Giảm cấu hình thủ công cho truy cập động của thư viện"
+            explanation: "Đúng vì các thư viện hỗ trợ sẵn (nhúng META-INF/native-image hoặc qua kho metadata chung của GraalVM) đã khai báo trước reflection, resource và class init cần thiết, giúp người dùng không phải tự dò từng lỗi thiếu hint."
+          - id: "D"
+            answer: "Đưa credential production vào tệp metadata lúc build"
+            explanation: "Sai vì reachability metadata chỉ mô tả cấu trúc lớp/tài nguyên, tuyệt đối không chứa thông tin bí mật production."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Một dependency dùng reflection chưa được hỗ trợ tốt trong native mode; cách tiếp cận nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay tên package của dependency khi deploy"
+            explanation: "Sai vì đổi tên package không làm trình biên dịch tự biết các lời gọi reflection nội bộ và còn gây lỗi tương thích mã nguồn."
+          - id: "B"
+            answer: "Kiểm metadata/hints và thử nghiệm luồng thực tế của nó"
+            explanation: "Đúng vì cần kiểm tra xem kho GraalVM Reachability Metadata đã có hỗ trợ bản thư viện đó chưa, bổ sung RuntimeHints/agent metadata cho các đường reflection còn thiếu và kiểm chứng lại bằng test thực thi native."
+          - id: "C"
+            answer: "Tăng số thread để reflection hoạt động như JVM"
+            explanation: "Sai vì số lượng thread runtime không bù đắp được việc thiếu metadata reflection trong mô hình closed-world."
+          - id: "D"
+            answer: "Chuyển thời gian khởi động sang background worker"
+            explanation: "Sai vì chuyển sang luồng nền vẫn chạy trên cùng native binary thiếu metadata nên vẫn thất bại khi gọi reflection."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi điều kiện tạo bean đã được quyết định ở pha AOT, thay property runtime có giới hạn gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Spring tạo lại toàn bộ binary khi property runtime đổi"
+            explanation: "Sai vì ứng dụng native không thể tự biên dịch lại binary khi người dùng đổi tham số cấu hình lúc chạy."
+          - id: "B"
+            answer: "Profile runtime sẽ biên dịch lại những class bị loại"
+            explanation: "Sai vì những đường mã/bean đã bị loại khỏi quá trình sinh mã AOT và phân tích closed-world sẽ không tự xuất hiện lại khi đổi profile lúc chạy."
+          - id: "C"
+            answer: "Bean bị loại trong AOT có thể vắng khi chạy native"
+            explanation: "Đúng vì các điều kiện cấu trúc như @ConditionalOnProperty hoặc @ConditionalOnClass được Spring AOT đánh giá tĩnh tại thời điểm build; bean nào không thỏa điều kiện lúc build có thể không được sinh mã đăng ký để bật lại chỉ bằng property lúc runtime."
+          - id: "D"
+            answer: "Bean bị loại khi build sẽ tự xuất hiện sau mỗi request"
+            explanation: "Sai vì tập bean của ApplicationContext không tự sinh thêm các bean đã bị loại trong pha AOT sau khi nhận request."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Một class lưu thời gian hiện tại trong static field khi build-time initialization; rủi ro nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị tĩnh có thể bị chụp từ thời điểm tạo image"
+            explanation: "Đúng vì khi lớp được khởi tạo ở build time (--initialize-at-build-time), khối static chạy ngay trên máy build và giá trị kết quả được ghi cứng vào image heap, nên mọi lần chạy binary về sau vẫn thấy thời gian cũ lúc build."
+          - id: "B"
+            answer: "Giá trị tĩnh được tự tính lại cho mỗi lời gọi getter"
+            explanation: "Sai vì trường static final/static khởi tạo một lần trong khối tĩnh của lớp, không tự động tính lại khi gọi getter."
+          - id: "C"
+            answer: "Giá trị tĩnh chuyển thành biến môi trường khi deploy"
+            explanation: "Sai vì trường static trong bộ nhớ heap của image không tự biến thành biến môi trường hệ điều hành."
+          - id: "D"
+            answer: "Giá trị tĩnh bị xóa khỏi executable sau khi link"
+            explanation: "Sai vì nếu trường đó còn được sử dụng thì giá trị đã tính lúc build sẽ được lưu lại trong image heap chứ không bị xóa."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Với class chứa state cần lấy theo môi trường lúc chạy, chiến lược khởi tạo nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển state thành constant được nhúng ở compile-time"
+            explanation: "Sai vì nhúng cứng làm ứng dụng không đọc được giá trị khác nhau giữa môi trường staging và production."
+          - id: "B"
+            answer: "Chuyển class cần thiết sang runtime initialization"
+            explanation: "Đúng vì đánh dấu lớp (hoặc gói) đó khởi tạo ở runtime (--initialize-at-runtime) đảm bảo khối static chỉ thực thi khi tiến trình bắt đầu chạy trong môi trường thật (tránh lộ biến môi trường hoặc mở socket/thread sớm lúc build)."
+          - id: "C"
+            answer: "Chuyển class đó sang build-time initialization sớm"
+            explanation: "Sai vì khởi tạo ở build time sẽ chụp nhầm trạng thái của máy CI/build thay vì môi trường triển khai thật."
+          - id: "D"
+            answer: "Khóa toàn bộ `ApplicationContext` vào lúc native build"
+            explanation: "Sai vì ApplicationContext vẫn hoàn toàn cần nạp lại cấu hình động (như URL DB, port, secret) ở thời điểm khởi chạy trên môi trường đích."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Ứng dụng native đọc `application.properties` bên ngoài executable lúc khởi động; nhận định nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "File ngoài làm runtime tự bật lại HotSpot classloader"
+            explanation: "Sai vì đọc tệp cấu hình bên ngoài chỉ là thao tác I/O đọc properties của Spring Boot Environment, không liên quan đến HotSpot classloader."
+          - id: "B"
+            answer: "File ngoài chỉ có tác dụng khi build bằng Gradle task"
+            explanation: "Sai vì hành vi nạp cấu hình bên ngoài là tính năng runtime của Spring Boot, hoạt động giống nhau dù build bằng Maven hay Gradle."
+          - id: "C"
+            answer: "File ngoài cần được biên dịch vào executable mới đọc được"
+            explanation: "Sai vì các giá trị cấu hình như DB URL hay tham số vận hành vẫn đọc được từ tệp ngoài (ví dụ ./config/application.properties hoặc spring.config.location) và biến môi trường lúc chạy."
+          - id: "D"
+            answer: "Config ngoài vẫn có thể được nạp theo cơ chế Spring Boot"
+            explanation: "Đúng vì Spring Boot trong chế độ native vẫn hỗ trợ chuẩn externalized configuration (tệp application.properties/yml đặt ngoài, biến môi trường, command-line args) để cấu hình giá trị bean theo môi trường."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Kiểm thử tương thích, đóng gói Container và vận hành bản Native"
+    questions:
+      - index: 0
+        question: "Với Gradle và GraalVM Native Build Tools, task nào được dùng để chạy test biên dịch native?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`testClasses` chạy test như native executable riêng"
+            explanation: "Sai vì testClasses chỉ biên dịch mã kiểm thử thành tệp .class bytecode cho JVM."
+          - id: "B"
+            answer: "`processTestResources` tạo bản native cho test suite"
+            explanation: "Sai vì processTestResources chỉ sao chép tệp tài nguyên kiểm thử vào thư mục build."
+          - id: "C"
+            answer: "`bootRun` chạy test qua binary native đã triển khai"
+            explanation: "Sai vì bootRun dùng để khởi chạy ứng dụng chính trên JVM chứ không biên dịch và chạy bộ kiểm thử native."
+          - id: "D"
+            answer: "`nativeTest` chạy bộ kiểm thử dưới dạng native executable"
+            explanation: "Đúng vì Native Build Tools cung cấp task nativeTest để xử lý AOT cho test, biên dịch test suite thành native executable và chạy trực tiếp trên nền tảng native để phát hiện lỗi tương thích."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao unit test thành công trên JVM chưa đủ để xác nhận bản native tương thích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Native binary không hỗ trợ xác minh HTTP endpoint"
+            explanation: "Sai vì bản native vẫn chạy đầy đủ web server (như Tomcat/Netty) và xử lý kiểm thử HTTP endpoint bình thường."
+          - id: "B"
+            answer: "JVM unit test làm thay đổi AOT metadata trong repository"
+            explanation: "Sai vì chạy unit test trên JVM không tự sửa hay ghi đè tệp cấu hình AOT trong mã nguồn repository."
+          - id: "C"
+            answer: "Native có thể khác về reflection, resource và class init"
+            explanation: "Đúng vì trên JVM mọi lớp, reflection, dynamic proxy và tài nguyên classpath đều sẵn có tự do, còn khi biên dịch sang native những phần thiếu reachability metadata hoặc sai thời điểm khởi tạo lớp sẽ chỉ lộ lỗi khi chạy thực tế trên native."
+          - id: "D"
+            answer: "JVM unit test thay đổi cấu hình mạng của container native"
+            explanation: "Sai vì unit test trên JVM chạy hoàn toàn độc lập với cấu hình mạng của container khi triển khai."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Kịch bản smoke test nào nên thực thi trên chính binary native đã build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy formatter cho các class Java của dự án"
+            explanation: "Sai vì kiểm tra định dạng mã nguồn là tác vụ tĩnh trước khi biên dịch, không kiểm chứng được tệp thực thi native."
+          - id: "B"
+            answer: "Chạy native binary rồi kiểm endpoint nghiệp vụ"
+            explanation: "Đúng vì khởi chạy thật binary (hoặc container image native), xác minh startup/health check, kết nối DB, serialize JSON và gọi các luồng API quan trọng giúp bắt lỗi runtime trước khi đưa lên production."
+          - id: "C"
+            answer: "Đọc nội dung POM mà không thực thi executable"
+            explanation: "Sai vì đọc tệp POM không phát hiện được lỗi thiếu reflection hint hay thiếu resource lúc chạy thật."
+          - id: "D"
+            answer: "Kiểm thời gian Gradle tải dependency từ mirror"
+            explanation: "Sai vì tốc độ tải thư viện là chỉ số mạng lúc build, không chứng minh được binary native chạy đúng chức năng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi đóng gói ứng dụng native vào container, vì sao runtime image có thể tối giản hơn ảnh JVM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Binary native không cần thư viện hệ điều hành nào"
+            explanation: "Sai vì trừ khi liên kết tĩnh hoàn toàn (như mostly-static/static với musl), binary native thông thường vẫn cần các thư viện hệ thống cơ bản như glibc hoặc distroless base OS."
+          - id: "B"
+            answer: "Binary native không cần phân phối một HotSpot JVM đầy đủ"
+            explanation: "Đúng vì toàn bộ mã ứng dụng và runtime cần thiết đã được gom vào tệp thực thi duy nhất nên container không phải mang theo hàng trăm MB của JRE/JDK HotSpot (có thể dùng base image rất nhỏ như distroless/ubuntu-noble-run)."
+          - id: "C"
+            answer: "Binary native tự tạo container mà không cần image layer"
+            explanation: "Sai vì container image chuẩn OCI vẫn được cấu thành từ các layer (base OS/thư viện hệ thống và layer chứa binary ứng dụng)."
+          - id: "D"
+            answer: "Binary native không chịu ảnh hưởng khác biệt CPU/OS"
+            explanation: "Sai vì binary native phụ thuộc chặt chẽ vào kiến trúc CPU và OS nên base image runtime phải tương thích với bản build."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với secret production, nguyên tắc nào phù hợp khi build executable native?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn secret vào tên executable để dễ chọn deployment"
+            explanation: "Sai vì đặt bí mật vào tên tệp khiến thông tin nhạy cảm lộ ngay trong danh sách tiến trình, log CI và tên tệp."
+          - id: "B"
+            answer: "Ghi secret vào static constant được khởi tạo lúc build"
+            explanation: "Sai vì mọi hằng số tính lúc build sẽ nằm cứng trong bộ nhớ tĩnh của tệp binary, dễ bị trích xuất bằng công cụ đọc chuỗi và không thể xoay vòng (rotate)."
+          - id: "C"
+            answer: "Cấp secret ở runtime thay vì nhúng vào build artifact"
+            explanation: "Đúng vì giữ artifact sạch sẽ không chứa bí mật giúp dùng chung một binary/image an toàn qua các môi trường và tiêm secret lúc chạy qua biến môi trường, Secret Manager hoặc volume mount."
+          - id: "D"
+            answer: "Đưa secret vào metadata reflection để tránh đọc từ env"
+            explanation: "Sai vì tệp cấu hình reflection không dùng để chứa dữ liệu bí mật và cũng sẽ bị đóng gói hoặc lộ trong mã nguồn build."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Muốn so hiệu năng JVM với native cho cùng service, phép đo nào có ý nghĩa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So kích thước chuỗi phiên bản và số ký tự tên container"
+            explanation: "Sai vì độ dài tên hay chuỗi phiên bản không liên quan đến hiệu năng vận hành của service."
+          - id: "B"
+            answer: "So startup, RSS, latency và throughput trên cùng workload"
+            explanation: "Đúng vì đánh giá toàn diện cả thời gian khởi động, mức RAM thực tế (RSS), độ trễ đuôi (p95/p99) và thông lượng trên cùng bài tải và cấu hình phần cứng mới cho thấy đúng sự đánh đổi giữa JVM và Native."
+          - id: "C"
+            answer: "So số profile YAML mặc định và số dependency chưa dùng"
+            explanation: "Sai vì các thông số tĩnh về cấu hình hay dependency thừa không đo lường được tốc độ và tài nguyên thực thi."
+          - id: "D"
+            answer: "So số lượng file Java và số package được Spring scan"
+            explanation: "Sai vì số lượng file nguồn không phản ánh kết quả hiệu năng khi dịch vụ xử lý tải thực tế."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Native runtime báo không tìm thấy classpath template khi một endpoint được gọi; kiểm tra trước gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Resource hints và tài nguyên đã được nhúng vào image"
+            explanation: "Đúng vì trong chế độ native, các tệp tĩnh hoặc template không phải class Java chỉ có mặt trong binary nếu được khai báo đúng mẫu đường dẫn (pattern) qua ResourceHints hoặc resource-config.json."
+          - id: "B"
+            answer: "Giá trị max heap của JVM chạy trong native process"
+            explanation: "Sai vì thiếu tệp template trên classpath là lỗi missing resource lúc đóng gói, không phải do thiếu dung lượng heap."
+          - id: "C"
+            answer: "Số lần refresh ApplicationContext sau khi nhận request"
+            explanation: "Sai vì ApplicationContext không tự refresh lại sau mỗi request HTTP để nạp thêm tài nguyên."
+          - id: "D"
+            answer: "Thứ tự các thread gọi `CommandLineRunner`"
+            explanation: "Sai vì thứ tự thực thi CommandLineRunner lúc khởi động không quyết định việc tệp template có được nhúng vào native image hay không."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Trước khi triển khai bản native lên production, gate nào nên có ngoài thành công của native build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo thời gian tải Gradle cache khi chạy CI"
+            explanation: "Sai vì tốc độ tải cache chỉ phản ánh hiệu suất pipeline CI, không bảo đảm chất lượng và độ an toàn của bản native trên production."
+          - id: "B"
+            answer: "Kiểm tra chức năng, giới hạn tài nguyên và phương án rollback"
+            explanation: "Đúng vì biên dịch thành công chưa đảm bảo không thiếu metadata ở các luồng thực tế; cần kiểm tra tích hợp/smoke trên binary native, đo RSS/CPU để đặt memory limit đúng, bật observability và chuẩn bị sẵn rollback về bản trước hoặc bản JVM."
+          - id: "C"
+            answer: "Đối chiếu kích thước file binary với phiên bản cũ"
+            explanation: "Sai vì kích thước tệp binary không chứng minh các luồng nghiệp vụ, hiệu năng hay khả năng chịu lỗi của bản phát hành mới."
+          - id: "D"
+            answer: "Kiểm tra lệnh build thành công trên máy developer"
+            explanation: "Sai vì máy developer thường khác kiến trúc OS, cấu hình mạng và dữ liệu so với môi trường production."
+        correctAnswerId: "B"

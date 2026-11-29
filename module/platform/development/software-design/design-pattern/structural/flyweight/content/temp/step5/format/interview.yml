@@ -1,0 +1,1315 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, Intrinsic vs Extrinsic State và điều kiện áp dụng"
+    questions:
+      - index: 0
+        question: "Bạn giải thích Flyweight giảm mức sử dụng bộ nhớ như thế nào khi ứng dụng cần biểu diễn rất nhiều đối tượng có phần trạng thái giống nhau?"
+        knowledge: "Cần nắm cơ chế cốt lõi của mẫu Flyweight: tách phần trạng thái lặp lại giống nhau vào các đối tượng bất biến dùng chung thay vì nhân bản theo từng thực thể, từ đó giảm mạnh số lượng instance nặng và dung lượng heap khi số đối tượng logic rất lớn."
+        answer: |
+          **1. Trả lời trực diện**
+          Flyweight giảm bộ nhớ bằng cách tách phần trạng thái lặp lại giống nhau (*intrinsic state*) thành một tập nhỏ các đối tượng bất biến dùng chung, thay vì nhân bản dữ liệu nặng đó trong hàng triệu thực thể riêng lẻ. Mỗi thực thể logic chỉ cần giữ một tham chiếu gọn nhẹ trỏ tới Flyweight kèm phần dữ liệu riêng (*extrinsic state*).
+
+          **2. Cơ chế tiết kiệm bộ nhớ**
+          - **Không dùng Flyweight:** Tạo $N$ đối tượng độc lập, mỗi đối tượng mang đủ dữ liệu nặng $M$ → tổng bộ nhớ xấp xỉ $O(N \times M)$.
+          - **Dùng Flyweight:** Chỉ tạo $K$ đối tượng Flyweight ($K \ll N$) qua Factory, còn $N$ ngữ cảnh chỉ giữ tham chiếu (4–8 byte) + trường riêng $E$ → tổng bộ nhớ giảm còn $O(K \times M + N \times E)$.
+          - **Điều kiện tiên quyết:** Phần dùng chung phải **bất biến** để việc chia sẻ đồng thời không gây lỗi đột biến chéo.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // 100.000 cây cùng dùng chung 3 TreeType (mỗi TreeType chứa mesh + texture nặng)
+          record TreeType(String species, byte[] texture) {} // Intrinsic
+          record Tree(int x, int y, TreeType type) {}        // Extrinsic + tham chiếu nhẹ
+          ```
+          Thay vì 100.000 bản sao mảng `texture`, heap chỉ giữ đúng 3 instance `TreeType`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Trade-off:* Tiết kiệm RAM nhưng đổi lại chi phí tra cứu `Map` tại Factory và mức độ phức tạp tách trạng thái; chỉ có lợi khi số lượng đối tượng lặp lại đủ lớn ($N \gg K$).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt intrinsic state và extrinsic state của một đối tượng bằng ví dụ các ký tự trong trình soạn thảo văn bản ra sao?"
+        knowledge: "Cần phân biệt rõ hai loại trạng thái qua bài toán trình soạn thảo: intrinsic state là thông tin bất biến, độc lập ngữ cảnh và chia sẻ được như mã ký tự, font chữ, kích thước; extrinsic state là thông tin biến thiên theo từng vị trí xuất hiện như tọa độ dòng/cột hoặc trạng thái bôi đen."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong trình soạn thảo văn bản, *intrinsic state* là đặc tính bất biến của bản thân ký tự có thể dùng chung trên toàn tài liệu, còn *extrinsic state* là thông tin gắn với từng vị trí xuất hiện cụ thể trên trang.
+
+          **2. Bảng phân biệt qua bài toán trình soạn thảo**
+          | Tiêu chí | Intrinsic State (Nội tại) | Extrinsic State (Ngoại tại) |
+          |---|---|---|
+          | **Bản chất** | Bất biến, độc lập vị trí, lặp lại nhiều | Biến thiên theo ngữ cảnh/vị trí cụ thể |
+          | **Ví dụ ký tự** | Mã Unicode (`'A'`), font (`"Inter"`), cỡ chữ (`12`), kiểu đậm/nghiêng | Tọa độ `(line, column)`, cờ `isSelected`, màu highlight tìm kiếm |
+          | **Nơi lưu trữ** | Bên trong Flyweight (`Glyph`) | Bên ngoài (bảng bố cục tài liệu / `Context`) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          record Glyph(char symbol, String font, int size) {
+              void draw(int line, int col, boolean selected) { /* vẽ ký tự tại (line, col) */ }
+          }
+          ```
+          Hai chữ `'a'` giống font ở dòng 1 cột 5 và dòng 40 cột 2 dùng chung đúng một `Glyph('a', "Inter", 12)`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu đưa màu con trỏ chọn (`isSelected`) vào trong `Glyph`, bôi đen một chữ `'a'` ở dòng 1 sẽ làm mọi chữ `'a'` trong cả văn bản đổi màu theo.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn dựa vào tiêu chí nào để tách các trường dữ liệu thành intrinsic state lưu trong Flyweight và extrinsic state truyền từ bên ngoài?"
+        knowledge: "Cần vận dụng các tiêu chí phân tách: tính bất biến theo thời gian, mức độ lặp lại cao giữa nhiều thực thể và sự độc lập với ngữ cảnh sử dụng để giữ ở intrinsic state; ngược lại các trường thay đổi theo từng thực thể, theo thời điểm hoặc gắn với định danh riêng phải chuyển ra extrinsic state."
+        answer: |
+          **1. Trả lời trực diện**
+          Một trường dữ liệu chỉ được đặt vào *intrinsic state* khi thỏa đồng thời ba tiêu chí: **bất biến** sau khởi tạo, **lặp lại ở nhiều thực thể**, và **không phụ thuộc vào ngữ cảnh hay định danh riêng**; mọi trường còn lại phải đẩy ra *extrinsic state*.
+
+          **2. Bộ tiêu chí đánh giá khi phân tách**
+          - **Tính bất biến:** Nếu trường đó có thể bị một thực thể đơn lẻ sửa sau khi tạo (ví dụ `health`, `status`, `selected`), bắt buộc đặt ngoài Flyweight.
+          - **Tần suất lặp lại (Cardinality thấp):** Trường có tập giá trị hữu hạn lặp đi lặp lại (như `species`, `icon`, `currency`) phù hợp để chia sẻ; trường mang tính duy nhất (như `entityId`, `createdAt`) không nên nằm trong Flyweight.
+          - **Độc lập ngữ cảnh:** Giá trị của trường có giữ nguyên ý nghĩa khi đặt ở vị trí/khách hàng/phiên khác nhau hay không.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đánh giá 1 đối tượng ProductMarker trên bản đồ:
+          // - iconBytes, category -> Intrinsic (lặp lại, bất biến)
+          // - markerId, lat, lng, isHighlighted -> Extrinsic (riêng từng điểm)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Đưa nhầm dữ liệu nhạy cảm của người dùng (PII, token) hoặc một collection mutable vào *intrinsic state* chỉ vì thấy hai request ban đầu trông giống nhau.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế các đối tượng cây trong một bản đồ trò chơi sao cho hình ảnh và đặc điểm chung được chia sẻ nhưng vị trí vẫn độc lập ra sao?"
+        knowledge: "Cần nắm cách mô hình hóa hai lớp trong game: lớp TreeType (Flyweight) lưu trữ dữ liệu nặng dùng chung như tên loài, mesh, texture và màu sắc; lớp Tree (Context) chỉ giữ tọa độ (x, y), tỷ lệ riêng và tham chiếu trỏ tới TreeType tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách mô hình cây thành hai lớp: `TreeType` (Flyweight bất biến) giữ tài nguyên đồ họa nặng dùng chung, và `Tree` (Context gọn nhẹ) chỉ lưu tọa độ riêng `(x, y)` cùng tham chiếu tới `TreeType`.
+
+          **2. Cấu trúc thiết kế 3 thành phần**
+          - **Flyweight (`TreeType`):** Chứa `species`, `color`, `meshData`, `texture` (bất biến, tốn nhiều MB). Cung cấp hàm `render(Canvas, x, y, scale)` nhận tọa độ từ ngoài.
+          - **Flyweight Factory (`TreeFactory`):** Cache các `TreeType` theo khóa `(species, color, textureId)` để toàn khu rừng 1 triệu cây chỉ nạp vài `TreeType`.
+          - **Context (`Tree`):** Chỉ chứa `x`, `y`, `scale` và `TreeType type`; khi vẽ sẽ ủy quyền `type.render(canvas, x, y, scale)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          final class TreeType {
+              private final String name;
+              private final byte[] texture;
+              TreeType(String name, byte[] texture) { this.name = name; this.texture = texture.clone(); }
+              void draw(int x, int y) { /* render texture tại (x, y) */ }
+          }
+          record Tree(int x, int y, TreeType type) {
+              void draw() { type.draw(x, y); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý tối ưu:* Nếu bản đồ có hàng triệu cây tĩnh mà ngay cả cấp phát `Tree` object vẫn tốn header JVM (12–16 byte/object), có thể bỏ lớp `Tree` để lưu mảng nguyên thủy phẳng `int[] xs, int[] ys, TreeType[] types`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt Flyweight với việc tạo một đối tượng Singleton dùng chung cho mọi yêu cầu theo cách nào?"
+        knowledge: "Cần phân biệt hai mẫu về số lượng instance và tính bất biến: Singleton chỉ tồn tại duy nhất một instance cho toàn hệ thống và thường đóng gói trạng thái hoặc hành vi toàn cục; Flyweight cho phép tồn tại nhiều instance khác nhau mà mỗi instance đại diện một tổ hợp intrinsic state bất biến riêng biệt và nhận extrinsic state từ bên ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Singleton chỉ có **duy nhất một** instance cho toàn ứng dụng và thường giữ trạng thái/tài nguyên toàn cục, trong khi Flyweight có **nhiều instance khác nhau** (mỗi instance ứng với một khóa *intrinsic state* bất biến riêng) được quản lý bởi Factory để chia sẻ nhằm tiết kiệm bộ nhớ.
+
+          **2. Bảng so sánh Singleton vs Flyweight**
+          | Tiêu chí | Singleton | Flyweight |
+          |---|---|---|
+          | **Mục đích chính** | Đảm bảo chỉ có 1 điểm truy cập / 1 thực thể duy nhất | Giảm RAM khi có rất nhiều đối tượng lặp lại dữ liệu giống nhau |
+          | **Số lượng instance** | Đúng **1** instance toàn cục | **Nhiều** instance (1 instance cho mỗi tổ hợp intrinsic state duy nhất) |
+          | **Tính bất biến** | Có thể mutable (ví dụ ConfigManager, Registry) | Bắt buộc **immutable** ở phần intrinsic state |
+          | **Ngữ cảnh gọi** | Tự giữ toàn bộ trạng thái bên trong | Tách extrinsic state ra ngoài và truyền vào lúc gọi |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Singleton: 1 instance duy nhất -> AppMetrics.getInstance()
+          // Flyweight: nhiều instance bất biến theo khóa -> FontFactory.getFont("Arial", 12), FontFactory.getFont("Inter", 14)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu hỏi xoáy:* Bản thân `FlyweightFactory` trong ứng dụng thường được tổ chức như một Singleton (hoặc bean singleton trong IoC container) để quản lý chung tập nhiều Flyweight bên trong nó.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn đánh giá khi nào sự trùng lặp dữ liệu đủ lớn để lợi ích chia sẻ đối tượng vượt chi phí tra cứu qua factory?"
+        knowledge: "Cần phân tích điều kiện đánh đổi bộ nhớ và CPU: Flyweight chỉ hiệu quả khi số lượng thực thể logic rất lớn so với số khóa intrinsic duy nhất, kích thước mỗi phần trạng thái chia sẻ đủ đáng kể để bù đắp chi phí bảng tra cứu (map), đối tượng khóa và tham chiếu Context."
+        answer: |
+          **1. Trả lời trực diện**
+          Flyweight chỉ thực sự có lợi khi **tỷ lệ tái sử dụng cao** ($N \gg K$) và **dung lượng intrinsic state chia sẻ đủ lớn** để lượng RAM tiết kiệm vượt hẳn chi phí phát sinh từ bảng `Map`, đối tượng khóa và lớp `Context`.
+
+          **2. Công thức đánh đổi & Tiêu chí định lượng**
+          - **Tiết kiệm từ chia sẻ:** $(N - K) \times \text{size}(\text{IntrinsicState})$.
+          - **Chi phí phát sinh của Flyweight:**
+            - Bộ nhớ cho $K$ entry trong `HashMap` / `ConcurrentHashMap` (node entry ~32–48 byte + khóa tra cứu).
+            - Bộ nhớ cho $N$ tham chiếu tới Flyweight + wrapper `Context` (nếu phải bọc thêm object mới).
+            - Chi phí CPU tính `hashCode`/`equals` và trỏ gián tiếp (CPU cache miss) mỗi lần tra cứu.
+          - **Điểm hòa vốn:** Phải kiểm chứng bằng profiler/retained heap rằng $\text{SavedRAM} \gg \text{MapOverhead} + \text{ContextOverhead}$.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - N = 1.000.000 ký tự, K = 80 glyph, mỗi glyph kèm vector path ~2 KB -> tiết kiệm ~2 GB (Rất đáng dùng).
+          - N = 500 đối tượng, K = 450 khóa khác nhau, intrinsic chỉ có 2 số int (8 byte) -> Map tốn RAM hơn cả không dùng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đếm số lần gọi `new` giảm đi mà quên đo **retained heap thực tế**; với dữ liệu đuôi dài (*long-tail*) ít lặp lại, `HashMap` có thể làm tăng RAM và tăng độ trễ tra cứu.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Flyweight Factory, khóa tra cứu và hợp đồng giá trị"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của Flyweight Factory trong việc trả lại instance đã tồn tại thay vì khởi tạo đối tượng mới như thế nào?"
+        knowledge: "Cần hiểu cơ chế kiểm soát khởi tạo của Flyweight Factory: factory quản lý kho lưu trữ nội bộ (thường dạng map ánh xạ từ khóa sang Flyweight), kiểm tra khóa trước khi tạo mới để tái sử dụng instance sẵn có và ngăn client tự ý gọi constructor làm mất tác dụng chia sẻ."
+        answer: |
+          **1. Trả lời trực diện**
+          Flyweight Factory đóng vai trò người gác cổng quản lý kho lưu trữ nội bộ: khi nhận yêu cầu, nó tra cứu khóa trong kho trước, chỉ khởi tạo instance mới nếu chưa tồn tại và trả về tham chiếu dùng chung trong các lần sau.
+
+          **2. Cơ chế hoạt động của Factory**
+          - **Kho lưu trữ (Pool/Cache):** Giữ một bảng ánh xạ `Map<Key, Flyweight>` bên trong Factory.
+          - **Kiểm soát khởi tạo:** Constructor của lớp Flyweight thường đặt `package-private` hoặc `private` (hoặc tách module) để client không tự `new` trực tiếp mà buộc phải đi qua Factory.
+          - **Tra cứu hoặc tạo mới nguyên tử:** Ở môi trường đa luồng, dùng `ConcurrentHashMap.computeIfAbsent(...)` để bảo đảm không tạo thừa instance.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          final class GlyphFactory {
+              private final Map<GlyphKey, Glyph> pool = new ConcurrentHashMap<>();
+              public Glyph get(char ch, String font) {
+                  return pool.computeIfAbsent(new GlyphKey(ch, font), k -> new Glyph(k.ch(), k.font()));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Nếu để constructor của `Flyweight` là `public`, lập trình viên khác rất dễ gọi `new Glyph(...)` rải rác trong codebase làm mất hoàn toàn hiệu quả tiết kiệm bộ nhớ.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế giao diện factory để client yêu cầu Flyweight theo khóa ngữ nghĩa mà không biết cơ chế lưu trữ bên trong ra sao?"
+        knowledge: "Cần nắm nguyên tắc đóng gói và trừu tượng hóa API: factory cung cấp phương thức truy xuất nhận tham số nghiệp vụ hoặc value object biểu diễn intrinsic state, che giấu hoàn toàn cấu trúc map, thuật toán băm hay chính sách cache bên trong."
+        answer: |
+          **1. Trả lời trực diện**
+          API của Flyweight Factory chỉ nên nhận các **tham số ngữ nghĩa của miền** (hoặc Value Object đại diện cho *intrinsic state*), đồng thời che giấu hoàn toàn cấu trúc lưu trữ `Map`, cơ chế tạo khóa hay chính sách dọn cache bên trong.
+
+          **2. Nguyên tắc thiết kế giao diện Factory**
+          - **Ẩn cấu trúc lưu trữ (Information Hiding):** Không lộ `Map<Key, Flyweight>`, không bắt client tự ghép chuỗi khóa hay tự gọi `put`/`containsKey`.
+          - **Tham số giàu ngữ nghĩa:** Nhận trực tiếp các thuộc tính nghiệp vụ (`getTreeType(species, color, textureId)`) hoặc một `Spec` bất biến.
+          - **Dễ thay đổi chiến lược kho:** Khi đổi từ `HashMap` không giới hạn sang LRU Cache hay `WeakHashMap`, mã phía client không phải sửa một dòng nào.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public interface IconFactory {
+              IconFlyweight getIcon(String category, IconSize size); // Client không biết pool/LRU bên dưới
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thiết kế:* Đặt tên hàm kiểu `getFromHashMap(String compositeKey)` làm rò rỉ chi tiết cài đặt ra ngoài và ép mọi caller phải nhớ đúng quy ước format chuỗi khóa.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xây dựng khóa tra cứu từ nhiều thuộc tính của intrinsic state để tránh trả nhầm một Flyweight không tương đương như thế nào?"
+        knowledge: "Cần biết cách tổ hợp đầy đủ mọi thuộc tính cấu thành nên tính duy nhất của intrinsic state thành một khóa tổng hợp có cấu trúc rõ ràng, tránh ghép chuỗi lỏng lẻo gây đụng độ ký tự phân cách hoặc bỏ sót thuộc tính dẫn đến trả nhầm instance."
+        answer: |
+          **1. Trả lời trực diện**
+          Khóa tra cứu phải tổ hợp **đầy đủ tất cả thuộc tính cấu thành intrinsic state** vào một kiểu khóa có cấu trúc (như Java `record` hoặc composite key class), tuyệt đối tránh nối chuỗi thủ công kiểu `a + ":" + b` dễ gây đụng độ ký tự phân cách.
+
+          **2. Rủi ro thường gặp & Cách khắc phục**
+          - **Lỗi ghép chuỗi lỏng lẻo (Delimiter collision):** Ví dụ `("ab", "c")` và `("a", "bc")` ghép bằng `""` hoặc `("a:b", "c")` và `("a", "b:c")` ghép bằng `":"` sẽ cho ra cùng chuỗi `"a:b:c"` và trả nhầm Flyweight!
+          - **Lỗi bỏ sót trường phân biệt:** Quên đưa `fontWeight` hoặc `locale` vào khóa khiến chữ đậm và chữ thường dùng chung một Flyweight.
+          - **Giải pháp:** Dùng `record Key(String font, int size, boolean bold)` để so sánh từng thành phần tách biệt và có cấu trúc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nối chuỗi dễ đụng độ: ("a:b", "c") == ("a", "b:c") -> "a:b:c" (SAI)
+          // Khóa có cấu trúc:
+          private record FontKey(String family, int size, boolean bold) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo hiệu năng:* Khi tra cứu tần suất cực cao mà muốn tránh cấp phát `new FontKey(...)` liên tục (nếu bộ thông số nhỏ), có thể dùng bảng mảng nhiều chiều hoặc mã hóa bit (`long` bit-packed key) cho các trường có miền giá trị hữu hạn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xác định yêu cầu đối với equals và hashCode của khóa trong kho Flyweight để bảo đảm đối tượng được dùng chung đúng ra sao?"
+        knowledge: "Cần nắm chặt chẽ hợp đồng equals và hashCode trong Java: hai khóa tương đương về mặt giá trị phải trả về true ở equals và có cùng giá trị hashCode, tính toán nhất quán trên đúng tập trường intrinsic, đồng thời không phụ thuộc vào dữ liệu thay đổi sau khi đưa vào map."
+        answer: |
+          **1. Trả lời trực diện**
+          Khóa trong kho Flyweight phải tuân thủ nghiêm ngặt hợp đồng `equals` và `hashCode` trên **đúng tập trường intrinsic**: hai khóa bằng nhau theo giá trị (`k1.equals(k2)`) bắt buộc phải cho cùng `hashCode()`, và giá trị băm đó không được thay đổi sau khi đưa vào `Map`.
+
+          **2. Bốn yêu cầu cốt lõi đối với khóa trong kho Flyweight**
+          - **Tính nhất quán (Consistency):** `equals` và `hashCode` phải sử dụng **cùng một tập trường**; thiếu một trường trong `equals` gây trả nhầm Flyweight, thiếu trong `hashCode` làm sai bucket không tìm thấy instance cũ.
+          - **Đối xứng và bắc cầu:** Đúng chuẩn hợp đồng `Object.equals` (phản xạ, đối xứng, bắc cầu, nhất quán).
+          - **Xử lý mảng đúng cách:** Nếu khóa có trường mảng (như `byte[]` hoặc `int[]`), phải dùng `Arrays.equals` và `Arrays.hashCode` thay vì `Object.equals`/`hashCode` mặc định vốn so sánh địa chỉ.
+          - **Bất biến (Immutability):** Các trường tham gia `equals`/`hashCode` phải cố định để bucket không bị "thất lạc".
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          record TileKey(String biome, int variant) {} // Tự sinh equals/hashCode chuẩn trên cả 2 trường
+          // Nếu có mảng: Objects.equals/Arrays.equals và Arrays.hashCode(paletteBytes) bắt buộc phải viết tay!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hay hỏi trong Java:* Dùng Java `record` có trường `int[]` — mặc định `record` gọi `Object.equals` (so sánh `==` tham chiếu mảng) trên mảng chứ **không** gọi `Arrays.equals`, nên vẫn phải override `equals`/`hashCode` nếu khóa chứa mảng!
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xử lý trường hợp khóa là đối tượng mutable có thể bị sửa sau khi đưa vào map như thế nào?"
+        knowledge: "Cần hiểu hệ quả khi dùng khóa mutable trong HashMap (thay đổi hashCode làm mất khả năng tìm kiếm hoặc rò rỉ entry) và cách phòng tránh: thiết kế khóa bất biến hoàn toàn, thực hiện defensive copy cho trường mảng hoặc collection khi tạo khóa, hoặc không lộ đối tượng khóa ra ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối không để khóa bị đột biến sau khi đưa vào `Map` vì khi `hashCode` thay đổi, `Map` sẽ tìm sai bucket khiến khóa trở nên "tàng hình" (tạo trùng Flyweight mới và rò rỉ entry cũ không bao giờ xóa được); cách xử lý là biến khóa thành **bất biến hoàn toàn** và sao chép phòng thủ mọi thành phần mutable.
+
+          **2. Cơ chế lỗi & 3 biện pháp phòng ngừa**
+          - **Vì sao gãy `HashMap`:** Entry được đặt vào bucket dựa trên `hashCode` lúc `put`. Nếu khóa bị sửa đổi làm đổi `hashCode`, lời gọi `get(key)` hoặc `remove(key)` sau đó nhảy sang bucket khác nên trả về `null` dù entry vẫn kẹt trong `Map`.
+          - **Biện pháp 1 – Thiết kế khóa bất biến:** Dùng `final class` với mọi trường `private final`, không có setter.
+          - **Biện pháp 2 – Defensive copy khi tạo khóa:** Nếu tham số truyền vào là `List` hoặc `byte[]`, sao chép bằng `List.copyOf(...)` / `Arrays.copyOf(...)` trong constructor của khóa.
+          - **Biện pháp 3 – Đóng gói khóa nội bộ:** Factory nhận các trường nguyên thủy/giá trị rồi tự tạo khóa nội bộ, không bao giờ nhận hoặc trả trực tiếp tham chiếu khóa ra bên ngoài.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          final class SafeKey {
+              private final List<String> tags;
+              SafeKey(List<String> tags) { this.tags = List.copyOf(tags); } // Chặn caller sửa list nguồn
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Ngay cả khi bạn khai báo `private final List<String> tags`, nếu không dùng `List.copyOf` mà gán thẳng `this.tags = tags`, caller vẫn gọi được `externalList.add(...)` làm đổi `hashCode` của khóa trong `Map`!
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn record hoặc value object bất biến làm khóa tra cứu Flyweight trong Java dựa trên những lợi ích nào?"
+        knowledge: "Cần nắm ưu điểm của Java record và immutable value object: tự động sinh equals, hashCode và toString nhất quán trên mọi thành phần, khai báo trường final ngăn biến đổi ngoài ý muốn, giảm mã boilerplate và bảo đảm an toàn khi làm khóa trong kho tra cứu."
+        answer: |
+          **1. Trả lời trực diện**
+          Java `record` (hoặc immutable Value Object) là lựa chọn lý tưởng làm khóa Flyweight vì nó mặc định bất biến (`final` toàn bộ thành phần) và trình biên dịch tự động sinh `equals`, `hashCode`, `toString` đồng bộ trên tất cả các trường mà không cần viết boilerplate dễ sai sót.
+
+          **2. Các lợi ích cụ thể**
+          - **An toàn hợp đồng `equals`/`hashCode`:** Tự động bao phủ mọi thành phần khai báo; khi thêm một trường *intrinsic* mới vào `record`, `equals` và `hashCode` tự cập nhật theo, loại bỏ lỗi quên sửa `hashCode` viết tay.
+          - **Bất biến nông mặc định:** Mọi field trong `record` là `private final` và không có setter, giúp `hashCode` ổn định khi làm key trong `HashMap`/`ConcurrentHashMap`.
+          - **Súc tích, dễ kiểm toán:** Giảm hàng chục dòng code lặp và thể hiện rõ ý đồ khóa giá trị (*Value Object*).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Gọn nhẹ, bất biến, tự có equals/hashCode chuẩn:
+          private record StyleKey(String fontFamily, int fontSize, boolean italic, int rgbColor) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* `record` chỉ bất biến nông (*shallowly immutable*) — nếu một thành phần của `record` là `List` hoặc mảng `byte[]` mutable, vẫn phải dùng compact constructor gọi `List.copyOf(...)` và tự override `equals`/`hashCode` nếu có mảng.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt trùng lặp đối tượng theo địa chỉ bộ nhớ với sự tương đương về giá trị nội tại khi quyết định tái sử dụng ra sao?"
+        knowledge: "Cần phân biệt reference equality (==) với value equality (equals): quyết định tái sử dụng Flyweight phải dựa trên sự tương đương về giá trị của toàn bộ intrinsic state chứ không phải địa chỉ ô nhớ của đối tượng đầu vào, nhờ đó hai yêu cầu độc lập có cùng giá trị sẽ nhận lại cùng một tham chiếu."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc quyết định có tái sử dụng Flyweight hay không bắt buộc phải dựa trên **tương đương về giá trị (`equals`)** của toàn bộ *intrinsic state*, chứ không phải so sánh địa chỉ bộ nhớ (`==`), vì hai caller khác nhau thường tạo hai đối tượng tham số riêng biệt có nội dung giống hệt nhau.
+
+          **2. Phân biệt Reference Equality (`==`) vs Value Equality (`equals`)**
+          - **Reference Equality (`==`):** Chỉ kiểm tra hai biến có trỏ tới cùng một ô nhớ hay không. Nếu dùng `IdentityHashMap` (so bằng `==`) cho khóa đầu vào, hai lời gọi `get(new Key("Arial", 12))` và `get(new Key("Arial", 12))` sẽ bị coi là khác nhau và tạo 2 Flyweight trùng lặp!
+          - **Value Equality (`equals` + `hashCode`):** So sánh nội dung thực sự của khóa (`"Arial"` và `12`), giúp hai yêu cầu độc lập nhận về **cùng một instance Flyweight** (lúc đó bản thân Flyweight trả về lại có thể kiểm tra bằng `==` / `assertSame`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Glyph g1 = factory.get(new String("Inter"), 12);
+          Glyph g2 = factory.get(new String("Inter"), 12);
+          // Đầu vào khác địa chỉ (key1 != key2), nhưng equals() == true -> kết quả: g1 == g2 (cùng instance!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thêm:* Nếu bên trong khóa có sử dụng `String` hoặc wrapper `Integer`, luôn dùng `.equals(...)` (không dùng `==`) vì `new String(...)` hoặc số ngoài phạm vi `IntegerCache` (`-128..127`) sẽ có địa chỉ khác nhau dù giá trị bằng nhau.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Tính bất biến, Context và so sánh với cơ chế dùng chung khác"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế một lớp Flyweight bất biến để nhiều client đọc cùng instance mà không ảnh hưởng lẫn nhau như thế nào?"
+        knowledge: "Cần nắm các quy tắc thiết kế immutable class trong Java: khai báo lớp hoặc trường ở dạng final, không cung cấp setter, sao chép phòng thủ (defensive copy) hoặc dùng unmodifiable collection cho các tham chiếu nội bộ để trạng thái Flyweight cố định suốt vòng đời."
+        answer: |
+          **1. Trả lời trực diện**
+          Để nhiều client đọc đồng thời mà không ảnh hưởng lẫn nhau, lớp Flyweight phải được thiết kế **bất biến hoàn toàn (deeply immutable)**: dùng `final class`, mọi trường `private final`, không có setter, và sao chép phòng thủ mọi mảng hoặc collection truyền vào lẫn trả ra.
+
+          **2. Năm nguyên tắc thiết kế Flyweight bất biến trong Java**
+          - **Chặn kế thừa & gán lại:** Khai báo `public final class` (ngăn subclass đột biến) và toàn bộ field là `private final`.
+          - **Loại bỏ hoàn toàn setter/mutator:** Không cung cấp bất kỳ phương thức nào thay đổi trạng thái nội tại sau constructor.
+          - **Defensive copy đầu vào:** Sao chép mảng (`Arrays.copyOf`) và dùng `List.copyOf` / `Map.copyOf` cho collection truyền vào constructor.
+          - **Bảo vệ đầu ra:** Không trả trực tiếp tham chiếu mảng hay collection nội bộ qua getter; trả bản sao hoặc unmodifiable view.
+          - **An toàn công bố (Safe publication):** Khởi tạo xong hết các trường `final` trong constructor để JVM bảo đảm mọi thread thấy đúng trạng thái mà không cần khóa khi đọc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final class TextureFlyweight {
+              private final String name;
+              private final byte[] rawBytes;
+              TextureFlyweight(String name, byte[] rawBytes) {
+                  this.name = name;
+                  this.rawBytes = rawBytes.clone(); // Cô lập mảng bên ngoài
+              }
+              public byte[] copyBytes() { return rawBytes.clone(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chỉ thêm từ khóa `final` lên biến `private final List<String> styles;` **không** làm danh sách đó bất biến — người gọi vẫn có thể thêm/xóa phần tử nếu bạn không bọc bằng `List.copyOf(...)`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn giải thích vì sao đặt tọa độ hoặc trạng thái chọn hiện tại vào một Flyweight dùng chung có thể gây lỗi giữa các client?"
+        knowledge: "Cần hiểu hiện tượng nhiễm trạng thái chéo (shared mutable state bug): nếu đưa dữ liệu riêng biệt theo từng thực thể như tọa độ hay cờ selected vào Flyweight, mọi thao tác cập nhật từ một Context hoặc client sẽ vô tình ghi đè lên tất cả đối tượng khác đang dùng chung instance đó."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt tọa độ hay trạng thái chọn (`selected`) vào Flyweight dùng chung sẽ gây **nhiễm trạng thái chéo (shared mutable state bug)**: khi một client hoặc thực thể di chuyển hay đổi trạng thái chọn, toàn bộ các thực thể khác đang chia sẻ Flyweight đó đều bị dịch chuyển hoặc đổi trạng thái theo.
+
+          **2. Cơ chế phát sinh sự cố**
+          - **Một instance — nhiều chủ thể:** Trong kho Factory, hàng nghìn nút/ký tự cùng trỏ vào cùng một địa chỉ ô nhớ của Flyweight.
+          - **Đột biến lan truyền tức thì:** Bất kỳ thao tác `flyweight.setX(100)` hoặc `flyweight.setSelected(true)` nào đều ghi đè trực tiếp lên đối tượng duy nhất trên heap.
+          - **Race condition đa luồng:** Nếu nhiều luồng đọc/ghi tọa độ trên cùng Flyweight không đồng bộ, dữ liệu tọa độ `(x, y)` còn có thể bị rách (ví dụ `x` của cây A ghép với `y` của cây B).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sai: treeType.setX(10); -> Mọi cây thông trên bản đồ bỗng chồng khít tại x = 10!
+          // Đúng: treeType.draw(canvas, treeA.x, treeA.y); // Flyweight không lưu x, y
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo kiểm tra khi review code:* Hễ thấy bất kỳ setter hoặc trường không `final` nào trên lớp Flyweight dùng chung, đó gần như chắc chắn là dấu hiệu trộn nhầm *extrinsic state* vào Flyweight.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn truyền extrinsic state vào phương thức thao tác thay vì gắn vào biến thành viên của Flyweight như thế nào?"
+        knowledge: "Cần nắm kỹ thuật thiết kế phương thức phi trạng thái trên Flyweight: định nghĩa chữ ký hàm nhận các tham số extrinsic state (như tọa độ, ngữ cảnh vẽ, thời điểm) ngay tại thời điểm gọi để Flyweight tính toán hoặc kết xuất kết quả mà không lưu giữ các giá trị đó."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế các phương thức trên Flyweight ở dạng **phi trạng thái (stateless methods)** theo *extrinsic state*: nhận toàn bộ thông tin biến thiên theo ngữ cảnh qua **tham số phương thức** lúc gọi thay vì lưu chúng vào biến thành viên của đối tượng.
+
+          **2. Quy tắc thiết kế chữ ký phương thức**
+          - **Truyền thẳng dữ liệu ngữ cảnh:** Ví dụ `render(GraphicsCtx ctx, int x, int y, boolean selected)` hoặc `calculateFee(OrderContext order)`.
+          - **Không gán lại vào `this`:** Thân hàm chỉ đọc các trường `final` nội tại kết hợp với tham số truyền vào để thực thi hoặc trả về kết quả mới.
+          - **Gom nhóm tham số nếu quá dài:** Nếu có nhiều trường *extrinsic* đi cùng nhau (ví dụ `x, y, rotation, scale`), gom thành một Value Object gọn nhẹ như `DrawTransform` để chữ ký hàm sạch sẽ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final class IconFlyweight {
+              private final byte[] svgBytes; // Intrinsic
+              public void draw(Canvas canvas, int x, int y, boolean highlighted) {
+                  canvas.paint(svgBytes, x, y, highlighted); // Không lưu x, y, highlighted vào this!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Vì phương thức chỉ đọc trường `final` và biến cục bộ trên stack của mỗi luồng gọi, nó tự động đạt **thread-safe** hoàn toàn mà không cần `synchronized`.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn quyết định có nên lưu một phần extrinsic state tại đối tượng ngữ cảnh riêng hay truyền trực tiếp từng lần gọi theo tiêu chí nào?"
+        knowledge: "Cần cân nhắc giữa lưu ở Context và truyền trực tiếp theo tần suất sử dụng và chi phí bộ nhớ: nếu tập thực thể cần tồn tại lâu dài trong cấu trúc dữ liệu (như cây trên bản đồ) thì lưu tọa độ gọn nhẹ ở Context; nếu chỉ duyệt xử lý tuần tự hoặc suy diễn được từ vòng lặp ngoài thì truyền trực tiếp để tiết kiệm chi phí cấp phát Context."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta lưu *extrinsic state* trong đối tượng `Context` riêng khi mỗi thực thể cần tồn tại lâu dài như một đối tượng độc lập (có danh tính, vòng đời hoặc hành vi riêng), còn nếu *extrinsic state* có thể suy diễn từ vị trí vòng lặp hoặc chỉ dùng tức thời trong một lượt duyệt thì truyền trực tiếp lúc gọi để tiết kiệm thêm RAM cấp phát `Context`.
+
+          **2. Bảng tiêu chí lựa chọn**
+          | Tình huống | Lưu trong `Context` | Truyền trực tiếp lúc gọi |
+          |---|---|---|
+          | **Vòng đời thực thể** | Tồn tại lâu dài trong cảnh/danh sách (ví dụ `Tree` trên map) | Tạm thời, xử lý một lần theo luồng/vòng lặp |
+          | **Khả năng suy diễn** | Giá trị rời rạc, tùy ý (tọa độ `(x, y)` ngẫu nhiên, góc xoay) | Suy ra được từ vị trí lưu trữ (chỉ số hàng/cột `row, col` trong lưới) |
+          | **Áp lực bộ nhớ** | Chấp nhận ~16–32 byte cho mỗi `Context` wrapper | Cần tối ưu cực hạn, tránh cấp phát hàng triệu object `Context` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Truyền trực tiếp khi duyệt bảng/văn bản (không cần tạo hàng triệu Context):
+          for (int i = 0; i < chars.length; i++) glyphAt(i).draw(i * 10, lineY);
+          // Lưu ở Context khi quản lý các thực thể độc lập trên bản đồ:
+          List<Tree> forest = List.of(new Tree(12, 45, pineType), new Tree(88, 19, oakType));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy hiệu năng:* Trong một trình soạn thảo chứa 5 triệu ký tự, bọc mỗi ký tự vào một object `CharacterContext(int pos, Glyph g)` sẽ tốn thêm ~120 MB chỉ riêng object header của JVM — thay vào đó lưu `Glyph[]` + tính tọa độ khi render sẽ nhẹ hơn nhiều.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn thiết kế một lớp Context kết hợp tham chiếu Flyweight với vị trí riêng để client thấy một thực thể hoàn chỉnh như thế nào?"
+        knowledge: "Cần nắm vai trò cầu nối của lớp Context: giữ trường tham chiếu tới Flyweight bất biến cùng các trường extrinsic gọn nhẹ (như tọa độ x, y), rồi cung cấp API nghiệp vụ hoàn chỉnh cho client bằng cách chuyển tiếp lời gọi kèm extrinsic state của mình vào phương thức của Flyweight."
+        answer: |
+          **1. Trả lời trực diện**
+          Lớp `Context` đóng vai trò cầu nối đại diện cho một thực thể hoàn chỉnh trong mắt client: nó giữ phần *extrinsic state* gọn nhẹ của riêng mình cùng tham chiếu tới Flyweight bất biến, và ủy quyền mọi thao tác xử lý sang Flyweight bằng cách truyền kèm trạng thái riêng đó.
+
+          **2. Cấu trúc của lớp Context**
+          - **Thành phần dữ liệu:** Chứa các trường nhẹ riêng biệt (ví dụ `x`, `y`, `scale`) và một tham chiếu `private final Flyweight sharedType` lấy từ Factory.
+          - **Ủy quyền hành vi (Delegation):** Cung cấp các phương thức tự nhiên cho client (ví dụ `tree.draw(canvas)`) mà không bắt client phải nhớ truyền tọa độ thủ công mỗi lần gọi.
+          - **Tách biệt thay đổi:** Client có thể sửa vị trí trên một `Context` cụ thể (`tree.moveTo(nx, ny)`) mà hoàn toàn không chạm tới dữ liệu dùng chung trong Flyweight.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          final class TreeContext {
+              private int x, y;
+              private final TreeType flyweight; // Lấy từ TreeFactory
+              TreeContext(int x, int y, TreeType flyweight) { this.x = x; this.y = y; this.flyweight = flyweight; }
+              void moveTo(int nx, int ny) { this.x = nx; this.y = ny; }
+              void draw(Canvas canvas) { flyweight.draw(canvas, x, y); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thiết kế:* Nếu client cần xem `Context` và một đối tượng độc lập không chia sẻ qua cùng một hợp đồng, cả hai có thể cùng cài đặt một interface chung (ví dụ `MapObject`), giúp client sử dụng đồng nhất mà không cần biết bên dưới có dùng Flyweight hay không.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn chia sẻ một tập ảnh, font hoặc cấu hình chỉ đọc trong hàng nghìn thực thể dựa trên những ranh giới sở hữu nào?"
+        knowledge: "Cần xác định ranh giới sở hữu tài nguyên dùng chung: chỉ chia sẻ khi dữ liệu hoàn toàn chỉ đọc, có vòng đời độc lập với từng thực thể sử dụng và thuộc quyền quản lý tập trung của factory hoặc asset registry, tránh để từng client tự ý chỉnh sửa hoặc giải phóng dữ liệu gốc."
+        answer: |
+          **1. Trả lời trực diện**
+          Một tập ảnh, font hoặc cấu hình chỉ nên được chia sẻ qua Flyweight khi thỏa ba ranh giới sở hữu rõ ràng: **chỉ đọc hoàn toàn**, **vòng đời độc lập với từng thực thể tiêu thụ**, và **quyền quản lý/giải phóng thuộc tập trung về Factory/Registry**.
+
+          **2. Ba ranh giới sở hữu cần kiểm tra**
+          - **Quyền ghi (Write Ownership):** Không client đơn lẻ nào được phép sửa dữ liệu gốc hoặc đột biến mảng pixel/font bên trong Flyweight; nếu cần chỉnh sửa riêng, phải tạo phiên bản mới qua Factory.
+          - **Quyền giải phóng (Lifecycle Ownership):** Không thực thể `Context` đơn lẻ nào được phép gọi `dispose()` / `close()` lên ảnh hay font dùng chung khi riêng thực thể đó bị hủy (vì hàng nghìn thực thể khác vẫn đang đọc).
+          - **Tính phổ biến liên thực thể:** Tài nguyên thuộc quyền sở hữu của hệ thống/tenant dùng chung chứ không gắn với dữ liệu riêng tư hay phiên làm việc của một người dùng cá nhân.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // AssetRegistry giữ quyền sở hữu và close() khi tắt scene;
+          // 5.000 UILabel chỉ đọc FontFlyweight mà không bao giờ gọi font.dispose().
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Trả về đối tượng tài nguyên đồ họa (`BufferedImage` / `ByteBuffer`) trực tiếp cho client mà không bọc read-only khiến một đoạn code ở màn hình A vô tình gọi `flush()` hoặc vẽ đè lên buffer đang chia sẻ cho màn hình B.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt Flyweight với cache kết quả tính toán khi cả hai có thể dùng map để tái sử dụng dữ liệu ra sao?"
+        knowledge: "Cần phân biệt về mục tiêu và bản chất đối tượng lưu trữ: Flyweight là mẫu thiết kế cấu trúc nhằm chia sẻ phần trạng thái nội tại bất biến của các thực thể miền để giảm tiêu thụ RAM; cache kết quả hướng tới tối ưu thời gian tính toán (CPU) hoặc giảm I/O bằng cách lưu tạm đầu ra hàm theo tham số và có thể hết hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Dù cùng dùng `Map` để tra cứu và tái sử dụng, **Flyweight** là mẫu thiết kế cấu trúc nhằm **tiết kiệm RAM** bằng cách chia sẻ *intrinsic state* bất biến của các thực thể miền, còn **Cache kết quả (Memoization/Response Cache)** nhằm **giảm độ trễ CPU/I/O** bằng cách lưu tạm kết quả tính toán hoặc dữ liệu đọc từ DB/mạng kèm TTL hoặc chính sách hết hạn.
+
+          **2. Bảng so sánh Flyweight vs Result Cache**
+          | Tiêu chí | Flyweight | Result Cache (Memoization / Cache) |
+          |---|---|---|
+          | **Mục tiêu chính** | Giảm dung lượng bộ nhớ (RAM footprint) | Giảm thời gian tính toán (CPU) hoặc số lần gọi I/O |
+          | **Thứ được lưu** | Phần cấu trúc *intrinsic* bất biến của thực thể miền | Kết quả đầu ra của một phép tính hoặc truy vấn |
+          | **Ngữ nghĩa thời gian (TTL)** | Thường tồn tại suốt vòng đời cấu trúc dữ liệu/phiên | Thường có TTL/invalidation vì dữ liệu nguồn có thể cũ (*stale*) |
+          | **Hợp đồng bất biến** | Bắt buộc bất biến hoàn toàn ở phần chia sẻ | Dữ liệu cache có thể thay mới hoặc bị làm mất hiệu lực (*evict/refresh*) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Flyweight: tái sử dụng Glyph('A', "Inter", 12) để 1 triệu ký tự chỉ tốn 1 bản sao mesh font.
+          // Result Cache: lưu kết quả getExchangeRate("USD", "VND") trong 60 giây để tránh gọi API ngân hàng.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu hỏi follow-up:* Flyweight Factory vẫn có thể dùng kỹ thuật cache (như LRU) để giới hạn kích thước kho khi tập khóa quá lớn, nhưng bản chất thiết kế vẫn là tách *intrinsic/extrinsic state* của đối tượng miền chứ không phải chỉ lưu kết quả hàm.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn phân biệt object pooling cho đối tượng mutable với Flyweight bất biến về mục đích và bảo đảm chia sẻ ra sao?"
+        knowledge: "Cần phân biệt hai cơ chế tái sử dụng: Object Pool cho mượn tuần tự các đối tượng nặng có trạng thái thay đổi (như kết nối cơ sở dữ liệu) đòi hỏi trả lại và đặt lại trạng thái sau khi dùng để tránh dùng chung đồng thời; Flyweight chia sẻ đồng thời cùng một instance bất biến cho nhiều đối tượng mà không cần mượn-trả."
+        answer: |
+          **1. Trả lời trực diện**
+          **Flyweight** cho phép nhiều thực thể/luồng **chia sẻ đồng thời** cùng một instance bất biến mà không cần mượn-trả, còn **Object Pool** cho **mượn độc quyền rồi trả lại** các đối tượng nặng có trạng thái thay đổi (*mutable*, như kết nối DB hoặc thread) để tái sử dụng tuần tự mà không tốn chi phí khởi tạo lại.
+
+          **2. Bảng so sánh Flyweight vs Object Pool**
+          | Tiêu chí | Flyweight | Object Pool |
+          |---|---|---|
+          | **Tính chất đối tượng** | **Bất biến** (chia sẻ trạng thái nội tại) | **Khả biến / có tài nguyên** (Connection, Socket, ByteBuffer) |
+          | **Cách sử dụng đồng thời** | Nhiều client đọc **cùng lúc** trên 1 instance | Tại một thời điểm chỉ **1 client mượn** instance đó |
+          | **Vòng đời quản lý** | Lấy từ Factory, không cần trả lại (`release`) | Phải `borrow()` → dùng xong bắt buộc `reset()` & `returnToPool()` |
+          | **Nguy cơ nếu dùng sai** | Đưa nhầm trạng thái riêng vào Flyweight gây nhiễu chéo | Quên trả về pool gây cạn kiệt pool (*pool exhaustion*) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Flyweight: 10.000 quân cờ trắng dùng chung đồng thời 1 PieceModel("Pawn", "White").
+          // Object Pool: HikariCP cấp Connection cho Thread A mượn độc quyền, dùng xong phải close() để trả về pool.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nhầm lẫn cho rằng Flyweight cần có hàm `release()` trả về Factory — nếu đối tượng phải mượn độc quyền và `reset()` trước khi người khác dùng thì đó là **Object Pool**, không phải Flyweight.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Quản lý kho đối tượng, dọn dẹp bộ nhớ, phạm vi chia sẻ và cập nhật"
+    questions:
+      - index: 0
+        question: "Bạn nhận diện nguy cơ kho Flyweight giữ tham chiếu đến tất cả đối tượng từng được tạo và làm tăng bộ nhớ không giới hạn ra sao?"
+        knowledge: "Cần nhận diện rủi ro rò rỉ bộ nhớ logic (unbounded cache retention): khi kho map giữ strong reference vĩnh viễn tới mọi Flyweight đã tạo với tập khóa động lớn theo thời gian, Garbage Collector không thể thu hồi các instance không còn sử dụng khiến heap tăng liên tục."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu kho Flyweight dùng `Map` thông thường giữ **strong reference** vô thời hạn cho tập khóa tăng liên tục theo thời gian, Garbage Collector sẽ không bao giờ thu hồi được các Flyweight đã hết dùng, gây **rò rỉ bộ nhớ logic (unbounded cache retention)** và dẫn tới `OutOfMemoryError`.
+
+          **2. Dấu hiệu nhận diện & Nguyên nhân gốc rễ**
+          - **Kho tăng đơn điệu (monotonically growing):** Kích thước `pool.size()` chỉ tăng chứ không giảm ngay cả khi các phiên làm việc hoặc màn hình cũ đã đóng.
+          - **Strong reference ghìm đối tượng:** Dù mọi `Context` trỏ tới Flyweight `F` đã bị hủy, tham chiếu trong `Factory.pool` vẫn giữ `F` sống mãi trong vùng Old Generation của JVM.
+          - **Khóa động sinh theo thời gian:** Ví dụ khóa chứa chuỗi truy vấn tìm kiếm của người dùng hoặc ảnh xem trước theo ngày.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nguy cơ: Mỗi ngày có 50.000 mã sản phẩm/ảnh mới đi qua -> Map giữ tất cả vĩnh viễn!
+          private final Map<String, ImageFlyweight> unboundedPool = new ConcurrentHashMap<>();
+          // Theo dõi bằng metric: factory.poolSize() tăng đều qua nhiều ngày dù activeContexts giảm về 0.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Flyweight Factory không tự động biết khi nào `Context` ngừng sử dụng Flyweight nếu bạn chỉ dùng `ConcurrentHashMap` thuần; phải xác định ngay từ đầu xem tập khóa có hữu hạn (như bảng chữ cái) hay vô hạn động để chọn chính sách eviction phù hợp.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn kho không giới hạn, LRU có giới hạn hay tham chiếu yếu dựa trên cách phân bố và thời gian sử dụng khóa như thế nào?"
+        knowledge: "Cần nắm tiêu chí chọn chiến lược lưu trữ kho: dùng kho không giới hạn khi tập khóa hữu hạn và cố định (như ký tự hay bộ biểu tượng chuẩn); dùng LRU có giới hạn khi khóa lớn nhưng có tính cục bộ theo thời gian; dùng tham chiếu yếu khi muốn tự giải phóng các Flyweight không còn Context nào giữ."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chọn chiến lược lưu trữ kho phụ thuộc vào **kích thước tập khóa** và **tính cục bộ theo thời gian (temporal locality)**: khóa hữu hạn cố định dùng kho không giới hạn, khóa lớn có tập nóng (*hot set*) dùng **LRU có giới hạn**, còn trường hợp muốn gắn vòng đời Flyweight theo `Context` đang sống dùng **WeakReference**.
+
+          **2. Bảng so sánh 3 chiến lược kho Flyweight**
+          | Chiến lược | Khi nào chọn | Ưu điểm | Nhược điểm |
+          |---|---|---|---|
+          | **Unbounded Map** | Tập khóa nhỏ, cố định (ASCII, icon hệ thống, quân cờ) | Không tốn chi phí eviction, hit rate ~100% | `OOM` nếu khóa sinh động không kiểm soát |
+          | **Bounded LRU** | Tập khóa lớn nhưng chỉ 10–20% khóa nóng dùng lặp lại | Trần RAM cố định, giữ lại khóa hay dùng | Mất nhẹ chi phí ghi nhận thứ tự truy cập / đồng bộ |
+          | **WeakReference** | Khóa nhiều, vòng đời gắn chặt các `Context` đang mở | Tự giải phóng khi không còn `Context` nào trỏ tới | Dễ bị GC dọn quá sớm nếu `Context` tạm thời chưa giữ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Bounded LRU (ví dụ Caffeine / LinkedHashMap bọc sync với maxEntries = 2000)
+          // Weak pool: Map<Key, WeakReference<Flyweight>> + ReferenceQueue dọn entry chết
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chọn `WeakHashMap<Key, Flyweight>` nhưng nghĩ nó tự xóa khi `Flyweight` không còn được dùng — thực tế `WeakHashMap` giữ **weak reference tới Key**, chứ **strong reference tới Value**; nếu Key lại được tham chiếu ở đâu đó hoặc Value giữ tham chiếu ngược tới Key, entry vẫn bị rò rỉ!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn đánh giá việc sử dụng WeakReference cho Flyweight ảnh hưởng đến khả năng tái sử dụng và chi phí tạo lại đối tượng ra sao?"
+        knowledge: "Cần hiểu cơ chế thu hồi của WeakReference trong JVM (ví dụ WeakHashMap hoặc map bọc WeakReference): nếu không còn strong reference nào từ Context đang giữ Flyweight, GC có thể dọn ngay ở kỳ thu gom kế tiếp khiến tỷ lệ trúng kho giảm và phát sinh chi phí khởi tạo lại cho khóa vừa dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng `WeakReference` cho giá trị Flyweight giúp tự động thu hồi bộ nhớ khi không còn `Context` nào giữ tham chiếu sống, nhưng đánh đổi bằng việc GC có thể dọn instance ngay ở chu kỳ thu gom kế tiếp, làm **giảm tỷ lệ hit kho** và **tăng chi phí tạo lại (churn)** với các khóa vừa dùng xong lại cần tiếp.
+
+          **2. Cơ chế tác động lên tái sử dụng và CPU**
+          - **Thu hồi quá hung hăng (Aggressive Reclamation):** Trong các lượt xử lý nối tiếp (ví dụ đóng trang A rồi ngay lập tức mở trang B dùng cùng font), nếu `Context` trang A vừa mất strong reference và minor GC chạy qua, `WeakReference` bị xóa sạch → trang B phải tốn CPU/I/O nạp lại từ đầu.
+          - **Chi phí `ReferenceQueue`:** Ngay cả khi `Flyweight` bị GC thu hồi, vỏ `Entry` trong `Map` vẫn nằm lại đến khi có tác vụ quét `ReferenceQueue` để xóa khóa rác.
+          - **So với `SoftReference` / LRU:** Trong JVM, `WeakReference` bị dọn ngay khi mất strong reference, còn bounded LRU giữ ổn định các phần tử nóng bất chấp các đợt minor GC.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          WeakReference<Glyph> ref = pool.get(key);
+          Glyph g = (ref != null) ? ref.get() : null;
+          if (g == null) { g = loadExpensiveGlyph(key); pool.put(key, new WeakReference<>(g)); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Chỉ dùng `WeakReference` cho Flyweight khi bản thân `Context` giữ strong reference lâu dài (như AST node hoặc cây DOM đang mở), còn với request ngắn hạn thì **bounded LRU** cho tỷ lệ hit ổn định hơn nhiều.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế chính sách dọn dẹp kho đối tượng sao cho Flyweight đang được sử dụng không bị thay đổi hoặc đóng tài nguyên bất ngờ như thế nào?"
+        knowledge: "Cần phân biệt việc xóa entry khỏi map tra cứu với việc phá hủy đối tượng: loại bỏ khóa khỏi kho chỉ ngăn tra cứu mới trả về entry cũ còn các Context đang giữ tham chiếu vẫn đọc an toàn nếu đối tượng bất biến; không được hủy hoặc đóng tài nguyên nội bộ khi vẫn còn tham chiếu sống đang dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Chính sách dọn dẹp (eviction) chỉ nên **gỡ bỏ ánh xạ khỏi bảng tra cứu `Map`** để nhường chỗ cho entry mới hoặc cho GC thu hồi sau này, tuyệt đối **không** sửa đổi, làm rỗng hay gọi `close()`/`dispose()` lên Flyweight khi vẫn còn `Context` giữ tham chiếu sống tới nó.
+
+          **2. Nguyên tắc thiết kế Eviction an toàn**
+          - **Tách *Evict khỏi Map* với *Destroy tài nguyên*:** Khi LRU đẩy một `Glyph` ra khỏi `Map`, các `Context` đã nhận tham chiếu `Glyph` từ trước vẫn đọc an toàn nếu `Glyph` thuần túy nằm trên heap Java và bất biến.
+          - **Đối với tài nguyên ngoài heap (Native buffer / GPU texture):** Nếu buộc phải giải phóng chủ động khi evict, cần dùng **Reference Counting** hoặc hàng đợi thu hồi trễ (*deferred disposal*) để chỉ giải phóng khi số tham chiếu đang dùng về `0`.
+          - **Chấp nhận mất *canonicalization* tạm thời:** Nếu khóa vừa bị evict được yêu cầu lại khi bản cũ vẫn còn ở một `Context` cũ, Factory sẽ tạo bản mới tương đương giá trị (`equals` đúng, chỉ khác địa chỉ `==`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đúng: LRU chỉ gọi map.remove(oldestKey) -> các Context cũ giữ strong ref tới Flyweight vẫn đọc bình thường.
+          // Sai: onEvict(key, flyweight) -> flyweight.releaseBuffer(); -> Context cũ đọc trúng buffer đã đóng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi dùng kho có eviction (như LRU), không được cam kết tính duy nhất địa chỉ `==` vĩnh viễn xuyên suốt thời gian chạy dài, mà phải khẳng định tính tương đương giá trị (`equals`).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn xử lý khóa ít lặp lại trong dữ liệu đầu vào để tránh chi phí map lớn hơn lượng bộ nhớ tiết kiệm được ra sao?"
+        knowledge: "Cần nhận diện bài toán dữ liệu phân mảnh (long-tail keys): khi phần lớn khóa chỉ xuất hiện một lần, chi phí entry map, khóa và đồng bộ hóa sẽ vượt trội; giải pháp là chỉ lưu kho cho các nhóm khóa phổ biến có tần suất cao, dùng bộ lọc ngưỡng hoặc bỏ qua lưu kho với khóa đơn lẻ."
+        answer: |
+          **1. Trả lời trực diện**
+          Với dữ liệu phân mảnh có nhiều khóa chỉ xuất hiện 1 lần (*long-tail keys*), việc đưa tất cả vào kho Flyweight khiến chi phí cấp phát `Map.Entry`, khóa và tra cứu lớn hơn bộ nhớ tiết kiệm được; giải pháp là **chỉ đưa vào kho các khóa đạt ngưỡng tần suất** (hoặc nhóm giá trị chuẩn biết trước) và tạo trực tiếp đối tượng không lưu kho cho các khóa hiếm.
+
+          **2. Ba kỹ thuật xử lý khóa ít lặp lại**
+          - **Pre-warm / Whitelist tập phổ biến:** Chỉ giữ kho cho nhóm giá trị hay dùng (ví dụ 200 font/icon chuẩn); các biến thể tùy chỉnh hiếm gặp trả về instance mới trực tiếp không đưa vào `Map`.
+          - **Admission Filter (bộ lọc ngưỡng tần suất):** Kết hợp cấu trúc đếm gọn nhẹ (như Count-Min Sketch / TinyLFU trong Caffeine) để chỉ giữ lại trong kho khi khóa xuất hiện từ lần thứ 2 trở lên (*2-hit admission*).
+          - **Giới hạn kích thước trần (Bounded Cache):** Tránh để hàng triệu khóa dùng 1 lần đẩy các khóa nóng ra khỏi kho (*cache pollution*).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public StyleFlyweight getStyle(StyleKey key) {
+              if (!isStandardCatalogStyle(key)) {
+                  return new StyleFlyweight(key); // Khóa hiếm/tùy biến: không nhét vào pool tránh phình Map!
+              }
+              return pool.computeIfAbsent(key, StyleFlyweight::new);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Luôn đo **tỷ lệ hit kho (cache hit ratio)** ở môi trường thực; nếu hit ratio dưới ~20–30%, đưa mọi khóa vào kho Flyweight gần như chắc chắn gây phản tác dụng về RAM lẫn CPU.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn phân tích trade-off giữa một factory tập trung và nhiều factory theo vùng dữ liệu hoặc phiên làm việc như thế nào?"
+        knowledge: "Cần cân nhắc giữa tỷ lệ tái sử dụng và chi phí quản lý vòng đời: factory tập trung tối đa hóa chia sẻ toàn ứng dụng nhưng dễ gây tranh chấp khóa, phình kho và khó dọn dẹp; factory theo phiên hoặc vùng dữ liệu tự giải phóng toàn bộ kho khi kết thúc tác vụ và cô lập tốt hơn nhưng chấp nhận trùng lặp giữa các vùng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Factory tập trung** tối đa hóa tỷ lệ chia sẻ RAM trên toàn ứng dụng nhưng dễ phình kho, tranh chấp khóa đa luồng và khó dọn dẹp; ngược lại **Factory theo phiên/vùng dữ liệu** chấp nhận trùng lặp giữa các phiên nhưng cô lập tốt, không cần đồng bộ nặng và tự giải phóng toàn bộ bộ nhớ ngay khi phiên kết thúc.
+
+          **2. Bảng so sánh Factory Tập trung vs Factory Theo phiên/Vùng**
+          | Tiêu chí | Factory Tập trung (Global) | Factory Theo phiên / Vùng (Scoped) |
+          |---|---|---|
+          | **Tỷ lệ tái sử dụng** | Cao nhất (chia sẻ xuyên suốt toàn ứng dụng) | Thấp hơn (chỉ chia sẻ trong nội bộ 1 phiên/tác vụ) |
+          | **Giải phóng bộ nhớ** | Khó (phải dùng LRU/WeakRef), dễ rò rỉ lâu dài | Cực kỳ sạch: GC thu hồi cả Factory khi kết thúc phiên |
+          | **Đồng thời (Concurrency)** | Cần `ConcurrentHashMap` / khóa phân mảnh | Thường chạy trên 1 luồng/request → dùng `HashMap` không khóa |
+          | **Cô lập bảo mật/tenant** | Cần gắn thêm phạm vi vào khóa | Tự nhiên cô lập theo từng phiên/tenant |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Theo phiên xuất báo cáo lớn: tạo 1 local Factory cho job -> xong job, Factory + Map biến mất sạch theo GC
+          try (var jobScope = new ReportRenderScope()) {
+              var factory = jobScope.localStyleFactory();
+              /* render 100.000 ô Excel cùng 15 style */
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo phỏng vấn:* Mô hình **lai hai tầng** rất hiệu quả: 1 Global Factory bất biến cho tài sản chuẩn hệ thống (font/icon mặc định) kết hợp với Scoped Factory cục bộ cho dữ liệu riêng của từng phiên xử lý lô.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn xác định trường hợp nào hai tenant không nên dùng chung Flyweight dù intrinsic state có vẻ giống nhau?"
+        knowledge: "Cần nắm yêu cầu cô lập đa khách thuê (multi-tenancy isolation): không dùng chung giữa các tenant nếu dữ liệu chứa cấu hình riêng, chịu ràng buộc bảo mật hoặc tuân thủ tách biệt dữ liệu, có khả năng tùy biến độc lập theo tenant hoặc cần thống kê và thu hồi bộ nhớ riêng từng tenant."
+        answer: |
+          **1. Trả lời trực diện**
+          Hai tenant không nên dùng chung Flyweight khi đối tượng chứa cấu hình/tài nguyên riêng có thể tùy biến độc lập, chịu ràng buộc cô lập bảo mật (compliance/PII), hoặc khi hệ thống cần tính phí, giới hạn dung lượng và thu hồi bộ nhớ tách biệt theo từng tenant.
+
+          **2. Bốn trường hợp cần tách biệt giữa các tenant**
+          - **Ràng buộc bảo mật & tuân thủ (Security/Compliance):** Dù hai tenant dùng cùng logo tên `"logo.png"`, quy định cô lập dữ liệu cấm trộn tài sản giữa các khách thuê.
+          - **Tùy biến độc lập về sau:** Nếu Tenant A có thể nâng cấp hoặc thay mẫu `"StandardInvoice"` riêng mà không được ảnh hưởng Tenant B, tuyệt đối không dùng chung instance.
+          - **Hạn mức tài nguyên & Chargeback:** Cần theo dõi hoặc giới hạn RAM cache riêng cho từng tenant (tránh một tenant spam khóa làm đẩy Flyweight của tenant khác khỏi LRU).
+          - **Vòng đời tách rời:** Khi xóa hoặc vô hiệu hóa Tenant A, hệ thống cần thu hồi toàn bộ Flyweight thuộc về Tenant A ngay lập tức.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đưa tenantId vào khóa hoặc dùng Map<TenantId, FlyweightFactory>:
+          record TenantAssetKey(String tenantId, String assetCode, int version) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Chia sẻ chung 1 LRU Cache không phân vùng theo tenant tạo ra lỗ hổng *noisy neighbor* (tenant này tạo rác làm mất hit rate của tenant khác) và thậm chí rủi ro tấn công kênh kề (*timing side-channel*).
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn thiết kế cách ngăn dữ liệu nhạy cảm của một người dùng bị đưa nhầm vào intrinsic state dùng chung như thế nào?"
+        knowledge: "Cần thiết lập ranh giới bảo mật dữ liệu trong mô hình Flyweight: tách biệt rõ dữ liệu định danh, token và thông tin cá nhân (PII) vào extrinsic state hoặc Context, thực hiện kiểm tra kiểu và ràng buộc đầu vào tại factory để dữ liệu người dùng không đi vào khóa chia sẻ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn dữ liệu nhạy cảm của một người dùng lọt vào *intrinsic state* dùng chung, ta phải **tách ranh giới kiểu dữ liệu** (không chứa PII, token hay `userId` trong lớp Flyweight hoặc khóa Factory) và **kiểm tra nghiêm ngặt đầu vào tại Factory**.
+
+          **2. Ba chốt chặn ngăn rò rỉ dữ liệu nhạy cảm**
+          - **Thiết kế schema khóa khép kín (Type-safe Key):** Lớp khóa của Factory chỉ nhận các trường danh mục hệ thống cố định (ví dụ `enum TemplateType`, `Locale`), không nhận map thuộc tính tự do hay chuỗi tùy ý chứa dữ liệu người dùng.
+          - **Đẩy toàn bộ ngữ cảnh cá nhân ra *Extrinsic State*:** `userId`, `authToken`, `email`, `sessionId` luôn nằm ở `Context` hoặc truyền qua tham số lúc gọi hàm, không bao giờ nằm trong Flyweight.
+          - **Rà soát trong Factory & Code Review:** Cấm truyền thông tin định danh cá nhân vào constructor của Flyweight hoặc vào `toString()` / metric key của kho dùng chung.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Flyweight chỉ biết template & locale; thông tin người dùng truyền ngoài khi render:
+          reportTemplate.render(ReportContext.forUser(currentUserId, maskedToken));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy bảo mật:* Vô tình đưa `userSession` hoặc `dbConnection` vào một Flyweight vì thấy người dùng gọi liên tiếp nhiều lần trong cùng một trang — chỉ cần một request của người dùng khác tra trúng cùng khóa là xảy ra lỗ hổng rò rỉ dữ liệu liên người dùng.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn quyết định có đưa tham số ngôn ngữ, phiên bản hoặc cấu hình môi trường vào khóa Flyweight để tránh dùng nhầm biến thể ra sao?"
+        knowledge: "Cần nắm nguyên tắc đầy đủ ngữ cảnh định danh của khóa: bất kỳ yếu tố nào làm thay đổi nội dung hoặc hành vi biểu diễn của Flyweight (như locale, theme, version schema, độ phân giải) đều là phần mở rộng của intrinsic state và bắt buộc phải đưa vào khóa hoặc tách factory riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Bất kỳ tham số nào (như `locale`, `theme`, `schemaVersion` hay `dpi`) làm thay đổi nội dung hoặc hành vi của Flyweight đều **thuộc về bản sắc *intrinsic***, nên bắt buộc phải đưa vào khóa tra cứu (hoặc tách thành Factory riêng theo biến thể) để tránh trả nhầm phiên bản.
+
+          **2. Nguyên tắc nhận diện thuộc tính khóa**
+          - **Kiểm tra tính tương đương đầu ra:** Nếu hai đối tượng có cùng `iconName` nhưng khác `theme` (`"dark"` vs `"light"`) hoặc khác `locale` (`"vi"` vs `"en"`) mà cho hình ảnh/chuỗi khác nhau, thì `theme` và `locale` là một phần của khóa Flyweight.
+          - **Hai cách tổ chức:**
+            - *Gộp vào composite key:* `record LabelKey(String code, Locale locale, Theme theme)` khi các biến thể cùng dùng một kho chung.
+            - *Tách Factory theo ngữ cảnh:* Mỗi cặp `(Locale, Theme)` giữ một `Factory` riêng để khóa bên trong chỉ còn `code` gọn nhẹ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thiếu locale trong khóa -> user tiếng Việt nhận nhầm nhãn tiếng Anh đã cache trước!
+          record MessageFlyweightKey(String messageCode, Locale locale, int schemaVersion) {}
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi triển khai đa ngôn ngữ hoặc dark/light mode, quên đưa `locale`/`theme` vào khóa tạo ra lỗi "ai vào trước thắng" (người dùng đầu tiên mở app ngôn ngữ nào thì toàn bộ người dùng sau nhận ngôn ngữ đó!).
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xử lý nhu cầu cập nhật một thuộc tính nội tại đang được nhiều đối tượng chia sẻ mà không làm thay đổi các đối tượng cũ như thế nào?"
+        knowledge: "Cần vận dụng cơ chế copy-on-write trên đối tượng bất biến: giữ nguyên Flyweight cũ cho các thực thể không thay đổi, đồng thời yêu cầu factory cấp phát hoặc lấy ra một Flyweight mới ứng với tổ hợp intrinsic state sau cập nhật rồi gán lại tham chiếu ở Context cần sửa."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Flyweight phải bất biến, khi một thực thể cần đổi một thuộc tính nội tại (như đổi màu hoặc đổi font), ta áp dụng **Copy-on-Write / Re-bind**: giữ nguyên Flyweight cũ cho các thực thể khác, yêu cầu Factory cấp Flyweight ứng với tổ hợp thuộc tính mới, rồi **gán lại tham chiếu** trên riêng `Context` đó.
+
+          **2. Quy trình 3 bước cập nhật an toàn**
+          - **Bước 1:** Không gọi setter trên Flyweight hiện tại (Flyweight không có setter).
+          - **Bước 2:** Tính tổ hợp *intrinsic state* mới (ví dụ tạo `newKey = oldKey.withColor("RED")`) và gọi `factory.get(newKey)` để lấy/tái sử dụng Flyweight mới.
+          - **Bước 3:** Cập nhật biến tham chiếu `this.flyweight = newFlyweight` bên trong riêng `Context` cần đổi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          void changeFontSize(int newSize) {
+              // Không sửa glyph cũ; lấy glyph mới từ factory và trỏ lại ở Context này
+              this.glyph = factory.get(glyph.symbol(), glyph.font(), newSize);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lợi ích kép:* Tất cả các `Context` khác giữ nguyên trạng thái cũ không hề bị ảnh hưởng, đồng thời nếu có `Context` khác cũng vừa đổi sang đúng tổ hợp mới đó, nó lại tự động chia sẻ chung Flyweight mới từ Factory.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn lựa chọn tạo Flyweight phiên bản mới thay vì sửa tại chỗ một instance bất biến trong trường hợp nào?"
+        knowledge: "Cần nắm nguyên lý bảo toàn tính bất biến và nhất quán: luôn tạo hoặc tra cứu phiên bản Flyweight mới thay vì đột biến tại chỗ bất cứ khi nào thuộc tính mới làm thay đổi định nghĩa thực thể, có các client khác cần giữ trạng thái cũ hoặc hệ thống chạy đa luồng không khóa khi đọc."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta luôn phải tạo hoặc tra cứu một Flyweight phiên bản mới thay vì sửa tại chỗ bất cứ khi nào sự thay đổi làm biến đổi định nghĩa của khóa, có các thực thể/lịch sử Undo cần giữ trạng thái cũ, hoặc hệ thống đang đọc đồng thời không khóa từ nhiều luồng.
+
+          **2. Các tình huống bắt buộc tạo Flyweight mới**
+          - **Bảo vệ tham chiếu đang chia sẻ:** Các `Context` khác vẫn mang ý nghĩa cũ (ví dụ chỉ 1 cây đổi sang màu lá mùa thu, 999 cây còn lại vẫn giữ màu xanh).
+          - **Hỗ trợ đọc lock-free đa luồng:** Nếu sửa tại chỗ, mọi luồng đọc đều phải đồng bộ khóa hoặc chịu nguy cơ đọc dữ liệu nửa cũ nửa mới (*torn read*).
+          - **Đảm bảo tính nhất quán với khóa kho:** Nếu một thuộc tính thuộc khóa tra cứu bị sửa tại chỗ mà không đổi vị trí trong `Map`, kho Factory sẽ mất đồng bộ giữa khóa và giá trị thực.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nâng cấp cấu hình biểu tượng lên v2: giữ bản v1 cho tài liệu cũ, đăng ký thêm key (iconId, "v2")
+          IconFlyweight v2 = iconFactory.get(new IconKey("save", 2));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Điểm chốt:* Thực chất với chuẩn thiết kế Flyweight đúng nghĩa, **không có trường hợp nào** được phép đột biến tại chỗ phần *intrinsic state* — mọi cập nhật đều đi qua phiên bản/instance mới.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Đồng thời, Thread-Safety và quản lý vòng đời tài nguyên chia sẻ"
+    questions:
+      - index: 0
+        question: "Bạn kiểm soát tính nhất quán của kho khi hai luồng đồng thời yêu cầu cùng một khóa nhưng chưa có Flyweight như thế nào?"
+        knowledge: "Cần nắm nguyên tắc đồng bộ hóa thao tác check-then-act: tránh mẫu kiểm tra get rồi put rời rạc trên map thường gây tạo trùng hoặc mất nhất quán; thay vào đó sử dụng cấu trúc dữ liệu thread-safe và thao tác nguyên tử để bảo đảm việc tạo và lưu trữ diễn ra nhất quán."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai luồng đồng thời yêu cầu cùng một khóa chưa tồn tại, mẫu `if (map.get(k) == null) map.put(k, new ...)` sẽ bị **race condition (check-then-act)** dẫn đến tạo trùng hoặc làm hỏng trạng thái `HashMap`; ta phải dùng `ConcurrentHashMap` kết hợp thao tác nguyên tử như `computeIfAbsent` (hoặc `putIfAbsent` với Flyweight bất biến nhẹ).
+
+          **2. Cơ chế đồng bộ hóa an toàn**
+          - **Tránh `HashMap` không đồng bộ:** `HashMap` thông thường có thể bị mất dữ liệu hoặc hỏng cấu trúc cây/danh sách liên kết nội bộ khi nhiều luồng vừa đọc vừa `put`.
+          - **Khắc phục Check-Then-Act nguyên tử:** Dùng `ConcurrentHashMap.computeIfAbsent(key, k -> create(k))` để đảm bảo với cùng một khóa `k`, hàm tạo chỉ chạy đúng 1 lần và cả hai luồng nhận cùng một tham chiếu.
+          - **Hoặc `putIfAbsent` cho khởi tạo nhẹ:** Nếu chi phí tạo thừa hiếm gặp chấp nhận được, tạo sẵn instance rồi gọi `existing = pool.putIfAbsent(key, candidate); return existing != null ? existing : candidate;` để giữ tham chiếu trả về thống nhất.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          private final ConcurrentMap<StyleKey, Style> pool = new ConcurrentHashMap<>();
+          public Style get(StyleKey key) {
+              return pool.computeIfAbsent(key, Style::new); // Nguyên tử, không tạo 2 lần cho cùng key
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đặt `if (!pool.containsKey(key)) pool.put(key, ...)` trên `ConcurrentHashMap` **vẫn bị race condition** vì giữa `containsKey` và `put` không có khóa chung — từng hàm riêng lẻ thread-safe không đồng nghĩa tổ hợp hai hàm cũng thread-safe!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn dùng computeIfAbsent trong ConcurrentHashMap và cân nhắc những giới hạn nào về hàm khởi tạo cũng như tác dụng phụ?"
+        knowledge: "Cần hiểu đặc điểm hoạt động của ConcurrentHashMap.computeIfAbsent: hàm khởi tạo chạy trong khi giữ khóa bucket nên phải ngắn gọn, không đệ quy cập nhật lại chính map đó (tránh deadlock hoặc lỗi trạng thái) và không phụ thuộc tác dụng phụ dễ gây nghẽn các luồng khác truy cập cùng bucket."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta dùng `ConcurrentHashMap.computeIfAbsent` để bảo đảm nguyên tử khi tạo Flyweight mới, nhưng hàm ánh xạ (`mappingFunction`) truyền vào phải **nhanh, thuần túy không tác dụng phụ và tuyệt đối không gọi đệ quy sửa lại chính `ConcurrentHashMap` đó**, vì nó thực thi trong lúc đang giữ khóa trên bucket.
+
+          **2. Các giới hạn quan trọng của `computeIfAbsent`**
+          - **Khóa mức bucket (Bin Locking):** Trong khi hàm tạo đang chạy cho khóa `K1`, mọi luồng khác cố ghi (hoặc thậm chí tra cứu/ghi trùng hash bucket) vào cùng bucket đó đều bị chặn; nếu hàm tạo đọc file/mạng chậm sẽ gây nghẽn toàn bucket.
+          - **Cấm gọi lại chính `Map` đó (Recursive Update):** Trong Java 8/11+, gọi `pool.put(...)` hoặc `pool.computeIfAbsent(...)` vào chính `pool` bên trong lambda có thể ném `IllegalStateException: Recursive update` hoặc treo deadlock.
+          - **Không tạo tác dụng phụ ngoài:** Nếu hàm tạo ném lỗi hoặc chạy lại không nên làm sai lệch bộ đếm/trạng thái bên ngoài.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // NÊN: nhanh, chỉ dựng đối tượng trong bộ nhớ
+          pool.computeIfAbsent(key, k -> new GlyphFlyweight(k.ch(), k.font()));
+          // TRÁNH: pool.computeIfAbsent(k, x -> { pool.put(otherKey, ...); return ...; }); // Recursive update!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo xử lý khi khởi tạo nặng (I/O):* Nếu nạp Flyweight tốn thời gian (tải ảnh từ đĩa/mạng), hãy lưu `CompletableFuture<Flyweight>` vào `ConcurrentHashMap` bằng `computeIfAbsent` (lambda chỉ tạo `CompletableFuture` tức thì rồi chạy nạp I/O ngoài bucket lock).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xử lý trường hợp hàm tạo Flyweight ném ngoại lệ để không giữ lại một entry chưa được khởi tạo hoàn chỉnh ra sao?"
+        knowledge: "Cần nắm nguyên tắc khởi tạo hoàn chỉnh trước khi công bố (safe publication): nếu dùng computeIfAbsent hoặc khóa đồng bộ, ngoại lệ ném ra trước khi trả về giá trị sẽ không đưa entry vào map; tuyệt đối không chèn đối tượng giữ chỗ chưa khởi tạo xong vào kho trước khi hàm tạo thành công."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không giữ lại một entry hỏng hoặc khởi tạo dở dang khi hàm tạo Flyweight ném ngoại lệ, ta phải tuân thủ nguyên tắc **khởi tạo hoàn chỉnh rồi mới công bố (safe publication)**: mọi kiểm tra hợp lệ và nạp dữ liệu phải hoàn tất trước khi giá trị được đưa vào `Map`.
+
+          **2. Cơ chế xử lý ngoại lệ an toàn**
+          - **Dùng `ConcurrentHashMap.computeIfAbsent`:** Nếu `mappingFunction` ném bất kỳ `RuntimeException` hoặc `Error` nào, `ConcurrentHashMap` tự động hủy thao tác và **không** chèn bất kỳ entry nào vào kho; các lần gọi sau có thể thử khởi tạo lại bình thường.
+          - **Cấm chèn placeholder rỗng trước:** Tuyệt đối không `pool.put(key, emptyObj)` rồi mới `emptyObj.init()` (nếu `init()` lỗi, các luồng khác đọc trúng `emptyObj` chưa khởi tạo).
+          - **Với `Future` nạp bất đồng bộ:** Nếu lưu `CompletableFuture<Flyweight>` mà tác vụ nạp thất bại, phải bắt lỗi và `pool.remove(key, failedFuture)` ngay để tránh cache vĩnh viễn một `Future` lỗi (*negative caching* ngoài ý muốn).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // An toàn: nếu constructor ném IllegalArgumentException, pool không lưu entry hỏng nào
+          return pool.computeIfAbsent(key, k -> {
+              byte[] bytes = loadAndValidate(k); // Ném lỗi ở đây -> Map vẫn sạch
+              return new ImageFlyweight(k, bytes);
+          });
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi cache `CompletableFuture` để khởi tạo bất đồng bộ, quên xóa `failedFuture` khỏi `ConcurrentHashMap` làm cho toàn bộ hệ thống sau đó nhận mãi cùng một `ExecutionException` dù lỗi mạng tạm thời đã qua.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt việc đảm bảo chỉ có một instance cho mỗi khóa với tính đúng đắn nghiệp vụ khi nhiều bản sao bằng giá trị vẫn tồn tại như thế nào?"
+        knowledge: "Cần phân biệt tính duy nhất tuyệt đối về tham chiếu (canonicalization) với tính đúng đắn của Flyweight bất biến: nếu không ép so sánh bằng == mà dùng equals, việc hai luồng vô tình tạo hai bản sao giống hệt nhau lúc khởi tạo vẫn đúng về mặt nghiệp vụ và chỉ tốn thêm chút bộ nhớ tạm thời so với khóa toàn cục."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần phân biệt **tính duy nhất địa chỉ tuyệt đối (*strict canonicalization*, `a == b`)** với **tính đúng đắn nghiệp vụ (*semantic equivalence*, `a.equals(b)`)**: với Flyweight bất biến, việc hai luồng đua nhau tạo ra 2 bản sao giống hệt nhau ở khoảnh khắc khởi tạo vẫn **đúng hoàn toàn về mặt nghiệp vụ** và chỉ tốn thêm lượng nhỏ bộ nhớ cho tới khi một bản được giữ làm chuẩn, trừ khi thiết kế cố tình dựa vào `==` thay cho `equals`.
+
+          **2. So sánh hai mức độ đảm bảo**
+          | Mức độ | Cơ chế | Hệ quả nghiệp vụ & Hiệu năng |
+          |---|---|---|
+          | **Strict Canonicalization (`a == b`)** | Khóa đồng bộ / `computeIfAbsent` | Đảm bảo chỉ tạo 1 lần; có thể chịu chi phí khóa nhẹ lúc khởi tạo |
+          | **Best-Effort Sharing (`a.equals(b)`)** | `putIfAbsent` hoặc lock-free read | Hai luồng có thể tạo 2 bản lúc đầu nhưng kết quả nghiệp vụ vẫn đúng 100%, bỏ qua được khóa nặng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dù putIfAbsent có thể tạo 2 object tạm khi 2 thread chạy cùng lúc, 1 object bị bỏ lại cho GC
+          // và mọi caller đều đọc dữ liệu bất biến giống hệt nhau (miễn là code không so sánh Flyweight bằng ==).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi dùng chiến lược nới lỏng khóa hoặc LRU eviction, không bao giờ được viết `if (flyweightA == flyweightB)` để kiểm tra bằng nhau về mặt nghiệp vụ — luôn dùng `.equals()` trừ phi hợp đồng Factory cam kết *strict interning* (như `String.intern()`).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn đánh giá tác động của khóa đồng bộ quanh factory đối với throughput khi số luồng và tần suất tra cứu tăng ra sao?"
+        knowledge: "Cần phân tích hiện tượng nghẽn tranh chấp khóa (lock contention): dùng synchronized trên toàn phương thức truy xuất của factory biến mọi lần tra cứu đọc (vốn chiếm đa số) thành tuần tự, làm giảm khả năng mở rộng đa nhân; trong khi tra cứu trên cấu trúc khóa phân mảnh hoặc đọc không khóa cho throughput cao hơn hẳn."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt `synchronized` lên toàn bộ phương thức `get()` của Factory biến mọi thao tác **đọc** (vốn chiếm >95% lưu lượng sau khi làm nóng kho) thành **tuần tự trên một khóa duy nhất**, tạo ra nghẽn cổ chai *lock contention* làm throughput không thể mở rộng theo số nhân CPU.
+
+          **2. Tác động chi tiết theo tỷ lệ đọc/ghi**
+          - **Vấn đề khi khóa toàn cục:** Dù 16 luồng chỉ đang tra cứu các khóa *khác nhau* đã có sẵn trong kho, chúng vẫn phải xếp hàng chờ nhau qua monitor lock của Factory.
+          - **Giải pháp đọc nhanh không khóa:** Dùng `ConcurrentHashMap`: thao tác `get(key)` đọc hoàn toàn **không khóa (lock-free)**; chỉ gọi `computeIfAbsent` khi `get(key)` trả `null` (*fast-path read*).
+          - **Lưu ý bổ sung:** Tránh viết `pool.computeIfAbsent(...)` thẳng nếu đường đi nóng (hot path) có thể gọi `pool.get(key)` trước (trong Java 8, `computeIfAbsent` trên một số trường hợp vẫn tốn chi phí kiểm tra/khóa nhỏ hơn `get()` thuần khi cache hit 99%).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Fast-path: 99% hit đi qua pool.get() hoàn toàn lock-free!
+          Glyph g = pool.get(key);
+          return (g != null) ? g : pool.computeIfAbsent(key, Glyph::new);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo phỏng vấn:* Mẫu `get()` trước rồi mới fallback sang `computeIfAbsent()` là tối ưu kinh điển trong Java `ConcurrentHashMap` để đạt throughput tối đa ở các hệ thống đa nhân đọc nhiều.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn đồng bộ hóa theo toàn kho hay theo từng khóa khi việc khởi tạo Flyweight tốn nhiều thời gian như thế nào?"
+        knowledge: "Cần hiểu kỹ thuật khóa theo từng khóa (per-key locking, striped lock hoặc Future/CompletableFuture trong map): thay vì khóa toàn bộ kho làm chặn cả những khóa đã có sẵn hoặc khóa mới khác nhau, chỉ đồng bộ trên khóa đang khởi tạo để các luồng khác tiếp tục tra cứu bình thường."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi khởi tạo một Flyweight tốn nhiều thời gian (đọc đĩa, tải texture hoặc biên dịch shader), ta phải chọn **đồng bộ theo từng khóa (*per-key locking* / `Future` trong map)** thay vì khóa toàn bộ kho, để các luồng truy cập khóa đã có hoặc khóa khác nhau vẫn chạy song song bình thường.
+
+          **2. Cơ chế Per-Key Locking bằng `CompletableFuture`**
+          - **Vì sao tránh khóa toàn kho:** Khóa toàn bộ Factory làm một request nạp khóa chậm `K1` chặn đứng hàng nghìn request đọc khóa nóng `K2` đang có sẵn.
+          - **Mẫu `Future` / `CompletableFuture` trong `ConcurrentHashMap`:**
+            1. Luồng gọi `pool.computeIfAbsent(key, k -> new CompletableFuture<>())` (hoặc `putIfAbsent` một `FutureTask`).
+            2. Chỉ luồng tạo ra `Future` mới thực hiện tải dữ liệu nặng *bên ngoài* khóa bucket, rồi gọi `future.complete(flyweight)` (hoặc `completeExceptionally` kèm xóa entry nếu lỗi).
+            3. Các luồng khác xin cùng `key` chỉ việc chờ `future.join()` trên riêng khóa đó, hoàn toàn không chặn các khóa khác.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          CompletableFuture<Texture> f = pool.get(key);
+          if (f == null) {
+              var created = new CompletableFuture<Texture>();
+              f = pool.putIfAbsent(key, created);
+              if (f == null) { f = created; loadAsyncInto(key, created); }
+          }
+          return f.join(); // Chỉ các thread cùng xin key này mới chờ nhau!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi `loadAsyncInto` ném lỗi, bắt buộc phải gọi `pool.remove(key, created)` trước/sau `completeExceptionally(ex)` để lần gọi sau không nhận lại `Future` lỗi mãi mãi.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn thiết kế Flyweight chứa dữ liệu lớn chỉ được tải khi cần và làm rõ rủi ro giữ tài nguyên lâu dài ra sao?"
+        knowledge: "Cần kết hợp lazy initialization an toàn đa luồng với đánh giá rủi ro bộ nhớ: dữ liệu nặng (như ảnh phân giải cao) chỉ được nạp ở lần dùng đầu tiên qua cơ chế an toàn như double-checked locking hoặc holder, nhưng phải kiểm soát chính sách thu hồi nếu Flyweight tồn tại lâu trong kho khiến dữ liệu lớn bị giữ mãi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết hợp Flyweight với **Lazy Initialization an toàn đa luồng** (như *Double-Checked Locking* với `volatile` hoặc `Future`) để chỉ nạp payload nặng (ví dụ ảnh 4K) khi thực sự có lệnh vẽ/sử dụng đầu tiên, đồng thời phải gắn chính sách thu hồi (LRU/TTL hoặc tách `WeakReference` cho payload nặng) để tránh giữ RAM khổng lồ mãi trong kho.
+
+          **2. Cơ chế thiết kế & Rủi ro bộ nhớ dài hạn**
+          - **Lazy loading an toàn đa luồng:** Giữ metadata nhẹ sẵn trong Flyweight, còn trường `private volatile byte[] highResPixels` chỉ nạp 1 lần qua `synchronized` + double-check (`if (highResPixels == null)`).
+          - **Rủi ro ghìm RAM lâu dài (Memory Hoarding):** Nếu Flyweight nằm trong kho global vô thời hạn sau khi đã nạp ảnh 4K cho một màn hình chỉ xem 1 lần, mảng byte khổng lồ sẽ bị giữ vĩnh viễn trong Old Generation.
+          - **Giải pháp kiểm soát:** Dùng kho giới hạn kích thước theo dung lượng byte (weight-based LRU, ví dụ Caffeine `maximumWeight`) hoặc tách dữ liệu nặng sang `SoftReference`/off-heap cache.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          private volatile byte[] heavyPixels;
+          public byte[] pixels() {
+              byte[] p = heavyPixels;
+              if (p == null) synchronized (this) {
+                  if ((p = heavyPixels) == null) p = heavyPixels = loadFromDisk(path);
+              }
+              return p;
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy Java concurrency:* Viết Double-Checked Locking mà **quên từ khóa `volatile`** trên `heavyPixels` khiến luồng khác có thể thấy tham chiếu mảng khác `null` nhưng nội dung byte bên trong chưa được ghi xong do reordering!
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn quản lý các tài nguyên như hình ảnh hoặc buffer được Flyweight chia sẻ để không giải phóng khi một client đơn lẻ kết thúc sử dụng như thế nào?"
+        knowledge: "Cần nắm các kỹ thuật quản lý vòng đời tài nguyên chia sẻ (như texture đồ họa hoặc native buffer): tách quyền sở hữu khỏi từng client thông qua đếm tham chiếu (reference counting), quản lý tập trung theo vòng đời factory hoặc cảnh chơi, thay vì cho phép một client đơn lẻ tự ý gọi đóng tài nguyên."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ để một client hoặc `Context` đơn lẻ gọi `dispose()`/`close()` trực tiếp lên tài nguyên dùng chung; thay vào đó phải quản lý tập trung tại **Factory theo vòng đời cảnh/phiên**, hoặc dùng cơ chế **đếm tham chiếu (Reference Counting)** để chỉ giải phóng khi số người đang giữ về `0`.
+
+          **2. Hai mô hình quản lý tài nguyên chia sẻ an toàn**
+          - **Quản lý vòng đời theo Scope/Factory (ưu tiên khi có ranh giới phiên rõ ràng):** Các `Context` chỉ mượn dùng không đóng; toàn bộ texture/buffer được giải phóng đồng loạt khi kết thúc màn chơi hoặc đóng Factory.
+          - **Reference Counting (khi các client có vòng đời lệch nhau):** Mỗi Flyweight giữ một `AtomicInteger refCount`; khi cấp cho client mới thì `acquire()` (`+1`), khi client xong thì `release()` (`-1`) và chỉ gọi `nativeFree()` khi `refCount.decrementAndGet() == 0` đồng thời gỡ khỏi kho.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Client không bao giờ gọi texture.nativeFree();
+          // Chỉ gọi lease.close() -> giảm refCount, đủ 0 mới thực sự giải phóng tài nguyên native.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy race condition khi dùng RefCount:* Nếu Thread A thấy `refCount == 0` đang chuẩn bị giải phóng và xóa khỏi kho, đúng lúc Thread B vừa lấy được từ kho từ 1 mili-giây trước rồi mới gọi `acquire()`, tài nguyên sẽ bị use-after-free; nên phải kiểm tra `refCount > 0` nguyên tử bằng `getAndUpdate` (hoặc khóa bucket khi giải phóng).
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn xác định ai chịu trách nhiệm đóng tài nguyên của Flyweight dùng chung khi factory hoặc ứng dụng kết thúc vòng đời ra sao?"
+        knowledge: "Cần xác định rõ chủ thể sở hữu vòng đời (ownership): Flyweight Factory (hoặc IoC container quản lý factory) phải cài đặt cơ chế đóng tập trung (như AutoCloseable hoặc shutdown hook) để duyệt giải phóng toàn bộ tài nguyên của các Flyweight khi phiên làm việc hoặc ứng dụng kết thúc."
+        answer: |
+          **1. Trả lời trực diện**
+          **Flyweight Factory** (hoặc IoC Container / Scope Manager sở hữu Factory) chính là chủ thể chịu trách nhiệm đóng toàn bộ tài nguyên của các Flyweight dùng chung thông qua hợp đồng `AutoCloseable` (hoặc lifecycle hook `@PreDestroy` / shutdown hook) khi phiên làm việc hoặc ứng dụng kết thúc.
+
+          **2. Thiết kế đóng tập trung & An toàn**
+          - **Factory là Single Owner:** Chỉ Factory tạo ra Flyweight và lưu danh sách tất cả các tài nguyên native/off-heap cần giải phóng.
+          - **Cài đặt `AutoCloseable` trên Factory:** Khi `factory.close()` chạy:
+            1. Đánh dấu cờ `closed = true` (từ chối mọi lời gọi `get()` mới bằng `IllegalStateException`).
+            2. Duyệt từng Flyweight trong kho, đóng tài nguyên an toàn (bắt log từng ngoại lệ để không bỏ sót tài nguyên phía sau) và gọi `pool.clear()`.
+          - **Tích hợp IoC / `try-with-resources`:** Với Factory theo phiên dùng `try (var factory = ...)` để tự đóng; với Factory toàn ứng dụng gắn với lifecycle shutdown của container.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final class NativeTextureFactory implements AutoCloseable {
+              private final ConcurrentMap<String, NativeTexture> pool = new ConcurrentHashMap<>();
+              @Override public void close() {
+                  pool.values().forEach(NativeTexture::destroyNativeHandle);
+                  pool.clear();
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Khi Factory chỉ lưu dữ liệu Java thuần trên heap (như `String`, `int[]`, Java object bình thường không giữ file/socket/off-heap memory), bạn chỉ cần xóa tham chiếu tới Factory (`pool.clear()`) để Garbage Collector tự thu hồi mà không cần `finalize()` hay cơ chế đóng phức tạp.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Đo lường hiệu năng, kiểm thử và đánh giá tổng thể"
+    questions:
+      - index: 0
+        question: "Bạn lập kế hoạch đo bộ nhớ trước và sau khi dùng Flyweight bằng số lượng đối tượng, retained heap và kích thước kho như thế nào?"
+        knowledge: "Cần nắm phương pháp đo đạc bộ nhớ định lượng bằng profiler hoặc heap dump: so sánh cả số lượng instance được tạo, kích thước retained heap của tổng tập Context cộng với kho Flyweight và đối tượng khóa, tránh chỉ nhìn bề nổi mà bỏ qua chi phí phát sinh của cấu trúc kho."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đo chính xác hiệu quả RAM của Flyweight, ta chụp **heap dump** (hoặc dùng JOL / profiler như VisualVM, JProfiler, Eclipse MAT) ở cả hai phiên bản trước và sau, rồi so sánh **retained heap tổng thể** gồm tập `Context` + kho `Factory` (`Map` & key) + các `Flyweight` thực tế chứ không chỉ đếm số instance của lớp nặng.
+
+          **2. Quy trình đo đạc 4 bước**
+          - **Bước 1 – Dựng tập dữ liệu giống production:** Tái hiện đúng số lượng thực thể ($N$) và phân bố khóa trùng lặp thực tế ($K$).
+          - **Bước 2 – Ép GC và chụp heap dump (`jcmd <pid> GC.heap_dump`)**: Thực hiện sau khi khởi tạo xong cấu trúc dữ liệu để đo *live retained heap*.
+          - **Bước 3 – So sánh đủ 3 thành phần:**
+            1. Số lượng instance và *shallow/retained size* của lớp Flyweight.
+            2. *Retained heap* của `FlyweightFactory` (gồm mảng bucket `Map`, các `Node`, và đối tượng `Key`).
+            3. *Retained heap* của toàn bộ mảng/danh sách `Context`.
+          - **Bước 4 – Tính mức tiết kiệm ròng:** $\Delta \text{RAM} = \text{BeforeHeap} - (\text{ContextHeap} + \text{FactoryHeap})$.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Chụp heap dump và kiểm tra histogram lớp đối tượng bằng jcmd:
+          jcmd <pid> GC.class_histogram | grep -E "Tree|TreeType|HashMap\$Node"
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Chỉ đo `Runtime.getRuntime().totalMemory() - freeMemory()` một cách cảm tính mà không ép GC hoặc không tách phần rác tạm thời sẽ cho ra số liệu nhiễu hoàn toàn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt số lần gọi constructor giảm với mức giảm bộ nhớ thực tế khi đánh giá hiệu quả của Flyweight ra sao?"
+        knowledge: "Cần hiểu rằng số lần gọi constructor giảm chỉ phản ánh tỷ lệ tái sử dụng chứ không tự động đồng nghĩa tiết kiệm RAM ròng; hiệu quả bộ nhớ thực tế phải tính tổng heap sau khi trừ đi chi phí các node của HashMap, đối tượng khóa tra cứu và các lớp Context bọc thêm."
+        answer: |
+          **1. Trả lời trực diện**
+          Số lần gọi constructor giảm chỉ chứng minh **tỷ lệ tái sử dụng instance cao**, hoàn toàn **không đồng nghĩa** với việc tổng bộ nhớ heap đã giảm ròng, vì bạn phải trừ đi chi phí của bảng `Map`, các đối tượng khóa tra cứu và lớp `Context` bọc ngoài.
+
+          **2. Phân tích chi phí ẩn có thể triệt tiêu lợi ích**
+          - **Chi phí cấu trúc `Map`:** Mỗi entry trong `HashMap`/`ConcurrentHashMap` tốn ~32–48 byte cho node entry, cộng thêm dung lượng object khóa (`Key`) và mảng bucket.
+          - **Chi phí bọc `Context`:** Mỗi đối tượng `Context` riêng trên JVM có object header (12–16 byte) + padding căn chỉnh 8 byte + con trỏ tham chiếu tới Flyweight (4–8 byte).
+          - **Ví dụ phản tác dụng:** Nếu đối tượng gốc chỉ là 2 số `int` (tổng 24 byte) mà bạn tách thành `Context` (24 byte) + tham chiếu + `Map` key (32 byte), số lần gọi constructor của phần intrinsic giảm mạnh nhưng **tổng RAM lại tăng lên**!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Constructor calls: 100.000 -> 500 (giảm 99.5%!)
+          Nhưng Retained Heap: Before = 2.4 MB; After = Context(2.4 MB) + Map+Keys(0.8 MB) = 3.2 MB (LỖ RAM!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu trả lời ghi điểm:* Luôn khẳng định "Giảm constructor calls là **điều kiện cần**, còn giảm **Retained Heap tổng thể** mới là thước đo thành công thực sự của Flyweight."
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra ảnh hưởng của truy vấn map, băm khóa và cấp phát Context tới latency sau khi áp dụng Flyweight như thế nào?"
+        knowledge: "Cần biết cách đo lường độ trễ (latency benchmark, ví dụ JMH) tập trung vào chi phí phát sinh: thời gian tính hashCode và equals cho khóa, cấp phát đối tượng khóa tạm thời khi tra cứu, cache miss trên CPU do trỏ gián tiếp và chi phí khởi tạo các đối tượng Context ngắn hạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm tra tác động của Flyweight tới độ trễ (latency), ta phải chạy microbenchmark chuẩn (như **JMH**) so sánh phân bố độ trễ p50/p95/p99 giữa trước và sau, tập trung đo chi phí tra cứu `Map`, cấp phát khóa tạm thời, tính `hashCode`/`equals` và CPU cache miss do trỏ gián tiếp.
+
+          **2. Bốn nguồn tăng độ trễ cần đo**
+          - **Cấp phát khóa tạm thời (Lookup Key Allocation):** Mỗi lần gọi `factory.get(a, b, c)` phải `new CompositeKey(a, b, c)` chỉ để tra cứu rồi bỏ (gây áp lực TLAB/minor GC nếu gọi trong vòng lặp nóng).
+          - **Chi phí `hashCode` & `equals`:** Đặc biệt nếu khóa chứa chuỗi dài hoặc nhiều trường.
+          - **Pointer Chasing & CPU Cache Miss:** Dữ liệu phân tán giữa `Context` và `Flyweight` trên heap thay vì nằm liên tiếp (*data locality* kém hơn), dễ gây cache miss ở L1/L2 CPU.
+          - **Đồng bộ hóa / Tranh chấp bucket:** Khi đo đa luồng, `ConcurrentHashMap` hoặc LRU lock làm tăng tail latency p99.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Benchmark @BenchmarkMode(Mode.SampleTime)
+          public TreeContext createViaFactory() {
+              return new TreeContext(10, 20, factory.get("Pine", "Green")); // Đo cả p95/p99 trong JMH
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý benchmark:* Không dùng `System.nanoTime()` trong vòng lặp `for` đơn giản để kết luận độ trễ vì chưa qua JIT warmup, escape analysis hay loại bỏ dead code — luôn dùng JMH (`Blackhole.consume(...)`) với các phân vị p95/p99.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xây dựng thử nghiệm với số lượng khóa lặp lại cao và thấp để tìm ngưỡng Flyweight thực sự có lợi ra sao?"
+        knowledge: "Cần biết thiết kế thí nghiệm tham số hóa theo tỷ lệ trùng lặp (số khóa duy nhất so với tổng số phần tử): chạy đo bộ nhớ và thông lượng ở nhiều mức trùng lặp khác nhau để xác định điểm hòa vốn nơi lượng RAM tiết kiệm vượt chi phí cấu trúc kho và độ trễ tra cứu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế một **thí nghiệm tham số hóa theo tỷ lệ trùng lặp** ($K/N$, số khóa duy nhất trên tổng số phần tử) rồi đo đồng thời **retained heap** và **throughput/p99 latency** ở nhiều ngưỡng khác nhau để vẽ đường cong tìm **điểm hòa vốn (break-even point)** nơi Flyweight bắt đầu có lợi.
+
+          **2. Cách thiết kế ma trận thử nghiệm**
+          - **Cố định tổng số thực thể $N$** (ví dụ $N = 100.000$) và kích thước dữ liệu intrinsic $M$.
+          - **Quét tỷ lệ khóa duy nhất $K$:** Thử các kịch bản lặp cao ($K = 10$, lặp 99.99%), trung bình ($K = 1.000$), thấp ($K = 50.000$) và gần như duy nhất ($K = 95.000$).
+          - **Ghi nhận 3 chỉ số tại mỗi điểm:**
+            1. Retained Heap (MB) so với baseline không dùng Flyweight.
+            2. Thời gian dựng $N$ đối tượng (ms) và CPU cho tra cứu `Map`.
+            3. Tỷ lệ cache hit thực tế.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          N = 100.000 | Baseline = 80 MB
+          - K = 50 (trùng cao)     -> Flyweight = 2.5 MB (Tiết kiệm 97% RAM -> RẤT LỢI)
+          - K = 85.000 (trùng thấp)-> Flyweight = 86 MB  (Vượt baseline do Map+Key -> BẤT LỢI)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Điểm ghi điểm:* Ngoài tỷ lệ trung bình, nên thử thêm phân phối lệch **Zipf / 80-20** (giống thực tế: 20% khóa chiếm 80% lưu lượng) để đánh giá xem kết hợp LRU Cache nhỏ có đạt gần hết lợi ích RAM mà không giữ các khóa đuôi dài hay không.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn đánh giá tác động tới garbage collection khi dùng một kho chứa ít đối tượng sống lâu thay cho nhiều đối tượng ngắn hạn như thế nào?"
+        knowledge: "Cần hiểu hành vi các vùng nhớ của JVM GC: giảm cấp phát nhiều đối tượng ngắn hạn giúp giảm áp lực lên Young Generation và tần suất minor GC, nhưng đưa các Flyweight vào vùng Old Generation sống lâu có thể làm tăng chi phí quét hoặc giữ các tham chiếu lâu dài nếu kho không được dọn."
+        answer: |
+          **1. Trả lời trực diện**
+          Flyweight giúp **giảm mạnh áp lực cấp phát ở Young Generation và tần suất Minor GC** nhờ không phải tạo lại hàng triệu đối tượng nặng, nhưng các Flyweight sống lâu trong kho Factory sẽ được đẩy lên **Old Generation** — làm tăng chi phí quét Mixed/Full GC và có nguy cơ phình Old Gen nếu kho không có cơ chế dọn.
+
+          **2. Tác động lên hai vùng nhớ JVM**
+          - **Young Generation (Tích cực):**
+            - Giảm tỷ lệ cấp phát (allocation rate, MB/s) của phần dữ liệu nặng → giảm số lần Eden đầy và giảm số lần Minor GC pause.
+            - Tuy nhiên, nếu mỗi lần tra cứu Factory lại `new Key(...)` và `new Context(...)`, ta vẫn tạo ra các object nhỏ ngắn hạn trong Eden (có thể được JIT *escape analysis* tối ưu một phần).
+          - **Old Generation (Cần kiểm soát):**
+            - Các Flyweight trong kho Factory sống lâu qua nhiều chu kỳ GC nên bị promote lên Old Gen.
+            - Nếu kho là unbounded và chứa dữ liệu lớn, Old Gen tăng dần, tăng *cross-generational remembered set* khi `Context` mới ở Young Gen trỏ vào Flyweight ở Old Gen, hoặc gây Full GC nếu chạm ngưỡng heap.
+
+          **3. Ví dụ minh họa ngắn**
+          ```bash
+          # Theo dõi allocation rate & thời gian pause Young/Old GC bằng JFR hoặc JVM flag:
+          java -Xlog:gc* -XX:+UseG1GC MyApp
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Dù Flyweight giảm cấp phát phần *intrinsic*, nếu vòng lặp gọi nóng tạo hàng triệu `Key` tạm thời chỉ để tra cứu `Map`, tổng số lượng rác ngắn hạn ở Young Gen vẫn có thể cao trừ khi khóa được tối ưu gọn nhẹ.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế unit test xác minh hai yêu cầu có cùng intrinsic state được factory trả về cùng một instance trong phạm vi đã cam kết ra sao?"
+        knowledge: "Cần nắm cách viết unit test kiểm tra định danh đối tượng: gọi factory hai lần với hai đối tượng khóa khác tham chiếu nhưng bằng nhau về giá trị (equals), sau đó khẳng định kết quả trả về có cùng tham chiếu bộ nhớ (assertSame) trong phạm vi quản lý của factory."
+        answer: |
+          **1. Trả lời trực diện**
+          Để xác minh tính tái sử dụng đúng hợp đồng của Factory, ta gọi `factory.get(...)` hai lần bằng **hai đầu vào khác địa chỉ bộ nhớ nhưng bằng nhau về giá trị**, rồi dùng `assertSame(first, second)` (so sánh `==`) để khẳng định chúng trỏ tới **cùng một instance** trong phạm vi cam kết của Factory.
+
+          **2. Các bước thiết kế test case chuẩn**
+          - **Tránh hằng số gộp chuỗi của compiler:** Dùng `new String("Inter")` (hoặc tạo 2 object khóa riêng biệt) để bảo đảm khóa đầu vào thực sự khác địa chỉ (`k1 != k2`, `k1.equals(k2)`).
+          - **Kiểm chứng định danh tham chiếu:** Dùng `assertSame(g1, g2)` thay vì chỉ `assertEquals`, vì `assertEquals` có thể pass ngay cả khi Factory tạo nhầm 2 bản sao tách biệt!
+          - **Kiểm tra số lần khởi tạo:** Kèm bộ đếm `constructorInvocations` (hoặc spy factory supplier) để xác nhận hàm tạo chỉ chạy đúng 1 lần.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Glyph g1 = factory.get(new String("Inter"), 12);
+          Glyph g2 = factory.get(new String("Inter"), 12);
+          assertSame(g1, g2); // Bắt buộc cùng 1 tham chiếu trên heap!
+          assertEquals(1, factory.uniqueInstancesCount());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy viết test:* Viết `factory.get("Inter", 12)` với chuỗi literal đôi khi vô tình che giấu lỗi `==` trên `String` vì JVM String Pool gộp sẵn hai literal giống nhau thành một tham chiếu!
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn kiểm thử hai khóa khác nhau để bảo đảm factory không chia sẻ nhầm đối tượng có trạng thái nội tại khác nhau như thế nào?"
+        knowledge: "Cần thiết kế test case phủ các cặp khóa chỉ khác nhau ở từng thuộc tính đơn lẻ (biên phân biệt của khóa tổng hợp) và xác minh factory trả về hai instance tách biệt (assertNotSame) với giá trị intrinsic state giữ nguyên đúng như yêu cầu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế bộ test cặp khóa **chỉ khác nhau ở từng thuộc tính đơn lẻ một** (và các cặp dễ đụng độ chuỗi phân cách), rồi kiểm tra bằng `assertNotSame(f1, f2)` kết hợp đối chiếu giá trị *intrinsic* của từng instance để bảo đảm Factory không bao giờ chia sẻ nhầm.
+
+          **2. Checklist các cặp biên cần kiểm thử**
+          - **Khác từng thuộc tính riêng lẻ:** `(ch='A', font="Inter", bold=false)` vs `(ch='A', font="Inter", bold=true)` (bắt lỗi quên thuộc tính `bold` trong `equals`/`hashCode`).
+          - **Biên chữ hoa/thường hoặc `locale`:** `("save", Locale.US)` vs `("save", Locale.FRANCE)`.
+          - **Biên đụng độ phân cách chuỗi (Delimiter collision):** `("a:b", "c")` vs `("a", "b:c")` nếu khóa dùng chuỗi ghép.
+          - **Kiểm tra nội dung trả về:** Không chỉ `assertNotSame`, mà còn kiểm tra thuộc tính bên trong `f1` và `f2` khớp chính xác đầu vào của mỗi bên.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Glyph regular = factory.get('A', "Inter", false);
+          Glyph bold    = factory.get('A', "Inter", true);
+          assertNotSame(regular, bold);
+          assertFalse(regular.isBold());
+          assertTrue(bold.isBold());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Đây là bài test trực tiếp phát hiện 90% lỗi quên thêm trường vào `equals`/`hashCode` khi lập trình viên mở rộng Flyweight thêm thuộc tính *intrinsic* mới.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn kiểm thử tính bất biến bằng cách thay đổi extrinsic state của một client rồi quan sát client còn lại không bị ảnh hưởng như thế nào?"
+        knowledge: "Cần xây dựng kiểm thử cô lập trạng thái giữa các Context: tạo hai Context dùng chung một Flyweight, thực hiện thay đổi extrinsic state hoặc thao tác xử lý trên Context thứ nhất rồi xác minh trạng thái và kết quả đầu ra của Context thứ hai vẫn không đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta viết bài kiểm thử **cô lập trạng thái giữa các Context**: khởi tạo hai `Context` cùng trỏ tới đúng một instance Flyweight (`assertSame`), thay đổi *extrinsic state* và chạy thao tác vẽ/tính toán trên `Context 1`, rồi khẳng định trạng thái và kết quả đầu ra của `Context 2` giữ nguyên không đổi.
+
+          **2. Kịch bản kiểm thử 3 bước**
+          - **Bước 1 – Xác nhận dùng chung:** `TreeContext t1 = forest.plant(10, 20, "Pine");` và `TreeContext t2 = forest.plant(30, 40, "Pine");` với `assertSame(t1.type(), t2.type())`.
+          - **Bước 2 – Đột biến Context 1:** Thay đổi tọa độ `t1.moveTo(999, 888)` hoặc đổi cờ chọn `t1.select()` và gọi `t1.render(canvas)`.
+          - **Bước 3 – Kiểm tra Context 2 & Flyweight:** Khẳng định `t2` vẫn giữ nguyên `(30, 40)`, `isSelected() == false`, và các thuộc tính nội tại của `t1.type()` không thay đổi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          t1.moveTo(999, 888);
+          assertEquals(new Point(30, 40), t2.position());
+          assertSame(t1.sharedType(), t2.sharedType());
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Mẹo mở rộng:* Kiểm tra thêm các mảng hoặc collection trả ra từ Flyweight (ví dụ `flyweight.getPalette().clear()` nếu có) bằng `assertThrows(UnsupportedOperationException.class, ...)` hoặc xác nhận bản sao phòng vệ không ảnh hưởng `t2`.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn kiểm thử đồng thời hàng trăm yêu cầu cho cùng một khóa để phát hiện việc tạo dư hoặc hỏng trạng thái kho như thế nào?"
+        knowledge: "Cần biết viết concurrency stress test: sử dụng ExecutorService kết hợp CountDownLatch hoặc CyclicBarrier để đồng loạt kích hoạt nhiều luồng cùng yêu cầu một khóa mới chưa tồn tại, sau đó kiểm tra số lần hàm tạo thực thi, tính đồng nhất tham chiếu trả về và không có ngoại lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử va chạm đồng thời trên cùng một khóa mới, ta dùng `ExecutorService` kết hợp `CountDownLatch` (hoặc `CyclicBarrier`) ép hàng trăm tác vụ **xuất phát cùng thời điểm** gọi `factory.get(sameKey)`, rồi kiểm chứng: không ngoại lệ, chỉ tạo đúng 1 instance (`constructorCount == 1`), và tất cả các luồng nhận cùng một tham chiếu (`Set` theo danh tính `IdentityHashMap` có size = 1).
+
+          **2. Cấu trúc Concurrency Stress Test**
+          - **Rào đồng bộ (`CountDownLatch ready`, `startGate`):** Bắt toàn bộ $N$ worker thread chờ tại vạch xuất phát rồi thả đồng loạt để tối đa hóa khả năng đụng độ (*race window*).
+          - **Thu thập kết quả an toàn:** Lưu tất cả Flyweight trả về vào `ConcurrentLinkedQueue<Flyweight>` và đếm số lần hàm tạo chạy bằng `AtomicInteger`.
+          - **Khẳng định 3 bất biến:**
+            1. Không có ngoại lệ ném ra từ bất kỳ future nào.
+            2. `createdCount.get() == 1`.
+            3. Mọi phần tử trong `results` đều `== results.peek()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          CountDownLatch gate = new CountDownLatch(1);
+          // 100 threads: gate.await(); results.add(factory.get("HOT_KEY"));
+          assertEquals(1, createdCount.get());
+          assertTrue(results.stream().allMatch(x -> x == results.peek()));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy viết test:* Chỉ dùng `for` gọi `executor.submit(...)` mà không có `CountDownLatch` khiến các tác vụ đầu chạy xong trước khi các tác vụ sau kịp khởi động — test dễ qua mặt dù code có lỗi race condition! Nên lặp lại kịch bản 50–100 vòng với khóa mới mỗi vòng.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn xác minh việc loại bỏ một Flyweight khỏi cache không làm sai kết quả của các đối tượng vẫn giữ tham chiếu tới nó ra sao?"
+        knowledge: "Cần thiết kế kiểm thử vòng đời tham chiếu: lấy một Flyweight gán cho Context, kích hoạt chính sách loại bỏ (eviction) khỏi kho factory, rồi tiếp tục gọi thao tác trên Context cũ để xác minh dữ liệu trả về vẫn đúng và không gặp lỗi trạng thái hay NullPointerException."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta viết bài kiểm thử **vòng đời sau eviction**: lấy Flyweight `K1` gán vào `Context`, ép kho Factory đẩy `K1` ra ngoài (bằng LRU overflow hoặc `evict("K1")`), rồi tiếp tục gọi thao tác trên `Context` cũ để xác minh nó vẫn hoạt động chính xác, không bị `NullPointerException` hay sai dữ liệu.
+
+          **2. Kịch bản kiểm thử 3 bước**
+          - **Bước 1:** Tạo `Context ctx = new Context(10, 20, factory.get("K1"))` và lưu lại kết quả kỳ vọng `String expected = ctx.render()`.
+          - **Bước 2:** Bơm thêm hàng loạt khóa khác (`"K2"`, `"K3"`, ...) vượt dung lượng tối đa của kho để ép `"K1"` bị đẩy khỏi `Map` (xác nhận `factory.containsKey("K1") == false`).
+          - **Bước 3:** Gọi lại `ctx.render()` trên `Context` cũ và khẳng định kết quả bằng đúng `expected`, không ném lỗi tài nguyên đã đóng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          TreeContext oldTree = new TreeContext(5, 5, lruFactory.get("OAK"));
+          for (int i = 0; i < MAX_CAPACITY + 5; i++) lruFactory.get("TEMP_" + i); // Ép OAK bị evict
+          assertEquals("OAK@(5,5)", oldTree.render()); // Vẫn chạy đúng hoàn toàn!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Lưu ý:* Bài test này đặc biệt quan trọng nếu Factory có callback `onRemoval` — nó giúp phát hiện ngay lỗi đóng nhầm tài nguyên hoặc xóa trạng thái bên trong Flyweight khi mới chỉ nên xóa ánh xạ trong `Map`.
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn thiết kế test cho chính sách giới hạn kích thước kho và tạo lại đối tượng khi entry đã bị loại như thế nào?"
+        knowledge: "Cần biết kiểm thử cơ chế eviction của kho giới hạn (như LRU): bơm vượt ngưỡng dung lượng tối đa để buộc entry ít dùng nhất bị đẩy ra, xác minh kích thước kho không vượt trần và khi yêu cầu lại khóa cũ thì factory tạo lại đúng đối tượng tương đương về giá trị."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kiểm thử kho giới hạn LRU, ta nạp vượt ngưỡng `capacity` để ép phần tử ít dùng nhất bị đẩy ra, kiểm tra `pool.size() <= capacity`, xác nhận phần tử nóng mới truy cập được giữ lại (cùng tham chiếu `assertSame`), còn phần tử đã bị evict khi gọi lại sẽ được tạo mới nhưng **bằng nhau về giá trị (`assertEquals`)**.
+
+          **2. Bốn điểm cần xác minh trong test LRU**
+          - **Giữ trần kích thước:** Sau khi chèn `capacity + M` khóa khác nhau, `factory.cacheSize()` luôn $\le$ `capacity`.
+          - **Đúng thứ tự LRU:** Nếu truy cập `"K1"` rồi `"K2"`, rồi đọc lại `"K1"` (làm mới `"K1"`), sau đó chèn `"K3"` vào kho `capacity = 2` → `"K2"` phải bị đẩy ra, `"K1"` vẫn còn (`assertSame`).
+          - **Tái tạo đúng khi miss sau eviction:** Gọi lại `factory.get("K2")` sau khi `"K2"` bị đẩy ra phải tạo instance mới (`assertNotSame` so với bản cũ) với dữ liệu *intrinsic* đúng y hệt (`assertEquals`).
+          - **Số lần khởi tạo tăng đúng 1:** Bộ đếm tạo mới cho `"K2"` tăng từ `1` lên `2`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          var f = new LruFlyweightFactory(2);
+          var k1 = f.get("A"); var k2 = f.get("B");
+          assertSame(k1, f.get("A")); // Làm mới "A" -> "B" trở thành LRU
+          f.get("C");                 // Đẩy "B" ra, giữ "A" và "C"
+          assertSame(k1, f.get("A"));
+          assertNotSame(k2, f.get("B")); assertEquals(k2, f.get("B"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi bọc `LinkedHashMap(cap, 0.75f, true)` làm LRU trong Java, nhiều người quên rằng ngay cả `get()` trong `accessOrder = true` cũng làm thay đổi cấu trúc danh sách liên kết nội bộ — nên bắt buộc đồng bộ cả đọc lẫn ghi nếu chạy đa luồng (hoặc dùng Caffeine).
+        readmeRelated: {anchorList: []}
+      - index: 11
+        question: "Bạn so sánh phương án lưu giá trị nội tại trực tiếp trên từng đối tượng với dùng Flyweight về độ phức tạp mã và khả năng debug ra sao?"
+        knowledge: "Cần đánh giá chi phí bảo trì kiến trúc: mô hình đối tượng thông thường đơn giản, trực quan khi đặt breakpoint và đọc stack trace; dùng Flyweight đòi hỏi tách Context–Flyweight, quản lý factory, hợp đồng khóa và chính sách bộ nhớ, làm tăng độ phức tạp khi theo dõi luồng dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Lưu toàn bộ thuộc tính trực tiếp trên từng đối tượng giữ cho mã nguồn trực quan, dễ đọc stack trace và đặt breakpoint, trong khi dùng Flyweight làm **tăng đáng kể độ phức tạp mã và chi phí debug** do phải tách *Context–Flyweight*, quản lý Factory, hợp đồng `equals`/`hashCode` của khóa và chính sách eviction/concurrency.
+
+          **2. Bảng so sánh Độ phức tạp & Khả năng Debug**
+          | Tiêu chí | Đối tượng thông thường (Direct Object) | Flyweight Pattern |
+          |---|---|---|
+          | **Cấu trúc lớp** | 1 lớp tự chứa đủ trạng thái và hành vi | Ít nhất 3 thành phần: `Flyweight`, `Factory` (+ `Key`), `Context` |
+          | **Theo dõi & Debug** | Inspect 1 object trong debugger thấy toàn bộ dữ liệu | Phải ghép dữ liệu giữa `Context` và `Flyweight`, dễ rối khi truyền tham số |
+          | **Rủi ro lỗi ngầm** | Ít (không có aliasing/race condition kho chung) | Sai `hashCode` khóa, rò rỉ `Map`, nhiễm trạng thái nếu lọt field mutable |
+          | **Độ dễ hiểu với người mới** | Rất cao | Đòi hỏi hiểu rõ vòng đời chia sẻ và quy tắc bất biến |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Trực quan: tree.draw(canvas); (mọi dữ liệu nằm ngay trên tree)
+          // Flyweight: treeContext.draw(canvas) -> ủy quyền treeType.draw(canvas, x, y) (thêm 1 tầng gián tiếp)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Nguyên tắc thực hành:* Không áp dụng Flyweight theo kiểu "tối ưu sớm" (*premature optimization*); chỉ đưa vào sau khi đã đo thấy áp lực RAM/GC thực sự từ sự trùng lặp đối tượng.
+        readmeRelated: {anchorList: []}
+      - index: 12
+        question: "Bạn quyết định không áp dụng Flyweight trong những trường hợp nào dù vẫn có một số thuộc tính trùng lặp giữa các đối tượng?"
+        knowledge: "Cần nhận diện các tình huống chống chỉ định: tổng số đối tượng thực tế nhỏ, phần trạng thái chung nhẹ (chỉ vài trường nguyên thủy nhỏ hơn chi phí tham chiếu và map), tỷ lệ trùng lặp khóa thấp, hoặc các thuộc tính vốn thường xuyên biến đổi độc lập theo từng thực thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Không nên áp dụng Flyweight dù có thuộc tính trùng lặp khi rơi vào một trong bốn trường hợp: **tổng số đối tượng ít**, **phần trạng thái chung quá nhẹ**, **tỷ lệ trùng lặp khóa thấp**, hoặc **các thuộc tính đó thường xuyên biến đổi độc lập** theo từng thực thể.
+
+          **2. Bốn tình huống chống chỉ định cụ thể**
+          - **Số lượng đối tượng nhỏ ($N$ thấp):** Ví dụ chỉ có vài trăm nút UI hay cấu hình đang sống; tiết kiệm vài KB RAM không xứng đáng với độ phức tạp của Factory và `Key`.
+          - **Trạng thái chung quá nhỏ:** Nếu phần trùng lặp chỉ là 1–2 số `int` hoặc `boolean`, kích thước con trỏ tham chiếu + `Context` + `Map.Entry` còn **tốn RAM hơn** lưu trực tiếp.
+          - **Tỷ lệ lặp lại thấp ($K \approx N$):** Phần lớn khóa chỉ xuất hiện 1 lần nên gần như không tái sử dụng được, lại tốn thêm chi phí duy trì `Map`.
+          - **Thuộc tính hay thay đổi riêng rẽ:** Nếu mỗi thực thể thường xuyên sửa các thuộc tính đó độc lập với nhau, việc tách *intrinsic* ép phải tạo mới liên tục qua Factory.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Chống chỉ định: Tạo FlyweightFactory cho 200 OrderItem chỉ lặp lại 1 boolean taxExempt và 1 int unitWeight.
+          // Nên làm: Giữ thẳng 2 trường nguyên thủy đó trên OrderItem cho đơn giản và nhanh hơn.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Câu chốt phỏng vấn:* Flyweight là một **kỹ thuật tối ưu bộ nhớ có điều kiện**, không phải quy chuẩn kiến trúc mặc định cho mọi thực thể có dữ liệu giống nhau.
+        readmeRelated: {anchorList: []}
+      - index: 13
+        question: "Bạn dùng bằng chứng về bộ nhớ, độ trễ, tỷ lệ tái sử dụng và tính an toàn đồng thời để đánh giá Flyweight có đáng được duy trì không?"
+        knowledge: "Cần tổng hợp bộ tiêu chí đánh giá định lượng sau triển khai: tỷ lệ trúng kho và mức tiết kiệm retained heap ròng có vượt chi phí kho, độ trễ p95/p99 có nằm trong ngân sách SLA, và mức độ phức tạp đồng thời hay vòng đời có xứng đáng so với lợi ích thu được hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Để quyết định có giữ Flyweight lâu dài hay không, ta đánh giá dựa trên 4 nhóm bằng chứng định lượng: **mức giảm Retained Heap ròng**, **tỷ lệ trúng kho (hit ratio)**, **độ trễ p95/p99 so với SLA**, và **chi phí bảo trì đồng thời/vòng đời** — chỉ giữ lại khi lợi ích bộ nhớ thực tế vượt rõ rệt các chi phí đánh đổi.
+
+          **2. Khung 4 tiêu chí nghiệm thu sau triển khai**
+          - **Bộ nhớ ròng (Net Retained Heap):** $\text{BeforeHeap} - (\text{ContextHeap} + \text{FactoryHeap})$ phải giảm đáng kể (không bị chi phí `Map` và `Key` ăn mòn) và `pool.size()` ổn định theo thời gian (không rò rỉ).
+          - **Tỷ lệ tái sử dụng (Hit Ratio):** Đạt ngưỡng cao (ví dụ $>70\text{--}80\%$); nếu quá thấp chứng tỏ dữ liệu phân mảnh và Flyweight đang dư thừa.
+          - **Độ trễ & GC Pause:** Độ trễ tra cứu p95/p99 (do hash, lock contention, pointer chasing) vẫn nằm trong ngân sách SLA; Minor/Old GC cải thiện thực tế.
+          - **Độ ổn định đồng thời & bảo trì:** Không phát sinh lỗi aliasing/eviction hay khóa nghẽn đa luồng; độ phức tạp code xứng đáng với bài toán.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Bảng quyết định sau đo JMH + Heap Dump:
+          - Hit Ratio = 94% | Retained Heap: 1.8 GB -> 210 MB (-88%) | p99 latency: +0.2 ms (trong SLA 20 ms) => GIỮ FLYWEIGHT.
+          - Hit Ratio = 18% | Retained Heap: 120 MB -> 135 MB (+12%) | p99 latency: +4 ms => GỠ BỎ, QUAY VỀ OBJECT ĐƠN GIẢN.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - *Thông điệp phỏng vấn mạnh mẽ:* Một kiến trúc sư giỏi không chỉ biết cách cài đặt Flyweight mà còn biết **khi nào nên gỡ bỏ nó** nếu số liệu đo đạc thực tế chứng minh chi phí vượt lợi ích.
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Kiểm thử CRUD, phân quyền và quy tắc nghiệp vụ"
+    questions:
+      - index: 0
+        question: "Với chức năng đăng nhập, test nào xác minh đúng quy tắc khóa tài khoản sau 5 lần sai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi 5 lần sai rồi thử đăng nhập đúng và kiểm tra khóa"
+            explanation: "Đúng. Thử 5 lần sai liên tiếp rồi gửi lại mật khẩu đúng xác nhận bộ đếm thất bại đã kích hoạt trạng thái khóa thực sự chứ không chỉ báo lỗi mật khẩu sai."
+          - id: "B"
+            answer: "Đăng nhập đúng 5 lần rồi kiểm tra không có thông báo"
+            explanation: "Sai. Đăng nhập thành công liên tiếp không kích hoạt cơ chế đếm sai mật khẩu để kiểm tra điều kiện khóa tài khoản."
+          - id: "C"
+            answer: "Gửi một mật khẩu sai rồi thử chuyển sang màn hình khác"
+            explanation: "Sai. Một lần sai chưa chạm ngưỡng 5 lần, và chuyển màn hình không xác minh xem tài khoản có bị khóa sau ngưỡng quy định hay không."
+          - id: "D"
+            answer: "Đăng nhập đúng một lần rồi đổi kích thước màn hình"
+            explanation: "Sai. Thay đổi kích thước màn hình là kiểm thử responsive giao diện, không liên quan đến quy tắc khóa bảo mật."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Sau POST tạo đơn trả 201 và orderId, xác nhận chức năng đầy đủ nên kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo thời gian phản hồi của API để suy ra thao tác thành công"
+            explanation: "Sai. Thời gian phản hồi nhanh hay chậm thuộc khía cạnh hiệu năng, không chứng minh dữ liệu đơn hàng được lưu đúng và đủ."
+          - id: "B"
+            answer: "Đọc lại đơn theo ID, đối chiếu các trường đã lưu"
+            explanation: "Đúng. Thực hiện GET theo orderId trả về giúp xác nhận bản ghi thực sự đã được lưu bền vững với đầy đủ thông tin, trạng thái và giá trị khớp dữ liệu gửi lên."
+          - id: "C"
+            answer: "Đếm số dòng log được in sau thao tác tạo đơn hàng"
+            explanation: "Sai. Số lượng dòng log không chứng minh dữ liệu nghiệp vụ đã lưu đúng vào cơ sở dữ liệu hay đọc lại được qua API."
+          - id: "D"
+            answer: "Kiểm tra rằng response trả về có cú pháp JSON hợp lệ"
+            explanation: "Sai. JSON hợp lệ mới kiểm tra định dạng phản hồi; một API vẫn có thể trả JSON hợp lệ và mã 201 nhưng lưu sai trường hoặc mất dữ liệu."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với PATCH chỉ sửa địa chỉ nhận hàng, trường hợp nào phát hiện việc ghi đè dữ liệu ngoài ý muốn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc địa chỉ trước khi gửi yêu cầu cập nhật"
+            explanation: "Sai. Chỉ đọc dữ liệu trước khi PATCH mà không kiểm tra lại toàn bộ bản ghi sau khi cập nhật thì không biết các trường khác có bị xóa hay đổi nhầm không."
+          - id: "B"
+            answer: "Tạo thêm một đơn có địa chỉ nhận hàng tương tự"
+            explanation: "Sai. Tạo đơn hàng mới là thao tác POST độc lập, không kiểm tra hành vi cập nhật từng phần của PATCH trên đơn hiện có."
+          - id: "C"
+            answer: "So sánh thời gian phản hồi trước và sau cập nhật"
+            explanation: "Sai. Độ trễ phản hồi không cho biết backend có vô tình ghi đè null hoặc giá trị mặc định vào các trường không nằm trong payload PATCH hay không."
+          - id: "D"
+            answer: "Kiểm tra địa chỉ mới và các trường khác giữ nguyên"
+            explanation: "Đúng. Với cập nhật từng phần (partial update), test cần xác minh trường mục tiêu đã đổi sang giá trị mới đồng thời mọi trường không gửi lên (tên, số điện thoại, trạng thái, tổng tiền) vẫn bảo toàn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Sau khi xóa một bản ghi bằng API, oracle nào phù hợp khi hợp đồng quy định xóa hẳn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "GET theo ID trả kết quả không còn bản ghi đó"
+            explanation: "Đúng. Khi hợp đồng quy định xóa hẳn (hard delete), truy vấn lại đúng ID đó qua API phải trả mã không tìm thấy (như 404) và bản ghi không còn xuất hiện trong danh sách."
+          - id: "B"
+            answer: "DELETE trả mã 200 dù bản ghi vẫn còn trong DB"
+            explanation: "Sai. Nếu API báo 200 nhưng dữ liệu vẫn tồn tại và truy vấn được như bình thường thì chức năng xóa hẳn đang bị lỗi."
+          - id: "C"
+            answer: "Trình duyệt chuyển về trang danh sách đã lọc"
+            explanation: "Sai. Bộ lọc ở trang danh sách có thể vô tình ẩn bản ghi đi mà phía backend chưa hề xóa khỏi kho dữ liệu."
+          - id: "D"
+            answer: "Giao diện hiển thị thông báo mà không kiểm tra dữ liệu"
+            explanation: "Sai. Chỉ dựa vào thông báo trên UI không kiểm chứng được dữ liệu thực tế đã bị xóa ở tầng API và lưu trữ."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với quy tắc chỉ quản trị viên được xóa người dùng, ca âm nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Admin gửi DELETE cho tài khoản hợp lệ"
+            explanation: "Sai. Đây là ca dương (positive test) để kiểm tra người có quyền thực hiện thao tác thành công."
+          - id: "B"
+            answer: "Admin mở trang danh sách tài khoản đang hoạt động"
+            explanation: "Sai. Thao tác xem danh sách của Admin không kiểm thử việc chặn quyền xóa đối với người dùng không đủ thẩm quyền."
+          - id: "C"
+            answer: "User thường gửi DELETE, bị từ chối và dữ liệu còn"
+            explanation: "Đúng. Ca âm phân quyền cần thử gọi trực tiếp API bằng tài khoản không phải admin, xác nhận nhận mã từ chối (403) và bản ghi mục tiêu vẫn còn nguyên vẹn."
+          - id: "D"
+            answer: "User thường đăng nhập rồi đọc hồ sơ của chính mình"
+            explanation: "Sai. Đọc hồ sơ cá nhân là quyền hợp lệ thông thường, không kiểm chứng rào cản bảo mật của thao tác xóa."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Dữ liệu biên, làm tròn, phân trang và bộ lọc API"
+    questions:
+      - index: 0
+        question: "Một trường số lượng chỉ cho phép số nguyên 1–99; trường hợp nào kiểm tra biên dưới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhập 50 và so với một đơn hàng bình thường"
+            explanation: "Sai. Giá trị 50 nằm giữa phân vùng hợp lệ, không nhạy với lỗi so sánh sai tại ranh giới 1."
+          - id: "B"
+            answer: "Nhập 0 và 1, xác minh từ chối và chấp nhận"
+            explanation: "Đúng. Cặp giá trị 0 (sát ngoài biên dưới) và 1 (tại biên dưới hợp lệ) kiểm tra chính xác xem điều kiện có đang viết nhầm giữa > 1 và >= 1 hay không."
+          - id: "C"
+            answer: "Nhập 20 và 21, so thời gian xử lý từng giá trị"
+            explanation: "Sai. Cả 20 và 21 đều thuộc vùng giữa miền hợp lệ, không liên quan đến ranh giới dưới hay tính đúng đắn nghiệp vụ."
+          - id: "D"
+            answer: "Nhập 99 và 100, xác minh biên trên của trường"
+            explanation: "Sai. Cặp 99 và 100 kiểm tra biên trên của khoảng 1–99, không phải biên dưới."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Giảm giá 10% chỉ áp dụng khi tổng đơn ít nhất 500.000 đồng; cặp ca nào nhạy với lỗi so sánh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tổng 100.000 và 200.000 đồng"
+            explanation: "Sai. Cả hai giá trị đều thấp hơn ngưỡng rất xa, không phát hiện được lỗi lập trình dùng dấu > 500.000 thay vì >= 500.000."
+          - id: "B"
+            answer: "Tổng 700.000 và 800.000 đồng"
+            explanation: "Sai. Cả hai đều vượt ngưỡng khá xa nên kể cả sai điều kiện dấu > hay >= vẫn cho cùng kết quả áp dụng giảm giá."
+          - id: "C"
+            answer: "Tổng 499.999 và 500.000 đồng"
+            explanation: "Đúng. 499.999 (ngay dưới ngưỡng, không giảm) và 500.000 (chạm ngưỡng tối thiểu, được giảm 10%) là cặp giá trị biên nhạy nhất để bắt lỗi sai dấu so sánh."
+          - id: "D"
+            answer: "Tổng 900.000 và 1.000.000 đồng"
+            explanation: "Sai. Các giá trị nằm sâu trong vùng đủ điều kiện không kiểm tra được ranh giới kích hoạt khuyến mại."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với hệ thống làm tròn tổng tiền đến đồng nguyên, bộ kiểm tra chức năng nào đáng ưu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá tiền chia hết cho 100 và không có phần lẻ"
+            explanation: "Sai. Giá trị chẵn không phát sinh phần thập phân nên không thử thách quy tắc làm tròn (như HALF_UP hay làm tròn trên từng dòng vs tổng đơn)."
+          - id: "B"
+            answer: "Đơn hàng có một mặt hàng với giá nguyên cố định"
+            explanation: "Sai. Một dòng hàng giá nguyên không làm lộ sai lệch cộng dồn phần lẻ hoặc thứ tự làm tròn nhiều dòng."
+          - id: "C"
+            answer: "Đơn hàng đã thanh toán bằng số dư ví điện tử"
+            explanation: "Sai. Phương thức thanh toán không trực tiếp kiểm thử logic làm tròn phần lẻ của công thức tính tiền."
+          - id: "D"
+            answer: "Giá trị sát ngưỡng làm tròn và tổng nhiều dòng"
+            explanation: "Đúng. Các mốc như .49, .50, .51 kết hợp cộng nhiều dòng có chiết khấu/thuế dễ làm lộ lỗi chọn sai chế độ làm tròn hoặc sai lệch giữa tổng từng dòng với tổng toàn đơn."
+        correctAnswerId: "D"
+      - index: 3
+        question: "API tạo giao dịch hỗ trợ idempotency key. Test nào kiểm tra hành vi đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi hai key khác nhau và yêu cầu cùng transactionId"
+            explanation: "Sai. Hai idempotency key khác nhau đại diện cho hai yêu cầu độc lập nên hệ thống phải tạo hai giao dịch khác nhau chứ không dùng chung transactionId."
+          - id: "B"
+            answer: "Gửi lại cùng key và payload, không tạo hai giao dịch"
+            explanation: "Đúng. Khi client gửi lại request trùng cả idempotency key lẫn payload (ví dụ do retry mạng), server phải trả về kết quả giao dịch ban đầu và giữ số giao dịch thực tế chỉ là một."
+          - id: "C"
+            answer: "Gửi một request thành công rồi xóa log trên server"
+            explanation: "Sai. Xóa log không kiểm thử kịch bản gửi lặp request để kích hoạt cơ chế idempotency."
+          - id: "D"
+            answer: "Gửi hai payload khác nhau và bỏ qua mã trạng thái"
+            explanation: "Sai. Khi tái sử dụng cùng idempotency key cho payload khác, thường cần kiểm tra mã từ chối (như 409/422); bỏ qua status code sẽ mất khả năng phát hiện lỗi hợp đồng."
+        correctAnswerId: "B"
+      - index: 4
+        question: "API GET /orders?status=PAID hoạt động đúng khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ trả đơn có trạng thái PAID theo dữ liệu nguồn"
+            explanation: "Đúng. Bộ lọc API phải lọc chính xác tại nguồn dữ liệu sao cho mọi phần tử trả về đều có status là PAID, không bỏ sót đơn PAID và không lẫn đơn ở trạng thái khác."
+          - id: "B"
+            answer: "Trả tất cả đơn và chỉ đổi nhãn trạng thái ngoài UI"
+            explanation: "Sai. Đổi nhãn ở giao diện làm sai sự thật dữ liệu và chứng tỏ endpoint lọc API chưa thực hiện lọc."
+          - id: "C"
+            answer: "Chỉ trả đơn chưa thanh toán để người dùng dễ kiểm tra"
+            explanation: "Sai. Trả về đơn chưa thanh toán là ngược hoàn toàn với tham số truy vấn status=PAID."
+          - id: "D"
+            answer: "Trả đơn theo thứ tự tạo dù trạng thái không phù hợp"
+            explanation: "Sai. Thứ tự sắp xếp không thay thế được điều kiện lọc trạng thái; trả lẫn trạng thái khác là lỗi lọc chức năng."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với danh sách được phân trang và sắp theo createdAt, cách nào hạn chế lỗi trùng hoặc mất bản ghi khi thời gian trùng nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua sort khi số lượng bản ghi tăng lên"
+            explanation: "Sai. Không sắp xếp làm thứ tự phân trang không xác định giữa các lần truy vấn, càng dễ trùng hoặc sót bản ghi."
+          - id: "B"
+            answer: "Chỉ so số dòng ở trang đầu tiên của kết quả"
+            explanation: "Sai. Lỗi trùng hoặc mất phần tử thường xuất hiện tại điểm chuyển giữa trang 1 và trang 2 khi nhiều bản ghi có cùng createdAt."
+          - id: "C"
+            answer: "Đổi toàn bộ dấu thời gian thành chuỗi không chuẩn"
+            explanation: "Sai. Chuỗi thời gian không chuẩn thậm chí gây sắp xếp sai thứ tự từ điển thay vì thứ tự thời gian."
+          - id: "D"
+            answer: "Thêm khóa phụ ổn định và kiểm tra ranh giới trang"
+            explanation: "Đúng. Bổ sung tie-breaker duy nhất như id (ORDER BY createdAt DESC, id DESC) tạo thứ tự toàn phần xác định, và kiểm thử qua các ranh giới trang với tập dữ liệu trùng timestamp giúp xác minh không bị lặp hay thiếu bản ghi."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Giao diện, xác thực bảo mật và tích hợp bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Form hiển thị lỗi thiếu email ở frontend nhưng backend vẫn nhận request không email; lỗi chức năng nào cần ghi nhận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra chỉ ở UI, API chưa thực thi quy tắc tương ứng"
+            explanation: "Đúng. Validation ở frontend chỉ phục vụ trải nghiệm người dùng và dễ bị bỏ qua bằng curl/Postman; backend bắt buộc phải tự kiểm tra lại quy tắc bắt buộc email và từ chối hợp lệ."
+          - id: "B"
+            answer: "Backend nhận JSON đúng nên mọi yêu cầu đã hợp lệ"
+            explanation: "Sai. JSON đúng cú pháp không đồng nghĩa dữ liệu bên trong thỏa mãn ràng buộc nghiệp vụ bắt buộc phải có email."
+          - id: "C"
+            answer: "Frontend có thông báo nên không cần thử endpoint"
+            explanation: "Sai. Không kiểm thử trực tiếp endpoint API sẽ bỏ lọt lỗ hổng dữ liệu hỏng hoặc thiếu kiểm tra đầu vào ở phía máy chủ."
+          - id: "D"
+            answer: "API chỉ cần xác nhận một header để bỏ qua email"
+            explanation: "Sai. Header không thể thay thế cho quy tắc nghiệp vụ yêu cầu bắt buộc dữ liệu email khi tạo hoặc cập nhật bản ghi."
+        correctAnswerId: "A"
+      - index: 1
+        question: "API tạo tài khoản phải từ chối email đã tồn tại; kết quả kiểm thử nào có ý nghĩa nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Response chứa thông báo, bất kể tài khoản có được thêm"
+            explanation: "Sai. Nếu thông báo lỗi trả về nhưng backend vẫn lỡ chèn thêm bản ghi trùng vào cơ sở dữ liệu thì hệ thống vẫn bị lỗi toàn vẹn dữ liệu."
+          - id: "B"
+            answer: "Response trả 200 và tạo hai tài khoản cùng địa chỉ email"
+            explanation: "Sai. Điều này vi phạm trực tiếp ràng buộc duy nhất của email và yêu cầu phải từ chối đăng ký trùng."
+          - id: "C"
+            answer: "Response báo xung đột và không thêm tài khoản trùng"
+            explanation: "Đúng. Kết quả kiểm thử đầy đủ phải xác nhận cả phản hồi từ chối rõ ràng (như HTTP 409 Conflict cùng mã lỗi) lẫn trạng thái lưu trữ không phát sinh thêm bản ghi trùng."
+          - id: "D"
+            answer: "Response tạo tên hiển thị khác nhưng giữ nguyên email"
+            explanation: "Sai. Đổi tên hiển thị không giải quyết việc trùng khóa định danh email theo yêu cầu nghiệp vụ."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong luồng đặt lại mật khẩu bằng token một lần, test nào phát hiện lỗi tái sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu token mới rồi kiểm tra thời gian nhận email"
+            explanation: "Sai. Đo thời gian gửi email không kiểm tra xem token cũ có bị vô hiệu hóa sau lần sử dụng đầu tiên hay chưa."
+          - id: "B"
+            answer: "Dùng token thành công, dùng lại phải bị từ chối"
+            explanation: "Đúng. Cần dùng token một lần để đổi mật khẩu thành công, sau đó gửi lại chính token đó lần thứ hai và xác nhận hệ thống từ chối đồng thời mật khẩu không bị đổi lần nữa."
+          - id: "C"
+            answer: "Mở trang login sau khi đã đổi xong mật khẩu"
+            explanation: "Sai. Mở trang đăng nhập chỉ kiểm tra bước kế tiếp trong luồng dương, không thử tái sử dụng token đã tiêu thụ."
+          - id: "D"
+            answer: "Chỉ đổi tên người dùng trước khi gửi yêu cầu token"
+            explanation: "Sai. Đổi tên người dùng trước khi xin token không chạm tới hành vi vô hiệu hóa token sau khi đặt lại mật khẩu."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Sau đặt đơn, dịch vụ phát OrderCreated để cập nhật tồn kho bất đồng bộ; kỳ vọng chức năng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tồn kho buộc phải đổi trước khi API đặt đơn trả về"
+            explanation: "Sai. Với kiến trúc bất đồng bộ qua sự kiện, API đặt đơn có thể trả kết quả trước khi consumer xử lý xong sự kiện OrderCreated."
+          - id: "B"
+            answer: "API đặt đơn phải trả một sự kiện hoàn chỉnh trong body"
+            explanation: "Sai. Sự kiện nội bộ phát qua message broker phục vụ tích hợp giữa các dịch vụ, không bắt buộc trả nguyên cấu trúc sự kiện trong HTTP response cho client."
+          - id: "C"
+            answer: "Tồn kho đạt trạng thái mong đợi sau khi sự kiện xử lý"
+            explanation: "Đúng. Kiểm thử tích hợp bất đồng bộ theo mô hình nhất quán cuối cùng (eventual consistency) cần xác nhận sự kiện được xử lý và số lượng tồn kho giảm đúng mức sau khi consumer hoàn tất."
+          - id: "D"
+            answer: "Mọi hệ thống phải dùng chung một transaction database"
+            explanation: "Sai. Dùng chung một transaction database phủ nhận mô hình tích hợp bất đồng bộ giữa các dịch vụ độc lập."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi kiểm thử xử lý bất đồng bộ, cách assert nào giảm thất bại ngẫu nhiên do thời điểm chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sleep cố định 1 ms rồi so dữ liệu ngay lập tức"
+            explanation: "Sai. Sleep quá ngắn cố định khiến test fail ngẫu nhiên khi worker xử lý chậm hơn 1 ms, còn sleep quá dài lại làm chậm cả bộ test."
+          - id: "B"
+            answer: "Chỉ kiểm tra rằng message đã được đưa lên queue"
+            explanation: "Sai. Message lên queue mới chứng minh bước phát tin, chưa xác nhận consumer đã tiêu thụ và cập nhật kết quả đúng."
+          - id: "C"
+            answer: "Chỉ kiểm tra log của consumer trước khi message tới"
+            explanation: "Sai. Kiểm tra log trước khi message kịp tới không phản ánh trạng thái xử lý cuối cùng của hệ thống."
+          - id: "D"
+            answer: "Chờ có giới hạn và kiểm tra điều kiện cuối mong đợi"
+            explanation: "Đúng. Sử dụng polling/await với khoảng lặp ngắn và timeout giới hạn (bounded wait) cho tới khi điều kiện kết quả cuối thỏa mãn giúp test vừa nhanh vừa ổn định."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Tác vụ thanh toán có trạng thái Pending, Success và Failed; với timeout, test cần xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Timeout được phép tự đổi thành Success dù chưa xác nhận"
+            explanation: "Sai. Tự chuyển sang Success khi chưa có xác nhận từ cổng thanh toán có thể giao hàng miễn phí cho giao dịch thực chất đã thất bại."
+          - id: "B"
+            answer: "Timeout phải tạo thêm giao dịch mới mà không ghi lại"
+            explanation: "Sai. Tự tạo thêm giao dịch mới không dấu vết gây trừ tiền lặp và hỏng dữ liệu đối soát."
+          - id: "C"
+            answer: "Timeout luôn khiến tài khoản người dùng bị xóa"
+            explanation: "Sai. Lỗi kết nối tạm thời khi thanh toán không bao giờ được phép dẫn tới hành vi xóa tài khoản người dùng."
+          - id: "D"
+            answer: "Timeout giữ trạng thái chưa xác định để xử lý và đối soát đúng"
+            explanation: "Đúng. Khi hết thời gian chờ phản hồi từ cổng thanh toán, giao dịch phải ở trạng thái Pending/chưa xác định an toàn để cơ chế truy vấn lại (polling/reconciliation) hoặc webhook chốt Success/Failed chính xác."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Consumer có thể nhận lặp sự kiện trừ tiền; test nào chứng minh xử lý lặp an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi một sự kiện rồi kiểm tra tốc độ hiển thị UI"
+            explanation: "Sai. Chỉ gửi một sự kiện không kiểm chứng hành vi chống trùng lặp (idempotent consumer) khi message broker gửi lại tin nhắn."
+          - id: "B"
+            answer: "Đọc queue khi chưa có dữ liệu nào được phát ra"
+            explanation: "Sai. Queue rỗng không kích hoạt logic xử lý hay phát hiện lỗi trừ tiền hai lần."
+          - id: "C"
+            answer: "Gửi lại cùng eventId, kiểm tra không trừ thêm tiền"
+            explanation: "Đúng. Phát lại đúng sự kiện có cùng eventId (at-least-once delivery) và xác minh số dư chỉ bị trừ đúng một lần chứng tỏ consumer có cơ chế khử trùng lặp an toàn."
+          - id: "D"
+            answer: "Thay eventId ở mỗi lần gửi và bỏ kiểm tra số dư"
+            explanation: "Sai. Thay eventId biến thông điệp thành sự kiện mới hoàn toàn, và bỏ kiểm tra số dư thì không thể biết tiền có bị trừ lặp hay không."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Oracle API, múi giờ, callback và kiểm thử hồi quy"
+    questions:
+      - index: 0
+        question: "Một bộ lọc cho phép giá trị rỗng có nghĩa là không lọc; test nào phân biệt sai lệch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi giá trị hợp lệ rồi so dữ liệu với bộ lọc khác"
+            explanation: "Sai. Thử giá trị lọc cụ thể không kiểm tra trường hợp tham số lọc để rỗng (empty/null) có được hiểu là không áp dụng điều kiện lọc hay bị hiểu nhầm thành tìm chuỗi rỗng."
+          - id: "B"
+            answer: "Gửi rỗng và kiểm tra không loại nhầm bản ghi"
+            explanation: "Đúng. Gửi tham số rỗng và đối chiếu với tập dữ liệu đầy đủ giúp phát hiện lỗi phổ biến khi truy vấn lọc theo chuỗi rỗng dẫn đến trả về danh sách rỗng."
+          - id: "C"
+            answer: "Gửi ký tự đặc biệt rồi bỏ qua kết quả truy vấn"
+            explanation: "Sai. Bỏ qua kết quả trả về thì test case không có oracle để đánh giá đúng sai."
+          - id: "D"
+            answer: "Gửi khóa không tồn tại rồi luôn kỳ vọng HTTP 500"
+            explanation: "Sai. HTTP 500 biểu thị lỗi hệ thống chưa xử lý, không phải hành vi chuẩn của bộ lọc khi không có bản ghi khớp hay tham số rỗng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Sau sửa quy tắc khuyến mại, kế hoạch regression test nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy lại test giao diện màn hình đăng nhập người dùng"
+            explanation: "Sai. Màn hình đăng nhập không liên quan trực tiếp đến logic tính khuyến mại và tổng tiền thanh toán."
+          - id: "B"
+            answer: "Kiểm thử vùng code vừa thêm dựa theo số lượng dòng"
+            explanation: "Sai. Chỉ nhìn số dòng code mới dễ bỏ qua tương tác với quy tắc giảm giá cũ, làm tròn và tổng tiền giỏ hàng."
+          - id: "C"
+            answer: "Chạy lại ca giảm giá, biên và luồng tổng thanh toán"
+            explanation: "Đúng. Hồi quy cần tập trung vào các kịch bản áp dụng/không áp dụng mã giảm giá, ngưỡng biên kích hoạt, cộng dồn nhiều khuyến mại và tính tổng thanh toán cuối cùng."
+          - id: "D"
+            answer: "Kiểm thử một mức giá trung bình từng có kết quả"
+            explanation: "Sai. Một giá trị trung bình duy nhất không đủ phát hiện lỗi ở các biên điều kiện mới hoặc sự cố cộng dồn với các quy tắc khác."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Với một test case API, vì sao chỉ assert HTTP 200 thường chưa đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Response có thể 200 nhưng dữ liệu nghiệp vụ sai"
+            explanation: "Đúng. Một endpoint có thể trả HTTP 200 nhưng body trả về sai giá trị tính toán, thiếu trường bắt buộc, sai cấu trúc hoặc mang trạng thái nghiệp vụ lỗi (như code != 0)."
+          - id: "B"
+            answer: "HTTP 200 luôn được trả trong mọi trường hợp lỗi"
+            explanation: "Sai. Theo chuẩn REST, nhiều lỗi hợp lệ trả 4xx/5xx; chỉ một số API kiểu RPC mới gói lỗi trong 200, không phải mọi trường hợp luôn trả 200."
+          - id: "C"
+            answer: "Mã trạng thái HTTP không bao giờ có ý nghĩa chức năng"
+            explanation: "Sai. Mã trạng thái HTTP (201, 400, 403, 404, 409...) là một phần quan trọng của hợp đồng API nhưng cần đi kèm kiểm tra body và tác dụng phụ dữ liệu."
+          - id: "D"
+            answer: "Kiểm tra status code luôn làm API chạy không ổn định"
+            explanation: "Sai. Assert status code là thao tác kiểm tra nhanh và tất định, không gây bất ổn cho API."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Payment callback được gửi hai lần bởi cổng thanh toán; test nào phản ánh hợp đồng chức năng đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi callback tạo một khoản thanh toán mới trong hệ thống"
+            explanation: "Sai. Tạo hai khoản thanh toán cho cùng một giao dịch sẽ làm sai lệch doanh thu và trạng thái đơn hàng."
+          - id: "B"
+            answer: "Callback đầu cập nhật đơn nhưng callback sau xóa đơn đó"
+            explanation: "Sai. Webhook lặp lại không bao giờ được phép xóa đơn hàng đã thanh toán."
+          - id: "C"
+            answer: "Callback sau bị bỏ qua dù callback đầu chưa xử lý thành công"
+            explanation: "Sai. Nếu callback đầu gặp lỗi giữa chừng và chưa cập nhật xong mà callback sau (retry) lại bị bỏ qua thì đơn hàng sẽ bị kẹt trạng thái mãi mãi."
+          - id: "D"
+            answer: "Cùng paymentId chỉ ghi nhận một thanh toán thành công"
+            explanation: "Đúng. Webhook callback phải bảo đảm tính lũy đẳng (idempotency) theo paymentId: chỉ ghi nhận một thanh toán duy nhất khi callback đầu thành công và trả phản hồi hợp lệ cho lần gửi lại."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi người dùng ở hai timezone đặt lịch cho cùng thời điểm UTC, cần kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai máy bắt buộc hiển thị cùng giờ địa phương"
+            explanation: "Sai. Giờ địa phương tại hai múi giờ khác nhau phải hiển thị khác nhau để phản ánh đúng thời điểm thực tế cho từng người dùng."
+          - id: "B"
+            answer: "Giá trị UTC tương đương dù giờ hiển thị khác nhau"
+            explanation: "Đúng. Hệ thống cần lưu trữ và so sánh mốc thời gian theo chuẩn UTC (hoặc instant kèm offset chính xác) để hai lịch hẹn cùng thời điểm vật lý khớp nhau dù hiển thị theo giờ địa phương từng máy."
+          - id: "C"
+            answer: "Hệ thống bỏ thông tin offset sau khi ghi lịch"
+            explanation: "Sai. Bỏ mất offset mà không quy đổi về UTC sẽ làm lệch thời điểm hẹn khi người dùng ở múi giờ khác xem lại."
+          - id: "D"
+            answer: "Lịch tạo sau phải tự chuyển sang múi giờ của server"
+            explanation: "Sai. Hiển thị theo múi giờ server thay vì múi giờ người dùng sẽ gây nhầm lẫn thời gian thực tế cho người sử dụng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi yêu cầu thay đổi điều kiện hủy đơn, cách nào chọn test hồi quy có căn cứ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa trên truy vết yêu cầu tới kịch bản và điều kiện biên"
+            explanation: "Đúng. Sử dụng traceability giữa yêu cầu hủy đơn, các trạng thái đơn hàng liên quan (chờ xử lý, đã thanh toán, đang giao), hoàn tiền và điều kiện biên thời gian giúp chọn đầy đủ và đúng trọng tâm bộ test cần chạy lại/cập nhật."
+          - id: "B"
+            answer: "Chỉ dùng danh sách test chạy nhanh nhất ở lần trước"
+            explanation: "Sai. Tốc độ chạy không bảo đảm các bài test đó có liên quan tới logic hủy đơn hay hoàn tiền vừa thay đổi."
+          - id: "C"
+            answer: "Bỏ toàn bộ test cũ để viết lại chỉ từ giao diện hiện tại"
+            explanation: "Sai. Bỏ test cũ làm mất bảo hiểm cho các quy tắc nghiệp vụ và tích hợp API liên quan vẫn còn hiệu lực."
+          - id: "D"
+            answer: "Chọn ngẫu nhiên test từ các module không liên quan"
+            explanation: "Sai. Test ở các module không chịu ảnh hưởng không giúp phát hiện lỗi phát sinh từ thay đổi điều kiện hủy đơn."
+        correctAnswerId: "A"

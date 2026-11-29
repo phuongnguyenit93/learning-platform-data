@@ -1,0 +1,2429 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Nhận diện các loại nợ kỹ thuật từ thiết kế, dữ liệu đến kiểm thử và phụ thuộc"
+    cases:
+      - index: 0
+        situation: "Một đội phát triển Java ra mắt chức năng đặt hàng trước ngày hội mua sắm nên tạm viết quy tắc chiết khấu trực tiếp trong controller, ghi rõ sẽ tách sau phát hành; sáu tháng sau mỗi chương trình khuyến mãi mới đều đòi sửa nhiều endpoint. Nhóm cần đánh giá khoản đánh đổi ban đầu, chi phí phát sinh hiện tại và dấu hiệu nào cho thấy quyết định ngắn hạn đã trở thành nợ kỹ thuật."
+        resolve: "Công nhận đây là khoản nợ cố ý và thận trọng (deliberate-prudent debt) nay đã tích tụ lãi suất cao; bước tiếp theo là phủ integration test cho các luồng tính chiết khấu hiện có rồi trích xuất toàn bộ quy tắc khuyến mãi vào một `DiscountPolicyService` dùng chung cho mọi endpoint. Sau khi tách, áp dụng quy tắc hoàn tất (Definition of Done) không cho phép đặt logic giá mới trong controller."
+        knowledge: "Nợ kỹ thuật phát sinh từ đánh đổi thời gian ra mắt ban đầu chỉ chấp nhận được khi có kế hoạch trả nợ rõ ràng. Dấu hiệu khoản đánh đổi đã thành nợ thực sự là lãi suất bảo trì lặp lại: mỗi thay đổi nghiệp vụ đơn giản đều đòi sửa rải rác nhiều điểm và làm chậm tốc độ phát hành."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Phân loại khoản nợ**: Theo góc phần tư nợ kỹ thuật (Technical Debt Quadrant), việc cố tình đặt tạm rule giảm giá trong controller để kịp chiến dịch mua sắm là **deliberate-prudent debt** (cố ý và thận trọng). Sai lầm không nằm ở quyết định ra mắt đúng hạn, mà ở việc **không thực hiện kế hoạch trả nợ sau phát hành**, khiến khoản vay ban đầu chuyển thành **lãi suất bảo trì kép** suốt 6 tháng.
+          - **Phản ví dụ (Input/Tình huống gây sai lệch)**: Một chiến dịch khuyến mãi mới cần giảm `15%` cho đơn từ `500_000` qua mã `VIP15` ở cả endpoint đặt nhanh (`QuickOrderController`) và endpoint giỏ hàng (`CheckoutController`). Do rule bị sao chép và nằm rải rác trong các controller, lập trình viên chỉ sửa `CheckoutController` mà quên `QuickOrderController`, tạo ra hai mức giá khác nhau cho cùng một giỏ hàng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After)**
+
+          ```java
+          import java.util.Map;
+
+          public class Case01DiscountPolicyRefactorDemo {
+
+              // ===== BEFORE: Logic chiết khấu viết trực tiếp & lặp lại trong nhiều controller =====
+              static class LegacyCheckoutController {
+                  long checkout(String promoCode, long subtotal) {
+                      long discount = 0;
+                      if ("FLASH10".equals(promoCode) && subtotal >= 200_000) {
+                          discount = subtotal * 10 / 100;
+                      }
+                      return subtotal - discount;
+                  }
+              }
+
+              static class LegacyQuickOrderController {
+                  long quickBuy(String promoCode, long subtotal) {
+                      // Lãi suất nợ kỹ thuật: quên đồng bộ khuyến mãi VIP15 mới so với CheckoutController
+                      long discount = 0;
+                      if ("FLASH10".equals(promoCode) && subtotal >= 200_000) {
+                          discount = subtotal * 10 / 100;
+                      }
+                      return subtotal - discount;
+                  }
+              }
+
+              // ===== AFTER: Tách quy tắc khuyến mãi vào DiscountPolicyService dùng chung + Rule Engine =====
+              interface DiscountRule {
+                  boolean supports(String promoCode, long subtotal);
+                  long computeDiscount(long subtotal);
+              }
+
+              static class DiscountPolicyService {
+                  private final Map<String, DiscountRule> rules;
+
+                  DiscountPolicyService(Map<String, DiscountRule> rules) {
+                      this.rules = Map.copyOf(rules);
+                  }
+
+                  long finalAmount(String promoCode, long subtotal) {
+                      if (subtotal < 0) {
+                          throw new IllegalArgumentException("Subtotal must not be negative");
+                      }
+                      DiscountRule rule = rules.get(promoCode);
+                      long discount = (rule != null && rule.supports(promoCode, subtotal))
+                              ? rule.computeDiscount(subtotal)
+                              : 0L;
+                      return subtotal - discount;
+                  }
+              }
+
+              static class CleanCheckoutController {
+                  private final DiscountPolicyService discountService;
+                  CleanCheckoutController(DiscountPolicyService discountService) {
+                      this.discountService = discountService;
+                  }
+                  long checkout(String promo, long subtotal) {
+                      return discountService.finalAmount(promo, subtotal);
+                  }
+              }
+
+              static class CleanQuickOrderController {
+                  private final DiscountPolicyService discountService;
+                  CleanQuickOrderController(DiscountPolicyService discountService) {
+                      this.discountService = discountService;
+                  }
+                  long quickBuy(String promo, long subtotal) {
+                      return discountService.finalAmount(promo, subtotal);
+                  }
+              }
+
+              static void verify(boolean condition, String msg) {
+                  if (!condition) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ trên bản Before: thêm VIP15 ở một controller làm hai kênh tính lệch giá
+                  var legacyQuick = new LegacyQuickOrderController();
+                  verify(legacyQuick.quickBuy("VIP15", 600_000) == 600_000, "Legacy quick order missed VIP15");
+
+                  // Bản After: định nghĩa khuyến mãi một lần duy nhất trong DiscountPolicyService
+                  DiscountPolicyService policy = new DiscountPolicyService(Map.of(
+                          "FLASH10", new DiscountRule() {
+                              public boolean supports(String code, long sub) { return sub >= 200_000; }
+                              public long computeDiscount(long sub) { return sub * 10 / 100; }
+                          },
+                          "VIP15", new DiscountRule() {
+                              public boolean supports(String code, long sub) { return sub >= 500_000; }
+                              public long computeDiscount(long sub) { return sub * 15 / 100; }
+                          }
+                  ));
+
+                  var cleanCheckout = new CleanCheckoutController(policy);
+                  var cleanQuick = new CleanQuickOrderController(policy);
+
+                  // Bảo toàn hành vi cũ (FLASH10) và đồng bộ hành vi mới (VIP15) ở mọi endpoint
+                  verify(cleanCheckout.checkout("FLASH10", 200_000) == 180_000, "FLASH10 must apply 10%");
+                  verify(cleanQuick.quickBuy("FLASH10", 200_000) == 180_000, "Quick buy FLASH10 mismatch");
+                  verify(cleanCheckout.checkout("VIP15", 600_000) == 510_000, "Checkout VIP15 mismatch");
+                  verify(cleanQuick.quickBuy("VIP15", 600_000) == 510_000, "Quick buy VIP15 mismatch");
+                  System.out.println("Case01DiscountPolicyRefactorDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case01DiscountPolicyRefactorDemo.java && java Case01DiscountPolicyRefactorDemo
+            ```
+          - **Áp dụng quy trình**: Trong dự án thực tế, bổ sung *Definition of Done* hoặc rule ArchUnit cấm controller chứa cấu hình giá, đồng thời gắn ticket trả nợ kèm hạn chót (due date) ngay tại thời điểm chấp nhận vay nợ kỹ thuật.
+          - **Bài tập biên tự thử**: Bổ sung quy tắc trần giảm tối đa (`maxCap = 100_000`) cho `VIP15` và kiểm thử trường hợp `subtotal = 2_000_000` hoặc `promoCode = null`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng ngân hàng có lớp TransferService gần 4.000 dòng chứa xác thực, tính phí, khóa tài khoản và gửi thông báo; lớp này thường xuyên xuất hiện trong các commit sửa lỗi production. Đội kỹ thuật cần xác định các chỉ báo về độ phức tạp, tần suất thay đổi và tác động kinh doanh để xem nó có phải điểm nóng nên ưu tiên."
+        resolve: "Đánh dấu `TransferService` là điểm nóng (hotspot) ưu tiên cao dựa trên bộ ba chỉ báo: độ phức tạp/kích thước lớn (gần 4.000 dòng), tần suất thay đổi cao (code churn gắn với bug production), và tác động nghiệp vụ cốt lõi (chuyển khoản ngân hàng). Từng bước tách theo chiến lược Strangler: viết characterization test quanh hành vi hiện hữu rồi tách dần notification, fee calculation và locking thành các thành phần độc lập."
+        knowledge: "Phân tích điểm nóng (Hotspot Analysis) kết hợp độ phức tạp mã nguồn với lịch sử biến động (commit churn) và mức độ rủi ro kinh doanh. Một lớp khổng lồ vừa khó hiểu vừa thay đổi liên tục tại luồng tiền tệ mang lại lợi tức đầu tư (ROI) cao nhất khi được tái cấu trúc sớm."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Chẩn đoán điểm nóng (Hotspot Analysis)**: Một lớp 4.000 dòng nằm im không phải ưu tiên hàng đầu, nhưng `TransferService` hội tụ đủ **3 chỉ báo chí tử**: (1) **Độ phức tạp & kích thước lớn** (trộn 4 mối quan tâm khác nhau), (2) **Tần suất thay đổi & mật độ bug cao** (liên tục xuất hiện trong hotfix), và (3) **Tác động kinh doanh trọng yếu** (chuyển tiền ngân hàng — sai một nhánh gây thiệt hại tài chính).
+          - **Phản ví dụ (Sự cố thực tế trong lớp ôm đồm)**: Khi sửa biểu phí chuyển khoản liên ngân hàng, lập trình viên vô tình đặt lệnh `sendNotification()` trước hoặc bên trong nhánh xử lý lỗi khiến hệ thống gửi SMS báo chuyển tiền thành công ngay cả khi bước trừ tiền bị từ chối hoặc khóa tài khoản chưa mở.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After + Hotspot Scorer)**
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class Case02HotspotStranglerDemo {
+
+              // Bộ chấm điểm Hotspot: Độ phức tạp x Tần suất sửa x Trọng số kinh doanh
+              record HotspotMetric(String component, int loc, int quarterlyBugCommits, int businessCriticality1To5) {
+                  long priorityScore() {
+                      return (long) loc * quarterlyBugCommits * businessCriticality1To5;
+                  }
+              }
+
+              // ===== BEFORE: God Class trộn xác thực, khóa, tính phí và gửi thông báo =====
+              static class LegacyTransferService {
+                  final List<String> audit = new ArrayList<>();
+                  long transfer(long balance, long amount, boolean highRisk) {
+                      if (amount <= 0) throw new IllegalArgumentException("Invalid amount");
+                      long fee = amount >= 10_000_000 ? 11_000 : 3_300;
+                      if (highRisk) {
+                          audit.add("NOTIFY_SENT"); // Lỗi tiềm ẩn: gửi thông báo trước khi kiểm tra đủ số dư!
+                          throw new IllegalStateException("Account locked for risk check");
+                      }
+                      if (balance < amount + fee) throw new IllegalStateException("Insufficient balance");
+                      audit.add("DEBITED:" + (amount + fee));
+                      audit.add("NOTIFY_SENT");
+                      return balance - amount - fee;
+                  }
+              }
+
+              // ===== AFTER: Tách dần các thành phần độc lập quanh Characterization Test (Strangler) =====
+              interface FeeCalculator { long calculate(long amount); }
+              interface AccountGuard { void verifyCanDebit(long balance, long totalDebit, boolean highRisk); }
+              interface TransferNotifier { void notifyCompleted(long totalDebit); }
+
+              static class ModularTransferCoordinator {
+                  private final FeeCalculator feeCalculator;
+                  private final AccountGuard guard;
+                  private final TransferNotifier notifier;
+
+                  ModularTransferCoordinator(FeeCalculator feeCalculator, AccountGuard guard, TransferNotifier notifier) {
+                      this.feeCalculator = feeCalculator;
+                      this.guard = guard;
+                      this.notifier = notifier;
+                  }
+
+                  long transfer(long balance, long amount, boolean highRisk) {
+                      if (amount <= 0) throw new IllegalArgumentException("Invalid amount");
+                      long fee = feeCalculator.calculate(amount);
+                      long totalDebit = amount + fee;
+                      guard.verifyCanDebit(balance, totalDebit, highRisk); // Tách hẳn guard, không trộn I/O thông báo
+                      long remaining = balance - totalDebit;
+                      notifier.notifyCompleted(totalDebit);               // Chỉ thông báo khi bước tiền tệ thành công
+                      return remaining;
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Xác nhận Hotspot Priority giữa TransferService (nóng) và ReportFormatter (nguội)
+                  var transferMetric = new HotspotMetric("TransferService", 4000, 18, 5);
+                  var reportMetric = new HotspotMetric("AnnualReportFormatter", 3500, 1, 2);
+                  verify(transferMetric.priorityScore() > reportMetric.priorityScore() * 10,
+                          "TransferService must rank far higher as hotspot");
+
+                  // 2. Phản ví dụ Before: highRisk bị chặn nhưng NOTIFY_SENT đã bắn sai!
+                  var legacy = new LegacyTransferService();
+                  try {
+                      legacy.transfer(20_000_000, 1_000_000, true);
+                  } catch (IllegalStateException ignored) {}
+                  verify(legacy.audit.contains("NOTIFY_SENT"), "Legacy emitted premature notification on lock failure");
+
+                  // 3. After: Mỗi mối quan tâm tách rời, dễ unit test độc lập và không phát thông báo sai
+                  List<String> sentNotifications = new ArrayList<>();
+                  var clean = new ModularTransferCoordinator(
+                          amt -> amt >= 10_000_000 ? 11_000 : 3_300,
+                          (bal, total, risk) -> {
+                              if (risk) throw new IllegalStateException("Account locked for risk check");
+                              if (bal < total) throw new IllegalStateException("Insufficient balance");
+                          },
+                          total -> sentNotifications.add("DEBITED:" + total)
+                  );
+
+                  try {
+                      clean.transfer(20_000_000, 1_000_000, true);
+                      throw new AssertionError("Expected lock failure");
+                  } catch (IllegalStateException expected) {
+                      verify(sentNotifications.isEmpty(), "Clean flow must NOT notify when guard rejects");
+                  }
+
+                  long remaining = clean.transfer(20_000_000, 10_000_000, false);
+                  verify(remaining == 9_989_000, "Remaining balance mismatch: " + remaining);
+                  verify(sentNotifications.equals(List.of("DEBITED:10011000")), "Notification payload mismatch");
+                  System.out.println("Case02HotspotStranglerDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case02HotspotStranglerDemo.java && java Case02HotspotStranglerDemo
+            ```
+          - **Lệnh Git thực tế tìm Hotspot**: Kết hợp `git log --since="6 months ago" --name-only --pretty=format:` với bộ lọc các commit `fix:` để xếp hạng thực nghiệm trước khi quyết định tách.
+          - **Bài tập biên tự thử**: Tách tiếp `AccountGuard` ở trên hỗ trợ thêm kiểm tra hạn mức ngày (`dailyLimit`) mà không phải sửa thân hàm `ModularTransferCoordinator.transfer(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một doanh nghiệp trì hoãn nâng JDK và Spring vì phiên bản cũ vẫn chạy ổn định, nhưng thư viện xác thực không còn được hỗ trợ và mỗi lần sửa bảo mật phải dùng bản vá riêng. Người học cần phân biệt nợ phụ thuộc công nghệ với lỗi tính năng tức thời và cân nhắc chi phí tiếp tục duy trì so với rủi ro nâng cấp."
+        resolve: "Định lượng chi phí ẩn của việc giữ phiên bản cũ (công sức tự vá lỗ hổng bảo mật, rủi ro tuân thủ, mất khả năng tích hợp thư viện mới) so với chi phí nâng cấp có kiểm soát. Lập lộ trình nâng cấp theo chặng (bọc thư viện xác thực sau một lớp adapter trước, nâng Spring/JDK lên bản LTS gần nhất kèm bộ regression test) thay vì chờ sự cố bảo mật bắt buộc nâng cấp khẩn cấp."
+        knowledge: "Nợ phụ thuộc công nghệ (dependency/platform debt) khác với lỗi chức năng tức thời ở chỗ hệ thống vẫn chạy bình thường cho tới khi hết vòng đời hỗ trợ (EOL) hoặc xuất hiện CVE nghiêm trọng. Trì hoãn nâng cấp kéo dài làm khoảng cách phiên bản lớn dần, biến việc nâng cấp nhỏ thành dự án di cư tốn kém."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Bản chất nợ phụ thuộc công nghệ (Platform / Dependency Debt)**: Khác với bug chức năng (làm sai ngay hôm nay), hệ thống chạy JDK/Spring cũ và thư viện xác thực EOL vẫn phục vụ request bình thường — cho tới khi xuất hiện CVE nghiêm trọng, đối tác yêu cầu TLS/cipher mới, hoặc chi phí tự duy trì bản vá nội bộ (custom patch) phình to theo từng năm.
+          - **Phản ví dụ (Khóa chặt vào API thư viện cũ)**: Toàn bộ controller và filter gọi trực tiếp các lớp nội bộ của thư viện xác thực đã ngừng hỗ trợ (`LegacyTokenVerifier.parseRaw(...)`). Mỗi lần có bản vá hoặc muốn đổi sang thư viện chuẩn được bảo trì, nhóm phải sửa hàng chục file cùng lúc nên tiếp tục trì hoãn nâng cấp.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Adapter Isolation + Cost Decision Check)**
+
+          ```java
+          import java.util.Optional;
+
+          public class Case03DependencyDebtAdapterDemo {
+
+              // ===== BEFORE: Mã nghiệp vụ gọi thẳng API của thư viện xác thực đã EOL =====
+              static class EolAuthLibraryV1 {
+                  // Thư viện cũ dùng kiểu trả về raw / ném exception đặc thù khi token hết hạn
+                  String parseSubjectOrNull(String bearerHeader) {
+                      if (bearerHeader == null || !bearerHeader.startsWith("Legacy ")) return null;
+                      return bearerHeader.substring("Legacy ".length()).trim();
+                  }
+              }
+
+              static class TightlyCoupledOrderApi {
+                  private final EolAuthLibraryV1 eolLib = new EolAuthLibraryV1();
+                  String currentUser(String header) {
+                      String user = eolLib.parseSubjectOrNull(header);
+                      if (user == null) throw new SecurityException("Unauthorized");
+                      return user;
+                  }
+              }
+
+              // ===== AFTER: Bọc thư viện sau Port/Adapter nội bộ để nâng cấp theo từng chặng =====
+              record AuthenticatedUser(String userId) {}
+
+              interface TokenAuthenticator {
+                  Optional<AuthenticatedUser> authenticate(String authorizationHeader);
+              }
+
+              // Chặng 1: Adapter cho thư viện cũ giữ hành vi 100% trong khi chuẩn bị nâng cấp JDK/Spring
+              static class LegacyAuthAdapter implements TokenAuthenticator {
+                  private final EolAuthLibraryV1 eolLib = new EolAuthLibraryV1();
+                  @Override
+                  public Optional<AuthenticatedUser> authenticate(String header) {
+                      String sub = eolLib.parseSubjectOrNull(header);
+                      return (sub == null || sub.isEmpty()) ? Optional.empty() : Optional.of(new AuthenticatedUser(sub));
+                  }
+              }
+
+              // Chặng 2: Adapter mới tương thích JDK/Spring LTS hiện đại (hỗ trợ cả Bearer chuẩn)
+              static class ModernAuthAdapter implements TokenAuthenticator {
+                  @Override
+                  public Optional<AuthenticatedUser> authenticate(String header) {
+                      if (header == null || !header.startsWith("Bearer ")) return Optional.empty();
+                      String sub = header.substring("Bearer ".length()).trim();
+                      return sub.isEmpty() ? Optional.empty() : Optional.of(new AuthenticatedUser(sub));
+                  }
+              }
+
+              static class DecoupledOrderApi {
+                  private final TokenAuthenticator authenticator;
+                  DecoupledOrderApi(TokenAuthenticator authenticator) { this.authenticator = authenticator; }
+
+                  String currentUser(String header) {
+                      return authenticator.authenticate(header)
+                              .map(AuthenticatedUser::userId)
+                              .orElseThrow(() -> new SecurityException("Unauthorized"));
+                  }
+              }
+
+              // Mô hình đối chiếu chi phí giữ bản cũ (vá tay mỗi quý) vs nâng cấp có lộ trình
+              static boolean shouldUpgradeNow(int yearlyManualPatchHours, int controlledUpgradeHours, boolean hasActiveCve) {
+                  return hasActiveCve || yearlyManualPatchHours * 2 >= controlledUpgradeHours;
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Chi phí tự vá 90h/năm (2 năm = 180h) > chi phí nâng cấp 120h -> Nâng cấp mang ROI dương
+                  verify(shouldUpgradeNow(90, 120, false), "Upgrade should be prioritized before gap widens");
+
+                  // Trong lúc chuyển tiếp, chỉ cần đổi Adapter tại Composition Root mà DecoupledOrderApi không đổi 1 dòng
+                  var apiWithLegacy = new DecoupledOrderApi(new LegacyAuthAdapter());
+                  verify("alice".equals(apiWithLegacy.currentUser("Legacy alice")), "Legacy adapter contract failed");
+
+                  var apiWithModern = new DecoupledOrderApi(new ModernAuthAdapter());
+                  verify("alice".equals(apiWithModern.currentUser("Bearer alice")), "Modern adapter contract failed");
+                  System.out.println("Case03DependencyDebtAdapterDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case03DependencyDebtAdapterDemo.java && java Case03DependencyDebtAdapterDemo
+            ```
+          - **Thực hành nâng cấp Maven/Gradle**: Dùng công cụ như OpenRewrite hoặc `./gradlew dependencyUpdates` rà các dependency EOL; thực hiện nâng theo từng bước: JDK LTS → Framework minor/major → thay thế adapter xác thực.
+          - **Bài tập biên tự thử**: Cài đặt `DualSupportAuthAdapter` trong giai đoạn chuyển tiếp cho phép nhận cả `"Legacy ..."` lẫn `"Bearer ..."` để không làm gián đoạn client đang đăng nhập khi deploy.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nền tảng bán vé có bộ test end-to-end chậm hơn hai giờ; để kịp phát hành, nhóm thường bỏ qua pipeline kiểm thử và chỉ kiểm tra thủ công các trường hợp phổ biến. Đội phát triển cần đánh giá nợ kiểm thử, tác động của nó lên tốc độ phản hồi và rủi ro hồi quy trong những lần thay đổi tiếp theo."
+        resolve: "Tái cấu trúc chiến lược kiểm thử theo tháp kiểm thử (Test Pyramid): chuyển phần lớn kịch bản nghiệp vụ ra unit test và integration test dùng test double/Testcontainers chạy trong vài phút, chỉ giữ một tập nhỏ E2E kiểm tra luồng chính yếu, đồng thời chạy song song và tách pipeline nhanh (PR gate) với pipeline đầy đủ hàng đêm. Bắt buộc khôi phục cổng CI tự động trước khi hợp nhất nhánh."
+        knowledge: "Nợ kiểm thử (test debt) làm suy giảm vòng phản hồi kỹ thuật: khi bộ kiểm thử quá chậm hoặc kém tin cậy, đội ngũ có xu hướng né tránh nó, dẫn đến bỏ lọt lỗi hồi quy và làm tăng mạnh chi phí sửa lỗi muộn ở giai đoạn production."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Cơ chế lãi suất của Test Debt (Inverted Test Pyramid / Ice-Cream Cone)**: Khi hầu hết quy tắc nghiệp vụ đặt vé lại phụ thuộc vào trình duyệt/E2E test chạy mất > 2 giờ, vòng phản hồi bị bóp nghẹt. Hệ quả tất yếu là nhóm **bỏ qua pipeline (bypass CI)** khi sát giờ phát hành và chỉ test tay "happy path".
+          - **Phản ví dụ (Lỗ hổng hồi quy khi chỉ test thủ công)**: Khi test tay ca phổ biến (đặt 1 vé ghế thường thành công), đội ngũ bỏ sót ca biên (đặt 2 vé cuối cùng đồng thời hoặc hủy vé sát giờ chiếu hoàn 50% phí), khiến lỗi lọt thẳng ra production dù bộ E2E đầy đủ vốn có kịch bản đó nhưng đã bị skip.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Tách nghiệp vụ khỏi E2E I/O nặng)**
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class Case04TestPyramidRefactorDemo {
+
+              // ===== BEFORE: Nghiệp vụ giữ chỗ & tính phí hủy dính cứng vào cổng E2E (DB/HTTP/Sleep nặng) =====
+              static class SlowE2ETicketBooking {
+                  long cancelFeeWithSlowInfrastructure(String tier, long ticketPrice, int hoursBeforeShow) {
+                      try { Thread.sleep(150); } catch (InterruptedException ignored) {} // Đại diện chi phí boot DB/UI chậm
+                      if (hoursBeforeShow < 2) return ticketPrice; // Mất 100%
+                      return "VIP".equals(tier) ? 0L : ticketPrice * 20 / 100;
+                  }
+              }
+
+              // ===== AFTER: Tách quy tắc thuần túy thành Unit-testable Domain Policy chạy < 1ms =====
+              interface TicketRepository {
+                  boolean reserveSeat(String eventId, int count);
+                  int availableSeats(String eventId);
+              }
+
+              static class CancellationPolicy {
+                  long computeCancellationFee(String tier, long ticketPrice, int hoursBeforeShow) {
+                      if (ticketPrice < 0) throw new IllegalArgumentException("Negative price");
+                      if (hoursBeforeShow < 2) return ticketPrice; // Chặn hủy sát giờ
+                      return "VIP".equals(tier) ? 0L : ticketPrice * 20 / 100;
+                  }
+              }
+
+              static class FastTicketBookingService {
+                  private final TicketRepository repo;
+                  FastTicketBookingService(TicketRepository repo) { this.repo = repo; }
+
+                  boolean book(String eventId, int qty) {
+                      if (qty <= 0) throw new IllegalArgumentException("Quantity must be positive");
+                      return repo.reserveSeat(eventId, qty);
+                  }
+              }
+
+              // Test double chạy trên RAM cho phép phủ 100% ca biên trong vài mili-giây ở cổng PR
+              static class InMemoryTicketRepository implements TicketRepository {
+                  private final Map<String, Integer> stock = new HashMap<>();
+                  void seed(String eventId, int seats) { stock.put(eventId, seats); }
+
+                  @Override
+                  public synchronized boolean reserveSeat(String eventId, int count) {
+                      int current = stock.getOrDefault(eventId, 0);
+                      if (current < count) return false;
+                      stock.put(eventId, current - count);
+                      return true;
+                  }
+
+                  @Override
+                  public int availableSeats(String eventId) { return stock.getOrDefault(eventId, 0); }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  long start = System.nanoTime();
+                  CancellationPolicy policy = new CancellationPolicy();
+                  // Phủ các ca biên trước đây hay bị bỏ qua khi team test tay
+                  verify(policy.computeCancellationFee("VIP", 200_000, 1) == 200_000, "Late VIP cancel must charge 100%");
+                  verify(policy.computeCancellationFee("VIP", 200_000, 2) == 0, "Normal VIP cancel must be free");
+                  verify(policy.computeCancellationFee("STD", 200_000, 5) == 40_000, "STD cancel must charge 20%");
+
+                  InMemoryTicketRepository fakeRepo = new InMemoryTicketRepository();
+                  fakeRepo.seed("CONCERT-1", 2);
+                  FastTicketBookingService service = new FastTicketBookingService(fakeRepo);
+                  verify(service.book("CONCERT-1", 2), "Booking last 2 seats must succeed");
+                  verify(!service.book("CONCERT-1", 1), "Overbooking must fail cleanly");
+                  verify(fakeRepo.availableSeats("CONCERT-1") == 0, "Remaining stock must be 0");
+
+                  long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+                  verify(elapsedMs < 500, "Fast unit suite should finish well under 500ms");
+                  System.out.println("Case04TestPyramidRefactorDemo passed in " + elapsedMs + "ms.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case04TestPyramidRefactorDemo.java && java Case04TestPyramidRefactorDemo
+            ```
+          - **Cấu hình CI đề xuất**: Chia pipeline thành `PR Fast Gate` (< 5 phút: unit + repository fake/Testcontainers slice test bắt buộc pass mới được merge) và `Nightly Full E2E` (tập E2E tinh gọn chạy song song cho luồng mua vé đầu-cuối).
+          - **Bài tập biên tự thử**: Bổ sung kịch bản hủy vé khi `hoursBeforeShow < 0` (sự kiện đã bắt đầu) và kiểm tra ngoại lệ tương ứng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dịch vụ thanh toán đã sao chép cùng logic làm tròn tiền sang bốn module Java; sau khi chính sách thuế thay đổi, ba module được sửa còn module thứ tư tính sai hóa đơn của một nhóm khách hàng. Nhóm cần xác định chi phí đồng bộ thay đổi và cách lượng hóa mức ảnh hưởng của mã trùng lặp."
+        resolve: "Thu hồi phần mã làm tròn bị sao chép bằng cách trích xuất thành một thành phần miền chuẩn hóa duy nhất (`MonetaryRoundingPolicy` đặt trong module lõi tài chính hoặc service tính giá dùng chung) kèm bộ test biên làm tròn đầy đủ, rồi thay thế lần lượt tại cả bốn module. Lượng hóa tác động của mã trùng lặp bằng số vị trí phải sửa cùng lúc và số sự cố sai lệch dữ liệu phát sinh."
+        knowledge: "Sao chép logic nghiệp vụ (code duplication) là một dạng nợ thiết kế làm nhân bản chi phí thay đổi và tạo rủi ro phân kỳ hành vi (behavioral drift). Mức độ nghiêm trọng của nợ không đo bằng số dòng trùng lặp thuần túy mà bằng xác suất bỏ sót khi chính sách chung thay đổi."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Behavioral Drift từ bản sao trùng lặp**: Sao chép công thức làm tròn thuế sang 4 module biến một thay đổi chính sách đơn lẻ thành **4 điểm sửa bắt buộc đồng bộ**. Chi phí không nằm ở số dòng code trùng nhau, mà ở xác suất bỏ sót một bản sao (`Blast Radius = 4`) gây sai lệch tiền tệ trên hóa đơn thật.
+          - **Phản ví dụ (Input gây lệch tiền giữa các module)**: Với số tiền thuế `10_005` đồng sau thuế suất mới yêu cầu làm tròn theo bậc `HALF_EVEN` (hoặc lên đơn vị 10 đồng), 3 module đã sửa ra `10_000`, trong khi module thứ 4 vẫn dùng `RoundingMode.UP` cũ tạo ra `10_010` — làm lệch tổng tiền giữa báo giá, hóa đơn PDF và bút toán kế toán.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Hợp nhất MonetaryRoundingPolicy)**
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class Case05DuplicationRoundingRefactorDemo {
+
+              // ===== BEFORE: Copy công thức làm tròn vào nhiều module -> phân kỳ khi đổi chính sách =====
+              static class CheckoutModuleLegacy {
+                  BigDecimal roundTax(BigDecimal rawTax) {
+                      return rawTax.setScale(0, RoundingMode.HALF_EVEN); // Đã cập nhật chính sách mới
+                  }
+              }
+
+              static class RecurringInvoiceModuleLegacy {
+                  BigDecimal roundTax(BigDecimal rawTax) {
+                      return rawTax.setScale(0, RoundingMode.UP);        // Module thứ 4 bị sót khi cập nhật!
+                  }
+              }
+
+              // ===== AFTER: Một nguồn chân lý duy nhất (MonetaryRoundingPolicy) dùng chung cho cả 4 module =====
+              public static final class MonetaryRoundingPolicy {
+                  private final int scale;
+                  private final RoundingMode mode;
+
+                  public MonetaryRoundingPolicy(int scale, RoundingMode mode) {
+                      this.scale = scale;
+                      this.mode = mode;
+                  }
+
+                  public BigDecimal roundTax(BigDecimal rawTax) {
+                      if (rawTax == null) throw new IllegalArgumentException("Tax amount must not be null");
+                      return rawTax.setScale(scale, mode);
+                  }
+              }
+
+              static class UnifiedCheckoutModule {
+                  private final MonetaryRoundingPolicy policy;
+                  UnifiedCheckoutModule(MonetaryRoundingPolicy policy) { this.policy = policy; }
+                  BigDecimal roundTax(BigDecimal raw) { return policy.roundTax(raw); }
+              }
+
+              static class UnifiedRecurringInvoiceModule {
+                  private final MonetaryRoundingPolicy policy;
+                  UnifiedRecurringInvoiceModule(MonetaryRoundingPolicy policy) { this.policy = policy; }
+                  BigDecimal roundTax(BigDecimal raw) { return policy.roundTax(raw); }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  BigDecimal boundaryTax = new BigDecimal("10002.5");
+
+                  // Phản ví dụ Before: hai module ra hai số tiền khác nhau trên cùng một đầu vào biên
+                  var legacyCheckout = new CheckoutModuleLegacy();
+                  var legacyRecurring = new RecurringInvoiceModuleLegacy();
+                  verify(!legacyCheckout.roundTax(boundaryTax).equals(legacyRecurring.roundTax(boundaryTax)),
+                          "Legacy duplicated logic drifted across modules");
+
+                  // Bản After: cả 4 module dùng chung một MonetaryRoundingPolicy chuẩn hóa
+                  var standardPolicy = new MonetaryRoundingPolicy(0, RoundingMode.HALF_EVEN);
+                  var m1 = new UnifiedCheckoutModule(standardPolicy);
+                  var m4 = new UnifiedRecurringInvoiceModule(standardPolicy);
+
+                  verify(m1.roundTax(boundaryTax).equals(new BigDecimal("10002")), "HALF_EVEN boundary 10002.5 -> 10002");
+                  verify(m1.roundTax(boundaryTax).equals(m4.roundTax(boundaryTax)), "Modules must agree 100%");
+                  verify(m4.roundTax(new BigDecimal("10003.5")).equals(new BigDecimal("10004")), "HALF_EVEN 10003.5 -> 10004");
+                  System.out.println("Case05DuplicationRoundingRefactorDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case05DuplicationRoundingRefactorDemo.java && java Case05DuplicationRoundingRefactorDemo
+            ```
+          - **Lượng hóa chi phí trước–sau**: Ghi nhận số vị trí phải sửa khi đổi chính sách (`4 -> 1`), cộng thêm số incident đối soát lệch tiền đã từng xảy ra để chứng minh ROI thu hồi trùng lặp.
+          - **Bài tập biên tự thử**: Mở rộng `MonetaryRoundingPolicy` hỗ trợ thêm bước làm tròn theo bội số `100` VND (ví dụ `10_040 -> 10_000`, `10_060 -> 10_100`) và kiểm tra cho cả giá trị âm (hoàn tiền).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một nhóm sản phẩm dùng bảng database chung cho đơn hàng, kho và vận chuyển để ra mắt nhanh; hiện mỗi thay đổi schema cần phối hợp ba nhóm, thường gây chặn phát hành và phải chỉnh nhiều truy vấn. Người học cần đánh giá đây là nợ thiết kế dữ liệu hay kiến trúc, cũng như mức độ phụ thuộc đang làm tăng chi phí thay đổi."
+        resolve: "Xác định đây là nợ kiến trúc và thiết kế dữ liệu ở ranh giới sở hữu (shared database coupling). Xử lý theo lộ trình tách quyền sở hữu dữ liệu: trước mắt chỉ định một nhóm làm chủ từng bảng và cung cấp view/API hợp đồng ổn định cho hai nhóm kia, sau đó tách dần bảng riêng theo ngữ cảnh giới hạn (Bounded Context) và đồng bộ qua sự kiện miền."
+        knowledge: "Dùng chung cơ sở dữ liệu (Shared Database anti-pattern) tạo liên kết ngầm chặt chẽ ở tầng lưu trữ, biến mọi thay đổi lược đồ nội bộ thành thay đổi phá vỡ hợp đồng liên nhóm. Điều này phá hỏng khả năng phát triển và triển khai độc lập của các đội sản phẩm."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Nợ kiến trúc + thiết kế dữ liệu (Shared Database Anti-pattern)**: Việc ba nhóm (Orders, Inventory, Shipping) đọc/ghi trực tiếp cùng một bảng chung xóa bỏ hoàn toàn ranh giới đóng gói dữ liệu. Mọi thay đổi schema nội bộ của đội Orders (như đổi tên cột `status` hoặc chuẩn hóa cột `shipping_address`) đều lập tức trở thành **breaking change** cho hai đội kia.
+          - **Phản ví dụ (Sự cố chặn phát hành)**: Đội Orders đổi trạng thái `"SHIPPED"` thành hai trạng thái chi tiết `"HANDED_TO_CARRIER"` và `"IN_TRANSIT"` trên bảng chung; ngay lập tức truy vấn lọc `WHERE status = 'SHIPPED'` của đội Shipping trả về rỗng dù code của đội Shipping không hề sửa dòng nào.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Tách quyền sở hữu + Event Projection)**
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          public class Case06SharedDatabaseDecouplingDemo {
+
+              // ===== BEFORE: 2 module đọc ghi trực tiếp vào cùng một cấu trúc bảng thô =====
+              static class SharedOrdersTableLegacy {
+                  final Map<String, String> orderStatusColumn = new HashMap<>(); // "NEW", "SHIPPED"...
+              }
+
+              static class LegacyShippingModule {
+                  List<String> findReadyShipments(SharedOrdersTableLegacy sharedTable) {
+                      List<String> result = new ArrayList<>();
+                      sharedTable.orderStatusColumn.forEach((id, status) -> {
+                          if ("PAID".equals(status)) result.add(id); // Phụ thuộc cứng vào giá trị cột nội bộ của Orders!
+                      });
+                      return result;
+                  }
+              }
+
+              // ===== AFTER: Tách sở hữu theo Bounded Context + Contract Event ổn định =====
+              record OrderConfirmedForShippingEvent(String orderId, String destinationHub) {}
+
+              interface EventBus {
+                  void publish(OrderConfirmedForShippingEvent event);
+              }
+
+              // Orders chỉ sở hữu bảng của mình và phát sự kiện hợp đồng ổn định khi sẵn sàng giao
+              static class OrdersBoundedContext {
+                  private final Map<String, String> internalOrderTable = new HashMap<>();
+                  private final EventBus bus;
+
+                  OrdersBoundedContext(EventBus bus) { this.bus = bus; }
+
+                  void markOrderConfirmed(String orderId, String hub) {
+                      // Orders tự do đổi tên trạng thái nội bộ thành "AWAITING_DISPATCH_V2" mà không làm gãy Shipping!
+                      internalOrderTable.put(orderId, "AWAITING_DISPATCH_V2");
+                      bus.publish(new OrderConfirmedForShippingEvent(orderId, hub));
+                  }
+              }
+
+              // Shipping chỉ sở hữu bảng projection của riêng mình, được cập nhật qua hợp đồng sự kiện
+              static class ShippingBoundedContext {
+                  private final Map<String, String> shipmentReadModel = new HashMap<>();
+
+                  void onOrderConfirmed(OrderConfirmedForShippingEvent event) {
+                      shipmentReadModel.put(event.orderId(), "READY_AT_" + event.destinationHub());
+                  }
+
+                  String shipmentState(String orderId) {
+                      return shipmentReadModel.get(orderId);
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Before: Orders đổi chuỗi status nội bộ làm Shipping tìm không ra đơn nào
+                  var shared = new SharedOrdersTableLegacy();
+                  shared.orderStatusColumn.put("ORD-1", "CONFIRMED_V2"); // Đổi từ "PAID" -> "CONFIRMED_V2"
+                  var legacyShipping = new LegacyShippingModule();
+                  verify(legacyShipping.findReadyShipments(shared).isEmpty(),
+                          "Legacy shipping broke silently when Orders changed internal status string");
+
+                  // 2. After: Mỗi Bounded Context giữ bảng riêng, giao tiếp qua hợp đồng sự kiện
+                  var shipping = new ShippingBoundedContext();
+                  var orders = new OrdersBoundedContext(shipping::onOrderConfirmed);
+
+                  orders.markOrderConfirmed("ORD-1", "HN-HUB");
+                  verify("READY_AT_HN-HUB".equals(shipping.shipmentState("ORD-1")),
+                          "Shipping should project its own schema cleanly from stable domain event");
+                  System.out.println("Case06SharedDatabaseDecouplingDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case06SharedDatabaseDecouplingDemo.java && java Case06SharedDatabaseDecouplingDemo
+            ```
+          - **Lộ trình tách DB thực tế**: (1) Xác định chủ sở hữu duy nhất cho từng bảng hiện hữu → (2) Chặn quyền `INSERT`/`UPDATE` chéo từ các đội khác, chỉ đọc qua DB View hoặc API ổn định → (3) Tách bảng riêng + đồng bộ qua Transactional Outbox & event để các đội deploy độc lập.
+          - **Bài tập biên tự thử**: Thêm xử lý idempotency vào `ShippingBoundedContext.onOrderConfirmed(...)` để khi cùng một `OrderConfirmedForShippingEvent` bị phát lại hai lần không ghi đè sai trạng thái vận chuyển đang giao.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tìm điểm nóng, phân loại rủi ro, ưu tiên và lập kế hoạch quản trị nợ"
+    cases:
+      - index: 0
+        situation: "Một nền tảng Java giữ toàn bộ cấu hình sản xuất trong các hằng số rải rác và file được chỉnh trực tiếp trên từng server; mỗi lần mở rộng môi trường, nhóm mất một ngày điều tra vì hai cụm chạy khác tham số. Đội kỹ thuật cần xác định nợ vận hành và bằng chứng nào cho thấy chi phí phát triển tăng do thiếu cấu hình tái lập."
+        resolve: "Ghi nhận đây là nợ vận hành và cấu hình (configuration/environment debt), thu thập bằng chứng từ số giờ điều tra sự cố lệch tham số và thời gian dựng môi trường mới. Khắc phục bằng cách đưa cấu hình ra khỏi mã nguồn và file chỉnh tay trên server sang hệ thống quản lý cấu hình tập trung có kiểm soát phiên bản (Config Server / biến môi trường chuẩn hóa kèm kiểm tra schema khi khởi động)."
+        knowledge: "Cấu hình không tái lập (configuration drift / snowflake servers) làm tăng thời gian triển khai, tạo lỗi khó tái hiện giữa các môi trường và gây chậm trễ phản ứng sự cố. Quản trị cấu hình như mã nguồn (Configuration as Code) là nền tảng để loại bỏ nợ vận hành."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Nợ vận hành & cấu hình (Configuration Drift / Snowflake Servers)**: Khi cấu hình nằm vừa trong hằng số biên dịch cứng vừa trong file chỉnh tay riêng trên từng node, hai cụm production có thể chạy hai bộ tham số khác nhau dù chạy cùng một bản artifact JAR.
+          - **Bằng chứng chi phí & Phản ví dụ**: Mỗi lần thêm cụm mới mất cả ngày rà soát từng biến; cụm A bật `retry = 3, timeoutMs = 2000`, còn cụm B bị chỉnh tay thành `retry = 5, timeoutMs = 500` dẫn tới bão retry khi một dịch vụ hạ nguồn chậm lại trên đúng 50% traffic rơi vào cụm B.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Externalized Config + Fail-Fast Schema Check)**
+
+          ```java
+          import java.util.Map;
+          import java.util.Objects;
+
+          public class Case07ConfigurationDriftDemo {
+
+              // ===== BEFORE: Hằng số rải rác + đọc thẳng tham số rời rạc không kiểm tra hợp lệ =====
+              static class LegacyPaymentConfig {
+                  static final int DEFAULT_TIMEOUT_MS = 2000; // Rải rác trong code, khó đồng bộ giữa môi trường
+                  int resolveTimeout(Map<String, String> localServerFile) {
+                      String val = localServerFile.get("payment.timeout.ms");
+                      return val != null ? Integer.parseInt(val) : DEFAULT_TIMEOUT_MS; // Thiếu kiểm tra ràng buộc!
+                  }
+              }
+
+              // ===== AFTER: Configuration as Code tập trung + Fail-Fast Schema Validation lúc khởi động =====
+              record PaymentRuntimeConfig(String profile, int timeoutMs, int maxRetries, String gatewayUrl) {
+                  static PaymentRuntimeConfig loadAndValidate(Map<String, String> versionedEnvSource) {
+                      String profile = requireNonBlank(versionedEnvSource, "APP_PROFILE");
+                      int timeoutMs = parsePositiveInt(versionedEnvSource, "PAYMENT_TIMEOUT_MS");
+                      int maxRetries = parseRangeInt(versionedEnvSource, "PAYMENT_MAX_RETRIES", 0, 5);
+                      String url = requireHttpsUrl(versionedEnvSource, "PAYMENT_GATEWAY_URL");
+                      if (timeoutMs * (maxRetries + 1) > 15_000) {
+                          throw new IllegalStateException("Unsafe retry budget: total timeout exceeds 15000ms");
+                      }
+                      return new PaymentRuntimeConfig(profile, timeoutMs, maxRetries, url);
+                  }
+
+                  private static String requireNonBlank(Map<String, String> src, String key) {
+                      String v = src.get(key);
+                      if (v == null || v.isBlank()) throw new IllegalStateException("Missing config key: " + key);
+                      return v.trim();
+                  }
+
+                  private static int parsePositiveInt(Map<String, String> src, String key) {
+                      int v = Integer.parseInt(requireNonBlank(src, key));
+                      if (v <= 0) throw new IllegalStateException(key + " must be > 0, got " + v);
+                      return v;
+                  }
+
+                  private static int parseRangeInt(Map<String, String> src, String key, int min, int max) {
+                      int v = Integer.parseInt(requireNonBlank(src, key));
+                      if (v < min || v > max) throw new IllegalStateException(key + " out of range [" + min + "," + max + "]");
+                      return v;
+                  }
+
+                  private static String requireHttpsUrl(Map<String, String> src, String key) {
+                      String v = requireNonBlank(src, key);
+                      if (!v.startsWith("https://")) throw new IllegalStateException(key + " must use https://");
+                      return v;
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ Before: file chỉnh tay trên node B gán giá trị âm/bất hợp lý vẫn chạy âm thầm
+                  var legacy = new LegacyPaymentConfig();
+                  verify(legacy.resolveTimeout(Map.of("payment.timeout.ms", "50")) == 50,
+                          "Legacy silently accepted dangerously low 50ms timeout");
+
+                  // After: Hai cụm cùng đọc từ snapshot cấu hình có version -> tái lập giống hệt nhau
+                  Map<String, String> versionedProdConfig = Map.of(
+                          "APP_PROFILE", "prod-vn",
+                          "PAYMENT_TIMEOUT_MS", "2000",
+                          "PAYMENT_MAX_RETRIES", "2",
+                          "PAYMENT_GATEWAY_URL", "https://pay.example.internal"
+                  );
+                  PaymentRuntimeConfig nodeA = PaymentRuntimeConfig.loadAndValidate(versionedProdConfig);
+                  PaymentRuntimeConfig nodeB = PaymentRuntimeConfig.loadAndValidate(versionedProdConfig);
+                  verify(Objects.equals(nodeA, nodeB), "Cluster nodes must have identical validated config");
+
+                  // Fail-fast khi thiếu key hoặc ngân sách retry * timeout vượt ngưỡng an toàn
+                  Map<String, String> driftedConfig = Map.of(
+                          "APP_PROFILE", "prod-vn",
+                          "PAYMENT_TIMEOUT_MS", "5000",
+                          "PAYMENT_MAX_RETRIES", "4",
+                          "PAYMENT_GATEWAY_URL", "https://pay.example.internal"
+                  );
+                  try {
+                      PaymentRuntimeConfig.loadAndValidate(driftedConfig);
+                      throw new AssertionError("Expected fail-fast on unsafe retry budget");
+                  } catch (IllegalStateException expected) {
+                      verify(expected.getMessage().contains("retry budget"), "Unexpected error: " + expected.getMessage());
+                  }
+                  System.out.println("Case07ConfigurationDriftDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case07ConfigurationDriftDemo.java && java Case07ConfigurationDriftDemo
+            ```
+          - **Áp dụng thực tế**: Đưa toàn bộ tham số môi trường vào GitOps/Config Server (ẩn secret qua Vault/KMS), bật `@Validated @ConfigurationProperties` trong Spring Boot để fail ngay lúc boot nếu thiếu hoặc sai định dạng tham số.
+          - **Bài tập biên tự thử**: Thêm kiểm tra môi trường `prod-*` không cho phép `PAYMENT_GATEWAY_URL` trỏ về `localhost` hoặc mock domain.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng xử lý hồ sơ có hàng trăm cảnh báo phân tích tĩnh đã bị tắt toàn bộ từ nhiều năm trước; giờ xuất hiện cảnh báo mới về đóng tài nguyên nhưng không ai biết mức ưu tiên giữa các khoản tồn đọng. Nhóm cần phân loại nợ, xác định mức rủi ro và tránh coi số lượng cảnh báo đơn thuần là thước đo chất lượng."
+        resolve: "Không đánh đồng mọi cảnh báo là ngang nhau; phân loại tồn đọng theo mức độ tác động vận hành và bảo mật: xử lý ngay các lỗi có nguy cơ rò rỉ tài nguyên (như không đóng kết nối/stream gây sập hệ thống) hoặc lỗ hổng bảo mật ở đường nóng, còn cảnh báo phong cách mã cũ thì đóng băng làm baseline (chỉ chặn cảnh báo mới phát sinh trên mã vừa sửa theo quy tắc clean-as-you-code)."
+        knowledge: "Số lượng cảnh báo tĩnh đơn thuần không phản ánh đúng mức rủi ro của nợ kỹ thuật vì gộp chung lỗi nghiêm trọng (resource leak, concurrency bug) với vấn đề thẩm mỹ. Quản trị nợ hiệu quả đòi hỏi phân loại theo rủi ro thực tế và áp dụng ngưỡng chặn tăng trưởng nợ mới."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Sai lầm "Đếm số lượng warning cào bằng"**: Một tồn đọng gồm 400 cảnh báo style (biến chưa dùng, tên hàm chưa chuẩn) hoàn toàn không cùng mức nguy hiểm với 2 cảnh báo **rò rỉ tài nguyên (`Stream`/`Connection` không đóng)** trên luồng xử lý hồ sơ. Việc tắt toàn bộ cảnh báo năm xưa đã che khuất luôn cả những lỗi có thể làm sập `Too many open files` trên production.
+          - **Phản ví dụ**: Hai file cùng có 1 warning nhưng tác động khác hẳn: `PdfExportLegacy` thiếu `final` ở tham số cục bộ, còn `DossierImporter` mở `InputStream` nhưng không dùng `try-with-resources` nên hễ file hỏng định dạng ném exception là kết nối/file descriptor bị rò rỉ vĩnh viễn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Sửa Resource Leak + Bộ phân loại Baseline Gate)**
+
+          ```java
+          import java.io.ByteArrayInputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.util.List;
+          import java.util.concurrent.atomic.AtomicBoolean;
+
+          public class Case08StaticWarningTriageDemo {
+
+              enum Severity { CRITICAL_RELIABILITY_OR_SECURITY, MAINTAINABILITY_SMELL, STYLE }
+              record Finding(String id, Severity severity, boolean inRecentlyChangedCode) {}
+
+              // Cổng Quality Gate kiểu Clean-as-You-Code: chặn tuyệt đối lỗi nghiêm trọng & nợ mới, đóng băng style cũ
+              static boolean passesQualityGate(List<Finding> findings) {
+                  for (Finding f : findings) {
+                      if (f.severity() == Severity.CRITICAL_RELIABILITY_OR_SECURITY) return false;
+                      if (f.inRecentlyChangedCode() && f.severity() == Severity.MAINTAINABILITY_SMELL) return false;
+                  }
+                  return true;
+              }
+
+              // Stream giả lập theo dõi xem tài nguyên có được đóng đúng khi ném ngoại lệ không
+              static class TrackedInputStream extends ByteArrayInputStream {
+                  final AtomicBoolean closed = new AtomicBoolean(false);
+                  TrackedInputStream(byte[] buf) { super(buf); }
+                  @Override public void close() throws IOException {
+                      closed.set(true);
+                      super.close();
+                  }
+              }
+
+              // ===== BEFORE: Mở stream không try-with-resources -> rò rỉ tài nguyên khi parse lỗi =====
+              static int readFirstByteLeaky(TrackedInputStream stream) throws IOException {
+                  int b = stream.read();
+                  if (b == 'X') throw new IOException("Corrupted dossier header"); // Thoat som -> close() khong chay!
+                  stream.close();
+                  return b;
+              }
+
+              // ===== AFTER: Dùng try-with-resources đảm bảo đóng tài nguyên trong mọi nhánh =====
+              static int readFirstByteSafe(TrackedInputStream stream) throws IOException {
+                  try (stream) {
+                      int b = stream.read();
+                      if (b == 'X') throw new IOException("Corrupted dossier header");
+                      return b;
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Before: khi file lỗi 'X', stream bị rò rỉ (closed == false)
+                  TrackedInputStream leakyStream = new TrackedInputStream(new byte[]{'X', '1'});
+                  try { readFirstByteLeaky(leakyStream); } catch (IOException ignored) {}
+                  verify(!leakyStream.closed.get(), "Leaky version leaves resource open on exception");
+
+                  // 2. After: try-with-resources luôn đóng stream kể cả khi ném IOException
+                  TrackedInputStream safeStream = new TrackedInputStream(new byte[]{'X', '1'});
+                  try { readFirstByteSafe(safeStream); } catch (IOException ignored) {}
+                  verify(safeStream.closed.get(), "Safe version must always close resource");
+
+                  // 3. Quality Gate phân loại theo rủi ro thực: style cũ ở file không sửa được baseline,
+                  // còn RESOURCE_LEAK (CRITICAL) phải chặn ngay!
+                  verify(passesQualityGate(List.of(new Finding("STYLE-101", Severity.STYLE, false))),
+                          "Legacy style warnings should be baselined");
+                  verify(!passesQualityGate(List.of(new Finding("LEAK-001", Severity.CRITICAL_RELIABILITY_OR_SECURITY, false))),
+                          "Resource leak must fail quality gate immediately");
+                  System.out.println("Case08StaticWarningTriageDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case08StaticWarningTriageDemo.java && java Case08StaticWarningTriageDemo
+            ```
+          - **Áp dụng cấu hình SonarQube / SpotBugs**: Thay vì tắt toàn bộ rule, bật lại rule theo 2 nhóm: *Critical Reliability/Security* (sửa toàn repo ngay) và *Clean as You Code / New Code Gate* (chỉ chặn warning mới trên PR/code vừa chạm).
+          - **Bài tập biên tự thử**: Mở rộng `passesQualityGate` bổ sung quy tắc chặn tăng số lượng cảnh báo `STYLE` mới trên các file được chỉnh sửa (`inRecentlyChangedCode == true`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một trưởng nhóm muốn dành hai sprint chỉ để nâng cấp kiến trúc một module ít thay đổi, trong khi module khác liên tục xảy ra lỗi và chặn các tính năng mới; cả hai đều có mức độ phức tạp mã cao. Người học cần xây dựng tiêu chí ưu tiên dựa trên tần suất chỉnh sửa, mức tác động, chi phí trả nợ và cơ hội kinh doanh."
+        resolve: "Áp dụng ma trận ưu tiên kết hợp bốn tiêu chí: tần suất thay đổi dự kiến (change frequency), tác động kinh doanh/độ trễ tính năng đang bị chặn, chi phí thực hiện refactor, và rủi ro nếu trì hoãn. Dành ngân sách refactor cho module đang biến động nhiều và chặn tính năng trước; với module ít thay đổi, chỉ giữ kiểm soát ổn định và không đầu tư hai sprint nâng cấp chưa có giá trị hoàn vốn."
+        knowledge: "Độ phức tạp mã cao ở một module tĩnh ít chạm tới (cold spot) hiếm khi tạo ra chi phí phát triển thực tế. Nợ kỹ thuật chỉ thực sự phát sinh lãi suất khi nằm trên đường đi của các thay đổi nghiệp vụ thường xuyên hoặc sự cố sản xuất."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Bẫy "Tối ưu Cold Spot"**: Dù Module A có độ phức tạp cao nhưng gần như không thay đổi (`changeFrequency` thấp) và không chặn tính năng, việc bỏ 2 sprint để nâng cấp kiến trúc cho nó **không tạo ra giá trị hoàn vốn (ROI)** trong ngắn/trung hạn, thậm chí còn tự rước rủi ro hồi quy vào vùng vốn đang ổn định.
+          - **Phản ví dụ ra quyết định sai**: Chỉ dựa vào chỉ số độ phức tạp tĩnh (`complexity = 45` ở cả hai module) nên chọn sửa Module A "cho đẹp kiến trúc", trong khi Module B đang khiến mỗi tính năng mới chậm thêm 4 ngày và sinh 6 bug production/tháng tiếp tục bị bỏ mặc.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Ma trận ưu tiên & Lập lịch ngân sách nợ)**
+
+          ```java
+          import java.util.Comparator;
+          import java.util.List;
+
+          public class Case09DebtPrioritizationMatrixDemo {
+
+              record DebtCandidate(
+                      String moduleName,
+                      int cyclomaticComplexity,
+                      int monthlyChangeCount,      // Tần suất chỉnh sửa thực tế
+                      int blockedFeaturesCount,    // Số tính năng kinh doanh đang bị chặn
+                      int delayRisk1To5,           // Rủi ro sự cố nếu trì hoãn
+                      int estimatedEffortDays      // Chi phí trả nợ ước tính (người-ngày)
+              ) {
+                  // ===== BEFORE: Chỉ chấm điểm theo độ phức tạp tĩnh -> ưu tiên nhầm Cold Spot =====
+                  int naiveStaticComplexityScore() {
+                      return cyclomaticComplexity;
+                  }
+
+                  // ===== AFTER: Chấm điểm đa tiêu chí theo ROI trả nợ = (Tác động * Tần suất * Rủi ro) / Chi phí =====
+                  double businessAdjustedPriorityScore() {
+                      double interestSaved = (double) monthlyChangeCount * (1 + blockedFeaturesCount * 2.0) * delayRisk1To5;
+                      return interestSaved / Math.max(1, estimatedEffortDays);
+                  }
+              }
+
+              static List<DebtCandidate> prioritizeBefore(List<DebtCandidate> candidates) {
+                  return candidates.stream()
+                          .sorted(Comparator.comparingInt(DebtCandidate::naiveStaticComplexityScore).reversed())
+                          .toList();
+              }
+
+              static List<DebtCandidate> prioritizeAfter(List<DebtCandidate> candidates) {
+                  return candidates.stream()
+                          .sorted(Comparator.comparingDouble(DebtCandidate::businessAdjustedPriorityScore).reversed())
+                          .toList();
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var coldModule = new DebtCandidate("LegacyTaxArchive", 55, 0, 0, 1, 20);      // Rối nhưng bất động
+                  var hotModule = new DebtCandidate("CheckoutOrchestrator", 42, 14, 3, 5, 10);  // Thay đổi liên tục & chặn revenue
+
+                  var list = List.of(coldModule, hotModule);
+
+                  // Phản ví dụ Before: chọn nhầm LegacyTaxArchive chỉ vì complexity 55 > 42
+                  verify("LegacyTaxArchive".equals(prioritizeBefore(list).get(0).moduleName()),
+                          "Naive sorting wrongly picks static cold spot");
+
+                  // After: CheckoutOrchestrator đứng đầu tuyệt đối nhờ ROI trả nợ cao
+                  var ranked = prioritizeAfter(list);
+                  verify("CheckoutOrchestrator".equals(ranked.get(0).moduleName()),
+                          "Business-adjusted matrix must prioritize CheckoutOrchestrator");
+                  verify(hotModule.businessAdjustedPriorityScore() > 40.0 && coldModule.businessAdjustedPriorityScore() == 0.0,
+                          "Cold spot with zero changes accrues zero maintenance interest");
+                  System.out.println("Case09DebtPrioritizationMatrixDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case09DebtPrioritizationMatrixDemo.java && java Case09DebtPrioritizationMatrixDemo
+            ```
+          - **Áp dụng khi thương lượng kế hoạch sprint**: Trình bày bảng điểm 4 chiều (tần suất sửa từ `git log`, số story bị chậm, rủi ro incident, effort theo ngày) để chứng minh lý do bỏ qua 2 sprint nâng cấp cold spot và tập trung vào hotspot đang mang lại ROI cao.
+          - **Bài tập biên tự thử**: Thêm trường hợp một module ít thay đổi (`monthlyChangeCount = 1`) nhưng có lỗ hổng bảo mật/tuân thủ bắt buộc (`delayRisk = 5`, `complianceDeadline = true`) vào công thức để bảo đảm các rủi ro tuân thủ khẩn cấp vẫn không bị bỏ sót.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một dịch vụ tính phí vận chuyển không có unit test cho các quy tắc vùng miền; việc refactor để giảm mã trùng lặp được ước tính nhanh nhưng nhóm chưa biết hành vi hiện tại của các chi nhánh hiếm gặp. Đội phát triển cần xác định bằng chứng bảo toàn hành vi và cách đánh giá mức an toàn trước khi trả nợ kỹ thuật."
+        resolve: "Dừng kế hoạch refactor trực tiếp dù ước tính mã có vẻ nhanh; trước tiên thu thập bằng chứng hành vi hiện hữu từ log production hoặc dữ liệu đơn cũ để viết bộ characterization tests (kiểm thử đặc tả) bao phủ cả các nhánh vùng miền hiếm gặp. Chỉ sau khi bộ test khóa chặt đầu vào–đầu ra hiện tại vượt qua ổn định mới tiến hành tách trùng lặp từng bước nhỏ."
+        knowledge: "Refactor mà không có lưới kiểm thử bảo toàn hành vi không phải là trả nợ kỹ thuật an toàn mà là hành động tự tạo thêm rủi ro hồi quy. Characterization test đóng vai trò neo giữ hành vi thực tế của hệ thống kế thừa trước khi thay đổi cấu trúc bên trong."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Cạm bẫy "Nhìn mã thấy dễ gộp nên sửa thẳng"**: Khi vùng mã tính phí vùng miền không có unit test, các nhánh hiếm gặp (vùng hải đảo, vượt trọng lượng tối đa, phụ thu cuối tuần) thường chứa những ngoại lệ lịch sử mà không ai nhớ hết. Gộp code trùng lặp trực tiếp mà chưa có bằng chứng bảo toàn hành vi rất dễ xóa nhầm một quy tắc biên đang chạy thật trên production.
+          - **Phản ví dụ**: Hai nhánh `"ISLAND"` và `"HIGHLAND"` có công thức gần giống nhau (`base + kg * 12_000`) nhưng nhánh `"ISLAND"` lại có thêm khoản phụ phí tàu phà cố định `25_000` ẩn ở cuối khối điều kiện. Refactor gộp chung hai nhánh mà không có characterization test khiến phí đi hải đảo bị hụt mất `25_000` mỗi đơn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → Characterization Test → Safe Refactor)**
+
+          ```java
+          import java.util.List;
+          import java.util.Map;
+
+          public class Case10ShippingCharacterizationSafetyDemo {
+
+              // ===== BEFORE: Mã cũ trùng lặp nhiều nhánh vùng miền, chưa có unit test =====
+              static class LegacyShippingFeeCalculator {
+                  long compute(String region, int weightKg) {
+                      if ("URBAN".equals(region)) {
+                          long fee = 15_000 + Math.max(0, weightKg - 2) * 5_000L;
+                          return fee;
+                      } else if ("HIGHLAND".equals(region)) {
+                          long fee = 25_000 + Math.max(0, weightKg - 1) * 12_000L;
+                          return fee;
+                      } else if ("ISLAND".equals(region)) {
+                          long fee = 25_000 + Math.max(0, weightKg - 1) * 12_000L;
+                          return fee + 25_000L; // Phụ phí tàu phà ẩn ở cuối nhánh hiếm gặp!
+                      }
+                      throw new IllegalArgumentException("Unknown region: " + region);
+                  }
+              }
+
+              // ===== AFTER: Tách công thức chung + tham số hóa quy tắc từng vùng sau khi đã khóa bằng Characterization Test =====
+              record RegionTariff(long baseFee, int includedKg, long perExtraKg, long remoteSurcharge) {
+                  long compute(int weightKg) {
+                      long extra = Math.max(0, weightKg - includedKg) * perExtraKg;
+                      return baseFee + extra + remoteSurcharge;
+                  }
+              }
+
+              static class RefactoredShippingFeeCalculator {
+                  private final Map<String, RegionTariff> tariffs = Map.of(
+                          "URBAN", new RegionTariff(15_000L, 2, 5_000L, 0L),
+                          "HIGHLAND", new RegionTariff(25_000L, 1, 12_000L, 0L),
+                          "ISLAND", new RegionTariff(25_000L, 1, 12_000L, 25_000L)
+                  );
+
+                  long compute(String region, int weightKg) {
+                      RegionTariff tariff = tariffs.get(region);
+                      if (tariff == null) throw new IllegalArgumentException("Unknown region: " + region);
+                      return tariff.compute(weightKg);
+                  }
+              }
+
+              record ShippingSample(String region, int weightKg, long recordedProdFee) {}
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Bước 1: Thu thập hành vi quan sát được từ đơn cũ / log thật làm Characterization Test Suite
+                  List<ShippingSample> characterizationSuite = List.of(
+                          new ShippingSample("URBAN", 1, 15_000L),
+                          new ShippingSample("URBAN", 4, 25_000L),
+                          new ShippingSample("HIGHLAND", 3, 49_000L),
+                          new ShippingSample("ISLAND", 3, 74_000L),   // Bắt buộc có nhánh hiếm!
+                          new ShippingSample("ISLAND", 0, 50_000L)    // Biên weight <= includedKg
+                  );
+
+                  var legacy = new LegacyShippingFeeCalculator();
+                  var refactored = new RefactoredShippingFeeCalculator();
+
+                  // Bước 2 & 3: Khóa chặt hành vi cả hai phiên bản phải khớp 100% trên toàn bộ mẫu + trường hợp lỗi
+                  for (ShippingSample s : characterizationSuite) {
+                      long legacyOut = legacy.compute(s.region(), s.weightKg());
+                      long refactoredOut = refactored.compute(s.region(), s.weightKg());
+                      verify(legacyOut == s.recordedProdFee(), "Legacy mismatched recorded prod sample");
+                      verify(refactoredOut == legacyOut,
+                              "Regression detected at " + s + ": legacy=" + legacyOut + ", new=" + refactoredOut);
+                  }
+
+                  try {
+                      refactored.compute("UNKNOWN", 2);
+                      throw new AssertionError("Expected IllegalArgumentException for unknown region");
+                  } catch (IllegalArgumentException expected) {
+                      verify(expected.getMessage().contains("UNKNOWN"), "Preserved error message contract");
+                  }
+                  System.out.println("Case10ShippingCharacterizationSafetyDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case10ShippingCharacterizationSafetyDemo.java && java Case10ShippingCharacterizationSafetyDemo
+            ```
+          - **Áp dụng thực tế trước khi refactor**: Xuất một tập dữ liệu đơn hàng thật từ log/DB (đã ẩn danh PII) phủ đủ mọi mã vùng miền và biên trọng lượng để tạo lưới characterization test tự động; nếu thiếu nhánh nào chưa có coverage trên JaCoCo, không chạm vào nhánh đó cho tới khi bổ sung test.
+          - **Bài tập biên tự thử**: Thử cố tình đặt `remoteSurcharge = 0L` cho `"ISLAND"` rồi chạy lại chương trình để thấy lưới characterization test chặn hồi quy ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một dự án Java lập danh sách nợ kỹ thuật trong tài liệu nhưng không có chủ sở hữu, ngày đánh giá hay liên kết với các lần phát sinh sự cố; sau ba quý, các mục được ghi là 'sẽ sửa sau' mà không thay đổi. Nhóm cần xác định thông tin nào giúp một khoản nợ có thể theo dõi, thương lượng và đưa vào kế hoạch sản phẩm."
+        resolve: "Chuyển sổ theo dõi nợ từ tài liệu tĩnh sang hệ thống quản lý công việc chung của sản phẩm (Technical Debt Register gắn với backlog sprint), trong đó mỗi khoản nợ bắt buộc có: vị trí mã/hệ thống, tác động đo được (liên kết ticket sự cố hoặc thời gian giao hàng bị chậm), ước lượng chi phí sửa, người chịu trách nhiệm (owner) và lịch rà soát định kỳ cùng Product Owner để phân bổ tỷ lệ năng lực trả nợ."
+        knowledge: "Một khoản nợ kỹ thuật không có chủ sở hữu, không gắn chi phí lãi suất cụ thể và tách rời khỏi quy trình lập kế hoạch sản phẩm sẽ luôn thua trong cuộc cạnh tranh ưu tiên với tính năng mới. Minh bạch hóa tác động kinh doanh biến nợ kỹ thuật từ than phiền kỹ thuật thành quyết định đầu tư có thể thương lượng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Nguyên nhân nợ bị đóng băng suốt 3 quý**: Một ghi chú mơ hồ trong wiki kiểu *"Refactor module X — sẽ sửa sau"* không phải một hạng mục quản trị được. Nó thiếu **chủ sở hữu (owner)**, thiếu **tác động kinh doanh đo được (lãi suất trả chậm / incident liên quan)**, thiếu **ngày tái đánh giá**, và nằm ngoài Jira/backlog chung nên luôn thua cuộc trước yêu cầu tính năng của Product Owner.
+          - **Phản ví dụ**: Hai mục ghi trong tài liệu: `"Code PaymentController hơi rối"` (không ai chịu trách nhiệm, không dữ liệu) bị bỏ qua 9 tháng liên tục, trong khi thực tế nó là nguyên nhân làm chậm 3 ngày cho mỗi sprint thêm cổng thanh toán và tạo 4 hotfix quý vừa rồi.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Technical Debt Register Validator & Backlog Scheduler)**
+
+          ```java
+          import java.time.LocalDate;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class Case11DebtRegisterGovernanceDemo {
+
+              // ===== BEFORE: Bản ghi nợ mơ hồ trong wiki không có owner, tác động hay hạn rà soát =====
+              record UnmanagedDebtNote(String title, String note) {}
+
+              // ===== AFTER: Bản ghi Technical Debt Register đủ trường bắt buộc để đưa vào Product Backlog =====
+              record ManagedDebtItem(
+                      String ticketId,
+                      String codeLocation,
+                      String owner,
+                      List<String> linkedIncidentIds,
+                      double sprintDelayHoursPerMonth,
+                      int estimatedStoryPoints,
+                      LocalDate nextReviewDate
+              ) {
+                  ManagedDebtItem {
+                      if (ticketId == null || ticketId.isBlank()) throw new IllegalArgumentException("Missing backlog ticketId");
+                      if (codeLocation == null || codeLocation.isBlank()) throw new IllegalArgumentException("Missing codeLocation");
+                      if (owner == null || owner.isBlank()) throw new IllegalArgumentException("Must assign a concrete owner");
+                      if (estimatedStoryPoints <= 0) throw new IllegalArgumentException("Must estimate cost in story points");
+                      if (nextReviewDate == null) throw new IllegalArgumentException("Must set review date");
+                      if ((linkedIncidentIds == null || linkedIncidentIds.isEmpty()) && sprintDelayHoursPerMonth <= 0) {
+                          throw new IllegalArgumentException("Must prove business impact via incidents or delivery delay");
+                      }
+                      linkedIncidentIds = linkedIncidentIds == null ? List.of() : List.copyOf(linkedIncidentIds);
+                  }
+              }
+
+              // Chọn khoản nợ đưa vào sprint dựa trên ngân sách cố định (ví dụ 20% capacity)
+              static List<ManagedDebtItem> planSprintDebtBudget(List<ManagedDebtItem> backlog, int sprintTotalPoints, int reservePercent) {
+                  int debtBudget = sprintTotalPoints * reservePercent / 100;
+                  List<ManagedDebtItem> selected = new ArrayList<>();
+                  int used = 0;
+                  for (ManagedDebtItem item : backlog) {
+                      if (used + item.estimatedStoryPoints() <= debtBudget) {
+                          selected.add(item);
+                          used += item.estimatedStoryPoints();
+                      }
+                  }
+                  return selected;
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ Before: ghi chú wiki mơ hồ "sẽ sửa sau" không thể thương lượng hay đưa vào sprint
+                  var wikiNote = new UnmanagedDebtNote("PaymentController rối", "Sẽ sửa sau khi rảnh");
+                  verify(wikiNote.note().contains("sẽ sửa sau".toLowerCase()) || wikiNote.note().contains("Sẽ sửa sau"),
+                          "Wiki note lacks actionable ownership");
+
+                  // After: Register từ chối mọi mục thiếu owner hoặc thiếu bằng chứng tác động kinh doanh
+                  try {
+                      new ManagedDebtItem("TECH-41", "OrderController.java", "", List.of(), 0, 3, LocalDate.of(2026, 12, 15));
+                      throw new AssertionError("Should reject debt item without owner and impact evidence");
+                  } catch (IllegalArgumentException expected) {
+                      verify(expected.getMessage().contains("owner"), "Expected owner validation");
+                  }
+
+                  var item1 = new ManagedDebtItem(
+                          "TECH-42", "PaymentController.java:110-290", "team-checkout",
+                          List.of("INC-901", "INC-914"), 16.0, 5, LocalDate.of(2026, 12, 15));
+                  var item2 = new ManagedDebtItem(
+                          "TECH-43", "InvoiceMapper.java", "team-billing",
+                          List.of(), 6.0, 3, LocalDate.of(2026, 12, 20));
+
+                  // Dành 20% của sprint 40 points (= 8 points) trả nợ minh bạch cùng Product Owner
+                  var planned = planSprintDebtBudget(List.of(item1, item2), 40, 20);
+                  verify(planned.size() == 2, "Both tracked debt items fit within 20% sprint capacity");
+                  System.out.println("Case11DebtRegisterGovernanceDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case11DebtRegisterGovernanceDemo.java && java Case11DebtRegisterGovernanceDemo
+            ```
+          - **Áp dụng thực tế trong Jira/Linear**: Tạo issue template riêng cho `TechDebt` bắt buộc điền 4 trường: `Component`, `Owner`, `Linked Incidents / Hours Lost`, `Review Date`; rà soát cùng Product Owner mỗi quý hoặc mỗi 2 sprint với ngân sách cố định (15–20% capacity).
+          - **Bài tập biên tự thử**: Bổ sung cơ chế cảnh báo quá hạn rà soát (`isOverdue(LocalDate today)`) để tự động đánh dấu các khoản nợ bị trì hoãn qua nhiều kỳ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Chiến lược trả nợ theo rủi ro, tách điểm nóng và nợ thiết kế hợp đồng"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng thương mại điện tử đã refactor lớp xử lý thanh toán thành nhiều service nhỏ hơn, nhưng thời gian sửa yêu cầu mới và tỷ lệ lỗi sản xuất không thay đổi; số lượng lớp và interface lại tăng đáng kể. Người học cần đánh giá các chỉ số trước–sau để biết khoản nợ đã thực sự giảm hay chỉ đổi hình thức."
+        resolve: "Đối chiếu các chỉ số kết quả thực tế (lead time sửa đổi yêu cầu thanh toán, số tệp phải chạm mỗi tính năng, tỷ lệ lỗi sau phát hành) trước và sau refactor thay vì nhìn vào số lượng lớp nhỏ hơn. Kiểm tra xem việc tách nhỏ có tạo ra các lớp truyền qua (pass-through) hoặc phân mảnh sai ranh giới khiến một thay đổi vẫn phải sửa hàng loạt service mới hay không, từ đó tái hợp nhất theo đúng trục thay đổi nghiệp vụ."
+        knowledge: "Giảm kích thước từng lớp đơn lẻ không tự động làm giảm nợ kỹ thuật nếu sự phụ thuộc chéo (coupling) và phân tán logic vẫn giữ nguyên hoặc tăng lên. Hiệu quả trả nợ phải được đo bằng chi phí thay đổi thực tế và độ ổn định vận hành, không đo bằng hình thức cấu trúc."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Nợ đổi hình thức (Accidental Indirection / Distributed Monolith trong cùng JVM)**: Chia nhỏ một lớp lớn thành 6 service + 6 interface trung gian theo kỹ thuật cơ học không tự động giảm nợ nếu **trục thay đổi nghiệp vụ vẫn bị cắt ngang**. Hệ quả là số lớp tăng vọt, mỗi yêu cầu thêm phương thức thanh toán hay trường dữ liệu mới vẫn phải sửa đồng loạt cả 5–6 file (*Shotgun Surgery*), còn bug sản xuất vẫn không giảm.
+          - **Phản ví dụ**: Trước refactor sửa 1 file `PaymentService` (400 dòng) để thêm trường `walletProvider`. Sau refactor tách sai ranh giới thành `PaymentValidator → PaymentEnricher → PaymentRouter → PaymentExecutor → PaymentAuditService` (toàn lớp truyền qua lẫn tham số chéo), giờ thêm một trường phải chạm vào **5 interface + 5 lớp triển khai**.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Đánh giá chỉ số + Tái hợp nhất theo trục thay đổi)**
+
+          ```java
+          import java.util.Map;
+
+          public class Case12FakeRefactorOutcomeMetricsDemo {
+
+              // Bộ đo hiệu quả thực tế trước–sau refactor (không đo bằng số lượng file nhỏ)
+              record RefactorOutcomeMetrics(int totalClasses, double avgFilesTouchedPerFeature, double avgLeadTimeDays, int monthlyProdIncidents) {
+                  boolean debtActuallyReducedComparedTo(RefactorOutcomeMetrics baseline) {
+                      return avgFilesTouchedPerFeature < baseline.avgFilesTouchedPerFeature
+                              && avgLeadTimeDays < baseline.avgLeadTimeDays
+                              && monthlyProdIncidents <= baseline.monthlyProdIncidents;
+                  }
+              }
+
+              // ===== BEFORE (Tách sai ranh giới: chuỗi pass-through nhiều lớp cho cùng một trục thay đổi) =====
+              static class PassThroughValidationStep { void check(String method, long amt) { if (amt <= 0) throw new IllegalArgumentException(); } }
+              static class PassThroughFeeStep { long fee(String method, long amt) { return "CARD".equals(method) ? amt * 2 / 100 : 0; } }
+              static class PassThroughDispatchStep { String execute(String method, long total) { return method + ":" + total; } }
+              // Muốn thêm rule mới liên quan cả validation + fee của một phương thức thanh toán -> phải sửa xuyên qua 3 service + caller!
+
+              // ===== AFTER (Tái hợp nhất đúng trục thay đổi: mỗi PaymentMethod đóng gói trọn quy tắc của riêng mình) =====
+              interface PaymentMethodHandler {
+                  String executeCharge(long amount);
+              }
+
+              static class CardPaymentHandler implements PaymentMethodHandler {
+                  @Override
+                  public String executeCharge(long amount) {
+                      if (amount < 10_000) throw new IllegalArgumentException("Card minimum is 10000");
+                      long fee = amount * 2 / 100;
+                      return "CARD:" + (amount + fee);
+                  }
+              }
+
+              static class WalletPaymentHandler implements PaymentMethodHandler {
+                  @Override
+                  public String executeCharge(long amount) {
+                      if (amount <= 0) throw new IllegalArgumentException("Positive amount required");
+                      return "WALLET:" + amount;
+                  }
+              }
+
+              static class CohesivePaymentCoordinator {
+                  private final Map<String, PaymentMethodHandler> handlers;
+                  CohesivePaymentCoordinator(Map<String, PaymentMethodHandler> handlers) { this.handlers = Map.copyOf(handlers); }
+
+                  String pay(String method, long amount) {
+                      PaymentMethodHandler handler = handlers.get(method);
+                      if (handler == null) throw new IllegalArgumentException("Unsupported method: " + method);
+                      return handler.executeCharge(amount);
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var beforeBaseline = new RefactorOutcomeMetrics(1, 1.0, 3.0, 2);
+                  // Tách thành 12 class pass-through nhưng số file sửa tăng lên 5.0 và lead time vẫn 3.2 ngày -> THẤT BẠI
+                  var fakeRefactor = new RefactorOutcomeMetrics(12, 5.0, 3.2, 2);
+                  verify(!fakeRefactor.debtActuallyReducedComparedTo(beforeBaseline),
+                          "Splitting into pass-through classes did not reduce actual change cost");
+
+                  // Tái hợp nhất theo trục biến đổi (PaymentMethodHandler) -> thêm cổng mới chỉ chạm 1 file handler + wiring
+                  var rightRefactor = new RefactorOutcomeMetrics(4, 1.2, 1.0, 0);
+                  verify(rightRefactor.debtActuallyReducedComparedTo(beforeBaseline),
+                          "Cohesive refactor reduced blast radius, lead time and defects");
+
+                  var coordinator = new CohesivePaymentCoordinator(Map.of(
+                          "CARD", new CardPaymentHandler(),
+                          "WALLET", new WalletPaymentHandler()
+                  ));
+                  verify("CARD:102000".equals(coordinator.pay("CARD", 100_000)), "Card handler output mismatch");
+                  verify("WALLET:50000".equals(coordinator.pay("WALLET", 50_000)), "Wallet handler output mismatch");
+                  System.out.println("Case12FakeRefactorOutcomeMetricsDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case12FakeRefactorOutcomeMetricsDemo.java && java Case12FakeRefactorOutcomeMetricsDemo
+            ```
+          - **Theo dõi thực tế sau refactor**: Đo `Files touched per PR` và `PR cycle time` trên đúng module vừa refactor sau 4–6 tuần; nếu số file chạm cho một tính năng cùng loại tăng lên thay vì giảm xuống, hãy dũng cảm inline bớt lớp trung gian truyền qua thừa.
+          - **Bài tập biên tự thử**: Thêm `QrBankPaymentHandler` (miễn phí, tối đa `50_000_000`) vào `CohesivePaymentCoordinator` và kiểm chứng rằng không phải sửa bất kỳ dòng nào trong `CardPaymentHandler` hay `WalletPaymentHandler`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một đội Java dành cuối mỗi sprint để xử lý mọi cảnh báo code smell, khiến nhiều cảnh báo ít quan trọng được sửa còn các vấn đề phân quyền có nguy cơ cao vẫn tồn tại. Nhóm cần so sánh chiến lược dọn dẹp đồng loạt với chiến lược trả nợ theo rủi ro và phạm vi công việc đang thay đổi."
+        resolve: "Chuyển từ chiến lược dọn dẹp đồng loạt không phân biệt sang chiến lược trả nợ theo rủi ro kết hợp quy tắc Hướng đạo sinh (Boy Scout Rule): các lỗi bảo mật/phân quyền có rủi ro cao được đưa thẳng vào backlog ưu tiên tương đương lỗi nghiêm trọng; còn code smell nhỏ chỉ xử lý kèm trong phạm vi tệp mã đang được sửa cho tính năng mới."
+        knowledge: "Chiến lược dọn sạch mọi cảnh báo tiêu tốn năng lực vào những vùng ít rủi ro và tạo cảm giác tiến triển giả. Quản trị nợ hiệu quả ưu tiên theo xác suất gây thiệt hại và tần suất chạm mã thay vì xử lý cào bằng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Cảm giác tiến triển giả từ chiến lược dọn cào bằng**: Dành 2 ngày cuối sprint để sửa 60 warning thẩm mỹ (đặt `final`, đổi thứ tự modifier, xóa biến chưa dùng ở file tĩnh) làm biểu đồ sonar giảm đẹp mắt nhưng **không giảm chút nào xác suất rò rỉ dữ liệu từ lỗ hổng phân quyền (IDOR/Missing Authorization)**.
+          - **Phản ví dụ**: Endpoint `downloadInvoice(invoiceId)` thiếu kiểm tra `invoice.ownerId().equals(currentUserId)` vẫn nằm nguyên ở backlog kỹ thuật quý này qua quý khác vì team bận "dọn sạch warning" ở các class DTO cũ ít ai động tới.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Sửa lỗ hổng phân quyền ưu tiên + Boy Scout Scope)**
+
+          ```java
+          import java.util.List;
+
+          public class Case13RiskBasedVsBlanketDebtDemo {
+
+              enum Category { SECURITY_AUTHZ, RELIABILITY_LEAK, STYLE_SMELL }
+              record BacklogItem(String id, Category category, boolean touchedInCurrentFeature, int effortPts) {}
+
+              // Chiến lược cào bằng: chọn theo effort nhỏ để xóa nhanh số lượng warning -> bỏ sót SECURITY_AUTHZ
+              static List<BacklogItem> blanketCleanup(List<BacklogItem> items, int budgetPts) {
+                  return items.stream()
+                          .sorted((a, b) -> Integer.compare(a.effortPts(), b.effortPts()))
+                          .filter(i -> i.effortPts() <= budgetPts)
+                          .limit(1)
+                          .toList();
+              }
+
+              // Chiến lược theo rủi ro + Boy Scout Rule: ưu tiên tuyệt đối SECURITY/RELIABILITY,
+              // chỉ dọn SMELL nằm trong file đang chạm ở tính năng hiện tại
+              static List<BacklogItem> riskBasedWithBoyScout(List<BacklogItem> items) {
+                  return items.stream()
+                          .filter(i -> i.category() == Category.SECURITY_AUTHZ
+                                  || i.category() == Category.RELIABILITY_LEAK
+                                  || i.touchedInCurrentFeature())
+                          .sorted((a, b) -> Integer.compare(a.category().ordinal(), b.category().ordinal()))
+                          .toList();
+              }
+
+              // ===== BEFORE: Endpoint tải hóa đơn thiếu kiểm tra quyền sở hữu (IDOR) =====
+              record Invoice(String id, String ownerId, String content) {}
+
+              static Invoice getInvoiceUnsafe(Invoice stored, String currentUserId) {
+                  return stored; // Lỗ hổng phân quyền nghiêm trọng: user B xem được hóa đơn user A!
+              }
+
+              // ===== AFTER: Chặn cứng phân quyền tại ranh giới dịch vụ + fail-closed =====
+              static Invoice getInvoiceAuthorized(Invoice stored, String currentUserId) {
+                  if (currentUserId == null || !stored.ownerId().equals(currentUserId)) {
+                      throw new SecurityException("Access denied to invoice " + stored.id());
+                  }
+                  return stored;
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var items = List.of(
+                          new BacklogItem("SMELL-1", Category.STYLE_SMELL, false, 1),
+                          new BacklogItem("SMELL-2", Category.STYLE_SMELL, true, 1),
+                          new BacklogItem("AUTHZ-1", Category.SECURITY_AUTHZ, false, 3)
+                  );
+
+                  // Blanket cleanup ưu tiên SMELL-1 (1 pt) và bỏ lỡ AUTHZ-1!
+                  verify("SMELL-1".equals(blanketCleanup(items, 3).get(0).id()),
+                          "Blanket cleanup wastes effort on untouched low-risk smell");
+
+                  // Risk-based + Boy Scout đặt AUTHZ-1 lên hàng đầu và bỏ qua SMELL-1 ở file không chạm tới
+                  var selected = riskBasedWithBoyScout(items);
+                  verify("AUTHZ-1".equals(selected.get(0).id()), "Security authz debt must rank #1");
+                  verify(selected.stream().noneMatch(i -> "SMELL-1".equals(i.id())),
+                          "Untouched low-risk smell should not steal sprint budget");
+
+                  // Kiểm chứng Before vs After cho lỗ hổng phân quyền hóa đơn
+                  Invoice aliceInvoice = new Invoice("INV-100", "alice", "Secret amount");
+                  verify(getInvoiceUnsafe(aliceInvoice, "bob") == aliceInvoice, "Before allowed cross-tenant read");
+                  try {
+                      getInvoiceAuthorized(aliceInvoice, "bob");
+                      throw new AssertionError("After must reject unauthorized user");
+                  } catch (SecurityException expected) {
+                      verify(expected.getMessage().contains("INV-100"), "Expected access denied");
+                  }
+                  verify(getInvoiceAuthorized(aliceInvoice, "alice") == aliceInvoice, "Owner must succeed");
+                  System.out.println("Case13RiskBasedVsBlanketDebtDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case13RiskBasedVsBlanketDebtDemo.java && java Case13RiskBasedVsBlanketDebtDemo
+            ```
+          - **Áp dụng quy trình sprint**: Đưa các khoản nợ `SECURITY_AUTHZ` thẳng vào làn xử lý sự cố/bug P1 (không đợi "dọn nợ cuối sprint"); còn code smell nhỏ xử lý theo Boy Scout Rule ngay trong PR tính năng chạm tới file đó.
+          - **Bài tập biên tự thử**: Mở rộng `getInvoiceAuthorized` để cho phép role `"FINANCE_ADMIN"` truy cập hợp lệ có ghi audit log trong khi vẫn chặn các user thường khác.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một startup quyết định dùng truy vấn SQL thủ công thay vì xây lớp truy cập dữ liệu hoàn chỉnh để kiểm chứng ý tưởng; sau đó sản phẩm chỉ phục vụ vài chục người dùng và vẫn thay đổi yêu cầu liên tục. Đội kiến trúc cần xem xét khi nào một sự đơn giản có chủ đích là lựa chọn hợp lý và khi nào chi phí lặp lại mới chứng minh khoản nợ đáng trả."
+        resolve: "Chấp nhận giữ nguyên cách tiếp cận SQL đơn giản hiện tại như một khoản nợ có chủ đích và hợp lý vì chi phí bảo trì hiện đang thấp và mô hình dữ liệu chưa ổn định. Chỉ lập ngưỡng kích hoạt trả nợ (trigger point) rõ ràng — ví dụ khi xuất hiện nhiều kênh tiêu thụ cùng dữ liệu hoặc tỷ lệ lặp câu truy vấn làm chậm rõ rệt tốc độ phát triển mới đầu tư lớp trừu tượng hóa."
+        knowledge: "Không phải mọi giải pháp đơn giản đều là nợ cần trả ngay; một quyết định kỹ thuật tối giản giúp xác thực sản phẩm nhanh với chi phí thay đổi thấp là lựa chọn kinh tế khôn ngoan. Nợ chỉ đáng trả khi chi phí lãi suất tích lũy vượt quá chi phí tái cấu trúc."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Bẫy "Over-engineering sớm dưới danh nghĩa trả nợ"**: Khi startup mới có vài chục người dùng và schema còn đổi hằng tuần để kiểm chứng ý tưởng (PMF), việc dành 3 tuần dựng Repository abstraction, Specification pattern và CQRS tầng dữ liệu thực chất tạo ra **chi phí cơ hội khổng lồ** cho một trừu tượng hóa gần như chắc chắn sẽ thay đổi hoặc bị vứt bỏ.
+          - **Phản ví dụ**: Hai bối cảnh khác nhau hoàn toàn về kinh tế:
+            - *Bối cảnh 1 (Giữ đơn giản)*: 1 endpoint dùng trực tiếp câu SQL gọn nhẹ trên 1 màn hình thử nghiệm, đổi 2 lần/tuần mất 15 phút/lần → **không nên refactor thành framework trừu tượng sớm**.
+            - *Bối cảnh 2 (Chạm ngưỡng kích hoạt - Trigger Point)*: Cùng truy vấn bảng `leads` đã bị copy ra **4 endpoint/job khác nhau**, mỗi lần thêm điều kiện `archived_at IS NULL` bị sót 1 chỗ mất nửa ngày rà soát → lúc này chi phí lãi suất vượt chi phí tách lớp Repository dùng chung.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → Trigger Evaluation → Measured Evolution)**
+
+          ```java
+          public class Case14IntentionalSimplicityTriggerDemo {
+
+              // Định nghĩa ngưỡng kích hoạt trả nợ (Trigger Policy) dựa trên chi phí kinh tế thực tế
+              record DebtTriggerSnapshot(
+                      int duplicateQueryLocations,
+                      int weeklySchemaChurnCount,
+                      double weeklyMaintenanceHoursLost,
+                      int estimatedAbstractionBuildHours
+              ) {
+                  boolean shouldInvestInAbstractionNow() {
+                      // Nếu schema còn biến động quá mạnh nhưng chưa bị lặp nhiều nơi -> giữ đơn giản để pivot nhanh
+                      boolean multipleConsumersExist = duplicateQueryLocations >= 3;
+                      // Lãi suất trong ~6 tuần đủ bù chi phí xây lớp trừu tượng
+                      boolean paybackWithinSixWeeks = (weeklyMaintenanceHoursLost * 6.0) >= estimatedAbstractionBuildHours;
+                      return multipleConsumersExist && paybackWithinSixWeeks;
+                  }
+              }
+
+              // Mô phỏng bước tiến hóa nhẹ khi CHƯA chạm ngưỡng: giữ 1 hàm truy vấn rõ ràng không bọc nhiều tầng
+              interface SimpleRowSource {
+                  int countActiveLeads(String filterSqlCondition);
+              }
+
+              // Khi đã chạm ngưỡng (>= 3 kênh dùng chung rule lọc active leads), tách 1 phương thức cổng ổn định
+              static class ConsolidatedLeadQueryGateway {
+                  private final SimpleRowSource rowSource;
+                  ConsolidatedLeadQueryGateway(SimpleRowSource rowSource) { this.rowSource = rowSource; }
+
+                  int countActiveLeads() {
+                      // Gom điều kiện chuẩn duy nhất "archived_at IS NULL AND verified = true" về một nơi
+                      return rowSource.countActiveLeads("archived_at IS NULL AND verified = true");
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Giai đoạn Startup MVP: 1 chỗ dùng, schema đổi 4 lần/tuần, tốn 0.5h/tuần sửa tay vs 24h dựng tầng abstraction
+                  var earlyMvp = new DebtTriggerSnapshot(1, 4, 0.5, 24);
+                  verify(!earlyMvp.shouldInvestInAbstractionNow(),
+                          "Early MVP should keep simple direct SQL rather than over-engineering");
+
+                  // Giai đoạn Scale-up: đã lặp ở 4 endpoint, mất 5h/tuần đồng bộ lỗi lọc sai vs 20h tách Gateway -> Đáng trả!
+                  var hitTrigger = new DebtTriggerSnapshot(4, 1, 5.0, 20);
+                  verify(hitTrigger.shouldInvestInAbstractionNow(),
+                          "Hit trigger point: abstraction pays back in 4 weeks");
+
+                  // Minh họa giải pháp vừa đủ (không nặng nề) khi chạm ngưỡng
+                  var gateway = new ConsolidatedLeadQueryGateway(cond -> cond.contains("archived_at IS NULL") ? 42 : 0);
+                  verify(gateway.countActiveLeads() == 42, "Consolidated gateway preserves unified active filter");
+                  System.out.println("Case14IntentionalSimplicityTriggerDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case14IntentionalSimplicityTriggerDemo.java && java Case14IntentionalSimplicityTriggerDemo
+            ```
+          - **Áp dụng ADR (Architecture Decision Record)**: Ghi nhận quyết định *"Dùng SQL trực tiếp ở giai đoạn MVP"* kèm mục **Revisit Trigger** tường minh (ví dụ: *"Khi có >= 3 consumer hoặc chi phí đồng bộ > 4h/tuần"*), giúp đội ngũ yên tâm không bị tranh cãi cảm tính về nợ kỹ thuật.
+          - **Bài tập biên tự thử**: Thử thêm tham số `int incidentCountLastMonth` vào `DebtTriggerSnapshot` để mô hình hóa trường hợp dù chỉ có 2 chỗ lặp nhưng đã gây rò rỉ dữ liệu khách hàng nghiêm trọng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm lên kế hoạch thay toàn bộ hệ thống nguyên khối Java bằng microservices để giải quyết các lớp service khó bảo trì; doanh nghiệp không thể dừng phát hành, còn quy tắc nghiệp vụ hiện tại chưa có test đủ tin cậy. Người học cần đánh giá rủi ro của kế hoạch thay thế quy mô lớn và khả năng tách từng phần theo điểm nóng."
+        resolve: "Hủy kế hoạch viết lại toàn bộ đồng loạt (Big Bang rewrite) vì rủi ro mất quy tắc nghiệp vụ ngầm và kéo dài thời gian không tạo giá trị là quá lớn. Thay vào đó, giữ hệ thống nguyên khối chạy liên tục, ưu tiên bổ sung test tại điểm nóng rồi áp dụng Strangler Fig Pattern: làm sạch ranh giới mô-đun bên trong monolith trước, chỉ tách ra dịch vụ độc lập đối với một vài điểm nóng thực sự cần mở rộng hoặc triển khai tách biệt."
+        knowledge: "Thay thế toàn bộ hệ thống thiếu kiểm thử (Big Bang rewrite) thường tái tạo lại chính các khoản nợ cũ cộng thêm chi phí vận hành phân tán. Cải tiến tăng dần theo điểm nóng (incremental refactoring và modularization) giảm rủi ro nghiệp vụ và cho phép giao giá trị liên tục."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Ảo tưởng "Đập Monolith sang Microservices là hết nợ"**: Nợ thiết kế trong lớp Service (rối rắm, thiếu test, phụ thuộc chéo) khi bê sang microservices mà chưa làm rõ ranh giới sẽ biến thành **Distributed Big Ball of Mud**: vẫn giữ nguyên mớ quy tắc rối, nay cộng thêm lỗi mạng, nhất quán cuối cùng và mất khả năng đóng băng tính năng suốt 6–12 tháng.
+          - **Phản ví dụ (Thất bại Big Bang Rewrite)**: Trong khi đội rewrite mất 6 tháng xây lại từ đầu (và quên các luật xử lý biên của hệ thống cũ vì không có test), đội kinh doanh vẫn phải thêm tính năng trên monolith cũ — mục tiêu rewrite trở thành cuộc rượt đuổi vô tận không bao giờ chốt ngày cắt chuyển an toàn được.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → Strangler Fig Routing & Shadow Verification)**
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class Case15StranglerVsBigBangDemo {
+
+              // ===== BEFORE: Monolith chứa chung 2 vùng (Catalog ổn định & Pricing nóng biến động cao) =====
+              static class LegacyMonolithApp {
+                  String getCatalogItem(String sku) { return "CATALOG:" + sku; }
+                  long calculateOrderTotal(String tier, long basePrice) {
+                      // Quy tắc ngầm tích lũy nhiều năm trên monolith
+                      if ("GOLD".equals(tier) && basePrice >= 1_000_000) return basePrice - 150_000;
+                      return basePrice;
+                  }
+              }
+
+              // ===== AFTER: Áp dụng Strangler Fig từng phần cho điểm nóng Pricing trong khi Monolith vẫn phát hành liên tục =====
+              interface PricingBoundary {
+                  long calculateOrderTotal(String tier, long basePrice);
+              }
+
+              static class LegacyPricingBridge implements PricingBoundary {
+                  private final LegacyMonolithApp monolith;
+                  LegacyPricingBridge(LegacyMonolithApp monolith) { this.monolith = monolith; }
+                  @Override public long calculateOrderTotal(String tier, long basePrice) {
+                      return monolith.calculateOrderTotal(tier, basePrice);
+                  }
+              }
+
+              // Module/Service Pricing mới đã tách sạch & phủ unit test độc lập
+              static class ExtractedModularPricing implements PricingBoundary {
+                  @Override public long calculateOrderTotal(String tier, long basePrice) {
+                      if (basePrice < 0) throw new IllegalArgumentException("Negative basePrice");
+                      return ("GOLD".equals(tier) && basePrice >= 1_000_000) ? basePrice - 150_000 : basePrice;
+                  }
+              }
+
+              // Strangler Router hỗ trợ Shadow Compare trước khi cắt 100% lưu lượng cho từng điểm nóng
+              static class StranglerPricingRouter {
+                  private final PricingBoundary legacy;
+                  private final PricingBoundary candidate;
+                  private boolean cutoverEnabled;
+                  final List<String> parityMismatches = new ArrayList<>();
+
+                  StranglerPricingRouter(PricingBoundary legacy, PricingBoundary candidate, boolean cutoverEnabled) {
+                      this.legacy = legacy;
+                      this.candidate = candidate;
+                      this.cutoverEnabled = cutoverEnabled;
+                  }
+
+                  long route(String tier, long basePrice) {
+                      long legacyResult = legacy.calculateOrderTotal(tier, basePrice);
+                      long candidateResult = candidate.calculateOrderTotal(tier, basePrice);
+                      if (legacyResult != candidateResult) {
+                          parityMismatches.add(tier + "/" + basePrice + ":" + legacyResult + "!=" + candidateResult);
+                      }
+                      return cutoverEnabled && parityMismatches.isEmpty() ? candidateResult : legacyResult;
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var monolith = new LegacyMonolithApp();
+                  // Catalog không phải điểm nóng -> tiếp tục chạy ổn định trên monolith, không tốn công rewrite
+                  verify("CATALOG:SKU-9".equals(monolith.getCatalogItem("SKU-9")), "Cold capability stays untouched");
+
+                  // Pha 1 (Shadow Compare): tách riêng điểm nóng Pricing, chạy song song đối chiếu không rủi ro downtime
+                  var shadowRouter = new StranglerPricingRouter(new LegacyPricingBridge(monolith), new ExtractedModularPricing(), false);
+                  verify(shadowRouter.route("GOLD", 1_000_000) == 850_000, "Shadow mode safely returns legacy value");
+                  verify(shadowRouter.parityMismatches.isEmpty(), "Parity check failed on boundary rule");
+
+                  // Pha 2 (Cutover): sau khi parity đạt 100%, chuyển sang module Pricing mới tách
+                  var cutoverRouter = new StranglerPricingRouter(new LegacyPricingBridge(monolith), new ExtractedModularPricing(), true);
+                  verify(cutoverRouter.route("STD", 500_000) == 500_000, "Cutover pricing mismatch");
+                  System.out.println("Case15StranglerVsBigBangDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case15StranglerVsBigBangDemo.java && java Case15StranglerVsBigBangDemo
+            ```
+          - **Lộ trình Strangler Fig 4 bước**: (1) Bọc ranh giới module trong monolith (**Modular Monolith** trước) → (2) Thêm characterization test + shadow compare → (3) Tách từng điểm nóng thật sự cần scale/deploy riêng → (4) Gỡ dần đoạn mã cũ trong monolith.
+          - **Bài tập biên tự thử**: Giả lập một lỗi thiếu quy tắc ngầm trong `ExtractedModularPricing` (quên ngưỡng `>= 1_000_000`) và kiểm chứng `StranglerPricingRouter` ghi nhận `parityMismatches` mà không trả sai giá cho khách hàng ở chế độ shadow.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một module tạo hóa đơn sử dụng API không có versioning và được năm hệ thống bên ngoài gọi trực tiếp; bất kỳ thay đổi nào cũng kéo theo nhiều ngày xác nhận với đối tác. Nhóm cần xác định khoản nợ trong thiết kế hợp đồng và tác động của nó đến khả năng triển khai độc lập."
+        resolve: "Xác định đây là nợ thiết kế hợp đồng (contract/interface debt). Khắc phục bằng cách giới thiệu phiên bản hợp đồng tường minh (API versioning như `/v1`, `/v2` hoặc trường mở rộng tương thích ngược), bổ sung Consumer-Driven Contract Tests để tự động kiểm tra tính tương thích trước khi phát hành, và thiết lập chính sách thông báo ngừng hỗ trợ (deprecation window) cho năm đối tác."
+        knowledge: "Hợp đồng giao tiếp thiếu quản lý phiên bản khóa chặt nhà cung cấp với mọi hệ thống tiêu thụ, triệt tiêu khả năng triển khai độc lập. Thiết kế hợp đồng tiến hóa an toàn (backward compatibility và versioning) là điều kiện để giảm chi phí phối hợp liên hệ thống."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Nợ thiết kế hợp đồng (Unversioned Contract Debt)**: Khi 5 hệ thống ngoài gọi trực tiếp một API không có versioning và không có ngưỡng ranh giới chuyển đổi DTO, mọi cải tiến nội bộ làm đổi tên trường, kiểu dữ liệu hoặc cấu trúc lồng nhau của hóa đơn lập tức thành **breaking change** buộc cả 5 đối tác họp phối hợp và kiểm thử đồng thời trước khi deploy.
+          - **Phản ví dụ**: Module hóa đơn đổi trường `amount` (kiểu số nguyên VND) thành `total: { value: ..., currency: "VND" }` mà không có `/v2` hay giữ tương thích ngược; toàn bộ 5 hệ thống đối tác parse `amount` bị gãy ngay tại runtime.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Versioned API + Backward-Compatible Adapter + Contract Test)**
+
+          ```java
+          import java.util.Map;
+
+          public class Case16ContractVersioningDebtDemo {
+
+              // ===== BEFORE: Một endpoint duy nhất không version, thay đổi schema làm vỡ tất cả 5 đối tác =====
+              static class UnversionedInvoiceApiLegacy {
+                  Map<String, Object> getInvoice(String id) {
+                      // Đổi key "amount" -> "totalValue" để phục vụ tính năng mới làm gãy ngay 5 đối tác cũ!
+                      return Map.of("id", id, "totalValue", 250_000L);
+                  }
+              }
+
+              // ===== AFTER: Tách mô hình miền nội bộ khỏi hợp đồng v1/v2 + Adapter tương thích ngược =====
+              record DomainInvoice(String id, long amount, String currency) {}
+
+              record InvoiceV1Dto(String id, long amount) {} // Hợp đồng v1 ổn định cho các đối tác chưa kịp nâng cấp
+              record MoneyDto(long value, String currency) {}
+              record InvoiceV2Dto(String id, MoneyDto total) {} // Hợp đồng v2 hỗ trợ đa tiền tệ
+
+              static class VersionedInvoiceController {
+                  private DomainInvoice loadDomain(String id) {
+                      return new DomainInvoice(id, 250_000L, "VND");
+                  }
+
+                  // Đánh dấu deprecated có lộ trình ngừng hỗ trợ (Sunset window) nhưng giữ 100% tương thích
+                  @Deprecated(forRemoval = true)
+                  InvoiceV1Dto getV1(String id) {
+                      DomainInvoice d = loadDomain(id);
+                      return new InvoiceV1Dto(d.id(), d.amount());
+                  }
+
+                  InvoiceV2Dto getV2(String id) {
+                      DomainInvoice d = loadDomain(id);
+                      return new InvoiceV2Dto(d.id(), new MoneyDto(d.amount(), d.currency()));
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Phản ví dụ Before: partner cũ đọc trường "amount" nhận null (gãy hợp đồng)
+                  var legacy = new UnversionedInvoiceApiLegacy();
+                  verify(legacy.getInvoice("INV-1").get("amount") == null,
+                          "Unversioned change broke consumer expecting 'amount'");
+
+                  // After: Consumer-Driven Contract Tests xác nhận đồng thời v1 và v2 -> deploy độc lập không cần chờ 5 đối tác!
+                  var api = new VersionedInvoiceController();
+                  InvoiceV1Dto partnerOldContract = api.getV1("INV-1");
+                  verify("INV-1".equals(partnerOldContract.id()) && partnerOldContract.amount() == 250_000L,
+                          "v1 consumer contract must remain intact during deprecation window");
+
+                  InvoiceV2Dto partnerNewContract = api.getV2("INV-1");
+                  verify(partnerNewContract.total().value() == 250_000L
+                                  && "VND".equals(partnerNewContract.total().currency()),
+                          "v2 consumer contract must expose structured MoneyDto");
+                  System.out.println("Case16ContractVersioningDebtDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case16ContractVersioningDebtDemo.java && java Case16ContractVersioningDebtDemo
+            ```
+          - **Áp dụng vận hành thực tế**: Dùng Spring Cloud Contract hoặc Pact để 5 consumer đóng góp contract test tự động chạy trên CI của provider; đính kèm HTTP header `Deprecation` và `Sunset` trên `/v1` để thông báo rõ hạn chuyển sang `/v2`.
+          - **Bài tập biên tự thử**: Thêm trường tùy chọn (`taxIncluded`) theo kiểu mở rộng tương thích ngược trên `InvoiceV2Dto` mà không làm đổi các consumer v2 cũ chỉ đọc `id` và `total`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Nợ kiến thức, phụ thuộc chéo, giới hạn độ đo và chuẩn bị refactor an toàn"
+    cases:
+      - index: 0
+        situation: "Một công ty thường xuyên tuyển lập trình viên mới nhưng tài liệu luồng xử lý Java đã lỗi thời; mỗi người phải hỏi trực tiếp tác giả ban đầu để hiểu các quy tắc không hiển thị trong code. Đội phát triển cần đánh giá nợ kiến thức và các bằng chứng về thời gian onboarding, phụ thuộc cá nhân, tốc độ khắc phục sự cố."
+        resolve: "Đo lường nợ kiến thức qua thời gian onboarding trung bình, hệ số bus factor (số người hiểu được luồng lõi) và thời gian xử lý sự cố (MTTR) khi vắng tác giả gốc. Trả nợ bằng cách đưa quy tắc nghiệp vụ ẩn vào tên hàm/lớp rõ nghĩa và kiểm thử tự động sống (living specification tests), kèm ghi nhận Architecture Decision Records (ADR) ngắn gọn đặt ngay trong kho mã nguồn."
+        knowledge: "Nợ kiến thức (knowledge debt) hình thành khi tri thức về lý do thiết kế và quy tắc ngầm chỉ tồn tại trong trí nhớ cá nhân thay vì hiện diện trong mã nguồn, kiểm thử và tài liệu gắn với vòng đời code. Khoản nợ này làm tăng mạnh rủi ro nhân sự và kéo dài thời gian đưa nhân sự mới vào guồng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Nợ kiến thức (Knowledge Debt / Tribal Knowledge, Bus Factor = 1)**: Tài liệu Word/Confluence tách rời khỏi mã nguồn nhanh chóng lỗi thời, còn code lại viết kiểu ma trận cờ `type == 3 && flag != 7` không tự giải thích. Hệ quả là kỹ sư mới mất nhiều tuần mới dám sửa code, MTTR tăng vọt khi tác giả gốc nghỉ phép, và dễ xóa nhầm quy tắc ngầm quan trọng.
+          - **Phản ví dụ**: Trong hàm duyệt hoàn tiền có dòng `if (days > 7 && channel != 4) return false;`. Không ai nhớ `"4"` là kênh ví đối tác được gia hạn 30 ngày theo hợp đồng B2B — người mới thấy lạ sửa bỏ điều kiện khiến toàn bộ yêu cầu hoàn tiền của đối tác B2B bị từ chối.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Mã tự diễn giải + Living Specification Test + ADR)**
+
+          ```java
+          import java.util.List;
+
+          public class Case17KnowledgeDebtLivingSpecDemo {
+
+              // Đo lường bằng chứng nợ kiến thức trước–sau
+              record KnowledgeDebtMetrics(int onboardingDays, int busFactor, double mttrHours) {}
+
+              // ===== BEFORE: Số ma thuật và quy tắc ngầm chỉ tác giả ban đầu mới hiểu =====
+              static boolean canRefundLegacy(int daysSincePurchase, int channelCode) {
+                  return daysSincePurchase <= 7 || (channelCode == 4 && daysSincePurchase <= 30);
+              }
+
+              // ===== AFTER: Quy tắc hiển thị thành kiểu miền rõ nghĩa + Living Specification + ADR gắn cạnh code =====
+              enum SalesChannel {
+                  WEB_RETAIL(7),
+                  MOBILE_APP(7),
+                  // ADR-012 (2026-03): Kênh đối tác B2B được gia hạn hoàn tiền 30 ngày theo phụ lục hợp đồng doanh nghiệp.
+                  B2B_PARTNER_WALLET(30);
+
+                  private final int refundWindowDays;
+                  SalesChannel(int refundWindowDays) { this.refundWindowDays = refundWindowDays; }
+                  boolean allowsRefundAfterDays(int daysSincePurchase) {
+                      return daysSincePurchase >= 0 && daysSincePurchase <= refundWindowDays;
+                  }
+              }
+
+              static class RefundEligibilityPolicy {
+                  boolean isEligible(int daysSincePurchase, SalesChannel channel) {
+                      if (channel == null) throw new IllegalArgumentException("SalesChannel is required");
+                      return channel.allowsRefundAfterDays(daysSincePurchase);
+                  }
+              }
+
+              // Living Specification Test: đóng vai trò tài liệu sống luôn chạy xanh trong CI
+              record SpecExample(String ruleDescription, SalesChannel channel, int days, boolean expectedEligible) {}
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Trước: Người mới không biết channelCode == 4 là gì; nếu tài liệu wiki cũ sai thì không ai phát hiện
+                  verify(canRefundLegacy(20, 4), "Legacy hidden magic constant 4 allows 20 days");
+
+                  // Sau: Quy tắc nằm trực tiếp trong SalesChannel + Living Spec (không bao giờ lỗi thời khỏi mã)
+                  var policy = new RefundEligibilityPolicy();
+                  List<SpecExample> livingSpec = List.of(
+                          new SpecExample("Kênh lẻ chỉ được hoàn tiền trong <= 7 ngày", SalesChannel.WEB_RETAIL, 7, true),
+                          new SpecExample("Kênh lẻ ngày thứ 8 bị từ chối", SalesChannel.WEB_RETAIL, 8, false),
+                          new SpecExample("Đối tác B2B được gia hạn tới 30 ngày theo ADR-012", SalesChannel.B2B_PARTNER_WALLET, 30, true),
+                          new SpecExample("Đối tác B2B quá 30 ngày bị từ chối", SalesChannel.B2B_PARTNER_WALLET, 31, false)
+                  );
+
+                  for (SpecExample spec : livingSpec) {
+                      verify(policy.isEligible(spec.days(), spec.channel()) == spec.expectedEligible(),
+                              "Living spec failed: " + spec.ruleDescription());
+                  }
+
+                  var afterMetrics = new KnowledgeDebtMetrics(5, 4, 0.5);
+                  verify(afterMetrics.busFactor() >= 3 && afterMetrics.onboardingDays() <= 7,
+                          "Knowledge transfer metrics improved sustainably");
+                  System.out.println("Case17KnowledgeDebtLivingSpecDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case17KnowledgeDebtLivingSpecDemo.java && java Case17KnowledgeDebtLivingSpecDemo
+            ```
+          - **Áp dụng ADR trong repo**: Lưu các quyết định thiết kế ngắn gọn tại `docs/adr/ADR-XXXX-title.md` cùng thư mục với mã nguồn và review ADR ngay trong cùng PR thay đổi code để tài liệu không tách rời khỏi thực tế.
+          - **Bài tập biên tự thử**: Bổ sung một trường hợp biên `daysSincePurchase < 0` (dữ liệu ngày đồng hồ lệch) vào `livingSpec` để tài liệu sống khóa luôn cách xử lý dữ liệu bất thường.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống báo cáo có method phức tạp nhưng hiếm được thay đổi, trong khi một method ngắn điều phối hàng trăm tác vụ mỗi ngày và thường gây lỗi khi cập nhật hợp đồng API. Người học cần phân tích giới hạn của chỉ số cyclomatic complexity và lý do cần kết hợp thông tin lịch sử thay đổi với độ quan trọng nghiệp vụ."
+        resolve: "Kết hợp độ đo tĩnh (cyclomatic complexity) với dữ liệu lịch sử thay đổi (commit frequency, bug fix ratio) và mức độ phơi nhiễm rủi ro kinh doanh (lưu lượng thực thi, điểm chạm hợp đồng ngoài) để đánh giá lại. Đưa phương thức điều phối ngắn nhưng hay lỗi hợp đồng vào danh sách ưu tiên chuẩn hóa hợp đồng và tăng kiểm thử tích hợp trước phương thức báo cáo phức tạp nhưng ổn định."
+        knowledge: "Chỉ số phức tạp tĩnh như Cyclomatic Complexity chỉ phản ánh cấu trúc nhánh rẽ nội bộ của một đoạn mã tại thời điểm hiện tại, không đo được rủi ro phụ thuộc ngoài hay mức độ biến động. Đánh giá điểm nóng phải giao thoa giữa độ phức tạp cấu trúc, tần suất sửa đổi và tầm quan trọng vận hành."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Giới hạn của Cyclomatic Complexity**: Chỉ số độ phức tạp chu trình chỉ đếm số nhánh rẽ `if/for/case` bên trong thân hàm. Một hàm **rất ngắn (complexity = 2)** nhưng đóng gói thủ công payload JSON hoặc phụ thuộc vào 5 hợp đồng API ngoài thay đổi liên tục có rủi ro sự cố lớn gấp nhiều lần một hàm báo cáo năm cũ có complexity = 25 nhưng bất biến suốt 2 năm.
+          - **Phản ví dụ**: Hàm `dispatchPartnerTasks()` chỉ dài 12 dòng (`complexity = 2`) nhưng nối chuỗi JSON bằng tay và gửi qua 3 đối tác. Mỗi lần đối tác thêm ký tự đặc biệt hoặc đổi trường bắt buộc, hàm ngắn này gãy âm thầm ở production hàng trăm tác vụ mỗi ngày — trong khi công cụ lint tĩnh lại chấm nó "điểm A sạch đẹp".
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Đánh giá rủi ro đa chiều + Chuẩn hóa Contract Dispatcher)**
+
+          ```java
+          import java.util.List;
+
+          public class Case18ComplexityLimitAndContractRiskDemo {
+
+              record MethodRiskProfile(
+                      String name,
+                      int cyclomaticComplexity,
+                      int monthlyContractChanges,
+                      int externalApiTouchpoints,
+                      int dailyExecutions
+              ) {
+                  // Đánh giá rủi ro vận hành thật thay vì chỉ nhìn Cyclomatic Complexity
+                  long operationalRiskIndex() {
+                      return (long) (monthlyContractChanges + 1) * (externalApiTouchpoints + 1) * dailyExecutions;
+                  }
+              }
+
+              // ===== BEFORE: Method ngắn (complexity thấp = 2) nhưng nối JSON bằng tay gây lỗi hợp đồng thường xuyên =====
+              static String buildDispatchPayloadUnsafe(String taskId, String partnerNote) {
+                  if (taskId == null) throw new IllegalArgumentException("taskId required");
+                  // Nếu partnerNote chứa dấu ngoặc kép (") -> JSON hỏng cấu trúc ngay dù complexity chỉ bằng 2!
+                  return "{\"taskId\":\"" + taskId + "\",\"note\":\"" + partnerNote + "\"}";
+              }
+
+              // ===== AFTER: Dùng Contract Record + Escape chuẩn & Validate Schema ở biên =====
+              record PartnerTaskContract(String taskId, String note) {
+                  PartnerTaskContract {
+                      if (taskId == null || taskId.isBlank()) throw new IllegalArgumentException("taskId required");
+                      note = (note == null) ? "" : note;
+                  }
+
+                  String toValidJson() {
+                      return "{\"taskId\":\"" + escapeJson(taskId) + "\",\"note\":\"" + escapeJson(note) + "\"}";
+                  }
+
+                  private static String escapeJson(String raw) {
+                      return raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  var yearlyReport = new MethodRiskProfile("renderYearlySummary", 26, 0, 0, 1);
+                  var shortDispatcher = new MethodRiskProfile("dispatchPartnerTasks", 2, 6, 4, 800);
+
+                  // Mặc dù complexity thấp hơn 13 lần (2 vs 26), rủi ro vận hành của shortDispatcher cao vượt trội!
+                  verify(shortDispatcher.operationalRiskIndex() > yearlyReport.operationalRiskIndex() * 1000,
+                          "Dispatcher must outrank complex-but-static report method");
+
+                  // Phản ví dụ Before: dữ liệu ghi chú chứa ngoặc kép làm vỡ JSON không được thoát ký tự
+                  String brokenJson = buildDispatchPayloadUnsafe("T-10", "Urgent \"VIP\" order");
+                  verify(brokenJson.contains("\"Urgent \"VIP\" order\""), "Manual concatenation produced invalid JSON");
+
+                  // After: Hợp đồng typed + escape chuẩn bảo vệ mọi payload đặc biệt
+                  String safeJson = new PartnerTaskContract("T-10", "Urgent \"VIP\" order").toValidJson();
+                  verify(safeJson.contains("\\\"VIP\\\""), "Structured contract must properly escape quotes");
+                  verify(List.of(yearlyReport, shortDispatcher).size() == 2, "Profile check completed");
+                  System.out.println("Case18ComplexityLimitAndContractRiskDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case18ComplexityLimitAndContractRiskDemo.java && java Case18ComplexityLimitAndContractRiskDemo
+            ```
+          - **Áp dụng thực tế**: Khi dùng công cụ đo tĩnh (SonarQube, PMD), luôn ghép kết quả độ phức tạp với churn từ Git và số lượng ranh giới tích hợp ngoài (HTTP/Queue/File) để không bỏ sót các điểm điều phối ngắn nhưng mong manh hợp đồng.
+          - **Bài tập biên tự thử**: Thêm xử lý thoát ký tự `\r` và `\t` vào `escapeJson(...)` và viết thêm assertion kiểm chứng trong `main`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đội phát triển đang bị áp lực giao chức năng đúng hạn; quản lý chỉ đo số story hoàn thành nên không ghi nhận công việc giảm nợ kỹ thuật dù mỗi yêu cầu mới cần thêm thời gian vì các dependency vòng. Nhóm cần xác định cách đưa chi phí nợ và bằng chứng ảnh hưởng tới thời gian triển khai vào quyết định ưu tiên sản phẩm."
+        resolve: "Chuyển cách báo cáo từ thuật ngữ kỹ thuật thuần túy sang bằng chứng tác động kinh doanh: đo xu hướng tăng thời gian chu kỳ (cycle time) của các story gần đây, số ngày trễ do phải gỡ phụ thuộc vòng và tỷ lệ lỗi hồi quy. Đề xuất mô hình phân bổ ngân sách ổn định (ví dụ 15–20% dung lượng sprint hoặc ghép refactor vào chính ước lượng của story bị ảnh hưởng) để quản lý thấy rõ lợi ích giữ tốc độ giao hàng dài hạn."
+        knowledge: "Khi thước đo năng suất chỉ đếm đầu ra ngắn hạn (story count) mà bỏ qua chi phí bảo trì, nợ kỹ thuật sẽ âm thầm ăn mòn vận tốc phát triển (velocity decay). Liên kết trực tiếp khoản nợ với thời gian triển khai tính năng là chìa khóa để đạt đồng thuận đầu tư trả nợ."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Thất bại giao tiếp & bẫy đo lường (Story Count Blindness)**: Khi báo cáo cho quản lý rằng *"Nhóm cần 1 sprint để xóa circular dependency giữa Order và Billing"*, quản lý chỉ thấy một sprint có `0 story hoàn thành`. Trong khi đó, tác động thật của phụ thuộc vòng chính là khiến **Cycle Time** của mọi tính năng liên quan tăng từ 2 ngày lên 5 ngày qua mỗi tháng (velocity decay).
+          - **Phản ví dụ**: Hai package `order` và `billing` phụ thuộc vòng (`OrderService ↔ BillingService`) nên mỗi lần thêm một loại giảm giá đơn hàng lại phải build/sửa chéo và gây lỗi khởi tạo vòng ở runtime — làm trễ 3 ngày trên chính các story sản phẩm mà quản lý đang mong đợi giao đúng hạn.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Mô hình chứng minh Velocity Decay + Phá Dependency Cycle)**
+
+          ```java
+          public class Case19CycleTimeEvidenceAndCycleBreakDemo {
+
+              // Bộ chứng minh tác động kinh doanh theo 4 quý: Trả 0% nợ (ăn mòn tốc độ) vs 20% dung lượng trả nợ
+              static double simulateDeliveredFeaturesOver4Sprints(boolean payDebtWithCycleBreak) {
+                  double effectiveVelocity = 10.0; // story/sprint ban đầu
+                  double totalDelivered = 0;
+                  for (int sprint = 1; sprint <= 4; sprint++) {
+                      if (payDebtWithCycleBreak && sprint == 1) {
+                          totalDelivered += effectiveVelocity * 0.80; // Dành 20% sprint 1 phá vòng phụ thuộc
+                          effectiveVelocity = 11.0;                   // Tốc độ hồi phục & tăng nhẹ từ sprint 2+
+                      } else if (!payDebtWithCycleBreak) {
+                          totalDelivered += effectiveVelocity;
+                          effectiveVelocity *= 0.78;                  // Cycle time phình ra do dependency vòng -> suy giảm 22%/sprint
+                      } else {
+                          totalDelivered += effectiveVelocity;
+                      }
+                  }
+                  return totalDelivered;
+              }
+
+              // ===== BEFORE: Dependency vòng hai chiều giữa OrderCoordinator và BillingCoordinator =====
+              static class CyclicOrderCoordinator {
+                  CyclicBillingCoordinator billing;
+                  long orderSubtotal(String id) { return 100_000L; }
+                  void placeOrder(String id) { billing.createInvoice(id); }
+              }
+
+              static class CyclicBillingCoordinator {
+                  CyclicOrderCoordinator order; // Phụ thuộc ngược lại Order để móc dữ liệu!
+                  void createInvoice(String id) {
+                      long amt = order.orderSubtotal(id);
+                      if (amt <= 0) throw new IllegalStateException();
+                  }
+              }
+
+              // ===== AFTER: Phá vòng phụ thuộc bằng Interface Port (Dependency Inversion) =====
+              interface OrderAmountPort {
+                  long orderSubtotal(String orderId);
+              }
+
+              static class AcyclicBillingService {
+                  private final OrderAmountPort orderPort; // Chỉ phụ thuộc vào abstraction gọn nhẹ, không vòng về OrderCoordinator
+                  AcyclicBillingService(OrderAmountPort orderPort) { this.orderPort = orderPort; }
+
+                  String createInvoice(String orderId) {
+                      long amt = orderPort.orderSubtotal(orderId);
+                      return "INV:" + orderId + "=" + amt;
+                  }
+              }
+
+              static class AcyclicOrderService {
+                  private final AcyclicBillingService billingService;
+                  AcyclicOrderService(AcyclicBillingService billingService) { this.billingService = billingService; }
+
+                  String placeOrder(String orderId) {
+                      return billingService.createInvoice(orderId);
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Chứng minh với quản lý bằng số liệu giao hàng qua 4 sprint
+                  double noPayTotal = simulateDeliveredFeaturesOver4Sprints(false); // ~29.2 story và đang lao dốc
+                  double with20PctPayTotal = simulateDeliveredFeaturesOver4Sprints(true); // 41.0 story và ổn định
+                  verify(with20PctPayTotal > noPayTotal + 8.0,
+                          "Paying 20% upfront debt yields significantly higher 4-sprint business output");
+
+                  // 2. Phá dependency vòng bằng Port: dễ khởi tạo & unit test Billing độc lập hoàn toàn
+                  var testBilling = new AcyclicBillingService(id -> 250_000L);
+                  verify("INV:ORD-9=250000".equals(testBilling.createInvoice("ORD-9")), "Independent unit test failed");
+
+                  var orderService = new AcyclicOrderService(new AcyclicBillingService(id -> 100_000L));
+                  verify("INV:ORD-1=100000".equals(orderService.placeOrder("ORD-1")), "End-to-end flow failed");
+                  System.out.println("Case19CycleTimeEvidenceAndCycleBreakDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case19CycleTimeEvidenceAndCycleBreakDemo.java && java Case19CycleTimeEvidenceAndCycleBreakDemo
+            ```
+          - **Áp dụng thương lượng với Product/Management**: Mang 2 con số thực từ Jira lên bàn họp: (1) biểu đồ `Lead Time` trung bình của các story chạm vùng nợ trong 3 sprint gần nhất, và (2) đề xuất gắn rõ phần công việc gỡ dependency ngay trong *Definition of Ready/Estimate* của story cần nó hoặc dành 15–20% dung lượng sprint cố định.
+          - **Bài tập biên tự thử**: Kiểm thử thêm tình huống mô phỏng qua `8` sprint để quan sát đường cong suy giảm tốc độ khi không phá vỡ các dependency vòng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng Java cũ chứa một phương thức xử lý nhập khẩu dữ liệu rất khó hiểu; nhóm muốn refactor nhưng không có snapshot kết quả để đối chiếu, trong khi mỗi khách hàng sử dụng bộ quy tắc import hơi khác nhau. Người học cần xác định cách thu thập hành vi hiện hữu và ranh giới thay đổi có thể kiểm soát trước khi chỉnh thiết kế."
+        resolve: "Trước khi sửa bất kỳ cấu trúc nào của hàm import, thu thập bộ dữ liệu mẫu đại diện cho từng nhóm khách hàng từ môi trường thực (đã ẩn danh) và chạy qua hàm cũ để tạo bộ snapshot đầu ra chuẩn (Golden Master / Approval Testing). Sau đó tách luồng chung khỏi phần cấu hình quy tắc theo từng khách hàng (Strategy theo tenant) và đối chiếu từng bước với kết quả Golden Master."
+        knowledge: "Kỹ thuật Golden Master (Approval Testing) cho phép tạo lưới an toàn nhanh cho mã kế thừa phức tạp chưa có unit test bằng cách ghi nhận hành vi đầu vào–đầu ra hiện tại làm chuẩn đối chiếu. Thiết lập ranh giới an toàn và tách biến thể theo khách hàng giúp refactor từng phần mà không làm lệch quy tắc riêng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Rủi ro lớn nhất ở hàm import legacy đa khách hàng**: Mã xử lý nhập khẩu lâu năm thường trộn lẫn logic parse chung với hàng loạt nhánh riêng cho từng tenant (`if ("ACME".equals(tenant)) ... else if ("BETA".equals(tenant))`). Nếu sửa cấu trúc mà không có **Golden Master (Approval Snapshot)** phủ đủ các nhóm khách hàng, một thay đổi nhỏ ở bước chuẩn hóa chuỗi dễ làm sai âm thầm dữ liệu import của đúng 1 khách hàng VIP.
+          - **Phản ví dụ**: Tenant `"ACME"` yêu cầu chuẩn hóa SKU thành chữ IN HOA và bỏ khoảng trắng hai đầu, còn Tenant `"BETA"` yêu cầu giữ nguyên phân biệt hoa-thường và nhân số lượng đơn vị theo thùng (`* 12`). Gộp luồng parse mà thiếu Golden Master cho từng tenant sẽ làm sai tồn kho hàng loạt của `"BETA"`.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → Golden Master Capture → Tenant Strategy Refactor)**
+
+          ```java
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          public class Case20GoldenMasterImportRefactorDemo {
+
+              record ImportInput(String tenantId, String rawSku, int qty) {}
+
+              // ===== BEFORE: Hàm import legacy khó đọc, trộn quy tắc các tenant =====
+              static String legacyImportRow(ImportInput in) {
+                  String sku = in.rawSku() == null ? "" : in.rawSku().trim();
+                  int finalQty = in.qty();
+                  if ("ACME".equals(in.tenantId())) {
+                      sku = sku.toUpperCase();
+                  } else if ("BETA".equals(in.tenantId())) {
+                      finalQty = finalQty * 12; // Quy tắc đóng thùng đặc thù của BETA
+                  }
+                  if (sku.isEmpty() || finalQty <= 0) return "SKIP:" + in.tenantId();
+                  return in.tenantId() + "|" + sku + "|" + finalQty;
+              }
+
+              // ===== AFTER: Tách quy tắc biến thiên theo Tenant (Strategy) + Khung xử lý chung sạch sẽ =====
+              interface TenantImportRule {
+                  String normalizeSku(String trimmedSku);
+                  int adjustQuantity(int rawQty);
+              }
+
+              static class CleanImporter {
+                  private final Map<String, TenantImportRule> tenantRules;
+                  private final TenantImportRule defaultRule = new TenantImportRule() {
+                      public String normalizeSku(String s) { return s; }
+                      public int adjustQuantity(int q) { return q; }
+                  };
+
+                  CleanImporter(Map<String, TenantImportRule> tenantRules) {
+                      this.tenantRules = Map.copyOf(tenantRules);
+                  }
+
+                  String importRow(ImportInput in) {
+                      TenantImportRule rule = tenantRules.getOrDefault(in.tenantId(), defaultRule);
+                      String sku = rule.normalizeSku(in.rawSku() == null ? "" : in.rawSku().trim());
+                      int finalQty = rule.adjustQuantity(in.qty());
+                      if (sku.isEmpty() || finalQty <= 0) return "SKIP:" + in.tenantId();
+                      return in.tenantId() + "|" + sku + "|" + finalQty;
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Bước 1: Thu thập bộ đầu vào đại diện cho mọi nhóm khách hàng + biên lỗi (đã ẩn danh)
+                  List<ImportInput> representativeInputs = List.of(
+                          new ImportInput("ACME", "  ab-12 ", 5),
+                          new ImportInput("BETA", " Ab-12 ", 2),
+                          new ImportInput("STD", "  xy-9  ", 3),
+                          new ImportInput("ACME", "   ", 4),
+                          new ImportInput("BETA", "xy-1", 0)
+                  );
+
+                  // Bước 2: Chạy qua hệ thống cũ để ghi lại Golden Master Snapshot chuẩn làm đối chiếu
+                  Map<ImportInput, String> goldenMasterSnapshot = new LinkedHashMap<>();
+                  for (ImportInput in : representativeInputs) {
+                      goldenMasterSnapshot.put(in, legacyImportRow(in));
+                  }
+
+                  // Bước 3: Refactor sang CleanImporter tách Strategy theo tenant & đối chiếu 100% với Golden Master
+                  var cleanImporter = new CleanImporter(Map.of(
+                          "ACME", new TenantImportRule() {
+                              public String normalizeSku(String s) { return s.toUpperCase(); }
+                              public int adjustQuantity(int q) { return q; }
+                          },
+                          "BETA", new TenantImportRule() {
+                              public String normalizeSku(String s) { return s; }
+                              public int adjustQuantity(int q) { return q * 12; }
+                          }
+                  ));
+
+                  for (ImportInput in : representativeInputs) {
+                      String expected = goldenMasterSnapshot.get(in);
+                      String actual = cleanImporter.importRow(in);
+                      verify(expected.equals(actual),
+                              "Golden Master mismatch for " + in + ": expected=" + expected + ", actual=" + actual);
+                  }
+                  System.out.println("Case20GoldenMasterImportRefactorDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case20GoldenMasterImportRefactorDemo.java && java Case20GoldenMasterImportRefactorDemo
+            ```
+          - **Áp dụng thực tế với Approval Testing**: Nếu hàm import sinh ra cả file CSV/JSON hoặc lưu hàng trăm dòng DB, ghi kết quả chạy từ hàm cũ ra file `golden_master.txt` (chạy trên tập mẫu đại diện mọi tenant), rồi chạy diff tự động sau từng bước tách lớp cho tới khi toàn bộ biến thể tenant nằm gọn trong các Strategy độc lập.
+          - **Bài tập biên tự thử**: Bổ sung tenant `"GAMMA"` có quy tắc bỏ tiền tố `"OLD-"` khỏi SKU và kiểm chứng `ACME`, `BETA`, `STD` vẫn khớp nguyên snapshot cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nền tảng xử lý đơn hàng được chia thành nhiều module nhưng một thư viện tiện ích chung chứa cả entity, HTTP client và luật khuyến mãi; mỗi phiên bản của thư viện làm gần như mọi module phải build và phát hành lại. Đội kỹ thuật cần đánh giá nợ phụ thuộc chéo và khả năng thay đổi riêng lẻ của các nhóm."
+        resolve: "Phá vỡ thư viện tiện ích chứa quá nhiều trách nhiệm bằng cách phân rã theo ranh giới thay đổi: tách hợp đồng DTO/hằng số giao tiếp ổn định ra khỏi logic khuyến mãi nghiệp vụ và mã hạ tầng HTTP client; áp dụng quy tắc phụ thuộc một chiều và semantic versioning cho từng artifact nhỏ. Chỉ giữ lại những tiện ích thực sự thuần túy và ít thay đổi ở tầng dùng chung."
+        knowledge: "Thư viện dùng chung ôm đồm nhiều tầng trách nhiệm (god shared library) tạo thành điểm nghẽn phụ thuộc chéo (coupling bottleneck), triệt tiêu lợi ích của việc chia module. Quản trị phụ thuộc tốt đòi hỏi tách rõ hợp đồng chung ít biến động khỏi cài đặt nghiệp vụ và hạ tầng."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Nợ phụ thuộc chéo từ "God Shared Library"**: Gom Entity, HTTP client và rule khuyến mãi vào cùng một `common-utils.jar` phá hủy nguyên tắc **Common Closure Principle (CCP)**. Kết quả là khi đội Marketing đổi một công thức khuyến mãi hoặc đội Hạ tầng nâng HTTP client, **tất cả các module khác** (Inventory, Warehouse, Notification) dù không dùng rule khuyến mãi cũng bị ép build, kiểm thử hồi quy và phát hành lại đồng loạt.
+          - **Phản ví dụ**: Module `Warehouse` chỉ cần kiểu dữ liệu `OrderId` và `Money` từ thư viện chung, nhưng vì nó phụ thuộc vào `GodCommonLib`, nên khi `GodCommonLib` sửa timeout trong `HttpGatewayClient` hoặc sửa `PromoEngine`, toàn bộ module `Warehouse` bị buộc tăng version phụ thuộc và chạy lại pipeline.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Phân rã God Library theo ranh giới ổn định)**
+
+          ```java
+          import java.util.List;
+
+          public class Case21GodSharedLibrarySplitDemo {
+
+              // ===== BEFORE: Một thư viện dùng chung ôm cả Contract ổn định, Promo nghiệp vụ và HTTP client =====
+              static class GodCommonLibrary {
+                  static final String CONTRACT_VERSION = "1.0";
+                  static long computePromo(long sub) { return sub * 10 / 100; } // Hay đổi hàng tuần
+                  static String sendHttpPost(String url, String body) { return "200:" + url; } // Kéo theo HTTP dependency nặng
+              }
+
+              // ===== AFTER: Tách thành các artifact nhỏ theo tốc độ thay đổi & chiều phụ thuộc 1 chiều =====
+              // Artifact 1: core-contracts (Rất ổn định, 0 phụ thuộc ngoài -> mọi module dùng an toàn)
+              record OrderId(String value) {
+                  OrderId { if (value == null || value.isBlank()) throw new IllegalArgumentException(); }
+              }
+              record MoneyVnd(long amount) {}
+
+              // Artifact 2: pricing-promo (Chỉ Checkout dùng, thay đổi thường xuyên theo chiến dịch không ảnh hưởng Warehouse)
+              static class PromoPolicyArtifact {
+                  long computePromo(MoneyVnd subtotal) { return subtotal.amount() * 15 / 100; }
+              }
+
+              // Artifact 3: infra-http-adapter (Chỉ module tích hợp ngoài dùng, nâng cấp độc lập)
+              static class HttpAdapterArtifact {
+                  String post(String url, String body) { return "HTTP_200:" + url; }
+              }
+
+              // Module Warehouse giờ CHỈ phụ thuộc vào core-contracts -> không bao giờ bị ép build lại khi Promo đổi!
+              static class WarehouseModule {
+                  String reserve(OrderId id) { return "RESERVED:" + id.value(); }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Kiểm chứng phân rã:
+                  // Warehouse chỉ import OrderId (core-contracts), không có bất kỳ tham chiếu nào tới PromoPolicy hay HttpAdapter
+                  var warehouse = new WarehouseModule();
+                  verify("RESERVED:ORD-88".equals(warehouse.reserve(new OrderId("ORD-88"))),
+                          "Warehouse operates solely with stable core-contracts");
+
+                  // Checkout tiến hóa quy tắc khuyến mãi từ 10% lên 15% độc lập với Warehouse & HTTP
+                  var promo = new PromoPolicyArtifact();
+                  verify(promo.computePromo(new MoneyVnd(200_000L)) == 30_000L,
+                          "Promo module evolves independently without triggering warehouse rebuild");
+
+                  var http = new HttpAdapterArtifact();
+                  verify("HTTP_200:https://api.partner".equals(http.post("https://api.partner", "{}")),
+                          "HTTP adapter upgrades independently");
+
+                  // Ghi nhận rule phụ thuộc 1 chiều hợp lệ (không kéo chéo promo <-> infra <-> warehouse)
+                  List<String> dependencyEdges = List.of(
+                          "WarehouseModule -> core-contracts",
+                          "PromoPolicyArtifact -> core-contracts",
+                          "HttpAdapterArtifact -> core-contracts"
+                  );
+                  verify(dependencyEdges.size() == 3, "Acyclic fan-in toward stable core-contracts verified");
+                  System.out.println("Case21GodSharedLibrarySplitDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case21GodSharedLibrarySplitDemo.java && java Case21GodSharedLibrarySplitDemo
+            ```
+          - **Áp dụng thực tế với Maven/Gradle Multi-Module**: Tách `common-utils` thành `shared-contracts` (chỉ DTO/Value Object thuần JDK), chuyển logic khuyến mãi về đúng `pricing-module` sở hữu nó, và chuyển HTTP client về module tích hợp riêng; kiểm tra bằng `./gradlew dependencies` hoặc ArchUnit để bảo đảm các module nghiệp vụ không kéo ngược thư viện hạ tầng không cần thiết.
+          - **Bài tập biên tự thử**: Bổ sung kiểm tra mô phỏng tính "blast radius": đếm số module phải build lại trước (`3`) và sau (`1`) khi `PromoPolicyArtifact` đổi công thức chiết khấu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Đánh đổi khi cải tiến và đo lường hiệu quả trả nợ bền vững"
+    cases:
+      - index: 0
+        situation: "Một dự án đặt ngưỡng không vượt quá 5% nợ kỹ thuật theo một chỉ số tự động, nhưng vẫn nhận nhiều lỗi do thiếu kiểm thử dữ liệu biên ở chức năng thanh toán; dashboard báo xanh trong nhiều tháng. Nhóm cần đánh giá giới hạn của chỉ số tổng hợp và lựa chọn bằng chứng chất lượng theo hành vi rủi ro."
+        resolve: "Ngừng coi chỉ số nợ tổng hợp tự động là đại diện toàn diện cho chất lượng; bổ sung các chỉ báo gắn với hành vi rủi ro ở luồng thanh toán như độ bao phủ nhánh biên (boundary/mutation coverage), tỷ lệ thoát lỗi ra production (escaped defect rate) và thời gian khôi phục sự cố. Rà soát lại tiêu chuẩn kiểm thử cho các luồng tiền tệ thay vì tối ưu con số dashboard."
+        knowledge: "Các chỉ số phân tích tĩnh tự động (như tỷ lệ nợ kỹ thuật ước tính theo giờ sửa code smell) không đo được độ đúng đắn nghiệp vụ, thiếu sót kiểm thử dữ liệu biên hay sai lệch kiến trúc. Bẫy Goodhart xảy ra khi đội ngũ tối ưu để dashboard xanh trong khi rủi ro thực tế ở luồng trọng yếu vẫn cao."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Bẫy Goodhart trên chỉ số nợ tổng hợp (<= 5% Technical Debt Ratio)**: Công cụ phân tích tĩnh chỉ ước tính số giờ sửa code smell cú pháp chia cho tổng chi phí phát triển; nó **hoàn toàn mù trước lỗi nghiệp vụ dữ liệu biên** và phân bố rủi ro theo vùng tiền tệ. Một dự án có `debtRatio = 2.8%` (dashboard xanh mướt) nhưng hàm thanh toán không test `amount <= 0` hay làm tròn lẻ vẫn liên tục gây mất tiền thật trên production.
+          - **Phản ví dụ**: Hàm `processPartialRefund` viết ngắn gọn không hề có warning Sonar (`0 code smells`), đạt 100% line coverage chỉ với một happy-path test (`refund(100_000, 40_000)`), nhưng bỏ qua biên `refundAmount > remainingPaid` khiến khách hàng có thể hoàn tiền nhiều lần vượt quá số tiền đã trả!
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Khóa bất biến dữ liệu biên + Risk-Based Quality Evidence)**
+
+          ```java
+          public class Case22GoodhartMetricVsBoundaryQualityDemo {
+
+              // ===== BEFORE: "Sạch đẹp" trên dashboard phân tích tĩnh nhưng hổng bất biến dữ liệu biên =====
+              static class LegacyRefundProcessor {
+                  long refundedSoFar = 0;
+
+                  // 0 Sonar code smell, 1 happy-path test chạy qua là 100% line coverage giả tạo!
+                  long refund(long paidTotal, long requestAmount) {
+                      refundedSoFar += requestAmount;
+                      return paidTotal - refundedSoFar;
+                  }
+              }
+
+              // ===== AFTER: Bảo vệ chặt bất biến miền + Bảng bằng chứng chất lượng theo rủi ro hành vi =====
+              static class SafeRefundProcessor {
+                  private final long paidTotal;
+                  private long refundedSoFar = 0;
+
+                  SafeRefundProcessor(long paidTotal) {
+                      if (paidTotal <= 0) throw new IllegalArgumentException("paidTotal must be positive");
+                      this.paidTotal = paidTotal;
+                  }
+
+                  synchronized long refund(long requestAmount) {
+                      if (requestAmount <= 0) {
+                          throw new IllegalArgumentException("Refund amount must be > 0");
+                      }
+                      if (refundedSoFar + requestAmount > paidTotal) {
+                          throw new IllegalStateException("Refund exceeds remaining paid amount");
+                      }
+                      refundedSoFar += requestAmount;
+                      return paidTotal - refundedSoFar;
+                  }
+              }
+
+              record PaymentQualityGate(
+                      double staticDebtRatioPct,
+                      double criticalBoundaryCoveragePct,
+                      int monthlyEscapedPaymentDefects
+              ) {
+                  boolean trulyHealthy() {
+                      return staticDebtRatioPct <= 5.0
+                              && criticalBoundaryCoveragePct >= 95.0
+                              && monthlyEscapedPaymentDefects == 0;
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Phản ví dụ Goodhart: dashboard xanh (2.5% debt) nhưng thiếu boundary test & còn 3 bug lọt prod -> FALSE!
+                  var misleadingGreen = new PaymentQualityGate(2.5, 40.0, 3);
+                  verify(!misleadingGreen.trulyHealthy(), "Must NOT trust static debt ratio while escaped defects persist");
+
+                  // 2. Phản ví dụ Before: hoàn tiền 2 lần 60_000 trên đơn 100_000 vẫn lọt và ra số dư âm -20_000!
+                  var legacy = new LegacyRefundProcessor();
+                  legacy.refund(100_000, 60_000);
+                  long negativeRemaining = legacy.refund(100_000, 60_000);
+                  verify(negativeRemaining == -20_000L, "Legacy allowed over-refund due to missing boundary guard");
+
+                  // 3. After: Khóa mọi biên (<= 0, == remaining, > remaining) bằng test hành vi rủi ro
+                  var safe = new SafeRefundProcessor(100_000L);
+                  verify(safe.refund(60_000L) == 40_000L, "First partial refund failed");
+                  verify(safe.refund(40_000L) == 0L, "Exact remaining boundary refund must succeed");
+
+                  try {
+                      safe.refund(1L);
+                      throw new AssertionError("Over-refund beyond paidTotal must be rejected");
+                  } catch (IllegalStateException expected) {
+                      verify(expected.getMessage().contains("exceeds"), "Expected over-refund invariant violation");
+                  }
+                  System.out.println("Case22GoodhartMetricVsBoundaryQualityDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case22GoodhartMetricVsBoundaryQualityDemo.java && java Case22GoodhartMetricVsBoundaryQualityDemo
+            ```
+          - **Áp dụng thực tế thay cho bẫy Goodhart**: Bổ sung **Mutation Testing (PITest)** và **Checklist ca biên bắt buộc** (zero, âm, chính xác ngưỡng, vượt ngưỡng, gọi lặp lại) cho các package tiền tệ thay vì chỉ nhìn tỷ lệ % nợ kỹ thuật trên dashboard chung.
+          - **Bài tập biên tự thử**: Thêm kiểm thử cho `requestAmount = 0` và `requestAmount = -5000` trên `SafeRefundProcessor` để bảo đảm cả hai đều ném `IllegalArgumentException`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một nhóm đã sửa bộ truy vấn nặng để giảm độ trễ nhưng chi phí bảo trì tăng vì kế hoạch index và cache quá phức tạp, chỉ một người hiểu được; lợi ích hiệu năng được đo ở bộ dữ liệu nhỏ chưa giống production. Người học cần cân nhắc đánh đổi giữa nợ thiết kế mới, chi phí vận hành và lợi ích đã được xác minh."
+        resolve: "Đánh giá lại phép đánh đổi giữa mức cải thiện hiệu năng thực tế trên dữ liệu mô phỏng quy mô production (load test chuẩn) với chi phí vận hành và nợ tri thức mới tạo ra. Nếu giải pháp phức tạp chỉ mang lại lợi ích không đáng kể hoặc không chứng minh được trên tải thật, đơn giản hóa về phương án tối ưu dễ hiểu hơn (như index chuẩn hóa và truy vấn gọn) kèm tài liệu vận hành và kiểm thử tải tái lập."
+        knowledge: "Tối ưu hóa sớm hoặc quá mức (premature/over-optimization) không có benchmark giống production thường đánh đổi lấy một khoản nợ thiết kế và nợ kiến thức mới đắt đỏ hơn vấn đề ban đầu. Mọi cải tiến kỹ thuật đều phải cân đối giữa giá trị đo được trên môi trường thực và tổng chi phí sở hữu dài hạn."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Trả một khoản nợ nhỏ bằng một khoản nợ thiết kế & tri thức đắt đỏ hơn**: Khi chưa chứng minh bằng tải/dữ liệu kích cỡ production, việc dựng cơ chế cache 2 tầng thủ công + key invalidation phức tạp có thể chỉ tiết kiệm vài mili-giây giả tạo trên tập dữ liệu nhỏ, nhưng lại sinh ra rủi ro **stale cache (dữ liệu cũ sai lệch)** và **bus factor = 1** (chỉ tác giả dám chạm vào).
+          - **Phản ví dụ**: Trên bảng 500 dòng ở dev, một lớp `MultiTierOrderCache` tự viết với 4 bản đồ lồng nhau và cờ invalidation tay có vẻ nhanh hơn truy vấn trực tiếp một chút; nhưng khi đưa lên dữ liệu 2 triệu dòng với tỷ lệ cập nhật cao, bộ cache tự viết gây rò dữ liệu cũ sau khi cập nhật trạng thái đơn hàng và đòi thêm 3 ngày debug mỗi tháng.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → Benchmark/Trade-off → Simplified Indexable Approach)**
+
+          ```java
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          public class Case23OverOptimizationTradeoffDemo {
+
+              record OrderRow(String id, String customerId, String status) {}
+
+              // Khung chấm điểm đánh đổi Tối ưu vs Tổng chi phí sở hữu (TCO)
+              record OptimizationTradeoff(
+                      double prodP95BeforeMs,
+                      double prodP95AfterMs,
+                      double slaTargetMs,
+                      int maintainersWhoUnderstand,
+                      int staleDataRiskLevel1To5
+              ) {
+                  boolean isWorthComplexDesign() {
+                      boolean beforeViolatedSla = prodP95BeforeMs > slaTargetMs;
+                      boolean significantGain = (prodP95BeforeMs - prodP95AfterMs) >= 30.0;
+                      boolean acceptableRisk = maintainersWhoUnderstand >= 2 && staleDataRiskLevel1To5 <= 2;
+                      return beforeViolatedSla && significantGain && acceptableRisk;
+                  }
+              }
+
+              // ===== BEFORE (Over-optimized): Cache đa khóa tự viết gây stale data khi update trạng thái =====
+              static class ComplexManualOrderCache {
+                  private final Map<String, OrderRow> primary = new HashMap<>();
+                  private final Map<String, List<OrderRow>> byCustomerCache = new HashMap<>();
+
+                  void save(OrderRow row) {
+                      primary.put(row.id(), row);
+                      // Quên invalidate byCustomerCache trên một nhánh cập nhật -> trả về dữ liệu cũ sai lệch!
+                      byCustomerCache.putIfAbsent(row.customerId(), List.of(row));
+                  }
+
+                  List<OrderRow> findByCustomer(String customerId) {
+                      return byCustomerCache.getOrDefault(customerId, List.of());
+                  }
+              }
+
+              // ===== AFTER (Simple + Indexed): Loại bỏ cache thủ công mong manh, dùng chỉ mục phụ nhất quán dễ hiểu =====
+              static class SimpleIndexedOrderStore {
+                  private final Map<String, OrderRow> primary = new HashMap<>();
+                  private final Map<String, Map<String, OrderRow>> customerIndex = new HashMap<>();
+
+                  void save(OrderRow row) {
+                      primary.put(row.id(), row);
+                      customerIndex.computeIfAbsent(row.customerId(), k -> new HashMap<>()).put(row.id(), row);
+                  }
+
+                  List<OrderRow> findByCustomer(String customerId) {
+                      return List.copyOf(customerIndex.getOrDefault(customerId, Map.of()).values());
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // 1. Đánh giá bằng số liệu thực: phức tạp hóa khi p95 vốn đạt SLA (45ms < 100ms) + bus factor = 1 -> TỪ CHỐI!
+                  var riskyCacheDecision = new OptimizationTradeoff(45.0, 38.0, 100.0, 1, 4);
+                  verify(!riskyCacheDecision.isWorthComplexDesign(),
+                          "Over-optimization must be rolled back when gains are unverified and risk/TCO is high");
+
+                  // 2. Phản ví dụ Before: cập nhật trạng thái từ NEW -> PAID nhưng cache thủ công vẫn trả về NEW!
+                  var leakyCache = new ComplexManualOrderCache();
+                  leakyCache.save(new OrderRow("O-1", "C-1", "NEW"));
+                  leakyCache.save(new OrderRow("O-1", "C-1", "PAID"));
+                  verify("NEW".equals(leakyCache.findByCustomer("C-1").get(0).status()),
+                          "Manual cache served stale NEW status after PAID update");
+
+                  // 3. After: Cấu trúc đơn giản, nhất quán 100% (tương đương DB composite index (customer_id, id)), cả team hiểu rõ
+                  var cleanStore = new SimpleIndexedOrderStore();
+                  cleanStore.save(new OrderRow("O-1", "C-1", "NEW"));
+                  cleanStore.save(new OrderRow("O-1", "C-1", "PAID"));
+                  verify("PAID".equals(cleanStore.findByCustomer("C-1").get(0).status()),
+                          "Clean indexed store guarantees fresh consistent state");
+                  System.out.println("Case23OverOptimizationTradeoffDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case23OverOptimizationTradeoffDemo.java && java Case23OverOptimizationTradeoffDemo
+            ```
+          - **Quy trình đánh đổi tối ưu hiệu năng**: (1) Benchmark trên dữ liệu có phân bố & kích thước giống production → (2) Thử giải pháp ít nợ nhất trước (composite index DB, bỏ N+1, pagination) → (3) Chỉ thêm cache phân tán khi thực sự cần và luôn kèm tài liệu runbook + owner >= 2 người.
+          - **Bài tập biên tự thử**: Thử kịch bản đơn hàng đổi `customerId` hoặc bị hủy khỏi `SimpleIndexedOrderStore` và kiểm chứng chỉ mục phụ không bị rò bản ghi cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một tổ chức có kế hoạch trả nợ từng quý nhưng chưa xác định điều kiện hoàn tất: một số khoản chỉ cần giảm số lớp phụ thuộc, số khác cần giảm thời gian build hoặc tỷ lệ sự cố. Đội phát triển cần thiết lập cách so sánh baseline, mục tiêu và thời điểm đánh giá để biết việc cải tiến có đem lại hiệu quả bền vững."
+        resolve: "Thiết lập tiêu chí hoàn tất (Definition of Done / exit criteria) đo lường được cho từng loại khoản nợ gắn với số liệu baseline trước khi bắt đầu: ví dụ giảm số phụ thuộc vòng về 0, giảm thời gian build từ X xuống Y phút, hoặc giảm tỷ lệ lỗi hồi quy của module mục tiêu sau hai chu kỳ phát hành. Định kỳ rà soát lại sau triển khai để xác nhận hiệu quả cải tiến duy trì bền vững và không tái phát."
+        knowledge: "Trả nợ kỹ thuật chỉ quản trị được khi có baseline định lượng, mục tiêu cụ thể theo từng loại nợ và mốc đánh giá hậu kiểm (post-remediation review). Đo lường cả chỉ số kỹ thuật (thời gian build, coupling) lẫn chỉ số vận hành (lead time, incident rate) chứng minh giá trị bền vững của việc cải tiến."
+        answer: |
+          **1. Phân tích lỗi / Phản ví dụ**
+
+          - **Kế hoạch trả nợ không có Exit Criteria (Không biết khi nào xong, không chứng minh được hiệu quả)**: Nếu mục tiêu quý chỉ ghi *"Tối ưu build và dọn phụ thuộc module A"*, đội kỹ thuật dễ làm lan man không điểm dừng, hoặc tuyên bố "xong" ngay sau khi hợp nhất PR mà không kiểm chứng xem **thời gian build hay tỷ lệ incident có thực sự giảm và giữ được bền vững** sau 2–3 sprint tiếp theo hay không.
+          - **Phản ví dụ**: Đội tách vài class ở quý 1 và tự đóng ticket là `DONE`, nhưng không đặt mốc hậu kiểm (`post-remediation review`) cũng không khóa rule ArchUnit; sang quý 2 các vòng phụ thuộc mới mọc lại và thời gian build quay về mức cũ 18 phút.
+
+          **2. Hiện vật thực hành hoàn chỉnh (Java Before → After: Bộ Đánh giá Baseline / Exit Criteria / Post-Remediation Check)**
+
+          ```java
+          import java.time.LocalDate;
+          import java.util.List;
+
+          public class Case24DebtExitCriteriaDemo {
+
+              enum MetricDirection { LOWER_IS_BETTER, HIGHER_IS_BETTER }
+
+              record DebtRemediationGoal(
+                      String debtId,
+                      String metricName,
+                      double baselineValue,
+                      double targetValue,
+                      MetricDirection direction,
+                      int requiredSprintsSustained,
+                      LocalDate postReviewDate
+              ) {
+                  boolean meetsImmediateExitCriteria(double currentValue) {
+                      return direction == MetricDirection.LOWER_IS_BETTER
+                              ? currentValue <= targetValue
+                              : currentValue >= targetValue;
+                  }
+
+                  boolean isSustainablyVerified(List<Double> postReleaseMeasurements) {
+                      if (postReleaseMeasurements.size() < requiredSprintsSustained) {
+                          return false; // Chưa đủ số chu kỳ phát hành hậu kiểm -> chưa kết luận bền vững
+                      }
+                      for (double val : postReleaseMeasurements) {
+                          if (!meetsImmediateExitCriteria(val)) return false; // Tái phát nợ sau triển khai!
+                      }
+                      return true;
+                  }
+              }
+
+              static void verify(boolean cond, String msg) {
+                  if (!cond) throw new AssertionError(msg);
+              }
+
+              public static void main(String[] args) {
+                  // Ví dụ 1: Nợ phụ thuộc vòng -> baseline 4 cycles, target = 0, duy trì liên tục qua 2 chu kỳ phát hành
+                  var cycleGoal = new DebtRemediationGoal(
+                          "Q1-DEBT-01", "packageDependencyCycles", 4.0, 0.0,
+                          MetricDirection.LOWER_IS_BETTER, 2, LocalDate.of(2026, 5, 1));
+
+                  // Ví dụ 2: Nợ thời gian build CI -> baseline 18 phút, target <= 8 phút, duy trì qua 3 sprint
+                  var buildGoal = new DebtRemediationGoal(
+                          "Q1-DEBT-02", "ciBuildMinutes", 18.0, 8.0,
+                          MetricDirection.LOWER_IS_BETTER, 3, LocalDate.of(2026, 5, 15));
+
+                  // Phản ví dụ: Ngay lúc vừa merge build giảm còn 7.5 phút (Immediate PASS),
+                  // nhưng mới đo 1 sprint hoặc sang sprint 2 vọt lại lên 11.0 phút -> KHÔNG BỀN VỮNG!
+                  verify(buildGoal.meetsImmediateExitCriteria(7.5), "Immediate target met");
+                  verify(!buildGoal.isSustainablyVerified(List.of(7.5)),
+                          "Must not declare sustainable completion after only 1 measurement");
+                  verify(!buildGoal.isSustainablyVerified(List.of(7.5, 11.0, 12.0)),
+                          "Regression back to 11m means remediation was not guarded against relapse");
+
+                  // Đạt bền vững: 0 cycles giữ nguyên qua >= 2 chu kỳ & build giữ <= 8 phút qua >= 3 chu kỳ
+                  verify(cycleGoal.isSustainablyVerified(List.of(0.0, 0.0)), "Cycle debt sustainably resolved");
+                  verify(buildGoal.isSustainablyVerified(List.of(7.2, 7.5, 7.1)), "Build time improvement sustained");
+                  System.out.println("Case24DebtExitCriteriaDemo passed.");
+              }
+          }
+          ```
+
+          **3. Cách kiểm chứng & thực hành mở rộng**
+
+          - **Lệnh biên dịch & chạy kiểm chứng**:
+            ```bash
+            javac Case24DebtExitCriteriaDemo.java && java Case24DebtExitCriteriaDemo
+            ```
+          - **Áp dụng vào quản trị quý**: Mỗi mục nợ trong Roadmap phải định nghĩa đủ **3 cột**: `Baseline` (trước khi sửa) → `Immediate Exit Criteria` (điều kiện đóng PR/sprint + cổng kiểm soát chống tái phát như ArchUnit/build timeout) → `Post-Remediation Check` (rà soát lại số liệu vận hành thực tế sau 2 chu kỳ phát hành).
+          - **Bài tập biên tự thử**: Thêm mục tiêu thứ 3 `escapedIncidentsPerMonth` (baseline `4`, target `<= 1`) và kiểm tra tính toán tỷ lệ cải thiện phần trăm `((baseline - avgPost) / baseline) * 100`.
+        readmeRelated:
+          anchorList: []

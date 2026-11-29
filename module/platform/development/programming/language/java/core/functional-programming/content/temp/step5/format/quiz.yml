@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Functional Interface, Lambda và Method Reference"
+    questions:
+      - index: 0
+        question: "Với functional interface trong Java, phương thức nào được tính để xác định SAM?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các default method cùng static method được khai báo trong interface"
+            explanation: "Sai vì `default` method và `static` method đều đã có phần cài đặt sẵn nên không phải abstract method và không tính vào số lượng SAM (Single Abstract Method)."
+          - id: "B"
+            answer: "Các method public kể cả chữ ký thừa kế từ java.lang.Object"
+            explanation: "Sai vì theo đặc tả JLS §9.8, các phương thức `abstract` trong interface có chữ ký trùng với phương thức `public` của `java.lang.Object` (như `equals`, `toString`, `hashCode`) không được tính là SAM."
+          - id: "C"
+            answer: "Các phương thức không có annotation @Override trong interface"
+            explanation: "Sai vì annotation `@Override` không quyết định phương thức nào là SAM (thậm chí một số method ghi đè từ `Object` cũng có thể gắn `@Override` nhưng vẫn bị loại trừ khỏi SAM)."
+          - id: "D"
+            answer: "Một abstract method chức năng, trừ chữ ký thuộc Object"
+            explanation: "Đúng vì một functional interface chỉ có duy nhất một phương thức `abstract` chưa được cài đặt (SAM), ngoại trừ các phương thức `public` ghi đè từ `java.lang.Object`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Annotation @FunctionalInterface giúp trình biên dịch kiểm tra điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Interface có đúng một default method và không có static method"
+            explanation: "Sai vì `@FunctionalInterface` kiểm tra số lượng phương thức `abstract` (SAM), còn `default` method và `static` method có thể có bao nhiêu tùy ý (hoặc không có)."
+          - id: "B"
+            answer: "Interface không thể extends interface khác với phương thức abstract"
+            explanation: "Sai vì một `@FunctionalInterface` vẫn được phép `extends` interface khác miễn là tổng số phương thức `abstract` chưa cài đặt (trừ phương thức của `Object`) sau khi kế thừa vẫn đúng bằng một."
+          - id: "C"
+            answer: "Interface sẽ được chuyển thành class sau khi biên dịch lambda"
+            explanation: "Sai vì interface vẫn giữ nguyên là interface trong file `.class`; biểu thức lambda được hiện thực hóa lúc chạy qua `invokedynamic`."
+          - id: "D"
+            answer: "Interface vẫn thỏa điều kiện chỉ có một abstract method chức năng"
+            explanation: "Đúng vì `@FunctionalInterface` là annotation kiểm tra lúc biên dịch: nếu interface không có hoặc có nhiều hơn một abstract method chức năng, `javac` sẽ báo lỗi ngay."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Một functional interface có thể khai báo thêm gì mà vẫn hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một abstract method thứ hai có chữ ký khác hoàn toàn"
+            explanation: "Sai vì khai báo thêm một abstract method thứ hai (không thuộc `Object`) sẽ khiến interface có 2 SAM và không còn là functional interface."
+          - id: "B"
+            answer: "Nhiều abstract method rồi chọn một khi lambda được gọi"
+            explanation: "Sai vì lambda không có cú pháp chọn một trong nhiều phương thức `abstract`; target type bắt buộc chỉ có duy nhất một SAM."
+          - id: "C"
+            answer: "Default và static method ngoài abstract method chức năng duy nhất"
+            explanation: "Đúng vì functional interface có thể chứa tùy ý nhiều phương thức `default`, `static` (và `private` helper từ Java 9+) bên cạnh một abstract method duy nhất (như `andThen`, `compose` trong `Function`)."
+          - id: "D"
+            answer: "Constructor public để tạo instance interface khi dùng lambda"
+            explanation: "Sai vì interface trong Java không được phép khai báo constructor."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao cùng biểu thức lambda x -> x + 1 có thể dùng với các kiểu đích khác nhau?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lambda tự suy ra runtime class mới trước khi biết ngữ cảnh"
+            explanation: "Sai vì biểu thức lambda không tự mang kiểu riêng đứng độc lập; thiếu ngữ cảnh kiểu đích, trình biên dịch không thể suy ra kiểu của tham số `x`."
+          - id: "B"
+            answer: "Compiler dùng target type để kiểm tra tham số và kiểu trả về"
+            explanation: "Đúng vì lambda là biểu thức đa hình (poly expression): `javac` dựa vào target type (kiểu functional interface tại vị trí gán, truyền tham số hoặc `return`) để suy diễn kiểu `x` (như `int` với `IntUnaryOperator` hay `Integer` với `Function<Integer, Integer>`) và kiểm tra tính tương thích."
+          - id: "C"
+            answer: "Kiểu x được quyết định bằng bytecode của biểu thức x + 1"
+            explanation: "Sai vì bytecode chỉ được sinh sau pha kiểm kiểu ở `javac`, không thể có bytecode trước khi biết kiểu của `x`."
+          - id: "D"
+            answer: "Lambda không cần functional interface khi gán cho biến Object"
+            explanation: "Sai vì gán trực tiếp `Object o = x -> x + 1;` sẽ gây lỗi biên dịch do `Object` không phải functional interface (không có target type hợp lệ)."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Biến cục bộ được lambda capture phải đáp ứng điều kiện nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phải khai volatile để các lambda có thể sửa trực tiếp"
+            explanation: "Sai vì từ khóa `volatile` chỉ áp dụng cho trường của class/instance chứ không dùng được cho biến cục bộ (local variable), và lambda không được phép gán lại biến cục bộ bên ngoài."
+          - id: "B"
+            answer: "Phải khai static trước khi lambda có thể tham chiếu"
+            explanation: "Sai vì biến cục bộ nằm trong phạm vi method/block, không thể gắn từ khóa `static`."
+          - id: "C"
+            answer: "Được gán lại tùy ý nếu chỉ dùng trong một thread"
+            explanation: "Sai vì trình biên dịch Java cấm lambda capture biến cục bộ bị thay đổi giá trị bất kể chạy trên một hay nhiều thread."
+          - id: "D"
+            answer: "Là final hoặc effectively final tại vị trí dùng trong lambda"
+            explanation: "Đúng vì lambda capture bản sao giá trị của biến cục bộ từ stack frame, nên Java bắt buộc biến đó phải khai `final` hoặc không hề bị gán lại sau khởi tạo (effectively final)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong lambda ở ngữ cảnh instance, từ khóa this thường chỉ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một instance mới được sinh riêng cho chính lambda"
+            explanation: "Sai vì khác với anonymous inner class (nơi `this` trỏ tới chính đối tượng ẩn danh đó), lambda không tạo scope `this` riêng."
+          - id: "B"
+            answer: "Instance của class bao quanh nơi lambda được khai báo"
+            explanation: "Đúng vì lambda kế thừa phạm vi từ vựng (lexical scope) của khối mã bao quanh, nên `this` bên trong lambda tham chiếu trực tiếp tới instance của lớp chứa nó."
+          - id: "C"
+            answer: "Functional interface object nhận biến lambda khi gọi"
+            explanation: "Sai vì `this` không trỏ tới đối tượng đại diện cho functional interface do `invokedynamic` tạo ra."
+          - id: "D"
+            answer: "Instance của Runnable tạo mặc định khi compile lambda"
+            explanation: "Sai vì lambda không mặc định gắn với `Runnable` và cũng không trỏ `this` vào instance `Runnable`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Method reference String::trim tương đương lambda nào nếu target là Function<String,String>?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "(String s) -> String.trim(s) như gọi static method của String"
+            explanation: "Sai vì `trim()` là phương thức instance trên đối tượng `String`, không phải static method `String.trim(s)`."
+          - id: "B"
+            answer: "(String s) -> s.toString() rồi không xử lý khoảng trắng"
+            explanation: "Sai vì `String::trim` tham chiếu trực tiếp tới phương thức `trim()` loại bỏ khoảng trắng đầu/cuối chuỗi, không phải `toString()`."
+          - id: "C"
+            answer: "(String s) -> s.trim() để gọi method trên đối số nhận được"
+            explanation: "Đúng vì `String::trim` là unbound instance method reference (`ClassName::instanceMethod`): tham số đầu tiên `s` của `Function<String, String>` trở thành đối tượng nhận lời gọi `s.trim()`."
+          - id: "D"
+            answer: "(String s) -> new String(s) rồi giữ nguyên nội dung ban đầu"
+            explanation: "Sai vì `new String(s)` tương ứng với constructor reference `String::new`, không phải `String::trim`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Trong Java, StringBuilder::new có thể làm method reference cho kiểu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Supplier<StringBuilder> để tạo đối tượng không tham số"
+            explanation: "Đúng vì `StringBuilder` có constructor không tham số `new StringBuilder()`, khớp với chữ ký `() -> StringBuilder` của `Supplier<StringBuilder>.get()`."
+          - id: "B"
+            answer: "Consumer<StringBuilder> để nhận rồi khởi tạo một object"
+            explanation: "Sai vì `Consumer<StringBuilder>.accept(StringBuilder)` trả về `void`, không khớp với constructor trả về một instance `StringBuilder` mới."
+          - id: "C"
+            answer: "Predicate<StringBuilder> để trả boolean từ constructor"
+            explanation: "Sai vì `Predicate<StringBuilder>.test(StringBuilder)` trả về `boolean`, trong khi constructor của `StringBuilder` trả về đối tượng `StringBuilder`."
+          - id: "D"
+            answer: "Comparator<StringBuilder> để so sánh hai constructor"
+            explanation: "Sai vì `Comparator<StringBuilder>.compare(sb1, sb2)` nhận hai đối số `StringBuilder` và trả về `int`, hoàn toàn không khớp với constructor `StringBuilder::new`."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "java.util.function, hợp thành hàm và Comparator"
+    questions:
+      - index: 0
+        question: "Cho Function f và g tương thích, f.andThen(g) thực thi theo thứ tự nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng g trước, sau đó dùng kết quả làm đầu vào f"
+            explanation: "Sai vì thứ tự áp dụng `g` trước rồi mới tới `f` là ngữ nghĩa của `f.compose(g)`, ngược với `f.andThen(g)`."
+          - id: "B"
+            answer: "Áp dụng f và g đồng thời rồi chọn kết quả tới trước"
+            explanation: "Sai vì hợp thành hàm thực thi tuần tự trong chuỗi biến đổi dữ liệu, không chạy song song đua kết quả."
+          - id: "C"
+            answer: "Áp dụng f trước, sau đó đưa kết quả cho g xử lý"
+            explanation: "Đúng vì theo định nghĩa của `Function.andThen`, hàm hợp thành tương đương `x -> g.apply(f.apply(x))`: chạy `f` trước rồi truyền kết quả sang `g`."
+          - id: "D"
+            answer: "Tự bỏ qua f nếu g trả về một Optional.empty()"
+            explanation: "Sai vì `Function.andThen` không có cơ chế kiểm tra `Optional.empty()` hay bỏ qua `f`; `f` luôn chạy trước khi `g` được gọi."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Cho Function f và g tương thích, f.compose(g) có nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng f vào đầu vào, rồi đưa kết quả cho g"
+            explanation: "Sai vì áp dụng `f` trước rồi mới đưa sang `g` là hành vi của `f.andThen(g)`, không phải `f.compose(g)`."
+          - id: "B"
+            answer: "Áp dụng f hai lần trước khi chuyển sang hàm g"
+            explanation: "Sai vì `f.compose(g)` gọi mỗi hàm đúng một lần theo quy tắc toán học `f(g(x))`."
+          - id: "C"
+            answer: "Áp dụng g vào đầu vào, rồi đưa kết quả cho f"
+            explanation: "Đúng vì `f.compose(g)` tương đương `x -> f.apply(g.apply(x))`: hàm đối số `g` được áp dụng lên đầu vào trước, sau đó kết quả được đưa vào `f`."
+          - id: "D"
+            answer: "Ghép hai Predicate để trả kết quả boolean"
+            explanation: "Sai vì `compose` là phương thức hợp thành của `Function` (và không tồn tại trên `Predicate`, nơi dùng `and`/`or`/`negate`)."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong Predicate<T>, p.and(q).test(value) xử lý điều kiện q thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chạy q khi p trả true, theo quy tắc short-circuit"
+            explanation: "Đúng vì `Predicate.and` cài đặt tương đương `(t) -> test(t) && other.test(t)`, nên tuân thủ short-circuit của toán tử `&&`: nếu `p.test(value)` trả `false` thì `q.test(value)` không được gọi."
+          - id: "B"
+            answer: "Chỉ chạy q khi p trả false, theo quy tắc short-circuit"
+            explanation: "Sai vì chỉ chạy `q` khi `p` trả `false` là quy tắc short-circuit của phép `or` (`p.or(q)`), không phải `and`."
+          - id: "C"
+            answer: "Chạy p và q song song trước khi kết hợp boolean"
+            explanation: "Sai vì `Predicate.and` thực thi tuần tự trên cùng thread hiện tại theo phép toán `&&`."
+          - id: "D"
+            answer: "Không chạy q vì and chỉ kiểm tra p trên value"
+            explanation: "Sai vì khi `p` trả `true`, `q` bắt buộc phải được gọi để xác định kết quả cuối cùng của phép `and`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Predicate.negate() tạo ra kết quả kiểu nào khi gọi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một Function chuyển boolean sang Integer tương ứng"
+            explanation: "Sai vì `negate()` giữ nguyên giao diện `Predicate<T>` trả về `boolean`, không chuyển sang `Function` hay `Integer`."
+          - id: "B"
+            answer: "Một Consumer bỏ qua giá trị nếu predicate trả false"
+            explanation: "Sai vì `negate()` không trả về `Consumer` mà trả về một vị từ đảo ngược giá trị logic."
+          - id: "C"
+            answer: "Một UnaryOperator sửa trực tiếp trạng thái của dữ liệu"
+            explanation: "Sai vì `negate()` không biến đổi dữ liệu đầu vào hay trả về `UnaryOperator`."
+          - id: "D"
+            answer: "Một Predicate đảo kết quả boolean của predicate ban đầu"
+            explanation: "Đúng vì `Predicate<T>.negate()` trả về một `Predicate<T>` mới tương đương `(t) -> !test(t)`, đảo ngược `true`/`false` của vị từ gốc."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi c1.andThen(c2).accept(x) trên hai Consumer, thứ tự tác dụng nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thực hiện c1 trước rồi mới gọi c2 với cùng giá trị x"
+            explanation: "Đúng vì `Consumer.andThen` cài đặt `(T t) -> { accept(t); after.accept(t); }`, chạy `c1.accept(x)` trước rồi mới chạy `c2.accept(x)` với cùng đối số `x`."
+          - id: "B"
+            answer: "Thực hiện c2 trước rồi mới gọi c1 với giá trị c2 trả về"
+            explanation: "Sai vì thứ nhất `c1` chạy trước `c2`, và thứ hai `Consumer.accept` trả về `void` nên không có giá trị trả về để truyền tiếp."
+          - id: "C"
+            answer: "Gọi song song hai Consumer và tự đồng bộ tác dụng phụ"
+            explanation: "Sai vì `Consumer.andThen` chạy tuần tự trên cùng thread, không chạy song song và không tự động đồng bộ hóa side effect."
+          - id: "D"
+            answer: "Chỉ gọi c2 khi c1 trả về true trên đối số x"
+            explanation: "Sai vì `Consumer.accept` không trả về `boolean` mà trả về `void`; `c2` luôn được gọi sau `c1` (trừ khi `c1` ném ngoại lệ)."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Supplier<T> đại diện cho hợp đồng phương thức nào trong java.util.function?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "get() không nhận đối số và cung cấp giá trị kiểu T"
+            explanation: "Đúng vì abstract method duy nhất của `Supplier<T>` là `T get()`, không nhận tham số và trả về một kết quả kiểu `T` (thường dùng cho khởi tạo lười hoặc cung cấp dữ liệu)."
+          - id: "B"
+            answer: "accept(T) nhận giá trị T mà không có kết quả trả về"
+            explanation: "Sai vì `void accept(T)` là phương thức của `Consumer<T>`, ngược chiều dữ liệu với `Supplier<T>`."
+          - id: "C"
+            answer: "test(T) nhận giá trị T và trả về kết quả boolean"
+            explanation: "Sai vì `boolean test(T)` là phương thức của `Predicate<T>`."
+          - id: "D"
+            answer: "apply(T) nhận một T rồi trả về một giá trị khác"
+            explanation: "Sai vì `R apply(T)` là phương thức của `Function<T, R>`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "UnaryOperator<String> có khác biệt kiểu dữ liệu nào so với Function<String,Integer>?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận hai String rồi hợp chúng thành một Integer"
+            explanation: "Sai vì `UnaryOperator` là toán tử một ngôi (chỉ nhận một tham số) và không trả về `Integer` khi tham số kiểu là `String`."
+          - id: "B"
+            answer: "Chỉ trả về void và sửa String tại chỗ qua accept"
+            explanation: "Sai vì `UnaryOperator<String>` kế thừa `Function<String, String>` dùng `apply(String)` trả về `String` (hơn nữa `String` trong Java là immutable)."
+          - id: "C"
+            answer: "Đầu vào và đầu ra đều là String, cùng một kiểu T"
+            explanation: "Đúng vì `UnaryOperator<T>` mở rộng `Function<T, T>`, nên `UnaryOperator<String>` nhận một `String` và trả về một `String`, khác với `Function<String, Integer>` biến đổi `String` thành `Integer`."
+          - id: "D"
+            answer: "Trả về boolean từ phép kiểm tra dữ liệu String"
+            explanation: "Sai vì hàm nhận `String` và trả về `boolean` là `Predicate<String>`, không phải `UnaryOperator<String>`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "BinaryOperator<Integer> phù hợp với kiểu thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận một Integer rồi trả String để định dạng kết quả"
+            explanation: "Sai vì hàm nhận một `Integer` trả về `String` là `Function<Integer, String>` chứ không phải toán tử hai ngôi `BinaryOperator<Integer>`."
+          - id: "B"
+            answer: "Nhận hai Integer nhưng trả boolean cho phép kiểm tra"
+            explanation: "Sai vì hàm nhận hai `Integer` và trả `boolean` tương ứng với `BiPredicate<Integer, Integer>`."
+          - id: "C"
+            answer: "Nhận hai Integer và trả lại một Integer làm kết quả"
+            explanation: "Đúng vì `BinaryOperator<T>` mở rộng `BiFunction<T, T, T>`, nên `BinaryOperator<Integer>` nhận hai giá trị `Integer` và trả về một kết quả cùng kiểu `Integer` (như phép cộng hoặc tìm `max`)."
+          - id: "D"
+            answer: "Không nhận đối số và tạo một Integer bằng supplier"
+            explanation: "Sai vì không nhận đối số và trả `Integer` là hợp đồng của `Supplier<Integer>`."
+        correctAnswerId: "C"
+      - index: 8
+        question: "BiFunction<A,B,R> được sử dụng trong trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hàm nhận một kiểu A và trả hai kết quả B và R"
+            explanation: "Sai vì phương thức trong Java chỉ trả về một giá trị; trong `BiFunction<A, B, R>`, `A` và `B` là kiểu của hai tham số đầu vào."
+          - id: "B"
+            answer: "Hàm nhận hai tham số A và B rồi trả kết quả kiểu R"
+            explanation: "Đúng vì `BiFunction<T, U, R>` có phương thức `R apply(T t, U u)`, nhận hai đối số lần lượt có kiểu `A` và `B` rồi trả về kết quả kiểu `R`."
+          - id: "C"
+            answer: "Hàm kiểm tra hai tham số nhưng bắt buộc trả boolean"
+            explanation: "Sai vì hàm nhận hai tham số và trả về `boolean` là `BiPredicate<A, B>`, không phải `BiFunction<A, B, R>`."
+          - id: "D"
+            answer: "Hàm chỉ nhận tham số A, B là kiểu exception"
+            explanation: "Sai vì `BiFunction` không có tham số kiểu nào dành riêng cho exception."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Comparator.comparing(Person::age) thường sắp xếp theo tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị age trích từ mỗi Person theo key extractor"
+            explanation: "Đúng vì `Comparator.comparing` nhận một `Function` trích xuất khóa (key extractor `Person::age`, trả về `Comparable`) và tạo bộ so sánh đối chiếu theo thứ tự tự nhiên của khóa `age` đó."
+          - id: "B"
+            answer: "Thứ tự tạo object Person trong heap của JVM"
+            explanation: "Sai vì `Comparator.comparing(Person::age)` hoàn toàn không dựa vào thứ tự cấp phát bộ nhớ trên heap."
+          - id: "C"
+            answer: "Giá trị identityHashCode của các Person khi so sánh"
+            explanation: "Sai vì tiêu chí so sánh được trích xuất qua `Person::age`, không dùng `System.identityHashCode`."
+          - id: "D"
+            answer: "Số lần age() được gọi trước khi comparator được tạo"
+            explanation: "Sai vì `Comparator.comparing` chỉ giữ tham chiếu hàm trích khóa và gọi `age()` trên từng cặp `Person` lúc sắp xếp, không đếm số lần gọi trước đó."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khi dùng cmp.thenComparing(Person::name), so sánh thứ hai được dùng lúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngay trước cmp đối với các cặp phần tử được so sánh"
+            explanation: "Sai vì bộ so sánh chính `cmp` luôn được đánh giá trước, `thenComparing` chỉ đóng vai trò tiêu chí phụ (tie-breaker)."
+          - id: "B"
+            answer: "Khi cmp đầu tiên phát sinh exception ở runtime"
+            explanation: "Sai vì nếu `cmp` ném ngoại lệ thì phép so sánh thất bại và lan truyền ngoại lệ đó ra ngoài chứ không chuyển sang `thenComparing`."
+          - id: "C"
+            answer: "Khi cmp đầu tiên trả âm và Person bên trái nhỏ hơn"
+            explanation: "Sai vì khi `cmp.compare(p1, p2)` khác 0 (âm hoặc dương), thứ tự đã phân định rõ nên không cần so sánh tiếp theo `name`."
+          - id: "D"
+            answer: "Khi tiêu chí cmp đầu tiên trả kết quả bằng 0"
+            explanation: "Đúng vì `thenComparing` chỉ đánh giá khóa thứ hai (`Person::name`) khi `cmp.compare(a, b) == 0` để phân xử các phần tử hòa nhau ở tiêu chí đầu."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Xử lý giá trị vắng mặt với Optional"
+    questions:
+      - index: 0
+        question: "Optional.of(null) trong Java có hành vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả về Optional.empty() để biểu diễn giá trị thiếu"
+            explanation: "Sai vì hành vi biến `null` thành `Optional.empty()` là của `Optional.ofNullable(null)`, không phải `Optional.of(null)`."
+          - id: "B"
+            answer: "Ném NullPointerException vì of không chấp nhận null"
+            explanation: "Đúng vì theo hợp đồng của `Optional.of(T value)`, đối số bắt buộc phải khác `null` (`Objects.requireNonNull(value)`), nên truyền `null` sẽ ném `NullPointerException` ngay lập tức."
+          - id: "C"
+            answer: "Trả về Optional chứa chính null như một giá trị"
+            explanation: "Sai vì `Optional` trong Java không bao giờ chứa giá trị `null` bên trong trạng thái present."
+          - id: "D"
+            answer: "Chuyển null thành chuỗi rỗng trước khi lưu vào Optional"
+            explanation: "Sai vì `Optional.of` là phương thức generic nhận `T`, không tự ép hay chuyển `null` thành chuỗi rỗng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Optional.ofNullable(null) tạo kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Optional.of(\"null\") bằng cách chuyển thành String"
+            explanation: "Sai vì `Optional.ofNullable(null)` không chuyển `null` thành chuỗi `\"null\"`."
+          - id: "B"
+            answer: "Một Optional có isPresent() bằng true nhưng get null"
+            explanation: "Sai vì nếu truyền `null` vào `ofNullable`, kết quả là `Optional` rỗng nên `isPresent()` là `false` (và `get()` sẽ ném `NoSuchElementException`)."
+          - id: "C"
+            answer: "Ném IllegalStateException để từ chối tham số null"
+            explanation: "Sai vì `ofNullable` được thiết kế riêng để chấp nhận `null` một cách an toàn mà không ném ngoại lệ."
+          - id: "D"
+            answer: "Optional.empty() thay vì Optional chứa null"
+            explanation: "Đúng vì `Optional.ofNullable(value)` kiểm tra nếu `value == null` thì trả về `Optional.empty()`, ngược lại mới bọc bằng `Optional.of(value)`."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với Optional có giá trị, map(fn) trả về null từ mapper sẽ tạo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Optional chứa null và vẫn báo isPresent true"
+            explanation: "Sai vì `Optional` không thể ở trạng thái `isPresent() == true` mà lại giữ giá trị `null`."
+          - id: "B"
+            answer: "NullPointerException giống Optional.of(null)"
+            explanation: "Sai vì `Optional.map` nội bộ bọc kết quả của hàm `mapper` bằng `Optional.ofNullable(mapper.apply(value))` nên không ném `NullPointerException` khi `mapper` trả về `null`."
+          - id: "C"
+            answer: "Optional.empty() sau khi mapper trả kết quả null"
+            explanation: "Đúng vì theo đặc tả `Optional.map`, nếu hàm biến đổi trả về `null` thì `map` trả về `Optional.empty()`, giúp chuỗi xử lý tự động ngắn mạch an toàn."
+          - id: "D"
+            answer: "Optional hiện tại không thay đổi và giữ giá trị đầu"
+            explanation: "Sai vì `map` luôn tạo `Optional` mới từ kết quả của mapper, không giữ nguyên giá trị cũ khi mapper trả `null`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với fn trả Optional<U>, gọi Optional<T>.flatMap(fn) có điểm gì chính?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả Optional<U> mà không lồng thành Optional<Optional<U>>"
+            explanation: "Đúng vì nếu dùng `map(fn)` khi `fn` trả `Optional<U>`, kết quả sẽ bị lồng thành `Optional<Optional<U>>`; còn `flatMap(fn)` làm phẳng tầng bọc đó và trả về trực tiếp `Optional<U>`."
+          - id: "B"
+            answer: "Bắt buộc bọc Optional<U> thành Optional<Optional<U>>"
+            explanation: "Sai vì bọc lồng hai lớp là kết quả của `map(fn)`, chính điều mà `flatMap(fn)` giúp tránh."
+          - id: "C"
+            answer: "Tự chuyển Optional<U> thành Stream<U> để gộp kết quả"
+            explanation: "Sai vì `Optional.flatMap` làm việc trong ngữ cảnh `Optional` và trả về `Optional<U>`, không chuyển sang `Stream<U>`."
+          - id: "D"
+            answer: "Chỉ chạy fn khi Optional<T> đang rỗng, không có giá trị"
+            explanation: "Sai vì `flatMap(fn)` chỉ gọi `fn` khi `Optional<T>` có giá trị (`isPresent()`), còn khi rỗng nó trả ngay `Optional.empty()`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi gọi opt.orElse(createFallback()), createFallback() có được thực thi nếu opt có giá trị không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; orElse chỉ tính đối số khi Optional đang rỗng"
+            explanation: "Sai vì Java đánh giá tham số truyền vào phương thức theo cơ chế eager (call-by-value), nên đối số `createFallback()` luôn được thực thi trước khi thân hàm `orElse` chạy."
+          - id: "B"
+            answer: "Có; biểu thức đối số được tính trước khi gọi orElse"
+            explanation: "Đúng vì `createFallback()` là biểu thức đối số truyền trực tiếp vào `opt.orElse(...)`, nên nó luôn bị gọi bất kể `opt` có giá trị hay rỗng (dễ gây tốn tài nguyên hoặc side effect ngoài ý muốn)."
+          - id: "C"
+            answer: "Không; compiler tự biến mọi lời gọi sang Supplier lazy"
+            explanation: "Sai vì trình biên dịch Java không tự động bọc biểu thức đối số của `orElse(T)` thành `Supplier<T>` (muốn lazy phải dùng `orElseGet`)."
+          - id: "D"
+            answer: "Có; nhưng chỉ khi giá trị Optional là một kiểu primitive"
+            explanation: "Sai vì mọi lời gọi hàm truyền đối số trong Java đều eager như nhau, không phụ thuộc kiểu dữ liệu bên trong `Optional`."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với opt.orElseGet(() -> createFallback()), supplier được gọi khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi Optional có giá trị để xác minh giá trị hiện tại"
+            explanation: "Sai vì khi `opt` đã có giá trị, `orElseGet` trả về ngay giá trị đó mà hoàn toàn không gọi tới `Supplier`."
+          - id: "B"
+            answer: "Khi Optional được tạo bằng Optional.ofNullable"
+            explanation: "Sai vì việc `Supplier` có chạy hay không phụ thuộc vào trạng thái rỗng/có giá trị của `Optional` chứ không phụ thuộc cách tạo ban đầu."
+          - id: "C"
+            answer: "Khi Optional rỗng và cần tạo giá trị thay thế"
+            explanation: "Đúng vì `orElseGet(Supplier<? extends T>)` áp dụng lazy evaluation: chỉ thực thi `supplier.get()` khi `opt` rỗng để tạo giá trị mặc định."
+          - id: "D"
+            answer: "Khi JVM nạp class khai báo Supplier cho lần đầu"
+            explanation: "Sai vì lambda `() -> createFallback()` chỉ là tham chiếu hàm tạo đối tượng `Supplier`, chưa chạy thân hàm cho tới khi `orElseGet` gọi `.get()`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Với opt.orElseThrow(() -> new MissingException()), kết quả khi rỗng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo Optional mới chứa đối tượng MissingException"
+            explanation: "Sai vì `orElseThrow` không trả về `Optional` mới mà ném ngoại lệ ra khỏi phương thức."
+          - id: "B"
+            answer: "Ném exception do supplier tạo ra thay vì trả fallback"
+            explanation: "Đúng vì khi `opt` rỗng, `orElseThrow(exceptionSupplier)` gọi `exceptionSupplier.get()` để khởi tạo `MissingException` và lập tức ném nó ra."
+          - id: "C"
+            answer: "Trả null mặc định nếu supplier không tạo được giá trị"
+            explanation: "Sai vì mục đích của `orElseThrow` là báo lỗi bằng ngoại lệ thay vì trả giá trị `null`."
+          - id: "D"
+            answer: "Tự gọi Optional.get() rồi bỏ qua exception gốc"
+            explanation: "Sai vì `orElseThrow` không nuốt ngoại lệ mà chủ động ném đúng ngoại lệ do supplier cung cấp (hoặc `NoSuchElementException` ở bản không tham số)."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Optional.ifPresentOrElse(action, emptyAction) chọn nhánh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rỗng thì chạy action; có giá trị thì chạy emptyAction"
+            explanation: "Sai vì thứ tự hai tham số bị đảo ngược: tham số đầu tiên `action` (`Consumer`) cần giá trị bên trong, còn tham số thứ hai `emptyAction` (`Runnable`) dành cho trường hợp rỗng."
+          - id: "B"
+            answer: "Chạy cả hai nhánh rồi chọn kết quả theo isPresent()"
+            explanation: "Sai vì `ifPresentOrElse` trả về `void` và chỉ thực thi đúng một trong hai nhánh tùy trạng thái có giá trị hay rỗng."
+          - id: "C"
+            answer: "Chỉ gọi emptyAction nếu action trả boolean false"
+            explanation: "Sai vì `action` là một `Consumer<? super T>` trả về `void`, không trả về `boolean`."
+          - id: "D"
+            answer: "Có giá trị thì chạy action; rỗng thì chạy emptyAction"
+            explanation: "Đúng vì từ Java 9, `Optional.ifPresentOrElse(Consumer, Runnable)` gọi `action.accept(value)` nếu có giá trị, ngược lại gọi `emptyAction.run()` nếu `Optional` rỗng."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Optional.stream() tạo kết quả nào khi Optional đang rỗng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stream không có phần tử, thay vì một phần tử null"
+            explanation: "Đúng vì `Optional.stream()` trả về `Stream.empty()` (0 phần tử) khi rỗng và `Stream.of(value)` (1 phần tử) khi có giá trị, rất tiện dùng với `Stream.flatMap(Optional::stream)` để lọc bỏ các `Optional` rỗng."
+          - id: "B"
+            answer: "Stream chứa một Optional.empty() như phần tử duy nhất"
+            explanation: "Sai vì kiểu trả về của `Optional<T>.stream()` là `Stream<T>` (chứ không phải `Stream<Optional<T>>`), nên khi rỗng nó trả về stream 0 phần tử."
+          - id: "C"
+            answer: "Stream một phần tử null cho các toán tử map và filter"
+            explanation: "Sai vì trả về một phần tử `null` sẽ làm lan truyền `NullPointerException` trong pipeline; `Optional.stream()` trả stream rỗng để loại bỏ hoàn toàn trường hợp vắng mặt."
+          - id: "D"
+            answer: "Stream không hữu hạn và chờ Optional có giá trị sau"
+            explanation: "Sai vì `Optional` là bất biến (immutable) và `Optional.stream()` luôn trả về stream hữu hạn 0 hoặc 1 phần tử ngay lập tức."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Stream API: Pipeline, phép biến đổi và ngắn mạch"
+    questions:
+      - index: 0
+        question: "Trong Stream API, pipeline chỉ có filter() và map() nhưng chưa terminal operation sẽ thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "filter và map lập tức duyệt hết nguồn ngay khi khai báo"
+            explanation: "Sai vì Stream API hoạt động theo mô hình đánh giá lười (lazy evaluation), không duyệt nguồn dữ liệu tại thời điểm khai báo intermediate operation."
+          - id: "B"
+            answer: "Stream tự gọi collect ở cuối biểu thức và lưu list"
+            explanation: "Sai vì Stream không bao giờ tự ngầm gọi `collect` hay cấp phát `List` nếu lập trình viên chưa gắn terminal operation."
+          - id: "C"
+            answer: "Intermediate operations chạy nền bằng ForkJoinPool mặc định"
+            explanation: "Sai vì không có thao tác nào được thực thi (kể cả trên `ForkJoinPool`) cho tới khi có terminal operation kích hoạt pipeline."
+          - id: "D"
+            answer: "Intermediate operations được trì hoãn đến khi có terminal operation"
+            explanation: "Đúng vì `filter()` và `map()` là intermediate operation chỉ ghi nhận cấu hình pipeline; mọi tính toán trên dữ liệu nguồn chỉ bắt đầu thực thi khi gọi một terminal operation (như `collect`, `sum`, `findFirst`, `forEach`)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Điều gì thường xảy ra khi sử dụng lại cùng một Stream sau terminal operation?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Pipeline sẽ khởi động lại nguồn và tự tính kết quả mới"
+            explanation: "Sai vì Stream là dòng dữ liệu dùng một lần (single-use), không tự khởi động lại từ nguồn ban đầu (cần gọi lại `collection.stream()` hoặc `Supplier<Stream>`)."
+          - id: "B"
+            answer: "Ném IllegalStateException vì Stream đã được tiêu thụ"
+            explanation: "Đúng vì sau khi terminal operation chạy (hoặc tạo một stage mới từ cùng stream cũ), Stream chuyển sang trạng thái đã đóng/đã tiêu thụ và sẽ ném `IllegalStateException: stream has already been operated upon or closed` nếu dùng lại."
+          - id: "C"
+            answer: "Stream reset con trỏ rồi tự lặp lại dữ liệu đã đọc"
+            explanation: "Sai vì Stream không hỗ trợ reset con trỏ về đầu như `ListIterator` hay đọc lại tập hợp đã qua."
+          - id: "D"
+            answer: "Terminal operation lần hai trả Optional.empty() bắt buộc"
+            explanation: "Sai vì lời gọi lần hai trên Stream đã tiêu thụ sẽ ném ngoại lệ `IllegalStateException` chứ không trả `Optional.empty()`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với Stream<T>, map(f) có tác dụng chính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại những phần tử mà f trả false như Predicate.test"
+            explanation: "Sai vì lọc bỏ phần tử theo `Predicate` là chức năng của `filter()`, không phải `map()`."
+          - id: "B"
+            answer: "Tự dàn phẳng nhiều Stream con và sắp xếp kết quả"
+            explanation: "Sai vì dàn phẳng nhiều stream con là việc của `flatMap()`, còn sắp xếp là việc của `sorted()`."
+          - id: "C"
+            answer: "Biến đổi từng phần tử thông qua f thành phần tử của Stream mới"
+            explanation: "Đúng vì `map(Function<? super T, ? extends R> mapper)` áp dụng ánh xạ 1-1 lên từng phần tử đầu vào để tạo ra `Stream<R>` mới (không làm thay đổi số lượng phần tử)."
+          - id: "D"
+            answer: "Chỉ biến đổi phần tử đầu tiên, những phần tử sau giữ nguyên"
+            explanation: "Sai vì `map` áp dụng hàm `f` đồng đều cho mọi phần tử đi qua bước đó trong pipeline."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với Stream<List<T>>, flatMap(List::stream) có kết quả thông thường nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo Stream<Stream<T>> nhưng giữ nguyên mức lồng"
+            explanation: "Sai vì tạo ra `Stream<Stream<T>>` lồng nhau là kết quả của `map(List::stream)`, còn `flatMap` sẽ trải phẳng lớp lồng đó."
+          - id: "B"
+            answer: "Dàn phẳng các list con thành một luồng phần tử T"
+            explanation: "Đúng vì `flatMap(List::stream)` ánh xạ mỗi `List<T>` thành một `Stream<T>` rồi nối liền nội dung của tất cả các stream con đó thành một `Stream<T>` phẳng duy nhất."
+          - id: "C"
+            answer: "Nhóm các phần tử theo List::size bằng groupingBy"
+            explanation: "Sai vì `flatMap` là intermediate operation trải phẳng dữ liệu chứ không gom nhóm thành `Map` như `Collectors.groupingBy`."
+          - id: "D"
+            answer: "Đổi mỗi List<T> thành đúng một Optional<List<T>>"
+            explanation: "Sai vì `flatMap` trên `Stream` nhận hàm trả về `Stream` và trả ra `Stream<T>`, không chuyển đổi sang `Optional`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Đối với stream.filter(predicate), phần tử nào được giữ lại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Những phần tử mà predicate.test(element) trả true"
+            explanation: "Đúng vì `Stream.filter(Predicate)` giữ lại đúng những phần tử khiến `predicate.test(element)` trả về `true` và loại bỏ phần tử trả về `false`."
+          - id: "B"
+            answer: "Những phần tử mà predicate.test(element) trả false"
+            explanation: "Sai vì các phần tử trả về `false` bị loại khỏi stream đầu ra (muốn giữ phần tử không thỏa phải dùng `predicate.negate()` hoặc `Predicate.not(...)`)."
+          - id: "C"
+            answer: "Những phần tử mà predicate.apply(element) trả null"
+            explanation: "Sai vì `Predicate` dùng phương thức `boolean test(T)` chứ không dùng `apply` hay trả về `null`."
+          - id: "D"
+            answer: "Những phần tử có hashCode khác 0 theo JVM"
+            explanation: "Sai vì `filter` chỉ đánh giá điều kiện `predicate.test(element)`, không kiểm tra `hashCode()`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Stream.distinct() thường xác định phần tử trùng dựa trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tham chiếu object theo == bất kể equals được override"
+            explanation: "Sai vì `distinct()` dùng ngữ nghĩa bằng nhau về mặt giá trị (`Object.equals`) chứ không dùng so sánh địa chỉ tham chiếu `==`."
+          - id: "B"
+            answer: "Thứ tự tự nhiên do Comparable<T> khai báo"
+            explanation: "Sai vì `Comparable` dùng cho `sorted()` chứ không bắt buộc phải cài đặt để chạy `distinct()`."
+          - id: "C"
+            answer: "Quy tắc equals của phần tử và hashCode nhất quán"
+            explanation: "Đúng vì theo đặc tả `Stream.distinct()`, các phần tử trùng lặp được loại bỏ dựa trên `Object.equals(Object)` (cài đặt thường dùng tập băm như `LinkedHashSet`/`HashSet` nên đòi hỏi `equals` và `hashCode` phải nhất quán)."
+          - id: "D"
+            answer: "Kết quả toString mà không xét hashCode phần tử"
+            explanation: "Sai vì `distinct()` không chuyển phần tử sang chuỗi `toString()` để so sánh trùng lặp."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Stream.sorted(comparator) là thao tác có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Là terminal operation trả thẳng một List đã sắp xếp"
+            explanation: "Sai vì `sorted` trả về một `Stream<T>` mới (là intermediate operation) chứ chưa thu thập thành `List`."
+          - id: "B"
+            answer: "Là intermediate operation có trạng thái sắp xếp theo comparator"
+            explanation: "Đúng vì `sorted(Comparator)` là một stateful intermediate operation: nó trả về `Stream` tiếp nối pipeline nhưng cần tích lũy các phần tử đi tới bước đó để sắp xếp toàn bộ trước khi đẩy tiếp xuống downstream."
+          - id: "C"
+            answer: "Là phép lọc loại phần tử không thỏa Predicate"
+            explanation: "Sai vì phép lọc là `filter`, còn `sorted` giữ nguyên mọi phần tử và chỉ thay đổi thứ tự của chúng."
+          - id: "D"
+            answer: "Là toán tử giảm dữ liệu bằng accumulator không có thứ tự"
+            explanation: "Sai vì `sorted` không thu gọn dữ liệu thành một giá trị duy nhất như `reduce`."
+        correctAnswerId: "B"
+      - index: 7
+        question: "IntStream.iterate(0, n -> n + 1).limit(5).sum() trả kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "15, tổng các số từ 1 đến 5 sau khi limit"
+            explanation: "Sai vì giá trị hạt giống (seed) là `0`, nên 5 phần tử đầu tiên là `0, 1, 2, 3, 4` chứ không phải `1, 2, 3, 4, 5`."
+          - id: "B"
+            answer: "10, tổng các số 0 đến 4 trong năm phần tử đầu"
+            explanation: "Đúng vì `IntStream.iterate(0, n -> n + 1)` sinh dãy bắt đầu từ 0 (`0, 1, 2, 3, 4, ...`), `limit(5)` cắt ngắn mạch lấy đúng 5 phần tử đầu `0 + 1 + 2 + 3 + 4 = 10`."
+          - id: "C"
+            answer: "0, vì stream từ iterate không có phần tử hữu hạn"
+            explanation: "Sai vì `limit(5)` biến stream vô hạn từ `iterate` thành stream hữu hạn gồm 5 phần tử để `sum()` tính tổng bình thường."
+          - id: "D"
+            answer: "Không kết thúc, vì limit không tác động lên infinite stream"
+            explanation: "Sai vì `limit(long)` là phép toán ngắn mạch (short-circuiting) chuẩn xác cho phép dừng lấy phần tử từ infinite stream sau khi đủ số lượng."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Với ordered stream, takeWhile(predicate) xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy prefix liên tiếp và dừng khi gặp phần tử đầu tiên không thỏa"
+            explanation: "Đúng vì trên stream có thứ tự (ordered stream), `takeWhile` từ Java 9 lấy các phần tử từ đầu miễn `predicate` còn `true` và ngắn mạch dừng ngay khi gặp phần tử đầu tiên làm `predicate` trả `false`."
+          - id: "B"
+            answer: "Giữ các phần tử thỏa predicate kể cả sau phần tử không thỏa"
+            explanation: "Sai vì lấy mọi phần tử thỏa điều kiện ở mọi vị trí là hành vi của `filter`, khác với `takeWhile` vốn dừng hẳn ngay tại phần tử không thỏa đầu tiên."
+          - id: "C"
+            answer: "Sắp lại dữ liệu để những phần tử thỏa predicate lên đầu"
+            explanation: "Sai vì `takeWhile` giữ nguyên encounter order của stream nguồn chứ không sắp xếp lại phần tử."
+          - id: "D"
+            answer: "Chỉ chọn phần tử cuối cùng thỏa điều kiện trên luồng"
+            explanation: "Sai vì `takeWhile` lấy cả đoạn tiền tố (prefix) liên tiếp từ đầu luồng cho tới trước phần tử sai đầu tiên."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Vì sao không nên dựa vào peek(action) để thực thi nghiệp vụ bắt buộc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Peek thực thi trước khi có terminal operation trên Stream"
+            explanation: "Sai vì `peek` là intermediate operation nên cũng lazy và hoàn toàn không chạy trước khi có terminal operation."
+          - id: "B"
+            answer: "Peek tự bảo đảm transaction và thứ tự cho parallel stream"
+            explanation: "Sai vì `peek` không hề có cơ chế transaction hay ép thứ tự trên parallel stream."
+          - id: "C"
+            answer: "Peek đọc phần tử nhưng compiler cấm side effect"
+            explanation: "Sai vì bản thân `peek` nhận `Consumer` (vốn dùng để gây side effect như ghi log debug) và trình biên dịch Java không cấm side effect bên trong `Consumer`."
+          - id: "D"
+            answer: "Peek có thể bị bỏ qua do tối ưu hoặc terminal short-circuit"
+            explanation: "Đúng vì từ Java 9+, các terminal operation như `count()` có thể tính trực tiếp kích thước từ `Spliterator` (`SIZED`) mà bỏ qua các bước trung gian không đổi kích thước như `peek`, hoặc các phép ngắn mạch (`findFirst`, `limit`) khiến `peek` không chạy cho mọi phần tử; Javadoc khuyến cáo `peek` chủ yếu để debug."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi gọi findFirst() trên stream có encounter order, giá trị nào được chọn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một phần tử bất kỳ do worker thread chọn ngẫu nhiên"
+            explanation: "Sai vì chọn phần tử bất kỳ không ràng buộc thứ tự là đặc tính của `findAny()`, không phải `findFirst()`."
+          - id: "B"
+            answer: "Phần tử đầu tiên theo encounter order nếu có"
+            explanation: "Đúng vì nếu stream có encounter order xác định (như từ `List`), `findFirst()` luôn bảo đảm trả về `Optional` chứa phần tử đầu tiên theo đúng thứ tự đó (kể cả khi chạy parallel), hoặc `Optional.empty()` nếu stream rỗng."
+          - id: "C"
+            answer: "Phần tử có giá trị nhỏ nhất theo Comparator.naturalOrder"
+            explanation: "Sai vì tìm phần tử nhỏ nhất là nhiệm vụ của `min(Comparator)`, còn `findFirst()` lấy theo vị trí đầu tiên trong luồng."
+          - id: "D"
+            answer: "Phần tử cuối cùng được xử lý trong terminal operation"
+            explanation: "Sai vì `findFirst()` ngắn mạch ngay tại phần tử đầu tiên theo encounter order."
+        correctAnswerId: "B"
+      - index: 11
+        question: "Đối với parallel stream, findAny() có đặc tính nào cần nhớ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả phần tử đầu theo encounter order tương tự findFirst"
+            explanation: "Sai vì trên parallel stream, `findAny()` không bắt buộc phải chờ worker giữ phần tử đầu tiên theo encounter order mà cho phép lấy phần tử đầu tiên bất kỳ worker nào tìm thấy."
+          - id: "B"
+            answer: "Có thể trả một phần tử bất kỳ phù hợp, không cần phần tử đầu"
+            explanation: "Đúng vì đặc tả `findAny()` nới lỏng ràng buộc thứ tự để tối ưu hiệu năng song song: bất kỳ worker thread nào chạm tới một phần tử hợp lệ trước có thể kết thúc ngắn mạch và trả về phần tử đó."
+          - id: "C"
+            answer: "Bắt buộc gom hết phần tử vào List trước khi trả giá trị"
+            explanation: "Sai vì `findAny()` là phép toán ngắn mạch (short-circuiting), dừng ngay khi tìm được một phần tử mà không thu thập toàn bộ stream."
+          - id: "D"
+            answer: "Chọn phần tử xử lý cuối cùng trên main thread"
+            explanation: "Sai vì `findAny()` trả về phần tử tìm được sớm nhất từ một thread bất kỳ trong pool, không đợi tới phần tử cuối cùng."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Thu gọn dữ liệu, Collectors, tài nguyên và ngoại lệ"
+    questions:
+      - index: 0
+        question: "Vì sao accumulator của reduce trên parallel stream nên có tính kết hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parallel stream chỉ cho phép reducer là method static không state"
+            explanation: "Sai vì `reduce` vẫn nhận lambda hoặc instance method reference miễn là hàm không giữ trạng thái thay đổi (stateless) và thỏa tính kết hợp."
+          - id: "B"
+            answer: "reduce tự ghi đè phần tử không cùng hashCode khi gộp"
+            explanation: "Sai vì `reduce` không dựa vào `hashCode` để ghi đè phần tử."
+          - id: "C"
+            answer: "Để accumulator thay đổi shared List có thể tránh đồng bộ"
+            explanation: "Sai vì `reduce` được thiết kế cho phép gộp bất biến (immutable reduction), tuyệt đối không nên để accumulator đột biến một `List` dùng chung."
+          - id: "D"
+            answer: "Các cách phân nhóm khác nhau phải cho kết quả tương thích"
+            explanation: "Đúng vì parallel stream chia dữ liệu thành nhiều mảnh con để tính song song rồi ghép lại; tính kết hợp (`(a op b) op c == a op (b op c)`) bảo đảm kết quả không thay đổi dù cây phân mảnh khác nhau."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Stream.collect(supplier, accumulator, combiner) khác reduce ở mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hỗ trợ mutable reduction với container do supplier tạo"
+            explanation: "Đúng vì `collect` thực hiện mutable reduction: `supplier` tạo thùng chứa có thể thay đổi (như `ArrayList`, `StringBuilder`), `accumulator` thêm phần tử vào thùng chứa tại chỗ và `combiner` gộp hai thùng chứa khi chạy song song, tránh tạo vô số bản sao trung gian."
+          - id: "B"
+            answer: "Bắt buộc dùng phép cộng số học trên primitive stream"
+            explanation: "Sai vì `collect` áp dụng cho mọi đối tượng kết quả có thể biến đổi trạng thái, không giới hạn ở phép cộng số học."
+          - id: "C"
+            answer: "Tự chuyển container thành immutable object sau collect"
+            explanation: "Sai vì dạng `collect(supplier, accumulator, combiner)` trả về chính container mutable do `supplier` tạo (muốn hoàn thiện sang dạng khác cần `Collector` có hàm `finisher`)."
+          - id: "D"
+            answer: "Chạy combiner một lần ở cuối các stream sequential"
+            explanation: "Sai vì với stream tuần tự (sequential), chỉ một container được tạo ra nên `combiner` thường không cần chạy."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Collectors.groupingBy(Person::city) thường trả cấu trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Map từ city tới danh sách Person trong từng nhóm"
+            explanation: "Đúng vì `Collectors.groupingBy(classifier)` mặc định trả về `Map<K, List<T>>`, ánh xạ mỗi giá trị khóa (tên thành phố) tới `List<Person>` chứa tất cả `Person` thuộc thành phố đó."
+          - id: "B"
+            answer: "List các city duy nhất nhưng bỏ dữ liệu Person"
+            explanation: "Sai vì `groupingBy` gom cả các đối tượng `Person` vào từng nhóm theo city chứ không loại bỏ `Person`."
+          - id: "C"
+            answer: "Map chỉ chứa một Person đầu tiên cho mỗi city"
+            explanation: "Sai vì giá trị của mỗi key là `List<Person>` chứa toàn bộ phần tử cùng nhóm (chỉ giữ một phần tử khi dùng `toMap` với merge function hoặc downstream collector như `reducing`)."
+          - id: "D"
+            answer: "Stream các cặp city và Person chưa terminal operation"
+            explanation: "Sai vì `collect(Collectors.groupingBy(...))` là một terminal operation hoàn chỉnh và trả về `Map`, không phải `Stream`."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Collectors.partitioningBy(predicate) phân vùng dữ liệu theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo Map với khóa là mỗi giá trị unique của phần tử"
+            explanation: "Sai vì tạo `Map` theo khóa bất kỳ rút trích từ phần tử là chức năng của `groupingBy`, còn `partitioningBy` chỉ chia theo hai nhánh `Boolean`."
+          - id: "B"
+            answer: "Tạo List gồm các phần tử true, bỏ nhóm false"
+            explanation: "Sai vì bỏ nhóm `false` và trả về `List` là kết quả của `stream.filter(predicate).toList()`, trong khi `partitioningBy` giữ cả hai nhóm `true` và `false`."
+          - id: "C"
+            answer: "Tạo Stream<Optional<T>> cho từng kiểm tra Predicate"
+            explanation: "Sai vì `partitioningBy` là `Collector` gom kết quả vào `Map`, không trả về `Stream<Optional<T>>`."
+          - id: "D"
+            answer: "Tạo Map<Boolean,List<T>> với hai nhóm true và false"
+            explanation: "Đúng vì `Collectors.partitioningBy(Predicate)` luôn trả về một `Map<Boolean, List<T>>` có sẵn hai khóa `Boolean.TRUE` và `Boolean.FALSE` chứa danh sách phần tử tương ứng (rỗng nếu không có phần tử nào rơi vào nhánh đó)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi Collectors.toMap(keyMapper, valueMapper) gặp hai phần tử cùng key và không có merge function, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném IllegalStateException do khóa bị trùng"
+            explanation: "Đúng vì bản `Collectors.toMap` hai tham số mặc định dùng hàm gộp `throwingMerger()`, nên khi hai phần tử sinh ra cùng một key nó sẽ ném `IllegalStateException: Duplicate key ...`."
+          - id: "B"
+            answer: "Tự gộp hai value vào List mà không cần cấu hình"
+            explanation: "Sai vì để gom nhiều giá trị trùng khóa vào `List` phải dùng `Collectors.groupingBy`, `toMap` hai tham số không tự tạo `List`."
+          - id: "C"
+            answer: "Giữ value cuối cùng theo thứ tự encounter bất kể stream"
+            explanation: "Sai vì muốn giữ giá trị mới hay cũ khi trùng khóa, lập trình viên bắt buộc phải truyền tham số thứ ba là `BinaryOperator` merge function (như `(v1, v2) -> v2`)."
+          - id: "D"
+            answer: "Bỏ phần tử đầu tiên và mặc định giữ phần tử thứ hai"
+            explanation: "Sai vì `toMap` hai tham số không âm thầm ghi đè mà báo lỗi ngay bằng `IllegalStateException`."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Stream.toList() trên Java 16+ trả List có tính chất nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ArrayList mutable và được phép thêm phần tử"
+            explanation: "Sai vì hành vi trả `ArrayList` có thể sửa đổi (mutable) là của `Collectors.toList()` (dù đặc tả không cam kết mutability), không phải của `Stream.toList()`."
+          - id: "B"
+            answer: "List đồng bộ hóa các thao tác ghi từ nhiều thread"
+            explanation: "Sai vì `Stream.toList()` trả về danh sách bất biến về mặt cấu trúc (unmodifiable), không hỗ trợ bất kỳ thao tác ghi nào."
+          - id: "C"
+            answer: "List không cho thao tác thêm hoặc xóa phần tử"
+            explanation: "Đúng vì từ Java 16, `Stream.toList()` trả về một unmodifiable `List` (tương tự `List.copyOf`, nhưng cho phép phần tử `null`): mọi lệnh `add`, `remove`, `set` đều ném `UnsupportedOperationException`."
+          - id: "D"
+            answer: "Danh sách live view có thể sửa nguồn Stream ban đầu"
+            explanation: "Sai vì `Stream.toList()` sao chép kết quả sau khi chạy pipeline thành danh sách độc lập, không phải live view."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi dùng Files.lines(path) để tạo stream dữ liệu từ file, cách quản lý tài nguyên nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi hàm map để hệ thống đóng file descriptor ngay lập tức"
+            explanation: "Sai vì `map` là intermediate operation; nó không thực thi và càng không đóng kênh đọc file đang mở."
+          - id: "B"
+            answer: "Để Stream sống trong static field tới khi JVM shutdown"
+            explanation: "Sai vì giữ stream trong biến `static` sẽ làm rò rỉ file descriptor suốt thời gian chạy ứng dụng và stream cũng không dùng lại được sau một lần tiêu thụ."
+          - id: "C"
+            answer: "Dùng parallel() để file tự đóng khi các thread hoàn tất"
+            explanation: "Sai vì chuyển sang `parallel()` không tự động gọi `Stream.close()` để giải phóng file handle của hệ điều hành."
+          - id: "D"
+            answer: "Dùng try-with-resources để đóng stream sau khi xử lý"
+            explanation: "Đúng vì `Stream` kế thừa `AutoCloseable` và `Files.lines(path)` giữ một file stream mở của hệ điều hành; bọc trong `try (Stream<String> lines = Files.lines(path))` bảo đảm file descriptor luôn được đóng kể cả khi xảy ra ngoại lệ hoặc ngắn mạch."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi lambda được gán cho Function<T,R> cần gọi API ném checked exception, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để lambda ném checked exception trực tiếp, compiler tự bỏ qua"
+            explanation: "Sai vì trình biên dịch Java bắt buộc chữ ký phương thức của lambda phải tuân thủ danh sách `throws` của SAM; `javac` sẽ báo `unreported exception ...; must be caught or declared to be thrown`."
+          - id: "B"
+            answer: "Thêm throws vào method apply của Function từ source JDK"
+            explanation: "Sai vì không thể tự ý sửa đổi thư viện chuẩn `java.util.function.Function` của JDK."
+          - id: "C"
+            answer: "Xử lý hoặc bọc checked exception vì apply không khai throws đó"
+            explanation: "Đúng vì `R Function.apply(T)` không khai báo `throws`, nên bên trong lambda phải `try-catch` để xử lý/bọc sang unchecked exception (như `UncheckedIOException` hoặc `RuntimeException`) hoặc định nghĩa functional interface riêng có khai báo `throws` cùng hàm wrapper."
+          - id: "D"
+            answer: "Dùng @FunctionalInterface để biến checked exception thành runtime"
+            explanation: "Sai vì `@FunctionalInterface` chỉ kiểm tra tính hợp lệ của SAM lúc biên dịch, không có khả năng chuyển đổi checked exception thành unchecked exception."
+        correctAnswerId: "C"

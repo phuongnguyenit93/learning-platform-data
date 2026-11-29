@@ -1,0 +1,1221 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tổng quan phân tích tĩnh và nhận diện mẫu lỗi"
+    questions:
+      - index: 0
+        question: "Bạn giải thích phân tích tĩnh nhận diện mẫu lỗi tiềm ẩn trong mã Java khác với biên dịch và kiểm thử động như thế nào?"
+        knowledge: "Phân biệt ba cơ chế: trình biên dịch kiểm tra cú pháp và hệ thống kiểu tĩnh để tạo bytecode hợp lệ; phân tích tĩnh suy luận trên mã nguồn (AST), bytecode hoặc đồ thị luồng điều khiển/dữ liệu (CFG/DFG) mà không chạy chương trình để tìm mẫu lỗi tiềm ẩn trên mọi nhánh; kiểm thử động thực thi một tập ca kiểm thử cụ thể và chỉ quan sát được lỗi trên các đường đi được kích hoạt."
+        answer: |
+          **1. Trả lời trực diện**
+          Trình biên dịch chỉ bảo đảm mã **đúng cú pháp và hệ thống kiểu** để sinh bytecode hợp lệ; kiểm thử động chỉ tìm được lỗi trên **các nhánh thực sự được chạy qua**; còn **phân tích tĩnh (Static Analysis)** đọc AST/bytecode và dựng đồ thị luồng điều khiển/dữ liệu để phát hiện mẫu lỗi tiềm ẩn trên **mọi đường đi khả dĩ mà không cần chạy chương trình**.
+
+          **2. Bảng so sánh 3 cơ chế kiểm tra**
+
+          | Tiêu chí | Trình biên dịch (`javac`) | Phân tích tĩnh (SpotBugs/Error Prone/PMD) | Kiểm thử động (JUnit/Integration Test) |
+          | :--- | :--- | :--- | :--- |
+          | **Thời điểm & Cách chạy** | Lúc compile, không thực thi | Không thực thi, phân tích AST/bytecode/CFG/DFG | Thực thi code với bộ input cụ thể |
+          | **Phạm vi bao phủ** | Toàn bộ mã được biên dịch | Khảo sát **mọi nhánh rẽ tĩnh** (kể cả nhánh hiếm gặp) | Chỉ phủ những đường đi được test kích hoạt |
+          | **Lỗi điển hình bắt được** | Sai cú pháp, sai kiểu, thiếu `return` | NPE tiềm ẩn, rò rỉ stream trên đường exception, race condition | Sai logic nghiệp vụ, tích hợp DB/HTTP thực tế |
+
+          **3. Ví dụ minh họa**
+          ```java
+          String parse(String raw, boolean rareError) {
+              String s = rareError ? null : raw.trim();
+              return s.toUpperCase(); // javac cho qua; Unit test không test rareError=true sẽ bỏ sót; SpotBugs bắt ngay!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Ba cơ chế này **bổ sung cho nhau chứ không thay thế nhau**: phân tích tĩnh giỏi tìm mẫu lỗi kỹ thuật (*bug patterns*) ở nhánh hiếm và đường ngoại lệ, nhưng không chứng minh được nghiệp vụ tính thuế đúng hay sai — việc đó vẫn cần kiểm thử động.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những loại lỗi nào thường có thể được phát hiện sớm bằng công cụ phân tích tĩnh mà code review dễ bỏ sót?"
+        knowledge: "Các mẫu lỗi mang tính máy móc, phụ thuộc ngữ cảnh trải rộng qua nhiều phương thức hoặc khó nhận ra bằng mắt thường như dereference null qua nhánh rẽ phức tạp, quên đóng tài nguyên trên đường ngoại lệ, sai hợp đồng equals/hashCode, bỏ qua giá trị trả về của phương thức bất biến, race condition truy cập trường chia sẻ, tràn số nguyên hoặc lỗi ép kiểu."
+        answer: |
+          **1. Trả lời trực diện**
+          Công cụ phân tích tĩnh đặc biệt xuất sắc trong việc bắt các **lỗi mang tính hệ thống, rải rác qua nhiều nhánh hoặc vi phạm hợp đồng ngầm của JDK/API** mà mắt người khi đọc Pull Request rất dễ lướt qua.
+
+          **2. Các nhóm lỗi Code Review dễ bỏ sót nhưng Phân tích tĩnh bắt rất nhạy**
+          - **Null dereference gián tiếp:** Nhánh `if/catch` tạo ra đường đi bỏ qua kiểm tra `null` ở cuối hàm.
+          - **Bỏ qua giá trị trả về của kiểu bất biến (`RV_RETURN_VALUE_IGNORED`):** Gọi `str.trim();` hoặc `bigDecimal.add(x);` mà quên gán lại kết quả.
+          - **Rò rỉ tài nguyên trên đường ngoại lệ:** Mở `InputStream` bên ngoài `try-with-resources` hoặc mở 2 stream lồng nhau khiến ngoại lệ ở bước sau làm rò rỉ bước trước.
+          - **Sai hợp đồng `equals`/`hashCode` & Đồng thời:** Override `equals` quên `hashCode`; ghi trường có `synchronized` nhưng hàm getter đọc trường đó lại quên khóa (`IS2_INCONSISTENT_SYNC`).
+          - **Lỗi số học & bảo mật:** Tràn số `int` khi nhân trước rồi mới gán `long`, dùng `java.util.Random` sinh token bảo mật.
+
+          **3. Ví dụ minh họa**
+          ```java
+          BigDecimal total = BigDecimal.ZERO;
+          total.add(item.price()); // Code review rất dễ đọc lướt tưởng total đã được cộng! Error Prone/SpotBugs báo ngay RV_RETURN_VALUE_IGNORED!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Để công cụ phân tích tĩnh phát huy tối đa giá trị trong code review, hãy cho CI chạy tự động mọi rule máy móc (naming, unused, return-value-ignored, resource leak) để **reviewer con người tập trung 100% vào thiết kế, kiến trúc và nghiệp vụ**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Phân tích và phòng ngừa lỗi Null Dereference"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lần theo luồng điều khiển và dữ liệu để đánh giá một cảnh báo null dereference như thế nào?"
+        knowledge: "Nguyên lý phân tích luồng điều khiển (CFG) và luồng dữ liệu (dataflow): xác định nguồn gốc giá trị có thể null (gán trực tiếp, giá trị trả về từ hàm, tham số, trường đối tượng), truy vết các nhánh rẽ kiểm tra null trước điểm dereference và đối chiếu xem có đường thực thi nào bỏ qua bước kiểm tra hoặc gán lại null giữa chừng hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Để đánh giá một cảnh báo `NullPointerException` (`NP_NULL_ON_SOME_PATH`), ta lần theo **luồng dữ liệu (nguồn sinh giá trị `null`)** kết hợp **đồ thị luồng điều khiển CFG** từ điểm khởi tạo tới điểm dereference, kiểm tra xem điều kiện `!= null` có **chi phối (dominate) mọi nhánh đi** hay còn đường vòng qua nhánh `else`/`catch` hoặc bị gán lại `null` ở giữa.
+
+          **2. Quy trình 3 bước lần vết cảnh báo Null Dereference**
+          1. **Tìm nguồn phát sinh `null`:** Biến khởi tạo `= null`, giá trị trả về từ `Map.get()`/`findById()`, tham số `@Nullable`, hoặc kết quả nhánh `if` không gán.
+          2. **Kiểm tra mọi đường đi trên CFG:** Xem có nhánh rẽ (`else`, `switch` default, `catch` block không `return`) nào đi qua mà chưa kiểm tra `!= null` trước khi gọi `.method()` hay không.
+          3. **Kiểm tra tái gán hoặc mutability:** Dù đã check `obj.getField() != null`, nếu giữa bước check và bước dùng có gọi hàm khác hoặc đa luồng làm đổi `field` thành `null`, cảnh báo vẫn đúng!
+
+          **3. Ví dụ minh họa**
+          ```java
+          String code = null;
+          if (user != null) { code = user.getPromoCode(); }
+          // Nhánh user == null đi thẳng xuống đây mà không return -> dereference code gây NPE!
+          return code.trim();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp trong SpotBugs (`NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE`):* Kiểm tra `x != null` trong câu điều kiện `if (x != null || x.isEmpty())` — dùng nhầm `||` thay vì `&&` khiến nhánh `x == null` vẫn chạy vào `x.isEmpty()`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi một tham số có thể nhận null nhưng hợp đồng API chưa rõ, bạn sẽ xác minh và làm rõ hợp đồng ra sao?"
+        knowledge: "Khái niệm hợp đồng nullability trong Java: kiểm tra hành vi mong đợi qua tất cả điểm gọi hiện có, tài liệu Javadoc và kiểm thử; sau đó chuẩn hóa hợp đồng bằng annotation như @Nullable/@NonNull, kiểm tra tiền điều kiện sớm (Objects.requireNonNull) hoặc tách biệt rõ trách nhiệm xử lý null giữa bên gọi và bên được gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước tiên phải **tra cứu toàn bộ call site, Javadoc và unit test** để xác định `null` có phải đầu vào hợp lệ về mặt nghiệp vụ không; sau đó **tường minh hóa hợp đồng** bằng annotation (`@Nullable`/`@NonNull`), kèm `Objects.requireNonNull(...)` ở đầu hàm nếu cấm `null`, hoặc xử lý dự phòng rõ ràng nếu cho phép `null`.
+
+          **2. Hai hướng chuẩn hóa hợp đồng tham số**
+
+          | Kết quả xác minh call site | Cách chuẩn hóa hợp đồng API |
+          | :--- | :--- |
+          | **Caller không bao giờ nên truyền `null`** | Gắn `@NonNull` (hoặc `@NullMarked` package) + `Objects.requireNonNull(param, "...")` ở ranh giới công khai để fail-fast |
+          | **`null` mang nghĩa "tùy chọn / không cung cấp"** | Gắn `@Nullable` rõ ràng (hoặc tách overload/Builder), xử lý fallback tường minh bên trong hàm |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Làm rõ hợp đồng trực tiếp bằng annotation + fail-fast guard hoặc @Nullable:
+          public Invoice createInvoice(@NonNull String orderId, @Nullable String couponCode) {
+              Objects.requireNonNull(orderId, "orderId must not be null");
+              String normalizedCoupon = (couponCode == null) ? "" : couponCode.trim();
+              ...
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Không nên dùng `Optional<String>` làm **tham số phương thức** trong Java chuẩn (tạo allocation thừa và vẫn cho phép caller truyền `null` làm `Optional` bị `null`!); `Optional` phù hợp cho **giá trị trả về**, còn tham số nên dùng `@Nullable` hoặc method overloading.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng thông tin về khả năng null của giá trị trả về để ngăn lỗi tại các điểm gọi như thế nào?"
+        knowledge: "Nguyên lý truyền thông tin nullability từ hàm được gọi sang caller: sử dụng kiểu trả về Optional cho trường hợp thiếu giá trị có chủ đích, gắn annotation @Nullable/@CheckForNull để công cụ phân tích tĩnh cảnh báo khi caller không kiểm tra, và quy ước trả về tập rỗng thay cho null đối với collection hoặc mảng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để ngăn NPE lan truyền tại mọi điểm gọi, ta phải truyền đạt rõ khả năng vắng mặt giá trị ngay trên **chữ ký trả về**: dùng **`Optional<T>`** cho giá trị đơn có thể vắng mặt, trả về **collection/mảng rỗng** thay vì `null`, và gắn **`@Nullable`/`@CheckForNull`** cho API legacy để IDE/NullAway/SpotBugs ép caller kiểm tra.
+
+          **2. Ba quy tắc vàng cho giá trị trả về**
+          - **Dùng `Optional<T>` cho kết quả tìm kiếm/truy vấn đơn:** Buộc trình biên dịch và caller xử lý tường minh qua `orElse`, `orElseThrow`, `map` thay vì gọi thẳng `.method()`.
+          - **Không bao giờ trả `null` cho `List`/`Set`/`Map`/Mảng:** Luôn trả `List.of()` / `Collections.emptyList()` để caller có thể lặp `for-each` hay gọi `.stream()` an toàn không cần `if (list != null)`.
+          - **Dùng `@Nullable` (hoặc `@CheckForNull` của JSR-305/SpotBugs):** Khi giữ nguyên kiểu trả về `T` vì tương thích ngược, annotation giúp công cụ tĩnh báo lỗi ngay tại điểm gọi nếu quên check `null`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Trước: User findByEmail(String email) trả null -> mọi caller đều có nguy cơ NPE.
+          // Sau:
+          public Optional<User> findByEmail(String email) { ... }
+          public List<Order> findOrders(String userId) { return List.of(); } // Không bao giờ trả null!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Viết hàm trả về `Optional<List<Order>>` (lồng `Optional` quanh `List`) hoặc trả `null` từ một hàm khai báo kiểu trả về là `Optional<User>` (`NP_OPTIONAL_RETURN_NULL` trong SpotBugs) — cả hai đều là anti-pattern cần tránh tuyệt đối!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định khi nào cần kiểm tra null, khi nào cần thay đổi hợp đồng API và khi nào nên điều chỉnh mô hình dữ liệu ra sao?"
+        knowledge: "Tiêu chí xử lý lỗi null theo tầng thiết kế: thêm kiểm tra null cục bộ khi null là trạng thái hợp lệ ở biên hệ thống; siết hợp đồng API thành non-null khi caller không nên truyền thiếu; tái cấu trúc mô hình dữ liệu (giá trị mặc định, kiểu Optional/Null Object hoặc tách trạng thái khởi tạo) khi null xuất hiện do thiếu bất biến miền nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Không phải cảnh báo null nào cũng sửa bằng cách rải `if (x != null)` khắp nơi; ta xử lý theo 3 tầng: **kiểm tra null cục bộ tại ranh giới ngoài** (HTTP/DB/SDK ngoài), **siết hợp đồng API** giữa các module nội bộ, và **điều chỉnh mô hình dữ liệu** khi `null` xuất hiện do thiếu bất biến nghiệp vụ.
+
+          **2. Bảng quyết định xử lý theo nguyên nhân gốc**
+
+          | Nguyên nhân gây `null` | Giải pháp đúng | Ví dụ |
+          | :--- | :--- | :--- |
+          | Đầu vào từ biên ngoài (JSON request, 3rd-party SDK) | **Kiểm tra & chuẩn hóa tại boundary** | Bean Validation `@NotNull` ở Controller, `Optional.ofNullable` ở Adapter |
+          | Thiếu thỏa thuận giữa các hàm nội bộ | **Siết hợp đồng API (`@NonNull` / `Optional`)** | Đổi `findUser()` trả `Optional<User>`, hàm xử lý nhận `@NonNull User` |
+          | Trạng thái đối tượng khởi tạo nửa vời / thiếu bất biến | **Tái cấu trúc mô hình dữ liệu** | Dùng giá trị mặc định, Constructor đầy đủ, `Null Object` hoặc tách kiểu theo trạng thái (`DraftOrder` vs `PaidOrder`) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thay vì để `paidAt` là null trên mọi Order rồi check null ở 15 nơi:
+          // Tách trạng thái hoặc dùng constructor bất biến bảo đảm `Order` hợp lệ không có field cốt lõi bị null!
+          public record PaidReceipt(String orderId, Instant paidAt) {
+              public PaidReceipt { Objects.requireNonNull(orderId); Objects.requireNonNull(paidAt); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Anti-pattern "Defensive Null Checks Everywhere":* Rải `if (x == null) return;` ở mọi tầng service nội bộ chỉ che giấu lỗi lập trình (fail-silent) khiến dữ liệu sai âm thầm; hãy **chặn `null` ở ranh giới vào** để lõi domain luôn sạch và an toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Nếu công cụ báo lỗi null dù lập trình viên tin rằng nhánh đó không thể xảy ra, bạn sẽ kiểm chứng giả định bằng cách nào?"
+        knowledge: "Hiểu giới hạn phân tích nội hàm (intraprocedural) và bất biến ẩn trong phân tích tĩnh: công cụ thường không suy diễn được quan hệ giữa hai biến độc lập (ví dụ cờ trạng thái và giá trị đi kèm) hoặc hậu điều kiện của hàm khác; cần chứng minh bất biến qua mọi điểm gọi, kiểm tra đồng thời/trạng thái thay đổi giữa các bước, hoặc viết rõ tiền điều kiện giúp cả người đọc lẫn công cụ nhận biết."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi công cụ báo cảnh báo null mà ta tin là *"không thể xảy ra"*, tuyệt đối không vội tắt cảnh báo theo cảm tính; phải **kiểm chứng bất biến qua toàn bộ điểm gọi**, **kiểm tra khả năng bị sửa đổi bởi đa luồng/hàm phụ ở giữa**, và nếu đúng là giới hạn suy luận của công cụ thì **refactor cho bất biến rõ ràng hơn** (hoặc dùng `Objects.requireNonNull` / gộp trạng thái).
+
+          **2. Quy trình kiểm chứng giả định "nhánh bất khả thi"**
+          1. **Truy tìm nguồn bất biến ẩn (Correlated Variables):** Thường thấy nhất là mẫu `boolean hasError` đi kèm `String errorMsg` (khi `hasError == false` thì `errorMsg` khác `null`, nhưng công cụ không suy diễn được mối liên hệ giữa 2 biến tách rời).
+          2. **Kiểm tra khả năng bị phá vỡ bất biến:** Có hàm nào gọi nhầm cặp `(false, null)` không? Trường có thể bị thread khác ghi đè giữa lúc check và lúc dùng không?
+          3. **Làm rõ cho cả người và máy:** Gộp 2 biến tách rời thành 1 cấu trúc đại số (`Result` / `sealed interface` / `Optional`), hoặc thêm assert/guard tường minh.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Công cụ không suy diễn được: `if (found) return result.id();` (liên hệ giữa `found` và `result != null`)
+          // Viết lại rõ ràng để vừa loại bỏ false positive vừa chống lỗi về sau:
+          if (result != null) {
+              return result.id();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Kinh nghiệm phỏng vấn:* Hơn nửa số lần dev khăng khăng *"nhánh này không bao giờ null đâu"* thực ra lại là một bug thật trong tương lai khi đồng nghiệp gọi sai thứ tự hoặc thêm nhánh mới làm phá vỡ giả định ngầm đó!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Sai hợp đồng API và xử lý ngoại lệ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện những sai sót liên quan đến hợp đồng equals và hashCode trong các lớp Java ra sao?"
+        knowledge: "Hợp đồng Object.equals và Object.hashCode trong Java: tính phản xạ, đối xứng, bắc cầu, nhất quán và xử lý null/sai kiểu cho equals; quy tắc hai đối tượng bằng nhau theo equals phải có cùng hashCode; kiểm tra đồng bộ cặp phương thức khi override một trong hai và sự nhất quán về tập trường tham gia tính toán."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi kiểm tra cặp `equals` và `hashCode` (các cảnh báo như SpotBugs `HE_EQUALS_NO_HASHCODE`, `EQ_CHECK_FOR_OPERAND_NOT_COMPATIBLE_WITH_THIS`), ta đối chiếu 4 điểm cốt lõi: **có override đủ cả hai không**, **tập trường tính toán có khớp nhau không**, **có xử lý `null`/sai kiểu an toàn không**, và **có giữ được tính đối xứng (`a.equals(b) == b.equals(a)`) khi có kế thừa không**.
+
+          **2. Các sai sót hợp đồng kinh điển thường bị bắt**
+          - **Override `equals` nhưng quên `hashCode` (hoặc ngược lại):** Hai đối tượng bằng nhau theo `equals` lại có `hashCode` khác nhau -> rơi vào hai bucket khác nhau trong `HashMap`/`HashSet`.
+          - **Tập trường không khớp:** `equals` so sánh `(id, email)` nhưng `hashCode` chỉ tính theo `id` (hoặc `equals` dùng `equalsIgnoreCase` trong khi `hashCode` không chuyển về `toLowerCase()`!).
+          - **Overload nhầm thay vì Override:** Viết `public boolean equals(User other)` thay vì `equals(Object other)` -> bị `HashMap` bỏ qua hoàn toàn.
+          - **Vi phạm đối xứng khi kế thừa:** Class con thêm trường mới vào `equals` làm `parent.equals(child) != child.equals(parent)`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Override public boolean equals(Object o) {
+              if (this == o) return true;
+              if (!(o instanceof UserKey other)) return false;
+              return Objects.equals(email.toLowerCase(Locale.ROOT), other.email.toLowerCase(Locale.ROOT));
+          }
+          @Override public int hashCode() {
+              return Objects.hash(email.toLowerCase(Locale.ROOT)); // Khớp 100% logic của equals!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Với JPA `@Entity` có `id` sinh tự động sau khi `persist()`, dùng `id` trực tiếp trong `equals`/`hashCode` dễ làm đổi `hashCode` sau khi lưu DB! Giải pháp an toàn cho Entity là dùng **natural business key bất biến** hoặc dùng `record`/DTO bất biến làm khóa collection.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi đối tượng thay đổi trạng thái sau khi được dùng làm khóa trong collection, bạn sẽ phân tích rủi ro như thế nào?"
+        knowledge: "Cơ chế băm và tìm kiếm của HashMap/HashSet (và so sánh thứ tự của TreeMap/TreeSet): bucket lưu trữ được xác định tại thời điểm chèn dựa trên hashCode; nếu trường tham gia equals/hashCode bị sửa sau khi chèn, hashCode thay đổi khiến bản ghi không thể tra cứu hay xóa được và gây rò rỉ bộ nhớ logic."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu một trường tham gia vào `hashCode`/`equals` (hoặc `compareTo`) bị thay đổi **sau khi đối tượng đã được chèn vào `HashMap`/`HashSet`/`TreeMap`**, đối tượng sẽ bị "thất lạc" ngay trong collection: không thể `get()`, `contains()` hay `remove()` được nữa, gây **sai kết quả tra cứu và rò rỉ bộ nhớ logic**.
+
+          **2. Cơ chế gây hỏng Collection**
+          - **Với `HashMap` / `HashSet`:** Khi `put(key, val)` chạy, `HashMap` tính `hash(key.hashCode())` để đặt entry vào bucket `B1`. Khi `key` bị mutate làm `hashCode()` đổi sang bucket `B2`, lệnh `map.get(key)` hay `map.remove(key)` chỉ tìm ở `B2` -> trả về `null`/`false` dù entry vẫn nằm kẹt mãi ở `B1`!
+          - **Với `TreeMap` / `TreeSet`:** Vị trí nút trong cây đỏ-đen được xác định lúc chèn dựa trên `compareTo()`; sửa trường so sánh làm gãy bất biến thứ tự của toàn cây tìm kiếm.
+
+          **3. Ví dụ minh họa**
+          ```java
+          MutableKey key = new MutableKey("A");
+          Set<MutableKey> set = new HashSet<>();
+          set.add(key);
+          key.setCode("B"); // hashCode đổi!
+          set.contains(key); // Trả về FALSE! set.remove(key) cũng không xóa được -> Memory Leak!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Giải pháp triệt để:* Mọi lớp làm **Key của Map/Set bắt buộc phải là đối tượng bất biến (Immutable — như `String`, `Integer`, Java `record` với các field bất biến)**; nếu bắt buộc dùng object khả biến, chỉ lấy các field `final` bất biến để tính `equals`/`hashCode`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ điều tra một cảnh báo về việc bỏ qua giá trị trả về của phương thức bằng những bước nào?"
+        knowledge: "Ý nghĩa giá trị trả về của API (cờ thành công/thất bại, số byte đọc/ghi, bản sao mới của đối tượng bất biến như String, BigDecimal, LocalDate hoặc trạng thái lỗi/Future): phân tích xem việc bỏ qua khiến thay đổi bị mất ngầm, lỗi I/O không được phát hiện hay trạng thái bất đồng bộ bị bỏ sót ngoại lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi gặp cảnh báo bỏ qua giá trị trả về (`RV_RETURN_VALUE_IGNORED` / Error Prone `CheckReturnValue`), ta kiểm tra xem phương thức đó thuộc nhóm **trả về bản sao mới của kiểu bất biến**, **trả về cờ/số lượng kết quả I/O**, hay **trả về `Future`/`Stream`** — vì bỏ qua ở cả 3 nhóm này đều gây mất dữ liệu ngầm hoặc bỏ sót lỗi.
+
+          **2. Ba bước điều tra và phân loại tác động**
+          1. **Nhóm kiểu bất biến (`String`, `BigDecimal`, `LocalDate`, `Instant`):** Gọi `amount.add(tax)` hay `date.plusDays(1)` mà không gán lại làm phép tính biến mất hoàn toàn (True Positive 100%).
+          2. **Nhóm API báo trạng thái / I/O (`File.delete()`, `BlockingQueue.offer()`, `InputStream.read(buf)`):** Bỏ qua khiến xóa file thất bại âm thầm, mất phần tử khi queue đầy, hoặc đọc thiếu byte khi stream chỉ đọc một phần buffer (`RR_NOT_CHECKED`).
+          3. **Nhóm tác vụ bất đồng bộ (`ExecutorService.submit()`):** Không lấy `Future` đồng nghĩa không phát hiện được `ExecutionException` nếu tác vụ con chết ngầm!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Lỗi 1 (Bất biến): date.plusDays(7); -> ngày không đổi! Phải gán: date = date.plusDays(7);
+          // Lỗi 2 (I/O):      int bytesRead = in.read(buffer); -> Phải kiểm tra bytesRead == -1 hoặc đọc vòng lặp!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Trong code nội bộ tự viết, có thể gắn `@CheckReturnValue` (của Error Prone / JetBrains) lên các class/builder bất biến để trình biên dịch bắt ngay mọi lỗi quên gán giá trị trả về lúc compile.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Những lỗi nào có thể xuất hiện khi so sánh sai kiểu giá trị hoặc sử dụng sai hợp đồng của API thư viện Java?"
+        knowledge: "Các sai hợp đồng thư viện phổ biến trong Java: so sánh chuỗi/wrapper bằng == thay vì equals, gọi equals giữa hai kiểu không liên quan luôn trả về false, dùng dấu hiệu sai trong Comparable/Comparator (vi phạm phản đối xứng hoặc tràn số khi trừ), dùng nhầm phương thức của Optional hoặc Stream sau khi đã tiêu thụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Các lỗi sai hợp đồng thư viện JDK phổ biến nhất gồm: **so sánh đối tượng/wrapper bằng `==`**, **`equals()` giữa hai kiểu không liên quan (`EC_UNRELATED_TYPES`)**, **tràn số trong `Comparator` khi lấy `a - b`**, và **tái sử dụng `Stream` đã đóng** hoặc gọi `Optional.get()` thiếu kiểm tra.
+
+          **2. Bốn mẫu lỗi hợp đồng JDK kinh điển**
+          - **Dùng `==` cho `String` hoặc `Integer`/`Long` (`ES_COMPARING_STRINGS_WITH_EQ`, `RC_REF_COMPARISON`):** `Integer.valueOf(127) == Integer.valueOf(127)` trả `true` (do cache `-128..127`), nhưng `128 == 128` lại trả `false`!
+          - **So sánh hai kiểu không tương thích (`EC_UNRELATED_TYPES`):** `userIds.contains(userObj)` khi `userIds` là `Set<String>` còn `userObj` là `User` -> compile qua bình thường (vì `Set.contains(Object)` nhận `Object`!), nhưng luôn trả về `false` lúc chạy!
+          - **Tràn số trong `Comparator` (`CO_COMPARETO_RESULTS_MIN_VALUE`):** Viết `(a, b) -> a.id - b.id` sẽ sai thứ tự khi hiệu vượt `Integer.MAX_VALUE`; phải dùng `Integer.compare(a.id, b.id)`.
+          - **Tiêu thụ `Stream` hai lần:** Gọi `stream.count()` rồi gọi tiếp `stream.toList()` gây `IllegalStateException: stream has already been operated upon or closed`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          Set<Long> allowedIds = Set.of(1001L, 1002L);
+          Integer requestId = 1001;
+          allowedIds.contains(requestId); // Luôn trả FALSE dù cùng số 1001 vì Integer != Long!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lỗi `Set<Long>.contains(Integer)`* là một trong những lỗi giá trị nhất mà **SpotBugs (`GC_UNRELATED_TYPES`) và Error Prone (`CollectionIncompatibleType`)** bắt được ngay dù `javac` hoàn toàn im lặng!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận ra một ngoại lệ bị nuốt hoặc bị xử lý theo cách che giấu lỗi thật bằng cách nào?"
+        knowledge: "Nguyên lý lan truyền và bảo toàn ngữ cảnh ngoại lệ: khối catch rỗng, chỉ in thông báo chung chung không giữ exception gốc (mất stack trace/cause), bắt Exception/Throwable quá rộng làm che lấp lỗi lập trình, hoặc trả về giá trị mặc định/null khiến lỗi thất bại biến thành sai dữ liệu âm thầm."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta nhận diện lỗi nuốt ngoại lệ qua 4 dấu hiệu rõ ràng trong phân tích tĩnh (PMD `EmptyCatchBlock`, `AvoidCatchingThrowable`, SpotBugs `DE_MIGHT_IGNORE`): **khối `catch` rỗng**, **bắt `Exception`/`Throwable` quá rộng**, **ném ngoại lệ mới mà quên truyền `cause` gốc**, hoặc **trả về `null`/`0`/`false` che lấp lỗi hệ thống**.
+
+          **2. Bốn kiểu che giấu lỗi thật & Tác hại**
+          - **Khối `catch` rỗng (hoặc chỉ `e.printStackTrace()`):** Lỗi biến mất khỏi log tập trung, ứng dụng chạy tiếp với trạng thái hỏng.
+          - **Mất chuỗi nguyên nhân (`throw new BusinessException(e.getMessage())`):** Bỏ quên tham số `e` (cause) khiến toàn bộ stack trace gốc nơi xảy ra lỗi bị xóa sạch khi debug production!
+          - **Bắt `Throwable` / `Error`:** Nuốt luôn cả `OutOfMemoryError` hoặc `StackOverflowError` của JVM.
+          - **Fallback âm thầm sang giá trị mặc định:** Ví dụ catch lỗi DB rồi `return BigDecimal.ZERO` trong hàm tính nợ -> biến lỗi hạ tầng thành số liệu tài chính sai!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // TỆ:  catch (IOException e) { throw new AppException("Read failed"); } // Mất stack trace gốc!
+          // TỐT: catch (IOException e) { throw new AppException("Read failed for " + path, e); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu một trường hợp hiếm thực sự cố tình bỏ qua ngoại lệ (ví dụ `Integer.parseInt` kiểm tra định dạng hoặc dọn dẹp file tạm không quan trọng), phải dùng khối catch hẹp đúng kiểu ngoại lệ và đặt comment rõ lý do (PMD cho phép `// expected` hoặc tên biến `ignored`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Quản lý vòng đời và rò rỉ tài nguyên"
+    questions:
+      - index: 0
+        question: "Khi phương thức tạo tài nguyên I/O rồi gặp ngoại lệ ở giữa, bạn sẽ kiểm tra nguy cơ rò rỉ tài nguyên ra sao?"
+        knowledge: "Phân tích đường thực thi ngoại lệ (exception path) trên vòng đời tài nguyên: theo dõi điểm cấp phát tài nguyên đến mọi nhánh thoát (return sớm, ngoại lệ trong xử lý hoặc trong chính lệnh close của tài nguyên khác); nhận biết trường hợp mở nhiều stream lồng nhau nhưng đóng không tách biệt khiến ngoại lệ ở bước tạo sau làm rò rỉ tài nguyên tạo trước."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta lần theo mọi **đường thực thi thoát hàm gồm cả cạnh ngoại lệ** từ điểm khởi tạo tài nguyên tới khối `finally`/`try-with-resources`, đặc biệt chú ý các tình huống: `return` sớm trước lệnh `close()`, đóng nhiều tài nguyên chung trong một `finally` không bọc `try` riêng, hoặc mở stream bọc lồng nhau trên cùng 1 dòng.
+
+          **2. Ba bẫy rò rỉ tài nguyên trên đường ngoại lệ**
+          - **Đóng ở cuối hàm không có `finally`:** Một `IOException` hoặc `return` sớm ở giữa hàm bỏ qua hoàn toàn lệnh `stream.close()`.
+          - **Mở nhiều stream lồng nhau trên một biểu thức (`new BufferedReader(new FileReader(p))`):** Nếu constructor ngoài (hoặc bước cấu hình ở giữa) ném lỗi, stream bên trong vừa mở không bao giờ được đóng.
+          - **Đóng hai tài nguyên tuần tự trong cùng `finally`:** Nếu `res1.close()` ném `IOException`, dòng `res2.close()` ngay sau đó bị bỏ qua và rò rỉ `res2`!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // TỐT: Khai báo từng tài nguyên tách biệt trong try-with-resources -> mỗi cái có try-finally riêng và giữ suppressed exception!
+          try (FileInputStream fis = new FileInputStream(path);
+               BufferedInputStream bis = new BufferedInputStream(fis)) {
+              return readAll(bis);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Khi dùng `try-with-resources`, thứ tự đóng diễn ra **ngược với thứ tự khai báo** (`bis.close()` trước rồi mới tới `fis.close()`), và nếu cả thân `try` lẫn `close()` cùng ném lỗi, lỗi từ `close()` được đính kèm vào `getSuppressed()` thay vì nuốt mất ngoại lệ nghiệp vụ gốc!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn cách quản lý vòng đời tài nguyên như stream, socket hoặc kết nối dữ liệu theo tiêu chí nào?"
+        knowledge: "Các mô hình quản lý tài nguyên trong Java: dùng try-with-resources cho tài nguyên AutoCloseable có vòng đời gói gọn trong một phạm vi phương thức để tự động giải phóng và bảo toàn ngoại lệ bị nén (suppressed exception); dùng pool hoặc vòng đời cấp thành phần (lifecycle hook/Closeable) khi tài nguyên đắt đỏ cần tái sử dụng qua nhiều yêu cầu."
+        answer: |
+          **1. Trả lời trực diện**
+          Tiêu chí lựa chọn là **phạm vi sống (scope) và chi phí khởi tạo tài nguyên**: tài nguyên có vòng đời gói gọn trong 1 phương thức dùng **`try-with-resources`**; tài nguyên đắt đỏ tái sử dụng xuyên suốt vòng đời ứng dụng (DB Connection Pool, `HttpClient`, Executor) dùng **Pool / Bean quản lý qua `@PreDestroy` / `Closeable`**, nhưng mọi "handle mượn từ pool" (như `Connection`) vẫn phải trả về qua `try-with-resources`.
+
+          **2. Bảng lựa chọn mô hình quản lý tài nguyên**
+
+          | Loại tài nguyên | Mô hình quản lý chuẩn | Lý do |
+          | :--- | :--- | :--- |
+          | `InputStream`, `OutputStream`, `BufferedReader`, `Files.lines()` | **`try-with-resources` cục bộ** | Nhẹ, đóng ngay khi rời block, giữ nguyên suppressed exception |
+          | `DataSource` (HikariCP), `HttpClient`, `ExecutorService` | **Singleton / Component Lifecycle (`AutoCloseable` + `@PreDestroy`)** | Chi phí tạo TCP/TLS/Thread cao -> tái sử dụng qua nhiều request, đóng khi shutdown app |
+          | `java.sql.Connection` mượn từ Pool | **`try (Connection c = dataSource.getConnection())`** | `close()` của pooled connection thực chất là **trả kết nối về pool**, không phải đóng socket vật lý |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Đừng quên Files.list(dir) / Files.walk(dir) / Files.lines(path) trả về Stream giữ file handle của OS!
+          try (Stream<Path> paths = Files.walk(rootDir)) {
+              return paths.filter(Files::isRegularFile).count();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp (SpotBugs `OS_OPEN_STREAM` / PMD `CloseResource`):* Nhiều dev nhớ đóng `FileInputStream` nhưng quên đóng `Stream<String>` trả về từ `Files.lines(path)` hoặc `ResultSet`/`PreparedStatement` khi tách hàm!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá một cảnh báo tài nguyên chưa đóng khi quyền sở hữu tài nguyên được chuyển sang hàm khác như thế nào?"
+        knowledge: "Khái niệm quyền sở hữu tài nguyên (resource ownership) trong phân tích tĩnh: phân biệt rò rỉ thật với cảnh báo sai khi tài nguyên được trả về cho caller hoặc bọc bởi wrapper chịu trách nhiệm đóng; xác minh hợp đồng ai mở-ai đóng, trường hợp lỗi xảy ra trước khi bàn giao quyền sở hữu xong và khả năng ghi nhận tài liệu/annotation rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một hàm mở tài nguyên rồi trả về cho caller (hoặc truyền vào wrapper), công cụ phân tích tĩnh nội hàm thường báo **cảnh báo tài nguyên chưa đóng (`OBL_UNSATISFIED_OBLIGATION`)**; ta cần kiểm tra hai điều trước khi coi là false positive: **(1) hợp đồng ai chịu trách nhiệm đóng có rõ ràng ở mọi caller không**, và **(2) nếu ném ngoại lệ *trước* khi `return` chuyển giao xong, tài nguyên có được đóng không**.
+
+          **2. Hai điểm phải kiểm chứng khi chuyển giao quyền sở hữu (Ownership Transfer)**
+          - **Đường lỗi trước khi bàn giao hoàn tất:** Hàm `openAndInit()` mở `FileInputStream fis`, sau đó gọi `readHeader(fis)` bị ném `IOException` -> `fis` chưa bao giờ tới tay caller để caller đóng! Phải bọc `try-catch` đóng `fis` nếu khởi tạo thất bại trước khi trả về.
+          - **Hợp đồng rõ ràng với Caller:** Tài liệu hóa rõ `@MustBeClosed` (của Error Prone / Checker Framework) hoặc thiết kế mô hình **Callback / Execute-Around** (hàm mở tài nguyên, truyền cho `Consumer<InputStream>`, rồi tự đóng trong `try-with-resources` thay vì trả tài nguyên sống ra ngoài!).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Mẫu Execute-Around an toàn tuyệt đối (không chuyển giao quyền sở hữu ra ngoài):
+          public <T> T withCsvStream(Path p, Function<InputStream, T> reader) throws IOException {
+              try (InputStream in = Files.newInputStream(p)) { return reader.apply(in); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu bất đắc dĩ phải trả `InputStream` về cho caller (như phương thức factory), gắn `@MustBeClosed` (Error Prone) sẽ ép trình biên dịch kiểm tra mọi caller phải đặt lời gọi factory đó bên trong `try-with-resources`!
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Lỗi đồng thời và an toàn đa luồng"
+    questions:
+      - index: 0
+        question: "Khi nhiều luồng cùng cập nhật một biến chia sẻ, bạn sẽ xác định nguy cơ race condition ra sao?"
+        knowledge: "Khái niệm trạng thái chia sẻ có thể thay đổi (shared mutable state) và mô hình đồng bộ hóa: nhận diện các thao tác đọc-sửa-ghi không nguyên tử (như ++, check-then-act), kiểm tra xem mọi điểm đọc và ghi biến có được bảo vệ bởi cùng một khóa, lớp Atomic hay thiết kế bất biến/cô lập luồng hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xác định nguy cơ race condition bằng cách tìm các **trạng thái chia sẻ khả biến (shared mutable state)** rồi kiểm tra xem có thao tác **đọc-sửa-ghi (`++`, `check-then-act`)** nào thiếu tính nguyên tử, hoặc các điểm đọc/ghi biến đó có dùng **cùng một lock** (giao lockset khác rỗng) hay không.
+
+          **2. Ba mẫu race condition công cụ tĩnh thường bắt**
+          - **Read-Modify-Write không nguyên tử:** `count++` hoặc `balance += amount` dù biến là `volatile` (bắt bởi SpotBugs `VO_VOLATILE_INCREMENT`).
+          - **Check-then-Act không đồng bộ:** `if (instance == null) instance = new ...` hoặc `if (!map.containsKey(k)) map.put(k, v)`.
+          - **Inconsistent Synchronization (`IS2_INCONSISTENT_SYNC`):** Hàm `setStatus()` có `synchronized`, nhưng `getStatus()` lại đọc trực tiếp không giữ lock -> thiếu bảo đảm *happens-before*!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Lỗi IS2_INCONSISTENT_SYNC & Race:
+          private volatile int count = 0;
+          public void inc() { count++; } // Không nguyên tử (3 bước: đọc -> +1 -> ghi)!
+          // Sửa: dùng AtomicInteger hoặc synchronized trên mọi điểm đọc/ghi!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Nghĩ rằng gắn `synchronized` lên mỗi hàm setter là đủ, còn getter chỉ đọc 1 biến `int`/`boolean` không cần đồng bộ — theo Java Memory Model (JMM), thiếu đồng bộ khi đọc có thể khiến luồng đọc mãi giá trị cũ trong cache CPU hoặc thấy đối tượng mới khởi tạo một nửa!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt tính nguyên tử và khả năng nhìn thấy thay đổi giữa các luồng trong mã Java như thế nào?"
+        knowledge: "Mô hình bộ nhớ Java (JMM): tính khả kiến (visibility) bảo đảm luồng khác đọc được giá trị mới nhờ quan hệ happens-before (như volatile, synchronized), còn tính nguyên tử (atomicity) bảo đảm cả chuỗi đọc-tính-ghi diễn ra trọn vẹn không bị xen ngang; hiểu vì sao volatile chỉ giải quyết visibility và sắp xếp thứ tự chứ không bảo đảm nguyên tử cho thao tác kép."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Java Memory Model (JMM)**, **tính khả kiến (Visibility)** bảo đảm thay đổi ở luồng A sẽ được luồng B *nhìn thấy* (nhờ quan hệ *happens-before* qua `volatile`/`synchronized`), còn **tính nguyên tử (Atomicity)** bảo đảm một chuỗi thao tác diễn ra *trọn vẹn không bị luồng khác xen ngang*. Từ khóa `volatile` chỉ giải quyết Visibility chứ **không** cho Atomicity ở thao tác kép.
+
+          **2. Bảng đối chiếu Visibility vs Atomicity**
+
+          | Thuộc tính | `volatile` | `AtomicInteger` / `AtomicReference` | `synchronized` / `ReentrantLock` |
+          | :--- | :--- | :--- | :--- |
+          | **Visibility (`happens-before`)** | Có | Có | Có |
+          | **Atomicity cho thao tác kép (`++`, CAS)** | **Không** | Có (CAS phần cứng, lock-free cho 1 biến) | Có (Mutual exclusion cho cả khối nhiều biến) |
+          | **Ví dụ dùng đúng** | Cờ dừng `volatile boolean running` | Bộ đếm `atomicCount.incrementAndGet()` | Cập nhật đồng bộ nhiều biến liên quan (`x` và `y`) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Visibility đúng: luồng worker luôn thấy stopRequested = true ngay lập tức:
+          private volatile boolean stopRequested = false;
+          // Nhưng nếu viết `counter++` trên volatile int counter -> mất cập nhật khi 2 thread chạy cùng lúc!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn kinh điển:* Double-Checked Locking trên Singleton (`if (instance == null) synchronized(...) { if (instance == null) instance = new Foo(); }`) bị lỗi `DC_DOUBLECHECK` nếu biến `instance` **thiếu `volatile`** — vì JIT/CPU có thể reorder lệnh gán tham chiếu trước khi constructor chạy xong, làm luồng khác thấy object chưa khởi tạo xong!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kiểm tra đoạn mã dùng khóa đồng bộ có nguy cơ deadlock hay thứ tự khóa bất nhất bằng cách nào?"
+        knowledge: "Điều kiện xảy ra deadlock (đặc biệt khóa lồng nhau theo thứ tự vòng tròn): dựng đồ thị phụ thuộc khóa giữa các phương thức, kiểm tra việc giữ khóa khi gọi hàm ngoài (open call/callback) hoặc sử dụng sai cơ chế chờ-thông báo (wait/notify không nằm trong vòng lặp kiểm tra điều kiện, gọi nhầm run/lock không đối xứng trong try-finally)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kiểm tra deadlock bằng cách **dựng đồ thị thứ tự lấy khóa (Lock Ordering Graph)** để tìm chu trình lồng nhau (`Lock A -> Lock B` ở hàm này và `Lock B -> Lock A` ở hàm khác), rà soát việc **gọi hàm ngoài/callback trong lúc đang giữ khóa**, và kiểm tra các lỗi dùng khóa phổ biến (`Lock` không mở trong `finally`, `wait()` không nằm trong `while`).
+
+          **2. Các mẫu lỗi đồng bộ dẫn đến Deadlock / Treo luồng**
+          - **Thứ tự khóa vòng tròn (Lock Inversion):** Hàm `transfer(a, b)` lấy khóa `a` trước rồi `b`; nếu 2 luồng gọi `transfer(A, B)` và `transfer(B, A)` đồng thời -> deadlock! Phải ép thứ tự toàn cục (ví dụ theo `System.identityHashCode` hoặc `accountId`).
+          - **Giữ khóa khi gọi ra ngoài (Alien Method / Open Call):** Đang giữ `synchronized(this)` mà gọi `listener.onUpdated()` (lớp ngoài có thể lấy khóa khác gây deadlock ngược).
+          - **Lỗi API `Lock` & `wait`/`notify`:** Quên `lock.unlock()` trong khối `finally` (SpotBugs `UL_UNRELEASED_LOCK`); dùng `if (!ready) wait();` thay vì `while (!ready) wait();` (bị *spurious wakeup* hoặc mất tín hiệu — `WA_NOT_IN_LOOP`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Thứ tự khóa nhất quán chống deadlock khi chuyển tiền giữa 2 tài khoản:
+          Account first = a.id().compareTo(b.id()) < 0 ? a : b;
+          Account second = (first == a) ? b : a;
+          synchronized (first) { synchronized (second) { ... } }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Gọi `Thread.sleep()` bên trong khối `synchronized` (`SWL_SLEEP_WITH_LOCK_HELD` trong SpotBugs) hoặc chạy I/O mạng trong khi giữ khóa — dù chưa tạo chu trình deadlock, nó làm đóng băng toàn bộ luồng khác đang chờ lock!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi mã sử dụng collection từ nhiều luồng, bạn sẽ đánh giá giả định về thread safety như thế nào?"
+        knowledge: "Phạm vi bảo vệ của các loại collection trong Java: collection thường (ArrayList, HashMap) có thể hỏng cấu trúc hoặc lặp vô tận khi sửa đồng thời; collection đồng bộ từng bước (synchronizedMap, ConcurrentHashMap) vẫn không tự động làm cho chuỗi thao tác kép (kiểm tra rồi chèn, lặp iterator không khóa) trở nên an toàn nếu không dùng phương thức nguyên tử tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Không phải hễ thay `HashMap` bằng `ConcurrentHashMap` hay `Collections.synchronizedMap()` là code tự động thread-safe! Ta phải kiểm tra xem có **chuỗi thao tác kép (check-then-act)** như `if (!map.containsKey(k)) map.put(k, v)` hay **duyệt iterator đồng thời** ngoài vùng khóa hay không.
+
+          **2. Phân tích phạm vi an toàn của từng loại Collection**
+
+          | Kiểu Collection | An toàn cho 1 lệnh đơn? | An toàn cho chuỗi `get + put`? | Lưu ý khi duyệt (Iteration) |
+          | :--- | :--- | :--- | :--- |
+          | `ArrayList` / `HashMap` | **Không** (hỏng cấu trúc, `ConcurrentModificationException`) | Không | Nguy hiểm tuyệt đối nếu chia sẻ ghi đa luồng |
+          | `Collections.synchronizedMap` | Có | **Không** (race giữa `containsKey` và `put`) | Phải tự bọc `synchronized (map)` quanh vòng lặp `for` |
+          | `ConcurrentHashMap` | Có | **Không** nếu viết `get` rồi `put`; **Có** nếu dùng `computeIfAbsent` | Weakly consistent iterator (không ném `CME`, không cần khóa toàn map) |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // TỆ (vẫn bị race condition trên ConcurrentHashMap!):
+          if (!cache.containsKey(key)) { cache.put(key, loadExpensive(key)); }
+          // TỐT (dùng phép toán nguyên tử của ConcurrentHashMap):
+          cache.computeIfAbsent(key, this::loadExpensive);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy kinh điển với `ConcurrentHashMap.computeIfAbsent`:* Hàm mapping lambda truyền vào `computeIfAbsent` **không được phép cập nhật chính `ConcurrentHashMap` đó đệ quy** (gây deadlock nội bộ ở bucket trong Java 8 hoặc `IllegalStateException: Recursive update` ở Java 9+)!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ tìm hiểu một tác vụ nền không dừng hoặc executor không được đóng đúng cách theo các hướng nào?"
+        knowledge: "Vòng đời ExecutorService và Thread trong Java: kiểm tra cơ chế dừng hợp lý (shutdown, awaitTermination, shutdownNow), khả năng đáp ứng tín hiệu interrupt trong vòng lặp tác vụ (tránh nuốt InterruptedException mà không khôi phục cờ ngắt), và tác động của non-daemon thread ngăn JVM thoát hoặc gây rò rỉ luồng qua các lần khởi tạo."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kiểm tra theo 3 hướng chính: **(1) vòng đời `ExecutorService` có được `shutdown()` / `awaitTermination()` khi đóng ứng dụng không** (hoặc dùng `try-with-resources` trong Java 19+), **(2) tác vụ lặp có tôn trọng cờ `interrupt` hay đang nuốt `InterruptedException`**, và **(3) có tạo pool mới lặp lại trong phương thức hoặc dùng non-daemon thread ngăn JVM thoát không**.
+
+          **2. Checklist kiểm tra vòng đời Executor & Tác vụ nền**
+          - **Khởi tạo sai chỗ:** Gọi `Executors.newFixedThreadPool(...)` bên trong một phương thức xử lý request mà không đóng -> mỗi request rò rỉ thêm N thread vĩnh viễn!
+          - **Quy trình tắt chuẩn (Graceful Shutdown):** Gọi `executor.shutdown()` -> chờ `awaitTermination(timeout)` -> nếu chưa dừng hết mới gọi `shutdownNow()`. (Trong Java 19+, `ExecutorService` đã implement `AutoCloseable`).
+          - **Nuốt `InterruptedException`:** Khi catch `InterruptedException`, bắt buộc gọi lại `Thread.currentThread().interrupt()` (trừ khi thoát hẳn vòng lặp có kiểm tra rõ) để không làm hỏng cơ chế hủy của `shutdownNow()`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Xử lý InterruptedException đúng chuẩn trong vòng lặp worker:
+          while (!Thread.currentThread().isInterrupted()) {
+              try {
+                  processItem(queue.take());
+              } catch (InterruptedException ex) {
+                  Thread.currentThread().interrupt(); // Khôi phục trạng thái ngắt để vòng lặp & caller biết!
+                  break;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Khi dùng `Executors.newCachedThreadPool()` hoặc `Executors.newFixedThreadPool(n)` mặc định, hàng đợi công việc của `newFixedThreadPool` là **`LinkedBlockingQueue` không giới hạn (`Integer.MAX_VALUE`)** (dễ OOM), còn `newCachedThreadPool` tạo thread không giới hạn — trong production luôn cấu hình `ThreadPoolExecutor` rõ `corePoolSize`, `maxPoolSize`, `workQueue` có giới hạn và `ThreadFactory` đặt tên rõ ràng!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Lỗi tính toán, kiểu dữ liệu và điều kiện biên"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định khả năng overflow trong phép tính với kiểu số nguyên và tác động nghiệp vụ của nó ra sao?"
+        knowledge: "Cơ chế số học bù hai (two's complement) của int/long trong Java: phép cộng, trừ, nhân hoặc đổi dấu (Math.abs(Integer.MIN_VALUE)) tự quay vòng âm thầm khi vượt miền giá trị thay vì ném lỗi; đánh giá tác động khi kết quả tràn dùng để tính tiền, cấp phát kích thước, so sánh thời gian hoặc điều kiện vòng lặp."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Java, phép toán số nguyên `int`/`long` dùng biểu diễn **bù hai (two's complement)** và **tự quay vòng âm thầm (silent wrap-around)** khi tràn miền giá trị mà không ném ngoại lệ. Ta đánh giá rủi ro qua các điểm: **nhân/cộng `int` trước khi gán `long` (`ICAST_INTEGER_MULTIPLY_CAST_TO_LONG`)**, **độ lệch thời gian (ms)**, **cấp phát mảng/buffer**, và **các hàm `Math.abs(Integer.MIN_VALUE)`**.
+
+          **2. Các mẫu lỗi Integer Overflow điển hình & Cách phòng ngừa**
+          - **Nhân `int` trước khi mở rộng sang `long`:** `long millis = 30 * 24 * 3600 * 1000;` tràn `int` thành số âm trước khi ép sang `long` -> phải viết `30L * 24 * 3600 * 1000`.
+          - **Cộng dồn tiền/số lượng hoặc kích thước buffer:** `capacity * 2` có thể thành âm làm hỏng điều kiện `if (newSize > required)` -> dùng `Math.addExact()`, `Math.multiplyExact()` để fail-fast với `ArithmeticException`.
+          - **`Math.abs(hashCode)` (`RV_ABSOLUTE_VALUE_OF_HASHCODE`):** `hashCode()` có thể trả `Integer.MIN_VALUE` (`-2^31`); `Math.abs(Integer.MIN_VALUE)` vẫn trả về chính số âm `-2^31`!
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Lỗi ICAST_INTEGER_MULTIPLY_CAST_TO_LONG:
+          long oneMonthMsBad = 30 * 24 * 3600 * 1000;  // Kết quả = -1702967296L (ÂM!)
+          long oneMonthMsGood = 30L * 24 * 3600 * 1000; // Kết quả = 2592000000L
+          // Tính toán an toàn ném lỗi khi tràn: int sum = Math.addExact(a, b);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy kinh điển:* Viết `Math.abs(random.nextInt()) % n` để chọn chỉ số mảng `[0, n-1]` -> khi `nextInt()` rơi vào `Integer.MIN_VALUE`, `Math.abs` vẫn âm và phép `% n` ra **chỉ số âm gây `ArrayIndexOutOfBoundsException`**! Luôn dùng `random.nextInt(n)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi logic tài chính sử dụng số thực dấu phẩy động, bạn sẽ phân tích rủi ro sai số và lựa chọn cách sửa thế nào?"
+        knowledge: "Giới hạn biểu diễn nhị phân IEEE 754 của float/double: các số thập phân như 0.1 không biểu diễn chính xác gây sai số tích lũy và lỗi so sánh bằng; nguyên lý chọn kiểu dữ liệu chính xác cho tiền tệ (BigDecimal với RoundingMode rõ ràng hoặc đơn vị nguyên nhỏ nhất như đồng/cent) cùng lưu ý khi khởi tạo BigDecimal từ chuỗi thay vì double."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểu `float`/`double` theo chuẩn nhị phân **IEEE 754** không biểu diễn chính xác được nhiều phân số thập phân (như `0.1` hay `0.2`), gây **sai số tích lũy và sai kết quả so sánh `==`** trong bài toán tiền tệ. Cách sửa chuẩn là chuyển sang **`BigDecimal` (khởi tạo từ `String` + chỉ định `RoundingMode`)** hoặc **lưu theo đơn vị nguyên nhỏ nhất bằng `long`** (cent/đồng).
+
+          **2. So sánh giải pháp cho bài toán tiền tệ**
+
+          | Kiểu dữ liệu | Độ chính xác | Lưu ý triển khai |
+          | :--- | :--- | :--- |
+          | `double` / `float` | **Sai số nhị phân** (`0.1 + 0.2 = 0.30000000000000004`) | Tuyệt đối không dùng cho số dư, thuế, đối soát |
+          | **`BigDecimal`** | Chính xác thập phân tùy ý | Khởi tạo từ **`String`** (`new BigDecimal("0.1")`), luôn truyền **`RoundingMode`** khi `divide`/`setScale` |
+          | **`long` (minor units)** | Chính xác tuyệt đối số nguyên | Lưu cents/VND nguyên (`1050` = `$10.50`), tính nhanh và gọn bộ nhớ |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // BẪY DMI_BIGDECIMAL_CONSTRUCTED_FROM_DOUBLE:
+          BigDecimal bad = new BigDecimal(0.1);   // Thực chất là 0.100000000000000005551115123...
+          BigDecimal good = new BigDecimal("0.1"); // Hoặc BigDecimal.valueOf(0.1) (chuyển qua Double.toString)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp ở `BigDecimal`:* Dùng `.equals()` để so sánh `new BigDecimal("1.0")` và `new BigDecimal("1.00")` sẽ trả **`false`** vì khác `scale`! Khi so sánh giá trị số học của `BigDecimal`, bắt buộc dùng **`a.compareTo(b) == 0`**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá những lỗi có thể xảy ra trong phép chia, ép kiểu và chuyển đổi đơn vị ở một đoạn tính toán như thế nào?"
+        knowledge: "Quy tắc mở rộng và thu hẹp kiểu số trong Java: phép chia giữa hai số nguyên cắt bỏ phần thập phân trước khi gán sang double, ép kiểu thu hẹp (long sang int, double sang int) làm mất bit cao hoặc bão hòa sai ý định, chia cho 0 với số nguyên gây ngoại lệ còn số thực ra Infinity/NaN, và sai lệch thứ nguyên đơn vị khi tính toán."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong các biểu thức tính toán Java, cần soi 4 lỗi thường bị SpotBugs/Error Prone cảnh báo: **chia số nguyên mất phần thập phân trước khi gán `double` (`ICAST_IDIV_CAST_TO_DOUBLE`)**, **ép kiểu thu hẹp cắt mất bit cao**, **chia cho 0 trên `double` tạo `Infinity`/`NaN` âm thầm**, và **nhầm lẫn đơn vị đo** (giây vs mili-giây, byte vs KB).
+
+          **2. Bốn bẫy tính toán & chuyển đổi kiểu**
+          - **Integer division trước khi cast (`ICAST_IDIV_CAST_TO_DOUBLE`):** `(double) (a / b)` thực hiện phép chia nguyên `a / b` (làm tròn về 0, ví dụ `3 / 4 = 0`) rồi mới ép `0` thành `0.0`! Phải viết `(double) a / b`.
+          - **Ép kiểu thu hẹp (Narrowing cast):** `(int) longTimestamp` cắt bỏ 32 bit cao tạo số vô nghĩa; `(int) Double.NaN` trả về `0`, còn `(int) 1e20` bão hòa thành `Integer.MAX_VALUE` âm thầm!
+          - **Chia cho `0.0` ở số thực:** Không ném `ArithmeticException` như `int / 0` mà trả `Infinity` hoặc `NaN` (`0.0 / 0.0`), sau đó mọi phép so sánh `<`, `>`, `==` với `NaN` đều trả **`false`** (`FE_TEST_IF_EQUAL_TO_NOT_A_NUMBER`).
+          - **Sai thứ nguyên đơn vị:** Cộng `seconds` với `milliseconds`, hoặc truyền `Duration` bằng `long` thô không rõ đơn vị.
+
+          **3. Ví dụ minh họa**
+          ```java
+          int success = 3, total = 4;
+          double rateBad = success / total;           // 0.0 (sai!)
+          double rateGood = (double) success / total; // 0.75 (đúng!)
+          // Thay vì `long timeout`, dùng `Duration timeout` để trình biên dịch khóa chặt đơn vị thời gian!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Khi kiểm tra `NaN` trên `double`, đừng viết `if (x == Double.NaN)` (luôn trả `false` theo chuẩn IEEE 754!) — luôn dùng **`Double.isNaN(x)`** và **`Double.isFinite(x)`**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi mã xử lý thời gian và múi giờ cho dữ liệu người dùng, bạn sẽ tìm các giả định có thể gây lỗi ra sao?"
+        knowledge: "Ngữ nghĩa API java.time và xử lý thời gian đa múi giờ: phân biệt mốc thời gian tuyệt đối (Instant), ngày/giờ cục bộ không múi giờ (LocalDateTime) và thời gian gắn múi giờ (ZonedDateTime); nhận diện lỗi dựa vào múi giờ mặc định của JVM, giả định một ngày luôn có 24 giờ qua các kỳ đổi giờ DST hoặc sai lệch định dạng ngày tháng."
+        answer: |
+          **1. Trả lời trực diện**
+          Các lỗi thời gian phổ biến đều bắt nguồn từ 4 giả định sai: **phụ thuộc `ZoneId.systemDefault()` của JVM**, **nhầm `LocalDateTime` là mốc thời gian toàn cầu**, **giả định 1 ngày luôn dài 24 giờ** (sai ở vùng có DST), và **nhầm `YYYY` (week-year) với `yyyy` trong `DateTimeFormatter`**.
+
+          **2. Checklist soi lỗi xử lý Thời gian & Múi giờ trong Java**
+          - **Phụ thuộc múi giờ hệ thống:** Gọi `LocalDateTime.now()` hoặc `Instant.now().atZone(ZoneId.systemDefault())` cho kết quả khác nhau giữa máy dev (`UTC+7`) và container CI/prod (`UTC`). Luôn truyền `Clock` hoặc `ZoneId` tường minh!
+          - **Dùng sai kiểu `java.time`:**
+            - Lưu sự kiện hệ thống/audit -> dùng **`Instant`** (mốc tuyệt đối UTC).
+            - Lập lịch theo giờ địa phương người dùng -> lưu `ZoneId` + chuyển qua **`ZonedDateTime`**.
+          - **Giả định 1 ngày = 86.400s (`plusHours(24)` vs `plusDays(1)`):** Ở khu vực đổi giờ mùa hè (DST), `ZonedDateTime.plusDays(1)` giữ nguyên giờ địa phương (dù ngày đó chỉ có 23h hoặc 25h), còn `plusHours(24)` làm lệch 1 tiếng!
+          - **Sai pattern format (`YYYY-MM-dd`):** `YYYY` là *week-based year* — ngày `29/12/2025` có thể bị format thành `2026-12-29`! Phải dùng **`yyyy-MM-dd`**.
+
+          **3. Ví dụ minh họa**
+          ```java
+          DateTimeFormatter badFmt = DateTimeFormatter.ofPattern("YYYY-MM-dd");  // Lỗi cuối năm!
+          DateTimeFormatter goodFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd"); // Chuẩn ISO calendar year
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Trong lớp cũ `SimpleDateFormat` (`java.text`), ngoài bẫy `YYYY`, bản thân `SimpleDateFormat` còn **không thread-safe** (`STCAL_INVOKE_ON_STATIC_DATE_FORMAT_INSTANCE` trong SpotBugs) -> nên di trú hoàn toàn sang `java.time.format.DateTimeFormatter` bất biến và thread-safe.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác minh cảnh báo liên quan đến chỉ số mảng, điều kiện biên hoặc vòng lặp tránh kết luận vội như thế nào?"
+        knowledge: "Phân tích điều kiện biên và bất biến vòng lặp (loop invariant): đối chiếu chỉ số khởi đầu, điều kiện dừng (< với <=), hướng tăng/giảm biến đếm với kích thước mảng/danh sách thực tế; kiểm tra đầu vào biên như tập rỗng, độ dài 1 hoặc giá trị cực đại để phân biệt lỗi off-by-one thực sự với trường hợp bất biến bên ngoài đã chặn."
+        answer: |
+          **1. Trả lời trực diện**
+          Với cảnh báo chỉ số mảng, biên vòng lặp (`ArrayIndexOutOfBounds`, `IL_INFINITE_LOOP`, `off-by-one`), không kết luận vội bằng mắt lướt; ta phải kiểm chứng bằng **bất biến vòng lặp (loop invariant)** qua 3 bước: **đối chiếu `<` vs `<=` ở bước đầu và bước cuối**, **thử giá trị biên (`len = 0`, `len = 1`, `Integer.MAX_VALUE`)**, và **kiểm tra hướng tiến tới điểm dừng**.
+
+          **2. Phương pháp kiểm chứng điều kiện biên & vòng lặp**
+          - **Kiểm tra off-by-one (`i <= arr.length` hoặc `i < arr.length - 1`):** Thử ngay trường hợp `arr.length == 0` (rỗng) và `arr.length == 1` — nhiều hàm lấy `arr[arr.length - 1]` hoặc `arr[0]` sập ngay trên mảng rỗng.
+          - **Kiểm tra tràn số ở chỉ số giữa (Binary Search bug):** `(low + high) / 2` tràn số âm khi `low + high > Integer.MAX_VALUE` -> phải viết `low + (high - low) / 2` hoặc `(low + high) >>> 1`.
+          - **Kiểm tra tiến triển tới điểm dừng (`IL_INFINITE_LOOP`):** Trong `while`, biến điều khiển có chắc chắn tiến về điều kiện thoát trên *mọi nhánh `if/continue`* không?
+
+          **3. Ví dụ minh họa**
+          ```java
+          // BẪY off-by-one + empty check:
+          for (int i = 0; i <= items.size(); i++) { ... } // Sập tại i == items.size()!
+          // BẪY binary search overflow:
+          int mid = low + (high - low) / 2; // An toàn thay vì (low + high) / 2
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến với `List.subList` hoặc `String.substring`:* Cận trên `toIndex` là **exclusive**; khi tính `mid` hay cắt chuỗi `substring(0, Math.min(len, max))` trên dữ liệu Unicode có emoji (surrogate pairs), cần cẩn thận để không cắt đôi ký tự hoặc vượt `length()`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Mẫu lỗi bảo mật trong phân tích tĩnh"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận diện nguy cơ đưa dữ liệu không tin cậy vào câu truy vấn hoặc lệnh hệ thống từ cảnh báo phân tích tĩnh ra sao?"
+        knowledge: "Nguyên lý phân tích taint (taint analysis) cho lỗi injection (SQL injection, command injection): theo dõi đường truyền dữ liệu từ nguồn đầu vào không tin cậy (HTTP request, tham số, file ngoài) đến điểm nhạy cảm (nối chuỗi vào câu SQL, Runtime.exec/ProcessBuilder); kiểm tra xem dữ liệu đã đi qua cơ chế tham số hóa an toàn (PreparedStatement, truyền mảng đối số không qua shell) hay chưa."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta lần theo **đường truyền taint (`Source -> Transformation/Sanitizer -> Sink`)**: bất kỳ dữ liệu nào từ người dùng (`HttpServletRequest`, JSON, file) đi vào điểm thực thi nhạy cảm (`Statement.executeQuery`, `Runtime.exec`/`ProcessBuilder`) mà **chưa qua tham số hóa (`PreparedStatement`) hoặc truyền đối số tách biệt khỏi shell** đều là lỗ hổng Injection nghiêm trọng.
+
+          **2. Cách đánh giá & khắc phục cho SQL và OS Command Injection**
+
+          | Loại lỗi (SpotBugs FindSecBugs) | Sink nguy hiểm | Cách sửa đúng chuẩn |
+          | :--- | :--- | :--- |
+          | **SQL Injection (`SQL_INJECTION_JDBC`)** | Ghép chuỗi `+` vào `Statement` hoặc `ORDER BY` động | Dùng `PreparedStatement` (`?`) cho giá trị; dùng allowlist `Map` cho tên cột/bảng |
+          | **Command Injection (`COMMAND_INJECTION`)** | `Runtime.exec("sh -c " + userArg)` | Cấm gọi qua shell `sh -c`; dùng `new ProcessBuilder("pdfinfo", validatedArg)` truyền từng đối số tách biệt + allowlist |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // TỆ:  Runtime.getRuntime().exec(new String[]{"sh", "-c", "ls " + dir}); // Input "; rm -rf /" chạy lệnh kép!
+          // TỐT: Truyền từng phần tử qua ProcessBuilder không gọi shell + kiểm tra whitelist định dạng:
+          new ProcessBuilder("ls", validatedSafeDir).start();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Nghĩ rằng dùng `PreparedStatement` là an toàn 100% — nhưng nếu lập trình viên vẫn nối chuỗi vào mệnh đề `ORDER BY`, `GROUP BY` hoặc tên bảng (`"SELECT * FROM users ORDER BY " + sortField`), lỗ hổng SQL Injection vẫn tồn tại vì JDBC chỉ bind được giá trị chứ không bind được định danh SQL!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi ứng dụng xây dựng đường dẫn tệp từ đầu vào người dùng, bạn sẽ đánh giá khả năng truy cập ngoài thư mục cho phép như thế nào?"
+        knowledge: "Lỗ hổng Path Traversal và chuẩn hóa đường dẫn tệp: đầu vào chứa ký tự điều hướng (../, đường dẫn tuyệt đối hoặc symlink) có thể thoát khỏi thư mục gốc; nguyên tắc kiểm chứng bằng cách chuẩn hóa đường dẫn đích (Path.normalize/toRealPath) và đối chiếu tiền tố startsWith trên đối tượng Path chuẩn hóa thay vì kiểm tra chuỗi thô."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kiểm tra xem ứng dụng có thực hiện **chuẩn hóa đường dẫn thực tế (`Path.normalize()` / `toRealPath()`) TRƯỚC khi kiểm tra ranh giới thư mục bằng `Path.startsWith(normalizedBase)`** hay không — mọi kiểu lọc chuỗi thô như `replace("../", "")` hoặc `String.startsWith` đều có thể bị qua mặt.
+
+          **2. Ba lỗ hổng phổ biến khi kiểm tra đường dẫn**
+          - **Lọc chuỗi thô 1 lần:** `name.replace("../", "")` bị vượt qua ngay bằng `"....//secret.txt"` (sau replace trở thành `"../secret.txt"`!).
+          - **Dùng `String.startsWith` thay vì `Path.startsWith`:** Nếu gốc là `"/data/exports"` và đường dẫn chuẩn hóa là `"/data/exports_private/key.txt"`, `String.startsWith` trả **`true`**, trong khi `Path.startsWith` so sánh theo từng segment thư mục nên trả **`false`**.
+          - **Không chặn đường dẫn tuyệt đối & symlink:** `baseDir.resolve("/etc/passwd")` trên `java.nio.file.Path` trả về chính `"/etc/passwd"` bỏ qua `baseDir`; symlink trỏ ra ngoài cũng vượt qua `normalize()` (nên dùng `toRealPath()` khi file đã tồn tại).
+
+          **3. Ví dụ minh họa**
+          ```java
+          Path base = baseDir.toAbsolutePath().normalize();
+          Path target = base.resolve(userFilename).normalize();
+          if (!target.startsWith(base) || target.equals(base)) {
+              throw new SecurityException("Path traversal detected");
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu nghiệp vụ chỉ cần tên file đơn lẻ (không cần thư mục con), giải pháp an toàn nhất là kết hợp chuẩn hóa `Path` với **regex whitelist chặt chẽ** (ví dụ `^[a-zA-Z0-9._-]+$`) hoặc dùng `UUID` làm tên lưu trữ nội bộ rồi map tên gốc trong DB.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xem xét việc sử dụng bộ sinh số ngẫu nhiên cho chức năng bảo mật dựa trên những yêu cầu gì?"
+        knowledge: "Sự khác biệt giữa PRNG thông thường (java.util.Random, ThreadLocalRandom, Math.random) và CSPRNG (java.security.SecureRandom): với chức năng tạo token phiên, khóa, salt hoặc OTP, giá trị sinh ra phải không thể đoán trước từ tập đầu ra trước đó hay seed dựa trên thời gian."
+        answer: |
+          **1. Trả lời trực diện**
+          Với mọi chức năng bảo mật (tạo session token, reset-password token, CSRF, salt, khóa mã hóa, OTP), bắt buộc phải dùng **CSPRNG (`java.security.SecureRandom`)** thay vì `java.util.Random`, `Math.random()` hay `ThreadLocalRandom` (các bộ PRNG thông thường dễ bị suy ngược trạng thái chỉ sau vài giá trị quan sát).
+
+          **2. So sánh PRNG thường vs CSPRNG**
+
+          | Tiêu chí | `Random` / `Math.random()` / `ThreadLocalRandom` | `java.security.SecureRandom` |
+          | :--- | :--- | :--- |
+          | **Thuật toán & Mục đích** | LCG / Xorshift 48–64 bit cho mô phỏng, UI, game | CSPRNG lấy entropy từ hệ điều hành (`/dev/urandom`, CryptGenRandom) |
+          | **Tính dự đoán được** | **Có thể đoán** toàn bộ chuỗi tương lai chỉ từ 2 giá trị `nextInt()` liên tiếp! | **Không thể đoán trước** về mặt mật mã |
+          | **Cảnh báo tĩnh** | SpotBugs `PREDICTABLE_RANDOM` | Đạt chuẩn bảo mật |
+
+          **3. Ví dụ minh họa**
+          ```java
+          // TỆ: String otp = String.format("%06d", new Random().nextInt(1_000_000)); // Dễ đoán theo seed thời gian!
+          // TỐT: Dùng SecureRandom tái sử dụng instance thread-safe:
+          private static final SecureRandom SECURE_RNG = new SecureRandom();
+          String otp = String.format("%06d", SECURE_RNG.nextInt(1_000_000));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hiệu năng & bảo mật:* Tránh khởi tạo `new SecureRandom()` lặp lại trong từng request, và **tuyệt đối không truyền seed tĩnh hoặc `System.currentTimeMillis()` vào `new SecureRandom(seed)`** (làm mất nguồn entropy ngẫu nhiên của OS!).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi cảnh báo liên quan đến dữ liệu nhạy cảm được ghi log, bạn sẽ xác minh mức độ lộ lọt và phương án sửa ra sao?"
+        knowledge: "Phân loại dữ liệu nhạy cảm (mật khẩu, token, khóa bí mật, PII) và bề mặt log: kiểm tra xem giá trị thô có đi qua toString() của đối tượng, thông điệp ngoại lệ hoặc log đầu vào hay không; đánh giá rủi ro theo nơi lưu trữ log và áp dụng biện pháp loại bỏ, che mờ (masking) hoặc ghi mã định danh thay thế."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta lần theo mọi luồng dữ liệu nhạy cảm (mật khẩu, OTP, API token, số thẻ, PII) đi tới `Logger` — bao gồm cả đường gián tiếp qua **`object.toString()`** và **`exception.getMessage()`** — rồi khắc phục tận gốc bằng cách **loại bỏ khỏi log**, **override `toString()` an toàn** và **dùng correlation/ID thay thế** thay vì ghi dữ liệu thô.
+
+          **2. Quy trình xác minh mức độ lộ lọt & Khắc phục**
+          - **Xác minh bề mặt lộ lọt:**
+            - Kiểm tra `log.info("Payload={}", dto)`: Java `record` và Lombok `@Data`/`@ToString` mặc định in toàn bộ mọi trường!
+            - Kiểm tra log lỗi HTTP client hoặc stack trace: URL gọi ngoài có chứa query `?token=...` hoặc `?sig=...` không.
+            - Đánh giá nơi chứa log: log đẩy ra hệ thống tập trung (ELK/Datadog) có nhiều nhân sự đọc được thì mức rủi ro rất cao.
+          - **Phương án sửa theo thứ tự ưu tiên:**
+            1. **Không ghi bí mật (OTP, mật khẩu, token):** Chỉ ghi `userId`, `messageId`, `correlationId`.
+            2. **Che tại nguồn dữ liệu (DTO/Entity):** Dùng `@ToString(exclude = ...)` hoặc override `toString()` trả `***`.
+            3. **Masking lớp appender (Defense-in-depth):** Cấu hình Logback regex masking cho token/card pattern.
+
+          **3. Ví dụ minh họa**
+          ```java
+          public record AuthRequest(String username, String password) {
+              @Override public String toString() { return "AuthRequest[username=" + username + ", password=***]"; }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Khi vừa vá xong lỗi lộ token/mật khẩu trong log trên production, **đừng quên bước xoay vòng (rotate/revoke) các bí mật đã lỡ ghi vào log trước đó** — sửa code chỉ ngăn lộ *trong tương lai*, còn bí mật cũ vẫn đang nằm trong lịch sử log!
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Công cụ, đọc cảnh báo, phân loại và kiểm chứng bản sửa"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh cách SpotBugs, Error Prone và PMD tiếp cận phát hiện mẫu lỗi để chọn công cụ phù hợp thế nào?"
+        knowledge: "Đặc trưng kiến trúc ba công cụ phổ biến trong Java: PMD phân tích trực tiếp trên AST mã nguồn, mạnh về quy tắc cấu trúc, phong cách và anti-pattern cú pháp; Error Prone tích hợp vào trình biên dịch javac với thông tin kiểu đầy đủ để bắt lỗi ngữ nghĩa ngay lúc biên dịch; SpotBugs phân tích trên bytecode đã biên dịch kết hợp đồ thị luồng dữ liệu để phát hiện bug pattern phức tạp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba công cụ hoạt động ở ba tầng khác nhau: **PMD** đọc **AST mã nguồn** (nhanh, mạnh về anti-pattern cú pháp và quy tắc tùy biến bằng XPath), **Error Prone** gắn trực tiếp vào **trình biên dịch `javac`** (có full type resolution, chặn bug ngay lúc compile), còn **SpotBugs** phân tích **bytecode `.class`** kết hợp dataflow (bắt tốt null, đồng thời, rò rỉ tài nguyên kể cả trên mã sinh).
+
+          **2. Bảng so sánh SpotBugs vs Error Prone vs PMD**
+
+          | Tiêu chí | PMD | Error Prone | SpotBugs (+ FindSecBugs) |
+          | :--- | :--- | :--- | :--- |
+          | **Đầu vào phân tích** | Mã nguồn `.java` (AST) | AST + Symbol/Type table của `javac` | Bytecode `.class` đã biên dịch |
+          | **Điểm mạnh nhất** | Anti-pattern cấu trúc, `CloseResource`, XPath rule dễ viết | Lỗi API/kiểu lúc compile (`CollectionIncompatibleType`, `CheckReturnValue`) + plugin NullAway | Null dereference, `equals/hashCode`, concurrency lockset, bảo mật |
+          | **Tác động lên build** | Rất nhanh, chạy độc lập không cần compile | Chạy trong pha `compile` (bắt buộc sửa mới build qua nếu bật error) | Cần biên dịch trước; phân tích nặng hơn nếu bật `-effort:Max` |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Muốn chặn ngay lỗi `Set<Long>.contains(Integer)` và quên xử lý `@CheckReturnValue` lúc compile -> Chọn Error Prone.
+          - Muốn quét sâu `IS2_INCONSISTENT_SYNC`, `SQL_INJECTION_JDBC` trên cả mã Lombok đã biên dịch -> Chọn SpotBugs.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Các đội ngũ Java hiện đại thường kết hợp **Error Prone (+ NullAway)** trong pha compile để phản hồi siêu nhanh + **SpotBugs** trong bước `verify` trên CI cho các mẫu lỗi luồng dữ liệu/bảo mật sâu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết lập việc chạy phân tích tĩnh trong dự án dùng Maven hoặc Gradle sao cho kết quả tái lập được ra sao?"
+        knowledge: "Nguyên tắc tính tái lập trong cấu hình build Maven/Gradle: cố định phiên bản plugin, phiên bản công cụ và tập quy tắc ngay trong cấu hình dự án được quản lý phiên bản; đồng bộ phiên bản JDK biên dịch và khai báo rõ tệp cấu hình loại trừ/mức nghiêm trọng để mọi máy lập trình viên và CI tạo ra cùng một tập cảnh báo."
+        answer: |
+          **1. Trả lời trực diện**
+          Để kết quả phân tích tĩnh trên máy cá nhân và CI khớp nhau 100%, phải **khóa cứng mọi phiên bản** (plugin, core analyzer, ruleset, JDK toolchain) ngay trong cấu hình build được commit vào Git, dùng **Maven/Gradle Wrapper**, và khai báo rõ tệp cấu hình exclude/severity tương đối theo gốc dự án.
+
+          **2. Các nguyên tắc bảo đảm Reproducibility**
+          - **Version Pinning:** Khóa rõ version cả plugin (`spotbugs-maven-plugin`) lẫn engine (`spotbugs`, `findsecbugs-plugin`, `pmd`, `error_prone_core`) — không dùng `LATEST` hay phụ thuộc plugin cài rời trong IDE.
+          - **Đồng bộ JDK & Encoding:** Dùng Maven Wrapper (`./mvnw`) / Gradle Wrapper (`./gradlew`), cấu hình `<maven.compiler.release>` / Gradle Java Toolchain và `UTF-8` thống nhất.
+          - **Lưu cấu hình filter trong Repo:** Đặt `spotbugs-exclude.xml`, `pmd-ruleset.xml` ngay trong Git (nhất quán chữ hoa/thường đường dẫn cho Linux CI).
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <plugin>
+              <groupId>com.github.spotbugs</groupId>
+              <artifactId>spotbugs-maven-plugin</artifactId>
+              <version>4.8.6.6</version>
+              <configuration>
+                  <effort>Max</effort><threshold>Medium</threshold>
+                  <excludeFilterFile>${maven.multiModuleProjectDirectory}/config/spotbugs-exclude.xml</excludeFilterFile>
+              </configuration>
+          </plugin>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không chạy `clean compile` trước khi quét bytecode (SpotBugs), khiến máy cá nhân phân tích nhầm các file `.class` cũ còn sót lại của một class đã xóa hoặc đổi tên!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn tập quy tắc phân tích tĩnh ban đầu như thế nào để tập trung vào rủi ro lớn và giảm nhiễu?"
+        knowledge: "Chiến lược tinh chỉnh rule set theo tỷ lệ tín hiệu trên nhiễu (signal-to-noise ratio): ưu tiên bật các nhóm quy tắc phát hiện lỗi đúng đắn (correctness), đồng thời, tài nguyên và bảo mật có độ chính xác cao; tạm gác hoặc để mức thông tin các quy tắc thiên về phong cách dễ gây mệt mỏi cảnh báo ở giai đoạn đầu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ở giai đoạn đầu, áp dụng chiến lược **High Signal-to-Noise Ratio**: chỉ bật mức chặn build (`error`) cho các nhóm rule có **độ chính xác cao và hậu quả lớn** (`Correctness`, `Security`, `Resource Leak`, `Multithreading`), tạm tắt hoặc đặt mức `warning`/`info` các rule thiên về phong cách hay suy đoán dễ báo nhầm.
+
+          **2. Lộ trình chọn lọc Rule Set ban đầu**
+          - **Ưu tiên bật ngay (Chặn build):**
+            - *Correctness:* `NP_ALWAYS_NULL`, `RV_RETURN_VALUE_IGNORED`, `EC_UNRELATED_TYPES`, `HE_EQUALS_NO_HASHCODE`.
+            - *Resource & Concurrency:* `OS_OPEN_STREAM`, `CloseResource`, `IS2_INCONSISTENT_SYNC`.
+            - *Security:* `SQL_INJECTION_JDBC`, `PATH_TRAVERSAL_IN`, `PREDICTABLE_RANDOM`.
+          - **Tạm hoãn / Đưa về mức thấp:** Các rule phong cách (PMD `TooManyStaticImports`, `OnlyOneReturn`) hoặc các rule độ tin cậy thấp (`Low` confidence) ở SpotBugs khi mới áp dụng.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- SpotBugs: chọn threshold=Medium hoặc High giai đoạn đầu để loại bỏ cảnh báo Low confidence gây nhiễu -->
+          <configuration>
+              <effort>Max</effort>
+              <threshold>Medium</threshold>
+              <onlyAnalyze>com.example.core.-</onlyAnalyze>
+          </configuration>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Bật ngay tất cả rule mặc định (như PMD `all` + SpotBugs `Low` threshold) trong ngày đầu tiên gần như chắc chắn dẫn tới *alert fatigue* và làm cả team mất niềm tin vào công cụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đọc một cảnh báo phân tích tĩnh gồm vị trí, đường suy luận và mức độ nghiêm trọng theo trình tự nào?"
+        knowledge: "Cấu trúc một cảnh báo phân tích tĩnh: loại mẫu lỗi (bug pattern/rule), mức độ nghiêm trọng và độ tin cậy (severity/confidence), vị trí phát sinh (tệp, dòng, phương thức) và vết suy luận luồng điều khiển/dữ liệu (trace); đọc từ mô tả bản chất quy tắc rồi đối chiếu từng bước vết suy luận với mã nguồn thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì nhìn vào số dòng rồi sửa mò cho hết gạch đỏ, ta đọc cảnh báo theo **4 bước tuần tự**: (1) đọc **Bug Pattern & Mô tả bản chất lỗi**, (2) xem **Severity & Confidence**, (3) định vị **tệp/phương thức/dòng phát sinh**, và (4) lần theo **từng bước vết suy luận (dataflow/CFG trace)** đối chiếu với mã nguồn thực tế.
+
+          **2. Trình tự đọc hiểu một finding chuẩn**
+          1. **Rule ID / Bug Pattern:** Hiểu *tại sao* mẫu này nguy hiểm (ví dụ `NP_NULL_ON_SOME_PATH` hay `EI_EXPOSE_REP`).
+          2. **Severity & Confidence:** Phân biệt mức độ hậu quả (Severity) với mức độ chắc chắn của bộ suy luận (Confidence `High`/`Medium`/`Low`).
+          3. **Primary Location & Secondary Locations (Trace):** SpotBugs/CodeQL/SARIF luôn liệt kê nhiều mốc: điểm khởi tạo/nguồn `null` (dòng 12) -> nhánh rẽ (dòng 16) -> điểm dereference (dòng 24).
+          4. **Đối chiếu ngữ cảnh thực tế:** Kiểm tra xem có tiền điều kiện/bất biến nào bên ngoài bảo vệ mà công cụ không thấy không.
+
+          **3. Ví dụ minh họa**
+          ```text
+          [M] NP_NULL_ON_SOME_PATH @ OrderService.java:48 (Confidence: High)
+            - Line 35: `discount` có thể null khi trả về từ findDiscount()
+            - Line 39: Nhánh `isVip == false` bỏ qua gán giá trị
+            - Line 48: Dereference `discount.amount()` -> Đọc trace 3 dòng là thấy ngay nhánh thiếu!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lỗi đọc cảnh báo hay gặp:* Chỉ nhìn dòng cuối (nơi ném NPE dòng 48) mà không đọc các dòng phụ trong trace (dòng 35, 39) — dẫn tới việc sửa sai chỗ hoặc gắn `@SuppressWarnings` nhầm!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt cảnh báo nguy hiểm thực sự, cảnh báo sai và cảnh báo chỉ phản ánh sở thích phong cách bằng cách nào?"
+        knowledge: "Tiêu chí phân loại cảnh báo: cảnh báo đúng (true positive) khi tồn tại kịch bản thực thi khả thi dẫn đến lỗi hành vi/bảo mật; cảnh báo sai (false positive) khi bất biến ngữ cảnh khiến nhánh lỗi không thể xảy ra; cảnh báo phong cách khi mã vẫn đúng ngữ nghĩa và chỉ liên quan đến quy ước trình bày."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân loại dựa vào **tính khả thi của kịch bản lỗi lúc chạy** và **tác động ngữ nghĩa**: **True Positive** có đường thực thi thực tế gây sai dữ liệu/lỗi/bảo mật; **False Positive** có bất biến ngữ cảnh ngăn nhánh lỗi xảy ra; còn **Style/Preference** không đổi hành vi runtime mà chỉ là quy ước trình bày.
+
+          **2. Bảng tiêu chí phân loại nhanh**
+
+          | Phân loại | Câu hỏi kiểm chứng | Hành động |
+          | :--- | :--- | :--- |
+          | **True Positive (Nguy hiểm thật)** | Có tồn tại input hoặc kịch bản đa luồng làm lỗi xảy ra không? | **Bắt buộc sửa code** + thêm regression test |
+          | **False Positive (Cảnh báo sai)** | Bất biến nghiệp vụ/framework có đảm bảo tuyệt đối điều kiện lỗi bất khả thi không? | Tái cấu trúc cho rõ hơn, hoặc **suppress hẹp kèm giải thích bất biến** |
+          | **Style / Preference** | Sửa xong bytecode và hành vi runtime có giống hệt cũ không? | Tuân theo chuẩn chung hoặc tắt rule nếu gây nhiễu |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - True Positive:  `double total = price * qty;` trong tính tiền (sai số tích lũy thật).
+          - False Positive: `SpotBugs` báo unused field trên trường được Spring/Jackson inject qua reflection.
+          - Style:          PMD `LocalVariableCouldBeFinal` (không ảnh hưởng bytecode/độ đúng đắn).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Cẩn thận với những cảnh báo tưởng là *Style* (như `EI_EXPOSE_REP` — trả về trực tiếp `List` khả biến nội bộ) nhưng thực chất lại phá vỡ tính đóng gói hoặc gây lỗi `ConcurrentModificationException` khi caller sửa nhầm list đó!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi chưa thể tái hiện lỗi mà công cụ cảnh báo, bạn sẽ thu thập thêm bằng chứng nào trước khi sửa mã?"
+        knowledge: "Phương pháp xác minh giả thuyết từ mã nguồn tĩnh: truy vết ngược các điểm gọi (call hierarchy) xem dữ liệu đầu vào thực tế có thể chạm điều kiện lỗi không, kiểm tra các ràng buộc từ schema/annotation/cấu hình bên ngoài, đọc log hệ thống và viết ca kiểm thử thăm dò trước khi kết luận."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi chưa tái hiện được ngay, không sửa mò và cũng không vội đánh dấu false positive; cần thu thập **4 nguồn bằng chứng**: (1) **Call Hierarchy truy ngược tới điểm vào**, (2) **Ràng buộc ngoài code** (DB `NOT NULL`, Bean Validation, config), (3) **Log/Telemetry thực tế**, và (4) **Unit Test thăm dò (Exploratory Test)** trên chính hàm đó.
+
+          **2. Quy trình thu thập bằng chứng**
+          - **Truy vết ngược Call Hierarchy:** Xem tham số nghi vấn (ví dụ có thể `null` hoặc âm) có thực sự được truyền từ Controller/Queue/Batch Job nào vào hàm này hay đã bị chặn ở tầng ngoài.
+          - **Kiểm tra hợp đồng ngoài AST:** Kiểm tra constraint DB (`NOT NULL`), OpenAPI schema, hoặc Spring `@Valid` — nhưng nhớ xác minh dữ liệu cũ trong DB có thể từng vi phạm trước khi thêm constraint!
+          - **Soi log/monitoring production:** Tìm xem từng có ngoại lệ hoặc giá trị biên tương tự xuất hiện rải rác trong log chưa.
+          - **Viết Exploratory Unit Test:** Dựng test gọi trực tiếp hàm với điều kiện biên từ trace của công cụ để chứng minh hành vi khi chạm nhánh đó.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Exploratory Test kiểm chứng cảnh báo tràn số hoặc null từ trace:
+          @Test void probeOverflowHypothesis() {
+              assertThatThrownBy(() -> feeService.calc(Integer.MAX_VALUE, 100)) ...
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Đôi khi không tái hiện được ở E2E test chỉ vì API Gateway hiện tại chặn input, nhưng hàm service công khai đó có thể bị một **consumer mới / cron job mới** gọi trực tiếp trong tương lai — gia cố điều kiện biên ngay tại hàm vẫn là lựa chọn kỹ thuật an toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ ưu tiên sửa các cảnh báo dựa trên khả năng xảy ra lỗi, hậu quả và phạm vi ảnh hưởng như thế nào?"
+        knowledge: "Khung đánh giá rủi ro (risk-based triage): kết hợp xác suất kích hoạt trong luồng chạy thực tế (mã nóng, đầu vào người dùng trực tiếp) với mức độ nghiêm trọng của hậu quả (lộ lọt bảo mật, hỏng dữ liệu, sập dịch vụ) và phạm vi lan tỏa (module dùng chung so với mã ít dùng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta ưu tiên theo **Risk-based Triage** dựa trên 3 trục: **Khả năng chạm tới từ đầu vào thực (Reachability / Hot Path)** × **Mức độ nghiêm trọng của hậu quả (Impact)** × **Phạm vi lan tỏa (Blast Radius)**, thay vì sắp xếp máy móc theo mức `High/Medium` mặc định của công cụ.
+
+          **2. Ma trận ưu tiên xử lý cảnh báo**
+
+          | Mức ưu tiên | Đặc điểm tổ hợp rủi ro | Ví dụ |
+          | :--- | :--- | :--- |
+          | **P0 (Sửa ngay / Chặn phát hành)** | Chạm trực tiếp từ input công khai + hậu quả bảo mật/mất tiền/sập hệ thống | SQL Injection ở Controller, lộ secret trong log, deadlock ở luồng thanh toán |
+          | **P1 (Trong Sprint)** | Module lõi dùng chung nhiều nơi, hoặc lỗi rò rỉ tài nguyên / sai số liệu trên luồng thường xuyên | Rò rỉ JDBC/Stream ở batch chạy hằng giờ, `BigDecimal` sai tiền |
+          | **P2 / P3 (Lên backlog / Dọn dần)** | Mã ít chạy, script nội bộ, hoặc lỗi tiềm ẩn chưa có đường kích hoạt trực tiếp | Cảnh báo thiết kế/style ở công cụ admin nội bộ ít dùng |
+
+          **3. Ví dụ minh họa**
+          ```text
+          So sánh 2 cảnh báo cùng nhãn HIGH:
+          - Cảnh báo A: Rò rỉ stream trong 1 hàm utility chạy 1 lần lúc dev test -> P2.
+          - Cảnh báo B: Path Traversal ở endpoint `/download` public -> P0 (vá ngay trước khi release!).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Một lỗi ở **thư viện dùng chung nội bộ (`common-utils`)** dù xác suất kích hoạt tại một nơi nhỏ nhưng có **Blast Radius rất lớn** (hàng chục service gọi vào) -> luôn phải nâng mức ưu tiên cao hơn mã cục bộ trong một service đơn lẻ.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế bài kiểm thử hồi quy để chứng minh một bản sửa cho lỗi được phát hiện tĩnh thực sự giải quyết vấn đề ra sao?"
+        knowledge: "Nguyên tắc kiểm thử hồi quy định hướng lỗi (bug-driven regression test): tái lập đúng điều kiện biên, trạng thái null, dữ liệu lỗi hoặc ngữ cảnh đa luồng làm lỗi xuất hiện để thấy test thất bại trước khi sửa, rồi xác nhận test vượt qua sau khi sửa và vẫn bao phủ các nhánh hành vi bình thường."
+        answer: |
+          **1. Trả lời trực diện**
+          Một bản sửa đúng chuẩn phải đi kèm **Bug-Driven Regression Test** theo chu trình **Red -> Green**: tái hiện đúng đầu vào gây lỗi (giá trị `null`, số nguyên cực đại, payload injection, nhiều thread chạy song song) để chứng minh **test fail trên code cũ**, sau đó **pass trên code mới** và không phá vỡ các case bình thường.
+
+          **2. Cách viết Regression Test cho từng loại lỗi phân tích tĩnh**
+          - **Null / Boundary / Overflow:** Truyền trực tiếp `null`, `List.of()`, `Integer.MAX_VALUE` hoặc `0.1 + 0.2` để thấy trước khi sửa bị `NPE`/tràn âm/sai số.
+          - **Resource Leak:** Dùng mock/spy `AutoCloseable` đếm `openCount` và ép hàm đọc ném `IOException` giữa chừng -> assert `close()` vẫn được gọi (`openCount == 0`).
+          - **Security (SQLi / Path Traversal):** Truyền payload tấn công thực tế (như `"....//etc/passwd"`) -> assert ném `SecurityException`.
+          - **Concurrency:** Dùng `ExecutorService` + `CountDownLatch` chạy nhiều luồng đồng thời lặp lại nhiều vòng để tăng xác suất kích hoạt race condition.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void shouldCloseStreamEvenWhenParserThrowsIoException() throws Exception {
+              AtomicBoolean closed = new AtomicBoolean(false);
+              InputStream failingStream = new FailingAfterHeaderInputStream(closed);
+              assertThatThrownBy(() -> parser.parse(failingStream)).isInstanceOf(IOException.class);
+              assertThat(closed).isTrue(); // Fail trước khi dùng try-with-resources; Pass sau khi sửa!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Viết test sau khi đã sửa code mà chưa bao giờ chạy thử test đó trên code cũ — rất dễ viết nhầm test luôn pass dù bug vẫn còn tồn tại!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi bản sửa làm cảnh báo biến mất nhưng có nguy cơ thay đổi hành vi chương trình, bạn sẽ kiểm chứng thêm điều gì?"
+        knowledge: "Rủi ro của bản sửa chỉ nhằm 'làm im công cụ' (warning-driven refactoring): thay đổi thứ tự kiểm tra, thêm giá trị mặc định, đổi ngoại lệ hoặc khóa đồng bộ có thể làm đổi hợp đồng API với caller; cần đối chiếu hậu điều kiện/ngoại lệ ném ra, kiểm tra hành vi trên luồng biên và chạy bộ kiểm thử tích hợp hiện có."
+        answer: |
+          **1. Trả lời trực diện**
+          Sửa code chỉ để "làm im công cụ" (*warning-driven refactoring*) rất dễ vô tình đổi hợp đồng API với caller; do đó cần kiểm chứng thêm 4 khía cạnh: **kiểu ngoại lệ ném ra**, **giá trị trả về khi lỗi/null**, **tác dụng phụ của thứ tự đánh giá**, và **hành vi khóa đa luồng** thông qua kiểm thử hợp đồng và tích hợp.
+
+          **2. Bốn thay đổi hành vi nguy hiểm hay xảy ra khi "vá vội" cảnh báo**
+          - **Đổi fail-fast thành fail-silent:** Thêm `if (x == null) return;` để hết cảnh báo `NP_NULL_ON_SOME_PATH`, nhưng trước đó hàm vốn ném `IllegalArgumentException`/`NPE` giúp caller phát hiện lỗi sớm -> nay caller nhận im lặng và hỏng dữ liệu phía sau!
+          - **Đổi loại Collection / Giá trị mặc định:** Đổi trả `null` sang `List.of()` khi caller lại có code `if (res == null)` kiểm tra trạng thái "chưa khởi tạo".
+          - **Thêm `synchronized` quá rộng:** Sửa cảnh báo race condition bằng cách gắn `synchronized` lên cả hàm có gọi HTTP/DB bên trong -> gây nghẽn toàn bộ hệ thống hoặc deadlock mới!
+          - **Đổi `==` thành `.equals()` khi một vế có thể `null`:** Nếu vế trái `null`, `a.equals(b)` ném NPE; phải dùng `Objects.equals(a, b)`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Cẩn thận khi sửa cảnh báo null:
+          // Trước: nếu caller kỳ vọng hàm ném ngoại lệ khi orderId null, KHÔNG được âm thầm `if (orderId == null) return null;`
+          // Mà phải kiểm tra lại hợp đồng rồi dùng Objects.requireNonNull(orderId) nếu cần fail-fast!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Trước khi merge bất kỳ PR "dọn dẹp hàng loạt cảnh báo SpotBugs/PMD" nào, phải chạy toàn bộ **Integration & Contract Test Suite** và review kỹ từng chỗ thay đổi điều kiện/ngoại lệ như một thay đổi logic thực thụ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Quản trị cảnh báo, tích hợp CI và vận hành lâu dài"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định trường hợp nào được phép tắt một quy tắc hoặc suppress một cảnh báo, và ghi lý do thế nào?"
+        knowledge: "Nguyên tắc quản trị ngoại lệ cho quy tắc phân tích tĩnh: chỉ suppress ở phạm vi hẹp nhất (dòng/phương thức cụ thể) khi đã chứng minh được cảnh báo sai hoặc có lý do thiết kế có chủ đích; luôn kèm chú thích giải thích bất biến bảo vệ và chỉ tắt toàn cục khi quy tắc không phù hợp kiến trúc dự án."
+        answer: |
+          **1. Trả lời trực diện**
+          Chỉ được phép **suppress ở phạm vi hẹp nhất** (một dòng hoặc một phương thức) sau khi đã **chứng minh chắc chắn là False Positive hoặc đánh đổi thiết kế có chủ đích**, luôn bắt buộc ghi rõ **bất biến bảo vệ + mã ticket** ngay cạnh ngoại lệ; và chỉ tắt toàn cục khi rule xung đột hệ thống với kiến trúc dự án (như Spring proxy hoặc Lombok).
+
+          **2. Tiêu chuẩn cấp Suppression & Ghi lý giải**
+          - **Phạm vi tối thiểu:** Dùng `@SuppressFBWarnings(value = "...", justification = "...")` (SpotBugs) hoặc `@SuppressWarnings("...")` (Error Prone/PMD) đúng tại method/biến, **tuyệt đối cấm suppress cả package hoặc dùng wildcard mọi bug pattern**.
+          - **Bắt buộc có `justification` rõ nghĩa:** Phải nêu *tại sao an toàn* (bất biến bảo vệ là gì), không viết chung chung kiểu `"false positive"` hay `"fix later"`.
+          - **Kiểm soát khi review PR:** Mọi dòng thêm `Suppress` mới đều phải được Tech Lead/Security xem xét lý do.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @SuppressFBWarnings(
+              value = "EI_EXPOSE_REP2",
+              justification = "ConfigMap đã được bọc Collections.unmodifiableMap() trước khi truyền vào constructor")
+          public AppSettings(Map<String, String> immutableMap) { this.settings = immutableMap; }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Khi gắn `@SuppressFBWarnings` (của SpotBugs), lưu ý đặt `justification` mô tả bất biến hiện tại; nếu sau này đồng nghiệp sửa hàm gọi truyền vào `HashMap` khả biến, chính comment `justification` đó giúp reviewer nhận ra bất biến không còn đúng nữa!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ theo dõi các cảnh báo đã được chấp nhận tạm thời để chúng không bị bỏ quên qua nhiều bản phát hành ra sao?"
+        knowledge: "Quản lý nợ kỹ thuật từ cảnh báo trì hoãn: gắn thẻ theo dõi (issue/ticket, ngày rà soát hoặc điều kiện hết hạn) cho các ngoại lệ tạm thời, tách biệt rạch ròi giữa cảnh báo đã xác minh vô hại với cảnh báo hoãn sửa, và đưa việc rà soát danh sách suppress vào lịch bảo trì định kỳ."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải tách rạch ròi giữa **Verified False Positive (vô hại lâu dài)** và **Deferred / Temporary Acceptance (nợ kỹ thuật hoãn sửa)**: mọi ngoại lệ tạm thời bắt buộc gắn **mã ticket (Jira) + ngày hết hạn review**, và được kiểm tra tự động trong CI hoặc buổi Tech Debt Review định kỳ để không bị lãng quên qua nhiều quý.
+
+          **2. Cơ chế theo dõi cảnh báo chấp nhận tạm thời**
+          - **Gắn metadata truy vết chuẩn hóa:** Ví dụ `justification = "DEFERRED(TECH-415, review-by:2027-03): ..."` trong annotation hoặc thẻ `<Bug>` trong `spotbugs-exclude.xml`.
+          - **Cảnh báo quá hạn (Expiration Alert):** Một script CI nhẹ định kỳ quét ngày `review-by` hoặc kiểm tra trạng thái ticket Jira đã đóng chưa để nhắc dọn bỏ suppression.
+          - **Dashboard đếm số lượng Suppression:** Theo dõi biểu đồ tổng số suppression theo thời gian — nếu tăng đều qua các sprint nghĩa là nhóm đang lạm dụng né tránh cảnh báo.
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- spotbugs-exclude.xml: phân tách rõ tạm thời (có ticket + hạn) vs vĩnh viễn -->
+          <Match>
+              <Class name="com.example.legacy.OldReportExporter"/>
+              <Bug pattern="OS_OPEN_STREAM"/>
+              <!-- DEFERRED(TECH-892, expires:2027-02-01): Refactor sang try-with-resources khi tách module v2 -->
+          </Match>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Không dùng chung một file `exclude.xml` lẫn lộn giữa *mã sinh tự động*, *false positive đã chứng minh*, và *lỗi thật đang nợ kỹ thuật* — tách rõ bằng comment/file riêng giúp đo lường đúng lượng nợ kỹ thuật thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi đưa phân tích tĩnh vào repository cũ có rất nhiều cảnh báo, bạn sẽ xây dựng baseline và quy tắc ngăn lỗi mới thế nào?"
+        knowledge: "Chiến lược áp dụng phân tích tĩnh cho mã nguồn kế thừa (legacy codebase): chụp ảnh trạng thái cảnh báo hiện tại làm baseline (đường cơ sở) để không làm tắc nghẽn build ngay lập tức, thiết lập cổng chặn tuyệt đối với cảnh báo mới phát sinh trong mã thay đổi (ratchet/new-code gate) và giảm dần tồn đọng theo từng khu vực ưu tiên."
+        answer: |
+          **1. Trả lời trực diện**
+          Với repository legacy hàng nghìn lỗi cũ, không cố sửa sạch 100% trước khi bật CI; ta áp dụng chiến lược **Baseline + Ratchet Gate (Clean as You Code)**: đóng băng tập lỗi cũ làm **baseline** (không chặn PR chỉ vì lỗi cũ ở file khác), thiết lập cổng **chặn tuyệt đối mọi cảnh báo MỚI phát sinh**, rồi giảm dần baseline theo từng sprint.
+
+          **2. Lộ trình 3 bước đưa phân tích tĩnh vào Legacy Repo**
+          1. **Chụp Baseline:** Chạy SpotBugs/PMD ở chế độ xuất SARIF/XML trên nhánh `main` để tạo `baseline-excludes.xml` (hoặc dùng SonarQube New Code Quality Gate / Error Prone baseline).
+          2. **Chặn Hồi quy Mới (New-Code Gate):** Trên mọi PR, CI chỉ fail nếu xuất hiện **cảnh báo mới** ngoài baseline (hoặc nằm trên các dòng/file chạm tới trong PR).
+          3. **Ratcheting & Dọn theo vùng ưu tiên:** Xử lý trước nhóm lỗi `CRITICAL/Security` trong baseline (SQLi, Path Traversal, Secret Leak), và tự động thu hẹp `baseline-excludes.xml` mỗi khi một file cũ được dọn sạch.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # So sánh báo cáo SARIF của PR với baseline trên main: chỉ fail nếu (PR_issues - baseline_issues) khác rỗng!
+          python scripts/sarif_diff_gate.py --baseline .ci/spotbugs-main.sarif --current target/spotbugs.sarif
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Baseline theo số dòng chính xác (`line=42`) sẽ vỡ hàng loạt khi đồng nghiệp thêm 2 dòng import ở đầu file; nên khớp baseline theo **fingerprint ổn định `(ruleId, className/methodName, bugHash)`** thay vì số dòng tuyệt đối.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tích hợp kết quả phân tích tĩnh vào CI và pull request để người viết mã nhận phản hồi đủ sớm ra sao?"
+        knowledge: "Tích hợp shift-left trong quy trình phát triển: chạy phân tích nhanh ở máy lập trình viên/IDE hoặc hook trước khi đẩy mã, chạy đầy đủ trên pipeline PR và ánh xạ cảnh báo thành chú thích trực tiếp trên các dòng thay đổi (diff-aware) với ngưỡng chặn merge rõ ràng."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng tư duy **Shift-Left đa tầng**: phản hồi ngay trong **IDE / pha compile (Error Prone)** khi dev vừa gõ mã, chạy đầy đủ **SpotBugs/PMD trên Pull Request CI** xuất định dạng **SARIF**, và ánh xạ cảnh báo thành **PR inline annotations** ngay tại dòng thay đổi kèm quy tắc chặn merge rõ ràng.
+
+          **2. Thiết kế vòng phản hồi nhanh (Fast Feedback Loop)**
+          - **Tầng 1 — Local / IDE (Mili-giây – Giây):** Cài SonarLint / SpotBugs plugin trong IDE và bật Error Prone ngay trong `javac` để dev thấy lỗi trước khi kịp commit.
+          - **Tầng 2 — CI Pull Request (Vài chục giây – Vài phút):** Xuất báo cáo SARIF (`spotbugs.sarif`) nạp lên GitHub Code Scanning / GitLab Code Quality / Reviewdog để ghim cảnh báo trực tiếp vào từng dòng diff của PR.
+          - **Tầng 3 — Merge Gate minh bạch:** Quy định rõ mức nào chặn merge (`High/Medium Correctness & Security`), mức nào chỉ hiển thị gợi ý để reviewer và tác giả không phải đoán.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # GitHub Actions đẩy kết quả SARIF từ SpotBugs lên tab Security & PR diff inline:
+          - uses: github/codeql-action/upload-sarif@v3
+            with:
+              sarif_file: target/spotbugsXml.sarif
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu job phân tích tĩnh chạy quá chậm (15–20 phút) và bắt dev chờ sau cùng mới báo lỗi đơn giản, dev sẽ bỏ qua — hãy xếp **Error Prone / PMD chạy song song hoặc trước bước Integration Test nặng**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý trường hợp kết quả phân tích tĩnh khác nhau giữa máy lập trình viên và CI theo những bước nào?"
+        knowledge: "Các nguyên nhân gây lệch kết quả giữa môi trường cục bộ và CI: khác biệt phiên bản JDK, phiên bản công cụ/plugin, tham số cấu hình hoặc cache build cũ, đường dẫn mã nguồn sinh tự động, hoặc việc máy cá nhân không chạy biên dịch sạch (clean build) trước khi phân tích bytecode."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi máy cá nhân xanh nhưng CI đỏ (hoặc ngược lại), ta kiểm tra theo 4 trục sai lệch môi trường: **clean build bytecode**, **phiên bản JDK/compiler**, **phiên bản plugin & engine (IDE plugin vs Maven/Gradle)**, và **đường dẫn tệp/case-sensitivity trên Linux vs Windows/macOS**.
+
+          **2. Quy trình 4 bước truy tìm nguyên nhân lệch kết quả**
+          1. **Kiểm tra Clean Build (đối với SpotBugs bytecode):** Trên máy dev có thể còn `.class` cũ trong `target/` hoặc chưa chạy `annotationProcessor` (Lombok/MapStruct); chạy `./mvnw clean verify` (hoặc `./gradlew clean check`).
+          2. **Đối chiếu phiên bản JDK & Công cụ:** Kiểm tra `java -version` và plugin IDE (SpotBugs/PMD plugin của IntelliJ thường dùng bản core khác với `pom.xml`/`build.gradle`).
+          3. **Kiểm tra Profile, Encoding & OS Path:** Lệch đường dẫn hoa-thường trên Linux (`spotbugs-exclude.xml`), thiếu flag `-Dspotbugs.effort=Max` ở một bên, hoặc khác `file.encoding` UTF-8.
+          4. **Tái hiện bằng Container CI:** Chạy chính xác lệnh của CI bên trong Docker image tương ứng (ví dụ `eclipse-temurin:21-jdk`) ngay trên máy local.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Lệnh chuẩn hóa chạy giống hệt CI trên máy cá nhân:
+          ./mvnw -B clean test-compile spotbugs:check pmd:check
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên tắc cốt lõi:* Kết quả của **Maven/Gradle CLI** mới là chuẩn chân lý (Source of Truth) cho CI; nếu plugin GUI trong IDE báo khác, hãy đồng bộ cấu hình IDE theo file build thay vì ngược lại.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ điều chỉnh phạm vi phân tích đối với mã sinh tự động, mã kiểm thử hoặc thư viện bên thứ ba như thế nào?"
+        knowledge: "Phân tách phạm vi phân tích theo quyền kiểm soát và đặc thù mã: loại trừ mã sinh tự động và mã bên thứ ba để tránh cảnh báo không sửa trực tiếp được, đồng thời áp dụng bộ quy tắc riêng cho mã kiểm thử (chấp nhận một số mẫu phục vụ test nhưng vẫn giữ quy tắc tránh flaky test, rò rỉ tài nguyên)."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân tách rõ **3 vùng mã theo quyền kiểm soát**: **loại trừ thư viện ngoài và mã sinh tự động** khỏi các cổng chặn PR (chỉ dùng thư viện ngoài làm `-auxclasspath` tham chiếu ngữ nghĩa), trong khi **mã kiểm thử (`src/test`) dùng bộ quy tắc riêng** — nới lỏng phong cách/magic number nhưng vẫn siết rò rỉ tài nguyên, lỗi JUnit và bí mật thật.
+
+          **2. Chính sách phạm vi theo từng vùng mã**
+
+          | Vùng mã | Chính sách quét | Lý do |
+          | :--- | :--- | :--- |
+          | **Thư viện bên thứ ba (JAR)** | Không báo lỗi lên dev; chỉ nạp vào `auxClasspath` (kèm SCA/CVE check riêng) | Dev không sửa trực tiếp code của thư viện ngoài được |
+          | **Mã sinh tự động (OpenAPI/Protobuf/Lombok)** | Loại trừ ở app repo (`@Generated` / exclude path); quét mẫu ở repo generator | Sửa tay sẽ bị ghi đè khi tái sinh |
+          | **Mã kiểm thử (`src/test/java`)** | Giữ rule đúng đắn/tài nguyên/JUnit/no-hardcoded-real-keys; nới rule phong cách | Tránh flaky test, rò rỉ Docker/file handle hoặc lộ API key thật trong test |
+
+          **3. Ví dụ minh họa**
+          ```xml
+          <!-- SpotBugs: loại trừ lớp có @lombok.Generated hoặc package mã sinh OpenAPI -->
+          <Match><Class name="~com\.example\.generated\.openapi\..*"/></Match>
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy an ninh:* Đừng bao giờ tắt toàn bộ rule bảo mật cho `src/test/**` — rất nhiều sự cố lộ AWS key hoặc lỗi Path Traversal vào file thật trong máy CI bắt nguồn từ test helper không được giám sát!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ đánh giá hiệu quả của công cụ phân tích tĩnh thông qua tỷ lệ cảnh báo hữu ích, lỗi lọt và thời gian xử lý ra sao?"
+        knowledge: "Các chỉ số vận hành chất lượng phân tích tĩnh: theo dõi tỷ lệ cảnh báo được sửa thực chất so với bị bỏ qua/suppress (độ chính xác hữu dụng), phân tích nguyên nhân gốc các sự cố sản xuất xem quy tắc nào bị lọt, và đo thời gian chạy trên CI cũng như thời gian lập trình viên xử lý phản hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          Hiệu quả của phân tích tĩnh không đo bằng *"số lượng cảnh báo tìm được nhiều hay ít"*, mà đo bằng **tỷ lệ cảnh báo được sửa thực chất (Fix Rate / Actionability)**, **tỷ lệ lỗi lọt ra production thuộc nhóm lẽ ra bắt được tĩnh (Escaped Defects)**, và **chi phí thời gian chạy CI + thời gian dev xử lý**.
+
+          **2. Bộ 4 chỉ số vận hành công cụ phân tích tĩnh**
+          - **Fix Rate vs Suppression Rate:** Nếu một rule có `> 40–50%` cảnh báo bị suppress hoặc tắt bỏ -> tỷ lệ nhiễu quá cao, cần tinh chỉnh hoặc gỡ bỏ.
+          - **Escaped Defect Root-Cause (Post-mortem):** Mỗi lần có sự cố production (như NPE, rò rỉ connection, SQLi), kiểm tra xem công cụ tĩnh hiện tại đã bỏ lọt vì chưa bật rule, thiếu annotation, hay nằm trong vùng bị suppress quá rộng.
+          - **CI Execution Time:** Theo dõi thời gian chạy plugin (`spotbugs`/`pmd`/`errorprone`) để giữ tổng build time PR trong ngưỡng chấp nhận được (bật cache/incremental nếu chậm).
+          - **Developer Satisfaction:** Khảo sát nhanh mức độ tin cậy của team mỗi quý.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Đánh giá sau 4 sprint:
+          - Rule `NP_NULL_ON_SOME_PATH`: 92% cảnh báo được sửa thật -> GIỮ & BẬT MỨC ERROR.
+          - Rule `EI_EXPOSE_REP`: 80% bị suppress trên DTO Spring -> CHUYỂN WARNING hoặc TẮT ở DTO package!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Quy luật thực tế:* Một bộ quy tắc nhỏ (30 rule chính xác 95%) được cả nhóm tin tưởng và sửa triệt để luôn tạo chất lượng mã tốt hơn nhiều so với bộ 300 rule đầy báo nhầm khiến mọi người ghét bỏ và tìm cách lách.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Nếu công cụ mới cập nhật tạo ra hàng loạt cảnh báo, bạn sẽ phân loại, kiểm chứng và triển khai thay đổi quy tắc như thế nào?"
+        knowledge: "Quy trình nâng cấp an toàn phiên bản công cụ phân tích tĩnh: thử nghiệm trên nhánh riêng để thống kê nhóm cảnh báo mới phát sinh, kiểm chứng độ chính xác trên mẫu đại diện, phân tách việc nâng cấp công cụ khỏi việc bật rule mới bằng baseline/chế độ cảnh báo trước khi chuyển sang chặn build."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nâng cấp phiên bản SpotBugs/PMD/Error Prone làm bùng nổ hàng loạt cảnh báo mới, không bao giờ đẩy thẳng vào `main` làm tắc CI cả công ty; hãy **chạy thử trên nhánh canary**, **gom nhóm thống kê theo `bugType`**, **kiểm chứng mẫu đại diện (True vs False Positive)**, và **tách việc nâng phiên bản công cụ khỏi việc siết rule mới** bằng baseline/warning.
+
+          **2. Quy trình 4 bước xử lý khi nâng cấp công cụ sinh nhiều cảnh báo**
+          1. **Thống kê theo nhóm Bug Pattern:** Gom nhóm hàng trăm cảnh báo mới theo `ruleId` (thường 80% cảnh báo mới chỉ đến từ 2–3 rule vừa thêm hoặc thay đổi cách suy diễn).
+          2. **Kiểm chứng mẫu từng Rule mới:** Lấy 5–10 mẫu ngẫu nhiên cho mỗi rule nổi bật để xác định là *bug thật vừa được phát hiện* hay *false positive do bản mới* (ví dụ thay đổi synthetic code JDK mới).
+          3. **Phân tách Rollout (Upgrade vs Enforcement):**
+             - Nếu bản mới hỗ trợ JDK mới cần nâng gấp: đưa tạm các rule mới ồn ào về `warning` hoặc baseline để merge việc nâng tool trước.
+             - Nếu là bug thật nghiêm trọng: mở các PR dọn dẹp theo từng batch nhỏ rồi mới bật `error`.
+          4. **Thông báo Changelog cho team:** Gửi tóm tắt ngắn kèm cách sửa mẫu trước khi bật chặn build.
+
+          **3. Ví dụ minh họa**
+          ```bash
+          # Gom nhóm cảnh báo mới phát sinh sau nâng cấp SpotBugs trên nhánh thử nghiệm:
+          python -c "import xml.etree.ElementTree as ET, collections; \
+          r=ET.parse('target/spotbugsXml.xml').getroot(); \
+          print(collections.Counter(b.attrib['type'] for b in r.findall('.//BugInstance')).most_common(10))"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Luôn kiểm tra **JDK bytecode version compatibility** (như phiên bản ASM đi kèm SpotBugs) trong bản nâng cấp — nhiều khi cảnh báo cast/unreachable bùng nổ chỉ vì bản cũ hoặc bản mới đọc lệch thuộc tính bytecode của JDK mới.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Khi có cảnh báo bảo mật nghiêm trọng ngay trước thời điểm phát hành, bạn sẽ phối hợp xác minh và quyết định xử lý theo tiêu chí nào?"
+        knowledge: "Quy trình xử lý sự cố bảo mật tiền phát hành (release gate triage): xác minh nhanh khả năng khai thác thực tế (tính chạm tới được từ bên ngoài, lớp bảo vệ sẵn có), đánh giá rủi ro dừng phát hành so với rủi ro lỗ hổng, và phối hợp các bên liên quan chọn vá khẩn cấp, áp dụng biện pháp giảm thiểu tạm thời hoặc hoãn phát hành có kiểm soát."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi cảnh báo bảo mật nghiêm trọng (như SQLi, RCE, Path Traversal, lộ bí mật) nổ ngay trước giờ phát hành, ta kích hoạt **Release Gate Triage nhanh trong 15–30 phút** với Dev/Tech Lead/AppSec/Release Manager dựa trên **khả năng khai thác thực tế (reachability + compensating controls)** và **tác động nghiệp vụ** để chọn 1 trong 3 quyết định: **Vá nóng (Hotfix)**, **Giảm thiểu tạm thời (Mitigation)**, hoặc **Hoãn phát hành có kiểm soát**.
+
+          **2. Quy trình xác minh & tiêu chí ra quyết định**
+          - **Bước 1 — Xác minh tính khai thác thật (Exploitability Triage):**
+            - Nguồn dữ liệu có chạm được từ bên ngoài (public API, file upload) hay chỉ là hằng số nội bộ?
+            - Đã có lớp bảo vệ khác chắn trước chưa (WAF, strict DTO regex, auth admin-only)?
+            - Nếu là False Positive rõ ràng -> thu thập bằng chứng cụ thể để ký duyệt ngoại lệ tạm thời.
+          - **Bước 2 — Ma trận quyết định tiền phát hành:**
+            - *Khai thác được & Dữ liệu/Hệ thống nhạy cảm:* **Chặn phát hành (No-Go)** -> vá khẩn cấp + viết test kiểm chứng (hoặc rollback tính năng mới qua Feature Flag).
+            - *Rủi ro có giới hạn & Cần release gấp:* Chỉ cho phép **Go có điều kiện** nếu triển khai được compensating control ngay (tắt endpoint qua Gateway/Feature Flag, chặn IP) kèm SLA vá trong 24–48h.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Tình huống: Trước giờ release 1h, FindSecBugs báo `PATH_TRAVERSAL_IN` ở endpoint mới `/api/v1/export?name=`.
+          - Kiểm tra trace: Tham số `name` đi thẳng vào `baseDir.resolve(name)` chưa `normalize()`.
+          - Quyết định: KHÔNG cho qua nếu public -> Tắt feature flag `export-v1` (nếu có) hoặc giữ release lại 30 phút để thêm `Path.normalize() + startsWith()` + test hồi quy!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên tắc quản trị:* Tuyệt đối không để một cá nhân tự ý bấm "Bypass Security Gate" chỉ vì áp lực deadline — mọi quyết định chấp nhận rủi ro tiền phát hành phải có **bằng chứng xác minh bằng văn bản và sự đồng thuận của cả Engineering Lead lẫn Security/Product Owner**.
+        readmeRelated:
+          anchorList: []

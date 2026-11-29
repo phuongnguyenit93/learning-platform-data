@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và hợp đồng copy"
+    questions:
+      - index: 0
+        question: "Mục tiêu của mẫu Prototype khi cần tạo đối tượng mới là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo bản mới dựa trên một object mẫu đã có cấu hình"
+            explanation: "Đúng. Mẫu Prototype tạo đối tượng mới bằng cách nhân bản (copy/clone) từ một nguyên mẫu đã cấu hình sẵn, tránh phụ thuộc vào lớp cụ thể hay lặp lại khởi tạo tốn kém."
+          - id: B
+            answer: "Tạo sản phẩm qua override của phương thức ở Creator"
+            explanation: "Sai. Tạo sản phẩm thông qua override factory method ở lớp Creator là cơ chế của Factory Method Pattern."
+          - id: C
+            answer: "Tạo đối tượng bằng chuỗi bước cấu hình Builder"
+            explanation: "Sai. Khởi tạo từng bước thông qua chuỗi thiết lập thuộc tính là đặc trưng của Builder Pattern."
+          - id: D
+            answer: "Dùng chung một instance cho toàn bộ chương trình"
+            explanation: "Sai. Dùng chung một instance duy nhất cho toàn chương trình là mục đích của Singleton Pattern, trái ngược với việc tạo bản sao mới."
+        correctAnswerId: A
+      - index: 1
+        question: "Điều kiện tối thiểu nào xác nhận phép copy tạo ra đối tượng mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bản copy phải có mọi giá trị field khác bản gốc"
+            explanation: "Sai. Phép copy nhằm sao chép giá trị trạng thái từ bản gốc sang bản mới, nên ban đầu các field thường giống nhau chứ không phải khác hết."
+          - id: B
+            answer: "Bản copy phải thuộc một subtype khác với bản gốc"
+            explanation: "Sai. Bản sao tạo ra thường có cùng lớp cụ thể (concrete type) với đối tượng nguyên mẫu."
+          - id: C
+            answer: "Đối tượng kết quả có identity khác với bản gốc"
+            explanation: "Đúng. Một phép copy hợp lệ phải tạo ra instance riêng biệt trên heap (copy != original về mặt tham chiếu/identity), chứ không trả lại chính tham chiếu gốc."
+          - id: D
+            answer: "Bản copy phải được đăng ký trong một global cache"
+            explanation: "Sai. Việc đăng ký trong global cache không liên quan đến điều kiện tối thiểu của phép sao chép đối tượng."
+        correctAnswerId: C
+      - index: 2
+        question: "Hợp đồng `copy()` của Prototype nên làm rõ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tên hàm tạo mặc định bên trong lớp Product cụ thể"
+            explanation: "Sai. Mẫu Prototype giúp client tạo bản sao mà không cần biết tên constructor của lớp Product cụ thể."
+          - id: B
+            answer: "Số lượng phương thức static được khai báo trên lớp nguồn"
+            explanation: "Sai. Số lượng phương thức static trên lớp nguồn không thuộc hợp đồng hành vi của phép sao chép."
+          - id: C
+            answer: "Phần nào được tách riêng và phần nào chia sẻ an toàn"
+            explanation: "Đúng. Hợp đồng copy() phải nêu rõ ranh giới sao chép: trường/đối tượng con nào được clone độc lập (deep) và phần bất biến hoặc tài nguyên nào được chia sẻ an toàn."
+          - id: D
+            answer: "Vị trí khai báo của prototype trong cấu trúc package"
+            explanation: "Sai. Vị trí package là chi tiết tổ chức mã nguồn tĩnh, không phải hợp đồng sao chép của Prototype."
+        correctAnswerId: C
+      - index: 3
+        question: "Khi một cấu hình phức tạp được tạo mẫu trước, Prototype có lợi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Buộc mỗi client gọi lại toàn bộ bước khởi tạo phức tạp"
+            explanation: "Sai. Prototype giúp bỏ qua thay vì ép mỗi client chạy lại toàn bộ các bước khởi tạo phức tạp."
+          - id: B
+            answer: "Bảo đảm mọi object copy phải dùng cùng identity gốc"
+            explanation: "Sai. Mỗi bản copy phải có identity mới (copy != original) để các caller dùng độc lập."
+          - id: C
+            answer: "Thay thế tất cả quy tắc validation của cấu hình"
+            explanation: "Sai. Mẫu được tạo sẵn thường đã qua kiểm tra hợp lệ từ đầu, nhưng bản sao sau đó khi chỉnh sửa vẫn phải tuân thủ validation nghiệp vụ."
+          - id: D
+            answer: "Tránh lặp lại chi phí khởi tạo cấu hình cho từng bản mới"
+            explanation: "Đúng. Tạo sẵn một nguyên mẫu đã nạp dữ liệu hoặc cấu hình tốn kém rồi clone lại giúp tránh lặp lại chi phí khởi tạo nặng cho từng bản mới."
+        correctAnswerId: D
+      - index: 4
+        question: "Prototype khác Builder ở cách tạo object như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chọn subclass bằng phương thức ảo của Creator"
+            explanation: "Sai. Chọn subclass thông qua phương thức ảo ở Creator là cách làm của Factory Method, không phải Prototype hay Builder."
+          - id: B
+            answer: "Bắt mọi sản phẩm được tạo bằng một singleton registry"
+            explanation: "Sai. Cả Prototype và Builder đều tạo các đối tượng mới chứ không ép dùng chung một singleton."
+          - id: C
+            answer: "Sao chép mẫu có sẵn thay vì cấu hình theo từng bước"
+            explanation: "Đúng. Prototype nhân bản trực tiếp từ một nguyên mẫu đã tồn tại với trạng thái sẵn có, trong khi Builder lắp ráp từng phần thông qua chuỗi bước cấu hình."
+          - id: D
+            answer: "Dùng một transaction chung để cấu hình các object"
+            explanation: "Sai. Cả hai mẫu đều là mẫu khởi tạo đối tượng trong bộ nhớ, không liên quan đến transaction chung."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi nhiều loại Prototype cùng thực hiện `copy()`, client có thể tránh phụ thuộc lớp cụ thể bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra tên từng class rồi dùng constructor tương ứng"
+            explanation: "Sai. Kiểm tra tên class rồi gọi constructor sẽ tạo coupling trực tiếp vào từng lớp cụ thể, làm mất lợi ích của Prototype."
+          - id: B
+            answer: "Ép mọi prototype thành cùng một kiểu product concrete"
+            explanation: "Sai. Không thể ép mọi lớp khác nhau thành cùng một concrete class khi chúng mang dữ liệu và hành vi riêng."
+          - id: C
+            answer: "Gọi `copy()` qua interface chung của Prototype"
+            explanation: "Đúng. Client chỉ làm việc với giao diện chung Prototype và gọi prototype.copy() đa hình để nhận bản sao đúng kiểu thực mà không cần biết lớp cụ thể."
+          - id: D
+            answer: "Chỉ lưu một bản mẫu duy nhất cho mọi loại đối tượng"
+            explanation: "Sai. Lưu duy nhất một bản mẫu không đáp ứng được nhu cầu đa dạng nhiều biến thể cấu hình khác nhau."
+        correctAnswerId: C
+  - groupID: 2
+    groupName: "Shallow copy, Deep copy và đồ thị đối tượng"
+    questions:
+      - index: 0
+        question: "Một shallow copy của object chứa `List<Item>` thường có đặc tính gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Object mới và clone đệ quy mọi Item trong List"
+            explanation: "Sai. Clone đệ quy cả List lẫn từng Item bên trong là hành vi của deep copy, không phải shallow copy."
+          - id: B
+            answer: "Object mới nhưng cùng tham chiếu tới List ban đầu"
+            explanation: "Đúng. Shallow copy tạo object cha mới và chép giá trị các field; với field tham chiếu như List<Item>, nó chỉ chép địa chỉ nên bản gốc và bản sao trỏ cùng một List."
+          - id: C
+            answer: "Object cũ chỉ đổi tham chiếu đến List khác"
+            explanation: "Sai. Shallow copy không làm thay đổi tham chiếu bên trong bản gốc."
+          - id: D
+            answer: "Object mới không giữ bất kỳ field nào của bản gốc"
+            explanation: "Sai. Shallow copy vẫn sao chép đầy đủ giá trị các field nguyên thủy và tham chiếu từ bản gốc sang bản mới."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi shallow copy chứa List mutable, lỗi nào dễ xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dữ liệu List tự được khóa và không thể sửa từ cả hai"
+            explanation: "Sai. Shallow copy không tự khóa List; cả hai object đều có thể gọi add/remove trên cùng List đó."
+          - id: B
+            answer: "Mọi phần tử List bị chuyển thành immutable tự động"
+            explanation: "Sai. Các phần tử trong List không tự động chuyển thành immutable khi thực hiện shallow copy."
+          - id: C
+            answer: "Java luôn tạo List mới khi copy tham chiếu của nó"
+            explanation: "Sai. Java không tự động tạo List mới khi sao chép tham chiếu; chỉ địa chỉ tham chiếu được nhân bản."
+          - id: D
+            answer: "Sửa List ở bản copy làm thay đổi dữ liệu bản gốc"
+            explanation: "Đúng. Vì bản gốc và bản sao chia sẻ cùng một instance List mutable, mọi thao tác thêm/xóa phần tử từ bản sao sẽ làm biến đổi luôn dữ liệu của bản gốc."
+        correctAnswerId: D
+      - index: 2
+        question: "Trường `String title` bất biến của mẫu thường có thể xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cần cấp phát lại từng ký tự String để tách vùng nhớ"
+            explanation: "Sai. String trong Java là bất biến (immutable), không cần cấp phát lại từng ký tự khi sao chép."
+          - id: B
+            answer: "Đặt lại trường String về null rồi yêu cầu nhập mới"
+            explanation: "Sai. Đặt String về null sẽ làm mất dữ liệu tiêu đề vốn có của nguyên mẫu."
+          - id: C
+            answer: "Đăng ký String vào registry riêng trước khi trả bản sao"
+            explanation: "Sai. Không cần đăng ký từng chuỗi String vào registry riêng khi clone đối tượng."
+          - id: D
+            answer: "Chia sẻ tham chiếu an toàn vì không thể sửa nội dung"
+            explanation: "Đúng. Do String là immutable, cả bản gốc và bản sao dùng chung một tham chiếu String là hoàn toàn an toàn và tiết kiệm bộ nhớ."
+        correctAnswerId: D
+      - index: 3
+        question: "Trong deep copy của đồ thị object mutable, mục tiêu cốt lõi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ copy reference của node con rồi giữ nguyên object"
+            explanation: "Sai. Chỉ chép reference của node con mà giữ nguyên object là shallow copy, không tách biệt được trạng thái mutable."
+          - id: B
+            answer: "Tạo bản độc lập cho các node cần tách trạng thái"
+            explanation: "Đúng. Deep copy tạo bản sao độc lập cho các node mutable trong đồ thị sao cho chỉnh sửa trạng thái ở bản sao không ảnh hưởng tới bản gốc."
+          - id: C
+            answer: "Chuyển mọi node thành singleton trên heap JVM"
+            explanation: "Sai. Biến các node thành singleton sẽ làm toàn bộ ứng dụng dùng chung trạng thái, đi ngược mục tiêu tách biệt của deep copy."
+          - id: D
+            answer: "Bỏ qua mọi node con có quan hệ với object gốc"
+            explanation: "Sai. Bỏ qua các node con làm bản sao mất dữ liệu quan trọng so với đối tượng gốc."
+        correctAnswerId: B
+      - index: 4
+        question: "Hai field của mẫu cùng trỏ một node con, deep copy đúng thường giữ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hai field bản copy trỏ hai node mới không liên hệ nhau"
+            explanation: "Sai. Nếu tạo hai bản sao tách rời cho cùng một node con được chia sẻ nội bộ trong mẫu, cấu trúc liên kết đồ thị (aliasing) bị biến dạng."
+          - id: B
+            answer: "Hai field bản copy luôn trỏ node con của bản gốc"
+            explanation: "Sai. Trỏ về node con của bản gốc sẽ làm bản sao dính chung trạng thái mutable với bản gốc."
+          - id: C
+            answer: "Hai field bản copy cùng trỏ một node con mới duy nhất"
+            explanation: "Đúng. Deep copy bảo toàn hình thái đồ thị (graph isomorphism) sẽ chỉ clone node con đó một lần và cho cả hai field trên bản copy cùng trỏ vào node mới duy nhất đó."
+          - id: D
+            answer: "Chỉ field thứ nhất được copy, field còn lại là null"
+            explanation: "Sai. Để field thứ hai thành null làm mất dữ liệu liên kết của bản sao."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi deep copy đồ thị có chu trình A → B → A, kỹ thuật nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Duyệt đệ quy không lưu trạng thái cho tới khi xong"
+            explanation: "Sai. Đệ quy ngây thơ không lưu dấu vết trên đồ thị có chu trình sẽ lặp vô hạn và gây StackOverflowError."
+          - id: B
+            answer: "Chỉ sao chép node có tên đứng trước trong bảng chữ cái"
+            explanation: "Sai. Lọc theo thứ tự bảng chữ cái bỏ sót node và không giải quyết tổng quát đồ thị có chu trình."
+          - id: C
+            answer: "Đổi mọi reference thành chuỗi tên class khi copy"
+            explanation: "Sai. Đổi tham chiếu thành chuỗi tên class làm mất đối tượng và cấu trúc liên kết thật."
+          - id: D
+            answer: "Lưu mapping object đã copy để tránh vòng lặp vô hạn"
+            explanation: "Đúng. Dùng một bảng ánh xạ (ví dụ IdentityHashMap<Object, Object>) ghi nhớ cặp nguyên mẫu -> bản sao đã tạo; khi gặp lại node cũ trong chu trình thì trả ngay bản sao đã lưu."
+        correctAnswerId: D
+      - index: 6
+        question: "Đánh đổi phổ biến của deep copy so với shallow copy là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giảm chi phí vì tất cả reference được tái sử dụng"
+            explanation: "Sai. Tái sử dụng reference giảm chi phí là đặc điểm của shallow copy, không phải deep copy."
+          - id: B
+            answer: "Tốn thêm CPU và bộ nhớ để tách các node mutable"
+            explanation: "Đúng. Deep copy phải duyệt đồ thị và cấp phát vùng nhớ mới cho mọi node mutable nên tiêu tốn nhiều CPU và bộ nhớ hơn shallow copy."
+          - id: C
+            answer: "Không tạo được bản copy có cùng giá trị với bản gốc"
+            explanation: "Sai. Deep copy vẫn giữ nguyên giá trị dữ liệu giống bản gốc, chỉ khác ở chỗ tách riêng các đối tượng mutable."
+          - id: D
+            answer: "Buộc phải truy cập database cho mọi object con"
+            explanation: "Sai. Deep copy sao chép cấu trúc đối tượng trong bộ nhớ, không bắt buộc truy vấn database."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Triển khai trong Java: Cloneable, clone() và Copy Constructor"
+    questions:
+      - index: 0
+        question: "Trong Java, `Object.clone()` mặc định có kiểu sao chép nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Sao chép nông các field, kể cả các reference"
+            explanation: "Đúng. Triển khai native của Object.clone() cấp phát vùng nhớ đối tượng mới cùng kiểu và sao chép bitwise từng field (field-by-field shallow copy), giữ nguyên địa chỉ các object tham chiếu."
+          - id: B
+            answer: "Tạo mới toàn bộ graph object theo deep copy"
+            explanation: "Sai. Object.clone() không tự động duyệt sâu toàn bộ đồ thị object con."
+          - id: C
+            answer: "Chuyển mọi field instance thành static trong clone"
+            explanation: "Sai. Object.clone() sao chép các trường instance sang đối tượng mới chứ không biến chúng thành static."
+          - id: D
+            answer: "Tạo đối tượng mới nhưng không chép field nào"
+            explanation: "Sai. Object.clone() vẫn sao chép toàn bộ giá trị các field của đối tượng gốc, không tạo đối tượng trống rỗng."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao `Cloneable` của Java không tự bảo đảm clone sâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó buộc mọi reference tự trở thành object bất biến"
+            explanation: "Sai. Cloneable không biến đổi bất kỳ đối tượng tham chiếu nào thành bất biến."
+          - id: B
+            answer: "Nó chỉ là marker; quy tắc sao chép cần tự triển khai"
+            explanation: "Đúng. Cloneable chỉ là một marker interface báo hiệu cho Object.clone() không ném ngoại lệ; lập trình viên vẫn phải tự override clone() để sao chép sâu các trường mutable."
+          - id: C
+            answer: "Nó luôn tự tìm copy constructor của object con"
+            explanation: "Sai. Cloneable không tự động tìm hay gọi copy constructor của các đối tượng con."
+          - id: D
+            answer: "Nó chỉ hoạt động với collection đã thread safe"
+            explanation: "Sai. Cloneable không phụ thuộc vào việc collection có thread-safe hay không."
+        correctAnswerId: B
+      - index: 2
+        question: "Nếu lớp dùng `super.clone()` mà không implements `Cloneable`, kết quả phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ném `CloneNotSupportedException` khi gọi `clone()`"
+            explanation: "Đúng. Phương thức Object.clone() kiểm tra toán tử instanceof Cloneable tại runtime; nếu lớp không cài đặt Cloneable thì nó ném CloneNotSupportedException."
+          - id: B
+            answer: "Tự động gọi public constructor rỗng của lớp gốc"
+            explanation: "Sai. super.clone() không bao giờ tự động gọi constructor mặc định của lớp gốc."
+          - id: C
+            answer: "Trả về cùng instance hiện tại mà không tạo bản mới"
+            explanation: "Sai. Object.clone() không trả về tham chiếu this cũ khi thiếu Cloneable mà thất bại bằng ngoại lệ."
+          - id: D
+            answer: "Tự chuyển class sang `Serializable` trước khi copy"
+            explanation: "Sai. JVM không tự chuyển đổi một lớp sang Serializable để thay thế cho Cloneable."
+        correctAnswerId: A
+      - index: 3
+        question: "So với `clone()`, copy constructor cho phép làm điều gì rõ ràng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự động tái sử dụng global singleton khi được gọi"
+            explanation: "Sai. Copy constructor tạo một đối tượng mới từ tham số nguồn, không tái sử dụng singleton toàn cục."
+          - id: B
+            answer: "Không cần xử lý mọi tham chiếu mutable bên trong"
+            explanation: "Sai. Lập trình viên vẫn phải tự sao chép sâu các tham chiếu mutable bên trong copy constructor để tránh chia sẻ ngoài ý muốn."
+          - id: C
+            answer: "Không thể tạo được object của cùng một concrete class"
+            explanation: "Sai. Copy constructor được thiết kế chính để tạo một instance mới của đúng concrete class đó (nhận chính kiểu của nó làm tham số)."
+          - id: D
+            answer: "Chọn quy tắc sao chép từng field qua constructor"
+            explanation: "Đúng. Copy constructor tường minh, không phụ thuộc cơ chế Cloneable hay CloneNotSupportedException, cho phép kiểm soát rõ ràng quy tắc chép từng field kể cả các field final."
+        correctAnswerId: D
+      - index: 4
+        question: "Với `Date` mutable chứa trong đối tượng, muốn bản copy độc lập cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ nguyên reference Date của bản gốc trong cả hai"
+            explanation: "Sai. Giữ nguyên tham chiếu Date cũ khiến bản sao gọi setTime() làm thay đổi ngày giờ của bản gốc."
+          - id: B
+            answer: "Chỉ đổi tên field Date khi gọi copy constructor"
+            explanation: "Sai. Đổi tên biến trong mã nguồn không tách vùng nhớ của đối tượng Date."
+          - id: C
+            answer: "Đưa Date vào biến static để các bản copy dùng chung"
+            explanation: "Sai. Đưa Date thành biến static làm toàn bộ các instance của lớp dùng chung một giá trị ngày giờ."
+          - id: D
+            answer: "Tạo một Date mới từ giá trị thời gian của bản gốc"
+            explanation: "Đúng. Vì java.util.Date là mutable, cần khởi tạo bản mới như new Date(original.getTime()) (hoặc chuyển sang kiểu bất biến java.time.Instant) để tách biệt hoàn toàn."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Prototype Registry, kiểm soát trạng thái và kiểm thử"
+    questions:
+      - index: 0
+        question: "Prototype Registry thường chịu trách nhiệm gì khi được yêu cầu một key?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tìm mẫu đã đăng ký và tạo bản copy từ mẫu đó"
+            explanation: "Đúng. Prototype Registry lưu từ điển ánh xạ key -> prototype cấu hình sẵn; khi nhận yêu cầu theo key, nó tra cứu mẫu tương ứng và gọi copy() để trả về một bản sao mới."
+          - id: B
+            answer: "Tạo class mới cho mỗi key bằng cách biên dịch runtime"
+            explanation: "Sai. Registry không biên dịch lớp mới ở runtime cho mỗi key."
+          - id: C
+            answer: "Chỉ trả về cùng một object mẫu để mọi caller tự sửa"
+            explanation: "Sai. Trả thẳng instance mẫu dùng chung sẽ làm caller này sửa đổi trạng thái làm hỏng cấu hình mẫu của mọi caller khác."
+          - id: D
+            answer: "Giữ tất cả clone trong một transaction database chung"
+            explanation: "Sai. Prototype Registry là bộ đăng ký tạo đối tượng trong bộ nhớ, không quản lý transaction database."
+        correctAnswerId: A
+      - index: 1
+        question: "Vì sao registry không nên trả thẳng prototype mutable cho client?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi object trả về bị Java buộc thành immutable"
+            explanation: "Sai. Java không tự động biến object mutable trong registry thành immutable khi trả về cho client."
+          - id: B
+            answer: "Registry sẽ không thể lưu thêm bất kỳ key nào nữa"
+            explanation: "Sai. Việc trả về tham chiếu không làm registry mất khả năng lưu thêm key mới."
+          - id: C
+            answer: "Client có thể sửa mẫu chung và làm ảnh hưởng lượt sau"
+            explanation: "Đúng. Nếu trả trực tiếp tham chiếu mẫu gốc mutable, client sửa các thuộc tính trên đó sẽ làm biến dạng nguyên mẫu lưu trong registry và ảnh hưởng tất cả các lần lấy sau."
+          - id: D
+            answer: "Bộ nhớ JVM tự hủy toàn bộ mẫu sau mỗi lượt đọc"
+            explanation: "Sai. JVM không tự hủy các object vẫn đang được registry giữ tham chiếu mạnh."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi sao chép entity để tạo entity nghiệp vụ hoàn toàn mới, phải xem xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đặt lại identity và trạng thái vòng đời nếu miền yêu cầu"
+            explanation: "Đúng. Sao chép một entity (như đơn hàng mẫu) để tạo thực thể mới thường cần reset ID/primary key về rỗng hoặc sinh mới, đặt lại trạng thái vòng đời (như DRAFT) và timestamp tạo mới."
+          - id: B
+            answer: "Giữ nguyên mọi primary key vì copy luôn là cùng entity"
+            explanation: "Sai. Giữ nguyên primary key khiến hệ thống persistence hiểu nhầm là cập nhật entity cũ hoặc gây lỗi trùng khóa chính."
+          - id: C
+            answer: "Xóa hết mọi field giá trị khác để tránh trùng dữ liệu"
+            explanation: "Sai. Xóa hết mọi field giá trị sẽ làm mất dữ liệu cấu hình vốn là mục đích của việc nhân bản từ mẫu."
+          - id: D
+            answer: "Đảm bảo clone tham chiếu tới cùng hàng DB ban đầu"
+            explanation: "Sai. Clone tạo entity nghiệp vụ mới không được trỏ vào cùng bản ghi DB của entity nguồn."
+        correctAnswerId: A
+      - index: 3
+        question: "Với object giữ kết nối socket đang mở, phép copy cần chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không sao chép mù quáng tài nguyên ngoài JVM đang sống"
+            explanation: "Đúng. Tài nguyên hệ điều hành đang sống (socket, file handle, thread) không thể nhân bản cơ học bằng copy địa chỉ; cần xác định rõ là mở kết nối mới theo cấu hình hay chia sẻ có quản lý vòng đời riêng."
+          - id: B
+            answer: "Sao chép tham chiếu socket là đủ để có hai kết nối độc lập"
+            explanation: "Sai. Chép tham chiếu socket khiến hai đối tượng ghi/đọc tranh chấp trên cùng một kết nối TCP, nếu một bên đóng thì bên kia cũng chết theo."
+          - id: C
+            answer: "`Object.clone()` tự mở kết nối TCP mới khi sao chép"
+            explanation: "Sai. Object.clone() chỉ chép bit trong bộ nhớ heap, không bao giờ tự thực hiện handshake mở kết nối TCP mới."
+          - id: D
+            answer: "Chuyển socket thành chuỗi địa chỉ là deep copy hoàn chỉnh"
+            explanation: "Sai. Chuyển socket thành chuỗi địa chỉ làm mất đối tượng kết nối thực chứ không phải deep copy tài nguyên."
+        correctAnswerId: A
+      - index: 4
+        question: "Kiểm thử nào giúp phát hiện lỗi chia sẻ tham chiếu mutable ngoài ý muốn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "So sánh tên class của bản gốc và bản sao trước khi sửa"
+            explanation: "Sai. Tên class của bản gốc và bản sao luôn giống nhau dù là shallow hay deep copy."
+          - id: B
+            answer: "Sửa nested object ở bản copy rồi kiểm tra bản gốc không đổi"
+            explanation: "Đúng. Thử thay đổi trạng thái một nested object/collection mutable trên bản copy, sau đó assert rằng giá trị tương ứng trên bản gốc vẫn giữ nguyên không bị biến đổi theo."
+          - id: C
+            answer: "Chỉ đo tốc độ copy hai object với cùng dữ liệu đầu vào"
+            explanation: "Sai. Đo tốc độ không xác minh được tính độc lập trạng thái giữa bản gốc và bản sao."
+          - id: D
+            answer: "Chỉ kiểm tra hashCode khác nhau giữa bản gốc và bản sao"
+            explanation: "Sai. hashCode khác nhau mới chỉ phản ánh hai object khác nhau hoặc có trường khác, chưa đủ khẳng định mọi nested object mutable bên trong đã tách rời."
+        correctAnswerId: B
+      - index: 5
+        question: "Khi nhiều thread dùng chung một prototype có thể sửa được, giải pháp nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép một thread sửa mẫu trong lúc thread khác đọc"
+            explanation: "Sai. Đọc và ghi đồng thời vào cùng một nguyên mẫu mutable gây race condition và tạo ra bản copy ở trạng thái nửa vời không nhất quán."
+          - id: B
+            answer: "Đóng băng mẫu hoặc đồng bộ lúc lấy snapshot để copy"
+            explanation: "Đúng. Hoặc đóng băng nguyên mẫu thành trạng thái bất biến trước khi chia sẻ, hoặc đồng bộ hóa (lock/copy-on-write) khi cập nhật và lấy snapshot để clone."
+          - id: C
+            answer: "Dùng shallow copy rồi coi mọi mutable field đều thread safe"
+            explanation: "Sai. Shallow copy không làm các trường mutable trở nên thread-safe; trái lại còn tăng chia sẻ trạng thái mutable giữa các thread."
+          - id: D
+            answer: "Thay mọi cơ chế đồng bộ bằng cách tăng số clone"
+            explanation: "Sai. Tăng số lần clone không khóa vẫn đọc phải dữ liệu hỏng nếu mẫu gốc đang bị thread khác sửa dở."
+        correctAnswerId: B

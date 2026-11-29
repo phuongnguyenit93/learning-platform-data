@@ -1,0 +1,1191 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và hợp đồng Prototype"
+    questions:
+      - index: 0
+        question: "Prototype giải quyết bài toán nào khi cần tạo nhiều đối tượng tương tự mà không muốn phụ thuộc vào lớp khởi tạo cụ thể?"
+        knowledge: "Mục tiêu cốt lõi của Prototype Pattern (GoF): tách client khỏi việc gọi trực tiếp constructor của các lớp cụ thể bằng cách ủy quyền việc tạo đối tượng mới cho chính đối tượng nguyên mẫu qua thao tác tự sao chép (`copy`/`clone`), đặc biệt hữu ích khi cấu hình đối tượng được xác định động lúc runtime."
+        answer: |
+          **1. Trả lời trực diện**
+          **Prototype Pattern** giải quyết bài toán tạo đối tượng mới giống một đối tượng đã có sẵn mà **không buộc client phải biết lớp cụ thể (concrete class)** hay gọi lại constructor phức tạp, bằng cách ủy quyền việc nhân bản cho chính nguyên mẫu qua phương thức `copy()`.
+
+          **2. Cơ chế hoạt động & Giá trị thiết kế**
+          - **Tách phụ thuộc khỏi lớp cụ thể:** Client chỉ giữ một tham chiếu kiểu giao diện `Prototype` (ví dụ `DocumentTemplate` hay `Shape`) và gọi `template.copy()`, nhận được đúng thực thể mới cùng kiểu runtime nhờ đa hình.
+          - **Hỗ trợ cấu hình động tại runtime:** Khi các biến thể được người dùng lắp ráp hoặc nạp từ file cấu hình lúc chạy, không thể dự đoán hết bằng `new` cố định; Prototype chỉ cần nhân bản nguyên mẫu đang có và chỉnh phần sai khác.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Client không biết là Circle hay Rectangle, vẫn tạo được bản sao độc lập
+          Shape cloned = existingPrototype.copy();
+          cloned.moveTo(100, 200);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Đừng nhầm Prototype chỉ dùng để tối ưu hiệu năng; mục tiêu GoF chính là **tách rời client khỏi quá trình khởi tạo phụ thuộc lớp cụ thể** và giữ nguyên cấu hình phức tạp đã dựng sẵn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt sao chép một đối tượng đã cấu hình với khởi tạo mới từ constructor bằng ví dụ nào?"
+        knowledge: "Khác biệt giữa instantiation từ constructor (client phải biết lớp cụ thể, truyền lại toàn bộ tham số và chạy lại chuỗi bước thiết lập ban đầu) với cloning từ prototype (nhân bản trực tiếp từ một thực thể đã dựng sẵn cấu hình, chỉ tùy chỉnh phần sai khác nhỏ trên bản sao)."
+        answer: |
+          **1. Trả lời trực diện**
+          Khởi tạo bằng **constructor** yêu cầu client biết lớp cụ thể và dựng lại toàn bộ trạng thái từ đầu, trong khi **sao chép từ Prototype** nhân bản trực tiếp từ một đối tượng đã cấu hình sẵn và chỉ cần chỉnh sửa phần sai khác nhỏ.
+
+          **2. Bảng so sánh Constructor vs. Prototype Copy**
+          | Tiêu chí | Khởi tạo từ Constructor (`new`) | Sao chép từ Prototype (`copy()`) |
+          | :--- | :--- | :--- |
+          | **Hiểu biết của Client** | Phải biết tên lớp cụ thể và toàn bộ tham số đầu vào | Chỉ cần biết giao diện `Prototype` chung |
+          | **Trạng thái đầu vào** | Phải truyền lại từ đầu (kể cả trạng thái private nội bộ) | Giữ nguyên toàn bộ cấu hình đã thiết lập trên bản mẫu |
+          | **Ví dụ điển hình** | Tạo một `EmailConfig` rỗng rồi set lại 15 trường | Copy từ `defaultOrderEmailTemplate` rồi chỉ đổi `recipient` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thay vì lặp lại 10 bước dựng cấu hình kết nối/retry/header từ đầu:
+          HttpClientProfile staging = prodProfile.copy();
+          staging.setBaseUrl("https://staging.api.local"); // Chỉ sửa điểm khác biệt
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Điểm lưu ý:* Sao chép không có nghĩa là bỏ qua kiểm tra tính hợp lệ; bên trong `copy()` vẫn nên gọi copy constructor để giữ tính toàn vẹn và trường `final`.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trong trường hợp nào chi phí thiết lập đối tượng ban đầu khiến Prototype trở nên hữu ích?"
+        knowledge: "Tình huống tối ưu cho Prototype: đối tượng cần tải/phân tích dữ liệu lớn từ I/O, dựng cây cấu hình phức tạp nhiều tầng, biên dịch biểu thức/mẫu tài nguyên đắt đỏ một lần để làm nguyên mẫu rồi nhân bản nhanh trong bộ nhớ cho các lần dùng tiếp theo."
+        answer: |
+          **1. Trả lời trực diện**
+          Prototype đặc biệt hữu ích về hiệu năng khi quá trình dựng đối tượng ban đầu tốn kém tài nguyên — như **đọc file cấu hình/mạng (I/O)**, **truy vấn database khởi tạo bảng tra cứu lớn**, hoặc **biên dịch đồ thị/biểu thức phức tạp** — và ta cần nhiều bản thể hiện biến tấu từ cùng cấu hình đó.
+
+          **2. Ba kịch bản chi phí thiết lập cao thực tế**
+          - **Tải dữ liệu từ I/O / Database:** Đọc mẫu báo cáo XML/JSON 5MB hoặc bảng giá từ DB một lần để dựng đối tượng gốc, sau đó nhân bản trong RAM thay vì đọc lại đĩa/DB cho mỗi request.
+          - **Tính toán/Khởi tạo đồ thị nặng:** Dựng cây AST, bản đồ game nhiều lớp hoặc bộ lưới vật lý 3D một lần rồi clone ra nhiều màn chơi/nhân vật.
+          - **Biên dịch tài nguyên trung gian:** Các đối tượng chứa sẵn dữ liệu đã parse/pre-compute (chỉ copy cấu trúc trong bộ nhớ).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Load template đắt đỏ từ DB/Disk đúng 1 lần lúc khởi động:
+          ReportBlueprint baseBlueprint = blueprintLoader.loadFromDisk("monthly-tax-template.xml");
+          // Mỗi yêu cầu xuất báo cáo chỉ nhân bản nhanh trong RAM rồi điền dữ liệu riêng:
+          ReportBlueprint jobCopy = baseBlueprint.copy();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Trade-off quan trọng:* Nếu bản sao có đồ thị quá lớn và hầu hết phần nặng là chỉ đọc, có thể giữ phần nặng ở dạng **bất biến (immutable)** để chia sẻ tham chiếu an toàn thay vì deep copy tốn CPU/RAM mỗi lần nhân bản.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế hợp đồng copy của một interface Prototype để client không cần biết lớp sản phẩm cụ thể như thế nào?"
+        knowledge: "Thiết kế giao diện `Prototype<T>` hoặc phương thức đa hình `copy()` trả về kiểu trừu tượng (hoặc covariant return type ở lớp con): hợp đồng phải quy định rõ mức độ cô lập (deep vs shallow), những trạng thái nào được đặt lại và bảo đảm trả về một thực thể độc lập hoàn toàn với bản gốc."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta định nghĩa một giao diện trừu tượng tối giản (`Prototype<T>` hoặc phương thức `copy()` trả về chính kiểu cơ sở/interface) với **hợp đồng rõ ràng về tính độc lập vùng nhớ, mức độ deep copy và các trường được reset**, để mọi client gọi `copy()` đa hình mà không cần ép kiểu.
+
+          **2. Bốn điều khoản cần có trong hợp đồng `copy()`**
+          - **Kiểu trả về đa hình / Covariant:** Interface định nghĩa `T copy()` (hoặc `DocumentComponent copy()`), lớp con có thể thu hẹp kiểu trả về (`PdfSection copy()`) mà vẫn tương thích đa hình.
+          - **Độc lập hoàn toàn (No Aliasing):** Sửa bất kỳ thành phần mutable nào trên bản sao không được làm biến đổi bản gốc và ngược lại.
+          - **Không gây side-effect ngoại vi:** `copy()` thuần túy nhân bản dữ liệu trong bộ nhớ, không gửi event hay ghi DB.
+          - **Quy định rõ trường giữ vs trường reset:** Nêu rõ ID/trạng thái vận hành nào được sinh mới hoặc đặt lại.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public interface Copyable<T extends Copyable<T>> {
+              T copy(); // Trả về đúng kiểu T giúp client không phải downcast từ Object
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Tại sao tránh trả `Object` như `Object.clone()`?* Trả về `Object` ép mọi client phải viết `(MyType) proto.copy()`, vừa dễ lỗi `ClassCastException` vừa làm rò rỉ yêu cầu ép kiểu lên mã gọi.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi một prototype chứa cả cấu hình và trạng thái vận hành, bạn quyết định phần nào được sao chép ra sao?"
+        knowledge: "Phân loại thuộc tính khi sao chép: sao chép phần đặc tả/cấu hình định nghĩa bản mẫu (template specification) và đặt lại (reset) phần trạng thái runtime mang tính phiên hoặc tích lũy tạm (như bộ đếm, cờ đang chạy, phiên làm việc, timestamp thực thi) để bản sao bắt đầu ở trạng thái sạch."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi sao chép một đối tượng vừa có **cấu hình mẫu** vừa có **trạng thái vận hành (runtime state)**, ta **sao chép sâu phần đặc tả cấu hình** và **đặt lại (reset) phần trạng thái phiên/tích lũy tạm** để bản sao bắt đầu vòng đời ở trạng thái sạch.
+
+          **2. Bảng phân loại thuộc tính khi nhân bản Prototype**
+          | Nhóm thuộc tính | Ví dụ cụ thể | Hành động khi `copy()` |
+          | :--- | :--- | :--- |
+          | **Cấu hình / Đặc tả mẫu** | `timeoutMs`, `retryPolicy`, `layoutBlocks`, `rules` | **Sao chép sâu (Deep Copy)** sang bản mới |
+          | **Trạng thái vận hành / Phiên** | `isRunning`, `processedCount`, `lastError`, `startedAt` | **Reset về mặc định ban đầu** (`false`, `0`, `null`) |
+          | **Định danh thực thể (nếu tạo mới)** | `instanceId`, `createdAt` | **Cấp phát mới** (`UUID.randomUUID()`, `now`) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public JobRunner copyAsNewJob() {
+              // Giữ cấu hình batchSize, endpoint; reset bộ đếm processedCount = 0 và status = READY
+              return new JobRunner(this.config.copy(), 0, JobStatus.READY);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Dấu hiệu thiết kế tốt hơn:* Nếu đối tượng trộn quá nhiều cấu hình tĩnh với trạng thái runtime phức tạp, hãy tách hẳn cấu hình thành một Value Object bất biến (`JobSpec`) riêng để nhân bản cực kỳ đơn giản và sạch sẽ.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Shallow Copy, Deep Copy và đồ thị tham chiếu"
+    questions:
+      - index: 0
+        question: "Bạn giải thích sự khác nhau giữa shallow copy và deep copy trên đồ thị đối tượng có tham chiếu lồng nhau như thế nào?"
+        knowledge: "So sánh Shallow Copy (chỉ sao chép các trường cấp một của đối tượng gốc, các tham chiếu tới đối tượng con mutable vẫn trỏ chung cùng vùng nhớ heap) với Deep Copy (sao chép đệ quy toàn bộ đồ thị đối tượng con mutable để bản gốc và bản sao hoàn toàn độc lập về vùng nhớ)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Shallow Copy** chỉ tạo vỏ đối tượng mới ở cấp ngoài cùng và sao chép các con trỏ tham chiếu, nên đối tượng con khả biến bên trong vẫn dùng chung; trong khi **Deep Copy** nhân bản đệ quy toàn bộ các tầng đối tượng con khả biến để tách biệt hoàn toàn vùng nhớ.
+
+          **2. Bảng so sánh Shallow Copy vs. Deep Copy**
+          | Tiêu chí | Shallow Copy | Deep Copy |
+          | :--- | :--- | :--- |
+          | **Phạm vi sao chép** | Chỉ trường cấp 1 (giá trị nguyên thủy + con trỏ tham chiếu) | Toàn bộ đồ thị các đối tượng con khả biến |
+          | **Cô lập đột biến (Mutation)** | **Không an toàn:** Sửa thuộc tính con ở bản sao làm đổi cả bản gốc | **An toàn:** Hai đồ thị độc lập hoàn toàn trên heap |
+          | **Chi phí thời gian & RAM** | Rất thấp `O(số trường cấp 1)` | Cao hơn `O(tổng kích thước đồ thị)` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Original ──▶ Address("Hà Nội")
+          Shallow: Copy ──▶ (cùng trỏ tới Address("Hà Nội") của Original)
+          Deep:    Copy ──▶ (bản sao mới Address("Hà Nội") trên heap riêng)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Chỉ viết `new ArrayList<>(original.items)` mới chỉ đạt **shallow copy của List**! Bản thân `List` đã khác nhưng từng phần tử `Item` mutable bên trong vẫn bị chia sẻ chung nếu không copy từng phần tử.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ kiểm chứng một shallow copy có đang chia sẻ List mutable với bản gốc bằng cách nào?"
+        knowledge: "Cách nhận biết và kiểm chứng aliasing trên collection: kiểm tra danh tính tham chiếu (`copied.getItems() == original.getItems()`) hoặc thực hiện thao tác thay đổi phần tử trên `List` của bản sao (add/remove/mutate element) rồi quan sát xem bản gốc có bị biến đổi theo hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kiểm chứng aliasing trên `List` bằng hai phép thử trực tiếp: **so sánh danh tính tham chiếu (`==`)** trên bản thân collection lẫn phần tử bên trong, và **thử biến đổi (add/remove hoặc mutate phần tử) trên bản sao** rồi kiểm tra xem bản gốc có bị thay đổi theo không.
+
+          **2. Ba bước kiểm chứng đầy đủ (cả vỏ List lẫn phần tử bên trong)**
+          1. **Kiểm tra tham chiếu `List`:** Nếu `copy.getItems() == original.getItems()` là `true` -> chắc chắn đang dùng chung List (shallow copy).
+          2. **Kiểm tra cấu trúc List:** Gọi `copy.getItems().add(newItem)` -> nếu `original.getItems().size()` tăng theo -> dùng chung List.
+          3. **Kiểm tra phần tử bên trong (Deep check):** Ngay cả khi `copy.getItems() != original.getItems()`, hãy gọi `copy.getItems().get(0).setPrice(999)` -> nếu `original.getItems().get(0).getPrice()` đổi thành `999` thì phần tử vẫn đang bị shallow copy!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          assertNotSame(original.getTags(), copied.getTags());      // Khác instance List
+          copied.getItems().get(0).setQty(99);
+          assertNotEquals(99, original.getItems().get(0).getQty()); // Khác instance phần tử bên trong
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý viết test:* Đừng dùng `assertEquals(original.getItems(), copied.getItems())` để kết luận đã tách rời, vì `List.equals()` chỉ so sánh giá trị nội dung — nó vẫn trả `true` ngay cả khi hai biến trỏ tới cùng một `ArrayList` trên heap.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi một thuộc tính tham chiếu tới đối tượng bất biến, bạn lựa chọn chia sẻ tham chiếu hay sao chép theo tiêu chí nào?"
+        knowledge: "Tối ưu chia sẻ an toàn với Immutability: các đối tượng bất biến (như `String`, `LocalDate`, `BigDecimal`, Java `record` không chứa thành phần khả biến) không thể bị thay đổi nội dung nên chia sẻ trực tiếp tham chiếu vừa an toàn vừa tiết kiệm bộ nhớ/CPU thay vì nhân bản thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Với các đối tượng **thực sự bất biến (deeply immutable)** như `String`, `LocalDate`, `BigDecimal` hay `record` thuần giá trị, ta **chia sẻ trực tiếp tham chiếu** thay vì sao chép mới để vừa tiết kiệm bộ nhớ/CPU vừa an toàn tuyệt đối khỏi đột biến.
+
+          **2. Tiêu chí quyết định chia sẻ tham chiếu an toàn**
+          - **Điều kiện bắt buộc (Deep Immutability):** Đối tượng đó không chỉ có các field `final` mà mọi thành phần bên trong nó cũng không thể bị sửa (ví dụ `List.copyOf(...)` chứa các `String` hoặc `Money` bất biến).
+          - **Trường hợp KHÔNG được chia sẻ dù dùng `record` / `final`:** Một `record OrderSnapshot(List<Item> items)` mà `items` vẫn là `ArrayList` khả biến (hoặc `Item` có setter) thì chỉ bất biến nông — **bắt buộc phải deep copy**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // String, BigDecimal, Instant chia sẻ tham chiếu trực tiếp; chỉ deep copy tags (List khả biến)
+          public OrderTemplate(OrderTemplate other) {
+              this.title = other.title;             // Bất biến -> chia sẻ an toàn
+              this.tags = new ArrayList<>(other.tags); // Khả biến -> phải copy mới
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn kinh điển với `java.util.Date` vs `Instant`:* `java.util.Date` là **mutable** (có `setTime()`), nên không được chia sẻ tham chiếu khi copy; ngược lại `java.time.Instant` / `LocalDate` hoàn toàn **immutable** nên chia sẻ an toàn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế deep copy để thay đổi một thuộc tính con không làm ảnh hưởng tới bản gốc như thế nào?"
+        knowledge: "Nguyên tắc Deep Copy toàn diện: sao chép đệ quy từng tầng đối tượng con khả biến thông qua copy constructor hoặc phương thức `copy()` riêng của từng lớp con, tạo bản sao mới cho mọi collection/mảng và các phần tử mutable bên trong thay vì chỉ tạo vỏ collection mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Để sửa thuộc tính con ở bất kỳ độ sâu nào mà không ảnh hưởng bản gốc, ta cài đặt **Deep Copy theo chiều sâu ủy quyền (Recursive Copy Delegation)**: mỗi lớp con khả biến tự định nghĩa `copy()` (hoặc copy constructor) và lớp cha tạo collection mới chứa bản sao của từng phần tử con.
+
+          **2. Quy tắc cài đặt Deep Copy sạch qua nhiều tầng**
+          - **Ủy quyền xuống từng lớp con:** Thay vì lớp cha tự móc từng trường của lớp con để nhân bản, lớp con `OrderLine` tự cung cấp `line.copy()` (hoặc `new OrderLine(line)`).
+          - **Copy cả vỏ container lẫn phần tử bên trong:** Tạo `List`/`Map`/`Set` mới và gọi `.copy()` cho từng phần tử khả biến nằm trong đó; xử lý `null` an toàn trước khi gọi `copy()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public OrderDraft(OrderDraft other) {
+              this.customer = other.customer == null ? null : other.customer.copy();
+              this.lines = other.lines.stream().map(OrderLine::copy).collect(Collectors.toCollection(ArrayList::new));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Rủi ro bỏ sót khi phát triển thêm trường mới:* Khi thêm một field khả biến mới vào `OrderLine`, chỉ cần cập nhật đúng 1 chỗ trong copy constructor của `OrderLine` mà không phải sửa lại mọi nơi gọi copy ở các lớp cha.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu đồ thị đối tượng có tham chiếu vòng, bạn ngăn quá trình deep copy lặp vô hạn ra sao?"
+        knowledge: "Phòng tránh `StackOverflowError` trên đồ thị có chu trình (cyclic object graph): truyền một bảng theo dõi đối tượng đã thăm (`IdentityHashMap<Object, Object>`) xuyên suốt quá trình sao chép; nếu một nút nguồn đã có trong bảng ánh xạ thì trả ngay bản sao tương ứng thay vì đệ quy tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh `StackOverflowError` khi deep copy đồ thị có chu trình (`A -> B -> A`), ta truyền một bảng theo dõi các nút đã sao chép (**`IdentityHashMap<Object, Object>`**) xuyên suốt quá trình copy và **đăng ký bản sao ngay trước khi đệ quy** vào các nút con.
+
+          **2. Cơ chế hoạt động từng bước**
+          1. Kiểm tra `if (visited.containsKey(original)) return (T) visited.get(original);` ngay đầu hàm `copy(visited)`.
+          2. Tạo khung đối tượng bản sao `clone` (đối tượng rỗng hoặc với các trường nguyên thủy).
+          3. **Đưa ngay `visited.put(original, clone)` vào bảng** *trước khi* gọi đệ quy copy các trường con (để nếu nút con trỏ ngược lại `original`, nó thấy ngay `clone` trong `visited`).
+          4. Tiếp tục đệ quy sao chép các trường con và gắn vào `clone`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Node copy(IdentityHashMap<Object, Object> visited) {
+              if (visited.containsKey(this)) return (Node) visited.get(this);
+              Node clone = new Node(this.label);
+              visited.put(this, clone); // Phải put TRƯỚC khi đệ quy sang neighbors!
+              for (Node next : this.neighbors) clone.neighbors.add(next.copy(visited));
+              return clone;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thứ tự cực kỳ quan trọng:* Nếu bạn chỉ gọi `visited.put(this, clone)` **sau khi** vòng lặp đệ quy `next.copy(visited)` chạy xong, chu trình `A -> B -> A` vẫn sẽ nổ `StackOverflowError` vì lúc quay lại `A`, `A` chưa hề nằm trong `visited`!
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi hai trường của bản gốc cùng trỏ tới một đối tượng con, bạn bảo toàn quan hệ chia sẻ nội bộ trong bản sao như thế nào?"
+        knowledge: "Bảo toàn hình thái đồ thị (Graph Isomorphism / Shared Subgraph): khi hai nhánh cùng trỏ tới cùng một đối tượng con trong bản gốc, bảng ánh xạ theo danh tính (`IdentityHashMap`) giúp tạo đúng một bản sao cho đối tượng con đó và gắn cả hai nhánh của bản sao mới vào cùng bản sao vừa tạo."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi hai nhánh của bản gốc cùng trỏ tới một đối tượng con dùng chung (*hình thái kim cương / shared subgraph*), bảng ánh xạ **`IdentityHashMap<Object, Object>`** tự động bảo toàn đúng cấu trúc chia sẻ nội bộ đó: nó chỉ tạo **1 bản sao duy nhất** cho nút con dùng chung và trỏ cả hai nhánh của bản sao mới về cùng nút vừa tạo.
+
+          **2. Hệ quả nếu không dùng bảng ánh xạ khi sao chép**
+          - Nếu chỉ đệ quy mù quáng mà không có `visited` map, một đối tượng con `SharedConfig` được hai trường `primary` và `fallback` cùng trỏ tới sẽ bị nhân đôi thành **2 bản sao rời rạc** trên bản sao mới.
+          - Khi consumer sửa `cloned.primary.timeout`, `cloned.fallback.timeout` không đổi theo như thiết kế đồ thị ban đầu -> làm sai ngữ nghĩa mô hình.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Original: root.left ──▶ X ◀── root.right
+          Dùng IdentityHashMap (CopyContext):
+            1. Copy left -> tạo X', lưu visited.put(X, X')
+            2. Copy right -> thấy X trong visited -> trả lại đúng X'
+          Kết quả Clone: clone.left == clone.right (cùng trỏ X') nhưng X' != X!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Kiểm thử tương ứng:* Trong unit test cho đồ thị kiểu này, phải assert đồng thời cả `assertSame(clone.left, clone.right)` (giữ quan hệ nội bộ) lẫn `assertNotSame(clone.left, orig.left)` (tách khỏi bản gốc).
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sử dụng bảng ánh xạ đối tượng cũ sang mới để xử lý aliasing khi sao chép đồ thị phức tạp ra sao?"
+        knowledge: "Cơ chế `CopyContext` dùng `IdentityHashMap` (so sánh theo `==` thay vì `equals()` để phân biệt hai thực thể khác nhau dù bằng giá trị): đăng ký cặp `(original, clone)` ngay sau khi khởi tạo khung bản sao trước khi đệ quy sao chép các trường con."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đóng gói bảng ánh xạ trong một đối tượng **`CopyContext` sử dụng `IdentityHashMap`** (so sánh khóa bằng địa chỉ tham chiếu `==` thay vì `equals()`), giúp ánh xạ chuẩn xác 1-1 từng thực thể cũ sang bản sao mới trên đồ thị phức tạp.
+
+          **2. Vì sao bắt buộc dùng `IdentityHashMap` thay vì `HashMap`?**
+          - **Phân biệt theo danh tính (`==`):** Hai đối tượng `Node("A")` ở hai nhánh khác nhau trên heap có `equals() == true` nhưng là hai thực thể riêng biệt; `HashMap` sẽ gộp nhầm chúng thành một nút duy nhất trong bản sao, làm biến dạng đồ thị!
+          - **Tránh lỗi `hashCode()` lúc đang copy dở:** Các đối tượng đang tạo khung ban đầu chưa gán hết trường con nên `hashCode()` theo nội dung có thể thay đổi sau khi put vào `HashMap`, còn `IdentityHashMap` dùng `System.identityHashCode` bất biến.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          class CopyContext {
+              private final Map<Object, Object> map = new IdentityHashMap<>();
+              @SuppressWarnings("unchecked")
+              <T> T getOrCreate(T src, Supplier<T> creator, Consumer<T> populate) { ... }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Một `CopyContext` chỉ có vòng đời trong **1 lần gọi `copy()`** (không dùng chung `CopyContext` giữa các lần gọi copy khác nhau, nếu không lần copy thứ 2 sẽ trả về lại bản sao của lần thứ 1!).
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn xác định quy tắc sao chép cho các Map, Set và mảng chứa đối tượng mutable như thế nào?"
+        knowledge: "Sao chép sâu cho cấu trúc tập hợp và mảng trong Java: dùng `Arrays.copyOf`/`System.arraycopy` kết hợp sao chép từng phần tử mutable bên trong mảng; với `Map` và `Set` cần khởi tạo container mới (giữ kiểu/thứ tự như `LinkedHashMap`/`TreeMap` nếu quan trọng), sao chép sâu cả value/key mutable và chú ý không làm đổi `hashCode` sau khi đưa vào `HashSet`/`HashMap`."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi sao chép sâu **mảng, `Set` và `Map`**, ngoài việc tạo container mới (và giữ đúng đặc tính thứ tự như `LinkedHashMap`/`TreeSet`), ta phải **sao chép từng phần tử mutable bên trong** và bảo đảm **không làm thay đổi `hashCode()` của key/phần tử sau khi đã chèn vào `HashSet`/`HashMap`**.
+
+          **2. Quy tắc sao chép sâu cho từng loại cấu trúc Java**
+          - **Mảng (`T[]`):** `Arrays.copyOf` hoặc `array.clone()` chỉ tạo mảng nông; phải lặp qua từng phần tử `copy[i] = src[i].copy()`. (Mảng nguyên thủy `int[]` thì `src.clone()` hoặc `Arrays.copyOf` đã đủ độc lập).
+          - **`Map<K, V>`:** Khởi tạo đúng loại Map tương thích (ví dụ `new LinkedHashMap<>()` nếu cần giữ thứ tự chèn), sau đó copy từng cặp `(keyImmutableOrCopied, value.copy())`.
+          - **`Set<E>`:** Khởi tạo `Set` mới (giữ `Comparator` nếu là `TreeSet` hoặc thứ tự nếu là `LinkedHashSet`), thêm `elem.copy()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Map<String, ConfigRule> copiedRules = new LinkedHashMap<>(src.size());
+          for (var e : src.entrySet()) {
+              copiedRules.put(e.getKey(), e.getValue().copy()); // Giữ thứ tự LinkedHashMap + deep copy value
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy nghiêm trọng với `Set`/`Map` key:* Không bao giờ dùng đối tượng mutable làm `Key` của `HashMap` hoặc phần tử của `HashSet` nếu `hashCode`/`equals` phụ thuộc trường có thể sửa đổi sau khi clone — việc sửa trường đó sau khi put vào Map sẽ làm "mất tích" khóa khi tra cứu `map.get()`.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Danh tính, cache, tài nguyên và ranh giới đối tượng khi sao chép"
+    questions:
+      - index: 0
+        question: "Khi một đối tượng chứa cache chỉ dùng để tăng tốc, bạn quyết định giữ, xóa hay tái tạo cache trong bản sao ra sao?"
+        knowledge: "Xử lý dữ liệu dẫn xuất/cache nội bộ khi clone: nếu cache hoàn toàn phụ thuộc trạng thái gốc và tốn công tính lại trong khi bản sao sắp dùng ngay với dữ liệu bất biến thì có thể chia sẻ hoặc copy; nếu cache gắn với dữ liệu sắp bị sửa trên bản sao hoặc tốn bộ nhớ thì reset rỗng để tính lười (lazy recompute) khi cần."
+        answer: |
+          **1. Trả lời trực diện**
+          Với cache nội bộ dùng để tăng tốc (dữ liệu suy dẫn), ta quyết định **chia sẻ/copy hay xóa reset** dựa trên việc dữ liệu nguồn tạo ra cache đó **có sắp bị chỉnh sửa trên bản sao hay không** và **chi phí bộ nhớ của cache**.
+
+          **2. Bảng quyết định xử lý Cache nội bộ khi sao chép**
+          | Tình huống trên bản sao | Cách xử lý Cache | Lý do |
+          | :--- | :--- | :--- |
+          | Bản sao sắp bị sửa các trường gốc (`items`, `rules`) | **Xóa rỗng (`null` / `clear()`)** để tính lười lại | Tránh bản sao đọc phải giá trị cache cũ (*stale cache*) không khớp dữ liệu mới |
+          | Cache tốn RAM lớn, chưa chắc bản sao đã dùng | **Reset rỗng (Lazy recompute)** | Tránh nhân bản bộ đệm nặng vô ích |
+          | Cache sinh từ cấu hình bất biến nặng và dùng ngay | **Copy hoặc chia sẻ (nếu cache bất biến)** | Tận dụng được kết quả tính toán đắt đỏ sẵn có |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public PriceQuote(PriceQuote other) {
+              this.items = deepCopy(other.items);
+              this.cachedTotalAmount = null; // Xóa cache suy dẫn để tự tính lại nếu items thay đổi trên bản sao
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy stale cache:* Nếu giữ nguyên trường `cachedTotalAmount` khi copy rồi sau đó caller thêm một dòng hàng mới vào `clone.items` mà quên gọi `invalidateCache()`, bản sao sẽ trả về tổng tiền cũ sai lệch.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt thuộc tính định danh cần sinh lại với thuộc tính nghiệp vụ phải giữ nguyên sau khi copy như thế nào?"
+        knowledge: "Phân biệt Identity Attributes và Business State Attributes: các trường định danh thực thể duy nhất (ID cơ sở dữ liệu, UUID, mã đơn/số phiên bản tạo mới) phải được cấp phát lại hoặc đặt null chờ lưu; các thuộc tính mô tả cấu hình/nghiệp vụ cốt lõi được sao chép sang bản mới."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhân bản để tạo một thực thể nghiệp vụ mới từ mẫu (như *"Nhân bản đơn hàng"* hay *"Tạo chiến dịch từ bản cũ"*), ta phải **cấp mới hoặc đặt lại các thuộc tính định danh & vòng đời**, còn **các thuộc tính mô tả nội dung/cấu hình nghiệp vụ** được sao chép giữ nguyên.
+
+          **2. Phân tách hai nhóm thuộc tính khi nhân bản**
+          - **Nhóm Định danh & Vòng đời (Cấp mới / Reset):** `id`, `uuid`, `orderNumber`, `version` (đặt `0` hoặc `null`), `createdAt`, `createdBy`, `status` (đưa về `DRAFT`), tham chiếu khóa ngoại lịch sử.
+          - **Nhóm Cấu hình & Nội dung (Sao chép sâu):** Tên mô tả, danh sách mặt hàng, quy tắc chiết khấu, cấu hình thông số, thẻ phân loại.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public Campaign duplicateAsDraft() {
+              // Sinh ID mới, reset status về DRAFT; chỉ sao chép sâu tên + danh sách rules
+              return new Campaign(UUID.randomUUID(), CampaignStatus.DRAFT, this.title + " (Copy)", copyRules(this.rules));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy ORM/JPA:* Nếu lỡ sao chép cả trường `@Id` và `@Version` của Entity JPA cũ sang Entity mới, khi gọi `repository.save(copied)`, JPA sẽ hiểu nhầm là thao tác `UPDATE/MERGE` lên bản ghi cũ thay vì `INSERT` bản ghi mới!
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu bản gốc có UUID đại diện cho một thực thể, bạn thiết kế hợp đồng clone để tránh tạo hai thực thể cùng danh tính ra sao?"
+        knowledge: "Quy ước nhân bản thực thể (Entity Duplication Contract): tách biệt rõ giữa thao tác nhân bản kỹ thuật (exact snapshot copy cho undo/memento) với thao tác tạo thực thể mới từ mẫu (`duplicate()`/`instantiateFrom()` sinh UUID mới và reset thông tin kiểm toán tạo lập)."
+        answer: |
+          **1. Trả lời trực diện**
+          Không nên dùng chung một hàm `clone()` mơ hồ cho hai mục đích trái ngược: hãy **tách rõ hai phương thức theo hợp đồng ý nghĩa** — `snapshotCopy()` (giữ nguyên UUID để làm Memento/Undo/Test) và `duplicateWithNewIdentity()` (luôn cấp phát UUID mới để tạo thực thể độc lập).
+
+          **2. So sánh hai hợp đồng nhân bản Entity có UUID**
+          | Phương thức | Giữ nguyên UUID? | Mục đích sử dụng |
+          | :--- | :---: | :--- |
+          | **`snapshotCopy()` / `memento()`** | **Có** | Lưu lịch sử Undo/Redo, chụp bản sao bất biến gửi qua ranh giới hoặc test |
+          | **`duplicate()` / `instantiateFrom()`** | **Không (Sinh UUID mới)** | Tính năng *"Clone/Duplicate"* trên UI tạo một thực thể hoàn toàn mới từ mẫu |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public Document duplicate() {
+              return new Document(UUID.randomUUID(), this.title, deepCopyBlocks(this.blocks)); // Danh tính mới!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Rủi ro trùng danh tính:* Nếu hai thực thể sống trong cùng `Set`/`Map` hoặc database cùng mang một `UUID` vì hàm `copy()` giữ nguyên `id`, `equals()`/`hashCode()` theo ID sẽ coi hai đối tượng khác nhau đó là một và gây ghi đè dữ liệu.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý quan hệ giữa entity và value object khi sao chép một aggregate như thế nào?"
+        knowledge: "Quy tắc DDD khi sao chép Aggregate: Aggregate Root và các Entity con bên trong mang danh tính riêng nên cần cân nhắc cấp mới/ánh xạ định danh nếu tạo aggregate mới; Value Object bất biến không có danh tính riêng nên có thể chia sẻ tham chiếu an toàn hoặc sao chép theo giá trị."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhân bản một Aggregate theo tư duy DDD, **Aggregate Root và các Entity con bên trong** mang danh tính riêng nên phải được **tạo thực thể mới với ID mới** (khi nhân bản thành aggregate mới), còn các **Value Object bất biến** (`Money`, `Address`) không có danh tính nên có thể **chia sẻ tham chiếu trực tiếp**.
+
+          **2. Quy tắc nhân bản từng thành phần trong Aggregate**
+          - **Aggregate Root (`Order`):** Cấp `OrderId` mới, reset trạng thái vòng đời (`DRAFT`).
+          - **Entity con (`OrderLine` nếu có ID riêng):** Tạo các instance `OrderLine` mới với `lineId` mới gắn vào `Order` mới (không dùng chung thực thể con giữa hai Aggregate vì vi phạm ranh giới nhất quán Aggregate!).
+          - **Value Object bất biến (`ShippingAddress`, `Money`):** Chia sẻ trực tiếp tham chiếu (nếu deeply immutable) hoặc sao chép giá trị thuần túy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public Order duplicateOrder(Order src) {
+              List<OrderLine> newLines = src.lines().stream()
+                      .map(l -> new OrderLine(UUID.randomUUID(), l.sku(), l.unitPriceMoney())) // lineId mới, Money VO giữ nguyên
+                      .toList();
+              return new Order(UUID.randomUUID(), src.shippingAddressSnapshot(), newLines);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy tham chiếu chéo Aggregate:* Nếu một Aggregate A giữ `EntityId` trỏ sang Aggregate B bên ngoài (ví dụ `customerId`), giữ nguyên `customerId` nếu bản sao vẫn thuộc khách hàng đó — tuyệt đối không nhân bản luôn cả Aggregate `Customer` bên ngoài.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi một prototype giữ tham chiếu tới database connection hoặc file handle, bạn lựa chọn cách xử lý tài nguyên đó ra sao?"
+        knowledge: "Ranh giới của Prototype với tài nguyên hệ thống (External/OS Handles): không nên sao chép thô tham chiếu `Connection`, `Socket`, `InputStream` đang mở vì không nhân bản được trạng thái con trỏ/giao thức; thay vào đó lưu đặc tả cấu hình kết nối (factory/config) để bản sao tự mở tài nguyên riêng khi cần."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối **không sao chép tham chiếu thô** tới tài nguyên OS/mạng đang mở (`Connection`, `Socket`, `InputStream`, `FileChannel`); thay vào đó, Prototype chỉ nên giữ **đặc tả cấu hình (`DataSourceConfig` / `Path`)** hoặc factory tạo kết nối để bản sao tự mở tài nguyên riêng khi cần thực thi.
+
+          **2. Tại sao không thể copy một handle đang mở?**
+          - **Trạng thái cấp hệ điều hành (OS state):** Một file descriptor hay socket TCP gắn liền với vị trí con trỏ đọc/ghi và phiên giao thức tại OS kernel; sao chép tham chiếu Java chỉ khiến hai đối tượng tranh chấp cùng một luồng byte hỗn loạn.
+          - **Không thể tuần tự hóa hay nhân bản độc lập:** Đóng hoặc đọc ở bản sao sẽ làm hỏng ngay kết nối ở bản gốc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Prototype chỉ giữ config/Path bất biến; mỗi bản sao tự mở kết nối riêng khi run()
+          public class ExportJobTemplate {
+              private final DbConnectionSpec dbSpec; // Chỉ chứa URL, pool config (không chứa Connection đang mở!)
+              public ExportJobTemplate copy() { return new ExportJobTemplate(this.dbSpec); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên tắc thiết kế:* Nếu lớp hiện tại đang ôm cả `Connection` lẫn cấu hình mẫu, hãy tách dữ liệu cấu hình thành một lớp `PrototypeConfig` sạch sẽ không chứa tài nguyên I/O để dễ nhân bản và kiểm thử.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn xác định vòng đời tài nguyên của bản sao để tránh hai đối tượng cùng đóng một handle như thế nào?"
+        knowledge: "Nguyên tắc sở hữu tài nguyên duy nhất (Single Resource Ownership): tránh chia sẻ cùng một đối tượng `AutoCloseable` giữa bản gốc và bản sao (dễ gây lỗi đóng sớm hoặc double-close); tách tài nguyên ra ngoài phạm vi đối tượng có thể clone hoặc gắn bộ quản lý vòng đời/pool độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tuân thủ nguyên tắc **Sở hữu tài nguyên duy nhất (Single Resource Ownership)**: không bao giờ để bản gốc và bản sao cùng nắm chung một đối tượng `AutoCloseable`; thay vào đó **tách tài nguyên ra ngoài phạm vi đối tượng clone** (mở ngắn hạn qua `try-with-resources` hoặc mượn từ Pool độc lập).
+
+          **2. Hậu quả khi hai bản sao cùng giữ một handle `AutoCloseable`**
+          - **Đóng sớm ngoài dự kiến (Premature Close):** Bản sao xong việc gọi `close()`, khiến bản gốc ở luồng khác đang đọc/ghi bị lỗi `IOException: Stream closed`.
+          - **Double-Close:** Cả hai cùng gọi `close()` khi dọn dẹp, gây rò rỉ hoặc lỗi ở những tài nguyên không idempotent khi đóng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Bản sao nhận ConnectionPool/Factory từ ngoài khi chạy và tự đóng bằng try-with-resources
+          public void execute(DataSource ds) throws SQLException {
+              try (Connection conn = ds.getConnection()) { /* Chỉ sở hữu connection trong phạm vi hàm này */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Giải pháp thay thế nếu bắt buộc dùng chung pool:* Nếu bản mẫu giữ tham chiếu tới một `DataSource` (Connection Pool) dùng chung toàn ứng dụng, `DataSource` là tài nguyên được container quản lý vòng đời — cả bản gốc và bản sao **không được gọi `pool.close()`** trong lifecycle của từng instance.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn phân biệt sao chép cấu hình một service với sao chép service đang hoạt động có nhiều dependency như thế nào?"
+        knowledge: "Phân định ranh giới áp dụng Prototype: chỉ nên áp dụng Prototype cho các đối tượng dữ liệu/cấu hình (config, template, document, specification); không dùng Prototype để nhân bản các service singleton có thread pool, dependency injection hay trạng thái kết nối phức tạp."
+        answer: |
+          **1. Trả lời trực diện**
+          **Prototype chỉ nên áp dụng cho các đối tượng dữ liệu, đặc tả hoặc cấu hình** (`Config`, `DocumentTemplate`, `QuerySpec`), tuyệt đối **không dùng để nhân bản một Service đang vận hành** chứa thread pool, kết nối mạng hay hàng loạt dependency được DI tiêm vào.
+
+          **2. Bảng so sánh Sao chép Cấu hình vs. Sao chép Service**
+          | Tiêu chí | Sao chép Cấu hình / Prototype Data | Sao chép Service đang chạy |
+          | :--- | :--- | :--- |
+          | **Thành phần bên trong** | Dữ liệu thuần, rule, template, tập hợp giá trị | `ExecutorService`, `DataSource`, `Repository`, `MetricsRegistry` |
+          | **Khả năng nhân bản** | Cao, an toàn bằng deep copy / immutable sharing | Nguy hiểm: nhân bản sai thread pool, lộ kết nối hoặc lệch vòng đời DI |
+          | **Cách mở rộng đúng** | `Config copy = baseConfig.copy()` rồi chỉnh tham số | Giữ Service là singleton stateless, truyền `Config` bản sao vào mỗi tác vụ |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // ĐÚNG: Chỉ nhân bản WorkerConfig (Prototype); giữ nguyên một WorkerEngine singleton chạy với config đó
+          WorkerConfig customConfig = defaultConfig.copy().withBatchSize(500);
+          workerEngine.runTask(customConfig);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Câu chốt phỏng vấn:* Nếu thấy muốn `clone()` một `@Service` hay `@Component`, đó là dấu hiệu bạn cần tách phần dữ liệu biến đổi theo yêu cầu thành một **Parameter/Config Object** rồi truyền vào service stateless thay vì nhân bản cả service.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Cơ chế triển khai trong Java, bảo toàn bất biến và chiến lược tối ưu"
+    questions:
+      - index: 0
+        question: "Bạn so sánh copy constructor, phương thức copy tự viết và cơ chế clone trong Java về khả năng kiểm soát hợp đồng ra sao?"
+        knowledge: "So sánh ba cách triển khai copy trong Java: `Object.clone()` bỏ qua constructor và dễ lỗi thiết kế; Copy Constructor (`new Foo(other)`) kiểm soát tốt trường `final` và invariant nhưng không đa hình khi chỉ biết kiểu cha; phương thức `copy()` đa hình kết hợp copy constructor bên trong lớp con vừa hỗ trợ đa hình vừa an toàn kiểu và giữ invariant."
+        answer: |
+          **1. Trả lời trực diện**
+          **Copy Constructor** kiểm soát tốt trường `final` và bất biến nhưng không đa hình, **`Object.clone()`** bỏ qua constructor và nhiều cạm bẫy thiết kế, còn **phương thức `copy()` đa hình kết hợp Copy Constructor ở lớp con** là chuẩn mực an toàn nhất trong Java.
+
+          **2. Bảng so sánh 3 cách triển khai sao chép trong Java**
+          | Tiêu chí | `Object.clone()` | Copy Constructor `Foo(Foo other)` | Polymorphic `copy()` + Copy Constructor |
+          | :--- | :--- | :--- | :--- |
+          | **Tương thích trường `final`** | Kém (không gán lại được field `final` mutable) | **Tốt** (gán mới field `final` chuẩn constructor) | **Tốt** |
+          | **Tính đa hình (Polymorphism)** | Có (nếu override `public`) nhưng trả về `Object` | **Không** (phải biết chính xác lớp cụ thể) | **Có** (chỉ cần biết interface/lớp cha) |
+          | **Kiểm soát bất biến & Exception** | Bỏ qua constructor, dính `CloneNotSupportedException` | Chạy đầy đủ validation, không checked exception thừa | Đạt đủ cả validation lẫn an toàn kiểu |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Kết hợp hoàn hảo: Copy Constructor đảm bảo final/invariant + copy() đảm bảo đa hình
+          public class Circle implements Shape {
+              private final int radius;
+              public Circle(Circle other) { this.radius = other.radius; }
+              @Override public Shape copy() { return new Circle(this); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lời khuyên Effective Java (Joshua Bloch):* Hãy tránh cài đặt `Cloneable` cho các lớp mới (ngoại trừ sao chép mảng nguyên thủy `array.clone()` vốn rất tối ưu); luôn ưu tiên Copy Constructor hoặc Static Factory `copyOf` kết hợp interface `copy()`.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn đánh giá những giới hạn của Object.clone và Cloneable khi áp dụng Prototype trong Java như thế nào?"
+        knowledge: "Các nhược điểm kinh điển của `Cloneable`/`Object.clone()` (Effective Java): `Cloneable` là marker interface không có phương thức `clone()`, `Object.clone()` là `protected` và trả về `Object`, bỏ qua constructor nên xung đột với trường `final` khả biến, mặc định chỉ shallow copy và buộc xử lý `CloneNotSupportedException`."
+        answer: |
+          **1. Trả lời trực diện**
+          Cơ chế `Cloneable` và `Object.clone()` trong Java tồn tại nhiều khiếm khuyết thiết kế kinh điển: **bỏ qua constructor**, **xung đột với trường `final` khả biến**, **mặc định chỉ shallow copy**, và **`Cloneable` không hề khai báo phương thức `clone()`** nên không dùng được đa hình qua interface.
+
+          **2. Năm nhược điểm cụ thể của `Cloneable` / `Object.clone()`**
+          - **Marker interface rỗng:** `Cloneable` không chứa `public Object clone()`, nên có biến kiểu `Cloneable` vẫn không gọi được `.clone()`.
+          - **Bỏ qua Constructor:** `super.clone()` cấp phát bộ nhớ cấp thấp mà không chạy constructor, phá vỡ kiểm tra bất biến đầu vào.
+          - **Xung đột với `final`:** Nếu lớp có `private final List<String> tags = new ArrayList<>();`, sau `super.clone()` bạn không thể gán `clone.tags = new ArrayList<>(...)` vì `tags` là `final` -> buộc phải chia sẻ `List` (aliasing) hoặc bỏ `final`.
+          - **Checked Exception thừa:** `Object.clone()` ném `CloneNotSupportedException` bắt buộc phải bắt/bọc lại ở mọi nơi dùng.
+          - **Mặc định Shallow Copy & Trả `Object`:** Buộc caller ép kiểu và dễ quên copy sâu ở các lớp con.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Lỗi thiết kế khi dùng Object.clone() với trường final List:
+          // clone.items = new ArrayList<>(this.items); // LỖI BIÊN DỊCH: cannot assign a value to final variable items!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Ngoại lệ duy nhất:* `int[].clone()` hoặc `String[].clone()` là cách sao chép mảng chuẩn, nhanh và giữ nguyên kiểu mảng trong Java mà không dính các lỗi trên.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi lớp có thuộc tính final hoặc constructor kiểm tra invariant, bạn lựa chọn cách triển khai copy an toàn như thế nào?"
+        knowledge: "Triển khai copy tương thích với trường `final` và invariant: dùng copy constructor (hoặc static factory `copyOf`) gọi qua constructor chuẩn để khởi tạo đúng các trường `final` và chạy lại đầy đủ logic kiểm tra bất biến, kết hợp phương thức `copy()` trên interface/lớp cha để giữ tính đa hình."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lớp chứa các trường `final` và logic kiểm tra bất biến trong constructor, cách an toàn nhất là để **Copy Constructor (hoặc `copyOf`) ủy quyền qua constructor chính** của lớp rồi bọc bằng phương thức đa hình `copy()`.
+
+          **2. Cơ chế đảm bảo cả trường `final` lẫn Invariant**
+          - **Ủy quyền qua `this(...)`:** Copy constructor gọi `this(other.field1, deepCopy(other.field2))` để mọi trường `final` được cấp phát mới hợp lệ và toàn bộ `if (...) throw ...` trong constructor chính chạy lại đầy đủ.
+          - **Hỗ trợ đa hình qua `copy()`:** Nếu cần gọi qua interface cha, lớp con triển khai `@Override public SubType copy() { return new SubType(this); }`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public final class OrderDraft {
+              private final List<String> skus;
+              public OrderDraft(List<String> skus) {
+                  if (skus == null || skus.isEmpty()) throw new IllegalArgumentException("Phải có ít nhất 1 SKU");
+                  this.skus = new ArrayList<>(skus);
+              }
+              public OrderDraft(OrderDraft other) { this(other.skus); } // Chạy lại validation + gán final mới!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Tại sao không dùng Jackson/Reflection bỏ qua constructor?* Nếu dùng reflection/Unsafe tạo bản sao mà bỏ qua constructor chính, các field `final` và logic kiểm tra invariant sẽ bị qua mặt hoàn toàn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế phương thức copy để bảo vệ bất biến nghiệp vụ nếu một phần trạng thái gốc không còn hợp lệ ra sao?"
+        knowledge: "Chiến lược bảo toàn invariant khi sao chép: thực hiện xác thực trạng thái đầu vào hoặc chạy qua constructor/builder kiểm tra ràng buộc khi tạo bản sao để fail-fast nếu bất biến bị phá vỡ, hoặc tách trạng thái hợp lệ sang cấu trúc mới hoàn chỉnh trước khi trả về."
+        answer: |
+          **1. Trả lời trực diện**
+          Phương thức `copy()` phải đóng vai trò một **chốt kiểm định bất biến (fail-fast invariant check)**: bằng cách xây dựng bản sao đi qua constructor/builder có xác thực, hoặc kiểm tra tính hợp lệ trước khi trả về, nó tuyệt đối không nhân bản mù quáng một đối tượng đã lỗi trạng thái.
+
+          **2. Cách xử lý tùy ngữ cảnh khi bản gốc có dữ liệu lỗi thời/không hợp lệ**
+          - **Trạng thái cấu trúc sai (ví dụ: ngày hết hạn đã qua, danh sách bắt buộc rỗng):** Chạy qua constructor/validator chuẩn để ném ngoại lệ fail-fast (`IllegalStateException`), ngăn lan truyền dữ liệu hỏng sang các bản sao mới.
+          - **Chính sách danh mục thay đổi (ví dụ: một SKU cũ đã ngừng kinh doanh):** Cung cấp phương thức riêng theo ngữ cảnh như `copyValidItemsOnly()` lọc bỏ hoặc đánh dấu rõ các mục không còn hợp lệ thay vì lén sửa dữ liệu ngoài ý muốn trong `copy()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public QuoteTemplate copyForNewQuote(Clock clock) {
+              if (this.expiresAt.isBefore(clock.instant())) {
+                  throw new IllegalStateException("Không thể nhân bản mẫu báo giá đã hết hạn!");
+              }
+              return new QuoteTemplate(this);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý minh bạch:* Đừng âm thầm sửa đổi hoặc xóa bớt dữ liệu bên trong hàm `copy()` mà caller không hay biết; hoặc fail-fast bằng lỗi rõ ràng, hoặc đặt tên hàm tường minh hành vi làm sạch (`duplicateActiveRulesOnly()`).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu một lớp con bổ sung thuộc tính mới, bạn bảo đảm quá trình sao chép không bỏ sót thuộc tính đó như thế nào?"
+        knowledge: "An toàn kế thừa khi copy (Inheritance-safe copying): trong mỗi lớp con, cài đặt copy constructor gọi `super(other)` rồi tự sao chép các trường mới của riêng mình và override `copy()` trả về `new SubClass(this)`; tránh dùng `clone()` dễ quên override hoặc dùng reflection/test tự động kiểm tra độ phủ các trường."
+        answer: |
+          **1. Trả lời trực diện**
+          Để lớp con bổ sung thuộc tính mới không bị sao chép sót hoặc biến thành kiểu lớp cha, mỗi lớp con phải **cài đặt copy constructor gọi `super(other)` kèm sao chép trường mới của riêng mình**, đồng thời **bắt buộc override `copy()`** để trả về `new SubClass(this)` và khóa bằng **unit test phản xạ (field-coverage test)**.
+
+          **2. Kỷ luật 3 bước bảo đảm an toàn kế thừa khi copy**
+          - **Chuỗi Copy Constructor:** Lớp cha có `protected BaseShape(BaseShape other)`; lớp con viết `public ColoredCircle(ColoredCircle other) { super(other); this.color = other.color; }`.
+          - **Override `copy()` trên mọi lớp con cụ thể:** Tránh việc lớp con quên override `copy()` làm `sub.copy()` gọi nhầm lên lớp cha và cắt mất phần thuộc tính con (object slicing).
+          - **Unit Test kiểm tra tự động:** Dùng reflection trong test để assert mọi field khác `static` trên `SubClass` đều được sao chép đúng giá trị sang bản sao.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          class Circle extends Shape {
+              private final int radius;
+              protected Circle(Circle other) { super(other); this.radius = other.radius; }
+              @Override public Circle copy() { return new Circle(this); } // Bắt buộc override!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy Object Slicing:* Nếu `Base` không phải `abstract` mà định nghĩa `Base copy() { return new Base(this); }`, một lớp con `Child` thêm field `extra` nhưng quên override `copy()` sẽ biên dịch xanh mượt và âm thầm trả về một `Base` mất sạch `extra` lúc runtime! (Cách phòng: giữ `Base` là `abstract` và `copy()` là `abstract`).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn cách giữ kiểu cụ thể của bản sao khi client chỉ biết interface Prototype như thế nào?"
+        knowledge: "Kỹ thuật giữ kiểu runtime và hỗ trợ đa hình: đặt phương thức `copy()` trên interface chung (có thể dùng F-bounded generics `Prototype<T extends Prototype<T>>` hoặc covariant return type ở từng lớp con `Concrete copy()`) để `copy()` luôn tạo đúng instance lớp cụ thể nhờ dynamic dispatch."
+        answer: |
+          **1. Trả lời trực diện**
+          Để client chỉ giữ interface `Prototype` nhưng bản sao sinh ra vẫn đúng là instance của lớp cụ thể, ta dùng **Dynamic Dispatch trên phương thức `copy()`** kết hợp **Covariant Return Type** (hoặc **F-bounded Generics `Prototype<T extends Prototype<T>>`**).
+
+          **2. Cơ chế giữ kiểu runtime và an toàn kiểu compile-time**
+          - **Dynamic Dispatch:** Khi `Prototype p = new Circle(...)`, lời gọi `p.copy()` luôn nhảy vào `Circle.copy()` và sinh ra một `Circle` mới (lớp con tự biết kiểu thật của mình).
+          - **Covariant Return Type:** Lớp con khai báo `public Circle copy()` khi ghi đè `Prototype copy()`, giúp cả caller giữ kiểu `Prototype` lẫn caller giữ kiểu `Circle` đều không cần ép kiểu thủ công.
+          - **F-bounded Generics:** `interface Prototype<T extends Prototype<T>> { T copy(); }` hữu ích khi muốn gắn chặt kiểu trả về theo tham số generic.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface Shape { Shape copy(); }
+          class Rectangle implements Shape {
+              @Override public Rectangle copy() { return new Rectangle(this); } // Covariant return type
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Giới hạn của F-bounded Generics:* Nếu có kế thừa nhiều tầng (`Shape -> Circle -> ColoredCircle`), `Prototype<T>` dễ gây rối chữ ký generic ở tầng cháu; trong trường hợp cây kế thừa sâu, dùng `interface Shape { Shape copy(); }` + Covariant Return Type đơn giản và thực dụng hơn.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đánh giá lợi ích và rủi ro của copy có thể thay đổi một vài thuộc tính sau khi tạo ra sao?"
+        knowledge: "Mẫu Clone-and-Customize / Wither (`withX(...)` hoặc `toBuilder()`): lợi ích là tái sử dụng phần lớn cấu hình và giữ đối tượng bất biến khi dùng `withX`/`toBuilder`; rủi ro nếu cho phép sửa trực tiếp bằng setter sau khi `copy()` là dễ để lọt trạng thái nửa vời vi phạm bất biến hoặc làm rò rỉ đột biến nếu chưa deep copy đủ."
+        answer: |
+          **1. Trả lời trực diện**
+          Mẫu **Copy-and-Customize** mang lại tốc độ tái sử dụng cấu hình cao, nhưng cách triển khai qua **Wither (`withX()`) hoặc `toBuilder()`** an toàn hơn hẳn so với mở **setter mutable** sau khi `copy()`.
+
+          **2. So sánh hai cách tùy biến bản sao sau khi nhân bản**
+          | Tiêu chí | Copy + Setter khả biến (`copy.setX(...)`) | Wither / `toBuilder()` trên đối tượng bất biến |
+          | :--- | :--- | :--- |
+          | **Kiểm soát bất biến (Invariants)** | Dễ rơi vào trạng thái nửa vời nếu thiếu điều kiện giữa 2 setter | **An toàn:** `build()` kiểm tra đủ ràng buộc một lần trước khi tạo instance |
+          | **Rủi ro aliasing / Đa luồng** | Dễ rò rỉ đột biến nếu caller sửa lại sau khi đã truyền đi | Đối tượng tạo ra bất biến, chia sẻ đa luồng an toàn |
+          | **Mức độ gọn khi sửa nhiều trường** | Gọi nhiều `set...` liên tiếp | `proto.toBuilder().timeout(5000).retries(3).build()` rất mạch lạc |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // An toàn: copy sang Builder, tùy chỉnh nhiều trường rồi build() kiểm tra bất biến một lần
+          HttpPolicy staging = prodPolicy.toBuilder().baseUrl("https://staging.local").retries(1).build();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Điểm mấu chốt:* Nếu dùng `copy()` trả về đối tượng mutable có setter, tối thiểu phải kiểm tra rằng mọi collection/object con bên trong đã được **deep copy** hoàn toàn trước khi trả ra, nếu không `copy.getHeaders().put(...)` sẽ làm hỏng luôn mẫu gốc.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi áp dụng copy-on-write, bạn xác định thời điểm tách dữ liệu dùng chung giữa hai đối tượng bằng tiêu chí nào?"
+        knowledge: "Cơ chế Copy-on-Write (CoW): bản gốc và bản sao ban đầu chia sẻ tham chiếu tới dữ liệu lớn chỉ đọc kèm bộ đếm tham chiếu hoặc cờ sở hữu; chỉ tại thời điểm một bên thực hiện thao tác ghi (write/mutate) mới cấp phát bản sao riêng của phần dữ liệu bị sửa để tối ưu bộ nhớ và tốc độ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong chiến lược **Copy-on-Write (CoW)**, bản gốc và bản sao chia sẻ chung vùng dữ liệu lớn khi mới tạo; thời điểm tách cấp phát bản sao riêng diễn ra **ngay trước thao tác ghi/biến đổi (write/mutate) đầu tiên** khi dữ liệu đó đang có **từ 2 bên cùng tham chiếu (`refCount > 1` hoặc cờ `shared = true`)**.
+
+          **2. Tiêu chí và cơ chế kích hoạt tách dữ liệu (Detach on Write)**
+          - **Lúc `copy()`:** Không sao chép mảng/dữ liệu nặng ngay; chỉ tăng bộ đếm tham chiếu (hoặc đánh dấu `shared = true` trên cả hai). Chi phí tạo bản sao gần như `O(1)`.
+          - **Lúc đọc (`read`):** Truy cập trực tiếp dữ liệu dùng chung không tốn chi phí cấp phát.
+          - **Lúc ghi (`write`):** Kiểm tra `if (shared)`: cấp phát bản sao riêng cho bên đang ghi, giảm `refCount` (hoặc gỡ cờ nếu tách hoàn toàn), rồi mới áp dụng thay đổi lên bản riêng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          void updateCell(int idx, double val) {
+              if (this.sharedWithClones) {
+                  this.matrix = this.matrix.clone(); // Chỉ tách mảng nặng ngay tại thời điểm ghi!
+                  this.sharedWithClones = false;
+              }
+              this.matrix[idx] = val;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Trade-off & Concurrency:* CoW tối ưu tuyệt vời khi số lần đọc áp đảo số lần ghi trên dữ liệu lớn (như `CopyOnWriteArrayList` trong Java), nhưng nếu **ghi thường xuyên** hoặc chạy đa luồng thiếu đồng bộ hóa khi kiểm tra cờ `shared`, CoW có thể tốn chi phí đồng bộ/cấp phát hơn cả deep copy ban đầu.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn phân biệt deep copy với immutable shared state để tránh sao chép dữ liệu lớn không cần thiết ra sao?"
+        knowledge: "Kỹ thuật Structural Sharing với Persistent/Immutable Data Structures: thay vì deep copy toàn bộ cây dữ liệu lớn mỗi lần tạo biến thể, các phần tử con bất biến được chia sẻ an toàn và chỉ tạo nhánh nút mới dọc theo đường dẫn thay đổi (path copying), giảm mạnh chi phí bộ nhớ và thời gian."
+        answer: |
+          **1. Trả lời trực diện**
+          **Deep Copy** nhân bản toàn bộ cấu trúc dữ liệu (tốn `O(N)` RAM/CPU mỗi lần), còn **Immutable Shared State (Structural Sharing)** giữ các phần dữ liệu không đổi ở dạng bất biến dùng chung và **chỉ sao chép nhánh mới dọc theo đường dẫn có thay đổi (path copying)**, giảm chi phí xuống `O(log N)` hoặc `O(1)`.
+
+          **2. Bảng so sánh Deep Copy toàn bộ vs. Immutable Shared State**
+          | Tiêu chí | Full Deep Copy | Immutable Shared State (Structural Sharing) |
+          | :--- | :--- | :--- |
+          | **Dữ liệu cho phép sửa trực tiếp?** | Có (bản sao mutable độc lập) | Không (mọi biến thể là bản mới bất biến) |
+          | **Chi phí tạo biến thể nhỏ** | Cao: nhân bản cả phần không đổi | Thấp: tái sử dụng toàn bộ nhánh con bất biến |
+          | **An toàn đa luồng** | Chỉ an toàn nếu không chia sẻ bản sao | Tuyệt đối an toàn (bất biến toàn cục) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // largeLookupTable là Map bất biến 100,000 mục (Map.copyOf) -> chia sẻ trực tiếp; chỉ thay đổi smallOverrides
+          public RuleEngine copyWithOverride(String key, int val) {
+              return new RuleEngine(this.immutableBaseRules, copyAndPut(this.smallOverrides, key, val));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Mẹo thiết kế thực chiến:* Trong các hệ thống cấu hình lớn, tách dữ liệu thành **phần nền tảng bất biến nặng** (chia sẻ trực tiếp giữa mọi bản sao) và **lớp phủ nhỏ tùy biến** (`overrides`), thay vì deep copy toàn bộ 100,000 phần tử cho mỗi request.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Khi bản sao cần giữ lịch sử thay đổi của bản gốc, bạn xác định phạm vi lịch sử được sao chép như thế nào?"
+        knowledge: "Xác định ranh giới ngữ nghĩa khi sao chép dữ liệu lịch sử: phân biệt ảnh chụp bất biến quá khứ (immutable audit events có thể chia sẻ hoặc tham chiếu tới nguồn gốc `clonedFromId`) với nhật ký biến đổi riêng của bản mới kể từ thời điểm phân nhánh để tránh phình to bộ nhớ hoặc làm sai lịch sử sở hữu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải phân tách rõ **lịch sử quá khứ trước điểm phân nhánh** và **lịch sử biến đổi mới sau khi sao chép**: thay vì nhân bản nguyên xi hàng nghìn bản ghi audit nặng, ta có thể **tham chiếu nguồn gốc (`branchedFromId` + `branchedAtVersion`)** hoặc chia sẻ chuỗi sự kiện bất biến quá khứ rồi ghi tiếp lịch sử riêng cho bản sao.
+
+          **2. Ba phương án xác định phạm vi lịch sử khi nhân bản**
+          - **Tham chiếu nguồn gốc (Recommended cho Audit/Entity lớn):** Bản sao bắt đầu lịch sử riêng từ sự kiện *"Nhân bản từ `sourceId` ở phiên bản `v5`"* — không nhân bản hàng nghìn log cũ gây phình DB và không gây hiểu nhầm rằng bản mới từng thực hiện các hành động trong quá khứ.
+          - **Chia sẻ bất biến phần tiền tố (Persistent History):** Nếu cần tra cứu liền mạch tại chỗ, các mục `AuditEvent` quá khứ là bất biến nên có thể dùng chung phần danh sách gốc, còn bản sao chỉ append thêm các sự kiện mới từ thời điểm tách nhánh.
+          - **Full Deep Copy giới hạn cửa sổ:** Chỉ copy N sự kiện gần nhất nếu dung lượng nhỏ và cần độc lập hoàn toàn để xóa bản gốc về sau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public DocumentHistory forkHistory(String newDocId) {
+              return new DocumentHistory(newDocId, this.docId, this.entries.size(), new ArrayList<>());
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy kiểm toán (Audit Integrity):* Trong hệ thống tài chính/tuân thủ, không bao giờ sao chép các bản ghi `ApprovedBy` của chứng từ gốc sang chứng từ nhân bản khiến chứng từ mới trông như đã được phê duyệt sẵn!
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Prototype Registry, quản lý biến thể và an toàn đồng thời"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế Prototype Registry để đăng ký, tìm kiếm và sao chép mẫu theo khóa như thế nào?"
+        knowledge: "Cấu trúc của Prototype Registry (Prototype Manager): đóng gói một kho tra cứu theo khóa (`Map<String, Prototype>` hoặc `Map<Key, ...>`) với các thao tác `register(key, prototype)`, `unregister(key)` và `create(key)` luôn trả về `prototype.copy()` thay vì trả trực tiếp tham chiếu mẫu lưu trong kho."
+        answer: |
+          **1. Trả lời trực diện**
+          **Prototype Registry** là một kho quản lý tập trung ánh xạ `Key -> Prototype`, cung cấp các thao tác `register`, `unregister` và `create(key)` trong đó **`create(key)` luôn trả về `stored.copy()`** chứ tuyệt đối không trả tham chiếu trực tiếp tới mẫu gốc.
+
+          **2. Cấu trúc thiết kế Prototype Registry chuẩn**
+          - **Lưu trữ theo khóa rõ nghĩa:** Dùng `Map<String, T>` (hoặc `ConcurrentHashMap`) làm kho nội bộ riêng tư (`private final`).
+          - **Trả bản sao khi tạo:** `create(String key)` tìm mẫu tương ứng rồi gọi `.copy()` để trả ra thực thể mới độc lập hoàn toàn với mẫu trong kho.
+          - **Hỗ trợ tùy biến nhanh (nếu cần):** Có thể cung cấp thêm `create(String key, Consumer<T> customizer)` để người gọi sửa ngay bản sao trước khi sử dụng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public class DocumentRegistry {
+              private final Map<String, DocumentTemplate> templates = new ConcurrentHashMap<>();
+              public void register(String key, DocumentTemplate proto) { templates.put(key, proto.copy()); }
+              public DocumentTemplate create(String key) { return templates.get(key).copy(); } // Trả bản sao!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Sai lầm kinh điển:* Trả thẳng `return templates.get(key);` từ Registry — điều này biến Registry thành kho chia sẻ tham chiếu sống, làm một consumer sửa kết quả trả về sẽ làm hỏng nguyên mẫu dùng chung cho toàn hệ thống.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn xử lý trường hợp tên prototype không tồn tại hoặc bị đăng ký trùng trong registry ra sao?"
+        knowledge: "Hợp đồng lỗi rõ ràng của Registry: với khóa không tồn tại khi `create(key)`, ném ngoại lệ tường minh (`IllegalArgumentException`/`NoSuchElementException` hoặc trả `Optional`) kèm tên khóa thiếu; với đăng ký trùng, quy định rõ chính sách ghi đè có chủ đích (`put`) hay từ chối trùng (`putIfAbsent` + ném lỗi) để tránh thay thế mẫu ngoài ý muốn."
+        answer: |
+          **1. Trả lời trực diện**
+          Registry cần có **hợp đồng xử lý rõ ràng và fail-fast** cho cả hai tình huống: ném ngoại lệ tường minh (hoặc trả `Optional`) kèm tên khóa khi **tìm không thấy**, và tách riêng phương thức **đăng ký mới (`register` cấm trùng)** với **cập nhật có chủ đích (`replace` / `registerOrReplace`)**.
+
+          **2. Bảng quy định hành vi chuẩn cho khóa thiếu và khóa trùng**
+          | Tình huống | Hành động khuyến nghị | Tránh làm |
+          | :--- | :--- | :--- |
+          | **`create(key)` không tồn tại** | Ném `UnknownPrototypeException(key)` hoặc cung cấp `findAndCreate(key)` trả `Optional` | Trả `null` thầm lặng gây NPE ở caller, hoặc tự rơi về mẫu mặc định sai nghiệp vụ |
+          | **`register(key, proto)` bị trùng** | Dùng `putIfAbsent(key, ...)` -> nếu đã tồn tại thì ném `DuplicateKeyException` | Dùng `put` âm thầm ghi đè mẫu cũ do lỗi cấu hình trùng tên |
+          | **Cập nhật mẫu có chủ đích** | Cung cấp hàm riêng `registerOrReplace(key, proto)` rõ ý định | Trộn chung với `register` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public void register(String key, DocumentTemplate proto) {
+              if (templates.putIfAbsent(key, proto.copy()) != null) {
+                  throw new IllegalStateException("Prototype key đã tồn tại: " + key);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Chuẩn hóa khóa (Key Normalization):* Quy định rõ khóa có phân biệt hoa thường hay không (`key.trim().toLowerCase()`) ngay tại ranh giới Registry để tránh đăng ký `"invoice"` nhưng tìm `"Invoice"` bị báo thiếu.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn lựa chọn lưu mẫu trong registry dưới dạng đối tượng gốc hay factory tạo prototype theo những rủi ro nào?"
+        knowledge: "Đánh đổi lưu Prototype Instance vs `Supplier`/Factory trong Registry: lưu instance giúp tái sử dụng trạng thái nạp sẵn đắt đỏ nhưng dễ gặp rủi ro rò rỉ đột biến nếu mẫu khả biến hoặc không copy đủ sâu; lưu factory/supplier bảo đảm mỗi lần tạo độc lập và hỗ trợ nạp lười nhưng phải chịu chi phí khởi tạo lại nếu không cache."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn lưu **Prototype Instance** khi đối tượng có chi phí khởi tạo/nạp cấu hình ban đầu đắt đỏ và ta kiểm soát chắc chắn được `deep copy` / tính bất biến; chọn lưu **`Supplier<T>` / Factory** khi việc tạo mới nhẹ, cần nạp lười (lazy) hoặc mẫu giữ trạng thái phức tạp khó sao chép an toàn.
+
+          **2. Bảng đánh đổi giữa lưu Prototype Instance vs. Factory/Supplier**
+          | Tiêu chí | Lưu `Prototype` Instance (`proto.copy()`) | Lưu `Supplier<T>` / Factory (`factory.get()`) |
+          | :--- | :--- | :--- |
+          | **Tối ưu khởi tạo nặng (I/O, parse)** | **Tốt:** Nạp sẵn 1 lần, clone trong RAM | Kém nếu `Supplier` phải đọc/tính lại mỗi lần (trừ khi tự memoize) |
+          | **Rủi ro rò rỉ đột biến / aliasing** | Có nếu `copy()` bị thiếu tầng deep copy | **Thấp:** Mỗi lần gọi tự dựng đồ thị đối tượng mới sạch |
+          | **Tiêu thụ RAM lúc khởi động** | Tốn RAM giữ sẵn tất cả mẫu trong Registry | Hỗ trợ **lazy initialization**, chỉ tạo khi có người gọi |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Registry linh hoạt có thể bọc Prototype vào Supplier: registry.register("INV", () -> loadedTemplate.copy());
+          private final Map<String, Supplier<ReportTemplate>> creators = new ConcurrentHashMap<>();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Mô hình kết hợp tốt nhất:* Registry bên trong lưu `Map<String, Supplier<T>>`; với mẫu nhẹ truyền `InvoiceTemplate::new`, với mẫu nặng nạp sẵn truyền `() -> preloadedTemplate.copy()`. Caller hoàn toàn không bị ảnh hưởng bởi cách lưu trữ bên trong.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi nhiều luồng truy cập registry, bạn bảo đảm việc đọc mẫu và cập nhật đăng ký diễn ra an toàn như thế nào?"
+        knowledge: "An toàn luồng cho Prototype Registry: dùng `ConcurrentHashMap` cho kho lưu trữ, bảo đảm thao tác `copy()` của từng nguyên mẫu không làm biến đổi trạng thái nội bộ của mẫu gốc (read-only/thread-safe copy), và dùng nguyên tử `putIfAbsent`/`compute` khi cập nhật danh mục mẫu."
+        answer: |
+          **1. Trả lời trực diện**
+          Để Prototype Registry an toàn dưới nhiều luồng đọc/ghi đồng thời, ta cần 3 bảo đảm: dùng **`ConcurrentHashMap`** với thao tác nguyên tử (`putIfAbsent`/`compute`), giữ hàm **`copy()` trên mẫu gốc hoàn toàn không gây đột biến (read-only)**, và bảo đảm bản thân nguyên mẫu lưu trong kho không bị sửa đổi sau khi đăng ký.
+
+          **2. Ba lớp bảo vệ Thread-Safety cho Registry**
+          - **An toàn cấu trúc Map:** `ConcurrentHashMap` cho phép nhiều luồng đọc `create(key)` đồng thời không khóa lẫn nhau và cập nhật `register`/`replace` an toàn.
+          - **An toàn hàm `copy()` của nguyên mẫu:** Trong `proto.copy()`, chỉ đọc các trường của `this` (không sửa bộ đếm, không lazy-init biến tạm chưa đồng bộ trên `this`), giúp hàng trăm luồng gọi `proto.copy()` song song không bị race condition.
+          - **Cập nhật nguyên tử (`compute`):** Nếu phải kiểm tra rồi mới cập nhật mẫu, dùng `map.compute(key, ...)` thay cho `if (!map.containsKey(k)) map.put(k, v)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public DocumentTemplate create(String key) {
+              DocumentTemplate proto = registry.get(key);
+              if (proto == null) throw new IllegalArgumentException("Missing key: " + key);
+              return proto.copy(); // Thao tác thuần đọc trên proto nên nhiều luồng chạy song song an toàn
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy ẩn khó phát hiện:* Nếu `proto` có cơ chế **lazy cache** bên trong (ví dụ lần đầu gọi `copy()` mới khởi tạo một trường nội bộ trên `this`), việc hai luồng cùng gọi `proto.copy()` lần đầu sẽ gây race condition ngay trên nguyên mẫu gốc! Hãy khởi tạo đầy đủ nguyên mẫu trước khi đăng ký vào Registry.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu prototype trong registry có trạng thái mutable, bạn ngăn một consumer sửa mẫu dùng chung ra sao?"
+        knowledge: "Bảo vệ nguyên mẫu trong Registry khỏi bị consumer làm hỏng (Defensive Copying on Both Ends): sao chép phòng vệ cả lúc `register(key, proto.copy())` (ngăn người đăng ký sửa tiếp đối tượng đã đưa vào) lẫn lúc `create(key)` trả về `stored.copy()` (ngăn người lấy sửa mẫu lưu trữ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phải áp dụng **Sao chép phòng vệ ở cả hai đầu (Defensive Copying on Both Ends)**: copy ngay khi **`register(key, proto.copy())`** và copy tiếp khi **`create(key)`**, để cả người đăng ký lẫn người lấy bản sao đều không bao giờ cầm trực tiếp tham chiếu lưu trong Registry.
+
+          **2. Tại sao chỉ copy lúc `create()` là chưa đủ?**
+          - **Lỗ hổng đầu vào (`register`):** Người dùng tạo `Template t = new Template(...)`, gọi `registry.register("STD", t)`, rồi ngay dòng sau lại gọi `t.setTitle("Test")` để dùng cho việc khác. Nếu Registry không giữ `t.copy()`, bản mẫu trong Registry đã bị biến dạng âm thầm!
+          - **Lỗ hổng đầu ra (`create`):** Caller gọi `Template a = registry.create("STD")` rồi sửa `a.addSection(...)`. Nếu Registry không trả về `stored.copy()`, mọi consumer sau sẽ nhận nhầm section vừa thêm.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public void register(String key, MutableTemplate input) {
+              store.put(key, input.copy()); // Phòng vệ đầu vào: tách khỏi biến input bên ngoài
+          }
+          public MutableTemplate create(String key) {
+              return store.get(key).copy(); // Phòng vệ đầu ra: tách khỏi mẫu trong kho
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Cách tối ưu triệt để hơn:* Nếu có thể thiết kế lớp mẫu lưu trong Registry ở dạng **bất biến (Immutable Template)** và chỉ trả ra bản mutable (hoặc Builder) khi `create()`, ta không cần lo lắng ai vô tình làm hỏng mẫu trong kho nữa.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn thiết kế cơ chế phiên bản cho các prototype cấu hình khi ứng dụng cần hỗ trợ nhiều biến thể như thế nào?"
+        knowledge: "Quản lý biến thể và phiên bản nguyên mẫu trong Registry: dùng khóa tổ hợp (như `(templateKey, version)` hoặc `SemanticVersion`), lưu chuỗi kế thừa/biến thể bất biến cho từng phiên bản và quy định cơ chế phân giải phiên bản mặc định/mới nhất để các bản cũ vẫn hoạt động ổn định."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì ghi đè một khóa chuỗi đơn (`"INVOICE"`), ta dùng **khóa tổ hợp gồm tên mẫu và phiên bản (`TemplateKey(String code, int version)`)** trong Registry, giữ mỗi phiên bản bất biến và cung cấp cơ chế phân giải bản mặc định/mới nhất (`resolveLatest`).
+
+          **2. Cơ chế quản lý nhiều phiên bản nguyên mẫu**
+          - **Khóa định danh có phiên bản:** Dùng `record TemplateKey(String code, int version)` làm khóa `Map` (hoặc `NavigableMap<Integer, Template>` theo từng `code`).
+          - **Bất biến theo phiên bản:** Khi ra mắt mẫu hóa đơn v2 theo thông tư thuế mới, đăng ký `(INVOICE, 2)` song song với `(INVOICE, 1)` để các giao dịch/đơn hàng cũ vẫn tái tạo được đúng mẫu v1 khi đối soát.
+          - **Chính sách phân giải mặc định:** `createLatest("INVOICE")` lấy bản active mới nhất (ví dụ `v2`), còn `create("INVOICE", 1)` trả chính xác `v1`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public record TemplateKey(String code, int version) {}
+          // Tạo chính xác theo version cũ để tương thích ngược hoặc lấy bản active mới nhất
+          Template v1 = registry.create(new TemplateKey("INVOICE", 1));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy khi thêm biến thể kế thừa:* Nếu v2 được tạo bằng cách `v1.copy()` rồi chỉnh sửa trước khi đăng ký vào Registry, phải đảm bảo `copy()` là deep copy để việc tạo v2 không làm biến đổi mẫu v1 đang phục vụ traffic thật.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi cấu hình prototype được tải từ file hoặc database, bạn phân biệt lỗi nạp mẫu với lỗi sao chép mẫu ra sao?"
+        knowledge: "Phân tách tầng lỗi I/O và tầng lỗi nhân bản: lỗi nạp mẫu xảy ra ở pha khởi tạo/đồng bộ registry (lỗi đọc file/DB, sai cú pháp cấu hình, thiếu trường bắt buộc); lỗi sao chép mẫu xảy ra khi `create` nhân bản từ mẫu đã hợp lệ trong bộ nhớ (thiếu khóa, lỗi invariant khi tùy biến bản sao) với hai nhóm exception riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân tách rạch ròi theo hai pha vòng đời với hai nhóm ngoại lệ riêng biệt: **Lỗi nạp/biên dịch mẫu (`TemplateLoadException`)** xảy ra ở pha đọc file/DB vào Registry, còn **Lỗi sao chép/khởi tạo bản sao (`PrototypeCloneException` / `UnknownPrototypeException`)** xảy ra lúc runtime khi `create()`.
+
+          **2. Bảng phân tách hai tầng lỗi**
+          | Pha | Nguyên nhân lỗi điển hình | Loại Exception & Cách xử lý |
+          | :--- | :--- | :--- |
+          | **Pha Nạp (Load/Sync)** | Mất kết nối DB/file, JSON/YAML sai cú pháp, mẫu thiếu trường bắt buộc | `TemplateLoadException`: Fail-fast lúc khởi động (hoặc giữ nguyên snapshot Registry cũ nếu đang hot-reload) |
+          | **Pha Nhân bản (`create`)** | Sai tên khóa `key`, lỗi bất biến khi caller tùy biến bản sao | `UnknownPrototypeException` / `IllegalArgumentException`: Báo lỗi cụ thể cho request gọi |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Hot-reload an toàn: nạp & validate toàn bộ ra Map tạm; thành công hết mới swap vào Registry!
+          Map<String, Template> staged = loader.loadAndValidateAll(); // Ném TemplateLoadException nếu file lỗi
+          registry.replaceAllSafely(staged);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Chiến lược Hot-Reload an toàn:* Khi tải lại cấu hình từ file/DB lúc hệ thống đang chạy, **không xóa sạch Registry trước khi đọc file mới**; hãy đọc và kiểm chứng toàn bộ vào một bảng tạm, nếu gặp `TemplateLoadException` thì giữ nguyên các nguyên mẫu hợp lệ đang chạy.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ xây dựng bộ mẫu cấu hình thông báo hoặc tài liệu để người dùng tạo biến thể mới bằng Prototype như thế nào?"
+        knowledge: "Ứng dụng thực tế của Prototype Registry: định nghĩa các template chuẩn theo loại thông báo/tài liệu (mẫu hợp đồng, mẫu email xác nhận) chứa bố cục và biến giữ chỗ chuẩn, đăng ký vào Registry theo khóa nghiệp vụ để người dùng nhân bản thành bản nháp riêng và chỉ chỉnh sửa phần nội dung cần tùy biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta định nghĩa một mô hình `NotificationTemplate` (hoặc `DocumentTemplate`) cài đặt deep copy sạch gồm **bố cục, tiêu đề, danh sách biến giữ chỗ (placeholders) và kênh gửi**, nạp các mẫu chuẩn vào **`TemplateRegistry` theo khóa nghiệp vụ**, rồi cho phép người dùng gọi `create(templateKey)` để nhân bản thành bản nháp riêng và tùy biến cục bộ.
+
+          **2. Quy trình 4 bước thiết kế hệ thống mẫu thông báo/tài liệu**
+          1. **Mô hình hóa Template sạch:** Tách các thành phần như `subjectPattern`, `bodyBlocks` (List mutable các block), `defaultVariables` (Map), `channel` (`EMAIL`/`SMS`).
+          2. **Đăng ký mẫu chuẩn vào Registry:** Ví dụ `"ORDER_CONFIRMED_EMAIL"`, `"OTP_SMS"`, `"PRO_FORMA_INVOICE"`.
+          3. **Nhân bản thành bản nháp riêng:** Khi người dùng chọn *"Tạo từ mẫu Hợp đồng chuẩn"*, hệ thống gọi `registry.create("CONTRACT_STD")` để cấp ID mới, deep copy toàn bộ `bodyBlocks` và `defaultVariables`.
+          4. **Tùy biến & Kiểm tra bất biến:** Người dùng sửa tiêu đề, thêm/bớt block trên bản sao rồi lưu bản nháp mà mẫu chuẩn vẫn nguyên vẹn.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          NotificationTemplate draft = templateRegistry.create("ORDER_CONFIRMED_EMAIL");
+          draft.overrideSubject("Xác nhận đơn hàng VIP #{orderCode}");
+          draft.addAttachmentRule("vip-voucher.pdf"); // Chỉ thay đổi trên bản nháp draft!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Kiểm chứng biến giữ chỗ (Placeholders):* Khi người dùng chỉnh sửa bản sao, vẫn cần chạy bộ kiểm tra cú pháp biến `{{customerName}}` trên bản sao trước khi lưu để tránh lỗi render hàng loạt lúc gửi thông báo thật.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Khi người dùng chỉnh sửa bản sao của một template, bạn tránh để thao tác lưu làm thay đổi template gốc bằng cách nào?"
+        knowledge: "Cô lập dữ liệu lưu trữ giữa template và bản thể hiện (Instance): bảo đảm bản sao được deep copy đầy đủ (gồm danh sách block/biến/style), cấp ID mới và cờ phân biệt tài liệu con khỏi bản mẫu gốc, đồng thời lưu vào kho/bảng riêng hoặc bảo vệ quyền chỉnh sửa template hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thao tác chỉnh sửa và lưu bản sao không bao giờ làm hỏng template gốc (cả trong RAM lẫn Database), phải đảm bảo **cô lập ở cả hai tầng**: **deep copy toàn bộ đồ thị con + cấp ID mới** trong bộ nhớ, và **tách bảng/kho lưu trữ (hoặc bảo vệ quyền theo cờ `isSystemTemplate`)** ở tầng persistence.
+
+          **2. Ba chốt chặn cô lập template gốc và bản sao khi lưu**
+          - **Chốt chặn bộ nhớ (Deep Copy):** Toàn bộ `List<Block>`, `Map<String, Style>`, `List<Placeholder>` phải được tạo mới hoàn toàn trên bản sao, không dùng chung collection con với template gốc.
+          - **Chốt chặn định danh (New Identity):** Bản sao bắt buộc mang `templateId` mới (hoặc `sourceTemplateId` chỉ để tham chiếu đọc nguồn gốc), tuyệt đối không giữ nguyên `id` của template gốc khi gọi `save()`.
+          - **Chốt chặn lưu trữ & phân quyền:** Lưu tài liệu người dùng vào bảng/repository riêng (`user_documents` vs `system_templates`), hoặc nếu chung bảng phải khóa không cho API người dùng cập nhật bản ghi có `is_system_template = true`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Bản sao mang ID mới, deep copy blocks, và lưu vào bảng user_templates riêng biệt
+          UserTemplate userCopy = systemTemplate.instantiateForUser(currentUserId, UUID.randomUUID());
+          userTemplateRepo.insertNew(userCopy); // Dùng insert tường minh, không upsert nhầm vào ID mẫu hệ thống
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy JPA `@OneToMany` khi clone Entity:* Nếu bạn sao chép một JPA Entity cha mà quên cấp mới hoặc gỡ bỏ `id` của các Entity con (`BlockEntity`) trong collection, Hibernate sẽ báo lỗi `PersistentObjectException` hoặc chuyển quyền sở hữu các dòng con cũ từ template gốc sang tài liệu mới!
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "So sánh mẫu thiết kế, hiệu năng, kiểm thử và đánh giá sử dụng"
+    questions:
+      - index: 0
+        question: "Bạn so sánh Prototype Registry với Factory Method khi số loại sản phẩm được xác định trong runtime ra sao?"
+        knowledge: "So sánh Prototype Registry và Factory Method: Factory Method dựa trên kế thừa lớp con cố định tại compile-time để tạo đối tượng; Prototype Registry dùng thành phần (composition) và bảng đăng ký động cho phép thêm, bớt hoặc cấu hình biến thể sản phẩm mới ngay tại runtime mà không tạo thêm lớp con."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi danh sách loại sản phẩm cần mở rộng hoặc cấu hình động ngay lúc **runtime** (như mẫu tài liệu do admin tạo thêm), **Prototype Registry** vượt trội hơn **Factory Method** vì nó dùng thành phần động (`Map<Key, Prototype>`) thay vì phải tạo lớp con `ConcreteCreator` mới tại compile-time.
+
+          **2. Bảng so sánh Prototype Registry vs. Factory Method**
+          | Tiêu chí | Prototype Registry | Factory Method |
+          | :--- | :--- | :--- |
+          | **Thời điểm xác định biến thể** | **Runtime** (đăng ký/nạp từ DB/JSON động) | **Compile-time** (qua cây kế thừa `ConcreteCreator`) |
+          | **Cơ chế mở rộng** | Composition: `registry.register(key, configuredInstance)` | Inheritance: tạo thêm subclass mới |
+          | **Số lượng lớp khi thêm biến thể cấu hình** | **Không tăng thêm class** (chỉ thêm instance mẫu) | Dễ gây bùng nổ lớp con nếu biến thể chỉ khác cấu hình |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Runtime: Admin tạo thêm biến thể mẫu "VIP_RECEIPT" từ DB rồi đăng ký mà không cần deploy code mới
+          registry.register("VIP_RECEIPT", baseReceipt.copy().withWatermark("VIP"));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Khi nào giữ Factory Method?* Khi mỗi biến thể đòi hỏi **hành vi và quy trình lắp ráp hoàn toàn khác nhau** (không chỉ khác tham số cấu hình), Factory Method (hoặc Registry lưu `Supplier`) rõ ràng và ít rủi ro aliasing hơn.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Trong trường hợp nào Builder phù hợp hơn Prototype dù cả hai đều tạo đối tượng phức tạp?"
+        knowledge: "Phân biệt Builder và Prototype: Builder phù hợp khi cần lắp ráp từng bước một đối tượng mới từ đầu với nhiều tham số tùy chọn, thứ tự kiểm soát và xác thực tổng hợp ở `build()`; Prototype phù hợp khi đã có sẵn một nguyên mẫu cấu hình gần đúng và muốn nhân bản nhanh để chỉnh sửa vài điểm."
+        answer: |
+          **1. Trả lời trực diện**
+          **Builder** phù hợp hơn khi bạn cần **xây dựng một đối tượng phức tạp từ đầu theo từng bước** với nhiều tham số tùy chọn và kiểm tra ràng buộc tổng hợp tại `build()`, còn **Prototype** phù hợp hơn khi đã có sẵn một cấu hình mẫu gần đúng và muốn **nhân bản nhanh để chỉnh sửa vài điểm nhỏ**.
+
+          **2. Bảng so sánh Builder vs. Prototype**
+          | Tiêu chí | Builder Pattern | Prototype Pattern |
+          | :--- | :--- | :--- |
+          | **Điểm xuất phát** | Bắt đầu từ trạng thái rỗng, lắp ráp dần từng phần | Bắt đầu từ một nguyên mẫu hoàn chỉnh có sẵn |
+          | **Kiểm soát bất biến** | Rất mạnh: kiểm tra toàn bộ ràng buộc chéo trong `build()` | Phụ thuộc vào copy constructor / validation khi `copy()` |
+          | **Phù hợp nhất cho** | Đối tượng nhiều tham số tùy chọn, cấu trúc bất biến | Nhân bản mẫu có sẵn (template, cấu hình nặng, đối tượng runtime động) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Kết hợp hai mẫu: dùng Builder dựng mẫu chuẩn 1 lần -> Prototype/toBuilder() nhân bản tùy biến
+          HttpPolicy base = HttpPolicy.builder().timeout(3000).retries(3).tls(true).build();
+          HttpPolicy custom = base.toBuilder().timeout(8000).build();
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Đừng nhồi vào Builder khi client không biết các giá trị mặc định cần thiết của đối tượng; ngược lại đừng dùng Prototype khi mỗi lần tạo đối tượng đều có các trường hoàn toàn mới không tái sử dụng cấu hình cũ.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn đo chi phí bộ nhớ và thời gian của deep copy so với khởi tạo lại để chọn giải pháp như thế nào?"
+        knowledge: "Đo kiểm thực nghiệm bằng JMH (Microbenchmark) và profiler phân bổ bộ nhớ (JFR/Allocation profiler): so sánh trực tiếp latency (P50/P99), tỷ lệ cấp phát heap (GC pressure) giữa deep copy đồ thị đối tượng và khởi tạo lại (kèm I/O hoặc tính toán thiết lập) trên kích thước dữ liệu thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Không phỏng đoán hiệu năng bằng cảm tính: ta dùng **JMH (Java Microbenchmark Harness)** để đo thông lượng/latency (`P50`, `P99`) và dùng **JFR (Java Flight Recorder) / Allocation Profiler** để đo tỷ lệ cấp phát heap (GC pressure) giữa `deepCopy()` và `recreateFromScratch()` trên dữ liệu kích thước thật.
+
+          **2. Quy trình đo kiểm thực nghiệm công bằng**
+          - **Dùng JMH chống tối ưu hóa sai của JIT:** Warm-up đủ vòng lặp để JIT C2 biên dịch, dùng `Blackhole.consume(obj)` để ngăn Dead Code Elimination.
+          - **So sánh trên đúng workload thực tế:** Đo cả trường hợp đối tượng nhỏ (vài field, khởi tạo lại thường nhanh hơn) và đối tượng lớn (đồ thị 1,000 nút hoặc có chi phí parse/I/O ban đầu).
+          - **Đo chi phí ẩn GC:** Quan sát `gc.alloc.rate` trong JMH (`-prof gc`) — nếu deep copy tạo quá nhiều đối tượng tạm, GC pause có thể làm xấu `P99` dù thời gian trung bình nhỏ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Benchmark public ReportTemplate clonePrototype(BenchState s) { return s.prototype.copy(); }
+          @Benchmark public ReportTemplate rebuildFromRaw(BenchState s) { return s.parser.parse(s.rawXml); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Benchmark ngây thơ bằng `System.nanoTime()` trong vòng `for` của `main()` thường cho kết quả sai lệch hoàn toàn vì chưa warm-up JIT, tối ưu hóa loại bỏ code chết và ảnh hưởng của GC chưa ổn định.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn đánh giá việc dùng serialize rồi deserialize để deep copy theo rủi ro hiệu năng, kiểu dữ liệu và an toàn ra sao?"
+        knowledge: "Đánh giá kỹ thuật Serialization-based Deep Copy (Java Serialization hoặc JSON): nhược điểm là chậm hơn rất nhiều so với copy constructor tự viết, đòi hỏi mọi lớp phải hỗ trợ serialize (dễ vỡ với transient/non-serializable field), có thể bỏ qua constructor/invariant và Java deserialization tiềm ẩn lỗ hổng bảo mật gadget."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **Serialization/Deserialization (Java `ObjectOutputStream` hoặc JSON) làm mẹo deep copy** là giải pháp nhanh cho prototype thử nghiệm nhưng **kém an toàn và chậm trong sản xuất**: nó chậm gấp hàng chục đến hàng trăm lần copy constructor, dễ hỏng với `transient` field, bỏ qua constructor kiểm tra bất biến và mang rủi ro bảo mật deserialization.
+
+          **2. Đánh giá trên 3 trục rủi ro**
+          - **Hiệu năng:** Cấp phát buffer I/O, reflection, chuyển đổi byte/JSON và dựng lại toàn bộ đồ thị mới gây tốn CPU và rác bộ nhớ rất lớn.
+          - **Kiểu dữ liệu & Hợp đồng:** Trường `transient` bị mất (`null`), tham chiếu tới lớp không `Serializable` ném `NotSerializableException`, Java Serialization bỏ qua constructor nên phá vỡ invariant kiểm tra trong constructor (JSON còn có thể đánh mất kiểu con đa hình nếu thiếu type metadata).
+          - **Bảo mật:** Cơ chế `ObjectInputStream` cổ điển của Java tiềm ẩn nguy cơ tấn công deserialization gadget nếu đụng dữ liệu không tin cậy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Copy Constructor: ~vài chục nanosecond, type-safe lúc biên dịch, giữ invariant và trường final.
+          Java Serialization Copy: ~hàng chục microsecond, mất trường transient, không chạy constructor.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Khi nào có thể cân nhắc?* Chỉ dùng tạm ở môi trường test hoặc công cụ nội bộ ít nhạy cảm hiệu năng trên cây DTO thuần dữ liệu khi không thể sửa mã nguồn các lớp con; với mã production lõi, luôn ưu tiên **Copy Constructor / `copy()` tường minh**.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi thay đổi schema của lớp, bạn bảo đảm logic copy và các prototype lưu trước đó vẫn tương thích như thế nào?"
+        knowledge: "Tiến hóa Schema cho Prototype lưu trữ dài hạn: gắn trường phiên bản vào dữ liệu mẫu, thiết kế logic đọc/chuyển đổi tương thích ngược với giá trị mặc định cho trường mới thêm, giữ nguyên bất biến khi copy và viết test hồi quy đọc lại các bản mẫu cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi các prototype được lưu bền vững trong file/DB qua nhiều phiên bản ứng dụng, ta phải gắn **`schemaVersion`**, cài đặt **bộ nâng cấp/điền giá trị mặc định tương thích ngược (upcaster/defaults)** khi nạp mẫu cũ, và kiểm tra qua **test hồi quy trên các fixture mẫu đời cũ**.
+
+          **2. Quy tắc giữ tương thích khi tiến hóa schema Prototype**
+          - **Trường mới thêm (Optional/Defaulted):** Khi nạp JSON/YAML của bản mẫu v1 thiếu trường mới `retryDelayMs`, tự động gán giá trị mặc định an toàn trong lớp đọc/builder trước khi đưa vào Registry.
+          - **Trường đổi tên hoặc đổi cấu trúc:** Đánh dấu `schemaVersion` trên bản lưu và viết hàm chuyển đổi `migrateV1ToV2(rawData)` tách biệt khỏi logic `copy()`.
+          - **Cập nhật đồng bộ `copy()`:** Mọi trường mới thêm vào lớp phải được kiểm tra để đưa vào copy constructor/hàm `copy()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Nạp bản mẫu cũ thiếu trường mới -> gán mặc định an toàn rồi mới chạy copy() như bình thường
+          int retries = raw.retries() != null ? raw.retries() : DEFAULT_RETRIES;
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Đổi tên hoặc xóa một trường trong lớp Prototype mà không kiểm tra các file mẫu JSON đang lưu trong DB khách hàng, khiến hệ thống crash ngay lúc khởi động nạp Registry.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn viết kiểm thử chứng minh bản sao bằng giá trị mong đợi nhưng không cùng danh tính với bản gốc ra sao?"
+        knowledge: "Kiểm chứng Identity vs Equality trong unit test: khẳng định `assertNotSame(original, copy)` (khác tham chiếu ô nhớ, hoặc ID sinh mới nếu là thực thể) đồng thời khẳng định `assertEquals` trên các thuộc tính nghiệp vụ cần giữ nguyên của đối tượng và các thành phần con."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong JUnit, ta kết hợp **`assertNotSame(original, copy)`** (chứng minh hai đối tượng khác vùng nhớ hoặc có `id` mới nếu là Entity) với **`assertEquals`** trên toàn bộ thuộc tính dữ liệu cần bảo toàn của đối tượng gốc và các đối tượng con.
+
+          **2. Phân tách rõ Equality và Identity trong bài kiểm thử**
+          - **Khác danh tính (`assertNotSame`):** Đảm bảo `copy()` không lỡ trả về `return this;` (vốn là lỗi thường gặp khi cài đặt giả hoặc tối ưu nhầm trên đối tượng mutable).
+          - **Bằng giá trị cấu hình (`assertEquals`):** Khẳng định từng thuộc tính cấu hình (`title`, `timeout`, `rules`, `nestedConfig`) trên bản sao khớp hoàn toàn với bản gốc.
+          - **Với Entity tạo mới (`duplicate()`):** Khẳng định `assertNotEquals(original.getId(), copy.getId())` và các thuộc tính nội dung còn lại vẫn bằng nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          ReportTemplate clone = original.copy();
+          assertNotSame(original, clone);                      // Khác tham chiếu ô nhớ
+          assertEquals(original.getSections(), clone.getSections()); // Bằng giá trị nội dung
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý về `assertEquals(original, clone)`:* Nếu lớp không ghi đè `equals()`, `assertEquals` dùng `==` và sẽ fail khi `assertNotSame` pass; còn nếu lớp ghi đè `equals()` theo `id`, một bản `duplicate()` có `id` mới sẽ cho `assertEquals(original, clone) == false` — vì vậy hãy assert từng nhóm trường nội dung rõ ràng.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn kiểm thử rằng sửa mọi cấu trúc mutable trong bản sao không tác động ngoài ý muốn tới bản gốc như thế nào?"
+        knowledge: "Kiểm thử cô lập biến đổi (Mutation Isolation Test): dựng nguyên mẫu có đầy đủ collection lồng nhau (`List`, `Map`, `Set`, mảng, object con mutable), sao chép ra bản mới, chủ động sửa đổi ở mọi cấp sâu trên bản sao rồi kiểm tra trạng thái bản gốc (và ngược lại) hoàn toàn không thay đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta viết **Mutation Isolation Test**: dựng một nguyên mẫu chứa đủ các tầng cấu trúc khả biến (`List`, `Map`, `Set`, mảng và object con mutable lồng nhau), nhân bản ra bản sao, **chủ động sửa đổi ở mọi cấp độ sâu trên bản sao** rồi kiểm chứng bản gốc vẫn giữ nguyên giá trị ban đầu (và thử chiều ngược lại).
+
+          **2. Các bước kiểm thử cô lập đột biến toàn diện**
+          1. **Khởi tạo mẫu giàu cấu trúc lồng nhau:** Bao gồm ít nhất 2 tầng lồng nhau (ví dụ `Template -> List<Section> -> List<Field>` và `Map<String, Tag>`).
+          2. **Sửa ở tầng ngoài (Container):** Thêm/xóa phần tử trên `List`/`Map`/`Set` của bản sao -> kiểm tra kích thước collection trên bản gốc không đổi.
+          3. **Sửa ở tầng sâu (Inner Element Mutation):** Lấy phần tử con ở vị trí `[0]` của bản sao và gọi `setter` sửa giá trị -> kiểm tra phần tử `[0]` của bản gốc vẫn giữ giá trị cũ.
+          4. **Chiều ngược lại:** Sửa bản gốc sau khi đã clone -> kiểm tra bản sao không bị ảnh hưởng theo.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          OrderDraft clone = original.copy();
+          clone.getLines().get(0).setQuantity(99);
+          clone.getTags().add("EXPRESS");
+          assertEquals(1, original.getLines().get(0).getQuantity()); // Không bị lây đột biến!
+          assertFalse(original.getTags().contains("EXPRESS"));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Tại sao phải test cả hai chiều?* Đảm bảo ngay cả khi bản gốc bị sửa tiếp (ví dụ trước khi đăng ký vào Registry hoặc lúc chuẩn bị dữ liệu), bản sao đã tách ra vẫn đứng vững độc lập.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Khi sao chép đồ thị có tham chiếu vòng và chia sẻ, bạn thiết kế ca kiểm thử nào để phát hiện sai lệch cấu trúc?"
+        knowledge: "Kiểm thử đẳng cấu đồ thị (Graph Topology Test): tạo đồ thị mẫu gồm ít nhất một chu trình (`A -> B -> A`) và một nút chia sẻ (`root.left == root.right`), chạy deep copy để xác nhận không tràn ngăn xếp, cấu trúc vòng và quan hệ `copy.left == copy.right` được giữ nguyên nhưng `copy.left != original.left`."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta thiết kế **Graph Topology Test** trên một đồ thị mẫu có cả **chu trình (`A -> B -> A`)** lẫn **nút chia sẻ nội bộ (`root.left == root.right`)**, rồi kiểm tra cả **tính hoàn thành không tràn stack**, **đẳng cấu hình thái bên trong bản sao**, và **sự tách biệt vùng nhớ với bản gốc**.
+
+          **2. Bộ 4 khẳng định (Assertions) cho bài test đồ thị phức tạp**
+          - **Chống lặp vô hạn:** Lệnh `copy()` hoàn tất bình thường không ném `StackOverflowError` với chu trình `A -> B -> A` và tự tham chiếu `A -> A`.
+          - **Giữ nguyên chu trình trong bản sao:** `cloneA.next.next == cloneA` (khớp cấu trúc vòng của bản gốc).
+          - **Bảo toàn quan hệ chia sẻ nội bộ:** `assertSame(cloneRoot.left, cloneRoot.right)` (cùng trỏ một nút dùng chung mới).
+          - **Tách biệt hoàn toàn khỏi bản gốc:** `assertNotSame(cloneA, origA)` và `assertNotSame(cloneRoot.left, origRoot.left)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          GraphNode copy = origA.copy();
+          assertNotSame(origA, copy);
+          assertSame(copy, copy.neighbors().get(0).neighbors().get(0)); // Chu trình A->B->A bảo toàn trong bản sao!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Kiểm tra bổ sung:* Sau khi kiểm tra cấu trúc xong, thử đổi `label` trên `cloneRoot.left` và xác nhận `cloneRoot.right.label` cũng đổi theo (chứng minh đúng là cùng nút trong bản sao), còn `origRoot.left.label` không đổi.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Bạn kiểm chứng rằng thao tác sao chép không gọi lại những side effect như gửi thông báo hoặc ghi dữ liệu bằng cách nào?"
+        knowledge: "Kiểm thử tính thuần khiết của thao tác copy (No Side-effect Verification): sử dụng mock/spy cho các cộng tác viên ngoại vi (event publisher, repository, clock/logger nếu tách) để khẳng định quá trình gọi `copy()` chỉ sao chép dữ liệu trong bộ nhớ với số lần tương tác ngoại vi bằng 0."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kiểm chứng tính thuần khiết của `copy()` bằng cách gắn **Mock/Spy cho các cộng tác viên có tác dụng phụ** (`EventPublisher`, `EmailSender`, `Repository`) và dùng **`verifyNoInteractions(...)`** (hoặc bộ đếm = 0) để khẳng định `copy()` không kích hoạt bất kỳ I/O hay thông báo nào.
+
+          **2. Cách tổ chức bài kiểm thử No Side-Effect**
+          - **Khởi tạo đối tượng gốc qua đường chuẩn** (nơi có thể từng gọi event/ghi DB lúc tạo).
+          - **Reset hoặc tạo Mock mới cho các port ngoại vi**, sau đó chỉ gọi `original.copy()`.
+          - **Khẳng định tương tác bằng 0:** `verifyNoInteractions(emailSender, eventBus, repository)` — bảo đảm `copy()` chỉ nhân bản dữ liệu trong RAM, không vô tình chạy lại logic khởi tạo nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          OrderDraft original = OrderDraft.createAndPublish(eventBus, items);
+          clearInvocations(eventBus);
+          OrderDraft copy = original.copy();
+          verifyNoInteractions(eventBus); // Sao chép tuyệt đối không phát lại event!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên nhân hay gây rò rỉ side-effect:* Lập trình viên viết `copy()` gọi nhầm qua một static factory nghiệp vụ (`Order.create(...)`) vốn tự động đẩy domain event `OrderCreatedEvent` hoặc gọi DB sinh sequence mỗi lần tạo.
+        readmeRelated: {anchorList: []}
+      - index: 9
+        question: "Bạn tìm dấu hiệu nào cho thấy hợp đồng copy quá khó bảo trì do đối tượng chứa quá nhiều trách nhiệm?"
+        knowledge: "Dấu hiệu mùi thiết kế (Code Smells) quanh hàm copy: phương thức copy dài bất thường, phải xử lý hàng chục trường đặc biệt (reset tài nguyên, chuyển trạng thái kết nối, bỏ qua dependency dịch vụ) hoặc liên tục quên cập nhật khi thêm trường mới—cho thấy lớp đang trộn lẫn dữ liệu cấu hình với logic vận hành cần tách nhỏ."
+        answer: |
+          **1. Trả lời trực diện**
+          Hợp đồng `copy()` trở nên khó bảo trì khi nó **dài bất thường với nhiều ngoại lệ xử lý trường hợp đặc biệt** (như bỏ qua socket, reset 10 cờ runtime, gọi lại service DI) hoặc **thường xuyên bị quên cập nhật** mỗi khi lớp thêm thuộc tính mới.
+
+          **2. Bốn dấu hiệu cảnh báo lớp cần tách trách nhiệm trước khi dùng Prototype**
+          - **Hàm `copy()` chứa nhiều logic điều kiện:** Vừa copy dữ liệu vừa kiểm tra đóng/mở tài nguyên, bỏ qua dependency null hay tái kết nối mạng.
+          - **Trộn lẫn Config + Runtime State + Services:** Một lớp vừa giữ cấu hình mẫu, vừa giữ bộ đếm chạy, vừa giữ `Repository`/`ThreadPool`.
+          - **Thường xuyên bị bug thiếu field khi thêm tính năng:** Vì có quá nhiều trường và copy thủ công rườm rà.
+          - **Cố ép mọi lớp phải `implements Prototype`:** Kể cả những đối tượng chỉ dùng một lần không cần nhân bản.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Code Smell: ReportJob.copy() dài 80 dòng (reset threadPool, reconnect DB, clear metrics, copy template...)
+          Refactor: Tách ReportSpec (dữ liệu thuần bất biến/dễ copy) ra khỏi ReportExecutor (service chạy tác vụ).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bài học thiết kế:* Khi hàm `copy()` trở thành gánh nặng, đừng cố viết thêm mẹo reflection để copy; hãy **tách phần dữ liệu cấu hình thuần túy** ra thành một đối tượng nhỏ gọn riêng (Extract Class).
+        readmeRelated: {anchorList: []}
+      - index: 10
+        question: "Bạn quyết định có nên áp dụng Prototype hay thay bằng đối tượng bất biến và khởi tạo thông thường dựa trên tiêu chí nào?"
+        knowledge: "Tiêu chí đánh đổi cuối cùng: chọn đối tượng bất biến + constructor/wither/builder thông thường khi đối tượng nhỏ, khởi tạo rẻ và chia sẻ tham chiếu an toàn; chỉ dùng Prototype khi chi phí khởi tạo thực sự đắt, cần nhân bản đa hình không phụ thuộc lớp cụ thể hoặc quản lý tập biến thể động qua Registry."
+        answer: |
+          **1. Trả lời trực diện**
+          Mặc định nên ưu tiên **đối tượng bất biến (Immutable Object) + Constructor/Builder/Wither** khi đối tượng gọn nhẹ và khởi tạo rẻ; chỉ chọn **Prototype** khi thực sự cần **nhân bản đa hình không phụ thuộc lớp cụ thể**, **tránh chi phí khởi tạo đắt đỏ**, hoặc **quản lý tập mẫu cấu hình động qua Registry**.
+
+          **2. Bảng tiêu chí ra quyết định thiết kế**
+          | Yếu tố đánh giá | Chọn Immutable + Constructor / Builder / Wither | Chọn Prototype Pattern |
+          | :--- | :--- | :--- |
+          | **Chi phí khởi tạo đối tượng** | Thấp (vài field, không I/O) | Cao (tải file/DB, dựng đồ thị phức tạp) |
+          | **Biết kiểu lớp cụ thể lúc compile?** | Biết rõ | Không (cần đa hình qua interface hoặc Registry động) |
+          | **An toàn đồng thời & Aliasing** | **Rất cao:** Chia sẻ tham chiếu tự nhiên không cần deep copy | Cần kỷ luật deep copy kỹ càng để tránh rò rỉ đột biến |
+          | **Độ phức tạp bảo trì** | Thấp, tận dụng sẵn Java `record` / `withX()` | Cao hơn nếu đồ thị nhiều tầng mutable hoặc kế thừa sâu |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đối tượng nhỏ bất biến -> dùng record + wither (không cần Prototype):
+          public record RetryPolicy(int maxAttempts, long backoffMs) {
+              public RetryPolicy withMaxAttempts(int v) { return new RetryPolicy(v, backoffMs); }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lời kết phỏng vấn chuẩn:* Trong Java hiện đại (`record`, `List.copyOf`, Builder), nhu cầu dùng Prototype cổ điển cho các DTO nhỏ đã giảm nhiều; sức mạnh thực sự của Prototype ngày nay nằm ở **Template Registry động tại runtime** và **nhân bản đồ thị dữ liệu cấu hình nặng**.
+        readmeRelated: {anchorList: []}

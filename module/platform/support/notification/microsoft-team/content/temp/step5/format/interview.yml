@@ -1,0 +1,1306 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc Tích hợp Teams, Workflows Webhook & Cấu hình Môi trường"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định khi nào Microsoft Teams là kênh thông báo phù hợp cho một ứng dụng nội bộ thay vì email hoặc bảng điều khiển như thế nào?"
+        knowledge: "Tiêu chí chọn kênh thông báo theo tính cấp thiết, tính cộng tác và tần suất: Microsoft Teams phù hợp cho cảnh báo cần phản hồi nhanh và thảo luận tập thể ngay tại luồng trò chuyện (sự cố hệ thống, phê duyệt ngắn, triển khai CI/CD); email phù hợp cho báo cáo định kỳ, biên nhận lưu trữ dài hạn; còn dashboard phục vụ theo dõi chỉ số tổng hợp liên tục mà không làm gián đoạn người dùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Microsoft Teams phù hợp nhất cho thông báo nội bộ cần **phản hồi nhanh** và **cộng tác trực tiếp tại chỗ** (cảnh báo sự cố, thông báo deploy CI/CD, yêu cầu phê duyệt ngắn); trong khi **Email** hợp với báo cáo định kỳ cần lưu vết dài hạn và **Dashboard** hợp với theo dõi chỉ số liên tục không làm gián đoạn công việc.
+
+          **2. Bảng tiêu chí lựa chọn kênh thông báo**
+
+          | Tiêu chí | Microsoft Teams | Email | Dashboard (Grafana/Kibana) |
+          | :--- | :--- | :--- | :--- |
+          | **Tính cấp thiết & gián đoạn** | Cao–Trung bình (cần chú ý ngay) | Thấp–Trung bình (đọc theo lô) | Không làm gián đoạn (pull chủ động) |
+          | **Cộng tác nhóm** | Rất mạnh (reply theo thread, @mention, bấm nút xử lý) | Chậm, dễ rẽ nhánh chuỗi reply | Không có luồng thảo luận tại chỗ |
+          | **Khả năng chịu tần suất** | Thấp–Trung bình (dễ gây bão chat) | Trung bình | Rất cao (hàng nghìn metric/giây) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Teams:     "P1: Payment Gateway timeout > 5% (kèm nút mở Runbook & thảo luận trực tiếp trong thread)"
+          - Email:     "Báo cáo tổng hợp đối soát doanh thu cuối ngày (đính kèm PDF lưu trữ)"
+          - Dashboard: "Biểu đồ p99 latency & CPU cluster theo thời gian thực"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Đẩy mọi log `INFO`/`DEBUG` hoặc cảnh báo lặp hàng phút vào Teams khiến kênh bị **bão cảnh báo (alert fatigue)** — người dùng tắt thông báo kênh và bỏ lỡ cả sự cố nghiêm trọng thật sự.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt gửi thông báo qua Workflows webhook, Microsoft Graph và bot theo nhu cầu tương tác và quyền truy cập ra sao?"
+        knowledge: "So sánh ba cơ chế tích hợp chính của Teams (lưu ý Office 365 Connectors cũ đã chuyển sang Power Automate Workflows): Workflows webhook gửi tin một chiều qua URL bí mật mà không cần cấp quyền Entra ID cho ứng dụng; Microsoft Graph API dùng OAuth 2.0 để gửi tin nhắn vào kênh/chat theo ngữ cảnh động, tạo kênh hoặc cập nhật tin nhắn; còn Teams Bot (Bot Framework) hỗ trợ tương tác hai chiều, xử lý action submit trên Adaptive Card và trò chuyện 1-1."
+        answer: |
+          **1. Trả lời trực diện**
+          Teams hiện đại có 3 cơ chế tích hợp chính khác nhau về **chiều tương tác** và **mô hình quyền**: **Workflows Webhook** (gửi một chiều qua URL bí mật, không cần Entra ID), **Microsoft Graph API** (OAuth 2.0 gửi/sửa tin và quản lý kênh động), và **Teams Bot** (tương tác hai chiều, nhận callback nút bấm trên Adaptive Card và chat 1-1).
+
+          **2. Bảng so sánh 3 cơ chế tích hợp Teams**
+
+          | Tiêu chí | Power Automate Workflows Webhook | Microsoft Graph API | Teams Bot (Bot Framework) |
+          | :--- | :--- | :--- | :--- |
+          | **Chiều tương tác** | Một chiều (Push vào 1 kênh/chat cố định) | Chủ yếu một chiều từ backend + CRUD kênh/tin nhắn | **Hai chiều** (lệnh `@Bot`, nút `Action.Execute`, 1-1) |
+          | **Xác thực & Quyền** | Secret URL chứa `sig` (không cần OAuth) | OAuth 2.0 Entra ID (`ChannelMessage.Send`, cần Admin Consent) | Azure Bot Registration + JWT token từ Bot Framework |
+          | **Cập nhật/Xóa tin đã gửi** | Không (hoặc rất hạn chế) | Có (`PATCH`/`DELETE` message theo `messageId`) | Có (`updateActivity` / `deleteActivity`) |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Chỉ bắn cảnh báo lỗi build/deploy vào #ops-alerts -> Workflows Webhook.
+          - Cần tạo kênh ứng cứu mới & cập nhật trạng thái card "Investigating -> Resolved" -> Microsoft Graph.
+          - Cần kỹ sư bấm nút "Acknowledge" hoặc duyệt đơn ngay trong Teams -> Teams Bot.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Cập nhật kiến trúc quan trọng:* Microsoft đã **ngừng hỗ trợ Office 365 Incoming Connectors cũ** và thay bằng **Power Automate Workflows (`When a Teams webhook request is received`)** — nhắc đúng điểm này trong phỏng vấn cho thấy nắm vững thực tế nền tảng Teams hiện hành.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn phương án tích hợp khi chỉ cần gửi cảnh báo một chiều đến một kênh Teams cố định như thế nào?"
+        knowledge: "Nguyên tắc tối giản kiến trúc (KISS & least privilege): khi nhu cầu chỉ là đẩy thông báo một chiều tới một vài kênh cố định và không cần đọc danh sách kênh hay xử lý callback từ nút bấm, Power Automate Workflows webhook (hoặc webhook với template Adaptive Card) là lựa chọn gọn nhẹ nhất vì tránh phải đăng ký App Registration, xin quyền tenant-wide trên Graph hay vận hành endpoint nhận callback của bot."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi nhu cầu chỉ là **đẩy cảnh báo một chiều** vào một vài kênh cố định và không cần sửa tin cũ hay xử lý callback nút bấm, **Power Automate Workflows Webhook** là lựa chọn tối ưu nhất theo nguyên tắc **KISS & Least Privilege**.
+
+          **2. Lý do ưu tiên Workflows Webhook trong kịch bản này**
+          - **Không phải xin quyền rộng trên Microsoft Entra ID:** Tránh quy trình phức tạp xin Admin Consent cho Application Permission (`ChannelMessage.Send`) vốn có phạm vi cấp toàn tenant.
+          - **Không phải vận hành hạ tầng nhận callback:** Không cần public HTTPS endpoint để nhận sự kiện bot hay quản lý vòng đời OAuth access token.
+          - **Dễ bọc sau interface Java:** Chỉ cần `RestClient`/`WebClient` gửi POST JSON (`attachments` chứa Adaptive Card) vào URL cấu hình theo từng môi trường.
+
+          **3. Ví dụ minh họa**
+          ```json
+          {
+            "type": "message",
+            "attachments": [{
+              "contentType": "application/vnd.microsoft.card.adaptive",
+              "content": { "$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard", "version": "1.4", "body": [{ "type": "TextBlock", "text": "Deploy v2.4.0 thành công" }] }
+            }]
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Khi số lượng kênh đích tăng lên hàng chục kênh động theo tenant/dự án, hoặc cần cập nhật trạng thái thẻ từ `FIRING` -> `RESOLVED` trên cùng một tin nhắn, lúc đó mới nâng cấp sang **Microsoft Graph API** hoặc **Teams Bot**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả các bước thiết lập một workflow nhận webhook và chuyển thông báo vào Teams mà không làm lộ địa chỉ gọi ra sao?"
+        knowledge: "Quy trình dựng Power Automate Workflow cho Teams: chọn trigger HTTP request ('When a Teams webhook request is received') có cấu hình phân quyền kích hoạt phù hợp (who can trigger), thêm action 'Post card in a chat or channel' chuyển payload JSON (`attachments` chứa Adaptive Card), lưu URL sinh ra (có chữ ký `sig`) vào secret manager/biến môi trường và tuyệt đối không commit URL này vào kho mã nguồn hay nhật ký."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy trình thiết lập gồm 4 bước: tạo Power Automate Workflow từ trigger **`When a Teams webhook request is received`** với quyền kích hoạt phù hợp, nối tới action **`Post card in a chat or channel`**, lưu **Webhook URL (vốn chứa tham số chữ ký `sig`) vào Secret Manager** như một bí mật thực thụ, và tuyệt đối chặn log/commit URL này.
+
+          **2. Các bước cấu hình chi tiết**
+          1. **Trigger:** Trong Teams -> chọn kênh đích -> *Workflows* -> chọn mẫu *"Post to a channel when a webhook request is received"* (hoặc trong Power Automate chọn trigger HTTP tương ứng, thiết lập `Who can trigger the flow` phù hợp).
+          2. **Action:** Dùng `Post card in a chat or channel` (Post as `Flow bot`, Post in `Channel`), ánh xạ trường Adaptive Card từ payload đầu vào (ví dụ `triggerBody()?['attachments']?[0]?['content']`).
+          3. **Bảo vệ URL:** URL sinh ra có chứa tham số query `sig=...` (ai có URL này đều gửi được tin vào kênh!). Lưu toàn bộ URL vào **Azure Key Vault / HashiCorp Vault / K8s Secret**, không commit vào `application.yml` hay Git.
+          4. **Ẩn URL khi vận hành:** Chặn DEBUG log của HTTP client và cấu hình masking URL trên logger/metric tag.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # application-prod.yml: chỉ tham chiếu biến môi trường, không lưu cứng URL chứa sig=
+          teams:
+            channels:
+              ops-incident:
+                webhook-url: ${TEAMS_OPS_INCIDENT_WEBHOOK_URL}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Chia sẻ URL webhook lên kênh chat chung hoặc chụp màn hình Power Automate flow chứa nguyên URL `sig=...` trong tài liệu Confluence — bất kỳ ai thấy URL đó đều có thể giả mạo cảnh báo P1 vào kênh trực!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định quyền sở hữu và vòng đời của workflow để tránh gián đoạn khi tài khoản người tạo không còn hoạt động như thế nào?"
+        knowledge: "Rủi ro phụ thuộc danh tính cá nhân trong Power Automate Workflows: nếu workflow gắn với kết nối (connection) cá nhân của một nhân viên, khi tài khoản bị khóa sẽ làm đứt luồng cảnh báo; biện pháp quản trị gồm sử dụng service account/service principal làm đồng sở hữu (co-owner) và chủ kết nối, lưu cấu hình workflow trong giải pháp dùng chung của nhóm và kiểm kê định kỳ."
+        answer: |
+          **1. Trả lời trực diện**
+          Nếu Power Automate Workflow chạy bằng tài khoản và **connection cá nhân** của một nhân viên, mọi cảnh báo sẽ ngừng hoạt động ngay khi người đó nghỉ việc hoặc đổi mật khẩu. Để tránh điểm lỗi đơn lẻ này, phải dùng **Service Principal / Service Account tổ chức** làm chủ sở hữu kết nối, chia sẻ quyền **Co-owner** cho nhóm vận hành và quản lý workflow trong Solution dùng chung.
+
+          **2. Cơ chế quản trị vòng đời Workflow**
+          - **Service Principal / Managed Identity / Service Account:** Tạo kết nối Teams/Flow dưới danh nghĩa tài khoản dịch vụ dùng chung thay vì tài khoản cá nhân của một lập trình viên.
+          - **Shared Ownership (Co-owners):** Cấp quyền Owner/Co-owner cho cả nhóm Platform/SRE (hoặc Microsoft 365 Group) để mọi thành viên trong đội đều xem được Run History và sửa khi cần.
+          - **Đưa vào Power Platform Solution & Kiểm kê định kỳ:** Quản lý các flow quan trọng trong Solution có môi trường tách biệt (Dev/Prod) và rà soát danh sách workflow đang hoạt động mỗi quý.
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Rủi ro: Workflow tạo bởi `dev.a@company.com` -> khi A nghỉ việc và Entra ID disable tài khoản -> HTTP trigger trả 403/connection invalid!
+          - Chuẩn: Workflow nằm trong Solution `OpsNotifications`, connection sở hữu bởi `svc-platform-alerts`, co-owner = nhóm `Platform-SRE`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Trong Power Automate, **người sở hữu workflow** và **người sở hữu connection (`Post card in a chat or channel`)** có thể là hai tài khoản khác nhau — khi bàn giao phải kiểm tra và chuyển đổi **cả hai** sang service account/nhóm!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm tra những điều kiện về tenant, chính sách tổ chức và quyền kênh trước khi chọn cơ chế gửi thông báo như thế nào?"
+        knowledge: "Các ràng buộc quản trị doanh nghiệp trên Microsoft 365 / Teams: chính sách Data Loss Prevention (DLP) chặn HTTP connector trong Power Automate, quy trình Admin Consent cho Microsoft Graph application permissions (`ChannelMessage.Send`, `Team.ReadBasic.All`), chính sách cho phép cài đặt custom bot app trong Teams Admin Center, và quyền gửi bài vào private/shared channel."
+        answer: |
+          **1. Trả lời trực diện**
+          Trước khi code, phải kiểm tra sớm **4 rào cản quản trị Microsoft 365**: chính sách **DLP trên Power Platform**, quy trình **Admin Consent cho Graph Application Permissions**, chính sách **cài đặt Custom App/Bot trong Teams Admin Center**, và loại **kênh đích (Standard vs Private vs Shared)**.
+
+          **2. Checklist kiểm tra điều kiện Tenant & Kênh**
+          - **Power Platform DLP:** Một số doanh nghiệp xếp *HTTP Webhook* vào nhóm `Blocked` hoặc tách khỏi connector *Microsoft Teams* -> nếu bị chặn, Workflows webhook không chạy được.
+          - **Microsoft Entra ID Admin Consent:** Quyền ứng dụng như `ChannelMessage.Send` đòi hỏi Global/Teams Admin phê duyệt (thời gian xin duyệt có thể mất nhiều tuần nếu thiếu chuẩn bị).
+          - **Teams Admin Center App Policy:** Kiểm tra xem tổ chức có cho phép sideload/cài custom Teams Bot App hay không.
+          - **Loại kênh đích:** **Private Channel** và **Shared Channel** có giới hạn riêng (trước đây Incoming Webhook/Workflows và một số Bot scope không hỗ trợ hoặc cần cài trực tiếp vào từng Private Channel).
+
+          **3. Ví dụ minh họa**
+          ```text
+          Kiểm tra sớm (Preflight) trước Sprint 1:
+          [x] Kênh #ops-alerts là Standard Channel (không phải Private)
+          [x] Power Automate không bị chính sách DLP chặn HTTP webhook trigger
+          [x] Hoặc đã có ticket xin Admin Consent cho Graph scope `ChannelMessage.Send` (nếu dùng Graph)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thực tế hay gặp:* Xây dựng xong toàn bộ code tích hợp Graph API/Teams Bot trên tenant sandbox cá nhân, đến sát ngày go-live mới phát hiện IT Security của công ty cấm cấp Application Permission toàn tenant (`ChannelMessage.Send`)!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế thành phần Java/Spring tách logic phát sinh sự kiện khỏi cách gửi thông báo tới Teams ra sao?"
+        knowledge: "Áp dụng kiến trúc Ports & Adapters / Event-driven trong Java/Spring: tầng nghiệp vụ chỉ phát hành domain event hoặc gọi giao diện `NotificationPort`/`AlertPublisher` với mô hình dữ liệu trung lập; một adapter riêng (`TeamsNotificationAdapter`) đảm nhiệm định tuyến kênh, dựng Adaptive Card JSON và gọi HTTP tới Workflows/Graph, giúp dễ kiểm thử, thay đổi kênh hoặc hỗ trợ song song Slack/email."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng kiến trúc **Ports & Adapters (Hexagonal) kết hợp Event-driven**: tầng nghiệp vụ chỉ phát ra **Domain Event** hoặc gọi một interface trung lập công nghệ (`AlertNotificationPort`), còn mọi chi tiết về kênh Teams, Adaptive Card JSON và HTTP client đều đóng gói trong một **Adapter tách biệt (`TeamsNotificationAdapter`)**.
+
+          **2. Cấu trúc phân tách trách nhiệm trong Java/Spring**
+          - **Domain / Application Layer:** Phát hành sự kiện nghiệp vụ (như `PaymentThresholdExceededEvent`) hoặc gọi `AlertNotificationPort.publish(AlertMessage)`. Tuyệt đối không import Jackson Adaptive Card hay URL webhook ở đây.
+          - **Port Interface + Canonical Model:** Định nghĩa `AlertMessage(id, severity, service, title, summary, facts, actionUrl)` độc lập với Teams/Slack/Email.
+          - **Infrastructure Adapter (`TeamsNotificationAdapter`):** Nhận sự kiện bất đồng bộ (sau `@TransactionalEventListener(AFTER_COMMIT)` hoặc từ Kafka/RabbitMQ), định tuyến ra đúng kênh, render Adaptive Card và gọi `RestClient`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Tầng ứng dụng chỉ biết đến Port trung lập:
+          public interface AlertNotificationPort {
+              void publish(AlertMessage alert);
+          }
+          // Adapter triển khai riêng cho Teams (có thể thay bằng Stub trong test hoặc chạy song song SlackAdapter):
+          @Component class TeamsWorkflowAdapter implements AlertNotificationPort { ... }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Tách rời adapter giúp **unit test tầng nghiệp vụ mà không cần mock HTTP Teams**, và khi Microsoft đổi từ Connector cũ sang Power Automate Workflows (hoặc từ Webhook sang Graph), ta chỉ sửa đúng lớp Adapter mà không chạm 1 dòng code nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổ chức cấu hình điểm đích khác nhau cho môi trường phát triển, thử nghiệm và sản xuất như thế nào?"
+        knowledge: "Cô lập cấu hình đích theo môi trường (`dev`, `staging`, `prod`) qua Spring profiles/externalized configuration (`teams.channels.<key>.webhook-url` hoặc `teamId`/`channelId`): trỏ môi trường dev/staging vào kênh sandbox nội bộ, gắn nhãn môi trường rõ ràng trên tiêu đề thẻ để tránh nhầm lẫn cảnh báo giả, và nạp URL/secret từ vault/environment variables lúc triển khai."
+        answer: |
+          **1. Trả lời trực diện**
+          Cô lập cấu hình theo **Spring Profiles + Externalized Configuration**: code chỉ tham chiếu tới **tên logic của kênh** (như `ops-incident`), còn ánh xạ tới `webhook-url` hoặc `(teamId, channelId)` thật được nạp từ Secret Manager/biến môi trường riêng cho từng môi trường `dev`, `staging`, `prod` kèm nhãn nhận diện môi trường ngay trên tiêu đề thẻ.
+
+          **2. Nguyên tắc cô lập môi trường**
+          - **Ánh xạ theo Logical Channel Key:** Nghiệp vụ chọn đích `"ops-incident"`, còn `application-staging.yml` trỏ `"ops-incident"` vào kênh `#staging-sandbox`, `application-prod.yml` trỏ vào `#prod-incident`.
+          - **Không đặt URL/ID production làm giá trị mặc định:** Dùng `${TEAMS_OPS_WEBHOOK_URL}` không có default fallback để staging không bao giờ vô tình bắn tin vào kênh production.
+          - **Nhãn môi trường trực quan trên thẻ:** Luôn hiển thị `[DEV]` / `[STAGING]` / `[PROD]` trên tiêu đề hoặc `FactSet` của Adaptive Card (môi trường `local` có thể dùng No-Op/Log Adapter thay vì gọi Teams thật).
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # application-staging.yml
+          teams:
+            environment-label: STAGING
+            channels:
+              ops-incident:
+                webhook-url: ${STAGING_TEAMS_OPS_WEBHOOK_URL}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Trong môi trường `prod`, bổ sung kiểm tra startup hoặc CI policy bảo đảm `STAGING_TEAMS_*` và `PROD_TEAMS_*` không trỏ trùng một URL để tránh test tải ở staging làm báo động giả cho đội trực production.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Định tuyến Cảnh báo, Nội dung Có Ngữ cảnh & Adaptive Cards"
+    questions:
+      - index: 0
+        question: "Bạn sẽ ánh xạ mức độ nghiêm trọng của sự kiện thành kênh nhận và cách trình bày thông báo như thế nào?"
+        knowledge: "Thiết kế ma trận phân tầng thông báo theo severity (`CRITICAL`/`P1`, `WARNING`/`P2`, `INFO`): cảnh báo nghiêm trọng đi vào kênh trực chiến (on-call/incident) với màu nhấn nổi bật và yêu cầu hành động ngay; cảnh báo trung bình đi vào kênh vận hành nhóm; thông tin trạng thái thường nhật chuyển sang kênh nhật ký/báo cáo tổng hợp hoặc bỏ qua để tránh bão cảnh báo (alert fatigue)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta xây dựng **ma trận định tuyến và trình bày theo mức độ nghiêm trọng (`CRITICAL`, `WARNING`, `INFO`)**: chỉ sự cố khẩn cấp mới đẩy vào kênh trực chiến với màu nhấn nổi bật và yêu cầu hành động ngay, còn thông tin thường nhật đi sang kênh tổng hợp hoặc chỉ ghi log để tránh gây bão cảnh báo.
+
+          **2. Ma trận ánh xạ Severity -> Kênh & Hình thức hiển thị**
+
+          | Severity | Kênh Teams đích | Hình thức Adaptive Card | Kỳ vọng phản hồi |
+          | :--- | :--- | :--- | :--- |
+          | **`CRITICAL` (P1)** | `#ops-incident-critical` | Container `style="attention"` (đỏ), nút mở Runbook & Incident | Phản hồi ngay trong vài phút |
+          | **`WARNING` (P2)** | `#team-ops-warnings` | Container `style="warning"` (vàng), gộp tần suất | Kiểm tra trong ca làm việc |
+          | **`INFO` / Routine** | `#ops-audit-digest` (hoặc không gửi Teams) | Tin nhắn gọn / tổng hợp cuối ngày | Chỉ tham khảo, không gây ồn |
+
+          **3. Ví dụ minh họa**
+          ```java
+          String targetChannelKey = switch (event.severity()) {
+              case CRITICAL -> "ops-incident-critical";
+              case WARNING  -> "team-ops-warnings";
+              case INFO     -> "ops-audit-digest";
+          };
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Gắn mác `CRITICAL` cho cả những lỗi nhẹ như "người dùng nhập sai mật khẩu" hay "khách hủy giỏ hàng" — điều này làm đội trực chai lì cảm giác khẩn cấp (*crying wolf*). Cần quy định tiêu chuẩn phân loại severity rõ ràng (chỉ `P1` khi ảnh hưởng SLA/doanh thu/bảo mật).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định người nhận chịu trách nhiệm cho từng nhóm cảnh báo thay vì gửi tất cả đến một kênh chung ra sao?"
+        knowledge: "Định tuyến theo quyền sở hữu dịch vụ/miền nghiệp vụ (service ownership routing): gắn siêu dữ liệu `service`, `domain`, `environment` vào sự kiện nguồn để ánh xạ qua bảng cấu hình đích tới đúng kênh của nhóm chịu trách nhiệm hoặc thẻ tag/mention nhóm trực, tránh tình trạng kênh chung tràn ngập thông báo không liên quan khiến mọi người bỏ qua."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Service Ownership Routing**: mọi sự kiện phát ra phải mang siêu dữ liệu định tuyến (`domain`, `serviceName`, `environment`, `severity`), sau đó bảng định tuyến ánh xạ thẳng tới **kênh riêng của đúng team sở hữu dịch vụ đó** (kèm kênh dự phòng nếu thiếu ánh xạ) thay vì đổ dồn vào một kênh chung.
+
+          **2. Cơ chế định tuyến theo quyền sở hữu**
+          - **Metadata bắt buộc ở sự kiện nguồn:** Ví dụ `service=payment-gateway`, `domain=billing`, `env=prod`.
+          - **Bảng ánh xạ Routing Table (YAML/Config Server):** `billing.* -> #team-billing-alerts`, `shipping.* -> #team-logistics-alerts`, kèm `defaultFallbackChannel -> #platform-triage`.
+          - **Phân quyền chịu trách nhiệm:** Nếu dùng Graph/Bot, có thể `@mention` tag nhóm trực (ví dụ `@oncall-billing`) cho mức `CRITICAL` để tạo thông báo nổi đúng người chịu trách nhiệm.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          teams:
+            routing:
+              rules:
+                - service-pattern: "payment-*"
+                  channel-key: "billing-oncall"
+                - service-pattern: "inventory-*"
+                  channel-key: "warehouse-ops"
+              fallback-channel-key: "platform-triage"
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Tránh hiệu ứng "Tragedy of the Commons":* Khi một kênh có 100 người từ 10 team khác nhau nhận mọi cảnh báo, ai cũng nghĩ *"chắc team kia sẽ xử lý"* -> không ai xử lý cả! Định tuyến đúng team chịu trách nhiệm kết hợp có `fallback-channel-key` (không làm rơi cảnh báo của service mới chưa kịp khai báo route) mới bền vững.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế nội dung cảnh báo có tiêu đề, thời gian, hệ thống nguồn và mức độ ảnh hưởng để người nhận hiểu bối cảnh như thế nào?"
+        knowledge: "Cấu trúc thông điệp có tính hành động cao (context-rich alerting): gồm tiêu đề ngắn gọn nêu rõ chuyện gì xảy ra và mức độ ưu tiên, tên dịch vụ/môi trường nguồn, thời điểm xảy ra (kèm múi giờ rõ ràng), tóm tắt tác động tới người dùng/nghiệp vụ và các cặp thuộc tính chính (`FactSet`) để người nhận nắm tình hình trong vài giây."
+        answer: |
+          **1. Trả lời trực diện**
+          Một thông báo Teams tốt phải giúp người trực nắm tình huống trong **5 giây đầu tiên**, gồm 4 thông tin cốt lõi chuẩn hóa: **Tiêu đề (Chuyện gì + Mức độ)**, **Hệ thống/Môi trường nguồn**, **Thời gian xảy ra (kèm múi giờ)**, và **Mức độ tác động thực tế** trình bày tách bạch bằng `TextBlock` + `FactSet`.
+
+          **2. Cấu trúc nội dung giàu ngữ cảnh (Context-Rich Alert)**
+          - **Tiêu đề ngắn gọn, chuẩn hóa:** `[PROD][P1] Payment Gateway — Tỷ lệ timeout vượt 12%` (tránh tiêu đề mơ hồ như `"Có lỗi xảy ra"`).
+          - **Ngữ cảnh nguồn & Thời gian:** `Service`, `Environment`, `Host/Region`, và `Occurred At` định dạng ISO-8601 hoặc kèm múi giờ rõ (`2026-11-29 20:40:12 +07:00`) để không lệch giữa server UTC và giờ Việt Nam.
+          - **Tác động (Blast Radius):** Nêu rõ ảnh hưởng người dùng/nghiệp vụ (ví dụ *"~45 giao dịch/phút không thanh toán được qua cổng VNPay"*).
+
+          **3. Ví dụ minh họa**
+          ```json
+          "facts": [
+            { "title": "Hệ thống:", "value": "payment-service (PROD / ap-southeast-1)" },
+            { "title": "Thời điểm:", "value": "2026-11-29 20:40:12 ICT (+07:00)" },
+            { "title": "Tác động:", "value": "Lỗi 504 tại cổng VNPay (~45 req/phút)" }
+          ]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý về múi giờ:* Server thường chạy `UTC`, trong khi đội trực vận hành ở Việt Nam (`Asia/Ho_Chi_Minh`) — nếu chỉ in `2026-11-29T13:40:12` không ghi chữ `UTC` hoặc không quy đổi sang `+07:00`, người trực rất dễ nhìn nhầm mốc thời gian khi đối chiếu log!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn thông tin hành động, liên kết điều tra và mã tương quan cần đưa vào thông báo mà không làm nó quá dài ra sao?"
+        knowledge: "Nguyên tắc cô đọng thông báo kết hợp dẫn hướng điều tra (progressive disclosure): chỉ đưa vào thẻ các trường chẩn đoán cốt lõi (`traceId`/`correlationId`, mã lỗi chính, vùng ảnh hưởng) và đặt các liên kết sâu (`Action.OpenUrl` tới dashboard Grafana/Kibana, runbook xử lý, trang chi tiết ticket) thay vì nhồi toàn bộ stack trace hay payload lớn vào tin nhắn Teams."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Progressive Disclosure (hé lộ theo tầng)**: tin nhắn Teams chỉ giữ phần tóm tắt cốt lõi (`errorCode`, `correlationId`/`traceId`, phạm vi ảnh hưởng) đủ ngắn gọn để quét mắt nhanh, và chuyển toàn bộ chi tiết sâu vào **các nút liên kết điều tra (`Action.OpenUrl`)** trỏ thẳng tới Grafana, Kibana/Sentry và Runbook.
+
+          **2. Chọn lọc thông tin cần đưa vào vs cần dẫn link**
+
+          | Nên đặt trực tiếp trên thẻ Teams | Nên dẫn qua nút `Action.OpenUrl` |
+          | :--- | :--- |
+          | `traceId` / `correlationId` (để copy tìm nhanh) | Toàn bộ Java stack trace 100 dòng |
+          | Mã lỗi chuẩn hóa + tóm tắt 1–2 câu | Raw HTTP request/response JSON dài |
+          | Gợi ý bước kiểm tra đầu tiên (1 dòng) | Toàn bộ Runbook xử lý sự cố nhiều trang |
+
+          **3. Ví dụ minh họa**
+          ```json
+          "actions": [
+            { "type": "Action.OpenUrl", "title": "Xem Trace (Kibana)", "url": "https://logs.internal/app/discover?traceId=tr-9981" },
+            { "type": "Action.OpenUrl", "title": "Mở Runbook P1", "url": "https://wiki.internal/runbooks/vnpay-timeout" }
+          ]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nhồi stack trace 50–100 dòng vào tin nhắn Teams vừa làm trôi mất các cảnh báo khác trên màn hình, vừa dễ đụng trần giới hạn kích thước payload (~28 KB) khiến thẻ bị từ chối gửi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát việc chèn dữ liệu người dùng hoặc văn bản lỗi vào thông báo để tránh lộ thông tin nhạy cảm như thế nào?"
+        knowledge: "Chống rò rỉ dữ liệu nhạy cảm (PII/secrets) ra kênh chat dùng chung: không đưa nguyên văn SQL, token, mật khẩu, email/SĐT cá nhân hay stack trace thô từ exception vào tin nhắn Teams; áp dụng lớp lọc/ẩn dữ liệu (masking/redaction) và tóm tắt mã lỗi chuẩn hóa trước khi dựng nội dung thẻ, để chi tiết nhạy cảm nằm trong hệ thống log có phân quyền chặt chẽ."
+        answer: |
+          **1. Trả lời trực diện**
+          Không bao giờ đẩy nguyên văn `Exception.getMessage()`, payload request người dùng, câu SQL hay stack trace thô lên kênh Teams dùng chung; phải đưa mọi dữ liệu qua một **lớp Redaction/Masking & Sanitization** trước khi dựng thẻ để loại bỏ bí mật (`Bearer`, `Authorization`, `bot<token>`, API key) và dữ liệu cá nhân (PII).
+
+          **2. Cơ chế phòng chống rò rỉ thông tin nhạy cảm**
+          - **Whitelist trường được phép hiển thị:** Chỉ truyền các trường đã kiểm soát (`orderCode`, `errorCode`, `traceId`) thay vì serialize cả DTO người dùng hoặc chuỗi `ex.getMessage()` (vốn hay chứa email, SĐT, hoặc URL có token!).
+          - **Regex Redactor lớp cuối:** Chạy bộ lọc quét trước khi gửi để che `Authorization`, `password=...`, `sig=...`, số thẻ/SĐT/CCCD.
+          - **Chuyển chi tiết về hệ thống có phân quyền:** Dùng `traceId` dẫn link tới hệ thống log tập trung nơi chỉ nhân sự được cấp quyền mới xem được dữ liệu chi tiết.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // TỆ:  "Lỗi gọi API: " + ex.getMessage() -> có thể in nguyên URL chứa ?apiKey=secret123!
+          // TỐT:
+          String safeSummary = piiRedactor.redact("Gateway timeout (" + errorCode + ") traceId=" + traceId);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Tin nhắn trong kênh Teams thường tồn tại lâu dài trong lịch sử tìm kiếm và hiển thị cho cả các thành viên mới được thêm vào kênh sau này — lộ một token hoặc dữ liệu khách hàng lên Teams tương đương với sự cố bảo mật cần xoay khóa ngay!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định khi nào dùng Adaptive Card thay vì tin nhắn văn bản đơn giản trong Teams như thế nào?"
+        knowledge: "So sánh plain text/Markdown message với Adaptive Card: chọn tin nhắn văn bản gọn nhẹ cho thông báo trạng thái đơn giản hoặc log ít trường; chọn Adaptive Card khi cần bố cục có cấu trúc (`FactSet`, cột, màu nhấn `attention`/`warning`/`good`), làm nổi bật mức độ ưu tiên và gắn nút hành động (`Action.OpenUrl`, `Action.Execute`/`Action.Submit`) nhất quán trên máy tính và di động."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn **tin nhắn văn bản/HTML đơn giản** cho các thông báo một câu ngắn gọn ít trường dữ liệu; chọn **Adaptive Card** khi cần **bố cục có cấu trúc (`FactSet`, `ColumnSet`)**, **mã hóa màu theo mức độ ưu tiên (`attention`/`warning`/`good`)**, và **nút hành động (`Action.OpenUrl`/`Action.Execute`)** hiển thị đồng nhất trên Desktop, Web và Mobile.
+
+          **2. Bảng so sánh Plain Text vs Adaptive Card**
+
+          | Tiêu chí | Tin nhắn Văn bản / HTML đơn giản | Adaptive Card (JSON) |
+          | :--- | :--- | :--- |
+          | **Độ phức tạp dựng payload** | Rất đơn giản (vài dòng chuỗi) | Cần model DTO/JSON schema & test tương thích |
+          | **Khả năng quét nhanh thông tin** | Kém khi có > 3–4 thuộc tính | Rất tốt nhờ `FactSet`, `Container` phân vùng rõ |
+          | **Nút hành động & Tương tác** | Chỉ gắn link text trần | Hỗ trợ nút bấm rõ ràng (`Action.OpenUrl`, `Action.Execute`) |
+          | **Thể hiện trực quan Severity** | Chỉ dùng emoji/chữ `[CRITICAL]` | Có màu nền `style="attention"` / `warning` / `good` |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Plain text: "Build #412 của service-a đã hoàn tất."
+          - Adaptive Card: Cảnh báo P1 có 5 cặp FactSet (Service, Env, Latency, ErrorRate, TraceId) + 2 nút (Mở Grafana, Mở Runbook).
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu dùng **Workflows Webhook** mới của Teams, một số mẫu flow *"Post card in a chat or channel"* kỳ vọng payload chuẩn là **Adaptive Card** (thay vì định dạng `MessageCard` cũ của Office 365 Connector vốn đã lỗi thời).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tổ chức cấu trúc Adaptive Card để làm rõ mức độ ưu tiên, thông tin chính và nút hành động ra sao?"
+        knowledge: "Bố cục phân tầng trực quan trong Adaptive Card schema: phần đầu dùng `Container` với `style` ngữ nghĩa (`attention`/`warning`/`good`) hoặc biểu tượng + `TextBlock` `weight: Bolder` cho tiêu đề; phần thân dùng `FactSet` hoặc `ColumnSet` trình bày siêu dữ liệu có cấu trúc; phần chân đặt tối đa 1–3 nút `actions` (`OpenUrl` mở runbook/dashboard, hoặc `Execute` nếu có bot)."
+        answer: |
+          **1. Trả lời trực diện**
+          Một Adaptive Card rõ ràng nên tổ chức thành **3 vùng phân tầng từ trên xuống**: (1) **Header `Container`** mang `style` màu ngữ nghĩa + tiêu đề đậm nêu rõ mức độ ưu tiên, (2) **Body `FactSet` + tóm tắt ngắn** trình bày cặp khóa–giá trị dễ quét, và (3) **Footer `actions`** chứa tối đa 1–3 nút hành động thiết yếu nhất.
+
+          **2. Nguyên tắc bố cục 3 phần của Adaptive Card**
+          - **Header (Nhận diện tức thì):** Đặt trong `Container` có `style` (`"attention"` = đỏ cho Critical, `"warning"` = vàng cho Warning, `"good"` = xanh cho Resolved) và `bleed: true`, kèm `TextBlock` `size: "Medium"`, `weight: "Bolder"`, `wrap: true`.
+          - **Body (Thông tin có cấu trúc):** Dùng `FactSet` cho các cặp metadata ngắn (`Service`, `Env`, `Time`, `TraceId`) và một `TextBlock` (`wrap: true`) cho mô tả tác động.
+          - **Footer (Hành động):** Giới hạn **1–3 nút** (`Action.OpenUrl` để mở Dashboard/Runbook, hoặc `Action.Execute` nếu có Bot xử lý Ack). Không nhồi 5–6 nút làm rối giao diện mobile.
+
+          **3. Ví dụ minh họa**
+          ```json
+          {
+            "type": "AdaptiveCard", "version": "1.4",
+            "body": [
+              { "type": "Container", "style": "attention", "items": [{ "type": "TextBlock", "text": "[P1] Payment Timeout", "weight": "Bolder", "wrap": true }] },
+              { "type": "FactSet", "facts": [{ "title": "Env:", "value": "PROD" }, { "title": "TraceId:", "value": "tr-102" }] }
+            ],
+            "actions": [{ "type": "Action.OpenUrl", "title": "Mở Runbook", "url": "https://wiki.internal/p1" }]
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Luôn nhớ bật **`"wrap": true`** trên mọi `TextBlock` tiêu đề và mô tả dài — nếu quên `wrap: true`, Teams mặc định cắt cụt tiêu đề bằng dấu `...` trên một dòng duy nhất!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ kiểm tra khả năng tương thích của phiên bản và thành phần Adaptive Card với cách gửi thông báo đã chọn như thế nào?"
+        knowledge: "Ràng buộc tương thích schema Adaptive Cards (v1.2–v1.5) theo kênh truyền tải của Teams: Workflows webhook, Microsoft Graph và Bot Framework có mức hỗ trợ phiên bản schema và loại `Action` khác nhau (ví dụ `Action.Execute` Universal Actions yêu cầu Bot Framework/Teams client hỗ trợ, còn webhook một chiều chủ yếu dùng `Action.OpenUrl` và `Action.ShowCard`); cần đối chiếu tài liệu Teams Adaptive Card và đặt `version` phù hợp."
+        answer: |
+          **1. Trả lời trực diện**
+          Không phải mọi phiên bản Adaptive Card (1.2 -> 1.6) hay mọi loại `Action` đều chạy được ở mọi kênh truyền tải của Teams: trước khi chọn `version` và thành phần thẻ, phải đối chiếu **ma trận hỗ trợ của Teams host** và **cơ chế gửi** (Workflows Webhook chỉ hợp `Action.OpenUrl`/`ShowCard`, còn `Action.Execute` bắt buộc phải có Teams Bot).
+
+          **2. Những điểm không tương thích hay gặp nhất**
+          - **`version` quá cao:** Teams client (đặc biệt bản web/mobile cũ hoặc Power Automate connector) hỗ trợ ổn định nhất ở **`version: "1.4"`** (hoặc `1.2`–`1.5`). Đặt `version: "1.6"` hoặc dùng thuộc tính quá mới có thể khiến thẻ không render hoặc rơi về `fallbackText`.
+          - **Loại `Action` theo cơ chế gửi:**
+            - *Workflows Webhook:* Dùng `Action.OpenUrl`, `Action.ShowCard`. Không có backend bot nhận `Action.Execute`!
+            - *Teams Bot (Universal Actions):* Mới xử lý được `Action.Execute` / `Action.Submit` gửi payload về server.
+          - **Thành phần đặc thù Teams:** Ví dụ mở rộng chiều rộng thẻ (`msteams: { width: "Full" }`) chỉ có tác dụng trong Teams, không nằm trong chuẩn Adaptive Card thuần.
+
+          **3. Ví dụ minh họa**
+          ```json
+          {
+            "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+            "type": "AdaptiveCard",
+            "version": "1.4",
+            "msteams": { "width": "Full" },
+            "fallbackText": "[P1] Payment Timeout - Xem chi tiet tai https://logs.internal/tr-102"
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đặt `Action.Submit` hoặc `Action.Execute` vào thẻ gửi qua **Incoming Webhook / Workflows Webhook** rồi thắc mắc tại sao bấm nút trên Teams lại báo lỗi *"Something went wrong"* — nút gửi sự kiện về backend chỉ hoạt động khi có **Bot endpoint** đăng ký trong Azure Bot Service!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ xác minh JSON của Adaptive Card trước khi gửi để phát hiện lỗi cấu trúc và trường không hợp lệ ra sao?"
+        knowledge: "Kiểm chứng hợp lệ payload Adaptive Card trước khi gọi API: chuẩn hóa dựng thẻ bằng lớp model/DTO có kiểu rõ ràng (hoặc template engine kiểm soát chặt), chạy kiểm tra đối chiếu JSON Schema chính thức của Adaptive Cards (kiểm tra trường bắt buộc `type`, `version`, `body`, giới hạn thuộc tính enum, URL hợp lệ trong `Action.OpenUrl`) trong unit test và trước khi gửi."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không gửi thẻ lỗi cấu trúc sang Teams (vốn dễ bị trả `400` hoặc im lặng rơi ở bước Power Automate), ta cần kết hợp **dựng thẻ bằng Strongly-Typed Java DTO/Builder** và chạy **JSON Schema Validation** đối chiếu với schema Adaptive Card chính thức ngay trong unit test và ở lớp kiểm tra trước khi gửi.
+
+          **2. Hai lớp bảo vệ cấu trúc JSON Adaptive Card**
+          - **Lớp 1 — Compile-time Safety (Java DTO/Enum):** Dùng các record/enum định nghĩa sẵn (`CardStyle.ATTENTION`, `TextWeight.BOLDER`) thay vì `Map<String, Object>` tự do, giúp tránh gõ sai tên trường hoặc sai giá trị enum (như viết `"bold"` thay vì `"Bolder"`).
+          - **Lớp 2 — Schema & Semantic Validator trong Unit Test:** Dùng thư viện JSON Schema Validator (như NetworkNT `json-schema-validator`) kiểm tra các thẻ mẫu sinh ra khớp `adaptive-card.json`, kèm kiểm tra bổ sung: URL trong `Action.OpenUrl` phải là `https://` hợp lệ, không rỗng, và tổng kích thước JSON `< 28 KB`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void generatedCardPassesAdaptiveCardSchemaAndSizeLimit() throws Exception {
+              String cardJson = cardBuilder.buildIncidentCard(sampleAlert());
+              Set<ValidationMessage> errors = adaptiveCardSchema.validate(objectMapper.readTree(cardJson));
+              assertThat(errors).isEmpty();
+              assertThat(cardJson.getBytes(StandardCharsets.UTF_8).length).isLessThan(28_000);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* `Action.OpenUrl` nhận vào URL chứa khoảng trắng chưa encode hoặc chuỗi `"N/A"` khi alert thiếu link — JSON vẫn hợp lệ về mặt cú pháp JSON, nhưng Teams sẽ **từ chối hiển thị toàn bộ thẻ** vì `url` không phải URI hợp lệ! Luôn chỉ thêm nút `Action.OpenUrl` khi URL hợp lệ (`https://` hoặc `http://`).
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ quản lý mẫu nội dung thông báo có dữ liệu động mà vẫn ngăn các giá trị đầu vào làm hỏng cấu trúc thẻ như thế nào?"
+        knowledge: "Chống hỏng cấu trúc JSON và injection khi điền dữ liệu động vào Adaptive Card: tuyệt đối không nối chuỗi thủ công để ghép JSON; sử dụng serializer chuẩn (như Jackson `ObjectMapper`) hoặc thư viện Adaptive Cards templating để tự động escape dấu ngoặc kép, xuống dòng và ký tự điều khiển, đồng thời khử/thoát ký tự định dạng Markdown (`*`, `_`, `[...]`) nếu cần tránh phá vỡ hiển thị."
+        answer: |
+          **1. Trả lời trực diện**
+          **Tuyệt đối không ghép chuỗi `String.format` / `+` trực tiếp vào mẫu JSON** để tạo Adaptive Card; hãy dựng cấu trúc thẻ bằng **Java Object Model + Jackson `ObjectMapper`** (hoặc template engine hỗ trợ JSON escaping tự động) để mọi dấu ngoặc kép `"`, ký tự `\`, xuống dòng `\n` trong dữ liệu động đều được escape an toàn.
+
+          **2. Cơ chế chống hỏng JSON & Định dạng hiển thị**
+          - **Bảo vệ cấu trúc JSON:** `ObjectMapper.writeValueAsString(cardDto)` tự động escape `"`, `\`, `\r`, `\n`, `\t`, bảo đảm dữ liệu người dùng không thể thoát ra ngoài chuỗi JSON để chèn thêm phần tử/nút giả mạo (*JSON Injection*).
+          - **Bảo vệ định dạng Markdown trong `TextBlock`:** Adaptive Card `TextBlock` mặc định hiểu một tập Markdown cơ bản (`**bold**`, `_italic_`, `[link](url)`). Nếu tên dịch vụ hoặc thông báo lỗi chứa `_` hoặc `[...]` không mong muốn, nên escape ký tự Markdown hoặc dùng khối hợp lý để không bị biến dạng chữ.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // TỆ (gãy JSON ngay nếu errorMsg có dấu " hoặc xuống dòng):
+          String badJson = "{\"type\":\"TextBlock\",\"text\":\"" + errorMsg + "\"}";
+          // TỐT (Jackson serialize DTO -> luôn ra JSON hợp lệ dù errorMsg chứa " hay \n):
+          String safeJson = objectMapper.writeValueAsString(new TextBlock("TextBlock", errorMsg, true));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Trong một số trường hợp dùng thư viện *Adaptive Cards Templating* (`${variable}`), cần kiểm tra xem biến có chứa ký tự đặc biệt làm phá vỡ biểu thức mở rộng hay không — dùng Jackson DTO ở backend Java luôn cho độ kiểm soát cao và đơn giản nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ thiết kế phương án hiển thị thay thế khi một thành phần Adaptive Card không được hỗ trợ ở ứng dụng khách như thế nào?"
+        knowledge: "Cơ chế dự phòng (fallback) trong Adaptive Cards và Teams message: khai báo thuộc tính `fallbackText` ở cấp root của thẻ và thuộc tính `fallback` trên các phần tử mới/nâng cao (như thay bằng phần tử cơ bản hoặc `'drop'`), giữ cấu trúc thẻ bám sát các thành phần cốt lõi (`TextBlock`, `FactSet`, `Container`, `Action.OpenUrl`) để hiển thị ổn định trên desktop, web và mobile."
+        answer: |
+          **1. Trả lời trực diện**
+          Để thẻ không bị hiển thị trống trơn khi client Teams chưa hỗ trợ một thành phần mới hoặc đang xem ở thông báo thu gọn (toast/preview), ta luôn khai báo **`fallbackText`** ở cấp gốc thẻ, đặt thuộc tính **`fallback`** (`"drop"` hoặc phần tử thay thế) cho các block nâng cao, và ưu tiên dùng tập thành phần cốt lõi (`TextBlock`, `FactSet`, `Container`, `Action.OpenUrl`).
+
+          **2. Cơ chế Fallback nhiều cấp trong Adaptive Card**
+          - **`fallbackText` ở root thẻ:** Dùng cho các ứng dụng hoặc màn hình xem trước không thể render toàn bộ Adaptive Card (chứa tóm tắt nội dung + link quan trọng).
+          - **`fallback` ở cấp từng phần tử (`Element`):** Nếu dùng một thành phần thuộc phiên bản mới (ví dụ `Table` hoặc `ColumnSet` phức tạp), có thể gắn `"fallback": "drop"` (bỏ qua phần tử đó mà vẫn render phần còn lại của thẻ) hoặc chỉ định một `TextBlock` thay thế đơn giản hơn.
+          - **Giữ lõi tối giản:** Các phần tử `Container`, `TextBlock`, `FactSet`, `Action.OpenUrl` đã ổn định lâu năm trên cả Teams Desktop, Web và iOS/Android.
+
+          **3. Ví dụ minh họa**
+          ```json
+          {
+            "type": "AdaptiveCard", "version": "1.4",
+            "fallbackText": "[P1] Payment Timeout - Chi tiet: https://logs.internal/tr-102",
+            "body": [
+              { "type": "TextBlock", "text": "[P1] Payment Timeout", "wrap": true },
+              { "type": "Table", "columns": [...], "fallback": { "type": "TextBlock", "text": "Xem chi tiết bảng trên dashboard.", "wrap": true } }
+            ]
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - `fallbackText` còn xuất hiện trong **OS push notification / banner preview** trên Windows/macOS/Mobile khi tin nhắn Teams bật thông báo nổi — viết `fallbackText` rõ ràng giúp người trực đọc được ngay tóm tắt sự cố mà chưa cần mở cửa sổ Teams!
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ xử lý một thông báo chứa đường dẫn nội bộ sao cho người nhận không được tự động cấp quyền truy cập tài nguyên như thế nào?"
+        knowledge: "Nguyên tắc phân tách thông báo với kiểm soát truy cập (zero-trust deep linking): đường dẫn trong thẻ Teams chỉ dẫn tới trang ứng dụng hoặc hệ thống giám sát nơi người dùng vẫn phải xác thực SSO và qua kiểm tra phân quyền (RBAC/ABAC) phía máy chủ đích; tránh tạo URL chứa token đăng nhập sẵn (pre-authenticated/magic link) hay dữ liệu bí mật trong query string."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Zero-Trust Deep Linking**: tách biệt hoàn toàn **kênh thông báo** khỏi **cơ chế xác thực & phân quyền**. Đường dẫn trong thẻ Teams chỉ là URL trỏ tới định danh tài nguyên (`https://admin.internal/orders/ORD-123`), bắt buộc người bấm vào phải đăng nhập **SSO** và vượt qua kiểm tra **RBAC/ABAC** tại máy chủ đích.
+
+          **2. Những quy tắc bắt buộc khi gắn link nội bộ vào Teams**
+          - **Cấm tuyệt đối Pre-authenticated / Magic Link:** Không đính kèm `?token=...`, `?auth=...` hoặc presigned S3 URL quyền nhạy cảm lâu dài vào tin nhắn kênh chung — bất kỳ ai có mặt trong kênh (hoặc được thêm vào kênh sau đó) đều có thể bấm vào để truy cập vượt quyền!
+          - **Không nhúng PII/bí mật vào Query String:** URL query thường hiện nguyên văn trên màn hình hover của Teams và lưu trong lịch sử trình duyệt/proxy.
+          - **Server-side Authorization:** Tại ứng dụng đích, người dùng chỉ xem được dữ liệu nếu vai trò tài khoản của chính họ được phép.
+
+          **3. Ví dụ minh họa**
+          ```text
+          // TỆ:  https://crm.internal/orders/123?magicToken=eyJhbGci...  (Ai trong kênh bấm vào cũng xem được!)
+          // TỐT: https://crm.internal/orders/123  -> Bắt buộc SSO + kiểm tra RBAC của người bấm!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi ứng dụng cần gửi báo cáo tài chính/nhân sự qua Teams bằng link tải file, đừng gửi link S3 Presigned URL công khai sống 7 ngày lên nhóm chung; hãy dẫn link về API nội bộ kiểm tra SSO + quyền tải file rồi mới cấp quyền tải cho đúng người dùng hợp lệ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Microsoft Graph, Bot, Phân quyền & Hợp đồng Dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định trường hợp nào cần sử dụng Microsoft Graph để gửi hoặc quản lý thông tin thay vì chỉ gọi webhook như thế nào?"
+        knowledge: "Năng lực vượt trội của Microsoft Graph API so với webhook: cần dùng Graph khi ứng dụng phải chọn team/kênh đích động theo dữ liệu nghiệp vụ, gửi vào nhiều kênh chưa cấu hình sẵn workflow, cập nhật/sửa/xóa tin nhắn đã gửi (chẳng hạn cập nhật trạng thái sự cố thành 'Resolved'), trả lời theo thread (`replies`), hoặc tạo kênh mới phục vụ phòng ứng cứu sự cố."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chuyển từ Workflows Webhook sang **Microsoft Graph API** khi ứng dụng cần **định tuyến động tới nhiều kênh chưa dựng sẵn workflow**, cần **cập nhật/xóa tin nhắn đã gửi** (như đổi trạng thái từ *Firing* sang *Resolved*), **trả lời theo thread (`replies`)**, hoặc **quản trị tài nguyên Teams** (tạo kênh war-room tự động khi có sự cố P1).
+
+          **2. So sánh năng lực Webhook vs Microsoft Graph**
+
+          | Nhu cầu nghiệp vụ | Workflows Webhook | Microsoft Graph API |
+          | :--- | :--- | :--- |
+          | Gửi một chiều vào 1–3 kênh cố định | Rất gọn nhẹ | Dư thừa độ phức tạp OAuth |
+          | Gửi động tới hàng trăm Team/Channel theo DB | Phải tạo thủ công hàng trăm URL | Gửi qua `POST /teams/{id}/channels/{id}/messages` |
+          | Trả lời vào cùng thread sự cố hoặc sửa tin cũ | Không hỗ trợ | Có (`.../messages/{id}/replies`, `PATCH .../messages/{id}`) |
+          | Tự động tạo kênh ứng cứu sự cố (`POST /channels`) | Không hỗ trợ | Có |
+
+          **3. Ví dụ minh họa**
+          ```text
+          // Luồng cập nhật trạng thái sự cố bằng Graph API:
+          1) POST  /teams/{teamId}/channels/{channelId}/messages             -> lưu messageId = "17328..."
+          2) POST  /teams/{teamId}/channels/{channelId}/messages/{id}/replies -> gắn log cập nhật tiến độ vào thread
+          3) PATCH /teams/{teamId}/channels/{channelId}/messages/{id}         -> đổi màu card sang RESOLVED!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi dùng `Application Permissions` để gửi tin nhắn vào kênh, hãy kiểm tra phạm vi quyền mới nhất của Microsoft Graph (`ChannelMessage.Send` hoặc Resource-Specific Consent) và giới hạn chặt danh sách Team được phép nếu có thể.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt quyền được ủy quyền cho người dùng với quyền ứng dụng khi thiết kế tích hợp Microsoft Graph ra sao?"
+        knowledge: "Hai mô hình phân quyền OAuth 2.0 trong Microsoft Identity / Graph: Delegated permissions (ứng dụng hành động thay mặt một người dùng đã đăng nhập, bị giới hạn bởi cả quyền của user đó và scope cấp cho app) so với Application permissions (ứng dụng chạy nền không có người dùng đăng nhập qua Client Credentials flow, cần Admin Consent và áp dụng cho dịch vụ backend gửi cảnh báo tự động)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong Microsoft Graph OAuth 2.0, **Delegated Permissions** dùng khi ứng dụng hành động *thay mặt người dùng đã đăng nhập* (giới hạn bởi giao của quyền user và app), còn **Application Permissions** dùng cho **dịch vụ nền không có user đăng nhập (daemon/Client Credentials flow)** — bắt buộc phải có Admin Consent và là mô hình chuẩn cho backend gửi cảnh báo tự động.
+
+          **2. Bảng phân biệt Delegated vs Application Permissions**
+
+          | Tiêu chí | Delegated Permissions | Application Permissions |
+          | :--- | :--- | :--- |
+          | **Ngữ cảnh thực thi** | Có người dùng đăng nhập (Authorization Code flow) | Dịch vụ nền tự chạy không có user (Client Credentials flow) |
+          | **Phạm vi quyền hiệu lực** | Giao của quyền App ∩ quyền của User đó | Toàn quyền được Admin Consent cấp cho App trên tenant |
+          | **Ai là người gửi tin hiển thị** | Tài khoản của chính user | Danh tính App/Service (hoặc cần cấu hình phù hợp) |
+          | **Phê duyệt (Consent)** | User tự consent (với quyền cơ bản) hoặc Admin | **Bắt buộc Admin Consent** trên Entra ID |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Backend Spring Boot tự bắn cảnh báo khi CPU > 95% lúc 3h sáng -> Dùng Application Permissions (Client Credentials).
+          - Cổng web nội bộ cho phép user bấm "Chia sẻ báo cáo lên kênh của tôi" -> Dùng Delegated Permissions.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Cố dùng Delegated flow kèm `ROPC` (lưu username/password của một user vào config backend) để tránh xin Admin Consent Application Permission — đây là anti-pattern bảo mật nghiêm trọng bị MFA và Conditional Access chặn ngay lập tức!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá cách cấp quyền tối thiểu cho ứng dụng để tránh yêu cầu nhiều quyền hơn nhiệm vụ gửi thông báo cần có như thế nào?"
+        knowledge: "Nguyên tắc đặc quyền tối thiểu (Least Privilege) trên Microsoft Graph: chỉ xin đúng scope cần thiết (ví dụ phân biệt quyền đọc danh sách kênh cơ bản với quyền gửi tin, tránh xin quyền rộng như `Group.ReadWrite.All` hoặc `ChannelMessage.Read.All` nếu chỉ gửi thông báo); tận dụng Resource-Specific Consent (RSC) ở mức Team cụ thể thay vì cấp quyền toàn tenant khi có thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Least Privilege** trên Microsoft Graph bằng cách chỉ xin đúng các scope phục vụ gửi tin và tra cứu tối thiểu (`Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Send`), tuyệt đối tránh các quyền rộng toàn tenant như `Group.ReadWrite.All` hay `ChannelMessage.Read.All`, và ưu tiên **Resource-Specific Consent (RSC)** khi chỉ cần quyền trong một số Team cụ thể.
+
+          **2. Cách đánh giá & thu hẹp quyền Graph**
+          - **Tách quyền Đọc (Read) và Ghi (Send):** Nếu chỉ gửi tin vào các `teamId`/`channelId` đã cấu hình sẵn, không cần xin quyền đọc nội dung chat (`ChannelMessage.Read.All`) hay sửa thành viên nhóm (`Group.ReadWrite.All`).
+          - **Dùng quyền `*.ReadBasic.All` thay cho `*.Read.All`:** Chỉ đọc tên/ID Team và Channel khi cần dropdown chọn kênh, không đọc thuộc tính nhạy cảm của nhóm.
+          - **Ưu tiên Resource-Specific Consent (RSC):** Thay vì cấp quyền toàn bộ 500 Team trong công ty, RSC trong manifest Teams App cho phép **Team Owner chỉ cấp quyền `ChannelMessage.Send.Group` cho riêng Team của họ**.
+
+          **3. Ví dụ minh họa**
+          ```json
+          // Trích manifest Teams App sử dụng RSC cấp quyền hẹp cho từng Team thay vì toàn tenant:
+          "webApplicationInfo": { "id": "<client-id>", "resource": "https://RscBasedStoreApp" },
+          "authorization": {
+            "permissions": {
+              "resourceSpecific": [{ "name": "ChannelMessage.Send.Group", "type": "Application" }]
+            }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Xin thừa quyền như `Directory.ReadWrite.All` hay `ChannelMessage.Read.All` sẽ khiến đội Security từ chối phê duyệt ngay ở bước thẩm định App Registration — luôn giải trình rõ từng scope gắn với đúng một API call cụ thể.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức việc đăng ký ứng dụng và quản lý thông tin xác thực để các môi trường không dùng chung bí mật ra sao?"
+        knowledge: "Phân tách App Registration theo từng môi trường (`dev`, `staging`, `prod`) trên Microsoft Entra ID: mỗi môi trường có `clientId` và chứng thư/bí mật (`clientSecret` hoặc ưu tiên certificate / Managed Identity trên Azure) riêng lưu trong secret manager, tách biệt phạm vi truy cập kênh thử nghiệm với kênh vận hành thật và hỗ trợ xoay vòng bí mật không gián đoạn."
+        answer: |
+          **1. Trả lời trực diện**
+          Mỗi môi trường (`dev`, `staging`, `prod`) phải có một **App Registration độc lập** trên Microsoft Entra ID (`clientId` và credential tách riêng), lưu bí mật vào Secret Manager riêng từng môi trường, và ưu tiên dùng **Managed Identity / Client Certificate** trên production thay vì `clientSecret` tĩnh dài hạn.
+
+          **2. Mô hình phân tách App Registration & Credential**
+          - **App Registration riêng từng môi trường:** `notify-app-dev`, `notify-app-staging`, `notify-app-prod` -> nếu lộ secret ở `dev`, kẻ tấn công không thể dùng nó để lấy token gửi tin vào kênh `prod`!
+          - **Nâng cấp loại xác thực theo môi trường:**
+            - *Local/Dev:* Có thể dùng `clientSecret` ngắn hạn hoặc dev sandbox tenant.
+            - *Production:* Ưu tiên **Azure Managed Identity** (không cần quản lý secret) hoặc **X.509 Certificate** lưu trong Key Vault/Vault.
+          - **Hỗ trợ xoay vòng không downtime:** Entra ID cho phép tạo đồng thời **2 client secret/certificate còn hạn song song**, giúp rolling update ứng dụng xong mới xóa secret cũ.
+
+          **3. Ví dụ minh họa**
+          ```yaml
+          # application-prod.yml (Spring Cloud Azure / OAuth2 Client)
+          spring:
+            security:
+              oauth2:
+                client:
+                  registration:
+                    graph:
+                      client-id: ${ENTRA_PROD_CLIENT_ID}
+                      client-secret: ${ENTRA_PROD_CLIENT_SECRET}
+                      authorization-grant-type: client_credentials
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay quên:* `ClientSecret` trên Microsoft Entra ID có ngày hết hạn bắt buộc (tối đa thường 24 tháng) — cần thiết lập cảnh báo lịch xoay vòng trước hạn 30 ngày để tránh sập toàn bộ kênh thông báo đúng ngày secret hết hạn!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ kiểm soát thời hạn và việc làm mới access token khi ứng dụng gửi thông báo bằng Microsoft Graph như thế nào?"
+        knowledge: "Vòng đời OAuth 2.0 access token trong backend Java: sử dụng SDK chuẩn (MSAL4J / Azure Identity `TokenCredential` hoặc Spring OAuth2 Client) tự động cache token trong bộ nhớ và làm mới trước thời điểm hết hạn (`expires_in`) một khoảng đệm an toàn, xử lý đồng bộ hóa khi nhiều luồng cùng cần làm mới token để tránh gọi thừa tới endpoint cấp token."
+        answer: |
+          **1. Trả lời trực diện**
+          Không tự viết code gọi endpoint `/oauth2/v2.0/token` rồi cache thủ công bằng `HashMap` không đồng bộ; hãy dùng thư viện chuẩn (**MSAL4J / `ClientSecretCredential` của Azure Identity hoặc Spring `OAuth2AuthorizedClientManager`**) để tự động cache, **làm mới chủ động trước hạn (`expires_in` trừ buffer ~5 phút)** và chống *token refresh stampede* khi nhiều thread chạy song song.
+
+          **2. Cơ chế quản lý vòng đời Access Token chuẩn**
+          - **Cache + Proactive Refresh Buffer:** Access token của Entra ID thường sống ~60 phút (`3600s`). SDK tự động kiểm tra nếu `now >= expiresAt - 300s` thì làm mới trước khi token kịp hết hạn giữa đường truyền.
+          - **Thread-safe Single-flight Refresh:** Khi 20 worker threads cùng thức dậy thấy token sắp hết hạn, chỉ **1 thread** được khóa (`synchronized`/`ReentrantLock` hoặc `CompletableFuture` dùng chung) gọi lên Entra ID, các thread khác dùng lại token mới nhận.
+          - **Không lưu token vào DB/file tĩnh:** Giữ access token trong bộ nhớ RAM và để SDK cấp lại tức thì khi pod khởi động.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Dùng ClientSecretCredential (Azure Identity) hoặc Spring OAuth2AuthorizedClientManager:
+          AccessToken token = tokenCredential.getTokenSync(
+                  new TokenRequestContext().addScopes("https://graph.microsoft.com/.default"));
+          // SDK tự cache, tự khóa đồng bộ giữa các thread và làm mới trước khi hết hạn!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hiệu năng:* Một số lập trình viên gọi thẳng `POST /token` lấy access token mới **trước mỗi lần gửi một tin nhắn** — điều này vừa làm tăng gấp đôi độ trễ, vừa nhanh chóng bị Microsoft Entra ID rate-limit endpoint cấp token!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định cách xử lý khi Graph từ chối yêu cầu vì token hết hạn, thiếu quyền hoặc chính sách tenant thay đổi ra sao?"
+        knowledge: "Phân biệt mã lỗi xác thực/ủy quyền từ Microsoft Graph: HTTP `401 Unauthorized` (token hết hạn hoặc không hợp lệ -> xóa cache token, lấy token mới và thử lại một lần có giới hạn) khác hoàn toàn với `403 Forbidden` (thiếu scope, chưa Admin Consent hoặc chính sách Conditional Access/tenant chặn -> không retry mù quáng, ghi cảnh báo mức hệ thống cho đội vận hành xử lý phân quyền)."
+        answer: |
+          **1. Trả lời trực diện**
+          Phải tách rạch ròi **`401 Unauthorized`** (lỗi token hết hạn/bị thu hồi -> **evict cache, lấy token mới và retry tối đa 1 lần**) với **`403 Forbidden`** (lỗi thiếu scope, chưa Admin Consent hoặc bị chính sách Conditional Access/tenant chặn -> **tuyệt đối không retry**, đẩy DLQ và bắn cảnh báo khẩn cấp cho vận hành).
+
+          **2. Bảng phân loại xử lý lỗi Auth từ Microsoft Graph**
+
+          | Mã HTTP | Nguyên nhân thường gặp | Hành động của Adapter |
+          | :--- | :--- | :--- |
+          | **`401 Unauthorized`** | Token vừa hết hạn (lệch đồng hồ), bị thu hồi hoặc sai tenant | Xóa token khỏi cache -> xin token mới -> **retry đúng 1 lần** |
+          | **`403 Forbidden`** | Thiếu scope `ChannelMessage.Send`, chưa Admin Consent, Conditional Access chặn IP | **Không retry** -> đẩy DLQ + phát alert qua kênh dự phòng (Email/Pager) |
+          | **`400` (`AADSTS...` từ `/token`)** | `clientSecret` hết hạn hoặc bị xóa trên Entra ID | Mở Circuit Breaker + phát cảnh báo khẩn cấp thay secret |
+
+          **3. Ví dụ minh họa**
+          ```java
+          if (status == 401 && attempt == 0) {
+              tokenCache.invalidate();
+              return retryOnceWithFreshToken(request);
+          }
+          if (status == 403) {
+              alertOpsBackupChannel("Graph 403 Forbidden: Kiểm tra lại Admin Consent / Conditional Access");
+              throw new NonRetryablePermissionException(body);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu retry mãi lỗi `401` mà vẫn thất bại ở lần thứ 2 (sau khi đã lấy token mới), phải dừng lại và chuyển sang trạng thái lỗi cấu hình — tránh vòng lặp vô hạn làm cạn kiệt quota request tới Entra ID.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ lựa chọn dùng bot khi cần nhận phản hồi, nút tương tác hoặc trao đổi hai chiều với người dùng như thế nào?"
+        knowledge: "Vai trò của Teams Bot (Azure Bot Service / Bot Framework SDK): cần đến bot khi luồng nghiệp vụ đòi hỏi tương tác hai chiều ngay trong Teams — như bấm nút Phê duyệt/Từ chối (`Action.Execute`/`Action.Submit`), nhận lệnh `@Bot`, mở hộp thoại thu thập thông tin (Task Module / Dialog), hoặc gửi thông báo cá nhân 1-1 chủ động (proactive messaging) kèm lưu trữ `conversationReference`."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn kiến trúc **Teams Bot (Azure Bot Service / Bot Framework)** bất cứ khi nào luồng thông báo không chỉ dừng ở "đọc thụ động" mà đòi hỏi **tương tác hai chiều tại chỗ**: bấm nút xử lý (`Action.Execute`), nhận lệnh `@Bot`, mở hộp thoại nhập liệu (Dialog/Task Module) hoặc nhắn tin cá nhân 1-1 chủ động (*proactive messaging*).
+
+          **2. Các kịch bản bắt buộc phải dùng Teams Bot**
+          - **Actionable Cards hai chiều:** Kỹ sư trực bấm nút *"Acknowledge"* hoặc *"Rollback Deploy"* ngay trên Adaptive Card và thẻ tự động cập nhật lại trạng thái người vừa bấm + thời gian.
+          - **ChatOps & Slash/Mention Commands:** Người dùng gõ `@OpsBot status payment-service` để truy vấn trực tiếp từ Teams.
+          - **Proactive 1-1 Messaging:** Gửi thông báo phê duyệt riêng tư cho đúng quản lý dựa trên **`conversationReference`** (`serviceUrl`, `tenantId`, `conversationId`) đã lưu.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Luồng Action.Execute trên Adaptive Card với Bot:
+          1) Bot gửi Card có nút: { "type": "Action.Execute", "title": "Acknowledge P1", "verb": "ack_incident" }
+          2) Kỹ sư bấm nút -> Bot Framework gửi HTTP POST Activity (kèm JWT auth) về `/api/messages`
+          3) Backend xác thực JWT + user -> cập nhật DB -> trả về Adaptive Card mới thay thế tại chỗ!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Endpoint `/api/messages` của Bot **bắt buộc phải xác thực JWT Bearer token do Azure Bot Framework ký** trên mọi request gửi tới — nếu bỏ qua bước verify JWT, kẻ tấn công có thể gọi giả nút *"Approve"* trực tiếp vào endpoint bot của bạn!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt trách nhiệm của bot với workflow và API tích hợp thông báo khi ứng dụng cần hỗ trợ nhiều loại tương tác ra sao?"
+        knowledge: "Phân tầng lựa chọn trong cùng hệ thống: dùng Workflows webhook cho luồng phát tin một chiều đơn giản tới kênh cố định; dùng Graph API cho quản trị kênh/thread và gửi tin nhắn định tuyến động từ backend; dùng Bot cho mọi luồng cần giao tiếp hai chiều, nút hành động phản hồi về backend (webhook callback được xác thực JWT từ Bot Framework) và tương tác cá nhân hóa."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong một nền tảng doanh nghiệp lớn, ba công nghệ này không loại trừ nhau mà được **phân tầng rõ trách nhiệm**: **Workflows Webhook** cho thông báo một chiều đơn giản, **Microsoft Graph** cho quản trị kênh/thread và gửi tin động, còn **Teams Bot** cho mọi trải nghiệm tương tác hai chiều và tin nhắn cá nhân hóa.
+
+          **2. Bảng phân chia trách nhiệm trong kiến trúc tổng thể**
+
+          | Thành phần | Trách nhiệm phù hợp nhất | Không nên dùng cho |
+          | :--- | :--- | :--- |
+          | **Workflows Webhook** | Thông báo 1 chiều vào kênh cố định (CI/CD, cron digest) | Nút callback về backend, gửi động hàng trăm kênh |
+          | **Microsoft Graph** | Tạo kênh sự cố, quản lý thành viên, gửi/cập nhật tin nhiều kênh | Nhận lệnh chat trực tiếp từ user |
+          | **Teams Bot** | Duyệt đơn, Ack sự cố qua `Action.Execute`, hỏi-đáp `@Bot`, chat 1-1 | Thay thế các tác vụ quản trị Team/Channel phức tạp vốn thuộc Graph |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Trong cùng hệ thống Incident Platform:
+          - Graph API: Tạo kênh tạm `#inc-2026-091` và mời team trực vào.
+          - Teams Bot: Đăng Adaptive Card có nút `Ack` / `Escalate` và nhận phản hồi từ người trực.
+          - Workflows Webhook: Bắn bản tin tóm tắt cuối ngày sang kênh `#daily-ops-summary`.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Dù dùng cả 3 cơ chế phía dưới, tầng nghiệp vụ Java vẫn chỉ gọi qua **một cổng giao tiếp chuẩn hóa (`NotificationPort`)** để dễ điều phối và thay đổi chiến lược gửi cho từng loại thông báo bằng cấu hình.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ kiểm soát việc cài đặt bot vào phạm vi phù hợp trước khi kỳ vọng bot gửi tin nhắn đến người dùng hoặc kênh như thế nào?"
+        knowledge: "Điều kiện tiên quyết để bot gửi được proactive message trong Teams: app package (manifest) phải khai báo đúng `scopes` (`personal`, `team`, `groupchat`), bot phải được cài đặt vào đúng Team hoặc cho người dùng đích (qua Teams App Store nội bộ hoặc Graph installation API) và hệ thống cần lưu lại `serviceUrl`, `tenantId`, `conversationId` khi nhận sự kiện cài đặt/tương tác."
+        answer: |
+          **1. Trả lời trực diện**
+          Một Teams Bot không thể tự ý nhắn tin cho bất kỳ ai trên tenant nếu chưa được cài đặt đúng phạm vi: trong **App Manifest** phải khai báo đúng `scopes` (`personal`, `team`, `groupchat`), bot phải được cài đặt vào Team hoặc cho User đích (thủ công hoặc tự động qua Graph API), và backend phải lưu sẵn **`conversationReference`** (`serviceUrl`, `tenantId`, `conversationId`).
+
+          **2. Điều kiện tiên quyết để gửi Proactive Message thành công**
+          - **Khai báo `scopes` trong `manifest.json`:** Muốn gửi vào kênh phải có `"team"`; muốn nhắn 1-1 cho nhân viên phải có `"personal"`.
+          - **Cài đặt ứng dụng (App Installation):** Admin hoặc người dùng cài Teams App (hoặc backend gọi Graph `POST /users/{id}/teamwork/installedApps` / `POST /teams/{id}/installedApps` với quyền cài app).
+          - **Lưu `ConversationReference` khi nhận sự kiện `installationUpdate` / `conversationUpdate`:** Ghi lại `serviceUrl` (vùng địa lý datacenter của tenant), `tenantId` và `conversationId` vào DB để dùng khi bắn tin chủ động sau này.
+
+          **3. Ví dụ minh họa**
+          ```json
+          // Trích manifest.json của Teams App cho phép bot chạy cả ở chat cá nhân và kênh Team:
+          "bots": [{
+            "botId": "<azure-bot-app-id>",
+            "scopes": ["personal", "team", "groupchat"]
+          }]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Lưu thiếu `serviceUrl` (chỉ lưu `userId`) -> khi gọi Bot Connector API gửi tin nhắn chủ động lại hardcode sai URL vùng (`smba.trafficmanager.net/amer/` cho tenant ở Châu Á `apac/`), dẫn đến lỗi `404`/`401` từ Bot Framework!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xử lý trường hợp kênh đích bị đổi tên, bị xóa hoặc ứng dụng mất quyền gửi thông báo ra sao?"
+        knowledge: "Xử lý lỗi cấu hình đích vĩnh viễn (`404 Not Found`, `403 Forbidden`, hoặc webhook URL trả `404`/`410`/`401`): không đẩy vào vòng lặp retry vô hạn; chuyển sang kênh dự phòng/kênh quản trị hệ thống, đánh dấu cấu hình kênh bị lỗi (`inactive`/`broken`), phát metric cảnh báo để đội vận hành cập nhật ID kênh hoặc URL workflow mới (ưu tiên lưu `channelId` ổn định thay vì tên kênh dễ đổi)."
+        answer: |
+          **1. Trả lời trực diện**
+          Luôn lưu định danh ổn định (`channelId` / `teamId`) thay vì tên kênh dễ bị đổi; khi gặp lỗi đích nhận hỏng vĩnh viễn (`404`/`410` kênh hoặc workflow bị xóa, `403` mất quyền), **ngừng retry ngay**, đánh dấu đích ở trạng thái **`BROKEN`**, đẩy cảnh báo sang **kênh dự phòng (fallback/admin)** và phát metric báo động cho đội vận hành.
+
+          **2. Cơ chế phát hiện & phục hồi khi đích nhận thay đổi**
+          - **Chống ảnh hưởng khi đổi tên kênh:** Với Microsoft Graph/Bot, `channelId` (`19:...@thread.tacv2`) không đổi khi quản trị viên đổi tên hiển thị của kênh; riêng Workflows webhook vẫn hoạt động nếu chỉ đổi tên kênh, nhưng hỏng nếu workflow bị tắt/xóa.
+          - **Xử lý khi kênh bị xóa hoặc mất quyền:**
+            1. Phân loại HTTP `404`/`410`/`403` là **lỗi cấu hình vĩnh viễn** (không retry).
+            2. Đánh dấu bản ghi kênh trong DB thành `BROKEN` kèm lý do và thời điểm phát hiện.
+            3. Chuyển thông báo sang kênh dự phòng `#platform-alert-deadletter` hoặc Email on-call để tránh mất sự cố quan trọng trong im lặng.
+
+          **3. Ví dụ minh họa**
+          ```java
+          if (httpStatus == 404 || httpStatus == 410 || httpStatus == 403) {
+              channelConfigRepo.markBroken(channelKey, "HTTP " + httpStatus);
+              fallbackNotifier.notifyPlatformAdmin("Kênh Teams '" + channelKey + "' không khả dụng!");
+              return SendOutcome.PERMANENT_TARGET_ERROR;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Một kênh bị xóa hoặc một Power Automate Workflow bị chủ sở hữu cũ tắt đi (`404`/`403`) nhưng worker vẫn retry mãi hoặc nuốt exception -> cảnh báo sản xuất biến mất âm thầm hàng tuần liền!
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ xây dựng hợp đồng dữ liệu chung cho các loại cảnh báo để dễ thay cơ chế gửi từ webhook sang Graph hoặc bot như thế nào?"
+        knowledge: "Thiết kế mô hình thông điệp chuẩn (Canonical Notification/Alert Contract) độc lập với phương thức truyền tải: gồm định danh thông điệp/idempotency key, mã sự kiện, mức độ ưu tiên, đích logic (`channelKey`/nhóm nhận), tiêu đề, tóm tắt, bảng thuộc tính (`Map`/list facts), liên kết hành động và siêu dữ liệu truy vết; mỗi adapter (`WorkflowWebhookSender`, `GraphTeamsSender`, `BotTeamsSender`) tự dịch hợp đồng này sang payload đích."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta định nghĩa một **Canonical Notification Contract** hoàn toàn trung lập với giao thức truyền tải (chứa `eventId`, `severity`, `logicalChannelKey`, `title`, `summary`, `facts`, `actionLinks`, `correlationId`), rồi để mỗi Adapter (`WorkflowWebhookAdapter`, `GraphTeamsAdapter`, `BotTeamsAdapter`) tự dịch hợp đồng đó sang cấu trúc payload đặc thù của riêng nó.
+
+          **2. Cấu trúc Canonical Contract & Cách Adapter chuyển dịch**
+          - **Các trường cốt lõi trong Canonical Model:**
+            - *Định danh & Truy vết:* `eventId` (idempotency), `dedupKey`, `correlationId`, `occurredAt`.
+            - *Định tuyến & Ngữ cảnh:* `logicalChannelKey` (không chứa `webhookUrl` hay `teamId`), `serviceName`, `environment`, `severity`.
+            - *Nội dung hiển thị:* `title`, `summary`, `Map<String, String> facts`, `List<ActionLink> links`.
+          - **Dịch tại từng Adapter:**
+            - `WorkflowWebhookAdapter`: Render sang `{"type":"message","attachments":[AdaptiveCard]}`.
+            - `GraphTeamsAdapter`: Render sang Graph `ChatMessage` (kèm `messageId` nếu cần `PATCH`/reply thread).
+            - `BotTeamsAdapter`: Render sang Bot Framework `Activity` (kèm `Action.Execute` nếu cần nút tương tác).
+
+          **3. Ví dụ minh họa**
+          ```java
+          public record AlertNotification(
+                  String eventId, String dedupKey, Severity severity, String logicalChannelKey,
+                  String title, String summary, Map<String, String> facts,
+                  List<ActionLink> actions, Instant occurredAt, String correlationId) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Không để các khái niệm riêng của một kênh (như `adaptiveCardJson` thô hay `webhookUrl`) lọt vào Canonical Contract — nếu không, khi chuyển từ Webhook sang Graph hoặc thêm Email/Slack sẽ phải viết lại toàn bộ code ở các service phát sự kiện.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Hàng đợi, Retry, Rate Limit & Chống Nhiễu Cảnh báo"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định khi nào cần đưa yêu cầu gửi thông báo vào hàng đợi để tránh làm chậm giao dịch nghiệp vụ ra sao?"
+        knowledge: "Tách rời đường dẫn nóng (hot path) của giao dịch nghiệp vụ khỏi độ trễ mạng ra dịch vụ ngoài: mọi thông báo phát sinh trong luồng xử lý request người dùng hoặc transaction DB nên được ghi vào Outbox/Message Queue (Kafka, RabbitMQ, SQS) và gửi bất đồng bộ bởi worker, bảo đảm lỗi mạng hoặc chậm phản hồi từ Teams không làm rollback hay tăng thời gian phản hồi giao dịch chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi thông báo Teams phát sinh từ luồng giao dịch nghiệp vụ (đặt hàng, thanh toán, cập nhật DB) đều **phải đưa qua Transactional Outbox / Message Queue bất đồng bộ**, tuyệt đối không gọi HTTP ra Microsoft Teams đồng bộ bên trong transaction DB hay trên request thread chính.
+
+          **2. Lý do phải tách khỏi Hot Path**
+          - **Bảo vệ độ trễ giao dịch:** Cuộc gọi HTTP tới Power Automate/Graph có thể mất `200ms – 5s` khi mạng chậm hoặc gặp throttling `429`.
+          - **Tránh rollback oan & cạn Connection Pool:** Nếu gọi bên trong `@Transactional`, lỗi mạng ra Teams sẽ làm rollback đơn hàng hợp lệ hoặc giữ kết nối HikariCP quá lâu.
+          - **Đảm bảo bền vững qua Outbox:** Nếu Teams tạm gián đoạn hoặc pod restart, bản ghi thông báo vẫn nằm an toàn trong DB/Broker để worker gửi lại sau khi transaction chính đã commit (`AFTER_COMMIT`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Transactional
+          public void approvePayment(String paymentId) {
+              paymentRepo.markApproved(paymentId);
+              outboxRepo.save(NotificationOutbox.pending("ops-billing", "Payment " + paymentId + " approved"));
+              // Chỉ mất < 5ms trong cùng DB transaction; worker nền sẽ đọc outbox gửi sang Teams sau commit!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Trường hợp ngoại lệ:* Ngay cả với công cụ CLI nội bộ hoặc health-check nhỏ không có transaction DB, vẫn nên dùng non-blocking/timeout ngắn và tách thread gửi cảnh báo để không làm treo quy trình chính khi Teams bị mất kết nối.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế chính sách retry theo lỗi tạm thời, lỗi quyền và lỗi nội dung không hợp lệ của kênh tích hợp như thế nào?"
+        knowledge: "Phân loại lỗi để quyết định retry hay dừng ngay: lỗi tạm thời (timeout mạng, `429 Too Many Requests`, `5xx`) được retry có giới hạn số lần; lỗi phía client hoặc cấu hình cố định (`400 Bad Request` do JSON sai schema/quá dài, `401`/`403` sai quyền, `404` webhook/kênh bị xóa) không retry lặp lại mà đẩy sang Dead-Letter Queue (DLQ) và cảnh báo kỹ thuật."
+        answer: |
+          **1. Trả lời trực diện**
+          Chính sách retry phải **phân tách theo nhóm mã lỗi**: chỉ retry có giới hạn với **lỗi tạm thời** (`429`, `5xx`, network timeout); ngược lại **dừng retry ngay lập tức** với lỗi payload (`400`), lỗi quyền (`403`) và lỗi đích biến mất (`404`/`410`), đẩy sang DLQ và cảnh báo vận hành.
+
+          **2. Bảng phân loại chính sách Retry**
+
+          | Nhóm lỗi HTTP | Nguyên nhân điển hình | Chính sách xử lý |
+          | :--- | :--- | :--- |
+          | **`429`, `502`/`503`/`504`, Timeout** | Throttling Teams/Graph, gián đoạn mạng tạm thời | **Retry có giới hạn** (tôn trọng `Retry-After` / backoff + jitter) |
+          | **`401 Unauthorized`** | Token Graph hết hạn | **Xóa cache token & retry tối đa 1 lần** |
+          | **`400 Bad Request`** | Adaptive Card sai schema, JSON > 28 KB | **Không retry** -> log chi tiết, đẩy DLQ để dev sửa template |
+          | **`403 Forbidden`, `404`/`410`** | Mất quyền, chưa Admin Consent, kênh/workflow bị xóa | **Không retry** -> đánh dấu kênh `BROKEN` + báo kênh dự phòng |
+
+          **3. Ví dụ minh họa**
+          ```java
+          boolean retryable = (status == 429 || status >= 500);
+          if (!retryable) {
+              dlqService.moveToDeadLetter(job, "Non-retryable HTTP " + status);
+              return;
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Bật `@Retryable` mặc định cho mọi `RestClientException` — khi thẻ Adaptive Card bị lỗi `400 Bad Request` (sai cú pháp JSON), worker cứ retry 5–10 lần rồi chiếm nghẽn queue cho một payload không bao giờ thành công được.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng tín hiệu giới hạn tốc độ và thời gian chờ do dịch vụ trả về để lập lịch gửi lại an toàn ra sao?"
+        knowledge: "Tuân thủ cơ chế kiểm soát lưu lượng (throttling) của Microsoft Graph và Power Automate/Teams: khi nhận mã HTTP `429` (hoặc `503`), đọc chính xác header `Retry-After` (tính bằng giây hoặc mốc thời gian HTTP) để trì hoãn lần gửi kế tiếp trên kênh/đích tương ứng ít nhất bằng khoảng thời gian máy chủ yêu cầu, thay vì gửi dồn ngay lập tức làm kéo dài thời gian bị chặn."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi Microsoft Graph hoặc Power Automate trả về **`429 Too Many Requests`** (hoặc `503`), phải đọc chính xác header **`Retry-After`** (có thể là số giây hoặc HTTP-date) và **lên lịch gửi lại ở thời điểm `now + Retry-After + jitter`** qua hàng đợi trễ/DB thay vì `Thread.sleep` giữ thread hoặc bắn lại ngay lập tức.
+
+          **2. Cơ chế tuân thủ `Retry-After` an toàn**
+          - **Hỗ trợ cả 2 định dạng `Retry-After`:** Theo chuẩn HTTP, giá trị có thể là số nguyên giây (`Retry-After: 30`) hoặc mốc thời gian RFC-1123 (`Retry-After: Wed, 21 Oct 2026 07:28:00 GMT`).
+          - **Non-blocking Scheduling:** Lưu `nextAttemptAt` vào Outbox hoặc gửi vào delayed queue để giải phóng worker thread phục vụ các kênh Teams khác không bị throttle.
+          - **Per-target Cooldown:** Ghi nhận trạng thái tạm nghỉ cho đúng `channelKey`/`tenantId` vừa bị `429` để các message khác cùng đích không tiếp tục đâm vào tường throttling.
+
+          **3. Ví dụ minh họa**
+          ```java
+          long delaySeconds = parseRetryAfterHeader(response.headers().getFirst("Retry-After"), 10L);
+          Instant nextAttempt = Instant.now().plusSeconds(delaySeconds).plusMillis(randomJitterMs(200, 1000));
+          outboxRepo.reschedule(job.id(), nextAttempt);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thực tế:* Khi làm việc với Microsoft Graph, bỏ qua `Retry-After` mà tiếp tục gửi dồn dập khi đang bị `429` có thể khiến thời gian phạt throttle kéo dài hơn hoặc làm các request khác của cùng ứng dụng trên tenant bị bóp băng thông theo!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ áp dụng backoff có jitter như thế nào khi nhiều tiến trình cùng gửi cảnh báo tới một đích Teams?"
+        knowledge: "Phòng tránh hiệu ứng thundering herd khi nhiều worker/instance cùng retry vào một kênh Teams: kết hợp Exponential Backoff (tăng thời gian chờ theo lũy thừa, có trần `maxDelay`) với Full/Equal Jitter (thêm độ lệch ngẫu nhiên) hoặc `max(Retry-After, backoffWithJitter)`, đồng thời áp dụng rate limiter cục bộ/phân tán theo từng đích kênh để giữ lưu lượng dưới ngưỡng cho phép."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh **thundering herd** (nhiều worker thức dậy cùng một tích tắc và đồng loạt bắn lại vào cùng kênh Teams), ta kết hợp **Exponential Backoff có trần `maxDelay`** với **Full/Equal Jitter** (`max(Retry-After, backoff) + randomJitter`), đồng thời đặt rate limiter theo từng kênh đích.
+
+          **2. Cơ chế phối hợp Exponential Backoff + Jitter**
+          - **Exponential Backoff:** `baseDelay * 2^attempt`, luôn chặn trên bằng `maxDelay` (ví dụ `60s` hoặc `120s`) để không chờ quá lâu vô lý.
+          - **Full/Equal Jitter:** Phân tán ngẫu nhiên thời điểm gửi lại giữa `[delay/2, delay]` hoặc `[0, delay]` (nếu có `Retry-After`, dùng `Retry-After + random(0, jitterMax)` để không bao giờ gửi sớm hơn mốc `Retry-After`!).
+          - **Rate Limiter theo đích kênh:** Dùng Redis/Token Bucket giới hạn tốc độ gửi ra của mỗi kênh ngay từ đầu (ví dụ `<= 1 msg/s` cho kênh cảnh báo) để giảm tối đa nguy cơ chạm ngưỡng `429`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          long expBackoffMs = Math.min(60_000L, 1_000L * (1L << Math.min(attempt, 6)));
+          long jitteredMs = ThreadLocalRandom.current().nextLong(expBackoffMs / 2, expBackoffMs + 1);
+          long finalDelayMs = Math.max(retryAfterMs, jitteredMs);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy tính toán:* Nếu lấy `Full Jitter` trong `[0, max(RetryAfter, expBackoff)]`, giá trị ngẫu nhiên có thể nhỏ hơn `Retry-After` bắt buộc của Microsoft Graph! Luôn dùng **`RetryAfter + random(0, jitter)`** khi có header `Retry-After`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giảm nguy cơ một sự kiện được gửi nhiều lần khi lần gọi trước có thể đã thành công nhưng phản hồi bị mất như thế nào?"
+        knowledge: "Bài toán giao hàng at-least-once và giảm gửi lặp: gán `eventId`/`dedupKey` duy nhất cho mỗi thông báo, kiểm tra/ghi trạng thái đã xử lý trong kho lưu trữ trạng thái (database/Redis) trước và sau khi nhận phản hồi HTTP thành công, đặt timeout hợp lý tránh cắt kết nối quá sớm, và đối chiếu nếu dùng API hỗ trợ idempotency hoặc cập nhật thay vì tạo tin mới (với Graph/Bot)."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì **Workflows Webhook và `sendMessage` mặc định không hỗ trợ `Idempotency-Key` ở phía Teams**, khi bị Read Timeout sau lúc request đã rời client thì rất khó biết tin đã lên kênh chưa; ta giảm rủi ro trùng lặp bằng cách **gắn `eventId` duy nhất**, **khóa trạng thái trong DB/Redis**, **đặt `readTimeout` đủ rộng**, và dùng cơ chế **cập nhật tại chỗ (`PATCH`/update card)** nếu dùng Graph/Bot.
+
+          **2. Các biện pháp giảm thiểu gửi lặp khi mất phản hồi**
+          - **Chống trùng tại Outbox/Consumer:** Dùng khóa `eventId` duy nhất để đảm bảo broker giao lại message (at-least-once) không kích hoạt hai worker gửi cùng lúc.
+          - **Đặt `readTimeout` hợp lý (ví dụ 10–15s):** Tránh đặt timeout quá ngắn (1–2s) làm client tự ngắt kết nối khi Power Automate đang xử lý xong.
+          - **Phân tách `ConnectTimeout` vs `ReadTimeout`:** Nếu lỗi xảy ra ở `ConnectException` -> chắc chắn chưa gửi, an toàn retry; nếu `ReadTimeout` -> đánh dấu `INDETERMINATE` (với cảnh báo quan trọng có thể chấp nhận retry kèm `eventId` hiển thị trên thẻ để người đọc nhận biết, hoặc với Graph/Bot ưu tiên `PATCH` nếu đã có `messageId`).
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Lưu ý: Workflow trigger thường trả 202 Accepted rất nhanh; đặt readTimeout >= 10s để không cắt sớm
+          if (ex instanceof ConnectException) {
+              rescheduleRetry(job); // An toàn retry vì chưa mở được kết nối TCP
+          } else if (ex instanceof SocketTimeoutException) {
+              markUncertainAndApplyPolicy(job); // Tránh gửi đúp mù quáng nếu là tin nhạy cảm trùng lặp
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Hiểu rõ bản chất hệ thống phân tán (**FLP / Two Generals' Problem**): không thể đạt *exactly-once* tuyệt đối qua mạng với một webhook không có idempotency key — luôn thiết kế nội dung thẻ có `eventId` hoặc timestamp sự cố để nếu hiếm hoi có gửi đúp, người nhận vẫn nhận ra ngay là cùng 1 sự kiện.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định khóa chống trùng và khoảng thời gian gộp cảnh báo cho các lỗi lặp lại liên tục ra sao?"
+        knowledge: "Thiết kế cơ chế deduplication/throttling ở tầng nghiệp vụ cảnh báo: xây dựng khóa chống trùng (fingerprint) từ tổ hợp ổn định như `service + errorCode/ruleName + environment + targetResource` (loại bỏ timestamp hoặc `requestId` thay đổi mỗi lần), kết hợp cửa sổ thời gian (sliding/tumbling window ví dụ 5–15 phút) để chặn phát lặp cùng một lỗi liên tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Khóa chống trùng (**alert fingerprint**) phải ghép từ các thuộc tính **ổn định theo nguyên nhân gốc** (`service + environment + errorCode/ruleName + targetResource`) và **loại bỏ mọi giá trị biến thiên** (`timestamp`, `requestId`, `podIp` ngẫu nhiên), kết hợp cửa sổ thời gian phù hợp mức độ ưu tiên (5–15 phút).
+
+          **2. Cách chọn Fingerprint & Cửa sổ thời gian (Window)**
+          - **Thuộc tính nên đưa vào Fingerprint:** `environment`, `serviceName`, `alertRule` (hoặc `exceptionClass + errorCode`), `dependencyName/endpoint`.
+          - **Thuộc tính PHẢI loại bỏ:** `timestamp`, `traceId`, `orderId`, `userId` cụ thể (nếu mỗi lỗi của 1 user đều thành 1 fingerprint riêng thì không chống trùng được!).
+          - **Chọn độ dài cửa sổ (Dedup Window):**
+            - `CRITICAL` (P1): ngắn hơn (3–5 phút) để nhắc lại nếu chưa được ack.
+            - `WARNING` (P2): dài hơn (15–30 phút) để tránh làm nhiễu kênh chat.
+
+          **3. Ví dụ minh họa**
+          ```java
+          // Fingerprint ổn định: cùng 1 lỗi DB pool ở payment-service prod trong 10 phút sẽ có cùng khóa
+          String fingerprint = String.join(":", env, serviceName, errorCode, targetResource);
+          boolean firstInWindow = redisTemplate.opsForValue()
+                  .setIfAbsent("tg:dedup:" + fingerprint, "1", Duration.ofMinutes(10));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy kinh điển:* Băm (`hash`) toàn bộ nội dung message có chứa `traceId` hoặc `occurredAt` làm khóa chống trùng -> 100% cảnh báo đều có hash khác nhau, bộ chống trùng vô tác dụng hoàn toàn!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ thiết kế cơ chế gom nhiều cảnh báo cùng nguyên nhân mà vẫn cho thấy tần suất và mức ảnh hưởng như thế nào?"
+        knowledge: "Mẫu gộp cảnh báo (alert aggregation / digest): thay vì gửi 100 tin rời rạc hoặc bỏ qua hoàn toàn các sự kiện trùng, giữ bộ đếm số lần xảy ra, thời điểm đầu/cuối, mẫu bản ghi đại diện và danh sách đối tượng bị ảnh hưởng trong cửa sổ gộp; sau đó gửi một tin nhắn tổng hợp định kỳ hoặc cập nhật lại Adaptive Card hiện tại (nếu dùng Graph/Bot) để thể hiện rõ mức độ leo thang."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì im lặng vứt bỏ 99 cảnh báo sau tin đầu tiên (làm đội trực tưởng lỗi chỉ xảy ra 1 lần), ta dùng **Alert Aggregation**: lưu **bộ đếm (`count`)**, **`firstSeen` / `lastSeen`**, **tập mẫu đối tượng bị ảnh hưởng** trong Redis/DB theo fingerprint, rồi gửi tin **tổng hợp theo cửa sổ** hoặc **cập nhật lại Adaptive Card hiện tại** (với Graph/Bot).
+
+          **2. Hai chiến lược gộp cảnh báo giữ nguyên thông tin tác động**
+          - **Chiến lược 1 — Leading Alert + Periodic Summary (Hợp với Webhook):** Gửi ngay tin đầu tiên kèm cảnh báo *"Sẽ gộp các lần lặp trong 5 phút tới"*; cuối cửa sổ 5 phút, nếu `count > 1` thì gửi thêm đúng **1 thẻ tổng kết** ghi rõ `"Đã lặp lại 142 lần (từ 20:10 đến 20:15), ảnh hưởng 38 user/merchant"`.
+          - **Chiến lược 2 — In-place Card Update (Hợp với Graph/Bot):** Lưu `messageId` của thẻ đầu tiên và định kỳ gọi `PATCH` cập nhật số lần `count` và `lastSeen` ngay trên chính thẻ đó!
+
+          **3. Ví dụ minh họa**
+          ```text
+          [PROD][WARNING] Timeout gọi cổng VNPay (Tổng hợp 5 phút qua)
+          - Số lần xảy ra: 142 lần (Bắt đầu: 20:10:02 | Gần nhất: 20:14:58)
+          - Mẫu TraceId: tr-101, tr-189, tr-244
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Không dùng `Set` lưu không giới hạn tất cả `orderId`/`userId` bị ảnh hưởng vào RAM/Redis trong cơn bão 100.000 lỗi — dùng **mẫu tối đa 3–5 ví dụ đại diện** kết hợp bộ đếm (`HyperLogLog` hoặc counter) để tránh tràn bộ nhớ và vượt giới hạn kích thước thẻ Teams.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ xây dựng chính sách tạm ngưng hoặc giảm mức thông báo khi sự cố đã được xác nhận và đang được xử lý ra sao?"
+        knowledge: "Quản lý vòng đời sự cố và chế độ im lặng có kiểm soát (acknowledgement & silencing/maintenance window): khi người trực đã xác nhận sự cố (acknowledged) hoặc hệ thống đang bảo trì theo lịch, chuyển các cảnh báo tiếp theo cùng fingerprint sang chế độ cập nhật trạng thái im lặng hoặc giảm tần suất nhắc nhở theo chu kỳ dài hơn, đồng thời tự động mở lại khi hết hạn hoặc khi trạng thái chuyển sang hồi phục (resolved)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta gắn cảnh báo với **vòng đời sự cố (`OPEN -> ACKNOWLEDGED -> RESOLVED`)** và **Maintenance Window**: khi một kỹ sư đã bấm **Acknowledge** (hoặc trong khung giờ bảo trì định kỳ), các cảnh báo lặp cùng `fingerprint` sẽ bị **tạm ngưng (suppress)** hoặc chuyển sang chỉ cập nhật âm thầm/nhắc lại với chu kỳ giãn dài (ví dụ 30–60 phút), kèm TTL tự động mở lại.
+
+          **2. Cơ chế Silencing & Maintenance Window an toàn**
+          - **Acknowledgement State:** Lưu `(fingerprint -> status=ACKED, ackBy, ackExpiresAt)` trong DB/Redis. Khi có alert mới cùng `fingerprint`, không bắn tin mới vào kênh chính mà chỉ tăng bộ đếm (hoặc reply vào thread cũ nếu dùng Graph).
+          - **Bắt buộc có `expiresAt` (TTL):** Mọi lệnh mute/silence phải có thời hạn hết hiệu lực (ví dụ 2 giờ) để tránh quên bật lại cảnh báo sau khi xử lý xong.
+          - **Thông báo Hồi phục (`RESOLVED`):** Khi hệ thống hết lỗi, gửi đúng 1 tin xác nhận xanh (`style="good"`) để đóng vòng đời sự cố.
+
+          **3. Ví dụ minh họa**
+          ```java
+          if (incidentStateService.isAcknowledgedAndActive(alert.fingerprint())
+                  || maintenanceService.isInMaintenanceWindow(alert.service())) {
+              incidentStateService.incrementSuppressedCount(alert.fingerprint());
+              return; // Không làm nhiễu kênh chat trong khi đội trực đang xử lý!
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy vận hành:* Cho phép nút "Mute vĩnh viễn" trên giao diện quản trị — vài tháng sau khi dịch vụ gặp sự cố thật, không ai nhớ cảnh báo đó từng bị tắt! Luôn bắt buộc đặt **thời hạn tối đa cho silence** và log rõ ai đã mute.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết lập quy tắc chuyển mức cảnh báo khi sự cố chưa được phản hồi mà không gây phiền nhiễu cho các kênh khác như thế nào?"
+        knowledge: "Chính sách leo thang cảnh báo (escalation policy) có điều kiện: chỉ chuyển mức lên kênh quản lý hoặc trực chiến cấp cao hơn sau khi hết thời gian chờ phản hồi (SLA ack timeout) cho các sự cố `CRITICAL` thực sự chưa được xác nhận; kiểm tra lại xem sự cố đã tự hồi phục hay chưa trước khi leo thang và tránh phát tán lặp sang các kênh không liên quan."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Escalation Policy có điều kiện chặt chẽ**: chỉ leo thang lên kênh cấp cao hơn (hoặc kênh dự phòng on-call lead) khi thỏa đồng thời **3 điều kiện**: sự cố ở mức **`CRITICAL`**, đã **quá ngưỡng SLA chờ xác nhận** (ví dụ 10–15 phút chưa có `Ack`), và **kiểm tra lại tại thời điểm leo thang thấy sự cố vẫn đang tiếp diễn (chưa `RESOLVED`)**.
+
+          **2. Quy tắc thiết kế Escalation không gây phiền nhiễu**
+          - **Không leo thang với `WARNING`/`INFO`:** Chỉ sự cố `CRITICAL` mới có quyền leo thang sang kênh lãnh đạo/cấp 2.
+          - **Re-verify trước khi bắn tin leo thang:** Rất nhiều cảnh báo thoáng qua (transient spike) tự phục hồi sau 2 phút — job scheduler lúc `T+15m` phải kiểm tra trạng thái mới nhất trước khi phát tin leo thang.
+          - **Đích leo thang nhắm trúng người trực:** Gửi đúng kênh on-call cấp 2 hoặc tin nhắn trực tiếp cho on-call lead theo lịch trực, không spam sang kênh chung toàn công ty.
+
+          **3. Ví dụ minh họa**
+          ```text
+          T+0m:  Sự cố CRITICAL -> Bắn vào #team-billing-oncall (trạng thái OPEN).
+          T+10m: Scheduler kiểm tra: nếu status == OPEN (chưa ACK và chưa RESOLVED) -> Leo thang tới #sre-escalation + @oncall-lead.
+                 Nếu status == ACKED hoặc RESOLVED -> Hủy leo thang!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Nếu bản thân hệ thống gửi Teams bị lỗi mất nút `Ack`, việc leo thang cần đi qua **kênh độc lập ngoài Teams** (như PagerDuty/SMS/Email) để tránh tình huống Teams đang sập mà lại leo thang bằng chính Teams!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ quản lý giới hạn độ dài nội dung và định dạng để thông báo không bị từ chối hoặc cắt mất thông tin quan trọng ra sao?"
+        knowledge: "Tuân thủ giới hạn kích thước payload của Teams/Adaptive Cards/Workflows (thường giới hạn khoảng ~28 KB cho payload thẻ qua webhook/Teams message): thiết kế bộ cắt gọn thông minh (smart truncation) ưu tiên giữ nguyên phần tiêu đề, severity, `correlationId` và nút liên kết điều tra, chỉ cắt bớt phần mô tả chi tiết dài kèm dấu báo hiệu cắt và link xem đầy đủ."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì Teams webhook/message giới hạn tổng kích thước payload khoảng **~28 KB** (cộng thêm giới hạn hiển thị trên màn hình), ta không cắt chuỗi thô từ cuối JSON — mà phải thiết kế **Smart Truncation theo ngân sách từng trường** ngay trước khi serialize JSON, luôn giữ nguyên vẹn tiêu đề, severity, `correlationId` và nút `Action.OpenUrl`.
+
+          **2. Nguyên tắc cắt gọn thông minh (Smart Truncation)**
+          - **Ưu tiên cố định (Không bao giờ cắt):** Tiêu đề cảnh báo, `severity`, `service`, `environment`, `correlationId`, và các nút `Action.OpenUrl`.
+          - **Trường co giãn có ngân sách (Truncatable fields):** Phần mô tả chi tiết `summary` hoặc `errorExcerpt` bị giới hạn cứng (ví dụ tối đa `500–800` ký tự UTF-8), cắt tại ranh giới ký tự an toàn kèm hậu tố `"... [đã rút gọn, bấm Mở Log để xem đủ]"`.
+          - **Kiểm tra tổng byte UTF-8 sau serialize:** Nếu cả thẻ kèm nhiều `FactSet` vẫn vượt ngưỡng an toàn (ví dụ `24 KB`), tự động rút gọn số lượng dòng `facts` phụ trước khi gửi.
+
+          **3. Ví dụ minh họa**
+          ```java
+          String safeSummary = truncateWithEllipsis(rawSummary, 600, " ... (xem đủ trên Kibana)");
+          // Luôn thực hiện truncate TRƯỚC khi đưa vào AdaptiveCard DTO -> Jackson serialize không bao giờ bị gãy JSON!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Dùng `byteArray.substring` hoặc cắt chuỗi JSON **sau khi** đã render template -> làm mất dấu ngoặc đóng `}]}` khiến cả payload JSON bị từ chối với lỗi `400 Bad Request`! Luôn cắt gọn ở tầng dữ liệu thô **trước** bước serialize JSON.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Bảo mật Bí mật, Giám sát, Kiểm thử & Gỡ lỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ bảo vệ webhook URL, access token và bí mật của bot trong cấu hình, log và quy trình triển khai như thế nào?"
+        knowledge: "Bảo mật thông tin nhạy cảm tích hợp Teams: lưu webhook URL (chứa token/sig), `clientSecret` Graph và `botPassword` trong secret manager (Vault, Azure Key Vault, Kubernetes Secrets), tuyệt đối không đưa vào mã nguồn/Git; cấu hình bộ lọc log (log masking/redaction) ẩn phần query signature của webhook URL và `Authorization` header trong log HTTP client và ngoại lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Toàn bộ **Workflows Webhook URL (chứa tham số `sig=`)**, **`clientSecret` của Graph** và **`botPassword`** phải được đối xử như mật khẩu cấp production: lưu trong **Secret Manager** (không commit Git), tiêm lúc runtime, và cài **Log/Exception Redaction** để che phần query `sig=` và header `Authorization: Bearer ...` khỏi HTTP debug log.
+
+          **2. Ba lớp bảo vệ bí mật tích hợp Teams**
+          - **Lớp 1 — Lưu trữ & Triển khai:** Nạp từ Vault / Azure Key Vault / Kubernetes Secret; bật secret scanning (Gitleaks) trong CI chặn mọi URL dạng `https://*.logic.azure.com/...sig=...`.
+          - **Lớp 2 — Cấu hình ứng dụng:** Không in `Properties` chứa URL webhook/secret trong `toString()` hoặc Spring Actuator `/env` (bảo đảm `/actuator/env` bị tắt hoặc che giá trị).
+          - **Lớp 3 — Log & Exception Masking:** Khi `RestClientException` xảy ra, Spring thường đính kèm toàn bộ URL vào message hoặc bật `DEBUG` sẽ in header `Authorization` — phải bọc exception và lọc regex `sig=[^&\s]+` -> `sig=***` trước khi ghi log.
+
+          **3. Ví dụ minh họa**
+          ```java
+          String safeUrl = url.replaceAll("([?&]sig=)[^&\\s]+", "$1***REDACTED***");
+          log.error("Teams webhook call failed status={} url={}", status, safeUrl);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Lập trình viên nghĩ Webhook URL chỉ là "địa chỉ endpoint" bình thường nên dán thẳng vào `application.yml` rồi commit lên Git — thực chất tham số `sig=...` trong Power Automate URL chính là khóa xác thực không cần đăng nhập!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xử lý quy trình thay khóa hoặc thu hồi quyền khi nghi ngờ thông tin tích hợp Teams đã bị lộ như thế nào?"
+        knowledge: "Quy trình ứng phó sự cố lộ bí mật (secret rotation & revocation): với Workflows webhook, vô hiệu hóa/xóa workflow cũ (hoặc tạo lại trigger URL mới) và cập nhật URL mới vào secret manager; với Microsoft Graph/Bot, tạo `clientSecret`/certificate mới trước rồi cập nhật ứng dụng và thu hồi ngay secret cũ trên Entra ID, đồng thời rà soát audit log phát hiện gửi tin trái phép."
+        answer: |
+          **1. Trả lời trực diện**
+          Quy trình ứng phó sự cố lộ bí mật khác nhau tùy cơ chế: với **Workflows Webhook** phải **tắt/xóa hoặc tái tạo URL trigger mới** rồi cập nhật secret ngay; còn với **Graph/Bot trên Entra ID**, tạo **secret/certificate mới song song**, rolling update toàn bộ instance sang khóa mới, **thu hồi (revoke) khóa cũ** và rà soát audit log phát hiện tin nhắn giả mạo.
+
+          **2. Trình tự xử lý sự cố theo từng loại tích hợp**
+
+          | Loại bí mật bị lộ | Bước 1 (Cấp mới / Cô lập) | Bước 2 (Cập nhật & Thu hồi) | Bước 3 (Kiểm toán) |
+          | :--- | :--- | :--- | :--- |
+          | **Workflows Webhook URL (`sig=`)** | Tắt/xóa workflow cũ (hoặc tạo flow mới có URL mới) để chặn ngay kẻ xấu | Lưu URL mới vào Vault & restart/reload service | Xem Run History trong Power Automate tìm request lạ |
+          | **Entra ID `clientSecret` / Bot Secret** | Tạo secret #2 mới trên Entra ID (giữ secret #1 tạm thời vài phút nếu cần không gián đoạn) | Đưa secret #2 vào Vault, rolling deploy app -> **xóa ngay secret #1 bị lộ** | Kiểm tra Entra ID Sign-in logs & Audit logs gửi tin |
+
+          **3. Ví dụ minh họa**
+          ```text
+          - Nghi ngờ lộ secret trên GitHub public:
+            1) Nếu là Webhook URL: Turn Off flow ngay lập tức (< 1 phút) để cắt đứt kẻ tấn công!
+            2) Tạo workflow/secret mới -> cập nhật Vault -> rolling restart pod -> kiểm tra lịch sử gửi tin bất thường.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Khi bí mật đã bị lộ ra ngoài (đặc biệt trên repo public), **ưu tiên cắt truy cập (Turn Off / Revoke) trước**, không chần chừ chờ lịch bảo trì; và nhớ dọn sạch Git history nếu cần bằng `git filter-repo` sau khi đã xoay khóa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ theo dõi tỷ lệ gửi thành công, thời gian gửi, lỗi xác thực và tình trạng giới hạn tốc độ bằng các chỉ số nào?"
+        knowledge: "Hệ thống metric quan sát (Micrometer/Prometheus) cho adapter thông báo Teams: bộ đếm `notifications_sent_total` gắn nhãn `channel`, `severity`, `status` (`success`/`failed`/`dropped_dedup`), phân bố độ trễ gửi (`duration` histogram), số lần gặp `429` và `Retry-After`, số lỗi `401`/`403`, độ sâu hàng đợi và số bản tin rơi vào DLQ."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta gắn **Micrometer/Prometheus metrics** cho lớp `TeamsNotificationAdapter` và hàng đợi Outbox, đo 4 nhóm tín hiệu vàng: **tổng lượng gửi phân theo kết quả**, **độ trễ đầu-cuối (histogram)**, **tỷ lệ lỗi Auth (`401`/`403`) & Throttling (`429`)**, và **độ sâu queue / số tin rơi vào DLQ**.
+
+          **2. Bộ Metric chuẩn cho kênh thông báo Teams**
+
+          | Tên Metric (Micrometer) | Kiểu | Nhãn (Tags) & Ý nghĩa |
+          | :--- | :--- | :--- |
+          | `teams.notifications.total` | Counter | `channel`, `severity`, `outcome` (`sent`, `dedup_dropped`, `failed_perm`, `retry`) |
+          | `teams.notifications.send.duration` | Timer/Histogram | `channel`, `transport` (`webhook`/`graph`) — đo p95/p99 latency HTTP tới Microsoft |
+          | `teams.notifications.throttled.total` | Counter | `channel` + summary giá trị `Retry-After` nhận được |
+          | `teams.outbox.pending.count` / `dlq.count` | Gauge / Counter | Cảnh báo sớm backlog ứ đọng hoặc lỗi cấu hình kênh |
+
+          **3. Ví dụ minh họa**
+          ```java
+          Timer.builder("teams.notifications.send.duration")
+                  .tag("channel", channelKey)
+                  .tag("outcome", outcome)
+                  .register(meterRegistry)
+                  .record(elapsedNanos, TimeUnit.NANOSECONDS);
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy Cardinality Explosion:* Không bao giờ gắn `eventId`, `traceId` hay `userId` làm tag của Prometheus metric — chỉ dùng các tag có tập giá trị hữu hạn (`channelKey`, `severity`, `httpStatusGroup`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ liên kết log yêu cầu gửi với sự kiện nguồn và phản hồi từ Teams mà không ghi lại toàn bộ nội dung nhạy cảm như thế nào?"
+        knowledge: "Truy vết có cấu trúc (structured logging & correlation): truyền `correlationId`/`eventId`, `alertType`, `targetChannelKey`, `attempt` và `httpStatus`/mã lỗi trả về từ Teams (ví dụ `request-id` header của Microsoft Graph hoặc tracking ID của Power Automate) vào log ở mức INFO/WARN, trong khi tránh log toàn văn nội dung payload có thể chứa dữ liệu nghiệp vụ nhạy cảm."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **Structured Logging (MDC / JSON log)** gắn **`correlationId`**, **`eventId`**, **`logicalChannelKey`**, **`attempt`**, **`httpStatus`** và **mã tracking phản hồi từ Microsoft** (`request-id` / `client-request-id` của Graph hoặc `x-ms-workflow-run-id` của Power Automate), đồng thời **không log toàn văn payload JSON** có thể chứa dữ liệu nhạy cảm.
+
+          **2. Các trường bắt buộc cho Truy vết Đầu-Cuối**
+          - **Từ phía nguồn sự kiện:** `correlationId`, `eventId`, `alertType`, `fingerprint`.
+          - **Từ phía gửi đi:** `logicalChannelKey`, `transportMode` (`webhook`/`graph`/`bot`), `attempt`, `payloadBytes`.
+          - **Từ phía phản hồi Microsoft:** `httpStatus`, `request-id` / `x-ms-request-id` (hoặc `x-ms-workflow-run-id`), `messageId` (nếu Graph trả về), `errorCode` chuẩn hóa (đã lọc bỏ token/URL nhạy cảm).
+
+          **3. Ví dụ minh họa**
+          ```java
+          log.info("teams_send correlationId={} eventId={} channel={} attempt={} status={} msRequestId={}",
+                  alert.correlationId(), alert.eventId(), alert.logicalChannelKey(), attempt,
+                  statusCode, responseHeaders.getFirst("request-id"));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Ghi lại header **`request-id`** (Microsoft Graph) hoặc **`x-ms-workflow-run-id`** (Power Automate) là chìa khóa vàng khi mở ticket hỗ trợ với Microsoft hoặc tìm lại đúng một lần chạy trong Run History giữa hàng nghìn lượt kích hoạt!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế unit test cho việc chọn kênh, tạo nội dung và lọc cảnh báo mà không gọi dịch vụ Microsoft thật ra sao?"
+        knowledge: "Kiểm thử đơn vị thuần logic không phụ thuộc mạng: tách rời bộ định tuyến kênh (routing rules), bộ lọc chống trùng/gộp (deduplicator) và bộ dựng Adaptive Card (card builder) khỏi HTTP client; truyền các sự kiện giả lập (mock events/clock cố định) để khẳng định đúng kênh đích, cấu trúc JSON thẻ hợp lệ, nội dung đã được mask dữ liệu nhạy cảm và cắt gọn đúng ngưỡng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách toàn bộ phần quyết định thuần túy — **Routing Rules**, **Deduplication/Aggregation (với `Clock` tiêm vào)**, **PII Masking/Truncation** và **Adaptive Card JSON Builder** — thành các component không chứa HTTP call, để kiểm thử nhanh bằng JUnit 5 thuần túy mà không cần kết nối tới Microsoft.
+
+          **2. Các bài Unit Test trọng tâm không cần mạng**
+          - **Routing Test:** Kiểm tra cặp `(service, severity, environment)` có ánh xạ ra đúng `logicalChannelKey` và rơi về `fallback` khi thiếu rule không.
+          - **Dedup & Silence Test (dùng `Clock.fixed` / mutable Clock):** Kiểm tra cảnh báo lặp trong 10 phút bị gộp đúng số đếm, hết cửa sổ 10 phút được mở lại, hoặc bị chặn khi đang trong maintenance window.
+          - **Card Builder & Redaction Test:** Truyền chuỗi có `"`, `\n`, thẻ HTML, SĐT/token giả lập, mô tả dài 5.000 ký tự -> assert JSON parse sạch bằng Jackson, khớp schema Adaptive Card, đã mask bí mật và tổng dung lượng `< 28 KB`.
+
+          **3. Ví dụ minh họa**
+          ```java
+          @Test void shouldRouteCriticalBillingAlertAndRedactTokenInCardBody() throws Exception {
+              String channel = router.resolveChannel("payment-api", Severity.CRITICAL);
+              String cardJson = cardBuilder.build(alertWithRawMsg("Auth failed Bearer eyJabc..."));
+              assertThat(channel).isEqualTo("billing-oncall");
+              assertThat(cardJson).doesNotContain("eyJabc");
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lỗi thiết kế khiến khó test:* Gọi `Instant.now()` trực tiếp trong hàm dedup hoặc gộp logic dựng JSON chung vào trong lớp gọi `RestClient` — hãy luôn inject `java.time.Clock` và tách `AdaptiveCardBuilder` thành bean độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ sử dụng HTTP stub để kiểm thử phản hồi thành công, lỗi quyền, lỗi payload và rate limit của adapter tích hợp như thế nào?"
+        knowledge: "Kiểm thử tích hợp HTTP client bằng WireMock hoặc MockWebServer: giả lập các kịch bản phản hồi `200`/`202` (Workflows webhook), `201` (Graph), `400` (payload lỗi -> không retry), `401`/`403` (làm mới token hoặc dừng cảnh báo), `429` kèm header `Retry-After` (xác minh hành vi chờ và retry đúng số lần), và timeout kết nối."
+        answer: |
+          **1. Trả lời trực diện**
+          Dùng **WireMock** hoặc **`MockRestServiceServer` / OkHttp `MockWebServer`** giả lập phản hồi HTTP thật của Power Automate và Microsoft Graph ngay trong test tích hợp, nhằm xác minh adapter xử lý chính xác `200`/`202`/`201`, không retry `400`/`403`, làm mới token ở `401`, tôn trọng `Retry-After` ở `429`, và không rò rỉ bí mật khi timeout.
+
+          **2. Các kịch bản HTTP Stub bắt buộc phải kiểm thử**
+          - **Thành công đa giao thức:** `202 Accepted` (Workflows Webhook) và `201 Created` trả JSON chứa `id` (Graph `/messages`).
+          - **Lỗi Payload (`400 Bad Request`):** Xác nhận adapter gọi đúng **1 lần** (không retry) và đẩy sang DLQ.
+          - **Lỗi Auth (`401` vs `403`):** Với `401`, xác nhận adapter làm mới token và gọi lại lần 2 thành công; với `403`, xác nhận dừng ngay không retry.
+          - **Throttling (`429 Too Many Requests` + `Retry-After: 2`):** Xác nhận adapter đọc đúng header `Retry-After` để trì hoãn/lên lịch lại thay vì bắn ngay lập tức.
+          - **Timeout mạng (`fixedDelay` > `readTimeout`):** Xác nhận không làm treo vô hạn pool kết nối.
+
+          **3. Ví dụ minh họa**
+          ```java
+          wireMock.stubFor(post("/webhook").inScenario("throttle")
+                  .whenScenarioStateIs(STARTED)
+                  .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "1"))
+                  .willSetStateTo("RECOVERED"));
+          wireMock.stubFor(post("/webhook").inScenario("throttle")
+                  .whenScenarioStateIs("RECOVERED").willReturn(aResponse().withStatus(202)));
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Không dùng mock `RestClient` ở mức Mockito cho lớp HTTP adapter — phải test qua **HTTP wire stub thật** (`WireMock` / `MockRestServiceServer`) để kiểm tra cả JSON serialization, header `Content-Type`, `Authorization`, timeout và parse response body khi lỗi!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm thử một Adaptive Card trên các môi trường hiển thị phù hợp trước khi đưa mẫu mới vào sản xuất như thế nào?"
+        knowledge: "Quy trình xác thực hiển thị thẻ đa môi trường: kiểm tra sơ bộ cấu trúc bằng Adaptive Cards Designer và schema validator, sau đó gửi thử nghiệm thực tế vào một kênh Teams sandbox và xem trực tiếp trên ít nhất Teams Desktop, Teams Web (ở cả Light/Dark mode) và Teams Mobile để phát hiện lỗi cắt chữ, lệch cột hoặc nút không hoạt động."
+        answer: |
+          **1. Trả lời trực diện**
+          Ngoài việc validate JSON Schema tự động, mọi mẫu Adaptive Card mới phải được **preview trên Adaptive Cards Designer** (chọn đúng host *Microsoft Teams*), sau đó **bắn thử vào kênh Teams Sandbox** và kiểm tra trực tiếp trên **Teams Desktop, Web (cả Light & Dark mode) và Mobile** trước khi đưa lên production.
+
+          **2. Checklist kiểm thử hiển thị đa thiết bị cho Adaptive Card**
+          - **Schema & Host Preview:** Mở Adaptive Cards Designer, chọn Target Host = *Microsoft Teams* (`v1.4`) để kiểm tra cảnh báo thuộc tính không hỗ trợ.
+          - **Light Mode vs Dark Mode:** Tránh gắn cứng màu hex chữ/nền (như màu đen `#000000` sẽ tàng hình trên Dark Mode!); luôn dùng semantic colors (`default`, `accent`, `good`, `warning`, `attention`).
+          - **Responsive Mobile vs Desktop:** Thử nghiệm với tên service dài, chuỗi không có dấu cách (URL dài, `traceId`) xem `ColumnSet` và `FactSet` có bị cắt mất chữ hoặc đẩy nút hành động ra ngoài màn hình điện thoại không.
+          - **Kiểm tra nút hành động thật:** Bấm thử từng nút `Action.OpenUrl` / `Action.Execute` ngay trên Teams thật.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Pipeline duyệt mẫu Adaptive Card mới:
+          1) Unit test JSON Schema + < 28 KB -> 2) Paste vào Adaptive Cards Designer (Host: Teams)
+          -> 3) Gửi test vào #sandbox-cards -> 4) Kiểm tra Desktop (Dark/Light) & Teams Mobile!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lỗi hay gặp trên thực tế:* Thẻ dùng `ColumnSet` chia 3–4 cột nhìn rất đẹp trên màn hình Desktop rộng, nhưng trên Teams Mobile mỗi cột bị bóp lại chỉ còn 4–5 ký tự/dòng khiến văn bản rớt từng chữ dọc rất khó đọc — ưu tiên `FactSet` hoặc `TextBlock` xếp dọc cho các trường có giá trị dài.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ đánh giá hiệu quả của hệ thống thông báo qua số cảnh báo hữu ích, tỷ lệ phản hồi và mức độ nhiễu như thế nào?"
+        knowledge: "Đo lường chất lượng vận hành hệ thống cảnh báo: theo dõi tỷ lệ cảnh báo dẫn tới hành động thực tế (actionable alerts) so với cảnh báo bị bỏ qua/tắt tiếng, thời gian trung bình để xác nhận (MTTA), số lượng tin gửi trung bình mỗi ngày trên mỗi kênh, tỷ lệ tin bị trùng lặp hoặc không rõ ngữ cảnh do đội trực phản hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          Đừng đo thành công bằng *"đã gửi bao nhiêu nghìn tin nhắn thành công"*; hiệu quả thật của hệ thống thông báo Teams được đo bằng **tỷ lệ cảnh báo dẫn tới hành động (Actionability Rate)**, **thời gian phản hồi trung bình (MTTA)**, **lưu lượng tin/ngày trên mỗi kênh** và **tỷ lệ người dùng tắt tiếng (mute) kênh**.
+
+          **2. Bộ chỉ số đánh giá chất lượng kênh thông báo**
+
+          | Chỉ số | Mục tiêu lành mạnh | Tín hiệu hệ thống đang bị "bão nhiễu" |
+          | :--- | :--- | :--- |
+          | **Actionable Alert Ratio** | Đa số cảnh báo P1/P2 có người nhận xử lý/mở ticket | > 50% cảnh báo bị lờ đi không ai trả lời |
+          | **MTTA (Mean Time to Acknowledge)** | Nhanh, ổn định (vài phút với P1) | MTTA tăng dần vì người trực mất thời gian đọc tìm ngữ cảnh |
+          | **Volume per Channel / Day** | Vừa phải (< 15–30 tin/ngày ở kênh trực) | Hàng trăm tin/ngày, nhiều tin trùng nguyên nhân |
+          | **Feedback & Mute Rate** | Kênh luôn bật thông báo; ít hỏi *"lỗi này là gì?"* | Thành viên mute kênh hoặc liên tục phản hồi thiếu `traceId`/runbook |
+
+          **3. Ví dụ minh họa**
+          ```text
+          Rà soát định kỳ mỗi 2 tuần (Alert Hygiene Review):
+          - Top 5 fingerprint phát sinh nhiều tin nhất -> Tinh chỉnh ngưỡng, gộp digest hoặc hạ từ Teams xuống Dashboard!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - Một kênh cảnh báo có tỷ lệ gửi HTTP 200 là `99.9%` nhưng **bị toàn bộ team nhấn Mute** thực chất là một hệ thống thông báo đã thất bại về mặt sản phẩm!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ điều tra tình huống workflow vẫn trả phản hồi hợp lệ nhưng thông báo không xuất hiện đúng kênh Teams như thế nào?"
+        knowledge: "Gỡ lỗi luồng bất đồng bộ của Power Automate Workflows: hiểu rằng trigger HTTP của workflow thường trả `202 Accepted` ngay khi tiếp nhận yêu cầu trước khi bước 'Post card in a chat or channel' chạy; do đó cần kiểm tra Run History trong Power Automate để xem bước post bị lỗi (thẻ Adaptive Card sai schema, thiếu quyền kênh, kênh bị đổi/xóa, bot workflow bị gỡ khỏi team hoặc trỏ nhầm channel ID môi trường khác)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trigger HTTP của Power Automate Workflows mặc định hoạt động **bất đồng bộ — trả ngay `202 Accepted` khi vừa nhận payload**, trước khi bước *"Post card in a chat or channel"* thực thi. Vì vậy `202 Accepted` không đồng nghĩa tin đã lên Teams; bước điều tra đầu tiên là kiểm tra **Run History trong Power Automate** kết hợp mã `x-ms-workflow-run-id`.
+
+          **2. Quy trình 4 bước điều tra sự cố "202 Accepted nhưng mất tin"**
+          1. **Kiểm tra Run History trên Power Automate:** Lọc theo thời điểm gửi hoặc `x-ms-workflow-run-id` từ log ứng dụng để xem flow đang `Succeeded`, `Failed` hay `Running`.
+          2. **Kiểm tra bước `Post card in a chat or channel` nếu flow `Failed`:**
+             - *Payload Adaptive Card lỗi:* sai `version`, thiếu trường bắt buộc, `Action.OpenUrl` chứa URL không hợp lệ, hoặc kích thước > 28 KB.
+             - *Lỗi quyền/đích:* Bot Workflow bị gỡ khỏi Team, kênh bị xóa, hoặc tài khoản chủ connection hết hạn/mất quyền.
+          3. **Kiểm tra đích cấu hình nếu flow báo `Succeeded`:** Đối chiếu lại `Team` và `Channel` được chọn trong action `Post card` (rất hay gặp trường hợp chọn nhầm kênh staging/nhóm thử nghiệm hoặc URL webhook của flow khác!).
+          4. **Kiểm tra biểu thức ánh xạ trong Flow:** Xem bước `triggerBody()` có đọc đúng đường dẫn `attachments[0].content` khớp với JSON mà Java gửi lên hay bị truyền `null`.
+
+          **3. Ví dụ minh họa**
+          ```text
+          Ứng dụng Java log: status=202 x-ms-workflow-run-id=085849123...
+          -> Mở Power Automate -> My flows -> OpsAlertFlow -> 28-day run history -> mở run `085849123...`
+          -> Thấy bước `Post card` báo đỏ: "Invalid URI in Action.OpenUrl: ''" -> Vá code Java bỏ nút OpenUrl khi URL rỗng!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi dùng Power Automate Workflows, nếu muốn nhận được lỗi đồng bộ ngay tại bước post thẻ (thay vì `202` mù), có thể cấu hình thêm action **`Response`** ở cuối flow (sau bước `Post card`) — tuy nhiên cách này chỉ hợp khi chấp nhận tăng thời gian chờ HTTP và cấu hình timeout/retry cẩn thận để tránh gửi lặp.
+        readmeRelated:
+          anchorList: []

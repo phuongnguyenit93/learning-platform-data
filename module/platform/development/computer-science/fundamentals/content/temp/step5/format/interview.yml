@@ -1,0 +1,1284 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tư duy tính toán và đặc tả bài toán"
+    questions:
+      - index: 0
+        question: "Khi gặp một bài toán chưa quen thuộc, bạn phân rã vấn đề thành những phần nhỏ có thể kiểm chứng như thế nào?"
+        knowledge: "Kỹ năng phân rã bài toán (problem decomposition): chia nhỏ yêu cầu lớn thành các bài toán con độc lập hoặc tuần tự, xác định ranh giới giao tiếp giữa các phần và thiết lập tiêu chí kiểm chứng riêng cho từng phần."
+        answer: |
+          Khi gặp một bài toán chưa quen thuộc, tôi áp dụng **phân rã bài toán (problem decomposition)** bằng cách tách bài toán lớn thành các **bài toán con độc lập hoặc tuần tự theo luồng dữ liệu**, định nghĩa ranh giới đầu vào/đầu ra cho từng phần và đặt tiêu chí kiểm chứng riêng trước khi ghép nối.
+
+          **Quy trình 4 bước phân rã có thể kiểm chứng:**
+          1. **Xác định luồng biến đổi chính (Pipeline):** Dữ liệu đi từ trạng thái đầu vào nào qua các chặng trung gian nào tới kết quả cuối?
+          2. **Cắt tại các ranh giới tự nhiên:** Tách phần *đọc/chuẩn hóa dữ liệu*, phần *xử lý thuật toán lõi*, và phần *định dạng/lưu kết quả* thành các hàm thuần túy độc lập.
+          3. **Định nghĩa hợp đồng giao tiếp (Contract):** Mỗi hàm con chỉ nhận đúng dữ liệu nó cần và trả về cấu trúc tường minh (tránh biến toàn cục ẩn).
+          4. **Kiểm chứng từng mảnh từ dưới lên (Bottom-up):** Viết test cho từng bài toán con với trường hợp cơ sở và biên trước khi chạy kiểm thử tích hợp toàn luồng.
+
+          **Ví dụ minh họa (Bài toán đếm top-K từ khóa nóng từ log thô):**
+          ```text
+          [1. Parse dòng log -> (time, keyword)] -> [2. Lọc theo cửa sổ thời gian] -> [3. Đếm tần suất HashMap] -> [4. Chọn Top-K bằng Min-Heap]
+          ```
+          Tách như vậy giúp ta kiểm chứng riêng bước 4 (Top-K trên map mẫu `{"a":5, "b":2}`) mà không cần đọc file log thật.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Đừng cắt quá vụn** thành hàng chục hàm chỉ 1–2 dòng phụ thuộc chằng chịt vào nhau (làm tăng coupling), và **đừng bắt đầu code** trước khi trả lời được câu hỏi: *"Nếu tách thành 3 phần, đầu ra của phần 1 và phần 2 trông như thế nào?"*
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn vận dụng trừu tượng hóa để giữ lại đặc điểm cốt lõi của dữ liệu và loại bỏ chi tiết không cần thiết ra sao?"
+        knowledge: "Nguyên lý trừu tượng hóa (abstraction): tách biệt giao diện hành vi (what) khỏi chi tiết cài đặt cụ thể (how), chỉ giữ lại các thuộc tính và phép toán cốt lõi phục vụ mục tiêu bài toán."
+        answer: |
+          **Trừu tượng hóa (abstraction)** giúp kiểm soát độ phức tạp bằng cách tách biệt **giao diện hành vi (*what* — làm được gì)** khỏi **chi tiết cài đặt (*how* — lưu trữ và tính toán ra sao)**, đồng thời chỉ mô hình hóa những thuộc tính cần thiết cho bài toán hiện tại và loại bỏ mọi nhiễu phụ.
+
+          **Hai chiều của Trừu tượng hóa trong Khoa học Máy tính:**
+          - **Trừu tượng hóa dữ liệu (Data Abstraction):** Chỉ giữ thông tin phục vụ bài toán. Ví dụ mô hình hóa mạng giao thông tìm đường ngắn nhất chỉ cần `(nút giao, đoạn đường, trọng số thời gian)`, loại bỏ màu sơn vỉa hè hay biển quảng cáo.
+          - **Trừu tượng hóa thủ tục / giao diện (Procedural / Interface Abstraction):** Định nghĩa Kiểu dữ liệu trừu tượng (ADT) như `PriorityQueue` (`push`, `popMin`) hay `KVStore` (`get`, `put`) để tầng nghiệp vụ không phụ thuộc vào việc bên dưới dùng Binary Heap, Red-Black Tree hay Hash Table.
+
+          **Ví dụ minh họa (Tách giao diện khỏi cài đặt):**
+          ```java
+          interface RateLimiter { boolean allow(String clientId); } // Tầng nghiệp vụ chỉ biết "what"
+          // Sau này đổi từ TokenBucket sang SlidingWindow mà không phải sửa bất kỳ controller nào!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Leaky Abstraction (Trừu tượng bị rò rỉ):** Đừng quên giới hạn hiệu năng của lớp cài đặt bên dưới — ví dụ `List.contains()` và `Set.contains()` đều có giao diện `boolean contains(x)` giống nhau, nhưng độ phức tạp lại là `O(n)` vs `O(1)`! Trừu tượng giúp ẩn *cách viết*, không được làm mù mờ *độ phức tạp*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện những mẫu lặp lại trong nhiều bài toán để tái sử dụng một phương pháp giải quyết như thế nào?"
+        knowledge: "Kỹ năng nhận diện mẫu (pattern recognition): đối chiếu cấu trúc dữ liệu, mối quan hệ biến đổi và ràng buộc của bài toán mới với các khuôn mẫu thuật toán quen thuộc để tổng quát hóa và tái sử dụng."
+        answer: |
+          Để nhận diện mẫu (**pattern recognition**) và tái sử dụng phương pháp giải cho bài toán mới, tôi **tước bỏ ngữ cảnh câu chữ bề mặt** để nhìn vào cấu trúc dữ liệu, quan hệ ràng buộc và mục tiêu tối ưu, sau đó đối chiếu với các khuôn mẫu thuật toán chuẩn (như hai con trỏ, cửa sổ trượt, đồ thị đường đi ngắn nhất, quy hoạch động).
+
+          **Bảng ánh xạ nhanh từ dấu hiệu bài toán sang khuôn mẫu:**
+
+          | Dấu hiệu trong bài toán mới | Khuôn mẫu thuật toán (Pattern) |
+          | :--- | :--- |
+          | Tìm đoạn liên tiếp dài nhất/ngắn nhất thỏa điều kiện đơn điệu | **Sliding Window** / Hai con trỏ (`O(n)`) |
+          | Thực thể liên kết nhiều-nhiều, lan truyền, tìm khoảng cách ít bước nhất | **Đồ thị (BFS / DFS / Shortest Path)** |
+          | Thứ tự phụ thuộc có điều kiện tiên quyết giữa các công việc | **Topological Sort (DAG)** |
+          | Cần tối ưu hóa tổng/cực trị qua nhiều bước có lựa chọn chồng chéo | **Quy hoạch động (DP)** hoặc **Tham lam** |
+          | Hợp nhất khoảng thời gian trùng, kiểm tra lịch phòng họp | **Interval Sorting + Sweep Line / Heap** |
+
+          **Ví dụ minh họa:**
+          Bài toán *"Tìm số phòng họp tối thiểu cho danh sách cuộc họp `[start, end]`"* và bài toán *"Tìm số máy chủ tối thiểu để chạy các job `[start, end]`"* thực chất là **cùng một mẫu Interval Overlap** — sắp xếp theo `start` rồi dùng Min-Heap lưu `end` của nhóm đang chạy.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Bẫy phổ biến là **áp dụng máy móc một mẫu quen thuộc mà bỏ qua một ràng buộc khác biệt nhỏ** (ví dụ thấy "đoạn con có tổng bằng K" dùng Sliding Window nhưng mảng lại chứa **số âm** -> tính đơn điệu mất hiệu lực, phải đổi sang **Prefix Sum + HashMap**!).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn chuyển một yêu cầu diễn đạt bằng ngôn ngữ tự nhiên thành đầu vào, đầu ra và các ràng buộc có thể kiểm thử ra sao?"
+        knowledge: "Phương pháp hình thức hóa yêu cầu: xác định kiểu và miền giá trị của đầu vào/đầu ra, điều kiện biên, các bất biến dữ liệu và tiêu chí chấp nhận có thể kiểm thử tự động."
+        answer: |
+          Để chuyển một yêu cầu văn xuôi thành đặc tả kỹ thuật kiểm thử được, tôi hình thức hóa qua 4 yếu tố: **Kiểu và miền giá trị đầu vào/đầu ra**, **các điều kiện biên**, **các bất biến/ràng buộc toàn vẹn** và **chính sách xử lý lỗi** khi đầu vào vi phạm giả định.
+
+          **Quy trình 4 bước hình thức hóa yêu cầu:**
+          1. **Làm rõ Input Domain & Output Codomain:** Kiểu số nguyên/thực/chuỗi? Miền giá trị (`n ≥ 0`, số tiền không âm, chữ hoa/thường)? Thứ tự đầu ra có bắt buộc không?
+          2. **Liệt kê Boundary Cases (Trường hợp biên):** Tập rỗng, 1 phần tử, phần tử trùng lặp, giá trị `0`/âm, `Integer.MAX_VALUE`, ký tự Unicode/khoảng trắng.
+          3. **Phát biểu Preconditions / Postconditions / Invariants:** Ví dụ chuyển tiền phải bảo toàn tổng số dư và `balance >= 0`.
+          4. **Chuyển thành bộ Test Case & Assertion cụ thể:** Mỗi ràng buộc tương ứng ít nhất 1 ca dương và 1 ca âm/biên.
+
+          **Ví dụ minh họa:**
+          Yêu cầu văn xuôi: *"Tính giảm giá cho đơn hàng, đơn trên 500k giảm 10%."*
+          Hình thức hóa:
+          - Input: `total >= 0` (VND nguyên), ngưỡng `> 500_000` (tức `500_000` **chưa** giảm, `500_001` mới giảm!).
+          - Làm tròn: `floor` hay `round` về đơn vị đồng; Input âm ném `IllegalArgumentException`.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Ngôn ngữ tự nhiên hay mơ hồ ở ranh giới **`>` vs `>=`**, **tập rỗng**, **giá trị trùng** và **lỗi làm tròn**. Trong phỏng vấn, việc chủ động hỏi lại để chốt các biên này trước khi code là điểm cộng rất lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phân biệt ví dụ minh họa với đặc tả đầy đủ khi xác định tính đúng đắn của một chương trình như thế nào?"
+        knowledge: "Sự khác biệt giữa kiểm thử theo ví dụ (chỉ chứng minh đúng trên một vài trường hợp) và đặc tả đầy đủ (mô tả quan hệ đầu vào–đầu ra và điều kiện đúng cho mọi đầu vào hợp lệ, bao gồm cả trường hợp biên)."
+        answer: |
+          **Ví dụ minh họa** chỉ cho thấy chương trình cho ra kết quả khớp trên *một vài đầu vào cụ thể*, còn **đặc tả đầy đủ (formal/complete specification)** định nghĩa **quan hệ đúng đắn cho toàn bộ miền đầu vào hợp lệ** (bao gồm mọi trường hợp biên, bất biến và phản ứng với đầu vào sai).
+
+          **So sánh Kiểm thử theo Ví dụ và Đặc tả Đầy đủ:**
+
+          | Tiêu chí | Ví dụ minh họa (Example-based) | Đặc tả đầy đủ (Full Specification) |
+          | :--- | :--- | :--- |
+          | **Phạm vi bao phủ** | Hữu hạn vài trường hợp cụ thể (`sort([3,1,2]) -> [1,2,3]`) | Mọi `input` hợp lệ (`∀n ≥ 0`, mọi phân bố & phần tử trùng) |
+          | **Khả năng phát hiện bug** | Dễ lọt lỗi nếu ví dụ thuận lợi (như quên biên rỗng, trùng) | Khóa chặt mọi hậu điều kiện & bất biến |
+          | **Vai trò trong thực tế** | Giúp minh họa nhanh ý tưởng & làm unit test cơ bản | Làm chuẩn đối chiếu cho chứng minh toán học, property-based testing và oracle |
+
+          **Ví dụ minh họa (Hàm `sort(A)`):**
+          - *Ví dụ:* `sort([3, 1, 2]) == [1, 2, 3]`. (Một hàm trả về cố định `[1, 2, 3]` hoặc làm mất phần tử trùng vẫn pass ví dụ này!)
+          - *Đặc tả đầy đủ của `sort(A)`:* Đầu ra `B` phải thỏa đồng thời 2 điều kiện: (1) `∀i ∈ [0, n-2]: B[i] ≤ B[i+1]` (tính có thứ tự), và (2) `B` là một **hoán vị** (cùng multiset phần tử) của `A`.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi viết hàm kiểm tra tính đúng đắn (hay phỏng vấn yêu cầu tự viết test), đừng chỉ kiểm tra *1 tính chất đơn lẻ* (như `B` đã tăng dần) mà quên điều kiện bảo toàn tập phần tử ban đầu (`B` là hoán vị của `A`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Biểu diễn thông tin và dữ liệu số hóa"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao máy tính biểu diễn thông tin bằng bit và cách nhiều bit tạo thành các giá trị có ý nghĩa ra sao?"
+        knowledge: "Hệ nhị phân và lý do phần cứng dùng hai trạng thái điện áp ổn định (bit 0/1), cùng cách ghép chuỗi bit theo vị trí trọng số và quy ước giải nghĩa (kiểu dữ liệu) để biểu diễn số, ký tự hay lệnh."
+        answer: |
+          Máy tính biểu diễn mọi thông tin bằng **bit (`0` và `1`)** vì phần cứng bán dẫn hoạt động ổn định, chống nhiễu và rẻ nhất khi phân biệt **hai mức điện áp rời rạc** (thấp/cao). Để tạo giá trị có ý nghĩa, nhiều bit được ghép thành chuỗi theo **trọng số vị trí (lũy thừa của 2)** và được **giải nghĩa theo kiểu dữ liệu (type/encoding)** quy ước.
+
+          **Cơ chế từ bit vật lý đến giá trị logic:**
+          - **Tại sao là 2 trạng thái (nhị phân):** So với hệ 10 mức điện áp dễ bị trôi và nhầm lẫn do nhiễu nhiệt/sụt áp, 2 mức (`0` = ngắt/áp thấp, `1` = dẫn/áp cao) có biên độ an toàn lớn, dễ thiết kế cổng logic (AND, OR, NOT) bằng transistor.
+          - **Cùng một chuỗi bit, khác kiểu dữ liệu -> khác hoàn toàn ý nghĩa:** Ví dụ 8 bit `01000001`: nếu giải nghĩa là số nguyên không dấu = **`65`**, theo bảng ASCII = ký tự **`'A'`**, hay trong một tập lệnh CPU có thể là một **opcode**.
+
+          **Ví dụ minh họa:**
+          ```text
+          Chuỗi 8 bit: 0 1 0 0 0 0 0 1
+          Trọng số:   128 64 32 16 8 4 2 1  => 64 + 1 = 65 (số nguyên) hoặc 'A' (ASCII)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Một chuỗi bit lưu trong RAM/đĩa **không tự mang theo nhãn kiểu dữ liệu** (ngoại trừ trong ngôn ngữ có metadata/header đối tượng). Nếu đọc nhầm **byte order (Endianness: Big-Endian vs Little-Endian)** hoặc nhầm signed/unsigned trên cùng dãy bit đó, chương trình sẽ ra dữ liệu hoàn toàn sai lệch.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chuyển đổi một số nguyên giữa biểu diễn thập phân, nhị phân và thập lục phân để kiểm tra dữ liệu như thế nào?"
+        knowledge: "Quy tắc chuyển đổi cơ số (2, 10, 16) theo lũy thừa vị trí và nhóm 4 bit cho mỗi chữ số thập lục phân để đọc nhanh dump bộ nhớ, mặt nạ bit (bitmask) và mã lỗi."
+        answer: |
+          Để chuyển đổi giữa **thập phân (cơ số 10)**, **nhị phân (cơ số 2)** và **thập lục phân (cơ số 16)**, ta dùng công thức **tổng lũy thừa vị trí** giữa hệ 10 và hệ 2/16, và dùng quy tắc **nhóm đúng 4 bit liên tiếp = 1 chữ số Hex** để đọc/đổi tức thì giữa nhị phân và thập lục phân.
+
+          **Quy tắc chuyển đổi nhanh:**
+          - **Nhị phân <-> Thập lục phân (nhóm 4 bit từ phải sang trái):** Vì `16 = 2^4`, mỗi ký tự Hex (`0..9, A..F`) tương ứng chính xác 4 bit (`0000`..`1111`). Đây là lý do kỹ sư dùng Hex để đọc memory dump, địa chỉ RAM, màu RGB hay bitmask thay cho chuỗi `0/1` dài dằng dặc.
+          - **Thập phân -> Nhị phân / Hex:** Chia liên tiếp cho 2 (hoặc 16) lấy phần dư từ dưới lên, hoặc trừ dần các lũy thừa của 2 (`128, 64, 32, 16, 8, 4, 2, 1`).
+
+          **Ví dụ minh họa (Đổi số `213` và đọc bitmask `0xD5`):**
+          ```text
+          213 = 128 + 64 + 16 + 4 + 1 = 1101 0101 (nhị phân 8 bit)
+          Nhóm 4 bit: [1101] = 8+4+1 = 13 -> 'D' | [0101] = 4+1 = 5 -> '5'  =>  0xD5!
+          Kiểm tra ngược từ Hex: 0xD5 = 13 * 16 + 5 = 208 + 5 = 213.
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi kiểm tra **bitmask phân quyền** (ví dụ `READ = 0x01`, `WRITE = 0x02`, `EXEC = 0x04`, `ADMIN = 0x08`), nhìn thấy quyền `0x0D` (`1101` nhị phân) là biết ngay có `ADMIN(8) + EXEC(4) + READ(1)` mà không cần đổi ra số thập phân `13`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn giải thích cách biểu diễn số nguyên có dấu bằng bù hai và những giới hạn của kích thước từ máy ra sao?"
+        knowledge: "Cơ chế biểu diễn số nguyên có dấu theo bù hai (two's complement: bit dấu, phép đảo bit cộng 1, tính thống nhất của số 0 và phép cộng) cùng miền giá trị hữu hạn [-2^(w-1), 2^(w-1) - 1] theo độ rộng từ máy w."
+        answer: |
+          **Bù hai (Two's Complement)** là chuẩn biểu diễn số nguyên có dấu độ rộng `w` bit, trong đó bit cao nhất (MSB) mang trọng số **`-2^(w-1)`** thay vì `+2^(w-1)`. Cơ chế này cho phép **chỉ có một số `0` duy nhất** và **mạch cộng phần cứng dùng chung một thuật toán** cho cả số âm lẫn số dương, với miền giá trị bất đối xứng **`[-2^(w-1), 2^(w-1) - 1]`**.
+
+          **Cơ chế hoạt động của Bù hai:**
+          - **Tính số đối (`-x`):** Đảo toàn bộ bit (`~x`) rồi cộng `1` (`~x + 1`).
+          - **Ưu điểm phần cứng:** Không có hai số `+0` và `-0` như biểu diễn dấu-độ lớn; phép `5 + (-3)` chạy đúng bằng mạch cộng nhị phân thường (`0101 + 1101 = (1)0010` -> bỏ bit nhớ tràn = `2`).
+          - **Giới hạn miền giá trị (`w` bit):** Ví dụ `w = 8` (`byte` trong Java): `[-128, +127]`; `w = 32` (`int`): `[-2,147,483,648, +2,147,483,647]`.
+
+          **Ví dụ minh họa (`w = 4` bit, miền `[-8, +7]`):**
+          ```text
+          +5 = 0101
+          Đảo bit (~5) = 1010, cộng 1 => -5 = 1011 (tính trọng số: -8 + 0 + 2 + 1 = -5)
+          Số nhỏ nhất: 1000 = -8 (không có +8 trong 4 bit!)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển `Math.abs(Integer.MIN_VALUE)`:** Vì miền âm có thêm 1 giá trị `-2^(w-1)` không có số đối dương tương ứng, nên `~Integer.MIN_VALUE + 1` quay vòng lại **chính `Integer.MIN_VALUE` (vẫn là số âm!)**. Dùng `Math.abs(hashCode)` để tính chỉ số mảng là bug cực hay gặp (phải dùng `Math.floorMod` hoặc `hash & 0x7fffffff`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi phép tính số nguyên vượt quá miền biểu diễn, bạn nhận biết và xử lý nguy cơ overflow như thế nào?"
+        knowledge: "Hiện tượng tràn số nguyên (integer overflow / wrap-around) khi kết quả vượt ngưỡng kiểu dữ liệu: cách nhận diện dấu hiệu (tràn có dấu/không dấu), kiểm tra cận trước khi tính và nâng độ rộng kiểu hoặc dùng số lớn."
+        answer: |
+          **Tràn số nguyên (Integer Overflow)** xảy ra khi kết quả phép tính vượt quá cận trên/dưới của độ rộng bit `w`; trong nhiều ngôn ngữ (như Java `int`/`long` hay C unsigned), kết quả bị **cuộn vòng (wrap-around)** âm thầm (ví dụ `MAX_VALUE + 1` biến thành `MIN_VALUE`), dẫn tới lỗi tính toán tài chính, phân bổ bộ nhớ hoặc vòng lặp.
+
+          **Cách nhận biết và phòng tránh Overflow:**
+          1. **Kiểm tra cận trước khi tính (Pre-check) hoặc dùng Exact Math API:** Trong Java dùng `Math.addExact(a, b)`, `Math.multiplyExact(a, b)` (tự động ném `ArithmeticException` khi tràn thay vì cuộn vòng âm thầm).
+          2. **Tránh công thức trung gian dễ tràn:** Kinh điển nhất là tính trung điểm Binary Search: `(low + high) / 2` bị tràn khi `low + high > Integer.MAX_VALUE`; phải đổi sang `low + (high - low) / 2` hoặc `(low + high) >>> 1`.
+          3. **Nâng độ rộng kiểu hoặc dùng Arbitrary-Precision:** Nâng `int` -> `long` cho phép nhân trung gian, hoặc dùng `BigInteger` / `BigDecimal` khi giá trị không có trần cố định.
+
+          **Ví dụ minh họa (Tràn trong Binary Search & `addExact`):**
+          ```java
+          int low = 1_500_000_000, high = 2_000_000_000;
+          int badMid = (low + high) / 2;          // Tràn thành số ÂM (-397_483_648) -> IndexOutOfBounds!
+          int safeMid = low + (high - low) / 2;   // Đúng = 1_750_000_000
+          // Hoặc bắt lỗi tràn tức thì: Math.addExact(low, high); // Ném ArithmeticException
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong **C/C++**, tràn số nguyên **có dấu (signed integer overflow)** thậm chí là **Undefined Behavior (UB)** — trình biên dịch có quyền tối ưu xóa bỏ cả lệnh kiểm tra `if (a + 1 < a)`! Trong Java thì hành vi cuộn vòng là tất định theo chuẩn bù hai, nhưng vẫn âm thầm sai logic nếu không dùng `*Exact`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích vì sao phép tính dấu phẩy động có thể sinh sai số và lựa chọn cách so sánh kết quả như thế nào?"
+        knowledge: "Chuẩn dấu phẩy động IEEE 754 (dấu, phần mũ, phần định trị hữu hạn): nguyên nhân sai số làm tròn khi biểu diễn số thập phân như 0.1, tính không kết hợp của phép cộng và kỹ thuật so sánh bằng ngưỡng sai số epsilon tương đối/tuyệt đối."
+        answer: |
+          Số dấu phẩy động (**IEEE 754** `float`/`double`) lưu giá trị theo dạng nhị phân `(-1)^sign × mantissa × 2^exponent` với **số bit phần định trị hữu hạn** (53 bit cho `double`), nên nhiều số thập phân đơn giản như `0.1` trở thành **nhị phân tuần hoàn vô hạn** và phải làm tròn, gây sai số tích lũy và làm phép cộng **mất tính kết hợp**.
+
+          **Nguyên nhân sai số và cách so sánh đúng:**
+          - **Lỗi biểu diễn thập phân:** `0.1` trong hệ 10 bằng `0.0001100110011...₂` trong hệ 2 (giống `1/3 = 0.333...` trong hệ 10), nên `0.1 + 0.2 = 0.30000000000000004 != 0.3`.
+          - **Mất tính kết hợp & Catastrophic Cancellation:** Cộng số rất nhỏ với số rất lớn làm mất các bit thấp; trừ hai số gần bằng nhau làm phóng đại sai số tương đối.
+          - **Cách xử lý & so sánh đúng:**
+            - Với **tiền tệ / tài chính**: tuyệt đối không dùng `double`/`float`; dùng **`BigDecimal`** hoặc **số nguyên theo đơn vị nhỏ nhất** (cents/đồng).
+            - Với **tính toán khoa học / hình học**: không dùng `a == b`; so sánh bằng ngưỡng sai số **`|a - b| <= eps`** (kết hợp `absEps` gần 0 và `relEps * max(|a|, |b|)` cho số lớn).
+
+          **Ví dụ minh họa:**
+          ```java
+          double sum = 0.1 + 0.2; // 0.30000000000000004
+          boolean equalNaive = (sum == 0.3); // false!
+          boolean equalSafe = Math.abs(sum - 0.3) <= 1e-9 * Math.max(1.0, Math.max(Math.abs(sum), 0.3)); // true
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Cẩn thận giá trị đặc biệt của IEEE 754: **`NaN != NaN`** (dùng `Double.isNaN(x)` để kiểm tra), có cả `+0.0` và `-0.0` (`+0.0 == -0.0` là `true`, nhưng `1.0 / +0.0 = +Infinity` còn `1.0 / -0.0 = -Infinity`!).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt ký tự, điểm mã Unicode và byte được mã hóa UTF-8 khi xử lý văn bản nhiều ngôn ngữ ra sao?"
+        knowledge: "Phân biệt thực thể ký tự hiển thị (grapheme cluster), điểm mã Unicode (code point) và chuỗi byte mã hóa độ dài biến đổi UTF-8 (1–4 byte, tương thích ngược ASCII) để tránh lỗi cắt chuỗi hay đếm độ dài sai."
+        answer: |
+          Khi xử lý văn bản đa ngôn ngữ, cần phân biệt 3 tầng: **Grapheme cluster** (ký tự hiển thị mà người dùng nhìn thấy), **Unicode Code Point** (mã số định danh chuẩn hóa từ `U+0000` đến `U+10FFFF`) và **UTF-8 bytes** (chuỗi 1–4 byte mã hóa độ dài biến đổi trên mạng/đĩa).
+
+          **Bảng phân biệt 3 khái niệm (qua ví dụ chữ Việt & Emoji):**
+
+          | Thực thể | Định nghĩa | Ví dụ `'A'` | Ví dụ `'ệ'` (dựng sẵn `U+1EC7`) | Ví dụ emoji `'👨‍👩‍👧'` |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Grapheme Cluster** | 1 đơn vị ký tự người dùng cảm nhận trên màn hình | `1` ký tự | `1` ký tự | `1` biểu tượng gia đình |
+          | **Unicode Code Point** | Số nguyên mã hóa trong bảng Unicode | `1` (`U+0041`) | `1` (`U+1EC7`) — hoặc **`2`** nếu dạng NFD (`ê` + dấu nặng) | **`5`** code points (3 người + 2 ký tự nối ZWJ) |
+          | **UTF-8 Bytes** | Dãy byte truyền/lưu (1 byte ASCII, 2–4 byte ngoài ASCII) | **`1` byte** (`0x41`) | **`3` bytes** (`0xE1 0xBB 0x87`) | **`18` bytes** |
+
+          **Ví dụ minh họa (Lỗi đếm độ dài và cắt chuỗi trong Java):**
+          ```java
+          String s = "😀"; // 1 grapheme, 1 code point (U+1F600), nhưng nằm ngoài BMP (> U+FFFF)!
+          int utf16Units = s.length();                  // 2 (UTF-16 surrogate pair!)
+          int codePoints = s.codePointCount(0, s.length()); // 1
+          int utf8Bytes = s.getBytes(StandardCharsets.UTF_8).length; // 4 bytes
+          ```
+          Nếu cắt chuỗi theo `s.substring(0, 1)` trên `"😀"`, bạn sẽ cắt đôi surrogate pair tạo ra ký tự lỗi (unpaired surrogate)!
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Hai lỗi thực tế rất hay gặp:** (1) Đặt giới hạn cột DB `VARCHAR(10)` theo **byte** (MySQL/C cũ) khiến từ tiếng Việt có dấu 10 chữ bị cắt đứt giữa chừng chuỗi UTF-8 gây lỗi giải mã; (2) So sánh hai chuỗi tiếng Việt giống hệt nhau trên màn hình (`"tiếng"` dạng NFC vs NFD) trả về `false` nếu chưa chuẩn hóa `Normalizer.Form.NFC`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Logic, mệnh đề và mô hình trạng thái"
+    questions:
+      - index: 0
+        question: "Bạn áp dụng các phép toán logic AND, OR, NOT và XOR để mô tả điều kiện trong chương trình như thế nào?"
+        knowledge: "Bảng chân trị và ngữ nghĩa của các phép toán logic AND, OR, NOT, XOR (bao gồm short-circuit evaluation trong biểu thức điều kiện và phép thao tác bit khi cần xử lý cờ trạng thái)."
+        answer: |
+          Các phép toán **`AND` (`&&`)**, **`OR` (`||`)**, **`NOT` (`!`)** và **`XOR` (`^`)** tạo nên nền tảng biểu diễn điều kiện rẽ nhánh và thao tác cờ bit trong chương trình; trong biểu thức điều kiện, `&&` và `||` còn tận dụng **short-circuit evaluation** để tránh lỗi null hoặc tính toán thừa.
+
+          **Bảng chân trị & Ứng dụng trong lập trình:**
+
+          | `A` | `B` | `A && B` | `A \|\| B` | `!A` | `A ^ B` (XOR) |
+          | :---: | :---: | :---: | :---: | :---: | :---: |
+          | `F` | `F` | `F` | `F` | `T` | `F` |
+          | `F` | `T` | `F` | `T` | `T` | **`T`** |
+          | `T` | `F` | `F` | `T` | `F` | **`T`** |
+          | `T` | `T` | `T` | `T` | `F` | **`F`** |
+
+          - **`XOR` (`^`):** Đúng khi hai vế **khác nhau** (dùng để kiểm tra loại trừ lẫn nhau: *chọn đúng 1 trong 2 phương thức*, tìm phần tử xuất hiện lẻ lần `x ^ x = 0`, hoặc bật/tắt bit cờ `flags ^= MASK`).
+          - **Short-circuit (`&&`, `||`):** Nếu vế trái của `&&` là `false` hoặc vế trái của `||` là `true`, vế phải **không được thực thi**.
+
+          **Ví dụ minh họa (Short-circuit & XOR loại trừ):**
+          ```java
+          // Short-circuit: bảo vệ null trước khi gọi method
+          if (user != null && user.isActive()) { ... }
+          // XOR: chỉ hợp lệ khi dùng đúng 1 trong 2 (coupon hoặc voucher nội bộ, không dùng đồng thời)
+          boolean validDiscount = useCoupon ^ useStaffVoucher;
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhầm lẫn giữa toán tử logic short-circuit (`&&`, `||`) và toán tử bitwise/eager (`&`, `|`) trên `boolean`: viết `user != null & user.isActive()` sẽ **vẫn chạy vế phải và ném `NullPointerException`** khi `user == null`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng bảng chân trị để kiểm chứng hai biểu thức logic tương đương trong mọi trường hợp ra sao?"
+        knowledge: "Phương pháp lập bảng chân trị liệt kê đầy đủ 2^n tổ hợp giá trị chân lý của các biến mệnh đề để kiểm chứng tính tương đương logic (tautology của phép tương đương hai chiều) ở mọi kịch bản."
+        answer: |
+          Để chứng minh hai biểu thức logic `E1` và `E2` **tương đương trong mọi trường hợp** (`E1 ≡ E2`), ta lập **bảng chân trị đầy đủ `2^n` dòng** ứng với mọi tổ hợp chân lý của `n` biến mệnh đề và kiểm tra xem cột kết quả của `E1` và `E2` có **trùng khớp trên 100% các dòng** hay không (tức `E1 ↔ E2` là hằng đúng — tautology).
+
+          **Quy trình 3 bước kiểm chứng bằng bảng chân trị:**
+          1. Liệt kê tất cả `n` biến độc lập xuất hiện trong `E1` và `E2`, sinh đủ `2^n` tổ hợp từ `(F, ..., F)` đến `(T, ..., T)`.
+          2. Tính giá trị từng biểu thức con trung gian rồi đến giá trị cuối của `E1` và `E2` ở mỗi dòng.
+          3. Đối chiếu hai cột: nếu khớp toàn bộ `2^n` dòng -> tương đương logic; chỉ cần lệch ở **1 dòng duy nhất** -> dòng đó chính là **phản ví dụ** bác bỏ sự tương đương.
+
+          **Ví dụ minh họa (Kiểm chứng `P -> Q ≡ !P || Q`):**
+
+          | `P` | `Q` | `P -> Q` | `!P` | `!P \|\| Q` | Khớp? |
+          | :---: | :---: | :---: | :---: | :---: | :---: |
+          | `T` | `T` | `T` | `F` | `T` | Có |
+          | `T` | `F` | `F` | `F` | `F` | Có |
+          | `F` | `T` | `T` | `T` | `T` | Có |
+          | `F` | `F` | `T` | `T` | `T` | Có |
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Bảng chân trị là phương pháp hoàn hảo khi số biến `n` nhỏ (`n <= 6..10`); khi `n` lớn (`2^n` bùng nổ hàm mũ), trong thực tế người ta chuyển biểu thức sang dạng chuẩn tắc (CNF) hoặc dùng **SAT/SMT solver** để tìm phản ví dụ nhanh hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn vận dụng các định luật De Morgan để đơn giản hóa điều kiện phức tạp và tránh làm thay đổi ý nghĩa như thế nào?"
+        knowledge: "Hai định luật De Morgan (!(A && B) == !A || !B và !(A || B) == !A && !B) để phủ định hoặc rút gọn biểu thức điều kiện lồng nhau mà vẫn bảo toàn tập nghiệm chân lý ban đầu."
+        answer: |
+          Hai **định luật De Morgan** (`!(A && B) ≡ !A || !B` và `!(A || B) ≡ !A && !B`) cho phép đẩy phép phủ định vào trong ngoặc hoặc gom phủ định ra ngoài để **đơn giản hóa điều kiện lồng nhau** mà vẫn giữ nguyên 100% tập nghiệm chân lý ban đầu.
+
+          **Hai quy tắc chuyển đổi cốt lõi:**
+          - **Phủ định phép Hội:** `!(A && B)` -> đổi `&&` thành `||` và phủ định từng vế -> `!A || !B`.
+          - **Phủ định phép Tuyển:** `!(A || B)` -> đổi `||` thành `&&` và phủ định từng vế -> `!A && !B`.
+          - **Ứng dụng thực tế:** Rất hữu ích khi viết **guard clause (return sớm)** cho điều kiện đầu vào hoặc đảo điều kiện `while` sang `do-while`/điều kiện dừng.
+
+          **Ví dụ minh họa (Viết Guard Clause bằng De Morgan):**
+          ```java
+          // Điều kiện tiếp tục xử lý: phải đã đăng nhập VÀ (là Admin HOẶC là chủ sở hữu)
+          if (loggedIn && (isAdmin || isOwner)) { process(); }
+
+          // Đảo ngược thành Guard Clause để return sớm theo De Morgan:
+          // !(loggedIn && (isAdmin || isOwner)) == !loggedIn || !(isAdmin || isOwner) == !loggedIn || (!isAdmin && !isOwner)
+          if (!loggedIn || (!isAdmin && !isOwner)) {
+              return;
+          }
+          process();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Bẫy phổ biến nhất là **quên đảo liên từ (`&&` <-> `||`)** khi bỏ dấu `!` ngoài ngoặc (ví dụ viết `!(a > 0 && b > 0)` thành `a <= 0 && b <= 0` thay vì `a <= 0 || b <= 0`). Hãy luôn đọc thành lời: *"Không đúng là cả hai đều dương"* nghĩa là *"ít nhất một trong hai không dương"*.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt mệnh đề kéo theo, điều kiện cần và điều kiện đủ khi mô tả quy tắc nghiệp vụ ra sao?"
+        knowledge: "Bản chất của mệnh đề kéo theo P -> Q (chỉ sai khi P đúng và Q sai), phân biệt điều kiện cần (Q là điều kiện cần của P) với điều kiện đủ (P là điều kiện đủ của Q) và mệnh đề đảo/phản đảo."
+        answer: |
+          Mệnh đề kéo theo **`P → Q`** (*nếu `P` thì `Q`*) chỉ sai duy nhất khi `P` đúng mà `Q` sai; trong đó **`P` là điều kiện đủ** để đảm bảo `Q` xảy ra, còn **`Q` là điều kiện cần** phải có nếu muốn `P` xảy ra.
+
+          **Phân biệt các khái niệm liên quan đến `P → Q`:**
+
+          | Khái niệm | Ký hiệu | Tương đương với `P → Q`? | Ý nghĩa nghiệp vụ (vd `VIP(P) → FreeShip(Q)`) |
+          | :--- | :--- | :--- | :--- |
+          | **Mệnh đề gốc** | `P → Q` | — | Nếu là VIP thì chắc chắn được FreeShip |
+          | **Phản đảo (Contrapositive)** | `¬Q → ¬P` | **Có (luôn tương đương)** | Nếu không được FreeShip thì chắc chắn không phải VIP |
+          | **Mệnh đề đảo (Converse)** | `Q → P` | **Không** | Ai được FreeShip đều là VIP? (Sai — có thể do dùng mã giảm giá!) |
+          | **Mệnh đề nghịch đảo (Inverse)** | `¬P → ¬Q` | **Không** | Không phải VIP thì mất FreeShip? (Sai — vẫn có thể FreeShip bằng mã!) |
+
+          **Ví dụ minh họa (Điều kiện cần vs Điều kiện đủ trong kiểm tra API):**
+          - `isAuthenticated` là **điều kiện cần** để thực hiện thanh toán (`CanPay → Authenticated`), nhưng **chưa đủ** (còn phải đủ số dư!).
+          - `isSuperAdmin` là **điều kiện đủ** để mở khóa báo cáo (`SuperAdmin → CanViewReport`), nhưng **không cần thiết** (vì `Auditor` cũng xem được).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong logic toán và lập trình, khi tiền đề `P` sai (`false`), mệnh đề `P → Q` tự động mang giá trị **`true`** (*vacuous truth*). Vì thế ở tập rỗng, mọi khẳng định dạng `∀x ∈ ∅: P(x) → Q(x)` đều là `true`!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sử dụng lượng từ mọi và tồn tại để phát biểu chính xác điều kiện đối với tập dữ liệu như thế nào?"
+        knowledge: "Ngữ nghĩa của lượng từ với mọi (universal quantifier) và tồn tại (existential quantifier), cùng quy tắc phủ định lượng từ khi chuyển điều kiện kiểm tra tập dữ liệu thành vòng lặp hoặc truy vấn."
+        answer: |
+          **Lượng từ với mọi (`∀x ∈ D: P(x)`)** yêu cầu toàn bộ phần tử trong miền `D` đều thỏa vị từ `P(x)` (tương ứng `allMatch` / `AND` nối tiếp), còn **lượng từ tồn tại (`∃x ∈ D: P(x)`)** chỉ đòi hỏi ít nhất một phần tử trong `D` thỏa `P(x)` (tương ứng `anyMatch` / `OR` nối tiếp).
+
+          **Quy tắc phủ định và chuyển sang code/truy vấn:**
+          - **`¬(∀x P(x)) ≡ ∃x ¬P(x)`:** Muốn kiểm tra *"mọi đơn hàng đều hợp lệ"* có sai không, chỉ cần tìm *"tồn tại ít nhất 1 đơn hàng không hợp lệ"* rồi dừng ngay (short-circuit).
+          - **`¬(∃x P(x)) ≡ ∀x ¬P(x)`:** Muốn kiểm tra *"không tồn tại lỗi nào"*, phải xác nhận *"mọi mục kiểm tra đều không có lỗi"*.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Kiểm tra "mọi item trong giỏ đều còn hàng": ∀item ∈ cart: item.stock() > 0
+          boolean allInStock = cart.stream().allMatch(item -> item.stock() > 0);
+          // Tương đương tìm phản ví dụ: !(∃item ∈ cart: item.stock() <= 0)
+          boolean noOutOfStock = cart.stream().noneMatch(item -> item.stock() <= 0);
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy tập rỗng (Empty Domain):** Với danh sách `cart = []`, `allMatch` trả về **`true`** (*vacuously true*) còn `anyMatch` trả về **`false`**. Trong nghiệp vụ thực tế (ví dụ "mọi chữ ký phê duyệt đều hợp lệ" trên một đơn hàng chưa có chữ ký nào!), luôn phải kiểm tra thêm `!list.isEmpty()` nếu không muốn danh sách rỗng lọt qua điều kiện `∀`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định tiền điều kiện, hậu điều kiện và bất biến cho một hàm thao tác trên dữ liệu ra sao?"
+        knowledge: "Khái niệm Design by Contract: tiền điều kiện (precondition người gọi phải đáp ứng), hậu điều kiện (postcondition hàm cam kết sau khi kết thúc) và bất biến (invariant tính chất luôn đúng trước và sau thao tác)."
+        answer: |
+          Theo phương pháp **Design by Contract**, **tiền điều kiện (precondition)** là điều kiện người gọi bắt buộc đáp ứng trước khi gọi hàm, **hậu điều kiện (postcondition)** là kết quả hàm cam kết bảo đảm khi trả về, còn **bất biến (invariant)** là tính chất toàn vẹn dữ liệu luôn đúng trước và sau mọi thao tác công khai.
+
+          **Phân định rạch ròi 3 khái niệm hợp đồng:**
+
+          | Thành phần | Trách nhiệm của ai? | Thời điểm phải đúng | Ví dụ với `withdraw(amount)` trên `BankAccount` |
+          | :--- | :--- | :--- | :--- |
+          | **Precondition** | Người gọi (Caller) | Ngay trước khi vào hàm | `amount > 0` và `amount <= balance` (hoặc hàm ném lỗi rõ nếu sai) |
+          | **Postcondition** | Hàm thực thi (Callee) | Ngay khi hàm trả về bình thường | `balance == oldBalance - amount` và trả về số dư mới |
+          | **Invariant** | Cả đối tượng / Hệ thống | Trước và sau **mọi** method công khai | `balance >= 0` (và `sum(allBalances) == totalSystemMoney`) |
+
+          **Ví dụ minh họa:**
+          ```java
+          public void withdraw(long amount) {
+              if (amount <= 0 || amount > this.balance) throw new IllegalArgumentException(); // Precondition
+              long oldBalance = this.balance;
+              this.balance -= amount;
+              assert this.balance == oldBalance - amount; // Postcondition
+              assert this.balance >= 0;                   // Class Invariant
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong **lập trình hướng đối tượng hoặc đa luồng**, invariant có thể **tạm thời bị phá vỡ ở giữa thân hàm** (ví dụ đang rút ở tài khoản A trước khi cộng sang tài khoản B), nhưng bắt buộc phải được khôi phục nguyên vẹn trước khi thoát hàm hoặc nhả khóa để không ai quan sát thấy trạng thái dở dang.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn mô hình hóa một quy trình nhiều trạng thái bằng trạng thái và phép chuyển để kiểm tra tính hợp lệ như thế nào?"
+        knowledge: "Mô hình máy trạng thái hữu hạn (FSM): xác định tập trạng thái rời rạc, trạng thái đầu/cuối, sự kiện kích hoạt và bảng chuyển trạng thái hợp lệ để phát hiện chuyển đổi trái phép hoặc trạng thái kẹt."
+        answer: |
+          Để kiểm soát một quy trình nhiều bước phức tạp (như vòng đời đơn hàng hoặc giao thức kết nối), ta mô hình hóa nó thành **Máy trạng thái hữu hạn (FSM)** gồm 5 thành phần: tập trạng thái rời rạc `S`, trạng thái khởi đầu `s₀`, tập trạng thái kết thúc `F`, tập sự kiện `Σ`, và bảng chuyển trạng thái `δ(state, event) -> nextState`.
+
+          **Lợi ích khi dùng Bảng chuyển trạng thái (State Transition Table):**
+          - **Chặn chuyển đổi trái phép:** Mọi cặp `(state, event)` không có trong bảng chuyển trạng thái đều bị từ chối ngay lập tức (ví dụ không thể `SHIP` đơn hàng đang `CANCELLED` hoặc `PAID` hai lần).
+          - **Phát hiện trạng thái kẹt (Dead-end) hoặc thiếu nhánh:** Nhìn vào ma trận `State × Event` lập tức thấy trạng thái nào chưa xử lý sự kiện `TIMEOUT` hay `CANCEL`, và kiểm tra tính đạt tới (reachability) từ `s₀` tới `F`.
+
+          **Ví dụ minh họa (FSM đơn hàng đơn giản bằng `Map` / `EnumMap`):**
+          ```java
+          enum State { NEW, PAID, SHIPPED, CANCELLED }
+          enum Event { PAY, SHIP, CANCEL }
+          // Bảng chuyển hợp lệ: (NEW, PAY)->PAID, (NEW, CANCEL)->CANCELLED, (PAID, SHIP)->SHIPPED, (PAID, CANCEL)->CANCELLED
+          State next(State cur, Event ev) {
+              return switch (cur) {
+                  case NEW -> ev == Event.PAY ? State.PAID : (ev == Event.CANCEL ? State.CANCELLED : invalid(cur, ev));
+                  case PAID -> ev == Event.SHIP ? State.SHIPPED : (ev == Event.CANCEL ? State.CANCELLED : invalid(cur, ev));
+                  case SHIPPED, CANCELLED -> invalid(cur, ev); // Trạng thái kết thúc (terminal states)
+              };
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Tránh biểu diễn trạng thái bằng **nhiều biến boolean rời rạc** (`isPaid`, `isShipped`, `isCancelled`): `3` biến boolean tạo ra `2³ = 8` tổ hợp trong khi chỉ có `4` trạng thái hợp lệ — sinh ra các trạng thái phi lý như `isPaid == true && isCancelled == true && isShipped == true`! Luôn gom về **một enum `State` duy nhất**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cấu trúc điều khiển, tính đúng đắn và độ phức tạp"
+    questions:
+      - index: 0
+        question: "Bạn quyết định khi nào dùng vòng lặp và khi nào dùng đệ quy để biểu diễn một thuật toán như thế nào?"
+        knowledge: "Tiêu chí lựa chọn giữa vòng lặp (tốn ít bộ nhớ khung gọi, tránh tràn stack, rõ ràng với duyệt tuần tự) và đệ quy (tự nhiên cho cấu trúc phân cấp/chia để trị như cây, đồ thị nhưng tốn không gian ngăn xếp)."
+        answer: |
+          Tôi chọn **vòng lặp** cho các bài toán duyệt tuyến tính, tích lũy tuần tự hoặc cần kiểm soát chặt bộ nhớ (vì tốn `O(1)` không gian ngăn xếp), và chọn **đệ quy** khi cấu trúc dữ liệu hoặc bài toán mang bản chất phân cấp/chia để trị (cây, đồ thị, quay lui) giúp mã nguồn rõ ràng, dễ chứng minh quy nạp — miễn là độ sâu đệ quy được chặn để không tràn stack.
+
+          **Bảng tiêu chí lựa chọn Vòng lặp vs Đệ quy:**
+
+          | Tiêu chí | Vòng lặp (Iteration) | Đệ quy (Recursion) |
+          | :--- | :--- | :--- |
+          | **Chi phí bộ nhớ phụ** | `O(1)` cho điều khiển lặp | `O(d)` stack frames (với `d` là độ sâu đệ quy) |
+          | **Rủi ro tràn ngăn xếp** | Không | **Có (`StackOverflowError`)** nếu `d` lớn (vd cây/list lệch dài 100.000 nút) |
+          | **Tính tự nhiên & dễ đọc** | Rất tự nhiên với mảng, chuỗi, 2 con trỏ, DP lập bảng | Rất tự nhiên với cây nhị phân, DFS, MergeSort, QuickSort, Backtracking |
+          | **Tốc độ hằng số** | Nhanh hơn một chút (không tốn overhead gọi hàm) | Tốn chi phí push/pop stack frame (trừ khi compiler tối ưu Tail-Call Optimization) |
+
+          **Ví dụ minh họa:**
+          - Tính tổng mảng hoặc Fibonacci tuyến tính: dùng **vòng lặp** (`O(1)` space, không lo tràn stack).
+          - Duyệt cây biểu thức AST hoặc cây thư mục có độ sâu hạn chế: dùng **đệ quy** viết chỉ 5 dòng cực kỳ sáng sủa (nếu độ sâu cây có thể lên hàng chục nghìn nút thì chuyển sang **đệ quy giả lập bằng `ArrayDeque` trên heap**).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy ngôn ngữ:** Java (JVM) **không hỗ trợ Tail-Call Optimization (TCO)** tự động ở tầng bytecode cho đệ quy đuôi! Do đó ngay cả đệ quy đuôi trong Java vẫn tốn `O(n)` call stack và có thể gây `StackOverflowError` khi `n` lớn (~10.000+).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn chứng minh một thuật toán đệ quy dừng bằng cách xác định trường hợp cơ sở và đại lượng giảm dần ra sao?"
+        knowledge: "Hai điều kiện chứng minh tính dừng của đệ quy: tồn tại trường hợp cơ sở (base case) trả về trực tiếp và có đại lượng biến thể (variant) thuộc tập có thứ tự tốt giảm nghiêm ngặt sau mỗi lời gọi hướng về điểm dừng."
+        answer: |
+          Để chứng minh một thuật toán đệ quy **chắc chắn dừng** trên mọi đầu vào hợp lệ, cần chứng minh đủ 2 điều kiện: (1) tồn tại ít nhất một **trường hợp cơ sở (base case)** trả về trực tiếp không gọi đệ quy nữa, và (2) tồn tại một **đại lượng biến thiên (variant / ranking function)** nguyên không âm **giảm nghiêm ngặt** sau mỗi lời gọi đệ quy hướng về base case.
+
+          **Cơ sở toán học (Nguyên lý thứ tự tốt - Well-Ordering Principle):**
+          Mọi tập con khác rỗng của số tự nhiên `{0, 1, 2, ...}` đều có phần tử nhỏ nhất, nghĩa là một đại lượng nguyên không âm không thể giảm nghiêm ngặt vô hạn lần — bắt buộc phải chạm trường hợp cơ sở sau hữu hạn bước.
+
+          **Ví dụ minh họa (Thuật toán Euclid tìm `gcd(a, b)` & lỗi thường gặp):**
+          ```java
+          int gcd(int a, int b) { // Giả sử a >= 0, b >= 0
+              if (b == 0) return a;       // Base case
+              return gcd(b, a % b);       // Variant = b: vì 0 <= (a % b) < b nên b giảm nghiêm ngặt về 0!
+          }
+          ```
+          Ngược lại, nếu hàm `f(n)` gọi `f(n / 2)` mà chọn sai base case `if (n == 1)` trong khi `n = 0`, hoặc tính `mid = (low + high) / 2` trong QuickSort/BinarySearch mà gọi đệ quy đoạn `[low..mid]` khi `low == mid` (kích thước đoạn không giảm!), thuật toán sẽ **lặp vô hạn đến `StackOverflowError`**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi gặp phân nhánh đệ quy phức tạp (như `f(n)` gọi `f(3n + 1)` hoặc đồ thị có chu trình), nếu không tìm được đại lượng giảm đơn điệu (hoặc chưa đánh dấu `visited` trên đồ thị), bạn chưa thể chứng minh thuật toán dừng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng bất biến vòng lặp để giải thích vì sao một thuật toán xử lý đúng mọi phần tử như thế nào?"
+        knowledge: "Nguyên lý bất biến vòng lặp (loop invariant): xác định tính chất đúng trước vòng lặp (initialization), được bảo toàn qua mỗi bước lặp (maintenance) và suy ra kết quả đúng khi điều kiện dừng xảy ra (termination)."
+        answer: |
+          **Bất biến vòng lặp (Loop Invariant)** là một tính chất logic luôn đúng trước khi vào vòng lặp và được bảo toàn sau mỗi lượt lặp; khi kết hợp bất biến với điều kiện dừng của vòng lặp, ta suy ra trực tiếp thuật toán đã xử lý đúng toàn bộ dữ liệu.
+
+          **Ba bước chứng minh bằng Bất biến vòng lặp:**
+          1. **Khởi tạo (Initialization):** Bất biến đúng ngay trước lượt lặp đầu tiên (với dữ liệu ban đầu).
+          2. **Duy trì (Maintenance):** Nếu bất biến đúng ở đầu lượt lặp thứ `i` và điều kiện lặp còn thỏa, thì sau khi chạy xong thân vòng lặp, bất biến vẫn đúng ở đầu lượt `i + 1`.
+          3. **Kết thúc (Termination):** Khi vòng lặp dừng (điều kiện lặp trở thành `false`), ghép bất biến ở trạng thái cuối với điều kiện phủ định của vòng lặp sẽ thu được **hậu điều kiện đúng đắn**.
+
+          **Ví dụ minh họa (Tìm `max` của mảng `A[0..n-1]`, `n >= 1`):**
+          ```java
+          int max = a[0]; // Khởi tạo: i = 1 -> max là phần tử lớn nhất trong A[0..0]
+          for (int i = 1; i < a.length; i++) {
+              if (a[i] > max) max = a[i]; // Duy trì: max là phần tử lớn nhất trong A[0..i]
+          }
+          // Kết thúc: i == a.length -> max là phần tử lớn nhất trong toàn mảng A[0..n-1]!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Bất biến vòng lặp là vũ khí cực mạnh để **tránh lỗi lệch 1 đơn vị (off-by-one bug)** ở các thuật toán như Binary Search (`low <= high` vs `low < high`), Two Pointers và Partition của QuickSort: chỉ cần xác định rõ nửa khoảng `[low, high)` hay đoạn đóng `[low, high]` chứa miền cần tìm.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt tính đúng đắn của thuật toán với hiệu quả triển khai thực tế trên máy tính ra sao?"
+        knowledge: "Phân biệt tính đúng đắn (đáp ứng đặc tả trên mọi đầu vào hợp lệ) với hiệu năng thực thi thực tế (thời gian chạy, mức tiêu thụ RAM, hằng số ẩn, tối ưu trình biên dịch và đặc tính phần cứng)."
+        answer: |
+          **Tính đúng đắn (Correctness)** là việc thuật toán trả về kết quả thỏa mãn đặc tả trên mọi đầu vào hợp lệ và dừng trong hữu hạn bước, còn **hiệu quả triển khai thực tế (Practical Efficiency)** phụ thuộc thêm vào thời gian chạy thực tế, mức tiêu thụ RAM, hằng số ẩn, tối ưu trình biên dịch và đặc tính phần cứng (cache, nhánh rẽ, I/O).
+
+          **So sánh Tính đúng đắn và Hiệu quả thực tế:**
+
+          | Khía cạnh | Tính đúng đắn (Correctness) | Hiệu quả thực tế (Practical Performance) |
+          | :--- | :--- | :--- |
+          | **Câu hỏi cốt lõi** | *"Có ra đúng đáp án cho mọi input hợp lệ không?"* | *"Chạy hết bao nhiêu ms, tốn bao nhiêu MB RAM?"* |
+          | **Thứ tự ưu tiên** | **Tuyệt đối số 1** — thuật toán chạy nhanh mà sai kết quả là vô nghĩa | Tối ưu sau khi đúng (hoặc chọn cấu trúc dữ liệu đúng bậc tăng trưởng) |
+          | **Yếu tố chi phối** | Tiền/hậu điều kiện, trường hợp biên, bất biến, chống tràn số | Độ phức tạp Big O, hằng số ẩn, CPU cache locality, GC, số lần cấp phát |
+
+          **Ví dụ minh họa:**
+          Thuật toán *Bubble Sort* (sắp xếp nổi bọt) hoàn toàn **đúng đắn** cho mọi mảng số nguyên, nhưng không hiệu quả thực tế (`O(n²)`) cho 1 triệu phần tử. Ngược lại, một hàm tìm kiếm dùng `HashMap` rất nhanh (`O(1)`) nhưng quên xử lý va chạm/cân bằng hoặc quên `equals/hashCode` chuẩn thì chạy nhanh mà **sai tính đúng đắn**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Thậm chí giữa hai thuật toán cùng độ phức tạp `O(n log n)` và cùng đúng đắn (như QuickSort trên mảng liên tiếp vs MergeSort trên danh sách liên kết), QuickSort thường chạy nhanh hơn gấp nhiều lần trên phần cứng thật nhờ **tính cục bộ CPU cache (spatial locality)** và ít cấp phát heap hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích ý nghĩa của Big O và giới hạn của nó khi dự đoán thời gian chạy như thế nào?"
+        knowledge: "Định nghĩa tiệm cận Big O (cận trên tốc độ tăng chi phí khi n tiến ra vô cùng, bỏ qua hằng số và bậc thấp) và giới hạn của nó khi đánh giá kích thước n nhỏ, hằng số ẩn lớn hoặc tác động của cache/I/O."
+        answer: |
+          **Big O (`O(g(n))`)** biểu diễn **cận trên tiệm cận** cho tốc độ tăng trưởng chi phí (thời gian hoặc bộ nhớ) của thuật toán khi kích thước đầu vào `n → ∞`, bằng cách giữ lại số hạng tăng nhanh nhất và bỏ qua hằng số nhân; tuy nhiên nó **không thể dùng một mình để đoán thời gian chạy tuyệt đối ở `n` nhỏ hay trên phần cứng có I/O, cache**.
+
+          **Ý nghĩa và 4 giới hạn quan trọng của Big O:**
+          1. **Bỏ qua hằng số ẩn lớn:** Một thuật toán `O(n)` tốn `10.000 · n` phép tính có thể chậm hơn thuật toán `O(n log n)` tốn `2 · n log₂ n` cho tới tận `n ≈ 2^5000`!
+          2. **Không phản ánh hành vi ở `n` nhỏ:** Với mảng `n <= 32`, Insertion Sort `O(n²)` thường chạy nhanh hơn MergeSort `O(n log n)` (đó là lý do TimSort/Dual-Pivot QuickSort dùng Insertion Sort cho đoạn nhỏ).
+          3. **Xem mọi phép toán cơ bản bằng nhau:** Big O giả định đọc một ô RAM trên L1 cache (1 ns), đọc RAM chính (100 ns) và truy vấn ổ đĩa/mạng (10 ms) đều là `O(1)` — sai lệch tới hàng triệu lần ngoài đời thực.
+          4. **Chỉ là cận trên (Upper bound):** Một thuật toán `O(n)` về mặt toán học cũng thuộc `O(n²)` (về định nghĩa chính thức); khi muốn nói chính xác cả hai chiều cận trên và dưới, phải dùng **`Θ(...)` (Big-Theta)**.
+
+          **Ví dụ minh họa:**
+          Hai vòng lặp duyệt hết mảng `int[n]` tuần tự (truy cập L1 cache liên tiếp) và duyệt `LinkedList` kích thước `n` (nhảy con trỏ ngẫu nhiên gây cache miss mỗi nút) đều có độ phức tạp **`Θ(n)`**, nhưng trên `n = 10^6`, mảng có thể nhanh hơn danh sách liên kết từ **10 đến 50 lần**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi phỏng vấn hỏi độ phức tạp, luôn nói rõ **bạn đang đo theo biến nào** (`n` là số phần tử, `V, E` là đỉnh/cạnh, hay `k` là độ dài chuỗi!) — nói trơn "O(n)" mà không định nghĩa `n` là lỗi rất hay bị trừ điểm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn so sánh độ phức tạp trường hợp tốt nhất, trung bình và xấu nhất khi đầu vào có phân bố khác nhau ra sao?"
+        knowledge: "Phân biệt độ phức tạp tốt nhất (best case), trung bình (average case theo phân bố xác suất đầu vào) và xấu nhất (worst case làm đảm bảo cận trên) để chọn thuật toán phù hợp yêu cầu độ tin cậy."
+        answer: |
+          Một thuật toán có thể thay đổi hiệu năng mạnh mẽ tùy theo cấu trúc dữ liệu đầu vào: **Best case** là chi phí nhỏ nhất trên đầu vào thuận lợi nhất, **Average case** là kỳ vọng chi phí theo một phân bố xác suất đầu vào giả định, còn **Worst case** là cận trên đảm bảo tuyệt đối trên đầu vào khắc nghiệt nhất.
+
+          **Bảng so sánh trên các thuật toán kinh điển:**
+
+          | Thuật toán / Cấu trúc | Best Case | Average Case | Worst Case | Nguyên nhân rơi vào Worst Case |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Insertion Sort** | `O(n)` (đã sắp sẵn) | `O(n²)` | `O(n²)` | Mảng sắp ngược hoàn toàn |
+          | **QuickSort (chốt đầu)** | `O(n log n)` | `O(n log n)` | **`O(n²)`** | Mảng đã sắp sẵn hoặc toàn phần tử bằng nhau (nếu chia 2-way) |
+          | **Hash Table lookup** | `O(1)` | `O(1)` | **`O(n)`** | Tất cả khóa bị đụng độ chung 1 bucket (HashDoS attack) |
+          | **Balanced BST (AVL/RB)** | `O(1)` (ở gốc) | `O(log n)` | **`O(log n)`** | Luôn giữ được cân bằng nhờ phép xoay cây |
+
+          **Ví dụ minh họa:**
+          Trong hệ thống web công khai, nếu dùng bảng băm có hàm băm dự đoán được mà kẻ tấn công gửi hàng nghìn key trùng hash (**Hash Flooding**), độ phức tạp mỗi request rơi từ average `O(1)` xuống worst-case `O(n)` khiến CPU treo 100%.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Không bao giờ thiết kế SLA dựa trên Best Case**; với hệ thống nhạy độ trễ hoặc tiếp xúc đầu vào từ người dùng bên ngoài (adversarial input), luôn phải quan tâm **Worst Case** (hoặc **Randomized / Amortized bound** như chọn chốt ngẫu nhiên cho QuickSort hay randomized hash seed).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định độ phức tạp bộ nhớ của thuật toán khi tính cả ngăn xếp đệ quy và cấu trúc dữ liệu tạm như thế nào?"
+        knowledge: "Cách tính độ phức tạp không gian phụ (auxiliary space): bao gồm không gian cấp phát cho biến, mảng/bảng tạm và độ sâu tối đa của ngăn xếp lời gọi đệ quy (call stack) theo kích thước đầu vào."
+        answer: |
+          **Độ phức tạp không gian phụ (Auxiliary Space)** đo lượng bộ nhớ thêm vào mà thuật toán sử dụng ngoài phần dữ liệu đầu vào gốc, bao gồm **mảng/bảng/biến tạm được cấp phát** cộng với **độ sâu tối đa của ngăn xếp lời gọi đệ quy (call stack)**.
+
+          **Cách tính đúng Space Complexity (tránh bỏ sót Call Stack):**
+          - **Thuật toán lặp tại chỗ (In-place Iterative):** Như Insertion Sort hay Binary Search vòng lặp -> chỉ dùng vài biến cục bộ -> **`O(1)` auxiliary space**.
+          - **Thuật toán đệ quy không dùng mảng phụ:** Dù không cấp phát `new int[n]`, mỗi khung hàm (stack frame) vẫn tốn bộ nhớ cho tham số, biến cục bộ và địa chỉ trả về; nếu độ sâu đệ quy tối đa là `h`, chi phí bộ nhớ là **`O(h)`**!
+          - **Lưu ý phân biệt Total Space vs Auxiliary Space:** Nếu đề cho mảng đầu vào `n` phần tử, tổng bộ nhớ là `O(n + aux)`, nhưng khi phỏng vấn hỏi *"Space complexity của thuật toán"*, mặc định thường ám chỉ **Auxiliary Space** (không tính input, nhưng **có tính output nếu bài toán tạo cấu trúc kết quả mới** — cần nói rõ).
+
+          **Ví dụ minh họa:**
+          ```java
+          // DFS trên cây nhị phân có n nút: không tạo List tạm, nhưng vẫn tốn Call Stack!
+          int maxDepth(TreeNode root) {
+              if (root == null) return 0;
+              return 1 + Math.max(maxDepth(root.left), maxDepth(root.right));
+          }
+          // Space: O(h) với h là chiều cao cây -> Best (cây cân bằng): O(log n); Worst (cây lệch): O(n)!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy kinh điển:** Phỏng vấn hỏi Space complexity của **QuickSort** -> Nhiều người trả lời `O(1)` vì nghĩ "QuickSort sắp xếp in-place"! Thực tế QuickSort tốn **`O(log n)` trung bình** và **`O(n)` worst-case** cho ngăn xếp đệ quy (trừ khi dùng kỹ thuật *tail-call recursion elimination* tự lặp trên nhánh lớn và chỉ đệ quy vào nhánh nhỏ hơn, giảm worst-case stack xuống `O(log n)`).
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi kích thước đầu vào tăng gấp nhiều lần, bạn ước lượng hành vi của thuật toán tuyến tính và bậc hai như thế nào?"
+        knowledge: "Tốc độ tăng trưởng hàm chi phí theo hệ số nhân k của kích thước n: thuật toán O(n) tăng chi phí tuyến tính k lần, trong khi O(n^2) tăng k^2 lần, quyết định ngưỡng kích thước n gây quá tải thời gian."
+        answer: |
+          Khi kích thước đầu vào tăng gấp `k` lần (`n → k·n`), chi phí của thuật toán **tuyến tính `O(n)` chỉ tăng `k` lần**, trong khi chi phí của thuật toán **bậc hai `O(n²)` tăng tới `k²` lần** — sự khác biệt lũy thừa này nhanh chóng biến thời gian xử lý từ vài mili-giây thành hàng giờ khi dữ liệu phình to.
+
+          **Bảng ước lượng tốc độ tăng trưởng khi `n` tăng từ `1.000` (giả sử tốn `1 ms` ở mỗi thuật toán):**
+
+          | Quy mô `n` | Hệ số tăng `k` | `O(n)` (`k` lần) | `O(n log₂ n)` | `O(n²)` (`k²` lần) |
+          | :--- | :--- | :--- | :--- | :--- |
+          | `1.000` | `1x` | `1 ms` | `1 ms` | `1 ms` |
+          | `10.000` | `10x` | `10 ms` | `~13.3 ms` | **`100 ms`** |
+          | `100.000` | `100x` | `100 ms` | `~166 ms` | **`10.000 ms` (10 giây!)** |
+          | `1.000.000` | `1.000x` | **`1 giây`** | **`~2 giây`** | **`1.000.000 ms` (~16.7 phút!)** |
+
+          **Ví dụ minh họa (Ước lượng nhanh giới hạn `n` cho giới hạn thời gian 1 giây trên CPU hiện đại):**
+          Một lõi CPU hiện đại chạy được khoảng `~10^8` phép tính đơn giản mỗi giây:
+          - Thuật toán `O(n²)` chịu được tối đa `n ≈ 10^4` (`(10^4)² = 10^8`).
+          - Thuật toán `O(n log n)` chịu được `n ≈ 10^6 – 10^7`.
+          - Thuật toán `O(n)` chịu được `n ≈ 10^8`.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi phỏng vấn cho kích thước đầu vào (ví dụ `n <= 10^5` và giới hạn `< 1s`), phép nhẩm `k²` lập tức cho bạn biết mọi thuật toán `O(n²)` chắc chắn **Time Limit Exceeded (TLE)** (`10^10` phép tính) -> buộc phải tìm giải pháp `O(n log n)` hoặc `O(n)` ngay từ lúc thiết kế.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Các chiến lược thiết kế thuật toán cơ bản"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn tìm kiếm tuyến tính hay tìm kiếm nhị phân dựa trên điều kiện dữ liệu và chi phí chuẩn bị ra sao?"
+        knowledge: "Điều kiện áp dụng tìm kiếm tuyến tính O(n) trên dữ liệu chưa sắp xếp so với tìm kiếm nhị phân O(log n) đòi hỏi dữ liệu có thứ tự và truy cập ngẫu nhiên, cân đối với chi phí sắp xếp O(n log n) khi số lần truy vấn ít hay nhiều."
+        answer: |
+          Chọn **tìm kiếm tuyến tính (`O(n)`)** khi dữ liệu chưa sắp xếp và chỉ truy vấn ít lần (hoặc cấu trúc không hỗ trợ truy cập ngẫu nhiên như `LinkedList`), còn chọn **tìm kiếm nhị phân (`O(log n)`)** khi dữ liệu đã sắp sẵn hoặc số lần truy vấn `Q` đủ lớn để bù đắp chi phí sắp xếp `O(n log n)` ban đầu.
+
+          **Bảng so sánh chi phí tổng hợp (với `n` phần tử, `Q` truy vấn):**
+
+          | Tiêu chí | Tìm kiếm tuyến tính (Linear Search) | Tìm kiếm nhị phân (Binary Search) |
+          | :--- | :--- | :--- |
+          | **Yêu cầu dữ liệu** | Bất kỳ (không cần sắp xếp) | **Phải có thứ tự** và **truy cập ngẫu nhiên `O(1)`** (mảng/ArrayList) |
+          | **Chi phí chuẩn bị** | `0` | `O(n log n)` nếu mảng chưa sắp xếp |
+          | **Chi phí `Q` truy vấn** | `O(Q · n)` | `O(n log n + Q · log n)` |
+          | **Khi nào thắng?** | Khi `Q` nhỏ (`Q < log n`) hoặc dữ liệu thay đổi liên tục sau mỗi lần tìm | Khi dữ liệu tĩnh/ít sửa và `Q` lớn (`Q >> log n`) |
+
+          **Ví dụ minh họa (Điểm hòa vốn theo số lượng truy vấn `Q`):**
+          Nếu có `n = 1.000.000` bản ghi chưa sắp xếp:
+          - Nếu chỉ tìm **1 lần** (`Q = 1`): Linear Search mất `~10^6` bước; Sort + Binary Search mất `~2·10^7 + 20` bước -> **Linear Search nhanh hơn 20 lần**!
+          - Nếu tìm **1.000 lần** (`Q = 1.000`): Linear Search mất `~10^9` bước; Sort + Binary Search chỉ mất `~2·10^7 + 20.000` bước -> **Binary Search nhanh hơn ~50 lần**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu tập dữ liệu thay đổi (thêm/xóa) liên tục xen kẽ tìm kiếm, đừng dùng Binary Search trên mảng (vì chèn/xóa giữa mảng tốn `O(n)`) — hãy đổi sang **Hash Table (`O(1)`)** hoặc **Balanced BST (`O(log n)` cho cả tìm và chèn/xóa)**.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá sự khác nhau giữa thuật toán sắp xếp ổn định và không ổn định trong một yêu cầu nghiệp vụ như thế nào?"
+        knowledge: "Định nghĩa tính ổn định (stability: giữ nguyên thứ tự ban đầu của các phần tử bằng khóa) và tác động thực tế khi nghiệp vụ cần sắp xếp nhiều tiêu chí tuần tự hoặc giữ nguyên thứ tự thời gian nhập."
+        answer: |
+          Thuật toán sắp xếp **ổn định (stable)** bảo toàn thứ tự tương đối ban đầu của các phần tử có khóa bằng nhau, còn thuật toán **không ổn định (unstable)** có thể đảo lộn vị trí giữa chúng. Tính ổn định cực kỳ quan trọng khi nghiệp vụ **sắp xếp theo nhiều tiêu chí tuần tự** hoặc cần **giữ thứ tự lịch sử / thời gian nhập**.
+
+          **So sánh Thuật toán Ổn định vs Không Ổn định:**
+
+          | Thuộc tính | Stable Sort (`MergeSort`, `TimSort`, `InsertionSort`) | Unstable Sort (`QuickSort`, `HeapSort`, `SelectionSort`) |
+          | :--- | :--- | :--- |
+          | **Phần tử bằng khóa (`a.key == b.key`)** | `a` đứng trước `b` ở input -> vẫn đứng trước `b` ở output | Thứ tự tương đối giữa `a` và `b` có thể bị tráo |
+          | **Sắp xếp nhiều cột tuần tự** | Có thể sort theo cột phụ trước, rồi sort theo cột chính sau | Phá hỏng thứ tự cột phụ đã sắp trước đó |
+          | **Ứng dụng Java chuẩn** | `Arrays.sort(Object[])` / `List.sort()` dùng **TimSort** (stable) | `Arrays.sort(int[])` dùng **Dual-Pivot QuickSort** (unstable, nhưng với primitive `int` không phân biệt được!) |
+
+          **Ví dụ minh họa (Sắp xếp đơn hàng theo Thời gian rồi theo Trạng thái):**
+          Giả sử danh sách đã sắp sẵn theo ngày đặt: `[(PAID, 09:00), (NEW, 10:00), (PAID, 11:00)]`. Nếu chạy một **stable sort** theo `status`: `(NEW, 10:00)` lên đầu, và trong nhóm `PAID`, `(PAID, 09:00)` **chắc chắn vẫn đứng trước** `(PAID, 11:00)`. Nếu dùng `HeapSort` (unstable), `(PAID, 11:00)` có thể nhảy lên trước `(PAID, 09:00)`.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nếu chỉ có một thuật toán unstable nhưng nghiệp vụ bắt buộc giữ tính ổn định, ta có thể **biến mọi thuật toán unstable thành stable** bằng cách gắn thêm **chỉ số ban đầu `originalIndex` làm khóa phá hòa phụ** `(key, originalIndex)` — với cái giá tốn thêm bộ nhớ lưu chỉ số.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện cơ hội áp dụng chia để trị trong bài toán lớn và phân tích chi phí gộp kết quả ra sao?"
+        knowledge: "Mô hình Chia để trị (chia bài toán thành bài toán con độc lập, giải đệ quy và kết hợp kết quả), đánh giá chi phí gộp và tổng độ phức tạp qua cây đệ quy hoặc Định lý Thợ."
+        answer: |
+          **Chia để trị (Divide and Conquer)** áp dụng khi bài toán lớn tách được thành các **bài toán con nhỏ hơn độc lập hoàn toàn** (không chồng chéo nhau) có cùng cấu trúc, giải đệ quy rồi gộp kết quả; tổng độ phức tạp được quyết định bởi sự cân bằng giữa **số nhánh chia** và **chi phí gộp (combine)** tại mỗi tầng của cây đệ quy.
+
+          **Ba bước của Chia để trị & Cách tính độ phức tạp:**
+          1. **Divide:** Chia đầu vào kích thước `n` thành `a` phần nhỏ kích thước `n/b`.
+          2. **Conquer:** Giải đệ quy từng bài toán con (tới base case nhỏ thì giải trực tiếp).
+          3. **Combine:** Trộn các kết quả con thành kết quả tổng (tốn `f(n)`).
+          - **Phân tích qua hệ thức truy hồi `T(n) = a·T(n/b) + f(n)` (Master Theorem):**
+            - Nếu chi phí lá áp đảo (`a` lớn, `f(n)` nhỏ) -> phụ thuộc số lá `Θ(n^(log_b a))`.
+            - Nếu các tầng cân bằng (`f(n) ≈ n^(log_b a)`) -> `Θ(n^(log_b a) · log n)` (như MergeSort `2T(n/2) + Θ(n)` -> `Θ(n log n)`).
+            - Nếu bước gộp ở gốc áp đảo -> `Θ(f(n))`.
+
+          **Ví dụ minh họa (MergeSort vs Binary Search):**
+          - **MergeSort:** `T(n) = 2T(n/2) + Θ(n)` (chia 2 nửa, bước `merge` tốn `Θ(n)`) -> **`Θ(n log n)`**.
+          - **Binary Search:** `T(n) = 1·T(n/2) + Θ(1)` (chia 2 nhưng chỉ đi 1 nhánh, bước gộp `Θ(1)`) -> **`Θ(log n)`**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Phân biệt Chia để trị với Quy hoạch động:** Chia để trị tách thành các bài toán con **độc lập không trùng lặp** (MergeSort không tính lại đoạn nào); nếu các bài toán con **lặp lại giống hệt nhau** (như `fib(n-1)` và `fib(n-2)` cùng gọi `fib(n-3)`), dùng chia để trị thuần túy sẽ bùng nổ **`O(2^n)`**, phải chuyển sang Quy hoạch động!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định khi nào một chiến lược tham lam có thể cho kết quả tối ưu và khi nào cần chứng minh hoặc tìm phản ví dụ như thế nào?"
+        knowledge: "Điều kiện đảm bảo tính tối ưu của tham lam (thuộc tính lựa chọn tham lam và cấu trúc con tối ưu), cách kiểm chứng bằng lập luận trao đổi và cách dựng phản ví dụ nhỏ để bác bỏ heuristic tham lam sai."
+        answer: |
+          Chiến lược **tham lam (Greedy)** chỉ bảo đảm tối ưu toàn cục khi bài toán thỏa hai điều kiện: **thuộc tính lựa chọn tham lam** (lựa chọn tốt nhất tại bước hiện tại luôn nằm trong một nghiệm tối ưu toàn cục) và **cấu trúc con tối ưu**; ta chứng minh bằng **lập luận trao đổi (exchange argument)** hoặc bác bỏ nhanh bằng **phản ví dụ nhỏ**.
+
+          **Cách kiểm chứng Tham lam đúng vs sai:**
+          - **Chứng minh đúng (Exchange Argument):** Giả sử tồn tại một nghiệm tối ưu `OPT` khác với lựa chọn tham lam ở bước đầu; chứng minh có thể *hoán đổi* phần tử đầu của `OPT` sang lựa chọn tham lam mà kết quả không xấu đi -> tham lam luôn dẫn tới nghiệm tối ưu.
+          - **Bác bỏ nhanh (Phản ví dụ nhỏ):** Chỉ cần dựng một bộ test 3–4 phần tử nơi lựa chọn hấp dẫn trước mắt làm kẹt mất phần tối ưu tổng thể.
+
+          **Ví dụ minh họa (Đúng ở Lập lịch, Sai ở Đổi tiền tổng quát):**
+          - **Tham lam ĐÚNG — Activity Selection:** Chọn cuộc họp **kết thúc sớm nhất** (`earliest finish time`) luôn tối đa hóa số cuộc họp không chồng chéo (vì nó để lại khoảng thời gian rảnh dài nhất cho các cuộc họp sau).
+          - **Tham lam SAI — Đổi tiền mệnh giá `{1, 3, 4}` cho tổng `6`:** Tham lam chọn đồng lớn nhất `4` -> `4 + 1 + 1` mất **3 đồng**; nhưng nghiệm tối ưu là `3 + 3` chỉ mất **2 đồng**!
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong phỏng vấn, nếu bạn định dùng thuật toán tham lam, người hỏi gần như chắc chắn sẽ hỏi: *"Làm sao bạn biết chọn tham lam ở đây luôn tối ưu?"* — hãy chuẩn bị sẵn **1 lập luận trao đổi ngắn** (hoặc thử tìm phản ví dụ nhỏ trước khi code!).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn biến một bài toán có các bài toán con lặp lại thành quy hoạch động và lựa chọn lưu kết quả trung gian ra sao?"
+        knowledge: "Dấu hiệu bài toán quy hoạch động (bài toán con trùng lặp và cấu trúc con tối ưu), cách định nghĩa trạng thái, công thức chuyển trạng thái và lựa chọn ghi nhớ kết quả (memoization) hay lập bảng (tabulation)."
+        answer: |
+          Khi một bài toán có **cấu trúc con tối ưu (optimal substructure)** và **các bài toán con chồng chéo lặp lại (overlapping subproblems)**, ta chuyển sang **Quy hoạch động (Dynamic Programming — DP)** bằng cách định nghĩa trạng thái `dp[...]`, viết công thức chuyển trạng thái và chọn **Memoization (Top-down)** hoặc **Tabulation (Bottom-up)** để mỗi trạng thái chỉ tính đúng một lần.
+
+          **So sánh Memoization (Top-down) và Tabulation (Bottom-up):**
+
+          | Tiêu chí | Memoization (Top-down) | Tabulation (Bottom-up) |
+          | :--- | :--- | :--- |
+          | **Hướng tính toán** | Đệ quy từ bài toán lớn xuống, lưu cache (`Map`/`dp[]`) | Lặp từ bài toán cơ sở nhỏ nhất xây dần lên lớn |
+          | **Trạng thái được tính** | Chỉ tính các trạng thái thực sự cần thiết | Tính toàn bộ bảng trạng thái theo thứ tự topo |
+          | **Rủi ro & Tối ưu bộ nhớ** | Có thể dính `StackOverflowError` nếu sâu | Không tốn call stack; **dễ nén không gian (rolling array `O(1)`/`O(W)`)** |
+
+          **Ví dụ minh họa (Leo cầu thang / Fibonacci `dp[i] = dp[i-1] + dp[i-2]`):**
+          ```java
+          // Tabulation tối ưu bộ nhớ từ O(n) xuống O(1) vì chỉ phụ thuộc 2 trạng thái liền trước:
+          int prev2 = 1, prev1 = 1;
+          for (int i = 2; i <= n; i++) {
+              int cur = prev1 + prev2;
+              prev2 = prev1; prev1 = cur;
+          }
+          ```
+          Nhờ lưu trạng thái trung gian, độ phức tạp giảm từ `O(2^n)` xuống **`O(n)`**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Quy trình 4 bước giải DP luôn hiệu quả khi phỏng vấn: (1) Định nghĩa rõ **ý nghĩa của `dp[i]`** bằng một câu văn chính xác; (2) Viết **công thức chuyển trạng thái**; (3) Xác định **giá trị khởi tạo (base cases)**; (4) Kiểm tra **thứ tự duyệt** (hoặc nén mảng `1D` nếu chỉ cần hàng trước).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức quay lui và cắt nhánh khi phải tìm lời giải thỏa nhiều ràng buộc như thế nào?"
+        knowledge: "Cơ chế tìm kiếm quay lui trên cây trạng thái (thử, kiểm tra ràng buộc, khôi phục trạng thái) kết hợp cắt tỉa nhánh sớm (pruning) ngay khi nhận ra nhánh hiện tại không thể dẫn tới nghiệm hợp lệ."
+        answer: |
+          **Quay lui (Backtracking)** là kỹ thuật tìm kiếm có hệ thống trên cây không gian trạng thái theo 3 bước: **chọn thử một bước -> đệ quy đi tiếp -> hoàn tác (undo/restore)** để thử nhánh khác, kết hợp **cắt tỉa nhánh sớm (pruning)** ngay khi phát hiện nhánh hiện tại chắc chắn vi phạm ràng buộc hoặc không thể vượt qua nghiệm tốt nhất đang có.
+
+          **Cơ chế tổ chức Backtracking + Pruning:**
+          - **Không gian trạng thái rõ ràng:** Mỗi tầng đệ quy quyết định một biến (ví dụ đặt hậu ở hàng `row`, hoặc chọn/bỏ phần tử thứ `idx`).
+          - **Cắt nhánh (Pruning / Branch and Bound):** Kiểm tra ràng buộc *ngay tại thời điểm đặt* (ví dụ bảng đánh dấu `colUsed[c]`, `diagUsed[r-c]` trong `N-Queens`) hoặc kiểm tra cận trên/dưới (`currentSum + remainingMin > target`) để chặt đứt cả cây con hàng triệu trạng thái vô ích.
+          - **Khôi phục trạng thái sạch:** Mọi thay đổi lên tập hợp dùng chung (`path.add`, `used[i] = true`) bắt buộc phải được khôi phục (`path.removeLast()`, `used[i] = false`) ngay sau lời gọi đệ quy.
+
+          **Ví dụ minh họa (Tổ hợp tổng bằng `target` có cắt nhánh):**
+          ```java
+          void backtrack(int[] nums, int idx, int rem, List<Integer> path, List<List<Integer>> res) {
+              if (rem == 0) { res.add(new ArrayList<>(path)); return; } // Chú ý copy `path`!
+              for (int i = idx; i < nums.length; i++) {
+                  if (nums[i] > rem) break; // Pruning (với nums đã sort): phần tử sau còn lớn hơn -> cắt luôn!
+                  path.add(nums[i]);
+                  backtrack(nums, i + 1, rem - nums[i], path, res);
+                  path.remove(path.size() - 1); // Hoàn tác trạng thái
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Hai lỗi bug phổ biến nhất khi viết Backtracking:** (1) Lưu thẳng tham chiếu `res.add(path)` thay vì `res.add(new ArrayList<>(path))`, khiến cuối cùng `res` chứa toàn danh sách rỗng `[]` vì `path` bị xóa hết khi quay lui; (2) Quên bỏ qua phần tử trùng nhau ở cùng một tầng (`if (i > idx && nums[i] == nums[i-1]) continue;`) dẫn tới sinh nghiệm trùng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Cấu trúc dữ liệu và biểu diễn đồ thị"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn kiểu dữ liệu trừu tượng dựa trên các thao tác tra cứu, chèn, xóa và duyệt cần hỗ trợ ra sao?"
+        knowledge: "Khái niệm Kiểu dữ liệu trừu tượng (ADT): phân tách tập thao tác cần thiết (tra cứu, chèn, xóa, duyệt theo thứ tự, lấy cực trị) và tần suất sử dụng để ánh xạ sang cấu trúc cài đặt tối ưu."
+        answer: |
+          **Kiểu dữ liệu trừu tượng (ADT)** định nghĩa *tập các phép toán hợp lệ và ngữ nghĩa hành vi* (như `List`, `Stack`, `Map`, `PriorityQueue`), giúp ta phân tích trước **loại thao tác và tần suất sử dụng** để chọn cấu trúc dữ liệu cài đặt cụ thể cho chi phí tổng thể thấp nhất.
+
+          **Quy trình ánh xạ từ Yêu cầu -> ADT -> Cấu trúc cài đặt:**
+          1. **Liệt kê tập thao tác bắt buộc:** Cần tra cứu theo khóa chính xác hay theo khoảng giá trị (`[a, b]`)? Cần lấy min/max? Cần chèn/xóa ở đầu, cuối hay giữa? Có cần duy trì thứ tự thêm vào không?
+          2. **Ước lượng tần suất (Read/Write ratio):** Thao tác nào chạy 99% thời gian (hot path)? Tối ưu cho thao tác đó trước.
+          3. **Chọn cấu trúc cài đặt tương ứng:**
+             - Cần `get/put` theo khóa chính xác nhanh nhất -> `HashMap` (`O(1)`).
+             - Cần `floor/ceiling/range query` có thứ tự -> `TreeMap` / Balanced BST (`O(log n)`).
+             - Cần `extractMin/Max` liên tục -> Binary `PriorityQueue` (`O(log n)`).
+
+          **Ví dụ minh họa (Quản lý Cache LRU `O(1)`):**
+          Yêu cầu ADT: `get(key)` và `put(key, val)` đều phải **`O(1)`** kèm loại bỏ phần tử cũ nhất khi đầy. Không một cấu trúc đơn lẻ nào làm được -> ghép **Hash Table** (tra cứu `O(1)`) với **Doubly Linked List** (chuyển nút lên đầu và xóa nút cuối `O(1)`).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng mặc định chọn `TreeMap` khi không cần thứ tự (tốn `O(log n)` và nhiều con trỏ hơn `HashMap`), và ngược lại đừng dùng `HashMap` rồi mỗi lần lấy Top-10 lại copy toàn bộ ra sort `O(n log n)`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh mảng và danh sách liên kết khi cần cân bằng truy cập theo chỉ số, cập nhật và chi phí bộ nhớ như thế nào?"
+        knowledge: "Đánh đổi giữa mảng (bộ nhớ liên tiếp, truy cập chỉ số O(1), thân thiện cache, chèn/xóa giữa đắt O(n)) và danh sách liên kết (cấp phát rời rạc, tốn con trỏ, chèn/xóa tại nút đã biết O(1), không truy cập ngẫu nhiên)."
+        answer: |
+          **Mảng (Array / Dynamic Array)** lưu dữ liệu trên một **khối bộ nhớ liên tiếp**, cho phép truy cập theo chỉ số `O(1)` và cực kỳ thân thiện CPU cache nhưng chèn/xóa ở giữa tốn `O(n)`; ngược lại, **Danh sách liên kết (Linked List)** cấp phát từng nút rời rạc nối bằng con trỏ, cho phép chèn/xóa `O(1)` *khi đã giữ sẵn con trỏ tới nút đó*, nhưng tốn bộ nhớ con trỏ và không truy cập ngẫu nhiên được.
+
+          **Bảng so sánh chi tiết Mảng vs Danh sách liên kết:**
+
+          | Tiêu chí | Mảng / `ArrayList` | Danh sách liên kết (`LinkedList`) |
+          | :--- | :--- | :--- |
+          | **Bố trí bộ nhớ** | Liên tiếp (Contiguous) | Rời rạc trên Heap, mỗi nút thêm 1–2 con trỏ (`prev`/`next`) |
+          | **Truy cập theo chỉ số `get(i)`** | **`O(1)`** (tính địa chỉ `base + i * size`) | **`O(n)`** (phải lần theo con trỏ từ đầu/cuối) |
+          | **Chèn/xóa tại cuối** | **`O(1)` amortized** (chỉ chậm lúc resize) | **`O(1)`** (nếu giữ con trỏ `tail`) |
+          | **Chèn/xóa tại vị trí `i` (hoặc đầu)** | **`O(n)`** (dịch chuyển phần tử sau `i`) | **`O(n)`** để tìm tới `i`, nhưng **`O(1)`** nếu đã có node reference! |
+          | **CPU Cache Locality** | **Rất cao** (prefetch cache line hiệu quả) | **Rất kém** (pointer chasing gây cache miss liên tục) |
+
+          **Ví dụ minh họa:**
+          Duyệt tuần tự 1 triệu phần tử trên `ArrayList` nhanh hơn `LinkedList` hàng chục lần dù cả hai đều là `O(n)` trên lý thuyết, vì CPU đọc trước cả cache line 64-byte cho mảng liên tiếp.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong thực tế kỹ thuật (nhất là Java), **`ArrayList` và `ArrayDeque` thắng `LinkedList` trong ~95% trường hợp**, kể cả khi làm Queue/Stack! `LinkedList` gần như chỉ thực sự tỏa sáng khi bạn cần **xóa/chèn ở giữa trong `O(1)` bằng node reference đang nắm giữ** (như trong cài đặt LRU Cache hoặc intrusive list trong OS kernel).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn nhận diện bài toán phù hợp với stack hoặc queue và lý giải tính chất thứ tự xử lý của chúng ra sao?"
+        knowledge: "Đặc trưng thứ tự LIFO của Stack (phù hợp gọi hàm, khôi phục trạng thái, DFS, kiểm tra ngoặc) và FIFO của Queue (phù hợp hàng đợi tác vụ, bộ đệm, BFS theo từng mức)."
+        answer: |
+          **Stack** tuân theo nguyên tắc **LIFO (Last-In, First-Out — vào sau ra trước)** phù hợp với các bài toán cần ghi nhớ ngữ cảnh gần nhất để quay lui, còn **Queue** tuân theo **FIFO (First-In, First-Out — vào trước ra trước)** phù hợp với bài toán điều phối công bằng theo thứ tự đến hoặc xử lý theo lớp.
+
+          **So sánh Stack và Queue theo bài toán ứng dụng:**
+
+          | Tiêu chí | Stack (LIFO) | Queue (FIFO) |
+          | :--- | :--- | :--- |
+          | **Thao tác lõi** | `push` / `pop` / `peek` ở **cùng một đầu** (`O(1)`) | `enqueue/offer` ở cuối, `dequeue/poll` ở đầu (`O(1)`) |
+          | **Bài toán điển hình** | Call stack gọi hàm, Undo/Redo, kiểm tra dấu ngoặc khớp, tính biểu thức hậu tố, **DFS** | Hàng đợi tác vụ/request, bộ đệm Producer–Consumer, lập lịch Round-Robin, **BFS** tìm đường ngắn nhất không trọng số |
+          | **Cấu trúc khuyên dùng (Java)** | **`ArrayDeque`** (tránh class `Stack` cũ bị `synchronized` nặng nề) | **`ArrayDeque`** (single-thread) hoặc `ArrayBlockingQueue` (multi-thread) |
+
+          **Ví dụ minh họa (Kiểm tra ngoặc hợp lệ bằng Stack & BFS bằng Queue):**
+          ```java
+          // Stack: mỗi ngoặc mở đẩy vào đỉnh; gặp ngoặc đóng phải khớp ngay với ngoặc mở GẦN NHẤT (LIFO)
+          Deque<Character> stack = new ArrayDeque<>();
+          for (char c : expr.toCharArray()) {
+              if (c == '(' || c == '[') stack.push(c);
+              else if (stack.isEmpty() || !matches(stack.pop(), c)) return false;
+          }
+          return stack.isEmpty();
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong Java, **không nên dùng `java.util.Stack`** (kế thừa `Vector`, khóa `synchronized` trên từng thao tác, thiết kế lỗi thời) hay `LinkedList` làm stack/queue đơn luồng; chuẩn hiện đại là **`Deque<T> q = new ArrayDeque<>()`** (chú ý `ArrayDeque` không cho phép `null`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn hash table, cây tìm kiếm hoặc heap dựa trên yêu cầu tra cứu, thứ tự và ưu tiên như thế nào?"
+        knowledge: "So sánh chức năng và chi phí giữa Hash Table (tra cứu khóa trung bình O(1), không thứ tự), Cây tìm kiếm cân bằng (tra cứu/duyệt có thứ tự O(log n)) và Heap (lấy/cập nhật phần tử cực trị ưu tiên O(log n))."
+        answer: |
+          Chọn **Hash Table** khi cần tra cứu/thêm/xóa theo khóa chính xác ở tốc độ **`O(1)` trung bình** và không cần thứ tự; chọn **Balanced Search Tree** (AVL / Red-Black Tree) khi cần **duyệt có thứ tự, truy vấn khoảng (`range query`) hoặc cận `floor/ceiling` trong `O(log n)` đảm bảo**; và chọn **Heap (Priority Queue)** khi chỉ cần liên tục **lấy ra phần tử nhỏ nhất hoặc lớn nhất (`O(log n)`)**.
+
+          **Bảng đối chiếu chọn cấu trúc dữ liệu:**
+
+          | Thao tác | Hash Table (`HashMap`) | Balanced BST (`TreeMap`) | Binary Heap (`PriorityQueue`) |
+          | :--- | :--- | :--- | :--- |
+          | **Tìm theo khóa chính xác** | **`O(1)` avg** (`O(n)` worst) | `O(log n)` worst | `O(n)` (không hỗ trợ tìm nhanh) |
+          | **Lấy min / max (`peek`)** | `O(n)` | `O(log n)` (hoặc `O(1)` nếu cache) | **`O(1)`** (`poll` mất `O(log n)`) |
+          | **Duyệt tăng dần / Range `[L, R]`** | Không hỗ trợ (phải sort `O(n log n)`) | **`O(log n + k)`** (duyệt In-order) | Không hỗ trợ (heap chỉ có thứ tự từng phần cha-con) |
+          | **Chi phí bộ nhớ phụ** | Bảng bucket + load factor (~0.75) | Mỗi node lưu left/right/parent/color | Rất gọn (mảng liên tiếp 1D, zero pointer!) |
+
+          **Ví dụ minh họa:**
+          - Đếm tần suất từ khóa hoặc kiểm tra trùng ID -> **`HashMap` / `HashSet`**.
+          - Tìm sự kiện gần nhất trước thời điểm `T` hoặc lấy các đơn hàng trong khoảng giá `[100k..500k]` -> **`TreeMap`** (`floorEntry`, `subMap`).
+          - Bộ lập lịch luôn rút tác vụ có `deadline` nhỏ nhất ra chạy tiếp hoặc tìm **Top-K** phần tử lớn nhất -> **`PriorityQueue` (Heap)**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy Heap:** Nhiều người nghĩ Heap đã sắp xếp toàn bộ mảng nên `heap[1]` là phần tử nhỏ thứ hai nhưng sai ở phần tử thứ 3 (`heap[3]` có thể nhỏ hơn `heap[2]`!), hoặc cố dùng `PriorityQueue` cho truy vấn *tìm kiếm theo key bất kỳ* (tốn `O(n)` cho `remove(obj)`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn biểu diễn quan hệ giữa các thực thể thành đồ thị và xác định đỉnh, cạnh cùng thuộc tính cần lưu như thế nào?"
+        knowledge: "Mô hình hóa mạng quan hệ bằng đồ thị G = (V, E): xác định đối tượng làm đỉnh, quan hệ làm cạnh (có hướng hay vô hướng, có trọng số hay không), và chọn danh sách kề hoặc ma trận kề phù hợp."
+        answer: |
+          Để mô hình hóa một bài toán mạng quan hệ thành đồ thị **`G = (V, E)`**, ta ánh xạ các thực thể độc lập thành tập đỉnh **`V`**, mối liên hệ giữa chúng thành tập cạnh **`E`** (xác định rõ **có hướng/vô hướng** và **có trọng số/không trọng số**), rồi chọn **Danh sách kề (Adjacency List)** cho đồ thị thưa hoặc **Ma trận kề (Adjacency Matrix)** cho đồ thị dày cần kiểm tra cạnh `O(1)`.
+
+          **Ba bước thiết kế biểu diễn đồ thị:**
+          1. **Xác định Đỉnh (`V`) & Cạnh (`E`):** Ví dụ mạng xã hội theo dõi (follow) là **có hướng** (`A -> B` khác `B -> A`), kết bạn là **vô hướng**; mạng định tuyến có chi phí/độ trễ là **có trọng số**.
+          2. **Xác định thuộc tính đi kèm:** Đỉnh lưu ID/trạng thái; cạnh lưu trọng số/loại quan hệ/timestamp.
+          3. **Chọn cấu trúc lưu trữ phù hợp mật độ `|E|` vs `|V|²`:**
+
+          | Tiêu chí | Danh sách kề (Adjacency List) | Ma trận kề (Adjacency Matrix) |
+          | :--- | :--- | :--- |
+          | **Bộ nhớ** | **`O(V + E)`** (tối ưu cho đồ thị thưa thực tế) | `O(V²)` (tốn 10 GB nếu `V = 100.000` dù ít cạnh!) |
+          | **Kiểm tra có cạnh `(u, v)`** | `O(deg(u))` (hoặc `O(1)` nếu dùng `HashSet` kề) | **`O(1)`** (`matrix[u][v]`) |
+          | **Duyệt mọi hàng xóm của `u`** | **`O(deg(u))`** (nhanh với BFS/DFS) | `O(V)` (phải quét cả hàng dài kể cả ô 0) |
+
+          **Ví dụ minh họa:**
+          Mạng đường bay hoặc mạng người dùng có 1 triệu đỉnh, trung bình mỗi người chỉ có ~100 kết nối (`|E| ≈ 10^8`): bắt buộc dùng **Danh sách kề (`O(V + E)`)** chứ không thể dùng Ma trận kề (`10^12` ô nhớ!).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi bài toán cho cạnh dưới dạng danh sách các cặp `[u, v]` rời rạc, luôn làm rõ xem đồ thị có thể có **cạnh song song (multi-edge)**, **cạnh tự nối (self-loop)**, hay **không liên thông** (nhiều thành phần rời nhau) trước khi chạy thuật toán.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn BFS hoặc DFS để duyệt một mạng quan hệ và đánh giá chi phí của từng cách như thế nào?"
+        knowledge: "So sánh chiến lược duyệt đồ thị BFS (duyệt theo lớp, tìm đường đi ngắn nhất không trọng số, tốn bộ nhớ theo độ rộng) và DFS (đi sâu theo nhánh, phát hiện chu trình/thành phần liên thông, tốn bộ nhớ theo độ sâu), cùng chi phí O(V + E)."
+        answer: |
+          Cả **BFS** và **DFS** đều duyệt đồ thị với độ phức tạp thời gian **`O(V + E)`** (khi dùng danh sách kề), nhưng **BFS** duyệt theo từng lớp đồng tâm từ gần ra xa nên tìm được **đường đi ngắn nhất (ít cạnh nhất)** trên đồ thị không trọng số, còn **DFS** đi sâu hết một nhánh trước nên tự nhiên cho **phát hiện chu trình, sắp xếp topo và tìm thành phần liên thông mạnh**.
+
+          **Bảng so sánh BFS và DFS:**
+
+          | Tiêu chí | BFS (Breadth-First Search) | DFS (Depth-First Search) |
+          | :--- | :--- | :--- |
+          | **Cấu trúc điều khiển** | **Queue** (FIFO) | **Stack** (LIFO) hoặc **Đệ quy** |
+          | **Thứ tự thăm** | Theo từng tầng khoảng cách `1, 2, 3...` từ gốc | Đi hết chiều sâu một nhánh rồi quay lui |
+          | **Đường đi ngắn nhất (không trọng số)** | **Có** (lần đầu chạm đích là ngắn nhất) | **Không** (có thể tìm đường vòng dài trước) |
+          | **Bộ nhớ phụ (Worst case)** | `O(W)` theo **độ rộng** tối đa (tốn lớn nếu đồ thị tỏa rộng như mạng xã hội) | `O(H)` theo **độ sâu** tối đa (tuy nhiên có rủi ro tràn call stack nếu đệ quy sâu `O(V)`) |
+
+          **Ví dụ minh họa:**
+          - Tìm *"Số bước kết nối ít nhất từ người A đến người B"* hoặc *"Đường thoát mê cung ngắn nhất"* -> **BFS**.
+          - Kiểm tra *"Lịch build module / bảng DB khóa ngoại có phụ thuộc vòng tròn (cycle) hay không"* -> **DFS** (3 màu: `UNVISITED / VISITING / VISITED`).
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Hai lỗi kinh điển khi code BFS/DFS:** (1) Với đồ thị tổng quát (có chu trình), **phải đánh dấu `visited` ngay lúc đẩy vào Queue trong BFS** (không đợi lúc `poll()` ra mới đánh dấu — nếu đợi lúc `poll()`, cùng một đỉnh sẽ bị nhét vào Queue nhiều lần gây bùng nổ bộ nhớ và TLE!); (2) Nếu đồ thị có thể không liên thông, phải vòng qua mọi đỉnh `0..V-1` để gọi BFS/DFS cho từng thành phần.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bộ nhớ, thực thi chương trình và hệ điều hành"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vì sao cách bố trí dữ liệu trong bộ nhớ ảnh hưởng đến tốc độ chương trình dù thuật toán có cùng độ phức tạp ra sao?"
+        knowledge: "Hệ thống phân cấp bộ nhớ (CPU registers, L1/L2/L3 cache, RAM) và nguyên lý tính cục bộ không gian/thời gian (spatial/temporal locality): bố trí dữ liệu liên tiếp giúp giảm cache miss và tăng tốc đáng kể ở cùng bậc Big O."
+        answer: |
+          Dù hai chương trình có cùng độ phức tạp Big O, cách bố trí dữ liệu trong bộ nhớ quyết định tốc độ thực tế vì CPU đọc dữ liệu qua **hệ thống phân cấp bộ nhớ (Registers -> L1/L2/L3 Cache -> RAM)** theo từng khối **cache line (~64 byte)**; dữ liệu nằm liên tiếp tận dụng **tính cục bộ không gian (spatial locality)** giúp giảm mạnh **cache miss** vốn chậm gấp hàng chục đến hàng trăm lần.
+
+          **Phân cấp độ trễ và hai nguyên lý Locality:**
+          - **Spatial Locality:** Khi CPU đọc `arr[i]`, bộ nhớ đệm nạp sẵn cả cache line chứa `arr[i+1], arr[i+2]...` nên các phần tử kế tiếp chạm trúng L1 cache (~1 ns) thay vì phải chờ RAM (~80–100 ns).
+          - **Temporal Locality:** Dữ liệu vừa truy cập có xu hướng được dùng lại ngay (như biến đếm vòng lặp, đầu ngăn xếp) và được giữ nóng trong L1/register.
+
+          **Ví dụ minh họa (Duyệt ma trận `N × N` theo hàng vs theo cột):**
+          ```java
+          // NHANH (Row-major: truy cập liên tiếp các ô nhớ kề nhau -> cache hit cao):
+          for (int r = 0; r < n; r++) for (int c = 0; c < n; c++) sum += matrix[r][c];
+          // CHẬM hơn nhiều lần dù cùng O(n^2) (Column-major: nhảy bước dài qua từng hàng -> cache miss liên tục):
+          for (int c = 0; c < n; c++) for (int r = 0; r < n; r++) sum += matrix[r][c];
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đây cũng là lý do cấu trúc dữ liệu phẳng trên mảng (`ArrayList`, `ArrayDeque`, open-addressing hash table) thường vượt xa các cấu trúc nhiều con trỏ (`LinkedList`, cây cấp phát rời rạc) trên CPU hiện đại — dù cùng bậc Big O.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn mô tả đường đi từ mã nguồn qua biên dịch hoặc thông dịch đến lệnh được bộ xử lý thực thi như thế nào?"
+        knowledge: "Chuỗi chuyển đổi thực thi chương trình: từ mã nguồn qua tiền xử lý, biên dịch sang mã máy/bytecode (AOT/JIT) hoặc thông dịch từng lệnh, nạp vào bộ nhớ và vòng lặp nạp–giải mã–thực thi (fetch-decode-execute) của CPU."
+        answer: |
+          Mã nguồn con người viết đi qua một chuỗi chuyển đổi để biến thành lệnh nhị phân mà CPU thực thi trong vòng lặp **Fetch–Decode–Execute**: hoặc được **biên dịch trước (AOT)** thẳng ra mã máy gốc của CPU, hoặc được biên dịch sang **bytecode trung gian** để máy ảo thông dịch kết hợp **JIT compiler** tối ưu hóa ngay lúc chạy.
+
+          **So sánh hai mô hình biên dịch / thực thi phổ biến:**
+
+          | Mô hình | Đường đi chuyển đổi | Ưu điểm & Nhược điểm |
+          | :--- | :--- | :--- |
+          | **Biên dịch AOT** (C, Rust, Go) | Source -> Tiền xử lý -> Compile AST/IR -> Link thành **Machine Code** -> OS nạp ELF/PE vào RAM | Khởi động tức thì, ít tốn RAM runtime; nhưng phụ thuộc kiến trúc CPU đích (x86 vs ARM) |
+          | **Bytecode + Interpreter + JIT** (Java JVM) | `.java` -> `javac` -> `.class` (Bytecode) -> ClassLoader nạp -> Interpreter chạy đầu -> **JIT (C1/C2)** biên dịch đoạn nóng sang Machine Code | Chạy đa nền tảng, JIT tối ưu theo dữ liệu thực tế (PGO, inline); tốn thời gian warm-up và RAM JVM |
+
+          **Chu trình tại CPU cho mỗi lệnh máy:**
+          1. **Fetch:** Thanh ghi Program Counter (`PC`) trỏ tới địa chỉ lệnh kế tiếp trong bộ nhớ/I-cache và nạp lệnh vào CPU.
+          2. **Decode:** Bộ giải mã tách opcode và toán hạng (thanh ghi, địa chỉ nhớ).
+          3. **Execute:** ALU/FPU thực hiện phép tính, cập nhật thanh ghi/bộ nhớ và tăng `PC`.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Đừng đánh đồng Java là "ngôn ngữ thông dịch chậm": trên JVM hiện đại (HotSpot), các đoạn code chạy nhiều (hot paths) được **JIT biên dịch thẳng thành mã máy gốc** (thậm chí tối ưu inlining động vượt qua biên file tốt hơn cả AOT tĩnh ở một số workload dài).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt vùng nhớ stack và heap theo vòng đời dữ liệu và cách chương trình quản lý cấp phát như thế nào?"
+        knowledge: "Sự khác biệt giữa Stack (cấp phát/thu hồi tự động LIFO theo khung hàm, kích thước nhỏ, rất nhanh) và Heap (cấp phát động linh hoạt theo vòng đời dữ liệu, quản lý thủ công hoặc qua Garbage Collector, có chi phí phân mảnh)."
+        answer: |
+          **Stack** và **Heap** khác nhau căn bản ở **vòng đời dữ liệu** và **cơ chế cấp phát**: Stack cấp phát/thu hồi tự động theo thứ tự **LIFO gắn với từng lời gọi hàm** của mỗi luồng (cực nhanh, kích thước nhỏ cố định), còn Heap là vùng nhớ dùng chung linh hoạt cho **dữ liệu có vòng đời động vượt ra ngoài phạm vi hàm**, do lập trình viên hoặc Garbage Collector quản lý.
+
+          **Bảng so sánh vùng nhớ Stack và Heap:**
+
+          | Tiêu chí | Stack | Heap |
+          | :--- | :--- | :--- |
+          | **Phạm vi & Chia sẻ** | **Riêng cho từng thread** (không cần đồng bộ) | **Dùng chung cho toàn tiến trình** (phải đồng bộ khi đa luồng) |
+          | **Cơ chế cấp/thu hồi** | Tăng/giảm con trỏ stack (O(1) 1 lệnh CPU), tự giải phóng khi `return` | Cấp phát động qua allocator + free thủ công (C/C++) hoặc GC (Java/Go) |
+          | **Vòng đời dữ liệu** | Gắn chặt vào stack frame của hàm đang chạy | Tồn tại tới khi `free()` hoặc không còn GC Root nào trỏ tới |
+          | **Kích thước & Lỗi đặc trưng** | Nhỏ (~vài trăm KB – 1 MB/thread); **`StackOverflowError`** | Lớn (tới hàng GB RAM); **`OutOfMemoryError` / Memory Leak / Fragmentation** |
+
+          **Ví dụ minh họa (trong Java):**
+          ```java
+          void calculate() {
+              int localSum = 10;              // Giá trị `10` nằm ngay trên Stack frame của thread
+              Order order = new Order("A1");  // Biến tham chiếu `order` trên Stack; đối tượng `Order` nằm trên Heap!
+          } // Thoát hàm: `localSum` và biến `order` biến mất tức thì; object trên Heap chờ GC nếu không còn ai giữ
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nhờ **Escape Analysis**, JIT compiler của JVM hiện đại có thể phát hiện một object `new Point(x, y)` không bao giờ thoát ra ngoài hàm và **loại bỏ cấp phát trên Heap (Scalar Replacement)**, đưa thẳng các trường của nó lên Stack hoặc thanh ghi CPU!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi một chương trình tiêu thụ bộ nhớ ngày càng tăng, bạn tổ chức việc tìm nguyên nhân rò rỉ hoặc giữ dữ liệu quá lâu ra sao?"
+        knowledge: "Phương pháp chẩn đoán phình bộ nhớ (memory leak / unbounded retention): theo dõi biểu đồ heap theo thời gian, chụp và đối chiếu heap dump để truy tìm chuỗi tham chiếu giữ sống đối tượng không còn dùng."
+        answer: |
+          Khi tiến trình tiêu thụ bộ nhớ tăng dần không hạ (memory leak hoặc unbounded retention), cần kiểm tra **xu hướng heap sau mỗi lần Full GC**, sau đó **chụp và đối chiếu hai bản Heap Dump** ở hai thời điểm cách nhau để truy ngược chuỗi tham chiếu từ **GC Root** đang giữ sống các đối tượng không còn dùng.
+
+          **Quy trình 4 bước điều tra phình bộ nhớ:**
+          1. **Xác nhận rò rỉ thật vs bộ nhớ tạm chưa GC:** Theo dõi biểu đồ **Heap used sau Full GC** (hoặc bật GC log / Micrometer JVM metrics). Nếu đáy biểu đồ hình răng cưa tăng tịnh tiến theo thời gian -> chắc chắn có đối tượng bị giữ sống lâu dài.
+          2. **Phân biệt Heap Leak vs Off-heap/Native Leak:** Kiểm tra RSS của tiến trình OS so với JVM Heap (`jcmd <pid> VM.native_memory summary`): nếu Heap ổn định nhưng RSS tăng mãi -> nghi ngờ DirectByteBuffer, JNI, hoặc thread stack leak.
+          3. **Chụp & So sánh Heap Dump (`Dominator Tree`):** Dùng `jcmd <pid> GC.heap_dump /tmp/heap1.hprof` tại T1 và T2, mở bằng Eclipse MAT / VisualVM để xem lớp nào tăng mạnh về retained size.
+          4. **Truy Path to GC Roots:** Lần theo chuỗi tham chiếu giữ sống điển hình: `static Map/Cache` không có eviction/TTL, listener chưa hủy đăng ký, `ThreadLocal` trong thread pool quên `remove()`, hoặc `InputStream`/connection chưa đóng.
+
+          **Ví dụ minh họa (Nguyên nhân kinh điển trên Java):**
+          ```java
+          // BẪY: Key tự định nghĩa quên equals/hashCode hoặc Map tĩnh tăng mãi không giới hạn TTL/maxSize
+          private static final Map<String, byte[]> CACHE = new HashMap<>(); // Giữ sống vĩnh viễn từ GC Root!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Trong ngôn ngữ có GC (Java, Go, JS), "memory leak" hiếm khi là *quên `free()`* mà là **"unintentional object retention"** — lập trình viên vẫn vô tình giữ một tham chiếu tới đối tượng từ một cấu trúc sống lâu (static map, queue, thread pool) nên GC *không được phép* thu hồi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích vai trò của hệ điều hành trong việc quản lý tiến trình, luồng và chia sẻ tài nguyên máy tính như thế nào?"
+        knowledge: "Vai trò của nhân hệ điều hành (OS Kernel): trừu tượng hóa phần cứng qua tiến trình (không gian địa chỉ tách biệt), luồng thực thi chia sẻ bộ nhớ, bộ lập lịch CPU (context switch) và cơ chế đồng bộ tài nguyên."
+        answer: |
+          **Hệ điều hành (OS Kernel)** đóng vai trò lớp trung gian ảo hóa phần cứng để nhiều chương trình chạy an toàn trên cùng một máy tính: nó cô lập không gian địa chỉ và tài nguyên qua **tiến trình (process)**, chia sẻ đơn vị thực thi qua **luồng (thread)**, điều phối CPU qua **scheduler (context switch)** và cung cấp cơ chế đồng bộ/cấp phát I/O.
+
+          **Bốn chức năng trụ cột của OS Kernel đối với chương trình:**
+          1. **Quản lý Tiến trình & Bộ nhớ ảo (Virtual Memory):** Cấp cho mỗi process một bảng trang (page table) và không gian địa chỉ riêng biệt; một chương trình bị segfault không thể ghi đè làm sập RAM của process khác.
+          2. **Quản lý Luồng & Lập lịch CPU:** Cấp phát time-slice trên từng lõi CPU cho các thread ở trạng thái `READY`, tạm dừng khi chờ I/O (`BLOCKED`) để lõi không bị rảnh.
+          3. **Trừu tượng hóa I/O & Hệ thống tệp:** Cung cấp syscall chuẩn (`read`, `write`, `socket`, `epoll`) kiểm soát quyền truy cập đĩa/mạng thay vì để ứng dụng chọc thẳng phần cứng.
+          4. **Đồng bộ & Giao tiếp liên tiến trình:** Cung cấp futex/mutex, pipe, shared memory, signal.
+
+          **Ví dụ minh họa (Chuyển ngữ cảnh Kernel vs User Space):**
+          Khi ứng dụng gọi `Files.readAllBytes()`, CPU thực hiện **system call** chuyển từ *User mode* sang *Kernel mode* để OS kiểm tra quyền tệp, đọc trang đĩa vào page cache, đưa thread sang ngủ chờ DMA hoàn tất, cho thread khác chạy tạm, rồi đánh thức thread ban đầu trả dữ liệu về user space.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Các thao tác như cấp phát quá nhiều OS thread, gọi syscall quá dày với buffer nhỏ (1 byte mỗi lần `read`), hay chuyển ngữ cảnh liên tục đều tốn chi phí **User <-> Kernel mode transition** và làm nguội CPU cache/TLB.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt concurrency và parallelism khi giải thích vì sao chương trình có nhiều tác vụ chưa chắc chạy nhanh hơn ra sao?"
+        knowledge: "Phân biệt Concurrency (điều phối nhiều tác vụ đan xen tiến triển trên một hoặc nhiều lõi) và Parallelism (chạy đồng thời thực sự trên nhiều nhân), cùng chi phí đồng bộ, tranh chấp khóa và chuyển ngữ cảnh khiến tốc độ không tăng tuyến tính."
+        answer: |
+          **Concurrency** là cách cấu trúc chương trình để nhiều tác vụ cùng tiến triển đan xen (có thể chỉ trên 1 lõi CPU), còn **Parallelism** là việc nhiều tác vụ thực thi vật lý tại cùng một nano-giây trên nhiều lõi; chương trình nhiều tác vụ chưa chắc chạy nhanh hơn vì chịu giới hạn của **phần tuần tự (Amdahl's Law)** cùng chi phí **đồng bộ, tranh chấp khóa và chuyển ngữ cảnh**.
+
+          **Bốn lý do chia nhiều tác vụ vẫn không nhanh hơn (thậm chí chậm hơn):**
+          1. **Giới hạn phần tuần tự (Amdahl's Law):** Nếu 25% thời gian bắt buộc chạy tuần tự, dù chạy trên 1.000 lõi CPU thì tốc độ tăng tối đa vẫn không vượt quá `1 / 0.25 = 4x`.
+          2. **Lock Contention & Cache-line Bouncing:** Nhiều thread tranh giành cùng một lock hoặc cập nhật chung một biến atomic/cache line khiến CPU mất phần lớn thời gian chờ và đồng bộ cache giữa các lõi.
+          3. **Context Switching Overhead:** Số thread chạy đồng thời vượt quá số lõi CPU cho workload CPU-bound làm CPU tốn chu kỳ lưu/nạp thanh ghi và làm nguội L1/L2 cache.
+          4. **Overhead chia nhỏ quá mức (Over-decomposition):** Chi phí tạo task, đưa vào queue và merge kết quả lớn hơn công việc bên trong.
+
+          **Ví dụ minh họa:**
+          Tính tổng một mảng nhỏ 1.000 số nguyên bằng `parallelStream()`: tách ra cho 8 luồng trên `ForkJoinPool` thường chậm hơn vòng `for` đơn luồng nhiều lần vì chi phí điều phối vượt xa 1.000 phép cộng mất chưa tới 1 microsecond.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi muốn tăng tốc bằng đa luồng, luôn xác định trước bài toán đang nghẽn ở **chờ I/O** (concurrency giúp chồng lấp thời gian chờ) hay **tính toán CPU** (chỉ tăng tốc khi chia được lên nhiều lõi thực và công việc mỗi nhánh đủ lớn).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn phân tích tác động của lịch thực thi và việc chia sẻ trạng thái đến kết quả của chương trình nhiều luồng như thế nào?"
+        knowledge: "Bản chất phi tất định của lịch lập lịch luồng (thread scheduling) và nguy cơ race condition khi nhiều luồng đọc-ghi trạng thái dùng chung không đồng bộ, dẫn tới nhu cầu khóa (mutex), thao tác nguyên tử hoặc dữ liệu bất biến."
+        answer: |
+          Trong chương trình đa luồng, thứ tự chạy đan xen giữa các thread do OS scheduler và phần cứng quyết định mang tính **phi tất định (nondeterministic)**; nếu nhiều luồng cùng đọc và ghi lên **trạng thái dùng chung (shared mutable state)** mà không đồng bộ, thứ tự đan xen có thể gây **lost update, thấy dữ liệu cũ (stale read) hoặc hỏng bất biến**.
+
+          **Ba vấn đề xảy ra khi thiếu đồng bộ trên trạng thái dùng chung:**
+          1. **Atomicity violation (Lost update / Check-then-act):** Phép `count++` gồm 3 bước tách rời (`đọc -> cộng -> ghi`). Hai thread cùng đọc `10`, cùng cộng và cùng ghi `11` -> mất 1 lượt tăng.
+          2. **Visibility violation:** Do CPU cache cục bộ hoặc JIT tối ưu giữ biến trong thanh ghi, thread này ghi `stop = true` nhưng thread kia không nhìn thấy kịp.
+          3. **Reordering:** Compiler hoặc CPU có thể đảo thứ tự hai lệnh ghi không phụ thuộc nhau trên một luồng, làm luồng khác thấy cờ `ready == true` trong khi dữ liệu kèm theo chưa khởi tạo xong.
+
+          **Ví dụ minh họa & Các giải pháp chuẩn:**
+          ```java
+          // LỖI: count++ trên biến int dùng chung bị mất cập nhật khi 2 thread chạy song song
+          // GIẢI PHÁP theo thứ tự ưu tiên:
+          // 1. Bỏ chia sẻ (biến cục bộ / dữ liệu bất biến / message passing)
+          // 2. Atomic/CAS cho 1 biến: AtomicInteger count = new AtomicInteger(); count.incrementAndGet();
+          // 3. Lock (synchronized / ReentrantLock) cho bất biến nhiều biến
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Không được dựa vào `Thread.sleep()` hay kết quả chạy thử "10 lần đều đúng"** để kết luận code đa luồng là an toàn; mọi truy cập shared mutable state bắt buộc phải có quan hệ **happens-before** rõ ràng qua lock, `volatile` hoặc `Atomic*`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn phân biệt dữ liệu trong RAM với dữ liệu lưu trữ bền vững và lựa chọn cơ chế ghi nhận trước sự cố như thế nào?"
+        knowledge: "Sự khác biệt giữa bộ nhớ khả biến (RAM mất dữ liệu khi mất điện) và lưu trữ bền vững (SSD/HDD), cùng các kỹ thuật bảo toàn dữ liệu trước sự cố như Write-Ahead Logging (WAL), fsync và checkpoint."
+        answer: |
+          **RAM (bộ nhớ khả biến)** truy cập cực nhanh (~ns) nhưng **mất sạch dữ liệu khi mất điện hoặc crash tiến trình**, còn **lưu trữ bền vững (SSD/HDD)** giữ dữ liệu qua sự cố nhưng chậm hơn hàng nghìn đến hàng triệu lần (~µs–ms). Để vừa nhanh vừa không mất dữ liệu, hệ thống dùng **Write-Ahead Logging (WAL) kết hợp `fsync` và Checkpoint**.
+
+          **Cơ chế kết hợp tốc độ RAM và độ bền vững đĩa:**
+          1. **Write-Ahead Logging (WAL):** Trước khi cập nhật các trang dữ liệu nằm rải rác trên đĩa (random I/O rất chậm), hệ thống **ghi tuần tự (append-only)** bản ghi mô tả thay đổi vào file log trên đĩa -> ghi tuần tự cực nhanh.
+          2. **`fsync()` ép xuống phần cứng vật lý:** Lời gọi `write()` thông thường mới chỉ đẩy dữ liệu vào **OS Page Cache (vẫn nằm trên RAM!)**. Chỉ khi gọi `fsync()`, OS mới buộc ổ đĩa ghi thật xuống bộ nhớ flash/từ tính không khả biến.
+          3. **Checkpoint & Recovery:** Cập nhật thay đổi vào cấu trúc dữ liệu chính trong RAM trước, định kỳ xả trang bẩn xuống đĩa (checkpoint) và cắt bớt WAL cũ; khi crash, hệ thống đọc WAL từ checkpoint gần nhất để **redo/undo** khôi phục trạng thái nhất quán.
+
+          **Ví dụ minh họa:**
+          Database (PostgreSQL/InnoDB) hay Message Broker (Kafka) không viết ngẫu nhiên thẳng vào B-Tree trên đĩa ở mỗi giao dịch; thay vào đó chúng ghi tuần tự vào WAL/Commit Log + `fsync`, trả lời `COMMIT OK` cực nhanh mà vẫn an toàn 100% khi rút phích cắm điện.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Bẫy `write()` không `fsync()`:** Rất nhiều ứng dụng tự ghi file log/file trạng thái chỉ gọi `FileOutputStream.write()` rồi `flush()` (chỉ đẩy ra khỏi buffer JVM vào OS Page Cache, **chưa xuống đĩa thật**!). Nếu mất điện OS ngay sau đó, file vẫn có thể bị rỗng hoặc lỗi nửa chừng (`Force` qua `FileChannel.force(true)` tương ứng `fsync`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Mạng máy tính và truyền thông phân tán"
+    questions:
+      - index: 0
+        question: "Bạn mô tả việc một yêu cầu ứng dụng đi qua các tầng mạng và được định tuyến từ máy khách đến máy chủ ra sao?"
+        knowledge: "Mô hình phân tầng mạng (TCP/IP): đóng gói dữ liệu từ tầng ứng dụng (HTTP/RPC) qua giao vận (TCP/UDP, cổng), mạng (IP, bảng định tuyến giữa các router) và liên kết vật lý kèm phân giải DNS."
+        answer: |
+          Một yêu cầu ứng dụng đi từ máy khách đến máy chủ qua mô hình phân tầng **TCP/IP**: đầu tiên phân giải tên miền qua **DNS**, sau đó dữ liệu được **đóng gói (encapsulation)** từ tầng Ứng dụng xuống Giao vận, Mạng, Liên kết dữ liệu để các **router định tuyến qua nhiều chặng** tới đích rồi **mở gói (decapsulation)** ngược lên ứng dụng máy chủ.
+
+          **Đường đi chi tiết qua 4 tầng TCP/IP:**
+          1. **DNS Resolution:** Client hỏi hệ thống DNS để ánh xạ tên miền (`api.example.com`) thành địa chỉ IP máy chủ (có cache ở OS/resolver).
+          2. **Tầng Ứng dụng (HTTP/gRPC):** Tạo bản tin request (method, path, headers, body); nếu dùng HTTPS thì thực hiện bắt tay **TLS** để mã hóa.
+          3. **Tầng Giao vận (TCP/UDP):** Chia dữ liệu thành các segment, gắn số cổng nguồn/đích (vd `:443`), thực hiện **TCP 3-way handshake** (`SYN -> SYN-ACK -> ACK`), đánh số thứ tự và kiểm soát luồng/tắc nghẽn.
+          4. **Tầng Mạng (IP) & Liên kết (Ethernet/Wi-Fi):** Gắn IP nguồn/đích thành packet; mỗi router dọc đường tra **bảng định tuyến (routing table)** chuyển tiếp packet qua từng hop (đổi MAC address tại mỗi hop qua ARP) tới đúng máy chủ đích, nơi OS mở gói theo port để giao cho process đang lắng nghe.
+
+          **Ví dụ minh họa (Quá trình đóng gói):**
+          ```text
+          [HTTP Payload] -> [TCP Header | HTTP] -> [IP Header | TCP | HTTP] -> [Ethernet Frame | IP | TCP | HTTP]
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Khi chẩn đoán một API chậm bất thường, luôn tách biệt rõ độ trễ ở từng chặng đầu nối: **DNS lookup -> TCP handshake (1 RTT) -> TLS handshake (1–2 RTT) -> Time to First Byte (server xử lý) -> Content Download** (thay vì mặc định đổ lỗi cho code backend).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích vì sao độ trễ, mất gói và lỗi kết nối làm việc trao đổi dữ liệu qua mạng khác với lời gọi hàm nội bộ như thế nào?"
+        knowledge: "Tám ngộ nhận phổ biến trong tính toán phân tán (network is reliable, latency is zero...): độ trễ truyền dẫn, mất gói, tái sắp xếp gói và lỗi bán phần (partial failure) khiến gọi mạng không bao giờ an toàn và tức thời như gọi hàm nội bộ."
+        answer: |
+          Gọi qua mạng hoàn toàn khác gọi hàm nội bộ vì mạng chịu **độ trễ lớn và biến thiên**, **mất gói / lặp gói**, **chia cắt mạng (network partition)** và **lỗi bán phần (partial failure)** — những hiện tượng gắn liền với *Tám ngộ nhận trong tính toán phân tán* (mạng tin cậy, độ trễ bằng 0, băng thông vô hạn...).
+
+          **Bảng so sánh Gọi hàm nội bộ vs Gọi qua mạng:**
+
+          | Tiêu chí | Gọi hàm nội bộ (In-process) | Gọi qua mạng (RPC / HTTP) |
+          | :--- | :--- | :--- |
+          | **Độ trễ** | Nanoseconds, ổn định | Hàng ms đến giây, dao động mạnh (tail latency) |
+          | **Kiểu lỗi (Failure mode)** | Hoặc thành công, hoặc ném lỗi/crash cả process | **Lỗi bán phần / Không chắc chắn (In-doubt)**: gửi thành công nhưng mất phản hồi trả về! |
+          | **Thứ tự & Trùng lặp** | Thực thi đúng 1 lần theo thứ tự gọi | Có thể mất, đến trễ, đảo thứ tự hoặc nhận trùng nếu retry |
+          | **Truyền dữ liệu** | Tham chiếu con trỏ nhanh trên RAM | Bắt buộc serialize/deserialize qua byte stream |
+
+          **Ví dụ minh họa (Trạng thái "In-doubt" khi Timeout):**
+          Client gọi `paymentService.charge(orderId)` qua HTTP với timeout 2 giây. Sau 2 giây không thấy phản hồi, client ném `SocketTimeoutException` — lúc này **không thể biết** là (1) gói request chưa tới server, (2) server đang xử lý chậm, hay (3) server **đã trừ tiền thành công** nhưng gói `200 OK` bị rớt trên đường về!
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Sai lầm thiết kế lớn nhất là tạo các interface *RPC trong suốt* trông giống hệt lời gọi hàm cục bộ rồi gọi chúng trong vòng lặp `for` 1.000 lần (gây thảm họa độ trễ **N+1 network round-trips**) hoặc không thiết kế **timeout + idempotency** cho trạng thái in-doubt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế ứng dụng xử lý timeout hoặc phản hồi lặp lại của yêu cầu mạng mà vẫn giữ kết quả nhất quán như thế nào?"
+        knowledge: "Cơ chế xử lý lỗi truyền thông tin cậy: thiết lập timeout hợp lý, chiến lược thử lại với exponential backoff và jitter, kết hợp tính lũy đẳng (idempotency key) để tránh thực thi trùng lặp khi mạng gửi lại yêu cầu."
+        answer: |
+          Để xử lý **timeout** và **phản hồi lặp lại** trên mạng không tin cậy mà vẫn giữ dữ liệu nhất quán, cần kết hợp 3 cơ chế: đặt **timeout chặt theo deadline**, thực hiện **retry có exponential backoff + random jitter + giới hạn ngân sách**, và bảo đảm **tính lũy đẳng (idempotency)** ở phía máy chủ cho mọi thao tác ghi.
+
+          **Bộ ba kỹ thuật truyền thông tin cậy:**
+          1. **Timeout rõ ràng (Connect + Read Timeout):** Không bao giờ dùng timeout vô hạn; tính `readTimeout` dựa trên thời gian còn lại của request SLA.
+          2. **Retry thông minh (Backoff + Full Jitter + Retry Budget):** Chỉ retry các lỗi tạm thời (network reset, timeout, HTTP 503/429); chờ tăng theo lũy thừa kèm độ trễ ngẫu nhiên (tránh **retry storm / thundering herd** làm sập server vừa hồi phục) và giới hạn số lần thử tối đa.
+          3. **Idempotency Key (Lũy đẳng) ở phía Server:** Client gắn `idempotencyKey` duy nhất cho mỗi giao dịch logic và giữ nguyên key đó qua mọi lần retry. Server lưu trạng thái/kết quả theo `idempotencyKey` nguyên tử (cùng DB transaction hoặc `UNIQUE` constraint) để lần gửi lặp trả lại đúng kết quả cũ mà không thực thi lại side effect.
+
+          **Ví dụ minh họa:**
+          ```http
+          POST /v1/payments
+          Idempotency-Key: pay-ord-98765
+          {"orderId": "98765", "amount": 250000}
+          ```
+          Dù client gặp timeout và gửi lại request trên 3 lần, server chỉ trừ tiền **đúng 1 lần** ở lần đầu và trả lại bản biên nhận đã lưu ở lần thứ 2 và 3.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Không bao giờ tự động retry** các request ghi (POST thanh toán, đặt hàng) nếu chưa xác nhận server đích đã cài đặt **idempotency key**; và không bao giờ retry lỗi `400 Bad Request` / `401` / `403` (retry chỉ lãng phí tải vì lỗi nghiệp vụ không tự hết).
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Cơ sở dữ liệu và tính nhất quán giao dịch"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của chỉ mục cơ sở dữ liệu trong việc tăng tốc truy vấn và chi phí phát sinh khi cập nhật dữ liệu ra sao?"
+        knowledge: "Cấu trúc chỉ mục (như B-Tree/Hash index) giúp thu hẹp không gian tìm kiếm từ quét toàn bảng O(n) xuống O(log n) khi đọc, đổi lại làm tăng dung lượng lưu trữ và chi phí cập nhật cây chỉ mục khi ghi/xóa/sửa."
+        answer: |
+          **Chỉ mục cơ sở dữ liệu (Index)** — phổ biến nhất là **B-Tree** hoặc **Hash Index** — hoạt động như mục lục sách giúp thu hẹp tìm kiếm khi đọc từ **quét toàn bảng `O(n)` xuống `O(log n)` hoặc `O(1)`**, nhưng đổi lại làm **tăng dung lượng lưu trữ trên đĩa/RAM** và làm **chậm thao tác ghi (`INSERT`/`UPDATE`/`DELETE`)** vì phải cập nhật đồng bộ cây chỉ mục.
+
+          **Đánh đổi (Trade-off) giữa Đọc và Ghi của Index:**
+
+          | Khía cạnh | Không có Index | Có Index (B-Tree) |
+          | :--- | :--- | :--- |
+          | **Truy vấn `WHERE col = ?` / Range** | Full table scan `O(n)` (I/O đĩa cực lớn) | Tìm qua cây cân bằng `O(log n)` (chỉ 3–4 page I/O cho hàng chục triệu dòng!) |
+          | **Thao tác `INSERT` / `DELETE` / `UPDATE` cột index** | Chỉ ghi vào bảng dữ liệu chính (`Heap`/`Clustered`) | Phải cập nhật bảng chính + **cập nhật & cân bằng mọi B-Tree index liên quan** (tốn thêm I/O & lock/latch) |
+          | **Chi phí lưu trữ** | Nhỏ | Mỗi index tốn thêm bộ nhớ trên đĩa và cạnh tranh RAM **Buffer Pool** |
+
+          **Ví dụ minh họa (Composite Index & Thứ tự cột):**
+          ```sql
+          CREATE INDEX idx_orders_user_created ON orders(user_id, created_at DESC);
+          -- Tận dụng tốt index: WHERE user_id = 42 AND created_at >= '2026-01-01'
+          -- KHÔNG tận dụng được (hoặc kém hiệu quả): WHERE created_at >= '2026-01-01' (bỏ qua cột trái user_id!)
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Ba sai lầm hay gặp về Index:** (1) Đánh index lên *mọi cột* làm nghẽn throughput ghi; (2) Đánh index trên cột độ phân biệt quá thấp (như `gender` chỉ có 2 giá trị — DB optimizer thường bỏ qua index vì full scan rẻ hơn random I/O); (3) Bọc hàm lên cột trong `WHERE` (như `WHERE YEAR(created_at) = 2026`) khiến DB **không dùng được B-Tree index** (phải viết lại thành `created_at >= '2026-01-01' AND created_at < '2027-01-01'`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn giữa lưu dữ liệu trùng lặp và chuẩn hóa quan hệ dựa trên tính nhất quán cùng nhu cầu truy vấn như thế nào?"
+        knowledge: "Đánh đổi giữa chuẩn hóa (normalization: giảm dư thừa, tránh bất thường cập nhật, đảm bảo nhất quán nhưng phải JOIN nhiều) và phi chuẩn hóa (denormalization: tăng tốc đọc cục bộ nhưng phải quản lý đồng bộ bản sao)."
+        answer: |
+          Chọn **chuẩn hóa (Normalization)** khi ưu tiên **tính nhất quán dữ liệu, giảm dư thừa và an toàn khi cập nhật**, và chỉ chọn **phi chuẩn hóa (Denormalization)** có kiểm soát khi **tải đọc áp đảo, chi phí `JOIN` nhiều bảng trở thành nút thắt độ trễ** và hệ thống có cơ chế đồng bộ các bản sao.
+
+          **Bảng so sánh Chuẩn hóa vs Phi chuẩn hóa:**
+
+          | Tiêu chí | Chuẩn hóa (3NF / BCNF) | Phi chuẩn hóa (Denormalization) |
+          | :--- | :--- | :--- |
+          | **Tính nhất quán (Source of Truth)** | **Cao** (mỗi sự thật lưu tại đúng 1 nơi) | Dễ lệch dữ liệu nếu quên cập nhật ở một trong các bản sao |
+          | **Bất thường ghi (Update/Delete Anomalies)** | Tránh triệt để | Dễ xảy ra (phải sửa nhiều bảng/nhiều dòng cho 1 thay đổi) |
+          | **Hiệu năng đọc & `JOIN`** | Cần `JOIN` qua nhiều bảng khi hiển thị tổng hợp | **Đọc cực nhanh** (1 lần đọc duy nhất, zero/ít `JOIN`) |
+          | **Chiến lược áp dụng** | Mặc định cho hệ thống giao dịch (OLTP), dữ liệu lõi | Bảng báo cáo/read-model, snapshot lịch sử (ví dụ giá sản phẩm lúc đặt hàng!) |
+
+          **Ví dụ minh họa (Khi nào Denormalization vừa nhanh vừa ĐÚNG nghiệp vụ):**
+          Trong bảng `order_items`, ta **cố tình lưu bản sao `unit_price_at_purchase`** thay vì lúc nào cũng `JOIN` lấy `products.current_price`: vừa giúp đọc hóa đơn nhanh, vừa bảo toàn sự thật lịch sử khi giá sản phẩm thay đổi về sau! Ngược lại, nếu lưu trùng `customer_email` ở 5 bảng mà user đổi email thường xuyên -> nên chuẩn hóa theo `customer_id`.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Nguyên tắc thiết kế thực chiến: **"Normalize until it hurts, denormalize until it works."** Bắt đầu từ thiết kế chuẩn hóa 3NF để giữ sạch mô hình nghiệp vụ; chỉ phi chuẩn hóa sau khi đo được bottleneck đọc thật sự (hoặc tách **CQRS Read Model / Cache** thay vì làm bẩn bảng ghi gốc).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn liên hệ tính nguyên tử của transaction với một quy trình nghiệp vụ gồm nhiều thao tác ghi như thế nào?"
+        knowledge: "Thuộc tính Atomicity trong ACID của transaction: gom nhiều thao tác ghi liên quan thành một đơn vị công việc không thể chia cắt (hoặc tất cả commit thành công hoặc rollback toàn bộ khi có lỗi giữa chừng)."
+        answer: |
+          Thuộc tính **Atomicity (Tính nguyên tử)** trong **ACID** bảo đảm một transaction gồm nhiều thao tác ghi liên quan (như trừ tiền người gửi, cộng tiền người nhận, ghi sổ cái) hoạt động theo nguyên tắc **"tất cả hoặc không có gì" (all-or-nothing)**: hoặc toàn bộ cùng `COMMIT` thành công, hoặc toàn bộ cùng `ROLLBACK` sạch sẽ nếu xảy ra lỗi giữa chừng.
+
+          **Cơ chế hiện thực Atomicity & Ý nghĩa nghiệp vụ:**
+          - **Nếu không có Transaction Atomicity:** Bước 1 trừ `500.000` khỏi tài khoản A đã ghi xong, ngay trước bước 2 cộng vào tài khoản B thì kết nối DB đứt hoặc server crash -> **500.000 biến mất khỏi hệ thống**, phá vỡ bất biến bảo toàn tổng số dư.
+          - **Bên dưới Database (Undo Log / WAL):** Khi transaction đang chạy, DB ghi lại giá trị cũ vào **Undo Log**; nếu lệnh bất kỳ thất bại, `ROLLBACK` tường minh, hoặc mất điện giữa chừng (khi khởi động lại phát hiện transaction chưa có bản ghi `COMMIT` trong WAL), DB hoàn tác mọi thay đổi dở dang về đúng trạng thái trước khi bắt đầu.
+
+          **Ví dụ minh họa (Chuyển khoản nguyên tử trong SQL):**
+          ```sql
+          BEGIN;
+          UPDATE accounts SET balance = balance - 500000 WHERE id = 1 AND balance >= 500000;
+          UPDATE accounts SET balance = balance + 500000 WHERE id = 2;
+          INSERT INTO ledger(from_id, to_id, amount) VALUES (1, 2, 500000);
+          COMMIT; -- Nếu bất kỳ lệnh nào lỗi hoặc vi phạm constraint, ROLLBACK trả nguyên trạng!
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - **Hai giới hạn cần phân biệt rõ trong phỏng vấn:** (1) **Atomicity không thay thế Isolation**: hai transaction nguyên tử chạy song song vẫn có thể đọc/ghi đè nhau nếu isolation level quá thấp (như thiếu `balance >= amount` hoặc thiếu lock/optimistic check); (2) **Transaction DB không tự bao trùm lời gọi HTTP/Message Broker bên ngoài** — đừng mở transaction DB trong lúc gọi API thanh toán ngoài, hãy dùng **Transactional Outbox** hoặc **Saga**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Kiểm thử, đo đạc và thiết kế giải pháp thực tế"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng cách kiểm thử và đo đạc một giải pháp thuật toán trên dữ liệu thực tế để đánh giá độ đúng và hiệu năng ra sao?"
+        knowledge: "Quy trình kiểm chứng thuật toán thực nghiệm: thiết kế bộ test phủ trường hợp biên và dữ liệu kích thước lớn, đối chiếu tính đúng đắn bằng oracle/stress test, và đo hiệu năng thực tế (warm-up, độ trễ phân vị, tiêu thụ bộ nhớ) trên phân bố dữ liệu thật."
+        answer: |
+          Để kiểm chứng một giải pháp thuật toán vừa **đúng về mặt logic** vừa **đạt hiệu năng thực tế**, cần kết hợp kiểm thử đúng đắn theo **trường hợp biên + đối chiếu oracle / stress test ngẫu nhiên**, với đo đạc hiệu năng có kiểm soát (**warm-up**, **phân vị p50/p95/p99**, **tiêu thụ RAM/GC**) trên **phân bố dữ liệu thật**.
+
+          **Quy trình 2 trục kiểm chứng thực nghiệm:**
+          1. **Kiểm chứng Tính đúng đắn (Correctness):**
+             - **Boundary & Edge cases:** Input rỗng, 1 phần tử, đã sắp sẵn/ngược, toàn phần tử trùng, giá trị cực đại/âm, đồ thị không liên thông/có chu trình.
+             - **Differential / Oracle Testing (Fuzzing):** Viết một giải pháp vét cạn đơn giản chắc chắn đúng (`O(n²)`/`O(2^n)`) cho `n` nhỏ, sinh 10.000 bộ input ngẫu nhiên (kèm trường hợp biên) và khẳng định thuật toán tối ưu luôn cho **cùng kết quả** với oracle.
+          2. **Đo đạc Hiệu năng (Benchmarking & Profiling):**
+             - **Chống sai lệch JIT/Warm-up:** Dùng công cụ chuẩn (như JMH hoặc chạy warmup đủ lâu) trước khi lấy số đo.
+             - **Đo trên dữ liệu giống production & nhiều mốc `n`:** Không chỉ test mảng random đều nếu production có dữ liệu lệch (Zipfian hot keys) hay đã sắp thứ tự sẵn; theo dõi **p95/p99 latency**, **memory footprint** và **tốc độ tăng trưởng** khi `n` tăng `10x`.
+
+          **Ví dụ minh họa (Oracle test tự động phát hiện bug logic phức tạp):**
+          ```java
+          for (int trial = 0; trial < 10_000; trial++) {
+              int[] input = randomArray(randomLen(0, 50));
+              if (!fastAlgorithm(input).equals(bruteForceOracle(input))) {
+                  throw new AssertionError("Mismatch on input: " + Arrays.toString(input));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Sai lầm kinh điển khi đo hiệu năng trên JVM là viết `long t0 = System.nanoTime(); algo(); System.out.println(System.nanoTime() - t0);` chạy đúng 1 lần trong `main()` — kết quả đó thực chất chỉ đo thời gian **class loading + interpreter chưa JIT** và **GC ngẫu nhiên**, hoàn toàn không phản ánh năng lực thật của thuật toán.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Khi thiết kế một chức năng tra cứu lớn có cache, cơ sở dữ liệu và API mạng, bạn kết hợp tư duy thuật toán với giới hạn hệ thống để chọn phương án như thế nào?"
+        knowledge: "Tư duy thiết kế hệ thống tra cứu đầu-cuối: kết hợp lựa chọn cấu trúc dữ liệu/thuật toán tối ưu với phân tầng cache (hit rate, TTL, invalidation), chỉ mục cơ sở dữ liệu, giới hạn băng thông/timeout API và độ trễ mục tiêu."
+        answer: |
+          Khi thiết kế một chức năng tra cứu quy mô lớn có **Cache, Database và API mạng**, cần kết hợp **tư duy thuật toán/cấu trúc dữ liệu** (để chọn chỉ mục, cấu trúc khóa và giải thuật gộp kết quả tối ưu) với **ràng buộc hệ thống thực tế** (ngân sách độ trễ SLA, hit rate cache, dung lượng RAM, băng thông mạng và bảo vệ DB khi cache miss).
+
+          **Kiến trúc & Quyết định kỹ thuật đầu–cuối theo từng tầng:**
+          1. **Tầng API & Mạng (Giảm round-trip & Bảo vệ SLA):** Hỗ trợ **batch lookup / pagination (cursor-based)** thay cho vòng lặp N+1 API calls; đặt **global deadline**, nén payload và **timeout + circuit breaker** để lỗi không lan truyền.
+          2. **Tầng Cache (Giảm tải đọc & Chống Stampede):** Chọn cấu trúc in-memory `O(1)` (`Caffeine` L1 / Redis L2) theo hot keys (phân bố 80/20); thiết kế **TTL + random jitter** (tránh hết hạn đồng loạt), **Single-Flight / Request Coalescing** (chống thundering herd khi miss cùng 1 key), và **Bloom Filter** nếu hay bị tra cứu key không tồn tại (cache penetration).
+          3. **Tầng Database (Thu hẹp quét từ `O(n)` xuống `O(log n)`):** Thiết kế **B-Tree / Composite Index** khớp chính xác điều kiện `WHERE` + `ORDER BY` (ưu tiên covering index), tách read-replica nếu đọc cao, và giới hạn `connection pool` + `query timeout`.
+
+          **Ví dụ minh họa (Bài toán tra cứu Autocomplete / Profile 50.000 RPS, p99 < 30 ms):**
+          - Không thể gọi thẳng DB cho 50k RPS (`O(log n)` trên đĩa vẫn quá tải connection pool). Dùng **L1 Cache cục bộ** (cho 1% hot keys chiếm 60% tải -> ~0.1 ms) -> **Redis Cluster** (`O(1)` ~1–2 ms) -> chỉ ~2–5% miss rơi xuống **DB có Composite Index** kèm **Single-Flight** để 100 request cùng hỏi 1 key vừa hết hạn chỉ tạo đúng **1 truy vấn DB**.
+
+          **Lưu ý thực tế & bẫy phỏng vấn:**
+          - Điểm khó nhất của kiến trúc có cache không phải lúc *hit* mà là **tính nhất quán khi dữ liệu cập nhật (Cache Invalidation)** và **kịch bản Cache Stampede khi cache lạnh (cold start / eviction)**: luôn phải nêu rõ chiến lược *Cache-Aside + TTL + Delete-on-Update* (hoặc CDC/Outbox invalidate) và cơ chế bảo vệ DB phía sau khi cache mất tác dụng.
+        readmeRelated:
+          anchorList: []

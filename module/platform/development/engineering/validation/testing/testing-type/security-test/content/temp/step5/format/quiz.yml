@@ -1,0 +1,452 @@
+quiz:
+  - groupID: 1
+    groupName: "Phạm vi kiểm thử và Threat Modeling"
+    questions:
+      - index: 0
+        question: "Trước khi chạy security test trên hệ thống thật, cần xác lập điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách hostname thu thập từ công cụ quét tự động"
+            explanation: "Sai: Tự ý quét thu thập hostname khi chưa được cấp phép có thể vượt quá phạm vi cho phép và vi phạm quy định vận hành."
+          - id: B
+            answer: "Khung giờ có lưu lượng truy cập người dùng thấp nhất"
+            explanation: "Sai: Chọn khung giờ thấp tải chỉ là yếu tố điều phối vận hành phụ, không thay thế sự phê duyệt phạm vi và giới hạn kỹ thuật."
+          - id: C
+            answer: "Phạm vi được duyệt, đầu mối và giới hạn thử"
+            explanation: "Đúng: Kiểm thử bảo mật hợp pháp và an toàn luôn bắt đầu từ rules of engagement: hệ thống được phép thử, phương thức bị cấm, thời gian và đầu mối xử lý sự cố."
+          - id: D
+            answer: "Danh sách lỗ hổng từ các báo cáo công khai gần đây"
+            explanation: "Sai: Danh sách lỗ hổng tham khảo chỉ phục vụ thiết kế test case chứ không cấp quyền hay giới hạn thử nghiệm trên hệ thống mục tiêu."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong threat modeling, bước xác định trust boundary nhằm mục tiêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Liệt kê phiên bản các thư viện dùng khi biên dịch"
+            explanation: "Sai: Liệt kê phiên bản thư viện là kiểm kê thành phần phục vụ SCA/SBOM, không phải mục tiêu của trust boundary."
+          - id: B
+            answer: "Tìm luồng dữ liệu vượt qua các mức tin cậy"
+            explanation: "Đúng: Trust boundary đánh dấu ranh giới nơi dữ liệu hoặc yêu cầu đi từ vùng tin cậy thấp sang vùng đặc quyền cao hơn, qua đó định vị nơi cần kiểm tra xác thực và xác nhận đầu vào."
+          - id: C
+            answer: "Ước tính dung lượng lưu trữ của hệ thống production"
+            explanation: "Sai: Dung lượng lưu trữ thuộc bài toán quy hoạch hạ tầng, không mô tả ranh giới tin cậy bảo mật."
+          - id: D
+            answer: "Phát hiện các class không còn được ứng dụng sử dụng"
+            explanation: "Sai: Tìm mã thừa là việc dọn dẹp codebase, không phải xác định luồng vượt mức tin cậy."
+        correctAnswerId: B
+      - index: 2
+        question: "Khi lập threat model cho API chuyển tiền, cần ưu tiên xác định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kích thước payload response trung bình của endpoint"
+            explanation: "Sai: Kích thước payload trung bình không phản ánh tài sản nhạy cảm hay nguy cơ lạm dụng nghiệp vụ chuyển tiền."
+          - id: B
+            answer: "Số lượng test case hiện có trong bộ kiểm thử API"
+            explanation: "Sai: Số lượng test case sẵn có không giúp phân tích mối đe dọa tiềm ẩn ở thiết kế API."
+          - id: C
+            answer: "Ngôn ngữ lập trình của dịch vụ phía client gọi API"
+            explanation: "Sai: Ngôn ngữ phía client không quyết định mô hình đe dọa cốt lõi trên máy chủ xử lý chuyển tiền."
+          - id: D
+            answer: "Tài sản, luồng dữ liệu, tác nhân và điểm tin cậy"
+            explanation: "Đúng: Threat model cần xác định rõ tài sản cần bảo vệ (số dư, giao dịch), luồng dữ liệu vào/ra, tác nhân hợp lệ hay tấn công và các ranh giới tin cậy."
+        correctAnswerId: D
+
+  - groupID: 2
+    groupName: "Xác thực và Phân quyền"
+    questions:
+      - index: 0
+        question: "Sự khác biệt chính giữa authentication và authorization là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực dùng TLS; phân quyền dùng mật khẩu"
+            explanation: "Sai: TLS mã hóa kênh truyền chứ không thay thế toàn bộ định nghĩa xác thực, còn mật khẩu thuộc cơ chế xác thực chứ không phải phân quyền."
+          - id: B
+            answer: "Xác thực kiểm tra schema; phân quyền kiểm tra kiểu dữ liệu"
+            explanation: "Sai: Kiểm tra schema và kiểu dữ liệu là input validation, không phải kiểm soát danh tính hay quyền truy cập."
+          - id: C
+            answer: "Xác thực kiểm tra tốc độ; phân quyền kiểm tra độ trễ"
+            explanation: "Sai: Tốc độ và độ trễ thuộc phạm trù hiệu năng hoặc rate limiting, không phân biệt hai khái niệm này."
+          - id: D
+            answer: "Xác thực danh tính; phân quyền quyết định truy cập"
+            explanation: "Đúng: Authentication trả lời người dùng hoặc dịch vụ là ai, còn authorization quyết định chủ thể đã xác thực đó được phép thao tác gì trên tài nguyên nào."
+        correctAnswerId: D
+      - index: 1
+        question: "Nếu người A đọc được đơn hàng B bằng cách đổi orderId, cần kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Quyền truy cập từng đối tượng ở phía server"
+            explanation: "Đúng: Đây là dấu hiệu lỗ hổng BOLA/IDOR (Broken Object Level Authorization), nên phải kiểm tra server có xác minh quyền sở hữu hoặc quyền truy cập đối với `orderId` hay không."
+          - id: B
+            answer: "Định dạng chuỗi UUID của tham số đầu vào"
+            explanation: "Sai: Dù `orderId` là UUID hợp lệ, nếu người dùng A vẫn xem được đơn hàng của B khi biết UUID thì lỗ hổng phân quyền vẫn tồn tại."
+          - id: C
+            answer: "Thứ tự các trường trong JSON response trả về"
+            explanation: "Sai: Thứ tự trường JSON không liên quan đến việc kiểm soát quyền truy cập dữ liệu giữa các tài khoản."
+          - id: D
+            answer: "Thời hạn của token lưu phía trình duyệt"
+            explanation: "Sai: Token còn hạn vẫn cho phép người A gọi API bình thường; nguyên nhân là server không kiểm tra quyền ở cấp đối tượng."
+        correctAnswerId: A
+      - index: 2
+        question: "Với API đa tenant, ca kiểm thử nào đánh giá tốt việc cô lập dữ liệu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng token tenant A yêu cầu tài nguyên của tenant B"
+            explanation: "Đúng: Ca kiểm thử chéo tenant xác minh server có cưỡng chế ranh giới `tenant_id` từ ngữ cảnh xác thực thay vì tin vào tham số client gửi lên."
+          - id: B
+            answer: "Dùng token tenant A đọc tài nguyên thuộc chính tenant A"
+            explanation: "Sai: Đây chỉ là happy path trong cùng tenant, không chứng minh được tenant này bị chặn khi truy cập dữ liệu tenant khác."
+          - id: C
+            answer: "Dùng token tenant B gọi endpoint sức khỏe chung"
+            explanation: "Sai: Endpoint health check thường công khai hoặc không gắn dữ liệu riêng của từng tenant nên không kiểm tra được cô lập dữ liệu."
+          - id: D
+            answer: "Dùng token tenant B đăng xuất sau phiên hợp lệ"
+            explanation: "Sai: Thao tác đăng xuất kiểm tra kết thúc phiên làm việc chứ không thử truy cập dữ liệu chéo tenant."
+        correctAnswerId: A
+      - index: 3
+        question: "Đối với endpoint chỉ dành cho admin, negative test phù hợp nhất là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thử quyền admin và xác minh trả đúng kết quả"
+            explanation: "Sai: Đó là positive test cho vai trò hợp lệ, chưa kiểm tra khả năng từ chối người dùng không đủ quyền."
+          - id: B
+            answer: "Thử endpoint không tham số với quyền admin"
+            explanation: "Sai: Thử thiếu tham số với quyền admin kiểm tra validation đầu vào chứ không kiểm tra leo thang đặc quyền."
+          - id: C
+            answer: "Thử cùng endpoint trên hai phiên bản trình duyệt"
+            explanation: "Sai: Kiểm tra trên hai trình duyệt thuộc về tương thích hiển thị/client, không kiểm tra kiểm soát quyền trên server."
+          - id: D
+            answer: "Thử quyền user thường và xác minh bị từ chối"
+            explanation: "Đúng: Negative test cho phân quyền chức năng (BFLA) là dùng token vai trò thấp hơn hoặc không có token gọi endpoint admin để chắc chắn nhận phản hồi từ chối (như 403/401)."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi token truy cập đã hết hạn, kết quả an toàn mong đợi là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự gia hạn mọi token hết hạn từ bất kỳ trình duyệt"
+            explanation: "Sai: Tự gia hạn token đã hết hạn mà không qua quy trình xác thực/refresh hợp lệ sẽ vô hiệu hóa thời hạn sống của token."
+          - id: B
+            answer: "Cho tiếp tục thao tác ghi nếu request đến trước đó"
+            explanation: "Sai: Một token đã hết hạn không được phép tiếp tục thực hiện thao tác ghi tài nguyên mới."
+          - id: C
+            answer: "Chuyển quyền phiên thành admin để phục hồi kết nối"
+            explanation: "Sai: Tự nâng quyền lên admin khi token hết hạn là sai phạm bảo mật nghiêm trọng."
+          - id: D
+            answer: "Từ chối thao tác đòi token còn hiệu lực"
+            explanation: "Đúng: Server phải kiểm tra chữ ký và hạn dùng (`exp`), từ chối yêu cầu với mã 401 Unauthorized khi token đã quá hạn."
+        correctAnswerId: D
+      - index: 5
+        question: "Để kiểm tra chống brute force đăng nhập, cần quan sát cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giới hạn lần thử và báo hành vi đăng nhập lạ"
+            explanation: "Đúng: Cần kiểm tra rate limiting/khóa tạm thời hoặc tăng độ trễ theo số lần sai cùng ghi nhận cảnh báo giám sát khi có dấu hiệu dò mật khẩu."
+          - id: B
+            answer: "Tăng thời hạn phiên sau mỗi lần mật khẩu nhập sai"
+            explanation: "Sai: Nhập sai mật khẩu không liên quan đến kéo dài phiên và không ngăn chặn việc thử mật khẩu liên tục."
+          - id: C
+            answer: "Chỉ ghi số lần đăng nhập thành công trong một ngày"
+            explanation: "Sai: Thống kê lượt thành công không phát hiện được chuỗi thử sai liên tiếp của tấn công brute force."
+          - id: D
+            answer: "Vô hiệu hóa xác minh mật khẩu khi có tải cao"
+            explanation: "Sai: Tắt kiểm tra mật khẩu khi tải cao cho phép kẻ tấn công vượt qua xác thực bằng cách tạo lưu lượng lớn."
+        correctAnswerId: A
+
+  - groupID: 3
+    groupName: "Phiên làm việc, Dữ liệu và Cấu hình bảo mật"
+    questions:
+      - index: 0
+        question: "Cấu hình cookie phiên nào hỗ trợ giảm nguy cơ lộ phiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ `Secure` để mọi giao thức đều nhận cookie"
+            explanation: "Sai: Thiếu cờ `Secure` khiến cookie có thể bị gửi qua HTTP không mã hóa và bị nghe lén."
+          - id: B
+            answer: "Dùng `Secure`, `HttpOnly`, `SameSite` thích hợp"
+            explanation: "Đúng: `Secure` chỉ gửi qua HTTPS, `HttpOnly` chặn JavaScript đọc cookie khi có XSS, và `SameSite` phù hợp giúp giảm rủi ro CSRF."
+          - id: C
+            answer: "Bỏ `HttpOnly` để mọi JavaScript có thể đọc token"
+            explanation: "Sai: Cho phép `document.cookie` đọc session cookie làm kẻ tấn công dễ đánh cắp phiên qua lỗ hổng XSS."
+          - id: D
+            answer: "Đặt `SameSite=None` mà không xét luồng xác thực"
+            explanation: "Sai: `SameSite=None` cho phép gửi cookie trên request cross-site, làm tăng bề mặt tấn công CSRF nếu không thực sự cần thiết và thiếu bảo vệ bổ sung."
+        correctAnswerId: B
+      - index: 1
+        question: "Với endpoint thay đổi trạng thái dùng cookie, biện pháp nào giảm CSRF?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng phương thức HTTP GET cho thao tác thay đổi dữ liệu"
+            explanation: "Sai: Dùng GET để đổi dữ liệu càng dễ bị kích hoạt CSRF qua thẻ ảnh, liên kết và vi phạm ngữ nghĩa an toàn của HTTP."
+          - id: B
+            answer: "Kiểm tra định dạng regex của trường body trong request"
+            explanation: "Sai: Kiểm tra cú pháp trường dữ liệu không phân biệt được request do người dùng chủ động gửi hay bị trang độc hại kích hoạt kèm cookie."
+          - id: C
+            answer: "Xác minh CSRF token hoặc nguồn gửi phù hợp"
+            explanation: "Đúng: Yêu cầu anti-CSRF token ngẫu nhiên gắn phiên làm việc kết hợp kiểm tra Origin/Referer và cờ `SameSite` giúp chặn request giả mạo từ domain khác."
+          - id: D
+            answer: "Giảm độ dài session ID do trình duyệt lưu giữ"
+            explanation: "Sai: Giảm độ dài session ID làm session dễ bị đoán hơn và hoàn toàn không ngăn trình duyệt tự đính kèm cookie trong tấn công CSRF."
+        correctAnswerId: C
+      - index: 2
+        question: "Khi kiểm thử logging, dấu hiệu nào là rò rỉ dữ liệu nhạy cảm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Request ID không mang danh tính xuất hiện trong log"
+            explanation: "Sai: Request ID ngẫu nhiên dùng để truy vết giữa các dịch vụ và không làm lộ bí mật hay thông tin cá nhân."
+          - id: B
+            answer: "Token hoặc mật khẩu bị ghi nguyên văn ra log"
+            explanation: "Đúng: Ghi raw password, JWT, API key hoặc session token vào log khiến bất kỳ ai truy cập hệ thống log đều có thể chiếm quyền."
+          - id: C
+            answer: "Tên route được ghi để hỗ trợ giám sát lỗi HTTP"
+            explanation: "Sai: Đường dẫn route (không kèm tham số bí mật) là dữ liệu vận hành bình thường để theo dõi sức khỏe API."
+          - id: D
+            answer: "Mã trạng thái HTTP xuất hiện trong bản ghi truy cập"
+            explanation: "Sai: HTTP status code là thông tin kỹ thuật chuẩn trong access log, không chứa dữ liệu bí mật."
+        correctAnswerId: B
+      - index: 3
+        question: "Trong CI, một secret bị commit vào repository cần xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ xóa dòng secret khỏi nhánh hiện tại là đủ"
+            explanation: "Sai: Giá trị secret vẫn còn nguyên trong lịch sử commit Git trước đó và vẫn có thể đã bị sao chép hoặc lộ ra ngoài."
+          - id: B
+            answer: "Đổi tên biến chứa secret mà giữ nguyên giá trị cũ"
+            explanation: "Sai: Đổi tên biến không làm mất hiệu lực của khóa bí mật đã bị lộ."
+          - id: C
+            answer: "Chỉ đặt file ở thư mục không có tên `secrets`"
+            explanation: "Sai: Che giấu bằng tên thư mục không ngăn được công cụ quét hay người có quyền đọc repository tìm thấy secret."
+          - id: D
+            answer: "Xoay vòng secret và chặn lộ lại trong CI"
+            explanation: "Đúng: Phải thu hồi và cấp mới (rotate) secret bị lộ ngay lập tức, đồng thời cấu hình secret scanning/pre-commit hook trong CI để ngăn tái diễn."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi kiểm tra API dùng HTTPS, điều gì cần được xác minh?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Endpoint có tốc độ phản hồi nhanh hơn kết nối HTTP"
+            explanation: "Sai: Tốc độ nhanh hơn HTTP không chứng minh kết nối được mã hóa đúng hay chứng chỉ hợp lệ."
+          - id: B
+            answer: "Server có ít nhất một cổng mạng đang ở trạng thái mở"
+            explanation: "Sai: Cổng mở chỉ cho biết dịch vụ đang lắng nghe chứ không xác minh chất lượng cấu hình TLS."
+          - id: C
+            answer: "Tên miền được khai báo trong tệp cấu hình ứng dụng"
+            explanation: "Sai: Tên miền trong file cấu hình không đảm bảo chứng chỉ máy chủ hợp lệ hoặc giao thức mã hóa đủ mạnh."
+          - id: D
+            answer: "Chứng chỉ hợp lệ và cấu hình TLS an toàn"
+            explanation: "Đúng: Cần kiểm tra chuỗi chứng chỉ còn hạn, khớp tên miền và máy chủ chỉ cho phép phiên bản TLS cùng bộ mã hóa (cipher suite) an toàn."
+        correctAnswerId: D
+
+  - groupID: 4
+    groupName: "SAST, DAST, SCA, Fuzzing và Kiểm thử thủ công"
+    questions:
+      - index: 0
+        question: "SAST thường phù hợp để phát hiện vấn đề bảo mật ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trong mã nguồn hoặc bytecode khi chưa chạy ứng dụng"
+            explanation: "Đúng: SAST (Static Application Security Testing) phân tích tĩnh mã nguồn, AST hoặc bytecode để tìm mẫu lỗi như injection, hardcode secret hay luồng taint."
+          - id: B
+            answer: "Trong giao diện HTTP đang chạy từ bên ngoài"
+            explanation: "Sai: Gửi yêu cầu từ bên ngoài vào ứng dụng đang chạy là cách làm của DAST, không phải SAST."
+          - id: C
+            answer: "Trong cấu hình firewall của mọi máy khách ngoài mạng"
+            explanation: "Sai: Firewall phía máy khách ngoài mạng nằm ngoài phạm vi mã nguồn ứng dụng mà SAST phân tích."
+          - id: D
+            answer: "Trong báo cáo tốc độ mạng của trình sinh tải"
+            explanation: "Sai: Báo cáo trình sinh tải thuộc kiểm thử hiệu năng, không phải đầu vào phân tích bảo mật tĩnh."
+        correctAnswerId: A
+      - index: 1
+        question: "DAST khác SAST chủ yếu ở cách quan sát đối tượng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phân tích văn bản mã nguồn trước khi biên dịch"
+            explanation: "Sai: Phân tích mã nguồn trước khi biên dịch là đặc trưng của SAST, không phải DAST."
+          - id: B
+            answer: "Kiểm tra phiên bản thư viện đã cập nhật mới nhất chưa"
+            explanation: "Sai: Kiểm tra phiên bản thư viện và CVE liên quan là chức năng của SCA."
+          - id: C
+            answer: "Kiểm tra ứng dụng đang chạy qua các điểm tương tác"
+            explanation: "Đúng: DAST (Dynamic Application Security Testing) kiểm thử hộp đen trên ứng dụng đang vận hành bằng cách gửi request qua HTTP/API và quan sát phản hồi thực tế."
+          - id: D
+            answer: "Đối chiếu sơ đồ dependency giữa các module"
+            explanation: "Sai: Sơ đồ dependency thuộc phân tích kiến trúc hoặc thành phần phần mềm, không phải kiểm thử động."
+        correctAnswerId: C
+      - index: 2
+        question: "SCA hữu ích nhất khi đánh giá rủi ro nào của dự án?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thiếu kiểm tra phân quyền trong logic API tùy biến"
+            explanation: "Sai: Lỗi phân quyền trong logic nghiệp vụ tự viết cần SAST/DAST hoặc kiểm thử thủ công theo ngữ cảnh chứ SCA không phát hiện được."
+          - id: B
+            answer: "Dữ liệu khách hàng bị log tại endpoint tự viết"
+            explanation: "Sai: Hành vi ghi log trong mã ứng dụng tự viết thuộc phạm vi SAST hoặc review code, không phải rủi ro thư viện bên thứ ba."
+          - id: C
+            answer: "Các lỗ hổng đã biết ở dependency của dự án"
+            explanation: "Đúng: SCA (Software Composition Analysis) quét cây dependency trực tiếp và bắc cầu để đối chiếu với cơ sở dữ liệu lỗ hổng đã công bố (CVE) và giấy phép."
+          - id: D
+            answer: "Sai quy tắc xử lý chiết khấu trong luồng thanh toán"
+            explanation: "Sai: Lỗi logic nghiệp vụ chiết khấu không nằm trong metadata phiên bản thư viện mà SCA kiểm tra."
+        correctAnswerId: C
+      - index: 3
+        question: "SBOM hỗ trợ công tác kiểm thử và ứng phó bảo mật bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay thế toàn bộ kiểm thử phân quyền của ứng dụng"
+            explanation: "Sai: SBOM chỉ là bảng kê thành phần, không kiểm tra bất kỳ logic phân quyền nào."
+          - id: B
+            answer: "Liệt kê thành phần phần mềm để đối chiếu ảnh hưởng"
+            explanation: "Đúng: SBOM (Software Bill of Materials) cung cấp danh mục chính xác các thư viện, phiên bản và nguồn gốc trong bản build giúp rà soát nhanh khi xuất hiện lỗ hổng chuỗi cung ứng mới."
+          - id: C
+            answer: "Tự chứng minh mọi dependency đều không có lỗ hổng"
+            explanation: "Sai: SBOM chỉ liệt kê thành phần đang dùng; bản thân nó không chứng minh các thành phần đó an toàn."
+          - id: D
+            answer: "Loại bỏ hoàn toàn nhu cầu cập nhật phiên bản thư viện"
+            explanation: "Sai: Khi đối chiếu SBOM phát hiện thư viện lỗi thời có CVE, đội ngũ vẫn phải cập nhật hoặc vá lỗi."
+        correctAnswerId: B
+      - index: 4
+        question: "Trong fuzzing API có kiểm soát, công cụ chủ yếu làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi một input hợp lệ lặp mãi để đo throughput"
+            explanation: "Sai: Gửi lặp một request hợp lệ để đo khả năng chịu tải là load testing, không phải fuzzing."
+          - id: B
+            answer: "So sánh ảnh chụp giao diện giữa hai bản release"
+            explanation: "Sai: So sánh ảnh giao diện là visual regression testing."
+          - id: C
+            answer: "Tạo input đa dạng để tìm lỗi xử lý trường hợp lạ"
+            explanation: "Đúng: Fuzzing tự động biến đổi và sinh dữ liệu dị thường, sai kiểu hoặc vượt biên nhằm phát hiện crash, lỗi 500 hoặc lỗ hổng xử lý đầu vào."
+          - id: D
+            answer: "Chỉ quét tên package để tìm thư viện trùng phiên bản"
+            explanation: "Sai: Kiểm tra tên và phiên bản package là phân tích dependency, không phải fuzzing hành vi runtime."
+        correctAnswerId: C
+      - index: 5
+        question: "Vì sao vẫn cần kiểm thử thủ công sau quét tự động?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vì SAST luôn bỏ sót tất cả lỗi dùng API HTTP"
+            explanation: "Sai: SAST vẫn phát hiện được nhiều mẫu lỗi quanh HTTP API như SSRF hay injection nếu có rule taint phù hợp."
+          - id: B
+            answer: "Vì cần xác minh ngữ cảnh và lỗi logic nghiệp vụ khó suy ra"
+            explanation: "Đúng: Công cụ tự động khó hiểu đúng quy trình nghiệp vụ đa bước, lỗi phân quyền chéo đối tượng hoặc chuỗi lỗ hổng kết hợp nên cần chuyên gia kiểm chứng thủ công."
+          - id: C
+            answer: "Vì DAST luôn chỉ sinh kết quả kiểm thử giao diện"
+            explanation: "Sai: DAST hoàn toàn có thể quét API REST/GraphQL theo OpenAPI chứ không chỉ giao diện web."
+          - id: D
+            answer: "Vì SCA tự động kiểm tra mọi luồng nghiệp vụ ứng dụng"
+            explanation: "Sai: SCA chỉ kiểm tra danh sách thư viện phụ thuộc và CVE, không kiểm tra luồng nghiệp vụ."
+        correctAnswerId: B
+
+  - groupID: 5
+    groupName: "Triage rủi ro, Xác nhận bản sửa và CI/CD"
+    questions:
+      - index: 0
+        question: "Khi công cụ SAST báo một đường đi nguy hiểm, bước triage đúng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đánh dấu lỗ hổng nghiêm trọng mà không kiểm tra"
+            explanation: "Sai: SAST có thể phát sinh false positive nếu không kiểm tra xem dữ liệu đầu vào có thực sự đi từ nguồn không tin cậy tới điểm thực thi nguy hiểm hay đã được lọc."
+          - id: B
+            answer: "Tự bỏ mọi cảnh báo trước khi phát hành production"
+            explanation: "Sai: Bỏ qua hàng loạt cảnh báo không qua thẩm định sẽ làm lọt lỗ hổng thật lên production."
+          - id: C
+            answer: "Xác minh đường dữ liệu và khả năng khai thác lỗi"
+            explanation: "Đúng: Triage cần lần theo luồng dữ liệu từ source đến sink, kiểm tra lớp validation/sanitization ở giữa và đánh giá khả năng khai thác thực tế."
+          - id: D
+            answer: "Chỉ so tên checker với danh sách phiên bản plugin"
+            explanation: "Sai: So tên checker và phiên bản plugin không xác nhận được đoạn code bị gắn cờ có thực sự tồn tại lỗ hổng hay không."
+        correctAnswerId: C
+      - index: 1
+        question: "Ưu tiên sửa hai phát hiện bảo mật nên xét những yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự thời gian công cụ ghi nhận cảnh báo trong log"
+            explanation: "Sai: Thời điểm xuất hiện trong log không phản ánh mức độ rủi ro thực tế của từng lỗ hổng."
+          - id: B
+            answer: "Tác động, khả năng khai thác và mức phơi lộ"
+            explanation: "Đúng: Đánh giá rủi ro dựa trên hậu quả nếu bị khai thác, độ dễ khai thác và mức độ phơi lộ (ví dụ API công khai hay nội bộ có xác thực) giúp xếp thứ tự sửa hợp lý."
+          - id: C
+            answer: "Số dòng code của các phương thức bị gắn cờ"
+            explanation: "Sai: Độ dài phương thức không tỷ lệ thuận với mức độ nguy hiểm của lỗ hổng bảo mật."
+          - id: D
+            answer: "Độ dài phần mô tả của từng phát hiện trong ticket"
+            explanation: "Sai: Độ dài văn bản mô tả trong ticket không phải tiêu chí kỹ thuật để phân định ưu tiên xử lý."
+        correctAnswerId: B
+      - index: 2
+        question: "Sau khi nhóm phát triển sửa lỗ hổng, kiểm chứng nào đủ chặt chẽ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy lại ca lỗi và regression ở luồng liên quan"
+            explanation: "Đúng: Phải tái kiểm tra đúng kịch bản khai thác/PoC ban đầu để chắc chắn lỗ hổng đã bị chặn và chạy kiểm thử hồi quy nhằm bảo đảm bản vá không làm hỏng chức năng liên quan."
+          - id: B
+            answer: "Đóng ticket ngay khi có commit gắn nhãn sửa lỗi"
+            explanation: "Sai: Có commit chưa chứng minh bản sửa hoạt động đúng trên bản dựng thực tế hoặc đã xử lý hết các biến thể tấn công."
+          - id: C
+            answer: "Kiểm tra CI đã biên dịch thành công mà không chạy test"
+            explanation: "Sai: Biên dịch thành công chỉ bảo đảm đúng cú pháp, không xác nhận hành vi bảo mật sau khi vá."
+          - id: D
+            answer: "Hạ mức độ nghiêm trọng của phát hiện trong báo cáo cũ"
+            explanation: "Sai: Hạ mức nghiêm trọng trên báo cáo không làm lỗ hổng biến mất khỏi hệ thống."
+        correctAnswerId: A
+      - index: 3
+        question: "Tích hợp security test vào CI/CD hợp lý nhất bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy scan và test phù hợp, đặt gate có quản lý ngoại lệ"
+            explanation: "Đúng: Kết hợp các kiểm tra nhanh ở PR (secret scan, SAST, SCA, unit security test) với ngưỡng gate rõ ràng và quy trình phê duyệt ngoại lệ có thời hạn giúp cân bằng an toàn và tốc độ phát hành."
+          - id: B
+            answer: "Dùng một công cụ duy nhất cho mọi loại rủi ro hệ thống"
+            explanation: "Sai: Không có công cụ đơn lẻ nào phủ hết rủi ro từ mã nguồn, dependency đến hành vi runtime và logic nghiệp vụ."
+          - id: C
+            answer: "Thực hiện kiểm tra bảo mật sau khi build đã lên production"
+            explanation: "Sai: Chỉ kiểm tra sau khi lên production là quá muộn vì lỗ hổng đã phơi lộ cho kẻ tấn công ngay khi phát hành."
+          - id: D
+            answer: "Lưu log của lần quét mà không theo dõi quá trình khắc phục"
+            explanation: "Sai: Quét mà không theo dõi xử lý phát hiện thì rủi ro vẫn tích tụ và không cải thiện được mức độ an toàn của hệ thống."
+        correctAnswerId: A

@@ -1,0 +1,1412 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Nền tảng và Thiết kế Hợp đồng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt kiểm thử hợp đồng với kiểm thử tích hợp đầu cuối khi hai dịch vụ Java giao tiếp qua HTTP như thế nào?"
+        knowledge: "Phân tách ranh giới xác minh khi hai dịch vụ Spring giao tiếp HTTP: E2E kiểm chứng luồng nghiệp vụ xuyên suốt qua nhiều dịch vụ thật đang chạy đồng thời (chậm, dễ flaky), còn contract test tách thành hai pha chạy độc lập — consumer test kiểm tra HTTP client với mock sinh hợp đồng và provider verification kiểm tra controller/serialization của provider."
+        answer: |
+          **Trả lời trực diện:**
+          Khi hai dịch vụ Java giao tiếp qua HTTP, **End-to-End (E2E) Test** phải dựng cả hai dịch vụ chạy đồng thời để kiểm chứng luồng nghiệp vụ xuyên suốt (chậm và dễ flaky), còn **Contract Test** tách quá trình kiểm chứng thành **hai pha chạy hoàn toàn độc lập**: Consumer kiểm tra HTTP client với mock để sinh ra hợp đồng, và Provider tự chạy hợp đồng đó chống lại controller/serialization thật của mình.
+
+          **Bảng so sánh Contract Test vs E2E Integration Test:**
+
+          | Tiêu chí | Contract Testing (Pact / SCC) | E2E Integration Testing |
+          |---|---|---|
+          | **Môi trường chạy** | Chạy cô lập từng dịch vụ một, không cần dựng cả cụm microservice. | Cần cả Consumer, Provider và các phụ thuộc hạ tầng chạy cùng lúc. |
+          | **Tốc độ & Độ ổn định** | Nhanh (vài giây), rất ổn định trong PR CI. | Chậm (nhiều phút), dễ lỗi mạng/dữ liệu chéo. |
+          | **Phạm vi kiểm chứng** | Cấu trúc request/response, header, status code, serialization giữa 2 bên. | Luồng nghiệp vụ đa bước, cấu hình hạ tầng thật, hiệu năng đầu-cuối. |
+          | **Khả năng phát hiện lỗi** | Chỉ ra ngay bên nào phá vỡ giao ước API ngay tại PR của bên đó. | Chỉ phát hiện muộn khi ghép tất cả lên staging. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Pha 1 (Consumer CI): OrderClient -> gọi Pact MockServer -> assert DTO -> xuất order-payment-pact.json
+          Pha 2 (Provider CI): PactVerifier -> phát lại request trong pact.json tới PaymentController thật -> xác nhận khớp response
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Contract Testing **không** dùng để kiểm tra logic nghiệp vụ bên trong của Provider (VD công thức tính thuế phức tạp) mà chỉ kiểm tra **hình dạng và ngữ nghĩa giao tiếp ở ranh giới API**.
+          - E2E vẫn cần giữ lại cho 2–3 luồng sống còn trên staging để bắt lỗi gateway routing, CORS, TLS và cấu hình thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định trách nhiệm của consumer và provider trong việc duy trì hợp đồng dữ liệu ra sao?"
+        knowledge: "Phân định trách nhiệm hai bên trong mô hình Consumer-Driven Contract: consumer chịu trách nhiệm khai báo chính xác những tương tác và trường dữ liệu mình thực sự sử dụng qua consumer test, còn provider chịu trách nhiệm xác minh khả năng đáp ứng mọi hợp đồng đang hoạt động và rà soát thay đổi trước khi phá vỡ kỳ vọng của consumer."
+        answer: |
+          **Trả lời trực diện:**
+          Trong mô hình **Consumer-Driven Contract (CDC)**, **Consumer** chịu trách nhiệm định nghĩa và công bố hợp đồng chỉ gồm đúng những endpoint, trường JSON và mã trạng thái mà mã client của mình thực sự dùng; còn **Provider** chịu trách nhiệm chạy xác minh mọi hợp đồng hiện hành từ các consumer và ngăn không deploy bản thay đổi làm gãy kỳ vọng đã cam kết.
+
+          **Phân định trách nhiệm hai phía:**
+          - **Trách nhiệm của Consumer:**
+            - Chạy consumer test dùng **chính lớp HTTP client thật** (`RestTemplate`/`WebClient`/`Feign`), không tự viết file pact JSON bằng tay.
+            - Chỉ đưa vào hợp đồng những trường và giá trị mà consumer thực sự đọc/gửi, tuân thủ Tolerant Reader (`ignoreUnknown = true`).
+            - Publish hợp đồng mới lên Broker gắn với commit SHA và nhánh Git.
+          - **Trách nhiệm của Provider:**
+            - Cài đặt các `@State` handler cô lập để tái tạo điều kiện dữ liệu cho từng interaction.
+            - Chạy provider verification ở mọi PR của provider (chống lại tất cả consumer đang sống trên production/staging/main) và công bố kết quả về Broker.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Consumer (Mobile/Order): "Tôi chỉ cần { orderId, status } khi GET /orders/{id}" -> Publish Pact
+          Provider (Payment):      Trả thêm { internalNote } không sao, nhưng XÓA `status` -> Provider CI FAIL ngay!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Consumer đòi hỏi vô lý hoặc viết hợp đồng tay rồi bỏ đó":** Hợp đồng Pact phải sinh ra từ chính bài test gọi qua code client thật của consumer; nếu consumer tự chế file JSON bằng tay, test client và file hợp đồng sẽ lệch nhau.
+          - Khi cần đổi API phá vỡ hợp đồng, hai đội phối hợp qua quy trình Expand-and-Contract trên Broker chứ Provider không tự ý xóa trường.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn những tương tác quan trọng của consumer để đưa vào bộ kiểm thử hợp đồng như thế nào?"
+        knowledge: "Áp dụng tiêu chí chọn lọc Interaction theo ranh giới giao tiếp thay vì nhồi logic nghiệp vụ: chọn các nhánh request/response khác nhau mà mã HTTP client của consumer xử lý khác biệt (thành công 2xx, trường tùy chọn/rỗng, không tìm thấy 404, lỗi validation/auth 4xx), bỏ qua các biến thể dữ liệu chỉ lặp cùng một cấu trúc."
+        answer: |
+          **Trả lời trực diện:**
+          Không viết 50 interaction trùng lặp chỉ khác giá trị đầu vào như test nghiệp vụ; mình chỉ chọn đưa vào hợp đồng những **nhánh tương tác rẽ nhánh hành vi của HTTP client ở phía consumer** (ví dụ `200 OK` đủ trường, `200 OK` mảng rỗng/thiếu trường tùy chọn, `404 Not Found`, `400/422` lỗi validation, `401/403` lỗi xác thực).
+
+          **Tiêu chí chọn lọc Interaction chuẩn:**
+          - **Mỗi cấu trúc Request/Response khác biệt = 1 Interaction:** Nếu `GET /users/1` và `GET /users/2` trả cùng một cấu trúc DTO và consumer xử lý giống hệt nhau -> chỉ cần **1 interaction**.
+          - **Phải bao phủ nhánh xử lý lỗi của Client:** Nếu client có logic bắt `404` trả về `Optional.empty()` hoặc bắt `422` để parse `errorCode`, bắt buộc phải có interaction riêng cho `404` và `422`.
+          - **Bao phủ biến thể cấu trúc dữ liệu (Structural Variants):** Mảng có phần tử vs mảng rỗng `[]`, hoặc trường nullable có giá trị vs `null`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          InventoryClient gọi GET /api/stock/{sku}:
+          1. Interaction "stock available"   -> 200 OK { sku, availableQty } (Test deserialize & mapping)
+          2. Interaction "sku not found"     -> 404 Not Found { errorCode } (Test trả về Optional.empty)
+          3. Interaction "rate limited"      -> 429 Too Many Requests       (Test ánh xạ sang RetryableException)
+          (KHÔNG thêm interaction riêng cho qty=1, qty=5, qty=100 vì cấu trúc hoàn toàn giống nhau!)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy biến Contract Test thành bộ kiểm thử nghiệp vụ của Provider:** Đừng tạo 20 interaction Pact để test 20 quy tắc tính giảm giá của Provider — mỗi interaction Pact đòi hỏi Provider phải dựng `@State` tương ứng, làm suite của Provider chậm và cồng kềnh!
+          - Khi consumer có logic retry theo mã lỗi cụ thể, chỉ mô tả phản hồi HTTP của mã lỗi đó trong Pact, còn số lần retry lặp lại nên test bằng WireMock/unit test ở consumer.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt hợp đồng phản ánh nhu cầu thực của consumer với bản sao toàn bộ mô tả API của provider ra sao?"
+        knowledge: "Áp dụng nguyên tắc Consumer-Driven Minimalism (Tolerant Reader): hợp đồng chỉ ghi nhận tập hợp con endpoint và thuộc tính JSON mà mã consumer thực sự đọc hoặc gửi, tránh sao chép toàn bộ OpenAPI spec của provider vốn làm consumer khóa cứng cả những trường không dùng tới và cản trở provider mở rộng API."
+        answer: |
+          **Trả lời trực diện:**
+          Hợp đồng CDC theo tinh thần **Tolerant Reader** chỉ chứa **phần giao cắt tối thiểu** mà consumer thực sự đọc/gửi (có thể chỉ là 3 trên 20 trường của response và 2 trên 15 endpoint của provider), khác hoàn toàn với việc chép toàn bộ OpenAPI spec của provider vào test khiến consumer khóa cứng cả những trường mình không hề dùng.
+
+          **Bảng so sánh Consumer-Driven Minimalism vs Copy Full Provider Spec:**
+
+          | Tiêu chí | Hợp đồng tối giản theo nhu cầu thực (CDC) | Sao chép toàn bộ mô tả API của Provider |
+          |---|---|---|
+          | **Phạm vi trường JSON** | Chỉ khai báo trường mà DTO/mapper consumer thực sự sử dụng. | Khai báo đủ cả 20 trường provider trả về. |
+          | **Khi Provider xóa/sửa trường thừa** | Nếu không consumer nào dùng trường đó -> verification vẫn PASS, gỡ bỏ an toàn! | Chặn oan Provider dù thực tế không ai bị ảnh hưởng. |
+          | **Khi Provider thêm trường mới** | Bỏ qua an toàn nhờ Tolerant Reader (`ignoreUnknown = true`). | Dễ gãy nếu đặt kiểm tra đóng kín toàn payload. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Provider trả: { "id": "u1", "email": "a@b.com", "internalScore": 80, "legacyFlag": false }
+          // Consumer OrderService chỉ dùng "id" và "email" -> Pact DSL chỉ khai báo đúng 2 trường này:
+          new PactDslJsonBody().stringType("id", "u1").stringType("email", "a@b.com");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lợi ích chiến lược lớn nhất của CDC:** Khi Provider muốn dọn dẹp bỏ `legacyFlag`, chỉ cần kiểm tra Pact Broker xem còn consumer nào giữ `legacyFlag` trong hợp đồng không; nếu không còn -> xóa ngay với độ tự tin 100%!
+          - Ngược lại, **đừng quá tối giản đến mức bỏ sót trường mà consumer có đọc ngầm** (ví dụ đọc qua `JsonNode.get("extra")` mà quên đưa vào Pact DSL — vì khi chạy consumer test với Pact mock, trường đó sẽ không có và làm consumer test fail ngay!).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định phương thức HTTP, đường dẫn, tham số và phần request body cần kiểm chứng trong một tương tác như thế nào?"
+        knowledge: "Xác định các thành phần cấu thành Request Specification của một tương tác HTTP: HTTP method, path (hoặc `matchPath`), query parameters, các header tác động đến xử lý (`Content-Type`, `Accept`, auth header) và cấu trúc JSON request body kèm matcher kiểu dữ liệu ở phía provider cần đọc."
+        answer: |
+          **Trả lời trực diện:**
+          Khi mô tả phần `Request` của một tương tác HTTP, mình chỉ định chính xác những thành phần mà **cả Routing/Security của Provider cần để định tuyến lẫn HTTP client của Consumer thực sự gửi đi**: HTTP method, đường dẫn (dùng `matchPath` nếu có ID động), query parameter, các header ảnh hưởng hành vi (`Content-Type`, `Accept`, `Authorization`) và JSON body kèm matcher.
+
+          **Cách xác định chặt từng thành phần Request:**
+          - **Method & Path:** Ghi rõ `GET`/`POST`/`PUT`/`DELETE` và path; nếu path chứa ID thay đổi theo provider state hoặc lần chạy, dùng `matchPath("/api/orders/[0-9]+", "/api/orders/123")`.
+          - **Query Parameters:** Dùng `queryParameterFromProviderState` hoặc `matchQuery("page", "\\d+", "1")` cho các tham số lọc/phân trang.
+          - **Headers:** Chỉ ràng buộc các header có ý nghĩa xử lý (như `Content-Type: application/json`, `Accept`, `Authorization` dạng `Bearer ...`, `Idempotency-Key`), tránh ép các header kỹ thuật ngẫu nhiên như `User-Agent`, `Date`, `X-B3-TraceId`.
+          - **Request Body:** Dùng `PactDslJsonBody` khai báo đủ mọi trường consumer gửi và provider đọc khi xử lý, dùng matcher kiểu/regex để provider verification kiểm tra khớp mà không lệ thuộc giá trị cứng.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          return builder.given("customer C-100 exists")
+              .uponReceiving("tạo đơn hàng mới")
+              .method("POST")
+              .matchPath("/api/v1/customers/[A-Za-z0-9-]+/orders", "/api/v1/customers/C-100/orders")
+              .headers(Map.of("Content-Type", "application/json"))
+              .body(new PactDslJsonBody().stringType("sku", "SKU-1").integerType("qty", 2))
+              .willRespondWith().status(201).toPact();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với Request vs Response trong Pact (tính đối xứng ngược!):** Ở **Response**, chỉ cần khai báo trường consumer đọc (provider được phép trả thêm trường); nhưng ở **Request**, mọi trường consumer gửi lên mà provider kiểm tra/không bỏ qua đều cần nhất quán để không bị provider reject `400 Bad Request` lúc replay!
+          - Khi test `POST`/`PUT`, nhớ kiểm tra `Content-Type: application/json` cả ở request lẫn response, tránh việc client gửi thiếu header khiến Spring Boot trả `415 Unsupported Media Type`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế kỳ vọng status, header và response body sao cho phản ánh đúng hành vi mà consumer sử dụng ra sao?"
+        knowledge: "Áp dụng nguyên tắc chỉ ràng buộc những gì client consumer thực sự tiêu thụ ở phản hồi: chỉ định đúng HTTP status code mà client rẽ nhánh, header cần thiết (như `Content-Type` JSON), và các trường trong response body được mapper/DTO của consumer ánh xạ thay vì ép toàn bộ payload trả về."
+        answer: |
+          **Trả lời trực diện:**
+          Ở phần `Response` của hợp đồng, mình chỉ ràng buộc **đúng HTTP status code, các header mà client kiểm tra (như `Content-Type`, `Location`) và đúng tập trường JSON mà DTO/code consumer thực sự tiêu thụ** — tuyệt đối không khóa chặt toàn bộ body hay các header hạ tầng (`Date`, `Server`, `X-Request-Id`).
+
+          **Quy tắc thiết kế phần Response bền vững:**
+          - **Status Code:** Ghi chính xác mã HTTP mà HTTP client của consumer dùng để rẽ nhánh (`200`, `201`, `404`, `409`).
+          - **Response Headers:** Thường chỉ cần `Content-Type: application/json` (hoặc `Location` nếu client đọc link tài nguyên vừa tạo ở `201 Created`). Không đưa `Date`, `ETag` ngẫu nhiên hoặc `Transfer-Encoding` vào hợp đồng.
+          - **Response Body:** Chỉ định đúng các trường mà lớp client Java/Jackson đọc để dựng kết quả hoặc xử lý lỗi; đảm bảo DTO của consumer bật `@JsonIgnoreProperties(ignoreUnknown = true)` để an toàn khi provider trả thêm trường khác ở thực tế.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          .willRespondWith()
+              .status(201)
+              .headers(Map.of("Content-Type", "application/json"))
+              .matchHeader("Location", ".*/api/orders/[0-9]+", "/api/orders/501")
+              .body(new PactDslJsonBody().integerType("orderId", 501).stringMatcher("status", "CREATED|PENDING", "CREATED"))
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quên kiểm chứng cách Consumer xử lý Response ở phần `@Test`:** Pact chỉ kiểm tra xem response từ mock có khớp DSL lúc chạy `@Test` hay không; chính lập trình viên phải viết `assertEquals(...)` trong `@Test` để xác minh DTO của consumer thực sự parse và sử dụng đúng các trường đó (không thừa trường chết trong hợp đồng!).
+          - Nếu consumer chỉ kiểm tra status `204 No Content` hoặc `201 Created` mà không đọc body, **không** cần khai báo response body trong Pact.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ chọn matcher cho chuỗi, số, ngày giờ và mã định danh khi dữ liệu phản hồi thay đổi giữa các lần chạy như thế nào?"
+        knowledge: "Vận dụng các Type & Pattern Matchers (như `stringType`, `integerType`, `decimalType`, `uuid`, `datetime`/`regex` ISO-8601 trong Pact DSL hoặc regex/byType trong Spring Cloud Contract): kiểm tra kiểu dữ liệu và định dạng hợp lệ thay cho giá trị cụ thể khi dữ liệu sinh động từ DB hoặc đồng hồ hệ thống."
+        answer: |
+          **Trả lời trực diện:**
+          Với các giá trị sinh động từ DB hoặc đồng hồ (ID tự tăng, UUID, timestamp, giá tiền, tên mô tả), tuyệt đối không khớp cứng giá trị tĩnh mà dùng **Type & Format Matchers** (trong Pact JVM là `PactDslJsonBody`: `integerType`, `decimalType`, `uuid`, `datetime`, `stringMatcher`; trong Spring Cloud Contract là `$(anyUuid())`, `$(anyIso8601WithOffset())`, `regex(...)`).
+
+          **Bảng chọn Matcher chuẩn theo loại dữ liệu:**
+
+          | Kiểu dữ liệu thực tế | Pact DSL Matcher (`PactDslJsonBody`) | Spring Cloud Contract Matcher |
+          |---|---|---|
+          | **Chuỗi thường** | `.stringType("name", "Laptop")` | `$(anyNonBlankString())` |
+          | **UUID** | `.uuid("txId")` | `$(anyUuid())` |
+          | **Số nguyên / Số thập phân** | `.integerType("qty", 2)` / `.decimalType("amount", 99.50)` | `$(anyInteger())` / `$(anyDouble())` |
+          | **Ngày / Timestamp ISO-8601** | `.datetime("createdAt", "yyyy-MM-dd'T'HH:mm:ssXXX")` | `$(anyIso8601WithOffset())` |
+          | **Mẫu đặc thù / Enum** | `.stringMatcher("status", "PAID\|FAILED", "PAID")` | `$(regex('PAID\|FAILED'))` |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          DslPart body = new PactDslJsonBody()
+              .uuid("paymentId")
+              .decimalType("amount", new BigDecimal("150.00"))
+              .datetime("paidAt", "yyyy-MM-dd'T'HH:mm:ssXXX", Instant.parse("2026-11-29T10:00:00Z"))
+              .stringMatcher("currency", "^[A-Z]{3}$", "VND");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `.numberType()` cho JSON integer vs decimal:** Trong Pact, `.numberType("qty", 1)` chấp nhận cả `1.5` (float) — nếu DTO Java của consumer đọc thành `Long`/`Integer` với cấu hình không ép float, nên dùng rõ `.integerType(...)` cho số nguyên và `.decimalType(...)` cho số thập phân!
+          - Với `datetime`, đừng quên phần `XXX` (timezone offset như `Z` hoặc `+07:00`) nếu consumer parse sang `OffsetDateTime` hoặc `Instant`.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân biệt thuộc tính bắt buộc với thuộc tính tùy chọn khi hai phía triển khai thay đổi schema như thế nào?"
+        knowledge: "Hiểu quy tắc tương thích schema theo vai trò request vs response: thuộc tính xuất hiện trong hợp đồng response của consumer là bắt buộc có mặt để consumer deserialize an toàn; các trường provider trả thêm nhưng consumer không khai báo được xem là tùy chọn và bỏ qua nhờ cấu hình tolerant deserialization (như Jackson `FAIL_ON_UNKNOWN_PROPERTIES = false`)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Pact/CDC, **mọi trường có mặt trong phần Response của hợp đồng đều là bắt buộc đối với Provider** (để consumer deserialize an toàn); còn các trường mới mà Provider trả thêm nhưng Consumer chưa khai báo đều tự động được coi là **tùy chọn** và bỏ qua nhờ cơ chế **Tolerant Reader** (`FAIL_ON_UNKNOWN_PROPERTIES = false`).
+
+          **Cách xử lý khi một trường có thể vắng mặt hoặc có mặt (Optional):**
+          - **Ở phía Response (Provider -> Consumer):**
+            - Nếu consumer **không cần** trường đó -> **đừng đưa vào Pact** (hợp đồng giữ nguyên gọn nhẹ, provider tự do thêm/bớt trường ngoài hợp đồng).
+            - Nếu consumer **có dùng khi có, không có cũng được**: tách thành **2 interaction với 2 provider state khác nhau** (State A trả có trường `discount`, State B trả không có trường đó) để kiểm chứng consumer xử lý an toàn cả hai nhánh!
+          - **Ở phía Request (Consumer -> Provider):** Consumer chỉ gửi những gì mình có; nếu provider muốn thêm một trường mới vào request mà không làm gãy consumer cũ, trường mới đó **bắt buộc phải là tùy chọn (nullable/default)** ở backend provider.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Consumer DTO luôn bật Tolerant Reader để miễn nhiễm khi Provider thêm trường mới trong response
+          @JsonIgnoreProperties(ignoreUnknown = true)
+          public record PaymentSummaryDto(String paymentId, String status) {}
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng `minArrayLike(0)` hay nghĩ Pact có từ khóa `"optional": true`:** Pact cố tình không khuyến khích đánh dấu `"optional"` một trường đơn lẻ trong cùng một interaction (vì làm yếu giá trị xác minh: nếu provider lỡ đổi tên trường thành `emial`, matcher optional vẫn cho qua!); thay vào đó, hãy tách riêng 2 interaction theo 2 trạng thái cụ thể.
+          - Nếu consumer quên bật `ignoreUnknown = true` (hoặc dùng `ObjectMapper` mới tạo mặc định `FAIL_ON_UNKNOWN_PROPERTIES = true`), mọi contract test đều pass với mock nhưng sẽ nổ `UnrecognizedPropertyException` trên production ngay khi provider thêm 1 trường mới!
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ thiết kế hợp đồng cho collection rỗng, nhiều phần tử và thứ tự phần tử khi consumer có yêu cầu cụ thể như thế nào?"
+        knowledge: "Sử dụng matcher tập hợp phù hợp ngữ nghĩa (như `eachLike`/`minArrayLike` trong Pact hoặc `anyNonEmpty` trong SCC): kiểm chứng cấu trúc phần tử mẫu cho mảng nhiều phần tử, tách interaction riêng khi consumer có nhánh xử lý đặc biệt cho mảng rỗng `[]`, và chỉ đặt ràng buộc thứ tự khi nghiệp vụ consumer phụ thuộc thứ tự đó."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng tập hợp JSON linh hoạt mà không khóa cứng số lượng phần tử hay thứ tự vô cớ, mình dùng **`minArrayLike(1)` / `eachLike`** (hoặc `arrayContaining` khi cần đa dạng kiểu) để xác minh cấu trúc phần tử mẫu khi mảng có dữ liệu, và **tách riêng một interaction với mảng rỗng `[]`** khi consumer có logic xử lý riêng cho kết quả trống.
+
+          **Quy tắc chọn Matcher cho Collection theo ngữ nghĩa:**
+          - **Mảng có tối thiểu 1 phần tử (phổ biến nhất):** Dùng `minArrayLike("items", 1, ...)` (Pact) để mock trả về 1 phần tử mẫu cho consumer test và bắt buộc provider trả **ít nhất 1 phần tử** khớp schema mẫu ở trạng thái tương ứng (tránh trường hợp DB state thiếu dữ liệu trả `[]` làm matcher `eachLike(0)` bỏ qua không kiểm tra cấu trúc phần tử bên trong!).
+          - **Mảng rỗng `[]`:** Tạo interaction riêng với state `"no orders for customer"` trả về `"items": []` để xác nhận client trả về danh sách rỗng thay vì `NullPointerException`.
+          - **Thứ tự phần tử:** Mặc định mảng trong Pact kiểm tra cấu trúc đồng nhất không phụ thuộc số lượng; chỉ đặt kiểm tra thứ tự tường minh (như mảng cố định phần tử 0, 1 hoặc `ordered`) khi consumer thực sự dựa vào vị trí phần tử.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Đảm bảo Provider state "customer has orders" trả ít nhất 1 phần tử khớp cấu trúc
+          DslPart body = new PactDslJsonBody()
+              .minArrayLike("orders", 1)
+                  .stringType("orderId", "ORD-1")
+                  .decimalType("total", 120.50)
+              .closeArray();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy rất hay gặp với `eachLike` mặc định (`min = 0` hay `min = 1` tùy phiên bản/DSL):** Nếu Provider state được chuẩn bị cẩu thả (chưa insert dữ liệu vào DB), Provider trả `{"orders": []}`! Nếu matcher cho phép mảng rỗng (`min = 0`), bài verification sẽ **PASS ảo** dù chưa hề kiểm chứng được bất kỳ trường `orderId`/`total` nào bên trong! Luôn dùng `minArrayLike(1)` cho kịch bản có dữ liệu.
+          - Khi phần tử trong mảng có tính đa hình (polymorphic items), sử dụng matcher theo cấu trúc cụ thể thay vì gộp chung một mẫu duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ kiểm soát sự khác biệt giữa giá trị null, trường vắng mặt và chuỗi rỗng trong một hợp đồng JSON ra sao?"
+        knowledge: "Làm rõ ngữ nghĩa JSON ba trạng thái (giá trị `null`, key vắng mặt, chuỗi rỗng) trong hợp đồng và bộ serialize/deserialize Jackson: kiểm tra `@JsonInclude`, `Optional`/nullable field ở Java DTO để đảm bảo provider và consumer thống nhất liệu một trường có thể vắng mặt hay bắt buộc có key với giá trị `null`."
+        answer: |
+          **Trả lời trực diện:**
+          Trong hợp đồng JSON, `"middleName": null`, `"middleName": ""` và **không có key `"middleName"`** là ba trạng thái hoàn toàn khác nhau; mình kiểm soát chặt bằng cách thống nhất cấu hình **`@JsonInclude`** ở Provider DTO, sử dụng matcher đúng (`.nullValue()` vs bỏ key khỏi body) trong Pact, và tách interaction riêng nếu consumer phân biệt hành vi giữa chúng.
+
+          **Tác động của Jackson `@JsonInclude` lên Contract Verification:**
+          - **Mặc định của Spring Boot (`Include.ALWAYS`):** Provider trả về `{"discountNote": null}` (có key với giá trị `null`). Nếu consumer mong đợi key có mặt và `null`, hợp đồng dùng `.nullValue("discountNote")` sẽ PASS; nhưng nếu Provider bất ngờ bật `spring.jackson.default-property-inclusion: non_null`, key `"discountNote"` biến mất khỏi JSON -> verification **FAIL ngay lập tức**!
+          - **Ngược lại, với `NON_NULL` / `NON_EMPTY`:** Provider lược bỏ key `null` khỏi JSON -> nếu consumer test dùng `.stringType("discountNote", "...")` hoặc `.nullValue("discountNote")`, verification cũng FAIL vì thiếu key!
+          - **Chuỗi rỗng `""`:** Nếu `stringType` trong Pact nhận chuỗi rỗng từ provider thực tế ở trạng thái có dữ liệu, hoặc regex `^\\S.*$` sẽ từ chối `""` nếu consumer yêu cầu chuỗi không rỗng.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Ở Provider DTO: tường minh chính sách serialize để không đổi ngầm giữa các bản nâng cấp Jackson
+          @JsonInclude(JsonInclude.Include.ALWAYS) // Luôn giữ key (kể cả null) cho trường hợp đồng quy định
+          public record CustomerDto(String id, String middleName) {}
+
+          // Ở Consumer Pact DSL cho trạng thái không có middleName:
+          // new PactDslJsonBody().stringType("id", "C1").nullValue("middleName");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `PactDslJsonBody.stringType("field", null)`:** Truyền `null` làm giá trị mẫu vào `stringType` không tạo ra matcher `nullValue()` mà thường gây lỗi hoặc tạo chuỗi giả — muốn cho phép `null` tường minh phải dùng `.nullValue("field")` ở một interaction riêng!
+          - Nên tránh để cùng một trường lúc thì `"key": null`, lúc thì vắng mặt hoàn toàn trên cùng endpoint; chọn một quy ước nhất quán toàn dịch vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn sẽ đánh giá khi nào nên so khớp giá trị chính xác và khi nào dùng matcher để tránh hợp đồng quá cứng như thế nào?"
+        knowledge: "Phân biệt Exact Value vs Flexible Matcher dựa trên ý nghĩa hợp đồng: chỉ dùng giá trị cố định cho hằng số giao thức, mã trạng thái nghiệp vụ/enum mà consumer so sánh rẽ nhánh, hoặc giá trị liên kết trực tiếp với request; mọi trường định danh, tên mô tả hay timestamp đều dùng matcher theo kiểu/regex để tránh vỡ test vô cớ."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc chọn giữa **Exact Value (khớp chính xác)** và **Flexible Matcher** dựa vào câu hỏi: *"Nếu giá trị này thay đổi giữa các lần chạy nhưng vẫn đúng kiểu/định dạng, logic của consumer có bị hỏng không?"* — chỉ khóa cứng giá trị chính xác cho hằng số giao thức, `errorCode`/enum mà consumer `if/switch` theo, và tham số đối chiếu với request.
+
+          **Bảng quyết định Exact Value vs Matcher:**
+
+          | Loại dữ liệu | Nên dùng | Lý do |
+          |---|---|---|
+          | **HTTP status code, `Content-Type`, hằng số API** | **Exact Value** | Giao thức cố định, sai mã status là sai hợp đồng. |
+          | **Enum / `errorCode` mà consumer rẽ nhánh** (`PAID`, `OUT_OF_STOCK`) | **Exact Value** (hoặc `regex` tập enum đóng) | Nếu provider đổi `ACTIVE` -> `ENABLED`, consumer rẽ nhánh sẽ gãy! |
+          | **ID tự sinh, UUID, timestamp, tên người dùng, số tiền động** | **Type/Regex Matcher** | Thay đổi mỗi lần provider state tạo mới dữ liệu trong DB. |
+          | **Thông báo lỗi cho người dùng (`message`)** | **`stringType` Matcher** (hoặc bỏ qua) | Câu chữ mô tả có thể chỉnh sửa/dịch ngôn ngữ mà không phá consumer. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          new PactDslJsonBody()
+              .uuid("orderId")                               // Matcher: ID động sinh lúc seed provider state
+              .stringValue("status", "CONFIRMED")            // Exact: Consumer kiểm tra if ("CONFIRMED".equals(dto.status()))
+              .stringType("customerMessage", "Đặt thành công"); // Type Matcher: Đổi câu chữ không làm vỡ contract
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy cứng hóa hợp đồng từ dữ liệu ví dụ:** Nhiều người mới viết Pact gọi `.stringValue("createdAt", "2026-11-29T10:00:00Z")` hoặc `.integerValue("id", 1)` — đến lúc chạy Provider Verification với DB thật sinh `id = 42` và `Instant.now()`, toàn bộ verification fail dù API chạy hoàn toàn đúng!
+          - Ngay cả khi test trường hợp liên kết request-response (VD `GET /orders/C-100` trả `"customerId": "C-100"`), giá trị `C-100` có thể khớp chính xác **nếu** `@State` đảm bảo tạo đúng ID `C-100` hoặc dùng Provider State Parameters.
+        readmeRelated:
+          anchorList: []
+      - index: 11
+        question: "Bạn sẽ tránh tạo hợp đồng quá lỏng, khiến provider trả dữ liệu sai nhưng kiểm thử vẫn thành công, bằng cách nào?"
+        knowledge: "Áp dụng ràng buộc tối thiểu nhưng đủ chặt cho các điểm mấu chốt: thay `stringType` chung chung bằng regex định dạng cho UUID/email/ISO date, dùng `minArrayLike(1)` khi consumer giả định có phần tử, chỉ định danh sách enum hợp lệ khi consumer switch theo giá trị và giữ chặt mã trạng thái HTTP."
+        answer: |
+          **Trả lời trực diện:**
+          Hợp đồng quá lỏng (VD dùng `.stringType()` cho ngày tháng/UUID/enum hoặc `eachLike` cho phép mảng rỗng `[]`) khiến provider trả sai định dạng hoặc sai mã trạng thái mà verification vẫn PASS; mình khắc phục bằng cách **siết vừa đủ các điểm mấu chốt**: dùng **regex/format matcher** cho dữ liệu có cấu trúc, **tập giá trị enum** cho nhánh rẽ nghiệp vụ, và **`minArrayLike(1)`** cho kịch bản có dữ liệu.
+
+          **4 kỹ thuật tránh "Hợp đồng quá lỏng" (Over-Permissive Contracts):**
+          1. **Format Regex thay cho `stringType`:** Nếu consumer parse trường đó bằng `LocalDate.parse`, `UUID.fromString`, hoặc `BigDecimal`, bắt buộc dùng `.date(...)` / `.uuid(...)` / `.stringMatcher("currency", "^[A-Z]{3}$", "VND")` thay vì `stringType` chung chung (vốn chấp nhận cả chuỗi `"abc"` hay `""`!).
+          2. **Khóa tập Enum hợp lệ:** Nếu consumer `switch (status)` chỉ xử lý `PENDING | PAID | CANCELED`, dùng `stringMatcher("status", "PENDING|PAID|CANCELED", "PAID")` (hoặc exact value theo state) để bắt ngay nếu provider tự ý trả `"ENABLED"`.
+          3. **Chặn mảng rỗng giả (`minArrayLike(1)`):** Đảm bảo state có dữ liệu thực sự kiểm chứng được schema bên trong phần tử mảng.
+          4. **Chính xác mã số học:** Dùng `.integerType()` thay vì `.numberType()` nếu consumer đọc thành `int/long`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // QUÁ LỎNG: .stringType("orderDate", "2026-11-29") -> provider trả "29/11/2026" vẫn PASS rồi làm consumer crash!
+          // ĐỦ CHẶT:
+          new PactDslJsonBody()
+              .date("orderDate", "yyyy-MM-dd", LocalDate.of(2026, 11, 29))
+              .stringMatcher("paymentMethod", "CARD|WALLET|BANK_TRANSFER", "CARD");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Thước đo kiểm tra nhanh:** Tự hỏi *"Nếu Provider đổi giá trị trường này thành chuỗi rác `"foo"` hoặc mảng rỗng `[]`, liệu code Consumer có bị crash không?"* — nếu **có**, thì matcher hiện tại đang quá lỏng!
+          - Khi viết regex trong Pact/SCC, luôn kiểm thử ngược lại rằng **giá trị mẫu (example value)** bạn cung cấp khớp chính xác 100% với regex đó.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Viết Consumer Test với Pact"
+    questions:
+      - index: 0
+        question: "Bạn sẽ triển khai consumer test với mock provider của Pact để xác minh request do client Java thực sự gửi như thế nào?"
+        knowledge: "Sử dụng `PactConsumerTestExt` (JUnit 5) với `@Pact` để định nghĩa interaction và `MockServer` làm base URL cho client Java thực (`RestTemplate`, `WebClient`, `Feign`): thực thi lời gọi từ chính lớp client production để Pact xác minh request thực tế khớp mô tả và xuất tệp pact JSON."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng request do mã client thật tạo ra chứ không phải giả lập bằng tay, mình gắn `PactConsumerTestExt` (JUnit 5), định nghĩa interaction trong hàm `@Pact`, rồi khởi tạo **chính lớp HTTP client production** (`RestClient`, `WebClient`, `RestTemplate` hay `Feign`) trỏ `baseUrl` vào `MockServer.getUrl()` của Pact để thực thi lời gọi thật và sinh tệp pact JSON.
+
+          **Cơ chế hoạt động của Pact Consumer Test:**
+          1. **Định nghĩa kỳ vọng (`@Pact(consumer = "...", provider = "...")`):** Khai báo request mẫu và response mẫu thông qua `PactDslWithProvider`.
+          2. **Khởi chạy MockServer cục bộ:** JUnit 5 extension (`@ExtendWith(PactConsumerTestExt.class)`) tự bật một HTTP mock server ở cổng động cho phương thức `@Test` gắn `@PactTestFor(pactMethod = "...")`.
+          3. **Thực thi qua Client Java thật:** Bên trong `@Test`, gọi phương thức của lớp client thật trỏ tới `mockServer.getUrl()`. Pact kiểm tra request thật có khớp method/path/header/body không; nếu sai -> test fail ngay; nếu khớp và test pass -> tự động ghi file pact JSON vào `target/pacts/`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @ExtendWith(PactConsumerTestExt.class)
+          class InventoryClientPactTest {
+              @Pact(consumer = "order-service", provider = "inventory-service")
+              public V4Pact reservePact(PactDslWithProvider builder) { /* định nghĩa POST /reserve */ return null; }
+
+              @Test @PactTestFor(pactMethod = "reservePact")
+              void shouldSendValidReserveRequest(MockServer mockServer) {
+                  InventoryClient client = new InventoryClient(RestClient.builder().baseUrl(mockServer.getUrl()).build());
+                  ReserveResult res = client.reserve("SKU-1", 2); // Chạy code serialize/header/path thật của client
+                  assertTrue(res.reserved());
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng `TestRestTemplate` hay `curl` tay thay cho lớp Client thật:** Nếu trong `@Test` bạn tự dựng `HttpRequest` riêng thay vì gọi lớp `InventoryClient` dùng trên production, bài test sẽ không bắt được lỗi sai `@RequestMapping` path, sai tên field Jackson hoặc thiếu header của client thật!
+          - Khi dùng OpenFeign với Spring Cloud LoadBalancer, nhớ trỏ Feign `url` về `mockServer.getUrl()` (tắt service discovery trong slice test) để gọi thẳng vào mock server của Pact.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tạo một tương tác Pact cho thao tác đọc tài nguyên thành công và kiểm tra consumer xử lý phản hồi ra sao?"
+        knowledge: "Xây dựng interaction GET hoàn chỉnh trong `@Pact`: khai báo `given(...)` provider state tương ứng tài nguyên tồn tại, đường dẫn/header yêu cầu, phản hồi 200 kèm `PactDslJsonBody` cho các trường cần đọc, rồi gọi client trong `@Test` để assert DTO kết quả được parse và ánh xạ đúng."
+        answer: |
+          **Trả lời trực diện:**
+          Cho thao tác đọc `GET` thành công, mình viết cặp `@Pact` + `@Test` hoàn chỉnh: khai báo `given("product SKU-1 exists")` để định nghĩa trạng thái nền, mô tả `GET /api/products/SKU-1` với response `200 OK` chứa các trường cần đọc qua `PactDslJsonBody`, rồi gọi client trong `@Test` để **assert toàn bộ thuộc tính đã được giải mã và ánh xạ đúng sang Domain/DTO**.
+
+          **Các bước xây dựng Interaction GET chuẩn:**
+          1. **`given(...)`:** Mô tả rõ trạng thái dữ liệu mà Provider phải chuẩn bị trước khi replay request này (VD `"product SKU-1 exists with price 250000"`).
+          2. **`uponReceiving(...)` & Request:** Mô tả duy nhất nghiệp vụ cần kiểm chứng, `method("GET")`, `path("/api/products/SKU-1")` (hoặc `matchPath`), và header `Accept: application/json` nếu client gửi.
+          3. **`willRespondWith()`:** Status `200`, `Content-Type: application/json`, và `PactDslJsonBody` dùng matcher phù hợp cho các trường consumer thực sự sử dụng.
+          4. **Assert ở Consumer `@Test`:** Kiểm tra từng field của đối tượng Java trả về khớp với dữ liệu mẫu đã khai báo trong DSL (chứng minh Jackson annotation, `@JsonProperty`, kiểu `BigDecimal`/`Instant` của client hoạt động đúng).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @Pact(consumer = "checkout", provider = "catalog")
+          public V4Pact getProductPact(PactDslWithProvider builder) {
+              return builder.given("product SKU-1 exists")
+                  .uponReceiving("lấy thông tin sản phẩm SKU-1")
+                  .path("/api/products/SKU-1").method("GET")
+                  .willRespondWith().status(200)
+                  .headers(Map.of("Content-Type", "application/json"))
+                  .body(new PactDslJsonBody().stringType("sku", "SKU-1").decimalType("price", 250000.0))
+                  .toPact(V4Pact.class);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt tên `given(...)` chung chung kiểu `"ok"` hoặc trùng lặp giữa các consumer khác nhau:** Hãy đặt tên `given(...)` cụ thể, mang ngữ cảnh rõ ràng để Provider team đọc tệp pact có thể hiểu ngay cần seed dữ liệu gì mà không cần hỏi lại!
+          - Chỉ cần giữ một interaction GET cho toàn bộ nhánh happy path (không lặp lại thêm interaction chỉ để test `SKU-2` hay `SKU-3`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế tương tác Pact cho lỗi không tìm thấy tài nguyên hoặc dữ liệu không hợp lệ theo yêu cầu consumer như thế nào?"
+        knowledge: "Tạo các phương thức `@Pact` riêng cho kịch bản lỗi (như 404 Not Found với state tài nguyên không tồn tại hoặc 400 Bad Request với payload thiếu trường): dùng client thật gọi vào mock server của Pact và xác minh client ném đúng domain exception hoặc trả về kết quả fallback như thiết kế."
+        answer: |
+          **Trả lời trực diện:**
+          Mỗi nhánh phản hồi lỗi mà consumer có logic xử lý riêng (`404 Not Found` trả `Optional.empty()`, `400/422` ánh xạ lỗi validation) được tách thành **một phương thức `@Pact` độc lập với `given(...)` tương ứng**; trong `@Test`, mình cho HTTP client thật gọi vào `MockServer` và assert client chuyển đổi phản hồi lỗi đó thành đúng domain exception hoặc giá trị fallback mong muốn.
+
+          **Thiết kế Interaction cho các kịch bản lỗi phổ biến:**
+          - **Kịch bản `404 Not Found`:** Khai báo `given("product UNKNOWN-SKU does not exist")`, response status `404` (kèm `errorCode` nếu client đọc). Trong `@Test`, xác minh `client.findProduct("UNKNOWN-SKU")` trả về `Optional.empty()` (hoặc ném `ProductNotFoundException`) thay vì nổ `RestClientException` thô!
+          - **Kịch bản `400 Bad Request` / `422`:** Dùng cho trường hợp consumer muốn chắc chắn provider trả cấu trúc lỗi chuẩn (`errorCode`, `fieldErrors`) khi payload không hợp lệ (VD `qty = -1`). Kiểm tra client parse được `errorCode` từ error response body!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @Pact(consumer = "checkout", provider = "catalog")
+          public V4Pact notFoundPact(PactDslWithProvider builder) {
+              return builder.given("product MISSING-99 does not exist")
+                  .uponReceiving("tìm sản phẩm không tồn tại")
+                  .path("/api/products/MISSING-99").method("GET")
+                  .willRespondWith().status(404)
+                  .body(new PactDslJsonBody().stringValue("errorCode", "PRODUCT_NOT_FOUND"))
+                  .toPact(V4Pact.class);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy ở RestTemplate / WebClient khi nhận 4xx:** `RestTemplate` mặc định ném `HttpClientErrorException.NotFound` và nhiều client quên cấu hình đọc response body bên trong exception đó — test Pact cho `404`/`422` giúp kiểm chứng luôn bộ `ResponseErrorHandler` / `ErrorDecoder` của Feign!
+          - Nếu consumer chỉ kiểm tra `status == 404` mà **không** đọc body JSON của lỗi, đừng đưa error body vào `willRespondWith()` để provider tự do hơn về format lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kiểm chứng lỗi xác thực hoặc phân quyền được consumer xử lý đúng bằng hợp đồng như thế nào?"
+        knowledge: "Khai báo interaction cho phản hồi HTTP 401/403 (kèm header/error body tối thiểu nếu client có đọc): xác minh HTTP client của consumer gửi đúng định dạng header xác thực (bằng `matchHeader` với token giả định) và xử lý đúng nhánh từ chối quyền hoặc làm mới token thay vì ném lỗi không kiểm soát."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm chứng hợp đồng xác thực/phân quyền, mình mô tả trong `@Pact` hai khía cạnh: (1) consumer gửi đúng định dạng header xác thực qua **`matchHeader("Authorization", "Bearer .+", "Bearer dummy-token")`** (không chứa secret thật), và (2) khi gặp `401 Unauthorized` / `403 Forbidden` (với `given("token is expired")` hoặc `"caller lacks permission"`), HTTP client xử lý đúng nhánh (làm mới token hoặc ném `UnauthorizedException` rõ ràng).
+
+          **Cách mô tả & kiểm chứng hợp đồng Auth:**
+          - **Xác minh định dạng header gửi đi:** Đảm bảo interceptor của `WebClient`/`Feign` thực sự gắn header `Authorization: Bearer ...` (hoặc `X-Api-Key`) trên request — rất hay phát hiện lỗi quên gắn auth interceptor trên client mới!
+          - **Xác minh phản ứng khi nhận `401` / `403`:** Tách interaction cho `401` (token hết hạn/sai — client kích hoạt refresh token hoặc báo phiên hết hạn) và `403` (thiếu quyền — client **không** retry refresh vô ích mà báo lỗi không đủ quyền ngay).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          return builder.given("caller token is expired")
+              .uponReceiving("gọi API với token hết hạn nhận 401")
+              .path("/api/v1/ledger").method("GET")
+              .matchHeader("Authorization", "^Bearer [A-Za-z0-9._-]+$", "Bearer dummy.jwt.token")
+              .willRespondWith().status(401)
+              .toPact(V4Pact.class);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lưu JWT/API Key thật vào file Pact:** File pact được đẩy lên Pact Broker để mọi nhóm đọc — luôn dùng token giả khớp regex (`Bearer dummy.jwt.token`) trong consumer test, và ở Provider Verification dùng `RequestFilter` để thay bằng token test hợp lệ khi chạy qua Spring Security thật (cho các interaction thành công `200`).
+          - Khi test `401`, nhớ kiểm tra trên Provider rằng Security Filter thực sự trả `401` khi gặp token không hợp lệ chứ không bật bypass security trong verification profile!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt lỗi phát sinh ở client HTTP và lỗi nghiệp vụ do provider phản hồi khi thiết kế contract test ra sao?"
+        knowledge: "Tách bạch phạm vi Contract Test khỏi lỗi tầng truyền tải thuần túy: lỗi nghiệp vụ có cấu trúc HTTP phản hồi rõ từ provider (4xx/5xx hợp đồng) được mô tả trong Pact interaction, còn lỗi mạng cục bộ (timeout, connection reset, retry policy của client) nên được kiểm thử bằng WireMock/unit test riêng phía consumer."
+        answer: |
+          **Trả lời trực diện:**
+          **Contract Test (Pact)** chỉ mô tả và kiểm chứng những phản hồi **HTTP hợp lệ do Provider chủ động trả về** (`400`, `404`, `409`, `422`... theo giao ước API); còn các **lỗi tầng vận chuyển/mạng cục bộ** của HTTP client (read timeout, connection reset, malformed JSON bị cắt cụt, số lần retry & circuit breaker) **không** thuộc hợp đồng Pact mà phải test riêng bằng **WireMock / Unit Test** ở phía consumer.
+
+          **Bảng phân tách phạm vi kiểm chứng lỗi ở Consumer:**
+
+          | Loại lỗi cần test ở Consumer | Công cụ phù hợp | Lý do |
+          |---|---|---|
+          | **Lỗi nghiệp vụ có hợp đồng HTTP** (`404 Not Found`, `409 OutOfStock`, `422 Validation`) | **Pact Consumer Test** | Provider thật có thể xác minh replay xem có trả đúng mã và body này không. |
+          | **Lỗi tầng mạng & Resilience** (`SocketTimeout`, `ConnectionReset`, retry 3 lần, circuit breaker, `502` từ proxy) | **WireMock + Unit Test** | Pact Provider Verification không thể giả lập rớt socket giữa chừng hay độ trễ 10s trên controller. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Pact: Test hợp đồng 409 { "errorCode": "INSUFFICIENT_STOCK" }
+          // WireMock (riêng biệt): Test timeout 2s & retry policy của client
+          wireMock.stubFor(post("/reserve").willReturn(aResponse().withFixedDelay(3000)));
+          assertThrows(ClientTimeoutException.class, () -> inventoryClient.reserve("SKU-1", 1));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đưa `500 Internal Server Error` vào Pact:** Đừng tạo Pact interaction bắt Provider phải cố tình làm crash hệ thống trả `500` lúc verification (trừ trường hợp cực hiếm có hợp đồng lỗi gateway đặc thù) — `500` hay timeout là trách nhiệm kiểm tra phòng thủ cục bộ bằng WireMock ở consumer.
+          - Lưu ý với hành vi **retry của client**: nếu trong một `@Test` của Pact mà client tự retry 3 lần vào `MockServer`, Pact sẽ đếm thừa request hoặc fail nếu chỉ định `1` lần gọi -> test retry bằng WireMock!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Cô lập Dữ liệu và Xác minh Provider trong Pact"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý nhiều trạng thái provider cho các tương tác Pact mà không phụ thuộc vào dữ liệu đang tồn tại như thế nào?"
+        knowledge: "Vận dụng `@State` handler (Provider States) trong Pact JVM: ánh xạ từng chuỗi `given(...)` trong hợp đồng thành một phương thức chuẩn bị trạng thái tường minh (insert dữ liệu cần thiết hoặc stub repository/service tương ứng) để mỗi interaction tự chủ hoàn toàn trạng thái nền."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Pact Provider Verification, mỗi chuỗi `given("...")` ở consumer test được ánh xạ tới một hàm **`@State("...")`** ở phía provider; các hàm `@State` này chủ động tạo dữ liệu cần thiết (vào DB test hoặc stub repository) ngay trước khi replay request tương ứng, giúp mỗi interaction tự chủ 100% không phụ thuộc vào dữ liệu có sẵn trong DB.
+
+          **Cơ chế Provider States trong Pact JVM:**
+          - **Ánh xạ chính xác tên State:** `@State("product SKU-1 exists")` khớp với `.given("product SKU-1 exists")` trong file pact. Nếu một interaction cần nhiều điều kiện, consumer có thể khai báo nhiều `.given(...)` tuần tự và Pact sẽ gọi lần lượt các hàm `@State` tương ứng.
+          - **Hai cách cài đặt bên trong `@State`:**
+            1. Với `SpringBootHttpTarget` (DB thật/Testcontainers): Insert đúng bản ghi cần thiết vào repository/DB (hoặc xóa bản ghi cho state `"does not exist"`).
+            2. Với `MockMvcTestTarget` (web slice test): `when(productService.find("SKU-1")).thenReturn(...)` ngay trong phương thức `@State`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @State("product SKU-1 exists")
+          void setupProductSku1() {
+              productRepository.save(new ProductEntity("SKU-1", new BigDecimal("250000")));
+          }
+
+          @State("product MISSING-99 does not exist")
+          void setupMissingProduct() {
+              productRepository.deleteById("MISSING-99");
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chia sẻ một `@State` handler thay đổi dữ liệu dùng chung cho interaction khác:** Một interaction `POST /orders` hay `DELETE /products/SKU-1` chạy trước có thể làm hỏng dữ liệu của interaction `GET /products/SKU-1` chạy sau nếu không dọn dẹp/cô lập trước từng interaction!
+          - Khi nhiều consumer dùng chung provider, nên thống nhất quy ước đặt tên `given(...)` kèm tham số (VD `given("a product exists", Map.of("sku", "SKU-1"))`) thay vì đẻ ra hàng chục hàm `@State` khác tên cho cùng một hành động tạo sản phẩm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết lập và dọn dẹp dữ liệu provider state để mỗi lần xác minh độc lập và tái lập được ra sao?"
+        knowledge: "Áp dụng nguyên tắc State Isolation trong Provider Verification: dùng `StateChangeAction.SETUP` và `StateChangeAction.TEARDOWN` (hoặc `@BeforeEach`/transaction/truncate bảng trước mỗi interaction) để dọn sạch dữ liệu sau khi replay, bảo đảm thứ tự các interaction không ảnh hưởng lẫn nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Để các interaction xác minh độc lập với thứ tự chạy và tái lập hoàn hảo, mình thực hiện **reset trạng thái sạch trước hoặc sau mỗi interaction** bằng `@BeforeEach` (truncate DB / `Mockito.reset(...)`) kết hợp hai pha **`StateChangeAction.SETUP` và `StateChangeAction.TEARDOWN`** trong `@State` của Pact JVM.
+
+          **Cơ chế vòng đời một lần xác minh Interaction:**
+          1. **`@BeforeEach` (JUnit 5):** Chạy trước mỗi `@TestTemplate` interaction — dọn sạch bảng DB (`TRUNCATE ... CASCADE`) hoặc reset các mock bean về mặc định.
+          2. **`@State(..., action = StateChangeAction.SETUP)`:** Pact gọi trước khi gửi HTTP request để nạp đúng dữ liệu của interaction hiện tại.
+          3. **Replay HTTP Request & Verify Response.**
+          4. **`@State(..., action = StateChangeAction.TEARDOWN)` / `@AfterEach`:** Dọn dẹp tài nguyên phát sinh (file tạm, cache, DB record) sau khi xong interaction.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @BeforeEach
+          void cleanDatabaseBeforeEachInteraction() {
+              jdbcTemplate.execute("TRUNCATE TABLE order_items, orders, products RESTART IDENTITY CASCADE");
+          }
+
+          @State(value = "order ORD-1 exists", action = StateChangeAction.SETUP)
+          void setupOrder() { orderRepo.save(new Order("ORD-1", "PAID")); }
+
+          @State(value = "order ORD-1 exists", action = StateChangeAction.TEARDOWN)
+          void teardownOrder() { /* Dọn cache/tài nguyên ngoài DB nếu có */ }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quên `TRUNCATE` ở `@BeforeEach` khi chạy với DB thật:** Nếu interaction `POST /orders` chạy trước tạo ra 1 đơn mới, rồi interaction sau kiểm tra danh sách đơn rỗng (`[]`) -> bài sau sẽ FAIL oan vì nhìn thấy đơn của interaction trước!
+          - Khi dùng `SpringBootHttpTarget` (gọi qua HTTP port thật trên một thread Tomcat riêng), không dùng `@Transactional` auto-rollback trên `@TestTemplate` của JUnit thread vì thread xử lý HTTP request sẽ **không nhìn thấy dữ liệu chưa commit** trong transaction của test thread! Luôn commit dữ liệu ở `@State` rồi dọn bằng `TRUNCATE`/`DELETE`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ cấu hình provider verification trong ứng dụng Spring để kiểm chứng hợp đồng đã được consumer công bố như thế nào?"
+        knowledge: "Sử dụng `PactVerificationInvocationContextProvider` trên JUnit 5 kèm `@Provider(...)`, nguồn hợp đồng (`@PactBroker` hoặc `@PactFolder`) và `@TestTemplate` gọi `context.verifyInteraction()`: khởi chạy ứng dụng Spring Boot trên cổng test (hoặc MockMvc target) và trỏ `HttpTestTarget`/`SpringBootHttpTarget` vào đó."
+        answer: |
+          **Trả lời trực diện:**
+          Trong ứng dụng Spring Boot với JUnit 5, mình đánh dấu lớp test bằng `@Provider("ten-provider")` và nguồn hợp đồng (`@PactBroker` hoặc `@PactFolder`), dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` kèm **`SpringBootHttpTarget`**, và khai báo `@TestTemplate` với `PactVerificationInvocationContextProvider` gọi `context.verifyInteraction()`.
+
+          **Các thành phần cấu hình cốt lõi của Provider Verification:**
+          - **Nguồn hợp đồng:** Dùng `@PactBroker(url = "${pactbroker.url}")` (khi chạy CI tích hợp Broker với `ConsumerVersionSelectors`) hoặc `@PactFolder("pacts")` (khi test cục bộ offline).
+          - **Test Target (`beforeEach`):** Đặt `context.setTarget(new SpringBootHttpTarget())` (tự lấy `@LocalServerPort` của Spring Boot) hoặc `new HttpTestTarget("localhost", port)` để Pact phát lại từng HTTP request trong pact.
+          - **Execution (`@TestTemplate`):** JUnit 5 tự sinh một test case động cho mỗi interaction trong mỗi tệp pact kéo về, chạy `@State` tương ứng rồi gọi `context.verifyInteraction()`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+          @Provider("inventory-service")
+          @PactBroker
+          class InventoryProviderPactTest {
+              @BeforeEach
+              void setupTarget(PactVerificationContext context) {
+                  context.setTarget(new SpringBootHttpTarget());
+              }
+              @TestTemplate @ExtendWith(PactVerificationInvocationContextProvider.class)
+              void verifyPact(PactVerificationContext context) { context.verifyInteraction(); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy không cấu hình `pact.verifier.publishResults=true` trên CI:** Nếu provider verification chạy xanh trên CI nhưng quên bật publish kết quả xác minh (kèm `pact.provider.version` = commit SHA và `pact.provider.branch`), Pact Broker sẽ không ghi nhận ma trận xác minh và lệnh `can-i-deploy` vẫn sẽ chặn deploy!
+          - Khi chạy ở local để debug nhanh trước khi push, có thể truyền `-Dpact.filter.description="..."` để chạy lại đúng 1 interaction đang bị fail.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đảm bảo quá trình xác minh provider sử dụng đúng các lớp HTTP, serialization và validation cần thiết như thế nào?"
+        knowledge: "Cấu hình Test Target đi qua đầy đủ web stack của Spring (DispatcherServlet, Jackson `ObjectMapper`, Bean Validation `@Valid`, `@ControllerAdvice` exception handler, security filter hoặc test auth filter): tránh gọi trực tiếp method Java của service/controller khiến bỏ sót lỗi ánh xạ JSON, HTTP status và validation."
+        answer: |
+          **Trả lời trực diện:**
+          Để không bỏ sót lỗi cấu hình `@JsonProperty`, `@Valid`, `@ControllerAdvice` hay Security Filter, mình tuyệt đối không gọi trực tiếp phương thức Java của Controller/Service mà cấu hình Pact `TestTarget` đi qua **đầy đủ HTTP Web Stack thật của Spring** (`DispatcherServlet`, `HttpMessageConverter` Jackson, Bean Validation, Exception Handler và Security Filter).
+
+          **Những lớp bắt buộc phải nằm trong luồng xác minh:**
+          - **Routing & Parameter Binding:** Kiểm tra `@PathVariable`, `@RequestParam`, `@RequestHeader` và `Content-Type` (`415`) qua `DispatcherServlet` thật (`SpringBootHttpTarget` hoặc `MockMvcTestTarget` dùng `WebApplicationContext`).
+          - **Serialization Jackson thực tế:** Kiểm tra `ObjectMapper` production (cùng cấu hình `WRITE_DATES_AS_TIMESTAMPS`, `@JsonInclude`, enum serializer) để phát hiện ngay nếu trường bị đổi tên hoặc timestamp ra sai định dạng số/chuỗi.
+          - **Validation & Error Mapping:** Đảm bảo `@Valid` + `@RestControllerAdvice` chạy thật khi verify các interaction `400`/`404`/`422`.
+          - **Security Filter (nếu có auth):** Không tắt toàn bộ Spring Security; dùng `RequestFilter` trong Pact để gắn JWT test hợp lệ cho interaction `200`, và để nguyên token sai/rỗng cho interaction `401`/`403`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Nếu dùng MockMvcTestTarget, PHẢI gắn webAppContextSetup + springSecurity() + Jackson config thật,
+          // hoặc dùng thẳng SpringBootHttpTarget để chạy nguyên vẹn Tomcat + Filter + ControllerAdvice!
+          MockMvcTestTarget target = new MockMvcTestTarget();
+          target.setMockMvc(MockMvcBuilders.webAppContextSetup(webApplicationContext)
+              .apply(SecurityMockMvcConfigurers.springSecurity())
+              .build());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng `MockMvcBuilders.standaloneSetup(new OrderController(mockService))` mà quên gắn `ControllerAdvice` hoặc `ObjectMapper` tùy chỉnh của app:** Standalone setup dùng `ObjectMapper` mặc định của Spring thay vì cấu hình trong `application.yml` (VD `write-dates-as-timestamps: false`), khiến test PASS giả dù ứng dụng thật trả timestamp kiểu mảng `[2026, 11, 29]`!
+          - Khi dùng `SpringBootHttpTarget`, nếu endpoint yêu cầu JWT từ Auth Server ngoài, chỉ nên thay mỗi `JwtDecoder` bằng bean test ký bằng khóa test chứ không bypass cả `SecurityFilterChain`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn chạy xác minh provider trên ứng dụng thật, test context hoặc một lớp xử lý cô lập dựa trên mục tiêu kiểm thử ra sao?"
+        knowledge: "Cân nhắc đánh đổi giữa `SpringBootHttpTarget` (chạy full Spring context với DB thật/Testcontainers, xác minh sát thực tế nhưng chậm hơn) với `MockMvcTestTarget` (chỉ nạp web slice + mock service, cực nhanh và cô lập nhưng có thể bỏ sót lỗi tầng repository/query); chọn theo mức độ rủi ro và tầng cô lập cần xác minh."
+        answer: |
+          **Trả lời trực diện:**
+          Mình lựa chọn dựa trên sự đánh đổi giữa **tốc độ/cô lập** và **độ trung thực end-to-end nội bộ của provider**: dùng **`MockMvcTestTarget` (web slice + mock service)** khi muốn phản hồi siêu nhanh ở PR với logic controller đơn giản, và dùng **`SpringBootHttpTarget` (full Spring Boot + Testcontainers DB)** khi cần kiểm chứng cả chuỗi filter, transaction, serialization và query thật.
+
+          **Bảng so sánh 3 chế độ chạy Provider Verification:**
+
+          | Tiêu chí | `MockMvcTestTarget` (Web Slice / Mock Service) | `SpringBootHttpTarget` (Full Context + Testcontainers) | `HttpTestTarget` (Chạy tới bản app đã đóng gói/staging) |
+          |---|---|---|---|
+          | **Tốc độ & Phụ thuộc** | Cực nhanh (vài giây), không cần Docker/DB. | Chậm hơn (chục giây), cần Testcontainers DB. | Phụ thuộc môi trường ngoài đang chạy. |
+          | **Mức độ trung thực** | Kiểm tra tốt routing, JSON, `@Valid`, `@ControllerAdvice`. | Kiểm tra trọn vẹn cả Security Filter, DB query, migration, `@Transactional`. | Sát 100% hạ tầng thực tế nhưng khó điều khiển `@State` cô lập. |
+          | **Rủi ro bỏ sót** | Có thể bỏ sót lỗi mapping DB/null ở repository nếu `@State` tự bịa mock return quá đẹp. | Ít bỏ sót hơn nhưng setup `@State` phức tạp hơn. | Dễ flaky nếu dùng chung môi trường staging. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Khuyến nghị phổ biến cho microservice quan trọng:
+          // @SpringBootTest(webEnvironment = RANDOM_PORT) + Testcontainers PostgreSQL + SpringBootHttpTarget
+          // Chỉ mock bên thứ 3 ngoài tổ chức (WireMock), còn Controller -> Service -> Repo -> DB chạy thật!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `MockMvcTestTarget` khi mock `OrderService`:** Nếu trong `@State`, lập trình viên mock `orderService.getOrder()` trả về một object hoàn hảo có mọi trường non-null, trong khi thực tế trên DB thật cột đó có thể `null` hoặc query bị lỗi -> bài verification không phát hiện được!
+          - Không trỏ `HttpTestTarget` vào một môi trường staging chia sẻ nhiều người đang dùng vì `@State` sẽ làm bẩn hoặc xóa dữ liệu của người khác.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý các giá trị động như ID phát sinh hoặc thời gian hiện tại trong bước chuẩn bị provider state như thế nào?"
+        knowledge: "Áp dụng State Parameters / Provider State Values hoặc Matcher + Clock cố định: dùng matcher theo kiểu/regex cho ID và timestamp ở consumer test, hoặc truyền biến từ `StateChange` map (provider trả lại ID mới tạo để Pact nội suy vào path/body nếu bật provider state injection) và tiêm `Clock.fixed` khi cần mốc thời gian xác định."
+        answer: |
+          **Trả lời trực diện:**
+          Để xử lý ID tự tăng/UUID sinh mới từ DB hoặc thời gian hiện tại trong bước chuẩn bị `@State`, mình kết hợp 3 kỹ thuật: dùng **Type/Regex Matcher** cho các giá trị đầu ra động, tiêm **`Clock.fixed(...)`** khi cần mốc thời gian xác định, và dùng **Provider State Values (trả về `Map<String, Object>` từ `@State`)** để Pact tự nội suy ID vừa sinh vào đường dẫn/body khi replay.
+
+          **Cách cài đặt cụ thể cho từng tình huống động:**
+          - **1. ID hay Timestamp ở Response thay đổi:** Consumer test dùng `.uuid("id")` hoặc `.datetime(...)` -> Provider state tự sinh bất kỳ UUID/`Instant.now()` nào cũng PASS miễn đúng định dạng.
+          - **2. ID cần khớp giữa URL Request và DB vừa tạo (Provider State Injection):** Nếu DB tự sinh `id = 42` lúc `@State` insert bản ghi và URL cần gọi `GET /orders/42`, consumer dùng `valueFromProviderState("/orders/${orderId}", "/orders/1")` (Pact V3/V4), còn hàm `@State` của provider trả về `Map.of("orderId", saved.getId())` để Pact nội suy đúng `42` vào URL khi verify!
+          - **3. Thời gian hiện tại ảnh hưởng logic (hết hạn/trạng thái):** Tiêm `Clock` vào service của provider và đặt `mutableClock.setFixed(...)` ngay trong `@State` thay vì phụ thuộc đồng hồ thật.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Consumer (V3/V4): dùng giá trị từ Provider State nếu URL phụ thuộc ID do DB tự sinh
+          .pathFromProviderState("/api/orders/${orderId}", "/api/orders/100")
+
+          // Provider: @State trả về Map chứa ID thực tế vừa insert vào PostgreSQL
+          @State("an order exists")
+          Map<String, Object> setupOrder() {
+              OrderEntity saved = orderRepo.save(new OrderEntity("PAID"));
+              return Map.of("orderId", saved.getId()); // Pact tự thay ${orderId} thành saved.getId() lúc gọi GET!
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quên bật hoặc dùng sai phiên bản Pact Spec cho `fromProviderState`:** Tính năng trả `Map` từ `@State` yêu cầu Pact specification V3/V4 (`PactSpecVersion.V3`/`V4`) và `given` kèm tham số tương ứng.
+          - Với ID dạng tự nhiên (như `sku = "SKU-1"` do người dùng/hệ thống chỉ định chứ không phải auto-increment), có thể insert thẳng `SKU-1` trong `@State` cho đơn giản thay vì cần `fromProviderState`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Tương thích Ngược và Thay đổi Phá vỡ Hợp đồng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xác định khi nào một thay đổi response có tính tương thích ngược với các consumer hiện hữu như thế nào?"
+        knowledge: "Áp dụng tiêu chí Backward Compatibility dựa trên Pact verification: bổ sung trường mới ở response hoặc mở rộng phần hợp đồng không bị consumer khóa cứng thường tương thích ngược, nhưng chân lý cuối cùng là provider mới phải pass toàn bộ interaction hiện hành của mọi consumer phiên bản đang chạy."
+        answer: |
+          **Trả lời trực diện:**
+          Một thay đổi response của Provider chỉ được coi là **tương thích ngược thực sự** khi phiên bản Provider mới chạy **PASS toàn bộ Pact Verification** đối với tất cả các phiên bản hợp đồng consumer đang chạy trên production/staging (chứ không chỉ suy đoán trên lý thuyết), kết hợp nguyên tắc consumer tuân thủ Tolerant Reader.
+
+          **Quy tắc đánh giá tương thích ngược của Response:**
+          - **Thường tương thích ngược:** Thêm trường mới (tùy chọn) vào JSON response, thêm giá trị mới ở phần dữ liệu không bị consumer khóa cứng enum đóng, hoặc thêm endpoint mới hoàn toàn.
+          - **Chân lý kiểm chứng tự động:** Vì có thể tồn tại một consumer cũ đặt cấu hình Jackson nghiêm ngặt hoặc khóa chặt regex enum, tiêu chí cuối cùng luôn là kết quả chạy **Pact Provider Verification** kéo về tất cả pact từ `deployedOrReleased: true` và `mainBranch: true` trên Pact Broker.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Provider v1 trả: { "orderId": "O1", "total": 100 }
+          Provider v2 trả: { "orderId": "O1", "total": 100, "currency": "VND" }
+          -> Khi chạy Pact Verification chống lại pact của Mobile v1 & Billing v1: cả 2 đều PASS => Tương thích ngược!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy "Thêm trường vào response luôn 100% an toàn":** Điều này chỉ đúng khi 100% consumer dùng Tolerant Reader (`FAIL_ON_UNKNOWN_PROPERTIES = false`); nếu một đối tác B2B dùng parser đóng kín hoặc JSON Schema `additionalProperties: false`, ngay cả việc thêm trường mới vẫn làm gãy tích hợp!
+          - Ngoài cấu trúc JSON, thay đổi ngữ nghĩa đơn vị (VD đổi `total` từ `VND` sang `USD` hoặc đổi `100` nghĩa là `100%` sang `1.0`) không đổi kiểu JSON nhưng **phá vỡ tương thích hành vi** — cần tách sang trường mới `totalUsd` chứ không tái sử dụng tên cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân tích tác động của việc đổi tên trường, thay đổi kiểu dữ liệu hoặc xóa trường đối với những hợp đồng đang dùng ra sao?"
+        knowledge: "Đánh giá Breaking Changes trên hợp đồng đang lưu ở Broker: đổi tên, xóa trường hoặc đổi kiểu dữ liệu (như số thành chuỗi) trên trường có consumer tham chiếu sẽ làm provider verification thất bại ngay lập tức tại trường đó; cần tra cứu danh sách consumer bị ảnh hưởng trên Broker trước khi thực hiện."
+        answer: |
+          **Trả lời trực diện:**
+          Đổi tên trường (`customerId -> clientId`), xóa trường đang dùng, hoặc đổi kiểu dữ liệu (`integer -> string` hay đổi format ngày) trên trường có consumer tham chiếu đều là **Breaking Changes tuyệt đối**: ngay khi chạy Pact Verification ở PR của Provider, công cụ sẽ báo fail chính xác tại JSON path đó và liệt kê rõ consumer nào bị vỡ.
+
+          **Quy trình phân tích tác động trước khi sửa/xóa trường:**
+          1. **Tra cứu Ma trận Phụ thuộc trên Pact Broker:** Xem endpoint/field đó đang xuất hiện trong hợp đồng của những consumer nào (và các consumer đó đang có phiên bản nào chạy trên `prod` / `staging`).
+          2. **Đánh giá mức độ phá vỡ:**
+             - **Đổi tên hoặc xóa trường:** Consumer không tìm thấy key cũ -> deserialization nhận `null` hoặc lỗi thiếu trường bắt buộc.
+             - **Đổi kiểu dữ liệu (`123` -> `"123"` hoặc object -> array):** Parser Jackson/TypeScript của consumer ném lỗi ép kiểu tại runtime.
+          3. **Áp dụng Expand-and-Contract:** Nếu còn consumer trên production tham chiếu trường cũ, giữ song song cả hai (hoặc đánh dấu `@Deprecated`) cho tới khi ma trận Broker xác nhận mọi consumer trên prod đã chuyển sang trường mới.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Kết quả Pact Provider Verification khi đổi `total` (decimal) thành `totalAmount` (string):
+          Failures:
+            $.total -> Expected decimal, actual: missing key 'total' (Consumer: billing-service v1.4.2 [prod])
+          => Biết chính xác billing-service v1.4.2 trên production đang phụ thuộc -> KHÔNG ĐƯỢC XÓA ngay!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kiểm tra tác động chỉ bằng tìm kiếm code trong cùng repo:** Với kiến trúc đa repo (hoặc app mobile đã phát hành tới tay người dùng), tìm kiếm trong codebase của mình không thấy được app mobile v2.1 vẫn đang đọc trường cũ — **Pact Broker `deployedOrReleased` matrix** chính là nguồn sự thật cho biết phiên bản consumer nào còn sống ngoài thực tế!
+          - Đừng quên cả trường hợp **đổi kiểu của một trường từ non-null sang `null`** cũng có thể gây NPE ở consumer nếu consumer không khai báo hợp đồng cho phép `null`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá sự khác biệt giữa thêm trường phản hồi và thêm trường bắt buộc trong request về tính tương thích như thế nào?"
+        knowledge: "Phân biệt bất đối xứng tương thích giữa Response và Request theo Postel's Law: thêm trường tùy chọn vào response thường an toàn vì consumer tolerant sẽ bỏ qua, nhưng thêm trường bắt buộc vào request là thay đổi phá vỡ vì mọi consumer hiện tại chưa gửi trường đó sẽ bị provider từ chối (400)."
+        answer: |
+          **Trả lời trực diện:**
+          Theo **định luật Postel (Robustness Principle)**, tính tương thích khi thêm trường có tính **bất đối xứng ngược nhau giữa Response và Request**: thêm trường tùy chọn vào **Response** thường tương thích ngược (vì consumer tolerant bỏ qua), nhưng thêm trường **bắt buộc (`@NotNull`/`required`) vào Request** luôn là **Breaking Change** vì mọi consumer hiện tại chưa gửi trường đó sẽ bị từ chối `400 Bad Request`.
+
+          **Bảng so sánh bất đối xứng Request vs Response Evolution:**
+
+          | Loại thay đổi ở Provider | Tương thích ngược? | Giải thích & Cách xử lý an toàn |
+          |---|---|---|
+          | **Thêm trường mới vào Response** | **Có** (nếu consumer tolerant) | Consumer cũ vẫn đọc các trường cũ bình thường và bỏ qua trường mới. |
+          | **Thêm trường tùy chọn vào Request** (có default an toàn) | **Có** | Consumer cũ không gửi trường mới -> Provider tự dùng giá trị mặc định. |
+          | **Thêm trường BẮT BUỘC (`@NotNull`) vào Request** | **KHÔNG (Breaking!)** | Request trong Pact của consumer cũ thiếu trường mới -> Provider trả `400` thay vì `201` -> Verification FAIL! |
+          | **Nới lỏng validation Request** (giảm ràng buộc) | **Có** | Mọi request hợp lệ trước đây của consumer vẫn hợp lệ. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // BREAKING trên endpoint cũ: thêm @NotBlank vào request DTO -> Pact của mobile v1 sẽ nhận 400!
+          // SAFE: Giữ trường mới là optional với giá trị mặc định an toàn trong service:
+          public record CreateOrderReq(@NotBlank String sku, String channel) {
+              public String resolvedChannel() { return channel != null ? channel : "LEGACY_DEFAULT"; }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tương tự khi thu hẹp miền giá trị Request:** Đổi giới hạn độ dài `maxLength: 100 -> 20`, tăng `minAmount: 0 -> 1000`, hoặc xóa một giá trị enum khỏi Request đều là **Breaking Change** dù không thêm trường mới!
+          - Khi nghiệp vụ **bắt buộc** yêu cầu người dùng nhập trường mới đó (không thể có giá trị mặc định), giải pháp đúng là mở phiên bản endpoint `/v2` mới và giữ `/v1` cho consumer cũ trong giai đoạn chuyển tiếp.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Quản lý Phiên bản và Điều phối qua Pact Broker"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng Pact Broker để lưu trữ các phiên bản hợp đồng và kết quả xác minh của consumer/provider ra sao?"
+        knowledge: "Hiểu kiến trúc trung tâm của Pact Broker: consumer publish tệp pact gắn với `consumerVersion` (và branch), provider verification kéo các pact phù hợp về xác minh rồi publish kết quả pass/fail gắn với `providerVersion` lên Broker để hình thành ma trận tương thích (Verification Matrix)."
+        answer: |
+          **Trả lời trực diện:**
+          **Pact Broker** đóng vai trò kho lưu trữ trung tâm bất biến cho cả hai chiều: **Consumer** publish tệp pact JSON gắn với `consumerVersion` + `branch`, còn **Provider** kéo các hợp đồng phù hợp về verify rồi publish kết quả PASS/FAIL gắn với `providerVersion` lên Broker để tạo thành **Verification Matrix** thời gian thực.
+
+          **Luồng trao đổi dữ liệu qua Pact Broker:**
+          1. **Consumer CI (Publish):** Sau khi chạy `mvn test` sinh file pact JSON ở `target/pacts/`, dùng plugin Maven/Pact CLI đẩy lên Broker kèm `consumerVersion` (commit SHA) và `branch`.
+          2. **Provider CI (Fetch & Verify):** Provider cấu hình `@PactBroker` kéo các pact cần kiểm tra về chạy verification; sau khi chạy xong với `pact.verifier.publishResults=true`, kết quả pass/fail được ghi ngược lại Broker gắn với `providerVersion` + `branch`.
+          3. **Deployment Matrix:** Broker tự động đối chiếu cặp `(consumerVersion, providerVersion)` — kể cả khi nội dung tệp pact không đổi qua nhiều commit (deduplication), Broker vẫn biết những commit nào tương thích nhau.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```bash
+          # Consumer CI publish pact lên Broker
+          pact-broker publish target/pacts \
+            --consumer-app-version="$GIT_SHA" --branch="$GIT_BRANCH" \
+            --broker-base-url="$PACT_BROKER_URL" --broker-token="$PACT_BROKER_TOKEN"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chia sẻ file pact bằng cách copy thủ công hoặc commit vào repo Git của Provider:** Cách thủ công đó không lưu được ma trận tương thích nhiều phiên bản, không biết bản consumer nào đang chạy trên `production`, và không kích hoạt được webhook tự động hay `can-i-deploy`.
+          - Không dùng cùng một version chuỗi tĩnh (như `"1.0.0-SNAPSHOT"`) lặp lại khi publish lên Broker vì Broker yêu cầu phiên bản gắn với code build là duy nhất (bất biến theo commit).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ liên kết phiên bản hợp đồng với commit hoặc phiên bản phát hành để có thể truy vết thay đổi như thế nào?"
+        knowledge: "Áp dụng quy ước đặt version bằng Git Commit SHA (hoặc build tag có chứa SHA) kèm thuộc tính `branch` và ghi nhận `record-deployment` khi triển khai: giúp truy vết chính xác hợp đồng hoặc kết quả xác minh thuộc về commit nào và đang chạy trên môi trường nào."
+        answer: |
+          **Trả lời trực diện:**
+          Để truy vết 1-1 từ một phiên bản hợp đồng trên Pact Broker về đúng dòng code đã sinh ra hoặc xác minh nó, mình đặt `pacticipantVersion` bằng **Git Commit SHA** (hoặc `<semver>+<shortSha>`), luôn truyền kèm **`--branch`** khi publish và gọi **`record-deployment` / `record-release`** mỗi khi deploy lên từng môi trường.
+
+          **Quy ước định danh & truy vết chuẩn:**
+          - **Dùng Git Commit SHA làm phiên bản cốt lõi:** Đảm bảo mỗi lần build từ một commit khác nhau có định danh duy nhất bất biến (tránh ghi đè `1.0-SNAPSHOT`).
+          - **Gắn nhánh (`branch`):** Truyền `--branch=$GIT_BRANCH` để Broker phân biệt hợp đồng từ nhánh tính năng `feat/xyz` với nhánh `main`.
+          - **Ghi nhận môi trường thực tế (`record-deployment`):** Ngay sau khi CD triển khai thành công một commit lên `staging` hoặc `production`, chạy CLI `pact-broker record-deployment` (hoặc `record-release` cho mobile/library) để Broker biết chính xác commit nào đang phục vụ khách hàng thật.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```bash
+          # Sau khi deploy service lên production thành công:
+          pact-broker record-deployment \
+            --pacticipant order-service --version "$GIT_SHA" --environment production
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt version bằng số tăng dần CI (`build-42`) mà không kèm Git SHA hoặc `buildUrl`:** Khi nhìn trên Broker thấy `build-42` lỗi, rất khó lần ra ngay commit Git nào nếu hệ thống build chạy lại hoặc đánh số lại -> luôn dùng Git SHA (kèm `--build-url` trỏ về CI run).
+          - Nhớ khai báo trước các môi trường chuẩn (`staging`, `production`) trên Pact Broker (`create-environment`) trước khi gọi `record-deployment`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xác định những phiên bản consumer đang được triển khai mà provider mới phải còn tương thích như thế nào?"
+        knowledge: "Sử dụng `ConsumerVersionSelectors` kết hợp thông tin môi trường trên Broker (như `deployedOrReleased: true` hoặc `mainBranch: true`): truy vấn đúng các phiên bản consumer đang sống trên `production`/`staging` và nhánh chính để provider verification không bỏ sót đối tác cũ chưa nâng cấp."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì chỉ verify với bản consumer mới nhất (`latest`), mình cấu hình **`ConsumerVersionSelectors`** trên Provider Verification với bộ chọn **`deployedOrReleased: true`** (tất cả phiên bản consumer đang chạy trên các môi trường như `production`/`staging` hoặc bản mobile đã phát hành) kết hợp **`mainBranch: true`** (nhánh chính mới nhất của các consumer).
+
+          **Giải thích cách hoạt động của `ConsumerVersionSelectors`:**
+          - **`{ "deployedOrReleased": true }`:** Tự động lấy mọi phiên bản consumer đang còn được triển khai trên bất kỳ môi trường nào (`staging`, `production`, mobile `v2.1` + `v2.2`) -> ngăn Provider xóa nhầm trường mà consumer cũ trên prod vẫn dùng!
+          - **`{ "mainBranch": true }`:** Lấy hợp đồng mới nhất trên nhánh chính của mỗi consumer (đảm bảo provider không phá vỡ code đã merge lên `main` nhưng chưa kịp deploy).
+          - **Matching Branch (`{ "matchingBranch": true }`):** Khi cùng phát triển một tính năng trên nhánh cùng tên `feat/checkout-v2` ở cả hai repo, cho phép provider PR tự động kéo pact cùng nhánh của consumer về kiểm chứng!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @PactBrokerConsumerVersionSelectors
+          public static SelectorBuilder consumerVersionSelectors() {
+              return new SelectorBuilder()
+                  .mainBranch()
+                  .deployedOrReleased()
+                  .matchingBranch();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng `{ "latest": true }` (cách cũ):** Lấy `latest` không phân biệt nhánh sẽ kéo nhầm hợp đồng thử nghiệm từ nhánh `feat/abc` của một consumer bất kỳ về verify, hoặc bỏ sót bản `v1.0` cũ hơn đang chạy song song ở production!
+          - Để `{ "deployedOrReleased": true }` hoạt động chính xác, pipeline CD của các consumer **bắt buộc** phải gọi `record-deployment` / `record-release` đều đặn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng thông tin xác minh từ Pact Broker để quyết định một phiên bản dịch vụ có thể triển khai an toàn như thế nào?"
+        knowledge: "Truy vấn Ma trận Tương thích qua CLI/API của Pact Broker trước bước deploy: kiểm tra xem phiên bản pacticipant mục tiêu đã có kết quả verification PASS mới nhất với tất cả phiên bản đối tác đang `deployed` trong môi trường đích hay chưa."
+        answer: |
+          **Trả lời trực diện:**
+          Trước khi triển khai một commit SHA của dịch vụ (dù là Consumer hay Provider) lên bất kỳ môi trường nào (`staging` hay `production`), pipeline CD phải **truy vấn Verification Matrix trên Pact Broker** để xác nhận phiên bản mục tiêu đã có trạng thái **xác minh PASS hai chiều** với mọi phiên bản đối tác hiện đang được ghi nhận triển khai (`deployed/released`) trong chính môi trường đích đó.
+
+          **Cơ chế ra quyết định triển khai từ Ma trận Broker:**
+          - **Nếu sắp deploy Consumer `v2` lên `production`:** Broker kiểm tra xem hợp đồng của Consumer `v2` đã được phiên bản Provider **hiện đang chạy ở `production`** verify PASS hay chưa. Nếu Provider ở `production` vẫn là `v1` (chưa hỗ trợ trường mới của `v2`), Broker từ chối cho deploy Consumer `v2`!
+          - **Nếu sắp deploy Provider `v2` lên `production`:** Broker kiểm tra xem Provider `v2` đã chạy verify PASS với hợp đồng của **tất cả các Consumer hiện đang chạy ở `production`** hay chưa.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```bash
+          # Kiểm tra trước bước deploy lên production (exit code != 0 -> chặn deploy ngay!)
+          pact-broker can-i-deploy \
+            --pacticipant inventory-service \
+            --version "$GIT_SHA" \
+            --to-environment production
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kiểm tra nhầm môi trường (`--to` tag cũ vs `--to-environment`):** Mọi bản build muốn lên `production` phải hỏi Broker đối chiếu với chính các đối tác đang sống ở `production`, không thể lấy kết quả PASS trên `staging` để kết luận an toàn ở `production` nếu hai môi trường đang chạy phiên bản đối tác khác nhau!
+          - Với thay đổi mới do Consumer đề xuất, nếu Provider chưa deploy lên `production`, `can-i-deploy` tự động buộc đội ngũ phải **deploy Provider trước**, rồi mới cho Consumer lên sau.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vai trò của kết quả can-i-deploy trong quy trình triển khai nhiều dịch vụ độc lập ra sao?"
+        knowledge: "Hiểu cơ chế Deployment Gate `pact-broker can-i-deploy`: công cụ tổng hợp toàn bộ đồ thị phụ thuộc consumer-provider trong môi trường mục tiêu và trả về exit code thành công chỉ khi mọi hợp đồng liên quan đều đã được xác minh chéo, cho phép mỗi nhóm deploy độc lập mà không cần họp đồng bộ lịch phát hành."
+        answer: |
+          **Trả lời trực diện:**
+          `can-i-deploy` đóng vai trò **cổng kiểm soát triển khai tự động (Deployment Gate)** trong kiến trúc microservice: nó tổng hợp toàn bộ ma trận tương thích với các đối tác đang chạy ở môi trường đích và trả về `exit 0` (cho phép deploy) hoặc `exit 1` (chặn deploy kèm lý do cụ thể), giúp từng đội **triển khai độc lập bất cứ lúc nào** mà không cần "release train" hay họp đồng bộ thủ công.
+
+          **Giá trị cốt lõi trong quy trình đa dịch vụ độc lập:**
+          - **Loại bỏ đồng bộ lịch phát hành cồng kềnh:** Trước đây các team phải đóng băng code và deploy chung một đêm cuối tuần để tránh lệch API; với `can-i-deploy`, team nào pass ma trận tương thích thì deploy ngay trong ngày.
+          - **Phát hiện xung đột đa tầng (Transitive & Multi-Consumer):** Một dịch vụ vừa có thể là Consumer của dịch vụ A, vừa là Provider cho dịch vụ B và C — `can-i-deploy` kiểm tra **toàn bộ các cạnh nối quanh dịch vụ đó** cùng một lúc.
+          - **Đảm bảo thứ tự triển khai an toàn:** Nếu một team lỡ bấm nút deploy Consumer lên `production` trước khi Provider được deploy, `can-i-deploy` chặn lại ngay với thông báo rõ *"Chờ Provider phiên bản hỗ trợ pact này lên production trước"*.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          # Bước Deployment Gate trong GitHub Actions CD trước khi chạy kubectl/helm deploy
+          - name: Check contract compatibility before prod deploy
+            run: |
+              pact-broker can-i-deploy \
+                --pacticipant order-service --version "${{ github.sha }}" \
+                --to-environment production --retry-while-unknown=6 --retry-interval=10
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Cờ `--retry-while-unknown`:** Khi Consumer vừa merge lên `main` và webhook mới kích hoạt Provider CI chạy xác minh (có thể mất 1–2 phút), kết quả trên Broker tạm thời là `unknown` -> thêm `--retry-while-unknown` giúp CD của Consumer đợi nhẹ vài chục giây lấy kết quả thật thay vì fail oan vì chưa kịp verify.
+          - `can-i-deploy` chỉ trả kết quả chính xác nếu **mọi dịch vụ đều gọi `record-deployment`** sau khi deploy thật; nếu quên cập nhật trạng thái deployed, Broker vẫn tưởng bản cũ từ tháng trước đang chạy trên production!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ tổ chức kiểm thử lại khi consumer công bố một hợp đồng mới nhưng provider chưa được cập nhật như thế nào?"
+        knowledge: "Áp dụng luồng Consumer-First với Pending Pacts và Webhook: consumer chạy test sinh và publish pact mới trên nhánh PR, webhook kích hoạt provider chạy kiểm thử kiểm tra pact mới; nếu provider chưa hỗ trợ, cơ chế Pending Pacts giúp báo kết quả cho consumer biết cần chờ provider mà không làm đỏ nhánh chính của provider."
+        answer: |
+          **Trả lời trực diện:**
+          Khi Consumer công bố một hợp đồng mới (chứa trường hoặc endpoint mà Provider chưa cài đặt), mình dùng cơ chế **Pending Pacts + Broker Webhook**: Consumer publish pact từ nhánh PR -> Webhook kích hoạt Provider CI chạy xác minh tự động và gửi kết quả `FAIL` về commit status của Consumer (nhưng **không làm đỏ nhánh chính của Provider** nhờ `Pending Pacts`), giúp hai đội phối hợp mà không khóa chết pipeline của nhau.
+
+          **Luồng phối hợp Consumer-First chuẩn với Pact Broker:**
+          1. Consumer mở PR yêu cầu trường mới từ Provider, chạy consumer test sinh pact mới và publish lên Broker gắn nhánh `feat/new-field`.
+          2. Broker kích hoạt webhook `contract_requiring_verification_published` gọi pipeline của Provider chạy xác minh đúng bản pact vừa đăng.
+          3. Vì bản pact này chưa từng được Provider nhánh `main` pass trước đó, Pact Broker tự động xếp nó ở trạng thái **Pending**: nếu verify thất bại, build nhánh `main` của Provider **vẫn xanh** (không bị consumer phá hỏng oan!), còn kết quả thất bại được báo ngược về PR của Consumer (`can-i-deploy` vẫn chặn Consumer merge/deploy cho tới khi Provider cài đặt xong).
+          4. Khi Provider cài đặt tính năng mới và chạy verify PASS -> pact hết trạng thái Pending -> Consumer tự động xanh và được phép merge/deploy sau Provider!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Trên Provider Verification: bật enablePending = true để pact mới từ consumer chưa cài đặt không làm đỏ build Provider
+          @PactBroker(enablePendingPacts = "true", providerBranch = "${git.branch}")
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiểu nhầm Pending Pacts:** Pending Pacts chỉ ngăn build của **Provider** khỏi bị fail oan bởi yêu cầu mới chưa từng hỗ trợ — nó **không** cho phép Consumer deploy! `can-i-deploy` của Consumer vẫn trả `FAIL` chừng nào chưa có kết quả xác minh PASS.
+          - Ngay khi một bản pact đã được xác minh PASS một lần trên nhánh chính của Provider, nó lập tức thoát khỏi trạng thái Pending: từ đó về sau mọi thay đổi của Provider phá vỡ pact đó sẽ làm fail Provider CI như bình thường!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ quản lý các hợp đồng chưa được xác minh và tránh để kết quả kiểm tra không liên quan chặn nhầm pipeline ra sao?"
+        knowledge: "Cấu hình cơ chế Pending Pacts và WIP (Work In Progress) Pacts trên Pact Broker: đánh dấu các hợp đồng mới từ nhánh phát triển hoặc thay đổi chưa từng pass là pending/WIP để provider CI chạy xác minh và báo trạng thái về Broker nhưng không làm fail build nhánh chính của provider trước khi hoàn tất phối hợp."
+        answer: |
+          **Trả lời trực diện:**
+          Để các hợp đồng nháp từ nhánh PR của Consumer không làm đỏ oan nhánh `main` của Provider hay PR của các lập trình viên Provider khác, mình kết hợp hai cơ chế tích hợp sẵn của Pact Broker: **`enablePendingPacts`** (tự bảo vệ khi pact chưa từng pass) và **`WIP Pacts` (Work-In-Progress, `includeWipPactsSince`)** (tự động đưa pact trên nhánh feature mới vào chạy ngầm ở chế độ non-blocking).
+
+          **So sánh Pending Pacts vs WIP Pacts:**
+
+          | Cơ chế | Đối tượng áp dụng | Hành vi trong Provider CI |
+          |---|---|---|
+          | **Pending Pacts** (`enablePending: true`) | Các pact được selector chọn rõ (như `mainBranch`, `matchingBranch`) nhưng **chưa từng được provider nhánh hiện tại verify pass**. | Chạy verify và publish kết quả `FAIL` về Broker để chặn Consumer, nhưng **không làm fail build Provider**. |
+          | **WIP Pacts** (`includeWipPactsSince`) | Các pact mới trên **bất kỳ nhánh feature nào** của Consumer mà thậm chí chưa cần khai báo selector khớp nhánh. | Tự động kéo về verify trong build `main` của Provider ở trạng thái pending -> giúp Consumer biết sớm kết quả ngay khi Provider cập nhật code! |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @PactBrokerConsumerVersionSelectors
+          public static SelectorBuilder selectors() {
+              return new SelectorBuilder().mainBranch().deployedOrReleased();
+          }
+          // Kết hợp System Property trên CI Provider:
+          // -Dpactbroker.enablePending=true -Dpactbroker.includeWipPactsSince=2026-01-01
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt `includeWipPactsSince` quá xa về quá khứ khi mới áp dụng lần đầu:** Nếu trên Broker tồn tại 50 nhánh feature bỏ hoang từ 2 năm trước, đặt ngày quá cũ sẽ kéo cả 50 pact rác về chạy làm chậm Provider CI -> luôn đặt `includeWipPactsSince` từ **ngày hiện tại bắt đầu áp dụng** (hoặc ngày dọn dẹp gần nhất) và đặt chính sách xóa nhánh/version cũ trên Broker!
+          - Không tắt hẳn verification trên PR của Provider; chỉ dùng Pending/WIP cho pact mới chưa từng pass của consumer đang phát triển.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ thiết kế quy trình thông báo thay đổi hợp đồng qua Pact Broker và kích hoạt kiểm chứng ở provider như thế nào?"
+        knowledge: "Sử dụng Pact Broker Webhooks (`contract_requiring_verification_published`): khi nội dung hợp đồng của consumer thay đổi (khác hash pact trước đó), Broker tự động gửi HTTP webhook kích hoạt CI pipeline của provider với đúng URL pact cần xác minh và cập nhật commit status cho consumer."
+        answer: |
+          **Trả lời trực diện:**
+          Để hai đội không phải nhắn tin thủ công mỗi khi đổi hợp đồng, mình cấu hình **Pact Broker Webhook sự kiện `contract_requiring_verification_published`**: chỉ khi nội dung tệp pact thực sự thay đổi (khác nội dung đã từng verify), Broker mới gọi HTTP API kích hoạt **đúng job Provider Verification** với URL của pact đó, rồi Provider publish kết quả ngược lại để cập nhật commit status cho Consumer.
+
+          **Luồng Webhook tự động hai chiều:**
+          1. Consumer chạy `mvn test` và publish pact lên Broker.
+          2. Broker kiểm tra hash nội dung pact: nếu giống hệt bản đã từng verify cho các bản provider hiện hành -> **không bắn webhook thừa** (tiết kiệm CI!); nếu **có thay đổi** -> kích hoạt sự kiện `contract_requiring_verification_published`.
+          3. Webhook gửi `POST` tới GitHub Actions (`repository_dispatch`) / GitLab Trigger / Jenkins truyền biến `${pactbroker.pactUrl}` và `${pactbroker.consumerVersionNumber}`.
+          4. Provider CI chạy xác minh **duy nhất bản pact từ `${pactbroker.pactUrl}`** (mất ~20 giây) rồi publish kết quả về Broker; Broker tự động bắn tiếp webhook `provider_verification_succeeded`/`failed` cập nhật dấu xanh/đỏ lên PR của Consumer!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```bash
+          pact-broker create-or-update-webhook "https://api.github.com/repos/org/payment-svc/dispatches" \
+            --request POST --header "Authorization: Bearer $GH_TOKEN" \
+            --data '{"event_type":"pact_changed","client_payload":{"pact_url":"${pactbroker.pactUrl}"}}' \
+            --contract-requiring-verification-published \
+            --consumer order-svc --provider payment-svc
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng sự kiện cũ `contract_content_changed` thay vì `contract_requiring_verification_published`:** Sự kiện mới `contract_requiring_verification_published` thông minh hơn vì nó kích hoạt verification cho **tất cả các nhánh/môi trường provider đang hoạt động** (VD cả `main` lẫn bản đang chạy ở `production`) khi có thay đổi cần kiểm chứng!
+          - Khi Provider CI được kích hoạt bởi webhook, truyền `-Dpact.filter.pacturl=${PACT_URL}` để chỉ chạy xác minh đúng pact vừa kích hoạt thay vì chạy lại toàn bộ các consumer khác cho thật nhanh.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ lựa chọn cách quản lý phiên bản, nhánh và môi trường của hợp đồng khi có nhiều nhóm phát triển song song ra sao?"
+        knowledge: "Áp dụng chiến lược Branch-based Selectors & Environment Deployment Records trong Pact Broker: mỗi dịch vụ publish theo tên nhánh Git (`branch`) và ghi nhận `record-deployment` theo môi trường (`dev`, `staging`, `prod`), tránh dùng chung tag tĩnh gây ghi đè giữa nhiều PR chạy song song."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều nhóm mở hàng chục PR song song, tuyệt đối không dùng các tag tĩnh như `"dev"` hoặc `"latest"` gắn lên phiên bản pact vì các PR sẽ **ghi đè lẫn nhau**; thay vào đó mình dùng **Branch-based Workflow (`branch` theo nhánh Git)** kết hợp **Environment Deployment Records (`record-deployment`)** cho các môi trường chạy thật.
+
+          **Mô hình chuẩn Pact Broker khi phát triển song song:**
+          - **Ở giai đoạn code/PR:** Mỗi nhánh Git (`feat/payment-v2`, `fix/bug-12`) publish pact kèm thuộc tính `--branch=$GIT_BRANCH`. Các nhánh hoàn toàn tách biệt, PR A không bao giờ ghi đè hợp đồng của PR B!
+          - **Trên nhánh chính (`main`):** Đặt thuộc tính `mainBranch` cho từng pacticipant; hợp đồng merge vào `main` tự động trở thành đại diện mới nhất cho nhánh chính.
+          - **Ở giai đoạn triển khai môi trường (`staging`, `production`):** Dùng thực thể `Environment` bậc nhất của Broker thông qua `pact-broker record-deployment --environment production` (khi deploy bản mới, Broker tự chuyển trạng thái `currentlyDeployed` sang bản mới mà không cần xóa tag thủ công).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Consumer order-service:
+            - PR nhánh feat/coupon-v2  -> publish (version=sha1, branch="feat/coupon-v2")
+            - PR nhánh fix/tax-round   -> publish (version=sha2, branch="fix/tax-round")  [KHÔNG đè nhau!]
+            - Deploy lên production    -> record-deployment (version=sha3, environment="production")
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng tag kiểu cũ (`--tag prod`) cho nhiều phiên bản app mobile:** Với ứng dụng web backend chỉ có 1 bản chạy ở `prod` tại một thời điểm thì dùng `record-deployment`; nhưng với **Mobile App** (có cả `v2.1`, `v2.2`, `v2.3` cùng lưu hành trên máy người dùng), phải dùng **`record-release`** (hỗ trợ nhiều phiên bản cùng được release song song trong cùng môi trường) và chỉ `record-undeployment` khi ngừng hỗ trợ bản app cũ!
+          - Nhớ cấu hình dọn dẹp các phiên bản pact cũ trên Broker (version retention policy) để tránh DB Broker phình to sau hàng nghìn PR.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ tổ chức quy trình cập nhật provider trước hoặc consumer trước để tránh làm gián đoạn các phiên bản đang chạy như thế nào?"
+        knowledge: "Áp dụng chiến lược phối hợp phát hành an toàn (Expand-and-Contract kết hợp `can-i-deploy`): với thay đổi mở rộng tương thích ngược, luôn cập nhật và deploy provider trước rồi mới deploy consumer dùng tính năng mới; với thay đổi phá vỡ, mở rộng API hỗ trợ song song hai định dạng, chuyển hết consumer rồi mới gỡ phần cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Quy tắc bất di bất dịch khi phối hợp phát hành là **mở rộng tương thích ngược -> Deploy Provider trước -> Deploy Consumer dùng cái mới sau -> Thu hẹp Provider sau cùng**, và dùng `pact-broker can-i-deploy` làm cổng kiểm soát tự động thứ tự triển khai này.
+
+          **Hai kịch bản thứ tự phát hành chuẩn:**
+          - **Kịch bản A — Thêm tính năng/trường mới vào API:**
+            1. Provider cài đặt hỗ trợ trường mới (vẫn giữ nguyên các trường cũ) -> chạy `can-i-deploy` (PASS vì tương thích ngược với mọi consumer đang ở prod) -> **Deploy Provider trước**.
+            2. Consumer cập nhật code sử dụng trường mới, publish pact mới -> Broker xác nhận Provider đang ở prod đã pass pact mới -> `can-i-deploy` PASS -> **Deploy Consumer sau**.
+          - **Kịch bản B — Breaking Change (đổi tên/xóa trường cũ) bằng Expand-and-Contract:**
+            1. **Expand:** Provider trả song song cả `customerId` (cũ) và `clientId` (mới) -> Deploy Provider.
+            2. **Migrate:** Lần lượt các Consumer chuyển sang đọc `clientId` -> Deploy từng Consumer lên prod (cập nhật `record-deployment`).
+            3. **Contract:** Khi ma trận Broker cho thấy 0 consumer ở prod còn tham chiếu `customerId`, Provider mới xóa `customerId` -> `can-i-deploy` xác nhận xanh -> Deploy Provider bản cuối.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Thứ tự triển khai an toàn (được can-i-deploy bảo chứng):
+          [1. Provider Expand (cũ + mới)] -> [2. Deploy Provider] -> [3. Deploy Consumer mới] -> [4. Provider Contract (xóa cũ)]
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy deploy Consumer trước Provider:** Nếu Consumer mới gọi trường/endpoint mà Provider ở production chưa có, ngay lập tức production bị lỗi deserialization hoặc `404`! Cổng `can-i-deploy` sẽ chặn ngay lỗi thứ tự này trước khi deploy.
+          - Nếu trường mới ở **Request** (Consumer gửi thêm trường), Provider vẫn phải được triển khai trước để chấp nhận (hoặc xử lý an toàn) trường mới đó (ở trạng thái optional), rồi Consumer mới bắt đầu gửi trường đó sau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Spring Cloud Contract và Sinh Stub"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt vai trò của Spring Cloud Contract trong việc tạo stub cho consumer và tạo kiểm thử xác minh provider ra sao?"
+        knowledge: "Hiểu cơ chế hai đầu ra từ một nguồn Contract DSL của Spring Cloud Contract (SCC): phía Provider, plugin Maven/Gradle tự động sinh lớp JUnit test (`ContractVerifierTest`) chạy chống lại controller/service thật; đồng thời đóng gói tệp định nghĩa thành Stub JAR (`stubs.jar`) chạy trên WireMock cho Consumer sử dụng."
+        answer: |
+          **Trả lời trực diện:**
+          Từ **một nguồn tệp Contract DSL duy nhất** (Groovy/YAML), plugin của Spring Cloud Contract (SCC) tự động tạo ra **hai sản phẩm đồng bộ** ở hai phía: phía **Provider**, nó sinh mã **JUnit test (`ContractVerifierTest`)** xác minh controller/endpoint thật; và sau khi test đó xanh, nó đóng gói chính hợp đồng đó thành **WireMock Stub JAR (`-stubs.jar`)** để **Consumer** chạy test offline.
+
+          **Cơ chế hai đầu ra từ Single Source of Truth:**
+          - **Đầu ra 1 — Provider Verification (`generateTests`):** Maven/Gradle plugin đọc các file trong `src/test/resources/contracts/`, tự sinh class test REST Assured chạy trong pha `test` của Provider chống lại lớp base test (`RestAssuredMockMvc` hoặc `@SpringBootTest`).
+          - **Đầu ra 2 — Consumer Stub JAR (`generateStubs`):** Chuyển đổi các file contract thành WireMock JSON mappings, đóng gói thành artifact classifier `stubs` (`order-service-1.0.0-stubs.jar`) đẩy lên Nexus/Artifactory/Maven Local.
+          - **Phía Consumer:** Dùng `@AutoConfigureStubRunner` tải `stubs.jar` và tự động dựng WireMock server giả lập y hệt hành vi đã được Provider xác minh.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          contracts/*.yml  ---> [SCC Maven/Gradle Plugin ở Provider]
+                                   |---> sinh ContractVerifierTest.java (verify Controller thật)
+                                   |---> đóng gói app-1.0-stubs.jar    (nạp vào WireMock StubRunner ở Consumer)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Khác biệt lớn so với Pact:** Pact sinh hợp đồng từ code test của **Consumer** trước rồi gửi lên Broker cho Provider verify; còn SCC mặc định sinh cả **Provider test lẫn Consumer stub** từ cùng một tệp Contract DSL (thường đặt trong repo Provider hoặc repo hợp đồng chung).
+          - Không bao giờ bật `<skipTests>true</skipTests>` khi publish `stubs.jar` — làm vậy sẽ phát hành stub chưa từng được kiểm chứng bởi Provider thật!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ viết mô tả hợp đồng Spring Cloud Contract cho một endpoint Spring có tham số và JSON body như thế nào?"
+        knowledge: "Nắm cấu trúc file DSL Groovy hoặc YAML trong `src/test/resources/contracts/`: khai báo khối `request` (method, urlPath, queryParameters, headers, body JSON) và khối `response` (status, headers `Content-Type`, body JSON) rõ ràng cho từng kịch bản endpoint."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Spring Cloud Contract, mình đặt tệp mô tả hợp đồng (định dạng YAML hoặc Groovy DSL) vào `src/test/resources/contracts/<consumer>/`, gồm đầy đủ 3 phần chính: `description`, khối **`request`** (method, `urlPath`, `queryParameters`, `headers`, `body`) và khối **`response`** (`status`, `headers`, `body`).
+
+          **Cấu trúc chuẩn của một tệp hợp đồng SCC (YAML dễ đọc, không phụ thuộc IDE Groovy):**
+          - **`request`:** Dùng `urlPath` (tách biệt khỏi `queryParameters` để dễ ghép matcher), chỉ định `headers: Content-Type: application/json`, và `body` JSON đầu vào.
+          - **`response`:** Ghi rõ `status` (VD `201`, `200`), `headers: Content-Type: application/json`, và `body` JSON đầu ra gồm các trường hợp đồng.
+          - **Tổ chức thư mục:** Đặt mỗi kịch bản (happy path `201`, lỗi `400`, `404`) vào một tệp rõ tên (VD `shouldReserveStockSuccessfully.yml`, `shouldReturn409WhenOutOfStock.yml`).
+
+          **Ví dụ minh họa ngắn gọn (`src/test/resources/contracts/order/reserveStock.yml`):**
+          ```yaml
+          description: "Đặt giữ chỗ tồn kho thành công"
+          request:
+            method: POST
+            urlPath: /api/v1/inventory/reserve
+            queryParameters:
+              warehouse: HCM-01
+            headers:
+              Content-Type: application/json
+            body:
+              sku: "SKU-100"
+              qty: 2
+          response:
+            status: 201
+            headers:
+              Content-Type: application/json
+            body:
+              reservationId: "RES-999"
+              status: "RESERVED"
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy trộn lẫn `url` với query string thay vì dùng `urlPath` + `queryParameters`:** Nếu viết `url: /api/items?page=1&size=10`, WireMock có thể khớp cứng thứ tự tham số; tách `urlPath` và `queryParameters` giúp matcher kiểm tra từng tham số độc lập an toàn hơn.
+          - Nhớ khai báo header `Content-Type: application/json` ở **cả `request` lẫn `response`**, nếu thiếu ở response thì stub WireMock trả về `text/plain` khiến `RestClient`/`WebClient` của consumer lỗi `UnknownContentTypeException`!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ sử dụng matcher và biểu thức dữ liệu thử nghiệm trong Spring Cloud Contract để xử lý giá trị động ra sao?"
+        knowledge: "Phân biệt cặp biểu thức `$(consumer(...), producer(...))` trong Spring Cloud Contract DSL: phía `consumer` sinh giá trị mẫu cố định/regex cho WireMock stub trả về (hoặc `anyUuid()`, `anyIso8601WithOffset()`), còn phía `producer` đặt regex/matcher để xác minh phản hồi thực tế của provider khớp cấu trúc."
+        answer: |
+          **Trả lời trực diện:**
+          Spring Cloud Contract dùng cặp biểu thức hai vai **`$(consumer(...), producer(...))`** (hoặc `matchers` trong YAML): **vế `consumer(...)`** quy định giá trị cụ thể (hoặc regex khớp request) dùng trong WireMock Stub, còn **vế `producer(...)`** quy định giá trị/regex mà Provider Verification dùng để sinh request và kiểm tra response thật từ server.
+
+          **Cơ chế hai chiều ngược nhau của `consumer` vs `producer` trong Request và Response:**
+          - **Trong khối `request`:** `consumer(regex(...))` cho phép Consumer test gửi bất kỳ giá trị nào khớp regex vào Stub; còn `producer(value)` là giá trị cụ thể mà bài test tự sinh của Provider sẽ gửi tới Controller thật!
+          - **Trong khối `response`:** `consumer(value)` là dữ liệu mẫu cụ thể mà WireMock Stub trả về cho Consumer; còn `producer(regex(...))` là mẫu kiểm chứng mà Provider thật phải đáp ứng (có sẵn các hàm tiện ích như `anyUuid()`, `anyPositiveInt()`, `anyIso8601WithOffset()`).
+
+          **Ví dụ minh họa ngắn gọn (Groovy DSL & YAML matchers):**
+          ```groovy
+          org.springframework.cloud.contract.spec.Contract.make {
+            request {
+              method POST()
+              urlPath($(consumer(regex('/api/orders/[0-9]+')), producer('/api/orders/101')))
+            }
+            response {
+              status 200
+              body([
+                txId: $(consumer('550e8400-e29b-41d4-a716-446655440000'), producer(anyUuid())),
+                createdAt: $(anyIso8601WithOffset())
+              ])
+            }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đảo ngược `consumer(...)` và `producer(...)` giữa `request` và `response`:** Hãy nhớ quy tắc **"Regex nằm ở nơi nhận, Giá trị cụ thể nằm ở nơi gửi"** — tức ở `request`: consumer gửi -> regex ở `consumer`, giá trị cụ thể ở `producer`; ở `response`: provider trả -> giá trị cụ thể ở `consumer`, regex ở `producer`!
+          - Khi dùng `stub` và `producer` trong YAML, giá trị cụ thể nằm trong `body`, còn các rule regex cho stub/contract nằm trong khối `matchers:` tách riêng ở cuối file YAML.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ thiết lập cơ chế sinh và chạy provider verification test từ hợp đồng Spring Cloud Contract như thế nào?"
+        knowledge: "Cấu hình `spring-cloud-contract-maven-plugin` (hoặc Gradle plugin) và lớp `baseClassForTests`: thiết lập `RestAssuredMockMvc.standaloneSetup(...)` hoặc `@SpringBootTest` + `webAppContextSetup(...)` trong base class kèm dữ liệu/mock service nền để các test tự sinh thực thi xác minh endpoint."
+        answer: |
+          **Trả lời trực diện:**
+          Để SCC tự sinh và chạy bài test xác minh phía Provider, mình cấu hình **`spring-cloud-contract-maven-plugin` (hoặc Gradle plugin)** trỏ tới một **`baseClassForTests`** (hoặc `baseClassMappings` theo từng thư mục hợp đồng); trong lớp base đó, mình khởi tạo `RestAssuredMockMvc` (standalone hoặc full `@SpringBootTest` `webAppContextSetup`) kèm dữ liệu/mock service nền cho các kịch bản hợp đồng.
+
+          **Các bước thiết lập ở phía Provider:**
+          1. **Cấu hình plugin trong `pom.xml`:** Khai báo `testFramework` (`JUNIT5`) và `baseClassForTests` (VD `com.example.contract.BaseContractTest`).
+          2. **Viết `BaseContractTest`:**
+             - Khởi tạo `RestAssuredMockMvc.webAppContextSetup(context)` (hoặc `standaloneSetup` nếu slice nhẹ) trước mỗi test.
+             - Cài đặt dữ liệu mẫu (Testcontainers DB seed hoặc Mockito `when(...)`) khớp với giá trị `producer(...)` trong hợp đồng.
+          3. **Chạy `mvn test`:** Plugin tự động sinh file `*ContractVerifierTest.java` vào `target/generated-test-sources/contracts/` kế thừa `BaseContractTest`, rồi Surefire chạy chúng như JUnit 5 test bình thường.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+          public abstract class BaseOrderContractTest {
+              @Autowired WebApplicationContext context;
+              @MockBean InventoryService inventoryService;
+
+              @BeforeEach void setup() {
+                  RestAssuredMockMvc.webAppContextSetup(context);
+                  when(inventoryService.reserve("SKU-100", 2)).thenReturn(new ReserveRes("RES-999"));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng chung một `BaseContractTest` khi các hợp đồng có trạng thái đối nghịch nhau:** Nếu 1 contract cần `SKU-100` tồn tại (`200`), còn contract khác cần `SKU-100` hết hàng (`409`), dùng chung 1 `when(...)` sẽ đụng nhau! Giải pháp: dùng `baseClassMappings` ánh xạ từng thư mục/tên hợp đồng tới một base class riêng (`OrderSuccessBase`, `OrderOutOfStockBase`) hoặc phân biệt theo ID input khác nhau (`SKU-100` vs `SKU-OUT`).
+          - Nhớ dùng `webAppContextSetup(context)` (kèm `springSecurity()` nếu có auth) để bảo đảm chạy qua đầy đủ `ControllerAdvice` và Jackson config thật.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ công bố và sử dụng stub sinh từ hợp đồng để kiểm thử một consumer khi provider thật chưa sẵn sàng như thế nào?"
+        knowledge: "Sử dụng cơ chế publish `stubs` classifier artifact lên Maven/Artifactory (hoặc Git repo) và `@AutoConfigureStubRunner` (Stub Runner) phía consumer: tải stub JAR theo `groupId:artifactId:+:stubs` và khởi chạy WireMock server tự động trên cổng ngẫu nhiên/chỉ định để test client Spring ngay cả khi provider chưa triển khai xong."
+        answer: |
+          **Trả lời trực diện:**
+          Khi Provider chưa triển khai xong (hoặc chưa chạy lên môi trường), hai đội thống nhất tệp hợp đồng DSL trước (thậm chí phía Provider viết `baseClass` trả stub tạm hoặc lưu contract tại Git repo chung), publish **`-stubs.jar`** lên Artifact Repository (Nexus/Artifactory), và phía Consumer dùng **`@AutoConfigureStubRunner`** để tự động tải stub và bật WireMock server chạy test client Spring.
+
+          **Luồng công bố & tiêu thụ Stub JAR trong Spring Cloud Contract:**
+          1. **Provider CI (hoặc Contract Repo):** Chạy `mvn deploy` đẩy cả artifact chính lẫn `inventory-service-<version>-stubs.jar` lên Maven/Artifactory (hoặc `stubrunner.stubs-mode: REMOTE` trỏ thẳng tới Git repo chứa contracts!).
+          2. **Consumer Test (`@AutoConfigureStubRunner`):** Khai báo `ids = "com.example:inventory-service:+:stubs:8090"` (hoặc để cổng ngẫu nhiên và inject qua `@StubRunnerPort("inventory-service")`) với `stubsMode = StubsMode.REMOTE`.
+          3. **Thực thi offline siêu tốc:** Stub Runner tự tải `stubs.jar`, khởi động WireMock server trên cổng cục bộ và nạp toàn bộ mapping -> HTTP client của Consumer gọi thật tới cổng đó và kiểm chứng deserialize/error handling hoàn chỉnh.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @SpringBootTest
+          @AutoConfigureStubRunner(
+              ids = "com.example:inventory-service:+:stubs",
+              stubsMode = StubRunnerProperties.StubsMode.REMOTE
+          )
+          class OrderClientStubTest {
+              @StubRunnerPort("inventory-service") int stubPort;
+
+              @Test void shouldDeserializeInventoryResponseFromStub() {
+                  InventoryClient client = new InventoryClient("http://localhost:" + stubPort);
+                  assertTrue(client.reserve("SKU-100", 2).reserved());
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy cứng hóa cổng stub (`:8090`):** Nếu chạy nhiều test song song trên CI hoặc có dịch vụ khác chiếm cổng `8090`, test sẽ nổ `BindException` -> luôn bỏ trống cổng trong `ids` để Stub Runner chọn cổng ngẫu nhiên và đọc bằng `@StubRunnerPort`!
+          - Đừng nhầm với Pact: SCC Stub Runner có thể chạy trực tiếp từ Maven Artifact (`REMOTE`/`LOCAL`) hoặc từ thư mục Git chứa contract (`repositoryRoot`), rất linh hoạt cho hệ sinh thái Spring/Maven.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát phiên bản stub để tránh consumer test vô tình sử dụng hợp đồng cũ như thế nào?"
+        knowledge: "Quản lý phiên bản Stub Runner có chủ đích (`StubsMode.REMOTE` vs `LOCAL`, ghim phiên bản cụ thể hoặc `+` theo nhánh phát hành): đảm bảo CI của provider luôn build và publish stub mới sau khi pass verification test, kết hợp kiểm tra ngày phát hành/version snapshot hoặc dùng Git-based contract repo để tránh cache stub cũ."
+        answer: |
+          **Trả lời trực diện:**
+          Để Consumer test không vô tình đọc phải bản stub cũ bị cache trên Maven local (`~/.m2`) hay snapshot lỗi thời, mình dùng **`StubsMode.REMOTE`** trên CI kèm chính sách **`-U` (force update snapshot)**, tách biệt phiên bản stub theo **phiên bản/classifier phát hành hoặc Git branch** (khi dùng Git-based contracts), và tự động publish stub mới ngay trong pipeline mỗi lần Provider `main` pass verification.
+
+          **Các biện pháp kiểm soát phiên bản Stub chặt chẽ:**
+          - **Phân biệt `LOCAL` vs `REMOTE`:** Chỉ dùng `StubsMode.LOCAL` khi dev đang phát triển thử nghiệm cả 2 repo trên cùng laptop (`mvn install` ở provider trước); trên **CI bắt buộc dùng `StubsMode.REMOTE`** kết hợp tải từ Artifactory/Nexus hoặc Git repo hợp đồng!
+          - **Tránh cache `SNAPSHOT` cũ:** Khi dùng `+` (`com.example:svc:+:stubs`) lấy phiên bản mới nhất, bật chính sách cập nhật snapshot luôn mới (`snapshotCheckPolicy: ALWAYS` / `mvn -U`) hoặc dùng **Release version tăng dần theo CI build** (VD `1.4.2-build.88`) để mỗi thay đổi contract có một URL/tọa độ artifact bất biến mới!
+          - **Git-based Contract Repository (khuyên dùng cho nhiều nhánh song song):** Lưu contracts trong repo Git hoặc thư mục chung và trỏ `repositoryRoot`, chỉ định `stubsPerConsumer` và commit/branch mục tiêu.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          # application-test.yml ở Consumer CI: ép REMOTE và không dùng cache snapshot cũ
+          stubrunner:
+            stubs-mode: REMOTE
+            repository-root: https://artifactory.internal/maven-releases
+            ids: "com.example:inventory-service:1.5.+:stubs"
+            snapshot-check-policy: ALWAYS
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy dùng `+` lấy `stubs.jar` từ nhánh feature của người khác:** Nếu lập trình viên A trên nhánh thử nghiệm của Provider lỡ chạy `mvn deploy` đẩy `1.5.0-SNAPSHOT-stubs.jar` lên Nexus dùng chung, mọi Consumer dùng `+` sẽ kéo nhầm stub thử nghiệm đó -> **cấm** publish từ nhánh feature lên repository chính, chỉ publish stub từ nhánh `main`/release (hoặc tách repo riêng cho PR preview).
+          - Khi cần tái hiện một build cũ cách đây 2 tháng, nếu dùng `+` thì kết quả không còn lặp lại được -> với release branch nên ghim dải phiên bản chặt (`[1.5.0,1.6.0)`).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ so sánh quy trình hợp đồng do consumer dẫn dắt bằng Pact với quy trình định nghĩa hợp đồng bằng Spring Cloud Contract như thế nào?"
+        knowledge: "So sánh hai triết lý và hệ sinh thái: Pact mạnh về Consumer-Driven đa ngôn ngữ (polyglot), Broker với `can-i-deploy` và theo dõi deployment matrix; Spring Cloud Contract tích hợp sâu hệ sinh thái Java/Spring/Maven/WireMock, mặc định thiên về Provider-owned hoặc PR hợp tác đặt contract ngay trong repo provider (hoặc repo chung)."
+        answer: |
+          **Trả lời trực diện:**
+          **Pact** theo đuổi triết lý **Consumer-Driven thuần túy và đa ngôn ngữ (Polyglot)** với trung tâm điều phối là **Pact Broker** (`can-i-deploy`, tracking theo từng môi trường), còn **Spring Cloud Contract (SCC)** được tối ưu sâu cho **hệ sinh thái Java/Spring/Maven/WireMock**, thường theo hướng **Provider-owned (hoặc PR chung)** sinh cả Provider test và Stub JAR từ một file DSL.
+
+          **Bảng so sánh Pact vs Spring Cloud Contract:**
+
+          | Tiêu chí | Pact + Pact Broker | Spring Cloud Contract (SCC) |
+          |---|---|---|
+          | **Ngôn ngữ & Hệ sinh thái** | **Đa ngôn ngữ** (Frontend JS/TS, Mobile Swift/Kotlin, Go, Python, Java). | Tập trung chủ yếu vào **JVM / Spring Boot** (dù có Docker stub cho ngôn ngữ khác). |
+          | **Nơi sinh & sở hữu hợp đồng** | Sinh từ code **Consumer test**; Broker lưu theo từng consumer độc lập. | Viết bằng **DSL YAML/Groovy** đặt ở repo Provider (hoặc repo contract chung). |
+          | **Phát hiện trường thừa (Dead fields)** | Rất mạnh: mỗi consumer chỉ khai báo trường mình dùng. | Khó biết riêng từng consumer đang dùng trường nào nếu dùng chung một contract file. |
+          | **Ma trận Deploy (`can-i-deploy`)** | Tích hợp sẵn ma trận môi trường `prod`/`staging`, webhook, `can-i-deploy`. | Dựa vào quản lý phiên bản Maven/Gradle + Git; không có Broker matrix sẵn như Pact. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Chọn Pact khi: Hệ thống polyglot (React/Mobile + Java microservices), nhiều team deploy độc lập cần `can-i-deploy`.
+          Chọn SCC khi:  100% Java/Spring Boot, team quen Maven/Artifactory & WireMock, muốn viết contract YAML/Groovy gọn nhẹ mà không dựng Pact Broker server.
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy nói "SCC không làm được Consumer-Driven":** Thực chất SCC vẫn hỗ trợ quy trình Consumer-Driven bằng cách Consumer mở **Pull Request** thêm tệp contract vào repo của Provider (hoặc repo chung) để Provider review và chạy verification trước khi merge, chỉ khác là không tự sinh từ mock test của Consumer như Pact.
+          - Nếu tổ chức chỉ có 100% Spring Boot và chưa muốn vận hành thêm Pact Broker infrastructure, SCC có chi phí khởi đầu thấp hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tránh việc stub trả về phản hồi hợp lệ nhưng provider thực tế đã khác hợp đồng bằng những bước xác minh nào?"
+        knowledge: "Bảo đảm tính nhất quán giữa Stub và Provider thông qua nguyên tắc Single-Build Artifact: chỉ công bố stub JAR lên repository sau khi quá trình build provider chạy và PASS toàn bộ `ContractVerifierTest` sinh từ chính tệp hợp đồng đó, không chỉnh sửa stub thủ công tách rời nguồn contract."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên nhân khiến stub "nói dối" (stub xanh nhưng gọi provider thật bị lỗi) là do stub được tạo/chỉnh sửa thủ công tách rời khỏi mã nguồn provider; để ngăn triệt để, mình áp đặt nguyên tắc **Single-Build Verified Artifact**: stub JAR **chỉ được sinh tự động từ chính file hợp đồng đã chạy PASS `ContractVerifierTest` chống lại Provider thật** trong cùng một pipeline build, tuyệt đối không viết tay file WireMock mapping riêng.
+
+          **3 chốt chặn bảo đảm Stub luôn đồng bộ 100% với Provider:**
+          1. **Single Source of Truth:** Không duy trì file WireMock JSON viết tay ở phía Consumer song song với code Provider; mọi stub phải sinh từ `contracts/` của SCC (hoặc từ Pact đã được Provider verify PASS trên Broker).
+          2. **Gate trước khi Publish Stub:** Trong CI của Provider, bước `mvn deploy` (publish `stubs.jar`) **bắt buộc chạy sau** bước `mvn test` nơi `ContractVerifierTest` đã verify toàn bộ controller/serialization/validation thật của Provider.
+          3. **Không dùng mock quá nông ở `BaseContractTest`:** Nếu `BaseContractTest` đi qua `MockMvc` với `ObjectMapper` chuẩn và `@ControllerAdvice` thật của ứng dụng, mọi sai lệch ở URL, HTTP status hay JSON field sẽ bị bắt ngay trước khi `stubs.jar` kịp đóng gói!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          # Provider CI pipeline: CHỈ publish stubs.jar sau khi ContractVerifierTest PASS
+          steps:
+            - run: mvn -B verify # Chạy tự động generated *ContractVerifierTest + Integration tests
+            - run: mvn -B deploy -DskipTests # Chỉ chạy khi bước verify trên exit 0
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy vẫn còn rủi ro dù dùng SCC:** Nếu `BaseContractTest` của Provider mock `OrderService` trả về dữ liệu giả không khớp thực tế DB, hoặc tắt Spring Security filter trong `BaseContractTest`, thì stub sinh ra tuy khớp controller nhưng **vẫn có thể lệch hành vi bảo mật/DB thật** -> cần giữ `BaseContractTest` sát thực tế nhất có thể và bổ sung integration test cho DB/Security.
+          - Với Pact, tương đương với nguyên tắc này là chỉ dùng Pact Mock ở Consumer sau khi Broker xác nhận Provider đã verify PASS bản pact đó (`can-i-deploy`).
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Bảo mật Dữ liệu, CI/CD và Xử lý Sự cố Thực tế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ tách dữ liệu nhạy cảm, token và thông tin môi trường khỏi hợp đồng được chia sẻ giữa các nhóm như thế nào?"
+        knowledge: "Áp dụng nguyên tắc Secret-Free Contracts: không đưa API key, mật khẩu, JWT thật hay PII vào tệp pact/DSL được lưu Git hoặc Broker; thay bằng giá trị giả định hợp lệ kết hợp regex matcher, đồng thời dùng `RequestFilter` trong provider verification hoặc profile test để chèn token xác thực động lúc chạy."
+        answer: |
+          **Trả lời trực diện:** Áp dụng triệt để nguyên tắc **Secret-Free Contracts**: tệp pact hoặc hợp đồng DSL chia sẻ qua Git/Pact Broker chỉ chứa dữ liệu giả định hợp lệ theo định dạng kết hợp regex matcher, tuyệt đối không lưu API key, mật khẩu, JWT thật hay dữ liệu định danh cá nhân (PII); thông tin xác thực và cấu hình môi trường thực tế được tiêm động lúc chạy provider verification thông qua `RequestFilter` hoặc test profile.
+
+          **Cơ chế tách biệt dữ liệu nhạy cảm khỏi hợp đồng:**
+          - **Tại Consumer Test:** Dùng giá trị giả rõ ràng (ví dụ `"Bearer dummy-token"`, `email: "test.user@example.test"`) đi kèm matcher như `stringMatcher("^Bearer .+", "Bearer dummy-token")` để khóa đúng định dạng giao thức mà không lộ bí mật thật.
+          - **Tại Provider Verification:** Sử dụng cơ chế `RequestFilter` (hoặc `@RequestFilter` / filter của Spring MockMvc/WebClient) để chèn header `Authorization` hợp lệ vừa sinh ra trong môi trường test của provider trước khi request đi qua tầng bảo mật.
+          - **Tách cấu hình môi trường:** Không hardcode URL nội bộ, port staging hay thông tin DB thật vào hợp đồng; provider chỉ verify đường dẫn tương đối trên máy local/CI với profile `test` và secret tạm thời.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Consumer pact DSL: chỉ mô tả định dạng token giả
+          .headers("Authorization", "Bearer dummy-token", "^Bearer [A-Za-z0-9\\-._]+$")
+
+          // Provider verification: tiêm token test động bằng RequestFilter
+          @TargetRequestFilter
+          void injectTestAuth(HttpRequest request) {
+              request.addHeader("Authorization", "Bearer " + issueTestJwt());
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy phổ biến là copy nguyên log request/response từ môi trường staging dán vào consumer test, vô tình đẩy JWT thật hoặc email/SĐT khách hàng thật lên Pact Broker dùng chung cho nhiều team.
+          - Hợp đồng dùng để kiểm chứng cấu trúc và ngữ nghĩa giao tiếp API, không phải nơi kiểm thử vòng đời bí mật hay dữ liệu production thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế hợp đồng cho trường hợp provider trả các mã lỗi và thông báo có thể thay đổi mà consumer chỉ phụ thuộc vào một phần dữ liệu như thế nào?"
+        knowledge: "Áp dụng cấu trúc Error Contract tối giản và bền vững: cố định mã HTTP status, mã lỗi máy đọc (`errorCode`) bằng giá trị chính xác nếu consumer rẽ nhánh theo nó, còn chuỗi `message` mô tả cho người dùng chỉ kiểm tra kiểu `stringType` (hoặc không đưa vào hợp đồng nếu consumer không đọc) để tránh gãy khi đổi câu chữ."
+        answer: |
+          **Trả lời trực diện:** Thiết kế **Error Contract tối giản và bền vững** bằng cách khóa chặt những phần consumer thực sự rẽ nhánh logic (HTTP status code và mã lỗi máy đọc `errorCode`), đồng thời nới lỏng bằng type matcher (như `stringType`) hoặc bỏ qua hoàn toàn phần thông báo mô tả `message` vốn hay thay đổi câu chữ.
+
+          **Phân lớp mức độ ràng buộc trong phản hồi lỗi:**
+          - **Khớp giá trị chính xác:** HTTP status (`400`, `404`, `409`, `422`) và trường `errorCode` (ví dụ `"INSUFFICIENT_BALANCE"`) nếu consumer dùng chúng để ánh xạ sang hành vi xử lý hoặc i18n phía client.
+          - **Khớp kiểu dữ liệu (`stringType`):** Trường `message` hoặc `traceId` nếu consumer chỉ ghi log/hiển thị mà không so sánh chuỗi cứng; giúp provider sửa lỗi chính tả hay cải thiện mô tả tiếng Việt/Anh mà không làm gãy hợp đồng.
+          - **Không khai báo trong pact:** Các trường phụ trợ mà consumer không đọc (như `timestamp`, `debugDetails`, `path`), nhờ nguyên tắc *consumer-driven* bỏ qua trường thừa.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // PactDslJsonBody cho phản hồi lỗi 422 của consumer
+          LambdaDsl.newJsonBody(body -> {
+              body.stringValue("errorCode", "ORDER_ALREADY_PAID"); // Rẽ nhánh logic -> khóa chính xác
+              body.stringType("message", "Order has already been paid"); // Chỉ log/hiển thị -> khóa kiểu
+          }).build();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy kinh điển khiến contract test mong manh (*brittle*) là viết exact match lên chuỗi tiếng Anh của `message` hoặc gắn cứng `timestamp`, dẫn đến mỗi lần đội provider chỉnh sửa câu văn hoặc chuyển ngữ đều làm đỏ pipeline của consumer dù logic vẫn đúng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ kết hợp kiểm thử hợp đồng với kiểm thử schema và integration test để bao phủ những lỗi mà mỗi loại riêng lẻ có thể bỏ sót ra sao?"
+        knowledge: "Phối hợp bổ trợ giữa các lớp kiểm thử ở ranh giới dịch vụ: dùng Contract Test bắt lệch kỳ vọng giao tiếp consumer-provider, dùng OpenAPI/Schema Validation bảo đảm tài liệu API tổng thể đầy đủ, và dùng Integration Test xác minh SQL/DB migration, bảo mật thật, serialization phức tạp và cấu hình hạ tầng."
+        answer: |
+          **Trả lời trực diện:** Không dùng một loại kiểm thử đơn lẻ cho ranh giới dịch vụ; thay vào đó phối hợp bổ trợ 3 lớp: **Contract Test** bắt lệch kỳ vọng thực tế giữa từng consumer và provider, **OpenAPI/Schema Validation** đảm bảo hợp đồng tổng thể đồng bộ tài liệu chuẩn, và **Integration Test** xác minh hành vi hạ tầng thật như DB migration, bảo mật và serialization phức tạp.
+
+          **Vai trò bù đắp điểm mù giữa các lớp kiểm thử:**
+
+          | Lớp kiểm thử | Bắt tốt lỗi nào | Điểm mù cần lớp khác bù |
+          | :--- | :--- | :--- |
+          | **Contract Test** | Consumer gọi sai field, sai kiểu, đổi ngữ nghĩa provider ngầm làm gãy client | Không kiểm tra câu SQL thật, logic DB hay trường API không có consumer dùng |
+          | **OpenAPI / Schema Validation** | Sai lệch giữa code và spec tổng thể, thiếu endpoint/enum trong tài liệu | Không biết consumer thực tế đang dùng field nào để chặn breaking change |
+          | **Integration Test** | Lỗi Flyway/SQL migration, Spring Security filter thật, Jackson edge case, timeout mạng | Chậm, khó giữ ổn định liên dịch vụ và tốn chi phí môi trường tích hợp toàn phần |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          PR Service A:
+          1. Unit + Integration Test (@DataJpaTest / Testcontainers) -> verify SQL & serialization
+          2. Schema / Bi-directional check (OpenAPI spec match)     -> verify tài liệu API chuẩn
+          3. Pact Contract Verification                             -> verify không gãy consumer nào
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm hay gặp là nghĩ có Contract Test rồi thì bỏ Integration Test (dẫn đến lọt lỗi query DB hay Spring Security), hoặc ngược lại chỉ viết Schema Test rồi kết luận an toàn nhưng thực tế consumer đang parse sai cấu trúc JSON so với kỳ vọng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chọn thời điểm chạy consumer test, provider verification và kiểm tra tương thích triển khai trong CI/CD như thế nào?"
+        knowledge: "Thiết kế luồng kích hoạt theo sự kiện trong CI/CD: Consumer test chạy trên mọi PR của consumer và publish pact lên Broker khi build/nhánh hợp lệ; Provider verification chạy trên mọi PR của provider và qua webhook khi consumer đổi hợp đồng; `can-i-deploy` chạy như cổng chặn bắt buộc ngay trước bước deploy ở CD."
+        answer: |
+          **Trả lời trực diện:** Thiết kế lịch kích hoạt theo sự kiện ở 3 điểm neo trong CI/CD: **Consumer Test** chạy trên mọi PR của consumer (chỉ publish pact khi nhánh/build hợp lệ), **Provider Verification** chạy trên mọi PR của provider lẫn qua **webhook** khi consumer công bố hợp đồng mới, và **`can-i-deploy`** chạy như cổng chặn bắt buộc ngay trước khi deploy ở giai đoạn CD.
+
+          **Luồng kích hoạt tối ưu để vừa nhanh vừa an toàn:**
+          1. **CI phía Consumer (mọi PR / push):** Chạy consumer pact test để tạo tệp pact mới và kiểm tra logic client; tránh publish pact rác từ feature branch chưa ổn định hoặc gắn tag/branch rõ ràng nếu muốn test chéo sớm, và luôn publish kèm `git sha` khi merge vào nhánh chính.
+          2. **CI phía Provider (mọi PR + Webhook):**
+             - Trên PR provider: tải các pact tương ứng với `deployedOrReleased` (production/staging) và nhánh chính của consumer để verify không gây hồi quy.
+             - Qua webhook Pact Broker: tự động chạy lại provider verification ngay khi consumer vừa publish một phiên bản hợp đồng mới, đồng thời đẩy kết quả xác minh về Broker.
+          3. **CD trước bước Deploy (cả 2 phía):** Gọi `pact-broker can-i-deploy` hỏi ma trận tương thích với môi trường đích (`--to-environment production`); chỉ cho phép triển khai khi có xác nhận xanh giữa phiên bản sắp deploy và các phiên bản đang chạy ở môi trường đó.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```yaml
+          # Bước cổng chặn bắt buộc trong CD pipeline trước khi deploy
+          - name: Check Pact deployment safety
+            run: >
+              pact-broker can-i-deploy
+              --pacticipant OrderService
+              --version ${{ github.sha }}
+              --to-environment production
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Nhiều đội chạy `can-i-deploy` ngay trong PR feature trước khi provider kịp nhận webhook xác minh, hoặc quên cấu hình webhook chiều Consumer -> Provider khiến Broker mãi thiếu verification result mới nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ điều tra tình huống mọi contract test đều PASS nhưng consumer vẫn lỗi khi gọi provider thật vì cấu hình hoặc dữ liệu môi trường như thế nào?"
+        knowledge: "Phân tích những điểm mù nằm ngoài phạm vi Contract Test: kiểm tra sự sai khác ở cấu hình đường dẫn/base URL/API gateway rewrite, chứng chỉ TLS/CORS/reverse proxy, quyền thực tế của token/IAM, dữ liệu thực trên DB vi phạm giả định hoặc hành vi đặc thù ngoài hợp đồng (timeout, payload quá lớn)."
+        answer: |
+          **Trả lời trực diện:** Khi mọi contract test đều PASS nhưng gọi thật vẫn lỗi, nguyên nhân nằm ở **điểm mù ngoài phạm vi hợp đồng**; cần điều tra có hệ thống theo 4 trục: **định tuyến & hạ tầng mạng**, **bảo mật & quyền thực thi**, **dữ liệu DB thực tế** và **ngưỡng phi chức năng**.
+
+          **Checklist điều tra nguyên nhân gốc rễ:**
+          - **Định tuyến, Base URL và API Gateway:** Consumer test chỉ verify path tương đối (ví dụ `/orders/123`), còn môi trường thật đi qua Ingress/API Gateway có rewrite prefix, thiếu route hoặc trỏ nhầm Base URL môi trường cũ.
+          - **Hạ tầng truyền tải (TLS, CORS, Reverse Proxy):** Chứng chỉ TLS hết hạn/tự ký không được truststore chấp nhận, thiếu cấu hình CORS cho trình duyệt, hoặc proxy cắt bớt custom header.
+          - **Xác thực & phân quyền thực tế (Token / IAM):** Provider verification thường dùng `RequestFilter` giả lập user có đủ quyền hoặc bypass filter; trên môi trường thật, token của service consumer có thể thiếu scope/role hoặc bị chữ ký JWT khác môi trường từ chối.
+          - **Dữ liệu thật & ngưỡng vận hành:** Trong pact, `@State` dựng dữ liệu sạch lý tưởng; trên DB thật có thể tồn tại bản ghi `null` ngoài giả định, hoặc payload quá lớn / query chậm vượt timeout của HTTP client.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Pact verify: GET /v1/orders/42 -> 200 OK (MockMvc local, RequestFilter gắn ADMIN)
+          Prod thật  : GET https://api.gw/svc/v1/orders/42
+            -> Lỗi 403/504 do Gateway strip header hoặc Token service chỉ có quyền READ_BASIC
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Bẫy tư duy thường gặp là khẳng định "Pact đã xanh nghĩa là tích hợp không thể lỗi". Pact chỉ chứng minh cấu trúc và ngữ nghĩa giao tiếp ở tầng ứng dụng khớp nhau, hoàn toàn không thay thế smoke test hạ tầng và phân quyền trên môi trường đích.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xử lý tình huống provider cần loại bỏ một trường cũ nhưng vẫn còn consumer production phụ thuộc vào trường đó như thế nào?"
+        knowledge: "Áp dụng lộ trình Deprecation an toàn dựa trên ma trận Pact Broker: giữ trường cũ song song trong provider (không xóa ngay để tránh gãy `can-i-deploy`), đánh dấu deprecated và thông báo lộ trình nâng cấp cho nhóm consumer còn phụ thuộc, theo dõi đến khi consumer phát hành bản bỏ tham chiếu trường đó lên production rồi mới gỡ ở provider."
+        answer: |
+          **Trả lời trực diện:** Tuyệt đối không xóa ngay trường cũ khi ma trận Pact Broker vẫn ghi nhận consumer trên production phụ thuộc vào nó; thay vào đó áp dụng lộ trình **Expand and Contract (Deprecation an toàn)**: giữ song song trường cũ và trường mới ở provider, thúc đẩy consumer nâng cấp bỏ tham chiếu trường cũ lên production trước, rồi mới gỡ bỏ ở provider khi `can-i-deploy` xác nhận an toàn.
+
+          **Quy trình 4 bước xử lý an toàn:**
+          1. **Expand (Mở rộng tương thích ngược):** Provider bổ sung trường mới (nếu thay thế) nhưng vẫn tiếp tục trả về cả trường cũ; đánh dấu `@Deprecated` trong DTO/OpenAPI và thông báo hạn chót nâng cấp cho đúng nhóm consumer hiển thị trên Pact Broker.
+          2. **Consumer nâng cấp:** Nhóm consumer sửa code không còn đọc trường cũ, chạy lại consumer pact test (tệp pact mới tự động không còn yêu cầu trường cũ) và deploy phiên bản mới lên toàn bộ môi trường production.
+          3. **Kiểm tra ma trận Pact Broker:** Xác nhận phiên bản consumer còn tham chiếu trường cũ đã không còn hiện diện ở trạng thái `deployed` trên production (tức consumer ver mới đã thay thế hoàn toàn).
+          4. **Contract (Gỡ bỏ ở provider):** Xóa trường cũ khỏi provider; lúc này `provider verification` chạy với bộ pact hiện hành của production sẽ PASS và `can-i-deploy` mở cổng cho provider phát hành sạch sẽ.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          Giai đoạn 1 (Provider): trả cả { "fullName": "An", "name": "An" } -> tất cả consumer PASS
+          Giai đoạn 2 (Consumer): bỏ đọc "name", publish pact mới, deploy lên prod
+          Giai đoạn 3 (Provider): xóa "name", chạy can-i-deploy --to-environment production -> GREEN
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Sai lầm phổ biến là chỉ thấy consumer đã merge PR bỏ trường cũ ở nhánh `main` liền vội vàng xóa ngay ở provider và deploy provider lên production trước; khi consumer bản cũ vẫn đang chạy trên production, hệ thống sẽ gãy thực tế và `can-i-deploy` sẽ chặn đứng bản phát hành provider đó.
+        readmeRelated:
+          anchorList: []

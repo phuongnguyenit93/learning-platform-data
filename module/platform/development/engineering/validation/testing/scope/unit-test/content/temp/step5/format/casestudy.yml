@@ -1,0 +1,2588 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Dữ liệu biên, tổ hợp điều kiện và hợp đồng đầu vào"
+    cases:
+      - index: 0
+        situation: "Một hàm Java tính phí vận chuyển đạt kết quả đúng với đơn thông thường, nhưng sau khi đổi ngưỡng miễn phí, đơn có tổng tiền đúng bằng ngưỡng bị thu phí sai; nhóm cần xây unit test phân biệt các trường hợp sát ranh giới."
+        resolve: "Áp dụng kỹ thuật phân tích giá trị biên ba điểm quanh ngưỡng miễn phí N (N trừ 1 đơn vị nhỏ nhất, đúng bằng N, và N cộng 1 đơn vị nhỏ nhất) bằng @ParameterizedTest với @CsvSource trong JUnit Jupiter. Xác định và khẳng định tường minh quy tắc tại chính điểm N (miễn phí hay vẫn tính phí theo dấu >= so với >), giúp bắt ngay lỗi lệch một đơn vị (off-by-one) khi ngưỡng hoặc điều kiện so sánh thay đổi."
+        knowledge: "Phân tích giá trị biên (Boundary Value Analysis) dựa trên thực tế rằng lỗi logic trong câu lệnh điều kiện thường tập trung tại ranh giới giữa các miền phân hoạch (như nhầm > với >=). Kiểm thử đồng thời các giá trị ngay dưới biên, tại biên và ngay trên biên khóa chặt hành vi chuyển nhánh tại mép điều kiện."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Hợp đồng nghiệp vụ quy định "miễn phí vận chuyển cho đơn từ `500.000` đ trở lên" (`orderTotal >= 500_000`). Khi lập trình viên viết nhầm `orderTotal.compareTo(FREE_THRESHOLD) > 0` thay vì `>= 0`, các unit test chỉ kiểm tra `300_000` và `800_000` đều xanh nhưng đơn đúng bằng `500_000` lại bị thu phí `30_000` đ (lỗi off-by-one tại biên).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Mã nguồn `ShippingFeeCalculator` và bộ unit test JUnit Jupiter + AssertJ kiểm thử 3 điểm sát biên (`499_999`, `500_000`, `500_001`):
+
+          ```java
+          import java.math.BigDecimal;
+
+          public class ShippingFeeCalculator {
+              private static final BigDecimal FREE_THRESHOLD = new BigDecimal("500000");
+              private static final BigDecimal STANDARD_FEE = new BigDecimal("30000");
+
+              public BigDecimal calculateFee(BigDecimal orderTotal) {
+                  if (orderTotal == null || orderTotal.compareTo(BigDecimal.ZERO) < 0) {
+                      throw new IllegalArgumentException("Tong tien don hang khong hop le");
+                  }
+                  return orderTotal.compareTo(FREE_THRESHOLD) >= 0 ? BigDecimal.ZERO : STANDARD_FEE;
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class ShippingFeeCalculatorTest {
+
+              private final ShippingFeeCalculator calculator = new ShippingFeeCalculator();
+
+              @ParameterizedTest(name = "orderTotal={0} -> expectedFee={1}")
+              @CsvSource({
+                  "0,       30000",
+                  "499999,  30000",  // Ngay duoi bien N - 1
+                  "500000,  0",      // Dung tai bien N (mien phi khi >= N)
+                  "500001,  0"       // Ngay tren bien N + 1
+              })
+              void shouldApplyFreeShippingAtAndAboveThreshold(String total, String expectedFee) {
+                  BigDecimal fee = calculator.calculateFee(new BigDecimal(total));
+                  assertThat(fee).isEqualByComparingTo(new BigDecimal(expectedFee));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử (Maven / Gradle):**
+            ```bash
+            ./mvnw test -Dtest=ShippingFeeCalculatorTest
+            # hoac: ./gradlew test --tests ShippingFeeCalculatorTest
+            ```
+          - **Case biên tự thử:** Nếu nghiệp vụ hỗ trợ đơn vị xu/thập phân (`499999.99` vs `500000.00`), bổ sung hai ca thập phân sát biên này vào `@CsvSource` để bắt lỗi làm tròn hoặc ép kiểu `long` làm lệch biên.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ tính chiết khấu có các mức ưu đãi khác nhau theo loại khách hàng và giá trị đơn; bài kiểm thử hiện chỉ dùng một khách VIP nên không phát hiện nhánh kết hợp trạng thái khách hàng với mức tiền."
+        resolve: "Xây dựng ma trận tổ hợp hai chiều giữa phân loại khách hàng (Thường, Thân thiết, VIP) và các khoảng giá trị đơn hàng (dưới ngưỡng, tại ngưỡng, trên ngưỡng) dựa trên bảng quyết định (Decision Table). Dùng @ParameterizedTest với @MethodSource hoặc @CsvSource để mỗi tổ hợp có một ca kiểm thử độc lập khẳng định đúng tỷ lệ chiết khấu kỳ vọng."
+        knowledge: "Khi kết quả phụ thuộc vào nhiều biến đầu vào kết hợp, việc chỉ thử từng điều kiện đơn lẻ hoặc một nhóm khách hàng đại diện sẽ bỏ sót các nhánh tương tác. Bảng quyết định kết hợp phân hoạch tương đương giúp bao phủ có hệ thống mọi tổ hợp luật nghiệp vụ mà không sinh ca test dư thừa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Bộ test cũ chỉ có `calculateRate(VIP, 1_500_000)` → `15%`. Khi nghiệp vụ quy định khách `LOYAL` đạt đơn `>= 1_000_000` được `10%` còn khách `REGULAR` đơn `>= 1_000_000` chỉ được `5%`, lỗi gán nhầm nhánh `if (tier == VIP || total >= 1_000_000)` hoàn toàn không bị phát hiện vì thiếu tổ hợp `(REGULAR, 1_000_000)` và `(LOYAL, 999_999)`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `DiscountPolicyService` và bộ test bảng quyết định 2 chiều (`CustomerTier × OrderBracket`) bằng `@ParameterizedTest` + `@CsvSource`:
+
+          ```java
+          import java.math.BigDecimal;
+
+          public class DiscountPolicyService {
+
+              public enum CustomerTier { REGULAR, LOYAL, VIP }
+
+              private static final BigDecimal HIGH_ORDER_THRESHOLD = new BigDecimal("1000000");
+
+              public BigDecimal discountRate(CustomerTier tier, BigDecimal orderTotal) {
+                  boolean highOrder = orderTotal.compareTo(HIGH_ORDER_THRESHOLD) >= 0;
+                  return switch (tier) {
+                      case REGULAR -> highOrder ? new BigDecimal("0.05") : BigDecimal.ZERO;
+                      case LOYAL   -> highOrder ? new BigDecimal("0.10") : new BigDecimal("0.03");
+                      case VIP     -> highOrder ? new BigDecimal("0.15") : new BigDecimal("0.08");
+                  };
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class DiscountPolicyServiceTest {
+
+              private final DiscountPolicyService service = new DiscountPolicyService();
+
+              @ParameterizedTest(name = "tier={0}, orderTotal={1} -> expectedRate={2}")
+              @CsvSource({
+                  "REGULAR, 999999,  0.00",
+                  "REGULAR, 1000000, 0.05",
+                  "LOYAL,   999999,  0.03",
+                  "LOYAL,   1000000, 0.10",
+                  "VIP,     999999,  0.08",
+                  "VIP,     1000000, 0.15"
+              })
+              void shouldResolveDiscountRateAcrossDecisionTable(
+                      DiscountPolicyService.CustomerTier tier, String orderTotal, String expectedRate) {
+                  BigDecimal rate = service.discountRate(tier, new BigDecimal(orderTotal));
+                  assertThat(rate).isEqualByComparingTo(new BigDecimal(expectedRate));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=DiscountPolicyServiceTest
+            # hoac: ./gradlew test --tests DiscountPolicyServiceTest
+            ```
+          - **Case biên tự thử:** Thêm một chiều thứ ba như `hasPromoCoupon` (`true`/`false`) để thực hành rút gọn bảng quyết định (khi có ngoại lệ "VIP không cộng dồn coupon" chỉ giữ tổ hợp đại diện thay vì nhân bội dư thừa).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hàm chuẩn hóa số điện thoại bỏ ký tự khoảng trắng trong các ví dụ thông thường nhưng làm mất dấu cộng đầu số quốc tế; bộ test cần phản ánh hợp đồng dữ liệu hợp lệ thay vì chỉ kiểm tra một vài chuỗi quen thuộc."
+        resolve: "Bổ sung các ca kiểm thử tham số hóa bao phủ đầy đủ hợp đồng chuẩn hóa: số nội địa chứa khoảng trắng/dấu gạch, số quốc tế định dạng E.164 bắt đầu bằng dấu '+' (ví dụ '+84 912 345 678') và chuỗi có khoảng trắng thừa đầu cuối. Khẳng định rõ đầu ra phải bảo toàn dấu '+' đầu chuỗi trong khi loại bỏ đúng ký tự phân cách không hợp lệ."
+        knowledge: "Unit test phải phản ánh trọn vẹn hợp đồng dữ liệu đầu vào-đầu ra của hàm thay vì chỉ kiểm tra vài mẫu dữ liệu quen thuộc. Với xử lý chuỗi và biểu thức chính quy, các ký tự biên mang ý nghĩa nghiệp vụ (như tiền tố '+' của mã vùng quốc tế) cần có ca kiểm thử chuyên biệt để ngăn thay đổi regex làm hỏng dữ liệu chuẩn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Biểu thức `raw.replaceAll("[^0-9]", "")` xóa mọi ký tự không phải chữ số, vô tình xóa luôn tiền tố `+` hợp lệ của chuẩn quốc tế E.164 (`"+84 912 345 678"` bị biến thành `"84912345678"`). Bộ test cũ chỉ thử `"0912 345 678"` nên không phát hiện lỗi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Hàm `PhoneNumberNormalizer` (chỉ giữ `+` ở vị trí đầu và các chữ số, xóa khoảng trắng/dấu gạch/ngoặc) cùng `@ParameterizedTest` kiểm tra cả hợp đồng nội địa lẫn E.164 quốc tế:
+
+          ```java
+          public class PhoneNumberNormalizer {
+
+              public String normalize(String raw) {
+                  if (raw == null || raw.isBlank()) {
+                      throw new IllegalArgumentException("So dien thoai khong duoc rong");
+                  }
+                  String trimmed = raw.trim();
+                  boolean hasInternationalPrefix = trimmed.startsWith("+");
+                  String digitsOnly = trimmed.replaceAll("[^0-9]", "");
+                  if (digitsOnly.isEmpty()) {
+                      throw new IllegalArgumentException("So dien thoai khong chua chu so: " + raw);
+                  }
+                  return hasInternationalPrefix ? "+" + digitsOnly : digitsOnly;
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+          class PhoneNumberNormalizerTest {
+
+              private final PhoneNumberNormalizer normalizer = new PhoneNumberNormalizer();
+
+              @ParameterizedTest(name = "raw=\"{0}\" -> expected=\"{1}\"")
+              @CsvSource({
+                  "'0912 345 678',         0912345678",
+                  "'(028)-3822-1234',      02838221234",
+                  "'+84 912 345 678',      +84912345678",
+                  "'  +1 (415) 555-0199 ', +14155550199"
+              })
+              void shouldNormalizeDomesticAndPreserveE164PlusPrefix(String raw, String expected) {
+                  assertThat(normalizer.normalize(raw)).isEqualTo(expected);
+              }
+
+              @ParameterizedTest
+              @CsvSource({"'+'", "'   '", "'---'"})
+              void shouldRejectInputsWithoutDigits(String invalid) {
+                  assertThatIllegalArgumentException()
+                          .isThrownBy(() -> normalizer.normalize(invalid));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=PhoneNumberNormalizerTest
+            # hoac: ./gradlew test --tests PhoneNumberNormalizerTest
+            ```
+          - **Case biên tự thử:** Thêm ca đầu vào chứa dấu `+` nằm sai vị trí giữa chuỗi (`"0912+345678"`) để quyết định hợp đồng rõ ràng: loại bỏ `+` ở giữa hay từ chối như định dạng sai.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một phương thức kiểm tra mật khẩu nhận giá trị null, chuỗi rỗng và chuỗi Unicode có ký tự đặc biệt; nhóm đang phân vân cách thể hiện kết quả và ngoại lệ một cách nhất quán trong unit test."
+        resolve: "Phân tách hai loại đầu vào theo hợp đồng API của phương thức: với null, thống nhất quy ước phòng thủ (ví dụ ném IllegalArgumentException/NullPointerException và kiểm chứng bằng AssertJ assertThatThrownBy, hoặc trả về mã lỗi xác định); với chuỗi rỗng, chuỗi toàn khoảng trắng và chuỗi Unicode nhiều byte/ký tự đặc biệt, dùng @ParameterizedTest kiểm tra nhất quán cả kết quả hợp lệ/không hợp lệ lẫn mã lý do trả về."
+        knowledge: "Kiểm thử dữ liệu biên chuỗi (null, empty, blank, Unicode có dấu và ký tự đặc biệt) buộc nhóm phải làm rõ ranh giới giữa vi phạm tiền điều kiện (ném ngoại lệ) và dữ liệu nghiệp vụ không đạt chuẩn (trả kết quả validation). Sự nhất quán trong cách assert lỗi và trạng thái giúp hợp đồng hàm minh bạch cho mọi người gọi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Thiếu ranh giới rõ giữa **vi phạm tiền điều kiện API** (`null` → `IllegalArgumentException`) và **kết quả validation nghiệp vụ** (chuỗi rỗng `""`, toàn khoảng trắng `"   "`, thiếu ký tự đặc biệt/số, hoặc chuỗi Unicode hợp lệ → trả `ValidationResult(valid, code)`). Ngoài ra, đếm độ dài bằng `String.length()` thay vì `codePointCount` có thể tính sai độ dài ký tự Unicode 4-byte (emoji/ký tự mở rộng).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `PasswordPolicyValidator` phân tách rạch ròi precondition `null` vs `ValidationResult` và bộ test JUnit 5 + AssertJ kiểm chứng nhất quán cả hai nhánh:
+
+          ```java
+          import java.util.Objects;
+
+          public class PasswordPolicyValidator {
+
+              public record ValidationResult(boolean valid, String reasonCode) {}
+
+              public ValidationResult validate(String rawPassword) {
+                  if (rawPassword == null) {
+                      throw new IllegalArgumentException("Password khong duoc null");
+                  }
+                  if (rawPassword.isBlank()) {
+                      return new ValidationResult(false, "EMPTY_OR_BLANK");
+                  }
+                  int codePoints = rawPassword.codePointCount(0, rawPassword.length());
+                  if (codePoints < 8) {
+                      return new ValidationResult(false, "TOO_SHORT");
+                  }
+                  boolean hasDigit = rawPassword.codePoints().anyMatch(Character::isDigit);
+                  boolean hasLetter = rawPassword.codePoints().anyMatch(Character::isLetter);
+                  boolean hasSpecial = rawPassword.codePoints()
+                          .anyMatch(cp -> !Character.isLetterOrDigit(cp) && !Character.isWhitespace(cp));
+                  if (!hasDigit || !hasLetter || !hasSpecial) {
+                      return new ValidationResult(false, "MISSING_REQUIRED_CHAR_CLASS");
+                  }
+                  return new ValidationResult(true, "OK");
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+          class PasswordPolicyValidatorTest {
+
+              private final PasswordPolicyValidator validator = new PasswordPolicyValidator();
+
+              @Test
+              void shouldRejectNullAsPreconditionViolation() {
+                  assertThatIllegalArgumentException()
+                          .isThrownBy(() -> validator.validate(null))
+                          .withMessageContaining("null");
+              }
+
+              @ParameterizedTest(name = "input=\"{0}\" -> valid={1}, reason={2}")
+              @CsvSource({
+                  "'',               false, EMPTY_OR_BLANK",
+                  "'        ',       false, EMPTY_OR_BLANK",
+                  "'Ab1!xyz',        false, TOO_SHORT",
+                  "'Abcdefgh',       false, MISSING_REQUIRED_CHAR_CLASS",
+                  "'MậtKhẩu@2026',   true,  OK",
+                  "'Secure#Pass9!',  true,  OK"
+              })
+              void shouldReturnConsistentValidationResult(String input, boolean expectedValid, String expectedCode) {
+                  var result = validator.validate(input);
+                  assertThat(result.valid()).isEqualTo(expectedValid);
+                  assertThat(result.reasonCode()).isEqualTo(expectedCode);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=PasswordPolicyValidatorTest
+            # hoac: ./gradlew test --tests PasswordPolicyValidatorTest
+            ```
+          - **Case biên tự thử:** Thêm chuỗi chứa 8 ký tự emoji/surrogate pair như `"A1!\uD83D\uDE00\uD83D\uDE01\uD83D\uDE02\uD83D\uDE03\uD83D\uDE04"` (có `String.length() == 13` nhưng `codePointCount == 8`) để kiểm chứng hàm tính đúng theo Unicode code point.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Hàm tính lãi sử dụng số thực nhị phân để làm tròn đến hai chữ số thập phân; bài kiểm thử so sánh kết quả bằng độ lệch cho phép nên bỏ qua lỗi một xu trong hóa đơn."
+        resolve: "Chuyển phép tính lãi và tiền tệ sang dùng BigDecimal với RoundingMode tường minh (như HALF_UP hoặc HALF_EVEN theo quy tắc kế toán) thay cho double/float, đồng thời bỏ ngưỡng sai số cho phép trong unit test. Dùng AssertJ assertThat(actual).isEqualByComparingTo(expected) trên các trường hợp biên như phần lẻ đúng 0.005 hoặc phép chia không hết để bắt chính xác sai lệch từng xu."
+        knowledge: "Số thực nhị phân (double/float) không biểu diễn chính xác nhiều giá trị thập phân, gây sai số tích lũy và làm tròn lệch trong bài toán tài chính. So sánh gần đúng bằng offset trong unit test che giấu lỗi một xu trên hóa đơn; BigDecimal kết hợp làm tròn xác định và so sánh bằng giá trị thập phân chính xác là nguyên tắc chuẩn cho nghiệp vụ tiền tệ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** `Math.round(100.0 * 1.005 * 100.0) / 100.0` dùng `double` biểu diễn `1.005` thực tế thành `1.0049999999999998934...`, làm tròn sai thành `100.50` hoặc lệch một xu khi kết hợp với `within(0.01)` trong test. `assertThat(actual).isCloseTo(expected, within(0.01))` che giấu hoàn toàn lỗi mất 1 xu này!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `InterestCalculator` dùng `BigDecimal` + `RoundingMode.HALF_UP` và bộ unit test AssertJ so sánh chính xác từng xu (`isEqualByComparingTo`, không dùng `within`):
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class InterestCalculator {
+
+              public BigDecimal calculateSimpleInterest(BigDecimal principal, BigDecimal annualRate, int days) {
+                  if (principal == null || annualRate == null || days < 0) {
+                      throw new IllegalArgumentException("Tham so tinh lai khong hop le");
+                  }
+                  BigDecimal daysInYear = new BigDecimal("365");
+                  return principal
+                          .multiply(annualRate)
+                          .multiply(BigDecimal.valueOf(days))
+                          .divide(daysInYear, 2, RoundingMode.HALF_UP);
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class InterestCalculatorTest {
+
+              private final InterestCalculator calculator = new InterestCalculator();
+
+              @ParameterizedTest(name = "principal={0}, rate={1}, days={2} -> interest={3}")
+              @CsvSource({
+                  "365.00, 0.055,  1,  0.06",   // 0.055 -> lam tron HALF_UP len 0.06 (khong duoc lech 1 xu thanh 0.05)
+                  "365.00, 0.054,  1,  0.05",   // 0.054 -> lam tron xuong 0.05
+                  "1000.00, 0.10, 10,  2.74"    // 1000 / 365 = 2.739726... -> 2.74
+              })
+              void shouldRoundExactCentsWithoutToleranceOffset(
+                      String principal, String rate, int days, String expectedInterest) {
+                  BigDecimal actual = calculator.calculateSimpleInterest(
+                          new BigDecimal(principal), new BigDecimal(rate), days);
+                  assertThat(actual)
+                          .isEqualByComparingTo(new BigDecimal(expectedInterest))
+                          .hasScale(2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=InterestCalculatorTest
+            # hoac: ./gradlew test --tests InterestCalculatorTest
+            ```
+          - **Case biên tự thử:** Đổi `RoundingMode.HALF_UP` sang `RoundingMode.HALF_EVEN` (Banker's Rounding) và kiểm tra hai mẫu `0.045` (→ `0.04`, chẵn) và `0.055` (→ `0.06`, chẵn) để nắm vững cách khóa chính xác từng xu theo quy tắc kế toán.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Tính tất định, kiểm thử tham số và đầu vào không hợp lệ"
+    cases:
+      - index: 0
+        situation: "Một tiện ích chuyển đổi ngày hết hạn phụ thuộc múi giờ mặc định của máy chạy; unit test đạt trên laptop nhưng thất bại ở CI khi ngày chuyển qua nửa đêm ở múi giờ khác."
+        resolve: "Tái cấu trúc hàm tiện ích để nhận ZoneId hoặc java.time.Clock tường minh qua tham số thay vì gọi ngầm ZoneId.systemDefault() hay LocalDate.now(). Trong unit test, tiêm cố định Clock.fixed(instant, ZoneId.of('UTC')) hoặc ZoneId cụ thể cho từng ca kiểm thử ranh giới nửa đêm (ví dụ 23:59 và 00:01 giữa hai múi giờ chênh lệch) để kết quả luôn giống nhau giữa laptop và máy chủ CI."
+        knowledge: "Tính tất định (determinism) của unit test bị phá vỡ khi mã nguồn dựa vào trạng thái môi trường toàn cục như múi giờ mặc định của JVM. Đưa nguồn thời gian và ZoneId thành đầu vào tường minh giúp loại bỏ sự phụ thuộc vào nơi chạy test và cho phép kiểm thử trực tiếp các tình huống lệch ngày qua nửa đêm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Hàm gọi `LocalDate.ofInstant(instant, ZoneId.systemDefault())` hoặc `LocalDate.now()`. Tại `2026-11-28T17:30:00Z`, laptop ở Việt Nam (`UTC+7`) đọc ra ngày `2026-11-29` (`00:30` sáng hôm sau), còn runner CI chạy ở `UTC` đọc ra `2026-11-28` (`17:30` chiều), làm unit test thất bại phụ thuộc múi giờ máy chạy.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tái cấu trúc `SubscriptionExpiryService` nhận `Clock` tường minh (không dùng `ZoneId.systemDefault()`) và bộ test JUnit 5 cố định `Clock.fixed(...)` kiểm chứng ranh giới nửa đêm giữa `UTC` và `Asia/Ho_Chi_Minh`:
+
+          ```java
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.LocalDate;
+
+          public class SubscriptionExpiryService {
+
+              public LocalDate computeExpiryDate(Instant startInstant, int validDays, Clock zoneClock) {
+                  if (startInstant == null || zoneClock == null || validDays < 0) {
+                      throw new IllegalArgumentException("Tham so tinh ngay het han khong hop le");
+                  }
+                  LocalDate startDate = LocalDate.ofInstant(startInstant, zoneClock.getZone());
+                  return startDate.plusDays(validDays);
+              }
+
+              public boolean isExpired(LocalDate expiryDate, Clock nowClock) {
+                  return LocalDate.now(nowClock).isAfter(expiryDate);
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.LocalDate;
+          import java.time.ZoneId;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class SubscriptionExpiryServiceTest {
+
+              private final SubscriptionExpiryService service = new SubscriptionExpiryService();
+
+              @Test
+              void shouldComputeDeterministicExpiryAcrossTimezonesAtMidnightBoundary() {
+                  Instant boundary = Instant.parse("2026-11-28T17:30:00Z");
+                  Clock utcClock = Clock.fixed(boundary, ZoneId.of("UTC"));
+                  Clock vnClock = Clock.fixed(boundary, ZoneId.of("Asia/Ho_Chi_Minh")); // 2026-11-29T00:30+07:00
+
+                  assertThat(service.computeExpiryDate(boundary, 7, utcClock))
+                          .isEqualTo(LocalDate.of(2026, 12, 5));
+                  assertThat(service.computeExpiryDate(boundary, 7, vnClock))
+                          .isEqualTo(LocalDate.of(2026, 12, 6));
+              }
+
+              @Test
+              void shouldCheckExpirationUsingInjectedClock() {
+                  LocalDate expiry = LocalDate.of(2026, 11, 28);
+                  Clock onExpiryDay = Clock.fixed(Instant.parse("2026-11-28T23:59:59Z"), ZoneId.of("UTC"));
+                  Clock nextDay = Clock.fixed(Instant.parse("2026-11-29T00:00:00Z"), ZoneId.of("UTC"));
+
+                  assertThat(service.isExpired(expiry, onExpiryDay)).isFalse();
+                  assertThat(service.isExpired(expiry, nextDay)).isTrue();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử bất kể múi giờ JVM (`-Duser.timezone=...`):**
+            ```bash
+            ./mvnw test -Dtest=SubscriptionExpiryServiceTest -DargLine="-Duser.timezone=America/New_York"
+            ./mvnw test -Dtest=SubscriptionExpiryServiceTest -DargLine="-Duser.timezone=Asia/Ho_Chi_Minh"
+            ```
+          - **Case biên tự thử:** Thêm ca kiểm thử cho ngày chuyển giờ mùa hè (DST) ở `Europe/London` hoặc `America/New_York` để xác nhận quy tắc cộng ngày lịch (`LocalDate.plusDays`) vs cộng `24h` (`Instant.plus(Duration.ofDays(1))`) đúng với yêu cầu nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ phát mã khuyến mại dùng thời gian hệ thống và số ngẫu nhiên trực tiếp, khiến cùng bài test trả kết quả khác nhau mỗi lần chạy dù logic xét điều kiện cấp mã không đổi."
+        resolve: "Tách hai nguồn không tất định ra khỏi logic nghiệp vụ bằng cách tiêm Clock để lấy thời điểm phát mã và một interface sinh mã/ngẫu nhiên (ví dụ CodeGenerator hoặc RandomGenerator/Supplier<String>) vào constructor của service. Trong unit test, cung cấp Clock cố định và stub hoặc generator có seed xác định để kiểm chứng chính xác cả nhánh đủ điều kiện cấp mã, nhánh hết hạn chương trình lẫn định dạng mã đầu ra."
+        knowledge: "Lời gọi trực tiếp tới LocalDateTime.now(), UUID.randomUUID() hay Random() khiến đầu ra hàm thay đổi theo từng lần chạy (non-deterministic). Áp dụng dependency injection cho nguồn thời gian và tính ngẫu nhiên biến hành vi thành hàm thuần tất định (deterministic) trong phạm vi unit test mà vẫn giữ nguyên hành vi thực ở production."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Trong thân hàm viết thẳng `if (Instant.now().isAfter(campaignEnd))` và `"PROMO-" + UUID.randomUUID().toString().substring(0, 6)`. Bài test không thể khẳng định chính xác chuỗi mã trả về, và sẽ tự nhiên hỏng khi qua ngày hết hạn của chiến dịch trong dữ liệu test!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tiêm `Clock` và `Supplier<String>` (token generator) vào constructor của `PromoCodeService`, kiểm thử hoàn toàn tất định với `Clock.fixed` và stub generator:
+
+          ```java
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.util.Optional;
+          import java.util.function.Supplier;
+
+          public class PromoCodeService {
+
+              private final Clock clock;
+              private final Supplier<String> randomSuffixSupplier;
+              private final Instant campaignEnd;
+
+              public PromoCodeService(Clock clock, Supplier<String> randomSuffixSupplier, Instant campaignEnd) {
+                  this.clock = clock;
+                  this.randomSuffixSupplier = randomSuffixSupplier;
+                  this.campaignEnd = campaignEnd;
+              }
+
+              public Optional<String> issuePromoCode(int orderCount) {
+                  if (clock.instant().isAfter(campaignEnd)) {
+                      return Optional.empty();
+                  }
+                  if (orderCount < 3) {
+                      return Optional.empty();
+                  }
+                  return Optional.of("VIP-" + randomSuffixSupplier.get());
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import java.time.Clock;
+          import java.time.Instant;
+          import java.time.ZoneOffset;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class PromoCodeServiceTest {
+
+              private static final Instant CAMPAIGN_END = Instant.parse("2026-12-31T23:59:59Z");
+
+              @Test
+              void shouldIssueDeterministicCodeWhenCampaignActiveAndEligible() {
+                  Clock activeClock = Clock.fixed(Instant.parse("2026-12-31T23:59:59Z"), ZoneOffset.UTC);
+                  PromoCodeService service = new PromoCodeService(activeClock, () -> "9X4K2A", CAMPAIGN_END);
+
+                  assertThat(service.issuePromoCode(3)).contains("VIP-9X4K2A");
+              }
+
+              @Test
+              void shouldReturnEmptyWhenCampaignExpiredOrOrderCountInsufficient() {
+                  Clock expiredClock = Clock.fixed(Instant.parse("2027-01-01T00:00:00Z"), ZoneOffset.UTC);
+                  PromoCodeService expiredService = new PromoCodeService(expiredClock, () -> "NEVER", CAMPAIGN_END);
+                  assertThat(expiredService.issuePromoCode(5)).isEmpty();
+
+                  Clock activeClock = Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneOffset.UTC);
+                  PromoCodeService ineligibleService = new PromoCodeService(activeClock, () -> "NEVER", CAMPAIGN_END);
+                  assertThat(ineligibleService.issuePromoCode(2)).isEmpty();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=PromoCodeServiceTest
+            # hoac: ./gradlew test --tests PromoCodeServiceTest
+            ```
+          - **Case biên tự thử:** Đổi `Supplier<String>` thành `java.util.random.RandomGenerator` với seed cố định `new Random(42L)` nếu cần kiểm tra xác suất hoặc phát hiện trùng lặp qua nhiều lần phát mã liên tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một lớp Java mới có hơn mười nhánh xử lý trạng thái đơn hàng; đội tạo các ca kiểm thử trùng phần thiết lập và bỏ sót trạng thái hủy, nên muốn đánh giá cách dùng kiểm thử tham số hóa của JUnit Jupiter."
+        resolve: "Gom các ca kiểm thử cùng cấu trúc thiết lập thành @ParameterizedTest kết hợp @EnumSource(OrderStatus.class) hoặc @MethodSource cung cấp bảng ánh xạ (trạng thái vào, trạng thái ra kỳ vọng, ngoại lệ nếu có). Đặc biệt dùng @EnumSource(value = OrderStatus.class, mode = EXCLUDE, ...) hoặc bảng tham số có kiểm tra độ phủ enum để khi thêm trạng thái mới như CANCELLED hay bổ sung nhánh chuyển trạng thái, bộ test tự động bao phủ hoặc báo thiếu ngay lập tức."
+        knowledge: "Kiểm thử tham số hóa (parameterized testing) trong JUnit Jupiter loại bỏ mã lặp (boilerplate setup) giữa nhiều ca cùng khuôn mẫu, đồng thời làm nổi bật các trường hợp còn thiếu dưới dạng bảng dữ liệu rõ ràng. Kết hợp @EnumSource giúp đồng bộ trực tiếp bộ test với tập giá trị hữu hạn của enum nghiệp vụ, ngăn ngừa lỗi bỏ sót nhánh như trạng thái hủy."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Viết 10 phương thức `@Test` copy-paste giống hệt nhau chỉ khác `OrderStatus` đầu vào, khiến file test dài dòng và dễ quên khi enum thêm giá trị `CANCELLED` hoặc `REFUNDED` mới.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `OrderCancellationRule` và bộ test tham số hóa kết hợp `@EnumSource` (bảo đảm mọi hằng số trong `OrderStatus` đều được kiểm tra khi có enum mới) với `@MethodSource` cho các chuyển đổi trạng thái hợp lệ:
+
+          ```java
+          public class OrderCancellationRule {
+
+              public enum OrderStatus {
+                  DRAFT, PENDING_PAYMENT, PAID, PACKING, SHIPPED, DELIVERED, CANCELLED, REFUNDED
+              }
+
+              public boolean canCancel(OrderStatus status) {
+                  return switch (status) {
+                      case DRAFT, PENDING_PAYMENT, PAID -> true;
+                      case PACKING, SHIPPED, DELIVERED, CANCELLED, REFUNDED -> false;
+                  };
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.EnumSource;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrderCancellationRuleTest {
+
+              private final OrderCancellationRule rule = new OrderCancellationRule();
+
+              @ParameterizedTest
+              @EnumSource(
+                  value = OrderCancellationRule.OrderStatus.class,
+                  names = {"DRAFT", "PENDING_PAYMENT", "PAID"}
+              )
+              void shouldAllowCancellationInEarlyStages(OrderCancellationRule.OrderStatus status) {
+                  assertThat(rule.canCancel(status)).isTrue();
+              }
+
+              @ParameterizedTest
+              @EnumSource(
+                  value = OrderCancellationRule.OrderStatus.class,
+                  mode = EnumSource.Mode.EXCLUDE,
+                  names = {"DRAFT", "PENDING_PAYMENT", "PAID"}
+              )
+              void shouldRejectCancellationInTerminalOrFulfillmentStages(OrderCancellationRule.OrderStatus status) {
+                  // Khi them trang thai moi vao enum, test nay tu dong chay va bat buoc xac nhan hanh vi!
+                  assertThat(rule.canCancel(status)).isFalse();
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=OrderCancellationRuleTest
+            # hoac: ./gradlew test --tests OrderCancellationRuleTest
+            ```
+          - **Case biên tự thử:** Thử thêm một trạng thái mới như `ON_HOLD` vào `OrderStatus`: quan sát `@EnumSource(mode = EXCLUDE)` tự động bao phủ ngay phần tử mới đó mà không cần viết thêm hàm `@Test` lặp lại.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Hàm phân loại độ tuổi nhận giá trị từ người dùng; khi chạy các ví dụ hợp lệ, bộ test không phát hiện việc chấp nhận tuổi âm hoặc giá trị vượt miền nghiệp vụ, khiến nhóm cần xác định dữ liệu không hợp lệ và hành vi mong muốn."
+        resolve: "Bổ sung nhóm ca kiểm thử miền không hợp lệ (negative/invalid equivalence partitions) bên cạnh miền hợp lệ: kiểm tra tuổi âm (-1, Integer.MIN_VALUE), tuổi vượt ngưỡng nghiệp vụ (ví dụ 150, Integer.MAX_VALUE) và ranh giới 0 tuổi bằng @ParameterizedTest. Thống nhất hành vi mong muốn (ném IllegalArgumentException với thông điệp rõ ràng hoặc trả Optional/ValidationError) và khẳng định chính xác loại ngoại lệ cùng thông điệp bằng AssertJ assertThatIllegalArgumentException()."
+        knowledge: "Phân hoạch tương đương đầy đủ luôn gồm cả lớp tương đương hợp lệ (valid partitions) lẫn lớp tương đương không hợp lệ (invalid partitions). Nếu unit test chỉ kiểm tra các giá trị đẹp trong miền hợp lệ, các lỗ hổng thiếu kiểm tra đầu vào (missing input validation) ở biên âm hoặc quá ngưỡng sẽ lọt thẳng vào hệ thống."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Bộ test chỉ kiểm tra các ví dụ "đẹp" (`5`, `15`, `30`, `70`). Hàm `classify(int age)` viết `if (age < 13) return CHILD;` đã âm thầm phân loại `-5` thành `CHILD` và `999` thành `SENIOR` thay vì từ chối đầu vào ngoài miền `[0..130]`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `AgeClassifier` chặn miền hợp lệ `[0..130]` và bộ test tham số hóa kiểm chứng đầy đủ cả **miền hợp lệ tại biên** (`0`, `12`, `13`, `17`, `18`, `64`, `65`, `130`) lẫn **miền không hợp lệ** (`-1`, `-100`, `131`, `Integer.MIN_VALUE`, `Integer.MAX_VALUE`):
+
+          ```java
+          public class AgeClassifier {
+
+              public enum AgeGroup { CHILD, TEEN, ADULT, SENIOR }
+
+              public AgeGroup classify(int age) {
+                  if (age < 0 || age > 130) {
+                      throw new IllegalArgumentException("Tuoi nam ngoai mien hop le [0..130]: " + age);
+                  }
+                  if (age <= 12) return AgeGroup.CHILD;
+                  if (age <= 17) return AgeGroup.TEEN;
+                  if (age <= 64) return AgeGroup.ADULT;
+                  return AgeGroup.SENIOR;
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+          import org.junit.jupiter.params.provider.ValueSource;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+          class AgeClassifierTest {
+
+              private final AgeClassifier classifier = new AgeClassifier();
+
+              @ParameterizedTest(name = "age={0} -> group={1}")
+              @CsvSource({
+                  "0,   CHILD",
+                  "12,  CHILD",
+                  "13,  TEEN",
+                  "17,  TEEN",
+                  "18,  ADULT",
+                  "64,  ADULT",
+                  "65,  SENIOR",
+                  "130, SENIOR"
+              })
+              void shouldClassifyValidBoundaryAges(int age, AgeClassifier.AgeGroup expected) {
+                  assertThat(classifier.classify(age)).isEqualTo(expected);
+              }
+
+              @ParameterizedTest(name = "invalidAge={0}")
+              @ValueSource(ints = {-2147483648, -100, -1, 131, 2147483647})
+              void shouldRejectOutOfRangeAges(int invalidAge) {
+                  assertThatIllegalArgumentException()
+                          .isThrownBy(() -> classifier.classify(invalidAge))
+                          .withMessageContaining("[0..130]");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=AgeClassifierTest
+            # hoac: ./gradlew test --tests AgeClassifierTest
+            ```
+          - **Case biên tự thử:** Thử bỏ `if (age < 0 || age > 130)` khỏi `AgeClassifier` rồi chạy lại test để xác nhận cả 5 ca trong `shouldRejectOutOfRangeAges` lập tức đỏ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế assertion, ngoại lệ và kiểm tra tác dụng phụ"
+    cases:
+      - index: 0
+        situation: "Đội kiểm thử một bộ tính diện tích bằng nhiều ví dụ nhưng không nhận ra chương trình đã đổi nhầm chiều dài với chiều rộng trong một nhánh xử lý hình không vuông; họ cần kiểm tra mức độ đa dạng thực sự của dữ liệu test."
+        resolve: "Rà soát lại tập dữ liệu test để loại bỏ các mẫu đối xứng ngẫu nhiên (như hình vuông 4x4 hoặc tỷ lệ khiến biểu thức lỗi vô tình cho cùng kết quả) và thiết kế các cặp đầu vào bất đối xứng có chiều dài khác hẳn chiều rộng, đi qua riêng từng nhánh điều kiện của hình không vuông. Khi tính chất hàm phụ thuộc vào vai trò từng tham số (ví dụ hướng ngang so với hướng dọc hoặc tỷ lệ khung), cần chọn bộ test phân biệt rõ sự hoán đổi vị trí hai đối số."
+        knowledge: "Nhiều ví dụ kiểm thử có giá trị gần nhau hoặc đối xứng có thể tạo cảm giác phủ đủ nhưng thực chất đều rơi vào cùng một hành vi trùng khớp ngẫu nhiên (coincidental correctness). Dữ liệu test chất lượng cao phải có tính phân biệt lỗi (fault-discriminating power): đảm bảo các phép biến đổi sai lầm phổ biến như tráo tham số sẽ cho kết quả khác biệt rõ rệt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Khi kiểm tra hàm `computeBannerCost(width, height)` (trong đó khổ ngang `width > height` áp dụng phụ phí gia công cạnh ngang `width * 10 + height * 2`, còn khổ đứng tính ngược lại hoặc có ngưỡng theo `width`), nếu bộ test chỉ dùng hình vuông `(4, 4)`, `(10, 10)` thì lỗi tráo đổi `width` và `height` cho ra **cùng một con số** (*coincidental correctness*).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `BannerPricingCalculator` phân biệt vai trò `width` và `height` khi không vuông, kèm bộ test dùng các cặp bất đối xứng `(10, 3)` vs `(3, 10)` để tiêu diệt ngay lỗi tráo tham số:
+
+          ```java
+          public class BannerPricingCalculator {
+
+              public int effectiveChargeableArea(int width, int height) {
+                  if (width <= 0 || height <= 0) {
+                      throw new IllegalArgumentException("Kich thuoc phai duong");
+                  }
+                  if (width == height) {
+                      return width * height;
+                  }
+                  // Kho ngang (width > height) tang them 20% chieu rong cho vien treo; kho dung khong tang
+                  if (width > height) {
+                      return (width + 2) * height;
+                  }
+                  return width * height;
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class BannerPricingCalculatorTest {
+
+              private final BannerPricingCalculator calculator = new BannerPricingCalculator();
+
+              @ParameterizedTest(name = "width={0}, height={1} -> area={2}")
+              @CsvSource({
+                  "4,  4,  16",   // Hinh vuong (doi xung)
+                  "10, 3,  36",   // Kho ngang: (10 + 2) * 3 = 36 (neu trao tham so se ra 30 -> FAIL ngay!)
+                  "3,  10, 30"    // Kho dung:  3 * 10 = 30
+              })
+              void shouldDistinguishWidthAndHeightForNonSquareBanners(int width, int height, int expected) {
+                  assertThat(calculator.effectiveChargeableArea(width, height)).isEqualTo(expected);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=BannerPricingCalculatorTest
+            # hoac: ./gradlew test --tests BannerPricingCalculatorTest
+            ```
+          - **Case biên tự thử:** Thử đảo `width` và `height` bên trong nhánh `if (width > height)` thành `(height + 2) * width` (`(3 + 2) * 10 = 50 != 36`) để kiểm chứng cặp dữ liệu bất đối xứng `(10, 3)` phát hiện lỗi tức thì.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lớp chuyển số điểm sang mức đánh giá có kết quả đúng ở các mốc được chọn, nhưng một thay đổi toán tử so sánh ở mốc 80 vẫn được bộ test chấp nhận; nhóm phải xem lại chất lượng assertion và trường hợp biên."
+        resolve: "Bổ sung đủ cặp điểm sát ranh giới quanh mốc 80 gồm 79, 80 và 81 (hoặc 79.9 và 80.0 nếu dùng số thực) để mỗi ca khẳng định chính xác mức đánh giá khác nhau ở hai phía ranh giới. Nếu hàm dùng khoảng điểm mở/đóng phức tạp, kết hợp chạy mutation testing (như PIT) để tự động phát hiện bất kỳ toán tử điều kiện nào (> thay bằng >=) còn sống sót khi thiếu điểm biên."
+        knowledge: "Nếu bộ test chỉ lấy các giá trị nằm sâu trong mỗi khoảng (như 75 và 85) thì việc đổi >= 80 thành > 80 vẫn qua toàn bộ test (equivalent survival on weak tests). Giá trị ngay tại biên (80) và ngay sát dưới biên (79) là điều kiện cần và đủ để tiêu diệt đột biến toán tử quan hệ (Conditional Boundary Mutator)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Bộ test cũ chỉ thử `75 -> B` và `85 -> A`. Khi PITest (hoặc lập trình viên) đột biến `score >= 80` thành `score > 80`, cả `75` và `85` đều đi qua đúng nhánh cũ nên đột biến **sống sót** (*survived mutant*), bỏ lọt lỗi xếp loại sai tại đúng điểm `80`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `ScoreGradingService` và bộ test kiểm tra cặp sát biên `79` vs `80` vs `81` (cùng các mốc `59/60`, `89/90`) để tiêu diệt mọi đột biến toán tử ranh giới `>` ↔ `>=`:
+
+          ```java
+          public class ScoreGradingService {
+
+              public String toGrade(int score) {
+                  if (score < 0 || score > 100) {
+                      throw new IllegalArgumentException("Diem phai nam trong [0..100]");
+                  }
+                  if (score >= 90) return "S";
+                  if (score >= 80) return "A";
+                  if (score >= 60) return "B";
+                  return "C";
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class ScoreGradingServiceTest {
+
+              private final ScoreGradingService service = new ScoreGradingService();
+
+              @ParameterizedTest(name = "score={0} -> grade={1}")
+              @CsvSource({
+                  "0,  C",
+                  "59, C",
+                  "60, B",
+                  "79, B",   // Sat duoi moc 80
+                  "80, A",   // Dung tai moc 80 -> tieu diet dot bien (>= 80) thanh (> 80)
+                  "81, A",
+                  "89, A",
+                  "90, S",
+                  "100, S"
+              })
+              void shouldKillConditionalBoundaryMutantsAtThresholds(int score, String expectedGrade) {
+                  assertThat(service.toGrade(score)).isEqualTo(expectedGrade);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử & mutation testing (PITest):**
+            ```bash
+            ./mvnw test -Dtest=ScoreGradingServiceTest
+            ./mvnw test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses=ScoreGradingService
+            ```
+          - **Case biên tự thử:** Đổi `if (score >= 80)` thành `if (score > 80)` trong `ScoreGradingService` và chạy test để xác nhận ca `score=80 -> A` đỏ ngay lập tức.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Lớp xử lý thanh toán bắt ngoại lệ từ cổng bên ngoài rồi chuyển thành lỗi nghiệp vụ; unit test hiện chỉ xác nhận có ngoại lệ bất kỳ nên không phát hiện mã lỗi và nguyên nhân bị chuyển sai."
+        resolve: "Thay assertion lỏng lẻo kiểu assertThrows(Exception.class, ...) bằng AssertJ assertThatThrownBy(...) kiểm tra chính xác lớp ngoại lệ nghiệp vụ đích (ví dụ isInstanceOf(PaymentDomainException.class)), khẳng định mã lỗi nghiệp vụ (extracting(PaymentDomainException::getErrorCode).isEqualTo(...)), thông điệp cần thiết và ngoại lệ gốc được giữ lại qua hasCauseInstanceOf(GatewayTimeoutException.class)."
+        knowledge: "Assertion kiểm tra ngoại lệ quá chung chung tạo ra vùng mù lớn: mọi lỗi lập trình như NullPointerException cũng có thể làm bài test xanh nhầm. Kiểm thử ánh xạ ngoại lệ (exception translation) phải xác minh đầy đủ bộ ba: đúng kiểu ngoại lệ nghiệp vụ, đúng mã lỗi/ngữ cảnh và bảo toàn nguyên nhân gốc (cause chain) phục vụ chẩn đoán."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Dùng `assertThrows(Exception.class, ...)` hoặc `assertThrows(RuntimeException.class, ...)` vẫn pass ngay cả khi code ném nhầm `NullPointerException`, gán sai mã lỗi `"UNKNOWN_ERROR"` thay vì `"GATEWAY_TIMEOUT"`, hoặc quên truyền `cause` vào constructor `new PaymentDomainException(...)` làm mất stack trace gốc.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `PaymentProcessor` dịch ngoại lệ tầng cổng thanh toán sang `PaymentDomainException` (giữ mã lỗi + `cause` gốc) và bộ test AssertJ xác minh trọn bộ ba `(type, errorCode, cause)`:
+
+          ```java
+          public class PaymentProcessor {
+
+              public interface PaymentGateway {
+                  String charge(String orderId, long amount) throws GatewayTimeoutException;
+              }
+
+              public static class GatewayTimeoutException extends Exception {
+                  public GatewayTimeoutException(String message) { super(message); }
+              }
+
+              public static class PaymentDomainException extends RuntimeException {
+                  private final String errorCode;
+                  public PaymentDomainException(String errorCode, String message, Throwable cause) {
+                      super(message, cause);
+                      this.errorCode = errorCode;
+                  }
+                  public String getErrorCode() { return errorCode; }
+              }
+
+              private final PaymentGateway gateway;
+
+              public PaymentProcessor(PaymentGateway gateway) { this.gateway = gateway; }
+
+              public String pay(String orderId, long amount) {
+                  try {
+                      return gateway.charge(orderId, amount);
+                  } catch (GatewayTimeoutException ex) {
+                      throw new PaymentDomainException("GATEWAY_TIMEOUT",
+                              "Thanh toan don " + orderId + " het thoi gian cho", ex);
+                  }
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          class PaymentProcessorTest {
+
+              @Test
+              void shouldTranslateGatewayTimeoutWithExactErrorCodeAndCauseChain() {
+                  PaymentProcessor.PaymentGateway timeoutGateway = (id, amt) -> {
+                      throw new PaymentProcessor.GatewayTimeoutException("Read timed out after 3000ms");
+                  };
+                  PaymentProcessor processor = new PaymentProcessor(timeoutGateway);
+
+                  assertThatThrownBy(() -> processor.pay("ORD-55", 100_000L))
+                          .isInstanceOf(PaymentProcessor.PaymentDomainException.class)
+                          .hasMessageContaining("ORD-55")
+                          .hasCauseInstanceOf(PaymentProcessor.GatewayTimeoutException.class)
+                          .satisfies(ex -> {
+                              var domainEx = (PaymentProcessor.PaymentDomainException) ex;
+                              assertThat(domainEx.getErrorCode()).isEqualTo("GATEWAY_TIMEOUT");
+                          });
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=PaymentProcessorTest
+            # hoac: ./gradlew test --tests PaymentProcessorTest
+            ```
+          - **Case biên tự thử:** Xóa tham số `ex` trong `throw new PaymentDomainException("GATEWAY_TIMEOUT", ..., null)` để xác nhận `.hasCauseInstanceOf(...)` lập tức bắt được lỗi đứt chuỗi nguyên nhân.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một phương thức trả danh sách đơn đã lọc theo trạng thái; bài kiểm thử chỉ xác nhận danh sách không rỗng nên vẫn xanh khi hàm trả thừa đơn hàng không hợp lệ."
+        resolve: "Chuẩn bị tập dữ liệu đầu vào hỗn hợp chứa cả đơn hàng khớp điều kiện lọc lẫn đơn hàng ở các trạng thái khác (nhiễu), rồi dùng AssertJ kiểm tra chính xác toàn bộ phần tử trả về bằng containsExactlyInAnyOrder(...) hoặc satisfiesExactlyInAnyOrder(...) kết hợp allMatch(order -> order.getStatus() == PAID). Nhờ đó mọi trường hợp lọt phần tử không hợp lệ hoặc thiếu phần tử hợp lệ đều bị phát hiện ngay."
+        knowledge: "Assertion yếu (như chỉ kiểm tra isNotEmpty() hoặc size() > 0) không chứng minh được tính đúng đắn của phép lọc (cả độ chính xác lẫn độ đầy đủ). Một unit test tốt cho hàm lọc dữ liệu phải dùng đầu vào có cả phần tử dương tính lẫn âm tính giả định và khẳng định tập kết quả khớp chính xác tập mong đợi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** `assertThat(result).isNotEmpty()` là assertion quá yếu: nếu hàm lọc quên điều kiện `status == PAID` và trả về toàn bộ danh sách (gồm cả `CANCELLED` và `PENDING`), test vẫn xanh hoàn toàn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `OrderQueryService` lọc theo trạng thái và bộ test AssertJ chuẩn bị tập đầu vào hỗn hợp (có phần tử hợp lệ lẫn nhiễu) rồi kiểm tra chính xác bằng `extracting` + `containsExactlyInAnyOrder` + `allMatch`:
+
+          ```java
+          import java.util.List;
+
+          public class OrderQueryService {
+
+              public enum Status { PENDING, PAID, CANCELLED }
+              public record Order(String id, Status status) {}
+
+              public List<Order> filterByStatus(List<Order> orders, Status targetStatus) {
+                  return orders.stream()
+                          .filter(o -> o.status() == targetStatus)
+                          .toList();
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrderQueryServiceTest {
+
+              private final OrderQueryService service = new OrderQueryService();
+
+              @Test
+              void shouldReturnOnlyOrdersMatchingTargetStatusAndExcludeNoise() {
+                  var paid1 = new OrderQueryService.Order("O-1", OrderQueryService.Status.PAID);
+                  var cancelled = new OrderQueryService.Order("O-2", OrderQueryService.Status.CANCELLED);
+                  var paid2 = new OrderQueryService.Order("O-3", OrderQueryService.Status.PAID);
+                  var pending = new OrderQueryService.Order("O-4", OrderQueryService.Status.PENDING);
+
+                  List<OrderQueryService.Order> result = service.filterByStatus(
+                          List.of(paid1, cancelled, paid2, pending),
+                          OrderQueryService.Status.PAID);
+
+                  assertThat(result)
+                          .containsExactlyInAnyOrder(paid1, paid2)
+                          .allMatch(o -> o.status() == OrderQueryService.Status.PAID);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=OrderQueryServiceTest
+            # hoac: ./gradlew test --tests OrderQueryServiceTest
+            ```
+          - **Case biên tự thử:** Thêm ca đầu vào chỉ toàn đơn `CANCELLED` khi lọc `PAID` để kiểm chứng đầu ra là danh sách rỗng (`assertThat(result).isEmpty()`) thay vì `null`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Trong bộ test dùng AssertJ, nhóm so sánh các tập kết quả bằng đúng thứ tự phần tử dù hợp đồng dịch vụ không yêu cầu thứ tự; sau lần refactor dùng tập hợp khác, nhiều ca thất bại dù kết quả nghiệp vụ vẫn đúng."
+        resolve: "Phân biệt rõ hợp đồng có yêu cầu thứ tự hay không trước khi chọn assertion: với các phương thức trả tập kết quả không cam kết thứ tự (như truy vấn từ Set/Map hoặc xử lý song song), thay containsExactly(...) bằng containsExactlyInAnyOrder(...) hoặc hasSameElementsAs(...) của AssertJ. Chỉ giữ containsExactly(...) ở những API thực sự có quy định sắp xếp trong hợp đồng (như sort theo ngày tạo hoặc mức ưu tiên)."
+        knowledge: "Khẳng định cả thứ tự khi hợp đồng không đảm bảo thứ tự là một dạng overspecification (đặc tả thừa) làm unit test dễ vỡ khi thay đổi cấu trúc dữ liệu bên trong (như đổi List sang Set hoặc HashMap sang cấu trúc khác). Assertion cần bám sát đúng hợp đồng hành vi công khai để hỗ trợ refactor an toàn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Hợp đồng phương thức `extractUniqueTags(items)` chỉ cam kết trả về tập tag duy nhất (`Set<String>` / không quy định thứ tự), nhưng test viết `assertThat(tags).containsExactly("promo", "vip")`. Khi lập trình viên đổi cấu trúc nội bộ từ `LinkedHashSet` sang `HashSet` hoặc dùng `parallelStream()`, thứ tự trả ra là `["vip", "promo"]` làm test đỏ giả tạo dù nghiệp vụ hoàn toàn đúng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `ProductTagExtractor` (hợp đồng không đảm bảo thứ tự) và bộ test AssertJ dùng `containsExactlyInAnyOrder(...)` (kiểm tra chính xác tập phần tử và số lượng, không khóa cứng thứ tự nội bộ):
+
+          ```java
+          import java.util.Collection;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          public class ProductTagExtractor {
+
+              public Set<String> extractUniqueNormalizedTags(List<String> rawTags) {
+                  Set<String> result = new HashSet<>();
+                  for (String tag : rawTags) {
+                      if (tag != null && !tag.isBlank()) {
+                          result.add(tag.trim().toLowerCase());
+                      }
+                  }
+                  return Set.copyOf(result);
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import java.util.List;
+          import java.util.Set;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class ProductTagExtractorTest {
+
+              private final ProductTagExtractor extractor = new ProductTagExtractor();
+
+              @Test
+              void shouldReturnUniqueNormalizedTagsWithoutOverSpecifyingOrder() {
+                  Set<String> tags = extractor.extractUniqueNormalizedTags(
+                          List.of(" VIP ", "promo", "vip", "  ", "Flash-Sale"));
+
+                  // Khong dung containsExactly("vip", "promo", "flash-sale") vi hop dong Set khong cam ket thu tu
+                  assertThat(tags).containsExactlyInAnyOrder("vip", "promo", "flash-sale");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=ProductTagExtractorTest
+            # hoac: ./gradlew test --tests ProductTagExtractorTest
+            ```
+          - **Case biên tự thử:** Với một API khác *có* yêu cầu sắp xếp trong hợp đồng (ví dụ `getTop3SortedByPrice()`), hãy phân biệt rõ rằng đó mới là nơi bắt buộc phải dùng `containsExactly(...)` để khóa thứ tự.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một phương thức cập nhật số dư phải giữ nguyên dữ liệu đầu vào khi nghiệp vụ từ chối giao dịch; bộ test chỉ kiểm tra giá trị trả về và không phát hiện đối tượng được truyền vào đã bị sửa trước khi ném lỗi."
+        resolve: "Trong ca kiểm thử kịch bản từ chối giao dịch, tạo bản chụp/trạng thái gốc của đối tượng tài khoản trước khi gọi hàm, khẳng định lời gọi ném đúng ngoại lệ từ chối qua assertThatThrownBy(...), và tiếp tục assert trạng thái đối tượng truyền vào sau lời gọi vẫn bằng nguyên trạng ban đầu (usingRecursiveComparison().isEqualTo(snapshot)). Nếu thiết kế cho phép, ưu tiên chuyển đối tượng sang immutable hoặc cập nhật theo nguyên tắc nguyên tử (validate toàn bộ trước khi mutate)."
+        knowledge: "Kiểm thử không chỉ xác minh giá trị trả về hay ngoại lệ mà còn phải kiểm tra bất biến trạng thái và tác dụng phụ (side-effect verification) khi thất bại. Nếu phương thức làm thay đổi trạng thái đối tượng trước khi kiểm tra điều kiện từ chối, hệ thống sẽ rơi vào trạng thái nửa vời mất nhất quán."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Hàm trừ số dư viết theo thứ tự sai: trừ `account.balance -= amount` trước, rồi mới kiểm tra `if (account.balance < account.minReserve) throw new InsufficientFundsException(...)`. Khi ngoại lệ được ném ra, test chỉ dùng `assertThatThrownBy(...)` vẫn xanh trong khi `account.balance` đã bị trừ âm hoặc giảm sai!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `AccountDebitService` kiểm tra toàn bộ điều kiện trước khi cập nhật nguyên tử, kết hợp unit test kiểm chứng bất biến trạng thái sau ngoại lệ bằng `usingRecursiveComparison().isEqualTo(snapshot)`:
+
+          ```java
+          import java.math.BigDecimal;
+
+          public class AccountDebitService {
+
+              public static class Account {
+                  private final String id;
+                  private BigDecimal balance;
+                  private final BigDecimal minReserve;
+                  private int txCount;
+
+                  public Account(String id, BigDecimal balance, BigDecimal minReserve, int txCount) {
+                      this.id = id;
+                      this.balance = balance;
+                      this.minReserve = minReserve;
+                      this.txCount = txCount;
+                  }
+
+                  public String getId() { return id; }
+                  public BigDecimal getBalance() { return balance; }
+                  public BigDecimal getMinReserve() { return minReserve; }
+                  public int getTxCount() { return txCount; }
+              }
+
+              public void debit(Account account, BigDecimal amount) {
+                  if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+                      throw new IllegalArgumentException("So tien rut phai duong");
+                  }
+                  BigDecimal projected = account.balance.subtract(amount);
+                  if (projected.compareTo(account.minReserve) < 0) {
+                      throw new IllegalStateException("Khong du so du kha dung sau du phong");
+                  }
+                  // Chi mutate sau khi tat ca dieu kien nghiep vu da hop le
+                  account.balance = projected;
+                  account.txCount++;
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+          class AccountDebitServiceTest {
+
+              private final AccountDebitService service = new AccountDebitService();
+
+              @Test
+              void shouldLeaveAccountCompletelyUnchangedWhenDebitIsRejected() {
+                  var account = new AccountDebitService.Account(
+                          "ACC-1", new BigDecimal("500.00"), new BigDecimal("100.00"), 3);
+                  var snapshotBefore = new AccountDebitService.Account(
+                          "ACC-1", new BigDecimal("500.00"), new BigDecimal("100.00"), 3);
+
+                  assertThatThrownBy(() -> service.debit(account, new BigDecimal("450.00")))
+                          .isInstanceOf(IllegalStateException.class);
+
+                  // Kiem chung tac dung phu: doi tuong khong bi sua do dang truoc khi nem loi
+                  assertThat(account)
+                          .usingRecursiveComparison()
+                          .isEqualTo(snapshotBefore);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=AccountDebitServiceTest
+            # hoac: ./gradlew test --tests AccountDebitServiceTest
+            ```
+          - **Case biên tự thử:** Thử chuyển dòng `account.txCount++;` lên trước câu lệnh `if (projected.compareTo(...) < 0)` rồi chạy lại test để xác nhận `usingRecursiveComparison().isEqualTo(snapshotBefore)` bắt ngay sai lệch `txCount` (4 vs 3).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        situation: "Một lớp Java xử lý danh sách đầu vào không được phép làm thay đổi collection của người gọi, nhưng test sử dụng danh sách mới và không so sánh trạng thái sau lời gọi; một refactor đã vô tình xóa phần tử gốc."
+        resolve: "Truyền vào hàm một danh sách bất biến (List.of(...) hoặc Collections.unmodifiableList(...)) trong test hợp đồng để bất kỳ thao tác add/remove/sort tại chỗ nào của mã sản phẩm cũng ném UnsupportedOperationException ngay lập tức; đồng thời với danh sách khả biến của người gọi, lưu bản sao trước lời gọi và assert rằng danh sách gốc vẫn giữ nguyên chính xác các phần tử và thứ tự sau khi hàm thực thi xong."
+        knowledge: "Truyền vào immutable collection trong unit test là kỹ thuật đơn giản và hiệu quả cao để phát hiện đột biến ngầm (unintended mutation) lên tham số của người gọi. Kiểm thử tính không tác dụng phụ bảo vệ hợp đồng phòng thủ của hàm (defensive copying hoặc read-only iteration) xuyên suốt các lần tái cấu trúc."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Sau đợt refactor, hàm `findTopValidItems(List<Item> input)` gọi `input.removeIf(...)` hoặc `input.sort(...)` trực tiếp trên tham số `input` thay vì tạo stream/bản sao mới. Vì test cũ khởi tạo `new ArrayList<>(...)` riêng rồi bỏ qua sau khi gọi, bug xóa mất dữ liệu của người gọi không hề bị phát hiện.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `CartSummaryCalculator` xử lý bất biến trên tham số đầu vào và bộ test dùng `List.of(...)` (unmodifiable) kết hợp bản sao đối chiếu trên `ArrayList` khả biến:
+
+          ```java
+          import java.util.Comparator;
+          import java.util.List;
+
+          public class CartSummaryCalculator {
+
+              public record LineItem(String sku, int price) {}
+
+              public List<LineItem> topExpensivePositiveItems(List<LineItem> items, int limit) {
+                  return items.stream()
+                          .filter(item -> item.price() > 0)
+                          .sorted(Comparator.comparingInt(LineItem::price).reversed())
+                          .limit(limit)
+                          .toList();
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import java.util.ArrayList;
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class CartSummaryCalculatorTest {
+
+              private final CartSummaryCalculator calculator = new CartSummaryCalculator();
+
+              @Test
+              void shouldNeverMutateCallerCollection() {
+                  var item1 = new CartSummaryCalculator.LineItem("A", 0);
+                  var item2 = new CartSummaryCalculator.LineItem("B", 100);
+                  var item3 = new CartSummaryCalculator.LineItem("C", 300);
+
+                  // 1. Truyen List.of() bat bien -> bat ky remove/sort tai cho nao cung nem UnsupportedOperationException
+                  List<CartSummaryCalculator.LineItem> immutableInput = List.of(item1, item2, item3);
+                  List<CartSummaryCalculator.LineItem> top = calculator.topExpensivePositiveItems(immutableInput, 2);
+                  assertThat(top).containsExactly(item3, item2);
+
+                  // 2. Truyen ArrayList kha bien va doi chieu giu nguyen thu tu + phan tu sau loi goi
+                  List<CartSummaryCalculator.LineItem> mutableInput = new ArrayList<>(immutableInput);
+                  calculator.topExpensivePositiveItems(mutableInput, 2);
+                  assertThat(mutableInput).containsExactly(item1, item2, item3);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=CartSummaryCalculatorTest
+            # hoac: ./gradlew test --tests CartSummaryCalculatorTest
+            ```
+          - **Case biên tự thử:** Đổi thân hàm sang `items.removeIf(i -> i.price() <= 0);` và chạy lại test để quan sát `List.of(...)` lập tức ném `UnsupportedOperationException` bảo vệ hợp đồng bất biến tham số.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cô lập phụ thuộc và kiểm thử tương tác với Mockito"
+    cases:
+      - index: 0
+        situation: "Một service tính giá phụ thuộc repository tra chính sách chiết khấu; nhóm dùng cơ sở dữ liệu thật trong unit test nên bài chạy chậm và thất bại khi dữ liệu môi trường thay đổi."
+        resolve: "Tách logic tính giá khỏi hạ tầng lưu trữ bằng cách inject interface DiscountRepository qua constructor, rồi dùng Mockito (@Mock + @InjectMocks hoặc fake repository in-memory nhẹ) trong unit test để kiểm soát chính xác chính sách chiết khấu trả về cho từng kịch bản. Giữ test dùng DB thật ở tầng integration test riêng, giúp bộ unit test chạy thuần trong bộ nhớ ở tốc độ mili-giây và không phụ thuộc dữ liệu môi trường ngoài."
+        knowledge: "Unit test chuẩn phải tuân thủ nguyên tắc F.I.R.S.T (nhanh và cô lập), không kết nối cơ sở dữ liệu, mạng hay hệ thống tệp thật. Cô lập phụ thuộc ngoài qua test double (mock hoặc in-memory fake) đảm bảo bài test chỉ thất bại khi chính logic của lớp đang kiểm tra bị sai, thay vì vỡ do trạng thái DB biến động."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** `PricingService` tự khởi tạo `new JdbcDiscountRepository(realDbUrl)` bên trong hàm hoặc unit test cắm thẳng vào PostgreSQL/H2 chung. Mỗi bài test mất hàng trăm mili-giây/giây và vỡ ngay khi dữ liệu seed trên môi trường thay đổi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tiêm `DiscountPolicyRepository` qua constructor của `PricingService` và cô lập hoàn toàn trong unit test bằng `@ExtendWith(MockitoExtension.class)` (`@Mock` + `@InjectMocks`):
+
+          ```java
+          import java.math.BigDecimal;
+          import java.util.Optional;
+
+          public class PricingService {
+
+              public interface DiscountPolicyRepository {
+                  Optional<BigDecimal> findDiscountRateByCustomerId(String customerId);
+              }
+
+              private final DiscountPolicyRepository repository;
+
+              public PricingService(DiscountPolicyRepository repository) {
+                  this.repository = repository;
+              }
+
+              public BigDecimal finalPrice(String customerId, BigDecimal basePrice) {
+                  BigDecimal rate = repository.findDiscountRateByCustomerId(customerId)
+                          .orElse(BigDecimal.ZERO);
+                  return basePrice.multiply(BigDecimal.ONE.subtract(rate));
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.InjectMocks;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import java.math.BigDecimal;
+          import java.util.Optional;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.Mockito.when;
+
+          @ExtendWith(MockitoExtension.class)
+          class PricingServiceTest {
+
+              @Mock
+              private PricingService.DiscountPolicyRepository repository;
+
+              @InjectMocks
+              private PricingService pricingService;
+
+              @Test
+              void shouldApplyDiscountPolicyFromRepositoryWithoutDatabase() {
+                  when(repository.findDiscountRateByCustomerId("CUST-01"))
+                          .thenReturn(Optional.of(new BigDecimal("0.20")));
+
+                  BigDecimal result = pricingService.finalPrice("CUST-01", new BigDecimal("100.00"));
+                  assertThat(result).isEqualByComparingTo("80.00");
+              }
+
+              @Test
+              void shouldChargeFullPriceWhenNoPolicyExists() {
+                  when(repository.findDiscountRateByCustomerId("CUST-NEW"))
+                          .thenReturn(Optional.empty());
+
+                  BigDecimal result = pricingService.finalPrice("CUST-NEW", new BigDecimal("100.00"));
+                  assertThat(result).isEqualByComparingTo("100.00");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử (tốc độ vài mili-giây, không cần DB):**
+            ```bash
+            ./mvnw test -Dtest=PricingServiceTest
+            # hoac: ./gradlew test --tests PricingServiceTest
+            ```
+          - **Case biên tự thử:** Thử thay `@Mock` bằng một lớp in-memory fake (`Map<String, BigDecimal>`) cài đặt `DiscountPolicyRepository` để so sánh ưu điểm: test ít phụ thuộc vào tên hàm stubbing của Mockito hơn khi logic tra cứu phức tạp lên.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một mock repository được cấu hình trả về cùng kết quả cho mọi mã sản phẩm; một bug khiến service dùng nhầm mã vẫn vượt qua unit test, do kết quả giả không phân biệt đầu vào của lời gọi."
+        resolve: "Thay wildcard matcher rộng như anyString()/any() trong stubbing bằng đối số cụ thể theo đúng hợp đồng từng kịch bản (ví dụ when(repo.findByCode('SKU-A')).thenReturn(policyA) và trả Optional.empty() hoặc policy khác cho 'SKU-B'). Khi cần xác minh thêm đối số truyền vào phức tạp, kết hợp ArgumentCaptor hoặc verify(repo).findByCode('SKU-A') để bảo đảm service tra đúng mã sản phẩm cần tính giá."
+        knowledge: "Stubbing quá lỏng bằng argument matcher any() làm triệt tiêu khả năng phát hiện lỗi truyền sai tham số của hàm gọi. Kiểm thử với giá trị đối số tường minh (hoặc fake repository tra theo khóa thật) buộc mã sản phẩm phải truyền đúng khóa thì mới nhận được dữ liệu giả tương ứng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Test viết `when(repo.findUnitPrice(anyString())).thenReturn(Optional.of(50_000L));`. Khi service mắc bug truyền nhầm `item.categoryCode()` hoặc chuỗi rỗng `""` thay cho `item.sku()`, mock vẫn vui vẻ trả về `50_000L` làm test xanh giả tạo!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Thay `anyString()` bằng đối số cụ thể cho từng SKU (`"SKU-BOOK"` vs `"SKU-PEN"`) kết hợp `verify` đúng tham số truyền vào:
+
+          ```java
+          import java.util.Optional;
+
+          public class SkuLookupService {
+
+              public record ItemRequest(String sku, String categoryCode, int quantity) {}
+
+              public interface CatalogRepository {
+                  Optional<Long> findUnitPriceBySku(String sku);
+              }
+
+              private final CatalogRepository catalog;
+
+              public SkuLookupService(CatalogRepository catalog) { this.catalog = catalog; }
+
+              public long quoteLineTotal(ItemRequest req) {
+                  long unitPrice = catalog.findUnitPriceBySku(req.sku())
+                          .orElseThrow(() -> new IllegalArgumentException("Khong tim thay SKU: " + req.sku()));
+                  return unitPrice * req.quantity();
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.InjectMocks;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import java.util.Optional;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          @ExtendWith(MockitoExtension.class)
+          class SkuLookupServiceTest {
+
+              @Mock
+              private SkuLookupService.CatalogRepository catalog;
+
+              @InjectMocks
+              private SkuLookupService service;
+
+              @Test
+              void shouldQueryCatalogUsingExactSkuRatherThanWildcardMatcher() {
+                  var req = new SkuLookupService.ItemRequest("SKU-BOOK-01", "CAT-BOOKS", 2);
+                  // Stub cu the dung ma SKU-BOOK-01 (neu code truyen nham "CAT-BOOKS", mock se tra Optional.empty() -> FAIL!)
+                  when(catalog.findUnitPriceBySku("SKU-BOOK-01")).thenReturn(Optional.of(120_000L));
+
+                  long total = service.quoteLineTotal(req);
+
+                  assertThat(total).isEqualTo(240_000L);
+                  verify(catalog).findUnitPriceBySku("SKU-BOOK-01");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=SkuLookupServiceTest
+            # hoac: ./gradlew test --tests SkuLookupServiceTest
+            ```
+          - **Case biên tự thử:** Đổi `catalog.findUnitPriceBySku(req.sku())` thành `req.categoryCode()` trong `SkuLookupService`: dưới `STRICT_STUBS` + stub theo giá trị cụ thể, Mockito lập tức báo `PotentialStubbingProblem` / test fail ngay vì truyền sai tham số.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Đội dùng Mockito xác nhận chính xác thứ tự và số lần gọi mọi phương thức repository, dù yêu cầu nghiệp vụ chỉ quan tâm tổng tiền; sau khi tối ưu bằng cache, test thất bại hàng loạt dù kết quả vẫn hợp lệ."
+        resolve: "Loại bỏ các lệnh InOrder, verify(..., times(1)) và verifyNoMoreInteractions() cho các lời gọi đọc dữ liệu (query) không thuộc hợp đồng nghiệp vụ; chỉ giữ assertion kiểm tra giá trị tổng tiền đầu ra hoặc trạng thái kết quả cuối cùng. Chỉ dùng verify tương tác đối với những hành vi có tác dụng phụ quan trọng ra ngoài hệ thống (command như gửi email, ghi sổ cái, gọi cổng thanh toán) khi bản thân hành vi đó là yêu cầu nghiệp vụ."
+        knowledge: "Phân biệt Command và Query trong thiết kế kiểm thử tương tác: xác minh quá chi tiết cách thức gọi nội bộ (interaction verification) cho các truy vấn đọc làm unit test gắn chặt với chi tiết cài đặt (overspecified test). Khi tối ưu bằng batching hay caching, hành vi nghiệp vụ không đổi nhưng test bám vào số lần gọi nội bộ sẽ gãy hàng loạt, cản trở refactor."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Bộ test cũ kiểm tra *cách làm nội bộ* thay vì *kết quả nghiệp vụ*:
+            ```text
+            // SAI (overspecified query verification):
+            InOrder order = inOrder(taxRepo, priceRepo);
+            order.verify(priceRepo, times(2)).findPrice(anyString());
+            order.verify(taxRepo, times(2)).findRate("VN");
+            verifyNoMoreInteractions(taxRepo);
+            ```
+            Khi nhóm tối ưu bằng cách gom batch `findPrices(Set<String>)` hoặc cache `taxRepo.findRate("VN")` chỉ gọi 1 lần thay vì 2 lần, tổng tiền tính ra không đổi nhưng toàn bộ test đều gãy!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tái cấu trúc bộ test theo nguyên tắc **Assert state/output cho Query, chỉ Verify tương tác cho Command có tác dụng phụ**:
+
+          ```java
+          import java.util.List;
+
+          public class CheckoutTotalService {
+
+              public interface TaxRateRepository {
+                  double findRate(String countryCode);
+              }
+
+              public interface AuditCommandBus {
+                  void recordCheckout(String orderId, double total);
+              }
+
+              private final TaxRateRepository taxRepo;
+              private final AuditCommandBus auditBus;
+
+              public CheckoutTotalService(TaxRateRepository taxRepo, AuditCommandBus auditBus) {
+                  this.taxRepo = taxRepo;
+                  this.auditBus = auditBus;
+              }
+
+              public double checkout(String orderId, String countryCode, List<Double> itemPrices) {
+                  // Toi uu cache: chi tra tax rate 1 lan cho ca don hang
+                  double taxRate = taxRepo.findRate(countryCode);
+                  double subtotal = itemPrices.stream().mapToDouble(Double::doubleValue).sum();
+                  double total = subtotal * (1.0 + taxRate);
+                  auditBus.recordCheckout(orderId, total);
+                  return total;
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.InjectMocks;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          @ExtendWith(MockitoExtension.class)
+          class CheckoutTotalServiceTest {
+
+              @Mock private CheckoutTotalService.TaxRateRepository taxRepo;
+              @Mock private CheckoutTotalService.AuditCommandBus auditBus;
+              @InjectMocks private CheckoutTotalService service;
+
+              @Test
+              void shouldAssertOutputForQueriesAndVerifyOnlyBusinessCommands() {
+                  when(taxRepo.findRate("VN")).thenReturn(0.10);
+
+                  double total = service.checkout("ORD-1", "VN", List.of(100.0, 200.0));
+
+                  // Query: chi assert ket qua dau ra, KHONG verify(taxRepo, times(2)) hay InOrder cung nhac
+                  assertThat(total).isEqualTo(330.0);
+                  // Command: chi verify tac dung phu nghiep vu thuc su duoc yeu cau
+                  verify(auditBus).recordCheckout("ORD-1", 330.0);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=CheckoutTotalServiceTest
+            # hoac: ./gradlew test --tests CheckoutTotalServiceTest
+            ```
+          - **Case biên tự thử:** Thử đổi `CheckoutTotalService` để tra `taxRepo.findRate(countryCode)` trong vòng lặp hoặc đọc từ cache cục bộ — bộ test vẫn xanh ổn định miễn kết quả `330.0` và lệnh `recordCheckout` chính xác.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một hàm xử lý đơn gọi dịch vụ thông báo chỉ khi giao dịch đã được chấp nhận; bài test hiện xác nhận giá trị trả về nhưng không nhận ra lời gọi thông báo vẫn xảy ra trong nhánh đơn bị từ chối."
+        resolve: "Trong ca kiểm thử kịch bản giao dịch bị từ chối, bên cạnh assert kết quả trả về hoặc trạng thái đơn, phải bổ sung verify(notificationService, never()).send(any()) hoặc verifyNoInteractions(notificationService). Đồng thời ở ca giao dịch được chấp nhận, dùng ArgumentCaptor để kiểm tra thông báo được gửi đúng một lần với thông tin đơn hàng chính xác."
+        knowledge: "Với những phụ thuộc tạo tác dụng phụ bên ngoài (side-effecting collaborators như gửi thông báo, trừ tiền), chỉ kiểm tra giá trị trả về là chưa đủ vì lời gọi dư thừa trong nhánh lỗi vẫn gây hậu quả thực tế. Xác minh âm tính bằng never() hoặc verifyNoInteractions() khóa chặt điều kiện không được phép phát sinh tác dụng phụ ở nhánh từ chối."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Hàm `process(order)` lỡ đặt `notifier.sendOrderAccepted(order.id())` nằm ngoài khối `if (approved)` (hoặc quên `return;` sớm ở nhánh từ chối). Test cũ chỉ kiểm tra `assertThat(result.approved()).isFalse()` mà không kiểm tra `notifier`, khiến khách hàng bị từ chối vẫn nhận email chúc mừng đặt hàng thành công!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `OrderApprovalHandler` và bộ test kiểm chứng cả hai chiều: `ArgumentCaptor` ở nhánh chấp nhận và `verifyNoInteractions` / `never()` ở nhánh từ chối:
+
+          ```java
+          public class OrderApprovalHandler {
+
+              public interface NotificationService {
+                  void sendOrderAccepted(String orderId, long amount);
+              }
+
+              public record ApprovalResult(boolean approved, String reason) {}
+
+              private final NotificationService notifier;
+
+              public OrderApprovalHandler(NotificationService notifier) { this.notifier = notifier; }
+
+              public ApprovalResult process(String orderId, long amount, boolean paymentAuthorized) {
+                  if (!paymentAuthorized || amount <= 0) {
+                      return new ApprovalResult(false, "PAYMENT_DECLINED");
+                  }
+                  notifier.sendOrderAccepted(orderId, amount);
+                  return new ApprovalResult(true, "APPROVED");
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.ArgumentCaptor;
+          import org.mockito.InjectMocks;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.ArgumentMatchers.anyLong;
+          import static org.mockito.ArgumentMatchers.anyString;
+          import static org.mockito.Mockito.never;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.verifyNoInteractions;
+
+          @ExtendWith(MockitoExtension.class)
+          class OrderApprovalHandlerTest {
+
+              @Mock
+              private OrderApprovalHandler.NotificationService notifier;
+
+              @InjectMocks
+              private OrderApprovalHandler handler;
+
+              @Test
+              void shouldNotSendNotificationWhenOrderIsDeclined() {
+                  var result = handler.process("ORD-99", 500_000L, false);
+
+                  assertThat(result.approved()).isFalse();
+                  verify(notifier, never()).sendOrderAccepted(anyString(), anyLong());
+                  verifyNoInteractions(notifier);
+              }
+
+              @Test
+              void shouldSendNotificationOnceWithExactOrderDetailsWhenApproved() {
+                  var result = handler.process("ORD-100", 500_000L, true);
+
+                  assertThat(result.approved()).isTrue();
+                  ArgumentCaptor<String> idCaptor = ArgumentCaptor.forClass(String.class);
+                  ArgumentCaptor<Long> amountCaptor = ArgumentCaptor.forClass(Long.class);
+                  verify(notifier).sendOrderAccepted(idCaptor.capture(), amountCaptor.capture());
+                  assertThat(idCaptor.getValue()).isEqualTo("ORD-100");
+                  assertThat(amountCaptor.getValue()).isEqualTo(500_000L);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=OrderApprovalHandlerTest
+            # hoac: ./gradlew test --tests OrderApprovalHandlerTest
+            ```
+          - **Case biên tự thử:** Đưa thêm lời gọi `notifier.sendOrderAccepted(...)` vào nhánh `if (!paymentAuthorized)` để xác nhận `verifyNoInteractions(notifier)` bắt ngay tương tác ngoài ý muốn.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm dùng Mockito với cấu hình stub cho nhiều đường đi trong cùng fixture; các bài test lẻ đôi lúc báo stub không được sử dụng và lập trình viên muốn tắt kiểm tra nghiêm ngặt cho toàn bộ dự án."
+        resolve: "Giữ nguyên chế độ strict stubbing mặc định của MockitoExtension (Strictness.STRICT_STUBS) thay vì tắt toàn cục để tránh tích tụ mã thiết lập thừa và che giấu thay đổi luồng gọi ngoài ý muốn. Giải quyết tận gốc bằng cách bỏ các cấu hình stub chung quá rộng khỏi @BeforeEach, chỉ thiết lập đúng những stub thực sự cần cho từng phương thức test hoặc tách thành hàm helper cục bộ theo từng nhóm kịch bản."
+        knowledge: "Strict stubbing trong Mockito (phát hiện UnnecessaryStubbingException và sai đối số stub) giúp giữ test sạch sẽ, phát hiện sớm nhánh code không còn đi qua phụ thuộc như dự kiến. Tắt strictness trên toàn dự án chỉ che đậy triệu chứng thiết kế fixture cồng kềnh, làm bộ test khó đọc và dễ bỏ sót tương tác lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Nhóm nhồi tất cả `when(...)` của cả happy path lẫn error path vào `@BeforeEach`. Khi test kịch bản lỗi trả sớm ở bước đầu, các stub cho bước sau không được dùng đến → Mockito `STRICT_STUBS` ném `UnnecessaryStubbingException`. Tắt `@MockitoSettings(strictness = Strictness.LENIENT)` toàn dự án sẽ làm mất cảnh báo khi code bị sửa sai luồng gọi!
+          - **Phản ví dụ cấu hình sai:**
+            ```text
+            // SAI: tat strict stubs toan cuc hoac nhoi stub thua vao @BeforeEach
+            @MockitoSettings(strictness = Strictness.LENIENT)
+            class MyBrokenStyleTest { ... }
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Giữ nguyên `Strictness.STRICT_STUBS` mặc định, dọn sạch `@BeforeEach` và chỉ stub đúng phụ thuộc cần thiết trong từng test / helper theo kịch bản:
+
+          ```java
+          public class OrderCheckoutWorkflow {
+              public interface InventoryChecker { boolean inStock(String sku); }
+              public interface FraudChecker { boolean isSafe(String userId); }
+
+              private final InventoryChecker inventory;
+              private final FraudChecker fraud;
+
+              public OrderCheckoutWorkflow(InventoryChecker inventory, FraudChecker fraud) {
+                  this.inventory = inventory;
+                  this.fraud = fraud;
+              }
+
+              public String placeOrder(String userId, String sku) {
+                  if (!fraud.isSafe(userId)) return "BLOCKED_FRAUD";
+                  if (!inventory.inStock(sku)) return "OUT_OF_STOCK";
+                  return "CONFIRMED";
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.InjectMocks;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.Mockito.verifyNoInteractions;
+          import static org.mockito.Mockito.when;
+
+          @ExtendWith(MockitoExtension.class) // Mac dinh Strictness.STRICT_STUBS
+          class OrderCheckoutWorkflowTest {
+
+              @Mock private OrderCheckoutWorkflow.InventoryChecker inventory;
+              @Mock private OrderCheckoutWorkflow.FraudChecker fraud;
+              @InjectMocks private OrderCheckoutWorkflow workflow;
+
+              @Test
+              void shouldBlockFraudWithoutCheckingInventory() {
+                  when(fraud.isSafe("U-BAD")).thenReturn(false);
+                  // KHONG stub inventory o day -> sach se va khong bi UnnecessaryStubbingException
+                  assertThat(workflow.placeOrder("U-BAD", "SKU-1")).isEqualTo("BLOCKED_FRAUD");
+                  verifyNoInteractions(inventory);
+              }
+
+              @Test
+              void shouldConfirmWhenSafeAndInStock() {
+                  when(fraud.isSafe("U-OK")).thenReturn(true);
+                  when(inventory.inStock("SKU-1")).thenReturn(true);
+
+                  assertThat(workflow.placeOrder("U-OK", "SKU-1")).isEqualTo("CONFIRMED");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=OrderCheckoutWorkflowTest
+            # hoac: ./gradlew test --tests OrderCheckoutWorkflowTest
+            ```
+          - **Case biên tự thử:** Thử chuyển `when(inventory.inStock("SKU-1")).thenReturn(true);` vào `@BeforeEach`: chạy ngay `shouldBlockFraudWithoutCheckingInventory` để thấy `STRICT_STUBS` lập tức nhắc nhở stub thừa ngay tại đúng dòng thiết lập dư.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        situation: "Một lập trình viên dùng spy trên đối tượng chứa logic thật và vô tình kích hoạt truy vấn ngoài dự tính ngay trong bước thiết lập kiểm thử; bài unit test mất tính độc lập với môi trường."
+        resolve: "Thay thế Mockito.spy(...) bằng mock thuần túy của interface/collaborator hoặc tách hàm cần kiểm tra khỏi phần gọi truy vấn để tiêm phụ thuộc rõ ràng; nếu bắt buộc dùng spy cho lớp kế thừa chưa tách được, luôn dùng cú pháp doReturn(...).when(spy).method(...) hoặc doNothing().when(spy)... thay cho when(spy.method()).thenReturn(...) để không thực thi thân hàm thật ngay lúc stub. Dài hạn nên tái cấu trúc lớp đang test để tách biệt trách nhiệm thay vì dùng partial mocking."
+        knowledge: "Với Mockito.when(spy.method()), Java phải đánh giá biểu thức đối số trước nên sẽ chạy luôn mã thật của spy trong bước thiết lập, dễ kích hoạt I/O hoặc NPE ngoài ý muốn. Nhu cầu phải dùng spy thường là dấu hiệu thiết kế lớp trộn lẫn nhiều trách nhiệm (vi phạm Single Responsibility Principle) cần tách thành cộng tác viên độc lập."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Khi viết `when(spyService.loadConfigFromRemote()).thenReturn("OK")`, Java bắt buộc thực thi `spyService.loadConfigFromRemote()` **trước** khi truyền kết quả vào `Mockito.when(...)`, làm hàm thật chạy luôn vào DB/HTTP ngay trong bước Arrange!
+          - **Phản ví dụ cấu hình sai:**
+            ```text
+            // SAI: chay luon loadConfigFromRemote() that ngay tai buoc stubbing!
+            when(spyService.loadConfigFromRemote()).thenReturn("OK");
+            ```
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cho thấy cả cách khắc phục ngắn hạn với `doReturn().when(spy)` (khi xử lý legacy code chưa tách được) lẫn cách giải quyết triệt để dài hạn bằng tách interface phụ thuộc `ConfigSource` + `@Mock`:
+
+          ```java
+          public class ReportGenerator {
+
+              public interface ConfigSource {
+                  String loadFormat();
+              }
+
+              private final ConfigSource configSource;
+
+              public ReportGenerator(ConfigSource configSource) {
+                  this.configSource = configSource;
+              }
+
+              // Legacy method chi de minh hoa truong hop bat buoc dung spy tam thoi
+              protected String legacyExternalLookup() {
+                  throw new IllegalStateException("Khong duoc goi I/O that trong unit test!");
+              }
+
+              public String buildHeader(String title) {
+                  return "[" + configSource.loadFormat() + "] " + title;
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.Mockito;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.Mockito.doReturn;
+          import static org.mockito.Mockito.when;
+
+          @ExtendWith(MockitoExtension.class)
+          class ReportGeneratorTest {
+
+              @Mock
+              private ReportGenerator.ConfigSource configSource;
+
+              @Test
+              void shouldPreferCollaboratorMockOverSpy() {
+                  when(configSource.loadFormat()).thenReturn("PDF");
+                  ReportGenerator generator = new ReportGenerator(configSource);
+
+                  assertThat(generator.buildHeader("Monthly")).isEqualTo("[PDF] Monthly");
+              }
+
+              @Test
+              void shouldUseDoReturnWhenTemporarySpyIsUnavoidableOnLegacyClass() {
+                  ReportGenerator spyGenerator = Mockito.spy(new ReportGenerator(configSource));
+                  // DUNG doReturn(...).when(spy) thay cho when(spy.legacyExternalLookup()) de khong chay ham that
+                  doReturn("SAFE_STUB").when(spyGenerator).legacyExternalLookup();
+
+                  assertThat(spyGenerator.legacyExternalLookup()).isEqualTo("SAFE_STUB");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=ReportGeneratorTest
+            # hoac: ./gradlew test --tests ReportGeneratorTest
+            ```
+          - **Case biên tự thử:** Đổi `doReturn("SAFE_STUB").when(spyGenerator).legacyExternalLookup();` thành `when(spyGenerator.legacyExternalLookup()).thenReturn("SAFE_STUB");` để chứng kiến `IllegalStateException` nổ ngay tại dòng thiết lập stub.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cô lập fixture và chạy kiểm thử song song"
+    cases:
+      - index: 0
+        situation: "Một bộ unit test đặt trạng thái dùng chung trong biến tĩnh và thay đổi nó trước mỗi phương thức; khi JUnit chạy song song, kết quả phụ thuộc vào test nào thiết lập giá trị cuối cùng."
+        resolve: "Xóa bỏ biến static khả biến dùng để chia sẻ trạng thái kiểm thử; chuyển dữ liệu fixture thành biến cục bộ trong từng @Test hoặc thuộc tính instance khởi tạo mới cho mỗi phương thức theo vòng đời mặc định Lifecycle.PER_METHOD của JUnit Jupiter. Chỉ giữ các hằng số hoàn toàn bất biến (static final immutable) ở mức lớp và bật lại thực thi song song để xác nhận không còn race condition giữa các luồng test."
+        knowledge: "Trong mô hình chạy song song (concurrent test execution), các biến static dùng chung bị nhiều luồng test đọc/ghi đồng thời sẽ gây data race và lỗi không tái lập. Nguyên tắc thiết kế unit test an toàn song song (thread-safe test design) yêu cầu mọi trạng thái khả biến phải thuộc phạm vi riêng của từng ca thực thi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Lớp test khai báo `private static Map<String, Integer> sharedStock = new HashMap<>();` và các test ghi đè cùng map này trong `@BeforeEach` hoặc thân `@Test`. Khi bật JUnit parallel execution, luồng 1 vừa `sharedStock.put("A", 10)` thì luồng 2 gọi `sharedStock.clear()`, gây `NullPointerException` hoặc sai số ngẫu nhiên.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình bật chạy song song trong `junit-platform.properties` kết hợp lớp test loại bỏ hoàn toàn biến `static` khả biến, dùng biến cục bộ/instance riêng theo vòng đời `PER_METHOD`:
+
+          ```properties
+          # src/test/resources/junit-platform.properties
+          junit.jupiter.execution.parallel.enabled=true
+          junit.jupiter.execution.parallel.mode.default=concurrent
+          junit.jupiter.execution.parallel.mode.classes.default=concurrent
+          ```
+
+          ```java
+          import java.util.HashMap;
+          import java.util.Map;
+
+          public class InventoryAllocator {
+              private final Map<String, Integer> stock;
+              public InventoryAllocator(Map<String, Integer> initialStock) {
+                  this.stock = new HashMap<>(initialStock);
+              }
+              public boolean reserve(String sku, int qty) {
+                  int available = stock.getOrDefault(sku, 0);
+                  if (qty <= 0 || available < qty) return false;
+                  stock.put(sku, available - qty);
+                  return true;
+              }
+              public int available(String sku) { return stock.getOrDefault(sku, 0); }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import java.util.Map;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class InventoryAllocatorParallelTest {
+
+              // Chi giu hang so bat bien o muc static final
+              private static final Map<String, Integer> BASELINE_IMMUTABLE = Map.of("SKU-1", 10);
+
+              @Test
+              void shouldReserveStockInIsolatedInstanceOne() {
+                  InventoryAllocator allocator = new InventoryAllocator(BASELINE_IMMUTABLE);
+                  assertThat(allocator.reserve("SKU-1", 4)).isTrue();
+                  assertThat(allocator.available("SKU-1")).isEqualTo(6);
+              }
+
+              @Test
+              void shouldRejectOverAllocationInIsolatedInstanceTwo() {
+                  InventoryAllocator allocator = new InventoryAllocator(BASELINE_IMMUTABLE);
+                  assertThat(allocator.reserve("SKU-1", 11)).isFalse();
+                  assertThat(allocator.available("SKU-1")).isEqualTo(10);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử lặp lại dưới chế độ song song:**
+            ```bash
+            ./mvnw test -Dtest=InventoryAllocatorParallelTest -Djunit.jupiter.execution.parallel.enabled=true
+            ```
+          - **Case biên tự thử:** Đổi `new InventoryAllocator(BASELINE_IMMUTABLE)` thành một biến `private static final InventoryAllocator SHARED = ...` dùng chung giữa 2 test và chạy lặp bằng `@RepeatedTest(50)` với parallel enabled để tái hiện tức thì lỗi data race.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Trong lớp kiểm thử JUnit Jupiter, một bài test sửa trực tiếp fixture chung được khởi tạo một lần; bài chạy sau nhận dữ liệu đã thay đổi và chỉ thất bại khi chạy cả lớp kiểm thử."
+        resolve: "Không dùng chung một thực thể dữ liệu khả biến qua @BeforeAll hoặc @TestInstance(Lifecycle.PER_CLASS) cho các bài test có sửa trạng thái; chuyển sang khởi tạo lại fixture sạch trong @BeforeEach hoặc tạo dữ liệu riêng qua factory/builder trong từng phương thức @Test. Nếu dữ liệu khởi tạo ban đầu bất biến nhưng nặng, chỉ giữ phần mẫu read-only ở mức lớp và tạo bản sao độc lập (defensive copy) cho mỗi bài test trước khi cho phép đột biến."
+        knowledge: "Vòng đời mặc định PER_METHOD của JUnit Jupiter tạo instance lớp test mới cho từng phương thức để ngăn rò rỉ trạng thái giữa các ca. Tuy nhiên, nếu dùng @BeforeAll, biến static hoặc thuộc tính tham chiếu tới đối tượng khả biến chung thì sự cô lập bị phá vỡ, tạo ra test phụ thuộc thứ tự chạy (order-dependent flaky test)."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Lớp test gắn `@TestInstance(Lifecycle.PER_CLASS)` hoặc khởi tạo `static List<Item> sharedCart` trong `@BeforeAll`. Bài test `testRemoveItem()` xóa bớt phần tử trong `sharedCart`, khiến bài test `testCartSize()` chạy ngay sau (hoặc chạy ở thứ tự khác) nhận được danh sách bị hụt phần tử — chạy riêng từng method thì xanh, chạy cả class thì đỏ!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Chuyển về vòng đời mặc định `PER_METHOD` kết hợp `@BeforeEach` khởi tạo mới fixture sạch cho mỗi phương thức `@Test` (và giữ `@MethodOrderer.Random` để kiểm chứng tính độc lập hoàn toàn):
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class ShoppingCart {
+              private final List<String> items = new ArrayList<>();
+              public void add(String sku) { items.add(sku); }
+              public boolean remove(String sku) { return items.remove(sku); }
+              public int size() { return items.size(); }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.BeforeEach;
+          import org.junit.jupiter.api.MethodOrderer;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.TestMethodOrder;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          @TestMethodOrder(MethodOrderer.Random.class)
+          class ShoppingCartIsolationTest {
+
+              private ShoppingCart cart;
+
+              @BeforeEach
+              void setUpFreshCart() {
+                  // Khoi tao fixture sach truoc MOI @Test (tuyet doi khong dung @BeforeAll cho object kha bien)
+                  cart = new ShoppingCart();
+                  cart.add("SKU-A");
+                  cart.add("SKU-B");
+              }
+
+              @Test
+              void shouldRemoveItemWithoutAffectingOtherTests() {
+                  assertThat(cart.remove("SKU-A")).isTrue();
+                  assertThat(cart.size()).isEqualTo(1);
+              }
+
+              @Test
+              void shouldAlwaysStartWithTwoItemsRegardlessOfExecutionOrder() {
+                  assertThat(cart.size()).isEqualTo(2);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=ShoppingCartIsolationTest
+            # hoac: ./gradlew test --tests ShoppingCartIsolationTest
+            ```
+          - **Case biên tự thử:** Tạm đổi `@BeforeEach` thành `@BeforeAll` (cùng `@TestInstance(Lifecycle.PER_CLASS)`) rồi chạy cả class vài lần với `MethodOrderer.Random` để quan sát `shouldAlwaysStartWithTwoItemsRegardlessOfExecutionOrder` fail ngay mỗi khi chạy sau `shouldRemoveItemWithoutAffectingOtherTests`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Kiểm thử bất đồng bộ, retry và hủy tác vụ"
+    cases:
+      - index: 0
+        situation: "Một dịch vụ trả CompletableFuture xử lý đơn, nhưng unit test chỉ kiểm tra đối tượng future được tạo mà không quan sát kết quả khi tác vụ hoàn tất hoặc lỗi bên trong bị chuyển tiếp."
+        resolve: "Trong unit test, chờ kết thúc có giới hạn thời gian bằng future.get(timeout, TimeUnit) hoặc dùng AssertJ assertThat(future).succeedsWithin(Duration) để khẳng định giá trị hoàn tất cuối cùng; đối với kịch bản thất bại, dùng assertThat(future).failsWithin(Duration).withThrowableOfType(ExecutionException.class).withCauseInstanceOf(...) để xác minh ngoại lệ bên trong được chuyển tiếp đúng. Nếu service nhận Executor, tiêm Executor đồng bộ (Runnable::run) hoặc Executor kiểm soát được để tăng tính tất định và tốc độ."
+        knowledge: "CompletableFuture đại diện cho một kết quả tương lai nên chỉ kiểm tra isNotNull() không chứng minh được chuỗi xử lý bất đồng bộ (thenApply, exceptionally, handle) chạy đúng hay nuốt mất ngoại lệ. Unit test bất đồng bộ bắt buộc phải đồng bộ hóa tại điểm khẳng định với timeout an toàn và kiểm tra cả hai nhánh hoàn tất thành công lẫn lan truyền lỗi."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** `assertThat(service.submitAsync("ORD-1")).isNotNull();` luôn xanh ngay cả khi callback bên trong ném `IllegalStateException` hoặc trả nhầm chuỗi rỗng, vì kiểm tra xảy ra trước khi tác vụ hoàn thành.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `AsyncOrderVerifier` tiêm `Executor` tường minh và bộ test AssertJ kiểm chứng đồng bộ có giới hạn thời gian cho cả nhánh thành công (`succeedsWithin`) lẫn nhánh lỗi (`failsWithin` + `withCauseInstanceOf`):
+
+          ```java
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.Executor;
+          import java.util.function.Function;
+
+          public class AsyncOrderVerifier {
+
+              private final Executor executor;
+              private final Function<String, String> remoteLookup;
+
+              public AsyncOrderVerifier(Executor executor, Function<String, String> remoteLookup) {
+                  this.executor = executor;
+                  this.remoteLookup = remoteLookup;
+              }
+
+              public CompletableFuture<String> verifyAsync(String orderId) {
+                  return CompletableFuture.supplyAsync(() -> remoteLookup.apply(orderId), executor)
+                          .thenApply(status -> "VERIFIED:" + status);
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import java.time.Duration;
+          import java.util.concurrent.CompletableFuture;
+          import java.util.concurrent.ExecutionException;
+          import java.util.concurrent.Executor;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class AsyncOrderVerifierTest {
+
+              private static final Executor DIRECT_EXECUTOR = Runnable::run;
+
+              @Test
+              void shouldCompleteWithVerifiedStatusWithinTimeout() {
+                  AsyncOrderVerifier verifier = new AsyncOrderVerifier(DIRECT_EXECUTOR, id -> "PAID");
+
+                  CompletableFuture<String> future = verifier.verifyAsync("ORD-10");
+
+                  assertThat(future)
+                          .succeedsWithin(Duration.ofSeconds(1))
+                          .isEqualTo("VERIFIED:PAID");
+              }
+
+              @Test
+              void shouldPropagateUnderlyingFailureInsideCompletableFuture() {
+                  AsyncOrderVerifier verifier = new AsyncOrderVerifier(DIRECT_EXECUTOR, id -> {
+                      throw new IllegalStateException("Remote gateway unreachable");
+                  });
+
+                  CompletableFuture<String> future = verifier.verifyAsync("ORD-11");
+
+                  assertThat(future)
+                          .failsWithin(Duration.ofSeconds(1))
+                          .withThrowableOfType(ExecutionException.class)
+                          .withCauseInstanceOf(IllegalStateException.class)
+                          .withMessageContaining("Remote gateway unreachable");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=AsyncOrderVerifierTest
+            # hoac: ./gradlew test --tests AsyncOrderVerifierTest
+            ```
+          - **Case biên tự thử:** Thử thay `DIRECT_EXECUTOR` bằng `Executors.newSingleThreadExecutor()` (đóng trong `@AfterEach` bằng `executor.shutdownNow()`) để kiểm chứng `succeedsWithin` và `failsWithin` hoạt động chuẩn xác cả khi chạy trên thread nền thật.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một chức năng thử lại sau lỗi tạm thời sử dụng thời gian chờ thực và nhiều lần gọi mạng giả, khiến bài unit test mất vài phút và đôi lúc quá timeout trên runner CI."
+        resolve: "Tách chiến lược backoff/delay thành interface hoặc tham số cấu hình (ví dụ Sleeper/Delayer hoặc Duration backoff = Duration.ZERO trong unit test) và tiêm stub cổng mạng trả lỗi N lần rồi thành công ở lần N+1 qua Mockito thenThrow(...).thenReturn(...). Với unit test, kiểm tra số lần thử lại và danh sách khoảng trễ được yêu cầu với Sleeper giả lập mà không ngủ thật, giúp bài test hoàn tất trong vài mili-giây và không bao giờ dính timeout CI."
+        knowledge: "Chờ thời gian thực (Thread.sleep/backoff thật) trong unit test làm chậm chu kỳ phản hồi và biến tốc độ CPU runner thành nguồn gây flaky test. Trừu tượng hóa cơ chế chờ (delay strategy / virtual scheduler) cho phép kiểm chứng chính xác logic đếm số lần retry, điều kiện dừng và công thức tính backoff mà không tiêu tốn thời gian thực."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Hàm retry gọi trực tiếp `Thread.sleep(backoffMillis)` với chu kỳ thực (`1s -> 2s -> 4s -> ...`). Mỗi test case fail/retry mất hàng chục giây hoặc nhiều phút, biến unit test chậm chạp và hay quá hạn timeout khi CI tải cao.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Tách `Sleeper` thành `@FunctionalInterface` tiêm qua constructor của `RetryingClient`, dùng Mockito kiểm chứng chuỗi `thenThrow().thenReturn()` và `ArgumentCaptor<Duration>` cho backoff mà **không ngủ thật 1 mili-giây nào**:
+
+          ```java
+          import java.time.Duration;
+          import java.util.function.Supplier;
+
+          public class RetryingClient {
+
+              @FunctionalInterface
+              public interface Sleeper {
+                  void sleep(Duration duration) throws InterruptedException;
+              }
+
+              private final Sleeper sleeper;
+              private final int maxAttempts;
+              private final Duration initialBackoff;
+
+              public RetryingClient(Sleeper sleeper, int maxAttempts, Duration initialBackoff) {
+                  this.sleeper = sleeper;
+                  this.maxAttempts = maxAttempts;
+                  this.initialBackoff = initialBackoff;
+              }
+
+              public <T> T executeWithExponentialBackoff(Supplier<T> action) {
+                  Duration delay = initialBackoff;
+                  RuntimeException lastError = null;
+                  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                      try {
+                          return action.get();
+                      } catch (RuntimeException ex) {
+                          lastError = ex;
+                          if (attempt == maxAttempts) break;
+                          try {
+                              sleeper.sleep(delay);
+                          } catch (InterruptedException ie) {
+                              Thread.currentThread().interrupt();
+                              throw new IllegalStateException("Retry bi ngat", ie);
+                          }
+                          delay = delay.multipliedBy(2);
+                      }
+                  }
+                  throw lastError;
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.ArgumentCaptor;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import java.time.Duration;
+          import java.util.function.Supplier;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.Mockito.times;
+          import static org.mockito.Mockito.verify;
+          import static org.mockito.Mockito.when;
+
+          @ExtendWith(MockitoExtension.class)
+          class RetryingClientTest {
+
+              @Mock private RetryingClient.Sleeper sleeper;
+              @Mock private Supplier<String> remoteCall;
+
+              @Test
+              void shouldRetryWithExponentialBackoffWithoutRealWallClockSleep() throws Exception {
+                  RetryingClient client = new RetryingClient(sleeper, 3, Duration.ofSeconds(5));
+                  when(remoteCall.get())
+                          .thenThrow(new IllegalStateException("Timeout 1"))
+                          .thenThrow(new IllegalStateException("Timeout 2"))
+                          .thenReturn("OK-ON-3RD");
+
+                  String response = client.executeWithExponentialBackoff(remoteCall);
+
+                  assertThat(response).isEqualTo("OK-ON-3RD");
+                  verify(remoteCall, times(3)).get();
+
+                  ArgumentCaptor<Duration> delays = ArgumentCaptor.forClass(Duration.class);
+                  verify(sleeper, times(2)).sleep(delays.capture());
+                  // Kiem chung chinh xac lich cho 5s -> 10s ma test chi chay < 10ms!
+                  assertThat(delays.getAllValues())
+                          .containsExactly(Duration.ofSeconds(5), Duration.ofSeconds(10));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=RetryingClientTest
+            # hoac: ./gradlew test --tests RetryingClientTest
+            ```
+          - **Case biên tự thử:** Thêm ca toàn bộ `3` lần đều ném lỗi: kiểm chứng `sleeper.sleep(...)` chỉ được gọi `2` lần (không ngủ thừa sau lần thất bại cuối cùng) và ngoại lệ gốc được ném ra đúng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bộ xử lý sự kiện bất đồng bộ có cơ chế hủy tác vụ, nhưng bài test kết thúc ngay sau khi phát tín hiệu hủy nên không phát hiện callback vẫn chạy và sửa trạng thái sau đó."
+        resolve: "Dùng công cụ đồng bộ như CountDownLatch hoặc CompletableFuture rào chắn để kiểm soát chính xác điểm thực thi: chờ tác vụ đi vào pha đang xử lý, gửi tín hiệu cancel/interrupt, đợi worker thread kết thúc hẳn (join/await với timeout), rồi mới assert rằng trạng thái đích không bị thay đổi và callback hậu hủy không được gọi (verify(..., never())). Có thể giữ thêm một khoảng xác minh hoặc chạy lặp với CountDownLatch để bảo đảm không có callback muộn nào lọt qua sau khi hủy."
+        knowledge: "Hủy tác vụ bất đồng bộ là thao tác phối hợp (cooperative cancellation) có cửa sổ race condition giữa tín hiệu hủy và callback đang chạy dở. Nếu test thoát ngay sau lệnh cancel(), hàm JUnit kết thúc trước khi luồng nền kịp chạy tới đoạn lỗi, tạo ra false pass; phải đồng bộ hóa cho tới khi luồng nền dừng hoàn toàn rồi mới kiểm tra bất biến trạng thái."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Bài test gọi `handle.cancel()` rồi chạy ngay `assertThat(state).isEqualTo("IDLE");` và kết thúc hàm test! Sau khi hàm test đã báo PASS và thoát, thread nền mới chạy tới callback `onComplete.accept(...)` và ghi đè trạng thái thành `"COMMITTED"`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cơ chế hủy phối hợp (`AtomicBoolean cancelled` + `Thread.isInterrupted()`) và bộ test dùng `CountDownLatch` đồng bộ chặt ba điểm: **đã vào pha xử lý → phát tín hiệu hủy → đợi worker kết thúc hẳn (`await`) → assert callback không chạy**:
+
+          ```java
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Future;
+          import java.util.concurrent.atomic.AtomicBoolean;
+
+          public class CancellableEventJob {
+
+              public interface CompletionCallback {
+                  void onCompleted(String eventId);
+              }
+
+              private final ExecutorService executor;
+
+              public CancellableEventJob(ExecutorService executor) {
+                  this.executor = executor;
+              }
+
+              public TaskHandle submit(String eventId, Runnable processingStep, CompletionCallback callback) {
+                  AtomicBoolean cancelled = new AtomicBoolean(false);
+                  Future<?> future = executor.submit(() -> {
+                      processingStep.run();
+                      if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+                          return; // Huy phoi hop: khong goi callback khi da bi huy
+                      }
+                      callback.onCompleted(eventId);
+                  });
+                  return new TaskHandle(cancelled, future);
+              }
+
+              public static final class TaskHandle {
+                  private final AtomicBoolean cancelled;
+                  private final Future<?> future;
+                  TaskHandle(AtomicBoolean cancelled, Future<?> future) {
+                      this.cancelled = cancelled;
+                      this.future = future;
+                  }
+                  public void cancel() {
+                      cancelled.set(true);
+                      future.cancel(true);
+                  }
+                  public Future<?> future() { return future; }
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.AfterEach;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.extension.ExtendWith;
+          import org.mockito.Mock;
+          import org.mockito.junit.jupiter.MockitoExtension;
+
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.TimeUnit;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+          import static org.mockito.ArgumentMatchers.anyString;
+          import static org.mockito.Mockito.never;
+          import static org.mockito.Mockito.verify;
+
+          @ExtendWith(MockitoExtension.class)
+          class CancellableEventJobTest {
+
+              private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+              @Mock
+              private CancellableEventJob.CompletionCallback callback;
+
+              @AfterEach
+              void tearDown() {
+                  executor.shutdownNow();
+              }
+
+              @Test
+              void shouldWaitUntilWorkerExitsAfterCancelAndVerifyCallbackNeverRuns() throws Exception {
+                  CancellableEventJob job = new CancellableEventJob(executor);
+                  CountDownLatch enteredStep = new CountDownLatch(1);
+                  CountDownLatch allowStepToFinish = new CountDownLatch(1);
+                  CountDownLatch workerFinished = new CountDownLatch(1);
+
+                  var handle = job.submit("EVT-7", () -> {
+                      enteredStep.countDown();
+                      try {
+                          allowStepToFinish.await(2, TimeUnit.SECONDS);
+                      } catch (InterruptedException ignored) {
+                          Thread.currentThread().interrupt();
+                      } finally {
+                          workerFinished.countDown();
+                      }
+                  }, callback);
+
+                  // 1. Doi tac vu thuc su di vao pha xu ly
+                  assertThat(enteredStep.await(2, TimeUnit.SECONDS)).isTrue();
+                  // 2. Phat tin hieu huy va mo rao cho worker di tiep toi doan kiem tra huy
+                  handle.cancel();
+                  allowStepToFinish.countDown();
+                  // 3. Doi worker thread ket thuc hoan toan (khong thoat som!)
+                  assertThat(workerFinished.await(2, TimeUnit.SECONDS)).isTrue();
+                  executor.shutdown();
+                  assertThat(executor.awaitTermination(2, TimeUnit.SECONDS)).isTrue();
+
+                  verify(callback, never()).onCompleted(anyString());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=CancellableEventJobTest
+            # hoac: ./gradlew test --tests CancellableEventJobTest
+            ```
+          - **Case biên tự thử:** Tạm xóa dòng `if (cancelled.get() || Thread.currentThread().isInterrupted()) return;` khỏi `CancellableEventJob`: xác nhận test bắt ngay callback bị gọi sau khi đã hủy vì đã đồng bộ chờ worker hoàn tất qua `executor.awaitTermination(...)`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Mutation score, ranh giới hành vi và ưu tiên theo rủi ro"
+    cases:
+      - index: 0
+        situation: "Một thuật toán phân phối lượt dùng chạy đúng với tập dữ liệu nhỏ nhưng sai khi cùng mã xuất hiện nhiều lần; nhóm cần xác định tính chất bất biến có thể kiểm tra qua nhiều đầu vào thay vì dựa vào một kết quả mẫu."
+        resolve: "Bổ sung kiểm thử dựa trên tính chất (property-based testing với jqwik hoặc @ParameterizedTest sinh nhiều mẫu có phần tử trùng lặp, tập rỗng, một phần tử) để khẳng định các bất biến toán học của thuật toán: tổng số lượt phân phối luôn bằng đúng tổng ngân sách đầu vào, không có phần tử nào nhận giá trị âm, mỗi mã xuất hiện đúng theo trọng số/tần suất cộng dồn bất kể thứ tự hay trùng lặp, và kết quả ổn định khi hoán vị đầu vào."
+        knowledge: "Example-based testing chỉ chứng minh đúng trên vài đầu vào tác giả nghĩ ra, dễ sót các cấu trúc dữ liệu đặc biệt như khóa trùng lặp. Property-based testing kiểm chứng các bất biến (invariants) luôn đúng trên mọi đầu vào hợp lệ được sinh tự động, đặc biệt hiệu quả cho các thuật toán phân bổ, sắp xếp và biến đổi tập hợp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Thuật toán phân bổ lượt dùng gộp danh sách yêu cầu bằng `Collectors.toMap(Request::code, ..., (a, b) -> a)` (giữ phần tử đầu, bỏ phần tử trùng!) hoặc `map.put(code, quota)` làm mất lượt của các yêu cầu trùng mã. Các test ví dụ nhỏ `["A", "B"]` không có mã trùng nên không bao giờ phát hiện lỗi.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Lớp `QuotaAllocator` (cộng dồn đúng trọng số khi cùng mã xuất hiện nhiều lần) và bộ kiểm thử theo tính chất (**Property-Based Testing** bằng `jqwik`) kiểm tra các bất biến trên hàng trăm tập đầu vào ngẫu nhiên có trùng lặp:
+
+          ```java
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Map;
+
+          public class QuotaAllocator {
+
+              public record QuotaRequest(String code, int weight) {}
+
+              public Map<String, Integer> allocate(int totalBudget, List<QuotaRequest> requests) {
+                  if (totalBudget < 0) throw new IllegalArgumentException("Budget khong duoc am");
+                  Map<String, Integer> aggregatedWeights = new LinkedHashMap<>();
+                  int sumWeights = 0;
+                  for (QuotaRequest r : requests) {
+                      if (r.weight() <= 0) continue;
+                      aggregatedWeights.merge(r.code(), r.weight(), Integer::sum); // Cong don ma trung!
+                      sumWeights += r.weight();
+                  }
+                  Map<String, Integer> allocation = new LinkedHashMap<>();
+                  if (sumWeights == 0 || totalBudget == 0) {
+                      aggregatedWeights.keySet().forEach(k -> allocation.put(k, 0));
+                      return allocation;
+                  }
+                  int distributed = 0;
+                  String lastKey = null;
+                  for (var entry : aggregatedWeights.entrySet()) {
+                      int share = (int) (((long) totalBudget * entry.getValue()) / sumWeights);
+                      allocation.put(entry.getKey(), share);
+                      distributed += share;
+                      lastKey = entry.getKey();
+                  }
+                  // Bu phan du chia nguyen cho phan tu cuoi de bao toan tong ngan sach
+                  if (lastKey != null && distributed < totalBudget) {
+                      allocation.put(lastKey, allocation.get(lastKey) + (totalBudget - distributed));
+                  }
+                  return allocation;
+              }
+          }
+          ```
+
+          ```java
+          import net.jqwik.api.Arbitraries;
+          import net.jqwik.api.Arbitrary;
+          import net.jqwik.api.ForAll;
+          import net.jqwik.api.Property;
+          import net.jqwik.api.Provide;
+          import net.jqwik.api.constraints.IntRange;
+
+          import java.util.List;
+          import java.util.Map;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class QuotaAllocatorPropertyTest {
+
+              private final QuotaAllocator allocator = new QuotaAllocator();
+
+              @Provide
+              Arbitrary<List<QuotaAllocator.QuotaRequest>> requestsWithDuplicates() {
+                  Arbitrary<String> codes = Arbitraries.of("A", "B", "C"); // Co tinh hep de sinh trung lap nhieu
+                  Arbitrary<Integer> weights = Arbitraries.integers().between(1, 50);
+                  return codes.flatMap(c -> weights.map(w -> new QuotaAllocator.QuotaRequest(c, w)))
+                          .list().ofMinSize(1).ofMaxSize(20);
+              }
+
+              @Property(tries = 300)
+              void totalAllocatedMustEqualBudgetAndHaveNoNegativeShares(
+                      @ForAll @IntRange(min = 0, max = 10_000) int budget,
+                      @ForAll("requestsWithDuplicates") List<QuotaAllocator.QuotaRequest> requests) {
+                  Map<String, Integer> result = allocator.allocate(budget, requests);
+
+                  int totalDistributed = result.values().stream().mapToInt(Integer::intValue).sum();
+                  assertThat(totalDistributed).isEqualTo(budget);
+                  assertThat(result.values()).allSatisfy(share -> assertThat(share).isGreaterThanOrEqualTo(0));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy property-based tests (jqwik trên JUnit Platform):**
+            ```bash
+            ./mvnw test -Dtest=QuotaAllocatorPropertyTest
+            # hoac: ./gradlew test --tests QuotaAllocatorPropertyTest
+            ```
+          - **Case biên tự thử:** Đổi `aggregatedWeights.merge(..., Integer::sum)` thành `putIfAbsent` và chạy lại `QuotaAllocatorPropertyTest` để kiểm chứng tính chất hoán vị: hoán vị cùng một `requests` với mã trùng sẽ phá vỡ tính bất biến kết quả ngay lập tức!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Dashboard báo line coverage gần 100% cho lớp tính thuế nhưng mutation testing cho thấy nhiều thay đổi phép so sánh và toán tử vẫn không làm bài nào thất bại; nhóm cần đánh giá hiệu lực bộ assertion."
+        resolve: "Xem xét báo cáo chi tiết các mutant còn sống (survived mutants từ PIT/Pitest) để xác định chính xác dòng phép tính và biểu thức so sánh đang thiếu khẳng định; bổ sung ca biên sát ngưỡng (như 0, ngưỡng bậc thuế, ngưỡng trừ 1) và tăng cường assertion kiểm tra đầy đủ từng thành phần kết quả thuế thay vì chỉ assert khác null hay gần đúng. Đặt ngưỡng mutation score tối thiểu cho các module tính toán nghiệp vụ cốt lõi thay vì chỉ nhìn line coverage."
+        knowledge: "Line coverage và branch coverage chỉ đo xem dòng lệnh có được chạy qua hay không, hoàn toàn không đo được liệu bài test có kiểm tra kết quả đúng hay không (assertion-free test vẫn đạt 100% line coverage). Mutation score đo trực tiếp năng lực phát hiện lỗi thực sự của bộ assertion bằng cách tiêm lỗi nhỏ (mutants) vào mã nguồn."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Bộ test cũ chỉ viết `assertThat(taxCalc.compute(150_000)).isPositive();`. Toàn bộ dòng code đều được chạy qua (**100% line coverage**), nhưng khi PITest đổi toán tử `>=` thành `>` hoặc đổi `* 0.10` thành `/ 0.10` hay `+ 0.10`, kết quả vẫn là số dương nên test **không phát hiện bất kỳ mutant nào** (mutation score cực thấp)!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình Pitest đặt cổng `mutationThreshold = 85`, lớp `ProgressiveTaxCalculator` và bộ test JUnit 5 với assertion chính xác giá trị tại từng điểm biên để tiêu diệt toàn bộ survived mutants:
+
+          ```xml
+          <!-- pom.xml: cau hinh PIT Mutation Testing voi cong nguong toi thieu 85% -->
+          <plugin>
+            <groupId>org.pitest</groupId>
+            <artifactId>pitest-maven</artifactId>
+            <version>1.17.1</version>
+            <dependencies>
+              <dependency>
+                <groupId>org.pitest</groupId>
+                <artifactId>pitest-junit5-plugin</artifactId>
+                <version>1.2.1</version>
+              </dependency>
+            </dependencies>
+            <configuration>
+              <targetClasses><param>com.example.tax.*</param></targetClasses>
+              <mutationThreshold>85</mutationThreshold>
+            </configuration>
+          </plugin>
+          ```
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class ProgressiveTaxCalculator {
+
+              private static final BigDecimal BRACKET_THRESHOLD = new BigDecimal("10000");
+
+              public BigDecimal computeTax(BigDecimal taxableIncome) {
+                  if (taxableIncome.compareTo(BigDecimal.ZERO) <= 0) {
+                      return BigDecimal.ZERO;
+                  }
+                  if (taxableIncome.compareTo(BRACKET_THRESHOLD) <= 0) {
+                      return taxableIncome.multiply(new BigDecimal("0.05")).setScale(2, RoundingMode.HALF_UP);
+                  }
+                  BigDecimal baseTax = BRACKET_THRESHOLD.multiply(new BigDecimal("0.05"));
+                  BigDecimal excess = taxableIncome.subtract(BRACKET_THRESHOLD);
+                  return baseTax.add(excess.multiply(new BigDecimal("0.10"))).setScale(2, RoundingMode.HALF_UP);
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class ProgressiveTaxCalculatorTest {
+
+              private final ProgressiveTaxCalculator calc = new ProgressiveTaxCalculator();
+
+              @ParameterizedTest(name = "income={0} -> tax={1}")
+              @CsvSource({
+                  "-1,       0.00",
+                  "0,        0.00",
+                  "1,        0.05",
+                  "10000,    500.00",  // Dung bien: phan biet <= 10000 vs < 10000
+                  "10001,    500.10",  // Tren bien 1 don vi: phan biet 0.05 vs 0.10 va phep tru excess
+                  "20000,    1500.00"
+              })
+              void shouldComputeExactTaxToKillArithmeticAndBoundaryMutants(String income, String expectedTax) {
+                  assertThat(calc.computeTax(new BigDecimal(income)))
+                          .isEqualByComparingTo(new BigDecimal(expectedTax));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm tra mutation score:**
+            ```bash
+            ./mvnw test-compile org.pitest:pitest-maven:mutationCoverage
+            # Xem bao cao tai target/pit-reports/index.html -> kiem tra 0 survived mutants tren ProgressiveTaxCalculator
+            ```
+          - **Case biên tự thử:** Tạm đổi `excess = taxableIncome.subtract(BRACKET_THRESHOLD)` thành `add(...)` hoặc đổi `<=` thành `<`: chạy lại test để thấy `10000 -> 500.00` và `10001 -> 500.10` tiêu diệt ngay mutant tương ứng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một đợt refactor chuyển hàm tính giá sang cấu trúc nhỏ hơn; nhiều unit test kiểm tra phương thức riêng qua phản chiếu bị hỏng dù kết quả công khai của lớp không đổi, khiến nhóm cần xem lại ranh giới kiểm thử hành vi."
+        resolve: "Loại bỏ các unit test gọi trực tiếp private method thông qua Java reflection hay hạ cấp tầm nhìn package-private chỉ để test, và viết kiểm thử thông qua hợp đồng công khai (public API) của lớp với đủ tập đầu vào phủ hết các nhánh logic. Nếu một hàm private có độ phức tạp thuật toán quá lớn cần kiểm thử độc lập, hãy tách nó thành một lớp/component cộng tác riêng có giao diện công khai rõ ràng thay vì giữ làm private."
+        knowledge: "Đơn vị kiểm thử (unit) không đồng nghĩa máy móc với một phương thức riêng lẻ mà là một đơn vị hành vi có hợp đồng công khai ổn định. Kiểm thử phương thức private qua reflection gắn chặt bộ test với cấu trúc cài đặt nội bộ, khiến mọi đợt refactor hợp lệ đều làm vỡ test và làm mất giá trị hỗ trợ tái cấu trúc của unit test."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Test dùng reflection `Method m = PriceEngine.class.getDeclaredMethod("applyTierStep", ...); m.setAccessible(true);` (hoặc phá vỡ đóng gói bằng `@VisibleForTesting` tràn lan). Khi refactor tách `applyTierStep` thành hai helper khác hoặc gộp lại mà kết quả công khai `calculateFinalPrice(...)` vẫn đúng 100%, bộ test vẫn sập với `NoSuchMethodException`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Thay vì test `private` method bằng reflection, kiểm thử qua hành vi công khai ổn định — và nếu logic phụ trợ (như `TierDiscountRule`) đủ phức tạp để cần test riêng, tách thành collaborator class có public API rõ ràng:
+
+          ```java
+          import java.math.BigDecimal;
+
+          public class PriceEngine {
+
+              private final TierDiscountRule tierDiscountRule;
+
+              public PriceEngine(TierDiscountRule tierDiscountRule) {
+                  this.tierDiscountRule = tierDiscountRule;
+              }
+
+              public BigDecimal calculateFinalPrice(BigDecimal basePrice, int quantity) {
+                  BigDecimal rate = tierDiscountRule.rateForQuantity(quantity);
+                  return basePrice.multiply(BigDecimal.valueOf(quantity))
+                          .multiply(BigDecimal.ONE.subtract(rate));
+              }
+
+              // Chi tiet cai dat noi bo (private) co the refactor tu do ma khong lam vo test
+              public static class TierDiscountRule {
+                  public BigDecimal rateForQuantity(int quantity) {
+                      if (quantity >= 20) return new BigDecimal("0.15");
+                      if (quantity >= 10) return new BigDecimal("0.10");
+                      return BigDecimal.ZERO;
+                  }
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class PriceEngineTest {
+
+              private final PriceEngine engine = new PriceEngine(new PriceEngine.TierDiscountRule());
+
+              @ParameterizedTest(name = "base={0}, qty={1} -> finalPrice={2}")
+              @CsvSource({
+                  "100.00, 9,  900.00",
+                  "100.00, 10, 900.00",  // 10 * 100 * (1 - 0.10) = 900.00
+                  "100.00, 20, 1700.00"  // 20 * 100 * (1 - 0.15) = 1700.00
+              })
+              void shouldVerifyPublicBehaviorSoInternalRefactoringStaysSafe(
+                      String base, int qty, String expected) {
+                  assertThat(engine.calculateFinalPrice(new BigDecimal(base), qty))
+                          .isEqualByComparingTo(new BigDecimal(expected));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=PriceEngineTest
+            # hoac: ./gradlew test --tests PriceEngineTest
+            ```
+          - **Case biên tự thử:** Đổi tên hoặc tái cấu trúc hoàn toàn các helper nội bộ trong `PriceEngine` / `TierDiscountRule` nhưng giữ nguyên hành vi công khai: chạy `PriceEngineTest` để thấy 100% test vẫn xanh, chứng minh bộ test thực sự hỗ trợ refactor nhanh chóng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Bộ unit test cho mã chuyển trạng thái đơn có một ca phụ thuộc thứ tự duyệt của HashMap; khi thay phiên bản JDK, kết quả kiểm tra bằng chuỗi cố định thất bại trên CI nhưng không phản ánh lỗi nghiệp vụ."
+        resolve: "Sửa assertion trong unit test để kiểm tra theo cấu trúc không phụ thuộc thứ tự (ví dụ parse chuỗi/JSON thành Map hoặc tách thành các dòng và dùng AssertJ containsExactlyInAnyOrder), hoặc nếu hợp đồng API quy định chuỗi đầu ra phải tất định (deterministic serialization) thì cập nhật mã sản phẩm dùng LinkedHashMap/TreeMap hoặc sắp xếp khóa trước khi xuất. Tuyệt đối không gắn kỳ vọng test vào thứ tự băm nội bộ của HashMap."
+        knowledge: "HashMap không cam kết thứ tự phần tử giữa các lần chạy hay giữa các phiên bản JDK do thuật toán băm và cấu trúc bucket nội bộ thay đổi. Unit test bám vào thứ tự ngẫu nhiên của cấu trúc dữ liệu không bảo toàn thứ tự sẽ gây flaky test theo môi trường JVM; cần làm rõ hợp đồng hoặc sắp xếp chuẩn hóa hoặc assert bất biến thứ tự."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Hàm tổng hợp đếm số đơn theo trạng thái trả về chuỗi ghép từ `HashMap.entrySet()` (`"PAID=3,PENDING=1"` hoặc `"PENDING=1,PAID=3"` tùy hàm băm/bucket của phiên bản JDK). Unit test so sánh cứng `assertThat(summary).isEqualTo("PAID=3,PENDING=1")` sẽ gãy ngẫu nhiên khi nâng cấp JDK hoặc đổi kích thước bảng băm!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Đưa ra hai phương án chuẩn hóa rõ ràng theo hợp đồng:
+          1. Nếu API quy định xuất chuỗi tất định → dùng `TreeMap` (sắp xếp khóa tất định) trong code sản phẩm.
+          2. Nếu hàm chỉ trả chuỗi bất kỳ thứ tự → tách các token trong test và kiểm tra bằng AssertJ `containsExactlyInAnyOrder(...)`:
+
+          ```java
+          import java.util.List;
+          import java.util.Map;
+          import java.util.TreeMap;
+          import java.util.stream.Collectors;
+
+          public class OrderSummaryFormatter {
+
+              public String formatDeterministicCounts(List<String> statuses) {
+                  // Dung TreeMap neu hop dong API yeu cau chuoi dau ra tat dinh theo thu tu chu cai
+                  Map<String, Long> counts = statuses.stream()
+                          .collect(Collectors.groupingBy(s -> s, TreeMap::new, Collectors.counting()));
+                  return counts.entrySet().stream()
+                          .map(e -> e.getKey() + "=" + e.getValue())
+                          .collect(Collectors.joining(","));
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.api.Test;
+
+          import java.util.List;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class OrderSummaryFormatterTest {
+
+              private final OrderSummaryFormatter formatter = new OrderSummaryFormatter();
+
+              @Test
+              void shouldVerifyDeterministicOutputAndOrderIndependentTokens() {
+                  String summary = formatter.formatDeterministicCounts(
+                          List.of("PENDING", "PAID", "PAID", "CANCELLED"));
+
+                  // 1. Khi hop dong yeu cau deterministic (TreeMap):
+                  assertThat(summary).isEqualTo("CANCELLED=1,PAID=2,PENDING=1");
+
+                  // 2. Khi hop dong khong cam ket thu tu: assert theo tap token doc lap thu tu HashMap
+                  assertThat(summary.split(","))
+                          .containsExactlyInAnyOrder("PAID=2", "PENDING=1", "CANCELLED=1");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh chạy kiểm thử:**
+            ```bash
+            ./mvnw test -Dtest=OrderSummaryFormatterTest
+            # hoac: ./gradlew test --tests OrderSummaryFormatterTest
+            ```
+          - **Case biên tự thử:** Thử đổi `TreeMap::new` thành `HashMap::new` trong `OrderSummaryFormatter`: quan sát assertion #1 (nếu có hợp đồng thứ tự) phát hiện ngay sự bất định, còn assertion #2 (`containsExactlyInAnyOrder`) vẫn ổn định bất chấp bucket HashMap.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm thêm nhiều unit test cho các getter, setter và constructor đơn giản để nâng coverage, trong khi logic hoàn tiền nhiều nhánh không có kiểm thử; trưởng nhóm cần đánh giá độ ưu tiên của ca test theo rủi ro và giá trị phát hiện lỗi."
+        resolve: "Dừng viết unit test thủ công cho getter/setter/constructor thuần gán trường vì chúng không chứa logic rẽ nhánh và làm tăng chi phí bảo trì vô ích; dồn toàn bộ ngân sách viết test vào các module rủi ro cao và phức tạp nhánh cao như logic hoàn tiền (phân bổ điều kiện hoàn toàn phần, một phần, quá hạn, phí khấu trừ, ngoại lệ). Điều chỉnh thước đo chất lượng từ % line coverage tổng thể sang mức phủ nhánh và mutation score ở các gói nghiệp vụ trọng yếu."
+        knowledge: "Áp dụng chỉ tiêu coverage đồng loạt một cách máy móc dẫn đến hiện tượng tối ưu sai mục tiêu (Goodhart's Law): test tràn lan mã boilerplate dễ phủ nhưng bỏ trống vùng rủi ro tài chính phức tạp. Ưu tiên kiểm thử theo rủi ro (Risk-Based Testing) tập trung nỗ lực vào nơi có xác suất sai sót và tác động nghiệp vụ lớn nhất."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân:** Nhóm đặt KPI cứng `80% line coverage` cho mọi file, nên lập trình viên viết hàng trăm dòng test cho DTO/POJO (`new OrderDto(...)`, `getId()`, `setId(...)`) để kéo nhanh coverage lên `82%`, trong khi lớp `RefundPolicyEngine` (nhiều nhánh hoàn tiền 100%, khấu trừ 20% phí xử lý, từ chối khi quá 30 ngày) có **0% coverage**!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+          Cấu hình JaCoCo loại trừ DTO/model thuần boilerplate khỏi KPI và tập trung kiểm thử theo rủi ro (Risk-Based Testing) toàn bộ nhánh phức tạp của `RefundPolicyEngine`:
+
+          ```xml
+          <!-- pom.xml: JaCoCo loai tru DTO boilerplate va bat branch coverage + Pitest tren domain logic -->
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.12</version>
+            <configuration>
+              <excludes>
+                <exclude>**/dto/**</exclude>
+                <exclude>**/model/**</exclude>
+              </excludes>
+            </configuration>
+            <executions>
+              <execution>
+                <id>check-domain-branch-coverage</id>
+                <phase>verify</phase>
+                <goals><goal>check</goal></goals>
+                <configuration>
+                  <rules>
+                    <rule>
+                      <element>PACKAGE</element>
+                      <includes><include>com.example.refund.domain</include></includes>
+                      <limits>
+                        <limit>
+                          <counter>BRANCH</counter>
+                          <value>COVEREDRATIO</value>
+                          <minimum>0.90</minimum>
+                        </limit>
+                      </limits>
+                    </rule>
+                  </rules>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          ```
+
+          ```java
+          import java.math.BigDecimal;
+          import java.math.RoundingMode;
+
+          public class RefundPolicyEngine {
+
+              public BigDecimal computeRefund(BigDecimal paidAmount, int daysSincePurchase, boolean defectiveItem) {
+                  if (paidAmount == null || paidAmount.compareTo(BigDecimal.ZERO) <= 0 || daysSincePurchase < 0) {
+                      throw new IllegalArgumentException("Du lieu hoan tien khong hop le");
+                  }
+                  if (defectiveItem) {
+                      return paidAmount.setScale(2, RoundingMode.HALF_UP); // Hang loi: hoan 100% bat ke so ngay
+                  }
+                  if (daysSincePurchase > 30) {
+                      return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP); // Qua 30 ngay: khong hoan
+                  }
+                  if (daysSincePurchase <= 7) {
+                      return paidAmount.setScale(2, RoundingMode.HALF_UP); // Trong 7 ngay: hoan 100%
+                  }
+                  // Tu ngay 8..30: khau tru 20% phi xu ly
+                  return paidAmount.multiply(new BigDecimal("0.80")).setScale(2, RoundingMode.HALF_UP);
+              }
+          }
+          ```
+
+          ```java
+          import org.junit.jupiter.params.ParameterizedTest;
+          import org.junit.jupiter.params.provider.CsvSource;
+
+          import java.math.BigDecimal;
+
+          import static org.assertj.core.api.Assertions.assertThat;
+
+          class RefundPolicyEngineTest {
+
+              private final RefundPolicyEngine engine = new RefundPolicyEngine();
+
+              @ParameterizedTest(name = "paid={0}, days={1}, defective={2} -> refund={3}")
+              @CsvSource({
+                  "100.00, 0,  false, 100.00",  // Trong 7 ngay -> 100%
+                  "100.00, 7,  false, 100.00",  // Dung bien 7 ngay -> 100%
+                  "100.00, 8,  false, 80.00",   // Ngay 8..30 -> 80% (tru 20% phi)
+                  "100.00, 30, false, 80.00",   // Dung bien 30 ngay -> 80%
+                  "100.00, 31, false, 0.00",    // Qua 30 ngay -> 0%
+                  "100.00, 45, true,  100.00"   // Hang loi qua 30 ngay -> van hoan 100%
+              })
+              void shouldCoverHighRiskRefundBranchesAtBoundaries(
+                      String paid, int days, boolean defective, String expectedRefund) {
+                  assertThat(engine.computeRefund(new BigDecimal(paid), days, defective))
+                          .isEqualByComparingTo(new BigDecimal(expectedRefund));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng phủ nhánh trên gói nghiệp vụ rủi ro cao:**
+            ```bash
+            ./mvnw clean verify -Dtest=RefundPolicyEngineTest
+            # Kiem tra bao cao JaCoCo branch coverage dat >= 90% tren RefundPolicyEngine
+            ```
+          - **Case biên tự thử:** Bổ sung thêm ca kiểm thử đầu vào không hợp lệ (`paidAmount = 0`, `paidAmount = -10`, `daysSincePurchase = -1`) bằng `assertThatIllegalArgumentException()` để hoàn tất 100% branch coverage và mutation coverage cho toàn bộ hàm hoàn tiền.
+        readmeRelated:
+          anchorList: []

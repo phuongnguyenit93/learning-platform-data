@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Catalog, Service Plan và Giao thức nền tảng OSB API"
+    questions:
+      - index: 0
+        question: "Platform gọi endpoint nào của Open Service Broker API để đọc danh mục dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`GET /v2/service_bindings` liệt kê service và plan"
+            explanation: "Sai vì đường dẫn `service_bindings` không dùng để đọc catalog; trong OSB API, thao tác binding nằm dưới `/v2/service_instances/{instance_id}/service_bindings/{binding_id}`."
+          - id: B
+            answer: "`POST /v2/catalog` lấy danh mục service và plan hiện tại"
+            explanation: "Sai vì đọc catalog là thao tác truy vấn chỉ đọc sử dụng phương thức HTTP `GET`, không dùng `POST`."
+          - id: C
+            answer: "`GET /v2/catalog` trả danh mục services và plans"
+            explanation: "Đúng vì theo chuẩn Open Service Broker API, platform gửi `GET /v2/catalog` để lấy toàn bộ danh sách services và plans mà broker cung cấp."
+          - id: D
+            answer: "`GET /v2/service_instances` trả về các service và plan"
+            explanation: "Sai vì `/v2/service_instances/{instance_id}` là tài nguyên đại diện cho từng service instance cụ thể, không phải endpoint liệt kê catalog."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong catalog của OSB API, quan hệ giữa service và plan được hiểu thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Một service biểu diễn loại dịch vụ, plan là gói cung cấp"
+            explanation: "Đúng vì trong OSB catalog, một service offering mô tả loại dịch vụ (như PostgreSQL hoặc Redis) và chứa một hoặc nhiều service plan đại diện cho gói cấu hình/chi phí khác nhau."
+          - id: B
+            answer: "Một plan là instance, service là mỗi lần thao tác update"
+            explanation: "Sai vì service và plan là mô tả danh mục tĩnh trong catalog, còn instance là tài nguyên được cấp phát thực tế và update là thao tác vòng đời."
+          - id: C
+            answer: "Một plan biểu diễn loại dịch vụ, service là mỗi bản binding"
+            explanation: "Sai vì định nghĩa bị đảo ngược và nhầm lẫn giữa mô tả dịch vụ trong catalog với tài nguyên binding của ứng dụng."
+          - id: D
+            answer: "Một service là binding, plan là từng resource đã cấp"
+            explanation: "Sai vì binding và resource instance là thực thể vận hành theo từng yêu cầu, còn service và plan là cấu trúc phân cấp trong catalog."
+        correctAnswerId: A
+      - index: 2
+        question: "Vì sao `service_id` và `plan_id` trong catalog cần ổn định qua các lần phát hành?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để nền tảng tự chuyển các instance sang plan mới"
+            explanation: "Sai vì nền tảng không tự động di chuyển instance sang plan mới chỉ nhờ giữ nguyên ID; việc đổi plan phải qua thao tác update tường minh."
+          - id: B
+            answer: "Để broker bỏ qua kiểm tra quyền khi nhận request cũ"
+            explanation: "Sai vì tính ổn định của `service_id` và `plan_id` dùng để tham chiếu tài nguyên nhất quán, không liên quan đến việc bỏ qua xác thực hay phân quyền."
+          - id: C
+            answer: "Để broker xóa hết binding mỗi khi catalog được nạp"
+            explanation: "Sai vì thay đổi ID mới làm đứt liên kết tham chiếu của platform với instance/binding cũ, còn giữ ID ổn định là để bảo toàn các instance và binding đang chạy."
+          - id: D
+            answer: "Để platform luôn nhận diện được các instance cũ"
+            explanation: "Đúng vì platform lưu `service_id` và `plan_id` gắn với mỗi instance đã cấp phát; giữ hai ID này ổn định giúp các thao tác update, bind, deprovision về sau vẫn khớp đúng catalog."
+        correctAnswerId: D
+      - index: 3
+        question: "Một service đặt thuộc tính `bindable=true`; ý nghĩa chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Service hỗ trợ tạo binding đến service instance"
+            explanation: "Đúng vì `bindable: true` (có thể ghi đè ở cấp plan) báo cho platform biết ứng dụng có thể gọi endpoint `service_bindings` để gắn kết và nhận credentials truy cập instance."
+          - id: B
+            answer: "Service hỗ trợ truy vấn trạng thái operation đã hoàn thành"
+            explanation: "Sai vì khả năng xử lý và hỏi tiến độ operation bất đồng bộ do tham số `accepts_incomplete` và endpoint `last_operation` quyết định, không phải `bindable`."
+          - id: C
+            answer: "Service hỗ trợ nhận custom parameters khi provisioning"
+            explanation: "Sai vì việc mô tả custom parameters do trường `schemas` (JSON Schema cho create/update/bind) trong catalog đảm nhiệm, không phải `bindable`."
+          - id: D
+            answer: "Service hỗ trợ đổi plan của instance đang được cấp phát"
+            explanation: "Sai vì khả năng đổi plan cho instance đang chạy được khai báo qua thuộc tính `plan_updateable`, không phải `bindable`."
+        correctAnswerId: A
+      - index: 4
+        question: "Trong catalog, thuộc tính `plan_updateable` của service cho biết điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Broker hỗ trợ phân trang danh sách plan theo tên service"
+            explanation: "Sai vì OSB API trả catalog không dựa trên `plan_updateable` để phân trang danh sách plan."
+          - id: B
+            answer: "Broker hỗ trợ yêu cầu chuyển service instance sang plan khác"
+            explanation: "Đúng vì `plan_updateable: true` cho platform biết các instance thuộc service đó có thể được gọi `PATCH /v2/service_instances/{id}` để nâng cấp hoặc chuyển đổi sang plan khác."
+          - id: C
+            answer: "Broker hỗ trợ tạo credential mới mỗi lần đọc catalog"
+            explanation: "Sai vì thao tác `GET /v2/catalog` chỉ trả siêu dữ liệu dịch vụ và không tạo credential."
+          - id: D
+            answer: "Broker hỗ trợ mở kết nối tới instance qua service binding"
+            explanation: "Sai vì khả năng hỗ trợ binding được biểu thị bằng thuộc tính `bindable`, không phải `plan_updateable`."
+        correctAnswerId: B
+      - index: 5
+        question: "Header `X-Broker-API-Version` từ platform giúp broker biết thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Phiên bản ứng dụng backend vừa được broker cấp phát"
+            explanation: "Sai vì `X-Broker-API-Version` là header giao thức bắt buộc trong mọi request từ platform tới broker, không phản ánh phiên bản của tài nguyên backend."
+          - id: B
+            answer: "Phiên bản service plan được chọn trong mỗi binding"
+            explanation: "Sai vì `plan_id` được truyền trong body hoặc query của request, còn header `X-Broker-API-Version` chỉ định phiên bản đặc tả OSB API."
+          - id: C
+            answer: "Phiên bản credential sẽ được trả về ở endpoint binding"
+            explanation: "Sai vì credential do broker sinh ra ở response của binding, không phải thông tin truyền qua `X-Broker-API-Version`."
+          - id: D
+            answer: "Phiên bản giao thức OSB API mà platform đang sử dụng"
+            explanation: "Đúng vì mọi request chuẩn OSB đều phải gửi kèm header `X-Broker-API-Version` (ví dụ `2.16`) để broker kiểm tra tính tương thích phiên bản giao thức (và có thể từ chối bằng `412 Precondition Failed` nếu không hỗ trợ)."
+        correctAnswerId: D
+      - index: 6
+        question: "Biện pháp nào phù hợp khi platform gọi broker API qua mạng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác thực client của platform và dùng TLS bảo vệ kết nối"
+            explanation: "Đúng vì OSB API thực thi các thao tác nhạy cảm (cấp phát, thu hồi tài nguyên, trả credentials), nên cần TLS để mã hóa đường truyền và xác thực (như HTTP Basic Auth hoặc Bearer/mTLS) cho mọi request từ platform."
+          - id: B
+            answer: "Chỉ kiểm nguồn IP mà không kiểm danh tính platform gọi"
+            explanation: "Sai vì kiểm tra IP đơn thuần dễ bị giả mạo hoặc không đủ trong môi trường động/cloud và không thay thế được cơ chế xác thực client của OSB API."
+          - id: C
+            answer: "Lưu mật khẩu platform vào response body của catalog"
+            explanation: "Sai vì đưa mật khẩu vào response body của catalog gây lộ thông tin xác thực nghiêm trọng và đi ngược nguyên tắc bảo mật."
+          - id: D
+            answer: "Chỉ dùng service ID để xác thực yêu cầu provision mới"
+            explanation: "Sai vì `service_id` là định danh công khai trong catalog, không có giá trị chứng thực danh tính hay quyền hạn của bên gọi."
+        correctAnswerId: A
+      - index: 7
+        question: "Để Cloud Foundry có thể dùng một broker mới, bước tích hợp nào cần có?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay service catalog thành file deployment ở ứng dụng"
+            explanation: "Sai vì Cloud Foundry đọc catalog trực tiếp qua endpoint `GET /v2/catalog` của broker chứ không nhúng file catalog vào từng ứng dụng."
+          - id: B
+            answer: "Đăng ký tên database backend dưới dạng service instance"
+            explanation: "Sai vì trước khi tạo được service instance, Cloud Foundry cần biết vị trí và thông tin xác thực của service broker để lấy catalog."
+          - id: C
+            answer: "Gắn URL của broker vào service binding từng ứng dụng"
+            explanation: "Sai vì ứng dụng chỉ bind vào service instance thông qua platform; ứng dụng không giữ URL quản trị của broker trong service binding."
+          - id: D
+            answer: "Đăng ký URL broker và thông tin xác thực với platform"
+            explanation: "Đúng vì quản trị viên phải đăng ký broker với Cloud Foundry (ví dụ `cf create-service-broker`) kèm URL endpoint và username/password để platform gọi catalog và quản lý vòng đời dịch vụ."
+        correctAnswerId: D
+  - groupID: 2
+    groupName: "Cấp phát (Provisioning) đồng bộ và bất đồng bộ"
+    questions:
+      - index: 0
+        question: "Service instance ID gửi tới broker trong yêu cầu provision thường có đặc điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Do broker sinh lại sau mỗi lần platform gửi retry"
+            explanation: "Sai vì `instance_id` nằm trong path `PUT /v2/service_instances/{instance_id}` do platform truyền tới, không phải giá trị broker tự sinh lại khi retry."
+          - id: B
+            answer: "Do kế hoạch billing tạo mới trong mỗi lần update"
+            explanation: "Sai vì `instance_id` là định danh duy nhất cố định trong suốt vòng đời của instance từ lúc provision đến deprovision, không đổi theo billing hay update."
+          - id: C
+            answer: "Do platform cung cấp và giữ ổn định qua các lần retry"
+            explanation: "Đúng vì platform cấp phát `instance_id` (thường là UUID) và gửi cùng ID đó trong các lần retry nếu gặp lỗi mạng/timeout để broker xử lý idempotent."
+          - id: D
+            answer: "Do credential của binding quyết định khi user kết nối"
+            explanation: "Sai vì binding và credential được tạo sau khi instance đã tồn tại, phụ thuộc vào `instance_id` chứ không quyết định `instance_id`."
+        correctAnswerId: C
+      - index: 1
+        question: "Request OSB API nào dùng để cấp phát một service instance có ID `inst-7`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`PATCH /v2/service_instances/inst-7` yêu cầu provision"
+            explanation: "Sai vì `PATCH /v2/service_instances/{instance_id}` trong OSB API được dùng để cập nhật (update) một instance đã tồn tại, không dùng để tạo mới."
+          - id: B
+            answer: "`GET /v2/service_instances/inst-7` yêu cầu provision"
+            explanation: "Sai vì `GET /v2/service_instances/{instance_id}` chỉ dùng để truy vấn thông tin instance hiện có (nếu `instances_retrievable=true`), không dùng để cấp phát."
+          - id: C
+            answer: "`POST /v2/service_instances/inst-7` yêu cầu provision"
+            explanation: "Sai vì giao thức OSB API định nghĩa provision theo ngữ nghĩa idempotent trên URI xác định trước bằng phương thức `PUT`, không dùng `POST`."
+          - id: D
+            answer: "`PUT /v2/service_instances/inst-7` yêu cầu provision"
+            explanation: "Đúng vì đặc tả OSB API quy định cấp phát service instance mới qua `PUT /v2/service_instances/{instance_id}` (tương ứng `CreateServiceInstanceRequest` trong Spring Cloud Open Service Broker)."
+        correctAnswerId: D
+      - index: 2
+        question: "Trong body yêu cầu provision, cặp trường nào xác định dịch vụ và gói muốn dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`dashboard_url` và `credentials` chỉ định service cùng plan"
+            explanation: "Sai vì `dashboard_url` là trường tùy chọn broker trả về trong response provision và `credentials` thuộc về response của thao tác binding."
+          - id: B
+            answer: "`service_id` và `plan_id` chỉ định service cùng plan"
+            explanation: "Đúng vì trong JSON body của `PUT /v2/service_instances/{instance_id}`, `service_id` và `plan_id` là hai trường bắt buộc xác định loại dịch vụ và gói cấu hình cần cấp phát."
+          - id: C
+            answer: "`binding_id` và `instance_id` chỉ định service cùng plan"
+            explanation: "Sai vì `instance_id` nằm trên path URL của request provision, còn `binding_id` chỉ xuất hiện khi thực hiện thao tác binding."
+          - id: D
+            answer: "`operation` và `state` chỉ định service cùng plan"
+            explanation: "Sai vì `operation` và `state` liên quan đến theo dõi tiến độ xử lý bất đồng bộ (`last_operation`), không dùng để chọn service và plan khi provision."
+        correctAnswerId: B
+      - index: 3
+        question: "Nếu broker tạo instance thành công ngay theo OSB API, mã HTTP nào thường phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`202 Accepted` cho instance đã tạo đồng bộ thành công"
+            explanation: "Sai vì `202 Accepted` báo hiệu thao tác mới được tiếp nhận để xử lý bất đồng bộ và platform cần tiếp tục poll `last_operation`."
+          - id: B
+            answer: "`204 No Content` cho instance đã tạo đồng bộ thành công"
+            explanation: "Sai vì `204 No Content` không có body JSON response và không biểu thị trạng thái tạo mới thành công (trong OSB thường dùng `200 OK` khi lặp lại request idempotent đã tồn tại với cùng thuộc tính)."
+          - id: C
+            answer: "`410 Gone` cho instance đã tạo đồng bộ thành công"
+            explanation: "Sai vì `410 Gone` là mã lỗi dùng khi thu hồi (deprovision) một instance/binding không còn tồn tại."
+          - id: D
+            answer: "`201 Created` cho instance được tạo đồng bộ thành công"
+            explanation: "Đúng vì theo đặc tả OSB API, khi broker hoàn tất cấp phát đồng bộ một service instance mới, mã phản hồi chuẩn là `201 Created`."
+        correctAnswerId: D
+      - index: 4
+        question: "Khi provision chưa hoàn tất và broker xử lý bất đồng bộ, response nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`202 Accepted` báo operation còn đang được xử lý"
+            explanation: "Đúng vì `202 Accepted` (kèm trường `operation` tùy chọn trong body) báo cho platform biết việc cấp phát đang chạy nền và platform phải poll `last_operation`."
+          - id: B
+            answer: "`204 No Content` báo operation còn đang được xử lý"
+            explanation: "Sai vì `204 No Content` không phải mã trạng thái async của OSB API và không cho phép trả body chứa token `operation`."
+          - id: C
+            answer: "`409 Conflict` báo operation còn đang được xử lý"
+            explanation: "Sai vì `409 Conflict` dùng để báo xung đột (ví dụ instance ID đã tồn tại với `service_id`/`plan_id`/tham số khác), không phải mã tiếp nhận async."
+          - id: D
+            answer: "`201 Created` báo operation còn đang được xử lý"
+            explanation: "Sai vì `201 Created` khẳng định instance đã được tạo xong hoàn toàn và sẵn sàng sử dụng ngay."
+        correctAnswerId: A
+      - index: 5
+        question: "Khi platform cho phép xử lý provision bất đồng bộ, tham số nào thường được gửi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`accepts_incomplete=true` cho biết client chấp nhận async"
+            explanation: "Đúng vì platform truyền query parameter `accepts_incomplete=true` trong request provision/update/deprovision/bind để thông báo có hỗ trợ mô hình bất đồng bộ (`202 Accepted`)."
+          - id: B
+            answer: "`instance_retrievable=true` cho biết client chấp nhận async"
+            explanation: "Sai vì `instances_retrievable` là cờ trong catalog do broker khai báo cho biết có hỗ trợ endpoint `GET` instance hay không."
+          - id: C
+            answer: "`plan_updateable=true` cho biết client chấp nhận async"
+            explanation: "Sai vì `plan_updateable` là thuộc tính của service trong catalog chỉ định khả năng đổi plan."
+          - id: D
+            answer: "`binding_id=true` cho biết client chấp nhận async"
+            explanation: "Sai vì `binding_id` là chuỗi định danh của một binding cụ thể trên URL, không phải cờ boolean báo hiệu chấp nhận async."
+        correctAnswerId: A
+      - index: 6
+        question: "Nếu broker chỉ provision bất đồng bộ nhưng platform không cho phép, phản hồi nào biểu thị yêu cầu async?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trả `201` với lỗi `AsyncRequired` theo giao thức broker"
+            explanation: "Sai vì `201` là mã thành công (Created), không thể dùng để trả về lỗi yêu cầu bất đồng bộ."
+          - id: B
+            answer: "Trả `422` với lỗi `AsyncRequired` theo giao thức broker"
+            explanation: "Đúng vì khi `accepts_incomplete` vắng mặt hoặc bằng `false` nhưng broker chỉ hỗ trợ async, OSB API quy định trả về HTTP `422 Unprocessable Entity` với mã lỗi `AsyncRequired` (trong Spring Cloud OSB là `ServiceBrokerAsyncRequiredException`)."
+          - id: C
+            answer: "Trả `204` với lỗi `AsyncRequired` theo giao thức broker"
+            explanation: "Sai vì `204` là mã thành công không nội dung (No Content), không phải mã lỗi giao thức cho trường hợp thiếu `accepts_incomplete=true`."
+          - id: D
+            answer: "Trả `410` với lỗi `AsyncRequired` theo giao thức broker"
+            explanation: "Sai vì `410 Gone` dùng để biểu thị tài nguyên đã bị xóa trong thao tác deprovision/unbind, không dùng cho lỗi `AsyncRequired`."
+        correctAnswerId: B
+  - groupID: 3
+    groupName: "Theo dõi tiến độ bất đồng bộ và Idempotency khi Provision"
+    questions:
+      - index: 0
+        question: "Khi provision trả 202, endpoint nào giúp platform hỏi tiến độ instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`PATCH /v2/service_instances/{id}/last_operation`"
+            explanation: "Sai vì hỏi trạng thái tiến độ là thao tác đọc chỉ trạng thái (read-only), sử dụng `GET` chứ không dùng `PATCH`."
+          - id: B
+            answer: "`GET /v2/service_instances/{id}/last_operation`"
+            explanation: "Đúng vì theo đặc tả OSB API, sau khi nhận `202 Accepted`, platform liên tục poll `GET /v2/service_instances/{instance_id}/last_operation` (kèm `service_id`, `plan_id`, `operation` nếu có) để lấy trạng thái mới nhất."
+          - id: C
+            answer: "`POST /v2/service_instances/{id}/last_operation`"
+            explanation: "Sai vì endpoint `last_operation` chỉ nhận HTTP `GET`, không dùng `POST`."
+          - id: D
+            answer: "`GET /v2/service_instances/{id}/service_bindings`"
+            explanation: "Sai vì đường dẫn `service_bindings` dùng để thao tác trên binding (ví dụ `PUT`/`DELETE`/`GET` theo `{binding_id}`), không phải endpoint kiểm tra tiến độ operation của instance."
+        correctAnswerId: B
+      - index: 1
+        question: "Giá trị `operation` trả cùng tiến trình async có mục đích chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm service ID mới để thay thế danh mục catalog hiện tại"
+            explanation: "Sai vì `operation` chỉ định danh một tiến trình bất đồng bộ cụ thể trên instance, không thay thế `service_id` trong catalog."
+          - id: B
+            answer: "Làm plan ID mới áp dụng cho lần gọi provision tiếp theo"
+            explanation: "Sai vì `plan_id` được chọn từ catalog, còn `operation` là chuỗi do broker cấp cho lần thực thi async hiện tại."
+          - id: C
+            answer: "Làm token đối chiếu khi platform hỏi lại tiến độ xử lý"
+            explanation: "Đúng vì broker trả chuỗi `operation` trong response `202 Accepted` và platform gửi lại giá trị này qua query parameter `operation` khi gọi `last_operation`, giúp broker tra cứu đúng tác vụ nền đang chạy."
+          - id: D
+            answer: "Làm binding credential cho client gọi backend dịch vụ"
+            explanation: "Sai vì `operation` chỉ là chuỗi đối chiếu nội bộ cho broker và platform khi polling, không phải credential kết nối của ứng dụng."
+        correctAnswerId: C
+      - index: 2
+        question: "Trạng thái nào thuộc phản hồi `last_operation` của OSB API?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`created`, `deleted` hoặc `bound` diễn tả tiến độ"
+            explanation: "Sai vì chuẩn OSB API không dùng các chuỗi `created`, `deleted` hay `bound` cho trường `state` của `last_operation`."
+          - id: B
+            answer: "`in progress`, `succeeded` hoặc `failed` diễn tả tiến độ"
+            explanation: "Đúng vì đặc tả OSB API (và enum `OperationState` trong Spring Cloud OSB) quy định chính xác 3 giá trị cho trường `state`: `in progress`, `succeeded` và `failed`."
+          - id: C
+            answer: "`new`, `running` hoặc `stopped` diễn tả tiến độ"
+            explanation: "Sai vì đây không phải các giá trị hợp lệ của trường `state` theo chuẩn phản hồi `last_operation` trong OSB API."
+          - id: D
+            answer: "`queued`, `accepted` hoặc `timeout` diễn tả tiến độ"
+            explanation: "Sai vì `last_operation` không định nghĩa các trạng thái `queued`, `accepted` hay `timeout` trong đặc tả OSB API."
+        correctAnswerId: B
+      - index: 3
+        question: "Platform retry cùng lệnh provision vì timeout mạng; broker nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo credential binding mới dù không có thao tác bind"
+            explanation: "Sai vì thao tác provision chỉ tạo service instance, không tự ý tạo service binding hay trả credentials."
+          - id: B
+            answer: "Chuyển method PUT thành POST sau lần retry đầu tiên"
+            explanation: "Sai vì broker là server tiếp nhận request từ platform, không tự đổi HTTP method của client hay yêu cầu client chuyển sang `POST`."
+          - id: C
+            answer: "Tạo instance ID mới để tách hai lần gọi provision ra"
+            explanation: "Sai vì tự sinh instance ID mới sẽ gây rò rỉ tài nguyên (cấp phát trùng 2 instance cho 1 yêu cầu) và phá vỡ cơ chế đồng bộ định danh với platform."
+          - id: D
+            answer: "So ID instance với dữ liệu cũ, tránh cấp phát trùng"
+            explanation: "Đúng vì broker cần kiểm tra `instance_id` trong kho lưu trữ trạng thái: nếu instance đã tồn tại với cùng thông số thì trả kết quả idempotent (như `200 OK` hoặc trạng thái hiện tại) mà không tạo tài nguyên trùng."
+        correctAnswerId: D
+      - index: 4
+        question: "Nếu ID instance đã gắn với service/plan khác, broker nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không âm thầm ghi đè tài nguyên cũ bằng yêu cầu mới"
+            explanation: "Đúng vì theo chuẩn OSB API, nếu `instance_id` đã tồn tại với các thuộc tính (`service_id`, `plan_id`, `parameters`) khác, broker phải từ chối bằng `409 Conflict` để tránh phá hủy hay ghi đè nhầm tài nguyên cũ."
+          - id: B
+            answer: "Chỉ thay service catalog để hợp thức hóa instance cũ"
+            explanation: "Sai vì không được sửa đổi catalog động để che giấu xung đột định danh giữa hai yêu cầu provision khác nhau."
+          - id: C
+            answer: "Ghi đè instance ngay rồi trả status provisioning thành công"
+            explanation: "Sai vì ghi đè âm thầm có thể làm mất dữ liệu và làm sai lệch trạng thái tài nguyên của tenant khác hoặc instance đang chạy."
+          - id: D
+            answer: "Tự đổi ID của instance đang tồn tại để dùng lại ID cũ"
+            explanation: "Sai vì thay đổi ID của instance đang tồn tại sẽ làm mất đồng bộ hoàn toàn giữa platform và broker."
+        correctAnswerId: A
+  - groupID: 4
+    groupName: "Cập nhật (Update) và Thu hồi (Deprovision) Service Instance"
+    questions:
+      - index: 0
+        question: "Request OSB API nào dùng để cập nhật một instance đang tồn tại?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`PUT /v2/service_instances/{id}` gửi yêu cầu update"
+            explanation: "Sai vì `PUT /v2/service_instances/{id}` là endpoint dùng cho thao tác cấp phát (provision) instance mới."
+          - id: B
+            answer: "`PATCH /v2/service_instances/{id}` gửi yêu cầu update"
+            explanation: "Đúng vì theo đặc tả OSB API, cập nhật plan hoặc parameters của một service instance đang tồn tại sử dụng HTTP `PATCH /v2/service_instances/{instance_id}`."
+          - id: C
+            answer: "`DELETE /v2/service_instances/{id}` gửi yêu cầu update"
+            explanation: "Sai vì `DELETE /v2/service_instances/{id}` dùng để thu hồi (deprovision) và xóa instance, không phải cập nhật."
+          - id: D
+            answer: "`GET /v2/service_instances/{id}` gửi yêu cầu update"
+            explanation: "Sai vì `GET /v2/service_instances/{id}` là thao tác đọc thông tin instance, không thay đổi cấu hình instance."
+        correctAnswerId: B
+      - index: 1
+        question: "Khi broker hỗ trợ chuyển instance sang plan khác, request update thường truyền gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`binding_id` mới để tạo plan cho instance đang chạy"
+            explanation: "Sai vì `binding_id` chỉ dùng cho thao tác gắn kết ứng dụng với instance, không dùng để đổi service plan."
+          - id: B
+            answer: "`operation` mới thay cho giá trị plan đã chọn trước"
+            explanation: "Sai vì `operation` là token theo dõi tiến độ bất đồng bộ do broker trả về, không phải trường chỉ định plan mới trong request."
+          - id: C
+            answer: "`plan_id` đích trong body của yêu cầu PATCH instance"
+            explanation: "Đúng vì trong payload JSON của `PATCH /v2/service_instances/{id}`, platform truyền `plan_id` mới (cùng `previous_values` nếu có) để broker thực hiện nâng cấp hoặc hạ cấp gói dịch vụ."
+          - id: D
+            answer: "`service_id` mới thay toàn bộ định danh của instance"
+            explanation: "Sai vì một service instance gắn cố định với loại `service_id` ban đầu (và `service_id` là trường bắt buộc để định danh dịch vụ), không thể đổi sang dịch vụ khác qua update."
+        correctAnswerId: C
+      - index: 2
+        question: "Một operation update đang xử lý nền có lỗi; broker cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết quả update tự đổi thành provision instance mới"
+            explanation: "Sai vì thao tác update thất bại trên instance hiện có không được phép biến thành cấp phát một instance mới."
+          - id: B
+            answer: "Plan mới được coi thành công trước khi backend cập nhật"
+            explanation: "Sai vì đánh dấu thành công khi backend chưa cập nhật xong (hoặc đã lỗi) gây sai lệch giữa trạng thái platform ghi nhận và hạ tầng thực tế."
+          - id: C
+            answer: "Token operation được dùng thay credential của binding"
+            explanation: "Sai vì token `operation` chỉ phục vụ polling `last_operation` và hoàn toàn không liên quan đến credential truy cập dịch vụ."
+          - id: D
+            answer: "Báo trạng thái failed khi platform hỏi last_operation"
+            explanation: "Đúng vì khi tác vụ nền update gặp lỗi, broker phải cập nhật trạng thái của operation thành `failed` (kèm `description` lỗi nếu có) để phản hồi khi platform poll `last_operation`."
+        correctAnswerId: D
+      - index: 3
+        question: "Request OSB API nào dùng để thu hồi service instance ID `inst-7`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`PATCH /v2/service_instances/inst-7` yêu cầu deprovision"
+            explanation: "Sai vì `PATCH /v2/service_instances/{id}` dùng để cập nhật cấu hình hoặc đổi plan của instance, không dùng để xóa."
+          - id: B
+            answer: "`PUT /v2/service_instances/inst-7` yêu cầu deprovision"
+            explanation: "Sai vì `PUT /v2/service_instances/{id}` dùng để tạo mới (provision) instance."
+          - id: C
+            answer: "`GET /v2/service_instances/inst-7` yêu cầu deprovision"
+            explanation: "Sai vì `GET /v2/service_instances/{id}` chỉ đọc thông tin instance, không thực hiện thu hồi tài nguyên."
+          - id: D
+            answer: "`DELETE /v2/service_instances/inst-7` yêu cầu deprovision"
+            explanation: "Đúng vì thao tác thu hồi (deprovision) service instance trong OSB API được thực hiện qua phương thức `DELETE /v2/service_instances/{instance_id}`."
+        correctAnswerId: D
+      - index: 4
+        question: "Trong request deprovision, query nào giúp broker đối chiếu instance được thu hồi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`service_id` và `plan_id` của instance cần được xóa"
+            explanation: "Đúng vì chuẩn OSB API quy định request `DELETE /v2/service_instances/{instance_id}` bắt buộc kèm query parameter `service_id` và `plan_id` để broker xác minh đúng loại dịch vụ và gói của instance trước khi xóa."
+          - id: B
+            answer: "`operation` và `dashboard_url` của instance cần được xóa"
+            explanation: "Sai vì `dashboard_url` là dữ liệu phản hồi khi provision và `operation` chỉ dùng khi theo dõi tác vụ async qua `last_operation`."
+          - id: C
+            answer: "`catalog` và `state` của instance cần được xóa"
+            explanation: "Sai vì OSB API không định nghĩa query parameter `catalog` và `state` cho request deprovision."
+          - id: D
+            answer: "`binding_id` và `credentials` của instance cần được xóa"
+            explanation: "Sai vì deprovision hoạt động ở cấp instance và không truyền `binding_id` hay `credentials` qua query string."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Service Binding và Unbinding tài nguyên"
+    questions:
+      - index: 0
+        question: "Đường dẫn và method nào tạo một service binding với ID `bind-3`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`GET /v2/service_instances/{id}/service_bindings/bind-3`"
+            explanation: "Sai vì `GET` trên đường dẫn này dùng để truy vấn thông tin một binding đã tồn tại (nếu `bindings_retrievable=true`), không dùng để tạo binding mới."
+          - id: B
+            answer: "`PUT /v2/service_instances/{id}/service_bindings/bind-3`"
+            explanation: "Đúng vì theo chuẩn OSB API, tạo một service binding mới dùng `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}`."
+          - id: C
+            answer: "`PATCH /v2/service_instances/{id}/service_bindings/bind-3`"
+            explanation: "Sai vì đặc tả OSB API không định nghĩa thao tác `PATCH` để tạo mới hay cập nhật service binding."
+          - id: D
+            answer: "`POST /v2/service_instances/{id}/service_bindings/bind-3`"
+            explanation: "Sai vì OSB API dùng `PUT` với `binding_id` do platform chỉ định để đảm bảo tính idempotent khi tạo binding, không dùng `POST`."
+        correctAnswerId: B
+      - index: 1
+        question: "Binding response thường cung cấp dữ liệu nào cho ứng dụng dùng dịch vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Danh sách các service plan của broker hiện tại"
+            explanation: "Sai vì danh sách service và plan do endpoint `GET /v2/catalog` trả về, không nằm trong binding response."
+          - id: B
+            answer: "Thông tin JWT để platform xác thực lại broker client"
+            explanation: "Sai vì platform tự xác thực khi gọi tới broker, còn binding response trả thông tin kết nối dịch vụ cho ứng dụng tiêu thụ."
+          - id: C
+            answer: "Connection info hoặc credentials để kết nối tài nguyên"
+            explanation: "Đúng vì mục đích chính của service binding là trả về khối `credentials` (host, port, username, password, URI...) hoặc endpoint/volume mounts để ứng dụng kết nối tới service instance."
+          - id: D
+            answer: "Toàn bộ trạng thái operation của các instance khác"
+            explanation: "Sai vì binding chỉ gắn với một instance và một consumer cụ thể, không trả trạng thái operation của các instance khác."
+        correctAnswerId: C
+      - index: 2
+        question: "Điểm phân biệt giữa provision và bind trong mô hình OSB là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Provision tạo instance; bind cấp quyền truy cập instance"
+            explanation: "Đúng vì provision khởi tạo tài nguyên dịch vụ cốt lõi (như database hoặc queue), còn bind tạo thông tin xác thực/quyền truy cập (credentials, route, volume) để ứng dụng kết nối vào instance đó."
+          - id: B
+            answer: "Provision chỉ hỏi trạng thái; bind xóa instance và plan"
+            explanation: "Sai vì hỏi trạng thái là nhiệm vụ của `last_operation`, còn xóa instance là deprovision."
+          - id: C
+            answer: "Provision đổi plan; bind xác thực broker với platform"
+            explanation: "Sai vì đổi plan thuộc thao tác update (`PATCH`), và xác thực giữa platform với broker diễn ra ở tầng HTTP của mọi request."
+          - id: D
+            answer: "Provision cấp credential; bind đăng ký service trong catalog"
+            explanation: "Sai vì ngược vai trò: cấp credential là của bind, còn đăng ký service trong catalog do endpoint `/v2/catalog` đảm nhiệm."
+        correctAnswerId: A
+      - index: 3
+        question: "Platform gửi lại cùng request binding ID do timeout; broker nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi service plan để mỗi binding tương ứng plan mới"
+            explanation: "Sai vì thao tác bind không được phép thay đổi `plan_id` của service instance."
+          - id: B
+            answer: "Giữ tính idempotent để không tạo credential lặp vô ích"
+            explanation: "Đúng vì với cùng `binding_id` và cùng tham số yêu cầu, broker phải xử lý idempotent (trả lại thông tin binding đã tạo hoặc `200 OK` thay vì sinh user/password trùng lặp gây rò rỉ tài nguyên)."
+          - id: C
+            answer: "Tạo thêm binding mới với ID phụ trong mỗi lần retry"
+            explanation: "Sai vì tạo thêm credential mới khi retry với cùng `binding_id` gây dư thừa tài khoản/quyền truy cập mồ côi trên hệ thống backend."
+          - id: D
+            answer: "Tạo lại service instance trước khi so khớp binding ID"
+            explanation: "Sai vì tạo lại service instance sẽ phá hủy hoặc làm trùng tài nguyên đang hoạt động."
+        correctAnswerId: B
+      - index: 4
+        question: "Request nào xóa một service binding mà vẫn phân biệt với xóa instance?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`DELETE /v2/service_instances/{id}` xóa binding cụ thể"
+            explanation: "Sai vì đây là đường dẫn thu hồi toàn bộ service instance `{id}`, không chỉ định `{binding_id}`."
+          - id: B
+            answer: "`PATCH /v2/service_instances/{id}` xóa binding cụ thể"
+            explanation: "Sai vì `PATCH` dùng để cập nhật instance, không dùng để xóa binding."
+          - id: C
+            answer: "`DELETE /v2/service_instances/{id}/service_bindings/{bid}`"
+            explanation: "Đúng vì đường dẫn lồng `{bid}` dưới `service_bindings` với phương thức `DELETE` chỉ thu hồi đúng binding `{bid}` mà vẫn giữ nguyên service instance `{id}`."
+          - id: D
+            answer: "`GET /v2/service_instances/{id}/last_operation` xóa binding"
+            explanation: "Sai vì `GET .../last_operation` chỉ kiểm tra tiến độ thao tác bất đồng bộ, không xóa tài nguyên."
+        correctAnswerId: C
+      - index: 5
+        question: "Nếu service plan không hỗ trợ binding, broker nên phản ứng thế nào với yêu cầu bind?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự chuyển service sang plan mới hỗ trợ binding"
+            explanation: "Sai vì broker không được tự ý nâng cấp hay đổi plan của người dùng khi nhận request bind."
+          - id: B
+            answer: "Chấp nhận bind rồi bỏ qua bước tạo quyền tài nguyên"
+            explanation: "Sai vì trả thành công khi không cấp quyền truy cập sẽ khiến ứng dụng lỗi lúc kết nối và gây sai lệch trạng thái."
+          - id: C
+            answer: "Từ chối bind phù hợp thay vì trả credential giả"
+            explanation: "Đúng vì nếu service/plan được cấu hình `bindable=false`, broker phải từ chối yêu cầu bind bằng mã lỗi HTTP phù hợp (như `400 Bad Request` / `422 Unprocessable Entity`), không trả về credential giả."
+          - id: D
+            answer: "Trả credential của instance khác có plan tương ứng"
+            explanation: "Sai vì trả credential của instance khác vi phạm nghiêm trọng ranh giới bảo mật và cô lập dữ liệu giữa các instance."
+        correctAnswerId: C
+      - index: 6
+        question: "Trong request bind, `bind_resource` có thể giúp broker nhận dạng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Credential được trả về trong binding response cũ"
+            explanation: "Sai vì `bind_resource` là dữ liệu đầu vào do platform gửi lên trong request bind, không phải kết quả credential cũ."
+          - id: B
+            answer: "Ứng dụng hoặc route cần kết nối với service instance"
+            explanation: "Đúng vì đối tượng `bind_resource` trong request bind chứa thông tin đối tượng đích như `app_guid` hoặc `route` (ví dụ cho route services trong Cloud Foundry), giúp broker xác định ngữ cảnh đối tượng được gắn kết."
+          - id: C
+            answer: "Phiên bản protocol OSB API đang dùng cho catalog"
+            explanation: "Sai vì phiên bản OSB API được gửi qua HTTP header `X-Broker-API-Version`, không nằm trong `bind_resource`."
+          - id: D
+            answer: "Trạng thái hoàn tất của thao tác provision trước"
+            explanation: "Sai vì trạng thái hoàn tất của thao tác bất đồng bộ được truy vấn qua endpoint `last_operation`."
+        correctAnswerId: B
+  - groupID: 6
+    groupName: "Quản lý trạng thái, Bảo mật, Multi-tenancy, Quan sát và Tích hợp nền tảng"
+    questions:
+      - index: 0
+        question: "Khi broker trả credentials chứa secret, cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đưa secret vào audit log để hỗ trợ điều tra binding"
+            explanation: "Sai vì ghi secret dạng rõ vào audit log làm lộ thông tin xác thực nhạy cảm cho bất kỳ ai có quyền đọc hệ thống log tập trung."
+          - id: B
+            answer: "Đặt secret vào public catalog để consumer tìm lại"
+            explanation: "Sai vì catalog mang tính công khai cho mọi người dùng xem danh mục dịch vụ và chỉ chứa metadata, tuyệt đối không chứa secret của instance."
+          - id: C
+            answer: "Gắn secret vào operation ID để tiện debug lần retry"
+            explanation: "Sai vì `operation` token thường xuất hiện trong URL query string khi gọi `last_operation`, dễ bị lộ qua access log và lịch sử truy vấn."
+          - id: D
+            answer: "Giới hạn truy cập secret và tránh ghi plaintext ra log"
+            explanation: "Đúng vì secret/credentials chỉ nên được truyền qua kênh TLS được xác thực, lưu trữ an toàn (mã hóa/secret store) với quyền truy cập tối thiểu và tuyệt đối không in plaintext ra log."
+        correctAnswerId: D
+      - index: 1
+        question: "`parameters` tùy chọn trong yêu cầu provision nên được broker xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay các tham số bằng credentials của binding cũ"
+            explanation: "Sai vì `parameters` chứa cấu hình tùy chỉnh cho instance mới (như dung lượng, phiên bản, charset), không thể thay bằng credentials của binding cũ."
+          - id: B
+            answer: "Validate theo schema và policy của service/plan"
+            explanation: "Đúng vì broker cần kiểm tra tính hợp lệ của `parameters` theo JSON schema, kiểu dữ liệu và giới hạn chính sách của `service_id`/`plan_id` tương ứng trước khi cấp phát."
+          - id: C
+            answer: "Giữ parameters trong catalog thay vì ở instance"
+            explanation: "Sai vì catalog chỉ lưu mô tả chung và schema hợp lệ của dịch vụ/gói, còn giá trị `parameters` cụ thể gắn với từng service instance."
+          - id: D
+            answer: "Áp dụng nguyên vẹn mà không kiểm giá trị đầu vào"
+            explanation: "Sai vì không kiểm tra đầu vào dễ dẫn đến cấu hình sai, vượt hạn mức gói hoặc lỗ hổng injection vào lệnh cấp phát backend."
+        correctAnswerId: B
+      - index: 2
+        question: "Trường `context` từ platform có ích gì khi cấp phát nhiều tenant?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Làm token trả từ last_operation sau lượt provision"
+            explanation: "Sai vì token trả về trong thao tác async là trường `operation`, không phải `context`."
+          - id: B
+            answer: "Thay thế bước xác thực API của platform khi gọi broker"
+            explanation: "Sai vì `context` là metadata mô tả ngữ cảnh tenant trong JSON payload và không có giá trị chứng thực bảo mật thay thế HTTP authentication."
+          - id: C
+            answer: "Đưa org/space để phân vùng tenant của instance"
+            explanation: "Đúng vì trường `context` (ví dụ `organization_guid`, `space_guid` ở Cloud Foundry hoặc `namespace` ở Kubernetes) giúp broker định danh và cô lập tài nguyên theo từng tenant."
+          - id: D
+            answer: "Đảm bảo service plan được phép dùng mà không cần quyền"
+            explanation: "Sai vì việc cấp phép truy cập service plan vẫn phải qua kiểm tra phân quyền của platform và chính sách của broker, `context` không miễn trừ kiểm tra quyền."
+        correctAnswerId: C
+      - index: 3
+        question: "Để operation bất đồng bộ sống sót sau broker restart, thiết kế state nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lưu trạng thái và operation ID bền vững trước khi báo nhận"
+            explanation: "Đúng vì lưu `instance_id`, `operation`, trạng thái tiến trình và tham số liên quan vào database/kho lưu trữ bền vững trước khi trả `202 Accepted` giúp broker khôi phục và trả lời chính xác `last_operation` kể cả sau khi restart."
+          - id: B
+            answer: "Chỉ lưu offset xử lý vào biến static trong broker process"
+            explanation: "Sai vì biến static nằm trong bộ nhớ JVM sẽ mất sạch ngay khi tiến trình broker bị restart hoặc chạy trên nhiều replica."
+          - id: C
+            answer: "Đánh dấu succeeded trước rồi để worker tự tạo resource"
+            explanation: "Sai vì báo `succeeded` giả trước khi tài nguyên thực sự sẵn sàng sẽ làm platform cho phép ứng dụng bind vào một instance chưa tồn tại và thất bại."
+          - id: D
+            answer: "Chỉ đếm request trong memory mà không lưu instance ID"
+            explanation: "Sai vì chỉ đếm request trên memory không lưu được trạng thái riêng của từng `instance_id` và mất dữ liệu khi restart."
+        correctAnswerId: A
+      - index: 4
+        question: "Khi client yêu cầu thu hồi instance của tenant khác, broker cần bảo vệ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Đổi quyền truy cập thành giá trị từ request parameters"
+            explanation: "Sai vì không được tin cậy dữ liệu tùy ý trong `parameters` để nâng quyền hay ghi đè quyền sở hữu tài nguyên."
+          - id: B
+            answer: "Chỉ xét tên service trong catalog để quyết định xóa"
+            explanation: "Sai vì tên service trong catalog giống nhau ở mọi tenant dùng dịch vụ đó, không thể dùng để phân biệt quyền sở hữu instance."
+          - id: C
+            answer: "Đối chiếu quyền và sở hữu instance trước khi thu hồi"
+            explanation: "Đúng vì broker phải xác thực danh tính bên gọi và đối chiếu thông tin sở hữu tenant (như `context`/originating identity gắn với instance) trước khi cho phép xóa để tránh xóa nhầm hoặc xóa trái phép dữ liệu tenant khác."
+          - id: D
+            answer: "Tin vào instance ID mà bỏ qua quyền của bên gọi"
+            explanation: "Sai vì nếu chỉ dựa vào `instance_id` mà không kiểm tra quyền sở hữu, kẻ tấn công đoán hoặc biết ID có thể gửi lệnh deprovision xóa tài nguyên của tenant khác."
+        correctAnswerId: C
+      - index: 5
+        question: "Khi vận hành broker, nhóm telemetry nào hữu ích cho điều tra lỗi provisioning?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Độ dài client secret đang được lưu trong memory"
+            explanation: "Sai vì độ dài của client secret không cung cấp thông tin chẩn đoán gì về quá trình cấp phát tài nguyên."
+          - id: B
+            answer: "Kích thước service catalog qua các bản deploy"
+            explanation: "Sai vì dung lượng file JSON catalog không phản ánh nguyên nhân thất bại của một yêu cầu provision cụ thể."
+          - id: C
+            answer: "Tên resource group trong hệ thống build artifact"
+            explanation: "Sai vì siêu dữ liệu đóng gói build artifact không theo dõi được trạng thái runtime hay lỗi phát sinh lúc cấp phát instance."
+          - id: D
+            answer: "Thời gian, lỗi, operation ID và trạng thái instance"
+            explanation: "Đúng vì ghi nhận độ trễ thực thi, mã/chi tiết lỗi, `operation` ID, `instance_id` và chuyển đổi trạng thái giúp truy vết chính xác điểm nghẽn hoặc lỗi backend trong vòng đời provisioning."
+        correctAnswerId: D
+      - index: 6
+        question: "Khi service broker đăng ký với Cloud Foundry, service catalog có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để nền tảng hiển thị dịch vụ/plan cho người dùng chọn"
+            explanation: "Đúng vì Cloud Foundry đồng bộ danh mục từ `GET /v2/catalog` vào Service Marketplace để nhà phát triển duyệt và chọn service/plan khi chạy lệnh `cf create-service`."
+          - id: B
+            answer: "Để nền tảng truy vấn trực tiếp database của từng dịch vụ"
+            explanation: "Sai vì Cloud Foundry không truy cập trực tiếp database nội bộ của dịch vụ từ thông tin catalog; mọi thao tác vòng đời đều đi qua API của broker."
+          - id: C
+            answer: "Để mỗi application tự định nghĩa plan trong runtime"
+            explanation: "Sai vì service plan được broker công bố tập trung trong catalog và quản trị viên kiểm soát quyền hiển thị trên marketplace, không do ứng dụng tự định nghĩa."
+          - id: D
+            answer: "Để từng binding trả lại danh mục service thay vì secret"
+            explanation: "Sai vì binding trả về credentials kết nối cho ứng dụng, không trả lại danh mục catalog."
+        correctAnswerId: A
+      - index: 7
+        question: "Kubernetes muốn dùng broker theo OSB API; cách tích hợp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Pod gọi trực tiếp database và bỏ giao thức broker HTTP"
+            explanation: "Sai vì bỏ qua broker thì Kubernetes không thể tự động cấp phát, quản lý vòng đời hay lấy credentials từ broker theo chuẩn OSB API."
+          - id: B
+            answer: "Ingress tự tạo service binding từ mỗi request bên ngoài"
+            explanation: "Sai vì Ingress chỉ định tuyến lưu lượng HTTP/HTTPS từ ngoài vào Cluster Service, không đảm nhiệm quản lý vòng đời OSB service binding."
+          - id: C
+            answer: "Client/controller tích hợp gọi OSB API tới broker"
+            explanation: "Đúng vì Kubernetes cần một thành phần trung gian/controller tích hợp (trước đây như Service Catalog hoặc operator/controller hỗ trợ OSB) để gọi các endpoint HTTP của OSB API (catalog, provision, bind) và ánh xạ kết quả thành tài nguyên Kubernetes như Secret."
+          - id: D
+            answer: "Kubernetes tự gọi OSB endpoints khi tạo Pod không cấu hình"
+            explanation: "Sai vì bản thân kube-apiserver/kubelet mặc định không tích hợp sẵn lời gọi OSB API cho mọi Pod nếu không cài đặt controller/operator chuyên biệt."
+        correctAnswerId: C

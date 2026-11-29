@@ -1,0 +1,883 @@
+quiz:
+  - groupID: 1
+    groupName: "Locale và quy tắc ngôn ngữ"
+    questions:
+      - index: 0
+        question: "Với `Locale.forLanguageTag(\"pt-BR\")`, cặp giá trị trả về nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`getLanguage()` là `BR` và `getCountry()` là `pt`"
+            explanation: "Sai. Trong thẻ ngôn ngữ BCP 47 `pt-BR`, `pt` là mã ngôn ngữ (tiếng Bồ Đào Nha) còn `BR` là mã quốc gia/vùng (Brazil), nên thứ tự này bị đảo ngược."
+          - id: "B"
+            answer: "`getLanguage()` là `pt` và `getCountry()` là `BR`"
+            explanation: "Đúng. `Locale.forLanguageTag(\"pt-BR\")` phân tích `pt` làm mã ngôn ngữ (`getLanguage()`) và `BR` làm mã quốc gia/vùng (`getCountry()`)."
+          - id: "C"
+            answer: "`getLanguage()` là `pt-BR` và `getCountry()` rỗng"
+            explanation: "Sai. `forLanguageTag` tách riêng subtag ngôn ngữ và subtag vùng chứ không gộp cả `pt-BR` vào `getLanguage()`."
+          - id: "D"
+            answer: "`getLanguage()` là `pt` và `getVariant()` là `BR`"
+            explanation: "Sai. `BR` là mã vùng ISO 3166 (lấy qua `getCountry()`), không phải variant (`getVariant()`)."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với `Locale.forLanguageTag(\"zh-Hant-TW\")`, script và region lần lượt là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Script `Hant`, region `TW`"
+            explanation: "Đúng. Theo chuẩn BCP 47 trong `zh-Hant-TW`, `zh` là ngôn ngữ (tiếng Trung), `Hant` (4 chữ cái) là chữ viết phồn thể (`getScript()`), và `TW` (2 chữ cái) là vùng Đài Loan (`getCountry()`)."
+          - id: "B"
+            answer: "Script `Hant` và region `zh`"
+            explanation: "Sai. `zh` là mã ngôn ngữ (ISO 639) đứng đầu thẻ, không phải mã region."
+          - id: "C"
+            answer: "Script `TW` và region `Hant`"
+            explanation: "Sai. Thứ tự bị đảo ngược: `Hant` mới là script và `TW` mới là region."
+          - id: "D"
+            answer: "Script `zh` và region `Hant`"
+            explanation: "Sai. `zh` là ngôn ngữ và `Hant` là chữ viết (script), không phải script và region."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để tạo locale ngôn ngữ `sr`, script `Latn` và region `RS`, API nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`Locale.Builder` với `setLanguage`, `setRegion`, `setVariant`"
+            explanation: "Sai. Thiếu bước thiết lập chữ viết `setScript(\"Latn\")` và gọi nhầm `setVariant` cho thông tin script."
+          - id: "B"
+            answer: "`Locale.Builder` với `setLanguage`, `setCountry`, `setScript`"
+            explanation: "Sai. `Locale.Builder` không có phương thức `setCountry(...)`; nó sử dụng `setRegion(...)` theo chuẩn BCP 47."
+          - id: "C"
+            answer: "`Locale.Builder` với `setLanguage`, `setVariant`, `setCountry`"
+            explanation: "Sai. `Locale.Builder` không có `setCountry(...)` và không dùng `setVariant` thay cho `setScript`."
+          - id: "D"
+            answer: "`Locale.Builder` với `setLanguage`, `setScript`, `setRegion`"
+            explanation: "Đúng. `Locale.Builder` cung cấp các phương thức `setLanguage(\"sr\")`, `setScript(\"Latn\")` và `setRegion(\"RS\")` để dựng `Locale` chuẩn BCP 47 trước khi gọi `.build()`."
+        correctAnswerId: "D"
+      - index: 3
+        question: "`Locale.getDefault(Locale.Category.DISPLAY)` dùng để lấy cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Locale mặc định phục vụ định dạng số và ngày giờ"
+            explanation: "Sai. Việc định dạng số, tiền tệ và ngày giờ thuộc nhóm `Locale.Category.FORMAT`, không phải `DISPLAY`."
+          - id: "B"
+            answer: "Locale mặc định cho tên ngôn ngữ và vùng hiển thị"
+            explanation: "Đúng. `Locale.Category.DISPLAY` đại diện cho locale mặc định dùng để hiển thị giao diện người dùng, như tên ngôn ngữ (`getDisplayLanguage`) hoặc tên quốc gia."
+          - id: "C"
+            answer: "Locale mặc định phục vụ giải mã byte của tệp văn bản"
+            explanation: "Sai. Việc mã hóa/giải mã byte của tệp văn bản sử dụng `Charset` (như `Charset.defaultCharset()`), không phải `Locale.Category.DISPLAY`."
+          - id: "D"
+            answer: "Locale mặc định phục vụ xác định múi giờ hệ thống"
+            explanation: "Sai. Múi giờ hệ thống được xác định qua `ZoneId.systemDefault()` hoặc `TimeZone.getDefault()`, không phải `Locale.Category.DISPLAY`."
+        correctAnswerId: "B"
+      - index: 4
+        question: "`Locale.getDefault(Locale.Category.FORMAT)` ưu tiên cho trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn locale mặc định khi hiển thị tên ngôn ngữ"
+            explanation: "Sai. Hiển thị tên ngôn ngữ hoặc giao diện dùng `Locale.Category.DISPLAY`, không phải `FORMAT`."
+          - id: "B"
+            answer: "Chọn charset mặc định khi mã hóa một chuỗi ký tự"
+            explanation: "Sai. `Locale.Category.FORMAT` không quy định bảng mã ký tự (`Charset`)."
+          - id: "C"
+            answer: "Chọn locale mặc định khi định dạng số và ngày"
+            explanation: "Đúng. `Locale.Category.FORMAT` dùng để xác định locale mặc định cho các bộ định dạng giá trị như số, tiền tệ, ngày giờ."
+          - id: "D"
+            answer: "Chọn múi giờ mặc định khi định dạng một `Instant`"
+            explanation: "Sai. Múi giờ là `ZoneId`/`TimeZone`, tách biệt với `Locale.Category.FORMAT`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Đặc điểm của `Locale.ROOT` trong Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Locale luôn tương ứng với tiếng Anh không có vùng"
+            explanation: "Sai. Tiếng Anh không có vùng là `Locale.ENGLISH` (mã ngôn ngữ `\"en\"`), còn `Locale.ROOT` không gắn với bất kỳ ngôn ngữ nào."
+          - id: "B"
+            answer: "Locale trung lập, mã ngôn ngữ và quốc gia đều rỗng"
+            explanation: "Đúng. `Locale.ROOT` là locale cơ sở trung lập về ngôn ngữ và quốc gia (cả `getLanguage()` và `getCountry()` đều trả về chuỗi rỗng `\"\"`)."
+          - id: "C"
+            answer: "Locale mặc định lấy theo cấu hình vùng miền máy chủ"
+            explanation: "Sai. Locale lấy theo cấu hình hệ thống là `Locale.getDefault()`, không phải hằng số `Locale.ROOT`."
+          - id: "D"
+            answer: "Locale luôn tương ứng với tiếng Anh tại Hoa Kỳ"
+            explanation: "Sai. Tiếng Anh Hoa Kỳ là `Locale.US` (`en-US`), không phải `Locale.ROOT`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Với locale có ngôn ngữ `vi` và vùng `VN`, `toLanguageTag()` biểu diễn theo dạng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên vùng hiển thị dạng `Vietnam`"
+            explanation: "Sai. `Vietnam` là tên hiển thị (`getDisplayCountry`), không phải thẻ ngôn ngữ chuẩn do `toLanguageTag()` trả về."
+          - id: "B"
+            answer: "Chuỗi mã vùng trước dạng `VN-vi`"
+            explanation: "Sai. Theo chuẩn BCP 47, mã ngôn ngữ luôn đứng trước mã vùng (`vi-VN`), không đảo ngược `VN-vi`."
+          - id: "C"
+            answer: "Chuỗi dấu gạch dưới dạng `vi_VN`"
+            explanation: "Sai. Dạng dùng dấu gạch dưới `vi_VN` là kết quả của `Locale.toString()`, còn `toLanguageTag()` dùng dấu gạch ngang chuẩn BCP 47."
+          - id: "D"
+            answer: "Thẻ BCP 47 theo dạng `vi-VN`"
+            explanation: "Đúng. `Locale.toLanguageTag()` trả về chuỗi thẻ ngôn ngữ chuẩn IETF BCP 47 ngăn cách bằng dấu gạch ngang, tạo thành `\"vi-VN\"`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Gọi `Locale.setDefault(Locale.FRANCE)` thường tác động đến phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Locale mặc định của tiến trình JVM đang chạy"
+            explanation: "Đúng. `Locale.setDefault(...)` cập nhật biến tĩnh toàn cục trong tiến trình JVM hiện tại, ảnh hưởng đến mọi mã nguồn phụ thuộc `Locale.getDefault()` sau đó."
+          - id: "B"
+            answer: "Locale mặc định của hệ điều hành cho mọi ứng dụng"
+            explanation: "Sai. Phương thức này chỉ thay đổi trạng thái trong bộ nhớ của tiến trình JVM đang chạy, không ghi đè cấu hình vùng của hệ điều hành."
+          - id: "C"
+            answer: "Locale cố định của riêng đối tượng gọi phương thức"
+            explanation: "Sai. `setDefault` là phương thức tĩnh (`static`) của lớp `Locale`, tác động trên toàn JVM chứ không gắn riêng với một đối tượng cụ thể."
+          - id: "D"
+            answer: "Locale đã lưu trong mọi file `.properties` của dự án"
+            explanation: "Sai. `Locale.setDefault` không sửa đổi nội dung hay tên của các tệp `.properties`."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Với chữ `i`, `\"i\".toUpperCase(Locale.forLanguageTag(\"tr-TR\"))` thường trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chữ `İ` hoa có dấu chấm theo quy tắc tiếng Thổ"
+            explanation: "Đúng. Trong tiếng Thổ Nhĩ Kỳ (`tr-TR`), chữ `i` thường có dấu chấm khi viết hoa trở thành `İ` (U+0130, chữ I hoa có dấu chấm) thay vì `I` thông thường."
+          - id: "B"
+            answer: "Chữ `I` hoa không dấu chấm theo quy tắc tiếng Anh"
+            explanation: "Sai. Kết quả `I` chỉ đúng với các locale như tiếng Anh hoặc `Locale.ROOT`, không đúng theo quy tắc ánh xạ chữ của tiếng Thổ `tr-TR`."
+          - id: "C"
+            answer: "Chữ `ı` thường không dấu chấm theo tiếng Thổ"
+            explanation: "Sai. Chữ `ı` không dấu chấm là dạng chữ thường tương ứng với `I` hoa trong tiếng Thổ, không phải kết quả của `\"i\".toUpperCase(...)`."
+          - id: "D"
+            answer: "Chữ `i` thường giữ nguyên vì không đổi chữ hoa"
+            explanation: "Sai. `toUpperCase` thực hiện chuyển đổi sang chữ hoa; trong tiếng Thổ chữ `i` có dạng chữ hoa riêng là `İ`."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Vì sao nên dùng `Locale.ROOT` khi chuẩn hóa chữ hoa/thường của mã định danh kỹ thuật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự phát hiện ngôn ngữ người dùng trước khi đổi chữ"
+            explanation: "Sai. `Locale.ROOT` hoàn toàn không tự nhận diện ngôn ngữ người dùng; ngược lại nó cố ý bỏ qua quy tắc riêng của từng ngôn ngữ."
+          - id: "B"
+            answer: "Thực hiện so sánh chuỗi theo cách sắp xếp tiếng Việt"
+            explanation: "Sai. Việc sắp xếp chuỗi theo quy tắc tiếng Việt cần `Collator` với locale `vi-VN`, không phải `Locale.ROOT`."
+          - id: "C"
+            answer: "Đổi chữ theo quy tắc độc lập với locale người dùng"
+            explanation: "Đúng. Dùng `toLowerCase(Locale.ROOT)` hoặc `toUpperCase(Locale.ROOT)` đảm bảo chuyển đổi đồng nhất trên mọi máy, tránh lỗi như `\"TITLE\".toLowerCase()` biến thành `\"tıtle\"` trên hệ thống dùng locale `tr-TR`."
+          - id: "D"
+            answer: "Tự thay ký tự Unicode thành byte ASCII trước khi lưu"
+            explanation: "Sai. `Locale.ROOT` chỉ quy định quy tắc ngôn ngữ cho thao tác chuyển hoa/thường, không thực hiện chuyển mã hóa ký tự sang byte ASCII."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "ResourceBundle và tài nguyên dự phòng"
+    questions:
+      - index: 0
+        question: "Giả sử tệp `Messages_vi_VN.properties` tồn tại, `getBundle(\"Messages\", vi_VN)` ưu tiên tài nguyên nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ưu tiên `Messages_vi.properties` vì bỏ qua region"
+            explanation: "Sai. `ResourceBundle` chỉ tìm xuống `Messages_vi.properties` khi không tìm thấy tệp khớp đầy đủ hơn là `Messages_vi_VN.properties`."
+          - id: "B"
+            answer: "Ưu tiên `Messages_en_US.properties` theo ngôn ngữ JVM"
+            explanation: "Sai. Locale mặc định của JVM chỉ đóng vai trò nhánh fallback nếu chuỗi tìm kiếm của locale yêu cầu (`vi_VN`) không tìm thấy bundle nào."
+          - id: "C"
+            answer: "Ưu tiên `Messages_vi_VN.properties` theo locale yêu cầu"
+            explanation: "Đúng. `ResourceBundle.getBundle` luôn tìm từ ứng viên cụ thể nhất trước (`Messages_vi_VN`), rồi mới giảm dần sang `Messages_vi` và `Messages`."
+          - id: "D"
+            answer: "Ưu tiên `Messages.properties` bất kể locale yêu cầu"
+            explanation: "Sai. `Messages.properties` là bundle gốc (root fallback) được kiểm tra sau cùng trong chuỗi tìm kiếm, không được ưu tiên trước bundle khớp locale."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi khóa thiếu trong `Messages_vi_VN` nhưng có ở cha `Messages_vi`, `ResourceBundle` thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném lỗi ngay khi bundle chi tiết thiếu khóa"
+            explanation: "Sai. `ResourceBundle` liên kết chuỗi kế thừa cha-con (parent chain), chỉ ném `MissingResourceException` nếu cả chuỗi lên tới root đều không có khóa."
+          - id: "B"
+            answer: "Tìm giá trị qua bundle cha `Messages_vi`"
+            explanation: "Đúng. Nếu một khóa không có trong `Messages_vi_VN`, `ResourceBundle` sẽ tự động tra cứu ngược lên bundle cha trong chuỗi là `Messages_vi` (rồi đến `Messages`)."
+          - id: "C"
+            answer: "Chỉ tìm khóa trong bundle `Messages.properties`"
+            explanation: "Sai. `ResourceBundle` tìm theo thứ tự cha trực tiếp là `Messages_vi` trước khi lên đến bundle gốc `Messages.properties`."
+          - id: "D"
+            answer: "Chuyển toàn bộ bundle sang locale mặc định JVM"
+            explanation: "Sai. Khi tra khóa còn thiếu trong một bundle đã tải, cơ chế lookup chỉ đi ngược chuỗi cha của chính bundle đó chứ không đổi sang locale mặc định JVM."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Khi `getString(\"title\")` không tìm được khóa trong chuỗi bundle, kết quả nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ném `MissingResourceException` khi truy xuất khóa"
+            explanation: "Đúng. Nếu cả bundle hiện tại và mọi bundle cha trong chuỗi đều không chứa khóa `title`, `ResourceBundle.getString` sẽ ném `MissingResourceException`."
+          - id: "B"
+            answer: "Trả `null` khi truy xuất khóa không tồn tại"
+            explanation: "Sai. `ResourceBundle.getString` không trả `null` khi thiếu khóa mà ném ngoại lệ unchecked `MissingResourceException`."
+          - id: "C"
+            answer: "Trả chuỗi `title` như giá trị mặc định của khóa"
+            explanation: "Sai. API chuẩn `ResourceBundle` không tự trả lại tên khóa khi khóa bị thiếu."
+          - id: "D"
+            answer: "Trả chuỗi rỗng và tiếp tục chạy như bình thường"
+            explanation: "Sai. Thiếu khóa được xem là thiếu tài nguyên bắt buộc nên phương thức sẽ ném `MissingResourceException` thay vì trả chuỗi rỗng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Base name `com.example.i18n.Messages` tương ứng vị trí tệp `.properties` nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đường dẫn `com/example/i18n/Messages.properties`"
+            explanation: "Đúng. Trong `ResourceBundle.getBundle`, các dấu chấm của base name được quy đổi thành dấu phân tách thư mục trên classpath thành `com/example/i18n/Messages.properties`."
+          - id: "B"
+            answer: "Đường dẫn `com/example/i18n.properties/Messages`"
+            explanation: "Sai. Phần mở rộng `.properties` phải gắn vào tên tệp cuối cùng (`Messages.properties`), không phải gắn vào tên thư mục `i18n`."
+          - id: "C"
+            answer: "Đường dẫn `com.example.i18n/Messages.properties`"
+            explanation: "Sai. Mỗi phần tử giữa các dấu chấm trong base name tương ứng với một cấp thư mục riêng (`com/example/i18n`), không giữ nguyên dấu chấm làm tên một thư mục."
+          - id: "D"
+            answer: "Đường dẫn `Messages/com/example/i18n.properties`"
+            explanation: "Sai. Cấu trúc gói bị đảo ngược; tên package đứng trước làm thư mục còn `Messages` là tên tệp `.properties`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Ý nghĩa của `ResourceBundle.getLocale()` trên bundle đã tải là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho biết locale được truyền vào dù đã fallback"
+            explanation: "Sai. Nếu yêu cầu `vi_VN` nhưng chỉ có tệp `Messages_vi.properties`, `getLocale()` trả về `vi` (hoặc `Locale.ROOT` nếu tải `Messages.properties`), không phải `vi_VN` đã truyền vào."
+          - id: "B"
+            answer: "Cho biết locale của luồng đang gọi `getString`"
+            explanation: "Sai. `ResourceBundle` không gắn locale theo từng luồng gọi `getString`."
+          - id: "C"
+            answer: "Cho biết locale của bundle thực tế được tìm thấy"
+            explanation: "Đúng. `ResourceBundle.getLocale()` trả về đối tượng `Locale` tương ứng với tệp/lớp bundle thực sự đã được nạp sau quá trình tìm kiếm và fallback."
+          - id: "D"
+            answer: "Cho biết locale mặc định hiện tại của hệ điều hành"
+            explanation: "Sai. Locale mặc định của JVM/hệ thống lấy qua `Locale.getDefault()`, không phải từ `ResourceBundle.getLocale()`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Từ Java 9, khi không tùy chỉnh cấu hình, `PropertyResourceBundle` đọc dữ liệu tệp bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn dùng UTF-16LE rồi fallback sang UTF-8"
+            explanation: "Sai. Java 9 dùng UTF-8 làm bảng mã mặc định cho tệp `.properties` của `PropertyResourceBundle`, không phải UTF-16LE."
+          - id: "B"
+            answer: "Thử UTF-8 và có thể fallback sang ISO-8859-1"
+            explanation: "Đúng. Từ JDK 9, `PropertyResourceBundle` đọc tệp `.properties` theo UTF-8; nếu gặp chuỗi byte không hợp lệ theo UTF-8, nó tự fallback sang đọc bằng ISO-8859-1 để tương thích ngược."
+          - id: "C"
+            answer: "Luôn dùng charset mặc định của hệ điều hành"
+            explanation: "Sai. `PropertyResourceBundle` dùng UTF-8 (có fallback ISO-8859-1) độc lập với charset mặc định của hệ điều hành."
+          - id: "D"
+            answer: "Chỉ cho phép ký tự ASCII không dấu trong tệp"
+            explanation: "Sai. Từ Java 9 có thể viết trực tiếp ký tự Unicode (như tiếng Việt có dấu) bằng UTF-8 trong `.properties` mà không cần escape `\\uXXXX`."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Nếu `ListResourceBundle` chứa một giá trị không phải `String`, nên lấy giá trị đó bằng API nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `getString(key)` để ép giá trị thành chuỗi"
+            explanation: "Sai. `getString(key)` thực hiện ép kiểu trực tiếp `(String) getObject(key)` nên sẽ ném `ClassCastException` nếu giá trị không phải `String`."
+          - id: "B"
+            answer: "Dùng `getObject(key)` để lấy giá trị dạng `Object`"
+            explanation: "Đúng. `ListResourceBundle` lưu cặp key-value với value là `Object`, nên khi giá trị không phải `String` (ví dụ `Integer`, `ImageIcon`, mảng tùy ý) cần gọi `getObject(key)`."
+          - id: "C"
+            answer: "Dùng `getStringArray(key)` để trả bất kỳ object"
+            explanation: "Sai. `getStringArray(key)` chỉ dùng cho giá trị kiểu `String[]` và sẽ ném `ClassCastException` với các kiểu đối tượng khác."
+          - id: "D"
+            answer: "Dùng `toString()` để lấy đúng giá trị theo khóa"
+            explanation: "Sai. `toString()` chỉ trả về mô tả chuỗi của bản thân đối tượng bundle, không nhận tham số `key` để tra cứu tài nguyên."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi chỉnh sửa file bundle nhưng JVM đang cache dữ liệu cũ, API nào có thể xóa cache?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `System.gc()` để xóa toàn bộ bundle cache"
+            explanation: "Sai. `System.gc()` chỉ gợi ý bộ thu gom rác chạy, không đảm bảo giải phóng bộ nhớ đệm nội bộ của `ResourceBundle` đúng lúc."
+          - id: "B"
+            answer: "Gọi `Locale.setDefault()` để xóa bundle cache"
+            explanation: "Sai. Thay đổi locale mặc định không xóa các bundle đã được nạp và lưu trong cache của `ResourceBundle`."
+          - id: "C"
+            answer: "Gọi `MessageFormat.format()` để xóa bundle cache"
+            explanation: "Sai. `MessageFormat.format` chỉ định dạng chuỗi thông điệp, không liên quan đến cache của `ResourceBundle`."
+          - id: "D"
+            answer: "Gọi `ResourceBundle.clearCache()` để xóa bundle cache"
+            explanation: "Đúng. `ResourceBundle.clearCache()` (hoặc `clearCache(ClassLoader)`) xóa toàn bộ tài nguyên đã cache để lần gọi `getBundle` tiếp theo nạp lại dữ liệu mới."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "MessageFormat và thông điệp tham số hóa"
+    questions:
+      - index: 0
+        question: "Trong pattern `\"Xin chào {0}, mã {1}\"` của `MessageFormat`, số `0` và `1` đại diện cho gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số đối số truyền vào, tính từ phần tử đầu tiên"
+            explanation: "Đúng. Trong `MessageFormat`, `{0}` và `{1}` là argument index (đánh số từ `0`) trỏ tới phần tử thứ nhất và thứ hai trong mảng đối số truyền vào."
+          - id: "B"
+            answer: "Vị trí dòng văn bản để ngắt trước khi hiển thị"
+            explanation: "Sai. Các con số trong ngoặc nhọn không phải số dòng hay vị trí ngắt dòng."
+          - id: "C"
+            answer: "Số lần lặp lại định dạng của chuỗi đầu vào"
+            explanation: "Sai. `MessageFormat` không lặp lại chuỗi theo số trong ngoặc nhọn mà thay thế chúng bằng giá trị của đối số tương ứng."
+          - id: "D"
+            answer: "Thứ tự locale ưu tiên khi tìm trong bundle cha"
+            explanation: "Sai. Thứ tự ưu tiên tìm `ResourceBundle` không liên quan đến các placeholder `{0}`, `{1}` trong `MessageFormat`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Để hiển thị dấu nháy đơn thật trong `MessageFormat` pattern, cách phổ biến là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Viết dấu nháy đơn hai lần liền nhau `''`"
+            explanation: "Đúng. Trong `MessageFormat`, dấu nháy đơn `'` dùng để mở/đóng đoạn ký tự nguyên văn (ví dụ `'{0}'`), nên muốn xuất một dấu nháy đơn thật phải viết lặp đôi `''`."
+          - id: "B"
+            answer: "Đặt ký tự gạch chéo ngược trước dấu nháy `\\'`"
+            explanation: "Sai. `MessageFormat` không dùng dấu `\\` để escape dấu nháy đơn trong pattern; dùng `\\'` sẽ giữ nguyên dấu gạch chéo ngược và bắt đầu đoạn trích dẫn."
+          - id: "C"
+            answer: "Đặt ký tự dấu phần trăm trước dấu nháy `%'`"
+            explanation: "Sai. Ký tự `%` không phải ký tự escape của `MessageFormat`."
+          - id: "D"
+            answer: "Đặt ký tự dấu ngoặc kép trước dấu nháy `\"'`"
+            explanation: "Sai. Dấu ngoặc kép `\"` không có chức năng escape dấu nháy đơn trong pattern của `MessageFormat`."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Cách nào thiết lập locale trực tiếp cho một đối tượng `MessageFormat`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi tạo `new MessageFormat(locale, pattern)`"
+            explanation: "Sai. Thứ tự tham số của constructor `MessageFormat` bị đảo ngược; tham số đầu tiên phải là `String pattern`, sau đó mới đến `Locale`."
+          - id: "B"
+            answer: "Khởi tạo `new MessageFormat(pattern, charset)`"
+            explanation: "Sai. `MessageFormat` không có constructor nhận `Charset`."
+          - id: "C"
+            answer: "Khởi tạo `new MessageFormat(pattern, locale)`"
+            explanation: "Đúng. Constructor `MessageFormat(String pattern, Locale locale)` thiết lập trực tiếp mẫu thông điệp và vùng miền định dạng cho đối tượng."
+          - id: "D"
+            answer: "Khởi tạo `new MessageFormat(charset, locale)`"
+            explanation: "Sai. `MessageFormat` không có constructor nhận `Charset` và `Locale`; bắt buộc phải truyền `pattern` kiểu `String`."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Với pattern `\"{0,number}\"`, `MessageFormat` định dạng đối số số bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bằng định dạng số phụ thuộc locale của MessageFormat"
+            explanation: "Đúng. Kiểu định dạng `number` sử dụng `NumberFormat.getInstance(getLocale())` để hiển thị dấu phân nhóm và dấu thập phân đúng theo `Locale` của `MessageFormat`."
+          - id: "B"
+            answer: "Bằng mã chữ số ASCII bất kể locale đang dùng"
+            explanation: "Sai. Định dạng số có xét đến ký hiệu phân nhóm, dấu thập phân và hệ chữ số của `Locale` đang cấu hình trên `MessageFormat`."
+          - id: "C"
+            answer: "Bằng biểu diễn nhị phân cố định của đối số số"
+            explanation: "Sai. `{0,number}` định dạng số dạng thập phân thân thiện với người dùng theo locale, không chuyển sang chuỗi nhị phân."
+          - id: "D"
+            answer: "Bằng tên ngôn ngữ trong locale của MessageFormat"
+            explanation: "Sai. `{0,number}` định dạng chính giá trị số được truyền vào, không in ra tên ngôn ngữ của locale."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Với pattern `\"{0,date,short}\"`, đối số nào tương thích với bộ định dạng ngày mặc định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi ISO 8601 truyền thẳng vào vị trí số 0"
+            explanation: "Sai. Bộ định dạng `date` của `MessageFormat` dùng `DateFormat` truyền thống nên không nhận kiểu `String`; truyền chuỗi sẽ gây `IllegalArgumentException`."
+          - id: "B"
+            answer: "Đường dẫn `java.nio.file.Path` truyền vào vị trí 0"
+            explanation: "Sai. `Path` không phải đối tượng ngày giờ hợp lệ cho `DateFormat` nên sẽ bị từ chối bằng `IllegalArgumentException`."
+          - id: "C"
+            answer: "Đối tượng `java.time.LocalDate` truyền vào vị trí 0"
+            explanation: "Sai. `MessageFormat` của gói `java.text` chỉ dùng `DateFormat` cũ nên không hỗ trợ trực tiếp `java.time.LocalDate` mà sẽ ném `IllegalArgumentException`."
+          - id: "D"
+            answer: "Đối tượng `java.util.Date` truyền vào vị trí số 0"
+            explanation: "Đúng. Subformat `date` bên trong `MessageFormat` sử dụng `DateFormat` truyền thống, nhận trực tiếp đối tượng `java.util.Date` (hoặc số milliseconds)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong `MessageFormat`, kiểu `choice` được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chọn charset theo dấu hiệu byte của đầu vào"
+            explanation: "Sai. `choice` hoàn toàn không xử lý charset hay byte đầu vào."
+          - id: "B"
+            answer: "Chọn timezone theo định dạng giờ đã truyền"
+            explanation: "Sai. `choice` không dùng để chọn múi giờ."
+          - id: "C"
+            answer: "Chọn mẫu văn bản theo giá trị số của đối số"
+            explanation: "Đúng. Kiểu `choice` sử dụng `ChoiceFormat` để ánh xạ các khoảng giá trị số của đối số sang các đoạn văn bản khác nhau (thường dùng cho số ít/số nhiều)."
+          - id: "D"
+            answer: "Chọn tên tệp bundle theo đường dẫn tài nguyên"
+            explanation: "Sai. Việc chọn tệp `ResourceBundle` thuộc cơ chế tra cứu tài nguyên theo `Locale`, không phải chức năng của `choice` trong `MessageFormat`."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi tái sử dụng `MessageFormat` qua nhiều luồng, lưu ý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng immutable, có thể sửa không đồng bộ"
+            explanation: "Sai. `MessageFormat` kế thừa `java.text.Format`, là lớp mutable (có các setter như `setLocale`, `applyPattern`) và không an toàn cho đa luồng."
+          - id: "B"
+            answer: "Mỗi đối tượng tự tạo một luồng xử lý độc lập"
+            explanation: "Sai. `MessageFormat` thực thi đồng bộ trên chính luồng gọi `format`, không tự sinh luồng riêng."
+          - id: "C"
+            answer: "JVM tự sao chép đối tượng khi nhiều luồng gọi"
+            explanation: "Sai. JVM không tự nhân bản `MessageFormat`; nhiều luồng truy cập chung một instance có thể gây sai lệch kết quả hoặc lỗi trạng thái."
+          - id: "D"
+            answer: "Đối tượng mutable, cần đồng bộ nếu dùng chung"
+            explanation: "Đúng. `MessageFormat` không thread-safe vì lưu trạng thái mutable nội bộ khi định dạng/phân tích, nên cần tạo mới cho mỗi lần dùng, dùng `ThreadLocal` hoặc đồng bộ hóa."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Định dạng số và tiền tệ theo vùng miền"
+    questions:
+      - index: 0
+        question: "`NumberFormat.getNumberInstance(Locale.GERMANY)` với `1234.5` thường hiển thị thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng dấu chấm phân nhóm và dấu chấm thập phân"
+            explanation: "Sai. Nếu cả hai đều là dấu chấm thì không phân biệt được phần nghìn và phần thập phân; chuẩn Đức dùng dấu phẩy cho phần thập phân."
+          - id: "B"
+            answer: "Dùng dấu chấm phân nhóm và dấu phẩy thập phân"
+            explanation: "Đúng. Theo quy ước vùng Đức (`de-DE`), `1234.5` được định dạng thành `\"1.234,5\"` với dấu chấm phân nhóm hàng nghìn và dấu phẩy thập phân."
+          - id: "C"
+            answer: "Dùng dấu phẩy phân nhóm và dấu chấm thập phân"
+            explanation: "Sai. Dấu phẩy phân nhóm và dấu chấm thập phân (`\"1,234.5\"`) là quy ước của tiếng Anh/Hoa Kỳ (`Locale.US`), không phải `Locale.GERMANY`."
+          - id: "D"
+            answer: "Dùng dấu cách phân nhóm và dấu chấm thập phân"
+            explanation: "Sai. `Locale.GERMANY` dùng dấu chấm phân nhóm và dấu phẩy thập phân (còn một số vùng như Pháp dùng dấu cách phân nhóm và dấu phẩy thập phân)."
+        correctAnswerId: "B"
+      - index: 1
+        question: "`NumberFormat.getPercentInstance(Locale.US).format(0.25)` thường trả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuỗi `250%` nhân thêm một bậc khi hiển thị"
+            explanation: "Sai. `PercentInstance` nhân giá trị đầu vào với `100` (không phải `1000`), nên `0.25 * 100 = 25`."
+          - id: "B"
+            answer: "Chuỗi `25%` biểu diễn một phần tư dưới dạng phần trăm"
+            explanation: "Đúng. Bộ định dạng phần trăm tự động nhân giá trị tỷ lệ `0.25` với `100` và gắn ký hiệu `%` theo quy ước `Locale.US`, tạo ra `\"25%\"`."
+          - id: "C"
+            answer: "Chuỗi `0.25` bỏ qua mọi ký hiệu phần trăm"
+            explanation: "Sai. `getPercentInstance` luôn quy đổi sang phần trăm kèm ký hiệu `%`, không trả về số thập phân thuần túy `0.25`."
+          - id: "D"
+            answer: "Chuỗi `0.25%` giữ nguyên trị số rồi thêm dấu phần trăm"
+            explanation: "Sai. `NumberFormat.getPercentInstance` coi `1.0` là `100%`, do đó `0.25` tương ứng với `25%` chứ không phải `0.25%`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "`NumberFormat.getCurrencyInstance(locale)` có tự chuyển đổi tỷ giá giữa các tiền tệ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự truy vấn tỷ giá mới nhất rồi đổi sang tiền địa phương"
+            explanation: "Sai. Thư viện chuẩn JDK không kết nối mạng hay tích hợp dịch vụ tỷ giá hối đoái để quy đổi tiền tệ."
+          - id: "B"
+            answer: "Tự nhân tỷ giá mặc định tích hợp trong bộ JDK"
+            explanation: "Sai. JDK không lưu bảng tỷ giá tĩnh hay tự nhân hệ số quy đổi nào khi gọi `format`."
+          - id: "C"
+            answer: "Chỉ định dạng giá trị, không tự đổi tiền theo tỷ giá"
+            explanation: "Đúng. `getCurrencyInstance(locale)` chỉ định dạng con số theo ký hiệu tiền tệ, vị trí ký hiệu và dấu phân cách của `locale`, hoàn toàn giữ nguyên giá trị số gốc."
+          - id: "D"
+            answer: "Tự chuyển đổi chính xác nếu locale khác vùng tiền"
+            explanation: "Sai. Dù đổi `locale` khác nhau, con số truyền vào vẫn không bị quy đổi tỷ giá; nếu hiển thị sai ngữ cảnh sẽ dẫn tới sai lệch mệnh giá."
+        correctAnswerId: "C"
+      - index: 3
+        question: "`Currency.getInstance(Locale.JAPAN).getCurrencyCode()` thông thường trả mã nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã tiền tệ `JPN` theo chuẩn ISO 4217"
+            explanation: "Sai. `JPN` là mã quốc gia 3 chữ cái theo chuẩn ISO 3166-1 alpha-3, không phải mã tiền tệ ISO 4217."
+          - id: "B"
+            answer: "Mã tiền tệ `YEN` theo chuẩn ISO 4217"
+            explanation: "Sai. Dù tên gọi là Yen Nhật, mã tiền tệ chuẩn ISO 4217 là `JPY` chứ không phải `YEN`."
+          - id: "C"
+            answer: "Mã tiền tệ `JP` theo chuẩn ISO 4217"
+            explanation: "Sai. `JP` là mã quốc gia 2 chữ cái (ISO 3166-1 alpha-2) của Nhật Bản, không phải mã tiền tệ 3 ký tự."
+          - id: "D"
+            answer: "Mã tiền tệ `JPY` theo chuẩn ISO 4217"
+            explanation: "Đúng. `Currency.getInstance(Locale.JAPAN).getCurrencyCode()` trả về mã tiền tệ chuẩn ISO 4217 gồm 3 chữ cái là `\"JPY\"`."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Dùng API nào lấy các ký hiệu phân nhóm và thập phân theo locale cho `DecimalFormat`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`CurrencyFormatSymbols.getInstance(locale)`"
+            explanation: "Sai. Không tồn tại lớp `CurrencyFormatSymbols` trong thư viện chuẩn Java (`java.text`)."
+          - id: "B"
+            answer: "`DecimalFormatSymbols.getInstance(locale)`"
+            explanation: "Đúng. `DecimalFormatSymbols.getInstance(locale)` trả về bộ ký hiệu định dạng số theo vùng miền (dấu thập phân, dấu phân nhóm, ký hiệu phần trăm, ký hiệu tiền tệ) dùng cho `DecimalFormat`."
+          - id: "C"
+            answer: "`DecimalFormat.getInstance(locale)`"
+            explanation: "Sai. `DecimalFormat` kế thừa `NumberFormat.getInstance(locale)` trả về bộ định dạng `NumberFormat`, không phải đối tượng chứa riêng các ký hiệu cho `DecimalFormat`."
+          - id: "D"
+            answer: "`NumberFormatSymbols.getInstance(locale)`"
+            explanation: "Sai. Không tồn tại lớp `NumberFormatSymbols` trong API chuẩn của Java."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Với `NumberFormat.setParseIntegerOnly(true)`, điều nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc định dạng luôn làm tròn mọi phần thập phân"
+            explanation: "Sai. Tùy chọn `setParseIntegerOnly` không làm thay đổi hành vi làm tròn khi gọi `format(...)`."
+          - id: "B"
+            answer: "Buộc trình parse từ chối tất cả chuỗi có dấu phẩy"
+            explanation: "Sai. Trình parse không từ chối hay ném lỗi cho chuỗi có phần thập phân mà sẽ dừng đọc tại dấu thập phân và trả về phần nguyên (hoặc vẫn đọc dấu phẩy phân nhóm tùy locale)."
+          - id: "C"
+            answer: "Chỉ điều chỉnh cách format, không thay đổi cách parse"
+            explanation: "Sai. Ngược lại hoàn toàn: cờ `parseIntegerOnly` chỉ tác động lên thao tác `parse`, không tác động lên `format`."
+          - id: "D"
+            answer: "Chỉ điều chỉnh cách parse, không thay đổi cách format"
+            explanation: "Đúng. `setParseIntegerOnly(true)` chỉ yêu cầu `NumberFormat.parse(...)` dừng lại sau khi đọc xong phần nguyên của chuỗi số, hoàn toàn không ảnh hưởng đến đầu ra của `format(...)`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Với `NumberFormat` có một chữ số thập phân và `HALF_UP`, giá trị `1.25` thành gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị `1.2` khi làm tròn đến một chữ số"
+            explanation: "Sai. Kết quả `1.2` xảy ra với chế độ làm tròn `HALF_EVEN` (làm tròn về số chẵn gần nhất) hoặc `DOWN`/`HALF_DOWN`, không phải `HALF_UP`."
+          - id: "B"
+            answer: "Giá trị `1.25` khi giữ cả hai chữ số"
+            explanation: "Sai. Khi giới hạn số chữ số thập phân tối đa là `1` (`setMaximumFractionDigits(1)`), kết quả chỉ giữ một chữ số sau dấu thập phân."
+          - id: "C"
+            answer: "Giá trị `2.0` khi làm tròn đến số nguyên"
+            explanation: "Sai. `1.25` làm tròn đến 1 chữ số thập phân không thể nhảy lên `2.0`."
+          - id: "D"
+            answer: "Giá trị `1.3` khi làm tròn đến một chữ số"
+            explanation: "Đúng. Với `RoundingMode.HALF_UP`, chữ số ở hàng phần trăm là `5` nên làm tròn lên tại hàng phần mười, biến `1.25` thành `1.3`."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi nhiều luồng cần dùng cùng một `NumberFormat`, khuyến nghị nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không giả định thread-safe; dùng riêng hoặc đồng bộ"
+            explanation: "Đúng. Theo tài liệu JDK, các lớp con của `NumberFormat` không được đồng bộ hóa và có trạng thái nội bộ thay đổi được, nên cần tạo instance riêng cho mỗi luồng, dùng `ThreadLocal` hoặc đồng bộ hóa."
+          - id: "B"
+            answer: "Có thể sửa pattern tùy ý từ các luồng song song"
+            explanation: "Sai. Thay đổi cấu hình hay gọi `format`/`parse` đồng thời từ nhiều luồng trên cùng một `NumberFormat` sẽ gây race condition và sai kết quả."
+          - id: "C"
+            answer: "Không cần đồng bộ vì mọi thuộc tính đều immutable"
+            explanation: "Sai. `NumberFormat` là lớp mutable (có `setMaximumFractionDigits`, `setRoundingMode`, v.v.) và cũng không thread-safe ngay cả khi chỉ đọc."
+          - id: "D"
+            answer: "Chỉ cần gọi `format` một lần để khóa đối tượng"
+            explanation: "Sai. Gọi `format` không làm `NumberFormat` trở thành immutable hay khóa đối tượng cho an toàn đa luồng."
+        correctAnswerId: "A"
+  - groupID: 5
+    groupName: "Định dạng ngày giờ đa vùng miền"
+    questions:
+      - index: 0
+        question: "Để format ngày theo vùng miền với `DateTimeFormatter`, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ofLocalizedDate(style).withCharset(locale)`"
+            explanation: "Sai. `DateTimeFormatter` không có phương thức `withCharset(...)`."
+          - id: "B"
+            answer: "`ofLocalizedDate(style).withZone(locale)`"
+            explanation: "Sai. Phương thức `withZone(...)` nhận tham số kiểu `ZoneId` (múi giờ), không nhận `Locale`."
+          - id: "C"
+            answer: "`ofLocalizedDate(style).withFormat(locale)`"
+            explanation: "Sai. `DateTimeFormatter` không có phương thức `withFormat(...)`."
+          - id: "D"
+            answer: "`ofLocalizedDate(style).withLocale(locale)`"
+            explanation: "Đúng. `DateTimeFormatter.ofLocalizedDate(FormatStyle).withLocale(locale)` tạo bộ định dạng ngày chuẩn theo quy ước ngôn ngữ và vùng miền của `locale`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Phát biểu nào đúng về `DateTimeFormatter` so với `SimpleDateFormat`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`SimpleDateFormat` immutable và thread-safe"
+            explanation: "Sai. `SimpleDateFormat` kế thừa `DateFormat`, là đối tượng mutable và nổi tiếng không an toàn khi dùng chung giữa nhiều luồng."
+          - id: "B"
+            answer: "`SimpleDateFormat` luôn dùng UTC để định dạng"
+            explanation: "Sai. Mặc định `SimpleDateFormat` sử dụng múi giờ mặc định của hệ thống (`TimeZone.getDefault()`), không cố định ở UTC."
+          - id: "C"
+            answer: "`DateTimeFormatter` mutable và không thread-safe"
+            explanation: "Sai. Mô tả đó thuộc về `SimpleDateFormat` chứ không phải `DateTimeFormatter` của gói `java.time.format`."
+          - id: "D"
+            answer: "`DateTimeFormatter` immutable và thread-safe"
+            explanation: "Đúng. `DateTimeFormatter` được thiết kế bất biến (`immutable`) và an toàn đa luồng (`thread-safe`), nên có thể dùng lại như hằng số dùng chung."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với pattern `\"d MMMM uuuu\"` của `DateTimeFormatter`, locale ảnh hưởng phần nào rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trị số năm từ ký hiệu `uuuu` theo timezone"
+            explanation: "Sai. Ký hiệu `uuuu` biểu diễn số năm theo lịch; timezone có thể ảnh hưởng chuyển ngày nhưng tên/ngôn ngữ từ `locale` không đổi trị số năm."
+          - id: "B"
+            answer: "Số ngày trong tháng từ ký hiệu `d` theo charset"
+            explanation: "Sai. Ký hiệu `d` in ra số thứ tự ngày trong tháng (1–31), không phụ thuộc charset."
+          - id: "C"
+            answer: "Ngôn ngữ của tên tháng từ ký hiệu `MMMM`"
+            explanation: "Đúng. Ký hiệu `MMMM` hiển thị tên tháng đầy đủ (như `January` ở `en-US`, `tháng 1` ở `vi-VN`, `janvier` ở `fr-FR`) trực tiếp theo `Locale` của formatter."
+          - id: "D"
+            answer: "Số đối tượng `LocalDate` được tạo khi format"
+            explanation: "Sai. Việc gọi `format` chỉ tạo chuỗi kết quả từ `LocalDate` đầu vào, không tạo nhiều `LocalDate` phụ thuộc vào locale."
+        correctAnswerId: "C"
+      - index: 3
+        question: "`LocalDate` khác `ZonedDateTime` chủ yếu ở thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`LocalDate` luôn giữ giờ và vùng thời gian"
+            explanation: "Sai. Đây là đặc điểm của `ZonedDateTime`, không phải của `LocalDate`."
+          - id: "B"
+            answer: "`LocalDate` không giữ giờ và vùng thời gian"
+            explanation: "Đúng. `LocalDate` chỉ lưu thông tin ngày (năm, tháng, ngày) mà không có giờ-phút-giây hay múi giờ (`ZoneId`), khác với `ZonedDateTime`."
+          - id: "C"
+            answer: "`LocalDate` luôn lưu offset UTC của hệ thống"
+            explanation: "Sai. `LocalDate` hoàn toàn không chứa thông tin `ZoneOffset` hay `ZoneId`."
+          - id: "D"
+            answer: "`LocalDate` lưu giờ nhưng không lưu ngày"
+            explanation: "Sai. Lớp chỉ lưu giờ không lưu ngày là `LocalTime`, còn `LocalDate` chỉ lưu ngày."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn format một `Instant` bằng pattern có trường giờ địa phương, cần cấu hình gì cho formatter?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt pattern qua `withPattern(String)`"
+            explanation: "Sai. `DateTimeFormatter` không có phương thức `withPattern(String)`; bản thân `Instant` thiếu thông tin múi giờ nên cần gắn `ZoneId`."
+          - id: "B"
+            answer: "Đặt locale qua `withLocale(Locale)`"
+            explanation: "Sai. `withLocale` chỉ đổi ngôn ngữ/quy ước trình bày; `Instant` không tự biết múi giờ để quy đổi thành giờ-ngày địa phương nếu thiếu `ZoneId`."
+          - id: "C"
+            answer: "Đặt zone qua `withZone(ZoneId)`"
+            explanation: "Đúng. `Instant` là mốc thời gian tuyệt đối trên trục UTC và không mang múi giờ, nên để format các trường ngày/giờ địa phương cần cấu hình `withZone(ZoneId)` trên `DateTimeFormatter`."
+          - id: "D"
+            answer: "Đặt charset qua `withCharset(Charset)`"
+            explanation: "Sai. `DateTimeFormatter` không có phương thức `withCharset` và charset không quy định múi giờ."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Để chọn ký hiệu chữ số và dấu âm của `DateTimeFormatter`, API nào trực tiếp phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `withResolverStyle(ResolverStyle)`"
+            explanation: "Sai. `ResolverStyle` (`STRICT`, `SMART`, `LENIENT`) kiểm soát độ nghiêm ngặt khi parse ngày giờ chứ không chọn bộ ký hiệu chữ số hay dấu âm."
+          - id: "B"
+            answer: "Dùng `withZone(ZoneId)` để chọn vùng giờ"
+            explanation: "Sai. `withZone(ZoneId)` chỉ gán múi giờ để quy đổi mốc thời gian, không cấu hình hệ chữ số hay dấu âm."
+          - id: "C"
+            answer: "Dùng `withDecimalStyle(DecimalStyle)`"
+            explanation: "Đúng. `DecimalStyle` định nghĩa bộ chữ số (`0` hoặc hệ chữ số bản địa), dấu thập phân và ký hiệu dấu cộng/trừ dùng trong `DateTimeFormatter` thông qua `withDecimalStyle(...)`."
+          - id: "D"
+            answer: "Dùng `withChronology(Chronology)`"
+            explanation: "Sai. `Chronology` xác định hệ thống lịch (như ISO, Nhật Bản, Thái Lan) chứ không cấu hình riêng ký hiệu chữ số và dấu âm."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Xử lý Unicode, văn bản đa ngôn ngữ và kiểm thử"
+    questions:
+      - index: 0
+        question: "Đối với chuỗi Java chứa một emoji ngoài BMP như `\"😀\"`, `length()` thông thường bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị `2` vì chuỗi dùng hai UTF-16 code unit"
+            explanation: "Đúng. `String.length()` đếm số lượng đơn vị mã UTF-16 (`char`); emoji ngoài mặt phẳng BMP (`U+1F600`) cần một cặp surrogate gồm `2` UTF-16 code unit."
+          - id: "B"
+            answer: "Giá trị `1` vì chuỗi chỉ có một Unicode code point"
+            explanation: "Sai. `1` là số Unicode code point (trả về bởi `codePointCount`), không phải số UTF-16 `char` do `length()` đếm."
+          - id: "C"
+            answer: "Giá trị `4` vì UTF-8 dùng bốn byte cho emoji"
+            explanation: "Sai. Emoji này chiếm 4 byte khi mã hóa sang UTF-8 (`getBytes(UTF_8).length`), nhưng nội bộ `String` dùng UTF-16 nên `length()` trả về `2`."
+          - id: "D"
+            answer: "Giá trị `0` vì emoji không phải ký tự chữ cái"
+            explanation: "Sai. `String.length()` đếm mọi UTF-16 code unit trong chuỗi bất kể loại ký tự."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Muốn đếm Unicode code point của chuỗi có surrogate pair, API nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phương thức `length()` trên chuỗi gốc"
+            explanation: "Sai. `length()` trả về số UTF-16 code unit (`char`), nên mỗi cặp surrogate sẽ bị đếm thành `2` thay vì `1` code point."
+          - id: "B"
+            answer: "Phương thức `codePointCount(0, length())`"
+            explanation: "Đúng. `String.codePointCount(0, str.length())` đếm chính xác số lượng Unicode code point thực sự, gộp mỗi cặp surrogate thành một code point."
+          - id: "C"
+            answer: "Phương thức `getBytes().length` trên chuỗi"
+            explanation: "Sai. `getBytes().length` trả về số byte sau khi mã hóa theo charset mặc định, phụ thuộc bảng mã chứ không phải số Unicode code point."
+          - id: "D"
+            answer: "Phương thức `charAt(0)` trên chuỗi"
+            explanation: "Sai. `charAt(0)` chỉ trả về giá trị `char` (UTF-16 code unit) đầu tiên chứ không đếm số code point."
+        correctAnswerId: "B"
+      - index: 2
+        question: "`Normalizer.normalize(text, Normalizer.Form.NFC)` có mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sắp xếp các chữ cái theo thứ tự locale"
+            explanation: "Sai. Sắp xếp chuỗi theo quy tắc ngôn ngữ là nhiệm vụ của `Collator`, không phải `Normalizer`."
+          - id: "B"
+            answer: "Loại bỏ mọi dấu thanh của tiếng Việt khỏi chuỗi"
+            explanation: "Sai. `NFC` giữ nguyên dấu thanh; nó chỉ hợp nhất ký tự gốc và dấu kết hợp thành ký tự dựng sẵn chính tắc (ví dụ `a` + dấu sắc thành `á`)."
+          - id: "C"
+            answer: "Chuẩn hóa Unicode theo dạng ghép chính tắc"
+            explanation: "Đúng. `Normalizer.Form.NFC` phân rã chính tắc rồi ghép lại thành các ký tự dựng sẵn (Canonical Composition), giúp so sánh chính xác các chuỗi Unicode có biểu diễn tương đương."
+          - id: "D"
+            answer: "Chuyển mọi ký tự có dấu thành bảng mã ASCII"
+            explanation: "Sai. `Normalizer` không biến đổi chuỗi Unicode sang ASCII."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Để so sánh chuỗi phục vụ sắp xếp theo locale, API nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `Collator.getInstance(locale).compare(a,b)`"
+            explanation: "Đúng. `java.text.Collator.getInstance(locale)` thực hiện so sánh chuỗi theo bảng chữ cái và quy tắc dấu phụ của từng `Locale` phục vụ sắp xếp tự nhiên."
+          - id: "B"
+            answer: "Dùng `Arrays.compare(a,b)` để xét ngôn ngữ hiện tại"
+            explanation: "Sai. `Arrays.compare` dùng để so sánh thứ tự từ điển các phần tử của hai mảng, không so sánh hai `String` theo quy tắc ngôn ngữ của `Locale`."
+          - id: "C"
+            answer: "Dùng `Objects.equals(a,b)` để xét thứ tự theo locale"
+            explanation: "Sai. `Objects.equals` chỉ kiểm tra hai đối tượng có bằng nhau hay không (trả `boolean`), không xác định thứ tự sắp xếp theo locale."
+          - id: "D"
+            answer: "Dùng `String.compareTo(a,b)` theo locale mặc định"
+            explanation: "Sai. `String.compareTo` nhận một tham số và chỉ so sánh theo giá trị mã UTF-16 (`code unit`), hoàn toàn không xét quy tắc sắp xếp của locale (và chữ có dấu tiếng Việt sẽ bị đẩy ra sau `z`)."
+        correctAnswerId: "A"
+      - index: 4
+        question: "`BreakIterator.getWordInstance(locale)` hỗ trợ công việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển tất cả từ sang chữ hoa theo vùng/ngôn ngữ"
+            explanation: "Sai. Chuyển chữ hoa theo locale là công việc của `String.toUpperCase(locale)`, không phải `BreakIterator`."
+          - id: "B"
+            answer: "Thay các từ bằng bản dịch theo vùng/ngôn ngữ"
+            explanation: "Sai. `BreakIterator` không thực hiện dịch văn bản."
+          - id: "C"
+            answer: "Xác định ranh giới từ theo quy tắc vùng/ngôn ngữ"
+            explanation: "Đúng. `BreakIterator.getWordInstance(locale)` tìm các vị trí biên (boundary) của từ trong văn bản theo quy tắc ngôn ngữ của `locale`, hữu ích cả với ngôn ngữ không dùng khoảng trắng để tách từ."
+          - id: "D"
+            answer: "Thêm dấu câu vào mỗi từ theo vùng/ngôn ngữ"
+            explanation: "Sai. `BreakIterator` chỉ phân tích vị trí ranh giới, không chỉnh sửa hay chèn thêm dấu câu vào văn bản."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vai trò phù hợp của lớp `java.text.Bidi` trong xử lý giao diện đa ngôn ngữ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động dịch các đoạn RTL sang tiếng địa phương"
+            explanation: "Sai. `Bidi` không có chức năng dịch ngôn ngữ."
+          - id: "B"
+            answer: "Phân tích hướng hiển thị khi văn bản trộn RTL và LTR"
+            explanation: "Đúng. `java.text.Bidi` triển khai thuật toán hai chiều Unicode (Unicode Bidirectional Algorithm) để phân tích cấp độ và thứ tự hiển thị khi văn bản trộn chữ phải-sang-trái (RTL như Ả Rập, Do Thái) và trái-sang-phải (LTR)."
+          - id: "C"
+            answer: "Mã hóa các ký tự RTL thành byte trong định dạng UTF-8"
+            explanation: "Sai. Việc mã hóa chuỗi sang byte UTF-8 do `Charset`/`StandardCharsets.UTF_8` đảm nhận, không phải `Bidi`."
+          - id: "D"
+            answer: "Loại bỏ ký tự điều khiển hướng trong mọi đoạn văn"
+            explanation: "Sai. `Bidi` phân tích cấu trúc hướng của đoạn văn bản (có tính đến các ký tự điều khiển hướng) chứ không xóa chúng."
+        correctAnswerId: "B"
+      - index: 6
+        question: "`text.getBytes(StandardCharsets.UTF_8)` thực hiện phép chuyển đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mã hóa chuỗi ký tự thành các byte theo UTF-8"
+            explanation: "Đúng. `getBytes(StandardCharsets.UTF_8)` mã hóa (`encode`) chuỗi Unicode `String` thành mảng `byte[]` theo chuẩn bảng mã UTF-8 tường minh."
+          - id: "B"
+            answer: "Kiểm tra thứ tự sắp xếp ngôn ngữ của chuỗi ký tự"
+            explanation: "Sai. `getBytes` chỉ chuyển đổi mã hóa ký tự sang byte, không thực hiện so sánh hay sắp xếp theo ngôn ngữ."
+          - id: "C"
+            answer: "Giải mã mảng byte thành chuỗi ký tự theo UTF-8"
+            explanation: "Sai. Chiều giải mã (`decode`) từ `byte[]` sang `String` được thực hiện bởi `new String(bytes, StandardCharsets.UTF_8)`, ngược lại với `getBytes`."
+          - id: "D"
+            answer: "Chuyển chuỗi ký tự sang locale của hệ điều hành"
+            explanation: "Sai. Truyền `StandardCharsets.UTF_8` cố định bảng mã UTF-8 độc lập với cấu hình locale hay charset mặc định của hệ điều hành."
+        correctAnswerId: "A"
+      - index: 7
+        question: "`new String(bytes, StandardCharsets.UTF_8)` thực hiện việc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển byte đầu vào thành chuỗi chỉ có chữ ASCII"
+            explanation: "Sai. UTF-8 giải mã đầy đủ toàn bộ dải ký tự Unicode (bao gồm tiếng Việt, emoji, CJK), không giới hạn ở ASCII."
+          - id: "B"
+            answer: "Đổi locale của máy ảo trước khi tạo chuỗi ký tự"
+            explanation: "Sai. Constructor này không làm thay đổi `Locale.getDefault()` của JVM."
+          - id: "C"
+            answer: "Mã hóa ký tự đầu vào thành byte mới bằng UTF-8"
+            explanation: "Sai. Phép mã hóa (`encode`) từ `String` sang `byte[]` là `text.getBytes(StandardCharsets.UTF_8)`, còn `new String(bytes, ...)` là phép giải mã."
+          - id: "D"
+            answer: "Giải mã byte đầu vào thành chuỗi Unicode bằng UTF-8"
+            explanation: "Đúng. `new String(bytes, StandardCharsets.UTF_8)` giải mã (`decode`) mảng byte đầu vào theo đúng bảng mã UTF-8 để tạo đối tượng `String`."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Để kiểm thử thông báo đa ngôn ngữ ổn định giữa các máy, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào locale và vùng giờ mặc định của máy chạy"
+            explanation: "Sai. Máy lập trình viên và máy CI có thể cài đặt `Locale` hoặc `ZoneId` mặc định khác nhau, làm bài kiểm thử chạy đạt ở máy này nhưng lỗi ở máy khác."
+          - id: "B"
+            answer: "Chỉ kiểm thử với ngôn ngữ mặc định của lập trình viên"
+            explanation: "Sai. Chỉ kiểm thử một ngôn ngữ mặc định sẽ bỏ sót lỗi thiếu khóa, sai định dạng số/ngày hoặc lỗi văn bản của các vùng miền khác."
+          - id: "C"
+            answer: "Giả sử mọi locale dùng cùng thứ tự ngày và dấu thập phân"
+            explanation: "Sai. Thứ tự ngày (`MM/dd/yyyy` so với `dd/MM/yyyy`) và dấu thập phân (`.` so với `,`) khác nhau rõ rệt giữa các vùng miền."
+          - id: "D"
+            answer: "Chỉ định locale và vùng giờ cụ thể trong kiểm thử"
+            explanation: "Đúng. Truyền tường minh `Locale` và `ZoneId` trong unit test giúp kết quả định dạng và thông báo hoàn toàn xác định, không phụ thuộc môi trường máy chạy."
+        correctAnswerId: "D"

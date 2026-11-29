@@ -1,0 +1,589 @@
+quiz:
+  - groupID: 1
+    groupName: 'GrantedAuthority, Role và Role Hierarchy'
+    questions:
+      - index: 0
+        question: 'Trong Spring Security, phân quyền (authorization) cần trả lời câu hỏi nào sau khi xác thực?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Password của principal có cần băm lại trước khi lưu.'
+            explanation: 'Sai vì việc băm mật khẩu (`PasswordEncoder`) thuộc quá trình lưu trữ credential và xác thực (authentication), không phải nhiệm vụ của phân quyền.'
+          - id: B
+            answer: 'Credential của principal có hợp lệ để đăng nhập hệ thống.'
+            explanation: 'Sai vì kiểm tra tính hợp lệ của thông tin đăng nhập là trách nhiệm của bước xác thực (authentication), diễn ra trước khi phân quyền.'
+          - id: C
+            answer: 'Quyền thực hiện thao tác với tài nguyên của principal.'
+            explanation: 'Đúng vì sau khi biết danh tính principal qua `Authentication`, bước phân quyền quyết định principal đó có được phép truy cập tài nguyên hoặc thực hiện hành động yêu cầu hay không.'
+          - id: D
+            answer: 'Session của principal được tạo bằng cookie hay bearer token.'
+            explanation: 'Sai vì cơ chế mang thông tin phiên hay token (cookie, JWT bearer) liên quan đến quản lý phiên và xác thực request, không trả lời câu hỏi được phép làm gì.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Với `SimpleGrantedAuthority("invoice:read")`, phương thức `getAuthority()` trả về gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đối tượng `Authentication` đang giữ principal hiện tại.'
+            explanation: 'Sai vì `SimpleGrantedAuthority` là một `GrantedAuthority` biểu diễn một quyền đơn lẻ dưới dạng chuỗi, không chứa đối tượng `Authentication`.'
+          - id: B
+            answer: 'Chuỗi `invoice:read` để chính sách phân quyền so khớp.'
+            explanation: 'Đúng vì `SimpleGrantedAuthority("invoice:read").getAuthority()` trả về nguyên vẹn chuỗi `"invoice:read"` được truyền vào constructor để `hasAuthority(...)` so khớp.'
+          - id: C
+            answer: 'Chuỗi `ROLE_invoice:read` do SimpleGrantedAuthority thêm.'
+            explanation: 'Sai vì `SimpleGrantedAuthority` giữ nguyên chuỗi đầu vào mà không tự động thêm tiền tố `ROLE_`.'
+          - id: D
+            answer: 'Giá trị `true` nếu invoice đã được principal sở hữu.'
+            explanation: 'Sai vì kiểu trả về của `GrantedAuthority.getAuthority()` là `String`, không trả về `boolean` hay kiểm tra quyền sở hữu đối tượng.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Khi chưa tùy biến role prefix, `hasRole("ADMIN")` thường kiểm tra authority nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`SCOPE_ADMIN` được cấp qua OAuth2 access token.'
+            explanation: 'Sai vì tiền tố `SCOPE_` được Spring Security Resource Server mặc định sinh ra từ claim `scope`/`scp` của OAuth2 token, không phải tiền tố của `hasRole`.'
+          - id: B
+            answer: '`ROLE_ADMIN` có mặt trong danh sách GrantedAuthority.'
+            explanation: 'Đúng vì theo quy ước mặc định của Spring Security (`GrantedAuthorityDefaults` với prefix `"ROLE_"`), `hasRole("ADMIN")` sẽ tìm authority `"ROLE_ADMIN"`.'
+          - id: C
+            answer: '`PERMISSION_ADMIN` được lưu trong database ACL.'
+            explanation: 'Sai vì Spring Security không dùng tiền tố `PERMISSION_` mặc định cho `hasRole(...)`.'
+          - id: D
+            answer: '`ADMIN` được gắn mà không có tiền tố role nào.'
+            explanation: 'Sai vì nếu chỉ có chuỗi `"ADMIN"` không tiền tố, cần kiểm tra bằng `hasAuthority("ADMIN")` hoặc đổi `GrantedAuthorityDefaults` về tiền tố rỗng.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Principal có `SimpleGrantedAuthority("report:export")`; biểu thức nào so khớp trực tiếp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`hasAuthority(''ROLE_report:export'')` kiểm tra quyền đó.'
+            explanation: 'Sai vì `hasAuthority(...)` so khớp chính xác từng ký tự không thêm tiền tố, nên tìm `"ROLE_report:export"` sẽ không khớp với `"report:export"`.'
+          - id: B
+            answer: '`hasRole(''SCOPE_report:export'')` so khớp authority đã cấp.'
+            explanation: 'Sai vì `hasRole(...)` tự động ghép tiền tố `ROLE_` thành `"ROLE_SCOPE_report:export"`, không khớp với `"report:export"`.'
+          - id: C
+            answer: '`hasRole(''report:export'')` so khớp authority không tiền tố.'
+            explanation: 'Sai vì theo mặc định `hasRole(''report:export'')` sẽ tìm `"ROLE_report:export"` thay vì chuỗi không tiền tố `"report:export"`.'
+          - id: D
+            answer: '`hasAuthority(''report:export'')` so khớp chính xác.'
+            explanation: 'Đúng vì `hasAuthority(''report:export'')` đối chiếu trực tiếp với giá trị `getAuthority()` mà không chèn thêm tiền tố `ROLE_`.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khi đã cấu hình role hierarchy `ROLE_ADMIN > ROLE_USER`, người có `ROLE_ADMIN` sẽ ra sao?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Có thể thỏa kiểm tra yêu cầu `ROLE_USER` qua hierarchy.'
+            explanation: 'Đúng vì `RoleHierarchy` mở rộng tập `GrantedAuthority` khả dụng: `ROLE_ADMIN` bao hàm `ROLE_USER` nên các rule kiểm tra `ROLE_USER` sẽ được thông qua.'
+          - id: B
+            answer: 'Được cấp permission ACL cho toàn bộ object của ứng dụng.'
+            explanation: 'Sai vì `RoleHierarchy` chỉ mở rộng phân cấp giữa các role/authority, không tự cấp bản ghi ACL ở mức từng domain object.'
+          - id: C
+            answer: 'Tự được xác thực lại bằng provider dành cho `ROLE_USER`.'
+            explanation: 'Sai vì phân cấp role được áp dụng trong quá trình đánh giá phân quyền, không kích hoạt lại `AuthenticationProvider`.'
+          - id: D
+            answer: 'Chỉ thỏa kiểm tra `ROLE_USER` khi thêm authority trực tiếp.'
+            explanation: 'Sai vì mục đích chính của `RoleHierarchy` là suy diễn quyền kế thừa mà không phải gán thủ công cả `ROLE_USER` cho tài khoản `ROLE_ADMIN`.'
+        correctAnswerId: A
+  - groupID: 2
+    groupName: 'AuthorizationManager và Bảo vệ HTTP Request'
+    questions:
+      - index: 0
+        question: 'Trong Spring Security hiện đại, `AuthorizationManager` chủ yếu đảm nhiệm việc gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo password hash và phát sinh credential của principal.'
+            explanation: 'Sai vì băm mật khẩu và kiểm tra credential thuộc về `PasswordEncoder` và `AuthenticationManager`/`AuthenticationProvider`.'
+          - id: B
+            answer: 'Đăng ký servlet filter để tự xử lý từng HTTP response.'
+            explanation: 'Sai vì việc chặn request HTTP do `AuthorizationFilter` đảm nhiệm, còn `AuthorizationManager` là thành phần đưa ra quyết định `AuthorizationDecision`.'
+          - id: C
+            answer: 'Đánh giá quyền truy cập dựa vào Authentication và ngữ cảnh.'
+            explanation: 'Đúng vì `AuthorizationManager<T>` (thay thế `AccessDecisionManager` cũ) nhận `Supplier<Authentication>` và đối tượng ngữ cảnh `T` (như `RequestAuthorizationContext` hay `MethodInvocation`) để trả về quyết định cho phép hay từ chối.'
+          - id: D
+            answer: 'Tạo access token mới cho tất cả request có authority.'
+            explanation: 'Sai vì `AuthorizationManager` chỉ quyết định cấp phép truy cập chứ không phát hành token xác thực.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Muốn cấu hình quy tắc phân quyền theo HTTP route trong Spring Security 6, dùng cấu hình nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`http.authorizeRequests(...)` trên `UserDetailsService`.'
+            explanation: 'Sai vì `authorizeRequests(...)` là API cũ trên `HttpSecurity` đã bị deprecated/gỡ bỏ ở Spring Security 6 (và không thuộc `UserDetailsService`).'
+          - id: B
+            answer: '`http.securityContext(...)` trên `PasswordEncoder`.'
+            explanation: 'Sai vì `securityContext(...)` cấu hình cách lưu trữ `SecurityContext` giữa các request, không khai báo quy tắc phân quyền route (và không thuộc `PasswordEncoder`).'
+          - id: C
+            answer: '`http.authorizeHttpRequests(...)` trong cấu hình HTTP.'
+            explanation: 'Đúng vì Spring Security 6 sử dụng `http.authorizeHttpRequests(...)` trên `HttpSecurity` để cấu hình `AuthorizationFilter` và `RequestMatcherDelegatingAuthorizationManager`.'
+          - id: D
+            answer: '`http.authorizeMethods(...)` trên `AuthenticationProvider`.'
+            explanation: 'Sai vì không có DSL `http.authorizeMethods(...)` trên `AuthenticationProvider`; bảo vệ method dùng `@EnableMethodSecurity`.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Hai `requestMatchers` cùng khớp một URL nhưng chính sách khác nhau; quy tắc nào thường được áp dụng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tất cả matcher đều phải đồng ý thì request mới được qua.'
+            explanation: 'Sai vì các `requestMatchers` trong `authorizeHttpRequests` được đánh giá tuần tự theo kiểu first-match-wins chứ không kết hợp điều kiện AND của mọi matcher.'
+          - id: B
+            answer: 'Quy tắc matcher có role cao nhất được ưu tiên ở cuối.'
+            explanation: 'Sai vì Spring Security không sắp xếp lại các rule dựa trên mức độ cao thấp của role.'
+          - id: C
+            answer: 'Quy tắc matcher có biểu thức dài nhất được ưu tiên dùng.'
+            explanation: 'Sai vì Spring Security đánh giá theo thứ tự khai báo từ trên xuống dưới, không dựa vào độ dài chuỗi URL pattern.'
+          - id: D
+            answer: 'Matcher đầu tiên khớp request sẽ quyết định chính sách.'
+            explanation: 'Đúng vì `RequestMatcherDelegatingAuthorizationManager` duyệt các entry theo đúng thứ tự khai báo và áp dụng `AuthorizationManager` của matcher đầu tiên khớp request, nên rule cụ thể phải đặt trước rule tổng quát.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Muốn giới hạn `POST /api/orders` cho quyền tạo, nhưng cho phép `GET` với quyền đọc, nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ kiểm tra `@RequestBody` có chứa field permission tạo.'
+            explanation: 'Sai vì dữ liệu client gửi trong `@RequestBody` không đáng tin cậy để thay cho quyền được cấp trong `Authentication`.'
+          - id: B
+            answer: 'Dùng matcher tách `HttpMethod.POST` và `HttpMethod.GET`.'
+            explanation: 'Đúng vì `.requestMatchers(HttpMethod.POST, "/api/orders").hasAuthority(...)` và `.requestMatchers(HttpMethod.GET, "/api/orders").hasAuthority(...)` phân tách chính sách theo từng HTTP method.'
+          - id: C
+            answer: 'Đặt cùng matcher theo URL rồi kiểm tra duy nhất role đọc.'
+            explanation: 'Sai vì nếu chỉ kiểm tra quyền đọc cho toàn bộ `/api/orders`, người chỉ có quyền đọc cũng sẽ thực hiện được thao tác `POST` tạo đơn hàng.'
+          - id: D
+            answer: 'Đăng ký `GET` trong authentication và `POST` trong session.'
+            explanation: 'Sai vì phân quyền theo HTTP method là chính sách trên `authorizeHttpRequests` hoặc controller method security, không tách giữa authentication và session.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Tại cuối cấu hình `authorizeHttpRequests`, câu lệnh nào hỗ trợ nguyên tắc mặc định từ chối?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `.anyRequest().denyAll()` sau các matcher cụ thể.'
+            explanation: 'Đúng vì `.anyRequest().denyAll()` ở cuối chuỗi bảo đảm mọi endpoint chưa được liệt kê rõ ràng trong các matcher phía trên đều bị từ chối truy cập theo mặc định (fail-closed).'
+          - id: B
+            answer: 'Dùng `.anyRequest().permitAll()` sau matcher cụ thể.'
+            explanation: 'Sai vì `.anyRequest().permitAll()` mở công khai mọi route chưa khai báo trước đó, vi phạm nguyên tắc mặc định từ chối.'
+          - id: C
+            answer: 'Dùng `.requestMatchers("/**").anonymous()` để chặn truy cập.'
+            explanation: 'Sai vì `.anonymous()` chỉ cho phép người dùng chưa đăng nhập (anonymous) đi qua, không phải quy tắc từ chối tất cả request chưa cấu hình.'
+          - id: D
+            answer: 'Dùng `.anyRequest().authenticated()` để cấm quyền chưa biết.'
+            explanation: 'Sai vì `.anyRequest().authenticated()` cho phép bất kỳ người dùng nào đã đăng nhập truy cập mọi route còn lại dù không có quyền cụ thể.'
+        correctAnswerId: A
+      - index: 5
+        question: 'Một endpoint public dùng `.permitAll()` có nghĩa chính xác gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cho phép qua authorization dù người dùng chưa đăng nhập.'
+            explanation: 'Đúng vì `.permitAll()` gắn `AuthorizationManager` luôn cho phép (cả anonymous lẫn đã đăng nhập) vượt qua bước kiểm tra HTTP authorization cho endpoint đó.'
+          - id: B
+            answer: 'Method security phía sau endpoint cũng bị tắt theo matcher.'
+            explanation: 'Sai vì `.permitAll()` ở tầng HTTP không vô hiệu hóa `@PreAuthorize` hay `@Secured` trên service bean được gọi phía sau.'
+          - id: C
+            answer: 'SecurityFilterChain được bỏ qua nên CSRF và filter không chạy.'
+            explanation: 'Sai vì request vẫn đi qua đầy đủ `SecurityFilterChain` (bao gồm các filter xác thực, CSRF, security headers); chỉ có `AuthorizationFilter` trả về quyết định cho phép.'
+          - id: D
+            answer: 'Chỉ tài khoản có quyền `ANONYMOUS` mới được truy cập endpoint.'
+            explanation: 'Sai vì đó là ý nghĩa của `.anonymous()`, còn `.permitAll()` cho phép cả người dùng chưa đăng nhập lẫn người dùng đã đăng nhập.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Khác biệt chính giữa `.authenticated()` và `.hasAuthority("orders:read")` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'authenticated kiểm ACL từng Order còn hasAuthority chỉ kiểm URL.'
+            explanation: 'Sai vì `.authenticated()` chỉ kiểm tra trạng thái đã xác thực (không phải anonymous/remember-me tùy rule), không tự kiểm tra ACL từng đối tượng `Order`.'
+          - id: B
+            answer: 'authenticated yêu cầu đăng nhập; hasAuthority còn kiểm quyền.'
+            explanation: 'Đúng vì `.authenticated()` chỉ đòi hỏi principal không phải ẩn danh (đã đăng nhập), trong khi `.hasAuthority("orders:read")` yêu cầu principal phải sở hữu thêm authority `"orders:read"`.'
+          - id: C
+            answer: 'hasAuthority yêu cầu đăng nhập nhưng bỏ qua authority cụ thể.'
+            explanation: 'Sai vì `.hasAuthority("orders:read")` bắt buộc kiểm tra sự tồn tại của chính authority `"orders:read"` trong `Authentication.getAuthorities()`.'
+          - id: D
+            answer: 'authenticated tự kiểm tra quyền `orders:read` của principal.'
+            explanation: 'Sai vì `.authenticated()` không kiểm tra bất kỳ quyền nghiệp vụ cụ thể nào như `"orders:read"`.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Chính sách HTTP cần so khớp tenant từ URL với claim đáng tin cậy trong Authentication; nên dùng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `PasswordEncoder` để so sánh tenant trong request path.'
+            explanation: 'Sai vì `PasswordEncoder` dùng để băm và đối chiếu mật khẩu thô với mật khẩu đã băm, không dùng cho chính sách phân quyền HTTP.'
+          - id: B
+            answer: 'Dùng `GrantedAuthorityDefaults` để tự xác thực URL tenant.'
+            explanation: 'Sai vì `GrantedAuthorityDefaults` chỉ cấu hình tiền tố role (mặc định `ROLE_`), không đọc biến URL hay claim của `Authentication`.'
+          - id: C
+            answer: 'Viết `AuthorizationManager` dùng auth và request context.'
+            explanation: 'Đúng vì `AuthorizationManager<RequestAuthorizationContext>` nhận cả `Supplier<Authentication>` và `RequestAuthorizationContext` (chứa `HttpServletRequest` và path variables) để đối chiếu tenant động.'
+          - id: D
+            answer: 'Chỉ định `requestMatchers` để so khớp mọi claim tại compile time.'
+            explanation: 'Sai vì danh sách tenant động của từng user nằm trong `Authentication` ở runtime, không thể liệt kê cứng hết bằng `requestMatchers` tại compile time.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Một người dùng đã xác thực nhưng không có authority mà endpoint yêu cầu; HTTP status thường là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '409 Conflict do quyền thiếu được hiểu là xung đột dữ liệu.'
+            explanation: 'Sai vì `409 Conflict` biểu thị xung đột trạng thái tài nguyên nghiệp vụ, không phải lỗi thiếu quyền trong Spring Security.'
+          - id: B
+            answer: '401 Unauthorized ngay cả khi Authentication vẫn hợp lệ.'
+            explanation: 'Sai vì `401 Unauthorized` dùng khi người dùng chưa xác thực hoặc thông tin xác thực không hợp lệ (`AuthenticationException`), không dùng khi đã xác thực nhưng thiếu quyền.'
+          - id: C
+            answer: '404 Not Found do Spring tự giấu mọi endpoint bị từ chối.'
+            explanation: 'Sai vì mặc định `AccessDeniedHandler` của Spring Security trả về `403 Forbidden`, không tự đổi thành `404`.'
+          - id: D
+            answer: '403 Forbidden khi policy từ chối người dùng đã xác thực.'
+            explanation: 'Đúng vì khi người dùng đã xác thực hợp lệ nhưng `AuthorizationManager` từ chối quyền, `ExceptionTranslationFilter` kích hoạt `AccessDeniedHandler` trả về HTTP `403 Forbidden`.'
+        correctAnswerId: D
+      - index: 9
+        question: 'API dùng HTTP Basic, request chưa đăng nhập truy cập resource được bảo vệ; kết quả thường gặp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trả 401 với challenge từ entry point của HTTP Basic.'
+            explanation: 'Đúng vì khi người dùng chưa xác thực bị `AccessDeniedException`, `ExceptionTranslationFilter` gọi `BasicAuthenticationEntryPoint` trả về `401 Unauthorized` kèm header `WWW-Authenticate: Basic`.'
+          - id: B
+            answer: '403 do controller tự báo dù thiếu Authentication.'
+            explanation: 'Sai vì với request chưa đăng nhập (anonymous) vào endpoint bảo vệ, `ExceptionTranslationFilter` xử lý qua `AuthenticationEntryPoint` (`401`) thay vì `AccessDeniedHandler` (`403`).'
+          - id: C
+            answer: '200 nếu request không kèm `Authorization` header.'
+            explanation: 'Sai vì resource được bảo vệ sẽ không trả về `200 OK` cho request ẩn danh khi thiếu thông tin xác thực.'
+          - id: D
+            answer: '302 sang trang login dù API chỉ có Basic authentication.'
+            explanation: 'Sai vì chuyển hướng `302` tới `/login` là hành vi của `formLogin()`, không phải của cấu hình API chỉ dùng `httpBasic()`.'
+        correctAnswerId: A
+  - groupID: 3
+    groupName: 'Method Security (@PreAuthorize, @PostAuthorize, @PreFilter, @PostFilter, @Secured)'
+    questions:
+      - index: 0
+        question: 'Để bật annotation bảo vệ method bằng `@PreAuthorize`, cấu hình nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đặt `@EnableMethodSecurity` trong cấu hình security.'
+            explanation: 'Đúng vì `@EnableMethodSecurity` trong Spring Security 6 mặc định bật `prePostEnabled = true`, kích hoạt AOP interceptor cho `@PreAuthorize`, `@PostAuthorize`, `@PreFilter` và `@PostFilter`.'
+          - id: B
+            answer: 'Đặt `@EnableTransactionManagement` trên service.'
+            explanation: 'Sai vì `@EnableTransactionManagement` chỉ bật quản lý transaction cho `@Transactional`, không kích hoạt các annotation phân quyền của Spring Security.'
+          - id: C
+            answer: 'Đặt `@EnableWebSecurity` rồi bỏ qua method security.'
+            explanation: 'Sai vì `@EnableWebSecurity` chỉ cấu hình tầng web servlet filter chain, không tự bật bảo vệ ở tầng method.'
+          - id: D
+            answer: 'Đặt `@EnableCaching` để Spring áp annotation phân quyền.'
+            explanation: 'Sai vì `@EnableCaching` dùng cho cơ chế cache (`@Cacheable`, `@CacheEvict`), không liên quan đến phân quyền method.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Khi method gắn `@PreAuthorize("hasAuthority(''invoice:write'')")`, phép kiểm được thực hiện khi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ khi request đi qua HTTP filter có cùng biểu thức.'
+            explanation: 'Sai vì method security hoạt động qua AOP proxy quanh Spring bean, độc lập với việc caller đến từ HTTP filter, scheduler hay message listener.'
+          - id: B
+            answer: 'Trước khi method chạy qua proxy của method security.'
+            explanation: 'Đúng vì `@PreAuthorize` được đánh giá bởi `AuthorizationManagerBeforeMethodInterceptor` trước khi thân method đích được gọi; nếu thất bại sẽ ném `AccessDeniedException` ngay.'
+          - id: C
+            answer: 'Sau khi method trả kết quả và transaction đã commit.'
+            explanation: 'Sai vì kiểm tra sau khi method thực thi xong là cơ chế của `@PostAuthorize`, còn `@PreAuthorize` chặn ngay trước khi vào method.'
+          - id: D
+            answer: 'Trong lúc serialize kết quả method thành JSON response.'
+            explanation: 'Sai vì method security chạy ở tầng service/bean invocation trước hoặc ngay sau method gọi, không nằm ở bước Jackson serialize JSON.'
+        correctAnswerId: B
+      - index: 2
+        question: 'Muốn kiểm quyền đọc order dựa vào cả principal và tham số `orderId`, biểu thức nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@PreAuthorize("@orderGuard.canRead(authentication, #orderId)")`.'
+            explanation: 'Đúng vì `@PreAuthorize` hỗ trợ SpEL đầy đủ, cho phép tham chiếu Spring bean `@orderGuard`, đối tượng `authentication` hiện tại và tham số `#orderId` của method.'
+          - id: B
+            answer: '`@PostFilter("@orderGuard.canRead(authentication, #orderId)")`.'
+            explanation: 'Sai vì `@PostFilter` dùng để lọc từng phần tử (`filterObject`) trong collection/array trả về sau khi method chạy, không dùng để chặn quyền gọi theo `#orderId` đầu vào.'
+          - id: C
+            answer: '`@Secured("@orderGuard.canRead(authentication, #orderId)")`.'
+            explanation: 'Sai vì `@Secured` chỉ nhận danh sách chuỗi authority tĩnh (như `"ROLE_ADMIN"`), không hỗ trợ đánh giá biểu thức SpEL.'
+          - id: D
+            answer: '`@RolesAllowed("@orderGuard.canRead(authentication, #orderId)")`.'
+            explanation: 'Sai vì `@RolesAllowed` của Jakarta/JSR-250 chỉ nhận danh sách tên role tĩnh, không hỗ trợ biểu thức SpEL hay gọi bean.'
+        correctAnswerId: A
+      - index: 3
+        question: 'Muốn kiểm tra owner của đối tượng trả về sau khi service chạy, annotation nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`@PreAuthorize` với điều kiện dựa trên `returnObject`.'
+            explanation: 'Sai vì `@PreAuthorize` chạy trước khi method thực thi nên chưa có đối tượng trả về `returnObject` để kiểm tra.'
+          - id: B
+            answer: '`@Secured` với biểu thức so sánh `returnObject.owner`.'
+            explanation: 'Sai vì `@Secured` không hỗ trợ SpEL và chạy trước lời gọi method nên không thể kiểm tra `returnObject.owner`.'
+          - id: C
+            answer: '`@PreFilter` để đọc kết quả service bằng `returnObject`.'
+            explanation: 'Sai vì `@PreFilter` dùng để lọc collection truyền vào tham số trước khi method chạy, không kiểm tra `returnObject`.'
+          - id: D
+            answer: '`@PostAuthorize` với điều kiện dựa trên `returnObject`.'
+            explanation: 'Đúng vì `@PostAuthorize` chạy sau khi method trả kết quả, cho phép SpEL truy cập `returnObject` (ví dụ `returnObject.owner == authentication.name`) và ném `AccessDeniedException` nếu không khớp.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Với method nhận danh sách Order, `@PreFilter` giúp thực hiện điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chuyển thông tin SecurityContext thành field của từng Order.'
+            explanation: 'Sai vì `@PreFilter` chỉ giữ hoặc loại bỏ các phần tử trong collection đầu vào theo điều kiện boolean chứ không biến đổi dữ liệu field của đối tượng.'
+          - id: B
+            answer: 'Kiểm tra kết quả trả về rồi loại Order không đủ quyền đọc.'
+            explanation: 'Sai vì lọc các phần tử trong collection kết quả trả về sau khi method chạy là chức năng của `@PostFilter`.'
+          - id: C
+            answer: 'Chuyển từng tham số thành entity mới trước khi chạy method.'
+            explanation: 'Sai vì `@PreFilter` không thực hiện ánh xạ hay khởi tạo entity mới từ tham số.'
+          - id: D
+            answer: 'Lọc phần tử collection đầu vào trước khi chạy method.'
+            explanation: 'Đúng vì `@PreFilter` duyệt qua từng phần tử (`filterObject`) của collection/array tham số và loại bỏ các phần tử không thỏa điều kiện SpEL trước khi thân method thực thi.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Khi service trả collection lớn, điểm cần cân nhắc nếu dùng `@PostFilter` là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lọc sau khi method tạo collection nên tốn thêm chi phí.'
+            explanation: 'Đúng vì `@PostFilter` chỉ lọc trên bộ nhớ sau khi toàn bộ dữ liệu đã được truy vấn và khởi tạo từ DB, gây lãng phí I/O/RAM và làm sai lệch phân trang (`Pageable`) nếu tập dữ liệu lớn.'
+          - id: B
+            answer: 'PostFilter đổi SQL query để DB chỉ load object có quyền.'
+            explanation: 'Sai vì `@PostFilter` chạy ở tầng AOP Java trên kết quả trả về, không tự viết lại câu lệnh SQL của repository (để lọc ở SQL cần Spring Data `@Query` với `SecurityEvaluationContextExtension` hoặc query predicate).'
+          - id: C
+            answer: 'PostFilter ngăn method chạy với principal thiếu quyền trước.'
+            explanation: 'Sai vì `@PostFilter` chạy sau khi method đã thực thi xong, không chặn trước lời gọi method như `@PreAuthorize`.'
+          - id: D
+            answer: 'PostFilter tự thêm tenant predicate vào repository query.'
+            explanation: 'Sai vì `@PostFilter` không tự chèn điều kiện tenant vào câu truy vấn database.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Khi đã bật hỗ trợ annotation tương ứng, `@Secured("ROLE_MANAGER")` kiểm tra điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kiểm tra authority `ROLE_MANAGER` của Authentication.'
+            explanation: 'Đúng vì khi bật `@EnableMethodSecurity(securedEnabled = true)`, `@Secured("ROLE_MANAGER")` kiểm tra xem `Authentication.getAuthorities()` có chứa chính xác authority `"ROLE_MANAGER"` hay không.'
+          - id: B
+            answer: 'Request có header `ROLE_MANAGER` do client tự gửi.'
+            explanation: 'Sai vì `@Secured` đọc từ `GrantedAuthority` trong `SecurityContext`, tuyệt đối không tin tưởng HTTP header tùy ý từ client.'
+          - id: C
+            answer: 'JWT có claim `scope=ROLE_MANAGER` dù không map authority.'
+            explanation: 'Sai vì `@Secured` chỉ kiểm tra `GrantedAuthority` đã được ánh xạ vào `Authentication`, không đọc trực tiếp raw claim chưa được map.'
+          - id: D
+            answer: 'Principal có quyền ACL `MANAGER` trên object trả về.'
+            explanation: 'Sai vì `@Secured` không tương tác với `PermissionEvaluator` hay ACL của object trả về.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Một method có `@PreAuthorize` gọi method khác cũng có `@PreAuthorize` trong cùng bean qua `this`; rủi ro gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Spring tự sinh HTTP request nội bộ để kích hoạt filter mới.'
+            explanation: 'Sai vì lời gọi method Java nội bộ không tạo ra HTTP request mới đi qua `SecurityFilterChain`.'
+          - id: B
+            answer: 'Proxy áp quyền cả khi gọi method qua `this`.'
+            explanation: 'Sai vì gọi trực tiếp trên tham chiếu `this` (self-invocation) đi thẳng vào target object, không đi qua Spring AOP proxy bọc bên ngoài.'
+          - id: C
+            answer: 'Method được gọi sẽ thực thi sau transaction của method đầu.'
+            explanation: 'Sai vì self-invocation chạy đồng bộ trong cùng call stack và cùng bỏ qua các advice proxy mới, không bị hoãn tới sau khi transaction kết thúc.'
+          - id: D
+            answer: 'Lời gọi qua `this` có thể bỏ qua advice của proxy.'
+            explanation: 'Đúng vì Spring Method Security dựa trên Spring AOP proxy; khi một method tự gọi method khác trong cùng bean qua `this`, lời gọi không qua proxy nên `@PreAuthorize` trên method được gọi sẽ bị bỏ qua.'
+        correctAnswerId: D
+  - groupID: 4
+    groupName: 'Bảo vệ đối tượng, Cách ly Tenant, ACL và Kiểm thử Phân quyền'
+    questions:
+      - index: 0
+        question: '`GET /orders/{id}` chỉ kiểm tra `hasRole(''USER'')`; nguy cơ bảo mật chính nào còn tồn tại?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Authentication tự chuyển sang anonymous khi ID thay đổi.'
+            explanation: 'Sai vì thay đổi path variable `{id}` không làm thay đổi trạng thái xác thực hay principal trong `SecurityContext`.'
+          - id: B
+            answer: 'URL được Spring mã hóa thành principal mới cho mỗi ID.'
+            explanation: 'Sai vì Spring không biến ID trên đường dẫn thành thông tin principal mới.'
+          - id: C
+            answer: 'Role của user bị xóa sau khi truy cập resource đầu tiên.'
+            explanation: 'Sai vì các `GrantedAuthority` của `Authentication` được giữ nguyên chứ không bị xóa sau một request.'
+          - id: D
+            answer: 'IDOR: user có thể yêu cầu ID thuộc chủ sở hữu khác.'
+            explanation: 'Đúng vì chỉ kiểm tra `hasRole(''USER'')` mới bảo đảm user là người dùng hợp lệ, nhưng không kiểm tra quyền sở hữu/tenant đối với đơn hàng `{id}`, dẫn tới lỗ hổng Insecure Direct Object Reference (IDOR).'
+        correctAnswerId: D
+      - index: 1
+        question: 'Trong hệ thống đa tenant, nguồn nào thích hợp nhất để quyết định tenant hiện tại khi phân quyền?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giá trị tenant mặc định lấy từ form người dùng gửi lên.'
+            explanation: 'Sai vì dữ liệu form từ client có thể bị chỉnh sửa giả mạo tenant khác để vượt quyền.'
+          - id: B
+            answer: 'Query parameter `tenantId` mà client tự sửa trong request.'
+            explanation: 'Sai vì tin tưởng query parameter chưa được xác minh cho phép kẻ tấn công đổi `tenantId` để truy cập dữ liệu tenant khác.'
+          - id: C
+            answer: 'Tenant claim đã được xác minh và gắn vào Authentication.'
+            explanation: 'Đúng vì nguồn đáng tin cậy (source of truth) phải đến từ token đã ký/xác thực (như JWT claim) hoặc dữ liệu người dùng nạp ở server và gắn vào `Authentication` (nếu có header chọn tenant thì phải đối chiếu với danh sách tenant hợp lệ của principal).'
+          - id: D
+            answer: 'Header `X-Tenant-Id` không xác thực từ client bên ngoài.'
+            explanation: 'Sai vì header HTTP do client gửi lên có thể bị giả mạo tùy ý nếu không đối chiếu với danh sách tenant được phép trong `Authentication`.'
+        correctAnswerId: C
+      - index: 2
+        question: 'API list invoices theo tenant cần ngăn dữ liệu tenant khác bị trả về; hướng nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Đổi tên JSON field `tenantId` để client khó phát hiện.'
+            explanation: 'Sai vì che giấu tên trường (security by obscurity) không ngăn được việc rò rỉ bản ghi hóa đơn của tenant khác qua API.'
+          - id: B
+            answer: 'Chỉ kiểm tra user đã đăng nhập trước khi gọi `findAll()`.'
+            explanation: 'Sai vì gọi `findAll()` không lọc theo tenant sẽ trả về toàn bộ hóa đơn của mọi tenant trong database.'
+          - id: C
+            answer: 'Ẩn invoice tenant khác ở giao diện sau khi tải.'
+            explanation: 'Sai vì API backend đã trả dữ liệu nhạy cảm qua mạng; người dùng có thể xem trực tiếp response thô bằng DevTools hoặc curl.'
+          - id: D
+            answer: 'Thêm tenant predicate vào query từ tenant đã xác thực.'
+            explanation: 'Đúng vì lọc ngay tại truy vấn database (repository/Hibernate filter) dựa trên `tenantId` lấy từ `Authentication` đã xác thực giúp cô lập triệt để dữ liệu và tối ưu hiệu năng.'
+        correctAnswerId: D
+      - index: 3
+        question: 'Một policy cho phép đọc Order khi người dùng là owner hoặc nhân viên hỗ trợ cùng tenant; nên thực thi ở đâu?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trong client localStorage để lưu owner và tenant so sánh.'
+            explanation: 'Sai vì mọi kiểm tra ở trình duyệt hoặc `localStorage` đều có thể bị người dùng chỉnh sửa và bỏ qua bằng cách gọi thẳng API.'
+          - id: B
+            answer: 'Kiểm tra owner, role và tenant tại service/domain layer.'
+            explanation: 'Đúng vì thực thi chính sách ở tầng service/domain (ví dụ `@PreAuthorize` hoặc `@PostAuthorize` kết hợp guard bean kiểm tra `owner`, `role` và `tenant`) bảo vệ dữ liệu nhất quán cho mọi điểm gọi.'
+          - id: C
+            answer: 'Ẩn nút xem Order trên giao diện của người dùng.'
+            explanation: 'Sai vì ẩn nút trên UI chỉ cải thiện trải nghiệm người dùng chứ không bảo vệ được endpoint backend trước các request trực tiếp.'
+          - id: D
+            answer: 'Ở HTTP matcher chỉ theo role, không kiểm Order được yêu cầu.'
+            explanation: 'Sai vì matcher chỉ kiểm role trên URL không biết thông tin `owner` hay `tenant` của bản ghi `Order` cụ thể trong database.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Trong Spring Security ACL, `ObjectIdentity` dùng để biểu diễn điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Định danh security filter chain đang xử lý một request.'
+            explanation: 'Sai vì `ObjectIdentity` thuộc mô hình Spring Security ACL để nhận diện đối tượng dữ liệu nghiệp vụ, không đại diện cho `SecurityFilterChain`.'
+          - id: B
+            answer: 'Principal cùng danh sách authority hiện tại.'
+            explanation: 'Sai vì chủ thể (principal hoặc role/authority) được biểu diễn bởi `Sid` (Security Identity), không phải `ObjectIdentity`.'
+          - id: C
+            answer: 'Kiểu domain cùng ID của object được ACL bảo vệ.'
+            explanation: 'Đúng vì `ObjectIdentity` (như `ObjectIdentityImpl(Order.class, orderId)`) lưu cặp `type` (tên class/kiểu domain) và `identifier` (ID của bản ghi) cho từng thực thể cần phân quyền.'
+          - id: D
+            answer: 'Định danh HTTP session mà user đang sử dụng để truy cập.'
+            explanation: 'Sai vì `ObjectIdentity` gắn với đối tượng domain bền vững trong ACL store, không liên quan tới HTTP session ID.'
+        correctAnswerId: C
+      - index: 5
+        question: 'Trong ACL, `Sid` được dùng để đại diện cho đối tượng nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Object được ACL bảo vệ theo `ObjectIdentity`.'
+            explanation: 'Sai vì bản thân đối tượng dữ liệu được biểu diễn bởi `ObjectIdentity`, còn `Sid` đại diện cho bên nhận quyền.'
+          - id: B
+            answer: 'Principal hoặc authority là chủ thể được cấp quyền.'
+            explanation: 'Đúng vì `Sid` (Security Identity) trong Spring Security ACL gồm `PrincipalSid` (đại diện cho username/principal) và `GrantedAuthoritySid` (đại diện cho một role/authority).'
+          - id: C
+            answer: 'Điểm truy cập HTTP sẽ ánh xạ thành một method security.'
+            explanation: 'Sai vì `Sid` không ánh xạ tới URL endpoint hay HTTP route.'
+          - id: D
+            answer: 'Thứ tự lần truy cập được ghi trong bảng audit event.'
+            explanation: 'Sai vì `Sid` biểu diễn danh tính chủ thể bảo mật trong bảng `acl_sid`, không phải số thứ tự audit.'
+        correctAnswerId: B
+      - index: 6
+        question: 'Một `AccessControlEntry` (ACE) trong ACL thường chứa thông tin gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Danh sách các bean `AuthenticationManager` đang chạy.'
+            explanation: 'Sai vì ACE là mục quy tắc phân quyền gắn với một `Acl` của đối tượng cụ thể, không lưu danh sách bean Spring.'
+          - id: B
+            answer: 'SID, permission và trạng thái allow/deny cho object.'
+            explanation: 'Đúng vì mỗi `AccessControlEntry` liên kết một `Sid`, một `Permission` (như `READ`, `WRITE`, `DELETE`) và cờ `granting` (cho phép hay từ chối) đối với `ObjectIdentity` của `Acl` đó.'
+          - id: C
+            answer: 'Mapping từ controller URL sang repository query SQL.'
+            explanation: 'Sai vì ACE chỉ lưu quy tắc cấp quyền giữa `Sid` và `Permission` cho object, không chứa mapping URL hay SQL query.'
+          - id: D
+            answer: 'Password hash và thời hạn session của principal.'
+            explanation: 'Sai vì thông tin xác thực và session không được lưu trong `AccessControlEntry`.'
+        correctAnswerId: B
+      - index: 7
+        question: 'Muốn method security kiểm tra permission `READ` trên Order theo ID và kiểu đối tượng, cơ chế nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `hasAuthority(#id, ''Order'', ''READ'')` với authority.'
+            explanation: 'Sai vì `hasAuthority(...)` chỉ nhận một tham số chuỗi tên authority duy nhất, không hỗ trợ kiểm tra theo ID và kiểu đối tượng.'
+          - id: B
+            answer: 'Dùng `isAuthenticated(#id, ''Order'', ''READ'')` với auth.'
+            explanation: 'Sai vì `isAuthenticated()` là hàm không tham số dùng để kiểm tra người dùng đã đăng nhập chưa.'
+          - id: C
+            answer: 'Dùng `hasPermission(#id, ''Order'', ''READ'')` với evaluator.'
+            explanation: 'Đúng vì biểu thức SpEL `hasPermission(targetId, targetType, permission)` ủy quyền cho `PermissionEvaluator` (như `AclPermissionEvaluator` hoặc custom evaluator) kiểm tra quyền `READ` trên đối tượng `Order` có mã `#id`.'
+          - id: D
+            answer: 'Dùng `hasRole(#id, ''Order'', ''READ'')` với hierarchy.'
+            explanation: 'Sai vì `hasRole(...)` chỉ nhận một tham số tên role, không nhận ID hay kiểu đối tượng.'
+        correctAnswerId: C
+      - index: 8
+        question: 'Khi test HTTP và method authorization, bộ trường hợp nào bảo vệ tốt khỏi hồi quy phân quyền?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Test controller trả JSON đúng định dạng mà không kiểm status.'
+            explanation: 'Sai vì bỏ qua kiểm tra HTTP status (`401`/`403`) và trường hợp bị từ chối sẽ không phát hiện được khi cấu hình phân quyền bị mở nhầm.'
+          - id: B
+            answer: 'Test đăng nhập thành công rồi suy ra mọi object được bảo vệ.'
+            explanation: 'Sai vì kiểm tra đăng nhập (authentication) không chứng minh được các chính sách phân quyền theo role, owner hay tenant hoạt động đúng.'
+          - id: C
+            answer: 'Test quyền hợp lệ, thiếu quyền và truy cập khác tenant.'
+            explanation: 'Đúng vì kiểm thử đầy đủ cả positive case (đủ quyền, đúng owner/tenant -> 200) lẫn negative case (chưa đăng nhập -> 401, thiếu role/authority -> 403, khác owner/tenant -> 403/không rò rỉ dữ liệu) giúp chống hồi quy hiệu quả.'
+          - id: D
+            answer: 'Test role ADMIN hợp lệ rồi bỏ qua các principal khác.'
+            explanation: 'Sai vì chỉ test `ADMIN` thành công không phát hiện được lỗi cấu hình cho phép user thường hoặc user khác tenant truy cập trái phép.'
+        correctAnswerId: C

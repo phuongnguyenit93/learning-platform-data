@@ -1,0 +1,1185 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khám phá miền nghiệp vụ và xây dựng ngôn ngữ chung (Ubiquitous Language)"
+    questions:
+      - index: 0
+        question: "Bạn bắt đầu khám phá một miền nghiệp vụ chưa quen thuộc bằng những câu hỏi và nguồn thông tin nào?"
+        knowledge: "Kỹ thuật Knowledge Crunching và Domain Storytelling/Event Storming: tìm hiểu mục tiêu kinh doanh cốt lõi, tác nhân chính, chuỗi sự kiện nghiệp vụ theo dòng thời gian, quy tắc ra quyết định và các ngoại lệ thông qua phỏng vấn chuyên gia miền (Domain Experts), tài liệu vận hành thực tế và dữ liệu hoặc biểu mẫu hiện có."
+        answer: |
+          **1. Trả lời trực diện**
+          Bắt đầu bằng **Knowledge Crunching** kết hợp **Event Storming / Domain Storytelling** cùng chuyên gia nghiệp vụ: đi theo trục thời gian từ mục tiêu kinh doanh, tác nhân, chuỗi sự kiện thực tế cho tới các quy tắc quyết định và ngoại lệ.
+
+          **2. Nguồn thông tin và bộ câu hỏi khởi đầu**
+          - **Nguồn thông tin thực tế:** Phỏng vấn trực tiếp chuyên gia vận hành (chứ không chỉ đọc spec cũ), xem biểu mẫu giấy/Excel hiện đang dùng, hóa đơn, báo cáo lỗi production và ca hỗ trợ khách hàng.
+          - **Bộ 4 câu hỏi mở lối:**
+            1. *"Kết quả cuối cùng tạo ra giá trị cho khách hàng là gì và điều gì đánh dấu nó hoàn tất?"* (Tìm Domain Events).
+            2. *"Ai hoặc hệ thống nào khởi phát hành động, và họ cần thông tin gì để ra quyết định?"* (Tìm Commands & Read Needs).
+            3. *"Những quy tắc nào tuyệt đối không được phép vi phạm?"* (Tìm Invariants).
+            4. *"Khi quy trình gặp trục trặc (hủy, hoàn trả, quá hạn), thực tế xử lý thế nào?"* (Tìm ngoại lệ ẩn).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Domain Storytelling cho giao nhận:
+            [Khách] --(Đặt đơn)--> [Đơn đã tạo] --(Kho đóng gói)--> [Đã xuất kho] --(Tài xế giao)--> [Đã giao hàng]
+            Ngoại lệ phát hiện: "Nếu khách từ chối nhận tại cửa -> hoàn kho + tính phí hoàn!"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Sai lầm phổ biến nhất là nhảy thẳng vào vẽ sơ đồ bảng DB (`ER Diagram`) ngay ngày đầu tiên — điều đó khiến bạn chỉ thấy dữ liệu tĩnh mà bỏ lỡ dòng chảy sự kiện và bất biến hành vi.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Làm thế nào để phân biệt một thuật ngữ nghiệp vụ thực sự với tên gọi chỉ xuất phát từ giao diện hoặc cơ sở dữ liệu?"
+        knowledge: "Nguyên tắc xây dựng Ubiquitous Language (Ngôn ngữ chung) tách khỏi chi tiết kỹ thuật: kiểm tra xem chuyên gia nghiệp vụ có dùng từ đó trong giao tiếp hàng ngày hay không, phân biệt tên bảng/cột tối ưu lưu trữ (cờ kỹ thuật, bảng nối) hay nhãn giao diện với khái niệm mang ý nghĩa hành vi và quy tắc miền thực thụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm tra bằng **bài test hội thoại với chuyên gia nghiệp vụ**: thuật ngữ miền thực sự là từ mà chuyên gia dùng hàng ngày để mô tả quyết định và quy tắc kinh doanh, còn tên cột DB hay nhãn nút bấm giao diện chỉ phục vụ lưu trữ hoặc hiển thị.
+
+          **2. Bảng phân biệt Thuật ngữ Miền vs Thuật ngữ Kỹ thuật/UI**
+
+          | Loại khái niệm | Dấu hiệu nhận biết | Ví dụ |
+          |---|---|---|
+          | **Thuật ngữ miền (Ubiquitous Language)** | Gắn với quy tắc, chuyển trạng thái, trách nhiệm pháp lý/kinh doanh | *Công nợ quá hạn*, *Vận đơn*, *Giữ chỗ tạm* |
+          | **Thuật ngữ DB / Lưu trữ** | Tối ưu bảng nối, cờ kỹ thuật, khóa ngoại | `order_item_map`, `is_deleted_flag`, `row_version` |
+          | **Thuật ngữ Giao diện (UI)** | Mô tả thành phần màn hình hoặc thao tác chuột | `SubmitModal`, `SaveDraftButton`, `PopupFilter` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Trong DB có cột:  status_flag = 3
+          Trên UI có nút:   "Click Save & Next"
+          Ngôn ngữ miền:    "Phê duyệt hạn mức tín dụng" (ApproveCreditLimit -> CreditLimitApproved)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng đặt tên lớp hay phương thức trong Domain là `OrderManager`, `OrderDto`, `updateFlag(2)` — nếu chuyên gia nghiệp vụ đọc không hiểu ý nghĩa kinh doanh của tên đó, nó không thuộc Ubiquitous Language.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi hai nhóm dùng cùng một từ với ý nghĩa khác nhau, bạn sẽ làm rõ ngữ cảnh sử dụng như thế nào?"
+        knowledge: "Khái niệm Bounded Context và tính đa nghĩa theo ngữ cảnh (Polysemy): lập từ điển thuật ngữ gắn với từng bối cảnh sử dụng cụ thể (như khái niệm Khách hàng hay Đơn hàng ở bộ phận Bán hàng khác với Giao vận hoặc Kế toán), tránh ép một định nghĩa chung gây nhập nhằng và làm rõ ranh giới qua các tình huống thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Không cố ép hai nhóm dùng chung một định nghĩa gượng gạo; thay vào đó **tách rõ hai Bounded Context**, lập từ điển thuật ngữ gắn theo từng ngữ cảnh và đối chiếu qua tình huống cụ thể để tìm ra khác biệt về thuộc tính, vòng đời và hành vi.
+
+          **2. Quy trình làm rõ ngữ cảnh khi đụng độ thuật ngữ (Polysemy)**
+          - **Đặt câu hỏi cụ thể hóa:** *"Khi anh/chị nói 'Sản phẩm', trong quy trình này nó có cân nặng/kích thước kho hay có giá bán/khuyến mãi?"*
+          - **Gắn nhãn ngữ cảnh vào từ điển:** Phân biệt rạch ròi `Product (Catalog/Sales)` vs `Item/StockUnit (Warehouse)` vs `Asset (Accounting)`.
+          - **Xác định bản đồ ngữ cảnh (Context Mapping):** Dùng chung `ProductId` làm khóa liên kết nhưng giữ hai mô hình độc lập ở hai ngữ cảnh khác nhau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cùng từ "Order" nhưng khác ngữ cảnh:
+            - Sales Context:       Order = giỏ hàng, khuyến mãi, tổng tiền thanh toán.
+            - Warehouse Context:   Order (Shipment) = kiện hàng, cân nặng, vị trí kệ, lộ trình giao.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Cố gom "một lớp `Order` hay `Customer` khổng lồ dùng chung cho toàn công ty" (Canonical Data Model) luôn dẫn đến mô hình phình to đầy trường `nullable` và xung đột sửa đổi giữa các đội.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn kiểm chứng ngôn ngữ chung của nhóm phát triển với chuyên gia nghiệp vụ bằng những ví dụ thực tế nào?"
+        knowledge: "Phương pháp kiểm chứng Ubiquitous Language qua kịch bản cụ thể (Specification by Example): dùng chính tên khái niệm và động từ hành vi trong mô hình để diễn đạt lại các tình huống đầu vào–hành động–kết quả cụ thể cùng chuyên gia, kiểm tra xem chuyên gia có xác nhận đúng ý nghĩa mà không cần dịch sang thuật ngữ kỹ thuật hay không."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Specification by Example**: đọc lại mô hình thành các tình huống cụ thể theo dạng *"Khi [trạng thái], nếu [hành động] thì [kết quả]"* bằng **chính tên lớp và tên hàm trong code** để xem chuyên gia có xác nhận ngay mà không phải phiên dịch sang từ kỹ thuật hay không.
+
+          **2. Cách tổ chức buổi kiểm chứng bằng ví dụ thực tế**
+          - **Đem dữ liệu thật lên bàn thảo luận:** Thay vì nói *"Entity A có quan hệ 1-N với B"*, hãy hỏi bằng ví dụ: *"Khách VIP đặt đơn 2 triệu có mã giảm 10%, sau khi xác nhận thì có được đổi mã không?"*.
+          - **Đọc ngược mã nguồn/test thành câu tiếng Việt:** Nếu code viết `subscription.renew(billingCycle, today)` cho kết quả `SubscriptionRenewed`, chuyên gia nghe hiểu tự nhiên là đạt chuẩn; nếu phải giải thích `SubscriptionHelper.processStatus(2)` thì ngôn ngữ chung đã bị gãy.
+          - **Tìm phản ví dụ ngay tại chỗ:** Chủ động đưa 1–2 ca ngoại lệ để kiểm tra xem tên gọi và quy tắc hiện tại có bao quát hết chưa.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kịch bản kiểm chứng cùng chuyên gia:
+            Given: Hợp đồng đang ở trạng thái `Đang hiệu lực` với hạn mức còn lại `50 triệu`
+            When:  Thực hiện `Giải ngân 60 triệu`
+            Then:  Từ chối với lý do `Vượt hạn mức còn lại` (không cần nhắc tới DB hay HTTP 422).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu hai bên vẫn hiểu nhầm một từ trong lúc thảo luận ví dụ thực tế, hãy sửa ngay tên khái niệm trong code/tài liệu ở bước đó thay vì giữ một cái tên "tạm" sẽ tồn tại mãi trong codebase.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ chuyển một mô tả quy trình bằng lời thành các khái niệm, hành vi và quan hệ trong mô hình miền ra sao?"
+        knowledge: "Kỹ thuật phân tích ngôn ngữ kết hợp mô hình hóa hướng hành vi: trích xuất danh từ cốt lõi (ứng viên Entity/Value Object), động từ hành động và chuyển trạng thái (phương thức nghiệp vụ hoặc Domain Event), quan hệ sở hữu/liên kết (ranh giới nhất quán) và các mệnh đề điều kiện (Invariant hoặc Policy)."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân tách câu mô tả nghiệp vụ thành 4 thành phần mô hình: **danh từ cốt lõi** -> ứng viên Entity/Value Object, **động từ có chủ thể** -> phương thức hành vi/Command/Event, **quan hệ phụ thuộc** -> ranh giới Aggregate, và **mệnh đề "chỉ khi / không được"** -> Invariant hoặc Policy.
+
+          **2. Bốn bước chuyển từ văn xuôi sang mô hình miền**
+          - **Bước 1 — Lọc danh từ thực chất:** Giữ lại khái niệm có vòng đời hoặc quy tắc riêng (như *Đơn vay*, *Kỳ thanh toán*, *Số tiền*), loại bỏ danh từ giao diện/hệ thống (*Màn hình*, *Nút bấm*).
+          - **Bước 2 — Gắn động từ vào đúng chủ thể:** Câu *"Quản lý phê duyệt đơn vay -> đơn chuyển sang Đã duyệt"* thành phương thức `loanApplication.approve(approverId, now)` và sự kiện `LoanApproved`.
+          - **Bước 3 — Bóc tách điều kiện thành Invariant / Policy:** *"Chỉ duyệt khi điểm tín dụng >= 650"* trở thành điều kiện bảo vệ bên trong `approve()` hoặc một `CreditApprovalPolicy`.
+          - **Bước 4 — Nhóm theo vòng đời sở hữu:** Các đối tượng sinh diệt cùng nhau (như *Đơn hàng* và *Dòng sản phẩm*) gom vào cùng một ranh giới Aggregate.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Mô tả: "Khi đơn hàng chưa giao, khách có thể hủy và hệ thống hoàn lại tồn kho đã giữ."
+          -> Entity: Order | Method: order.cancel() | Invariant: status != SHIPPED | Event: OrderCancelled
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không phải mọi danh từ đều thành Entity có bảng riêng, và đừng biến mọi động từ thành một lớp `Service` (ví dụ `OrderCancellerService`) thay vì đặt hành vi đó lên chính `Order`.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi phỏng vấn chuyên gia, bạn khai thác các ngoại lệ nghiệp vụ để phát hiện quy tắc còn thiếu bằng cách nào?"
+        knowledge: "Kỹ thuật đặt câu hỏi phản biện và trường hợp biên (Edge-case & Exception Probing): khai thác các ca bị từ chối, hủy ngang, hoàn trả, quá hạn hoặc xử lý thủ công ngoại lệ để bóc tách các invariant ẩn, tiền điều kiện bị bỏ sót hoặc khái niệm miền chưa được gọi tên."
+        answer: |
+          **1. Trả lời trực diện**
+          Chuyên gia thường chỉ kể **luồng suôn sẻ (happy path)**, nên cách hiệu quả nhất là hỏi xoáy vào các tình huống **từ chối, hủy giữa chừng, quá hạn, sửa sai và xử lý thủ công** để làm lộ ra những bất biến ẩn chưa từng được viết thành tài liệu.
+
+          **2. Năm câu hỏi khai thác ngoại lệ "đắt giá"**
+          - *"Trong trường hợp nào anh/chị buộc phải TỪ CHỐI yêu cầu này?"* -> Lộ ra các Invariant bắt buộc.
+          - *"Nếu khách đổi ý sau khi bước X đã chạy xong thì hoàn tác thế nào?"* -> Lộ ra trạng thái trung gian và quy trình bù trừ.
+          - *"Nếu quá 24 giờ mà đối tác không phản hồi thì xử lý sao?"* -> Lộ ra quy tắc hết hạn (TTL/Expiration).
+          - *"Có ngoại lệ VIP nào phá lệ quy tắc bình thường không?"* -> Lộ ra khái niệm Policy / Override có kiểm soát.
+          - *"Khi hệ thống cũ bị kẹt, nhân viên vận hành hay phải sửa tay bằng cách nào?"* -> Lộ ra lỗ hổng mô hình thực tế nhất.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Hỏi: "Khách hủy đơn sau khi đã thanh toán nhưng kho chưa đóng gói thì sao?"
+          -> Phát hiện thêm 2 trạng thái tách biệt: PAID (hủy + hoàn tiền tự động) vs PACKING (cần kho xác nhận hủy).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Rất nhiều khái niệm miền quan trọng (như *Phí hủy muộn*, *Phiếu bù trừ*, *Hạn mức tạm giữ*) chỉ xuất hiện khi bạn hỏi về ngoại lệ chứ không bao giờ xuất hiện trong mô tả luồng chính.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Xác định khái niệm cốt lõi, ranh giới mô hình và mức độ chi tiết"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt sự kiện đã xảy ra, yêu cầu hành động và trạng thái hiện tại của một đối tượng như thế nào?"
+        knowledge: "Phân biệt ba khái niệm nền tảng trong mô hình hóa hành vi: Command (ý định hoặc yêu cầu hành động có thể bị từ chối nếu vi phạm quy tắc), State (trạng thái hiện tại dùng để kiểm tra tiền điều kiện), và Domain Event (sự kiện nghiệp vụ bất biến đã xảy ra trong quá khứ sau khi quy tắc được thỏa mãn)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Command** là yêu cầu hành động ở thì mệnh lệnh (có thể bị từ chối), **State** là trạng thái hiện tại của đối tượng dùng để kiểm tra tiền điều kiện, còn **Domain Event** là sự thật bất biến đã xảy ra ở thì quá khứ sau khi quy tắc được thỏa mãn.
+
+          **2. Bảng phân biệt Command, State và Domain Event**
+
+          | Khái niệm | Ngữ nghĩa & Thời điểm | Có thể bị từ chối? | Ví dụ |
+          |---|---|---|---|
+          | **Command** | Ý định muốn thay đổi (tương lai gần) | Có (nếu vi phạm invariant) | `ApproveLoanCommand` |
+          | **State** | Ảnh chụp hiện tại để xét điều kiện | Không (là dữ kiện đang giữ) | `LoanStatus.UNDER_REVIEW` |
+          | **Domain Event** | Sự thật đã xảy ra không thể chối bỏ | Không (đã hoàn tất trong quá khứ) | `LoanApprovedEvent` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          State hiện tại: DRAFT  +  Command: SubmitOrder  ──(hợp lệ)──►  State mới: SUBMITTED + Event: OrderSubmitted
+          State hiện tại: SHIPPED + Command: CancelOrder  ──(vi phạm)──►  Từ chối (không đổi State, không phát Event)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Rất nhiều người đặt tên Event như Command (`SendOrderEmailEvent`) — đó là Command ngụy trang làm mờ ý nghĩa sự thật lịch sử; phải đặt tên Event theo sự việc đã xong (`OrderConfirmed`).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Những dấu hiệu nào cho thấy một danh từ trong tài liệu nên trở thành khái niệm miền riêng?"
+        knowledge: "Tiêu chí tách một danh từ thành khái niệm riêng (First-class Domain Concept thay vì kiểu dữ liệu nguyên thủy): có quy tắc hợp lệ riêng, mang hành vi hoặc phép tính đặc thù, xuất hiện lặp lại trong hội thoại của chuyên gia, có thể thay đổi độc lập, hoặc nhóm nhiều thuộc tính luôn đi cùng nhau để tạo ý nghĩa."
+        answer: |
+          **1. Trả lời trực diện**
+          Một danh từ xứng đáng trở thành **khái niệm miền riêng (Entity hoặc Value Object)** thay vì một chuỗi/số nguyên thủy khi nó có **quy tắc hợp lệ riêng, hành vi/phép tính đặc thù, hoặc nhóm nhiều thuộc tính luôn đi cùng nhau**.
+
+          **2. Năm dấu hiệu nhận diện (Chống Primitive Obsession)**
+          - **Có luật xác thực/định dạng riêng:** Ví dụ *Mã số thuế*, *Email*, *IBAN* (không thể để `String` tự do).
+          - **Cần phép toán hoặc đơn vị đi kèm:** *Số tiền + Loại tiền tệ* (`Money`), *Trọng lượng + Đơn vị* (`Weight`).
+          - **Nhóm thuộc tính luôn xuất hiện cùng nhau:** *Ngày bắt đầu + Ngày kết thúc* (`DateRange` kèm hàm `overlaps()`, `durationDays()`).
+          - **Chuyên gia nhắc tới với vòng đời hoặc trạng thái riêng:** *Phiếu giảm giá*, *Hợp đồng*, *Chuyến giao hàng*.
+          - **Logic kiểm tra bị lặp lại ở nhiều nơi:** Nếu nhiều chỗ cùng kiểm tra `amount >= 0 && currency.length() == 3`, đã đến lúc tách thành `Money`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thay cho cặp tham số dễ truyền nhầm thứ tự: (LocalDate start, LocalDate end, long price, String curr)
+          // Tách thành khái niệm miền rõ nghĩa:
+          public record DateRange(LocalDate start, LocalDate end) {
+              public DateRange { if (end.isBefore(start)) throw new IllegalArgumentException(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Trade-off:* Không tách cực đoan mọi trường đơn giản thành class riêng nếu nó không có quy tắc hay hành vi gì (như `note` hay `description` tự do), tránh tạo mã boilerplate vô ích.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định ranh giới mô hình khi một nghiệp vụ có nhiều bộ phận chịu trách nhiệm khác nhau ra sao?"
+        knowledge: "Heuristics phân chia Bounded Context dựa trên quyền sở hữu nghiệp vụ, tốc độ thay đổi độc lập, ngôn ngữ chuyên môn khác biệt và ranh giới tổ chức. Xác định rõ dữ liệu nào mỗi bộ phận chịu trách nhiệm thay đổi và thông tin nào chỉ là bản sao hoặc tham chiếu từ ngữ cảnh khác."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân chia ranh giới **Bounded Context** dựa trên 4 dấu hiệu: **khác biệt ngôn ngữ chuyên môn**, **quyền sở hữu thay đổi dữ liệu**, **nhịp độ thay đổi độc lập**, và **ranh giới đội ngũ/bộ phận vận hành**.
+
+          **2. Bộ tiêu chí chia ranh giới mô hình**
+          - **Quyền sở hữu (Ownership):** Ai có quyền ra quyết định thay đổi dữ liệu này? Bộ phận Bán hàng quản lý giá bán và khuyến mãi, bộ phận Kho quản lý số lượng tồn vật lý, Kế toán quản lý bút toán hóa đơn.
+          - **Độ khác biệt ngôn ngữ:** Khi cùng từ *"Khách hàng"* hay *"Sản phẩm"* bắt đầu có định nghĩa và quy tắc khác hẳn giữa hai bộ phận -> đó là đường cắt tự nhiên giữa hai Bounded Context.
+          - **Nhịp tiến hóa độc lập:** Chính sách khuyến mãi đổi hàng tuần trong khi quy tắc hạch toán kế toán ổn định theo năm -> tách hai ngữ cảnh để không kéo nhau sửa đổi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Luồng bán hàng xuyên 3 bộ phận -> 3 Bounded Context:
+            1. Ordering Context:    Sở hữu Order, OrderLine, tổng tiền đơn
+            2. Inventory Context:   Sở hữu StockItem, WarehouseSlot, phiếu xuất
+            3. Billing Context:     Sở hữu Invoice, Payment, bút toán công nợ
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Không chia Bounded Context theo cơ cấu phòng ban một cách máy móc nếu hai nhóm thực chất đang chia sẻ cùng một bất biến nghiệp vụ tức thời; ưu tiên ranh giới theo **bất biến và ngôn ngữ nghiệp vụ** trước.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi một khái niệm có ý nghĩa khác nhau trong hai bối cảnh, bạn tổ chức mô hình để tránh ghép nhầm như thế nào?"
+        knowledge: "Tách biệt mô hình độc lập theo từng Bounded Context thay vì tạo mô hình dùng chung khổng lồ: mỗi ngữ cảnh định nghĩa lớp riêng chỉ giữ thuộc tính và hành vi phục vụ đúng ngữ cảnh đó, liên kết giữa hai mô hình bằng định danh tham chiếu và lớp dịch thuật (Context Mapping) tại ranh giới."
+        answer: |
+          **1. Trả lời trực diện**
+          Tạo **hai lớp mô hình độc lập trong hai Bounded Context riêng biệt**, mỗi lớp chỉ giữ thuộc tính và hành vi phục vụ đúng bối cảnh đó, và liên kết qua **mã định danh tham chiếu + lớp dịch thuật (Anti-Corruption Layer / Context Map)** ở ranh giới.
+
+          **2. Cách tổ chức cụ thể để không ghép nhầm**
+          - **Tách package/module theo ngữ cảnh:** `sales.Product` (có giá bán, mô tả marketing, thuế) và `warehouse.StockItem` (có kích thước, trọng lượng, vị trí kệ).
+          - **Liên kết bằng ID (Shared Identifier):** Hai mô hình chỉ chia sẻ `ProductId` (hoặc `Sku`), tuyệt đối không dùng chung lớp `Product` lớn chứa 50 cột của cả hai bộ phận.
+          - **Dịch tại ranh giới (Translation):** Khi `Warehouse` nhận sự kiện `OrderPlaced` từ `Sales`, nó dịch payload sang khái niệm `PickingItem` của riêng mình mà không nhập phụ thuộc lớp `SalesOrder`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sales Context:
+          record CatalogProduct(Sku sku, Money listPrice, boolean promoEligible) {}
+          // Shipping Context (chỉ biết Sku, không biết listPrice hay promo!):
+          record ParcelItem(Sku sku, WeightGrams weight, Dimensions size) {}
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Lập trình viên hay thấy hai class đều có `sku` và `name` rồi vội gộp thành một base class chung theo nguyên lý DRY — đó là **False Duplication**, vì hai khái niệm đó tiến hóa theo hai lý do nghiệp vụ hoàn toàn khác nhau.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn so sánh việc mô hình hóa theo bảng dữ liệu hiện có với mô hình hóa theo hành vi nghiệp vụ ra sao?"
+        knowledge: "So sánh Data-driven Modeling (bắt đầu từ lược đồ bảng, khóa ngoại và thao tác CRUD dễ dẫn đến Anemic Model và rò rỉ cấu trúc lưu trữ) với Behavior-driven Domain Modeling (xuất phát từ quyết định nghiệp vụ, chuyển đổi trạng thái và invariant để giữ mô hình gắn với quy tắc thay vì cách lưu trữ)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Mô hình hóa theo bảng dữ liệu (Data-driven)** xuất phát từ cột và khóa ngoại dễ sinh ra Anemic Model và lộ chi tiết lưu trữ, còn **mô hình hóa theo hành vi (Behavior-driven)** xuất phát từ quyết định nghiệp vụ, chuyển trạng thái và invariant giúp bảo vệ đúng quy tắc miền.
+
+          **2. Bảng so sánh Data-driven vs Behavior-driven Modeling**
+
+          | Tiêu chí | Theo bảng dữ liệu (Data-driven) | Theo hành vi nghiệp vụ (Behavior-driven) |
+          |---|---|---|
+          | **Điểm xuất phát** | Bảng, cột, khóa ngoại, kiểu dữ liệu SQL | Sự kiện miền, quyết định, phương thức hành vi, invariant |
+          | **Cấu trúc đối tượng** | Phản ánh 1-1 bảng DB, đầy getter/setter công khai | Đóng gói dữ liệu, chỉ mở phương thức chuyển trạng thái hợp lệ |
+          | **Bảo vệ quy tắc** | Phân tán ở nhiều Service/SQL query | Tập trung ngay tại Entity / Value Object / Aggregate |
+          | **Khả năng tiến hóa** | Đổi cột DB dễ kéo gãy toàn bộ nghiệp vụ | Đổi cách lưu trữ ở Mapper mà vẫn giữ sạch mô hình miền |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Data-driven:     Table `orders` (id, status, discount_amt, cancel_reason) -> setter công khai cho mọi cột
+          Behavior-driven: Order.applyCoupon(coupon), Order.cancel(reason, now) -> bảng DB chỉ là chi tiết lưu trữ sau!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi kế thừa một hệ thống legacy đã có sẵn DB khổng lồ, đừng copy nguyên 100 cột của bảng DB vào Domain Entity; chỉ trích xuất đúng những thuộc tính và hành vi phục vụ cho Bounded Context đang làm.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn mức độ chi tiết của mô hình dựa trên câu hỏi nghiệp vụ và các quyết định cần hỗ trợ như thế nào?"
+        knowledge: "Nguyên tắc trừu tượng hóa có mục đích (Model Abstraction & Essential Complexity): mô hình là công cụ giải quyết bài toán cụ thể chứ không phải bản sao toàn bộ thực tế; giữ lại các thuộc tính, quan hệ và trạng thái trực tiếp phục vụ quyết định nghiệp vụ và invariant của hệ thống, loại bỏ chi tiết thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Một mô hình tốt không phải bản sao 100% thế giới thực mà là **sự trừu tượng hóa có mục đích**: chỉ giữ lại những thuộc tính, trạng thái và quan hệ trực tiếp tham gia vào **quyết định nghiệp vụ hoặc invariant cần bảo vệ**.
+
+          **2. Tiêu chí lọc độ chi tiết cho mô hình**
+          - **Giữ lại và mô hình hóa sâu** nếu thông tin ảnh hưởng trực tiếp tới quy tắc kiểm tra hoặc phép tính (ví dụ: có tính lãi theo ngày thực tế hay theo tháng tròn? -> quyết định có cần mô hình hóa `CalendarDay` hay chỉ `BillingMonth`).
+          - **Thu gọn hoặc bỏ qua** các chi tiết ngoài mục đích (ví dụ: hệ thống xuất hóa đơn chỉ cần `CustomerAddress` làm chuỗi/Value Object chụp lại để in hóa đơn, không cần mô hình hóa cây tọa độ GPS hay lịch sử đường phố).
+          - **Áp dụng quy tắc "Cần cho quyết định nào?":** Trước khi thêm một thuộc tính hay trạng thái mới, hỏi rõ *"Thuộc tính/trạng thái này thay đổi hành vi hoặc quy tắc nào của hệ thống?"*.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cùng là "Địa chỉ":
+            - Hệ thống giao đồ ăn (Routing):   cần tọa độ Lat/Long, ghi chú cổng, khu vực giao -> mô hình chi tiết.
+            - Hệ thống xuất hóa đơn (Billing): chỉ cần 1 dòng địa chỉ pháp lý trên biên lai -> Value Object gọn nhẹ.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Mô hình hóa quá chi tiết những thứ nghiệp vụ chưa cần ("biết đâu sau này dùng") tạo ra **Accidental Complexity** làm chậm tiến độ phát triển và gây nhiễu cho cả đội.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Entity, Value Object và phân bổ hành vi trong mô hình miền"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt entity với value object dựa trên danh tính và vòng đời bằng ví dụ nào?"
+        knowledge: "Phân biệt hai khối xây dựng cơ bản: Entity (được nhận diện qua định danh liên tục xuyên suốt các thay đổi trạng thái theo thời gian, như Đơn hàng hay Tài khoản) và Value Object (được định nghĩa hoàn toàn bởi tập thuộc tính, không cần định danh riêng và có thể thay thế khi giá trị đổi, như Tiền tệ hay Khoảng ngày)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Entity** được nhận diện qua **định danh duy nhất (`Id`)** liên tục xuyên suốt vòng đời dù các thuộc tính bên trong thay đổi, còn **Value Object** được định nghĩa hoàn toàn bởi **tập hợp giá trị thuộc tính**, không có định danh riêng và có tính bất biến.
+
+          **2. Bảng phân biệt Entity vs Value Object**
+
+          | Tiêu chí | Entity | Value Object |
+          |---|---|---|
+          | **Tiêu chuẩn nhận diện** | Bằng `Id` (`OrderId`, `AccountId`) | Bằng toàn bộ giá trị thuộc tính (`amount + currency`) |
+          | **Vòng đời & Biến đổi** | Có lịch sử trạng thái thay đổi liên tục theo thời gian | Bất biến (`immutable`); đổi giá trị = tạo đối tượng mới thay thế |
+          | **Ví dụ điển hình** | Đơn hàng `ORD-101`, Khách hàng, Tài khoản | `Money(100, VND)`, `DateRange`, `ShippingAddress` trên đơn |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Hai tờ tiền cùng 50.000 VND -> tương đương nhau (Value Object): new Money(50_000, "VND").equals(...) == true
+          // Hai đơn hàng cùng sản phẩm, cùng giá -> vẫn khác nhau vì khác OrderId (Entity)!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Cùng một khái niệm có thể là Entity ở bối cảnh này nhưng là Value Object ở bối cảnh khác: ví dụ `Address` là **Entity** trong ứng dụng quản lý địa giới/bản đồ (cần theo dõi lịch sử đổi tên đường), nhưng là **Value Object** trên một đơn hàng (chỉ là bản chụp địa chỉ lúc giao hàng).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi hai đối tượng có cùng thuộc tính nhưng danh tính khác nhau, bạn giải thích ý nghĩa của việc so sánh chúng ra sao?"
+        knowledge: "Khái niệm Identity Equality và Value Equality: với Entity, hai đối tượng có cùng thuộc tính nhưng khác định danh vẫn là hai thực thể độc lập không thể đánh đồng (như hai đơn hàng giống hệt sản phẩm); ngược lại, hai Value Object có cùng mọi giá trị thuộc tính thì tương đương nhau hoàn toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Với **Entity**, so sánh dựa trên **Identity Equality** nên hai đối tượng khác `Id` vẫn là hai thực thể hoàn toàn độc lập dù giống hệt mọi thuộc tính; còn với **Value Object**, so sánh dựa trên **Value Equality** nên cùng thuộc tính nghĩa là hoàn toàn tương đương và có thể thay thế cho nhau.
+
+          **2. Ý nghĩa thực tế khi so sánh sai loại**
+          - **Entity bị đánh đồng theo thuộc tính:** Hai đơn hàng `ORD-1` và `ORD-2` cùng mua 1 cuốn sách giá 100k — nếu cài `equals()` theo sản phẩm và giá tiền thay vì `orderId`, cho vào `Set<Order>` sẽ làm mất một đơn hàng của khách!
+          - **Value Object bị so sánh theo tham chiếu bộ nhớ (`==`):** Hai thể hiện `new Money(100, "USD")` và `new Money(100, "USD")` khác địa chỉ bộ nhớ nhưng cùng giá trị; nếu không override `equals`/`hashCode` (hoặc không dùng `record`), kiểm tra `price.equals(paidAmount)` sẽ trả về `false` sai lệch.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Entity: equals chỉ dựa vào id (Identity Equality)
+          // Value Object (record tự sinh equals theo mọi field - Value Equality):
+          assert new Money(100, "USD").equals(new Money(100, "USD")); // true
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi dùng JPA Entity trong Java, cẩn thận không dùng khóa chính tự tăng (`Long id` ban đầu bằng `null` trước khi lưu DB) để làm `equals`/`hashCode` trực tiếp cho `Set`, vì hashCode thay đổi sau khi `persist` làm hỏng bộ sưu tập; nên cấp định danh nghiệp vụ (UUID/ULID) ngay khi khởi tạo Entity.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trong trường hợp nào một địa chỉ hoặc khoảng thời gian nên được biểu diễn dưới dạng value object?"
+        knowledge: "Tiêu chí chọn Value Object cho Địa chỉ hoặc Khoảng thời gian: khi nghiệp vụ chỉ quan tâm tới giá trị tại thời điểm gắn kết (bản chụp địa chỉ giao hàng trên đơn, khung thời gian hiệu lực), không cần theo dõi vòng đời thay đổi riêng của nó, cần so sánh theo giá trị và muốn bảo đảm tính bất biến."
+        answer: |
+          **1. Trả lời trực diện**
+          Biểu diễn **Địa chỉ** hoặc **Khoảng thời gian** làm **Value Object** khi nghiệp vụ chỉ quan tâm tới giá trị tại thời điểm gắn kết, không cần theo dõi lịch sử thay đổi độc lập bằng một định danh riêng, và cần bảo đảm tính bất biến để không ảnh hưởng chéo giữa các đối tượng dùng chung.
+
+          **2. Bốn điều kiện cụ thể nên dùng Value Object**
+          - **Bản chụp thời điểm (Point-in-time Snapshot):** Địa chỉ giao hàng trên hóa đơn/đơn hàng đã đặt — dù sau này khách chuyển nhà, đơn hàng cũ vẫn phải giữ nguyên địa chỉ đã giao lúc đó.
+          - **Tự kiểm tra bất biến nội tại:** `DateRange(start, end)` bảo vệ ngay điều kiện `!end.isBefore(start)` và cung cấp các hàm nghiệp vụ như `contains(date)` hay `overlaps(other)`.
+          - **So sánh và thay thế trọn gói:** Đổi ngày hiệu lực khuyến mãi bằng cách thay bằng một `DateRange` mới thay vì sửa lẻ `setStartDate()` dễ làm `start > end`.
+          - **Không cần tham chiếu chéo giữa nhiều Aggregate độc lập:** Không ai cần cập nhật một `DateRange` tại 1 chỗ để tự động đổi ngày cho 50 hợp đồng khác.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public record ShippingAddress(String street, String ward, String city) {
+              public ShippingAddress {
+                  if (street.isBlank() || city.isBlank()) throw new IllegalArgumentException("Địa chỉ thiếu thông tin");
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Khi nào lại cần thành Entity?* Nếu ứng dụng là sổ địa chỉ của khách hàng nơi mỗi địa chỉ có ID để chọn/xóa/cập nhật độc lập hoặc gắn tọa độ kiểm duyệt riêng trong hệ thống bản đồ, lúc đó nó mới là Entity.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn thiết kế value object bất biến để bảo vệ quy tắc về đơn vị đo, miền giá trị hoặc định dạng như thế nào?"
+        knowledge: "Kỹ thuật thiết kế Value Object bất biến và luôn hợp lệ (Immutable & Always-Valid): giữ trường dữ liệu chỉ đọc, xác thực toàn bộ điều kiện miền giá trị, định dạng và đơn vị đo ngay khi khởi tạo (constructor hoặc factory method), và trả về thể hiện mới khi thực hiện phép toán hoặc biến đổi."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Always-Valid & Immutable**: đặt toàn bộ trường là `private final`, kiểm tra chặt miền giá trị/định dạng/đơn vị đo ngay trong constructor hoặc static factory, và mọi phép toán biến đổi đều trả về một **thể hiện mới** thay vì sửa tại chỗ.
+
+          **2. Ba quy tắc vàng khi thiết kế Value Object**
+          - **Không tồn tại thể hiện bất hợp lệ (Make Illegal States Unrepresentable):** Nếu một `Email` hay `Weight` tạo ra được nghĩa là nó đã 100% hợp lệ — các lớp khác nhận nó không bao giờ phải viết lại `if (weight < 0)` nữa.
+          - **Chống sai lệch đơn vị đo:** Đóng gói cả giá trị và đơn vị (`Money(amount, currency)` hoặc `Weight(grams)`), từ chối cộng trừ hai đối tượng khác đơn vị (`VND + USD`).
+          - **Phép toán thuần túy (Side-effect Free Functions):** `money.add(other)` trả về `Money` mới, giữ nguyên `money` gốc để tránh rò rỉ đột biến sang đối tượng chia sẻ khác.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public record Money(long minorUnits, Currency currency) {
+              public Money { if (minorUnits < 0) throw new IllegalArgumentException("Số tiền không được âm"); }
+              public Money add(Money other) {
+                  if (!this.currency.equals(other.currency)) throw new IllegalArgumentException("Lệch đơn vị tiền tệ");
+                  return new Money(this.minorUnits + other.minorUnits, this.currency);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu Value Object cần chứa danh sách (như `TagList`), nhớ thực hiện defensive copy (`List.copyOf(tags)`) trong constructor để caller bên ngoài không sửa được list gốc sau khi đã khởi tạo.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn nhận diện dấu hiệu một entity đang chứa quá nhiều trách nhiệm dựa trên hành vi và quy tắc của nó ra sao?"
+        knowledge: "Dấu hiệu God Entity: một thực thể chứa nhiều nhóm thuộc tính và phương thức phục vụ các ngữ cảnh nghiệp vụ rời rạc không cùng thay đổi, có nhiều phụ thuộc hoặc nhánh điều kiện phức tạp thuộc về khái niệm phụ khác chưa được tách thành Value Object, Entity con hoặc Aggregate riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhận diện **God Entity** qua độ gắn kết thấp giữa các nhóm thuộc tính và phương thức: một Entity ôm nhiều quy tắc thuộc các giai đoạn hoặc bối cảnh nghiệp vụ khác nhau (không cùng thay đổi vì một lý do), chứa hàng chục trường nguyên thủy rời rạc và danh sách con khổng lồ.
+
+          **2. Bốn dấu hiệu cảnh báo trên hành vi và quy tắc**
+          - **Các cụm phương thức không chạm vào dữ liệu của nhau (Low Cohesion):** Ví dụ lớp `User` vừa xử lý đổi mật khẩu/MFA, vừa tính điểm thưởng, vừa quản lý thông tin xuất hóa đơn VAT và lịch sử giao hàng.
+          - **Quá nhiều thuộc tính chỉ dùng ở một trạng thái hoặc một bộ phận:** Ví dụ `Order` giữ thêm 15 trường vận chuyển của tài xế và 10 trường đối soát kế toán.
+          - **Quy tắc tranh chấp cao giữa các nhóm người dùng khác nhau:** Nhiều tính năng không liên quan cùng sửa một Aggregate gây xung đột version liên tục (Optimistic Lock contention).
+          - **Hàm dài chứa logic thuộc về khái niệm phụ:** Ví dụ `Order` tự viết cả hàm kiểm tra định dạng thẻ, quy đổi ngoại tệ và tính khoảng cách giao hàng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          God Entity:  Order (45 fields: cart + payment + shipping route + accounting ledger)
+          Tách sạch:   Order (đặt hàng) | Payment (thanh toán) | Shipment (vận chuyển) -> liên kết bằng OrderId!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Cách refactor an toàn:* Tách các cụm thuộc tính + quy tắc đi kèm thành **Value Object** (ví dụ gom 5 trường địa chỉ vào `ShippingAddress`), hoặc tách thành **Aggregate riêng** giao tiếp bằng ID và Domain Event nếu không đòi hỏi nhất quán tức thời trong cùng một lock.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn đặt hành vi nào trong entity thay vì để lớp dịch vụ bên ngoài trực tiếp sửa các trường dữ liệu?"
+        knowledge: "Nguyên tắc Encapsulation và Tell, Don't Ask: mọi thay đổi trạng thái gắn với quy tắc nghiệp vụ, kiểm tra tiền điều kiện và bảo vệ bất biến của thực thể phải được đóng gói thành phương thức mang tên nghiệp vụ trên Entity, ẩn setter công khai để tránh logic bị phân tán và bỏ sót kiểm tra ở lớp ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt vào trong Entity **toàn bộ hành vi thay đổi trạng thái nội tại, phép tính gắn liền với dữ liệu của nó, và mọi kiểm tra tiền điều kiện bảo vệ bất biến**, đồng thời ẩn các `setter` công khai để lớp Service ngoài không thể đi đường tắt.
+
+          **2. Những hành vi bắt buộc nằm trong Entity**
+          - **Chuyển trạng thái kèm điều kiện:** `invoice.markAsPaid(paymentId, paidAt)`, `order.cancel(reason)`.
+          - **Cập nhật bộ sưu tập con và tổng hợp liên quan:** `cart.addItem(sku, price, qty)` (kiểm tra giới hạn số món và tính lại tổng tiền).
+          - **Kiểm tra trạng thái/khả năng thực hiện hành động:** `account.canWithdraw(amount)` hoặc `subscription.isActiveAt(now)`.
+          - Còn lớp Service ngoài chỉ làm nhiệm vụ điều phối: tải Entity từ Repository -> gọi phương thức trên Entity -> lưu Entity.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Đặt trong Entity: ẩn setStatus(), chỉ mở hành vi nghiệp vụ
+          public void ship(TrackingCode trackingCode, Instant shippedAt) {
+              if (this.status != OrderStatus.PAID) throw new IllegalStateException("Chỉ giao đơn đã thanh toán");
+              this.trackingCode = Objects.requireNonNull(trackingCode);
+              this.status = OrderStatus.SHIPPED;
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi phỏng vấn, nếu mở `setStatus(...)` công khai thì dù bạn có viết sẵn hàm `ship()` đẹp đến đâu, lập trình viên mới vẫn có thể gọi nhầm `order.setStatus(SHIPPED)` và bỏ qua điều kiện `status == PAID`.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi một hành động cần cập nhật nhiều thuộc tính, bạn thiết kế phương thức nghiệp vụ để bảo vệ trạng thái hợp lệ như thế nào?"
+        knowledge: "Nguyên lý chuyển đổi trạng thái nguyên tử (Atomic State Transition) trong thực thể: gom việc cập nhật các thuộc tính phụ thuộc lẫn nhau vào một phương thức nghiệp vụ duy nhất, kiểm tra toàn bộ điều kiện trước khi gán trạng thái mới để đối tượng không bao giờ rơi vào trạng thái trung gian bất hợp lệ."
+        answer: |
+          **1. Trả lời trực diện**
+          Gom việc cập nhật tất cả các thuộc tính phụ thuộc lẫn nhau vào **một phương thức chuyển trạng thái nguyên tử duy nhất**, thực hiện **kiểm tra toàn bộ tiền điều kiện và tính toán giá trị mới trước** rồi mới gán đồng loạt các thuộc tính.
+
+          **2. Nguyên tắc thiết kế Atomic State Transition**
+          - **Validate-before-Mutate:** Mọi phép kiểm tra điều kiện và phép tính trung gian (có nguy cơ ném ngoại lệ) phải chạy xong xuôi trước dòng lệnh gán `this.field = ...` đầu tiên — đảm bảo nếu ném lỗi thì đối tượng giữ nguyên 100% trạng thái cũ (Strong Exception Safety).
+          - **Không tách thành nhiều hàm rời cho một sự kiện nghiệp vụ:** Ví dụ không bắt caller tự gọi `order.setPaidAmount(x)` rồi mới gọi `order.setStatus(PAID)` -> gom thành một lệnh `order.recordPayment(x, now)`.
+          - **Cập nhật đồng bộ mọi trường dẫn xuất:** Khi thêm/xóa dòng hàng, tổng tiền `totalAmount` và `updatedAt` phải được cập nhật cùng lúc ngay trong hàm đó.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public void closeWithRefund(Money refundAmount, String reason, Instant closedAt) {
+              if (refundAmount.isGreaterThan(this.paidAmount)) throw new DomainRuleException("Hoàn vượt số đã thu");
+              if (reason == null || reason.isBlank()) throw new DomainRuleException("Thiếu lý do hoàn");
+              // Chỉ gán khi toàn bộ kiểm tra đã qua:
+              this.refundedAmount = refundAmount;
+              this.closeReason = reason;
+              this.status = OrderStatus.REFUNDED;
+              this.closedAt = closedAt;
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu bạn gán `this.status = REFUNDED` ở dòng đầu tiên rồi dòng thứ ba mới kiểm tra `refundAmount` và ném lỗi, đối tượng đang nằm trong bộ nhớ (hoặc cache/session) đã bị rơi vào trạng thái nửa vời sai lệch.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Invariant và mô hình hóa trạng thái chuyển đổi hợp lệ"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt quy tắc kiểm tra đầu vào với invariant phải đúng xuyên suốt vòng đời đối tượng ra sao?"
+        knowledge: "Phân biệt Input Validation (kiểm tra cú pháp, kiểu dữ liệu, trường bắt buộc ở ranh giới nhập liệu trước khi tạo lệnh) với Domain Invariant (bất biến trạng thái và ràng buộc nghiệp vụ phải luôn đúng trước và sau mọi hành vi miền trong suốt vòng đời đối tượng, như số dư không âm khi không có hạn mức thấu chi)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Input Validation** chỉ kiểm tra hình thức cú pháp của dữ liệu đầu vào tại ranh giới giao tiếp (có rỗng không, đúng định dạng không), còn **Domain Invariant** là quy luật nghiệp vụ bắt buộc luôn đúng trước và sau mọi thao tác suốt vòng đời đối tượng.
+
+          **2. Bảng phân biệt Input Validation vs Domain Invariant**
+
+          | Tiêu chí | Kiểm tra đầu vào (Input Validation) | Bất biến miền (Domain Invariant) |
+          |---|---|---|
+          | **Bản chất** | Tính hợp lệ cú pháp / cấu trúc dữ liệu gửi lên | Tính toàn vẹn nghiệp vụ gắn với trạng thái thực thể |
+          | **Phụ thuộc trạng thái cũ?** | Không (stateless — chỉ nhìn payload đầu vào) | Có (phải xét trạng thái hiện tại, số dư, tổng dòng hàng) |
+          | **Vị trí thực thi** | API DTO / Command boundary & Value Object constructor | Bên trong Entity / Aggregate Root trước mỗi chuyển đổi |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Input Validation: "Số tiền rút phải > 0 và đúng định dạng số" (không cần biết tài khoản còn bao nhiêu).
+          - Domain Invariant: "Số dư sau khi rút không được nhỏ hơn hạn mức thấu chi của tài khoản".
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng nhầm lẫn rằng nếu đã kiểm tra ở tầng UI/Controller thì Domain không cần kiểm tra lại; Domain phải tự bảo vệ invariant của mình trước mọi kênh gọi (REST, batch job, message consumer).
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ diễn đạt một invariant về hạn mức, số dư hoặc trạng thái bằng ngôn ngữ nghiệp vụ như thế nào?"
+        knowledge: "Cách phát biểu Invariant chính xác và kiểm chứng được: gắn chặt điều kiện bất biến với ngữ cảnh, thời điểm áp dụng và hệ quả vi phạm bằng câu khẳng định nghiệp vụ cụ thể thay vì mô tả mơ hồ, nêu rõ ngưỡng giới hạn, điều kiện ngoại lệ và hành vi từ chối tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Diễn đạt invariant dưới dạng **mệnh đề khẳng định không thể vi phạm**, ghi rõ **chủ thể, ngữ cảnh áp dụng, ngưỡng giới hạn, trường hợp ngoại lệ (nếu có) và hành vi từ chối** bằng chính Ubiquitous Language thay vì câu chữ mơ hồ.
+
+          **2. Công thức chuẩn để viết rõ một Invariant**
+          - **Tránh viết mơ hồ:** *"Hệ thống phải kiểm tra số dư hợp lý"* hay *"Đơn hàng không được quá lớn"*.
+          - **Diễn đạt chuẩn 4 phần:** `[Chủ thể] + [Luôn thỏa mãn điều kiện / Không bao giờ rơi vào trạng thái] + [Ngoại lệ cụ thể] + [Hệ quả từ chối]`.
+          - Kiểm tra xem chuyên gia nghiệp vụ có thể dùng phát biểu đó để gật đầu kiểm chứng trực tiếp bằng con số cụ thể hay không.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Invariant Số dư:    "Tài khoản thanh toán thường luôn có Số dư >= 0; mọi lệnh Rút tiền làm Số dư < 0 đều bị từ chối với lỗi Không đủ số dư."
+          - Invariant Hạn mức:  "Tổng giá trị các đơn Chờ thanh toán của khách mới không vượt quá 10.000.000 VND (trừ tài khoản đã xác thực KYC)."
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Một câu phát biểu invariant tốt gần như chuyển thẳng được thành tên hàm kiểm thử (`unit test`) và thông điệp của Domain Exception tương ứng trong code.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi có nhiều đường thực thi cùng thay đổi trạng thái, bạn bảo vệ invariant tại một vị trí nhất quán ra sao?"
+        knowledge: "Nguyên tắc Single Source of Truth cho bất biến: đưa toàn bộ luồng thay đổi trạng thái đi qua cổng phương thức duy nhất của Aggregate Root hoặc Entity (và qua constructor/factory khi khởi tạo), tránh để nhiều service hoặc nhiều setter tự sửa trạng thái dẫn tới kiểm tra thiếu đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Tập trung toàn bộ quyền thay đổi trạng thái vào **một cổng duy nhất trên Aggregate Root / Entity** (qua factory khởi tạo và các phương thức hành vi đóng gói), tuyệt đối không để nhiều service hoặc setter bên ngoài tự ý sửa trực tiếp các trường dữ liệu.
+
+          **2. Cách áp dụng Single Source of Truth cho Invariant**
+          - **Thu hẹp khả năng truy cập:** Đặt trường dữ liệu là `private`, ẩn setter công khai, không để thực thể con bên trong Aggregate bị tham chiếu sửa trực tiếp từ ngoài (ví dụ chỉ gọi `order.changeItemQuantity(...)` thay vì `orderLine.setQuantity(...)`).
+          - **Mọi kênh gọi đi qua cùng phương thức Domain:** Dù lệnh đến từ REST API, Admin Portal hay Consumer sự kiện, tất cả đều phải gọi vào cùng một phương thức nghiệp vụ trên Aggregate Root.
+          - **Kiểm tra đồng bộ khi khởi tạo và tái tạo:** Constructor/Factory kiểm tra invariant lúc mới tạo; nếu cần tải từ DB, dùng hàm `rehydrate` tách biệt (hoặc kiểm tra lại ở lớp persistence).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Cả Web Checkout, Admin Tool và Mobile API đều phải đi qua cổng duy nhất:
+          order.confirmPayment(paymentReceipt, clock.now()); // Kiểm tra đủ tiền & chưa hủy tại đúng 1 chỗ!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu bạn có một màn hình Admin "sửa nhanh trạng thái đơn" chạy câu SQL `UPDATE orders SET status = ...` đi vòng qua Domain Model, toàn bộ invariant trong code sẽ bị vô hiệu hóa ở đường thực thi đó.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn mô hình hóa các trạng thái và chuyển đổi hợp lệ của một đơn hàng bằng cách nào?"
+        knowledge: "Kỹ thuật mô hình hóa State Machine trong miền: liệt kê tập trạng thái hữu hạn mang ngữ nghĩa rõ ràng (enum hoặc State pattern khi hành vi khác biệt sâu theo trạng thái), định nghĩa bảng chuyển đổi hợp lệ, và gắn từng bước chuyển đổi với phương thức nghiệp vụ kiểm tra tiền điều kiện tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Mô hình hóa như một **Finite State Machine (Máy trạng thái hữu hạn)** trong Domain: liệt kê rõ tập trạng thái có ngữ nghĩa nghiệp vụ, định nghĩa ma trận chuyển đổi hợp lệ và ánh xạ mỗi cung chuyển trạng thái vào một **phương thức hành vi tường minh** trên `Order`.
+
+          **2. Hai mức độ triển khai State Machine trong code**
+          - **Mức 1 — Enum + Phương thức kiểm tra trên Aggregate:** Phù hợp khi số trạng thái vừa phải (5–8 trạng thái). Mỗi hành động (`pay()`, `pack()`, `ship()`, `cancel()`) kiểm tra tập trạng thái nguồn hợp lệ trước khi chuyển sang trạng thái đích.
+          - **Mức 2 — State Pattern / Sealed State Types:** Phù hợp khi mỗi trạng thái có tập dữ liệu và hành vi khác biệt lớn (ví dụ `DraftOrder` cho phép sửa dòng hàng, `PaidOrder` lưu mã giao dịch và chỉ cho hoàn tiền, `ShippedOrder` lưu mã vận đơn).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          State Machine Đơn hàng:
+            DRAFT ──(submit)──► PENDING_PAYMENT ──(pay)──► PAID ──(ship)──► SHIPPED
+              │                     │                       │
+              └──(cancel)──► CANCELLED ◄──(cancel)──────────┘ (nếu chưa đóng gói)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Tránh dùng một phương thức chung chung `order.transitionTo(OrderStatus next)` cho client tự truyền trạng thái đích; hãy dùng phương thức theo hành động (`order.ship(trackingCode)`) để kèm luôn dữ liệu bắt buộc của bước chuyển đó.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Nếu một trạng thái không thể chuyển trực tiếp sang trạng thái khác, bạn làm rõ lý do nghiệp vụ như thế nào?"
+        knowledge: "Biểu diễn tường minh các chuyển đổi bị cấm (Explicit Illegal State Transition): ánh xạ lý do nghiệp vụ vào ngoại lệ miền có ngữ nghĩa rõ ràng (như không thể hủy trực tiếp đơn đã bàn giao vận chuyển mà phải mở quy trình trả hàng) và ghi nhận ràng buộc đó trong kịch bản kiểm thử đơn vị."
+        answer: |
+          **1. Trả lời trực diện**
+          Biến mọi chuyển đổi bị cấm thành **phản hồi tường minh mang đúng lý do nghiệp vụ** (Domain Exception hoặc `Result` có mã lỗi giải thích tại sao bị chặn và hướng xử lý thay thế), đồng thời khóa chặt ràng buộc đó bằng unit test phản ví dụ.
+
+          **2. Ba bước làm rõ lý do nghiệp vụ trong mô hình**
+          - **Thay lỗi kỹ thuật mơ hồ bằng lỗi miền có ngữ nghĩa:** Thay vì ném `IllegalStateException("Invalid transition")`, dùng thông điệp/mã lỗi cụ thể như `CannotCancelShippedOrderException` ("Đơn đã bàn giao vận chuyển, vui lòng tạo yêu cầu trả hàng").
+          - **Ghi rõ quy trình thay thế (Next Valid Action):** Trong đặc tả và tài liệu State Machine, chú thích rõ vì sao cung chuyển bị cấm (lý do kế toán, pháp lý, hay vật lý kho vận) và cung hợp lệ tương ứng (ví dụ `SHIPPED -> RETURN_REQUESTED` thay vì `SHIPPED -> CANCELLED`).
+          - **Kiểm chứng bằng unit test:** Viết test riêng cho từng cạnh chuyển đổi bị cấm để đảm bảo không ai vô tình nới lỏng luật sau này.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          if (this.status == OrderStatus.SHIPPED) {
+              throw new OrderCancellationForbiddenException(
+                  "Đơn đã giao cho đơn vị vận chuyển; không thể hủy trực tiếp mà phải mở quy trình Return.");
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi bảng chuyển đổi trạng thái chỉ vẽ các mũi tên hợp lệ mà không rà soát các ô "cấm", đội dev thường để mặc định rơi vào lỗi chung hoặc im lặng bỏ qua (no-op) — làm cả hệ thống lẫn người dùng không hiểu tại sao bấm nút không có tác dụng.
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Quan hệ giữa các đối tượng và ranh giới nhất quán"
+    questions:
+      - index: 0
+        question: "Bạn xác định quan hệ sở hữu, tham chiếu và phụ thuộc vòng đời giữa các thực thể ra sao?"
+        knowledge: "Phân biệt mức độ gắn kết vòng đời giữa các thực thể: quan hệ sở hữu/chứa đựng chặt (Composition — đối tượng con không có ý nghĩa độc lập và sinh/diệt cùng đối tượng cha trong một Aggregate) với quan hệ liên kết lỏng lẻo (Association/Reference bằng ID — hai thực thể có vòng đời độc lập)."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt câu hỏi cốt lõi về **vòng đời và quyền tồn tại độc lập**: nếu thực thể B không có ý nghĩa tồn tại ngoài A và luôn bị xóa/sửa cùng A để giữ bất biến chung thì đó là **quan hệ sở hữu (Composition trong cùng Aggregate)**; ngược lại, nếu B tồn tại độc lập với A thì chỉ giữ **tham chiếu bằng ID (Association)**.
+
+          **2. Bảng phân biệt Sở hữu (Composition) vs Tham chiếu (Reference)**
+
+          | Tiêu chí | Quan hệ sở hữu (Trong cùng Aggregate) | Quan hệ tham chiếu (Liên Aggregate) |
+          |---|---|---|
+          | **Phụ thuộc vòng đời** | Sinh/diệt gắn chặt với thực thể cha (xóa `Order` -> mất `OrderLine`) | Vòng đời độc lập (xóa `Order` không xóa `Customer` hay `Product`) |
+          | **Cách biểu diễn trong Domain** | Giữ trực tiếp bộ sưu tập/đối tượng con (`List<OrderLine>`) | Chỉ giữ định danh tham chiếu (`CustomerId`, `ProductId`) |
+          | **Nhất quán giao dịch** | Cùng 1 transaction tức thời | Nhất quán cuối cùng qua sự kiện hoặc Domain Service |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public class Order {
+              private final OrderId id;
+              private final CustomerId customerId;   // Tham chiếu lỏng lẻo bằng ID
+              private final List<OrderLine> lines;   // Sở hữu chặt trong cùng Aggregate
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tránh giữ nguyên object `Customer` và `List<Product>` bên trong `Order` trong Domain Model chỉ vì muốn tiện `order.getCustomer().getName()`; điều đó kéo nhiều Aggregate vào cùng đồ thị bộ nhớ và làm mờ ranh giới giao dịch.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi một quan hệ có nhiều vai trò hoặc điều kiện theo thời gian, bạn sẽ biểu diễn nó trong mô hình như thế nào?"
+        knowledge: "Kỹ thuật khái niệm hóa quan hệ (Reification / Associative Entity): khi mối liên kết giữa hai thực thể mang thêm thuộc tính riêng như vai trò, tỷ lệ, thời hạn hiệu lực hoặc lịch sử, nâng cấp quan hệ đó thành một Entity hoặc Value Object trung gian thay vì nối trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng kỹ thuật **Reification (Khái niệm hóa mối quan hệ)**: biến mối liên kết trực tiếp thành một **Entity hoặc Value Object trung gian** mang tên nghiệp vụ rõ ràng (như `Membership`, `ProjectAssignment`, `EmploymentContract`) để chứa vai trò, tỷ lệ và khoảng thời gian hiệu lực.
+
+          **2. Tại sao không nên nối trực tiếp hai thực thể?**
+          - Một nhân viên có thể tham gia cùng một dự án nhiều lần ở các thời điểm và vai trò khác nhau (`Developer` năm 2024, `Tech Lead` năm 2025). Nếu chỉ giữ `Set<Employee>` trong `Project`, bạn mất toàn bộ ngữ cảnh vai trò và lịch sử thời gian.
+          - Khi khái niệm hóa thành `ProjectAssignment(id, projectId, employeeId, role, validPeriod)`, các invariant như *"Một nhân viên không thể giữ 2 vai trò trùng thời gian trên cùng dự án"* hay *"Tổng tỷ lệ phân bổ <= 100%"* có chỗ đứng tự nhiên để kiểm tra.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khái niệm hóa quan hệ Employee <-> Project thành Value Object/Entity trung gian:
+          public record ProjectAssignment(EmployeeId employeeId, ProjectRole role, DateRange effectivePeriod, int allocationPercent) {}
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Mẹo khám phá mô hình:* Bất cứ khi nào bạn thấy mình định đặt thuộc tính lên "đường nối" trên sơ đồ (như ngày tham gia, mức hoa hồng, vai trò), gần như chắc chắn bạn vừa tìm ra một khái niệm miền quan trọng bị ẩn trước đó.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn xác định lực lượng quan hệ một–một, một–nhiều hoặc nhiều–nhiều từ những ví dụ nghiệp vụ nào?"
+        knowledge: "Phương pháp xác định Cardinality (1-1, 1-n, n-n) từ tình huống thực tế: đặt câu hỏi hai chiều với ví dụ cụ thể theo cả thời điểm hiện tại lẫn theo lịch sử thời gian (tại một thời điểm có tối đa bao nhiêu, qua nhiều kỳ có thay đổi không) để tránh nhầm ràng buộc tức thời với ràng buộc lịch sử."
+        answer: |
+          **1. Trả lời trực diện**
+          Xác định lực lượng (Cardinality) bằng cách hỏi **hai chiều với ví dụ cụ thể** ở cả hai trục: **tại một thời điểm hiện tại (snapshot)** và **xuyên suốt lịch sử thời gian (over time)**.
+
+          **2. Bộ câu hỏi hai chiều kiểm chứng Cardinality**
+          - **Chiều A -> B và Chiều B -> A:**
+            - *"Một nhân viên tại thời điểm hiện tại thuộc bao nhiêu phòng ban? Còn trong suốt 5 năm làm việc thì sao?"* -> Trả lời khác nhau sẽ quyết định `1-N` hay `N-N` có lịch sử.
+          - **Phân biệt `0..1` (tùy chọn) với `1` (bắt buộc):**
+            - *"Một đơn hàng lúc mới tạo nháp đã có Hóa đơn VAT ngay chưa, hay có thể là 0?"* -> Tránh ép khóa ngoại `NOT NULL` quá sớm.
+          - **Kiểm tra ngoại lệ nhiều–nhiều ẩn:** Nhiều người tưởng `1 Nhân viên - 1 Mã số thuế` hoặc `1 Đơn - 1 Hóa đơn`, nhưng khi có **tách hóa đơn / xuất hóa đơn thay thế**, quan hệ thực tế trở thành `1-N`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          "Một tài xế chỉ lái 1 xe" -> Tại 1 ca làm việc: 1-1 (ActiveShift) | Qua nhiều ngày: N-N (VehicleAssignmentHistory).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nhầm lẫn **ràng buộc tại một thời điểm (1-1 hiện hành)** với **quan hệ lưu trữ suốt vòng đời (`1-N`)** là lỗi mô hình hóa phổ biến khiến hệ thống không thể lưu lịch sử chuyển đổi hoặc gia hạn.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi hai entity cùng liên quan đến một quy tắc, bạn quyết định đối tượng nào chịu trách nhiệm thực thi ra sao?"
+        knowledge: "Phân bổ trách nhiệm dựa trên Information Expert và Consistency Boundary: ưu tiên đặt quy tắc ở thực thể nắm giữ trạng thái trực tiếp quyết định bất biến; nếu quy tắc trải qua hai thực thể thuộc hai Aggregate độc lập, cân nhắc tách vào Domain Service hoặc phối hợp qua sự kiện miền."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Information Expert** kết hợp **ranh giới Aggregate**: đặt quy tắc vào thực thể nắm giữ phần lớn trạng thái kiểm tra bất biến (truyền đối tượng còn lại dưới dạng tham số), hoặc chuyển vào **Domain Service** nếu cả hai Entity đều ngang hàng thuộc hai Aggregate độc lập.
+
+          **2. Ba trường hợp phân bổ trách nhiệm chuẩn**
+          - **Trường hợp 1 — Quan hệ Cha–Con trong cùng Aggregate:** Luôn đặt ở **Aggregate Root** (ví dụ `Order` kiểm tra tổng số lượng tối đa của các `OrderLine` chứ không để `OrderLine` tự đi hỏi các anh em khác).
+          - **Trường hợp 2 — Một Entity là chủ thể hành động, đối tượng kia chỉ cung cấp dữ liệu tham khảo:** Đặt ở chủ thể chính (ví dụ `customer.canPlaceOrder(orderTotal, creditPolicy)` hoặc `order.applyCoupon(coupon)`).
+          - **Trường hợp 3 — Hành động biến đổi đồng thời hai Aggregate ngang hàng:** Đặt ở **Domain Service** không trạng thái (ví dụ `MoneyTransferService.transfer(fromAccount, toAccount, amount)`), hoặc tách thành 2 bước bất đồng bộ qua Domain Event.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Chuyển khoản liên quan 2 Account ngang hàng -> đặt trong Domain Service:
+          public void transfer(Account source, Account target, Money amount) {
+              source.withdraw(amount);
+              target.deposit(amount);
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng để `Account` tự gọi `AccountRepository` để tìm tài khoản đích bên trong hàm `source.transferTo(targetId, amount)` — giữ Entity không phụ thuộc vào Repository giúp Domain dễ hiểu và dễ test hơn rất nhiều.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn nhận diện ranh giới nhất quán cần được bảo vệ trong một thao tác nghiệp vụ bằng những tiêu chí nào?"
+        knowledge: "Tiêu chí xác định ranh giới Aggregate (Consistency Boundary): nhóm các đối tượng bắt buộc phải nhất quán tức thời trong cùng một lần thay đổi để bảo vệ invariant chung; giữ ranh giới nhỏ nhất có thể và chấp nhận nhất quán cuối cùng (eventual consistency) giữa các ranh giới độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Xác định ranh giới nhất quán (Aggregate Boundary) bằng câu hỏi **True Invariant**: *"Những dữ liệu nào bắt buộc phải đúng tức thì trong cùng một khoảnh khắc sau khi lệnh kết thúc, nếu trễ dù 1 giây sẽ vi phạm luật kinh doanh?"* — chỉ nhóm đúng những dữ liệu đó vào cùng ranh giới, giữ Aggregate nhỏ nhất có thể.
+
+          **2. Ba tiêu chí định ranh giới nhất quán**
+          - **Bất biến bắt buộc tức thời (True Invariant):** Tổng tiền các dòng hàng trên đơn phải bằng tổng của đơn hàng; số ghế đã bán không được vượt sức chứa rạp -> phải nằm trong cùng 1 ranh giới bảo vệ đồng bộ.
+          - **Chấp nhận trễ (Eventual Consistency):** Cộng điểm thưởng cho khách sau khi hoàn tất đơn, cập nhật thống kê doanh thu, gửi email -> không cần nằm chung ranh giới khóa ghi với đơn hàng.
+          - **Giữ kích thước Aggregate nhỏ (Small Aggregates):** Aggregate quá to chứa hàng nghìn phần tử con gây tốn bộ nhớ tải lên và xung đột khóa đồng thời cao.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Đặt hàng & Chi tiết dòng hàng:  Cùng ranh giới (1 Aggregate Order) -> Nhất quán tức thời.
+          - Đơn hàng & Điểm thưởng khách:   Khác ranh giới (Order vs LoyaltyAccount) -> Eventual Consistency qua Event.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi thiết kế quá nhiều thứ vào chung một Aggregate (ví dụ gom `Category` + tất cả `Products` vào 1 Aggregate), hai nhân viên sửa hai sản phẩm khác nhau trong cùng danh mục cũng chặn lẫn nhau khi lưu.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi hai người dùng thay đổi cùng một entity, bạn sẽ xác định các invariant nào có nguy cơ bị vi phạm?"
+        knowledge: "Phân tích xung đột đồng thời (Concurrency Conflicts): nhận diện các bất biến dạng kiểm tra-rồi-cập-nhật (như trừ tồn kho, dùng hạn mức tín dụng, chuyển trạng thái đơn hàng) khi hai thao tác đọc cùng trạng thái ban đầu rồi ghi đè lẫn nhau, từ đó xác định nhu cầu khóa lạc quan hoặc khóa bi quan."
+        answer: |
+          **1. Trả lời trực diện**
+          Nguy hiểm nhất là mọi bất biến theo mẫu **Check-Then-Act (kiểm tra trạng thái/số dư hiện tại rồi mới cập nhật)**: khi hai luồng cùng đọc trạng thái ban đầu trước khi có ai kịp ghi, cả hai đều tưởng điều kiện thỏa mãn và ghi đè làm thủng invariant.
+
+          **2. Ba nhóm Invariant dễ gãy nhất dưới tải đồng thời**
+          - **Invariant giới hạn tích lũy (Số dư, Hạn mức, Tồn kho):** Ví dụ tồn kho còn `1`; hai người cùng đọc `stock == 1 >= 1`, cả hai cùng trừ `1` khiến tồn kho âm `-1` (hoặc bán lố 2 đơn cho 1 món).
+          - **Invariant chuyển đổi trạng thái đơn nhất (State Race):** Nhân viên A bấm *Giao hàng* (`PAID -> SHIPPED`), cùng lúc khách bấm *Hủy đơn* (`PAID -> CANCELLED`) — nếu ghi đè không kiểm tra `version`, khách vừa được hoàn tiền vừa nhận được hàng!
+          - **Invariant giới hạn số lượng phần tử con:** Ví dụ *"Nhóm tối đa 5 thành viên"*; hai người cùng thêm thành viên thứ 5 đồng thời biến nhóm thành 6 người.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          T0: Balance = 100.
+          User A đọc 100 -> rút 80 (hợp lệ!)  |  User B đọc 100 -> rút 80 (cũng tưởng hợp lệ!)
+          Không có Optimistic/Pessimistic Lock -> ghi đè còn 20 (lẽ ra phải chặn giao dịch thứ 2!).
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Trong trường hợp **dùng lại cùng dữ liệu cũ trên màn hình UI** (lost update across requests), nhớ truyền `expectedVersion` từ client vào Command chứ không chỉ dựa vào transaction DB ngắn ở server.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Kiểm chứng quy tắc miền, diễn đạt ngữ nghĩa và tránh Anemic Model"
+    questions:
+      - index: 0
+        question: "Bạn sử dụng ví dụ cụ thể và phản ví dụ để kiểm tra tính đầy đủ của một quy tắc miền như thế nào?"
+        knowledge: "Phương pháp phân tích biên và phản ví dụ (Boundary & Counterexample Analysis): với mỗi quy tắc nghiệp vụ, xây dựng cả trường hợp điển hình thỏa mãn, giá trị biên và phản ví dụ ngoại lệ để phát hiện lỗ hổng, điều kiện ngầm định hay sự mơ hồ trong phát biểu ban đầu."
+        answer: |
+          **1. Trả lời trực diện**
+          Với mỗi quy tắc được chuyên gia phát biểu, luôn dựng cặp **ví dụ điển hình (positive), giá trị biên (boundary) và phản ví dụ đánh đố (counterexample)** để phơi bày ngay các điều kiện ngầm định bị bỏ sót.
+
+          **2. Quy trình 3 bước kiểm chứng quy tắc**
+          - **Bước 1 — Ví dụ điển hình:** Xác nhận hiểu đúng trường hợp bình thường (ví dụ: đơn `500k` của khách thường -> phí ship `30k`).
+          - **Bước 2 — Giá trị biên:** Hỏi ngay tại ranh giới bằng số (`"Nếu đơn đúng 500.000đ thì có tính là >= 500k miễn ship không?"`, `"Nếu hủy đúng 24h00 phút trước giờ bay?"`).
+          - **Bước 3 — Phản ví dụ ngoại lệ:** Đưa trường hợp tưởng như thỏa mãn nhưng thực tế bị cấm (`"Đơn 600k nhưng là hàng cồng kềnh hoặc thanh toán COD ở vùng xa thì có miễn ship không?"`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Quy tắc gốc: "Đơn trên 500k được miễn phí giao hàng."
+          Phản ví dụ phát hiện lỗ hổng:
+            - Đơn 550k dùng mã giảm giá 100k (còn phải trả 450k) -> tính trên tổng trước hay sau giảm giá?
+            - Đơn 600k gồm hàng đông lạnh hỏa tốc -> không áp dụng miễn ship!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Chỉ một phản ví dụ cụ thể thường giúp đội ngũ phát hiện nhiều điều kiện ẩn hơn cả hàng chục trang tài liệu mô tả tổng quát.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn sẽ viết các tình huống given–when–then để kiểm chứng hành vi của mô hình cùng chuyên gia nghiệp vụ ra sao?"
+        knowledge: "Cấu trúc Behavior-Driven Specification (Given-When-Then) dùng Ubiquitous Language: mô tả trạng thái khởi đầu hợp lệ (Given), hành động hoặc lệnh nghiệp vụ thực thi (When), và kết quả trạng thái mới, sự kiện phát sinh hoặc lỗi từ chối mong đợi (Then) để biến quy tắc thành tiêu chí kiểm chứng chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Viết kịch bản **Given – When – Then** hoàn toàn bằng **Ubiquitous Language** (không nhắc API, bảng DB hay JSON) để vừa làm tài liệu sống thảo luận với chuyên gia nghiệp vụ, vừa ánh xạ thẳng thành bài unit test hành vi trên Domain Model.
+
+          **2. Cấu trúc kịch bản chuẩn**
+          - **Given (Bối cảnh ban đầu):** Trạng thái nghiệp vụ của Aggregate và dữ liệu tham chiếu trước lúc thao tác.
+          - **When (Hành động/Lệnh nghiệp vụ):** Tên hành vi hoặc Command cụ thể được thực hiện.
+          - **Then (Kết quả kỳ vọng):** Trạng thái mới, giá trị tính được, Domain Event phát ra, hoặc lý do từ chối cụ thể.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Scenario: Không cho phép đổi địa chỉ giao hàng sau khi đơn đã xuất kho
+            Given đơn hàng ORD-10 đang ở trạng thái "Đã xuất kho"
+            When  khách hàng yêu cầu "Đổi địa chỉ giao hàng"
+            Then  hệ thống từ chối với lỗi "Không thể đổi địa chỉ sau khi xuất kho"
+              And không phát sinh sự kiện Đã đổi địa chỉ
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng viết Given-When-Then theo kiểu mô tả thao tác UI (`"When user clicks #submit-btn and sees toast 200"`), vì làm như vậy tách rời khỏi ý nghĩa miền và test bị gãy mỗi khi đổi giao diện.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu chuyên gia đưa ra hai quy tắc có vẻ mâu thuẫn, bạn tìm điều kiện ngữ cảnh còn thiếu bằng cách nào?"
+        knowledge: "Kỹ thuật hòa giải mâu thuẫn quy tắc: đối chiếu trực tiếp hai ví dụ cụ thể cùng gây xung đột để hỏi chuyên gia điều kiện phân biệt còn thiếu (thời điểm, phân khúc khách hàng, kênh giao dịch, trạng thái trước đó hoặc ranh giới Bounded Context khác nhau), giúp tách thành các chính sách rõ ràng hoặc xác định thứ tự ưu tiên."
+        answer: |
+          **1. Trả lời trực diện**
+          Đặt **một ví dụ cụ thể thỏa mãn cả hai quy tắc mâu thuẫn** lên bàn và hỏi chuyên gia: *"Ở tình huống này, thực tế anh/chị áp dụng quy tắc nào và dựa vào điều kiện nào để phân biệt?"* — câu trả lời luôn làm lộ **biến ngữ cảnh còn thiếu** hoặc **ranh giới hai Bounded Context**.
+
+          **2. Năm chiều ngữ cảnh thường giải quyết được mâu thuẫn**
+          - **Phân khúc / Vai trò tác nhân:** Khách lẻ không được hủy, nhưng khách doanh nghiệp B2B có hợp đồng riêng lại được hủy.
+          - **Thời điểm / Mốc trạng thái:** Trước khi đối tác vận chuyển lấy hàng thì hủy miễn phí, sau khi lấy hàng thì phải thu phí.
+          - **Kênh giao dịch:** Mua tại quầy cho phép đổi trả trong 7 ngày, mua flash-sale online không cho đổi trả.
+          - **Thứ tự ưu tiên chính sách:** Quy tắc chống gian lận luôn thắng quy tắc ưu đãi VIP.
+          - **Khác Bounded Context:** Bộ phận Kinh doanh gọi là *"Đã ghi nhận doanh thu"* khi ký hợp đồng, còn Kế toán chỉ ghi nhận khi xuất hóa đơn xong.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Mâu thuẫn: "Khách VIP giảm 20%" vs "Sản phẩm xả kho không giảm giá"
+          Hỏi ca cụ thể: Khách VIP mua sản phẩm xả kho thì giá nào?
+          -> Chuyên gia chốt: "Quy tắc không giảm giá của nhóm Xả kho ưu tiên cao hơn hạng VIP!"
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi tìm ra điều kiện phân biệt hoặc thứ tự ưu tiên, mô hình hóa nó tường minh thành `DiscountEligibilityPolicy` hoặc biến trạng thái rõ ràng chứ đừng nhét nhiều nhánh `if` lồng nhau khó đọc.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn phân biệt hành vi cốt lõi của miền với hoạt động kỹ thuật như gửi email hoặc lưu bản ghi ra sao?"
+        knowledge: "Tách biệt Domain Behavior (tính toán, kiểm tra bất biến, biến đổi trạng thái nghiệp vụ có ý nghĩa ngay cả khi chạy trong bộ nhớ) khỏi Infrastructure/Application Side-effects (gửi email, lưu DB, gọi HTTP, ghi log kỹ thuật), liên kết gián tiếp qua Domain Event hoặc Port."
+        answer: |
+          **1. Trả lời trực diện**
+          **Hành vi cốt lõi của miền** là quyết định nghiệp vụ, phép tính và chuyển đổi trạng thái vẫn hoàn toàn có ý nghĩa khi chạy thuần trong bộ nhớ; còn **hoạt động kỹ thuật** (lưu SQL, gửi SMTP email, gọi HTTP, ghi file) chỉ là cơ chế vận chuyển/tác dụng phụ ở tầng Application và Infrastructure.
+
+          **2. Bảng đối chiếu Hành vi Miền vs Hoạt động Kỹ thuật**
+
+          | Tiêu chí | Hành vi cốt lõi của Miền | Hoạt động Kỹ thuật (Side-effect) |
+          |---|---|---|
+          | **Bản chất** | Ra quyết định, tính giá, kiểm tra bất biến, đổi trạng thái | Lưu bản ghi DB, gửi email/SMS, đẩy Kafka, ghi log |
+          | **Phụ thuộc I/O?** | Không (chạy thuần Java in-memory) | Có (chạm mạng, đĩa, dịch vụ bên ngoài) |
+          | **Cách liên kết** | Trực tiếp trên Entity/Value Object/Domain Service | Kích hoạt qua Application Service sau khi Domain phát Event/kết quả |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Miền (Domain):
+          loan.approve(approverId, now); // Đổi trạng thái + ghi nhận LoanApprovedEvent (không gọi SMTP ở đây!)
+          // Kỹ thuật (Application + Infra): lưu Loan vào DB -> gửi email thông báo "Khoản vay đã duyệt".
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi chuyên gia nói *"Khi duyệt đơn thì gửi email cho khách"*, lập trình viên hay tiêm `EmailSender` vào ngay trong `Order.approve()` — đó là nhầm lẫn giữa **ý định nghiệp vụ (Domain Event: đơn đã được duyệt)** với **kênh truyền thông kỹ thuật (gửi email SMTP)**.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi một phép tính có ý nghĩa nghiệp vụ nhưng dùng dữ liệu từ nhiều đối tượng, bạn sẽ chọn vị trí đặt nó như thế nào?"
+        knowledge: "Tiêu chí chọn vị trí cho hành vi liên đối tượng: nếu phép tính gắn tự nhiên với một Aggregate đang giữ phần lớn dữ liệu và chỉ cần truyền thêm Value Object tham số từ ngoài, đặt tại Entity/Aggregate đó; nếu không thuộc tự nhiên về thực thể nào và kết hợp nhiều đối tượng ngang hàng, đặt trong Domain Service không trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Ưu tiên đặt trên **Entity/Aggregate giữ phần lớn dữ liệu** bằng cách truyền đối tượng/Value Object còn lại làm tham số; chỉ tách sang **Domain Service không trạng thái** khi phép tính kết hợp nhiều thực thể ngang hàng và không thuộc tự nhiên về riêng thực thể nào.
+
+          **2. Hai quy tắc chọn vị trí chuẩn**
+          - **Đặt trên Entity chính (Information Expert):** Ví dụ tính tổng đơn hàng có áp mã giảm giá -> `order.calculateTotal(discountPolicy, customerTier)` đặt trên `Order`, vì `Order` sở hữu toàn bộ `OrderLine` và chỉ mượn chính sách từ ngoài.
+          - **Đặt trong Domain Service:** Ví dụ quy đổi tỷ giá hoặc tính phí chuyển tiền liên tài khoản/liên khu vực (`CurrencyConversionService`, `TaxAssessmentService`), hoặc xếp lịch khớp giữa `DoctorSchedule` và `PatientAppointment` — không tự nhiên thuộc về một thực thể đơn lẻ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Domain Service không trạng thái cho phép tính liên thực thể:
+          public Money calculateTransferFee(Account source, Account target, Money amount, FeeSchedule schedule) { ... }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Tránh biến Domain Service thành "bãi rác" chứa hết các phép tính vốn thuộc về một Entity duy nhất — hãy luôn hỏi xem có thể đẩy phép tính vào Entity hoặc Value Object (như `DateRange.overlapDays()`) trước không.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn tổ chức tên lớp, phương thức và tham số để người am hiểu nghiệp vụ đọc được ý định mô hình ra sao?"
+        knowledge: "Nguyên tắc Intention-Revealing Interfaces và Ubiquitous Language trong mã nguồn: đặt tên lớp theo khái niệm miền, tên phương thức theo động từ nghiệp vụ cụ thể thay vì thao tác setter chung chung, và gom nhóm tham số có ý nghĩa thành Value Object để chữ ký phương thức tự bộc lộ ý định."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Intention-Revealing Interfaces**: đặt tên lớp, phương thức và tham số bằng **từ vựng nghiệp vụ chính xác**, thay các `setter`/tên kỹ thuật mơ hồ bằng động từ miêu tả hành vi, và gom các tham số rời rạc thành **Value Object** để chữ ký hàm tự giải thích ý định.
+
+          **2. Ba kỹ thuật làm code "tự kể câu chuyện nghiệp vụ"**
+          - **Tên phương thức là động từ nghiệp vụ:** Dùng `contract.terminateEarly(reason, effectiveDate)` thay vì `contract.setStatus(4); contract.setEndDate(date);`.
+          - **Thay tham số nguyên thủy mơ hồ bằng Value Object:** Chữ ký `reserve(Sku, Quantity, ReservationWindow)` rõ ràng và an toàn hơn hẳn `reserve(String, int, LocalDateTime, LocalDateTime)`.
+          - **Tách phương thức theo từng mục đích thay vì cờ boolean:** Dùng `invoice.issueDraft()` và `invoice.finalizeAndIssue()` thay vì `invoice.create(true, false)`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khó hiểu:   policy.process(a, b, true);
+          // Tự bộc lộ:  insurancePolicy.extendCoverage(newPeriod, additionalPremium);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Nếu một người hiểu nghiệp vụ (không biết sâu Java) đọc lướt tên lớp và tên hàm trong package `domain` mà nắm được 80% luồng nghiệp vụ, mô hình của bạn đã đạt chuẩn Intention-Revealing Interface.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Những dấu hiệu nào cho thấy một lớp chỉ chứa getter/setter đang bỏ lỡ hành vi miền quan trọng?"
+        knowledge: "Nhận diện Anemic Domain Model anti-pattern: lớp domain chỉ gồm trường dữ liệu và getter/setter công khai, trong khi logic kiểm tra điều kiện, chuyển trạng thái và tính toán bị đẩy hết ra các lớp Service bên ngoài; dẫn đến trùng lặp kiểm tra bất biến và không bảo vệ được tính hợp lệ của đối tượng."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi lớp domain chỉ có dữ liệu và `getter/setter` công khai (**Anemic Domain Model**), dấu hiệu rõ nhất là **mọi câu lệnh `if` kiểm tra trạng thái, công thức tính toán và cập nhật liên hoàn các trường đều bị đẩy ra lớp `*Service` bên ngoài**, dẫn tới trùng lặp logic và đối tượng dễ bị sửa thành trạng thái bất hợp lệ.
+
+          **2. Năm dấu hiệu nhận diện trong codebase**
+          - Lớp Entity có constructor rỗng và hàng chục `setX(...)` công khai không kiểm tra bất biến nào.
+          - Lớp `*Service` gọi nhiều `getA()`, `getB()` trên Entity, tự tính toán rồi gọi lại `setTotal()`, `setStatus()`.
+          - Cùng một điều kiện (ví dụ *"chỉ sửa được khi ở trạng thái DRAFT"*) bị lặp đi lặp lại ở 3–4 service khác nhau.
+          - Có nhiều cặp lớp `*Entity` (chứa toàn dữ liệu) đi kèm `*Helper` / `*Manager` (chứa toàn hàm static thao tác lên Entity đó).
+          - Unit test cho Entity gần như bằng 0 vì Entity chẳng có hành vi gì để test.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Anemic (bỏ lỡ hành vi):
+          // if (order.getItems().isEmpty()) throw ...; order.setStatus("SUBMITTED"); order.setSubmittedAt(now);
+          // Rich Model (đúng chỗ):
+          order.submit(now);
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* DTO truyền dữ liệu ở biên (Command DTO, Response DTO) đương nhiên chỉ chứa dữ liệu và không có hành vi nghiệp vụ — đừng nhầm lẫn DTO (vốn nên anemic/immutable) với Domain Entity (vốn phải giàu hành vi).
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn làm rõ sự khác biệt giữa trạng thái chưa biết, không áp dụng và giá trị bằng không trong một đối tượng như thế nào?"
+        knowledge: "Kỹ thuật mô hình hóa Explicit Missingness thay vì lạm dụng null hoặc giá trị ma: tách biệt rõ trạng thái chưa xác định, không áp dụng cho trường hợp hiện tại và giá trị đo được bằng 0 bằng các biểu diễn tường minh (enum trạng thái, subtype chuyên biệt hoặc Value Object riêng biệt)."
+        answer: |
+          **1. Trả lời trực diện**
+          Tuyệt đối không dùng chung giá trị `null` hoặc số ma (`0`, `-1`) cho cả ba khái niệm khác hẳn nhau; hãy mô hình hóa tường minh bằng **kiểu union / sealed state**, **enum trạng thái rõ nghĩa** hoặc **tách subtype chuyên biệt**.
+
+          **2. Phân biệt 3 ý nghĩa thường bị đánh đồng**
+          - **Giá trị bằng không (`0`):** Đã đo/đã tính và kết quả thực tế là `0` (ví dụ: *phí giao hàng = 0đ do được miễn phí*, *điểm thưởng = 0*).
+          - **Chưa biết (`Unknown / Pending`):** Thuộc tính có áp dụng cho đối tượng này nhưng hiện tại chưa có thông tin (ví dụ: *ngày giao dự kiến chưa được xác nhận*, *điểm tín dụng đang chờ chấm*).
+          - **Không áp dụng (`Not Applicable`):** Khái niệm không tồn tại cho loại đối tượng này (ví dụ: *số cân nặng vận chuyển đối với sản phẩm E-book kỹ thuật số*, hay *ngày hết hạn đối với gói trọn đời*).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thay cho Integer discount = null (không biết là chưa tính hay không áp dụng?):
+          sealed interface ShippingFee permits ShippingFee.Free, ShippingFee.Calculated,
+                                         ShippingFee.PendingCalculation, ShippingFee.NotApplicableDigital {}
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Trong báo cáo tài chính hoặc kiểm toán, đánh đồng `taxAmount = null` (chưa tính thuế) với `taxAmount = 0` (miễn thuế 0%) sẽ dẫn đến sai lệch nghĩa vụ thuế và lỗi cộng tổng âm thầm.
+        readmeRelated: {anchorList: []}
+      - index: 8
+        question: "Khi một thuộc tính thay đổi ý nghĩa theo thời gian, bạn biểu diễn lịch sử hoặc thời điểm hiệu lực ra sao?"
+        knowledge: "Mô hình hóa Temporal Domain Concepts: tránh ghi đè làm mất dấu vết khi nghiệp vụ cần biết giá trị tại một mốc thời gian quá khứ; sử dụng bản ghi gắn khoảng hiệu lực (ValidFrom-ValidTo), bản chụp giá trị bất biến theo thời điểm (snapshot) hoặc chuỗi sự kiện lịch sử."
+        answer: |
+          **1. Trả lời trực diện**
+          Không ghi đè trực tiếp lên thuộc tính hiện tại làm mất dấu vết lịch sử; tùy mục đích nghiệp vụ, áp dụng một trong ba mẫu: **bản chụp bất biến tại thời điểm giao dịch (Snapshot)**, **bản ghi gắn khoảng hiệu lực (`EffectivePeriod`)**, hoặc **chuỗi sự kiện lịch sử (Event Log)**.
+
+          **2. Ba mẫu mô hình hóa yếu tố thời gian (Temporal Modeling)**
+          - **Snapshot bất biến (Point-in-time Copy):** Khi đặt `Order`, lưu thẳng `unitPriceAtPurchase` vào `OrderLine` thay vì trỏ về `Product.currentPrice` — ngày mai sản phẩm tăng giá, hóa đơn cũ vẫn giữ nguyên giá lúc mua.
+          - **Khoảng hiệu lực (`EffectiveDated Value` / `ValidFrom - ValidTo`):** Dùng cho bảng giá, thuế suất, hợp đồng lương (`TaxRate(rate=8%, effectiveRange=[2025-01-01..2025-12-31])`) để tra cứu đúng quy định tại bất kỳ ngày giao dịch quá khứ nào.
+          - **Sổ cái / Chuỗi thay đổi bất biến (Append-only Ledger):** Với số dư hay tồn kho cần giải trình kiểm toán, ghi từng bút toán biến động gắn `occurredAt` thay vì chỉ giữ một con số ghi đè.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Bảng thuế suất theo hiệu lực thời gian: không ghi đè % cũ khi luật thuế mới có hiệu lực từ 01/07
+          public record TaxPolicyVersion(BigDecimal rate, LocalDate validFrom, LocalDate validTo) {
+              public boolean appliesOn(LocalDate txDate) {
+                  return !txDate.isBefore(validFrom) && (validTo == null || !txDate.isAfter(validTo));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Khi mô hình hóa khoảng hiệu lực `validFrom - validTo`, nhớ đặt thêm bất biến **không chồng lấn (non-overlapping)** và **không có khe hở (gapless)** nếu quy tắc đòi hỏi luôn tồn tại đúng một mức áp dụng tại mọi thời điểm.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Tiến hóa mô hình khi nghiệp vụ thay đổi"
+    questions:
+      - index: 0
+        question: "Bạn xác định các quy tắc nào cần thay đổi theo chính sách và quy tắc nào thuộc bất biến bền vững của miền?"
+        knowledge: "Phân tách cốt lõi ổn định khỏi chính sách biến thiên (Core Invariants vs Pluggable Policies): bất biến định nghĩa bản chất khái niệm ít đổi được giữ chặt trong Entity/Aggregate, còn quy tắc thường thay đổi theo chiến dịch hoặc quy định (chiết khấu, tính thuế, hạn mức linh hoạt) được tách thành Policy/Strategy hoặc Specification."
+        answer: |
+          **1. Trả lời trực diện**
+          **Bất biến bền vững (Core Invariants)** định nghĩa bản chất của thực thể và hiếm khi đổi (như tổng tiền đơn hàng bằng tổng dòng hàng, tài khoản thường không âm), còn **Chính sách (Policies/Strategies)** là quy tắc dễ đổi theo mùa vụ, phân khúc hoặc luật định nên được tách thành interface cắm rút được.
+
+          **2. Bảng phân tách Invariant bền vững vs Policy biến thiên**
+
+          | Tiêu chí | Core Invariant (Trong Entity/Aggregate) | Pluggable Policy / Specification |
+          |---|---|---|
+          | **Tần suất thay đổi** | Rất ổn định theo bản chất nghiệp vụ | Thay đổi thường xuyên theo chiến dịch/luật thuế |
+          | **Mức độ bảo vệ** | Cứng bên trong Entity, không thể bỏ qua | Truyền vào Entity/Domain Service như một chiến lược |
+          | **Ví dụ** | Không thể giao đơn đã hủy; ngày kết thúc >= ngày bắt đầu | Công thức tính điểm thưởng VIP, chính sách phạt trả muộn |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Entity giữ Core Invariant; Policy biến thiên được truyền vào khi gọi:
+          Money fee = cancellationFeePolicy.calculateFor(order, cancelledAt); // Policy dễ thay đổi
+          order.cancelWithFee(fee, cancelledAt); // Invariant bên trong Order: không hủy đơn đã giao!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Đừng biến mọi quy tắc thành Policy cấu hình động trong DB nếu nó là bất biến nền tảng (như cho phép cấu hình tắt kiểm tra âm số dư); làm vậy dễ đánh mất sự an toàn của mô hình.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Nếu nghiệp vụ bổ sung một loại sản phẩm, bạn dùng tiêu chí nào để quyết định mở rộng khái niệm cũ hay tạo khái niệm mới?"
+        knowledge: "Tiêu chí tách hay gộp khái niệm miền: đánh giá mức độ khác biệt về vòng đời, tập thuộc tính bắt buộc, hành vi và bất biến riêng; nếu loại mới chỉ đổi tham số chính sách thì mở rộng bằng cấu hình hoặc chiến lược, còn nếu có vòng đời và quy tắc hoàn toàn khác thì tách khái niệm riêng để tránh rẽ nhánh phức tạp."
+        answer: |
+          **1. Trả lời trực diện**
+          Đánh giá dựa trên **vòng đời trạng thái, tập bất biến bắt buộc và hành vi cốt lõi**: nếu sản phẩm mới chỉ khác vài tham số hoặc công thức tính thì dùng **cấu hình/Policy trên khái niệm cũ**; nếu có vòng đời, thuộc tính bắt buộc và quy tắc riêng hẳn thì **tách thành khái niệm mới**.
+
+          **2. Ba tiêu chí quyết định Gộp (Mở rộng) vs Tách (Khái niệm mới)**
+          - **Khác biệt vòng đời (Lifecycle):** Ví dụ bán sách giấy (`PhysicalProduct`: cần tồn kho, đóng gói, vận chuyển, trả hàng vật lý) vs khóa học trực tuyến (`DigitalCourse`: không có tồn kho vật lý, cấp quyền truy cập, hết hạn theo kỳ) -> nên tách khái niệm hoặc subtype tường minh thay vì nhét chung một lớp đầy cờ `if (isDigital)`.
+          - **Thuộc tính bắt buộc khác nhau:** Nếu thêm loại mới khiến 60% trường cũ thành `nullable` và 10 trường mới chỉ dùng cho riêng loại mới -> dấu hiệu hai khái niệm khác nhau.
+          - **Cùng bộ quy tắc, chỉ khác tham số:** Ví dụ thêm loại gói cước `Gold` bên cạnh `Silver` chỉ khác hạn mức và mức giảm giá -> chỉ cần cấu hình mới trên cùng `SubscriptionPlan`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tránh: Product có weight, downloadUrl, isDigital, expirationDays trộn lẫn (nhiều trường null chéo).
+          // Chuẩn: sealed interface CatalogItem permits PhysicalGood, DigitalLicense, ServiceBooking
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi mở rộng một khái niệm cũ bằng `if (type == TYPE_X)` rải khắp 15 chỗ trong codebase, đó là tín hiệu rõ ràng bạn đang cố ép hai khái niệm riêng biệt sống chung trong một lớp.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ phát hiện một khái niệm bị trùng lặp ở nhiều module nhưng thực chất mang các ý nghĩa khác nhau ra sao?"
+        knowledge: "Nhận diện False Duplication (giống tên hoặc cấu trúc bề mặt nhưng khác ngữ nghĩa miền): kiểm tra xem hai lớp có thay đổi vì cùng một lý do nghiệp vụ hay không, đối chiếu ngôn ngữ của từng nhóm chuyên gia phụ trách và kiểm tra ranh giới Bounded Context để tránh gộp nhầm hai khái niệm tiến hóa độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiểm tra bằng **lý do thay đổi (Single Responsibility / Common Closure)** và **đối chiếu hội thoại chuyên gia**: nếu hai lớp có cùng tên gọi (như `Account`, `Order`, `Ticket`) ở hai module nhưng thay đổi vì hai lý do nghiệp vụ độc lập và hành vi khác nhau, đó là **False Duplication (trùng lặp giả)**.
+
+          **2. Ba bước phát hiện trùng lặp giả (False Duplication)**
+          - **Kiểm tra lịch sử thay đổi (Git History / Change Coupling):** Khi đội Kế toán sửa quy tắc trên `Invoice`, module Bán hàng hay Giao vận có buộc phải đổi theo không? Nếu không -> hai khái niệm độc lập.
+          - **So sánh hành vi và bất biến, không chỉ nhìn tên trường:** Hai lớp đều có `id`, `name`, `status` nhìn giống nhau về mặt cấu trúc, nhưng `status` bên này là trạng thái thanh toán còn `status` bên kia là trạng thái phê duyệt nội dung.
+          - **Kiểm tra từ điển chuyên gia:** Hỏi chuyên gia của từng module xem khi nhắc tới từ đó, họ có hiểu cùng một quy tắc hay không.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Module Sales:    Customer(id, tier, creditLimit)   -- đổi theo chính sách bán hàng
+          Module Support:  Customer(id, slaLevel, vipPhone)  -- đổi theo quy trình CSKH
+          -> Giống tên "Customer" và cùng "id", nhưng TUYỆT ĐỐI không gộp chung thành 1 class ở shared kernel!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Ép áp dụng DRY lên hai khái niệm chỉ giống cấu trúc bề mặt ở hai Bounded Context khác nhau sẽ tạo ra khớp nối ẩn (hidden coupling) cực kỳ khó gỡ về sau.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi một thuật ngữ nghiệp vụ được đổi tên, bạn điều chỉnh mô hình và giao tiếp với các nhóm liên quan như thế nào?"
+        knowledge: "Kỷ luật duy trì Ubiquitous Language đồng bộ (Model-Code Alignment): cập nhật tên lớp, phương thức, kiểm thử và tài liệu trong phạm vi Bounded Context sở hữu, đồng thời dùng cơ chế chuyển tiếp (alias hoặc lớp chuyển đổi ở ranh giới API ngoài) để không làm gián đoạn các nhóm tiêu thụ khác."
+        answer: |
+          **1. Trả lời trực diện**
+          Cập nhật đồng bộ tên lớp, phương thức và test bên trong **Bounded Context sở hữu** để giữ mã nguồn khớp 100% với Ubiquitous Language mới, đồng thời giữ **lớp tương thích/chuyển đổi (alias hoặc API versioning)** tại ranh giới ngoài để các nhóm tiêu thụ có thời gian chuyển đổi an toàn.
+
+          **2. Quy trình 4 bước đổi tên không gây đứt gãy**
+          - **Bước 1 — Đánh giá phạm vi ngôn ngữ:** Làm rõ thuật ngữ mới thay thế hoàn toàn khái niệm cũ hay tách nghĩa mới, cập nhật ngay vào từ điển miền (Glossary).
+          - **Bước 2 — Refactor toàn bộ bên trong ranh giới sở hữu:** Đổi tên Entity, Value Object, Domain Event nội bộ, tên phương thức và tên bài test trong cùng một đợt refactor sạch sẽ (không để nửa cũ nửa mới trong cùng một class).
+          - **Bước 3 — Bảo vệ ranh giới tích hợp ngoài:** Giữ nguyên trường cũ song song trường mới (Expand & Contract) trên REST API/Event public kèm đánh dấu `@Deprecated` và ngày ngừng hỗ trợ.
+          - **Bước 4 — Giao tiếp đa nhóm:** Thông báo rõ bản đồ ánh xạ *"Thuật ngữ cũ -> Thuật ngữ mới"* trong changelog và buổi sync giữa các đội.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Doanh nghiệp đổi thuật ngữ "Booking" -> "Reservation":
+            - Nội bộ Domain/Code: đổi Booking.java -> Reservation.java (sạch ngôn ngữ chung)
+            - API công khai:      tạm giữ /v1/bookings trỏ vào ReservationUseCase song song với /v2/reservations.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Ngại đổi tên trong code vì sợ mất công -> vài năm sau trong hệ thống tồn tại 3 tên gọi khác nhau (`Order`, `Booking`, `Reservation`) cho cùng một khái niệm, khiến người mới vào không thể hiểu nổi codebase.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi yêu cầu thay đổi, bạn truy vết những entity, value object và invariant bị ảnh hưởng ra sao?"
+        knowledge: "Phân tích tác động dựa trên mô hình hành vi (Impact Analysis): xuất phát từ kịch bản nghiệp vụ thay đổi để rà soát Bounded Context liên quan, xác định các phương thức chuyển trạng thái, các bất biến phụ thuộc vào dữ liệu đó và danh sách kiểm thử đơn vị bảo vệ các quy tắc tương ứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Bắt đầu truy vết từ **kịch bản nghiệp vụ và Bounded Context thay đổi**, lần theo các **Command / Domain Event liên quan** để khoanh vùng đúng Aggregate, Value Object và bảng Invariant bị tác động, rồi kiểm tra bằng bộ unit test hành vi.
+
+          **2. Quy trình phân tích tác động (Impact Analysis) 4 bước**
+          - **Bước 1 — Khoanh vùng ngữ cảnh:** Yêu cầu mới thuộc Bounded Context nào? Có phát sinh hay đổi cấu trúc Domain Event gửi sang Context khác không?
+          - **Bước 2 — Lần theo Command & State Machine:** Thay đổi này ảnh hưởng tới phương thức chuyển trạng thái nào trên Aggregate? Có thêm trạng thái mới hay nới/siết tiền điều kiện cũ không?
+          - **Bước 3 — Rà soát Value Object & Invariant chéo:** Thuộc tính mới có làm đổi quy tắc kiểm tra trong constructor của Value Object (ví dụ `Money` nay cho phép giá trị 0 hoặc âm cho phiếu giảm trừ)? Các Aggregate liên kết bằng ID có bị ảnh hưởng quy tắc tính toán không?
+          - **Bước 4 — Kiểm tra lớp Mapper & Test:** Xác định các Persistence Mapper, Read Projection và danh sách test Given-When-Then cần bổ sung hoặc cập nhật.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Yêu cầu mới: "Cho phép thanh toán từng phần (Partial Payment)"
+            -> Ảnh hưởng: Order.recordPayment() (không chuyển thẳng sang PAID ở lần 1),
+               thêm trạng thái PARTIALLY_PAID, invariant paidAmount <= totalAmount,
+               và cập nhật Projection báo cáo công nợ còn lại.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lợi ích của mô hình tốt:* Khi dùng đúng Rich Domain Model và Ubiquitous Language, chỉ cần tìm tham chiếu tới `OrderStatus` hoặc phương thức `recordPayment` trong IDE là thấy trọn vẹn vùng ảnh hưởng mà không bị rải rác ẩn khắp hàng chục file service.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn sẽ thiết kế kiểm thử hồi quy khi sửa invariant để bảo đảm các trạng thái trước đây vẫn hợp lệ ra sao?"
+        knowledge: "Chiến lược bảo vệ tương thích dữ liệu lịch sử khi nâng cấp Invariant: duy trì bộ kiểm thử cho trạng thái hợp lệ cũ song song với kiểm thử quy tắc mới, phân biệt dữ liệu tạo trước mốc hiệu lực (legacy state) với dữ liệu mới để không gây lỗi khi đọc hoặc xử lý tiếp bản ghi cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Giữ nguyên bộ **test tương thích dữ liệu lịch sử (Legacy State Regression Tests)** song song với test cho invariant mới, đồng thời tách rạch ròi bước **tái tạo từ dữ liệu cũ đã lưu (`rehydrate`)** khỏi bước **kiểm tra invariant cho lệnh tạo/sửa mới** để không làm sập dữ liệu quá khứ.
+
+          **2. Chiến lược kiểm thử hồi quy an toàn khi siết chặt Invariant**
+          - **Phân biệt "Dữ liệu đang lưu hợp lệ theo luật cũ" vs "Lệnh mới theo luật mới":** Ví dụ ngày xưa cho phép tạo `Order` chưa có số điện thoại nhận hàng (`phone = null`), nay luật mới bắt buộc phải có `phone`. Nếu đặt `requireNonNull(phone)` vào `rehydrate()` lúc đọc từ DB lên, hệ thống sẽ crash mỗi khi mở lại các đơn hàng cũ từ năm ngoái!
+          - **Hai nhóm test bắt buộc:**
+            1. *Test tương thích ngược:* Nạp các fixture snapshot đại diện cho bản ghi lịch sử (tạo trước mốc hiệu lực luật mới) -> xác nhận đọc, xem và hoàn tất luồng tiếp theo không bị crash.
+            2. *Test quy tắc mới:* Kiểm chứng các lệnh mới (hoặc sau mốc hiệu lực `effectiveDate`) tuân thủ đúng invariant mới.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tách 2 factory rõ ràng:
+          Order.createNew(cmd);     // Siết chặt invariant mới (bắt buộc có phone)
+          Order.rehydrate(dbRow);   // Tái tạo an toàn các bản ghi cũ đã lưu trước khi đổi luật!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi siết invariant trên hệ thống đang chạy production, câu hỏi đầu tiên luôn phải là *"Dữ liệu đang nằm sẵn trong DB hiện tại có bản ghi nào vi phạm luật mới này không?"* — luôn kiểm tra và viết test hồi quy cho nhóm bản ghi đó trước khi phát hành.
+        readmeRelated: {anchorList: []}
+  - groupID: 8
+    groupName: "Giao tiếp mô hình, ranh giới lưu trữ và đánh giá chất lượng thiết kế"
+    questions:
+      - index: 0
+        question: "Khi mô hình trở nên khó giải thích cho chuyên gia nghiệp vụ, bạn tìm nguồn gốc của độ phức tạp như thế nào?"
+        knowledge: "Chẩn đoán nguồn gốc độ phức tạp mô hình: phân biệt Essential Complexity (độ phức tạp vốn có của bài toán) với Accidental Complexity (trộn chi tiết hạ tầng, gộp nhiều Bounded Context vào một lớp, trừu tượng hóa sớm quá mức hoặc dùng tên gọi xa rời Ubiquitous Language) và tìm các khái niệm ẩn chưa được tách rõ."
+        answer: |
+          **1. Trả lời trực diện**
+          Tách bạch **Essential Complexity** (độ phức tạp vốn có của nghiệp vụ) với **Accidental Complexity** (độ phức tạp do thiết kế kỹ thuật tự sinh ra như trộn chi tiết DB/framework, gộp nhiều ngữ cảnh hoặc thiếu khái niệm ẩn) bằng cách đọc ngược mô hình qua các ví dụ cụ thể cùng chuyên gia.
+
+          **2. Bốn nguồn gốc Accidental Complexity phổ biến nhất**
+          - **Thiếu khái niệm ẩn (Missing Domain Concept):** Cố diễn đạt một quy tắc bằng hàng loạt cờ boolean và điều kiện rời rạc thay vì gọi đúng tên một khái niệm (như `InstallmentSchedule` hay `GracePeriod`).
+          - **Trộn nhiều Bounded Context vào một lớp:** Một lớp `Customer` hay `Order` ôm cả logic bán hàng, giao vận và kế toán nên giải thích cho bộ phận nào cũng thấy thừa và rối.
+          - **Ô nhiễm thuật ngữ kỹ thuật:** Đưa tên bảng nối, cache, lock, DTO hay framework vào sơ đồ trao đổi với chuyên gia.
+          - **Trừu tượng hóa quá sớm (Over-abstraction):** Đẻ ra quá nhiều tầng interface/generic không gắn với nhu cầu thực tế.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Khó giải thích: "Nếu isTrial=true và hasGrace=false và manualOverride=null thì..."
+          Đơn giản hóa:   Tách thành SubscriptionState (TRIAL, GRACE_PERIOD, ACTIVE) -> chuyên gia gật đầu ngay!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Thước đo thực tế:* Nếu bản thân kỹ sư hoặc chuyên gia phải mất hơn 5 phút giải thích một mối quan hệ đơn giản trên bảng trắng, mô hình gần như chắc chắn đang thiếu một khái niệm trung gian hoặc đang gộp sai ranh giới ngữ cảnh.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn lựa chọn sơ đồ, ví dụ dữ liệu hay mã minh họa nào để trao đổi mô hình với các bên khác nhau?"
+        knowledge: "Giao tiếp mô hình hướng đối tượng người nghe: dùng Event Storming, sơ đồ trạng thái và bảng ví dụ dữ liệu cụ thể khi trao đổi với chuyên gia nghiệp vụ hoặc PM; dùng biểu đồ ngữ cảnh, chữ ký phương thức và kiểm thử hành vi khi làm việc với đội ngũ kỹ thuật."
+        answer: |
+          **1. Trả lời trực diện**
+          Chọn công cụ giao tiếp **theo đối tượng người nghe**: dùng **Event Storming, bảng ví dụ dữ liệu và sơ đồ chuyển trạng thái** với chuyên gia nghiệp vụ/PM; dùng **Context Map, chữ ký Aggregate/Method và kịch bản test Given-When-Then** với đội kỹ thuật.
+
+          **2. Bảng chọn hình thức giao tiếp theo đối tượng**
+
+          | Đối tượng | Hình thức hiệu quả nhất | Tránh sử dụng |
+          |---|---|---|
+          | **Chuyên gia miền / PO** | Event Storming (dòng thời gian), State diagram đơn giản, bảng ví dụ cụ thể | Sơ đồ ERD bảng DB, chi tiết annotation ORM/HTTP |
+          | **Đội ngũ kỹ thuật (Dev/QA)** | Context Map, chữ ký phương thức/Port, code test Given-When-Then | Tài liệu Word dài dòng nhanh lỗi thời so với code |
+          | **Kiến trúc sư / Nhiều đội** | Sơ đồ Bounded Context & luồng sự kiện/hợp đồng tích hợp liên đội | Đi quá sâu vào thuộc tính nội bộ của từng bảng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Với PM/Chuyên gia: Vẽ State Machine [Nháp -> Chờ duyệt -> Đã duyệt] + 3 ví dụ con số cụ thể.
+          Với Dev:            Đọc trực tiếp interface LoanApplication.approve(...) + test Given-When-Then.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Lưu ý thực tế:* Kịch bản **Given–When–Then** dùng Ubiquitous Language là cầu nối hiếm hoi mà cả chuyên gia nghiệp vụ, QA lẫn lập trình viên đều đọc hiểu được và gắn trực tiếp với code chạy thật (living documentation).
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn sẽ dùng phản hồi từ lỗi production hoặc ca hỗ trợ khách hàng để cải tiến mô hình miền như thế nào?"
+        knowledge: "Vòng phản hồi liên tục từ vận hành về mô hình (Production Feedback Loop): phân tích nguyên nhân gốc của lỗi dữ liệu hoặc ca hỗ trợ thủ công để phát hiện invariant bị bỏ sót, chuyển đổi trạng thái chưa được chặn hay thuật ngữ hiểu nhầm, từ đó bổ sung quy tắc vào mô hình và viết test tái hiện trực tiếp."
+        answer: |
+          **1. Trả lời trực diện**
+          Coi mỗi lỗi dữ liệu trên production hoặc ca hỗ trợ phải sửa tay (data fix) là **tín hiệu trực tiếp chỉ ra một invariant bị thiếu hoặc khái niệm bị hiểu sai** trong mô hình miền, từ đó tái hiện bằng test, bổ sung ràng buộc vào Domain và đóng lỗ hổng vĩnh viễn.
+
+          **2. Quy trình 4 bước vòng phản hồi vận hành (Production Feedback Loop)**
+          - **Bước 1 — Phân loại nguyên nhân gốc ở tầng mô hình:** Tự hỏi *"Tại sao mô hình lại cho phép đối tượng rơi vào trạng thái vô lý này?"* (thiếu kiểm tra trong phương thức chuyển trạng thái, mở setter công khai, hay thiếu Value Object ràng buộc).
+          - **Bước 2 — Viết test tái hiện ngay trên Domain:** Tái tạo đúng chuỗi hành động gây lỗi bằng unit test Given-When-Then thuần Java.
+          - **Bước 3 — Siết chặt mô hình & sửa dữ liệu cũ:** Bổ sung invariant/chuyển đổi cấm vào Entity hoặc Value Object, đồng thời rà soát dữ liệu lịch sử đang lỗi trên DB.
+          - **Bước 4 — Đồng bộ lại Ubiquitous Language:** Nếu lỗi do hai bên hiểu nhầm thuật ngữ, cập nhật lại tên lớp/phương thức và từ điển miền.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ticket CSKH: "Đơn hàng 0đ nhưng vẫn tạo hóa đơn VAT âm khi áp 2 mã giảm giá!"
+          -> Cải tiến mô hình: Thêm Invariant trong Order.applyCoupon(): discount <= subtotal & chỉ áp tối đa 1 mã/đơn + viết test khóa lỗi.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu gặp lỗi dữ liệu mà chỉ chạy câu SQL sửa tay trên production rồi đóng ticket mà không đưa invariant vào Domain Model, lỗi đó chắc chắn sẽ tái diễn ở các ca tiếp theo.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi mô hình miền và dữ liệu lưu trữ khác cấu trúc, bạn giữ ranh giới ánh xạ để tránh làm méo ý nghĩa nghiệp vụ ra sao?"
+        knowledge: "Nguyên tắc Persistence Ignorance và ranh giới ánh xạ (Mapping Boundary): thiết kế Domain Model theo nhu cầu thể hiện hành vi và bảo vệ invariant (Aggregate, Value Object), tách riêng Persistence Model tối ưu cho bảng/truy vấn ở tầng hạ tầng và dùng Mapper chuyển đổi hai chiều để lược đồ DB không ép buộc thiết kế miền."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Persistence Ignorance**: thiết kế Domain Model hoàn toàn theo nhu cầu diễn đạt hành vi và bảo vệ invariant, tách riêng **Persistence Model** tối ưu cho bảng/chỉ mục ở tầng Infrastructure, và đặt **Mapper hai chiều** tại ranh giới để cấu trúc DB không làm biến dạng mô hình miền.
+
+          **2. Cách xử lý các lệch pha cấu trúc phổ biến qua Mapper**
+          - **Gộp nhiều cột phẳng thành Value Object:** Bảng DB có 5 cột `street`, `district`, `city`, `lat`, `lng` -> Mapper gom vào Value Object `DeliveryLocation` gọn gàng cho Domain.
+          - **Đa hình / Subtype tách rõ ràng:** Bảng DB dùng 1 bảng chung `payments` có nhiều cột `nullable` theo loại -> Mapper tách thành `CardPayment` và `BankTransferPayment` sạch sẽ (không chứa trường `null` thừa) trong Domain.
+          - **Quan hệ liên Aggregate:** DB dùng khóa ngoại `customer_id` nối bảng `customers` -> Domain `Order` chỉ giữ `CustomerId`, không kéo cả object `Customer`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // DB Row phẳng: (id, amount_cents, currency, street, city)
+          // Mapper ánh xạ sang Domain: new Order(OrderId, new Money(amount_cents, currency), new Address(street, city))
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Để chiều lòng ORM/SQL mà phá bỏ constructor kiểm tra hợp lệ hoặc mở constructor rỗng `public` + toàn bộ `setter` trên Domain Entity là sai lầm phổ biến nhất làm méo mó ý nghĩa nghiệp vụ của mô hình.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn đánh giá chất lượng một mô hình miền dựa trên mức độ diễn đạt quy tắc, khả năng thay đổi và sự thống nhất ngôn ngữ như thế nào?"
+        knowledge: "Bộ tiêu chí đánh giá chất lượng Domain Model: mức độ phản ánh trung thực Ubiquitous Language trong code, khả năng bảo vệ invariant tự nhiên ngay trong đối tượng, phạm vi ảnh hưởng cục bộ khi quy tắc nghiệp vụ thay đổi và khả năng kiểm thử hành vi nhanh, độc lập với hạ tầng."
+        answer: |
+          **1. Trả lời trực diện**
+          Một mô hình miền chất lượng cao thể hiện qua 4 tiêu chí rõ ràng: **code nói đúng ngôn ngữ chuyên gia**, **mọi trạng thái bất hợp lệ không thể tồn tại (invariant được bảo vệ tự nhiên)**, **thay đổi nghiệp vụ chỉ tác động cục bộ**, và **kiểm thử nhanh độc lập hạ tầng**.
+
+          **2. Bốn tiêu chí chấm điểm chất lượng Domain Model**
+          - **Thống nhất ngôn ngữ (Ubiquitous Language Alignment):** Tên lớp, phương thức, exception và test trùng khớp với cách nói của chuyên gia; đọc code hiểu ngay quy tắc kinh doanh mà không bị nhiễu bởi tên bảng hay framework.
+          - **Mức độ bảo vệ bất biến (Self-Validating & Encapsulation):** Không tồn tại đối tượng ở trạng thái sai trong bộ nhớ; mọi chuyển trạng thái hợp lệ đều đi qua phương thức nghiệp vụ rõ nghĩa thay vì setter rời rạc.
+          - **Khả năng thay đổi cục bộ (Local Change Impact):** Khi thêm một chính sách giảm giá mới hoặc sửa điều kiện hủy đơn, phạm vi file phải sửa gọn trong một Bounded Context/Aggregate và không kéo sửa controller hay SQL.
+          - **Khả năng kiểm thử thuần túy (Pure Testability):** 100% quy tắc và chuyển đổi trạng thái kiểm chứng được bằng unit test trong bộ nhớ với tốc độ tính bằng mili-giây.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Mô hình TỐT:  Đọc `subscription.renewAt(today)` + unit test 5 dòng hiểu ngay luật gia hạn; sửa luật mất 15 phút.
+          Mô hình KÉM:  Logic nằm rải trong 4 Service + 2 SQL trigger; muốn test phải bật DB và sửa 1 rule chạm 8 file.
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - *Chốt ý phỏng vấn:* Mô hình miền không phải bức tượng tĩnh vẽ một lần từ ngày đầu dự án; chất lượng mô hình thể hiện ở việc nó **liên tục tiến hóa sạch sẽ** theo sự hiểu biết sâu hơn của cả đội về bài toán nghiệp vụ.
+        readmeRelated: {anchorList: []}

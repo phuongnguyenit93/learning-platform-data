@@ -1,0 +1,517 @@
+quiz:
+  - groupID: 1
+    groupName: "Ranh giới persistence, mô hình dữ liệu và lược đồ"
+    questions:
+      - index: 0
+        question: "Ranh giới persistence trong ứng dụng Java nên bảo vệ điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Logic domain khỏi sự phụ thuộc trực tiếp vào API lưu trữ"
+            explanation: "Đúng: Ranh giới persistence (như Repository interface ở domain/application tách khỏi adapter JDBC/JPA) giúp mô hình domain không bị ràng buộc trực tiếp vào chi tiết API cơ sở dữ liệu."
+          - id: "B"
+            answer: "Logic domain khỏi mọi thao tác chuyển đổi giữa DTO"
+            explanation: "Sai: Việc chuyển đổi DTO giữa lớp giao tiếp và domain vẫn cần thiết để tránh rò rỉ mô hình nội bộ ra ngoài."
+          - id: "C"
+            answer: "Logic domain khỏi việc khai báo invariant nghiệp vụ"
+            explanation: "Sai: Các invariant nghiệp vụ là trách nhiệm cốt lõi nằm ngay bên trong mô hình domain."
+          - id: "D"
+            answer: "Logic domain khỏi việc kiểm tra đầu vào ở service"
+            explanation: "Sai: Kiểm tra đầu vào ở tầng ứng dụng/service là hợp lệ và không phải điều ranh giới persistence cần che chắn."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi dữ liệu có nhiều quan hệ và cần giao dịch nhất quán, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "File log văn bản không schema và không transaction"
+            explanation: "Sai: File log văn bản không có lược đồ ràng buộc quan hệ và không hỗ trợ transaction ACID."
+          - id: "B"
+            answer: "Key-value cache đơn thuần không kiểm tra ràng buộc"
+            explanation: "Sai: Key-value cache không quản lý quan hệ khóa ngoại hay giao dịch đa bảng."
+          - id: "C"
+            answer: "Object store cho blob không có quan hệ tham chiếu"
+            explanation: "Sai: Object store tối ưu cho lưu trữ tệp nhị phân/blob, không phù hợp cho truy vấn quan hệ và transaction đa thực thể."
+          - id: "D"
+            answer: "Cơ sở dữ liệu quan hệ có hỗ trợ transaction"
+            explanation: "Đúng: Cơ sở dữ liệu quan hệ (RDBMS) hỗ trợ chuẩn hóa bảng qua khóa ngoại và giao dịch ACID để bảo toàn nhất quán giữa nhiều thực thể liên quan."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi một aggregate có dữ liệu lồng nhau đọc cùng lúc, document model có lợi thế gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm transaction đa document trên mọi hệ cơ sở dữ liệu"
+            explanation: "Sai: Transaction đa document không được bảo đảm mặc định trên mọi cơ sở dữ liệu NoSQL hoặc có chi phí hiệu năng đáng kể khi vượt ngoài một document."
+          - id: "B"
+            answer: "Có thể lưu và lấy cả document theo ranh giới aggregate"
+            explanation: "Đúng: Document model lưu trọn vẹn cấu trúc lồng nhau của một aggregate trong cùng một document, giúp đọc/ghi nguyên khối trong một thao tác đơn lẻ."
+          - id: "C"
+            answer: "Thực hiện truy vấn join phức tạp như cơ sở dữ liệu quan hệ"
+            explanation: "Sai: Document database thường không tối ưu cho truy vấn join phức tạp giữa nhiều tập hợp như RDBMS."
+          - id: "D"
+            answer: "Ngăn chặn trùng lặp dữ liệu giữa các document khác nhau"
+            explanation: "Sai: Thiết kế phi chuẩn hóa trong document model thường chấp nhận một mức độ trùng lặp dữ liệu để tối ưu đọc."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Mục tiêu của chuẩn hóa dữ liệu quan hệ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gộp tất cả bảng vào một nơi để không cần join"
+            explanation: "Sai: Gộp tất cả vào một bảng là phi chuẩn hóa cực đoan, dễ gây lặp dữ liệu và bất thường khi cập nhật."
+          - id: "B"
+            answer: "Tạo thêm bản sao các cột để mọi truy vấn nhanh hơn"
+            explanation: "Sai: Tạo thêm bản sao các cột làm tăng dư thừa dữ liệu và nguy cơ sai lệch khi sửa đổi."
+          - id: "C"
+            answer: "Bỏ mọi khóa ngoại để dễ thay đổi kiểu dữ liệu"
+            explanation: "Sai: Chuẩn hóa thường sử dụng khóa ngoại để tách bảng và giữ liên kết tham chiếu hợp lệ."
+          - id: "D"
+            answer: "Giảm dư thừa gây bất nhất khi cập nhật bản ghi"
+            explanation: "Đúng: Chuẩn hóa (normalization) loại bỏ dư thừa dữ liệu không cần thiết để tránh các bất thường khi chèn, cập nhật và xóa (insert/update/delete anomalies)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khóa ngoại trong schema quan hệ chủ yếu giúp bảo đảm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giá trị mọi cột trong bảng luôn là duy nhất"
+            explanation: "Sai: Tính duy nhất do ràng buộc UNIQUE hoặc PRIMARY KEY bảo đảm, không phải khóa ngoại."
+          - id: "B"
+            answer: "Thứ tự của hàng khi SELECT không có ORDER BY"
+            explanation: "Sai: Thứ tự dòng khi SELECT không có ORDER BY không được hệ quản trị bảo đảm bởi khóa ngoại."
+          - id: "C"
+            answer: "Tốc độ của mọi truy vấn JOIN luôn dưới ngưỡng"
+            explanation: "Sai: Khóa ngoại kiểm tra tính hợp lệ tham chiếu chứ không tự động bảo đảm tốc độ mọi câu JOIN dưới ngưỡng."
+          - id: "D"
+            answer: "Giữ tính toàn vẹn tham chiếu giữa các bảng dữ liệu"
+            explanation: "Đúng: Ràng buộc khóa ngoại (FOREIGN KEY) bảo đảm giá trị tham chiếu ở bảng con phải khớp với bản ghi tồn tại ở bảng cha, giữ toàn vẹn tham chiếu."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Chỉ mục và tối ưu hóa truy vấn"
+    questions:
+      - index: 0
+        question: "Chọn index cho bảng lớn nên dựa trên yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào số giá trị distinct mà bỏ qua điều kiện lọc"
+            explanation: "Sai: Độ chọn lọc (distinct) chỉ có ích khi cột đó thực sự xuất hiện trong điều kiện lọc, join hoặc sắp xếp của truy vấn."
+          - id: "B"
+            answer: "Dựa vào bộ lọc, join và các truy vấn chạy thường xuyên"
+            explanation: "Đúng: Index hiệu quả phải xuất phát từ mẫu truy vấn thực tế (các cột trong WHERE, JOIN, ORDER BY/GROUP BY) và tần suất chạy của chúng."
+          - id: "C"
+            answer: "Dựa vào độ dài dữ liệu cột mà bỏ qua chi phí ghi"
+            explanation: "Sai: Cân nhắc chi phí ghi rất quan trọng vì mỗi index thêm vào đều phải được cập nhật khi INSERT/UPDATE/DELETE."
+          - id: "D"
+            answer: "Dựa vào số hàng trong bảng mà không xem workload"
+            explanation: "Sai: Chỉ biết số hàng mà bỏ qua workload truy vấn thực tế sẽ không xác định được nên đánh index trên cột nào."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Với index B-tree tổng hợp (a,b), truy vấn nào thường dễ tận dụng prefix?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lọc trực tiếp theo cột b và bỏ qua cột a"
+            explanation: "Sai: Với B-tree tổng hợp (a, b), dữ liệu được sắp theo a trước rồi mới đến b, nên lọc chỉ theo b thường không tận dụng hiệu quả tìm kiếm prefix từ đầu cây."
+          - id: "B"
+            answer: "Lọc theo a rồi thêm điều kiện theo b"
+            explanation: "Đúng: Theo nguyên tắc tiền tố trái nhất (leftmost prefix), truy vấn có điều kiện trên a (và kết hợp thêm b) tận dụng trực tiếp thứ tự sắp xếp của index (a, b)."
+          - id: "C"
+            answer: "Lọc theo cột c không thuộc index hiện có"
+            explanation: "Sai: Cột c không nằm trong định nghĩa index (a, b) nên index này không hỗ trợ lọc theo c."
+          - id: "D"
+            answer: "Lọc theo biểu thức hàm ngẫu nhiên trên cột c"
+            explanation: "Sai: Cột c không thuộc index, và việc bọc biểu thức hàm trên cột cũng thường vô hiệu hóa việc tra cứu B-tree thông thường."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Covering index có thể tăng tốc truy vấn vì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp mọi truy vấn không phải lọc dữ liệu bằng WHERE"
+            explanation: "Sai: Covering index vẫn thực hiện lọc theo điều kiện WHERE trên cây index chứ không bỏ qua bước lọc."
+          - id: "B"
+            answer: "Giúp transaction luôn tránh xung đột khóa ghi"
+            explanation: "Sai: Covering index tối ưu thao tác đọc, không làm transaction tránh được xung đột khóa ghi."
+          - id: "C"
+            answer: "Giúp trả đủ cột cần đọc để giảm lookup bảng gốc"
+            explanation: "Đúng: Vì mọi cột truy vấn cần (trong SELECT và WHERE) đều đã có sẵn trên các trang lá của index, engine có thể trả kết quả bằng Index-Only Scan mà không cần truy cập lại bảng gốc (heap/clustered table)."
+          - id: "D"
+            answer: "Giúp index tự cập nhật mà không phải ghi vào đĩa"
+            explanation: "Sai: Mọi thay đổi dữ liệu vẫn phải cập nhật index bền vững vào WAL/đĩa như bình thường."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Vì sao không nên tạo index cho mọi cột mà không đo lường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Index tốn dung lượng và tăng chi phí ghi dữ liệu"
+            explanation: "Đúng: Mỗi index chiếm thêm không gian lưu trữ (và bộ nhớ đệm buffer pool) đồng thời làm chậm thao tác INSERT, UPDATE, DELETE vì DB phải cập nhật tất cả index liên quan."
+          - id: "B"
+            answer: "Index chỉ chiếm RAM nên không làm tăng chi phí lưu trữ"
+            explanation: "Sai: Index được lưu bền vững trên đĩa cùng dữ liệu bảng chứ không chỉ tồn tại trong RAM."
+          - id: "C"
+            answer: "Index giúp mọi thao tác ghi nhanh hơn khi dữ liệu lớn"
+            explanation: "Sai: Nhiều index làm thao tác ghi chậm đi chứ không nhanh hơn."
+          - id: "D"
+            answer: "Index tự xóa bản ghi thừa nên không tốn thêm bộ nhớ"
+            explanation: "Sai: Index là cấu trúc phụ trợ để tra cứu nhanh, không tự động xóa bản ghi thừa."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi truy vấn chậm dù có index, nên xem thông tin nào trước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Execution plan và lượng dữ liệu thực tế được quét"
+            explanation: "Đúng: Xem execution plan (EXPLAIN / EXPLAIN ANALYZE) giúp kiểm tra optimizer có thực sự dùng index không, ước lượng cardinality có lệch không và truy vấn đang quét bao nhiêu hàng thực tế."
+          - id: "B"
+            answer: "Danh sách index đã tạo mà không xét cách planner dùng"
+            explanation: "Sai: Chỉ biết có index tồn tại chưa đủ, vì optimizer có thể bỏ qua index (ví dụ do hàm bọc cột, kiểu dữ liệu lệch hoặc selectivity thấp)."
+          - id: "C"
+            answer: "Thống kê cột có giá trị null nhưng bỏ số hàng quét"
+            explanation: "Sai: Bỏ qua số hàng thực tế được quét sẽ bỏ sót nguyên nhân chính gây chậm như full table scan hoặc index scan quá rộng."
+          - id: "D"
+            answer: "Kích thước connection pool dù truy vấn đơn lẻ chậm"
+            explanation: "Sai: Connection pool giải quyết tranh chấp kết nối đồng thời, không làm một câu truy vấn đơn lẻ đang quét chậm chạy nhanh hơn."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Với phân trang dữ liệu thay đổi liên tục, keyset pagination có lợi gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng OFFSET tăng dần để không cần lưu khóa cuối"
+            explanation: "Sai: OFFSET lớn buộc DB phải đọc và bỏ qua rất nhiều dòng trước đó, đồng thời dễ bị trùng hoặc sót dòng khi dữ liệu chèn/xóa liên tục."
+          - id: "B"
+            answer: "Dùng random ORDER BY để mọi trang luôn khác nhau"
+            explanation: "Sai: Sắp xếp ngẫu nhiên không giữ thứ tự nhất quán giữa các trang và rất tốn chi phí."
+          - id: "C"
+            answer: "Dùng khóa sắp xếp ổn định để tránh offset sâu"
+            explanation: "Đúng: Keyset (cursor) pagination lọc tiếp từ khóa sắp xếp duy nhất của bản ghi cuối trang trước (WHERE id > last_id ORDER BY id LIMIT N), giúp tận dụng index ổn định ở mọi trang và tránh nhảy/lặp dòng."
+          - id: "D"
+            answer: "Dùng LIMIT không ORDER BY để tránh mất bản ghi"
+            explanation: "Sai: Dùng LIMIT không kèm ORDER BY không bảo đảm thứ tự ổn định giữa các lần truy vấn nên rất dễ bỏ sót hoặc lặp bản ghi."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Giao dịch, cô lập và kiểm soát đồng thời"
+    questions:
+      - index: 0
+        question: "Trong ACID, atomicity nói về bảo đảm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tránh đọc dữ liệu chưa commit từ giao dịch khác"
+            explanation: "Sai: Ngăn đọc dữ liệu chưa commit thuộc thuộc tính Isolation (cô lập), không phải Atomicity."
+          - id: "B"
+            answer: "Toàn bộ transaction được commit hoặc rollback"
+            explanation: "Đúng: Atomicity (tính nguyên tử) bảo đảm giao dịch thực hiện theo nguyên tắc tất cả hoặc không có gì: mọi thao tác đều commit thành công hoặc toàn bộ bị rollback."
+          - id: "C"
+            answer: "Giữ các ràng buộc dữ liệu hợp lệ sau commit"
+            explanation: "Sai: Giữ các ràng buộc dữ liệu hợp lệ là thuộc tính Consistency."
+          - id: "D"
+            answer: "Dữ liệu commit vẫn tồn tại sau khởi động lại"
+            explanation: "Sai: Tồn tại dữ liệu sau khi hệ thống khởi động lại là thuộc tính Durability."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong ACID, consistency được hiểu đúng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giao dịch được cách ly khỏi các tác động đồng thời"
+            explanation: "Sai: Cách ly khỏi tác động đồng thời là thuộc tính Isolation."
+          - id: "B"
+            answer: "Giao dịch giữ các invariant và ràng buộc hợp lệ"
+            explanation: "Đúng: Consistency trong ACID bảo đảm mỗi transaction đưa cơ sở dữ liệu từ một trạng thái hợp lệ sang một trạng thái hợp lệ khác, thỏa mãn mọi ràng buộc và invariant đã định nghĩa."
+          - id: "C"
+            answer: "Thay đổi đã commit có thể phục hồi sau restart"
+            explanation: "Sai: Khả năng phục hồi thay đổi đã commit sau restart là thuộc tính Durability."
+          - id: "D"
+            answer: "Giao dịch hoặc commit hết hoặc không đổi dữ liệu"
+            explanation: "Sai: Hoặc commit hết hoặc không đổi dữ liệu là định nghĩa của Atomicity."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Ở isolation READ COMMITTED, thao tác nào thường bị ngăn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc dữ liệu chưa commit của transaction khác"
+            explanation: "Đúng: Mức cô lập READ COMMITTED chỉ cho phép đọc các dữ liệu đã được commit, nên ngăn chặn hiện tượng dirty read (đọc dữ liệu chưa commit từ giao dịch khác)."
+          - id: "B"
+            answer: "Đọc lại cùng hàng và thấy dữ liệu mới đã commit"
+            explanation: "Sai: READ COMMITTED không giữ snapshot cố định suốt transaction nên vẫn có thể gặp non-repeatable read khi transaction khác commit xen giữa."
+          - id: "C"
+            answer: "Thấy thêm hàng mới khớp điều kiện khi truy vấn lại"
+            explanation: "Sai: READ COMMITTED không ngăn phantom read khi có giao dịch khác chèn thêm hàng mới và commit."
+          - id: "D"
+            answer: "Xảy ra xung đột cập nhật trong mọi trường hợp"
+            explanation: "Sai: Xung đột cập nhật phụ thuộc vào dữ liệu ghi đồng thời chứ không bị ngăn hay xảy ra ở mọi trường hợp chỉ bởi READ COMMITTED."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Hiện tượng non-repeatable read xảy ra khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một hàng chưa commit được đọc ở transaction khác"
+            explanation: "Sai: Đọc hàng chưa commit từ transaction khác là hiện tượng dirty read."
+          - id: "B"
+            answer: "Một transaction ghi đè dữ liệu mà không có rollback"
+            explanation: "Sai: Ghi đè dữ liệu không có rollback là tình huống mất cập nhật hoặc lỗi giao dịch, không phải định nghĩa non-repeatable read."
+          - id: "C"
+            answer: "Câu SELECT trả về dữ liệu với thứ tự dòng khác"
+            explanation: "Sai: Thứ tự dòng trả về khác nhau khi thiếu ORDER BY không phải lỗi cô lập non-repeatable read."
+          - id: "D"
+            answer: "Cùng một hàng được đọc lại và thấy giá trị đã đổi"
+            explanation: "Đúng: Non-repeatable read xảy ra khi trong cùng một transaction, việc đọc lại cùng một hàng cho ra giá trị khác vì một transaction khác đã sửa và commit hàng đó ở giữa hai lần đọc."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Mức SERIALIZABLE nhằm cung cấp tính chất nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi truy vấn không cần dùng khóa hoặc kiểm tra xung đột"
+            explanation: "Sai: Để đạt SERIALIZABLE, engine phải dùng khóa (như 2PL) hoặc phát hiện xung đột tuần tự hóa (như SSI), không thể bỏ qua kiểm tra xung đột."
+          - id: "B"
+            answer: "Mọi transaction sẽ không bao giờ phải retry do xung đột"
+            explanation: "Sai: Với cơ chế lạc quan/SSI tại mức SERIALIZABLE, khi phát hiện chu trình xung đột, DB buộc phải hủy một transaction để ứng dụng retry."
+          - id: "C"
+            answer: "Kết quả tương đương một lịch thực thi tuần tự"
+            explanation: "Đúng: SERIALIZABLE là mức cô lập cao nhất, bảo đảm kết quả thực thi đồng thời của các giao dịch luôn tương đương với một lịch chạy nối tiếp nhau nào đó."
+          - id: "D"
+            answer: "Các giao dịch luôn xử lý theo thứ tự client gửi tới"
+            explanation: "Sai: Lịch tuần tự tương đương không bắt buộc trùng với thứ tự thời gian client gửi yêu cầu tới."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi hai người cùng sửa entity JPA, @Version giúp cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Optimistic locking kiểm tra phiên bản khi cập nhật"
+            explanation: "Đúng: Annotation @Version trong JPA triển khai optimistic locking bằng cách tăng cột version và kiểm tra điều kiện WHERE version = ? khi UPDATE; nếu có xung đột phiên bản sẽ ném OptimisticLockException."
+          - id: "B"
+            answer: "Pessimistic locking giữ row lock suốt request HTTP"
+            explanation: "Sai: Giữ row lock trong DB là pessimistic locking (và giữ khóa qua HTTP request càng dễ gây nghẽn)."
+          - id: "C"
+            answer: "Full-table locking ngăn mọi thao tác đọc dữ liệu"
+            explanation: "Sai: @Version không khóa toàn bộ bảng và cũng không chặn thao tác đọc."
+          - id: "D"
+            answer: "Schema locking tự động tạo index khi thay đổi entity"
+            explanation: "Sai: @Version kiểm soát đồng thời ở mức dòng dữ liệu chứ không tạo index hay khóa schema."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Trong SQL, SELECT ... FOR UPDATE thường dùng nhằm mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa cả bảng ngay cả khi chỉ đọc một vài hàng"
+            explanation: "Sai: SELECT ... FOR UPDATE đặt khóa ở mức hàng (row-level lock) khớp điều kiện truy vấn trên các RDBMS chuẩn, không mặc định khóa cả bảng."
+          - id: "B"
+            answer: "Giữ snapshot MVCC mà không yêu cầu khóa hàng"
+            explanation: "Sai: Khóa bằng FOR UPDATE chủ động đặt khóa ghi/độc quyền lên các hàng đọc được chứ không chỉ dựa vào snapshot MVCC."
+          - id: "C"
+            answer: "Khóa các hàng đọc để phối hợp cập nhật đồng thời"
+            explanation: "Đúng: SELECT ... FOR UPDATE thực hiện pessimistic locking trên các hàng được chọn, ngăn giao dịch khác sửa hoặc khóa cùng hàng đó cho tới khi giao dịch hiện tại kết thúc."
+          - id: "D"
+            answer: "Chỉ kiểm tra xung đột tại thời điểm commit mà không khóa trước"
+            explanation: "Sai: Kiểm tra xung đột tại thời điểm commit là đặc trưng của optimistic/SSI, còn FOR UPDATE khóa ngay tại thời điểm thực thi câu SELECT."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi DB báo deadlock và hủy một transaction, cách phản ứng phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên transaction và tiếp tục ghi từ câu SQL lỗi"
+            explanation: "Sai: Khi DB đã chọn transaction làm nạn nhân deadlock và rollback nó, không thể tiếp tục ghi trên transaction đã hỏng."
+          - id: "B"
+            answer: "Tắt toàn bộ ràng buộc khóa ngoại để tránh deadlock"
+            explanation: "Sai: Tắt khóa ngoại làm mất toàn vẹn tham chiếu của dữ liệu chứ không phải cách xử lý deadlock đúng đắn."
+          - id: "C"
+            answer: "Đổi mọi thao tác ghi thành SELECT không có khóa"
+            explanation: "Sai: Thao tác ghi vẫn cần khóa/đồng bộ để bảo đảm nhất quán dữ liệu, không thể thay bằng SELECT."
+          - id: "D"
+            answer: "Rollback rồi retry có giới hạn và backoff"
+            explanation: "Đúng: Khi xảy ra deadlock, transaction bị hủy đã được rollback; ứng dụng cần bắt lỗi deadlock và thực hiện retry từ đầu giao dịch với giới hạn số lần và khoảng nghỉ backoff (kèm jitter)."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Tại sao kiểm tra tồn tại ở application chưa đủ để ngăn trùng khóa?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai request luôn tuần tự nên không thể xung đột nhau"
+            explanation: "Sai: Trong hệ thống web/dịch vụ đa luồng, nhiều request chạy song song cùng lúc chứ không tự động tuần tự."
+          - id: "B"
+            answer: "Hai request vẫn có thể đua nhau trước bước INSERT"
+            explanation: "Đúng: Giữa thời điểm SELECT kiểm tra chưa thấy tồn tại và thời điểm INSERT thực sự chạy (lỗi race condition kiểu check-then-act), một request song song khác có thể chèn trùng khóa; cần ràng buộc UNIQUE tại DB."
+          - id: "C"
+            answer: "Lệnh SELECT tự khóa toàn bộ bảng theo mọi isolation"
+            explanation: "Sai: Câu SELECT thông thường không khóa toàn bộ bảng ở các mức cô lập phổ biến như READ COMMITTED hay REPEATABLE READ."
+          - id: "D"
+            answer: "Index thường tự chặn mọi request khi đọc khóa chính"
+            explanation: "Sai: Index hỗ trợ tìm kiếm nhanh hoặc thực thi ràng buộc UNIQUE khi ghi, chứ đọc khóa chính bằng SELECT không tự chặn request khác ghi."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Kết nối, bảo mật, tiến hóa schema, sao lưu và hiệu năng"
+    questions:
+      - index: 0
+        question: "Khi connection pool bị cạn do truy vấn treo, nên cải thiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn timeout, đóng kết nối và giám sát pool"
+            explanation: "Đúng: Cần thiết lập connection/query/socket timeout hợp lý, luôn đóng kết nối/transaction đúng cách (try-with-resources) để tránh leak và theo dõi metric của connection pool."
+          - id: "B"
+            answer: "Tăng pool vô hạn để loại bỏ mọi lỗi truy vấn"
+            explanation: "Sai: Tăng pool vô hạn chỉ làm quá tải DB server và tốn tài nguyên bộ nhớ/CPU nhanh hơn khi truy vấn bị treo."
+          - id: "C"
+            answer: "Tắt timeout để mọi truy vấn được quyền đợi mãi"
+            explanation: "Sai: Tắt timeout khiến các kết nối bị giữ vĩnh viễn khi DB chậm hoặc treo, làm cạn kiệt pool nhanh hơn."
+          - id: "D"
+            answer: "Tạo mới connection cho từng field của DTO trả về"
+            explanation: "Sai: Mở connection mới cho từng field sẽ phá vỡ hoàn toàn lợi ích tái sử dụng của connection pool và gây bùng nổ chi phí kết nối."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Retry transaction sau lỗi kết nối cần xét điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ tăng số lượt retry mà bỏ xác minh trạng thái"
+            explanation: "Sai: Retry mù quáng mà không kiểm tra trạng thái hoặc tính idempotent có thể gây thực thi lặp lại giao dịch (ví dụ trừ tiền hai lần)."
+          - id: "B"
+            answer: "Luôn khẳng định chưa commit nếu client mất kết nối"
+            explanation: "Sai: Lỗi mất kết nối có thể xảy ra sau khi DB đã nhận lệnh COMMIT và ghi thành công nhưng gói phản hồi chưa kịp quay về client."
+          - id: "C"
+            answer: "Tính idempotent và việc commit có thể đã xảy ra"
+            explanation: "Đúng: Vì gói phản hồi commit có thể bị mất trên đường truyền, trước khi retry cần bảo đảm thao tác là idempotent (ví dụ dùng idempotency key) hoặc kiểm tra lại trạng thái giao dịch đã commit hay chưa."
+          - id: "D"
+            answer: "Luôn cấp ID mới để đảm bảo không trùng giao dịch"
+            explanation: "Sai: Cấp ID mới mỗi lần retry sẽ khiến DB coi đó là một giao dịch mới hoàn toàn và xử lý trùng lặp nếu lần trước đã commit."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong JDBC, cách chính để chống SQL injection khi truyền giá trị là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép chuỗi SQL với giá trị đã xóa dấu cách"
+            explanation: "Sai: Chỉ xóa dấu cách không ngăn được SQL injection vì kẻ tấn công có thể dùng dấu nháy, chú thích SQL hoặc toán tử không cần khoảng trắng."
+          - id: "B"
+            answer: "Dùng PreparedStatement để bind giá trị SQL"
+            explanation: "Đúng: PreparedStatement tách biệt cấu trúc câu lệnh SQL với tham số dữ liệu bind vào, nên giá trị đầu vào không bao giờ bị biên dịch thành cú pháp lệnh SQL."
+          - id: "C"
+            answer: "Dùng Statement với dữ liệu được escape thủ công"
+            explanation: "Sai: Escape thủ công rất dễ bỏ sót trường hợp biên theo charset/dialect; PreparedStatement là cơ chế chuẩn và an toàn hơn hẳn."
+          - id: "D"
+            answer: "Đổi tên bảng để tránh các keyword trong câu SQL"
+            explanation: "Sai: Đổi tên bảng không liên quan gì đến việc dữ liệu đầu vào của người dùng chèn mã SQL độc hại vào mệnh đề WHERE/VALUES."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao tài khoản DB của ứng dụng nên được cấp ít quyền nhất có thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm số vòng network round-trip của mọi câu SQL"
+            explanation: "Sai: Quyền truy cập DB là vấn đề bảo mật (least privilege), không làm giảm số vòng round-trip mạng."
+          - id: "B"
+            answer: "Cho phép tự động tăng isolation trong mọi transaction"
+            explanation: "Sai: Quyền của tài khoản DB không tự động nâng mức cô lập giao dịch."
+          - id: "C"
+            answer: "Giảm phạm vi thiệt hại nếu credentials bị lộ"
+            explanation: "Đúng: Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege) chỉ cấp đúng quyền SELECT/INSERT/UPDATE/DELETE trên các bảng cần thiết giúp giới hạn bán kính thiệt hại (như DROP TABLE hay đọc bảng nhạy cảm khác) nếu thông tin đăng nhập bị lộ."
+          - id: "D"
+            answer: "Cho phép mọi user truy cập bảng không cần xác thực"
+            explanation: "Sai: Cấp ít quyền là để siết chặt kiểm soát truy cập, không phải bỏ qua xác thực."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi đổi tên cột trên hệ thống đang chạy, chiến lược expand-contract là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xóa cột cũ ngay trước khi triển khai ứng dụng mới"
+            explanation: "Sai: Xóa cột cũ ngay khi phiên bản ứng dụng cũ vẫn đang chạy sẽ gây lỗi SQL ở mọi request từ phiên bản cũ."
+          - id: "B"
+            answer: "Thay tất cả trường bằng TEXT để khỏi chạy migration"
+            explanation: "Sai: Đổi tất cả trường sang TEXT làm mất ràng buộc kiểu dữ liệu và không giải quyết việc đổi tên cột không gián đoạn."
+          - id: "C"
+            answer: "Đóng DB rồi đổi schema không có bước tương thích"
+            explanation: "Sai: Đóng DB gây downtime và trái với mục tiêu nâng cấp an toàn trên hệ thống đang vận hành."
+          - id: "D"
+            answer: "Thêm schema mới, chuyển client rồi loại bỏ schema cũ"
+            explanation: "Đúng: Chiến lược expand-contract thực hiện qua nhiều bước tương thích ngược: thêm cột mới và đồng bộ dữ liệu hai chiều/dual-write (expand), triển khai code đọc/ghi cột mới, rồi mới xóa cột cũ (contract)."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Khi một giao dịch DB phải phát sự kiện ra broker, outbox pattern giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi broker trước commit và mặc định coi là nhất quán"
+            explanation: "Sai: Gửi ra broker trước khi commit sẽ phát tán sự kiện ma nếu giao dịch DB sau đó bị rollback."
+          - id: "B"
+            answer: "Gửi broker sau commit và bảo đảm không thể mất sự kiện"
+            explanation: "Sai: Gửi trực tiếp ra broker sau khi DB vừa commit vẫn có thể mất sự kiện nếu ứng dụng sập hoặc lỗi mạng đúng vào khoảng giữa hai thao tác."
+          - id: "C"
+            answer: "Lưu sự kiện cùng transaction rồi phát ra bất đồng bộ"
+            explanation: "Đúng: Transactional Outbox lưu bản ghi sự kiện vào bảng outbox trong cùng một transaction DB với thay đổi nghiệp vụ, sau đó một tiến trình relay đọc bảng outbox và phát lên broker bất đồng bộ."
+          - id: "D"
+            answer: "Không cần xử lý trùng lặp khi consumer đọc sự kiện"
+            explanation: "Sai: Relay outbox thường bảo đảm ngữ nghĩa at-least-once nên consumer vẫn cần xử lý idempotent để chống trùng lặp."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Trong chiến lược backup, RPO và RTO biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian phục hồi rồi mức mất dữ liệu tối đa"
+            explanation: "Sai: RPO (Recovery Point Objective) là mức mất dữ liệu tối đa, còn RTO (Recovery Time Objective) mới là thời gian phục hồi mục tiêu; thứ tự ở đáp án bị đảo ngược."
+          - id: "B"
+            answer: "Dung lượng backup và số lần restore cho phép"
+            explanation: "Sai: RPO và RTO đo theo khoảng thời gian mất dữ liệu và thời gian khôi phục hệ thống, không phải dung lượng hay số lần restore."
+          - id: "C"
+            answer: "Độ trễ truy vấn và thời gian đồng bộ replica"
+            explanation: "Sai: Độ trễ truy vấn thông thường không phải định nghĩa của RPO/RTO trong kế hoạch khắc phục thảm họa."
+          - id: "D"
+            answer: "Giới hạn mất dữ liệu cho phép và thời gian phục hồi"
+            explanation: "Đúng: RPO xác định lượng dữ liệu tối đa chấp nhận mất tính theo thời gian (từ lần backup/sync gần nhất), còn RTO xác định thời gian tối đa cho phép để khôi phục hệ thống hoạt động trở lại sau sự cố."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi ORM sinh N+1 query lúc đọc một danh sách, biện pháp nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng fetch join, batch fetching hoặc projection"
+            explanation: "Đúng: Khi đọc danh sách N bản ghi cha kèm quan hệ con, fetch join (JOIN FETCH), batch fetching (@BatchSize) hoặc dùng DTO projection chỉ lấy cột cần thiết sẽ gom các truy vấn lẻ thành 1 hoặc rất ít câu SQL."
+          - id: "B"
+            answer: "Chuyển tất cả quan hệ sang EAGER dù không truy vấn"
+            explanation: "Sai: Đặt tất cả quan hệ là EAGER không giải quyết được N+1 ở JPQL/query list mà còn dễ tải thừa dữ liệu không cần dùng ở các màn hình khác."
+          - id: "C"
+            answer: "Chỉ tăng pool kết nối mà không đổi truy vấn ORM"
+            explanation: "Sai: Tăng pool kết nối không làm giảm tổng số câu truy vấn thừa mà ORM đang bắn xuống DB."
+          - id: "D"
+            answer: "Thêm index cho mọi khóa nhưng giữ nguyên fetch plan"
+            explanation: "Sai: Index giúp từng truy vấn con nhanh hơn chút ít nhưng vẫn giữ nguyên số lượng N+1 round-trip tốn kém giữa ứng dụng và DB."
+        correctAnswerId: "A"

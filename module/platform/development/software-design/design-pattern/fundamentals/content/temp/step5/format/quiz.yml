@@ -1,0 +1,520 @@
+quiz:
+  - groupID: 1
+    groupName: "Tư duy design pattern, phân loại GoF và nguyên lý thiết kế"
+    questions:
+      - index: 0
+        question: "Khi nào việc áp dụng một design pattern thường đáng cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi mọi class đều ngắn và không có biến thể nào"
+            explanation: "Sai vì nếu mã đã đơn giản và không có trục biến đổi rõ rệt, thêm design pattern chỉ tăng lớp trung gian thừa."
+          - id: "B"
+            answer: "Khi vấn đề lặp lại và có điểm biến thể rõ ràng"
+            explanation: "Đúng vì design pattern là giải pháp chuẩn hóa cho bài toán thiết kế lặp lại nhằm cô lập điểm thay đổi hoặc phân tách trách nhiệm rõ ràng."
+          - id: "C"
+            answer: "Khi chỉ cần đổi định dạng tên biến trong mã Java"
+            explanation: "Sai vì đặt tên biến là vấn đề coding convention/readability cục bộ, không cần đến cấu trúc mẫu thiết kế."
+          - id: "D"
+            answer: "Khi có thể giảm số package mà không đổi hành vi"
+            explanation: "Sai vì pattern thường tổ chức lại quan hệ giữa các lớp/interface chứ không dùng để gộp package đơn thuần."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Ba nhóm mẫu GoF truyền thống được phân loại thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Creational, Persistence và Presentation"
+            explanation: "Sai vì Persistence và Presentation là các tầng kiến trúc ứng dụng, không phải tên phân loại trong sách Design Patterns của Gang of Four."
+          - id: "B"
+            answer: "Creational, Structural và Behavioral"
+            explanation: "Đúng vì GoF chia 23 mẫu theo mục đích thành ba nhóm: Khởi tạo (Creational), Cấu trúc (Structural) và Hành vi (Behavioral)."
+          - id: "C"
+            answer: "Structural, Persistence và Deployment"
+            explanation: "Sai vì Persistence và Deployment không thuộc ba nhóm phân loại mục đích của bộ mẫu GoF."
+          - id: "D"
+            answer: "Behavioral, Deployment và Concurrency"
+            explanation: "Sai vì Deployment và Concurrency nằm ngoài hệ thống phân loại 3 nhóm truyền thống của GoF."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Bộ mẫu thiết kế GoF cổ điển thường bao gồm bao nhiêu mẫu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "23 mẫu được chia vào ba nhóm chính"
+            explanation: "Đúng vì cuốn Design Patterns (1994) của nhóm Gang of Four hệ thống hóa đúng 23 mẫu thuộc 3 nhóm Creational (5), Structural (7) và Behavioral (11)."
+          - id: "B"
+            answer: "12 mẫu chỉ dành cho khởi tạo đối tượng"
+            explanation: "Sai vì nhóm Creational trong GoF chỉ gồm 5 mẫu (Singleton, Factory Method, Abstract Factory, Builder, Prototype), không phải 12 mẫu."
+          - id: "C"
+            answer: "18 mẫu chỉ dành cho cấu trúc object"
+            explanation: "Sai vì nhóm Structural trong GoF chỉ gồm 7 mẫu, tổng cả ba nhóm mới là 23 mẫu."
+          - id: "D"
+            answer: "30 mẫu chỉ dành cho luồng xử lý event"
+            explanation: "Sai vì bộ GoF cổ điển chỉ có 23 mẫu và bao phủ cả khởi tạo, cấu trúc lẫn hành vi chứ không chỉ xử lý event."
+        correctAnswerId: "A"
+      - index: 3
+        question: "So với kế thừa sâu, composition thường mang lại lợi thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi implementation cố định từ lúc biên dịch"
+            explanation: "Sai vì kế thừa tĩnh mới cố định quan hệ từ compile-time, còn composition cho phép hoán đổi đối tượng cộng tác lúc chạy."
+          - id: "B"
+            answer: "Cho phép class con đọc mọi biến private của lớp cha"
+            explanation: "Sai vì composition không dùng quan hệ cha-con và cũng không mở quyền truy cập biến `private` (ngay cả lớp con trong Java cũng không đọc được biến `private` lớp cha)."
+          - id: "C"
+            answer: "Ghép hành vi linh hoạt bằng các đối tượng cộng tác"
+            explanation: "Đúng vì composition ủy quyền hành vi sang các interface thành phần, giúp kết hợp và thay thế chiến lược lúc chạy mà không tạo cây kế thừa cồng kềnh."
+          - id: "D"
+            answer: "Loại bỏ nhu cầu xác định hợp đồng giữa đối tượng"
+            explanation: "Sai vì composition càng dựa vào hợp đồng interface rõ ràng để các đối tượng cộng tác có thể thay thế được cho nhau."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Nguyên lý Open/Closed ưu tiên kiểu mở rộng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mở mọi field thành public để module khác truy cập"
+            explanation: "Sai vì mở `public` toàn bộ field phá vỡ đóng gói và làm mọi thay đổi bên trong ảnh hưởng lan rộng ra bên ngoài."
+          - id: "B"
+            answer: "Đổi mọi class thành abstract ngay từ lúc tạo"
+            explanation: "Sai vì biến mọi lớp thành `abstract` một cách máy móc tạo phân cấp thừa mà không giải quyết đúng điểm mở rộng."
+          - id: "C"
+            answer: "Cấm thay đổi mã kể cả khi có lỗi cần sửa"
+            explanation: "Sai vì 'closed for modification' nghĩa là không phải sửa mã cốt lõi ổn định khi thêm tính năng mới qua phần mở rộng, không phải cấm sửa bug."
+          - id: "D"
+            answer: "Thêm hành vi mới mà hạn chế sửa mã đã ổn định"
+            explanation: "Đúng vì Open/Closed Principle (OCP) hướng tới thiết kế mở cho mở rộng (thêm implementation/module mới) và đóng với sửa đổi mã đang chạy ổn định."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Dependency Inversion gợi ý phần nghiệp vụ quan trọng nên phụ thuộc vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class JDBC driver do hạ tầng trực tiếp khởi tạo"
+            explanation: "Sai vì phụ thuộc thẳng vào lớp JDBC driver cụ thể khiến nghiệp vụ bị cột chặt vào công nghệ cơ sở dữ liệu."
+          - id: "B"
+            answer: "Tên package framework web của môi trường triển khai"
+            explanation: "Sai vì phụ thuộc vào framework web làm tầng nghiệp vụ không thể chạy hoặc test độc lập khỏi môi trường web."
+          - id: "C"
+            answer: "Abstraction ổn định thay vì implementation cụ thể"
+            explanation: "Đúng vì theo Dependency Inversion Principle, cả module cấp cao (nghiệp vụ) và module cấp thấp (hạ tầng) đều nên phụ thuộc vào interface/abstraction ổn định."
+          - id: "D"
+            answer: "Cấu hình runtime được lưu trong static global field"
+            explanation: "Sai vì biến `static` toàn cục tạo phụ thuộc ẩn, khó thay thế và gây trở ngại khi kiểm thử cô lập."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Đọc hiểu sơ đồ UML và biểu diễn quan hệ"
+    questions:
+      - index: 0
+        question: "Trong UML class diagram, mũi tên tam giác rỗng với nét liền thường chỉ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dependency tạm thời giữa các phương thức"
+            explanation: "Sai vì dependency trong UML được vẽ bằng đường nét đứt kèm mũi tên mở (hình chữ V), không phải tam giác rỗng nét liền."
+          - id: "B"
+            answer: "Composition sở hữu vòng đời đối tượng con"
+            explanation: "Sai vì composition được biểu diễn bằng đường nét liền có hình thoi tô đen ở phía đối tượng sở hữu."
+          - id: "C"
+            answer: "Aggregation dùng chung một tài nguyên bên ngoài"
+            explanation: "Sai vì aggregation dùng hình thoi rỗng ở đầu phía đối tượng chứa."
+          - id: "D"
+            answer: "Generalization giữa lớp con và lớp cha"
+            explanation: "Đúng vì đường nét liền kết thúc bằng đầu mũi tên tam giác rỗng trỏ từ subclass lên superclass biểu diễn quan hệ kế thừa (Generalization)."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Trong UML, nét đứt kèm tam giác rỗng thường biểu diễn quan hệ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class hiện thực một hợp đồng interface"
+            explanation: "Đúng vì đường nét đứt kèm mũi tên tam giác rỗng trỏ từ lớp triển khai tới interface biểu diễn quan hệ Realization (`implements` trong Java)."
+          - id: "B"
+            answer: "Inheritance class với parent implementation"
+            explanation: "Sai vì kế thừa giữa các class (Generalization) dùng đường nét liền với tam giác rỗng, không dùng nét đứt."
+          - id: "C"
+            answer: "Composition giữa container và thành phần"
+            explanation: "Sai vì composition dùng đường nét liền có hình thoi tô đen."
+          - id: "D"
+            answer: "Association giữa hai object cùng vòng đời"
+            explanation: "Sai vì association dùng đường nét liền (có thể kèm mũi tên mở chỉ hướng điều hướng)."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong UML, hình thoi tô đen ở đầu quan hệ mang ý nghĩa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Composition: sở hữu phần–toàn thể chặt"
+            explanation: "Đúng vì hình thoi tô đen đặt ở phía toàn thể biểu thị Composition: thành phần con gắn liền vòng đời với đối tượng chứa và thường bị hủy theo đối tượng chứa."
+          - id: "B"
+            answer: "Dependency được gọi tạm trong một method"
+            explanation: "Sai vì dependency dùng mũi tên nét đứt, không dùng ký hiệu hình thoi."
+          - id: "C"
+            answer: "Interface realization qua phương thức ảo"
+            explanation: "Sai vì realization dùng mũi tên tam giác rỗng nét đứt."
+          - id: "D"
+            answer: "Generalization từ subtype sang superclass"
+            explanation: "Sai vì generalization dùng mũi tên tam giác rỗng nét liền."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi cần thể hiện thứ tự thông điệp giữa object theo thời gian, UML nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class diagram với thuộc tính và quan hệ"
+            explanation: "Sai vì class diagram mô tả cấu trúc tĩnh của các lớp và quan hệ giữa chúng, không thể hiện trình tự thời gian của lời gọi lúc chạy."
+          - id: "B"
+            answer: "Package diagram với phụ thuộc giữa module"
+            explanation: "Sai vì package diagram chỉ cho thấy cấu trúc phân gói và chiều phụ thuộc giữa các nhóm mã nguồn."
+          - id: "C"
+            answer: "Deployment diagram với node triển khai"
+            explanation: "Sai vì deployment diagram mô tả hạ tầng vật lý, server/container và nơi đặt artifact."
+          - id: "D"
+            answer: "Sequence diagram với lifeline và message"
+            explanation: "Đúng vì Sequence diagram dùng các đường lifeline theo trục thời gian từ trên xuống dưới và các mũi tên message để mô tả đúng thứ tự tương tác giữa các đối tượng."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Nhận diện mẫu hành vi và cấu trúc qua tình huống"
+    questions:
+      - index: 0
+        question: "Nếu có nhiều thuật toán tính phí giao hàng thay đổi theo lựa chọn, mẫu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Observer phát thông báo khi đối tượng thay đổi"
+            explanation: "Sai vì Observer dùng cho cơ chế publish-subscribe thông báo sự kiện một-nhiều, không nhằm chọn một thuật toán tính phí thay thế."
+          - id: "B"
+            answer: "Memento lưu snapshot để khôi phục trạng thái"
+            explanation: "Sai vì Memento phục vụ chức năng undo/restore trạng thái đối tượng chứ không đóng gói các biến thể thuật toán."
+          - id: "C"
+            answer: "Composite duyệt cây theo cùng một interface"
+            explanation: "Sai vì Composite tổ chức cấu trúc cây phân cấp phần-toàn thể đồng nhất, không liên quan bài toán chọn chiến lược tính phí."
+          - id: "D"
+            answer: "Strategy bọc các thuật toán có thể hoán đổi"
+            explanation: "Đúng vì Strategy đóng gói từng công thức tính phí sau một interface chung để ngữ cảnh chọn và thay thế linh hoạt theo lựa chọn người dùng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Đối tượng thay đổi hành vi theo trạng thái nội tại như Draft/Approved, mẫu nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Strategy chỉ hoán đổi thuật toán do client chọn"
+            explanation: "Sai vì Strategy thường do bên ngoài lựa chọn thuật toán cho cùng tác vụ, ít tập trung vào vòng đời chuyển trạng thái nội tại như Draft sang Approved."
+          - id: "B"
+            answer: "Factory Method tạo đối tượng dựa trên subtype"
+            explanation: "Sai vì Factory Method là mẫu khởi tạo, không điều khiển hành vi thay đổi theo vòng đời trạng thái."
+          - id: "C"
+            answer: "State thay hành vi theo trạng thái hiện tại"
+            explanation: "Đúng vì mẫu State tách hành vi ứng với mỗi trạng thái (`Draft`, `Approved`, ...) vào các lớp trạng thái riêng và cho phép đối tượng đổi hành vi khi chuyển trạng thái."
+          - id: "D"
+            answer: "Bridge tách hai trục mở rộng bằng composition"
+            explanation: "Sai vì Bridge tách Abstraction và Implementation theo hai chiều độc lập, không mô hình hóa máy trạng thái."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi API thư viện cũ không khớp giao diện client mới, mẫu nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Decorator bọc thêm hành vi cùng một interface"
+            explanation: "Sai vì Decorator giữ nguyên interface hiện có chứ không chuyển đổi giữa hai interface không tương thích."
+          - id: "B"
+            answer: "Observer phát sự kiện cho nhiều bên đăng ký"
+            explanation: "Sai vì Observer giải quyết thông báo thay đổi trạng thái chứ không làm cầu nối chuyển đổi chữ ký API."
+          - id: "C"
+            answer: "Builder xây dựng object theo từng bước"
+            explanation: "Sai vì Builder phục vụ tạo đối tượng phức tạp nhiều tham số chứ không chuyển đổi hợp đồng API."
+          - id: "D"
+            answer: "Adapter chuyển API cũ sang hợp đồng client"
+            explanation: "Đúng vì Adapter đóng vai trò lớp chuyển đổi chữ ký và kiểu dữ liệu từ giao diện thư viện cũ sang interface mà client mới kỳ vọng."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi client cần giao diện đơn giản cho hệ subsystem phức tạp, dùng mẫu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Facade đưa ra điểm truy cập cấp cao thống nhất"
+            explanation: "Đúng vì Facade cung cấp một interface đơn giản, dễ dùng ở mặt trước để che giấu sự phức tạp khi phối hợp nhiều lớp trong subsystem."
+          - id: "B"
+            answer: "Proxy chỉ kiểm soát truy cập cùng một interface"
+            explanation: "Sai vì Proxy giữ nguyên interface của một đối tượng đại diện để kiểm soát truy cập hoặc tải trễ, không đơn giản hóa cả một subsystem nhiều lớp."
+          - id: "C"
+            answer: "Composite biểu diễn cây phần–toàn thể thống nhất"
+            explanation: "Sai vì Composite dùng cho cấu trúc cây lồng nhau, không phải điểm nhập đơn giản cho subsystem."
+          - id: "D"
+            answer: "Flyweight chia sẻ trạng thái nội tại của object"
+            explanation: "Sai vì Flyweight tập trung tối ưu bộ nhớ khi có lượng lớn đối tượng nhỏ giống nhau."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Muốn thêm logging lên một service mà vẫn giữ interface của nó, mẫu nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Decorator bọc service để bổ sung hành vi"
+            explanation: "Đúng vì Decorator cùng triển khai interface của service gốc, bọc lấy service thật để ghi log trước/sau lời gọi mà client không cần thay đổi."
+          - id: "B"
+            answer: "Adapter thay API cũ bằng hợp đồng không tương thích"
+            explanation: "Sai vì Adapter dùng khi hai interface không khớp nhau, còn ở đây ta muốn giữ nguyên interface sẵn có."
+          - id: "C"
+            answer: "Builder chia giai đoạn tạo object phức tạp"
+            explanation: "Sai vì Builder giải quyết khâu khởi tạo đối tượng, không bổ sung hành vi cắt ngang như logging lúc gọi phương thức."
+          - id: "D"
+            answer: "Iterator trừu tượng hóa thứ tự duyệt phần tử"
+            explanation: "Sai vì Iterator dùng để duyệt tập hợp phần tử tuần tự mà không lộ cấu trúc bên trong."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi trì hoãn tải ảnh lớn cho đến lần truy cập đầu, nên dùng mẫu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Facade gom các thao tác subsystem thành một API"
+            explanation: "Sai vì Facade rút gọn API cho nhiều subsystem chứ không quản lý lazy loading cho một đối tượng nặng."
+          - id: "B"
+            answer: "Observer gửi thay đổi trạng thái tới subscriber"
+            explanation: "Sai vì Observer không đóng vai trò đại diện trì hoãn khởi tạo tài nguyên tốn kém."
+          - id: "C"
+            answer: "Virtual Proxy quản lý truy cập và khởi tạo trễ"
+            explanation: "Đúng vì Virtual Proxy giữ cùng interface với ảnh thật, chỉ tạo hoặc nạp đối tượng ảnh nặng từ đĩa/mạng khi phương thức hiển thị được gọi lần đầu."
+          - id: "D"
+            answer: "Memento lưu trạng thái cũ để khôi phục"
+            explanation: "Sai vì Memento dùng để chụp và khôi phục trạng thái quá khứ."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi nhiều view cần nhận thông báo lúc dữ liệu đổi, mẫu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Strategy hoán đổi thuật toán cho từng yêu cầu"
+            explanation: "Sai vì Strategy chọn một thuật toán thực thi chứ không phát sự kiện cập nhật đồng bộ tới nhiều view."
+          - id: "B"
+            answer: "Observer thông báo tới các subscriber đã đăng ký"
+            explanation: "Đúng vì Observer thiết lập quan hệ một-nhiều giữa nguồn dữ liệu (Subject) và các view (Observer), tự động thông báo mỗi khi dữ liệu thay đổi."
+          - id: "C"
+            answer: "Prototype tạo bản sao object từ mẫu có sẵn"
+            explanation: "Sai vì Prototype giải quyết việc nhân bản đối tượng, không quản lý luồng đăng ký nhận thông báo."
+          - id: "D"
+            answer: "Interpreter đánh giá cú pháp của ngôn ngữ nhỏ"
+            explanation: "Sai vì Interpreter dùng để định nghĩa ngữ pháp và thông dịch biểu thức."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi các UI widget phụ thuộc chằng chịt lẫn nhau, mẫu nào giúp giảm liên kết trực tiếp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Adapter ánh xạ interface của thư viện không khớp"
+            explanation: "Sai vì Adapter chỉ chuyển đổi một cặp interface không tương thích, không điều phối tương tác nhiều-nhiều giữa các widget."
+          - id: "B"
+            answer: "Decorator thêm hành vi vào mỗi widget độc lập"
+            explanation: "Sai vì Decorator gắn thêm trách nhiệm cho từng đối tượng đơn lẻ chứ không gỡ mạng lưới gọi chéo giữa nhiều widget."
+          - id: "C"
+            answer: "Mediator điều phối tương tác giữa các widget"
+            explanation: "Đúng vì Mediator tập trung toàn bộ logic phối hợp giữa các widget vào một đối tượng trung gian để mỗi widget không cần giữ tham chiếu tới các widget khác."
+          - id: "D"
+            answer: "Singleton cung cấp một instance dùng chung"
+            explanation: "Sai vì Singleton chỉ giới hạn số lượng thể hiện của một lớp thành một, không xử lý bài toán tương tác chằng chịt giữa UI widgets."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Nhóm khởi tạo và điều phối hành vi trong GoF"
+    questions:
+      - index: 0
+        question: "Nếu superclass khai báo factory method và subclass quyết định sản phẩm, đó là mẫu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Abstract Factory tạo cả họ sản phẩm qua object nhà máy"
+            explanation: "Sai vì Abstract Factory dùng composition với một đối tượng factory tạo nhiều loại sản phẩm liên quan thay vì để subclass override một factory method."
+          - id: "B"
+            answer: "Builder xây object phức tạp theo chuỗi bước"
+            explanation: "Sai vì Builder lắp ráp một đối tượng phức tạp qua từng bước cấu hình."
+          - id: "C"
+            answer: "Prototype sao chép object từ một instance mẫu"
+            explanation: "Sai vì Prototype nhân bản trực tiếp từ một thể hiện mẫu đã có."
+          - id: "D"
+            answer: "Factory Method để subclass chọn sản phẩm tạo ra"
+            explanation: "Đúng vì định nghĩa chuẩn của Factory Method là khai báo phương thức khởi tạo ở lớp cha và giao cho lớp con quyết định lớp cụ thể nào sẽ được khởi tạo."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi cần tạo cả họ Button và Checkbox tương thích theo giao diện, mẫu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Factory Method chỉ mô tả một cách tạo qua override"
+            explanation: "Sai vì Factory Method thường tạo một loại sản phẩm qua kế thừa lớp creator, chưa nhấn mạnh việc bảo đảm tính tương thích đồng bộ giữa cả họ sản phẩm."
+          - id: "B"
+            answer: "Abstract Factory tạo họ object cùng biến thể"
+            explanation: "Đúng vì Abstract Factory gom các phương thức tạo `Button`, `Checkbox` vào cùng một factory interface (như `LightThemeFactory`, `DarkThemeFactory`) để bảo đảm chúng đồng bộ."
+          - id: "C"
+            answer: "Singleton bảo đảm một object cho toàn bộ ứng dụng"
+            explanation: "Sai vì Singleton chỉ đảm bảo duy nhất một instance của một lớp, không giải quyết tạo họ widget đa giao diện."
+          - id: "D"
+            answer: "Iterator cung cấp cursor duyệt nhiều widget"
+            explanation: "Sai vì Iterator dùng để duyệt tập hợp, không phải mẫu khởi tạo họ sản phẩm."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Muốn xây OrderRequest với nhiều thuộc tính tùy chọn nhưng vẫn dễ đọc, mẫu nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Builder tạo object qua các bước cấu hình rõ ràng"
+            explanation: "Đúng vì Builder thay thế các constructor nhiều tham số dễ nhầm lẫn bằng các bước đặt tên rõ ràng cho từng thuộc tính tùy chọn trước khi `build()`."
+          - id: "B"
+            answer: "Observer đăng ký nhận event sau khi object đổi"
+            explanation: "Sai vì Observer là mẫu thông báo sự kiện, không hỗ trợ khởi tạo đối tượng nhiều trường tùy chọn."
+          - id: "C"
+            answer: "Facade rút gọn cách gọi vào các subsystem"
+            explanation: "Sai vì Facade che giấu sự phức tạp của subsystem, không phải mẫu lắp ráp tham số cho một request object."
+          - id: "D"
+            answer: "Bridge tách hai chiều biến thể implementation"
+            explanation: "Sai vì Bridge tách Abstraction khỏi Implementation, không giải quyết vấn đề telescoping constructor."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Mẫu nào cố định khung thuật toán trong class cha nhưng cho subclass thay vài bước?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Strategy với đối tượng thuật toán được tiêm"
+            explanation: "Sai vì Strategy dùng composition để thay thế cả thuật toán thông qua đối tượng bên ngoài chứ không cố định khung trong lớp cha."
+          - id: "B"
+            answer: "Chain of Responsibility chuyển lời gọi dọc chuỗi"
+            explanation: "Sai vì Chain of Responsibility nối nhiều handler kế tiếp nhau để xử lý hoặc chuyển tiếp yêu cầu."
+          - id: "C"
+            answer: "Command gói thao tác thành đối tượng riêng"
+            explanation: "Sai vì Command đóng gói một yêu cầu thực thi thành đối tượng để xếp hàng đợi, log hoặc undo."
+          - id: "D"
+            answer: "Template Method với bước hook hoặc abstract"
+            explanation: "Đúng vì Template Method định nghĩa bộ khung trình tự các bước trong một phương thức ở lớp cha và để subclass override các bước abstract hoặc hook cụ thể."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Muốn xếp thao tác người dùng vào hàng đợi để thực thi sau, mẫu nào giúp ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Command đóng gói thao tác cùng tham số cần thiết"
+            explanation: "Đúng vì khi biến một lời gọi thao tác thành đối tượng Command chứa đủ ngữ cảnh và tham số, ta có thể đưa vào hàng đợi, lên lịch chạy sau, ghi log hoặc hỗ trợ undo."
+          - id: "B"
+            answer: "State chuyển logic theo tình trạng của đối tượng"
+            explanation: "Sai vì State thay đổi hành vi theo trạng thái hiện tại, không đóng gói thao tác thành đối tượng để xếp hàng đợi."
+          - id: "C"
+            answer: "Observer thông báo nhiều subscriber khi đổi dữ liệu"
+            explanation: "Sai vì Observer phát thông báo sự kiện thay vì đóng gói một lệnh để trì hoãn hoặc xếp hàng thực thi."
+          - id: "D"
+            answer: "Proxy trì hoãn việc tạo tài nguyên tốn kém"
+            explanation: "Sai vì Proxy kiểm soát truy cập tới một đối tượng đại diện, không phải trừu tượng hóa thao tác thành hàng đợi lệnh."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Một yêu cầu phê duyệt cần được chuyển dần qua nhiều cấp, mẫu nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mediator tập trung tương tác nhiều bên tại một điểm"
+            explanation: "Sai vì Mediator điều phối nhiều colleague tại một trung tâm chứ không chuyển tuần tự yêu cầu theo cấp bậc cho tới khi có nơi duyệt."
+          - id: "B"
+            answer: "Strategy chọn một thuật toán xử lý cố định"
+            explanation: "Sai vì Strategy chọn trực tiếp một thuật toán chứ không chuyển tiếp yêu cầu qua các cấp thẩm quyền."
+          - id: "C"
+            answer: "Chain of Responsibility chuyển yêu cầu qua các cấp"
+            explanation: "Đúng vì Chain of Responsibility nối các cấp phê duyệt thành chuỗi; mỗi cấp tự duyệt nếu nằm trong hạn mức hoặc chuyển lên cấp cao hơn."
+          - id: "D"
+            answer: "Memento giữ snapshot trước khi thay đổi trạng thái"
+            explanation: "Sai vì Memento phục vụ khôi phục trạng thái, không định tuyến yêu cầu phê duyệt qua nhiều cấp."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Kiểm thử, tái cấu trúc và đánh đổi chi phí phức tạp"
+    questions:
+      - index: 0
+        question: "Khi nào sử dụng Singleton cho dependency dễ gây bất lợi nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi object không có dữ liệu thay đổi giữa các lần gọi"
+            explanation: "Sai vì đối tượng hoàn toàn không trạng thái (stateless) khi dùng một instance ít gây xung đột dữ liệu giữa các bài test."
+          - id: "B"
+            answer: "Khi trạng thái chia sẻ làm test cô lập trở nên khó"
+            explanation: "Đúng vì Singleton giữ trạng thái mutable toàn cục làm các test chạy nối tiếp hoặc song song bị ảnh hưởng chéo nhau và rất khó thay bằng test double nếu truy cập qua `getInstance()`."
+          - id: "C"
+            answer: "Khi instance cần dùng chung một interface ổn định"
+            explanation: "Sai vì có interface ổn định thực ra giúp dễ tiêm và thay thế dependency hơn nếu không bị khóa vào truy cập static toàn cục."
+          - id: "D"
+            answer: "Khi vòng đời object được quản lý qua dependency injection"
+            explanation: "Sai vì DI container quản lý singleton scope vẫn cho phép tiêm fake hoặc tạo instance riêng dễ dàng trong unit test."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong Java, kiểm thử class phụ thuộc interface giúp ích điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi test phải khởi động server ứng dụng thật"
+            explanation: "Sai vì mục tiêu của phụ thuộc interface là tách khỏi hạ tầng nặng nề để không cần bật server thật trong unit test."
+          - id: "B"
+            answer: "Dùng fake dependency để xác nhận hành vi của class"
+            explanation: "Đúng vì khi lớp mục tiêu phụ thuộc vào interface, bài test dễ dàng truyền fake, stub hoặc mock implementation để chạy nhanh, ổn định và kiểm soát mọi kịch bản lỗi."
+          - id: "C"
+            answer: "Loại bỏ mọi nhu cầu kiểm chứng hợp đồng interface"
+            explanation: "Sai vì vẫn cần contract/integration test cho các implementation thật của interface đó."
+          - id: "D"
+            answer: "Cho phép test bỏ qua tất cả các assertion kết quả"
+            explanation: "Sai vì unit test luôn cần assertion để xác minh hành vi đúng đắn của lớp đang kiểm thử."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nếu một switch lớn kiểm tra loại thanh toán tăng thêm nhánh mỗi lần có provider mới, nên xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển toàn bộ switch sang constructor của entity"
+            explanation: "Sai vì chuyển khối `switch` vào constructor của entity chỉ đổi chỗ đặt vấn đề chứ vẫn vi phạm Open/Closed và làm entity dính hạ tầng."
+          - id: "B"
+            answer: "Tăng visibility của mọi field để gọi trực tiếp"
+            explanation: "Sai vì mở rộng phạm vi truy cập các trường làm hỏng đóng gói chứ không giảm phình to của `switch`."
+          - id: "C"
+            answer: "Tách biến thể thành các class triển khai riêng"
+            explanation: "Đúng vì đưa mỗi provider vào một lớp cài đặt chung interface (như Strategy hoặc đa hình) giúp thêm provider mới mà không phải sửa lại khối `switch` trung tâm."
+          - id: "D"
+            answer: "Thêm static singleton cho từng nhánh trong switch"
+            explanation: "Sai vì nếu vẫn giữ các nhánh trong `switch` thì code vẫn tiếp tục phình to mỗi khi thêm provider mới."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Tiêu chí thực tế quan trọng khi lựa chọn mẫu GoF cho codebase nhỏ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Càng nhiều lớp trừu tượng càng bảo đảm mã dễ đọc"
+            explanation: "Sai vì quá nhiều tầng trừu tượng không cần thiết (over-engineering) làm codebase nhỏ trở nên rối rắm và khó theo dõi luồng chạy."
+          - id: "B"
+            answer: "Lợi ích mở rộng phải xứng với độ phức tạp phát sinh"
+            explanation: "Đúng vì mọi design pattern đều đi kèm chi phí về số lượng lớp và độ gián tiếp; chỉ nên áp dụng khi nhu cầu biến thể hoặc tách trách nhiệm đủ lớn để bù đắp chi phí đó."
+          - id: "C"
+            answer: "Mọi vấn đề phải dùng đúng một pattern GoF riêng"
+            explanation: "Sai vì nhiều bài toán đơn giản giải quyết tốt nhất bằng code thuần rõ ràng mà không cần gượng ép gắn pattern."
+          - id: "D"
+            answer: "Ưu tiên pattern khó nhất để chuẩn bị thay đổi chưa rõ"
+            explanation: "Sai vì dự đoán quá xa cho những thay đổi chưa chắc xảy ra (vi phạm YAGNI) gây lãng phí công sức bảo trì."
+        correctAnswerId: "B"

@@ -1,0 +1,1419 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi và Vai trò của Facade"
+    questions:
+      - index: 0
+        question: "Bạn giải thích mục đích của Facade khi client phải làm việc với một phân hệ gồm nhiều lớp và các bước gọi phức tạp như thế nào?"
+        knowledge: "Nguyên lý mẫu cấu trúc Facade trong GoF: cung cấp giao diện hợp nhất mức cao cho một tập hợp giao diện phức tạp của phân hệ (subsystem), giảm coupling giữa client và chi tiết nội bộ, che giấu thứ tự khởi tạo/gọi phụ thuộc phức tạp và giúp client dễ sử dụng hơn."
+        answer: |
+          **Trả lời trực diện:**
+          Mục đích cốt lõi của **Facade** là cung cấp một giao diện mức cao, đơn giản và thống nhất cho một phân hệ gồm nhiều lớp phức tạp, giúp client chỉ cần gọi một điểm vào duy nhất thay vì phải hiểu thứ tự khởi tạo và phụ thuộc chi tiết bên trong.
+
+          **Cơ chế giải quyết vấn đề:**
+          - **Giảm coupling (độ ghép cặp):** Client chỉ phụ thuộc vào một lớp `Facade` thay vì import và gọi trực tiếp 5–10 lớp nội bộ của phân hệ.
+          - **Che giấu thứ tự gọi phức tạp:** Facade đóng gói trình tự khởi tạo, truyền ngữ cảnh trung gian và dọn dẹp tài nguyên đúng chuẩn.
+          - **Tăng tính ổn định cho client:** Khi cấu trúc bên trong phân hệ thay đổi hoặc tái cấu trúc, chỉ cần cập nhật phần điều phối bên trong Facade mà client không phải sửa theo.
+
+          **Ví dụ minh họa (Java):**
+          ```java
+          // Client không cần tự khởi tạo VideoDecoder, AudioMixer, BitrateReader theo đúng thứ tự
+          VideoConversionFacade converter = new VideoConversionFacade();
+          File mp4 = converter.convert("clip.ogg", Format.MP4);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Facade **không phải là bức tường cấm** (firewall) hay lớp thay thế hoàn toàn quyền truy cập phân hệ; client nâng cao vẫn có thể gọi trực tiếp các lớp bên trong nếu thực sự cần tùy biến sâu.
+          - Chỉ tạo Facade khi phân hệ đủ phức tạp; bọc một lớp đơn lẻ không giảm được coupling thì trở thành *Middle Man* dư thừa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn nhận diện những dấu hiệu nào cho thấy nhiều client đang lặp lại cùng một chuỗi lời gọi tới phân hệ và cần một Facade?"
+        knowledge: "Nhận diện code smell lặp logic điều phối (duplicated orchestration logic) ở nhiều caller, coupling lan tỏa tới hàng loạt lớp nội bộ, rò rỉ thứ tự gọi bắt buộc hoặc cấu hình mặc định ra ngoài ranh giới phân hệ, và khó thay đổi quy trình nội bộ do phải sửa đồng loạt nhiều client."
+        answer: |
+          **Trả lời trực diện:**
+          Dấu hiệu rõ nhất là khi nhiều caller khác nhau cùng sao chép một trình tự lời gọi nhiều bước tới phân hệ (duplicated orchestration logic) kèm theo cấu hình mặc định hoặc cách xử lý lỗi giống nhau.
+
+          **Các dấu hiệu nhận biết cụ thể:**
+          - **Lặp lại trình tự gọi (Repeated Orchestration):** 3–4 controller hoặc service đều gọi đúng chuỗi `auth.check() -> parser.parse() -> validator.verify() -> repo.save()`.
+          - **Rò rỉ thứ tự bắt buộc:** Chỉ cần một caller đảo nhầm thứ tự hai bước hoặc quên truyền tham số mặc định là hệ thống chạy sai.
+          - **Bán kính thay đổi lớn (Shotgun Surgery):** Thêm một bước kiểm tra mới trong quy trình nội bộ buộc phải sửa đồng loạt tất cả các client đang gọi phân hệ.
+          - **Khó viết test cho client:** Mỗi client phải mock hàng loạt class nội bộ của phân hệ chỉ để kiểm thử luồng nghiệp vụ của mình.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Trước (lặp ở nhiều nơi): client tự lo khởi tạo + gọi 3 bước theo đúng thứ tự
+          // Sau (Facade): client chỉ gọi 1 điểm vào chuẩn hóa
+          notificationFacade.sendReceipt(orderId, customerEmail);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cần phân biệt **lặp điều phối cùng mục đích** với hai client gọi cùng phân hệ nhưng theo hai quy trình nghiệp vụ khác nhau (tránh gộp nhầm bằng cờ `boolean` bên trong Facade).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt vai trò của Facade với những lớp nghiệp vụ thực hiện công việc thực tế trong phân hệ ra sao?"
+        knowledge: "Nguyên tắc Single Responsibility và vai trò điều phối (orchestration) vs thực thi nghiệp vụ (domain/business execution): Facade chỉ tiếp nhận yêu cầu, phối hợp luồng gọi và chuyển đổi dữ liệu ở ranh giới; các lớp trong phân hệ mới nắm giữ logic, quy tắc nghiệp vụ, trạng thái và tính toán cốt lõi."
+        answer: |
+          **Trả lời trực diện:**
+          Facade chỉ đóng vai trò **điều phối (orchestration)** ở ranh giới ngoài—tiếp nhận yêu cầu, sắp xếp thứ tự gọi và chuyển đổi dữ liệu—trong khi các lớp nghiệp vụ bên trong phân hệ mới trực tiếp nắm giữ **quy tắc miền, tính toán và trạng thái thực thể**.
+
+          **Bảng phân biệt vai trò:**
+
+          | Tiêu chí | Facade | Lớp nghiệp vụ trong phân hệ |
+          | :--- | :--- | :--- |
+          | **Trách nhiệm chính** | Tiếp nhận yêu cầu mức cao, điều phối trình tự gọi | Tính toán công thức, kiểm tra bất biến, cập nhật trạng thái |
+          | **Tri thức miền sâu** | Tối thiểu (chỉ biết luồng phối hợp) | Cao (Information Expert của từng miền con) |
+          | **Trạng thái (State)** | Thường không giữ trạng thái (stateless) | Giữ trạng thái thực thể hoặc quản lý persistence |
+          | **Lý do thay đổi** | Đổi quy trình phối hợp hoặc hợp đồng API ngoài | Đổi công thức nghiệp vụ, chính sách, cấu trúc dữ liệu |
+
+          **Ví dụ minh họa:**
+          ```java
+          public OrderConfirmation placeOrder(OrderRequest req) {
+              inventoryService.reserve(req.items());      // Logic giữ kho nằm ở InventoryService
+              Money total = pricingService.quote(req);    // Logic giá nằm ở PricingService
+              return orderRepository.create(req, total);  // Facade chỉ nối luồng và trả kết quả
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Nhét dần `if/else` tính chiết khấu, công thức thuế hay thao tác SQL trực tiếp vào Facade sẽ làm Facade phình to thành **God Object**, phá vỡ Single Responsibility Principle.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế một Facade cho luồng đặt hàng gồm kiểm tra kho, tính phí và tạo đơn mà vẫn giữ trách nhiệm ở đúng lớp như thế nào?"
+        knowledge: "Cách tách ranh giới trách nhiệm (separation of concerns): Facade nhận yêu cầu đặt hàng và điều phối tuần tự qua các dịch vụ chuyên trách (kiểm tra tồn kho, tính phí/thuế, tạo đơn), không tự chứa công thức tính giá hay thao tác lưu trữ kho; mỗi bước trả về kết quả/trạng thái rõ ràng để Facade chuyển tiếp."
+        answer: |
+          **Trả lời trực diện:**
+          Để giữ đúng trách nhiệm cho luồng đặt hàng, `OrderFacade` chỉ đóng vai trò điều phối tuần tự qua `InventoryService`, `PricingService` và `OrderService`, để mỗi lớp tự thực thi logic chuyên sâu và trả về kết quả rõ ràng cho bước tiếp theo.
+
+          **Thiết kế ranh giới trách nhiệm:**
+          - **Validation biên ở Facade:** Kiểm tra nhanh đầu vào rỗng/không hợp lệ trước khi gọi xuống phân hệ.
+          - **Kiểm tra kho (`InventoryService`):** Tự kiểm tra tồn và giữ chỗ hàng, trả về kết quả giữ chỗ (hoặc ném lỗi thiếu hàng).
+          - **Tính phí (`PricingService`):** Tính tổng tiền, thuế, phí vận chuyển dựa trên giỏ hàng; Facade không tự nhân tỷ lệ thuế.
+          - **Tạo đơn (`OrderService`):** Nhận dữ liệu đã kiểm kho và giá đã tính để tạo thực thể đơn hàng và lưu trữ.
+
+          **Ví dụ minh họa:**
+          ```java
+          public OrderSummary placeOrder(PlaceOrderCommand cmd) {
+              validate(cmd);
+              ReservationToken token = inventoryService.reserve(cmd.items());
+              PriceBreakdown price = pricingService.calculate(cmd.items(), cmd.couponCode());
+              return orderCreationService.createConfirmedOrder(cmd.customerId(), token, price);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Follow-up hay gặp:* "Nếu bước `createConfirmedOrder` thất bại sau khi `inventoryService.reserve` đã chạy thì sao?" -> Facade cần bắt lỗi bước sau và kích hoạt **bù trừ (compensating action)** như `inventoryService.release(token)` để không khóa tồn kho oan.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định những thao tác mức cao nào nên được Facade công khai thay vì đưa nguyên toàn bộ API của phân hệ ra bên ngoài?"
+        knowledge: "Thiết kế API theo use case và nguyên lý Interface Segregation / Information Hiding: chọn lọc các tác vụ đại diện cho nhu cầu phổ biến nhất của client, ẩn các hàm kỹ thuật chi tiết hoặc bước trung gian chỉ có ý nghĩa nội bộ, tránh biến Facade thành lớp pass-through phản chiếu 1-1 toàn bộ phân hệ."
+        answer: |
+          **Trả lời trực diện:**
+          Facade chỉ nên công khai các **thao tác mức cao gắn với use case phổ biến của client**, đồng thời ẩn hoàn toàn các hàm kỹ thuật trung gian hoặc cấu hình chi tiết nội bộ thay vì phản chiếu 1-1 toàn bộ API phân hệ.
+
+          **Tiêu chí chọn lọc thao tác công khai:**
+          - **Theo Use Case (Intent-based):** Gom 4–5 bước kỹ thuật rời rạc (`openSession`, `setHeaders`, `encodeBody`, `flush`) thành 1 thao tác nghiệp vụ có nghĩa (`sendInvoiceEmail`).
+          - **Information Hiding & ISP:** Không đẩy ra ngoài các getter/setter nội bộ hay tham số tuning hiếm dùng khiến 90% caller bị rối.
+          - **Tránh Pass-through 1-1:** Nếu Facade sao chép y nguyên 30 phương thức của lớp con ra ngoài, nó không giảm được nhận thức (cognitive load) cho người gọi.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đưa ra ngoài theo use case:
+          public PdfDocument exportMonthlyStatement(String accountId, YearMonth month) { ... }
+          // Ẩn bên trong phân hệ: fetchRawLedger(), resolveFontCache(), renderPageTree()
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi xuất hiện hai nhóm client với nhu cầu khác hẳn nhau (ví dụ client thường vs admin vận hành), ưu tiên tách thành các Facade nhỏ theo vai trò (Interface Segregation) thay vì dồn hết phương thức vào một Facade khổng lồ.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "So sánh mẫu thiết kế và Xác định phạm vi"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Facade với Adapter khi một bên đơn giản hóa cách dùng và một bên chuyển đổi giao diện như thế nào?"
+        knowledge: "So sánh mục đích (intent) và cấu trúc của Facade và Adapter: Adapter bọc một (hoặc ít) đối tượng hiện có để chuyển đổi giao diện không tương thích sang giao diện client kỳ vọng; Facade định nghĩa giao diện mới đơn giản hơn bao trùm cả một phân hệ nhiều lớp nhằm giảm độ phức tạp sử dụng."
+        answer: |
+          **Trả lời trực diện:**
+          **Adapter** biến đổi giao diện của một đối tượng sẵn có sang một giao diện khác mà client kỳ vọng để hai bên tương thích, trong khi **Facade** tạo ra một giao diện mới đơn giản hơn bao trùm cả một phân hệ nhiều lớp nhằm giảm độ phức tạp sử dụng.
+
+          **Bảng so sánh Facade và Adapter:**
+
+          | Tiêu chí | Facade | Adapter |
+          | :--- | :--- | :--- |
+          | **Mục đích (Intent)** | Đơn giản hóa việc sử dụng cả một phân hệ phức tạp | Chuyển đổi giao diện không tương thích để khớp hợp đồng sẵn có |
+          | **Phạm vi bọc** | Nhiều lớp / quy trình phối hợp của cả phân hệ | Thường bọc một lớp hoặc một thư viện/API cụ thể |
+          | **Giao diện đầu ra** | Định nghĩa một giao diện mới đơn giản, mức cao hơn | Tuân theo một interface có sẵn mà client đang mong đợi |
+          | **Tương tác client** | Client chủ động dùng vì tiện và tách phụ thuộc | Client bắt buộc dùng để gắn được vào hệ thống hiện hành |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Adapter: ép LegacyXmlLogger khớp interface JsonLogger có sẵn
+          class XmlToJsonLoggerAdapter implements JsonLogger { ... }
+          // Facade: gom Storage + Encoder + Indexer thành 1 hàm uploadDocument(file)
+          class DocumentUploadFacade { public String upload(byte[] data) { ... } }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong thực tế, một Facade có thể sử dụng nhiều **Adapter** ở bên dưới (ví dụ `PaymentFacade` gọi các `PaymentGatewayAdapter` chuẩn hóa từ nhiều nhà cung cấp) để giữ luồng điều phối sạch sẽ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn so sánh Facade với Mediator về hướng giao tiếp giữa client, lớp trung gian và các thành phần bên trong ra sao?"
+        knowledge: "Phân biệt hướng giao tiếp và tri thức (awareness): Facade tạo luồng giao tiếp một chiều từ client vào phân hệ mà các lớp phân hệ không cần biết đến Facade; Mediator điều phối giao tiếp hai chiều/đa chiều giữa các colleague ngang hàng nhằm loại bỏ tham chiếu trực tiếp lẫn nhau."
+        answer: |
+          **Trả lời trực diện:**
+          **Facade** thiết lập luồng giao tiếp **một chiều** từ client đi vào phân hệ (các lớp bên trong không biết đến Facade), còn **Mediator** điều phối giao tiếp **hai chiều/đa chiều** giữa các thành phần ngang hàng (colleagues) để chúng không tham chiếu trực tiếp lẫn nhau.
+
+          **Bảng so sánh Facade và Mediator:**
+
+          | Tiêu chí | Facade | Mediator |
+          | :--- | :--- | :--- |
+          | **Hướng giao tiếp** | Một chiều: Client -> Facade -> Phân hệ | Đa chiều: Colleague <-> Mediator <-> Colleague |
+          | **Nhận thức (Awareness)** | Lớp trong phân hệ không biết sự tồn tại của Facade | Các colleague giữ tham chiếu tới Mediator và báo sự kiện cho nó |
+          | **Mục tiêu chính** | Đơn giản hóa giao diện sử dụng cho client bên ngoài | Giảm phụ thuộc chéo dạng mạng nhện (`N-N`) giữa các component nội bộ |
+          | **Vị trí kiến trúc** | Nằm ở ranh giới ngoài của phân hệ | Nằm ở trung tâm điều phối giữa các thành phần cùng cấp |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Facade: Client gọi vào; StockService không hề biết CheckoutFacade tồn tại
+          checkoutFacade.completePurchase(cart);
+          // Mediator: Nút bấm báo lên DialogMediator để Mediator tự đồng bộ TextBox và Checkbox
+          submitBtn.onClick(() -> dialogMediator.notify(this, "SUBMIT"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi bạn thấy các lớp bên trong phân hệ bắt đầu gọi ngược lại (`callback`) lên Facade để phối hợp với nhau, Facade đang bị biến tướng thành một Mediator không rõ ràng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Trong những trường hợp nào Facade vẫn nên cho phép client sử dụng trực tiếp các API chuyên sâu của phân hệ?"
+        knowledge: "Nguyên tắc không khóa cứng (non-restrictive encapsulation) của Facade: Facade không phải tường lửa bắt buộc nếu client nâng cao cần tùy biến sâu, tối ưu hiệu năng đặc thù hoặc truy cập tính năng hiếm dùng không đáng đưa lên giao diện chính, miễn là việc gọi trực tiếp không phá vỡ bất biến an toàn của phân hệ."
+        answer: |
+          **Trả lời trực diện:**
+          Facade nên cho phép client gọi trực tiếp các API chuyên sâu của phân hệ khi client cần **tối ưu hiệu năng đặc thù, cấu hình nâng cao hiếm dùng, hoặc kiểm soát vòng đời chi tiết**, miễn là thao tác đó không phá vỡ bất biến an toàn của phân hệ.
+
+          **Các trường hợp thực tế hợp lệ:**
+          - **Client nâng cao (Power Users):** 90% caller dùng `reportFacade.exportPdf(data)` với cấu hình chuẩn, nhưng một báo cáo đặc thù cần tự cấu hình font nhúng hoặc streaming từng trang trực tiếp qua `PdfEngine`.
+          - **Tránh phình to Facade:** Nếu đưa mọi tùy chọn biên hiếm gặp vào Facade, giao diện chính sẽ trở nên cồng kềnh như chính phân hệ gốc.
+          - **Chi phí trung gian:** Một số luồng batch hiệu năng cao cần gọi thẳng API cấp thấp để tránh chi phí ánh xạ DTO hoặc giữ transaction theo lô lớn.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Cách dùng chuẩn qua Facade
+          httpFacade.getJson("/users/1", UserDto.class);
+          // Client nâng cao gọi trực tiếp engine cấu hình pool/socket riêng khi cần
+          lowLevelClient.executeWithCustomSocketTimeout(req, Duration.ofMillis(120));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khác với ranh giới bảo mật hay Bounded Context module, Facade trong GoF là **cổng tiện lợi chứ không mặc định khóa cửa**; chỉ khóa truy cập lớp nội bộ (package-private/internal) khi bạn muốn dùng Facade làm ranh giới kiến trúc cứng để ngăn vi phạm bất biến.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn phạm vi một Facade theo một nhóm use case, một phân hệ hay toàn bộ ứng dụng dựa trên những tiêu chí nào?"
+        knowledge: "Tiêu chí xác định phạm vi ranh giới (bounded scope) dựa trên mức độ gắn kết (cohesion), tần suất thay đổi chung, số lượng dependency mà một lớp Facade phải ôm và ranh giới triển khai/module; tránh tạo God Facade ôm toàn bộ ứng dụng bằng cách tách theo nhóm use case hoặc từng phân hệ độc lập."
+        answer: |
+          **Trả lời trực diện:**
+          Phạm vi lý tưởng của một Facade nên gắn với **một phân hệ độc lập hoặc một nhóm use case có độ gắn kết cao**, dựa trên mức độ thay đổi chung, số lượng dependency và ranh giới triển khai—tuyệt đối tránh tạo một "God Facade" cho toàn bộ ứng dụng.
+
+          **Các tiêu chí quyết định phạm vi:**
+          - **Độ gắn kết (High Cohesion):** Các phương thức trong cùng Facade phục vụ cùng một hành trình hoặc năng lực nghiệp vụ (ví dụ `BillingFacade` tách biệt với `WarehouseFacade`).
+          - **Tần suất thay đổi chung:** Những luồng hay thay đổi cùng một lý do nghiệp vụ đặt cùng nhau; khác nhịp thay đổi thì tách Facade.
+          - **Số lượng dependency hợp lý:** Nếu một Facade phải tiêm > 6–8 dependency không liên quan nhau, đó là tín hiệu phạm vi đã quá rộng.
+          - **Ranh giới module/triển khai:** Đặt Facade tại ranh giới module hoặc dịch vụ để đóng gói toàn bộ chi tiết bên trong module đó.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Nên tách theo năng lực gắn kết thay vì ApplicationFacade khổng lồ
+          class OrderCheckoutFacade { /* Inventory, Pricing, Payment */ }
+          class CustomerOnboardingFacade { /* KycService, AccountCreator, WelcomeMailer */ }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Một ứng dụng lớn thường có nhiều Facade vừa và nhỏ ở từng module/use case, chứ không chỉ có duy nhất một Facade đứng trước toàn bộ hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá trường hợp một Facade chỉ có một phương thức chuyển tiếp lời gọi và không giảm độ phức tạp cho client ra sao?"
+        knowledge: "Nhận diện lạm dụng mẫu (over-engineering / middle man smell): khi Facade chỉ là wrapper 1-1 không điều phối nhiều bước, không đơn giản hóa tham số hay giấu được phụ thuộc, nó chỉ tăng thêm tầng gián tiếp (indirection) và chi phí bảo trì mà không mang lại giá trị trừu tượng hóa."
+        answer: |
+          **Trả lời trực diện:**
+          Một Facade chỉ có một phương thức chuyển tiếp lời gọi 1-1 tới một dịch vụ duy nhất mà không che giấu thứ tự gọi, không đơn giản hóa tham số hay giảm phụ thuộc là dấu hiệu của **lạm dụng mẫu (Middle Man / over-engineering)**.
+
+          **Phân tích chi phí và giá trị:**
+          - **Không giảm độ phức tạp:** Client trước đây biết 1 lớp và 1 lời gọi, nay vẫn biết 1 lớp Facade và 1 lời gọi y hệt, không tiết kiệm được bước điều phối nào.
+          - **Tăng chi phí bảo trì:** Mọi thay đổi chữ ký tham số hoặc thêm phương thức trên lớp gốc đều phải sửa nhân đôi ở lớp Facade chuyển tiếp.
+          - **Khó debug:** Thêm một tầng nhảy (indirection) vô nghĩa trong stack trace khi đọc code.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Middle Man dư thừa: không nên giữ
+          class UserFacade {
+              private final UserService userService;
+              public UserDto findById(String id) { return userService.findById(id); }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Ngoại lệ duy nhất hợp lệ:* Chỉ giữ lớp bọc 1-1 đó nếu nó thực sự đóng vai trò **Anti-Corruption Layer / Port** để cô lập hoàn toàn kiểu dữ liệu hoặc thư viện bên thứ ba sắp thay thế (khi đó thực chất nó mang vai trò Adapter/Gateway nhiều hơn là Facade).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Thiết kế hợp đồng và Giao diện Facade"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế tên phương thức và tham số của Facade để thể hiện ý định nghiệp vụ thay vì thứ tự chi tiết các bước kỹ thuật như thế nào?"
+        knowledge: "Nguyên tắc đặt tên theo ngôn ngữ miền (Ubiquitous Language) và mức độ trừu tượng (level of abstraction): tên phương thức và tham số phản ánh kết quả/ý định nghiệp vụ (intent-revealing interface) thay vì ghép tên các hàm kỹ thuật nội bộ, giúp hợp đồng ổn định khi quy trình bên trong thay đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Tên phương thức và tham số của Facade phải phản ánh **ý định và kết quả nghiệp vụ (Ubiquitous Language)** mà client muốn đạt được, thay vì ghép tên các thao tác kỹ thuật nội bộ bên dưới.
+
+          **Nguyên tắc đặt tên theo mức trừu tượng:**
+          - **Hợp đồng theo kết quả (What, not How):** Dùng tên như `submitLoanApplication(applicantId, amount)` thay vì `validateCreditScoreThenSaveDraftAndNotify()`.
+          - **Che giấu thứ tự nội bộ:** Nếu sau này quy trình nội bộ thêm bước kiểm tra chống gian lận trước bước tính điểm tín dụng, tên phương thức Facade vẫn giữ nguyên ý nghĩa, không bị lỗi thời.
+          - **Tham số mang ngữ nghĩa miền:** Truyền `Money`, `LoanTerm` thay vì các cờ kỹ thuật như `boolean skipStep2, int retryMode`.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tránh rò rỉ quy trình kỹ thuật:
+          // void parseXmlValidateSchemaSaveDbAndSendKafka(String xml);
+          // Nên đặt theo ý định nghiệp vụ:
+          Receipt ingestPartnerInvoice(InvoicePayload payload);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu tên phương thức Facade bắt đầu xuất hiện từ `"And"` hoặc `"Then"` nối 3–4 động từ, đó là dấu hiệu bạn đang mô tả chi tiết thực thi thay vì một khái niệm use case thống nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định kiểu dữ liệu đầu vào và kết quả của Facade để không làm lộ các đối tượng hạ tầng nội bộ ra sao?"
+        knowledge: "Nguyên lý che giấu chi tiết cài đặt (information hiding) và Anti-Corruption Layer ở ranh giới: đầu vào/đầu ra của Facade chỉ dùng kiểu dữ liệu hợp đồng (value object, DTO, kiểu chuẩn) thay vì entity gắn chặt ORM, connection, hay model của thư viện bên thứ ba."
+        answer: |
+          **Trả lời trực diện:**
+          Đầu vào và đầu ra của Facade chỉ nên sử dụng **các kiểu dữ liệu hợp đồng (Value Object, DTO hoặc domain interface thuần)** để ngăn không cho entity gắn ORM, `Connection`, hay model của thư viện bên thứ ba rò rỉ ra ngoài ranh giới phân hệ.
+
+          **Cơ chế bảo vệ ranh giới (Information Hiding & Anti-Corruption):**
+          - **Không lộ kiểu hạ tầng:** Không trả về `ResultSet`, `HttpResponse`, `JpaEntity` đang gắn session Hibernate hay `StripeChargeObject` ra khỏi Facade.
+          - **Cô lập lỗi biên dịch:** Nếu thay thế SDK thanh toán hoặc đổi thư viện PDF bên trong phân hệ, kiểu trả về của Facade (`PaymentReceipt`) không thay đổi nên client không phải sửa `import`.
+          - **Chuyển đổi tại biên:** Facade (hoặc mapper nội bộ) ánh xạ dữ liệu thô từ phân hệ sang kiểu hợp đồng sạch trước khi trả về.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Sai: trả về entity DB hoặc SDK ngoài -> Result<StripeResponse>
+          // Đúng: trả về hợp đồng sạch của Facade
+          public PaymentSummary chargeOrder(ChargeCommand cmd) {
+              StripeResult raw = stripeClient.charge(cmd.orderId(), cmd.amount());
+              return new PaymentSummary(raw.id(), PaymentStatus.from(raw.state()));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trả về ORM entity có lazy-loading proxy ra ngoài Facade rất hay gây lỗi `LazyInitializationException` ở caller sau khi transaction/session của Facade đã đóng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng DTO hay đối tượng domain trong hợp đồng Facade dựa trên ranh giới sử dụng và chi phí ánh xạ như thế nào?"
+        knowledge: "Đánh đổi (trade-off) giữa DTO và Domain Model tại ranh giới: dùng DTO khi Facade phục vụ ranh giới tiến trình, lớp giao tiếp ngoài hoặc cần tách chu kỳ tiến hóa của schema; dùng đối tượng domain khi cùng chung một module/bounded context nhằm tránh boilerplate mapping thừa và giữ hành vi nghiệp vụ."
+        answer: |
+          **Trả lời trực diện:**
+          Dùng **DTO** khi Facade nằm ở ranh giới tiến trình, API ngoài hoặc giữa hai bounded context khác nhau; dùng **đối tượng Domain** khi Facade và caller nằm chung một bounded context/module để tránh mã ánh xạ dư thừa.
+
+          **Bảng so sánh quyết định DTO vs Domain Object:**
+
+          | Tiêu chí | Dùng DTO ở hợp đồng Facade | Dùng Domain Object ở hợp đồng Facade |
+          | :--- | :--- | :--- |
+          | **Vị trí ranh giới** | Biên REST/gRPC, qua mạng, khác bounded context | Cùng module / chung mô hình miền (in-process) |
+          | **Ổn định schema** | Tách rời vòng đời tiến hóa API ngoài và domain | Thay đổi cấu trúc domain tác động trực tiếp caller |
+          | **Chi phí mapping** | Tốn thêm code chuyển đổi DTO <-> Domain | Không tốn boilerplate mapping |
+          | **Hành vi & bất biến** | Thuần dữ liệu (anemic carrier), dễ tuần tự hóa | Giữ nguyên phương thức nghiệp vụ và Value Object |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Biên API ngoài (tách schema): OrderResponseDto placeOrder(PlaceOrderRequestDto req);
+          // Điều phối nội bộ cùng Bounded Context: OrderConfirmation placeOrder(OrderDraft draft);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Tạo thêm 3 lớp DTO giống hệt nhau giữa các lớp trong cùng một ứng dụng nhỏ chỉ làm tăng boilerplate vô ích; chỉ tách DTO khi thực sự có sự khác biệt về ranh giới triển khai, bảo mật (ẩn trường nhạy cảm) hoặc tốc độ tiến hóa schema.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giữ khả năng tương thích cho client khi tên lớp hoặc API nội bộ của phân hệ thay đổi bằng cách nào?"
+        knowledge: "Cơ chế ổn định hợp đồng (contract stability) và phân tách interface/implementation: giữ nguyên chữ ký phương thức công khai của Facade như điểm neo ổn định, chỉ cập nhật phần ánh xạ, chuyển đổi tham số và lời gọi thích ứng bên trong Facade khi các lớp nội bộ tái cấu trúc."
+        answer: |
+          **Trả lời trực diện:**
+          Facade đóng vai trò **điểm neo hợp đồng ổn định (contract stability boundary)**: khi tên lớp, chữ ký hoặc cách chia tách bên trong phân hệ thay đổi, ta giữ nguyên chữ ký public của Facade và chỉ cập nhật lớp thích ứng/ánh xạ bên trong thân Facade.
+
+          **Cách duy trì tương thích khi phân hệ tái cấu trúc:**
+          - **Cập nhật nội bộ (Internal Rewiring):** Khi `LegacyTaxService` được tách thành `VatCalculator` + `RegionalTaxRule`, Facade sửa lời gọi bên trong từ 1 service sang 2 service mới mà client vẫn gọi đúng chữ ký `billingFacade.computeInvoice(...)`.
+          - **Chuyển đổi tham số tại chỗ:** Nếu phân hệ đổi đơn vị (ví dụ từ VND sang đồng tiền nhỏ nhất `minorUnit`), Facade thực hiện quy đổi bên trong hoặc nâng cấp dần qua overload.
+          - **Phân tách interface và implementation:** Client tiêm interface `BillingFacade`, nên mọi tái cấu trúc lớp cài đặt không đòi hỏi biên dịch lại client.
+
+          **Ví dụ minh họa:**
+          ```java
+          public InvoiceTotal calculateTotal(String orderId) {
+              // Trước: return legacyBilling.calc(orderId);
+              // Sau khi tách phân hệ nội bộ: client không hề hay biết sự thay đổi
+              Subtotal sub = lineReader.readSubtotal(orderId);
+              Tax tax = taxEngineV2.compute(sub);
+              return new InvoiceTotal(sub.amount() + tax.amount());
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Chỉ bảo toàn tương thích được nếu hợp đồng Facade ngay từ đầu **không làm lộ** kiểu dữ liệu nội bộ của phân hệ ra tham số hay kiểu trả về.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế xử lý mặc định và tham số tùy chọn sao cho giao diện Facade vẫn đơn giản nhưng không che giấu hành vi quan trọng như thế nào?"
+        knowledge: "Nguyên tắc thiết kế API dễ dùng và minh bạch (sensible defaults & principle of least astonishment): cung cấp overload hoặc đối tượng request/options có giá trị mặc định an toàn cho kịch bản chuẩn, nhưng vẫn đặt tên/tài liệu rõ ràng với các tùy chọn có tác dụng phụ lớn (như timeout, chế độ ghi, chính sách hủy)."
+        answer: |
+          **Trả lời trực diện:**
+          Facade nên cung cấp **giá trị mặc định an toàn (sensible defaults)** qua overload hoặc đối tượng `Options` cho kịch bản phổ biến, nhưng phải giữ tường minh mọi tùy chọn gây **tác dụng phụ lớn** (như bỏ qua xác thực, chế độ ghi đè, timeout) theo nguyên tắc *Principle of Least Astonishment*.
+
+          **Nguyên tắc thiết kế mặc định minh bạch:**
+          - **Overload / Options Object:** Phương thức ngắn dùng cấu hình mặc định an toàn (ví dụ `timeout = 5s`, `dryRun = false`), phương thức mở rộng nhận `ExportOptions` cho caller cần tinh chỉnh.
+          - **Không ngầm ẩn hành vi nguy hiểm:** Không tự động `forceOverwrite = true` hay `skipValidation = true` làm giá trị mặc định; hành vi phá hủy hoặc bỏ kiểm tra phải được caller bật tường minh bằng tên phương thức rõ ràng (như `overwriteIfExists()`).
+          - **Tài liệu hóa giá trị mặc định:** Ghi rõ giá trị mặc định trong chữ ký/Javadoc và giữ nhất quán giữa các phiên bản.
+
+          **Ví dụ minh họa:**
+          ```java
+          public SyncResult syncInventory(String warehouseId) {
+              return syncInventory(warehouseId, SyncOptions.safeDefaults()); // dryRun=false, retry=true, timeout=5s
+          }
+          public SyncResult syncInventory(String warehouseId, SyncOptions options) { ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh thêm hàng loạt tham số `boolean` vào một phương thức (ví dụ `sync("WH1", true, false, true)`), vì người gọi rất dễ truyền nhầm thứ tự và không đọc ra ý nghĩa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Điều phối quy trình, Tài nguyên, Giao dịch và Bù trừ"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt việc Facade điều phối các lời gọi với việc Facade tự cài đặt toàn bộ quy tắc nghiệp vụ ra sao?"
+        knowledge: "Ranh giới giữa orchestration (sắp xếp thứ tự, truyền dữ liệu, xử lý luồng rẽ nhánh cấp quy trình) và domain logic (tính toán, kiểm tra bất biến, quyết định trạng thái thực thể); nhận biết dấu hiệu Facade phình to khi bắt đầu chứa thuật toán, công thức và quy tắc chuyên sâu của miền."
+        answer: |
+          **Trả lời trực diện:**
+          **Điều phối (orchestration)** là việc Facade sắp xếp thứ tự gọi, chuyển tiếp dữ liệu và điều khiển luồng ở mức quy trình, còn **quy tắc nghiệp vụ (domain logic)** là công thức tính toán, kiểm tra bất biến và quyết định trạng thái thực thể thuộc về các lớp miền bên trong.
+
+          **Bảng phân biệt Orchestration vs Domain Logic:**
+
+          | Khía cạnh | Orchestration (Thuộc về Facade) | Domain Logic (Thuộc về Phân hệ/Miền) |
+          | :--- | :--- | :--- |
+          | **Nội dung** | Gọi bước A -> bước B, chuyển kết quả, rẽ nhánh luồng cấp cao | Công thức giá/thuế, điều kiện hợp lệ, chuyển trạng thái Entity |
+          | **Kiểm thử** | Test tương tác/thứ tự gọi giữa các dịch vụ | Unit test thuần túy tính toán trên đối tượng miền |
+          | **Dấu hiệu sai chỗ** | Facade gọi các service đúng thứ tự và gọn gàng | Facade chứa vòng lặp tính chiết khấu, regex hoặc gán trạng thái trực tiếp |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đúng (Orchestration):
+          Money fee = feeCalculator.compute(order); // Công thức nằm trong FeeCalculator
+          // Sai (Domain Logic tràn vào Facade):
+          // long fee = order.isVip() ? Math.round(order.total() * 0.01) : ...
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu thấy thân hàm Facade xuất hiện nhiều phép tính toán số học, câu điều kiện kiểm tra sâu thuộc tính entity hay chỉnh sửa trực tiếp collection nội bộ của entity, đó là tín hiệu phải `Extract Method / Move Method` trả lại cho lớp miền.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn quyết định bước validation nào nên đặt tại ranh giới Facade và bước nào thuộc về những thành phần chuyên trách như thế nào?"
+        knowledge: "Phân tầng kiểm tra hợp lệ (validation layering): Facade chịu trách nhiệm kiểm tra tính đầy đủ, định dạng cấu trúc đầu vào và điều kiện tiền đề ở biên (fail-fast) trước khi gọi phân hệ; các thành phần nghiệp vụ/domain giữ phần kiểm tra bất biến trạng thái và quy tắc phụ thuộc dữ liệu nội tại."
+        answer: |
+          **Trả lời trực diện:**
+          Facade chỉ nên thực hiện **validation ở biên (input/structural fail-fast)** như kiểm tra null, định dạng cơ bản và điều kiện tiền đề của request, còn **bất biến trạng thái và quy tắc miền nội tại** phải nằm trong các thành phần chuyên trách bên trong phân hệ.
+
+          **Phân tầng trách nhiệm validation:**
+          - **Tại ranh giới Facade (Fail-Fast Boundary):** Kiểm tra tham số bắt buộc (`Objects.requireNonNull`), chuỗi rỗng, định dạng hợp lệ cơ bản hoặc giới hạn kích thước đầu vào để từ chối sớm trước khi mở transaction hay gọi phân hệ tốn kém.
+          - **Tại lớp Miền / Dịch vụ chuyên trách:** Kiểm tra quy tắc phụ thuộc trạng thái thực thể (ví dụ "đơn hàng đã hủy thì không thể hoàn tiền", "số dư tài khoản không đủ", "tổng dòng hóa đơn không vượt hạn mức").
+
+          **Ví dụ minh họa:**
+          ```java
+          public void cancelOrder(String orderId, String reason) {
+              if (orderId == null || orderId.isBlank()) throw new IllegalArgumentException("orderId required"); // Biên Facade
+              Order order = orderRepo.findByIdOrThrow(orderId);
+              order.cancel(reason); // Bất biến "không thể hủy đơn đã giao" nằm trong Order.cancel()!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Nếu Facade tự kiểm tra toàn bộ quy tắc trạng thái thay cho Entity, Entity trở thành *Anemic Domain Model*, và khi một luồng khác (như batch job) gọi trực tiếp vào dịch vụ bên dưới sẽ bỏ sót kiểm tra.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xử lý kết quả một bước chỉ được sử dụng nếu bước trước thành công để giảm số trạng thái trung gian không hợp lệ ra sao?"
+        knowledge: "Kiểm soát luồng tuần tự fail-fast và biểu diễn kết quả rõ ràng (guard clauses, Result/Optional hoặc ném ngoại lệ nghiệp vụ ngay khi thất bại) để ngắt chuỗi điều phối sớm, không truyền dữ liệu dở dang hoặc null sang bước kế tiếp gây trạng thái nửa vời."
+        answer: |
+          **Trả lời trực diện:**
+          Để ngăn dữ liệu dở dang của bước thất bại đi tiếp sang bước sau, Facade phải áp dụng **kiểm soát luồng fail-fast** bằng cách kiểm tra kết quả ngay sau mỗi bước (guard clauses, `Result` hoặc ném ngoại lệ nghiệp vụ) để ngắt chuỗi điều phối lập tức.
+
+          **Các cơ chế kiểm soát luồng an toàn:**
+          - **Early Return / Guard Clauses:** Kiểm tra kết quả trả về (`Result.isFailure()`, `Optional.isEmpty()`) ngay sau bước 1; nếu thất bại thì thoát ngay hoặc thực hiện dọn dẹp, không gọi bước 2.
+          - **Ngoại lệ có ý nghĩa (Fail-fast Exceptions):** Nếu bước 1 ném `InsufficientStockException`, JVM tự động ngắt luồng điều phối nên bước thanh toán và tạo vận đơn phía sau không bao giờ được thực thi.
+          - **Không truyền `null` qua bước kế tiếp:** Không trả về đối tượng nửa vời hoặc `null` từ bước trước để rồi bước sau tự đoán cách xử lý.
+
+          **Ví dụ minh họa:**
+          ```java
+          public CheckoutResult checkout(CheckoutRequest req) {
+              StockReservation res = inventory.reserve(req.items());
+              if (!res.isReserved()) {
+                  return CheckoutResult.failed("OUT_OF_STOCK", res.reason()); // Ngắt sớm, không gọi payment!
+              }
+              PaymentReceipt receipt = payment.charge(req.card(), res.totalAmount());
+              return CheckoutResult.success(receipt);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Kết hợp kiểm thử kịch bản thất bại ở bước giữa (`verifyNoInteractions(payment)` khi `inventory` thất bại) để chắc chắn chuỗi gọi không chạy lố sang bước có tác dụng phụ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân tích trường hợp phải khởi tạo tài nguyên, sử dụng nhiều dịch vụ rồi giải phóng tài nguyên trong một thao tác Facade như thế nào?"
+        knowledge: "Quản lý vòng đời tài nguyên (resource lifecycle management): xác định ranh giới sở hữu (ownership) tài nguyên dùng chung qua nhiều bước, đảm bảo cấp phát theo nhu cầu, truyền ngữ cảnh tài nguyên nhất quán giữa các dịch vụ và giải phóng chắc chắn ở mọi nhánh thành công hay ngoại lệ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một thao tác Facade phải cấp phát tài nguyên, truyền qua nhiều dịch vụ và giải phóng sau khi xong, Facade phải giữ **quyền sở hữu vòng đời tài nguyên (resource ownership)** tại ranh giới ngoài và đảm bảo giải phóng tất toán ở **mọi nhánh** (thành công lẫn ngoại lệ).
+
+          **Nguyên tắc quản lý vòng đời tài nguyên:**
+          - **Ai mở người đó đóng (Single Owner):** Nếu Facade tạo `Session`, `TempFile` hay `Connection` để nhiều bước con dùng chung, Facade chịu trách nhiệm đóng nó; các service con chỉ *mượn dùng* chứ không tự ý đóng sớm khi bước sau còn cần.
+          - **Cấp phát trễ, giải phóng chắc chắn:** Chỉ mở tài nguyên sau khi đã qua bước validation đầu vào, và luôn giải phóng trong khối `try-with-resources` hoặc `finally`.
+          - **Truyền ngữ cảnh nhất quán:** Đưa cùng một `ResourceContext` qua các bước để tránh mỗi service tự mở kết nối riêng gây cạn kiệt pool.
+
+          **Ví dụ minh họa:**
+          ```java
+          try (WorkspaceSession ws = workspacePool.acquire()) {
+              parser.parseInto(ws, inputFile);
+              validator.verify(ws);
+              return exporter.buildPackage(ws);
+          } // Đảm bảo ws.close() luôn chạy dù validator hoặc exporter ném lỗi
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu một service con bên trong lại lưu tham chiếu tài nguyên vào background thread bất đồng bộ chạy tiếp sau khi hàm Facade đã return, việc Facade đóng tài nguyên ngay lúc thoát hàm sẽ gây lỗi đọc trên tài nguyên đã đóng (*use-after-close*).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn dùng try-with-resources trong Java ở ranh giới Facade khi các bước cùng dùng một tài nguyên có thể đóng như thế nào?"
+        knowledge: "Cơ chế `AutoCloseable` và `try-with-resources` trong Java: khai báo tài nguyên trong khối `try (...)` tại ranh giới Facade để JVM tự động gọi `close()` theo thứ tự ngược khi thoát khối (kể cả khi ném ngoại lệ) và bảo toàn ngoại lệ chính qua suppressed exceptions."
+        answer: |
+          **Trả lời trực diện:**
+          Trong Java, Facade chỉ cần nhận hoặc khởi tạo tài nguyên cài đặt `AutoCloseable` bên trong phần khai báo của khối **`try (...)` (try-with-resources)**; JVM sẽ tự động gọi `close()` theo thứ tự ngược lại ở mọi nhánh thoát và bảo toàn nguyên nhân lỗi chính qua *suppressed exceptions*.
+
+          **Cơ chế hoạt động của `try-with-resources` tại Facade:**
+          - **Tự động đóng theo thứ tự ngược (LIFO):** Nếu khai báo `try (ResA a = ...; ResB b = ...)`, JVM đóng `b.close()` trước rồi mới đến `a.close()`, rất an toàn khi tài nguyên sau phụ thuộc tài nguyên trước.
+          - **Không nuốt ngoại lệ gốc:** Khác với `try-finally` thủ công (nếu `finally` ném lỗi sẽ che mất ngoại lệ xảy ra trong `try`), `try-with-resources` giữ lại ngoại lệ chính và gắn lỗi từ `close()` vào `getSuppressed()`.
+          - **Gọn sạch mã nguồn Facade:** Giảm bớt các khối `if (res != null) res.close()` lồng nhau.
+
+          **Ví dụ minh họa:**
+          ```java
+          public ImportReport importArchive(Path zipPath) throws IOException {
+              try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(zipPath));
+                   BatchSession session = batchStore.openSession()) {
+                  List<Record> rows = reader.readAll(zip);
+                  return processor.saveBatch(session, rows);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay hỏi:* Điều gì xảy ra nếu hàm `openSession()` không implement `AutoCloseable`? Ta có thể viết một lớp bọc nhỏ `AutoCloseable` hoặc adapter quản lý dọn dẹp để vẫn tận dụng cơ chế an toàn của `try-with-resources`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định trách nhiệm quản lý transaction của Facade khi một use case yêu cầu nhiều thao tác ghi vào cùng cơ sở dữ liệu ra sao?"
+        knowledge: "Khái niệm ranh giới giao dịch (transaction boundary / Unit of Work): đặt ranh giới transaction ở cấp use case/Facade khi cần tính nguyên tử (ACID) gộp nhiều thao tác repository trong cùng một nguồn dữ liệu, truyền transaction context xuống các thành phần và tránh mở giao dịch quá dài qua thao tác I/O chậm."
+        answer: |
+          **Trả lời trực diện:**
+          Khi một use case cần nhiều thao tác ghi xuống **cùng một cơ sở dữ liệu** phải thành công hoặc thất bại nguyên tử cùng nhau, Facade (Application Service) là nơi thích hợp để đặt **ranh giới transaction (Unit of Work)** và truyền cùng transaction context xuống các repository.
+
+          **Quy tắc quản lý transaction tại Facade:**
+          - **Đặt ranh giới ở cấp Use Case:** Các repository bên dưới chỉ tham gia vào transaction đang mở chứ không tự commit lẻ từng bảng (tránh ghi được `Order` nhưng lỗi lúc ghi `OrderLine`).
+          - **Ngắn gọn, không ôm I/O mạng chậm:** Tuyệt đối tránh giữ DB transaction mở trong lúc gọi HTTP API bên ngoài, gửi email hay xử lý file nặng vì sẽ giữ lock và cạn kiệt connection pool.
+          - **Đẩy ra ngoài nếu không cần ghi:** Với luồng chỉ đọc dữ liệu tổng hợp hoặc gọi API thuần túy, dùng `readOnly` hoặc không mở transaction ghi.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Transaction bao trọn 2 thao tác ghi cùng DB, sau khi đã hoàn tất validate đầu vào
+          txManager.runInTransaction(() -> {
+              orderRepo.insert(order);
+              outboxRepo.insertEvent(new OrderCreatedEvent(order.id()));
+          });
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn kinh điển:* "Nếu Facade có annotation `@Transactional` (trong Spring) nhưng gọi một phương thức `this.helper()` cùng lớp để mở transaction mới thì có hoạt động không?" -> Không, vì cơ chế proxy AOP bỏ qua lời gọi tự thân (*self-invocation*).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn giải thích giới hạn của rollback nếu Facade đồng thời gọi cơ sở dữ liệu và một API bên ngoài như thế nào?"
+        knowledge: "Giới hạn của giao dịch cục bộ (local ACID rollback) trong hệ thống phân tán: rollback cơ sở dữ liệu không tự hoàn tác tác dụng phụ đã gửi sang HTTP/RPC API bên ngoài (vốn thiếu hỗ trợ two-phase commit), dẫn đến nguy cơ mất đồng bộ dữ liệu nếu lỗi xảy ra sau khi gọi API."
+        answer: |
+          **Trả lời trực diện:**
+          Rollback của cơ sở dữ liệu chỉ khôi phục được trạng thái bên trong **cùng một DB cục bộ**, hoàn toàn **không thể tự hoàn tác** các tác dụng phụ đã gửi sang hệ thống HTTP/RPC bên ngoài vì các hệ thống phân tán thường không hỗ trợ Two-Phase Commit (2PC).
+
+          **Phân tích rủi ro mất đồng bộ:**
+          - **Kịch bản 1 (Gọi API trước, ghi DB sau):** Facade gọi `paymentApi.charge()` thành công (tiền khách đã bị trừ), sau đó ghi đơn vào DB bị lỗi/rollback -> khách mất tiền nhưng hệ thống không có đơn hàng.
+          - **Kịch bản 2 (Mở DB tx, gọi API giữa chừng):** API bên ngoài timeout hoặc trả kết quả không rõ ràng sau khi đã thực hiện bên đối tác; DB rollback nhưng đối tác đã ghi nhận giao dịch.
+          - **Nghẽn tài nguyên:** Giữ DB transaction mở trong lúc chờ API ngoài có thể gây cạn kiệt DB connection pool khi API đối tác chậm.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Nguy hiểm nếu kỳ vọng rollback DB sẽ tự hủy giao dịch HTTP đã gửi!
+          tx.begin();
+          orderRepo.save(order);
+          paymentHttpClient.charge(card); // Đã gửi tiền thật qua mạng!
+          inventoryRepo.decrement();      // Nếu dòng này ném lỗi -> DB rollback nhưng tiền vẫn bị trừ!
+          tx.commit();
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Giải pháp chuẩn trong kiến trúc hiện đại là tách giao dịch cục bộ bằng **Transactional Outbox** (ghi bản ghi chờ xử lý cùng DB transaction rồi relay gửi ra ngoài) hoặc điều phối bằng **Saga với hành động bù trừ**.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế chiến lược bù trừ cho quy trình được Facade điều phối khi một dịch vụ đã thành công nhưng bước sau thất bại ra sao?"
+        knowledge: "Mẫu Saga và hành động bù trừ (compensating actions): định nghĩa thao tác đảo ngược ngữ nghĩa (như hủy giữ chỗ, hoàn tiền) cho từng bước có tác dụng phụ đã commit, xử lý thứ tự bù trừ ngược chiều, đảm bảo tính idempotent khi bù trừ bị gọi lại và cân nhắc lưu trạng thái phục hồi khi cần."
+        answer: |
+          **Trả lời trực diện:**
+          Khi bước trước (đã commit hoặc gọi API ngoài thành công) không thể rollback tự động bằng DB, Facade phải triển khai **chiến lược bù trừ (Saga / Compensating Actions)** bằng cách gọi các thao tác đảo ngược ngữ nghĩa theo thứ tự ngược chiều cho từng bước đã hoàn tất trước đó.
+
+          **Thiết kế bù trừ an toàn:**
+          - **Danh sách hành động bù trừ theo thứ tự ngược (LIFO):** Hoàn thành bước 1 (giữ kho) -> bước 2 (trừ tiền) -> bước 3 (tạo vận đơn thất bại) => bù trừ bước 2 (hoàn tiền), rồi bù trừ bước 1 (nhả kho).
+          - **Tính lũy đẳng (Idempotency):** Mọi lệnh bù trừ phải kèm `idempotencyKey` để có thể retry an toàn nếu bản thân bước bù trừ bị lỗi mạng tạm thời.
+          - **Bền vững hóa trạng thái nếu quy trình dài:** Với luồng quan trọng (thanh toán, đặt vé), không chỉ giữ Saga trong RAM của Facade mà cần lưu trạng thái các bước vào DB/Saga log để phục hồi nếu tiến trình sập giữa lúc đang bù trừ.
+
+          **Ví dụ minh họa:**
+          ```java
+          String reservationId = inventory.reserve(req.items());
+          try {
+              String chargeId = payment.charge(req.card());
+              try {
+                  return shipping.createLabel(req.address(), reservationId);
+              } catch (Exception shipErr) {
+                  payment.refundIdempotent(chargeId); // Bù trừ bước 2
+                  throw shipErr;
+              }
+          } catch (Exception payOrShipErr) {
+              inventory.releaseIdempotent(reservationId); // Bù trừ bước 1
+              throw payOrShipErr;
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Hành động bù trừ là **đảo ngược về mặt nghiệp vụ** (như phát hành giao dịch hoàn tiền mới), không phải xóa dấu vết lịch sử như DB rollback.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Xử lý lỗi, Timeout, Retry và Cancellation"
+    questions:
+      - index: 0
+        question: "Bạn phân loại lỗi đầu vào, lỗi nghiệp vụ và lỗi hạ tầng để Facade trả về thông tin nhất quán cho client như thế nào?"
+        knowledge: "Chiến lược phân loại và ánh xạ lỗi tại ranh giới (error taxonomy & exception translation): tách biệt lỗi validation/đầu vào từ client, lỗi vi phạm quy tắc nghiệp vụ có thể dự đoán, và lỗi hạ tầng/hệ thống ngoài ý muốn thành hệ thống mã lỗi hoặc kiểu ngoại lệ đồng nhất cho hợp đồng Facade."
+        answer: |
+          **Trả lời trực diện:**
+          Facade cần xây dựng một **bảng phân loại và ánh xạ lỗi thống nhất (error taxonomy & exception translation)** ở ranh giới để chuyển đổi mọi lỗi thô từ các phân hệ con thành 3 nhóm rạch ròi cho client: **lỗi đầu vào**, **lỗi nghiệp vụ dự đoán được**, và **lỗi hạ tầng/hệ thống**.
+
+          **Bảng phân loại lỗi tại ranh giới Facade:**
+
+          | Nhóm lỗi | Bản chất | Cách Facade phản hồi |
+          | :--- | :--- | :--- |
+          | **Lỗi đầu vào (Validation)** | Thiếu trường, sai định dạng từ client | Chặn sớm (fail-fast), trả `400` / `InvalidRequestException` |
+          | **Lỗi nghiệp vụ (Domain/Business)** | Hết hàng, số dư không đủ, sai trạng thái | Trả mã lỗi nghiệp vụ rõ ràng (ví dụ `Result.fail("OUT_OF_STOCK")`) |
+          | **Lỗi hạ tầng (Infra/System)** | DB rớt, timeout mạng, lỗi I/O bất ngờ | Bọc thành lỗi hệ thống trừu tượng, log chi tiết nội bộ, không lộ stack kỹ thuật |
+
+          **Ví dụ minh họa:**
+          ```java
+          try {
+              return paymentService.charge(req);
+          } catch (InsufficientFundsException ex) {
+              return CheckoutResult.businessFailure("INSUFFICIENT_FUNDS", ex.getMessage());
+          } catch (SqlTransientException | TimeoutException ex) {
+              log.error("Infra failure during checkout orderId={}", req.orderId(), ex);
+              throw new CheckoutUnavailableException("Payment temporarily unavailable", ex);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh để lỗi SQL/SDK nội bộ (như `PSQLException`, `FeignException`) văng thẳng qua Facade ra tận client, vì làm rò rỉ chi tiết cài đặt và phá vỡ tính ổn định của hợp đồng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tránh để Facade bắt mọi ngoại lệ rồi trả về trạng thái thành công giả tạo bằng cơ chế xử lý nào?"
+        knowledge: "Chống anti-pattern nuốt ngoại lệ (exception swallowing) và fail-silent: không dùng `catch (Exception)` trả về giá trị mặc định/boolean giả thành công; chỉ bắt ngoại lệ có thể xử lý hoặc chuyển đổi đúng ngữ nghĩa, còn lại phải truyền lỗi hoặc trả về đối tượng kết quả thể hiện rõ thất bại."
+        answer: |
+          **Trả lời trực diện:**
+          Để tránh "nuốt ngoại lệ" (exception swallowing) và trả về thành công giả tạo, Facade tuyệt đối không dùng `catch (Exception e)` chung chung rồi trả về `true`, `null` hoặc giá trị mặc định; mọi thất bại phải được **truyền ra tường minh** qua ngoại lệ hoặc đối tượng kết quả `Result` phân biệt rõ `Success` / `Failure`.
+
+          **Cơ chế phòng chống fail-silent:**
+          - **Cấm `catch (Exception)` trả giá trị giả:** Không viết `catch (Exception e) { log.warn(...); return false; }` hay `return new OrderSummary()` rỗng, khiến caller tưởng thao tác đã chạy bình thường.
+          - **Dùng kiểu kết quả tường minh (`Result<T, E>` / `sealed interface`):** Nếu không dùng ngoại lệ cho lỗi nghiệp vụ, trả về `sealed interface` buộc caller xử lý đủ cả hai nhánh thành công và thất bại.
+          - **Phân biệt lỗi có thể bỏ qua có chủ ý:** Chỉ chấp nhận fallback khi nghiệp vụ định nghĩa rõ là *tùy chọn không thiết yếu* (ví dụ gửi điểm thưởng phụ bị lỗi nhưng đơn hàng chính vẫn thành công và có cảnh báo/retry nền rõ ràng).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Sai (nuốt lỗi thành công giả): catch (Exception e) { return OrderResult.okEmpty(); }
+          // Đúng: truyền lỗi hoặc trả Result thất bại tường minh
+          try {
+              return OrderResult.success(orderService.create(req));
+          } catch (PaymentDeclinedException ex) {
+              return OrderResult.failure("PAYMENT_DECLINED", ex.getMessage());
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Nếu Facade nuốt ngoại lệ trong một luồng thanh toán hoặc lưu dữ liệu, hệ thống sẽ rơi vào trạng thái **dữ liệu hỏng âm thầm (silent data corruption)** rất khó điều tra hậu quả sau này.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dựa trên hợp đồng và nhu cầu debug nào để quyết định đóng gói ngoại lệ của phân hệ hay bảo toàn nguyên nhân gốc?"
+        knowledge: "Cân bằng giữa trừu tượng hóa hợp đồng (exception wrapping) và khả năng chẩn đoán (diagnostics): đóng gói ngoại lệ nội bộ vào exception thuộc domain/Facade để không rò rỉ phụ thuộc kỹ thuật, đồng thời giữ nguyên `cause` (`Throwable` chaining) hoặc log chi tiết bên trong để phục vụ debug."
+        answer: |
+          **Trả lời trực diện:**
+          Facade nên **đóng gói ngoại lệ nội bộ** thành exception thuộc miền/hợp đồng của Facade để giữ sạch ranh giới phụ thuộc cho client, đồng thời **bảo toàn nguyên nhân gốc (`Throwable cause`)** hoặc ghi log đầy đủ bên trong để không mất dấu vết khi debug.
+
+          **Cân bằng giữa che giấu cài đặt và khả năng chẩn đoán:**
+          - **Exception Wrapping (Đóng gói theo hợp đồng):** Bọc `JdbcException` hay `StripeSdkException` vào `BillingFacadeException` giúp client chỉ cần bắt loại ngoại lệ ổn định của Facade mà không phải import thư viện hạ tầng.
+          - **Bảo toàn chuỗi nguyên nhân (`Throwable chaining`):** Luôn truyền `ex` gốc vào tham số `cause` của ngoại lệ mới (`new BillingFacadeException("Charge failed", ex)`) và gắn `correlationId` vào log nội bộ.
+          - **Lọc thông điệp ra biên ngoài:** Ở ranh giới giao tiếp người dùng cuối (REST API), chỉ trả mã lỗi và thông điệp an toàn, còn stack trace chi tiết từ `cause` chỉ dùng cho log/APM nội bộ.
+
+          **Ví dụ minh họa:**
+          ```java
+          try {
+              gatewayClient.authorize(cardToken, amount);
+          } catch (VendorHttpTimeoutException rawEx) {
+              // Hợp đồng sạch cho caller, vẫn giữ nguyên rawEx trong cause để trace
+              throw new PaymentProcessingException("Gateway timeout for order " + orderId, rawEx);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Sai lầm hay gặp:* Chỉ truyền `ex.getMessage()` mà bỏ quên `ex` khi tạo ngoại lệ bọc (`new MyException(ex.getMessage())`), làm mất hoàn toàn stack trace gốc bên trong phân hệ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý timeout của một thành phần trong phân hệ để Facade không giữ tài nguyên của các bước còn lại vô hạn như thế nào?"
+        knowledge: "Quản lý timeout và ngân sách thời gian (time budget) ở ranh giới điều phối: áp dụng timeout hữu hạn cho từng lời gọi phụ thuộc, giải phóng kết nối/tài nguyên đã giữ ở các bước trước khi quá hạn, và chuyển đổi timeout thành phản hồi thất bại hoặc kích hoạt hủy/bù trừ kịp thời."
+        answer: |
+          **Trả lời trực diện:**
+          Facade cần áp đặt **timeout hữu hạn (time budget)** cho từng lời gọi phụ thuộc, và ngay khi một bước vượt quá thời hạn phải **giải phóng lập tức tài nguyên/khóa đã giữ ở các bước trước** (hoặc kích hoạt bù trừ) thay vì treo giữ tài nguyên vô hạn.
+
+          **Cơ chế kiểm soát timeout tại Facade:**
+          - **Phân bổ Time Budget:** Nếu tổng SLA của Facade là `3000ms`, không để bước 1 chiếm trọn `3000ms`; đặt timeout riêng cho từng chặng dựa trên phần thời gian còn lại.
+          - **Giải phóng tài nguyên ngay khi quá hạn:** Đóng session/connection qua `try-with-resources`, hủy tác vụ con đang treo (`future.cancel(true)`) và trả lại slot/hàng đã tạm giữ ở bước trước.
+          - **Chuyển đổi thành lỗi rõ ràng:** Ném `GatewayTimeoutException` hoặc trả trạng thái thất bại để caller xử lý (không treo thread worker dẫn tới cạn kiệt thread pool toàn ứng dụng).
+
+          **Ví dụ minh họa:**
+          ```java
+          String lockToken = stockLocker.lock(itemId);
+          try {
+              return paymentFuture.get(1500, TimeUnit.MILLISECONDS);
+          } catch (TimeoutException ex) {
+              paymentFuture.cancel(true);
+              throw new CheckoutTimeoutException("Payment timed out", ex);
+          } finally {
+              stockLocker.unlockIfStillHeld(lockToken); // Không giữ khóa tồn kho khi timeout
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi `future.get(timeout)` ném `TimeoutException`, tác vụ nền bên trong **vẫn tiếp tục chạy** nếu bạn không chủ động gọi `cancel(true)` hoặc truyền cơ chế ngắt/deadline xuống tầng HTTP/DB client.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xác định chính sách retry ở Facade hay ở client chuyên trách khi một bước có tác dụng phụ không thể lặp an toàn ra sao?"
+        knowledge: "Điều kiện an toàn của retry (idempotency và bản chất lỗi tạm thời): chỉ retry với lỗi transient và thao tác có tính idempotent (hoặc kèm idempotency key); đặt retry ở client/adapter tầng giao tiếp cho thao tác đơn lẻ, còn Facade tránh retry mù quáng toàn quy trình khi bước trước đã gây tác dụng phụ."
+        answer: |
+          **Trả lời trực diện:**
+          Chính sách **retry** chỉ an toàn cho **thao tác đơn lẻ mang tính lũy đẳng (idempotent)** gặp lỗi tạm thời (transient error) nên thường đặt ở **client/adapter tầng giao tiếp**, còn Facade **không nên tự retry mù quáng cả quy trình** khi các bước trước đó đã gây ra tác dụng phụ không thể lặp lại.
+
+          **So sánh vị trí đặt Retry:**
+
+          | Khía cạnh | Retry ở Adapter / Client chuyên trách | Retry toàn quy trình ở Facade |
+          | :--- | :--- | :--- |
+          | **Phạm vi lặp** | Đúng 1 lời gọi đơn lẻ (ví dụ GET hoặc POST có `idempotencyKey`) | Toàn bộ chuỗi Bước 1 -> Bước 2 -> Bước 3 |
+          | **Rủi ro tác dụng phụ** | Thấp nếu thao tác idempotent | Rất cao (trừ tiền 2 lần, tạo 2 đơn hàng nếu bước 1 không idempotent) |
+          | **Ngữ cảnh lỗi** | Biết rõ mã lỗi mạng/HTTP nào là transient (`503`, timeout) | Thường chỉ thấy lỗi nghiệp vụ tổng hợp ở mức cao |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đúng: Adapter gọi thanh toán tự retry với cùng idempotencyKey khi gặp 503
+          paymentClient.chargeWithRetry(orderId, amount, idempotencyKey);
+          // Sai: Facade bọc vòng for retry 3 lần cả hàm placeOrder() -> dễ trừ kho & gửi 3 email!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Tránh **retry amplification (bão retry)**: nếu cả Gateway, Facade và Adapter cấp thấp đều cấu hình retry 3 lần, 1 lỗi nhỏ ở DB sẽ nhân lên thành `3 x 3 x 3 = 27` lần gọi gây sập hệ thống.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế việc truyền cancellation hoặc deadline từ client tới các thành phần được Facade gọi như thế nào?"
+        knowledge: "Cơ chế lan truyền ngữ cảnh hủy và hạn chót (cancellation & deadline propagation): tiếp nhận tín hiệu hủy (như `Future.cancel`, `Thread.interrupt`, hoặc context deadline), tính phần thời gian còn lại (remaining time budget) trước mỗi bước và truyền xuống các dependency để dừng xử lý sớm, tránh lãng phí tài nguyên."
+        answer: |
+          **Trả lời trực diện:**
+          Facade cần tiếp nhận **tín hiệu hủy (`Thread.interrupt`, `Future.cancel` hoặc cancellation token)** và **hạn chót (`deadline`)** từ client, tính toán phần thời gian còn lại trước mỗi bước và truyền xuống tất cả các dependency để dừng xử lý sớm ngay khi client đã hủy hoặc quá hạn.
+
+          **Cơ chế lan truyền Cancellation & Deadline:**
+          - **Tính Remaining Time Budget:** Khi client truyền `deadline = Instant.now().plusMillis(2000)`, trước mỗi chặng Facade kiểm tra `Duration remaining = Duration.between(Instant.now(), deadline)`. Nếu `remaining <= 0`, dừng ngay không gọi bước kế tiếp.
+          - **Truyền xuống tầng I/O:** Chuyển `remaining` thành socket/query timeout cho HTTP client hoặc JDBC statement (`setQueryTimeout`) của bước hiện tại.
+          - **Tôn trọng ngắt (Interruption):** Kiểm tra `Thread.currentThread().isInterrupted()` giữa các bước và không nuốt `InterruptedException` (luôn khôi phục cờ ngắt `Thread.currentThread().interrupt()` rồi thoát).
+
+          **Ví dụ minh họa:**
+          ```java
+          public Report buildReport(ReportReq req, Instant deadline) {
+              Duration budget1 = remainingOrThrow(deadline);
+              DataSet data = warehouseClient.fetch(req, budget1);
+              Duration budget2 = remainingOrThrow(deadline); // Nếu bước 1 tốn hết giờ -> dừng trước bước 2!
+              return pdfEngine.render(data, budget2);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Việc kiểm tra deadline giữa các bước giúp tránh tình huống lãng phí CPU/DB chạy tiếp bước 3 nặng nề trong khi client ở ngoài đã đóng kết nối vì timeout.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đồng thời, Trạng thái và Chống phình to Facade"
+    questions:
+      - index: 0
+        question: "Bạn quyết định nên điều phối tuần tự hay song song các bước độc lập nhằm giảm latency mà vẫn giữ kết quả chính xác ra sao?"
+        knowledge: "Phân tích đồ thị phụ thuộc dữ liệu và tác dụng phụ (data dependency & concurrency): chạy song song (ví dụ qua `CompletableFuture`/executor) các nhánh đọc/tính toán thực sự độc lập để giảm độ trễ tổng, nhưng giữ tuần tự với bước phụ thuộc đầu ra của bước trước hoặc tranh chấp tài nguyên/giao dịch dùng chung."
+        answer: |
+          **Trả lời trực diện:**
+          Facade quyết định chạy **tuần tự hay song song** dựa trên **đồ thị phụ thuộc dữ liệu và tác dụng phụ**: các bước độc lập (chỉ đọc/tính toán không chia sẻ tài nguyên có lock) nên chạy song song để giảm tổng độ trễ, còn các bước dùng đầu ra của bước trước hoặc cùng ghi một transaction phải chạy tuần tự.
+
+          **Quy tắc phân tích điều phối:**
+          - **Chạy song song (`CompletableFuture` / Structured Concurrency):** Lấy thông tin hồ sơ khách hàng, kiểm tra điểm thưởng và tải danh mục khuyến mãi từ 3 nguồn độc lập -> tổng độ trễ giảm từ `T1 + T2 + T3` xuống `max(T1, T2, T3)`.
+          - **Giữ tuần tự:** Bước tính tổng tiền cần kết quả từ bước lấy giỏ hàng; hoặc hai thao tác cùng dùng chung một `Connection`/DB transaction không an toàn cho đa luồng đồng thời.
+          - **Xử lý lỗi khi chạy song song:** Dùng `CompletableFuture.allOf(...)` kèm timeout và hủy các nhánh còn lại nếu một nhánh thiết yếu thất bại.
+
+          **Ví dụ minh họa:**
+          ```java
+          CompletableFuture<Profile> profileFut = CompletableFuture.supplyAsync(() -> profileSvc.get(userId), ioPool);
+          CompletableFuture<Wallet> walletFut = CompletableFuture.supplyAsync(() -> walletSvc.get(userId), ioPool);
+          CompletableFuture.allOf(profileFut, walletFut).join(); // Giảm latency còn max(T1, T2)
+          return dashboardAssembler.build(profileFut.join(), walletFut.join());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Đẩy các lời gọi dùng chung một Hibernate `Session` hoặc JDBC `Connection` sang nhiều thread song song sẽ gây lỗi race condition nghiêm trọng vì DB connection không thread-safe.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định ranh giới đồng bộ hóa khi nhiều luồng đồng thời gọi một Facade có các dependency dùng chung như thế nào?"
+        knowledge: "An toàn đa luồng (thread safety) của singleton/shared Facade: Facade không nên dùng `synchronized` thô phủ toàn phương thức gây nghẽn cổ chai; đảm bảo các dependency dùng chung tự thread-safe hoặc cô lập trạng thái cục bộ theo từng lời gọi (request-scoped/local variables)."
+        answer: |
+          **Trả lời trực diện:**
+          Không nên đặt `synchronized` thô phủ lên toàn bộ phương thức của một Facade dùng chung (singleton) vì sẽ biến hệ thống thành cổ chai tuần tự; thay vào đó, hãy giữ Facade **phi trạng thái (stateless)**, cô lập dữ liệu từng yêu cầu bằng biến cục bộ và đảm bảo các dependency được tiêm đều **thread-safe**.
+
+          **Nguyên tắc đồng bộ hóa an toàn ở Facade:**
+          - **Tránh `synchronized` cấp phương thức Facade:** Hai request của khách hàng A và khách hàng B không liên quan nhau cần được xử lý đồng thời qua Facade mà không phải xếp hàng chờ nhau.
+          - **Kiểm tra tính thread-safe của dependency:** Các service được tiêm vào Facade (HTTP client, cache, repository) phải tự an toàn luồng; nếu có một dependency cũ *không* thread-safe (như một parser stateful), hãy tạo instance mới theo từng lời gọi hoặc lấy từ pool thay vì chia sẻ qua field.
+          - **Đồng bộ hóa hẹp nếu thực sự cần:** Nếu có bước cập nhật bộ đếm/cache nội bộ rất nhỏ, chỉ khóa cục bộ đúng tài nguyên đó (ví dụ `ConcurrentHashMap`).
+
+          **Ví dụ minh họa:**
+          ```java
+          // Đúng: Facade stateless, dependency an toàn luồng -> nhiều thread gọi song song không cần synchronized
+          public OrderReceipt process(OrderRequest req) {
+              LocalDateTime now = LocalDateTime.now(); // Biến cục bộ trên stack của riêng thread hiện tại
+              return orderService.execute(req, now);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lỗi kinh điển trong Java là tiêm một đối tượng không thread-safe (như `SimpleDateFormat` thời cũ hoặc builder khả biến) làm field của singleton Facade rồi chạy đa luồng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế Facade không giữ trạng thái theo phiên nếu mục đích là tái sử dụng an toàn giữa nhiều yêu cầu như thế nào?"
+        knowledge: "Thiết kế đối tượng phi trạng thái (stateless service design): không lưu dữ liệu phiên, kết quả trung gian hay biến thành viên thay đổi được theo từng request trên thực thể Facade; mọi dữ liệu theo yêu cầu được truyền qua tham số và biến cục bộ trên stack."
+        answer: |
+          **Trả lời trực diện:**
+          Để một thực thể Facade có thể tái sử dụng an toàn qua nhiều yêu cầu đồng thời, mọi trường dữ liệu trên lớp Facade chỉ được chứa **các dependency bất biến (`private final`)**, tuyệt đối **không lưu dữ liệu phiên hay trạng thái trung gian** ở biến thành viên mà truyền toàn bộ qua tham số và biến cục bộ.
+
+          **Quy tắc thiết kế Stateless Facade:**
+          - **Chỉ giữ dependency bất biến:** Khai báo `private final InventoryService inventory;` được gán một lần qua constructor.
+          - **Không lưu biến tạm giữa các bước:** Không tạo field `private Order currentOrder;` hay `private List<Error> errors;` để bước 1 ghi vào rồi bước 2 đọc lại—hãy trả `Order` từ bước 1 làm giá trị trả về và truyền thẳng vào tham số bước 2.
+          - **Dùng biến cục bộ trên stack:** Mọi biến cục bộ trong thân phương thức đều thuộc stack riêng của từng thread, hoàn toàn cô lập giữa các request.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Sai (stateful): lưu this.lastUserId làm rò rỉ giữa các request!
+          // Đúng (stateless): dữ liệu đi qua tham số & biến cục bộ
+          public InvoiceSummary generateInvoice(String orderId, String requesterId) {
+              OrderData data = orderReader.load(orderId);
+              return invoiceBuilder.build(data, requesterId);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong Spring hoặc DI container mặc định (`Singleton` bean scope), bất kỳ field mutable nào trên Facade đều sẽ dẫn đến lỗi trộn dữ liệu chéo giữa hai người dùng khác nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện một Facade đang tích lũy quá nhiều biến trạng thái, nhánh điều kiện và tham số cấu hình bằng dấu hiệu gì?"
+        knowledge: "Các dấu hiệu thoái hóa thành God Object / Blob: số lượng constructor dependencies và phương thức tăng không kiểm soát, danh sách tham số cấu hình phình to, nhiều cờ boolean phân nhánh hành vi và mật độ `if/else` điều chỉnh logic nghiệp vụ ngay trong thân Facade."
+        answer: |
+          **Trả lời trực diện:**
+          Các dấu hiệu rõ nhất cho thấy Facade đang thoái hóa thành **God Object / Blob** là số lượng dependency tiêm vào constructor tăng liên tục (> 6–8 lớp không liên quan), danh sách phương thức và tham số cấu hình phình to, kèm mật độ cờ `boolean` và nhánh `if/else` nghiệp vụ xuất hiện dày đặc ngay trong thân Facade.
+
+          **Các chỉ số và dấu hiệu cảnh báo sớm:**
+          - **Constructor quá tải:** Facade phải nhận 10–15 service thuộc nhiều phân hệ khác hẳn nhau (kho, thanh toán, marketing, nhân sự).
+          - **Lạm dụng cờ điều khiển (Flag Arguments):** Các phương thức nhận `boolean sendEmail, boolean applyVip, boolean dryRun` rồi tự rẽ nhánh phức tạp bên trong.
+          - **Tích tụ biến trạng thái & cấu hình:** Nhiều trường cấu hình và `if/else` xử lý quy tắc nghiệp vụ thay vì ủy quyền cho các lớp miền.
+          - **Tỷ lệ sửa đổi cao (High Code Churn):** Mọi tính năng mới ở bất kỳ phòng ban nào đều phải vào sửa cùng một tệp Facade.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dấu hiệu God Facade: quá nhiều dependency & logic rẽ nhánh trong thân
+          class AppGodFacade {
+              AppGodFacade(AuthSvc a, PaySvc p, MailSvc m, ReportSvc r, HrSvc h, TaxSvc t, SmsSvc s) { ... }
+              void handle(Req r, boolean isVip, boolean skipTax, boolean sendSms) { /* 200 dòng if-else */ }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - God Facade thường hình thành từ sự tiện tay: mỗi lần cần thêm tính năng mới, dev lại tiêm thêm 1 service vào Facade sẵn có thay vì đánh giá lại ranh giới bounded context.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chia Facade quá lớn thành các giao diện chuyên biệt mà không làm client phải nắm lại chi tiết từng bước bên trong ra sao?"
+        knowledge: "Tái cấu trúc theo Bounded Context / Use Case Cohesion và Interface Segregation: tách một Facade cồng kềnh thành nhiều Facade nhỏ gắn với từng nhóm năng lực nghiệp vụ mạch lạc (ví dụ theo aggregate hoặc workflow riêng), mỗi Facade vẫn bao gói trọn vẹn quy trình nội bộ cho nhóm client tương ứng."
+        answer: |
+          **Trả lời trực diện:**
+          Để chia nhỏ một Facade quá lớn mà không đẩy chi tiết nội bộ ngược ra client, ta tách theo **tính gắn kết use case / Bounded Context (và Interface Segregation)**: chia thành các Facade chuyên biệt nhỏ gọn, mỗi Facade vẫn bao gói trọn vẹn chuỗi bước nội bộ cho nhóm hành trình tương ứng.
+
+          **Quy trình tách Facade an toàn:**
+          - **Nhóm các phương thức theo lý do thay đổi chung:** Ví dụ tách `ECommerceFacade` 40 phương thức thành `CatalogBrowsingFacade`, `CheckoutFacade` và `OrderTrackingFacade`.
+          - **Giữ nguyên tính bao gói từng phần:** `CheckoutFacade` vẫn tự điều phối `Inventory + Pricing + Payment` bên trong để client checkout không phải biết 3 lớp con đó.
+          - **Chuyển tiếp từng bước (Strangler Fig):** Nếu còn client cũ đang dùng `ECommerceFacade` cũ, giữ tạm facade cũ ủy quyền xuống các facade mới đã tách, gắn `@Deprecated` và chuyển dần từng caller.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tách theo hành trình gắn kết: client chỉ tiêm đúng Facade mình cần
+          class CheckoutFacade { OrderReceipt checkout(CheckoutCmd cmd) { ... } }
+          class OrderHistoryFacade { List<OrderSummary> listByCustomer(String custId) { ... } }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Việc tách Facade theo nhóm năng lực vừa thu gọn số dependency trên mỗi lớp, vừa giảm phạm vi ảnh hưởng khi test hồi quy (sửa luồng xem lịch sử đơn không động chạm tới luồng thanh toán).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt Facade theo hành trình nghiệp vụ với một lớp tiện ích chứa các phương thức không liên quan như thế nào?"
+        knowledge: "Sự khác biệt giữa tính gắn kết nghiệp vụ (high cohesion) của Facade và lớp Utility/Helper tạp nham: Facade gắn kết xoay quanh một phân hệ hoặc hành trình nghiệp vụ cụ thể và điều phối cộng tác giữa các dịch vụ có trạng thái/dependency; lớp tiện ích thường gồm các hàm tĩnh thuần túy, rời rạc và không đại diện cho ranh giới phân hệ."
+        answer: |
+          **Trả lời trực diện:**
+          **Facade** đại diện cho ranh giới một phân hệ hoặc hành trình nghiệp vụ gắn kết thông qua việc **điều phối các dịch vụ có dependency/trạng thái**, còn **lớp tiện ích (Utility/Helper)** chỉ là tập hợp các **hàm tĩnh thuần túy (stateless static methods)** rời rạc không gắn với một quy trình hay phân hệ cụ thể nào.
+
+          **Bảng phân biệt Facade và Lớp Tiện ích (Utility):**
+
+          | Tiêu chí | Facade (Hành trình / Phân hệ) | Lớp Tiện ích (Utility / Helper) |
+          | :--- | :--- | :--- |
+          | **Tính gắn kết** | Xoay quanh một phân hệ hoặc use case nghiệp vụ rõ ràng | Các hàm trợ giúp rời rạc (format ngày, xử lý chuỗi, toán học) |
+          | **Phụ thuộc (Dependencies)** | Điều phối nhiều dịch vụ, repository, cổng I/O qua DI | Không có dependency bên ngoài; thường là hàm `static` thuần túy |
+          | **Thay thế / Mock khi test** | Dễ tạo interface và mock/fake trong unit test của client | Khó mock vì thường gọi `static` trực tiếp |
+          | **Mục đích kiến trúc** | Che giấu sự phức tạp của một phân hệ nhiều lớp | Tránh lặp lại một phép biến đổi dữ liệu nhỏ gọn |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Facade: điều phối có dependency qua DI
+          class PaymentFacade { private final FraudChecker fraud; private final Gateway gw; ... }
+          // Utility: hàm thuần túy không phụ thuộc phân hệ
+          final class CurrencyUtils { static String formatVnd(long amount) { ... } }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy hay gặp:* Tạo lớp tên `OrderHelper` hoặc `CommonUtils` rồi nhét vào đó các lời gọi DB/API với hàm `static` -> vừa mất khả năng Dependency Injection, vừa khó viết unit test.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Phụ thuộc, Tiến hóa hợp đồng và Caching"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế dependency injection để Facade nhận các dịch vụ cần thiết mà không tự tạo và khóa chặt implementation cụ thể như thế nào?"
+        knowledge: "Nguyên lý Dependency Inversion và Constructor Injection: Facade khai báo phụ thuộc qua interface/abstraction thay vì khởi tạo trực tiếp (`new`) các lớp cụ thể của phân hệ, cho phép hoán đổi implementation, cấu hình vòng đời và kiểm thử độc lập dễ dàng."
+        answer: |
+          **Trả lời trực diện:**
+          Facade nên áp dụng **Dependency Inversion Principle và Constructor Injection**: khai báo toàn bộ thành phần phân hệ dưới dạng **interface/abstraction** và nhận chúng qua constructor thay vì tự gọi `new` lớp cài đặt cụ thể bên trong Facade.
+
+          **Lợi ích và cách triển khai:**
+          - **Không khóa chặt implementation:** Facade chỉ biết `PaymentGateway` và `InventoryPort`, còn việc dùng `StripeGateway` hay `VnPayGateway` được quyết định ở tầng Composition Root / DI Container.
+          - **Dễ kiểm thử độc lập:** Trong unit test, ta truyền stub/fake implementation trực tiếp qua constructor mà không cần kết nối DB hay HTTP thật.
+          - **Vẫn hỗ trợ convenience constructor nếu là thư viện:** Nếu làm SDK không dùng DI framework, có thể giữ constructor chính nhận interface cho test/DI và thêm một static factory mặc định lắp ráp sẵn cấu hình chuẩn.
+
+          **Ví dụ minh họa:**
+          ```java
+          class CheckoutFacade {
+              private final InventoryPort inventory;
+              private final PaymentPort payment;
+
+              CheckoutFacade(InventoryPort inventory, PaymentPort payment) {
+                  this.inventory = Objects.requireNonNull(inventory);
+                  this.payment = Objects.requireNonNull(payment);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Một số ví dụ Facade sơ khai viết `this.subA = new SubSystemA()` thẳng trong constructor—điều đó làm Facade không thể mock khi unit test và vi phạm nguyên lý Đảo ngược phụ thuộc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ngăn vòng phụ thuộc giữa hai Facade gọi qua lại khi nhiều quy trình nghiệp vụ có phần dùng chung như thế nào?"
+        knowledge: "Nguyên tắc đồ thị phụ thuộc không chu trình (acyclic dependencies) giữa các tầng: tránh để hai Facade ở cùng tầng điều phối phụ thuộc vòng lẫn nhau bằng cách phân cấp rõ ràng, tách phần điều phối dùng chung xuống tầng thấp hơn hoặc giao tiếp qua sự kiện."
+        answer: |
+          **Trả lời trực diện:**
+          Để ngăn **vòng phụ thuộc (circular dependency)** giữa hai Facade cùng tầng (A gọi B rồi B lại gọi A), phải giữ đồ thị phụ thuộc **không có chu trình (DAG)** bằng cách **rút phần điều phối dùng chung xuống một service tầng dưới**, phân cấp thứ bậc rõ ràng hoặc chuyển sang giao tiếp bất đồng bộ qua sự kiện.
+
+          **Các chiến lược phá vòng phụ thuộc:**
+          - **Trích xuất xuống tầng thấp hơn (Extract Shared Service):** Nếu `OrderFacade` và `InvoiceFacade` cùng cần kiểm tra hạn mức khách hàng rồi gọi qua lại lẫn nhau, rút logic đó xuống `CustomerCreditService` để cả hai Facade cùng phụ thuộc một chiều xuống dưới.
+          - **Giao tiếp qua Domain Event:** Thay vì `OrderFacade` gọi `BillingFacade` rồi `BillingFacade` gọi ngược lại `OrderFacade.markPaid()`, `BillingFacade` chỉ hoàn tất thanh toán và phát sự kiện `PaymentCaptured` cho listener cập nhật đơn hàng.
+          - **Kiểm tra tự động trong CI:** Dùng ArchUnit (`slices().matching("..facade.(*)..").should().beFreeOfCycles()`) để chặn vòng phụ thuộc ngay lúc build.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Tránh: OrderFacade <---> BillingFacade
+          // Chuẩn (DAG một chiều):
+          // OrderFacade ---> SharedCreditCheckService <--- BillingFacade
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trong Spring/DI Container, hai Facade tiêm lẫn nhau qua constructor sẽ làm ứng dụng **không thể khởi động** (`BeanCurrentlyInCreationException`), đây là dấu hiệu kiến trúc cảnh báo sớm rất rõ.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xác định khi nào cần đưa logic dùng chung vào một service riêng thay vì để nhiều Facade gọi lẫn nhau ra sao?"
+        knowledge: "Tiêu chí trích xuất dịch vụ dùng chung (Shared Domain/Application Service): khi nhiều Facade lặp lại cùng một quy tắc tính toán, kiểm tra nghiệp vụ hoặc chuỗi thao tác con ổn định, cần đưa phần đó vào một service tầng dưới để tránh phụ thuộc chéo và giữ mỗi Facade chỉ điều phối luồng của riêng mình."
+        answer: |
+          **Trả lời trực diện:**
+          Ta cần tách logic dùng chung sang một **Shared Domain/Application Service** ở tầng dưới ngay khi phát hiện **nhiều Facade cùng lặp lại một quy tắc tính toán, kiểm tra bất biến hoặc chuỗi thao tác con ổn định**, thay vì để các Facade gọi chéo sang nhau.
+
+          **Tiêu chí quyết định trích xuất:**
+          - **Phát sinh phụ thuộc ngang giữa các Facade:** `FacadeA` gọi `FacadeB` chỉ để dùng ké một bước kiểm tra tồn kho hay tính thuế vốn không phải là toàn bộ hành trình của `FacadeB`.
+          - **Trùng lặp logic ở hai hành trình khác nhau:** Ví dụ cả `CheckoutFacade` và `SubscriptionRenewalFacade` đều cần quy trình "kiểm tra thẻ -> tính thuế -> áp dụng voucher".
+          - **Giữ mỗi Facade đúng một hành trình:** Khi rút chuỗi con dùng chung xuống `BillingCalculationService`, mỗi Facade giữ nguyên trách nhiệm điều phối hành trình riêng mà đồ thị phụ thuộc luôn đi một chiều từ trên xuống dưới.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Cả 2 Facade cùng dùng 1 tầng dịch vụ miền bên dưới, không gọi chéo nhau
+          class CheckoutFacade { private final TaxPricingService taxPricing; ... }
+          class SubscriptionRenewalFacade { private final TaxPricingService taxPricing; ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Cẩn thận phân biệt giữa *trùng lặp tri thức thật sự* (cùng quy tắc miền -> gộp vào Shared Service) với *hai bước tình cờ giống tên* nhưng tiến hóa độc lập giữa hai bounded context.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức phiên bản hợp đồng Facade khi một thao tác cần thêm bước mới nhưng các client cũ vẫn phải hoạt động như thế nào?"
+        knowledge: "Chiến lược tiến hóa API tương thích ngược (backward compatibility & versioning): giữ phương thức cũ với hành vi/mặc định tương đương (hoặc đánh dấu `@Deprecated`), bổ sung phương thức mới hoặc mở rộng đối tượng tham số theo hướng cộng thêm (additive changes) thay vì phá vỡ chữ ký hiện có."
+        answer: |
+          **Trả lời trực diện:**
+          Để thêm bước mới vào một thao tác của Facade mà **không làm gãy các client cũ**, cần tiến hóa hợp đồng theo hướng **tương thích ngược (additive / backward-compatible)**: giữ nguyên phương thức cũ với giá trị mặc định tương đương hoặc `@Deprecated`, đồng thời mở rộng qua overload mới, trường tùy chọn mới trong Request DTO, hoặc phiên bản hóa phương thức (`v2`).
+
+          **Các kỹ thuật tiến hóa hợp đồng Facade:**
+          - **Additive Parameter Object:** Nếu Facade nhận `OrderCommand` (object), chỉ cần thêm trường tùy chọn mới (ví dụ `promoCode = null` mặc định) nên mọi caller cũ không cần sửa chữ ký hàm.
+          - **Overload chuyển tiếp + `@Deprecated`:** Giữ `submitOrder(id)` gọi chuyển tiếp vào `submitOrder(id, SubmitOptions.defaults())` để client nâng cấp dần.
+          - **Versioned Facade / Endpoint (`v1`, `v2`):** Khi ngữ nghĩa đầu ra hoặc hành vi bắt buộc thay đổi hoàn toàn (breaking change), cung cấp phương thức hoặc interface mới song song thay vì sửa đè hợp đồng cũ.
+
+          **Ví dụ minh họa:**
+          ```java
+          @Deprecated(since = "2.1")
+          public Receipt pay(String orderId, long amount) {
+              return pay(new PaymentRequest(orderId, amount, VerificationMode.STANDARD));
+          }
+          public Receipt pay(PaymentRequest request) { /* Hỗ trợ thêm bước xác thực mới */ }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Trước khi xóa phương thức `@Deprecated`, cần theo dõi telemetry/usage xem còn caller nào đang gọi phiên bản cũ không, đặc biệt khi Facade được dùng làm API nội bộ cho nhiều team.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế một đường mở rộng cho client cần thao tác nâng cao mà không khiến giao diện mặc định của Facade phình to ra sao?"
+        knowledge: "Cân bằng độ tối giản giao diện chính với điểm mở rộng (extension points / progressive disclosure): giữ giao diện Facade mặc định gọn cho trường hợp chuẩn, cho phép tùy biến có kiểm soát qua Strategy/Policy/hook interface hoặc tách một Facade/Gateway chuyên biệt cho nhóm client nâng cao."
+        answer: |
+          **Trả lời trực diện:**
+          Để hỗ trợ client nâng cao tùy biến sâu mà không làm phình to giao diện mặc định của Facade, ta áp dụng nguyên tắc **Progressive Disclosure (hé lộ dần)**: giữ chữ ký mặc định tối giản cho 90% ca chuẩn, và cung cấp **điểm mở rộng có kiểm soát (Strategy / Policy hook)** hoặc tách riêng một **Advanced Gateway** cho nhóm caller đặc thù.
+
+          **Các cách mở rộng gọn gàng:**
+          - **Strategy / Policy Parameter tùy chọn:** Cho phép truyền `RetryPolicy` hoặc `CompressionStrategy` vào `Options` khi cần, còn mặc định dùng chính sách chuẩn.
+          - **Tách `Advanced*Gateway` riêng (ISP):** Giữ `ReportFacade` đơn giản chỉ có `exportPdf(data)`, còn nhóm cần cấu hình streaming/buffer dùng `StreamingReportGateway` riêng.
+          - **Không nhồi cờ cấu hình kỹ thuật vào Facade chính:** Tránh thêm 10 tham số tùy chỉnh thấp tầng trực tiếp vào phương thức chính của Facade.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Giao diện mặc định gọn sạch
+          public UploadResult upload(byte[] data) {
+              return upload(data, UploadOptions.standard());
+          }
+          // Điểm mở rộng qua Strategy/Options cho client nâng cao
+          public UploadResult upload(byte[] data, UploadOptions customOptions) { ... }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Khi thiết kế hook mở rộng (như callback/listener), cần kiểm soát chặt không để hook bên ngoài phá vỡ transaction hoặc để lại tài nguyên chưa đóng của Facade.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân tích tác động của việc cache kết quả tại Facade đối với dữ liệu mới và các thao tác ghi bên trong như thế nào?"
+        knowledge: "Đánh đổi của caching tại ranh giới điều phối (cache staleness & invalidation): cache tại Facade có thể trả về dữ liệu cũ (stale data) nếu các thao tác ghi đi qua đường khác hoặc bên trong phân hệ tự thay đổi dữ liệu, đồng thời làm mờ ranh giới trách nhiệm giữa điều phối luồng và chính sách lưu trữ đệm."
+        answer: |
+          **Trả lời trực diện:**
+          Đặt **cache ngay tại Facade** có thể giảm tải và độ trễ đọc, nhưng tiềm ẩn rủi ro cao trả về **dữ liệu cũ (stale data)** nếu phân hệ bên trong thay đổi dữ liệu qua đường gọi khác, đồng thời làm **mờ ranh giới trách nhiệm** giữa điều phối quy trình và chính sách lưu trữ đệm.
+
+          **Phân tích đánh đổi (Trade-offs):**
+          - **Rủi ro dữ liệu cũ (Cache Staleness):** Nếu một batch job hoặc Facade khác ghi trực tiếp vào `InventoryService` mà không đi qua `CatalogFacade`, cache nằm trên `CatalogFacade` không hề biết để xóa (`invalidate`).
+          - **Tăng độ phức tạp ở lớp điều phối:** Facade phải gánh thêm logic TTL, cache eviction, cache stampede thay vì tập trung vào luồng nghiệp vụ.
+          - **Vị trí đặt cache hợp lý hơn:** Thường nên đặt cache sát nguồn dữ liệu/repository (Read-Through/Cache-Aside ở tầng dữ liệu hoặc CQRS Read Model) nơi kiểm soát được cả đường đọc lẫn đường ghi, hoặc chỉ cache ở Facade với dữ liệu tham chiếu ít thay đổi có TTL ngắn rõ ràng.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Rủi ro: InventoryService.deduct() chạy qua đường OrderFacade,
+          // làm cache tồn kho nằm trên CatalogFacade bị stale cho đến khi hết TTL!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu vẫn cache ở Facade cho một truy vấn tổng hợp đắt đỏ, bắt buộc phải thiết kế cơ chế **invalidation theo sự kiện (event-driven invalidation)** khi dữ liệu gốc thay đổi và ghi rõ mức độ nhất quán cuối cùng (eventual consistency) trong hợp đồng Facade.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quan sát hệ thống và Bảo mật tại ranh giới"
+    questions:
+      - index: 0
+        question: "Bạn xác định những điểm cần ghi log và trace để tìm ra bước nào của một lời gọi Facade gây lỗi hoặc chậm ra sao?"
+        knowledge: "Nguyên lý Observability cho luồng điều phối: ghi log có cấu trúc và tạo span tại điểm vào/ra của Facade kèm ranh giới từng bước gọi phân hệ (tên bước, trạng thái kết quả, mã lỗi) để định vị chính xác chặng gây chậm hoặc thất bại mà không spam log thừa."
+        answer: |
+          **Trả lời trực diện:**
+          Để xác định chính xác bước nào gây lỗi hoặc chậm trong luồng điều phối mà không tạo rác log, cần đặt **structured log và trace span tại điểm vào/ra của Facade** kết hợp **span con ở ranh giới mỗi lần gọi dependency** (ghi tên bước, thời gian, trạng thái và mã lỗi).
+
+          **Chiến lược đặt điểm quan sát (Observability):**
+          - **Span/Log biên ngoài (Facade Entry & Exit):** Ghi bắt đầu use case, tham số định danh an toàn (`orderId`), tổng thời gian xử lý và kết quả cuối (`SUCCESS` / `BUSINESS_FAIL` / `INFRA_ERROR`).
+          - **Span theo từng chặng dependency:** Mỗi bước `step=reserveInventory`, `step=chargePayment`, `step=createShipment` có timer/span riêng để thấy ngay chặng nào chiếm 90% độ trễ hoặc ném lỗi.
+          - **Không spam log trùng lặp:** Nếu lỗi đã được log ở tầng xử lý/biên Facade kèm `cause`, tránh log lại cùng một stack trace ở cả 4 tầng bên dưới.
+
+          **Ví dụ minh họa:**
+          ```java
+          log.info("checkout.start orderId={}", cmd.orderId());
+          long t0 = System.nanoTime();
+          try {
+              Reservation res = traceStep("reserveInventory", () -> inventory.reserve(cmd));
+              PaymentReceipt pay = traceStep("chargePayment", () -> payment.charge(res));
+              log.info("checkout.success orderId={} totalMs={}", cmd.orderId(), elapsedMs(t0));
+              return CheckoutResult.ok(pay);
+          } catch (RuntimeException ex) {
+              log.error("checkout.failed orderId={} totalMs={} err={}", cmd.orderId(), elapsedMs(t0), ex.getMessage());
+              throw ex;
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Luôn ghi log theo cấu trúc (`key=value` / JSON) thay vì nối chuỗi văn xuôi tự do để dễ truy vấn và dựng dashboard cảnh báo theo `step`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đưa correlation ID xuyên qua các dependency được Facade gọi mà không biến Facade thành nơi sở hữu mọi chi tiết quan sát như thế nào?"
+        knowledge: "Truyền ngữ cảnh theo luồng/ngữ cảnh chẩn đoán (MDC / Tracing Context / Interceptor): khởi tạo hoặc nhận correlation ID ở biên và lan truyền tự động qua context hoặc decorator/interceptor của hạ tầng quan sát, giữ mã nguồn Facade sạch khỏi logic gắn thủ công vào từng lời gọi."
+        answer: |
+          **Trả lời trực diện:**
+          Để lan truyền **`correlationId`** xuyên suốt mọi dependency mà không làm ô nhiễm chữ ký hàm hoặc code Facade, ta nên dùng **ngữ cảnh theo luồng/tiến trình (MDC, `ScopedValue` / Tracing Context) kết hợp với Interceptor/Decorator** ở tầng hạ tầng quan sát.
+
+          **Cơ chế tách biệt quan sát khỏi nghiệp vụ:**
+          - **Gắn ở ranh giới vào (Ingress Filter/Aspect):** Middleware đọc header `X-Correlation-Id` (hoặc sinh mới nếu chưa có) rồi đặt vào `MDC` / Tracing Context trước khi gọi vào Facade.
+          - **Tự động đọc ở tầng Log & Client:** Appender log tự động in `MDC.get("correlationId")`; HTTP/RPC client interceptor tự động đính kèm header đó khi gọi ra ngoài.
+          - **Giữ sạch code Facade:** Phương thức của Facade không cần nhận thêm tham số `String correlationId` ở mọi hàm.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Filter ở biên ngoài gắn MDC một lần; Facade & mọi dependency log đều tự có correlationId!
+          try (var ignored = MDC.putCloseable("correlationId", incomingOrNewId)) {
+              return checkoutFacade.placeOrder(cmd);
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn kinh điển:* Khi Facade dùng `CompletableFuture.supplyAsync(...)` chuyển sang thread pool khác, **`ThreadLocal` / `MDC` không tự động đi theo sang thread mới**! Cần bọc `Executor` bằng context-propagating decorator (hoặc `MDC.getCopyOfContextMap()` / Micrometer Context Propagation) để không mất `correlationId`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn đo thời gian xử lý toàn bộ thao tác và từng chặng nội bộ để phân biệt overhead của Facade với bottleneck phân hệ ra sao?"
+        knowledge: "Kỹ thuật đo lường hiệu năng phân tầng (timing & distributed tracing spans): đo tổng thời gian ở ranh giới Facade (total latency) đối chiếu với tổng thời gian từng lời gọi dependency bên trong để tách biệt chi phí ánh xạ/đồng bộ của Facade với điểm nghẽn thực sự ở phân hệ."
+        answer: |
+          **Trả lời trực diện:**
+          Ta đo tổng thời gian thực thi ngay tại điểm vào–ra của Facade (**total latency**) rồi đối chiếu với **tổng thời gian từng chặng dependency bên trong**; phần chênh lệch `total - sum(steps)` chính là **overhead điều phối của Facade** (mapping, serialization, khóa đồng bộ, chờ thread pool).
+
+          **Phương pháp phân tách hiệu năng phân tầng:**
+          - **Ghi nhận Span tổng và Span con:** Tạo parent span cho toàn hàm Facade và child span cho từng bước gọi `inventory`, `pricing`, `payment`.
+          - **Phát hiện Overhead của Facade:** Nếu `total = 250ms` trong khi `step1 + step2 + step3 = 40ms`, nút thắt nằm ngay trong Facade (ví dụ mapping DTO khổng lồ, reflection, hoặc tranh chấp `synchronized` / cạn pool).
+          - **Phát hiện Bottleneck phân hệ:** Nếu `total = 250ms` và `payment = 230ms`, nút thắt thuộc về dịch vụ thanh toán bên ngoài chứ không phải Facade.
+
+          **Ví dụ minh họa:**
+          ```java
+          long tStart = System.nanoTime();
+          long t1 = measure(() -> step1());
+          long t2 = measure(() -> step2());
+          long total = System.nanoTime() - tStart;
+          long facadeOverhead = total - (t1 + t2); // Nếu chạy tuần tự
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Lưu ý khi bước 1 và bước 2 chạy **song song**, công thức phải tính `overhead = total - criticalPathDuration` (tức `max(t1, t2)`), chứ không cộng `t1 + t2`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn cân nhắc thêm cơ chế phân quyền tại Facade để bảo vệ một hành trình nghiệp vụ mà không bỏ qua các kiểm tra quyền bên trong như thế nào?"
+        knowledge: "Nguyên tắc phòng vệ theo chiều sâu (Defense in Depth) trong phân quyền: Facade có thể thực thi kiểm tra quyền cấp use case/hành trình ở biên để từ chối sớm, nhưng các dịch vụ và tài nguyên bên trong vẫn phải tự duy trì kiểm tra quyền mức dữ liệu/tác vụ phòng trường hợp bị gọi từ đường khác."
+        answer: |
+          **Trả lời trực diện:**
+          Theo nguyên tắc **phòng vệ theo chiều sâu (Defense in Depth)**, Facade có thể kiểm tra quyền **cấp use case/hành trình** ở biên để từ chối sớm, nhưng các dịch vụ và tài nguyên bên trong vẫn phải **tự duy trì kiểm tra quyền ở mức dữ liệu/tác vụ** để không bị qua mặt nếu bị gọi từ đường khác.
+
+          **Phân tầng bảo mật đúng đắn:**
+          - **Cổng biên Facade (Coarse-grained Use-case AuthZ):** Kiểm tra nhanh xem vai trò người dùng có được phép khởi chạy hành trình này hay không (ví dụ chỉ `FINANCE_MANAGER` mới gọi được `PayrollFacade.approveBatch()`), giúp tiết kiệm tài nguyên bằng cách từ chối sớm (fail-fast).
+          - **Bên trong phân hệ (Fine-grained Resource AuthZ):** `AccountRepository` hoặc `DocumentService` vẫn kiểm tra quyền sở hữu bản ghi (ví dụ "nhân viên A chỉ xem được phiếu lương của chính mình hoặc phòng ban mình quản lý").
+          - **Chống tin tưởng mù quáng:** Không mặc định coi mọi lời gọi đi vào dịch vụ nội bộ đều đã qua Facade.
+
+          **Ví dụ minh họa:**
+          ```java
+          public Report exportDeptPayroll(Actor actor, String deptId) {
+              authPolicy.requireRole(actor, Role.MANAGER); // Kiểm tra hành trình tại Facade
+              return payrollService.exportForDepartment(actor, deptId); // Bên trong vẫn kiểm actor có quản lý deptId không!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy bảo mật:* Bỏ hết kiểm tra quyền ở lớp dịch vụ bên dưới vì "đã check ở Controller/Facade rồi" dễ tạo lỗ hổng IDOR/leo thang đặc quyền khi sau này thêm một API hoặc consumer hàng đợi mới gọi thẳng vào dịch vụ đó.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý dữ liệu nhạy cảm trong request và log của Facade để tránh vô tình lộ thông tin của phân hệ ra sao?"
+        knowledge: "Bảo vệ dữ liệu nhạy cảm (PII/secrets protection) và che lọc log (log sanitization/redaction): không log nguyên văn payload request/response chứa thông tin nhạy cảm, áp dụng masking cho các trường mật khẩu/token/dữ liệu cá nhân và lọc chi tiết lỗi kỹ thuật nội bộ trước khi trả về client."
+        answer: |
+          **Trả lời trực diện:**
+          Tại ranh giới Facade, cần áp dụng **che lọc/mã hóa dữ liệu nhạy cảm (PII/secrets redaction)** trước khi ghi log và **làm sạch thông điệp lỗi kỹ thuật** trước khi trả về client, tuyệt đối không log nguyên văn payload request/response.
+
+          **Các biện pháp bảo vệ dữ liệu ở Facade:**
+          - **Masking/Redaction trong Log:** Che mờ số thẻ (`4111-****-****-1111`), mật khẩu, token, số CCCD/email khi ghi log ở điểm vào/ra của Facade (hoặc override `toString()` trên DTO/Record để tự ẩn trường nhạy cảm).
+          - **Lọc lỗi chi tiết khi trả ra ngoài:** Không trả nguyên chuỗi SQL, đường dẫn file nội bộ, IP server hay vendor API key bị lộ trong ngoại lệ phân hệ ra response của client—chỉ trả mã lỗi chuẩn và thông điệp chung, còn chi tiết kỹ thuật (đã che bí mật) đẩy vào log bảo mật nội bộ.
+          - **Thu hẹp dữ liệu trả về:** Chỉ ánh xạ đúng các trường client cần vào response DTO.
+
+          **Ví dụ minh họa:**
+          ```java
+          record CardPaymentCmd(String orderId, String cardNumber, String cvv) {
+              @Override public String toString() {
+                  return "CardPaymentCmd[orderId=" + orderId + ", card=****" + cardNumber.substring(cardNumber.length() - 4) + "]";
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* Bật `log.debug("Request: {}", request)` khi dùng Lombok `@Data` hoặc Java `record` mặc định sẽ tự động in trần cả `password` và `cvv` trong `toString()` ra file log production.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Kiểm thử Facade và Tích hợp phân hệ"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế unit test cho Facade để kiểm chứng thứ tự điều phối bắt buộc và dữ liệu truyền giữa các dependency như thế nào?"
+        knowledge: "Kiểm thử hành vi điều phối (interaction & orchestration testing): cô lập Facade với các dependency giả lập để xác minh đúng trình tự gọi (in-order verification) và xác thực đối số đầu vào/đầu ra được chuyển tiếp chính xác giữa các bước."
+        answer: |
+          **Trả lời trực diện:**
+          Vì trách nhiệm chính của Facade là **điều phối**, unit test cho Facade nên cô lập bằng mock/stub để xác minh hai điều: **thứ tự gọi bắt buộc** giữa các dependency và **dữ liệu đầu vào/đầu ra được chuyển tiếp chính xác** từ bước trước sang bước sau.
+
+          **Cách thiết kế test điều phối (Orchestration Testing):**
+          - **Kiểm tra thứ tự gọi (`InOrder`):** Đảm bảo `inventory.reserve(...)` luôn chạy trước `payment.charge(...)`, và `shipment.schedule(...)` chỉ chạy sau khi `payment` trả về thành công.
+          - **Xác thực chuyển tiếp dữ liệu:** Kiểm tra đúng `totalPrice` từ `pricingService` được truyền sang `payment.charge(totalPrice)` (tránh lỗi truyền nhầm tham số giá chưa giảm hoặc sai tiền tệ).
+          - **Không gắn chặt vào chi tiết thừa:** Chỉ xác minh những thứ tự và hợp đồng thực sự có ý nghĩa nghiệp vụ, tránh assert các lời gọi phụ không quan trọng gây test giòn (*brittle tests*).
+
+          **Ví dụ minh họa (Mockito style):**
+          ```java
+          when(pricing.quote(cmd)).thenReturn(Money.vnd(500_000));
+          facade.placeOrder(cmd);
+          InOrder order = inOrder(inventory, pricing, payment);
+          order.verify(inventory).reserve(cmd.items());
+          order.verify(pricing).quote(cmd);
+          order.verify(payment).charge(cmd.customerId(), Money.vnd(500_000));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy thường gặp:* Mock quá sâu (mock cả helper nội bộ của `pricing` hoặc xác minh số lần gọi mọi getter) sẽ khiến unit test vỡ hàng loạt mỗi lần bạn refactor bên trong.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng stub hoặc fake dependency khi test Facade để tách lỗi điều phối khỏi lỗi của từng thành phần ra sao?"
+        knowledge: "Phân biệt Test Doubles (Stub, Fake, Mock) khi unit test Facade: dùng stub/fake để kiểm soát đầu ra tiền định của từng thành phần phân hệ, đảm bảo test chỉ phản ánh sai sót trong logic điều phối của Facade và không bị vỡ do chi tiết cài đặt bên trong dependency."
+        answer: |
+          **Trả lời trực diện:**
+          Ta sử dụng **Stub hoặc Fake** để cung cấp dữ liệu đầu ra tiền định từ các thành phần phân hệ, giúp unit test tập trung kiểm chứng **logic điều phối của Facade** mà không bị sập hay nhiễu bởi lỗi cài đặt hay hạ tầng thật bên trong dependency.
+
+          **So sánh Stub, Fake và Mock khi test Facade:**
+
+          | Test Double | Vai trò khi test Facade | Khi nào ưu tiên dùng |
+          | :--- | :--- | :--- |
+          | **Stub** | Trả về giá trị cố định hoặc ném ngoại lệ giả lập | Khi cần ép bước 1 trả giá/trạng thái cụ thể hoặc bước 2 ném timeout |
+          | **Fake** | Cài đặt nhẹ chạy thật trong RAM (ví dụ `InMemoryOrderRepo`) | Khi nhiều bước đọc/ghi qua lại trên cùng trạng thái kho lưu trữ |
+          | **Mock** | Ghi nhận và xác minh tương tác (thứ tự gọi, số lần gọi) | Khi cần chắc chắn bước 3 không chạy nếu bước 2 lỗi |
+
+          **Ví dụ minh họa:**
+          ```java
+          // Stub cố định kết quả của PricingPort để test chỉ kiểm tra luồng điều phối của Facade
+          PricingPort fixedPricingStub = items -> Money.vnd(100_000);
+          OrderFacade facade = new OrderFacade(new InMemoryFakeInventory(), fixedPricingStub, paymentSpy);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Kết hợp **Fake** cho repository/stateful store và **Stub/Mock** cho cổng thanh toán/HTTP ngoài giúp test vừa chạy nhanh (vài mili-giây) vừa phản ánh sát thực tế hơn so với mock 100%.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm thử Facade khi bước thứ hai thất bại để bảo đảm những bước không cần thiết sau đó không chạy như thế nào?"
+        knowledge: "Kiểm thử kịch bản dừng sớm (short-circuit / failure-path testing): cấu hình dependency ở bước trung gian trả về lỗi hoặc ném ngoại lệ, sau đó xác minh (verify zero interactions) các dependency ở bước kế tiếp không bị gọi và tài nguyên/bù trừ được kích hoạt đúng."
+        answer: |
+          **Trả lời trực diện:**
+          Để kiểm thử hành vi dừng sớm khi bước thứ hai thất bại, ta cấu hình stub/mock ở bước thứ hai **ném ngoại lệ hoặc trả kết quả lỗi**, sau đó dùng **`verifyNoInteractions(...)` (hoặc assertion trên spy)** để chắc chắn các bước sau không bị gọi và cơ chế dọn dẹp/bù trừ cho bước một được kích hoạt đúng.
+
+          **Kịch bản kiểm thử Failure-path / Short-circuit:**
+          - **Setup:** Bước 1 (`inventory.reserve`) trả về `reservationId = "RES-1"`; Bước 2 (`payment.charge`) ném `PaymentDeclinedException`.
+          - **Assert kết quả:** Facade ném/trả đúng lỗi mong đợi, không nuốt ngoại lệ.
+          - **Verify dừng sớm & bù trừ:** `verifyNoInteractions(shippingService, emailNotifier)` và `verify(inventory).release("RES-1")`.
+
+          **Ví dụ minh họa:**
+          ```java
+          when(inventory.reserve(any())).thenReturn("RES-1");
+          when(payment.charge(any())).thenThrow(new PaymentDeclinedException("Insufficient funds"));
+
+          assertThrows(PaymentDeclinedException.class, () -> facade.checkout(req));
+          verify(inventory).release("RES-1");      // Bù trừ bước 1 đã chạy
+          verifyNoInteractions(shippingService);   // Bước 3 không được phép chạy!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phỏng vấn:* Nếu chỉ assert `assertThrows(...)` mà quên kiểm tra `verifyNoInteractions(shippingService)`, test sẽ bỏ sót lỗi gọi nhầm bước 3 trước khi ném lỗi hoặc gọi nhầm thứ tự.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác minh Facade giải phóng tài nguyên và truyền đúng lỗi trong các nhánh thành công, timeout và ngoại lệ ra sao?"
+        knowledge: "Kiểm thử dọn dẹp tài nguyên và hợp đồng lỗi theo từng nhánh (resource cleanup & exception contract testing): dùng spy/fake `AutoCloseable` hoặc mock resource để kiểm chứng `close()` luôn được gọi và đúng kiểu lỗi/nguyên nhân gốc được giữ lại qua cả nhánh thành công, timeout và ngoại lệ."
+        answer: |
+          **Trả lời trực diện:**
+          Ta kiểm thử dọn dẹp tài nguyên bằng cách truyền một **Spy/Fake `AutoCloseable`** vào Facade qua 3 kịch bản **thành công, timeout và ngoại lệ**, sau đó xác minh `close()` luôn được gọi đúng 1 lần và ngoại lệ gốc (cùng `getCause()`/`getSuppressed()`) được giữ nguyên vẹn theo hợp đồng.
+
+          **Các nhánh bắt buộc phải phủ test:**
+          - **Nhánh thành công:** Kết quả trả về đúng và `fakeResource.isClosed() == true`.
+          - **Nhánh ngoại lệ nghiệp vụ/hạ tầng giữa chừng:** Facade truyền đúng ngoại lệ hợp đồng (giữ nguyên nguyên nhân gốc nếu bọc) và `fakeResource.isClosed() == true`.
+          - **Nhánh timeout:** Tác vụ quá hạn bị hủy/ngắt, Facade trả lỗi timeout và tài nguyên vẫn được đóng sạch (`closed == true`).
+          - **Tình huống `close()` cũng ném lỗi:** Xác minh ngoại lệ chính không bị `close()` che mất (nằm trong `getSuppressed()`).
+
+          **Ví dụ minh họa:**
+          ```java
+          FakeCloseableSession fakeSession = new FakeCloseableSession();
+          when(sessionFactory.open()).thenReturn(fakeSession);
+          when(step2.run(fakeSession)).thenThrow(new TimeoutException("Slow IO"));
+
+          assertThrows(FacadeTimeoutException.class, () -> facade.execute(cmd));
+          assertTrue(fakeSession.closed); // Đảm bảo try-with-resources đã đóng session dù step2 timeout!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu tài nguyên bên trong được tạo bằng `new` trực tiếp thay vì lấy qua factory/port có thể tiêm giả, bạn sẽ không thể kiểm chứng tự động hành vi `close()` khi xảy ra timeout trong unit test.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn lựa chọn integration test nào để xác nhận Facade thực sự liên kết đúng các thành phần, không chỉ pass với mock như thế nào?"
+        knowledge: "Tháp kiểm thử và giá trị của Integration Test: bổ sung integration test nối Facade với các thành phần thật (hoặc test containers/in-memory adapter sát thực tế) cho luồng chính và nhánh lỗi trọng yếu để phát hiện sai lệch hợp đồng, transaction, serialization hay cấu hình DI mà mock che khuất."
+        answer: |
+          **Trả lời trực diện:**
+          Integration test cho Facade phải nối Facade với **các thành phần thật (hoặc Testcontainers DB / WireMock sát thực tế)** trên luồng chính và nhánh lỗi trọng yếu để xác minh những thứ mà mock che khuất: **cấu hình DI, ranh giới transaction DB, serialization/mapping và thứ tự câu lệnh SQL**.
+
+          **Các integration test cần có (theo Tháp kiểm thử):**
+          - **Transaction & Persistence Integration Test:** Chạy Facade trên DB thật/Testcontainers để chứng minh khi bước 2 ném lỗi, dữ liệu bước 1 ghi vào cùng DB thực sự được rollback (điều mà InMemory mock không test được).
+          - **DI Wiring & Contract Test:** Khởi động context DI tối giản để phát hiện vòng phụ thuộc, thiếu bean hoặc mismatch cấu hình timeout/retry từ `application.yml`.
+          - **External Boundary Test (WireMock):** Giả lập phản hồi HTTP `500`, `429` hoặc timeout thật từ cổng ngoài để kiểm tra exception translation và bù trừ của Facade.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Integration test trên DB thật: ép bước 2 lỗi sau khi bước 1 đã INSERT -> assert bảng bước 1 trống (rollback thật!)
+          assertThrows(CheckoutFailedException.class, () -> checkoutFacade.placeOrder(orderWithFailingStep2));
+          assertEquals(0, orderJdbcTemplate.countOrders());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Không cần test lại toàn bộ tổ hợp điều kiện rẽ nhánh nhỏ ở tầng Integration Test (đã có Unit Test lo); Integration Test chỉ tập trung vào **điểm nối thật** giữa Facade, transaction, DI và I/O.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tái cấu trúc và Đánh giá hiệu quả Facade"
+    questions:
+      - index: 0
+        question: "Bạn chuyển dần một client đang gọi trực tiếp nhiều lớp của phân hệ sang Facade trong khi vẫn giữ các hành vi hiện hữu ra sao?"
+        knowledge: "Chiến lược tái cấu trúc từng bước (Strangler Fig / Extract Facade refactoring): trích xuất chuỗi gọi lặp thành phương thức Facade với bộ test bao phủ hành vi hiện có, chuyển dần từng caller sang dùng Facade và chỉ thu hẹp quyền truy cập nội bộ khi tất cả client đã chuyển đổi an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Để chuyển dần client sang dùng Facade an toàn mà không làm gián đoạn hệ thống đang chạy, ta áp dụng chiến lược **Strangler Fig / Extract Facade từng bước**: khóa hành vi hiện tại bằng characterization test -> tạo Facade bọc chuỗi gọi chuẩn -> chuyển từng caller sang Facade -> thu hẹp quyền truy cập nội bộ ở bước cuối.
+
+          **Lộ trình tái cấu trúc từng bước:**
+          1. **Phủ Characterization Test:** Ghi nhận chính xác hành vi hiện hữu của chuỗi gọi trực tiếp đang chạy trên production.
+          2. **Tạo Facade song song (Non-breaking):** Viết `OrderFacade` điều phối các lớp phân hệ sẵn có; giữ nguyên các lớp cũ ở trạng thái public để không gãy các caller khác.
+          3. **Di chuyển từng Caller (Migrate Incrementally):** Chuyển từng controller/job từ chuỗi gọi trực tiếp sang gọi `OrderFacade`, chạy lại test sau mỗi lần chuyển và gắn `@Deprecated` lên đường gọi cũ.
+          4. **Đóng ranh giới (Tighten Visibility):** Khi mọi caller đã chuyển xong, chuyển các lớp nội bộ sang `package-private` hoặc module internal nếu muốn bảo vệ ranh giới lâu dài.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Giai đoạn chuyển tiếp: Client A đã dùng orderFacade.placeOrder(req);
+          // Client B (legacy) tạm thời vẫn chạy chuỗi gọi cũ cho đến PR kế tiếp.
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Sai lầm phổ biến là cố sửa đổi chữ ký phân hệ *cùng lúc* với việc chuyển 15 caller sang Facade trong một PR khổng lồ, rất dễ gây xung đột mã và lỗi hồi quy khó truy vết.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Những dấu hiệu nào cho thấy Facade đang che giấu quá nhiều khả năng và cản trở client xử lý tình huống chuyên biệt?"
+        knowledge: "Nhận diện rò rỉ/bóp nghẹt trừu tượng hóa (over-abstraction / leaky facade symptoms): client phải dùng cờ boolean phức tạp để điều khiển hành vi nội bộ, phải sao chép logic vòng qua Facade để tùy biến tham số chuyên sâu, hoặc Facade buộc mọi client chịu chi phí của các bước họ không cần."
+        answer: |
+          **Trả lời trực diện:**
+          Facade đang **che giấu quá mức và cản trở client (over-abstraction / leaky facade)** khi client phải truyền hàng loạt cờ boolean để điều khiển nhánh bên trong, phải gọi vòng ra ngoài Facade để tinh chỉnh tham số chuyên sâu, hoặc bị ép chịu chi phí hiệu năng của các bước mình không cần.
+
+          **Các dấu hiệu cảnh báo cụ thể:**
+          - **Bùng nổ cờ điều khiển (`boolean` flags):** Client phải gọi `facade.export(data, true, false, true, false)` chỉ để tắt bớt các bước phụ không dùng tới.
+          - **Lách rào gọi song song:** Client gọi `facade.step1()`, rồi tự gọi thẳng `subSystemB.customTune()`, rồi lại gọi `facade.step3()` vì Facade không hỗ trợ tùy biến.
+          - **Ép chi phí thừa (Forced Overhead):** Client chỉ cần kiểm tra nhanh dữ liệu thô nhưng Facade luôn tự động ghi audit log nặng, gọi thêm 2 API ngoài hoặc load cả cây object lớn.
+          - **Rò rỉ khái niệm nội bộ trong lỗi/tham số:** Tài liệu của Facade buộc người dùng phải hiểu cấu trúc bảng DB hay mã lỗi riêng của phân hệ mới truyền đúng tham số.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Dấu hiệu quá đà: client chỉ cần đọc giá nhưng Facade ép chạy cả kiểm tra kho và gửi sự kiện
+          Price p = bloatedFacade.loadOrder(id, /*skipInventory=*/true, /*skipAudit=*/true, /*fastMode=*/true);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Khi thấy các dấu hiệu trên, hãy tách bớt thành các phương thức/Facade chuyên biệt theo ngữ cảnh dùng (ví dụ `ReadOnlyCatalogFacade`) và mở đường gọi trực tiếp hoặc `Options` hợp lý cho client nâng cao.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dựa trên số bước client phải biết, số nơi lặp logic điều phối và kết quả kiểm thử để đánh giá lợi ích của Facade ra sao?"
+        knowledge: "Tiêu chí định lượng và định tính đánh giá hiệu quả thiết kế Facade: mức giảm số lượng dependency/bước gọi mà client phải biết (coupling), mức xóa bỏ trùng lặp mã điều phối giữa các caller, độ dễ viết/bảo trì test cô lập và tính ổn định của client khi phân hệ bên trong thay đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Hiệu quả thực tế của Facade được đánh giá dựa trên sự cải thiện rõ rệt ở **3 nhóm bằng chứng**: mức giảm số lượng dependency và bước gọi client phải biết (coupling), mức xóa bỏ mã điều phối trùng lặp giữa các caller, và độ ổn định/tốc độ bảo trì cùng kiểm thử khi phân hệ thay đổi.
+
+          **Tiêu chí đánh giá định lượng & định tính:**
+          - **Độ ghép cặp của Client (Fan-out Coupling):** Client từ chỗ phải import 6–8 lớp nội bộ và gọi 5 bước theo thứ tự cứng giảm xuống còn phụ thuộc duy nhất 1 interface Facade và 1 lời gọi mức cao.
+          - **Xóa bỏ lặp điều phối (Duplication Elimination):** Số chỗ sao chép trình tự khởi tạo/bù trừ/dọn dẹp tài nguyên giảm về 1 điểm duy nhất bên trong Facade.
+          - **Khả năng kiểm thử & Bảo trì (Testability & Change Impact):** Unit test ở client chỉ cần stub 1 interface Facade thay vì dựng 6 mock phức tạp; khi phân hệ nội bộ đổi cấu trúc, số tệp client phải sửa là 0.
+
+          **Ví dụ minh họa:**
+          ```java
+          // Trước: 5 caller x (import 6 class + 15 dòng phối hợp + setup 6 mock trong test)
+          // Sau:  5 caller x (import 1 Facade + 1 lời gọi + 1 mock sạch trong test)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - Nếu sau khi thêm Facade mà số lớp client phải biết không giảm đáng kể, số file phải sửa mỗi khi thay đổi tính năng lại *tăng* thêm (do phải sửa cả Facade pass-through lẫn lớp dưới), thì Facade đó đang phản tác dụng và nên được gỡ bỏ (*Remove Middle Man*).
+        readmeRelated:
+          anchorList: []

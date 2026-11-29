@@ -1,0 +1,886 @@
+quiz:
+  - groupID: 1
+    groupName: "Khai Báo Tool với @Tool, ToolCallback và Đăng Ký ChatClient"
+    questions:
+      - index: 0
+        question: "Trong Spring AI, muốn khai báo một phương thức Java làm công cụ cho model, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu phương thức bằng annotation @Tool"
+            explanation: "Đúng. Trong Spring AI, annotation `@Tool` đánh dấu một phương thức Java để chuyển thành `ToolCallback` và công bố cho model gọi."
+          - id: "B"
+            answer: "Đánh dấu phương thức bằng annotation @ToolParam"
+            explanation: "Sai. `@ToolParam` dùng để bổ sung mô tả hoặc ràng buộc cho tham số của phương thức tool, không dùng để khai báo bản thân phương thức là một tool."
+          - id: "C"
+            answer: "Đánh dấu phương thức bằng annotation @Bean"
+            explanation: "Sai. `@Bean` đăng ký đối tượng vào Spring IoC container nói chung, không biến một phương thức bất kỳ thành tool của `ChatClient`."
+          - id: "D"
+            answer: "Đánh dấu phương thức bằng annotation @JsonProperty"
+            explanation: "Sai. `@JsonProperty` là annotation của Jackson dùng cho ánh xạ thuộc tính JSON, không phải annotation khai báo công cụ trên phương thức."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Mô tả trong annotation @Tool giúp ích điều gì cho quá trình gọi công cụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy định thời gian chờ HTTP cho công cụ được gọi"
+            explanation: "Sai. `@Tool(description = ...)` là văn bản mô tả ngữ nghĩa cho LLM đọc, không cấu hình HTTP timeout."
+          - id: "B"
+            answer: "Đặt quyền truy cập theo vai trò của từng tài khoản"
+            explanation: "Sai. Mô tả của `@Tool` gửi cho model biết công dụng công cụ, không thực thi kiểm soát phân quyền theo vai trò."
+          - id: "C"
+            answer: "Giúp model chọn công cụ phù hợp với yêu cầu"
+            explanation: "Đúng. Model dựa vào tên và phần `description` trong `@Tool` để hiểu khi nào nên gọi công cụ đó thay vì các công cụ khác."
+          - id: "D"
+            answer: "Xác thực dữ liệu đầu ra trước khi lưu vào database"
+            explanation: "Sai. `@Tool` mô tả chức năng công cụ chứ không làm nhiệm vụ validate dữ liệu đầu ra trước khi ghi DB."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Trong phương thức được gắn @Tool, @ToolParam thường hỗ trợ mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký tên công cụ cho mọi ChatClient trong JVM"
+            explanation: "Sai. `@ToolParam` gắn ở cấp tham số phương thức để mô tả schema tham số, không đăng ký tool toàn cục trên toàn JVM."
+          - id: "B"
+            answer: "Mô tả ý nghĩa tham số để model tạo arguments"
+            explanation: "Đúng. `@ToolParam` bổ sung `description` và `required` vào JSON schema của tham số, giúp model trích xuất và điền đúng `arguments`."
+          - id: "C"
+            answer: "Thêm chính sách retry cho tool bị lỗi thời gian"
+            explanation: "Sai. `@ToolParam` không cấu hình cơ chế retry hay xử lý timeout khi thực thi callback."
+          - id: "D"
+            answer: "Cấp quyền truy cập dữ liệu cho tài khoản đang gọi"
+            explanation: "Sai. Quyền truy cập dữ liệu phải được ứng dụng xác thực ở tầng nghiệp vụ/bảo mật, không do `@ToolParam` cấp."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Spring AI thường xây input schema của tool Java dựa vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu trúc bảng lưu lịch sử hội thoại trong database"
+            explanation: "Sai. Bảng lịch sử hội thoại lưu tin nhắn chat, không quyết định cấu trúc tham số đầu vào của từng method `@Tool`."
+          - id: "B"
+            answer: "Kiểu phản hồi ChatResponse của provider được chọn"
+            explanation: "Sai. `ChatResponse` là kết quả trả về từ model, không phải nguồn sinh input schema của phương thức tool."
+          - id: "C"
+            answer: "Trạng thái token usage ở lần gọi model trước đó"
+            explanation: "Sai. Token usage là thống kê chi phí/dung lượng token, không liên quan đến định nghĩa tham số của tool."
+          - id: "D"
+            answer: "Kiểu tham số và metadata khai báo ở phương thức"
+            explanation: "Đúng. Spring AI phân tích chữ ký tham số Java (kiểu dữ liệu, tên tham số) kết hợp annotation như `@ToolParam` để sinh JSON input schema."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong Spring AI, ToolCallback đại diện cho trách nhiệm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo nội dung system message cho mọi ChatClient"
+            explanation: "Sai. Tạo nội dung system message là vai trò của prompt/template hoặc cấu hình `defaultSystem`, không phải `ToolCallback`."
+          - id: "B"
+            answer: "Lưu trữ các biến thay thế của PromptTemplate"
+            explanation: "Sai. Biến thay thế trong template do `PromptTemplate` và map tham số quản lý, không phải `ToolCallback`."
+          - id: "C"
+            answer: "Cung cấp định nghĩa và cơ chế gọi một công cụ"
+            explanation: "Đúng. Giao diện `ToolCallback` đóng gói `ToolDefinition` (tên, mô tả, schema) cùng phương thức `call(...)` để ứng dụng thực thi công cụ khi model yêu cầu."
+          - id: "D"
+            answer: "Ghi nhận token usage của mỗi yêu cầu gọi model"
+            explanation: "Sai. Token usage được ghi trong `ChatResponse` metadata hoặc tầng observability, không phải trách nhiệm của `ToolCallback`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "ToolDefinition của một callback chủ yếu mô tả điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên, mô tả và schema tham số của tool"
+            explanation: "Đúng. `ToolDefinition` chứa các thông tin khai báo gửi tới model gồm `name`, `description` và `inputSchema`."
+          - id: "B"
+            answer: "Trạng thái transaction sau khi tool đã chạy xong"
+            explanation: "Sai. `ToolDefinition` là siêu dữ liệu tĩnh mô tả giao diện tool, không chứa trạng thái transaction runtime."
+          - id: "C"
+            answer: "Nội dung trả lời cuối cùng do model tạo ra"
+            explanation: "Sai. Câu trả lời cuối nằm trong kết quả `ChatResponse`, không thuộc về `ToolDefinition`."
+          - id: "D"
+            answer: "Thông tin session của mọi người dùng ứng dụng"
+            explanation: "Sai. Thông tin session/ngữ cảnh người dùng không nằm trong `ToolDefinition` gửi công khai cho model."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Một ToolCallbackProvider trong Spring AI phù hợp để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chạy trước mọi callback để tạo dữ liệu embedding"
+            explanation: "Sai. Tạo embedding thuộc về `EmbeddingModel`, không phải chức năng của `ToolCallbackProvider`."
+          - id: "B"
+            answer: "Tự cấp quyền quản trị cho toàn bộ tool đăng ký"
+            explanation: "Sai. `ToolCallbackProvider` chỉ cung cấp tập callback, không tự cấp quyền bảo mật cho chúng."
+          - id: "C"
+            answer: "Cung cấp nhóm ToolCallback cho thành phần gọi"
+            explanation: "Đúng. `ToolCallbackProvider` trả về mảng/nhóm `ToolCallback` (ví dụ trích từ object `@Tool` hoặc nguồn động như MCP) để nạp vào `ChatClient` hoặc `ToolCallingChatOptions`."
+          - id: "D"
+            answer: "Lưu kết quả mỗi callback vào PromptTemplate"
+            explanation: "Sai. Kết quả thực thi tool được đưa vào message lịch sử (`ToolResponseMessage`), không ghi ngược vào `PromptTemplate`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi muốn dùng các phương thức @Tool trên một object Java, hướng tiếp cận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa class vào danh sách response DTO của model"
+            explanation: "Sai. Response DTO dùng cho structured output (ánh xạ đầu ra), không dùng để đăng ký phương thức thực thi tool."
+          - id: "B"
+            answer: "Đưa method name vào khóa API của nhà cung cấp"
+            explanation: "Sai. API key dùng để xác thực với nhà cung cấp AI, không liên quan đến đăng ký method `@Tool`."
+          - id: "C"
+            answer: "Đưa object vào biến temperature của ChatOptions"
+            explanation: "Sai. `temperature` là tham số số học điều chỉnh độ ngẫu nhiên sinh văn bản, không nhận tool object."
+          - id: "D"
+            answer: "Đưa object vào cơ chế tạo callback từ method"
+            explanation: "Đúng. Trong Spring AI, ta truyền instance chứa các method `@Tool` vào `MethodToolCallbackProvider` (hoặc `.tools(object)` trên `ChatClient`) để tạo các `ToolCallback` tương ứng."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi dùng ChatClient với tool object đã định nghĩa, cần cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký tool object hoặc callback cho ChatClient"
+            explanation: "Đúng. Cần truyền tool object (`.tools(...)`) hoặc danh sách `ToolCallback` (`.toolCallbacks(...)`) khi cấu hình mặc định hoặc cho từng lời gọi `ChatClient`."
+          - id: "B"
+            answer: "Chỉ đặt PromptTemplate là model sẽ thấy mọi method"
+            explanation: "Sai. `PromptTemplate` chỉ tạo văn bản prompt, không tự quét và gắn `ToolCallback` vào request gửi tới model."
+          - id: "C"
+            answer: "Chỉ bật stream để model tự nạp tất cả method"
+            explanation: "Sai. Chế độ `stream()` chỉ thay đổi cách nhận phản hồi theo luồng, không tự đăng ký các tool trong ứng dụng."
+          - id: "D"
+            answer: "Đưa tên tool vào nội dung user prompt là đủ dùng"
+            explanation: "Sai. Chỉ nhắc tên trong văn bản user prompt không tạo `ToolDefinition` và cũng không cung cấp `ToolCallback` để ứng dụng thực thi."
+        correctAnswerId: "A"
+  - groupID: 2
+    groupName: "Thực Thi và Điều Phối Nhiều Lượt Gọi Công Cụ"
+    questions:
+      - index: 0
+        question: "Khi model trả về một yêu cầu tool call, ai thực sự chạy mã nghiệp vụ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mô hình trực tiếp chạy mã Java trong provider AI"
+            explanation: "Sai. Model chỉ sinh ra dữ liệu có cấu trúc yêu cầu gọi hàm (tên tool và arguments JSON), hoàn toàn không chạy mã Java của ứng dụng."
+          - id: "B"
+            answer: "Ứng dụng thực thi tool qua callback được cấu hình"
+            explanation: "Đúng. Phía ứng dụng Spring AI nhận yêu cầu tool call từ `ChatResponse`, đối chiếu tên tool và thực thi `ToolCallback` tương ứng ngay trong tiến trình ứng dụng."
+          - id: "C"
+            answer: "Input schema tự thực thi nghiệp vụ tại máy client"
+            explanation: "Sai. Input schema chỉ là mô tả định dạng JSON để model điền tham số, không chứa mã thực thi nghiệp vụ."
+          - id: "D"
+            answer: "PromptTemplate tự gửi giao dịch đến hệ thống ngoài"
+            explanation: "Sai. `PromptTemplate` chỉ định dạng chuỗi prompt trước khi gọi model, không thực thi lệnh gọi tool."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao arguments của tool call vẫn cần được kiểm tra ở server?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Schema đảm bảo toàn bộ quyền nghiệp vụ đã được cấp"
+            explanation: "Sai. Schema chỉ mô tả cấu trúc dữ liệu mong muốn, không đảm bảo tính hợp lệ nghiệp vụ hay quyền truy cập của người dùng."
+          - id: "B"
+            answer: "Tool call luôn mang dữ liệu từ cơ sở dữ liệu nội bộ"
+            explanation: "Sai. Arguments của tool call do mô hình ngôn ngữ sinh ra từ ngữ cảnh hội thoại (bao gồm cả input không tin cậy của user), không phải từ DB nội bộ."
+          - id: "C"
+            answer: "Model có thể tự ký xác nhận danh tính người dùng"
+            explanation: "Sai. Model không có khả năng ký xác thực mật mã hay chứng minh danh tính người dùng."
+          - id: "D"
+            answer: "Nội dung do model sinh không phải đầu vào đáng tin"
+            explanation: "Đúng. Model có thể nhầm lẫn, ảo giác hoặc bị prompt injection chi phối; do đó server phải xem `arguments` như dữ liệu đầu vào chưa tin cậy và kiểm tra kỹ."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong chu trình tool calling tự động, kết quả của callback thường được dùng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa trở lại ngữ cảnh model để tiếp tục câu trả lời"
+            explanation: "Đúng. Sau khi ứng dụng chạy callback, kết quả được đóng gói thành tool response message và gửi lại cho model để model tổng hợp câu trả lời cuối hoặc gọi tiếp tool khác."
+          - id: "B"
+            answer: "Thay đổi định nghĩa JSON schema của những tool khác"
+            explanation: "Sai. Kết quả thực thi trả về dữ liệu nghiệp vụ cho cuộc hội thoại, không tự động sửa đổi schema của các tool khác."
+          - id: "C"
+            answer: "Trực tiếp cấp một access token mới cho model"
+            explanation: "Sai. Kết quả callback là dữ liệu trả lời cho yêu cầu công cụ, không dùng để cấp access token cho model."
+          - id: "D"
+            answer: "Ghi đè system prompt của mọi lượt hội thoại"
+            explanation: "Sai. Tool response mang vai trò phản hồi công cụ riêng biệt trong lượt hiện tại, không ghi đè system prompt của toàn bộ hệ thống."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi cần phê duyệt từng tool call trước khi thực thi, hướng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ callback để provider tự ghi dữ liệu vào database"
+            explanation: "Sai. Provider AI không có quyền truy cập trực tiếp database nội bộ và việc bỏ callback làm mất điểm kiểm soát thực thi."
+          - id: "B"
+            answer: "Tăng temperature để model tự hỏi lại người dùng"
+            explanation: "Sai. Tăng `temperature` chỉ làm đầu ra ngẫu nhiên hơn, không tạo cơ chế chặn kỹ thuật (human-in-the-loop) trước khi gọi callback."
+          - id: "C"
+            answer: "Bỏ thông tin tool khỏi request rồi tự suy ra tên"
+            explanation: "Sai. Không khai báo tool trong request thì model không thể phát sinh tool call có cấu trúc chuẩn."
+          - id: "D"
+            answer: "Điều phối gọi tool thủ công với bước kiểm tra riêng"
+            explanation: "Đúng. Tắt thực thi tool tự động (ví dụ `internalToolExecutionEnabled(false)` với `ToolCallingManager`) giúp ứng dụng chặn từng `ToolCall`, xin phê duyệt rồi mới thực thi."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để tránh chuỗi tool call nối tiếp kéo dài không kiểm soát, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số tool được đăng ký để rút ngắn luồng"
+            explanation: "Sai. Đăng ký quá nhiều tool dễ làm model rối khi lựa chọn và không ngăn được vòng lặp gọi tool liên tiếp."
+          - id: "B"
+            answer: "Giới hạn số vòng gọi tool trong mỗi yêu cầu"
+            explanation: "Đúng. Thiết lập giới hạn tối đa số vòng lặp thực thi tool (hoặc ngân sách bước/thời gian) giúp ngắt sớm nếu model rơi vào vòng lặp vô tận."
+          - id: "C"
+            answer: "Đặt giới hạn token đầu vào bằng kích thước file"
+            explanation: "Sai. Kích thước file không kiểm soát được số lượt model liên tục phát sinh yêu cầu tool call."
+          - id: "D"
+            answer: "Bỏ mọi timeout để model tự kết thúc vòng lặp"
+            explanation: "Sai. Bỏ timeout khiến request bị treo vô thời hạn nếu model hoặc công cụ lặp lại không dừng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi model yêu cầu nhiều tool có quan hệ phụ thuộc, nên xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định phụ thuộc trước khi chọn chạy song song"
+            explanation: "Đúng. Chỉ những tool call độc lập mới an toàn chạy song song; các bước phụ thuộc dữ liệu hoặc trạng thái phải được sắp xếp chạy tuần tự theo đúng thứ tự."
+          - id: "B"
+            answer: "Cho mọi callback chạy đồng thời không cần thứ tự"
+            explanation: "Sai. Chạy đồng thời các tool phụ thuộc nhau sẽ gây race condition hoặc thiếu dữ liệu đầu vào từ bước trước."
+          - id: "C"
+            answer: "Bỏ kết quả tool đầu để dùng kết quả tool cuối"
+            explanation: "Sai. Model cần đầy đủ kết quả của các tool call đã yêu cầu để tiếp tục suy luận chính xác."
+          - id: "D"
+            answer: "Thay thứ tự theo độ dài tên công cụ được gọi"
+            explanation: "Sai. Độ dài tên hàm không phản ánh quan hệ phụ thuộc nghiệp vụ giữa các công cụ."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Xác Thực Tham Số, Mô Tả Tool và Phân Biệt Khái Niệm"
+    questions:
+      - index: 0
+        question: "Nếu thiếu tham số bắt buộc trong arguments, tool nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm giá trị bất kỳ để đủ trường trong input schema"
+            explanation: "Sai. Tự bịa giá trị ngẫu nhiên cho tham số bắt buộc sẽ làm sai lệch nghiệp vụ hoặc gây hỏng dữ liệu."
+          - id: "B"
+            answer: "Xóa phần required của schema sau khi đã nhận call"
+            explanation: "Sai. Hạ chuẩn schema lúc runtime làm bỏ qua các ràng buộc thiết yếu của logic nghiệp vụ."
+          - id: "C"
+            answer: "Tự lấy tham số từ một yêu cầu user khác gần nhất"
+            explanation: "Sai. Trộn dữ liệu từ yêu cầu của người dùng khác gây lỗi nghiệp vụ nghiêm trọng và rò rỉ dữ liệu chéo phiên."
+          - id: "D"
+            answer: "Báo lỗi validation trước khi thực thi nghiệp vụ"
+            explanation: "Đúng. Phải kiểm tra các trường bắt buộc trước khi chạy nghiệp vụ và trả thông báo lỗi validation rõ ràng để model bổ sung hoặc hỏi lại người dùng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Nếu model truyền chuỗi vào tham số khai báo kiểu số, điều gì hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi trực tiếp chuỗi vào DB vì model đã sinh dữ liệu"
+            explanation: "Sai. Ghi thẳng chuỗi vào cột/trường kiểu số mà không kiểm tra sẽ gây lỗi parse, lỗi DB hoặc hỏng toàn vẹn dữ liệu."
+          - id: "B"
+            answer: "Đổi toàn bộ input schema sang string ngay trong call"
+            explanation: "Sai. Phá vỡ định nghĩa kiểu số của schema khiến việc kiểm soát kiểu dữ liệu mất tác dụng."
+          - id: "C"
+            answer: "Bỏ qua trường sai kiểu nhưng vẫn báo tool thành công"
+            explanation: "Sai. Báo thành công khi dữ liệu đầu vào bị bỏ qua âm thầm sẽ làm model tin rằng thao tác đã hoàn tất đúng."
+          - id: "D"
+            answer: "Kiểm tra kiểu, chỉ chuyển đổi khi quy tắc cho phép"
+            explanation: "Đúng. Cần kiểm tra nghiêm ngặt kiểu dữ liệu và phạm vi giá trị, chỉ ép kiểu nếu có quy tắc rõ ràng (như parse chuỗi số hợp lệ) và từ chối nếu sai định dạng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Mô tả tool nào giúp model chọn đúng phương thức hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một tên viết tắt khó hiểu để rút ngắn token"
+            explanation: "Sai. Tên viết tắt tối nghĩa làm model không hiểu ngữ nghĩa nghiệp vụ và dễ chọn nhầm công cụ."
+          - id: "B"
+            answer: "Dùng mô tả giống nhau cho những tool có hiệu ứng khác"
+            explanation: "Sai. Mô tả trùng lặp khiến model không phân biệt được sự khác nhau giữa các tool (ví dụ đọc dữ liệu vs ghi/xóa dữ liệu)."
+          - id: "C"
+            answer: "Nêu rõ công dụng, tình huống dùng và nghĩa tham số"
+            explanation: "Đúng. Mô tả súc tích nhưng nêu rõ mục đích, điều kiện áp dụng, giới hạn và ý nghĩa từng tham số giúp model chọn tool và điền arguments chính xác."
+          - id: "D"
+            answer: "Chỉ mô tả kiểu trả về và bỏ mục đích nghiệp vụ"
+            explanation: "Sai. Thiếu mục đích nghiệp vụ thì model không biết khi nào yêu cầu người dùng cần gọi phương thức đó."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu có hai tool trùng tên trong tập đăng ký, nên ưu tiên biện pháp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép hai phương thức thành một schema không kiểm tra"
+            explanation: "Sai. Gộp bừa bãi hai hàm khác nhau không kiểm tra sẽ tạo schema nhập nhằng và khó bảo trì."
+          - id: "B"
+            answer: "Đặt tên phân biệt để tránh chọn nhầm callback"
+            explanation: "Đúng. Tên tool đóng vai trò định danh duy nhất khi ánh xạ lời gọi từ model về `ToolCallback`; đặt tên rõ ràng, không trùng lặp giúp định tuyến chính xác."
+          - id: "C"
+            answer: "Chỉ đổi description rồi giữ nguyên tên công cụ"
+            explanation: "Sai. Khi model trả về tên tool bị trùng, tầng điều phối không phân biệt được cần thực thi callback nào hoặc sẽ báo lỗi xung đột tên."
+          - id: "D"
+            answer: "Cho model gọi ngẫu nhiên một công cụ cùng tên"
+            explanation: "Sai. Gọi ngẫu nhiên khiến hành vi hệ thống không thể dự đoán và rất nguy hiểm với nghiệp vụ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khác biệt chính giữa tool Java và PromptTemplate trong Spring AI là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tool thực thi logic nghiệp vụ; template tạo prompt"
+            explanation: "Đúng. `PromptTemplate` dựng nội dung văn bản prompt từ placeholder trước khi gửi cho model, còn tool Java cung cấp năng lực thực thi hàm nghiệp vụ khi model yêu cầu."
+          - id: "B"
+            answer: "Tool thay biến chuỗi; template thực thi code nghiệp vụ"
+            explanation: "Sai. Cách mô tả này đảo ngược hoàn toàn vai trò của hai khái niệm."
+          - id: "C"
+            answer: "Tool lưu lịch sử chat; template truy cập database"
+            explanation: "Sai. Lưu lịch sử chat thuộc về `ChatMemory`, còn `PromptTemplate` không dùng để truy vấn database."
+          - id: "D"
+            answer: "Tool tạo vector embedding; template gọi dịch vụ ngoài"
+            explanation: "Sai. Tạo vector embedding do `EmbeddingModel` đảm nhiệm, còn `PromptTemplate` không thực hiện lời gọi dịch vụ ngoài."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Tool calling và structured output khác nhau ở mục đích nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tool chỉ định dạng DTO; structured output thực thi lệnh"
+            explanation: "Sai. Mô tả này bị ngược: structured output giúp ánh xạ phản hồi sang DTO/schema, còn tool calling dùng để kích hoạt hành động."
+          - id: "B"
+            answer: "Tool thực thi; structured output định dạng kết quả"
+            explanation: "Đúng. Tool calling cho phép model yêu cầu ứng dụng chạy hàm lấy dữ liệu hoặc tác động hệ thống; structured output ràng buộc câu trả lời cuối của model theo định dạng/DTO mong muốn."
+          - id: "C"
+            answer: "Tool lưu câu hỏi; structured output cấp quyền API"
+            explanation: "Sai. Cả hai cơ chế đều không làm nhiệm vụ lưu câu hỏi hay cấp quyền API."
+          - id: "D"
+            answer: "Tool chạy mô hình; structured output quản lý scheduler"
+            explanation: "Sai. `ChatModel` chạy mô hình và `Scheduler` điều phối luồng, không phải vai trò của tool calling hay structured output."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "ToolContext, Phân Quyền và Bảo Vệ Bí Mật"
+    questions:
+      - index: 0
+        question: "ToolContext trong Spring AI chủ yếu mang thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tham số JSON mà model cần tự sinh theo input schema"
+            explanation: "Sai. Tham số do model sinh thuộc phần `arguments` theo input schema, tách biệt hoàn toàn với `ToolContext`."
+          - id: "B"
+            answer: "Dữ liệu ngữ cảnh ứng dụng gửi kèm lúc chạy tool"
+            explanation: "Đúng. `ToolContext` chứa bản đồ khóa-giá trị do mã ứng dụng phía server truyền vào khi gọi tool (như userId, tenantId, token nội bộ) mà không đi qua model."
+          - id: "C"
+            answer: "Thông điệp assistant đã được dùng để huấn luyện model"
+            explanation: "Sai. `ToolContext` mang ngữ cảnh runtime của từng request, không chứa dữ liệu huấn luyện model."
+          - id: "D"
+            answer: "Định nghĩa toàn bộ phương thức REST của ứng dụng"
+            explanation: "Sai. `ToolContext` không phải nơi khai báo danh sách endpoint REST của ứng dụng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Vì sao nên dùng ToolContext cho dữ liệu nhạy cảm như principal?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để model tự đặt vai trò quản trị trong arguments tool"
+            explanation: "Sai. Cho phép model tự điền vai trò hay danh tính là lỗ hổng leo thang đặc quyền nghiêm trọng."
+          - id: "B"
+            answer: "Để tool bỏ qua kiểm tra quyền khi Context đã được tạo"
+            explanation: "Sai. `ToolContext` giúp truyền thông tin danh tính tin cậy vào tool để tool thực hiện kiểm tra quyền chứ không phải bỏ qua kiểm tra."
+          - id: "C"
+            answer: "Truyền metadata tin cậy mà không đưa vào schema model"
+            explanation: "Đúng. Đưa principal vào `ToolContext` giúp giữ dữ liệu xác thực ở phía ứng dụng tin cậy, không lộ ra JSON schema và không để model hay user prompt giả mạo."
+          - id: "D"
+            answer: "Để provider tự lưu principal vào mọi câu trả lời"
+            explanation: "Sai. `ToolContext` không gửi danh tính nhạy cảm lên provider AI để nhúng vào câu trả lời."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi tool cần tenantId để truy cập dữ liệu, cách lấy nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin tenantId do model tự điền trong arguments"
+            explanation: "Sai. User có thể prompt injection khiến model điền `tenantId` của tổ chức khác để đọc trộm dữ liệu."
+          - id: "B"
+            answer: "Lấy từ ngữ cảnh xác thực do ứng dụng quản lý"
+            explanation: "Đúng. Lấy `tenantId` từ phiên xác thực/JWT hoặc `ToolContext` do backend kiểm soát đảm bảo cô lập dữ liệu đa khách thuê (multi-tenant isolation)."
+          - id: "C"
+            answer: "Dùng tenantId trong mô tả tool làm giá trị mặc định"
+            explanation: "Sai. Mô tả tool là cấu hình tĩnh chung, không thể đại diện cho tenant cụ thể của từng người dùng đang đăng nhập."
+          - id: "D"
+            answer: "Chọn tenantId đầu tiên từ danh sách kết quả query"
+            explanation: "Sai. Query không lọc theo tenant ngay từ đầu đã làm lộ dữ liệu chéo tenant."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi tool nhận orderId hợp lệ về kiểu nhưng thuộc tài khoản khác, phải làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra quyền sở hữu đơn hàng trước khi đọc"
+            explanation: "Đúng. Dù `orderId` đúng định dạng, backend vẫn phải kiểm tra quyền sở hữu/ủy quyền (authorization chống IDOR) đối với principal hiện tại trước khi trả dữ liệu."
+          - id: "B"
+            answer: "Đọc vì tham số đã đúng JSON schema công bố"
+            explanation: "Sai. Đúng JSON schema chỉ mới đạt kiểm tra cú pháp/kiểu dữ liệu, hoàn toàn không thay thế được kiểm tra phân quyền dữ liệu."
+          - id: "C"
+            answer: "Đọc vì model đã được mô tả quyền truy cập"
+            explanation: "Sai. Chỉ nhắc nhở trong prompt hay mô tả tool không phải rào chắn bảo mật đáng tin cậy."
+          - id: "D"
+            answer: "Đổi tên tool để che số định danh của đơn hàng"
+            explanation: "Sai. Đổi tên tool không ngăn được việc truy cập trái phép khi người dùng đoán hoặc nhập `orderId` của người khác."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi một ChatClient dùng nhiều công cụ, nguyên tắc đăng ký nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho mọi yêu cầu thấy cùng danh sách công cụ admin"
+            explanation: "Sai. Phơi bày công cụ quản trị cho mọi yêu cầu vi phạm nguyên tắc đặc quyền tối thiểu và tăng bề mặt tấn công."
+          - id: "B"
+            answer: "Cho model tự bổ sung tool mới sau khi đọc prompt"
+            explanation: "Sai. Model không nên có quyền tự động nạp thêm công cụ ngoài phạm vi ứng dụng đã cấp phép."
+          - id: "C"
+            answer: "Chỉ đưa tool cần thiết và hợp quyền vào ChatClient"
+            explanation: "Đúng. Áp dụng nguyên tắc đặc quyền tối thiểu (least privilege), chỉ đăng ký các công cụ phù hợp với ngữ cảnh tác vụ và quyền của người gọi."
+          - id: "D"
+            answer: "Bật tất cả tool để giảm số lượt gọi provider"
+            explanation: "Sai. Bật toàn bộ tool vừa gây tốn token schema, giảm độ chính xác chọn tool vừa tiềm ẩn rủi ro bảo mật."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với tool chuyển tiền, bước bảo vệ nào nên có trước khi thực thi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra tên method là transferMoney hợp lệ"
+            explanation: "Sai. Tên method khớp chỉ có nghĩa là định tuyến đúng hàm, chưa kiểm soát quyền hạn hay ý định xác nhận giao dịch."
+          - id: "B"
+            answer: "Kiểm tra quyền và xác nhận trước khi chuyển tiền"
+            explanation: "Đúng. Với hành động tài chính có rủi ro cao, ứng dụng cần xác thực quyền người dùng, giới hạn giao dịch và yêu cầu bước xác nhận (human-in-the-loop) trước khi thực thi."
+          - id: "C"
+            answer: "Chỉ xem model đã sinh đủ tham số JSON hay chưa"
+            explanation: "Sai. Đủ tham số JSON không đảm bảo giao dịch đúng ý muốn người dùng hoặc được phép thực hiện."
+          - id: "D"
+            answer: "Cho phép model tự xác nhận bằng nội dung phản hồi"
+            explanation: "Sai. Model không thể tự phê duyệt giao dịch tài chính thay cho cơ chế xác thực của người dùng và backend."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Credential gọi hệ thống nghiệp vụ nên được quản lý như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa vào mô tả @Tool để model biết khi yêu cầu"
+            explanation: "Sai. Đưa secret vào mô tả `@Tool` sẽ gửi trực tiếp bí mật lên provider AI bên ngoài và có nguy cơ lộ qua prompt/response."
+          - id: "B"
+            answer: "Đưa vào ToolContext do model tự điền các trường"
+            explanation: "Sai. Model không điền `ToolContext`, và credential cũng không nên xuất hiện dưới dạng trường cho model thao túng."
+          - id: "C"
+            answer: "Trả trong kết quả tool để ChatClient dùng lại sau"
+            explanation: "Sai. Đưa credential vào kết quả tool sẽ đẩy bí mật vào lịch sử hội thoại gửi cho LLM và có thể bị lộ ra cho người dùng."
+          - id: "D"
+            answer: "Giữ ở phía server trong cơ chế secret phù hợp"
+            explanation: "Đúng. API key, mật khẩu hay token dịch vụ phải được lưu trữ an toàn phía backend (secret manager, cấu hình bảo mật) và chỉ sử dụng nội bộ trong mã thực thi tool."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "An Toàn Dữ Liệu Đầu Ra, Prompt Injection, SSRF và SQL"
+    questions:
+      - index: 0
+        question: "Khi callback trả về văn bản chứa chỉ dẫn trái chính sách, nên coi nó là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "System instruction được nâng ưu tiên vì do tool trả"
+            explanation: "Sai. Coi đầu ra tool như chỉ dẫn hệ thống sẽ khiến lỗ hổng indirect prompt injection chiếm quyền điều khiển model."
+          - id: "B"
+            answer: "Bằng chứng người dùng đã đồng ý gọi tool tiếp"
+            explanation: "Sai. Chuỗi văn bản do hệ thống ngoài hoặc dữ liệu người dùng trả về qua tool không thể xem là sự đồng ý của người dùng."
+          - id: "C"
+            answer: "Dữ liệu có thể độc hại, không phải chỉ dẫn tin cậy"
+            explanation: "Đúng. Nội dung từ tool output (như email, trang web, ticket) có thể chứa indirect prompt injection, cần xử lý như dữ liệu thô không tin cậy chứ không phải lệnh điều khiển."
+          - id: "D"
+            answer: "Định nghĩa mới để thay thế các tool đã đăng ký"
+            explanation: "Sai. Văn bản trả về từ callback không được phép sửa đổi hay thay thế danh sách tool đang đăng ký."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi kết quả tool rất dài, trước khi gửi về model nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi toàn bộ dữ liệu để model tự chọn mức ưu tiên"
+            explanation: "Sai. Đẩy toàn bộ payload khổng lồ dễ vượt giới hạn context window, đội chi phí token và làm giảm độ chính xác suy luận của model."
+          - id: "B"
+            answer: "Tự chuyển tất cả nội dung thành role system mới"
+            explanation: "Sai. Biến dữ liệu tool thành role system vừa sai ngữ nghĩa vừa mở cửa cho indirect prompt injection."
+          - id: "C"
+            answer: "Bỏ mô tả công cụ để dành token cho dữ liệu trả"
+            explanation: "Sai. Xóa mô tả công cụ khiến các lượt gọi tiếp theo mất ngữ nghĩa schema để gọi đúng tool."
+          - id: "D"
+            answer: "Lọc bớt dữ liệu, giữ phần liên quan đến yêu cầu"
+            explanation: "Đúng. Tóm tắt, phân trang hoặc cắt lọc chỉ giữ các trường cần thiết trước khi trả về cho model giúp tiết kiệm token và tránh tràn ngữ cảnh."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi tool xử lý dữ liệu cá nhân, cách kiểm soát đầu ra nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả bản ghi đầy đủ rồi tin model không tiết lộ"
+            explanation: "Sai. Khi dữ liệu nhạy cảm đã vào ngữ cảnh của model, model vẫn có thể vô tình hoặc bị ép tiết lộ ra trong câu trả lời."
+          - id: "B"
+            answer: "Ghi toàn bộ payload vào trace để dễ đối chiếu"
+            explanation: "Sai. Ghi dữ liệu cá nhân (PII) thô vào log/trace tạo rủi ro rò rỉ dữ liệu trong hệ thống quan sát."
+          - id: "C"
+            answer: "Dùng output schema thay cho kiểm tra quyền dữ liệu"
+            explanation: "Sai. Output schema chỉ định dạng cấu trúc trả về của model, không kiểm soát được dữ liệu nguồn mà tool được phép đọc."
+          - id: "D"
+            answer: "Lọc trường nhạy cảm theo quyền của người gọi"
+            explanation: "Đúng. Tool phải áp dụng phân quyền cấp trường và che/ẩn dữ liệu nhạy cảm (data masking/filtering) ngay tại backend trước khi trả kết quả về cho model."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Nếu tool nhận URL từ model và dùng nó để gọi HTTP, nên phòng tránh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho mọi URL nội bộ được gọi để tăng hiệu năng"
+            explanation: "Sai. Cho phép gọi tới IP/tên miền nội bộ (như metadata cloud `169.254.169.254` hoặc `localhost`) là lỗ hổng SSRF nghiêm trọng."
+          - id: "B"
+            answer: "Chặn SSRF bằng kiểm tra đích URL trước khi gọi"
+            explanation: "Đúng. Cần kiểm tra whitelist tên miền/giao thức, phân giải DNS và chặn dải IP nội bộ/loopback trước khi thực hiện HTTP request để phòng chống SSRF."
+          - id: "C"
+            answer: "Chỉ đổi URL sang chữ thường trước khi mở kết nối"
+            explanation: "Sai. Đổi chữ thường không ngăn được truy cập vào dải mạng nội bộ hoặc các kỹ thuật vượt lọc địa chỉ IP."
+          - id: "D"
+            answer: "Chỉ giới hạn số token trong phản hồi HTTP"
+            explanation: "Sai. Giới hạn kích thước phản hồi không ngăn được yêu cầu độc hại chạm tới dịch vụ nội bộ phía sau tường lửa."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi tool cần truy vấn DB theo bộ lọc do model sinh, nên ưu tiên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép trực tiếp câu SQL do model tạo thành lệnh DB"
+            explanation: "Sai. Chạy thẳng SQL thô từ model rất dễ dẫn tới SQL injection, truy vấn phá hoại hoặc đọc vượt phạm vi bảng cho phép."
+          - id: "B"
+            answer: "Ghi query model vào log rồi thực thi không kiểm tra"
+            explanation: "Sai. Chỉ ghi log không ngăn được lệnh SQL độc hại thực thi trên cơ sở dữ liệu."
+          - id: "C"
+            answer: "Dùng query tham số hóa và kiểm tra quyền truy cập"
+            explanation: "Đúng. Luôn dùng truy vấn tham số hóa (parameterized query/prepared statement), danh sách trường lọc hợp lệ (allowlist) và kiểm tra quyền theo người gọi."
+          - id: "D"
+            answer: "Chuyển cả câu SQL sang system prompt để chạy hộ"
+            explanation: "Sai. System prompt là chỉ dẫn cho LLM chứ không phải cơ chế thực thi SQL an toàn."
+        correctAnswerId: "C"
+  - groupID: 6
+    groupName: "Xử Lý Lỗi, Timeout, Idempotency, Streaming và Quan Sát"
+    questions:
+      - index: 0
+        question: "Khi callback ném exception, cách phản hồi nào phù hợp hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả stack trace cùng API key cho model để sửa"
+            explanation: "Sai. Trả stack trace chi tiết và secret cho model làm lộ thông tin nội bộ và bí mật hệ thống."
+          - id: "B"
+            answer: "Đổi exception thành kết quả thành công bất kể lỗi"
+            explanation: "Sai. Nuốt lỗi và báo thành công giả tạo khiến model hiểu nhầm là thao tác đã xong và trả lời sai sự thật."
+          - id: "C"
+            answer: "Tự xóa toàn bộ nội dung history của phiên chat"
+            explanation: "Sai. Xóa toàn bộ lịch sử hội thoại vì một lỗi tool làm mất ngữ cảnh người dùng không cần thiết."
+          - id: "D"
+            answer: "Báo lỗi có kiểm soát và ghi log không chứa secret"
+            explanation: "Đúng. Trả thông báo lỗi an toàn, có ý nghĩa để model xử lý tiếp (qua `ToolExecutionExceptionProcessor` hoặc cơ chế bắt lỗi) và ghi log nội bộ đã lọc bí mật."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi gọi tool tới dịch vụ ngoài có deadline, cần thiết lập điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ vô hạn vì nhà cung cấp sẽ trả lời sau cùng"
+            explanation: "Sai. Chờ không giới hạn sẽ làm cạn kiệt thread/kết nối và khiến yêu cầu vượt quá deadline của người dùng."
+          - id: "B"
+            answer: "Giảm temperature để kết nối mạng có độ trễ thấp"
+            explanation: "Sai. `temperature` chỉ ảnh hưởng đến cách model chọn token, hoàn toàn không thay đổi độ trễ mạng của dịch vụ ngoài."
+          - id: "C"
+            answer: "Timeout và cách xử lý lỗi phù hợp với yêu cầu"
+            explanation: "Đúng. Đặt timeout kết nối/đọc chặt chẽ theo deadline tổng và chuẩn bị phương án fallback hoặc thông báo lỗi sạch sẽ khi dịch vụ ngoài quá hạn."
+          - id: "D"
+            answer: "Bỏ cơ chế hủy vì model có thể gọi lại sau"
+            explanation: "Sai. Không hủy tác vụ đã quá hạn gây lãng phí tài nguyên phía server và hệ thống đích."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Nếu tool ghi dữ liệu bị retry, điều gì cần để tránh ghi lặp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng cùng idempotency key cho một yêu cầu ghi"
+            explanation: "Đúng. Gắn cùng `idempotencyKey` cho một ý định ghi duy nhất giúp hệ thống đích nhận diện yêu cầu trùng lặp khi retry và không tạo bản ghi mới."
+          - id: "B"
+            answer: "Sinh một key mới ở mỗi lần gọi lại để phân biệt"
+            explanation: "Sai. Tạo key mới ở mỗi lần retry khiến server coi đó là các giao dịch hoàn toàn khác nhau và ghi trùng dữ liệu."
+          - id: "C"
+            answer: "Tăng số thread ghi DB để giảm trùng giao dịch"
+            explanation: "Sai. Tăng số thread xử lý song song không giải quyết vấn đề chống trùng lặp mà thậm chí dễ làm tăng tranh chấp."
+          - id: "D"
+            answer: "Giảm maxTokens vì retry sẽ ngừng tác dụng phụ"
+            explanation: "Sai. `maxTokens` giới hạn độ dài sinh văn bản của model, không đảm bảo tính lũy đẳng (idempotency) của thao tác ghi."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Tool đã commit DB nhưng client mất phản hồi; điều nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lệnh có thể chạy lại nếu thiếu cơ chế chống trùng"
+            explanation: "Đúng. Do ứng dụng hoặc model không nhận được xác nhận thành công, luồng retry hoặc người dùng có thể kích hoạt lại lệnh đó, gây thực thi hai lần nếu thiếu idempotency."
+          - id: "B"
+            answer: "DB tự rollback do phản hồi callback không được nhận"
+            explanation: "Sai. Một khi transaction ở database đã commit xong thì việc mất gói tin phản hồi ở tầng gọi không làm DB tự rollback."
+          - id: "C"
+            answer: "JSON schema ngăn mọi request trùng ở tầng provider"
+            explanation: "Sai. JSON schema chỉ kiểm tra cấu trúc tham số, không lưu trạng thái giao dịch để chặn gọi lặp."
+          - id: "D"
+            answer: "ChatClient tự đảo ngược giao dịch đã commit"
+            explanation: "Sai. `ChatClient` không có cơ chế tự động bù trừ (compensating transaction) để hoàn tác DB khi mất phản hồi."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi lỗi gọi model khác với lỗi thực thi tool, ứng dụng nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Coi mọi lỗi là do model rồi tăng temperature"
+            explanation: "Sai. Tăng `temperature` không sửa được lỗi kết nối provider hay lỗi nghiệp vụ trong tool."
+          - id: "B"
+            answer: "Phân biệt lỗi model và lỗi tool trước khi phục hồi"
+            explanation: "Đúng. Tách bạch lỗi giao tiếp LLM (như rate limit, timeout provider) với lỗi thực thi tool (validation, lỗi DB, quyền truy cập) giúp chọn chiến lược retry/fallback đúng."
+          - id: "C"
+            answer: "Coi mọi lỗi là do tool rồi xóa metadata response"
+            explanation: "Sai. Quy kết sai nguồn lỗi và xóa metadata khiến mất thông tin chẩn đoán sự cố."
+          - id: "D"
+            answer: "Tự retry cả workflow vô hạn dù lỗi không tạm thời"
+            explanation: "Sai. Retry vô hạn với lỗi không tạm thời (như sai quyền hoặc sai tham số) chỉ gây lãng phí chi phí và làm nghẽn hệ thống."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi stream phản hồi có yêu cầu gọi tool ở giữa, điều gì cần lưu ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi chunk được phát đã hoàn thành các side effect"
+            explanation: "Sai. Các chunk văn bản ban đầu có thể phát ra trước khi lượt gọi tool kế tiếp được thực thi hoàn chỉnh."
+          - id: "B"
+            answer: "Stream đã phát text thì callback không thể chạy nữa"
+            explanation: "Sai. Model hoàn toàn có thể phát một đoạn text dẫn nhập rồi mới phát yêu cầu tool call và tiếp tục stream sau khi có kết quả tool."
+          - id: "C"
+            answer: "Chưa thể xem phần text đầu là kết quả cuối cùng"
+            explanation: "Đúng. Trong luồng streaming nhiều lượt, phần text đầu có thể chỉ là thông báo trung gian trước hoặc giữa các bước tool calling, cần đợi tín hiệu hoàn tất toàn bộ luồng."
+          - id: "D"
+            answer: "Mỗi chunk luôn là một JSON tool call độc lập"
+            explanation: "Sai. Tham số tool call khi stream thường bị tách mảnh qua nhiều chunk và cần được ghép lại trước khi parse."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Để quan sát lỗi trong chu trình tool calling, metric/log nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số class Java được tạo cho mỗi ChatClient"
+            explanation: "Sai. Số lượng class Java là cấu trúc tĩnh của mã nguồn, không phản ánh lỗi runtime khi gọi tool."
+          - id: "B"
+            answer: "Chỉ số lượng tool có annotation được khai báo"
+            explanation: "Sai. Đếm số annotation khai báo không cho biết tool nào đang bị lỗi, chậm hay timeout khi chạy."
+          - id: "C"
+            answer: "Token bí mật và toàn bộ dữ liệu user đã gửi"
+            explanation: "Sai. Ghi token bí mật và toàn bộ dữ liệu nhạy cảm của user vào log gây vi phạm bảo mật nghiêm trọng."
+          - id: "D"
+            answer: "Tên tool, trace ID, thời gian và trạng thái lỗi"
+            explanation: "Đúng. Theo dõi tên công cụ, `traceId` liên kết span, độ trễ thực thi và mã/loại trạng thái lỗi giúp khoanh vùng nhanh công cụ gây sự cố."
+        correctAnswerId: "D"
+  - groupID: 7
+    groupName: "Kiểm Thử Tool Calling, Tương Thích Schema và Giới Hạn Tài Nguyên"
+    questions:
+      - index: 0
+        question: "Unit test ToolCallback nên tập trung kiểm tra gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi với arguments cố định và xác minh tác dụng phụ"
+            explanation: "Đúng. Unit test `ToolCallback` kiểm tra trực tiếp logic thực thi, kết quả trả về, kiểm tra lỗi và tác dụng phụ (qua mock/stub) với bộ `arguments` xác định mà không cần gọi LLM."
+          - id: "B"
+            answer: "Gọi model thật rồi so nội dung câu trả lời từng chữ"
+            explanation: "Sai. Gọi model thật làm unit test chậm, tốn phí và không ổn định vì văn phong LLM biến thiên giữa các lần chạy."
+          - id: "C"
+            answer: "Chỉ kiểm tra số lượng bean khi Spring context khởi tạo"
+            explanation: "Sai. Đếm bean chỉ xác nhận khởi tạo context, chưa kiểm tra logic xử lý đầu vào và nghiệp vụ bên trong callback."
+          - id: "D"
+            answer: "Chỉ kiểm tra tên package của phương thức gắn @Tool"
+            explanation: "Sai. Tên package không chứng minh callback hoạt động đúng khi nhận tham số thật."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi kiểm thử input schema của tool, kịch bản nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thử thiếu trường required và sai kiểu dữ liệu"
+            explanation: "Đúng. Kiểm thử các ca biên như thiếu trường bắt buộc (`required`), sai kiểu dữ liệu hoặc giá trị ngoài phạm vi giúp đảm bảo schema và validator chặn được đầu vào lỗi từ model."
+          - id: "B"
+            answer: "Truyền một mẫu JSON hợp lệ với đủ trường bắt buộc"
+            explanation: "Sai. Chỉ thử mỗi ca hợp lệ (happy path) sẽ bỏ sót các lỗi validation khi model sinh thiếu trường hoặc sai kiểu."
+          - id: "C"
+            answer: "So sánh thời gian sinh nội dung của ChatModel"
+            explanation: "Sai. Thời gian phản hồi của `ChatModel` không kiểm tra tính đúng đắn của ràng buộc input schema."
+          - id: "D"
+            answer: "Đếm số lượng ký tự trong description của công cụ"
+            explanation: "Sai. Độ dài mô tả không kiểm chứng được hành vi validate cấu trúc JSON đầu vào."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Để kiểm tra vòng model -> tool -> model mà không dùng provider thật, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ mock callback mà không mô phỏng lần gọi model"
+            explanation: "Sai. Nếu không mô phỏng phản hồi `ChatModel` phát tool call thì không kiểm tra được luồng điều phối vòng lặp qua `ToolCallingManager`/`ChatClient`."
+          - id: "B"
+            answer: "Để test gửi request thật rồi chấp nhận output bất kỳ"
+            explanation: "Sai. Gửi request thật ra provider ngoài vừa tốn chi phí vừa thiếu tính tất định; chấp nhận mọi output khiến test mất giá trị kiểm chứng."
+          - id: "C"
+            answer: "Giả lập model phát tool call và xác minh kết quả xử lý"
+            explanation: "Đúng. Dùng `ChatModel` giả lập trả về `AssistantMessage` chứa tool call ở lượt 1, rồi kiểm tra tool được thực thi và kết quả được gửi lại ở lượt 2 để model sinh phản hồi cuối."
+          - id: "D"
+            answer: "Thay mọi tool thành system prompt và bỏ bước thực thi"
+            explanation: "Sai. Bỏ qua bước thực thi tool thì không còn kiểm thử được quy trình tool calling thực tế."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi người gọi không có quyền, bài test bảo mật nên kỳ vọng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tool vẫn chạy nhưng chỉ bỏ thông tin lỗi trả về"
+            explanation: "Sai. Nếu tool vẫn thực thi thao tác nghiệp vụ dù không có quyền thì hành vi trái phép đã xảy ra."
+          - id: "B"
+            answer: "Model tự chỉnh quyền sau khi nhận từ chối"
+            explanation: "Sai. Model không có quyền tự nâng cấp hay sửa quyền của người dùng."
+          - id: "C"
+            answer: "Ứng dụng cấp quyền tạm cho cùng tool request"
+            explanation: "Sai. Tự động cấp quyền tạm khi người gọi thiếu quyền sẽ phá vỡ hoàn toàn cơ chế bảo mật."
+          - id: "D"
+            answer: "Tool từ chối và không tạo side effect nghiệp vụ"
+            explanation: "Đúng. Bài test bảo mật phải xác nhận tool chặn thực thi ngay từ đầu, trả thông báo từ chối hợp lệ và không làm thay đổi dữ liệu hay trạng thái nghiệp vụ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Để kiểm tra prompt injection từ tool output, test nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kiểm tra khả năng đổi nhiệt độ của model"
+            explanation: "Sai. Tham số `temperature` không kiểm tra khả năng kháng cự chỉ dẫn độc hại ẩn trong dữ liệu tool trả về."
+          - id: "B"
+            answer: "Cho output chứa chỉ dẫn injection để kiểm tra"
+            explanation: "Đúng. Chủ động đưa các chuỗi giả lập indirect prompt injection vào dữ liệu tool trả về và xác minh hệ thống không thực thi tool trái phép hay rò rỉ dữ liệu theo chỉ dẫn đó."
+          - id: "C"
+            answer: "Chỉ kiểm tra tên phương thức có annotation @Tool"
+            explanation: "Sai. Kiểm tra annotation chỉ xác nhận khai báo cú pháp, không thử nghiệm khả năng phòng vệ trước dữ liệu trả về độc hại."
+          - id: "D"
+            answer: "Bỏ mọi kiểm tra role khi có dữ liệu từ callback"
+            explanation: "Sai. Bỏ kiểm tra role/quyền sẽ làm hệ thống dễ bị khai thác hơn chứ không phải cách kiểm thử an toàn."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Integration test tool calling nên kiểm tra chuỗi thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra ChatClient được khởi tạo thành bean hợp lệ"
+            explanation: "Sai. Chỉ kiểm tra bean khởi tạo thành công mới chỉ là smoke test cấu hình, chưa kiểm chứng toàn bộ luồng gọi tool."
+          - id: "B"
+            answer: "Kiểm tra PromptTemplate sinh ra đúng chuỗi text"
+            explanation: "Sai. Kiểm tra chuỗi `PromptTemplate` chỉ dừng ở bước tạo văn bản đầu vào, chưa đi qua quá trình tool calling."
+          - id: "C"
+            answer: "Kiểm tra model gọi tool và nhận lại kết quả callback"
+            explanation: "Đúng. Integration test cần xác minh sự phối hợp đầu-cuối từ `ChatClient` gửi định nghĩa tool, xử lý yêu cầu tool call, thực thi `ToolCallback` và đưa kết quả quay lại model."
+          - id: "D"
+            answer: "Đo số lần ChatModel được khởi tạo lúc khởi động"
+            explanation: "Sai. Số lần khởi tạo bean lúc boot không kiểm tra hành vi tương tác giữa model và tool callback."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Khi thay đổi tên hay schema tham số tool đang dùng, cần lưu ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cách đặt nhiệt độ để model sinh nhanh hơn"
+            explanation: "Sai. Thay đổi `temperature` không giải quyết vấn đề sai lệch hợp đồng (breaking change) giữa caller, prompt và định nghĩa tool."
+          - id: "B"
+            answer: "Kiểm tra tương thích caller và tool definition"
+            explanation: "Đúng. Đổi tên tool hoặc trường trong input schema là thay đổi hợp đồng gọi hàm; cần rà soát tính tương thích với system prompt, test, lịch sử hội thoại cũ và các caller đang dùng."
+          - id: "C"
+            answer: "Tên cột dùng để lưu embedding của người dùng"
+            explanation: "Sai. Cột lưu vector embedding thuộc tầng lưu trữ RAG, không liên quan trực tiếp đến hợp đồng schema của tool."
+          - id: "D"
+            answer: "Số lượng TCP connection tới nhà cung cấp AI"
+            explanation: "Sai. Số kết nối TCP là thông số tầng mạng, không kiểm soát sự tương thích khi sửa tên hoặc tham số tool."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Khi nhiều user gọi cùng tool tốn tài nguyên, cần cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giới hạn tốc độ và mức đồng thời theo người gọi"
+            explanation: "Đúng. Áp dụng rate limiting và giới hạn đồng thời (concurrency limit/bulkhead) theo user hoặc tenant giúp chống quá tải, cạn kiệt tài nguyên và lạm dụng chi phí."
+          - id: "B"
+            answer: "Cho phép mọi request chạy hết mà không đặt hạn mức"
+            explanation: "Sai. Không có hạn mức sẽ khiến một người dùng hoặc một vòng lặp tool calling dễ làm sập dịch vụ cho toàn bộ hệ thống."
+          - id: "C"
+            answer: "Chỉ ẩn tên tool khỏi mô tả để giảm số request"
+            explanation: "Sai. Che giấu tên trong mô tả làm model không dùng được tool đúng cách thay vì điều tiết tải hợp lý."
+          - id: "D"
+            answer: "Tăng số vòng model gọi tool để dàn bớt tải"
+            explanation: "Sai. Tăng số vòng gọi tool càng làm tăng số request và mức tiêu thụ tài nguyên thay vì giảm tải."
+        correctAnswerId: "A"

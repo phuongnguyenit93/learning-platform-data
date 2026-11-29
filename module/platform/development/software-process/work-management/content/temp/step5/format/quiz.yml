@@ -1,0 +1,916 @@
+quiz:
+  - groupID: 1
+    groupName: "Tiếp nhận nhu cầu, quản lý backlog, chia nhỏ và ưu tiên"
+    questions:
+      - index: 0
+        question: "Khi tiếp nhận một yêu cầu phát triển chưa rõ, hành động nào nên thực hiện trước khi chia task?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo ngay các task theo từng lớp kỹ thuật rồi bổ sung yêu cầu khi triển khai"
+            explanation: "Sai: Chia task kỹ thuật khi chưa hiểu đúng bài toán dễ dẫn đến thiết kế sai hướng và phải làm lại nhiều lần."
+          - id: "B"
+            answer: "Trao đổi để làm rõ kết quả mong đợi và điều kiện chấp nhận với bên yêu cầu"
+            explanation: "Đúng: Cần xác nhận mục tiêu đầu ra, phạm vi và điều kiện chấp nhận (Acceptance Criteria) trước khi phân rã công việc để mọi người làm đúng thứ cần bàn giao."
+          - id: "C"
+            answer: "Ước lượng theo thời gian dự kiến rồi khóa phạm vi để giữ tiến độ ban đầu"
+            explanation: "Sai: Ước lượng và khóa phạm vi trên một yêu cầu còn mơ hồ sẽ tạo ra cam kết thiếu thực tế."
+          - id: "D"
+            answer: "Chuyển thẳng vào cột đang làm để phát hiện nhu cầu trong lúc viết mã"
+            explanation: "Sai: Đưa việc chưa rõ vào cột đang làm (In Progress) làm lãng phí năng lực thực thi và dễ bị chặn giữa chừng."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Backlog sản phẩm chủ yếu giúp nhóm quản lý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thứ tự nhu cầu để chọn phần mang lại giá trị tiếp theo cho sản phẩm"
+            explanation: "Đúng: Product backlog là danh sách động được sắp xếp thứ tự ưu tiên theo giá trị, rủi ro và phụ thuộc để nhóm kéo các hạng mục quan trọng tiếp theo vào làm."
+          - id: "B"
+            answer: "Lịch sử mọi commit và cách khôi phục mã nguồn khi có sự cố triển khai"
+            explanation: "Sai: Lịch sử commit và khôi phục mã thuộc trách nhiệm của hệ thống quản lý phiên bản (Git) và quy trình phát hành."
+          - id: "C"
+            answer: "Danh sách công việc cố định đã giao cho từng thành viên từ đầu dự án"
+            explanation: "Sai: Backlog liên tục được tinh chỉnh (refinement) theo phản hồi mới, không phải bản phân công cứng bất biến từ đầu."
+          - id: "D"
+            answer: "Bảng theo dõi thời gian trực ca và hiệu suất làm việc của từng cá nhân"
+            explanation: "Sai: Theo dõi trực ca hay chấm công không phải mục đích của backlog sản phẩm."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Cách chia nhỏ một hạng mục lớn nào giúp nhận phản hồi nghiệp vụ sớm nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia lần lượt thành thiết kế database, backend và giao diện độc lập"
+            explanation: "Sai: Chia ngang theo tầng kỹ thuật (horizontal slicing) khiến người dùng không thể dùng thử hay phản hồi nghiệp vụ cho đến khi cả ba tầng ghép lại xong."
+          - id: "B"
+            answer: "Chia thành các phần chức năng có thể kiểm chứng giá trị từ đầu đến cuối"
+            explanation: "Đúng: Chia dọc (vertical slicing) tạo ra từng lát cắt hoàn chỉnh chạy được từ UI/API xuống dữ liệu, giúp demo và lấy phản hồi sớm."
+          - id: "C"
+            answer: "Chia theo số giờ mỗi lập trình viên dự kiến dành cho một tầng kỹ thuật"
+            explanation: "Sai: Chia theo giờ công từng tầng không tạo ra đơn vị giá trị độc lập để stakeholder nghiệm thu sớm."
+          - id: "D"
+            answer: "Chia thành các tài liệu thiết kế trước rồi mới tạo một hạng mục kiểm thử"
+            explanation: "Sai: Tách riêng tài liệu rồi dồn kiểm thử về cuối làm chậm vòng phản hồi và tăng rủi ro tích hợp muộn."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Dấu hiệu nào cho thấy một task đã đủ rõ để nhóm bắt đầu thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có tên người nhận task và ngày kết thúc dù kết quả mong đợi chưa rõ"
+            explanation: "Sai: Biết người làm và hạn chót nhưng không rõ kết quả cần đạt sẽ khiến người thực hiện làm lệch kỳ vọng."
+          - id: "B"
+            answer: "Mục tiêu, điều kiện hoàn thành và phụ thuộc quan trọng đã rõ"
+            explanation: "Đúng: Theo chuẩn Definition of Ready, một hạng mục sẵn sàng triển khai khi mục tiêu, tiêu chí chấp nhận và các phụ thuộc chặn chính đã được giải tỏa hoặc xác định rõ."
+          - id: "C"
+            answer: "Đã được gắn nhãn mức ưu tiên cao mà chưa thảo luận phạm vi cần làm"
+            explanation: "Sai: Gắn nhãn ưu tiên cao không thay thế cho việc thống nhất phạm vi và cách kiểm chứng."
+          - id: "D"
+            answer: "Có nhiều bình luận trao đổi nhưng chưa thống nhất cách kiểm chứng kết quả"
+            explanation: "Sai: Nhiều bình luận nhưng chưa chốt kết quả kiểm chứng càng cho thấy yêu cầu còn chưa thống nhất."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Trong một board công việc, các cột nên thể hiện thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trạng thái thực tế của luồng xử lý, kể cả chờ duyệt hoặc đang bị chặn"
+            explanation: "Đúng: Board phản ánh trung thực dòng chảy giá trị (value stream) qua từng công đoạn và điểm chờ thực tế, giúp phát hiện nhanh nơi bị tắc nghẽn."
+          - id: "B"
+            answer: "Bậc thâm niên của người phụ trách thay cho trạng thái xử lý công việc"
+            explanation: "Sai: Chia cột theo thâm niên cá nhân không giúp theo dõi công việc đang ở bước nào hay tắc ở đâu."
+          - id: "C"
+            answer: "Nhóm công nghệ sử dụng dù các bước xử lý thực tế không được thể hiện"
+            explanation: "Sai: Phân cột theo công nghệ mà giấu mất trạng thái xử lý thực tế khiến nhóm không thấy được nút thắt trên quy trình."
+          - id: "D"
+            answer: "Mức độ quan trọng của khách hàng thay cho các bước bàn giao trong nhóm"
+            explanation: "Sai: Độ quan trọng khách hàng thể hiện qua ưu tiên/swimlane chứ không thay thế các trạng thái quy trình của cột."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Khi backlog có nhiều yêu cầu cùng cấp bách, yếu tố nào giúp ưu tiên hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cân nhắc giá trị, rủi ro, hạn chót và phụ thuộc của các hạng mục"
+            explanation: "Đúng: Đánh giá đa chiều theo chi phí trì hoãn (giá trị, hạn chót thực), rủi ro giảm nhẹ và chuỗi phụ thuộc giúp chọn đúng việc cần làm trước."
+          - id: "B"
+            answer: "Ưu tiên theo thời điểm người đưa yêu cầu nhắc lại nhiều lần nhất"
+            explanation: "Sai: Xử lý theo người thúc giục nhiều nhất dễ làm xáo trộn mục tiêu sản phẩm và bỏ sót việc quan trọng hơn."
+          - id: "C"
+            answer: "Ưu tiên công việc dễ nhất để số ticket đóng trong ngày tăng nhanh"
+            explanation: "Sai: Làm việc dễ để làm đẹp số lượng ticket đóng nhưng bỏ qua hạng mục giá trị cao hoặc rủi ro lớn không tạo ra tiến bộ thực."
+          - id: "D"
+            answer: "Ưu tiên theo cấp bậc người tạo ticket mà không xem xét ảnh hưởng"
+            explanation: "Sai: Dựa thuần vào chức danh người yêu cầu mà bỏ qua tác động nghiệp vụ và rủi ro kỹ thuật dễ gây phân bổ nguồn lực sai."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi một ticket mô tả cả tính năng lẫn sửa lỗi không liên quan, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên ticket vì gom công việc giúp giảm số dòng trên board"
+            explanation: "Sai: Gom hai việc không liên quan vào một ticket khiến chỉ cần một phần bị chặn thì phần kia cũng bị kẹt theo khi review và phát hành."
+          - id: "B"
+            answer: "Tách các kết quả độc lập để theo dõi và nghiệm thu riêng"
+            explanation: "Đúng: Mỗi hạng mục nên gắn với một kết quả kiểm chứng độc lập để dễ ưu tiên, đo lường thời gian hoàn thành chính xác và phát hành từng phần."
+          - id: "C"
+            answer: "Chuyển tất cả sang một người để không cần chia trách nhiệm thực hiện"
+            explanation: "Sai: Dồn hết cho một người không giải quyết việc hai đầu ra khác nhau có mức ưu tiên và vòng đời kiểm thử khác nhau."
+          - id: "D"
+            answer: "Đánh dấu hoàn tất ngay khi một phần được triển khai để giữ nhịp báo cáo"
+            explanation: "Sai: Đánh dấu Done khi vẫn còn phần lỗi chưa sửa làm sai lệch trạng thái hoàn thành."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Điều gì phân biệt task phụ thuộc với task chỉ có cùng người thực hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Task phụ thuộc luôn có độ ưu tiên thấp hơn hạng mục được giao trước"
+            explanation: "Sai: Phụ thuộc nói về thứ tự ràng buộc kỹ thuật/dữ liệu chứ không mặc định task phụ thuộc có độ ưu tiên thấp hơn."
+          - id: "B"
+            answer: "Task cần đầu ra của task khác để có thể tiếp tục công việc"
+            explanation: "Đúng: Phụ thuộc thực sự xảy ra khi task sau đòi hỏi kết quả, hợp đồng API hoặc dữ liệu bàn giao từ task trước mới triển khai hoặc kiểm chứng xong được."
+          - id: "C"
+            answer: "Task phụ thuộc phải dùng chung công nghệ với công việc khác trong nhóm"
+            explanation: "Sai: Hai task khác công nghệ (ví dụ mobile app và backend REST API) vẫn có phụ thuộc chặt vào nhau."
+          - id: "D"
+            answer: "Task phụ thuộc luôn thuộc cùng một sprint và cùng ngày hết hạn xử lý"
+            explanation: "Sai: Phụ thuộc có thể vắt qua nhiều sprint hoặc nhiều nhóm khác nhau."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi cần lập kế hoạch với phụ thuộc chưa chắc chắn, lựa chọn nào hợp lý nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi rõ giả định, người phụ trách và phương án khi đầu ra đến chậm"
+            explanation: "Đúng: Minh bạch hóa giả định phụ thuộc, chủ sở hữu đầu ra và kịch bản dự phòng (như mock contract, hoán đổi thứ tự việc) giúp giảm bị động khi có trễ."
+          - id: "B"
+            answer: "Xem phụ thuộc là hoàn tất để kế hoạch không xuất hiện rủi ro trên board"
+            explanation: "Sai: Che giấu rủi ro trên board khiến nhóm bất ngờ khi tích hợp ở phút cuối."
+          - id: "C"
+            answer: "Tự tăng ước lượng của mọi task lên gấp đôi mà không phân loại nguyên nhân"
+            explanation: "Sai: Nhân đôi ước lượng cào bằng không giúp kiểm soát điểm nghẽn phụ thuộc thực tế."
+          - id: "D"
+            answer: "Loại phụ thuộc khỏi thông tin ticket cho đến ngày cần bàn giao kết quả"
+            explanation: "Sai: Chỉ nhìn phụ thuộc vào ngày bàn giao là quá muộn để xử lý."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Một hạng mục nên có tiêu chí hoàn thành như thế nào để giảm tranh cãi bàn giao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tác giả xác nhận phần mã đã hoàn tất và đã đưa vào nhánh chính"
+            explanation: "Sai: Chỉ dựa vào xác nhận chủ quan của người viết mã chưa bảo đảm đáp ứng yêu cầu kiểm thử và chất lượng vận hành."
+          - id: "B"
+            answer: "Kiểm thử viên xác nhận ticket được tiếp nhận vào hàng kiểm tra"
+            explanation: "Sai: Mới tiếp nhận vào hàng chờ kiểm thử chưa phải kết quả đã hoàn thành."
+          - id: "C"
+            answer: "Nhóm xác nhận đủ thời gian thực hiện theo kế hoạch được giao từ đầu"
+            explanation: "Sai: Dùng hết thời gian dự kiến không đồng nghĩa kết quả đã đạt chất lượng bàn giao."
+          - id: "D"
+            answer: "Diễn đạt bằng kết quả có thể kiểm chứng, bao gồm chất lượng cần thiết"
+            explanation: "Đúng: Tiêu chí hoàn thành (Acceptance Criteria + Definition of Done) mô tả rõ hành vi kiểm chứng được và yêu cầu chất lượng (test, review, bảo mật, giám sát) để tránh hiểu khác nhau."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Ước lượng, thiết kế workflow, giới hạn WIP và hệ thống kéo"
+    questions:
+      - index: 0
+        question: "Trong ước lượng công việc, nhóm nên làm gì với phần chưa biết về kỹ thuật?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lấy thời gian của task tương tự làm số chắc chắn mà không kiểm tra khác biệt"
+            explanation: "Sai: Bỏ qua yếu tố chưa biết mới phát sinh sẽ dẫn đến ước lượng lạc quan quá mức."
+          - id: "B"
+            answer: "Cộng số giờ của từng người mà bỏ qua chờ đợi và tích hợp liên nhóm"
+            explanation: "Sai: Thời gian hoàn thành thực tế luôn gồm cả thời gian chờ review, kiểm thử và tích hợp chứ không chỉ giờ code thuần."
+          - id: "C"
+            answer: "Giữ nguyên ước lượng đầu tiên dù bằng chứng mới làm thay đổi giả định"
+            explanation: "Sai: Không cập nhật khi có dữ liệu thực tế làm dự báo ngày càng lệch thực tế."
+          - id: "D"
+            answer: "Nêu mức bất định và cân nhắc bước tìm hiểu trước khi cam kết chi tiết"
+            explanation: "Đúng: Phản ánh rõ khoảng bất định (range) hoặc tách một spike giới hạn thời gian (time-boxed) để kiểm chứng giả định kỹ thuật trước khi cam kết lịch chi tiết."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi dùng story point, cách hiểu nào đúng với mục đích ước lượng tương đối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy đổi cố định mỗi point thành một giờ công cho tất cả thành viên"
+            explanation: "Sai: Quy đổi cứng 1 point = X giờ làm mất ý nghĩa ước lượng tương đối về độ phức tạp, khối lượng và rủi ro."
+          - id: "B"
+            answer: "So sánh độ lớn và bất định giữa các hạng mục trong một nhóm"
+            explanation: "Đúng: Story point dùng để đối chiếu tương đối (so với một hạng mục chuẩn của chính nhóm) dựa trên công sức, độ phức tạp và mức độ bất định, phục vụ lập kế hoạch công suất nhóm."
+          - id: "C"
+            answer: "Dùng point để đo hiệu suất cá nhân và quyết định thưởng theo người"
+            explanation: "Sai: Dùng story point để đánh giá KPI cá nhân sẽ dẫn đến thổi phồng điểm ước lượng và phá vỡ hợp tác nhóm."
+          - id: "D"
+            answer: "Đếm số file dự kiến sửa làm đại diện cho độ lớn của hạng mục"
+            explanation: "Sai: Số file sửa không phản ánh độ phức tạp logic, kiểm thử hay bất định kỹ thuật."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Đối với hạng mục có hạn chót pháp lý, ưu tiên cần xét thêm yếu tố nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tác động nếu trễ mốc và phần phụ thuộc phải giải quyết trước hạn"
+            explanation: "Đúng: Hạng mục tuân thủ pháp lý có chi phí trễ hạn tăng đột biến sau ngày hiệu lực; cần tính ngược thời gian tích hợp, kiểm thử và các phụ thuộc để khởi động kịp lúc."
+          - id: "B"
+            answer: "Số lượng bình luận trên ticket và thời điểm tạo nhãn mức độ khó"
+            explanation: "Sai: Số bình luận trên ticket không phản ánh rủi ro pháp lý hay tiến độ thực hiện."
+          - id: "C"
+            answer: "Khả năng làm xong hạng mục nhỏ khác để tăng throughput trước hạn"
+            explanation: "Sai: Chạy theo số lượng ticket nhỏ mà bỏ lỡ mốc pháp lý bắt buộc sẽ gây thiệt hại lớn."
+          - id: "D"
+            answer: "Mức độ quen thuộc của người phụ trách với công cụ theo dõi công việc"
+            explanation: "Sai: Sự quen thuộc công cụ quản lý ticket không phải yếu tố quyết định độ ưu tiên pháp lý."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi nhóm muốn tăng độ tin cậy của dự báo, cách dùng ước lượng nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi người ước lượng giống nhau để tránh thảo luận các giả định"
+            explanation: "Sai: Ép đồng thuận nhanh mà không bàn các giả định ẩn sẽ làm mất cơ hội phát hiện rủi ro kỹ thuật sớm."
+          - id: "B"
+            answer: "Đối chiếu dự báo với dữ liệu hoàn thành thực tế và cập nhật bất định"
+            explanation: "Đúng: Theo dõi dữ liệu lịch sử thực tế (throughput, cycle time) để hiệu chỉnh dự báo dạng xác suất và thu hẹp dần khoảng bất định khi có thêm thông tin."
+          - id: "C"
+            answer: "Đưa ra một ngày chính xác bất kể có bao nhiêu phụ thuộc chưa xác định"
+            explanation: "Sai: Cam kết một ngày đơn lẻ cứng nhắc khi còn nhiều bất định chỉ tạo kỳ vọng sai cho bên liên quan."
+          - id: "D"
+            answer: "Đo thời gian phát triển trực tiếp và dùng làm dự báo cho toàn bộ luồng"
+            explanation: "Sai: Thời gian code trực tiếp thường nhỏ hơn nhiều so với tổng thời gian đi hết quy trình gồm chờ đợi, review và kiểm thử."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi xuất hiện yêu cầu khẩn cấp giữa nhiều task đang làm, nhóm nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đẩy yêu cầu vào mọi hàng đợi để mỗi người cùng làm ngay một phần nhỏ"
+            explanation: "Sai: Dồn mọi người nhảy vào cùng lúc làm tăng chuyển ngữ cảnh và tắc nghẽn toàn board."
+          - id: "B"
+            answer: "Giữ nguyên mọi cam kết và bí mật giao thêm việc để tránh thay đổi board"
+            explanation: "Sai: Làm việc ngầm ngoài board khiến tải thật bị che giấu và mọi dự báo trở nên sai lệch."
+          - id: "C"
+            answer: "Đánh dấu khẩn cấp cho tất cả ticket còn mở để cân bằng sự chú ý"
+            explanation: "Sai: Khi mọi thứ đều khẩn cấp thì không còn thứ tự ưu tiên nào thực sự được bảo vệ."
+          - id: "D"
+            answer: "Đánh giá chi phí ngắt việc và công khai thứ tự ưu tiên mới"
+            explanation: "Đúng: Thỏa thuận rõ việc nào tạm hoãn hoặc đổi chỗ (trade-off), cập nhật công khai trên board và tôn trọng WIP giúp giảm gián đoạn không kiểm soát."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Mục đích chính của một quy tắc workflow rõ ràng là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến tất cả công việc thành quy trình phê duyệt nhiều tầng không ngoại lệ"
+            explanation: "Sai: Workflow rõ ràng nhằm minh bạch và thông suốt dòng chảy chứ không phải dựng thêm rào cản hành chính thừa."
+          - id: "B"
+            answer: "Thay thế toàn bộ trao đổi giữa thành viên bằng trạng thái công cụ"
+            explanation: "Sai: Công cụ hỗ trợ phối hợp trực quan nhưng không thay thế trao đổi trực tiếp khi làm rõ vấn đề phức tạp."
+          - id: "C"
+            answer: "Quy định điều kiện chuyển bước và trách nhiệm xử lý rõ ràng"
+            explanation: "Đúng: Quy tắc tường minh (explicit policies) như tiêu chí kéo vào/ra từng cột giúp các vai trò hiểu thống nhất khi nào một hạng mục sẵn sàng bàn giao."
+          - id: "D"
+            answer: "Đặt thời hạn cố định cho mỗi trạng thái nhằm giảm biến thiên xử lý"
+            explanation: "Sai: Cố định số giờ cho mỗi trạng thái một cách máy móc không làm biến mất độ phức tạp tự nhiên của công việc."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Nếu cột Review tích tụ nhiều công việc, nhóm nên phản ứng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiếp tục đẩy việc sang Review để số ticket đang làm giảm trên biểu đồ"
+            explanation: "Sai: Tiếp tục mở việc mới khi Review đang nghẽn chỉ làm hàng chờ dài thêm và PR ngày càng dễ xung đột."
+          - id: "B"
+            answer: "Thêm một cột Đang chờ vào cuối mà không đổi chính sách phân bổ người"
+            explanation: "Sai: Đổi tên hay thêm cột không giải quyết nút thắt năng lực review đang thiếu."
+          - id: "C"
+            answer: "Giảm việc mới và giúp tháo nghẽn năng lực review hiện tại"
+            explanation: "Đúng: Theo nguyên tắc ngừng bắt đầu và bắt đầu hoàn tất (stop starting, start finishing), nhóm tạm dừng kéo task mới để cùng review và đưa việc qua chốt nhanh hơn."
+          - id: "D"
+            answer: "Chuyển ticket chưa được review sang Done để duy trì tỷ lệ hoàn thành"
+            explanation: "Sai: Bỏ qua review để đẩy sang Done làm giảm chất lượng mã nguồn và tăng rủi ro lỗi sản phẩm."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Giới hạn WIP có tác dụng trực tiếp nào đối với luồng công việc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm lượng việc mở đồng thời để hạn chế chuyển ngữ cảnh và hàng chờ"
+            explanation: "Đúng: Giới hạn số lượng việc đang thực hiện song song (WIP limit) giúp tập trung hoàn tất từng việc, bộc lộ sớm điểm nghẽn và rút ngắn thời gian chờ theo định luật Little."
+          - id: "B"
+            answer: "Buộc mỗi thành viên luôn xử lý số lượng công việc lớn hơn mỗi ngày"
+            explanation: "Sai: WIP limit hạn chế việc mở đồng thời chứ không ép mỗi người ôm nhiều việc hơn cùng lúc."
+          - id: "C"
+            answer: "Loại bỏ mọi hạng mục có phụ thuộc ra khỏi kế hoạch dài hạn của nhóm"
+            explanation: "Sai: Giới hạn WIP điều tiết dòng chảy công việc hiện tại, không loại bỏ phụ thuộc khỏi kế hoạch sản phẩm."
+          - id: "D"
+            answer: "Giữ cycle time ổn định bằng cách chuẩn hóa số giờ cho từng ticket"
+            explanation: "Sai: WIP limit không áp đặt số giờ giống nhau cho từng ticket; nó giảm cycle time bằng cách giảm tắc nghẽn hàng chờ."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Khi một hạng mục bị blocked, thông tin nào nên được hiển thị trên board?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nguyên nhân chặn, bên có thể tháo gỡ và thời điểm cần xem xét lại"
+            explanation: "Đúng: Hiển thị rõ nguyên nhân đang vướng, đầu mối hỗ trợ tháo gỡ và mốc theo dõi tiếp theo giúp nhóm tập trung giải cứu trong cuộc họp đồng bộ."
+          - id: "B"
+            answer: "Ghi người phụ trách và ngày dự kiến xong mà chưa mô tả lý do chặn"
+            explanation: "Sai: Không ghi lý do chặn thì mọi người nhìn board không biết vướng ở đâu để hỗ trợ."
+          - id: "C"
+            answer: "Số lượng task người phụ trách đã đóng trong kỳ báo cáo trước đó"
+            explanation: "Sai: Thành tích kỳ trước không giúp tháo gỡ trở ngại đang chặn công việc hiện tại."
+          - id: "D"
+            answer: "Màu nhãn trang trí không mang thông tin về tác động hoặc bước tiếp theo"
+            explanation: "Sai: Nhãn trang trí không có hành động cụ thể không hỗ trợ điều phối giải quyết điểm tắc."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Trong hệ thống kéo việc, khi nào nên bắt đầu một hạng mục tiếp theo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khi người quản lý muốn số lượng ticket đang làm được duy trì cao nhất"
+            explanation: "Sai: Cố duy trì nhiều việc đang mở là đặc trưng của hệ thống đẩy (push), gây tắc nghẽn và chuyển ngữ cảnh."
+          - id: "B"
+            answer: "Ngay khi người phát triển hoàn thành viết mã dù phần kiểm thử đang quá tải"
+            explanation: "Sai: Nếu công đoạn kiểm thử đang đầy, kéo thêm việc mới vào code chỉ làm tồn đọng trước cổng QA tăng lên."
+          - id: "C"
+            answer: "Khi công đoạn nhận còn chỗ theo giới hạn WIP đã thống nhất"
+            explanation: "Đúng: Trong pull system, hạng mục mới chỉ được kéo vào khi công đoạn tiếp theo còn dung lượng dưới ngưỡng WIP limit, giúp điều hòa tốc độ toàn chuỗi."
+          - id: "D"
+            answer: "Khi có hạng mục mới được tạo, bất kể trạng thái của công việc hiện tại"
+            explanation: "Sai: Bắt đầu mọi việc mới ngay khi tạo mà không xét WIP sẽ làm quá tải toàn bộ nhóm."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Bàn giao giữa công đoạn, theo dõi chỉ số luồng và xử lý nghẽn"
+    questions:
+      - index: 0
+        question: "Nếu task bị chuyển qua lại giữa hai cột liên tục, nhóm nên xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm nhiều màu nhãn để hai bên phân biệt được ticket nhanh hơn"
+            explanation: "Sai: Thêm màu nhãn không làm giảm số lần trả lại nếu nguyên nhân nằm ở chất lượng đầu vào hoặc tiêu chí bàn giao."
+          - id: "B"
+            answer: "Tăng số công việc đang làm để bù lại thời gian chuyển ticket qua lại"
+            explanation: "Sai: Tăng WIP càng làm thời gian phản hồi chậm hơn và tăng thêm lỗi cần làm lại."
+          - id: "C"
+            answer: "Gộp hai cột bằng cách xóa các lần trả lại khỏi lịch sử công việc"
+            explanation: "Sai: Xóa dấu vết trả lại trên board chỉ che giấu vấn đề tái làm việc (rework) thay vì khắc phục."
+          - id: "D"
+            answer: "Rà lại điều kiện bàn giao và nguyên nhân gây tái làm việc"
+            explanation: "Đúng: Hiện tượng ping-pong giữa hai công đoạn (ví dụ Dev và QA) thường do tiêu chí sẵn sàng, môi trường test hoặc thông tin bàn giao chưa rõ, cần rà lại nguyên nhân gốc."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Handoff giữa nhóm phát triển và kiểm thử nên bao gồm những gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi phạm vi, cách kiểm chứng, rủi ro và kết quả thực hiện"
+            explanation: "Đúng: Cung cấp rõ phạm vi thay đổi, kịch bản/môi trường kiểm chứng, rủi ro hồi quy tiềm ẩn và kết quả tự test giúp QA tập trung đúng trọng tâm và giảm hỏi lại."
+          - id: "B"
+            answer: "Gửi nhánh mã và tóm tắt commit mà chưa nêu tình huống cần thử"
+            explanation: "Sai: Chỉ đưa tên nhánh và log commit buộc QA phải tự đoán ca kiểm thử và vùng ảnh hưởng."
+          - id: "C"
+            answer: "Gửi người thực hiện cùng mốc hoàn thành mà không nêu rủi ro còn lại"
+            explanation: "Sai: Thiếu thông tin rủi ro và cách tái hiện/kiểm chứng làm dễ bỏ sót lỗi ở khu vực nhạy cảm."
+          - id: "D"
+            answer: "Gửi số giờ sử dụng và trạng thái ticket thay cho bằng chứng kiểm thử"
+            explanation: "Sai: Số giờ công đã tiêu tốn không giúp bên kiểm thử biết dev đã kiểm tra những gì hay cần thử gì tiếp."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi một ticket đã code xong nhưng chưa tích hợp và kiểm thử, trạng thái nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thể hiện đang chờ tích hợp hoặc kiểm thử, chưa phải Done"
+            explanation: "Đúng: Chỉ xem là Done khi hạng mục đáp ứng đủ tiêu chí hoàn thành (gồm tích hợp, kiểm thử và sẵn sàng bàn giao); trạng thái trung gian phải thể hiện rõ công việc chưa xong."
+          - id: "B"
+            answer: "Đặt Done vì phần việc của lập trình viên đã không còn thao tác mới"
+            explanation: "Sai: Đánh dấu Done theo từng cá nhân (dev done) che lấp rủi ro lỗi tích hợp và làm dự báo tiến độ sai lệch."
+          - id: "C"
+            answer: "Đóng ticket và mở task mới cho mọi lỗi do tích hợp phát hiện sau đó"
+            explanation: "Sai: Đóng sớm ticket khi chưa kiểm chứng đầy đủ tạo ảo giác hoàn thành nhanh nhưng tăng lượng bug phát sinh."
+          - id: "D"
+            answer: "Chuyển sang backlog như một nhu cầu mới để board bớt nhiều cột"
+            explanation: "Sai: Trả việc đang dở về lại backlog làm mất ngữ cảnh luồng xử lý hiện tại."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi công đoạn kiểm thử thường xuyên quá tải, cải tiến nào có cơ sở nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng số task được mở tại phát triển để đội kiểm thử luôn có việc dự trữ"
+            explanation: "Sai: Đẩy thêm việc sang QA đang quá tải chỉ làm tồn đọng lớn hơn và tăng chi phí sửa lỗi muộn."
+          - id: "B"
+            answer: "Giảm tiêu chí chất lượng mà không đánh giá lại rủi ro của sản phẩm"
+            explanation: "Sai: Hạ chuẩn kiểm thử để chạy nhanh dễ đưa lỗi nghiêm trọng tới người dùng cuối."
+          - id: "C"
+            answer: "Giới hạn đầu vào và cân bằng năng lực phát triển, kiểm thử"
+            explanation: "Đúng: Đặt WIP limit phù hợp, tăng tự động hóa test sớm cùng dev và điều phối thành viên hỗ trợ kiểm thử giúp cân bằng dòng chảy thay vì dồn ứ cuối chặng."
+          - id: "D"
+            answer: "Rút ngắn workflow bằng việc nhập kiểm thử vào cột phát triển chung"
+            explanation: "Sai: Xóa cột kiểm thử trên board không làm giảm khối lượng việc kiểm thử cần thực hiện."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi muốn đo thời gian khách hàng chờ từ lúc yêu cầu đến khi hoàn thành, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cycle time chỉ tính từ lúc nhóm bắt đầu trực tiếp xử lý hạng mục"
+            explanation: "Sai: Cycle time không bao gồm quãng thời gian yêu cầu nằm chờ trong hàng đợi trước khi bắt đầu làm."
+          - id: "B"
+            answer: "Thời gian viết mã trung bình của lập trình viên cho những task đã xong"
+            explanation: "Sai: Thời gian gõ mã bỏ qua thời gian chờ duyệt, xếp hàng backlog, kiểm thử và phát hành."
+          - id: "C"
+            answer: "Số ngày mà ticket nằm trong cột Review nhưng chưa được phê duyệt"
+            explanation: "Sai: Thời gian chờ ở một cột đơn lẻ chỉ là một phần nhỏ của toàn bộ hành trình yêu cầu."
+          - id: "D"
+            answer: "Lead time từ mốc yêu cầu được ghi nhận đến khi cung cấp kết quả"
+            explanation: "Đúng: Customer Lead Time đo trọn vẹn khoảng thời gian từ lúc yêu cầu được tiếp nhận vào hệ thống đến khi kết quả được bàn giao cho khách hàng."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Cycle time giúp đánh giá khía cạnh nào của quy trình công việc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khoảng cách giữa hai lần khách hàng gửi yêu cầu mới cho nhóm phát triển"
+            explanation: "Sai: Nhịp gửi yêu cầu của khách hàng là tần suất đầu vào (arrival rate), không phải cycle time."
+          - id: "B"
+            answer: "Thời gian một hạng mục đi từ lúc được bắt đầu xử lý đến khi hoàn tất"
+            explanation: "Đúng: Cycle time đo tốc độ thực thi của quy trình nội bộ kể từ thời điểm nhóm kéo hạng mục vào làm cho tới lúc đạt tiêu chí hoàn thành."
+          - id: "C"
+            answer: "Số giờ công lao động cộng dồn trên mọi ticket được đóng trong một kỳ"
+            explanation: "Sai: Tổng giờ công phản ánh nỗ lực bỏ ra chứ không đo thời gian trôi qua để hoàn thành một hạng mục."
+          - id: "D"
+            answer: "Khoảng thời gian từ lúc sản phẩm xuất bản đến khi có yêu cầu bảo trì"
+            explanation: "Sai: Khoảng thời gian sau phát hành liên quan đến độ ổn định vận hành chứ không phải cycle time thực thi task."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Throughput trong theo dõi luồng công việc thường biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số ticket được chuyển vào cột In Progress trong cùng khoảng thời gian"
+            explanation: "Sai: Số ticket đi vào cột In Progress là tốc độ nhận việc (arrival rate), chưa phải sản lượng hoàn tất."
+          - id: "B"
+            answer: "Tổng story point được ước lượng cho tất cả hạng mục còn trong backlog"
+            explanation: "Sai: Tổng điểm tồn đọng trong backlog phản ánh khối lượng việc chưa làm, không phải throughput."
+          - id: "C"
+            answer: "Số hạng mục hoàn thành trong một khoảng thời gian đã xác định rõ"
+            explanation: "Đúng: Throughput đo tốc độ bàn giao đầu ra (ví dụ số ticket/tính năng đạt Done mỗi tuần hoặc mỗi sprint)."
+          - id: "D"
+            answer: "Số lượt thay đổi người phụ trách của các hạng mục chưa hoàn thành"
+            explanation: "Sai: Số lần đổi người nhận việc phản ánh sự xáo trộn phân công chứ không phải sản lượng hoàn thành."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Khi throughput tăng nhưng lỗi sau bàn giao tăng mạnh, cần diễn giải thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Throughput đủ để chứng minh quy trình tốt mà không cần xét phản hồi sử dụng"
+            explanation: "Sai: Chỉ nhìn số lượng hoàn thành mà bỏ qua lỗi thực tế sẽ dẫn tới tối ưu sai lệch (đẩy nhanh nhưng hỏng)."
+          - id: "B"
+            answer: "Nên tiếp tục tăng WIP vì lỗi chưa phải là thành phần của tiến độ công việc"
+            explanation: "Sai: Lỗi sau bàn giao sẽ quay lại chiếm dụng năng lực nhóm để sửa (failure demand), làm tiến độ thực sự chậm lại."
+          - id: "C"
+            answer: "Không thể kết luận năng suất tốt lên nếu chất lượng kết quả đang suy giảm"
+            explanation: "Đúng: Tốc độ giao chỉ có ý nghĩa khi đi kèm chất lượng bền vững; lỗi tăng vọt cho thấy nhóm đang cắt bớt bước kiểm chứng hoặc chạy quá sức."
+          - id: "D"
+            answer: "Quy đổi mọi ticket sang story point để tách lỗi khỏi thống kê năng suất"
+            explanation: "Sai: Tách lỗi ra khỏi bức tranh chung chỉ giúp làm đẹp số liệu chứ không giải quyết chất lượng sản phẩm đang đi xuống."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Trong biểu đồ cumulative flow, vùng của cột chờ mở rộng liên tục gợi ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Công việc tích tụ ở một trạng thái, cần tìm nguyên nhân nghẽn"
+            explanation: "Đúng: Trên Cumulative Flow Diagram (CFD), dải màu của một trạng thái phình to theo chiều dọc cho thấy tốc độ đầu vào vượt quá tốc độ xử lý đầu ra của công đoạn tiếp theo (WIP tích tụ)."
+          - id: "B"
+            answer: "Các hạng mục đều đã hoàn thành nên nhóm đang giảm áp lực phải xử lý"
+            explanation: "Sai: Nếu hoàn thành ổn định thì vùng Done tăng đều còn các vùng trạng thái giữa giữ bề dày hẹp và ổn định."
+          - id: "C"
+            answer: "Ước lượng công việc có độ chính xác tuyệt đối trên mọi giai đoạn"
+            explanation: "Sai: CFD biểu thị số lượng hạng mục theo trạng thái theo thời gian, không chứng minh độ chính xác của ước lượng."
+          - id: "D"
+            answer: "Thời gian viết mã mỗi task đã trở thành giống nhau trong cả chu kỳ"
+            explanation: "Sai: Dải chờ phình rộng nói về tích tụ hàng chờ chứ không có nghĩa thời gian code từng task bằng nhau."
+        correctAnswerId: "A"
+      - index: 9
+        question: "Khi muốn giảm cycle time, nhóm nên ưu tiên phân tích điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng năng suất viết mã tại các công đoạn đang có nhiều việc chờ"
+            explanation: "Sai: Tăng tốc ở bước trước nút thắt chỉ làm hàng chờ ở điểm nghẽn phình to thêm."
+          - id: "B"
+            answer: "Rút bớt các trạng thái trung gian trên board để báo cáo dễ theo dõi"
+            explanation: "Sai: Xóa cột trên board chỉ làm mất tầm nhìn chứ không xóa bỏ thời gian chờ thực tế."
+          - id: "C"
+            answer: "Thời gian chờ và trở ngại giữa các bước thay vì chỉ tốc độ viết mã"
+            explanation: "Đúng: Trong quy trình phần mềm, phần lớn cycle time nằm ở thời gian chờ review, chờ QA, chờ phản hồi và bị block; xử lý các khoảng chờ này giảm cycle time nhanh hơn nhiều so với ép gõ code nhanh."
+          - id: "D"
+            answer: "Loại task blocked khỏi phép tính nhằm theo dõi nhóm đang xử lý"
+            explanation: "Sai: Bỏ task bị chặn khỏi số liệu chỉ làm mất thông tin quan trọng về nguyên nhân chậm trễ."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Dự báo tiến độ, phối hợp phụ thuộc và quản lý rủi ro năng lực"
+    questions:
+      - index: 0
+        question: "Vì sao so sánh throughput giữa hai nhóm cần thận trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi nhóm luôn có số thành viên, công việc và giới hạn WIP giống nhau"
+            explanation: "Sai: Thực tế các nhóm rất khác nhau về quy mô nhân sự, độ phức tạp kỹ thuật, mức độ phụ thuộc và ngưỡng WIP."
+          - id: "B"
+            answer: "Throughput chỉ có ý nghĩa với công việc cá nhân, không thể dùng cho nhóm"
+            explanation: "Sai: Throughput thực tế phát huy tác dụng nhất ở cấp độ nhóm và luồng giá trị."
+          - id: "C"
+            answer: "Giữ tên công đoạn giống nhau trên board trước khi đối chiếu throughput"
+            explanation: "Sai: Dù đặt tên cột giống nhau, kích thước chia nhỏ ticket và độ khó miền nghiệp vụ giữa hai nhóm vẫn rất khác."
+          - id: "D"
+            answer: "Quy mô hạng mục và tiêu chí Done giữa các nhóm khác nhau"
+            explanation: "Đúng: Một nhóm chia task rất nhỏ có throughput đếm theo số ticket cao hơn hẳn nhóm khác dù giá trị bàn giao tương đương; cần chuẩn hóa ngữ cảnh trước khi đối chiếu."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để dự báo ngày hoàn tất một tập việc, dữ liệu nào hữu ích hơn cam kết chủ quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dữ liệu thời gian hoàn thành trước đây và rủi ro hiện tại"
+            explanation: "Đúng: Dùng lịch sử throughput/cycle time thực tế của chính nhóm kết hợp đánh giá rủi ro phụ thuộc hiện hữu cho dự báo khách quan và sát thực tế hơn cảm tính."
+          - id: "B"
+            answer: "Tổng số lần click vào board của tất cả thành viên trong tuần gần nhất"
+            explanation: "Sai: Số lượt click vào công cụ quản lý không có mối liên hệ nhân quả với tốc độ hoàn thành sản phẩm."
+          - id: "C"
+            answer: "Ngày mong muốn của bên yêu cầu mà không xét năng lực và phụ thuộc"
+            explanation: "Sai: Ngày mong muốn là mục tiêu kinh doanh chứ không phải dự báo khả thi dựa trên năng lực thực tế."
+          - id: "D"
+            answer: "Số dòng mô tả ticket dù thông tin đó không liên quan đến khối lượng"
+            explanation: "Sai: Độ dài mô tả ticket không phản ánh chính xác nỗ lực kỹ thuật hay tiến độ."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi lead time cao nhưng cycle time khá thấp, suy luận nào đáng kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời gian lập trình chắc chắn đang tăng dù chưa có bằng chứng từ log"
+            explanation: "Sai: Cycle time thấp cho thấy khi đã bắt tay vào làm thì xử lý khá nhanh, nên thời gian lập trình không phải nút thắt chính."
+          - id: "B"
+            answer: "Yêu cầu có thể đang chờ lâu trước khi được bắt đầu xử lý thực sự"
+            explanation: "Đúng: Lead time = thời gian chờ trong backlog/phân tích + cycle time; khi cycle time thấp mà lead time cao, phần lớn độ trễ nằm ở khâu tiếp nhận, xếp hàng ưu tiên hoặc chờ đủ điều kiện bắt đầu."
+          - id: "C"
+            answer: "Sản phẩm đã triển khai quá nhiều lần nên không còn nhu cầu ưu tiên"
+            explanation: "Sai: Tần suất triển khai cao không giải thích khoảng chênh lệch giữa lead time và cycle time."
+          - id: "D"
+            answer: "Giả định thời gian xử lý đã tăng dù chưa đối chiếu với số liệu khác"
+            explanation: "Sai: Suy đoán thiếu bằng chứng trái ngược với số liệu cycle time đang thấp."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi board có nhiều ticket quá hạn, nguyên nhân nào cần phân tích đầu tiên?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tích quy tắc màu ưu tiên để kiểm tra cách phân loại ticket"
+            explanation: "Sai: Kiểm tra màu nhãn chỉ là hình thức bề mặt, không chạm tới nguyên nhân khiến công việc bị trễ."
+          - id: "B"
+            answer: "Đối chiếu lịch họp cập nhật để biết số người tham gia trao đổi tiến độ"
+            explanation: "Sai: Điểm danh họp ít giúp giải thích nguyên nhân kỹ thuật hay quá tải làm ticket chậm."
+          - id: "C"
+            answer: "Mức tải và các phụ thuộc thực tế gây dồn việc chưa xong"
+            explanation: "Đúng: Nhiều việc quá hạn thường bắt nguồn từ việc nhận quá tải so với công suất (WIP quá cao), ước lượng thiếu vùng đệm hoặc phụ thuộc bị chặn."
+          - id: "D"
+            answer: "Phân chia cột Done theo tháng để dễ tra cứu ticket mỗi lần bàn giao"
+            explanation: "Sai: Cách lưu trữ cột Done theo tháng không giải quyết tình trạng ticket đang quá hạn."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi cần báo cáo tiến độ cho bên liên quan, hình thức nào phản ánh thực tế tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Báo tỷ lệ mã đã viết mà không xét phần tích hợp và kiểm thử còn lại"
+            explanation: "Sai: Báo 'đã code 90%' dễ gây ảo tưởng gần xong trong khi giai đoạn tích hợp, sửa lỗi và nghiệm thu có thể chiếm nhiều rủi ro nhất."
+          - id: "B"
+            answer: "Nêu kết quả hoàn tất, rủi ro và dự báo còn bất định"
+            explanation: "Đúng: Báo cáo dựa trên phần việc đã kiểm chứng xong (Done), các điểm nghẽn/rủi ro hiện tại và khoảng dự báo trung thực giúp các bên ra quyết định kịp thời."
+          - id: "C"
+            answer: "Báo mỗi số ticket bắt đầu để chứng minh nhóm đang sử dụng hết công suất"
+            explanation: "Sai: Số ticket đã mở không chứng minh giá trị đã sẵn sàng bàn giao."
+          - id: "D"
+            answer: "Giữ lịch ban đầu làm mốc báo cáo mà chưa xét tác động phụ thuộc"
+            explanation: "Sai: Lặp lại kế hoạch cũ khi phụ thuộc đã trễ làm mất khả năng điều chỉnh sớm của các bên liên quan."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Trong quản lý phụ thuộc liên nhóm, cách theo dõi nào giúp giảm bất ngờ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi đơn vị phụ trách và liên hệ, chưa xác nhận thời điểm bàn giao"
+            explanation: "Sai: Không có mốc thời gian cần đầu ra thì nhóm cung cấp không biết ưu tiên đúng thời điểm nhóm nhận cần."
+          - id: "B"
+            answer: "Đợi đến ngày tích hợp mới hỏi trạng thái để tránh làm phiền nhóm khác"
+            explanation: "Sai: Hỏi vào ngày tích hợp mới phát hiện trễ sẽ không còn thời gian xoay xở."
+          - id: "C"
+            answer: "Mở một ticket riêng cho từng người dù phụ thuộc cùng một kết quả"
+            explanation: "Sai: Nhân bản ticket cho từng cá nhân làm phân tán thông tin và khó theo dõi đầu ra chung."
+          - id: "D"
+            answer: "Có người chịu trách nhiệm, thời điểm cần đầu ra và cơ chế báo khi trễ"
+            explanation: "Đúng: Xác định rõ đầu mối hai phía, hợp đồng/tiêu chí bàn giao, mốc thời gian cần thiết và cảnh báo sớm khi lệch kế hoạch giúp kiểm soát phụ thuộc chủ động."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi nhiều thành viên cùng sửa một khu vực mã, nhóm nên điều phối gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia phần số dòng mã cho mỗi người để tránh chỉnh sửa trùng đoạn"
+            explanation: "Sai: Chia theo số dòng mã là máy móc và không phản ánh ranh giới chức năng hay ngữ nghĩa hợp đồng."
+          - id: "B"
+            answer: "Phạm vi thay đổi, điểm tích hợp và cách giảm xung đột giữa các nhánh"
+            explanation: "Đúng: Thống nhất trước hợp đồng giao tiếp, ranh giới chỉnh sửa, gộp nhánh thường xuyên (small PRs / feature flags) giúp giảm merge conflict và sai lệch logic."
+          - id: "C"
+            answer: "Tránh trao đổi giữa người làm để không tăng chi phí phối hợp hàng ngày"
+            explanation: "Sai: Thiếu trao đổi khi sửa chung vùng mã sẽ dẫn tới xung đột lớn và phải làm lại nhiều hơn nhiều."
+          - id: "D"
+            answer: "Để toàn bộ tích hợp sang cuối đợt bàn giao để giảm số lần chạy kiểm thử"
+            explanation: "Sai: Tích hợp dồn cuối đợt (big-bang integration) gây bùng phát xung đột khó gỡ."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Một cuộc họp đồng bộ ngắn nên ưu tiên loại thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiến độ hướng tới mục tiêu chung, trở ngại và điều chỉnh phối hợp cần thiết"
+            explanation: "Đúng: Cuộc họp đồng bộ (như Daily Standup) tập trung vào dòng chảy công việc trên board, các hạng mục sắp xong, điểm bị chặn cần hỗ trợ và kế hoạch phối hợp trong ngày."
+          - id: "B"
+            answer: "Bản tường thuật chi tiết mọi hoạt động của từng người trong ngày trước đó"
+            explanation: "Sai: Kể lể báo cáo cá nhân chi tiết biến cuộc họp thành buổi điểm danh tốn thời gian thay vì giải quyết phối hợp."
+          - id: "C"
+            answer: "Danh sách số giờ công đã ghi của tất cả nhân viên để so sánh cá nhân"
+            explanation: "Sai: So sánh giờ công cá nhân không giúp tháo gỡ công việc đang tồn hoặc phối hợp liên vai trò."
+          - id: "D"
+            answer: "Phần trình diễn các tính năng đã hoàn tất mà không thảo luận việc bị chặn"
+            explanation: "Sai: Demo tính năng thuộc buổi Sprint Review/Demo; bỏ qua việc bị chặn sẽ làm mất cơ hội cứu tiến độ kịp thời."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Khi một ticket cần người có chuyên môn hiếm, nhóm nên quản lý rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng nhãn công nghệ có thể gắn trên ticket để thể hiện độ phức tạp"
+            explanation: "Sai: Gắn nhãn trên ticket chỉ mang tính phân loại, không giải quyết sự phụ thuộc vào một cá nhân duy nhất."
+          - id: "B"
+            answer: "Nút thắt năng lực và phương án chia sẻ kiến thức, dự phòng người thay thế"
+            explanation: "Đúng: Giảm bus factor bằng cách ghép đôi (pairing), viết tài liệu vận hành/thiết kế rõ và ưu tiên luồng qua chuyên gia sớm giúp tránh tắc nghẽn toàn nhóm."
+          - id: "C"
+            answer: "Tăng thêm nhiều ticket tương tự để người đó xử lý một lần cho nhanh"
+            explanation: "Sai: Dồn thêm nhiều ticket cho người đang là nút thắt chỉ làm hàng chờ dài thêm nghiêm trọng."
+          - id: "D"
+            answer: "Đổi tên người phụ trách trên board mà không điều chỉnh kế hoạch phụ thuộc"
+            explanation: "Sai: Đổi tên người phụ trách hình thức mà không có người đủ năng lực hoặc hỗ trợ chỉ che giấu nút thắt."
+        correctAnswerId: "B"
+      - index: 9
+        question: "Khi nhóm phát hiện số task đang làm tăng mãi, hành động cải tiến nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thêm một lượt lập kế hoạch để mở thêm task nhằm tận dụng mọi thời gian"
+            explanation: "Sai: Mở thêm task khi WIP đang tăng chỉ làm tình trạng dàn trải và chậm giao hàng trầm trọng hơn."
+          - id: "B"
+            answer: "Chia nhỏ các task đang mở thành nhiều ticket mà không giải quyết trở ngại"
+            explanation: "Sai: Xé nhỏ ticket trên giấy khi nguyên nhân chậm hoặc bị chặn chưa được giải quyết không giúp đóng việc nhanh hơn."
+          - id: "C"
+            answer: "Chuyển một phần task chưa hoàn thành sang Done để chỉ số công việc giảm"
+            explanation: "Sai: Làm giả trạng thái Done phá vỡ sự minh bạch và để lại lỗi/nợ ẩn."
+          - id: "D"
+            answer: "Kiểm tra WIP, dừng bớt việc mới và tập trung hoàn tất các việc tồn đọng"
+            explanation: "Đúng: Rà soát các việc đang mở dở, xử lý trở ngại và hợp lực đưa các task gần xong qua Done trước khi kéo thêm việc mới giúp khôi phục luồng ổn định."
+        correctAnswerId: "D"
+  - groupID: 5
+    groupName: "Tối ưu hiệu quả luồng, kiểm soát thay đổi và cải tiến liên tục"
+    questions:
+      - index: 0
+        question: "Lý do nào khiến chỉ đo mức sử dụng nhân lực có thể làm giảm hiệu quả luồng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức sử dụng cao luôn kéo cycle time giảm nên không cần quan sát WIP"
+            explanation: "Sai: Ngược lại hoàn toàn với thực tế lý thuyết hàng đợi — mức sử dụng tiến sát 100% làm thời gian chờ và cycle time tăng vọt."
+          - id: "B"
+            answer: "Thời gian chờ không bao giờ liên quan đến lượng công việc đang xử lý"
+            explanation: "Sai: Theo định luật Little và lý thuyết hàng đợi, khi WIP tăng và tải sát ngưỡng công suất, hàng chờ phình to kéo dài thời gian hoàn thành."
+          - id: "C"
+            answer: "Mức sử dụng cao vẫn có thể tăng hàng chờ và kéo dài thời gian giao"
+            explanation: "Đúng: Ép mọi người luôn bận rộn 100% tạo ra nhiều việc mở song song, thiếu khoảng trống xử lý sự cố/review gấp và làm hàng chờ giữa các công đoạn kéo dài."
+          - id: "D"
+            answer: "Cần ưu tiên số người bận thay cho kết quả hoàn thành đã kiểm chứng"
+            explanation: "Sai: Mục tiêu của quy trình là tạo ra giá trị hoàn chỉnh cho người dùng chứ không phải giữ mọi người bận rộn."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi nhóm đổi chính sách ưu tiên, điều gì nên được theo dõi để đánh giá tác dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm số lần bảng ưu tiên được sắp lại trong giai đoạn đánh giá"
+            explanation: "Sai: Số lần sắp xếp lại bảng chỉ phản ánh tần suất chỉnh danh sách, không chứng minh việc giao giá trị tốt hơn."
+          - id: "B"
+            answer: "Đếm số buổi phổ biến chính sách và số người tham dự theo tuần"
+            explanation: "Sai: Số buổi họp phổ biến không đo được hiệu quả thực tế của chính sách mới đối với luồng công việc."
+          - id: "C"
+            answer: "Theo dõi lead time, việc khẩn bị trễ và ổn định luồng"
+            explanation: "Đúng: Quan sát các chỉ số đầu ra thực tế như thời gian giao hàng, tỉ lệ trễ hạn của hạng mục ưu tiên cao và độ biến thiên luồng giúp xác nhận chính sách mới có hiệu quả hay không."
+          - id: "D"
+            answer: "Số màu ưu tiên mới đã được gắn cho các hạng mục đang xử lý"
+            explanation: "Sai: Gắn nhãn màu là thao tác công cụ, không đo lường tác động kinh doanh hay vận hành."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi năng suất có vẻ thấp vì chờ duyệt, cải tiến nào nhắm đúng vấn đề?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Rút ngắn hàng chờ duyệt bằng tiêu chí rõ và phân bổ năng lực review"
+            explanation: "Đúng: Tác động trực tiếp vào điểm nghẽn chờ duyệt (làm nhỏ kích thước PR/ticket, thống nhất checklist duyệt, cam kết SLA review và phân bổ người duyệt hợp lý) giúp giảm chờ nhanh nhất."
+          - id: "B"
+            answer: "Tăng tốc độ tạo ticket để tổng số hạng mục trên board được lớn hơn"
+            explanation: "Sai: Tạo thêm ticket chỉ làm hàng chờ đầu vào dài thêm chứ không giảm thời gian chờ duyệt."
+          - id: "C"
+            answer: "Tăng yêu cầu viết báo cáo cá nhân dù không tác động đến công đoạn duyệt"
+            explanation: "Sai: Bắt viết thêm báo cáo cá nhân tốn thêm thời gian nhưng không làm người duyệt xử lý nhanh hơn."
+          - id: "D"
+            answer: "Tăng ước lượng của những task chờ lâu để khiến tổng point được cao hơn"
+            explanation: "Sai: Sửa điểm ước lượng để che lấp thời gian chờ là bóp méo số liệu, không cải thiện hiệu quả quy trình."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong quản lý thay đổi giữa chừng, nhóm nên làm gì với cam kết cũ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên dự báo và lặng lẽ thêm việc vì khách hàng đã yêu cầu thay đổi"
+            explanation: "Sai: Nhồi thêm việc mới mà không điều chỉnh cam kết cũ chắc chắn dẫn đến quá tải, giảm chất lượng hoặc trễ hạn."
+          - id: "B"
+            answer: "Đóng các hạng mục chưa làm để số liệu tiến độ không bị ảnh hưởng"
+            explanation: "Sai: Đóng giả các hạng mục chưa thực hiện làm sai lệch bức tranh thật và mất dấu phạm vi bị loại bỏ."
+          - id: "C"
+            answer: "Từ chối mọi thay đổi bất kể giá trị hoặc chi phí điều chỉnh thực tế"
+            explanation: "Sai: Từ chối cứng nhắc mọi thay đổi có thể làm bỏ lỡ nhu cầu kinh doanh cấp thiết hoặc giá trị cao hơn."
+          - id: "D"
+            answer: "Thống nhất phạm vi mới và hệ quả lên dự báo đã cam kết"
+            explanation: "Đúng: Khi chèn yêu cầu mới, nhóm và bên liên quan cần cùng đánh đổi phạm vi (bỏ bớt/dời hạng mục tương ứng hoặc nới mốc giao) và cập nhật công khai dự báo."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi giao việc giữa hai nhóm, tiêu chí chấp nhận bàn giao nên như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gửi thông báo hoàn tất và đường dẫn mã nhưng thiếu bằng chứng thử"
+            explanation: "Sai: Thiếu bằng chứng kiểm chứng khiến nhóm nhận tốn thời gian thử lại hoặc gặp lỗi ngay khi tích hợp."
+          - id: "B"
+            answer: "Gửi lịch dự kiến và người thực hiện để bên nhận tự kiểm tra phần còn lại"
+            explanation: "Sai: Đẩy việc kiểm chứng đầu ra sang nhóm nhận dễ tạo xung đột trách nhiệm và chậm tiến độ."
+          - id: "C"
+            answer: "Có dữ liệu và kết quả kiểm chứng đủ để nhóm nhận tiếp tục"
+            explanation: "Đúng: Bàn giao sạch kèm đúng cấu trúc đầu ra, tài liệu/hợp đồng sử dụng và bằng chứng đã vượt qua các kiểm tra thống nhất giúp nhóm nhận bắt tay làm tiếp ngay."
+          - id: "D"
+            answer: "Đợi cuộc họp đủ người xác nhận rồi mới chuyển các kết quả đã kiểm chứng"
+            explanation: "Sai: Trì hoãn bàn giao để chờ họp hình thức khi đầu ra đã kiểm chứng xong sẽ tạo hàng chờ không cần thiết."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi công việc liên tục trả lại từ QA về phát triển, tín hiệu cải tiến nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng giới hạn WIP ở mọi cột để mỗi bước có nhiều task dự trữ hơn"
+            explanation: "Sai: Tăng WIP càng chất thêm nhiều ticket lỗi ở QA và làm vòng phản hồi chậm hơn."
+          - id: "B"
+            answer: "Giảm việc ghi lại lý do trả task để lịch sử board trông ít lỗi hơn"
+            explanation: "Sai: Không ghi lý do trả lại sẽ mất dữ liệu để phân tích mẫu lỗi lặp lại."
+          - id: "C"
+            answer: "Phân tích lỗi lặp và cải thiện điều kiện sẵn sàng hoặc kiểm thử sớm hơn"
+            explanation: "Đúng: Phân loại nguyên nhân trả lại (hiểu sai yêu cầu, thiếu unit/integration test, sai môi trường) và đưa kiểm thử dịch trái (shift-left) giải quyết tận gốc tỉ lệ làm lại."
+          - id: "D"
+            answer: "Chuyển ticket bị trả về lại backlog để điều phối lần sửa tiếp theo"
+            explanation: "Sai: Đẩy ticket đang làm dở về cuối backlog không sửa được nguyên nhân gây lỗi lặp lại và làm kẹt giá trị."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Một thước đo năng suất nào cân bằng hơn số ticket hoàn thành đơn thuần?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo số ticket được mở mới như đại diện cho lượng nhu cầu người dùng"
+            explanation: "Sai: Số ticket mở mới chỉ là lượng đầu vào hoặc yêu cầu, không phản ánh năng lực tạo giá trị đầu ra."
+          - id: "B"
+            answer: "Đo lượng mã thay đổi như đại diện cho khối lượng phát triển đã xong"
+            explanation: "Sai: Số dòng code thay đổi khuyến khích viết code rườm rà và không đo được hiệu quả hay chất lượng phần mềm."
+          - id: "C"
+            answer: "Đo tổng giờ làm thêm như đại diện cho mức độ nỗ lực của nhóm"
+            explanation: "Sai: Làm thêm giờ nhiều thường là dấu hiệu lập kế hoạch quá tải hoặc quy trình kém hiệu quả chứ không phải năng suất tốt."
+          - id: "D"
+            answer: "Kết hợp tốc độ giao với chất lượng và phản hồi người dùng"
+            explanation: "Đúng: Đánh giá cân bằng giữa lưu lượng/thời gian giao (flow metrics), tỉ lệ lỗi/ổn định vận hành và giá trị thực tế mang lại cho người dùng tránh tối ưu lệch một chiều."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi thử một cải tiến workflow, nhóm nên thiết kế phép thử ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Áp dụng vĩnh viễn ngay khi được đề xuất mà chưa xác định kết quả cần đạt"
+            explanation: "Sai: Khóa cứng quy định mới khi chưa có tiêu chí kiểm chứng dễ giữ lại những quy trình rườm rà không hiệu quả."
+          - id: "B"
+            answer: "Nêu giả thuyết, thời gian theo dõi và chỉ số so sánh trước sau"
+            explanation: "Đúng: Xem cải tiến quy trình như một thử nghiệm có giả thuyết rõ (ví dụ giảm WIP Review từ 6 xuống 3 để giảm cycle time), thời lượng thử cụ thể và dữ liệu đối chứng trước-sau."
+          - id: "C"
+            answer: "Đổi đồng thời mọi quy tắc để không thể biết phần nào tạo ra ảnh hưởng"
+            explanation: "Sai: Thay đổi quá nhiều biến số cùng lúc khiến nhóm không thể rút ra bài học thay đổi nào thực sự phát huy tác dụng."
+          - id: "D"
+            answer: "Đánh giá thành công qua mức độ đẹp của board thay vì thời gian giao việc"
+            explanation: "Sai: Hình thức board gọn đẹp nhưng thời gian giao việc và chất lượng không cải thiện thì phép thử chưa đạt mục tiêu."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi một người giữ quá nhiều ticket đang làm, cách xử lý nào phù hợp nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giao thêm task mới để người đó có nhiều lựa chọn chuyển đổi liên tục"
+            explanation: "Sai: Giao thêm việc càng làm phân mảnh tập trung và kéo dài thời gian hoàn tất cho mọi ticket."
+          - id: "B"
+            answer: "Luân phiên người nhận ticket trên board nhằm cân bằng báo cáo phân bổ"
+            explanation: "Sai: Chỉ đổi tên người nhận trên board mà không giải quyết công việc tồn đọng gây tốn chi phí chuyển giao tri thức."
+          - id: "C"
+            answer: "Loại các ticket đang chờ khỏi board để không nhìn thấy phần công việc tồn"
+            explanation: "Sai: Che giấu ticket đang mở khỏi board làm mất tính minh bạch và không giúp xử lý xong việc."
+          - id: "D"
+            answer: "Trao đổi WIP cá nhân và hỗ trợ hoàn tất trước khi phân thêm việc mới"
+            explanation: "Đúng: Rà lại các ticket đang mở, tháo gỡ vướng mắc hoặc chia sẻ bớt phần chưa bắt đầu cho đồng đội để đóng gọn từng việc trước khi nhận thêm."
+        correctAnswerId: "D"
+      - index: 9
+        question: "Khi quyết định thời điểm bàn giao công việc, nhóm nên căn cứ vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngày hết hạn trên ticket cùng mức độ ưu tiên mà nhóm đã gắn"
+            explanation: "Sai: Đến ngày hết hạn mà chất lượng chưa đạt thì bàn giao vẫn gây lỗi cho bước tiếp theo hoặc người dùng."
+          - id: "B"
+            answer: "Trạng thái code xong của người thực hiện và các commit đã đẩy"
+            explanation: "Sai: Mới đẩy commit lên nhánh chưa đủ bảo đảm hạng mục đã được kiểm chứng và tích hợp an toàn."
+          - id: "C"
+            answer: "Tổng giờ dự trù của hạng mục dù chưa có kết quả bước kiểm thử"
+            explanation: "Sai: Hết giờ dự trù mà thiếu kết quả kiểm thử thì công việc chưa đủ điều kiện bàn giao."
+          - id: "D"
+            answer: "Đáp ứng tiêu chí hoàn thành và năng lực tiếp nhận của bên nhận"
+            explanation: "Đúng: Bàn giao cần tuân thủ cả tiêu chí chất lượng (Definition of Done / kiểm chứng đạt) lẫn khả năng tiếp nhận của công đoạn hoặc đội nhận tiếp theo."
+        correctAnswerId: "D"

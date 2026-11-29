@@ -1,0 +1,620 @@
+quiz:
+  - groupID: 1
+    groupName: "Foreign Function & Memory API (java.lang.foreign)"
+    questions:
+      - index: 0
+        question: "Tính năng nào được chuẩn hóa ở Java 22 và tiếp tục dùng để tương tác với thư viện native?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "API incubator `jdk.incubator.foreign` giữ nguyên dạng chuẩn."
+            explanation: "Sai vì `jdk.incubator.foreign` chỉ là module thử nghiệm ở các bản Java 14-18 cũ và đã được thay thế hoàn toàn bởi API chuẩn `java.lang.foreign`."
+          - id: B
+            answer: "FFM API `java.lang.foreign` đã là API chuẩn ở Java 22."
+            explanation: "Đúng vì JEP 454 chuẩn hóa Foreign Function & Memory (FFM) API vào package `java.lang.foreign` trong Java 22 và là chuẩn hiện hành để gọi mã native và quản lý off-heap memory."
+          - id: C
+            answer: "JNI bị loại bỏ để thay hoàn toàn bằng API NIO."
+            explanation: "Sai vì JNI không bị loại bỏ ở Java 22 (chỉ bắt đầu có định hướng hạn chế truy cập native không khai báo ở các bản sau) và NIO không thay thế khả năng gọi hàm C."
+          - id: D
+            answer: "Native code phải được biên dịch vào Java class file."
+            explanation: "Sai vì mã native vẫn nằm trong thư viện chia sẻ gốc (`.so`, `.dll`, `.dylib`) và được nạp/liên kết qua `SymbolLookup` và `Linker`."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Khi nâng cấp mã dùng FFM incubator cũ lên Java 22+, namespace nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chuyển sang `java.nio.channels` cho mọi native symbol."
+            explanation: "Sai vì `java.nio.channels` phục vụ I/O kênh và file/socket, không cung cấp cơ chế gọi hàm native hoặc tra cứu symbol trong thư viện C."
+          - id: B
+            answer: "Dùng các kiểu API ổn định thuộc `java.lang.foreign`."
+            explanation: "Đúng vì từ Java 22 trở đi, toàn bộ FFM API (như `Arena`, `MemorySegment`, `Linker`, `SymbolLookup`, `MemoryLayout`) nằm ổn định trong `java.lang.foreign` thuộc module `java.base`."
+          - id: C
+            answer: "Chuyển sang `sun.misc.Unsafe` để tương thích module."
+            explanation: "Sai vì `sun.misc.Unsafe` là API nội bộ không an toàn, đang dần bị loại bỏ các phương thức truy cập bộ nhớ ở các bản Java mới chứ không phải hướng nâng cấp."
+          - id: D
+            answer: "Giữ `jdk.incubator.foreign` để không đổi mã import."
+            explanation: "Sai vì module incubator đó không còn tồn tại trong các bản JDK chuẩn hóa FFM (Java 22+) nên mã sẽ không thể biên dịch."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Với `Arena.ofConfined()` và segment cấp phát từ arena, điều gì xảy ra sau khi arena được đóng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Segment vẫn được phép đọc cho tới khi JVM chạy GC."
+            explanation: "Sai vì `Arena.ofConfined()` quản lý vòng đời bộ nhớ tất định (deterministic): vùng nhớ native được giải phóng ngay khi `arena.close()` hoàn tất, không chờ GC."
+          - id: B
+            answer: "Segment tự đổi thành heap array giữ lại toàn bộ dữ liệu."
+            explanation: "Sai vì segment off-heap không tự sao chép hay chuyển đổi thành mảng trên Java heap khi arena đóng."
+          - id: C
+            answer: "Segment được JVM tự chuyển sang một arena khác."
+            explanation: "Sai vì mỗi `MemorySegment` gắn cố định với `MemorySegment.Scope` của arena đã tạo ra nó và không tự chuyển sang arena khác."
+          - id: D
+            answer: "Segment không còn truy cập được vì lifetime đã hết."
+            explanation: "Đúng vì khi `arena.close()` được gọi, scope của mọi segment thuộc arena bị vô hiệu hóa; mọi thao tác đọc/ghi sau đó ném `IllegalStateException` để ngăn lỗi use-after-free."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Khi `Arena.ofConfined()` cấp phát native memory, thao tác nào truy cập giá trị int tại offset 0?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`segment.get(ValueLayout.JAVA_BYTE, 0)` đọc kiểu int."
+            explanation: "Sai vì `ValueLayout.JAVA_BYTE` chỉ đọc 1 byte và trả về kiểu `byte`, không đọc đủ 4 byte của giá trị `int`."
+          - id: B
+            answer: "`segment.get(ValueLayout.JAVA_INT, 0)` đọc kiểu int."
+            explanation: "Đúng vì `ValueLayout.JAVA_INT` mô tả giá trị số nguyên 32-bit (4 byte) theo byte-order chuẩn của nền tảng, trả về trực tiếp kiểu `int` tại offset byte 0."
+          - id: C
+            answer: "`segment.get(ValueLayout.JAVA_LONG, 0)` đọc kiểu int."
+            explanation: "Sai vì `ValueLayout.JAVA_LONG` đọc 8 byte và trả về kiểu `long`, vượt kích thước của một giá trị `int`."
+          - id: D
+            answer: "`segment.get(ValueLayout.JAVA_FLOAT, 0)` đọc kiểu int."
+            explanation: "Sai vì `ValueLayout.JAVA_FLOAT` diễn giải 4 byte theo chuẩn dấu phẩy động IEEE 754 và trả về kiểu `float`, không phải `int`."
+        correctAnswerId: B
+
+      - index: 4
+        question: "Nếu segment có kích thước bốn byte, đọc `ValueLayout.JAVA_LONG` tại offset 0 gây gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự cấp phát thêm bốn byte trước khi thực hiện đọc."
+            explanation: "Sai vì `MemorySegment` có kích thước cố định lúc cấp phát và không bao giờ tự mở rộng kích thước khi truy cập vượt biên."
+          - id: B
+            answer: "Trả về số 0 vì long lớn hơn segment đã cấp phát."
+            explanation: "Sai vì FFM thực hiện kiểm tra ranh giới (bounds check) nghiêm ngặt chứ không âm thầm trả về 0."
+          - id: C
+            answer: "Báo lỗi bounds khi đọc tám byte từ vùng bốn byte."
+            explanation: "Đúng vì `ValueLayout.JAVA_LONG` cần đọc 8 byte (`[0, 8)`), vượt quá `byteSize() == 4` của segment, nên FFM ném `IndexOutOfBoundsException` thay vì đọc tràn bộ nhớ."
+          - id: D
+            answer: "Đọc được bốn byte rồi tự mở rộng thành số long."
+            explanation: "Sai vì `segment.get(JAVA_LONG, 0)` yêu cầu đủ 8 byte hợp lệ trong segment và sẽ thất bại ngay khi kiểm tra giới hạn."
+        correctAnswerId: C
+
+      - index: 5
+        question: "Nếu thread khác truy cập segment được cấp từ `Arena.ofConfined()`, điều gì phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Truy cập được nếu không có writer nào chạy đồng thời."
+            explanation: "Sai vì `Arena.ofConfined()` kiểm tra danh tính thread sở hữu cho mọi thao tác đọc, ghi và đóng arena, kể cả khi chỉ đọc."
+          - id: B
+            answer: "Truy cập được nếu thread khác dùng cùng Java module."
+            explanation: "Sai vì ràng buộc của confined arena dựa trên owner `Thread`, không liên quan đến ranh giới module JPMS."
+          - id: C
+            answer: "Truy cập tự chuyển segment thành shared khi có contention."
+            explanation: "Sai vì loại arena được quyết định lúc tạo (`ofConfined` vs `ofShared`) và không tự nâng cấp thành shared tại runtime."
+          - id: D
+            answer: "Truy cập bị chặn do ràng buộc owner thread của arena."
+            explanation: "Đúng vì `Arena.ofConfined()` gắn chặt với đúng thread đã tạo ra nó; bất kỳ thread nào khác chạm vào segment hay gọi `close()` đều bị ném `WrongThreadException`."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Khi cần nhiều thread cùng truy cập một vùng native memory hợp lệ, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `Arena.ofConfined()` và bỏ qua kiểm tra thread."
+            explanation: "Sai vì không có cách tắt kiểm tra thread trên `Arena.ofConfined()` và mọi truy cập từ thread khác sẽ bị `WrongThreadException`."
+          - id: B
+            answer: "Dùng `Arena.ofAuto()` vì nó đồng bộ mọi thao tác."
+            explanation: "Sai ở vế lý do vì tuy `Arena.ofAuto()` cho phép nhiều thread truy cập và do GC dọn dẹp, bản thân nó không tự khóa đồng bộ data race khi nhiều thread cùng đọc/ghi dữ liệu."
+          - id: C
+            answer: "Dùng `Arena.ofShared()` rồi tự đồng bộ khi ghi."
+            explanation: "Đúng vì `Arena.ofShared()` hỗ trợ truy cập an toàn vòng đời từ nhiều thread (kể cả khi một thread khác đóng arena), đồng thời lập trình viên vẫn phải tự đồng bộ truy cập ghi song song (như `VarHandle` volatile/atomic hoặc lock)."
+          - id: D
+            answer: "Dùng `Arena.global()` để tự khóa từng địa chỉ native."
+            explanation: "Sai vì `Arena.global()` tạo arena sống suốt vòng đời JVM không đóng được, và không hề tự động khóa từng địa chỉ bộ nhớ."
+        correctAnswerId: C
+
+      - index: 7
+        question: "`MemorySegment.ofArray(bytes)` với `bytes` kiểu `byte[]` tạo loại segment nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Segment backed by heap array của chương trình Java."
+            explanation: "Đúng vì `MemorySegment.ofArray(...)` bọc trực tiếp mảng nguyên thủy trên Java heap thành một heap segment mà không cấp phát hay copy sang native memory."
+          - id: B
+            answer: "Segment trỏ tới file memory-mapped trên hệ điều hành."
+            explanation: "Sai vì memory-mapped file segment được tạo qua `FileChannel.map(..., Arena)` chứ không phải `MemorySegment.ofArray`."
+          - id: C
+            answer: "Segment trỏ tới metadata của class byte[] trong JDK."
+            explanation: "Sai vì segment trỏ tới vùng dữ liệu phần tử của thể hiện mảng `bytes`, không phải metadata của lớp trong Metaspace."
+          - id: D
+            answer: "Segment native mới và sao chép toàn bộ array sang RAM."
+            explanation: "Sai vì muốn copy sang off-heap phải cấp phát qua `arena.allocateFrom(...)`, còn `MemorySegment.ofArray` chỉ tạo view trỏ thẳng vào mảng heap."
+        correctAnswerId: A
+
+      - index: 8
+        question: "Khi mô tả cấu trúc dữ liệu native gồm nhiều field, API FFM nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Linker.nativeLinker()` tự phát sinh mọi field offset."
+            explanation: "Sai vì `Linker` dùng để tạo downcall/upcall liên kết hàm theo `FunctionDescriptor`, không tự suy ra bố cục struct C."
+          - id: B
+            answer: "`MemorySegment.ofArray(...)` suy ra C struct từ source."
+            explanation: "Sai vì `MemorySegment.ofArray` chỉ bọc một mảng Java nguyên thủy và không đọc mã nguồn C để phân tích struct."
+          - id: C
+            answer: "`MemoryLayout.structLayout(...)` mô tả các field."
+            explanation: "Đúng vì `MemoryLayout.structLayout(...)` cho phép khai báo tuần tự các `ValueLayout` và `paddingLayout` để tính kích thước, alignment, offset và tạo `VarHandle` truy cập từng field."
+          - id: D
+            answer: "`FunctionDescriptor.ofVoid(...)` cấp phát vùng struct."
+            explanation: "Sai vì `FunctionDescriptor` chỉ mô tả chữ ký tham số/kiểu trả về của hàm native chứ không cấp phát bộ nhớ."
+        correctAnswerId: C
+
+      - index: 9
+        question: "Trong FFM, thành phần nào cung cấp method handle gọi hàm native từ Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`MemorySegment.ofArray(...)` để thực thi native function."
+            explanation: "Sai vì `MemorySegment.ofArray` tạo view cho mảng heap Java chứ không liên kết hay gọi hàm native."
+          - id: B
+            answer: "`Linker.nativeLinker().upcallStub(...)` để gọi hàm C từ Java."
+            explanation: "Sai vì `upcallStub` dùng cho chiều ngược lại: tạo con trỏ hàm C từ một Java `MethodHandle` để mã native gọi ngược về Java."
+          - id: C
+            answer: "`MethodHandles.lookup().findVirtual(...)` để giải mã C symbol."
+            explanation: "Sai vì `MethodHandles.Lookup` chỉ tra cứu các phương thức Java trên JVM, không tra cứu hàm trong thư viện C native."
+          - id: D
+            answer: "`Linker.nativeLinker().downcallHandle(...)` cho native call."
+            explanation: "Đúng vì `downcallHandle(address, functionDescriptor, options...)` nhận địa chỉ hàm native từ `SymbolLookup` và tạo `MethodHandle` để Java gọi trực tiếp xuống mã native."
+        correctAnswerId: D
+
+      - index: 10
+        question: "Muốn tìm địa chỉ một symbol trong thư viện native để tạo downcall, API nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`SymbolLookup` tra cứu vị trí native symbol theo tên."
+            explanation: "Đúng vì `SymbolLookup` (như `Linker.nativeLinker().defaultLookup()`, `SymbolLookup.libraryLookup(...)`, hoặc `SymbolLookup.loaderLookup()`) cung cấp `find(String name)` trả về `Optional<MemorySegment>` chứa địa chỉ symbol."
+          - id: B
+            answer: "`ValueLayout` ánh xạ tên hàm C sang method Java."
+            explanation: "Sai vì `ValueLayout` chỉ mô tả kích thước và căn chỉnh của kiểu dữ liệu cơ bản (như `JAVA_INT`), không tìm kiếm symbol thư viện."
+          - id: C
+            answer: "`Arena` tự tìm tên hàm trong từng native library."
+            explanation: "Sai vì `Arena` chỉ quản lý cấp phát bộ nhớ và thời gian sống (scope), dù có thể truyền `Arena` vào `SymbolLookup.libraryLookup(path, arena)` để giới hạn thời gian nạp thư viện."
+          - id: D
+            answer: "`MemoryLayout` phân giải mọi symbol từ classpath."
+            explanation: "Sai vì `MemoryLayout` mô tả cấu trúc bộ nhớ và không tra cứu symbol thư viện native."
+        correctAnswerId: A
+
+      - index: 11
+        question: "`FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG)` mô tả chữ ký native nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hàm trả `int` và nhận một tham số `long`."
+            explanation: "Đúng vì trong `FunctionDescriptor.of(resLayout, argLayouts...)`, đối số đầu tiên luôn là layout giá trị trả về (`JAVA_INT`), còn các đối số sau là layout từng tham số (`JAVA_LONG`)."
+          - id: B
+            answer: "Hàm trả `int` nhưng không nhận tham số nào."
+            explanation: "Sai vì đã truyền thêm `ValueLayout.JAVA_LONG` làm tham số thứ nhất; hàm không tham số phải viết `FunctionDescriptor.of(ValueLayout.JAVA_INT)`."
+          - id: C
+            answer: "Hàm trả `long` và nhận một tham số `int`."
+            explanation: "Sai vì bị đảo ngược thứ tự giữa kiểu trả về (đối số đầu) và kiểu tham số (đối số thứ hai)."
+          - id: D
+            answer: "Hàm không trả giá trị và nhận tham số `int`."
+            explanation: "Sai vì hàm `void` phải dùng `FunctionDescriptor.ofVoid(...)`, không dùng `FunctionDescriptor.of(ValueLayout.JAVA_INT, ...)`."
+        correctAnswerId: A
+
+      - index: 12
+        question: "Để native code gọi ngược vào Java MethodHandle qua FFM, cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng `MemoryLayout.structLayout(...)` để gọi callback."
+            explanation: "Sai vì `structLayout` chỉ mô tả cấu trúc dữ liệu bộ nhớ chứ không tạo hàm callback thực thi được."
+          - id: B
+            answer: "Dùng `Linker.nativeLinker().downcallHandle(...)` gọi Java."
+            explanation: "Sai vì `downcallHandle` là chiều Java gọi xuống hàm C, không phải chiều C gọi ngược lên Java."
+          - id: C
+            answer: "Dùng `Linker.nativeLinker().upcallStub(...)` tạo callback."
+            explanation: "Đúng vì `upcallStub(targetMethodHandle, functionDescriptor, arena)` sinh ra một `MemorySegment` đóng vai trò con trỏ hàm C (gắn với lifetime của `arena`) để thư viện native gọi ngược vào Java."
+          - id: D
+            answer: "Dùng `SymbolLookup.find(...)` để tạo Java callback."
+            explanation: "Sai vì `SymbolLookup.find` chỉ tìm các hàm/biến đã tồn tại sẵn trong thư viện native chứ không bọc Java `MethodHandle`."
+        correctAnswerId: C
+
+      - index: 13
+        question: "Trong `try (Arena arena = Arena.ofConfined()) { ... }`, lợi ích chính của try-with-resources là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cho phép mọi thread truy cập segment ngay khi khối kết thúc."
+            explanation: "Sai vì `Arena.ofConfined()` vẫn chỉ cho phép owner thread truy cập và khi khối kết thúc thì arena bị đóng nên không thread nào truy cập được nữa."
+          - id: B
+            answer: "Arena tự đóng sau khối try và giải phóng tài nguyên."
+            explanation: "Đúng vì `Arena` triển khai `AutoCloseable`, nên try-with-resources đảm bảo `arena.close()` luôn chạy khi thoát khối (kể cả khi có ngoại lệ) để giải phóng native memory kịp thời và tất định."
+          - id: C
+            answer: "Giữ arena tồn tại tới lúc garbage collector dọn heap."
+            explanation: "Sai vì đó là hành vi của `Arena.ofAuto()`, trái ngược với mục đích đóng tức thời của `try (Arena arena = Arena.ofConfined())`."
+          - id: D
+            answer: "Tự chuyển dữ liệu trong arena thành Java String lúc đóng."
+            explanation: "Sai vì khi đóng, arena chỉ thu hồi vùng nhớ native đã cấp phát chứ không tự đọc hay chuyển đổi dữ liệu bên trong sang `String`."
+        correctAnswerId: B
+
+  - groupID: 2
+    groupName: "Unnamed Variables và Patterns (_)"
+    questions:
+      - index: 0
+        question: "Trong Java 22+, câu lệnh `var _ = compute();` có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biến `_` trở thành static field của enclosing class."
+            explanation: "Sai vì unnamed variable (`_`) chỉ được phép khai báo cho biến cục bộ, tham số lambda, khối `catch`, biến lặp `for` hoặc resource trong `try-with-resources`, không bao giờ là class field."
+          - id: B
+            answer: "Compiler bỏ lời gọi compute vì kết quả không được dùng."
+            explanation: "Sai vì biểu thức bên phải `compute()` vẫn được thực thi đầy đủ (để giữ nguyên side-effect nếu có), chỉ có giá trị trả về là không được gắn tên."
+          - id: C
+            answer: "Vẫn gọi `compute()`, nhưng không đặt tên cho kết quả."
+            explanation: "Đúng vì JEP 456 cho phép dùng `_` làm unnamed variable để biểu thị rõ ý định thực thi biểu thức khởi tạo nhưng bỏ qua giá trị trả về."
+          - id: D
+            answer: "Biến `_` có thể được tham chiếu trong các câu lệnh sau."
+            explanation: "Sai vì `_` không đặt tên cho biến nào trong scope nên không thể đọc hoặc tham chiếu lại về sau."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Sau khai báo `var _ = load();`, câu `System.out.println(_)` có hợp lệ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không, dấu `_` không thể được dùng để đọc kết quả."
+            explanation: "Đúng vì trong Java 22+ (và từ Java 9 trở đi `_` là từ khóa dành riêng), dấu `_` khi khai báo unnamed variable không tạo ra binding có thể truy xuất trong biểu thức nên đọc `_` sẽ báo lỗi biên dịch."
+          - id: B
+            answer: "Không, vì `var` chỉ dùng trong parameter của lambda."
+            explanation: "Sai ở lý do vì `var` vốn được dùng cho local variable từ Java 10; lỗi nằm ở việc cố sử dụng `_` như một biểu thức đọc giá trị."
+          - id: C
+            answer: "Có, vì println tự suy ra giá trị unnamed variable gần nhất."
+            explanation: "Sai vì hoàn toàn không có cơ chế tự tra cứu unnamed variable gần nhất; một scope thậm chí có thể chứa nhiều `var _ = ...` liên tiếp."
+          - id: D
+            answer: "Có, dấu `_` là identifier bình thường từ Java 22."
+            explanation: "Sai vì từ Java 9 dấu `_` đã bị cấm làm tên định danh thông thường và từ Java 22 đóng vai trò cú pháp đặc biệt cho unnamed variable/pattern."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Trong Java 22+, cách bắt IOException khi không cần dùng exception object là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`catch (IOException _) { handle(); }` với biến không tên."
+            explanation: "Đúng vì tham số ngoại lệ trong khối `catch` hỗ trợ unnamed variable `catch (ExceptionType _)` để loại bỏ tên biến thừa kiểu `ignored` và cảnh báo unused variable."
+          - id: B
+            answer: "`catch (_ IOException) { handle(); }` với biến không tên."
+            explanation: "Sai cú pháp vì tên biến (kể cả `_`) phải đứng sau tên kiểu ngoại lệ `IOException`, không đứng trước."
+          - id: C
+            answer: "`catch (IOException var) { handle(); }` với biến không tên."
+            explanation: "Sai vì `var` là từ khóa suy luận kiểu (cũng không dùng được thay tên biến ở vị trí này, và `catch` bắt buộc khai báo kiểu ngoại lệ tường minh kèm tên biến hoặc `_`)."
+          - id: D
+            answer: "`catch (IOException ?) { handle(); }` với biến không tên."
+            explanation: "Sai cú pháp vì Java dùng dấu gạch dưới `_` cho unnamed variable chứ không dùng dấu hỏi `?`."
+        correctAnswerId: A
+
+      - index: 3
+        question: "Với `BiFunction<Integer, String, String> f`, lambda nào bỏ qua đối số đầu và trả đối số thứ hai?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`(text, _) -> text` trả về đối số thứ hai."
+            explanation: "Sai vì `(text, _) -> text` gắn tên cho đối số thứ nhất (`Integer`), bỏ qua đối số thứ hai (`String`) rồi trả về `text` (sai kiểu trả về lẫn sai thứ tự yêu cầu)."
+          - id: B
+            answer: "`(unused, text) -> unused` bỏ qua đối số đầu."
+            explanation: "Sai vì lambda này trả về `unused` (đối số đầu kiểu `Integer`) chứ không phải đối số thứ hai."
+          - id: C
+            answer: "`(var _, var text) -> _` trả lại đối số không tên."
+            explanation: "Sai vì `_` không thể xuất hiện ở phần thân biểu thức lambda để trả về giá trị (lỗi biên dịch)."
+          - id: D
+            answer: "`(_, text) -> text` bỏ qua đối số đầu tiên."
+            explanation: "Đúng vì tham số lambda hỗ trợ `_` (cả dạng suy luận kiểu `(_, text)` lẫn `(Integer _, String text)` hoặc `(var _, var text)`), bỏ qua tham số đầu và trả `text`."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Với danh sách `items`, vòng lặp nào duyệt đủ phần tử mà không dùng biến mỗi lượt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`for (Object ? : items) { count++; }` có biến bỏ qua."
+            explanation: "Sai cú pháp vì Java không dùng `?` để thay thế tên biến vòng lặp trong enhanced-for."
+          - id: B
+            answer: "`for (var : items) { count++; }` có biến kiểu suy luận."
+            explanation: "Sai cú pháp vì từ khóa `var` luôn phải đi kèm tên biến hoặc `_`, không thể đứng một mình trước dấu `:`."
+          - id: C
+            answer: "`for (_ : items) { count++; }` là enhanced-for hợp lệ."
+            explanation: "Sai cú pháp vì trong vòng lặp enhanced-for vẫn bắt buộc phải có phần khai báo kiểu (tường minh như `Object _` hoặc suy luận `var _`)."
+          - id: D
+            answer: "`for (var _ : items) { count++; }` là hợp lệ."
+            explanation: "Đúng vì JEP 456 hỗ trợ unnamed variable trong enhanced-for (`for (var _ : items)` hoặc `for (Item _ : items)`), giúp lặp đúng số phần tử mà không tạo tên biến dư thừa."
+        correctAnswerId: D
+
+      - index: 5
+        question: "Với `record Point(int x, int y) {}`, case nào lấy x nhưng không dùng y trong record pattern?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`case Point(int x, ?) -> x;` dùng wildcard pattern."
+            explanation: "Sai vì Java không có `?` wildcard pattern; dấu `?` chỉ dùng trong generic type argument."
+          - id: B
+            answer: "`case Point(int x, ...) -> x;` bỏ qua phần còn lại."
+            explanation: "Sai vì dấu `...` trong Java chỉ dùng cho varargs của phương thức, không phải cú pháp record pattern."
+          - id: C
+            answer: "`case Point(int x, _) -> x;` dùng unnamed pattern."
+            explanation: "Đúng vì JEP 456 bổ sung unnamed pattern `_` khớp mọi giá trị tại vị trí component `y` mà không cần nêu lại kiểu hay bind tên biến."
+          - id: D
+            answer: "`case Point(int x, y) -> x;` tự khai báo biến y."
+            explanation: "Sai vì record pattern trong Java luôn yêu cầu khai báo kiểu cho biến thành phần (như `int y` hoặc `var y`), hoặc thay bằng `_` để bỏ qua."
+        correctAnswerId: C
+
+      - index: 6
+        question: "Với `Object value`, cú pháp nào kiểm tra String mà không tạo tên biến để sử dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`value instanceof String ?` dùng wildcard type pattern."
+            explanation: "Sai cú pháp vì dấu `?` không phải unnamed pattern trong Java."
+          - id: B
+            answer: "`value instanceof String ...` dùng varargs pattern."
+            explanation: "Sai cú pháp vì `...` không hợp lệ trong biểu thức `instanceof`."
+          - id: C
+            answer: "`value instanceof String _` kiểm tra kiểu mà không bind tên."
+            explanation: "Đúng vì `String _` là unnamed pattern variable (hoặc với `switch`: `case String _ -> ...`), kiểm tra kiểu runtime mà không tạo biến cục bộ trong scope."
+          - id: D
+            answer: "`value instanceof _ String` dùng unnamed type."
+            explanation: "Sai thứ tự cú pháp vì tên kiểu (`String`) phải đứng trước `_`."
+        correctAnswerId: C
+
+      - index: 7
+        question: "Với `record Pair(Point left, Point right) {}`, ví dụ nào bỏ qua trọn vẹn thành phần right?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`case Pair(Point(var x, var y), ...) -> x + y;`."
+            explanation: "Sai cú pháp vì Java không hỗ trợ toán tử `...` để bỏ qua phần tử trong record pattern."
+          - id: B
+            answer: "`case Pair(Point(var x, var y), _) -> x + y;`."
+            explanation: "Đúng vì unnamed pattern `_` đứng độc lập tại vị trí component `right` cho phép bỏ qua toàn bộ thành phần lồng nhau `Point right` mà không cần viết `Point(var _, var _)`."
+          - id: C
+            answer: "`case Pair(Point(var x, var y), ?) -> x + y;`."
+            explanation: "Sai cú pháp vì `?` không phải unnamed pattern hợp lệ trong Java."
+          - id: D
+            answer: "`case Pair(Point[var x, var y], _) -> x + y;`."
+            explanation: "Sai cú pháp vì record pattern dùng cặp ngoặc tròn `Point(...)`, không dùng ngoặc vuông `[...]`."
+        correctAnswerId: B
+
+  - groupID: 3
+    groupName: "Multi-File Source-Code Launcher"
+    questions:
+      - index: 0
+        question: "Java 22 cải tiến source-file launcher theo hướng nào vẫn dùng được ngày nay?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`java Main.java` bắt buộc có file JAR đã build sẵn."
+            explanation: "Sai vì source-code launcher được thiết kế để chạy trực tiếp các tệp nguồn `.java` mà không cần đóng gói JAR hay chạy `javac` trước (chỉ cần truyền `--class-path` nếu có thư viện ngoài)."
+          - id: B
+            answer: "`java Main.java` có thể tìm thêm source cùng thư mục."
+            explanation: "Đúng vì JEP 458 mở rộng single-file source launcher (từ Java 11) cho phép `java Main.java` tự động tìm, biên dịch trong bộ nhớ và nạp thêm các file `.java` phụ thuộc trong cùng cây thư mục nguồn."
+          - id: C
+            answer: "`java Main.java` tạo module-info cho tất cả package."
+            explanation: "Sai vì launcher không tự sinh tệp `module-info.java`; nếu thư mục gốc không có `module-info.java` thì các lớp chạy trong unnamed module."
+          - id: D
+            answer: "`java Main.java` tự tải dependency Maven từ repository."
+            explanation: "Sai vì `java` launcher của JDK không có chức năng phân giải hay tải thư viện từ Maven Central; thư viện bên ngoài vẫn cần cung cấp qua `--class-path` hoặc `--module-path`."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Với `Main.java` gọi class `Helper` trong `Helper.java` cùng thư mục, cách chạy tiện lợi trên Java 22+ là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gọi `java Helper.java Main.java` để ghép hai main method."
+            explanation: "Sai vì `java` chỉ nhận một tên file nguồn khởi chạy và các tham số sau tên file được truyền làm `args` cho chương trình chứ không nhận danh sách nhiều file nguồn."
+          - id: B
+            answer: "Gọi `java -jar Main.java` vì source luôn là executable JAR."
+            explanation: "Sai vì cờ `-jar` yêu cầu tệp nén JAR có manifest `Main-Class`, không dùng được cho file nguồn `.java`."
+          - id: C
+            answer: "Gọi `java Main.java` để launcher biên dịch source khi cần."
+            explanation: "Đúng vì chỉ cần chỉ định file chứa điểm vào `java Main.java`, launcher tự động tìm thấy và biên dịch lười `Helper.java` (theo package/root tương ứng) khi lớp `Helper` được tham chiếu."
+          - id: D
+            answer: "Gọi `jlink Main.java Helper.java` để chạy trực tiếp source."
+            explanation: "Sai vì `jlink` là công cụ đóng gói custom runtime image từ các compiled module, không phải trình thực thi mã nguồn."
+        correctAnswerId: C
+
+      - index: 2
+        question: "Với chế độ chạy source Java bằng `java Main.java`, điều nào đúng về kết quả biên dịch tạm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biên dịch trong bộ nhớ, không ghi .class như javac."
+            explanation: "Đúng vì source-code launcher biên dịch các file `.java` cần thiết trực tiếp trong RAM thông qua một `ClassLoader` bộ nhớ, giữ thư mục làm việc sạch không sinh file `.class` trên đĩa."
+          - id: B
+            answer: "Launcher bắt buộc ghi các .class vào cùng thư mục source."
+            explanation: "Sai vì mục tiêu của source launcher là chạy nhanh script/chương trình nhiều file mà không để lại artifact `.class` trên ổ đĩa."
+          - id: C
+            answer: "Launcher thay đổi các file .java thành .class trên đĩa."
+            explanation: "Sai vì các tệp nguồn `.java` được đọc ở chế độ chỉ đọc và giữ nguyên hoàn toàn."
+          - id: D
+            answer: "Launcher đóng gói các class thành JAR trước khi chạy."
+            explanation: "Sai vì bytecode sau biên dịch nằm trực tiếp trong bộ nhớ của class loader nội bộ, không tạo tệp JAR trung gian."
+        correctAnswerId: A
+
+  - groupID: 4
+    groupName: "Stream Gatherers, Class-File API và G1 Region Pinning"
+    questions:
+      - index: 0
+        question: "Stream Gatherers được giới thiệu dạng preview ở Java 22; trên JDK 24+ API nào đã thành chính thức?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Stream.reduce(Gatherer)` trả về luồng kết quả sau xử lý."
+            explanation: "Sai vì `reduce` là terminal operation gộp thành một giá trị/Optional chứ không nhận `Gatherer` hay trả về `Stream`."
+          - id: B
+            answer: "`Stream.flatMap(Gatherer)` nhận trực tiếp object Gatherer."
+            explanation: "Sai vì `flatMap` chỉ nhận `Function<? super T, ? extends Stream<? extends R>>`, không có overload nhận `Gatherer`."
+          - id: C
+            answer: "`Stream.collect(Gatherer)` là cách duy nhất xử lý từng phần tử."
+            explanation: "Sai vì `collect` là terminal operation nhận `Collector`, trong khi `Gatherer` là phép biến đổi trung gian (intermediate operation)."
+          - id: D
+            answer: "`Stream.gather(Gatherer)` dùng các gatherer đã được chuẩn hóa."
+            explanation: "Đúng vì JEP 485 chuẩn hóa phương thức trung gian `Stream.gather(Gatherer<? super T, A, R>)` cùng lớp tiện ích `java.util.stream.Gatherers` từ Java 24 (sau giai đoạn preview ở Java 22-23)."
+        correctAnswerId: D
+
+      - index: 1
+        question: "Trên JDK 24+, `Gatherers.windowFixed(3)` được dùng vào mục đích gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ giữ ba phần tử đầu tiên rồi đóng toàn bộ stream."
+            explanation: "Sai vì giữ tối đa 3 phần tử đầu là công việc của `Stream.limit(3)`, còn `windowFixed(3)` chia toàn bộ stream thành nhiều nhóm liên tiếp."
+          - id: B
+            answer: "Tạo các cửa sổ danh sách tuần tự, mỗi cửa sổ tối đa ba phần tử."
+            explanation: "Đúng vì `Gatherers.windowFixed(windowSize)` gom các phần tử lần lượt thành các `List` không chồng lấn kích thước `3`, và cửa sổ cuối cùng có thể có ít hơn `3` phần tử nếu không chia hết."
+          - id: C
+            answer: "Đảm bảo mọi window có đúng ba phần tử, kể cả cuối."
+            explanation: "Sai vì nếu tổng số phần tử không chia hết cho 3, phần tử dư vẫn được phát ra trong một `List` cuối nhỏ hơn 3 chứ không bị bỏ hay độn thêm."
+          - id: D
+            answer: "Chia dữ liệu thành ba stream song song độc lập."
+            explanation: "Sai vì `windowFixed(3)` tạo ra một `Stream<List<T>>` chứa các danh sách con theo thứ tự chứ không tách thành 3 luồng song song."
+        correctAnswerId: B
+
+      - index: 2
+        question: "Với Gatherers API chính thức, `Gatherers.mapConcurrent(4, mapper)` thể hiện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chia stream thành bốn phần tử output cho mỗi input."
+            explanation: "Sai vì `mapper` có kiểu `Function<? super T, ? extends R>`, nghĩa là vẫn ánh xạ 1-1 mỗi input sang một output."
+          - id: B
+            answer: "Ánh xạ phần tử với giới hạn tối đa bốn tác vụ chạy đồng thời."
+            explanation: "Đúng vì `Gatherers.mapConcurrent(maxConcurrency, mapper)` thực thi hàm `mapper` trên tối đa 4 virtual thread đồng thời (rất hữu ích cho tác vụ I/O-bound) và vẫn giữ đúng encounter order ở đầu ra."
+          - id: C
+            answer: "Ánh xạ chính xác bốn phần tử rồi kết thúc stream."
+            explanation: "Sai vì số `4` là mức độ đồng thời tối đa (`maxConcurrency`), toàn bộ các phần tử của stream vẫn được ánh xạ đầy đủ."
+          - id: D
+            answer: "Ánh xạ trên bốn CPU core vật lý theo thứ tự cố định."
+            explanation: "Sai vì `mapConcurrent` giới hạn số tác vụ đồng thời bằng virtual threads chứ không ghim tác vụ vào 4 CPU core vật lý."
+        correctAnswerId: B
+
+      - index: 3
+        question: "Class-File API xuất hiện ở Java 22 dạng preview; trên JDK 24+ package chính thức nào chứa API này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`java.lang.classfile` cung cấp API Class-File chuẩn."
+            explanation: "Đúng vì JEP 484 chuẩn hóa Class-File API trong JDK 24 với package gốc `java.lang.classfile` (cùng các subpackage như `attribute`, `instruction`, `constantpool`), thay thế dần nhu cầu nhúng bản ASM nội bộ cho từng phiên bản bytecode mới."
+          - id: B
+            answer: "`java.lang.reflect.classfile` chứa API ghi class file."
+            explanation: "Sai vì API này không đặt dưới `java.lang.reflect` mà là package `java.lang.classfile` trực tiếp trong `java.base`."
+          - id: C
+            answer: "`java.nio.classfile` chứa parser và encoder class file."
+            explanation: "Sai vì `java.nio` chỉ chứa API I/O, buffer và filesystem chứ không chứa Class-File API."
+          - id: D
+            answer: "`jdk.incubator.classfile` là package chính thức cuối cùng."
+            explanation: "Sai vì các module `jdk.incubator.*` chỉ dành cho incubator API chưa chuẩn hóa; bản chính thức ở JDK 24 nằm ở `java.lang.classfile`."
+        correctAnswerId: A
+
+      - index: 4
+        question: "Với Class-File API hiện đại, lời gọi `ClassFile.of().parse(bytes)` dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Parse bytes và trả về model đại diện cho class file."
+            explanation: "Đúng vì `ClassFile.of().parse(byte[])` phân tích mảng byte `.class` và trả về một `ClassModel` bất biến để duyệt cấu trúc class, field, method, attribute và bytecode instruction."
+          - id: B
+            answer: "Biên dịch đoạn Java source string thành Java bytecode."
+            explanation: "Sai vì `ClassFile` làm việc ở tầng cấu trúc bytecode `.class`, không phải trình biên dịch mã nguồn Java (việc đó thuộc `javax.tools.JavaCompiler`)."
+          - id: C
+            answer: "Chạy method main trong bytes bằng class loader mặc định."
+            explanation: "Sai vì `parse` chỉ tạo mô hình dữ liệu để đọc/biến đổi cấu trúc class file, không nạp hay thực thi class trên JVM."
+          - id: D
+            answer: "Nạp file vào JVM để tự ghi đè class đang hoạt động."
+            explanation: "Sai vì định nghĩa hay redefine class trong JVM là nhiệm vụ của `ClassLoader` hoặc `java.lang.instrument.Instrumentation`, không phải `ClassFile.parse`."
+        correctAnswerId: A
+
+      - index: 5
+        question: "G1 region pinning đưa vào Java 22 hữu ích nhất khi JNI sử dụng loại thao tác nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "JNI gọi method static mà không có tham số hoặc return."
+            explanation: "Sai vì lời gọi JNI static thông thường không khóa vùng nhớ heap hay ngăn cản G1 thu gom rác."
+          - id: B
+            answer: "JNI đọc classpath rồi nạp module-info trước khi GC."
+            explanation: "Sai vì thao tác đọc classpath/module metadata không phải JNI critical region gây trì hoãn GC."
+          - id: C
+            answer: "JNI tạo Java String literal và đưa vào string pool."
+            explanation: "Sai vì tạo String không giữ khóa vùng nhớ heap theo kiểu critical region nên không cần cơ chế region pinning."
+          - id: D
+            answer: "Các JNI critical regions có thể pin mảng primitive."
+            explanation: "Đúng vì JEP 423 giải quyết bài toán các hàm JNI như `GetPrimitiveArrayCritical`/`GetStringCritical` trước đây chặn toàn bộ G1 GC hoạt động; nay G1 chỉ cần pin đúng các region chứa đối tượng đang nằm trong critical section."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Mục tiêu thực tế của G1 region pinning là gì trong các JNI critical section?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Vô hiệu hóa G1 để chương trình chuyển sang Serial GC."
+            explanation: "Sai vì mục tiêu của JEP 423 là giữ G1 hoạt động bình thường, không bao giờ chuyển sang Serial GC."
+          - id: B
+            answer: "Giữ toàn bộ heap bất động kể cả các region không bị pin."
+            explanation: "Sai vì đó chính là hạn chế trước Java 22; với region pinning, các region không bị pin vẫn được thu gom và di chuyển bình thường."
+          - id: C
+            answer: "Chuyển mọi Java object sang native memory trước khi thu gom."
+            explanation: "Sai vì region pinning chỉ đánh dấu giữ cố định (không relocate) các G1 region chứa mảng bị JNI critical giữ tạm thời, không di dời toàn bộ object sang native memory."
+          - id: D
+            answer: "Giảm GC pause khi có region bị pin bởi JNI critical section."
+            explanation: "Đúng vì G1 không còn phải trì hoãn GC chờ mọi critical section kết thúc (vốn gây OOM hoặc pause đột biến cực lớn), mà vẫn thu gom các vùng còn lại bình thường để giữ độ trễ ổn định."
+        correctAnswerId: D

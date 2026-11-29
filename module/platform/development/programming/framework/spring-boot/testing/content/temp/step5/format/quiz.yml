@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Unit Test với JUnit 5 và Mockito"
+    questions:
+      - index: 0
+        question: "Muốn kiểm thử logic tính phí của service mà không khởi tạo Spring context, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `@SpringBootTest` để tải toàn bộ context và database.'
+            explanation: "Sai: `@SpringBootTest` khởi động toàn bộ `ApplicationContext` và các cấu hình hạ tầng, làm bài test chạy chậm và vượt quá phạm vi unit test."
+          - id: B
+            answer: 'Dùng `@WebMvcTest` để tải controller và MVC infrastructure.'
+            explanation: "Sai: `@WebMvcTest` chỉ nạp tầng web MVC (controller, filter, Jackson) để test HTTP routing, không cần thiết cho unit test logic thuần của service."
+          - id: C
+            answer: "Tạo service với Mockito mock dependency rồi chạy JUnit."
+            explanation: "Đúng: Khởi tạo trực tiếp đối tượng service (thường qua constructor injection) kết hợp với JUnit 5 và Mockito mock cho các dependency bên ngoài giúp kiểm thử logic tính phí nhanh, cô lập hoàn toàn mà không cần Spring context."
+          - id: D
+            answer: 'Dùng `@DataJpaTest` để tải repository và JPA configuration.'
+            explanation: "Sai: `@DataJpaTest` dùng để kiểm thử slice tầng persistence (EntityManager, repository, database), không phải unit test logic tính phí trong service."
+        correctAnswerId: C
+      - index: 1
+        question: "Trong JUnit Jupiter, annotation nào đánh dấu một phương thức kiểm thử thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng `@BeforeEach` để tạo test method có assertion.'
+            explanation: "Sai: `@BeforeEach` đánh dấu phương thức thiết lập (setup) chạy trước mỗi bài test chứ không phải bản thân một test method."
+          - id: B
+            answer: 'Dùng `@AfterEach` để tạo test method sau teardown.'
+            explanation: "Sai: `@AfterEach` đánh dấu phương thức dọn dẹp (teardown) chạy sau mỗi bài test, không dùng để khai báo test case."
+          - id: C
+            answer: 'Dùng `@Test` để đánh dấu test method cần thực thi.'
+            explanation: "Đúng: `org.junit.jupiter.api.Test` (`@Test`) là annotation chuẩn của JUnit Jupiter để báo cho test engine biết đây là một phương thức kiểm thử cần thực thi."
+          - id: D
+            answer: 'Dùng `@TestFactory` để chạy test method trực tiếp.'
+            explanation: "Sai: `@TestFactory` dùng để tạo ra tập hợp các `DynamicTest` động tại runtime (trả về `Stream`/`Collection<DynamicTest>`), không phải annotation cho phương thức kiểm thử thông thường."
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi unit test dùng `@ExtendWith(MockitoExtension.class)`, extension hỗ trợ gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi động Spring context rồi tìm các bean repository."
+            explanation: "Sai: Khởi động Spring `ApplicationContext` là nhiệm vụ của `SpringExtension` (được tích hợp trong `@SpringBootTest`, `@WebMvcTest`...), không phải `MockitoExtension`."
+          - id: B
+            answer: "Tự tạo PostgreSQL container cho mọi phương thức test."
+            explanation: "Sai: Quản lý vòng đời container trong JUnit 5 thuộc về `@Testcontainers` (`TestcontainersExtension`), không phải Mockito."
+          - id: C
+            answer: "Thay HTTP client thật bằng một mock server từ xa."
+            explanation: "Sai: `MockitoExtension` chỉ tạo các mock object trong bộ nhớ JVM, không dựng HTTP mock server."
+          - id: D
+            answer: 'Khởi tạo field `@Mock` và `@InjectMocks` của test.'
+            explanation: "Đúng: `MockitoExtension` tích hợp với vòng đời JUnit 5 để tự động khởi tạo các trường `@Mock`/`@Spy`, tiêm chúng vào trường `@InjectMocks` trước mỗi test và dọn dẹp/kiểm tra stubbing thừa (`strictness`) sau khi chạy."
+        correctAnswerId: D
+      - index: 3
+        question: 'Trong Mockito, `when(client.fetch(id)).thenReturn(value)` thực hiện điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Xác minh lời gọi dependency đã thực sự diễn ra một lần."
+            explanation: "Sai: Kiểm tra lời gọi có thực sự xảy ra hay không là chức năng của `verify(...)`, còn `when(...).thenReturn(...)` chỉ thiết lập hành vi giả lập (stubbing) trước khi chạy."
+          - id: B
+            answer: "Bắt buộc Spring tạo bean thật rồi đọc kết quả từ DB."
+            explanation: "Sai: `client` ở đây là một Mockito mock object, không phải Spring bean thật kết nối DB."
+          - id: C
+            answer: "Định nghĩa kết quả giả lập của một lời gọi dependency."
+            explanation: "Đúng: Cú pháp `when(...).thenReturn(...)` cấu hình stub cho mock `client`: khi phương thức `fetch(id)` được gọi với tham số khớp `id`, mock sẽ trả về `value`."
+          - id: D
+            answer: "Thiết lập HTTP status của response MVC trong test."
+            explanation: "Sai: Đây là lệnh stubbing của Mockito cho một Java method, không phải API cấu hình HTTP status của `MockMvc`."
+        correctAnswerId: C
+      - index: 4
+        question: 'Lệnh `verify(gateway, times(1)).charge(...)` trong Mockito kiểm tra gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kết quả của lời gọi mock đã được commit vào database."
+            explanation: "Sai: Mockito `verify` chỉ kiểm tra tương tác phương thức trên mock object trong bộ nhớ, không kiểm tra commit database."
+          - id: B
+            answer: "Đối tượng mock được gọi đúng một lần với tham số khớp."
+            explanation: "Đúng: `verify(gateway, times(1)).charge(...)` khẳng định rằng trong quá trình thực thi đối tượng cần test, phương thức `charge` trên mock `gateway` đã được gọi chính xác 1 lần với các đối số khớp kỳ vọng."
+          - id: C
+            answer: "Giao dịch bên trong mock đã được rollback sau khi test."
+            explanation: "Sai: Mock object không chứa transaction thật để rollback."
+          - id: D
+            answer: "Đối tượng mock được gọi ở một thread khác với test."
+            explanation: "Sai: `times(1)` chỉ đếm số lần gọi chứ không kiểm tra thread thực thi (chế độ timeout bất đồng bộ cần `timeout(...)`, và mặc định `verify` không xác minh khác thread)."
+        correctAnswerId: B
+      - index: 5
+        question: "Muốn chạy cùng một bài test JUnit với nhiều bộ input và expected output, dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Kết hợp `@AfterEach` với assertion của input đầu tiên.'
+            explanation: "Sai: `@AfterEach` là hook dọn dẹp chạy sau mỗi test, không phải cơ chế lặp qua nhiều bộ dữ liệu đầu vào."
+          - id: B
+            answer: 'Kết hợp `@TestInstance` với một lần chạy test method.'
+            explanation: "Sai: `@TestInstance(Lifecycle.PER_CLASS / PER_METHOD)` chỉ thay đổi vòng đời tạo instance của class test chứ không tham số hóa dữ liệu đầu vào."
+          - id: C
+            answer: 'Kết hợp `@BeforeAll` với một dữ liệu mặc định duy nhất.'
+            explanation: "Sai: `@BeforeAll` chạy một lần trước toàn bộ class test và chỉ có một bộ dữ liệu thì không kiểm thử được nhiều trường hợp."
+          - id: D
+            answer: 'Dùng `@ParameterizedTest` cùng dữ liệu từ `@CsvSource`.'
+            explanation: "Đúng: `@ParameterizedTest` của JUnit Jupiter kết hợp với nguồn dữ liệu như `@CsvSource`, `@ValueSource` hoặc `@MethodSource` cho phép chạy lặp lại cùng một logic kiểm thử qua nhiều cặp input/expected output rõ ràng."
+        correctAnswerId: D
+      - index: 6
+        question: 'Với JUnit `assertThrows`, giá trị trả về cho phép kiểm tra điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Spring ApplicationContext được hủy sau khi assertion hoàn tất."
+            explanation: "Sai: `assertThrows` là assertion thuần của JUnit 5 trên ngoại lệ được ném ra, không liên quan đến vòng đời `ApplicationContext`."
+          - id: B
+            answer: "Exception được ném để xác nhận thêm thông điệp hoặc cause."
+            explanation: "Đúng: `assertThrows(ExpectedEx.class, () -> ...)` trả về chính đối tượng ngoại lệ kiểu `ExpectedEx` vừa bị bắt, giúp test assert thêm `getMessage()`, `getCause()`, error code hoặc các trường tùy biến."
+          - id: C
+            answer: "Mockito mock được tự động reset trước mỗi lần gọi method."
+            explanation: "Sai: `assertThrows` không thực hiện reset mock object."
+          - id: D
+            answer: "HTTP response được nạp lại để kiểm tra JSON body theo schema."
+            explanation: "Sai: Kiểm tra HTTP status và JSON response body là chức năng của `MockMvc`/`WebTestClient`, không phải giá trị trả về của `assertThrows`."
+        correctAnswerId: B
+  - groupID: 2
+    groupName: "SpringBootTest và Kiểm thử Web Slice (MVC & WebFlux)"
+    questions:
+      - index: 0
+        question: '`@SpringBootTest` thường được chọn khi cần kiểm thử điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chỉ khởi tạo MVC controller và mọi collaborator đều bị mock."
+            explanation: "Sai: Cô lập chỉ controller MVC và mock các collaborator là đặc trưng của `@WebMvcTest`, không phải `@SpringBootTest`."
+          - id: B
+            answer: "Nạp context Spring rộng hơn so với các test slice."
+            explanation: "Đúng: `@SpringBootTest` mặc định quét từ lớp `@SpringBootApplication` để dựng đầy đủ `ApplicationContext` (tất cả tầng controller, service, repository, auto-configuration), phù hợp cho integration test phối hợp nhiều thành phần."
+          - id: C
+            answer: "Chỉ kiểm tra việc serialize JSON mà không tải service."
+            explanation: "Sai: Kiểm thử cô lập việc serialize/deserialize JSON dùng `@JsonTest` nhẹ hơn nhiều."
+          - id: D
+            answer: "Chỉ chạy Mockito test mà không tải bất kỳ bean Spring nào."
+            explanation: "Sai: Nếu không muốn tải bean Spring nào thì chỉ dùng JUnit + `@ExtendWith(MockitoExtension.class)` chứ không dùng `@SpringBootTest`."
+        correctAnswerId: B
+      - index: 1
+        question: 'Với `@SpringBootTest` trong ứng dụng web, `webEnvironment` mặc định là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chế độ `NONE`, không tạo web application context.'
+            explanation: "Sai: `WebEnvironment.NONE` chỉ dùng khi khai báo tường minh để tắt web context (ví dụ test service/batch)."
+          - id: B
+            answer: 'Chế độ `DEFINED_PORT`, mở port khai báo trong cấu hình.'
+            explanation: "Sai: `DEFINED_PORT` phải chỉ định tường minh và dễ gây xung đột cổng khi chạy song song trên CI."
+          - id: C
+            answer: '`MOCK`: tạo web context nhưng không mở HTTP port.'
+            explanation: "Đúng: Giá trị mặc định của `@SpringBootTest` là `WebEnvironment.MOCK`, dựng web `ApplicationContext` với môi trường servlet/reactive giả lập (không bind cổng TCP thật) để test nhanh cùng `MockMvc` hoặc `WebTestClient`."
+          - id: D
+            answer: 'Chế độ `RANDOM_PORT`, mở cổng HTTP ngẫu nhiên khi test.'
+            explanation: "Sai: `RANDOM_PORT` cũng phải khai báo tường minh trong `@SpringBootTest(webEnvironment = RANDOM_PORT)` khi cần chạy server thật."
+        correctAnswerId: C
+      - index: 2
+        question: 'Khi dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)`, có gì khác biệt?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ `MockMvc` được tạo, ứng dụng không mở socket HTTP.'
+            explanation: "Sai: Hành vi không mở socket HTTP thuộc về `WebEnvironment.MOCK`, trái ngược với `RANDOM_PORT`."
+          - id: B
+            answer: "Mở web server thực trên port ngẫu nhiên để kiểm thử."
+            explanation: "Đúng: `RANDOM_PORT` khởi chạy embedded web server thực sự (Tomcat/Netty...) lắng nghe trên một cổng ngẫu nhiên chưa bị chiếm, cho phép gọi HTTP end-to-end qua `TestRestTemplate` hoặc `WebTestClient` (lấy cổng qua `@LocalServerPort`)."
+          - id: C
+            answer: "Mọi bean khác controller đều bị loại khỏi context test."
+            explanation: "Sai: `@SpringBootTest` vẫn nạp toàn bộ application context đầy đủ chứ không lọc riêng controller như `@WebMvcTest`."
+          - id: D
+            answer: "Spring Data repository bị thay bằng các Mockito mock."
+            explanation: "Sai: Repository thật vẫn được nạp và kết nối vào `DataSource` trừ khi test chủ động thay bằng `@MockitoBean`/`@MockBean`."
+        correctAnswerId: B
+      - index: 3
+        question: '`@WebMvcTest(OrderController.class)` phù hợp nhất để kiểm tra điều gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Consumer offset khi Kafka broker nhận được một message."
+            explanation: "Sai: `@WebMvcTest` chỉ nạp tầng web MVC, không khởi tạo Kafka listener hay kiểm tra broker offset."
+          - id: B
+            answer: "Chất lượng serialize payload của mọi service trong context."
+            explanation: "Sai: `@WebMvcTest` không nạp các `@Service` bean thông thường trong context."
+          - id: C
+            answer: "Transaction commit thật của repository trong PostgreSQL."
+            explanation: "Sai: Kiểm thử tầng JPA/PostgreSQL sử dụng `@DataJpaTest` hoặc `@SpringBootTest`, không phải `@WebMvcTest`."
+          - id: D
+            answer: "Mapping, validation và response của Spring MVC controller."
+            explanation: "Đúng: `@WebMvcTest(OrderController.class)` cô lập chỉ `OrderController` cùng hạ tầng Spring MVC (`@ControllerAdvice`, `Filter`, `WebMvcConfigurer`, Jackson, Bean Validation) và cung cấp `MockMvc` để test route, mã trạng thái, validation và JSON trả về."
+        correctAnswerId: D
+      - index: 4
+        question: 'Trong `@WebMvcTest`, controller phụ thuộc một service không nằm trong slice. Nên làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thêm Mockito mock bean của service vào test context."
+            explanation: "Đúng: Vì `@WebMvcTest` không scan các `@Service`, cần khai báo mock bean (dùng `@MockitoBean` từ Spring Boot 3.4+ hoặc `@MockBean` ở phiên bản trước) cho service phụ thuộc để context khởi tạo thành công và kiểm soát hành vi trả về."
+          - id: B
+            answer: "Chuyển toàn bộ repository sang embedded database để chạy."
+            explanation: "Sai: `@WebMvcTest` vẫn không tự nạp `@Service` và `@Repository` ngay cả khi có embedded database."
+          - id: C
+            answer: "Để Spring tự tạo service từ tên field trong controller."
+            explanation: "Sai: Spring IoC không thể tự sinh implementation từ tên field nếu bean `@Service` bị loại khỏi slice."
+          - id: D
+            answer: "Đổi kiểu service thành Java record để bỏ injection."
+            explanation: "Sai: Đổi sang `record` không giúp Spring bỏ qua dependency trong constructor của controller hay tự cung cấp logic nghiệp vụ."
+        correctAnswerId: A
+      - index: 5
+        question: 'Ưu điểm kỹ thuật của `MockMvc` trong MVC test là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy MVC dispatching với request giả, không mở TCP port."
+            explanation: "Đúng: `MockMvc` đi xuyên qua đầy đủ `DispatcherServlet`, filter, interceptor, argument resolver, validation, controller và `HttpMessageConverter` bằng các request/response giả lập trong bộ nhớ, nên vừa sát luồng MVC vừa nhanh và không tốn cổng mạng."
+          - id: B
+            answer: "Chỉ kiểm thử persistence context mà không tạo request."
+            explanation: "Sai: `MockMvc` mô phỏng HTTP request vào tầng MVC, không dùng để kiểm tra JPA persistence context."
+          - id: C
+            answer: "Chỉ gọi trực tiếp controller method và bỏ mọi MVC filter."
+            explanation: "Sai: `MockMvc` vẫn chạy qua `DispatcherServlet` và toàn bộ chuỗi `Filter` đã đăng ký (như Spring Security filter nếu cấu hình), khác với việc gọi trực tiếp hàm Java."
+          - id: D
+            answer: "Gửi HTTP thật đến server đang chạy ở một port cố định."
+            explanation: "Sai: Gửi HTTP thật qua mạng là cách làm của `TestRestTemplate`/`RestClient`/`WebTestClient` với `RANDOM_PORT`/`DEFINED_PORT`, không phải `MockMvc`."
+        correctAnswerId: A
+      - index: 6
+        question: '`@WebFluxTest` chủ yếu dùng để cô lập phần nào khi kiểm thử?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kafka listener container và message routing trên broker."
+            explanation: "Sai: `@WebFluxTest` không nạp Kafka listener hay hạ tầng messaging."
+          - id: B
+            answer: "JPA persistence context và SQL transaction thật."
+            explanation: "Sai: JPA persistence là tầng dữ liệu blocking được kiểm thử bằng `@DataJpaTest`, không nằm trong `@WebFluxTest`."
+          - id: C
+            answer: "Toàn bộ servlet stack MVC cùng HikariCP pool thật."
+            explanation: "Sai: `@WebFluxTest` dành cho reactive WebFlux stack (`RouterFunction`, `@RestController` reactive), không nạp servlet MVC hay HikariCP."
+          - id: D
+            answer: "Controller và hạ tầng xử lý web reactive của ứng dụng."
+            explanation: "Đúng: `@WebFluxTest` chỉ khởi tạo các thành phần Spring WebFlux (reactive controller/router, `WebFilter`, codec JSON, `WebTestClient`), loại bỏ service/repository thông thường để test lớp web reactive nhanh gọn."
+        correctAnswerId: D
+      - index: 7
+        question: '`WebTestClient` hỗ trợ kiểm thử một HTTP endpoint theo cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Gửi HTTP request và assert status, header, response body."
+            explanation: "Đúng: `WebTestClient` cung cấp fluent API (`.get().uri(...).exchange().expectStatus()...expectHeader()...expectBody()`) hoạt động thống nhất cả với mock WebFlux context lẫn server chạy thật (`RANDOM_PORT`)."
+          - id: B
+            answer: 'Chỉ xác minh dependency mock qua `Mockito.verify`.'
+            explanation: "Sai: `WebTestClient` thực thi lời gọi và kiểm tra phản hồi HTTP chứ không thay thế `Mockito.verify`."
+          - id: C
+            answer: 'Chỉ theo dõi độ dài `Flux` mà không tạo HTTP request.'
+            explanation: "Sai: Công cụ kiểm tra tín hiệu `Flux`/`Mono` thuần túy không qua HTTP là `StepVerifier`, còn `WebTestClient` luôn gửi request qua tầng web."
+          - id: D
+            answer: 'Chỉ gọi repository qua `EntityManager` rồi so SQL rows.'
+            explanation: "Sai: Truy vấn trực tiếp `EntityManager` thuộc về `TestEntityManager` trong `@DataJpaTest`, không phải `WebTestClient`."
+        correctAnswerId: A
+  - groupID: 3
+    groupName: "Kiểm thử Data JPA, JSON, RestClient và Spring Security"
+    questions:
+      - index: 0
+        question: '`@DataJpaTest` thường hỗ trợ kịch bản kiểm thử nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Khởi động mọi Kafka listener cùng broker thật của CI."
+            explanation: "Sai: `@DataJpaTest` là slice chuyên biệt cho tầng JPA, không khởi tạo Kafka listener hay broker."
+          - id: B
+            answer: "Chạy trọn ứng dụng cùng web server trên random port."
+            explanation: "Sai: Chạy trọn ứng dụng cùng web server cần `@SpringBootTest(webEnvironment = RANDOM_PORT)`."
+          - id: C
+            answer: "Test JPA repository có rollback transaction mặc định."
+            explanation: "Đúng: `@DataJpaTest` chỉ cấu hình Spring Data JPA repositories, `EntityManager`, `TestEntityManager`, `DataSource` (thường dùng DB nhúng nếu không ghi đè) và gắn `@Transactional` để tự động rollback sau mỗi test method."
+          - id: D
+            answer: "Khởi động mọi REST controller cùng external HTTP clients."
+            explanation: "Sai: `@DataJpaTest` không tải các REST controller hay HTTP client."
+        correctAnswerId: C
+      - index: 1
+        question: 'Khi kiểm thử ràng buộc unique của JPA, tại sao đôi khi cần gọi `flush()`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để Spring vô hiệu hóa transaction rollback của test."
+            explanation: "Sai: `flush()` chỉ đẩy câu lệnh SQL từ persistence context xuống database trong phạm vi transaction hiện tại, không tắt cơ chế rollback cuối test."
+          - id: B
+            answer: "Để tất cả cache entry được xóa trước khi truy vấn."
+            explanation: "Sai: Xóa persistence context cache là `clear()`, còn `flush()` đồng bộ các thay đổi đang chờ xuống DB để kiểm tra ràng buộc SQL."
+          - id: C
+            answer: "Buộc SQL chạy trước khi assert lỗi ràng buộc."
+            explanation: "Đúng: Trong JPA/Hibernate, lệnh `INSERT`/`UPDATE` thường được trì hoãn đến lúc commit hoặc `flush`; vì `@DataJpaTest` rollback chứ không commit cuối test, gọi `flush()` (hoặc `saveAndFlush`) ép SQL thực thi ngay để ném `DataIntegrityViolationException` trong khối `assertThrows`."
+          - id: D
+            answer: "Để Mockito chuyển mock repository thành JPA thật."
+            explanation: "Sai: `flush()` là thao tác của JPA `EntityManager` / `TestEntityManager`, không liên quan đến Mockito."
+        correctAnswerId: C
+      - index: 2
+        question: 'Trong test slice JPA, `@AutoConfigureTestDatabase(replace = NONE)` có mục đích gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ DataSource cấu hình thay vì thay bằng DB nhúng."
+            explanation: "Đúng: Mặc định `@DataJpaTest` thay thế `DataSource` thật bằng embedded DB (như H2); đặt `replace = Replace.NONE` giữ nguyên `DataSource` đã cấu hình (chẳng hạn PostgreSQL/MySQL từ Testcontainers)."
+          - id: B
+            answer: "Ngăn transaction rollback để dữ liệu luôn tồn tại sau test."
+            explanation: "Sai: Kiểm soát rollback trong test dùng `@Rollback(false)` hoặc `@Commit`, không phải `@AutoConfigureTestDatabase`."
+          - id: C
+            answer: "Ép tất cả repository được mock dù có database test."
+            explanation: "Sai: `replace = NONE` giữ nguyên kết nối `DataSource` thật để chạy repository thật."
+          - id: D
+            answer: "Tạo mặc định một PostgreSQL container trước khi test chạy."
+            explanation: "Sai: Annotation này chỉ tắt việc thay thế `DataSource` bằng DB nhúng; việc khởi tạo container cần cấu hình Testcontainers (`@Container`, `@ServiceConnection` hoặc JDBC URL)."
+        correctAnswerId: A
+      - index: 3
+        question: '`@JsonTest` giúp tập trung kiểm thử hành vi nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Kiểm tra serialize và deserialize dữ liệu JSON."
+            explanation: "Đúng: `@JsonTest` chỉ cấu hình `ObjectMapper` (hoặc Gson/Jsonb), các `@JsonComponent` và `JacksonTester<T>` để kiểm tra ánh xạ JSON, định dạng ngày giờ, `@JsonProperty` và cấu trúc trường nhanh chóng."
+          - id: B
+            answer: "Phân phối message broker và retry của listener đang chạy."
+            explanation: "Sai: `@JsonTest` không khởi tạo message broker hay listener container."
+          - id: C
+            answer: "Routing HTTP request qua controller và Spring Security."
+            explanation: "Sai: Kiểm thử routing HTTP và Security thuộc về `@WebMvcTest` hoặc `@WebFluxTest`."
+          - id: D
+            answer: "Transaction rollback trong Spring Data repository."
+            explanation: "Sai: `@JsonTest` không tải tầng JPA hay transaction manager."
+        correctAnswerId: A
+      - index: 4
+        question: 'Khi kiểm thử HTTP client dùng RestClient/RestTemplate, `@RestClientTest` giúp gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự commit transaction database khi remote trả HTTP 200."
+            explanation: "Sai: `@RestClientTest` chỉ kiểm thử lớp HTTP client, không nạp tầng database hay transaction."
+          - id: B
+            answer: "Mở web server ứng dụng đầy đủ trên port được định nghĩa."
+            explanation: "Sai: `@RestClientTest` không mở web server cho ứng dụng mà dùng `MockRestServiceServer` để giả lập phản hồi từ dịch vụ bên ngoài."
+          - id: C
+            answer: "Chạy message listener ở background trong toàn bộ context."
+            explanation: "Sai: Slice `@RestClientTest` không khởi động các message listener nền."
+          - id: D
+            answer: "Kiểm thử client HTTP với server giả lập trong test."
+            explanation: "Đúng: `@RestClientTest` tự động cấu hình `MockRestServiceServer` gắn với `RestClient.Builder` / `RestTemplateBuilder` và Jackson, cho phép kiểm thử request gửi đi, header, parsing response và xử lý lỗi 4xx/5xx mà không gọi mạng thật."
+        correctAnswerId: D
+      - index: 5
+        question: 'Với `@WithMockUser` trong Spring Security test, điều gì được mô phỏng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luồng xác thực OAuth2 thật qua identity provider từ xa."
+            explanation: "Sai: `@WithMockUser` bỏ qua luồng đăng nhập OAuth2 từ xa và chèn sẵn người dùng giả lập trực tiếp vào `SecurityContext`."
+          - id: B
+            answer: "Một phiên Redis thật được dùng làm HTTP session của user."
+            explanation: "Sai: `@WithMockUser` không khởi tạo Redis hay lưu trữ session trên Redis."
+          - id: C
+            answer: "Chữ ký JWT thật do authorization server phát hành."
+            explanation: "Sai: `@WithMockUser` tạo `UsernamePasswordAuthenticationToken` giả lập trong context test chứ không ký JWT thật (với JWT test thường dùng `SecurityMockMvcRequestPostProcessors.jwt()`)."
+          - id: D
+            answer: "Một authentication trong security context của bài test."
+            explanation: "Đúng: `@WithMockUser(username = ..., roles = ...)` thiết lập sẵn một đối tượng `Authentication` vào `SecurityContextHolder` trước khi test chạy để kiểm tra luật phân quyền (`@PreAuthorize`, `hasRole`, `authenticated`)."
+        correctAnswerId: D
+      - index: 6
+        question: "Nếu CSRF đang được bật, MockMvc test một POST có xác thực thường cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tắt toàn bộ security filter trong suốt suite test."
+            explanation: "Sai: Tắt toàn bộ security filter sẽ làm mất giá trị kiểm thử các quy tắc phân quyền và bảo vệ CSRF thực tế của ứng dụng."
+          - id: B
+            answer: 'Chỉ dùng `@WithMockUser` rồi CSRF sẽ tự được sinh.'
+            explanation: "Sai: `@WithMockUser` chỉ cung cấp thông tin user đã xác thực, không tự gắn CSRF token vào HTTP POST request của `MockMvc` nên request vẫn có thể bị trả 403 Forbidden."
+          - id: C
+            answer: 'Thêm CSRF token hợp lệ, ví dụ `with(csrf())`.'
+            explanation: "Đúng: Sử dụng `SecurityMockMvcRequestPostProcessors.csrf()` (`.with(csrf())`) trong `MockMvc` giúp tự động gắn CSRF token hợp lệ vào request thay đổi trạng thái (POST/PUT/DELETE) khi CSRF protection đang bật."
+          - id: D
+            answer: "Chỉ thêm header Authorization mà bỏ kiểm tra CSRF."
+            explanation: "Sai: Nếu ứng dụng cấu hình session/CSRF bật mặc định, gửi thêm header `Authorization` không làm Spring Security bỏ qua kiểm tra CSRF token."
+        correctAnswerId: C
+      - index: 7
+        question: "Muốn chạy toàn bộ Spring context nhưng vẫn test MVC qua MockMvc, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Phối hợp Mockito extension và `@WebFluxTest` trên một test.'
+            explanation: "Sai: `@WebFluxTest` là slice cho WebFlux reactive, không nạp toàn bộ Spring context và không cung cấp `MockMvc`."
+          - id: B
+            answer: 'Phối hợp `@JsonTest` và `@RestClientTest` trên một test.'
+            explanation: "Sai: Hai slice annotation này không được thiết kế để gộp với nhau và đều không nạp toàn bộ application context hay `MockMvc`."
+          - id: C
+            answer: 'Phối hợp `@WebMvcTest` và `@DataJpaTest` trên một test.'
+            explanation: "Sai: Không được kết hợp nhiều `@...Test` slice annotation với nhau trên cùng một class vì mỗi annotation có `TypeExcludeFilter` riêng."
+          - id: D
+            answer: 'Phối hợp `@SpringBootTest` và `@AutoConfigureMockMvc`.'
+            explanation: "Đúng: `@SpringBootTest` nạp đầy đủ `ApplicationContext` (mặc định `WebEnvironment.MOCK`), kết hợp `@AutoConfigureMockMvc` sẽ tự cấu hình và cho phép inject bean `MockMvc` để kiểm thử toàn bộ luồng từ controller tới DB."
+        correctAnswerId: D
+  - groupID: 4
+    groupName: "Tích hợp Hạ tầng thực với Testcontainers"
+    questions:
+      - index: 0
+        question: "Vì sao Testcontainers PostgreSQL có thể phát hiện lỗi mà H2 test không thấy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó thay JPA repository bằng mock nên test chạy nhanh."
+            explanation: "Sai: Testcontainers chạy PostgreSQL container thật qua Docker, không thay repository bằng mock."
+          - id: B
+            answer: "Nó tự bỏ qua schema migration để giảm thời gian boot."
+            explanation: "Sai: Ngược lại, Testcontainers chạy chính xác các script Flyway/Liquibase trên PostgreSQL thật để bắt lỗi migration."
+          - id: C
+            answer: "Nó chỉ chạy SQL parser mà không mở database engine."
+            explanation: "Sai: Nó khởi chạy một PostgreSQL server engine thực thụ bên trong Docker container."
+          - id: D
+            answer: "Nó kiểm tra SQL và hành vi trên PostgreSQL thực tế."
+            explanation: "Đúng: H2 (kể cả ở compatibility mode) vẫn khác PostgreSQL về cú pháp SQL, kiểu dữ liệu (`jsonb`, `uuid`, array), lock/isolation, index biểu thức và migration; chạy trên PostgreSQL thật qua Testcontainers giúp phát hiện sớm các lỗi tương thích này."
+        correctAnswerId: D
+      - index: 1
+        question: 'Trong Spring Boot test, `@ServiceConnection` với container được hỗ trợ có ích gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Để Mockito tự mock toàn bộ client truy cập container."
+            explanation: "Sai: `@ServiceConnection` kết nối ứng dụng Spring Boot tới container thật đang chạy, không tạo mock client."
+          - id: B
+            answer: "Để Boot tạo connection details từ container thử nghiệm."
+            explanation: "Đúng: Từ Spring Boot 3.1+, gắn `@ServiceConnection` lên field container (PostgreSQL, RabbitMQ, Kafka, Redis...) giúp Spring Boot tự động tạo bean `ConnectionDetails` (URL, port động, username, password) thay cho việc tự viết `@DynamicPropertySource`."
+          - id: C
+            answer: "Để container tự ghi dữ liệu vào mọi repository của app."
+            explanation: "Sai: Container chỉ cung cấp hạ tầng dịch vụ sạch, không tự ý ghi dữ liệu vào repository của ứng dụng."
+          - id: D
+            answer: 'Để Testcontainers tự thay tất cả `@SpringBootTest`.'
+            explanation: "Sai: `@ServiceConnection` đi kèm trong context Spring Boot test (`@SpringBootTest` hoặc test slice như `@DataJpaTest`), không thay thế `@SpringBootTest`."
+        correctAnswerId: B
+      - index: 2
+        question: '`@DynamicPropertySource` thường được dùng với Testcontainers để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cập nhật file `application.yml` khi container kết thúc.'
+            explanation: "Sai: `@DynamicPropertySource` ghi giá trị vào `DynamicPropertyRegistry` trong `Environment` trước khi context khởi tạo, không sửa đổi file `application.yml` trên đĩa."
+          - id: B
+            answer: "Tự tạo Docker image cho từng test method đang chạy."
+            explanation: "Sai: Annotation này không build Docker image mà chỉ cung cấp cặp key-value cấu hình lúc test chạy."
+          - id: C
+            answer: "Đăng ký property động từ host hoặc port của container."
+            explanation: "Đúng: Vì Testcontainers ánh xạ cổng container sang một cổng ngẫu nhiên trên máy host, `@DynamicPropertySource` giúp đưa động `container.getJdbcUrl()` / `getHost()` / `getMappedPort(...)` vào `Environment` trước khi Spring tạo `DataSource` hay broker client."
+          - id: D
+            answer: 'Chuyển mọi property thành bean `@ConfigurationProperties`.'
+            explanation: "Sai: `@DynamicPropertySource` chỉ nạp các giá trị động vào `Environment`, không tự biến chúng thành bean `@ConfigurationProperties`."
+        correctAnswerId: C
+      - index: 3
+        question: 'Trong JUnit 5 Testcontainers, `static @Container` thường có vòng đời nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng chung container cho các test method trong một class."
+            explanation: "Đúng: Khi gắn `@Container` (cùng `@Testcontainers`) lên field `static`, container được khởi động một lần trước `@BeforeAll`, dùng chung cho tất cả test method trong class đó và dừng sau `@AfterAll` (nhanh hơn hẳn non-static field vốn khởi động lại cho từng method)."
+          - id: B
+            answer: "Container được chia sẻ giữa mọi test class trong toàn CI."
+            explanation: "Sai: Vòng đời chuẩn của `static @Container` giới hạn trong phạm vi một test class (muốn chia sẻ qua nhiều test class cần dùng mẫu singleton container tự khởi động không gắn `@Container` ở từng class)."
+          - id: C
+            answer: "Container được tạo mới trước mỗi test method của class."
+            explanation: "Sai: Tạo mới trước mỗi test method là vòng đời của field `@Container` không có từ khóa `static` (instance field)."
+          - id: D
+            answer: 'Container chỉ chạy sau `@AfterAll` khi suite kết thúc.'
+            explanation: "Sai: Sau `@AfterAll` là lúc container được dừng và dọn dẹp, không phải lúc bắt đầu chạy."
+        correctAnswerId: A
+  - groupID: 5
+    groupName: "Kiểm thử Messaging Bất đồng bộ, Cô lập và Context Caching"
+    questions:
+      - index: 0
+        question: 'Muốn kiểm thử `@RabbitListener` nhận và xác nhận message thật, nên chọn cách nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Chỉ mock `RabbitTemplate` và bỏ phần listener container.'
+            explanation: "Sai: Mock `RabbitTemplate` không kiểm chứng được cấu hình exchange/queue/binding, `MessageConverter`, `AcknowledgeMode` hay luồng retry/DLQ thật của listener container."
+          - id: B
+            answer: "Dùng broker test để xác minh message, ack và side effect."
+            explanation: "Đúng: Chạy RabbitMQ broker test (ví dụ qua Testcontainers RabbitMQ) rồi publish message thật giúp kiểm chứng toàn bộ hành trình từ định tuyến broker, deserialize payload, xử lý listener, ack/nack tới tác động phụ (DB/DLQ)."
+          - id: C
+            answer: "Chỉ assert annotation hiện diện mà không gửi message nào."
+            explanation: "Sai: Kiểm tra annotation bằng reflection không đảm bảo listener nhận và xử lý đúng message tại runtime."
+          - id: D
+            answer: "Chỉ đọc cấu hình queue rồi coi listener đã tiêu thụ đúng."
+            explanation: "Sai: Kiểm tra cấu hình tĩnh không chứng minh được logic tiêu thụ, ack và xử lý lỗi khi vận hành thực tế."
+        correctAnswerId: B
+      - index: 1
+        question: 'Muốn kiểm thử `@KafkaListener` xử lý event thực tế, cần xác minh gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Publish vào test broker rồi kiểm tra side effect listener."
+            explanation: "Đúng: Gửi event vào Kafka test broker (EmbeddedKafka hoặc Testcontainers Kafka) rồi chờ xác minh side effect (ghi DB, phát event tiếp theo, commit offset) giúp kiểm tra trọn vẹn serialization, consumer group, listener logic và error handler."
+          - id: B
+            answer: 'Chỉ kiểm tra method có annotation `@KafkaListener`.'
+            explanation: "Sai: Sự hiện diện của annotation không chứng minh được listener kết nối đúng topic, deserialize thành công hay thực thi đúng nghiệp vụ."
+          - id: C
+            answer: "Chỉ stub service xử lý rồi coi broker đã commit offset."
+            explanation: "Sai: Stub service bỏ qua hoàn toàn tương tác thật giữa consumer và Kafka broker nên không kiểm chứng được việc nhận event và commit offset."
+          - id: D
+            answer: "Chỉ gửi mock HTTP request, không khởi động Kafka broker."
+            explanation: "Sai: Mock HTTP request không đi qua Kafka topic hay `@KafkaListener`."
+        correctAnswerId: A
+      - index: 2
+        question: "Khi kiểm thử xử lý message bất đồng bộ, cách assert nào ổn định hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng Awaitility chờ điều kiện trong giới hạn timeout."
+            explanation: "Đúng: Vì listener bất đồng bộ chạy trên thread khác sau khi publish trả về, `Awaitility.await().atMost(...).untilAsserted(...)` chủ động thăm dò định kỳ cho tới khi điều kiện thỏa mãn (thoát ngay khi xong, fail rõ khi hết timeout), giúp test vừa nhanh vừa ổn định trên CI."
+          - id: B
+            answer: "Tăng thời gian sleep vô hạn cho mọi test trong CI."
+            explanation: "Sai: Sleep quá dài (hoặc không giới hạn) làm bộ test chậm chạp hoặc treo CI."
+          - id: C
+            answer: "Đọc kết quả ngay sau publish và không kiểm tra tiến trình."
+            explanation: "Sai: Đọc ngay lập tức sau publish thường gặp race condition vì consumer bất đồng bộ chưa kịp xử lý xong."
+          - id: D
+            answer: "Đợi đúng 100 ms rồi mặc định consumer đã hoàn thành."
+            explanation: "Sai: `Thread.sleep(100)` cố định rất dễ flaky khi máy CI tải cao và lãng phí thời gian nếu consumer xử lý xong trong 5 ms."
+        correctAnswerId: A
+      - index: 3
+        question: "Để test DB và broker không ảnh hưởng lẫn nhau khi chạy song song, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thay transaction rollback bằng một connection pool lớn."
+            explanation: "Sai: Tăng kích thước connection pool không ngăn được các test đọc/ghi đè lên cùng một bản ghi hay cùng một queue/topic."
+          - id: B
+            answer: "Dọn dữ liệu, cô lập khóa và namespace theo từng test."
+            explanation: "Đúng: Sử dụng dữ liệu định danh duy nhất (UUID), tên queue/topic/consumer-group riêng hoặc dọn sạch trạng thái DB/broker theo từng test giúp các bài test chạy song song hoặc đổi thứ tự vẫn không xung đột dữ liệu."
+          - id: C
+            answer: "Dùng chung message key và database row cho mọi test."
+            explanation: "Sai: Dùng chung khóa và bản ghi sẽ gây race condition, sai số lượng bản ghi hoặc khóa xung đột khi chạy song song."
+          - id: D
+            answer: "Để trạng thái từ test trước tồn tại cho test kế tiếp."
+            explanation: "Sai: Phụ thuộc thứ tự và trạng thái sót lại từ test trước vi phạm nguyên tắc độc lập (isolation), khiến test fail thất thường."
+        correctAnswerId: B
+      - index: 4
+        question: 'Vì sao lạm dụng `@DirtiesContext` có thể làm suite Spring Boot test chậm?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó tự tắt Testcontainers để giảm tốc độ kết nối DB."
+            explanation: "Sai: `@DirtiesContext` đánh dấu Spring `ApplicationContext` cần đóng và tạo lại, không phải tắt Testcontainers để giảm tốc độ kết nối."
+          - id: B
+            answer: "Nó làm mất lợi ích context cache và buộc khởi tạo lại."
+            explanation: "Đúng: Spring TestContext Framework mặc định cache và tái sử dụng `ApplicationContext` có cùng cấu hình giữa nhiều test class; `@DirtiesContext` xóa context khỏi cache sau mỗi test/class và buộc khởi tạo lại toàn bộ bean, làm tổng thời gian chạy CI tăng vọt."
+          - id: C
+            answer: "Nó vô hiệu hóa toàn bộ parallel execution của JUnit."
+            explanation: "Sai: `@DirtiesContext` không tắt hoàn toàn tính năng chạy song song của JUnit, mà gây tốn thời gian ở khâu dựng lại `ApplicationContext` liên tục."
+          - id: D
+            answer: "Nó khiến mọi mock trả dữ liệu cũ khi chuyển test class."
+            explanation: "Sai: Ngược lại, `@DirtiesContext` tạo hẳn context mới hoàn toàn chứ không giữ lại trạng thái mock cũ (để reset mock mà vẫn giữ cache context, Spring Boot tự động reset `@MockitoBean`/`@MockBean` giữa các test)."
+        correctAnswerId: B

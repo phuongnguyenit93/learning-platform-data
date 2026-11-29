@@ -1,0 +1,451 @@
+quiz:
+  - groupID: 1
+    groupName: "Ánh xạ Entity, Khóa định danh và @Embeddable"
+    questions:
+      - index: 0
+        question: "Một lớp được đánh dấu @Entity nhưng chưa có khóa định danh; cần bổ sung gì để ánh xạ JPA hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo @Version cho một thuộc tính đếm phiên bản"
+            explanation: "Sai. Annotation @Version dùng cho kiểm soát tranh chấp lạc quan (optimistic locking), không phải khóa chính định danh entity theo đặc tả JPA."
+          - id: "B"
+            answer: "Khai báo @Table để chỉ tên bảng của thực thể"
+            explanation: "Sai. @Table là tùy chọn dùng để chỉ định tên bảng/schema khi khác tên mặc định của entity, không thay thế được khóa định danh."
+          - id: "C"
+            answer: "Khai báo @Id hoặc @EmbeddedId cho định danh"
+            explanation: "Đúng. Đặc tả Jakarta Persistence bắt buộc mỗi entity phải có khóa chính định danh thông qua @Id (đơn hoặc kết hợp @IdClass) hoặc @EmbeddedId (khóa phức hợp nhúng)."
+          - id: "D"
+            answer: "Khai báo @Transient cho mọi thuộc tính dữ liệu"
+            explanation: "Sai. @Transient đánh dấu thuộc tính không ánh xạ xuống cột cơ sở dữ liệu; việc này không tạo ra khóa định danh cho entity."
+        correctAnswerId: "C"
+      - index: 1
+        question: "@GeneratedValue trên khóa @Id thường giao trách nhiệm nào cho provider và database?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sinh khóa chính theo chiến lược đã cấu hình"
+            explanation: "Đúng. @GeneratedValue cấu hình chiến lược sinh khóa chính tự động (GenerationType.IDENTITY, SEQUENCE, TABLE, UUID hoặc AUTO) để provider/DB cấp phát giá trị định danh khi persist entity mới."
+          - id: "B"
+            answer: "Tự chọn khóa ngoại cho các quan hệ @ManyToOne"
+            explanation: "Sai. Cột khóa ngoại của quan hệ @ManyToOne được cấu hình bởi @JoinColumn, không phải @GeneratedValue."
+          - id: "C"
+            answer: "Sinh luôn giá trị cho mọi trường dữ liệu cơ bản"
+            explanation: "Sai. @GeneratedValue chỉ áp dụng cho thuộc tính khóa chính @Id (hoặc khóa được sinh theo đặc tả), không tự sinh dữ liệu cho các cột nghiệp vụ khác."
+          - id: "D"
+            answer: "Chuyển mọi khóa tổng hợp thành chuỗi tự tăng"
+            explanation: "Sai. Khóa tổng hợp (@EmbeddedId/@IdClass) thường mang nhiều thành phần nghiệp vụ hoặc khóa ngoại và không bị tự động đổi thành chuỗi tự tăng bởi @GeneratedValue."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Sự khác biệt đúng giữa @Embeddable và @Entity trong mô hình JPA là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@Embeddable bắt buộc có @Id duy nhất riêng"
+            explanation: "Sai. Chỉ @Entity mới có khóa định danh (@Id); @Embeddable không có identity độc lập mà phụ thuộc hoàn toàn vào vòng đời của entity chứa nó."
+          - id: "B"
+            answer: "@Entity không thể tham chiếu tới @Embeddable"
+            explanation: "Sai. Một @Entity hoàn toàn có thể chứa trường @Embedded hoặc @ElementCollection tham chiếu tới kiểu @Embeddable (ví dụ Address trong Customer)."
+          - id: "C"
+            answer: "@Embeddable luôn được lưu trong bảng độc lập"
+            explanation: "Sai. Khi nhúng bằng @Embedded, các thuộc tính của @Embeddable được trải phẳng thành các cột ngay trên bảng của entity sở hữu (trừ trường hợp dùng @ElementCollection)."
+          - id: "D"
+            answer: "@Embeddable là value type không có identity riêng"
+            explanation: "Đúng. Trong JPA, @Embeddable biểu diễn đối tượng giá trị (value object) không có @Id và vòng đời tách rời, được lưu gắn liền với @Entity chứa nó."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Quan hệ Entity, Cascade và Orphan Removal"
+    questions:
+      - index: 0
+        question: "Trong quan hệ hai chiều @OneToMany và @ManyToOne dùng khóa ngoại, phía nào thường sở hữu quan hệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phía @ManyToOne quản lý cột khóa ngoại"
+            explanation: "Đúng. Trong mô hình quan hệ SQL, cột khóa ngoại luôn nằm ở bảng bên nhiều (many side), vì vậy theo chuẩn JPA phía @ManyToOne là owning side chịu trách nhiệm đồng bộ cột khóa ngoại."
+          - id: "B"
+            answer: "Phía @OneToMany dùng thuộc tính mappedBy"
+            explanation: "Sai. Việc khai báo mappedBy trên @OneToMany chính là cách đánh dấu phía này là inverse (không sở hữu) và nhường quyền quản lý khóa ngoại cho phía @ManyToOne."
+          - id: "C"
+            answer: "Phía có getter được khai báo trước trong mã"
+            explanation: "Sai. Thứ tự khai báo phương thức trong lớp Java không quyết định owning side của ánh xạ ORM."
+          - id: "D"
+            answer: "Phía entity có nhiều trường dữ liệu hơn"
+            explanation: "Sai. Số lượng thuộc tính của lớp entity không liên quan đến vị trí đặt cột khóa ngoại trong bảng dữ liệu."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Thuộc tính mappedBy trên phía không sở hữu quan hệ trỏ tới thành phần nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên bảng chứa khóa ngoại trong cơ sở dữ liệu"
+            explanation: "Sai. mappedBy hoạt động ở tầng mô hình đối tượng Java, không nhận tên bảng vật lý trong SQL."
+          - id: "B"
+            answer: "Tên cột khóa chính ở entity phía không sở hữu"
+            explanation: "Sai. Tên cột khóa chính hoặc khóa ngoại ở mức SQL được cấu hình qua @Column hoặc @JoinColumn, không phải mappedBy."
+          - id: "C"
+            answer: "Tên constraint của quan hệ trong schema SQL"
+            explanation: "Sai. Tên ràng buộc khóa ngoại trong schema được đặt bằng @ForeignKey, không liên quan đến mappedBy."
+          - id: "D"
+            answer: "Tên thuộc tính quan hệ ở entity phía sở hữu"
+            explanation: "Đúng. Tham số mappedBy chỉ định đúng tên field/property trên entity owning side giữ ánh xạ quan hệ ngược lại (ví dụ Order.items dùng mappedBy = order trỏ tới trường order trên OrderItem)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "CascadeType.REMOVE trên quan hệ entity có ý nghĩa nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lan truyền thao tác remove sang entity liên quan"
+            explanation: "Đúng. Khi gọi EntityManager.remove() trên entity nguồn, CascadeType.REMOVE khiến JPA provider tự động lan truyền thao tác remove sang các entity đích trong quan hệ đó."
+          - id: "B"
+            answer: "Tự xóa mọi entity không còn trong persistence context"
+            explanation: "Sai. CascadeType.REMOVE chỉ kích hoạt khi ứng dụng gọi remove() lên entity nguồn, không tự xóa các thực thể detached hay ngoài context."
+          - id: "C"
+            answer: "Ngăn transaction xóa entity nếu có collection con"
+            explanation: "Sai. Ngược lại, nó giúp xóa dây chuyền các entity liên quan cùng lúc chứ không ngăn cản việc xóa."
+          - id: "D"
+            answer: "Đổi trạng thái các entity liên quan sang managed"
+            explanation: "Sai. Đưa thực thể mới hoặc tách rời vào trạng thái managed là vai trò của PERSIST hoặc MERGE, không phải REMOVE."
+        correctAnswerId: "A"
+      - index: 3
+        question: "orphanRemoval=true trên quan hệ cha-con thường được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ chuyển entity con sang detached khi bỏ khỏi cha"
+            explanation: "Sai. Mục đích của orphanRemoval=true là xóa hẳn bản ghi con ở cơ sở dữ liệu (DELETE) khi không còn thuộc cha, chứ không dừng ở mức detach trong bộ nhớ."
+          - id: "B"
+            answer: "Chỉ xóa association nhưng luôn giữ bản ghi con"
+            explanation: "Sai. Nếu chỉ muốn ngắt liên kết (gán FK về NULL) mà giữ lại dòng dữ liệu con trong DB thì không bật orphanRemoval=true."
+          - id: "C"
+            answer: "Xóa entity con mồ côi khi bị gỡ khỏi quan hệ"
+            explanation: "Đúng. Với orphanRemoval=true trên @OneToMany hoặc @OneToOne, khi một entity con bị loại khỏi collection của cha (hoặc tham chiếu bị đặt thành null), JPA tự động xóa bản ghi con đó khỏi DB khi flush."
+          - id: "D"
+            answer: "Tự đánh dấu cha là removed khi xóa một entity con"
+            explanation: "Sai. Quan hệ phụ thuộc đi từ cha xuống con; gỡ một phần tử con không làm xóa entity cha."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Persistence Context, Vòng đời và Đồng bộ dữ liệu"
+    questions:
+      - index: 0
+        question: "Khi EntityManager.flush() được gọi trong transaction, điều gì được đảm bảo?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đồng bộ thay đổi đang chờ xuống cơ sở dữ liệu"
+            explanation: "Đúng. flush() ép JPA provider phát sinh và thực thi các câu lệnh SQL INSERT/UPDATE/DELETE cho mọi thay đổi đang tồn đọng trong persistence context xuống kết nối DB hiện tại."
+          - id: "B"
+            answer: "Transaction được commit và kết thúc ngay lập tức"
+            explanation: "Sai. flush() chỉ đẩy SQL xuống giao dịch đang mở (vẫn có thể rollback nếu transaction thất bại sau đó), không kết thúc hay commit transaction."
+          - id: "C"
+            answer: "Mọi entity đã quản lý bị chuyển sang detached"
+            explanation: "Sai. Các entity vẫn tiếp tục ở trạng thái managed trong persistence context sau khi flush(); việc tách khỏi context là tác dụng của detach() hoặc clear()."
+          - id: "D"
+            answer: "Persistence context bị xóa khỏi bộ nhớ tức thì"
+            explanation: "Sai. flush() giữ nguyên cache cấp một của persistence context, chỉ clear() mới làm trống persistence context."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Một entity managed được sửa trường basic trong transaction; JPA có thể ghi thay đổi bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ ghi khi gọi persist() lại trên entity đó"
+            explanation: "Sai. Entity đã ở trạng thái managed sẵn trong context nên không cần gọi lại persist() để cập nhật trường dữ liệu."
+          - id: "B"
+            answer: "Phát hiện thay đổi và đồng bộ khi flush"
+            explanation: "Đúng. Cơ chế dirty checking của persistence context so sánh trạng thái hiện tại của managed entity với snapshot lúc nạp và tự động sinh câu lệnh UPDATE khi flush (hoặc trước lúc commit/truy vấn)."
+          - id: "C"
+            answer: "Luôn yêu cầu gọi merge() trên entity managed"
+            explanation: "Sai. merge() chỉ cần thiết để nhập lại thay đổi từ một detached entity vào persistence context, không cần cho entity đang managed."
+          - id: "D"
+            answer: "Chỉ ghi khi lập trình viên chạy câu UPDATE SQL"
+            explanation: "Sai. Lợi ích chính của ORM/JPA là tự động theo dõi trạng thái đối tượng managed và sinh SQL cập nhật mà không cần tự viết câu UPDATE thủ công cho từng field."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Gọi EntityManager.detach(entity) với entity đang managed dẫn đến trạng thái nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Entity bị xóa khỏi mọi bảng trong cơ sở dữ liệu"
+            explanation: "Sai. detach() chỉ ngắt quản lý đối tượng trong bộ nhớ Java chứ không phát sinh lệnh DELETE trong cơ sở dữ liệu (khác với remove())."
+          - id: "B"
+            answer: "Entity được tự động ghi vĩnh viễn vào transaction"
+            explanation: "Sai. detach() không tự flush hay commit thay đổi; thậm chí các sửa đổi chưa flush trên entity đó có thể bị bỏ qua khỏi context."
+          - id: "C"
+            answer: "Entity không còn được context theo dõi thay đổi"
+            explanation: "Đúng. Sau khi detach(), entity chuyển sang trạng thái detached nên persistence context ngừng dirty checking và các thay đổi tiếp theo trên object đó không tự đồng bộ xuống DB."
+          - id: "D"
+            answer: "Entity bắt đầu một transaction độc lập mới"
+            explanation: "Sai. Vòng đời entity không tự tạo ra ranh giới transaction mới."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi gọi merge(detachedEntity), đối tượng nào là bản managed để tiếp tục thao tác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đối tượng detached ban đầu luôn trở lại managed"
+            explanation: "Sai. Theo đặc tả JPA, tham số detachedEntity truyền vào merge() vẫn giữ nguyên trạng thái detached; mọi sửa đổi tiếp theo trên tham số cũ sẽ không được theo dõi."
+          - id: "B"
+            answer: "Đối tượng được merge() trả về trong context"
+            explanation: "Đúng. EntityManager.merge(detachedEntity) sao chép trạng thái sang một instance được quản lý trong persistence context (nạp từ DB hoặc tạo mới) và trả về chính reference managed đó."
+          - id: "C"
+            answer: "Tất cả đối tượng cùng ID đều chuyển managed"
+            explanation: "Sai. Trong một persistence context chỉ có duy nhất một instance managed cho mỗi cặp (loại entity, ID); các bản sao Java khác cùng ID vẫn nằm ngoài context."
+          - id: "D"
+            answer: "Mọi tham chiếu của ứng dụng tự đổi sang bản mới"
+            explanation: "Sai. Java truyền tham chiếu theo giá trị nên biến đang giữ đối tượng detached cũ không tự động trỏ sang bản mới trừ khi ta gán lại từ kết quả trả về của merge()."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với entity mới chưa được quản lý, EntityManager.persist() có tác dụng nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đánh dấu entity là detached để xử lý sau"
+            explanation: "Sai. persist() đưa thực thể mới (transient/new) vào trạng thái managed chứ không tách ra thành detached."
+          - id: "B"
+            answer: "Đọc lại entity đang tồn tại từ cơ sở dữ liệu"
+            explanation: "Sai. Thao tác đọc lại dữ liệu mới nhất từ DB cho entity đang managed là refresh(), hoặc tìm theo khóa là find()."
+          - id: "C"
+            answer: "Thực thi ngay commit của toàn bộ transaction"
+            explanation: "Sai. persist() không commit transaction; thậm chí câu INSERT có thể được hoãn đến lúc flush (trừ chiến lược IDENTITY cần lấy ID ngay)."
+          - id: "D"
+            answer: "Đưa entity vào context để quản lý và ghi mới"
+            explanation: "Đúng. persist(entity) chuyển thực thể mới sang trạng thái managed trong persistence context và lên lịch chèn mới (INSERT) xuống cơ sở dữ liệu khi đồng bộ."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Trong cùng persistence context, gọi find() hai lần cho một entity và khóa chính thường có tính chất gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Trả cùng instance managed theo định danh đó"
+            explanation: "Đúng. Persistence context đóng vai trò cache cấp một (first-level cache) và bảo đảm repeatable identity: cùng một thực thể và khóa chính trong cùng context luôn trả về cùng một object reference (==)."
+          - id: "B"
+            answer: "Luôn tạo hai instance detached tách biệt nhau"
+            explanation: "Sai. Trong phạm vi persistence context đang mở, find() trả về instance managed được chia sẻ chứ không tạo bản detached."
+          - id: "C"
+            answer: "Luôn đọc hai bản dữ liệu riêng biệt từ đĩa"
+            explanation: "Sai. Lần gọi find() thứ hai tìm thấy entity đã có trong first-level cache nên không phát sinh lại câu SELECT mới xuống DB (nếu chưa gọi clear/detach)."
+          - id: "D"
+            answer: "Trả một proxy mới dù entity đã được quản lý"
+            explanation: "Sai. Khi entity thực sự đã được nạp và quản lý trong context, find() trả chính instance đã nạp đó."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Callback @PrePersist trên entity được gọi trong giai đoạn nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngay sau khi transaction của entity được commit"
+            explanation: "Sai. @PrePersist chạy trước khi thực hiện INSERT (thường ngay khi gọi persist() hoặc trước lúc flush), hoàn toàn trước thời điểm commit; sau khi chèn xuống DB là @PostPersist."
+          - id: "B"
+            answer: "Sau khi entity bị xóa khỏi persistence context"
+            explanation: "Sai. Callback liên quan tới việc xóa entity là @PreRemove và @PostRemove, không phải @PrePersist."
+          - id: "C"
+            answer: "Ngay trước khi EntityManager đóng hẳn session"
+            explanation: "Sai. @PrePersist gắn với sự kiện vòng đời lưu mới thực thể chứ không gắn với thao tác close() của EntityManager."
+          - id: "D"
+            answer: "Trước khi thực hiện lệnh INSERT của entity mới"
+            explanation: "Đúng. @PrePersist được JPA provider kích hoạt trước thao tác chèn entity mới vào DB, thường dùng để gán giá trị mặc định hoặc dấu thời gian createdAt."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "JPQL và Criteria API"
+    questions:
+      - index: 0
+        question: "Trong JPQL, câu SELECT e FROM Employee e tham chiếu Employee dưới dạng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên bảng SQL có trong schema của database"
+            explanation: "Sai. Nếu tên bảng là tbl_employee (qua @Table(name=tbl_employee)) trong khi entity tên Employee, JPQL vẫn phải viết Employee chứ không dùng tên bảng SQL."
+          - id: "B"
+            answer: "Tên entity được JPA khai báo trong mô hình"
+            explanation: "Đúng. JPQL là ngôn ngữ truy vấn hướng đối tượng theo mô hình entity JPA; định danh sau FROM là entity name (mặc định là tên lớp hoặc thuộc tính name của @Entity)."
+          - id: "C"
+            answer: "Tên file Java do bộ biên dịch tạo ra lúc build"
+            explanation: "Sai. JPQL dựa trên siêu dữ liệu entity trong persistence unit, không phụ thuộc tên tệp mã nguồn vật lý nếu @Entity(name=...) đặt tên khác."
+          - id: "D"
+            answer: "Tên cột chứa mã định danh của bảng dữ liệu"
+            explanation: "Sai. Trong câu JPQL trên, Employee là thực thể nguồn trong mệnh đề FROM, không phải tên cột khóa chính."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Truy vấn JPQL có biến điều kiện nhận input người dùng nên được xây dựng thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép chuỗi input trực tiếp vào biểu thức WHERE"
+            explanation: "Sai. Nối chuỗi trực tiếp input vào JPQL gây lỗ hổng JPQL/SQL injection và làm vỡ khả năng tái sử dụng kế hoạch truy vấn."
+          - id: "B"
+            answer: "Tự bao input bằng dấu nháy rồi nối vào JPQL"
+            explanation: "Sai. Tự thêm dấu nháy thủ công rất dễ bị vượt qua bằng các ký tự thoát/nháy đơn trong dữ liệu người dùng."
+          - id: "C"
+            answer: "Dùng parameter binding thay cho nối chuỗi"
+            explanation: "Đúng. Sử dụng tham số đặt tên (:name) hoặc vị trí (?1) kết hợp setParameter() giúp tách biệt dữ liệu khỏi cú pháp truy vấn, ngăn injection và cho phép DB dùng lại execution plan."
+          - id: "D"
+            answer: "Thay mọi ký tự đặc biệt bằng khoảng trắng"
+            explanation: "Sai. Lọc bỏ thô bạo ký tự đặc biệt làm biến dạng giá trị tìm kiếm hợp lệ (như email hoặc họ tên có dấu nháy) mà vẫn không đảm bảo an toàn bằng parameter binding."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi điều kiện truy vấn được ghép động theo bộ lọc, Criteria API hữu ích ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo cây biểu thức truy vấn bằng API đối tượng"
+            explanation: "Đúng. Criteria API cho phép lắp ghép các Predicate, Join, Order theo điều kiện tùy chọn một cách an toàn kiểu (type-safe khi kết hợp Metamodel) thay vì ghép chuỗi JPQL dễ lỗi cú pháp."
+          - id: "B"
+            answer: "Bỏ hoàn toàn bước biên dịch truy vấn sang SQL"
+            explanation: "Sai. JPA provider vẫn phải dịch cây Criteria API thành câu SQL tương ứng để gửi xuống cơ sở dữ liệu."
+          - id: "C"
+            answer: "Tự động bảo đảm mọi truy vấn dùng cùng index"
+            explanation: "Sai. Việc DB có dùng index hay không phụ thuộc vào câu SQL sinh ra, điều kiện lọc và định nghĩa index trong bảng, không tự động do Criteria API quyết định."
+          - id: "D"
+            answer: "Thay thế mọi thao tác khóa và transaction JPA"
+            explanation: "Sai. Criteria API chỉ là công cụ dựng câu truy vấn; việc quản lý transaction và lock vẫn thuộc về EntityManager và tầng dịch vụ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Sau JPQL bulk UPDATE, vì sao có thể cần refresh() hoặc clear() persistence context?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bulk UPDATE luôn tự xóa tất cả entity khỏi cache"
+            explanation: "Sai. Ngược lại, câu lệnh bulk UPDATE/DELETE gửi thẳng xuống DB và không tự động cập nhật hay xóa các entity đang nằm trong persistence context hiện tại."
+          - id: "B"
+            answer: "Bulk UPDATE không đồng bộ từng instance managed"
+            explanation: "Đúng. Vì JPQL bulk UPDATE thực thi trực tiếp trên DB mà bỏ qua trạng thái đối tượng trong bộ nhớ, các entity managed đang giữ trong persistence context có thể chứa giá trị cũ cho tới khi clear() hoặc refresh()."
+          - id: "C"
+            answer: "Bulk UPDATE mặc định đóng EntityManager ngay"
+            explanation: "Sai. Thực thi executeUpdate() không tự đóng EntityManager."
+          - id: "D"
+            answer: "Bulk UPDATE luôn chuyển các entity sang removed"
+            explanation: "Sai. Các entity managed trước đó vẫn giữ nguyên trạng thái managed với dữ liệu cũ trong context nếu không clear/refresh."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Fetch Plan: LAZY, EAGER và Bài toán N+1"
+    questions:
+      - index: 0
+        question: "Khi đọc một danh sách entity cha rồi truy cập collection LAZY của từng cha, dấu hiệu N+1 là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một query đầu luôn đủ dữ liệu mọi quan hệ"
+            explanation: "Sai. Nếu một query đầu đã nạp đủ toàn bộ dữ liệu con thì đó là khi đã tối ưu (như JOIN FETCH), không phải bài toán N+1."
+          - id: "B"
+            answer: "Mọi lần truy cập collection chỉ dùng cache cấp hai"
+            explanation: "Sai. Dấu hiệu đặc trưng của N+1 là phát sinh nhiều câu SELECT lặp đi lặp lại xuống DB chứ không phải hit cache cấp hai."
+          - id: "C"
+            answer: "Nhiều query bổ sung phát sinh theo từng cha"
+            explanation: "Đúng. Đầu tiên chạy 1 truy vấn lấy N bản ghi cha, sau đó mỗi lần duyệt tới collection LAZY của từng cha lại kích hoạt thêm 1 truy vấn riêng để tải con, tổng cộng thành N+1 query."
+          - id: "D"
+            answer: "Mỗi entity con tạo riêng một transaction mới"
+            explanation: "Sai. Tải lười (lazy loading) diễn ra trong transaction hiện hành của persistence context và phát sinh thêm câu SELECT chứ không mở transaction mới cho từng con."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi truy cập association LAZY cho từng entity cha gây N+1, hướng khắc phục phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc đổi toàn bộ association thành EAGER"
+            explanation: "Sai. Đổi toàn bộ sang EAGER làm mọi truy vấn khác cũng phải tải nặng dù không cần và một số truy vấn JPQL không dùng JOIN FETCH vẫn có thể gây N+1 cho EAGER."
+          - id: "B"
+            answer: "Chọn JOIN FETCH hoặc entity graph đúng nhu cầu"
+            explanation: "Đúng. Sử dụng JOIN FETCH trong JPQL hoặc @EntityGraph cho đúng trường hợp truy vấn cần dùng đến quan hệ giúp nạp gọn cả cha và con trong ít câu truy vấn mà vẫn giữ mặc định LAZY ở nơi khác."
+          - id: "C"
+            answer: "Gọi flush() sau mỗi lần lấy collection con"
+            explanation: "Sai. Gọi flush() chỉ đẩy thay đổi ghi xuống DB, hoàn toàn không gộp các câu SELECT đọc dữ liệu quan hệ."
+          - id: "D"
+            answer: "Tắt transaction rồi truy cập lần lượt từng cha"
+            explanation: "Sai. Truy cập collection LAZY khi persistence context/transaction đã đóng thường gây lỗi LazyInitializationException thay vì khắc phục N+1."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Vì sao không nên mặc định gán EAGER cho tất cả quan hệ giữa các entity?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "EAGER không thể dùng cùng khóa ngoại trong JPA"
+            explanation: "Sai. EAGER hoạt động hoàn toàn bình thường trên các quan hệ khóa ngoại (thậm chí là mặc định của @ManyToOne/@OneToOne trong JPA), vấn đề nằm ở hiệu năng tải thừa."
+          - id: "B"
+            answer: "EAGER luôn khiến mọi truy vấn trả dữ liệu sai"
+            explanation: "Sai. EAGER vẫn trả đúng dữ liệu về mặt logic, nhưng gây lãng phí I/O, bộ nhớ và dễ phát sinh Cartesian product hoặc query phụ ngoài dự kiến."
+          - id: "C"
+            answer: "EAGER cấm đồng bộ entity trong một transaction"
+            explanation: "Sai. Chiến lược nạp dữ liệu (FetchType) không ngăn cản dirty checking hay đồng bộ trong transaction."
+          - id: "D"
+            answer: "EAGER có thể tải thêm dữ liệu không cần dùng"
+            explanation: "Đúng. FetchType.EAGER buộc provider tải sẵn toàn bộ đồ thị quan hệ liên quan ở mọi kịch bản đọc dù nhiều use case chỉ cần vài trường của entity gốc, làm tăng độ trễ và tiêu tốn RAM."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Transaction và Cơ chế Locking"
+    questions:
+      - index: 0
+        question: "Với hai thao tác ghi cần thành công hoặc thất bại cùng nhau, nên áp dụng điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi flush() ngay sau từng thao tác ghi riêng"
+            explanation: "Sai. Chỉ gọi flush() mà không nằm chung một ranh giới transaction thì thao tác đầu có thể đã auto-commit xong trước khi thao tác thứ hai lỗi."
+          - id: "B"
+            answer: "Gọi detach() để cả hai entity độc lập hơn"
+            explanation: "Sai. detach() tách entity khỏi context và không đảm bảo tính nguyên tử giữa các lệnh SQL."
+          - id: "C"
+            answer: "Đặt cả hai thao tác ngoài transaction hiện tại"
+            explanation: "Sai. Chạy ngoài transaction làm mất cơ chế rollback chung khi có lỗi giữa chừng."
+          - id: "D"
+            answer: "Bao cả hai thao tác trong cùng transaction"
+            explanation: "Đúng. Đặt hai thao tác ghi vào chung một transaction bảo đảm tính nguyên tử (atomicity): nếu bước sau ném lỗi, toàn bộ thay đổi của bước trước cũng được rollback đồng bộ."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Entity có @Version bị cập nhật đồng thời; optimistic locking nhằm phát hiện trường hợp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hai session đọc cùng một entity chưa đổi"
+            explanation: "Sai. Nhiều transaction chỉ đọc đồng thời cùng một bản ghi không gây xung đột cập nhật nên optimistic locking không báo lỗi."
+          - id: "B"
+            answer: "Hai truy vấn chỉ đọc chạy song song không khóa"
+            explanation: "Sai. @Version chỉ được kiểm tra và tăng khi có thao tác UPDATE/DELETE hoặc ép khóa lạc quan có tăng version, không cản trở các lệnh đọc thông thường."
+          - id: "C"
+            answer: "Bản cập nhật dựa trên version đã lỗi thời"
+            explanation: "Đúng. Khi cập nhật, JPA thêm điều kiện WHERE version = <giá_trị_cũ>; nếu một transaction khác đã commit và tăng version trước đó thì số dòng cập nhật bằng 0 và JPA ném OptimisticLockException để chặn lost update."
+          - id: "D"
+            answer: "Một giao dịch đọc entity từ cache cấp một"
+            explanation: "Sai. Đọc từ cache cấp một trong cùng một transaction là hành vi bình thường, không liên quan đến xung đột phiên bản."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi dùng LockModeType.PESSIMISTIC_WRITE trong transaction, mục tiêu thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tránh tải entity liên quan theo chiến lược LAZY"
+            explanation: "Sai. LockModeType kiểm soát cơ chế khóa đồng thời, không liên quan đến chiến lược fetch LAZY/EAGER."
+          - id: "B"
+            answer: "Xin khóa ghi phía database để phối hợp cập nhật"
+            explanation: "Đúng. PESSIMISTIC_WRITE yêu cầu cơ sở dữ liệu giữ khóa độc quyền trên bản ghi (thường qua SELECT ... FOR UPDATE), ngăn các transaction khác đọc để khóa hoặc cập nhật đồng thời cho tới khi transaction hiện tại kết thúc."
+          - id: "C"
+            answer: "Tự động tăng version khi chỉ thực hiện SELECT"
+            explanation: "Sai. Tự động tăng trường @Version khi đọc mà không ghi dữ liệu là hành vi của OPTIMISTIC_FORCE_INCREMENT, không phải PESSIMISTIC_WRITE."
+          - id: "D"
+            answer: "Buộc mọi truy vấn về entity thành câu JPQL"
+            explanation: "Sai. PESSIMISTIC_WRITE áp dụng được trên find(), lock() lẫn Query/TypedQuery, không ép mọi thao tác phải viết dưới dạng JPQL."
+        correctAnswerId: "B"

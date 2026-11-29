@@ -1,0 +1,1381 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Xác định nhu cầu, phạm vi và từ vựng miền nghiệp vụ"
+    questions:
+      - index: 0
+        question: "Bạn xác định những dấu hiệu nào cho thấy một miền nghiệp vụ nên có Domain-Specific Language thay vì tiếp tục dùng mã ứng dụng thông thường?"
+        knowledge: "Đánh giá theo các tiêu chí kinh tế và kỹ thuật: tần suất thay đổi quy tắc nghiệp vụ độc lập với chu kỳ phát hành ứng dụng, mức độ lặp lại của mẫu logic miền (boilerplate), nhu cầu để chuyên gia nghiệp vụ đọc hoặc kiểm chứng trực tiếp, cùng chi phí đầu tư xây dựng và bảo trì ngôn ngữ so với giá trị mang lại."
+        answer: |
+          ### 1. Trả lời trực diện
+          Nên đầu tư Domain-Specific Language (DSL) khi quy tắc miền thay đổi nhanh hơn chu kỳ phát hành ứng dụng, mẫu logic lặp đi lặp lại với nhiều boilerplate và chuyên gia nghiệp vụ cần đọc, kiểm chứng hoặc chỉnh sửa trực tiếp quy tắc mà không cần can thiệp vào mã nguồn hệ thống.
+
+          ### 2. Giải thích cơ chế & Tiêu chí đánh giá
+          | Tiêu chí | Giữ mã ứng dụng thông thường | Nên xây dựng DSL |
+          | :--- | :--- | :--- |
+          | **Tần suất đổi quy tắc** | Ít đổi, gắn với deploy ứng dụng | Đổi theo tuần/ngày, độc lập lịch release |
+          | **Độ lặp boilerplate** | Logic phân mảnh, đặc thù từng màn hình | Hàng chục/trăm rule lặp cùng cấu trúc |
+          | **Đối tượng đọc/duyệt** | Chỉ lập trình viên đọc | Chuyên gia miền, kiểm toán viên cùng đọc/viết |
+          | **Tỷ suất ROI** | Chi phí học/tooling cao hơn lợi ích | Tiết kiệm thời gian lâu dài bù đắp chi phí parser/runtime |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Thay vì viết 50 hàm Java lặp if-else cho từng chiến dịch khuyến mãi:
+          RULE "VIP_WEEKEND" WHEN customer.tier == "VIP" AND day IN [SAT, SUN]
+          THEN discount 15% CAP 500_000 VND
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhiều ứng viên trả lời "xây DSL để code trông ngầu hơn" — thực tế DSL có chi phí ẩn lớn về parser, test, tài liệu và tooling. Nếu chỉ có 5–10 quy tắc ít thay đổi, bảng cấu hình JSON/bảng quyết định hoặc Strategy pattern rẻ và an toàn hơn nhiều.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt DSL với ngôn ngữ lập trình đa dụng, tệp cấu hình và API thư viện bằng những đặc điểm nào?"
+        knowledge: "So sánh theo bốn trục: phạm vi diễn đạt (hẹp theo miền so với Turing-complete), cấu trúc ngữ pháp và khả năng kết hợp biểu thức (khác với cặp khóa-giá trị tĩnh của tệp cấu hình thuần), mức độ tự chủ về cú pháp/ngữ nghĩa (fluent API vẫn bị ràng buộc bởi ngữ pháp ngôn ngữ chủ), và đối tượng sử dụng mục tiêu."
+        answer: |
+          ### 1. Trả lời trực diện
+          DSL nằm ở khoảng giữa tệp cấu hình tĩnh và ngôn ngữ lập trình đa dụng (GPL): nó có **ngữ pháp và khả năng kết hợp biểu thức** vượt xa key-value tĩnh, nhưng **giới hạn trong một miền hẹp** chứ không tổng quát (thường không Turing-complete) và hướng tới ngôn ngữ của chuyên gia miền.
+
+          ### 2. Giải thích cơ chế & Bảng so sánh
+          | Trục so sánh | Tệp cấu hình tĩnh | API thư viện / Fluent API | DSL (Internal / External) | Ngôn ngữ đa dụng (GPL) |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Phạm vi diễn đạt** | Dữ liệu tĩnh (key-value) | Tập hàm/phương thức rời | Biểu thức/luật kết hợp theo miền | Turing-complete tổng quát |
+          | **Cú pháp** | Cố định (JSON/YAML/INI) | Bị trói vào cú pháp ngôn ngữ chủ | Tối ưu cho cách đọc miền | Tổng quát cho mọi bài toán |
+          | **Khả năng kết hợp** | Rất thấp | Trung bình (chaining) | Cao trong biên giới miền | Toàn diện |
+          | **Người dùng mục tiêu** | Dev / Ops | Chỉ lập trình viên | Dev + chuyên gia miền (external) | Lập trình viên |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Tệp cấu hình tĩnh:  { "minAge": 18, "country": "VN" } (không biểu diễn được phép logic tổ hợp)
+          // Fluent API (Java):  Rule.when(age().gte(18).and(country().eq("VN"))).deny()
+          // External DSL:       REQUIRE age >= 18 AND country == "VN" ELSE DENY
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Điểm dễ nhầm:** Không phải cứ có dấu chấm nối chuỗi (`a.b().c()`) hay đặt cấu hình trong file `.yml` là thành DSL; một fluent API chỉ thực sự là internal DSL khi tạo được *ngữ pháp đọc gần với miền* và một file YAML chỉ thành DSL khi định nghĩa *ngữ nghĩa thực thi/kết hợp biểu thức riêng*.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thu thập thuật ngữ và quy tắc từ chuyên gia nghiệp vụ để xác định từ vựng cốt lõi của một DSL như thế nào?"
+        knowledge: "Áp dụng kỹ thuật khai thác ngôn ngữ chung (Ubiquitous Language trong Domain-Driven Design): phân tích tài liệu nghiệp vụ, quy tắc hiện hành và phỏng vấn tình huống thực tế với chuyên gia miền để trích xuất danh từ (thực thể, thuộc tính), động từ (hành động, điều kiện), giải quyết từ đồng nghĩa/đa nghĩa và chuẩn hóa thành bảng thuật ngữ nhất quán."
+        answer: |
+          ### 1. Trả lời trực diện
+          Áp dụng kỹ thuật khai thác **Ubiquitous Language** (trong DDD): làm việc trực tiếp cùng chuyên gia miền trên các tình huống thật và tài liệu quy định để trích xuất danh từ, động từ, điều kiện biên, rồi chuẩn hóa thành bảng thuật ngữ đơn nghĩa trước khi thiết kế cú pháp.
+
+          ### 2. Giải thích cơ chế & Quy trình 4 bước
+          - **Thu thập tài liệu & tình huống mẫu:** Lấy các chính sách thực tế, bảng Excel tính phí hoặc email phê duyệt hiện hành thay vì hỏi lý thuyết chung chung.
+          - **Trích xuất thành phần ngữ pháp:** Danh từ hóa thành *thực thể/thuộc tính* (`đơn hàng`, `hạng khách`), động từ thành *hành động/toán tử* (`giảm giá`, `từ chối`, `chuyển cấp`).
+          - **Khử đồng nghĩa và đa nghĩa:** Hai phòng ban dùng "doanh thu thuần" và "tiền sau chiết khấu" cho cùng khái niệm -> hợp nhất thành 1 định danh chuẩn; từ "hết hạn" nghĩa khác nhau ở hợp đồng vs coupon -> tách tên rõ ràng.
+          - **Xác nhận bằng ví dụ thực thi:** Viết thử 5–10 câu DSL mẫu kèm input/output để chuyên gia đọc và phản hồi.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Câu tự nhiên: "Khách VIP mua từ 2 triệu được miễn phí giao nội thành, trừ hàng cồng kềnh."
+          Chuẩn hóa từ vựng:
+          - Thực thể/Thuộc tính: customer.tier, order.subtotal, shipping.zone, item.isBulky
+          - Hành động:           WAIVE shipping_fee
+          - Bản nháp DSL:        WHEN customer.tier == "VIP" AND order.subtotal >= 2_000_000
+                                 AND shipping.zone == "INNER_CITY" AND NOT item.isBulky
+                                 THEN WAIVE shipping_fee
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng để thuật ngữ kỹ thuật (`nullable`, `callback`, `float`, `hashmap`) lọt vào từ vựng DSL. Đồng thời phải hỏi rõ các *biên so sánh* ("từ 2 triệu" là `>=` hay `>`).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ranh giới trách nhiệm của DSL để tránh biến nó thành một ngôn ngữ lập trình đa dụng khó kiểm soát ra sao?"
+        knowledge: "Giới hạn sức mạnh tính toán ở mức vừa đủ cho miền (thường phi Turing-complete, không có vòng lặp tùy ý hay truy cập hệ thống trực tiếp), tách bạch phần mô tả quy tắc nghiệp vụ trong DSL với phần hạ tầng/I/O/tích hợp do ứng dụng chủ đảm nhiệm, và thiết lập tiêu chí từ chối các tính năng kỹ thuật chung không thuộc miền."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để DSL không biến chất thành một ngôn ngữ lập trình đa dụng (GPL) khó kiểm soát, cần giới hạn sức mạnh tính toán ở mức **phi Turing-complete** (không vòng lặp vô hạn, không đệ quy tùy ý, không I/O trực tiếp) và tách rạch ròi phần mô tả *luật nghiệp vụ* khỏi phần *hạ tầng thực thi* do ứng dụng chủ đảm nhiệm.
+
+          ### 2. Giải thích cơ chế & Nguyên tắc giữ ranh giới
+          - **Giới hạn cấu trúc điều khiển:** Chỉ hỗ trợ biểu thức điều kiện, lọc/ánh xạ trên tập hữu hạn hoặc chuyển trạng thái DAG; từ chối `while`, `goto`, cấp phát con trỏ hay định nghĩa lớp tổng quát.
+          - **Tách quy tắc khỏi hạ tầng:** DSL chỉ trả về *quyết định hoặc danh sách hành động khai báo* (ví dụ `ApplyDiscount(10%)`), còn việc ghi DB, gọi HTTP hay gửi email nằm ở ứng dụng chủ.
+          - **Cổng từ chối tính năng (Scope Gate):** Khi có yêu cầu logic phức tạp (như thuật toán tối ưu hoặc gọi API ngoài), cài đặt thành **hàm host được kiểm duyệt sẵn** và chỉ cho DSL gọi theo tên thay vì thêm cú pháp tổng quát.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // KHÔNG CHO PHÉP trong DSL: gọi HTTP, vòng lặp tự do
+          // for (i = 0; i < n; i++) http.post("/notify", ...)
+
+          // GIỮ RANH GIỚI ĐÚNG: DSL chỉ khai báo điều kiện & ý định, host thực thi an toàn
+          WHEN riskScore > 80 THEN EMIT_ACTION("HOLD_FOR_REVIEW", reason="HIGH_RISK")
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Trade-off cốt lõi:** Mất tính Turing-complete là một *lợi thế có chủ đích* — nhờ đó bài toán kiểm tra dừng (termination), phân tích tĩnh độ bao phủ và chạy sandbox an toàn đều trở nên khả thi.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn đánh giá ai sẽ là người đọc, viết và duyệt DSL để định hướng thiết kế cú pháp như thế nào?"
+        knowledge: "Phân tích hồ sơ các bên liên quan (kỹ sư phần mềm, chuyên gia nghiệp vụ, kiểm toán/vận hành) theo kỹ năng kỹ thuật, tần suất soạn thảo so với đọc kiểm duyệt và công cụ làm việc quen thuộc. Từ đó quyết định mức độ tự nhiên của cú pháp, tính tường minh, kiểu dữ liệu, cơ chế kiểm lỗi sớm và giao diện soạn thảo phù hợp."
+        answer: |
+          ### 1. Trả lời trực diện
+          Việc xác định chân dung người đọc, người viết và người duyệt (lập trình viên, chuyên gia nghiệp vụ hay kiểm toán viên) quyết định trực tiếp hình thức biểu diễn, độ tường minh từ khóa, giao diện soạn thảo và mức độ kiểm tra lỗi sớm của DSL.
+
+          ### 2. Giải thích cơ chế & Ma trận định hướng thiết kế
+          | Nhóm người dùng chính | Tần suất viết vs đọc | Thiết kế cú pháp & công cụ phù hợp |
+          | :--- | :--- | :--- |
+          | **Lập trình viên** | Viết nhiều, review qua Git | Internal DSL hoặc External DSL văn bản gọn, hỗ trợ IDE/Git diff tốt |
+          | **Chuyên gia nghiệp vụ (BA/PM)** | Viết vừa, đọc/sửa nhanh | Bảng quyết định, form/block editor hoặc DSL văn bản gần tiếng tự nhiên, gợi ý autocomplete |
+          | **Kiểm toán / Vận hành** | Chủ yếu đọc & đối chiếu | Cú pháp tường minh (ít ký hiệu ẩn), hỗ trợ mô phỏng dry-run và xuất vết giải thích |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Hướng tới lập trình viên (Internal Kotlin DSL):
+          route("/orders") { rateLimit(100.perMinute); requireAuth() }
+
+          // Hướng tới chuyên gia nghiệp vụ & kiểm toán viên (External tường minh):
+          POLICY "OrderAPI": LIMIT 100 REQUESTS PER 1 MINUTE; REQUIRE AUTHENTICATED USER;
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Trong đa số doanh nghiệp, *người duyệt/kiểm toán* đọc DSL nhiều hơn gấp nhiều lần so với người viết; do đó thiết kế cú pháp **tự giải thích, ít ký hiệu viết tắt** thường tối ưu hơn cú pháp siêu ngắn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Lựa chọn Internal vs External DSL và thiết kế cú pháp"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn internal DSL hay external DSL dựa trên khả năng diễn đạt, chi phí triển khai và trải nghiệm người dùng ra sao?"
+        knowledge: "Cân nhắc đánh đổi giữa hai kiến trúc: internal DSL tái sử dụng parser, hệ thống kiểu, trình gỡ lỗi và IDE của ngôn ngữ chủ nên chi phí khởi tạo thấp nhưng bị giới hạn bởi cú pháp chủ và khó cô lập bảo mật cho người dùng phi kỹ thuật; external DSL tự do thiết kế cú pháp tối ưu cho miền và dễ sandbox hơn nhưng đòi hỏi chi phí xây dựng lexer, parser, công cụ và bảo trì riêng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Chọn **internal DSL** khi người dùng chính là lập trình viên và cần tận dụng nhanh hệ kiểu, IDE, trình gỡ lỗi của ngôn ngữ chủ với chi phí thấp; chọn **external DSL** khi cần cú pháp tự nhiên tối ưu cho miền, cho phép người không biết lập trình soạn thảo, hoặc bắt buộc cô lập bảo mật (sandbox) độc lập với runtime ứng dụng.
+
+          ### 2. Giải thích cơ chế & Bảng so sánh
+          | Tiêu chí | Internal DSL (Embedded) | External DSL (Standalone) |
+          | :--- | :--- | :--- |
+          | **Cú pháp** | Giới hạn bởi ngữ pháp ngôn ngữ chủ | Tự do thiết kế tối ưu cho miền |
+          | **Chi phí xây dựng** | Thấp: tái sử dụng lexer, parser, compiler/IDE chủ | Cao: tự xây lexer, parser, validator, LSP/tooling |
+          | **Cập nhật động (hot-reload)** | Khó (thường gắn với biên dịch/deploy mã chủ) | Dễ (lưu DB/Git, parse & chạy độc lập) |
+          | **Bảo mật / Sandbox** | Khó cô lập người dùng ngoài vì chạy chung host code | Dễ kiểm soát qua AST allowlist & giới hạn tài nguyên |
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Internal DSL (Java Fluent Builder) - Dev dùng ngay trong IDE:
+          Rule r = Rule.when(Customer::isVip).and(Order::amountGte, 500).applyDiscount(15);
+
+          // External DSL - BA chỉnh sửa độc lập trên web portal & chạy trong sandbox:
+          // WHEN customer.vip == true AND order.amount >= 500 THEN discount(15%)
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng nói "external DSL luôn tốt hơn vì cú pháp đẹp". Chi phí xây dựng thông báo lỗi, tô sáng cú pháp, kiểm tra kiểu và bảo trì parser cho external DSL rất lớn; nhiều dự án thành công nhờ khởi đầu bằng internal DSL hoặc JSON/YAML DSL trước rồi mới tách external DSL khi thực sự cần.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn giải thích cách internal DSL tận dụng cú pháp và hệ thống kiểu của ngôn ngữ chủ như thế nào?"
+        knowledge: "Vận dụng các cơ chế mở rộng cú pháp của ngôn ngữ chủ như method chaining (fluent interface), builder pattern, nạp chồng toán tử, trailing lambda/closure, hàm mở rộng và type-safe builder (generic/phantom type) để ép đúng thứ tự gọi hàm và ràng buộc miền ngay tại thời điểm biên dịch."
+        answer: |
+          ### 1. Trả lời trực diện
+          Internal DSL tận dụng trực tiếp cú pháp mở rộng (method chaining, trailing lambda, nạp chồng toán tử, hàm mở rộng) và hệ thống kiểu (generic, phantom type, scoped receiver) của ngôn ngữ chủ để đọc câu lệnh như văn xuôi miền mà vẫn **ép đúng thứ tự và hợp đồng ngay tại thời điểm biên dịch**.
+
+          ### 2. Giải thích cơ chế & Kỹ thuật cốt lõi
+          - **Fluent Interface / Step Builder (Phantom Types):** Mỗi phương thức trả về một interface bước tiếp theo (`WhenStep -> ThenStep`), khiến trình biên dịch chặn ngay nếu quên mệnh đề bắt buộc hoặc gọi sai thứ tự.
+          - **Lambda with Receiver / Trailing Lambda (Kotlin/Groovy/Scala):** Bỏ dấu ngoặc và chấm lặp, tạo khối khai báo lồng nhau tự nhiên như `html { body { p { +"Text" } } }`.
+          - **Nạp chồng toán tử & Extension functions:** Biểu diễn phép toán miền (`3.days`, `money1 + money2`, `a and b`) mà không cần hàm tiện ích rời rạc.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Step Builder tận dụng hệ kiểu Java ép đúng thứ tự WHEN -> THEN -> BUILD:
+          interface WhenStep  { ThenStep when(String cond); }
+          interface ThenStep  { BuiltRule thenDiscount(int pct); }
+          interface BuiltRule { void register(); }
+
+          // Compiler chỉ cho phép chuỗi hợp lệ, gọi sai thứ tự (then trước when) sẽ lỗi biên dịch ngay:
+          WhenStep dsl = null; // factory entry point
+          // dsl.when("vip == true").thenDiscount(10).register();
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Trade-off:** Càng ép nhiều ràng buộc vào generic/type-level (như Step Builder nhiều tầng), thông báo lỗi biên dịch khi người dùng viết sai càng khó đọc và số interface trung gian càng phình to.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu cú pháp của ngôn ngữ chủ làm câu lệnh nghiệp vụ trở nên khó hiểu, bạn điều chỉnh thiết kế internal DSL ra sao?"
+        knowledge: "Xác định điểm ma sát cú pháp (nhiễu dấu ngoặc, từ khóa kỹ thuật, thứ tự đối số ngược ngữ nghĩa tự nhiên) và áp dụng các kỹ thuật làm mượt như tách hàm trợ giúp bậc cao, đặt tên theo ngữ cảnh câu tự nhiên, dùng cấu trúc dữ liệu/builder phân tầng, hoặc cân nhắc chuyển sang external DSL nhúng khi giới hạn ngôn ngữ chủ quá lớn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi cú pháp ngôn ngữ chủ gây nhiễu (quá nhiều dấu ngoặc, thứ tự đối số ngược, từ khóa kỹ thuật lấn át ý nghĩa miền), cần tái cấu trúc bằng hàm trợ giúp ngữ nghĩa tự nhiên, builder phân tầng hoặc lambda nhận context; nếu giới hạn ngữ pháp chủ vẫn làm chuyên gia miền khó hiểu, hãy chuyển sang **external DSL nhúng**.
+
+          ### 2. Giải thích cơ chế & Các bước làm mượt cú pháp
+          - **Nhận diện điểm ma sát (syntactic noise):** Đếm các ký tự thừa (`() ->`, `new ...`, `Arrays.asList(...)`) và thứ tự đọc bị đảo ngược (ví dụ `apply(10, order)` thay vì `order.apply(10)`).
+          - **Kỹ thuật làm mượt trong ngôn ngữ chủ:**
+            - Dùng static import cho các từ nối miền (`when`, `allOf`, `atLeast`, `days`).
+            - Tách biến trung gian hoặc hàm bậc cao đặt tên theo câu tự nhiên.
+            - Dùng receiver/context block để gom các cấu hình cùng thực thể.
+          - **Ngưỡng chuyển đổi:** Khi phải "uốn éo" bằng reflection, macro tối nghĩa hay cấu trúc lồng ghép gượng gạo chỉ để giống tiếng tự nhiên, đó là dấu hiệu đã chạm trần của internal DSL và nên chuyển sang external DSL.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Khó đọc (nhiễu kỹ thuật):
+          // new Rule(new AndCond(new GtCond("age", 18), new EqCond("country", "VN")), new AllowAction());
+
+          // Làm mượt bằng static import + fluent combinators:
+          Rule r = rule("VN_ADULT")
+                  .when(allOf(field("age").gt(18), field("country").eq("VN")))
+                  .then(allow());
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Đừng lạm dụng các thủ thuật ngôn ngữ quá "ma thuật" (như initializer block lồng nhau trong Java hay lạm dụng operator overloading trong Scala/C++) chỉ để bớt vài ký tự, vì chúng làm IDE khó refactor và đồng đội mới khó debug.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn biểu diễn DSL bằng văn bản, cấu trúc dữ liệu hay giao diện trực quan cho từng nhóm người dùng như thế nào?"
+        knowledge: "Đối chiếu ba hình thức biểu diễn: DSL văn bản thuần mạnh cho biểu thức phức tạp, so sánh sai khác và quản lý phiên bản Git; DSL trên cấu trúc dữ liệu (JSON/YAML/bảng quyết định) dễ sinh và đọc tự động nhưng kém khi viết logic lồng nhau sâu; DSL trực quan (block/graph editor) thân thiện với người dùng phi kỹ thuật nhưng tốn chi phí phát triển và khó review diff."
+        answer: |
+          ### 1. Trả lời trực diện
+          Lựa chọn hình thức biểu diễn phụ thuộc trực tiếp vào **độ phức tạp biểu thức logic** và **năng lực công cụ của người dùng**: dùng **DSL văn bản** cho biểu thức nhiều tầng và Git diff; dùng **cấu trúc dữ liệu (JSON/YAML/bảng)** khi máy sinh/đọc nhiều; dùng **giao diện trực quan (block/graph)** cho người phi kỹ thuật thao tác quy trình.
+
+          ### 2. Giải thích cơ chế & Bảng đối chiếu
+          | Hình thức biểu diễn | Điểm mạnh nổi bật | Điểm yếu lớn | Đối tượng / Bài toán phù hợp |
+          | :--- | :--- | :--- | :--- |
+          | **Văn bản thuần (Textual)** | Viết biểu thức lồng sâu mượt; Git diff/review/merge cực tốt | Cần học cú pháp, dễ lỗi gõ phím nếu thiếu LSP | Lập trình viên, BA quen công thức (SQL-like, policy DSL) |
+          | **Cấu trúc dữ liệu (JSON/YAML/Table)** | Có sẵn parser & JSON Schema; máy/UI dễ sinh tự động | Rất rườm rà khi biểu diễn cây `AND`/`OR`/phép toán sâu | Cấu hình pipeline, bảng quyết định, API payload |
+          | **Trực quan (Visual Flow/Block)** | Không lỗi cú pháp; trực quan cho người phi kỹ thuật | Đắt để xây editor; rất khó diff/merge/review trên Git | Workflow kéo thả, người vận hành/BA không viết code |
+
+          ### 3. Ví dụ minh họa
+          ```yaml
+          # Biểu thức (A OR B) AND C nếu ép vào JSON/YAML AST rất dài dòng:
+          and:
+            - or: [{ field: "A" }, { field: "B" }]
+            - { field: "C" }
+          # Trong khi DSL văn bản chỉ cần 1 dòng rõ ràng:  (A OR B) AND C
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Thực tế kiến trúc hay dùng:** Mô hình **Dual Representation** — lưu trữ chuẩn hóa dưới dạng AST JSON có schema để backend thực thi & UI kéo thả chỉnh sửa, đồng thời cung cấp định dạng văn bản gọn để kỹ sư/kiểm toán đọc, diff trên Git và gõ nhanh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chuyển một quy tắc nghiệp vụ diễn đạt bằng ngôn ngữ tự nhiên thành ví dụ DSL có thể kiểm chứng như thế nào?"
+        knowledge: "Tách câu văn tự nhiên thành các thành phần cấu trúc (điều kiện kích hoạt, phạm vi áp dụng, phép biến đổi, ngoại lệ và kết quả kỳ vọng), loại bỏ sự mơ hồ ngôn ngữ (ví dụ ranh giới lớn hơn hay lớn hơn hoặc bằng, thứ tự ưu tiên), viết thành các đoạn DSL mẫu kèm cặp đầu vào - đầu ra cụ thể để chuyên gia nghiệp vụ xác nhận."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để chuyển quy tắc tự nhiên thành DSL kiểm chứng được, cần tách câu văn thành 4 mảnh cấu trúc (**điều kiện kích hoạt, phạm vi, hành động, ngoại lệ**), ép làm rõ mọi từ ngữ mơ hồ (biên `>` vs `>=`, thứ tự ưu tiên, xử lý thiếu dữ liệu), rồi viết thành cặp **DSL mẫu + bộ test input/output** cho chuyên gia xác nhận.
+
+          ### 2. Giải thích cơ chế & Quy trình chuyển hóa
+          - **Bước 1 — Phân rã ngữ nghĩa:** Tách vế điều kiện (`WHEN`), đối tượng áp dụng (`FOR`), phép tính/hành động (`THEN`) và trường hợp loại trừ (`UNLESS`/`EXCEPT`).
+          - **Bước 2 — Khử mơ hồ ngôn ngữ tự nhiên:** Hỏi lại chuyên gia các điểm hay hiểu lệch: "trên 10 triệu" là `> 10M` hay `>= 10M`? Nếu đồng thời khớp 2 khuyến mãi thì cộng dồn hay chọn mức cao nhất? Nếu thiếu trường hạng khách hàng thì xử lý sao?
+          - **Bước 3 — Specification by Example:** Gắn liền mỗi đoạn DSL với 2–3 ví dụ biên (dưới ngưỡng, đúng ngưỡng, ngoại lệ) để chạy kiểm chứng tự động.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Tự nhiên: "Đơn trên 1 triệu giảm 10%, trừ sản phẩm flash-sale."
+          DSL chuẩn:
+            RULE "TEN_PERCENT_OFF"
+            WHEN order.total > 1_000_000 AND NOT item.isFlashSale
+            THEN applyDiscount(10%)
+          Kiểm chứng:
+            Input(total=1_000_000, flashSale=false) -> discount=0%   (đúng biên '>')
+            Input(total=1_200_000, flashSale=true)  -> discount=0%   (đúng ngoại lệ)
+            Input(total=1_200_000, flashSale=false) -> discount=10%
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Không bao giờ tự suy đoán ranh giới `>`/`>=` hay quy tắc làm tròn tiền tệ thay chuyên gia nghiệp vụ; chính những chỗ "tự hiểu ngầm" đó là nguyên nhân hàng đầu khiến DSL chạy đúng cú pháp nhưng sai tiền ngoài thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế tên lệnh, từ khóa và cấu trúc biểu thức để người dùng không phải học nhiều chi tiết kỹ thuật ra sao?"
+        knowledge: "Ưu tiên dùng đúng thuật ngữ miền thay cho khái niệm cài đặt (tránh thuật ngữ lập trình như null, pointer, callback), tuân thủ trật tự đọc tự nhiên của câu nghiệp vụ, giữ tính nhất quán quy ước đặt tên và giảm thiểu ký hiệu cú pháp thừa gây nhiễu nhận thức."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để người dùng nghiệp vụ không phải học chi tiết kỹ thuật, hãy đặt tên lệnh và từ khóa bám sát **thuật ngữ miền tự nhiên**, tuân thủ trật tự đọc xuôi, ẩn các khái niệm cài đặt (`null`, `pointer`, `regex`, `callback`) và giảm thiểu dấu câu lập trình thừa.
+
+          ### 2. Giải thích cơ chế & Nguyên tắc đặt tên từ vựng
+          - **Dùng khái niệm miền thay cho cơ chế máy:** Thay `field != null && field.length() > 0` bằng `field IS PRESENT` hoặc `HAS phone_number`.
+          - **Trật tự đọc tự nhiên (Natural Reading Order):** Sắp xếp mệnh đề theo cấu trúc câu quy tắc quen thuộc (`WHEN ... APPLY ... LIMIT ...`) thay vì thứ tự hàm kỹ thuật lồng ngược (`apply(limit(50, 10%), cond)`).
+          - **Quy ước nhất quán & ít ký hiệu nhiễu:** Thống nhất một kiểu đặt tên (ví dụ `snake_case` cho trường miền, `UPPERCASE` hoặc từ khóa tiếng Anh đơn giản cho cấu trúc lệnh), tránh dùng `&&`, `||`, `!=`, `;` nếu người dùng không phải lập trình viên.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Mang nặng kỹ thuật (khó cho BA):
+          // if (cust.getTier() != null && cust.getTier().equals("GOLD") && !ord.isPromoExcluded()) { ... }
+
+          // Tự nhiên theo ngôn ngữ miền:
+          WHEN customer tier IS "GOLD" AND order IS NOT promo_excluded
+          THEN apply_discount 10 PERCENT
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý:** Thân thiện không có nghĩa là cho phép viết văn tự do mơ hồ (như tiếng Việt/tiếng Anh không cấu trúc). Cú pháp vẫn phải **chặt chẽ, hữu hạn và đơn nghĩa** để máy parse chính xác và báo lỗi rõ ràng khi thiếu từ khóa.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định những khái niệm nào nên được biểu diễn thành khai báo và những khái niệm nào cần hỗ trợ thao tác có thứ tự như thế nào?"
+        knowledge: "Phân biệt bản chất mô hình khai báo (declarative - mô tả trạng thái đích, ràng buộc, luật suy diễn độc lập thứ tự) với mệnh lệnh tuần tự (imperative - chuỗi bước phụ thuộc trạng thái hoặc thời gian). Chỉ đưa cơ chế thứ tự tường minh cho các quy trình có phụ thuộc nhân quả rõ ràng để tránh rò rỉ logic điều khiển phức tạp vào DSL."
+        answer: |
+          ### 1. Trả lời trực diện
+          Biểu diễn thành **khai báo (declarative)** cho các khái niệm mang tính quy tắc, ràng buộc, phân loại và trạng thái đích không phụ thuộc thứ tự chạy; chỉ đưa thao tác **có thứ tự (imperative)** cho các quy trình có quan hệ nhân quả hoặc phụ thuộc thời gian bắt buộc.
+
+          ### 2. Giải thích cơ chế & Bảng phân định
+          | Bản chất khái niệm trong miền | Phong cách thiết kế | Lý do |
+          | :--- | :--- | :--- |
+          | Điều kiện đủ điều kiện, tính phí, phân quyền, validation | **Khai báo (Declarative)** | Độc lập thứ tự dòng, dễ kiểm tra chồng lấn, dễ tối ưu/song song hóa |
+          | Chuỗi bước duyệt hồ sơ, quy trình tích hợp, bù trừ (Saga) | **Có thứ tự / Máy trạng thái** | Bước sau phụ thuộc kết quả hoặc tác dụng phụ của bước trước |
+
+          - **Nguyên tắc thiết kế:** Ngay cả với quy trình có thứ tự, ưu tiên mô tả dưới dạng **máy trạng thái / đồ thị phụ thuộc (DAG)** hơn là cho phép lệnh gán biến tuần tự và vòng lặp tùy ý, giúp kiểm soát được trạng thái hợp lệ và tính bất biến.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Khai báo (tính chất độc lập thứ tự):
+          POLICY "TaxRule": WHEN region == "VN" THEN vat = 8%
+
+          // Quy trình có thứ tự nhân quả rõ ràng (Workflow DAG):
+          STEP 1: verify_kyc -> ON_PASS: STEP 2
+          STEP 2: disburse_loan AFTER STEP 1
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng nhầm lẫn giữa "khai báo" và "bỏ qua thứ tự ưu tiên" — nếu cho phép hai quy tắc khai báo giao nhau, ngôn ngữ bắt buộc phải định nghĩa *chính sách kết hợp* (priority/deny-overrides) thay vì dựa ngầm vào thứ tự dòng trong file.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn thiết kế cú pháp điều kiện, toán tử và dấu nhóm để loại bỏ cách hiểu mơ hồ như thế nào?"
+        knowledge: "Quy định tường minh bảng độ ưu tiên (precedence) và tính kết hợp (associativity) của toán tử logic/số học, tránh lỗi dangling else bằng từ khóa đóng khối hoặc thụt lề bắt buộc, đồng thời khuyến khích hoặc bắt buộc dùng dấu ngoặc nhóm khi kết hợp các toán tử dễ gây hiểu nhầm (như AND và OR)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Loại bỏ sự mơ hồ trong điều kiện và biểu thức bằng cách công bố rõ **bảng độ ưu tiên (precedence) và tính kết hợp (associativity)** trong văn phạm phân tầng, dùng dấu đóng khối tường minh để triệt tiêu *dangling else*, và khuyến khích hoặc bắt buộc dấu ngoặc đơn khi trộn `AND` với `OR`.
+
+          ### 2. Giải thích cơ chế & Quy tắc thiết kế chống mơ hồ
+          - **Phân tầng văn phạm biểu thức:** Tách rõ bậc `NOT > AND > OR` và `(*, /) > (+, -)` (left-associative) để parser luôn dựng đúng một AST duy nhất.
+          - **Triệt tiêu dangling else:** Yêu cầu cặp `{ ... }` hoặc từ khóa kết thúc `END IF` (như SQL/Ruby) thay cho câu lệnh `if ... then ... else ...` không dấu đóng.
+          - **Chính sách ngoặc nhóm bắt buộc (Mixed-Operator Guard):** Ngay cả khi ngữ pháp đã định nghĩa `AND` chặt hơn `OR`, nhiều người dùng nghiệp vụ vẫn đọc từ trái sang phải; vì thế linter/compiler có thể **bắt buộc dùng dấu ngoặc** khi viết lẫn `AND` và `OR` trong cùng biểu thức.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Mơ hồ về mặt nhận thức dù grammar có precedence:
+          // country == "VN" OR country == "SG" AND amount > 100
+
+          // Bắt buộc ngoặc nhóm tường minh tại pha lint/parse:
+          (country == "VN" OR country == "SG") AND amount > 100
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Trade-off:** Bắt buộc ngoặc khi trộn `AND`/`OR` làm câu ngắn dài thêm vài ký tự, nhưng đổi lại loại bỏ hầu hết lỗi logic nghiêm trọng do hiểu nhầm thứ tự toán tử của chuyên gia nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn lựa chọn mức độ ngắn gọn của cú pháp so với tính tường minh để giảm lỗi khi người dùng viết quy tắc ra sao?"
+        knowledge: "Đánh giá sự đánh đổi giữa mật độ ký tự (conciseness) và khả năng tự giải thích (explicitness): cú pháp quá ngắn dùng nhiều ký hiệu viết tắt dễ viết sai và khó đọc lại khi kiểm toán; cú pháp quá dài dòng gây mỏi khi soạn thảo. Cần cân đối dựa trên tần suất viết so với tần suất đọc/duyệt và hỗ trợ tự động hoàn thành từ khóa của công cụ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Cân bằng giữa tính ngắn gọn và tính tường minh dựa trên tỷ lệ **tần suất đọc/kiểm toán so với tần suất viết**: nếu DSL dùng cho quy tắc nghiệp vụ quan trọng cần nhiều người duyệt, hãy **ưu tiên tính tường minh** và bù đắp chi phí gõ bằng auto-complete của editor thay vì dùng ký hiệu viết tắt khó đoán.
+
+          ### 2. Giải thích cơ chế & Sự đánh đổi
+          - **Cú pháp quá ngắn (quá nhiều ký hiệu):** Giảm số phím gõ cho người viết thành thạo, nhưng tăng tỷ lệ gõ nhầm một ký tự làm đổi hẳn nghĩa (ví dụ `=` vs `==`, `&` vs `&&`, viết tắt `amt > 100 ? .1 : 0`) và gây khó khăn cho người kiểm toán.
+          - **Cú pháp quá dài dòng:** Tạo cảm giác rườm rà, mỏi mắt khi viết hàng trăm luật, dễ che lấp điều kiện cốt lõi bởi từ khóa trang trí (*noise words*).
+          - **Điểm cân bằng tối ưu:** Dùng từ khóa ngắn gọn nhưng tự giải thích (`WHEN ... THEN ...`, `PERCENT`, `DAYS`), bỏ dấu câu kỹ thuật dư thừa (`;`, `$`), và hỗ trợ snippet/autocomplete trong IDE.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Quá ngắn (dễ nhầm ký hiệu):   vip && amt >= 1e6 ? d=.15 : 0
+          // Quá dài (rườm rà):            IF THE CUSTOMER IS VIP AND ORDER AMOUNT IS AT LEAST 1000000 THEN SET DISCOUNT TO 15 PERCENT END RULE
+          // Cân bằng tối ưu:              WHEN customer.vip AND order.amount >= 1_000_000 THEN discount 15%
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Code được đọc nhiều hơn viết gấp 5–10 lần; trong DSL tài chính hoặc phân quyền bảo mật, một từ khóa tường minh như `ALLOW` / `DENY` / `CAP AT` giá trị hơn nhiều so với vài ký tự tiết kiệm được.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Phân tích từ vựng, phân tích cú pháp và thiết kế AST"
+    questions:
+      - index: 0
+        question: "Bạn mô tả vai trò của lexer, parser, phân tích ngữ nghĩa và thực thi trong pipeline xử lý external DSL như thế nào?"
+        knowledge: "Nắm rõ luồng biến đổi dữ liệu qua từng pha xử lý: lexer chuyển dòng ký tự thành chuỗi token; parser kiểm tra cấu trúc văn phạm và dựng cây cú pháp (CST/AST); bộ phân tích ngữ nghĩa kiểm tra tên, kiểu và ràng buộc miền trên AST; pha thực thi (interpreter hoặc code generator) biến AST hợp lệ thành kết quả hoặc mã đích."
+        answer: |
+          ### 1. Trả lời trực diện
+          Pipeline xử lý external DSL tách tách biệt 4 pha nối tiếp: **Lexer** (ký tự -> token), **Parser** (token -> CST/AST), **Semantic Analyzer** (kiểm tra tên, kiểu, schema miền trên AST) và **Execution/Backend** (interpreter hoặc sinh mã đích từ AST đã chuẩn hóa).
+
+          ### 2. Giải thích cơ chế từng pha
+          | Pha xử lý | Đầu vào | Đầu ra | Trách nhiệm chính |
+          | :--- | :--- | :--- | :--- |
+          | **1. Lexer** | Chuỗi ký tự | Dòng `Token` | Nhóm từ vựng, bỏ khoảng trắng/comment, gắn vị trí `line/col` |
+          | **2. Parser** | Dòng `Token` | `CST` hoặc `AST` | Kiểm tra văn phạm, độ ưu tiên toán tử, phân cấp khối |
+          | **3. Semantic Analyzer** | `AST` thô | `AST` hợp lệ & chuẩn hóa | Check bảng ký hiệu, kiểu, trường schema, vòng lặp, rút gọn AST |
+          | **4. Execution** | `AST` chuẩn hóa | Kết quả hoặc mã đích | Thông dịch trực tiếp (interpreter) hoặc sinh mã (code generator) |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Nguồn:   "WHEN amt > 100 THEN fee = 0"
+          Lexer:   [KW(WHEN), ID("amt"), OP(">"), NUM(100), KW(THEN), ID("fee"), OP("="), NUM(0)]
+          Parser:  Rule(cond=Gt(Field("amt"), Lit(100)), action=Assign("fee", Lit(0)))
+          Sema:    Kiểm tra "amt" có kiểu Number trong schema, "fee" có thể gán Number
+          Exec:    Nếu input.amt == 150 -> trả kết quả fee = 0
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Đừng nhồi logic kiểm tra kiểu hay tra cứu DB vào bên trong Parser — hãy giữ Parser chỉ làm nhiệm vụ cấu trúc cú pháp để dễ tái sử dụng cùng một AST cho cả interpreter, linter và LSP editor.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế token và xử lý khoảng trắng, chuỗi ký tự, số, comment trong một DSL văn bản như thế nào?"
+        knowledge: "Định nghĩa đặc tả từ vựng dựa trên biểu thức chính quy và nguyên tắc khớp dài nhất (maximal munch) kèm ưu tiên từ khóa so với định danh; thiết kế quy tắc xử lý ký tự thoát trong chuỗi, định dạng số miền (số thập phân chính xác cho tiền tệ, đơn vị), bỏ qua hoặc giữ comment/khoảng trắng tùy nhu cầu định dạng lại mã nguồn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Thiết kế lexer dựa trên biểu thức chính quy theo hai quy tắc nền tảng là **maximal munch** (khớp chuỗi dài nhất có thể) và **ưu tiên từ khóa trước định danh**, đồng thời thiết kế riêng token cho số tiền tệ chính xác (tránh float), escape sequence trong chuỗi và chính sách giữ hoặc bỏ qua comment/khoảng trắng.
+
+          ### 2. Giải thích cơ chế & Quy tắc từ vựng
+          - **Maximal munch & Keyword priority:** Gặp `>=` phải khớp thành một token `GTE` thay vì `GT` + `EQ`; gặp `when_vip` phải khớp thành định danh `ID("when_vip")` chứ không cắt nhầm tiền tố `WHEN` + `_vip`.
+          - **Số học miền:** Nếu DSL xử lý tài chính/thuế, giữ lexeme số thập phân dạng chuỗi chuẩn (`BigDecimal`) ngay từ token `DECIMAL` thay vì parse sớm sang `double` gây sai số dấu phẩy động.
+          - **Chuỗi & Escape:** Hỗ trợ `\"`, `\\`, `\n` và phát hiện chuỗi chưa đóng khi chạm xuống dòng hoặc EOF để báo đúng dòng bắt đầu.
+          - **Khoảng trắng & Comment:** Bỏ qua (skip) nếu chỉ cần thực thi; đưa vào *hidden channel / trivia* gắn kèm token nếu cần xây formatter hoặc công cụ migrate giữ nguyên comment.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Thứ tự luật lexer minh họa maximal munch:
+          GTE   := ">="
+          GT    := ">"
+          WHEN  := "when"  (ưu tiên cao hơn ID khi khớp trọn vẹn cả từ)
+          ID    := [a-zA-Z_][a-zA-Z0-9_]*   // "when_tier" khớp dài hơn "when" -> ra ID!
+          MONEY := [0-9]+(\.[0-9]+)?        // giữ chuỗi để parse BigDecimal
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nếu DSL dùng off-side rule (thụt lề tạo khối như Python/YAML), khoảng trắng đầu dòng **không thể bị bỏ qua** mà lexer phải duy trì stack độ sâu để phát sinh token ảo `INDENT` / `DEDENT`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn biểu diễn ngữ pháp cho một tập quy tắc có điều kiện lồng nhau và phát hiện trường hợp mơ hồ ra sao?"
+        knowledge: "Viết văn phạm phi ngữ cảnh (CFG/EBNF) cho cấu trúc lồng nhau với quy tắc phân tầng độ ưu tiên rõ ràng; nhận diện tính mơ hồ (ambiguity) khi một chuỗi có từ hai cây phân tích khác nhau (xung đột shift-reduce, reduce-reduce, đệ quy trái không kiểm soát hoặc dangling else) và tái cấu trúc văn phạm để đơn trị hóa."
+        answer: |
+          ### 1. Trả lời trực diện
+          Biểu diễn điều kiện lồng nhau bằng **văn phạm phi ngữ cảnh (CFG/EBNF)** phân tầng theo độ ưu tiên toán tử, và phát hiện mơ hồ bằng cách tìm xem một chuỗi đầu vào có thể sinh ra **từ hai cây cú pháp khác nhau** (thường do xung đột shift-reduce, đệ quy trái-phải không tách tầng hoặc *dangling else*).
+
+          ### 2. Giải thích cơ chế & Cách đơn trị hóa ngữ pháp
+          - **Phân tầng quy tắc biểu thức:** Mỗi tầng tương ứng một mức ưu tiên và khóa hướng kết hợp (trái hay phải), ví dụ `Expr -> OrExpr`, `OrExpr -> AndExpr ('OR' AndExpr)*`, `AndExpr -> Primary ('AND' Primary)*`, `Primary -> '(' Expr ')' | Comparison`.
+          - **Dấu hiệu mơ hồ phổ biến:**
+            - *Biểu thức không phân tầng:* `E -> E op E` cho phép 2 cách nhóm `(a + b) * c` và `a + (b * c)`.
+            - *Dangling else:* `if c1 then if c2 then s1 else s2` không rõ `else` thuộc `if` nào -> sửa bằng bắt buộc `END IF` hoặc tách `MatchedStmt` / `UnmatchedStmt`.
+            - *Xung đột trong parser generator:* ANTLR/Bison báo cảnh báo *shift/reduce* hoặc *reduce/reduce conflict*.
+
+          ### 3. Ví dụ minh họa
+          ```ebnf
+          // EBNF phi mơ hồ cho điều kiện lồng nhau nhiều tầng:
+          rule      := "WHEN" or_expr "THEN" action ;
+          or_expr   := and_expr ( "OR" and_expr )* ;
+          and_expr  := not_expr ( "AND" not_expr )* ;
+          not_expr  := "NOT" not_expr | primary ;
+          primary   := "(" or_expr ")" | field comp_op literal ;
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Ngoài mơ hồ ngữ pháp (syntactic ambiguity), bộ sinh parser như ANTLR4 còn cảnh báo nếu có 2 nhánh thay thế trùng tiền tố không phân giải được ở lookahead -> luôn bật kiểm tra *ambiguity warnings = error* trong build CI.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn phương pháp phân tích cú pháp dựa trên độ phức tạp ngữ pháp và yêu cầu thông báo lỗi như thế nào?"
+        knowledge: "Đối chiếu các họ parser phổ biến: recursive descent / Pratt parsing dễ viết tay, kiểm soát tốt độ ưu tiên biểu thức và thông báo lỗi giàu ngữ cảnh; LL(k) / bộ sinh parser (như ANTLR) thuận tiện bảo trì văn phạm lớn; LR/GLR xử lý lớp ngữ pháp rộng nhưng khó tùy biến thông báo lỗi thân thiện với người dùng nghiệp vụ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Chọn **Recursive Descent kết hợp Pratt Parsing** khi muốn kiểm soát hoàn toàn thông báo lỗi thân thiện và độ ưu tiên biểu thức mà không phụ thuộc thư viện ngoài; chọn **LL(k) / ANTLR** khi ngữ pháp lớn cần sinh code nhanh và bảo trì theo file `.g4`; chỉ dùng **LR/GLR** khi ngữ pháp vốn có phức tạp hoặc mơ hồ cục bộ bắt buộc.
+
+          ### 2. Giải thích cơ chế & Bảng đối chiếu phương pháp Parsing
+          | Họ Parser | Điểm mạnh | Hạn chế | Khi nào chọn |
+          | :--- | :--- | :--- | :--- |
+          | **Recursive Descent + Pratt** | Dễ đọc/debug; kiểm soát tốt ngữ cảnh lỗi tiếng Việt cho BA; 0 phụ thuộc ngoài | Viết tay nhiều hơn nếu ngữ pháp có hàng trăm lệnh | Đa số DSL biểu thức & quy tắc nghiệp vụ vừa/nhỏ |
+          | **LL(k)/ALL(*) (ANTLR)** | File ngữ pháp `.g4` tách bạch rõ, sinh lexer/parser/visitor tự động | Tùy biến thông báo lỗi tự nhiên & error recovery phức tạp hơn viết tay | DSL quy mô vừa-lớn, nhiều nhóm bảo trì |
+          | **LR / LALR / GLR** | Hỗ trợ đệ quy trái tự nhiên, xử lý tập CFG rất rộng | Thông báo lỗi sinh tự động từ bảng trạng thái khó hiểu với user | Ngôn ngữ lớn kế thừa cú pháp phức tạp hoặc cần parse mơ hồ |
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // Pratt parsing xử lý gọn độ ưu tiên biểu thức với binding power (bp):
+          Expr parseExpr(int minBp) {
+              Expr left = parsePrefix();
+              while (peekOpBp() > minBp) {
+                  String op = nextOp();
+                  left = new BinOp(op, left, parseExpr(opBp(op)));
+              }
+              return left;
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nếu chọn Recursive Descent viết tay mà viết quy tắc `Expr -> Expr '+' Term` (left recursion trực tiếp) thì sẽ bị **infinite recursion (`StackOverflowError`)**! Phải khử đệ quy trái bằng vòng lặp `while` hoặc dùng **Pratt parsing**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi người dùng nhập cú pháp chưa hoàn chỉnh, bạn thiết kế thông báo lỗi chỉ rõ vị trí và cách sửa như thế nào?"
+        knowledge: "Áp dụng kỹ thuật phục hồi lỗi (error recovery như panic mode, synchronization token) để báo nhiều lỗi trong một lần phân tích thay vì dừng ở lỗi đầu tiên; lưu tọa độ dòng/cột (source span) để trích dẫn đoạn mã lỗi, nêu rõ thành phần mong đợi theo thuật ngữ miền và gợi ý mẫu sửa hợp lệ."
+        answer: |
+          ### 1. Trả lời trực diện
+          Khi người dùng nhập cú pháp chưa hoàn chỉnh, kết hợp **lưu tọa độ nguồn (source span)** với **kỹ thuật phục hồi lỗi (error recovery như synchronization tokens)** để báo nhiều lỗi trong một lần phân tích, trích dẫn chính xác đoạn dòng lỗi và gợi ý cách sửa bằng thuật ngữ nghiệp vụ thay vì dừng ở ngoại lệ đầu tiên.
+
+          ### 2. Giải thích cơ chế & Kỹ thuật phục hồi lỗi
+          - **Trích dẫn tọa độ trực quan:** Lưu `line`, `startCol`, `endCol` trên mọi token để vẽ dấu `^^^` trỏ đúng vị trí thiếu toán hạng hoặc thiếu dấu đóng ngoặc.
+          - **Thông báo lỗi theo ngữ cảnh miền:** Thay vì báo `"Expecting RPAREN, found KW_THEN"`, hãy dịch sang `"Thiếu dấu ')' để đóng điều kiện trước từ khóa 'THEN'"` kèm ví dụ mẫu hợp lệ.
+          - **Panic-mode Synchronization:** Khi gặp lỗi trong một `RULE`, ghi nhận lỗi rồi bỏ qua token cho tới khi gặp điểm đồng bộ tiếp theo (`RULE`, `;`, xuống dòng), chèn node `ErrorExpr` vào AST để tiếp tục kiểm tra các rule phía sau.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Đầu vào lỗi:
+            1 | RULE "VIP": WHEN (age >= 18 THEN discount 10%
+          Thông báo đầu ra thân thiện:
+            [Lỗi cú pháp dòng 1, cột 30]: Thiếu dấu đóng ngoặc ')' cho nhóm điều kiện bắt đầu ở cột 18.
+            Gợi ý sửa: WHEN (age >= 18) THEN discount 10%
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Cẩn thận tránh hiện tượng **cascading errors** (1 lỗi thiếu ngoặc sinh ra 20 lỗi giả dây chuyền phía sau). Khi `synchronize()`, chỉ báo lỗi gốc và không báo thêm lỗi bên trong khối đang hồi phục cho tới khi khớp lại ranh giới lệnh mới.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn phân biệt concrete syntax tree và abstract syntax tree về thông tin cần lưu giữ cho các công cụ như thế nào?"
+        knowledge: "Phân biệt CST (parse tree - giữ đầy đủ mọi nút không kết thúc và token bề mặt như dấu chấm phẩy, ngoặc, khoảng trắng/comment cho công cụ định dạng lại mã hoặc tái cấu trúc giữ nguyên bố cục) với AST (chỉ giữ cấu trúc ngữ nghĩa cốt lõi của ngôn ngữ, lược bỏ nhiễu cú pháp để thuận tiện cho phân tích ngữ nghĩa, tối ưu và thực thi)."
+        answer: |
+          ### 1. Trả lời trực diện
+          **CST (Concrete Syntax Tree)** lưu toàn bộ chi tiết cú pháp bề mặt (dấu ngoặc, dấu phẩy, khoảng trắng, comment) phục vụ formatter/refactoring giữ nguyên định dạng gốc; còn **AST (Abstract Syntax Tree)** lược bỏ nhiễu bề mặt để chỉ giữ cấu trúc ngữ nghĩa cốt lõi phục vụ phân tích kiểu, tối ưu và thực thi.
+
+          ### 2. Giải thích cơ chế & Bảng so sánh CST vs AST
+          | Tiêu chí | CST (Parse Tree) | AST (Abstract Syntax Tree) |
+          | :--- | :--- | :--- |
+          | **Mức độ chi tiết** | Đủ 100% token bề mặt, nút trung gian văn phạm, trivia | Chỉ giữ node ngữ nghĩa (toán tử, toán hạng, câu lệnh) |
+          | **Kích thước cây** | Lớn, bám sát quy tắc EBNF cụ thể | Gọn nhẹ, độc lập hình thức ngoặc/dấu câu |
+          | **Mục đích sử dụng** | Pretty-printer, code formatter, auto-migration giữ comment, IDE syntax | Type checker, optimizer, interpreter, code generator |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Biểu thức nguồn:  (a + b)
+          - CST:  ParenExpr( LPAREN("("), AddExpr( Id("a"), PLUS("+"), Id("b") ), RPAREN(")") )
+          - AST:  BinaryOp(ADD, Var("a"), Var("b"))   // bỏ LPAREN/RPAREN vì cấu trúc cây đã thể hiện thứ tự nhóm
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Khi vừa cần thông dịch nhanh vừa cần công cụ di trú DSL giữ lại comment của người dùng, có thể dùng **Lossless CST (như Roslyn/Tree-sitter)** làm nền hoặc gắn comment/trivia vào node AST dưới dạng metadata phụ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế các node AST để biểu diễn điều kiện, hành động và biểu thức mà không phụ thuộc quá chặt vào cú pháp văn bản ra sao?"
+        knowledge: "Mô hình hóa AST như một hệ thống kiểu dữ liệu đại số (ADT / sealed hierarchy) tách biệt rạch ròi các nhóm node (Program/Rule, Statement/Action, Expression, Literal/Reference) phản ánh đúng ngữ nghĩa miền thay vì cấu trúc câu chữ cụ thể, giúp có thể thay đổi cú pháp bề mặt mà không phá vỡ phần ngữ nghĩa và thực thi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Mô hình hóa AST như một hệ thống **kiểu dữ liệu đại số (ADT / `sealed interface` + `record`)** phân tầng theo **ý nghĩa nghiệp vụ** (`Rule`, `Condition`, `Action`, `Expr`) chứ không theo cú pháp câu chữ, giúp bạn đổi cú pháp văn bản bề mặt (hoặc hỗ trợ cả JSON lẫn text) mà không cần sửa bộ phân tích ngữ nghĩa và thực thi.
+
+          ### 2. Giải thích cơ chế & Nguyên tắc thiết kế AST độc lập cú pháp
+          - **Tách rạch ròi các phạm trù ngữ nghĩa:**
+            - `RuleSet` / `Rule`: đơn vị quy tắc có tên, ưu tiên, điều kiện và danh sách hành động.
+            - `Expr`: biểu thức trả về giá trị (`Literal`, `FieldRef`, `BinaryOp`, `Call`).
+            - `Action` / `Stmt`: ý định hành động miền (`ApplyDiscount`, `Deny`).
+          - **Khử khác biệt cú pháp bề mặt:** Dù cú pháp viết `A >= 10` hay `A AT LEAST 10`, cả hai đều hạ về cùng một node `Comparison(GTE, FieldRef("A"), Literal(10))`.
+          - **Tính bất biến (Immutability):** Dùng `record` / immutable node để các pass biến đổi AST phía sau an toàn và dễ test.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          sealed interface Expr permits Literal, FieldRef, BinaryOp {}
+          record Literal(Object value) implements Expr {}
+          record FieldRef(List<String> path) implements Expr {}
+          record BinaryOp(Op op, Expr left, Expr right) implements Expr {}
+          enum Op { AND, OR, EQ, GT, GTE, ADD }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng để tên node AST gắn với token cú pháp cụ thể như `TwoWordsAtLeastNode` hay `JsonObjectNode` — nếu sau này đổi cú pháp hoặc thêm giao diện kéo thả sinh AST, toàn bộ backend interpreter sẽ bị trói buộc theo cú pháp cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lưu vị trí nguồn và ngữ cảnh trên AST để phục vụ chẩn đoán lỗi hoặc đánh dấu trong editor như thế nào?"
+        knowledge: "Đính kèm metadata vị trí nguồn (file/rule ID, start/end offset, line/column span) vào từng node AST ngay tại bước parser mà không làm lẫn logic đánh giá thuần túy của node. Nhờ đó các pha kiểm tra ngữ nghĩa, lỗi runtime và giao thức trình soạn thảo ánh xạ chính xác lỗi về đoạn văn bản gốc."
+        answer: |
+          ### 1. Trả lời trực diện
+          Đính kèm metadata **vị trí nguồn (`SourceSpan`: file/ruleId, startOffset, line, col)** vào từng node AST ngay tại lúc Parser dựng cây nhưng tách nó khỏi logic đánh giá thuần túy của node, giúp các pha kiểm tra ngữ nghĩa, lỗi runtime và LSP editor ánh xạ chính xác vị trí trên văn bản gốc.
+
+          ### 2. Giải thích cơ chế & Cách tổ chức Metadata
+          - **Hai cách gắn phổ biến:**
+            - *Nhúng trường `SourceSpan span` vào node AST:* đơn giản, truy cập O(1), chỉ cần lưu ý loại trừ `span` khỏi `equals`/`hashCode` ngữ nghĩa nếu cần so sánh tương đương 2 AST (hoặc dùng side-table).
+            - *Bảng ánh xạ ngoài (`IdentityHashMap<AstNode, SourceSpan>`):* giữ node AST hoàn toàn thuần khiết, dễ so sánh cấu trúc cây trong unit test mà vẫn tra được vị trí nguồn khi cần báo lỗi.
+          - **Hỗ trợ chuyển đổi AST (Lowering):** Khi tách/gộp node ở các pass tối ưu sau, truyền kế thừa `span` của node gốc sang node mới để lỗi runtime sau desugaring vẫn trỏ đúng dòng người dùng đã viết.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          record SourceSpan(String sourceId, int line, int startCol, int endCol) {}
+          record BinaryOpNode(String op, Expr left, Expr right, SourceSpan span) implements Expr {}
+
+          // Khi Semantic Analyzer phát hiện "amount > 'abc'" sai kiểu ở node này:
+          // Diagnostic("TypeMismatch: cannot compare Number with String", node.span())
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nếu dùng Java `record` và nhúng `SourceSpan` trực tiếp làm component của record, `nodeA.equals(nodeB)` sẽ trả `false` nếu hai biểu thức giống hệt nhau nằm ở hai dòng khác nhau! Hãy tách `SourceSpan` ra `MetadataMap` hoặc dùng `semanticEquals` riêng khi test AST.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Phân tích ngữ nghĩa, kiểm tra hợp lệ và chuẩn hóa AST"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế bảng ký hiệu và phạm vi tên khi DSL cho phép khai báo biến hoặc tham chiếu thực thể nghiệp vụ ra sao?"
+        knowledge: "Xây dựng bảng ký hiệu (symbol table) dạng cây hoặc chồng phạm vi (lexical scoping) hỗ trợ phân giải tên từ phạm vi cục bộ ra toàn cục hoặc mô hình thực thể bên ngoài; định nghĩa rõ quy tắc che khuất tên (shadowing), cấm khai báo trùng trong cùng phạm vi và phát hiện tham chiếu trước khi khai báo hoặc vòng lặp định nghĩa."
+        answer: |
+          ### 1. Trả lời trực diện
+          Xây dựng **bảng ký hiệu (symbol table)** theo chuỗi khung phạm vi lồng nhau (**lexical scope tree**), phân biệt tên thực thể miền từ schema ngoài với biến cục bộ trong quy tắc, đồng thời cấm khai báo trùng trong cùng phạm vi, phát hiện dùng trước khi khai báo và phát hiện vòng lặp định nghĩa.
+
+          ### 2. Giải thích cơ chế & Quy tắc phân giải tên
+          - **Cấu trúc phân tầng:** Mỗi khối/quy tắc tạo một `ScopeFrame` chứa bảng `Map<String, Symbol>` và con trỏ `parent`. Tra cứu tên đi từ frame hiện tại ngược lên `parent` cho tới phạm vi toàn cục/schema miền.
+          - **Chính sách shadowing & trùng tên:** Cấm định nghĩa lại cùng tên trong cùng một scope (tránh nhầm lẫn cho người nghiệp vụ); cân nhắc cảnh báo hoặc cấm cả shadowing biến toàn cục/trường miền để tránh `LET amount = 10` che mất `order.amount`.
+          - **Phát hiện chu trình định nghĩa:** Nếu DSL cho phép biến dẫn xuất `LET a = b + 1; LET b = a + 1;`, dựng đồ thị phụ thuộc giữa các ký hiệu và kiểm tra chu trình bằng DFS trước khi chạy.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Bảng ký hiệu bắt lỗi ngay pha ngữ nghĩa:
+          LET total = order.subtotal + tax   // OK: order.subtotal có trong root schema
+          LET tax = total * 0.1              // LỖI: 'tax' dùng trước khi khai báo hoặc chu trình phụ thuộc total <-> tax!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Tách rõ không gian tên (namespace) hoặc tiền tố truy cập cho **trường dữ liệu đầu vào** với **biến tạm người dùng định nghĩa** nếu muốn tránh tuyệt đối nguy cơ người dùng đặt tên biến vô tình che khuất trường schema mới thêm sau này.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác định các quy tắc kiểm tra kiểu và tính hợp lệ của biểu thức trước khi thực thi DSL như thế nào?"
+        knowledge: "Thiết kế hệ thống kiểu tĩnh cho miền (số nguyên, thập phân tiền tệ, ngày giờ, chuỗi, boolean, enum miền, đơn vị đo) kèm bảng quy tắc tương thích toán tử và ép kiểu tường minh hay ngầm định. Duyệt AST để suy luận và kiểm tra kiểu (type checking), bắt lỗi sai kiểu toán tử hoặc số lượng và kiểu tham số hàm trước khi chạy."
+        answer: |
+          ### 1. Trả lời trực diện
+          Thiết kế một **hệ thống kiểu tĩnh gắn với miền** (Money/Decimal, Date, Duration, Enum miền, Boolean, String) kèm bảng quy tắc tương thích toán tử, rồi duyệt AST một lượt ở pha phân tích ngữ nghĩa để chặn lỗi lệch kiểu trước khi quy tắc được lưu hoặc thực thi.
+
+          ### 2. Giải thích cơ chế & Bảng tương thích kiểu miền
+          - **Phân loại kiểu miền tường minh:** Không chỉ có `Number` chung chung — nên phân biệt `Money` (tránh cộng nhầm tiền tệ với số lượng `Quantity`), `Percentage`, `Date`, `Duration`, và `Enum`.
+          - **Kiểm tra chữ ký hàm & toán tử:**
+            - Toán tử so sánh (`>`, `<`): chỉ áp dụng cho `Money` với `Money`, `Date` với `Date`, không cho phép `"100" > 50` (cấm ép kiểu ngầm).
+            - Toán tử logic (`AND`, `OR`, `NOT`): toán hạng bắt buộc là `Boolean`.
+            - Lời gọi hàm (`round(x, scale)`): kiểm tra đúng số lượng và kiểu từng tham số, trả về kiểu kết quả cho node cha tiếp tục suy luận.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Lỗi được bắt ngay lúc biên dịch/lưu rule (không đợi tới runtime):
+          WHEN order.createdAt > "2026-05-01"          // LỖI: Không so sánh Date với String trần, dùng DATE("2026-05-01")
+          AND  order.amount + customer.tier            // LỖI: Không cộng Money với String
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Xử lý kiểu `Nullable` (`Optional<T>`) là điểm rất hay bị hỏi xoáy: nếu một trường có thể vắng mặt (`customer.referrerCode`), hệ kiểu nên bắt buộc kiểm tra `IS PRESENT` hoặc cung cấp giá trị mặc định (`COALESCE`) thay vì để `null` lọt vào phép toán và gây lỗi lúc chạy.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi một quy tắc dùng trường dữ liệu không tồn tại trong mô hình nghiệp vụ, bạn phát hiện và giải thích lỗi ở giai đoạn nào?"
+        knowledge: "Thực hiện kiểm tra liên kết lược đồ (schema binding) ngay ở pha phân tích ngữ nghĩa (trước khi chạy thực tế) bằng cách đối chiếu đường dẫn thuộc tính trên AST với metadata/schema của mô hình nghiệp vụ. Khi không khớp, trả về lỗi chỉ rõ vị trí trường sai và gợi ý tên trường hợp lệ gần đúng (fuzzy matching)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Lỗi tham chiếu trường không tồn tại phải được phát hiện ngay tại **pha phân tích ngữ nghĩa (schema binding)** trước khi kích hoạt hoặc lưu quy tắc, bằng cách đối chiếu đường dẫn thuộc tính trên AST với metadata schema của mô hình nghiệp vụ và gợi ý tên trường gần đúng theo khoảng cách chuỗi (Levenshtein/fuzzy matching).
+
+          ### 2. Giải thích cơ chế & Cách báo lỗi thông minh
+          - **Schema Registry / Metadata Binding:** Tầng ngữ nghĩa nhận một `DomainSchema` mô tả toàn bộ thực thể, tên trường, kiểu dữ liệu và quyền truy cập cho phép.
+          - **Duyệt đường dẫn (`FieldRef`):** Kiểm tra tuần tự từng đoạn của đường dẫn lồng nhau (ví dụ `customer.address.city`) xem `customer` có thuộc tính `address`, và `address` có thuộc tính `city` hay không.
+          - **Gợi ý sửa lỗi (Did-you-mean):** Khi không tìm thấy, tính khoảng cách chỉnh sửa (Levenshtein distance) với danh sách trường hợp lệ cùng cấp để gợi ý ngay trong thông báo lỗi và trên IDE.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Quy tắc người dùng nhập:
+            WHEN order.subTotal_amount > 500_000 THEN discount 5%
+          Thông báo lỗi pha Schema Binding (lúc lưu DSL):
+            [Lỗi dòng 1, cột 6]: Trường 'order.subTotal_amount' không tồn tại trong mô hình Order.
+            Ý bạn có phải là 'order.subtotal' (kiểu Money)?
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Khi mô hình dữ liệu nghiệp vụ thay đổi (ví dụ đổi tên hoặc xóa một trường trong hệ thống chính), phải chạy **schema compatibility check** quét lại toàn bộ kho rule DSL đang lưu trong DB để phát hiện rule nào bị gãy tham chiếu trước khi deploy schema mới.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xử lý các quy tắc mâu thuẫn, chồng lấn hoặc thiếu trường hợp trong cùng một tập DSL như thế nào?"
+        knowledge: "Áp dụng phân tích tĩnh trên miền điều kiện (interval analysis, bảng chân trị, hoặc bộ giải ràng buộc/SMT cho điều kiện phức tạp) để phát hiện hai quy tắc cùng thỏa mãn nhưng hành động trái ngược (chồng lấn/mâu thuẫn) và tìm các tổ hợp miền giá trị chưa có quy tắc bao phủ (thiếu trường hợp), kèm chính sách giải quyết rõ ràng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để phát hiện quy tắc mâu thuẫn, chồng lấn hoặc thiếu trường hợp, dùng **phân tích tĩnh trên miền điều kiện** (interval analysis cho số/ngày, bảng chân trị cho boolean, hoặc bộ giải SMT cho tổ hợp phức tạp) kết hợp với **chính sách giải quyết xung đột tường minh** (priority, specificity hoặc default fallback).
+
+          ### 2. Giải thích cơ chế & Chiến lược xử lý
+          - **Phát hiện chồng lấn (Overlap / Conflict Detection):** Với hai quy tắc $R_1$ (điều kiện $C_1$) và $R_2$ (điều kiện $C_2$) có hành động trái nhau, kiểm tra công thức $C_1 \land C_2$ có thỏa mãn được không (ví dụ $age \ge 18$ và $age \le 25$ giao nhau trên $[18, 25]$).
+          - **Phát hiện thiếu trường hợp (Completeness / Gap Detection):** Kiểm tra phần bù $\neg(C_1 \lor C_2 \lor \dots \lor C_n)$ trên không gian đầu vào hợp lệ có khác rỗng hay không (ví dụ quên biên `amount == 100` khi viết `> 100` và `< 100`).
+          - **Chính sách giải quyết:**
+            - *Bắt buộc trực giao:* Từ chối lưu nếu phát hiện 2 quy tắc giao nhau.
+            - *Priority / Combining Policy:* Cho phép giao nhau nhưng bắt buộc gán priority phân biệt hoặc áp quy tắc `deny-overrides` + `default-deny` cho trường hợp khuyết.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Rule 1: amount > 1000  -> tier = "GOLD"
+          Rule 2: amount < 1000  -> tier = "SILVER"
+          Phân tích tĩnh phát hiện:
+            - GAP: Khi amount == 1000 không khớp Rule nào -> yêu cầu sửa Rule 1 thành ">=" hoặc thêm DEFAULT!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Trade-off:** Với số lượng biến lớn, kiểm tra tổ hợp đầy đủ bằng SMT solver có thể chậm; thực tế thường giới hạn phân tích tĩnh đầy đủ cho từng bảng quyết định / nhóm quy tắc cùng đích đầu ra và kết hợp kiểm thử property-based testing.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế giá trị mặc định và quy tắc ưu tiên để kết quả DSL không phụ thuộc vào những giả định ngầm ra sao?"
+        knowledge: "Chuẩn hóa ngữ nghĩa đánh giá bằng cách quy định tường minh thứ tự ưu tiên (ví dụ độ đặc hiệu cao hơn, trọng số ưu tiên, hoặc thứ tự khai báo), khai báo rõ hành vi khi dữ liệu đầu vào thiếu/null và điền sẵn giá trị mặc định vào dạng chuẩn hóa để tránh hành vi ngầm định khác nhau giữa các môi trường."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để kết quả DSL không phụ thuộc vào giả định ngầm của từng môi trường cài đặt, phải quy định **tường minh** cả ba yếu tố: thứ tự ưu tiên giải quyết xung đột, quy tắc xử lý giá trị `null`/khuyết trường và vật chất hóa các giá trị mặc định ngay trong bước chuẩn hóa AST.
+
+          ### 2. Giải thích cơ chế & Các điểm cần tường minh hóa
+          - **Thứ tự ưu tiên (Resolution Policy):** Không dựa vào thứ tự dòng trong file hay thứ tự `HashMap`; bắt buộc khai báo `priority`, độ đặc hiệu, hoặc thuật toán gộp (`MAX`, `FIRST_BY_PRIORITY`, `DENY_OVERRIDES`).
+          - **Ngữ nghĩa `NULL` / Missing:** Định rõ 3-valued logic hay null-coalescing mặc định (ví dụ `COALESCE(discount, 0)`), không để ngôn ngữ đích tự quyết định (`JS ==` vs `SQL UNKNOWN`).
+          - **Materialize Defaults:** Nếu một thuộc tính tùy chọn trong DSL không được ghi (ví dụ không ghi `currency` thì mặc định `"VND"`), pass chuẩn hóa phải điền tường minh `"VND"` vào AST để mọi backend thực thi giống nhau.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Trước chuẩn hóa (nhiều giả định ngầm):
+          RULE "A": WHEN score > 50 THEN rate = 5%
+
+          // Sau chuẩn hóa AST (tường minh hoàn toàn, không phụ thuộc runtime mặc định):
+          RULE "A" (priority=100, nullPolicy=FAIL_FALSE):
+            WHEN COALESCE(score, 0) > 50 THEN rate = 0.05 DECIMAL(ROUND_HALF_UP)
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Tuyệt đối **không thay đổi ngữ nghĩa giá trị mặc định** của phiên bản DSL cũ khi nâng cấp ngôn ngữ (ví dụ trước đây khuyết trường là `false`, nay đổi mặc định thành `true`), vì dữ liệu rule lưu từ bản cũ sẽ âm thầm đổi kết quả mà không báo lỗi cú pháp.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức các bước chuyển đổi và chuẩn hóa AST trước khi chạy chương trình như thế nào?"
+        knowledge: "Thiết kế chuỗi các pass biến đổi AST độc lập (AST lowering / desugaring): khử cú pháp viết tắt (syntactic sugar) về tập node lõi nhỏ gọn, gấp hằng (constant folding), điền giá trị mặc định tường minh và chuẩn hóa biểu thức logic. Cách phân lớp này giữ cho trình thông dịch hoặc bộ sinh mã đơn giản và ít lỗi hơn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tổ chức các bước chuẩn hóa trước khi chạy thành một **chuỗi pass biến đổi AST độc lập (AST Lowering / Desugaring pipeline)**: khử cú pháp viết tắt về tập node lõi tối giản, điền mặc định, gấp hằng (constant folding) và đơn giản hóa biểu thức logic, giúp trình thông dịch hoặc bộ sinh mã giữ gọn nhẹ và ít lỗi.
+
+          ### 2. Giải thích cơ chế & Các pass chuẩn hóa điển hình
+          - **Pass 1 — Desugaring (Khử syntactic sugar):** Biến đổi các toán tử tiện ích về node lõi, ví dụ `x BETWEEN 10 AND 20` hạ thành `x >= 10 AND x <= 20`; `x IN [1, 2]` thành `(x == 1) OR (x == 2)`.
+          - **Pass 2 — Default Materialization:** Điền rõ tham số mặc định (múi giờ, đơn vị tiền tệ, priority) vào AST.
+          - **Pass 3 — Constant Folding & Simplification:** Tính trước biểu thức hằng (`10 * 1000 -> 10000`, `true AND X -> X`, `false AND X -> false`) để giảm chi phí runtime.
+          - **Lợi ích kiến trúc:** Backend (interpreter và code generator) chỉ cần hỗ trợ tập node lõi nhỏ gọn (~10 loại node) thay vì hàng chục biến thể cú pháp bề mặt.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          AST sau Parse:   Between(Field("age"), Lit(18), Lit(60))
+            --[Pass Desugar]-->  And(Gte(Field("age"), Lit(18)), Lte(Field("age"), Lit(60)))
+          AST sau Parse:   And(Lit(true), Gt(Field("total"), Mul(Lit(100), Lit(10))))
+            --[Pass ConstFold]--> Gt(Field("total"), Lit(1000))
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Khi áp dụng `Constant Folding`, phải giữ nguyên **SourceSpan** của node gốc và không được gấp/loại bỏ nhánh có thể phát sinh lỗi chia cho 0 hoặc tác dụng phụ nếu ngôn ngữ có quy ước strict evaluation.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Trình thông dịch, sinh mã và kiểm soát thực thi"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn interpreter hay code generator cho DSL dựa trên tốc độ chạy, tính linh hoạt và chi phí bảo trì ra sao?"
+        knowledge: "Đánh giá sự đánh đổi kiến trúc: interpreter (tree-walking hoặc bytecode VM) đơn giản, dễ cập nhật quy tắc động tại runtime và gỡ lỗi trực tiếp trên AST nhưng có chi phí thông dịch mỗi lần chạy; code generator (transpiler/compiler) đạt hiệu năng gần mã gốc và tận dụng trình biên dịch đích nhưng phức tạp hóa quy trình build, gỡ lỗi và ánh xạ vị trí lỗi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Chọn **Interpreter** khi cần cập nhật quy tắc động (hot-reload), gỡ lỗi/giải thích trực tiếp trên AST và đơn giản hóa triển khai; chọn **Code Generator** khi quy tắc cần chạy với thông lượng cực cao sát mã gốc, biên dịch thành SQL/bytecode/mã nguồn khác để tận dụng optimizer của nền tảng đích.
+
+          ### 2. Giải thích cơ chế & Bảng so sánh
+          | Tiêu chí | Tree-Walking / Bytecode Interpreter | Code Generator (Transpiler / Compiler) |
+          | :--- | :--- | :--- |
+          | **Tốc độ thực thi** | Chậm hơn (overhead duyệt AST/dispatch) | Rất nhanh (tốc độ mã đích hoặc JIT của JVM/SQL engine) |
+          | **Cập nhật động tại runtime** | Rất dễ: nạp AST mới từ DB và chạy ngay | Phức tạp: phải sinh mã, biên dịch, load class/module mới |
+          | **Gỡ lỗi & Trace giải thích** | Dễ gắn trace & source span trên từng node | Khó hơn: cần ánh xạ ngược vị trí lỗi (source map) |
+          | **Chi phí bảo trì** | Thấp: 1 pipeline thống nhất | Cao: quản lý sai khác ngữ nghĩa với ngôn ngữ đích |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Interpreter (tốt cho Rule Engine cập nhật hàng ngày):
+          eval(RuleAst, OrderContext) -> DecisionWithTrace
+
+          // Code Generator (tốt cho Query/Filter DSL trên triệu dòng DB):
+          compile(FilterAst) -> PreparedSql("SELECT * FROM orders WHERE tenant_id = ? AND total > ?")
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Giải pháp trung gian thực tế:** Với hiệu năng trung bình-cao nhưng vẫn cần cập nhật động an toàn, dùng **Bytecode VM tự xây** (biên dịch AST thành mảng instruction tuyến tính để loại bỏ chi phí con trỏ/đệ quy AST mà không cần `javac` hay `eval` nguy hiểm).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thiết kế một interpreter duyệt AST và truyền context đánh giá các biểu thức như thế nào?"
+        knowledge: "Áp dụng mẫu Visitor hoặc hàm đệ quy dispatch theo loại node AST, truyền vào một ExecutionContext bất biến hoặc phân tầng chứa dữ liệu đầu vào miền, bảng biến cục bộ, thư viện hàm chuẩn được phép và bộ thu thập vết/kết quả. Tách biệt rạch ròi trạng thái riêng của từng lần chạy để đảm bảo an toàn đồng thời (thread-safe)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Thiết kế interpreter bằng **Visitor hoặc `switch` pattern matching** duyệt đệ quy từng loại node AST, truyền vào một `ExecutionContext` tách biệt cho từng lần chạy chứa dữ liệu đầu vào bất biến, phạm vi biến cục bộ, thư viện hàm chuẩn được cấp phép và bộ ghi nhận trace/giới hạn bước chạy.
+
+          ### 2. Giải thích cơ chế & Cấu trúc ExecutionContext an toàn
+          - **Tách AST khỏi trạng thái chạy (Stateless AST, Per-Run Context):** Cây AST sau khi parse/validate là bất biến và có thể dùng chung giữa nhiều luồng (`thread-safe`); mọi biến cục bộ, bộ đếm bước (`fuel`) và danh sách vết giải thích phải nằm riêng trong `ExecutionContext` của từng request.
+          - **Dispatch rõ ràng theo node:** Dùng `sealed interface` + `switch` vét cạn để trình biên dịch đảm bảo không bỏ sót loại node nào.
+          - **Kiểm soát đọc dữ liệu & gọi hàm:** `ExecutionContext` chỉ cung cấp phương thức tra cứu trường theo schema allowlist và gọi các hàm đã đăng ký sẵn.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          record ExecContext(Map<String, Object> facts, Map<String, Object> locals, int[] fuel) {
+              Object eval(Expr e) {
+                  if (--fuel[0] < 0) throw new IllegalStateException("Execution budget exceeded");
+                  return switch (e) {
+                      case Literal l -> l.value();
+                      case FieldRef f -> facts.get(f.name());
+                      case BinOp b -> applyOp(b.op(), eval(b.left()), eval(b.right()));
+                  };
+              }
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Tuyệt đối không lưu kết quả trung gian hay trạng thái biến tạm trực tiếp trên thuộc tính của node AST! Nếu hai request chạy đồng thời trên cùng một đối tượng AST đã cache, trạng thái ghi lên node AST sẽ gây race condition.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi DSL sinh mã nguồn của ngôn ngữ khác, bạn bảo đảm mã sinh ra giữ đúng ý nghĩa của quy tắc ban đầu ra sao?"
+        knowledge: "Kiểm soát sự sai khác ngữ nghĩa giữa DSL và ngôn ngữ đích (như tràn số, phép chia nguyên/thực, xử lý null, độ ưu tiên toán tử, thứ tự đánh giá ngắn mạch và tránh xung đột tên biến sinh ra). Sử dụng mẫu sinh mã có cấu trúc hoặc AST ngôn ngữ đích thay vì nối chuỗi thô, kết hợp kiểm thử đối chiếu (differential testing) với trình thông dịch tham chiếu."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để mã nguồn sinh ra ở ngôn ngữ đích giữ nguyên 100% ngữ nghĩa DSL, cần xử lý tường minh các **lệch pha ngữ nghĩa** (chia nguyên/thực, tràn số, `NULL`, độ ưu tiên toán tử, tránh trùng tên biến), sinh mã qua **AST/template có cấu trúc** thay vì nối chuỗi thô, và chạy **differential testing** đối chiếu kết quả với một interpreter tham chiếu.
+
+          ### 2. Giải thích cơ chế & Các bẫy lệch ngữ nghĩa phổ biến
+          - **Độ ưu tiên toán tử & Dấu ngoặc:** Khi sinh biểu thức lồng nhau sang ngôn ngữ đích, luôn bọc dấu ngoặc tường minh `(a + b)` hoặc dùng builder AST đích để tránh lỗi precedence.
+          - **Sai khác kiểu & phép toán:**
+            - *Phép chia:* `5 / 2` trong Python/JS là `2.5` còn trong Java/SQL là `2` -> ép kiểu rõ ràng sang `BigDecimal` / `CAST(... AS NUMERIC)`.
+            - *Null / Three-valued logic:* SQL trả `UNKNOWN` khi so sánh `NULL`, Java ném `NPE` -> bọc helper `nullSafeEq` hoặc chuyển `IS DISTINCT FROM`.
+          - **Tránh đụng tên biến sinh (Hygiene):** Gắn tiền tố duy nhất (`__dsl_tmp_1`) cho biến cục bộ trong mã đích.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // DSL:  ratio = count / total
+          // Nối chuỗi ngây thơ sang Java:  double ratio = count / total;          // SAI nếu count, total là int -> chia nguyên!
+          // Sinh mã chuẩn hóa ngữ nghĩa:   BigDecimal ratio = decimalDiv(count, total, 4, HALF_UP);
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Kỹ thuật kiểm chứng vàng:** Giữ một **Reference Interpreter** đơn giản (chậm nhưng dễ chứng minh đúng) rồi sinh hàng nghìn ca kiểm thử đối chiếu (`differential testing`) bảo đảm `interpreter.run(dsl, input) == compiledCode.run(input)`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn kiểm soát thứ tự đánh giá và các tác dụng phụ để cùng một đầu vào luôn cho kết quả có thể dự đoán như thế nào?"
+        knowledge: "Đảm bảo tính tất định (determinism): quy định cố định thứ tự duyệt quy tắc và đánh giá nhánh biểu thức (như short-circuit), hạn chế hoặc cô lập tác dụng phụ (side effects) bằng mô hình hàm thuần túy/trả về danh sách sự kiện thay vì thay đổi trạng thái trực tiếp, và cấm phụ thuộc vào nguồn bất định (thời gian hệ thống, bộ sinh số ngẫu nhiên không seed)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Bảo đảm tính **tất định (determinism)** bằng cách cố định thứ tự duyệt quy tắc và đánh giá biểu thức (short-circuit trái-sang-phải), cấm các nguồn bất định như `now()` hoặc `random()` không truyền seed trong thân quy tắc, và cô lập tác dụng phụ bằng cách chỉ trả về **danh sách hành động khai báo** thuần túy.
+
+          ### 2. Giải thích cơ chế & Nguyên tắc kiểm soát thực thi
+          - **Cố định thứ tự đánh giá:** Quy định rõ trong đặc tả: danh sách rule sắp xếp theo `(priority DESC, ruleId ASC)`; biểu thức nhị phân và short-circuit (`AND`, `OR`) đánh giá từ trái sang phải.
+          - **Loại bỏ phụ thuộc thời gian/ngẫu nhiên ẩn:** Thời điểm đánh giá (`evalTimestamp`) và tỷ giá/cấu hình phải được đóng băng và truyền vào qua `ExecutionContext` đầu vào thay vì để rule tự gọi `System.currentTimeMillis()`.
+          - **Cô lập tác dụng phụ (Pure Core, Imperative Shell):** Trong quá trình đánh giá DSL, không cho phép ghi DB hay gọi API; kết quả trả về chỉ là tập quyết định/sự kiện (`List<Action>`) để tầng ngoài thực thi có kiểm soát.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Bất định:  WHEN CURRENT_DATE() > order.dueDate THEN send_email()
+          // Tất định:  Đưa evalDate vào InputContext ->
+          //            WHEN context.evalDate > order.dueDate THEN EMIT(SendEmailAction(order.id))
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Nhờ tính tất định tuyệt đối (`cùng DSL + cùng InputContext => cùng Output`), bạn có thể replay lại mọi quyết định từ tháng trước cho kiểm toán hoặc cache kết quả một cách an toàn tuyệt đối.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế cơ chế báo lỗi khi thực thi DSL để người dùng truy được quy tắc và dữ liệu gây lỗi ra sao?"
+        knowledge: "Đính kèm khung ngữ cảnh thực thi (rule ID, vị trí source span trên AST, đường dẫn biểu thức đang đánh giá và giá trị đầu vào liên quan đã được lọc an toàn) vào ngoại lệ hoặc kết quả lỗi runtime. Phân biệt rõ lỗi do dữ liệu đầu vào nghiệp vụ với lỗi hệ thống nội bộ để người dùng biết cách tự xử lý."
+        answer: |
+          ### 1. Trả lời trực diện
+          Để người dùng truy vết được chính xác lỗi lúc chạy, hãy gắn vào ngoại lệ/kết quả lỗi **khung ngữ cảnh thực thi đầy đủ**: `ruleId`, tọa độ `SourceSpan` trên AST, biểu thức con đang đánh giá và giá trị đầu vào liên quan (đã che dữ liệu nhạy cảm), đồng thời phân biệt rạch ròi lỗi dữ liệu nghiệp vụ với lỗi hạ tầng.
+
+          ### 2. Giải thích cơ chế & Cấu trúc Runtime Diagnostic
+          - **Context Stack khi duyệt AST:** Khi interpreter đi vào từng `Rule` rồi từng nhánh `Expr`, đẩy `(ruleId, span)` vào khung ngữ cảnh thực thi; nếu xảy ra lỗi (ví dụ chia cho `0`, thiếu trường bắt buộc, tràn ngân sách), bắt và bọc thông tin khung vào `DslExecutionException`.
+          - **Phân loại lỗi rõ ràng:**
+            - *Business/Input Error:* Dữ liệu đầu vào thiếu hoặc chia cho `0` tại rule X -> hiển thị thân thiện cho người vận hành/BA tự sửa dữ liệu hoặc thêm guard `!= 0`.
+            - *System/Internal Error:* Lỗi kết nối hoặc bug engine -> ẩn stack trace nội bộ Java, chỉ trả `traceId` cho kỹ sư điều tra.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          DslRuntimeError:
+            Rule:       "CALC_MARGIN" (dòng 4, cột 12..34)
+            Biểu thức:  (revenue - cost) / revenue
+            Nguyên nhân: Chia cho 0 vì input.order.revenue = 0
+            Gợi ý:      Thêm điều kiện bảo vệ "WHEN order.revenue > 0"
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nếu dùng `Code Generator` (biên dịch DSL ra Java/SQL), stack trace mặc định sẽ chỉ vào dòng code được sinh ra chứ không chỉ vào dòng DSL gốc — phải chèn comment/metadata ánh xạ ngược về `(ruleId, line)` của DSL.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi một quy tắc được gọi lặp lại hoặc tạo chuỗi phụ thuộc vòng, bạn phát hiện và ngăn thực thi vô hạn như thế nào?"
+        knowledge: "Phát hiện phụ thuộc vòng tĩnh bằng đồ thị phụ thuộc giữa các quy tắc/biến (kiểm tra chu trình bằng DFS hoặc sắp xếp topo ở pha ngữ nghĩa) và bổ sung chốt chặn động tại runtime như giới hạn độ sâu gọi lồng nhau (call depth limit), phát hiện trạng thái lặp lại hoặc bộ đếm bước thực thi tối đa (execution budget)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Ngăn thực thi vô hạn bằng chiến lược **phòng thủ hai lớp**: phát hiện tĩnh chu trình phụ thuộc giữa các quy tắc/biến bằng DFS/Topological Sort ngay ở pha ngữ nghĩa, kết hợp với chốt chặn động tại runtime gồm **giới hạn độ sâu gọi (`maxDepth`)** và **bộ đếm bước thực thi tối đa (`execution fuel`)**.
+
+          ### 2. Giải thích cơ chế phòng chống vòng lặp
+          - **Lớp 1 — Kiểm tra tĩnh (Static Cycle Detection):**
+            - Nếu rule/biến dẫn xuất `A` tham chiếu `B` và `B` tham chiếu `A`, dựng đồ thị phụ thuộc có hướng và chạy DFS 3 màu (hoặc Kahn topological sort) để từ chối ngay lúc lưu DSL.
+            - Áp dụng tương tự cho workflow chuyển trạng thái nếu thiết kế yêu cầu DAG.
+          - **Lớp 2 — Chốt chặn động tại Runtime (Dynamic Guards):**
+            - *Call stack / Cycle set:* Lưu `Set<String> activeRules` trên đường đi hiện tại (chặn tự gọi vòng) và `maxCallDepth` (ví dụ `32`).
+            - *Execution Budget (Fuel):* Khởi tạo bộ đếm bước tối đa (ví dụ `10.000` node AST); mỗi phép đánh giá trừ `1`, chạm `0` thì hủy ngay với lỗi `BudgetExceeded`.
+            - *Fixpoint cap cho forward-chaining:* Nếu engine suy diễn luật lặp tới điểm bất động, giới hạn số vòng lặp tối đa (`maxIterations`).
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Kiểm tra tĩnh phát hiện chu trình:
+          LET A = B + 1
+          LET B = A * 2    // StaticCycleError: A -> B -> A
+
+          // Chốt chặn runtime nếu có cơ chế rule kích hoạt chéo động:
+          if (!activeRuleStack.add(rule.id()) || activeRuleStack.size() > MAX_DEPTH) {
+              throw new DslInfiniteLoopException(activeRuleStack);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Ngay cả khi DSL không có chu trình nhưng cho phép hàm lặp trên danh sách lồng nhau (`FOR x IN list1: FOR y IN list2`), độ phức tạp tổ hợp vẫn có thể gây treo; do đó bộ đếm `fuel` kết hợp giới hạn kích thước tập đầu vào là bắt buộc.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Bảo mật, phân quyền và cô lập thực thi DSL"
+    questions:
+      - index: 0
+        question: "Bạn xác định mô hình phân quyền cho người viết, người phê duyệt và người thực thi DSL như thế nào?"
+        knowledge: "Áp dụng nguyên tắc phân tách nhiệm vụ (separation of duties) và đặc quyền tối thiểu (least privilege): tách vai trò soạn thảo (draft), rà soát/phê duyệt (review/publish với dấu vết kiểm toán) và kích hoạt thực thi; giới hạn các hàm, thực thể hoặc hành động mà từng vai trò/tenant được phép sử dụng trong phạm vi quy tắc."
+        answer: |
+          ### 1. Trả lời trực diện
+          Áp dụng nguyên tắc **phân tách nhiệm vụ (Separation of Duties)** và **đặc quyền tối thiểu (Least Privilege)**: tách rạch ròi vai trò soạn thảo (`Author`), phê duyệt/phát hành (`Approver`) và thực thi (`Executor`), đồng thời giới hạn trường dữ liệu, hàm và hành động theo từng vai trò/tenant ngay từ pha phân tích ngữ nghĩa.
+
+          ### 2. Giải thích cơ chế & Ma trận phân quyền
+          | Vai trò | Quyền thao tác | Kiểm soát bảo mật |
+          | :--- | :--- | :--- |
+          | **Author (BA / Ops)** | Tạo/sửa bản nháp, chạy test/dry-run | Chỉ dùng trường & hành động trong phạm vi tenant/phòng ban của mình |
+          | **Reviewer / Approver** | Xem diff ngữ nghĩa, ký duyệt xuất bản | Không được tự duyệt bản nháp do chính mình viết (4-eyes principle) |
+          | **Runtime Executor** | Nạp bản đã ký số/xuất bản và chạy trên dữ liệu | Chỉ đọc bản `PUBLISHED`, không tự sửa rule, ghi audit log bất biến |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Schema capability theo vai trò tác giả:
+          Author(team="MARKETING"): được dùng actions=[APPLY_COUPON], cấm actions=[WAIVE_FEE_UNLIMITED]
+          Approver(role="RISK_LEAD"): duyệt promotion rule giảm > 30% trước khi chuyển sang PUBLISHED
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng chỉ kiểm tra quyền ở giao diện UI khi bấm nút "Publish"; phải kiểm tra lại quyền sở hữu hành động/trường dữ liệu ngay bên trong **Semantic Validator** trên server và xác minh chữ ký/trạng thái `PUBLISHED` khi runtime nạp AST.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn ngăn người dùng lợi dụng DSL để thực thi mã tùy ý hoặc truy cập tài nguyên ngoài phạm vi cho phép ra sao?"
+        knowledge: "Tuyệt đối tránh dùng eval, reflection hoặc script engine mở rộng không kiểm soát trên ngôn ngữ chủ; chỉ thực thi trên danh sách trắng (allowlist) các node AST, hàm thuần và trường dữ liệu được khai báo tường minh. Chặn hoàn toàn quyền truy cập tệp, mạng, biến môi trường hoặc API nội bộ ngoài hợp đồng miền."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tuyệt đối **không dùng `eval`, Reflection hay ScriptEngine tổng quát** (`Nashorn`/`GraalJS`/`SpEL` không khóa chặt) để chạy DSL; thay vào đó thực thi trực tiếp trên **danh sách trắng (allowlist)** các node AST đóng, hàm thuần đã đăng ký sẵn và trường dữ liệu được phép trong `DomainSchema`.
+
+          ### 2. Giải thích cơ chế phòng chống RCE / Arbitrary Code Execution
+          - **Closed AST Interpreter:** Trình thông dịch chỉ xử lý một tập node cố định (`sealed interface`) do bạn tự viết; không có cú pháp `new Class()`, `import`, gọi method tùy ý hay điều hướng chuỗi thuộc tính (`obj.class.classLoader`).
+          - **Allowlisted Function Registry:** Mọi hàm (như `round`, `min`, `daysBetween`) đều được đăng ký tường minh trong `Map<String, PureFunction>` với chữ ký kiểm tra tĩnh.
+          - **Zero Host Resource Access:** Interpreter không nhận bất kỳ tham chiếu nào tới `File`, `Socket`, `System.getenv()`, `Runtime` hay `Connection` DB.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // NGUY HIỂM: SpEL / eval trên chuỗi người dùng -> có thể gọi Runtime.getRuntime().exec(...)!
+          // AN TOÀN: Allowlist cứng ở cả pha validate và thực thi:
+          static final Set<String> ALLOWED_FIELDS = Set.of("order.total", "customer.tier");
+          static final Map<String, BinaryOperator<BigDecimal>> ALLOWED_FUNCS = Map.of("min", BigDecimal::min);
+          // Mọi tên trường/hàm ngoài 2 tập trên bị từ chối ngay khi parse/validate!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhiều đội dùng SpEL (`StandardEvaluationContext`) hay Jinja2/FreeMarker làm DSL nhanh rồi quên đổi sang `SimpleEvaluationContext` hoặc tắt reflection, dẫn tới lỗ hổng **RCE / SSTI** nghiêm trọng khi người dùng nhập chuỗi độc hại.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế sandbox và giới hạn thời gian, bộ nhớ, số bước thực thi cho DSL nhận đầu vào không tin cậy như thế nào?"
+        knowledge: "Thiết lập cơ chế kiểm soát tài nguyên nhiều lớp chống từ chối dịch vụ (DoS): giới hạn kích thước mã nguồn và độ sâu AST khi parse, áp dụng bộ đếm bước/chu kỳ (execution budget/fuel), giới hạn thời gian chạy (timeout) và dung lượng bộ nhớ/kích thước tập hợp trung gian, hoặc chạy trong tiến trình/runtime cô lập riêng (như WebAssembly/container)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Xây dựng **sandbox chống DoS nhiều lớp**: giới hạn kích thước văn bản & độ sâu AST ngay lúc parse, thực thi với bộ đếm bước/nhiên liệu (**execution fuel**), giới hạn kích thước tập hợp trung gian, đặt **execution timeout** và cô lập tiến trình (WebAssembly/container) nếu DSL cho phép tính toán phức tạp.
+
+          ### 2. Giải thích cơ chế kiểm soát tài nguyên
+          - **Lớp Parse:** Giới hạn `maxSourceBytes` (ví dụ `64 KB`), `maxTokens` và `maxAstDepth` (ví dụ `32` tầng ngoặc lồng nhau) để chống *stack overflow* và *ReDoS* (tránh regex backtracking tự do từ người dùng).
+          - **Lớp Thực thi (Execution Fuel & Memory Cap):** Mỗi node đánh giá tiêu tốn `1` đơn vị `fuel`; vượt ngân sách (ví dụ `5.000` bước) ném `BudgetExceeded`. Cấm toán tử tạo danh sách khổng lồ (`range(1, 1_000_000_000)`).
+          - **Lớp Tiến trình / Timeout:** Chạy đánh giá trong thread/worker có timeout cứng (`Interrupt` / `Wasm` memory cap `16 MB`) để một rule xấu không làm sập cả service chia sẻ.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Đầu vào độc hại (Zip/AST bomb hoặc ReDoS):
+          // (((((... 5000 tầng ngoặc ...))))) hoặc regex "(a+)+$" khớp "aaaaaaaaaaaa!"
+          // Chốt chặn sandbox:
+          - Parser từ chối ngay ở độ sâu 33: ParseError("Max AST nesting depth 32 exceeded")
+          - Regex: chỉ dùng engine tuyến tính RE2 (hoặc phép CONTAINS/STARTS_WITH thay cho regex tùy ý)
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Trong Java, `Thread.interrupt()` hoặc `Future.get(timeout)` **không dừng được** một vòng tính toán thuần CPU/regex không kiểm tra cờ ngắt! Vì vậy bộ đếm `fuel` đặt ngay trong vòng lặp interpreter và dùng thư viện regex tuyến tính là chốt chặn bắt buộc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi DSL cho phép chèn dữ liệu vào truy vấn hoặc lệnh hệ thống, bạn phòng chống injection bằng thiết kế nào?"
+        knowledge: "Không bao giờ nội suy chuỗi trực tiếp từ dữ liệu hoặc biểu thức DSL vào SQL, lệnh shell hay biểu thức hệ thống đích. Thiết kế trình biên dịch/thực thi sinh truy vấn tham số hóa (parameterized query/prepared statement), kiểm tra danh sách trắng định danh hợp lệ, và giữ cấu trúc AST tách biệt dữ liệu (data) với mã lệnh (code)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Phòng chống injection (SQLi, Command Injection) bằng nguyên tắc **tách biệt tuyệt đối dữ liệu (data) khỏi mã lệnh (code)**: trình biên dịch DSL **không bao giờ nối chuỗi trực tiếp**, mà phải sinh ra **truy vấn tham số hóa (`PreparedStatement` với `?` / bind variables)** và kiểm tra tên cột/bảng qua **allowlist định danh** từ schema.
+
+          ### 2. Giải thích cơ chế & Các bước sinh truy vấn an toàn
+          - **Đối với giá trị hằng / biến đầu vào:** Giữ ở dạng giá trị tách biệt trong một danh sách `List<Object> bindParams` song song với mẫu SQL có placeholder `?`.
+          - **Đối với tên cột, bảng và toán tử:** Không thể dùng `?` cho tên cột trong SQL, nên bắt buộc tra cứu tên cột từ `Map<String, String> dslFieldToSqlColumn` (allowlist cứng) thay vì lấy thẳng chuỗi người dùng gõ.
+          - **Đối với lệnh hệ thống:** Nếu DSL ánh xạ sang tác vụ hệ thống, không gọi shell (`bash -c "..."`); ánh xạ AST sang tên command cố định + mảng `String[] args` riêng biệt (`ProcessBuilder`).
+
+          ### 3. Ví dụ minh họa
+          ```java
+          // NGUY HIỂM (SQL Injection): "WHERE city = '" + lit.value() + "'"
+          // AN TOÀN (Parameterized Codegen + Allowlist cột):
+          String sqlCol = ALLOWED_COLUMN_MAP.get(fieldRef.name()); // chỉ nhận "customer_city" đã ánh xạ sẵn
+          if (sqlCol == null) throw new SecurityException("Disallowed field");
+          sqlBuilder.append(sqlCol).append(" = ?");
+          bindParams.add(literal.value()); // truyền qua PreparedStatement.setObject(...)
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Ngay cả khi đã dùng `PreparedStatement` chống SQL injection 100%, một DSL cho phép sinh tùy ý `LIKE '%...%'` hoặc hàng chục `OR`/`JOIN` vẫn có thể gây **Resource Exhaustion DoS** trên DB — phải kết hợp thêm *Query Budget Validator* ở tầng compiler DSL.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý dữ liệu bí mật và thông tin nhạy cảm trong log, lỗi và kết quả thực thi DSL như thế nào?"
+        knowledge: "Phân loại trường nhạy cảm (PII, bí mật xác thực) trong lược đồ đầu vào, áp dụng che giấu hoặc băm (redaction/masking) trước khi ghi log, trace hay thông báo lỗi runtime trả về cho người viết quy tắc, đồng thời kiểm soát quyền truy cập vào nhật ký kiểm toán (audit log) theo phạm vi dữ liệu được phép xem."
+        answer: |
+          ### 1. Trả lời trực diện
+          Đánh dấu các trường nhạy cảm (PII, số thẻ, mật khẩu, token) bằng metadata `@sensitive` ngay trong `DomainSchema`, từ đó tự động **che giấu hoặc băm (mask/redact)** giá trị đó trước khi đưa vào thông báo lỗi runtime, evaluation trace hay audit log, đồng thời phân quyền xem nhật ký chi tiết.
+
+          ### 2. Giải thích cơ chế bảo vệ dữ liệu nhạy cảm
+          - **Gắn nhãn tại Schema Registry:** Phân loại mỗi trường dữ liệu là `PUBLIC`, `PII` (che một phần như `090****123`) hay `SECRET` (che toàn bộ `[REDACTED]`).
+          - **Bộ định dạng an toàn khi ghi trace/error:** Trình thông dịch không bao giờ gọi `toString()` thẳng lên object đầu vào khi tạo `DslRuntimeException` hay `EvaluationTrace`; mọi giá trị đi qua `SafeLogFormatter.mask(fieldSchema, value)`.
+          - **Tách quyền xem kết quả vs vết đầu vào:** Người viết rule hoặc nhân viên CSKH chỉ thấy quyết định và lý do tổng hợp (`AGE_BELOW_18`), chỉ kiểm toán viên được cấp quyền mới giải mã hoặc xem bản ghi liên kết theo `traceId`.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Schema:  customer.nationalId (sensitive=PII), payment.cvv (sensitive=SECRET)
+          Lỗi runtime chưa lọc: "Rule failed for {nationalId=079123456789, cvv=999}"  --> LỘ DỮ LIỆU!
+          Lỗi đã qua Redactor:   "Rule failed at 'customer.nationalId' (value=079******789)"
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Chú ý các biểu thức suy diễn gián tiếp cũng có thể làm rò rỉ dữ liệu (ví dụ người viết rule thử dò `SUBSTRING(secret, 1, 1) == "A"` qua trace lỗi) — nên cấm hoàn toàn các trường `SECRET` tham gia vào biểu thức DSL nếu không có nghiệp vụ bắt buộc.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Kiểm thử, công cụ soạn thảo và khả năng giải thích"
+    questions:
+      - index: 0
+        question: "Bạn xây dựng bộ kiểm thử parser để bao phủ cú pháp hợp lệ, cú pháp sai và các trường hợp biên như thế nào?"
+        knowledge: "Phân nhóm bộ kiểm thử parser thành: ca hợp lệ chuẩn mực, ca biên từ vựng/cú pháp (lồng sâu tối đa, chuỗi rỗng/ký tự thoát, độ ưu tiên toán tử, comment cuối dòng), và ca lỗi cố ý (thiếu token, sai kiểu ký tự) kèm kiểm tra cả nội dung lẫn vị trí thông báo lỗi. Có thể dùng snapshot/golden file testing cho AST đầu ra."
+        answer: |
+          ### 1. Trả lời trực diện
+          Chia bộ kiểm thử parser thành ba nhóm rõ ràng: **ca hợp lệ chuẩn mực** (golden snapshot AST), **ca biên từ vựng/cú pháp** (độ ưu tiên toán tử, lồng sâu tối đa, chuỗi escape, comment cuối dòng, unicode) và **ca lỗi cố ý** (kiểm tra cả mã lỗi, thông điệp lẫn tọa độ `line:col`).
+
+          ### 2. Giải thích cơ chế & Ma trận ca kiểm thử Parser
+          - **Ca hợp lệ + Snapshot (Golden AST):** Parse một đoạn DSL chuẩn rồi đối chiếu chuỗi/JSON AST sinh ra với file golden mẫu để đảm bảo thay đổi grammar không vô tình làm đổi cấu trúc cây.
+          - **Ca biên (Boundary Cases):**
+            - Độ ưu tiên & kết hợp (`A OR B AND C`, `10 - 3 - 2`).
+            - Từ vựng đặc biệt: chuỗi rỗng `""`, chuỗi chứa `\"` và `\\`, số thập phân không có phần lẻ hoặc số lớn, comment cuối file không có ký tự `\n`.
+            - Giới hạn độ sâu lồng ngoặc tối đa (`maxDepth` đạt chuẩn vs `maxDepth + 1` bị từ chối).
+          - **Ca lỗi cố ý (Negative Tests):** Không chỉ `assertThrows(...)` — phải assert **vị trí lỗi (`line`, `col`)** và **gợi ý sửa lỗi** để chống lỗi báo nhầm sang EOF.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Bộ 3 test fixture cho 1 tính năng ngoặc:
+          1. Valid:    "WHEN (a == 1 AND b == 2) THEN allow"  -> AST: Rule(And(Eq(a,1), Eq(b,2)), Allow)
+          2. Boundary: "WHEN ((((a == 1)))) THEN allow"       -> pass; 33 tầng ngoặc -> MaxDepthError
+          3. Negative: "WHEN (a == 1 THEN allow"              -> Error(line=1, col=13, msg="Missing ')'")
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Nhiều bộ test chỉ kiểm tra `parser.parse(badInput)` có ném exception hay không, mà quên assert vị trí lỗi và khả năng phục hồi báo nhiều lỗi cùng lúc; nếu parser hồi quy báo lỗi ở dòng cuối EOF, bộ test thiếu assertion tọa độ sẽ lọt hoàn toàn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn kiểm chứng rằng AST và interpreter thực hiện đúng các ví dụ do chuyên gia nghiệp vụ cung cấp như thế nào?"
+        knowledge: "Xây dựng bộ kiểm thử chấp nhận dạng bảng đặc tả thực thi (specification by example / BDD): lưu trữ trực tiếp các kịch bản DSL mẫu cùng bộ dữ liệu đầu vào và kết quả nghiệp vụ mong đợi do chuyên gia cung cấp, chạy tự động qua toàn bộ pipeline parse-validate-execute để đảm bảo ngữ nghĩa cài đặt khớp với kỳ vọng miền."
+        answer: |
+          ### 1. Trả lời trực diện
+          Xây dựng bộ kiểm thử chấp nhận dạng **Specification by Example (BDD / Executable Spec)**: lưu trữ trực tiếp các quy tắc DSL mẫu cùng bảng dữ liệu đầu vào và kết quả nghiệp vụ mong đợi do chuyên gia cung cấp, rồi chạy tự động qua trọn vẹn pipeline `Parse -> Validate -> Execute`.
+
+          ### 2. Giải thích cơ chế & Quy trình kiểm chứng liên thông
+          - **Chạy end-to-end qua pipeline thật:** Không mock parser hay bỏ qua bước kiểm tra ngữ nghĩa; mỗi ví dụ của chuyên gia đi qua đúng các pha sản phẩm.
+          - **Bảng đặc tả thực thi (Decision Table / Fixture):** Mỗi tình huống gồm `(DSL text, Input JSON, Expected Decision + Expected Trace)` đặt chung một chỗ để chuyên gia nghiệp vụ có thể đọc và tự bổ sung ca kiểm thử mới.
+          - **Bao phủ ca biên từ chuyên gia:** Đưa thẳng các câu hỏi "vùng xám" (đúng ngưỡng, null, xung đột ưu tiên) vào bộ acceptance test để khóa chặt cách hiểu chung giữa dev và BA.
+
+          ### 3. Ví dụ minh họa
+          ```yaml
+          # File spec thực thi được chuyên gia nghiệp vụ duyệt trực tiếp:
+          dsl: |
+            WHEN order.total >= 1_000_000 AND customer.vip THEN discount = 15%
+          cases:
+            - { input: { order.total: 1_000_000, customer.vip: true },  expected: { discount: 0.15 } }
+            - { input: { order.total: 999_999,   customer.vip: true },  expected: { discount: 0.00 } }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Khi bộ quy tắc thay đổi có chủ đích ở phiên bản mới, bộ fixture này cũng đóng vai trò hợp đồng đối chiếu với chuyên gia trước khi ký duyệt phát hành.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sử dụng property-based testing hoặc fuzzing để phát hiện lỗi phân tích cú pháp và thực thi DSL ra sao?"
+        knowledge: "Thiết lập máy sinh đầu vào ngẫu nhiên theo văn phạm (grammar-based fuzzer) và biến đổi đột biến để kiểm tra tính bền vững (không crash, không treo vô hạn trên dữ liệu rác). Kết hợp property-based testing kiểm chứng các bất biến như tính chất khứ hồi parse(prettyPrint(ast)) == ast và sự tương đương giữa interpreter với code generator."
+        answer: |
+          ### 1. Trả lời trực diện
+          Dùng **Grammar-based Fuzzing** để sinh hàng chục nghìn đầu vào ngẫu nhiên/đột biến nhằm đảm bảo parser không bao giờ crash (`Unhandled Exception`) hay treo vô hạn, kết hợp **Property-based Testing** kiểm chứng các bất biến toán học như khứ hồi `parse(prettyPrint(ast)) == ast` và tương đương `interpreter(ast) == codegen(ast)`.
+
+          ### 2. Giải thích cơ chế & Các tính chất bất biến cần kiểm tra
+          - **Fuzzing bền vững (Robustness):**
+            - *Mutation fuzzing:* Cắt, chèn byte rác, lặp ngoặc 10.000 lần vào tập corpus hợp lệ để kiểm tra lexer/parser chỉ được phép trả về `ParseError` có kiểm soát chứ không `StackOverflowError`, `OutOfMemoryError` hay vòng lặp vô tận.
+            - *Grammar-based generation:* Sinh cây AST ngẫu nhiên hợp lệ theo quy tắc EBNF để chạm tới các tổ hợp sâu mà con người ít viết tay.
+          - **Property-based Invariants:**
+            - *Round-trip property:* `parse(prettyPrint(ast)).semanticEquals(ast)`.
+            - *Differential equivalence:* Với mọi AST và input sinh ngẫu nhiên, kết quả của `Interpreter` và `Code Generator` phải khớp nhau 100%.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Property check với Jqwik / Hypothesis:
+          @Property
+          void roundTripAst(@ForAll("validRuleAst") RuleAst ast) {
+              String text = PrettyPrinter.print(ast);
+              RuleAst reparsed = Parser.parse(text);
+              assert reparsed.semanticEquals(ast);
+          }
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Khi fuzzer phát hiện một chuỗi `200` ký tự gây crash, luôn **thu gọn phản ví dụ (shrinking)** về đầu vào tối giản (ví dụ `"(("` hoặc `"\"\\"`), rồi lưu thẳng phản ví dụ tối giản đó làm unit test hồi quy vĩnh viễn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế kiểm thử hồi quy khi thay đổi ngữ pháp hoặc quy tắc đánh giá để tránh làm sai kịch bản cũ như thế nào?"
+        knowledge: "Duy trì kho tập quy tắc thực tế (corpus) và các golden tests lưu cặp (DSL + đầu vào -> AST/kết quả chuẩn); mỗi lần sửa ngữ pháp hoặc ngữ nghĩa đều chạy kiểm chứng trên toàn bộ corpus để phát hiện sớm sai khác ngoài ý muốn, tách bạch thay đổi có chủ đích với lỗi hồi quy."
+        answer: |
+          ### 1. Trả lời trực diện
+          Duy trì một **kho corpus quy tắc sản phẩm thực tế và bộ Golden Tests** lưu cặp `(DSL + Input -> Expected AST & Output)`: mỗi khi sửa ngữ pháp hoặc ngữ nghĩa, chạy kiểm tra toàn bộ corpus trên CI để phân biệt rạch ròi thay đổi có chủ đích với lỗi hồi quy ngoài ý muốn.
+
+          ### 2. Giải thích cơ chế & Quy trình hồi quy
+          - **Corpus thu thập từ Production (ẩn danh hóa):** Lưu lại hàng trăm/nghìn rule thật do BA/khách hàng đã viết (gồm cả những rule viết kiểu lạ nhưng hợp lệ ở phiên bản cũ).
+          - **Hai tầng kiểm tra hồi quy:**
+            1. *Parse & Schema Regression:* Toàn bộ corpus vẫn phải parse và validate thành công (hoặc báo cảnh báo deprecation đúng kế hoạch, không gãy bất ngờ).
+            2. *Semantic Golden Diff:* Chạy bộ test vector chuẩn và so sánh diff output; mọi sai khác trên case cũ buộc dev xác nhận rõ lý do hoặc giữ chế độ tương thích theo phiên bản.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          CI Regression Gate:
+            1. Load 1,200 rules trong corpus/v1/*.dsl
+            2. Parse + SemaCheck: 1,200/1,200 PASS (0 unexpected syntax breaks)
+            3. Eval Golden Matrix: 450/450 scenarios match expected decisions & traces
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Không nên chỉ snapshot toàn bộ văn bản thông báo lỗi thô nếu thường xuyên tinh chỉnh câu chữ; hãy snapshot cấu trúc `(errorCode, line, col)` để test hồi quy không bị giòn (brittle) vô ích.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn tạo công cụ gợi ý cú pháp, kiểm tra lỗi và hoàn thành từ khóa trong IDE hoặc editor của DSL như thế nào?"
+        knowledge: "Xây dựng dịch vụ ngôn ngữ (ví dụ theo Language Server Protocol - LSP) tái sử dụng parser chịu lỗi (fault-tolerant/incremental parser) và bảng ký hiệu/lược đồ miền. Từ vị trí con trỏ trong AST chưa hoàn chỉnh, cung cấp tô sáng cú pháp, gạch lỗi ngữ nghĩa tức thời (diagnostics) và gợi ý từ khóa, tên trường, chữ ký hàm theo đúng ngữ cảnh."
+        answer: |
+          ### 1. Trả lời trực diện
+          Xây dựng **Language Server Protocol (LSP)** tái sử dụng **parser chịu lỗi (error-tolerant parser)**, `DomainSchema` và bảng ký hiệu của chính compiler DSL, giúp mọi editor (VS Code, web Monaco/CodeMirror) có ngay highlight cú pháp, báo lỗi tức thời và gợi ý trường/hàm theo ngữ cảnh con trỏ.
+
+          ### 2. Giải thích cơ chế phục vụ Editor / IDE
+          - **Incremental / Fault-Tolerant Parsing:** Khi người dùng mới gõ dở `WHEN order.`, parser vẫn dựng được phần AST hợp lệ xung quanh vị trí con trỏ thay vì vứt bỏ toàn bộ cây do lỗi cú pháp ở cuối câu.
+          - **Context-Aware Autocomplete:** Xác định node AST tại offset con trỏ:
+            - Sau `WHEN` hoặc sau `AND`: gợi ý tên thực thể trong `DomainSchema` (`order`, `customer`).
+            - Sau `order.`: tra cứu `DomainSchema` của `Order` để liệt kê thuộc tính (`subtotal`, `createdAt`) kèm kiểu và mô tả tiếng Việt.
+            - Sau `order.subtotal `: dựa vào kiểu `Money` để chỉ gợi ý các toán tử hợp lệ (`>`, `>=`, `==`, `+`).
+          - **Live Diagnostics:** Chạy lexer + parser + semantic check trên luồng nền (debounced ~150ms) và đẩy danh sách `Diagnostic(span, severity, message)` về editor để gạch chân đỏ ngay khi gõ.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Người dùng đang gõ:  "WHEN order.|"   (| là vị trí con trỏ)
+          LSP nhận thấy node IncompleteFieldRef(prefix="order")
+            -> Tra DomainSchema("Order")
+            -> Trả CompletionItems: ["subtotal : Money", "status : OrderStatus", "items : List<Item>"]
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Trade-off:** Nếu chỉ xây web form đơn giản cho người dùng không biết kỹ thuật, một trình soạn thảo web dùng **Monaco/CodeMirror kết nối LSP qua WebSocket** mang lại trải nghiệm gần IDE mà không bắt BA cài phần mềm máy trạm.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn tổ chức trace hoặc cơ chế giải thích kết quả để người dùng biết vì sao một tập quy tắc đưa ra quyết định nào đó ra sao?"
+        knowledge: "Ghi lại nhật ký đánh giá (evaluation trace) trong quá trình thực thi AST: lưu quy tắc nào đã khớp hoặc bị bỏ qua, giá trị từng điều kiện con và giá trị đầu vào tham gia quyết định tại thời điểm chạy, kèm vị trí source span để trình bày giải thích dễ hiểu bằng ngôn ngữ nghiệp vụ cho người dùng."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tích hợp bộ ghi nhận **Evaluation Trace** vào `ExecutionContext` để ghi lại từng quy tắc đã khớp hoặc bị bỏ qua, kết quả `true/false` của từng điều kiện con và giá trị đầu vào thực tế tại thời điểm chạy, rồi tổng hợp thành giải trình dễ hiểu bằng ngôn ngữ miền.
+
+          ### 2. Giải thích cơ chế & Cấu trúc Trace giải thích
+          - **Thu thập theo cây thực thi (Trace Tree):** Khi đánh giá nút `And(left, right)` hay `Rule`, ngoài giá trị boolean/action trả về, interpreter tạo đối tượng `TraceNode(ruleId, span, result, inputValues, children)`.
+          - **Đánh dấu nhánh short-circuit:** Ghi rõ nhánh phải của `AND`/`OR` bị `SKIPPED_SHORT_CIRCUIT` hay đã được đánh giá thực tế để tránh hiểu nhầm khi kiểm toán.
+          - **Lọc dữ liệu nhạy cảm & diễn giải thân thiện:** Áp dụng masking cho trường PII/Secret trước khi lưu `AuditTrace`, và dịch tên biểu thức sang mô tả nghiệp vụ nếu có metadata mô tả trên schema.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Quyết định cuối: TỪ CHỐI (REJECTED)
+          Vết giải thích (Trace):
+            - Rule "AGE_POLICY" [KHỚP -> ALLOW]: customer.age (25) >= 18 -> TRUE
+            - Rule "DEBT_LIMIT" [KHỚP -> DENY]:  customer.dti (55%) > 45% -> TRUE  (dòng 4)
+            => Kết luận theo chính sách deny-overrides: DENY bởi Rule "DEBT_LIMIT".
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Trade-off hiệu năng:** Ghi đầy đủ cây trace chi tiết tốn bộ nhớ và CPU hơn đánh giá thường; nên thiết kế cờ bật/tắt `TraceMode` (bật full trace khi test/dry-run/audit tín dụng, chỉ ghi summary `matchedRuleIds` trên đường dẫn nóng thông lượng cao).
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Phiên bản hóa, khả năng mở rộng, vận hành và tối ưu hiệu năng"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế phiên bản ngôn ngữ và chính sách tương thích ngược khi cần mở rộng từ khóa hay biểu thức như thế nào?"
+        knowledge: "Gắn thẻ phiên bản ngữ pháp tường minh (ví dụ header version hoặc metadata quy tắc) theo quy ước SemVer; ưu tiên mở rộng cộng thêm không phá vỡ mã cũ, thiết lập quy trình cảnh báo ngừng hỗ trợ (deprecation) kèm thời gian chuyển tiếp trước khi loại bỏ cú pháp cũ, và duy trì khả năng chạy song song nhiều phiên bản khi cần."
+        answer: |
+          ### 1. Trả lời trực diện
+          Gắn thẻ phiên bản ngôn ngữ tường minh (`syntax "v2";` hoặc metadata `dslVersion` theo SemVer) vào từng tài liệu quy tắc, ưu tiên mở rộng theo hướng **cộng thêm tương thích ngược**, áp dụng chu kỳ cảnh báo **deprecation** trước khi gỡ bỏ cú pháp cũ và hỗ trợ chạy song song nhiều phiên bản khi chuyển tiếp.
+
+          ### 2. Giải thích cơ chế quản lý phiên bản DSL
+          - **Khai báo phiên bản tường minh:** File DSL hoặc bản ghi trong DB bắt buộc có `dslVersion: "1.2"` để parser/compiler biết chính xác bộ quy tắc ngữ pháp và ngữ nghĩa áp dụng cho rule đó.
+          - **Quy ước SemVer cho ngôn ngữ:**
+            - *Minor (`1.1 -> 1.2`):* Thêm hàm mới, từ khóa mới ở ngữ cảnh không đụng tên biến cũ (hoặc contextual keyword) — mọi rule `1.x` chạy nguyên vẹn.
+            - *Major (`1.x -> 2.0`):* Đổi độ ưu tiên, đổi ngữ nghĩa null hoặc xóa từ khóa cũ -> yêu cầu khai báo `dslVersion: "2.0"` và giữ runtime hỗ trợ cả `v1` và `v2` trong thời gian chuyển đổi.
+          - **Lộ trình Deprecation:** Gắn cảnh báo lint trên IDE/CI khi gặp cú pháp cũ, xuất báo cáo số rule còn dùng cú pháp cũ trước khi nâng cấp bắt buộc.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          @dsl_version("1.0")
+          RULE "LEGACY_DISCOUNT":
+            WHEN order.amount > 100 THEN discount 10%
+          // Khi nâng lên v2.0 đổi "%" thành "PERCENT": parser v2 báo Deprecated warning cho @dsl_version("1.0") thay vì làm sập production!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Đừng chỉ gắn phiên bản cho *bộ quy tắc của người dùng* mà quên gắn phiên bản cho *chính ngữ pháp DSL và DomainSchema*; nếu đổi mặc định ngữ nghĩa âm thầm mà không nâng `dslVersion`, rule cũ sẽ đổi hành vi không báo trước.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lập kế hoạch chuyển đổi các quy tắc DSL đã lưu khi thay đổi ngữ pháp hoặc ngữ nghĩa như thế nào?"
+        knowledge: "Xây dựng công cụ di trú tự động dựa trên AST (parse bằng parser phiên bản cũ -> biến đổi AST sang cấu trúc mới -> xuất lại văn bản giữ định dạng/comment) hoặc trình chuyển đổi hai chế độ. Kết hợp chạy kiểm thử song song (shadow testing) so sánh kết quả trước và sau chuyển đổi trên dữ liệu lịch sử trước khi cắt chuyển hoàn toàn."
+        answer: |
+          ### 1. Trả lời trực diện
+          Lập kế hoạch chuyển đổi các quy tắc đã lưu bằng **công cụ di trú tự động trên AST/CST** (parse bằng parser cũ -> biến đổi cây sang cấu trúc mới -> pretty-print giữ lại format/comment), kết hợp **shadow testing** chạy song song bản cũ và bản mới trên dữ liệu lịch sử để chứng minh tương đương 100% trước khi cắt chuyển.
+
+          ### 2. Giải thích cơ chế & Quy trình Migration 4 bước
+          - **Bước 1 — Phân tích tác động (Impact Scan):** Quét toàn bộ kho rule đang lưu bằng công cụ đọc metadata để thống kê bao nhiêu rule chịu ảnh hưởng bởi thay đổi cú pháp/ngữ nghĩa.
+          - **Bước 2 — AST-based Codemod (Không dùng Regex):** Dùng parser `v1` chuyển thành AST/CST, chạy pass biến đổi cấu trúc sang `v2` (giữ comment/trivia nếu dùng CST), rồi xuất lại thành văn bản chuẩn hóa.
+          - **Bước 3 — Shadow / Dual-Run Verification:** Chạy cả `v1` (gốc) và `v2` (đã migrate) trên tập giao dịch thực tế/lịch sử; bất kỳ sai khác kết quả nào đều dừng migration để điều tra.
+          - **Bước 4 — Cutover & Rollback Plan:** Chuyển từng nhóm rule sang `v2` (canary) và giữ nguyên bản lưu trữ `v1` để có thể lùi về ngay nếu phát sinh bất thường.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Rule v1:  WHEN status == "ACTIVE" AND amt > 0 THEN allow
+            --[AST Codemod: đổi tên trường status -> account.state]-->
+          Rule v2:  WHEN account.state == "ACTIVE" AND amt > 0 THEN allow
+          Shadow check trên 10.000 hồ sơ: diff_count == 0 -> An toàn cutover!
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Tuyệt đối không dùng *Find & Replace bằng Regex* để di trú DSL có lồng ngoặc hoặc chuỗi ký tự chứa từ khóa — Regex dễ sửa nhầm bên trong chuỗi literal `"status"` hoặc comment! Luôn biến đổi trên AST/CST.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng cơ chế mở rộng DSL bằng hàm hoặc module mới mà vẫn bảo vệ bất biến và bảo mật hệ thống ra sao?"
+        knowledge: "Thiết kế điểm mở rộng có kiểm soát qua registry/plugin khai báo chữ ký kiểu, tính chất thuần túy, chi phí tài nguyên và quyền hạn bắt buộc của từng hàm mới. Tách phần cài đặt hàm mở rộng về phía ứng dụng chủ đã qua kiểm duyệt mã và kiểm thử bất biến hệ thống, không cho phép mã DSL tự định nghĩa hành vi phá vỡ sandbox."
+        answer: |
+          ### 1. Trả lời trực diện
+          Cung cấp điểm mở rộng an toàn qua **Function/Module Registry có kiểm soát**: phần cài đặt hàm mới phải viết bằng ngôn ngữ chủ đã qua code review và test bất biến, còn đăng ký vào DSL phải khai báo đầy đủ **chữ ký kiểu, tính thuần túy, chi phí tài nguyên và quyền hạn sử dụng**.
+
+          ### 2. Giải thích cơ chế mở rộng có kiểm soát
+          - **Descriptor đăng ký bắt buộc:** Mỗi hàm mở rộng đăng ký vào `ExtensionRegistry` gồm: `(name, paramTypes, returnType, isPure, fuelCost, requiredPermission)`.
+          - **Bảo vệ bất biến hệ thống:**
+            - *Kiểm tra kiểu tĩnh:* Semantic analyzer tra cứu `ExtensionRegistry` ngay khi biên dịch DSL nên tên hàm và kiểu tham số vẫn được kiểm tra chặt trước khi chạy.
+            - *Cô lập side effect:* Hàm thuần túy (`isPure = true`) dùng được trong điều kiện `WHEN`; hàm tạo hành động/side effect chỉ được phép xuất hiện ở vế `THEN` và phát sinh `Action` khai báo chứ không mutate trạng thái chung.
+            - *Kế toán tài nguyên:* Gán `fuelCost` cao hơn (ví dụ `10` fuel cho hàm kiểm tra khoảng cách địa lý) để tránh lạm dụng gây chậm hệ thống.
+
+          ### 3. Ví dụ minh họa
+          ```java
+          registry.register(new DslFunctionSpec(
+              "daysBetween", List.of(Type.DATE, Type.DATE), Type.INT,
+              /*isPure=*/ true, /*fuelCost=*/ 2,
+              args -> ChronoUnit.DAYS.between((LocalDate) args.get(0), (LocalDate) args.get(1))
+          ));
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Không cho phép người dùng DSL tự định nghĩa hàm gọi I/O tùy ý hoặc nạp plugin JAR/script chưa qua kiểm duyệt bảo mật vào runtime chung; mọi hàm mở rộng phải đi qua quy trình phát hành của ứng dụng chủ.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn so sánh khả năng tái sử dụng, kết hợp và kiểm thử khi tách một DSL lớn thành các quy tắc hoặc module nhỏ như thế nào?"
+        knowledge: "Phân rã theo miền con hoặc hàm/quy tắc dùng chung giúp tăng khả năng tái sử dụng, cô lập kiểm thử đơn vị và giảm trùng lặp, nhưng làm tăng độ phức tạp quản lý phụ thuộc, xung đột tên và khó nhìn toàn cảnh luồng quyết định (cần công cụ phân tích phụ thuộc và hiển thị kết hợp tổng thể)."
+        answer: |
+          ### 1. Trả lời trực diện
+          Tách DSL lớn thành các quy tắc hoặc module nhỏ làm tăng rõ rệt **khả năng tái sử dụng, kiểm thử đơn vị độc lập và giảm lặp logic**, nhưng đánh đổi bằng **độ phức tạp quản lý phụ thuộc chéo, nguy cơ xung đột tên/ưu tiên và khó nhìn bức tranh tổng thể** khi quyết định phụ thuộc nhiều tầng.
+
+          ### 2. Giải thích cơ chế & Bảng đánh đổi Modularization
+          | Khía cạnh | DSL nguyên khối (Monolithic) | DSL phân tách module / rule nhỏ |
+          | :--- | :--- | :--- |
+          | **Tái sử dụng** | Kém: copy-paste điều kiện chung giữa nhiều rule | Cao: tách thành hàm/sub-rule dùng chung (`isEligibleVip`) |
+          | **Kiểm thử đơn vị** | Khó: phải dựng toàn bộ dữ liệu lớn cho 1 kịch bản | Dễ: test từng module/điều kiện con độc lập |
+          | **Quản lý phụ thuộc** | Đơn giản, mọi thứ ở một chỗ | Cần đồ thị phụ thuộc, chống chu trình, quản lý namespace/import |
+          | **Hiểu toàn cảnh** | Dễ đọc tuyến tính từ trên xuống | Phải nhảy qua nhiều file/module -> cần công cụ xem cây quyết định tổng hợp |
+
+          ### 3. Ví dụ minh họa
+          ```text
+          // Module dùng chung (common_predicates.dsl):
+          PREDICATE isTrustedCustomer := customer.kycVerified AND customer.ageDays >= 90
+
+          // Module nghiệp vụ (promo.dsl):
+          IMPORT common_predicates
+          WHEN isTrustedCustomer AND order.total >= 500_000 THEN discount 5%
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Lưu ý thực tế:** Khi chia nhỏ thành nhiều module import lẫn nhau, bắt buộc phải chạy **static dependency cycle check** và cung cấp màn hình/CLI *"resolved view"* (hiển thị toàn bộ rule sau khi bung import kèm ma trận xung đột) cho người duyệt nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi một thay đổi DSL ảnh hưởng đến nhiều bộ phận nghiệp vụ, bạn thiết kế quy trình review, thử nghiệm và rollback ra sao?"
+        knowledge: "Áp dụng quy trình quản trị thay đổi tương tự mã nguồn (policy-as-code): phân tích phạm vi ảnh hưởng (impact analysis), kiểm duyệt đa bộ phận kèm diff ngữ nghĩa, chạy thử nghiệm hồi quy và shadow evaluation trên lưu lượng thực tế, phát hành từng phần (canary/feature flag) và lưu bất biến các phiên bản quy tắc để rollback tức thì về bản ổn định trước đó."
+        answer: |
+          ### 1. Trả lời trực diện
+          Áp dụng quy trình quản trị **Policy-as-Code** cho thay đổi DSL đa phòng ban: chạy **phân tích phạm vi ảnh hưởng (impact analysis)**, yêu cầu **duyệt chéo giữa các bên liên quan** kèm semantic diff, kiểm chứng qua **shadow evaluation** trên lưu lượng thật, phát hành **canary/feature flag** và giữ phiên bản bất biến để **rollback tức thì**.
+
+          ### 2. Giải thích cơ chế & Quy trình vận hành 5 bước
+          - **Bước 1 — Impact Analysis:** Xác định những sản phẩm, tenant, luồng nghiệp vụ nào tham chiếu rule hoặc trường dữ liệu sắp sửa.
+          - **Bước 2 — Cross-team Review & Semantic Diff:** Không chỉ diff văn bản; xuất diff các ca kiểm thử mô phỏng (ví dụ: *"Trên 50.000 đơn tháng trước, thay đổi này làm đổi quyết định 142 đơn, tổng chiết khấu tăng 1.2%"*) để các bộ phận liên quan duyệt trên số liệu thực.
+          - **Bước 3 — Regression & Shadow Evaluation:** Chạy bản rule mới song song (không ghi tác dụng phụ) với bản đang chạy trên một tỷ lệ lưu lượng thực để kiểm tra sai số và độ trễ.
+          - **Bước 4 — Gradual Rollout (Canary / Feature Flag):** Bật cho 5% -> 25% -> 100% theo phân đoạn địa lý hoặc tenant.
+          - **Bước 5 — Immutable Versions & Instant Rollback:** Mỗi lần phát hành tạo bản ghi bất biến (`v42`); rollback chỉ là trỏ con trỏ `activeVersion` về `v41` trong mili-giây.
+
+          ### 3. Ví dụ minh họa
+          ```text
+          Release Report cho PR #204 (sửa rule tính phí vận chuyển):
+            - Bộ phận ảnh hưởng: Kho vận + Kế toán + Khuyến mãi
+            - Replay 10.000 đơn gần nhất: 9.850 giữ nguyên, 150 thay đổi đúng kỳ vọng
+            - Canary 10% (24h): 0 runtime error, p99 latency +0.1ms -> Duyệt nâng 100%
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Rất nhiều hệ thống cho sửa trực tiếp rule trên admin UI mà **không lưu lịch sử bất biến hay chạy replay trên dữ liệu cũ** — khi xảy ra sự cố tính sai tiền, không có cách nào vừa rollback ngay lập tức vừa đối soát những đơn đã lỡ chạy theo rule lỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đo hiệu năng của quá trình parse và thực thi DSL, rồi quyết định có nên cache AST hay mã đã biên dịch như thế nào?"
+        knowledge: "Đo tách bạch độ trễ pha phân tích (lexing/parsing/validation) với pha thực thi (evaluation) trên tải thực tế để tìm điểm nghẽn. Nếu một quy tắc ổn định được đánh giá lặp lại với tần suất cao, áp dụng cache AST đã chuẩn hóa hoặc biên dịch sang bytecode/hàm gốc theo khóa nội dung (content-hash), kèm cơ chế vô hiệu hóa cache khi phiên bản quy tắc hoặc schema thay đổi."
+        answer: |
+          ### 1. Trả lời trực diện
+          Đo tách bạch độ trễ giữa **pha phân tích (`lex + parse + validate`)** và **pha thực thi (`evaluate`)** bằng profiler/benchmark trên dữ liệu thật: chỉ khi phân tích chiếm tỷ lệ đáng kể hoặc quy tắc chạy lặp lại tần suất cao thì mới **cache AST đã chuẩn hóa (hoặc bytecode/hàm biên dịch) theo khóa `contentHash + schemaVersion`**.
+
+          ### 2. Giải thích cơ chế đo lường & Chiến lược Cache
+          - **Đo đạc tách pha (Instrumentation):**
+            - Ghi nhận riêng `parseValidateMs` và `evalMs` cùng p95/p99 latency và tỷ lệ cấp phát bộ nhớ GC.
+            - Nếu mỗi rule được parse lại cho *từng request* (hàng nghìn lần/giây), chi phí `lex + parse + schemaCheck` thường lớn hơn nhiều lần chi phí duyệt AST!
+          - **Chiến lược Cache & Invalidation:**
+            - *Key cache bất biến:* `(ruleId, sha256(dslText), dslVersion, schemaVersion)`. Nhờ khóa theo hash nội dung, cache không bao giờ bị cũ (stale) khi rule thay đổi.
+            - *Cấp độ cache:* Bước 1 là cache **Prepared AST** (đã desugar & type-check, hoàn toàn thread-safe); nếu `evalMs` vẫn quá cao trên đường dẫn nóng, bước 2 mới biên dịch AST thành **Bytecode VM / Lambda** (hoặc push điều kiện lọc xuống SQL/DB).
+
+          ### 3. Ví dụ minh họa
+          ```java
+          record CacheKey(String contentSha256, String schemaVersion) {}
+          // Pha hot-path chỉ tra cứu AST đã chuẩn hóa & type-check sẵn:
+          PreparedRuleAst compiled = astCache.computeIfAbsent(
+              new CacheKey(sha256(dslSource), currentSchemaVersion),
+              k -> SemanticValidator.validateAndLower(Parser.parse(dslSource), schema)
+          );
+          Decision res = Interpreter.eval(compiled, requestInput);
+          ```
+
+          ### 4. Lưu ý thực tế & Bẫy phỏng vấn
+          - **Bẫy phỏng vấn:** Cache AST giúp giảm mạnh chi phí parse, nhưng nếu cache **không giới hạn kích thước** (unbounded map) khi người dùng gửi hàng triệu biểu thức tìm kiếm động khác nhau thì sẽ gây tràn heap (`OOM`) — phải dùng LRU cache có giới hạn (ví dụ Caffeine) và chỉ cache biểu thức có cấu trúc tái sử dụng cao.
+        readmeRelated:
+          anchorList: []

@@ -1,0 +1,739 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Waterfall"
+    questions:
+      - index: 0
+        question: "Đặc điểm cốt lõi của Waterfall là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các vòng lặp lấy phân tích rủi ro làm tâm"
+            explanation: "Sai. Các vòng lặp lấy phân tích rủi ro làm tâm là đặc trưng của mô hình Spiral, không phải Waterfall."
+          - id: "B"
+            answer: "Các lần giao tính năng nhỏ liên tục"
+            explanation: "Sai. Giao từng phần tính năng nhỏ liên tục là đặc trưng của mô hình Incremental hoặc Agile, ngược với bàn giao cuối kỳ của Waterfall."
+          - id: "C"
+            answer: "Các vòng cải tiến không cần tài liệu"
+            explanation: "Sai. Waterfall dựa mạnh vào tài liệu đặc tả và phê duyệt ở mỗi giai đoạn, không bỏ qua tài liệu."
+          - id: "D"
+            answer: "Các giai đoạn theo trình tự có mốc rõ"
+            explanation: "Đúng. Waterfall tổ chức dự án thành các giai đoạn nối tiếp tuyến tính (yêu cầu, thiết kế, cài đặt, kiểm thử, vận hành) với cột mốc bàn giao và phê duyệt rõ ràng."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi yêu cầu rất ổn định và cần phê duyệt chính thức, mô hình nào có lợi thế?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Incremental với chuyển giao phần nhỏ"
+            explanation: "Sai. Incremental phù hợp khi muốn giao sớm từng phần giá trị và điều chỉnh phạm vi, ít tập trung vào quy trình khóa pha chính thức."
+          - id: "B"
+            answer: "Kanban với hàng đợi công việc liên tục"
+            explanation: "Sai. Kanban tối ưu luồng công việc liên tục khi thứ tự ưu tiên thường xuyên đổi, không tối ưu cho mô hình phê duyệt theo pha cố định."
+          - id: "C"
+            answer: "Spiral với thử nghiệm rủi ro mỗi vòng"
+            explanation: "Sai. Spiral sinh ra cho dự án có mức độ rủi ro và bất định cao cần thử nghiệm lặp qua từng vòng."
+          - id: "D"
+            answer: "Waterfall với các mốc và tài liệu rõ"
+            explanation: "Đúng. Khi yêu cầu đã rõ, ít biến động và cần hồ sơ ký duyệt theo từng mốc hợp đồng/kiểm toán, Waterfall phát huy thế mạnh kiểm soát rõ ràng."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Điều gì thường làm Waterfall khó thích ứng khi phát hiện sai yêu cầu muộn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Việc thiếu thứ tự kiểm soát giữa các bước"
+            explanation: "Sai. Waterfall có thứ tự và cổng kiểm soát rất chặt giữa các bước; vấn đề là sự cứng nhắc khi phải quay ngược lại bước cũ."
+          - id: "B"
+            answer: "Sửa lại đầu ra của những giai đoạn trước"
+            explanation: "Đúng. Vì mỗi giai đoạn dựa trên đầu ra đã đóng của giai đoạn trước, phát hiện sai muộn buộc phải sửa dây chuyền từ đặc tả, thiết kế đến mã nguồn và test."
+          - id: "C"
+            answer: "Số bản giao sản phẩm luôn quá nhỏ"
+            explanation: "Sai. Số bản giao ít là đặc điểm của Waterfall chứ không phải cơ chế trực tiếp giải thích vì sao sửa yêu cầu muộn tốn công; nguyên nhân chính là hiệu ứng làm lại dây chuyền."
+          - id: "D"
+            answer: "Khả năng phân tích rủi ro tăng ở mỗi vòng"
+            explanation: "Sai. Waterfall truyền thống không lặp vòng phân tích rủi ro như Spiral."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong Waterfall, thay đổi yêu cầu sau khi chốt thiết kế nên được xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự động sửa thiết kế mà không xét lịch"
+            explanation: "Sai. Tự ý sửa thiết kế mà không đánh giá tiến độ và chi phí dễ làm vỡ kế hoạch bàn giao và phát sinh lỗi dây chuyền."
+          - id: "B"
+            answer: "Bỏ qua thay đổi cho tới lần bảo trì sau"
+            explanation: "Sai. Bỏ qua thay đổi nghiệp vụ quan trọng có thể khiến sản phẩm giao ra không dùng được."
+          - id: "C"
+            answer: "Đánh giá tác động trước khi điều chỉnh"
+            explanation: "Đúng. Cần đi qua quy trình quản lý thay đổi (Change Request): phân tích tác động lên thiết kế, kiểm thử, lịch trình và chi phí trước khi phê duyệt điều chỉnh."
+          - id: "D"
+            answer: "Thêm tính năng mới mà không kiểm thử lại"
+            explanation: "Sai. Thêm tính năng mà không cập nhật và chạy lại kiểm thử sẽ làm lọt lỗi nghiêm trọng."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Mô hình V-Model và Kiểm chứng sớm"
+    questions:
+      - index: 0
+        question: "Mối liên hệ đặc trưng của V-Model là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia sản phẩm thành các bản tăng trưởng độc lập"
+            explanation: "Sai. Chia sản phẩm thành các bản tăng trưởng độc lập là mô hình Incremental."
+          - id: "B"
+            answer: "Đối chiếu thiết kế và kiểm thử tương ứng"
+            explanation: "Đúng. V-Model ghép cặp trực tiếp mỗi giai đoạn đặc tả/thiết kế ở nhánh trái với một cấp độ kiểm thử tương ứng ở nhánh phải (từ Unit đến Acceptance)."
+          - id: "C"
+            answer: "Thay đổi backlog mỗi ngày bằng phản hồi"
+            explanation: "Sai. Thay đổi backlog hằng ngày theo phản hồi thuộc cách tiếp cận thích ứng (Agile), không phải V-Model."
+          - id: "D"
+            answer: "Phân tích rủi ro ngay đầu mọi vòng xoắn"
+            explanation: "Sai. Phân tích rủi ro đầu mỗi vòng xoắn là đặc trưng của Spiral."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Trong V-Model, kiểm thử đơn vị gắn gần nhất với đầu ra nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hợp đồng tích hợp của hệ thống bên ngoài"
+            explanation: "Sai. Hợp đồng tích hợp hệ thống bên ngoài thuộc phạm vi kiểm thử tích hợp (Integration Testing)."
+          - id: "B"
+            answer: "Yêu cầu chấp nhận từ đại diện nghiệp vụ"
+            explanation: "Sai. Yêu cầu chấp nhận từ nghiệp vụ đối chiếu với kiểm thử nghiệm thu (Acceptance Testing)."
+          - id: "C"
+            answer: "Kế hoạch bàn giao sản phẩm hoàn chỉnh"
+            explanation: "Sai. Kế hoạch bàn giao sản phẩm hoàn chỉnh gắn với giai đoạn triển khai và kiểm thử hệ thống/nghiệm thu."
+          - id: "D"
+            answer: "Thiết kế chi tiết của các thành phần mã"
+            explanation: "Đúng. Kiểm thử đơn vị (Unit Testing) xác minh từng module/lớp/hàm riêng lẻ dựa trên bản thiết kế chi tiết (low-level design)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Trong V-Model, kiểm thử tích hợp chủ yếu xác minh điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức ưu tiên kinh doanh của tính năng"
+            explanation: "Sai. Mức ưu tiên kinh doanh thuộc quản lý sản phẩm/backlog, không phải mục tiêu kỹ thuật của kiểm thử tích hợp."
+          - id: "B"
+            answer: "Mức đáp ứng mục tiêu sản phẩm với khách"
+            explanation: "Sai. Đáp ứng mục tiêu kinh doanh tổng thể với khách hàng thuộc về kiểm thử nghiệm thu (UAT/Acceptance)."
+          - id: "C"
+            answer: "Từng phương thức riêng của lớp đơn lẻ"
+            explanation: "Sai. Xác minh từng phương thức của lớp đơn lẻ là nhiệm vụ của Unit Testing."
+          - id: "D"
+            answer: "Tích hợp và giao tiếp giữa các phần"
+            explanation: "Đúng. Integration Testing đối chiếu với thiết kế kiến trúc (high-level design) để xác minh giao diện, luồng dữ liệu và giao tiếp giữa các module."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Kiểm thử hệ thống trong V-Model đối chiếu chủ yếu với gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sơ đồ phân ca của đội kiểm thử"
+            explanation: "Sai. Sơ đồ phân ca chỉ phục vụ điều phối nhân sự, không phải chuẩn đối chiếu kỹ thuật cho System Testing."
+          - id: "B"
+            answer: "Thiết kế chi tiết của từng phương thức"
+            explanation: "Sai. Thiết kế chi tiết từng phương thức là đầu vào đối chiếu của Unit Testing."
+          - id: "C"
+            answer: "Đặc tả yêu cầu ở mức toàn hệ thống"
+            explanation: "Đúng. System Testing kiểm tra toàn hệ thống hoàn chỉnh (chức năng và phi chức năng) dựa trên bản đặc tả yêu cầu hệ thống (SRS)."
+          - id: "D"
+            answer: "Bản kế hoạch refactor sau phát hành"
+            explanation: "Sai. Kế hoạch refactor sau phát hành không phải tài liệu chuẩn để kiểm chứng hành vi hệ thống trước khi giao."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Trong V-Model, nghiệm thu thường dựa vào đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhu cầu người dùng và tiêu chí chấp nhận"
+            explanation: "Đúng. Acceptance Testing đối chiếu trực tiếp với nhu cầu nghiệp vụ của người dùng và các tiêu chí chấp nhận (Acceptance Criteria) đã thống nhất từ đầu."
+          - id: "B"
+            answer: "Lựa chọn thư viện của đội phát triển"
+            explanation: "Sai. Việc đội phát triển chọn thư viện nào là quyết định nội bộ kỹ thuật, không phải tiêu chí nghiệm thu của người dùng."
+          - id: "C"
+            answer: "Cấu trúc bảng dữ liệu chi tiết nội bộ"
+            explanation: "Sai. Cấu trúc bảng dữ liệu nội bộ không phải căn cứ nghiệm thu hành vi nghiệp vụ từ góc độ khách hàng."
+          - id: "D"
+            answer: "Độ bao phủ của từng unit test nhỏ"
+            explanation: "Sai. Độ bao phủ unit test phản ánh chất lượng kiểm thử ở mức mã nguồn, không thay thế nghiệm thu nghiệp vụ."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Lợi ích của lập kế hoạch kiểm thử sớm theo V-Model là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Làm rõ tiêu chí xác minh từ khi phân tích"
+            explanation: "Đúng. Thiết kế test song song với giai đoạn yêu cầu/thiết kế giúp phát hiện sớm chỗ mơ hồ, mâu thuẫn trong đặc tả và chốt tiêu chí kiểm chứng ngay từ đầu."
+          - id: "B"
+            answer: "Hoãn mọi trao đổi với người dùng đến cuối"
+            explanation: "Sai. Lập kế hoạch kiểm thử sớm khuyến khích làm rõ với người dùng ngay từ giai đoạn đầu chứ không hoãn đến cuối."
+          - id: "C"
+            answer: "Thay thế toàn bộ bước thiết kế kiến trúc"
+            explanation: "Sai. Kế hoạch kiểm thử bổ sung năng lực xác minh cho thiết kế kiến trúc chứ không thay thế bước thiết kế."
+          - id: "D"
+            answer: "Bỏ kiểm thử hồi quy khi đổi yêu cầu"
+            explanation: "Sai. Dù lập kế hoạch sớm, kiểm thử hồi quy vẫn cần thiết mỗi khi có sửa đổi mã nguồn hay yêu cầu."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Phát triển Iterative và Incremental"
+    questions:
+      - index: 0
+        question: "Mục đích chính của cách tiếp cận iterative là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ triển khai một lần sau đặc tả cố định"
+            explanation: "Sai. Triển khai một lần theo đặc tả cố định là đặc điểm của Waterfall truyền thống."
+          - id: "B"
+            answer: "Tinh chỉnh giải pháp qua các vòng phản hồi"
+            explanation: "Đúng. Iterative phát triển giải pháp qua nhiều vòng lặp liên tiếp, thu nhận phản hồi và kiểm chứng để tinh chỉnh thiết kế cũng như chất lượng sản phẩm."
+          - id: "C"
+            answer: "Giữ nguyên mọi quyết định sau bản đầu"
+            explanation: "Sai. Bản chất của lặp là sẵn sàng cải tiến quyết định ở bản đầu dựa trên bằng chứng thực tế ở vòng sau."
+          - id: "D"
+            answer: "Tách chức năng thành các hệ độc lập ngay"
+            explanation: "Sai. Iterative không bắt buộc tách chức năng thành các hệ thống độc lập ngay từ đầu."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Mục đích chính của phát triển incremental là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khóa mọi hợp đồng trước khi viết mã"
+            explanation: "Sai. Khóa cứng mọi hợp đồng từ đầu không phải mục tiêu cốt lõi của phát triển tăng dần."
+          - id: "B"
+            answer: "Chỉ phân tích rủi ro mà chưa tạo sản phẩm"
+            explanation: "Sai. Mỗi bản tăng trưởng (increment) phải là phần sản phẩm chạy được mang lại giá trị sử dụng, không chỉ dừng ở tài liệu phân tích rủi ro."
+          - id: "C"
+            answer: "Cung cấp thêm chức năng qua từng bản giao"
+            explanation: "Đúng. Incremental chia hệ thống thành các phần chức năng nhỏ và bổ sung dần qua từng đợt bàn giao hoàn chỉnh, dùng được."
+          - id: "D"
+            answer: "Viết lại toàn bộ tính năng sau mỗi vòng"
+            explanation: "Sai. Incremental giữ lại các phần đã giao và mở rộng thêm chức năng mới thay vì viết lại toàn bộ sau mỗi vòng."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Iterative khác incremental chủ yếu ở khía cạnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lặp để tinh chỉnh, tăng dần để mở rộng"
+            explanation: "Đúng. Iterative nhấn mạnh việc lặp lại để tinh chỉnh độ chính xác và chất lượng của cùng một giải pháp, còn Incremental nhấn mạnh bổ sung dần phạm vi chức năng mới qua từng lần giao."
+          - id: "B"
+            answer: "Hai cách tiếp cận không thể kết hợp"
+            explanation: "Sai. Thực tế đa số phương pháp hiện đại kết hợp cả hai (Iterative & Incremental): vừa mở rộng tính năng theo đợt vừa tinh chỉnh phần đã có."
+          - id: "C"
+            answer: "Tăng dần đồng nghĩa không có kiểm thử"
+            explanation: "Sai. Mỗi increment được bàn giao đều phải được kiểm thử đầy đủ để bảo đảm chất lượng."
+          - id: "D"
+            answer: "Lặp luôn đồng nghĩa làm lại từ đầu"
+            explanation: "Sai. Lặp là cải tiến dần trên nền bản trước dựa trên phản hồi, không phải đập bỏ làm lại hoàn toàn từ đầu."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một nhóm giao chức năng tìm kiếm rồi bổ sung thanh toán theo đợt đang làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ dùng mô hình rủi ro cho mỗi quyết định"
+            explanation: "Sai. Cách giao từng nhóm tính năng theo đợt thể hiện chiến lược phân phối phạm vi chứ không chỉ là mô hình phân tích rủi ro."
+          - id: "B"
+            answer: "Phát triển tăng dần theo phạm vi chức năng"
+            explanation: "Đúng. Nhóm đang áp dụng phát triển tăng dần (Incremental): hoàn thành và bàn giao từng lát cắt chức năng độc lập để người dùng sử dụng sớm."
+          - id: "C"
+            answer: "Đi tuần tự toàn bộ dự án không có bản giao"
+            explanation: "Sai. Nhóm đã chia thành nhiều đợt bàn giao nên không phải đi tuần tự một lần không có bản giao."
+          - id: "D"
+            answer: "Lặp lại cùng tính năng để tinh chỉnh chất lượng"
+            explanation: "Sai. Tình huống này bổ sung tính năng mới (thanh toán sau tìm kiếm) nên là Incremental, không phải chỉ tinh chỉnh lại tính năng tìm kiếm cũ."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Lợi ích quan trọng của incremental đối với stakeholder là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhận giá trị sớm và phản hồi từ người dùng"
+            explanation: "Đúng. Stakeholder nhận được phần mềm chạy được sớm hơn để khai thác giá trị kinh doanh sớm và phản hồi kịp thời cho các đợt kế tiếp."
+          - id: "B"
+            answer: "Tránh mọi chi phí tích hợp giữa các phần"
+            explanation: "Sai. Giao tăng dần qua nhiều đợt đòi hỏi chú trọng tích hợp liên tục giữa phần mới và phần cũ chứ không triệt tiêu chi phí tích hợp."
+          - id: "C"
+            answer: "Không cần đánh giá tính tương thích từng bản"
+            explanation: "Sai. Mỗi bản phát hành tăng dần vẫn phải đánh giá tương thích ngược và hợp đồng dữ liệu."
+          - id: "D"
+            answer: "Được bảo đảm yêu cầu sẽ không còn biến động"
+            explanation: "Sai. Yêu cầu vẫn có thể biến động; Incremental giúp thích ứng với biến động đó chứ không đảm bảo yêu cầu đứng yên."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Rủi ro nào phải kiểm soát khi tích hợp các increment mới?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lượng buổi họp của nhóm sản phẩm"
+            explanation: "Sai. Số buổi họp không phải rủi ro kỹ thuật phát sinh trực tiếp từ việc ghép nối các bản tăng trưởng."
+          - id: "B"
+            answer: "Mức độ chi tiết của tài liệu onboarding"
+            explanation: "Sai. Tài liệu onboarding quan trọng cho thành viên mới nhưng không phải rủi ro tích hợp giữa các increment phần mềm."
+          - id: "C"
+            answer: "Tương thích hợp đồng và lỗi hồi quy"
+            explanation: "Đúng. Mỗi increment mới gắn vào hệ thống đang chạy có thể phá vỡ hợp đồng API/schema với phần cũ hoặc gây lỗi hồi quy, nên cần contract test và regression test."
+          - id: "D"
+            answer: "Thời gian lập kế hoạch ngân sách hằng năm"
+            explanation: "Sai. Lập ngân sách hằng năm thuộc quản trị tài chính dự án, không phải rủi ro tích hợp kỹ thuật từng đợt."
+        correctAnswerId: "C"
+  - groupID: 4
+    groupName: "Mô hình Spiral, Thích ứng và Prototype"
+    questions:
+      - index: 0
+        question: "Trong Spiral, hoạt động nào dẫn dắt quyết định của từng vòng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tích và giảm rủi ro qua mỗi vòng"
+            explanation: "Đúng. Mô hình Spiral (Boehm) đặt việc nhận diện, phân tích và giảm thiểu rủi ro làm trọng tâm quyết định phạm vi và kỹ thuật cho mỗi vòng xoắn."
+          - id: "B"
+            answer: "Đếm số chức năng hoàn thành ở Sprint cũ"
+            explanation: "Sai. Đếm số chức năng hoàn thành ở Sprint cũ là cách theo dõi velocity trong Scrum, không phải cơ chế dẫn dắt của Spiral."
+          - id: "C"
+            answer: "Phân bổ lại vai trò theo thâm niên nhóm"
+            explanation: "Sai. Phân bổ vai trò theo thâm niên không phải nguyên lý điều phối vòng đời của Spiral."
+          - id: "D"
+            answer: "Chốt mọi yêu cầu từ ngày khởi động"
+            explanation: "Sai. Spiral thừa nhận sự bất định và rủi ro cao nên không đóng băng toàn bộ yêu cầu từ ngày đầu."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi thử nghiệm công nghệ có nguy cơ thất bại cao, Spiral hỗ trợ bằng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hoàn thiện mọi tài liệu trước khi thử"
+            explanation: "Sai. Viết đầy đủ mọi tài liệu trên giấy không chứng minh được công nghệ mới có chạy đạt yêu cầu hay không."
+          - id: "B"
+            answer: "Tạo prototype để kiểm tra nguy cơ kỹ thuật"
+            explanation: "Đúng. Spiral khuyến khích xây dựng prototype hoặc proof-of-concept trong pha đánh giá rủi ro để kiểm chứng tính khả thi kỹ thuật trước khi đầu tư xây dựng chính thức."
+          - id: "C"
+            answer: "Chỉ tăng số nhân sự của nhóm tích hợp"
+            explanation: "Sai. Tăng nhân sự tích hợp không giải quyết rủi ro bản chất công nghệ chưa được chứng minh."
+          - id: "D"
+            answer: "Giao bản chính thức khi chưa có bằng chứng"
+            explanation: "Sai. Giao bản chính thức khi chưa có bằng chứng khả thi làm tăng nguy cơ thất bại nghiêm trọng ngoài production."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Điều gì khiến Spiral tốn kém hơn với dự án nhỏ ít rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quy định không được có thử nghiệm kỹ thuật"
+            explanation: "Sai. Spiral hoàn toàn khuyến khích thử nghiệm kỹ thuật qua prototype; lý do tốn kém nằm ở chi phí quản trị rủi ro."
+          - id: "B"
+            answer: "Cấu trúc lớp bắt buộc dùng nhiều interface"
+            explanation: "Sai. Spiral là mô hình quy trình quản lý dự án, không áp đặt quy tắc thiết kế interface trong mã nguồn."
+          - id: "C"
+            answer: "Chi phí đánh giá rủi ro lặp lại mỗi vòng"
+            explanation: "Đúng. Việc thực hiện đầy đủ bốn góc phần tư—đặc biệt là lập kế hoạch, phân tích và đánh giá rủi ro bài bản—ở mỗi vòng tạo ra chi phí quản lý đáng kể không cần thiết cho dự án nhỏ, ít rủi ro."
+          - id: "D"
+            answer: "Số tính năng phải bàn giao quá thường xuyên"
+            explanation: "Sai. Dự án ít rủi ro không phải bị ép bàn giao quá dày trong Spiral; chi phí chính đến từ quy trình phân tích rủi ro nặng nề."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi yêu cầu biến động và phản hồi thường xuyên, cách tiếp cận nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng băng yêu cầu tới hết kỳ bảo trì"
+            explanation: "Sai. Đóng băng yêu cầu khi thị trường và người dùng còn thay đổi sẽ tạo ra sản phẩm lỗi thời lúc bàn giao."
+          - id: "B"
+            answer: "Chuyển mọi kiểm thử về cuối dự án"
+            explanation: "Sai. Dồn mọi kiểm thử về cuối làm phát hiện lỗi và sai lệch yêu cầu quá muộn."
+          - id: "C"
+            answer: "Phát triển thích ứng với bản giao và phản hồi"
+            explanation: "Đúng. Cách tiếp cận thích ứng (Adaptive/Agile) kết hợp chu kỳ giao hàng ngắn và vòng phản hồi liên tục giúp cập nhật ưu tiên sát nhu cầu thực tế."
+          - id: "D"
+            answer: "Giữ Waterfall không điều chỉnh ở mọi tình huống"
+            explanation: "Sai. Giữ nguyên Waterfall cứng nhắc khi yêu cầu biến động cao dẫn đến làm lại tốn kém hoặc lệch mục tiêu."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Với nhu cầu thay đổi thường xuyên, quyết định quản lý nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt ngày bàn giao mà bỏ xem xét rủi ro"
+            explanation: "Sai. Bỏ qua rủi ro để giữ một ngày bàn giao cứng dễ dẫn tới cắt giảm chất lượng hoặc vỡ kế hoạch."
+          - id: "B"
+            answer: "Điều chỉnh ưu tiên dựa trên phản hồi"
+            explanation: "Đúng. Liên tục rà soát và sắp xếp lại thứ tự ưu tiên backlog dựa trên phản hồi người dùng và giá trị mang lại giúp đội ngũ luôn làm phần quan trọng nhất."
+          - id: "C"
+            answer: "Khóa phạm vi chức năng trong suốt dự án"
+            explanation: "Sai. Khóa chặt phạm vi trong môi trường biến động cao đi ngược lại mục tiêu đáp ứng thay đổi."
+          - id: "D"
+            answer: "Trì hoãn phản hồi người dùng tới nghiệm thu"
+            explanation: "Sai. Trì hoãn phản hồi tới lúc nghiệm thu cuối kỳ làm mất cơ hội chỉnh hướng sớm với chi phí thấp."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một dự án chịu ràng buộc kiểm toán mạnh cần ưu tiên yếu tố nào khi chọn mô hình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mức độ phổ biến của công cụ backlog"
+            explanation: "Sai. Mức độ phổ biến của công cụ backlog không đáp ứng được yêu cầu tuân thủ kiểm toán nếu thiếu bằng chứng quy trình."
+          - id: "B"
+            answer: "Truy vết, phê duyệt và bằng chứng"
+            explanation: "Đúng. Môi trường kiểm toán/tuân thủ (như tài chính, y tế, hàng không) đòi hỏi khả năng truy vết yêu cầu–thiết kế–kiểm thử, quy trình phê duyệt và lưu trữ bằng chứng kiểm chứng rõ ràng."
+          - id: "C"
+            answer: "Số lượng buổi demo nội bộ trong tuần"
+            explanation: "Sai. Số lượng buổi demo nội bộ không thay thế được hồ sơ truy vết và phê duyệt theo chuẩn kiểm toán."
+          - id: "D"
+            answer: "Cách đặt tên giai đoạn cho từng nhóm"
+            explanation: "Sai. Tên gọi giai đoạn chỉ mang tính quy ước hình thức, không phải yêu cầu cốt lõi của kiểm toán."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Một sản phẩm công nghệ chưa chứng minh được tính khả thi nên tập trung gì sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm chứng sớm giả định nhiều rủi ro"
+            explanation: "Đúng. Kiểm chứng sớm các giả định rủi ro cao nhất (qua spike, prototype hoặc benchmark) giúp phát hiện bế tắc công nghệ trước khi dồn nguồn lực lớn."
+          - id: "B"
+            answer: "Chốt thiết kế tổng thể rồi tránh thay"
+            explanation: "Sai. Chốt thiết kế tổng thể trên giả định chưa được kiểm chứng rất dễ sụp đổ khi gặp giới hạn kỹ thuật thật."
+          - id: "C"
+            answer: "Chỉ tối ưu công đoạn bàn giao sản phẩm"
+            explanation: "Sai. Tối ưu quy trình bàn giao khi lõi công nghệ chưa chắc chạy được sẽ lãng phí công sức."
+          - id: "D"
+            answer: "Hoàn tất toàn bộ giao diện trước thử"
+            explanation: "Sai. Hoàn tất toàn bộ giao diện người dùng trước khi thử lõi kỹ thuật rủi ro cao dễ phải bỏ làm lại nếu giải pháp nền thất bại."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi muốn kiểm chứng giải pháp UI liên tục, kỹ thuật nào hữu ích nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách toàn bộ tính năng vào release cuối"
+            explanation: "Sai. Dồn vào release cuối khiến người dùng không thể góp ý về trải nghiệm UI trong suốt quá trình phát triển."
+          - id: "B"
+            answer: "Khóa giao diện sau hội thảo yêu cầu"
+            explanation: "Sai. Khóa cứng giao diện chỉ sau một hội thảo đầu kỳ không giải quyết được nhu cầu kiểm chứng trải nghiệm thực tế liên tục."
+          - id: "C"
+            answer: "Lặp prototype và đánh giá với người dùng"
+            explanation: "Đúng. Tạo prototype UI (wireframe, bản tương tác hoặc bản dựng sớm) lặp nhanh và đánh giá trực tiếp với người dùng giúp chỉnh sửa trải nghiệm kịp thời với chi phí thấp."
+          - id: "D"
+            answer: "Hoãn đánh giá tới khi hệ thống hoàn chỉnh"
+            explanation: "Sai. Đợi hệ thống hoàn chỉnh mới đánh giá UI khiến chi phí sửa luồng màn hình và API đi kèm rất đắt."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Rủi ro, Bảo trì, Truy vết và Quản lý thay đổi"
+    questions:
+      - index: 0
+        question: "Để có giá trị sớm khi sản phẩm lớn, mô hình nào hỗ trợ tốt?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "V-Model bỏ qua giai đoạn xác minh"
+            explanation: "Sai. V-Model luôn coi trọng giai đoạn xác minh, và bản thân V-Model truyền thống bàn giao toàn bộ vào cuối chứ không tối ưu phát hành từng phần sớm."
+          - id: "B"
+            answer: "Spiral chỉ kiểm tra rủi ro tài liệu"
+            explanation: "Sai. Spiral tập trung vào rủi ro tổng thể (kỹ thuật, lịch trình, nghiệp vụ) chứ không chỉ rủi ro tài liệu."
+          - id: "C"
+            answer: "Waterfall không có bất kỳ bản giao giữa"
+            explanation: "Sai. Waterfall không có bản giao trung gian dùng được cho người dùng cuối nên không mang lại giá trị sớm."
+          - id: "D"
+            answer: "Incremental giao phần dùng được sớm"
+            explanation: "Đúng. Incremental chia hệ thống lớn thành nhiều đợt bàn giao tăng dần, giúp người dùng sớm sử dụng những phần cốt lõi ưu tiên cao."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Vì sao phát hiện sai yêu cầu ở cuối dự án thường tốn kém?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp các module tự động độc lập hơn"
+            explanation: "Sai. Sai yêu cầu ở cuối dự án không tự làm các module độc lập hơn mà thường kéo theo sửa đổi dây chuyền."
+          - id: "B"
+            answer: "Làm tăng độ chính xác của dự báo tải"
+            explanation: "Sai. Lỗi yêu cầu cuối kỳ không làm tăng độ chính xác dự báo tải."
+          - id: "C"
+            answer: "Phải sửa nhiều thiết kế và ca kiểm thử"
+            explanation: "Đúng. Khi phần mềm đã qua thiết kế, lập trình và kiểm thử chi tiết, việc sửa sai yêu cầu buộc phải làm lại hàng loạt bản thiết kế, mã nguồn, test case và tài liệu liên quan."
+          - id: "D"
+            answer: "Làm giảm số lượt phát hành từng phần"
+            explanation: "Sai. Tốn kém đến từ chi phí sửa chữa dây chuyền trên khối lượng công việc đã làm, không phải vì làm giảm số lượt phát hành."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Khi yêu cầu ổn định nhưng rủi ro tích hợp cao, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ xác minh hợp đồng giữa các thành phần"
+            explanation: "Sai. Bỏ xác minh hợp đồng giữa các thành phần sẽ khiến lỗi tích hợp bùng phát ở giai đoạn ghép nối cuối."
+          - id: "B"
+            answer: "Kiểm tra điểm tích hợp có nhiều rủi ro"
+            explanation: "Đúng. Cần ưu tiên kiểm tra sớm các điểm tích hợp rủi ro cao (ví dụ kiểm thử hợp đồng API, dựng môi trường tích hợp liên tục hoặc prototype kết nối) để loại bỏ bất ngờ."
+          - id: "C"
+            answer: "Tăng thủ tục mà không thay cách kiểm thử"
+            explanation: "Sai. Tăng thủ tục hành chính mà không kiểm chứng kỹ thuật thực tế tại các điểm nối sẽ không giảm được rủi ro tích hợp."
+          - id: "D"
+            answer: "Chỉ kiểm thử sau khi đã bàn giao sản phẩm"
+            explanation: "Sai. Đợi sau khi bàn giao mới kiểm thử tích hợp là quá muộn và gây gián đoạn cho người dùng."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong iterative development, việc kiểm thử hồi quy có vai trò gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Xác định chức năng nào được thêm ở năm sau"
+            explanation: "Sai. Việc xác định tính năng cho năm sau thuộc quy hoạch lộ trình sản phẩm, không phải nhiệm vụ của regression test."
+          - id: "B"
+            answer: "Thay việc kiểm chứng các ràng buộc mới"
+            explanation: "Sai. Kiểm thử hồi quy bảo vệ chức năng cũ, không thay thế việc viết kiểm thử cho các ràng buộc mới."
+          - id: "C"
+            answer: "Đóng băng mọi thay đổi đối với kiến trúc"
+            explanation: "Sai. Iterative development khuyến khích tinh chỉnh kiến trúc qua từng vòng lặp; regression test giúp sửa đổi an toàn chứ không đóng băng kiến trúc."
+          - id: "D"
+            answer: "Bảo vệ hành vi cũ qua từng vòng tinh chỉnh"
+            explanation: "Đúng. Qua mỗi vòng lặp tinh chỉnh hoặc bổ sung mã nguồn, regression test xác nhận các hành vi đã hoạt động đúng từ các vòng trước không bị phá vỡ."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi một yêu cầu mới xuất hiện sau khi duyệt giai đoạn, cần làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân tích tác động lên lịch và chất lượng"
+            explanation: "Đúng. Cần thực hiện đánh giá tác động (impact analysis) lên phạm vi, kiến trúc, tiến độ, chi phí và chất lượng để có quyết định phê duyệt minh bạch."
+          - id: "B"
+            answer: "Đợi mã đã viết xong mới cập nhật yêu cầu"
+            explanation: "Sai. Viết mã trước rồi mới cập nhật yêu cầu dễ gây lệch giữa tài liệu, thiết kế và kiểm thử."
+          - id: "C"
+            answer: "Đưa ngay vào bản triển khai không báo cáo"
+            explanation: "Sai. Đưa lén thay đổi vào bản triển khai không báo cáo làm mất kiểm soát phạm vi (scope creep) và thiếu kiểm chứng."
+          - id: "D"
+            answer: "Bỏ lịch phát hành mà không có quyết định"
+            explanation: "Sai. Tự ý bỏ lịch phát hành mà không qua đánh giá và quyết định quản lý gây rối loạn phối hợp với các bên liên quan."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Sản phẩm sau phát hành cần được tính vào kế hoạch vòng đời ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ đo rủi ro nếu hệ thống đã chạy"
+            explanation: "Sai. Hệ thống đang vận hành vẫn phát sinh rủi ro bảo mật, tải trọng và nợ kỹ thuật nên cần giám sát liên tục."
+          - id: "B"
+            answer: "Ngừng kiểm soát phiên bản sau vận hành"
+            explanation: "Sai. Quản lý phiên bản và cấu hình (version/release control) vẫn cực kỳ quan trọng trong suốt quá trình vận hành và vá lỗi."
+          - id: "C"
+            answer: "Hỗ trợ và cải tiến sau khi phát hành"
+            explanation: "Đúng. Vòng đời phần mềm không kết thúc lúc phát hành bản đầu; kế hoạch phải bao gồm vận hành, giám sát, bảo trì sửa lỗi và nâng cấp cải tiến liên tục."
+          - id: "D"
+            answer: "Chỉ lưu tài liệu nghiệm thu của bản đầu"
+            explanation: "Sai. Chỉ lưu tài liệu bản đầu mà không cập nhật suốt quá trình bảo trì khiến tài liệu nhanh chóng lỗi thời."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Điều gì giúp đối chiếu thiết kế, yêu cầu và kết quả kiểm thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Truy vết yêu cầu và cách kiểm chứng"
+            explanation: "Đúng. Ma trận hoặc cơ chế truy vết (Requirement Traceability) liên kết từ yêu cầu nghiệp vụ tới thành phần thiết kế và ca kiểm thử tương ứng giúp chứng minh mọi yêu cầu đều đã được xác minh."
+          - id: "B"
+            answer: "Đếm tổng số nhánh của mã nguồn"
+            explanation: "Sai. Đếm số nhánh mã nguồn đo độ phức tạp cấu trúc chứ không đối chiếu được với từng yêu cầu nghiệp vụ."
+          - id: "C"
+            answer: "Lịch làm việc của nhóm thiết kế"
+            explanation: "Sai. Lịch làm việc của nhóm thiết kế không thể hiện mối liên hệ kỹ thuật giữa yêu cầu, thiết kế và kết quả test."
+          - id: "D"
+            answer: "Số lần thay đổi tên các module"
+            explanation: "Sai. Số lần đổi tên module không phản ánh mức độ bao phủ yêu cầu và kiểm chứng."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Một mô hình vòng đời tốt cần quản lý yêu cầu thay đổi ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cho phép mọi người tự thay phạm vi công việc"
+            explanation: "Sai. Cho phép mọi cá nhân tự ý đổi phạm vi mà không qua kiểm soát sẽ phá vỡ lịch trình, ngân sách và tính nhất quán kiến trúc."
+          - id: "B"
+            answer: "Chỉ chấp nhận thay đổi khi dự án hoàn tất"
+            explanation: "Sai. Đợi dự án hoàn tất mới tiếp nhận thay đổi không phù hợp với thực tế nhiều dự án cần điều chỉnh kịp thời."
+          - id: "C"
+            answer: "Dùng số commit để quyết định ưu tiên mới"
+            explanation: "Sai. Số lượng commit không phải tiêu chí đánh giá giá trị nghiệp vụ hay rủi ro để xếp ưu tiên thay đổi."
+          - id: "D"
+            answer: "Có quy trình đánh giá và ghi nhận quyết định"
+            explanation: "Đúng. Phải có quy trình tiếp nhận, phân tích tác động, xếp ưu tiên và ghi nhận quyết định phê duyệt rõ ràng (dù theo Change Request trong Waterfall hay Backlog Refinement trong Agile)."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Quality Gate, Nghiệm thu, Kết hợp và Đánh giá mô hình"
+    questions:
+      - index: 0
+        question: "Mốc nghiệm thu sản phẩm nên dựa trên tiêu chí nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số lớp đã triển khai trong từng component"
+            explanation: "Sai. Số lượng class đã viết không chứng minh sản phẩm giải quyết đúng bài toán nghiệp vụ."
+          - id: "B"
+            answer: "Thứ tự các bước thiết kế dự kiến"
+            explanation: "Sai. Thứ tự các bước thiết kế dự kiến phản ánh tiến trình làm việc, không phải chất lượng sản phẩm đầu ra."
+          - id: "C"
+            answer: "Kết quả thực tế so với yêu cầu chấp nhận"
+            explanation: "Đúng. Nghiệm thu phải đối chiếu kết quả vận hành/kiểm thử thực tế với bộ tiêu chí chấp nhận (Acceptance Criteria) và yêu cầu nghiệp vụ đã cam kết."
+          - id: "D"
+            answer: "Tổng thời gian họp của đội kiểm thử"
+            explanation: "Sai. Thời gian họp của đội kiểm thử không đo lường được mức độ đạt yêu cầu của phần mềm."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi chuyển từ thiết kế sang triển khai, quality gate nên xem xét gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Hợp đồng rõ và rủi ro đã ghi nhận"
+            explanation: "Đúng. Quality gate tại điểm chuyển pha cần kiểm tra các hợp đồng giao tiếp (API/schema) đã rõ ràng, thống nhất và các rủi ro kỹ thuật trọng yếu đã được ghi nhận cùng phương án xử lý."
+          - id: "B"
+            answer: "Số trang slide giới thiệu kiến trúc"
+            explanation: "Sai. Số trang slide trình bày không phản ánh chất lượng kỹ thuật hay độ sẵn sàng của bản thiết kế."
+          - id: "C"
+            answer: "Số thành viên trong mỗi buổi báo cáo"
+            explanation: "Sai. Số người tham dự buổi báo cáo không bảo đảm thiết kế đủ chắc chắn để bắt đầu lập trình."
+          - id: "D"
+            answer: "Tên framework được nhắc trong thiết kế"
+            explanation: "Sai. Việc nhắc tên một framework cụ thể không chứng minh thiết kế đã giải quyết xong các hợp đồng và rủi ro."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Với nhóm nhỏ ít kinh nghiệm đánh giá rủi ro, dùng Spiral gặp khó gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ phù hợp khi không cần ý kiến khách hàng"
+            explanation: "Sai. Spiral yêu cầu sự tham gia đánh giá của khách hàng/stakeholder ở cuối mỗi vòng xoắn."
+          - id: "B"
+            answer: "Không hỗ trợ bất kỳ hoạt động kiểm thử nào"
+            explanation: "Sai. Mọi vòng của Spiral đều bao gồm hoạt động kiểm chứng và kiểm thử sản phẩm/prototype."
+          - id: "C"
+            answer: "Yêu cầu mọi thành viên phải viết cùng ngôn ngữ"
+            explanation: "Sai. Spiral là mô hình quy trình, không bắt buộc các thành viên chỉ viết một ngôn ngữ lập trình duy nhất."
+          - id: "D"
+            answer: "Cần năng lực phân tích rủi ro ở từng vòng"
+            explanation: "Đúng. Hiệu quả của Spiral phụ thuộc lớn vào năng lực nhận diện, định lượng và xử lý rủi ro ở từng vòng; nhóm thiếu kinh nghiệm dễ đánh giá sai rủi ro hoặc tốn chi phí hình thức."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Một hệ thống có nhiều dependency ngoài cần kiểm tra gì từ sớm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ định màu sắc giao diện cùng một lúc"
+            explanation: "Sai. Màu sắc giao diện có thể điều chỉnh độc lập và không quyết định sự thành công của tích hợp ngoài."
+          - id: "B"
+            answer: "Số lượng bảng dữ liệu dự kiến của mọi nhóm"
+            explanation: "Sai. Số bảng dữ liệu nội bộ của các nhóm không phản ánh độ ổn định hay rủi ro của các dịch vụ/hệ thống bên ngoài."
+          - id: "C"
+            answer: "Kế hoạch truyền thông các chức năng sắp tới"
+            explanation: "Sai. Kế hoạch truyền thông tính năng không xử lý được lỗi kết nối hay sai lệch dữ liệu với bên thứ ba."
+          - id: "D"
+            answer: "Hợp đồng tích hợp và khả năng xử lý lỗi"
+            explanation: "Đúng. Cần kiểm chứng sớm hợp đồng API/SLA, giới hạn tốc độ, kịch bản lỗi mạng/timeout và cơ chế fallback với các dependency bên ngoài."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Một dự án cố định ngày giao nhưng yêu cầu còn biến động nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ hoạt động kiểm thử để kịp thời hạn"
+            explanation: "Sai. Cắt bỏ kiểm thử để chạy kịp ngày giao dễ đưa sản phẩm đầy lỗi nghiêm trọng lên production."
+          - id: "B"
+            answer: "Cố định thời hạn, linh hoạt phạm vi"
+            explanation: "Đúng. Khi thời hạn cố định (time-boxed), cần giữ vững chất lượng và linh hoạt phạm vi bằng cách ưu tiên bàn giao các tính năng giá trị cao nhất trước."
+          - id: "C"
+            answer: "Dừng phản hồi khách hàng để giữ tiến độ"
+            explanation: "Sai. Ngắt phản hồi khách hàng để giữ tiến độ dễ dẫn tới giao đúng hạn nhưng sai hoàn toàn thứ người dùng cần."
+          - id: "D"
+            answer: "Cam kết mọi tính năng bất kể năng lực"
+            explanation: "Sai. Cam kết nhồi nhét mọi tính năng bất chấp năng lực thực tế dẫn đến quá tải, nợ kỹ thuật và trễ hạn hoặc vỡ chất lượng."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một dự án muốn phối hợp Waterfall với phát hành tăng dần nên chú ý gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ranh giới bàn giao và cách kiểm soát thay đổi"
+            explanation: "Đúng. Khi kết hợp mô hình lai (hybrid), cần xác định rõ ranh giới các đợt bàn giao tăng dần, cách tích hợp giữa các đợt và quy trình kiểm soát thay đổi cho phạm vi còn lại."
+          - id: "B"
+            answer: "Giữ tất cả chức năng trong một lần giao cuối"
+            explanation: "Sai. Gom toàn bộ chức năng vào một lần giao cuối cùng là quay về Waterfall thuần túy, không còn phát hành tăng dần."
+          - id: "C"
+            answer: "Không cần kế hoạch tích hợp giữa các đợt"
+            explanation: "Sai. Nếu thiếu kế hoạch tích hợp giữa các đợt giao, các phần tăng dần sẽ không ghép khớp được với nhau."
+          - id: "D"
+            answer: "Loại bỏ hoạt động phê duyệt ở mọi giai đoạn"
+            explanation: "Sai. Khi vẫn giữ khung Waterfall có kiểm soát mốc, việc phê duyệt tại các điểm kiểm soát chính vẫn cần được duy trì phù hợp."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Để đánh giá mô hình vòng đời đã chọn, nên xem chỉ số nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thời lượng diễn ra các cuộc họp nội bộ"
+            explanation: "Sai. Thời lượng họp nội bộ không phản ánh trực tiếp chất lượng phần mềm giao ra."
+          - id: "B"
+            answer: "Tổng số báo cáo được gửi mỗi tuần"
+            explanation: "Sai. Số lượng báo cáo gửi hằng tuần chỉ đo thủ tục hành chính chứ không đo hiệu quả quy trình."
+          - id: "C"
+            answer: "Số phần mềm bổ trợ được nhóm cài đặt"
+            explanation: "Sai. Số phần mềm hay công cụ cài thêm không chứng minh quy trình phát triển đang vận hành tốt."
+          - id: "D"
+            answer: "Đo lỗi lọt và chi phí làm lại thực tế"
+            explanation: "Đúng. Tỷ lệ lỗi lọt ra giai đoạn sau/production (escaped defects) và chi phí/tỷ lệ phải làm lại (rework) phản ánh trực tiếp quy trình có phát hiện vấn đề đủ sớm hay không."
+        correctAnswerId: "D"
+      - index: 7
+        question: "Khi lựa chọn mô hình giữa nhiều phương án, nhóm nên dựa trên gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tuổi đời của hệ điều hành ở máy lập trình"
+            explanation: "Sai. Tuổi đời hệ điều hành trên máy lập trình viên không phải tiêu chí thiết kế quy trình phát triển phần mềm."
+          - id: "B"
+            answer: "Rủi ro, thay đổi và nhu cầu xác minh"
+            explanation: "Đúng. Cần căn cứ vào hồ sơ rủi ro dự án, mức độ biến động của yêu cầu, yêu cầu kiểm chứng/tuân thủ, nhịp bàn giao mong muốn và năng lực đội ngũ."
+          - id: "C"
+            answer: "Số lượng hình thức sơ đồ đang phổ biến"
+            explanation: "Sai. Xu hướng sơ đồ phổ biến nhất thời không đảm bảo mô hình đó phù hợp với bối cảnh rủi ro và ràng buộc thực tế của dự án."
+          - id: "D"
+            answer: "Danh sách sở thích ngôn ngữ của trưởng nhóm"
+            explanation: "Sai. Sở thích ngôn ngữ lập trình cá nhân không quyết định việc nên chọn Waterfall, V-Model, Incremental, Spiral hay Agile."
+        correctAnswerId: "B"

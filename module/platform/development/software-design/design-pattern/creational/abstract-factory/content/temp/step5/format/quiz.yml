@@ -1,0 +1,442 @@
+quiz:
+  - groupID: 1
+    groupName: "Khái niệm và cấu trúc Abstract Factory"
+    questions:
+      - index: 0
+        question: "Mục đích cốt lõi của Abstract Factory là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo một đối tượng phức tạp theo từng bước cấu hình"
+            explanation: "Sai: Đó là mục đích của Builder Pattern (tách quy trình lắp ráp từng bước một đối tượng phức tạp), không phải Abstract Factory."
+          - id: "B"
+            answer: "Sao chép đối tượng từ instance mẫu có sẵn"
+            explanation: "Sai: Sao chép từ bản mẫu là mục tiêu của Prototype Pattern."
+          - id: "C"
+            answer: "Chỉ định class cụ thể bằng chuỗi tên lúc runtime"
+            explanation: "Sai: Khởi tạo bằng chuỗi tên class là kỹ thuật reflection hoặc factory theo tên đơn lẻ, không phản ánh mục tiêu tạo họ sản phẩm liên quan của Abstract Factory."
+          - id: "D"
+            answer: "Tạo họ sản phẩm liên quan qua các interface chung"
+            explanation: "Đúng: Abstract Factory cung cấp một giao diện trừu tượng để tạo ra cả họ các đối tượng liên quan hoặc phụ thuộc nhau (như Button, Checkbox, TextField cùng một chủ đề/nền tảng) mà không chỉ rõ lớp cụ thể."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Một hệ UI hỗ trợ Light/Dark với Button và Checkbox; interface AbstractFactory nên khai báo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các phép tạo Button và Checkbox theo hợp đồng"
+            explanation: "Đúng: Interface `AbstractFactory` (ví dụ `ThemeFactory`) khai báo các factory method trừu tượng như `Button createButton()` và `Checkbox createCheckbox()` trả về product interface."
+          - id: "B"
+            answer: "Một method render() trực tiếp vẽ toàn bộ giao diện"
+            explanation: "Sai: Nhiệm vụ của factory là khởi tạo và trả về các thành phần sản phẩm, không trực tiếp ôm luôn logic vẽ toàn màn hình."
+          - id: "C"
+            answer: "Một class LightButton chứa mọi thành phần UI"
+            explanation: "Sai: `LightButton` là một Concrete Product thuộc họ Light, không phải giao diện `AbstractFactory` trừu tượng."
+          - id: "D"
+            answer: "Hai constructor cụ thể cho từng màn hình của app"
+            explanation: "Sai: Interface trong Java không có constructor và Abstract Factory không gắn cứng vào từng màn hình cụ thể."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Một DarkFactory cần cung cấp Button và Checkbox; triển khai nào giữ tính nhất quán họ sản phẩm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "DarkButton kết hợp LightCheckbox trong cùng factory"
+            explanation: "Sai: Trộn `DarkButton` với `LightCheckbox` trong `DarkFactory` phá vỡ tính đồng bộ giao diện của họ Dark."
+          - id: "B"
+            answer: "DarkButton và DarkCheckbox cùng biến thể giao diện"
+            explanation: "Đúng: Mỗi ConcreteFactory phải đảm bảo mọi sản phẩm nó tạo ra đều thuộc cùng một họ/biến thể (ở đây là `DarkButton` và `DarkCheckbox`), giúp UI đồng bộ."
+          - id: "C"
+            answer: "LightButton và DarkCheckbox trộn theo từng request"
+            explanation: "Sai: Việc trộn lẫn biến thể giữa các widget trong cùng một phiên bản factory làm mất mục đích cốt lõi của Abstract Factory."
+          - id: "D"
+            answer: "Chỉ trả Button, còn Checkbox do client tự tạo"
+            explanation: "Sai: Nếu client tự `new` Checkbox cụ thể thì client vẫn bị phụ thuộc vào concrete product và dễ lệch họ sản phẩm."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao nên cấp một ConcreteFactory phù hợp khi tạo nhiều widget cùng chủ đề?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ các widget trong cùng họ để tương thích"
+            explanation: "Đúng: Khi mọi widget đều được tạo từ cùng một `ConcreteFactory`, chúng được đảm bảo thuộc cùng một chủ đề/nền tảng (ví dụ cùng Dark hoặc cùng Windows) và tương thích lẫn nhau cả về giao diện lẫn hành vi."
+          - id: "B"
+            answer: "Để bỏ hẳn nhu cầu dùng product interface"
+            explanation: "Sai: Abstract Factory vẫn bắt buộc dùng product interface để client không phụ thuộc vào concrete product."
+          - id: "C"
+            answer: "Để mỗi widget có thể tự khởi tạo toàn bộ UI"
+            explanation: "Sai: Mỗi widget chỉ đảm nhận trách nhiệm riêng của nó, không tự khởi tạo toàn bộ giao diện ứng dụng."
+          - id: "D"
+            answer: "Để cho client biết tên class của mọi sản phẩm"
+            explanation: "Sai: Mục tiêu của Abstract Factory là che giấu tên lớp concrete product khỏi mã client, không phải phơi bày chúng."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Code client dùng AbstractFactory tốt thường phụ thuộc vào điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên các concrete factory trong các nhánh if dài"
+            explanation: "Sai: Nếu client chứa nhiều nhánh `if` kiểm tra từng concrete factory thì khi thêm họ mới sẽ phải sửa lại mã client."
+          - id: "B"
+            answer: "Chi tiết constructor của từng concrete product"
+            explanation: "Sai: Client không bao giờ gọi trực tiếp `new ConcreteProduct(...)`; việc khởi tạo đã được đóng gói hoàn toàn trong ConcreteFactory."
+          - id: "C"
+            answer: "Factory interface và product interface chung"
+            explanation: "Đúng: Mã client chỉ làm việc với trừu tượng `AbstractFactory` và các product interface (`Button`, `Checkbox`), nhờ đó hoàn toàn độc lập với biến thể cụ thể đang chạy."
+          - id: "D"
+            answer: "Thứ tự khởi tạo global singleton của mọi class"
+            explanation: "Sai: Thiết kế sạch phụ thuộc vào interface được tiêm vào qua tham số/DI, không phụ thuộc thứ tự khởi tạo singleton toàn cục."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Muốn thêm họ giao diện HighContrast, điều gì thường cần được bổ sung?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sửa mọi client để gọi trực tiếp HighContrastButton"
+            explanation: "Sai: Sửa trực tiếp client để gọi concrete product làm mất tính mở rộng theo nguyên lý Open/Closed của Abstract Factory."
+          - id: "B"
+            answer: "Loại bỏ contract của tất cả product hiện hữu"
+            explanation: "Sai: Các product interface hiện hữu chính là hợp đồng ổn định giúp họ mới tích hợp vào hệ thống mà không phá vỡ mã cũ."
+          - id: "C"
+            answer: "Thay interface Button bằng class cụ thể HighContrast"
+            explanation: "Sai: Thay interface bằng class cụ thể sẽ làm hỏng toàn bộ các họ Light/Dark đang triển khai `Button`."
+          - id: "D"
+            answer: "Các concrete product và factory của họ mới"
+            explanation: "Đúng: Thêm một họ sản phẩm mới (HighContrast) rất thuận lợi trong Abstract Factory: chỉ cần tạo `HighContrastButton`, `HighContrastCheckbox` triển khai product interface và một `HighContrastFactory` triển khai `AbstractFactory`."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Thêm loại sản phẩm Slider vào AbstractFactory hiện tại tạo đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ cần thêm Slider vào một factory đã chọn"
+            explanation: "Sai: Vì `AbstractFactory` là hợp đồng chung cho mọi họ, khi thêm `createSlider()` vào interface thì mọi ConcreteFactory triển khai interface đó đều phải hỗ trợ nó."
+          - id: "B"
+            answer: "Phải mở rộng factory contract và các họ triển khai"
+            explanation: "Đúng: Đây là nhược điểm kinh điển của Abstract Factory: dễ thêm họ sản phẩm mới, nhưng khi thêm loại sản phẩm mới (`Slider`) thì phải sửa interface `AbstractFactory` và cập nhật tất cả ConcreteFactory hiện có."
+          - id: "C"
+            answer: "Không ảnh hưởng mọi factory vì Slider luôn độc lập"
+            explanation: "Sai: Một khi `Slider` thuộc bộ sản phẩm do `AbstractFactory` cung cấp, các lớp factory con đều chịu ảnh hưởng từ thay đổi hợp đồng interface."
+          - id: "D"
+            answer: "Bắt buộc chuyển toàn bộ ứng dụng sang Factory Method"
+            explanation: "Sai: Không có quy tắc nào buộc phải bỏ Abstract Factory để chuyển sang Factory Method chỉ vì thêm một sản phẩm mới."
+        correctAnswerId: "B"
+      - index: 7
+        question: "So với Factory Method, Abstract Factory đặc trưng bởi điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ hỗ trợ tạo đúng một đối tượng mỗi lần gọi"
+            explanation: "Sai: Việc tập trung vào một phương thức tạo duy nhất cho một loại sản phẩm là đặc trưng của Factory Method, còn Abstract Factory nhóm nhiều phương thức tạo cho cả họ sản phẩm."
+          - id: "B"
+            answer: "Luôn yêu cầu sử dụng static method và enum"
+            explanation: "Sai: Abstract Factory dựa trên đối tượng và đa hình interface (instance method), không phải static factory hay enum."
+          - id: "C"
+            answer: "Tạo một họ gồm nhiều loại product liên quan"
+            explanation: "Đúng: Factory Method thường trừu tượng hóa việc tạo một loại sản phẩm qua kế thừa/override, trong khi Abstract Factory dùng hợp thành (composition) một đối tượng factory cung cấp nhiều phương thức tạo cả họ sản phẩm liên quan."
+          - id: "D"
+            answer: "Không sử dụng polymorphism ở bất kỳ bước nào"
+            explanation: "Sai: Cả Abstract Factory và các product của nó đều vận hành dựa trên polymorphism qua interface hoặc lớp trừu tượng."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Tích hợp Client, Interface và Dependency Injection"
+    questions:
+      - index: 0
+        question: "Một ứng dụng chọn giao diện theo hệ điều hành ngay khi khởi động. Cách dùng factory hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo lại mọi concrete factory bên trong từng Button"
+            explanation: "Sai: `Button` là product được factory tạo ra; để product tự khởi tạo lại các concrete factory là đảo ngược phụ thuộc."
+          - id: "B"
+            answer: "Chọn factory theo cấu hình rồi tiêm vào client"
+            explanation: "Đúng: Việc kiểm tra OS hoặc cấu hình chỉ thực hiện một lần ở composition root lúc khởi động để chọn `WinFactory` hoặc `MacFactory`, sau đó tiêm qua constructor/DI vào các client."
+          - id: "C"
+            answer: "Đặt switch theo OS vào mỗi product interface"
+            explanation: "Sai: Product interface chỉ định nghĩa hợp đồng hành vi chung, không chứa nhánh `switch` theo hệ điều hành."
+          - id: "D"
+            answer: "Cho các component tự tra tên hệ điều hành liên tục"
+            explanation: "Sai: Để từng component tự kiểm tra OS lặp lại logic chọn biến thể khắp nơi và làm rối mã client."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Một client tạo Button từ WinFactory và Checkbox từ MacFactory; nguy cơ chính là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Factory interface sẽ không thể được biên dịch"
+            explanation: "Sai: Mã vẫn biên dịch bình thường vì cả hai factory đều trả về các interface `Button` và `Checkbox` hợp lệ về kiểu."
+          - id: "B"
+            answer: "Mọi button được Java tự chuyển thành MacButton"
+            explanation: "Sai: Java không tự động ép kiểu hay chuyển đổi một `WinButton` sang `MacButton`."
+          - id: "C"
+            answer: "Các sản phẩm sẽ luôn chia sẻ cùng state nội bộ"
+            explanation: "Sai: Hai concrete product từ hai họ khác nhau là các instance độc lập, không tự chia sẻ state nội bộ."
+          - id: "D"
+            answer: "Widget từ hai họ có thể không tương thích"
+            explanation: "Đúng: Trộn sản phẩm từ hai concrete factory thuộc hai họ khác nhau (Windows và macOS) gây lệch chuẩn giao diện, style hoặc tương tác kỹ thuật không tương thích với nhau."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi dùng dependency injection, lợi ích nào đến từ việc inject AbstractFactory?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dễ thay họ sản phẩm mà không sửa mã client"
+            explanation: "Đúng: Nhờ DI tiêm concrete factory ứng với interface `AbstractFactory`, khi chuyển đổi môi trường, theme hay bản test chỉ cần đổi cấu hình/binding tại composition root mà mã client không đổi một dòng."
+          - id: "B"
+            answer: "Mọi concrete product sẽ tự động trở thành singleton"
+            explanation: "Sai: Phạm vi sống (singleton hay prototype/new instance) của product phụ thuộc vào cài đặt trong factory, không tự động thành singleton do DI inject factory."
+          - id: "C"
+            answer: "Factory không còn phải kiểm tra điều kiện đầu vào"
+            explanation: "Sai: Tiêm phụ thuộc chỉ quản lý việc cấp phát và lắp ghép factory, không loại bỏ nhu cầu validate tham số đầu vào khi tạo sản phẩm."
+          - id: "D"
+            answer: "Số lượng sản phẩm cần tạo được xác định lúc compile"
+            explanation: "Sai: Client có thể gọi `factory.createButton()` bao nhiêu lần tùy nhu cầu runtime, không bị cố định lúc biên dịch."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Muốn unit test client mà không dùng các widget UI thật, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng một static factory chỉ trả widget production"
+            explanation: "Sai: Dùng static factory cứng trả về widget thật khiến unit test phụ thuộc môi trường đồ họa/OS thật và khó cô lập."
+          - id: "B"
+            answer: "Thay product interfaces bằng các lớp Java final"
+            explanation: "Sai: Đổi interface thành `final class` sẽ chặn khả năng đa hình và không thể tạo fake/stub triển khai thay thế."
+          - id: "C"
+            answer: "Dùng reflection để bỏ qua mọi lời gọi tạo widget"
+            explanation: "Sai: Bỏ qua lời gọi tạo widget bằng reflection làm bài test trở nên mong manh và không kiểm chứng được sự phối hợp giữa client với product."
+          - id: "D"
+            answer: "Tiêm fake factory để nhận test products"
+            explanation: "Đúng: Vì client phụ thuộc vào `AbstractFactory` và product interface, trong unit test chỉ cần truyền một `FakeThemeFactory` trả về stub/fake `Button` và `Checkbox` gọn nhẹ để kiểm tra logic client nhanh và xác định."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Đâu là trách nhiệm phù hợp của ConcreteFactory trong thiết kế này?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quyết định toàn bộ chính sách nghiệp vụ của hệ thống"
+            explanation: "Sai: Chính sách nghiệp vụ cốt lõi thuộc tầng domain/service, không nằm trong lớp khởi tạo đối tượng ConcreteFactory."
+          - id: "B"
+            answer: "Gọi trực tiếp mọi controller dùng các sản phẩm của họ"
+            explanation: "Sai: ConcreteFactory chỉ được client/controller gọi để tạo sản phẩm, không gọi ngược lại các controller."
+          - id: "C"
+            answer: "Tạo các concrete product thuộc một họ xác định"
+            explanation: "Đúng: Trách nhiệm duy nhất của mỗi ConcreteFactory (như `LightFactory`, `DarkFactory`) là khởi tạo và cấu hình đúng các concrete product tương ứng với họ mà nó đại diện."
+          - id: "D"
+            answer: "Duy trì database transaction cho tất cả product"
+            explanation: "Sai: Quản lý transaction thuộc tầng service/application, không phải nhiệm vụ của lớp tạo widget/product."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Vì sao các product interface quan trọng trong Abstract Factory?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Client dùng hợp đồng thay vì class sản phẩm cụ thể"
+            explanation: "Đúng: Các product interface (`Button`, `Checkbox`) định nghĩa hợp đồng hành vi chuẩn hóa mà client tương tác trực tiếp, giúp tách rời hoàn toàn logic sử dụng khỏi các lớp cài đặt cụ thể."
+          - id: "B"
+            answer: "Buộc mọi sản phẩm phải thừa kế một class duy nhất"
+            explanation: "Sai: Dùng interface cho phép mỗi sản phẩm tự do kế thừa cây phân cấp riêng miễn là thực hiện đúng hợp đồng, không ép kế thừa một superclass chung."
+          - id: "C"
+            answer: "Cho phép đổi tên method mỗi khi chuyển họ sản phẩm"
+            explanation: "Sai: Ngược lại, product interface giữ tên và chữ ký method cố định xuyên suốt mọi họ sản phẩm."
+          - id: "D"
+            answer: "Để mọi product tự quyết định factory nào tạo chúng"
+            explanation: "Sai: Product chỉ thực hiện vai trò của chính mình và không biết factory nào đã tạo ra nó."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Nếu method createButton() khai báo trả WinButton thay vì Button, hệ quả thiết kế nào xuất hiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi factory đều có thể trả các class cùng interface"
+            explanation: "Sai: Nếu kiểu trả về là lớp cụ thể `WinButton`, các factory cho macOS hay Linux không thể trả về `MacButton`/`LinuxButton` nếu không kế thừa `WinButton`."
+          - id: "B"
+            answer: "Client bị gắn chặt hơn vào một biến thể sản phẩm"
+            explanation: "Đúng: Khi hợp đồng factory trả về concrete class `WinButton` thay vì abstraction `Button`, toàn bộ client gọi hàm đó bị trói chặt vào biến thể Windows và không thể thay thế họ sản phẩm một cách đa hình."
+          - id: "C"
+            answer: "Factory có thể thay đổi họ hoàn toàn không cần sửa"
+            explanation: "Sai: Ràng buộc kiểu trả về cụ thể làm mất khả năng thay đổi họ sản phẩm linh hoạt."
+          - id: "D"
+            answer: "Sự tương thích giữa các product được bảo đảm hơn"
+            explanation: "Sai: Gắn cứng kiểu trả về cụ thể không giúp tăng tính tương thích kiến trúc mà thực chất phá vỡ tính trừu tượng của mẫu."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Component cần cả TextField và Button; thiết kế nào giảm phụ thuộc concrete classes?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo trực tiếp new MacButton() trong component"
+            explanation: "Sai: Gọi `new MacButton()` trực tiếp trong component làm mã gắn cứng vào họ Mac."
+          - id: "B"
+            answer: "Dùng if để kiểm tra tên class của từng product"
+            explanation: "Sai: Kiểm tra tên lớp cụ thể bằng `if`/`instanceof` phá vỡ tính đa hình và tạo phụ thuộc vào từng biến thể."
+          - id: "C"
+            answer: "Tiêm factory và tạo product qua các interface"
+            explanation: "Đúng: Component nhận vào `AbstractFactory` qua constructor/setter và gọi `factory.createTextField()` cùng `factory.createButton()`, chỉ thao tác qua interface `TextField` và `Button`."
+          - id: "D"
+            answer: "Đưa mọi constructor cụ thể vào một global helper"
+            explanation: "Sai: Một global helper tập trung nhiều constructor cụ thể vẫn kéo theo phụ thuộc chéo và khó thay thế trong test so với tiêm `AbstractFactory`."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Đánh đổi thiết kế, Concurrency và Kiểm thử"
+    questions:
+      - index: 0
+        question: "Abstract Factory có thể khiến số class tăng nhanh nhất khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ có một loại sản phẩm và một biến thể"
+            explanation: "Sai: Với 1 sản phẩm và 1 biến thể thì số lượng class rất ít, thậm chí không cần đến Abstract Factory."
+          - id: "B"
+            answer: "Mọi sản phẩm được chia sẻ một implementation chung"
+            explanation: "Sai: Nếu dùng chung một cài đặt thì không phát sinh nhiều lớp concrete product theo từng họ."
+          - id: "C"
+            answer: "Ứng dụng không cần chọn biến thể khi chạy"
+            explanation: "Sai: Khi không có nhiều biến thể thì không phát sinh sự nhân bản lớp theo họ."
+          - id: "D"
+            answer: "Có nhiều họ, mỗi họ có nhiều loại product riêng"
+            explanation: "Đúng: Nếu có M họ sản phẩm và N loại sản phẩm khác nhau, hệ thống thường cần tới M concrete factory, N product interface và M x N concrete product class, làm số lượng class và file tăng nhanh."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Ví dụ nào cho thấy Abstract Factory hợp lý hơn một constructor thông thường?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ứng dụng cần chuyển một chuỗi input thành số nguyên"
+            explanation: "Sai: Chuyển chuỗi thành số nguyên chỉ là thao tác parse đơn giản (như `Integer.parseInt`), không liên quan đến họ đối tượng."
+          - id: "B"
+            answer: "Ứng dụng cần bộ UI tương thích cho từng hệ điều hành"
+            explanation: "Đúng: Khi cần tạo nguyên bộ thành phần giao diện (`Button`, `Dialog`, `Scrollbar`) đồng bộ cho Windows, macOS hoặc Linux mà mã nghiệp vụ UI giữ nguyên, Abstract Factory vượt trội hơn hẳn việc gọi constructor rời rạc."
+          - id: "C"
+            answer: "Ứng dụng cần sao chép một đối tượng bất biến đơn giản"
+            explanation: "Sai: Sao chép một đối tượng bất biến chỉ cần dùng lại chính nó hoặc copy constructor đơn giản."
+          - id: "D"
+            answer: "Ứng dụng cần tạo một file trống với tên cố định"
+            explanation: "Sai: Khởi tạo một đối tượng File đơn lẻ không có nhiều biến thể hay họ sản phẩm liên quan."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Abstract Factory giúp áp dụng Dependency Inversion ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phần điều phối phụ thuộc factory/product abstractions"
+            explanation: "Đúng: Thay vì tầng điều phối (high-level policy) phụ thuộc vào các lớp concrete widget (low-level details), cả hai phía cùng phụ thuộc vào các interface trừu tượng `AbstractFactory` và `Product`."
+          - id: "B"
+            answer: "Các interface luôn phụ thuộc vào implementation chi tiết"
+            explanation: "Sai: Nguyên lý Dependency Inversion yêu cầu điều ngược lại: abstraction không phụ thuộc vào chi tiết cài đặt."
+          - id: "C"
+            answer: "Concrete product được phép sửa hợp đồng tùy request"
+            explanation: "Sai: Concrete product phải tuân thủ chặt chẽ hợp đồng đã khai báo ở product interface."
+          - id: "D"
+            answer: "Mọi client chỉ được dùng một singleton factory toàn cục"
+            explanation: "Sai: Dùng singleton factory toàn cục làm tăng ghép nối ẩn và đi ngược lại nguyên lý tiêm phụ thuộc."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một ConcreteFactory giữ bộ đếm tạo product dùng chung giữa nhiều thread; điều gì phải được cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi factory luôn được JVM đồng bộ hóa tự động"
+            explanation: "Sai: JVM không tự động đồng bộ hóa các field mutable của một đối tượng Java thông thường."
+          - id: "B"
+            answer: "State dùng chung có thể cần đồng bộ hoặc bỏ đi"
+            explanation: "Đúng: Nếu một ConcreteFactory singleton có bộ đếm mutable dùng chung giữa nhiều thread, phép tăng bộ đếm dễ bị race condition; cần dùng `AtomicLong`/lock đồng bộ hoặc thiết kế factory hoàn toàn stateless."
+          - id: "C"
+            answer: "Việc tạo product diễn ra tuần tự mặc định trong Java"
+            explanation: "Sai: Nhiều thread hoàn toàn có thể gọi `createButton()` trên cùng instance factory đồng thời."
+          - id: "D"
+            answer: "Chỉ lớp product mới được phép có trạng thái mutable"
+            explanation: "Sai: Vấn đề không phải cấm tuyệt đối state trên factory mà là mọi mutable state chia sẻ đa luồng phải được bảo vệ đồng bộ hoặc tách phạm vi."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Nếu cấu hình mới chỉ đổi màu nhưng mọi widget dùng chung hành vi, thiết kế nào giảm bùng nổ lớp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Luôn tạo một factory class cho mỗi mã màu"
+            explanation: "Sai: Tạo riêng cả một bộ ConcreteFactory và các ConcreteProduct cho từng mã màu dù hành vi y hệt sẽ gây bùng nổ lớp dư thừa."
+          - id: "B"
+            answer: "Tách một product interface mới cho từng theme"
+            explanation: "Sai: Nhân bản product interface cho mỗi theme phá vỡ tính thống nhất hợp đồng của Abstract Factory."
+          - id: "C"
+            answer: "Dùng style cấu hình thay vì nhân thêm class"
+            explanation: "Đúng: Khi sự khác biệt giữa các biến thể chỉ là dữ liệu tham số (màu sắc, font, padding) chứ không đổi cấu trúc hành vi, tham số hóa qua đối tượng `ThemeStyle`/cấu hình gọn hơn nhiều so với tạo hàng loạt subclass."
+          - id: "D"
+            answer: "Đặt màu được chọn vào logic xử lý nghiệp vụ"
+            explanation: "Sai: Trộn màu sắc trình bày vào logic nghiệp vụ làm vi phạm nguyên tắc phân tách trách nhiệm."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi hai loại sản phẩm không cần đồng bộ theo họ, Abstract Factory có thể gây chi phí gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giúp tăng khả năng kết hợp tùy ý không cần cấu hình"
+            explanation: "Sai: Abstract Factory nhóm cố định các sản phẩm vào từng họ cụ thể, không nhằm phục vụ việc ghép chéo tự do."
+          - id: "B"
+            answer: "Tự động giảm mọi interface trong ứng dụng"
+            explanation: "Sai: Mẫu này thực tế bổ sung thêm factory interface và các product interface thay vì giảm đi."
+          - id: "C"
+            answer: "Buộc thêm constructor cho cả các đối tượng không liên quan"
+            explanation: "Sai: Abstract Factory định nghĩa method tạo sản phẩm trong factory, không ép sửa constructor của các lớp không liên quan."
+          - id: "D"
+            answer: "Ràng buộc các biến thể không cần thiết vào một họ"
+            explanation: "Đúng: Nếu sản phẩm A và B hoàn toàn độc lập và có thể kết hợp tự do theo tổ hợp M x N, việc gộp chúng vào Abstract Factory tạo ra quá nhiều lớp factory tổ hợp cứng nhắc một cách không cần thiết."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Ứng dụng phục vụ đồng thời Light và Dark theo từng request; cách cấp factory nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tiêm factory theo request, tránh global mutable"
+            explanation: "Đúng: Chọn và truyền factory tương ứng với cấu hình theme của từng request (hoặc qua request-scoped context/tham số hàm) giúp các request đồng thời dùng theme khác nhau không xung đột lẫn nhau."
+          - id: "B"
+            answer: "Ghi đè static factory toàn cục ở mỗi request"
+            explanation: "Sai: Thay đổi biến `static` dùng chung khi nhiều request chạy song song sẽ khiến request của user này áp nhầm theme của user khác (race condition)."
+          - id: "C"
+            answer: "Sửa các constructor product trong runtime để đổi theme"
+            explanation: "Sai: Java không hỗ trợ sửa cấu trúc constructor ở runtime thông thường và làm như vậy cực kỳ nguy hiểm."
+          - id: "D"
+            answer: "Tạo một factory duy nhất và cố định toàn hệ thống"
+            explanation: "Sai: Cố định một factory duy nhất khiến ứng dụng không thể phục vụ đồng thời hai theme Light và Dark cho các request khác nhau."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi thêm một ConcreteFactory mới, test nào kiểm tra tốt hợp đồng họ sản phẩm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra tên class mới có kết thúc bằng Factory"
+            explanation: "Sai: Tên lớp kết thúc bằng `Factory` chỉ là quy ước đặt tên, không kiểm chứng sản phẩm tạo ra có đúng hợp đồng hay đồng bộ họ hay không."
+          - id: "B"
+            answer: "Đo mức tăng kích thước JAR sau khi thêm factory"
+            explanation: "Sai: Kích thước tệp đóng gói không phản ánh tính đúng đắn hành vi của các sản phẩm mới."
+          - id: "C"
+            answer: "Chạy bộ contract test cho từng product của họ mới"
+            explanation: "Đúng: Viết một bộ contract test dùng chung cho interface `AbstractFactory` và chạy tham số hóa trên mọi ConcreteFactory (bao gồm họ mới) giúp xác minh mỗi product tạo ra đều khác null, tuân thủ hợp đồng product interface và mang đúng thuộc tính của họ đó."
+          - id: "D"
+            answer: "Gọi constructor factory nhưng không tạo sản phẩm nào"
+            explanation: "Sai: Chỉ khởi tạo factory mà không gọi các phương thức `create...()` thì chưa kiểm tra được bất kỳ sản phẩm nào trong họ."
+        correctAnswerId: "C"

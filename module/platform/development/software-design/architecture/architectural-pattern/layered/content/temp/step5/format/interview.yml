@@ -1,0 +1,1228 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Khái niệm cốt lõi, Vai trò các tầng và Phân biệt Logic với Vật lý"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích mục tiêu tổ chức phần mềm theo kiến trúc phân tầng bằng một ví dụ ứng dụng cụ thể như thế nào?"
+        knowledge: "Kiến trúc phân tầng (Layered Architecture) tổ chức mã nguồn theo các lớp ngang dựa trên vai trò kỹ thuật (Presentation, Business/Application, Persistence/Data) nhằm tách biệt mối quan tâm (separation of concerns), giới hạn phạm vi ảnh hưởng khi thay đổi giao diện hay công nghệ lưu trữ, và giúp đội ngũ dễ hiểu luồng xử lý."
+        answer: |
+          **1. Trả lời trực diện**
+          Mục tiêu cốt lõi của kiến trúc phân tầng là **tách biệt mối quan tâm (separation of concerns)** theo vai trò kỹ thuật để khi giao diện, giao thức API hoặc công nghệ cơ sở dữ liệu thay đổi, phần logic nghiệp vụ cốt lõi vẫn ổn định và dễ bảo trì.
+
+          **2. Cơ chế hoạt động trên ví dụ ứng dụng cụ thể (Đặt vé xem phim)**
+          - **Presentation Layer (`BookingController`):** Chỉ lo đọc HTTP JSON, kiểm tra định dạng đầu vào và trả HTTP status code (`201`, `400`).
+          - **Business/Application Layer (`BookingService`):** Xử lý quy tắc chọn ghế còn trống, tính giá vé theo suất chiếu, áp mã giảm giá và giữ ranh giới transaction.
+          - **Persistence Layer (`BookingRepository`):** Chuyển đổi thành câu SQL/JPA để đọc và ghi xuống PostgreSQL.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khi đổi từ REST sang gRPC, chỉ thay tầng Presentation; Business & Persistence giữ nguyên
+          class BookingController {
+              BookingResultDto book(BookRequestDto req) {
+                  return mapper.toDto(bookingService.bookTicket(req.showtimeId(), req.seatCode()));
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Không phải cứ tách thành 3 package `controller`/`service`/`repository` là đạt phân tầng tốt; nếu `Service` vẫn chứa `HttpServletRequest` hoặc SQL thô thì ranh giới tầng đã bị phá vỡ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định những trách nhiệm nào cần tách thành các tầng trong một ứng dụng quản lý đơn hàng ra sao?"
+        knowledge: "Phân bổ trách nhiệm theo trục dọc kỹ thuật trong nghiệp vụ đơn hàng: tầng trình bày tiếp nhận HTTP/JSON, xác thực khuôn dạng và trả mã trạng thái; tầng nghiệp vụ/ứng dụng tính chiết khấu, kiểm tra tồn kho, điều phối transaction; tầng truy cập dữ liệu ánh xạ entity/SQL lưu đơn hàng và gọi dịch vụ ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi sẽ phân bổ trách nhiệm dựa trên **lý do thay đổi kỹ thuật** của từng phần trong quy trình đặt hàng: giao tiếp người dùng/HTTP đặt ở Presentation, quy tắc và điều phối đặt ở Business/Application, còn giao tiếp DB/dịch vụ ngoài đặt ở Persistence/Infrastructure.
+
+          **2. Phân bổ trách nhiệm từng tầng cho ứng dụng quản lý đơn hàng**
+          | Tầng | Trách nhiệm cụ thể trong luồng Đơn hàng | Không nên chứa |
+          | :--- | :--- | :--- |
+          | **Presentation** | Nhận request REST/JSON, validate cú pháp DTO (`@NotNull`, `@Positive`), map sang Input model, trả HTTP status | Tính tổng tiền, trừ tồn kho, truy vấn DB |
+          | **Business / Application** | Kiểm tra tồn kho khả dụng, áp dụng chiết khấu/thuế, chuyển trạng thái đơn, điều phối `@Transactional` | `ResponseEntity`, header HTTP, câu lệnh SQL |
+          | **Persistence / Integration** | Lưu/tải bảng `orders`, `order_items`, ánh xạ ORM, gọi cổng thanh toán/vận chuyển ngoài | Quy tắc chiết khấu VIP hay điều kiện hủy đơn |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tầng nghiệp vụ chỉ nhận dữ liệu sạch và điều phối quy tắc
+          OrderReceipt placeOrder(String customerId, List<OrderItemInput> items) {
+              inventoryChecker.ensureAvailable(items);
+              Money total = discountPolicy.apply(customerId, items);
+              return orderRepository.save(Order.create(customerId, items, total));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Follow-up thường gặp:* Đừng nhầm việc gọi API cổng thanh toán bên thứ ba là việc của Presentation — phần client HTTP/SDK gọi ra ngoài thuộc **Infrastructure/Integration** (tầng thấp), còn quyết định *khi nào* gọi thanh toán và xử lý kết quả thuộc tầng **Business/Application**.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt tầng trình bày, tầng nghiệp vụ và tầng truy cập dữ liệu theo loại công việc mỗi tầng thực hiện như thế nào?"
+        knowledge: "Tầng trình bày (Presentation) lo giao thức giao tiếp (REST, UI, serialization, routing); tầng nghiệp vụ (Business/Domain) nắm giữ quy tắc, bất biến và luồng xử lý cốt lõi không phụ thuộc HTTP hay SQL; tầng truy cập dữ liệu (Persistence) chịu trách nhiệm đọc/ghi DB, mapping ORM và truy vấn nguồn dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba tầng này khác nhau ở **loại công việc và trục thay đổi**: Presentation xử lý *giao thức giao tiếp với bên ngoài*, Business xử lý *quy tắc và bất biến của bài toán*, còn Persistence xử lý *cơ chế lưu trữ và truy vấn dữ liệu*.
+
+          **2. Bảng phân biệt theo loại công việc**
+          | Tiêu chí | Presentation Layer | Business / Domain Layer | Persistence / Data Layer |
+          | :--- | :--- | :--- | :--- |
+          | **Công việc chính** | Routing, bind JSON/HTML, kiểm tra định dạng đầu vào, ánh xạ HTTP status | Tính toán nghiệp vụ, kiểm tra bất biến, điều phối use case, transaction | Thực thi SQL/JPQL, mapping Entity–Table, quản lý kết nối/tối ưu query |
+          | **Ngôn ngữ chính** | HTTP, Status Code, ViewModel, DTO | Thực thể miền, Chính sách, Ngoại lệ nghiệp vụ | Bảng, Cột, Index, `ResultSet`, JPA Entity |
+          | **Thay đổi khi nào?** | Đổi UI, đổi REST sang GraphQL/gRPC | Đổi luật kinh doanh, chính sách giá/khuyến mãi | Đổi schema bảng, tối ưu chỉ mục, đổi RDBMS |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Presentation: HTTP 400 nếu thiếu field -> Business: ném InsufficientStockException -> Persistence: UPDATE stock
+          @PostMapping("/orders")
+          ResponseEntity<OrderDto> create(@Valid @RequestBody CreateOrderHttpReq req) {
+              return ResponseEntity.status(201).body(toDto(orderService.create(toCmd(req))));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Điểm dễ nhầm:* Thấy `Order` có `@Entity` và `@Table` thì không nên dùng trực tiếp làm request/response của Controller; JPA Entity gắn với Persistence, cần tách khỏi hợp đồng HTTP của Presentation.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ mô tả luồng xử lý từ giao diện người dùng đến lưu trữ và trả kết quả trong hệ thống phân tầng ra sao?"
+        knowledge: "Luồng đi theo chuỗi một chiều từ trên xuống rồi quay ngược lên: client gửi request -> Controller/Presentation giải mã DTO và kiểm tra hợp lệ cú pháp -> gọi Service/Business thực thi quy tắc trong transaction -> gọi Repository/Persistence thực thi truy vấn DB -> kết quả/entity được ánh xạ thành DTO phản hồi trả về tầng trình bày."
+        answer: |
+          **1. Trả lời trực diện**
+          Yêu cầu trong kiến trúc phân tầng đi theo **luồng đồng bộ một chiều từ trên xuống rồi trả ngược kết quả lên**: `Client -> Presentation -> Business -> Persistence -> DB`, và dữ liệu phản hồi được ánh xạ ngược trở lại qua từng ranh giới tầng.
+
+          **2. Trình tự 5 bước cụ thể của một Request**
+          1. **Presentation (Vào):** Tiếp nhận HTTP request, deserialize JSON thành `RequestDto`, kiểm tra khuôn dạng cú pháp, chuyển thành `Command`/tham số độc lập giao thức.
+          2. **Business/Application:** Mở ranh giới giao dịch (`@Transactional`), kiểm tra quyền và bất biến trạng thái nghiệp vụ, thực hiện tính toán.
+          3. **Persistence:** Nhận yêu cầu lưu/đọc từ Service, thực thi SQL/ORM xuống Database và trả về dữ liệu/trạng thái đã lưu.
+          4. **Business (Ra):** Hoàn tất commit giao dịch (hoặc rollback nếu có ngoại lệ) và trả `Result`/Domain model về Presentation.
+          5. **Presentation (Ra):** Chuyển kết quả (hoặc ngoại lệ nghiệp vụ) thành `ResponseDto` và HTTP status code (`200`, `201`, `422`...) gửi về client.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          POST /api/orders (JSON)
+            └─▶ OrderController: validate DTO -> map to CreateOrderCmd
+                  └─▶ OrderService (@Transactional): check stock & apply discount
+                        └─▶ OrderRepository: INSERT INTO orders ...
+                  ◀── return OrderSummary
+            ◀── 201 Created (OrderResponseDto JSON)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Khi có lỗi ở tầng dưới (như `SQLException` hoặc `OutOfStockException`), luồng quay ngược lên phải **dịch lỗi tại ranh giới tầng**, không để stack trace hay tên bảng DB đi thẳng ra màn hình người dùng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ lựa chọn số tầng phù hợp dựa trên quy mô, độ phức tạp và nhu cầu thay đổi của ứng dụng như thế nào?"
+        knowledge: "Tránh thêm tầng máy móc gây boilerplate vô ích: ứng dụng nhỏ/CRUD đơn giản có thể dùng 3 tầng chuẩn (Presentation - Business - Data); hệ thống phức tạp cần tách rõ điều phối use case với mô hình miền giàu logic mới bổ sung thêm tầng Application Service tách khỏi Domain Layer hoặc lớp Integration riêng."
+        answer: |
+          **1. Trả lời trực diện**
+          Không có con số tầng "chuẩn cho mọi dự án"; số tầng phải tỷ lệ thuận với **độ phức tạp nghiệp vụ và nhu cầu thay đổi độc lập**, bắt đầu gọn ở 3 tầng và chỉ tách thêm tầng khi tầng hiện tại quá tải trách nhiệm.
+
+          **2. Tiêu chí lựa chọn số tầng theo quy mô hệ thống**
+          | Quy mô / Đặc thù | Số tầng khuyến nghị | Cấu trúc cụ thể & Lý do |
+          | :--- | :--- | :--- |
+          | **Ứng dụng CRUD nhỏ / Nội bộ** | **3 tầng** | `Presentation -> Business/Service -> Persistence`. Gọn, ít boilerplate, đủ tách giao diện và SQL |
+          | **Nghiệp vụ vừa, tích hợp API ngoài** | **4 tầng** | Tách thêm **Integration/Infrastructure** hoặc **Application vs Domain** để tách điều phối use case khỏi logic miền |
+          | **Miền phức tạp, nhiều kênh/đối tác** | **4 tầng + DIP** | `Presentation -> Application -> Domain <- Infrastructure` (tiến hóa gần Clean/Hexagonal để bảo vệ lõi Domain) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - CRUD quản lý danh mục: Controller -> CategoryService -> CategoryRepository (3 tầng là đủ)
+          - Hệ thống cho vay tín dụng: Controller -> LoanApplicationService -> LoanDomain -> Persistence/CreditBureauAdapter
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Trade-off:* Thêm tầng thừa cho CRUD đơn giản tạo ra hàng loạt lớp pass-through rỗng (*architecture sinkhole*), làm tăng thời gian code và đọc hiểu mà không mang lại lợi ích tách rời thực tế.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định ranh giới một tầng dựa trên lý do thay đổi và sự phụ thuộc vào các phần khác ra sao?"
+        knowledge: "Vận dụng nguyên lý đơn trách nhiệm (Single Responsibility / Axis of Change): những thành phần thay đổi vì cùng một lý do (như đổi định dạng API, đổi chính sách tính giá, hay đổi engine/schema DB) phải nằm cùng tầng và giao tiếp qua ranh giới ổn định để thay đổi ở một trục không làm xáo trộn tầng khác."
+        answer: |
+          **1. Trả lời trực diện**
+          Ranh giới của một tầng được xác định theo **trục thay đổi (Axis of Change / SRP)** và **tính chất phụ thuộc**: các thành phần thay đổi vì cùng một nguyên nhân (giao thức ngoài, luật nghiệp vụ, hay công nghệ lưu trữ) được đặt chung một tầng và giao tiếp qua hợp đồng ổn định.
+
+          **2. Cách kiểm tra ranh giới tầng bằng câu hỏi thực tế**
+          - **Phép thử 1 (Đổi giao thức):** Nếu đổi từ Web REST sang CLI hoặc gRPC, những lớp nào bắt buộc phải sửa? -> Toàn bộ lớp đó thuộc **Presentation**.
+          - **Phép thử 2 (Đổi luật kinh doanh):** Nếu đổi công thức tính phạt trễ hạn, những lớp nào phải sửa? -> Thuộc **Business/Domain**.
+          - **Phép thử 3 (Đổi cơ sở dữ liệu):** Nếu đổi PostgreSQL sang MongoDB hoặc đổi tên cột bảng, những lớp nào bị ảnh hưởng? -> Thuộc **Persistence**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sai ranh giới: Service tự đọc annotation HTTP hoặc trả ResponseEntity
+          // Đúng ranh giới: Business định nghĩa hợp đồng dữ liệu ổn định, tách khỏi Jackson/HTTP và JPA
+          public record CalculateTaxCommand(long netAmount, String regionCode) {}
+          public record TaxResult(long taxAmount, int appliedRatePercent) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Dấu hiệu ranh giới mờ:* Khi sửa một cột trong bảng DB mà phải sửa cả DTO trả về ở Controller, hoặc đổi tên field JSON mà phải sửa hàm tính toán trong Service, tức là ranh giới tầng đã bị rò rỉ.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt mô hình ba tầng logic với triển khai các tầng trên nhiều máy chủ vật lý như thế nào?"
+        knowledge: "Phân biệt rõ 'layer' (tầng logic tổ chức mã nguồn và trách nhiệm trong ứng dụng) với 'tier' (bậc triển khai vật lý trên các tiến trình/máy chủ qua mạng như web server, app server, DB server). Một hệ thống 3-layer có thể chạy gọn trong một monolith (2-tier cùng DB) mà không cần tách thành 3 tier mạng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Layer (tầng logic)** là cách tổ chức mã nguồn và phân tách trách nhiệm bên trong ứng dụng, còn **Tier (bậc vật lý)** là cách phân bổ các thành phần đó lên các tiến trình hoặc máy chủ riêng biệt giao tiếp qua mạng.
+
+          **2. Bảng so sánh Layer vs. Tier**
+          | Tiêu chí | Layer (Tầng Logic) | Tier (Bậc Vật Lý / Triển Khai) |
+          | :--- | :--- | :--- |
+          | **Bản chất** | Cấu trúc code (package, module, class) | Hạ tầng triển khai (JVM, container, VM, DB server) |
+          | **Giao tiếp** | Lời gọi phương thức trong bộ nhớ (in-process) | Giao thức mạng (HTTP, gRPC, TCP/JDBC) |
+          | **Mục tiêu** | Dễ đọc, dễ test, tách trách nhiệm | Scale độc lập, cách ly bảo mật/mạng, chịu tải |
+          | **Quan hệ** | Có thể có 3–4 layers chạy chung trong **1 app tier** | Không cần 1-1 với số lượng layer |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kiến trúc phổ biến (3-Layer trên 2-Tier):
+          [App Server Tier: Monolith JAR gồm Presentation + Business + Persistence] ──(TCP/JDBC)──▶ [DB Tier: PostgreSQL]
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy kinh điển:* Nhà tuyển dụng hay hỏi *"Hệ thống 3 tầng có nhất thiết phải deploy 3 server riêng cho Controller, Service và Repository không?"* — Câu trả lời dứt khoát là **Không**, tách thành tier mạng giữa Controller và Service một cách máy móc chỉ gây thêm độ trễ mạng và lỗi phân tán vô ích.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ giải thích vì sao phân tầng không đồng nghĩa với mỗi tầng phải chạy trong một tiến trình riêng ra sao?"
+        knowledge: "Mỗi ranh giới tiến trình/mạng kéo theo chi phí serialization, độ trễ mạng, xử lý lỗi từng phần (partial failure) và giao dịch phân tán; trong đa số ứng dụng phân tầng, các tầng giao tiếp bằng lời gọi hàm trong cùng một tiến trình JVM (in-process) để đảm bảo hiệu năng và ACID transaction đơn giản."
+        answer: |
+          **1. Trả lời trực diện**
+          Phân tầng nhằm tách biệt mã nguồn theo logic, không phải để cắt nhỏ thành các tiến trình mạng; trong đa số hệ thống, các tầng gọi nhau trực tiếp trong cùng một tiến trình (**in-process**) để giữ hiệu năng cao và giao dịch ACID đơn giản.
+
+          **2. Hệ quả nếu tách mỗi tầng thành một tiến trình riêng**
+          - **Độ trễ & Serialization:** Lời gọi hàm nanosecond trong JVM biến thành lời gọi mạng millisecond kèm chi phí đóng gói/giải mã JSON/Protobuf ở mỗi bước qua tầng.
+          - **Lỗi từng phần (Partial Failure):** Mạng giữa tầng Business và Persistence có thể timeout hoặc đứt kết nối giữa chừng, buộc phải thiết kế retry, idempotency và circuit breaker.
+          - **Mất giao dịch cục bộ:** Không thể dùng `@Transactional` ACID đơn giản trên một kết nối DB mà phải đối mặt bài toán giao dịch phân tán phức tạp.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          In-process (Tốt cho 3-layer monolith):
+            Controller.call() ─(in-memory call, ~ns)─▶ Service.call() ─(in-memory, chung ACID Tx)─▶ Repository.save()
+          Tách tiến trình thừa thãi (Anti-pattern):
+            Controller JVM ─(HTTP/JSON)─▶ Service JVM ─(gRPC)─▶ Repository JVM ─(JDBC)─▶ DB
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên tắc cốt lõi (First Law of Distributed Objects):* Đừng phân tán các đối tượng qua ranh giới mạng trừ khi thực sự có yêu cầu scale độc lập, cách ly bảo mật nghiêm ngặt (DMZ) hoặc ranh giới dịch vụ rõ ràng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Kiểm soát chiều phụ thuộc, Ranh giới tầng và Truyền dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn sẽ kiểm soát chiều phụ thuộc giữa các tầng để tránh một tầng thấp phụ thuộc ngược vào giao diện như thế nào?"
+        knowledge: "Áp dụng quy tắc phụ thuộc đơn hướng từ trên xuống (Presentation -> Business -> Persistence): tầng nghiệp vụ và lưu trữ không được import bất kỳ lớp HTTP, `HttpServletRequest`, Controller hay ViewModel nào; mọi dữ liệu cần thiết phải được tầng trên chuyển đổi thành tham số/mô hình độc lập giao thức trước khi truyền xuống."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần áp dụng nghiêm ngặt **quy tắc phụ thuộc một chiều từ trên xuống (`Presentation -> Business -> Persistence`)**: tầng dưới tuyệt đối không được `import` hay tham chiếu bất kỳ lớp HTTP, Controller hoặc ViewModel nào của tầng trên.
+
+          **2. Cách kiểm soát chiều phụ thuộc trong thực tế**
+          - **Tách mô hình biên:** Controller phải trích xuất header, cookie, query param từ `HttpServletRequest` sang tham số hoặc Command POJO thuần túy trước khi gọi Service.
+          - **Cưỡng chế tự động:** Dùng nhiều module Maven/Gradle (module `business` không khai báo dependency tới `web`) hoặc dùng ArchUnit cấm `..service..` / `..repository..` phụ thuộc vào `..controller..`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // SAI: Tầng nghiệp vụ nhận trực tiếp HttpServletRequest -> phụ thuộc ngược tầng trình bày
+          // void approveOrder(HttpServletRequest req) { ... }
+
+          // ĐÚNG: Tầng trình bày trích dữ liệu sang Command thuần trước khi gọi Service
+          public record ApproveOrderCommand(String orderId, String approverId) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lỗi hay gặp:* Nhiều lập trình viên truyền `MultipartFile` hoặc `Pageable`/`HttpHeaders` của Spring Web thẳng xuống tầng Service và Repository, vô tình kéo toàn bộ thư viện web vào tầng thấp khiến các batch job không gọi được.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh kiểu phân tầng nghiêm ngặt chỉ gọi tầng kế tiếp với kiểu cho phép bỏ qua tầng trung gian ra sao?"
+        knowledge: "Phân tầng đóng/nghiêm ngặt (closed layers: mỗi tầng chỉ gọi tầng ngay bên dưới) bảo vệ tính đóng gói và dễ kiểm soát phụ thuộc nhưng dễ tạo lớp trung chuyển rỗng (sinkhole antipattern); phân tầng mở (open layers) cho phép bỏ qua tầng trung gian (ví dụ tầng trình bày gọi thẳng lớp đọc thuần túy hoặc shared service) để giảm boilerplate nhưng dễ làm rò rỉ quy tắc nếu thiếu kỷ luật."
+        answer: |
+          **1. Trả lời trực diện**
+          **Closed Layers (phân tầng nghiêm ngặt)** yêu cầu mỗi tầng chỉ được gọi tầng kề ngay bên dưới, còn **Open Layers (phân tầng mở)** cho phép một tầng gọi xuyên qua tầng trung gian (thường là Presentation đọc thẳng tầng dữ liệu cho màn hình tra cứu đơn giản) để giảm mã trung chuyển thừa.
+
+          **2. Bảng so sánh Closed Layers vs. Open Layers**
+          | Tiêu chí | Closed Layers (Nghiêm ngặt) | Open Layers (Mở có kiểm soát) |
+          | :--- | :--- | :--- |
+          | **Quy tắc gọi** | Chỉ gọi tầng liền kề (`A -> B -> C`) | Có thể bỏ qua tầng trung gian (`A -> C`) hoặc gọi lớp shared |
+          | **Ưu điểm** | Ranh giới chặt, dễ kiểm soát bảo mật & transaction, thay tầng dưới ít ảnh hưởng | Giảm boilerplate cho truy vấn đọc thuần túy, tránh *architecture sinkhole* |
+          | **Rủi ro** | Sinh nhiều hàm pass-through rỗng trong Service | Dễ bỏ sót quyền/quy tắc nghiệp vụ nếu cho phép ghi xuyên tầng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Ghi dữ liệu (Commands): Bắt buộc Closed (`Controller -> OrderService -> OrderRepository`) để giữ bất biến.
+          - Đọc báo cáo (Queries): Có thể Open (`ReportController -> OrderReadQueryDao`) nếu không chứa logic nghiệp vụ.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên tắc thực dụng:* Nếu dùng Open Layers, chỉ nên mở cho **luồng đọc thuần túy (read-only queries)** hoặc các **shared helper layers**, tuyệt đối đóng chặt đối với các thao tác ghi/thay đổi trạng thái.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá rủi ro khi controller trực tiếp truy vấn cơ sở dữ liệu thay vì đi qua tầng nghiệp vụ như thế nào?"
+        knowledge: "Khi controller gọi thẳng repository/SQL, các quy tắc kiểm tra quyền theo dữ liệu, ràng buộc nghiệp vụ, kiểm soát transaction và logic lọc trạng thái dễ bị trùng lặp hoặc bỏ sót ở những endpoint/job khác cùng dùng bảng đó; đồng thời gắn chặt giao thức HTTP với cấu trúc DB làm khó tái sử dụng và khó unit test."
+        answer: |
+          **1. Trả lời trực diện**
+          Cho phép Controller gọi thẳng Repository/SQL tạo ra 4 rủi ro lớn: **bỏ sót hoặc trùng lặp quy tắc nghiệp vụ/phân quyền**, **mất kiểm soát ranh giới transaction**, **khó tái sử dụng cho các kênh khác**, và **không thể unit test logic tách khỏi DB/Web**.
+
+          **2. Phân tích các rủi ro cụ thể**
+          - **Rò rỉ & phân kỳ quy tắc:** Khi thêm điều kiện lọc `deleted = false` hoặc kiểm tra quyền sở hữu dữ liệu, bạn phải nhớ sửa ở mọi controller và batch job cùng chạm bảng đó.
+          - **Trộn HTTP với DB Schema:** Thay đổi bảng SQL buộc phải sửa trực tiếp trong Controller, làm tăng phạm vi ảnh hưởng và dễ lộ cấu trúc cột/Entity JPA ra JSON.
+          - **Hạn chế kiểm thử:** Không thể viết unit test nhanh cho quy tắc xử lý mà không dựng context Web hoặc cơ sở dữ liệu.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // RỦI RO: Controller gọi thẳng repository nên bỏ sót lọc mềm và không tái sử dụng được
+          @GetMapping("/orders/{id}")
+          OrderEntity get(@PathVariable Long id) { return orderRepo.findById(id).orElseThrow(); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Ngoại lệ có kiểm soát:* Chỉ trong mô hình CQRS nhẹ hoặc màn hình dashboard đọc thuần túy, Controller có thể gọi qua một `OrderQueryService` / `ReadDao` chuyên biệt đã bọc sẵn điều kiện lọc tenant và quyền truy cập, thay vì tiêm `JpaRepository` trực tiếp vào Controller.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định logic xác thực dữ liệu đầu vào nên nằm ở tầng trình bày hay nghiệp vụ dựa trên tiêu chí nào?"
+        knowledge: "Chia theo hai loại kiểm tra: xác thực cấu trúc/khuôn dạng đầu vào giao thức (trường bắt buộc, định dạng email, độ dài chuỗi, kiểu số qua Bean Validation trên Request DTO) đặt ở tầng trình bày để từ chối sớm; còn xác thực quy tắc phụ thuộc trạng thái hệ thống/nghiệp vụ (đơn đã hủy chưa, số dư đủ không) phải nằm ở tầng nghiệp vụ để bảo vệ mọi kênh gọi."
+        answer: |
+          **1. Trả lời trực diện**
+          Tiêu chí phân tách là bản chất của phép kiểm tra: **kiểm tra cú pháp/khuôn dạng dữ liệu (syntactic validation)** đặt ở Presentation để fail-fast, còn **kiểm tra quy tắc và trạng thái miền (semantic/business validation)** bắt buộc nằm ở tầng nghiệp vụ.
+
+          **2. Bảng phân định vị trí xác thực đầu vào**
+          | Loại xác thực | Vị trí đặt | Ví dụ cụ thể | HTTP Status thường trả |
+          | :--- | :--- | :--- | :---: |
+          | **Cú pháp & Khuôn dạng** | Presentation (`RequestDto` + Bean Validation) | `@NotBlank`, `@Email`, `@Min(1)`, đúng định dạng ngày | `400 Bad Request` |
+          | **Bất biến & Trạng thái miền** | Business / Domain Layer | Số dư có đủ không? Đơn đã giao chưa? Mã giảm giá còn lượt không? | `409 Conflict` / `422` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Presentation kiểm tra số lượng >= 1; Business kiểm tra tồn kho thực tế trong DB
+          record OrderItemReq(@NotBlank String sku, @Min(1) int quantity) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Nếu ứng dụng nhận dữ liệu từ nhiều kênh (REST API + Kafka Consumer + Batch CLI), các bất biến tối thiểu (như `quantity > 0`) nên được kiểm tra lại bên trong Domain Model/Value Object để không phụ thuộc duy nhất vào `@Valid` ở Web Controller.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định vị trí của quy tắc nghiệp vụ áp dụng cho nhiều giao diện khác nhau như thế nào?"
+        knowledge: "Mọi quy tắc cốt lõi dùng chung cho REST API, CLI, batch job hay message consumer phải đặt tập trung tại tầng nghiệp vụ (Service/Domain) chứ không nằm trong controller web; nhờ vậy mọi điểm vào hệ thống đều thực thi nhất quán một chính sách duy nhất mà không sao chép mã."
+        answer: |
+          **1. Trả lời trực diện**
+          Mọi quy tắc nghiệp vụ áp dụng cho nhiều giao diện/kênh gọi (Web REST, Mobile API, Admin Portal, Batch Job, Message Consumer) **bắt buộc phải đặt tập trung ở tầng nghiệp vụ (Business/Domain Layer)**, tuyệt đối không đặt trong Controller hay UI.
+
+          **2. Cơ chế đảm bảo nhất quán đa kênh**
+          - **Một nguồn chân lý duy nhất (Single Source of Truth):** Các điểm vào khác nhau đóng vai trò những *Presentation Adapters* cùng chuyển đổi input đặc thù của kênh về một Command chuẩn rồi gọi chung một phương thức của Service/Domain.
+          - **Bảo toàn hành vi:** Khi chính sách thay đổi (ví dụ nâng mức chiết khấu hoặc đổi điều kiện hủy đơn), chỉ sửa một nơi ở tầng nghiệp vụ là mọi kênh tự động tuân thủ đồng bộ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          REST Controller ──┐
+          CLI Admin Tool  ──┼──▶ OrderCancellationService.cancel(orderId, actor)
+          Kafka Consumer  ──┘      (Quy tắc: chỉ hủy khi status == CREATED/PAID)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Dấu hiệu sai thiết kế:* Nếu team phát hiện phải copy đoạn `if (order.isPaid() && ...)` từ `WebOrderController` sang `NightlyAutoCancelJob`, đó là tín hiệu rõ ràng quy tắc đang nằm sai tầng và cần đưa ngay xuống tầng nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ thiết kế hợp đồng giữa tầng trình bày và tầng ứng dụng để giảm phụ thuộc vào cấu trúc giao diện ra sao?"
+        knowledge: "Tạo các đối tượng yêu cầu/kết quả riêng cho tầng ứng dụng (Command/Input và Result/Output model) độc lập với annotation JSON, HTTP header hay cấu trúc trang web, giúp khi đổi từ REST sang gRPC/GraphQL hoặc chỉnh sửa định dạng JSON bên ngoài thì chữ ký và logic tầng ứng dụng không bị ảnh hưởng."
+        answer: |
+          **1. Trả lời trực diện**
+          Tầng ứng dụng nên định nghĩa **hợp đồng dữ liệu riêng (`Command`/`Query` đầu vào và `Result` đầu ra)** hoàn toàn sạch khỏi annotation JSON (`@JsonProperty`), HTTP header hay cấu trúc phân trang đặc thù của giao diện web.
+
+          **2. Nguyên tắc thiết kế hợp đồng giữa hai tầng**
+          - **Độc lập giao thức:** Các lớp Command/Result dùng kiểu Java chuẩn hoặc Value Object miền, không kế thừa lớp của thư viện Web.
+          - **Tách biến động JSON khỏi Use Case:** Khi frontend yêu cầu đổi tên trường JSON, gộp/tách trường hiển thị hoặc thêm kênh gRPC mới, chỉ cần sửa DTO và mapper ở tầng Presentation mà không động vào chữ ký Service.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Presentation DTO (chứa Jackson/Validation cho REST)
+          record CreateUserHttpRequest(@JsonProperty("full_name") @NotBlank String fullName) {}
+          // Application Command (độc lập giao thức, dùng chung cho REST, CLI, Consumer)
+          public record RegisterUserCommand(String fullName) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Trade-off:* Trong ứng dụng CRUD cực nhỏ chỉ có 1 kênh REST ổn định, việc tách đôi 1-1 giữa `HttpRequestDto` và `Command` có thể tạo nhiều class giống hệt nhau; hãy cân nhắc tách khi cấu trúc JSON ngoài khác biệt với mô hình xử lý hoặc khi có từ 2 kênh gọi trở lên.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt đối tượng truyền dữ liệu với đối tượng nghiệp vụ khi dữ liệu đi qua ranh giới tầng như thế nào?"
+        knowledge: "DTO (Data Transfer Object) là cấu trúc dữ liệu phẳng mang dữ liệu qua ranh giới giao tiếp (che giấu trường nội bộ, tránh lộ entity ORM hay lỗi lazy loading ngoài session); còn đối tượng nghiệp vụ/miền (Domain Entity/Model) chứa trạng thái kèm hành vi và bảo vệ bất biến nghiệp vụ bên trong tầng nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          **DTO (Data Transfer Object)** là cấu trúc dữ liệu phẳng thuần túy dùng để vận chuyển dữ liệu qua ranh giới tầng hoặc mạng, còn **Domain Entity/Model** chứa trạng thái kèm hành vi và chịu trách nhiệm bảo vệ các bất biến nghiệp vụ bên trong tầng nghiệp vụ.
+
+          **2. Bảng phân biệt DTO và Đối tượng nghiệp vụ**
+          | Tiêu chí | DTO (Data Transfer Object) | Domain Entity / Model |
+          | :--- | :--- | :--- |
+          | **Mục đích** | Chuyên chở dữ liệu qua ranh giới (API, UI, layer) | Thực thi luật nghiệp vụ và giữ bất biến |
+          | **Hành vi** | Không chứa logic nghiệp vụ (thường là `record` / POJO phẳng) | Giàu hành vi (`order.cancel()`, `order.addItem()`) |
+          | **An toàn & ORM** | Che giấu trường nhạy cảm (`passwordHash`), không có lazy proxy | Gắn với danh tính, có thể ẩn chứa mối quan hệ phức tạp |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Domain Model bảo vệ bất biến; DTO chỉ chứa trường cần trả cho client
+          public record OrderSummaryDto(String orderNumber, long totalVnd, String statusLabel) {}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến trong Spring/JPA:* Trả thẳng `@Entity` ra REST Controller rất dễ gây **lộ cột nhạy cảm**, **lỗi `LazyInitializationException`** khi Jackson serialize ngoài Transaction, hoặc **vòng lặp vô tận JSON** khi hai Entity trỏ hai chiều nhau.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ tổ chức việc chuyển đổi dữ liệu giữa các tầng mà không lặp lại logic ánh xạ ở nhiều nơi ra sao?"
+        knowledge: "Tập trung hóa ánh xạ vào các lớp Mapper/Assembler chuyên trách (hoặc công cụ sinh mã compile-time như MapStruct, hay factory method trên DTO) đặt tại ranh giới tầng phù hợp; tránh để logic chuyển đổi rải rác trong nhiều controller/service gây lệch định dạng khi thêm hoặc sửa trường."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi sẽ tập trung logic chuyển đổi vào các **Mapper/Assembler chuyên trách tại ranh giới tầng** (hoặc dùng công cụ sinh mã compile-time như MapStruct / phương thức factory `Dto.from(model)`) thay vì viết lặp lại các đoạn `dto.setX(entity.getX())` rải rác trong nhiều controller và service.
+
+          **2. Cách tổ chức ánh xạ sạch và nhất quán**
+          - **Đặt Mapper ở tầng ngoài hơn:** Chuyển đổi `RequestDto <-> Command` và `DomainModel -> ResponseDto` đặt tại tầng Presentation (hoặc lớp Assembler biên); tầng Business không cần biết tới lớp DTO của web.
+          - **Công cụ sinh mã compile-time (MapStruct):** Loại bỏ boilerplate thủ công, báo lỗi ngay lúc biên dịch nếu thiếu ánh xạ trường mới, và không tốn chi phí reflection lúc chạy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tập trung ánh xạ một chỗ qua Mapper interface hoặc static factory trên DTO
+          public record OrderDto(String id, long totalVnd) {
+              public static OrderDto from(Order order) {
+                  return new OrderDto(order.id(), order.total().amountVnd());
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Tránh dùng thư viện copy thuộc tính bằng reflection theo tên trường (như `BeanUtils.copyProperties`) cho các mô hình phức tạp vì nó bỏ qua kiểm tra kiểu lúc biên dịch và âm thầm để `null` khi một bên đổi tên trường.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Tổ chức Package, Thiết kế Service/Repository, Giao dịch và Lỗi"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lựa chọn cách chia package hoặc module nguồn để biểu diễn các tầng rõ ràng trong dự án Java như thế nào?"
+        knowledge: "Có thể chia theo package theo tầng (`controller`, `service`, `repository`) cho ứng dụng nhỏ, hoặc tách thành nhiều module Maven/Gradle tương ứng từng tầng để trình biên dịch cưỡng chế chiều phụ thuộc ở mức classpath; với dự án lớn hơn, cân nhắc gói theo tính năng ở cấp trên và chia tầng bên trong mỗi tính năng."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chia package hay module nên tương ứng với **quy mô nhóm và mức độ cần cưỡng chế phụ thuộc**: dự án nhỏ dùng package theo tầng, dự án lớn dùng package theo tính năng ở cấp trên rồi chia tầng bên trong, hoặc tách module Gradle/Maven để trình biên dịch khóa cứng chiều phụ thuộc.
+
+          **2. Bảng lựa chọn cấu trúc mã nguồn Java**
+          | Quy mô dự án | Cách tổ chức | Cơ chế kiểm soát ranh giới |
+          | :--- | :--- | :--- |
+          | **Nhỏ / Prototype** | `com.app.controller`, `service`, `repository` | Quy ước code review + ArchUnit |
+          | **Trung bình / Lớn (Modular)** | `com.app.order.web`, `order.application`, `order.persistence` | Package-private (`default`) hoặc Spring Modulith / ArchUnit |
+          | **Đa đội ngũ / Thư viện lớn** | Multi-module Gradle/Maven (`app-web`, `app-core`, `app-persistence`) | Compiler classpath ngăn hoàn toàn phụ thuộc ngược |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          com.shop.orders/
+          ├── web/OrderController.java         (Presentation)
+          ├── application/OrderService.java    (Business)
+          └── persistence/OrderRepository.java (Persistence)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý về visibility:* Trong Java, nếu mọi lớp đều để `public` trong `controller`/`service`/`repository`, ranh giới tầng chỉ mang tính trang trí trên cây thư mục; kết hợp modifier package-private hoặc multi-module mới thực sự khóa được truy cập ngoài ý muốn.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định các trách nhiệm của lớp service để tránh biến nó thành nơi chứa mọi logic của hệ thống ra sao?"
+        knowledge: "Tránh tạo 'God Service' ôm cả kiểm tra khuôn dạng, truy vấn SQL thô, gọi API ngoài và hàng nghìn dòng nghiệp vụ: giữ Application Service tập trung vào điều phối luồng, ranh giới transaction và bảo mật, còn logic tính toán/bất biến phức tạp đẩy vào các lớp Domain/Policy chuyên biệt, tách thành nhiều service nhỏ theo năng lực nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không biến lớp Service thành một **God Service** phình to, tôi giữ lớp Application Service chỉ lo **điều phối use case, kiểm soát ranh giới giao dịch và bảo mật**, còn quy tắc tính toán và bất biến phức tạp được đẩy vào các **Domain Model / Policy** chuyên biệt.
+
+          **2. Cách phân chia trách nhiệm sạch quanh lớp Service**
+          - **Service nên làm:** Nạp thực thể từ Repository, mở `@Transactional`, gọi Domain/Policy xử lý, lưu kết quả và phát sự kiện.
+          - **Service KHÔNG nên ôm:** Kiểm tra định dạng JSON (thuộc Presentation), viết SQL/EntityManager thủ công (thuộc Persistence), hay nhồi mọi nhánh `if/else` tính giá/thuế (nên tách sang `PricingPolicy`, `Order`).
+          - **Tách theo năng lực nghiệp vụ:** Thay vì một `OrderService` dài 2,000 dòng, tách thành `OrderPlacementService`, `OrderCancellationService`, `OrderQueryService`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Transactional
+          public void cancelOrder(String orderId, String reason) {
+              Order order = orderRepo.findById(orderId).orElseThrow();
+              order.cancel(reason); // Bất biến trạng thái nằm trong Order, không nằm trong Service
+              orderRepo.save(order);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Anemic vs Rich Service:* Nếu `Service` làm hết mọi phép tính còn `Order` chỉ toàn getter/setter, hệ thống đang rơi vào *Anemic Domain Model* — dễ dẫn đến God Service khó bảo trì.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế lớp repository để che giấu chi tiết truy vấn mà vẫn đáp ứng nhu cầu nghiệp vụ như thế nào?"
+        knowledge: "Đặt tên và tham số của phương thức repository theo ngôn ngữ nghiệp vụ (ví dụ `findActiveOrdersByCustomer`) thay vì để tầng trên truyền chuỗi SQL hoặc `Criteria`/`Specification` rò rỉ tên cột DB; đóng gói cách lưu trữ, phân trang và mapping bảng bên trong tầng truy cập dữ liệu."
+        answer: |
+          **1. Trả lời trực diện**
+          Repository tốt phải mang **giao diện theo ngôn ngữ nghiệp vụ** (như `findOverdueInvoices(LocalDate asOf)`) để tầng Service nói rõ *cần dữ liệu gì*, còn chi tiết SQL, tên bảng, index hint hay `JOIN` được giấu kín bên trong tầng Persistence.
+
+          **2. Nguyên tắc thiết kế Repository sạch**
+          - **Ẩn cấu trúc bảng khỏi chữ ký:** Không nhận chuỗi SQL thô, tên cột DB, hay `ResultSet` từ tầng Service.
+          - **Đóng gói tiêu chí lọc phức tạp:** Nếu cần tìm kiếm động theo nhiều bộ lọc, Service truyền một đối tượng tiêu chí nghiệp vụ (`OrderSearchFilter`) và chính lớp cài đặt Repository chuyển đổi nó thành JPA `Specification` / QueryDSL / SQL.
+          - **Trả về mô hình phù hợp:** Dùng projection/DTO đọc riêng ở tầng truy vấn nếu nghiệp vụ chỉ cần vài trường tóm tắt thay vì kéo cả cây quan hệ Entity nặng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Giao diện Repository nói ngôn ngữ miền, ẩn hoàn toàn chi tiết bảng/SQL
+          public interface OrderRepository {
+              List<Order> findPendingOrdersOlderThan(Instant cutoffTime, int limit);
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy Spring Data JPA:* Việc để tầng Service gọi các method sinh tự động siêu dài như `findByStatusAndDeletedFalseAndCreatedAtBetweenOrderByIdDesc(...)` hoặc truyền `Sort.by("created_at")` (tên cột DB) sẽ làm tầng nghiệp vụ bị rò rỉ chi tiết schema.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ nhận biết những dấu hiệu tầng nghiệp vụ bị phụ thuộc quá sâu vào chi tiết database như thế nào?"
+        knowledge: "Các dấu hiệu cảnh báo: tầng service chứa câu lệnh SQL/JPQL trực tiếp, phụ thuộc `ResultSet`/chú thích JPA đặc thù dialect, xử lý lỗi mã lỗi SQL vendor cụ thể (`23505`), thiết kế luồng nghiệp vụ xoay quanh khóa ngoại/auto-increment hoặc không thể unit test logic tính toán nếu thiếu database thật."
+        answer: |
+          **1. Trả lời trực diện**
+          Tầng nghiệp vụ bị phụ thuộc quá sâu vào database khi bạn không thể đọc hiểu hoặc chạy unit test quy tắc kinh doanh nếu thiếu schema SQL, JDBC hoặc một database engine cụ thể đang chạy.
+
+          **2. 5 dấu hiệu cảnh báo (Red Flags) phổ biến**
+          - **SQL/JPQL rò rỉ lên Service:** Service tự nối chuỗi query, dùng `EntityManager` hoặc xử lý `ResultSet`.
+          - **Bắt mã lỗi đặc thù hãng DB:** Code nghiệp vụ kiểm tra `sqlState.equals("23505")` của PostgreSQL thay vì nhận ngoại lệ trừu tượng từ Repository.
+          - **Phụ thuộc cơ chế sinh khóa của DB:** Logic nghiệp vụ bắt buộc phải `saveAndFlush()` để lấy `AUTO_INCREMENT ID` trước khi tính toán tiếp.
+          - **Phụ thuộc hành vi JPA Dirty Checking:** Service chỉ sửa setter của Entity rồi tin tưởng session Hibernate tự bắn câu `UPDATE` lúc thoát hàm mà không gọi `save()`.
+          - **Không thể Unit Test thuần:** Mọi test nghiệp vụ đều phải dựng H2/Docker PostgreSQL.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // RED FLAG trong Service: bắt mã lỗi vendor PostgreSQL 23505 trực tiếp
+          // ĐÚNG: Repository dịch SQLException("23505") -> DuplicateOrderException trước khi trả lên Service
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Dùng test DB in-memory H2 cho unit test Service khiến lập trình viên tưởng mình đã tách rời DB, nhưng thực chất đang phụ thuộc nặng vào Hibernate và câu SQL tương thích H2.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý một quy tắc kiểm tra quyền truy cập cần được thực thi cho nhiều đường gọi khác nhau ra sao?"
+        knowledge: "Phân biệt xác thực danh tính ở tầng biên (gateway/filter) với phân quyền nghiệp vụ dùng chung: quy tắc ủy quyền gắn với tài nguyên và hành động (như chủ sở hữu mới được hủy đơn) cần thực thi tại ranh giới tầng ứng dụng/nghiệp vụ (qua interceptor/method security hoặc kiểm tra tường minh trong service) để cả API, batch hay event consumer đều tuân thủ."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần tách **xác thực danh tính (Authentication)** ở tầng biên Presentation/Gateway khỏi **phân quyền nghiệp vụ theo tài nguyên (Authorization)**, rồi đặt quy tắc phân quyền dùng chung đó tại **ranh giới tầng ứng dụng/nghiệp vụ** để mọi đường gọi đều phải đi qua.
+
+          **2. Cơ chế phối hợp giữa các tầng**
+          - **Tầng Presentation (Filter/Security Context):** Xác minh JWT/Session hợp lệ và trích xuất `ActorContext(userId, roles)` truyền xuống tầng dưới.
+          - **Tầng Business/Application:** Thực thi quy tắc gắn với dữ liệu (ví dụ: *chỉ chủ đơn hàng hoặc Admin mới được hủy đơn*) qua kiểm tra tường minh trong Service/Policy hoặc `@PreAuthorize` ở tầng Service.
+          - **Kết quả:** Dù lời gọi đến từ REST API, GraphQL, gRPC hay tác vụ nội bộ, quy tắc sở hữu tài nguyên không bao giờ bị bỏ qua.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public void cancelOrder(ActorContext actor, String orderId) {
+              Order order = orderRepo.findById(orderId).orElseThrow();
+              if (!order.belongsTo(actor.userId()) && !actor.hasRole("ADMIN")) {
+                  throw new ForbiddenOperationException("Không có quyền hủy đơn của người khác");
+              }
+              order.cancel();
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lỗ hổng bảo mật hay gặp (IDOR):* Chỉ kiểm tra role ở `@PreAuthorize("hasRole('USER')")` trên Controller nhưng quên kiểm tra quyền sở hữu bản ghi (`order.userId == currentUser.id`) bên trong tầng nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xác định ranh giới giao dịch khi một thao tác nghiệp vụ cập nhật nhiều bản ghi như thế nào?"
+        knowledge: "Đặt ranh giới `@Transactional` bao trọn một đơn vị công việc nghiệp vụ (thường ở tầng Application Service) để toàn bộ các lời gọi repository liên quan cùng commit hoặc rollback nguyên tử; tránh mở nhiều transaction rời rạc trên từng repository con khiến dữ liệu rơi vào trạng thái nửa vời khi lỗi giữa chừng."
+        answer: |
+          **1. Trả lời trực diện**
+          Ranh giới giao dịch (`@Transactional`) phải bao trọn **một đơn vị công việc nghiệp vụ hoàn chỉnh (Unit of Work)** tại tầng **Application Service**, chứ không xé lẻ thành từng giao dịch riêng trên mỗi Repository.
+
+          **2. Tại sao đặt Transaction ở Application Service?**
+          - **Đảm bảo tính nguyên tử (Atomicity):** Một use case như *Đặt hàng* vừa trừ tồn kho, vừa lưu đơn hàng, vừa trừ ví điểm; nếu bước cuối lỗi, toàn bộ thay đổi ở các repository trước đó phải rollback đồng bộ.
+          - **Tránh trạng thái nửa vời:** Nếu mỗi `Repository.save()` tự mở và commit một transaction riêng, lỗi ở bước thứ 2 sẽ để lại dữ liệu sai lệch (đã trừ kho nhưng không có đơn hàng).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Transactional // Bao trọn toàn bộ Unit of Work trong Service
+          public void transferMoney(String fromId, String toId, long amount) {
+              accountRepo.debit(fromId, amount);
+              accountRepo.credit(toId, amount); // Nếu bước này lỗi -> debit tự động rollback
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hiệu năng cực nguy hiểm:* Không bao giờ thực hiện lời gọi mạng chậm (HTTP sang cổng thanh toán bên thứ ba, gửi email) **bên trong** khối `@Transactional`, vì nó giữ connection DB bị chiếm dụng suốt thời gian chờ mạng và dễ làm cạn connection pool.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm soát việc tầng trình bày tự mở giao dịch hoặc thay đổi dữ liệu khiến trách nhiệm bị chồng chéo ra sao?"
+        knowledge: "Không đặt `@Transactional` trên Controller và tránh bật `open-in-view` (`spring.jpa.open-in-view=true`) vốn giữ kết nối DB mở xuyên suốt quá trình render JSON ở tầng trình bày; ép tầng trình bày chỉ nhận DTO đã nạp đủ dữ liệu từ tầng ứng dụng để không phát sinh truy vấn ngầm (N+1) hay sửa đổi dirty-checking ngoài kiểm soát."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi sẽ cấm tuyệt đối việc gắn `@Transactional` lên Controller, tắt cơ chế **Open Session in View (`spring.jpa.open-in-view=false`)**, và bắt buộc tầng Business trả về **DTO/Model đã nạp đủ dữ liệu** thay vì Entity JPA sống.
+
+          **2. Hậu quả khi để tầng trình bày chạm giao dịch hoặc Hibernate Session**
+          - **Truy vấn N+1 âm thầm:** Khi `open-in-view=true`, Jackson serialize một danh sách Entity ở Controller sẽ kích hoạt hàng loạt câu `SELECT` lười ngoài ý muốn trong lúc đang xuất JSON.
+          - **Giữ kết nối DB quá lâu:** Connection DB bị giữ mở suốt thời gian serialize hoặc stream phản hồi mạng tới client chậm.
+          - **Dirty Checking ngoài kiểm soát:** Một thay đổi tạm trên getter/setter Entity ở Controller có thể vô tình bị flush xuống DB nếu session còn mở.
+
+          **3. Ví dụ minh họa ngắn**
+          ```yaml
+          # application.yml — bắt buộc tắt OSIV để giữ ranh giới tầng sạch
+          spring:
+            jpa:
+              open-in-view: false
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Kinh nghiệm phỏng vấn Spring Boot:* Mặc định Spring Boot bật `open-in-view=true` (chỉ in một dòng WARN lúc khởi động); ứng viên nắm chắc kiến trúc phân tầng luôn chủ động tắt cờ này và xử lý `JOIN FETCH` / DTO projection gọn gàng ngay trong Service/Repository.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ định nghĩa cách truyền lỗi nghiệp vụ và lỗi hạ tầng qua các tầng mà không làm lộ thông tin nội bộ như thế nào?"
+        knowledge: "Chuyển đổi ngoại lệ kỹ thuật ở tầng thấp (`SQLException`, lỗi kết nối HTTP) sang ngoại lệ trừu tượng ở ranh giới tầng (như `DataAccessException` hoặc lỗi hạ tầng chung), phân tách rõ với ngoại lệ nghiệp vụ có mã lỗi xác định; chỉ ghi chi tiết stack trace/SQL vào log nội bộ còn phản hồi qua ranh giới dùng mã lỗi an toàn."
+        answer: |
+          **1. Trả lời trực diện**
+          Cần áp dụng **dịch ngoại lệ tại ranh giới tầng (Exception Translation)** và tách biệt hoàn toàn **lỗi nghiệp vụ có kiểm soát** (Business Exception kèm mã lỗi) với **lỗi hạ tầng/kỹ thuật** (Infrastructure Exception), đồng thời chỉ ghi chi tiết kỹ thuật vào log nội bộ.
+
+          **2. Cơ chế truyền và dịch lỗi qua 3 tầng**
+          - **Tầng Persistence -> Business:** Dịch `SQLException`, `SocketTimeoutException` thành ngoại lệ trừu tượng không gắn vendor (như `DataAccessException` hoặc `ExternalGatewayUnavailableException`) để Service không phụ thuộc chi tiết SQL/HTTP.
+          - **Tầng Business:** Ném các ngoại lệ nghiệp vụ mang ngữ nghĩa rõ ràng kèm mã lỗi ổn định (`InsufficientBalanceException` -> `ERR_INSUFFICIENT_BALANCE`).
+          - **Tầng Presentation:** Ghi log stack trace đầy đủ ở server (kèm `traceId`), chỉ trả mã lỗi và thông điệp an toàn cho client.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Persistence dịch lỗi DB -> Business không cần biết mã SQL 23505
+          try { jdbcInsertOrder(order); }
+          catch (SQLException e) { throw new OrderPersistenceException("Failed saving order", e); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Rủi ro bảo mật:* Không bao giờ đưa `ex.getMessage()` của `SQLException` hay stack trace Java vào JSON response vì nó làm lộ tên bảng, tên cột, phiên bản thư viện và đường dẫn mã nguồn nội bộ cho kẻ tấn công.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ ánh xạ lỗi từ tầng nghiệp vụ sang thông báo phù hợp với người dùng ở tầng trình bày ra sao?"
+        knowledge: "Dùng bộ xử lý lỗi tập trung ở tầng trình bày (như `@RestControllerAdvice` / `ProblemDetail`) để ánh xạ từng loại ngoại lệ/mã lỗi nghiệp vụ từ tầng dưới thành HTTP status code tương ứng (400, 403, 404, 409, 422) và thông điệp đã bản địa hóa thân thiện, tuyệt đối không trả thẳng tên lớp Java hay thông báo kỹ thuật ra ngoài."
+        answer: |
+          **1. Trả lời trực diện**
+          Tầng trình bày dùng một **bộ xử lý ngoại lệ tập trung (`@RestControllerAdvice` / Global Exception Handler)** để ánh xạ từng ngoại lệ nghiệp vụ sang **HTTP status code chuẩn**, **mã lỗi ổn định** và **thông điệp thân thiện đã bản địa hóa** (ví dụ chuẩn RFC 9457 `ProblemDetail`).
+
+          **2. Bảng ánh xạ lỗi chuẩn từ Business sang Presentation (HTTP)**
+          | Ngoại lệ tầng Business | HTTP Status | Phản hồi cho Client |
+          | :--- | :---: | :--- |
+          | `EntityNotFoundException` | `404 Not Found` | `code: "ORDER_NOT_FOUND"`, message thân thiện |
+          | `ForbiddenOperationException` | `403 Forbidden` | `code: "ACCESS_DENIED"` |
+          | `InvalidStateTransitionException` / Trùng lặp | `409 Conflict` | `code: "ORDER_ALREADY_SHIPPED"` |
+          | `BusinessRuleViolationException` | `422 Unprocessable Entity` | `code: "INSUFFICIENT_BALANCE"` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @ExceptionHandler(OrderNotFoundException.class)
+          ResponseEntity<ErrorBody> handleNotFound(OrderNotFoundException ex) {
+              return ResponseEntity.status(404).body(new ErrorBody("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng."));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Thiết kế sạch:* Tầng nghiệp vụ **không tự giữ `HttpStatus`** trên lớp ngoại lệ nghiệp vụ; việc gán `404` hay `409` là trách nhiệm hoàn toàn của tầng Presentation để giữ tầng Business độc lập với HTTP.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Cross-cutting Concerns, Dependency Injection và Kiểm soát kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quyết định một bước xử lý dùng chung nên nằm trong tầng hiện có hay tách ra thành thành phần riêng như thế nào?"
+        knowledge: "Xác định theo bản chất nghiệp vụ hay kỹ thuật: nếu là quy tắc dùng chung giữa nhiều use case (như tính thuế) thì đặt ở thành phần miền/dịch vụ dùng chung trong tầng nghiệp vụ; nếu là hạ tầng/tiện ích kỹ thuật dùng xuyên tầng (như mã hóa, audit, metrics) thì tách thành thành phần hỗ trợ độc lập để tránh tạo tầng trung gian lộn xộn."
+        answer: |
+          **1. Trả lời trực diện**
+          Quyết định đặt vào tầng hiện có hay tách thành thành phần riêng dựa trên **bản chất nghiệp vụ hay kỹ thuật** của bước xử lý đó và **phạm vi các tầng sử dụng nó**.
+
+          **2. Tiêu chí phân bổ thành phần dùng chung**
+          | Bản chất bước xử lý | Ví dụ | Vị trí đặt phù hợp |
+          | :--- | :--- | :--- |
+          | **Quy tắc nghiệp vụ dùng chung nhiều use case** | Tính thuế VAT, kiểm tra hạn mức tín dụng | Thành phần Domain Service / Policy trong **tầng nghiệp vụ** |
+          | **Tiện ích / Hạ tầng xuyên suốt nhiều tầng** | Mã hóa, audit trail, metrics, clock | Module/component **Cross-cutting / Infrastructure** độc lập |
+          | **Thao tác gắn riêng một giao thức** | Gắn `X-Request-Id` header HTTP | Middleware/Filter ngay trong **tầng trình bày** |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - TaxCalculator -> nằm trong Business Layer (vì là luật kinh doanh, thay đổi theo luật thuế).
+          - AuditLogger / MetricsRecorder -> tách thành thành phần hỗ trợ độc lập, không tạo thêm "tầng 4" lộn xộn.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy hay gặp:* Tạo một gói `common/` hoặc `utils/` khổng lồ nhét cả hàm tính tiền lẫn hàm format HTTP date vào chung, làm mọi tầng đều phụ thuộc vào `common` và phá vỡ cấu trúc phân tầng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quản lý các mối quan tâm xuyên suốt như logging, bảo mật và đo hiệu năng mà không sao chép mã ở mọi tầng ra sao?"
+        knowledge: "Tách các cross-cutting concerns ra khỏi logic nghiệp vụ bằng các cơ chế bao bọc theo ngữ cảnh: Servlet Filter/Interceptor cho HTTP request/auth ở tầng trình bày, Spring AOP/Decorator/Proxy cho đo thời gian thực thi, audit log và kiểm soát giao dịch ở ranh giới service, giúp giữ mã từng tầng tập trung vào trách nhiệm chính."
+        answer: |
+          **1. Trả lời trực diện**
+          Để không sao chép mã logging, đo hiệu năng hay kiểm tra bảo mật vào từng hàm nghiệp vụ, ta sử dụng các cơ chế **bao bọc xuyên tầng (AOP, Decorator/Proxy, Filter/Interceptor)** đặt tại đúng ranh giới ngữ cảnh.
+
+          **2. Cơ chế tách Cross-Cutting Concerns theo từng tầng**
+          - **Tại ranh giới Presentation:** Dùng `Servlet Filter` hoặc `HandlerInterceptor` để gắn `correlationId` vào MDC, xác thực JWT và ghi access log HTTP.
+          - **Tại ranh giới Business Service:** Dùng **Spring AOP / Decorator Pattern** để tự động đo thời gian thực thi (metrics), mở `@Transactional` và ghi audit log xung quanh các phương thức nghiệp vụ.
+          - **Kết quả:** Mã nghiệp vụ chỉ tập trung thuần túy vào quy tắc kinh doanh, dễ đọc và dễ unit test.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Aspect
+          class ServiceTimingAspect {
+              @Around("execution(* com.app..service.*.*(..))")
+              Object measure(ProceedingJoinPoint pjp) throws Throwable { /* start timer -> proceed -> record metric */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy Spring AOP:* Các annotation dựa trên proxy (`@Transactional`, `@Around`, `@PreAuthorize`) chỉ có hiệu lực khi lời gọi đi **từ bên ngoài qua proxy**, không kích hoạt khi một phương thức trong cùng class gọi `this.helper()`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ áp dụng dependency injection để các tầng kết nối qua hợp đồng rõ ràng như thế nào?"
+        knowledge: "Tiêm phụ thuộc qua constructor (constructor injection) ở mọi tầng để khai báo tường minh các cộng tác viên cần thiết, đảm bảo tính bất biến (`final`), ngăn tự ý `new` lớp tầng dưới rải rác trong code và cho phép dễ dàng thay thế bằng mock/stub khi kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng **Constructor Injection** xuyên suốt các tầng để mỗi lớp khai báo tường minh các cộng tác viên tầng dưới mình cần qua trường `private final`, loại bỏ việc tự ý gọi `new` lớp cụ thể bên trong code nghiệp vụ.
+
+          **2. Lợi ích của Constructor Injection đối với kiến trúc phân tầng**
+          - **Hợp đồng phụ thuộc minh bạch:** Nhìn constructor của `OrderService` là thấy ngay toàn bộ phụ thuộc (`OrderRepository`, `InventoryClient`). Nếu danh sách này phình quá 5–6 tham số, đó là tín hiệu lớp đang ôm quá nhiều việc.
+          - **Bất biến và không rỗng:** Các trường phụ thuộc được đánh dấu `final`, đối tượng luôn ở trạng thái sẵn sàng sau khi khởi tạo.
+          - **Dễ kiểm thử không cần framework:** Unit test chỉ cần `new OrderService(fakeRepo, fakeGateway)` mà không cần khởi động Spring container hay dùng reflection field injection (`@Autowired` trên field).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          public class OrderService {
+              private final OrderRepository orderRepo;
+              public OrderService(OrderRepository orderRepo) { this.orderRepo = orderRepo; }
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phỏng vấn:* Field Injection (`@Autowired private OrderRepository repo;`) che giấu sự phình to phụ thuộc, ngăn biến `final` và buộc test phải dùng reflection hoặc dựng container.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá việc sử dụng interface ở ranh giới tầng nào mang lại khả năng thay thế và kiểm thử thực tế ra sao?"
+        knowledge: "Tránh tạo cặp `FooService` / `FooServiceImpl` máy móc 1-1 cho mọi lớp khi chỉ có một bản cài đặt và không cần đảo chiều phụ thuộc; ưu tiên đặt interface ở ranh giới giao tiếp với hạ tầng ngoài (repository, payment gateway, email sender, clock) hoặc nơi thực sự có nhiều biến thể chiến lược."
+        answer: |
+          **1. Trả lời trực diện**
+          Không nên tạo cặp `FooService` / `FooServiceImpl` 1-1 máy móc cho mọi lớp; chỉ đặt `interface` tại những ranh giới mang lại **lợi ích thay thế thực tế hoặc đảo chiều phụ thuộc (DIP)**, điển hình là biên giao tiếp với hạ tầng ngoài.
+
+          **2. Bảng đánh giá nơi NÊN vs KHÔNG CẦN tạo Interface**
+          | Ranh giới | Nên dùng Interface? | Lý do |
+          | :--- | :---: | :--- |
+          | **Business <-> Persistence / API ngoài** (`OrderRepository`, `PaymentGateway`) | **Nên** | Cô lập DB/HTTP ngoài, dễ thay bằng fake/in-memory khi test, hỗ trợ đổi nhà cung cấp |
+          | **Nhiều thuật toán thay thế** (`ShippingFeeStrategy`) | **Nên** | Áp dụng Strategy/Polymorphism mở rộng nhiều biến thể |
+          | **Controller -> Application Service** (chỉ 1 triển khai duy nhất) | **Thường không cần** | Concrete `OrderService` đã mock được bằng Mockito; tạo `OrderServiceImpl` chỉ gây thừa file |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Giao diện giá trị cao: cô lập dịch vụ gửi mail ngoài khỏi tầng Business
+          public interface EmailSender { void send(String to, String subject, String body); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý thực dụng:* Nếu tách thành multi-module Gradle (`business` không thấy `persistence`), việc đặt `interface` ở tầng Business là **bắt buộc** để Persistence cài đặt ngược lại (đảo chiều phụ thuộc).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ nhận diện sự phụ thuộc vòng giữa các package thuộc các tầng và tìm nguyên nhân thiết kế như thế nào?"
+        knowledge: "Phụ thuộc vòng (ví dụ Service A -> Service B -> Service A, hoặc Repository -> Service) thường xuất hiện khi đặt sai vị trí dữ liệu dùng chung, chia tầng không rõ ràng hoặc gọi ngược callback; phát hiện bằng kiểm tra cấu trúc import/IDE/công cụ phân tích phụ thuộc và giải quyết bằng cách trích phần chung xuống tầng dưới, gộp trách nhiệm hoặc đảo phụ thuộc qua interface/event."
+        answer: |
+          **1. Trả lời trực diện**
+          Phụ thuộc vòng giữa các package (`A -> B -> A`) phá vỡ tính đơn hướng của kiến trúc phân tầng; ta nhận diện bằng **phân tích đồ thị import / ArchUnit / JDepend** và giải quyết bằng cách tách phần dùng chung xuống tầng thấp hơn, đảo phụ thuộc qua interface hoặc dùng Domain Event.
+
+          **2. Nguyên nhân phổ biến & cách gỡ vòng phụ thuộc**
+          - **Service A gọi Service B và ngược lại:** Thường do cả hai cùng chứa logic lõi dùng chung hoặc phân ranh giới miền sai -> *Giải pháp:* Trích logic chung sang một Policy/Domain class tầng dưới, hoặc giao tiếp bất đồng bộ qua Event (`OrderPaidEvent`).
+          - **Tầng dưới tham chiếu tầng trên (`persistence -> service`):** Thường do Repository dùng lại DTO hoặc enum/constant nằm ở Service/Controller -> *Giải pháp:* Đẩy mô hình dữ liệu dùng chung hoặc interface vào tầng thấp hơn (hoặc vào Domain).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Vòng lặp: OrderService ──▶ PaymentService ──▶ OrderService (cập nhật trạng thái đơn)
+          Gỡ vòng:  OrderService ──▶ PaymentService ──(publish PaymentSucceededEvent)──▶ OrderEventListener
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy Spring Boot:* Lạm dụng `@Lazy` để che giấu lỗi `BeanCurrentlyInCreationException` khi hai Service gọi vòng nhau chỉ chữa triệu chứng khởi động, không chữa được lỗi thiết kế ranh giới.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ dùng quy tắc kiểm tra kiến trúc để ngăn lớp truy cập dữ liệu gọi trực tiếp mã giao diện ra sao?"
+        knowledge: "Tích hợp kiểm thử kiến trúc tự động (như ArchUnit trong bộ JUnit, hoặc tách module biên dịch riêng) với các luật dạng `noClasses().that().resideInAPackage('..repository..').should().dependOnClassesThat().resideInAPackage('..controller..')` chạy trực tiếp trên CI để phát hiện vi phạm ranh giới tầng ngay lúc build."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì chỉ nhắc nhở bằng code review thủ công dễ bị bỏ sót, ta dùng **kiểm thử kiến trúc tự động (ArchUnit trong JUnit)** hoặc **tách module biên dịch riêng** trên pipeline CI để chặn mọi phụ thuộc ngược ngay tại bước build.
+
+          **2. Hai cơ chế cưỡng chế ranh giới tầng hiệu quả**
+          - **ArchUnit (Fitness Function trong JUnit):** Quét bytecode ngay trong pha `test`, khai báo trực tiếp quy tắc `layeredArchitecture()` (ví dụ Repository không được truy cập Service/Controller; Controller chỉ gọi Service).
+          - **Multi-module Gradle/Maven:** Module `persistence` không khai báo dependency tới `web`/`presentation`, khiến mọi cố gắng `import` lớp giao diện đều báo lỗi biên dịch ngay trên IDE.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @ArchTest
+          static final ArchRule layeringRule = Architectures.layeredArchitecture().consideringAllDependencies()
+              .layer("Presentation").definedBy("..controller..")
+              .layer("Business").definedBy("..service..")
+              .layer("Persistence").definedBy("..repository..")
+              .whereLayer("Presentation").mayNotBeAccessedByAnyLayer()
+              .whereLayer("Business").mayOnlyBeAccessedByLayers("Presentation");
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Kinh nghiệm triển khai trên hệ cũ:* Nếu đưa ArchUnit vào codebase kế thừa đã có nhiều vi phạm cũ, hãy dùng `FreezingArchRule` của ArchUnit để khóa lại các vi phạm hiện hữu và chặn mọi vi phạm *mới* từ các PR tiếp theo.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Kiểm thử từng tầng và qua Ranh giới tầng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế unit test cho tầng nghiệp vụ mà không cần khởi chạy giao diện hoặc cơ sở dữ liệu như thế nào?"
+        knowledge: "Nhờ tầng nghiệp vụ không phụ thuộc vào framework web hay API DB trực tiếp, có thể khởi tạo service bằng constructor kèm test double (mock/fake repository và cổng ngoài) trong unit test thuần JUnit + Mockito, chạy nhanh hàng nghìn ca kiểm tra quy tắc và ngoại lệ nghiệp vụ trong vài giây."
+        answer: |
+          **1. Trả lời trực diện**
+          Nhờ tầng nghiệp vụ chỉ giao tiếp qua **POJO/interface thuần và Constructor Injection** (không dính `HttpServletRequest` hay SQL/ORM trực tiếp), ta viết **unit test JUnit + Test Double (Mock/Fake)** khởi tạo thẳng đối tượng Service trong RAM mà không cần dựng Web Server hay Database.
+
+          **2. Chiến lược viết Unit Test sạch cho tầng nghiệp vụ**
+          - **Thay thế tầng dưới bằng Test Double:** Truyền `InMemoryOrderRepository` (Fake) hoặc Mockito `@Mock` cho cổng thanh toán/repository qua constructor của Service.
+          - **Tập trung vào quy tắc và ngoại lệ biên:** Kiểm tra tính giá, chuyển trạng thái, ném ngoại lệ nghiệp vụ (`InsufficientStockException`) và hành vi ghi xuống cổng ngoài.
+          - **Không dùng `@SpringBootTest`:** Giữ thời gian chạy mỗi bộ test tính bằng mili-giây thay vì hàng chục giây khởi động Spring Context.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @Test
+          void shouldRejectOrderWhenStockInsufficient() {
+              OrderService svc = new OrderService(new InMemoryOrderRepo(), sku -> 0); // 0 tồn kho
+              assertThrows(InsufficientStockException.class, () -> svc.placeOrder("SKU-1", 2));
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy thường gặp:* Đừng phụ thuộc vào thứ tự lời gọi nội bộ (`verifyNoMoreInteractions` quá khắt khe); hãy assert vào **trạng thái kết quả trả về** hoặc **dữ liệu cuối cùng lưu trong FakeRepository** để không làm test dễ gãy khi refactor nội bộ Service.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ lựa chọn integration test nào để xác minh tầng truy cập dữ liệu thực hiện đúng hợp đồng như thế nào?"
+        knowledge: "Dùng kiểm thử tích hợp tầng dữ liệu (như `@DataJpaTest` kết hợp Testcontainers chạy engine DB thật và migration Flyway/Liquibase) để xác minh câu truy vấn SQL/JPQL, mapping entity-cột, ràng buộc khóa ngoại/unique và phân trang hoạt động đúng trên schema thực tế."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi sẽ sử dụng **Persistence Slice Test (`@DataJpaTest`) kết hợp với engine Database thật qua Testcontainers** và công cụ migration (`Flyway`/`Liquibase`) để xác minh toàn bộ truy vấn, ánh xạ cột và ràng buộc SQL hoạt động đúng trên schema thực tế.
+
+          **2. Những hợp đồng tầng Persistence cần kiểm chứng**
+          - **Cú pháp & ngữ nghĩa SQL/JPQL:** Các câu truy vấn native, `JOIN FETCH`, filter động, `GROUP BY` và phân trang trả đúng dữ liệu kỳ vọng.
+          - **Schema & Ràng buộc DB:** Khóa ngoại, `UNIQUE constraint`, độ dài `VARCHAR`, kiểu dữ liệu thời gian (`TIMESTAMP WITH TIME ZONE`) khớp giữa Entity và script migration.
+          - **Dịch ngoại lệ:** Xác nhận khi vi phạm unique constraint, tầng Persistence ném đúng ngoại lệ trừu tượng hợp đồng đã định nghĩa cho tầng Business.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          @DataJpaTest
+          @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+          class OrderRepositoryIT { /* Chạy Flyway + query trên PostgreSQL container thật */ }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy kinh điển:* Tránh dùng **H2 in-memory** giả lập PostgreSQL/MySQL cho các test SQL đặc thù (JSONB, `FOR UPDATE SKIP LOCKED`, `ON CONFLICT`), vì H2 thường cho kết quả sai khác với engine chạy thật trên production.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ thiết kế kiểm thử qua ranh giới giữa tầng trình bày và tầng nghiệp vụ để phát hiện sai lệch dữ liệu ra sao?"
+        knowledge: "Thực hiện kiểm thử qua ranh giới web-service (bằng `MockMvc` hoặc HTTP client thật) để xác nhận toàn bộ hợp đồng chuyển đổi: JSON request bind đúng vào DTO, validation trả đúng mã lỗi, service nhận đúng tham số và kết quả/ngoại lệ từ tầng nghiệp vụ được ánh xạ chuẩn xác thành JSON response và HTTP status."
+        answer: |
+          **1. Trả lời trực diện**
+          Sử dụng **Web Slice Test (`@WebMvcTest` + `MockMvc` hoặc `WebTestClient`)** để kiểm thử hợp đồng ngay tại ranh giới HTTP <-> Service: xác minh serialization JSON, Bean Validation, chuyển đổi tham số sang Service và ánh xạ ngược kết quả/ngoại lệ ra HTTP status.
+
+          **2. Các lỗi sai lệch dữ liệu thường bị phát hiện tại ranh giới này**
+          - **Sai binding / định dạng:** Tên trường JSON lệch với DTO (`camelCase` vs `snake_case`), sai format `LocalDate` ISO-8601, hoặc mất độ chính xác số thập phân tiền tệ.
+          - **Bỏ sót `@Valid`:** Controller quên gắn `@Valid` khiến request rỗng/âm vẫn lọt qua tầng Business.
+          - **Ánh xạ lỗi sai:** Ngoại lệ `OrderNotFoundException` từ Service bị `@RestControllerAdvice` trả nhầm thành `500` thay vì `404`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          mockMvc.perform(post("/api/orders").contentType(APPLICATION_JSON).content("{\"qty\":0}"))
+                 .andExpect(status().isBadRequest()); // Phát hiện ngay nếu thiếu @Valid/@Min(1)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Ranh giới kiểm thử rõ ràng:* Ở `@WebMvcTest`, ta mock tầng `Service` để kiểm tra riêng lớp vỏ HTTP/Validation/Advice; còn để kiểm tra luồng xuyên suốt từ HTTP xuống DB thật, phải bổ sung thêm Integration Test toàn luồng (`@SpringBootTest` + Testcontainers).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tránh việc mock toàn bộ các tầng làm một bài kiểm thử đi qua mã nhưng không kiểm chứng được hành vi thật như thế nào?"
+        knowledge: "Không viết integration test giả tạo trong đó mock luôn cả service lẫn repository rồi chỉ assert controller trả về giá trị đã stub; phân biệt rạch ròi unit test (mock ranh giới tầng dưới để test logic một tầng) với integration test (ghép nối tầng trình bày + nghiệp vụ + DB thật) để đảm bảo hợp đồng liên tầng được kiểm chứng."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh "bài test đi qua mọi dòng nhưng không kiểm chứng được gì", cần phân tách rạch ròi **Unit Test cô lập từng tầng** với **Integration Test ghép nối thật các tầng**, và **chỉ mock tại ranh giới hệ thống ngoài** (DB hoặc API bên thứ ba) trong các test tích hợp.
+
+          **2. Bảng chiến lược kiểm thử phân tầng (Testing Strategy)**
+          | Loại Test | Các tầng chạy thật | Mock / Fake ở đâu? | Mục tiêu kiểm chứng |
+          | :--- | :--- | :--- | :--- |
+          | **Unit Test (Business)** | Business / Domain | Mock/Fake `Repository` & cổng ngoài | Logic tính toán, chuyển trạng thái, điều kiện biên |
+          | **Web Slice Test** | Presentation + Advice | Mock `Service` | Routing, JSON binding, Validation, HTTP status |
+          | **Data Integration Test** | Persistence + DB thật | Không mock DB (dùng Testcontainers) | SQL/JPQL, schema migration, transaction |
+          | **End-to-End API Test** | Presentation + Business + Persistence + DB thật | Chỉ stub API đối tác ngoài (WireMock) | Hợp đồng xuyên suốt nhiều tầng + `@Transactional` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Test giả tạo (cần tránh): Test gọi Service thật nhưng mock cả Mapper, Validator, Policy và Repository -> chỉ test các câu lệnh when().thenReturn().
+          Test giá trị thật: Integration Test gọi POST /orders -> chạy Controller + Service + JPA + Postgres container thật -> kiểm tra bản ghi trong DB.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Dấu hiệu cảnh báo:* Nếu một bài test có 20 dòng `when(...).thenReturn(...)` dài hơn cả code sản xuất và luôn xanh ngay cả khi bạn sửa sai SQL hay sửa sai annotation `@Transactional`, bài test đó đang test mock chứ không test phần mềm.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Đánh đổi hiệu năng, Cấu trúc theo tính năng và Giới hạn phân tầng"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích ảnh hưởng của nhiều lần chuyển tiếp giữa các tầng tới độ trễ của một yêu cầu ra sao?"
+        knowledge: "Trong một tiến trình JVM, chi phí gọi hàm qua tầng rất nhỏ, nhưng độ trễ thực tế thường đến từ việc ánh xạ lặp đi lặp lại các cây DTO lớn, tải thừa cột/bảng từ ORM qua nhiều lớp trung chuyển (N+1 hoặc không tối ưu projection đọc) và mở transaction quá dài; cần đo profile thực tế trước khi gộp tầng."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong cùng một tiến trình JVM, chi phí gọi hàm xuyên qua 3–4 tầng chỉ tính bằng nanosecond và gần như không đáng kể; độ trễ thực tế phát sinh từ **tải thừa dữ liệu DB (ORM N+1, select toàn bộ đồ thị Entity)**, **ánh xạ lặp lại các cây DTO lớn** và **mở transaction kéo dài**.
+
+          **2. Phân tích nguồn gây chậm thực sự khi qua nhiều tầng**
+          - **Over-fetching ở tầng Persistence:** Vì muốn tái sử dụng một `OrderRepository.findById()` dùng chung, màn hình danh sách chỉ cần 3 cột vẫn bị tải cả đồ thị `Order -> Items -> Customer -> Addresses`.
+          - **Ánh xạ trùng lặp & Memory churn:** Chuyển `Entity -> DomainModel -> ApplicationResult -> HttpDto` cho danh sách hàng nghìn bản ghi tạo áp lực GC lớn.
+          - **Mở transaction quá rộng:** Giữ DB connection suốt quá trình lắp ráp dữ liệu không cần thiết.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tối ưu luồng đọc mà vẫn giữ ranh giới tầng: dùng Read Projection trực tiếp ở Persistence
+          public interface OrderQueryRepository {
+              List<OrderListItemView> findSummaryByCustomer(String customerId); // SELECT đúng 3 cột cần thiết
+          }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Nguyên tắc tối ưu:* Luôn **profile và đo thời gian từng chặng** trước khi phá bỏ ranh giới tầng; phần lớn trường hợp chỉ cần tách riêng luồng đọc (DTO Projection / Open Read Layer) thay vì xóa bỏ phân tầng ở luồng ghi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định khi nào các tầng quá mỏng chỉ chuyển tiếp lời gọi và làm tăng chi phí bảo trì như thế nào?"
+        knowledge: "Nhận diện mẫu đối xứng rỗng (architecture sinkhole): hàng loạt phương thức trong Controller và Service chỉ gọi `return nextLayer.doX(dto)` mà không thêm validation, chuyển đổi ngữ nghĩa, bảo mật hay phối hợp transaction nào. Khi tỷ lệ pass-through cao, cần xem xét cho phép đọc thẳng qua query service nhẹ hoặc tinh giản tầng thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta nhận diện tình trạng phân tầng thừa thông qua phản mẫu **Architecture Sinkhole**: hàng loạt lớp/phương thức ở tầng giữa chỉ làm động tác trung chuyển rỗng (`return lowerLayer.getX(id)`) mà không thêm bất kỳ quy tắc, validation, bảo mật hay kiểm soát transaction nào.
+
+          **2. Dấu hiệu nhận biết & Cách xử lý thực dụng**
+          - **Dấu hiệu đo được:** Trên 70–80% phương thức trong Service chỉ là 1 dòng gọi thẳng Repository và trả kết quả y nguyên; mỗi lần thêm 1 trường dữ liệu nhỏ phải sửa song song 4–5 file giống hệt nhau.
+          - **Cách tinh giản an toàn:**
+            - Với **màn hình tra cứu/báo cáo đọc thuần túy:** Cho phép dùng *Open Layer* hoặc một `QueryService`/`ReadFacade` gọn nhẹ bỏ qua các lớp trung gian vô ích.
+            - Với **ứng dụng CRUD cực đơn giản:** Cân nhắc giảm xuống 2–3 tầng gọn nhẹ thay vì ép tách `Application` + `Domain` + `Mapper` máy móc.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Architecture Sinkhole: Service không làm gì ngoài chuyển tiếp
+          public CategoryDto getCategory(Long id) { return categoryMapper.toDto(categoryRepo.findById(id)); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Quy tắc 20/80 (Mark Richards):* Trong kiến trúc phân tầng thực tế, có một tỷ lệ nhỏ pass-through (~20%) là bình thường để giữ nhất quán; chỉ đáng báo động khi *phần lớn* hệ thống đều rỗng và không có logic nào ở giữa.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá khả năng tái sử dụng tầng nghiệp vụ khi thêm giao diện web, dòng lệnh hoặc tác vụ nền ra sao?"
+        knowledge: "Tầng nghiệp vụ được thiết kế sạch (nhận mô hình đầu vào trung tính, tự quản lý giao dịch và lỗi nghiệp vụ) sẽ cho phép cả REST controller, CLI command, message listener hay scheduled job cùng gọi trực tiếp mà không phải sửa lại logic lõi; nếu thêm kênh mới mà phải viết lại quy tắc tức là tầng nghiệp vụ đã bị rò rỉ lên presentation."
+        answer: |
+          **1. Trả lời trực diện**
+          Khả năng thêm nhanh **CLI, Scheduled Job hoặc Message Consumer** mà **không cần sửa code tầng nghiệp vụ** chính là bài kiểm tra thực tế rõ nhất cho chất lượng tách tầng.
+
+          **2. Tiêu chí đánh giá tính tái sử dụng của tầng Business**
+          - **Đầu vào/Đầu ra trung tính:** Service nhận `Command`/`POJO` chuẩn và trả kết quả/ngoại lệ nghiệp vụ, không đòi `HttpServletRequest`, `Model` MVC hay `ResponseEntity`.
+          - **Tự chủ giao dịch và phân quyền nghiệp vụ:** Khi gọi từ `@Scheduled` job hay Kafka listener, `@Transactional` và các kiểm tra bất biến vẫn chạy trọn vẹn như khi gọi từ REST Controller.
+          - **Dấu hiệu thất bại:** Nếu phải copy-paste điều kiện nghiệp vụ từ Controller sang Job hoặc phải giả lập HTTP request mới gọi được Service, tầng nghiệp vụ đã bị rò rỉ lên Presentation.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Cùng một OrderExpirationService được tái sử dụng bởi cả Admin REST API và Nightly Scheduler
+          @Scheduled(cron = "0 0 * * * *")
+          void expireUnpaidOrders() { orderService.expireOrdersOlderThan(clock.instant().minus(Duration.ofHours(24))); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy bảo mật/ngữ cảnh:* Khi gọi lại Service từ Scheduled Job hoặc Async Consumer, chú ý `SecurityContextHolder` của web thường rỗng — nên truyền `ActorContext` (hoặc `SystemActor`) tường minh thay vì đọc ngầm thread-local web bên trong Service.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt kiến trúc phân tầng với thiết kế chia hệ thống thành các module theo tính năng như thế nào?"
+        knowledge: "Phân tầng (package-by-layer) gom các lớp theo vai trò kỹ thuật ngang hàng (`controllers/`, `services/`, `repositories/`), dễ làm tính năng bị phân mảnh nhiều nơi và mọi module dễ chọc chéo nhau; chia theo tính năng (package-by-feature / vertical slice) gom toàn bộ các phần phục vụ một nghiệp vụ (`orders/`, `payments/`) vào một module có độ kết dính cao."
+        answer: |
+          **1. Trả lời trực diện**
+          **Package-by-layer (theo tầng kỹ thuật)** gom các lớp có cùng vai trò kỹ thuật đứng cạnh nhau trên trục ngang, trong khi **Package-by-feature / Modular (theo tính năng)** gom toàn bộ các thành phần phục vụ cùng một nghiệp vụ đứng chung một module trên trục dọc.
+
+          **2. Bảng so sánh Package-by-Layer vs. Package-by-Feature**
+          | Tiêu chí | Chia theo Tầng (`controller/`, `service/`, `repo/`) | Chia theo Tính năng (`orders/`, `payments/`, `shipping/`) |
+          | :--- | :--- | :--- |
+          | **Trục tổ chức** | Ngang theo vai trò kỹ thuật | Dọc theo miền nghiệp vụ / use case |
+          | **Độ kết dính (Cohesion)** | Thấp theo nghiệp vụ; 1 tính năng rải ở 4–5 thư mục | Cao; mọi thứ của tính năng nằm gần nhau |
+          | **Khả năng đóng gói (Encapsulation)** | Kém: mọi class thường phải để `public` để tầng khác gọi | Tốt: có thể ẩn chi tiết nội bộ bằng `package-private` |
+          | **Phù hợp khi** | Hệ thống nhỏ, ít tính năng | Hệ thống vừa/lớn, nhiều nhóm làm song song |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          By-Layer: controllers/{Order,Payment}Controller | services/{Order,Payment}Service
+          By-Feature: orders/{OrderController, OrderService, OrderRepo} | payments/{PaymentController, ...}
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Điểm cốt lõi:* Phân tầng kỹ thuật và chia theo tính năng **không loại trừ nhau**; thực tế không thể cứ chia `orders/` rồi nhét hết SQL, HTTP và nghiệp vụ vào một class duy nhất mà vẫn cần phân tách trách nhiệm bên trong.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phối hợp cách chia theo tầng và theo tính năng để người phát triển tìm đúng vị trí chỉnh sửa dễ dàng ra sao?"
+        knowledge: "Áp dụng cách tổ chức lai thực dụng: chia cấp cao theo tính năng/bounded context (`order`, `billing`, `inventory`) để cô lập phạm vi nghiệp vụ, rồi bên trong mỗi tính năng mới tổ chức theo tầng (`api`/`web`, `application`/`domain`, `infrastructure`) nhằm giữ cả tính kết dính theo nghiệp vụ lẫn tách biệt trách nhiệm kỹ thuật."
+        answer: |
+          **1. Trả lời trực diện**
+          Cách phối hợp hiệu quả nhất trong dự án Java thực tế là **tính năng ở cấp ngoài, tầng kỹ thuật ở cấp trong**: chia các package/module cấp cao theo miền nghiệp vụ (`order`, `billing`, `inventory`), rồi bên trong mỗi miền mới tách các tầng `web`, `application`, `domain`, `persistence`.
+
+          **2. Lợi ích của mô hình lai (Feature-First, Layer-Inside)**
+          - **Tìm mã nguồn tức thì:** Khi sửa tính năng *Thanh toán*, kỹ sư mở đúng thư mục `billing/` và thấy đủ Controller, Service, Domain, Repository của nghiệp vụ đó nằm cạnh nhau.
+          - **Đóng gói chặt bằng Java visibility:** Các lớp nội bộ của `billing.persistence` hay `billing.domain` có thể ẩn khỏi `order`, chỉ lộ ra ngoài một `BillingFacade` hoặc các DTO/Event công khai.
+          - **Sẵn sàng tách microservice/module:** Khi cần tách `billing` ra dịch vụ riêng sau này, toàn bộ code và ranh giới đã nằm gọn trong một cây thư mục.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          com.shop/
+          ├── order/    (web/ | application/ | domain/ | persistence/)
+          ├── billing/  (web/ | application/ | domain/ | persistence/)
+          └── shared/   (Money, Clock, DomainEvent)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý giao tiếp giữa các feature:* Không cho `order.application` gọi thẳng `billing.persistence.InvoiceRepository`; mọi giao tiếp liên module phải đi qua API công khai của module kia (`billing.application`) hoặc sự kiện bất đồng bộ.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát việc nhiều tính năng dùng chung một tầng truy cập dữ liệu khiến thay đổi nhỏ ảnh hưởng rộng như thế nào?"
+        knowledge: "Khi mọi tính năng đều gọi chung một `OrderRepository` phình to hoặc join trực tiếp bảng của nhau, chỉnh sửa một query dễ làm hỏng báo cáo hay màn hình khác; cần tách riêng các query model phục vụ từng màn hình, giữ ranh giới sở hữu dữ liệu theo module và viết integration test hợp đồng cho các truy vấn dùng chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tầng Persistence trở thành "nút cổ chai dùng chung" giữa nhiều tính năng, cần **tách các truy vấn đọc chuyên biệt theo từng màn hình/tính năng (Query Separation)**, xác lập **quyền sở hữu bảng dữ liệu theo module**, và khóa các truy vấn dùng chung còn lại bằng **Integration Test hợp đồng**.
+
+          **2. Giải pháp xử lý chi tiết**
+          - **Tách Query Model theo use case:** Thay vì sửa đi sửa lại một `findOrderDetails()` cho cả màn hình Checkout, Admin lẫn Xuất PDF, tách thành `CheckoutOrderReadDao`, `AdminOrderSearchDao` với DTO projection riêng.
+          - **Quyền sở hữu dữ liệu (Data Ownership):** Chỉ module `order` mới có quyền ghi vào bảng `orders`; các module khác không tự ý viết SQL `JOIN` chéo bảng nội bộ hoặc sửa trực tiếp trạng thái bảng của `order`.
+          - **Test bảo vệ hợp đồng dùng chung:** Mọi phương thức repository còn dùng chung bởi nhiều service phải có Integration Test khóa rõ điều kiện lọc, sắp xếp và trường hợp rỗng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Thay vì 1 OrderRepository khổng lồ với 40 hàm phục vụ 6 team -> tách cổng đọc hẹp theo từng nhu cầu
+          interface OrderCheckoutViewQuery { Optional<CheckoutSummary> findForCheckout(String orderId); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bẫy phổ biến:* Trong kiến trúc phân tầng cổ điển, bảng DB thường là nơi mọi tính năng âm thầm móc nối chéo nhau (shared database coupling); tách truy vấn theo use case và giữ quy tắc sở hữu bảng giúp ngăn hiệu ứng domino khi sửa schema.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định khi nào một mô hình phân tầng phù hợp với ứng dụng CRUD có yêu cầu nghiệp vụ đơn giản ra sao?"
+        knowledge: "Kiến trúc phân tầng 3 lớp là lựa chọn tối ưu cho ứng dụng CRUD/quản trị vừa và nhỏ vì cấu trúc quen thuộc, dễ tuyển người và triển khai nhanh, ít chi phí trừu tượng hóa ban đầu (như event bus hay ports/adapters phức tạp) khi luồng xử lý chủ yếu là xác thực đầu vào và đọc/ghi thẳng xuống một database."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiến trúc phân tầng 3 lớp cổ điển (`Presentation -> Service -> Repository`) là **lựa chọn tối ưu về chi phí–hiệu quả** khi ứng dụng chủ yếu là **CRUD, quản trị dữ liệu, quy tắc nghiệp vụ đơn giản** và lưu trữ tập trung trên một cơ sở dữ liệu.
+
+          **2. Điều kiện nhận biết mức độ phù hợp cao**
+          - **Luồng dữ liệu thẳng:** Đa số tính năng là nhận form/JSON, kiểm tra ràng buộc cơ bản, đọc/ghi DB rồi trả kết quả, ít máy trạng thái phức tạp hay quy tắc đa thực thể chồng chéo.
+          - **Yêu cầu tốc độ ra sản phẩm (Time-to-market):** Đội ngũ quen thuộc sẵn với Spring MVC/JPA hoặc mô hình 3 tầng, không tốn chi phí boilerplate dựng Ports, Adapters, Event Bus hay CQRS.
+          - **Ranh giới triển khai gọn:** Một ứng dụng monolith kết nối một DB quan hệ duy nhất, dễ kiểm soát transaction ACID.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Phù hợp 3-layer: CMS quản lý bài viết, cổng quản trị danh mục sản phẩm nội bộ, hệ thống khai báo cấu hình.
+          Không tối ưu nếu ép 3-layer đơn giản cho: Lõi ngân hàng đa luồng tích hợp 8 đối tác, hoặc hệ thống event-driven phức tạp.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Tư duy kiến trúc thực tế:* Chọn 3 tầng cho bài toán CRUD không phải là "thiết kế kém" — áp dụng Hexagonal/Microservices cho một ứng dụng CRUD nhỏ mới là **over-engineering**. Quan trọng là giữ mã sạch để sau này có thể tiến hóa nếu nghiệp vụ phình to.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ phân tích hạn chế của kiến trúc phân tầng khi nghiệp vụ phức tạp và cần thử nghiệm nhiều cách tích hợp như thế nào?"
+        knowledge: "Trong phân tầng truyền thống hướng xuống dưới, tầng nghiệp vụ phụ thuộc trực tiếp vào tầng Persistence ở dưới cùng nên mô hình miền dễ bị kéo theo cấu trúc bảng DB (database-centric); khi nghiệp vụ phức tạp hoặc tích hợp nhiều broker/API đối tác hay thay đổi, việc cô lập miền cốt lõi khỏi chi tiết kỹ thuật trở nên gượng gạo."
+        answer: |
+          **1. Trả lời trực diện**
+          Hạn chế lớn nhất của kiến trúc phân tầng truyền thống nằm ở **chiều phụ thuộc hướng xuống hạ tầng (`Business -> Persistence`)**: tầng nghiệp vụ cốt lõi bị phụ thuộc vào tầng lưu trữ và mô hình bảng DB, khiến việc cô lập logic miền phức tạp hoặc hoán đổi nhiều cơ chế tích hợp trở nên nặng nề.
+
+          **2. Ba giới hạn rõ nét khi hệ thống phức tạp lên**
+          - **Tư duy hướng Database (Database-centric):** Lập trình viên hay thiết kế bảng SQL/JPA Entity trước rồi mới viết Service xoay quanh các bảng đó, làm mô hình miền bị kéo lệch theo khóa ngoại và ORM thay vì ngôn ngữ nghiệp vụ.
+          - **Khó cô lập khi thử nghiệm tích hợp:** Khi nghiệp vụ cần gọi xen kẽ DB, Kafka, Redis và 3 API đối tác hay thay đổi, đặt tất cả dưới tầng Business theo chiều phân tầng cứng khiến lớp Service vẫn bị ảnh hưởng mỗi khi mô hình dữ liệu đối tác hoặc persistence thay đổi.
+          - **Xu hướng phình God Service & Anemic Model:** Logic phân tán vào nhiều Service gọi chéo nhau thay vì hội tụ vào các Aggregate miền giàu hành vi.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Phân tầng cổ điển: Domain/Service ──▶ JPA Entity / Persistence (Nghiệp vụ lệ thuộc cấu trúc Persistence)
+          Khi phức tạp cần đảo chiều: Domain/Application ◀── Infrastructure Adapters (Hạ tầng lệ thuộc hợp đồng miền)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Điểm ăn điểm khi trả lời:* Kiến trúc phân tầng cổ điển có thể **tiến hóa êm ái** sang Ports & Adapters ngay trong cùng codebase bằng cách áp dụng Dependency Inversion (đưa interface Repository/Gateway vào tầng Business/Domain).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ so sánh cách kiểm soát phụ thuộc của kiến trúc phân tầng với hướng ports và adapters trong một tình huống thay database ra sao?"
+        knowledge: "Trong phân tầng cổ điển, tầng Business gọi thẳng lớp Repository thuộc tầng Data nên khi thay DB (hoặc tách sang API ngoài), chữ ký/entity DB dễ làm rung chuyển tầng nghiệp vụ; với Ports & Adapters (Hexagonal), tầng nghiệp vụ định nghĩa interface Port đầu ra và tầng hạ tầng triển khai Adapter (Dependency Inversion), giúp thay đổi DB mà không sửa dòng mã nào ở lõi nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thay đổi cơ sở dữ liệu (ví dụ từ SQL sang NoSQL hoặc sang API ngoài), **Layered truyền thống** dễ làm rung chuyển tầng nghiệp vụ vì Business phụ thuộc thẳng xuống Persistence, còn **Ports & Adapters (Hexagonal)** đảo ngược phụ thuộc qua interface Port nên lõi nghiệp vụ **không phải sửa bất kỳ dòng mã nào**.
+
+          **2. Bảng so sánh trong kịch bản thay Database**
+          | Tiêu chí | Layered Architecture (Truyền thống) | Ports & Adapters (Hexagonal) |
+          | :--- | :--- | :--- |
+          | **Chiều phụ thuộc** | `Business -> Persistence` (gọi thẳng Repository/JPA Entity) | `Business/Domain <- Infrastructure` (DIP: Adapter phụ thuộc Port) |
+          | **Nơi định nghĩa hợp đồng** | Tầng Data / Repository (`Spring Data JpaRepository`) | Tầng Core / Application (`OrderPort` dùng Domain Model thuần) |
+          | **Tác động khi đổi DB** | Dễ phải sửa Service nếu chữ ký `JpaRepository` hay `@Entity` đổi | Chỉ viết Adapter mới triển khai `OrderPort`; Core giữ nguyên 100% |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Hexagonal: Port nằm trong lõi nghiệp vụ; PostgresAdapter hoặc MongoAdapter ở ngoài cài đặt lại
+          public interface OrderStorePort { void save(DomainOrder order); }
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Trade-off thực tế:* Ports & Adapters không miễn phí — bạn phải viết thêm lớp mapping chuyển đổi giữa Domain Model và JPA/Document Entity tại Adapter; do đó chỉ đáng đầu tư khi lõi nghiệp vụ thực sự phức tạp hoặc có nhu cầu tách hạ tầng rõ rệt.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tái cấu trúc sang Phân tầng và Đánh giá thiết kế"
+    questions:
+      - index: 0
+        question: "Bạn sẽ lập kế hoạch tách một ứng dụng nguyên khối có controller chứa cả truy vấn và logic nghiệp vụ thành các tầng như thế nào?"
+        knowledge: "Áp dụng chiến lược tái cấu trúc tăng dần (strangler / extract layer từng bước theo lát cắt dọc chức năng): giữ nguyên hợp đồng API ngoài và thêm bộ test đặc trưng (characterization test), sau đó trích từng luồng từ Controller sang Service mới và tách các truy vấn thô sang Repository thay vì viết lại toàn bộ hệ thống một lần."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi sẽ lập kế hoạch tái cấu trúc **tăng dần theo từng lát cắt dọc (endpoint/use case)** chứ không viết lại toàn bộ một lần: khóa hành vi API bằng test trước, rồi trích lần lượt từng luồng ra `Service` và `Repository` trong khi vẫn phát hành bình thường.
+
+          **2. Lộ trình 4 bước tách tầng an toàn từ Fat Controller**
+          1. **Khóa ranh giới ngoài (Safety Net):** Viết API/Integration Characterization Tests cho endpoint đang sửa để khóa JSON response, mã lỗi và trạng thái DB.
+          2. **Tách truy vấn dữ liệu (Extract Repository):** Rút toàn bộ `JdbcTemplate`/`EntityManager`/SQL ra `Repository` (ban đầu có thể gọi từ Controller hoặc Service mới).
+          3. **Tách điều phối nghiệp vụ (Extract Service):** Chuyển logic tính toán, kiểm tra bất biến và `@Transactional` từ Controller vào `Service`; giữ nguyên hợp đồng đầu vào/ra ở Controller.
+          4. **Khóa quy tắc kiến trúc:** Thêm luật ArchUnit cho các module đã tách xong để ngăn code mới quay lại đặt SQL vào Controller.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sprint 1: /orders/cancel (viết API test -> trích OrderRepo -> trích OrderCancelService)
+          Sprint 2: /orders/checkout -> lặp lại từng endpoint có mức thay đổi cao nhất
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Sai lầm kinh điển:* Đóng băng tính năng mới 2 tháng để chia lại toàn bộ codebase thành 3 thư mục một lượt; cách này dễ gây xung đột merge lớn và rủi ro hồi quy không kiểm soát được.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn thứ tự di chuyển các chức năng sang tầng phù hợp mà vẫn giữ kết quả hoạt động của hệ thống như thế nào?"
+        knowledge: "Ưu tiên tách từ các chức năng có ít phụ thuộc chéo hoặc có tỷ lệ thay đổi/lỗi cao nhất: trước hết trích các khối truy vấn dữ liệu ra Repository để gom SQL một chỗ, tiếp theo tách phần tính toán và quy tắc nghiệp vụ thuần túy ra Service/Domain, để lại ở Controller phần binding HTTP, validation cú pháp và ánh xạ phản hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta ưu tiên di chuyển **những chức năng có rủi ro thay đổi cao hoặc ít phụ thuộc chéo nhất trước**, và trong mỗi chức năng tách theo thứ tự **từ ngoài vào trong: gom truy vấn xuống Repository trước -> tách logic thuần sang Service/Domain -> làm mỏng Controller**.
+
+          **2. Lý do chọn thứ tự này**
+          - **Tách Repository trước:** Gom các câu SQL rải rác về một nơi giúp dễ kiểm tra index, tái sử dụng query và không chạm tới luồng điều khiển phức tạp ở bước đầu.
+          - **Tách quy tắc thuần túy tiếp theo:** Các hàm tính giá, thuế, trạng thái không cần HTTP context dễ trích ra Service/Domain và gắn unit test nhanh nhất.
+          - **Làm mỏng Controller sau cùng:** Khi SQL và nghiệp vụ đã rút hết ra ngoài, Controller tự nhiên thu gọn về binding JSON, `@Valid` và map `ResponseDto`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          FatController (HTTP + Logic + SQL)
+            ─Bước 1─▶ Controller (HTTP + Logic) -> Repository (SQL)
+            ─Bước 2─▶ Controller (HTTP) -> Service (Logic + Tx) -> Repository (SQL)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Mẹo thực tế:* Đừng cố chuyển hàm phức tạp nhất, nhiều biến chia sẻ nhất ở ngay bước đầu; tách một hai chức năng nhỏ/độc lập trước để kiểm chứng bộ test hồi quy và thiết lập mẫu chuẩn cho cả nhóm theo.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng test hiện có và kiểm tra hồi quy để bảo vệ hành vi khi refactor ranh giới giữa các tầng ra sao?"
+        knowledge: "Trước khi di chuyển mã giữa các tầng, phải thiết lập lưới an toàn bằng test ở ranh giới ngoài (API/integration test giữ nguyên request -> response và trạng thái DB kỳ vọng); mỗi bước tách lớp nhỏ đều chạy lại bộ hồi quy đó để bảo đảm không làm lệch hành vi, transaction hay mã lỗi trả về."
+        answer: |
+          **1. Trả lời trực diện**
+          Để refactor ranh giới tầng không làm lệch hành vi, phải bảo vệ bằng **kiểm thử ở ranh giới ngoài (API Integration Tests)** giữ nguyên cặp `HTTP Request -> HTTP Response + DB State`, và chạy lại bộ test này sau **mỗi bước di chuyển nhỏ**.
+
+          **2. Cơ chế lưới an toàn khi di chuyển mã giữa các tầng**
+          - **Không dùng test phụ thuộc cấu trúc nội bộ:** Các unit test mock sâu vào class nội bộ sẽ gãy khi chuyển code từ Controller sang Service; ngược lại, API Integration Test (như `MockMvc` / `RestAssured` + Testcontainers) không quan tâm code nằm ở tầng nào mà chỉ kiểm tra kết quả quan sát được.
+          - **Kiểm tra đủ các hành vi ngầm:** Ngoài status `200`, phải assert thêm payload JSON, mã lỗi `4xx`, thứ tự rollback `@Transactional` khi có lỗi và các bản ghi thực tế trong DB.
+          - **Bổ sung Unit Test cho lớp mới:** Ngay khi tách xong `OrderService`, viết thêm Unit Test trực tiếp trên Service mới đó.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Before & After mỗi micro-commit tách tầng:
+            [POST /orders] -> [Assert HTTP 201 + JSON body + row count in DB] -> phải XANH 100% không sửa test!
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Lưu ý về transaction khi tách:* Khi rút code từ Controller không có `@Transactional` vào Service có `@Transactional`, cần chạy test kiểm tra trường hợp lỗi giữa chừng xem hành vi rollback có thay đổi bất ngờ so với trước không.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá hiệu quả phân tầng qua khả năng kiểm thử, độ kết dính và mức độ phụ thuộc giữa các lớp như thế nào?"
+        knowledge: "Đo bằng các dấu hiệu thực tế khi phát triển: có thể unit test tầng nghiệp vụ mà không dựng server/DB không (testability); các lớp trong một tầng có tập trung một trách nhiệm gắn kết không (cohesion); và đồ thị phụ thuộc có giữ được một chiều từ trên xuống, không vòng lặp hay rò rỉ kiểu dữ liệu tầng dưới lên tầng trên không (coupling)."
+        answer: |
+          **1. Trả lời trực diện**
+          Hiệu quả của kiến trúc phân tầng không nằm ở số lượng thư mục mà được đánh giá qua ba thước đo kỹ thuật cụ thể: **Testability (khả năng kiểm thử cô lập)**, **Cohesion (độ kết dính trách nhiệm)** và **Coupling (chiều phụ thuộc đơn hướng)**.
+
+          **2. Bảng tiêu chí đánh giá chất lượng phân tầng**
+          | Tiêu chí | Dấu hiệu đạt chuẩn | Dấu hiệu phân tầng thất bại |
+          | :--- | :--- | :--- |
+          | **Testability** | Unit test tầng Business chạy thuần JUnit trong vài mili-giây không cần Web/DB | Mọi test đều phải bật `@SpringBootTest` + Docker DB |
+          | **Cohesion** | Lớp chỉ đổi vì một lý do rõ ràng (HTTP / Luật nghiệp vụ / SQL) | God Service 2,000 dòng vừa parse chuỗi vừa ghép SQL |
+          | **Coupling** | Đồ thị phụ thuộc 1 chiều, không vòng lặp, không rò rỉ `Entity`/HTTP qua biên | Controller đụng SQL; Service nhận `HttpServletRequest` |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Kiểm tra nhanh trong code review:
+            - Service có import javax/jakarta.servlet hoặc org.springframework.web.* không? (Nếu có -> sai)
+            - Đổi cấu trúc 1 bảng DB có làm gãy file nào trong package ..controller.. không? (Nếu có -> rò rỉ Entity)
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Góc nhìn thực tiễn:* Ngoài 3 tiêu chí tĩnh, hãy quan sát **tốc độ thêm tính năng mới và tỷ lệ merge conflict**: nếu 1 thay đổi nhỏ vẫn phải đụng quá nhiều lớp trung gian vô nghĩa, cấu trúc phân tầng đang có vấn đề.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xử lý bất đồng khi hai nhóm đều muốn đặt một quy tắc quan trọng tại tầng của mình như thế nào?"
+        knowledge: "Giải quyết dựa trên tiêu chí kỹ thuật thay vì sở thích cá nhân: đối chiếu bản chất quy tắc (lọc cú pháp giao thức vs bất biến nghiệp vụ đa kênh vs toàn vẹn dữ liệu mức lưu trữ), xem xét khả năng bị bỏ qua khi gọi từ kênh khác và khả năng kiểm thử độc lập; quy tắc nghiệp vụ cốt lõi luôn thuộc tầng nghiệp vụ và được ghi lại bằng ADR."
+        answer: |
+          **1. Trả lời trực diện**
+          Tôi sẽ giải quyết bất đồng bằng **tiêu chí kiến trúc khách quan** dựa trên bản chất của quy tắc, phạm vi kênh gọi và yêu cầu toàn vẹn dữ liệu, rồi ghi lại quyết định bằng một **ADR** ngắn gọn thay vì tranh luận theo sở thích từng nhóm.
+
+          **2. Khung 3 câu hỏi phân định vị trí đặt quy tắc**
+          - **Quy tắc này bảo vệ giao thức hay bảo vệ nghiệp vụ?** Kiểm tra định dạng JSON/header -> **Presentation**; quy tắc đúng trên mọi kênh (REST, Batch, Kafka) -> **Business**.
+          - **Nếu đặt ở tầng trên, có kênh nào gọi tắt làm lọt quy tắc không?** Nếu có background job hoặc service khác cùng gọi -> bắt buộc đặt ở **Business** (và thêm ràng buộc toàn vẹn như `UNIQUE` ở **Persistence/DB** nếu cần chống race condition).
+          - **Đặt ở đâu thì unit test nhanh và rõ nghĩa nhất?** Quy tắc tính toán/trạng thái nên nằm ở **Business/Domain** để test không phụ thuộc HTTP hay DB.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Ví dụ bất đồng "Mỗi khách chỉ dùng mã giảm giá 1 lần":
+            - Presentation: chỉ kiểm tra mã không rỗng (@NotBlank).
+            - Business: kiểm tra điều kiện áp dụng và trạng thái đơn.
+            - Persistence (DB): đặt UNIQUE(customer_id, coupon_id) để khóa cứng chống race condition đồng thời.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Phối hợp đa tầng (Defense in Depth):* Một số quy tắc quan trọng (như tính duy nhất hay số dư không âm) vừa cần **kiểm tra ở tầng Business** để trả thông báo nghiệp vụ đẹp, vừa cần **ràng buộc ở tầng Persistence/DB** (`UNIQUE`, `CHECK`) làm chốt chặn an toàn cuối cùng.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xem xét lại thiết kế khi một thay đổi nhỏ phải sửa đồng thời controller, service, repository và nhiều kiểu dữ liệu trung gian ra sao?"
+        knowledge: "Hiện tượng Shotgun Surgery / 'sửa một trường phải chạm 6 file' là tín hiệu cảnh báo việc phân tầng bị quá tay (over-engineering) hoặc ánh xạ DTO thừa thãi qua các lớp pass-through; cần đánh giá gộp bớt lớp trung gian rỗng, dùng chung cấu trúc hợp lý hoặc chuyển sang tổ chức theo lát cắt dọc (vertical slice) cho các màn hình CRUD đơn giản."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thêm một trường nhỏ mà phải sửa đồng thời 6–8 file qua mọi tầng, đó là triệu chứng **Over-layering / Shotgun Surgery**: cần rà soát để **loại bỏ các lớp chuyển tiếp rỗng (pass-through DTOs)** và cân nhắc áp dụng **Vertical Slice / Open Read Layer** cho các màn hình CRUD đơn giản.
+
+          **2. Các bước rà soát và tinh giản thiết kế**
+          - **Kiểm tra số lượng DTO trùng lặp:** Nếu `HttpReqDto`, `ServiceCommand`, `DomainInput`, `PersistenceModel` đều có 10 trường giống hệt nhau không chuyển đổi gì, hãy gộp lớp trung gian thừa (ví dụ Controller truyền thẳng model dữ liệu sạch xuống Service cho CRUD đơn giản).
+          - **Tách luồng Đọc khỏi luồng Ghi (CQRS nhẹ):** Cho phép truy vấn hiển thị đi qua `QueryHandler` / Projection gọn nhẹ trực tiếp từ DB ra DTO màn hình, chỉ giữ phân tầng chặt cho luồng Ghi phức tạp.
+          - **Đưa các lớp cùng tính năng về gần nhau (Package-by-feature):** Giảm chi phí di chuyển giữa quá nhiều thư mục ngang khi chỉnh sửa một tính năng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Trước (Over-engineered CRUD): CreateReq -> CreateCmd -> Entity -> CreateResult -> CreateResp (5 class giống hệt)
+          Sau (Pragmatic): Luồng đọc dùng Projection trực tiếp; luồng CRUD đơn giản dùng 3 tầng gọn không lớp chuyển tiếp rỗng.
+          ```
+
+          **4. Lưu ý thực tế / Bẫy phỏng vấn**
+          - *Bài học kiến trúc cốt lõi:* Phân tầng là công cụ phục vụ khả năng bảo trì, không phải nghi thức tôn giáo; mọi ranh giới hoặc lớp DTO thêm vào đều phải trả lời được câu hỏi *"Nó đang bảo vệ sự thay đổi độc lập nào?"*.
+        readmeRelated:
+          anchorList: []

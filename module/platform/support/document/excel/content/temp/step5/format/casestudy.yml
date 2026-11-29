@@ -1,0 +1,2684 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Kiểu ô, định dạng ngày và đánh giá công thức Excel"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java nhập danh sách khách hàng từ tệp .xlsx bằng Apache POI, nhưng cột mã khách '001234' được đọc như số nên khi lưu vào database mất hai số 0 đầu; hệ thống đối soát không tìm được khách tương ứng. Nhóm cần đánh giá kiểu ô, giá trị hiển thị và hợp đồng ánh xạ dữ liệu khi định danh không phải đại lượng dùng để tính toán."
+        resolve: "Chuẩn hóa cả chiều nhập và xuất cho cột định danh: khi đọc bằng Apache POI, dùng DataFormatter nếu ô giữ định dạng số có đệm số 0, đồng thời yêu cầu mẫu nhập định dạng cột mã khách dạng Text (@) và từ chối hoặc cảnh báo các ô kiểu NUMERIC đã mất số 0 dẫn đầu; khi xuất mẫu hoặc báo cáo, ghi mã khách bằng CellType.STRING kèm định dạng văn bản. Kiểm chứng bằng test với các mã có số 0 đầu như '001234' và '000001'."
+        knowledge: "Trong Excel, nếu nhập '001234' vào ô định dạng General mà không ép kiểu Text hoặc dấu nháy đơn, Excel tự chuyển thành số thực 1234.0 (CellType.NUMERIC) và làm mất hai số 0 đầu ngay trong dữ liệu gốc. DataFormatter tái tạo chuỗi hiển thị dựa trên CellStyle của ô, nhưng chỉ giữ được '001234' khi định dạng ô hoặc kiểu văn bản gốc vẫn còn bảo toàn thông tin."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Trong tệp `.xlsx` nhập liệu, người dùng gõ `001234` vào ô có `CellType.NUMERIC` (định dạng `General`) khiến Excel cắt bỏ hai số `0` đầu và lưu giá trị thực `1234.0`, hoặc ô có format đệm `000000` nhưng code Java lại gọi `String.valueOf((long) cell.getNumericCellValue())` thay vì đọc theo định dạng hiển thị -> kết quả lưu DB thành `"1234"` làm lệch khóa đối soát.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Service đọc & xuất cột định danh an toàn với số `0` dẫn đầu (`CustomerIdExcelMapper.java`)
+          ```java
+          package com.example.excel.mapping;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import java.io.InputStream;
+          import java.util.*;
+
+          public class CustomerIdExcelMapper {
+              private final DataFormatter formatter = new DataFormatter(Locale.ROOT);
+
+              public List<String> readCustomerCodes(InputStream in) throws Exception {
+                  List<String> codes = new ArrayList<>();
+                  try (Workbook wb = WorkbookFactory.create(in)) {
+                      Sheet sheet = wb.getSheetAt(0);
+                      for (int r = 1; r <= sheet.getLastRowNum(); r++) {
+                          Row row = sheet.getRow(r);
+                          if (row == null) continue;
+                          Cell cell = row.getCell(0, Row.MissingCellPolicy.RETURN_NULL_AND_BLANK);
+                          codes.add(extractIdentifierStrict(cell, r + 1));
+                      }
+                  }
+                  return codes;
+              }
+
+              public String extractIdentifierStrict(Cell cell, int excelRowNum) {
+                  if (cell == null || cell.getCellType() == CellType.BLANK) {
+                      throw new IllegalArgumentException("Row " + excelRowNum + ": CustomerCode is required");
+                  }
+                  if (cell.getCellType() == CellType.STRING) {
+                      return cell.getStringCellValue().trim();
+                  }
+                  if (cell.getCellType() == CellType.NUMERIC) {
+                      String fmt = cell.getCellStyle() != null ? cell.getCellStyle().getDataFormatString() : "";
+                      // Chỉ chấp nhận NUMERIC nếu style có zero-padding (vd "000000"), từ chối General bị mất số 0 gốc
+                      if (fmt != null && fmt.matches("0{2,}")) {
+                          return formatter.formatCellValue(cell).trim();
+                      }
+                      throw new IllegalArgumentException("Row " + excelRowNum
+                              + ": CustomerCode must be formatted as Text (@) to preserve leading zeros");
+                  }
+                  throw new IllegalArgumentException("Row " + excelRowNum + ": Unsupported cell type " + cell.getCellType());
+              }
+
+              public Workbook createTemplateWithTextColumn(List<String> sampleCodes) {
+                  Workbook wb = new XSSFWorkbook();
+                  Sheet sheet = wb.createSheet("Customers");
+                  CellStyle textStyle = wb.createCellStyle();
+                  textStyle.setDataFormat(wb.createDataFormat().getFormat("@"));
+
+                  Row header = sheet.createRow(0);
+                  header.createCell(0).setCellValue("customer_code");
+                  for (int i = 0; i < sampleCodes.size(); i++) {
+                      Cell cell = sheet.createRow(i + 1).createCell(0, CellType.STRING);
+                      cell.setCellStyle(textStyle);
+                      cell.setCellValue(sampleCodes.get(i));
+                  }
+                  return wb;
+              }
+          }
+          ```
+
+          #### B. Bộ test JUnit 5 kiểm chứng bảo toàn số `0` dẫn đầu (`CustomerIdExcelMapperTest.java`)
+          ```java
+          package com.example.excel.mapping;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.io.*;
+          import java.util.List;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class CustomerIdExcelMapperTest {
+              private final CustomerIdExcelMapper mapper = new CustomerIdExcelMapper();
+
+              @Test
+              void shouldPreserveLeadingZerosWhenExportedAndImportedAsText() throws Exception {
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  try (Workbook wb = mapper.createTemplateWithTextColumn(List.of("001234", "000001"))) {
+                      wb.write(out);
+                  }
+                  List<String> imported = mapper.readCustomerCodes(new ByteArrayInputStream(out.toByteArray()));
+                  assertEquals(List.of("001234", "000001"), imported);
+              }
+
+              @Test
+              void shouldRejectNumericGeneralCellWhichLostLeadingZeros() throws Exception {
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Sheet s = wb.createSheet();
+                      s.createRow(0).createCell(0).setCellValue("customer_code");
+                      s.createRow(1).createCell(0).setCellValue(1234); // General NUMERIC -> đã mất "00"
+                      wb.write(out);
+                  }
+                  assertThrows(IllegalArgumentException.class,
+                          () -> mapper.readCustomerCodes(new ByteArrayInputStream(out.toByteArray())));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=CustomerIdExcelMapperTest
+            ```
+          - **Case biên tự thử:**
+            1. Mã khách dạng số dài `16` chữ số (hơn giới hạn 15 chữ số chính xác của `double` IEEE 754) -> nếu để kiểu NUMERIC sẽ làm tròn chữ số cuối thành `0`, bắt buộc phải ép kiểu `STRING` ngay từ file mẫu.
+            2. Giá trị có khoảng trắng ẩn ở đầu/cuối `" 001234 "` -> chuẩn hóa `.trim()` sau khi đọc từ chuỗi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một bộ phận kế toán gửi workbook Excel có cột ngày thanh toán định dạng dd/MM/yyyy, nhưng Java đọc giá trị ô thành số thập phân rồi lưu như timestamp Unix; hàng nghìn hóa đơn có ngày sai. Người học cần xác định cách phân biệt ô ngày với ô số và điều kiện định dạng cần kiểm tra trong quá trình nhập bằng Apache POI."
+        resolve: "Tại nhánh xử lý ô kiểu CellType.NUMERIC (hoặc công thức trả kết quả số), luôn kiểm tra DateUtil.isCellDateFormatted(cell) trước khi đọc như số thuần túy, sau đó lấy ngày qua cell.getLocalDateTimeCellValue() hoặc cell.getDateCellValue() kèm kiểm tra khoảng thời gian hợp lệ theo nghiệp vụ; nếu có ô nhập dạng chuỗi văn bản thì parse tường minh theo mẫu ngày quy định. Bổ sung test phân biệt ô ngày, ô số thường và ô chuỗi ngày."
+        knowledge: "Excel không lưu kiểu ngày giờ tách biệt ở tầng dữ liệu mà lưu dưới dạng số thực (NUMERIC serial date tính số ngày từ mốc hệ thống kèm phần thập phân cho giờ trong ngày), và chỉ phân biệt với số thường thông qua chuỗi định dạng ngày trong CellStyle. Do đó kiểm tra DateUtil.isCellDateFormatted(cell) là điều kiện bắt buộc để tránh diễn giải nhầm serial date thành số thông thường hay Unix timestamp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Ngày `29/11/2026` trong Excel được lưu ở kiểu `CellType.NUMERIC` với giá trị serial `46355.0`. Code Java thấy `CellType.NUMERIC` liền gọi `(long) cell.getNumericCellValue()` rồi truyền thẳng vào `Instant.ofEpochSecond(46355L)` -> biến thành ngày `01/01/1970`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ đọc ngày Excel phân biệt NUMERIC số thường, NUMERIC ngày và STRING ngày (`PaymentDateReader.java`)
+          ```java
+          package com.example.excel.date;
+
+          import org.apache.poi.ss.usermodel.*;
+          import java.time.LocalDate;
+          import java.time.format.DateTimeFormatter;
+          import java.time.format.ResolverStyle;
+
+          public class PaymentDateReader {
+              private static final DateTimeFormatter STRICT_VN_DATE = DateTimeFormatter
+                      .ofPattern("dd/MM/uuuu")
+                      .withResolverStyle(ResolverStyle.STRICT);
+
+              public LocalDate readPaymentDate(Cell cell, FormulaEvaluator evaluator) {
+                  if (cell == null || cell.getCellType() == CellType.BLANK) {
+                      return null;
+                  }
+                  CellType effectiveType = (cell.getCellType() == CellType.FORMULA)
+                          ? evaluator.evaluateFormulaCell(cell)
+                          : cell.getCellType();
+
+                  if (effectiveType == CellType.NUMERIC) {
+                      if (!DateUtil.isCellDateFormatted(cell)) {
+                          throw new IllegalArgumentException(
+                                  "Numeric cell is NOT date-formatted (value=" + cell.getNumericCellValue() + ")");
+                      }
+                      LocalDate date = cell.getLocalDateTimeCellValue().toLocalDate();
+                      if (date.isBefore(LocalDate.of(2000, 1, 1)) || date.isAfter(LocalDate.of(2100, 1, 1))) {
+                          throw new IllegalArgumentException("Date out of reasonable business range: " + date);
+                      }
+                      return date;
+                  }
+                  if (effectiveType == CellType.STRING) {
+                      return LocalDate.parse(cell.getStringCellValue().trim(), STRICT_VN_DATE);
+                  }
+                  throw new IllegalArgumentException("Unsupported payment date cell type: " + effectiveType);
+              }
+          }
+          ```
+
+          #### B. Lớp test JUnit 5 phân biệt 3 loại ô (`PaymentDateReaderTest.java`)
+          ```java
+          package com.example.excel.date;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.time.LocalDate;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class PaymentDateReaderTest {
+              private final PaymentDateReader reader = new PaymentDateReader();
+
+              @Test
+              void shouldDistinguishDateFormattedNumericFromPlainNumericAndStringDate() throws Exception {
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Sheet s = wb.createSheet();
+                      Row r = s.createRow(0);
+                      FormulaEvaluator eval = wb.getCreationHelper().createFormulaEvaluator();
+
+                      Cell dateCell = r.createCell(0);
+                      CellStyle dateStyle = wb.createCellStyle();
+                      dateStyle.setDataFormat(wb.getCreationHelper().createDataFormat().getFormat("dd/MM/yyyy"));
+                      dateCell.setCellStyle(dateStyle);
+                      dateCell.setCellValue(LocalDate.of(2026, 11, 29));
+
+                      Cell plainNumCell = r.createCell(1);
+                      plainNumCell.setCellValue(46355.0); // Không có date format!
+
+                      Cell textDateCell = r.createCell(2);
+                      textDateCell.setCellValue("29/11/2026");
+
+                      assertEquals(LocalDate.of(2026, 11, 29), reader.readPaymentDate(dateCell, eval));
+                      assertThrows(IllegalArgumentException.class, () -> reader.readPaymentDate(plainNumCell, eval));
+                      assertEquals(LocalDate.of(2026, 11, 29), reader.readPaymentDate(textDateCell, eval));
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=PaymentDateReaderTest
+            ```
+          - **Case biên tự thử:**
+            1. Định dạng ngày tùy biến tiếng Việt dạng `[$-vi-VN]dd/mm/yyyy;@` mà `DateUtil.isCellDateFormatted` cần kiểm tra -> test trực tiếp mẫu file từ Excel/LibreOffice thật.
+            2. Ô chứa ngày bất hợp lệ dạng chuỗi `"31/02/2026"` -> `ResolverStyle.STRICT` ném lỗi ngay thay vì tự làm tròn về `28/02/2026`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng Java lấy cột Tổng tiền trong tệp lương, nhưng nhiều ô là công thức tham chiếu sheet khác và mã chỉ lấy giá trị số được cache từ lần mở Excel trước; bảng lương mới vẫn hiển thị số cũ. Đội phát triển cần phân tích sự khác nhau giữa biểu thức công thức, kết quả lưu sẵn và đánh giá công thức tại thời điểm xử lý."
+        resolve: "Khởi tạo FormulaEvaluator từ workbook.getCreationHelper().createFormulaEvaluator() và gọi evaluator.evaluate(cell) (hoặc truyền evaluator vào DataFormatter.formatCellValue(cell, evaluator)) khi đọc ô kiểu FORMULA để tính lại theo dữ liệu hiện tại giữa các sheet; xử lý rõ các ô trả CellType.ERROR (#REF!, #VALUE!) thay vì âm thầm lấy giá trị cũ. Viết test sửa số liệu trên sheet nguồn và xác nhận sheet tổng hợp phản ánh đúng kết quả mới."
+        knowledge: "Ô công thức (CellType.FORMULA) trong tệp Excel lưu đồng thời chuỗi biểu thức công thức và giá trị kết quả được cache từ lần tính cuối của ứng dụng mở trước đó. Nếu chỉ gọi getNumericCellValue() trực tiếp mà không chạy FormulaEvaluator, Apache POI trả về giá trị cache lỗi thời thay vì tính lại theo thay đổi mới ở các sheet tham chiếu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Sheet `Summary` có ô công thức `=SUM(Detail!C2:C10)` mang giá trị cache cũ là `50.000.000`. Khi quy trình cập nhật dữ liệu trên sheet `Detail` tăng lương thêm `10.000.000` (hoặc tệp được sửa bởi script khác chưa tính lại), code đọc gọi thẳng `cell.getNumericCellValue()` nên vẫn nhận về giá trị cache cũ `50.000.000` thay vì `60.000.000`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ đọc giá trị công thức có đánh giá động & xử lý ô lỗi (`CrossSheetFormulaReader.java`)
+          ```java
+          package com.example.excel.formula;
+
+          import org.apache.poi.ss.usermodel.*;
+          import java.math.BigDecimal;
+
+          public class CrossSheetFormulaReader {
+              public BigDecimal readEvaluatedAmount(Workbook wb, Cell cell) {
+                  if (cell == null || cell.getCellType() == CellType.BLANK) {
+                      return BigDecimal.ZERO;
+                  }
+                  FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
+                  CellValue evaluated = evaluator.evaluate(cell);
+                  if (evaluated == null) {
+                      return BigDecimal.ZERO;
+                  }
+                  return switch (evaluated.getCellType()) {
+                      case NUMERIC -> BigDecimal.valueOf(evaluated.getNumberValue());
+                      case ERROR -> throw new IllegalStateException(
+                              "Formula evaluation error (" + FormulaError.forInt(evaluated.getErrorValue()).getString()
+                              + ") at cell " + cell.getAddress());
+                      default -> throw new IllegalStateException(
+                              "Unexpected formula result type: " + evaluated.getCellType() + " at " + cell.getAddress());
+                  };
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 chứng minh cập nhật sheet nguồn & đọc lại bằng `FormulaEvaluator` (`CrossSheetFormulaReaderTest.java`)
+          ```java
+          package com.example.excel.formula;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class CrossSheetFormulaReaderTest {
+              private final CrossSheetFormulaReader reader = new CrossSheetFormulaReader();
+
+              @Test
+              void shouldRecalculateCrossSheetFormulaInsteadOfReadingStaleCache() throws Exception {
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Sheet detail = wb.createSheet("Detail");
+                      detail.createRow(0).createCell(0).setCellValue(50_000_000);
+
+                      Sheet summary = wb.createSheet("Summary");
+                      Cell totalCell = summary.createRow(0).createCell(0);
+                      totalCell.setCellFormula("SUM(Detail!A1:A2)");
+
+                      // Cache chưa có / hoặc cũ -> sửa sheet nguồn lên tổng 60M
+                      detail.createRow(1).createCell(0).setCellValue(10_000_000);
+                      assertEquals(0, new BigDecimal("60000000.0").compareTo(reader.readEvaluatedAmount(wb, totalCell)));
+                  }
+              }
+
+              @Test
+              void shouldThrowOnFormulaErrorInsteadOfReturningSilentZero() throws Exception {
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Cell errCell = wb.createSheet("S").createRow(0).createCell(0);
+                      errCell.setCellFormula("1/0");
+                      assertThrows(IllegalStateException.class, () -> reader.readEvaluatedAmount(wb, errCell));
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=CrossSheetFormulaReaderTest
+            ```
+          - **Case biên tự thử:**
+            1. Gọi `evaluator.notifySetFormula(cell)` / `clearAllCachedResultValues()` khi sửa nhiều ô nguồn liên tiếp trong cùng một `Workbook` đang mở để tránh `FormulaEvaluator` dùng lại cache nội bộ giữa các lần đánh giá.
+            2. Đọc chuỗi hiển thị có định dạng qua `DataFormatter.formatCellValue(cell, evaluator)` cho báo cáo đa kiểu ô.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm sinh báo cáo doanh thu có cột Thành tiền tính bằng công thức Excel; khi người dùng mở tệp trên công cụ không tự tính lại công thức, các ô kết quả vẫn rỗng dù công thức được ghi đúng. Nhóm cần xác định kỳ vọng về kết quả hiển thị, cấu hình tính toán lại và bước kiểm chứng tệp xuất."
+        resolve: "Sau khi ghi xong dữ liệu và công thức trên workbook, chạy FormulaEvaluator.evaluateAll() (hoặc evaluateFormulaCell cho từng ô) để điền sẵn kết quả cache vào tệp trước khi xuất, đồng thời bật workbook.setForceFormulaRecalculation(true) cho các trình đọc có hỗ trợ tính lại khi mở. Nếu xuất bằng SXSSFWorkbook streaming không giữ toàn bộ ô để đánh giá cuối, tính trước giá trị hiển thị ở Java khi công cụ đích không tự đánh giá công thức, và kiểm chứng bằng test đọc lại cả công thức lẫn giá trị cache."
+        knowledge: "Lời gọi cell.setCellFormula(...) trong Apache POI chỉ lưu biểu thức công thức mà không tự động tính và ghi kết quả cache đi kèm. Các trình xem nhẹ, trình chuyển đổi PDF hoặc parser chỉ đọc giá trị lưu sẵn sẽ thấy ô rỗng nếu chưa có kết quả cache từ FormulaEvaluator hoặc chưa bật cờ tính toán lại."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Khi code gọi `cell.setCellFormula("B2*C2")`, Apache POI chỉ ghi `<f>B2*C2</f>` vào XML mà **không ghi thẻ `<v>` (cached value)**. Khi người dùng xem trước file trên trình đọc web, app mobile hay thư viện chuyển đổi PDF không chạy Excel engine, toàn bộ cột Thành tiền hiện trống trơn (`0` hoặc rỗng).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Exporter điền sẵn giá trị cache công thức + bật `forceFormulaRecalculation` (`FormulaCachedReportExporter.java`)
+          ```java
+          package com.example.excel.export;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import java.io.*;
+
+          public class FormulaCachedReportExporter {
+              public void exportRevenueReport(OutputStream out, int qty, double unitPrice) throws IOException {
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Sheet sheet = wb.createSheet("Revenue");
+                      Row row = sheet.createRow(0);
+                      row.createCell(0).setCellValue(qty);
+                      row.createCell(1).setCellValue(unitPrice);
+                      Cell amountCell = row.createCell(2);
+                      amountCell.setCellFormula("A1*B1");
+
+                      // 1. Tính và ghi sẵn thẻ <v> (cached value) cho trình xem nhẹ không hỗ trợ tính công thức
+                      FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
+                      evaluator.evaluateAll();
+
+                      // 2. Yêu cầu Excel/LibreOffice tính lại toàn bộ khi mở tệp nếu người dùng sửa số liệu
+                      wb.setForceFormulaRecalculation(true);
+                      wb.write(out);
+                  }
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 đọc lại tệp xuất xác minh CẢ biểu thức công thức lẫn giá trị cache (`FormulaCachedReportExporterTest.java`)
+          ```java
+          package com.example.excel.export;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.junit.jupiter.api.Test;
+          import java.io.*;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class FormulaCachedReportExporterTest {
+              @Test
+              void shouldPersistBothFormulaExpressionAndCachedNumericValue() throws Exception {
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  new FormulaCachedReportExporter().exportRevenueReport(out, 4, 250_000.0);
+
+                  try (Workbook reopened = WorkbookFactory.create(new ByteArrayInputStream(out.toByteArray()))) {
+                      Cell amountCell = reopened.getSheet("Revenue").getRow(0).getCell(2);
+                      assertEquals(CellType.FORMULA, amountCell.getCellType());
+                      assertEquals("A1*B1", amountCell.getCellFormula());
+                      assertEquals(CellType.NUMERIC, amountCell.getCachedFormulaResultType());
+                      assertEquals(1_000_000.0, amountCell.getNumericCellValue(), 0.001);
+                      assertTrue(reopened.getForceFormulaRecalculation());
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=FormulaCachedReportExporterTest
+            ```
+          - **Case biên tự thử:**
+            1. Khi dùng `SXSSFWorkbook` (streaming hàng trăm nghìn dòng), các dòng cũ đã bị flush khỏi RAM nên `evaluateAll()` không chạy được cuối phiên — phải dùng `SXSSFFormulaEvaluator.evaluateAllFormulaCells(sxssfWb, true)` trên từng dòng trước khi flush hoặc tính sẵn bằng Java nếu chỉ cần số liệu tĩnh.
+            2. Công thức phức tạp chưa được POI hỗ trợ đầy đủ (như hàm mới `XLOOKUP`) -> `evaluateAll()` có thể báo lỗi không hỗ trợ, cần kiểm tra danh sách hàm được POI hỗ trợ trước khi dùng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Xử lý tệp lớn, streaming SXSSF và giới hạn tài nguyên"
+    cases:
+      - index: 0
+        situation: "Một hệ thống nhập hàng có workbook .xls cũ chứa gần bảy mươi nghìn bản ghi trên một sheet; chương trình Java thêm dữ liệu vượt giới hạn hàng mà định dạng này hỗ trợ và không tạo được báo cáo cuối tháng. Người học cần đánh giá giới hạn của HSSF/.xls so với XSSF/.xlsx và ranh giới quyết định định dạng lưu phù hợp."
+        resolve: "Chuyển quy trình lưu và xử lý từ định dạng nhị phân .xls (HSSFWorkbook) sang định dạng OOXML .xlsx (XSSFWorkbook hoặc SXSSFWorkbook khi dữ liệu lớn); với tệp .xls đầu vào cũ đã gần chạm ngưỡng, tách dữ liệu sang nhiều sheet hoặc yêu cầu đối tác chuyển đổi sang .xlsx/CSV trước khi bổ sung bản ghi mới. Kiểm tra giới hạn dòng theo SpreadsheetVersion trước khi ghi để báo lỗi rõ ràng."
+        knowledge: "Định dạng .xls (BIFF8, HSSF) giới hạn cứng tối đa 65.536 dòng và 256 cột mỗi sheet (SpreadsheetVersion.EXCEL97), trong khi .xlsx (OOXML, XSSF/SXSSF) hỗ trợ tới 1.048.576 dòng và 16.384 cột (SpreadsheetVersion.EXCEL2007). Cố thêm dòng vượt chỉ số 65535 trên HSSFWorkbook sẽ ném IllegalArgumentException."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Định dạng nhị phân `.xls` (`HSSFWorkbook`, chuẩn `SpreadsheetVersion.EXCEL97`) chỉ cho phép tối đa **`65.536` dòng** (chỉ số `0..65535`) và **`256` cột** trên một sheet. Khi hệ thống cố `sheet.createRow(65536)` để thêm bản ghi tới `70.000`, Apache POI ném `IllegalArgumentException: Invalid row number (65536) outside allowable range (0..65535)` và làm hỏng job báo cáo cuối tháng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ kiểm tra ngưỡng `SpreadsheetVersion` & Chuyển đổi sang `.xlsx` (`WorkbookFormatGuardService.java`)
+          ```java
+          package com.example.excel.format;
+
+          import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+          import org.apache.poi.ss.SpreadsheetVersion;
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+
+          public class WorkbookFormatGuardService {
+              public Workbook createAppropriateWorkbook(int expectedRows) {
+                  if (expectedRows > SpreadsheetVersion.EXCEL2007.getMaxRows()) {
+                      throw new IllegalArgumentException(
+                              "Row count " + expectedRows + " exceeds XLSX limit " + SpreadsheetVersion.EXCEL2007.getMaxRows());
+                  }
+                  // Luôn chọn .xlsx (SXSSFWorkbook nếu lớn) thay cho .xls giới hạn 65.536 dòng
+                  return new SXSSFWorkbook(200);
+              }
+
+              public void assertRowCapacityBeforeAppend(Workbook targetWb, int currentRows, int rowsToAppend) {
+                  SpreadsheetVersion version = targetWb.getSpreadsheetVersion();
+                  int total = currentRows + rowsToAppend;
+                  if (total > version.getMaxRows()) {
+                      throw new IllegalStateException(String.format(
+                              "Cannot append %d rows to %s workbook: total %d exceeds max %d. Migrate to .xlsx or split sheets.",
+                              rowsToAppend, version, total, version.getMaxRows()));
+                  }
+              }
+
+              public int getMaxRowsForHssf() {
+                  return new HSSFWorkbook().getSpreadsheetVersion().getMaxRows(); // 65,536
+              }
+          }
+          ```
+
+          #### B. Test kiểm chứng ranh giới 65.536 dòng của HSSF vs 1.048.576 của XSSF (`WorkbookFormatGuardServiceTest.java`)
+          ```java
+          package com.example.excel.format;
+
+          import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+          import org.apache.poi.ss.SpreadsheetVersion;
+          import org.apache.poi.ss.usermodel.Workbook;
+          import org.junit.jupiter.api.Test;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class WorkbookFormatGuardServiceTest {
+              private final WorkbookFormatGuardService service = new WorkbookFormatGuardService();
+
+              @Test
+              void shouldDetectHssfLimitAndAllowXlsxFor70kRows() throws Exception {
+                  try (Workbook legacyHssf = new HSSFWorkbook()) {
+                      assertEquals(65_536, legacyHssf.getSpreadsheetVersion().getMaxRows());
+                      assertThrows(IllegalStateException.class,
+                              () -> service.assertRowCapacityBeforeAppend(legacyHssf, 65_000, 5_000));
+                  }
+                  try (Workbook modern = service.createAppropriateWorkbook(70_000)) {
+                      assertEquals(SpreadsheetVersion.EXCEL2007, modern.getSpreadsheetVersion());
+                      service.assertRowCapacityBeforeAppend(modern, 65_000, 5_000);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=WorkbookFormatGuardServiceTest
+            ```
+          - **Case biên tự thử:**
+            1. Dữ liệu vượt cả `1.048.576` dòng của `.xlsx` -> chuyển sang xuất nhiều sheet (mỗi sheet 1.000.000 dòng) hoặc chuyển sang định dạng CSV.
+            2. Đừng quên gọi `((SXSSFWorkbook) modern).dispose()` sau khi ghi để xóa file tạm.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một dịch vụ Java dùng XSSFWorkbook để đọc tệp .xlsx gần một triệu dòng vào bộ nhớ rồi chuyển mỗi hàng thành object; khi hai nhân viên tải lên cùng lúc, ứng dụng hết heap trước khi kiểm tra xong dữ liệu. Đội kỹ thuật cần xem xét chi phí mô hình workbook đầy đủ và khả năng đọc tuần tự theo sự kiện hoặc streaming."
+        resolve: "Thay việc nạp toàn bộ XSSFWorkbook vào RAM bằng cơ chế đọc streaming dựa trên sự kiện SAX (XSSFReader kết hợp XSSFSheetXMLHandler trên OPCPackage) để xử lý, kiểm định và lưu theo từng lô nhỏ rồi giải phóng ngay; đồng thời đẩy tác vụ đọc tệp lớn sang worker bất đồng bộ có giới hạn số job chạy đồng thời thay vì giữ trực tiếp trên HTTP thread. Kiểm chứng với tệp gần một triệu dòng dưới mức -Xmx giới hạn."
+        knowledge: "XSSFWorkbook dựng toàn bộ cây XMLBeans/DOM của các sheet, hàng và ô trong heap nên tiêu tốn bộ nhớ gấp nhiều lần kích thước tệp nén trên đĩa. Đọc tuần tự theo sự kiện SAX qua XSSFReader chỉ giữ trạng thái của một hàng tại một thời điểm, giúp giảm chi phí bộ nhớ xuống mức gần như hằng số theo số dòng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** `new XSSFWorkbook(in)` giải nén và dựng toàn bộ cây XMLBeans cho `1.000.000` hàng trong Heap (chiếm `1.5–3 GB` RAM cho một file). Khi 2 người cùng upload, tổng heap vượt mức `-Xmx2g` và gây `OutOfMemoryError: Java heap space`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ đọc `.xlsx` Streaming SAX qua `XSSFReader` xử lý theo lô (`StreamingXlsxReader.java`)
+          ```java
+          package com.example.excel.streaming;
+
+          import org.apache.poi.openxml4j.opc.OPCPackage;
+          import org.apache.poi.ss.util.CellAddress;
+          import org.apache.poi.util.XMLHelper;
+          import org.apache.poi.xssf.eventusermodel.*;
+          import org.apache.poi.xssf.model.*;
+          import org.apache.poi.xssf.usermodel.XSSFComment;
+          import org.xml.sax.*;
+          import java.io.InputStream;
+          import java.util.*;
+          import java.util.function.Consumer;
+
+          public class StreamingXlsxReader {
+              public long streamFirstSheetInBatches(InputStream xlsxStream, int batchSize,
+                                                    Consumer<List<Map<Integer, String>>> batchConsumer) throws Exception {
+                  long totalRows = 0;
+                  try (OPCPackage pkg = OPCPackage.open(xlsxStream)) {
+                      XSSFReader reader = new XSSFReader(pkg);
+                      ReadOnlySharedStringsTable sst = new ReadOnlySharedStringsTable(pkg);
+                      StylesTable styles = reader.getStylesTable();
+
+                      List<Map<Integer, String>> batch = new ArrayList<>(batchSize);
+                      Map<Integer, String> currentRow = new HashMap<>();
+                      long[] counter = {0};
+
+                      XSSFSheetXMLHandler.SheetContentsHandler handler = new XSSFSheetXMLHandler.SheetContentsHandler() {
+                          @Override public void startRow(int rowNum) { currentRow.clear(); }
+                          @Override public void cell(String cellRef, String formattedValue, XSSFComment comment) {
+                              int col = new CellAddress(cellRef).getColumn();
+                              currentRow.put(col, formattedValue);
+                          }
+                          @Override public void endRow(int rowNum) {
+                              counter[0]++;
+                              batch.add(new HashMap<>(currentRow));
+                              if (batch.size() >= batchSize) {
+                                  batchConsumer.accept(batch);
+                                  batch.clear(); // Giải phóng bộ nhớ ngay sau khi xử lý xong lô
+                              }
+                          }
+                      };
+
+                      XMLReader parser = XMLHelper.newXMLReader();
+                      parser.setContentHandler(new XSSFSheetXMLHandler(styles, null, sst, handler, new org.apache.poi.ss.usermodel.DataFormatter(), false));
+                      try (InputStream sheetStream = reader.getSheetsData().next()) {
+                          parser.parse(new InputSource(sheetStream));
+                      }
+                      if (!batch.isEmpty()) {
+                          batchConsumer.accept(batch);
+                          batch.clear();
+                      }
+                      totalRows = counter[0];
+                  }
+                  return totalRows;
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 kiểm chứng đọc streaming theo lô mà không dùng `XSSFWorkbook` (`StreamingXlsxReaderTest.java`)
+          ```java
+          package com.example.excel.streaming;
+
+          import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.io.*;
+          import java.util.concurrent.atomic.AtomicInteger;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class StreamingXlsxReaderTest {
+              @Test
+              void shouldStreamLargeRowsInSmallBatches() throws Exception {
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  try (SXSSFWorkbook wb = new SXSSFWorkbook(100)) {
+                      var s = wb.createSheet("Data");
+                      for (int i = 0; i < 2500; i++) {
+                          var r = s.createRow(i);
+                          r.createCell(0).setCellValue("SKU-" + i);
+                          r.createCell(1).setCellValue(i * 10);
+                      }
+                      wb.write(out);
+                      wb.dispose();
+                  }
+                  AtomicInteger batchCalls = new AtomicInteger();
+                  long count = new StreamingXlsxReader().streamFirstSheetInBatches(
+                          new ByteArrayInputStream(out.toByteArray()), 500, b -> batchCalls.incrementAndGet());
+                  assertEquals(2500, count);
+                  assertEquals(5, batchCalls.get());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng dưới giới hạn heap thấp (`-Xmx256m`):**
+            ```bash
+            mvn test -Dtest=StreamingXlsxReaderTest -DargLine="-Xmx256m"
+            ```
+          - **Case biên tự thử:**
+            1. `ReadOnlySharedStringsTable` vẫn nạp bảng chuỗi dùng chung (`sharedStrings.xml`) vào RAM — nếu file có hàng triệu chuỗi khác nhau hoàn toàn, dùng `SharedStrings` tối ưu đĩa hoặc chia nhỏ file upload theo `Semaphore` giới hạn concurrency.
+            2. Đặt `OPCPackage.open(file)` (từ `File` tạm thay vì `InputStream`) giúp giảm thêm RAM đệm gói ZIP trước khi đọc.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một nền tảng lập báo cáo xuất hàng trăm nghìn dòng mỗi đêm bằng Apache POI, nhưng vẫn giữ mọi Row và Cell trong bộ nhớ đến khi hoàn thành workbook; job bị dừng trên máy CI có giới hạn RAM. Người học cần đánh giá cách xuất theo cửa sổ dòng với SXSSF và những khác biệt khi cần truy cập lại dữ liệu đã được ghi ra ngoài."
+        resolve: "Chuyển bộ xuất báo cáo sang SXSSFWorkbook với kích thước cửa sổ trượt phù hợp (ví dụ 100–500 dòng giữ trong RAM), thiết kế luồng ghi tuần tự một chiều từ trên xuống dưới, định nghĩa sẵn các CellStyle và hạn chế thao tác đòi hỏi duyệt lại toàn sheet như autoSizeColumn trên hàng đã flush (hoặc tự theo dõi độ rộng cột trước khi ghi). Kiểm thử chạy đêm trên cấu hình RAM giới hạn tương đương CI."
+        knowledge: "SXSSFWorkbook là phiên bản streaming ghi .xlsx chỉ giữ tối đa một cửa sổ các dòng gần nhất trong heap và tự động ghi (flush) các dòng cũ hơn ra tệp XML tạm trên đĩa. Do các dòng đã flush không còn trong bộ nhớ, ứng dụng không thể gọi getRow(...) để đọc hoặc chỉnh sửa lại các hàng cũ nằm ngoài cửa sổ trượt."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Dùng `new XSSFWorkbook()` để xuất `300.000` dòng làm container RAM giới hạn `512 MB` bị OOM kill giữa chừng. Khi chuyển sang `new SXSSFWorkbook(200)` mà vẫn giữ thói quen cũ gọi `sheet.getRow(0)` để sửa tiêu đề hoặc gọi `sheet.autoSizeColumn(col)` ở cuối cùng mà không bật `trackAllColumnsForAutoSizing()` sẽ gặp `null` trên hàng đã flush hoặc lỗi không tính được độ rộng!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ xuất `SXSSFWorkbook` tuần tự & tự theo dõi độ rộng cột (`StreamingReportExporter.java`)
+          ```java
+          package com.example.excel.streaming;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.streaming.*;
+          import java.io.*;
+          import java.util.Iterator;
+
+          public class StreamingReportExporter {
+              public void exportLargeReport(Iterator<String[]> rowSource, OutputStream out) throws IOException {
+                  // Giữ tối đa 200 dòng gần nhất trong RAM; các dòng cũ hơn tự flush ra đĩa
+                  SXSSFWorkbook wb = new SXSSFWorkbook(200);
+                  wb.setCompressTempFiles(true);
+                  try {
+                      CellStyle headerStyle = wb.createCellStyle();
+                      Font bold = wb.createFont();
+                      bold.setBold(true);
+                      headerStyle.setFont(bold);
+
+                      SXSSFSheet sheet = wb.createSheet("NightlyReport");
+                      int[] maxColChars = new int[3];
+
+                      // Ghi phần đầu NGAY TỪ ĐẦU (không quay lại sửa sau khi đã flush)
+                      Row header = sheet.createRow(0);
+                      String[] headers = {"ID", "CustomerName", "Amount"};
+                      for (int c = 0; c < headers.length; c++) {
+                          Cell cell = header.createCell(c);
+                          cell.setCellValue(headers[c]);
+                          cell.setCellStyle(headerStyle);
+                          maxColChars[c] = headers[c].length();
+                      }
+
+                      int r = 1;
+                      while (rowSource.hasNext()) {
+                          String[] data = rowSource.next();
+                          Row row = sheet.createRow(r++);
+                          for (int c = 0; c < data.length; c++) {
+                              row.createCell(c).setCellValue(data[c]);
+                              maxColChars[c] = Math.max(maxColChars[c], Math.min(data[c].length(), 40));
+                          }
+                      }
+                      // Tự đặt độ rộng cột dựa trên maxColChars đã theo dõi thay vì autoSizeColumn quét lại dòng đã flush
+                      for (int c = 0; c < maxColChars.length; c++) {
+                          sheet.setColumnWidth(c, (maxColChars[c] + 4) * 256);
+                      }
+                      wb.write(out);
+                  } finally {
+                      wb.dispose();
+                      wb.close();
+                  }
+              }
+          }
+          ```
+
+          #### B. Test chứng minh giới hạn cửa sổ trượt 200 dòng trên `SXSSFWorkbook` (`StreamingReportExporterTest.java`)
+          ```java
+          package com.example.excel.streaming;
+
+          import org.apache.poi.xssf.streaming.*;
+          import org.junit.jupiter.api.Test;
+          import java.io.*;
+          import java.util.stream.IntStream;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class StreamingReportExporterTest {
+              @Test
+              void shouldDemonstrateFlushedRowsAreNullAndExportCompletesLowMemory() throws Exception {
+                  try (SXSSFWorkbook wb = new SXSSFWorkbook(10)) {
+                      SXSSFSheet s = wb.createSheet();
+                      for (int i = 0; i < 25; i++) {
+                          s.createRow(i).createCell(0).setCellValue("R" + i);
+                      }
+                      assertNull(s.getRow(0));     // Đã bị flush khỏi cửa sổ 10 dòng gần nhất
+                      assertNotNull(s.getRow(24)); // Vẫn còn trong cửa sổ RAM
+                      wb.dispose();
+                  }
+
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  var iter = IntStream.range(0, 5000).mapToObj(i -> new String[]{"ID-" + i, "Khach " + i, "1000"}).iterator();
+                  new StreamingReportExporter().exportLargeReport(iter, out);
+                  assertTrue(out.size() > 0);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=StreamingReportExporterTest -DargLine="-Xmx128m"
+            ```
+          - **Case biên tự thử:**
+            1. Cần đặt dòng "Tổng cộng" ở **đầu** sheet trong khi chưa biết tổng số tiền cho đến dòng cuối -> tính trước tổng bằng 1 câu SQL `SUM` nhanh trước khi mở `SXSSFWorkbook`, hoặc đặt dòng tổng ở cuối sheet sau khi ghi hết dữ liệu.
+            2. Nếu cần đọc lại một sheet cấu hình có sẵn từ template `.xlsx`, khởi tạo `new SXSSFWorkbook(new XSSFWorkbook(templateStream), 200)` — lưu ý các hàng sẵn có trong template nằm ở phần XSSF gốc, còn hàng mới ghi đi qua cửa sổ streaming.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng dùng SXSSFWorkbook để xuất báo cáo lớn hằng ngày, nhưng các tệp tạm sinh ra trong quá trình streaming không được giải phóng sau khi ghi xong; vài tuần sau ổ đĩa của máy chủ đầy. Nhóm cần xác định vòng đời workbook, tài nguyên tạm và điều kiện hoàn thành công việc xuất."
+        resolve: "Bắt buộc gọi sxssfWorkbook.dispose() trong khối finally sau khi ghi xong OutputStream (trước hoặc đi cùng close() trong try-with-resources) để xóa sạch mọi tệp XML tạm của streaming, kết hợp setCompressTempFiles(true) nếu cần tiết kiệm dung lượng đĩa tạm và cấu hình giám sát thư mục temp. Viết test kiểm tra số tệp tạm còn lại bằng 0 sau cả trường hợp xuất thành công lẫn lỗi giữa chừng."
+        knowledge: "Trong chế độ streaming, SXSSFWorkbook tạo các tệp XML tạm trên hệ thống tệp để chứa dữ liệu dòng đã flush khỏi heap. Lời gọi close() của Workbook không tự dọn hết các tệp tạm đặc thù của SXSSF nếu không gọi dispose(), nên quy trình chạy định kỳ hằng ngày sẽ làm rò rỉ dung lượng đĩa cho tới khi cạn ổ cứng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Code chỉ bọc `try (SXSSFWorkbook wb = new SXSSFWorkbook(100))` mà quên gọi `wb.dispose()`. Trong Apache POI, `wb.close()` không xóa các file tạm `poi-sxssf-sheet*.xml` nằm trong `java.io.tmpdir` (`/tmp/poifiles`). Sau vài tuần chạy batch ban đêm, hàng trăm file XML hàng chục GB làm đầy `100%` ổ đĩa server!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Quản lý vòng đời `SXSSFWorkbook` đảm bảo `dispose()` luôn chạy kể cả khi lỗi (`SafeTempCleanupExporter.java`)
+          ```java
+          package com.example.excel.streaming;
+
+          import org.apache.poi.ss.usermodel.Row;
+          import org.apache.poi.xssf.streaming.*;
+          import java.io.*;
+
+          public class SafeTempCleanupExporter {
+              public void exportWithGuaranteedDispose(int rowCount, OutputStream out, boolean simulateWriteFailure)
+                      throws IOException {
+                  SXSSFWorkbook wb = new SXSSFWorkbook(50);
+                  wb.setCompressTempFiles(true); // Nén gzip file tạm trên đĩa để tiết kiệm dung lượng I/O
+                  try {
+                      SXSSFSheet sheet = wb.createSheet("Export");
+                      for (int i = 0; i < rowCount; i++) {
+                          Row r = sheet.createRow(i);
+                          r.createCell(0).setCellValue("Row-" + i);
+                          if (simulateWriteFailure && i == rowCount / 2) {
+                              throw new IOException("Simulated stream failure mid-export");
+                          }
+                      }
+                      wb.write(out);
+                  } finally {
+                      // BẮT BUỘC: gọi dispose() để xóa sạch poi-sxssf-sheet*.xml trước/cùng khi đóng
+                      wb.dispose();
+                      wb.close();
+                  }
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 kiểm chứng thư mục `poifiles` sạch `0` file tạm sau thành công & lỗi (`SafeTempCleanupExporterTest.java`)
+          ```java
+          package com.example.excel.streaming;
+
+          import org.apache.poi.util.DefaultTempFileCreationStrategy;
+          import org.apache.poi.util.TempFile;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.io.TempDir;
+          import java.io.*;
+          import java.nio.file.*;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class SafeTempCleanupExporterTest {
+              @Test
+              void shouldLeaveZeroTempFilesAfterSuccessAndAfterFailure(@TempDir Path isolatedTempDir) throws Exception {
+                  TempFile.setTempFileCreationStrategy(new DefaultTempFileCreationStrategy(isolatedTempDir.toFile()));
+                  SafeTempCleanupExporter exporter = new SafeTempCleanupExporter();
+
+                  exporter.exportWithGuaranteedDispose(300, new ByteArrayOutputStream(), false);
+                  assertEquals(0L, countRegularFiles(isolatedTempDir));
+
+                  assertThrows(IOException.class,
+                          () -> exporter.exportWithGuaranteedDispose(300, new ByteArrayOutputStream(), true));
+                  assertEquals(0L, countRegularFiles(isolatedTempDir));
+              }
+
+              private long countRegularFiles(Path dir) throws IOException {
+                  try (var s = Files.walk(dir)) {
+                      return s.filter(Files::isRegularFile).count();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=SafeTempCleanupExporterTest
+            ```
+          - **Case biên tự thử:**
+            1. Trong container Docker có thư mục `/tmp` giới hạn kích thước nhỏ (ví dụ `tmpfs` 256MB), cấu hình `TempFile.setTempFileCreationStrategy(...)` trỏ sang volume có đủ dung lượng và thiết lập cron dọn file mồ côi quá 24h phòng trường hợp JVM bị `SIGKILL` (`kill -9`) đột ngột.
+            2. Đảm bảo không gọi `wb.dispose()` trước `wb.write(out)` — gọi sớm sẽ xóa mất dữ liệu các dòng đã flush trước khi kịp đóng gói vào file `.xlsx`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một API nhận file Excel từ khách hàng và đọc workbook trong request mà không giới hạn dung lượng, số sheet hoặc số hàng; một tệp nén có cấu trúc phức tạp làm server dùng nhiều bộ nhớ và CPU. Đội phát triển cần đánh giá ranh giới đầu vào không tin cậy và các giới hạn tài nguyên trước khi phân tích dữ liệu."
+        resolve: "Thiết lập phòng vệ nhiều tầng cho tệp tải lên: giới hạn kích thước upload ở tầng HTTP/multipart, kiểm tra chữ ký định dạng tệp thực tế, cấu hình ngưỡng an toàn của Apache POI qua ZipSecureFile.setMinInflateRatio(...) và setMaxEntrySize(...) để chặn zip bomb, áp đặt giới hạn số sheet/số dòng/số ô tối đa chấp nhận và xử lý bằng streaming trên worker nền có timeout. Test bằng tệp nén có tỷ lệ bung nén cao bất thường."
+        knowledge: "Tệp .xlsx thực chất là gói nén ZIP chứa các tài liệu XML; đầu vào độc hại (zip bomb) có kích thước tải lên nhỏ nhưng giải nén ra lượng XML khổng lồ hoặc hàng triệu ô rỗng làm cạn kiệt heap và CPU. Lớp ZipSecureFile trong Apache POI được thiết kế để chặn tỷ lệ nén bất thường nhưng vẫn cần kết hợp giới hạn nghiệp vụ về dung lượng, số sheet và số hàng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** API upload gọi thẳng `WorkbookFactory.create(file.getInputStream())` không kiểm tra kích thước giải nén hay số sheet/hàng. Kẻ xấu gửi một file `.xlsx` nén nặng chỉ `500 KB` chứa `sheet1.xml` bung nén thành `500 MB` toàn khoảng trắng/ô rỗng (`Zip Bomb`) hoặc `1.000.000` hàng trống, làm CPU và Heap server tăng vọt `100%`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Cấu hình Spring Multipart (`application.yml`) + Bộ lọc phòng vệ đa tầng (`HardenedExcelUploadGuard.java`)
+          ```yaml
+          spring:
+            servlet:
+              multipart:
+                max-file-size: 10MB
+                max-request-size: 10MB
+          ```
+          ```java
+          package com.example.excel.security;
+
+          import org.apache.poi.openxml4j.opc.OPCPackage;
+          import org.apache.poi.openxml4j.util.ZipSecureFile;
+          import org.apache.poi.xssf.eventusermodel.XSSFReader;
+          import java.io.*;
+
+          public class HardenedExcelUploadGuard {
+              private static final long MAX_RAW_BYTES = 10L * 1024 * 1024; // 10 MB
+              private static final int MAX_SHEETS = 10;
+
+              static {
+                  // Phòng chống Zip Bomb ở tầng đọc ZIP của Apache POI
+                  ZipSecureFile.setMinInflateRatio(0.01);                 // Tỷ lệ nén < 1% -> từ chối
+                  ZipSecureFile.setMaxEntrySize(50L * 1024 * 1024);       // Tối đa 50 MB sau giải nén mỗi XML entry
+                  ZipSecureFile.setMaxTextSize(10L * 1024 * 1024);        // Chặn chuỗi đơn quá 10M ký tự
+              }
+
+              public void validateBeforeProcessing(byte[] uploadedBytes) throws Exception {
+                  if (uploadedBytes == null || uploadedBytes.length == 0 || uploadedBytes.length > MAX_RAW_BYTES) {
+                      throw new IllegalArgumentException("Invalid upload size");
+                  }
+                  // Kiểm tra magic bytes PK\x03\x04 của định dạng OOXML (.xlsx)
+                  if (uploadedBytes.length < 4 || uploadedBytes[0] != 0x50 || uploadedBytes[1] != 0x4B) {
+                      throw new IllegalArgumentException("File is not a valid .xlsx OOXML archive");
+                  }
+                  try (OPCPackage pkg = OPCPackage.open(new ByteArrayInputStream(uploadedBytes))) {
+                      XSSFReader reader = new XSSFReader(pkg);
+                      var sheets = reader.getSheetsData();
+                      int sheetCount = 0;
+                      while (sheets.hasNext()) {
+                          try (InputStream ignored = sheets.next()) {
+                              if (++sheetCount > MAX_SHEETS) {
+                                  throw new IllegalArgumentException("Exceeded max allowed sheets: " + MAX_SHEETS);
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 kiểm chứng chặn file giả mạo, quá nhiều sheet và cấu hình `ZipSecureFile` (`HardenedExcelUploadGuardTest.java`)
+          ```java
+          package com.example.excel.security;
+
+          import org.apache.poi.openxml4j.util.ZipSecureFile;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.io.*;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class HardenedExcelUploadGuardTest {
+              private final HardenedExcelUploadGuard guard = new HardenedExcelUploadGuard();
+
+              @Test
+              void shouldEnforceZipSecureLimitsAndRejectTooManySheets() throws Exception {
+                  assertEquals(0.01, ZipSecureFile.getMinInflateRatio(), 0.0001);
+                  assertThrows(IllegalArgumentException.class, () -> guard.validateBeforeProcessing("NOT_A_ZIP".getBytes()));
+
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  try (XSSFWorkbook wb = new XSSFWorkbook()) {
+                      for (int i = 0; i < 12; i++) wb.createSheet("S" + i);
+                      wb.write(out);
+                  }
+                  assertThrows(IllegalArgumentException.class, () -> guard.validateBeforeProcessing(out.toByteArray()));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=HardenedExcelUploadGuardTest
+            ```
+          - **Case biên tự thử:**
+            1. Một file báo cáo hợp lệ nhưng chứa lượng dữ liệu lặp lại cao có tỷ lệ nén thấp chạm ngưỡng `0.01` -> đo thực tế trên dữ liệu chuẩn để điều chỉnh `minInflateRatio` (ví dụ `0.005`) kết hợp giới hạn cứng `maxEntrySize`.
+            2. Đảm bảo giới hạn thêm số dòng/ô tối đa trong `SheetContentsHandler` (ví dụ thoát lỗi ngay tại dòng thứ `100.001`) để chặn file có hàng trăm nghìn dòng rỗng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ánh xạ dữ liệu ô, vùng gộp, locale và an toàn nội dung"
+    cases:
+      - index: 0
+        situation: "Một doanh nghiệp cung cấp mẫu Excel với các ô đã gộp để hiển thị tiêu đề, nhưng trình nhập Java duyệt từng cell và coi ô phụ thuộc vùng gộp là dữ liệu còn thiếu; báo cáo lỗi nêu hàng loạt tiêu đề rỗng giả. Người học cần xác định cách đọc cấu trúc vùng gộp và phân biệt dữ liệu trình bày với dữ liệu bảng."
+        resolve: "Đọc danh sách vùng gộp qua sheet.getMergedRegions() để lập bản đồ tra cứu tọa độ (row, col) về ô góc trên-trái (firstRow, firstColumn) cho những cột dữ liệu được phép gộp nhóm, đồng thời tách rõ vùng tiêu đề trình bày phía trên (bỏ qua theo vị trí header bảng) với vùng bản ghi chi tiết. Viết test với mẫu có cả tiêu đề gộp ngang lẫn nhóm giá trị gộp dọc."
+        knowledge: "Trong mô hình Excel và Apache POI, một vùng gộp (CellRangeAddress) chỉ lưu giá trị thực ở ô đầu tiên (góc trên bên trái), còn toàn bộ các ô còn lại trong vùng đều trống hoặc không tồn tại. Nếu parser duyệt từng ô độc lập mà không đối chiếu mergedRegions, các ô phụ thuộc vùng gộp sẽ bị nhận nhầm là thiếu dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Trong mẫu Excel, vùng `A1:D1` là tiêu đề gộp ngang của báo cáo, còn `A4:A6` là tên phòng ban `"Phòng Kỹ thuật"` gộp dọc cho 3 nhân viên. Ở các ô `A5`, `A6` (nằm trong vùng gộp nhưng không phải ô góc trên-trái `A4`), Apache POI trả về ô rỗng (`CellType.BLANK`) hoặc `null`. Trình nhập cũ duyệt thô từng ô nên báo lỗi sai `"Dòng 5, 6 thiếu tên phòng ban"` và đọc nhầm hàng tiêu đề gộp phía trên.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Reader đọc vùng gộp theo `CellRangeAddress` & tách vùng bảng dữ liệu (`MergedRegionTableReader.java`)
+          ```java
+          package com.example.excel.mapping;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.ss.util.CellRangeAddress;
+          import java.util.*;
+
+          public class MergedRegionTableReader {
+              private final DataFormatter formatter = new DataFormatter(Locale.ROOT);
+
+              public List<Map<String, String>> readGroupedRows(Sheet sheet, int headerRowIdx) {
+                  List<CellRangeAddress> mergedRegions = sheet.getMergedRegions();
+                  Row headerRow = sheet.getRow(headerRowIdx);
+                  List<String> headers = new ArrayList<>();
+                  for (int c = 0; c < headerRow.getLastCellNum(); c++) {
+                      headers.add(formatter.formatCellValue(headerRow.getCell(c)).trim());
+                  }
+
+                  List<Map<String, String>> records = new ArrayList<>();
+                  // Chỉ bắt đầu đọc bản ghi SAU headerRowIdx, bỏ qua vùng tiêu đề trình bày phía trên
+                  for (int r = headerRowIdx + 1; r <= sheet.getLastRowNum(); r++) {
+                      Row row = sheet.getRow(r);
+                      if (row == null) continue;
+                      Map<String, String> record = new LinkedHashMap<>();
+                      for (int c = 0; c < headers.size(); c++) {
+                          String val = readCellResolvingMergedRegion(sheet, mergedRegions, r, c);
+                          record.put(headers.get(c), val);
+                      }
+                      records.add(record);
+                  }
+                  return records;
+              }
+
+              private String readCellResolvingMergedRegion(Sheet sheet, List<CellRangeAddress> regions, int r, int c) {
+                  for (CellRangeAddress region : regions) {
+                      if (region.isInRange(r, c)) {
+                          Row firstRow = sheet.getRow(region.getFirstRow());
+                          Cell topLeft = (firstRow != null) ? firstRow.getCell(region.getFirstColumn()) : null;
+                          return (topLeft != null) ? formatter.formatCellValue(topLeft).trim() : "";
+                      }
+                  }
+                  Row row = sheet.getRow(r);
+                  Cell cell = (row != null) ? row.getCell(c) : null;
+                  return (cell != null) ? formatter.formatCellValue(cell).trim() : "";
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 kiểm chứng tiêu đề gộp ngang + dữ liệu gộp dọc (`MergedRegionTableReaderTest.java`)
+          ```java
+          package com.example.excel.mapping;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.ss.util.CellRangeAddress;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.util.*;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class MergedRegionTableReaderTest {
+              @Test
+              void shouldSkipPresentationBannerAndResolveVerticallyMergedDepartment() throws Exception {
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Sheet s = wb.createSheet();
+                      s.createRow(0).createCell(0).setCellValue("BÁO CÁO NHÂN SỰ");
+                      s.addMergedRegion(new CellRangeAddress(0, 0, 0, 1)); // Tiêu đề trình bày gộp ngang
+
+                      Row h = s.createRow(2);
+                      h.createCell(0).setCellValue("Department");
+                      h.createCell(1).setCellValue("Employee");
+
+                      s.createRow(3).createCell(0).setCellValue("Engineering");
+                      s.getRow(3).createCell(1).setCellValue("An");
+                      s.createRow(4).createCell(1).setCellValue("Bình"); // Ô (4,0) trống do gộp dọc
+                      s.addMergedRegion(new CellRangeAddress(3, 4, 0, 0));
+
+                      List<Map<String, String>> rows = new MergedRegionTableReader().readGroupedRows(s, 2);
+                      assertEquals(2, rows.size());
+                      assertEquals("Engineering", rows.get(0).get("Department"));
+                      assertEquals("Engineering", rows.get(1).get("Department"));
+                      assertEquals("Bình", rows.get(1).get("Employee"));
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=MergedRegionTableReaderTest
+            ```
+          - **Case biên tự thử:**
+            1. Mẫu lớn có hàng trăm vùng gộp -> lập trước `Map<CellAddress, CellAddress>` thay vì duyệt tuyến tính `List<CellRangeAddress>` ở mỗi ô để giữ độ phức tạp `O(1)`.
+            2. Đề phòng người dùng gộp nhầm ô dữ liệu sang cột kế tiếp không hợp lệ -> kiểm tra `region.getFirstColumn() == region.getLastColumn()` cho các cột chỉ được phép gộp dọc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java sinh danh sách giao dịch có cột ghi chú người dùng; một số ghi chú bắt đầu bằng dấu bằng và được ghi thành công thức, khiến người mở tệp thực thi biểu thức không mong muốn. Nhóm cần đánh giá cách kiểm soát loại ô và ranh giới an toàn khi xuất dữ liệu do người dùng cung cấp."
+        resolve: "Tuyệt đối không gọi setCellFormula với dữ liệu người dùng; luôn ghi chuỗi bằng cell.setCellValue(note) (kiểu CellType.STRING), đồng thời áp dụng quy tắc vô hiệu hóa tiền tố công thức (=, +, -, @, tab, xuống dòng) bằng cách chèn dấu nháy đơn ' ở đầu (hoặc từ chối/làm sạch theo chính sách an toàn báo cáo) để ngăn các công cụ bảng tính khác diễn giải thành biểu thức. Viết test với ghi chú dạng '=SUM(1,2)' để xác nhận kiểu ô là STRING và không thực thi công thức."
+        knowledge: "Lỗ hổng Formula Injection phát sinh khi dữ liệu không tin cậy bắt đầu bằng '=', '+', '-', '@' được diễn giải thành công thức bảng tính khi mở tệp, có nguy cơ rò rỉ hoặc chạy lệnh ngoài ý muốn. Ép kiểu ô là STRING qua setCellValue(String) kết hợp xử lý ký tự khởi đầu nguy hiểm là ranh giới an toàn chuẩn khi xuất dữ liệu người dùng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc (Formula Injection / CSV-Excel Injection):** Nếu code phân tích chuỗi bắt đầu bằng `'='` rồi gọi `cell.setCellFormula(...)`, hoặc xuất sang CSV/ứng dụng bảng tính khác khi giá trị ghi chú bắt đầu bằng `=`, `+`, `-`, `@`, `\t`, `\r`, người mở tệp có thể vô tình thực thi biểu thức độc hại (như `=HYPERLINK(...)` hoặc lệnh DDE).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ xuất ô chuỗi an toàn chống Formula Injection (`SafeExcelCellWriter.java`)
+          ```java
+          package com.example.excel.security;
+
+          import org.apache.poi.ss.usermodel.*;
+          import java.util.Set;
+
+          public class SafeExcelCellWriter {
+              private static final Set<Character> FORMULA_TRIGGERS = Set.of('=', '+', '-', '@', '\t', '\r', '\n');
+
+              public void writeUserTextSafely(Cell cell, String rawUserText, CellStyle textStyle) {
+                  cell.setCellStyle(textStyle);
+                  if (rawUserText == null) {
+                      cell.setBlank();
+                      return;
+                  }
+                  String sanitized = neutralizeFormulaPrefix(rawUserText);
+                  // Luôn ghi bằng CellType.STRING, KHÔNG bao giờ gọi setCellFormula với dữ liệu người dùng
+                  cell.setCellValue(sanitized);
+              }
+
+              public String neutralizeFormulaPrefix(String input) {
+                  if (input.isEmpty()) {
+                      return input;
+                  }
+                  char first = input.charAt(0);
+                  if (FORMULA_TRIGGERS.contains(first)) {
+                      return "'" + input; // Vô hiệu hóa tiền tố công thức cho mọi trình đọc bảng tính/CSV
+                  }
+                  return input;
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 xác minh ghi chú `=SUM(1,2)` giữ kiểu `STRING` và bị vô hiệu hóa (`SafeExcelCellWriterTest.java`)
+          ```java
+          package com.example.excel.security;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class SafeExcelCellWriterTest {
+              @Test
+              void shouldStoreFormulaLikeUserNoteAsSafeStringAndNeverAsFormulaCell() throws Exception {
+                  SafeExcelCellWriter writer = new SafeExcelCellWriter();
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      CellStyle textStyle = wb.createCellStyle();
+                      textStyle.setDataFormat(wb.createDataFormat().getFormat("@"));
+
+                      Cell cell = wb.createSheet().createRow(0).createCell(0);
+                      writer.writeUserTextSafely(cell, "=SUM(1,2)", textStyle);
+
+                      assertEquals(CellType.STRING, cell.getCellType());
+                      assertTrue(cell.getStringCellValue().startsWith("'="));
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=SafeExcelCellWriterTest
+            ```
+          - **Case biên tự thử:**
+            1. Kẻ xấu chèn dấu cách đầu chuỗi `" =SUM(1,2)"` hoặc ký tự xuống dòng `"\n=1+1"` -> kiểm tra `trim()` trước hoặc chặn ký tự điều khiển dẫn đầu.
+            2. Đảm bảo số âm thật kiểu số (`-50000`) đi qua hàm ghi số `setCellValue(double)` (`CellType.NUMERIC`), không đi qua hàm ghi chuỗi người dùng để không bị chèn dấu nháy đơn.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một báo cáo tài chính yêu cầu giá trị 0,10 và 0,20 cộng thành 0,30, nhưng code chuyển toàn bộ tiền sang double khi ghi ô rồi dùng kết quả đối soát tuyệt đối; các số rất nhỏ sai lệch ở vài bản ghi. Đội phát triển cần xác định mức chính xác nghiệp vụ của dữ liệu tiền và giới hạn khi ánh xạ sang kiểu số của Excel."
+        resolve: "Thực hiện toàn bộ phép tính cộng dồn, làm tròn và đối soát tiền tệ bằng BigDecimal ở tầng Java trước khi xuất ra Excel; chỉ chuyển sang double tại bước cuối cùng cell.setCellValue(amount.doubleValue()) kèm CellStyle làm tròn cố định để hiển thị, hoặc xuất công thức tổng trên Excel kèm kiểm tra sai số dung sai thay vì đọc ngược double từ ô để so sánh tuyệt đối. Viết test xác nhận phép tính 0.10 + 0.20 cho đúng 0.30 ở tầng nghiệp vụ."
+        knowledge: "Kiểu ô NUMERIC trong Excel biểu diễn số theo chuẩn dấu phẩy động nhị phân IEEE 754 64-bit (tương ứng double trong Java), không thể biểu diễn chính xác các phân số thập phân như 0.1 hoặc 0.2. Dùng double để cộng dồn hoặc đối soát so sánh bằng tuyệt đối tất yếu gây sai số tích lũy nhỏ trên dữ liệu tài chính."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** `0.10 + 0.20` trong `double` IEEE 754 cho kết quả `0.30000000000000004`. Khi dịch vụ dùng `double` để cộng tổng doanh thu rồi đối soát tuyệt đối `totalFromExcel == expectedDouble` (hoặc `BigDecimal.valueOf(cell.getNumericCellValue())` so với `0.30`), phép kiểm tra lệch `4E-17` khiến đối soát tài chính báo thất bại!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Service tính toán & đối soát tài chính bằng `BigDecimal` trước khi xuất Excel (`PrecisionMoneyExcelService.java`)
+          ```java
+          package com.example.excel.money;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import java.math.*;
+          import java.util.List;
+
+          public class PrecisionMoneyExcelService {
+              public BigDecimal computeExactTotalAndExport(List<BigDecimal> amounts, Sheet sheet, CellStyle moneyStyle) {
+                  BigDecimal exactSum = BigDecimal.ZERO;
+                  for (int i = 0; i < amounts.size(); i++) {
+                      BigDecimal line = amounts.get(i).setScale(2, RoundingMode.HALF_UP);
+                      exactSum = exactSum.add(line);
+                      Cell cell = sheet.createRow(i).createCell(0);
+                      cell.setCellStyle(moneyStyle);
+                      // Chỉ chuyển sang double tại bước cuối để ghi vào ô NUMERIC hiển thị
+                      cell.setCellValue(line.doubleValue());
+                  }
+                  Cell totalCell = sheet.createRow(amounts.size()).createCell(0);
+                  totalCell.setCellStyle(moneyStyle);
+                  totalCell.setCellValue(exactSum.doubleValue());
+                  return exactSum;
+              }
+
+              // Khi đọc lại từ Excel để đối soát, chuẩn hóa scale theo nghiệp vụ thay vì so sánh double thô
+              public BigDecimal readRoundedMoney(Cell cell, int scale) {
+                  return BigDecimal.valueOf(cell.getNumericCellValue()).setScale(scale, RoundingMode.HALF_UP);
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 chứng minh `0.10 + 0.20 == 0.30` (`PrecisionMoneyExcelServiceTest.java`)
+          ```java
+          package com.example.excel.money;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import java.util.List;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class PrecisionMoneyExcelServiceTest {
+              @Test
+              void shouldComputeExactDecimalSumAndReconcileWithoutBinaryFloatDrift() throws Exception {
+                  PrecisionMoneyExcelService svc = new PrecisionMoneyExcelService();
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      CellStyle moneyStyle = wb.createCellStyle();
+                      moneyStyle.setDataFormat(wb.createDataFormat().getFormat("#,##0.00"));
+                      Sheet s = wb.createSheet();
+
+                      BigDecimal exact = svc.computeExactTotalAndExport(
+                              List.of(new BigDecimal("0.10"), new BigDecimal("0.20")), s, moneyStyle);
+                      assertEquals(new BigDecimal("0.30"), exact);
+
+                      BigDecimal readBack = svc.readRoundedMoney(s.getRow(2).getCell(0), 2);
+                      assertEquals(new BigDecimal("0.30"), readBack);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=PrecisionMoneyExcelServiceTest
+            ```
+          - **Case biên tự thử:**
+            1. Cộng dồn `100.000` dòng giá trị `0.01` bằng `double` vs `BigDecimal` để thấy độ trôi sai số tích lũy khi bỏ qua `BigDecimal`.
+            2. Giá trị tiền vượt quá 15 chữ số có nghĩa (ví dụ `12345678901234567` VND) -> định dạng Excel `double` sẽ mất chính xác ở chữ số thứ 16.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một module nhập dữ liệu sản phẩm coi cell trống là giá trị chuỗi rỗng, còn ô không tồn tại trên hàng là lỗi định dạng; code hiện xử lý cả hai giống null nên không phân biệt khách cố ý xóa mô tả với thiếu cột bắt buộc. Người học cần phân tích sự khác nhau giữa cell absent, blank và chuỗi rỗng khi chuyển sang đối tượng Java."
+        resolve: "Sử dụng row.getCell(colIndex, Row.MissingCellPolicy.RETURN_NULL_AND_BLANK) và kiểm tra tách bạch ba trạng thái: cell == null (ô không tồn tại trên hàng -> báo lỗi thiếu cột bắt buộc), cell.getCellType() == CellType.BLANK (ô tồn tại nhưng trống -> ánh xạ thành chuỗi rỗng hoặc xóa mô tả có chủ đích), và CellType.STRING với giá trị rỗng. Bổ sung unit test bao phủ cả ba trạng thái trên cùng bảng."
+        knowledge: "Trong tệp Excel và Apache POI, ô chưa từng có mặt trong XML của hàng trả về null (absent), còn ô đã tạo cấu trúc/style nhưng bị xóa nội dung mang kiểu CellType.BLANK. Lựa chọn MissingCellPolicy (RETURN_NULL_AND_BLANK so với RETURN_BLANK_AS_NULL) quyết định parser có gộp hai trạng thái này làm một hay bảo toàn được ngữ nghĩa khác nhau."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Khi dùng `RETURN_BLANK_AS_NULL` (hoặc gọi `if (cell == null || cell.getCellType() == CellType.BLANK) return null;`), chương trình gộp hai trạng thái hoàn toàn khác nhau thành `null`:
+            1. `cell == null` (**Absent**): Cột không tồn tại trên hàng trong XML (lỗi thiếu cột hoặc hàng cụt).
+            2. `CellType.BLANK` (**Blank**): Ô có mặt trong XML (nhân viên cố tình bấm Delete xóa mô tả sản phẩm) $\rightarrow$ cần ánh xạ thành chuỗi rỗng `""` để cập nhật xóa mô tả trong DB.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Parser phân biệt 3 trạng thái `Absent`, `Blank` và `Empty String` (`CellPresencePolicyParser.java`)
+          ```java
+          package com.example.excel.mapping;
+
+          import org.apache.poi.ss.usermodel.*;
+          import java.util.Optional;
+
+          public class CellPresencePolicyParser {
+              public enum CellPresence { ABSENT, BLANK_INTENTIONAL, STRING_VALUE }
+              public record ParsedDescription(CellPresence presence, String value) {}
+
+              public ParsedDescription parseDescriptionColumn(Row row, int colIndex) {
+                  // BẮT BUỘC dùng RETURN_NULL_AND_BLANK để giữ nguyên ranh giới giữa null (absent) và BLANK
+                  Cell cell = row.getCell(colIndex, Row.MissingCellPolicy.RETURN_NULL_AND_BLANK);
+                  if (cell == null) {
+                      throw new IllegalArgumentException("Missing required column structure at colIndex=" + colIndex);
+                  }
+                  if (cell.getCellType() == CellType.BLANK) {
+                      return new ParsedDescription(CellPresence.BLANK_INTENTIONAL, "");
+                  }
+                  if (cell.getCellType() == CellType.STRING) {
+                      return new ParsedDescription(CellPresence.STRING_VALUE, cell.getStringCellValue());
+                  }
+                  throw new IllegalArgumentException("Unexpected cell type " + cell.getCellType());
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 kiểm chứng 3 trạng thái trên cùng bảng (`CellPresencePolicyParserTest.java`)
+          ```java
+          package com.example.excel.mapping;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class CellPresencePolicyParserTest {
+              private final CellPresencePolicyParser parser = new CellPresencePolicyParser();
+
+              @Test
+              void shouldDistinguishAbsentCellFromBlankAndEmptyStringCells() throws Exception {
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Sheet s = wb.createSheet();
+                      Row rowAbsent = s.createRow(0); // Không tạo cell ở cột 1
+
+                      Row rowBlank = s.createRow(1);
+                      rowBlank.createCell(1, CellType.BLANK); // Ô có tồn tại nhưng trống
+
+                      Row rowEmptyStr = s.createRow(2);
+                      rowEmptyStr.createCell(1, CellType.STRING).setCellValue("");
+
+                      assertThrows(IllegalArgumentException.class, () -> parser.parseDescriptionColumn(rowAbsent, 1));
+                      var blankRes = parser.parseDescriptionColumn(rowBlank, 1);
+                      assertEquals(CellPresencePolicyParser.CellPresence.BLANK_INTENTIONAL, blankRes.presence());
+                      assertEquals("", blankRes.value());
+
+                      var strRes = parser.parseDescriptionColumn(rowEmptyStr, 1);
+                      assertEquals(CellPresencePolicyParser.CellPresence.STRING_VALUE, strRes.presence());
+                      assertEquals("", strRes.value());
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=CellPresencePolicyParserTest
+            ```
+          - **Case biên tự thử:**
+            1. Trong Excel Desktop, nếu người dùng xóa một ô rồi chưa từng định dạng gì, khi lưu Excel có thể lược bỏ hẳn thẻ `<c>` đó khỏi XML -> lúc này dựa vào `row.getLastCellNum()` hoặc `headerColumns` kết hợp quy ước rõ ràng nếu cho phép lược cột tùy chọn ở cuối hàng.
+            2. Kiểm tra cấu hình mặc định `wb.setMissingCellPolicy(...)` ở cấp `Workbook` để toàn ứng dụng hành xử nhất quán.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một workbook báo cáo có các ô hiển thị tỷ lệ '15,5%' và giá tiền '1.234,50' theo locale Việt Nam; chương trình đọc chuỗi hiển thị rồi parse bằng quy tắc số của máy CI tại Mỹ khiến kết quả bị đảo dấu phân cách. Nhóm cần đánh giá dữ liệu gốc, cell format và ảnh hưởng của locale khi nhập hoặc đối chiếu báo cáo."
+        resolve: "Ưu tiên đọc trực tiếp giá trị số gốc từ cell.getNumericCellValue() (kèm kiểm tra định dạng % để biết giá trị gốc 0.155 biểu thị 15,5%) thay vì format ra chuỗi rồi parse ngược; nếu buộc phải đọc/parse theo định dạng văn bản, truyền tường minh Locale cố định như new DataFormatter(Locale.forLanguageTag(\"vi-VN\")) và NumberFormat theo đúng locale của mẫu chứ không dùng Locale.getDefault(). Kiểm chứng test dưới cả thiết lập JVM locale en-US và vi-VN."
+        knowledge: "Excel lưu giá trị ô NUMERIC ở dạng chuẩn hóa không phụ thuộc locale, trong khi dấu chấm/phẩy phân cách và ký hiệu % thuộc lớp định dạng hiển thị theo locale của ứng dụng xem. Đọc chuỗi hiển thị qua DataFormatter không cố định Locale rồi parse lại theo locale mặc định của máy CI sẽ đảo ngược ý nghĩa dấu hàng nghìn và dấu thập phân."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Trong XML của `.xlsx`, ô giá tiền lưu `<v>1234.5</v>` (chuẩn hóa không phụ thuộc locale) với format hiển thị Việt Nam `1.234,50`. Nếu code chạy trên máy dev VN dùng `new DataFormatter()` (lấy `Locale.getDefault()` = `vi-VN`) ra chuỗi `"1.234,50"`, rồi đẩy lên server CI Mỹ (`en-US`) parse `"1.234,50"` bằng `NumberFormat.getInstance()` (hệ Mỹ coi dấu `.` là thập phân) -> bị hiểu nhầm thành `1.234`!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ đọc số chuẩn đọc thẳng giá trị gốc + fallback Locale tường minh (`LocaleSafeNumberReader.java`)
+          ```java
+          package com.example.excel.locale;
+
+          import org.apache.poi.ss.usermodel.*;
+          import java.math.BigDecimal;
+          import java.text.*;
+          import java.util.Locale;
+
+          public class LocaleSafeNumberReader {
+              private static final Locale VI_LOCALE = Locale.forLanguageTag("vi-VN");
+
+              public BigDecimal readRateOrAmount(Cell cell, FormulaEvaluator evaluator) throws ParseException {
+                  CellType type = (cell.getCellType() == CellType.FORMULA)
+                          ? evaluator.evaluateFormulaCell(cell)
+                          : cell.getCellType();
+
+                  // Ưu tiên #1: Đọc thẳng giá trị NUMERIC gốc (bất biến trước locale của JVM/CI!)
+                  if (type == CellType.NUMERIC) {
+                      return BigDecimal.valueOf(cell.getNumericCellValue());
+                  }
+                  // Nếu ô chứa chuỗi văn bản nhập theo chuẩn Việt Nam: cố định tường minh Locale vi-VN
+                  if (type == CellType.STRING) {
+                      String raw = cell.getStringCellValue().trim();
+                      boolean isPercent = raw.endsWith("%");
+                      String clean = isPercent ? raw.substring(0, raw.length() - 1).trim() : raw;
+                      NumberFormat nf = NumberFormat.getNumberInstance(VI_LOCALE);
+                      if (nf instanceof DecimalFormat df) {
+                          df.setParseBigDecimal(true);
+                      }
+                      BigDecimal parsed = (BigDecimal) nf.parse(clean);
+                      return isPercent ? parsed.movePointLeft(2) : parsed; // "15,5%" -> 0.155
+                  }
+                  throw new IllegalArgumentException("Unsupported cell type for number: " + type);
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 chứng minh kết quả bất biến khi JVM chạy ở `en-US` vs `vi-VN` (`LocaleSafeNumberReaderTest.java`)
+          ```java
+          package com.example.excel.locale;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.math.BigDecimal;
+          import java.util.Locale;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class LocaleSafeNumberReaderTest {
+              @Test
+              void shouldReadSameValuesRegardlessOfJvmDefaultLocale() throws Exception {
+                  Locale original = Locale.getDefault();
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Sheet s = wb.createSheet();
+                      Cell numCell = s.createRow(0).createCell(0);
+                      numCell.setCellValue(1234.50);
+                      Cell pctCell = s.createRow(0).createCell(1);
+                      pctCell.setCellValue(0.155);
+                      Cell strVnCell = s.createRow(0).createCell(2);
+                      strVnCell.setCellValue("1.234,50");
+
+                      FormulaEvaluator eval = wb.getCreationHelper().createFormulaEvaluator();
+                      LocaleSafeNumberReader reader = new LocaleSafeNumberReader();
+
+                      Locale.setDefault(Locale.US); // Giả lập máy CI tại Mỹ
+                      assertEquals(0, new BigDecimal("1234.5").compareTo(reader.readRateOrAmount(numCell, eval)));
+                      assertEquals(0, new BigDecimal("0.155").compareTo(reader.readRateOrAmount(pctCell, eval)));
+                      assertEquals(0, new BigDecimal("1234.50").compareTo(reader.readRateOrAmount(strVnCell, eval)));
+                  } finally {
+                      Locale.setDefault(original);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=LocaleSafeNumberReaderTest
+            ```
+          - **Case biên tự thử:**
+            1. Người dùng nhập chuỗi `"1,234.50"` (theo hệ Mỹ) trên mẫu quy định Việt Nam -> kiểm tra tính hợp lệ hoặc từ chối chuỗi mơ hồ không khớp quy chuẩn mẫu.
+            2. Đọc tỷ lệ phần trăm `0.155` từ `NUMERIC` và kiểm tra `cellStyle.getDataFormatString().contains("%")` để xác nhận đây là ô phần trăm (0.155 = 15,5%) chứ không phải 0.155%.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Định dạng CellStyle, tham chiếu công thức, sheet ẩn và biểu đồ"
+    cases:
+      - index: 0
+        situation: "Một template Excel có công thức tổng ở cuối bảng, nhưng khi dịch vụ Java chèn thêm hai mươi hàng sản phẩm vào giữa, phạm vi tham chiếu của công thức không bao gồm các hàng mới; tổng tiền in trên báo cáo bị thiếu. Người học cần xác định quan hệ giữa thao tác thay đổi cấu trúc sheet và các địa chỉ tham chiếu cần kiểm chứng sau khi ghi."
+        resolve: "Sau khi gọi sheet.shiftRows(...) để chèn thêm 20 hàng vào giữa bảng, cập nhật lại tường minh chuỗi công thức tổng (như SUM(D5:D34)) theo chỉ số hàng đầu và hàng cuối thực tế sau khi chèn, sau đó chạy FormulaEvaluator để tính lại kết quả mới. Viết test mở lại workbook xuất ra và kiểm tra cả chuỗi công thức lẫn giá trị tổng thu được bao phủ đủ toàn bộ 20 hàng mới."
+        knowledge: "Thao tác sheet.shiftRows(...) trong Apache POI dịch chuyển vị trí các hàng và có thể dịch tham chiếu tương ứng, nhưng không tự động mở rộng phạm vi vùng SUM(...) nếu các hàng mới được chèn vào điểm biên hoặc ghi đè vùng ngoài dải công thức cũ. Mọi thay đổi cấu trúc hàng trên template đều cần đối chiếu và cập nhật lại địa chỉ tham chiếu công thức."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Template có sẵn 5 dòng mẫu (hàng Excel `2..6`) và dòng Tổng ở hàng `7` với công thức `=SUM(B2:B6)`. Khi dịch vụ chèn thêm `20` dòng sản phẩm vào từ hàng `7` bằng `sheet.shiftRows(6, 6, 20)` (đẩy dòng Tổng xuống hàng `27`), POI dịch công thức dòng Tổng thành `=SUM(B2:B6)` (giữ nguyên vùng cũ) hoặc `=SUM(B22:B26)` — bỏ sót hoàn toàn `20` hàng mới chèn!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Service chèn hàng động & cập nhật lại phạm vi công thức tổng (`DynamicRowInsertSumUpdater.java`)
+          ```java
+          package com.example.excel.template;
+
+          import org.apache.poi.ss.usermodel.*;
+          import java.util.List;
+
+          public class DynamicRowInsertSumUpdater {
+              public void insertRowsAndFixSumFormula(Workbook wb, Sheet sheet, int firstDataRowIdx,
+                                                     int currentTotalRowIdx, List<Double> newAmounts) {
+                  int insertCount = newAmounts.size();
+                  // Đẩy dòng Tổng hiện tại xuống insertCount hàng
+                  sheet.shiftRows(currentTotalRowIdx, sheet.getLastRowNum(), insertCount, true, false);
+
+                  // Ghi các hàng mới vào khoảng trống vừa mở
+                  for (int i = 0; i < insertCount; i++) {
+                      Row newRow = sheet.createRow(currentTotalRowIdx + i);
+                      newRow.createCell(0).setCellValue("Inserted Item " + (i + 1));
+                      newRow.createCell(1).setCellValue(newAmounts.get(i));
+                  }
+
+                  int updatedTotalRowIdx = currentTotalRowIdx + insertCount;
+                  Row totalRow = sheet.getRow(updatedTotalRowIdx);
+                  Cell sumCell = totalRow.getCell(1);
+
+                  // Cập nhật tường minh công thức SUM theo chỉ số Excel 1-based từ hàng đầu tới hàng cuối dữ liệu
+                  int startExcelRow = firstDataRowIdx + 1;
+                  int endExcelRow = updatedTotalRowIdx; // Hàng ngay trên dòng Tổng
+                  sumCell.setCellFormula("SUM(B" + startExcelRow + ":B" + endExcelRow + ")");
+
+                  FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
+                  evaluator.evaluateFormulaCell(sumCell);
+                  wb.setForceFormulaRecalculation(true);
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 kiểm chứng chuỗi công thức & tổng đủ cả 20 hàng mới (`DynamicRowInsertSumUpdaterTest.java`)
+          ```java
+          package com.example.excel.template;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.util.Collections;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class DynamicRowInsertSumUpdaterTest {
+              @Test
+              void shouldExpandSumFormulaRangeToIncludeAll20InsertedRows() throws Exception {
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Sheet s = wb.createSheet();
+                      s.createRow(0).createCell(0).setCellValue("Item");
+                      s.createRow(1).createCell(1).setCellValue(100.0); // Hàng Excel 2
+                      Row total = s.createRow(2);
+                      total.createCell(0).setCellValue("TOTAL");
+                      total.createCell(1).setCellFormula("SUM(B2:B2)");
+
+                      new DynamicRowInsertSumUpdater().insertRowsAndFixSumFormula(
+                              wb, s, 1, 2, Collections.nCopies(20, 50.0));
+
+                      Cell updatedTotalCell = s.getRow(22).getCell(1);
+                      assertEquals("SUM(B2:B22)", updatedTotalCell.getCellFormula());
+                      assertEquals(1100.0, updatedTotalCell.getNumericCellValue(), 0.001); // 100 + 20*50
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=DynamicRowInsertSumUpdaterTest
+            ```
+          - **Case biên tự thử:**
+            1. Template có nhiều cột tính công thức (`SUM`, `AVERAGE`, `COUNT`) ở dòng Tổng và có cả vùng gộp (`CellRangeAddress`) trên dòng Tổng -> kiểm tra `shiftRows` không làm hỏng vùng gộp hoặc copy lại style hàng mẫu cho `20` hàng mới.
+            2. Trường hợp `newAmounts` rỗng (`0` hàng mới) -> bỏ qua `shiftRows(..., 0)` để tránh lỗi không cần thiết.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống báo cáo dùng cùng một CellStyle mới cho từng ô trong 200.000 ô thay vì tái sử dụng định dạng; tệp xuất tăng dung lượng, thao tác ghi chậm và vượt giới hạn style của workbook. Đội kỹ thuật cần đánh giá cách tổ chức bộ định dạng và chi phí bộ nhớ của việc tạo nhiều kiểu ô trùng nhau."
+        resolve: "Tạo một bảng cache/factory CellStyle ở cấp Workbook (ánh xạ theo tổ hợp thuộc tính font, màu nền, viền, căn lề, dataFormat) để dùng chung giữa tất cả các ô có cùng định dạng thay vì gọi workbook.createCellStyle() bên trong vòng lặp 200.000 ô; đồng thời tái sử dụng Font và DataFormat đã đăng ký. Bổ sung assertion kiểm tra workbook.getNumCellStyles() giữ ở mức nhỏ cố định trong test xuất báo cáo lớn."
+        knowledge: "Đặc tả Excel và Apache POI giới hạn cứng tổng số CellStyle trong một workbook (tối đa khoảng 4.000 với .xls và 64.000 với .xlsx), bởi các style được lưu tập trung trong bảng style dùng chung (styles.xml) thay vì gắn rời trên từng ô. Tạo 200.000 CellStyle trùng lặp vừa vượt trần quy định làm hỏng tệp khi mở, vừa tiêu tốn heap và thời gian ghi đĩa."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Trong vòng lặp ghi `200.000` ô, code gọi `CellStyle s = workbook.createCellStyle()` cho từng ô. Vì bảng `styles.xml` trong `.xlsx` chỉ hỗ trợ tối đa `64.000` style (`.xls` là `4.000`), hệ thống ném `IllegalStateException: The maximum number of Cell Styles was exceeded` hoặc sinh file `styles.xml` khổng lồ làm Excel treo khi mở.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Workbook-Scoped `CellStyleCache` tái sử dụng `CellStyle` & `Font` (`WorkbookStyleRegistry.java`)
+          ```java
+          package com.example.excel.style;
+
+          import org.apache.poi.ss.usermodel.*;
+          import java.util.*;
+
+          public class WorkbookStyleRegistry {
+              public record StyleKey(boolean bold, HorizontalAlignment align, String dataFormat) {}
+
+              private final Workbook workbook;
+              private final DataFormat dataFormat;
+              private final Font regularFont;
+              private final Font boldFont;
+              private final Map<StyleKey, CellStyle> cache = new HashMap<>();
+
+              public WorkbookStyleRegistry(Workbook workbook) {
+                  this.workbook = workbook;
+                  this.dataFormat = workbook.createDataFormat();
+                  this.regularFont = workbook.createFont();
+                  this.regularFont.setFontName("Arial");
+                  this.boldFont = workbook.createFont();
+                  this.boldFont.setFontName("Arial");
+                  this.boldFont.setBold(true);
+              }
+
+              public CellStyle getOrCreate(StyleKey key) {
+                  return cache.computeIfAbsent(key, k -> {
+                      CellStyle style = workbook.createCellStyle();
+                      style.setFont(k.bold() ? boldFont : regularFont);
+                      style.setAlignment(k.align());
+                      if (k.dataFormat() != null && !k.dataFormat().isEmpty()) {
+                          style.setDataFormat(dataFormat.getFormat(k.dataFormat()));
+                      }
+                      return style;
+                  });
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 kiểm chứng `getNumCellStyles()` cố định khi ghi hàng chục nghìn ô (`WorkbookStyleRegistryTest.java`)
+          ```java
+          package com.example.excel.style;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class WorkbookStyleRegistryTest {
+              @Test
+              void shouldReuseCellStylesAcross50kCellsWithoutExceedingWorkbookLimit() throws Exception {
+                  try (SXSSFWorkbook wb = new SXSSFWorkbook(100)) {
+                      WorkbookStyleRegistry registry = new WorkbookStyleRegistry(wb);
+                      var moneyKey = new WorkbookStyleRegistry.StyleKey(false, HorizontalAlignment.RIGHT, "#,##0.00");
+                      var textKey = new WorkbookStyleRegistry.StyleKey(false, HorizontalAlignment.LEFT, "@");
+
+                      Sheet sheet = wb.createSheet("Ledger");
+                      for (int r = 0; r < 25_000; r++) {
+                          Row row = sheet.createRow(r);
+                          Cell c0 = row.createCell(0);
+                          c0.setCellValue("ACC-" + r);
+                          c0.setCellStyle(registry.getOrCreate(textKey));
+
+                          Cell c1 = row.createCell(1);
+                          c1.setCellValue(r * 100.5);
+                          c1.setCellStyle(registry.getOrCreate(moneyKey));
+                      }
+                      assertTrue(wb.getNumCellStyles() <= 10, "Cell styles exploded: " + wb.getNumCellStyles());
+                      wb.dispose();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=WorkbookStyleRegistryTest
+            ```
+          - **Case biên tự thử:**
+            1. Nếu dùng `CellUtil.setCellStyleProperties(...)` bên trong vòng lặp lớn mà không cẩn thận, cần hiểu nó cũng tìm/tạo style trong bảng chung của workbook (nên tạo sẵn `CellStyle` vào `WorkbookStyleRegistry` vẫn nhanh hơn nhiều).
+            2. Không chia sẻ một `CellStyle` instance giữa hai đối tượng `Workbook` khác nhau (chúng bị gắn chặt vào workbook tạo ra chúng).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một công ty lưu danh sách nhân sự trong workbook có sheet ẩn chứa dữ liệu trung gian; dịch vụ Java xuất lại toàn bộ workbook cho đối tác mà không xem xét nội dung các sheet ẩn, làm lộ thông tin nội bộ. Người học cần xác định phạm vi dữ liệu cần công bố và cách kiểm tra workbook sau khi sinh báo cáo."
+        resolve: "Trước khi xuất tệp cho đối tác, rà soát danh sách sheet theo workbook.getSheetVisibility(i) (HIDDEN hoặc VERY_HIDDEN) và danh sách tên sheet được phép công bố, dùng FormulaEvaluator đánh giá các ô phụ thuộc ra giá trị tĩnh nếu cần rồi xóa hoàn toàn sheet trung gian bằng workbook.removeSheetAt(index) (hoặc tạo workbook đầu ra mới chỉ chứa sheet công khai). Kiểm chứng trong test rằng tệp xuất không chứa bất kỳ sheet ẩn hay tên sheet nội bộ nào."
+        knowledge: "Thuộc tính HIDDEN hoặc VERY_HIDDEN trên sheet chỉ ẩn tab khỏi giao diện hiển thị mặc định của Excel, còn toàn bộ dữ liệu XML/BIFF của sheet vẫn nằm nguyên trong tệp và có thể đọc dễ dàng bằng code hay trình giải nén. Để bảo đảm an toàn thông tin khi công bố ra ngoài, bắt buộc phải xóa hẳn sheet nội bộ và gỡ tham chiếu công thức liên quan."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** File Excel nội bộ có sheet `"SalaryCalculation_Internal"` được đặt ở trạng thái `SheetVisibility.HIDDEN` hoặc `VERY_HIDDEN` (chứa lương, CCCD, công thức trung gian). Khi dịch vụ xuất cho đối tác nguyên cả `Workbook` đó, đối tác chỉ cần mở bằng Apache POI hoặc giải nén `.xlsx` xem `xl/worksheets/sheet2.xml` là đọc được toàn bộ dữ liệu mật!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ lọc làm sạch Workbook trước khi công bố ra ngoài (`WorkbookSanitizingPublisher.java`)
+          ```java
+          package com.example.excel.security;
+
+          import org.apache.poi.ss.usermodel.*;
+          import java.util.Set;
+
+          public class WorkbookSanitizingPublisher {
+              public void stripHiddenAndUnauthorizedSheets(Workbook wb, Set<String> allowedPublicSheets) {
+                  // 1. Đánh giá & chuyển công thức tham chiếu sheet nội bộ sang giá trị tĩnh trước khi xóa sheet
+                  FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
+                  for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+                      if (allowedPublicSheets.contains(wb.getSheetName(i))
+                              && wb.getSheetVisibility(i) == SheetVisibility.VISIBLE) {
+                          freezeFormulasToValues(wb.getSheetAt(i), evaluator);
+                      }
+                  }
+                  // 2. Duyệt ngược để removeSheetAt không làm lệch chỉ số các sheet còn lại
+                  for (int i = wb.getNumberOfSheets() - 1; i >= 0; i--) {
+                      String name = wb.getSheetName(i);
+                      SheetVisibility visibility = wb.getSheetVisibility(i);
+                      if (visibility != SheetVisibility.VISIBLE || !allowedPublicSheets.contains(name)) {
+                          wb.removeSheetAt(i);
+                      }
+                  }
+              }
+
+              private void freezeFormulasToValues(Sheet sheet, FormulaEvaluator evaluator) {
+                  for (Row row : sheet) {
+                      for (Cell cell : row) {
+                          if (cell.getCellType() == CellType.FORMULA) {
+                              evaluator.evaluateInCell(cell); // Ghi đè công thức thành giá trị kết quả tĩnh
+                          }
+                      }
+                  }
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 xác nhận 0 sheet ẩn và không hỏng ô công thức sau khi xóa (`WorkbookSanitizingPublisherTest.java`)
+          ```java
+          package com.example.excel.security;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.util.Set;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class WorkbookSanitizingPublisherTest {
+              @Test
+              void shouldRemoveHiddenSheetsAndFreezeDependentFormulas() throws Exception {
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Sheet pub = wb.createSheet("PublicSummary");
+                      Sheet secret = wb.createSheet("InternalSalaries");
+                      secret.createRow(0).createCell(0).setCellValue(50_000_000);
+                      wb.setSheetVisibility(1, SheetVisibility.VERY_HIDDEN);
+
+                      pub.createRow(0).createCell(0).setCellFormula("InternalSalaries!A1*2");
+
+                      new WorkbookSanitizingPublisher().stripHiddenAndUnauthorizedSheets(wb, Set.of("PublicSummary"));
+                      assertEquals(1, wb.getNumberOfSheets());
+                      assertEquals("PublicSummary", wb.getSheetName(0));
+                      assertEquals(100_000_000.0, wb.getSheetAt(0).getRow(0).getCell(0).getNumericCellValue(), 0.001);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=WorkbookSanitizingPublisherTest
+            ```
+          - **Case biên tự thử:**
+            1. Khi dùng `removeSheetAt`, kiểm tra cả `wb.getAllNames()` (Defined Names) và comment tác giả trong file để không rò rỉ siêu dữ liệu nhạy cảm.
+            2. Nếu xóa hết mọi sheet sẽ gây lỗi không mở được workbook -> kiểm tra `wb.getNumberOfSheets() >= 1` sau khi lọc.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một file Excel có mã sản phẩm được tạo bằng công thức tra cứu sang workbook khác; khi nhập trên server không có file tham chiếu, Apache POI không thể đánh giá công thức như Excel của nhân viên. Nhóm cần phân tích phụ thuộc bên ngoài của workbook và cách xử lý trường hợp kết quả không thể xác thực."
+        resolve: "Phát hiện công thức chứa tham chiếu ngoài trước khi đánh giá: nếu server có quyền truy cập bộ workbook liên kết thì đăng ký qua FormulaEvaluator.setupEnvironment(workbookNames, evaluators); nếu không có file ngoài và nghiệp vụ yêu cầu tự chứa dữ liệu, từ chối tệp đầu vào và yêu cầu người dùng sao chép giá trị (paste values) hoặc gộp sheet tra cứu vào cùng workbook, còn nếu chấp nhận giá trị cache sẵn thì gắn cờ cảnh báo không xác thực được công thức. Test với workbook mẫu có công thức liên kết ngoài."
+        knowledge: "FormulaEvaluator của Apache POI chỉ phân giải được công thức tham chiếu workbook ngoài khi tất cả workbook phụ thuộc cùng được mở và liên kết qua setupEnvironment(...). Trên server độc lập thiếu tệp nguồn, việc gọi evaluate sẽ ném ngoại lệ hoặc không tính được kết quả mới dù ô vẫn có thể lưu giá trị cache cũ từ máy người dùng."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Ô chứa công thức `=VLOOKUP(A2,'[Catalog_2026.xlsx]Products'!$A$2:$B$500,2,FALSE)`. Trên máy nhân viên, Excel tự đọc file `Catalog_2026.xlsx` cùng thư mục. Khi nhân viên upload mỗi file chính lên server, Apache POI không có file `Catalog_2026.xlsx` nên `evaluator.evaluate(cell)` ném `RuntimeException: Could not resolve external workbook name 'Catalog_2026.xlsx'`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Bộ phát hiện tham chiếu workbook ngoài & liên kết môi trường evaluator (`ExternalWorkbookFormulaGuard.java`)
+          ```java
+          package com.example.excel.formula;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.*;
+          import java.util.*;
+          import java.util.regex.Pattern;
+
+          public class ExternalWorkbookFormulaGuard {
+              private static final Pattern EXTERNAL_REF_PATTERN = Pattern.compile("\\[[^\\]]+\\.(xlsx|xls|xlsm)\\]");
+
+              public List<String> findExternalLinkCells(Workbook wb) {
+                  List<String> violations = new ArrayList<>();
+                  for (Sheet sheet : wb) {
+                      for (Row row : sheet) {
+                          for (Cell cell : row) {
+                              if (cell.getCellType() == CellType.FORMULA) {
+                                  String formula = cell.getCellFormula();
+                                  if (EXTERNAL_REF_PATTERN.matcher(formula).find()) {
+                                      violations.add(sheet.getSheetName() + "!" + cell.getAddress() + ": " + formula);
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  return violations;
+              }
+
+              // Khi server CÓ sở hữu workbook tham chiếu: đăng ký environment trước khi evaluate
+              public String evaluateWithLinkedWorkbook(XSSFWorkbook mainWb, String mainName,
+                                                       XSSFWorkbook refWb, String refName, Cell targetCell) {
+                  XSSFFormulaEvaluator mainEval = mainWb.getCreationHelper().createFormulaEvaluator();
+                  XSSFFormulaEvaluator refEval = refWb.getCreationHelper().createFormulaEvaluator();
+                  XSSFFormulaEvaluator.setupEnvironment(
+                          new String[]{mainName, refName},
+                          new XSSFFormulaEvaluator[]{mainEval, refEval});
+                  return new DataFormatter().formatCellValue(targetCell, mainEval);
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 kiểm chứng phát hiện link ngoài & từ chối workbook không tự chứa (`ExternalWorkbookFormulaGuardTest.java`)
+          ```java
+          package com.example.excel.formula;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import java.util.List;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class ExternalWorkbookFormulaGuardTest {
+              @Test
+              void shouldDetectExternalWorkbookReferencesBeforeEvaluating() throws Exception {
+                  try (Workbook wb = new XSSFWorkbook()) {
+                      Cell c = wb.createSheet("Import").createRow(0).createCell(0);
+                      c.setCellFormula("VLOOKUP(B1,'[Catalog_2026.xlsx]Products'!$A$2:$B$10,2,FALSE)");
+
+                      List<String> externalRefs = new ExternalWorkbookFormulaGuard().findExternalLinkCells(wb);
+                      assertEquals(1, externalRefs.size());
+                      assertTrue(externalRefs.get(0).contains("Import!A1"));
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=ExternalWorkbookFormulaGuardTest
+            ```
+          - **Case biên tự thử:**
+            1. Chính sách nghiệp vụ chấp nhận giá trị cache cũ trong trường hợp ngoại lệ -> đọc `cell.getCachedFormulaResultType()` khi `findExternalLinkCells` phát hiện link ngoài nhưng gắn cảnh báo `"UNVERIFIED_EXTERNAL_FORMULA"` vào báo cáo đối soát.
+            2. Đường dẫn link ngoài chứa đường dẫn ổ đĩa Windows (`'C:\Users\...\ [Ref.xlsx]Sheet1'!A1`) -> regex kiểm tra `[...xlsx]` vẫn bắt được chính xác.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một nhóm phát triển thêm biểu đồ doanh thu vào file .xlsx bằng Apache POI; bảng số liệu thay đổi đúng sau khi xuất, nhưng biểu đồ vẫn vẽ phạm vi ô cũ và bỏ qua tháng mới. Người học cần đánh giá quan hệ giữa nguồn dữ liệu của chart, cấu trúc sheet và những kiểm tra phải thực hiện trên tệp cuối."
+        resolve: "Sau khi ghi xong toàn bộ hàng tháng mới trên sheet dữ liệu, cập nhật lại XDDFDataSource (XDDFDataSourcesFactory.fromStringCellRange và fromNumericCellRange với CellRangeAddress mở rộng tới hàng cuối cùng) cho từng series trong XDDFChartData rồi gọi chart.plot(chartData) trước khi lưu workbook. Kiểm chứng trong test bằng cách mở lại tệp xuất, đọc công thức phạm vi cat/val của từng chart series để xác nhận khớp vùng dữ liệu mới."
+        knowledge: "Biểu đồ trong tệp .xlsx (XSSFChart / XDDFChart) lưu nguồn dữ liệu dưới dạng chuỗi tham chiếu địa chỉ ô cố định (ví dụ Sheet1!$B$2:$B$7) tách biệt với việc thêm ô dữ liệu vào sheet. Nếu không cập nhật lại CellRangeAddress của các data source trên chart khi bảng dữ liệu mở rộng, biểu đồ vẫn chỉ vẽ theo phạm vi ô cũ."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+          - **Nguyên nhân gốc:** Template `.xlsx` có biểu đồ doanh thu 6 tháng trỏ tới `Revenue!$A$2:$A$7` (nhãn tháng) và `Revenue!$B$2:$B$7` (giá trị). Khi Java ghi thêm tháng 7..12 xuống tới hàng `13`, `XSSFChart` không tự động nới phạm vi tham chiếu nên biểu đồ vẫn chỉ vẽ 6 tháng đầu năm!
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          #### A. Service cập nhật `XDDFDataSource` và vẽ lại `XDDFChart` theo vùng dữ liệu mới (`RevenueChartRangeUpdater.java`)
+          ```java
+          package com.example.excel.chart;
+
+          import org.apache.poi.ss.util.CellRangeAddress;
+          import org.apache.poi.xddf.usermodel.chart.*;
+          import org.apache.poi.xssf.usermodel.*;
+
+          public class RevenueChartRangeUpdater {
+              public void updateChartRange(XSSFSheet sheet, int firstDataRowIdx, int lastDataRowIdx) {
+                  XSSFDrawing drawing = sheet.getDrawingPatriarch();
+                  if (drawing == null || drawing.getCharts().isEmpty()) {
+                      throw new IllegalStateException("No chart found on sheet " + sheet.getSheetName());
+                  }
+                  XSSFChart chart = drawing.getCharts().get(0);
+                  XDDFDataSource<String> newCategories = XDDFDataSourcesFactory.fromStringCellRange(
+                          sheet, new CellRangeAddress(firstDataRowIdx, lastDataRowIdx, 0, 0));
+                  XDDFNumericalDataSource<Double> newValues = XDDFDataSourcesFactory.fromNumericCellRange(
+                          sheet, new CellRangeAddress(firstDataRowIdx, lastDataRowIdx, 1, 1));
+
+                  for (XDDFChartData data : chart.getChartSeries()) {
+                      if (!data.getSeries().isEmpty()) {
+                          XDDFChartData.Series series = data.getSeries().get(0);
+                          series.replaceData(newCategories, newValues);
+                      }
+                      chart.plot(data);
+                  }
+              }
+          }
+          ```
+
+          #### B. Test JUnit 5 mở lại `.xlsx` xác minh công thức phạm vi `cat/val` trên XML của Chart (`RevenueChartRangeUpdaterTest.java`)
+          ```java
+          package com.example.excel.chart;
+
+          import org.apache.poi.ss.util.CellRangeAddress;
+          import org.apache.poi.xddf.usermodel.chart.*;
+          import org.apache.poi.xssf.usermodel.*;
+          import org.junit.jupiter.api.Test;
+          import java.io.*;
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class RevenueChartRangeUpdaterTest {
+              @Test
+              void shouldUpdateChartSeriesReferencesWhenNewMonthsAdded() throws Exception {
+                  ByteArrayOutputStream out = new ByteArrayOutputStream();
+                  try (XSSFWorkbook wb = new XSSFWorkbook()) {
+                      XSSFSheet sheet = wb.createSheet("Revenue");
+                      sheet.createRow(0).createCell(0).setCellValue("Month");
+                      sheet.getRow(0).createCell(1).setCellValue("Sales");
+                      for (int i = 1; i <= 12; i++) {
+                          var r = sheet.createRow(i);
+                          r.createCell(0).setCellValue("T" + i);
+                          r.createCell(1).setCellValue(i * 100.0);
+                      }
+                      XSSFDrawing drawing = sheet.createDrawingPatriarch();
+                      XSSFClientAnchor anchor = drawing.createAnchor(0, 0, 0, 0, 3, 1, 10, 15);
+                      XSSFChart chart = drawing.createChart(anchor);
+                      XDDFChartData data = chart.createData(ChartTypes.LINE,
+                              chart.createCategoryAxis(AxisPosition.BOTTOM),
+                              chart.createValueAxis(AxisPosition.LEFT));
+                      data.addSeries(
+                              XDDFDataSourcesFactory.fromStringCellRange(sheet, new CellRangeAddress(1, 6, 0, 0)),
+                              XDDFDataSourcesFactory.fromNumericCellRange(sheet, new CellRangeAddress(1, 6, 1, 1)));
+                      chart.plot(data);
+
+                      // Cập nhật từ 6 tháng thành 12 tháng (hàng index 1..12 -> Excel 2..13)
+                      new RevenueChartRangeUpdater().updateChartRange(sheet, 1, 12);
+                      wb.write(out);
+                  }
+
+                  try (XSSFWorkbook reopened = new XSSFWorkbook(new ByteArrayInputStream(out.toByteArray()))) {
+                      XSSFChart c = reopened.getSheet("Revenue").getDrawingPatriarch().getCharts().get(0);
+                      String valRef = c.getChartSeries().get(0).getSeries().get(0).getValuesData().getDataRangeReference();
+                      assertTrue(valRef.contains("$B$2:$B$13"), "Unexpected chart range: " + valRef);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+          - **Lệnh kiểm chứng:**
+            ```bash
+            mvn test -Dtest=RevenueChartRangeUpdaterTest
+            ```
+          - **Case biên tự thử:**
+            1. Biểu đồ có nhiều series (ví dụ Doanh thu + Chi phí ở cột B và C) -> lặp qua từng `series` với chỉ số cột tương ứng thay vì chỉ cập nhật `get(0)`.
+            2. Dữ liệu chỉ có 1 tháng (`firstDataRowIdx == lastDataRowIdx`) -> `CellRangeAddress(1, 1, 1, 1)` vẫn hợp lệ và vẽ đúng 1 điểm dữ liệu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Hợp đồng ánh xạ cột, hệ ngày, đồng thời và kiểm thử đầu ra"
+    cases:
+      - index: 0
+        situation: "Một nền tảng nhập bảng lương nhận workbook có các tiêu đề cột bị đổi thứ tự và một tên cột được dịch sang tiếng Anh; parser Java dùng vị trí cột cố định nên gán nhầm tiền thưởng thành phụ cấp. Đội phát triển cần thiết kế hợp đồng ánh xạ theo cột và cách phát hiện cấu trúc đầu vào không tương thích."
+        resolve: "Loại bỏ việc truy cập cứng theo chỉ số cột; thay bằng ánh xạ động từ hàng header sau khi chuẩn hóa chuỗi tiêu đề (trim, lowercase, bỏ dấu/ký tự thừa) và đối chiếu với danh sách tên chuẩn hoặc bảng alias được phê duyệt (bao gồm tên tiếng Việt và tên tiếng Anh hợp lệ nếu hợp đồng cho phép). Kiểm tra đầy đủ cột bắt buộc, phát hiện cột trùng tên hoặc tên lạ trước khi đọc dữ liệu để fail-fast với thông báo rõ ràng, kèm test đảo thứ tự cột."
+        knowledge: "Ánh xạ theo vị trí cột vật lý rất dễ vỡ khi người dùng thay đổi thứ tự, chèn cột ghi chú hay dịch tiêu đề. Hợp đồng ánh xạ dựa trên tên tiêu đề (header-driven schema mapping) kết hợp kiểm định cấu trúc trước khi xử lý dòng giúp ngăn lỗi gán nhầm cột âm thầm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi parser đọc ô theo chỉ số cột cố định (`row.getCell(2)` là phụ cấp, `row.getCell(3)` là tiền thưởng), bất kỳ thay đổi bố cục nào từ phía người dùng như kéo đổi thứ tự cột, chèn cột ghi chú hoặc dùng mẫu tiếng Anh đều không gây ném ngoại lệ mà gán sai hoàn toàn ý nghĩa nghiệp vụ. Trong bảng lương, việc cộng nhầm tiền thưởng vào phụ cấp làm sai lệch tính thuế TNCN, bảo hiểm và khó phát hiện cho đến khi đối soát cuối tháng.
+
+          **Phản ví dụ (gắn cứng chỉ số cột vật lý):**
+
+          ```java
+          // SAI: Phụ thuộc tuyệt đối vào vị trí cột 0, 1, 2, 3
+          String empCode = formatter.formatCellValue(row.getCell(0));
+          BigDecimal baseSalary = BigDecimal.valueOf(row.getCell(1).getNumericCellValue());
+          BigDecimal allowance = BigDecimal.valueOf(row.getCell(2).getNumericCellValue()); // Dễ dính cột Bonus nếu bị đảo!
+          BigDecimal bonus = BigDecimal.valueOf(row.getCell(3).getNumericCellValue());
+          ```
+
+          Để khắc phục dứt điểm, hệ thống phải thiết lập **hợp đồng ánh xạ theo tiêu đề cột (header-driven schema mapping)**: chuẩn hóa chuỗi tiêu đề, đối chiếu qua bảng alias được phê duyệt, chặn cột trùng lặp/cột lạ và kiểm tra đủ cột bắt buộc theo cơ chế fail-fast trước khi đọc bất kỳ dòng dữ liệu nào.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ phân giải schema theo tiêu đề cột chuẩn hóa (`HeaderDrivenPayrollParser.java`):**
+
+          ```java
+          package com.example.excel.mapping;
+
+          import org.apache.poi.ss.usermodel.*;
+
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.math.BigDecimal;
+          import java.text.Normalizer;
+          import java.util.*;
+
+          public class HeaderDrivenPayrollParser {
+
+              public enum PayrollColumn {
+                  EMPLOYEE_CODE(true, "ma nhan vien", "employee code", "emp_code"),
+                  BASE_SALARY(true, "luong co ban", "base salary"),
+                  ALLOWANCE(true, "phu cap", "allowance"),
+                  BONUS(true, "tien thuong", "bonus");
+
+                  private final boolean required;
+                  private final Set<String> aliases;
+
+                  PayrollColumn(boolean required, String... aliases) {
+                      this.required = required;
+                      this.aliases = Set.of(aliases);
+                  }
+
+                  public boolean isRequired() {
+                      return required;
+                  }
+
+                  public static Optional<PayrollColumn> match(String normalizedHeader) {
+                      for (PayrollColumn col : values()) {
+                          if (col.aliases.contains(normalizedHeader)) {
+                              return Optional.of(col);
+                          }
+                      }
+                      return Optional.empty();
+                  }
+              }
+
+              public record PayrollRecord(String employeeCode, BigDecimal baseSalary,
+                                          BigDecimal allowance, BigDecimal bonus) {}
+
+              public List<PayrollRecord> parse(InputStream inputStream) throws IOException {
+                  try (Workbook workbook = WorkbookFactory.create(inputStream)) {
+                      Sheet sheet = workbook.getSheetAt(0);
+                      Row headerRow = sheet.getRow(0);
+                      if (headerRow == null) {
+                          throw new IllegalArgumentException("Thiếu dòng tiêu đề (row 0) trong sheet đầu tiên");
+                      }
+
+                      Map<PayrollColumn, Integer> columnIndexMap = buildColumnContract(headerRow);
+                      DataFormatter formatter = new DataFormatter(Locale.ROOT);
+                      FormulaEvaluator evaluator = workbook.getCreationHelper().createFormulaEvaluator();
+
+                      List<PayrollRecord> records = new ArrayList<>();
+                      for (int r = 1; r <= sheet.getLastRowNum(); r++) {
+                          Row row = sheet.getRow(r);
+                          if (row == null) continue;
+                          String code = formatter.formatCellValue(row.getCell(columnIndexMap.get(PayrollColumn.EMPLOYEE_CODE)), evaluator).trim();
+                          if (code.isEmpty()) continue;
+
+                          records.add(new PayrollRecord(
+                                  code,
+                                  readMoney(row.getCell(columnIndexMap.get(PayrollColumn.BASE_SALARY)), evaluator, "BASE_SALARY", r),
+                                  readMoney(row.getCell(columnIndexMap.get(PayrollColumn.ALLOWANCE)), evaluator, "ALLOWANCE", r),
+                                  readMoney(row.getCell(columnIndexMap.get(PayrollColumn.BONUS)), evaluator, "BONUS", r)
+                          ));
+                      }
+                      return records;
+                  }
+              }
+
+              private Map<PayrollColumn, Integer> buildColumnContract(Row headerRow) {
+                  DataFormatter formatter = new DataFormatter(Locale.ROOT);
+                  Map<PayrollColumn, Integer> mapped = new EnumMap<>(PayrollColumn.class);
+                  List<String> unknownHeaders = new ArrayList<>();
+
+                  for (Cell cell : headerRow) {
+                      String raw = formatter.formatCellValue(cell);
+                      String normalized = normalizeHeader(raw);
+                      if (normalized.isEmpty()) continue;
+
+                      Optional<PayrollColumn> matched = PayrollColumn.match(normalized);
+                      if (matched.isEmpty()) {
+                          unknownHeaders.add(raw);
+                          continue;
+                      }
+                      PayrollColumn column = matched.get();
+                      if (mapped.containsKey(column)) {
+                          throw new IllegalArgumentException("Phát hiện cột trùng ngữ nghĩa trong header: " + raw + " -> " + column);
+                      }
+                      mapped.put(column, cell.getColumnIndex());
+                  }
+
+                  if (!unknownHeaders.isEmpty()) {
+                      throw new IllegalArgumentException("Tiêu đề cột không nằm trong hợp đồng schema: " + unknownHeaders);
+                  }
+                  List<PayrollColumn> missing = Arrays.stream(PayrollColumn.values())
+                          .filter(PayrollColumn::isRequired)
+                          .filter(c -> !mapped.containsKey(c))
+                          .toList();
+                  if (!missing.isEmpty()) {
+                      throw new IllegalArgumentException("Thiếu cột bắt buộc theo hợp đồng: " + missing);
+                  }
+                  return mapped;
+              }
+
+              static String normalizeHeader(String raw) {
+                  if (raw == null) return "";
+                  String replaced = raw.replace('đ', 'd').replace('Đ', 'D');
+                  String decomposed = Normalizer.normalize(replaced, Normalizer.Form.NFD);
+                  return decomposed.replaceAll("\\p{M}+", "")
+                          .toLowerCase(Locale.ROOT)
+                          .replaceAll("[^a-z0-9]+", " ")
+                          .trim();
+              }
+
+              private BigDecimal readMoney(Cell cell, FormulaEvaluator evaluator, String field, int rowIdx) {
+                  if (cell == null || cell.getCellType() == CellType.BLANK) {
+                      return BigDecimal.ZERO;
+                  }
+                  CellValue evaluated = evaluator.evaluate(cell);
+                  if (evaluated == null || evaluated.getCellType() != CellType.NUMERIC) {
+                      throw new IllegalArgumentException("Dòng " + (rowIdx + 1) + ", cột " + field + " không phải giá trị số");
+                  }
+                  return BigDecimal.valueOf(evaluated.getNumberValue());
+              }
+          }
+          ```
+
+          **Kiểm thử đảo thứ tự cột, alias tiếng Anh và kiểm định lỗi cấu trúc (`HeaderDrivenPayrollParserTest.java`):**
+
+          ```java
+          package com.example.excel.mapping;
+
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+
+          import java.io.ByteArrayInputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.math.BigDecimal;
+          import java.util.List;
+
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class HeaderDrivenPayrollParserTest {
+
+              private final HeaderDrivenPayrollParser parser = new HeaderDrivenPayrollParser();
+
+              @Test
+              void shouldMapCorrectlyWhenColumnsReorderedAndTranslated() throws Exception {
+                  byte[] bytes = buildWorkbook(
+                          new String[]{"Bonus", "Mã nhân viên", "Phụ cấp", "Base Salary"},
+                          new Object[]{2_500_000d, "NV001", 1_000_000d, 20_000_000d}
+                  );
+
+                  List<HeaderDrivenPayrollParser.PayrollRecord> result = parser.parse(new ByteArrayInputStream(bytes));
+                  assertEquals(1, result.size());
+                  assertEquals("NV001", result.get(0).employeeCode());
+                  assertEquals(0, BigDecimal.valueOf(20_000_000d).compareTo(result.get(0).baseSalary()));
+                  assertEquals(0, BigDecimal.valueOf(1_000_000d).compareTo(result.get(0).allowance()));
+                  assertEquals(0, BigDecimal.valueOf(2_500_000d).compareTo(result.get(0).bonus()));
+              }
+
+              @Test
+              void shouldFailFastOnDuplicateOrUnknownHeaders() throws Exception {
+                  byte[] duplicateBytes = buildWorkbook(
+                          new String[]{"Mã nhân viên", "Phụ cấp", "Allowance", "Lương cơ bản", "Tiền thưởng"},
+                          new Object[]{"NV002", 500d, 600d, 10_000d, 100d}
+                  );
+                  IllegalArgumentException dupEx = assertThrows(IllegalArgumentException.class,
+                          () -> parser.parse(new ByteArrayInputStream(duplicateBytes)));
+                  assertTrue(dupEx.getMessage().contains("ALLOWANCE"));
+
+                  byte[] unknownBytes = buildWorkbook(
+                          new String[]{"Mã nhân viên", "Lương cơ bản", "Phụ cấp", "Tiền thưởng", "Ghi chú lạ"},
+                          new Object[]{"NV003", 10_000d, 500d, 100d, "abc"}
+                  );
+                  assertThrows(IllegalArgumentException.class, () -> parser.parse(new ByteArrayInputStream(unknownBytes)));
+              }
+
+              private byte[] buildWorkbook(String[] headers, Object[] values) throws Exception {
+                  try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                      var sheet = wb.createSheet("Payroll");
+                      var hRow = sheet.createRow(0);
+                      for (int i = 0; i < headers.length; i++) hRow.createCell(i).setCellValue(headers[i]);
+                      var dRow = sheet.createRow(1);
+                      for (int i = 0; i < values.length; i++) {
+                          if (values[i] instanceof Number n) dRow.createCell(i).setCellValue(n.doubleValue());
+                          else dRow.createCell(i).setCellValue(String.valueOf(values[i]));
+                      }
+                      wb.write(out);
+                      return out.toByteArray();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy unit test:** Thực thi `mvn test -Dtest=HeaderDrivenPayrollParserTest` hoặc `./gradlew test --tests com.example.excel.mapping.HeaderDrivenPayrollParserTest`; xác nhận trường hợp đảo cột + alias tiếng Anh đọc đúng giá trị `Bonus` và `Allowance`, còn trường hợp trùng cột (`Phụ cấp` + `Allowance`) hoặc cột lạ đều ném `IllegalArgumentException` ngay ở dòng header trước khi xử lý dữ liệu.
+          - **Tiêu chí rà soát:** Nếu hợp đồng nghiệp vụ cần bỏ qua các cột ghi chú không bắt buộc (thay vì từ chối), có thể thêm chế độ cấu hình `ignoreUnknownColumns` rõ ràng ở cấp hợp đồng nhập liệu nhưng tuyệt đối không được bỏ qua lỗi thiếu cột bắt buộc hay lỗi trùng alias.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng đọc các ô ngày từ workbook cũ do đối tác tạo; cùng số serial lại được diễn giải lệch vài năm vì một tệp dùng hệ ngày 1900 còn tệp khác dùng hệ 1904. Nhóm cần xác định ngữ cảnh hệ ngày của workbook và bằng chứng kiểm thử để tránh dịch sai thời điểm."
+        resolve: "Đọc ngày thông qua API gắn với ngữ cảnh workbook như cell.getLocalDateTimeCellValue() / cell.getDateCellValue() hoặc kiểm tra cờ hệ ngày của workbook (workbook.isDate1904() trên XSSFWorkbook hay cờ 1904 của HSSFWorkbook) để truyền đúng tham số use1904windowing vào DateUtil.getJavaDate(value, use1904windowing) khi đọc streaming hoặc xử lý số serial thủ công. Bổ sung unit test với cả hai workbook fixture hệ 1900 và 1904 cùng chứa một mốc ngày chuẩn."
+        knowledge: "Excel có hai hệ thống ngày: hệ 1900 mặc định trên Windows (mốc 01/01/1900) và hệ 1904 (mốc 01/01/1904, phổ biến ở tệp cũ tạo từ Excel trên Mac). Cùng một giá trị số serial sẽ lệch 1.462 ngày (4 năm 1 ngày) nếu bỏ qua cờ 1904 windowing ở cấp workbook."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Trong định dạng nhị phân/OOXML của Excel, giá trị ngày tháng thực chất là một số thực (serial date). Mốc 0 có thể là ngày 01/01/1900 (mặc định Windows) hoặc ngày 01/01/1904 (tệp cũ từ Excel trên Mac hoặc bật tùy chọn *Use 1904 date system*), khiến cùng một con số serial lệch nhau **1.462 ngày** (4 năm 1 ngày). Nếu bộ đọc streaming hoặc hàm chuyển đổi tự lấy số `double` rồi mặc định `use1904windowing = false`, ngày sinh hoặc ngày hợp đồng trong tệp hệ 1904 sẽ bị dịch sai hơn 4 năm mà không có cảnh báo nào.
+
+          **Phản ví dụ (bỏ qua cờ hệ ngày của workbook khi dịch serial):**
+
+          ```java
+          // SAI: Giả định mọi tệp đều dùng hệ 1900 (use1904windowing = false)
+          double serial = cell.getNumericCellValue();
+          LocalDateTime wrongDate = DateUtil.getLocalDateTime(serial, false);
+          ```
+
+          Cách làm đúng là ưu tiên API gắn ngữ cảnh workbook như `cell.getLocalDateTimeCellValue()`, còn khi đọc streaming qua SAX/StAX hoặc xử lý số serial trực tiếp thì bắt buộc đọc cờ `isDate1904` từ phần tử `<workbookPr date1904="1"/>` (hoặc `workbook.isDate1904()` / cờ 1904 của `HSSFWorkbook`) để truyền đúng `use1904windowing` vào `DateUtil`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Tiện ích đọc ngày nhận biết hệ 1900/1904 ở cả chế độ Workbook và Streaming (`Date1900Vs1904Reader.java`):**
+
+          ```java
+          package com.example.excel.date;
+
+          import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+          import org.apache.poi.ss.usermodel.Cell;
+          import org.apache.poi.ss.usermodel.DateUtil;
+          import org.apache.poi.ss.usermodel.Workbook;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+
+          import java.time.LocalDate;
+          import java.time.LocalDateTime;
+
+          public class Date1900Vs1904Reader {
+
+              public boolean isUsing1904DateSystem(Workbook workbook) {
+                  if (workbook instanceof XSSFWorkbook xssf) {
+                      return xssf.isDate1904();
+                  }
+                  if (workbook instanceof HSSFWorkbook hssf) {
+                      return hssf.getInternalWorkbook().isUsing1904DateWindowing();
+                  }
+                  throw new IllegalArgumentException("Không hỗ trợ loại Workbook: " + workbook.getClass().getName());
+              }
+
+              public LocalDate readLocalDate(Cell cell) {
+                  if (!DateUtil.isCellDateFormatted(cell)) {
+                      throw new IllegalArgumentException("Ô không có định dạng ngày hợp lệ tại địa chỉ " + cell.getAddress());
+                  }
+                  // API cấp cao tự động đọc cờ 1904 từ ngữ cảnh Workbook của cell
+                  LocalDateTime ldt = cell.getLocalDateTimeCellValue();
+                  return ldt.toLocalDate();
+              }
+
+              public LocalDate fromRawSerial(double serial, boolean use1904Windowing) {
+                  // Dùng cho luồng streaming SAX/StAX sau khi đọc <workbookPr date1904="1|true"/> từ xl/workbook.xml
+                  return DateUtil.getLocalDateTime(serial, use1904Windowing).toLocalDate();
+              }
+          }
+          ```
+
+          **Kiểm thử đối chứng hai fixture hệ 1900 và hệ 1904 (`Date1900Vs1904ReaderTest.java`):**
+
+          ```java
+          package com.example.excel.date;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import org.openxmlformats.schemas.spreadsheetml.x2006.main.CTWorkbookPr;
+
+          import java.io.ByteArrayInputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.time.LocalDate;
+
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class Date1900Vs1904ReaderTest {
+
+              private final Date1900Vs1904Reader reader = new Date1900Vs1904Reader();
+
+              @Test
+              void shouldDecodeSameTargetDateAcross1900And1904Workbooks() throws Exception {
+                  LocalDate expectedDate = LocalDate.of(2025, 3, 15);
+                  byte[] bytes1900 = createDateWorkbook(expectedDate, false);
+                  byte[] bytes1904 = createDateWorkbook(expectedDate, true);
+
+                  try (Workbook wb1900 = WorkbookFactory.create(new ByteArrayInputStream(bytes1900));
+                       Workbook wb1904 = WorkbookFactory.create(new ByteArrayInputStream(bytes1904))) {
+
+                      assertFalse(reader.isUsing1904DateSystem(wb1900));
+                      assertTrue(reader.isUsing1904DateSystem(wb1904));
+
+                      Cell cell1900 = wb1900.getSheetAt(0).getRow(0).getCell(0);
+                      Cell cell1904 = wb1904.getSheetAt(0).getRow(0).getCell(0);
+
+                      // Serial thô của cùng một ngày lệch nhau đúng 1462 ngày giữa hệ 1900 và 1904
+                      double serial1900 = cell1900.getNumericCellValue();
+                      double serial1904 = cell1904.getNumericCellValue();
+                      assertEquals(1462.0, serial1900 - serial1904, 0.0001);
+
+                      assertEquals(expectedDate, reader.readLocalDate(cell1900));
+                      assertEquals(expectedDate, reader.readLocalDate(cell1904));
+                      assertEquals(expectedDate, reader.fromRawSerial(serial1904, reader.isUsing1904DateSystem(wb1904)));
+                  }
+              }
+
+              private byte[] createDateWorkbook(LocalDate date, boolean use1904) throws Exception {
+                  try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                      CTWorkbookPr pr = wb.getCTWorkbook().isSetWorkbookPr()
+                              ? wb.getCTWorkbook().getWorkbookPr()
+                              : wb.getCTWorkbook().addNewWorkbookPr();
+                      pr.setDate1904(use1904);
+
+                      CellStyle dateStyle = wb.createCellStyle();
+                      dateStyle.setDataFormat(wb.getCreationHelper().createDataFormat().getFormat("yyyy-mm-dd"));
+
+                      Cell cell = wb.createSheet("Dates").createRow(0).createCell(0);
+                      cell.setCellValue(date);
+                      cell.setCellStyle(dateStyle);
+
+                      wb.write(out);
+                      return out.toByteArray();
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy unit test:** Thực thi `mvn test -Dtest=Date1900Vs1904ReaderTest`; kiểm tra assertion xác nhận chênh lệch số serial giữa tệp 1900 và 1904 đúng bằng `1462.0` nhưng cả hai đều giải mã ra chính xác `2025-03-15`.
+          - **Lưu ý khi dùng `XSSFReader` streaming:** `XSSFReader` không tự áp dụng cờ `1904` nếu bạn tự trích `<v>` trong `XSSFSheetHandler`; hãy đọc `xl/workbook.xml` qua `XSSFReader.getWorkbookData()` hoặc đọc `date1904` từ phần tử `<workbookPr>` trước khi xử lý các sheet dữ liệu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một hệ thống Java cung cấp chức năng cập nhật workbook dùng chung trong thư mục mạng; hai tác vụ cùng mở, sửa rồi ghi lại một tệp .xlsx khiến thay đổi của tác vụ hoàn thành trước bị ghi đè. Người học cần đánh giá an toàn khi đọc-ghi đồng thời và điều kiện bảo toàn dữ liệu trong quy trình xuất báo cáo."
+        resolve: "Không cho phép nhiều tác vụ tự do mở-sửa-ghi đè trực tiếp cùng một tệp Excel trên thư mục mạng: tuần tự hóa tác vụ cập nhật theo khóa tài nguyên hoặc dùng hàng đợi công việc kết hợp kiểm tra phiên bản tệp (optimistic locking), ghi kết quả ra tệp tạm riêng rồi thay thế nguyên tử bằng Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING), hoặc lưu dữ liệu gốc trong database và chỉ xuất .xlsx mới theo yêu cầu. Viết test mô phỏng hai cập nhật song song để chứng minh không mất dữ liệu."
+        knowledge: "Apache POI đọc toàn bộ workbook và ghi lại trọn vẹn gói ZIP khi gọi write(OutputStream), không hỗ trợ hợp nhất thay đổi ở mức ô hay khóa giao dịch liên tiến trình trên hệ thống tệp mạng. Do đó thao tác đọc-sửa-ghi đồng thời tất yếu gây race condition dạng lost update hoặc làm hỏng cấu trúc tệp."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Apache POI hoạt động bằng cách nạp toàn bộ tệp `.xlsx` (thực chất là gói ZIP chứa nhiều tệp XML) vào mô hình đối tượng trên bộ nhớ, sau đó ghi đè toàn bộ gói ZIP mới khi gọi `workbook.write(OutputStream)`. POI không có cơ chế hợp nhất thay đổi ở cấp ô (cell-level merge) hay khóa giao dịch trên thư mục mạng (SMB/NFS). Khi hai tác vụ A và B cùng đọc phiên bản `v1`, tác vụ A ghi `v1 + thay đổi A`, rồi tác vụ B ghi `v1 + thay đổi B` đè lên cùng đường dẫn, mọi thay đổi của A sẽ bị mất sạch (**lost update**), thậm chí tệp có thể bị hỏng cấu trúc ZIP nếu hai luồng ghi song song vào cùng `FileOutputStream`.
+
+          **Phản ví dụ (đọc-sửa-ghi đè trực tiếp không khóa và không ghi qua tệp tạm):**
+
+          ```java
+          // SAI: Hai thread/process mở và ghi đè trực tiếp cùng một file mạng -> lost update hoặc corrupt ZIP
+          try (InputStream in = Files.newInputStream(sharedXlsx);
+               Workbook wb = WorkbookFactory.create(in)) {
+              wb.getSheetAt(0).createRow(wb.getSheetAt(0).getLastRowNum() + 1).createCell(0).setCellValue("New Row");
+              try (OutputStream out = Files.newOutputStream(sharedXlsx)) {
+                  wb.write(out);
+              }
+          }
+          ```
+
+          Giải pháp đúng cho kiến trúc xử lý tệp là **không ghi đè trực tiếp trên tệp dùng chung**: hoặc lưu dữ liệu gốc trong cơ sở dữ liệu (CSDL hỗ trợ transaction) và chỉ sinh `.xlsx` mới theo yêu cầu, hoặc tuần tự hóa thao tác cập nhật bằng khóa tài nguyên/hàng đợi kết hợp kiểm tra phiên bản (optimistic locking), ghi vào tệp tạm riêng rồi thay thế nguyên tử bằng `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ cập nhật workbook an toàn với khóa tuần tự hóa, kiểm tra ETag/SHA-256 và thay thế nguyên tử (`SerializedSafeWorkbookUpdater.java`):**
+
+          ```java
+          package com.example.excel.concurrency;
+
+          import org.apache.poi.ss.usermodel.*;
+
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.nio.file.*;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.concurrent.locks.ReentrantLock;
+
+          public class SerializedSafeWorkbookUpdater {
+
+              private final ConcurrentHashMap<Path, ReentrantLock> fileLocks = new ConcurrentHashMap<>();
+
+              public String computeVersionDigest(Path workbookPath) throws Exception {
+                  MessageDigest md = MessageDigest.getInstance("SHA-256");
+                  byte[] bytes = Files.readAllBytes(workbookPath);
+                  return HexFormat.of().formatHex(md.digest(bytes));
+              }
+
+              public String appendAuditEntry(Path targetPath, String expectedDigest, String entryCode, double amount) throws Exception {
+                  Path normalizedPath = targetPath.toAbsolutePath().normalize();
+                  ReentrantLock lock = fileLocks.computeIfAbsent(normalizedPath, p -> new ReentrantLock(true));
+                  lock.lock();
+                  try {
+                      String currentDigest = computeVersionDigest(normalizedPath);
+                      if (expectedDigest != null && !expectedDigest.equals(currentDigest)) {
+                          throw new IllegalStateException("Xung đột phiên bản tệp (Optimistic Lock): expected="
+                                  + expectedDigest + ", actual=" + currentDigest);
+                      }
+
+                      Path tempFile = Files.createTempFile(normalizedPath.getParent(), ".update-", ".xlsx");
+                      try {
+                          try (InputStream in = Files.newInputStream(normalizedPath);
+                               Workbook workbook = WorkbookFactory.create(in)) {
+                              Sheet sheet = workbook.getSheetAt(0);
+                              int nextRowIdx = sheet.getLastRowNum() + 1;
+                              Row row = sheet.createRow(nextRowIdx);
+                              row.createCell(0).setCellValue(entryCode);
+                              row.createCell(1).setCellValue(amount);
+
+                              try (OutputStream out = Files.newOutputStream(tempFile, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                                  workbook.write(out);
+                              }
+                          }
+                          moveAtomically(tempFile, normalizedPath);
+                          return computeVersionDigest(normalizedPath);
+                      } finally {
+                          Files.deleteIfExists(tempFile);
+                      }
+                  } finally {
+                      lock.unlock();
+                  }
+              }
+
+              private void moveAtomically(Path sourceTemp, Path target) throws IOException {
+                  try {
+                      Files.move(sourceTemp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                  } catch (AtomicMoveNotSupportedException ex) {
+                      Files.move(sourceTemp, target, StandardCopyOption.REPLACE_EXISTING);
+                  }
+              }
+          }
+          ```
+
+          **Kiểm thử cập nhật song song bảo toàn dữ liệu và kiểm tra xung đột phiên bản (`SerializedSafeWorkbookUpdaterTest.java`):**
+
+          ```java
+          package com.example.excel.concurrency;
+
+          import org.apache.poi.ss.usermodel.Sheet;
+          import org.apache.poi.ss.usermodel.Workbook;
+          import org.apache.poi.ss.usermodel.WorkbookFactory;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.io.TempDir;
+
+          import java.io.OutputStream;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.concurrent.*;
+
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class SerializedSafeWorkbookUpdaterTest {
+
+              @TempDir
+              Path tempDir;
+
+              @Test
+              void shouldPreserveBothUpdatesWhenTwoWorkersAppendConcurrently() throws Exception {
+                  Path workbookPath = tempDir.resolve("shared-report.xlsx");
+                  try (XSSFWorkbook init = new XSSFWorkbook(); OutputStream out = Files.newOutputStream(workbookPath)) {
+                      Sheet sheet = init.createSheet("Data");
+                      sheet.createRow(0).createCell(0).setCellValue("Code");
+                      init.write(out);
+                  }
+
+                  SerializedSafeWorkbookUpdater updater = new SerializedSafeWorkbookUpdater();
+                  CountDownLatch startGate = new CountDownLatch(1);
+                  ExecutorService pool = Executors.newFixedThreadPool(2);
+
+                  Future<String> f1 = pool.submit(() -> {
+                      startGate.await();
+                      return updater.appendAuditEntry(workbookPath, null, "TASK-A", 100.0);
+                  });
+                  Future<String> f2 = pool.submit(() -> {
+                      startGate.await();
+                      return updater.appendAuditEntry(workbookPath, null, "TASK-B", 200.0);
+                  });
+
+                  startGate.countDown();
+                  f1.get(5, TimeUnit.SECONDS);
+                  f2.get(5, TimeUnit.SECONDS);
+                  pool.shutdown();
+
+                  try (Workbook reopened = WorkbookFactory.create(workbookPath.toFile())) {
+                      Sheet sheet = reopened.getSheet("Data");
+                      assertEquals(2, sheet.getLastRowNum()); // Row 0 (header) + TASK-A + TASK-B
+                  }
+              }
+
+              @Test
+              void shouldRejectStaleDigestOnOptimisticLockConflict() throws Exception {
+                  Path workbookPath = tempDir.resolve("optimistic.xlsx");
+                  try (XSSFWorkbook init = new XSSFWorkbook(); OutputStream out = Files.newOutputStream(workbookPath)) {
+                      init.createSheet("Data").createRow(0).createCell(0).setCellValue("Header");
+                      init.write(out);
+                  }
+
+                  SerializedSafeWorkbookUpdater updater = new SerializedSafeWorkbookUpdater();
+                  String initialDigest = updater.computeVersionDigest(workbookPath);
+                  updater.appendAuditEntry(workbookPath, initialDigest, "TASK-1", 50.0);
+
+                  assertThrows(IllegalStateException.class,
+                          () -> updater.appendAuditEntry(workbookPath, initialDigest, "TASK-2-STALE", 75.0));
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy unit test:** Thực thi `mvn test -Dtest=SerializedSafeWorkbookUpdaterTest`; xác nhận cả hai luồng chạy đồng thời đều giữ lại đủ 2 dòng mới (`lastRowNum == 2`, không lost update) và tệp vẫn mở lại hợp lệ bằng `WorkbookFactory.create(...)`.
+          - **Lưu ý triển khai phân tán (nhiều node):** `ReentrantLock` chỉ bảo vệ trong phạm vi một JVM; khi triển khai nhiều pod/instance cùng truy cập thư mục mạng, cần chuyển sang hàng đợi đơn luồng (single-consumer queue), khóa phân tán (Redis/DB advisory lock) hoặc lưu dữ liệu bảng vào CSDL rồi xuất `.xlsx` bất biến theo từng mã phiên bản.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm viết test Apache POI chỉ kiểm tra tệp có tồn tại và kích thước lớn hơn 0; sau refactor, cột Mã nhân viên bị ghi dưới dạng số và công thức tổng ở sheet thứ hai không còn hoạt động, nhưng CI vẫn xanh. Đội QA cần xác định cách kiểm chứng nội dung cell, loại dữ liệu, công thức, định dạng và khả năng mở lại workbook đã sinh."
+        resolve: "Nâng cấp bộ test xuất Excel bằng cách đọc ngược chính tệp vừa xuất qua WorkbookFactory.create(inputStream) và thực hiện assertion đầy đủ: kiểm tra tên và thứ tự sheet, kiểm tra cả giá trị lẫn CellType của từng cột (như Mã nhân viên bắt buộc là CellType.STRING), xác nhận chuỗi công thức và kết quả đánh giá qua FormulaEvaluator.evaluate(...), kiểm tra DataFormat/CellStyle và số hàng thực tế. Chạy kiểm thử này trên CI cho mọi thay đổi xuất báo cáo."
+        knowledge: "Khẳng định tệp tồn tại và kích thước lớn hơn 0 chỉ chứng minh có dữ liệu được ghi ra đĩa, không kiểm chứng được tính đúng đắn của kiểu ô, công thức, định dạng hay khả năng mở lại tệp OOXML/BIFF. Mở lại workbook bằng WorkbookFactory và kiểm tra hợp đồng từng ô là điều kiện cần để tránh hồi quy âm thầm."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Bài test chỉ kiểm tra `Files.exists(output)` và `Files.size(output) > 0` là một dạng "test xanh giả tạo" (false-green test). Ngay cả khi gói ZIP bị lỗi XML không mở được bằng Excel, mã nhân viên `"00123"` bị ép thành số `123.0` làm mất số 0 đầu, công thức tổng ở sheet `Summary` bị ghi dưới dạng chuỗi text thay vì `CellType.FORMULA` hoặc tham chiếu sai địa chỉ ô, kích thước tệp vẫn lớn hơn 0 và CI vẫn báo xanh.
+
+          **Phản ví dụ (chỉ kiểm tra sự tồn tại và dung lượng tệp):**
+
+          ```java
+          // SAI: Không hề mở lại workbook để kiểm tra cấu trúc, CellType, công thức hay định dạng
+          exporter.export(records, outputFile);
+          assertTrue(Files.exists(outputFile));
+          assertTrue(Files.size(outputFile) > 0);
+          ```
+
+          Cách kiểm thử đúng là **đọc ngược (round-trip) chính tệp vừa xuất qua `WorkbookFactory.create(inputStream)`** và xác nhận toàn bộ hợp đồng đầu ra: tên và thứ tự sheet, số hàng thực tế, `CellType` + giá trị chuẩn của từng cột, chuỗi công thức + kết quả ước lượng qua `FormulaEvaluator`, cùng chuỗi định dạng (`DataFormatString`) trên các cột tiền tệ/ngày.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Thành phần xuất báo cáo tuân thủ hợp đồng kiểu ô & công thức (`EmployeePayrollExporter.java`):**
+
+          ```java
+          package com.example.excel.qa;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+
+          import java.io.IOException;
+          import java.io.OutputStream;
+          import java.math.BigDecimal;
+          import java.util.List;
+
+          public class EmployeePayrollExporter {
+
+              public record EmployeePayItem(String employeeCode, BigDecimal totalSalary) {}
+
+              public static final String CURRENCY_FORMAT = "#,##0";
+
+              public void export(List<EmployeePayItem> items, OutputStream outputStream) throws IOException {
+                  try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+                      Sheet details = workbook.createSheet("Details");
+                      Sheet summary = workbook.createSheet("Summary");
+
+                      CellStyle textStyle = workbook.createCellStyle();
+                      textStyle.setDataFormat(workbook.getCreationHelper().createDataFormat().getFormat("@"));
+
+                      CellStyle moneyStyle = workbook.createCellStyle();
+                      moneyStyle.setDataFormat(workbook.getCreationHelper().createDataFormat().getFormat(CURRENCY_FORMAT));
+
+                      Row header = details.createRow(0);
+                      header.createCell(0).setCellValue("Ma nhan vien");
+                      header.createCell(1).setCellValue("Tong thu nhap");
+
+                      for (int i = 0; i < items.size(); i++) {
+                          Row row = details.createRow(i + 1);
+                          Cell codeCell = row.createCell(0, CellType.STRING);
+                          codeCell.setCellValue(items.get(i).employeeCode());
+                          codeCell.setCellStyle(textStyle);
+
+                          Cell amountCell = row.createCell(1, CellType.NUMERIC);
+                          amountCell.setCellValue(items.get(i).totalSalary().doubleValue());
+                          amountCell.setCellStyle(moneyStyle);
+                      }
+
+                      Row summaryHeader = summary.createRow(0);
+                      summaryHeader.createCell(0).setCellValue("Chi tieu");
+                      summaryHeader.createCell(1).setCellValue("Gia tri");
+
+                      Row summaryRow = summary.createRow(1);
+                      summaryRow.createCell(0).setCellValue("Tong quy luong");
+                      Cell formulaCell = summaryRow.createCell(1, CellType.FORMULA);
+                      int lastDataRow = items.size() + 1;
+                      formulaCell.setCellFormula("SUM(Details!B2:B" + lastDataRow + ")");
+                      formulaCell.setCellStyle(moneyStyle);
+
+                      workbook.getCreationHelper().createFormulaEvaluator().evaluateAll();
+                      workbook.write(outputStream);
+                  }
+              }
+          }
+          ```
+
+          **Kiểm thử đầu ra đầy đủ bằng đọc ngược Workbook (`ExcelOutputContractTest.java`):**
+
+          ```java
+          package com.example.excel.qa;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.junit.jupiter.api.Test;
+          import org.junit.jupiter.api.io.TempDir;
+
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.math.BigDecimal;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.List;
+
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class ExcelOutputContractTest {
+
+              @TempDir
+              Path tempDir;
+
+              @Test
+              void shouldVerifySheetsCellTypesFormulasAndFormatsOnReopenedWorkbook() throws Exception {
+                  Path outputFile = tempDir.resolve("payroll-report.xlsx");
+                  EmployeePayrollExporter exporter = new EmployeePayrollExporter();
+                  List<EmployeePayrollExporter.EmployeePayItem> input = List.of(
+                          new EmployeePayrollExporter.EmployeePayItem("00123", new BigDecimal("15000000")),
+                          new EmployeePayrollExporter.EmployeePayItem("00456", new BigDecimal("25000000"))
+                  );
+
+                  try (OutputStream out = Files.newOutputStream(outputFile)) {
+                      exporter.export(input, out);
+                  }
+
+                  try (InputStream in = Files.newInputStream(outputFile);
+                       Workbook reopened = WorkbookFactory.create(in)) {
+
+                      // 1. Kiểm tra tên và thứ tự sheet
+                      assertEquals(2, reopened.getNumberOfSheets());
+                      assertEquals("Details", reopened.getSheetName(0));
+                      assertEquals("Summary", reopened.getSheetName(1));
+
+                      // 2. Kiểm tra số dòng, CellType STRING giữ số 0 đầu và DataFormat cột tiền
+                      Sheet details = reopened.getSheet("Details");
+                      assertEquals(2, details.getLastRowNum());
+
+                      Cell empCodeCell = details.getRow(1).getCell(0);
+                      assertEquals(CellType.STRING, empCodeCell.getCellType());
+                      assertEquals("00123", empCodeCell.getStringCellValue());
+                      assertEquals("@", empCodeCell.getCellStyle().getDataFormatString());
+
+                      Cell amountCell = details.getRow(1).getCell(1);
+                      assertEquals(CellType.NUMERIC, amountCell.getCellType());
+                      assertEquals("#,##0", amountCell.getCellStyle().getDataFormatString());
+
+                      // 3. Kiểm tra chuỗi công thức và kết quả đánh giá qua FormulaEvaluator
+                      Sheet summary = reopened.getSheet("Summary");
+                      Cell totalFormulaCell = summary.getRow(1).getCell(1);
+                      assertEquals(CellType.FORMULA, totalFormulaCell.getCellType());
+                      assertEquals("SUM(Details!B2:B3)", totalFormulaCell.getCellFormula());
+
+                      FormulaEvaluator evaluator = reopened.getCreationHelper().createFormulaEvaluator();
+                      CellValue evaluated = evaluator.evaluate(totalFormulaCell);
+                      assertEquals(CellType.NUMERIC, evaluated.getCellType());
+                      assertEquals(40_000_000.0, evaluated.getNumberValue(), 0.001);
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử trên CI:** Thực thi `mvn test -Dtest=ExcelOutputContractTest`; kiểm tra rằng nếu thay đổi `codeCell` thành kiểu `NUMERIC` hoặc sửa công thức sai cú pháp, bộ test thất bại ngay lập tức thay vì cho qua âm thầm.
+          - **Mở rộng kiểm tra chất lượng:** Có thể bổ sung kiểm tra `evaluateFormulaCell(cell)` không trả về `CellType.ERROR` (`#REF!`, `#VALUE!`, `#NAME?`) trên toàn bộ workbook sau khi sinh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        situation: "Một tổ chức cần chuẩn hóa tệp báo cáo gửi khách hàng bằng Excel, nhưng mỗi chi nhánh tạo tên sheet, thứ tự cột, định dạng ngày và tiêu đề khác nhau; các hệ thống tự động nhập lại liên tục phải sửa parser. Người học cần đánh giá hợp đồng workbook đầu ra và chiến lược kiểm tra tính nhất quán giữa dữ liệu, bố cục và các phiên bản mẫu."
+        resolve: "Ban hành hợp đồng mẫu Excel chuẩn hóa có đánh số phiên bản (quy định cố định tên sheet, tên cột, kiểu ô, định dạng ngày chuẩn và metadata phiên bản), phát hành bộ validator tự động kiểm tra schema ngay tại cổng tiếp nhận để trả lỗi rõ từng ô/cột cho chi nhánh sửa thay vì vá parser theo từng biến thể. Duy trì bộ golden-file test kiểm chứng cả trình xuất lẫn trình nhập qua từng phiên bản mẫu."
+        knowledge: "Thiếu hợp đồng schema cho workbook trao đổi dữ liệu khiến mọi khác biệt trình bày thủ công biến thành lỗi phá vỡ parser ở hệ thống nhận. Chuẩn hóa template theo phiên bản, xác thực schema sớm ở ranh giới nhập và kiểm thử hồi quy bằng golden workbook giúp đảm bảo tính nhất quán lâu dài."
+        answer: |
+          ### 1. Phân tích lỗi & Phản ví dụ
+
+          Khi một tổ chức trao đổi workbook giữa nhiều chi nhánh và hệ thống tự động mà không có hợp đồng cấu trúc (workbook schema contract) được đánh số phiên bản, mọi biến thể thủ công (đặt tên sheet là `BaoCao` thay vì `Report`, đảo cột, gõ ngày dưới dạng chuỗi `31/12/2025` thay vì ô kiểu ngày chuẩn) đều biến thành lỗi phá vỡ parser ở hệ thống nhận. Cách phản ứng "vá parser bằng nhiều nhánh `if/else` theo từng chi nhánh" tạo ra nợ kỹ thuật lớn, làm mờ ranh giới trách nhiệm dữ liệu và khiến mọi nâng cấp mẫu biểu trong tương lai đều rủi ro.
+
+          **Phản ví dụ (vá parser thụ động theo từng biến thể chi nhánh):**
+
+          ```java
+          // SAI: Hệ thống nhận gồng mình đoán tên sheet và định dạng ngày của từng chi nhánh
+          Sheet sheet = wb.getSheet("Report") != null ? wb.getSheet("Report") : wb.getSheet("BaoCao_HCM");
+          if (branchCode.equals("HN")) { /* parse dd/MM/yyyy */ }
+          else if (branchCode.equals("DN")) { /* parse yyyy-MM-dd */ }
+          ```
+
+          Chiến lược bền vững gồm ba trụ cột: (1) ban hành **template Excel chuẩn có đánh số phiên bản** (ví dụ metadata phiên bản ở sheet ẩn `__contract` hoặc ô tiêu đề chuẩn hóa + tên sheet/cột/kiểu ô/định dạng ngày cố định), (2) đặt **validator kiểm định cấu trúc ngay tại cổng tiếp nhận** để trả danh sách lỗi chi tiết tới từng sheet/ô cho chi nhánh sửa sớm, và (3) duy trì **bộ kiểm thử golden workbook** cho từng phiên bản hợp đồng được hỗ trợ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh
+
+          **Bộ kiểm định hợp đồng Workbook có đánh số phiên bản (`WorkbookContractValidator.java`):**
+
+          ```java
+          package com.example.excel.contract;
+
+          import org.apache.poi.ss.usermodel.*;
+
+          import java.util.*;
+
+          public class WorkbookContractValidator {
+
+              public static final String META_SHEET = "__contract";
+              public static final String DATA_SHEET = "CustomerReport";
+              public static final String SUPPORTED_VERSION = "v2.0";
+              public static final List<String> EXPECTED_HEADERS = List.of("CustomerCode", "ReportDate", "RevenueVND");
+
+              public List<String> validate(Workbook workbook) {
+                  List<String> violations = new ArrayList<>();
+                  DataFormatter formatter = new DataFormatter(Locale.ROOT);
+
+                  // 1. Xác thực phiên bản hợp đồng từ sheet metadata
+                  Sheet meta = workbook.getSheet(META_SHEET);
+                  if (meta == null || meta.getRow(0) == null || meta.getRow(0).getCell(0) == null) {
+                      violations.add("Thiếu sheet metadata '" + META_SHEET + "' hoặc ô phiên bản A1");
+                      return violations;
+                  }
+                  String version = formatter.formatCellValue(meta.getRow(0).getCell(0)).trim();
+                  if (!SUPPORTED_VERSION.equals(version)) {
+                      violations.add("Phiên bản template không được hỗ trợ tại __contract!A1: '" + version
+                              + "' (yêu cầu '" + SUPPORTED_VERSION + "')");
+                      return violations;
+                  }
+
+                  // 2. Xác thực tên sheet dữ liệu và hàng tiêu đề cố định
+                  Sheet dataSheet = workbook.getSheet(DATA_SHEET);
+                  if (dataSheet == null) {
+                      violations.add("Thiếu sheet dữ liệu bắt buộc '" + DATA_SHEET + "'");
+                      return violations;
+                  }
+                  Row header = dataSheet.getRow(0);
+                  if (header == null) {
+                      violations.add("Sheet '" + DATA_SHEET + "' thiếu dòng tiêu đề (row 1)");
+                      return violations;
+                  }
+                  for (int col = 0; col < EXPECTED_HEADERS.size(); col++) {
+                      String actual = formatter.formatCellValue(header.getCell(col)).trim();
+                      String expected = EXPECTED_HEADERS.get(col);
+                      if (!expected.equals(actual)) {
+                          violations.add("Sai tiêu đề tại " + DATA_SHEET + "!" + (char) ('A' + col) + "1: thực tế='"
+                                  + actual + "', kỳ vọng='" + expected + "'");
+                      }
+                  }
+
+                  // 3. Xác thực kiểu ô và định dạng ngày chuẩn ở các dòng dữ liệu
+                  for (int r = 1; r <= dataSheet.getLastRowNum(); r++) {
+                      Row row = dataSheet.getRow(r);
+                      if (row == null) continue;
+                      Cell codeCell = row.getCell(0);
+                      if (codeCell == null || codeCell.getCellType() != CellType.STRING || codeCell.getStringCellValue().isBlank()) {
+                          violations.add("Ô " + DATA_SHEET + "!A" + (r + 1) + " phải là chuỗi CustomerCode hợp lệ");
+                      }
+                      Cell dateCell = row.getCell(1);
+                      if (dateCell == null || dateCell.getCellType() != CellType.NUMERIC || !DateUtil.isCellDateFormatted(dateCell)) {
+                          violations.add("Ô " + DATA_SHEET + "!B" + (r + 1) + " phải là ô ngày Excel hợp lệ (không lưu dạng text)");
+                      }
+                      Cell revenueCell = row.getCell(2);
+                      if (revenueCell == null || (revenueCell.getCellType() != CellType.NUMERIC && revenueCell.getCellType() != CellType.FORMULA)) {
+                          violations.add("Ô " + DATA_SHEET + "!C" + (r + 1) + " phải là giá trị số hoặc công thức");
+                      }
+                  }
+                  return violations;
+              }
+          }
+          ```
+
+          **Kiểm thử hợp đồng phiên bản và golden workbook (`WorkbookContractValidatorTest.java`):**
+
+          ```java
+          package com.example.excel.contract;
+
+          import org.apache.poi.ss.usermodel.*;
+          import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+          import org.junit.jupiter.api.Test;
+
+          import java.time.LocalDate;
+          import java.util.List;
+
+          import static org.junit.jupiter.api.Assertions.*;
+
+          class WorkbookContractValidatorTest {
+
+              private final WorkbookContractValidator validator = new WorkbookContractValidator();
+
+              @Test
+              void shouldAcceptGoldenWorkbookConformingToV2Contract() throws Exception {
+                  try (XSSFWorkbook golden = createGoldenV2Workbook()) {
+                      List<String> violations = validator.validate(golden);
+                      assertTrue(violations.isEmpty(), () -> "Golden workbook phải hợp lệ 100%, nhưng có lỗi: " + violations);
+                  }
+              }
+
+              @Test
+              void shouldReportExactSheetColumnAndCellTypeViolations() throws Exception {
+                  try (XSSFWorkbook broken = createGoldenV2Workbook()) {
+                      Sheet sheet = broken.getSheet(WorkbookContractValidator.DATA_SHEET);
+                      sheet.getRow(0).getCell(2).setCellValue("Doanh thu VND"); // Đổi tên cột trái hợp đồng
+                      sheet.getRow(1).getCell(1).setCellValue("15/03/2025");    // Lưu ngày dạng text thay vì Excel date serial
+
+                      List<String> violations = validator.validate(broken);
+                      assertEquals(2, violations.size());
+                      assertTrue(violations.get(0).contains("CustomerReport!C1"));
+                      assertTrue(violations.get(1).contains("CustomerReport!B2"));
+                  }
+              }
+
+              private XSSFWorkbook createGoldenV2Workbook() {
+                  XSSFWorkbook wb = new XSSFWorkbook();
+                  Sheet meta = wb.createSheet(WorkbookContractValidator.META_SHEET);
+                  wb.setSheetVisibility(wb.getSheetIndex(meta), SheetVisibility.HIDDEN);
+                  meta.createRow(0).createCell(0).setCellValue(WorkbookContractValidator.SUPPORTED_VERSION);
+
+                  Sheet data = wb.createSheet(WorkbookContractValidator.DATA_SHEET);
+                  Row header = data.createRow(0);
+                  for (int i = 0; i < WorkbookContractValidator.EXPECTED_HEADERS.size(); i++) {
+                      header.createCell(i, CellType.STRING).setCellValue(WorkbookContractValidator.EXPECTED_HEADERS.get(i));
+                  }
+
+                  CellStyle dateStyle = wb.createCellStyle();
+                  dateStyle.setDataFormat(wb.getCreationHelper().createDataFormat().getFormat("yyyy-mm-dd"));
+
+                  Row row = data.createRow(1);
+                  row.createCell(0, CellType.STRING).setCellValue("CUST-001");
+                  Cell dateCell = row.createCell(1);
+                  dateCell.setCellValue(LocalDate.of(2025, 3, 15));
+                  dateCell.setCellStyle(dateStyle);
+                  row.createCell(2, CellType.NUMERIC).setCellValue(125_000_000.0);
+                  return wb;
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - **Chạy kiểm thử hợp đồng:** Thực thi `mvn test -Dtest=WorkbookContractValidatorTest`; xác nhận golden workbook phiên bản `v2.0` vượt qua không lỗi (`violations.isEmpty()`), còn tệp sai tiêu đề hoặc sai kiểu ngày báo lỗi chính xác tới tọa độ `CustomerReport!C1` và `CustomerReport!B2`.
+          - **Quản trị vòng đời phiên bản mẫu:** Khi phát hành `v3.0`, lưu giữ golden workbook của cả `v2.0` và `v3.0` trong `src/test/resources/golden/` để bộ test hồi quy đảm bảo khả năng tương thích ngược trong suốt thời gian chuyển đổi của các chi nhánh.
+        readmeRelated:
+          anchorList: []

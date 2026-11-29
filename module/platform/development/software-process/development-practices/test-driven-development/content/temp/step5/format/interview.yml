@@ -1,0 +1,1263 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Tư duy TDD và bước Red (mô tả hành vi thất bại)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích vì sao Test-Driven Development bắt đầu từ hành vi mong muốn thay vì bắt đầu viết mã triển khai như thế nào?"
+        knowledge: "Tư duy thiết kế hướng hành vi (test-first design): viết test trước buộc làm rõ hợp đồng sử dụng (API từ góc nhìn caller), giới hạn phạm vi trong yêu cầu thực sự (YAGNI) và bảo đảm mã có khả năng kiểm thử ngay từ đầu."
+        answer: |
+          **Trả lời trực diện:**
+          TDD bắt đầu từ hành vi mong muốn thay vì viết mã triển khai trước vì bài test đóng vai trò là **khách hàng đầu tiên (First Consumer)** ép bạn thiết kế chữ ký API sạch sẽ từ góc nhìn người gọi, đồng thời khóa chặt phạm vi code đúng với nhu cầu thực tế (**YAGNI**) và đảm bảo mã nguồn luôn có thể kiểm thử được ngay từ đầu.
+
+          **Cơ chế tác động lên thiết kế (Test-First vs Code-First):**
+          | Khía cạnh | Viết mã trước (Code-First) | Viết test hành vi trước (TDD) |
+          | :--- | :--- | :--- |
+          | **Góc nhìn thiết kế API** | Tiện cho bên cài đặt, dễ lộ chi tiết nội bộ hoặc phụ thuộc cứng | Tự nhiên từ phía người gọi (`caller`), tách rõ interface và dependency |
+          | **Phạm vi mã nguồn** | Dễ viết thừa hàm/cờ "phòng hờ tương lai" không dùng tới | Chỉ viết đúng mã cần thiết để thỏa mãn hành vi đã đặc tả (YAGNI) |
+          | **Khả năng kiểm thử (Testability)** | Dễ dính `static`/DB trực tiếp khiến viết test sau rất đau đớn | Mọi lớp mới sinh ra đều đã chạy qua kiểm chứng độc lập từ phút đầu |
+
+          **Ví dụ minh họa ngắn (Chốt hợp đồng API trước khi cài đặt):**
+          ```java
+          @Test
+          void calculatesZeroFeeWhenOrderReachesFreeShippingThreshold() {
+              ShippingCalculator calculator = new ShippingCalculator(500_000L, 30_000L);
+              assertEquals(0L, calculator.calculate(500_000L));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phổ biến:* TDD không phải là "kỹ thuật kiểm thử thuần túy" mà chủ yếu là **kỹ thuật thiết kế và phản hồi nhanh**; bộ test hồi quy là sản phẩm phụ giá trị đi kèm chứ không phải lý do duy nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ mô tả mục tiêu riêng của các bước Red, Green và Refactor trong một vòng TDD ra sao?"
+        knowledge: "Ba pha tách biệt của chu trình TDD: Red xác nhận yêu cầu chưa thỏa mãn và bài test có khả năng phát hiện lỗi; Green đạt hành vi đúng nhanh nhất bằng giải pháp tối giản; Refactor cải thiện cấu trúc nội bộ mà giữ nguyên hành vi."
+        answer: |
+          **Trả lời trực diện:**
+          Chu trình **Red–Green–Refactor** tách bạch ba mối quan tâm khác nhau để giảm tải nhận thức khi lập trình: **Red** định nghĩa mục tiêu và chứng minh bài test thực sự bắt được lỗi; **Green** tập trung làm đúng hành vi nhanh nhất; còn **Refactor** làm sạch thiết kế bên trong dưới lưới an toàn của bộ test xanh.
+
+          **Mục tiêu riêng từng pha trong một chu kỳ (thường 2–10 phút):**
+          - **Red (Viết test thất bại):** Diễn đạt một yêu cầu nhỏ chưa có và chạy test thấy nó **thất bại đúng lý do mong đợi** — đảm bảo test không bị "xanh giả" (false positive).
+          - **Green (Làm test xanh tối giản):** Viết lượng mã ít nhất có thể (kể cả giải pháp đơn giản) để toàn bộ test pass nhanh chóng, không lo tối ưu hay làm đẹp thiết kế ở bước này.
+          - **Refactor (Cải thiện thiết kế khi mọi test đang xanh):** Loại bỏ trùng lặp, tách hàm, đổi tên rõ nghĩa, đơn giản hóa cấu trúc mà **không thêm hành vi mới**, liên tục chạy lại test để bảo toàn trạng thái xanh.
+
+          **Ví dụ minh họa ngắn (Tính chiết khấu bậc 1):**
+          ```java
+          // 1. Red: assertEquals(10_000, discount.apply(100_000)) -> Fail (actual: 0)
+          // 2. Green: return amount * 10 / 100; -> Pass
+          // 3. Refactor: trích hằng số STANDARD_DISCOUNT_RATE = 0.10, kiểm tra lại Pass
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy bỏ qua bước Refactor:* Nhiều người dừng lại ngay ở `Green` để lao sang test mới, khiến nợ kỹ thuật phình to nhanh chóng và làm cả đội kết luận sai rằng "TDD tạo ra code rối".
+          - *Bẫy làm cùng lúc Green + Refactor:* Cố viết kiến trúc trừu tượng ngay khi test đang Đỏ dễ khiến thiết kế phức tạp quá mức mà chưa có phản hồi xanh.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn một hành vi nhỏ nhất có ý nghĩa để viết test đầu tiên cho chức năng tính phí như thế nào?"
+        knowledge: "Kỹ thuật chọn lát cắt khởi đầu (Walking Skeleton / Degenerate or Simple Happy Case): bắt đầu từ trường hợp đơn giản nhất mang lại giá trị nghiệp vụ rõ ràng (ví dụ mức cơ sở 0 hoặc một đơn hàng chuẩn) để định hình chữ ký API."
+        answer: |
+          **Trả lời trực diện:**
+          Với một chức năng mới như tính phí, test đầu tiên nên nhắm vào **trường hợp cơ sở đơn giản nhất nhưng có ý nghĩa nghiệp vụ rõ ràng** (ví dụ: đơn hàng giá trị `0` trả về phí `0`, hoặc một đơn hàng chuẩn không có phụ phí/ưu đãi), nhằm dựng khung chữ ký lớp/hàm (**Walking Skeleton**) với chi phí khởi tạo thấp nhất trước khi thêm các nhánh phức tạp.
+
+          **Tiêu chí chọn test mở đầu (Starting Test):**
+          - **Định hình được giao diện (API Shape):** Giúp quyết định ngay tên lớp, kiểu tham số đầu vào và kiểu trả về (`long`/`BigDecimal`).
+          - **Ít biến phụ thuộc nhất:** Chưa đụng tới mã giảm giá, hạng VIP hay ngày lễ ở bước #1 để không phải thiết lập quá nhiều dữ liệu giả ngay từ phút đầu.
+          - **Có thể mở rộng từng nấc (ZOMBIES heuristic):** Đi từ **Zero** (0 hoặc rỗng) → **One** (1 mức phí chuẩn) → **Many/Boundaries** (nhiều bậc ngưỡng, ngoại lệ).
+
+          **Ví dụ minh họa ngắn (Test #1 cho `FeeCalculator`):**
+          ```java
+          @Test
+          void returnsZeroFeeForZeroOrderAmount() {
+              FeeCalculator calculator = new FeeCalculator();
+              assertEquals(BigDecimal.ZERO, calculator.calculate(BigDecimal.ZERO));
+          }
+          // Sau khi xanh mới viết Test #2 cho mức phí chuẩn (VD: 100_000 -> 5_000)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy chọn ca phức tạp nhất làm test đầu tiên:* Nếu test #1 đã gộp cả khách VIP + ngày cuối tuần + ngoại tệ + làm tròn, bạn sẽ mất 30 phút ở trạng thái Đỏ mà chưa có phản hồi xanh nào — dễ nản và mất nhịp TDD.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác minh test mới thất bại ở bước Red vì hành vi chưa được triển khai chứ không phải do lỗi cấu hình ra sao?"
+        knowledge: "Quy tắc kiểm chứng lý do thất bại ở pha Red: đối chiếu thông báo assertion (expected vs actual) hoặc lỗi chưa triển khai cụ thể thay vì lỗi biên dịch thiếu lớp, sai wiring DI hoặc sai đường dẫn dữ liệu."
+        answer: |
+          **Trả lời trực diện:**
+          Trong bước **Red**, không chỉ nhìn màu đỏ rồi vội code mà phải **đọc kỹ stack trace và thông báo lỗi của runner**: test chỉ đạt chuẩn Red khi nó chạy được tới đúng dòng assertion (báo rõ `expected: <X> but was: <Y>` hoặc `UnsupportedOperationException("Not implemented")`), chứ không phải thất bại vì thiếu file cấu hình, sai Spring context hay lỗi biên dịch.
+
+          **Quy trình kiểm chứng bước Red sạch:**
+          1. **Tạo khung tối giản để biên dịch xanh trước:** Nếu lớp/phương thức chưa tồn tại, tạo stub rỗng trả về giá trị mặc định (`0`, `""`, hoặc ném `UnsupportedOperationException`) để test biên dịch và thực thi được.
+          2. **Chạy test và đối chiếu thông điệp lỗi:** Kiểm tra đúng dòng `assertEquals` thất bại với giá trị thực tế khác giá trị kỳ vọng (VD: `expected: <30000> but was: <0>`).
+          3. **Phán đoán trước kết quả (Predict the failure):** Tự nói trước trong đầu test sẽ đỏ ở dòng nào với thông điệp gì; nếu thực tế đỏ vì lý do khác (VD: `NullPointerException`), phải sửa test/cấu hình trước khi qua pha Green.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Stub tối giản cho Red:
+          public long calculateShipping(long orderTotal) { return -1L; }
+          // Output mong đợi ở bước Red:
+          // AssertionFailedError: expected: <30000> but was: <-1>  <-- ĐÚNG LÝ DO!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao bước Red rất quan trọng cho chất lượng test?* Nhiều lần test tưởng đang test tính năng mới nhưng thực chất lại gọi nhầm hàm cũ hoặc assert điều kiện luôn đúng — nếu không chứng kiến nó Đỏ đúng chỗ trước khi code, bạn có thể giữ một bài test vô dụng suốt đời.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt một assertion thất bại đúng kỳ vọng với test không chạy được do exception thiết lập môi trường như thế nào?"
+        knowledge: "Phân biệt AssertionFailedError (chứng minh test đã thực thi tới điểm kiểm tra hành vi và phát hiện sai lệch) với lỗi setup/runtime ngoài ý muốn (NullPointerException, lỗi kết nối, thiếu bean ở @BeforeEach)."
+        answer: |
+          **Trả lời trực diện:**
+          Một **assertion failure đúng kỳ vọng** sinh ra `AssertionFailedError` tại đúng bước kiểm chứng (`Then`/`Assert`), chứng minh test đã chạy thông suốt qua phần chuẩn bị và chỉ ra độ lệch giữa kết quả thực tế với hành vi mong muốn. Ngược lại, **lỗi thiết lập/môi trường** văng các ngoại lệ runtime ngoài dự kiến (như `NullPointerException`, `IllegalStateException` ở `@BeforeEach`, lỗi nạp Spring/DB) trước cả khi chạm tới câu assertion.
+
+          **Bảng phân biệt hai loại thất bại trong JUnit 5:**
+          | Tiêu chí | Assertion Failure (Red hợp lệ) | Setup / Runtime Error (Lỗi kỹ thuật cần sửa test/env) |
+          | :--- | :--- | :--- |
+          | **Loại ngoại lệ** | `org.opentest4j.AssertionFailedError` | `NullPointerException`, `BeanCreationException`, `SQLException`, `FileNotFoundException` |
+          | **Vị trí xảy ra** | Chính xác tại dòng `assertEquals` / `assertThat` | Trong `@BeforeAll` / `@BeforeEach`, bước `Arrange`, hoặc trong hàm được gọi nhưng ngoài hợp đồng |
+          | **Ý nghĩa với TDD** | Hợp lệ — sẵn sàng chuyển sang pha **Green** | **Không hợp lệ** — test chưa thực sự kiểm tra được hành vi cần test |
+
+          **Ví dụ minh họa ngắn:**
+          ```text
+          // Red hợp lệ (Expected vs Actual rõ ràng):
+          org.opentest4j.AssertionFailedError: expected: <50000> but was: <0>
+
+          // Lỗi setup môi trường (Chưa phải Red của TDD!):
+          java.lang.NullPointerException: Cannot invoke "DiscountPolicy.rate()" because "this.policy" is null
+              at OrderServiceTest.setUp(OrderServiceTest.java:18)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Ngoại lệ có chủ đích trong `assertThrows`:* Khi test hợp đồng ném lỗi (VD: `assertThrows(InsufficientBalanceException.class, ...)`), nếu hàm ném nhầm `NullPointerException` thì đó vẫn là một failure hợp lệ vì loại exception thực tế không khớp ngoại lệ nghiệp vụ mong đợi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Bước Green, nhịp vòng lặp ngắn và chuyển sang Refactor"
+    questions:
+      - index: 0
+        question: "Bạn sẽ viết mã vừa đủ để qua bước Green mà không thêm trước những tính năng chưa có test như thế nào?"
+        knowledge: "Kỷ luật YAGNI ở pha Green: chỉ cài đặt đúng phần logic làm pass các test hiện có, trì hoãn mọi nhánh xử lý dự phòng hoặc tối ưu hóa suy đoán cho đến khi có một test mới yêu cầu hành vi đó."
+        answer: |
+          **Trả lời trực diện:**
+          Ở pha **Green**, nguyên tắc vàng là **YAGNI (You Aren't Gonna Need It)**: chỉ viết đúng phần logic tối thiểu cần thiết để toàn bộ các test hiện có chuyển xanh, và chủ động kìm lại thói quen thêm trước nhánh `if` phòng thủ, cache tối ưu hay tham số mở rộng chưa có bài test nào yêu cầu.
+
+          **Cách giữ kỷ luật "viết vừa đủ" thực tế:**
+          - **Ghi ra danh sách Todo (Test List) thay vì code trước:** Khi đang code ở pha Green và chợt nhớ ra một ca biên (VD: *"lỡ số tiền âm thì sao?"* hay *"nếu khách VIP thì sao?"*), **không viết `if` ngay vào code sản phẩm**; hãy ghi dòng đó vào danh sách Todo bên cạnh rồi quay lại làm xanh test hiện tại.
+          - **Áp dụng quy tắc "Mọi nhánh `if` mới đều phải có test dẫn đường":** Nếu không có test nào thất bại khi bạn xóa nhánh `else` đó đi, nghĩa là nhánh đó đang dư thừa so với bộ test hiện tại.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Test hiện tại mới chỉ test đơn hàng thường 200_000 -> phí 20_000:
+          public long calculateFee(long amount) {
+              return amount / 10; // KHÔNG tự ý thêm if (isVip) hay cache khi chưa có test cho VIP!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Phân biệt "không thêm tính năng chưa có test" với "cẩu thả":* Viết vừa đủ ở bước Green không có nghĩa là bỏ qua an toàn kiểu dữ liệu hay để code rác mãi mãi — sau khi xanh, bước **Refactor** sẽ dọn dẹp cấu trúc, còn các ca biên (null, số âm) sẽ được bổ sung tuần tự ở các vòng Red–Green kế tiếp theo Test List.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ giải thích vì sao một cách triển khai đơn giản hoặc tạm thời ở bước Green vẫn có thể phù hợp với chu trình TDD ra sao?"
+        knowledge: "Chiến lược Fake It / Obvious Implementation trong TDD: cho phép giải pháp đơn giản (kể cả trả hằng số tạm) để nhanh chóng xác thực giao diện và vòng phản hồi test xanh, sau đó dùng triangulation test kế tiếp để khái quát hóa."
+        answer: |
+          **Trả lời trực diện:**
+          Kent Beck mô tả hai chiến lược hợp lệ ở bước Green là **Fake It ('Til You Make It)** và **Obvious Implementation**. Việc trả về một hằng số tạm thời (Fake It) hoàn toàn phù hợp khi bạn mới dựng bài test đầu tiên hoặc bài toán còn mơ hồ: nó giúp xác thực ngay kết cấu wiring/API chạy thông suốt ở trạng thái xanh, rồi dùng bài test thứ hai (**Triangulation**) để ép mã tổng quát hóa dần một cách an toàn.
+
+          **Khi nào dùng Fake It vs Obvious Implementation:**
+          | Chiến lược | Cách làm ở bước Green | Khi nào nên dùng? |
+          | :--- | :--- | :--- |
+          | **Obvious Implementation** | Viết thẳng công thức hiển nhiên (`return a + b;`) | Khi logic đơn giản, bạn chắc chắn 100% cách giải và tự tin qua ngay |
+          | **Fake It (+ Triangulation)** | Trả hằng số tạm (`return 10;`), rồi viết test #2 có input khác (`20 -> 20`) để buộc sửa thành logic thật | Khi mới khởi tạo khung lớp/DI, hoặc thuật toán phức tạp chưa nhìn rõ ngay mẫu tổng quát |
+
+          **Ví dụ minh họa ngắn (Triangulation từng bước):**
+          ```java
+          // Vòng 1: Test(100_000) kỳ vọng 10_000 -> Green bằng Fake It: return 10_000L;
+          // Vòng 2 (Triangulation): Thêm Test(200_000) kỳ vọng 20_000 -> Đỏ!
+          // Bây giờ khái quát hóa thành: return amount / 10; -> Cả 2 test cùng Xanh!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy dừng lại ở Fake It:* Fake It chỉ là bước đệm vài chục giây đến 1–2 phút; lập trình viên **không được quên viết test triangulation tiếp theo** hoặc refactor sự trùng lặp giữa test và hằng số cứng (ví dụ test kỳ vọng `10_000` và code trả `10_000` là một dạng trùng lặp dữ liệu cần khử).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ chọn bước refactor đầu tiên khi cả test mới và những test trước đều đã xanh như thế nào?"
+        knowledge: "Nguyên tắc làm sạch dưới lưới bảo vệ xanh (Rule of Three / xóa trùng lặp trong pha Green): ưu tiên loại bỏ dữ liệu cứng tạm, trùng lặp giữa mã sản phẩm và test, và cải thiện đặt tên trước khi thêm ca kiểm thử mới."
+        answer: |
+          **Trả lời trực diện:**
+          Ngay khi mọi test đều xanh, ưu tiên refactor đầu tiên là **loại bỏ những "đường tắt" vừa tạo ở bước Green**: xóa giá trị cứng/trùng lặp giữa mã sản phẩm và test, cải thiện tên biến/hàm cho khớp ngôn ngữ miền, và tách phần logic dễ nhìn trước khi kéo sang kịch bản test mới.
+
+          **Thứ tự ưu tiên khi dọn dẹp ở pha Refactor:**
+          1. **Khử trùng lặp (Duplication Removal):** Bao gồm cả trùng lặp giữa hai đoạn code sản phẩm, trùng lặp dữ liệu giữa code và test (hằng số cứng từ Fake It), và trùng lặp phần `Arrange` quá dài trong file test.
+          2. **Làm rõ ý định (Clarity & Naming):** Đổi tên biến `x, res` thành `netAmount, discountAmount`, thay magic number bằng hằng số có tên rõ ràng (`FREE_SHIPPING_THRESHOLD`).
+          3. **Quy tắc Rule of Three cho cấu trúc lớn:** Với tách lớp hay áp dụng Design Pattern (Strategy, Factory), chỉ tổng quát hóa trừu tượng khi đã thấy ít nhất 2–3 chỗ lặp lại rõ ràng để tránh thiết kế thừa quá sớm (over-engineering).
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Sau khi Green với magic number 500_000 và 30_000 -> Refactor ngay:
+          private static final long FREE_SHIPPING_THRESHOLD = 500_000L;
+          private static final long STANDARD_SHIPPING_FEE = 30_000L;
+          return orderAmount >= FREE_SHIPPING_THRESHOLD ? 0L : STANDARD_SHIPPING_FEE;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đừng cố refactor "hoàn hảo cho tương lai":* Chỉ refactor những gì đang hiện hữu và khó đọc ngay lúc đó, chạy lại toàn bộ test sau mỗi chỉnh sửa nhỏ để lưới an toàn luôn giữ màu xanh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ tổ chức vòng lặp Red–Green–Refactor ngắn để nhanh chóng phát hiện một quyết định thiết kế sai ra sao?"
+        knowledge: "Vòng phản hồi ngắn (baby steps, vài phút mỗi chu kỳ): sớm bộc lộ ma sát ở chữ ký phương thức, sự cồng kềnh khi chuẩn bị fixture hoặc độ phức tạp phụ thuộc ngay khi chi phí quay đầu (revert) còn rất nhỏ."
+        answer: |
+          **Trả lời trực diện:**
+          Giữ mỗi vòng **Red–Green–Refactor** thật ngắn (chỉ **2–5 phút** với vài dòng thay đổi) biến bộ test thành một **cảm biến thiết kế tức thời**: ngay khi một quyết định API hoặc cấu trúc phụ thuộc sai hướng, bạn sẽ cảm nhận ngay sự cồng kềnh lúc viết test kế tiếp và có thể quay đầu (`git reset` hoặc sửa chữ ký) với chi phí gần như bằng 0.
+
+          **Cách vòng lặp ngắn phơi bày thiết kế sai sớm:**
+          - **Ma sát khởi tạo (Setup Pain):** Nếu chỉ test một phép tính mới mà phần `Arrange` phải tạo tới 5 mock hoặc truyền 7 tham số vào constructor → dấu hiệu lớp đang ôm quá nhiều trách nhiệm (vi phạm SRP).
+          - **Chi phí quay đầu rẻ:** Khi mới đi 1–2 bước nhỏ (10–20 dòng code), bạn sẵn sàng xóa/đổi thiết kế hoàn toàn; ngược lại nếu đã code liền 3 tiếng không chạy test thì tâm lý tiếc công (Sunk Cost) sẽ giữ lại thiết kế tồi.
+          - **Giữ trạng thái luôn gần xanh:** Mỗi lần commit/snapshot nhỏ ở mốc xanh cho phép thử nghiệm ý tưởng Refactor — nếu thấy đi nhầm hướng, chỉ mất 1 giây để lùi về mốc xanh gần nhất.
+
+          **Ví dụ minh họa tình huống thực tế:**
+          - Vòng 1 thiết kế `InvoiceService.generate(Order, Customer, TaxTable, CurrencyRate)` → tới Vòng 2 viết test thấy truyền 4 tham số quá rối và `CurrencyRate` luôn đi kèm `Order` → tách ngay thành Value Object `PricingContext` khi mới chỉ có 2 test, thay vì đợi có 30 test mới sửa chữ ký hàng loạt!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Mất phản hồi nhanh nếu test chạy chậm:* Để giữ vòng lặp 2–5 phút, bộ unit test đang chạy trong phiên TDD phải hoàn tất trong **< 1–2 giây** (chạy bằng phím tắt IDE cho file test hiện tại).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định dấu hiệu đang viết quá nhiều mã giữa hai lần chạy test và điều chỉnh nhịp làm việc như thế nào?"
+        knowledge: "Tín hiệu mất nhịp TDD (nhiều thay đổi không có test dẫn đường, sửa lỗi kéo dài không xanh lại, phải debug sâu): thu nhỏ bước bằng một test trung gian đơn giản hơn hoặc quay lại trạng thái xanh gần nhất."
+        answer: |
+          **Trả lời trực diện:**
+          Dấu hiệu rõ nhất cho thấy bạn đang bước quá sải chân là **thời gian ở trạng thái Đỏ kéo dài quá 10–15 phút**, sửa nhiều file cùng lúc không có test dẫn đường, hoặc phải mở trình debugger bước từng dòng để tìm hiểu vì sao test không xanh lại. Cách điều chỉnh ngay lập tức là **quay lại mốc xanh gần nhất (`revert`) và chia bài toán thành một test trung gian nhỏ hơn**.
+
+          **4 tín hiệu cảnh báo mất nhịp TDD & cách khắc phục:**
+          | Tín hiệu mất nhịp ("Too big of a step") | Hành động điều chỉnh nhịp ngay |
+          | :--- | :--- |
+          | Đã quá 10 phút chưa thấy màu xanh trở lại | Tạm tắt/ignore test quá lớn vừa viết, lùi về trạng thái xanh trước |
+          | Đang phải mở Debugger soi 4–5 hàm liên tiếp để tìm lỗi | Chia nhỏ: viết test riêng cho hàm phụ bên trong (một bước trung gian đơn giản hơn) |
+          | Một test mới buộc phải sửa 4–5 lớp cùng lúc | Dùng **Fake It** / tách interface tạm để đưa từng lớp về xanh riêng biệt |
+          | Đang viết hàng chục dòng `if/else` cho các ca chưa viết test | Dừng viết code mới, chuyển các ý tưởng đó thành gạch đầu dòng trong Test List |
+
+          **Ví dụ minh họa ngắn:**
+          - Nếu viết thẳng test cho *"Tính thuế thu nhập cá nhân lũy tiến 7 bậc có người phụ thuộc"* khiến bạn sửa mãi không xanh trong 20 phút → lùi lại, tách thành 3 vòng nhỏ: (1) thuế 0 đồng khi dưới ngưỡng giảm trừ, (2) tính bậc 1 duy nhất `5%`, (3) cộng thêm bậc 2 `10%`.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Hội chứng "Ngại bấm Ctrl+Z / git checkout":* Trong TDD, bỏ đi 15 phút code bị kẹt để làm lại bằng 3 bước nhỏ sạch sẽ chỉ mất 5 phút luôn nhanh hơn việc cố "đục đẽo" thêm 1 tiếng trên đống code đang rối!
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Viết test rõ ràng với JUnit, kiểm thử biên và ngoại lệ"
+    questions:
+      - index: 0
+        question: "Bạn sẽ dùng JUnit để diễn đạt một trường hợp đầu vào và kết quả mong đợi bằng assertion rõ ràng như thế nào?"
+        knowledge: "Cấu trúc Arrange–Act–Assert (Given–When–Then) trong JUnit 5: tách rõ thiết lập dữ liệu, lời gọi hành vi duy nhất và assertion chính xác (assertEquals, assertAll, AssertJ) với thông điệp lỗi dễ chẩn đoán."
+        answer: |
+          **Trả lời trực diện:**
+          Để một test JUnit đọc lên như tài liệu đặc tả và chẩn đoán lỗi tức thì khi thất bại, ta cấu trúc thân hàm thành 3 khối tách bạch **Arrange – Act – Assert** (tương ứng Given – When – Then), giữ phần `Act` chỉ là **một lời gọi hành vi duy nhất**, và dùng assertion cụ thể (`assertEquals` đúng thứ tự `expected, actual`, `assertAll`, hoặc AssertJ `assertThat`) kèm thông điệp mô tả rõ ngữ cảnh.
+
+          **Quy tắc giữ phần Assert sắc nét trong JUnit 5:**
+          - **Đúng thứ tự tham số `assertEquals(expected, actual)`:** Trong JUnit 5 đặt kỳ vọng trước, thực tế sau (và thông điệp lỗi ở tham số thứ 3 hoặc lambda `() -> ...` để lười đánh giá chuỗi khi test pass).
+          - **Dùng `assertAll` khi kiểm tra nhiều thuộc tính của cùng một đối tượng kết quả:** Nếu thuộc tính #1 fail, JUnit vẫn kiểm tra và báo hết các thuộc tính #2, #3 trong cùng một lần chạy thay vì dừng ngay ở lỗi đầu.
+          - **Tránh `assertTrue(a == b)`:** Vì khi fail chỉ báo `expected: <true> but was: <false>` — không cho biết `a` và `b` thực chất bằng bao nhiêu!
+
+          **Ví dụ minh họa ngắn (Arrange–Act–Assert chuẩn JUnit 5):**
+          ```java
+          @Test
+          void appliesDiscountAndMarksOrderConfirmed() {
+              // Arrange
+              Order order = Order.pending(1_000_000L);
+              // Act
+              OrderSummary summary = checkoutService.confirm(order, "VIP10");
+              // Assert
+              assertAll(
+                  () -> assertEquals(900_000L, summary.finalAmount()),
+                  () -> assertEquals(OrderStatus.CONFIRMED, summary.status())
+              );
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy đảo ngược `actual` và `expected`:* Viết `assertEquals(actual, 900_000L)` khiến thông báo lỗi in ngược `"expected: <0> but was: <900000>"`, làm người đọc log CI hiểu nhầm hoàn toàn hướng sai.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn cách đặt tên test để người đọc biết hành vi, điều kiện và kết quả mà không đọc implementation ra sao?"
+        knowledge: "Quy ước đặt tên test mô tả đặc tả sống (Specification by Example, @DisplayName hoặc mẫu Given_When_Then / should...When...): tập trung vào hành vi miền nghiệp vụ và điều kiện biên thay vì tên phương thức nội bộ."
+        answer: |
+          **Trả lời trực diện:**
+          Tên test tốt phải trả lời trọn vẹn 3 câu hỏi mà không cần mở file implementation: **(1) Hành vi gì đang được thử**, **(2) Trong điều kiện đầu vào nào**, và **(3) Kết quả nghiệp vụ mong đợi là gì**. Ta dùng mẫu đặt tên nhất quán như **`should<KếtQuả>_when<ĐiềuKiện>`** (hoặc câu tiếng Anh tự nhiên kết hợp `@DisplayName` tiếng Việt / `@Nested` phân nhóm trong JUnit 5) và tuyệt đối tránh đưa tên hàm nội bộ hay chi tiết triển khai vào tên test.
+
+          **So sánh cách đặt tên kém vs chuẩn đặc tả hành vi:**
+          | Cách đặt tên kém (Gắn implementation / Mơ hồ) | Cách đặt tên chuẩn (Hành vi + Điều kiện + Kết quả) |
+          | :--- | :--- |
+          | `testCalculate1()`, `testWithdrawError()` | `shouldRejectWithdrawal_whenBalanceIsInsufficient()` |
+          | `testHashMapLookup()` (lộ cấu trúc dữ liệu) | `@DisplayName("Từ chối rút tiền khi vượt hạn mức ngày")` |
+          | `testProcessOrderServiceMethod()` | `returnsFreeShipping_whenVipOrderExceeds300kAfterDiscount()` |
+
+          **Ví dụ minh họa ngắn (Dùng `@Nested` + `@DisplayName` trong JUnit 5):**
+          ```java
+          @Nested @DisplayName("Khi tính phí vận chuyển cho khách VIP")
+          class VipShippingTests {
+              @Test @DisplayName("Miễn phí vận chuyển nếu tổng sau giảm giá đạt từ 300.000đ")
+              void freeShippingAtThreshold() { /* ... */ }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lợi ích khi refactor code sản phẩm:* Nếu bạn đặt tên test là `testValidateAndSaveUser()`, khi tách `validate` sang class khác bạn phải sửa lại tên test; ngược lại đặt tên theo hành vi nghiệp vụ (`rejectsRegistration_whenEmailAlreadyExists`) giúp tên test bền vững dù bên trong tái cấu trúc nhiều lần.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ dùng kiểm thử tham số hóa trong JUnit khi nhiều dữ liệu đầu vào cùng tuân theo một quy tắc như thế nào?"
+        knowledge: "Sử dụng @ParameterizedTest (@ValueSource, @CsvSource, @MethodSource) trong JUnit 5 để bao phủ lớp tương đương và giá trị biên của cùng một quy tắc mà không lặp mã test, kèm nhãn mô tả rõ từng ca."
+        answer: |
+          **Trả lời trực diện:**
+          Khi nhiều bộ dữ liệu khác nhau minh họa **cùng một quy tắc nghiệp vụ** (như các điểm biên của biểu phí bậc thang hoặc danh sách chuỗi đầu vào không hợp lệ), ta thay thế việc copy-paste nhiều hàm `@Test` giống nhau bằng **`@ParameterizedTest`** trong JUnit 5 (`@CsvSource`, `@ValueSource`, `@EnumSource`, `@MethodSource`), kèm thuộc tính `name` mô tả rõ giá trị đang chạy để dễ truy vết ngay dòng fail.
+
+          **Bảng chọn nguồn dữ liệu phù hợp trong JUnit 5:**
+          | Annotation | Khi nào dùng? |
+          | :--- | :--- |
+          | `@ValueSource` / `@NullAndEmptySource` | Một tham số đơn lẻ (các chuỗi rỗng, null, số âm, ID lỗi) |
+          | `@CsvSource` | Bảng nhiều cột đơn giản (`input, expectedOutput`) — cực gọn để đọc các mốc giá trị biên |
+          | `@MethodSource` | Đầu vào là object phức tạp (`Order`, `List`, `Arguments.of(...)`) kèm nhãn mô tả |
+
+          **Ví dụ minh họa ngắn (`@CsvSource` kiểm tra ranh giới biểu thuế):**
+          ```java
+          @ParameterizedTest(name = "Doanh thu {0} -> hoa hồng {1}")
+          @CsvSource({
+              "9_999_999, 499_999",
+              "10_000_000, 800_000",
+              "50_000_000, 5_000_000"
+          })
+          void calculatesCommissionAtTierBoundaries(long revenue, long expectedCommission) {
+              assertEquals(expectedCommission, calculator.calculate(revenue));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy nhồi nhét logic `if/else` vào trong `@ParameterizedTest`:* Nếu trong thân `@ParameterizedTest` bạn phải viết `if (isErrorCase) assertThrows(...) else assertEquals(...)`, nghĩa là bạn đang gộp **2 quy tắc khác nhau** vào 1 test — hãy tách riêng test trường hợp hợp lệ và test trường hợp lỗi!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ quyết định khi nào các trường hợp kiểm thử cần tách riêng thay vì gộp quá nhiều assertion trong một test ra sao?"
+        knowledge: "Nguyên tắc một hành vi/một lý do thất bại cho mỗi test: gộp nhiều assertion cùng kiểm tra các thuộc tính của một kết quả duy nhất (dùng assertAll), nhưng tách thành các test độc lập cho các nhánh/kịch bản khác nhau."
+        answer: |
+          **Trả lời trực diện:**
+          Quy tắc cốt lõi là **"Một khái niệm/hành vi logic cho mỗi bài test"**, chứ không phải máy móc "mỗi test chỉ 1 dòng assert". Ta **gộp nhiều assertion** (nên bọc trong `assertAll`) khi chúng cùng kiểm chứng các khía cạnh của **một kết quả hành vi duy nhất**; nhưng **bắt buộc tách thành các test riêng** khi mỗi nhóm assertion kiểm tra các bước hành động tuần tự khác nhau hoặc các nhánh điều kiện độc lập.
+
+          **So sánh Gộp hợp lý vs Cần tách riêng:**
+          | Tình huống | Nên gộp hay tách? | Lý do |
+          | :--- | :--- | :--- |
+          | Sau 1 lần `placeOrder()`, kiểm tra đơn chuyển `CONFIRMED` + tồn kho giảm 1 + tổng tiền đúng | **Gộp** trong 1 test (dùng `assertAll`) | Tất cả thuộc về **cùng 1 hành vi** đặt hàng đơn lẻ |
+          | Trong 1 test gọi `deposit(100)`, assert, rồi `withdraw(50)`, assert, rồi `withdraw(200)` báo lỗi | **Bắt buộc TÁCH** thành 3 test riêng | Khi bước 1 hỏng, bước 2 & 3 không chạy được → che mất phạm vi lỗi thực |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Nên TÁCH 2 test độc lập thay vì nhồi vào 1 hàm:
+          @Test void depositsMoneyIntoAccount() { /* chỉ test nạp tiền */ }
+          @Test void rejectsWithdrawalWhenInsufficientFunds() { /* khởi tạo sẵn số dư -> test rút quá số dư */ }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao tách test độc lập giúp chẩn đoán nhanh hơn?* Khi xem báo cáo CI chỉ cần đọc danh sách tên test đỏ (`rejectsWithdrawalWhenInsufficientFunds FAILED`) là khoanh vùng ngay quy tắc nào hỏng mà không cần đọc trace 40 dòng kịch bản dài!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định các giá trị biên quan trọng trước khi viết mã kiểm tra hạn mức hoặc khoảng giá trị như thế nào?"
+        knowledge: "Kỹ thuật Boundary Value Analysis (BVA) và Equivalence Partitioning: xác định các điểm ngay dưới biên, tại biên và ngay trên biên (ví dụ n-1, n, n+1; 0, âm, MAX_VALUE) để phát hiện lỗi lệch 1 (off-by-one)."
+        answer: |
+          **Trả lời trực diện:**
+          Lỗi lệch 1 đơn vị (**off-by-one**, nhầm `<` với `<=`) là lỗi phổ biến nhất khi code khoảng giá trị hoặc hạn mức. Trước khi viết mã, ta kết hợp **Phân vùng tương đương (Equivalence Partitioning)** để chia miền đầu vào thành các vùng hợp lệ/không hợp lệ, rồi áp dụng **Phân tích giá trị biên (Boundary Value Analysis - BVA)** chọn bộ 3 điểm sát nhau **`biên - 1`, `đúng biên`, `biên + 1`** cho mọi ngưỡng chuyển tiếp cùng các biên cực trị (`0`, số âm, `Long.MAX_VALUE`).
+
+          **Bảng xác định điểm biên chuẩn (ví dụ hạn mức rút tiền `[1 .. 10_000_000]`):**
+          | Phân vùng | Điểm kiểm thử cần viết | Mục đích bắt lỗi |
+          | :--- | :--- | :--- |
+          | **Biên dưới (`>= 1`)** | `-1`, `0`, `1` | Bắt lỗi quên chặn số `0` hoặc cho phép số âm |
+          | **Giá trị giữa khoảng** | `500_000` | Kiểm tra đường đi chính (Happy Path) |
+          | **Biên trên (`<= 10_000_000`)** | `9_999_999`, `10_000_000`, `10_000_001` | Bắt lỗi viết nhầm `< 10_000_000` thay vì `<=` (từ chối nhầm đúng hạn mức!) |
+
+          **Ví dụ minh họa ngắn:**
+          - Nếu quy tắc là *"Giảm 10% cho đơn từ 500.000đ trở lên"*: đừng test `400.000` và `600.000` (khoảng cách quá xa, không phân biệt được `>= 500.000` với `> 500.000`). Hãy test cặp **`499_999` (chưa giảm)** và **`500_000` (đã giảm 10%)**!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Biên với số thực / tiền tệ thập phân:* Với số tiền có phần lẻ xu (VD: `BigDecimal`), bước nhỏ nhất ngay dưới biên không phải `- 1` mà là `- 0.01` (`499_999.99` vs `500_000.00`) — luôn xác định đơn vị nhỏ nhất (quantum) của kiểu dữ liệu!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ xây dựng test cho đầu vào không hợp lệ và làm rõ hành vi lỗi mà API cần cam kết ra sao?"
+        knowledge: "Thiết kế hợp đồng lỗi trong TDD: quyết định rõ khi đầu vào sai thì API ném ngoại lệ miền cụ thể, trả về kiểu Result/Optional hay giá trị mặc định, đồng thời kiểm tra không phát sinh thay đổi trạng thái dở dang."
+        answer: |
+          **Trả lời trực diện:**
+          Trong TDD, đầu vào không hợp lệ không chỉ là "ném bừa một exception" mà là cơ hội **khóa hợp đồng xử lý lỗi (Error Contract)** của API: chọn rõ giữa ném ngoại lệ miền cụ thể (`InvalidOrderException`), trả về kiểu `Result`/`Optional`, hay giá trị mặc định; đồng thời test phải **khẳng định trạng thái hệ thống không bị sửa dở dang** (atomicity) khi lỗi xảy ra.
+
+          **3 yếu tố cần kiểm chứng trong test đầu vào không hợp lệ:**
+          1. **Cơ chế báo lỗi nhất quán:**
+             - Lỗi vi phạm tiền điều kiện lập trình (`null` tham số bắt buộc, số âm vô nghĩa) → thường ném `IllegalArgumentException` / `NullPointerException` sớm ngay đầu hàm (Fail-Fast).
+             - Lỗi vi phạm quy tắc nghiệp vụ có thể xảy ra bình thường (hết số dư, hết tồn kho) → ném checked/domain exception cụ thể hoặc trả về đối tượng `Result.failure(ErrorCode)`.
+          2. **Không tạo tác dụng phụ dở dang:** Sau khi thao tác thất bại, số dư tài khoản, tồn kho hay danh sách đơn hàng phải **giữ nguyên như trước khi gọi**.
+          3. **Phủ đủ các dạng input hỏng:** `null`, chuỗi rỗng/chỉ có khoảng trắng (`"   "`), danh sách rỗng, số âm, ngày kết thúc trước ngày bắt đầu.
+
+          **Ví dụ minh họa ngắn (Kiểm tra cả lỗi lẫn bảo toàn trạng thái):**
+          ```java
+          @Test
+          void rejectsNegativeTransferAndKeepsBalanceUnchanged() {
+              Account acc = new Account(1_000_000L);
+              assertThrows(IllegalArgumentException.class, () -> acc.withdraw(-50_000L));
+              assertEquals(1_000_000L, acc.balance()); // Khẳng định trạng thái không bị biến đổi
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy trả về `null` khi lỗi:* Trả về `null` buộc mọi caller phải check `if (res != null)` và dễ gây `NullPointerException` trễ ở nơi khác — khi thiết kế API qua TDD, ưu tiên dùng `Optional<T>` cho "không tìm thấy", hoặc `Result`/Domain Exception cho "thất bại nghiệp vụ".
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ kiểm thử một phương thức ném ngoại lệ có ý nghĩa mà không ràng buộc test vào thông điệp nội bộ dễ thay đổi như thế nào?"
+        knowledge: "Dùng assertThrows của JUnit để xác minh kiểu ngoại lệ nghiệp vụ và thuộc tính cấu trúc (mã lỗi, trường vi phạm, cause) thay vì so khớp chính xác chuỗi thông điệp tự do dễ sửa."
+        answer: |
+          **Trả lời trực diện:**
+          Để test không bị gãy vô ích mỗi khi team sửa câu chữ thông báo lỗi cho thân thiện hơn, ta dùng **`assertThrows`** của JUnit 5 để bắt đối tượng ngoại lệ và chỉ kiểm chứng **kiểu ngoại lệ nghiệp vụ cụ thể** cùng các **thuộc tính có cấu trúc** (như `ErrorCode` enum, tên trường vi phạm, hoặc ID đối tượng liên quan), thay vì `assertEquals("Số dư của bạn không đủ để thực hiện...", ex.getMessage())`.
+
+          **So sánh 2 cách kiểm chứng ngoại lệ:**
+          - **Dễ gãy (Fragile):** So khớp chuỗi câu văn dài `ex.getMessage().equals("...")` — chỉ cần đổi 1 dấu phẩy hoặc dịch sang tiếng Anh là hàng chục test đỏ dù logic vẫn đúng.
+          - **Bền vững (Robust):** Tạo các lớp Domain Exception có cấu trúc (`InsufficientBalanceException` chứa `ErrorCode`, `availableBalance`, `requestedAmount`) và assert trên các trường cấu trúc đó (hoặc tối đa kiểm tra chuỗi thông báo không rỗng / chứa từ khóa định danh quan trọng nếu là `IllegalArgumentException` tiêu chuẩn).
+
+          **Ví dụ minh họa ngắn (`assertThrows` kiểm tra kiểu + mã lỗi cấu trúc):**
+          ```java
+          InsufficientBalanceException ex = assertThrows(
+              InsufficientBalanceException.class,
+              () -> wallet.debit(500_000L)
+          );
+          assertEquals(ErrorCode.INSUFFICIENT_BALANCE, ex.getErrorCode());
+          assertEquals(200_000L, ex.getCurrentBalance());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `assertThrows(Exception.class, ...)` hoặc `RuntimeException.class` quá rộng:* Bắt kiểu `Exception.class` quá chung sẽ làm test **vẫn xanh** ngay cả khi hàm ném nhầm `NullPointerException` do bug code! Luôn assert đúng lớp ngoại lệ cụ thể nhất có thể.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Test Double (Stub, Fake, Mock) và kiểm soát phụ thuộc không xác định"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt test kiểm tra kết quả đầu ra với test kiểm tra tương tác với một dependency ra sao?"
+        knowledge: "Hai trường phái kiểm thử đơn vị (Classical/Detroit School - state/output verification so với London School - interaction verification): hiểu khi nào kiểm chứng giá trị trả về/trạng thái cuối và khi nào cần xác minh lời gọi gửi ra cổng ngoài."
+        answer: |
+          **Trả lời trực diện:**
+          **Kiểm tra kết quả đầu ra / trạng thái (State/Output Verification — trường phái Classical/Detroit)** xác minh giá trị trả về hoặc trạng thái cuối cùng của đối tượng sau hành động; còn **kiểm tra tương tác (Interaction Verification — trường phái London/Mockist)** dùng Mock để xác minh phương thức đang test có gọi đúng cộng tác viên bên ngoài (gửi email, gọi cổng thanh toán) với tham số mong muốn hay không.
+
+          **Bảng so sánh hai cách tiếp cận:**
+          | Tiêu chí | State / Output Verification (Classical) | Interaction Verification (London / Mock) |
+          | :--- | :--- | :--- |
+          | **Đối tượng kiểm chứng** | Giá trị trả về hoặc trạng thái lưu trong đối tượng/Fake | Lời gọi hàm (`verify(mock).send(...)`) tới dependency |
+          | **Khi nào ưu tiên dùng?** | Logic tính toán thuần, hàm chuyển đổi, đối tượng miền/value object | **Tác dụng phụ hướng ra ngoài (Commands):** gửi email, bắn event Kafka, ghi audit log, gọi API thanh toán |
+          | **Độ bền khi Refactor** | **Cao** — đổi thuật toán bên trong không làm hỏng test | Dễ gãy nếu lạm dụng kiểm tra các lời gọi trung gian nội bộ |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // Output Verification: assertEquals(90_000L, calculator.calculateDiscount(100_000L));
+          // Interaction Verification (cho tác dụng phụ gửi thông báo):
+          orderService.cancel("ORD-1");
+          verify(emailGateway).sendCancellationNotice("an@shop.vn", "ORD-1");
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Quy tắc CQS (Command-Query Separation) khi viết test:* Với hàm **Query** (chỉ đọc/tính toán không gây tác dụng phụ), dùng Output Verification (kèm Stub nếu cần dữ liệu đầu vào); chỉ dùng Interaction Verification (`verify`) cho **Command** đi qua ranh giới ngoại vi.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ nhận diện tình huống mock quá nhiều lời gọi nội bộ khiến test dễ hỏng sau refactor như thế nào?"
+        knowledge: "Khái niệm Over-mocking (coupled/overspecified test): test verify mọi lời gọi helper/trung gian và thứ tự cứng nhắc nên test đỏ ngay cả khi hành vi ngoài không đổi; giải pháp là chỉ mock ranh giới không xác định hoặc I/O."
+        answer: |
+          **Trả lời trực diện:**
+          Dấu hiệu rõ nhất của **Over-mocking (lạm dụng mock)** là khi một thay đổi thuần túy về cấu trúc nội bộ (như gộp hai bước tính toán, đổi tên helper hay đổi thứ tự đọc dữ liệu không ảnh hưởng kết quả) lại làm hàng loạt unit test báo đỏ tại các dòng `verify(...)` hoặc `InOrder` cứng nhắc. Giải pháp là **chỉ thay bằng Test Double ở các ranh giới không xác định/I/O ngoài**, còn các đối tượng logic miền (Domain/Value Object/Helper thuần) nên dùng thực thể thật!
+
+          **4 triệu chứng nhận diện test bị Over-mocking:**
+          - **Test dài hàng chục dòng `when(...).thenReturn(...)`:** Phần `Arrange` dựng cả một kịch bản gọi chi tiết bên trong thay vì chuẩn bị dữ liệu đầu vào.
+          - **Mock cả Value Object, DTO hoặc Helper nội bộ:** Tự mock `DiscountCalculator` hoặc `OrderItem` trong khi tạo object thật chỉ mất 1 dòng `new`.
+          - **Verify quá chặt các bước Query (`verify(repo, times(1)).findById(...)`):** Ép code không được tối ưu bằng cách đọc batch hoặc cache.
+          - **Test pass nhưng hệ thống thật lỗi:** Vì mock trả về mọi thứ giả định theo ý lập trình viên, không phản ánh tương tác thật giữa các lớp.
+
+          **Ví dụ minh họa ngắn (Tránh verify hàm Query nội bộ):**
+          ```java
+          // ❌ Over-mocking: verify(taxHelper, times(1)).getRate("VN"); verifyNoMoreInteractions(taxHelper);
+          // ✅ Bền vững: Dùng TaxHelper thật (hoặc stub nếu đọc từ DB) và chỉ assert kết quả tổng tiền cuối cùng!
+          assertEquals(110_000L, invoiceCalculator.totalWithTax(100_000L, "VN"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Câu châm ngôn phỏng vấn:* **"Mock roles, not objects — và chỉ mock những gì bạn không sở hữu hoặc chạm ra I/O ngoài"** (DB, HTTP client, Clock, Email). Tuyệt đối không dùng Mock để kiểm thử các lớp thuần logic tính toán nằm ngay trong cùng module.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ lựa chọn stub, fake hay mock cho một dependency cụ thể dựa trên mục tiêu kiểm thử như thế nào?"
+        knowledge: "Phân loại Test Double của Meszaros: Stub cung cấp dữ liệu đầu vào cố định cho truy vấn, Fake là cài đặt nhẹ chạy thật (in-memory) cho thành phần có trạng thái, và Mock kiểm chứng tác dụng phụ/lệnh gửi đi (command)."
+        answer: |
+          **Trả lời trực diện:**
+          Theo phân loại Test Double của Gerard Meszaros, ta chọn loại dựa vào vai trò của dependency trong bài test: dùng **Stub** khi chỉ cần cung cấp dữ liệu trả về cố định cho một câu truy vấn; dùng **Fake** khi cần một bản cài đặt nhẹ chạy thật có trạng thái (như `InMemoryOrderRepository`); và dùng **Mock** khi cần xác minh hành vi gửi lệnh/tác dụng phụ ra ngoài (như gọi `PaymentGateway` hay gửi email).
+
+          **Bảng phân biệt & Lựa chọn Test Double:**
+          | Loại Test Double | Bản chất & Mục đích chính | Dùng Assert hay Verify? | Ví dụ thực tế |
+          | :--- | :--- | :--- | :--- |
+          | **Dummy** | Tham số rỗng truyền cho đủ chữ ký, không dùng tới | Không | Truyền `new NoopLogger()` |
+          | **Stub** | Trả về dữ liệu cài sẵn cho lời gọi đọc (Query) | Assert kết quả hàm đang test | `ExchangeRateStub` luôn trả `25_000` cho `"USD"` |
+          | **Fake** | Cài đặt đơn giản chạy thật nhưng nhẹ hơn production (thường In-Memory) | Assert trạng thái lưu trong Fake hoặc đầu ra | `InMemoryUserRepository` dùng `HashMap` lưu/tìm user thật |
+          | **Mock (hoặc Spy)** | Ghi nhận & xác minh xem lệnh bên ngoài có được gọi đúng cách không | `verify(...)` tương tác | `EmailSenderMock` xác minh đã gọi gửi email xác nhận |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          ExchangeRateProvider rateStub = (from, to) -> 25_000L; // Stub bằng lambda gọn nhẹ
+          InMemoryOrderRepo orderFake = new InMemoryOrderRepo(); // Fake có trạng thái lưu đơn hàng thật
+          EmailGateway emailMock = mock(EmailGateway.class);     // Mock kiểm chứng lệnh gửi mail
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Nhầm lẫn giữa Stub và Mock khi dùng Mockito:* Trong Mockito, hàm `mock(Foo.class)` tạo ra một đối tượng có thể vừa đóng vai Stub (`when(...).thenReturn(...)`) vừa đóng vai Mock (`verify(...)`). Khi phỏng vấn, phải phân biệt được **vai trò khái niệm (Stub cho Query vs Mock cho Command)** chứ không gọi chung tất cả là "Mock"!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ dùng constructor injection để thay dịch vụ ngoài bằng test double mà không sửa mã nghiệp vụ như thế nào?"
+        knowledge: "Kết hợp Dependency Inversion với Constructor Injection: đối tượng nghiệp vụ nhận interface cộng tác qua constructor, cho phép mã thực nhận adapter hạ tầng còn test truyền trực tiếp test double sạch sẽ."
+        answer: |
+          **Trả lời trực diện:**
+          Kết hợp **Dependency Inversion Principle (DIP)** với **Constructor Injection**: lớp nghiệp vụ chỉ khai báo phụ thuộc vào một **Interface (Port)** thuần túy và nhận đối tượng đó qua constructor. Ở môi trường production, DI container (hoặc `main`) truyền vào adapter thật (JDBC/HTTP); còn trong unit test, ta gọi trực tiếp `new Service(testDouble)` mà không cần sửa một dòng mã nghiệp vụ hay bật cả Spring context.
+
+          **Lợi ích của Constructor Injection so với Field Injection (`@Autowired` trên field) hay `new` cứng:**
+          - **Minh bạch phụ thuộc:** Nhìn chữ ký constructor là thấy ngay lớp cần cộng tác với những cổng nào (nếu constructor dài tới 6–7 tham số → báo hiệu sớm lớp đang vi phạm SRP).
+          - **Bất biến & An toàn (`final` fields):** Các dependency có thể khai báo `private final`, đảm bảo đối tượng luôn ở trạng thái hợp lệ ngay sau khi khởi tạo.
+          - **Tốc độ Unit Test cực nhanh:** Không cần Reflection hay Spring Boot Test context để tiêm field private — khởi tạo đối tượng test thuần Java chỉ mất micro-giây.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public class OrderCancellationService {
+              private final PaymentGateway paymentGateway; // Interface thuần, không dính HTTP/SDK cụ thể
+              public OrderCancellationService(PaymentGateway paymentGateway) {
+                  this.paymentGateway = paymentGateway;
+              }
+          }
+          // Trong test: new OrderCancellationService(fakePaymentGateway);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy dùng `@InjectMocks` + Field Injection:* Dùng `@Autowired` trực tiếp lên field private khiến lớp không thể khởi tạo sạch bằng `new` thuần trong unit test và che giấu việc lớp đang phình to quá nhiều dependency.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ đưa Clock vào đối tượng cần kiểm thử để kết quả không phụ thuộc vào thời điểm test chạy ra sao?"
+        knowledge: "Kiểm soát tính tất định của thời gian bằng java.time.Clock (tiêm Clock.fixed(...) trong test và Clock.systemUTC() trong production) thay vì gọi trực tiếp LocalDateTime.now() hay System.currentTimeMillis()."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì gọi trực tiếp hàm tĩnh toàn cục `LocalDateTime.now()`, `Instant.now()` hay `System.currentTimeMillis()` (làm test chạy hôm nay xanh, ngày mai hoặc qua nửa đêm lại đỏ), ta tiêm **`java.time.Clock`** qua constructor của đối tượng nghiệp vụ. Trong production truyền `Clock.systemDefaultZone()` / `Clock.systemUTC()`, còn trong unit test truyền **`Clock.fixed(...)`** để đóng băng hoặc tua thời gian chính xác tới từng giây.
+
+          **Cơ chế dùng `Clock` chuẩn Java 8+:**
+          - Mọi phép lấy thời gian hiện tại trong mã nghiệp vụ đều viết thành `LocalDate.now(clock)`, `ZonedDateTime.now(clock)` hoặc `Instant.now(clock)`.
+          - Khi cần kiểm tra logic hết hạn sau 7 ngày hay giao dịch lúc `23:59:59` giao thừa, test chỉ cần dựng `Clock.fixed(...)` tại đúng mốc đó mà không cần `Thread.sleep` hay đổi đồng hồ hệ điều hành!
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          public class CouponValidator {
+              private final Clock clock;
+              public CouponValidator(Clock clock) { this.clock = clock; }
+              public boolean isExpired(LocalDate expiryDate) {
+                  return LocalDate.now(clock).isAfter(expiryDate);
+              }
+          }
+          // Trong test: Clock fixed = Clock.fixed(Instant.parse("2026-05-10T00:00:00Z"), ZoneOffset.UTC);
+          // assertTrue(new CouponValidator(fixed).isExpired(LocalDate.of(2026, 5, 9)));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy quên truyền `ZoneId` thống nhất:* Luôn chốt múi giờ rõ ràng khi gọi `LocalDate.now(clock)` (ví dụ `ZoneId.of("Asia/Ho_Chi_Minh")` cho ngày Việt Nam hoặc `ZoneOffset.UTC` cho timestamp chuẩn) để test không chạy đúng trên máy dev ở `+07:00` rồi fail trên runner CI chạy ở `UTC`!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ kiểm soát yếu tố ngẫu nhiên hoặc mã định danh được sinh ra để test vẫn có tính xác định như thế nào?"
+        knowledge: "Trừu tượng hóa nguồn sinh ngẫu nhiên/ID (IdGenerator / RandomProvider / Supplier<UUID>) và tiêm vào đối tượng nghiệp vụ để test trả về giá trị cố định hoặc chuỗi tuần tự xác định."
+        answer: |
+          **Trả lời trực diện:**
+          Nếu mã nghiệp vụ gọi trực tiếp `UUID.randomUUID()`, `Random.nextInt()` hay `ThreadLocalRandom`, đầu ra sẽ thay đổi ở mỗi lần chạy khiến test khó khẳng định kết quả chính xác (như mã OTP, mã đơn hàng hay tỷ lệ A/B). Ta kiểm soát tính xác định bằng cách **trừu tượng hóa nguồn sinh thành một Functional Interface hoặc Port nhỏ** (`IdGenerator`, `OtpGenerator`, `IntSupplier`) và tiêm vào qua constructor: production dùng cài đặt ngẫu nhiên thật, còn test truyền lambda trả về giá trị cố định hoặc chuỗi tuần tự.
+
+          **Cách áp dụng cho 2 tình huống phổ biến:**
+          - **Sinh mã định danh / Token / OTP (`IdGenerator`):** Inject `Supplier<String> idGenerator` (production: `() -> UUID.randomUUID().toString()`; test: `() -> "ORD-0001"`). Nhờ đó test có thể `assertEquals("ORD-0001", order.id())` và kiểm chứng dễ dàng trong thông báo gửi đi.
+          - **Kiểm thử logic xác suất / chọn ngẫu nhiên:** Tiêm `RandomGenerator` (Java 17+) hoặc `IntUnaryOperator` đại diện `nextInt(bound)` để test cố định kết quả rút thăm trúng thưởng ở từng ngưỡng xác suất biên.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @FunctionalInterface
+          public interface OtpGenerator { String nextSixDigits(); }
+
+          // Trong test: ép mã OTP cố định để kiểm chứng chính xác luồng xác thực & nội dung SMS
+          AuthService service = new AuthService(() -> "482910");
+          assertEquals("Mã OTP của bạn là 482910", service.requestOtp("0901234567"));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tránh dùng `assertNotNull(id)` cho qua chuyện:* Chỉ assert `notNull` hoặc khớp regex chung chung khi test gọi `UUID.randomUUID()` trực tiếp sẽ không kiểm tra được việc mã đó có được gắn đúng vào email, log hay bảng con hay không — tiêm `IdGenerator` giúp kiểm chứng chính xác 100%.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Cô lập trạng thái, Fixture, Fake Repository và ranh giới Integration Test"
+    questions:
+      - index: 0
+        question: "Bạn sẽ thiết kế test cho một đối tượng có trạng thái thay đổi qua nhiều thao tác mà không phụ thuộc thứ tự các test khác ra sao?"
+        knowledge: "Nguyên tắc cô lập bài test (Isolated / Independent trong F.I.R.S.T): mỗi test khởi tạo thể hiện mới (mô hình vòng đời PER_METHOD của JUnit) hoặc dọn sạch trạng thái dùng chung để mọi thứ tự chạy đều cho cùng kết quả."
+        answer: |
+          **Trả lời trực diện:**
+          Để các test không phụ thuộc vào thứ tự chạy (chữ **I — Isolated/Independent** trong bộ nguyên tắc **F.I.R.S.T**), mỗi phương thức `@Test` phải khởi tạo một thể hiện đối tượng mới hoàn toàn sạch sẽ (tận dụng vòng đời mặc định `Lifecycle.PER_METHOD` của JUnit 5) và thiết lập lại trạng thái đầu vào riêng trong `@BeforeEach` hoặc ngay bên trong phần `Arrange`, tuyệt đối không chia sẻ thể hiện có thể thay đổi (`mutable state`) qua `static` hay `@BeforeAll`.
+
+          **Cơ chế cô lập trạng thái trong JUnit 5:**
+          - **Vòng đời `PER_METHOD` (Mặc định):** JUnit 5 tạo một instance mới của lớp `*Test` cho *mỗi* phương thức `@Test`, nên các field non-static không bao giờ rò rỉ giữa test A và test B.
+          - **Khởi tạo ngắn gọn các bước tiền đề:** Muốn test bước 3 của một quy trình có trạng thái (VD: `Cart` đã có 2 món hàng rồi mới test xóa 1 món), tạo thẳng trạng thái tiền đề trong `Arrange` của test đó thay vì kỳ vọng test trước vừa chạy xong để lại dữ liệu.
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          class ShoppingCartTest {
+              private ShoppingCart cart;
+              @BeforeEach void setUp() { cart = new ShoppingCart(); } // Mới hoàn toàn cho mỗi @Test
+
+              @Test void removesItemFromCart() {
+                  cart.add("SKU-1", 2);
+                  cart.remove("SKU-1");
+                  assertTrue(cart.isEmpty());
+              }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy đổi sang `@TestInstance(Lifecycle.PER_CLASS)` hoặc dùng biến `static`:* Khi bật `PER_CLASS` (thường để dùng `@BeforeAll` không static), toàn bộ `@Test` sẽ dùng chung một instance lớp test — nếu quên reset các field mutable trong `@BeforeEach`, thứ tự chạy ngẫu nhiên sẽ làm test fail ngay!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tổ chức fixture hoặc phương thức thiết lập test để giảm trùng lặp nhưng vẫn thấy rõ dữ liệu quan trọng như thế nào?"
+        knowledge: "Kỹ thuật Object Mother / Test Data Builder: giữ các giá trị mặc định ít liên quan trong helper builder, còn những giá trị ảnh hưởng trực tiếp tới assertion của test hiện tại được ghi tường minh ngay trong phần Arrange (DAMP > DRY)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong mã test, tính dễ đọc (**DAMP — Descriptive And Meaningful Phrases**) quan trọng hơn việc triệt tiêu lặp lại cực đoan (**DRY**). Ta giải quyết bằng mẫu **Test Data Builder** (hoặc **Object Mother**): đóng gói các trường mặc định ít liên quan vào trong builder/helper để khỏi lặp lại 15 dòng `new`, nhưng luôn ghi tường minh tại phần `Arrange` đúng những thuộc tính đang tác động trực tiếp tới assertion của bài test đó.
+
+          **So sánh Fixture giấu hết vào `@BeforeEach` vs Test Data Builder:**
+          | Cách tổ chức | Đặc điểm | Ảnh hưởng khi đọc & bảo trì test |
+          | :--- | :--- | :--- |
+          | **Giấu tất cả vào `@BeforeEach` chung** | Tạo sẵn `order` ở đầu file với 10 thuộc tính ẩn | Đọc một `@Test` ở dòng 180 không hiểu vì sao `assertEquals(300_000)` lại đúng; sửa 1 trường ở `@BeforeEach` làm gãy 15 test khác |
+          | **Test Data Builder (`aValidOrder().withTotal(500k)`)** | Giá trị mặc định hợp lệ ẩn trong builder; chỉ ghi đè trường liên quan trực tiếp | Đọc tại chỗ hiểu ngay mối liên hệ giữa Input và Expected Output |
+
+          **Ví dụ minh họa ngắn (Test Data Builder):**
+          ```java
+          @Test
+          void grantsFreeShippingForVipOrderAtThreshold() {
+              Order order = OrderBuilder.aDefaultOrder() // ẩn địa chỉ, SĐT, ghi chú mặc định
+                  .withCustomerTier(Tier.VIP)            // chỉ làm nổi bật 2 yếu tố quyết định assertion!
+                  .withNetAmount(300_000L)
+                  .build();
+              assertEquals(0L, shippingCalculator.calculate(order));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy "Over-DRY" trong test:* Kéo toàn bộ setup vào một `@BeforeEach` dùng chung cho 20 test có nhu cầu khác nhau khiến các test phải "lách" dữ liệu đầu vào của nhau và mất tính tự giải thích (self-contained).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ xử lý tình huống một test chỉ qua khi chạy riêng lẻ nhưng thất bại khi chạy cùng toàn bộ bộ test ra sao?"
+        knowledge: "Chẩn đoán trạng thái rò rỉ (shared mutable state / test pollution): kiểm tra trường static, singleton, biến môi trường, tệp tạm hoặc dữ liệu DB chưa rollback từ test trước; dùng chạy lặp/đổi thứ tự ngẫu nhiên để tái hiện."
+        answer: |
+          **Trả lời trực diện:**
+          Một test chạy lẻ thì xanh nhưng chạy chung bộ test lại đỏ là dấu hiệu kinh điển của **Test Pollution (rò rỉ trạng thái dùng chung)** từ một bài test chạy trước đó. Cách xử lý gồm 2 bước: **(1) tái hiện nhanh bằng cách chạy test với thứ tự ngẫu nhiên hoặc nhị phân tìm test thủ phạm**, và **(2) loại bỏ nguồn trạng thái chia sẻ** (biến `static`, Singleton toàn cục, `System.setProperty`, `TimeZone.setDefault`, file tạm hoặc dữ liệu DB chưa dọn).
+
+          **Các thủ phạm phổ biến gây Test Pollution & cách dọn sạch:**
+          - **Biến `static` / Singleton trong code sản phẩm hoặc cache:** Test trước ghi dữ liệu vào static cache hoặc đổi cấu hình Singleton mà không reset ở `@AfterEach`. Giải pháp tốt nhất là chuyển sang Constructor Injection; nếu buộc phải dùng, reset sạch ở `@AfterEach`.
+          - **Thay đổi toàn cục JVM (`Locale.setDefault`, `TimeZone.setDefault`, `System.setProperty`):** Khôi phục lại giá trị gốc trong `@AfterEach` (hoặc dùng `Clock` / `Locale` truyền tham số thay vì biến toàn cục).
+          - **Tệp tạm / Database dùng chung:** Dùng `@TempDir` của JUnit 5 cho từng test và chạy DB test với rollback/truncate cô lập.
+
+          **Ví dụ minh họa ngắn (Cấu hình JUnit 5 chạy thứ tự ngẫu nhiên để phát hiện sớm):**
+          ```properties
+          # src/test/resources/junit-platform.properties
+          junit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random
+          junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy dùng `@Order(1), @Order(2)` để vá tạm:* Không bao giờ dùng `@TestMethodOrder(OrderAnnotation.class)` để ép test chạy theo thứ tự nhằm "né" lỗi rò rỉ trạng thái — điều đó chỉ giấu bệnh và sẽ bùng phát lại khi bật chạy test song song!
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân biệt unit test nhanh với integration test cần database thật và xác định nơi áp dụng TDD phù hợp như thế nào?"
+        knowledge: "Tháp kiểm thử và hai vòng lặp TDD (Outside-In / Double Loop TDD): dùng unit test mili-giây cho vòng Red–Green–Refactor dày đặc ở logic miền, và integration test ở ranh giới DB/HTTP để xác minh truy vấn, mapping và giao dịch."
+        answer: |
+          **Trả lời trực diện:**
+          **Unit test** kiểm thử logic thuần trong bộ nhớ hoàn toàn cô lập (chạy tính bằng mili-giây, không chạm DB/mạng), là nơi chạy vòng **Red–Green–Refactor** dày đặc nhất; còn **Integration test** (dùng DB thật qua Testcontainers/Docker, HTTP client) chậm hơn hàng trăm lần nên chỉ đặt ở các **ranh giới hạ tầng** để kiểm chứng SQL, mapping ORM, giao dịch (`@Transactional`) và cấu hình DI.
+
+          **Mô hình Double-Loop TDD (Vòng lặp kép):**
+          | Loại kiểm thử | Phạm vi & Tốc độ | Vai trò trong TDD |
+          | :--- | :--- | :--- |
+          | **Outer Loop (Integration / Acceptance Test)** | Kiểm chứng luồng xuyên Controller → Service → DB thật (Testcontainers), tốc độ vài giây/test | Viết **Red ở đầu tính năng** (chỉ rõ đích đến cuối cùng), chạy lại ở cuối để xác nhận nối dây thật hoạt động đúng |
+          | **Inner Loop (Unit Test TDD)** | Logic miền, tính phí, validate, điều phối nghiệp vụ với Test Double (tốc độ **< 5ms/test**) | Xoay vòng **Red–Green–Refactor** liên tục vài phút/lần để thiết kế sạch và phủ hết ca biên |
+
+          **Ví dụ minh họa vị trí áp dụng đúng:**
+          - *Dùng Unit Test TDD:* Kiểm tra 15 ca biên của chính sách chiết khấu, hủy đơn, tính điểm thưởng (dùng `InMemoryOrderRepository` fake).
+          - *Dùng Integration Test:* Kiểm tra `JdbcOrderRepository` lưu đúng `BigDecimal`, truy vấn SQL `findExpiredOrders` lọc đúng index/timezone và constraint `UNIQUE(email)` hoạt động trên PostgreSQL thật.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy dùng `@SpringBootTest` + H2 cho mọi ca logic:* Khởi động cả Spring context + Hibernate + DB cho 200 ca logic tính phí làm bộ test mất nhiều phút, phá vỡ nhịp phản hồi nhanh của TDD; đồng thời DB in-memory H2 có cú pháp/locking khác PostgreSQL/MySQL thật nên dễ sinh "xanh giả" ở tầng persistence.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế fake repository để kiểm tra quy tắc nghiệp vụ nhưng không giả định fake thay thế được kiểm thử persistence thật ra sao?"
+        knowledge: "Thiết kế In-Memory Fake Repository giữ đúng hợp đồng/bất biến (unique key, defensive copy, lỗi không tìm thấy) và chạy chung Contract Test với bản DB thật để bù đắp những thứ fake không mô phỏng được như SQL, lock và constraint."
+        answer: |
+          **Trả lời trực diện:**
+          Một **In-Memory Fake Repository** tốt (dùng `HashMap`/`ConcurrentHashMap`) giúp unit test nghiệp vụ chạy trong vài mili-giây mà vẫn mô phỏng được hành vi lưu/tìm/xóa có trạng thái; nhưng **Fake không bao giờ thay thế được kiểm thử persistence thật** đối với truy vấn SQL, ràng buộc khóa ngoại, transaction rollback hay locking đồng thời. Để ngăn Fake và DB thật bị "lệch pha", ta phải viết **Contract Test** chạy chung cho cả bản Fake lẫn bản DB thật.
+
+          **3 nguyên tắc thiết kế In-Memory Fake Repository an toàn:**
+          1. **Giữ đúng hợp đồng & bất biến của Interface:** Nếu DB thật ném lỗi trùng `email` (`DuplicateEmailException`) hoặc trả `Optional.empty()` khi không thấy, Fake cũng phải cài đặt đúng hành vi đó.
+          2. **Defensive Copy khi lưu và đọc:** Sao chép đối tượng (hoặc dùng immutable record) khi `save`/`find` để tránh lỗi code sản phẩm sửa field trong RAM mà quên gọi `repository.save(...)` — lỗi này trên Fake `HashMap` lưu tham chiếu vẫn pass nhưng lên JPA/JDBC thật sẽ mất dữ liệu!
+          3. **Bọc chung bằng Repository Contract Test:** Viết một abstract test suite chạy kiểm chứng các hành vi hợp đồng cho cả `InMemoryOrderRepository` lẫn `PostgresOrderRepository` (Testcontainers).
+
+          **Ví dụ minh họa ngắn (Abstract Contract Test):**
+          ```java
+          abstract class OrderRepositoryContractTest {
+              protected abstract OrderRepository createRepository();
+              @Test void savesAndFindsById() { /* chạy giống hệt nhau cho cả InMemoryFake lẫn PostgresRepo! */ }
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy "Fake quá đơn giản làm test sai thực tế":* Nếu `InMemoryUserRepo` dùng `ConcurrentHashMap` không kiểm tra ràng buộc `UNIQUE(email)` như PostgreSQL thật, toàn bộ logic xử lý trùng email trong Service sẽ không bao giờ được test đúng qua Fake!
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định khi nào một hành vi có nhiều bước bất đồng bộ cần test trạng thái cuối thay vì chờ thời gian cố định như thế nào?"
+        knowledge: "Tránh Thread.sleep() cứng gây chậm và flaky; áp dụng đồng bộ hóa xác định (CompletableFuture/Executor trực tiếp trong unit test) hoặc polling có timeout/Awaitility kiểm tra điều kiện hội tụ trong integration test."
+        answer: |
+          **Trả lời trực diện:**
+          **Không bao giờ dùng `Thread.sleep(...)` cố định** trong test bất đồng bộ vì ngủ quá ngắn sẽ gây **flaky test** khi máy CI tải cao, còn ngủ dư sẽ làm bộ test chậm lê thê. Ở cấp **unit test**, ta tách logic nghiệp vụ khỏi cơ chế lập lịch bất đồng bộ (hoặc tiêm `Executor` chạy đồng bộ `Runnable::run` / dùng `CompletableFuture.join()`) để kết quả xác định tức thì; còn ở cấp **integration test** có worker/queue thật, ta dùng **Condition-Based Polling (như Awaitility)** chờ tới khi trạng thái cuối thỏa mãn trong ngưỡng timeout hợp lý.
+
+          **Bảng lựa chọn chiến lược theo cấp độ kiểm thử:**
+          | Cấp độ test | Cách xử lý bất đồng bộ | Tốc độ & Độ tin cậy |
+          | :--- | :--- | :--- |
+          | **Unit Test (Logic nghiệp vụ)** | Tiêm `Executor directExecutor = Runnable::run` hoặc tách hàm xử lý đồng bộ riêng khỏi `@Async`/thread pool | Chạy **tức thì (< 1ms)**, xác định 100% |
+          | **Integration Test (Queue / Worker / Event thật)** | Dùng `Awaitility.await().atMost(5, SECONDS).untilAsserted(...)` kiểm tra trạng thái DB/Outbox cuối | Chờ đúng thời gian thực tế cần thiết (VD: `120ms`), hết timeout báo lỗi rõ ràng |
+
+          **Ví dụ minh họa ngắn (Direct Executor trong Unit Test vs Awaitility trong Integration Test):**
+          ```java
+          // Unit Test: tiêm Executor đồng bộ -> assert ngay không cần sleep hay polling
+          OrderDispatcher dispatcher = new OrderDispatcher(Runnable::run, senderFake);
+          // Integration Test: chờ hội tụ có giới hạn
+          await().atMost(Duration.ofSeconds(3)).untilAsserted(() ->
+              assertEquals(Status.SENT, outboxRepo.findStatus("MSG-1")));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy test trường hợp phủ định ("KHÔNG được gửi event") với polling:* Với điều kiện phủ định, `until(() -> sentCount == 0)` sẽ pass ngay tại millisecond thứ 0 trước khi worker kịp chạy lỗi! Khi kiểm tra điều kiện phủ định bất đồng bộ, cần chờ tín hiệu đã xử lý xong (hoặc dùng `during` trong Awaitility / đếm trên `DirectExecutor` trong unit test).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ tránh để test gửi email, thanh toán hoặc thay đổi dữ liệu thật khi kiểm tra logic của ứng dụng ra sao?"
+        knowledge: "Cô lập tác dụng phụ ngoại vi qua Port/Adapter: thay cổng gửi email/thanh toán bằng test double hoặc sandbox/mock server (WireMock/GreenMail) và đảm bảo cấu hình test không bao giờ nạp thông tin kết nối production."
+        answer: |
+          **Trả lời trực diện:**
+          Để test không bao giờ vô tình trừ tiền thật hay gửi spam email khách hàng thật, ta áp dụng nguyên tắc **Port & Adapter (Hexagonal)**: mọi giao tiếp ra hệ thống ngoại vi (`PaymentGateway`, `EmailSender`, `SmsClient`) phải đi qua interface trừu tượng để unit test thay bằng **Test Double trong bộ nhớ**, còn integration test trỏ tới **Mock/Sandbox Server cục bộ** (như `WireMock`, `GreenMail`) với profile cấu hình cô lập hoàn toàn khỏi production.
+
+          **3 lớp bảo vệ ngăn tác dụng phụ ra môi trường thật:**
+          1. **Lớp kiến trúc (Unit Test):** Interface `PaymentGateway` được thay bằng `FakePaymentGateway` hoặc Mockito mock — 0 kết nối mạng nào được mở trong unit test.
+          2. **Lớp Integration Test (Local Mock Server):** Dùng `WireMock` giả lập HTTP API cổng thanh toán (kể cả timeout, 500, payload lệch) và `GreenMail` / `MailHog` làm SMTP server ảo cục bộ.
+          3. **Lớp Cấu hình an toàn (Fail-Safe Configuration):** File `application-test.yml` dùng URL/key giả (`localhost:0`, `sk_test_dummy`) và **không bao giờ** nạp file `.env` hay credentials production vào classpath test.
+
+          **Ví dụ minh họa ngắn (Tách Port thanh toán):**
+          ```java
+          public interface PaymentPort { ChargeResult charge(String orderId, long amount); }
+          // Unit test: truyền (id, amt) -> ChargeResult.success("TX-TEST-1"); -> không bao giờ gọi mạng!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy `@SpringBootTest` nạp nhầm cấu hình mặc định:* Nếu trong `src/main/resources/application.yml` có sẵn API key hoặc SMTP host thật mà `application-test.yml` quên ghi đè hết các key đó, một bài integration test có thể gọi thẳng ra dịch vụ thật khi chạy trên máy dev! Luôn kiểm tra và tách biệt secrets khỏi `application.yml` mặc định.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Dẫn dắt thiết kế từng bước và kỹ thuật Refactoring giữ test xanh"
+    questions:
+      - index: 0
+        question: "Bạn sẽ xử lý các trường hợp null, collection rỗng và dữ liệu trùng lặp theo hợp đồng nghiệp vụ như thế nào?"
+        knowledge: "Làm rõ hợp đồng phòng thủ qua từng test biên (null input, empty list, duplicate items): định nghĩa tường minh nên ném ngoại lệ, bỏ qua, gộp phần tử hay trả về tập rỗng thay vì để hành vi ngầm phát sinh NullPointerException."
+        answer: |
+          **Trả lời trực diện:**
+          Thay vì để `null`, danh sách rỗng hay phần tử trùng lặp gây ra `NullPointerException` ngầm hoặc kết quả mơ hồ ở sâu bên trong hệ thống, TDD xem chúng là **các ca biên nghiệp vụ cần chốt hợp đồng tường minh bằng bài test riêng**: hoặc từ chối sớm (`IllegalArgumentException`), hoặc xử lý hợp lệ có ý nghĩa (trả danh sách rỗng, cộng dồn phần tử trùng).
+
+          **Quyết định hợp đồng rõ ràng cho từng ca biên:**
+          | Ca biên đầu vào | Câu hỏi nghiệp vụ cần chốt bằng Test | Hành vi chuẩn thường gặp |
+          | :--- | :--- | :--- |
+          | **`null` input** | `null` là lỗi lập trình hay tương đương rỗng? | Kiểm tra sớm `Objects.requireNonNull` / ném `IllegalArgumentException` (tránh trả `null`) |
+          | **Collection rỗng `List.of()`** | Giỏ hàng rỗng có hợp lệ để tính tổng `0` hay bị từ chối? | Thường trả `0` / `List.of()` cho hàm tính/lọc; từ chối nếu là lệnh `submitOrder` |
+          | **Dữ liệu trùng lặp** | Thêm cùng 1 mã sản phẩm 2 lần vào giỏ thì gộp số lượng, giữ bản cuối hay báo lỗi trùng? | Viết 1 test riêng xác nhận hành vi mong muốn (VD: `add("A", 1)` + `add("A", 2)` -> `qty("A") == 3`) |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          @Test
+          void mergesQuantityWhenAddingDuplicateSku() {
+              cart.add("SKU-A", 1);
+              cart.add("SKU-A", 2);
+              assertEquals(3, cart.quantityOf("SKU-A"));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy tự ý nuốt `null` âm thầm:* Nhiều dev có thói quen viết `if (items == null) return 0;` ở mọi hàm dù nghiệp vụ quy định `items` không được phép `null` — điều này che giấu bug từ caller truyền nhầm tham số `null` thay vì phát hiện sớm!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ chọn thứ tự bổ sung test từ trường hợp đơn giản đến trường hợp phức tạp để thiết kế được dẫn dắt từng bước ra sao?"
+        knowledge: "Khái niệm Transformation Priority Premise (TPP) và Triangulation: đi từ trường hợp suy biến/rỗng, 1 phần tử, nhiều phần tử tới quy tắc ngoại lệ để từng test buộc mã tổng quát hóa dần mà không nhảy cóc quá xa."
+        answer: |
+          **Trả lời trực diện:**
+          Theo nguyên lý **Transformation Priority Premise (TPP)** của Robert C. Martin và kỹ thuật **Triangulation**, ta sắp xếp thứ tự test từ **trường hợp suy biến (`0`/rỗng) → 1 phần tử đơn giản → nhiều phần tử → các điều kiện biên và ngoại lệ**, sao cho mỗi bài test mới chỉ buộc mã nguồn thực hiện một bước tổng quát hóa nhỏ (hằng số → biến → câu lệnh lặp/điều kiện đơn giản) mà không phải "nhảy cóc" đoán trước toàn bộ thuật toán.
+
+          **Lộ trình bậc thang dẫn dắt thiết kế (ví dụ hàm tính tổng giỏ hàng có giảm giá):**
+          1. **Test 1 (Degenerate / Empty):** Giỏ rỗng `[]` → trả `0` (bước biến đổi đơn giản nhất: hằng số `0`).
+          2. **Test 2 (Single Item):** 1 món `100.000đ` → trả `100.000đ` (buộc tổng quát hóa hằng số thành `item.subtotal()`).
+          3. **Test 3 (Multiple Items):** 2 món `100.000đ` + `50.000đ` → trả `150.000đ` (buộc nâng từ `if` sang vòng lặp/stream tổng).
+          4. **Test 4 (Rule / Boundary):** Áp mã giảm 10% có trần 50.000đ và kiểm tra biên số âm.
+
+          **Ví dụ minh họa ngắn (Tiến hóa tự nhiên qua 3 vòng):**
+          ```java
+          // Vòng 1 (rỗng): return 0L;
+          // Vòng 2 (1 món): return items.isEmpty() ? 0L : items.get(0).price();
+          // Vòng 3 (nhiều món): return items.stream().mapToLong(Item::price).sum(); (bao phủ luôn cả Vòng 1 & 2!)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao thứ tự test lại quan trọng?* Nếu chọn nhầm test phức tạp nhất ngay đầu (hoặc nhảy từ Vòng 1 thẳng sang thiết kế Strategy/Visitor phức tạp), bạn sẽ kẹt trong pha Đỏ lâu hoặc đẻ ra độ phức tạp không cần thiết; chọn đúng bậc thang test giúp thuật toán và cấu trúc lớp "nổi lên" (emergent design) rất tự nhiên.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận diện sự xuất hiện của logic điều kiện quá nhiều nhánh trong mã Green và refactor như thế nào?"
+        knowledge: "Nhận diện chuỗi if/else phình to trong pha Green và chuyển sang cấu trúc rõ ràng ở pha Refactor: áp dụng Guard Clauses (return sớm), bảng tra cứu/Map, Decompose Conditional hoặc Strategy/đa hình khi nhánh tăng theo loại."
+        answer: |
+          **Trả lời trực diện:**
+          Ở pha **Green**, việc thêm các nhánh `if / else if` nhanh chóng để qua test là bình thường; nhưng khi thấy **hàm có cấu trúc `if/else` lồng sâu quá 2 tầng, chuỗi `if/else if` lặp lại theo cùng một mã loại (type code) hoặc hàm dài hơn 20–30 dòng khó đọc**, đó là tín hiệu phải tái cấu trúc ngay ở pha **Refactor** bằng **Guard Clauses**, **Bảng tra cứu (`Map` / `Enum`)** hoặc **Đa hình (`Strategy`)** dưới sự bảo vệ của bộ test xanh.
+
+          **Bảng chọn kỹ thuật Refactor cho logic nhiều nhánh:**
+          | Dấu hiệu trong mã Green | Kỹ thuật Refactor phù hợp | Lợi ích đạt được |
+          | :--- | :--- | :--- |
+          | `if (valid) { if (active) { ... } }` lồng sâu 3–4 cấp | **Guard Clauses (Early Return)** | Đảo điều kiện lỗi ra đầu hàm và `return`/`throw` sớm → code phẳng |
+          | Ánh xạ 1-1 từ mã loại sang giá trị/hàm đơn giản | **Lookup `Map` hoặc `Enum` method** | Xóa chuỗi 10 nhánh `switch/if`, tra cứu `O(1)` |
+          | Mỗi loại đối tượng có thuật toán tính toán riêng (khách VIP, Doanh nghiệp, Thường) | **Strategy Pattern / Polymorphism** | Tách mỗi nhánh thành 1 lớp nhỏ gọn, mở rộng theo Open-Closed Principle |
+
+          **Ví dụ minh họa ngắn (Guard Clauses thay cho `if` lồng nhau):**
+          ```java
+          // Sau khi Refactor từ if/else lồng nhau sang Guard Clauses:
+          if (order == null || order.isEmpty()) return 0L;
+          if (customer.isVip()) return 0L;
+          return order.total() >= 500_000L ? 0L : 30_000L;
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tránh lạm dụng Strategy Pattern quá sớm:* Nếu chỉ có 2 nhánh `if/else` đơn giản và ổn định, dùng `Guard Clause` hoặc `Enum` gọn nhẹ hơn nhiều so với việc đẻ ra 1 interface và 2 class Strategy cồng kềnh.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ sử dụng Extract Method hoặc Introduce Parameter Object trong bước Refactor mà vẫn giữ toàn bộ test xanh ra sao?"
+        knowledge: "Thực hành Refactoring cơ học từng bước nhỏ dưới bảo vệ của bộ test: áp dụng thay đổi cấu trúc thuần túy (Extract Method, gom tham số vào Value Object) rồi chạy ngay toàn bộ test sau mỗi phép biến đổi."
+        answer: |
+          **Trả lời trực diện:**
+          Để refactor không làm gãy hành vi đang chạy, ta thực hiện **từng phép biến đổi nhỏ một (atomic refactoring)** tận dụng công cụ tự động của IDE (`Extract Method`, `Introduce Parameter Object`) và **chạy lại toàn bộ suite test ngay sau mỗi phép biến đổi**. Đặc biệt với `Introduce Parameter Object`, ta có thể giữ tạm overload method cũ gọi sang method mới để các test hiện tại tiếp tục xanh trong lúc chuyển đổi dần.
+
+          **Quy trình an toàn khi thực hiện 2 kỹ thuật:**
+          - **`Extract Method` (Tách hàm phụ `private`):** Tách một khối logic có ý nghĩa rõ ràng (VD: `calculateTax(...)`) ra khỏi hàm dài; vì hành vi công khai không đổi, **không cần sửa bất kỳ test nào** — chạy lại toàn bộ test để xác nhận xanh 100%.
+          - **`Introduce Parameter Object` (Gom nhóm tham số hay đi cùng nhau, như `startDate, endDate` thành `DateRange`):**
+            1. Tạo record/class `DateRange(LocalDate start, LocalDate end)` và cập nhật hoặc tạo overload nhận `DateRange`.
+            2. Chuyển dần các caller/test sang `DateRange` (nếu là API công khai đang được test trực tiếp) rồi xóa chữ ký cũ khi mọi test đều xanh.
+
+          **Ví dụ minh họa ngắn (`Extract Method` giữ nguyên hợp đồng):**
+          ```java
+          public long calculateTotal(Order order) {
+              long subtotal = sumItemPrices(order);     // Extracted private helper
+              long discount = applyPromoDiscount(order, subtotal);
+              return subtotal - discount;
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đừng sửa cả logic nghiệp vụ lẫn cấu trúc trong cùng một lượt Refactor:* Nếu vừa tách hàm vừa tự ý đổi điều kiện `>=` thành `>`, khi test đỏ bạn sẽ không biết lỗi do bước tách hàm hay do logic mới — luôn giữ nguyên 100% hành vi khi refactor.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ biết khi nào cần tách một lớp do trách nhiệm tăng lên trong quá trình đáp ứng các test mới như thế nào?"
+        knowledge: "Dấu hiệu tách lớp trong TDD: xuất hiện nhóm trường chỉ phục vụ một phần phương thức, file test của lớp trở nên quá lớn phải dựng nhiều fixture khác nhau hoặc xuất hiện nhiều lý do thay đổi (vi phạm SRP)."
+        answer: |
+          **Trả lời trực diện:**
+          Trong TDD, chính **cấu trúc và nỗi đau của file test** là tín hiệu sớm nhất báo hiệu một lớp đang phình to vượt quá một trách nhiệm (**vi phạm Single Responsibility Principle**). Khi thấy file `*Test.java` dài hàng trăm dòng với nhiều nhóm fixture không liên quan nhau, constructor nhận ngày càng nhiều dependency chỉ phục vụ cho 1–2 hàm, hoặc có một cụm các field/hàm `private` luôn đi chung với nhau, đó là lúc cần tách ra một lớp cộng tác mới.
+
+          **4 dấu hiệu nhận biết cần tách lớp (Class Extraction Signals):**
+          - **Test phải dựng quá nhiều Mock không liên quan:** Để test hàm `calculateFee()` của `OrderService`, bạn vẫn phải truyền mock `EmailSender` và `PdfExporter` vào constructor vì chúng nằm chung một lớp!
+          - **File test bị chia làm các cụm độc lập hoàn toàn:** Nửa trên file test toàn chuẩn bị dữ liệu tính thuế, nửa dưới toàn chuẩn bị dữ liệu tồn kho.
+          - **Tính gắn kết thấp (Low Cohesion):** Lớp có 5 field, nhưng `field A, B` chỉ dùng ở nhóm hàm `X`, còn `field C, D, E` chỉ dùng ở nhóm hàm `Y`.
+          - **Xuất hiện hàm `private` quá phức tạp muốn được test trực tiếp:** Thay vì phá vỡ đóng gói để test hàm `private`, hãy tách nó thành một **lớp mới có ý nghĩa nghiệp vụ riêng** (VD: `TaxCalculator`) với public API sạch và bộ unit test riêng!
+
+          **Ví dụ minh họa ngắn:**
+          - Thấy `OrderService` vừa kiểm tra tồn kho, vừa tính thuế phức tạp, vừa gửi email → tách `TaxPolicy` thành lớp riêng có unit test riêng, `OrderService` chỉ nhận `TaxPolicy` và giữ bộ test điều phối đơn giản.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy khi tách lớp xong có xóa hết test ở lớp cũ không?* Các test chi tiết về các ca biên thuế nên di chuyển xuống `TaxPolicyTest` (để chạy nhanh và tập trung), còn `OrderServiceTest` chỉ giữ lại vài kịch bản xác nhận `OrderService` tích hợp đúng với `TaxPolicy` (chống trùng lặp test dư thừa).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt thay đổi cấu trúc sản phẩm với việc sửa hoặc làm rõ một test khó hiểu trong bước Refactor ra sao?"
+        knowledge: "Nguyên tắc không sửa test và mã sản phẩm cùng một lúc khi có thể: tái cấu trúc mã sản phẩm giữ nguyên bộ test làm điểm tựa, còn làm sạch mã test (test refactoring) chỉ thực hiện khi mọi test đang xanh và không đổi assertion hành vi."
+        answer: |
+          **Trả lời trực diện:**
+          Nguyên tắc an toàn cốt lõi là **không thay đổi đồng thời cả mã sản phẩm lẫn mã test** ("never change both sides of the equation at once"). Khi refactor **mã sản phẩm**, giữ nguyên bộ test làm mỏ neo kiểm chứng hành vi; ngược lại, khi dọn dẹp làm rõ **mã test** (Test Refactoring: tách Builder, đổi tên biến, xóa trùng lặp `Arrange`), chỉ thực hiện lúc **mã sản phẩm đang đứng yên và toàn bộ test đang xanh**, tuyệt đối không làm yếu hay đổi ngữ nghĩa assertion.
+
+          **So sánh hai loại Refactor trong chu trình TDD:**
+          | Tiêu chí | Refactor Mã Sản phẩm | Refactor Mã Test |
+          | :--- | :--- | :--- |
+          | **Mục tiêu** | Giảm độ phức tạp, tách hàm/lớp, làm sạch thiết kế | Giúp test dễ đọc như tài liệu (DAMP), gọn phần `Arrange` |
+          | **Điểm tựa an toàn** | Bộ test giữ nguyên không sửa | Mã sản phẩm giữ nguyên không sửa |
+          | **Rủi ro cần tránh** | Đổi hành vi công khai vô ý | Viết helper trừu tượng quá mức làm test khó hiểu hoặc làm tắt assertion |
+
+          **Ví dụ minh họa ngắn (Test Refactoring an toàn):**
+          ```java
+          // Lúc mã sản phẩm đang xanh và đứng yên:
+          // Gom 8 dòng khởi tạo Order lặp lại ở 5 test thành private Order createPaidOrder(long amount)
+          // Giữ nguyên 100% các dòng assertEquals(...) -> chạy lại test xác nhận vẫn xanh!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy khi refactor mã test:* Nếu bạn gom luôn cả `assertEquals(...)` vào một hàm helper chung tên là `assertOrderValid(order)` với hàng loạt cờ boolean tham số, người đọc sẽ không còn nhìn thấy test thực sự kỳ vọng giá trị gì ở `Then` — hãy giữ `assert*` rõ ràng ngay trong từng `@Test`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xác định một test đang kiểm tra chi tiết triển khai thay vì hành vi công khai và viết lại nó như thế nào?"
+        knowledge: "Nhận diện test gắn chặt nội bộ (kiểm tra trạng thái private, cấu trúc dữ liệu nội bộ hay thứ tự gọi hàm nội bộ); viết lại theo hành vi quan sát được ở Public API (input, output và tương tác ranh giới ngoài) để giải phóng quyền refactor."
+        answer: |
+          **Trả lời trực diện:**
+          Một bài test đang bị khóa vào **chi tiết triển khai (Implementation Details)** khi nó truy cập field/method `private` qua reflection hoặc `@VisibleForTesting`, assert cấu trúc dữ liệu nội bộ (`HashMap` vs `TreeMap`), hay `verify` quá chi tiết các lời gọi hàm nội bộ. Khi gặp loại test này, ta viết lại test sao cho **chỉ tương tác thông qua Public API** (truyền input hợp lệ, quan sát output trả về, trạng thái public hoặc tác dụng phụ ra ranh giới ngoài).
+
+          **3 dấu hiệu nhận diện & cách viết lại:**
+          | Dấu hiệu gắn chặt triển khai | Cách viết lại hướng hành vi công khai |
+          | :--- | :--- |
+          | Dùng Reflection đọc field `private List<Item> internalCache` để `assertEquals(2, size)` | Kiểm tra qua hành vi quan sát được: gọi `service.countItems()` hoặc xác nhận lần gọi thứ 2 không hit nguồn ngoài (nếu đang test hành vi cache) |
+          | Assert lớp cụ thể `assertTrue(result instanceof LinkedHashMap)` khi hợp đồng chỉ trả `Map` | Assert theo hợp đồng: nếu cần thứ tự giữ nguyên thì assert thứ tự các phần tử đầu ra (`containsExactly(...)`), không ép kiểu cụ thể |
+          | `verify(helper, times(2)).computePart(...)` cho helper nội bộ | Bỏ `verify` helper nội bộ, chỉ assert kết quả cuối cùng từ phương thức công khai |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ❌ Gắn nội bộ: assertEquals(2, cart.getInternalItemsMap().size());
+          // ✅ Hướng hành vi công khai:
+          assertEquals(2, cart.totalDistinctItems());
+          assertEquals(150_000L, cart.totalAmount());
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao test gắn chi tiết triển khai lại giết chết TDD?* Vì mục đích của TDD là cho phép bạn **tự do refactor thiết kế bên trong ở bước Refactor**. Nếu mỗi lần đổi từ `ArrayList` sang `HashMap` hay tách một hàm `private` lại làm 10 test đỏ, lập trình viên sẽ sợ không dám refactor nữa!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ dùng các test hiện có để bảo vệ hành vi khi chuyển từ một cấu trúc dữ liệu sang cấu trúc khác ra sao?"
+        knowledge: "Tính độc lập cấu trúc của test hướng hành vi: khi test chỉ tương tác qua hợp đồng công khai (không lộ List/Map nội bộ), người lập trình có thể thay đổi cấu trúc lưu trữ bên trong và kiểm chứng ngay tính tương đương bằng bộ test xanh."
+        answer: |
+          **Trả lời trực diện:**
+          Khi bộ test hiện có được viết đúng chuẩn **hướng hành vi qua hợp đồng công khai (Public Contract)** mà không lộ `List`, `Map` hay mảng nội bộ ra ngoài, bạn có thể tự tin thay đổi hoàn toàn cấu trúc dữ liệu bên trong (ví dụ chuyển từ duyệt tuyến tính `List<Item>` sang tra cứu `Map<String, Item>` hoặc từ mảng sang `TreeSet`) ngay trong pha **Refactor**, rồi dùng chính bộ test hiện có làm **bộ chứng minh tương đương hành vi**.
+
+          **Quy trình chuyển đổi cấu trúc dữ liệu an toàn với TDD:**
+          1. **Kiểm tra độ phủ hợp đồng trước khi đổi:** Rà soát xem các tính chất quan trọng (thứ tự phần tử, xử lý trùng lặp, xóa phần tử không tồn tại, giá trị rỗng) đã có test bảo vệ chưa — nếu thiếu (VD: hợp đồng đòi hỏi giữ thứ tự thêm vào), bổ sung 1 test bảo vệ tính chất đó *trước* khi đổi cấu trúc.
+          2. **Thay cấu trúc dữ liệu bên trong mà giữ nguyên chữ ký Public API:** Đổi `List` sang `LinkedHashMap` (nếu cần giữ thứ tự vừa tra cứu `O(1)`), chỉ cập nhật mã nội bộ của lớp.
+          3. **Chạy toàn bộ test suite:** Nếu toàn bộ test vẫn xanh 100%, bạn chắc chắn việc tối ưu cấu trúc dữ liệu không làm sai lệch bất kỳ quy tắc nghiệp vụ nào.
+
+          **Ví dụ minh họa ngắn:**
+          - `ShoppingCart` ban đầu dùng `List<CartItem>` ở pha Green. Khi số lượng sản phẩm tăng, trong pha Refactor ta chuyển sang `Map<String, CartItem>` (`LinkedHashMap`) để tra cứu theo SKU nhanh `O(1)`. Toàn bộ `addsItem`, `mergesDuplicateSku`, `removesItem`, `returnsOrderedSummary` vẫn chạy xanh không cần sửa 1 dòng test!
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy mất tính chất thứ tự ngầm định khi đổi `List` sang `HashMap`/`HashSet`:* Nếu test cũ vô tình kỳ vọng thứ tự phần tử giống thứ tự thêm vào, chuyển sang `HashMap` sẽ làm test fail ngẫu nhiên — lỗi đó chứng tỏ bộ test đã bắt được một hành vi quan trọng (nên dùng `LinkedHashMap` hoặc làm rõ với nghiệp vụ xem thứ tự có cần bảo toàn không).
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Áp dụng TDD cho sửa lỗi, mã Legacy và phản hồi thiết kế API"
+    questions:
+      - index: 0
+        question: "Bạn sẽ cân nhắc có nên thêm test trước khi sửa một bug được báo cáo và mô tả chính xác lỗi bằng test như thế nào?"
+        knowledge: "Quy trình Regression-First / Bug-Driven TDD: tái hiện lỗi bằng một failing test (Red) khớp đúng dữ liệu/điều kiện gây lỗi trước khi sửa mã (Green), biến ca lỗi thành bài test hồi quy vĩnh viễn ngăn tái diễn."
+        answer: |
+          **Trả lời trực diện:**
+          **Luôn nên viết một bài test tái hiện chính xác lỗi (Failing Regression Test) trước khi sửa bug.** Nếu không tái hiện được bug ở trạng thái **Red**, bạn không có bằng chứng chắc chắn mình đã tìm đúng nguyên nhân gốc và cũng không có gì ngăn bug đó quay trở lại trong các lần refactor về sau.
+
+          **Quy trình 4 bước Bug-Driven TDD:**
+          1. **Khoanh vùng & Tái hiện thành Test (Red):** Lấy chính xác dữ liệu đầu vào/trạng thái từ báo cáo lỗi (VD: đơn hàng `300.000đ` dùng mã giảm `10%` đúng ngày giao thừa) viết thành một unit/integration test mới. Chạy test và chứng kiến nó **thất bại đúng với triệu chứng lỗi đã báo**.
+          2. **Sửa mã tối thiểu (Green):** Chỉnh sửa logic cho tới khi bài test mới chuyển sang **xanh** cùng toàn bộ bộ test cũ.
+          3. **Refactor & Mở rộng biên lân cận:** Rà soát xem các điểm biên xung quanh lỗi (VD: `299.999đ`, `300.001đ`) đã có test chưa và dọn sạch code sửa lỗi.
+          4. **Lưu giữ vĩnh viễn:** Commit bài test cùng bản sửa lỗi — từ đó lỗi này không bao giờ có thể lặng lẽ tái xuất hiện.
+
+          **Ví dụ minh họa ngắn (Bug làm tròn sai ở biên):**
+          ```java
+          @Test
+          void bugFix_doesNotLoseOneDongWhenCalculatingHalfPercentFee() {
+              // Tái hiện chính xác input từ ticket lỗi #BUG-412 -> Red trước khi sửa phép chia nguyên
+              assertEquals(501L, feeService.halfPercent(100_100L));
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Trường hợp ngoại lệ duy nhất (Production đang sập P0):* Khi cần khôi phục dịch vụ khẩn cấp trong 5 phút (rollback/config fix), có thể xử lý khắc phục trước nhưng ngay sau khi hệ thống ổn định bắt buộc phải bổ sung regression test tái hiện lỗi đó vào kho mã.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ tiếp cận TDD cho mã Java cũ có phụ thuộc tĩnh, singleton hoặc kết nối database trực tiếp theo các bước nào?"
+        knowledge: "Chiến lược làm việc với Legacy Code (Michael Feathers): viết characterization test ở ranh giới ngoài trước, tìm/tạo seam để tách logic thuần khỏi phụ thuộc tĩnh hoặc DB, rồi mới áp dụng TDD cho phần logic mới và phần được tách."
+        answer: |
+          **Trả lời trực diện:**
+          Với **Legacy Code** ("mã không có test" theo định nghĩa của Michael Feathers), không nên đập đi viết lại toàn bộ từ đầu. Ta tiếp cận theo trình tự 4 bước an toàn: **(1) viết Characterization Test** ở ranh giới ngoài để ghi nhận hành vi hiện tại, **(2) tạo các điểm nối (Seams)** tối thiểu để cắt phụ thuộc tĩnh/DB khỏi phần logic cần sửa, **(3) tách phần logic mới hoặc phần vừa tách ra lớp sạch áp dụng TDD**, và **(4) giữ an toàn qua mọi bước bằng các test vừa tạo**.
+
+          **Chi tiết 4 bước xử lý mã Legacy Java:**
+          1. **Characterization Test (Test đặc tả hiện trạng):** Gọi hàm legacy ở mức cao nhất khả thi (kể cả qua DB test cục bộ) để khóa lại *"nó đang làm gì hiện tại"* — tránh vô tình làm hỏng hành vi cũ đang chạy ổn định.
+          2. **Tạo Seam (Điểm nối thay thế phụ thuộc):** Áp dụng các phép tái cấu trúc cơ học ít rủi ro nhất (như *Extract and Override Call* hoặc thêm constructor mới nhận dependency và giữ constructor cũ không tham số gọi sang).
+          3. **Sprout Method / Sprout Class (Nảy mầm TDD):** Khi cần thêm quy tắc mới vào một hàm legacy dài 300 dòng, đừng nhồi thêm code vào hàm cũ — hãy tạo một lớp mới sạch sẽ (VD: `NewTaxRule`) phát triển 100% bằng TDD rồi gọi nó từ hàm legacy.
+          4. **Mở rộng dần vùng an toàn:** Dần dần tách các khối logic thuần túy ra khỏi code dính DB/Singleton để mở rộng phạm vi TDD.
+
+          **Ví dụ minh họa ngắn (Sprout Class cho tính năng mới trên nền Legacy):**
+          ```java
+          // Trong hàm legacyOrderProcess() khó test: chỉ thêm 1 dòng gọi lớp mới viết bằng TDD thuần túy!
+          long extraFee = new WeekendSurchargePolicy(clock).calculate(orderAmount);
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy "Refactor trước khi có test":* Sai lầm lớn nhất với Legacy Code là tự tin dọn dẹp/tách lớp hàng loạt khi chưa có bất kỳ Characterization Test nào bảo vệ — chỉ một lỗi nhỏ cũng gây sự cố production không biết lần từ đâu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ tạo điểm nối để thay dependency trong mã khó kiểm thử mà không phải viết lại toàn bộ ứng dụng ra sao?"
+        knowledge: "Kỹ thuật tạo Seam an toàn trong Java (Extract and Override Call, Parameterize Constructor giữ constructor mặc định cũ, Wrap Method/Class): mở đường thay thế test double cục bộ với rủi ro sửa đổi tối thiểu."
+        answer: |
+          **Trả lời trực diện:**
+          **Seam (Điểm nối)** là vị trí trong mã nguồn nơi bạn có thể thay đổi hành vi của chương trình (thay DB thật bằng Fake, thay `LocalDate.now()` bằng `Clock.fixed`) **mà không phải chỉnh sửa tại chỗ đó** hay viết lại toàn bộ ứng dụng. Trong Java, hai kỹ thuật tạo Seam an toàn nhất mà không làm gãy các caller cũ là **Parameterize Constructor (giữ constructor mặc định cũ)** và **Extract and Override Call**.
+
+          **3 kỹ thuật tạo Seam kinh điển ít rủi ro nhất:**
+          - **Parameterize Constructor (Chaining Constructor):** Giữ nguyên constructor không tham số cũ (gọi `this(RealSingleton.getInstance())` để toàn bộ hệ thống cũ chạy y nguyên), đồng thời mở thêm constructor package-private hoặc public nhận interface/test double cho unit test!
+          - **Extract and Override Call:** Khi một hàm dài gọi thẳng hàm tĩnh `DatabaseHelper.save(x)`, tách đúng dòng gọi tĩnh đó ra thành một hàm `protected void persistOrder(Order x)` — trong unit test, tạo lớp con ẩn danh ghi đè `persistOrder` thành không làm gì hoặc lưu vào List tạm!
+          - **Wrap Method:** Khi không muốn sửa bên trong hàm cũ, bọc hàm cũ bằng một hàm mới gọi cả hành vi mới (đã viết TDD) lẫn hàm cũ.
+
+          **Ví dụ minh họa ngắn (`Parameterize Constructor` giữ tương thích ngược 100%):**
+          ```java
+          public class LegacyReportSender {
+              private final MailClient mailClient;
+              public LegacyReportSender() { this(SmtpMailClient.getInstance()); } // Caller cũ không bị gãy!
+              LegacyReportSender(MailClient mailClient) { this.mailClient = mailClient; } // Seam cho Unit Test!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy phụ thuộc vào `Mockito.mockStatic` cho mọi vấn đề:* Dùng `mockStatic` / `PowerMock` giúp qua mặt phụ thuộc tĩnh tạm thời nhưng không cải thiện thiết kế và làm test chạy chậm/phức tạp; tạo Seam sạch bằng Constructor Chaining vừa an toàn vừa từng bước đưa kiến trúc về Dependency Inversion chuẩn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá khi nào cần acceptance test hoặc contract test bổ sung vì unit test không bảo vệ đủ hành vi của hệ thống như thế nào?"
+        knowledge: "Giới hạn của unit test cô lập (không kiểm tra được kết nối giữa các thành phần, cấu hình DI, câu truy vấn thật và luồng end-to-end); cần kết hợp acceptance test ở mức kịch bản người dùng và contract test cho ranh giới tích hợp."
+        answer: |
+          **Trả lời trực diện:**
+          Unit test cô lập chạy rất nhanh và bảo vệ tốt logic từng lớp, nhưng nó **mù trước các lỗi nối dây (wiring)**, cấu hình Spring/DI, cú pháp SQL/JSON serialization, và sai lệch hợp đồng API giữa các service. Vì vậy, ta phải bổ sung **Contract Test** tại các ranh giới tích hợp (DB, REST API, message broker) và **Acceptance Test** ở mức luồng nghiệp vụ xuyên suốt để đảm bảo các mảnh ghép chạy đúng cùng nhau.
+
+          **Bảng xác định điểm mù của Unit Test & loại test bổ sung tương ứng:**
+          | Điểm mù của Unit Test cô lập | Loại kiểm thử bổ sung | Ví dụ lỗi thực tế được bắt |
+          | :--- | :--- | :--- |
+          | Câu lệnh SQL/JPQL, migration, ràng buộc DB | **Persistence Integration Test** (Testcontainers) | Sai tên cột, thiếu index, lỗi deadlock hoặc `BigDecimal` bị cắt phần lẻ trong DB |
+          | Microservice A gọi API của Service B (đổi tên trường JSON) | **Contract Test** (Pact / Spring Cloud Contract / Schema Test) | Service B đổi field `totalAmount` thành `total` nhưng unit test dùng mock của Service A vẫn xanh |
+          | Luồng người dùng hoàn chỉnh qua HTTP + Auth + DB + Queue | **Acceptance / E2E Test** (số lượng ít, chọn lọc) | Quên cấu hình `@Transactional`, sai route Spring Security chặn nhầm endpoint |
+
+          **Ví dụ minh họa thực tế:**
+          - `OrderServiceTest` (unit test) dùng `FakePaymentGateway` kiểm tra đủ 15 nhánh giảm giá trong `20ms`. Song song đó, 1 `PaymentGatewayContractTest` (dùng WireMock / Pact) kiểm tra định dạng JSON gửi sang cổng thanh toán, và 1 `CheckoutAcceptanceTest` (chạy Testcontainers) kiểm tra luồng đặt hàng thật từ HTTP POST xuống PostgreSQL.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Lỗi phổ biến:* Hoặc chỉ viết 100% Unit Test với Mock (lên production chết ở tầng SQL/JSON), hoặc dồn hết sang E2E Test chạy 40 phút — nghệ thuật của TDD là giữ **nhiều Unit Test nhanh cho logic** và **đủ Contract/Acceptance Test ở ranh giới tích hợp**.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ sử dụng phản hồi từ test để phát hiện API của lớp quá khó khởi tạo hoặc sử dụng như thế nào?"
+        knowledge: "Test as First Consumer (Pain-Driven Design): khi viết test đòi hỏi hàng chục dòng setup, nhiều mock phức tạp hoặc phải truyền tham số thừa, đó là tín hiệu trực tiếp cho thấy API đang thiếu tách biệt trách nhiệm hoặc rò rỉ phụ thuộc."
+        answer: |
+          **Trả lời trực diện:**
+          Trong TDD, bài test là người tiêu dùng đầu tiên của API, nên **mọi sự khó chịu khi viết test đều là phản hồi thiết kế quý giá (Pain-Driven Design)**. Nếu để gọi được một phương thức trong unit test bạn phải tạo 6 mock, truyền các tham số không dùng tới, hoặc chuẩn bị fixture dài 30 dòng, đó là dấu hiệu chắc chắn lớp đang vi phạm **SRP**, rò rỉ chi tiết hạ tầng hoặc có chữ ký API cồng kềnh cần được tái thiết kế ngay.
+
+          **Bản đồ dịch "Nỗi đau viết Test" sang "Vấn đề Thiết kế API":**
+          | Nỗi đau khi viết Unit Test | Vấn đề thiết kế ẩn sau lớp | Hướng cải thiện API ngay |
+          | :--- | :--- | :--- |
+          | Constructor đòi 6–8 dependency | Lớp ôm quá nhiều trách nhiệm (God Service) | Tách thành các lớp miền nhỏ hơn theo từng trách nhiệm rõ ràng |
+          | Phải mock `HttpServletRequest` chỉ để test tính thuế | Rò rỉ lớp Web/Framework vào logic nghiệp vụ | Chỉ truyền dữ liệu thuần (`OrderAmount`, `Region`) vào lớp nghiệp vụ |
+          | Test hàm A nhưng phải truyền `null` cho 3 tham số chỉ dùng ở hàm khác | Thiếu tách tham số hoặc hàm quá tổng quát gượng ép | Dùng Parameter Object hoặc tách thành 2 phương thức chuyên biệt |
+
+          **Ví dụ minh họa ngắn:**
+          ```java
+          // ❌ Khó test: taxService.calculate(HttpServletRequest req, EntityManager em)
+          // ✅ Sau khi lắng nghe phản hồi từ test:
+          TaxResult result = taxCalculator.calculate(new TaxInput(amount, customerType, regionCode));
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Đừng đổ lỗi cho công cụ và lấp liếm bằng Reflection:* Thay vì thấy khởi tạo khó quá liền bật `@SpringBootTest` hoặc nhét `@MockBean` khắp nơi cho xong chuyện, hãy dừng lại hỏi: *"Tại sao một phép tính nghiệp vụ lại khó gọi trong Java thuần đến vậy?"* — câu trả lời luôn giúp kiến trúc sạch hơn hẳn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Quy trình đội ngũ, CI, xử lý Test Flaky và đánh giá hiệu quả TDD"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt TDD với việc viết rất nhiều unit test sau khi đã xong toàn bộ chức năng ra sao?"
+        knowledge: "Khác biệt căn bản về vai trò thiết kế của test: Test-Last chỉ xác minh mã đã thiết kế xong (dễ bỏ sót nhánh khó test và bị thiên lệch theo implementation), còn TDD dùng test làm công cụ định hình thiết kế đơn giản và khả năng thay thế từ đầu."
+        answer: |
+          **Trả lời trực diện:**
+          Sự khác biệt cốt lõi giữa **TDD (Test-First)** và **Test-Last (viết thật nhiều unit test sau khi code xong)** không nằm ở số lượng test mà ở **vai trò thiết kế và tính khách quan**. TDD dùng test ngay từ phút đầu để dẫn dắt API đơn giản, dễ thay thế phụ thuộc và chống viết thừa; còn Test-Last chỉ xác minh lại code đã đóng khuôn (thường bị thiên lệch theo implementation hiện có và dễ bỏ qua những phần khó test).
+
+          **Bảng so sánh TDD vs Test-Last:**
+          | Tiêu chí | TDD (Test-First: Red → Green → Refactor) | Viết nhiều Unit Test sau (Test-Last) |
+          | :--- | :--- | :--- |
+          | **Tác động lên thiết kế** | Chủ động tạo kiến trúc tách rời (decoupled), Interface sạch, Constructor Injection | Code xong mới thấy dính `static`/DB khó test → phải dùng mock nặng hoặc sửa lại thiết kế |
+          | **Tâm lý viết test** | Tập trung vào **hành vi đáng lẽ phải có** và ca biên nghiệp vụ | Dễ bị **Confirmation Bias**: nhìn code đã viết để nghĩ ra test sao cho... pass |
+          | **Kiểm chứng chất lượng bài test** | Luôn chứng kiến test **Red** trước khi code xanh | Nguy cơ viết test bị lỗi logic (luôn xanh giả) vì chưa từng thấy nó thất bại |
+          | **Mã thừa (Dead/Speculative Code)** | Ít tối đa (nhờ YAGNI ở bước Green) | Dễ tồn tại nhánh code dư thừa không có test đi qua |
+
+          **Ví dụ thực tế:**
+          - Khi code xong hàm xử lý đơn hàng dài 150 dòng có 2 lệnh gọi `static` rồi mới viết test (Test-Last), lập trình viên thường chọn bỏ qua không test nhánh lỗi hiếm hoặc dùng `mockStatic` rối rắm; với TDD, ngay test #2 đã buộc tách phụ thuộc qua interface sạch sẽ.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Khi nào Test-Last vẫn chấp nhận được?* Trong giai đoạn **Spike / Prototype thăm dò** công nghệ mới chưa biết API hoạt động ra sao (viết code nháp thử nghiệm rồi xóa làm lại bằng TDD), hoặc khi viết Characterization Test cho mã Legacy cũ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ xác định giới hạn của việc dùng chỉ số code coverage để đánh giá một nhóm thực hành TDD hiệu quả như thế nào?"
+        knowledge: "Luật Goodhart với code coverage: độ phủ dòng/nhánh cao chỉ cho biết mã có được chạy qua chứ không bảo đảm có assertion kiểm chứng đúng hành vi nghiệp vụ (mutation testing mới đo chất lượng phát hiện lỗi của test)."
+        answer: |
+          **Trả lời trực diện:**
+          **Code Coverage (tỷ lệ phủ dòng/nhánh)** chỉ đo được *"bao nhiêu phần trăm mã đã được chạy qua khi test"*, hoàn toàn **không đo được chất lượng các câu assertion hay hiệu quả phát hiện bug**. Nếu biến `>= 90% coverage` thành KPI ép buộc (**Định luật Goodhart**), đội ngũ sẽ dễ rơi vào thói quen viết các bài test hình thức (chạy qua hàm nhưng không assert giá trị hoặc assert hời hợt) để đạt chỉ tiêu xanh trên báo cáo.
+
+          **3 giới hạn lớn của Code Coverage khi đánh giá TDD:**
+          - **Test không có Assertion (Assertion-Free Testing):** Một bài test chỉ gọi `service.process(order)` mà không có `assertEquals` vẫn đạt 100% line coverage nhưng không bắt được bất kỳ sai lệch logic nào!
+          - **Phủ dòng nhưng thiếu nhánh biên/điều kiện phức hợp:** Ví dụ câu lệnh `if (a > 10)` chạy với `a = 20` và `a = 5` đã đạt 100% branch coverage, nhưng vẫn bỏ sót giá trị biên `a = 10` (`>` vs `>=`).
+          - **Tạo áp lực test cả code vô nghĩa:** Ép 100% coverage khiến dev mất thời gian viết test cho getter/setter, constructor đơn giản hay `toString()`.
+
+          **Ví dụ minh họa (Coverage 100% nhưng Mutation Testing lật tẩy test yếu):**
+          ```java
+          // Hàm sản phẩm: return amount >= 500_000L ? 0L : 30_000L;
+          // Test chỉ thử amount = 600_000 -> 0 và amount = 100_000 -> 30_000 (Coverage = 100%!)
+          // Nếu công cụ Mutation Testing (PITest) đổi >= thành > thì bộ test trên VẪN XANH -> Lộ thiếu test tại biên 500_000!
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Cách dùng Coverage đúng đắn:* Dùng coverage như **công cụ soi điểm mù** (tìm các module/nhánh nghiệp vụ quan trọng đang 0% test), kết hợp **Mutation Testing (PITest)** trên các module tài chính/lõi để đo thực chất sức mạnh bắt lỗi của bộ test.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đưa việc chạy test nhanh vào vòng phát triển cục bộ và CI để lỗi được phát hiện ở đúng thời điểm ra sao?"
+        knowledge: "Phân tầng tốc độ phản hồi (Test Pyramid trong CI/local): giữ unit test TDD thuần CPU chạy dưới vài giây ngay khi lưu/trước commit, tách integration/E2E test chậm sang stage song song hoặc gating PR."
+        answer: |
+          **Trả lời trực diện:**
+          Để TDD thực sự giữ được vòng phản hồi tính bằng giây ở máy cá nhân mà vẫn đảm bảo kiểm chứng toàn diện trước khi merge, ta phân tầng bộ kiểm thử theo **Test Pyramid**: giữ **Fast Unit Tests** (không DB/không Spring context, chạy `< 5 giây`) chạy liên tục trong lúc code/trước push, còn **Integration & E2E Tests** chậm hơn được gắn tag tách riêng để chạy song song ở cổng Pull Request trên CI.
+
+          **Phân tầng thời điểm chạy test (Local vs CI Pipeline):**
+          | Tầng kiểm thử | Tag / Quy ước tách biệt | Thời điểm chạy | Ngân sách thời gian |
+          | :--- | :--- | :--- | :---: |
+          | **1. Fast Unit Tests (TDD core)** | Mặc định (`*Test.java`, thuần CPU/RAM) | Liên tục trong IDE sau mỗi bước Red/Green/Refactor + Stage 1 CI | **<= 5–10 giây** |
+          | **2. Integration / Contract Tests** | `@Tag("integration")` (`*IT.java`, Testcontainers) | Chạy theo module trước khi push hoặc bắt buộc ở mọi PR trên CI | **1–3 phút** (chạy song song) |
+          | **3. Smoke E2E / Acceptance** | `@Tag("e2e")` | PR Gate (nhanh) hoặc Nightly / Pre-release | **5–10 phút** |
+
+          **Ví dụ minh họa ngắn (Tách fast unit test khỏi integration test trong Maven/JUnit 5):**
+          ```bash
+          # Chạy nhanh trong vòng lặp TDD hàng ngày (bỏ qua integration test nặng):
+          ./mvnw test -Dgroups="!integration"
+          # Chạy đầy đủ cả integration test ở cổng PR trên CI:
+          ./mvnw verify
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bẫy nhồi `@SpringBootTest` vào thư mục test chung không gắn tag:* Chỉ cần 10 file `@SpringBootTest` dựng lại context nhiều lần làm lệnh `./mvnw test` chạy mất 4 phút, lập trình viên sẽ bỏ thói quen chạy test thường xuyên khi refactor — luôn tách rõ tầng chạy nhanh và tầng chạy qua container.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ chẩn đoán và giảm test flaky do đồng thời, thời gian hoặc phụ thuộc môi trường mà không xóa những assertion có giá trị như thế nào?"
+        knowledge: "Phân tích nguyên nhân gốc rễ của flakiness (non-deterministic clock/random, race condition async, rò rỉ dữ liệu giữa test, phụ thuộc múi giờ/locale); thay thế bằng tiêm nguồn xác định, đồng bộ rõ ràng và cô lập dữ liệu."
+        answer: |
+          **Trả lời trực diện:**
+          **Không bao giờ xử lý flaky test bằng cách xóa assertion, gắn `@Disabled` hay bấm Retry cho qua** — điều đó chỉ làm hỏng hệ thống cảnh báo sớm. Quy trình chuẩn là **cách ly và tái hiện nhanh bằng cách chạy lặp (`@RepeatedTest`) hoặc đổi thứ tự ngẫu nhiên**, chẩn đoán đúng nguồn bất định (thời gian, đồng thời, rò rỉ dữ liệu, Locale/Timezone), rồi thay bằng phụ thuộc xác định (`Clock.fixed`, Awaitility/Executor, dữ liệu cô lập).
+
+          **Bảng chẩn đoán & triệt tiêu 4 nguyên nhân gây Flaky Test phổ biến:**
+          | Nguyên nhân gây Flaky | Dấu hiệu nhận biết | Cách sửa tận gốc (giữ nguyên assertion giá trị) |
+          | :--- | :--- | :--- |
+          | **Thời gian / Múi giờ / Locale** | Fail vào cuối tháng, qua nửa đêm hoặc chỉ fail trên CI chạy `UTC` | Tiêm `Clock.fixed(...)`, chỉ định rõ `ZoneId` và `Locale` trong cả code lẫn test |
+          | **Bất đồng bộ / `Thread.sleep()`** | Thỉnh thoảng fail khi máy CI tải CPU cao | Dùng `Executor` đồng bộ trong unit test hoặc `Awaitility` polling có timeout ở integration test |
+          | **Rò rỉ trạng thái (`static`/DB)** | Chạy lẻ pass, chạy cả suite hoặc chạy song song fail | Bật thứ tự chạy ngẫu nhiên để tìm test thủ phạm; bỏ mutable `static`, dùng dữ liệu riêng theo UUID |
+          | **Cổng mạng / Tài nguyên cố định** | `BindException` khi 2 job chạy chung port `8080` | Dùng port động ngẫu nhiên (`port = 0`, `Testcontainers`, `@TempDir`) |
+
+          **Ví dụ minh họa ngắn (Tái hiện nhanh Flaky Test trong JUnit 5):**
+          ```java
+          @RepeatedTest(50) // Tạm dùng tại local để ép lộ race condition trước khi sửa, sau đó trả về @Test
+          void processesConcurrentBookingsSafely() { /* ... */ }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao nút "Re-run failed jobs" trên CI rất nguy hiểm?* Bấm Re-run để thấy xanh rồi merge chỉ đẩy bug đồng thời thực sự (race condition) lên môi trường production, nơi người dùng thật sẽ gặp đúng lỗi đó nhưng khó debug hơn gấp bội.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ thiết kế các bước commit theo chu trình TDD để có thể tìm lại lý do xuất hiện một quy tắc trong mã như thế nào?"
+        knowledge: "Thói quen commit nhỏ theo từng lát cắt hành vi hoàn chỉnh (sau pha Refactor xanh hoặc kèm test đặc tả rõ ràng) với thông điệp mô tả quy tắc nghiệp vụ, giúp git blame/bisect truy vết chính xác nguồn gốc hành vi."
+        answer: |
+          **Trả lời trực diện:**
+          Để lịch sử Git trở thành nhật ký truy vết lý do tồn tại của từng quy tắc nghiệp vụ, ta **commit theo từng lát cắt hành vi hoàn chỉnh ngay sau khi hoàn tất pha Green + Refactor** (mỗi commit luôn ở trạng thái biên dịch và toàn bộ test xanh), với commit message mô tả **quy tắc/hành vi nghiệp vụ** thay vì ghi chung chung `"update code"`.
+
+          **Thực hành Commit kỷ luật cùng TDD:**
+          - **Không commit khi bộ test đang Đỏ lên nhánh chung:** Giữ nguyên tắc mọi commit trên lịch sử chính đều pass 100% test — giúp `git bisect` tìm chính xác commit gây lỗi hồi quy một cách tự động trong vài giây.
+          - **Đưa test và mã sản phẩm của cùng một quy tắc vào chung commit (hoặc chuỗi commit gọn):** Khi một đồng nghiệp 6 tháng sau dùng `git blame` trỏ vào dòng `if (amount >= 500_000)` để hỏi *"Tại sao có con số 500k này?"*, họ thấy ngay cả phần logic lẫn bài test minh họa quy tắc + mã ticket đi kèm!
+          - **Tách commit Refactor cấu trúc lớn khỏi commit Thêm tính năng:** Giúp người review PR dễ đọc (1 commit chỉ dọn cấu trúc không đổi hành vi, commit tiếp theo thêm quy tắc mới).
+
+          **Ví dụ minh họa lịch sử Commit sạch theo TDD:**
+          ```text
+          a1b2c3d refactor(pricing): extract ShippingPolicy from OrderService (all tests green)
+          e4f5g6h feat(pricing): waive shipping fee for VIP orders >= 300k after discount (#ORD-214)
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tại sao một commit TDD nhỏ lại quý giá khi review & rollback?* Nếu phải hoàn tác một thay đổi chính sách gây lỗi, bạn chỉ cần `git revert` đúng 1 commit nhỏ mang cả quy tắc và test của nó mà không ảnh hưởng tới các phần khác trong cùng Sprint.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ chọn tiêu chí đánh giá tác động của TDD đối với khả năng thay đổi, tốc độ phản hồi và chất lượng mã như thế nào?"
+        knowledge: "Chỉ số đánh giá thực chất của TDD: tỷ lệ lỗi hồi quy sau phát hành (change failure rate), sự tự tin khi refactor lớn, tốc độ chạy bộ unit test và mức độ giảm phụ thuộc chéo/độ phức tạp của API."
+        answer: |
+          **Trả lời trực diện:**
+          Hiệu quả của TDD không được đo bằng số lượng test viết ra hay % code coverage trên giấy, mà bằng **ba nhóm kết quả thực chất**: **(1) Chất lượng ổn định** (giảm tỷ lệ lỗi hồi quy sau phát hành — Change Failure Rate), **(2) Tốc độ phản hồi kỹ thuật** (thời gian chạy unit suite giữ dưới vài giây), và **(3) Khả năng thay đổi thiết kế** (đội tự tin refactor kiến trúc và độ phức tạp/phụ thuộc chéo của module giảm dần thay vì phình to theo thời gian).
+
+          **Bộ tiêu chí đánh giá tác động thực tế của TDD:**
+          | Trục đánh giá | Chỉ số đo lường thực chất | Tín hiệu TDD đang phát huy tác dụng |
+          | :--- | :--- | :--- |
+          | **Chất lượng & Độ ổn định** | `Change Failure Rate`, số lỗi hồi quy lặp lại sau refactor | Sửa module lõi không làm gãy các luồng liên quan; bug cũ không tái diễn |
+          | **Tốc độ phản hồi** | Thời gian chạy toàn bộ Fast Unit Suite; thời gian phát hiện lỗi từ lúc code | Bộ unit test chạy `< 10 giây`; lỗi logic bị bắt ngay tại máy dev trước khi mở PR |
+          | **Khả năng thay đổi (Maintainability)** | Số file phải sửa cho 1 thay đổi nhỏ; độ phức tạp hàm (Cyclomatic Complexity); thời gian thiết lập test | Lớp ít phụ thuộc chéo, không sợ đụng vào code cũ ("fearless refactoring") |
+
+          **Ví dụ thực tế:**
+          - Sau 3 tháng áp dụng TDD cho module thanh toán & khuyến mại, đội đo thấy dù số lượng tính năng tăng gấp đôi, tỷ lệ phải tung hotfix sau release giảm từ `18% → < 4%` và một developer mới chỉ mất `30 phút` đọc bộ test để tự tin refactor biểu phí mà không cần hỏi người cũ.
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Tốc độ ban đầu khi mới học TDD:* Những tuần đầu tiên đội mới làm quen TDD thường thấy tốc độ viết tính năng đầu chậm hơn 15–25% do phải học cách tách seam và thiết kế API. Đừng đánh giá TDD qua tốc độ gõ code tuần đầu — giá trị thực sự thể hiện ở **tốc độ bảo trì và thêm tính năng bền vững từ tháng thứ 2 trở đi** khi không bị sa lầy vào sửa bug hồi quy.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ xử lý tình huống tất cả unit test đều xanh nhưng tính năng vẫn sai vì nhóm đã chọn những ví dụ đầu vào không đại diện ra sao?"
+        knowledge: "Bù đắp điểm mù chọn ví dụ của TDD bằng Specification by Example với chuyên gia nghiệp vụ, Property-Based Testing (kiểm chứng bất biến trên miền dữ liệu rộng), exploratory testing và kiểm thử tích hợp đầu cuối."
+        answer: |
+          **Trả lời trực diện:**
+          TDD chỉ mạnh ở việc bảo đảm code làm đúng những gì lập trình viên **đã nghĩ ra để viết test** — nó không tự phát hiện được những quy tắc nghiệp vụ bị hiểu sai hoặc những ca dữ liệu mà tác giả test không ngờ tới (**Blind Spot of Example Selection**). Để lấp lỗ hổng này, ta phải kết hợp TDD với **Cộng tác khám phá ví dụ (BDD / Three Amigos)**, **Property-Based Testing**, **Exploratory Testing** và **Integration/Acceptance Tests**.
+
+          **4 lớp bổ sung để xóa điểm mù chọn ví dụ của TDD:**
+          - **1. Đầu vào từ nghiệp vụ (Three Amigos / Example Mapping):** Trước khi viết test TDD, đối chiếu ví dụ với PO và QA để đảm bảo dữ liệu thử nghiệm phản ánh đúng thực tế miền (VD: tiếng Việt có dấu, hoàn tiền một phần, múi giờ).
+          - **2. Property-Based Testing (VD: jqwik trong Java):** Thay vì chỉ chọn 3 ví dụ tĩnh, kiểm chứng **tính chất bất biến** trên hàng nghìn input sinh ngẫu nhiên (VD: *"Với mọi đơn hàng bất kỳ `amount >= 0`, tổng sau giảm giá luôn nằm trong `[0, amount]` và không bao giờ âm"*).
+          - **3. Exploratory Testing (Kiểm thử thăm dò):** QA chủ động thử các tình huống dị biệt, thao tác lặp, dữ liệu lớn mà test đơn vị theo kịch bản thường bỏ sót.
+          - **4. Integration & Contract Tests:** Xác nhận giả định của các Test Double trong unit test khớp 100% với hành vi thực của DB/dịch vụ ngoài.
+
+          **Ví dụ minh họa ngắn (Bất biến Property-Based Testing với `jqwik`):**
+          ```java
+          @Property
+          void discountedPriceNeverExceedsOriginalOrBecomesNegative(@ForAll @LongRange(min = 0, max = 100_000_000) long price) {
+              long result = discountService.applyPromo(price, "SALE15");
+              assertTrue(result >= 0 && result <= price); // Tự động thử 1.000+ giá trị biên & ngẫu nhiên!
+          }
+          ```
+
+          **Lưu ý thực tế & Bẫy phỏng vấn:**
+          - *Bài học cốt lõi:* **"All green unit tests ≠ Zero bugs."** Nếu một bug lọt ra production vì ví dụ test không đại diện, câu hỏi cải tiến không chỉ là *"Viết thêm test gì?"* mà là *"Tại sao trong buổi làm rõ yêu cầu ban đầu chúng ta không nghĩ tới ca dữ liệu này?"*.
+        readmeRelated:
+          anchorList: []

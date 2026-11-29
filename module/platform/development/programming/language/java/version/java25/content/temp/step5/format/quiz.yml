@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: 'Compact Source Files, IO và Module Import Declarations'
+    questions:
+      - index: 0
+        question: 'Trong Java 25, tệp nguồn đơn giản chỉ chứa `void main() { ... }` mà không viết khai báo class tường minh có thể làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Được chạy bằng source-file launcher nhờ implicit class của Java 25.'
+            explanation: 'Đúng: Theo JEP 512 (Java 25), tệp nguồn gọn (compact source file) chứa phương thức main mà không bọc class tường minh sẽ tạo implicit class và chạy trực tiếp được bằng source-file launcher.'
+          - id: B
+            answer: 'Chỉ biên dịch nếu viết `public class Main` bao ngoài hàm.'
+            explanation: 'Sai: Yêu cầu bắt buộc viết public class bao ngoài là quy tắc cũ trước khi compact source files được chuẩn hóa ở Java 25.'
+          - id: C
+            answer: 'Được JVM xem là script JavaScript rồi thông dịch từng dòng.'
+            explanation: 'Sai: Tệp .java vẫn được biên dịch thành bytecode JVM chuẩn bởi launcher/javac, hoàn toàn không phải ngôn ngữ JavaScript.'
+          - id: D
+            answer: 'Chỉ chạy khi đổi tên main thành `static void main(String[])`.'
+            explanation: 'Sai: Từ Java 25 (JEP 512), entry point không bắt buộc phải có public static và tham số String[]; hàm void main() hoàn toàn hợp lệ.'
+        correctAnswerId: A
+      - index: 1
+        question: 'Với một class thường trong Java 25, khai báo nào có thể làm entry point mà không cần `static`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`void main()` là instance main method được launcher hỗ trợ.'
+            explanation: 'Đúng: JEP 512 cho phép dùng instance main method không static như void main() (hoặc void main(String[] args)) làm entry point miễn lớp có constructor không tham số truy cập được.'
+          - id: B
+            answer: '`static String main()` là entry point in chuỗi trả về.'
+            explanation: 'Sai: Phương thức entry point của Java bắt buộc có kiểu trả về là void, không được trả về String.'
+          - id: C
+            answer: '`private void run()` là entry point nếu class có constructor.'
+            explanation: 'Sai: JVM launcher chỉ tìm phương thức tên main (và không được là private — phải public, protected hoặc package-private).'
+          - id: D
+            answer: '`int main(String[] args)` là entry point trả về status code.'
+            explanation: 'Sai: Khác với C/C++, phương thức main của Java không trả về int để làm exit code mà phải trả về void.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Trong simple source file Java 25, cách nào in thông điệp với tiện ích IO được hỗ trợ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`IO.trace("Hello");` ghi nội dung ra standard output.'
+            explanation: 'Sai: Lớp java.lang.IO trong Java 25 không cung cấp phương thức IO.trace(...).'
+          - id: B
+            answer: '`IO.println("Hello");` in ra standard output.'
+            explanation: 'Đúng: JEP 512 cung cấp lớp java.lang.IO (tự động import trong mọi file) với các phương thức đơn giản như IO.println(...), IO.print(...) và IO.readln(...) cho console I/O.'
+          - id: C
+            answer: '`IO.log("Hello");` ghi nội dung ra standard output.'
+            explanation: 'Sai: Lớp java.lang.IO không có phương thức IO.log(...).'
+          - id: D
+            answer: '`IO.writeFile("Hello");` in ra standard output.'
+            explanation: 'Sai: Lớp java.lang.IO phục vụ nhập/xuất console chuẩn chứ không có phương thức IO.writeFile(...).'
+        correctAnswerId: B
+      - index: 3
+        question: 'Tệp `Hello.java` chỉ có `void main() { IO.println("Hi"); }`; cách chạy trực tiếp phù hợp trên JDK 25 là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`java Hello.java` chạy chương trình từ tệp nguồn.'
+            explanation: 'Đúng: Source-file launcher lệnh java Hello.java (từ JEP 330 kết hợp JEP 512 ở Java 25) tự động biên dịch trong bộ nhớ và thực thi ngay hàm void main() của tệp nguồn gọn.'
+          - id: B
+            answer: '`javac Hello.java` tự chạy hàm main ngay khi compile.'
+            explanation: 'Sai: javac Hello.java chỉ biên dịch tệp nguồn ra bytecode .class chứ không thực thi chương trình.'
+          - id: C
+            answer: '`jlink Hello.java` chạy tệp nguồn bằng custom runtime.'
+            explanation: 'Sai: jlink là công cụ đóng gói custom runtime image từ các module đã biên dịch, không chạy trực tiếp file .java.'
+          - id: D
+            answer: '`java -jar Hello.java` chạy tệp nguồn như executable JAR.'
+            explanation: 'Sai: Cờ -jar dùng để chạy tệp lưu trữ JAR có manifest Main-Class, không dùng cho tệp nguồn .java.'
+        correctAnswerId: A
+      - index: 4
+        question: 'Trong Java 25, cú pháp nào nhập các public type của package được module `java.base` export?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`requires module java.base;` dùng trực tiếp trong source file.'
+            explanation: 'Sai: requires thuộc cú pháp khai báo phụ thuộc bên trong tệp module-info.java, không phải lệnh import trong tệp mã nguồn .java thông thường.'
+          - id: B
+            answer: '`import package java.base;` là package import declaration.'
+            explanation: 'Sai: Java không có cú pháp import package <tên>; mà dùng import <package>.*; hoặc import module <tên>;.'
+          - id: C
+            answer: '`using module java.base;` là cú pháp module import.'
+            explanation: 'Sai: Java không dùng từ khóa using để nhập namespace/module.'
+          - id: D
+            answer: '`import module java.base;` là module import declaration.'
+            explanation: 'Đúng: JEP 511 (chuẩn hóa ở Java 25) giới thiệu cú pháp import module <module-name>; (như import module java.base;) để nhập theo yêu cầu mọi public top-level type từ các package được module đó export.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Module import `import module java.sql;` có tác dụng nào ở cấp source?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cho phép dùng tên ngắn của public type từ package được export.'
+            explanation: 'Đúng: import module java.sql; đưa toàn bộ các public class/interface từ những package mà module java.sql export (và các module được requires transitive bởi nó) vào phạm vi dùng tên ngắn trong file nguồn.'
+          - id: B
+            answer: 'Mở các private field của module java.sql cho deep reflection.'
+            explanation: 'Sai: Module import chỉ là tiện ích phân giải tên tại compile-time, không mở quyền truy cập phản chiếu vào thành viên private.'
+          - id: C
+            answer: 'Đưa toàn bộ package Java SQL lên runtime classpath mặc định.'
+            explanation: 'Sai: import module là khai báo cấp file nguồn lúc biên dịch, không tự thay đổi cấu hình runtime classpath.'
+          - id: D
+            answer: 'Thay `requires java.sql` trong descriptor của mọi named module.'
+            explanation: 'Sai: Trong named module, module-info.java vẫn chịu trách nhiệm khai báo requires để thiết lập đồ thị đọc module; import module không thay thế requires.'
+        correctAnswerId: A
+      - index: 6
+        question: 'Nếu mã thuộc named module và đã viết `import module java.sql;`, điều gì vẫn phải kiểm tra?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Module descriptor vẫn cần khai báo dependency cần đọc.'
+            explanation: 'Đúng: import module chỉ giúp rút gọn tên kiểu ở file nguồn; named module vẫn bắt buộc phải khai báo requires java.sql; (hoặc requires transitive) trong module-info.java thì trình biên dịch và runtime mới cho phép đọc module đó.'
+          - id: B
+            answer: 'Module import tự tạo requires trong `module-info.java`.'
+            explanation: 'Sai: Trình biên dịch không tự sinh hay suy luận chỉ thị requires vào module-info.java từ câu lệnh import module.'
+          - id: C
+            answer: 'Module import tự cấp quyền opens cho reflection runtime.'
+            explanation: 'Sai: Quyền phản chiếu sâu vẫn phải khai báo bằng opens trong module-info.java hoặc cờ --add-opens lúc chạy.'
+          - id: D
+            answer: 'Module import tự chuyển project thành unnamed module.'
+            explanation: 'Sai: Câu lệnh import module không làm thay đổi trạng thái named module của dự án.'
+        correctAnswerId: A
+      - index: 7
+        question: 'Khi hai module import đưa vào scope hai public type cùng tên đơn giản, cách giải quyết rõ ràng là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Compiler luôn chọn type trong module import xuất hiện trước.'
+            explanation: 'Sai: Trình biên dịch Java không ưu tiên theo thứ tự dòng của hai lệnh on-demand module import mà báo lỗi compile-time ambiguous reference.'
+          - id: B
+            answer: 'Viết qualified name hoặc import đơn kiểu để làm rõ.'
+            explanation: 'Đúng: Nếu hai module import cùng đưa vào scope hai kiểu trùng tên đơn giản (như Date trong java.base/java.util và java.sql), trình biên dịch báo mơ hồ và cần giải quyết bằng single-type import (ví dụ import java.sql.Date;) hoặc viết tên đầy đủ (qualified name).'
+          - id: C
+            answer: 'Chỉ cần thêm `opens` cho module có package bị trùng tên.'
+            explanation: 'Sai: Từ khóa opens điều khiển deep reflection tại runtime, không liên quan đến xung đột tên kiểu lúc biên dịch.'
+          - id: D
+            answer: 'JVM tự chọn class có bytecode được tải sau cùng.'
+            explanation: 'Sai: Xung đột tên đơn giản là lỗi phân giải ký hiệu ở compile-time, không phải quyết định tải lớp ở runtime.'
+        correctAnswerId: B
+  - groupID: 2
+    groupName: 'Flexible Constructor Bodies'
+    questions:
+      - index: 0
+        question: 'Tính năng flexible constructor bodies đã chuẩn hóa ở Java 25 cho phép làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Bỏ toàn bộ constructor invocation nếu superclass cần tham số.'
+            explanation: 'Sai: Mọi constructor (trừ java.lang.Object) vẫn bắt buộc gọi super(...) hoặc this(...), chỉ linh hoạt hơn ở vị trí xuất hiện.'
+          - id: B
+            answer: 'Gọi instance method trên `this` trước mọi bước khởi tạo.'
+            explanation: 'Sai: Trong phần prologue trước super(...), đối tượng vẫn chưa khởi tạo xong phần lớp cha nên không được gọi instance method trên this hay đọc trường chưa khởi tạo.'
+          - id: C
+            answer: 'Chạy một số lệnh trước lời gọi tường minh `super(...)`.'
+            explanation: 'Đúng: JEP 513 (chuẩn hóa ở Java 25) cho phép viết các câu lệnh trong phần prologue trước lời gọi tường minh super(...) hoặc this(...) để kiểm tra tham số, tính toán trung gian hay gán field của chính lớp con.'
+          - id: D
+            answer: 'Gọi constructor cha nhiều lần trong một constructor con.'
+            explanation: 'Sai: Mỗi luồng thực thi của constructor chỉ được ủy quyền đúng một lần tới super(...) hoặc this(...).'
+        correctAnswerId: C
+      - index: 1
+        question: 'Trong constructor con Java 25, đoạn nào phù hợp để từ chối tham số âm trước khi gọi cha?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`if (n < 0) throw new IllegalArgumentException(); super(n);`.'
+            explanation: 'Đúng: Với flexible constructor bodies ở Java 25, bạn có thể kiểm tra if (n < 0) throw new IllegalArgumentException(); ngay ở prologue trước khi gọi super(n); để thất bại sớm.'
+          - id: B
+            answer: '`this.check(n); super(n);` với check là instance method.'
+            explanation: 'Sai: Không được gọi instance method this.check(n) trên thực thể chưa hoàn tất khởi tạo trước lời gọi super(n);.'
+          - id: C
+            answer: '`return; super(n);` để bỏ bước tạo object lúc tham số sai.'
+            explanation: 'Sai: Không thể đặt lệnh return; trước lời gọi bắt buộc super(n); trong một constructor.'
+          - id: D
+            answer: '`super(n); if (n < 0) throw new IllegalArgumentException();`.'
+            explanation: 'Sai: Đặt kiểm tra sau super(n); là cách làm cũ buộc lớp cha phải chạy khởi tạo xong xuôi rồi mới phát hiện tham số n không hợp lệ.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Với flexible constructor bodies, việc nào vẫn không được phép ở prologue trước `super(...)`?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Gọi static helper để chuẩn hóa constructor argument.'
+            explanation: 'Sai: Gọi static helper method trước super(...) hoàn toàn hợp lệ vì không phụ thuộc vào trạng thái của thực thể this.'
+          - id: B
+            answer: 'Tính một biến local dựa trên đối số constructor.'
+            explanation: 'Sai: Khai báo và tính toán trên biến cục bộ từ các tham số truyền vào constructor được phép thực hiện tự do ở prologue.'
+          - id: C
+            answer: 'Gọi một instance method của object đang được tạo.'
+            explanation: 'Đúng: Ở prologue trước super(...), ngôn ngữ cấm tuyệt đối mọi tham chiếu dùng giá trị của this chưa hoàn chỉnh, bao gồm gọi instance method hoặc đọc trường instance của đối tượng đang tạo.'
+          - id: D
+            answer: 'Kiểm tra một constructor parameter rồi ném exception.'
+            explanation: 'Sai: Kiểm tra điều kiện tham số và ném exception trước super(...) là một trong những công dụng chính của flexible constructor bodies.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Tại sao Java 25 cho phép validation trước `super(...)` trong constructor?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Để superclass constructor đọc được field con đã hoàn chỉnh.'
+            explanation: 'Sai: Thực tế khi gán field của lớp con trước super(...), ta mới cung cấp giá trị an toàn cho field của lớp con thay vì để giá trị mặc định lúc super() gọi method ghi đè (chứ field lớp con vẫn chưa thể hoàn chỉnh toàn bộ nếu phụ thuộc lớp cha).'
+          - id: B
+            answer: 'Để JVM bỏ qua lời gọi superclass constructor khi không lỗi.'
+            explanation: 'Sai: Nếu validation không ném lỗi, lời gọi super(...) vẫn bắt buộc thực thi ngay sau phần prologue.'
+          - id: C
+            answer: 'Để constructor con có thể chạy lần thứ hai sau khi tạo object.'
+            explanation: 'Sai: Mỗi instance chỉ chạy chuỗi khởi tạo constructor một lần khi cấp phát.'
+          - id: D
+            answer: 'Để phát hiện input sai trước khi khởi tạo superclass.'
+            explanation: 'Đúng: Kiểm tra hợp lệ sớm (fail-fast) trước super(...) giúp từ chối đầu vào sai trước khi lớp cha tốn tài nguyên khởi tạo hoặc để lại trạng thái bán hoàn chỉnh.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Với hai constructor cùng class, `this(...)` vẫn có vai trò nào trong Java 25?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Thay thế superclass constructor bằng một static factory.'
+            explanation: 'Sai: this(...) luôn gọi constructor cùng class, không thay thế superclass constructor bằng static factory.'
+          - id: B
+            answer: 'Ủy quyền khởi tạo cho constructor khác của cùng class.'
+            explanation: 'Đúng: Cũng như trước đây, this(...) dùng để ủy quyền khởi tạo cho một constructor nạp chồng khác trong cùng class (và ở Java 25 cũng có thể có các câu lệnh chuẩn bị/kiểm tra hợp lệ ở prologue trước this(...)).'
+          - id: C
+            answer: 'Đưa đối số sang class loader để tạo instance mới.'
+            explanation: 'Sai: Việc cấp phát bộ nhớ và nạp lớp do JVM/new đảm nhiệm, không phải vai trò của lời gọi this(...).'
+          - id: D
+            answer: 'Chuyển control tới method main khi khởi tạo xong.'
+            explanation: 'Sai: this(...) chỉ chuyển luồng thực thi sang constructor khác của chính class đó chứ không gọi main.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Nếu kiểm tra điều kiện trong prologue và ném exception trước `super(...)`, nhận định nào đúng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khởi tạo superclass bằng lời gọi đó chưa được thực hiện.'
+            explanation: 'Đúng: Vì ngoại lệ được ném ngay ở prologue trước khi câu lệnh super(...) chạy tới, constructor của lớp cha chưa từng được gọi và đối tượng cũng không được tạo ra.'
+          - id: B
+            answer: 'Đối tượng đã hoàn tất khởi tạo và được trả cho caller.'
+            explanation: 'Sai: Khi constructor ném exception, việc khởi tạo thất bại hoàn toàn và caller nhận về ngoại lệ thay vì đối tượng.'
+          - id: C
+            answer: 'Superclass đã chạy xong vì JVM bắt buộc gọi trước prologue.'
+            explanation: 'Sai: JVM không ép gọi constructor lớp cha trước phần prologue; toàn bộ phần prologue chạy trước lời gọi super(...).'
+          - id: D
+            answer: 'Java tự bắt exception để constructor có thể chạy tiếp.'
+            explanation: 'Sai: Ngoại lệ chưa được bắt trong prologue sẽ thoát thẳng ra khỏi constructor tới nơi gọi new.'
+        correctAnswerId: A
+  - groupID: 3
+    groupName: 'ScopedValue và truyền ngữ cảnh theo phạm vi'
+    questions:
+      - index: 0
+        question: 'Trong Java 25, API nào tạo một key mới để truyền dữ liệu bất biến theo phạm vi gọi?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ScopedValue.ofNullable()` tạo khóa scoped value.'
+            explanation: 'Sai: Lớp java.lang.ScopedValue không có phương thức ofNullable().'
+          - id: B
+            answer: '`ScopedValue.openArena()` tạo khóa scoped value.'
+            explanation: 'Sai: openArena() là mẫu khái niệm của Arena trong Foreign Function & Memory API, không phải factory của ScopedValue.'
+          - id: C
+            answer: '`ScopedValue.createThreadLocal()` tạo khóa scoped value.'
+            explanation: 'Sai: ScopedValue không có phương thức createThreadLocal() vì nó được thiết kế tách biệt để khắc phục hạn chế của ThreadLocal.'
+          - id: D
+            answer: '`ScopedValue.newInstance()` tạo khóa scoped value.'
+            explanation: 'Đúng: Theo JEP 506 (chuẩn hóa ở Java 25), phương thức factory tĩnh ScopedValue.newInstance() tạo ra một khóa ScopedValue<T> mới để gắn dữ liệu bất biến theo phạm vi động.'
+        correctAnswerId: D
+      - index: 1
+        question: 'Với `ScopedValue<String> USER`, cách nào bind `USER` thành `"mai"` trong một scope?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`ScopedValue.where(USER, "mai").run(() -> use());`.'
+            explanation: 'Đúng: ScopedValue.where(USER, "mai").run(() -> use()); (hoặc .call(...) nếu trả giá trị) gắn giá trị "mai" cho khóa USER chỉ trong thời gian thực thi lambda bên trong phạm vi đó.'
+          - id: B
+            answer: '`USER.bind("mai"); use();` rồi gọi USER.unbind().'
+            explanation: 'Sai: ScopedValue cố ý không có bind/unbind kiểu lệnh rời rạc nhằm đảm bảo phạm vi sống có cấu trúc và tự động giải phóng.'
+          - id: C
+            answer: '`ScopedValue.put(USER, "mai"); use();` trên mọi thread.'
+            explanation: 'Sai: Lớp ScopedValue không có phương thức put(...) toàn cục.'
+          - id: D
+            answer: '`USER.set("mai"); use();` rồi xóa với USER.remove().'
+            explanation: 'Sai: set() và remove() là API đặc trưng của ThreadLocal có thể đột biến tại chỗ, không tồn tại trên ScopedValue.'
+        correctAnswerId: A
+      - index: 2
+        question: 'Khi gọi `USER.get()` trong dynamic scope đã bind `USER`, kết quả kỳ vọng là gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Giá trị mặc định null dù scope có binding hợp lệ.'
+            explanation: 'Sai: Nếu scope đã bind một giá trị hợp lệ khác null thì get() trả về đúng giá trị đó (chỉ trả null nếu chính giá trị được bind là null).'
+          - id: B
+            answer: 'Giá trị cuối cùng từng ghi bởi bất kỳ JVM thread nào.'
+            explanation: 'Sai: Binding của ScopedValue cô lập theo từng luồng/scope thực thi hiện tại, không dùng chung giữa các thread độc lập.'
+          - id: C
+            answer: 'Giá trị đã bind cho scope thực thi hiện tại.'
+            explanation: 'Đúng: Trong phạm vi gọi (dynamic scope) đang kích hoạt binding qua where(...).run/call(...), lời gọi USER.get() trả về giá trị đã gắn cho scope hiện tại (và ném NoSuchElementException nếu chưa bind).'
+          - id: D
+            answer: 'Trực tiếp trả về đối tượng ScopedValue thay vì value.'
+            explanation: 'Sai: USER.get() trả về giá trị kiểu T (ở đây là String), không trả về bản thân đối tượng ScopedValue<String>.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Với scoped value được bind lồng nhau, giá trị nào được thấy trong inner scope?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Binding cũ ở outer scope vì inner scope không được override.'
+            explanation: 'Sai: Inner scope được phép rebind tạm thời cùng một khóa ScopedValue cho các lời gọi bên trong nó.'
+          - id: B
+            answer: 'Giá trị trong global map được đồng bộ giữa các thread.'
+            explanation: 'Sai: ScopedValue không dùng bảng map toàn cục chia sẻ cho mọi thread.'
+          - id: C
+            answer: 'Binding gần nhất của cùng khóa trong phạm vi đang chạy.'
+            explanation: 'Đúng: Khi gọi lồng ScopedValue.where(KEY, innerVal).run(...) bên trong một outer scope, inner scope tạm thời che khuất (rebind) để KEY.get() trả về binding gần nhất, rồi tự động khôi phục outer binding khi thoát inner scope.'
+          - id: D
+            answer: 'Giá trị null vì hai binding cùng khóa bị xem là xung đột.'
+            explanation: 'Sai: Rebind lồng nhau là tính năng hợp lệ được thiết kế sẵn, không gây xung đột hay biến thành null.'
+        correctAnswerId: C
+      - index: 4
+        question: 'Sau khi `ScopedValue.where(KEY, x).run(action)` kết thúc, binding vừa tạo có trạng thái nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Trở thành field static được giữ cho các lần gọi tiếp theo.'
+            explanation: 'Sai: Binding không bao giờ biến thành biến static tồn tại lâu dài sau khi scope đóng.'
+          - id: B
+            answer: 'Không còn hiệu lực ngoài dynamic scope đã kết thúc.'
+            explanation: 'Đúng: Binding của ScopedValue gắn chặt với vòng đời có cấu trúc của phương thức run/call; ngay khi action hoàn tất (hoặc ném exception), binding tự động mất hiệu lực mà không cần remove() thủ công.'
+          - id: C
+            answer: 'Vẫn tồn tại tới khi gọi KEY.remove() theo cách thủ công.'
+            explanation: 'Sai: ScopedValue không có phương thức remove() và không bị rò rỉ context khi dùng lại thread trong pool.'
+          - id: D
+            answer: 'Chuyển thành ThreadLocal để mọi task kế tiếp dùng lại.'
+            explanation: 'Sai: ScopedValue không chuyển đổi ngầm sang ThreadLocal sau khi kết thúc scope.'
+        correctAnswerId: B
+      - index: 5
+        question: 'Nếu cần kiểm tra khóa ScopedValue có binding trong scope hiện tại hay chưa, dùng API nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`KEY.isPresent()` trả về một Optional chứa binding.'
+            explanation: 'Sai: ScopedValue không có phương thức isPresent() trả về Optional.'
+          - id: B
+            answer: '`KEY.isBound()` cho biết có binding hiện hành.'
+            explanation: 'Đúng: API KEY.isBound() trả về boolean cho biết khóa ScopedValue có đang được gắn giá trị trong phạm vi thực thi hiện tại hay không (cùng với orElse(...) để lấy kèm mặc định).'
+          - id: C
+            answer: '`KEY.hasValue()` kiểm tra một field mutable của KEY.'
+            explanation: 'Sai: Lớp ScopedValue không có phương thức hasValue().'
+          - id: D
+            answer: '`KEY.isRegistered()` kiểm tra khóa trong global registry.'
+            explanation: 'Sai: Lớp ScopedValue không có phương thức isRegistered().'
+        correctAnswerId: B
+      - index: 6
+        question: 'So với ThreadLocal, mô hình sử dụng ScopedValue được thiết kế cho tình huống nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Lưu trạng thái mutable dùng chung giữa mọi request độc lập.'
+            explanation: 'Sai: ScopedValue là bất biến theo phạm vi (không phải kho lưu trữ trạng thái mutable dùng chung giữa các request).'
+          - id: B
+            answer: 'Bảo đảm mọi thread tự nhận binding mà không xét cấu trúc task.'
+            explanation: 'Sai: Các luồng con tạo tự phát ngoài cấu trúc (unstructured new Thread()) không tự kế thừa binding ScopedValue; chỉ structured concurrency mới chia sẻ có kiểm soát.'
+          - id: C
+            answer: 'Thay thế cấu hình JVM property có hiệu lực toàn tiến trình.'
+            explanation: 'Sai: ScopedValue truyền dữ liệu theo ngữ cảnh lời gọi động chứ không thay thế system properties toàn JVM.'
+          - id: D
+            answer: 'Truyền context theo scope với binding không bị gán lại tại chỗ.'
+            explanation: 'Đúng: ScopedValue (JEP 506) tối ưu cho truyền ngữ cảnh bất biến một chiều trong phạm vi gọi có cấu trúc (đặc biệt hiệu quả với hàng nghìn virtual threads và StructuredTaskScope), tránh đột biến tự do và lỗi quên remove() của ThreadLocal.'
+        correctAnswerId: D
+  - groupID: 4
+    groupName: 'Key Derivation Function API (KDF và HKDF)'
+    questions:
+      - index: 0
+        question: 'API nào được chuẩn hóa ở Java 25 để dẫn xuất khóa mật mã từ dữ liệu khóa đầu vào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`javax.crypto.Cipher` là API mới cho key derivation.'
+            explanation: 'Sai: javax.crypto.Cipher dùng để mã hóa và giải mã dữ liệu, không phải API chuẩn hóa cho key derivation.'
+          - id: B
+            answer: '`java.util.random.RandomGenerator` là API tạo derived keys.'
+            explanation: 'Sai: RandomGenerator sinh số ngẫu nhiên/giả ngẫu nhiên thông thường, không phải hàm dẫn xuất khóa mật mã từ input key material.'
+          - id: C
+            answer: '`javax.crypto.KDF` là API key derivation function.'
+            explanation: 'Đúng: JEP 510 (chuẩn hóa ở Java 25) bổ sung lớp javax.crypto.KDF vào JCA làm API thống nhất cho các hàm dẫn xuất khóa như HKDF.'
+          - id: D
+            answer: '`java.security.MessageDigest` là API quản lý key exchange.'
+            explanation: 'Sai: MessageDigest thực hiện băm thông điệp không khóa (SHA-256...), không phải API KDF hay trao đổi khóa.'
+        correctAnswerId: C
+      - index: 1
+        question: 'Cách nào chọn implementation HKDF-SHA256 qua KDF API khi provider có hỗ trợ?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`Cipher.getInstance("HKDF-SHA256")` dẫn xuất khóa mới.'
+            explanation: 'Sai: HKDF-SHA256 là hàm dẫn xuất khóa (KDF), không phải thuật toán mã hóa khối/luồng của Cipher.'
+          - id: B
+            answer: '`KDF.getDefault("HKDF-SHA256")` lấy implementation.'
+            explanation: 'Sai: Lớp javax.crypto.KDF sử dụng phương thức chuẩn getInstance(...), không có getDefault(...).'
+          - id: C
+            answer: '`KeyGenerator.getInstance("HKDF-SHA256")` là API KDF.'
+            explanation: 'Sai: KeyGenerator dùng để sinh khóa bí mật mới ngẫu nhiên cho AES/HMAC, không phải API KDF chuẩn mới của JEP 510.'
+          - id: D
+            answer: '`KDF.getInstance("HKDF-SHA256")` lấy implementation.'
+            explanation: 'Đúng: Theo chuẩn factory của JCA trên Java 25, gọi KDF.getInstance("HKDF-SHA256") (kết hợp HKDFParameterSpec) để lấy đối tượng KDF thực thi thuật toán HKDF với hàm băm SHA-256.'
+        correctAnswerId: D
+      - index: 2
+        question: 'HKDF áp dụng mô hình nào để tạo key material theo ngữ cảnh sử dụng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tạo random bytes bằng timestamp của JVM mà không dùng IKM.'
+            explanation: 'Sai: Timestamp JVM có entropy rất thấp và hoàn toàn không hợp lệ để sinh khóa mật mã thay cho IKM.'
+          - id: B
+            answer: 'Extract rồi expand với nguồn khóa, salt và thông tin ngữ cảnh.'
+            explanation: 'Đúng: HKDF (RFC 5869) hoạt động theo mô hình hai pha Extract-then-Expand: pha extract nén nguồn khóa đầu vào (IKM) cùng salt thành PRK, rồi pha expand mở rộng PRK kèm ngữ cảnh info thành khóa đầu ra có độ dài mong muốn.'
+          - id: C
+            answer: 'Mã hóa trực tiếp plaintext bằng AES trước khi sinh secret key.'
+            explanation: 'Sai: HKDF dựa trên HMAC (băm có khóa), không dùng phép mã hóa AES lên plaintext.'
+          - id: D
+            answer: 'Chỉ băm một lần rồi sử dụng digest làm khóa cho mọi mục đích.'
+            explanation: 'Sai: Băm đơn thuần một lần không có bước extract/expand với salt và info nên không tách biệt được ngữ cảnh dùng khóa chuẩn RFC 5869.'
+        correctAnswerId: B
+      - index: 3
+        question: 'Khi cần key khác nhau cho hai mục đích từ cùng input key material, nên sử dụng phần nào của HKDF?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Dùng cùng info và ghi đè byte đầu tiên của secret key.'
+            explanation: 'Sai: Ghi đè thủ công byte khóa làm hỏng tính độc lập ngẫu nhiên giả và vẫn giữ nguyên phần còn lại của hai khóa.'
+          - id: B
+            answer: 'Đưa context riêng vào tham số `info` ở bước expand.'
+            explanation: 'Đúng: Tham số info (context/application-specific info) trong HKDFParameterSpec gắn nhãn ngữ cảnh mục đích (ví dụ "enc-key" vs "mac-key") ở bước expand để dẫn xuất các khóa độc lập mật mã học từ cùng một IKM.'
+          - id: C
+            answer: 'Tắt salt để HKDF tự bảo đảm key khác nhau theo mục đích.'
+            explanation: 'Sai: Tắt salt không giúp phân tách hai mục đích sử dụng khác nhau từ cùng một IKM và salt.'
+          - id: D
+            answer: 'Gọi cùng input và cùng info rồi kỳ vọng output mới mỗi lần.'
+            explanation: 'Sai: HKDF là hàm tất định (deterministic); cùng IKM, cùng salt và cùng info luôn cho ra đúng một chuỗi byte đầu ra giống hệt nhau.'
+        correctAnswerId: B
+      - index: 4
+        question: 'Trong thiết kế bảo mật, KDF/HKDF không có nhiệm vụ chính nào sau đây?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cung cấp output key material cho thuật toán khác.'
+            explanation: 'Sai: Tạo SecretKey hoặc mảng byte khóa đầu ra cho các thuật toán khác chính là mục đích cốt lõi của KDF.deriveKey / deriveData.'
+          - id: B
+            answer: 'Tách các khóa sử dụng theo thông tin ngữ cảnh.'
+            explanation: 'Sai: Dùng tham số info để phân tách khóa theo từng ngữ cảnh/phiên làm việc là công dụng chuẩn của HKDF.'
+          - id: C
+            answer: 'Dẫn xuất subkey từ key material có đủ độ mạnh.'
+            explanation: 'Sai: Dẫn xuất nhiều subkey mạnh từ input key material có đủ entropy (như shared secret từ ECDH/KEM) là chức năng chính của HKDF.'
+          - id: D
+            answer: 'Thực hiện mã hóa message và tạo ciphertext trực tiếp.'
+            explanation: 'Đúng: KDF/HKDF chỉ dùng để dẫn xuất và phân tách vật liệu khóa (key material); việc mã hóa bản tin thành ciphertext là nhiệm vụ của các thuật toán AEAD/Cipher (như AES-GCM) sử dụng khóa vừa dẫn xuất.'
+        correctAnswerId: D
+  - groupID: 5
+    groupName: 'AOT Cache, AOT Method Profiling, JFR và nâng cấp JDK'
+    questions:
+      - index: 0
+        question: 'Tùy chọn Java 25 nào giúp tạo AOT cache trong một lần chạy huấn luyện ứng dụng?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`-Xshare:off` xuất AOT cache dưới dạng executable.'
+            explanation: 'Sai: -Xshare:off dùng để tắt Class Data Sharing (CDS), hoàn toàn không tạo AOT cache.'
+          - id: B
+            answer: '`-XX:AOTCacheOutput=app.aot` lưu cache tạo từ quá trình chạy.'
+            explanation: 'Đúng: JEP 514 (Java 25) đơn giản hóa quy trình bằng cờ -XX:AOTCacheOutput=app.aot để JVM vừa chạy huấn luyện (training run) vừa ghi trực tiếp tệp AOT cache chỉ trong một bước.'
+          - id: C
+            answer: '`-XX:AOTCache=app.aot` tạo cache mới trong một lượt chạy.'
+            explanation: 'Sai: -XX:AOTCache=app.aot là cờ dùng ở lần chạy production để NẠP cache có sẵn, không phải cờ tạo/xuất cache mới.'
+          - id: D
+            answer: '`--enable-preview` tự xây AOT cache sau mọi lần khởi chạy.'
+            explanation: 'Sai: --enable-preview bật tính năng ngôn ngữ thử nghiệm lúc biên dịch/chạy, không tạo AOT cache.'
+        correctAnswerId: B
+      - index: 1
+        question: 'Khi một AOT cache tương thích đã có, tùy chọn nào yêu cầu JVM thử dùng cache lúc khởi động?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`-XX:AOTCacheOutput=app.aot` bắt buộc tải cache đã lưu.'
+            explanation: 'Sai: -XX:AOTCacheOutput=app.aot dùng ở pha tạo cache (training run), không phải pha nạp cache khi vận hành.'
+          - id: B
+            answer: '`-XX:DumpLoadedClassList=app.aot` là lệnh tải AOT cache.'
+            explanation: 'Sai: -XX:DumpLoadedClassList chỉ xuất danh sách tên class dạng văn bản của quy trình CDS cũ, không phải lệnh nạp AOT cache.'
+          - id: C
+            answer: '`-XX:AOTCache=app.aot` để JVM nạp cache đã tạo.'
+            explanation: 'Đúng: Khi khởi chạy ứng dụng trên môi trường đích, truyền -XX:AOTCache=app.aot để JVM kiểm tra tính tương thích và nạp các lớp/profile đã chuẩn bị sẵn từ tệp AOT cache.'
+          - id: D
+            answer: '`-XX:+UnlockDiagnosticVMOptions` tự động tải mọi cache.'
+            explanation: 'Sai: -XX:+UnlockDiagnosticVMOptions chỉ mở khóa các cờ chẩn đoán nội bộ của HotSpot, không tự động tìm hay nạp AOT cache.'
+        correctAnswerId: C
+      - index: 2
+        question: 'Java 25 hỗ trợ ahead-of-time method profiling nhằm mục tiêu nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Khóa cứng quyết định JIT và chặn tối ưu hóa trong runtime.'
+            explanation: 'Sai: JIT vẫn có thể tiếp tục thu thập profile mới và tái tối ưu (re-profile/deoptimize) ở runtime nếu hành vi tải thực thay đổi.'
+          - id: B
+            answer: 'Biên dịch mọi method thành native code độc lập với CPU.'
+            explanation: 'Sai: AOT method profiling lưu trữ metadata profiling và cấu trúc tối ưu trung gian gắn với JDK/kiến trúc tương thích chứ không biến toàn bộ app thành binary native độc lập CPU.'
+          - id: C
+            answer: 'Dùng profile thu được từ training để tối ưu method sớm hơn.'
+            explanation: 'Đúng: JEP 515 (Java 25) ghi lại profile thực thi phương thức trong pha training vào AOT cache, giúp JIT compiler có ngay dữ liệu nhánh/kiểu để tối ưu hóa các hot method sớm hơn ngay khi vừa khởi động.'
+          - id: D
+            answer: 'Bỏ hẳn thu thập profiling của JVM trong mọi lần chạy.'
+            explanation: 'Sai: JVM không bỏ qua profiling lúc runtime; AOT profiling chỉ cung cấp khởi điểm nhanh hơn trước khi runtime profiling bổ sung thêm.'
+        correctAnswerId: C
+      - index: 3
+        question: 'Nhận định nào đúng về lợi ích của AOT cache khi nâng cấp từ Java 21 lên Java 25?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Cache bảo đảm không còn warmup trên mọi môi trường JVM.'
+            explanation: 'Sai: AOT cache giúp rút ngắn pha warmup chứ không triệt tiêu hoàn toàn chi phí JIT warmup của các nhánh code mới phát sinh lúc chạy.'
+          - id: B
+            answer: 'Cache là file thực thi native có thể chạy mà không cần JDK.'
+            explanation: 'Sai: Tệp .aot chỉ là cache bổ trợ đi kèm JVM, bắt buộc vẫn phải có JDK/JRE tương thích để thực thi.'
+          - id: C
+            answer: 'Cache luôn dùng chung giữa các bản JDK không cần kiểm tra.'
+            explanation: 'Sai: AOT cache phụ thuộc chặt chẽ vào phiên bản JDK, kiến trúc CPU và cấu hình classpath/module nên phải tái tạo lại khi nâng cấp phiên bản JDK.'
+          - id: D
+            answer: 'Cần đo startup, warmup và xác minh điều kiện tương thích cache.'
+            explanation: 'Đúng: AOT cache giảm đáng kể thời gian khởi động và warmup, nhưng khi nâng cấp lên Java 25 vẫn cần đo đạc thực tế trên tải thật và đảm bảo training run khớp cấu hình/classpath/JDK để cache hợp lệ.'
+        correctAnswerId: D
+      - index: 4
+        question: 'Khi muốn so sánh allocation và pause giữa hai JDK trong quá trình nâng cấp, công cụ nào phù hợp?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: '`javadoc` cung cấp thống kê allocation và GC pause.'
+            explanation: 'Sai: javadoc là công cụ sinh tài liệu API từ mã nguồn, không giám sát JVM runtime.'
+          - id: B
+            answer: '`javac` cung cấp báo cáo CPU runtime của mỗi Java thread.'
+            explanation: 'Sai: javac là trình biên dịch, không thu thập dữ liệu hiệu năng luồng khi chạy.'
+          - id: C
+            answer: '`jar` cung cấp event profile của ứng dụng đang chạy.'
+            explanation: 'Sai: jar chỉ dùng để đóng gói và giải nén tệp lưu trữ JAR.'
+          - id: D
+            answer: 'JFR recording cung cấp sự kiện để phân tích hoạt động JVM.'
+            explanation: 'Đúng: Java Flight Recorder (JFR) ghi lại các sự kiện nhẹ tại runtime (bao gồm allocation profiling, GC pause, CPU-time/method timing trên JDK 25) giúp so sánh chính xác giữa JDK 21 và JDK 25.'
+        correctAnswerId: D
+      - index: 5
+        question: 'Chiến lược kiểm thử nào phù hợp khi ứng dụng chuyển từ Java 21 lên Java 25?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: 'Tắt cảnh báo reflective access rồi bỏ qua thử nghiệm production.'
+            explanation: 'Sai: Che giấu cảnh báo truy cập phản chiếu hay bỏ qua kiểm thử trên môi trường giống production dễ dẫn đến lỗi ngầm hoặc sập ứng dụng khi nâng cấp.'
+          - id: B
+            answer: 'Chỉ so số file JAR để khẳng định hành vi ứng dụng tương đương.'
+            explanation: 'Sai: Số lượng tệp JAR không phản ánh tương thích nhị phân, thay đổi hành vi runtime hay hiệu năng.'
+          - id: C
+            answer: 'Chạy regression, đo JFR và kiểm tra lại module/API compatibility.'
+            explanation: 'Đúng: Quy trình nâng cấp an toàn từ Java 21 lên Java 25 cần chạy đầy đủ bộ kiểm thử hồi quy, đối chiếu hồ sơ JFR (startup, allocation, GC, latency) và rà soát tương thích module/reflection/API bị loại bỏ.'
+          - id: D
+            answer: 'Bỏ regression vì Java 25 bảo đảm cùng hiệu năng với Java 21.'
+            explanation: 'Sai: Mỗi phiên bản JDK có nhiều thay đổi ở JIT, GC, thư viện chuẩn và đóng gói module nên bắt buộc phải chạy regression và benchmark xác minh.'
+        correctAnswerId: C

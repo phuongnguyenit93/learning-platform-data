@@ -1,0 +1,886 @@
+quiz:
+  - groupID: 1
+    groupName: "Đo nút thắt hiệu năng và cấu hình Chunk"
+    questions:
+      - index: 0
+        question: "Trước khi tăng số thread của một Spring Batch job chậm, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng chunk size trước rồi dùng CPU để suy ra tốc độ"
+            explanation: "Sai vì thay đổi chunk size mà chưa đo đạc sẽ không biết nút thắt nằm ở bước đọc, xử lý, ghi hay database lock."
+          - id: "B"
+            answer: "Đo CPU, I/O, DB và thời gian step trước khi tăng concurrency"
+            explanation: "Đúng vì cần định vị chính xác điểm nghẽn (CPU-bound, I/O-bound hay tranh chấp DB) thì việc tăng số thread mới mang lại hiệu quả và tránh làm tệ hơn tình trạng quá tải."
+          - id: "C"
+            answer: "Chuyển toàn bộ job sang remote chunking để so sánh"
+            explanation: "Sai vì remote chunking đòi hỏi hạ tầng message broker và chi phí tuần tự hóa cao, không nên áp dụng trước khi phân tích hiệu năng tại chỗ."
+          - id: "D"
+            answer: "Tăng TaskExecutor pool ngay mà không đo latency DB"
+            explanation: "Sai vì nếu database đang nghẽn I/O hoặc lock, tăng thêm thread chỉ làm dồn hàng đợi kết nối và tăng context switch."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Nếu step xử lý tính toán thuần đã dùng gần hết CPU, nhận định nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng thread sẽ giảm ngay lượng phép tính trên mỗi item"
+            explanation: "Sai vì số lượng phép tính nghiệp vụ cho từng item không thay đổi khi tăng thêm luồng thực thi."
+          - id: "B"
+            answer: "Tăng chunk size sẽ khiến tác vụ CPU thành I/O bound"
+            explanation: "Sai vì tăng chunk size chỉ gom nhiều item hơn vào một transaction commit, không làm thay đổi bản chất tính toán nặng CPU của logic xử lý."
+          - id: "C"
+            answer: "Dùng partitioning sẽ giảm số chu kỳ CPU cần thiết"
+            explanation: "Sai vì partitioning trên cùng một máy chỉ phân chia dải dữ liệu chứ không làm giảm tổng khối lượng tính toán trên CPU (thậm chí tốn thêm chút chi phí điều phối)."
+          - id: "D"
+            answer: "Tăng thread không bảo đảm tăng tốc nếu CPU đã bão hòa"
+            explanation: "Đúng vì khi các lõi CPU đã đạt ngưỡng sử dụng tối đa trên một nút, thêm thread chỉ gây tranh chấp CPU và chi phí chuyển ngữ cảnh thay vì tăng throughput."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Nếu step chờ I/O phần lớn thời gian và CPU còn dư, lựa chọn nào đáng thử?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm pool kết nối để bắt truy vấn phải chạy tuần tự"
+            explanation: "Sai vì chạy tuần tự sẽ không tận dụng được thời gian rảnh của CPU trong lúc chờ I/O mạng hoặc đĩa, làm job chậm hơn."
+          - id: "B"
+            answer: "Tăng số lần retry dù không xảy ra lỗi ở service đích"
+            explanation: "Sai vì retry chỉ kích hoạt khi có ngoại lệ xảy ra, không giúp tăng tốc độ xử lý bình thường của tác vụ I/O."
+          - id: "C"
+            answer: "Tăng concurrency và kiểm tra năng lực hệ thống đích"
+            explanation: "Đúng vì khi CPU còn dư và nút thắt là chờ I/O, chạy nhiều luồng/partition song song giúp gối đầu thời gian chờ, nhưng phải đảm bảo DB hoặc API đích chịu được tải tăng thêm."
+          - id: "D"
+            answer: "Dồn việc đọc và ghi vào một transaction của job"
+            explanation: "Sai vì gộp toàn bộ job vào một transaction duy nhất gây giữ lock lâu, tốn bộ nhớ và mất khả năng restart theo checkpoint."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Tăng chunk size trong xử lý dữ liệu lớn thường tạo đánh đổi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Nhiều commit hơn nhưng giảm mọi thao tác tạo transaction"
+            explanation: "Sai vì tăng số item mỗi chunk sẽ làm số lần commit ít đi chứ không nhiều hơn."
+          - id: "B"
+            answer: "Không đổi phạm vi rollback vì mỗi item commit độc lập"
+            explanation: "Sai vì trong chunk-oriented processing của Spring Batch, cả một chunk nằm chung một transaction; khi lỗi không skip được, toàn bộ chunk sẽ bị rollback."
+          - id: "C"
+            answer: "Ít lần commit hơn nhưng tăng phạm vi rollback và bộ nhớ"
+            explanation: "Đúng vì chunk lớn giảm chi phí mở/đóng transaction và tăng hiệu quả batch write, nhưng mỗi chunk giữ nhiều dữ liệu hơn trong RAM và rollback/retry lại nhiều item hơn nếu lỗi."
+          - id: "D"
+            answer: "Chỉ đổi số partition mà không đổi kích thước transaction"
+            explanation: "Sai vì chunk size quyết định trực tiếp số item trong một transaction của step, không điều chỉnh số lượng partition."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Multi-threaded Step, Thread Safety và Parallel Steps"
+    questions:
+      - index: 0
+        question: "Để thực thi chunk-oriented step trên nhiều thread, cơ chế nào thường dùng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng TaskExecutor để chạy song song các chunk của cùng step"
+            explanation: "Đúng vì gắn TaskExecutor vào cấu hình chunk step cho phép RepeatOperations của Spring Batch phân phối các chunk của cùng StepExecution cho nhiều worker thread xử lý đồng thời."
+          - id: "B"
+            answer: "Đặt cùng tên Step cho nhiều JobInstance được chạy"
+            explanation: "Sai vì trùng tên step ở các JobInstance khác nhau không làm cho một step đơn lẻ chạy đa luồng bên trong."
+          - id: "C"
+            answer: "Bật restartable để ItemReader tự tạo worker thread"
+            explanation: "Sai vì cờ restartable chỉ kiểm soát quyền khởi động lại job khi thất bại, không liên quan đến việc tạo luồng song song."
+          - id: "D"
+            answer: "Chỉ thay JobParameters mà không cấu hình executor"
+            explanation: "Sai vì thiếu TaskExecutor, chunk-oriented step mặc định chạy tuần tự trên một thread duy nhất."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Điều nào cần lưu ý về thứ tự xử lý trong multi-threaded step?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi item luôn được ghi theo đúng thứ tự input file"
+            explanation: "Sai vì các thread chạy bất đồng bộ với tốc độ khác nhau nên chunk đọc sau hoàn toàn có thể hoàn tất và commit ghi trước chunk đọc trước."
+          - id: "B"
+            answer: "Mỗi thread luôn chỉ được phân công một item duy nhất"
+            explanation: "Sai vì mỗi thread xử lý cả một chunk gồm nhiều item theo kích thước chunk size đã cấu hình và tiếp tục nhận chunk mới đến khi hết nguồn."
+          - id: "C"
+            answer: "Thứ tự sẽ tự ổn định khi tăng kích thước chunk"
+            explanation: "Sai vì tăng chunk size chỉ đổi kích thước lô dữ liệu, không đồng bộ hóa thứ tự hoàn thành giữa các thread."
+          - id: "D"
+            answer: "Chunk có thể hoàn tất khác thứ tự đọc từ nguồn"
+            explanation: "Đúng vì khi nhiều thread đồng thời đọc, xử lý và ghi các chunk độc lập, thời điểm commit của từng chunk không còn đảm bảo thứ tự tuần tự như lúc đọc."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Với ItemReader có cursor và trạng thái dùng chung, rủi ro khi nhiều thread đọc là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các thread tự tạo checkpoint độc lập cho từng item"
+            explanation: "Sai vì trong multi-threaded step, tất cả các thread dùng chung một StepExecution và cùng một thực thể ItemReader chứ không tự tách checkpoint riêng."
+          - id: "B"
+            answer: "Transaction của writer sẽ tự đồng bộ cursor đầu vào"
+            explanation: "Sai vì transaction bao bọc hoạt động của chunk không tự khóa hay đảm bảo an toàn luồng cho biến con trỏ nội bộ của ItemReader."
+          - id: "C"
+            answer: "Race condition gây đọc trùng hoặc bỏ sót bản ghi"
+            explanation: "Đúng vì các reader có trạng thái (như JdbcCursorItemReader hay FlatFileItemReader mặc định) không thread-safe; nhiều thread gọi read() đồng thời dễ làm lệch vị trí cursor/dòng."
+          - id: "D"
+            answer: "TaskExecutor tự sao chép reader cho mỗi task được tạo"
+            explanation: "Sai vì TaskExecutor chỉ thực thi các Runnable chunk chứ không nhân bản bean ItemReader cho từng thread."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Nếu buộc dùng reader không thread-safe trong step đa luồng, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng thread pool để reader tự trở thành thread-safe"
+            explanation: "Sai vì tăng số luồng còn làm xung đột truy cập trạng thái dùng chung trong reader xảy ra nghiêm trọng hơn."
+          - id: "B"
+            answer: "Đồng bộ thao tác đọc và đo lại throughput"
+            explanation: "Đúng vì dùng SynchronizedItemStreamReader (hoặc đồng bộ hóa read()) giúp tránh race condition, đồng thời cần đo lại throughput xem khóa đọc có biến thành cổ chai mới hoặc có nên đổi sang reader thread-safe/partitioning."
+          - id: "C"
+            answer: "Bỏ lưu checkpoint để reader khỏi tranh chấp dữ liệu"
+            explanation: "Sai vì tắt checkpoint (saveState=false) chỉ tránh ghi ExecutionContext chứ không bảo vệ con trỏ đọc trong RAM khỏi race condition giữa các thread."
+          - id: "D"
+            answer: "Đổi exception handler để sửa xung đột trên cursor"
+            explanation: "Sai vì exception handler chỉ xử lý ngoại lệ sau khi lỗi đã xảy ra, không ngăn được hai thread cùng đọc lệch dữ liệu."
+        correctAnswerId: "B"
+      - index: 4
+        question: "ItemWriter giữ bộ đệm mutable dùng chung qua các thread có nguy cơ gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi thread tự nhận một writer riêng ngay khi subscribe"
+            explanation: "Sai vì trong một multi-threaded step, các thread chia sẻ chung cùng một instance ItemWriter của step đó."
+          - id: "B"
+            answer: "Ghi sai hoặc lặp dữ liệu nếu không bảo vệ trạng thái"
+            explanation: "Đúng vì nhiều thread đồng thời thêm, xóa hoặc flush cùng một collection/buffer mutable không an toàn luồng sẽ gây ConcurrentModificationException, ghi đè, mất hoặc nhân đôi bản ghi."
+          - id: "C"
+            answer: "Spring Batch tự biến mọi field mutable thành atomic"
+            explanation: "Sai vì Spring Batch không tự viết lại mã nguồn hay bọc đồng bộ hóa cho các trường dữ liệu mutable bên trong ItemWriter tùy chỉnh."
+          - id: "D"
+            answer: "JobRepository sẽ rollback mọi lần ghi đồng thời"
+            explanation: "Sai vì JobRepository chỉ lưu metadata của job/step chứ không kiểm soát xung đột bộ nhớ trên biến cục bộ của ItemWriter."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi reader phụ thuộc dữ liệu riêng của từng partition, scope nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Singleton scope giữ cùng cursor cho tất cả partition"
+            explanation: "Sai vì singleton dùng chung một instance duy nhất cho mọi worker partition nên các partition sẽ đè tham số và tranh chấp vị trí đọc của nhau."
+          - id: "B"
+            answer: "Job scope bắt mỗi partition dùng chung vị trí đọc"
+            explanation: "Sai vì @JobScope tạo một instance cho cả JobExecution, nghĩa là các StepExecution worker của các partition vẫn dùng chung cùng một reader."
+          - id: "C"
+            answer: "Step scope tạo reader riêng theo từng partition"
+            explanation: "Đúng vì mỗi partition chạy một StepExecution riêng biệt; bean đánh dấu @StepScope được khởi tạo độc lập cho từng StepExecution và có thể inject giá trị từ stepExecutionContext của partition đó."
+          - id: "D"
+            answer: "Prototype scope tự truyền partition key cho mọi reader"
+            explanation: "Sai vì prototype không tích hợp late-binding #{stepExecutionContext[...]} của Spring Batch như @StepScope và cũng không gắn vòng đời ItemStream với StepExecution."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Trong multi-threaded step, vì sao cần cẩn trọng khi sửa ExecutionContext từ nhiều thread?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các lần cập nhật trạng thái có thể chồng lấn nhau"
+            explanation: "Đúng vì mọi thread chia sẻ chung một StepExecution và ExecutionContext nên cập nhật thiếu đồng bộ hoặc lệch thứ tự chunk hoàn tất dễ làm ghi đè trạng thái và làm sai điểm restart (nên thường tắt saveState của reader hoặc chuyển sang partitioning)."
+          - id: "B"
+            answer: "ExecutionContext chỉ chứa dữ liệu bất biến của job"
+            explanation: "Sai vì ExecutionContext thực chất là bản đồ lưu trạng thái biến đổi trong quá trình thực thi step (ngược lại với JobParameters vốn bất biến theo JobInstance)."
+          - id: "C"
+            answer: "Mỗi thread luôn được cấp một JobRepository riêng"
+            explanation: "Sai vì cả ứng dụng chia sẻ chung một JobRepository thao tác trên cùng cơ sở dữ liệu metadata."
+          - id: "D"
+            answer: "Bất kỳ update nào cũng tự chạy ở transaction riêng"
+            explanation: "Sai vì ExecutionContext của step được cập nhật theo chu kỳ commit của chunk và vẫn chịu ảnh hưởng bởi xung đột ghi từ nhiều thread cùng StepExecution."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Để chạy hai step độc lập cùng lúc trong một Job, nên chọn cấu trúc nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng next(stepB) để bảo đảm hai step cùng bắt đầu"
+            explanation: "Sai vì next(stepB) định nghĩa chuyển tiếp tuần tự: stepB chỉ bắt đầu sau khi stepA kết thúc."
+          - id: "B"
+            answer: "Dùng cùng một StepExecution cho cả hai step"
+            explanation: "Sai vì trong mô hình Spring Batch, mỗi step khi chạy luôn tạo một StepExecution riêng biệt của chính nó."
+          - id: "C"
+            answer: "Chỉ tăng số item mỗi chunk ở step đầu tiên"
+            explanation: "Sai vì chunk size chỉ ảnh hưởng tốc độ trong một step, không làm hai step chạy song song với nhau."
+          - id: "D"
+            answer: "Dùng split flows và TaskExecutor cho các step"
+            explanation: "Đúng vì sử dụng split(taskExecutor).add(flowA, flowB) cho phép Spring Batch chạy đồng thời nhiều Flow chứa các step độc lập trên các thread của TaskExecutor."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Khi hai parallel flow đều phải xong trước khi chạy step tổng hợp, cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt step tổng hợp trong một trong hai flow đang chạy"
+            explanation: "Sai vì nếu đặt trong một flow thì step tổng hợp có thể chạy ngay khi flow đó xong mà không đợi nhánh song song còn lại."
+          - id: "B"
+            answer: "Chỉ định cùng tên bean cho cả hai flow để đồng bộ"
+            explanation: "Sai vì trùng tên bean sẽ gây xung đột định nghĩa bean trong Spring chứ không tạo điểm đồng bộ thực thi."
+          - id: "C"
+            answer: "Điểm join sau split trước khi chạy step tổng hợp"
+            explanation: "Đúng vì kết thúc khối split(...).add(flow1, flow2) và nối tiếp .next(summaryStep) hoạt động như điểm đồng bộ (join barrier), chỉ chuyển tiếp khi mọi flow nhánh đã hoàn tất."
+          - id: "D"
+            answer: "Bật skip policy để step tổng hợp đợi đủ dữ liệu"
+            explanation: "Sai vì skip policy dùng để bỏ qua item lỗi trong một step, không phải cơ chế đồng bộ giữa các flow song song."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Parallel steps khác multi-threaded step chủ yếu ở phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Parallel steps chỉ chia một chunk thành nhiều transaction"
+            explanation: "Sai vì parallel steps không chia nhỏ một chunk bên trong step mà chạy đồng thời nhiều step khác nhau."
+          - id: "B"
+            answer: "Multi-threaded step bắt buộc có nhiều StepExecution"
+            explanation: "Sai vì multi-threaded step thực thi nhiều chunk song song bên trong cùng một StepExecution duy nhất."
+          - id: "C"
+            answer: "Multi-threaded step chỉ hoạt động qua message broker"
+            explanation: "Sai vì multi-threaded step chạy nội bộ trong cùng JVM thông qua TaskExecutor, không dùng message broker."
+          - id: "D"
+            answer: "Parallel steps chạy các step riêng, không chia một step"
+            explanation: "Đúng vì parallel steps (qua split flows) chạy nhiều step độc lập song song theo chiều rộng của job, trong khi multi-threaded step song song hóa xử lý các chunk bên trong một step đơn lẻ."
+        correctAnswerId: "D"
+      - index: 10
+        question: "Khi một flow phụ thuộc kết quả flow khác, chạy song song ngay có vấn đề gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Có thể đọc dữ liệu khi bước tiền nhiệm chưa hoàn tất"
+            explanation: "Đúng vì các nhánh trong split chạy đồng thời không theo thứ tự đảm bảo, nên flow phụ thuộc có thể đọc thiếu dữ liệu hoặc gặp trạng thái chưa sẵn sàng từ flow kia."
+          - id: "B"
+            answer: "Spring Batch sẽ mặc định thêm barrier cho mọi dependency"
+            explanation: "Sai vì Spring Batch không tự suy luận quan hệ phụ thuộc dữ liệu ngầm giữa các flow; lập trình viên phải thiết kế chuỗi tuần tự hoặc đặt join rõ ràng."
+          - id: "C"
+            answer: "JobRepository tự sắp xếp flow theo thứ tự bean name"
+            explanation: "Sai vì JobRepository chỉ ghi nhận trạng thái thực thi chứ không sắp xếp thứ tự chạy của các flow song song theo tên bean."
+          - id: "D"
+            answer: "Đặt chunk size nhỏ sẽ thay thế dependency giữa flow"
+            explanation: "Sai vì chunk size nhỏ không đồng nghĩa với việc hoàn thành toàn bộ luồng tiền nhiệm trước khi luồng sau chạy."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Partitioning cục bộ và xử lý Partition Skew"
+    questions:
+      - index: 0
+        question: "Trong local partitioning, Partitioner được dùng để tạo gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các JobInstance riêng với toàn bộ JobParameters khác"
+            explanation: "Sai vì mọi partition đều thuộc cùng một JobInstance và JobExecution hiện tại, chỉ khác nhau ở các StepExecution con."
+          - id: "B"
+            answer: "Các transaction chung cho mọi ItemWriter worker"
+            explanation: "Sai vì mỗi worker step chạy và commit các chunk trong những transaction độc lập riêng của mình."
+          - id: "C"
+            answer: "Các bean Step mới thay vì dùng một worker Step"
+            explanation: "Sai vì tất cả partition dùng chung một định nghĩa worker Step (với các bean @StepScope), Partitioner chỉ tạo metadata phân vùng cho từng lần thực thi."
+          - id: "D"
+            answer: "Các dải dữ liệu trong ExecutionContext từng partition"
+            explanation: "Đúng vì hàm Partitioner.partition(gridSize) tạo ra các ExecutionContext chứa thông số phân vùng (như minValue, maxValue hoặc fileName) để truyền cho từng worker StepExecution."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Giá trị map do Partitioner trả về thường gắn với thông tin nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên worker thread và toàn bộ message payload"
+            explanation: "Sai vì Partitioner chỉ chia siêu dữ liệu phân vùng, không gắn cứng tên thread vật lý hay chứa toàn bộ dữ liệu bản ghi."
+          - id: "B"
+            answer: "Tên database cùng cấu hình kết nối JDBC mới"
+            explanation: "Sai vì các worker thường dùng DataSource đã cấu hình trong ứng dụng chứ Partitioner không trả về thông số kết nối JDBC."
+          - id: "C"
+            answer: "Map tên partition với ExecutionContext tương ứng"
+            explanation: "Đúng vì chữ ký phương thức trả về Map<String, ExecutionContext>, trong đó key là tên định danh duy nhất của partition (dùng đặt tên StepExecution) và value là ExecutionContext riêng của nó."
+          - id: "D"
+            answer: "Tên JobRepository và trạng thái toàn bộ Job"
+            explanation: "Sai vì Partitioner không quản lý tên JobRepository hay trạng thái tổng thể của JobExecution."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vai trò của PartitionHandler trong Spring Batch là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Phân phối StepExecution cho các worker thực thi"
+            explanation: "Đúng vì PartitionHandler (như TaskExecutorPartitionHandler ở chế độ local hoặc MessageChannelPartitionHandler ở chế độ remote) nhận tập StepExecution từ StepExecutionSplitter và gửi đi thực thi rồi thu thập kết quả."
+          - id: "B"
+            answer: "Xác định cách deserialize mọi bản ghi CSV đầu vào"
+            explanation: "Sai vì ánh xạ và đọc bản ghi CSV là nhiệm vụ của FlatFileItemReader và LineMapper, không phải PartitionHandler."
+          - id: "C"
+            answer: "Tính tổng checksum dữ liệu sau khi commit job"
+            explanation: "Sai vì PartitionHandler không tính checksum dữ liệu nghiệp vụ mà chỉ điều phối việc thực thi các partition."
+          - id: "D"
+            answer: "Thay thế ItemProcessor trong mọi step bị partition"
+            explanation: "Sai vì mỗi worker step vẫn chạy đầy đủ chu trình ItemReader, ItemProcessor, ItemWriter của riêng nó."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong cấu hình partitioning, gridSize thường là tham số liên quan đến gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số row cần commit trong từng chunk của worker"
+            explanation: "Sai vì số lượng bản ghi trong mỗi lần commit được quy định bởi chunk size (commit-interval) của worker step, không phải gridSize."
+          - id: "B"
+            answer: "Số partition dự kiến tạo trong đợt phân chia"
+            explanation: "Đúng vì gridSize được truyền vào Partitioner.partition(gridSize) như gợi ý số lượng phân vùng mục tiêu cần chia (ví dụ khớp với số worker hoặc số luồng)."
+          - id: "C"
+            answer: "Giới hạn số retry cho mỗi record không hợp lệ"
+            explanation: "Sai vì giới hạn retry được cấu hình qua retryLimit() trên faultTolerant() step chứ không qua gridSize."
+          - id: "D"
+            answer: "Số lần một JobInstance được phép restart"
+            explanation: "Sai vì số lần được phép khởi động lại một step kiểm soát bằng startLimit(), không liên quan đến gridSize."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi chia bảng theo ID cho nhiều worker, yêu cầu nào giúp tránh trùng hoặc sót?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi partition đọc toàn bảng để cân bằng hiệu năng"
+            explanation: "Sai vì nếu mọi partition đều đọc toàn bảng thì toàn bộ dữ liệu bị xử lý trùng lặp N lần và không giảm được tải đọc."
+          - id: "B"
+            answer: "Mỗi worker dùng một ID cố định cho tất cả row"
+            explanation: "Sai vì dùng một ID cố định sẽ không đọc được dải dữ liệu nhiều bản ghi cần xử lý."
+          - id: "C"
+            answer: "Chọn ngẫu nhiên các dải mà không kiểm tra độ phủ"
+            explanation: "Sai vì chia ngẫu nhiên thiếu ràng buộc biên sẽ dẫn đến chồng lấn (xử lý trùng) hoặc bỏ trống khoảng ID (mất dữ liệu)."
+          - id: "D"
+            answer: "Chia ID không trùng, bao phủ đầy đủ các bản ghi cần xử lý"
+            explanation: "Đúng vì các khoảng phân vùng (ví dụ nửa mở [start, end) hoặc đóng rời nhau dựa trên min..max) phải rời nhau hoàn toàn và hợp lại phủ kín toàn bộ tập dữ liệu mục tiêu."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Nếu một partition chứa phần lớn dữ liệu, hiện tượng thường gặp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Job sẽ kết thúc ngay khi các worker nhanh hoàn thành"
+            explanation: "Sai vì manager step phải đợi tất cả các worker partition hoàn tất mới tổng hợp trạng thái và kết thúc step."
+          - id: "B"
+            answer: "PartitionHandler tự chia lại mọi partition đang chạy"
+            explanation: "Sai vì Spring Batch PartitionHandler phân chia tĩnh ngay từ đầu bước partition, không tự động tái cân bằng động (work stealing) giữa chừng."
+          - id: "C"
+            answer: "Worker chậm nhất kéo dài thời gian hoàn tất toàn step"
+            explanation: "Đúng vì hiện tượng lệch tải (partition skew/straggler) khiến các worker khác rảnh rỗi sớm trong khi cả partitioned step vẫn phải chờ worker mang lượng dữ liệu lớn nhất chạy xong."
+          - id: "D"
+            answer: "Worker nhanh luôn tiếp quản transaction đang mở của nó"
+            explanation: "Sai vì các worker không thể chia sẻ hay cướp transaction đang mở của một worker khác."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Để giảm partition skew trong dữ liệu có phân bố lệch, nên cân nhắc gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia vùng dữ liệu theo khối lượng thực thay vì dải ID đều"
+            explanation: "Đúng vì nếu ID bị thưa hoặc dồn cục (ví dụ bảng lịch sử xóa nhiều), chia theo dải số học (max-min)/N sẽ tạo phân vùng rỗng và phân vùng khổng lồ; cần chia theo phân vị (quantile/NTILE) hoặc số lượng bản ghi thực tế."
+          - id: "B"
+            answer: "Chỉ tăng gridSize nhưng giữ nguyên các dải ID quá lệch"
+            explanation: "Sai vì giữ nguyên logic chia lệch thì phần lớn dữ liệu vẫn dồn vào một vài partition nặng nhất."
+          - id: "C"
+            answer: "Buộc một partition chứa toàn bộ dữ liệu lớn nhất"
+            explanation: "Sai vì dồn vào một partition chính là nguyên nhân tạo skew, đi ngược lại mục tiêu chia đều tải."
+          - id: "D"
+            answer: "Bỏ đo kích thước dữ liệu sau khi đã tạo partition"
+            explanation: "Sai vì không kiểm tra phân bố kích thước từng partition sẽ không phát hiện được điểm nghẽn lệch tải."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Partitioned worker step thường nhận vùng dữ liệu từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một biến static duy nhất lưu dải ID của mọi worker"
+            explanation: "Sai vì biến static dùng chung không thể giữ giá trị riêng rẽ an toàn cho nhiều worker đồng thời và mất sạch khi restart."
+          - id: "B"
+            answer: "Một JobParameter bị worker tự thay đổi theo thread"
+            explanation: "Sai vì JobParameters là bất biến đại diện cho đầu vào của cả JobInstance, không thay đổi riêng theo từng worker thread."
+          - id: "C"
+            answer: "Tên Step bean được parser suy ra từ dữ liệu CSV"
+            explanation: "Sai vì tên Step bean là định danh cấu hình cố định trong Spring context, không chứa khoảng dữ liệu động của partition."
+          - id: "D"
+            answer: "ExecutionContext riêng được gắn với StepExecution"
+            explanation: "Đúng vì manager đặt thông tin phân vùng vào ExecutionContext của từng worker StepExecution, và worker đọc qua @Value(#{stepExecutionContext[...]}) trên bean @StepScope."
+        correctAnswerId: "D"
+      - index: 8
+        question: "Trong partitioned step, restart một worker lỗi dựa vào cơ chế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên thread Java và stack frame sau khi crash"
+            explanation: "Sai vì khi tiến trình lỗi hoặc dừng, toàn bộ thread và stack frame trong RAM đều mất."
+          - id: "B"
+            answer: "Bỏ toàn bộ checkpoint để bắt worker quét dữ liệu mới"
+            explanation: "Sai vì bỏ checkpoint sẽ buộc xử lý lại từ đầu cả những phần đã thành công thay vì tiếp tục từ điểm lỗi."
+          - id: "C"
+            answer: "Chỉ kiểm tra số lượng worker đang chạy ở manager"
+            explanation: "Sai vì số lượng worker đang chạy không cho biết partition nào đã hoàn tất và partition nào lỗi ở vị trí nào."
+          - id: "D"
+            answer: "Dựa trạng thái StepExecution đã lưu để phục hồi"
+            explanation: "Đúng vì JobRepository lưu trạng thái và ExecutionContext của từng worker StepExecution; khi restart job, các partition đã COMPLETED được bỏ qua và chỉ các partition FAILED/STOPPED chạy lại từ checkpoint."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Xử lý phân tán: Remote Partitioning và Remote Chunking"
+    questions:
+      - index: 0
+        question: "Remote partitioning khác local partitioning ở điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi worker bắt buộc chia sẻ cùng một JVM với manager"
+            explanation: "Sai vì chạy các worker trong cùng một JVM chính là mô hình local partitioning, không phải remote partitioning."
+          - id: "B"
+            answer: "Worker StepExecution chạy trên tiến trình xa"
+            explanation: "Đúng vì trong remote partitioning, manager gửi yêu cầu thực thi phân vùng qua middleware/message broker tới các worker JVM chạy phân tán trên nhiều node khác nhau."
+          - id: "C"
+            answer: "Manager trực tiếp đọc và ghi từng chunk cho worker"
+            explanation: "Sai vì ở remote partitioning mỗi worker tự chạy cả đọc, xử lý và ghi cho phân vùng của mình; manager đọc và đẩy chunk đi là mô hình remote chunking."
+          - id: "D"
+            answer: "Mỗi partition chỉ được phép chứa đúng một item"
+            explanation: "Sai vì mỗi remote partition vẫn xử lý một tập lớn hàng nghìn đến hàng triệu bản ghi theo dải đã phân chia."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Remote chunking chia trách nhiệm giữa manager và worker thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Manager đọc chunk, worker xử lý và ghi chunk được giao"
+            explanation: "Đúng vì trong remote chunking, ItemReader chạy tập trung ở manager để đọc dữ liệu thành từng chunk rồi gửi qua kênh nhắn tin cho các worker thực hiện ItemProcessor và ItemWriter."
+          - id: "B"
+            answer: "Manager chỉ phân dải ID, worker tự đọc từ nguồn"
+            explanation: "Sai vì mô tả manager chỉ phân dải và worker tự đọc là đặc trưng của remote partitioning, không phải remote chunking."
+          - id: "C"
+            answer: "Manager thực thi writer, worker chỉ quyết định chunk size"
+            explanation: "Sai vì bước ghi (ItemWriter) trong remote chunking được đẩy xuống các worker từ xa, còn chunk size do cấu hình step quyết định."
+          - id: "D"
+            answer: "Manager và worker cùng đọc một item để đối soát"
+            explanation: "Sai vì worker nhận dữ liệu chunk trực tiếp từ message do manager gửi sang chứ không tự đọc lại từ nguồn dữ liệu gốc."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Trong remote chunking, điểm nghẽn nào vẫn có thể tập trung ở manager?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Số CPU worker dùng để chạy ItemProcessor cục bộ"
+            explanation: "Sai vì tải CPU của ItemProcessor đã được phân tán ra các node worker."
+          - id: "B"
+            answer: "Tốc độ đọc dữ liệu và gửi chunk sang các worker"
+            explanation: "Đúng vì toàn bộ dữ liệu vẫn phải đi qua một ItemReader duy nhất trên manager rồi serialize và đẩy qua mạng tới broker, nên manager dễ nghẽn I/O đọc và băng thông mạng khi dữ liệu lớn."
+          - id: "C"
+            answer: "Số worker dùng để thực thi các partition độc lập"
+            explanation: "Sai vì remote chunking không chia nguồn đọc theo partition cho từng worker."
+          - id: "D"
+            answer: "Số transaction viết bởi mỗi worker từ xa"
+            explanation: "Sai vì bước ItemWriter commit transaction diễn ra phân tán trên các worker chứ không tập trung ở manager."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Vì sao remote chunking cần quan tâm đến độ bền message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message broker tự lưu transaction của database writer"
+            explanation: "Sai vì message broker chỉ quản lý hàng đợi tin nhắn chứ không lưu trữ hay quản lý transaction cơ sở dữ liệu nghiệp vụ của worker."
+          - id: "B"
+            answer: "Giữ message bền để không mất chunk khi có lỗi"
+            explanation: "Đúng vì trong remote chunking, chunk dữ liệu đã đọc được truyền qua mạng dưới dạng message; nếu broker hoặc worker sập mà message không bền vững (persistent/ack), các item trong chunk đó có nguy cơ bị thất lạc."
+          - id: "C"
+            answer: "Mỗi chunk luôn được xử lý đúng một lần trong mọi mạng"
+            explanation: "Sai vì mạng phân tán luôn có rủi ro mất gói, rớt kết nối hoặc gửi lặp lại, không mặc nhiên đảm bảo exactly-once."
+          - id: "D"
+            answer: "Worker tự đọc lại nguồn nếu message không tới được"
+            explanation: "Sai vì trong remote chunking, worker không giữ kết nối hay cấu hình ItemReader để tự đọc từ nguồn gốc."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Khi hệ thống giao chunk qua broker theo at-least-once, worker cần gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tắt mọi bước xác nhận để giảm thời gian ghi dữ liệu"
+            explanation: "Sai vì tắt xác nhận (ack) dễ gây mất dữ liệu khi worker crash giữa chừng chứ không chống được trùng lặp."
+          - id: "B"
+            answer: "Tạo khóa nghiệp vụ mới ở mỗi lần nhận lại chunk"
+            explanation: "Sai vì sinh khóa mới mỗi lần nhận lại sẽ biến một bản ghi bị phát lại thành một bản ghi mới hoàn toàn, gây nhân đôi dữ liệu."
+          - id: "C"
+            answer: "Ghi idempotent để chunk phát lại không tạo side effect trùng"
+            explanation: "Đúng vì cơ chế giao tin nhắn at-least-once có thể gửi trùng cùng một chunk khi retry/mất ack; worker phải dùng khóa nghiệp vụ duy nhất (upsert/deduplication) để xử lý nhiều lần vẫn cho kết quả như một lần."
+          - id: "D"
+            answer: "Chỉ tăng số worker để loại bỏ mọi message bị trùng"
+            explanation: "Sai vì tăng số lượng worker không ngăn được broker phát lại tin nhắn khi xảy ra timeout hoặc lỗi ack."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Lựa chọn kiến trúc theo tài nguyên và nút thắt DB"
+    questions:
+      - index: 0
+        question: "Khi chọn multi-threaded step thay vì partitioning, điểm cần cân nhắc nào rõ nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thread safety khi các thread dùng chung state reader/writer"
+            explanation: "Đúng vì multi-threaded step chia sẻ chung một ItemReader và ItemWriter cho nhiều thread trong cùng StepExecution (đồng thời thường mất khả năng restart chuẩn theo cursor), còn partitioning tách riêng từng thực thể độc lập."
+          - id: "B"
+            answer: "Mỗi thread luôn có StepExecution riêng như partition"
+            explanation: "Sai vì multi-threaded step chỉ có một StepExecution chung cho tất cả các thread; có StepExecution riêng là đặc trưng của partitioning."
+          - id: "C"
+            answer: "Mọi chunk buộc gửi qua message broker ở xa"
+            explanation: "Sai vì multi-threaded step thực thi cục bộ trong cùng JVM, không sử dụng message broker."
+          - id: "D"
+            answer: "JobRepository không được phép ghi restart metadata"
+            explanation: "Sai vì JobRepository vẫn ghi nhận trạng thái StepExecution bình thường, vấn đề chỉ nằm ở việc đọc không thứ tự khiến checkpoint của reader dùng chung không còn chính xác nếu không tắt saveState."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu cần mỗi worker có reader và context độc lập, kiến trúc nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một singleton reader cùng cursor cho mọi thread"
+            explanation: "Sai vì dùng chung một singleton reader có trạng thái giữa nhiều thread sẽ gây xung đột đọc và không tách biệt được ExecutionContext."
+          - id: "B"
+            answer: "Partitioning với reader riêng cho mỗi worker"
+            explanation: "Đúng vì partitioning cấp cho mỗi worker một StepExecution, ExecutionContext và các bean @StepScope (ItemReader/ItemWriter) hoàn toàn độc lập, vừa an toàn luồng vừa restart được từng phân vùng."
+          - id: "C"
+            answer: "Parallel flow nhưng dùng chung một StepExecution"
+            explanation: "Sai vì mỗi step trong parallel flow vẫn có StepExecution riêng chứ không dùng chung, và parallel flow dùng để chạy các step khác nhau thay vì chia nhỏ dữ liệu cùng một step."
+          - id: "D"
+            answer: "Tăng chunk size trong một step tuần tự duy nhất"
+            explanation: "Sai vì cách này chỉ có một worker chạy tuần tự, không tạo ra nhiều worker độc lập."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Nếu dùng connection pool nhỏ hơn tổng concurrency, hậu quả nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các worker chờ connection dù thread vẫn còn khả dụng"
+            explanation: "Đúng vì các worker thread khi mở transaction chunk hoặc đọc/ghi DB đều phải mượn kết nối từ pool; nếu pool nhỏ hơn số luồng đồng thời, phần luồng dư sẽ bị chặn chờ connection (thậm chí timeout) gây lãng phí concurrency."
+          - id: "B"
+            answer: "Mỗi worker tự tạo một database instance mới"
+            explanation: "Sai vì worker lấy kết nối từ DataSource pool có sẵn, không thể tự khởi tạo một database instance mới."
+          - id: "C"
+            answer: "JobRepository sẽ tăng kích thước pool tự động"
+            explanation: "Sai vì kích thước connection pool do cấu hình DataSource (như HikariCP maximum-pool-size) quyết định cố định, JobRepository không tự mở rộng."
+          - id: "D"
+            answer: "Chunk transaction tự chuyển sang non-transactional"
+            explanation: "Sai vì Spring Batch không tự bỏ qua transaction chunk khi thiếu kết nối; giao dịch vẫn chờ mượn được connection hoặc ném lỗi pool timeout."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Với hàng triệu dòng chia theo dải ID, yếu tố DB nào thường quyết định throughput?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ số worker thread độc lập với tốc độ đọc DB"
+            explanation: "Sai vì nếu câu truy vấn từng partition quét toàn bảng (full table scan), thêm nhiều worker thread chỉ làm DB quá tải I/O nhanh hơn."
+          - id: "B"
+            answer: "Tên step trong JobRepository và cấu hình logging"
+            explanation: "Sai vì tên step chỉ mang tính định danh metadata trong các bảng BATCH_STEP_EXECUTION, không ảnh hưởng trực tiếp tới tốc độ truy vấn hàng triệu dòng."
+          - id: "C"
+            answer: "Số lần khai báo bean processor trong application"
+            explanation: "Sai vì số lượng bean processor không quyết định hiệu năng đọc từng phân vùng từ cơ sở dữ liệu."
+          - id: "D"
+            answer: "Chọn index và query plan phù hợp với dải partition"
+            explanation: "Đúng vì mỗi worker truy vấn một dải WHERE id BETWEEN min AND max; nếu có chỉ mục (clustered/B-tree index) tốt và keyset pagination thay cho OFFSET sâu, từng worker đọc rất nhanh và ít tranh chấp."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Khi tăng concurrency nhưng throughput không tăng, nên khảo sát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm tra số lượng class ItemProcessor được biên dịch"
+            explanation: "Sai vì số lượng class đã biên dịch không gây nghẽn băng thông hay độ trễ runtime khi tăng số luồng."
+          - id: "B"
+            answer: "Đối chiếu version Java mà bỏ qua tài nguyên runtime"
+            explanation: "Sai vì không đo đạc tài nguyên thực thi lúc chạy (CPU, DB, mạng) sẽ không bao giờ tìm ra nguyên nhân thắt cổ chai."
+          - id: "C"
+            answer: "Đếm số JobParameter không liên quan đến phân vùng"
+            explanation: "Sai vì số lượng tham số khởi chạy job không cản trở throughput của các worker."
+          - id: "D"
+            answer: "Đo DB pool, I/O, lock và nghẽn ở downstream"
+            explanation: "Đúng vì khi tăng concurrency mà throughput đi ngang hoặc giảm, điểm nghẽn thường nằm ở tài nguyên dùng chung bị bão hòa như connection pool cạn, khóa bảng/khóa dòng DB (row/table lock), băng thông I/O hoặc rate limit của API downstream."
+        correctAnswerId: "D"
+  - groupID: 6
+    groupName: "Retry, Skip, Restart và Idempotency"
+    questions:
+      - index: 0
+        question: "Khi bước gọi API ngoài bị lỗi kết nối tạm thời, cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry hữu hạn với backoff và phân loại lỗi tạm thời"
+            explanation: "Đúng vì lỗi mạng hoặc 503 tạm thời có khả năng tự phục hồi; cấu hình faultTolerant().retry() kèm retryLimit, danh sách exception tạm thời và BackOffPolicy giúp thử lại có kiểm soát mà không làm ngập dịch vụ đích."
+          - id: "B"
+            answer: "Skip ngay mọi lỗi dù dịch vụ ngoài có thể phục hồi"
+            explanation: "Sai vì bỏ qua ngay khi gặp lỗi mạng thoáng qua sẽ khiến dữ liệu hợp lệ bị loại bỏ oan mà không thử gọi lại."
+          - id: "C"
+            answer: "Retry vô hạn không giới hạn cho cùng một chunk"
+            explanation: "Sai vì thử lại vô hạn khi hệ thống ngoài sập kéo dài sẽ làm treo vĩnh viễn worker thread và cạn kiệt tài nguyên."
+          - id: "D"
+            answer: "Bỏ transaction để xem lời gọi đã thành công hay chưa"
+            explanation: "Sai vì lời gọi API ngoài vốn không nằm trong transaction DB và tắt transaction không giải quyết được lỗi kết nối tạm thời."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu một record sai định dạng và không thể parse, lựa chọn nào hợp lý khi policy cho phép?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry liên tục vì parse sẽ tự hợp lệ theo thời gian"
+            explanation: "Sai vì lỗi sai định dạng dữ liệu đầu vào là lỗi vĩnh viễn (non-transient), có thử lại bao nhiêu lần vẫn thất bại."
+          - id: "B"
+            answer: "Skip có giới hạn và ghi nhận lỗi để xử lý sau"
+            explanation: "Đúng vì dùng skip() với skipLimit phù hợp cho các lỗi dữ liệu xấu (như FlatFileParseException) kết hợp SkipListener ghi ra dead-letter/bảng lỗi giúp job không chết ngang và vẫn kiểm soát được dữ liệu bẩn."
+          - id: "C"
+            answer: "Tắt mọi validation để ghi cả record chưa parse"
+            explanation: "Sai vì đưa dữ liệu rác chưa parse vào hệ thống đích sẽ làm hỏng tính toàn vẹn dữ liệu nghiệp vụ."
+          - id: "D"
+            answer: "Tạo partition mới rồi chuyển record lỗi sang đó"
+            explanation: "Sai vì chuyển sang partition mới vẫn không thể parse một bản ghi đã sai định dạng."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Tại sao retry quá nhiều có thể làm job phân tán kém ổn định?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry giảm mọi tranh chấp lock ở database theo mặc định"
+            explanation: "Sai vì thực hiện lại giao dịch khi gặp xung đột hoặc nghẽn còn làm tăng thời gian giữ kết nối và tăng áp lực lên DB."
+          - id: "B"
+            answer: "Retry quá nhiều chiếm thread và kết nối downstream"
+            explanation: "Đúng vì mỗi lần retry giữ chặt worker thread, connection pool và dồn thêm lưu lượng vào hệ thống downstream đang yếu (retry storm), dễ dẫn tới sập dây chuyền."
+          - id: "C"
+            answer: "Retry buộc chunk commit trước khi processor hoàn thành"
+            explanation: "Sai vì khi item trong chunk bị lỗi và retry, transaction của chunk bị rollback để thử lại chứ không commit sớm khi chưa xử lý xong."
+          - id: "D"
+            answer: "Retry tự thay đổi cấu hình partition để chia đều tải"
+            explanation: "Sai vì cơ chế retry của step chỉ thử lại item hoặc chunk bị lỗi trên chính worker hiện tại, không sửa lại cấu hình partition."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Khi restart chunk step, trạng thái đọc cần được quản lý qua đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu checkpoint ItemStream qua ExecutionContext"
+            explanation: "Đúng vì ItemStream (như các reader chuẩn của Spring Batch) cập nhật vị trí đọc (update()) vào ExecutionContext ở mỗi lần commit chunk để JobRepository lưu bền vững, làm điểm khởi đầu khi restart."
+          - id: "B"
+            answer: "Dùng biến static để giữ offset sau khi JVM dừng"
+            explanation: "Sai vì dữ liệu trong biến static chỉ tồn tại trong bộ nhớ tiến trình và biến mất hoàn toàn khi JVM khởi động lại."
+          - id: "C"
+            answer: "Đọc log của API gateway không chứa item state"
+            explanation: "Sai vì log của API gateway không lưu con trỏ vị trí item bên trong tiến trình batch."
+          - id: "D"
+            answer: "Dựa vào số thread hiện có trong TaskExecutor"
+            explanation: "Sai vì số lượng thread của executor chỉ là cấu hình song song, không chứa thông tin step đã đọc đến bản ghi nào."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Nếu writer gọi dịch vụ ngoài không cùng transaction DB, thiết kế nào an toàn hơn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giả định rollback DB sẽ đảo mọi HTTP request đã gửi"
+            explanation: "Sai vì rollback transaction cơ sở dữ liệu nội bộ không thể tự thu hồi hay hoàn tác các HTTP request đã gửi sang hệ thống bên ngoài."
+          - id: "B"
+            answer: "Tăng timeout để việc ghi ngoài trở thành atomic"
+            explanation: "Sai vì tăng timeout chỉ giúp chờ phản hồi lâu hơn, không tạo ra giao dịch phân tán nguyên tử (atomic) giữa DB và HTTP API."
+          - id: "C"
+            answer: "Dùng idempotency hoặc đối soát side effect"
+            explanation: "Đúng vì khi không có 2PC giữa DB và API ngoài, nếu chunk rollback hoặc job restart thì request HTTP có thể bị gửi lại; do đó cần truyền idempotency key (hoặc mẫu outbox/đối soát sau chạy) để tránh tác động kép."
+          - id: "D"
+            answer: "Bỏ JobRepository vì đã dùng API bên ngoài"
+            explanation: "Sai vì JobRepository vẫn cần thiết để theo dõi tiến độ và trạng thái Job/StepExecution của Spring Batch."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi restart job thất bại với cùng identifying JobParameters, Spring Batch nhận diện gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng lại JobInstance cũ để restart các step chưa hoàn tất"
+            explanation: "Đúng vì cặp (Job name + identifying JobParameters) định danh duy nhất một JobInstance; khi chạy lại với bộ tham số đó lúc lần chạy trước FAILED/STOPPED, Spring Batch tạo JobExecution mới cho cùng JobInstance và tiếp tục từ các step chưa hoàn thành."
+          - id: "B"
+            answer: "Một JobInstance khác bắt buộc vì thời điểm chạy đổi"
+            explanation: "Sai vì thời điểm chạy được lưu trên JobExecution, không tạo JobInstance mới nếu các identifying JobParameters giữ nguyên."
+          - id: "C"
+            answer: "Một StepExecution duy nhất cho toàn bộ lịch sử job"
+            explanation: "Sai vì mỗi lần JobExecution chạy lại một step chưa hoàn tất sẽ tạo bản ghi StepExecution mới (lấy ExecutionContext từ lần chạy lỗi trước)."
+          - id: "D"
+            answer: "Một partition mới cho từng record đã commit trước đó"
+            explanation: "Sai vì các partition đã hoàn thành ở lần chạy trước sẽ không bị chạy lại hoặc chia nhỏ thêm theo từng record đã commit."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Muốn chạy lại một job đã COMPLETED như lần chạy mới, cách nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ gọi restart với tham số y hệt job đã hoàn tất"
+            explanation: "Sai vì một JobInstance đã ở trạng thái COMPLETED không thể chạy lại được nữa và Spring Batch sẽ ném JobInstanceAlreadyCompleteException."
+          - id: "B"
+            answer: "Dùng identifying JobParameters mới cho JobInstance"
+            explanation: "Đúng vì thay đổi ít nhất một tham số định danh (identifying=true, ví dụ run.id qua JobParametersIncrementer hoặc ngày/mã đợt mới) sẽ tạo ra một JobInstance hoàn toàn mới để chạy lại từ đầu."
+          - id: "C"
+            answer: "Xóa mọi StepExecution đã lưu để dùng lại instance cũ"
+            explanation: "Sai vì xóa thủ công các bảng metadata của JobRepository làm mất dấu kiểm toán và dễ gây lỗi toàn vẹn khóa ngoại."
+          - id: "D"
+            answer: "Đổi chunk size mà giữ nguyên identifying parameters"
+            explanation: "Sai vì chunk size là cấu hình code/property chứ không thay đổi bộ identifying JobParameters nên JobInstance vẫn bị coi là đã COMPLETED."
+        correctAnswerId: "B"
+  - groupID: 7
+    groupName: "Vận hành, giám sát và phục hồi Job phân tán"
+    questions:
+      - index: 0
+        question: "Khi vận hành job dài, JobOperator thường hỗ trợ tác vụ nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế mọi ItemReader bằng reader dùng nội bộ"
+            explanation: "Sai vì JobOperator là giao diện điều khiển vòng đời vận hành job, không can thiệp thay thế cài đặt ItemReader bên trong step."
+          - id: "B"
+            answer: "Thay đổi bản ghi DB nghiệp vụ sau từng chunk commit"
+            explanation: "Sai vì JobOperator chỉ đọc và cập nhật siêu dữ liệu vận hành qua JobExplorer/JobRepository, không sửa dữ liệu bảng nghiệp vụ."
+          - id: "C"
+            answer: "Điều khiển start, stop và restart JobExecution phù hợp"
+            explanation: "Đúng vì JobOperator cung cấp các lệnh quản trị chuẩn như start(), stop(), restart(), abandon() và startNextInstance() để vận hành các batch job chạy dài."
+          - id: "D"
+            answer: "Tự sửa nội dung lỗi trong file đầu vào của worker"
+            explanation: "Sai vì việc làm sạch hay sửa dữ liệu nguồn bị lỗi không thuộc chức năng của JobOperator."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi gửi yêu cầu stop một batch job đang chạy, cần hiểu điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi worker bị kill ngay ở giữa transaction đang mở"
+            explanation: "Sai vì lệnh stop của Spring Batch không giết nóng luồng ở giữa transaction; nó đặt cờ dừng (terminateOnly) để job dừng có trật tự."
+          - id: "B"
+            answer: "JobRepository xóa ngay metadata của mọi StepExecution"
+            explanation: "Sai vì JobRepository phải giữ lại metadata và đánh dấu trạng thái STOPPED để lần sau còn biết điểm tiếp tục khi restart."
+          - id: "C"
+            answer: "Manager lập tức rollback các side effect HTTP đã có"
+            explanation: "Sai vì các lệnh HTTP đã gửi ở các chunk commit trước đó không tự động rollback khi nhận tín hiệu stop."
+          - id: "D"
+            answer: "Stop thường được xử lý có kiểm soát tại điểm phù hợp"
+            explanation: "Đúng vì Spring Batch kiểm tra tín hiệu dừng ở ranh giới chunk hoặc step (hoặc qua cờ dừng trong tasklet) để hoàn tất transaction hiện tại, lưu checkpoint rồi mới chuyển sang STOPPED."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Để phát hiện partition bị treo trong vận hành, chỉ số nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đếm tổng số bean được Spring Boot đăng ký lúc khởi động"
+            explanation: "Sai vì số lượng bean Spring cố định lúc boot không phản ánh tiến độ hay tình trạng treo của các worker partition lúc chạy."
+          - id: "B"
+            answer: "Đo thời gian, tiến độ và lỗi của từng partition"
+            explanation: "Đúng vì theo dõi thời lượng chạy, số lượng read/write/commit tăng lên hay đứng yên và trạng thái lỗi trên từng partition StepExecution (cùng heartbeat/metrics) giúp phát hiện sớm partition treo hoặc tụt hậu."
+          - id: "C"
+            answer: "Theo dõi tên của từng step trong source code Java"
+            explanation: "Sai vì tên step trong mã nguồn là tĩnh và không cho biết tiến trình thực tế đang kẹt ở phân vùng nào."
+          - id: "D"
+            answer: "Kiểm tra kích thước file cấu hình của manager"
+            explanation: "Sai vì dung lượng file cấu hình không có mối liên hệ nào với việc một worker partition đang bị treo hay gặp deadlock."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Trong load test cho batch partitioned, tiêu chí nào cần đo cùng throughput?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo thời gian build dự án trước khi launch job"
+            explanation: "Sai vì thời gian biên dịch dự án không phản ánh hiệu năng hay tính đúng đắn của dữ liệu khi job xử lý tải lớn."
+          - id: "B"
+            answer: "Đếm số lượng worker được cấu hình trong YAML"
+            explanation: "Sai vì con số cấu hình tĩnh không chứng minh được dữ liệu đầu ra có đầy đủ, không trùng lặp và chịu được sự cố hay không."
+          - id: "C"
+            answer: "Kiểm tra đủ bản ghi, không trùng và restart đúng"
+            explanation: "Đúng vì tốc độ cao sẽ vô nghĩa nếu xảy ra mất/trùng bản ghi do chia partition lỗi, race condition hoặc không thể phục hồi chính xác sau khi giả lập lỗi giữa chừng."
+          - id: "D"
+            answer: "Đếm số log INFO do TaskExecutor gửi trong một phút"
+            explanation: "Sai vì tần suất log không kiểm chứng được tính toàn vẹn dữ liệu và khả năng restart của job."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi tăng số partition quá mức so với tài nguyên, hậu quả nào dễ thấy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi partition sẽ được thực thi trên CPU riêng mới"
+            explanation: "Sai vì số lõi CPU vật lý là hữu hạn; vượt quá số lượng phần cứng thì các luồng phải chia sẻ và tranh giành CPU."
+          - id: "B"
+            answer: "Các transaction sẽ tự hợp nhất làm một lần commit"
+            explanation: "Sai vì mỗi partition chạy độc lập và càng nhiều partition thì càng phát sinh nhiều transaction nhỏ đồng thời vào DB và JobRepository."
+          - id: "C"
+            answer: "Chi phí điều phối và tranh chấp vượt lợi ích"
+            explanation: "Đúng vì chia quá nhiều partition nhỏ làm tăng đột biến lượng StepExecution cập nhật lên JobRepository, cạn connection pool, tăng context switch và lock DB, khiến tổng thời gian chạy chậm đi."
+          - id: "D"
+            answer: "JobRepository sẽ ngừng ghi metadata của worker"
+            explanation: "Sai vì JobRepository vẫn tiếp tục ghi metadata cho từng StepExecution, và chính điều này tạo áp lực ghi lớn khi số partition quá nhiều."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Khi worker remote mất kết nối rồi tham gia lại, nguyên tắc nào giúp phục hồi an toàn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tin rằng chunk trước đó chắc chắn chưa ghi xuống DB"
+            explanation: "Sai vì rất có thể worker đã commit xong dữ liệu xuống DB trước khi mất mạng hoặc trước khi kịp gửi ack/trạng thái về cho manager."
+          - id: "B"
+            answer: "Gửi lại mọi partition mà không kiểm tra kết quả cũ"
+            explanation: "Sai vì chạy lại mù quáng cả những partition đã hoàn tất sẽ làm tốn tài nguyên và tạo dữ liệu trùng lặp nếu không idempotent."
+          - id: "C"
+            answer: "Thay tên job để xóa trạng thái đang được lưu"
+            explanation: "Sai vì đổi tên job làm mất hoàn toàn lịch sử JobInstance/StepExecution phục vụ phục hồi có kiểm soát."
+          - id: "D"
+            answer: "Dựa trạng thái bền vững và tránh lặp side effect"
+            explanation: "Đúng vì cần đối chiếu trạng thái StepExecution bền vững trong JobRepository (và trạng thái message broker), kết hợp cơ chế xử lý idempotent để phục hồi phần dở dang mà không nhân đôi tác dụng phụ."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Khi nâng cấp remote worker trong lúc manager vẫn chạy, cần bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ tương thích phiên bản payload giữa manager và remote worker"
+            explanation: "Đúng vì manager và remote worker giao tiếp qua message (như StepExecutionRequest hoặc ChunkRequest/ChunkResponse); thay đổi cấu trúc/kiểu tuần tự hóa không tương thích ngược sẽ làm lỗi deserialize khi chạy song song hai phiên bản."
+          - id: "B"
+            answer: "Worker mới có thể đổi mọi field mà không cần thương lượng"
+            explanation: "Sai vì tự ý đổi tên, kiểu hoặc xóa trường trong payload sẽ phá vỡ hợp đồng giao tiếp với manager đang chạy bản cũ."
+          - id: "C"
+            answer: "Manager có thể dùng schema cũ nhưng tự hiểu kiểu mới"
+            explanation: "Sai vì cơ chế tuần tự hóa (Java serialization/JSON) trên manager bản cũ không thể tự hiểu các cấu trúc hoặc lớp mới chưa có trong classpath của nó."
+          - id: "D"
+            answer: "Mọi worker phải thay JobParameters để cùng xử lý"
+            explanation: "Sai vì JobParameters thuộc về định danh của JobInstance phía manager, không phải cơ chế xử lý tương thích giao thức giữa manager và worker."
+        correctAnswerId: "A"

@@ -1,0 +1,1527 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Bản chất Design Pattern, phân tích điểm biến đổi và hệ phân loại GoF"
+    questions:
+      - index: 0
+        question: "Bạn sẽ giải thích design pattern giải quyết loại vấn đề nào trong thiết kế hướng đối tượng và điều gì khiến một cách làm trở thành mẫu thiết kế như thế nào?"
+        knowledge: "Định nghĩa và bản chất Design Pattern (GoF): lời giải tái sử dụng được cho một vấn đề thiết kế lặp đi lặp lại trong một ngữ cảnh cụ thể, gồm 4 yếu tố nhận diện (Tên gọi, Vấn đề và ngữ cảnh áp dụng, Giải pháp cấu trúc/tương tác trừu tượng, Hệ quả và đánh đổi) thay vì một đoạn mã sao chép cố định."
+        answer: |
+          **1. Trả lời trực diện**
+          **Design Pattern** giải quyết các vấn đề thiết kế lặp đi lặp lại về **cách phân chia trách nhiệm, giảm phụ thuộc và cô lập điểm thay đổi** trong lập trình hướng đối tượng; một cách làm chỉ được xem là mẫu thiết kế khi nó là **khuôn mẫu kiến trúc tái sử dụng được ở mức cấu trúc–tương tác** (không phải đoạn code copy-paste) và hội đủ 4 yếu tố chuẩn GoF.
+
+          **2. Bốn yếu tố cấu thành một Design Pattern (GoF)**
+          1. **Tên gọi (Pattern Name):** Từ vựng chung giúp đội ngũ giao tiếp nhanh (nói *"dùng Strategy"* là cả nhóm hiểu ngay cấu trúc).
+          2. **Vấn đề & Ngữ cảnh (Problem & Context):** Khi nào nên dùng và dấu hiệu thiết kế đang gặp phải.
+          3. **Giải pháp trừu tượng (Solution):** Các vai trò, quan hệ và cách cộng tác giữa lớp/đối tượng (có thể hiện thực khác nhau tùy ngôn ngữ).
+          4. **Hệ quả & Đánh đổi (Consequences):** Lợi ích đạt được (linh hoạt, dễ mở rộng) đi kèm cái giá phải trả (thêm lớp, thêm mức gián tiếp, bộ nhớ).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Vấn đề lặp lại: "Tính phí vận chuyển thay đổi theo nhiều hãng, thêm hãng mới lại phải sửa câu if/else."
+          -> Lời giải Strategy Pattern: Tách `ShippingRateStrategy` interface + mỗi hãng 1 class cài đặt.
+             Không quy định cứng tên biến hay thư viện cụ thể — chỉ định nghĩa cấu trúc cộng tác!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Học thuộc UML để ghép cho bằng được":** Design Pattern không phải là thứ để nhồi nhét cho "chuyên nghiệp" mà là lời giải cho một **lực căng thiết kế (design tension)** có thật — nếu bài toán không có điểm biến đổi đó, áp dụng pattern chỉ tạo thêm độ phức tạp dư thừa.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt design pattern với thuật toán, kiến trúc phần mềm và quy ước viết mã trong một ví dụ Java ra sao?"
+        knowledge: "Phân biệt các cấp độ trừu tượng: Algorithm (chuỗi bước tính toán giải quyết bài toán dữ liệu cụ thể), Coding Convention / Idiom (quy tắc cú pháp hoặc thói quen ở cấp ngôn ngữ như try-with-resources), Design Pattern (cấu trúc cộng tác giữa các lớp và đối tượng ở cấp module), và Software Architecture (cấu trúc tổng thể hệ thống và ranh giới liên thành phần)."
+        answer: |
+          **1. Trả lời trực diện**
+          Bốn khái niệm này nằm ở **bốn cấp độ trừu tượng khác nhau**: **Idiom/Quy ước** ở mức câu lệnh ngôn ngữ, **Thuật toán** ở mức logic xử lý dữ liệu, **Design Pattern** ở mức cấu trúc cộng tác giữa các lớp/đối tượng, và **Kiến trúc phần mềm** ở mức tổ chức thành phần toàn hệ thống.
+
+          **2. Bảng phân biệt 4 cấp độ trong Java**
+          | Khái niệm | Phạm vi tác động | Mục tiêu chính | Ví dụ Java cụ thể |
+          | :--- | :--- | :--- | :--- |
+          | **Quy ước / Idiom** | Vài dòng code trong 1 phương thức | An toàn tài nguyên, dễ đọc chuẩn ngôn ngữ | `try (var in = new FileInputStream(...))` |
+          | **Thuật toán (Algorithm)** | Logic tính toán trên CTDL | Tính đúng & tối ưu thời gian/bộ nhớ | Dijkstra tìm đường đi ngắn nhất, QuickSort |
+          | **Design Pattern** | Cụm các lớp & interface trong 1 module | Giảm coupling, cô lập điểm biến đổi OOP | `Strategy` / `Decorator` cho bộ tính giá |
+          | **Kiến trúc phần mềm** | Toàn bộ hệ thống & ranh giới dịch vụ/DB | Đáp ứng scale, bảo mật, vận hành | Modular Monolith, Event-Driven, Microservices |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Cùng bài toán "Tìm đường giao hàng":
+          // - Kiến trúc: Tách module `routing` giao tiếp qua API/Event với `orders`.
+          // - Design Pattern (Strategy): RouteFinder nhận interface `ShortestPathAlgorithm`.
+          // - Thuật toán: Bên trong `DijkstraAlgorithm` tính đường đi tối ưu theo trọng số cạnh.
+          // - Idiom Java: Dùng `PriorityQueue` + `try-with-resources` khi đọc bản đồ từ file.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý phân biệt Pattern và Idiom phụ thuộc ngôn ngữ:** Một số mẫu GoF khi sang Java hiện đại (có Lambda, Enum, Record) thu gọn thành **Idiom** rất nhẹ (ví dụ Strategy đơn phương thức thành `Function<T, R>`), còn **Architectural Pattern** (như CQRS, Saga) giải quyết bài toán cấp hệ thống chứ không chỉ cấp lớp.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận diện dấu hiệu một đoạn mã có trách nhiệm chồng chéo hoặc phụ thuộc cứng cần được xem xét áp dụng pattern như thế nào?"
+        knowledge: "Nhận diện Code Smells báo hiệu vấn đề thiết kế: một lớp hoặc phương thức phình to ôm nhiều trách nhiệm (God Class, Long Method), thay đổi một yêu cầu buộc sửa rải rác nhiều lớp (Shotgun Surgery), phụ thuộc trực tiếp vào lệnh khởi tạo của nhiều lớp cụ thể (Tight Coupling), và khó thay thế thành phần khi viết unit test."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta nhận diện nhu cầu xem xét Design Pattern thông qua các **Code Smells** cụ thể: lớp phình to nhiều trách nhiệm (**God Class**), một thay đổi buộc sửa rải rác nhiều nơi (**Shotgun Surgery**), `if/else` theo kiểu lặp lại, khởi tạo cứng `new ConcreteClass()` khắp nơi (**Tight Coupling**) và **không thể viết unit test cô lập**.
+
+          **2. Năm dấu hiệu cảnh báo rõ ràng trong mã nguồn**
+          1. **God Class / Divergent Change:** Một lớp `OrderManager` vừa validate, vừa tính thuế, vừa gọi `new StripeClient()`, vừa tự format HTML gửi mail — sửa bất kỳ lý do nào cũng mở đúng file đó.
+          2. **Switch/If-else on Type lặp lại:** Thêm một loại thanh toán mới phải đi tìm sửa 5 chuỗi `if/else` ở 5 lớp khác nhau (*Shotgun Surgery*).
+          3. **Hard-coded Instantiation (`new` khắp nơi):** Lớp cấp cao tự khởi tạo phụ thuộc cụ thể thay vì nhận qua abstraction -> không thể thay bằng mock/stub khi test.
+          4. **Bùng nổ lớp con tổ hợp ($M \times N$):** Tạo hàng loạt lớp như `PdfEmailReport`, `CsvEmailReport`, `PdfSmsReport`...
+          5. **Chuỗi gọi chéo rối rắm:** Nhiều đối tượng tham chiếu qua lại trực tiếp (cân nhắc *Mediator* hoặc *Observer*).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Dấu hiệu phụ thuộc cứng + chồng chéo trách nhiệm:
+          class CheckoutService {
+              void checkout(Order o, String payType) {
+                  if ("VNPAY".equals(payType)) { new VnPaySdk().pay(o); } // Tight coupling + if/else!
+                  else if ("MOMO".equals(payType)) { new MomoClient().send(o); }
+                  new SmtpMailer().sendEmail(o.email()); // Không thay giả lập được khi test!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng chữa triệu chứng mà bỏ qua nguyên nhân:** Nếu đoạn code ngắn 20 dòng ổn định mãi không đổi, vài câu `if/else` đơn giản vẫn tốt hơn 5 interface phức tạp — chỉ áp dụng pattern khi code smell gây đau thật sự về **thay đổi hoặc kiểm thử**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ phân tích điểm thường xuyên thay đổi của một chức năng trước khi lựa chọn mẫu thiết kế ra sao?"
+        knowledge: "Nguyên lý Find What Varies and Encapsulate It (GoF): phân tách các trục biến động độc lập của bài toán (cách tạo đối tượng, cấu trúc kết hợp hay thuật toán và quy tắc điều phối), đánh giá tần suất và xác suất thay đổi thực tế của từng trục trước khi chọn pattern bọc đúng điểm biến động đó."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên lý cốt lõi của GoF — **"Find what varies and encapsulate it"**, ta tách bài toán thành phần **bất biến (khung ổn định)** và các **trục biến đổi độc lập**, đánh giá xác suất thay đổi thực tế của từng trục rồi chọn đúng mẫu thiết kế để đóng gói trục biến đổi đó.
+
+          **2. Quy trình 3 bước phân tích điểm biến đổi**
+          1. **Liệt kê các trục có thể thay đổi:**
+             - *Biến đổi về cách khởi tạo / họ sản phẩm* $\rightarrow$ nhóm **Creational** (*Factory Method, Abstract Factory, Builder*).
+             - *Biến đổi về cấu trúc bọc / giao diện đối tác / phân cấp cây* $\rightarrow$ nhóm **Structural** (*Adapter, Decorator, Bridge, Composite*).
+             - *Biến đổi về thuật toán / trạng thái vòng đời / chuỗi lọc / thông báo* $\rightarrow$ nhóm **Behavioral** (*Strategy, State, Chain of Responsibility, Observer*).
+          2. **Đánh giá tần suất thay đổi thực tế (Evidence over Guess):** Dựa vào backlog/roadmap 6–12 tháng tới: trục nào thực sự thay đổi thường xuyên mới đóng gói bằng abstraction; trục ổn định giữ đơn giản.
+          3. **Kiểm tra tính độc lập giữa các trục:** Nếu có 2 trục biến đổi chéo nhau (ví dụ *Loại thông báo* $\times$ *Kênh gửi*), dùng **Bridge** tách rời hai trục thay vì kế thừa gộp chung.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Chức năng Xuất hóa đơn:
+          - Khung ổn định: Lấy dữ liệu đơn -> Tính tổng -> Xuất tệp.
+          - Trục biến đổi #1 (đổi hàng tháng): Quy tắc tính giảm giá -> Đóng gói bằng Strategy.
+          - Trục biến đổi #2 (ít đổi, chỉ 2 định dạng PDF/HTML): Đóng gói bằng Factory đơn giản.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Encapsulate mọi thứ thay vì đúng chỗ biến đổi":** Bọc abstraction cho cả những phần 5 năm không đổi chỉ làm code dài dòng khó đọc (speculative generality); giá trị của pattern nằm ở việc đặt **bộ giảm xóc** đúng vị trí va đập thường xuyên nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ giải thích vai trò của đóng gói, trừu tượng và đa hình đối với khả năng áp dụng các mẫu GoF như thế nào?"
+        knowledge: "Nền tảng OOP cho các mẫu GoF: Abstraction (định nghĩa hợp đồng chung qua interface hoặc abstract class), Encapsulation (che giấu chi tiết cài đặt và trạng thái nội bộ để cô lập thay đổi), và Polymorphism (cho phép client làm việc với nhiều biến thể thực thi lúc chạy qua cùng một kiểu trừu tượng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Hầu hết các mẫu GoF đều đứng trên bộ ba trụ cột OOP: **Abstraction** định nghĩa hợp đồng chung để tách client khỏi cài đặt, **Encapsulation** che giấu trạng thái/cách làm bên trong để cô lập thay đổi, và **Polymorphism** cho phép tráo đổi hành vi linh hoạt lúc chạy thông qua cùng một kiểu trừu tượng.
+
+          **2. Vai trò cụ thể của từng trụ cột trong GoF**
+          - **Abstraction (Trừu tượng hóa):** Tạo ra giao diện ổn định (`PaymentStrategy`, `Component`, `Observer`) — client chỉ lập trình hướng tới **interface**, không phải lớp cụ thể (*Program to an interface, not an implementation*).
+          - **Encapsulation (Đóng gói):** Bảo vệ trạng thái bên trong của State/Memento/Proxy hoặc che giấu cấu trúc thư viện ngoài bên trong Adapter/Facade, đảm bảo thay đổi nội bộ không tràn ra caller.
+          - **Polymorphism (Đa hình):** Cho phép một lời gọi `strategy.execute()` hay `component.render()` tự động điều phối (dynamic dispatch) tới biến thể phù hợp lúc chạy mà không cần câu lệnh `if/else` kiểm tra kiểu.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface DiscountPolicy { long apply(long total); } // Abstraction
+          class VipDiscount implements DiscountPolicy {
+              private final int percent = 15;                // Encapsulation: ẩn tỷ lệ nội bộ
+              @Override public long apply(long t) { return t * (100 - percent) / 100; }
+          }
+          long checkout(DiscountPolicy policy, long total) {
+              return policy.apply(total);                    // Polymorphism: chạy đúng biến thể lúc runtime!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đừng nhầm Kế thừa là điều kiện bắt buộc của Đa hình:** Trong Java hiện đại, **Interface Polymorphism** kết hợp **Composition** linh hoạt hơn hẳn Class Inheritance vì tránh được giới hạn đơn kế thừa và không làm rò rỉ chi tiết lớp cha.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá nguyên tắc ưu tiên composition hơn inheritance qua một tình huống mở rộng hành vi như thế nào?"
+        knowledge: "Nguyên lý Favor Object Composition over Class Inheritance (GoF): kế thừa tạo gắn kết tĩnh lúc biên dịch, dễ làm lộ chi tiết lớp cha và gây bùng nổ tổ hợp lớp con khi nhiều chiều hành vi cùng mở rộng; composition cho phép ghép và hoán đổi hành vi linh hoạt lúc chạy thông qua ủy quyền (delegation)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta ưu tiên **Composition** hơn **Inheritance** vì kế thừa trói chặt hành vi lúc biên dịch và gây **bùng nổ tổ hợp lớp con** khi nhiều chiều mở rộng chồng lên nhau, còn Composition cho phép **lắp ghép, kết hợp nhiều hành vi và hoán đổi linh hoạt lúc chạy** qua ủy quyền (delegation).
+
+          **2. So sánh trên tình huống mở rộng hành vi (ví dụ DataStream / Notification)**
+          - **Dùng Inheritance (Kế thừa — White-box reuse):**
+            - Cần đọc dữ liệu kèm *Nén*, *Mã hóa*, *Đệm*: phải tạo `CompressedStream`, `EncryptedStream`, `CompressedEncryptedStream`, `EncryptedCompressedStream`... ($2^N$ lớp con!).
+            - Lớp con nhìn thấy và phụ thuộc vào chi tiết cài đặt `protected` của lớp cha (vi phạm đóng gói, *fragile base class*).
+          - **Dùng Composition (Kết hợp — Black-box reuse):**
+            - Mỗi tính năng là một **Decorator / Strategy** độc lập giữ tham chiếu tới `DataStream` interface.
+            - Lúc chạy có thể xếp chồng tùy ý: `new EncryptedStream(new CompressedStream(new FileStream()))` chỉ với $N$ lớp!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Composition qua Decorator: chỉ cần 2 lớp độc lập thay vì 2^2 = 4 lớp con tổ hợp!
+          interface Notifier { void send(String msg); }
+          class SlackDecorator implements Notifier {
+              private final Notifier next; // Delegation thay cho extends!
+              SlackDecorator(Notifier next) { this.next = next; }
+              public void send(String msg) { next.send(msg); pushToSlack(msg); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Khi nào Kế thừa vẫn hợp lệ?** Khi mối quan hệ thực sự là **IS-A bền vững** theo đúng nguyên tắc Liskov Substitution (LSP) và không có nhiều chiều biến đổi chéo (ví dụ một bộ khung cố định nhỏ trong *Template Method*, hoặc phân cấp kiểu đóng `sealed interface` đại diện dữ liệu).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ phân biệt mục tiêu của nhóm creational, structural và behavioral trong hệ thống phân loại GoF ra sao?"
+        knowledge: "Hệ phân loại GoF theo mục đích (Purpose): Creational (tách rời cơ chế khởi tạo và biểu diễn đối tượng khỏi hệ thống sử dụng), Structural (tổ hợp lớp và đối tượng thành cấu trúc lớn hơn vẫn giữ tính linh hoạt), và Behavioral (phân chia trách nhiệm, luồng điều khiển và cơ chế giao tiếp giữa các đối tượng)."
+        answer: |
+          **1. Trả lời trực diện**
+          GoF phân loại 23 mẫu thiết kế thành 3 nhóm theo **mục đích giải quyết**: **Creational** kiểm soát *cách tạo* đối tượng, **Structural** tổ chức *cấu trúc ghép nối* giữa các lớp/đối tượng, và **Behavioral** điều phối *hành vi, thuật toán và luồng giao tiếp* giữa chúng.
+
+          **2. Bảng đối chiếu 3 nhóm GoF**
+          | Nhóm GoF | Câu hỏi cốt lõi giải quyết | Điểm biến đổi được cô lập | Mẫu đại diện |
+          | :--- | :--- | :--- | :--- |
+          | **Creational (Khởi tạo)** | *"Tạo đối tượng nào, tạo ra sao và khi nào?"* | Quy trình tạo, loại lớp cụ thể, số lượng instance | Factory Method, Abstract Factory, Builder, Prototype, Singleton |
+          | **Structural (Cấu trúc)** | *"Lắp ghép các lớp/đối tượng thành khối lớn thế nào?"* | Giao diện không khớp, bọc thêm tính năng, cấu trúc cây | Adapter, Facade, Decorator, Proxy, Composite, Bridge, Flyweight |
+          | **Behavioral (Hành vi)** | *"Ai làm việc gì và nói chuyện với nhau ra sao?"* | Thuật toán, trạng thái, luồng xử lý, phát sự kiện | Strategy, State, Observer, Command, Chain of Responsibility, Visitor |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Trong cùng một tính năng Thanh toán:
+          - Creational (Factory): Tạo đúng cổng thanh toán phù hợp theo quốc gia.
+          - Structural (Adapter / Decorator): Bọc SDK Stripe sang interface nội bộ + bọc thêm lớp Retry/Logging.
+          - Behavioral (Strategy / Observer): Chạy thuật toán tính phí theo phương thức & phát thông báo khi hoàn tất.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Một số pattern có ranh giới gần nhau (như Decorator vs Strategy):** Đừng học vẹt tên nhóm một cách máy móc — hãy nhìn **ý định (Intent)**: *Decorator* giữ nguyên giao diện và bọc nhiều lớp để mở rộng cấu trúc ("lớp vỏ"), còn *Strategy* thay hẳn ruột thuật toán bên trong một Context.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ chọn tiêu chí nào để so sánh hai pattern đều có vẻ giải quyết được cùng một vấn đề như thế nào?"
+        knowledge: "Tiêu chí phân biệt hai pattern có cấu trúc tương đồng: so sánh Ý định (Intent — vấn đề cốt lõi cần giải quyết), Trục biến đổi được cô lập (cách khởi tạo, cấu trúc bọc hay thuật toán/trạng thái), Chiều hướng phụ thuộc và bên nắm quyền chuyển đổi, cùng Chi phí phức tạp khi mở rộng."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì nhiều pattern có sơ đồ UML gần giống nhau (như Strategy vs State, Decorator vs Proxy), ta phải so sánh dựa trên **Ý định (Intent)**, **Ai nắm quyền kiểm soát chuyển đổi**, **Trục mở rộng ưu tiên** và **Chi phí phức tạp khi yêu cầu thay đổi**.
+
+          **2. Bốn tiêu chí vàng để phân biệt cặp Pattern giống nhau**
+          1. **Intent (Mục đích cốt lõi):** Cấu trúc có thể đều là "wrapper" nhưng *Adapter* để **khớp giao diện khác nhau**, *Decorator* để **cộng thêm hành vi xếp chồng**, còn *Proxy* để **kiểm soát truy cập/lazy/cache** tới đối tượng thật.
+          2. **Ai kiểm soát sự lựa chọn/chuyển đổi:** Trong *Strategy*, **client** chọn và truyền chiến lược vào; trong *State*, **bản thân Context và các State** tự chuyển tiếp vòng đời cho nhau.
+          3. **Trục mở rộng dễ vs khó:** Như *Visitor* dễ thêm phép toán mới nhưng khó thêm loại phần tử mới, ngược lại với OOP đa hình thông thường.
+          4. **Tác động lên đồ thị phụ thuộc & số lượng lớp:** Pattern nào giữ chiều phụ thuộc đơn giản và ít làm phình code nhất cho bối cảnh hiện tại.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Cùng thấy UML có 1 Interface + nhiều lớp triển khai:
+          - Nếu các lớp đại diện cho các bước vòng đời tự chuyển tiếp nhau (Draft -> Paid -> Shipped): đó là STATE.
+          - Nếu các lớp đại diện cho các thuật toán thay thế độc lập do người gọi chọn (FeeA vs FeeB): đó là STRATEGY.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Câu trả lời ghi điểm khi phỏng vấn:** Khi bị hỏi *"Vì sao chọn A mà không chọn B?"*, hãy trả lời theo **Intent + Hướng thay đổi tương lai**, chứ đừng chỉ đọc thuộc lòng định nghĩa sơ đồ UML của từng mẫu.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Các nguyên lý thiết kế hướng đối tượng làm nền tảng cho Pattern"
+    questions:
+      - index: 0
+        question: "Bạn sẽ nhận biết khi nào một thiết kế có quá nhiều điều kiện theo kiểu đối tượng và cần xem lại cách phân phối trách nhiệm ra sao?"
+        knowledge: "Nhận diện Switch/If-else on Type Smell (kiểm tra instanceof hoặc enum type lặp lại ở nhiều nơi): khi mỗi lần thêm một loại đối tượng mới lại phải đi tìm và sửa hàng loạt khối điều kiện, đó là tín hiệu cần phân bổ hành vi về các lớp đa hình (Replace Conditional with Polymorphism) hoặc dùng Strategy, State hay Visitor."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi thấy các câu lệnh `switch (type)`, `if (obj instanceof ...)` hoặc kiểm tra mã loại đối tượng **lặp đi lặp lại ở nhiều hàm/lớp khác nhau**, đó là dấu hiệu hành vi đang bị kéo ra khỏi đối tượng sở hữu dữ liệu — cần phân phối lại trách nhiệm bằng **đa hình (Strategy, State, Visitor hoặc Factory)**.
+
+          **2. Dấu hiệu nhận diện và Hướng chuyển đổi phù hợp**
+          - **Dấu hiệu:** Mỗi lần thêm một loại thực thể mới (ví dụ thêm `PaymentMethod.CRYPTO` hay `OrderType.PREORDER`), bạn phải đi sửa 4–5 chỗ `switch` rải rác từ tính phí, validate, hiển thị cho tới xuất báo cáo (vi phạm OCP).
+          - **Chọn giải pháp thay thế theo bản chất điều kiện:**
+            - Khối `switch` tạo đối tượng -> **Factory Method / Registry Map**.
+            - Khối `switch` chọn thuật toán xử lý -> **Strategy**.
+            - Khối `switch` phụ thuộc trạng thái hiện tại -> **State**.
+            - Khối `switch` chạy tuần tự nhiều bộ lọc -> **Chain of Responsibility**.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // BEFORE: Lặp switch(emp.type()) ở 3 hàm computePay, computeTax, computeBonus!
+          // AFTER: Replace Conditional with Polymorphism:
+          interface EmployeeRole { long computePay(int hours); long computeBonus(); }
+          // Thêm vai trò mới chỉ cần tạo 1 class mới implement EmployeeRole, không sửa code cũ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý Java hiện đại (Pattern Matching `switch` trên `sealed interface`):** Nếu cấu trúc dữ liệu là **tập hợp đóng cố định** (như AST biểu thức hoặc kết quả `Success | Error`) nhưng bạn thường xuyên thêm các *hàm xử lý mới* bên ngoài, thì `switch` kết hợp `sealed interface` (kiểm tra đủ nhánh lúc biên dịch) lại gọn và dễ bảo trì hơn ép dùng Visitor!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ sử dụng nguyên tắc trách nhiệm đơn nhất để xác định lớp nào nên nhận một thay đổi nghiệp vụ như thế nào?"
+        knowledge: "Single Responsibility Principle (SRP — một lớp chỉ nên có một lý do để thay đổi gắn với một tác nhân hoặc khía cạnh nghiệp vụ): phân tích tác nhân gây ra yêu cầu mới, tách trách nhiệm điều phối, tính toán, khởi tạo và lưu trữ vào đúng lớp tương ứng để tránh thay đổi chéo ngoài ý muốn."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Single Responsibility Principle (SRP)** — *"một lớp chỉ nên có một lý do để thay đổi (gắn với một nhóm tác nhân nghiệp vụ)"*, ta xác định lớp nhận thay đổi bằng cách hỏi **tác nhân nào yêu cầu thay đổi đó** (kế toán, vận hành, lưu trữ DB hay giao diện) và chỉ đặt logic vào lớp chuyên trách cho đúng trục đó.
+
+          **2. Cách áp dụng SRP để phân bổ trách nhiệm**
+          - **Phân biệt 4 loại trách nhiệm hay bị trộn lẫn:**
+            1. *Quy tắc tính toán / miền nghiệp vụ* (ví dụ công thức thuế do **Kế toán** quyết định).
+            2. *Điều phối luồng Use Case* (trình tự các bước).
+            3. *Lưu trữ bền vững* (SQL/ORM do **Hạ tầng DB** quyết định).
+            4. *Trình bày / Định dạng xuất* (PDF/JSON/CSV do **UI/Đối tác** quyết định).
+          - Khi có yêu cầu *"thay đổi định dạng xuất báo cáo doanh thu sang CSV"*, chỉ lớp `ReportCsvFormatter` thay đổi, hoàn toàn không đụng tới lớp `RevenueCalculator` (do Kế toán quản lý)!
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Yêu cầu mới: "Đổi công thức tính thưởng cuối năm và gửi báo cáo qua Telegram thay vì Email."
+          - Nếu 1 lớp `PayrollManager` làm cả hai -> 2 tác nhân (HR & IT Notify) cùng sửa 1 file!
+          - Tách SRP: `BonusCalculator` (nhận thay đổi công thức thưởng) và `NotificationAdapter` (nhận thay đổi kênh Telegram).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy hiểu sai "SRP = mỗi class chỉ có đúng 1 method":** SRP không có nghĩa tách vụn thành hàng trăm class 1 hàm (tạo phân mảnh khó đọc); một lớp có thể có 5–10 method miễn là chúng cùng phục vụ **một chủ đề trách nhiệm gắn kết** và cùng một tác nhân thay đổi.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ vận dụng nguyên tắc mở rộng mà không sửa mã hiện hữu để đánh giá lợi ích thực tế của một pattern ra sao?"
+        knowledge: "Open/Closed Principle (OCP — mở cho mở rộng, đóng cho chỉnh sửa): kiểm tra xem khi bổ sung một biến thể mới (thuật toán, bộ lọc, sản phẩm, listener), ta có thể chỉ thêm lớp mới tuân theo abstraction hiện có mà không chạm vào mã ổn định đã kiểm thử hay không, đồng thời đánh giá giới hạn thực tế tại điểm lắp ráp."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo **Open/Closed Principle (OCP)**, ta đánh giá giá trị của một pattern bằng bài kiểm tra thực tế: **khi thêm một biến thể mới trong tương lai, ta có thể chỉ thêm lớp mới cài đặt abstraction sẵn có mà không sửa mã lõi đã kiểm thử ổn định hay không**.
+
+          **2. Cách đánh giá OCP thực tế (không cực đoan)**
+          - **Phần được đóng (Closed for Modification):** Luồng xử lý chính của `CheckoutService`, `Pipeline`, `Notifier` đã chạy ổn định và có test đầy đủ -> không bị mở ra sửa lại khi thêm phương thức thanh toán mới hay bộ lọc mới.
+          - **Phần được mở (Open for Extension):** Thông qua Strategy/Decorator/Observer/Plugin, biến thể mới chỉ cần viết một lớp mới độc lập và đăng ký vào.
+          - **Giới hạn thực tế của OCP:** Không thể "đóng 100%" cho mọi loại thay đổi trên đời — luôn tồn tại ít nhất một nơi để lắp ráp/đăng ký biến thể mới (Composition Root / DI config / Factory registry).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Khi có yêu cầu mới "Thêm kênh gửi Zalo":
+          // - Trước (Vi phạm OCP): Mở file NotificationService.java, sửa câu if/else và test lại cả Email & SMS!
+          // - Sau (Đạt OCP với Observer/Strategy): Tạo mới `ZaloChannel implements NotificationChannel`,
+          //   code của NotificationService và các kênh cũ không chạm 1 dòng!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Cảnh giác "OCP giả định cho mọi chiều":** Cố gắng làm mã nguồn mở rộng được cho những thay đổi tưởng tượng không bao giờ xảy ra sẽ làm hệ thống rối rắm — chỉ thiết kế điểm mở rộng OCP tại những trục đã có dấu hiệu biến động thực sự.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định dependency inversion có giúp giảm phụ thuộc giữa các phần thay đổi thường xuyên trong thiết kế Java như thế nào?"
+        knowledge: "Dependency Inversion Principle (DIP): cả module cấp cao (nghiệp vụ/chính sách) và module cấp thấp (chi tiết kỹ thuật hay thay đổi) đều phụ thuộc vào abstraction do cấp cao sở hữu thay vì cấp cao gọi thẳng lớp cụ thể của cấp thấp; giúp cô lập phần ổn định khỏi phần hay thay đổi và hỗ trợ tiêm giả lập khi kiểm thử."
+        answer: |
+          **1. Trả lời trực diện**
+          **Dependency Inversion Principle (DIP)** đảo ngược hướng phụ thuộc truyền thống: thay vì logic nghiệp vụ cấp cao gọi trực tiếp vào lớp kỹ thuật hay thay đổi (DB, HTTP client, SDK đối tác), **cả hai cùng phụ thuộc vào một interface trừu tượng do tầng cấp cao định nghĩa**, nhờ đó phần lõi ổn định không bị ảnh hưởng khi tầng chi tiết thay đổi.
+
+          **2. Cơ chế cô lập thay đổi và hỗ trợ Test trong Java**
+          - **Trước DIP:** `OrderService` (cấp cao) `import com.vendor.StripeSdk` (cấp thấp). Khi đổi sang `VNPaySdk` hoặc khi chạy unit test không có mạng, `OrderService` vỡ theo.
+          - **Sau DIP:** `OrderService` định nghĩa `interface PaymentPort` (sử dụng kiểu dữ liệu miền của chính nó) và nhận qua constructor. `StripePaymentAdapter` (cấp thấp) cài đặt `PaymentPort` -> mũi tên phụ thuộc giờ hướng **từ Adapter vào Core**!
+          - **Lợi ích kép:** Đổi nhà cung cấp không đụng Core, và unit test truyền `InMemoryPaymentFake` chạy cực nhanh.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Core sở hữu Port (abstraction):
+          public interface ReceiptStoragePort { void save(String orderId, byte[] pdf); }
+          // Hạ tầng phụ thuộc ngược vào Core Port:
+          public class S3ReceiptAdapter implements ReceiptStoragePort { ... }
+          // Thay S3 bằng MinIO/LocalDisk -> OrderService không đổi 1 ký tự!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Interface thuộc sở hữu của bên Cài đặt thay vì bên Gọi":** Nếu bạn đặt interface `StripeGateway` dùng toàn kiểu dữ liệu đặc thù của Stripe (như `StripeChargeRequest`) rồi tiêm vào `OrderService`, bạn mới chỉ áp dụng *Dependency Injection* chứ chưa đạt *Dependency Inversion* thực sự vì lõi vẫn bị rò rỉ mô hình của Stripe!
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân tích trường hợp áp dụng một interface chỉ có một implementation có thể hữu ích hoặc dư thừa như thế nào?"
+        knowledge: "Đánh giá quy tắc Single-Implementation Interface (YAGNI vs Architectural Boundary): hữu ích khi đứng ở ranh giới kiến trúc (port tới DB/API ngoài, cần mock trong unit test, tách module biên dịch độc lập hoặc chuẩn bị mở rộng plugin); dư thừa (speculative generality) khi chỉ là lớp nội bộ thuần túy không có ranh giới phụ thuộc nào cần đảo ngược."
+        answer: |
+          **1. Trả lời trực diện**
+          Một interface chỉ có một implementation **rất hữu ích** khi nó đứng tại **ranh giới kiến trúc hoặc kiểm thử** (cô lập DB/API ngoài, làm Module API công khai, dễ mock/stub), nhưng sẽ **dư thừa (over-engineering)** nếu dùng máy móc cho mọi lớp logic nội bộ thuần túy theo thói quen `*Service` + `*ServiceImpl`.
+
+          **2. Bảng phân định Hữu ích vs Dư thừa**
+          | Trường hợp | Đánh giá | Lý do |
+          | :--- | :--- | :--- |
+          | **Port ra hạ tầng ngoài (`PaymentGateway`, `FileStorage`)** | **Hữu ích** | Đảo ngược phụ thuộc (DIP), thay thế bằng Fake/Stub khi test nhanh |
+          | **Ranh giới giữa 2 Module (`InventoryApi`)** | **Hữu ích** | Che giấu lớp `internal.*Impl`, sẵn sàng tráo Remote Client khi tách service |
+          | **Class tính toán nội bộ thuần túy (`TaxHelper` + `TaxHelperImpl`)** | **Dư thừa (YAGNI)** | Không có nhu cầu thay thế/mock, làm đôi số file và `Ctrl+Click` khó nhảy thẳng tới code |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Đáng tạo interface: `EmailSenderPort` (1 prod impl `SmtpEmailSender`, nhưng unit test dùng `FakeEmailSpy`).
+          - Không cần tạo interface: `OrderDiscountCalculator` (hàm thuần nội bộ trong `orders.internal`,
+            chỉ gọi trực tiếp class cụ thể, khi nào xuất hiện biến thể thứ 2 mới Extract Interface mất 10 giây trong IDE!).
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Câu hỏi xoáy "Nhưng lỡ sau này có implementation thứ 2 thì sao?":** Trong một codebase hiện đại, IDE hỗ trợ *Extract Interface* tự động trong vài giây nếu là lớp nội bộ; ta chỉ cần tạo trước interface ngay từ đầu ở **những ranh giới giao tiếp với thế giới ngoài hoặc giữa các module độc lập**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Đọc hiểu sơ đồ UML, tính kết dính và mức độ phụ thuộc"
+    questions:
+      - index: 0
+        question: "Bạn sẽ sử dụng UML class diagram để giải thích association, aggregation và composition giữa các lớp tham gia pattern ra sao?"
+        knowledge: "Ngữ nghĩa ba mức độ quan hệ cấu trúc trong UML Class Diagram: Association (liên kết tham chiếu thông thường, nét liền), Aggregation (quan hệ toàn thể–bộ phận lỏng lẻo bằng hình thoi rỗng — thành phần có thể tồn tại độc lập), và Composition (quan hệ sở hữu vòng đời chặt bằng hình thoi đặc — thành phần bị hủy cùng toàn thể)."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên UML Class Diagram, **Association**, **Aggregation** và **Composition** đều biểu thị quan hệ giữa các đối tượng qua thuộc tính/tham chiếu, nhưng khác nhau ở **mức độ sở hữu và ràng buộc vòng đời** từ lỏng lẻo đến gắn chặt tuyệt đối.
+
+          **2. Bảng đối chiếu ký hiệu và ngữ nghĩa UML**
+          | Quan hệ | Ký hiệu UML | Sở hữu vòng đời | Ví dụ trong Design Pattern / Java |
+          | :--- | :--- | :--- | :--- |
+          | **Association** | Nét liền (`A ---> B`) | Độc lập hoàn toàn (chỉ biết/dùng nhau) | `Context ---> Strategy` (Context giữ tham chiếu Strategy truyền từ ngoài) |
+          | **Aggregation** | Hình thoi **rỗng** (`A o--- B`) | Quan hệ tổng thể–bộ phận lỏng (B vẫn sống nếu A bị hủy) | `Composite o--- Component` (cây thư mục chứa các file rời) |
+          | **Composition** | Hình thoi **đặc** (`A *--- B`) | Sở hữu vòng đời chặt (A tạo và hủy B cùng lúc) | `Order *--- OrderLine` (xóa Order thì OrderLine biến mất theo) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          class Car {
+              private final Engine engine = new Engine(); // Composition: Engine chết cùng Car
+              private List<Driver> drivers;               // Aggregation/Association: Driver tồn tại độc lập với Car
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý phân biệt trong code Java:** Nhìn lướt qua cùng là một field `private B b;`, nhưng dấu hiệu nhận diện **Composition** là `A` tự tạo/sở hữu độc quyền `B` (không chia sẻ `B` cho đối tượng khác), còn **Aggregation/Association** nhận `B` từ bên ngoài qua constructor/setter (DI).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt mũi tên kế thừa, hiện thực interface và quan hệ phụ thuộc trên sơ đồ UML như thế nào?"
+        knowledge: "Ký hiệu quan hệ trên UML Class Diagram: Generalization/Inheritance (nét liền + đầu tam giác rỗng — extends), Realization/Implementation (nét đứt + đầu tam giác rỗng — implements), và Dependency (nét đứt + mũi tên hở — sử dụng tạm thời qua tham số, biến cục bộ hoặc kiểu trả về)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân biệt ba mũi tên này qua **kiểu nét (liền hay đứt)** và **hình dạng đầu mũi tên (tam giác rỗng hay mũi tên hở)**: đầu tam giác rỗng nét liền là **kế thừa (`extends`)**, đầu tam giác rỗng nét đứt là **hiện thực (`implements`)**, còn mũi tên hở nét đứt là **phụ thuộc sử dụng tạm thời (Dependency)**.
+
+          **2. Bảng nhận diện nhanh ký hiệu UML**
+          | Quan hệ | Ký hiệu đường & mũi tên | Từ khóa Java tương ứng | Mức độ ghép nối |
+          | :--- | :--- | :--- | :--- |
+          | **Generalization (Kế thừa)** | Nét **liền** + đầu **tam giác rỗng** (`───▷`) | `class B extends A` | Chặt nhất (tĩnh lúc compile) |
+          | **Realization (Hiện thực)** | Nét **đứt** + đầu **tam giác rỗng** (`- - -▷`) | `class B implements I` | Lỏng (theo hợp đồng hành vi) |
+          | **Dependency (Phụ thuộc)** | Nét **đứt** + đầu **mũi tên hở** (`- - ->`) | Tham số hàm, biến cục bộ, kiểu trả về, `static` call | Yếu nhất (không giữ field lâu dài) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface DiscountStrategy {}                     // Interface
+          class VipDiscount implements DiscountStrategy {}  // Realization (- - -▷)
+          class SuperVipDiscount extends VipDiscount {}     // Generalization (───▷)
+          class OrderPricer {
+              long calc(DiscountStrategy s) { ... }         // Dependency (- - -> tới DiscountStrategy qua tham số)
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mẹo đọc UML Pattern nhanh:** Trong sơ đồ GoF Factory Method, lớp `ConcreteCreator` có đường **nét đứt mũi tên hở (`- - ->`)** trỏ sang `ConcreteProduct` — điều đó thể hiện `ConcreteCreator` *tạo và trả về* `ConcreteProduct` trong phương thức chứ không giữ nó làm thuộc tính lâu dài!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ biểu diễn một lần tương tác giữa các đối tượng bằng UML sequence diagram để kiểm tra phân chia trách nhiệm ra sao?"
+        knowledge: "Cách đọc và dựng UML Sequence Diagram cho một kịch bản pattern: xác định các lifeline (đối tượng tham gia), trục thời gian từ trên xuống, thông điệp đồng bộ/bất đồng bộ cùng giá trị trả về, thanh kích hoạt (activation bar) để phát hiện đối tượng nào đang điều phối quá nhiều hoặc gọi chéo rối rắm."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong **UML Sequence Diagram**, mỗi đối tượng tham gia là một cột **lifeline** với thời gian chạy từ trên xuống dưới; bằng cách quan sát các mũi tên thông điệp đồng bộ/bất đồng bộ và độ dài **activation bar**, ta phát hiện ngay đối tượng nào đang ôm quá nhiều điều phối hoặc gọi ngược vòng vèo.
+
+          **2. Cách dựng và kiểm tra trách nhiệm qua Sequence Diagram**
+          - **Thành phần chính:** `Lifeline` (từng object cụ thể), `Synchronous call` (mũi tên đặc `───>`), `Return` (mũi tên đứt `< - -`), `Async message` (mũi tên hở), `Activation bar` (thanh đứng thể hiện thời gian object đang thực thi) và khung điều kiện `alt`/`loop`.
+          - **Cách soi lỗi thiết kế từ Sequence Diagram:**
+            1. *Thấy một lifeline ôm hết 90% mũi tên đi ra còn các object khác chỉ là `get/set` thụ động:* Dấu hiệu **Anemic Domain / God Controller**.
+            2. *Thấy 2 object ping-pong gọi qua lại nhiều vòng:* Dấu hiệu **high coupling**, cần gom trách nhiệm về một bên hoặc dùng Mediator.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Sequence Diagram cho Command + Receiver:
+          Client ──execute()──> Invoker ──execute()──> SaveCommand ──save(doc)──> Document
+          Client <─ - - - - - - Invoker <─ - - - - - - SaveCommand <─ - - - - - - Document
+          (Invoker hoàn toàn không gọi thẳng Document — trách nhiệm điều phối hàng đợi tách sạch!)
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Class Diagram vs Sequence Diagram:** Class Diagram cho thấy *cấu trúc tĩnh* (ai chứa ai), còn Sequence Diagram phơi bày *hành vi động* (ai gọi ai theo thứ tự nào) — rất nhiều pattern có Class Diagram gần giống nhau nhưng Sequence Diagram hoàn toàn khác (ví dụ Observer thông báo fan-out vs Chain of Responsibility chuyển tiếp tuần tự).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đối chiếu sơ đồ UML với mã Java thực tế để phát hiện quan hệ chưa đúng với thiết kế dự kiến như thế nào?"
+        knowledge: "Kỹ thuật kiểm chứng Model-Code Alignment giữa UML và Java: đối chiếu trường giữ tham chiếu (association/composition), kiểu trả về và tham số phương thức (dependency), từ khóa extends/implements (generalization/realization), hướng điều hướng tham chiếu và mức độ đóng gói để phát hiện phụ thuộc ngược hoặc rò rỉ lớp cụ thể."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đối chiếu trực tiếp giữa **từng ký hiệu UML với cấu trúc mã Java** (trường `field`, chữ ký phương thức, `import`, `extends/implements`) để phát hiện **phụ thuộc ẩn, tham chiếu hai chiều trái thiết kế hoặc rò rỉ lớp cụ thể** mà sơ đồ kiến trúc vốn không cho phép.
+
+          **2. Bảng kiểm đối chiếu UML ↔ Java**
+          | Kiểm tra trên sơ đồ UML | Đối chiếu trong mã Java | Lỗi thiết kế thường phát hiện |
+          | :--- | :--- | :--- |
+          | **Association 1 chiều (`A ---> B`)** | Chỉ `A` có field kiểu `B` | `B` lại có field hoặc `import A` -> thành liên kết **2 chiều** trái thiết kế! |
+          | **Trỏ vào Interface (`───> I`)** | Field/param khai báo bằng `I` | Code lại ép kiểu `if (x instanceof ConcreteImpl)` -> phá vỡ abstraction! |
+          | **Composition (`A *--- B`)** | `A` tự quản lý và không lộ `B` ra ngoài | Getter trả về tham chiếu trực tiếp `List<B>` mutable cho bên ngoài sửa! |
+          | **Không có đường nối giữa `A` và `C`** | Không có `import C` trong `A` | `A` gọi `C.getInstance()` tĩnh -> tạo **phụ thuộc ẩn** ngoài sơ đồ! |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Sơ đồ UML thiết kế: OrderService ───> PaymentStrategy (chỉ biết interface)
+          // Nhưng đọc code Java thấy:
+          if (strategy instanceof MomoStrategy momo) { momo.setExtraToken(...); }
+          // => Phát hiện rò rỉ phụ thuộc vào Concrete class, phá vỡ tính đa hình của Strategy!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Giữ UML và Code luôn đồng bộ bằng công cụ sinh tự động:** Sơ đồ vẽ tay trên slide rất nhanh lỗi thời so với code thật; nên kết hợp công cụ trích xuất sơ đồ từ bytecode/code (hoặc ArchUnit / Spring Modulith Documenter) để kiểm chứng thiết kế định kỳ trên CI.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định những thuộc tính và phương thức nào thuộc về một đối tượng để giữ tính kết dính của lớp ra sao?"
+        knowledge: "Khái niệm Cohesion (mức độ gắn kết nội tại của lớp) và Information Expert: kiểm tra xem các phương thức của lớp có cùng thao tác trên cùng tập thuộc tính để phục vụ một trách nhiệm thống nhất hay không; nếu tồn tại nhiều nhóm thuộc tính và phương thức rời rạc không tương tác với nhau, cần tách lớp."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta áp dụng nguyên lý **Information Expert** và đo **tính kết dính (Cohesion — LCOM)**: một thuộc tính và phương thức nên nằm chung trong một lớp khi **phương thức đó thao tác trực tiếp trên chính các thuộc tính của lớp để thực hiện một trách nhiệm thống nhất**; nếu lớp chia thành nhiều cụm thuộc tính–phương thức rời rạc không chạm nhau, cần tách lớp.
+
+          **2. Hai nguyên tắc giữ High Cohesion cho một lớp**
+          1. **Information Expert (GRASP):** Giao hành vi cho đối tượng đang nắm giữ đầy đủ thông tin cần thiết để thực thi nó (ví dụ `Order` tự tính `calculateTotal()` từ danh sách `OrderLine` của chính nó thay vì đẩy ra một `OrderHelper` bên ngoài).
+          2. **Kiểm tra LCOM (Lack of Cohesion of Methods):** Nếu trong lớp `Customer` có 3 field `(street, city, zipCode)` chỉ được dùng bởi 2 hàm định dạng địa chỉ, còn 4 field khác chỉ dùng cho tính điểm thành viên -> hãy tách `Address` thành Value Object riêng và `LoyaltyAccount` riêng!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Low Cohesion: `ReportService` vừa giữ `dbUrl`, vừa giữ `smtpHost`, vừa giữ `fontSize` (3 cụm tách rời!)
+          // High Cohesion:
+          record Money(long amount, String currency) {
+              Money add(Money other) { /* thao tác trực tiếp trên amount & currency của chính nó */ }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Anemic Domain Model (Mô hình miền thiếu máu)":** Tách hết mọi method ra các lớp `*Service` tĩnh còn class `*Entity` chỉ toàn getter/setter khiến tính kết dính giảm mạnh và vi phạm Information Expert — hãy đưa các bất biến và phép tính gắn chặt với dữ liệu về đúng lớp miền sở hữu nó.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá tác động của coupling cao lên việc thay dependency hoặc viết kiểm thử độc lập như thế nào?"
+        knowledge: "Hệ quả của High/Tight Coupling: khi một lớp tự khởi tạo trực tiếp phụ thuộc cụ thể hoặc phụ thuộc vào nhiều lớp khác, không thể thay thế phụ thuộc bằng Stub/Fake khi viết unit test nhanh, dễ gây hiệu ứng dây chuyền khi sửa một module và cản trở tái sử dụng độc lập."
+        answer: |
+          **1. Trả lời trực diện**
+          **Coupling cao (Tight Coupling)** làm mỗi lớp dính chặt vào chi tiết cài đặt hoặc vòng đời của nhiều lớp khác, gây ra **3 hệ quả trực tiếp**: không thể tráo dependency khi đổi nhà cung cấp, **không thể viết unit test cô lập nhanh** (buộc phải boot cả DB/mạng), và làm thay đổi nhỏ lan thành **hiệu ứng domino**.
+
+          **2. Phân tích tác động cụ thể lên Thay thế & Kiểm thử**
+          - **Lên khả năng thay Dependency:** Nếu `InvoiceService` gọi thẳng `new MySqlInvoiceRepo()` và `new SendGridMailer()`, mọi thay đổi thư viện (sang Postgres hoặc SES) hay nâng cấp constructor của lớp dưới đều bắt buộc sửa và biên dịch lại `InvoiceService`.
+          - **Lên khả năng viết Unit Test:** Vì không có đường tiêm phụ thuộc qua interface (Constructor Injection), bài test cho công thức tính hóa đơn vô tình kết nối thật tới MySQL và gửi email thật — chạy chậm, dễ gãy và không kiểm soát được các kịch bản lỗi mạng!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Tight Coupling (Không test cô lập được):
+          class Billing { void pay() { new StripeClient("live_key").charge(); } }
+          // Loose Coupling (Dễ tráo & test trong <1ms):
+          class Billing {
+              private final PaymentPort port;
+              Billing(PaymentPort port) { this.port = port; } // Production: StripeAdapter; Test: FakePaymentPort!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Phân biệt Afferent ($C_a$) và Efferent ($C_e$) Coupling:** Coupling bằng 0 là bất khả thi (vì các lớp phải cộng tác với nhau), nhưng ta hướng tới **Loose Coupling vào Abstraction ổn định** thay vì **Tight Coupling vào Implementation hay thay đổi**.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "So sánh và lựa chọn các mẫu khởi tạo (Creational Patterns)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh Factory Method với Abstract Factory khi tạo các đối tượng có quan hệ về họ sản phẩm ra sao?"
+        knowledge: "So sánh GoF Factory Method và Abstract Factory: Factory Method dùng một phương thức tạo (thường qua kế thừa hoặc ghi đè ở lớp con) để tạo một sản phẩm đơn lẻ; Abstract Factory đóng gói một giao diện đối tượng chứa nhiều phương thức tạo nhằm sản xuất cả một họ sản phẩm liên quan bảo đảm tương thích lẫn nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          **Factory Method** tạo ra **một loại sản phẩm đơn lẻ** (thường thông qua kế thừa/ghi đè ở lớp con), còn **Abstract Factory** tạo ra **cả một họ (family) gồm nhiều sản phẩm liên quan** qua composition để bảo đảm mọi thành phần sinh ra luôn tương thích đồng bộ với nhau.
+
+          **2. Bảng so sánh Factory Method vs Abstract Factory**
+          | Tiêu chí | Factory Method | Abstract Factory |
+          | :--- | :--- | :--- |
+          | **Phạm vi sản phẩm** | **1 sản phẩm** (`createNotifier()`) | **Cả một họ sản phẩm** (`createButton()`, `createDialog()`, `createMenu()`) |
+          | **Cơ chế mở rộng chính** | Kế thừa (`Creator` -> `SubCreator` ghi đè method) | Composition (truyền đối tượng `ThemeFactory` vào client) |
+          | **Tính ràng buộc đồng bộ** | Không kiểm soát tương thích nhiều sản phẩm đi kèm | **Đảm bảo 100%** các sản phẩm cùng thuộc một họ (VD: cùng Windows hay macOS) |
+          | **Điểm dễ vs khó mở rộng** | Dễ thêm biến thể sản phẩm đơn; khó gom họ mới | Dễ thêm *họ sản phẩm mới*; **khó thêm loại sản phẩm mới** vào interface Factory |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Abstract Factory cho 2 họ nhà cung cấp Cloud (AWS vs GCP) gồm Storage + Queue đi cặp:
+          interface CloudInfraFactory { ObjectStorage createStorage(); MessageQueue createQueue(); }
+          // Client nhận CloudInfraFactory -> không bao giờ bị lỗi ghép nhầm AwsStorage với GcpQueue!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mối quan hệ giữa hai mẫu:** Bên trong một `AbstractFactory` thường cài đặt mỗi phương thức tạo của nó bằng một `FactoryMethod` (hoặc Prototype) — nhưng người phỏng vấn luôn muốn nghe bạn nhấn mạnh vào **ràng buộc tương thích của cả "họ sản phẩm"** để phân biệt Abstract Factory với Factory Method.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ quyết định khi nào nên dùng Builder thay vì constructor nhiều tham số cho một đối tượng Java như thế nào?"
+        knowledge: "Tiêu chí chọn Builder (Effective Java): khi lớp có nhiều tham số (đặc biệt nhiều tham số tùy chọn hoặc cùng kiểu dễ truyền nhầm), cần thiết lập từng bước dễ đọc (fluent API), muốn giữ đối tượng sản phẩm bất biến và kiểm tra invariant liên trường trước khi hoàn tất khởi tạo."
+        answer: |
+          **1. Trả lời trực diện**
+          Theo *Effective Java*, ta nên chuyển từ constructor sang **Builder Pattern** khi một lớp có **nhiều tham số (thường $\ge 4$–5 tham số)** — đặc biệt khi có nhiều tham số **tùy chọn** hoặc **cùng kiểu dữ liệu dễ truyền nhầm thứ tự** — đồng thời muốn đối tượng tạo ra **bất biến (immutable)** và kiểm tra ràng buộc liên trường trước khi cấp phát.
+
+          **2. Khi nào dùng Builder vs Constructor / Record**
+          - **Dùng Constructor / Record trực tiếp:** Ít tham số ($\le 3$–4), đều bắt buộc và khác kiểu rõ ràng (ví dụ `record Money(long amount, Currency currency)`).
+          - **Dùng Builder Pattern:**
+            1. *Telescoping Constructor Smell:* Có nhiều tham số tùy chọn gây ra 4–5 constructor nạp chồng khó đọc (`new HttpRequest(url, null, true, 5000, null, 3)`).
+            2. *Cùng kiểu dễ nhầm:* Ví dụ 4 tham số `int` (`connectTimeout, readTimeout, maxRetries, poolSize`).
+            3. *Xác thực trước khi tạo & Bất biến:* `build()` kiểm tra ràng buộc chéo (`startDate <= endDate`) rồi mới tạo object bất biến hoàn chỉnh (tránh dùng JavaBeans `setX()` làm đối tượng ở trạng thái dở dang!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          var req = HttpClientConfig.builder("https://api.shop.vn") // Tham số bắt buộc ép ngay ở builder(...)!
+                  .connectTimeoutMs(300)
+                  .readTimeoutMs(1000)
+                  .maxRetries(2)
+                  .build(); // Kiểm tra invariant và trả về immutable record!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy "Builder bỏ quên tham số bắt buộc đến tận runtime":** Nếu để mọi trường (kể cả `url` bắt buộc) làm hàm `.url(...)` tùy chọn, lập trình viên có thể quên gọi rồi mới nổ lỗi ở `build()`. Mẹo hay: ép các trường **bắt buộc** vào constructor của `Builder(requiredField)` hoặc dùng **Step/Staged Builder** để trình biên dịch bắt lỗi ngay lúc compile!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ đánh giá lợi ích và rủi ro của Singleton trong kiểm thử, quản lý trạng thái và xử lý đồng thời ra sao?"
+        knowledge: "Đánh đổi của Singleton Pattern: bảo đảm duy nhất một thể hiện toàn cục và tiết kiệm tài nguyên khởi tạo nặng, nhưng tạo phụ thuộc ẩn (hidden global state), gây khó khăn khi thay mock hoặc reset trạng thái giữa các unit test, tiềm ẩn race condition nếu có trạng thái thay đổi và cần cơ chế khởi tạo an toàn đa luồng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Singleton** tiết kiệm tài nguyên khi dùng chung một thực thể đắt tiền hoặc cấu hình bất biến, nhưng mang lại **rủi ro lớn**: tạo **trạng thái toàn cục ẩn** phá hỏng tính độc lập của unit test, khóa cứng phụ thuộc khó mock, và dễ gây **race condition** nếu chứa dữ liệu có thể thay đổi trong môi trường đa luồng.
+
+          **2. Đánh giá trên 3 khía cạnh cốt lõi**
+          1. **Kiểm thử (Testing):** Lời gọi tĩnh `MySingleton.getInstance()` che giấu dependency và không thể tráo bằng đa hình; nếu Singleton giữ trạng thái mutable, Test 1 làm bẩn dữ liệu khiến Test 2 chạy sau bị fail ngẫu nhiên.
+          2. **Quản lý trạng thái & Phạm vi:** Nhiều người nhầm Singleton là "duy nhất toàn hệ thống", nhưng thực tế nó chỉ duy nhất trong **1 ClassLoader / 1 JVM** — khi chạy 5 pod Kubernetes hoặc lưu dữ liệu theo từng request (`currentUser`), nó gây sai lệch hoặc rò rỉ dữ liệu giữa các user!
+          3. **Xử lý đồng thời (Concurrency):** Khởi tạo lười không đồng bộ tạo 2 instance; DCL thiếu `volatile` gây unsafe publication; và bản thân Singleton có 1 instance **không** tự làm cho `HashMap`/`int` bên trong nó an toàn luồng.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          - Nên tránh: `OrderService` gọi tĩnh `TaxConfigSingleton.getInstance().getRate()`.
+          - Nên làm: Dùng **DI Container (Singleton Bean Scope)** tiêm `TaxConfig` qua constructor!
+            -> Runtime vẫn chỉ có đúng 1 instance dùng chung, nhưng Unit Test truyền mock thoải mái!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Nếu buộc phải viết GoF Singleton trong Java thuần:** Ưu tiên **Enum Singleton** (`enum Foo { INSTANCE; }`, chống cả Reflection & Serialization tự nhiên) hoặc **Initialization-on-Demand Holder** (lazy & thread-safe nhờ JVM class initialization), và giữ bên trong nó **bất biến hoặc phi trạng thái**.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ xác định khi nào cần sao chép đối tượng theo mẫu Prototype thay vì tạo mới từ đầu như thế nào?"
+        knowledge: "Tiêu chí áp dụng Prototype Pattern: khi chi phí khởi tạo đối tượng từ đầu rất lớn (tải cấu hình nặng, tính toán phức tạp), khi muốn tạo bản sao từ đối tượng mẫu đã cấu hình sẵn lúc chạy mà không phụ thuộc vào lớp cụ thể của nó, kèm lưu ý phân biệt shallow copy và deep copy."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **Prototype Pattern** thay vì `new` mới từ đầu khi **chi phí khởi tạo ban đầu rất đắt** (như đọc DB/tài nguyên nặng, dựng cây cấu hình phức tạp) hoặc khi client cần nhân bản một đối tượng mẫu đã cấu hình động lúc chạy mà **không biết (hoặc không muốn phụ thuộc vào) lớp cụ thể** của nó.
+
+          **2. Ba tình huống phù hợp và Bẫy Shallow vs Deep Copy**
+          - **Khi nào nên dùng Prototype:**
+            1. Tạo đối tượng tốn hàng trăm ms (nạp template báo cáo, bản đồ game, rule tree) -> tạo 1 bản mẫu chuẩn rồi `clone()`/sao chép bộ nhớ trong vài microsecond.
+            2. Hệ thống giữ một *Prototype Registry* chứa các cấu hình mẫu đã tùy biến lúc runtime để nhân bản theo khóa tên.
+            3. Cần bảo vệ bất biến hoặc tách snapshot trước khi chỉnh sửa (tránh đột biến nhầm bản gốc).
+          - **Lưu ý sống còn — Shallow Copy vs Deep Copy:** `Object.clone()` mặc định trong Java chỉ copy nông (shallow copy) -> hai đối tượng sao chép sẽ **chia sẻ chung tham chiếu tới `List`/object lồng bên trong**, sửa bản sao làm hỏng luôn bản gốc!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Ưu tiên Copy Constructor / copy() method tường minh thay cho `Cloneable` lỗi thời của Java:
+          record ReportTemplate(String title, List<String> sections) {
+              ReportTemplate copyWithTitle(String newTitle) {
+                  return new ReportTemplate(newTitle, List.copyOf(sections)); // Deep/immutable copy an toàn!
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy `Cloneable` trong Java:** Josh Bloch (*Effective Java*) khuyên tránh implement `Cloneable` vì nó là giao diện đánh dấu lỗi thiết kế (không khai báo phương thức `clone()`, bỏ qua constructor và dễ sót field mutable); hãy viết **Copy Constructor** hoặc phương thức **`copy()`** tường minh.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "So sánh và lựa chọn các mẫu cấu trúc (Structural Patterns)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân biệt Adapter và Facade khi cần làm việc với một thư viện bên ngoài có giao diện phức tạp ra sao?"
+        knowledge: "So sánh GoF Adapter và Facade: Adapter chuyển đổi một giao diện không tương thích hiện có sang đúng interface mà client hoặc domain đã định nghĩa sẵn (thường bọc 1-1); Facade tạo ra một giao diện mới đơn giản hóa cho một hệ thống con phức tạp gồm nhiều lớp để giảm độ khó khi sử dụng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Adapter** dùng để **chuyển đổi** một giao diện không tương thích có sẵn sang đúng **interface mà client đã định nghĩa trước** (thường bọc 1-1), còn **Facade** dùng để **đơn giản hóa** một hệ thống con phức tạp gồm nhiều lớp bằng cách tạo ra một giao diện mới gọn nhẹ ở phía trước.
+
+          **2. Bảng so sánh Adapter vs Facade**
+          | Tiêu chí | Adapter | Facade |
+          | :--- | :--- | :--- |
+          | **Vấn đề giải quyết** | Hai bên không khớp nhau về chữ ký/mô hình dữ liệu | Hệ thống con quá phức tạp (nhiều bước khởi tạo, nhiều lớp) |
+          | **Giao diện đầu ra** | Phải tuân thủ **interface có sẵn** mà client kỳ vọng | Định nghĩa **một interface mới** đơn giản cho các ca dùng phổ biến |
+          | **Phạm vi bọc** | Thường bọc **1 đối tượng/thư viện** sang 1 interface | Thường bọc **cả một subsystem** gồm nhiều lớp/dịch vụ |
+          | **Thay thế đa hình** | Hỗ trợ tráo đổi nhiều đối tác cùng qua 1 interface chung | Giảm coupling nhưng không bắt buộc tráo đổi đa hình nhiều backend |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Adapter: Domain định nghĩa sẵn `SmsSender.send(phone, text)`, bọc SDK Twilio có `TwilioMsg.create(...)`.
+          class TwilioAdapter implements SmsSender {
+              public void send(String phone, String text) { twilioClient.postMessage(phone, text); }
+          }
+          // Facade: Gom 4 lớp phức tạp (Codec, BitrateReader, AudioMixer, FileWriter) thành 1 hàm gọn:
+          class VideoConverterFacade { File convertMp4ToHls(File input) { ... } }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Kết hợp thực tế (Anti-Corruption Layer):** Khi tích hợp một SDK đối tác vừa phức tạp vừa lệch mô hình miền, lớp biên thực chất vừa đóng vai trò **Facade** (gom nhiều bước gọi SDK) vừa là **Adapter** (chuyển đổi sang interface domain của bạn).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ so sánh Bridge với sử dụng kế thừa nhiều tầng khi hai khía cạnh của đối tượng biến đổi độc lập như thế nào?"
+        knowledge: "Giải pháp Bridge Pattern cho bài toán bùng nổ lớp con (Cartesian Product): khi một thực thể có hai chiều biến thiên trực giao (như Hình dạng x Nền tảng vẽ, hoặc Thông báo x Kênh gửi), thay vì tạo M x N lớp con bằng kế thừa nhiều tầng, tách thành hai phân cấp Abstraction và Implementation nối với nhau qua composition."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi một thực thể có **hai chiều biến đổi độc lập (trực giao)** với $M$ loại ở chiều 1 và $N$ loại ở chiều 2, kế thừa nhiều tầng sẽ gây **bùng nổ tổ hợp $M \times N$ lớp con**; **Bridge Pattern** tách riêng thành hai phân cấp kế thừa và nối chúng qua **composition**, giúp số lớp chỉ còn **$M + N$**.
+
+          **2. Bảng so sánh Kế thừa nhiều tầng vs Bridge Pattern**
+          | Tiêu chí | Kế thừa nhiều tầng | Bridge Pattern |
+          | :--- | :--- | :--- |
+          | **Số lượng lớp phải viết** | **$M \times N$** (VD: $4 \times 3 = 12$ lớp) | **$M + N$** (VD: $4 + 3 = 7$ lớp) |
+          | **Khi thêm 1 biến thể ở chiều 2** | Phải viết thêm $M$ lớp con mới! | Chỉ thêm **1 lớp duy nhất** bên nhánh Implementor |
+          | **Gắn kết** | Tĩnh lúc biên dịch | Linh hoạt thay đổi cầu nối lúc chạy qua Composition |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Chiều 1 (Abstraction): Loại thông báo (Alert, Receipt)
+          // Chiều 2 (Implementor): Kênh gửi (Email, Sms, Push)
+          interface DeliveryChannel { void deliver(String title, String body); }
+          abstract class Notification {
+              protected final DeliveryChannel channel; // Cầu nối Composition!
+              Notification(DeliveryChannel channel) { this.channel = channel; }
+              abstract void notifyUser(String detail);
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bridge khác Strategy ở điểm nào?** Cả hai đều dùng composition ủy quyền, nhưng *Strategy* tập trung thay đổi một *thuật toán đơn lẻ* cho một đối tượng, còn *Bridge* nhằm **tách đôi hai phân cấp lớp lớn** (Abstraction hierarchy $\leftrightarrow$ Implementation hierarchy) để hai phía tiến hóa hoàn toàn độc lập ngay từ thiết kế ban đầu.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận biết khi nào Composite phù hợp để biểu diễn cấu trúc cây và thao tác leaf/composite thống nhất ra sao?"
+        knowledge: "Tiêu chí áp dụng Composite Pattern: bài toán có cấu trúc phân cấp phần–toàn thể dạng cây (như thư mục–tệp, biểu thức lồng nhau) và client cần xử lý đồng nhất cả phần tử đơn (Leaf) lẫn nhóm chứa phần tử con (Composite) qua một giao diện Component chung mà không phải rẽ nhánh kiểm tra loại."
+        answer: |
+          **1. Trả lời trực diện**
+          **Composite Pattern** phù hợp khi dữ liệu có cấu trúc **cây phân cấp phần–toàn thể (tree)** và client cần thao tác **đồng nhất** trên cả phần tử lá đơn lẻ (**Leaf**) lẫn nhóm lồng nhau (**Composite**) thông qua cùng một giao diện chung mà không phải `if (node instanceof Folder)`.
+
+          **2. Ba dấu hiệu nhận biết nên dùng Composite**
+          1. **Cấu trúc đệ quy tự nhiên:** Menu–submenu, Thư mục–tệp, Tổ chức phòng ban–nhân viên, Biểu thức toán học/lọc điều kiện (`AND(eq(...), OR(...))`), Bảng giá gói sản phẩm (Combo chứa sản phẩm lẻ hoặc Combo con).
+          2. **Thao tác tổng hợp đệ quy:** Một hàm như `size()`, `price()`, `evaluate()` trên nút cha là kết quả tổng hợp tự nhiên từ các nút con.
+          3. **Client không muốn phân biệt đơn lẻ vs nhóm:** Mã gọi chỉ làm việc với `Node.compute()`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface PriceItem { long totalPrice(); } // Component chung
+          record SingleProduct(long price) implements PriceItem {
+              public long totalPrice() { return price; }
+          }
+          record BundleCombo(List<PriceItem> children) implements PriceItem {
+              public long totalPrice() { return children.stream().mapToLong(PriceItem::totalPrice).sum(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đánh đổi giữa Tính đồng nhất (Transparency) vs An toàn kiểu (Type Safety):** Nếu đặt hàm `add(Component)` và `remove(Component)` lên tận interface `Component` chung, lớp `Leaf` sẽ phải ném `UnsupportedOperationException`; ngược lại đặt riêng trên `Composite` thì an toàn kiểu lúc biên dịch nhưng client khi dựng cây cần biết kiểu `Composite`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ giải thích vì sao Decorator phù hợp để bổ sung hành vi từng lớp mà không tạo nhiều lớp con như thế nào?"
+        knowledge: "Cơ chế Wrapper lồng nhau của Decorator Pattern: cùng triển khai một interface với đối tượng gốc và giữ tham chiếu tới đối tượng được bọc, cho phép gắn thêm trách nhiệm (logging, caching, nén, mã hóa) động lúc chạy và xếp chồng nhiều tổ hợp hành vi mà không gây bùng nổ lớp con kế thừa."
+        answer: |
+          **1. Trả lời trực diện**
+          **Decorator Pattern** tránh bùng nổ lớp con bằng cách dùng các **wrapper cùng triển khai một interface với đối tượng gốc** và giữ tham chiếu tới lớp kế tiếp; nhờ vậy ta có thể **xếp chồng từng lớp hành vi bổ sung (logging, caching, retry, encryption) một cách động lúc chạy** theo mọi tổ hợp.
+
+          **2. Cơ chế hoạt động của chuỗi Wrapper**
+          - Mỗi Decorator *vừa là* `Component` (`implements Component`), *vừa có* một `Component` bên trong (`private final Component delegate`).
+          - Khi phương thức được gọi, Decorator chạy phần tiền xử lý/hậu xử lý của mình rồi **ủy quyền (delegate)** tiếp cho đối tượng bên trong.
+          - Với $N$ tính năng bổ sung độc lập, thay vì viết $2^N$ lớp con kế thừa, ta chỉ cần đúng $N$ lớp Decorator và lắp ghép tùy ý lúc cấu hình!
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface DataSink { void write(String data); }
+          // Xếp chồng 3 lớp linh hoạt lúc chạy mà không sửa FileDataSink gốc (đạt OCP!):
+          DataSink sink = new LoggingSink(new EncryptingSink(new CompressingSink(new FileDataSink())));
+          sink.write("sensitive-report");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy thứ tự lồng Decorator (Order Matters!):** `Encrypting(Compressing(sink))` nén trước rồi mã hóa (tốt!), nhưng đảo ngược `Compressing(Encrypting(sink))` sẽ nén dữ liệu đã mã hóa ngẫu nhiên (không nén được gì!). Ngoài ra xếp chồng 6–7 tầng wrapper sẽ làm stack trace dài khi debug — có thể bọc việc lắp ráp vào một Factory/Builder gọn gàng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ phân biệt Proxy với Decorator theo mục tiêu kiểm soát truy cập và mở rộng hành vi ra sao?"
+        knowledge: "So sánh GoF Proxy và Decorator dù cùng dùng cấu trúc wrapper: Decorator tập trung cộng thêm hoặc biến đổi trách nhiệm hành vi và thường do client chủ động lồng nhiều lớp; Proxy đóng vai trò đại diện kiểm soát truy cập, khởi tạo trễ (lazy init), bảo mật, cache hoặc gọi từ xa tới đối tượng thật."
+        answer: |
+          **1. Trả lời trực diện**
+          Dù có cấu trúc lớp bọc (wrapper) gần giống nhau, **Decorator** tập trung **cộng thêm hoặc biến đổi hành vi chức năng** do client chủ động lắp ghép nhiều lớp, còn **Proxy** đóng vai trò **người đại diện trung gian kiểm soát truy cập, vòng đời hoặc vị trí mạng** thay mặt cho đối tượng thật.
+
+          **2. Bảng phân biệt Proxy vs Decorator**
+          | Tiêu chí | Decorator | Proxy |
+          | :--- | :--- | :--- |
+          | **Ý định (Intent)** | Bổ sung tính năng xếp chồng (nén, mã hóa, định dạng, logging) | Kiểm soát truy cập (bảo mật, lazy loading, cache, remote RPC) |
+          | **Ai quản lý vòng đời đối tượng thật?** | Client tạo đối tượng gốc rồi truyền vào Decorator | Proxy thường **tự tạo hoặc tự quản lý** lúc gọi (như Virtual/Remote Proxy) |
+          | **Số tầng lồng nhau** | Thường xếp chồng nhiều lớp linh hoạt | Thường chỉ có **1 lớp đại diện** đứng trước đối tượng thật |
+          | **Khả năng từ chối gọi gốc** | Hiếm — chủ yếu bao quanh hành vi | Phổ biến — có thể chặn quyền (`Protection Proxy`) hoặc trả cache (`Caching Proxy`) không gọi gốc |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Proxy (Bảo mật / Lazy): Client chỉ nhận DocumentService (không biết bên dưới là Proxy):
+          class SecureDocumentProxy implements DocumentService {
+              public String read(User u, String id) {
+                  if (!u.hasPermission(id)) throw new SecurityException("Denied"); // Kiểm soát truy cập!
+                  return realService.read(u, id);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Proxy trong Spring/JPA ngoài đời thực:** `@Transactional`, `@Cacheable`, `@PreAuthorize` và Hibernate lazy-loading đều hoạt động dựa trên **Dynamic Proxy** — một cái bẫy kinh điển là **self-invocation** (hàm trong cùng class gọi `this.method()` sẽ đi vòng qua Proxy và mất luôn transaction/cache!).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ quyết định khi nào Flyweight có thể giảm chi phí bộ nhớ và những trạng thái nào cần tách khỏi đối tượng dùng chung như thế nào?"
+        knowledge: "Nguyên lý tối ưu bộ nhớ của Flyweight Pattern: áp dụng khi hệ thống tạo số lượng cực lớn đối tượng giống nhau phần dữ liệu cốt lõi; tách trạng thái thành Intrinsic State (bất biến, chia sẻ bên trong Flyweight) và Extrinsic State (biến thiên theo ngữ cảnh, do client lưu và truyền vào khi gọi)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chỉ dùng **Flyweight Pattern** khi phân tích bộ nhớ (profiler) chứng minh hệ thống tạo **hàng trăm nghìn đến hàng triệu đối tượng** trùng lặp phần dữ liệu nặng; khi đó ta tách phần **Intrinsic State (bất biến, dùng chung)** giữ bên trong Flyweight và đẩy **Extrinsic State (biến thiên theo ngữ cảnh)** ra ngoài cho client truyền vào lúc gọi.
+
+          **2. Phân tách Intrinsic vs Extrinsic State**
+          - **Intrinsic State (Bên trong Flyweight — Bất biến & Chia sẻ):** Dữ liệu giống nhau giữa hàng nghìn thực thể và **tuyệt đối không thay đổi** (ví dụ: font chữ, dữ liệu hình ảnh 3D/sprite của một loại cây, siêu dữ liệu mã sản phẩm).
+          - **Extrinsic State (Bên ngoài — Do Client giữ và truyền vào):** Tọa độ `(x, y)`, kích thước, màu riêng, thời điểm hiển thị của từng thực thể cụ thể trên màn hình.
+          - **Flyweight Factory:** Quản lý cache các Flyweight đã tạo (tương tự `Integer.valueOf` cache `-128..127` hay `String.intern()`).
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Rừng 1.000.000 cây: chỉ tạo 3 TreeType Flyweight (Oak, Pine, Birch) chứa mesh/texture nặng!
+          record TreeType(String name, byte[] heavyTexture) {} // Intrinsic: bất biến, chia sẻ
+          record TreeInstance(int x, int y, TreeType type) {}  // Extrinsic: chỉ giữ tọa độ nhẹ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Đánh đổi RAM vs CPU:** Flyweight tiết kiệm RAM cực mạnh nhưng tốn thêm một chút CPU để tra cứu hoặc truyền extrinsic state — tuyệt đối không tối ưu sớm bằng Flyweight nếu chỉ có vài nghìn đối tượng nhẹ, và bắt buộc đảm bảo Intrinsic State là **bất biến (immutable)** để không bị lỗi đồng thời hay sửa nhầm cho tất cả các thực thể dùng chung!
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "So sánh và lựa chọn các mẫu hành vi (Behavioral Patterns)"
+    questions:
+      - index: 0
+        question: "Bạn sẽ so sánh Strategy với State khi hành vi phụ thuộc vào thuật toán được chọn hoặc trạng thái hiện tại ra sao?"
+        knowledge: "So sánh Strategy và State Pattern: Strategy đóng gói các thuật toán độc lập có thể hoán đổi từ bên ngoài (các chiến lược không biết nhau); State đóng gói hành vi gắn với từng trạng thái vòng đời của Context và các State thường tham gia điều khiển chuyển tiếp sang State kế tiếp dựa trên quy tắc vòng đời."
+        answer: |
+          **1. Trả lời trực diện**
+          **Strategy** và **State** có UML gần như giống hệt nhau, nhưng **Strategy** dùng để client **chọn và tráo đổi các thuật toán độc lập** hoàn toàn không biết nhau, còn **State** dùng để **mô hình hóa vòng đời chuyển trạng thái** nơi bản thân các trạng thái có thể biết và điều khiển chuyển tiếp sang trạng thái kế tiếp.
+
+          **2. Bảng so sánh Strategy vs State**
+          | Tiêu chí | Strategy | State |
+          | :--- | :--- | :--- |
+          | **Ý định chính** | Thay thế thuật toán xử lý cho cùng một tác vụ | Thay đổi hành vi và quy tắc hợp lệ khi vòng đời đổi trạng thái |
+          | **Mối liên hệ giữa các lớp con** | **Độc lập hoàn toàn** (không biết chiến lược khác tồn tại) | Thường **biết trạng thái kế tiếp** để chuyển tiếp (`Pending -> Paid`) |
+          | **Ai quyết định thay đổi?** | Client bên ngoài chủ động truyền vào | Context hoặc chính State hiện tại tự chuyển khi có sự kiện |
+          | **Ví dụ điển hình** | Thuật toán sắp xếp, tính phí ship, chiến lược nén | Vòng đời đơn hàng (`Draft`, `Paid`, `Shipped`, `Cancelled`) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // State: Trạng thái hiện tại tự quyết định bước hợp lệ tiếp theo:
+          interface OrderState { OrderState pay(); OrderState ship(); }
+          class DraftState implements OrderState {
+              public OrderState pay() { return new PaidState(); } // Tự chuyển sang PaidState!
+              public OrderState ship() { throw new IllegalStateException("Cannot ship unpaid draft!"); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý State trong hệ thống Persistence/ORM:** Nếu Context là một JPA Entity lưu xuống DB, thường ta lưu trạng thái dạng `enum OrderStatus` trong Entity rồi ánh xạ sang State object (hoặc gắn hành vi trực tiếp trên các hằng `enum` của Java) để vừa giữ được ưu điểm của State Pattern vừa lưu DB đơn giản.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phân biệt Observer với việc gọi trực tiếp nhiều đối tượng theo sự kiện và đánh giá chi phí phụ thuộc như thế nào?"
+        knowledge: "Cơ chế Publish–Subscribe một–nhiều của Observer Pattern: Subject chỉ biết giao diện Observer trừu tượng thay vì gọi cứng từng lớp đích cụ thể, giúp thêm hoặc bớt bên lắng nghe lúc chạy mà không sửa Subject; đổi lại cần quản lý hủy đăng ký (tránh memory leak), thứ tự thông báo và độ khó lần vết luồng điều khiển."
+        answer: |
+          **1. Trả lời trực diện**
+          So với gọi trực tiếp nhiều lớp cụ thể, **Observer Pattern** đảo ngược chiều phụ thuộc để **Subject chỉ biết một interface `Observer` chung**, giúp tự do gắn/gỡ người nghe lúc chạy mà không sửa Subject — đổi lại phải trả chi phí **quản lý vòng đời đăng ký (memory leak)**, tính bất định của thứ tự thông báo và **khó lần vết luồng điều khiển**.
+
+          **2. Bảng so sánh Gọi trực tiếp vs Observer Pattern**
+          | Tiêu chí | Gọi trực tiếp các đối tượng đích | Observer Pattern |
+          | :--- | :--- | :--- |
+          | **Phụ thuộc của Subject** | Phụ thuộc cứng vào mọi lớp đích (`Email`, `Sms`, `Audit`) | Chỉ phụ thuộc vào 1 interface `Observer` trừu tượng |
+          | **Mở rộng thêm người nghe (OCP)** | Phải sửa code của Subject mỗi lần thêm đích | Chỉ đăng ký thêm `Observer` mới lúc chạy/khởi động |
+          | **Độ rõ luồng điều khiển** | Rất rõ trên call stack, thứ tự chạy tường minh | Ẩn luồng (indirection), khó biết có bao nhiêu listener đang chạy |
+          | **Rủi ro bộ nhớ & Lỗi** | Không bị giữ tham chiếu thừa | **Lapsed Listener Problem** (quên `unsubscribe` gây memory leak) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface OrderListener { void onOrderPlaced(String orderId); }
+          class OrderPublisher {
+              private final List<OrderListener> listeners = new CopyOnWriteArrayList<>();
+              void publish(String orderId) { listeners.forEach(l -> l.onOrderPlaced(orderId)); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hai bẫy kinh điển của Observer:**
+            1. *Lapsed Listener Memory Leak:* Subject sống suốt vòng đời app giữ tham chiếu mạnh tới Observer ngắn hạn (ví dụ UI view) mà quên `removeListener()` -> không thể GC!
+            2. *Một Observer ném Exception làm đứt chuỗi:* Nếu gọi tuần tự trong vòng `for` không bọc `try-catch` (hoặc không tách bất đồng bộ), Observer #1 lỗi sẽ chặn mất Observer #2 và #3!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ nhận biết trường hợp Chain of Responsibility giúp chọn handler thích hợp thay cho khối điều kiện dài ra sao?"
+        knowledge: "Tiêu chí áp dụng Chain of Responsibility: yêu cầu cần đi qua nhiều bộ xử lý tiềm năng theo chuỗi mà tại thời điểm gửi client không cần biết mắt xích nào sẽ xử lý hoặc khi nào chuỗi dừng; phù hợp khi danh sách bước kiểm tra, phê duyệt hoặc thứ tự lọc cần cấu hình linh hoạt."
+        answer: |
+          **1. Trả lời trực diện**
+          **Chain of Responsibility** phù hợp thay thế cho chuỗi `if/else if` dài khi một yêu cầu cần đi qua **nhiều bộ kiểm tra hoặc bộ xử lý tiềm năng** theo trình tự động, nơi người gửi **không cần biết mắt xích nào sẽ xử lý (hoặc chặn lại)** và thứ tự/số lượng mắt xích cần thay đổi linh hoạt lúc chạy.
+
+          **2. Hai biến thể thực tế của Chain of Responsibility**
+          - **Biến thể 1 — Dừng ở mắt xích xử lý đầu tiên (Pure GoF):** Phê duyệt chi phí theo hạn mức (`TeamLead -> Manager -> Director`): ai đủ quyền thì duyệt và kết thúc chuỗi.
+          - **Biến thể 2 — Bộ lọc tuần tự (Pipeline / Interceptor / Servlet Filter):** Mọi mắt xích có thể cùng kiểm tra/biến đổi request rồi chuyển tiếp (`AuthFilter -> RateLimitFilter -> LoggingFilter -> Controller`), hoặc chặn sớm nếu không hợp lệ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface ApprovalHandler {
+              boolean handle(long amount); // true nếu đã duyệt hoặc chặn xong, false/delegate cho next!
+          }
+          // Lắp chuỗi động: authCheck -> fraudCheck -> balanceCheck -> execute!
+          // Thêm bước kiểm tra mới chỉ cần chèn 1 Handler vào danh sách, không sửa khối if/else khổng lồ!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Hai lỗi hay gặp:** Quên xử lý **fallback ở cuối chuỗi** (yêu cầu đi hết chuỗi mà không mắt xích nào nhận xử lý -> mất âm thầm), hoặc trong pipeline có thể tạo vòng lặp nếu cấu hình sai `next`! Khi thứ tự mắt xích cố định và không có nhiều biến thể cấu hình, một danh sách `List<Validator>` chạy vòng `for` thường gọn nhẹ hơn tự viết linked-list `setNext()`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ đánh giá khi nào Command phù hợp để lưu lịch sử thao tác hoặc đưa công việc vào hàng đợi như thế nào?"
+        knowledge: "Ý tưởng đóng gói yêu cầu thành đối tượng (Reification) của Command Pattern: biến một lời gọi hành động cùng tham số thành một đối tượng độc lập hỗ trợ đưa vào hàng đợi thực thi bất đồng bộ, ghi nhật ký phục hồi, lập lịch hoãn thực thi và cài đặt undo/redo bằng cách lưu kèm trạng thái đảo ngược."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn **Command Pattern** khi cần biến một lời gọi phương thức thành **một đối tượng dữ liệu độc lập (first-class object)** để có thể **xếp vào hàng đợi (queue), lập lịch chạy trễ, ghi nhật ký (audit/WAL), retry lại sau crash hoặc hỗ trợ Undo/Redo**.
+
+          **2. Bốn năng lực chỉ có khi đóng gói hành động thành Command Object**
+          1. **Tách người yêu cầu (Invoker) khỏi người thực thi (Receiver):** Button/Scheduler/Queue chỉ cần gọi `command.execute()` mà không cần biết lệnh đó sửa văn bản hay gọi API thanh toán.
+          2. **Undo / Redo:** Mỗi Command lưu kèm trạng thái trước khi sửa (hoặc kết hợp Memento) để thực hiện `undo()`.
+          3. **Queueing & Scheduling:** Lưu Command vào `BlockingQueue` hoặc serialize xuống đĩa/broker cho worker xử lý sau.
+          4. **Macro Commands & Audit Log:** Gom nhiều lệnh con thành 1 giao dịch nhóm và lưu lịch sử chính xác các thao tác đã chạy.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          interface EditorCommand { void execute(); void undo(); }
+          class InsertTextCommand implements EditorCommand {
+              private final StringBuilder doc; private final String text;
+              InsertTextCommand(StringBuilder doc, String text) { this.doc = doc; this.text = text; }
+              public void execute() { doc.append(text); }
+              public void undo() { doc.delete(doc.length() - text.length(), doc.length()); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Khi chỉ cần truyền một hàm callback đơn giản không có `undo()` hay trạng thái:** Trong Java 8+, một `Runnable` / Lambda đã đủ dùng — chỉ dựng đầy đủ lớp `Command` khi bạn thực sự cần `undo()`, metadata, serialize vào queue hoặc nhiều phương thức quản lý vòng đời lệnh.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xác định khi nào Iterator giúp người dùng duyệt một tập hợp mà không cần biết cấu trúc lưu trữ ra sao?"
+        knowledge: "Vai trò tách rời thuật toán duyệt của Iterator Pattern: cung cấp giao diện duyệt tuần tự thống nhất (như Iterator/Iterable trong Java) để client duyệt mảng, cây, đồ thị hoặc luồng phân trang lười mà không làm lộ cấu trúc dữ liệu nội bộ của tập hợp và hỗ trợ nhiều con trỏ duyệt đồng thời."
+        answer: |
+          **1. Trả lời trực diện**
+          **Iterator Pattern** phù hợp khi cần cung cấp một cách **duyệt phần tử thống nhất** cho client bất kể bên dưới dữ liệu lưu bằng **mảng, cây, đồ thị hay luồng phân trang lười (lazy pagination từ DB/API)**, đồng thời giữ kín cấu trúc nội bộ và hỗ trợ **nhiều lượt duyệt độc lập song song**.
+
+          **2. Lợi ích thực tế trong Java**
+          - **Che giấu biểu diễn nội bộ:** Client dùng `for (Item x : catalog)` (`Iterable<Item>`) mà không biết bên dưới là `ArrayList`, `TreeMap`, hay gọi từng trang REST API 50 bản ghi mỗi lần (`hasNext()` tự fetch trang tiếp theo!).
+          - **Tách trạng thái duyệt khỏi tập hợp:** Con trỏ vị trí nằm trong đối tượng `Iterator` riêng, nên hai vòng lặp lồng nhau hoặc hai luồng có thể duyệt cùng một tập hợp độc lập với vị trí khác nhau.
+          - **Hỗ trợ nhiều cách duyệt:** Cùng một cây có thể cấp `bfsIterator()` và `dfsIterator()` qua cùng giao diện `Iterator<T>`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Lazy API Pagination Iterator: Client chỉ dùng while (it.hasNext()) không cần tự quản lý page cursor!
+          class PagedApiIterator<T> implements Iterator<T> {
+              private Queue<T> buffer = new ArrayDeque<>();
+              private String nextCursor = "START";
+              public boolean hasNext() { if (buffer.isEmpty() && nextCursor != null) fetchNextPage(); return !buffer.isEmpty(); }
+              public T next() { return buffer.remove(); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Bẫy sửa tập hợp trong khi đang duyệt (`ConcurrentModificationException`):** Cần quyết định rõ giữa *Fail-Fast Iterator* (phát hiện thay đổi cấu trúc bằng `modCount` để báo lỗi sớm) và *Snapshot/Weakly Consistent Iterator* (như `CopyOnWriteArrayList` hoặc `ConcurrentHashMap` trong Java); đồng thời nhớ rằng `Iterator.hasNext()` phải thuần túy hoặc idempotent (gọi `hasNext()` 2 lần liên tiếp không được làm mất phần tử!).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ phân biệt Template Method với Strategy theo vị trí mở rộng hành vi bằng kế thừa hoặc composition như thế nào?"
+        knowledge: "So sánh cơ chế tái sử dụng khung thuật toán: Template Method đặt bộ khung cố định ở lớp cha trừu tượng và dùng kế thừa cho lớp con ghi đè các bước mở rộng (gắn kết lúc biên dịch); Strategy dùng composition ủy quyền bước biến thiên sang đối tượng bên ngoài (linh hoạt hoán đổi lúc chạy và dễ kết hợp độc lập)."
+        answer: |
+          **1. Trả lời trực diện**
+          Cả hai đều chia sẻ một khung thuật toán chung, nhưng **Template Method** cố định khung ở lớp cha và mở rộng từng bước bằng **kế thừa (cố định lúc biên dịch)**, còn **Strategy** dùng **composition** để ủy quyền phần biến đổi ra bên ngoài (hoán đổi linh hoạt lúc chạy và dễ kiểm thử tách biệt).
+
+          **2. Bảng so sánh Template Method vs Strategy**
+          | Tiêu chí | Template Method | Strategy |
+          | :--- | :--- | :--- |
+          | **Cơ chế mở rộng** | **Inheritance** (lớp con `@Override` các bước `protected`) | **Composition** (tiêm đối tượng `Strategy` qua constructor/tham số) |
+          | **Thời điểm gắn hành vi** | **Tĩnh lúc biên dịch** (muốn đổi bước phải tạo lớp con khác) | **Động lúc chạy** (hoán đổi biến thể bằng một tham số/lambda) |
+          | **Mức độ ghép nối** | Chặt hơn — lớp con phụ thuộc khung lớp cha (`Hollywood Principle`) | Lỏng — các Strategy độc lập hoàn toàn với Context |
+          | **Khi có nhiều bước biến đổi độc lập** | Gây bùng nổ lớp con tổ hợp | Dễ kết hợp nhiều Strategy nhỏ độc lập vào cùng Context |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Template Method: `final` giữ khung cố định, lớp con chỉ override bước `parseData()`:
+          abstract class DataImporter {
+              public final void importFile(Path p) { open(p); parseData(); save(); }
+              protected abstract void parseData();
+          }
+          // Strategy: Truyền thẳng parser (`DataImporter(DataParser parser)`) -> đổi CSV/JSON/XML không cần kế thừa!
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Khi nào chọn cái nào?** Dùng **Template Method** cho các khung quy trình cố định có 1 chiều biến đổi nhỏ (hoặc hooks `before/after` trong framework), còn trong code ứng dụng hiện đại ưu tiên **Strategy** (đặc biệt kết hợp Lambda của Java) vì dễ tái sử dụng và dễ unit test từng phần riêng lẻ hơn.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sẽ so sánh Visitor với việc thêm phương thức vào lớp phần tử khi cần nhiều phép xử lý trên một cấu trúc ổn định ra sao?"
+        knowledge: "Nguyên lý Double Dispatch và đánh đổi của Visitor Pattern: khi cấu trúc các lớp phần tử (như cây cú pháp) ổn định nhưng thường xuyên phải bổ sung phép toán mới trên toàn bộ cấu trúc đó, Visitor gom phép toán vào một lớp tách rời để tránh sửa mọi lớp phần tử; ngược lại, nếu hay thêm loại phần tử mới thì Visitor tốn công cập nhật mọi Visitor."
+        answer: |
+          **1. Trả lời trực diện**
+          **Visitor Pattern** tối ưu cho bài toán **cấu trúc các lớp phần tử ít đổi nhưng thường xuyên thêm phép toán mới**: thay vì thêm phương thức mới vào từng lớp phần tử (làm phình model và phá SRP), Visitor gom phép toán vào một lớp riêng bằng kỹ thuật **Double Dispatch** — ngược lại, nếu hay thêm loại phần tử mới thì chính Visitor lại khó sửa.
+
+          **2. Bảng đánh đổi: Phương thức trên Phần tử vs Visitor**
+          | Trục mở rộng | Thêm phương thức trực tiếp vào lớp Phần tử | Visitor Pattern |
+          | :--- | :--- | :--- |
+          | **Thêm loại phần tử mới** (VD: node AST mới) | **Dễ** — chỉ thêm 1 lớp mới cài các hàm có sẵn | **Khó** — phải thêm `visitNewNode(...)` vào **mọi Visitor**! |
+          | **Thêm phép toán mới** (VD: ExportXML, TypeCheck) | **Khó** — phải mở tất cả các lớp phần tử để thêm hàm | **Dễ** — chỉ thêm **1 lớp Visitor mới**, không đụng các lớp phần tử! |
+          | **Đóng gói nội bộ** | Tốt — hàm truy cập trực tiếp field `private` | Yếu hơn — phần tử phải lộ getter cho Visitor đọc |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Double Dispatch trong Java:
+          interface Shape { void accept(ShapeVisitor v); }
+          record Circle(double r) implements Shape {
+              public void accept(ShapeVisitor v) { v.visitCircle(this); } // Dispatch lần 1 (Shape) + lần 2 (Visitor)
+          }
+          interface ShapeVisitor { void visitCircle(Circle c); void visitRect(Rect r); }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Giải pháp hiện đại thay thế Visitor trong Java 21+:** Với cấu trúc dữ liệu đóng (`sealed interface Shape permits Circle, Rect`), **Pattern Matching trong `switch`** đạt đúng lợi ích dễ thêm phép toán của Visitor **mà không cần viết boilerplate `accept(visitor)`**, lại được trình biên dịch kiểm tra sót nhánh (exhaustiveness check)!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn sẽ nhận biết trường hợp Mediator giúp giảm mạng lưới phụ thuộc giữa nhiều đối tượng giao tiếp ra sao?"
+        knowledge: "Chuyển đổi cấu trúc phụ thuộc từ lưới sang hình sao của Mediator Pattern: khi nhiều thành phần ngang hàng (Colleagues) gọi chéo phức tạp lẫn nhau gây coupling dày đặc, tập trung quy tắc điều phối tương tác vào một lớp Mediator trung tâm để các thành phần chỉ giao tiếp qua Mediator (lưu ý tránh tạo God Mediator)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Mediator Pattern** phù hợp khi nhiều thành phần ngang hàng (Colleagues) phải tương tác phụ thuộc chéo phức tạp thành **một mạng lưới $N \times (N-1)$ kết nối** (như các ô input trên form thanh toán hay các phòng ban điều phối); Mediator gom logic điều phối về một trung tâm hình sao để các thành phần hoàn toàn không tham chiếu trực tiếp lẫn nhau.
+
+          **2. Dấu hiệu nhận biết và Rủi ro cần tránh**
+          - **Dấu hiệu cần Mediator:** Thay đổi quy tắc ở nút A (ví dụ bỏ chọn *"Thanh toán tại nhà"*) làm ảnh hưởng tới trạng thái bật/tắt của nút B, ô nhập C và label D — nếu chúng gọi trực tiếp nhau thì không thể tái sử dụng bất kỳ thành phần nào riêng lẻ.
+          - **Cơ chế hình sao:** Mỗi thành phần chỉ biết duy nhất `Mediator` (`mediator.notify(this, event)`); toàn bộ quy tắc phối hợp nằm gọn trong `Mediator`.
+          - **Rủi ro lớn nhất:** Dễ biến Mediator thành một **God Object** khổng lồ ôm toàn bộ nghiệp vụ nếu không giới hạn nó ở vai trò *điều phối giao tiếp*.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Form đặt phòng: CheckInDatePicker, NightsInput, PromoCheckbox không gọi chéo nhau:
+          class BookingDialogMediator {
+              void onChanged(Widget source) {
+                  if (source == checkInPicker) nightsInput.recalculateMin();
+                  if (source == promoCheckbox) submitBtn.refreshFee();
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Mediator vs Observer:** Trong *Observer*, người phát và người nghe tách nhau qua sự kiện phân tán (khó thấy toàn cảnh quy tắc); trong *Mediator*, logic điều phối tập trung ở một nơi duy nhất giống như "đài kiểm soát không lưu" — rất hữu ích khi quy tắc tương tác liên thành phần phức tạp, nhưng phải giữ từng Colleague tự làm phần việc cục bộ của mình để tránh God Mediator.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn sẽ đánh giá khi nào Memento cần thiết để lưu trạng thái phục hồi nhưng vẫn bảo vệ tính đóng gói như thế nào?"
+        knowledge: "Cơ chế Snapshot không phá vỡ Encapsulation của Memento Pattern: Originator tạo bản chụp trạng thái nội bộ (Memento với giao diện hẹp đối với Caretaker và giao diện rộng chỉ dành cho Originator), cho phép Caretaker lưu giữ lịch sử để khôi phục hoặc rollback mà không đọc hay sửa được chi tiết riêng tư bên trong Originator."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta cần **Memento Pattern** khi muốn lưu và khôi phục trạng thái trước đó của một đối tượng (**Undo/Rollback/Checkpoint**) **mà không cần phơi bày các trường `private` nội bộ của nó** ra cho bên quản lý lịch sử (**Caretaker**) đọc hoặc sửa đổi.
+
+          **2. Ba vai trò và Cách bảo vệ Encapsulation trong Java**
+          - **Originator:** Đối tượng sở hữu trạng thái nội bộ; cung cấp `saveSnapshot()` và `restore(Memento)`.
+          - **Memento (Bản chụp bất biến):** Lưu trạng thái đóng gói; chỉ `Originator` có quyền đọc nội dung chi tiết bên trong, còn bên ngoài chỉ nhìn thấy một giao diện rỗng/hẹp (opaque token).
+          - **Caretaker (ví dụ History Stack):** Giữ danh sách các `Memento` để thực hiện `undo()`, nhưng **không bao giờ** biết hay sửa được các trường bên trong `Memento`.
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Inner private/opaque record giúp chỉ Originator đọc được state bên trong Memento:
+          class WorkflowDraft {
+              private String content; private int cursor;
+              public Object saveSnapshot() { return new DraftMemento(content, cursor); } // Caretaker chỉ giữ `Object`/interface hẹp!
+              public void restore(Object token) {
+                  DraftMemento m = (DraftMemento) token;
+                  this.content = m.content(); this.cursor = m.cursor();
+              }
+              private record DraftMemento(String content, int cursor) {} // Che giấu 100% chi tiết khỏi bên ngoài!
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Chi phí bộ nhớ của Memento (Memento vs Command):** Nếu trạng thái của Originator rất lớn (như canvas ảnh 50MB) và người dùng thao tác 100 lần, chụp full snapshot mỗi bước sẽ tốn RAM khổng lồ -> khi đó nên ưu tiên **Command Pattern lưu phép biến đổi nghịch đảo nhỏ (delta)**, hoặc chỉ chụp Memento định kỳ làm checkpoint kết hợp replay delta!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn sẽ xác định khi nào một ngôn ngữ quy tắc nhỏ có thể áp dụng Interpreter và khi nào cần parser chuyên dụng ra sao?"
+        knowledge: "Giới hạn thực tế của Interpreter Pattern: phù hợp với biểu thức hoặc ngữ pháp miền rất nhỏ, đơn giản và ít thay đổi cấu trúc cây cú pháp (như bộ lọc điều kiện cơ bản); khi ngữ pháp phức tạp, có nhiều toán tử ưu tiên hoặc đòi hỏi hiệu năng phân tích cao, nên dùng parser generator hoặc bộ phân tích chuyên dụng."
+        answer: |
+          **1. Trả lời trực diện**
+          **Interpreter Pattern** chỉ phù hợp khi bạn có một **ngữ pháp biểu thức rất nhỏ, đơn giản** (như cây lọc điều kiện `AND/OR/NOT` cơ bản) và **không quá nặng về hiệu năng phân tích chuỗi**; ngay khi ngôn ngữ cần độ ưu tiên toán tử phức tạp, kiểm tra lỗi cú pháp chi tiết hay tốc độ cao, hãy dùng **Parser chuyên dụng** (ANTLR, JEXL/SpEL hoặc recursive-descent parser).
+
+          **2. Bảng tiêu chí quyết định Interpreter vs Parser chuyên dụng**
+          | Tiêu chí | Interpreter Pattern (AST Expression Tree) | Parser chuyên dụng (ANTLR / SpEL / Custom Lexer) |
+          | :--- | :--- | :--- |
+          | **Độ phức tạp ngữ pháp** | Ít luật (5–15 quy tắc), cấu trúc cây đơn giản | Nhiều toán tử ưu tiên, ngoặc lồng sâu, hàm tích hợp |
+          | **Đầu vào thực tế** | Thường dựng sẵn cây từ UI Query Builder hoặc JSON AST | Chuỗi văn bản thô do người dùng tự gõ tự do |
+          | **Hiệu năng & Báo lỗi cú pháp** | Chậm nếu cây lớn; không giải quyết phần tokenize/báo lỗi dòng-cột | Tối ưu AST, báo lỗi cú pháp chính xác vị trí dòng/cột |
+          | **Bảo trì khi tăng luật** | Mỗi luật là 1 lớp -> dễ thành hàng chục lớp nhỏ rời rạc | Quản lý tập trung trong file grammar (`.g4`) rõ ràng |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          // Phù hợp Interpreter: Bộ lọc rule khuyến mãi đơn giản dựng từ cây Composite/Interpreter:
+          interface PromoRule { boolean matches(Order o); }
+          record AndRule(PromoRule left, PromoRule right) implements PromoRule {
+              public boolean matches(Order o) { return left.matches(o) && right.matches(o); }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+          - **Lưu ý quan trọng về GoF Interpreter:** Bản thân GoF định nghĩa Interpreter là cách **đại diện và thực thi cây cú pháp (AST)** sau khi đã có cây — nó *không* hướng dẫn cách phân tích chuỗi văn bản (lexing/parsing)! Thực tế thường kết hợp *Composite/Interpreter* cho phần đánh giá cây (đặc biệt khi rule nhận từ JSON UI) và tránh tự viết parser chuỗi bằng tay nếu ngôn ngữ lớn.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Tái cấu trúc mã nguồn và hiện thực Pattern trong Java"
+    questions:
+      - index: 0
+        question: "Bạn sẽ phân tích một đoạn mã Java có nhiều if/else hoặc switch để đề xuất pattern và giải thích lý do chọn như thế nào?"
+        knowledge: "Quy trình chẩn đoán và chọn pattern thay thế nhánh điều kiện: xác định bản chất của nhánh rẽ (khởi tạo đối tượng -> Factory; chọn thuật toán độc lập -> Strategy; hành vi theo trạng thái vòng đời -> State; định tuyến qua chuỗi kiểm tra tuần tự -> Chain of Responsibility; xử lý theo cặp kiểu -> Visitor) rồi đối chiếu tần suất thay đổi trước khi chốt giải pháp."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Không nên thay mọi `if/else` hay `switch` bằng design pattern một cách máy móc. Cách phân tích chuẩn gồm 3 bước: (1) xác định **bản chất nghiệp vụ** của từng nhánh điều kiện, (2) đối chiếu **tần suất thay đổi và điểm biến đổi thực tế**, và (3) chỉ chọn pattern có ranh giới trách nhiệm khớp đúng trục thay đổi đó, đồng thời giải thích rõ lý do loại bỏ các pattern gần giống.
+
+          **2. Quy trình chẩn đoán nhánh điều kiện theo bản chất**
+
+          - **Nhánh dùng để chọn và khởi tạo lớp cụ thể (`new ...`)**: Phù hợp với **Factory Method / Abstract Factory / Simple Factory** để tách quyết định tạo đối tượng khỏi mã sử dụng.
+          - **Nhánh chọn một thuật toán/chính sách độc lập dựa trên loại đầu vào**: Phù hợp với **Strategy** (hoặc `Map<Key, Strategy>`), giúp thêm biến thể mới mà không sửa nhánh điều kiện trung tâm.
+          - **Nhánh kiểm tra trạng thái hiện tại và kèm logic chuyển trạng thái vòng đời**: Phù hợp với **State**, nơi mỗi lớp trạng thái tự kiểm soát hành vi hợp lệ và bước chuyển tiếp theo.
+          - **Chuỗi kiểm tra tuần tự (validation, lọc, phê duyệt) có thể dừng sớm hoặc chuyển tiếp**: Phù hợp với **Chain of Responsibility**.
+          - **Phân phối hành vi theo cấu trúc phân cấp đối tượng cố định hoặc cặp kiểu (`double dispatch`)**: Cân nhắc **Visitor** khi tập lớp dữ liệu ít đổi nhưng thao tác xử lý thay đổi thường xuyên.
+          - **Đánh giá tần suất thay đổi**: Nếu tập nhánh cố định (ví dụ `enum` nhỏ ít đổi) và logic ngắn gọn, giữ `switch` expression trong Java hiện đại thường dễ đọc và ít chi phí phức tạp hơn việc sinh ra nhiều lớp.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Trước: switch chọn thuật toán tính phí vận chuyển theo loại dịch vụ
+          // Bản chất là chọn thuật toán độc lập và hay thêm đối tác mới -> chọn Strategy
+          public interface ShippingFeeStrategy {
+              long calculate(int weightGrams);
+          }
+
+          public class ShippingCalculator {
+              private final Map<String, ShippingFeeStrategy> strategies;
+
+              public ShippingCalculator(Map<String, ShippingFeeStrategy> strategies) {
+                  this.strategies = strategies;
+              }
+
+              public long calculateFee(String carrier, int weightGrams) {
+                  ShippingFeeStrategy strategy = strategies.get(carrier);
+                  if (strategy == null) {
+                      throw new IllegalArgumentException("Unsupported carrier: " + carrier);
+                  }
+                  return strategy.calculate(weightGrams);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy đồng nhất `if/else` với code smell nặng**: Một `switch` trên `sealed interface` hoặc `enum` ổn định có kiểm tra vét cạn của trình biên dịch đôi khi an toàn và rõ hơn pattern đa hình phân tán qua nhiều file.
+          - **Nhầm Strategy với State**: Khi giải thích lựa chọn, cần nêu rõ nếu các nhánh độc lập và do caller/cấu hình chọn thì dùng Strategy; nếu đối tượng tự chuyển trạng thái qua lại nội bộ thì mới dùng State.
+          - **Quên chi phí định tuyến**: Thay `switch` bằng Strategy/Factory vẫn cần cơ chế ánh xạ ban đầu (DI, `Map`, Registry); điều quan trọng là gom điểm ánh xạ về một chỗ thay vì lặp lại `if/else` rải rác khắp codebase.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ thiết kế phép refactor theo từng bước để đưa pattern vào mã cũ mà không thay đổi hành vi quan sát được ra sao?"
+        knowledge: "Quy trình Refactoring to Patterns an toàn: cô lập điểm thay đổi bằng bộ test bảo vệ hiện trạng, thực hiện các bước tái cấu trúc nhỏ bảo toàn hành vi (Extract Method, Extract Interface, Introduce Parameter Object, Replace Conditional with Polymorphism), chạy kiểm thử hồi quy sau mỗi bước nhỏ thay vì viết lại toàn bộ cùng lúc."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Cách an toàn để đưa pattern vào mã cũ (legacy code) là **tiến hóa từng bước nhỏ bảo toàn hành vi** (Refactoring to Patterns) thay vì viết lại toàn bộ từ đầu. Mỗi bước đều phải có bộ kiểm thử bảo vệ hiện trạng làm lưới an toàn, chạy xanh sau từng phép biến đổi nhỏ để đảm bảo hành vi quan sát được không đổi.
+
+          **2. Quy trình refactor từng bước bảo toàn hành vi**
+
+          - **Bước 1 — Thiết lập lưới an toàn**: Bọc quanh điểm chuẩn bị sửa bằng bộ test đặc tả hành vi đầu vào/đầu ra hiện tại trước khi đụng vào cấu trúc lớp.
+          - **Bước 2 — Tách và làm rõ ranh giới**: Áp dụng các phép tái cấu trúc cơ bản như *Extract Method* để tách phần nhánh điều kiện ra khỏi logic chung, *Introduce Parameter Object* để gom tham số rời rạc thành đầu vào thống nhất cho interface tương lai.
+          - **Bước 3 — Trích xuất trừu tượng và chuyển dần sang đa hình**: Dùng *Extract Interface* tạo hợp đồng chung, sau đó áp dụng *Replace Conditional with Polymorphism* — di chuyển từng nhánh vào các lớp triển khai riêng lẻ (ví dụ Strategy hoặc State) và giữ cầu nối tương thích cho caller cũ.
+          - **Bước 4 — Chạy hồi quy liên tục và dọn mã thừa**: Sau mỗi bước trích xuất hoặc di chuyển một nhánh, chạy lại toàn bộ test. Chỉ khi mọi nhánh đã chuyển giao hoàn tất mới xóa bỏ nhánh `if/else` cũ hoặc wrapper chuyển tiếp.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Bước 1: Extract Method tách nhánh tính giảm giá ra khỏi hàm xử lý đơn hàng lớn
+          // Bước 2: Extract Interface -> DiscountPolicy
+          public interface DiscountPolicy {
+              long apply(long subtotal);
+          }
+
+          // Bước 3: Chuyển từng nhánh sang class riêng, giữ nguyên chữ ký public của OrderService
+          public class OrderService {
+              private final DiscountPolicy discountPolicy;
+
+              public OrderService(DiscountPolicy discountPolicy) {
+                  this.discountPolicy = discountPolicy;
+              }
+
+              public long calculateTotal(long subtotal) {
+                  return subtotal - discountPolicy.apply(subtotal);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy Big-Bang Rewrite**: Đập đi viết lại toàn bộ module cùng lúc dễ làm gãy các nhánh biên ẩn giấu lâu năm và khiến diff quá lớn, khó review hay rollback.
+          - **Thiếu kiểm thử trước khi sửa**: Nếu refactor trước rồi mới sửa test để "khớp code mới", bạn mất khả năng phát hiện lỗi hồi quy hành vi.
+          - **Dừng nửa chừng không dọn mã cũ**: Khi chuyển từ mã cũ sang pattern mới theo kiểu Strangler/từng phần, cần có mốc kết thúc rõ để tránh tồn tại song song cả cơ chế cũ lẫn pattern mới gây rối.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ viết kiểm thử bảo vệ hành vi hiện hữu trước khi thay cấu trúc lớp và phương thức như thế nào?"
+        knowledge: "Kỹ thuật Characterization Testing (kiểm thử đặc tả hành vi hiện trạng) tại ranh giới công khai ổn định: viết kiểm thử dựa trên đầu vào–đầu ra quan sát được từ bên ngoài module (không gắn chặt vào chi tiết private hay cấu trúc lớp sắp thay đổi) để bảo đảm mọi nhánh hành vi cũ vẫn giữ nguyên sau khi đưa pattern vào."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Để bảo vệ hành vi hiện hữu khi cấu trúc bên trong sắp thay đổi mạnh, cần dùng **Characterization Testing** (kiểm thử đặc tả hành vi hiện trạng) đặt tại **ranh giới công khai ổn định** bên ngoài phần mã sắp refactor. Kiểm thử chỉ xác minh đầu vào, đầu ra và hiệu ứng phụ quan sát được chứ không bám vào cấu trúc lớp hay hàm `private` sắp bị tách hoặc thay thế.
+
+          **2. Nguyên tắc viết kiểm thử chống mong manh (non-fragile tests)**
+
+          - **Ghim chặt vào hợp đồng công khai (public API / entry point ổn định)**: Kiểm thử gọi qua façade, service hoặc phương thức đầu vào chính mà caller bên ngoài đang dùng, vì các lớp nội bộ sẽ được tách thành Strategy/State/Factory mới.
+          - **Bao phủ mọi nhánh điều kiện và giá trị biên thực tế**: Ghi nhận đầy đủ các trường hợp thông thường, biên (0, null, rỗng, ngưỡng chuyển bậc) và cả ngoại lệ hiện tại đang ném ra.
+          - **Tránh mock quá sâu vào chi tiết nội bộ**: Nếu test dùng `verify(...)` kiểm tra thứ tự gọi các helper nội bộ hoặc phụ thuộc vào tên lớp cài đặt cũ, mỗi bước refactor sẽ làm test gãy dù hành vi nghiệp vụ không đổi.
+          - **Ghi nhận đúng hành vi hiện tại (kể cả hành vi lạ)**: Characterization test mô tả *hệ thống đang chạy thế nào* để phát hiện thay đổi ngoài ý muốn; nếu phát hiện bug nghiệp vụ cũ, ghi chú riêng để sửa ở bước có chủ đích sau khi refactor cấu trúc xong.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Test bám vào ranh giới ổn định BillingService.computeInvoice(...),
+          // không gọi trực tiếp các helper nội bộ sắp tách thành Strategy/Decorator.
+          @Test
+          void shouldPreserveCurrentInvoiceBehaviorAcrossCustomerTiers() {
+              BillingService service = new BillingService();
+
+              assertEquals(100_000L, service.computeInvoice("STANDARD", 100_000L));
+              assertEquals(90_000L, service.computeInvoice("VIP", 100_000L));
+              assertThrows(IllegalArgumentException.class,
+                  () -> service.computeInvoice("UNKNOWN", 100_000L));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy test gắn chặt chi tiết triển khai (overspecified mock)**: Dùng reflection gọi hàm `private` hoặc kiểm tra cấu trúc lớp cũ sẽ biến lưới an toàn thành rào cản khi tách lớp theo pattern.
+          - **Thay đổi bug song song với refactor cấu trúc**: Trộn lẫn việc sửa bug và tái cấu trúc dễ khiến kết quả test thay đổi khó truy nguyên; nên giữ nguyên hành vi trước, tái cấu trúc xong rồi mới tạo commit riêng để sửa bug.
+          - **Bỏ quên ngoại lệ và thứ tự hiệu ứng phụ**: Ngoài giá trị trả về, cần kiểm tra kiểu ngoại lệ, trạng thái lưu trữ hoặc thông điệp đầu ra nếu caller phụ thuộc vào chúng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ lựa chọn giữa anonymous class, lambda, record và class thông thường khi triển khai một pattern trong Java ra sao?"
+        knowledge: "Lựa chọn cấu trúc ngôn ngữ Java hiện đại cho pattern: dùng Lambda hoặc Method Reference cho Strategy/Command chỉ có một phương thức trừu tượng không trạng thái; dùng record cho Memento, payload hoặc Parameter Object bất biến; dùng lớp có tên tường minh khi cần nhiều phương thức, trạng thái nội bộ hoặc DI; hạn chế anonymous class dài khó đọc."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Trong Java hiện đại, lựa chọn cấu trúc triển khai phụ thuộc vào **số lượng phương thức hợp đồng, trạng thái nội bộ và vòng đời phụ thuộc**: dùng **Lambda / Method Reference** cho Strategy hoặc Command chỉ có một phương thức trừu tượng không trạng thái; dùng **`record`** cho dữ liệu bất biến như Memento, Command payload hay Parameter Object; dùng **`class` có tên tường minh** khi có trạng thái, nhiều phương thức hoặc cần Dependency Injection; và tránh **anonymous class** dài dòng khó đọc.
+
+          **2. Tiêu chí lựa chọn từng cấu trúc trong Java**
+
+          - **Lambda / Method Reference**: Phù hợp nhất khi hợp đồng là `@FunctionalInterface` (một phương thức trừu tượng) như Strategy đơn giản, Predicate trong Specification/Filter hoặc Command không cần Undo phức tạp. Giúp giảm boilerplate và không phải tạo nhiều file cho logic vài dòng.
+          - **`record`**: Lý tưởng cho **Memento** (snapshot trạng thái bất biến), **Parameter Object**, sự kiện hoặc cấu trúc Command data/DTO mang dữ liệu thuần túy, vì có sẵn constructor chính tắc, `equals`/`hashCode`/`toString` và đảm bảo bất biến nông.
+          - **`class` có tên tường minh**: Bắt buộc khi pattern cần nhiều hơn một phương thức (như `State` hay `AbstractFactory`), cần giữ trạng thái thay đổi (`mutable state`), có tên nghiệp vụ rõ trong stack trace/log, hoặc cần inject dependency qua framework như Spring.
+          - **Anonymous class**: Chỉ nên dùng hạn hữu cho adapter/listener ngắn với interface có 2–3 phương thức cục bộ (hoặc không thể dùng lambda); nếu dài hơn vài dòng thì nên tách thành `class` đặt tên rõ ràng để dễ đọc và unit test.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // 1. FunctionalInterface + Lambda cho Strategy không trạng thái
+          @FunctionalInterface
+          public interface TaxRule {
+              long compute(long amount);
+          }
+          TaxRule standardVat = amount -> amount * 10 / 100;
+
+          // 2. Record cho Memento bất biến
+          public record EditorMemento(String content, int cursorPosition) {}
+
+          // 3. Class tường minh khi cần inject dependency và tên rõ trong log/DI
+          public class ProgressiveTaxRule implements TaxRule {
+              private final TaxRateRepository rateRepository;
+              public ProgressiveTaxRule(TaxRateRepository rateRepository) {
+                  this.rateRepository = rateRepository;
+              }
+              @Override
+              public long compute(long amount) {
+                  return rateRepository.findRateFor(amount).applyTo(amount);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy dùng Lambda cho logic phức tạp**: Nhét khối code 20–30 dòng vào lambda làm stack trace khó đọc (`lambda$...`) và khó tái sử dụng hoặc test độc lập so với một class/method reference có tên.
+          - **Dùng `record` khi dữ liệu bên trong vẫn mutable**: `record` chỉ bất biến nông (`final` field); nếu chứa `List` hoặc đối tượng thay đổi được, Memento vẫn có thể bị sửa ngầm nếu không sao chép phòng vệ (`List.copyOf(...)`).
+          - **Khác biệt `this` và biến capture**: Lambda chỉ capture biến `effectively final` và `this` trỏ về lớp bao ngoài, còn anonymous class có `this` riêng và giữ tham chiếu ngầm tới outer instance (dễ gây giữ bộ nhớ ngoài ý muốn).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ xem xét ảnh hưởng của generics và interface đến khả năng mở rộng, an toàn kiểu và độ dễ đọc của pattern như thế nào?"
+        knowledge: "Tác động của Java Generics và thiết kế Interface trong pattern: dùng tham số kiểu (kết hợp wildcard PECS) giúp loại bỏ ép kiểu lúc chạy và tăng khả năng tái sử dụng hợp đồng (như Handler<T>, Visitor<R>); tuy nhiên lạm dụng generics lồng sâu hoặc tự tham chiếu dễ làm chữ ký phức tạp và giảm tính dễ đọc."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Java **Generics** và thiết kế **Interface** tốt giúp biến pattern từ dạng dùng `Object` dễ lỗi thành hợp đồng **an toàn kiểu tại thời điểm biên dịch (compile-time type safety)** và tái sử dụng cao. Tuy nhiên, nếu lạm dụng tham số kiểu lồng sâu hoặc tự tham chiếu phức tạp, chữ ký phương thức sẽ trở nên khó đọc và làm rào cản tiếp cận của cả đội ngũ tăng vọt.
+
+          **2. Phân tích ảnh hưởng theo 3 khía cạnh**
+
+          - **An toàn kiểu và tái sử dụng hợp đồng**: Dùng interface tham số hóa như `Handler<T>`, `Factory<T>`, `Command<R>` hay `Visitor<R>` giúp trình biên dịch kiểm tra đúng kiểu đầu vào/đầu ra, loại bỏ `instanceof` và ép kiểu thủ công (`(MyType) obj`) dễ gây `ClassCastException` lúc chạy.
+          - **Khả năng mở rộng qua giới hạn kiểu & PECS**: Kết hợp bounded generics (`<T extends OrderEvent>`) và quy tắc **PECS** (`? extends T` cho Producer chỉ đọc, `? super T` cho Consumer nhận ghi) giúp cấu trúc như `Chain of Responsibility` hay `Observer` linh hoạt nhận được kiểu con/kiểu cha hợp lệ mà không phá vỡ type safety.
+          - **Độ dễ đọc và chi phí Type Erasure**: Java xóa kiểu generic ở runtime (type erasure), nên không thể làm `new T()` hay quá tải theo kiểu đã erasure; đồng thời các khai báo như `Builder<T extends Builder<T>>` (CRTP cho fluent builder kế thừa) hoặc 4–5 type parameter khiến IDE tooltip và code review trở nên rất nặng nề.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Interface có kiểu trả về rõ ràng -> an toàn kiểu và gọn gàng
+          public interface Command<R> {
+              R execute();
+          }
+
+          // Bounded generics + PECS giúp Chain/Bus xử lý mở rộng linh hoạt
+          public interface EventHandler<E> {
+              void handle(E event);
+          }
+
+          public class EventDispatcher {
+              public <E> void dispatch(E event, List<? extends EventHandler<? super E>> handlers) {
+                  for (EventHandler<? super E> handler : handlers) {
+                      handler.handle(event);
+                  }
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy quá lạm dụng self-bounded generics (`<T extends Foo<T>>`)**: Dù giải quyết được vấn đề fluent return type khi kế thừa Builder, nó khiến toàn bộ hierarchy khó hiểu; nhiều khi ưu tiên composition hoặc giữ Builder không kế thừa đơn giản hơn nhiều.
+          - **Quên giới hạn của Type Erasure trong Factory**: Không thể viết `return new T();` trong Java generics thuần túy; cần truyền `Class<T>` hoặc `Supplier<T>` để khởi tạo an toàn.
+          - **Interface phình to (vi phạm ISP)**: Nhồi nhiều generic parameter và nhiều phương thức vào một interface duy nhất khiến mọi lớp triển khai bị ép phụ thuộc vào những kiểu chúng không dùng; nên tách interface nhỏ theo vai trò.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Đánh đổi kiến trúc, kiểm soát chi phí phức tạp và đánh giá hiệu quả"
+    questions:
+      - index: 0
+        question: "Bạn sẽ đánh giá chi phí về số lớp, mức gián tiếp và khả năng điều tra lỗi khi áp dụng nhiều pattern cùng lúc ra sao?"
+        knowledge: "Chi phí Accidental Complexity khi lạm dụng nhiều pattern: tăng số lượng file và interface, thêm nhiều tầng gián tiếp (indirection) khiến phải lần qua nhiều lớp để theo dõi luồng chạy khi debug, tăng gánh nặng nhận thức cho thành viên mới và làm phân tán logic đơn giản."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Mỗi pattern thêm vào đều mang theo **chi phí phức tạp ngẫu nhiên (accidental complexity)**: tăng số lượng lớp/interface, kéo dài chuỗi **gián tiếp (indirection)** và làm phân tán luồng xử lý. Khi ghép nhiều pattern cùng lúc cho một bài toán đơn giản, lợi ích tách phụ thuộc thường không bù nổi thời gian đọc hiểu, gỡ lỗi (debugging) và bảo trì về sau.
+
+          **2. Cách đánh giá chi phí thực tế theo 3 trục**
+
+          - **Số lượng lớp, file và độ phân tán logic**: Thay vì đọc một hàm 25 dòng từ trên xuống dưới, kỹ sư phải nhảy qua interface, factory, decorator, strategy và file cấu hình DI chỉ để biết một yêu cầu làm gì — làm tăng mạnh gánh nặng nhận thức (cognitive load), nhất là với thành viên mới.
+          - **Mức độ gián tiếp khi debug và đọc stack trace**: Các lớp bao bọc liên tiếp (như Proxy → Decorator → Adapter → Strategy) tạo ra stack trace sâu với nhiều bước chuyển tiếp (`delegate.handle(...)`), làm chậm quá trình lần vết nguyên nhân gốc khi có sự cố production.
+          - **Chi phí phối hợp và vòng đời đối tượng**: Nhiều tầng pattern đi kèm cấu hình lắp ghép (DI wiring, thứ tự bọc Decorator, đăng ký Observer), dễ phát sinh lỗi cấu hình sai thứ tự hoặc rò rỉ tham chiếu mà trình biên dịch không bắt được.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Đánh giá: Nếu chỉ gửi một thông báo đơn giản cố định,
+          // chuỗi Service -> Factory -> Proxy -> Decorator -> Strategy -> Adapter
+          // tạo ra 6 tầng nhảy mà không giải quyết điểm biến đổi thực tế nào.
+          // Ngược lại, một lớp có ranh giới rõ ràng:
+          public class NotificationService {
+              private final MessageSender sender; // 1 điểm trừu tượng hóa đủ để test và đổi kênh
+              public NotificationService(MessageSender sender) {
+                  this.sender = sender;
+              }
+              public void notifyUser(String userId, String message) {
+                  sender.send(userId, message);
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy "nhiều interface = kiến trúc sạch"**: Thiết kế sạch hướng tới độ phức tạp thiết yếu tối thiểu; trừu tượng hóa không phục vụ điểm biến đổi hoặc ranh giới kiểm thử là gánh nặng kỹ thuật.
+          - **Không đo chi phí điều tra lỗi (debuggability)**: Trong phỏng vấn senior, cần nhấn mạnh tiêu chí *traceability* — một người chưa từng viết tính năng này mất bao lâu để tìm ra chỗ sửa khi log báo lỗi?
+          - **Nhồi nhiều pattern để "khoe kiến thức"**: Kết hợp pattern chỉ hợp lý khi mỗi pattern xử lý một vấn đề độc lập rõ rệt; nếu không giải thích được từng lớp tồn tại vì biến đổi nào, cần đơn giản hóa ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sẽ phát hiện tình huống pattern đang được dùng chỉ vì tên gọi quen thuộc dù không có điểm biến đổi thực sự như thế nào?"
+        knowledge: "Nhận diện Cargo-Cult Pattern Usage / Speculative Generality: xuất hiện các interface chỉ có một lớp triển khai không phục vụ ranh giới kiểm thử hay module nào, các lớp Factory/Builder/Decorator chỉ bọc chuyển tiếp lời gọi 1-1 không thêm quy tắc hay biến thể thực sự, và đội ngũ không chỉ ra được thay đổi cụ thể nào mà pattern đang bảo vệ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Tình trạng dùng pattern theo thói quen hay phong trào (**Cargo-Cult Pattern Usage / Speculative Generality**) được phát hiện rõ nhất khi **cấu trúc trừu tượng tồn tại nhưng không có điểm biến đổi thực sự** phía sau: interface chỉ có một lớp triển khai vô nghĩa, các lớp Factory/Decorator chỉ chuyển tiếp lời gọi 1-1, và tác giả không chỉ ra được yêu cầu thay đổi cụ thể nào mà pattern đang che chắn.
+
+          **2. Dấu hiệu nhận diện cụ thể trong code và review**
+
+          - **Interface "bóng ma" (1-to-1 interface without boundary)**: Tạo `FooService` + `FooServiceImpl` cho mọi lớp nội bộ dù không phải ranh giới module (port/adapter), không có nhiều biến thể và thậm chí không cần mock trong unit test.
+          - **Lớp trung gian rỗng (Pass-through wrappers)**: Lớp `Factory` chỉ chứa một hàm gọi thẳng `new ConcreteClass(...)` không có chọn lựa điều kiện; `Decorator` hay `Adapter` chỉ gọi lại phương thức cùng chữ ký mà không thêm hành vi hay chuyển đổi hợp đồng.
+          - **Mất tương ứng khi sửa code (Shotgun Surgery dù đã dùng pattern)**: Thêm một trường dữ liệu hoặc một biến thể đơn giản vẫn phải sửa đồng loạt qua `Builder`, `Interface`, `Impl`, `Mapper`, `Factory` mà không cô lập được thay đổi.
+          - **Không trả lời được câu hỏi "Nếu xóa tầng này đi thì rủi ro cụ thể gì xảy ra?"**: Lý do duy nhất được đưa ra là "để chuẩn bài" hoặc "sau này biết đâu cần".
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Dấu hiệu cargo-cult: Factory chỉ bọc đúng một constructor duy nhất, không có biến thể hay cấu hình
+          public class UserValidatorFactory {
+              public UserValidator create() {
+                  return new DefaultUserValidator();
+              }
+          }
+          // Chuyển thẳng về khởi tạo trực tiếp hoặc DI đơn giản cho tới khi thực sự có nhiều biến thể Validator.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Phân biệt với Interface ranh giới (Port) hợp lệ**: Một interface chỉ có 1 lớp triển khai ở production nhưng đóng vai trò tách domain khỏi DB/HTTP client (để dễ test hoặc đảo phụ thuộc theo DIP) là hợp lệ — khác với interface bọc quanh POJO hay helper nội bộ thuần túy.
+          - **Áp lực "pattern checklist" khi review**: Tránh đánh giá PR tốt dựa trên số lượng pattern dùng được; thay vào đó hãy hỏi mỗi lớp trừu tượng đang cô lập điểm thay đổi nào.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn sẽ phân biệt thiết kế có thể mở rộng hợp lý với thiết kế quá tổng quát cho các yêu cầu chưa tồn tại ra sao?"
+        knowledge: "Cân bằng giữa YAGNI (You Aren't Gonna Need It) và Evolutionary Design: thiết kế mở rộng hợp lý dựa trên điểm biến đổi đã xác nhận hoặc giữ mã sạch dễ tái cấu trúc về sau nhờ đóng gói tốt và unit test đầy đủ; thiết kế quá tổng quát (over-engineering) dựng sẵn tầng trừu tượng phức tạp cho giả định mơ hồ chưa từng phát sinh."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Ranh giới giữa **thiết kế mở rộng hợp lý (Evolutionary Design)** và **thiết kế quá tổng quát (Over-engineering / vi phạm YAGNI)** nằm ở hai câu hỏi: (1) điểm biến đổi đã có bằng chứng thực tế hay chỉ là phỏng đoán mơ hồ, và (2) chi phí trì hoãn pattern tới khi cần có thấp hơn chi phí gánh phức tạp ngay từ hôm nay không.
+
+          **2. Khung phân biệt thực tế**
+
+          - **Thiết kế mở rộng hợp lý**:
+            - Chỉ đưa vào trừu tượng hóa khi đã thấy rõ **điểm biến đổi xác thực** (ví dụ hệ thống chắc chắn tích hợp 2 cổng thanh toán theo lộ trình gần, hoặc là ranh giới giao tiếp ngoài khó thay đổi sau khi phát hành như public SDK/API).
+            - Với những chỗ chưa rõ, giữ mã **đơn giản, đóng gói tốt, ít phụ thuộc chéo và có unit test đầy đủ** để khi nhu cầu mới xuất hiện lần thứ 2–3 (Rule of Three), có thể refactor lên pattern chỉ trong thời gian ngắn.
+          - **Thiết kế quá tổng quát (Over-engineering)**:
+            - Dựng trước hệ thống plugin, cây Strategy 3 tầng, Abstract Factory tổng quát hoặc Event Bus nội bộ chỉ vì "biết đâu năm sau đổi cách hoạt động".
+            - Điểm tai hại nhất là **đoán sai hướng biến đổi**: khi yêu cầu thật xuất hiện ở một trục khác với dự đoán, lớp trừu tượng xây sẵn không dùng được mà còn cản trở việc sửa đổi.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Hợp lý (Evolutionary): Khởi đầu với 1 lớp tính giá rõ ràng và đóng gói tốt.
+          // Nếu về sau phát sinh loại giảm giá thứ 2-3 (Rule of Three),
+          // tách thành interface DiscountStrategy rất nhanh nhờ hàm calculate(Order) đã gọn.
+          public class PricingService {
+              public long calculateFinalPrice(Order order) {
+                  long discount = order.isVip() ? order.subtotal() * 10 / 100 : 0;
+                  return order.subtotal() - discount;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Hiểu sai YAGNI thành "code cẩu thả không cần cấu trúc"**: YAGNI không có nghĩa là viết code rối rắm nối cứng vào DB; bạn vẫn cần tách hàm gọn, đóng gói tốt và đặt tên rõ ràng để *dễ mở rộng về sau* mà chưa cần dựng hệ thống pattern nặng nề.
+          - **Chi phí đảo ngược (Reversibility)**: Với quyết định dễ sửa trong phạm vi một module nội bộ, hãy trì hoãn pattern cho tới khi có từ 2–3 trường hợp thực tế; chỉ đầu tư thiết kế mở rộng sớm ở ranh giới khó sửa (public contract, schema dữ liệu phân tán).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn sẽ kết hợp hai pattern trong một chức năng mà vẫn làm rõ ranh giới và trách nhiệm của từng pattern như thế nào?"
+        knowledge: "Nguyên tắc kết hợp Pattern (Composing Patterns) với ranh giới rõ ràng: mỗi pattern giải quyết một trục vấn đề riêng biệt (như Factory tạo Strategy, Decorator bọc quanh Strategy để thêm cache hoặc logging, hoặc Command kết hợp Memento để hỗ trợ Undo), đặt tên lớp và tài liệu hóa rõ vai trò từng tầng thay vì trộn hai trách nhiệm vào một lớp."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Hai pattern kết hợp hiệu quả khi **mỗi pattern phụ trách đúng một trục vấn đề tách biệt** và giữa chúng giao tiếp qua **hợp đồng interface tối giản**, không trộn lẫn logic của pattern này vào bên trong lớp cài đặt của pattern kia. Nhờ đó, mỗi tầng có thể thay thế hoặc kiểm thử độc lập.
+
+          **2. Nguyên tắc giữ ranh giới rõ ràng khi kết hợp**
+
+          - **Phân tách theo trục vấn đề (Orthogonal Axes)**:
+            - *Vòng đời khởi tạo vs Hành vi thực thi*: **Factory** chịu trách nhiệm chọn và tạo đúng **Strategy**, còn Strategy chỉ lo thuật toán nghiệp vụ, không tự tra cấu hình hay biết mình được tạo thế nào.
+            - *Hành vi cốt lõi vs Quan tâm cắt ngang (Cross-cutting)*: **Decorator** bọc ngoài **Strategy/Command** để thêm caching, retry hoặc logging mà lớp Strategy lõi hoàn toàn không biết tới decorator.
+            - *Đóng gói thao tác vs Lưu trữ trạng thái khôi phục*: **Command** điều phối hành động và gọi Originator tạo **Memento** trước khi chạy để hỗ trợ Undo, trong khi Memento không chứa logic thực thi lệnh.
+          - **Đặt tên và bố trí tầng tường minh**: Đặt tên thể hiện rõ vai trò từng tầng (ví dụ `CachedPricingStrategy` bọc `PricingStrategy`, `PricingStrategyFactory`) để người đọc nhận ra ngay ranh giới trách nhiệm.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Trục 1 (Strategy): Thuật toán tính giá thuần túy
+          public interface PricingStrategy {
+              long quote(String sku);
+          }
+
+          // Trục 2 (Decorator): Bổ sung cache mà không đụng vào logic tính giá
+          public class CachedPricingStrategy implements PricingStrategy {
+              private final PricingStrategy delegate;
+              private final Map<String, Long> cache = new ConcurrentHashMap<>();
+
+              public CachedPricingStrategy(PricingStrategy delegate) {
+                  this.delegate = delegate;
+              }
+
+              @Override
+              public long quote(String sku) {
+                  return cache.computeIfAbsent(sku, delegate::quote);
+              }
+          }
+
+          // Trục 3 (Factory): Lắp ghép chiến lược và decorator theo cấu hình
+          public class PricingFactory {
+              public PricingStrategy create(boolean enableCache, PricingStrategy coreStrategy) {
+                  return enableCache ? new CachedPricingStrategy(coreStrategy) : coreStrategy;
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy trộn trách nhiệm (God Class mang danh pattern)**: Ví dụ để lớp `Strategy` tự vừa cache, vừa retry, vừa tự tra Factory chọn chính mình — khi đó bạn mất khả năng test riêng phần thuật toán lõi.
+          - **Bẫy vòng lặp phụ thuộc giữa hai pattern**: Khi kết hợp (như Command và Memento hay Composite và Visitor), cần giữ chiều phụ thuộc một chiều rõ ràng để tránh hai tầng gọi chéo khó kiểm soát.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn sẽ trình bày các đánh đổi giữa tính linh hoạt, hiệu năng, số lượng đối tượng và khả năng bảo trì khi chọn pattern ra sao?"
+        knowledge: "Khung phân tích Trade-off đa chiều khi chọn pattern: đối chiếu lợi ích (tách phụ thuộc, dễ mở rộng, dễ mock test) với chi phí (cấp phát thêm đối tượng/wrapper, chi phí gọi đa hình, độ phức tạp cấu trúc lớp và thời gian làm quen của đội ngũ) gắn với ràng buộc thực tế của hệ thống."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Không có pattern nào "tốt miễn phí"; mỗi quyết định đều là đánh đổi giữa **tính linh hoạt / khả năng kiểm thử** với **chi phí bộ nhớ, độ trễ gọi đa hình, số lượng đối tượng và độ phức tạp bảo trì**. Khi trình bày trong phỏng vấn hoặc tài liệu thiết kế (ADR), cần đặt từng yếu tố cạnh **ràng buộc thực tế của hệ thống** thay vì nói chung chung.
+
+          **2. Khung phân tích đánh đổi đa chiều**
+
+          - **Tính linh hoạt & khả năng bảo trì dài hạn**:
+            - *Được*: Cô lập điểm thay đổi (Open/Closed), tách phụ thuộc để dễ viết unit test với mock/fake, nhiều người có thể thêm biến thể mới song song ít xung đột.
+            - *Mất*: Số lớp và interface tăng lên, luồng chạy bị phân mảnh qua nhiều tầng gián tiếp; nếu nghiệp vụ ít biến đổi thì thời gian onboarding và đọc hiểu lại tăng.
+          - **Hiệu năng & số lượng đối tượng (Object Allocation / Indirection)**:
+            - Với đa số hệ thống nghiệp vụ CRUD hoặc I/O-bound, chi phí một lời gọi đa hình (`virtual dispatch`) hay thêm vài object wrapper gần như không đáng kể so với chi phí DB/mạng.
+            - Ngược lại, trong **vòng lặp nóng (hot path)**, xử lý luồng dữ liệu lớn hoặc hệ thống nhạy độ trễ/GC, việc cấp phát liên tục các đối tượng `Command`, `Memento` (sao chép trạng thái lớn) hoặc chuỗi `Decorator` lồng nhau sẽ tăng áp lực lên Garbage Collector và bộ nhớ. Khi đó cân nhắc mẫu dùng lại trạng thái như **Flyweight**, lambda không capture biến, hoặc hợp nhất xử lý trực tiếp.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Đánh đổi rõ ràng:
+          // - Dùng Decorator chuỗi 4 tầng cho luồng HTTP request mỗi giây vài trăm lần:
+          //   chi phí cấp phát/gọi đa hình không đáng kể, đổi lại tách rõ retry/logging/metrics.
+          // - Trong vòng lặp xử lý 10 triệu bản ghi/giây:
+          //   tránh tạo mới đối tượng Command/Memento cho từng phần tử để giảm áp lực GC.
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy tối ưu hiệu năng sớm quá mức (Premature Optimization)**: Từ chối dùng Strategy hay Adapter ở tầng nghiệp vụ bình thường chỉ vì "sợ chậm do gọi interface" là đánh đổi sai trọng tâm khi nút thắt cổ chai nằm ở I/O.
+          - **Bẫy phớt lờ chi phí bộ nhớ trong bài toán đặc thù**: Ngược lại, với Memento lưu snapshot lớn hoặc Composite cây hàng triệu node mà không chia sẻ trạng thái (Flyweight), thiết kế sạch trên giấy có thể gây `OutOfMemoryError` ngoài thực tế.
+          - **Trình bày luôn phương án giữ đơn giản trước**: Một câu trả lời mạnh luôn nêu rõ: chọn giải pháp X ở hiện tại vì ràng buộc Y, và điều kiện nào xảy ra thì sẽ chuyển sang giải pháp Z.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn sẽ đánh giá sau khi áp dụng pattern rằng thay đổi nghiệp vụ mới có thực sự ít tác động và dễ kiểm thử hơn như thế nào?"
+        knowledge: "Tiêu chí kiểm chứng hiệu quả thực tế sau áp dụng pattern: theo dõi số file phải sửa khi có yêu cầu nghiệp vụ mới cùng loại (blast radius / change locality), thời gian và mức độ cô lập của unit test mới viết (không cần dựng môi trường nặng), và mức độ giảm lỗi hồi quy trên các biến thể cũ."
+        answer: |
+          **1. Trả lời trực diện**
+
+          Hiệu quả của một pattern không đo bằng việc code "trông đẹp hay chuẩn sách giáo khoa", mà kiểm chứng qua **3 thước đo thực tế khi có yêu cầu thay đổi kế tiếp**: (1) **phạm vi ảnh hưởng (blast radius / change locality)** có thu hẹp rõ không, (2) **khả năng viết unit test cô lập** có nhanh và gọn hơn không, và (3) **tỷ lệ lỗi hồi quy** trên các biến thể cũ có giảm không.
+
+          **2. Bộ tiêu chí kiểm chứng sau áp dụng**
+
+          - **Đo Change Locality (Số file/lớp chạm vào khi thêm biến thể mới)**: Nếu áp dụng Strategy/Factory để mở rộng nhà cung cấp thanh toán, khi thêm nhà cung cấp tiếp theo, phần lớn thay đổi có nằm gọn trong 1 lớp mới + 1 dòng đăng ký, hay vẫn phải sửa ngược vào 5–6 lớp lõi cũ? Nếu vẫn phải sửa code cũ nhiều chỗ nghĩa là trừu tượng hóa đặt sai điểm biến đổi.
+          - **Đo mức độ cô lập của Unit Test**: Kiểm tra xem có thể test từng Strategy/State/Handler mới bằng dữ liệu bộ nhớ đơn giản (không cần khởi động Spring context, database hay server giả lập nặng nề) và test chạy trong vài mili-giây hay không.
+          - **Theo dõi lỗi hồi quy và độ dễ review PR**: Khi thêm nhánh mới, các test của nhánh cũ có bị sửa theo không; PR mới có nhỏ, tập trung vào phần mở rộng mới mà không đụng chạm luồng xử lý chung đang ổn định hay không.
+
+          **3. Ví dụ minh họa ngắn**
+
+          ```java
+          // Kiểm chứng thực tế sau khi tách ShippingFeeStrategy:
+          // - Yêu cầu mới: thêm đối tác "ExpressCo"
+          //   -> Chỉ thêm 1 file ExpressShippingFeeStrategy + đăng ký cấu hình,
+          //      không sửa OrderService hay các Strategy cũ (blast radius = hẹp).
+          // - Kiểm thử: Unit test cho ExpressShippingFeeStrategy chạy thuần Java, không cần DB:
+          @Test
+          void shouldCalculateExpressFee() {
+              ShippingFeeStrategy express = new ExpressShippingFeeStrategy();
+              assertEquals(35_000L, express.calculate(1_500));
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn**
+
+          - **Bẫy đánh giá ngay lúc vừa refactor xong mà không chờ thay đổi thật**: Một refactor trông gọn ở thời điểm T0 vẫn có thể thất bại ở T1 nếu nó chỉ chuyển độ phức tạp từ file này sang file khác mà không cô lập được yêu cầu thay đổi thực tế.
+          - **Phải chỉnh lại nếu thấy PR kế tiếp vẫn cồng kềnh**: Nếu sau 1–2 lần thêm tính năng mới mà tầng pattern liên tục phải bẻ gãy hợp đồng interface, cần mạnh dạn tái cấu trúc lại ranh giới hoặc đơn giản hóa thay vì giữ cố chấp.
+        readmeRelated:
+          anchorList: []

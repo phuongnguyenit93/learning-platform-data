@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Tổng quan và nguyên lý hoạt động của CRaC"
+    questions:
+      - index: 0
+        question: "Mục tiêu chính của Java CRaC là gì khi một ứng dụng đã khởi tạo đầy đủ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lưu classpath vào archive để JVM tự biên dịch lại mỗi khi chạy."
+            explanation: "Sai vì CRaC không chỉ đóng gói classpath để JVM biên dịch lại từ đầu; việc khởi động lại từ classpath vẫn phải nạp lớp, khởi tạo ứng dụng và warm-up lại."
+          - id: "B"
+            answer: "Lưu thread dump làm dữ liệu khởi động JVM ở lần chạy sau."
+            explanation: "Sai vì thread dump chỉ là ảnh chụp văn bản phục vụ chẩn đoán stack trace, không chứa trạng thái bộ nhớ hay ngữ cảnh thực thi để khôi phục tiến trình JVM."
+          - id: "C"
+            answer: "Lưu response cache vào JAR để tránh mọi truy vấn database."
+            explanation: "Sai vì CRaC không phải cơ chế cache HTTP/SQL vào tệp JAR; dữ liệu động vẫn cần truy vấn hoặc đồng bộ lại sau khi khôi phục."
+          - id: "D"
+            answer: "Lưu trạng thái JVM vào image để khôi phục gần điểm checkpoint."
+            explanation: "Đúng vì CRaC (Coordinated Restore at Checkpoint) chụp lại trạng thái tiến trình JVM đã khởi tạo vào checkpoint image để lần chạy sau khôi phục nhanh gần thời điểm checkpoint."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khác biệt quan trọng giữa checkpoint JVM CRaC và Class Data Sharing là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CDS giữ heap cùng trạng thái thread tại thời điểm ứng dụng chạy."
+            explanation: "Sai vì Class Data Sharing (CDS) chỉ lưu metadata lớp đã nạp ở dạng chia sẻ đọc-only, không lưu Java heap hay trạng thái các thread đang chạy."
+          - id: "B"
+            answer: "CDS khôi phục socket và kết nối database đã đăng nhập trước đó."
+            explanation: "Sai vì CDS không quản lý vòng đời I/O hay khôi phục socket, kết nối cơ sở dữ liệu; ứng dụng dùng CDS vẫn phải tự mở kết nối khi khởi chạy."
+          - id: "C"
+            answer: "CRaC chỉ lưu metadata class và bỏ qua trạng thái đối tượng."
+            explanation: "Sai vì đó là đặc điểm gần với CDS hơn; ngược lại, CRaC lưu trạng thái thực thi của tiến trình JVM bao gồm cả vùng nhớ heap và trạng thái đối tượng."
+          - id: "D"
+            answer: "Checkpoint có thể giữ heap và trạng thái runtime đã khởi tạo."
+            explanation: "Đúng vì khác với CDS chỉ tối ưu pha nạp metadata lớp, checkpoint CRaC giữ lại heap, các đối tượng đã khởi tạo và trạng thái runtime của JVM."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Vì sao checkpoint sau giai đoạn warm-up có thể giảm độ trễ ban đầu khi restore?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Restore biến bytecode Java thành native executable không cần JVM."
+            explanation: "Sai vì CRaC không phải biên dịch AOT như GraalVM Native Image; tiến trình sau restore vẫn chạy trên JVM đầy đủ dựa trên checkpoint image."
+          - id: "B"
+            answer: "JVM phục hồi trạng thái đã chạy, gồm cả tối ưu hóa JIT trước đó."
+            explanation: "Đúng vì khi checkpoint sau warm-up, code cache đã được JIT biên dịch/tối ưu và cấu trúc dữ liệu đã nóng đều nằm trong trạng thái JVM được khôi phục."
+          - id: "C"
+            answer: "Checkpoint xóa mọi đối tượng heap để giảm thời gian GC sau restore."
+            explanation: "Sai vì checkpoint giữ nguyên dữ liệu hợp lệ trên heap của ứng dụng đang chạy thay vì xóa sạch đối tượng; dù có thể dọn rác trước khi chụp, mục tiêu không phải làm trống heap."
+          - id: "D"
+            answer: "Restore buộc trình biên dịch JIT chạy lại từ đầu mọi phương thức."
+            explanation: "Sai vì nếu phải biên dịch JIT lại từ đầu, ứng dụng sẽ lại chịu độ trễ warm-up như cold start thay vì tận dụng kết quả tối ưu trước checkpoint."
+        correctAnswerId: "B"
+      - index: 3
+        question: "Điều kiện nền tảng nào cần có để thực hiện checkpoint/restore thực sự bằng CRaC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng Java serialization để thay image của cả tiến trình JVM."
+            explanation: "Sai vì Java serialization chỉ tuần tự hóa từng đồ thị đối tượng `Serializable`, không thể chụp toàn bộ tiến trình JVM, stack thread và code cache."
+          - id: "B"
+            answer: "Thêm thư viện API CRaC vào JDK tiêu chuẩn rồi chạy checkpoint."
+            explanation: "Sai vì thư viện `org.crac` chỉ cung cấp giao diện lập trình; JDK tiêu chuẩn không có runtime CRaC và engine tích hợp để chụp hoặc khôi phục tiến trình."
+          - id: "C"
+            answer: "Dùng JDK hỗ trợ CRaC và checkpoint engine tương thích với host."
+            explanation: "Đúng vì để checkpoint/restore thực sự, cần bản phân phối JDK tích hợp CRaC cùng checkpoint engine tương thích với hệ điều hành/nhân host (như CRIU trên Linux)."
+          - id: "D"
+            answer: "Bật CDS cùng heap dump để khôi phục thread đang thực thi."
+            explanation: "Sai vì kết hợp CDS và heap dump không phục hồi được ngữ cảnh CPU, thread stack và tiến trình đang chạy như cơ chế CRaC."
+        correctAnswerId: "C"
+  - groupID: 2
+    groupName: "Lệnh điều khiển và API vòng đời Checkpoint–Restore"
+    questions:
+      - index: 0
+        question: "Khi khởi chạy JVM hỗ trợ CRaC, option nào định nghĩa thư mục lưu checkpoint image?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `-XX:StartFlightRecording=PATH` khi khởi động JVM."
+            explanation: "Sai vì `-XX:StartFlightRecording` là tham số bật Java Flight Recorder (JFR) để thu thập dữ liệu profiling/sự kiện, không liên quan đến lưu checkpoint CRaC."
+          - id: "B"
+            answer: "Dùng `-XX:SharedArchiveFile=PATH` khi khởi động JVM."
+            explanation: "Sai vì `-XX:SharedArchiveFile` dùng để chỉ định tệp lưu trữ của Class Data Sharing (CDS), không phải thư mục checkpoint image của CRaC."
+          - id: "C"
+            answer: "Dùng `-XX:CRaCCheckpointTo=PATH` khi khởi động JVM."
+            explanation: "Đúng vì `-XX:CRaCCheckpointTo=PATH` là cờ JVM chuẩn của CRaC để khai báo đường dẫn thư mục đích nơi JVM ghi checkpoint image."
+          - id: "D"
+            answer: "Dùng `-XX:CRaCRestoreFrom=PATH` khi khởi động JVM."
+            explanation: "Sai vì `-XX:CRaCRestoreFrom=PATH` dùng ở pha khôi phục để nạp tiến trình từ checkpoint đã tạo sẵn, không dùng để cấu hình nơi xuất checkpoint mới."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn khởi tạo JVM từ checkpoint image đã tạo, option nào là phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `-XX:CRaCRestoreFrom=PATH` trên runtime CRaC."
+            explanation: "Đúng vì `-XX:CRaCRestoreFrom=PATH` chỉ định thư mục chứa checkpoint image để runtime CRaC khôi phục tiến trình JVM từ ảnh đó."
+          - id: "B"
+            answer: "Dùng `-XX:CRaCCheckpointTo=PATH` trên runtime CRaC."
+            explanation: "Sai vì `-XX:CRaCCheckpointTo=PATH` chỉ định thư mục lưu checkpoint khi chụp ảnh tiến trình, không phải tham số để khôi phục."
+          - id: "C"
+            answer: "Dùng `-XX:SharedArchiveFile=PATH` trên runtime CRaC."
+            explanation: "Sai vì `-XX:SharedArchiveFile` nạp tệp archive CDS cho metadata lớp, không khôi phục trạng thái checkpoint tiến trình JVM."
+          - id: "D"
+            answer: "Dùng `-XX:HeapDumpPath=PATH` trên runtime CRaC."
+            explanation: "Sai vì `-XX:HeapDumpPath` chỉ cấu hình đường dẫn xuất tệp heap dump khi xảy ra `OutOfMemoryError`, không dùng để restore CRaC."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi một JVM CRaC đang chạy, lệnh điều khiển nào có thể yêu cầu checkpoint?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `jcmd <pid> JDK.checkpoint` trên JVM hỗ trợ CRaC."
+            explanation: "Đúng vì trên JVM hỗ trợ CRaC đã cấu hình `-XX:CRaCCheckpointTo`, lệnh `jcmd <pid> JDK.checkpoint` gửi yêu cầu kích hoạt quy trình checkpoint tới tiến trình đích."
+          - id: "B"
+            answer: "Dùng `jcmd <pid> Thread.print` để chụp đủ trạng thái JVM."
+            explanation: "Sai vì `jcmd <pid> Thread.print` chỉ in stack trace các thread ra console/log để debug, không tạo checkpoint image."
+          - id: "C"
+            answer: "Dùng `jcmd <pid> VM.flags` để tự động tạo image restore."
+            explanation: "Sai vì `jcmd <pid> VM.flags` chỉ liệt kê các cờ JVM đang áp dụng trên tiến trình, không kích hoạt checkpoint hay restore."
+          - id: "D"
+            answer: "Dùng `jcmd <pid> GC.heap_dump` để khôi phục tiến trình."
+            explanation: "Sai vì `jcmd <pid> GC.heap_dump` chỉ xuất ảnh vùng nhớ heap để phân tích bộ nhớ, không thực hiện checkpoint hay khôi phục tiến trình."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Trong API CRaC, lời gọi nào có thể yêu cầu checkpoint từ mã Java?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi `Runtime.getRuntime().gc()` để tạo ảnh trạng thái."
+            explanation: "Sai vì `Runtime.getRuntime().gc()` chỉ gợi ý JVM thực hiện thu gom rác (GC), không kích hoạt cơ chế checkpoint tiến trình."
+          - id: "B"
+            answer: "Gọi `System.exit(0)` để chuyển sang tiến trình restore."
+            explanation: "Sai vì `System.exit(0)` kết thúc tiến trình JVM thông qua shutdown hooks chứ không lưu checkpoint image."
+          - id: "C"
+            answer: "Gọi `Core.checkpointRestore()` trên runtime hỗ trợ CRaC."
+            explanation: "Đúng vì phương thức tĩnh `Core.checkpointRestore()` trong API CRaC kích hoạt checkpoint tại chỗ từ mã Java và tiếp tục thực thi sau khi restore."
+          - id: "D"
+            answer: "Gọi `Thread.currentThread().interrupt()` để lưu toàn JVM."
+            explanation: "Sai vì `interrupt()` chỉ đặt cờ ngắt trên thread hiện tại để phối hợp dừng/thoát tác vụ, không liên quan đến checkpoint JVM."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Lớp Java cần nhận thông báo trước checkpoint và sau restore thì triển khai interface nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Triển khai `java.io.Serializable` với hai lifecycle callbacks."
+            explanation: "Sai vì `java.io.Serializable` là marker interface cho tuần tự hóa đối tượng Java, không định nghĩa hai callback `beforeCheckpoint` và `afterRestore`."
+          - id: "B"
+            answer: "Triển khai `org.crac.Resource` với hai lifecycle callbacks."
+            explanation: "Đúng vì interface `org.crac.Resource` (hoặc `jdk.crac.Resource` tương ứng ở mức JDK) định nghĩa `beforeCheckpoint(Context)` và `afterRestore(Context)` để quản lý vòng đời tài nguyên."
+          - id: "C"
+            answer: "Triển khai `java.util.concurrent.Callable` để JVM tạo checkpoint."
+            explanation: "Sai vì `Callable` đại diện cho tác vụ trả về kết quả khi chạy trên `ExecutorService`, không phải callback vòng đời CRaC."
+          - id: "D"
+            answer: "Triển khai `java.lang.AutoCloseable` để JVM tự mở lại resource."
+            explanation: "Sai vì `AutoCloseable` chỉ có phương thức `close()` cho `try-with-resources`, không cung cấp hook mở lại tài nguyên sau restore."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Một đối tượng implement `org.crac.Resource` muốn nhận callback phải làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đăng ký với `ShutdownHook` để thay thế toàn bộ context."
+            explanation: "Sai vì `Runtime.addShutdownHook` chỉ chạy khi JVM tắt bình thường, không thuộc cơ chế điều phối checkpoint/restore của `org.crac.Context`."
+          - id: "B"
+            answer: "Chỉ khai báo `implements Resource` là đủ để tự được quét."
+            explanation: "Sai vì bản thân JVM CRaC không tự động quét mọi instance trên heap; đối tượng phải được đăng ký tường minh vào một `Context`."
+          - id: "C"
+            answer: "Đăng ký instance qua `Core.getGlobalContext().register(...)`."
+            explanation: "Đúng vì CRaC dùng mô hình context toàn cục (hoặc context con) và chỉ gọi `beforeCheckpoint`/`afterRestore` trên các `Resource` đã đăng ký qua `Core.getGlobalContext().register(...)`."
+          - id: "D"
+            answer: "Chỉ gắn annotation `@PostConstruct` trên lớp resource."
+            explanation: "Sai vì `@PostConstruct` là annotation khởi tạo bean của Jakarta/Spring khi dựng DI container, không phải cơ chế đăng ký nhận sự kiện CRaC."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Mục đích phù hợp của `beforeCheckpoint(...)` trong CRaC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ngừng việc mới và đóng socket/file trước khi checkpoint."
+            explanation: "Đúng vì trước khi JVM chụp ảnh tiến trình, ứng dụng phải tạm ngừng tác vụ đang truy cập I/O, flush dữ liệu và đóng các socket/file descriptor đang mở."
+          - id: "B"
+            answer: "Chạy lại constructor của singleton đã khởi tạo."
+            explanation: "Sai vì `beforeCheckpoint` chạy trên trạng thái đối tượng đã tồn tại nhằm dọn tài nguyên trước khi chụp ảnh, không gọi lại constructor singleton."
+          - id: "C"
+            answer: "Khôi phục TCP connection theo địa chỉ sau restore."
+            explanation: "Sai vì việc mở lại kết nối TCP sau khi tiến trình được dựng lại thuộc trách nhiệm của `afterRestore(...)`, không phải `beforeCheckpoint(...)`."
+          - id: "D"
+            answer: "Tái cấp token khi restore trên môi trường mới."
+            explanation: "Sai vì việc làm mới credential hoặc token theo môi trường đích cần thực hiện sau khi restore trong `afterRestore(...)`, không phải trước khi checkpoint."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Mục đích phù hợp của `afterRestore(...)` trong CRaC là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển mọi thread JVM đang chạy thành daemon thread."
+            explanation: "Sai vì thuộc tính daemon của thread không thể đổi tùy tiện khi thread đang chạy và đó không phải mục đích của hook `afterRestore`."
+          - id: "B"
+            answer: "Ghi toàn bộ heap hiện tại xuống file checkpoint mới."
+            explanation: "Sai vì `afterRestore` được gọi sau khi tiến trình đã khôi phục xong từ checkpoint image để nối lại hoạt động, không phải để ghi checkpoint mới."
+          - id: "C"
+            answer: "Xóa callback `beforeCheckpoint` khỏi Java classpath."
+            explanation: "Sai vì `afterRestore` không xóa mã nguồn hay bytecode khỏi classpath; vòng đời `Resource` vẫn giữ nguyên và có thể tái sử dụng."
+          - id: "D"
+            answer: "Mở lại kết nối và đồng bộ tài nguyên với môi trường mới."
+            explanation: "Đúng vì sau khi tiến trình khôi phục từ image, `afterRestore(...)` là nơi tái thiết lập socket, pool kết nối, đọc lại cấu hình và đồng bộ trạng thái với môi trường hiện tại."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Xử lý kết nối, tài nguyên và bảo mật checkpoint"
+    questions:
+      - index: 0
+        question: "Service giữ TCP socket đang kết nối đến backend tại checkpoint; hướng xử lý hợp lý là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ socket nguyên vẹn để backend tiếp tục phiên TCP cũ."
+            explanation: "Sai vì socket đang mở sẽ khiến checkpoint thất bại do ràng buộc tài nguyên OS, đồng thời đầu backend ở môi trường khác không thể giữ nguyên phiên TCP cũ."
+          - id: "B"
+            answer: "Đổi socket sang non-blocking để tự vượt qua checkpoint."
+            explanation: "Sai vì chuyển sang non-blocking vẫn giữ nguyên file descriptor của socket mở ở mức hệ điều hành nên vẫn vi phạm điều kiện checkpoint."
+          - id: "C"
+            answer: "Đóng socket trước checkpoint rồi kết nối lại sau restore."
+            explanation: "Đúng vì đóng socket trong `beforeCheckpoint` giúp không còn open descriptor gây lỗi checkpoint, sau đó mở kết nối mới trong `afterRestore`."
+          - id: "D"
+            answer: "Tăng TCP keepalive để kết nối không cần lifecycle callback."
+            explanation: "Sai vì TCP keepalive chỉ gửi gói thăm dò trên kết nối sống, không giải quyết được trạng thái file descriptor mở khi chụp tiến trình hay khôi phục ở tiến trình mới."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Với JDBC connection pool đã kết nối trước checkpoint, nên phối hợp tài nguyên thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tăng maximumPoolSize để pool sống qua restore mà không đổi."
+            explanation: "Sai vì thay đổi `maximumPoolSize` chỉ chỉnh giới hạn số kết nối tối đa, không đóng các socket JDBC đang mở trước khi checkpoint."
+          - id: "B"
+            answer: "Đóng pool trước checkpoint, tạo kết nối mới sau restore."
+            explanation: "Đúng vì connection pool giữ các TCP socket tới database; cần đóng/tạm dừng pool trước checkpoint để giải phóng socket và khởi tạo lại kết nối mới sau restore."
+          - id: "C"
+            answer: "Lưu các JDBC connection sống vào image để dùng ở node khác."
+            explanation: "Sai vì không thể mang socket TCP vật lý sống của một phiên database sang tiến trình hoặc máy chủ khác thông qua checkpoint image."
+          - id: "D"
+            answer: "Chỉ refresh DNS cache rồi tiếp tục các session JDBC cũ."
+            explanation: "Sai vì làm mới DNS không khôi phục được kết nối socket đã mất hoặc giải phóng socket trước checkpoint."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trước khi checkpoint có dữ liệu ghi file còn trong buffer, thao tác nào hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Flush dữ liệu cần bảo toàn rồi đóng file handle liên quan."
+            explanation: "Đúng vì flush đảm bảo dữ liệu trong buffer được ghi xuống đĩa trọn vẹn, sau đó đóng file handle giúp không còn descriptor mở cản trở checkpoint."
+          - id: "B"
+            answer: "Giữ file handle mở để flush tự thực hiện trên node restore."
+            explanation: "Sai vì file handle đang mở có thể làm checkpoint thất bại và tệp cục bộ trên node restore có thể không khớp đường dẫn hay nội dung."
+          - id: "C"
+            answer: "Đổi tên file trên ổ đĩa mà không đẩy phần buffer chưa ghi."
+            explanation: "Sai vì đổi tên không đẩy dữ liệu còn nằm trong bộ đệm user-space ra file và cũng không đóng file descriptor đang mở."
+          - id: "D"
+            answer: "Chỉ cập nhật timestamp của file trước khi chụp image."
+            explanation: "Sai vì cập nhật timestamp không xả buffer đang chờ ghi và không giải phóng file handle đang giữ."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một thư viện giữ file descriptor không được giải phóng, biểu hiện checkpoint nào có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CRaC mặc định bỏ qua mọi handle và xem snapshot hợp lệ."
+            explanation: "Sai vì CRaC kiểm tra nghiêm ngặt các tài nguyên mở ở mức OS (như file, socket, pipe) và mặc định từ chối checkpoint nếu còn descriptor chưa được xử lý."
+          - id: "B"
+            answer: "Checkpoint thất bại vì runtime còn open file descriptor."
+            explanation: "Đúng vì khi còn file descriptor mở chưa được đóng hoặc đánh dấu xử lý hợp lệ, CRaC sẽ phát hiện và báo lỗi khiến quá trình checkpoint thất bại."
+          - id: "C"
+            answer: "Restore tự cấp lại descriptor gốc mà không cần xử lý."
+            explanation: "Sai vì nếu bước checkpoint không hợp lệ hoặc bị từ chối thì sẽ không tạo được image, và OS trên máy đích cũng không tự tái tạo trạng thái tùy tiện."
+          - id: "D"
+            answer: "Checkpoint tự chuyển mọi descriptor thành file JSON metadata."
+            explanation: "Sai vì CRaC không có cơ chế chuyển đổi các open file descriptor thành metadata JSON để bỏ qua việc đóng tài nguyên."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Vì sao một job chạy nền bằng thread pool cần thiết kế lifecycle cho CRaC?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chờ đến sau restore mới shutdown executor còn tác vụ dở."
+            explanation: "Sai vì nếu để tác vụ đang chạy dở qua thời điểm checkpoint, nó có thể vẫn đang giữ socket/file hoặc bị kẹt trạng thái không nhất quán khi khôi phục."
+          - id: "B"
+            answer: "Cần tạm dừng công việc và tái khởi động executor phù hợp."
+            explanation: "Đúng vì thiết kế lifecycle giúp dừng nhận job mới, chờ hoặc thu dọn tác vụ trước checkpoint để giải phóng tài nguyên, rồi khởi động lại executor sạch sẽ sau restore."
+          - id: "C"
+            answer: "Giữ nguyên task queue dù phụ thuộc vào kết nối đã bị đóng."
+            explanation: "Sai vì các tác vụ giữ tham chiếu tới kết nối hoặc ngữ cảnh cũ đã đóng sẽ lỗi khi chạy tiếp ngay sau restore nếu không được quản lý vòng đời."
+          - id: "D"
+            answer: "Chuyển executor sang daemon threads để tránh việc dọn dẹp."
+            explanation: "Sai vì daemon thread chỉ ảnh hưởng điều kiện thoát JVM khi không còn non-daemon thread, hoàn toàn không giúp đóng tài nguyên trước checkpoint."
+        correctAnswerId: "B"
+      - index: 5
+        question: "Khi restore ở máy có hostname hoặc endpoint dịch vụ khác, bước nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc lại cấu hình môi trường rồi kết nối lại dịch vụ."
+            explanation: "Đúng vì các giá trị cấu hình, endpoint hay biến môi trường nạp trước checkpoint có thể đã cũ; cần đọc lại cấu hình của môi trường đích trong `afterRestore` rồi mới kết nối lại."
+          - id: "B"
+            answer: "Dùng nguyên mọi địa chỉ IP đã cache trước checkpoint."
+            explanation: "Sai vì địa chỉ IP cache từ lúc build/checkpoint có thể không còn hợp lệ hoặc trỏ nhầm đích trên cụm triển khai sau restore."
+          - id: "C"
+            answer: "Ghi đè biến môi trường từ heap cũ lên cấu hình host mới."
+            explanation: "Sai vì giữ cấu hình cũ từ heap đè lên môi trường mới sẽ khiến ứng dụng gọi sai endpoint hoặc dùng sai thông số vận hành của host đích."
+          - id: "D"
+            answer: "Chỉ đổi tên tệp image để JVM tự nhận diện hostname."
+            explanation: "Sai vì tên thư mục hay tệp checkpoint image không tự động cập nhật cấu hình ứng dụng hay các đối tượng đã lưu trong heap."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Token truy cập có thời hạn đã được nạp trước checkpoint; cần làm gì khi restore muộn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ kéo dài timeout HTTP, token cũ sẽ tự được server chấp nhận."
+            explanation: "Sai vì timeout HTTP chỉ ảnh hưởng thời gian chờ mạng, không làm thay đổi thời điểm hết hạn (`exp`) của token trên máy chủ xác thực."
+          - id: "B"
+            answer: "Kiểm tra hạn token và lấy lại credential nếu đã hết hiệu lực."
+            explanation: "Đúng vì thời gian thực vẫn trôi giữa lúc checkpoint và lúc restore; ứng dụng cần kiểm tra thời hạn token sau restore và cấp mới nếu đã hết hạn hoặc sắp hết hạn."
+          - id: "C"
+            answer: "Đổi giá trị issuer trong heap để token cũ thành token mới."
+            explanation: "Sai vì sửa trường dữ liệu cục bộ không làm chữ ký số của token hợp lệ trước máy chủ xác thực."
+          - id: "D"
+            answer: "Tin token còn hợp lệ vì đồng hồ JVM được quay về lúc checkpoint."
+            explanation: "Sai vì máy chủ xác thực bên ngoài đối chiếu theo thời gian thực hiện tại chứ không theo thời điểm tạo checkpoint image."
+        correctAnswerId: "B"
+      - index: 7
+        question: "Ứng dụng dùng TLS client kết nối server trước checkpoint; cần lưu ý điều gì sau restore?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng tiếp phiên TLS cũ vì secret đã được ghi trong heap image."
+            explanation: "Sai vì kết nối TLS gắn với socket TCP cụ thể phải đóng trước checkpoint, và giữ khóa phiên nhạy cảm trong image cũng không thể tiếp tục stream TCP đã ngắt."
+          - id: "B"
+            answer: "Tắt xác minh hostname khi gặp lỗi reconnect sau restore."
+            explanation: "Sai vì tắt xác minh hostname tạo lỗ hổng bảo mật nghiêm trọng (MITM); cần cấu hình chứng chỉ và endpoint đúng chuẩn."
+          - id: "C"
+            answer: "Thiết lập TLS connection mới và kiểm tra server certificate."
+            explanation: "Đúng vì sau khi restore trên môi trường chạy, ứng dụng cần bắt tay thiết lập kết nối TLS mới qua kênh bảo mật chuẩn và vẫn xác thực đầy đủ chứng chỉ server."
+          - id: "D"
+            answer: "Chỉ đổi tên socket để TLS session từ máy khác còn hợp lệ."
+            explanation: "Sai vì không thể tái sử dụng socket bằng cách đổi tên, và trạng thái handshake TLS không còn hợp lệ sau khi đã đóng kết nối."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Vì sao checkpoint image CRaC là dữ liệu nhạy cảm cần được bảo vệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Image chỉ chứa bytecode nên không thể mang thông tin phiên."
+            explanation: "Sai vì checkpoint image lưu cả ảnh bộ nhớ tiến trình JVM chứ không chỉ có bytecode tĩnh."
+          - id: "B"
+            answer: "Image chỉ chứa log đã ẩn dữ liệu nhạy cảm của ứng dụng."
+            explanation: "Sai vì checkpoint image là ảnh chụp vùng nhớ tiến trình và heap thực tế, không phải tệp log đã được che dữ liệu."
+          - id: "C"
+            answer: "Image có thể chứa mật khẩu, access token và dữ liệu heap."
+            explanation: "Đúng vì toàn bộ vùng nhớ tiến trình tại thời điểm checkpoint (gồm biến môi trường, mật khẩu, khóa bí mật, token và dữ liệu heap) có thể nằm trong checkpoint image."
+          - id: "D"
+            answer: "Image được mã hóa mặc định bằng private key của JVM."
+            explanation: "Sai vì các tệp checkpoint image sinh ra mặc định không tự động được mã hóa an toàn cho lưu trữ/truyền tải nếu không có lớp bảo vệ bổ sung."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Nếu phải phân phối checkpoint image giữa môi trường triển khai, biện pháp nào quan trọng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa mật khẩu gốc vào image để đơn giản hóa phần khôi phục."
+            explanation: "Sai vì nhúng mật khẩu gốc vào checkpoint image làm tăng nghiêm trọng rủi ro lộ bí mật nếu image bị rò rỉ hoặc dùng chung giữa các môi trường."
+          - id: "B"
+            answer: "Giới hạn truy cập và bảo vệ image cả khi lưu và khi chuyển."
+            explanation: "Đúng vì checkpoint image chứa trạng thái bộ nhớ nhạy cảm nên phải kiểm soát quyền truy cập (RBAC/ACL), mã hóa lúc lưu trữ (at rest) và lúc truyền tải (in transit)."
+          - id: "C"
+            answer: "Chỉ đổi tên file image thành `.bin` rồi coi như an toàn."
+            explanation: "Sai vì đổi phần mở rộng tên tệp không hề mã hóa hay ngăn chặn việc đọc trích xuất dữ liệu từ checkpoint image."
+          - id: "D"
+            answer: "Công khai image để các node tự tối ưu theo CPU architecture."
+            explanation: "Sai vì công khai checkpoint image làm lộ toàn bộ dữ liệu heap/credential ra ngoài và image cũng phụ thuộc kiến trúc CPU sẵn có khi tạo."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Giới hạn môi trường, CRIU và kịch bản vận hành"
+    questions:
+      - index: 0
+        question: "Với snapshot JVM tạo ở một máy và restore sang máy khác, yếu tố nào cần kiểm tra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tính tương thích JDK, hệ điều hành và kiến trúc CPU."
+            explanation: "Đúng vì checkpoint image chứa mã máy JIT và trạng thái tiến trình gắn với ABI/tập lệnh CPU, kernel OS và phiên bản runtime JDK cụ thể."
+          - id: "B"
+            answer: "Chỉ cần JDK cùng phiên bản Java, khác kiến trúc vẫn phù hợp."
+            explanation: "Sai vì mã native đã được JIT biên dịch và trạng thái thanh ghi/bộ nhớ trong checkpoint phụ thuộc chặt chẽ vào kiến trúc CPU (ví dụ x86_64 vs aarch64)."
+          - id: "C"
+            answer: "Dung lượng heap bằng nhau sẽ bảo đảm checkpoint tương thích."
+            explanation: "Sai vì kích thước heap giống nhau không thay thế được yêu cầu tương thích về kiến trúc CPU, tập lệnh, nhân hệ điều hành và bản build JDK."
+          - id: "D"
+            answer: "Thư mục image cùng tên giúp restore qua các OS khác nhau."
+            explanation: "Sai vì tên thư mục chỉ là đường dẫn lưu tệp, không giúp ảnh tiến trình tạo trên một hệ điều hành chạy được trên hệ điều hành khác."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trên Linux, CRaC thường dựa vào cơ chế nền nào để snapshot tiến trình?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "CRIU có thể checkpoint và restore tiến trình ở mức OS."
+            explanation: "Đúng vì trên Linux, bản triển khai CRaC phổ biến tích hợp CRIU (Checkpoint/Restore In Userspace) làm engine để đóng băng, lưu và khôi phục tiến trình ở mức hệ điều hành."
+          - id: "B"
+            answer: "CDS snapshot socket, file handles và page table của JVM."
+            explanation: "Sai vì CDS chỉ là tính năng chia sẻ metadata lớp của JVM, không có khả năng lưu page table tiến trình OS hay khôi phục trạng thái đang chạy."
+          - id: "C"
+            answer: "JFR lưu trạng thái JVM để khôi phục cả tiến trình Java."
+            explanation: "Sai vì JFR (Java Flight Recorder) là công cụ ghi sự kiện hiệu năng và chẩn đoán, không chụp/phục hồi ảnh tiến trình."
+          - id: "D"
+            answer: "JVMTI chuyển toàn bộ tiến trình thành serialized stream."
+            explanation: "Sai vì JVMTI là giao diện công cụ phục vụ debugger/profiler, không phải engine checkpoint/restore tiến trình mức OS như CRIU."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Khi checkpoint thất bại vì socket còn mở, bước chẩn đoán hợp lý nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua lỗi vì restore sẽ tự sửa socket trên máy đích."
+            explanation: "Sai vì khi checkpoint đã thất bại do còn tài nguyên mở thì quá trình chụp ảnh bị hủy và không có checkpoint image hợp lệ để restore."
+          - id: "B"
+            answer: "Xóa bảng DNS cache rồi coi mọi descriptor đã đóng."
+            explanation: "Sai vì DNS cache là dữ liệu phân giải tên miền trong bộ nhớ, không liên quan đến việc đóng các socket file descriptor đang mở."
+          - id: "C"
+            answer: "Xem lỗi checkpoint để xác định descriptor chưa đóng."
+            explanation: "Đúng vì thông báo lỗi/exception từ CRaC (kèm thông tin file descriptor hoặc stack trace nơi mở tài nguyên) giúp lần ra chính xác socket nào chưa được đóng trong `beforeCheckpoint`."
+          - id: "D"
+            answer: "Chỉ tăng heap maximum rồi thử lại không cần thay code."
+            explanation: "Sai vì lỗi do file descriptor/socket còn mở không bắt nguồn từ thiếu heap nên tăng `-Xmx` không giải quyết được nguyên nhân."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Ứng dụng có tác vụ theo lịch fixed-rate; quãng nghỉ dài từ checkpoint đến restore gây rủi ro gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Scheduler tự đổi sang fixed-delay sau lần restore đầu."
+            explanation: "Sai vì bản thân bộ lập lịch không tự biến đổi chính sách từ fixed-rate sang fixed-delay chỉ vì tiến trình được restore."
+          - id: "B"
+            answer: "Thời điểm checkpoint được tính lại cho mọi tác vụ."
+            explanation: "Sai vì mốc thời gian kế tiếp đã ghi nhận trước checkpoint vẫn dựa trên đồng hồ tường/thời gian trôi qua nếu không chủ động đặt lại trong `afterRestore`."
+          - id: "C"
+            answer: "Lịch chạy không còn phụ thuộc thời gian khi đã restore."
+            explanation: "Sai vì sau khi tiến trình khôi phục, scheduler vẫn chạy tiếp dựa trên tiến trình đồng hồ của hệ thống."
+          - id: "D"
+            answer: "Có thể dồn những lần chạy bị lỡ, cần xem lại lịch."
+            explanation: "Đúng vì cơ chế fixed-rate có thể coi khoảng thời gian đóng băng từ checkpoint đến restore là bị trễ hạn và kích hoạt chạy bù dồn dập (catch-up), nên cần tạm dừng hoặc cấu hình lại lịch."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Ứng dụng ghi sự kiện ra broker trước checkpoint; sau restore cần phòng ngừa điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên broker connection để dùng ACK của phiên cũ."
+            explanation: "Sai vì kết nối tới broker phải đóng trước khi checkpoint và không thể giữ trạng thái ACK của phiên mạng cũ sang tiến trình sau restore."
+          - id: "B"
+            answer: "Ngăn phát lại ngoài ý muốn bằng idempotency và trạng thái gửi."
+            explanation: "Đúng vì nếu khôi phục nhiều lần từ cùng checkpoint image hoặc cắt ngang khi đang gửi, sự kiện có thể bị phát lặp; cần khóa idempotency và đồng bộ trạng thái gửi/offset."
+          - id: "C"
+            answer: "Reset mọi offset broker để tránh sự kiện bị gửi trùng."
+            explanation: "Sai vì reset toàn bộ offset có thể làm tiêu thụ lại lượng lớn message cũ hoặc mất dấu vị trí đọc chuẩn của consumer."
+          - id: "D"
+            answer: "Tắt retry vì checkpoint bảo đảm đúng một lần giao event."
+            explanation: "Sai vì CRaC chỉ khôi phục trạng thái tiến trình JVM chứ không cung cấp ngữ nghĩa giao nhận exactly-once cho hệ thống messaging phân tán."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Đo thời gian khởi động, bộ nhớ và kiểm thử tích hợp"
+    questions:
+      - index: 0
+        question: "Tại sao không nên đo mỗi thời gian chạy `java` khi so sánh CRaC với cold start?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dung lượng image đại diện trực tiếp cho readiness của service."
+            explanation: "Sai vì kích thước checkpoint image chỉ phản ánh dung lượng lưu trữ/bộ nhớ đã chụp, không cho biết dịch vụ đã nối lại database và sẵn sàng nhận request hay chưa."
+          - id: "B"
+            answer: "Thời gian chạy lệnh đã bao gồm mọi độ trễ DB khi khởi động."
+            explanation: "Sai vì thời gian tiến trình OS khởi chạy hoặc vừa bật chưa đồng nghĩa với việc các `afterRestore` hook, tái kết nối DB và endpoint sẵn sàng đã hoàn tất."
+          - id: "C"
+            answer: "Giá trị startup đơn lẻ phản ánh được latency sau warm-up."
+            explanation: "Sai vì một mốc thời gian khởi động tiến trình đơn lẻ không đo được hiệu năng xử lý request thực tế hay thời gian dịch vụ bắt đầu phục vụ ổn định."
+          - id: "D"
+            answer: "Cần đo đến khi API sẵn sàng và phản hồi request thật."
+            explanation: "Đúng vì chỉ số có ý nghĩa trong vận hành là tổng thời gian từ khi bắt đầu khởi chạy/restore cho tới khi các kết nối được mở lại trong `afterRestore` và API sẵn sàng phục vụ request thật."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn so sánh độ trễ request sau cold start và sau restore, phương pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "So sánh request đầu tiên của hai môi trường có tải khác nhau."
+            explanation: "Sai vì đo một request đơn lẻ trên hai môi trường khác tải sẽ bị nhiễu bởi điều kiện hạ tầng và biến động ngẫu nhiên, không thể kết luận công bằng."
+          - id: "B"
+            answer: "Đếm số class loaded để suy ra latency của mọi request."
+            explanation: "Sai vì số lượng lớp được nạp không phản ánh trực tiếp thời gian phản hồi mạng, truy vấn I/O hay hiệu quả JIT trên từng request."
+          - id: "C"
+            answer: "Dùng kích thước JAR làm chỉ số đại diện cho p95 API."
+            explanation: "Sai vì dung lượng tệp JAR trên đĩa không đại diện cho phân vị độ trễ p95 khi ứng dụng xử lý request."
+          - id: "D"
+            answer: "Chạy workload giống nhau và đo các phân vị latency nhiều lần."
+            explanation: "Đúng vì cần giữ cố định cấu hình phần cứng/tải (workload) giữa hai kịch bản cold start và restore, lặp lại nhiều lượt và theo dõi các phân vị (như p50, p95, p99)."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi đánh giá chi phí vận hành của CRaC, bộ chỉ số bộ nhớ nào hữu ích?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đo RSS sau restore và kích thước checkpoint image trên đĩa."
+            explanation: "Đúng vì RSS (Resident Set Size) phản ánh RAM vật lý tiến trình thực sự chiếm giữ sau restore, còn kích thước checkpoint image phản ánh chi phí lưu trữ và tốc độ nạp ảnh."
+          - id: "B"
+            answer: "Đo heap committed và bỏ qua phần bộ nhớ ngoài heap."
+            explanation: "Sai vì CRaC còn lưu metaspace, code cache đã JIT và bộ nhớ native của tiến trình; bỏ qua non-heap sẽ đánh giá thiếu chi phí bộ nhớ thực."
+          - id: "C"
+            answer: "Đếm thread Java như một đại diện cho native memory."
+            explanation: "Sai vì số lượng thread không phản ánh đầy đủ mức tiêu thụ bộ nhớ của heap, metaspace, code cache hay direct buffers."
+          - id: "D"
+            answer: "Thay RSS bằng Xmx vì hai số đều biểu thị RAM thực."
+            explanation: "Sai vì `-Xmx` chỉ là ngưỡng giới hạn tối đa cho Java heap, không phải lượng RAM vật lý thực tế (RSS) mà toàn tiến trình đang dùng."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Một service kiểm tra CRaC bằng integration test; kịch bản nào cho bằng chứng mạnh nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi tạo service bean rồi coi startup thành công là đủ."
+            explanation: "Sai vì khởi tạo bean thông thường không kích hoạt bước đóng tài nguyên `beforeCheckpoint`, chụp tiến trình hay khôi phục `afterRestore`."
+          - id: "B"
+            answer: "Bật CDS để thay thế toàn bộ quy trình checkpoint thật."
+            explanation: "Sai vì CDS có cơ chế và ràng buộc tài nguyên hoàn toàn khác CRaC, không thể kiểm chứng hành vi checkpoint/restore thật."
+          - id: "C"
+            answer: "Unit test `Resource` bằng mock nhưng không chạy restore."
+            explanation: "Sai vì unit test bằng mock không phát hiện được file descriptor hay socket thật bị rò rỉ từ thư viện bên dưới khi checkpoint thực tế."
+          - id: "D"
+            answer: "Checkpoint, restore, thử API và xác minh DB/reconnect hoạt động."
+            explanation: "Đúng vì kịch bản đầu-cuối (chạy thực tế checkpoint, khởi động lại bằng restore, gọi API và kiểm tra tái kết nối DB) mới chứng minh mọi tài nguyên đều phục hồi đúng."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Trong ứng dụng Spring hỗ trợ CRaC, hai hook `Lifecycle.stop/start` hữu ích thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Stop khởi tạo DB lần đầu; start xóa các bảng đã tạo trước đó."
+            explanation: "Sai vì `Lifecycle.stop/start` không dùng để tạo hay xóa schema cơ sở dữ liệu; làm vậy sẽ phá hủy dữ liệu khi checkpoint/restore."
+          - id: "B"
+            answer: "Stop tạo snapshot class metadata; start biên dịch lại bytecode."
+            explanation: "Sai vì `Lifecycle` của Spring điều phối trạng thái bật/tắt của các bean/tài nguyên quản lý vòng đời, không thực hiện chụp CDS hay biên dịch lại bytecode."
+          - id: "C"
+            answer: "Stop ghi thread dump; start nạp heap dump để tiếp tục JVM."
+            explanation: "Sai vì Spring `Lifecycle` không thao tác xuất thread dump hay nạp heap dump cho JVM."
+          - id: "D"
+            answer: "Stop đóng tài nguyên trước checkpoint; start mở lại sau restore."
+            explanation: "Đúng vì Spring tích hợp CRaC thông qua cơ chế `Lifecycle` (như `SmartLifecycle`) để gọi `stop()` đóng kết nối/executor trước checkpoint và gọi `start()` khởi động lại sau restore."
+        correctAnswerId: "D"

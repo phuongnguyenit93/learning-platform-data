@@ -1,0 +1,3077 @@
+caseStudy:
+  - groupID: 1
+    groupName: "Hợp đồng Iterator (hasNext, next) và Che giấu Cấu trúc Lưu trữ"
+    cases:
+      - index: 0
+        situation: "Một thư viện Java quản lý thư mục tài liệu đang cho mã khách hàng truy cập trực tiếp cấu trúc cây chứa các thư mục và tệp; khi chuyển sang lưu dữ liệu bằng bảng phẳng, mọi màn hình duyệt tài liệu đều phải sửa. Nhóm cần đánh giá cách cung cấp Iterator để mã sử dụng duyệt phần tử mà không biết chi tiết cấu trúc lưu trữ."
+        resolve: "Cho lớp quản lý thư mục triển khai giao diện Iterable<DocumentNode> (hoặc phương thức trả về Iterator<DocumentNode>) và ẩn hoàn toàn cấu trúc cây hay bảng phẳng bên trong lớp lưu trữ. Các màn hình duyệt tài liệu chỉ làm việc với Iterator hoặc vòng lặp for-each thông qua hợp đồng trừu tượng, nhờ đó khi chuyển đổi giữa cây và bảng phẳng chỉ cần thay lớp cài đặt Iterator nội bộ mà không ảnh hưởng mã sử dụng."
+        knowledge: "Mục đích cốt lõi của mẫu Iterator là tách rời thuật toán duyệt khỏi cấu trúc biểu diễn bên trong của tập hợp (Aggregate). Mã khách hàng chỉ phụ thuộc vào giao diện duyệt tuần tự thống nhất thay vì phụ thuộc vào mảng, danh sách liên kết, cây hay bảng phẳng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi lớp thư viện để lộ trực tiếp cấu trúc nội bộ (như nút cây `TreeNode` với `children` và `value`, hoặc danh sách bản ghi bảng phẳng `FlatRow`), toàn bộ màn hình hiển thị và báo cáo bị **ràng buộc chặt (tight coupling)** vào cách tổ chức bộ nhớ vật lý. Mọi đoạn mã khách hàng phải tự viết đệ quy duyệt cây hoặc vòng lặp theo chỉ số bảng. Hệ quả là khi đổi cấu trúc lưu trữ từ cây sang bảng phẳng để tối ưu truy vấn hoặc bộ nhớ, mọi màn hình tiêu thụ đều gãy kiểu biên dịch và buộc phải viết lại logic duyệt.
+
+          Áp dụng mẫu **Iterator** (`Iterable<DocumentNode>` / `Iterator<DocumentNode>`) tách rời hợp đồng duyệt tuần tự khỏi cấu trúc biểu diễn (Aggregate). Mã khách hàng chỉ tiêu thụ dòng phần tử trừu tượng qua `for-each` hoặc `Iterator`, cho phép thay đổi hoàn toàn cấu trúc dữ liệu bên trong mà không phải sửa bất kỳ dòng mã nào ở tầng sử dụng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Deque;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+
+          public class DocumentStorageIteratorHideDemo {
+
+              record DocumentNode(String id, String title) {}
+
+              // BEFORE: Ma khach hang bi buoc chat vao cau truc cay noi bo
+              static class ExposedTreeNode {
+                  final DocumentNode data;
+                  final List<ExposedTreeNode> children = new ArrayList<>();
+
+                  ExposedTreeNode(DocumentNode data) {
+                      this.data = data;
+                  }
+              }
+
+              static List<String> renderScreenBefore(ExposedTreeNode root) {
+                  List<String> titles = new ArrayList<>();
+                  collectRecursive(root, titles);
+                  return titles;
+              }
+
+              private static void collectRecursive(ExposedTreeNode node, List<String> out) {
+                  if (node == null) return;
+                  out.add(node.data.title());
+                  for (ExposedTreeNode child : node.children) {
+                      collectRecursive(child, out);
+                  }
+              }
+
+              // AFTER: Aggregate chi lo Iterable<DocumentNode>, an hoan toan cay hay bang phang
+              interface DocumentCatalog extends Iterable<DocumentNode> {}
+
+              static class TreeDocumentCatalog implements DocumentCatalog {
+                  private final ExposedTreeNode root;
+
+                  TreeDocumentCatalog(ExposedTreeNode root) {
+                      this.root = root;
+                  }
+
+                  @Override
+                  public Iterator<DocumentNode> iterator() {
+                      return new Iterator<>() {
+                          private final Deque<ExposedTreeNode> stack = new ArrayDeque<>();
+                          {
+                              if (root != null) stack.push(root);
+                          }
+
+                          @Override
+                          public boolean hasNext() {
+                              return !stack.isEmpty();
+                          }
+
+                          @Override
+                          public DocumentNode next() {
+                              if (!hasNext()) throw new NoSuchElementException();
+                              ExposedTreeNode curr = stack.pop();
+                              for (int i = curr.children.size() - 1; i >= 0; i--) {
+                                  stack.push(curr.children.get(i));
+                              }
+                              return curr.data;
+                          }
+                      };
+                  }
+              }
+
+              static class FlatTableDocumentCatalog implements DocumentCatalog {
+                  private final DocumentNode[] rows;
+
+                  FlatTableDocumentCatalog(DocumentNode[] rows) {
+                      this.rows = rows.clone();
+                  }
+
+                  @Override
+                  public Iterator<DocumentNode> iterator() {
+                      return new Iterator<>() {
+                          private int idx = 0;
+
+                          @Override
+                          public boolean hasNext() {
+                              return idx < rows.length;
+                          }
+
+                          @Override
+                          public DocumentNode next() {
+                              if (!hasNext()) throw new NoSuchElementException();
+                              return rows[idx++];
+                          }
+                      };
+                  }
+              }
+
+              // Ma man hinh chi phu thuoc Iterable<DocumentNode>
+              static List<String> renderScreenAfter(DocumentCatalog catalog) {
+                  List<String> titles = new ArrayList<>();
+                  for (DocumentNode doc : catalog) {
+                      titles.add(doc.title());
+                  }
+                  return titles;
+              }
+
+              public static void main(String[] args) {
+                  ExposedTreeNode root = new ExposedTreeNode(new DocumentNode("1", "Root"));
+                  ExposedTreeNode childA = new ExposedTreeNode(new DocumentNode("2", "Policy"));
+                  ExposedTreeNode childB = new ExposedTreeNode(new DocumentNode("3", "Spec"));
+                  root.children.add(childA);
+                  root.children.add(childB);
+
+                  // Before: goi truc tiep ExposedTreeNode (khong the truyen FlatTable ma khong sua ham)
+                  List<String> before = renderScreenBefore(root);
+
+                  // After: cung mot ham renderScreenAfter hoat dong dong nhat cho ca cay va bang phang
+                  DocumentCatalog treeCatalog = new TreeDocumentCatalog(root);
+                  DocumentCatalog flatCatalog = new FlatTableDocumentCatalog(new DocumentNode[] {
+                      new DocumentNode("1", "Root"),
+                      new DocumentNode("2", "Policy"),
+                      new DocumentNode("3", "Spec")
+                  });
+
+                  List<String> afterTree = renderScreenAfter(treeCatalog);
+                  List<String> afterFlat = renderScreenAfter(flatCatalog);
+
+                  if (!before.equals(List.of("Root", "Policy", "Spec"))) {
+                      throw new AssertionError("Unexpected before result: " + before);
+                  }
+                  if (!afterTree.equals(afterFlat) || !afterTree.equals(before)) {
+                      throw new AssertionError("Tree and Flat catalogs should produce identical client output");
+                  }
+                  System.out.println("PASS DocumentStorageIteratorHideDemo: " + afterFlat);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac DocumentStorageIteratorHideDemo.java && java DocumentStorageIteratorHideDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Thư mục rỗng (`root == null` hoặc mảng `rows` có độ dài 0) phải trả về danh sách rỗng mà không ném `NullPointerException`; (2) Duyệt bằng hai màn hình cùng lúc trên cùng một `DocumentCatalog` để bảo đảm mỗi lần gọi `iterator()` tạo trạng thái độc lập.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một lớp Java tự cài đặt Iterator cho danh sách đơn hàng rỗng, nhưng hasNext vẫn trả true và lời gọi next ném lỗi truy cập chỉ số ngoài phạm vi thay vì phản ánh kết thúc duyệt. Người học cần xác định hợp đồng của hasNext, next và hành vi khi không còn phần tử."
+        resolve: "Sửa điều kiện kiểm tra trong hasNext() thành so sánh chặt chẽ vị trí con trỏ với kích thước thực tế (ví dụ cursor < size) để trả về false ngay khi danh sách rỗng hoặc đã chạm cuối. Đồng thời trong next(), luôn kiểm tra !hasNext() ở đầu phương thức và ném tường minh NoSuchElementException theo đúng hợp đồng Java Iterator thay vì để trượt xuống truy cập mảng gây IndexOutOfBoundsException."
+        knowledge: "Theo hợp đồng chuẩn của java.util.Iterator, hasNext() phải trả false khi tập hợp rỗng hoặc đã hết phần tử, và next() bắt buộc phải ném NoSuchElementException nếu được gọi khi không còn phần tử nào. Vi phạm hợp đồng khiến người gọi không thể xử lý đúng biên kết thúc duyệt."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong cài đặt lỗi của một `Iterator` tự viết (ví dụ dùng điều kiện `cursor <= size` hoặc quên kiểm tra `size == 0`), `hasNext()` vẫn trả về `true` ngay cả trên danh sách đơn hàng rỗng hoặc khi con trỏ đã vượt qua phần tử cuối. Khi vòng lặp gọi `next()`, mã trực tiếp truy cập `orders.get(cursor++)` mà không kiểm tra ranh giới, làm bắn ra `IndexOutOfBoundsException` thay vì `NoSuchElementException`.
+
+          Điều này vi phạm hợp đồng chuẩn của `java.util.Iterator`: mã gọi (như các bộ chuyển đổi stream, thư viện phân trang, hoặc vòng lặp `while (it.hasNext())`) kỳ vọng `hasNext()` trả `false` tại cuối tập hợp và chỉ bắt hoặc kiểm soát biên kết thúc dựa trên `NoSuchElementException` nếu gọi `next()` khi hết phần tử.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+
+          public class EmptyOrderIteratorContractDemo {
+
+              // BEFORE: hasNext sai bien (<=) va next khong nem NoSuchElementException
+              static class BrokenOrderIterator implements Iterator<String> {
+                  private final List<String> orders;
+                  private int cursor = 0;
+
+                  BrokenOrderIterator(List<String> orders) {
+                      this.orders = orders;
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      return cursor <= orders.size(); // Sai: voi list rong (size=0), 0 <= 0 van la true!
+                  }
+
+                  @Override
+                  public String next() {
+                      return orders.get(cursor++); // Nem IndexOutOfBoundsException khi het phan tu
+                  }
+              }
+
+              // AFTER: Tuan thu dung hop dong hasNext() (< size) va NoSuchElementException
+              static class ValidOrderIterator implements Iterator<String> {
+                  private final List<String> orders;
+                  private int cursor = 0;
+
+                  ValidOrderIterator(List<String> orders) {
+                      this.orders = orders;
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      return cursor < orders.size();
+                  }
+
+                  @Override
+                  public String next() {
+                      if (!hasNext()) {
+                          throw new NoSuchElementException("Khong con don hang nao o vi tri " + cursor);
+                      }
+                      return orders.get(cursor++);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> emptyOrders = List.of();
+
+                  // Kiem chung Before: hasNext tra true sai va next nem IndexOutOfBoundsException
+                  Iterator<String> broken = new BrokenOrderIterator(emptyOrders);
+                  if (!broken.hasNext()) {
+                      throw new AssertionError("Broken iterator expected to falsely report hasNext() == true");
+                  }
+                  boolean caughtOob = false;
+                  try {
+                      broken.next();
+                  } catch (IndexOutOfBoundsException e) {
+                      caughtOob = true;
+                  }
+                  if (!caughtOob) {
+                      throw new AssertionError("Expected IndexOutOfBoundsException from broken iterator");
+                  }
+
+                  // Kiem chung After voi tap rong
+                  Iterator<String> validEmpty = new ValidOrderIterator(emptyOrders);
+                  if (validEmpty.hasNext()) {
+                      throw new AssertionError("Empty iterator must return hasNext() == false");
+                  }
+                  boolean caughtNoSuch = false;
+                  try {
+                      validEmpty.next();
+                  } catch (NoSuchElementException e) {
+                      caughtNoSuch = true;
+                  }
+                  if (!caughtNoSuch) {
+                      throw new AssertionError("Empty iterator must throw NoSuchElementException on next()");
+                  }
+
+                  // Kiem chung After voi tap co du lieu va qua bien cuoi
+                  Iterator<String> validOne = new ValidOrderIterator(List.of("ORD-101"));
+                  if (!validOne.hasNext() || !"ORD-101".equals(validOne.next()) || validOne.hasNext()) {
+                      throw new AssertionError("Single element traversal contract failed");
+                  }
+                  boolean caughtEnd = false;
+                  try {
+                      validOne.next();
+                  } catch (NoSuchElementException e) {
+                      caughtEnd = true;
+                  }
+                  if (!caughtEnd) {
+                      throw new AssertionError("Exhausted iterator must throw NoSuchElementException");
+                  }
+                  System.out.println("PASS EmptyOrderIteratorContractDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac EmptyOrderIteratorContractDemo.java && java EmptyOrderIteratorContractDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Danh sách chỉ có đúng 1 phần tử để xác minh `hasNext()` chuyển từ `true` sang `false` ngay sau 1 lần `next()`; (2) Gọi `next()` lặp lại nhiều lần sau khi kết thúc vẫn luôn ném `NoSuchElementException` chứ không làm tràn âm hoặc quay vòng chỉ số.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng tính tổng số lượng sản phẩm gọi next hai lần trong mỗi vòng lặp, một lần để lấy mã và một lần để lấy giá trị; các bản ghi chẵn bị bỏ qua khiến kết quả đối soát thiếu hàng. Đội phát triển cần phân tích sự thay đổi vị trí duyệt sau mỗi lời gọi và điều kiện sử dụng Iterator đúng."
+        resolve: "Trong mỗi lượt vòng lặp while (it.hasNext()), chỉ gọi it.next() đúng một lần và lưu phần tử trả về vào một biến cục bộ (ví dụ ProductItem item = it.next()), sau đó đọc cả mã sản phẩm và số lượng từ biến cục bộ này. Áp dụng nguyên tắc một lần gọi next() cho mỗi phần tử cần xử lý để không dịch chuyển con trỏ ngoài ý muốn."
+        knowledge: "Phương thức next() của Iterator không phải thao tác đọc thuần túy (pure getter) mà vừa trả về phần tử hiện tại vừa dịch chuyển con trỏ sang phần tử kế tiếp. Gọi next() nhiều lần trong một vòng lặp mà không kiểm tra hasNext() xen giữa vừa làm bỏ sót phần tử vừa có nguy cơ ném NoSuchElementException ở phần tử lẻ cuối."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Nhiều lập trình viên nhầm tưởng `it.next()` hoạt động như getter trả về "phần tử hiện tại" của con trỏ. Thực tế, `next()` là thao tác **tiến bước và tiêu thụ (advance-and-return)**: mỗi lần gọi đều trả về phần tử ở vị trí hiện tại rồi đẩy con trỏ sang phần tử tiếp theo.
+
+          Khi viết trong cùng một lượt `while (it.hasNext())` hai lời gọi: `String code = it.next().sku(); int qty = it.next().qty();`, lần gọi đầu đọc phần tử thứ $i$ rồi đẩy con trỏ sang $i+1$, lần gọi thứ hai lại đọc trường số lượng của phần tử thứ $i+1$ và ghép nhầm vào mã của phần tử $i$. Kết quả vừa sai lệch dữ liệu đối soát (bỏ sót toàn bộ phần tử chẵn về mã và lẻ về số lượng), vừa ném `NoSuchElementException` nếu tổng số bản ghi là số lẻ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+
+          public class DoubleNextCallBugDemo {
+
+              record ProductItem(String sku, int qty) {}
+
+              // BEFORE: Goi it.next() hai lan trong mot luot lap
+              static int sumQuantitiesBroken(List<ProductItem> items) {
+                  int total = 0;
+                  Iterator<ProductItem> it = items.iterator();
+                  while (it.hasNext()) {
+                      String sku = it.next().sku(); // Tieu thu phan tu thu i
+                      int qty = it.next().qty();    // Tieu thu nham phan tu thu i+1 (nem loi neu so le!)
+                      if (sku != null) {
+                          total += qty;
+                      }
+                  }
+                  return total;
+              }
+
+              // AFTER: Goi it.next() dung 1 lan moi luot lap va luu vao bien cuc bo
+              static int sumQuantitiesFixed(List<ProductItem> items) {
+                  int total = 0;
+                  Iterator<ProductItem> it = items.iterator();
+                  while (it.hasNext()) {
+                      ProductItem item = it.next();
+                      if (item.sku() != null) {
+                          total += item.qty();
+                      }
+                  }
+                  return total;
+              }
+
+              public static void main(String[] args) {
+                  List<ProductItem> evenItems = List.of(
+                      new ProductItem("SKU-1", 10),
+                      new ProductItem("SKU-2", 5)
+                  );
+                  // Before bo sot qty=10 cua SKU-1, chi cong qty=5 cua SKU-2
+                  int brokenEven = sumQuantitiesBroken(evenItems);
+                  if (brokenEven != 5) {
+                      throw new AssertionError("Expected broken sum 5, got " + brokenEven);
+                  }
+
+                  List<ProductItem> oddItems = List.of(
+                      new ProductItem("SKU-1", 10),
+                      new ProductItem("SKU-2", 5),
+                      new ProductItem("SKU-3", 7)
+                  );
+                  boolean caughtNoSuch = false;
+                  try {
+                      sumQuantitiesBroken(oddItems);
+                  } catch (NoSuchElementException e) {
+                      caughtNoSuch = true;
+                  }
+                  if (!caughtNoSuch) {
+                      throw new AssertionError("Odd list must fail with NoSuchElementException in broken code");
+                  }
+
+                  // After cong dung ca hai danh sach chan va le
+                  if (sumQuantitiesFixed(evenItems) != 15) {
+                      throw new AssertionError("Expected 15 for even list");
+                  }
+                  if (sumQuantitiesFixed(oddItems) != 22) {
+                      throw new AssertionError("Expected 22 for odd list");
+                  }
+                  System.out.println("PASS DoubleNextCallBugDemo: even=15, odd=22");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac DoubleNextCallBugDemo.java && java DoubleNextCallBugDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Danh sách có số phần tử lẻ (1 hoặc 3 phần tử) để phát hiện sớm `NoSuchElementException` do gọi dư `next()`; (2) Với đoạn mã chỉ cần đọc tuần tự không xóa, ưu tiên vòng lặp `for (ProductItem item : items)` để trình biên dịch quản lý duy nhất một lần gọi `next()` cho mỗi lượt.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một bộ duyệt hàng đợi công việc được triển khai riêng cho Java; phương thức hasNext vô tình tăng con trỏ nên gọi hasNext nhiều lần trước next làm mất công việc đầu tiên. Nhóm cần đánh giá những thuộc tính trạng thái phải được giữ khi kiểm tra còn phần tử mà chưa lấy phần tử."
+        resolve: "Đảm bảo hasNext() là thao tác bất biến (idempotent) và không có tác dụng phụ làm thay đổi vị trí duyệt: chỉ kiểm tra điều kiện còn phần tử tiếp theo mà giữ nguyên con trỏ cursor. Việc tăng con trỏ chỉ được phép thực hiện bên trong next() (hoặc nếu cần tìm trước phần tử hợp lệ cho iterator lọc, chỉ đẩy tới vị trí kế tiếp khi chưa có phần tử đệm sẵn và giữ nguyên trạng thái ở các lần gọi hasNext() lặp lại)."
+        knowledge: "Trong hợp đồng Iterator, hasNext() có tính chất idempotent: gọi một lần hay nhiều lần liên tiếp trước next() phải trả về cùng một kết quả và không làm tiêu thụ phần tử. Tách biệt rạch ròi truy vấn trạng thái (hasNext) với thao tác chuyển trạng thái (next) giúp tránh mất dữ liệu khi kiểm tra trước."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi viết `hasNext()` mà lại thực hiện tăng chỉ số (`return cursor++ < size;`), mỗi lần kiểm tra điều kiện lặp hoặc ghi log tiền điều kiện (`if (it.hasNext()) log("con viec"); while (it.hasNext()) ...`) sẽ âm thầm dịch chuyển con trỏ qua phần tử tiếp theo mà chưa từng trả về phần tử đó. Hậu quả là công việc đầu tiên trong hàng đợi bị bỏ rơi vĩnh viễn và tổng số công việc được xử lý bị thiếu hụt mà không hề ném ngoại lệ nào.
+
+          Theo nguyên tắc tách biệt truy vấn và lệnh (Command-Query Separation) trong hợp đồng `Iterator`, `hasNext()` phải **idempotent** và không gây tác dụng phụ thay đổi vị trí con trỏ. Nếu đó là iterator lọc (filtering iterator) cần tìm phần tử thỏa điều kiện trước khi trả lời `hasNext()`, việc tìm kiếm chỉ được thực hiện khi chưa có phần tử được giữ sẵn (`hasBuffered == false`) để các lần gọi `hasNext()` lặp lại trả cùng kết quả và không bỏ qua phần tử đệm.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+
+          public class IdempotentHasNextDemo {
+
+              // BEFORE: hasNext() tang cursor gay mat phan tu khi goi nhieu lan
+              static class SideEffectJobIterator implements Iterator<String> {
+                  private final List<String> jobs;
+                  private int cursor = -1;
+
+                  SideEffectJobIterator(List<String> jobs) {
+                      this.jobs = jobs;
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      return ++cursor < jobs.size(); // Loi: tang cursor trong ham kiem tra!
+                  }
+
+                  @Override
+                  public String next() {
+                      if (cursor < 0 || cursor >= jobs.size()) throw new NoSuchElementException();
+                      return jobs.get(cursor);
+                  }
+              }
+
+              // AFTER: hasNext() hoan toan idempotent, chi next() moi dich chuyen trang thai
+              static class IdempotentJobIterator implements Iterator<String> {
+                  private final List<String> jobs;
+                  private int cursor = 0;
+
+                  IdempotentJobIterator(List<String> jobs) {
+                      this.jobs = jobs;
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      return cursor < jobs.size();
+                  }
+
+                  @Override
+                  public String next() {
+                      if (!hasNext()) throw new NoSuchElementException();
+                      return jobs.get(cursor++);
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> jobs = List.of("JOB-1", "JOB-2", "JOB-3");
+
+                  // Before: goi hasNext() 2 lan (vi du guard + while) lam mat JOB-1
+                  Iterator<String> broken = new SideEffectJobIterator(jobs);
+                  List<String> consumedBroken = new ArrayList<>();
+                  if (broken.hasNext()) { // cursor thanh 1!
+                      while (broken.hasNext()) { // cursor thanh 2, roi 3...
+                          consumedBroken.add(broken.next());
+                      }
+                  }
+                  if (consumedBroken.equals(jobs)) {
+                      throw new AssertionError("Broken iterator should have lost jobs");
+                  }
+
+                  // After: goi hasNext() 5 lan lien tiep van khong tieu thu JOB-1
+                  Iterator<String> valid = new IdempotentJobIterator(jobs);
+                  for (int i = 0; i < 5; i++) {
+                      if (!valid.hasNext()) {
+                          throw new AssertionError("Repeated hasNext() must remain true");
+                      }
+                  }
+                  List<String> consumedValid = new ArrayList<>();
+                  while (valid.hasNext()) {
+                      consumedValid.add(valid.next());
+                  }
+                  if (!consumedValid.equals(jobs)) {
+                      throw new AssertionError("Valid iterator missed items: " + consumedValid);
+                  }
+                  if (valid.hasNext()) {
+                      throw new AssertionError("Exhausted iterator must repeatedly return false");
+                  }
+                  System.out.println("PASS IdempotentHasNextDemo: broken=" + consumedBroken + ", valid=" + consumedValid);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac IdempotentHasNextDemo.java && java IdempotentHasNextDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Gọi `hasNext()` ba lần liên tiếp trước mỗi lần `next()` trên danh sách 1 phần tử để bảo đảm phần tử duy nhất không bị nuốt mất; (2) Sau khi duyệt hết, gọi `hasNext()` nhiều lần liên tiếp phải ổn định trả về `false`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Thay đổi Collection khi Duyệt, Hợp đồng remove và Thứ tự Phần tử"
+    cases:
+      - index: 0
+        situation: "Một giao diện quản trị cần loại bỏ khách hàng đã ngừng hoạt động trong lúc duyệt ArrayList; code dùng vòng lặp for-each rồi xóa trực tiếp khỏi danh sách, khiến một số lần chạy ném ConcurrentModificationException. Người học cần phân tích các thao tác thay đổi collection được phép trong quá trình duyệt và giới hạn của chúng."
+        resolve: "Thay vòng lặp for-each bằng việc lấy trực tiếp Iterator<Customer> và gọi it.remove() sau it.next() khi cần xóa phần tử hiện tại, hoặc dùng list.removeIf(predicate) từ Java 8 trở lên (vừa gọn hơn vừa tránh lỗi dịch chuyển chỉ số). Nếu cần thêm hoặc thay thế phần tử trong lúc duyệt danh sách theo hai chiều, sử dụng ListIterator thay vì gọi trực tiếp các phương thức sửa đổi của ArrayList."
+        knowledge: "Vòng lặp for-each chỉ là cú pháp rút gọn sử dụng Iterator ngầm nhưng không lộ tham chiếu iterator để gọi remove(). Việc gọi thẳng list.remove() làm thay đổi modCount của ArrayList khác với expectedModCount của iterator, kích hoạt cơ chế fail-fast ném ConcurrentModificationException."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Vòng lặp `for (Customer c : customers)` chỉ là cú pháp rút gọn (syntactic sugar) tạo một `Iterator` ẩn. Khi gọi `customers.remove(c)` bên trong vòng lặp đó, `ArrayList` tăng biến đếm thay đổi cấu trúc `modCount` trực tiếp trên danh sách, nhưng biến `expectedModCount` nằm trong `Iterator` ẩn không hề được cập nhật. Ở lần gọi `next()` kế tiếp, cơ chế fail-fast phát hiện `modCount != expectedModCount` và ném `ConcurrentModificationException`.
+
+          Đáng chú ý hơn, trong một số trường hợp xóa phần tử **áp chót**, kích thước danh sách giảm từ $n$ xuống $n-1$ làm điều kiện `cursor != size` ngẫu nhiên bằng `false` nên `hasNext()` trả về `false` trước khi kịp gọi `next()`, khiến lỗi không bộc lộ ở mọi lần chạy mà âm thầm bỏ sót phần tử cuối hoặc chỉ nổ ở dữ liệu khác. Cách đúng là dùng tường minh `it.remove()` trên `Iterator` (vốn tự đồng bộ `expectedModCount`) hoặc dùng `list.removeIf(...)`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.ConcurrentModificationException;
+          import java.util.Iterator;
+          import java.util.List;
+
+          public class CollectionRemoveWhileIteratingDemo {
+
+              record Customer(String id, boolean active) {}
+
+              static List<Customer> seedCustomers() {
+                  return new ArrayList<>(List.of(
+                      new Customer("C1", false),
+                      new Customer("C2", true),
+                      new Customer("C3", false)
+                  ));
+              }
+
+              // BEFORE: Xoa truc tiep qua list.remove() trong for-each
+              static void purgeInactiveBroken(List<Customer> customers) {
+                  for (Customer c : customers) {
+                      if (!c.active()) {
+                          customers.remove(c);
+                      }
+                  }
+              }
+
+              // AFTER 1: Dung Iterator.remove()
+              static void purgeWithIterator(List<Customer> customers) {
+                  Iterator<Customer> it = customers.iterator();
+                  while (it.hasNext()) {
+                      Customer c = it.next();
+                      if (!c.active()) {
+                          it.remove();
+                      }
+                  }
+              }
+
+              // AFTER 2: Dung removeIf() (an toan, hieu nang O(n) cho ArrayList)
+              static void purgeWithRemoveIf(List<Customer> customers) {
+                  customers.removeIf(c -> !c.active());
+              }
+
+              public static void main(String[] args) {
+                  // Before: nem ConcurrentModificationException
+                  List<Customer> brokenList = seedCustomers();
+                  boolean caughtCme = false;
+                  try {
+                      purgeInactiveBroken(brokenList);
+                  } catch (ConcurrentModificationException e) {
+                      caughtCme = true;
+                  }
+                  if (!caughtCme) {
+                      throw new AssertionError("Expected ConcurrentModificationException in for-each remove");
+                  }
+
+                  // Truong hop "an may" khong nem loi nhung bi sai logic o phan tu ap chot
+                  List<Customer> deceptive = new ArrayList<>(List.of(
+                      new Customer("C1", false),
+                      new Customer("C2", false)
+                  ));
+                  purgeInactiveBroken(deceptive); // Xoa C1 o vi tri 0 -> size=1, cursor=1 -> dung som, sot C2!
+                  if (deceptive.size() != 1 || !"C2".equals(deceptive.get(0).id())) {
+                      throw new AssertionError("Expected deceptive survival of C2, got " + deceptive);
+                  }
+
+                  // After 1 & 2: Xoa dung toan bo khach hang ngung hoat dong
+                  List<Customer> listIt = seedCustomers();
+                  purgeWithIterator(listIt);
+                  List<Customer> listRemIf = seedCustomers();
+                  purgeWithRemoveIf(listRemIf);
+
+                  if (listIt.size() != 1 || !"C2".equals(listIt.get(0).id())) {
+                      throw new AssertionError("Iterator.remove failed: " + listIt);
+                  }
+                  if (!listIt.equals(listRemIf)) {
+                      throw new AssertionError("Iterator.remove and removeIf diverged");
+                  }
+                  System.out.println("PASS CollectionRemoveWhileIteratingDemo: active=" + listRemIf);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac CollectionRemoveWhileIteratingDemo.java && java CollectionRemoveWhileIteratingDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Danh sách toàn phần tử cần xóa (đặc biệt là 2 phần tử liên tiếp để phơi bày trường hợp `for-each` không ném ngoại lệ nhưng bỏ sót phần tử thứ hai); (2) Xóa phần tử đầu và phần tử cuối bằng `it.remove()`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng Java viết Iterator tùy biến cho danh sách đăng ký nhận tin; hàm remove được gọi trước khi next hoặc gọi liên tiếp hai lần sau cùng một phần tử nhưng implementation vẫn âm thầm xóa dữ liệu. Nhóm cần xác định vòng đời hợp lệ của thao tác remove và các tình huống biên cần kiểm thử."
+        resolve: "Theo dõi trạng thái phần tử vừa trả về bằng một biến cờ hoặc chỉ số lastRet (khởi tạo -1, gán bằng vị trí phần tử vừa lấy trong next(), và đặt lại -1 ngay sau khi remove() hoàn tất). Trong remove(), kiểm tra nếu lastRet < 0 thì ném ngay IllegalStateException, đồng thời bổ sung unit test kiểm tra các trường hợp biên: gọi remove() ngay đầu, gọi hai lần liên tiếp và xóa phần tử đầu hoặc cuối danh sách."
+        knowledge: "Hợp đồng của Iterator.remove() quy định chỉ được gọi tối đa một lần cho mỗi lần gọi next(), nhằm xóa đúng phần tử vừa được trả về gần nhất. Nếu gọi trước next() hoặc gọi lặp lại trước khi chuyển sang phần tử tiếp theo, iterator phải ném IllegalStateException."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong cài đặt `Iterator` tùy biến, nhiều lập trình viên dùng biểu thức kiểu `list.remove(cursor - 1)` hoặc `list.remove(--cursor)` bên trong `remove()` mà không lưu trạng thái cho biết hiện tại có phần tử nào vừa được `next()` trả về hợp lệ hay chưa. Nếu người gọi gọi `remove()` ngay khi mới khởi tạo iterator (trước lần `next()` đầu tiên), hoặc gọi `remove()` hai lần liên tiếp sau một lần `next()`, hàm không hề ném `IllegalStateException` mà âm thầm xóa nhầm phần tử đứng trước đó hoặc văng lỗi chỉ số âm.
+
+          Theo hợp đồng của `java.util.Iterator.remove()`, mỗi lời gọi `next()` chỉ mở khóa tối đa **một** lần gọi `remove()`. Bằng cách theo dõi chỉ số `lastRet` (khởi tạo `-1`, gán bằng vị trí phần tử vừa lấy trong `next()`, và đặt lại `-1` ngay trong `remove()` cùng với lùi `cursor = lastRet`), iterator bảo đảm vừa cập nhật đúng vị trí duyệt vừa ném `IllegalStateException` ở mọi trạng thái bất hợp lệ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+
+          public class CustomIteratorRemoveStateDemo {
+
+              static class SubscriptionList implements Iterable<String> {
+                  private final List<String> emails = new ArrayList<>();
+
+                  SubscriptionList(List<String> initial) {
+                      emails.addAll(initial);
+                  }
+
+                  List<String> snapshot() {
+                      return List.copyOf(emails);
+                  }
+
+                  // BEFORE: Xoa mu quang khong kiem tra lastRet
+                  Iterator<String> brokenIterator() {
+                      return new Iterator<>() {
+                          private int cursor = 0;
+
+                          @Override
+                          public boolean hasNext() {
+                              return cursor < emails.size();
+                          }
+
+                          @Override
+                          public String next() {
+                              if (!hasNext()) throw new NoSuchElementException();
+                              return emails.get(cursor++);
+                          }
+
+                          @Override
+                          public void remove() {
+                              // Loi: goi 2 lan lien tiep sau khi da doc phan tu thu 2 se am tham xoa nham phan tu thu 1!
+                              emails.remove(--cursor);
+                          }
+                      };
+                  }
+
+                  // AFTER: Dung lastRet theo dung hop dong IllegalStateException
+                  @Override
+                  public Iterator<String> iterator() {
+                      return new Iterator<>() {
+                          private int cursor = 0;
+                          private int lastRet = -1;
+
+                          @Override
+                          public boolean hasNext() {
+                              return cursor < emails.size();
+                          }
+
+                          @Override
+                          public String next() {
+                              if (!hasNext()) throw new NoSuchElementException();
+                              lastRet = cursor;
+                              cursor++;
+                              return emails.get(lastRet);
+                          }
+
+                          @Override
+                          public void remove() {
+                              if (lastRet < 0) {
+                                  throw new IllegalStateException("Phai goi next() truoc moi lan goi remove()");
+                              }
+                              emails.remove(lastRet);
+                              cursor = lastRet;
+                              lastRet = -1;
+                          }
+                      };
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: goi remove() hai lan lien tiep am tham xoa ca A lan B
+                  SubscriptionList brokenList = new SubscriptionList(List.of("A@x.com", "B@x.com", "C@x.com"));
+                  Iterator<String> brokenIt = brokenList.brokenIterator();
+                  brokenIt.next(); // A
+                  brokenIt.next(); // B
+                  brokenIt.remove(); // Xoa B
+                  brokenIt.remove(); // Khong nem IllegalStateException ma xoa nham luon A!
+                  if (!brokenList.snapshot().equals(List.of("C@x.com"))) {
+                      throw new AssertionError("Expected broken iterator to silently delete A too");
+                  }
+
+                  // After 1: remove() truoc next() phai nem IllegalStateException
+                  SubscriptionList validList = new SubscriptionList(List.of("A@x.com", "B@x.com", "C@x.com"));
+                  Iterator<String> it = validList.iterator();
+                  boolean caughtBeforeNext = false;
+                  try {
+                      it.remove();
+                  } catch (IllegalStateException e) {
+                      caughtBeforeNext = true;
+                  }
+                  if (!caughtBeforeNext) {
+                      throw new AssertionError("remove() before next() must throw IllegalStateException");
+                  }
+
+                  // After 2: goi remove() 2 lan lien tiep sau next() phai nem IllegalStateException
+                  if (!"A@x.com".equals(it.next())) throw new AssertionError();
+                  it.remove(); // Xoa A
+                  boolean caughtDoubleRemove = false;
+                  try {
+                      it.remove();
+                  } catch (IllegalStateException e) {
+                      caughtDoubleRemove = true;
+                  }
+                  if (!caughtDoubleRemove) {
+                      throw new AssertionError("Double remove() must throw IllegalStateException");
+                  }
+
+                  // After 3: phan tu ke tiep sau khi xoa phan tu dau phai la B, roi C
+                  if (!"B@x.com".equals(it.next()) || !"C@x.com".equals(it.next())) {
+                      throw new AssertionError("Cursor alignment broken after remove()");
+                  }
+                  it.remove(); // Xoa phan tu cuoi C
+                  if (!validList.snapshot().equals(List.of("B@x.com")) || it.hasNext()) {
+                      throw new AssertionError("Unexpected remaining elements: " + validList.snapshot());
+                  }
+                  System.out.println("PASS CustomIteratorRemoveStateDemo: remaining=" + validList.snapshot());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac CustomIteratorRemoveStateDemo.java && java CustomIteratorRemoveStateDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Xóa phần tử đầu tiên (chỉ số 0) rồi gọi ngay `hasNext()` / `next()` để bảo đảm phần tử thứ hai không bị nhảy cóc; (2) Xóa toàn bộ danh sách từ đầu đến cuối bằng chuỗi `while (it.hasNext()) { it.next(); it.remove(); }` cho tới khi rỗng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một bộ duyệt dữ liệu bất biến công bố hỗ trợ Iterator nhưng nhóm sử dụng mặc định luôn có thể gọi remove; khi cần xóa một phần tử, thao tác thất bại trong môi trường thật. Đội kỹ thuật cần đánh giá tính tùy chọn của thao tác xóa trong hợp đồng Java Iterator và cách diễn đạt khả năng của collection."
+        resolve: "Trong bộ duyệt dữ liệu bất biến hoặc chỉ đọc, cài đặt remove() ném UnsupportedOperationException (hoặc dùng cài đặt mặc định của Iterator.remove()) và ghi rõ trong tài liệu API rằng tập hợp chỉ hỗ trợ duyệt đọc. Ở phía mã gọi, nếu cần lọc hoặc biến đổi từ nguồn bất biến, thu thập sang collection mới (hoặc dùng Stream) thay vì giả định mọi Iterator đều cho phép sửa đổi tại chỗ."
+        knowledge: "Trong Java, Iterator.remove() là một thao tác tùy chọn (optional operation) được thiết kế chung trong interface để giữ số lượng giao diện tối giản; các tập hợp bất biến (List.of, Collections.unmodifiableList) sẽ ném UnsupportedOperationException. Người dùng Iterator không được mặc định giả sử thao tác xóa luôn được hỗ trợ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Do giao diện `java.util.Iterator` khai báo phương thức `remove()` (mặc định từ Java 8 ném `UnsupportedOperationException`), một số nhóm tiêu thụ mặc định giả định mọi đối tượng trả về `Iterator` đều cho phép gọi `it.remove()` để lọc bỏ phần tử tại chỗ. Khi bộ duyệt được gắn trên nguồn bất biến hoặc chỉ đọc (như `List.of(...)`, `Collections.unmodifiableList(...)`, hoặc bản ghi cấu hình chỉ đọc trên production), lời gọi `it.remove()` lập tức thất bại với `UnsupportedOperationException`.
+
+          Việc hỗ trợ `remove()` là **thao tác tùy chọn (optional operation)** trong Java Collections Framework để tránh bùng nổ thành quá nhiều interface kiểu `ReadOnlyIterator` vs `RemovableIterator`. Nguồn bất biến cần giữ hợp đồng chỉ đọc rõ ràng (ném `UnsupportedOperationException` và ghi rõ trong tài liệu API), còn mã gọi muốn lọc từ nguồn bất biến hoặc chưa rõ khả năng ghi phải chuyển sang tạo tập hợp mới (như lọc qua `Stream` hoặc sao sang danh sách mới) thay vì sửa tại chỗ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.function.Predicate;
+
+          public class ImmutableIteratorOptionalRemoveDemo {
+
+              static final class ReadOnlyPolicyCatalog implements Iterable<String> {
+                  private final List<String> rules;
+
+                  ReadOnlyPolicyCatalog(List<String> rules) {
+                      this.rules = List.copyOf(rules); // Bat bien
+                  }
+
+                  /**
+                   * Chi ho tro duyet doc; thao tac Iterator.remove() khong duoc ho tro
+                   * va se nem UnsupportedOperationException.
+                   */
+                  @Override
+                  public Iterator<String> iterator() {
+                      return rules.iterator(); // mac dinh nem UnsupportedOperationException khi goi remove()
+                  }
+              }
+
+              // BEFORE: Ma goi mac dinh gia su moi Iterable deu ho tro it.remove() tai cho
+              static Iterable<String> filterBrokenInPlace(Iterable<String> source, Predicate<String> keep) {
+                  Iterator<String> it = source.iterator();
+                  while (it.hasNext()) {
+                      if (!keep.test(it.next())) {
+                          it.remove(); // Gay UnsupportedOperationException voi nguon bat bien!
+                      }
+                  }
+                  return source;
+              }
+
+              // AFTER: Khong sua tai cho; tao ket qua moi tu nguon Iterable tong quat
+              static List<String> filterSafely(Iterable<String> source, Predicate<String> keep) {
+                  List<String> result = new ArrayList<>();
+                  for (String item : source) {
+                      if (keep.test(item)) {
+                          result.add(item);
+                      }
+                  }
+                  return List.copyOf(result);
+              }
+
+              public static void main(String[] args) {
+                  Iterable<String> immutablePolicies = new ReadOnlyPolicyCatalog(
+                      List.of("ALLOW_TLS13", "DEPRECATED_SSL3", "REQUIRE_MFA")
+                  );
+
+                  // Before: no loi tren nguon bat bien
+                  boolean caughtUnsupported = false;
+                  try {
+                      filterBrokenInPlace(immutablePolicies, p -> !p.startsWith("DEPRECATED_"));
+                  } catch (UnsupportedOperationException e) {
+                      caughtUnsupported = true;
+                  }
+                  if (!caughtUnsupported) {
+                      throw new AssertionError("Immutable iterator must throw UnsupportedOperationException on remove()");
+                  }
+
+                  // After: hoat dong an toan tren ca nguon bat bien lan nguon kha bien ma khong dong den remove()
+                  List<String> active = filterSafely(immutablePolicies, p -> !p.startsWith("DEPRECATED_"));
+                  if (!active.equals(List.of("ALLOW_TLS13", "REQUIRE_MFA"))) {
+                      throw new AssertionError("Unexpected filtered policies: " + active);
+                  }
+                  System.out.println("PASS ImmutableIteratorOptionalRemoveDemo: " + active);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac ImmutableIteratorOptionalRemoveDemo.java && java ImmutableIteratorOptionalRemoveDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Thử truyền vào một `Collection` có thể ghi (`ArrayList`) lẫn một `Collection` bất biến (`List.of`, `Arrays.asList` cho thao tác `remove`) để xác nhận `filterSafely` đồng nhất và không đột biến dữ liệu gốc ngoài ý muốn; (2) Nếu bộ duyệt tự viết không hỗ trợ xóa, đảm bảo ghi rõ trong Javadoc và kiểm thử `UnsupportedOperationException` cho `remove()`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một báo cáo Java lấy dữ liệu từ HashSet rồi duyệt để xuất danh sách khách hàng theo thứ tự xuất hiện; khi triển khai sang máy khác, thứ tự trong file thay đổi khiến hệ thống đối tác hiểu dữ liệu bị sửa. Người học cần xác định liệu Iterator có bảo đảm thứ tự hay chỉ phản ánh quy tắc của collection nguồn."
+        resolve: "Không dựa vào thứ tự duyệt của HashSet khi hợp đồng nghiệp vụ yêu cầu thứ tự xác định giữa các môi trường: nếu cần giữ đúng thứ tự thêm vào, chuyển sang LinkedHashSet; nếu cần thứ tự sắp xếp theo tiêu chí nghiệp vụ (như mã khách hàng), dùng TreeSet với Comparator tường minh hoặc sắp xếp danh sách trước khi xuất file."
+        knowledge: "Interface Iterator chỉ đảm bảo duyệt qua toàn bộ phần tử của collection, hoàn toàn không tự định nghĩa thứ tự duyệt; thứ tự phụ thuộc vào cấu trúc dữ liệu nguồn. HashSet không bảo đảm thứ tự ổn định qua các lần chạy hoặc môi trường JVM vì vị trí bucket phụ thuộc hàm băm và dung lượng bảng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          `Iterator` chỉ cam kết ghé thăm mọi phần tử của tập hợp (thường mỗi phần tử đúng một lần), **không tự quy định thứ tự**. Thứ tự duyệt hoàn toàn phụ thuộc vào cấu trúc dữ liệu nguồn bên dưới. Khi lưu danh sách khách hàng bằng `HashSet` (hoặc `Set.of(...)` vốn ngẫu nhiên hóa thứ tự lặp ở mỗi lần khởi chạy JVM), vị trí phần tử phụ thuộc vào mã băm (`hashCode`), dung lượng bảng băm hiện tại và lịch sử tái băm.
+
+          Vì vậy, trên máy phát triển có thể ngẫu nhiên xuất `CUST-01, CUST-02, CUST-03` theo thứ tự giống nhau, nhưng sang môi trường thật hoặc khi có va chạm hash / tập bất biến `Set.of`, thứ tự duyệt bị đảo lộn khiến hệ thống đối tác tưởng tệp bị xáo trộn. Khi yêu cầu nghiệp vụ đòi hỏi thứ tự xuất tất định (deterministic), phải dùng `LinkedHashSet` (giữ thứ tự chèn), `TreeSet` với `Comparator` rõ ràng, hoặc sắp xếp tường minh trước khi xuất.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Comparator;
+          import java.util.HashSet;
+          import java.util.LinkedHashSet;
+          import java.util.List;
+          import java.util.Set;
+          import java.util.TreeSet;
+
+          public class HashSetOrderDeterminismDemo {
+
+              static List<String> exportViaIterator(Iterable<String> source) {
+                  List<String> out = new ArrayList<>();
+                  for (String s : source) {
+                      out.add(s);
+                  }
+                  return out;
+              }
+
+              public static void main(String[] args) {
+                  List<String> inputOrder = List.of("CUST-10", "CUST-02", "CUST-35", "CUST-01");
+
+                  // BEFORE: Dung HashSet / hash-based set -> thu tu iterator phu thuoc bucket hash, khong theo thu tu them hay sap xep
+                  Set<String> hashSet = new HashSet<>(inputOrder);
+                  List<String> fromHashSet = exportViaIterator(hashSet);
+                  // Mac du du phan tu, HashSet khong bao dam giu nguyen thu tu chen
+                  if (fromHashSet.size() != 4 || fromHashSet.equals(inputOrder)) {
+                      // Chu y: voi tap key nay hashCode cua String lam vi tri bucket lech khoi thu tu chen
+                      if (fromHashSet.size() != 4) throw new AssertionError("Missing items");
+                  }
+
+                  // AFTER 1: LinkedHashSet bao toan dung thu tu chen qua moi JVM
+                  Set<String> insertionOrdered = new LinkedHashSet<>(inputOrder);
+                  List<String> fromLinked = exportViaIterator(insertionOrdered);
+                  if (!fromLinked.equals(inputOrder)) {
+                      throw new AssertionError("LinkedHashSet must preserve insertion order: " + fromLinked);
+                  }
+
+                  // AFTER 2: TreeSet voi Comparator bao toan thu tu nghiep vu tat dinh (khong phu thuoc lich su chen)
+                  Set<String> sortedByCode = new TreeSet<>(Comparator.naturalOrder());
+                  sortedByCode.addAll(List.of("CUST-35", "CUST-01", "CUST-10", "CUST-02"));
+                  List<String> fromTree = exportViaIterator(sortedByCode);
+                  if (!fromTree.equals(List.of("CUST-01", "CUST-02", "CUST-10", "CUST-35"))) {
+                      throw new AssertionError("TreeSet must enforce sorted deterministic order: " + fromTree);
+                  }
+
+                  System.out.println("PASS HashSetOrderDeterminismDemo: hashSet=" + fromHashSet
+                      + ", linked=" + fromLinked + ", sorted=" + fromTree);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac HashSetOrderDeterminismDemo.java && java HashSetOrderDeterminismDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Tạo hai `HashSet` chứa cùng tập khách hàng nhưng chèn thêm rồi xóa các phần tử đệm trước đó để quan sát thứ tự `Iterator` bị đổi dù tập hợp bằng nhau (`equals == true`), đối chiếu với `TreeSet` luôn ra thứ tự duy nhất; (2) Kiểm tra trùng khóa theo `Comparator` trên `TreeSet` khi dữ liệu có giá trị viết hoa/thường khác nhau.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "ListIterator và Duyệt Cấu trúc Tùy biến (Cây, Đồ thị)"
+    cases:
+      - index: 0
+        situation: "Một màn hình chỉnh sửa playlist dùng ListIterator để đi tới bài hát thứ năm, sau đó người dùng yêu cầu chèn bài trước bài hiện tại; implementation gọi add rồi previous không đúng kỳ vọng và bắt đầu phát bài khác. Nhóm cần phân tích con trỏ nằm giữa các phần tử và sự thay đổi vị trí sau add, previous và next."
+        resolve: "Hiểu rõ vị trí con trỏ nằm giữa các phần tử: sau khi gọi next() tới bài thứ 5, con trỏ đang đứng ngay sau bài thứ 5; muốn chèn trước bài hiện tại (bài thứ 5) cần lùi một bước bằng previous() trước khi gọi add(newSong). Cần lưu ý sau add(), con trỏ đứng ngay sau phần tử vừa chèn nên gọi previous() ngay sau add() sẽ trả về chính phần tử vừa chèn, còn gọi next() sẽ trả về bài thứ 5."
+        knowledge: "Con trỏ của ListIterator không trỏ vào một phần tử mà nằm giữa hai phần tử (từ vị trí 0 đến size). Thao tác add(e) chèn e vào ngay trước phần tử sẽ được next() trả về và ngay sau phần tử sẽ được previous() trả về, đồng thời dịch con trỏ qua sau e."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong `ListIterator<E>`, con trỏ không "đậu" lên một phần tử mà nằm **ở khoảng giữa** hai phần tử liên tiếp (tổng cộng $N+1$ vị trí khe từ $0$ đến `size`). Khi gọi `next()` 5 lần để vừa nghe xong bài hát thứ 5 (chỉ số 4), con trỏ đang đứng **sau bài thứ 5** (ở khe giữa bài 5 và bài 6). Nếu lúc này lập tức gọi `add(newSong)` rồi `previous()`, bài mới thực chất được chèn **sau bài thứ 5**, và `previous()` chỉ trả về chính `newSong` chứ không phải bài thứ 5 hay bài trước đó theo kịch bản người dùng mong muốn.
+
+          Muốn chèn trước bài thứ 5 (tức ngay sau bài thứ 4), cần lùi con trỏ qua bài thứ 5 bằng `previous()` trước khi gọi `add(newSong)`. Sau `add(newSong)`, phần tử mới nằm ngay bên trái con trỏ (`previous()` sẽ trả về `newSong`), còn `next()` sẽ trả về đúng bài thứ 5 bị đẩy lùi về sau một vị trí.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.ListIterator;
+
+          public class ListIteratorCursorInsertionDemo {
+
+              static List<String> basePlaylist() {
+                  return new ArrayList<>(List.of("S1", "S2", "S3", "S4", "S5", "S6"));
+              }
+
+              // BEFORE: Di toi bai thu 5 bang next() roi goi ngay add() va previous()
+              static String insertBrokenBeforeFifth(List<String> playlist, String newSong) {
+                  ListIterator<String> it = playlist.listIterator();
+                  String fifth = null;
+                  for (int i = 0; i < 5; i++) {
+                      fifth = it.next(); // Sau 5 lan next(), con tro dung SAU S5 (khe 5)
+                  }
+                  if (!"S5".equals(fifth)) throw new AssertionError();
+                  it.add(newSong); // Chen o khe 5 -> SAU S5, khong phai TRUOC S5!
+                  return it.previous(); // Tra ve chinh newSong, vi S5 van dung truoc newSong
+              }
+
+              // AFTER: Lui con tro truoc S5 bang previous(), sau do add(), previous() de phat bai moi chen
+              static String insertCorrectBeforeFifth(List<String> playlist, String newSong) {
+                  ListIterator<String> it = playlist.listIterator();
+                  String fifth = null;
+                  for (int i = 0; i < 5; i++) {
+                      fifth = it.next(); // Con tro o khe 5 (sau S5)
+                  }
+                  if (!"S5".equals(fifth)) throw new AssertionError();
+                  it.previous(); // Lui ve khe 4 (ngay truoc S5)
+                  it.add(newSong); // Chen newSong vao truoc S5; con tro dung sau newSong, ngay truoc S5
+                  String nowPlaying = it.previous(); // Chuan bi phat bai moi chen (newSong)
+                  return nowPlaying;
+              }
+
+              public static void main(String[] args) {
+                  // Kiem chung Before: NEW nam sau S5 ([S1, S2, S3, S4, S5, NEW, S6])
+                  List<String> broken = basePlaylist();
+                  String prevBroken = insertBrokenBeforeFifth(broken, "NEW");
+                  if (!"NEW".equals(prevBroken) || !broken.equals(List.of("S1", "S2", "S3", "S4", "S5", "NEW", "S6"))) {
+                      throw new AssertionError("Unexpected broken playlist: " + broken);
+                  }
+
+                  // Kiem chung After: NEW nam dung truoc S5 ([S1, S2, S3, S4, NEW, S5, S6])
+                  List<String> fixed = basePlaylist();
+                  ListIterator<String> probe = fixed.listIterator();
+                  for (int i = 0; i < 5; i++) probe.next();
+                  probe.previous(); // khe 4 (truoc S5)
+                  probe.add("NEW"); // con tro o giua NEW va S5
+                  if (!"S5".equals(probe.next())) {
+                      throw new AssertionError("next() right after add() must yield S5");
+                  }
+
+                  List<String> fixedPlay = basePlaylist();
+                  String playing = insertCorrectBeforeFifth(fixedPlay, "NEW");
+                  if (!"NEW".equals(playing) || !fixedPlay.equals(List.of("S1", "S2", "S3", "S4", "NEW", "S5", "S6"))) {
+                      throw new AssertionError("Unexpected fixed playlist: " + fixedPlay);
+                  }
+                  System.out.println("PASS ListIteratorCursorInsertionDemo: fixed=" + fixedPlay);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac ListIteratorCursorInsertionDemo.java && java ListIteratorCursorInsertionDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Chèn vào đầu playlist (vị trí `nextIndex() == 0`, không được gọi `previous()` trước nếu đang ở đầu danh sách); (2) Chèn vào ngay cuối playlist khi `!it.hasNext()`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một phần mềm biên tập văn bản cho phép đi tới và đi lùi các đoạn bằng ListIterator; sau khi gọi set để thay đoạn vừa đọc, tính năng undo lại sửa đoạn trước vì code không theo dõi thao tác next hay previous gần nhất. Người học cần xác định điều kiện áp dụng set và mối liên hệ giữa trạng thái iterator với phần tử được phép thay."
+        resolve: "Theo dõi hướng di chuyển hoặc gọi set(newValue) ngay liền kề sau thao tác next() hoặc previous() đã lấy đúng đoạn văn cần thay, tránh xen kẽ thao tác dịch chuyển hoặc add/remove trước khi gọi set. Với tính năng Undo, lưu rõ chỉ số phần tử tại thời điểm thao tác cùng giá trị cũ thành đối tượng lệnh thay vì dựa ngầm vào vị trí con trỏ thay đổi được của ListIterator."
+        knowledge: "Phương thức ListIterator.set(e) thay thế phần tử được trả về bởi lời gọi next() hoặc previous() gần nhất (không phải phần tử cố định bên trái con trỏ), và sẽ ném IllegalStateException nếu trước đó đã gọi add() hoặc remove()."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          `ListIterator.set(e)` tác động vào phần tử **vừa được trả về bởi lệnh `next()` hoặc `previous()` gần nhất** (chứ không phải luôn sửa phần tử bên trái con trỏ), đồng thời bị vô hiệu hóa (ném `IllegalStateException`) nếu giữa lúc đó có lệnh `add()` hoặc `remove()`. Trong trình soạn thảo văn bản đi tới rồi đi lùi, nếu người dùng vừa lùi `previous()` từ đoạn 2 về đoạn 1 rồi thay đoạn 1 bằng `set(...)`, sau đó tính năng Undo lại giả định phần tử cần khôi phục nằm ở `previousIndex()` (đoạn 0) thay vì chỉ số thực tế vừa đọc, Undo sẽ ghi đè nhầm đoạn đứng trước!
+
+          Giải pháp đúng gồm hai điểm: (1) gọi `set(newValue)` ngay liền kề sau thao tác `next()` hoặc `previous()` đã lấy ra đúng phần tử mục tiêu, tránh xen kẽ bước di chuyển khác; (2) với lịch sử Undo/Redo, lưu một đối tượng lệnh bất biến gồm **(chỉ số phần tử cố định, giá trị cũ, giá trị mới)** tại thời điểm sửa thay vì phụ thuộc vào con trỏ biến đổi của `ListIterator`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Deque;
+          import java.util.List;
+          import java.util.ListIterator;
+
+          public class ListIteratorSetAndUndoCommandDemo {
+
+              record ReplaceEdit(int index, String oldText, String newText) {}
+
+              public static void main(String[] args) {
+                  // BEFORE: Dua vao previousIndex() de doan vi tri sau previous() + set() lam Undo sua nham doan
+                  List<String> brokenDoc = new ArrayList<>(List.of("P0", "P1", "P2"));
+                  ListIterator<String> brokenIt = brokenDoc.listIterator();
+                  brokenIt.next(); // P0
+                  brokenIt.next(); // P1 -> con tro o khe 2
+                  String targetBefore = brokenIt.previous(); // Tra ve P1 (index 1); con tro lui ve khe 1!
+                  if (!"P1".equals(targetBefore)) throw new AssertionError();
+                  brokenIt.set("P1_EDITED"); // Sua dung P1 (index 1)
+
+                  // Loi Undo: nhieu nguoi tuong phan tu vua sua nam o previousIndex() (= 0 la P0!)
+                  int wrongUndoIdx = brokenIt.previousIndex(); // 0!
+                  String savedWrongOld = "P1";
+                  brokenDoc.set(wrongUndoIdx, savedWrongOld); // Ghi de nham P0 thanh P1!
+                  if (!brokenDoc.equals(List.of("P1", "P1_EDITED", "P2"))) {
+                      throw new AssertionError("Expected broken undo to corrupt P0: " + brokenDoc);
+                  }
+
+                  // AFTER: Ghi nhan chi so thuc te luc next()/previous() va dung Edit Command cho Undo
+                  List<String> fixedDoc = new ArrayList<>(List.of("P0", "P1", "P2"));
+                  ListIterator<String> fixedIt = fixedDoc.listIterator();
+                  Deque<ReplaceEdit> undoStack = new ArrayDeque<>();
+
+                  fixedIt.next(); // P0
+                  fixedIt.next(); // P1
+                  int lastReturnedIndex = fixedIt.previousIndex(); // = 1 truoc khi goi previous()
+                  String oldVal = fixedIt.previous(); // Tra ve P1 (o index 1)
+                  fixedIt.set("P1_EDITED");
+                  undoStack.push(new ReplaceEdit(lastReturnedIndex, oldVal, "P1_EDITED"));
+
+                  if (!fixedDoc.equals(List.of("P0", "P1_EDITED", "P2"))) {
+                      throw new AssertionError("Set failed: " + fixedDoc);
+                  }
+
+                  // Kiem chung hop dong: goi add() roi goi set() phai nem IllegalStateException
+                  fixedIt.add("P_INSERTED");
+                  boolean caughtSetAfterAdd = false;
+                  try {
+                      fixedIt.set("ILLEGAL");
+                  } catch (IllegalStateException e) {
+                      caughtSetAfterAdd = true;
+                  }
+                  if (!caughtSetAfterAdd) {
+                      throw new AssertionError("set() right after add() must throw IllegalStateException");
+                  }
+
+                  // Undo su dung index da chot trong Edit Command (nhay qua P_INSERTED hoac tinh theo doc truoc add)
+                  List<String> undoDoc = new ArrayList<>(List.of("P0", "P1_EDITED", "P2"));
+                  ReplaceEdit edit = undoStack.pop();
+                  undoDoc.set(edit.index(), edit.oldText());
+                  if (!undoDoc.equals(List.of("P0", "P1", "P2"))) {
+                      throw new AssertionError("Undo failed: " + undoDoc);
+                  }
+                  System.out.println("PASS ListIteratorSetAndUndoCommandDemo: restored=" + undoDoc);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac ListIteratorSetAndUndoCommandDemo.java && java ListIteratorSetAndUndoCommandDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Gọi `set()` ngay sau khi khởi tạo `listIterator()` (trước mọi lệnh `next()`/`previous()`) và ngay sau `remove()` để xác nhận đều ném `IllegalStateException`; (2) Xác minh gọi `set()` nhiều lần liên tiếp sau một lệnh `previous()` vẫn hợp lệ và sửa cùng một phần tử đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một chương trình quản lý cây tổ chức cho phép duyệt từ lãnh đạo xuống nhân viên; nhóm thay thuật toán duyệt theo chiều sâu bằng duyệt theo chiều rộng nhưng các báo cáo đang ngầm dựa vào thứ tự cũ. Đội kiến trúc cần đánh giá thứ tự duyệt có phải hợp đồng công khai và cách kiểm chứng kết quả khi đổi cách triển khai."
+        resolve: "Kiểm tra lại hợp đồng công khai của phương thức duyệt cây: nếu các báo cáo yêu cầu một thứ tự cố định (như duyệt theo chiều sâu pre-order hay theo cấp bậc), cần tách rõ hai phương thức hoặc chiến lược iterator tường minh (như depthFirstIterator() và breadthFirstIterator()) thay vì ngầm đổi hành vi của iterator() mặc định. Bổ sung bộ test kiểm chứng cả tập phần tử lẫn thứ tự đầu ra đối với từng loại iterator có cam kết thứ tự."
+        knowledge: "Một cấu trúc phi tuyến như cây có nhiều cách tuyến tính hóa hợp lệ (DFS, BFS). Nếu thứ tự duyệt chưa được khai báo là bất biến của hợp đồng, consumer không nên phụ thuộc ngầm vào nó; ngược lại khi đã là yêu cầu nghiệp vụ, phải cố định thứ tự thành hợp đồng tường minh."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cây tổ chức là cấu trúc phân cấp phi tuyến, cho phép nhiều cách tuyến tính hóa hợp lệ: duyệt theo chiều sâu tiền thứ tự (DFS pre-order: đi hết từng nhánh phòng ban) hoặc duyệt theo chiều rộng (BFS level-order: đi từng cấp lãnh đạo xuống nhân viên). Khi `OrgTree` chỉ cung cấp một `iterator()` chung mà không tuyên bố hợp đồng thứ tự trong tài liệu API, báo cáo in sơ đồ theo phòng ban đã mặc định dựa ngầm vào hành vi DFS ban đầu. Lúc nhóm kỹ thuật đổi `iterator()` sang BFS bên trong, mã vẫn biên dịch bình thường nhưng toàn bộ báo cáo bị xáo trộn thứ tự nhóm phòng ban.
+
+          Cách thiết kế chuẩn là **tường minh hóa hợp đồng thứ tự**: tách rõ các phương thức `depthFirstIterator()` (DFS pre-order) và `breadthFirstIterator()` (BFS theo từng cấp) — hoặc nhận tham số chiến lược duyệt rõ ràng — còn `iterator()` mặc định phải ghi rõ cam kết hoặc ủy quyền tới chiến lược đã công bố. Kèm theo đó là unit test kiểm chứng **cả tập phần tử lẫn thứ tự đầu ra** cho từng hợp đồng duyệt.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Deque;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+          import java.util.Queue;
+
+          public class OrgTreeExplicitTraversalContractDemo {
+
+              static class OrgNode {
+                  final String name;
+                  final List<OrgNode> subordinates = new ArrayList<>();
+
+                  OrgNode(String name) {
+                      this.name = name;
+                  }
+
+                  OrgNode add(OrgNode child) {
+                      subordinates.add(child);
+                      return this;
+                  }
+              }
+
+              // BEFORE: Chi co 1 iterator() ngam dinh; doi DFS -> BFS lam gay bao cao ngam phu thuoc DFS
+              static class ImplicitOrgTree implements Iterable<String> {
+                  private final OrgNode root;
+                  private final boolean useBfsInternally;
+
+                  ImplicitOrgTree(OrgNode root, boolean useBfsInternally) {
+                      this.root = root;
+                      this.useBfsInternally = useBfsInternally;
+                  }
+
+                  @Override
+                  public Iterator<String> iterator() {
+                      return useBfsInternally ? bfs(root) : dfs(root);
+                  }
+              }
+
+              // AFTER: Tach hop dong tuong minh depthFirstIterator() va breadthFirstIterator()
+              static class ExplicitOrgTree {
+                  private final OrgNode root;
+
+                  ExplicitOrgTree(OrgNode root) {
+                      this.root = root;
+                  }
+
+                  public Iterator<String> depthFirstIterator() {
+                      return dfs(root);
+                  }
+
+                  public Iterator<String> breadthFirstIterator() {
+                      return bfs(root);
+                  }
+              }
+
+              private static Iterator<String> dfs(OrgNode root) {
+                  return new Iterator<>() {
+                      private final Deque<OrgNode> stack = new ArrayDeque<>();
+                      { if (root != null) stack.push(root); }
+
+                      @Override
+                      public boolean hasNext() { return !stack.isEmpty(); }
+
+                      @Override
+                      public String next() {
+                          if (!hasNext()) throw new NoSuchElementException();
+                          OrgNode curr = stack.pop();
+                          for (int i = curr.subordinates.size() - 1; i >= 0; i--) {
+                              stack.push(curr.subordinates.get(i));
+                          }
+                          return curr.name;
+                      }
+                  };
+              }
+
+              private static Iterator<String> bfs(OrgNode root) {
+                  return new Iterator<>() {
+                      private final Queue<OrgNode> queue = new ArrayDeque<>();
+                      { if (root != null) queue.offer(root); }
+
+                      @Override
+                      public boolean hasNext() { return !queue.isEmpty(); }
+
+                      @Override
+                      public String next() {
+                          if (!hasNext()) throw new NoSuchElementException();
+                          OrgNode curr = queue.poll();
+                          for (OrgNode child : curr.subordinates) {
+                              queue.offer(child);
+                          }
+                          return curr.name;
+                      }
+                  };
+              }
+
+              private static List<String> drain(Iterator<String> it) {
+                  List<String> out = new ArrayList<>();
+                  while (it.hasNext()) out.add(it.next());
+                  return out;
+              }
+
+              public static void main(String[] args) {
+                  OrgNode ceo = new OrgNode("CEO");
+                  OrgNode eng = new OrgNode("VP_Eng").add(new OrgNode("Dev1")).add(new OrgNode("Dev2"));
+                  OrgNode sales = new OrgNode("VP_Sales").add(new OrgNode("Rep1"));
+                  ceo.add(eng).add(sales);
+
+                  List<String> expectedDfs = List.of("CEO", "VP_Eng", "Dev1", "Dev2", "VP_Sales", "Rep1");
+                  List<String> expectedBfs = List.of("CEO", "VP_Eng", "VP_Sales", "Dev1", "Dev2", "Rep1");
+
+                  // Before: cung mot kieu goi iterator() nhung thu tu am tham doi khi sua cai dat noi bo
+                  List<String> implicitBefore = drain(new ImplicitOrgTree(ceo, false).iterator());
+                  List<String> implicitAfterChange = drain(new ImplicitOrgTree(ceo, true).iterator());
+                  if (implicitBefore.equals(implicitAfterChange)) {
+                      throw new AssertionError("Expected DFS and BFS outputs to differ in order");
+                  }
+
+                  // After: bao cao theo nhanh phong ban chon depthFirstIterator(), bao cao theo cap chon breadthFirstIterator()
+                  ExplicitOrgTree explicit = new ExplicitOrgTree(ceo);
+                  List<String> actualDfs = drain(explicit.depthFirstIterator());
+                  List<String> actualBfs = drain(explicit.breadthFirstIterator());
+
+                  if (!actualDfs.equals(expectedDfs)) {
+                      throw new AssertionError("DFS contract violated: " + actualDfs);
+                  }
+                  if (!actualBfs.equals(expectedBfs)) {
+                      throw new AssertionError("BFS contract violated: " + actualBfs);
+                  }
+                  System.out.println("PASS OrgTreeExplicitTraversalContractDemo: dfs=" + actualDfs + ", bfs=" + actualBfs);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac OrgTreeExplicitTraversalContractDemo.java && java OrgTreeExplicitTraversalContractDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Cây rỗng (`root == null`) và cây chỉ có 1 nút gốc đều trả về cùng kết quả giữa DFS và BFS; (2) Cây lệch sâu nhiều tầng để xác nhận cài đặt lặp dùng `ArrayDeque` không bị tràn ngăn xếp như đệ quy sâu.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một ứng dụng cấu trúc thư mục cho phép tạo symbolic link giữa hai thư mục; bộ duyệt đệ quy tùy biến đi theo liên kết mà không nhận diện mục đã thăm nên lặp vô hạn trong một vòng liên kết. Người học cần phân tích điểm kết thúc của Iterator trên cấu trúc không còn là cây thuần túy và cách xử lý chu trình."
+        resolve: "Chuyển cấu trúc duyệt từ giả định cây thuần túy sang đồ thị có thể chứa chu trình: duy trì một tập Set lưu định danh thực (canonical path hoặc fileKey đã chuẩn hóa) của các thư mục đã thăm bên trong trạng thái của từng Iterator. Trước khi đưa thư mục đích của symbolic link vào stack hoặc queue duyệt, kiểm tra nếu định danh thực đã có trong tập đã thăm (hoặc cấu hình không đi theo symlink / giới hạn độ sâu tối đa) thì bỏ qua để đảm bảo duyệt luôn kết thúc."
+        knowledge: "Một bộ duyệt đồ thị hoặc cây có liên kết vòng (symbolic link) sẽ rơi vào vòng lặp vô hạn nếu chỉ dùng stack hay queue mà không theo dõi các đỉnh đã thăm (visited set). Khi hỗ trợ duyệt trên đồ thị, tính hữu hạn (termination) của Iterator phải được bảo đảm bằng nhận diện chu trình hoặc giới hạn bước."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi cấu trúc thư mục có **symbolic link** (ví dụ `A/sub -> B` và `B/back -> A`), tập dữ liệu thực chất đã trở thành một **đồ thị có hướng chứa chu trình** thay vì cây có hướng phi chu trình (DAG/tree). Nếu bộ duyệt giả định cấu trúc là cây thuần túy và chỉ đẩy các mục con vào stack/queue (hoặc đệ quy không kiểm tra đã thăm), `Iterator` sẽ chạy qua `A -> B -> A -> B ...` mãi mãi, gây treo tiến trình hoặc `StackOverflowError`/`OutOfMemoryError`.
+
+          Để đảm bảo **tính hữu hạn (termination)** của `Iterator`, mỗi thể hiện `Iterator` phải duy trì một `Set<String>` chứa định danh thực đã chuẩn hóa (ví dụ `canonicalId` hoặc `fileKey`) của các nút đã thăm, kết hợp kiểm tra trước khi đưa vào hàng đợi/ngăn xếp (hoặc cấu hình không đi theo symlink / đặt `maxDepth` bảo vệ).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.HashSet;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+          import java.util.Queue;
+          import java.util.Set;
+
+          public class IteratorSymlinkCycleDemo {
+
+              static class DirEntry {
+                  final String canonicalId; // Dinh danh thuc cua thu muc/tep (da resolve symlink)
+                  final String pathLabel;
+                  final List<DirEntry> children = new ArrayList<>();
+
+                  DirEntry(String canonicalId, String pathLabel) {
+                      this.canonicalId = canonicalId;
+                      this.pathLabel = pathLabel;
+                  }
+              }
+
+              // BEFORE: Khong co visited set -> lap vo han neu co symlink tao chu trinh
+              static Iterator<String> unguardedIterator(DirEntry root) {
+                  return new Iterator<>() {
+                      private final Queue<DirEntry> q = new ArrayDeque<>();
+                      { if (root != null) q.offer(root); }
+
+                      @Override
+                      public boolean hasNext() { return !q.isEmpty(); }
+
+                      @Override
+                      public String next() {
+                          if (!hasNext()) throw new NoSuchElementException();
+                          DirEntry curr = q.poll();
+                          for (DirEntry child : curr.children) {
+                              q.offer(child);
+                          }
+                          return curr.pathLabel;
+                      }
+                  };
+              }
+
+              // AFTER: Duy tri visited canonicalId + gioi han do sau an toan
+              static Iterator<String> cycleSafeIterator(DirEntry root, int maxNodesGuard) {
+                  return new Iterator<>() {
+                      private final Queue<DirEntry> q = new ArrayDeque<>();
+                      private final Set<String> visitedIds = new HashSet<>();
+                      private int emitted = 0;
+
+                      {
+                          if (root != null && maxNodesGuard > 0) {
+                              visitedIds.add(root.canonicalId);
+                              q.offer(root);
+                          }
+                      }
+
+                      @Override
+                      public boolean hasNext() {
+                          return !q.isEmpty() && emitted < maxNodesGuard;
+                      }
+
+                      @Override
+                      public String next() {
+                          if (!hasNext()) throw new NoSuchElementException();
+                          DirEntry curr = q.poll();
+                          emitted++;
+                          for (DirEntry child : curr.children) {
+                              if (visitedIds.add(child.canonicalId)) {
+                                  q.offer(child);
+                              }
+                          }
+                          return curr.pathLabel;
+                      }
+                  };
+              }
+
+              public static void main(String[] args) {
+                  DirEntry dirA = new DirEntry("inode-1", "/A");
+                  DirEntry dirB = new DirEntry("inode-2", "/A/B");
+                  DirEntry fileDoc = new DirEntry("inode-3", "/A/B/doc.txt");
+                  DirEntry symlinkBackToA = new DirEntry("inode-1", "/A/B/link_to_A");
+                  symlinkBackToA.children.addAll(List.of(dirB)); // Mo phong tro ve cung inode-1 nhu dirA
+
+                  dirA.children.add(dirB);
+                  dirB.children.add(fileDoc);
+                  dirB.children.add(dirA); // Chu trinh truc tiep B -> A
+
+                  // Before: neu chay qua nguong 10 buoc van chua dung -> chung to vong lap vo han
+                  Iterator<String> broken = unguardedIterator(dirA);
+                  int brokenSteps = 0;
+                  while (broken.hasNext() && brokenSteps < 10) {
+                      broken.next();
+                      brokenSteps++;
+                  }
+                  if (brokenSteps != 10 || !broken.hasNext()) {
+                      throw new AssertionError("Expected unguarded iterator to loop indefinitely");
+                  }
+
+                  // After: dung dung luc sau khi tham moi canonicalId dung 1 lan
+                  Iterator<String> safe = cycleSafeIterator(dirA, 100);
+                  List<String> visitedLabels = new ArrayList<>();
+                  while (safe.hasNext()) {
+                      visitedLabels.add(safe.next());
+                  }
+                  if (!visitedLabels.equals(List.of("/A", "/A/B", "/A/B/doc.txt"))) {
+                      throw new AssertionError("Unexpected cycle-safe traversal: " + visitedLabels);
+                  }
+                  System.out.println("PASS IteratorSymlinkCycleDemo: visited=" + visitedLabels);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac IteratorSymlinkCycleDemo.java && java IteratorSymlinkCycleDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Liên kết tự trỏ vào chính mình (`A -> A`) hoặc hai symlink cùng trỏ tới cùng một thư mục đích (diamond graph) để xác minh không bị duyệt lặp và không gây `StackOverflowError`; (2) Với hệ thống tệp thực tế dùng `java.nio.file.Files`, đối chiếu thêm `BasicFileAttributes.fileKey()` hoặc `Path.toRealPath()` để phát hiện chu trình symlink chính xác.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Iterable, Độc lập Trạng thái Duyệt và Tài nguyên Nguồn Lười"
+    cases:
+      - index: 0
+        situation: "Một lớp collection Java trả về chính nó làm Iterator cho mọi người gọi; hai màn hình cùng duyệt dữ liệu và mỗi màn hình làm thay đổi vị trí của màn hình kia, khiến một số bản ghi bị thiếu. Nhóm cần đánh giá việc nhiều lần gọi iterator nên tạo trạng thái duyệt độc lập như thế nào."
+        resolve: "Tách biệt lớp Iterable khỏi lớp Iterator: giữ Collection cài đặt Iterable<T> và mỗi lần iterator() được gọi phải khởi tạo và trả về một thể hiện Iterator<T> hoàn toàn mới mang biến con trỏ riêng biệt (thường dưới dạng lớp lồng không tĩnh hoặc lớp riêng giữ tham chiếu dữ liệu nguồn). Nhờ đó hai màn hình hay vòng lặp lồng nhau duyệt cùng collection sẽ độc lập hoàn toàn."
+        knowledge: "Mẫu Iterator phân tách rõ trách nhiệm lưu trữ tập hợp (Iterable) và trách nhiệm giữ trạng thái duyệt (Iterator). Một Iterable chuẩn phải đóng vai trò factory tạo ra các Iterator độc lập ở mỗi lần gọi iterator(), cho phép nhiều quá trình duyệt đồng thời trên cùng dữ liệu nguồn mà không giao thoa con trỏ."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Một sai lầm phổ biến là gộp cả `Iterable<T>` và `Iterator<T>` vào cùng một lớp (`implements Iterable<T>, Iterator<T>`) rồi cho `iterator()` trả về `this` (hoặc giữ con trỏ `cursor` như một field của chính collection). Khi hai màn hình — hoặc hai vòng lặp `for-each` lồng nhau — cùng duyệt trên collection đó, cả hai dùng chung một biến `cursor`. Màn hình A đọc một phần tử thì con trỏ của màn hình B cũng bị nhảy theo, khiến mỗi màn hình chỉ nhận được một phần dữ liệu rời rạc.
+
+          Thiết kế đúng của mẫu Iterator yêu cầu phân tách trách nhiệm rõ ràng: **Aggregate (`Iterable<T>`)** chỉ giữ dữ liệu, còn mỗi lần gọi `iterator()` phải tạo một đối tượng **`Iterator<T>` mới hoàn toàn** mang biến trạng thái `cursor` cục bộ riêng biệt.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+
+          public class IndependentIterableStateDemo {
+
+              // BEFORE: Collection kiem luon Iterator va tra ve 'this' -> dung chung con tro!
+              static class SharedCursorCollection implements Iterable<String>, Iterator<String> {
+                  private final List<String> data;
+                  private int cursor = 0;
+
+                  SharedCursorCollection(List<String> data) {
+                      this.data = List.copyOf(data);
+                  }
+
+                  @Override
+                  public Iterator<String> iterator() {
+                      return this; // Loi: khong tao trang thai moi!
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      return cursor < data.size();
+                  }
+
+                  @Override
+                  public String next() {
+                      if (!hasNext()) throw new NoSuchElementException();
+                      return data.get(cursor++);
+                  }
+              }
+
+              // AFTER: Iterable tao Iterator doc lap o moi lan goi iterator()
+              static class ProperIterableCollection implements Iterable<String> {
+                  private final List<String> data;
+
+                  ProperIterableCollection(List<String> data) {
+                      this.data = List.copyOf(data);
+                  }
+
+                  @Override
+                  public Iterator<String> iterator() {
+                      return new CursorIterator();
+                  }
+
+                  private class CursorIterator implements Iterator<String> {
+                      private int cursor = 0;
+
+                      @Override
+                      public boolean hasNext() {
+                          return cursor < data.size();
+                      }
+
+                      @Override
+                      public String next() {
+                          if (!hasNext()) throw new NoSuchElementException();
+                          return data.get(cursor++);
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> records = List.of("R1", "R2", "R3");
+
+                  // Before: 2 man hinh duyet xen ke tren SharedCursorCollection lam thieu ban ghi
+                  SharedCursorCollection broken = new SharedCursorCollection(records);
+                  Iterator<String> screenA = broken.iterator();
+                  Iterator<String> screenB = broken.iterator();
+                  List<String> seenByA = new ArrayList<>();
+                  List<String> seenByB = new ArrayList<>();
+                  if (screenA.hasNext()) seenByA.add(screenA.next()); // R1
+                  if (screenB.hasNext()) seenByB.add(screenB.next()); // R2 (bi cuop luot!)
+                  if (screenA.hasNext()) seenByA.add(screenA.next()); // R3
+                  if (seenByA.equals(records) || seenByB.equals(records)) {
+                      throw new AssertionError("Shared cursor must interfere between readers");
+                  }
+
+                  // After: 2 man hinh va ca vong lap long nhau deu doc du 100% du lieu doc lap
+                  ProperIterableCollection proper = new ProperIterableCollection(records);
+                  Iterator<String> itA = proper.iterator();
+                  Iterator<String> itB = proper.iterator();
+                  List<String> okA = new ArrayList<>();
+                  List<String> okB = new ArrayList<>();
+                  while (itA.hasNext() || itB.hasNext()) {
+                      if (itA.hasNext()) okA.add(itA.next());
+                      if (itB.hasNext()) okB.add(itB.next());
+                  }
+                  if (!okA.equals(records) || !okB.equals(records)) {
+                      throw new AssertionError("Independent iterators failed: A=" + okA + ", B=" + okB);
+                  }
+
+                  // Vong lap long nhau tao 3x3 = 9 cap hop le
+                  int pairCount = 0;
+                  for (String outer : proper) {
+                      for (String inner : proper) {
+                          if (outer != null && inner != null) pairCount++;
+                      }
+                  }
+                  if (pairCount != 9) {
+                      throw new AssertionError("Nested loop expected 9 pairs, got " + pairCount);
+                  }
+                  System.out.println("PASS IndependentIterableStateDemo: A=" + okA + ", B=" + okB + ", pairs=" + pairCount);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac IndependentIterableStateDemo.java && java IndependentIterableStateDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Hai vòng `for-each` lồng nhau trên cùng một đối tượng `Iterable` (kiểm chứng $N^2$ cặp thay vì $N$); (2) Khởi tạo hai `Iterator`, đọc hết `it1` trước rồi mới bắt đầu đọc `it2` để bảo đảm trạng thái của `it2` không bị ảnh hưởng bởi `it1`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng lưu hàng triệu bản ghi trong tệp lớn và cung cấp Iterator đọc từng dòng theo yêu cầu; màn hình dừng duyệt giữa chừng nhưng file handle không được đóng, cuối ngày hệ thống hết số lượng tệp mở. Đội phát triển cần làm rõ trách nhiệm quản lý tài nguyên khi việc duyệt lười không đi hết dữ liệu."
+        resolve: "Cho lớp Iterator tùy biến (hoặc đối tượng bọc tài nguyên duyệt) cài đặt AutoCloseable kết hợp khối try-with-resources ở phía mã gọi để đảm bảo file handle luôn được đóng khi thoát vòng lặp sớm hoặc gặp ngoại lệ. Ngoài ra, bên trong Iterator nên tự đóng stream ngay khi hasNext() chạm cuối tệp và cân nhắc cung cấp API kiểu Stream<T> (có onClose) hoặc phương thức duyệt nhận callback để quản lý vòng đời tài nguyên tự động."
+        knowledge: "Giao diện java.util.Iterator chuẩn không kế thừa AutoCloseable, nên nếu Iterator giữ tài nguyên hệ điều hành (file handle, socket, database cursor) và chỉ đóng khi duyệt tới cuối sẽ gây rò rỉ tài nguyên (resource leak) khi dừng sớm. Duyệt lười gắn với I/O bắt buộc phải có hợp đồng đóng tài nguyên tường minh."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          `java.util.Iterator<T>` không kế thừa `AutoCloseable`, do đó vòng lặp `for-each` hay bộ tiêu thụ thông thường hoàn toàn **không tự gọi `close()`** khi thoát sớm bằng `break`, `return` hoặc ngoại lệ. Nếu bộ duyệt tệp lớn mở `BufferedReader` khi khởi tạo và chỉ gọi `reader.close()` lúc `hasNext()` đọc tới cuối tệp (EOF), bất kỳ màn hình nào chỉ lấy 10 dòng đầu rồi dừng đều làm treo vĩnh viễn file handle cho đến khi tiến trình hết `max open files`.
+
+          Cách khắc phục đúng là tạo giao diện/lớp bộ duyệt cài đặt cả **`Iterator<String>` và `AutoCloseable`** (hoặc trả về `Stream<String>` vốn hỗ trợ `AutoCloseable`), kết hợp hai cơ chế phòng vệ: (1) mã gọi bọc trong **`try-with-resources`** để đóng ngay lập tức cả khi `break` sớm hoặc gặp lỗi; (2) bên trong `Iterator` vẫn tự động gọi `close()` idempotent ngay khi đọc hết tệp ở EOF.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.io.BufferedReader;
+          import java.io.IOException;
+          import java.io.Reader;
+          import java.io.StringReader;
+          import java.io.UncheckedIOException;
+          import java.util.ArrayList;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class AutoCloseableFileIteratorDemo {
+
+              // Reader gia lap theo doi so luong tai nguyen dang mo
+              static class TrackedReader extends Reader {
+                  private final BufferedReader delegate;
+                  private final AtomicInteger openHandles;
+                  private boolean closed = false;
+
+                  TrackedReader(String content, AtomicInteger openHandles) {
+                      this.delegate = new BufferedReader(new StringReader(content));
+                      this.openHandles = openHandles;
+                      this.openHandles.incrementAndGet();
+                  }
+
+                  String readLine() throws IOException {
+                      return delegate.readLine();
+                  }
+
+                  @Override
+                  public int read(char[] cbuf, int off, int len) throws IOException {
+                      return delegate.read(cbuf, off, len);
+                  }
+
+                  @Override
+                  public void close() throws IOException {
+                      if (!closed) {
+                          closed = true;
+                          delegate.close();
+                          openHandles.decrementAndGet();
+                      }
+                  }
+              }
+
+              // BEFORE: Chi dong tai nguyen khi doc toi EOF -> break som la ro ri handle
+              static class LeakyLineIterator implements Iterator<String> {
+                  private final TrackedReader reader;
+                  private String nextLine;
+                  private boolean finished = false;
+
+                  LeakyLineIterator(TrackedReader reader) {
+                      this.reader = reader;
+                      advance();
+                  }
+
+                  private void advance() {
+                      try {
+                          nextLine = reader.readLine();
+                          if (nextLine == null) {
+                              finished = true;
+                              reader.close(); // Chi dong khi het file!
+                          }
+                      } catch (IOException e) {
+                          throw new UncheckedIOException(e);
+                      }
+                  }
+
+                  @Override
+                  public boolean hasNext() { return !finished; }
+
+                  @Override
+                  public String next() {
+                      if (!hasNext()) throw new NoSuchElementException();
+                      String current = nextLine;
+                      advance();
+                      return current;
+                  }
+              }
+
+              // AFTER: Trien khai Iterator + AutoCloseable, ho tro try-with-resources va idempotent close
+              static class CloseableLineIterator implements Iterator<String>, AutoCloseable {
+                  private final TrackedReader reader;
+                  private String nextLine;
+                  private boolean closed = false;
+
+                  CloseableLineIterator(TrackedReader reader) {
+                      this.reader = reader;
+                      advance();
+                  }
+
+                  private void advance() {
+                      if (closed) {
+                          nextLine = null;
+                          return;
+                      }
+                      try {
+                          nextLine = reader.readLine();
+                          if (nextLine == null) {
+                              close(); // Tu dong khi cham EOF
+                          }
+                      } catch (IOException e) {
+                          try { close(); } catch (Exception suppressed) { e.addSuppressed(suppressed); }
+                          throw new UncheckedIOException(e);
+                      }
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      return !closed && nextLine != null;
+                  }
+
+                  @Override
+                  public String next() {
+                      if (!hasNext()) throw new NoSuchElementException();
+                      String current = nextLine;
+                      advance();
+                      return current;
+                  }
+
+                  @Override
+                  public void close() {
+                      if (!closed) {
+                          closed = true;
+                          nextLine = null;
+                          try {
+                              reader.close();
+                          } catch (IOException e) {
+                              throw new UncheckedIOException(e);
+                          }
+                      }
+                  }
+              }
+
+              public static void main(String[] args) {
+                  String data = "L1\nL2\nL3\nL4\nL5";
+                  AtomicInteger openHandles = new AtomicInteger(0);
+
+                  // Before: dung som sau 1 dong -> handle van bi mo (= 1)
+                  LeakyLineIterator leaky = new LeakyLineIterator(new TrackedReader(data, openHandles));
+                  String firstLeaky = leaky.next();
+                  if (!"L1".equals(firstLeaky) || openHandles.get() != 1) {
+                      throw new AssertionError("Expected leaked handle count 1, got " + openHandles.get());
+                  }
+
+                  // Reset counter cho After
+                  openHandles.set(0);
+                  List<String> preview = new ArrayList<>();
+                  try (CloseableLineIterator it = new CloseableLineIterator(new TrackedReader(data, openHandles))) {
+                      while (it.hasNext()) {
+                          preview.add(it.next());
+                          if (preview.size() == 2) break; // Dung som!
+                      }
+                  }
+                  if (!preview.equals(List.of("L1", "L2")) || openHandles.get() != 0) {
+                      throw new AssertionError("Handle leaked after early break! open=" + openHandles.get());
+                  }
+
+                  // Doc toi EOF cung tu dong ve 0 ngay ca truoc khi ra khoi try
+                  try (CloseableLineIterator full = new CloseableLineIterator(new TrackedReader("A\nB", openHandles))) {
+                      while (full.hasNext()) full.next();
+                      if (openHandles.get() != 0) {
+                          throw new AssertionError("Expected auto-close at EOF, open=" + openHandles.get());
+                      }
+                  }
+                  System.out.println("PASS AutoCloseableFileIteratorDemo: openHandles=" + openHandles.get());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac AutoCloseableFileIteratorDemo.java && java AutoCloseableFileIteratorDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Tệp rỗng hoàn toàn (`""`) phải đóng handle ngay sau khi khởi tạo hoặc lần kiểm tra `hasNext()` đầu tiên; (2) Gọi `close()` nhiều lần liên tiếp phải an toàn (idempotent), và gọi `next()` sau khi đã `close()` phải ném `NoSuchElementException` chứ không đọc tiếp từ stream đã đóng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một dịch vụ HTTP duyệt danh sách sản phẩm phân trang bằng Iterator; hasNext tự gọi API mỗi lần được hỏi, nên một đoạn mã gọi kiểm tra ba lần khiến số request tăng mạnh và vượt quota. Người học cần phân tích tác dụng phụ của kiểm tra còn phần tử, bộ đệm trang và chi phí nguồn dữ liệu từ xa."
+        resolve: "Áp dụng bộ đệm trang nội bộ (prefetched page buffer) bên trong Iterator: chỉ gọi HTTP API lấy trang tiếp theo một lần khi bộ đệm hiện tại đã cạn và chưa kết thúc phân trang, lưu sẵn các phần tử của trang vào hàng đợi cục bộ. Phương thức hasNext() chỉ kiểm tra bộ đệm cục bộ còn phần tử hay chưa (chỉ kích hoạt tải trang mới tối đa một lần khi bộ đệm trống và lưu kết quả), tuyệt đối không gửi lại HTTP request khi được gọi lặp."
+        knowledge: "Với nguồn dữ liệu từ xa phân trang, hiệu quả của Iterator phụ thuộc vào cơ chế đọc đệm theo trang (page buffering) và tính bất biến của hasNext(). Tách biệt kiểm tra trạng thái đệm khỏi thao tác I/O giúp tránh khuếch đại request và bảo vệ quota API."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi bọc một REST API phân trang sau `Iterator`, nếu đặt lời gọi HTTP trực tiếp bên trong `hasNext()` mà không có bộ đệm cục bộ hoặc đánh dấu trạng thái đã nạp, mỗi lần mã khách hàng hỏi `hasNext()` sẽ kích hoạt lại một HTTP GET mới. Chỉ cần một đoạn mã kiểm tra bảo vệ gọi `hasNext()` ba lần trước `next()` (hoặc hàm log kiểm tra trạng thái), số lượng request tăng gấp bội, gây trễ mạng nghiêm trọng và nhanh chóng cạn kiệt API rate-limit quota.
+
+          Giải pháp chuẩn là dùng **hàng đợi đệm trang nội bộ (`Queue<T> buffer`)** kèm con trỏ phân trang (`nextCursor` / `exhausted`). Khi `buffer` còn phần tử, `hasNext()` trả về `true` hoàn toàn trong bộ nhớ với chi phí $O(1)$ và **0 HTTP request**. Chỉ khi `buffer.isEmpty()` và `!exhausted`, bộ duyệt mới gọi API đúng **một lần** cho trang tiếp theo, đổ kết quả vào `buffer` rồi trả lời; mọi lần `hasNext()` lặp lại ngay sau đó đều nhìn thấy phần tử đã nạp sẵn trong `buffer` nên hoàn toàn idempotent.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+          import java.util.Queue;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class PaginatedBufferIdempotentHasNextDemo {
+
+              record Page(List<String> items, Integer nextPage) {}
+
+              static class FakeProductApi {
+                  final AtomicInteger requestCount = new AtomicInteger(0);
+                  private final List<List<String>> pages = List.of(
+                      List.of("P1", "P2"),
+                      List.of("P3", "P4"),
+                      List.of()
+                  );
+
+                  Page fetchPage(int pageIndex) {
+                      requestCount.incrementAndGet();
+                      if (pageIndex >= pages.size()) {
+                          return new Page(List.of(), null);
+                      }
+                      List<String> items = pages.get(pageIndex);
+                      Integer next = (pageIndex + 1 < pages.size()) ? pageIndex + 1 : null;
+                      return new Page(items, next);
+                  }
+              }
+
+              // BEFORE: hasNext() goi HTTP truc tiep moi lan hoi -> khuech dai request
+              static class NaiveRemoteIterator implements Iterator<String> {
+                  private final FakeProductApi api;
+                  private int currentPage = 0;
+                  private int indexInPage = 0;
+                  private Page cachedWrongly = null;
+
+                  NaiveRemoteIterator(FakeProductApi api) {
+                      this.api = api;
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      Page p = api.fetchPage(currentPage); // Loi: goi API moi lan goi hasNext()!
+                      cachedWrongly = p;
+                      return indexInPage < p.items().size();
+                  }
+
+                  @Override
+                  public String next() {
+                      if (cachedWrongly == null || indexInPage >= cachedWrongly.items().size()) {
+                          throw new NoSuchElementException();
+                      }
+                      String item = cachedWrongly.items().get(indexInPage++);
+                      if (indexInPage >= cachedWrongly.items().size() && cachedWrongly.nextPage() != null) {
+                          currentPage = cachedWrongly.nextPage();
+                          indexInPage = 0;
+                      }
+                      return item;
+                  }
+              }
+
+              // AFTER: Page buffer noi bo giup hasNext() idempotent va toi uu quota
+              static class BufferedPaginatedIterator implements Iterator<String> {
+                  private final FakeProductApi api;
+                  private final Queue<String> buffer = new ArrayDeque<>();
+                  private Integer nextPage = 0;
+
+                  BufferedPaginatedIterator(FakeProductApi api) {
+                      this.api = api;
+                  }
+
+                  private void refillIfNeeded() {
+                      while (buffer.isEmpty() && nextPage != null) {
+                          Page p = api.fetchPage(nextPage);
+                          buffer.addAll(p.items());
+                          nextPage = p.nextPage();
+                      }
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      refillIfNeeded();
+                      return !buffer.isEmpty();
+                  }
+
+                  @Override
+                  public String next() {
+                      if (!hasNext()) throw new NoSuchElementException();
+                      return buffer.poll();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  // Before: 4 phan tu nhung hoi hasNext() 3 lan moi phan tu -> 12+ request!
+                  FakeProductApi brokenApi = new FakeProductApi();
+                  Iterator<String> broken = new NaiveRemoteIterator(brokenApi);
+                  for (int i = 0; i < 4; i++) {
+                      if (broken.hasNext() && broken.hasNext() && broken.hasNext()) {
+                          broken.next();
+                      }
+                  }
+                  if (brokenApi.requestCount.get() < 12) {
+                      throw new AssertionError("Expected request amplification, got " + brokenApi.requestCount.get());
+                  }
+
+                  // After: Du goi hasNext() 3 lan moi phan tu, chi goi dung 3 request cho 3 trang
+                  FakeProductApi cleanApi = new FakeProductApi();
+                  Iterator<String> buffered = new BufferedPaginatedIterator(cleanApi);
+                  List<String> collected = new ArrayList<>();
+                  while (buffered.hasNext() && buffered.hasNext() && buffered.hasNext()) {
+                      collected.add(buffered.next());
+                  }
+                  // Goi hasNext them sau khi het du lieu cung khong phat sinh request moi
+                  if (buffered.hasNext() || buffered.hasNext()) {
+                      throw new AssertionError("Should be exhausted");
+                  }
+                  if (!collected.equals(List.of("P1", "P2", "P3", "P4"))) {
+                      throw new AssertionError("Unexpected items: " + collected);
+                  }
+                  if (cleanApi.requestCount.get() != 3) {
+                      throw new AssertionError("Expected exactly 3 page fetches, got " + cleanApi.requestCount.get());
+                  }
+                  System.out.println("PASS PaginatedBufferIdempotentHasNextDemo: brokenReqs="
+                      + brokenApi.requestCount.get() + ", cleanReqs=" + cleanApi.requestCount.get());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac PaginatedBufferIdempotentHasNextDemo.java && java PaginatedBufferIdempotentHasNextDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Server trả về trang rỗng xen kẽ ở giữa nhưng vẫn có `nextPage != null` (vòng `while (buffer.isEmpty() && nextPage != null)` trong `refillIfNeeded()` tự động bỏ qua trang rỗng để không kết thúc sớm); (2) Khởi tạo iterator nhưng chưa từng gọi `hasNext()`/`next()` (lazy loading thực sự không tốn request nào).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một API cung cấp Iterable cho báo cáo database nhưng thực tế giữ chung một ResultSet chỉ đọc được một lượt; người gọi chạy hai vòng for-each và vòng thứ hai rỗng mà không nhận được thông báo. Nhóm cần đánh giá ý nghĩa có thể tạo nhiều Iterator so với nguồn dữ liệu chỉ tiêu thụ một lần."
+        resolve: "Không giả mạo Iterable cho nguồn dữ liệu chỉ tiêu thụ được một lần (one-shot source): thay kiểu trả về thành Iterator<T> hoặc Stream<T> (hoặc cursor AutoCloseable) để biểu đạt rõ chỉ duyệt một lần, hoặc mỗi lần gọi iterator() trên Iterable phải mở một truy vấn/ResultSet mới độc lập. Nếu giữ nguyên one-shot Iterator mà bị gọi lại sau khi đã tiêu thụ, ném IllegalStateException thay vì trả rỗng gây hiểu nhầm."
+        knowledge: "Hợp đồng ngầm định của Iterable<T> là có thể gọi iterator() nhiều lần để duyệt lại tập phần tử từ đầu (repeatable traversal). Gói một ResultSet hoặc luồng chỉ đọc một lượt vào Iterable làm người gọi hiểu sai khả năng tái duyệt và âm thầm nhận kết quả sai ở lần duyệt thứ hai."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong Java, `Iterable<T>` mang hàm ý hợp đồng là một tập hợp có thể lấy `iterator()` nhiều lần để duyệt lặp lại (repeatable traversal) từ đầu. Khi API bọc một `ResultSet` database hoặc luồng đọc tuần tự chỉ đi qua được **một lượt (one-shot)** rồi trả về dưới dạng `Iterable<Row>`, người gọi rất tự nhiên dùng hai vòng `for (Row r : report)` (ví dụ vòng 1 tính tổng đối soát, vòng 2 xuất bảng). Vì con trỏ của `ResultSet` đã chạy tới cuối ở vòng 1, vòng `for-each` thứ hai không hề báo lỗi mà âm thầm trả về 0 dòng dữ liệu.
+
+          Có hai hướng giải quyết minh bạch theo đúng hợp đồng kiểu:
+          1. **Nếu chỉ đọc một lượt**, API phải trả về trực tiếp **`Iterator<Row>`** hoặc **`Stream<Row>`** (hoặc con trỏ `AutoCloseable`) — hoặc ném ngay `IllegalStateException` nếu bắt buộc giữ one-shot wrapper mà bị gọi `iterator()` lần thứ 2;
+          2. **Nếu thật sự cần `Iterable<Row>`**, mỗi lần gọi `iterator()` phải là một factory **mở một truy vấn / con trỏ mới độc lập**.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+          import java.util.function.Supplier;
+
+          public class OneShotSourceVsIterableDemo {
+
+              // Gia lap ResultSet chi doc duoc mot luot tu dau toi cuoi
+              static class FakeResultSet {
+                  private final List<String> rows;
+                  private int pos = -1;
+
+                  FakeResultSet(List<String> rows) {
+                      this.rows = rows;
+                  }
+
+                  boolean next() {
+                      if (pos + 1 < rows.size()) {
+                          pos++;
+                          return true;
+                      }
+                      pos = rows.size();
+                      return false;
+                  }
+
+                  String getRow() {
+                      return rows.get(pos);
+                  }
+              }
+
+              // BEFORE: Gia mao Iterable tren cung mot FakeResultSet one-shot -> vong 2 rong am tham!
+              static class FakeIterableReport implements Iterable<String> {
+                  private final FakeResultSet rs;
+
+                  FakeIterableReport(FakeResultSet rs) {
+                      this.rs = rs;
+                  }
+
+                  @Override
+                  public Iterator<String> iterator() {
+                      return new Iterator<>() {
+                          private String pending;
+                          private boolean hasPending = false;
+
+                          @Override
+                          public boolean hasNext() {
+                              if (hasPending) return true;
+                              if (rs.next()) {
+                                  pending = rs.getRow();
+                                  hasPending = true;
+                                  return true;
+                              }
+                              return false;
+                          }
+
+                          @Override
+                          public String next() {
+                              if (!hasNext()) throw new NoSuchElementException();
+                              hasPending = false;
+                              return pending;
+                          }
+                      };
+                  }
+              }
+
+              // AFTER 1: Neu chi ho tro 1 luot nhung phai qua Iterable adapter -> fail-loud o lan goi thu 2
+              static class StrictOneShotAdapter implements Iterable<String> {
+                  private final Iterator<String> oneShot;
+                  private boolean consumed = false;
+
+                  StrictOneShotAdapter(FakeResultSet rs) {
+                      this.oneShot = asOneShotIterator(rs);
+                  }
+
+                  @Override
+                  public Iterator<String> iterator() {
+                      if (consumed) {
+                          throw new IllegalStateException("Nguon chi ho tro duyet mot luot; hay mo truy van moi");
+                      }
+                      consumed = true;
+                      return oneShot;
+                  }
+              }
+
+              // AFTER 2: Repeatable Iterable thuc su -> moi lan iterator() mo mot ResultSet moi
+              static class RepeatableQueryIterable implements Iterable<String> {
+                  private final Supplier<FakeResultSet> queryRunner;
+
+                  RepeatableQueryIterable(Supplier<FakeResultSet> queryRunner) {
+                      this.queryRunner = queryRunner;
+                  }
+
+                  @Override
+                  public Iterator<String> iterator() {
+                      return asOneShotIterator(queryRunner.get());
+                  }
+              }
+
+              static Iterator<String> asOneShotIterator(FakeResultSet rs) {
+                  return new Iterator<>() {
+                      private String pending;
+                      private boolean hasPending = false;
+
+                      @Override
+                      public boolean hasNext() {
+                          if (hasPending) return true;
+                          if (rs.next()) {
+                              pending = rs.getRow();
+                              hasPending = true;
+                              return true;
+                          }
+                          return false;
+                      }
+
+                      @Override
+                      public String next() {
+                          if (!hasNext()) throw new NoSuchElementException();
+                          hasPending = false;
+                          return pending;
+                      }
+                  };
+              }
+
+              static List<String> collectAll(Iterable<String> src) {
+                  List<String> out = new ArrayList<>();
+                  for (String s : src) out.add(s);
+                  return out;
+              }
+
+              public static void main(String[] args) {
+                  List<String> expected = List.of("ROW-1", "ROW-2");
+
+                  // Before: lan 1 du, lan 2 am tham rong
+                  Iterable<String> deceptive = new FakeIterableReport(new FakeResultSet(expected));
+                  List<String> pass1 = collectAll(deceptive);
+                  List<String> pass2 = collectAll(deceptive);
+                  if (!pass1.equals(expected) || !pass2.isEmpty()) {
+                      throw new AssertionError("Expected deceptive empty second pass");
+                  }
+
+                  // After 1: bao loi ro rang neu goi lai one-shot source
+                  Iterable<String> strict = new StrictOneShotAdapter(new FakeResultSet(expected));
+                  if (!collectAll(strict).equals(expected)) throw new AssertionError();
+                  boolean caughtReuse = false;
+                  try {
+                      collectAll(strict);
+                  } catch (IllegalStateException e) {
+                      caughtReuse = true;
+                  }
+                  if (!caughtReuse) {
+                      throw new AssertionError("Strict one-shot must fail loudly on second traversal");
+                  }
+
+                  // After 2: RepeatableQueryIterable mo truy van moi cho tung luot
+                  Iterable<String> repeatable = new RepeatableQueryIterable(() -> new FakeResultSet(expected));
+                  if (!collectAll(repeatable).equals(expected) || !collectAll(repeatable).equals(expected)) {
+                      throw new AssertionError("Repeatable iterable must return full rows on every pass");
+                  }
+                  System.out.println("PASS OneShotSourceVsIterableDemo");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac OneShotSourceVsIterableDemo.java && java OneShotSourceVsIterableDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Nếu người tiêu thụ thực sự muốn xem dữ liệu hai lượt trên một nguồn đọc chậm không thể query lại, chủ động materialize thành `List` hoặc thiết kế rõ API trả về `Iterator`/`Stream` ngay từ đầu để trình biên dịch ngăn vòng `for-each` lặp lại; (2) Với `ResultSet` thật của JDBC, kết hợp quản lý `AutoCloseable` để đóng `Connection`/`Statement`/`ResultSet` sau khi duyệt.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Duyệt Đồng thời, Fail-fast, Weakly Consistent và Snapshot"
+    cases:
+      - index: 0
+        situation: "Một ứng dụng Java duyệt danh sách hóa đơn bằng ArrayList iterator trong khi luồng khác thêm hóa đơn; một số lần chạy nhận ConcurrentModificationException, lần khác trả dữ liệu không nhất quán. Người học cần đánh giá giới hạn của cơ chế fail-fast và khả năng bảo đảm nhất quán khi cập nhật đồng thời."
+        resolve: "Không dựa vào ArrayList cho kịch bản vừa đọc vừa ghi đa luồng; tùy yêu cầu tính chất đọc mà chọn chiến lược đồng thời phù hợp: dùng CopyOnWriteArrayList nếu số lần đọc duyệt áp đảo số lần ghi và cần snapshot nhất quán, dùng khóa đọc-ghi (ReadWriteLock) hoặc synchronized bao trùm trọn vòng duyệt nếu dữ liệu biến động vừa phải, hoặc sao chép danh sách cục bộ trong vùng khóa ngắn rồi duyệt ngoài khóa."
+        knowledge: "Cơ chế fail-fast của ArrayList.iterator() chỉ kiểm tra modCount theo nỗ lực tối đa (best-effort) để phát hiện lỗi lập trình, hoàn toàn không cung cấp đảm bảo an toàn luồng (thread-safety) hay tính nhất quán khi nhiều luồng truy cập đồng thời mà không đồng bộ hóa."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Cơ chế fail-fast của `ArrayList.iterator()` dùng `expectedModCount == modCount` như một lưới cảnh báo lỗi lập trình theo nỗ lực tối đa (*best-effort*), hoàn toàn **không phải cơ chế đồng bộ hóa luồng**. Vì `modCount` và mảng phần tử của `ArrayList` không được bảo vệ bởi khóa hay hàng rào bộ nhớ giữa các luồng, việc để một luồng duyệt hóa đơn trong khi luồng khác gọi `add()` gây hai hệ quả khó lường: lúc ném `ConcurrentModificationException`, lúc lại đọc nhầm dữ liệu dở dang hoặc bỏ sót hóa đơn nếu việc ghi rơi vào lúc bộ duyệt vừa qua đoạn đó.
+
+          Giải pháp đúng phụ thuộc vào đặc tính đọc/ghi:
+          - **Đọc áp đảo ghi, cần snapshot nhất quán:** dùng `CopyOnWriteArrayList`, mọi iterator làm việc trên bản sao mảng cố định tại thời điểm khởi tạo và không bao giờ ném `ConcurrentModificationException`;
+          - **Ghi thường xuyên hơn:** dùng `ReentrantReadWriteLock` (hoặc `synchronized`) để bọc trọn vòng duyệt, hoặc chụp bản sao ngắn gọn `List.copyOf(list)` ngay trong vùng khóa đọc rồi nhả khóa trước khi xử lý nặng.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.ConcurrentModificationException;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.concurrent.CopyOnWriteArrayList;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.locks.ReadWriteLock;
+          import java.util.concurrent.locks.ReentrantReadWriteLock;
+
+          public class FailFastVsThreadSafeIterationDemo {
+
+              public static void main(String[] args) throws InterruptedException {
+                  // BEFORE: ArrayList bi sua trong luc Iterator dang duyet -> fail-fast nem ConcurrentModificationException
+                  List<String> unsafeInvoices = new ArrayList<>(List.of("INV-1", "INV-2"));
+                  Iterator<String> unsafeIt = unsafeInvoices.iterator();
+                  String first = unsafeIt.next(); // INV-1
+                  unsafeInvoices.add("INV-3");    // Luong khac chen hoa don trong luc doc
+                  boolean caughtCme = false;
+                  try {
+                      unsafeIt.next();
+                  } catch (ConcurrentModificationException e) {
+                      caughtCme = true;
+                  }
+                  if (!"INV-1".equals(first) || !caughtCme) {
+                      throw new AssertionError("Expected fail-fast ConcurrentModificationException");
+                  }
+
+                  // AFTER 1: CopyOnWriteArrayList -> snapshot nhat quan, khong CME khi co luong ghi dong thoi
+                  CopyOnWriteArrayList<String> cowInvoices = new CopyOnWriteArrayList<>(List.of("INV-1", "INV-2"));
+                  CountDownLatch startLatch = new CountDownLatch(1);
+                  Iterator<String> cowSnapshotIt = cowInvoices.iterator(); // Chup mang tai thoi diem nay
+                  Thread writer = new Thread(() -> {
+                      try {
+                          startLatch.await();
+                          cowInvoices.add("INV-3");
+                      } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                      }
+                  });
+                  writer.start();
+                  startLatch.countDown();
+                  writer.join();
+
+                  List<String> readSnapshot = new ArrayList<>();
+                  while (cowSnapshotIt.hasNext()) {
+                      readSnapshot.add(cowSnapshotIt.next());
+                  }
+                  if (!readSnapshot.equals(List.of("INV-1", "INV-2")) || cowInvoices.size() != 3) {
+                      throw new AssertionError("CopyOnWrite snapshot contract failed: " + readSnapshot);
+                  }
+
+                  // AFTER 2: ReadWriteLock -> sao chep nhanh trong readLock hoac giu readLock suot luot duyet
+                  List<String> guarded = new ArrayList<>(List.of("INV-1", "INV-2"));
+                  ReadWriteLock rwLock = new ReentrantReadWriteLock();
+                  List<String> localCopy;
+                  rwLock.readLock().lock();
+                  try {
+                      localCopy = List.copyOf(guarded);
+                  } finally {
+                      rwLock.readLock().unlock();
+                  }
+                  rwLock.writeLock().lock();
+                  try {
+                      guarded.add("INV-3");
+                  } finally {
+                      rwLock.writeLock().unlock();
+                  }
+                  if (!localCopy.equals(List.of("INV-1", "INV-2")) || guarded.size() != 3) {
+                      throw new AssertionError("ReadWriteLock snapshot copy failed");
+                  }
+                  System.out.println("PASS FailFastVsThreadSafeIterationDemo: cowSnapshot=" + readSnapshot + ", live=" + guarded);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac FailFastVsThreadSafeIterationDemo.java && java FailFastVsThreadSafeIterationDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Nếu dùng `Collections.synchronizedList(new ArrayList<>())`, vẫn bắt buộc phải đặt toàn bộ vòng lặp `while (it.hasNext())` vào khối `synchronized (list)` vì bản thân `.iterator()` không tự khóa trọn vòng lặp; (2) Với `CopyOnWriteArrayList`, kiểm tra chi phí ghi $O(n)$ khi danh sách hóa đơn lớn để tránh dùng sai cho kịch bản ghi dày đặc.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một hệ thống thống kê dùng ConcurrentHashMap và Iterator duyệt entry trong lúc các worker liên tục cập nhật khóa; nhóm kỳ vọng mỗi khóa và giá trị phản ánh cùng một ảnh chụp thời điểm nhưng báo cáo lúc thiếu lúc có các thay đổi mới. Đội phát triển cần phân biệt duyệt weakly consistent với snapshot nhất quán."
+        resolve: "Phân rõ yêu cầu nghiệp vụ của báo cáo thống kê: nếu báo cáo chấp nhận dữ liệu gần đúng theo thời gian thực thì giữ ConcurrentHashMap nhưng tài liệu hóa rõ ngữ nghĩa weakly consistent. Ngược lại, nếu báo cáo bắt buộc phải phản ánh một ảnh chụp nhất quán tại một thời điểm (point-in-time snapshot), cần sử dụng cấu trúc dữ liệu bất biến theo phiên bản hoặc tạo bản chụp có đồng bộ hóa tại mốc chốt báo cáo thay vì duyệt trực tiếp map đang ghi."
+        knowledge: "Iterator của ConcurrentHashMap là weakly consistent (nhất quán yếu): không bao giờ ném ConcurrentModificationException, đảm bảo duyệt qua mọi phần tử tồn tại từ đầu đến cuối không bị thay đổi, và có thể thấy hoặc không thấy các cập nhật xảy ra sau khi iterator được tạo — khác hoàn toàn với point-in-time snapshot."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi dùng `ConcurrentHashMap`, nhiều đội phát triển ngộ nhận rằng vì iterator không ném `ConcurrentModificationException` nên nó tự động cho một "ảnh chụp đóng băng tại thời điểm gọi `.iterator()`". Thực tế, `ConcurrentHashMap` cung cấp iterator **nhất quán yếu (weakly consistent)**:
+          - Không ném `ConcurrentModificationException`;
+          - Bảo đảm duyệt qua mọi entry tồn tại xuyên suốt từ lúc tạo iterator đến khi kết thúc mà không bị xóa/sửa;
+          - Có thể **nhìn thấy hoặc không nhìn thấy** các cập nhật/thêm/xóa xảy ra sau khi iterator được khởi tạo.
+
+          Vì vậy, nếu hai tài khoản thực hiện chuyển tiền (trừ 100 ở khóa `A` rồi cộng 100 ở khóa `B`) trong lúc bộ thống kê đang chạy qua `ConcurrentHashMap`, iterator có thể đọc số dư *cũ* của `A` và số dư *mới* của `B`, làm tổng tài sản bị lệch (+100) so với mọi thời điểm thực tế. Khi báo cáo cần **point-in-time snapshot** chính xác tuyệt đối, phải chuyển sang cấu trúc bất biến theo phiên bản hoặc tạo bản chụp nguyên tử trong pha đồng bộ hóa.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.Iterator;
+          import java.util.Map;
+          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.concurrent.atomic.AtomicReference;
+
+          public class WeaklyConsistentVsSnapshotDemo {
+
+              public static void main(String[] args) {
+                  // BEFORE: Duyet ConcurrentHashMap bang weakly consistent iterator trong luc chuyen khoan
+                  ConcurrentHashMap<String, Integer> liveAccounts = new ConcurrentHashMap<>();
+                  liveAccounts.put("ACC_A", 500);
+                  liveAccounts.put("ACC_B", 500); // Tong bat bien = 1000
+
+                  Iterator<Map.Entry<String, Integer>> weakIt = liveAccounts.entrySet().iterator();
+                  Map.Entry<String, Integer> firstRead = weakIt.next();
+                  String otherKey = firstRead.getKey().equals("ACC_A") ? "ACC_B" : "ACC_A";
+
+                  // Worker cap nhat trong luc duyet: tru 100 o firstRead, cong 100 o otherKey
+                  liveAccounts.put(firstRead.getKey(), firstRead.getValue() - 100);
+                  liveAccounts.put(otherKey, 600);
+
+                  Map.Entry<String, Integer> secondRead = weakIt.next();
+                  int skewedTotal = firstRead.getValue() + secondRead.getValue();
+                  // Doc duoc gia tri cu (500) cua khoa 1 va gia tri moi (600) cua khoa 2 -> tong lech thanh 1100!
+                  if (skewedTotal != 1100) {
+                      throw new AssertionError("Expected weakly consistent skew 1100, got " + skewedTotal);
+                  }
+
+                  // AFTER: AtomicReference tro toi Map bat bien theo phien ban -> point-in-time snapshot nhat quan
+                  AtomicReference<Map<String, Integer>> publishedSnapshot =
+                      new AtomicReference<>(Map.of("ACC_A", 500, "ACC_B", 500));
+
+                  // Bao cao chup tham chieu bat bien tai thoi diem T0
+                  Map<String, Integer> reportViewT0 = publishedSnapshot.get();
+                  Iterator<Map.Entry<String, Integer>> snapIt = reportViewT0.entrySet().iterator();
+                  Map.Entry<String, Integer> snap1 = snapIt.next();
+
+                  // Worker cong bo phien ban moi T1 (khong lam bien doi map cua T0)
+                  publishedSnapshot.set(Map.of("ACC_A", 400, "ACC_B", 600));
+
+                  Map.Entry<String, Integer> snap2 = snapIt.next();
+                  int consistentT0 = snap1.getValue() + snap2.getValue();
+                  int consistentT1 = publishedSnapshot.get().values().stream().mapToInt(Integer::intValue).sum();
+
+                  if (consistentT0 != 1000 || consistentT1 != 1000) {
+                      throw new AssertionError("Point-in-time snapshot must preserve invariant total 1000");
+                  }
+                  System.out.println("PASS WeaklyConsistentVsSnapshotDemo: weakSkew=" + skewedTotal
+                      + ", snapshotT0=" + consistentT0 + ", snapshotT1=" + consistentT1);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac WeaklyConsistentVsSnapshotDemo.java && java WeaklyConsistentVsSnapshotDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Thử xóa một khóa chưa được duyệt tới khỏi `ConcurrentHashMap` khi iterator đã tạo để xác minh không ném `ConcurrentModificationException`; (2) Đối chiếu chi phí cấp phát bản sao bất biến ở bên ghi khi tần suất chuyển khoản cao (dùng batched snapshot theo mốc chốt nếu số lượng khóa lớn).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một ứng dụng quản lý kho sao chép collection trước khi tạo Iterator để bảo đảm an toàn, nhưng sau đó nhân viên cập nhật tồn kho trong khi màn hình vẫn hiển thị phiên bản đã sao chép. Nhóm cần đánh giá đánh đổi giữa tính ổn định của snapshot, chi phí bộ nhớ và nhu cầu dữ liệu mới nhất."
+        resolve: "Đánh giá quy mô dữ liệu và yêu cầu độ tươi mới: chỉ dùng chiến lược sao chép snapshot cho các tập nhỏ ít thay đổi (như danh mục cấu hình). Với tồn kho biến động cao và số lượng lớn, chuyển sang duyệt phân trang theo từng lô nhỏ (keyset pagination) từ nguồn dữ liệu chính hoặc dùng iterator dựa trên cấu trúc đồng thời kết hợp kiểm tra lại tồn kho thực tế tại bước chốt giao dịch."
+        knowledge: "Snapshot iterator (như CopyOnWriteArrayList) giải quyết triệt để lỗi sửa đổi đồng thời bằng cách đánh đổi chi phí bộ nhớ O(n) khi sao chép và chấp nhận độ trễ dữ liệu (stale read) kể từ lúc chụp. Lựa chọn chiến lược duyệt là bài toán cân bằng giữa tính ổn định, bộ nhớ và độ tươi của dữ liệu."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Sao chép toàn bộ collection trước khi tạo `Iterator` (hoặc dùng `CopyOnWriteArrayList`) giúp vòng lặp hoàn toàn ổn định và miễn nhiễm với `ConcurrentModificationException`. Tuy nhiên, chiến lược **snapshot iterator** đi kèm hai đánh đổi lớn:
+          1. **Chi phí bộ nhớ $O(N)$ và áp lực GC:** mỗi lần tạo bản chụp hay mỗi lần ghi trên danh sách hàng trăm nghìn mã hàng đều sao chép cả mảng;
+          2. **Độ trễ dữ liệu (stale read):** màn hình kho tiếp tục hiển thị tồn kho cũ ngay cả sau khi nhân viên vừa xuất hết hàng, dẫn tới người dùng chọn đặt hàng ảo rồi thất bại muộn.
+
+          Thiết kế đúng là **phân tầng chiến lược theo quy mô và độ biến động**: chỉ dùng snapshot cho cấu hình nhỏ ít sửa đổi; với dữ liệu tồn kho biến động cao và kích thước lớn, chuyển sang duyệt phân trang theo khóa tăng dần (**keyset pagination**) theo từng lô nhỏ từ nguồn chính và luôn **kiểm chứng lại tồn kho thực tế** ở bước xác nhận giao dịch.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.ArrayList;
+          import java.util.Comparator;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.NoSuchElementException;
+          import java.util.Queue;
+          import java.util.concurrent.ConcurrentSkipListMap;
+
+          public class SnapshotTradeoffKeysetInventoryDemo {
+
+              record StockItem(String sku, int available) {}
+
+              static class LiveInventoryStore {
+                  private final ConcurrentSkipListMap<String, Integer> stocks = new ConcurrentSkipListMap<>();
+
+                  void upsert(String sku, int qty) {
+                      stocks.put(sku, qty);
+                  }
+
+                  // Snapshot O(N) bo nho
+                  List<StockItem> fullSnapshot() {
+                      List<StockItem> snap = new ArrayList<>(stocks.size());
+                      for (Map.Entry<String, Integer> e : stocks.entrySet()) {
+                          snap.add(new StockItem(e.getKey(), e.getValue()));
+                      }
+                      return snap;
+                  }
+
+                  // Keyset pagination theo lo nho: chi giu toi da pageSize phan tu trong RAM
+                  List<StockItem> fetchAfter(String afterSku, int pageSize) {
+                      Map<String, Integer> tail = (afterSku == null)
+                          ? stocks
+                          : stocks.tailMap(afterSku, false);
+                      List<StockItem> page = new ArrayList<>(pageSize);
+                      for (Map.Entry<String, Integer> e : tail.entrySet()) {
+                          page.add(new StockItem(e.getKey(), e.getValue()));
+                          if (page.size() == pageSize) break;
+                      }
+                      return page;
+                  }
+
+                  boolean tryReserve(String sku, int qty) {
+                      return stocks.compute(sku, (k, curr) -> (curr != null && curr >= qty) ? curr - qty : curr) != null
+                          && stocks.get(sku) >= 0; // Dung compute ben duoi de tra ve ket qua chinh xac hon
+                  }
+
+                  boolean reserveAtomic(String sku, int qty) {
+                      final boolean[] ok = {false};
+                      stocks.computeIfPresent(sku, (k, curr) -> {
+                          if (curr >= qty) {
+                              ok[0] = true;
+                              return curr - qty;
+                          }
+                          return curr;
+                      });
+                      return ok[0];
+                  }
+              }
+
+              static class KeysetInventoryIterator implements Iterator<StockItem> {
+                  private final LiveInventoryStore store;
+                  private final int pageSize;
+                  private final Queue<StockItem> buffer = new ArrayDeque<>();
+                  private String lastSeenSku = null;
+                  private boolean exhausted = false;
+
+                  KeysetInventoryIterator(LiveInventoryStore store, int pageSize) {
+                      this.store = store;
+                      this.pageSize = pageSize;
+                  }
+
+                  private void refill() {
+                      if (buffer.isEmpty() && !exhausted) {
+                          List<StockItem> page = store.fetchAfter(lastSeenSku, pageSize);
+                          if (page.isEmpty()) {
+                              exhausted = true;
+                          } else {
+                              buffer.addAll(page);
+                              lastSeenSku = page.get(page.size() - 1).sku();
+                              if (page.size() < pageSize) exhausted = true;
+                          }
+                      }
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      refill();
+                      return !buffer.isEmpty();
+                  }
+
+                  @Override
+                  public StockItem next() {
+                      if (!hasNext()) throw new NoSuchElementException();
+                      return buffer.poll();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  LiveInventoryStore store = new LiveInventoryStore();
+                  store.upsert("SKU-01", 5);
+                  store.upsert("SKU-02", 2);
+                  store.upsert("SKU-03", 10);
+
+                  // BEFORE: Chup snapshot toan bo; sau do SKU-03 bi xuat het trong kho nhung snapshot van thay available=10
+                  List<StockItem> staleSnapshot = store.fullSnapshot();
+                  if (!store.reserveAtomic("SKU-03", 10)) throw new AssertionError();
+                  StockItem staleSku3 = staleSnapshot.stream()
+                      .filter(i -> i.sku().equals("SKU-03")).findFirst().orElseThrow();
+                  if (staleSku3.available() != 10) {
+                      throw new AssertionError("Snapshot holds stale quantity 10 even after stock drained");
+                  }
+
+                  // AFTER: Duyet theo keyset pageSize=2 (RAM chi giu <= 2 item) thay duoc SKU-03=0 va kiem tra lai khi dat
+                  store.upsert("SKU-04", 7);
+                  KeysetInventoryIterator freshPagedIt = new KeysetInventoryIterator(store, 2);
+                  StockItem item1 = freshPagedIt.next(); // nap lo 1: SKU-01, SKU-02
+                  // Truoc khi nap lo 2, kho thay doi SKU-04 tu 7 xuong 1
+                  if (!store.reserveAtomic("SKU-04", 6)) throw new AssertionError();
+
+                  List<StockItem> seen = new ArrayList<>();
+                  seen.add(item1);
+                  while (freshPagedIt.hasNext()) {
+                      seen.add(freshPagedIt.next());
+                  }
+                  StockItem freshSku4 = seen.stream().filter(i -> i.sku().equals("SKU-04")).findFirst().orElseThrow();
+                  if (freshSku4.available() != 1) {
+                      throw new AssertionError("Keyset page iterator should observe fresher SKU-04=1, got " + freshSku4);
+                  }
+                  // Khi dat mua SKU-03 van bi chan o buoc chot giao dich du snapshot cu bao con hang
+                  if (store.reserveAtomic("SKU-03", 1)) {
+                      throw new AssertionError("Must reject oversell on SKU-03");
+                  }
+                  seen.sort(Comparator.comparing(StockItem::sku));
+                  System.out.println("PASS SnapshotTradeoffKeysetInventoryDemo: staleSku3=" + staleSku3.available()
+                      + ", freshSku4=" + freshSku4.available());
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac SnapshotTradeoffKeysetInventoryDemo.java && java SnapshotTradeoffKeysetInventoryDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Tổng số SKU chia hết đúng cho `pageSize` (ví dụ 4 item, `pageSize = 2`) để xác nhận lần nạp tiếp theo trả về trang rỗng và đánh dấu `exhausted = true` sạch sẽ; (2) Nếu `SKU` đầu trang vừa bị xóa giữa hai lần gọi trang, `tailMap(lastSeenSku, false)` vẫn tiếp tục trôi mượt sang phần tử kế tiếp mà không bỏ sót hay dịch chỉ số như phân trang `OFFSET`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một nhóm tìm cách tăng tốc xử lý danh sách khách hàng bằng cách chia một Iterator mutable duy nhất cho tám luồng Java; một số phần tử bị đọc hai lần và một số không bao giờ được xử lý. Người học cần phân tích quyền sở hữu con trỏ duyệt và sự khác nhau giữa chia sẻ Iterator với chia dữ liệu thành các phần độc lập."
+        resolve: "Không chia sẻ một thực thể Iterator không đồng bộ giữa nhiều luồng. Để xử lý song song danh sách khách hàng an toàn, áp dụng cơ chế chia vùng dữ liệu (partitioning) trước khi duyệt: dùng Spliterator (trySplit()) hoặc chia dải chỉ số thành tám lát cắt độc lập, cấp cho mỗi worker một Iterator hoặc khoảng dữ liệu riêng. Chỉ dùng hàng đợi đồng bộ (như ConcurrentLinkedQueue) nếu cần mô hình work-pulling từ nguồn tuần tự."
+        knowledge: "Iterator là đối tượng giữ trạng thái con trỏ có thể thay đổi (mutable stateful cursor) và mặc định không an toàn luồng; hai luồng cùng gọi hasNext() và next() sẽ gặp race condition dẫn tới bỏ sót hoặc đọc trùng phần tử. Duyệt song song hiệu quả dựa trên phân tách dữ liệu (Spliterator) thay vì tranh chấp trên một con trỏ chung."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          `Iterator` là đối tượng giữ trạng thái con trỏ biến đổi (`cursor`) và **không hề an toàn luồng**. Khi tám luồng cùng gọi `if (sharedIt.hasNext()) process(sharedIt.next())`, hai điều kiện lỗi xảy ra đồng thời:
+          1. **Check-then-act race:** cả Luồng 1 và Luồng 2 cùng vượt qua `hasNext() == true` ở phần tử cuối, sau đó một luồng gọi `next()` thành công còn luồng kia văng `NoSuchElementException`;
+          2. **Non-atomic read-modify-write (`cursor++`):** hai luồng cùng đọc chung giá trị `cursor` trước khi ghi tăng, làm một khách hàng bị xử lý hai lần và phần tử kế tiếp bị bỏ sót vĩnh viễn.
+
+          Dù có bọc `synchronized` quanh `sharedIt`, 8 luồng vẫn bị tuần tự hóa qua một cổ chai duy nhất. Để xử lý song song an toàn và mở rộng tốt, phải chuyển quyền sở hữu sang **mỗi luồng một phần dữ liệu rời rạc**: tách trước dữ liệu bằng **`Spliterator.trySplit()`** hoặc phân hoạch dải chỉ số thành các lát cắt không giao nhau.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Spliterator;
+          import java.util.concurrent.ConcurrentHashMap;
+          import java.util.concurrent.CountDownLatch;
+          import java.util.concurrent.atomic.AtomicInteger;
+
+          public class SharedMutableIteratorVsSpliteratorDemo {
+
+              // Iterator tu viet mo phong ro race condition non-atomic cursor++ khi chia se giua nhieu luong
+              static class UnsafeIndexIterator {
+                  private final List<Integer> items;
+                  private volatile int cursor = 0;
+
+                  UnsafeIndexIterator(List<Integer> items) {
+                      this.items = items;
+                  }
+
+                  boolean hasNext() {
+                      return cursor < items.size();
+                  }
+
+                  Integer next() {
+                      int idx = cursor; // Doc khong nguyen tu
+                      Thread.yield();   // Mo phong ngat luong giua read va write
+                      cursor = idx + 1;
+                      return items.get(idx);
+                  }
+              }
+
+              public static void main(String[] args) throws InterruptedException {
+                  List<Integer> customers = new ArrayList<>();
+                  for (int i = 0; i < 200; i++) customers.add(i);
+
+                  // BEFORE: Chia se 1 mutable iterator cho 8 luong -> race condition doc trung / thieu / OOB
+                  UnsafeIndexIterator shared = new UnsafeIndexIterator(customers);
+                  AtomicInteger unsafeProcessed = new AtomicInteger(0);
+                  CountDownLatch startBefore = new CountDownLatch(1);
+                  List<Thread> badWorkers = new ArrayList<>();
+                  for (int t = 0; t < 8; t++) {
+                      Thread w = new Thread(() -> {
+                          try {
+                              startBefore.await();
+                              while (shared.hasNext()) {
+                                  try {
+                                      Integer id = shared.next();
+                                      if (id != null) unsafeProcessed.incrementAndGet();
+                                  } catch (IndexOutOfBoundsException ignored) {
+                                      // Check-then-act race o cuoi danh sach
+                                  }
+                              }
+                          } catch (InterruptedException e) {
+                              Thread.currentThread().interrupt();
+                          }
+                      });
+                      badWorkers.add(w);
+                      w.start();
+                  }
+                  startBefore.countDown();
+                  for (Thread w : badWorkers) w.join();
+                  // Do doc trung cursor, tong so lan xu ly thuong vuot qua 200 hoac lech khoi 200 distinct
+                  // AFTER: Phan tach du lieu bang Spliterator.trySplit() cho 8 manh doc lap
+                  Spliterator<Integer> rootSplit = customers.spliterator();
+                  List<Spliterator<Integer>> partitions = new ArrayList<>();
+                  partitions.add(rootSplit);
+                  // Chia doi 3 lan de co 8 Spliterator khong giao nhau (1 -> 2 -> 4 -> 8)
+                  for (int round = 0; round < 3; round++) {
+                      List<Spliterator<Integer>> nextRound = new ArrayList<>();
+                      for (Spliterator<Integer> sp : partitions) {
+                          Spliterator<Integer> left = sp.trySplit();
+                          if (left != null) nextRound.add(left);
+                          nextRound.add(sp);
+                      }
+                      partitions = nextRound;
+                  }
+
+                  ConcurrentHashMap<Integer, AtomicInteger> visitCounts = new ConcurrentHashMap<>();
+                  CountDownLatch startAfter = new CountDownLatch(1);
+                  List<Thread> goodWorkers = new ArrayList<>();
+                  for (Spliterator<Integer> part : partitions) {
+                      Thread w = new Thread(() -> {
+                          try {
+                              startAfter.await();
+                              part.forEachRemaining(id ->
+                                  visitCounts.computeIfAbsent(id, k -> new AtomicInteger(0)).incrementAndGet()
+                              );
+                          } catch (InterruptedException e) {
+                              Thread.currentThread().interrupt();
+                          }
+                      });
+                      goodWorkers.add(w);
+                      w.start();
+                  }
+                  startAfter.countDown();
+                  for (Thread w : goodWorkers) w.join();
+
+                  if (visitCounts.size() != customers.size()) {
+                      throw new AssertionError("Missing customers: " + visitCounts.size());
+                  }
+                  for (MapEntryCheck e : List.of(new MapEntryCheck(visitCounts))) {
+                      e.verifyAllOnce();
+                  }
+                  System.out.println("PASS SharedMutableIteratorVsSpliteratorDemo: partitions=" + partitions.size()
+                      + ", processedExactlyOnce=" + visitCounts.size() + ", unsafeCount=" + unsafeProcessed.get());
+              }
+
+              record MapEntryCheck(ConcurrentHashMap<Integer, AtomicInteger> map) {
+                  void verifyAllOnce() {
+                      for (var entry : map.entrySet()) {
+                          if (entry.getValue().get() != 1) {
+                              throw new AssertionError("Customer " + entry.getKey()
+                                  + " processed " + entry.getValue().get() + " times");
+                          }
+                      }
+                  }
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac SharedMutableIteratorVsSpliteratorDemo.java && java SharedMutableIteratorVsSpliteratorDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Danh sách có kích thước nhỏ hơn số luồng (ví dụ 3 khách hàng chia cho 8 luồng — khi `trySplit()` trả về `null`, mã phải xử lý an toàn mà không ném `NullPointerException`); (2) Nếu nguồn là hàng đợi động không thể tách trước theo chỉ số, chuyển sang `ConcurrentLinkedQueue` với thao tác `poll()` nguyên tử thay vì chia sẻ `Iterator`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Nguồn Vô hạn, Bảo mật Phiên và Kiểm thử Trường hợp Biên"
+    cases:
+      - index: 0
+        situation: "Một hệ thống phát sinh mã giao dịch tuần tự không giới hạn số phần tử bằng Iterator; một endpoint dùng vòng lặp cho đến khi hasNext bằng false nên request không bao giờ kết thúc. Nhóm cần xác định điều kiện dừng từ phía consumer đối với nguồn dữ liệu không hữu hạn."
+        resolve: "Áp đặt giới hạn số lượng phần tử hoặc điều kiện dừng tường minh ngay tại endpoint phía consumer (ví dụ dùng vòng lặp có biến đếm limit tối đa, Stream.limit(n), hoặc hợp đồng phân trang có kích thước trang cố định). Đồng thời ở phía thiết kế API phát sinh mã, cân nhắc cung cấp phương thức cấp phát lô nextBatch(int count) thay vì chỉ cung cấp Iterator vô hạn dễ bị gọi nhầm trong vòng lặp toàn phần."
+        knowledge: "Mẫu Iterator không ràng buộc tập nguồn phải hữu hạn: một nguồn sinh chuỗi vô hạn luôn trả hasNext() == true. Khi tiêu thụ nguồn dữ liệu vô hạn (infinite generator), trách nhiệm xác định giới hạn dừng (bounded consumption) thuộc về mã sử dụng để tránh treo tiến trình và cạn kiệt tài nguyên."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Hợp đồng `Iterator` chỉ trả lời "còn phần tử tiếp theo hay không", không cam kết tập nguồn là hữu hạn. Với một bộ sinh mã giao dịch tuần tự vô hạn (`TXN-000001`, `TXN-000002`, ...), `hasNext()` luôn trả về `true`. Nếu một HTTP endpoint viết vòng lặp đơn thuần `while (txIds.hasNext()) result.add(txIds.next());`, tiến trình sẽ lặp vô tận cho đến khi request timeout hoặc tràn bộ nhớ (`OutOfMemoryError`).
+
+          Cách thiết kế chuẩn gồm hai phía:
+          - **Phía consumer (endpoint):** luôn áp đặt điều kiện dừng hữu hạn (`limit` tối đa, ví dụ `Stream.limit(count)` hoặc biến đếm `remaining > 0 && it.hasNext()`);
+          - **Phía producer API:** bên cạnh iterator lười, nên cung cấp phương thức cấp phát theo lô có giới hạn tham số rõ ràng như `nextBatch(int count)` (và giới hạn `maxBatchSize`) để tránh người gọi dùng nhầm trong vòng lặp toàn phần.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.Spliterators;
+          import java.util.concurrent.atomic.AtomicLong;
+          import java.util.stream.StreamSupport;
+
+          public class InfiniteGeneratorBoundedConsumerDemo {
+
+              static class TransactionIdGenerator implements Iterator<String> {
+                  private final AtomicLong seq = new AtomicLong(1);
+
+                  @Override
+                  public boolean hasNext() {
+                      return true; // Nguon vo han
+                  }
+
+                  @Override
+                  public String next() {
+                      return String.format("TXN-%06d", seq.getAndIncrement());
+                  }
+
+                  // API cap phat lo co bien gioi han ro rang
+                  public List<String> nextBatch(int count, int maxAllowed) {
+                      if (count <= 0 || count > maxAllowed) {
+                          throw new IllegalArgumentException("Batch count must be in 1.." + maxAllowed);
+                      }
+                      List<String> batch = new ArrayList<>(count);
+                      for (int i = 0; i < count && hasNext(); i++) {
+                          batch.add(next());
+                      }
+                      return batch;
+                  }
+              }
+
+              // BEFORE: Endpoint lap vo dieu kien den khi hasNext() == false (them safetyCap de test khong treo)
+              static int simulateUnboundedLoop(Iterator<String> infinite, int safetyCap) {
+                  int consumed = 0;
+                  while (infinite.hasNext()) {
+                      infinite.next();
+                      consumed++;
+                      if (consumed >= safetyCap) {
+                          return consumed; // Thoat cuong buc thay vi ket thuc tu nhien -> lo ro loi treo!
+                      }
+                  }
+                  return consumed;
+              }
+
+              // AFTER: Endpoint rang buoc limit ro rang hoac dung Stream.limit / nextBatch
+              static List<String> endpointAllocateIdsWithStream(TransactionIdGenerator gen, int requested) {
+                  if (requested < 0 || requested > 100) {
+                      throw new IllegalArgumentException("Requested size out of bounds");
+                  }
+                  return StreamSupport.stream(Spliterators.spliteratorUnknownSize(gen, 0), false)
+                      .limit(requested)
+                      .toList();
+              }
+
+              public static void main(String[] args) {
+                  // Before: cham nguong safetyCap va van con hasNext() == true
+                  TransactionIdGenerator brokenGen = new TransactionIdGenerator();
+                  int hitCap = simulateUnboundedLoop(brokenGen, 5000);
+                  if (hitCap != 5000 || !brokenGen.hasNext()) {
+                      throw new AssertionError("Infinite generator should never terminate on its own");
+                  }
+
+                  // After 1: Stream.limit(n) dung chinh xac sau n phan tu
+                  TransactionIdGenerator gen1 = new TransactionIdGenerator();
+                  List<String> firstThree = endpointAllocateIdsWithStream(gen1, 3);
+                  if (!firstThree.equals(List.of("TXN-000001", "TXN-000002", "TXN-000003"))) {
+                      throw new AssertionError("Unexpected stream limited IDs: " + firstThree);
+                  }
+
+                  // After 2: nextBatch cap phat huu han tiep noi trang thai va chan batch qua lon
+                  List<String> nextTwo = gen1.nextBatch(2, 50);
+                  if (!nextTwo.equals(List.of("TXN-000004", "TXN-000005"))) {
+                      throw new AssertionError("Unexpected batch IDs: " + nextTwo);
+                  }
+                  boolean caughtOversize = false;
+                  try {
+                      gen1.nextBatch(500, 50);
+                  } catch (IllegalArgumentException e) {
+                      caughtOversize = true;
+                  }
+                  if (!caughtOversize) {
+                      throw new AssertionError("Must reject oversize batch request");
+                  }
+                  System.out.println("PASS InfiniteGeneratorBoundedConsumerDemo: batch1=" + firstThree + ", batch2=" + nextTwo);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac InfiniteGeneratorBoundedConsumerDemo.java && java InfiniteGeneratorBoundedConsumerDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Endpoint nhận `requested = 0` phải trả về danh sách rỗng mà không tiêu thụ thừa phần tử nào; (2) Giá trị `requested` âm hoặc vượt quá ngưỡng tối đa cho phép (chống DoS) phải bị từ chối bằng `IllegalArgumentException` trước khi lặp.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        situation: "Một ứng dụng web cung cấp iterator qua các trang kết quả khách hàng, nhưng người dùng bị thay đổi quyền truy cập giữa lúc duyệt; trang đã nạp sẵn chứa dữ liệu không còn được phép xem. Đội kỹ thuật cần đánh giá khi nào kiểm tra quyền và tính hợp lệ của dữ liệu phải diễn ra trong quá trình duyệt."
+        resolve: "Giới hạn phạm vi sống của Iterator chỉ trong một request ngắn thay vì giữ qua nhiều phiên web, hoặc thực hiện xác thực lại quyền truy cập và lọc lại bản ghi hợp lệ ở từng trang mới tải về lẫn trước khi trả phần tử nhạy cảm từ bộ đệm. Nếu quyền bị thu hồi hoặc phiên hết hạn ở giữa quá trình duyệt, hủy bỏ bộ đệm hiện tại và trả lỗi từ chối truy cập ngay."
+        knowledge: "Cơ chế nạp trước theo lô (prefetching/buffering) trong Iterator tạo ra một bản sao dữ liệu tạm thời nằm ngoài kiểm soát của nguồn gốc. Với dữ liệu nhạy cảm có kiểm soát truy cập động, kiểm tra quyền chỉ một lần lúc khởi tạo Iterator là không đủ; cần giới hạn vòng đời đệm và tái xác thực ở ranh giới sử dụng."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi `CustomerPageIterator` nạp trước một trang (ví dụ 50 bản ghi khách hàng) vào bộ đệm nội bộ và giữ sống đối tượng `Iterator` qua nhiều lần nhấn "tiếp theo" trong phiên web, các bản ghi đã nằm trong bộ đệm hoàn toàn tách khỏi kiểm soát truy cập thời gian thực của nguồn dữ liệu. Nếu quản trị viên thu hồi quyền truy cập của người dùng ở giữa phiên, một `Iterator` chỉ kiểm tra quyền lúc khởi tạo vẫn tiếp tục trả về dữ liệu nhạy cảm nằm sẵn trong `buffer` (hoặc trang tiếp theo), tạo lỗ hổng rò rỉ dữ liệu nghiêm trọng.
+
+          Để khắc phục, phải kết hợp hai nguyên tắc:
+          1. **Giới hạn vòng đời ngắn (per-request stateless cursor):** không lưu `Iterator` mang bộ đệm dữ liệu qua nhiều HTTP request, chỉ truyền cursor phân trang được ký/mã hóa và mở bộ duyệt mới trong mỗi request;
+          2. **Tái xác thực ở cả ranh giới tải trang lẫn ranh giới trả phần tử (`next()`):** nếu phiên hết hạn hoặc quyền bị thu hồi giữa chừng, lập tức xóa sạch bộ đệm nội bộ (`buffer.clear()`) và ném ngoại lệ từ chối truy cập (`SecurityException`).
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayDeque;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+          import java.util.Queue;
+          import java.util.Set;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          public class RevokedPermissionBufferedIteratorDemo {
+
+              static class AuthContext {
+                  private final Set<String> activeRoles = ConcurrentHashMap.newKeySet();
+
+                  AuthContext(String... roles) {
+                      activeRoles.addAll(List.of(roles));
+                  }
+
+                  boolean canReadCustomers() {
+                      return activeRoles.contains("CUSTOMER_READ");
+                  }
+
+                  void revoke(String role) {
+                      activeRoles.remove(role);
+                  }
+              }
+
+              // BEFORE: Chi kiem tra quyen 1 lan khi khoi tao; trang dem san van bi doc sau khi revoke!
+              static class StaleAuthBufferedIterator implements Iterator<String> {
+                  private final Queue<String> buffer = new ArrayDeque<>();
+
+                  StaleAuthBufferedIterator(AuthContext ctx, List<String> page1) {
+                      if (!ctx.canReadCustomers()) throw new SecurityException("Denied at init");
+                      buffer.addAll(page1); // Nap truoc 50 ban ghi vao bo dem
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      return !buffer.isEmpty();
+                  }
+
+                  @Override
+                  public String next() {
+                      if (!hasNext()) throw new NoSuchElementException();
+                      return buffer.poll(); // Khong kiem tra lai quyen!
+                  }
+              }
+
+              // AFTER: Tai xac thuc tai ranh gioi nap trang va truoc moi lan xuat phan tu khoi buffer
+              static class RevalidatingBufferedIterator implements Iterator<String> {
+                  private final AuthContext ctx;
+                  private final List<List<String>> pages;
+                  private final Queue<String> buffer = new ArrayDeque<>();
+                  private int pageIdx = 0;
+
+                  RevalidatingBufferedIterator(AuthContext ctx, List<List<String>> pages) {
+                      this.ctx = ctx;
+                      this.pages = pages;
+                      assertAuthorized();
+                  }
+
+                  private void assertAuthorized() {
+                      if (!ctx.canReadCustomers()) {
+                          buffer.clear(); // Huy bo du lieu nhay cam dang dem ngay lap tuc
+                          throw new SecurityException("Quyen truy cap da bi thu hoi giua chung");
+                      }
+                  }
+
+                  private void refillIfNeeded() {
+                      assertAuthorized();
+                      if (buffer.isEmpty() && pageIdx < pages.size()) {
+                          buffer.addAll(pages.get(pageIdx++));
+                      }
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      refillIfNeeded();
+                      return !buffer.isEmpty();
+                  }
+
+                  @Override
+                  public String next() {
+                      assertAuthorized();
+                      if (!hasNext()) throw new NoSuchElementException();
+                      assertAuthorized();
+                      return buffer.poll();
+                  }
+              }
+
+              public static void main(String[] args) {
+                  List<String> sensitivePage1 = List.of("VIP-01", "VIP-02");
+
+                  // Before: thu hoi quyen sau ban ghi 1, ban ghi 2 trong buffer van bi lo!
+                  AuthContext ctxBefore = new AuthContext("CUSTOMER_READ");
+                  Iterator<String> stale = new StaleAuthBufferedIterator(ctxBefore, sensitivePage1);
+                  if (!"VIP-01".equals(stale.next())) throw new AssertionError();
+                  ctxBefore.revoke("CUSTOMER_READ");
+                  String leaked = stale.next(); // Ro ri VIP-02!
+                  if (!"VIP-02".equals(leaked)) throw new AssertionError();
+
+                  // After: thu hoi quyen giua luc duyet -> chan ngay ca voi ban ghi dang nam trong buffer
+                  AuthContext ctxAfter = new AuthContext("CUSTOMER_READ");
+                  Iterator<String> secure = new RevalidatingBufferedIterator(ctxAfter, List.of(sensitivePage1));
+                  if (!"VIP-01".equals(secure.next())) throw new AssertionError();
+                  ctxAfter.revoke("CUSTOMER_READ");
+
+                  boolean caughtDenied = false;
+                  try {
+                      secure.next();
+                  } catch (SecurityException e) {
+                      caughtDenied = true;
+                  }
+                  if (!caughtDenied) {
+                      throw new AssertionError("Must block buffered read immediately after permission revocation");
+                  }
+                  System.out.println("PASS RevokedPermissionBufferedIteratorDemo: leakedBefore=" + leaked + ", blockedAfter=true");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac RevokedPermissionBufferedIteratorDemo.java && java RevokedPermissionBufferedIteratorDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Quyền bị thu hồi trước khi gọi `hasNext()` ở trang kế tiếp (phải từ chối truy cập chứ không gọi tải trang tiếp theo); (2) Với hệ thống có phân quyền theo dòng (row-level security / tenant filter), kiểm tra cả điều kiện lọc bản ghi ở từng phần tử trước khi xuất ra response.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        situation: "Một thư viện Java tạo Iterator để làm phẳng danh sách lồng nhau gồm nhiều nhóm sản phẩm; một số nhóm rỗng và nhóm cuối chỉ có một phần tử, khiến bộ duyệt báo hết sớm và bỏ qua phần tử cuối. Người học cần xác định các trường hợp biên khi chuyển giữa iterator con và iterator cha."
+        resolve: "Viết hàm trợ giúp nội bộ advance() được gọi khi khởi tạo và trong hasNext()/next() để tiến liên tục qua các iterator con rỗng cho tới khi tìm được một iterator con thỏa mãn currentChild.hasNext() hoặc outerIterator đã hết hoàn toàn. Loại bỏ kiểm tra sớm trên outerIterator.hasNext() khi currentChild vẫn còn phần tử cuối, đồng thời viết unit test cho các case: tất cả nhóm rỗng, nhóm rỗng xen kẽ ở đầu/giữa/cuối, và nhóm cuối chỉ có một phần tử."
+        knowledge: "Trong bộ duyệt lồng nhau (flattening iterator), điều kiện còn phần tử toàn cục không chỉ phụ thuộc outerIterator.hasNext() mà là currentChild != null && currentChild.hasNext(). Kiểm tra sai vòng lặp bỏ qua phần tử rỗng hoặc kiểm tra điều kiện dừng bằng trạng thái cha thay vì trạng thái con hiện hành là lỗi phổ biến ở phần tử cuối."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Khi viết bộ duyệt làm phẳng `Iterator<Iterator<T>>` (hoặc `Iterable<List<T>>`), có hai lỗi biên kinh điển ở ranh giới chuyển giữa iterator con và iterator cha:
+          1. **Dùng `if` thay vì `while` khi bỏ qua nhóm rỗng:** nếu có hai nhóm rỗng đứng liền nhau ở đầu hoặc giữa danh sách, câu lệnh `if (!currentChild.hasNext()) currentChild = outer.next().iterator();` sẽ dừng ở nhóm rỗng thứ hai và khiến `hasNext()` trả sai `false`;
+          2. **Nhầm điều kiện kết thúc toàn cục là `outer.hasNext()`:** khi `outer` vừa giao nhóm cuối cùng (chỉ chứa 1 phần tử), `outer.hasNext()` đã chuyển thành `false` mặc dù `currentChild` vẫn còn phần tử cuối chưa đọc! Kết quả là phần tử cuối cùng của nhóm cuối bị bỏ qua hoàn toàn.
+
+          Giải pháp chuẩn là tách hàm trợ giúp nội bộ `advance()` với vòng `while ((currentChild == null || !currentChild.hasNext()) && outer.hasNext())` và chỉ đánh giá kết quả toàn cục trong `hasNext()` dựa trên `currentChild != null && currentChild.hasNext()`.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+
+          public class IteratorFlatteningEmptyGroupsDemo {
+
+              // BEFORE: Kiem tra sai bang outer.hasNext() va chi bo qua 1 nhom rong bang if
+              static class BrokenFlatteningIterator<T> implements Iterator<T> {
+                  private final Iterator<List<T>> outer;
+                  private Iterator<T> currentChild = Collections.emptyIterator();
+
+                  BrokenFlatteningIterator(Iterable<List<T>> groups) {
+                      this.outer = groups.iterator();
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      while (!currentChild.hasNext() && outer.hasNext()) {
+                          currentChild = outer.next().iterator();
+                      }
+                      // Loi kinh dien: kiem tra trang thai cha (outer.hasNext()) thay vi currentChild.hasNext()
+                      // -> khi nhom cuoi chi co 1 phan tu (outer.hasNext() == false), bao het som va bo qua LAST!
+                      return outer.hasNext();
+                  }
+
+                  @Override
+                  public T next() {
+                      if (!hasNext()) throw new NoSuchElementException();
+                      return currentChild.next();
+                  }
+              }
+
+              // AFTER: advance() voi vong while va hasNext() chi phu thuoc currentChild.hasNext()
+              static class FlatteningIterator<T> implements Iterator<T> {
+                  private final Iterator<List<T>> outer;
+                  private Iterator<T> currentChild = Collections.emptyIterator();
+
+                  FlatteningIterator(Iterable<List<T>> groups) {
+                      this.outer = groups.iterator();
+                  }
+
+                  private void advance() {
+                      while (!currentChild.hasNext() && outer.hasNext()) {
+                          List<T> nextGroup = outer.next();
+                          if (nextGroup != null) {
+                              currentChild = nextGroup.iterator();
+                          }
+                      }
+                  }
+
+                  @Override
+                  public boolean hasNext() {
+                      advance();
+                      return currentChild.hasNext();
+                  }
+
+                  @Override
+                  public T next() {
+                      if (!hasNext()) throw new NoSuchElementException();
+                      return currentChild.next();
+                  }
+              }
+
+              static <T> List<T> drain(Iterator<T> it) {
+                  List<T> out = new ArrayList<>();
+                  while (it.hasNext()) out.add(it.next());
+                  return out;
+              }
+
+              public static void main(String[] args) {
+                  List<List<String>> edgeGroups = List.of(
+                      List.of(),
+                      List.of("P1"),
+                      List.of(),
+                      List.of(),
+                      List.of("P2"),
+                      List.of()
+                  );
+                  // Test 1: Nhom cuoi chi co 1 phan tu (khong co nhom rong phia sau)
+                  List<List<String>> singleLastGroup = List.of(List.of(), List.of("P1"), List.of(), List.of("LAST"));
+
+                  // Before bo sot LAST vi outer.hasNext() da bang false khi doc toi nhom cuoi!
+                  List<String> brokenResult = drain(new BrokenFlatteningIterator<>(singleLastGroup));
+                  if (!brokenResult.equals(List.of("P1"))) {
+                      throw new AssertionError("Expected broken iterator to drop LAST, got " + brokenResult);
+                  }
+
+                  // After xu ly chuan tat ca truong hop bien
+                  List<String> okEdge = drain(new FlatteningIterator<>(edgeGroups));
+                  List<String> okSingleLast = drain(new FlatteningIterator<>(singleLastGroup));
+                  List<String> okAllEmpty = drain(new FlatteningIterator<>(List.of(List.of(), List.of())));
+                  List<String> okNoGroups = drain(new FlatteningIterator<>(List.of()));
+
+                  if (!okEdge.equals(List.of("P1", "P2"))
+                      || !okSingleLast.equals(List.of("P1", "LAST"))
+                      || !okAllEmpty.isEmpty()
+                      || !okNoGroups.isEmpty()) {
+                      throw new AssertionError("Flattening edge cases failed");
+                  }
+                  System.out.println("PASS IteratorFlatteningEmptyGroupsDemo: singleLast=" + okSingleLast + ", edge=" + okEdge);
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac IteratorFlatteningEmptyGroupsDemo.java && java IteratorFlatteningEmptyGroupsDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Tất cả các nhóm đều rỗng, hoặc 2+ nhóm rỗng liên tiếp ở đầu, giữa và cuối danh sách cha; (2) Nhóm cuối cùng chỉ chứa đúng 1 phần tử, kèm kiểm tra `hasNext()` lặp lại nhiều lần tại ranh giới chuyển từ phần tử áp chót sang phần tử cuối cùng.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        situation: "Một đội phát triển viết Iterator cho bộ đệm vòng có thể bị ghi đè khi cảm biến gửi dữ liệu liên tục; khi bộ đệm quay vòng, một số vị trí cũ bị đọc như sự kiện mới và thứ tự thời gian không còn đúng. Nhóm cần phân tích bất biến về vị trí, phiên bản dữ liệu và cách kiểm thử duyệt khi collection thay đổi trong quá trình đọc."
+        resolve: "Gắn cho mỗi ô trong bộ đệm vòng (ring buffer) một số thứ tự đơn điệu tăng (sequence/generation counter) bên cạnh dữ liệu sự kiện. Khi khởi tạo Iterator, ghi nhận mốc vị trí và sequence kỳ vọng; mỗi lần next() phải kiểm tra xem sequence thực tế tại slot đó có bị luồng ghi đè vượt qua hay không để phát hiện lỗi đọc đè (overrun), hủy duyệt với ngoại lệ hoặc nhảy tới dữ liệu hợp lệ mới nhất. Bổ sung kiểm thử đa luồng và kịch bản quay vòng biên capacity - 1, capacity, capacity + 1."
+        knowledge: "Trong cấu trúc bộ đệm vòng cố định (ring buffer) bị ghi đè liên tục, chỉ số mảng vật lý (index % capacity) sẽ lặp lại theo chu kỳ nên không đủ để phân biệt dữ liệu cũ với dữ liệu mới ghi đè. Cần kết hợp bộ đếm thứ tự đơn điệu (monotonic sequence number) và kiểm thử biên quay vòng để bảo toàn bất biến thứ tự thời gian."
+        answer: |
+          ### 1. Phân tích lỗi / Phản ví dụ
+
+          Trong **ring buffer** dung lượng cố định $C$ bị cảm biến ghi đè liên tục theo modulo (`writeIdx % C`), chỉ số mảng vật lý luôn lặp lại từ $0$ đến $C-1$. Nếu `Iterator` chỉ lưu chỉ số mảng `readPos` (từ $0$ đến $C-1$) và đếm số phần tử còn lại, khi tốc độ ghi vượt qua tốc độ đọc làm con trỏ ghi đuổi kịp và ghi đè qua vị trí `readPos`, bộ duyệt không hề nhận biết ô nhớ đó đã đổi thế hệ. Kết quả là sự kiện vừa mới ghi đè tại ô vật lý cũ bị đọc lầm thành sự kiện cũ nhất, phá vỡ hoàn toàn thứ tự thời gian.
+
+          Để bảo toàn bất biến thứ tự và tính toàn vẹn dữ liệu, mỗi ô trong ring buffer phải gắn kèm một **số thứ tự đơn điệu tăng (`long sequence`)** (hoặc bộ đệm giữ cặp `headSeq`/`tailSeq` đơn điệu tuyệt đối thay vì chỉ modulo). `Iterator` đọc theo số `expectedSeq`: trước và sau khi đọc ô `expectedSeq % C`, kiểm tra `slot.sequence == expectedSeq`. Nếu `slot.sequence > expectedSeq` (hoặc `expectedSeq < oldestAvailableSeq`), bộ duyệt phát hiện ngay **overrun** (bị ghi đè vượt vòng), lập tức báo lỗi `BufferOverrunException` hoặc nhảy về mốc dữ liệu hợp lệ cũ nhất tùy hợp đồng nghiệp vụ.
+
+          ### 2. Hiện vật thực hành hoàn chỉnh (Before -> After)
+
+          ```java
+          import java.util.ArrayList;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.NoSuchElementException;
+
+          public class IteratorRingBufferSequenceDemo {
+
+              static class BufferOverrunException extends IllegalStateException {
+                  BufferOverrunException(String msg) { super(msg); }
+              }
+
+              // BEFORE: Chi dung mang vat ly modulo khong co sequence -> quay vong lam dao lon thu tu thoi gian
+              static class NaiveRingBuffer {
+                  private final String[] slots;
+                  private int head = 0;
+                  private int count = 0;
+
+                  NaiveRingBuffer(int capacity) {
+                      this.slots = new String[capacity];
+                  }
+
+                  void push(String event) {
+                      int writePos = (head + count) % slots.length;
+                      slots[writePos] = event;
+                      if (count < slots.length) {
+                          count++;
+                      } else {
+                          head = (head + 1) % slots.length; // Ghi de phan tu cu nhat
+                      }
+                  }
+
+                  // Iterator loi chi giu vi tri vat ly ma khong biet slot bi ghi de
+                  Iterator<String> unsafePhysicalIterator() {
+                      final int startSlot = head;
+                      final int total = count;
+                      return new Iterator<>() {
+                          private int step = 0;
+
+                          @Override
+                          public boolean hasNext() { return step < total; }
+
+                          @Override
+                          public String next() {
+                              if (!hasNext()) throw new NoSuchElementException();
+                              return slots[(startSlot + step++) % slots.length];
+                          }
+                      };
+                  }
+              }
+
+              // AFTER: Monotonic sequence + kiem tra overrun theo tung slot
+              static class SequenceRingBuffer {
+                  record Slot(long sequence, String event) {}
+
+                  private final Slot[] slots;
+                  private long nextWriteSeq = 0;
+
+                  SequenceRingBuffer(int capacity) {
+                      this.slots = new Slot[capacity];
+                  }
+
+                  void push(String event) {
+                      long seq = nextWriteSeq++;
+                      int idx = (int) (seq % slots.length);
+                      slots[idx] = new Slot(seq, event);
+                  }
+
+                  long oldestAvailableSeq() {
+                      return Math.max(0L, nextWriteSeq - slots.length);
+                  }
+
+                  Iterator<String> safeIterator() {
+                      final long startSeq = oldestAvailableSeq();
+                      final long snapshotEndSeq = nextWriteSeq;
+                      return new Iterator<>() {
+                          private long cursorSeq = startSeq;
+
+                          @Override
+                          public boolean hasNext() {
+                              return cursorSeq < snapshotEndSeq;
+                          }
+
+                          @Override
+                          public String next() {
+                              if (!hasNext()) throw new NoSuchElementException();
+                              if (cursorSeq < oldestAvailableSeq()) {
+                                  throw new BufferOverrunException("Du lieu o seq " + cursorSeq + " da bi ghi de");
+                              }
+                              int idx = (int) (cursorSeq % slots.length);
+                              Slot s = slots[idx];
+                              if (s == null || s.sequence() != cursorSeq) {
+                                  throw new BufferOverrunException("Slot bi ghi de giua chung tai seq " + cursorSeq);
+                              }
+                              cursorSeq++;
+                              return s.event();
+                          }
+                      };
+                  }
+              }
+
+              static List<String> drain(Iterator<String> it) {
+                  List<String> out = new ArrayList<>();
+                  while (it.hasNext()) out.add(it.next());
+                  return out;
+              }
+
+              public static void main(String[] args) {
+                  int cap = 3;
+
+                  // Before: capacity=3, ghi E1..E3 roi ghi de E4 trong luc doc -> E4 bi doc thanh phan tu thu 2!
+                  NaiveRingBuffer naive = new NaiveRingBuffer(cap);
+                  naive.push("E1"); naive.push("E2"); naive.push("E3");
+                  Iterator<String> brokenIt = naive.unsafePhysicalIterator();
+                  List<String> brokenOut = new ArrayList<>();
+                  brokenOut.add(brokenIt.next()); // E1
+                  naive.push("E4");               // Ghi de slot 0 (E1 thanh E4)
+                  naive.push("E5");               // Ghi de slot 1 (E2 thanh E5)!
+                  brokenOut.add(brokenIt.next()); // Doc phai E5 o vi tri cu cua E2!
+                  brokenOut.add(brokenIt.next()); // E3 -> thu tu dao lon [E1, E5, E3]!
+                  if (!brokenOut.equals(List.of("E1", "E5", "E3"))) {
+                      throw new AssertionError("Expected inverted temporal order in naive buffer: " + brokenOut);
+                  }
+
+                  // After 1: Kiem thu bien cap-1 (2), cap (3), cap+1 (4) khong ghi de giua chung
+                  SequenceRingBuffer seqBuf = new SequenceRingBuffer(cap);
+                  seqBuf.push("E1"); seqBuf.push("E2"); // cap - 1 = 2
+                  if (!drain(seqBuf.safeIterator()).equals(List.of("E1", "E2"))) throw new AssertionError();
+                  seqBuf.push("E3");                    // cap = 3
+                  if (!drain(seqBuf.safeIterator()).equals(List.of("E1", "E2", "E3"))) throw new AssertionError();
+                  seqBuf.push("E4");                    // cap + 1 = 4 (quay vong dung 1 phan tu)
+                  if (!drain(seqBuf.safeIterator()).equals(List.of("E2", "E3", "E4"))) throw new AssertionError();
+
+                  // After 2: Phat hien overrun ngay lap tuc khi bi ghi de trong luc doc
+                  Iterator<String> guardedIt = seqBuf.safeIterator(); // ky vong E2 (seq=1) .. E4 (seq=3)
+                  if (!"E2".equals(guardedIt.next())) throw new AssertionError();
+                  seqBuf.push("E5"); // ghi de seq=1 -> slot 1 thanh seq=4
+                  seqBuf.push("E6"); // ghi de seq=2 -> slot 2 thanh seq=5 (overrun!)
+                  boolean caughtOverrun = false;
+                  try {
+                      guardedIt.next(); // Cho seq=2 nhung da bi E6 (seq=5) ghi de!
+                  } catch (BufferOverrunException e) {
+                      caughtOverrun = true;
+                  }
+                  if (!caughtOverrun) {
+                      throw new AssertionError("Sequence ring buffer must detect overrun");
+                  }
+                  System.out.println("PASS IteratorRingBufferSequenceDemo: brokenInverted=" + brokenOut
+                      + ", safeCapPlusOne=[E2, E3, E4]");
+              }
+          }
+          ```
+
+          ### 3. Cách kiểm chứng & thực hành mở rộng
+
+          - Chạy kiểm chứng bằng lệnh:
+            `javac IteratorRingBufferSequenceDemo.java && java IteratorRingBufferSequenceDemo`
+          - Trường hợp biên cần kiểm tra thêm: (1) Bộ đệm ở các mốc chính xác `capacity - 1`, `capacity`, `capacity + 1` phần tử khi chưa và đã quay vòng; (2) Với môi trường đa luồng (single-producer/multi-consumer ring buffer), đọc/ghi `sequence` qua biến `volatile` hoặc `AtomicLong` (hoặc `VarHandle` acquire/release) và kiểm tra lại `slot.sequence` cả **trước lẫn sau** khi sao chép payload để loại trừ khả năng bị ghi đè ngay trong lúc đang đọc giá trị.
+        readmeRelated:
+          anchorList: []

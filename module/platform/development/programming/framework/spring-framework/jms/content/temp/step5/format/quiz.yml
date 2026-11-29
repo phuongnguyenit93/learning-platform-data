@@ -1,0 +1,880 @@
+quiz:
+  - groupID: 1
+    groupName: "Mô hình Queue/Topic, ConnectionFactory và JmsTemplate"
+    questions:
+      - index: 0
+        question: "Khi tích hợp Jakarta Messaging trong Spring, Spring JMS chủ yếu cung cấp điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một broker lưu queue ngay trong ApplicationContext"
+            explanation: "Sai: Spring JMS là tầng tích hợp phía client; bản thân broker (như ActiveMQ Artemis hay IBM MQ) là hạ tầng riêng chứ không được Spring JMS tự nhúng sẵn thành broker trong ApplicationContext."
+          - id: "B"
+            answer: "Cơ chế thay thế hoàn toàn giao thức JMS của provider"
+            explanation: "Sai: Spring JMS hoạt động dựa trên API chuẩn Jakarta Messaging/JMS và driver của provider chứ không thay thế giao thức truyền tải riêng của broker."
+          - id: "C"
+            answer: "Một database transaction manager dùng chung mọi broker"
+            explanation: "Sai: Spring JMS cung cấp `JmsTransactionManager` cho phiên làm việc JMS cục bộ chứ không phải transaction manager cho cơ sở dữ liệu dùng chung mọi broker."
+          - id: "D"
+            answer: "Template và listener container làm việc với JMS provider"
+            explanation: "Đúng: Spring JMS cung cấp các thành phần trừu tượng như `JmsTemplate` (gửi/nhận đồng bộ), `MessageConverter`, và listener container (`DefaultMessageListenerContainer`, `@JmsListener`) để quản lý tài nguyên và giao tiếp với JMS provider."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Khi nhiều consumer cùng nhận trên một queue JMS, hành vi thông thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi message được gửi tới tất cả consumer của queue"
+            explanation: "Sai: phát bản sao tới mọi consumer/subscriber là đặc trưng của mô hình publish-subscribe (Topic), không phải mô hình point-to-point của Queue."
+          - id: "B"
+            answer: "Mỗi message được phân phối cho một consumer đủ điều kiện"
+            explanation: "Đúng: JMS Queue tuân theo mô hình point-to-point (cạnh tranh tiêu thụ); mỗi thông điệp chỉ được giao cho một consumer đủ điều kiện xử lý tại một thời điểm."
+          - id: "C"
+            answer: "Message chỉ được nhận nếu consumer dùng durable subscription"
+            explanation: "Sai: durable subscription là khái niệm dành cho Topic nhằm giữ thông điệp khi subscriber offline, còn Queue mặc định lưu giữ message cho tới khi được consumer nhận."
+          - id: "D"
+            answer: "Message được nhân bản cho từng listener trong cùng session"
+            explanation: "Sai: nhiều consumer trên cùng một queue chia tải nhau nhận từng message riêng biệt chứ không nhân bản cho mỗi listener."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với topic JMS, lựa chọn nào mô tả đúng mô hình phân phối?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mỗi message chỉ cấp cho một consumer trên toàn topic"
+            explanation: "Sai: phát một message cho duy nhất một consumer là mô hình point-to-point của Queue, không phải mô hình mặc định của Topic."
+          - id: "B"
+            answer: "Topic luôn xử lý theo một luồng consumer duy nhất"
+            explanation: "Sai: Topic hỗ trợ nhiều subscriber độc lập cùng lắng nghe và xử lý song song trên các kết nối/container khác nhau."
+          - id: "C"
+            answer: "Consumer phải dùng receiveAndConvert để được đăng ký"
+            explanation: "Sai: consumer của Topic có thể đăng ký qua `@JmsListener` (với `pubSubDomain = true`) hoặc container bất đồng bộ chứ không bắt buộc gọi `receiveAndConvert`."
+          - id: "D"
+            answer: "Publisher gửi tới các subscription đủ điều kiện"
+            explanation: "Đúng: JMS Topic hoạt động theo mô hình publish-subscribe; mỗi message được phát bản sao tới tất cả các subscription đang hoạt động (hoặc durable subscription) khớp điều kiện."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi dùng JmsTemplate để gửi tới topic thay cho queue, cấu hình nào liên quan?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật pubSubDomain cho chế độ destination dạng topic"
+            explanation: "Đúng: mặc định `JmsTemplate` có `pubSubDomain = false` (dùng Queue); đặt `setPubSubDomain(true)` (hoặc `spring.jms.pub-sub-domain=true`) chuyển cách phân giải tên destination sang Topic."
+          - id: "B"
+            answer: "Bật sessionTransacted để tự chuyển queue thành topic"
+            explanation: "Sai: `sessionTransacted` chỉ bật chế độ transaction cục bộ trên JMS `Session`, không thay đổi loại destination từ Queue sang Topic."
+          - id: "C"
+            answer: "Đặt receiveTimeout dương để tạo một topic destination"
+            explanation: "Sai: `receiveTimeout` quy định thời gian chờ tối đa khi gọi các hàm `receive`, không liên quan đến việc chọn Queue hay Topic."
+          - id: "D"
+            answer: "Dùng @EnableJms để thay đổi mọi destination sang topic"
+            explanation: "Sai: `@EnableJms` chỉ kích hoạt hạ tầng phát hiện `@JmsListener`, không chuyển đổi loại destination của `JmsTemplate`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "JMS ConnectionFactory có trách nhiệm chính nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Định tuyến message qua các repository của Spring Data"
+            explanation: "Sai: `ConnectionFactory` thuộc đặc tả Jakarta Messaging để kết nối tới message broker, không liên quan đến Spring Data repository."
+          - id: "B"
+            answer: "Ánh xạ TextMessage thành POJO theo tên destination"
+            explanation: "Sai: việc chuyển đổi qua lại giữa JMS `Message` và đối tượng Java là trách nhiệm của `MessageConverter`, không phải `ConnectionFactory`."
+          - id: "C"
+            answer: "Chọn advice chạy quanh từng lời gọi JMS listener"
+            explanation: "Sai: `ConnectionFactory` quản lý việc tạo kết nối vật lý tới broker, không điều khiển AOP advice quanh listener."
+          - id: "D"
+            answer: "Cung cấp connection tới hệ thống JMS theo cấu hình"
+            explanation: "Đúng: `ConnectionFactory` là nhà máy chuẩn của JMS dùng để tạo các `Connection` (hoặc `JMSContext`) tới broker theo địa chỉ, thông tin xác thực và pooling đã cấu hình."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Đối với JmsTemplate đã cấu hình, nhận định nào về việc dùng lại phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cần tạo JmsTemplate mới cho từng message được gửi"
+            explanation: "Sai: khởi tạo `JmsTemplate` mới cho mỗi message là dư thừa; bean `JmsTemplate` được thiết kế để cấu hình một lần và tái sử dụng lâu dài."
+          - id: "B"
+            answer: "Có thể tái sử dụng để gửi nhận qua các lời gọi khác nhau"
+            explanation: "Đúng: sau khi cấu hình xong, `JmsTemplate` là thread-safe (không giữ state phiên làm việc riêng cho từng request), nên có thể inject như singleton bean và dùng lại an toàn trên nhiều thread."
+          - id: "C"
+            answer: "Nên giữ Session riêng trong field của JmsTemplate dùng chung"
+            explanation: "Sai: JMS `Session` không thread-safe; `JmsTemplate` tự mượn và trả `Connection`/`Session` theo từng thao tác (hoặc qua `CachingConnectionFactory`) chứ không lưu một `Session` dùng chung trong field."
+          - id: "D"
+            answer: "Chỉ được dùng trong thread của listener container"
+            explanation: "Sai: `JmsTemplate` thường được gọi từ bất kỳ service, controller hay batch thread nào để gửi hoặc nhận message."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi cần tự tạo TextMessage và đặt property trước khi gửi, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JmsTemplate.send kết hợp MessageCreator tạo message"
+            explanation: "Đúng: `JmsTemplate.send(destination, MessageCreator)` cung cấp đối tượng `Session` trong callback để bạn chủ động gọi `session.createTextMessage(...)` và thiết lập các JMS property/header."
+          - id: "B"
+            answer: "JmsTemplate.receiveAndConvert với converter mặc định"
+            explanation: "Sai: `receiveAndConvert` là thao tác đọc và giải mã message từ destination, không phải thao tác tạo và gửi message mới."
+          - id: "C"
+            answer: "@JmsListener để tạo message trong phương thức consumer"
+            explanation: "Sai: `@JmsListener` dùng để đăng ký phương thức nhận message đến từ broker, không dùng để chủ động khởi phát gửi message như `JmsTemplate`."
+          - id: "D"
+            answer: "DefaultJmsListenerContainerFactory để gửi một message"
+            explanation: "Sai: `DefaultJmsListenerContainerFactory` dùng để tạo container lắng nghe message cho `@JmsListener`, không dùng để gửi message."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khác biệt thường gặp của convertAndSend so với send là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Payload được chuyển thành JMS Message trước khi gửi"
+            explanation: "Đúng: `send` yêu cầu bạn tự tạo JMS `Message` qua `MessageCreator`, còn `convertAndSend` tự động gọi `MessageConverter` (như `SimpleMessageConverter` hoặc `MappingJackson2MessageConverter`) để biến đổi object Java thành JMS `Message` trước khi gửi."
+          - id: "B"
+            answer: "Payload được phát tới mọi queue trên cùng ConnectionFactory"
+            explanation: "Sai: `convertAndSend` chỉ gửi tới đúng một destination được chỉ định (hoặc `defaultDestination`), không broadcast ra mọi queue."
+          - id: "C"
+            answer: "Message luôn được gửi trong một transaction XA"
+            explanation: "Sai: `convertAndSend` không mặc định tạo transaction XA; việc dùng transaction phụ thuộc cấu hình `sessionTransacted` hoặc `JtaTransactionManager`."
+          - id: "D"
+            answer: "Message được nhận và xác nhận trước khi hàm trả về"
+            explanation: "Sai: `convertAndSend` chỉ gửi message tới provider (giao tiếp một chiều bất đồng bộ), không chờ consumer nhận hay xử lý (request-reply là `convertSendAndReceive`)."
+        correctAnswerId: "A"
+      - index: 8
+        question: "Nếu gọi receiveAndConvert mà queue chưa có message, điều gì cần chú ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Lời gọi tự tạo một placeholder message và trả về ngay"
+            explanation: "Sai: `JmsTemplate` không tự bịa ra dữ liệu giả (placeholder); nếu hết thời gian chờ mà không có message thì hàm trả về `null`."
+          - id: "B"
+            answer: "Listener container tự khởi tạo để nhận thay cho thread gọi"
+            explanation: "Sai: `receiveAndConvert` là thao tác kéo (pull) đồng bộ trực tiếp trên thread gọi, hoàn toàn tách biệt với listener container."
+          - id: "C"
+            answer: "Lời gọi có thể chờ theo receiveTimeout được cấu hình"
+            explanation: "Đúng: `JmsTemplate` gọi `MessageConsumer.receive(...)` đồng bộ; nếu `receiveTimeout` là `RECEIVE_TIMEOUT_INDEFINITE_WAIT` (mặc định 0) nó sẽ block vô hạn cho tới khi có message, hoặc block tối đa đúng số mili giây của `receiveTimeout` dương rồi trả về `null`."
+          - id: "D"
+            answer: "Broker bắt buộc phát exception ngay khi queue trống"
+            explanation: "Sai: queue rỗng là trạng thái bình thường trong JMS; consumer sẽ đợi theo timeout hoặc trả về `null` (với `RECEIVE_TIMEOUT_NO_WAIT`), không ném lỗi từ broker."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Khi muốn lời gọi receive không chờ vô hạn, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bật pubSubDomain vì topic không bao giờ chặn receive"
+            explanation: "Sai: `receive` đồng bộ trên topic subscriber vẫn chặn nếu chưa có message mới và `receiveTimeout` chưa được giới hạn."
+          - id: "B"
+            answer: "Đặt receiveTimeout dương để giới hạn thời gian đợi"
+            explanation: "Đúng: thiết lập `jmsTemplate.setReceiveTimeout(...)` với giá trị mili giây dương (hoặc `RECEIVE_TIMEOUT_NO_WAIT = -1` để trả ngay) giúp lời gọi `receive`/`receiveAndConvert` thoát ra an toàn khi queue trống."
+          - id: "C"
+            answer: "Đặt sessionTransacted để receive tự trở thành nonblocking"
+            explanation: "Sai: `sessionTransacted` chỉ bật giao dịch cho session JMS, không biến lời gọi `receive` đồng bộ thành non-blocking."
+          - id: "D"
+            answer: "Dùng @SendTo để biến receive thành async callback"
+            explanation: "Sai: `@SendTo` dùng trên phương thức `@JmsListener` để chuyển tiếp giá trị trả về sang destination khác, không tác động tới `JmsTemplate.receive`."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "@JmsListener, Listener Container Factory và Bind Tham số"
+    questions:
+      - index: 0
+        question: "Trong cấu hình Spring JMS dùng annotation, @EnableJms được dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kích hoạt hạ tầng phát hiện và xử lý @JmsListener"
+            explanation: "Đúng: `@EnableJms` đăng ký `JmsListenerAnnotationBeanPostProcessor` và `JmsListenerEndpointRegistry` để quét các phương thức `@JmsListener` trên Spring bean và khởi chạy các listener container."
+          - id: "B"
+            answer: "Đăng ký một JMS provider mới vào classpath ứng dụng"
+            explanation: "Sai: `@EnableJms` chỉ kích hoạt xử lý annotation trong Spring context; thư viện client của JMS provider phải được thêm qua dependency (Maven/Gradle)."
+          - id: "C"
+            answer: "Tự tạo queue vật lý cho mỗi lớp có annotation @Service"
+            explanation: "Sai: `@EnableJms` không quét `@Service` để tạo queue trên broker; nó chỉ xử lý các phương thức gắn `@JmsListener`."
+          - id: "D"
+            answer: "Bật JSON serialization cho toàn bộ JMS destinations"
+            explanation: "Sai: định dạng serialization (như JSON qua `MappingJackson2MessageConverter`) được cấu hình riêng bằng bean `MessageConverter`, không phải tác dụng của `@EnableJms`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Annotation @JmsListener(destination=\"orders\") thường khai báo điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một method phát message lên topic orders lúc khởi động"
+            explanation: "Sai: `@JmsListener` đăng ký phương thức đóng vai trò consumer lắng nghe và nhận message, không phải producer tự phát tin lúc startup."
+          - id: "B"
+            answer: "Một bean ConnectionFactory mang tên orders"
+            explanation: "Sai: thuộc tính `destination` chỉ định tên queue hoặc topic để lắng nghe, không khai báo bean `ConnectionFactory`."
+          - id: "C"
+            answer: "Một listener endpoint tiêu thụ từ destination orders"
+            explanation: "Đúng: `@JmsListener(destination = 'orders')` đánh dấu phương thức làm điểm cuối nhận thông điệp bất đồng bộ được gửi tới destination `orders`."
+          - id: "D"
+            answer: "Một transaction manager áp dụng cho queue orders"
+            explanation: "Sai: transaction manager được khai báo như một bean `PlatformTransactionManager` riêng và gán vào container factory, không khai báo bằng `@JmsListener`."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Vì sao method có @JmsListener thường cần thuộc bean Spring quản lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Annotation tự được JVM gọi khi tạo object bằng new"
+            explanation: "Sai: JVM không tự động quét hay kích hoạt `@JmsListener` khi khởi tạo đối tượng bằng toán tử `new`."
+          - id: "B"
+            answer: "Provider JMS tự quét toàn bộ classpath để tìm method"
+            explanation: "Sai: JMS provider (broker/client driver) không biết tới annotation `@JmsListener` của Spring Framework."
+          - id: "C"
+            answer: "Spring phát hiện listener trên các bean được quản lý"
+            explanation: "Đúng: `JmsListenerAnnotationBeanPostProcessor` kiểm tra các bean trong `ApplicationContext` khi khởi tạo để đăng ký endpoint vào `JmsListenerEndpointRegistry`; đối tượng tạo ngoài container sẽ không được đăng ký."
+          - id: "D"
+            answer: "Method sẽ hoạt động dù ApplicationContext chưa tạo"
+            explanation: "Sai: toàn bộ vòng đời listener container và `JmsListenerEndpointRegistry` phụ thuộc vào `ApplicationContext` đang chạy."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi có hai listener container factory khác cấu hình, @JmsListener chọn một factory bằng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gắn @Primary trên tên queue trong destination string"
+            explanation: "Sai: chuỗi `destination` chỉ là tên queue/topic chứ không thể gắn annotation `@Primary`."
+          - id: "B"
+            answer: "Chỉ định thuộc tính containerFactory theo tên bean"
+            explanation: "Đúng: thuộc tính `containerFactory` trong `@JmsListener(destination = '...', containerFactory = 'tenBeanFactory')` cho phép chọn chính xác `JmsListenerContainerFactory` (ví dụ factory cho topic hoặc factory cho queue)."
+          - id: "C"
+            answer: "Đặt tên phương thức trùng class của factory cần dùng"
+            explanation: "Sai: tên phương thức listener không quyết định việc chọn `JmsListenerContainerFactory`; mặc định Spring luôn tìm bean tên `jmsListenerContainerFactory` nếu không chỉ rõ `containerFactory`."
+          - id: "D"
+            answer: "Chỉ tăng concurrency để Spring tự chọn factory khác"
+            explanation: "Sai: thuộc tính `concurrency` chỉ định số consumer tối thiểu/tối đa cho endpoint đó, không dùng để chọn giữa các factory bean."
+        correctAnswerId: "B"
+      - index: 4
+        question: "DefaultJmsListenerContainerFactory thường được cấu hình để cung cấp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một MessageCreator tự gửi cho mọi queue lúc startup"
+            explanation: "Sai: `DefaultJmsListenerContainerFactory` phục vụ phía nhận (`@JmsListener`), không dùng `MessageCreator` để gửi tin lúc khởi động."
+          - id: "B"
+            answer: "Một JMS Message chỉ giữ payload dưới dạng byte[]"
+            explanation: "Sai: factory không giới hạn kiểu payload ở `byte[]`; kiểu chuyển đổi do `MessageConverter` được cấu hình trên factory quyết định."
+          - id: "C"
+            answer: "Một subscription manager độc lập khỏi ConnectionFactory"
+            explanation: "Sai: `DefaultJmsListenerContainerFactory` bắt buộc cần `ConnectionFactory` để các container con có thể tạo kết nối tới broker."
+          - id: "D"
+            answer: "Các thiết lập cho container nhận message của listener"
+            explanation: "Đúng: `DefaultJmsListenerContainerFactory` cấu hình các thông số dùng chung như `ConnectionFactory`, `MessageConverter`, `concurrency`, `pubSubDomain`, `sessionTransacted` và `ErrorHandler` để tạo `DefaultMessageListenerContainer` cho từng `@JmsListener`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Nếu tăng concurrency listener trên queue từ một consumer lên nhiều consumer, hệ quả nào đáng xem xét?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi message sẽ được nhân bản sang tất cả consumer"
+            explanation: "Sai: trên một JMS Queue, các consumer cạnh tranh nhau nên mỗi message vẫn chỉ được giao cho một consumer, không bị nhân bản."
+          - id: "B"
+            answer: "Tăng xử lý song song nhưng có thể ảnh hưởng thứ tự"
+            explanation: "Đúng: nhiều consumer xử lý đồng thời giúp tăng thông lượng (throughput), nhưng message thứ hai có thể chạy xong trước message thứ nhất trên thread khác, làm mất thứ tự xử lý tuần tự."
+          - id: "C"
+            answer: "JMS sẽ luôn giữ thứ tự xử lý nghiệp vụ trên nhiều thread"
+            explanation: "Sai: JMS không đảm bảo thứ tự hoàn tất nghiệp vụ khi nhiều consumer song song cùng rút và xử lý các message từ một queue."
+          - id: "D"
+            answer: "Mỗi consumer tự tạo một destination khác nhau"
+            explanation: "Sai: tất cả các consumer được tạo bởi `concurrency` đều lắng nghe trên cùng một destination đã khai báo."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi @JmsListener nhận payload String từ TextMessage, việc bind payload phụ thuộc vào gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên queue phải trùng tên biến String trong method"
+            explanation: "Sai: tên biến tham số trong Java method không cần trùng với tên queue trên broker."
+          - id: "B"
+            answer: "ClientID của listener phải bằng nội dung TextMessage"
+            explanation: "Sai: `clientId` là định danh kết nối JMS dùng cho durable subscription trên broker, không liên quan đến bind nội dung `TextMessage`."
+          - id: "C"
+            answer: "Converter ánh xạ từ TextMessage sang tham số String"
+            explanation: "Đúng: `MessageConverter` (như `SimpleMessageConverter` hoặc `MessagingMessageConverter`) trích xuất chuỗi văn bản từ `TextMessage` và chuyển đổi sang kiểu tham số `String` của phương thức listener."
+          - id: "D"
+            answer: "Session phải dùng CLIENT_ACKNOWLEDGE trước khi bind"
+            explanation: "Sai: cơ chế chuyển đổi payload từ `TextMessage` sang `String` hoạt động độc lập với chế độ acknowledgement của session."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Nếu listener cần lấy JMSCorrelationID riêng trong tham số method, cơ chế nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sử dụng @Header với tên JMS header tương ứng"
+            explanation: "Đúng: dùng `@Header(JmsHeaders.CORRELATION_ID)` (hoặc `@Header('jms_correlationId')`) cho phép Spring ánh xạ trực tiếp giá trị `JMSCorrelationID` vào tham số phương thức `@JmsListener`."
+          - id: "B"
+            answer: "Sử dụng @Payload để bind correlation ID thành message body"
+            explanation: "Sai: `@Payload` ánh xạ phần nội dung chính (body) của message, không lấy riêng tiêu đề `JMSCorrelationID`."
+          - id: "C"
+            answer: "Sử dụng @SendTo trên tham số để đọc header từ request"
+            explanation: "Sai: `@SendTo` là annotation đặt ở cấp phương thức/lớp để chỉ định destination trả về kết quả, không gắn trên tham số để đọc header."
+          - id: "D"
+            answer: "Đặt tên @JmsListener trùng với giá trị correlation ID"
+            explanation: "Sai: `id` hoặc `destination` của `@JmsListener` dùng để định danh endpoint/hàng đợi, không dùng để trích xuất header động từ từng message."
+        correctAnswerId: "A"
+  - groupID: 3
+    groupName: "Chuyển đổi Thông điệp, Message Selector và Request-Reply"
+    questions:
+      - index: 0
+        question: "SimpleMessageConverter mặc định của Spring JMS thường chuyển String thành kiểu message nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "TextMessage khi chuyển String sang JMS message"
+            explanation: "Đúng: trong `SimpleMessageConverter.toMessage`, đối tượng `String` được chuyển thành `jakarta.jms.TextMessage` thông qua `session.createTextMessage(object)`."
+          - id: "B"
+            answer: "BytesMessage khi chuyển String sang JMS message"
+            explanation: "Sai: `SimpleMessageConverter` tạo `BytesMessage` cho kiểu `byte[]`, còn `String` được chuyển thành `TextMessage`."
+          - id: "C"
+            answer: "MapMessage khi chuyển String sang JMS message"
+            explanation: "Sai: `SimpleMessageConverter` chỉ tạo `MapMessage` khi đối tượng đầu vào là `java.util.Map`."
+          - id: "D"
+            answer: "StreamMessage khi chuyển String sang JMS message"
+            explanation: "Sai: `SimpleMessageConverter` mặc định không chuyển `String` sang `StreamMessage`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Khi gửi nhận POJO dưới dạng JSON qua JMS, giải pháp nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi MessageCreator thành JmsTransactionManager để serialize"
+            explanation: "Sai: `JmsTransactionManager` quản lý giao dịch JMS, không có chức năng chuyển đổi POJO sang JSON."
+          - id: "B"
+            answer: "Dùng ObjectMessage và mặc định coi Java serialization là JSON"
+            explanation: "Sai: `ObjectMessage` sử dụng Java binary serialization (`Serializable`) chứ không phải JSON, đồng thời tiềm ẩn rủi ro bảo mật deserialization và gắn chặt phiên bản class."
+          - id: "C"
+            answer: "Cấu hình MappingJackson2MessageConverter với type metadata"
+            explanation: "Đúng: `MappingJackson2MessageConverter` (thiết lập `setTargetType(MessageType.TEXT)` và `setTypeIdPropertyName(...)`) dùng Jackson để chuyển POJO thành `TextMessage` (hoặc `BytesMessage`) dạng JSON kèm thông tin kiểu cho bên nhận."
+          - id: "D"
+            answer: "Chỉ đặt pubSubDomain=true để kích hoạt Jackson converter"
+            explanation: "Sai: `pubSubDomain=true` chỉ chuyển chế độ destination sang Topic, không thay thế `SimpleMessageConverter` bằng Jackson."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Để thêm JMSCorrelationID lên message khi dùng convertAndSend, hook nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "ErrorHandler chỉnh message sau khi listener xử lý thành công"
+            explanation: "Sai: `ErrorHandler` chỉ chạy ở phía container nhận khi có ngoại lệ phát sinh trong listener, không chạy khi `JmsTemplate` gửi tin."
+          - id: "B"
+            answer: "DestinationResolver tự chèn mọi correlation ID từ payload"
+            explanation: "Sai: `DestinationResolver` chỉ phân giải tên chuỗi thành đối tượng JMS `Destination` (Queue/Topic), không chỉnh sửa header của `Message`."
+          - id: "C"
+            answer: "JmsListenerEndpointRegistry gắn header vào mọi outgoing message"
+            explanation: "Sai: `JmsListenerEndpointRegistry` quản lý vòng đời các `@JmsListener` consumer endpoint, không can thiệp vào tin nhắn gửi ra từ `JmsTemplate`."
+          - id: "D"
+            answer: "MessagePostProcessor chỉnh message sau conversion, trước send"
+            explanation: "Đúng: `JmsTemplate.convertAndSend(destination, payload, messagePostProcessor)` cho phép can thiệp trực tiếp vào JMS `Message` sau khi `MessageConverter` tạo xong và ngay trước khi gửi lên broker để đặt `setJMSCorrelationID` hoặc custom property."
+        correctAnswerId: "D"
+      - index: 3
+        question: "JMS message selector chủ yếu dùng nguồn dữ liệu nào khi lọc message?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JSON field trong body được tự động parse qua Jackson"
+            explanation: "Sai: theo đặc tả JMS, message selector không đọc và không parse phần nội dung (body) của message."
+          - id: "B"
+            answer: "Selector lọc theo header và property, không đọc body"
+            explanation: "Đúng: JMS message selector là biểu thức dạng SQL-92 chỉ truy cập vào các trường header chuẩn (như `JMSType`, `JMSPriority`, `JMSCorrelationID`) và các message property do ứng dụng đặt, không xét phần body."
+          - id: "C"
+            answer: "Các dòng log do listener container phát ra sau xử lý"
+            explanation: "Sai: selector được broker (hoặc provider) đánh giá trước khi giao message cho consumer, không dựa vào log sau xử lý."
+          - id: "D"
+            answer: "Tên Java method consumer thay cho message property"
+            explanation: "Sai: selector đánh giá trên metadata của từng JMS `Message`, không biết đến tên phương thức Java của consumer."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Muốn selector tier = 'gold' hoạt động, sender cần chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt tên destination thành tier.gold khi gửi message"
+            explanation: "Sai: đặt tên destination không tạo ra message property `tier` để biểu thức selector `tier = 'gold'` khớp điều kiện."
+          - id: "B"
+            answer: "Đặt JSON body có field tier mà không cần property"
+            explanation: "Sai: JMS selector không đọc dữ liệu bên trong JSON body, nên đặt `tier` trong body sẽ không khớp selector."
+          - id: "C"
+            answer: "Đặt property tier kiểu phù hợp trên JMS Message"
+            explanation: "Đúng: sender phải gọi `message.setStringProperty('tier', 'gold')` (ví dụ qua `MessageCreator` hoặc `MessagePostProcessor`) để broker đối chiếu được với selector `tier = 'gold'`."
+          - id: "D"
+            answer: "Đặt @Qualifier(\"gold\") trên bean ConnectionFactory"
+            explanation: "Sai: `@Qualifier` là cơ chế chọn bean của Spring IoC lúc inject, hoàn toàn không gắn thuộc tính lên JMS `Message` gửi qua mạng."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Trong luồng request-reply qua JMS, JMSCorrelationID thường hỗ trợ mục tiêu gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép response với request có định danh liên quan"
+            explanation: "Đúng: bên gửi đặt một mã định danh (hoặc lấy `JMSMessageID` của request) vào `JMSCorrelationID` trên message phản hồi để requester lọc đúng câu trả lời tương ứng với yêu cầu đã gửi."
+          - id: "B"
+            answer: "Chọn mode topic thay cho queue khi listener khởi động"
+            explanation: "Sai: việc chọn topic hay queue do `pubSubDomain` và `Destination` quyết định, không dùng `JMSCorrelationID`."
+          - id: "C"
+            answer: "Giữ message tránh bị retry nếu listener ném exception"
+            explanation: "Sai: cơ chế retry/redelivery do transaction/ack và chính sách broker quyết định, không bị vô hiệu hóa bởi `JMSCorrelationID`."
+          - id: "D"
+            answer: "Gắn tên bean gửi vào subscription durable ở broker"
+            explanation: "Sai: durable subscription dùng `clientId` và `subscriptionName`, không dùng `JMSCorrelationID`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Khi requester muốn chỉ rõ queue để gửi response, JMS header nào thích hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JMSExpiration mang tên queue nhận phản hồi"
+            explanation: "Sai: `JMSExpiration` lưu thời điểm hết hạn (time-to-live) của message, không phải destination trả lời."
+          - id: "B"
+            answer: "JMSPriority mang route trở về cho requester"
+            explanation: "Sai: `JMSPriority` biểu thị mức độ ưu tiên (0–9) của thông điệp, không chứa địa chỉ queue phản hồi."
+          - id: "C"
+            answer: "JMSReplyTo mang destination dùng cho phản hồi"
+            explanation: "Đúng: header chuẩn `JMSReplyTo` chứa đối tượng `Destination` (thường là một reply queue hoặc temporary queue) nơi responder cần gửi message trả lời về."
+          - id: "D"
+            answer: "JMSType chứa tên ConnectionFactory của người gửi"
+            explanation: "Sai: `JMSType` mang định danh kiểu nghiệp vụ của thông điệp do ứng dụng quy ước, không phải nơi chứa destination phản hồi hay tên `ConnectionFactory`."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Một JMS Message có JMSMessageID do provider cấp thường được dùng ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm logic consumer chỉ chạy đúng một lần trọn đời"
+            explanation: "Sai: có `JMSMessageID` không tự ngăn việc redelivery hay xử lý lặp nếu ứng dụng không tự kiểm tra trùng lặp (idempotency)."
+          - id: "B"
+            answer: "Tự thay thế mọi business key khi lưu dữ liệu ứng dụng"
+            explanation: "Sai: `JMSMessageID` là mã định danh kỹ thuật ở tầng truyền tải do provider gán lại nếu gửi lại message mới, không nên thay thế khóa nghiệp vụ ổn định (như `orderId`)."
+          - id: "C"
+            answer: "Hỗ trợ định danh và theo dõi message trong hệ thống"
+            explanation: "Đúng: `JMSMessageID` (thường bắt đầu bằng `ID:`) xác định duy nhất một bản ghi message do JMS provider phát hành, hữu ích cho logging, đối soát kỹ thuật hoặc gán làm `JMSCorrelationID`."
+          - id: "D"
+            answer: "Làm khóa giao dịch XA dùng chung nhiều hệ cơ sở dữ liệu"
+            explanation: "Sai: giao dịch phân tán XA dùng `Xid` của JTA transaction manager chứ không dùng `JMSMessageID`."
+        correctAnswerId: "C"
+      - index: 8
+        question: "Khi @JmsListener trả về giá trị và cần gửi tới đích trả lời cố định, có thể dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "@SendTo chỉ định destination nhận kết quả từ listener"
+            explanation: "Đúng: đặt `@SendTo('reply-queue')` trên phương thức `@JmsListener` khiến Spring JMS tự động chuyển đổi giá trị trả về và gửi tới destination chỉ định (nếu message đến không ép đích khác hoặc dùng làm mặc định khi thiếu `JMSReplyTo`)."
+          - id: "B"
+            answer: "@EnableJms trên return type để tự tạo reply queue"
+            explanation: "Sai: `@EnableJms` là annotation đặt trên lớp `@Configuration` để bật xử lý `@JmsListener`, không đặt trên kiểu trả về."
+          - id: "C"
+            answer: "@Primary trên ConnectionFactory để định tuyến response"
+            explanation: "Sai: `@Primary` chỉ chọn bean mặc định khi autowire, không chỉ định tên queue/topic đích để gửi phản hồi."
+          - id: "D"
+            answer: "@AfterReturning trong class @Aspect thay thế gửi JMS reply"
+            explanation: "Sai: Spring JMS đã hỗ trợ sẵn cơ chế reply tích hợp qua `@SendTo` và `JMSReplyTo`, không cần viết `@Aspect` thủ công."
+        correctAnswerId: "A"
+  - groupID: 4
+    groupName: "Transaction, Acknowledgement, DLQ, Idempotency và Thứ tự"
+    questions:
+      - index: 0
+        question: "Khi listener container dùng sessionTransacted=true, xử lý thành công thường dẫn tới gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Session được commit để xác nhận thao tác JMS của lượt xử lý"
+            explanation: "Đúng: với `sessionTransacted = true`, listener container bọc lượt nhận và xử lý message trong một JMS local transaction; khi phương thức listener hoàn tất không lỗi, container gọi `session.commit()` để xác nhận nhận message (và gửi bất kỳ reply nào trong cùng session)."
+          - id: "B"
+            answer: "Mọi transaction JDBC hiện có cũng commit đồng thời"
+            explanation: "Sai: bật `sessionTransacted = true` chỉ quản lý transaction trên JMS `Session`, không tự gộp hay điều phối commit cho JDBC `Connection` nếu không cấu hình đồng bộ transaction phù hợp."
+          - id: "C"
+            answer: "Message được chuyển sang topic để đánh dấu đã hoàn tất"
+            explanation: "Sai: commit JMS session xác nhận message đã được tiêu thụ khỏi queue/subscription chứ không tự chuyển nó sang một topic."
+          - id: "D"
+            answer: "Provider tự loại toàn bộ message khác cùng JMSCorrelationID"
+            explanation: "Sai: commit chỉ xác nhận duy nhất message (hoặc nhóm thao tác) thuộc phiên giao dịch đó, không xóa các message khác cùng `JMSCorrelationID`."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Nếu listener đang xử lý trong JMS session transacted rồi ném lỗi và session rollback, điều gì có thể xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message đã bị xóa vĩnh viễn trước khi code listener chạy"
+            explanation: "Sai: trong session có giao dịch (`sessionTransacted = true`), message chưa được xác nhận xóa cho tới khi `commit()`, nên rollback sẽ giữ lại message để giao lại."
+          - id: "B"
+            answer: "Message có thể được redeliver theo chính sách của broker"
+            explanation: "Đúng: khi `session.rollback()` xảy ra, broker đánh dấu message chưa được tiêu thụ thành công và thực hiện giao lại (redeliver, kèm cờ `JMSRedelivered = true`) tới khi vượt ngưỡng tối đa rồi chuyển sang DLQ."
+          - id: "C"
+            answer: "Message sẽ tự chuyển thành một HTTP retry qua WebClient"
+            explanation: "Sai: cơ chế rollback và redelivery diễn ra hoàn toàn trong giao thức JMS giữa broker và listener container, không liên quan đến `WebClient` HTTP."
+          - id: "D"
+            answer: "Transaction của database khác tự rollback theo JMS session"
+            explanation: "Sai: rollback JMS local session không tự động rollback transaction của một database riêng rẽ trừ khi cả hai tham gia cùng JTA/XA hoặc cơ chế đồng bộ transaction của Spring."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Với DefaultMessageListenerContainer dùng AUTO_ACKNOWLEDGE, giả định nào rủi ro?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Listener có thể nhận TextMessage được Spring chuyển đổi"
+            explanation: "Sai: việc `DefaultMessageListenerContainer` nhận `TextMessage` và chuyển đổi qua `MessageConverter` là hành vi chuẩn, không phải giả định rủi ro."
+          - id: "B"
+            answer: "Container vẫn cần connection và session do provider cấp"
+            explanation: "Sai: đây là kiến thức cơ bản đúng đắn của mọi JMS listener container, không phải giả định sai lầm."
+          - id: "C"
+            answer: "Acknowledgement phụ thuộc mode và loại listener container"
+            explanation: "Sai: nhận định này hoàn toàn chính xác vì hành vi ack khác nhau giữa `DefaultMessageListenerContainer` và `SimpleMessageListenerContainer`, cũng như giữa `AUTO_ACKNOWLEDGE`, `CLIENT_ACKNOWLEDGE` và transacted."
+          - id: "D"
+            answer: "Lỗi callback mặc nhiên dẫn đến broker phát lại message"
+            explanation: "Đúng: trong `DefaultMessageListenerContainer` với `AUTO_ACKNOWLEDGE` (khi `sessionTransacted = false`), `MessageConsumer.receive()` có thể tự động ack ngay khi kéo message về trước/trong lúc gọi listener; nếu listener ném lỗi sau đó, message có thể đã bị ack mất và không được broker phát lại."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Khi cần điều khiển xác nhận message sau xử lý, tính năng JMS nào đáng cân nhắc?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Message selector vì nó tự xác nhận mọi message lọc ra"
+            explanation: "Sai: message selector chỉ lọc những message nào được phép giao tới consumer, không phải cơ chế xác nhận sau khi xử lý."
+          - id: "B"
+            answer: "CLIENT_ACKNOWLEDGE với cơ chế ack của JMS Session"
+            explanation: "Đúng: chế độ `Session.CLIENT_ACKNOWLEDGE` (hoặc `sessionTransacted = true`) không ack tự động trước khi xử lý xong mà cho phép kiểm soát thời điểm gọi `message.acknowledge()` (hoặc `commit`) sau khi logic thành công."
+          - id: "C"
+            answer: "MessageConverter vì JSON hợp lệ đồng nghĩa đã ack"
+            explanation: "Sai: `MessageConverter` chỉ chuyển đổi dữ liệu payload, không quản lý việc gửi tín hiệu acknowledgement về JMS broker."
+          - id: "D"
+            answer: "setPubSubDomain vì topic cung cấp manual ack riêng"
+            explanation: "Sai: `setPubSubDomain` chỉ chuyển đổi giữa Queue và Topic chứ không thay đổi chế độ acknowledgement của JMS session."
+        correctAnswerId: "B"
+      - index: 4
+        question: "JmsTransactionManager của Spring chủ yếu quản lý phạm vi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một transaction XA chung cho mọi DataSource được inject"
+            explanation: "Sai: `JmsTransactionManager` chỉ quản lý tài nguyên của một JMS `ConnectionFactory`, không hỗ trợ giao dịch phân tán XA nhiều nguồn (việc đó thuộc `JtaTransactionManager`)."
+          - id: "B"
+            answer: "Transaction HTTP và JMS cùng trong WebFlux request"
+            explanation: "Sai: HTTP không có giao dịch hai pha tự động với JMS và `JmsTransactionManager` không quản lý HTTP request."
+          - id: "C"
+            answer: "Local transaction của JMS Session trên ConnectionFactory"
+            explanation: "Đúng: `JmsTransactionManager` triển khai `PlatformTransactionManager` cho một `ConnectionFactory` đơn lẻ, gắn JMS `Session` vào thread qua `TransactionSynchronizationManager` để commit/rollback cục bộ."
+          - id: "D"
+            answer: "Transaction persistence của JPA EntityManager được chọn"
+            explanation: "Sai: giao dịch của `EntityManager` do `JpaTransactionManager` quản lý, không phải `JmsTransactionManager`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Nếu nghiệp vụ phải ghi database và phát JMS đáng tin cậy nhưng không có XA, chiến lược nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Gọi convertAndSend trước commit DB rồi coi là nguyên tử"
+            explanation: "Sai: nếu gửi JMS thành công trước rồi commit DB thất bại (hoặc ngược lại), hệ thống sẽ rơi vào trạng thái bất nhất (phantom message hoặc mất tin nhắn)."
+          - id: "B"
+            answer: "Đặt @JmsListener trên repository để kết nối hai transaction"
+            explanation: "Sai: `@JmsListener` không dùng để gắn lên Spring Data repository interface và không tạo được giao dịch nguyên tử giữa DB và JMS."
+          - id: "C"
+            answer: "Dùng @Primary để database và queue chung commit boundary"
+            explanation: "Sai: `@Primary` chỉ giải quyết ưu tiên chọn bean khi inject, hoàn toàn không ghép hai transaction manager thành một commit boundary."
+          - id: "D"
+            answer: "Transactional outbox để phối hợp commit dữ liệu và phát tin"
+            explanation: "Đúng: mẫu Transactional Outbox lưu bản ghi sự kiện vào bảng outbox trong chính transaction DB nghiệp vụ, rồi một tiến trình/relay đọc bảng outbox gửi lên JMS (kết hợp idempotency ở consumer) để đảm bảo không mất tin mà không cần XA."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Dead-letter queue trong hệ thống JMS thường được điều khiển chủ yếu ở đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JmsTemplate tự tạo một DLQ cho mỗi lời gọi send"
+            explanation: "Sai: `JmsTemplate` chỉ gửi và nhận trên destination chỉ định, không quản lý hay tự tạo Dead-letter queue."
+          - id: "B"
+            answer: "MessageConverter tự chuyển JSON lỗi thành DLQ"
+            explanation: "Sai: nếu `MessageConverter` gặp JSON lỗi, nó ném `MessageConversionException` chứ không tự định tuyến message sang DLQ."
+          - id: "C"
+            answer: "Chính sách của broker về message không xử lý được"
+            explanation: "Đúng: việc đếm số lần redelivery thất bại hoặc message hết hạn (TTL) và chuyển sang Dead-Letter Queue (DLQ) chủ yếu do cấu hình address/queue policy của JMS broker (như ActiveMQ Artemis) quyết định."
+          - id: "D"
+            answer: "@SendTo tự đăng ký DLQ cho mọi @JmsListener"
+            explanation: "Sai: `@SendTo` dùng cho luồng reply khi listener xử lý thành công, không phải cơ chế khai báo DLQ khi lỗi."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Với một poison message liên tục làm listener thất bại, cách xử lý nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Retry liên tục không giới hạn để luôn giữ thứ tự queue"
+            explanation: "Sai: retry vô hạn một poison message (ví dụ JSON hỏng cấu trúc hoặc dữ liệu sai vĩnh viễn) sẽ làm nghẽn toàn bộ consumer và gây vòng lặp lỗi đốt CPU/log."
+          - id: "B"
+            answer: "Giới hạn redelivery rồi chuyển message gây lỗi vào DLQ"
+            explanation: "Đúng: cấu hình số lần `max-deliveries` / redelivery backoff hợp lý để sau vài lần thử không thành công, poison message được tách sang DLQ để điều tra/xử lý riêng mà không làm tắc các message hợp lệ phía sau."
+          - id: "C"
+            answer: "Bỏ transaction để message tự biến mất khỏi queue"
+            explanation: "Sai: làm mất dữ liệu âm thầm mà không lưu vết hay đẩy vào DLQ rất nguy hiểm cho các nghiệp vụ tài chính/đơn hàng."
+          - id: "D"
+            answer: "Đổi consumer thành topic để xoá message gây lỗi"
+            explanation: "Sai: chuyển sang Topic không phải cách xử lý poison message mà còn làm sai hoàn toàn ngữ nghĩa phân phối Queue."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Vì sao handler nhận JMS nên được thiết kế idempotent?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Session transacted bảo đảm business logic chạy đúng một lần"
+            explanation: "Sai: giao dịch JMS cục bộ chỉ đảm bảo at-least-once delivery; nếu consumer xử lý DB xong nhưng sập trước lúc broker nhận được `commit()` ack, message vẫn sẽ bị giao lại."
+          - id: "B"
+            answer: "Broker tự rollback mọi HTTP side effect của consumer"
+            explanation: "Sai: broker không thể biết hay hoàn tác các cuộc gọi HTTP hoặc thay đổi bên ngoài mà consumer đã thực hiện."
+          - id: "C"
+            answer: "Message có thể được giao lại khi thất bại hoặc retry"
+            explanation: "Đúng: trong hệ thống nhắn tin bất đồng bộ (at-least-once), rớt mạng, timeout, hoặc rollback trước ack khiến cùng một message có thể đến tay listener nhiều lần, nên xử lý idempotent tránh tạo tác dụng phụ trùng lặp."
+          - id: "D"
+            answer: "Selector giúp loại toàn bộ message trùng theo body"
+            explanation: "Sai: JMS message selector chỉ lọc theo header/property tại thời điểm phân phối chứ không lưu trạng thái khử trùng (deduplication) theo nội dung body."
+        correctAnswerId: "C"
+      - index: 9
+        question: "Header JMSRedelivered nên được hiểu thế nào trong ứng dụng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tín hiệu message có thể đã được phân phối trước đó"
+            explanation: "Đúng: provider bật cờ `JMSRedelivered = true` khi giao lại một message từng được gửi cho consumer trước đó nhưng chưa được xác nhận hoàn tất (do rollback, crash hoặc recover)."
+          - id: "B"
+            answer: "Bằng chứng chính xác consumer đã ghi DB thành công trước"
+            explanation: "Sai: broker không biết bên trong consumer đã commit DB hay lỗi trước khi chạm tới DB; cờ này chỉ cho biết message đã từng được xuất giao trước đó."
+          - id: "C"
+            answer: "Cam kết broker sẽ không giao lại message lần nữa"
+            explanation: "Sai: `JMSRedelivered` không ngăn lần giao tiếp theo nếu lượt hiện tại tiếp tục rollback (trừ khi đạt ngưỡng chuyển vào DLQ)."
+          - id: "D"
+            answer: "Cơ chế xác nhận message thay cho session acknowledgement"
+            explanation: "Sai: `JMSRedelivered` là header thông báo trạng thái phân phối lại của message, không phải lệnh xác nhận (ack) gửi về broker."
+        correctAnswerId: "A"
+      - index: 10
+        question: "Khi JmsTemplate.send trả về mà không có lỗi, điều gì được xác nhận hợp lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Consumer đã commit transaction nghiệp vụ với message đó"
+            explanation: "Sai: gửi và nhận qua queue/topic diễn ra bất đồng bộ; `send()` hoàn tất trước khi consumer kịp xử lý hoặc thậm chí trước khi consumer online."
+          - id: "B"
+            answer: "Tất cả subscriber của topic đã lưu kết quả xuống database"
+            explanation: "Sai: producer không chờ các subscriber xử lý hay ghi DB xong khi gọi `JmsTemplate.send`."
+          - id: "C"
+            answer: "Message đã qua DLQ rồi được xử lý thành công"
+            explanation: "Sai: `send()` chỉ đưa message vào đích ban đầu trên provider, không liên quan đến DLQ."
+          - id: "D"
+            answer: "Gửi tới provider hoàn tất, chưa chứng minh consumer đã xử lý"
+            explanation: "Đúng: `JmsTemplate.send` kết thúc không lỗi nghĩa là phiên gửi tới JMS provider đã bàn giao message thành công (hoặc chuẩn bị commit trong transaction gửi), không đồng nghĩa consumer đã nhận và chạy xong nghiệp vụ."
+        correctAnswerId: "D"
+      - index: 11
+        question: "Nếu một queue có nhiều consumer song song, cần lưu ý điều gì về thứ tự xử lý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "JMS sẽ chặn mọi consumer phụ cho tới khi consumer đầu commit"
+            explanation: "Sai: các consumer song song trên queue tiêu thụ các message liên tiếp một cách độc lập để tăng tốc độ chứ không khóa tuần tự chờ nhau."
+          - id: "B"
+            answer: "Thứ tự hoàn tất nghiệp vụ có thể khác thứ tự message được gửi"
+            explanation: "Đúng: dù broker rút message từ đầu queue theo FIFO, message số 2 giao cho consumer B có thể xử lý xong và ghi DB trước message số 1 đang chạy chậm trên consumer A."
+          - id: "C"
+            answer: "Mọi handler được chạy trên cùng một thread dù concurrency tăng"
+            explanation: "Sai: tăng concurrency trên listener container sẽ tạo nhiều consumer/thread riêng biệt chạy song song."
+          - id: "D"
+            answer: "Broker sẽ tự tuần tự hóa transaction ở tất cả service"
+            explanation: "Sai: broker không tuần tự hóa transaction xử lý nghiệp vụ bên trong ứng dụng consumer khi bạn cấu hình nhiều consumer song song."
+        correctAnswerId: "B"
+  - groupID: 5
+    groupName: "Durable Subscription, Tài nguyên JMS, Kiểm thử và Giám sát"
+    questions:
+      - index: 0
+        question: "Một durable subscription trên topic nhằm giải quyết nhu cầu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Biến topic thành queue có duy nhất một subscriber đang chạy"
+            explanation: "Sai: Topic vẫn có thể có nhiều subscriber khác nhau nhận bản sao; durable subscription chỉ giúp một subscriber định danh không bị mất message khi tạm ngắt kết nối."
+          - id: "B"
+            answer: "Thay thế hoàn toàn broker persistence bằng memory cache"
+            explanation: "Sai: ngược lại, durable subscription đòi hỏi broker phải lưu giữ bền vững các message chưa giao của subscriber offline (thường xuống disk)."
+          - id: "C"
+            answer: "Giữ message cho subscription khi subscriber tạm offline"
+            explanation: "Đúng: khi subscriber đã đăng ký durable subscription (với `clientId` và tên subscription) tạm thời ngắt kết nối, broker vẫn giữ lại các message phát tới Topic để giao tiếp khi subscriber kết nối lại."
+          - id: "D"
+            answer: "Bỏ yêu cầu định danh subscription khi kết nối lại"
+            explanation: "Sai: muốn nhận lại các message đã tích lũy, subscriber bắt buộc phải kết nối lại đúng `clientId` và tên `subscription` đã đăng ký."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi subscriber topic không durable bị offline trong lúc publisher gửi, điều gì nên dự kiến?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Broker tự lưu toàn bộ message vô hạn cho subscriber đó"
+            explanation: "Sai: với non-durable subscription, broker không theo dõi hay giữ message lại cho một consumer đang vắng mặt."
+          - id: "B"
+            answer: "Subscription trở thành durable nếu listener có @Component"
+            explanation: "Sai: `@Component` chỉ đăng ký bean Spring; để bật durable subscription phải cấu hình `subscriptionDurable = true` kèm `clientId` và `subscription` trên listener/container factory."
+          - id: "C"
+            answer: "JmsTemplate tự replay message khi subscriber kết nối lại"
+            explanation: "Sai: `JmsTemplate` chỉ gửi tin phía producer, không lưu trữ hay phát lại (replay) lịch sử message cho các subscriber offline."
+          - id: "D"
+            answer: "Message lúc subscriber offline thường không được giữ lại"
+            explanation: "Đúng: theo ngữ nghĩa publish-subscribe chuẩn của JMS, non-durable subscription chỉ nhận các message được phát trong khoảng thời gian subscriber đang kết nối hoạt động."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Khi nhiều lời gọi JMS ngắn cần giảm chi phí tạo session, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo raw ConnectionFactory và đóng toàn bộ broker sau mỗi send"
+            explanation: "Sai: tạo mới kết nối TCP/JMS cho mỗi lời gọi rất tốn kém và làm chậm hệ thống, chứ không đóng broker sau mỗi lần gửi."
+          - id: "B"
+            answer: "CachingConnectionFactory để tái sử dụng tài nguyên JMS theo cấu hình"
+            explanation: "Đúng: `CachingConnectionFactory` của Spring bọc một `ConnectionFactory` đích để cache và tái sử dụng `Connection`, `Session` (theo `sessionCacheSize`) và `MessageProducer`/`MessageConsumer`, giảm mạnh chi phí handshake với broker."
+          - id: "C"
+            answer: "Đổi mọi queue thành topic để provider giữ session cache"
+            explanation: "Sai: đổi Queue thành Topic làm thay đổi hoàn toàn mô hình phân phối tin nhắn và không giải quyết việc pooling `Session` phía client."
+          - id: "D"
+            answer: "Dùng receiveTimeout âm để session không bao giờ được trả về"
+            explanation: "Sai: `receiveTimeout` âm chỉ mang nghĩa không chờ khi nhận message, không phải kỹ thuật cache `Session`."
+        correctAnswerId: "B"
+      - index: 3
+        question: "DefaultMessageListenerContainer thường chịu trách nhiệm gì khi Spring context chạy?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Quản lý consumer, session và vòng đời listener"
+            explanation: "Đúng: `DefaultMessageListenerContainer` quản lý việc mở kết nối, tạo pool `Session`/`MessageConsumer`, điều chỉnh số lượng consumer động (`concurrency`), phục hồi khi mất kết nối broker và khởi động/dừng listener theo vòng đời `ApplicationContext`."
+          - id: "B"
+            answer: "Tự tạo schema quan hệ cho payload của mọi destination"
+            explanation: "Sai: listener container không tạo bảng hay schema quan hệ SQL nào từ payload JMS."
+          - id: "C"
+            answer: "Chuyển JMS Message thành HTTP response của controller"
+            explanation: "Sai: listener container chạy vòng lặp nhận tin nhắn nền từ broker, không gắn với chu trình HTTP response của Spring MVC controller."
+          - id: "D"
+            answer: "Lưu toàn bộ message vào Map trước khi listener xử lý"
+            explanation: "Sai: container kéo message từng lượt từ broker và trao trực tiếp cho listener callback/adapter xử lý chứ không gom hết vào một `Map` trung gian."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Khi muốn nhận thông báo lỗi không được xử lý từ listener callback, nên cấu hình gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "MessagePostProcessor trên JmsTemplate gửi message đi"
+            explanation: "Sai: `MessagePostProcessor` chỉ chạy ở phía gửi (`JmsTemplate`) trước khi đẩy message ra, không bắt lỗi phía listener."
+          - id: "B"
+            answer: "DestinationResolver để đổi queue khi callback lỗi"
+            explanation: "Sai: `DestinationResolver` ánh xạ tên destination sang `Queue`/`Topic`, không xử lý ngoại lệ từ callback listener."
+          - id: "C"
+            answer: "MessageSelector để tự ghi stack trace của listener"
+            explanation: "Sai: message selector là bộ lọc tin nhắn phía broker, không có cơ chế bắt ngoại lệ hay ghi log trong listener."
+          - id: "D"
+            answer: "Thiết lập ErrorHandler trên JMS listener container"
+            explanation: "Đúng: gán một `org.springframework.util.ErrorHandler` lên `DefaultJmsListenerContainerFactory` (hoặc trực tiếp trên container) giúp chặn và xử lý tập trung (log, cảnh báo, metric) mọi ngoại lệ chưa bắt thoát ra từ `@JmsListener`."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Vì sao nên dùng JmsTemplate và listener container thay vì tự giữ Session dùng chung tùy ý?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một Session JMS mặc định thread-safe cho mọi listener"
+            explanation: "Sai: theo đặc tả JMS, `Session`, `MessageProducer` và `MessageConsumer` KHÔNG thread-safe và chỉ nên dùng trên một thread tại một thời điểm."
+          - id: "B"
+            answer: "Template tự biến broker thành bộ nhớ trong process"
+            explanation: "Sai: `JmsTemplate` giao tiếp với broker thực tế qua `ConnectionFactory`, không biến broker thành bộ nhớ cục bộ trong process."
+          - id: "C"
+            answer: "Container bảo đảm mọi DB transaction commit cùng JMS"
+            explanation: "Sai: container chỉ quản lý vòng đời phiên JMS (hoặc liên kết `JtaTransactionManager` nếu cấu hình XA), không tự động cam kết giao dịch DB bất kỳ."
+          - id: "D"
+            answer: "Template và container hỗ trợ quản lý tài nguyên JMS"
+            explanation: "Đúng: `JmsTemplate` và listener container tự động mở/mượn/đóng `Connection`, `Session`, `Producer`/`Consumer` đúng chuẩn luồng đơn, dọn dẹp tài nguyên khi lỗi và tích hợp giao dịch Spring, tránh rò rỉ tài nguyên và lỗi tranh chấp thread."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Để kiểm thử @JmsListener gồm selector, conversion và redelivery, cách nào hiệu quả?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Kiểm thử tích hợp với broker cùng dữ liệu kiểm soát"
+            explanation: "Đúng: các cơ chế như selector, chuyển đổi header/JSON và chính sách redelivery/DLQ phụ thuộc vào sự phối hợp thật giữa broker và listener container, nên integration test với broker thật (như Testcontainers ActiveMQ Artemis hoặc embedded broker) cho độ tin cậy cao nhất."
+          - id: "B"
+            answer: "Chỉ unit test @Component được scan mà không gửi message"
+            explanation: "Sai: chỉ kiểm tra bean được scan không thử nghiệm được luồng gửi-nhận, bộ lọc selector hay cơ chế redelivery khi lỗi."
+          - id: "C"
+            answer: "Chỉ mock JmsTemplate để kết luận broker redeliver đúng"
+            explanation: "Sai: mock `JmsTemplate` chỉ kiểm tra lời gọi phía gửi, hoàn toàn bỏ qua broker, container factory, selector và hành vi redelivery."
+          - id: "D"
+            answer: "Chỉ kiểm tra phương thức listener có annotation đúng"
+            explanation: "Sai: kiểm tra tĩnh annotation không phát hiện được lỗi cấu hình converter, sai cú pháp selector hay lỗi rollback/DLQ lúc chạy thật."
+        correctAnswerId: "A"
+      - index: 7
+        question: "Khi vận hành JMS production, nhóm số liệu nào nên theo dõi?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tên từng method listener và số lượng class trong jar"
+            explanation: "Sai: tên method hay số lượng class là thông tin tĩnh lúc build, không phản ánh sức khỏe hàng đợi hay tình trạng xử lý message trong production."
+          - id: "B"
+            answer: "Độ sâu queue, redelivery, lỗi listener và độ trễ xử lý"
+            explanation: "Đúng: giám sát queue depth/DLQ size (phát hiện consumer không theo kịp producer), tỷ lệ `JMSRedelivered`, số lỗi listener và processing latency giúp nhận diện sớm nghẽn cổ chai hoặc poison message."
+          - id: "C"
+            answer: "Số lần Java compiler tạo bytecode của JmsTemplate"
+            explanation: "Sai: số lần biên dịch bytecode không liên quan tới hiệu năng hay trạng thái hàng đợi lúc ứng dụng chạy production."
+          - id: "D"
+            answer: "Số field JSON trong từng payload như tag metric riêng"
+            explanation: "Sai: đếm số field JSON làm tag metric riêng không đo được tồn đọng queue, lỗi xử lý hay redelivery mà còn dễ gây bùng nổ cardinality."
+        correctAnswerId: "B"
+      - index: 8
+        question: "Khi trace đi qua sender JMS sang listener, cần cân nhắc điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào ThreadLocal sender vì context tự qua broker"
+            explanation: "Sai: `ThreadLocal` chỉ tồn tại trong cùng một thread của tiến trình gửi; khi message đi qua broker sang listener thread (hoặc service khác), `ThreadLocal` hoàn toàn không tự truyền theo."
+          - id: "B"
+            answer: "Đặt cùng bean name cho sender và listener để nối trace"
+            explanation: "Sai: tên Spring bean chỉ dùng trong IoC container và không mang ngữ cảnh trace phân tán (traceId/spanId) cho từng message."
+          - id: "C"
+            answer: "Tăng concurrency để broker sinh cùng traceId cho mọi message"
+            explanation: "Sai: `concurrency` chỉ tăng số consumer nhận song song và broker không dùng tham số đó để gắn `traceId` ứng dụng."
+          - id: "D"
+            answer: "Propagate trace context qua message property/header phù hợp"
+            explanation: "Đúng: cần trích xuất thông tin trace (như W3C `traceparent` qua Micrometer Observation/OpenTelemetry) đưa vào JMS message property khi gửi (ví dụ qua `MessagePostProcessor`) và khôi phục lại ở phía listener container để nối liền distributed trace."
+        correctAnswerId: "D"

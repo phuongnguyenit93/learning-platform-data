@@ -1,0 +1,445 @@
+quiz:
+  - groupID: 1
+    groupName: "build.xml, Target, Property và Dòng lệnh Ant"
+    questions:
+      - index: 0
+        question: "Trong Apache Ant, phần tử gốc của `build.xml` thường là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`target` chứa mọi task mà không cần project"
+            explanation: "Sai vì `<target>` là đơn vị công việc nằm bên trong `<project>`, không thể đứng làm thẻ gốc thay cho `<project>` trong `build.xml` chuẩn."
+          - id: "B"
+            answer: "`fileset` chứa toàn bộ logic chạy build XML"
+            explanation: "Sai vì `<fileset>` chỉ là kiểu dữ liệu mô tả tập tệp theo mẫu chọn chứ không phải phần tử gốc chứa các target hay cấu hình build."
+          - id: "C"
+            answer: "`project` chứa tên, mặc định và các target"
+            explanation: "Đúng vì mọi tệp `build.xml` hợp lệ của Ant đều lấy `<project>` làm thẻ gốc (với các thuộc tính như `name`, `default`, `basedir`) để bao bọc property, path và target."
+          - id: "D"
+            answer: "`path` chứa mọi lệnh và thuộc tính của Ant"
+            explanation: "Sai vì `<path>` chỉ dùng để định nghĩa cấu trúc đường dẫn như classpath, không đóng vai trò phần tử gốc của tệp build."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Thuộc tính `default` của `<project>` quy định điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Target bắt buộc chạy trước mọi target được yêu cầu"
+            explanation: "Sai vì chạy trước một target cụ thể được khai báo qua thuộc tính `depends` trên `<target>`, không phải thuộc tính `default` của `<project>`."
+          - id: "B"
+            answer: "Target chỉ dùng khi chạy Ant qua một IDE cụ thể"
+            explanation: "Sai vì thuộc tính `default` là chuẩn cốt lõi của Ant trên cả dòng lệnh lẫn IDE, không gắn riêng với một IDE nào."
+          - id: "C"
+            answer: "Chạy target mặc định khi lệnh không chỉ rõ target"
+            explanation: "Đúng vì khi người dùng gõ `ant` mà không truyền tên target nào, Ant sẽ tự động tìm và thực thi target được chỉ định trong `default` của thẻ `<project>`."
+          - id: "D"
+            answer: "Target luôn chạy ngay sau bước biên dịch Java"
+            explanation: "Sai vì `default` chỉ xác định điểm vào mặc định khi không truyền target trên dòng lệnh, không tự động gắn vào sau bước biên dịch."
+        correctAnswerId: "C"
+      - index: 2
+        question: 'Khai báo `<target name="dist" depends="test">` có tác dụng gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bảo đảm target `test` được chạy trước `dist`"
+            explanation: "Đúng vì thuộc tính `depends` tạo cạnh phụ thuộc trong đồ thị target (DAG), buộc Ant hoàn tất `test` (cùng các target mà `test` phụ thuộc) trước khi chạy các task trong `dist`."
+          - id: "B"
+            answer: "Cho phép `test` và `dist` chạy song song mặc định"
+            explanation: "Sai vì `depends` biểu thị thứ tự phụ thuộc tuần tự trước-sau chứ không kích hoạt chạy song song (muốn chạy song song các task phải dùng `<parallel>`)."
+          - id: "C"
+            answer: "Bỏ qua `dist` nếu `test` chưa có mô tả `description`"
+            explanation: "Sai vì thuộc tính `description` chỉ dùng để hiển thị chú thích khi chạy `ant -p`, không ảnh hưởng điều kiện thực thi của `depends`."
+          - id: "D"
+            answer: "Chuyển giá trị output của `test` thành thuộc tính `dist`"
+            explanation: "Sai vì `depends` chỉ điều phối thứ tự thực thi target chứ không truyền hay gán giá trị đầu ra thành property."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Apache Ant có vòng đời chuẩn cố định như Maven không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Không; thứ tự build được mô hình hóa bằng target"
+            explanation: "Đúng vì Ant theo hướng mệnh lệnh và linh hoạt: không áp đặt tập phase cố định như Maven mà để người viết tự định nghĩa target và chuỗi `depends`."
+          - id: "B"
+            answer: "Có; tất cả project tự chạy chuỗi phase giống nhau"
+            explanation: "Sai vì chạy theo chuỗi phase mặc định cố định (`compile`, `test`, `package`...) là đặc trưng của Maven, không phải Ant."
+          - id: "C"
+            answer: "Có; Ant chỉ hỗ trợ các phase compile và package"
+            explanation: "Sai vì Ant không chia vòng đời thành các phase bắt buộc nào cả; mọi bước đều do các target tùy ý đặt tên đảm nhận."
+          - id: "D"
+            answer: "Không; Ant không hỗ trợ quan hệ thứ tự giữa target"
+            explanation: "Sai vì Ant hỗ trợ đầy đủ quan hệ thứ tự và phụ thuộc giữa các target thông qua thuộc tính `depends`."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Vì sao nên tách target `clean`, `compile`, `test`, `dist`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bắt buộc mỗi target được chạy trong một JVM khác"
+            explanation: "Sai vì mặc định các target Ant thực thi trong cùng một tiến trình JVM (trừ khi từng task như `<java>` hay `<junit>` đặt `fork='true'`)."
+          - id: "B"
+            answer: "Giúp Ant tự động tải tất cả dependency từ Maven"
+            explanation: "Sai vì việc chia nhỏ target phục vụ tổ chức quy trình build chứ không tự bật cơ chế tải dependency từ Maven Central."
+          - id: "C"
+            answer: "Tách bước để dễ gọi riêng và tái sử dụng"
+            explanation: "Đúng vì chia trách nhiệm rõ ràng giúp lập trình viên hoặc CI chạy riêng từng bước (như chỉ `ant compile` hay `ant test`) và tái sử dụng qua `depends` mà không lặp mã XML."
+          - id: "D"
+            answer: "Loại bỏ nhu cầu khai báo đường dẫn output build"
+            explanation: "Sai vì các target vẫn cần dùng chung các property đường dẫn đầu ra như `build.dir` hay `dist.dir`."
+        correctAnswerId: "C"
+      - index: 5
+        question: "Với lệnh `ant -Denv=staging dist`, phần `-D` để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt property `env` từ dòng lệnh khi gọi Ant"
+            explanation: "Đúng vì cờ `-D<property>=<value>` truyền giá trị property `env=staging` từ dòng lệnh vào phiên chạy Ant, và property dòng lệnh được ưu tiên giữ nguyên giá trị đó."
+          - id: "B"
+            answer: "Chọn file build tên `env` từ thư mục hiện hành"
+            explanation: "Sai vì để chỉ định tệp build khác `build.xml`, Ant dùng cờ `-f` hoặc `-buildfile` chứ không dùng `-D`."
+          - id: "C"
+            answer: "Bật tự động tải thư viện từ Ivy repository"
+            explanation: "Sai vì `-D` chỉ thiết lập property Ant, không phải cờ kích hoạt Apache Ivy."
+          - id: "D"
+            answer: "Buộc Ant chạy target `env` trước target `dist`"
+            explanation: "Sai vì `env` ở đây là tên property nhận giá trị `staging`, còn muốn chạy hai target liên tiếp chỉ cần liệt kê `ant env dist`."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Đặc tính nào đúng với property thông thường của Ant?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi target luôn có thể gán lại cùng tên property"
+            explanation: "Sai vì property chuẩn của Ant mang tính bất biến (immutable): lệnh `<property>` đặt sau sẽ không ghi đè giá trị đã được gán trước đó."
+          - id: "B"
+            answer: "Property chỉ tồn tại trong phạm vi một task cụ thể"
+            explanation: "Sai vì property được đặt ở cấp `<project>` hoặc trong một target đã chạy vẫn hiển thị toàn cục cho các target chạy sau trong cùng phiên build."
+          - id: "C"
+            answer: "Một khi đã đặt, giá trị không bị ghi đè tùy ý"
+            explanation: "Đúng vì quy tắc bất biến (first-wins) giúp tham số truyền qua `-D` hoặc tệp cấu hình đầu vào không bị các thẻ `<property>` mặc định phía sau ghi đè."
+          - id: "D"
+            answer: "Property chỉ hỗ trợ kiểu số nguyên và boolean"
+            explanation: "Sai vì giá trị property của Ant về bản chất được lưu dưới dạng chuỗi ký tự (dùng được cho đường dẫn, tên phiên bản, cấu hình...)."
+        correctAnswerId: "C"
+      - index: 7
+        question: "Lệnh Ant nào chọn một file XML khác tên mặc định `build.xml`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`ant -D ci-build.xml test` để chỉ định file"
+            explanation: "Sai vì `-D` dùng để truyền cặp `tên=giá_trị` của property, không dùng để chọn tệp build."
+          - id: "B"
+            answer: "`ant -p ci-build.xml test` để chỉ định file"
+            explanation: "Sai vì `-p` (projecthelp) dùng để liệt kê danh sách các target và mô tả của project chứ không chọn tệp build."
+          - id: "C"
+            answer: "`ant -v ci-build.xml test` để chỉ định file"
+            explanation: "Sai vì `-v` (verbose) bật chế độ xuất log chi tiết khi chạy Ant, không chỉ định đường dẫn tệp XML."
+          - id: "D"
+            answer: "`ant -f ci-build.xml test` để chỉ định file"
+            explanation: "Đúng vì tùy chọn `-f` (tương đương `-file` hoặc `-buildfile`) cho phép Ant nạp và thực thi target `test` từ tệp `ci-build.xml` thay vì `build.xml` mặc định."
+        correctAnswerId: "D"
+  - groupID: 2
+    groupName: "Biên dịch Java, Classpath và FileSet"
+    questions:
+      - index: 0
+        question: '`<mkdir dir="build/classes"/>` trong Ant làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đóng gói thư mục class thành một file JAR mới"
+            explanation: "Sai vì đóng gói thư mục class thành tệp JAR là nhiệm vụ của task `<jar>`, không phải `<mkdir>`."
+          - id: "B"
+            answer: "Xóa các class cũ để bảo đảm build sạch hoàn toàn"
+            explanation: "Sai vì muốn xóa thư mục hay tệp build cũ phải dùng task `<delete>`, còn `<mkdir>` chỉ tạo thư mục nếu chưa có."
+          - id: "C"
+            answer: "Tự động tải các thư viện Java vào thư mục class"
+            explanation: "Sai vì `<mkdir>` chỉ thao tác trên hệ thống tệp để tạo thư mục rỗng, không tải dependency."
+          - id: "D"
+            answer: "Tạo thư mục class trước khi bước compile chạy"
+            explanation: "Đúng vì task `<mkdir>` tạo thư mục `build/classes` (bao gồm các thư mục cha nếu thiếu) để `<javac>` có sẵn thư mục đích ghi các tệp `.class`."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Để biên dịch Java từ `src` sang `build/classes`, task nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`java` với `srcdir` và `destdir` tương ứng"
+            explanation: "Sai vì task `<java>` dùng để thực thi một lớp Java đã biên dịch có hàm `main`, không dùng để biên dịch mã nguồn."
+          - id: "B"
+            answer: "`javac` với `srcdir` và `destdir` tương ứng"
+            explanation: "Đúng vì task `<javac>` gọi trình biên dịch Java lấy nguồn từ `srcdir` và xuất bytecode `.class` vào `destdir`."
+          - id: "C"
+            answer: "`jar` với `srcdir` và `destdir` tương ứng"
+            explanation: "Sai vì task `<jar>` đóng gói các tệp `.class` và tài nguyên thành tệp nén `.jar` chứ không biên dịch `.java`."
+          - id: "D"
+            answer: "`copy` với `srcdir` và `destdir` tương ứng"
+            explanation: "Sai vì `<copy>` chỉ sao chép tệp nguyên bản sang vị trí khác mà không biên dịch sang bytecode."
+        correctAnswerId: "B"
+      - index: 2
+        question: "`classpathref` của task `<javac>` thường tham chiếu tới gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Một `<target>` đã hoàn thành và có thuộc tính `name`"
+            explanation: "Sai vì `<target>` là khối chứa các task chứ không biểu diễn danh sách đường dẫn classpath."
+          - id: "B"
+            answer: "Một `<project>` khác đã có thuộc tính `default`"
+            explanation: "Sai vì `classpathref` trỏ tới một cấu trúc đường dẫn trong project hiện tại, không tham chiếu tới `<project>`."
+          - id: "C"
+            answer: "Một `<fileset>` bắt buộc chỉ chứa các file source"
+            explanation: "Sai vì tham chiếu qua `classpathref` đòi hỏi một `<path>` định danh bằng `id` (chứa các JAR hoặc thư mục class), không phải fileset mã nguồn."
+          - id: "D"
+            answer: "Một `<path>` đã được khai báo có thuộc tính `id`"
+            explanation: "Đúng vì ta thường định nghĩa `<path id='compile.classpath'>` một lần rồi tái sử dụng ở `<javac classpathref='compile.classpath'/>`, `<junit>` hoặc `<java>`."
+        correctAnswerId: "D"
+      - index: 3
+        question: 'Trong Ant, `<pathelement location="lib/a.jar"/>` nằm trong `<path>` để làm gì?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự mở file JAR rồi đưa mọi class vào source tree"
+            explanation: "Sai vì `<pathelement>` chỉ bổ sung đường dẫn tệp JAR vào danh sách classpath chứ không giải nén tệp JAR vào thư mục mã nguồn."
+          - id: "B"
+            answer: "Xóa entry JAR đó khỏi mọi dependency của project"
+            explanation: "Sai vì `<pathelement>` dùng để thêm mục vào `<path>`, không phải loại trừ dependency."
+          - id: "C"
+            answer: "Thêm `lib/a.jar` vào đường dẫn classpath đã tạo"
+            explanation: "Đúng vì `<pathelement location='lib/a.jar'/>` khai báo một entry đơn lẻ (tệp JAR hoặc thư mục) thuộc cấu trúc `<path>` để truyền vào classpath."
+          - id: "D"
+            answer: "Đặt điều kiện chỉ chạy task khi JAR đã hết hạn"
+            explanation: "Sai vì kiểm tra điều kiện mới hơn/cũ hơn dùng các task như `<uptodate>` hoặc `<condition>`, không phải `<pathelement>`."
+        correctAnswerId: "C"
+      - index: 4
+        question: "Khi cần chọn tập JAR trong thư mục `lib` để làm classpath, nên dùng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: '`property` với `dir="lib"` và mẫu chọn `**/*.jar`'
+            explanation: "Sai vì `<property>` chỉ gán một giá trị chuỗi đơn lẻ (tên/giá trị/location), không hỗ trợ quét mẫu tệp `**/*.jar` trong thư mục."
+          - id: "B"
+            answer: '`fileset` với `dir="lib"` và mẫu chọn `**/*.jar`'
+            explanation: "Đúng vì đặt `<fileset dir='lib'><include name='**/*.jar'/></fileset>` bên trong `<path>` giúp Ant tự động gom mọi tệp `.jar` ở `lib` và thư mục con vào classpath."
+          - id: "C"
+            answer: '`target` với `dir="lib"` và mẫu chọn `**/*.jar`'
+            explanation: "Sai vì `<target>` định nghĩa bước thực thi build và không có thuộc tính quét mẫu chọn tệp như `dir` hay `**/*.jar`."
+          - id: "D"
+            answer: '`macrodef` với `dir="lib"` và mẫu chọn `**/*.jar`'
+            explanation: "Sai vì `<macrodef>` dùng để tạo macro task tái sử dụng chứ không phải bộ chọn tệp cho classpath."
+        correctAnswerId: "B"
+      - index: 5
+        question: 'Với FileSet của Ant, `includes="**/*.java"` mô tả tập nào?'
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các file `.java` ở thư mục gốc và thư mục con"
+            explanation: "Đúng vì ký hiệu `**` trong Ant pattern khớp không hoặc nhiều cấp thư mục con, nên `**/*.java` khớp mọi tệp `.java` ở cả thư mục gốc `dir` lẫn mọi cấp thư mục bên dưới."
+          - id: "B"
+            answer: "Chỉ file `.java` nằm ngay thư mục gốc được khai báo"
+            explanation: "Sai vì mẫu chỉ khớp một cấp tại thư mục gốc là `*.java`, còn `**/*.java` duyệt đệ quy xuống tất cả thư mục con."
+          - id: "C"
+            answer: "Chỉ các file `.class` trong thư mục đích build"
+            explanation: "Sai vì mẫu lọc đuôi `.java`, không khớp các tệp bytecode `.class`."
+          - id: "D"
+            answer: "Các thư mục có tên `.java` nhưng không gồm file"
+            explanation: "Sai vì `FileSet` chọn các tệp khớp mẫu tên kết thúc bằng `.java`, không phải chỉ riêng thư mục rỗng."
+        correctAnswerId: "A"
+      - index: 6
+        question: "Để loại `**/generated/**` khỏi một FileSet, nên sử dụng gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cấu hình `depends` hoặc một thẻ `<depend>`"
+            explanation: "Sai vì `depends` là thuộc tính phụ thuộc giữa các target chứ không lọc tệp trong `<fileset>`."
+          - id: "B"
+            answer: "Cấu hình `classpath` hoặc một thẻ `<path>`"
+            explanation: "Sai vì `<path>` và `classpath` khai báo đường dẫn tìm lớp/thư viện, không loại trừ mẫu tệp khỏi `FileSet`."
+          - id: "C"
+            answer: "Cấu hình `default` hoặc một thẻ `<project>`"
+            explanation: "Sai vì `default` trên `<project>` chỉ quy định target mặc định khi gọi Ant."
+          - id: "D"
+            answer: "Cấu hình `excludes` hoặc một thẻ `<exclude>`"
+            explanation: "Đúng vì thuộc tính `excludes='**/generated/**'` hoặc thẻ con `<exclude name='**/generated/**'/>` loại bỏ toàn bộ tệp thuộc đường dẫn `generated` ra khỏi tập tệp của `FileSet`."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Đóng gói JAR, Sao chép, Dọn dẹp và Macro"
+    questions:
+      - index: 0
+        question: "Task nào đóng gói class đã biên dịch thành file JAR?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: '`<java destfile="dist/app.jar" basedir="build/classes"/>`'
+            explanation: "Sai vì task `<java>` dùng để chạy ứng dụng Java (qua `classname` hoặc `jar`) chứ không phải tạo tệp nén JAR."
+          - id: "B"
+            answer: '`<copy destfile="dist/app.jar" basedir="build/classes"/>`'
+            explanation: "Sai vì `<copy>` chỉ chép tệp hoặc thư mục sang đích khác (dùng `tofile`/`todir`), không đóng gói thành archive JAR kèm manifest."
+          - id: "C"
+            answer: '`<jar destfile="dist/app.jar" basedir="build/classes"/>`'
+            explanation: "Đúng vì task `<jar>` thu thập các tệp từ `basedir` (và có thể kèm `<manifest>` hoặc `<fileset>`) để đóng gói thành tệp `dist/app.jar`."
+          - id: "D"
+            answer: '`<javac destfile="dist/app.jar" basedir="build/classes"/>`'
+            explanation: "Sai vì `<javac>` chỉ biên dịch `.java` sang `.class` vào một thư mục đích (`destdir`), không tạo tệp `.jar`."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Khi muốn chép tài nguyên từ `resources` vào `build/classes`, dùng task nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "`delete` cùng `todir` và một `fileset` nguồn phù hợp"
+            explanation: "Sai vì `<delete>` dùng để xóa tệp hoặc thư mục, không có công dụng sao chép tài nguyên vào `build/classes`."
+          - id: "B"
+            answer: "`copy` cùng `todir` và một `fileset` nguồn phù hợp"
+            explanation: "Đúng vì `<copy todir='build/classes'><fileset dir='resources'/></copy>` chép toàn bộ tệp cấu hình, thuộc tính hay tài nguyên vào thư mục output để sẵn sàng đóng gói."
+          - id: "C"
+            answer: "`mkdir` cùng `todir` và một `fileset` nguồn phù hợp"
+            explanation: "Sai vì `<mkdir>` chỉ tạo thư mục rỗng mới qua thuộc tính `dir`, không nhận `todir` hay sao chép tệp từ `fileset`."
+          - id: "D"
+            answer: "`jar` cùng `todir` và một `fileset` nguồn phù hợp"
+            explanation: "Sai vì `<jar>` tạo tệp nén JAR (với `destfile`), không sao chép các tệp rời vào thư mục `build/classes`."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong target `clean`, task nào phù hợp để xóa thư mục `build`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: '`<delete dir="build"/>` để bỏ nội dung build cũ'
+            explanation: "Đúng vì `<delete dir='build'/>` xóa đệ quy toàn bộ thư mục `build` và các tệp tạo ra từ lần biên dịch trước để bảo đảm bản build mới sạch sẽ."
+          - id: "B"
+            answer: '`<copy dir="build"/>` để bỏ nội dung build cũ'
+            explanation: "Sai vì `<copy>` thực hiện sao chép tệp chứ không xóa thư mục `build`."
+          - id: "C"
+            answer: '`<javac dir="build"/>` để bỏ nội dung build cũ'
+            explanation: "Sai vì `<javac>` là task biên dịch mã nguồn Java, không dùng để dọn dẹp thư mục build."
+          - id: "D"
+            answer: '`<touch dir="build"/>` để bỏ nội dung build cũ'
+            explanation: "Sai vì `<touch>` chỉ cập nhật dấu thời gian sửa đổi (timestamp) hoặc tạo tệp rỗng chứ không xóa thư mục."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Mục đích của `<macrodef>` trong Ant là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khai báo kho Ivy để mọi target tự tải dependency"
+            explanation: "Sai vì cấu hình kho chứa artifact cho Ivy nằm trong tệp `ivysettings.xml`, không phải chức năng của `<macrodef>`."
+          - id: "B"
+            answer: "Định nghĩa macro task tái dùng được với tham số"
+            explanation: "Đúng vì `<macrodef>` cho phép đóng gói chuỗi task Ant lặp lại thành một thẻ task mới có `<attribute>` và `<element>`, giúp giảm trùng lặp trong `build.xml`."
+          - id: "C"
+            answer: "Phát hiện mã Java vi phạm quy tắc kiến trúc"
+            explanation: "Sai vì kiểm tra quy tắc mã nguồn thuộc về công cụ phân tích tĩnh như Checkstyle, SpotBugs hay ArchUnit, không phải `<macrodef>`."
+          - id: "D"
+            answer: "Thay đổi phiên bản Ant đang dùng khi chạy CI"
+            explanation: "Sai vì phiên bản Ant do môi trường thực thi hoặc wrapper/CI quyết định trước khi chạy `build.xml`, không thể đổi bằng `<macrodef>`."
+        correctAnswerId: "B"
+  - groupID: 4
+    groupName: "Quản lý Dependency qua Ivy, JUnit và CI"
+    questions:
+      - index: 0
+        question: "Trong Apache Ivy, `ivy.xml` chủ yếu khai báo nội dung nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mọi target Ant và thứ tự gọi target theo mặc định"
+            explanation: "Sai vì định nghĩa các target và đồ thị phụ thuộc build nằm trong `build.xml` của Ant, không phải `ivy.xml`."
+          - id: "B"
+            answer: "Cú pháp Java cần biên dịch thành bytecode JAR"
+            explanation: "Sai vì `ivy.xml` là tệp siêu dữ liệu mô tả phụ thuộc chứ không chứa mã nguồn hay cấu hình cú pháp Java."
+          - id: "C"
+            answer: "Các ngưỡng kiểm thử hiệu năng của hệ thống"
+            explanation: "Sai vì `ivy.xml` quản lý thông tin module và thư viện phụ thuộc chứ không cấu hình kịch bản benchmark hay ngưỡng hiệu năng."
+          - id: "D"
+            answer: "Khai báo module và các dependency cần phân giải"
+            explanation: "Đúng vì `ivy.xml` chứa thông tin định danh module (`organisation`, `module`), các `configurations` (như `compile`, `test`) và danh sách `<dependency>` để Ivy phân giải."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Sau khi tích hợp Ivy, `<ivy:resolve>` phục vụ bước nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chép mọi file `.java` vào thư mục output của Ant"
+            explanation: "Sai vì sao chép tệp nguồn hay tài nguyên là việc của `<copy>`, không phải nhiệm vụ của `<ivy:resolve>`."
+          - id: "B"
+            answer: "Phân giải dependency và lưu vào Ivy cache"
+            explanation: "Đúng vì `<ivy:resolve>` đọc `ivy.xml`, tính toán cây dependency (gồm cả transitive dependency), tải các artifact còn thiếu từ repository về bộ nhớ đệm cục bộ của Ivy."
+          - id: "C"
+            answer: "Đóng gói ứng dụng thành JAR theo manifest"
+            explanation: "Sai vì đóng gói JAR do task `<jar>` của Ant thực hiện sau khi biên dịch."
+          - id: "D"
+            answer: "Thực thi tất cả unit test trước bước package"
+            explanation: "Sai vì chạy unit test thuộc về task `<junit>` (hoặc `<junitlauncher>`), còn `<ivy:resolve>` chỉ giải quyết thư viện phụ thuộc."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Sự khác nhau giữa Ivy `resolve` và `retrieve` trong Ant là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Resolve phân giải; retrieve chép artifact vào thư mục"
+            explanation: "Đúng vì `resolve` tính toán và tải dependency về Ivy cache, còn `retrieve` sao chép các JAR đã phân giải từ cache ra thư mục dự án (như `lib/`) để Ant dễ đưa vào classpath."
+          - id: "B"
+            answer: "Resolve chạy unit test; retrieve tạo báo cáo kiểm thử"
+            explanation: "Sai vì cả hai task của Ivy đều phục vụ quản lý dependency, không chạy unit test hay xuất báo cáo kiểm thử (việc báo cáo test do `<junitreport>` làm)."
+          - id: "C"
+            answer: "Resolve đóng gói JAR; retrieve giải nén file JAR"
+            explanation: "Sai vì đóng gói và giải nén JAR thuộc các task `<jar>` và `<unjar>` của Ant, không phải `resolve` và `retrieve`."
+          - id: "D"
+            answer: "Resolve khởi động JVM; retrieve thiết lập property"
+            explanation: "Sai vì không có task nào trong cặp này dùng để khởi động JVM hay chỉ đặt property Ant."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Nếu dùng task `<junit>` trong Ant, cần lưu ý điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ant tự cung cấp mọi bản JUnit mà không cần thư viện"
+            explanation: "Sai vì Ant chỉ cung cấp lớp cầu nối task (như `ant-junit.jar`), còn thư viện JUnit của dự án vẫn phải được đưa vào classpath."
+          - id: "B"
+            answer: "Cần thư viện JUnit và classpath tương ứng với task"
+            explanation: "Đúng vì muốn chạy test bằng `<junit>` (hoặc `<junitlauncher>`), dự án cần có JAR của JUnit và cấu hình đầy đủ classpath gồm cả mã nguồn đã biên dịch, mã test và dependency."
+          - id: "C"
+            answer: "JUnit chỉ chạy được sau khi artifact đã được publish"
+            explanation: "Sai vì unit test cần chạy trực tiếp trên lớp đã biên dịch ở `build/classes` và `build/test-classes` trước khi đóng gói và publish."
+          - id: "D"
+            answer: "JUnit chỉ nhận test từ thư mục chứa mã production"
+            explanation: "Sai vì thông thường mã test được tách riêng (ví dụ `test/`) và biên dịch sang thư mục lớp test riêng để không đóng gói lẫn vào JAR production."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Để quy trình Ant đáng tin cậy trong CI, lựa chọn nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dựa vào thư viện đang có ngẫu nhiên trên máy phát triển"
+            explanation: "Sai vì phụ thuộc thư viện cục bộ không đồng nhất khiến build chạy được trên máy cá nhân nhưng gãy hoặc sai hành vi trên runner CI."
+          - id: "B"
+            answer: "Luôn bỏ qua lỗi compile để tiếp tục tạo file phát hành"
+            explanation: "Sai vì cho phép build tiếp khi biên dịch lỗi sẽ tạo ra gói phát hành thiếu lớp hoặc hỏng hoàn toàn."
+          - id: "C"
+            answer: "Chỉ chạy target `clean` rồi coi pipeline đã được test"
+            explanation: "Sai vì `clean` chỉ xóa thư mục build cũ, không biên dịch hay kiểm chứng bất kỳ bài test nào."
+          - id: "D"
+            answer: "Chốt JDK, dependency và cấu hình build fail khi test lỗi"
+            explanation: "Đúng vì cố định phiên bản JDK, khóa phiên bản dependency qua Ivy và bật cờ như `haltonfailure` hoặc `failureproperty` kết hợp `<fail>` giúp CI tái lập chính xác và chặn kịp thời khi có test hỏng."
+        correctAnswerId: "D"

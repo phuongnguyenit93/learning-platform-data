@@ -1,0 +1,927 @@
+quiz:
+  - groupID: 1
+    groupName: "Suy luận kiểu biến cục bộ với var"
+    questions:
+      - index: 0
+        question: "Trong Java 10+, `var count = 10;` suy luận kiểu tĩnh nào cho `count`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`long` (kiểu nguyên thủy)."
+            explanation: "Sai vì literal `10` không có hậu tố `L`/`l` có kiểu là `int` chứ không phải `long`."
+          - id: B
+            answer: "`int` (kiểu nguyên thủy)."
+            explanation: "Đúng vì `var` suy luận kiểu tĩnh dựa trực tiếp vào kiểu của biểu thức khởi tạo ở vế phải; literal `10` mang kiểu nguyên thủy `int`, nên `count` có kiểu tĩnh là `int`."
+          - id: C
+            answer: "`Number` (kiểu tham chiếu)."
+            explanation: "Sai vì trình biên dịch suy luận đúng kiểu cụ thể của `10` là `int` mà không mở rộng thành `Number`."
+          - id: D
+            answer: "`Integer` (kiểu tham chiếu)."
+            explanation: "Sai vì không có autoboxing khi suy luận `var count = 10;`; kiểu của `count` giữ nguyên là kiểu nguyên thủy `int`."
+        correctAnswerId: B
+
+      - index: 1
+        question: "Điều gì xảy ra khi viết `var token = null;` trong phương thức?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi biên dịch vì `null` không cung cấp kiểu."
+            explanation: "Đúng vì literal `null` không có kiểu cụ thể nào (mang null type có thể gán cho mọi kiểu tham chiếu), nên trình biên dịch không thể suy luận kiểu tĩnh cho `token`."
+          - id: B
+            answer: "Biên dịch và suy luận `String` cho biến."
+            explanation: "Sai vì từ giá trị `null` đơn lẻ không có thông tin nào để suy luận thành `String`."
+          - id: C
+            answer: "Biên dịch và suy luận `Object` cho biến."
+            explanation: "Sai vì thiết kế JEP 286 cố tình từ chối suy luận `Object` cho `var x = null;` nhằm tránh kiểu quá rộng ngoài ý muốn."
+          - id: D
+            answer: "Biên dịch với kiểu của lần gán kế tiếp vào biến."
+            explanation: "Sai vì Java suy luận kiểu cục bộ chỉ dựa vào biểu thức khởi tạo ngay tại chỗ khai báo, không nhìn các câu lệnh gán phía sau."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Vị trí nào cho phép dùng `var` trực tiếp kể từ Java 10?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tham số phương thức nhận giá trị khi được gọi."
+            explanation: "Sai vì tham số phương thức/constructor là một phần của chữ ký API công khai nên bắt buộc ghi rõ kiểu dữ liệu (từ Java 11 mới cho phép `var` ở tham số biểu thức lambda)."
+          - id: B
+            answer: "Kiểu trả về của phương thức có thân triển khai."
+            explanation: "Sai vì chữ ký kiểu trả về của phương thức không được dùng `var`."
+          - id: C
+            answer: "Biến cục bộ có biểu thức khởi tạo trong hàm."
+            explanation: "Đúng vì từ Java 10 (JEP 286), `var` hợp lệ cho biến cục bộ có khởi tạo, biến vòng lặp `for` nâng cao/truyền thống và biến tài nguyên trong `try-with-resources`."
+          - id: D
+            answer: "Trường đối tượng có biểu thức khởi tạo trong lớp."
+            explanation: "Sai vì instance field và static field của lớp không được dùng `var`."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Với `var items = new ArrayList<String>();`, kiểu tĩnh của `items` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ArrayList<Object>` (generic Object)."
+            explanation: "Sai vì biểu thức khởi tạo đã chỉ rõ đối số kiểu `<String>` chứ không dùng diamond trống."
+          - id: B
+            answer: "`Collection<String>` (interface cha)."
+            explanation: "Sai vì `var` suy luận theo kiểu thực tế của biểu thức khởi tạo ở vế phải (`ArrayList<String>`), không tự nâng lên interface cha."
+          - id: C
+            answer: "`ArrayList<String>` (lớp cụ thể)."
+            explanation: "Đúng vì biểu thức `new ArrayList<String>()` có kiểu chính xác là `ArrayList<String>`, nên biến cục bộ `items` nhận kiểu tĩnh là `ArrayList<String>`."
+          - id: D
+            answer: "`List<String>` (interface chung)."
+            explanation: "Sai vì nếu muốn biến mang kiểu interface `List<String>` thì phải khai báo tường minh `List<String> items = new ArrayList<>();`."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Với `var names = new ArrayList<>();`, kiểu tĩnh nào được suy luận?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`ArrayList<Object>` (đối số Object)."
+            explanation: "Đúng vì khi kết hợp `var` với toán tử diamond `<>` mà không có ngữ cảnh kiểu đích nào khác, trình biên dịch suy luận đối số kiểu rộng nhất (lub/bound mặc định của `E`) là `Object`, tạo thành `ArrayList<Object>`."
+          - id: B
+            answer: "`ArrayList<String>` (đối số String)."
+            explanation: "Sai vì không có thông tin `String` nào trong biểu thức `new ArrayList<>()`."
+          - id: C
+            answer: "`ArrayList<?>` (ký tự đại diện)."
+            explanation: "Sai vì trình biên dịch không suy luận wildcard `<?>` cho phép khởi tạo `new ArrayList<>()` với `var`; nếu dùng `<?>` thì biến thậm chí không `add` được phần tử."
+          - id: D
+            answer: "`List<Object>` (kiểu interface List)."
+            explanation: "Sai vì lớp được khởi tạo ở vế phải là `ArrayList`, không phải `List`."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Khai báo `var letters = List.of(\"a\", \"b\");` có kiểu tĩnh nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`List<Object>` (phần tử Object)."
+            explanation: "Sai vì cả hai đối số `\"a\"` và `\"b\"` đều có kiểu `String`, nên `List.of` suy luận `List<String>`."
+          - id: B
+            answer: "`List<String>` (interface List)."
+            explanation: "Đúng vì phương thức factory `List.of(\"a\", \"b\")` có kiểu trả về khai báo là `List<E>` với `E` suy luận từ các đối số thành `String`, nên `letters` có kiểu tĩnh `List<String>`."
+          - id: C
+            answer: "`Collection<String>` (interface Collection)."
+            explanation: "Sai vì kiểu trả về của `List.of(...)` là `List<E>` chứ không phải `Collection<E>`."
+          - id: D
+            answer: "`ArrayList<String>` (lớp ArrayList)."
+            explanation: "Sai vì `List.of` trả về các cài đặt bất biến nội bộ theo kiểu tĩnh `List<E>`, không phải `ArrayList`."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Trong `for (var item : List.of(\"a\", \"b\"))`, kiểu tĩnh của `item` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`CharSequence` (kiểu phần tử)."
+            explanation: "Sai vì kiểu phần tử cụ thể của `List.of(\"a\", \"b\")` là `String`, không tự nới lên `CharSequence`."
+          - id: B
+            answer: "`Object` (kiểu phần tử)."
+            explanation: "Sai vì danh sách nguồn đã có kiểu generic `List<String>` chứ không phải raw `List`."
+          - id: C
+            answer: "`Character` (kiểu phần tử)."
+            explanation: "Sai vì `\"a\"` và `\"b\"` là chuỗi `String`, không phải ký tự `char`/`Character`."
+          - id: D
+            answer: "`String` (kiểu phần tử)."
+            explanation: "Đúng vì trong vòng lặp enhanced `for`, `var` suy luận theo kiểu phần tử mà `Iterable<String>` phát ra, tức là `String`."
+        correctAnswerId: D
+
+      - index: 7
+        question: "Trong `for (var i = 0; i < 5; i++)`, trình biên dịch suy luận `i` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`Integer` (tham chiếu)."
+            explanation: "Sai vì literal `0` có kiểu nguyên thủy `int` và không bị boxing sang `Integer`."
+          - id: B
+            answer: "`short` (nguyên thủy)."
+            explanation: "Sai vì các literal số nguyên không hậu tố trong Java mặc định mang kiểu `int`."
+          - id: C
+            answer: "`int` (nguyên thủy)."
+            explanation: "Đúng vì trong `for (var i = 0; ...)`, biểu thức khởi tạo `0` có kiểu `int` nên `i` được suy luận kiểu tĩnh là `int`."
+          - id: D
+            answer: "`long` (nguyên thủy)."
+            explanation: "Sai vì chỉ khi viết `0L` thì `i` mới được suy luận thành `long`."
+        correctAnswerId: C
+
+      - index: 8
+        question: "Với `try (var input = new StringReader(\"abc\")) { ... }`, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`input` có kiểu `StringReader` và tự đóng sau `try`."
+            explanation: "Đúng vì `var` được hỗ trợ trong `try-with-resources`, suy luận kiểu `StringReader` từ `new StringReader(...)` và vì `StringReader` triển khai `AutoCloseable` (qua `Reader`) nên tự động đóng khi rời khối `try`."
+          - id: B
+            answer: "`input` có kiểu `Reader` và phải đóng trong `finally`."
+            explanation: "Sai vì `var` suy luận chính xác kiểu `StringReader` và try-with-resources tự động đóng mà không cần viết `finally`."
+          - id: C
+            answer: "`input` có kiểu `StringReader` nhưng không tự đóng."
+            explanation: "Sai vì mọi tài nguyên hợp lệ trong `try (...)` đều được trình biên dịch tự sinh lệnh gọi `close()`."
+          - id: D
+            answer: "`input` có kiểu `Reader` và tự đóng sau `try`."
+            explanation: "Sai vì kiểu khởi tạo là `StringReader`, không tự suy luận thành lớp cha `Reader`."
+        correctAnswerId: A
+
+      - index: 9
+        question: "Trong phương thức có `final var requestId = \"A\";`, `final` bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Mọi đối tượng được gán bằng `var` đều bất biến."
+            explanation: "Sai vì `final` chỉ khóa biến tham chiếu không cho gán lại, không làm bản thân đối tượng (ví dụ nếu là `ArrayList` hoặc `StringBuilder`) trở thành bất biến."
+          - id: B
+            answer: "Không thể gọi bất kỳ phương thức nào trên `requestId`."
+            explanation: "Sai vì `final` chỉ ngăn gán lại biến chứ vẫn gọi mọi phương thức của `String` bình thường."
+          - id: C
+            answer: "Không thể so sánh `requestId` bằng `equals()`."
+            explanation: "Sai vì vẫn gọi `requestId.equals(...)` hoàn toàn bình thường."
+          - id: D
+            answer: "Không thể gán một giá trị khác cho `requestId`."
+            explanation: "Đúng vì từ khóa `final` kết hợp với `var` có nghĩa giống hệt `final String requestId = \"A\";`, ngăn không cho gán lại biến `requestId` sang giá trị khác."
+        correctAnswerId: D
+
+      - index: 10
+        question: "Hai lệnh `var n = 1; n = null;` có kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi biên dịch vì `n` mang kiểu nguyên thủy `int`."
+            explanation: "Đúng vì `var` vẫn là kiểu tĩnh (static typing): dòng đầu suy luận `n` là kiểu nguyên thủy `int`, nên dòng `n = null;` bị trình biên dịch từ chối vì `int` không nhận `null`."
+          - id: B
+            answer: "Hợp lệ vì compiler boxing `n` từ `int` thành `Integer` khi gán."
+            explanation: "Sai vì Java không thay đổi kiểu tĩnh đã xác định của biến cục bộ từ `int` sang `Integer`."
+          - id: C
+            answer: "Lỗi ở khai báo đầu vì `var` không nhận số."
+            explanation: "Sai vì `var n = 1;` hoàn toàn hợp lệ và suy luận thành `int`."
+          - id: D
+            answer: "Hợp lệ vì `var` đổi kiểu theo từng lần gán."
+            explanation: "Sai vì `var` trong Java không phải dynamic typing như JavaScript hay Python; kiểu tĩnh của `n` được cố định tại lúc khai báo."
+        correctAnswerId: A
+
+      - index: 11
+        question: "Với `var text = (String) null;`, nhận định nào chính xác?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Biên dịch được; `text` có kiểu tĩnh `String`."
+            explanation: "Đúng vì phép ép kiểu `(String) null` cung cấp kiểu tĩnh rõ ràng là `String` cho biểu thức khởi tạo, nên trình biên dịch suy luận được `text` là `String`."
+          - id: B
+            answer: "Lỗi vì mọi biến dùng `var` đều cấm giá trị null."
+            explanation: "Sai vì `var` không cấm giá trị `null` lúc chạy; nó chỉ cấm biểu thức khởi tạo không có kiểu (như `null` trần không ép kiểu)."
+          - id: C
+            answer: "Có `NullPointerException` ngay lúc khởi tạo."
+            explanation: "Sai vì gán `(String) null` cho biến tham chiếu không giải tham chiếu bất kỳ phương thức/trường nào nên không ném `NullPointerException`."
+          - id: D
+            answer: "Biên dịch được; `text` được suy luận là `Object`."
+            explanation: "Sai vì biểu thức khởi tạo đã được ép sang `String` nên kiểu suy luận là `String`, không phải `Object`."
+        correctAnswerId: A
+
+  - groupID: 2
+    groupName: "Giới hạn suy luận và phạm vi hợp lệ của var"
+    questions:
+      - index: 0
+        question: "Vì sao `var op = (String s) -> s.trim();` không biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lambda này tự suy luận `UnaryOperator<String>`."
+            explanation: "Sai vì một lambda trong Java không tự mang một functional interface mặc định nào nếu thiếu kiểu đích (target type)."
+          - id: B
+            answer: "Lambda này tự suy luận `Predicate<String>`."
+            explanation: "Sai vì hàm trả về `String` không khớp `Predicate<String>` và bản thân lambda là poly expression cần kiểu đích."
+          - id: C
+            answer: "Biểu thức lambda cần kiểu đích để xác định kiểu."
+            explanation: "Đúng vì lambda expression là poly expression (có thể tương thích với `Function<String, String>`, `UnaryOperator<String>`, hoặc custom functional interface), nên trình biên dịch cần target type ở vế trái và không thể dùng `var`."
+          - id: D
+            answer: "Lambda này tự suy luận `Function<String,String>`."
+            explanation: "Sai vì trình biên dịch không tự chọn `Function<String, String>` làm kiểu mặc định khi thiếu khai báo kiểu đích."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Vì sao `var op = String::trim;` không phải khai báo hợp lệ?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Nó tự suy luận kiểu `UnaryOperator<String>`."
+            explanation: "Sai vì method reference không tự suy luận ra một functional interface cụ thể khi vế trái dùng `var`."
+          - id: B
+            answer: "Method reference cần kiểu đích từ ngữ cảnh."
+            explanation: "Đúng vì tương tự lambda, method reference (`String::trim`) là poly expression phụ thuộc hoàn toàn vào target type từ ngữ cảnh để biết gắn với functional interface nào."
+          - id: C
+            answer: "Nó tự suy luận kiểu `Function<String,String>`."
+            explanation: "Sai vì không có target type ở vế trái nên trình biên dịch báo lỗi `cannot infer type for local variable op`."
+          - id: D
+            answer: "Nó tự suy luận kiểu `Supplier<String>`."
+            explanation: "Sai vì method reference không tự suy luận thành `Supplier<String>` hay bất kỳ interface nào khi dùng `var`."
+        correctAnswerId: B
+
+      - index: 2
+        question: "`var values = new int[]{2, 3};` suy luận kiểu của `values` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`List<Integer>` (kiểu danh sách)."
+            explanation: "Sai vì `new int[]{2, 3}` là biểu thức khởi tạo mảng nguyên thủy, không phải `List`."
+          - id: B
+            answer: "`Integer[]` (mảng kiểu wrapper)."
+            explanation: "Sai vì mảng được khai báo tường minh là `int[]` nên không tự boxing thành `Integer[]`."
+          - id: C
+            answer: "`Object[]` (mảng kiểu tham chiếu)."
+            explanation: "Sai vì kiểu mảng ở vế phải là `int[]`, không phải `Object[]`."
+          - id: D
+            answer: "`int[]` (mảng số nguyên thủy)."
+            explanation: "Đúng vì biểu thức `new int[]{2, 3}` có kiểu rõ ràng là `int[]`, nên `var` suy luận chính xác kiểu mảng nguyên thủy `int[]`."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Tại sao `var values = {2, 3};` bị lỗi biên dịch?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Trình biên dịch tự suy luận mảng `Object[]`."
+            explanation: "Sai vì array initializer rút gọn `{2, 3}` không đứng độc lập để suy luận thành `Object[]`."
+          - id: B
+            answer: "Trình biên dịch tự suy luận `List<Integer>`."
+            explanation: "Sai vì cú pháp `{2, 3}` trong Java là array initializer, không phải literal tạo `List`."
+          - id: C
+            answer: "Cú pháp khởi tạo mảng cần một kiểu đích."
+            explanation: "Đúng vì cú pháp array initializer rút gọn `{2, 3}` là poly expression chỉ hợp lệ khi có kiểu mảng tường minh ở vế trái (như `int[] values = {2, 3};`) hoặc viết đầy đủ `new int[]{2, 3}`."
+          - id: D
+            answer: "Trình biên dịch tự suy luận mảng `int[]`."
+            explanation: "Sai vì JEP 286 từ chối suy luận kiểu cho array initializer trần để tránh nhập nhằng giữa các kiểu số (`byte[]`, `short[]`, `int[]`, `double[]`...)."
+        correctAnswerId: C
+
+      - index: 4
+        question: "Khi viết `var first = 1, second = 2;`, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hợp lệ vì cú pháp cho nhiều biến cùng suy luận kiểu `int`."
+            explanation: "Sai vì ngữ pháp Java cấm dùng `var` trong khai báo gộp nhiều biến phân tách bằng dấu phẩy trên cùng một câu lệnh."
+          - id: B
+            answer: "Lỗi biên dịch vì `var` chỉ khai báo một biến mỗi lần."
+            explanation: "Đúng vì JEP 286 quy định `var` không được phép dùng trong compound declaration (`var a = 1, b = 2;`); mỗi biến dùng `var` phải tách thành câu lệnh khai báo riêng."
+          - id: C
+            answer: "Hợp lệ; hai biến đều suy luận thành `Integer`."
+            explanation: "Sai vì vừa không hợp lệ cú pháp khai báo gộp vừa không boxing `1` thành `Integer`."
+          - id: D
+            answer: "Chương trình ném lỗi khi truy cập biến thứ hai."
+            explanation: "Sai vì mã nguồn bị từ chối ngay ở bước biên dịch `javac` chứ không biên dịch thành công để chạy."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Trong một lớp, `private var cache = new HashMap<>();` có hợp lệ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; trường được suy luận là `Object` mặc định."
+            explanation: "Sai vì `var` hoàn toàn không được phép dùng để khai báo field (trường) của class."
+          - id: B
+            answer: "Có; trường được suy luận `Map<Object,Object>`."
+            explanation: "Sai vì `var` không dùng được ở phạm vi trường lớp."
+          - id: C
+            answer: "Có; trường được suy luận `HashMap<Object,Object>`."
+            explanation: "Sai vì `var` chỉ dành cho biến cục bộ (Local-Variable Type Inference), không áp dụng cho instance/static field."
+          - id: D
+            answer: "Không; `var` không thể khai báo trường của lớp."
+            explanation: "Đúng vì `var` được giới hạn cho biến cục bộ để không làm mờ hợp đồng kiểu dữ liệu thành viên lớp và tránh phức tạp hóa suy luận kiểu toàn cục khi biên dịch."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Phương thức `var parse() { return 42; }` có hợp lệ trong Java 10+ không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không; `var` không dùng làm kiểu trả về phương thức."
+            explanation: "Đúng vì kiểu trả về của phương thức là phần hợp đồng API rõ ràng của lớp/interface, nên Java bắt buộc khai báo tường minh và cấm dùng `var`."
+          - id: B
+            answer: "Có; Java suy luận `Integer` sau khi boxing giá trị trả về."
+            explanation: "Sai vì trình biên dịch báo lỗi ngay tại vị trí dùng `var` làm kiểu trả về phương thức."
+          - id: C
+            answer: "Có; kiểu trả về tự suy luận thành `int`."
+            explanation: "Sai vì Java không hỗ trợ suy luận kiểu trả về cho phương thức bằng `var`."
+          - id: D
+            answer: "Có; kiểu trả về tự suy luận thành `Object`."
+            explanation: "Sai vì `var` không hợp lệ ở vị trí kiểu trả về của phương thức."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Chữ ký `void handle(var arg) {}` có hợp lệ cho phương thức thường không?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Có; kiểu `arg` mặc định thành `Object`."
+            explanation: "Sai vì `var` không được phép dùng cho tham số phương thức hay constructor thông thường."
+          - id: B
+            answer: "Không; tham số phương thức cần khai báo kiểu rõ ràng."
+            explanation: "Đúng vì mọi tham số phương thức và constructor phải khai báo kiểu tường minh để đảm bảo tương thích nhị phân và hợp đồng gọi hàm (chỉ tham số biểu thức lambda từ Java 11 mới hỗ trợ `var`)."
+          - id: C
+            answer: "Có; kiểu `arg` suy luận từ đối số khi gọi hàm."
+            explanation: "Sai vì Java phân giải nạp chồng và kiểu tham số dựa trên khai báo tường minh của phương thức chứ không suy luận từ nơi gọi."
+          - id: D
+            answer: "Có; chỉ bị cấm khi phương thức là `static`."
+            explanation: "Sai vì cả instance method lẫn `static` method đều không được dùng `var` cho tham số."
+        correctAnswerId: B
+
+      - index: 8
+        question: "Với `var list = List.of(\"a\"); list.add(\"b\");`, kết quả là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lệnh `add` trả về `false` và giữ danh sách nguyên trạng."
+            explanation: "Sai vì `ImmutableCollections` (từ `List.of`) không trả `false` mà ném `UnsupportedOperationException` cho mọi thao tác chỉnh sửa."
+          - id: B
+            answer: "Không biên dịch vì `var` làm biến chỉ đọc."
+            explanation: "Sai vì `list` vẫn mang kiểu tĩnh `List<String>` nên lời gọi `list.add(\"b\")` biên dịch hoàn toàn hợp lệ."
+          - id: C
+            answer: "Thêm phần tử `\"b\"` thành công vào `list`."
+            explanation: "Sai vì danh sách do `List.of(...)` tạo ra là unmodifiable (bất biến cấu trúc), không cho phép thêm phần tử."
+          - id: D
+            answer: "`add` ném `UnsupportedOperationException` khi chạy."
+            explanation: "Đúng vì `var` suy luận kiểu `List<String>` nên biên dịch bình thường, nhưng đối tượng runtime từ `List.of` là unmodifiable nên gọi `add` sẽ ném `UnsupportedOperationException` lúc chạy."
+        correctAnswerId: D
+
+      - index: 9
+        question: "Với `var list = new ArrayList<String>(); list = new LinkedList<String>();`, kết quả là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Hợp lệ vì `var` thay đổi kiểu khi gán lại."
+            explanation: "Sai vì `var` không phải biến động; kiểu của `list` đã bị cố định là `ArrayList<String>` từ dòng khai báo đầu tiên."
+          - id: B
+            answer: "Lỗi biên dịch vì `list` có kiểu `ArrayList<String>`."
+            explanation: "Đúng vì `var list = new ArrayList<String>()` gán kiểu tĩnh `ArrayList<String>` cho `list`, nên không thể gán lại đối tượng `LinkedList<String>` vốn không kế thừa `ArrayList`."
+          - id: C
+            answer: "Hợp lệ vì hai đối tượng đều thuộc interface `List<String>`."
+            explanation: "Sai vì nếu muốn gán lại sang `LinkedList<String>`, biến `list` phải được khai báo tường minh kiểu interface `List<String> list = new ArrayList<>();`."
+          - id: D
+            answer: "Lỗi chạy vì hai lớp dùng chung kiểu generic."
+            explanation: "Sai vì đây là lỗi không tương thích kiểu tĩnh ngay ở bước biên dịch, không chạy được."
+        correctAnswerId: B
+
+      - index: 10
+        question: "Cho `var obj = new Object() { int code = 7; };`. Phát biểu nào đúng về `obj.code`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Lỗi biên dịch vì `var` cấm các lớp vô danh."
+            explanation: "Sai vì `var` thực tế hỗ trợ suy luận non-denotable type như kiểu của anonymous class."
+          - id: B
+            answer: "Truy cập hợp lệ vì suy luận được kiểu lớp vô danh."
+            explanation: "Đúng vì `var` cho phép biến cục bộ mang trực tiếp kiểu nội bộ (non-denotable type) của anonymous class, nên bạn có thể truy cập trường `code` hay phương thức khai báo thêm trong lớp vô danh đó."
+          - id: C
+            answer: "Ném `ClassCastException` khi truy cập trường."
+            explanation: "Sai vì không có phép ép kiểu nguy hiểm nào ở đây; trình biên dịch biết chính xác cấu trúc anonymous class."
+          - id: D
+            answer: "Lỗi biên dịch vì `Object` không có trường `code`."
+            explanation: "Sai vì lỗi đó chỉ xảy ra nếu viết `Object obj = new Object() { int code = 7; };`, còn với `var` thì kiểu tĩnh là chính anonymous class đó chứ không phải `Object`."
+        correctAnswerId: B
+
+      - index: 11
+        question: "Nếu biên dịch mã có khai báo `var x = 1;` bằng `javac --release 9`, kết quả nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Chạy được nhưng trình biên dịch cảnh báo về `var`."
+            explanation: "Sai vì `--release 9` khóa mức cú pháp ngôn ngữ Java 9 (chưa có `var`), nên báo lỗi biên dịch chứ không phải cảnh báo."
+          - id: B
+            answer: "Hợp lệ vì Java 9 cũng suy luận kiểu từ initializer."
+            explanation: "Sai vì Local-Variable Type Inference (`var`) được đưa vào từ Java 10 (JEP 286), chưa tồn tại trong Java 9."
+          - id: C
+            answer: "Bị từ chối vì cú pháp suy luận `var` bắt đầu từ Java 10."
+            explanation: "Đúng vì `javac --release 9` kiểm tra cú pháp theo chuẩn Java 9 nên từ chối `var` (vốn chỉ được hỗ trợ từ Java 10 trở đi)."
+          - id: D
+            answer: "Hợp lệ nếu thêm lệnh `import java.lang.var`."
+            explanation: "Sai vì `var` là reserved type name ở mức ngữ pháp ngôn ngữ từ Java 10 chứ không phải một lớp trong gói `java.lang`."
+        correctAnswerId: C
+
+  - groupID: 3
+    groupName: "Collection copy bất biến (List.copyOf, Set.copyOf, Map.copyOf)"
+    questions:
+      - index: 0
+        question: "Tạo `snap = List.copyOf(source)` từ `ArrayList` rồi thêm phần tử vào `source`. Điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`snap` sẽ tự xóa phần tử cũ khi nguồn đổi."
+            explanation: "Sai vì `List.copyOf` tạo bản sao ảnh chụp (snapshot) độc lập tại thời điểm gọi chứ không theo dõi thay đổi của `source`."
+          - id: B
+            answer: "`snap` sẽ chặn mọi thay đổi trên `source`."
+            explanation: "Sai vì `source` vẫn là `ArrayList` mutable và hoàn toàn có thể chỉnh sửa bình thường."
+          - id: C
+            answer: "`snap` giữ các phần tử tại thời điểm gọi `copyOf`."
+            explanation: "Đúng vì từ Java 10, `List.copyOf(Collection)` tạo một danh sách unmodifiable độc lập chứa các tham chiếu phần tử tại thời điểm sao chép, nên các lần `add`/`remove` sau đó trên `source` không ảnh hưởng tới `snap`."
+          - id: D
+            answer: "`snap` sẽ tự phản ánh phần tử vừa thêm vào `source`."
+            explanation: "Sai vì phản ánh thay đổi trên `source` là hành vi của wrapper view (`Collections.unmodifiableList`), không phải `List.copyOf`."
+        correctAnswerId: C
+
+      - index: 1
+        question: "Tạo `view = Collections.unmodifiableList(source)` rồi thêm phần tử vào `source`. Điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`view` phản ánh phần tử mới trong `source`."
+            explanation: "Đúng vì `Collections.unmodifiableList(source)` chỉ tạo lớp vỏ bọc chỉ đọc trỏ trực tiếp tới `source`, nên mọi thay đổi thực hiện qua `source` vẫn hiển thị qua `view`."
+          - id: B
+            answer: "`view` tự tách khỏi nguồn sau lần chỉnh sửa."
+            explanation: "Sai vì `view` không bao giờ tự sao chép dữ liệu khi `source` bị chỉnh sửa."
+          - id: C
+            answer: "`view` tự biến thành bản sao qua `List.copyOf`."
+            explanation: "Sai vì đây là hai cơ chế tách biệt: `Collections.unmodifiableList` bọc tham chiếu gốc, còn `List.copyOf` (Java 10+) tạo bản sao độc lập."
+          - id: D
+            answer: "`view` luôn giữ đúng ảnh chụp của lúc tạo."
+            explanation: "Sai vì `Collections.unmodifiableList` không phải snapshot; muốn có ảnh chụp bất biến tách rời khỏi `source` cần dùng `List.copyOf`."
+        correctAnswerId: A
+
+      - index: 2
+        question: "`List.copyOf(Arrays.asList(\"a\", null))` có kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua `null` và chỉ lưu phần tử `\"a\"`."
+            explanation: "Sai vì `List.copyOf` không âm thầm lọc bỏ phần tử `null`."
+          - id: B
+            answer: "Trả về danh sách bất biến chứa cả `null`."
+            explanation: "Sai vì mọi unmodifiable collection tạo bởi `List.of`/`List.copyOf` đều từ chối phần tử `null`."
+          - id: C
+            answer: "Ném `IllegalArgumentException` vì có `null`."
+            explanation: "Sai vì vi phạm ràng buộc cấm `null` của `List.copyOf` ném `NullPointerException`, không phải `IllegalArgumentException`."
+          - id: D
+            answer: "Ném `NullPointerException` vì có `null`."
+            explanation: "Đúng vì theo hợp đồng của `List.copyOf(Collection)`, nếu bản thân collection truyền vào là `null` hoặc chứa bất kỳ phần tử `null` nào thì phương thức sẽ ném `NullPointerException`."
+        correctAnswerId: D
+
+      - index: 3
+        question: "Với `List.copyOf(List.of(\"x\", \"x\"))`, điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tự bỏ một phần tử `\"x\"` vì chúng trùng nhau."
+            explanation: "Sai vì `List` giữ nguyên các phần tử trùng lặp theo thứ tự; chỉ `Set.copyOf` mới loại bỏ phần tử trùng."
+          - id: B
+            answer: "Ném `IllegalArgumentException` do trùng phần tử."
+            explanation: "Sai vì danh sách (`List`) hoàn toàn cho phép các phần tử trùng nhau."
+          - id: C
+            answer: "Giữ hai phần tử `\"x\"` theo đúng thứ tự ban đầu."
+            explanation: "Đúng vì `List.copyOf` bảo toàn tất cả phần tử (kể cả phần tử trùng) và đúng thứ tự lặp của collection đầu vào (và nếu đầu vào đã là unmodifiable list chuẩn như `List.of(...)` thì có thể trả về luôn chính instance đó)."
+          - id: D
+            answer: "Đảo thứ tự vì danh sách kết quả bất biến."
+            explanation: "Sai vì `List.copyOf` không bao giờ đảo thứ tự phần tử."
+        correctAnswerId: C
+
+      - index: 4
+        question: "`Set.copyOf(List.of(\"x\", \"x\"))` trả về kết quả nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ném `IllegalArgumentException` do phần tử trùng."
+            explanation: "Sai vì khác với `Set.of(\"x\", \"x\")` vốn ném `IllegalArgumentException` khi truyền trực tiếp đối số trùng, `Set.copyOf(Collection)` chấp nhận collection nguồn có phần tử trùng và tự loại trùng."
+          - id: B
+            answer: "Một `Set` chỉ chứa một phần tử `\"x\"`."
+            explanation: "Đúng vì theo Javadoc của `Set.copyOf`, nếu collection nguồn chứa các phần tử trùng nhau theo `equals`, tập unmodifiable trả về chỉ giữ lại một phần tử đại diện."
+          - id: C
+            answer: "Một `Set` chứa hai bản sao phần tử `\"x\"`."
+            explanation: "Sai vì `Set` không thể chứa hai phần tử bằng nhau theo `equals`."
+          - id: D
+            answer: "Ném `UnsupportedOperationException` lúc khởi tạo."
+            explanation: "Sai vì `Set.copyOf` chỉ tạo ra tập hợp unmodifiable; `UnsupportedOperationException` chỉ phát sinh nếu sau đó cố sửa tập trả về."
+        correctAnswerId: B
+
+      - index: 5
+        question: "Khi collection đầu vào của `Set.copyOf` chứa `null`, kết quả nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ qua phần tử `null` và tiếp tục tạo."
+            explanation: "Sai vì `Set.copyOf` không lọc bỏ `null` một cách âm thầm."
+          - id: B
+            answer: "Ném `NullPointerException` lúc tạo `Set`."
+            explanation: "Đúng vì cũng giống `Set.of`, `Set.copyOf` không cho phép phần tử `null` và sẽ ném `NullPointerException` ngay khi gặp `null` trong collection đầu vào."
+          - id: C
+            answer: "Ném `ClassCastException` vì phần tử `null`."
+            explanation: "Sai vì lỗi chuẩn là `NullPointerException`, không phải `ClassCastException`."
+          - id: D
+            answer: "Giữ lại một phần tử `null` trong `Set`."
+            explanation: "Sai vì các unmodifiable `Set` từ Java 9/10+ tuyệt đối không chứa phần tử `null`."
+        correctAnswerId: B
+
+      - index: 6
+        question: "Điều gì xảy ra nếu `Map.copyOf(source)` nhận Map có khóa `null`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ném `NullPointerException` khi sao chép."
+            explanation: "Đúng vì `Map.copyOf` không cho phép cả khóa `null` lẫn giá trị `null` (khác với `HashMap`), nên sẽ ném `NullPointerException` ngay khi sao chép."
+          - id: B
+            answer: "Giữ nguyên khóa `null` trong Map bất biến."
+            explanation: "Sai vì các unmodifiable `Map` của `Map.of`/`Map.copyOf` nghiêm cấm khóa và giá trị `null`."
+          - id: C
+            answer: "Đổi khóa `null` thành chuỗi `\"null\"`."
+            explanation: "Sai vì `Map.copyOf` không tự chuyển đổi `null` thành chuỗi."
+          - id: D
+            answer: "Bỏ khóa `null` và giữ các entry còn lại."
+            explanation: "Sai vì `Map.copyOf` ném lỗi ngay khi phát hiện khóa hoặc giá trị `null` chứ không bỏ qua."
+        correctAnswerId: A
+
+      - index: 7
+        question: "Nếu Map nguồn có `a -> 1` và `b -> 1`, `Map.copyOf` xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ném `IllegalStateException` vì giá trị trùng."
+            explanation: "Sai vì `Map` chỉ yêu cầu khóa duy nhất; các khóa khác nhau hoàn toàn có thể ánh xạ tới cùng một giá trị."
+          - id: B
+            answer: "Loại một entry do hai giá trị trùng nhau."
+            explanation: "Sai vì `Map.copyOf` không loại bỏ entry dựa trên giá trị trùng."
+          - id: C
+            answer: "Giữ cả hai entry vì các khóa vẫn khác nhau."
+            explanation: "Đúng vì `a` và `b` là hai khóa phân biệt nên cả hai cặp `a -> 1` và `b -> 1` đều hợp lệ và được giữ nguyên trong `Map` kết quả."
+          - id: D
+            answer: "Gộp hai khóa thành một entry chung."
+            explanation: "Sai vì mỗi khóa trong `Map` là một entry riêng biệt."
+        correctAnswerId: C
+
+      - index: 8
+        question: "Với kết quả `Map.copyOf(linkedMap)`, có thể dựa vào thứ tự duyệt nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Thứ tự duyệt entry không được bảo đảm."
+            explanation: "Đúng vì theo đặc tả của `Map.copyOf` (và `Map.of`/`Set.of`), thứ tự duyệt phần tử không được định nghĩa và thậm chí có thể ngẫu nhiên hóa giữa các lần chạy JVM để tránh phụ thuộc ngầm vào thứ tự."
+          - id: B
+            answer: "Luôn theo thứ tự tự nhiên của các khóa."
+            explanation: "Sai vì `Map.copyOf` trả về unmodifiable `Map` dựa trên bảng băm mở chứ không sắp xếp theo `Comparable` như `TreeMap`."
+          - id: C
+            answer: "Luôn theo thứ tự đã chèn vào `linkedMap`."
+            explanation: "Sai vì `Map.copyOf` không bảo toàn thứ tự chèn của `LinkedHashMap` (muốn giữ thứ tự bất biến cần dùng `Collections.unmodifiableMap(new LinkedHashMap<>(linkedMap))` hoặc `SequencedMap` đọc chỉ đọc trên JDK 21+)."
+          - id: D
+            answer: "Luôn theo thứ tự tăng của `hashCode`."
+            explanation: "Sai vì `Map.copyOf` cố ý không cam kết bất kỳ thứ tự duyệt xác định nào."
+        correctAnswerId: A
+
+      - index: 9
+        question: "`List.copyOf` chứa một `StringBuilder` rồi đối tượng đó được `append`. Điều gì đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`copyOf` đã tạo bản sao sâu của `StringBuilder`."
+            explanation: "Sai vì `List.copyOf` chỉ sao chép nông (shallow copy) danh sách các tham chiếu phần tử chứ không clone từng đối tượng bên trong."
+          - id: B
+            answer: "Bản sao ngăn mọi lệnh `append` trên phần tử."
+            explanation: "Sai vì `List.copyOf` chỉ khóa cấu trúc của bản thân danh sách (`add`/`set`/`remove`), không khóa được trạng thái nội tại của các phần tử mutable."
+          - id: C
+            answer: "Lệnh `append` ném `UnsupportedOperationException`."
+            explanation: "Sai vì `StringBuilder.append` là phương thức của `StringBuilder` và vẫn chạy bình thường."
+          - id: D
+            answer: "Nội dung phần tử vẫn có thể thay đổi."
+            explanation: "Đúng vì `List.copyOf` tạo shallowly immutable (unmodifiable) list: cấu trúc danh sách không thể sửa đổi, nhưng nếu phần tử bên trong là đối tượng mutable như `StringBuilder` thì trạng thái bên trong nó vẫn đổi được."
+        correctAnswerId: D
+
+      - index: 10
+        question: "`Map.copyOf` nhận Map có giá trị là một `ArrayList` mutable. Sau đó sửa `ArrayList` thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Map kết quả tự sao chép sâu mọi phần tử của list."
+            explanation: "Sai vì `Map.copyOf` chỉ sao chép nông các cặp key-value tham chiếu, không tự sao chép sâu các `ArrayList` nằm ở phần value."
+          - id: B
+            answer: "Sửa list bị cấm vì Map kết quả là unmodifiable."
+            explanation: "Sai vì tính unmodifiable chỉ áp dụng cho các thao tác trên bản thân `Map` (`put`, `remove`, `clear`), không áp dụng lên `ArrayList` value."
+          - id: C
+            answer: "Map kết quả tự xóa entry chứa list bị sửa."
+            explanation: "Sai vì việc sửa value `ArrayList` không làm `Map` tự xóa entry đó."
+          - id: D
+            answer: "List làm giá trị trong Map kết quả vẫn có thể đổi."
+            explanation: "Đúng vì `Map.copyOf` thực hiện shallow copy; nếu muốn bất biến sâu hoàn toàn thì các value cũng phải là bất biến (như sao chép trước bằng `List.copyOf`)."
+        correctAnswerId: D
+
+      - index: 11
+        question: "Nên dựa vào điều gì về danh tính đối tượng trả về từ `List.copyOf(input)`?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Luôn tạo một đối tượng khác với `input`."
+            explanation: "Sai vì nếu `input` vốn đã là một unmodifiable list được tạo bởi `List.of` hoặc `List.copyOf`, JVM thường trả về luôn chính `input` mà không cấp phát bản sao mới."
+          - id: B
+            answer: "Kết quả luôn là instance của một `ArrayList`."
+            explanation: "Sai vì `List.copyOf` trả về các lớp nội bộ tối ưu như `ImmutableCollections.ListN` hoặc `List12`, không phải `ArrayList`."
+          - id: C
+            answer: "Không có bảo đảm về identity của kết quả."
+            explanation: "Đúng vì đặc tả `List.copyOf` nêu rõ không cam kết trả về instance mới hay tái sử dụng `input` (chẳng hạn khi `input` đã là unmodifiable list chuẩn), nên tuyệt đối không dựa vào phép so sánh `==` hoặc khóa `synchronized` trên kết quả trả về."
+          - id: D
+            answer: "Luôn trả về chính đối tượng `input`."
+            explanation: "Sai vì nếu `input` là `ArrayList` hoặc `Collections.unmodifiableList(...)`, `List.copyOf` bắt buộc phải tạo instance mới để bảo đảm không đổi theo nguồn."
+        correctAnswerId: C
+
+      - index: 12
+        question: "Với `var fixed = Map.copyOf(source); fixed.put(\"k\", 1);`, điều gì xảy ra?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "`put` làm Map tự chuyển thành `HashMap`."
+            explanation: "Sai vì unmodifiable `Map` không bao giờ tự chuyển thành `HashMap` khi bị gọi phương thức ghi."
+          - id: B
+            answer: "`put` ném `UnsupportedOperationException`."
+            explanation: "Đúng vì `Map.copyOf` trả về unmodifiable `Map`; mọi thao tác thay đổi cấu trúc như `put`, `remove`, `replace`, `clear` đều ném `UnsupportedOperationException` lúc chạy."
+          - id: C
+            answer: "`put` thêm entry vào `source` thông qua view."
+            explanation: "Sai vì `fixed` là bản sao tách biệt và chỉ đọc, không ghi ngược về `source`."
+          - id: D
+            answer: "`put` trả `null` và bỏ qua yêu cầu thay đổi."
+            explanation: "Sai vì phương thức sẽ ném `UnsupportedOperationException` chứ không trả `null` âm thầm."
+        correctAnswerId: B
+
+  - groupID: 4
+    groupName: "Stream Collectors bất biến"
+    questions:
+      - index: 0
+        question: "`Stream.of(\"a\", \"b\").collect(Collectors.toUnmodifiableList())` bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không bảo đảm thứ tự nhưng cho phép thêm phần tử."
+            explanation: "Sai vì `toUnmodifiableList()` bảo toàn thứ tự gặp (encounter order) và nghiêm cấm mọi thao tác sửa đổi danh sách."
+          - id: B
+            answer: "Giữ thứ tự gặp và không cho sửa danh sách."
+            explanation: "Đúng vì từ Java 10, `Collectors.toUnmodifiableList()` thu thập các phần tử theo đúng encounter order của stream vào một `List` bất biến cấu trúc (từ Java 16+ còn có dạng ngắn gọn `.toList()` trực tiếp trên `Stream`)."
+          - id: C
+            answer: "Sắp xếp tăng dần và cho phép sửa danh sách."
+            explanation: "Sai vì collector này không tự sắp xếp phần tử và kết quả là không thể sửa đổi."
+          - id: D
+            answer: "Đảo thứ tự gặp phần tử và không cho sửa."
+            explanation: "Sai vì thứ tự phần tử được giữ nguyên theo stream chứ không bị đảo ngược."
+        correctAnswerId: B
+
+      - index: 1
+        question: "`Stream.of(\"a\", null).collect(Collectors.toUnmodifiableList())` có kết quả gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Bỏ `null` và trả về danh sách chỉ có `\"a\"`."
+            explanation: "Sai vì `Collectors.toUnmodifiableList()` không lọc bỏ `null` (muốn lọc cần `.filter(Objects::nonNull)` trước)."
+          - id: B
+            answer: "Ném `IllegalStateException` vì có giá trị rỗng."
+            explanation: "Sai vì gặp `null` trong collector bất biến của Java 10 sẽ ném `NullPointerException`, không phải `IllegalStateException`."
+          - id: C
+            answer: "Tạo danh sách bất biến chứa nguyên giá trị `null`."
+            explanation: "Sai vì `Collectors.toUnmodifiableList()` dựa trên `List.of`/`List.copyOf` nên cấm phần tử `null` (điểm này cũng khác với `Stream.toList()` ở Java 16+ vốn cho phép `null`)."
+          - id: D
+            answer: "Ném `NullPointerException` do gặp `null`."
+            explanation: "Đúng vì `Collectors.toUnmodifiableList()` không cho phép phần tử `null` và sẽ ném `NullPointerException` khi thu thập phần tử `null`."
+        correctAnswerId: D
+
+      - index: 2
+        question: "`Stream.of(\"a\", \"a\", \"b\").collect(Collectors.toUnmodifiableSet())` xử lý trùng lặp ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Collector ném `IllegalStateException` vì có trùng."
+            explanation: "Sai vì `Collectors.toUnmodifiableSet()` chấp nhận phần tử trùng lặp trong stream và tự loại trùng."
+          - id: B
+            answer: "Tập kết quả vẫn giữ hai bản sao giá trị `\"a\"`."
+            explanation: "Sai vì đặc tính của `Set` là không chứa phần tử trùng lặp theo `equals`."
+          - id: C
+            answer: "Kết quả chỉ có hai giá trị phân biệt `\"a\"` và `\"b\"`."
+            explanation: "Đúng vì `Collectors.toUnmodifiableSet()` gom phần tử vào tập hợp trung gian rồi tạo unmodifiable `Set` (qua `Set.of`/`Set.copyOf`), chỉ giữ các phần tử duy nhất `\"a\"` và `\"b\"`."
+          - id: D
+            answer: "Collector tự đổi thành `List` để giữ phần tử."
+            explanation: "Sai vì kiểu trả về của collector này là `Set`, không đổi thành `List`."
+        correctAnswerId: C
+
+      - index: 3
+        question: "Dùng `Collectors.toUnmodifiableMap(k, v)` với hai phần tử sinh cùng khóa thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giữ entry cuối cùng và ghi đè entry trước."
+            explanation: "Sai vì overload 2 tham số của `toUnmodifiableMap` không tự ghi đè mà báo lỗi trùng khóa (muốn ghi đè phải truyền thêm merge function `(v1, v2) -> v2`)."
+          - id: B
+            answer: "Giữ entry đầu tiên và bỏ qua entry sau."
+            explanation: "Sai vì không có merge function mặc định để chọn giữ entry đầu tiên."
+          - id: C
+            answer: "Tạo hai entry độc lập cho cùng một khóa."
+            explanation: "Sai vì `Map` không thể chứa hai entry trùng khóa."
+          - id: D
+            answer: "Ném `IllegalStateException` vì khóa trùng."
+            explanation: "Đúng vì tương tự `Collectors.toMap(k, v)`, overload hai tham số của `Collectors.toUnmodifiableMap` ném `IllegalStateException` (Duplicate key) nếu hai phần tử ánh xạ ra cùng một khóa."
+        correctAnswerId: D
+
+      - index: 4
+        question: "Muốn xử lý khóa trùng khi thu thập vào unmodifiable Map, dùng cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Dùng overload nhận thêm hàm merge cho khóa trùng."
+            explanation: "Đúng vì `Collectors.toUnmodifiableMap(keyMapper, valueMapper, mergeFunction)` (overload 3 tham số `BinaryOperator<V>`) cho phép quy định cách gộp hai giá trị khi trùng khóa trước khi đóng băng thành unmodifiable `Map`."
+          - id: B
+            answer: "Dùng `toUnmodifiableSet` để giữ mọi cặp khóa."
+            explanation: "Sai vì `toUnmodifiableSet` thu thập thành `Set` chứ không tạo `Map`."
+          - id: C
+            answer: "Dùng overload hai tham số rồi tự gọi `put` để merge."
+            explanation: "Sai vì overload hai tham số đã ném `IllegalStateException` ngay trong quá trình `collect`, và `Map` kết quả cũng không cho gọi `put`."
+          - id: D
+            answer: "Dùng `List.copyOf` để gộp các entry trùng."
+            explanation: "Sai vì `List.copyOf` tạo `List` chứ không phải cơ chế merge entry cho `Map`."
+        correctAnswerId: A
+
+      - index: 5
+        question: "Với `Collectors.toUnmodifiableMap(k, v)`, nếu `v` ánh xạ thành `null` thì sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Ghi entry với giá trị `null` vào Map kết quả."
+            explanation: "Sai vì `Collectors.toUnmodifiableMap` không cho phép cả key `null` lẫn value `null`."
+          - id: B
+            answer: "Tự bỏ entry có giá trị `null` khỏi Map."
+            explanation: "Sai vì collector không tự lọc bỏ entry có value `null`."
+          - id: C
+            answer: "Chuyển giá trị `null` thành chuỗi rỗng."
+            explanation: "Sai vì không có cơ chế tự động thay `null` bằng chuỗi rỗng."
+          - id: D
+            answer: "Ném `NullPointerException` khi collect."
+            explanation: "Đúng vì `toUnmodifiableMap` gọi `Objects.requireNonNull` trên cả khóa lẫn giá trị (cũng như kết quả của `Map.ofEntries`), nên trả về `null` từ `valueMapper` sẽ ném `NullPointerException`."
+        correctAnswerId: D
+
+      - index: 6
+        question: "Sự khác biệt chắc chắn giữa `Collectors.toList()` và `Collectors.toUnmodifiableList()` là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Cả hai đều bảo đảm trả về danh sách có thể sửa."
+            explanation: "Sai vì `toUnmodifiableList()` bảo đảm KHÔNG thể sửa, còn `Collectors.toList()` không đưa ra cam kết về khả năng thay đổi (mutability)."
+          - id: B
+            answer: "Chỉ `toUnmodifiableList()` bảo đảm không thể sửa."
+            explanation: "Đúng vì Javadoc của `Collectors.toList()` nêu rõ không có bảo đảm về loại, tính mutable hay thread-safety của `List` trả về (dù thực tế thường là `ArrayList`), trong khi `toUnmodifiableList()` cam kết trả về unmodifiable `List` (và không chứa `null`)."
+          - id: C
+            answer: "Collector thứ hai luôn giữ nguyên list nguồn."
+            explanation: "Sai vì `Stream` có thể xuất phát từ nhiều nguồn khác nhau (mảng, tệp, generator...) chứ không phải lúc nào cũng là một list nguồn."
+          - id: D
+            answer: "Collector thứ nhất luôn tạo một `ArrayList`."
+            explanation: "Sai vì về mặt hợp đồng API, `Collectors.toList()` không cam kết kiểu trả về cụ thể phải là `ArrayList` (nếu cần chắc chắn `ArrayList` mutable, nên dùng `Collectors.toCollection(ArrayList::new)`)."
+        correctAnswerId: B
+
+  - groupID: 5
+    groupName: "API tiện ích Optional, Reader và ByteArrayOutputStream"
+    questions:
+      - index: 0
+        question: "Gọi `Optional.empty().orElseThrow()` không truyền tham số sẽ làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Tạo `Optional.empty()` mới rồi trả về."
+            explanation: "Sai vì `orElseThrow()` trả về giá trị kiểu `T` bên trong `Optional` nếu có, hoặc ném ngoại lệ nếu rỗng."
+          - id: B
+            answer: "Ném `IllegalArgumentException` khi Optional rỗng."
+            explanation: "Sai vì ngoại lệ mặc định của `Optional.orElseThrow()` (Java 10+) là `NoSuchElementException`, khớp với `get()` nhưng rõ ý định hơn."
+          - id: C
+            answer: "Trả về `null` khi Optional không có giá trị."
+            explanation: "Sai vì `orElse(null)` mới trả về `null`, còn `orElseThrow()` ném ngoại lệ khi rỗng."
+          - id: D
+            answer: "Ném `NoSuchElementException` khi Optional rỗng."
+            explanation: "Đúng vì từ Java 10, `Optional.orElseThrow()` (không tham số) được bổ sung làm phương thức thay thế dễ đọc hơn cho `Optional.get()`, trả về giá trị nếu tồn tại hoặc ném `NoSuchElementException` nếu rỗng."
+        correctAnswerId: D
+
+      - index: 1
+        question: "`Reader.transferTo(Writer)` trả về giá trị biểu thị điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Số ký tự đã chuyển, dưới dạng `long`."
+            explanation: "Đúng vì `Reader` và `Writer` làm việc trên luồng ký tự (`char`), nên `long transferTo(Writer out)` đọc toàn bộ ký tự từ `Reader` ghi sang `Writer` và trả về tổng số ký tự đã chuyển kiểu `long`."
+          - id: B
+            answer: "Số byte đã chuyển, dưới dạng `long`."
+            explanation: "Sai vì `InputStream.transferTo(OutputStream)` (Java 9) mới trả về số byte, còn `Reader.transferTo(Writer)` (Java 10) đếm số ký tự (`char`)."
+          - id: C
+            answer: "Số lần gọi `write()` đã thực hiện trên `Writer`."
+            explanation: "Sai vì giá trị trả về phản ánh tổng số ký tự đã truyền chứ không phải số lần gọi hàm đệm `write()`."
+          - id: D
+            answer: "Số dòng đã chuyển, dưới dạng `int`."
+            explanation: "Sai vì `transferTo` truyền luồng ký tự liên tục chứ không tách theo dòng hay trả kiểu `int`."
+        correctAnswerId: A
+
+      - index: 2
+        question: "Về quản lý tài nguyên, `reader.transferTo(writer)` bảo đảm điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Không tự đóng đối tượng đọc hay ghi."
+            explanation: "Đúng vì theo Javadoc của `Reader.transferTo(Writer)`, phương thức không đóng `Reader` hay `Writer` sau khi truyền xong (hay khi xảy ra `IOException`), nên caller phải tự quản lý vòng đời đóng bằng `try-with-resources`."
+          - id: B
+            answer: "Tự đóng cả hai ngay cả khi bị lỗi."
+            explanation: "Sai vì `transferTo` không đóng bất kỳ luồng nào để tránh đóng nhầm luồng còn dùng tiếp (như `StringWriter` hoặc `System.out`)."
+          - id: C
+            answer: "Tự đóng `writer` sau khi chuyển xong."
+            explanation: "Sai vì `writer` vẫn mở sau khi `transferTo` hoàn tất."
+          - id: D
+            answer: "Tự đóng `reader` sau khi chuyển xong."
+            explanation: "Sai vì `reader` cũng không được tự động đóng bởi `transferTo`."
+        correctAnswerId: A
+
+      - index: 3
+        question: "`ByteArrayOutputStream.toString(StandardCharsets.UTF_8)` dùng cách giải mã nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: A
+            answer: "Giải mã các byte bằng charset mặc định của JVM."
+            explanation: "Sai vì `toString()` không tham số mới dùng charset mặc định của nền tảng (trước JDK 18 có thể phụ thuộc OS locale), còn overload Java 10 nhận tường minh đối tượng `Charset`."
+          - id: B
+            answer: "Trả về chuỗi ký tự đã ghi mà không giải mã."
+            explanation: "Sai vì `ByteArrayOutputStream` lưu mảng `byte[]` thô, bắt buộc phải giải mã qua `Charset` mới thành `String`."
+          - id: C
+            answer: "Giải mã theo `UTF_8` được truyền vào."
+            explanation: "Đúng vì overload `toString(Charset)` bổ sung từ Java 10 cho phép truyền trực tiếp `StandardCharsets.UTF_8` an toàn kiểu (thay vì truyền tên chuỗi `UTF-8` có nguy cơ ném checked `UnsupportedEncodingException` như overload cũ)."
+          - id: D
+            answer: "Chuyển mỗi byte thành hai chữ số thập lục phân."
+            explanation: "Sai vì chuyển byte sang chuỗi hex là chức năng của `java.util.HexFormat` (Java 17+), không phải `ByteArrayOutputStream.toString(Charset)`."
+        correctAnswerId: C

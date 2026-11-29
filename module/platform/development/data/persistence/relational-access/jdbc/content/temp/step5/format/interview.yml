@@ -1,0 +1,1593 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Kiến trúc JDBC, Driver, DataSource & Quản lý kết nối"
+    questions:
+      - index: 0
+        question: "Bạn giải thích vai trò của JDBC trong kiến trúc ứng dụng Java và điểm khác biệt so với ORM như thế nào?"
+        knowledge: "Vai trò của JDBC như tầng đặc tả chuẩn hóa truy cập CSDL quan hệ mức thấp (gửi SQL trực tiếp, kiểm soát hoàn toàn câu truy vấn, mapping thủ công và giao dịch), khác biệt với ORM (quản lý vòng đời entity, cache cấp 1, sinh SQL tự động và ánh xạ quan hệ đối tượng)."
+        answer: |
+          **Trả lời trực diện:**
+          JDBC (Java Database Connectivity) là tầng API chuẩn mức thấp của JDK giúp ứng dụng Java giao tiếp trực tiếp với cơ sở dữ liệu quan hệ bằng SQL mà không phụ thuộc vào từng driver riêng lẻ. Các framework cấp cao hơn như JdbcTemplate, MyBatis hay Hibernate/JPA đều xây dựng bên trên nền tảng JDBC.
+
+          **Giải thích cơ chế & so sánh JDBC vs ORM (JPA/Hibernate):**
+
+          | Tiêu chí | JDBC thuần | ORM (JPA / Hibernate) |
+          |---|---|---|
+          | **Mức trừu tượng** | Mức thấp: viết SQL tường minh, tự quản lý `Connection`, `PreparedStatement`, `ResultSet`. | Mức cao: làm việc với Entity/Object, framework tự sinh phần lớn SQL. |
+          | **Vòng đời & Cache** | Không có dirty checking hay cache cấp 1; mỗi truy vấn phản ánh trực tiếp dữ liệu DB. | Có Persistence Context (L1 cache), dirty checking, lazy loading quan hệ. |
+          | **Kiểm soát hiệu năng** | Kiểm soát tuyệt đối từng câu SQL, batching và lượng cột đọc về. | Dễ gặp N+1 query hoặc fetch thừa nếu cấu hình mapping chưa chuẩn. |
+          | **Công sức bảo trì** | Nhiều code boilerplate ánh xạ cột sang DTO/domain object. | Giảm boilerplate CRUD nhưng cần hiểu sâu cơ chế proxy, flush và locking. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          try (Connection conn = dataSource.getConnection();
+               PreparedStatement ps = conn.prepareStatement("SELECT id, total FROM orders WHERE id = ?")) {
+              ps.setLong(1, 1001L);
+              try (ResultSet rs = ps.executeQuery()) {
+                  if (rs.next()) return new OrderDto(rs.getLong("id"), rs.getBigDecimal("total"));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng trả lời "ORM thay thế hoàn toàn JDBC": ngay cả dự án dùng JPA vẫn thường xuyên kết hợp JDBC/JdbcTemplate cho báo cáo phức tạp, batch insert lớn hoặc bulk update vì kiểm soát SQL và bộ nhớ tốt hơn.
+          - Nên nhấn mạnh rằng JDBC không chỉ là thư viện đọc ghi dữ liệu mà còn là tầng chuẩn hóa `DataSource`, transaction và `SQLException` của hệ sinh thái Java.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn JDBC driver và thiết lập URL kết nối cho từng hệ quản trị cơ sở dữ liệu theo tiêu chí nào?"
+        knowledge: "Phân loại JDBC driver (chủ yếu Type 4 pure-Java giao tiếp trực tiếp giao thức mạng của DBMS), quy ước chuỗi JDBC URL theo subprotocol/host/port/database, các thuộc tính kết nối (charset, SSL, timeout) và sự tương thích phiên bản driver với JDK và server CSDL."
+        answer: |
+          **Trả lời trực diện:**
+          Khi chọn JDBC driver, mình ưu tiên **Type 4 (Pure Java / Thin Driver)** chính chủ của từng DBMS vì giao tiếp trực tiếp qua TCP bằng mã Java thuần, không phụ thuộc thư viện native theo hệ điều hành, đồng thời đối chiếu chặt ma trận tương thích giữa phiên bản driver, JDK và database server.
+
+          **Tiêu chí lựa chọn & cấu trúc JDBC URL:**
+          - **Loại driver:** Tránh Type 1 (JDBC-ODBC đã bỏ) và Type 2 (native C/C++ gây phụ thuộc OS/CPU); chỉ chọn Type 4 có hỗ trợ JDBC 4.2+ (tự đăng ký qua `ServiceLoader` và hỗ trợ `java.time`).
+          - **Ma trận tương thích:** Kiểm tra driver có biên dịch phù hợp với JDK runtime và hỗ trợ đầy đủ giao thức/chứng thực của server DBMS mục tiêu (ví dụ `caching_sha2_password` trên MySQL 8 hay SCRAM-SHA-256 trên PostgreSQL).
+          - **Cấu trúc JDBC URL chuẩn:** `jdbc:<subprotocol>://<host>:<port>/<database>?<properties>` — luôn cấu hình tường minh bảng mã (`UTF-8`), chế độ TLS/SSL, múi giờ và các timeout mạng thay vì phó mặc giá trị mặc định dễ đổi giữa các bản driver.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          # PostgreSQL (bật TLS xác minh chứng chỉ + timeout mạng)
+          jdbc:postgresql://db.prod.internal:5432/orders?sslmode=verify-full&connectTimeout=5&socketTimeout=30
+
+          # MySQL 8 (tường minh UTF-8, múi giờ UTC, tối ưu batch)
+          jdbc:mysql://db.prod.internal:3306/orders?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC&sslMode=VERIFY_IDENTITY
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy driver cũ vs DB mới (và ngược lại):** Nâng cấp major version của JDBC driver (ví dụ MySQL Connector/J 5.1 lên 8.x) thường đổi giá trị mặc định của `useSSL`, `serverTimezone` hoặc mapping `TINYINT(1)`/`LocalDateTime`, nên phải kiểm thử trên ma trận các bản DBMS hỗ trợ.
+          - Trên PostgreSQL nếu cần tối ưu insert batch, thuộc tính `reWriteBatchedInserts=true` ảnh hưởng rất lớn tới thông lượng.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn so sánh DriverManager với DataSource về cấu hình, kiểm thử và quản lý kết nối như thế nào?"
+        knowledge: "Khác biệt giữa DriverManager (lớp tĩnh tạo kết nối vật lý mới mỗi lần gọi, phụ thuộc driver đăng ký toàn cục, khó mock) và DataSource (interface chuẩn hỗ trợ dependency injection, connection pooling, cấu hình tập trung, JNDI/DataSource mock trong test và kết nối phân tán)."
+        answer: |
+          **Trả lời trực diện:**
+          `DriverManager` là lớp tiện ích tĩnh mở một kết nối TCP vật lý mới mỗi lần gọi `getConnection()`, còn `DataSource` (`javax.sql.DataSource`) là một interface chuẩn hỗ trợ Dependency Injection, connection pooling và quản lý kết nối tập trung cho môi trường ứng dụng thực tế.
+
+          **Bảng so sánh DriverManager vs DataSource:**
+
+          | Tiêu chí | `DriverManager` | `DataSource` |
+          |---|---|---|
+          | **Quản lý kết nối** | Tạo mới hoàn toàn mỗi lần gọi -> tốn handshake TCP + auth trên DB. | Thường được triển khai bởi pool (HikariCP, Tomcat Pool) để tái sử dụng kết nối. |
+          | **Kiến trúc & Cấu hình** | Gọi tĩnh `DriverManager.getConnection(url, user, pass)`, rải rác thông số. | Interface tiêm qua constructor/DI, tách cấu hình khỏi mã nghiệp vụ. |
+          | **Khả năng kiểm thử (Testability)** | Khó mock/thay thế; gắn chặt với driver toàn cục. | Dễ tráo bằng Testcontainers `DataSource` hoặc mock/proxy (như P6Spy). |
+          | **Mở rộng nâng cao** | Không hỗ trợ sẵn pooling hay XA/distributed transaction. | Có `ConnectionPoolDataSource` và `XADataSource` cho giao dịch phân tán. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Nên dùng DataSource tiêm qua constructor thay vì gọi tĩnh DriverManager
+          public class OrderDao {
+              private final DataSource dataSource;
+              public OrderDao(DataSource dataSource) { this.dataSource = dataSource; }
+
+              public int countOrders() throws SQLException {
+                  try (Connection conn = dataSource.getConnection();
+                       PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM orders");
+                       ResultSet rs = ps.executeQuery()) {
+                      return rs.next() ? rs.getInt(1) : 0;
+                  }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong ứng dụng production hiện đại, không bao giờ dùng `DriverManager` trực tiếp ở tầng DAO/Service (ngay cả `DriverManagerDataSource` của Spring chỉ dùng cho test đơn giản vì nó không có pooling!).
+          - Ngoài tính tái sử dụng kết nối, `DataSource` còn là điểm móc chuẩn để gắn thêm metric, leak detection và read/write routing.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn mô tả vòng đời một Connection khi ứng dụng lấy từ connection pool và trả về pool ra sao?"
+        knowledge: "Cơ chế mượn-trả của connection pool (như HikariCP): pool mở sẵn kết nối vật lý đắt đỏ, getConnection() cấp lớp proxy/wrapper và theo dõi trạng thái mượn, còn close() trên wrapper chỉ đặt lại trạng thái kết nối và trả về hàng đợi tái sử dụng thay vì đóng socket TCP."
+        answer: |
+          **Trả lời trực diện:**
+          Với connection pool (như HikariCP), ứng dụng không tự đóng/mở kết nối TCP vật lý tới DB mà chỉ **mượn** một lớp bọc (proxy/wrapper) khi gọi `dataSource.getConnection()` và **trả về pool** khi gọi `connection.close()`.
+
+          **Các bước trong vòng đời mượn – trả:**
+          1. **Khởi tạo pool:** Pool mở trước một số kết nối vật lý (theo `minimumIdle`) và giữ kết nối TCP + phiên xác thực DB sống sẵn.
+          2. **Mượn kết nối (`getConnection()`):** Pool chọn một kết nối rảnh, kiểm tra tính sống (keepalive/validation nếu vượt ngưỡng idle), đánh dấu trạng thái `IN_USE` và trả về đối tượng proxy/wrapper cho ứng dụng. Nếu pool hết kết nối, luồng chờ tối đa `connectionTimeout` rồi ném `SQLException`.
+          3. **Thực thi SQL:** Ứng dụng chạy truy vấn/transaction qua proxy; mọi `Statement`/`ResultSet` tạo ra được pool theo dõi để dọn nếu cần.
+          4. **Trả về pool (`close()`):** Gọi `close()` trên wrapper **không đóng socket TCP** mà kích hoạt reset trạng thái (rollback transaction dở nếu chưa commit, khôi phục `autoCommit`, `readOnly`, đóng statement sót) rồi đưa kết nối vật lý quay lại hàng đợi `IDLE`.
+          5. **Loại bỏ vật lý (Eviction):** Pool chỉ thực sự đóng socket vật lý khi kết nối vượt `maxLifetime`, hết `idleTimeout` hoặc bị đánh dấu hỏng sau lỗi mạng.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          try (Connection conn = hikariDataSource.getConnection()) {
+              // Mượn proxy từ pool -> thực thi SQL
+          } // Hết khối try: conn.close() chạy tự động -> trả kết nối về pool, KHÔNG đóng TCP socket
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lớn nhất:** Quên gọi `close()` (không dùng `try-with-resources`) khiến proxy mãi ở trạng thái `IN_USE` -> cạn kiệt pool (`Connection leak`), ứng dụng treo dù DB vẫn rảnh.
+          - Luôn đặt `maxLifetime` của pool ngắn hơn vài phút so với `wait_timeout`/idle timeout của DB/firewall để tránh pool cấp phải kết nối đã bị mạng âm thầm ngắt.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn giải thích vì sao không nên tùy tiện dùng chung một Connection cho nhiều luồng xử lý như thế nào?"
+        knowledge: "Bản chất trạng thái theo phiên của java.sql.Connection (gắn liền ranh giới transaction commit/rollback, auto-commit, isolation và bộ đệm giao thức socket); dù spec yêu cầu thread-safe ở mức khóa thô, chia sẻ đa luồng dễ gây đan xen SQL vào chung transaction, rollback nhầm việc luồng khác và tắc nghẽn đồng thời."
+        answer: |
+          **Trả lời trực diện:**
+          Không nên chia sẻ một `Connection` qua nhiều luồng vì `Connection` gắn chặt với **trạng thái phiên và ranh giới transaction trên một socket TCP duy nhất**; dùng chung đa luồng sẽ làm câu lệnh của các luồng đan xen vào cùng transaction và dễ rollback hoặc commit nhầm việc của nhau.
+
+          **Giải thích cơ chế & hậu quả:**
+          - **Chung một ranh giới transaction:** Lệnh `commit()`, `rollback()` hay `setAutoCommit(false)` tác động lên toàn bộ phiên làm việc của `Connection` đó. Luồng A vừa `INSERT` xong, luồng B gọi `rollback()` vì lỗi khác sẽ xóa luôn dữ liệu của luồng A.
+          - **Nhiễu trạng thái phiên:** Một luồng đổi `setTransactionIsolation(...)`, `setReadOnly(true)` hoặc `setCatalog(...)` sẽ làm thay đổi hành vi của luồng khác đang dùng cùng kết nối.
+          - **Nút thắt tuần tự hóa:** Đặc tả JDBC cho phép driver khóa đồng bộ (synchronize) trên một socket vật lý để tránh hỏng gói tin mạng -> nhiều luồng chia sẻ 1 `Connection` thực chất vẫn phải xếp hàng chờ nhau từng câu SQL.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // SAI: Truyền một Connection dùng chung cho ExecutorService nhiều luồng
+          // ĐÚNG: Mỗi tác vụ/luồng tự mượn và trả Connection riêng từ DataSource trong scope của mình
+          executor.submit(() -> {
+              try (Connection conn = dataSource.getConnection()) {
+                  processSingleOrder(conn, orderId);
+              }
+              return null;
+          });
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn hay gặp:** Ứng viên hay nói "`Connection` không thread-safe nên sẽ văng `ConcurrentModificationException`", nhưng thực tế đặc tả JDBC yêu cầu driver đồng bộ hóa ở mức cơ bản để không vỡ giao thức mạng — vấn đề chết người là **xung đột logic transaction và nghẽn socket**, không chỉ là ngoại lệ Java.
+          - Mô hình chuẩn luôn là **mỗi request/transaction (hoặc mỗi luồng xử lý) mượn một `Connection` từ pool**, dùng xong trả ngay.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quản lý thông tin xác thực, TLS và cấu hình kết nối JDBC trong các môi trường phát triển và production ra sao?"
+        knowledge: "Nguyên tắc bảo mật và tách cấu hình theo môi trường: không hard-code mật khẩu trong mã nguồn mà nạp từ biến môi trường/secret manager có xoay vòng, bật mã hóa TLS kèm xác minh chứng chỉ máy chủ (verify-full/truststore) và dùng tài khoản DB phân quyền tối thiểu."
+        answer: |
+          **Trả lời trực diện:**
+          Thông tin xác thực và cấu hình JDBC phải tách biệt hoàn toàn khỏi mã nguồn, nạp động theo từng môi trường qua Secret Manager/biến môi trường, bật mã hóa TLS có xác minh danh tính máy chủ trên production và áp dụng tài khoản DB theo nguyên tắc đặc quyền tối thiểu.
+
+          **Các lớp bảo vệ chuẩn từ Dev đến Production:**
+          - **Quản lý mật khẩu & Secret Rotation:** Tuyệt đối không commit username/password vào Git hoặc `application.yml`; ở production nạp từ Vault/AWS Secrets Manager/K8s Secret (hoặc IAM DB Auth dùng token ngắn hạn), kết hợp xoay vòng mật khẩu không gián đoạn.
+          - **Mã hóa & Xác minh TLS:** Không chỉ bật `ssl=true` (có thể chỉ mã hóa mà bỏ qua kiểm tra chứng chỉ dễ bị MITM), mà phải đặt chế độ xác minh đầy đủ (`sslmode=verify-full` trên PostgreSQL hoặc `sslMode=VERIFY_IDENTITY` trên MySQL) kèm `truststore` chứa CA tin cậy.
+          - **Phân quyền tối thiểu (Least Privilege):** Tài khoản của ứng dụng runtime chỉ có `SELECT/INSERT/UPDATE/DELETE` trên bảng nghiệp vụ; quyền `DROP/ALTER/CREATE` dành riêng cho tài khoản chạy migration (Flyway/Liquibase).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          HikariConfig cfg = new HikariConfig();
+          cfg.setJdbcUrl(System.getenv("DB_JDBC_URL")); // VD: jdbc:postgresql://prod-db:5432/app?sslmode=verify-full
+          cfg.setUsername(System.getenv("DB_APP_USER"));
+          cfg.setPassword(secretProvider.getCurrentPassword());
+          cfg.addDataSourceProperty("sslrootcert", "/etc/ssl/certs/rds-ca.pem");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều người bật `trustServerCertificate=true` hoặc `sslmode=require` rồi nghĩ đã an toàn, nhưng hai cấu hình này vẫn không xác minh hostname/CA chống tấn công giả mạo (MITM).
+          - Luôn kiểm tra log khởi động và exception stack trace để đảm bảo JDBC URL không in mật khẩu dưới dạng query param ra file log.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn dùng try-with-resources để bảo đảm đóng ResultSet, Statement và Connection đúng cách khi xảy ra ngoại lệ như thế nào?"
+        knowledge: "Thứ tự đóng ngược lại theo thứ tự khai báo trong try-with-resources (ResultSet -> Statement -> Connection) nhờ giao diện AutoCloseable, bảo đảm giải phóng cursor và trả kết nối về pool ngay cả khi có SQLException, đồng thời giữ nguyên ngoại lệ gốc qua cơ chế suppressed exceptions."
+        answer: |
+          **Trả lời trực diện:**
+          `Connection`, `Statement` và `ResultSet` đều kế thừa `AutoCloseable`, nên khai báo chúng trong `try-with-resources` sẽ tự động đóng mọi tài nguyên theo **thứ tự ngược lại lúc khai báo** (`ResultSet -> Statement -> Connection`) ngay cả khi xảy ra `SQLException`.
+
+          **Cơ chế bảo toàn tài nguyên & ngoại lệ:**
+          - **Thứ tự đóng chuẩn:** Khai báo `Connection` trước, rồi đến `PreparedStatement`, và `ResultSet` trong khối `try` lồng hoặc cùng đầu `try(...)` sau khi đã bind tham số. Khi thoát khối `try`, `ResultSet` đóng trước -> `Statement` -> `Connection` cuối cùng.
+          - **Suppressed Exceptions:** Nếu thân `try` ném `SQLException` và quá trình `close()` lại ném thêm lỗi thứ hai, Java giữ nguyên lỗi gốc làm exception chính và gắn lỗi lúc đóng vào `getSuppressed()`, không bị ghi đè mất dấu vết như khối `finally` viết ẩu.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          String sql = "SELECT email FROM users WHERE id = ?";
+          try (Connection conn = dataSource.getConnection();
+               PreparedStatement ps = conn.prepareStatement(sql)) {
+              ps.setLong(1, userId);
+              try (ResultSet rs = ps.executeQuery()) { // Lồng try vì phải bind tham số trước khi executeQuery()
+                  return rs.next() ? rs.getString("email") : null;
+              }
+          } // Tự động đóng theo thứ tự: rs -> ps -> conn (trả về pool)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Lỗi thường gặp:** Tạo `PreparedStatement` hoặc `ResultSet` ở ngoài `try(...)` (hoặc gán lại biến trong vòng lặp mà không đóng bản cũ) sẽ làm rò rỉ cursor trên DB (`ORA-01000: maximum open cursors exceeded`) dù `Connection` vẫn được trả về pool!
+          - Không bao giờ trả `ResultSet` thô ra khỏi hàm đã dùng `try-with-resources`, vì ngay khi hàm `return`, `ResultSet` và `Connection` đã bị đóng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: "Statement, PreparedStatement & SQL tham số hóa"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt Statement, PreparedStatement và CallableStatement theo mục đích và rủi ro sử dụng ra sao?"
+        knowledge: "Phân biệt ba loại lệnh JDBC: Statement (chạy SQL tĩnh không tham số, dễ bị SQL injection nếu nối chuỗi và khó tái dùng execution plan), PreparedStatement (biên dịch trước và bind tham số an toàn cho truy vấn lặp) và CallableStatement (gọi stored procedure có tham số IN/OUT/INOUT)."
+        answer: |
+          **Trả lời trực diện:**
+          JDBC cung cấp ba cấp thực thi câu lệnh: `Statement` dùng cho SQL tĩnh không tham số, `PreparedStatement` dùng cho SQL tham số hóa an toàn và lặp lại nhiều lần, còn `CallableStatement` dùng riêng để gọi stored procedure có tham số `IN`/`OUT`/`INOUT`.
+
+          **Bảng so sánh chi tiết:**
+
+          | Tiêu chí | `Statement` | `PreparedStatement` | `CallableStatement` |
+          |---|---|---|---|
+          | **Mục đích chính** | Chạy DDL/SQL tĩnh không có đầu vào người dùng. | Truy vấn CRUD tham số hóa (`?`), batch insert/update. | Gọi stored procedure / function trên DBMS. |
+          | **Tái dùng Plan** | DBMS phải parse và lập execution plan mỗi lần SQL đổi chuỗi. | Có thể cache và tái sử dụng plan khi chạy lặp với tham số mới. | Tận dụng plan của stored procedure biên dịch sẵn trên DB. |
+          | **Rủi ro chính** | Rất dễ dính **SQL Injection** nếu nối chuỗi tham số. | An toàn giá trị bind; vẫn cần allow-list nếu ghép tên cột/bảng. | Đưa logic nghiệp vụ vào DB gây khó version-control và test. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // PreparedStatement (khuyến nghị cho mọi truy vấn có dữ liệu đầu vào)
+          try (PreparedStatement ps = conn.prepareStatement("UPDATE accounts SET balance = balance - ? WHERE id = ?")) {
+              ps.setBigDecimal(1, amount);
+              ps.setLong(2, accountId);
+              ps.executeUpdate();
+          }
+
+          // CallableStatement (gọi stored procedure có tham số OUT)
+          try (CallableStatement cs = conn.prepareCall("{call calc_fee(?, ?)}")) {
+              cs.setLong(1, orderId);
+              cs.registerOutParameter(2, Types.DECIMAL);
+              cs.execute();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Đừng trả lời "`PreparedStatement` luôn nhanh hơn `Statement`": với một câu DDL hoặc SQL tĩnh chạy duy nhất 1 lần không tham số, `Statement` ít round-trip hơn (nếu driver dùng server-side prepare).
+          - Dùng `PreparedStatement` nhưng lại tự nối chuỗi bên trong (`conn.prepareStatement("... WHERE name = '" + name + "'")`) thì **vẫn bị SQL Injection như thường**!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng SQL tham số hóa bằng PreparedStatement để giảm nguy cơ SQL injection như thế nào?"
+        knowledge: "Nguyên lý tách rời cấu trúc câu lệnh SQL khỏi dữ liệu đầu vào: driver/DBMS phân tích cú pháp câu lệnh chứa placeholder (?) trước rồi mới truyền giá trị qua các hàm setXxx(), khiến dữ liệu chuỗi có ký tự đặc biệt luôn bị xử lý như giá trị literal chứ không thể biến thành mã SQL thực thi."
+        answer: |
+          **Trả lời trực diện:**
+          `PreparedStatement` chống SQL Injection nhờ **tách biệt hoàn toàn cấu trúc cú pháp SQL khỏi dữ liệu đầu vào**: câu lệnh chứa dấu `?` được parse trước, sau đó giá trị từ `setXxx()` luôn được DBMS đối xử như dữ liệu thuần (literal), không bao giờ trở thành từ khóa hay điều kiện SQL.
+
+          **Cơ chế hoạt động bên dưới:**
+          - **Với nối chuỗi (`Statement`):** Đầu vào `' OR '1'='1` ghép vào chuỗi SQL làm thay đổi cây cú pháp (AST) từ một điều kiện `WHERE username = ...` thành điều kiện luôn đúng `OR '1'='1'`.
+          - **Với `PreparedStatement`:** Cấu trúc AST được cố định sẵn với nút lá placeholder `?`. Khi truyền `' OR '1'='1` qua `ps.setString(1, input)`, cả chuỗi đó được bind vào nút lá như một tên người dùng bình thường gồm các ký tự dấu nháy, không thể thoát khỏi ngữ cảnh dữ liệu.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // NGUY HIỂM (SQL Injection): input = "' OR '1'='1"
+          // String bad = "SELECT id FROM users WHERE username = '" + input + "'";
+
+          // AN TOÀN: Cây cú pháp SQL cố định, ký tự ' hay -- không thể phá cấu trúc lệnh
+          try (PreparedStatement ps = conn.prepareStatement("SELECT id FROM users WHERE username = ?")) {
+              ps.setString(1, "' OR '1'='1");
+              try (ResultSet rs = ps.executeQuery()) { /* Chỉ tìm user có tên đúng bằng chuỗi đó */ }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `LIKE`:** Khi dùng `WHERE name LIKE ?`, không nối `%` trực tiếp thành `'%' + input + '%'` trong chuỗi SQL mà truyền `"%" + escapeLike(input) + "%"` qua `ps.setString(1, ...)` (nhớ escape ký tự `%` và `_` trong input nếu không muốn người dùng quét toàn bảng).
+          - **Bẫy mệnh đề `IN (?)`:** Một dấu `?` không thể bind trực tiếp cả một chuỗi `"1,2,3"` cho `WHERE id IN (?)` — phải sinh đủ số dấu `?, ?, ?` theo độ dài danh sách (hoặc dùng `= ANY(?)` với `conn.createArrayOf` trên PostgreSQL).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Khi tên bảng hoặc cột cần lựa chọn động nhưng không thể bind bằng placeholder, bạn thiết kế giới hạn đầu vào ra sao?"
+        knowledge: "Giới hạn của bind parameter chỉ áp dụng cho giá trị biểu thức chứ không dùng được cho tên bảng, tên cột hay chiều sắp xếp ORDER BY; giải pháp an toàn là ánh xạ giá trị đầu vào qua danh sách allow-list cố định (enum/Map) ở tầng ứng dụng thay vì nối chuỗi trực tiếp từ người dùng."
+        answer: |
+          **Trả lời trực diện:**
+          Vì placeholder `?` của JDBC chỉ bind được cho **giá trị biểu thức**, không bind được cho tên bảng, tên cột hay chiều `ASC`/`DESC` trong `ORDER BY`, giải pháp an toàn là dùng **allow-list cố định (Map/Enum)** ánh xạ tham số từ người dùng sang định danh SQL hợp lệ do code kiểm soát.
+
+          **Quy trình thiết kế truy vấn động an toàn:**
+          1. **Cấm tuyệt đối nối trực tiếp input:** Không bao giờ ghép thẳng tham số `sortBy` hay `sortDir` từ query string vào câu SQL, kể cả khi đã kiểm tra regex đơn giản (vẫn có thể chọn nhầm cột nhạy cảm như `password_hash`).
+          2. **Ánh xạ qua Allow-list (`Map` / `Enum`):** Khai báo tập hữu hạn các cột được phép sắp xếp/lọc và hướng sắp xếp (`ASC`/`DESC`); nếu input không khớp, trả lỗi `400 Bad Request` hoặc rơi về mặc định an toàn.
+          3. **Bọc định danh (Identifier Quoting):** Với tên cột đã qua allow-list, giữ tên cột chuẩn xác trong từ điển ứng dụng để không phụ thuộc chuỗi bên ngoài.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          private static final Map<String, String> SORT_COLUMN_ALLOWLIST = Map.of(
+              "createdAt", "created_at",
+              "total", "total_amount"
+          );
+
+          String col = SORT_COLUMN_ALLOWLIST.getOrDefault(reqSortBy, "created_at");
+          String dir = "ASC".equalsIgnoreCase(reqDir) ? "ASC" : "DESC";
+          String sql = "SELECT id, total_amount FROM orders WHERE status = ? ORDER BY " + col + " " + dir;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Tại sao `ps.setString(1, "created_at")` trong `ORDER BY ?` lại không lỗi nhưng **sai logic**? Vì DBMS coi `?` là hằng chuỗi `'created_at'` (constant literal), dẫn đến mọi dòng có giá trị sắp xếp giống hệt nhau và không hề sắp xếp theo cột!
+          - Ngoài chống SQL Injection, allow-list còn ngăn người dùng truyền tên cột không có index gây `filesort` làm chậm toàn bộ DB.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn giải thích lợi ích và giới hạn của việc chuẩn bị sẵn câu SQL đối với hiệu năng trên các driver khác nhau như thế nào?"
+        knowledge: "Cơ chế server-side prepare và statement caching giúp giảm chi phí parse/lập kế hoạch lặp lại, nhưng có chi phí vòng mạng extra round-trip lúc chuẩn bị đầu tiên, giới hạn số prepared statement trên server và rủi ro parameter sniffing (kế hoạch tối ưu cho tham số đầu tiên lại chậm với tham số sau)."
+        answer: |
+          **Trả lời trực diện:**
+          Chuẩn bị sẵn câu SQL (`PreparedStatement`) giúp giảm chi phí parse và lập execution plan khi câu lệnh chạy lặp lại, nhưng hiệu quả thực tế phụ thuộc vào **chính sách prepare/cache của từng driver** và tiềm ẩn chi phí round-trip ban đầu, giới hạn tài nguyên server cũng như rủi ro **parameter sniffing**.
+
+          **Cơ chế & khác biệt giữa các driver:**
+          - **Client-side vs Server-side prepare:** Một số driver mặc định chỉ giữ chuỗi ở client trong vài lần đầu, sau ngưỡng nhất định mới chuyển sang server-side prepare (ví dụ PostgreSQL `prepareThreshold=5` giúp tránh tốn 1 round-trip thừa cho câu chỉ chạy 1 lần; MySQL mặc định `useServerPrepStmts=false` và tự nội suy an toàn ở client trừ khi bật lên).
+          - **Statement Caching ở Pool/Driver:** Vì `PreparedStatement` đóng sau mỗi hàm, lợi ích tái sử dụng thực sự chỉ đạt tối đa khi bật **PreparedStatement Cache** theo từng `Connection` trong pool hoặc driver (`prepStmtCacheSize`).
+          - **Rủi ro Parameter Sniffing / Generic Plan:** Khi DBMS dùng lại execution plan đã lập cho bộ tham số đầu tiên (VD giá trị hiếm -> Index Scan), bộ tham số sau có độ chọn lọc thấp (chiếm 80% bảng) dùng lại chính plan đó có thể chậm hơn nhiều so với Sequential Scan.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Cấu hình MySQL / HikariCP bật cache PreparedStatement để tái sử dụng hiệu quả qua các lần mượn Connection
+          hikariConfig.addDataSourceProperty("cachePrepStmts", "true");
+          hikariConfig.addDataSourceProperty("prepStmtCacheSize", "250");
+          hikariConfig.addDataSourceProperty("prepStmtCacheSqlLimit", "2048");
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hiệu năng:** Sinh hàng nghìn biến thể SQL khác nhau (VD thay đổi số lượng `?` trong `IN (?, ?, ...)` tùy ý) sẽ làm tràn `prepStmtCache` và chiếm bộ nhớ server.
+          - Tránh bật `cachePrepStmts` với kích thước quá lớn nếu mỗi `Connection` giữ nhiều statement có buffer lớn -> nhân lên theo `poolSize` dễ gây tốn RAM JVM.
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: "Ánh xạ kiểu dữ liệu, Thời gian, Tiền tệ & LOB"
+    questions:
+      - index: 0
+        question: "Bạn ánh xạ kiểu dữ liệu Java sang SQL, đặc biệt giá trị null, bằng các phương thức bind phù hợp ra sao?"
+        knowledge: "Sử dụng các setter định kiểu tường minh (setString, setLong, setObject theo JDBCType) và nguyên tắc xử lý null trong JDBC: setNull(index, sqlType) hoặc setObject(index, null, targetSqlType) để driver/DBMS biết chính xác kiểu SQL đích khi giá trị là null."
+        answer: |
+          **Trả lời trực diện:**
+          Nên ưu tiên các phương thức setter định kiểu tường minh (`setString`, `setLong`, `setBigDecimal`) hoặc `setObject(idx, val, JDBCType)` (JDBC 4.2+), và khi giá trị có thể là `null`, bắt buộc chỉ định rõ kiểu SQL đích bằng `setNull(idx, sqlType)` hoặc `setObject(idx, null, targetSqlType)`.
+
+          **Giải thích cơ chế xử lý kiểu & giá trị `null`:**
+          - **Tại sao không gọi bừa `setObject(idx, null)`?** Nhiều driver/DBMS (như PostgreSQL, Oracle, DB2) cần biết kiểu SQL của cột ngay tại bước parse/bind (đặc biệt khi dùng biểu thức `? IS NULL` hoặc truyền vào hàm/cột không suy diễn được). Nếu chỉ truyền `null` trần, driver có thể gán `Types.OTHER` hoặc `VARCHAR` và bị DBMS từ chối.
+          - **Với wrapper vs primitive:** Các hàm `setLong(int, long)` hay `setInt(int, int)` không nhận `null`; vì thế với trường Java kiểu `Long`/`Integer` nullable, phải kiểm tra `val == null ? ps.setNull(idx, Types.BIGINT) : ps.setLong(idx, val)` hoặc gọi gọn `ps.setObject(idx, val, JDBCType.BIGINT)`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Cách an toàn cho cả giá trị non-null và null với JDBC 4.2+
+          ps.setObject(1, customerId, JDBCType.BIGINT);     // customerId có thể là Long hoặc null
+          ps.setObject(2, promoCode, JDBCType.VARCHAR);     // Tương đương kiểm tra null -> setNull(2, Types.VARCHAR)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy PostgreSQL `ParameterMetaData`:** Nếu dùng `ps.setNull(idx, Types.NULL)` trên PostgreSQL, câu lệnh `INSERT/UPDATE` thường nổ lỗi `ERROR: could not determine data type of parameter $1` hoặc sai ép kiểu -> luôn truyền đúng `Types.BIGINT`, `Types.VARCHAR`, `Types.TIMESTAMP_WITH_TIMEZONE`.
+          - Với `enum` Java, nên ánh xạ sang chuỗi ổn định (`status.name()`) thay vì số thứ tự `ordinal()` vốn rất dễ hỏng khi chèn thêm phần tử enum mới.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xử lý timestamp, timezone và các kiểu thời gian Java để tránh lệch dữ liệu khi đọc ghi qua JDBC như thế nào?"
+        knowledge: "Ánh xạ đúng giữa java.time (Instant/OffsetDateTime cho thời điểm tuyệt đối vs LocalDateTime/LocalDate cho lịch địa phương) với TIMESTAMP vs TIMESTAMP WITH TIME ZONE (thông qua JDBC 4.2 setObject/getObject), chú ý tránh lệch múi giờ mặc định của JVM bằng Calendar UTC hoặc cấu hình timezone driver nhất quán."
+        answer: |
+          **Trả lời trực diện:**
+          Từ JDBC 4.2, mình dùng trực tiếp API `java.time` qua `setObject`/`getObject(col, Class)` kết hợp phân biệt rõ **thời điểm tuyệt đối (`Instant` / `OffsetDateTime` ↔ `TIMESTAMPTZ`)** với **ngày giờ lịch địa phương (`LocalDateTime` / `LocalDate` ↔ `TIMESTAMP` / `DATE`)**, đồng thời khóa múi giờ kết nối về UTC.
+
+          **Bảng ánh xạ chuẩn JDBC 4.2 & cơ chế tránh lệch giờ:**
+
+          | Khái niệm nghiệp vụ | Kiểu Java (`java.time`) | Kiểu SQL tương ứng | Lưu ý quan trọng |
+          |---|---|---|---|
+          | **Thời điểm sự kiện** (createdAt, paidAt) | `OffsetDateTime` / `Instant` | `TIMESTAMP WITH TIME ZONE` | Không phụ thuộc múi giờ máy chủ JVM/DB. |
+          | **Ngày giờ lịch địa phương** (giờ mở cửa) | `LocalDateTime` | `TIMESTAMP WITHOUT TIME ZONE` | Không mang offset, không tự quy đổi UTC. |
+          | **Ngày lịch thuần** (ngày sinh, check-in) | `LocalDate` | `DATE` | Tránh dùng `java.util.Date` dễ lệch ngày do giờ JVM. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Ghi & đọc thời điểm chuẩn UTC qua JDBC 4.2 (tránh java.sql.Timestamp cũ lệ thuộc JVM default timezone)
+          OffsetDateTime paidAt = OffsetDateTime.now(ZoneOffset.UTC);
+          ps.setObject(1, paidAt); // Trên PostgreSQL TIMESTAMPTZ dùng OffsetDateTime trực tiếp
+          // Đọc lại an toàn:
+          OffsetDateTime readBack = rs.getObject("paid_at", OffsetDateTime.class);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy lệch múi giờ JVM:** Nếu dùng `rs.getTimestamp("col")` (API cũ) hoặc `TIMESTAMP` không có timezone trên MySQL mà JVM dev chạy `Asia/Ho_Chi_Minh` (+7) còn server chạy `UTC`, dữ liệu có thể bị dịch lệch 7 giờ! Giải pháp: thiết lập `TimeZone.setDefault(UTC)` hoặc cấu hình `serverTimezone=UTC` và truyền `Calendar.getInstance(TimeZone.getTimeZone("UTC"))` nếu buộc phải dùng `getTimestamp/setTimestamp`.
+          - Cần kiểm tra tài liệu từng driver JDBC 4.2 xem cột `TIMESTAMPTZ` hỗ trợ đọc trực tiếp `OffsetDateTime.class` hay `Instant.class` (ví dụ PostgreSQL JDBC hỗ trợ chuẩn `OffsetDateTime` với `TIMESTAMPTZ`).
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn dùng BigDecimal và kiểu cột SQL tương ứng để lưu giá trị tiền tệ mà không mất độ chính xác ra sao?"
+        knowledge: "Lý do tránh float/double (sai số dấu phẩy động nhị phân) để chuyển sang java.math.BigDecimal kết hợp kiểu cột DECIMAL/NUMERIC(precision, scale) trong SQL; dùng getBigDecimal/setBigDecimal và chuẩn hóa scale, RoundingMode cùng mã tiền tệ đi kèm."
+        answer: |
+          **Trả lời trực diện:**
+          Với dữ liệu tiền tệ, tuyệt đối không dùng `float`/`double` hay `REAL`/`DOUBLE PRECISION` vì sai số biểu diễn nhị phân (`0.1 + 0.2 != 0.3`), mà phải dùng `java.math.BigDecimal` ánh xạ với cột SQL `DECIMAL(precision, scale)` hoặc `NUMERIC(precision, scale)`.
+
+          **Giải thích cơ chế & quy tắc sử dụng:**
+          - **Phía SQL:** Chọn độ chính xác đủ lớn cho cả tổng lũy kế (ví dụ `NUMERIC(19, 4)` cho nội bộ tính thuế/tỷ giá hoặc `NUMERIC(18, 2)` cho USD/EUR; lưu kèm cột `currency CHAR(3)` chuẩn ISO 4217).
+          - **Phía Java/JDBC:** Dùng `ps.setBigDecimal(idx, amount)` và `rs.getBigDecimal("amount")` (giữ nguyên chuỗi thập phân cơ số 10). Khi khởi tạo `BigDecimal`, luôn tạo từ `String` (`new BigDecimal("19.99")`) hoặc `BigDecimal.valueOf(...)`, **không** dùng `new BigDecimal(double)`.
+          - **Phép chia & làm tròn:** Mọi phép tính lãi, thuế, chia tỷ lệ phải chỉ định tường minh `scale` và `RoundingMode` (ví dụ `HALF_UP` hoặc `HALF_EVEN` tùy quy định kế toán).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          BigDecimal unitPrice = new BigDecimal("19.99");
+          BigDecimal tax = unitPrice.multiply(new BigDecimal("0.08")).setScale(2, RoundingMode.HALF_UP);
+          ps.setBigDecimal(1, unitPrice.add(tax)); // Ghi chính xác 21.59 vào NUMERIC(18,2)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `equals()` vs `compareTo()`:** Trong Java, `new BigDecimal("10.0").equals(new BigDecimal("10.00"))` trả về **`false`** vì khác `scale`! Khi so sánh hai giá trị tiền tệ đọc từ DB về (có thể mang `.00` theo scale của cột), luôn dùng `a.compareTo(b) == 0`.
+          - Không gọi `rs.getDouble("amount")` rồi ép sang `BigDecimal` — làm mất toàn bộ lợi ích chính xác.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn tổ chức đọc hoặc ghi dữ liệu BLOB và CLOB lớn để tránh giữ toàn bộ nội dung trong bộ nhớ như thế nào?"
+        knowledge: "Xử lý dữ liệu nhị phân/văn bản kích thước lớn theo luồng (streaming) qua InputStream/Reader với setBinaryStream/setCharacterStream và getBinaryStream/getCharacterStream hoặc locator Blob/Clob, tránh nạp mảng byte[] khổng lồ vào heap gây OutOfMemoryError và lưu ý đóng stream/giải phóng tài nguyên đúng vòng đời transaction."
+        answer: |
+          **Trả lời trực diện:**
+          Để đọc ghi BLOB/CLOB lớn mà không gây `OutOfMemoryError`, mình xử lý theo cơ chế **streaming từng phần** qua `InputStream`/`Reader` (`setBinaryStream`, `getBinaryStream`, `setCharacterStream`, `getCharacterStream`) hoặc `Blob`/`Clob` locator thay vì nạp cả `byte[]`/`String` lên heap.
+
+          **Cơ chế & so sánh hai cách tiếp cận:**
+          - **Tránh `getBytes()` / `getString()` cho file lớn:** Nạp file 500MB thành `byte[]` khiến nhiều request đồng thời làm đầy heap JVM ngay lập tức.
+          - **Dùng Streaming API:** `ps.setBinaryStream(idx, inputStream, length)` (hoặc bản không cần `length` ở JDBC 4.0+) đẩy dữ liệu trực tiếp theo buffer nhỏ (8KB–64KB) xuống socket. Khi đọc, dùng `rs.getBinaryStream("data")` sao chép thẳng ra `OutputStream` phản hồi HTTP hoặc file.
+          - **Với `Blob`/`Clob` locator (`conn.createBlob()`):** Cho phép ghi theo luồng hoặc giải phóng chủ động bằng `blob.free()` khi xong.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Ghi file lớn theo luồng (streaming) không nạp byte[] vào RAM
+          try (InputStream fileIn = Files.newInputStream(filePath);
+               PreparedStatement ps = conn.prepareStatement("INSERT INTO docs (id, content) VALUES (?, ?)")) {
+              ps.setString(1, docId);
+              ps.setBinaryStream(2, fileIn);
+              ps.executeUpdate();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy vòng đời stream & transaction:** Trên PostgreSQL (`LargeObject` / OID) hoặc Oracle, stream của `Blob`/`Clob` **chỉ hợp lệ khi `Connection` chưa đóng và thường yêu cầu `autoCommit = false`** trong suốt quá trình đọc ghi stream; thoát khối transaction rồi mới đọc stream sẽ ném `SQLException`.
+          - Nếu kích thước tệp lớn hàng trăm MB/GB thường xuyên, phương án kiến trúc tốt hơn là lưu file lên Object Storage (S3/MinIO) và chỉ lưu metadata + object key trong CSDL quan hệ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn bảo đảm đúng thứ tự và kiểu của nhiều tham số trong một câu PreparedStatement phức tạp ra sao?"
+        knowledge: "Nhược điểm của positional parameter (?) đánh số từ 1 dễ lệch khi thêm/bớt cột; cách kiểm soát gồm hằng số chỉ số cục bộ/bộ đếm tăng dần tự động, bọc bằng helper ánh xạ tham số hoặc tên giả định, kiểm tra ParameterMetaData (nếu driver hỗ trợ) và viết integration test chạy trực tiếp trên SQL thật."
+        answer: |
+          **Trả lời trực diện:**
+          Vì `PreparedStatement` dùng **positional parameter (`?`) đánh số từ 1** rất dễ lệch khi sửa câu SQL dài, mình tránh đánh số cứng thủ công (`1, 2, ... 18`) bằng cách dùng bộ đếm tăng dần `int idx = 1; ps.set...(idx++, ...)`, bọc helper named-parameter, kết hợp integration test chạy trên DB thật.
+
+          **Các kỹ thuật kiểm soát hiệu quả:**
+          - **Dùng biến đếm tăng tuần tự (`idx++`) hoặc nhóm theo cặp cột–giá trị:** Khi chèn/xóa một tham số ở giữa câu SQL, không phải đánh lại số toàn bộ 15 dòng phía sau.
+          - **Tạo lớp bọc Named-Parameter nhẹ (hoặc `NamedParameterJdbcTemplate`):** Viết SQL bằng `:tenantId`, `:status` rồi lớp helper tự phân tích sang `?` và ghi nhận ánh xạ tên -> danh sách vị trí bind, loại bỏ hoàn toàn lỗi đảo thứ tự khi cùng tham số dùng lặp lại nhiều lần.
+          - **Integration test bắt buộc với Testcontainers:** Compiler Java không kiểm tra được chuỗi SQL hay thứ tự `?`; chỉ chạy thực tế với DB thật mới bắt được lỗi lệch kiểu (VD truyền `userId` vào vị trí `orderId` đều kiểu `long`) hoặc thiếu tham số (`Parameter index out of range`).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          int i = 1;
+          ps.setString(i++, filter.tenantId());
+          ps.setString(i++, filter.status());
+          ps.setObject(i++, filter.fromDate(), JDBCType.DATE);
+          ps.setInt(i++, filter.limit());
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy trùng kiểu dữ liệu:** Bộ đếm `i++` tránh được lỗi lệch số thứ tự nhưng **không phát hiện được** nếu bạn bind nhầm 2 tham số cùng kiểu (`tenantId` và `createdBy` đều là `String`) — nên luôn đọc đối chiếu danh sách cột/`?` từ trên xuống dưới và test bằng dữ liệu phân biệt ở integration test.
+          - Không nên phụ thuộc hoàn toàn vào `ParameterMetaData` vì nhiều JDBC driver (như MySQL cũ hoặc Oracle với một số câu lệnh phức tạp) không trả về đủ thông tin kiểu tham số trước khi thực thi.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: "Thực thi CRUD, Generated Keys, ResultSet & Phân trang"
+    questions:
+      - index: 0
+        question: "Bạn thiết kế thao tác INSERT để lấy generated key và liên kết bản ghi mới với đối tượng Java như thế nào?"
+        knowledge: "Cách nhận khóa tự sinh (auto-increment/sequence): truyền Statement.RETURN_GENERATED_KEYS hoặc mảng tên cột khi tạo PreparedStatement, đọc từ getGeneratedKeys() sau executeUpdate() (hoặc dùng mệnh đề RETURNING của DBMS), kiểm tra kiểu số nguyên lớn (long/BigDecimal) và gán lại vào domain entity."
+        answer: |
+          **Trả lời trực diện:**
+          Để lấy khóa tự sinh sau khi `INSERT`, mình tạo `PreparedStatement` với cờ `Statement.RETURN_GENERATED_KEYS` (hoặc truyền mảng tên cột `new String[]{"id"}`), thực thi `executeUpdate()`, rồi đọc khóa mới từ `ps.getGeneratedKeys()` để gán vào domain entity.
+
+          **Cơ chế & khác biệt giữa các DBMS:**
+          - **MySQL / H2 / SQLite:** Dùng `Statement.RETURN_GENERATED_KEYS` trả về cột khóa chính auto-increment ngay qua `getGeneratedKeys()`.
+          - **PostgreSQL / Oracle:** Nếu không truyền danh sách tên cột cụ thể (`new String[]{"id"}`), một số driver/phiên bản trả về toàn bộ các cột của dòng vừa chèn hoặc `ROWID` trên Oracle. Với PostgreSQL, dùng `INSERT ... RETURNING id` qua `executeQuery()` cũng rất gọn và tường minh.
+          - **Đọc kiểu số an toàn:** Luôn đọc bằng `getLong(1)` (hoặc `BigDecimal`/`Object` rồi chuyển `Number.longValue()`) để tránh tràn `int` khi bảng lớn.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          String sql = "INSERT INTO orders (customer_id, total_amount) VALUES (?, ?)";
+          try (PreparedStatement ps = conn.prepareStatement(sql, new String[]{"id"})) {
+              ps.setLong(1, order.customerId());
+              ps.setBigDecimal(2, order.total());
+              ps.executeUpdate();
+              try (ResultSet keys = ps.getGeneratedKeys()) {
+                  if (!keys.next()) throw new IllegalStateException("Không nhận được generated key");
+                  long generatedId = keys.getLong(1);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy quên `keys.next()`:** `getGeneratedKeys()` trả về một `ResultSet` có con trỏ đứng **trước hàng đầu tiên**; gọi `keys.getLong(1)` trước `keys.next()` sẽ nổ `SQLException`!
+          - Khi insert theo lô (`executeBatch()`), việc hỗ trợ `getGeneratedKeys()` cho toàn bộ lô phụ thuộc từng driver (MySQL hỗ trợ khi batch thành công, Oracle từng có giới hạn trên `executeBatch()`).
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn executeQuery, executeUpdate và execute theo bản chất câu lệnh cũng như kết quả mong đợi như thế nào?"
+        knowledge: "Phân biệt hợp đồng ba phương thức thực thi: executeQuery() cho SELECT trả về đúng một ResultSet, executeUpdate() (hoặc executeLargeUpdate()) cho INSERT/UPDATE/DELETE/DDL trả về số dòng bị tác động, và execute() cho lệnh động/stored procedure có thể trả nhiều tập kết quả hoặc update count xen kẽ."
+        answer: |
+          **Trả lời trực diện:**
+          Ba phương thức thực thi của `Statement`/`PreparedStatement` phân chia theo hợp đồng kết quả trả về: `executeQuery()` dùng cho câu `SELECT` trả đúng một `ResultSet`, `executeUpdate()` dùng cho `INSERT/UPDATE/DELETE/DDL` trả về số dòng bị tác động, và `execute()` dùng cho câu lệnh động hoặc stored procedure có thể trả nhiều kết quả hỗn hợp.
+
+          **Bảng so sánh hợp đồng thực thi:**
+
+          | Phương thức | Loại SQL phù hợp | Giá trị trả về | Lưu ý / Rủi ro |
+          |---|---|---|---|
+          | `executeQuery()` | `SELECT`, `INSERT ... RETURNING` | `ResultSet` (không bao giờ `null`). | Ném `SQLException` nếu câu lệnh không trả tập kết quả. |
+          | `executeUpdate()` | `INSERT`, `UPDATE`, `DELETE`, DDL | `int` (số dòng ảnh hưởng; `0` cho DDL). | Ném lỗi nếu SQL trả `ResultSet`; dùng `executeLargeUpdate()` nếu `> 2 tỷ` dòng. |
+          | `execute()` | SQL động, Stored Procedure đa kết quả | `boolean` (`true` = `ResultSet`, `false` = update count). | Cần vòng lặp `getResultSet()` / `getUpdateCount()` + `getMoreResults()`. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          boolean isResultSet = stmt.execute(dynamicSql);
+          if (isResultSet) {
+              try (ResultSet rs = stmt.getResultSet()) { /* đọc bảng kết quả */ }
+          } else {
+              int affected = stmt.getUpdateCount();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `INSERT ... RETURNING`:** Trên PostgreSQL, câu `INSERT` có `RETURNING id` trả về tập kết quả như một `SELECT` -> gọi `executeUpdate()` sẽ bị driver từ chối bằng `SQLException`, phải gọi `executeQuery()`.
+          - Với tác vụ xóa/cập nhật bảng cực lớn (vượt `Integer.MAX_VALUE`), dùng `executeLargeUpdate()` trả `long`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn mô tả cơ chế dịch chuyển con trỏ ResultSet và cách tránh đọc dữ liệu sau khi tài nguyên đã đóng ra sao?"
+        knowledge: "Cơ chế con trỏ ResultSet mặc định bắt đầu ở vị trí trước hàng đầu tiên (beforeFirst) và tiến tuần tự bằng next() trả về boolean; nguyên tắc không bao giờ trả ResultSet thô ra ngoài khối try-with-resources mà phải ánh xạ toàn bộ sang DTO/collection (hoặc xử lý qua callback) trước khi đóng Statement/Connection."
+        answer: |
+          **Trả lời trực diện:**
+          Con trỏ `ResultSet` mặc định luôn khởi đầu ở vị trí **trước hàng đầu tiên (`beforeFirst`)** và di chuyển từng bước tiến tới qua `rs.next()`; để không bao giờ đọc dữ liệu sau khi đóng tài nguyên, mình luôn ánh xạ hết `ResultSet` sang DTO/List (hoặc xử lý qua callback) **ngay bên trong khối `try-with-resources`**.
+
+          **Giải thích cơ chế con trỏ & vòng đời:**
+          - Gọi `rs.next()` trả về `true` nếu di chuyển thành công tới hàng kế tiếp, `false` nếu hết dữ liệu. Nếu gọi `rs.getString(...)` khi chưa gọi `next()` hoặc sau khi `next()` đã trả `false`, JDBC ném `SQLException` (`ResultSet not positioned properly`).
+          - `ResultSet` gắn trực tiếp với `Statement` và `Connection`: khi `Statement` đóng, chạy lại câu mới, hoặc `Connection` trả về pool, `ResultSet` tự động bị đóng theo và không thể đọc tiếp.
+          - Nếu tập dữ liệu quá lớn không thể đưa hết vào `List<DTO>`, truyền một `Consumer<DTO>` (streaming callback) vào trong phương thức DAO để xử lý từng dòng ngay khi con trỏ còn sống.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          public List<OrderSummary> findByCustomer(long customerId) throws SQLException {
+              List<OrderSummary> out = new ArrayList<>();
+              try (Connection conn = ds.getConnection();
+                   PreparedStatement ps = conn.prepareStatement("SELECT id, status FROM orders WHERE customer_id = ?")) {
+                  ps.setLong(1, customerId);
+                  try (ResultSet rs = ps.executeQuery()) {
+                      while (rs.next()) {
+                          out.add(new OrderSummary(rs.getLong("id"), rs.getString("status")));
+                      }
+                  }
+              }
+              return out; // Chỉ trả DTO độc lập, tuyệt đối không trả ResultSet ra ngoài
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với `if (rs.next())` vs `while (rs.next())`:** Dùng `if (rs.next())` cho truy vấn theo khóa duy nhất (nhớ kiểm tra nếu có dòng thứ 2 bất ngờ khi không có `UNIQUE` constraint), còn `while (rs.next())` cho tập nhiều dòng.
+          - Không dùng `CachedRowSet` một cách tùy tiện cho bảng lớn vì nó nạp toàn bộ dữ liệu vào RAM.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phân biệt giá trị SQL NULL với giá trị mặc định của kiểu nguyên thủy khi đọc ResultSet như thế nào?"
+        knowledge: "Bẫy mặc định của JDBC khi đọc kiểu nguyên thủy (getInt, getLong, getBoolean trả 0 hoặc false cho giá trị SQL NULL); cách xử lý chính xác là gọi wasNull() ngay sau lệnh getXxx(), hoặc ưu tiên getObject(col, WrapperClass.class) trả về null thực sự cho các cột nullable."
+        answer: |
+          **Trả lời trực diện:**
+          Các phương thức đọc kiểu nguyên thủy của `ResultSet` (`getInt`, `getLong`, `getDouble`, `getBoolean`) trả về **`0` hoặc `false`** khi gặp SQL `NULL`, nên để phân biệt chính xác cần gọi `rs.wasNull()` ngay sau khi đọc, hoặc dùng `rs.getObject(col, WrapperClass.class)` (JDBC 4.1+) để nhận về `null` thật.
+
+          **Cơ chế & so sánh hai cách xử lý:**
+          - **Bẫy ngầm của primitive:** Nếu cột `discount_percent` hoặc `parent_id` trong DB đang là `NULL`, gọi `rs.getInt("discount_percent")` trả về `0` — khiến ứng dụng nhầm "chưa thiết lập" với "giảm giá 0%"!
+          - **Cách 1 — `rs.wasNull()`:** Phải gọi **ngay lập tức** sau lệnh `getXxx()` tương ứng, vì `wasNull()` chỉ phản ánh kết quả của cột vừa đọc gần nhất.
+          - **Cách 2 — `rs.getObject("col", Integer.class)` (khuyến nghị):** Gọn, an toàn kiểu hơn và trả về `null` trực tiếp nếu cột là SQL `NULL`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Cách 1: Dùng getObject(col, Class) chuẩn JDBC 4.1+ (gọn và ít lỗi nhất)
+          Integer parentId = rs.getObject("parent_id", Integer.class); // Trả về null nếu DB là NULL
+
+          // Cách 2: Dùng primitive + wasNull() ngay liền kề
+          long rawVal = rs.getLong("discount_amount");
+          Long discount = rs.wasNull() ? null : rawVal;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt nhầm vị trí `wasNull()`:** Nếu bạn gọi `int a = rs.getInt("col1"); int b = rs.getInt("col2"); boolean isNull = rs.wasNull();`, hàm `wasNull()` lúc này kiểm tra `col2` chứ không phải `col1`!
+          - Không dùng `rs.getObject("col")` không truyền class cho số nguyên nhỏ (`SMALLINT`/`TINYINT`), vì driver có thể trả về `Integer` hoặc `Short` khác nhau giữa các DBMS -> truyền rõ `Integer.class` hoặc `Long.class`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế lớp ánh xạ một hàng ResultSet thành domain object và xử lý cột thiếu hoặc kiểu không hợp lệ ra sao?"
+        knowledge: "Tách tầng RowMapper chỉ đọc theo tên/bí danh cột tường minh (tránh phụ thuộc thứ tự cột select *), kiểm tra hợp đồng kiểu dữ liệu và giá trị null bắt buộc ngay khi đọc, chuyển đổi sang domain object hợp lệ (value object/constructor) và ném lỗi ánh xạ có ngữ cảnh tên cột."
+        answer: |
+          **Trả lời trực diện:**
+          Mình tách logic ánh xạ thành một tầng `RowMapper<T>` riêng biệt, luôn đọc theo **tên hoặc bí danh cột tường minh** (không dùng `SELECT *` hay chỉ số cột), kiểm tra giá trị `null`/miền hợp lệ ngay khi tạo domain object và bọc ngữ cảnh tên cột nếu ánh xạ lỗi.
+
+          **Nguyên tắc thiết kế `RowMapper` sạch và an toàn:**
+          - **Độc lập thứ tự cột:** Luôn viết `SELECT id, customer_id, total_amount` và đọc `rs.getLong("id")`. Nếu đọc theo chỉ số `rs.getLong(1)`, khi có ai chèn thêm một cột mới vào `SELECT`, dữ liệu sẽ bị gán chéo âm thầm nếu cùng kiểu!
+          - **Validate hợp đồng dữ liệu (Fail-fast):** Kiểm tra trường bắt buộc không được `null` hoặc ngoài domain ngay trong mapper / compact constructor của domain object, ném ngoại lệ kèm tên cột và bản ghi gây lỗi.
+          - **Tái sử dụng khi `JOIN`:** Nếu query `JOIN` hai bảng đều có cột `id`, bắt buộc đặt bí danh tường minh (`o.id AS order_id`, `c.id AS customer_id`) vì `rs.getLong("id")` sẽ chỉ lấy cột đầu tiên xuất hiện.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          public static Order mapOrder(ResultSet rs) throws SQLException {
+              long id = rs.getLong("order_id");
+              BigDecimal total = Objects.requireNonNull(rs.getBigDecimal("total_amount"), "total_amount must not be null");
+              OrderStatus status = OrderStatus.valueOf(rs.getString("status"));
+              return new Order(id, total, status);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Trong vòng lặp hàng triệu dòng, tra cứu `rs.getXxx("column_name")` có một chút chi phí lookup tên cột (rất nhỏ ở driver hiện đại); chỉ tối ưu bằng `findColumn("column_name")` một lần trước vòng `while (rs.next())` nếu thực sự là hot-path sau khi đã đo profiler.
+          - Tránh nuốt `SQLException` hoặc trả về domain object rỗng một nửa khi thiếu cột -> lỗi schema sẽ bị che khuất tới tận tầng nghiệp vụ sau đó.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn lựa chọn fetch size và kiểu ResultSet để đọc tập kết quả lớn mà không làm cạn bộ nhớ như thế nào?"
+        knowledge: "Cấu hình ResultSet.TYPE_FORWARD_ONLY và CONCUR_READ_ONLY kết hợp setFetchSize(n) để kích hoạt cursor streaming từng lô (chú ý đặc thù từng driver như MySQL cần Integer.MIN_VALUE hoặc useCursorFetch, PostgreSQL cần tắt autoCommit mới có hiệu lực fetchSize) để kiểm soát mức dùng RAM."
+        answer: |
+          **Trả lời trực diện:**
+          Để đọc tập kết quả lớn mà không cạn heap JVM, mình dùng `ResultSet.TYPE_FORWARD_ONLY` kết hợp `ResultSet.CONCUR_READ_ONLY` và đặt `setFetchSize(n)` (ví dụ `500–1000` dòng/lô) cùng cấu hình cursor đặc thù của từng driver để stream từng lô thay vì tải toàn bộ bảng vào bộ nhớ.
+
+          **Cơ chế & khác biệt quan trọng giữa các JDBC driver:**
+          - **Mặc định nguy hiểm:** Nhiều driver (như PostgreSQL và MySQL mặc định `fetchSize = 0`) sẽ kéo **100% toàn bộ kết quả** từ socket vào RAM của JVM trước khi trả về dòng đầu tiên -> chỉ một job xuất báo cáo 5 triệu dòng là đủ gây `OutOfMemoryError`!
+          - **PostgreSQL:** `ps.setFetchSize(1000)` **chỉ có hiệu lực khi `conn.setAutoCommit(false)`** (nếu `autoCommit = true`, driver âm thầm bỏ qua `fetchSize` và vẫn tải hết về RAM!).
+          - **MySQL Connector/J:** Để stream thực sự, hoặc đặt `ps.setFetchSize(Integer.MIN_VALUE)` (đọc từng dòng một, khóa kết nối đó cho tới khi đọc xong) hoặc thêm `useCursorFetch=true` vào JDBC URL rồi mới dùng `setFetchSize(1000)`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          conn.setAutoCommit(false); // Bắt buộc trên PostgreSQL để server-side cursor streaming hoạt động
+          try (PreparedStatement ps = conn.prepareStatement(
+                  "SELECT id, payload FROM audit_logs",
+                  ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+              ps.setFetchSize(500);
+              try (ResultSet rs = ps.executeQuery()) {
+                  while (rs.next()) { writeCsvRow(rs); }
+              }
+          }
+          conn.commit();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Rất nhiều lập trình viên gọi `ps.setFetchSize(500)` trên PostgreSQL hoặc MySQL mà quên `autoCommit = false` / `useCursorFetch = true`, dẫn đến server vẫn bị OOM trên production dù test với 100 dòng vẫn xanh!
+          - Tránh `TYPE_SCROLL_INSENSITIVE` cho bảng lớn vì driver thường phải buffer các dòng đã đọc để cho phép cuộn ngược `previous()`.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế phân trang dựa trên keyset hoặc offset khi cần trả dữ liệu theo từng trang qua JDBC ra sao?"
+        knowledge: "So sánh OFFSET/LIMIT (đơn giản, nhảy trang tùy ý nhưng chậm dần O(N) khi trang sâu và dễ lệch dòng khi có dữ liệu chèn mới) với keyset/seek pagination (dùng điều kiện WHERE trên khóa sắp xếp duy nhất của phần tử cuối trang trước để giữ chi phí index ổn định O(log N) cho danh sách lớn)."
+        answer: |
+          **Trả lời trực diện:**
+          Với danh sách nhỏ hoặc cần nhảy trực tiếp tới số trang bất kỳ, có thể dùng `LIMIT/OFFSET`; nhưng với bảng dữ liệu lớn, feed cuộn vô hạn hoặc batch export, mình dùng **Keyset (Seek) Pagination** lọc theo khóa sắp xếp duy nhất của phần tử cuối trang trước để giữ chi phí truy vấn ổn định `O(log N)`.
+
+          **Bảng so sánh Offset vs Keyset Pagination:**
+
+          | Tiêu chí | `LIMIT / OFFSET` | Keyset / Seek Pagination |
+          |---|---|---|
+          | **Hiệu năng trang sâu** | Chậm dần `O(offset + limit)` vì DB phải đọc và bỏ qua `offset` dòng đầu. | Ổn định `O(log N)` nhờ nhảy thẳng qua B-Tree Index tới `WHERE`. |
+          | **Tính nhất quán khi có ghi mới** | Dễ lặp dòng hoặc sót dòng nếu có `INSERT`/`DELETE` giữa 2 lần chuyển trang. | Không bị lặp dòng khi có bản ghi mới chèn vào đầu danh sách. |
+          | **Khả năng nhảy trang** | Nhảy thẳng tới trang 50 bất kỳ. | Chỉ duyệt tuần tự trang kế/trước (`nextCursor` / `prevCursor`). |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Keyset Pagination ổn định dùng khóa kép (created_at, id) tránh trùng khi cùng timestamp
+          SELECT id, created_at, total_amount
+          FROM orders
+          WHERE tenant_id = ?
+            AND (created_at, id) < (?, ?)
+          ORDER BY created_at DESC, id DESC
+          LIMIT 50;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy tie-breaker (trùng giá trị sắp xếp):** Nếu chỉ sắp xếp và seek theo `created_at < ?` trong khi nhiều đơn hàng có cùng mili-giây `created_at`, trang kế tiếp sẽ **bỏ sót** các đơn trùng thời điểm! Phải luôn ghép thêm khóa duy nhất `id` làm tiêu chí phụ (`(created_at, id) < (?, ?)` kèm composite index `(tenant_id, created_at DESC, id DESC)`).
+          - Khi trả cursor cho client, nên mã hóa Base64 cặp `(createdAt, id)` thành một chuỗi opaque để dễ tiến hóa cấu trúc sau này.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: "Thao tác ghi, Kiểm đếm cập nhật & Batching"
+    questions:
+      - index: 0
+        question: "Bạn phân tích số bản ghi được cập nhật khi thực hiện UPDATE hoặc DELETE để phát hiện cập nhật không đúng kỳ vọng như thế nào?"
+        knowledge: "Kiểm tra giá trị trả về của executeUpdate() (affected row count) so với kỳ vọng nghiệp vụ (ví dụ == 1 cho cập nhật theo khóa chính hoặc kiểm tra optimistic lock theo version): nếu trả về 0 nghĩa là bản ghi không tồn tại hoặc đã bị thay đổi đồng thời, nếu > 1 cho thấy điều kiện WHERE quá rộng cần rollback."
+        answer: |
+          **Trả lời trực diện:**
+          Mình luôn kiểm tra số dòng bị tác động (`int updated = ps.executeUpdate()`) và đối chiếu với kỳ vọng nghiệp vụ: với thao tác theo khóa chính hoặc optimistic lock phải đúng bằng `1`; nếu `0` là bản ghi không tồn tại hoặc xung đột đồng thời, còn `> 1` cho thấy điều kiện `WHERE` bị sai phạm vi cần rollback ngay.
+
+          **Cơ chế phát hiện lỗi qua `updateCount`:**
+          - **`updated == 0`:** Không khớp bản ghi nào — có thể ID không tồn tại, bản ghi đã chuyển sang trạng thái khác (`WHERE id = ? AND status = 'PENDING'`), hoặc `version` đã bị luồng khác tăng trước (Optimistic Locking conflict).
+          - **`updated == 1`:** Khớp đúng kỳ vọng cập nhật đơn bản ghi.
+          - **`updated > 1` (khi chỉ định sửa 1 đối tượng):** Dấu hiệu cực kỳ nguy hiểm của `WHERE` thiếu điều kiện ràng buộc (ví dụ thiếu `tenant_id` hoặc trùng khóa không mong muốn) -> bắt buộc `rollback()` ngay trong transaction để không hỏng dữ liệu hàng loạt.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          String sql = "UPDATE orders SET status = 'PAID', version = version + 1 WHERE id = ? AND version = ?";
+          try (PreparedStatement ps = conn.prepareStatement(sql)) {
+              ps.setLong(1, orderId);
+              ps.setLong(2, expectedVersion);
+              int rows = ps.executeUpdate();
+              if (rows == 0) throw new OptimisticLockException("Đơn không tồn tại hoặc đã bị sửa bởi luồng khác");
+              if (rows > 1) { conn.rollback(); throw new IllegalStateException("Cập nhật vượt phạm vi 1 dòng: " + rows); }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với MySQL `useAffectedRows`:** Mặc định một số driver MySQL trả về số dòng *khớp điều kiện `WHERE`* (matched rows) thay vì số dòng *thực sự đổi giá trị* (changed rows) nếu không bật `useAffectedRows=true` — cần biết hành vi driver đang dùng khi kiểm tra idempotency.
+          - Không bao giờ bỏ qua giá trị trả về của `executeUpdate()` với các câu `UPDATE/DELETE` trọng yếu.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng addBatch và executeBatch cho tập thao tác ghi lặp lại rồi đánh giá lợi ích so với ghi từng dòng ra sao?"
+        knowledge: "Cơ chế gom nhiều bộ tham số trên cùng PreparedStatement bằng addBatch()/executeBatch() để giảm số lượng network round-trip và tận dụng tối ưu hóa rewrite batched statements của driver; đánh đổi với kích thước lô (chunk size) để tránh tràn bộ nhớ đệm, giữ khóa lâu hoặc vượt giới hạn gói tin DBMS."
+        answer: |
+          **Trả lời trực diện:**
+          Khi chèn hoặc cập nhật lặp lại hàng nghìn dòng cùng mẫu SQL, mình gom các bộ tham số qua `ps.addBatch()` và thực thi từng lô `500–1000` dòng bằng `ps.executeBatch()` để cắt giảm mạnh số lượt qua lại mạng (network round-trips) và tận dụng chế độ gộp gói tin của driver.
+
+          **Cơ chế & sự đánh đổi theo kích thước lô (Chunk Size):**
+          - **Tại sao nhanh hơn ghi từng dòng?** Ghi từng dòng 10,000 lần tốn 10,000 lượt RTT mạng + parse/commit rời rạc; `executeBatch()` gửi dồn nhiều bộ tham số trong 1 lượt (đặc biệt khi bật `reWriteBatchedInserts=true` trên PostgreSQL hoặc `rewriteBatchedStatements=true` trên MySQL sẽ gộp thành multi-row `INSERT INTO t VALUES (...),(...)`).
+          - **Không gom vô hạn một lần:** Nếu dồn 500,000 dòng vào một `executeBatch()` duy nhất sẽ tốn RAM đệm ở client, vượt giới hạn kích thước gói tin (`max_allowed_packet`), và giữ khóa DB quá lâu -> luôn chia thành từng chunk (`chunkSize = 500–1000`) và gọi `ps.clearBatch()` sau mỗi chunk.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          conn.setAutoCommit(false);
+          try (PreparedStatement ps = conn.prepareStatement("INSERT INTO ledger_items (id, amount) VALUES (?, ?)")) {
+              int count = 0;
+              for (Item item : items) {
+                  ps.setLong(1, item.id());
+                  ps.setBigDecimal(2, item.amount());
+                  ps.addBatch();
+                  if (++count % 500 == 0) { ps.executeBatch(); }
+              }
+              ps.executeBatch();
+              conn.commit();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy driver không tự rewrite:** Nếu dùng PostgreSQL/MySQL JDBC mà **quên** bật `reWriteBatchedInserts=true` / `rewriteBatchedStatements=true`, `executeBatch()` vẫn giảm được RTT nhờ pipelining hoặc chỉ gửi tuần tự chậm hơn kỳ vọng — luôn kiểm tra benchmark và cấu hình URL driver.
+          - Nếu cần lưu số lượng dòng lớn hơn `Integer.MAX_VALUE` hoặc hỗ trợ chuẩn JDBC 4.2, có thể dùng `executeLargeBatch()`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Nếu một batch JDBC thất bại ở giữa, bạn xác định bản ghi nào đã xử lý và quyết định rollback như thế nào?"
+        knowledge: "Xử lý BatchUpdateException và mảng getUpdateCounts() (các phần tử có thể là số dòng cập nhật, Statement.SUCCESS_NO_INFO hoặc Statement.EXECUTE_FAILED tùy driver); giải pháp chuẩn là chạy batch trong transaction tường minh (autoCommit = false) để rollback toàn lô giữ nguyên tử tính, hoặc chia nhỏ batch kết hợp ghi nhận tiến độ."
+        answer: |
+          **Trả lời trực diện:**
+          Khi `executeBatch()` thất bại, JDBC ném `BatchUpdateException` chứa mảng `getUpdateCounts()` phản ánh trạng thái từng phần tử trong lô; tuy nhiên hành vi dừng giữa chừng hay chạy tiếp phụ thuộc vào driver, nên cách an toàn nhất là bọc batch trong transaction (`autoCommit = false`) để **rollback toàn bộ lô** khi cần tính nguyên tử.
+
+          **Cơ chế mảng `getUpdateCounts()` & quyết định xử lý:**
+          - Mỗi phần tử `cnt` trong `e.getUpdateCounts()` có thể là: số nguyên `>= 0` (số dòng tác động thành công), `Statement.SUCCESS_NO_INFO` (`-2`, thành công nhưng driver không báo số dòng), hoặc `Statement.EXECUTE_FAILED` (`-3`, phần tử lỗi).
+          - **Khác biệt giữa các driver:** Một số driver dừng ngay tại lệnh lỗi (mảng `updateCounts` ngắn hơn kích thước batch), trong khi driver khác tiếp tục chạy các phần tử sau và đánh dấu `-3` (khi bật `continueBatchOnError`).
+          - **Hai chiến lược quyết định:**
+            1. **All-or-Nothing (nghiệp vụ tài chính/đơn hàng):** Đặt `autoCommit = false`; bắt `BatchUpdateException` -> `conn.rollback()` để không tồn tại trạng thái nửa lô thành công, nửa lô thất bại.
+            2. **Partial-Commit / ETL (import dữ liệu lớn):** Chia lô nhỏ + log chỉ số các phần tử `-3` (hoặc chạy bù từng dòng cho lô hỏng để tìm đúng bản ghi vi phạm đưa vào Dead Letter Queue).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          try {
+              int[] counts = ps.executeBatch();
+              conn.commit();
+          } catch (BatchUpdateException bue) {
+              int[] partial = bue.getUpdateCounts(); // Kiểm tra phần tử == Statement.EXECUTE_FAILED (-3)
+              log.error("Batch thất bại, đã ghi nhận {} phần tử trước lỗi: {}", partial.length, bue.getMessage());
+              conn.rollback(); // An toàn nhất cho dữ liệu nghiệp vụ: hoàn tác toàn bộ lô
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy giữ `autoCommit = true` khi chạy `executeBatch()`:** Các lệnh chạy trước phần tử lỗi trong batch đã tự commit vĩnh viễn vào DB; khi bạn gọi `conn.rollback()` sẽ ném lỗi hoặc không hoàn tác được gì!
+          - Khi bật `rewriteBatchedStatements=true` trên MySQL, nhiều dòng gộp thành một câu `INSERT` duy nhất nên cả lô gộp thường cùng thành công hoặc cùng thất bại.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: "Transaction, Isolation & Tranh chấp dữ liệu"
+    questions:
+      - index: 0
+        question: "Bạn giải thích auto-commit ảnh hưởng đến ranh giới transaction và trạng thái dữ liệu như thế nào?"
+        knowledge: "Hành vi mặc định autoCommit = true trong JDBC biến mỗi câu SQL đơn lẻ thành một transaction tự động commit ngay khi hoàn tất; khi có nhiều bước phụ thuộc nhau, giữ autoCommit = true sẽ không thể rollback các bước trước nếu bước sau lỗi, dẫn đến trạng thái dữ liệu nửa vời."
+        answer: |
+          **Trả lời trực diện:**
+          Theo đặc tả JDBC, `Connection` mặc định bật `autoCommit = true`, nghĩa là **mỗi câu lệnh SQL đơn lẻ là một transaction độc lập tự động commit ngay sau khi chạy xong**; khi một nghiệp vụ gồm nhiều câu SQL liên quan, giữ `autoCommit = true` làm mất khả năng rollback toàn khối nếu bước sau thất bại.
+
+          **Tác động lên ranh giới transaction & trạng thái dữ liệu:**
+          - **Mất tính nguyên tử (Atomicity):** Ví dụ câu `UPDATE` trừ tồn kho chạy thành công và commit ngay lập tức, sau đó câu `INSERT` đơn hàng gặp lỗi khóa ngoại -> tồn kho bị trừ vĩnh viễn dù đơn hàng không tồn tại!
+          - **Ảnh hưởng hiệu năng ghi:** Khi chèn nhiều dòng liên tiếp với `autoCommit = true`, mỗi lệnh đều ép DBMS ghi WAL/redo log xuống đĩa (`fsync`) riêng lẻ -> chậm hơn nhiều so với gom chung một transaction.
+          - **Không khóa được tài nguyên xuyên câu lệnh:** Với `autoCommit = true`, khóa dòng từ `SELECT ... FOR UPDATE` được giải phóng ngay khi câu `SELECT` vừa kết thúc, vô hiệu hóa hoàn toàn mục đích giữ khóa chờ cập nhật!
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          conn.setAutoCommit(false); // Mở ranh giới transaction tường minh cho cả nhóm lệnh
+          try {
+              deductInventory(conn, sku, qty);
+              insertOrder(conn, order);
+              conn.commit();
+          } catch (Exception ex) {
+              conn.rollback(); // Hoàn tác cả trừ tồn kho nếu insertOrder lỗi
+              throw ex;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với pool:** Khi gọi `conn.setAutoCommit(false)` để chạy transaction, luôn khôi phục `conn.setAutoCommit(true)` trước khi trả `Connection` về pool (hoặc kiểm tra pool có tự reset không) để không làm hỏng các thao tác đọc đơn giản sau này.
+          - Một số driver cho phép `ResultSet` giữ cursor streaming (`setFetchSize`) **chỉ khi** `autoCommit = false`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức commit và rollback khi một use case phải thực hiện nhiều câu SQL liên quan ra sao?"
+        knowledge: "Mẫu quản lý giao dịch JDBC chuẩn: tắt autoCommit trước khối thao tác, thực thi tuần tự các câu SQL trên cùng Connection, gọi commit() khi toàn bộ thành công, và bắt ngoại lệ để gọi rollback() (kèm xử lý an toàn ngoại lệ thứ cấp từ chính rollback) trước khi khôi phục trạng thái Connection."
+        answer: |
+          **Trả lời trực diện:**
+          Mẫu chuẩn để điều phối nhiều câu SQL trong một use case là: tắt `autoCommit` trên một `Connection` duy nhất, chạy tuần tự các câu lệnh trên chính `Connection` đó, gọi `commit()` khi tất cả thành công, và bọc `try-catch` để gọi `rollback()` an toàn (kèm khôi phục `autoCommit` trong `finally`).
+
+          **Cấu trúc luồng thực thi chuẩn:**
+          1. Lưu lại trạng thái ban đầu (`boolean prevAutoCommit = conn.getAutoCommit()`) và đặt `conn.setAutoCommit(false)`.
+          2. Truyền cùng đối tượng `conn` qua tất cả các bước DAO thuộc use case.
+          3. Nếu toàn bộ hoàn tất, gọi `conn.commit()`.
+          4. Trong `catch (Throwable t)`, gọi `conn.rollback()` bọc trong `try-catch` riêng để lỗi mạng lúc rollback không che mất ngoại lệ gốc (`t.addSuppressed(rbEx)`), rồi ném lại `t`.
+          5. Trong `finally`, khôi phục `conn.setAutoCommit(prevAutoCommit)` trước khi đóng trả pool.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          boolean prev = conn.getAutoCommit();
+          conn.setAutoCommit(false);
+          try {
+              orderDao.insert(conn, order);
+              paymentDao.insert(conn, payment);
+              conn.commit();
+          } catch (Exception ex) {
+              try { conn.rollback(); } catch (SQLException rbEx) { ex.addSuppressed(rbEx); }
+              throw ex;
+          } finally {
+              try { conn.setAutoCommit(prev); } catch (SQLException ignored) {}
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy bắt `Exception` nhưng bỏ sót `Error` / `RuntimeException`:** Nếu chỉ `catch (SQLException)` mà không bắt `RuntimeException` (như `NullPointerException` ở bước ánh xạ giữa 2 câu SQL), khối `rollback()` sẽ bị bỏ qua!
+          - Không dùng DDL (`CREATE/ALTER TABLE`) xen giữa transaction trên một số DBMS (như MySQL/Oracle) vì DDL tự động gây **implicit commit** toàn bộ các lệnh trước đó.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế giao dịch chuyển tiền qua JDBC để bảo toàn bất biến số dư khi một bước xử lý lỗi như thế nào?"
+        knowledge: "Thực thi trừ tiền nguồn và cộng tiền đích trong cùng một transaction có kiểm tra điều kiện số dư không âm (WHERE balance >= amount kết hợp khóa bản ghi hoặc cập nhật có điều kiện) và kiểm tra updateCount == 1 ở cả hai bước; bất kỳ bước nào thất bại hoặc không khớp số dòng đều phải rollback toàn bộ để giữ bảo toàn tổng số dư."
+        answer: |
+          **Trả lời trực diện:**
+          Để bảo toàn bất biến tổng số dư (`tổng tiền trước = tổng tiền sau`) và không âm số dư, mình đặt cả lệnh trừ tiền tài khoản nguồn và cộng tiền tài khoản đích vào **cùng một transaction JDBC**, kết hợp cập nhật có điều kiện `WHERE id = ? AND balance >= ?` (hoặc `SELECT ... FOR UPDATE` theo thứ tự ID tăng dần) và kiểm tra `executeUpdate() == 1` ở cả hai bước.
+
+          **Các chốt chặn bảo vệ tính toàn vẹn:**
+          - **Thứ tự khóa chống deadlock:** Luôn khóa hoặc cập nhật hai tài khoản theo thứ tự ID tăng dần (`min(fromId, toId)` trước, `max` sau) nếu khóa trước bằng `SELECT ... FOR UPDATE`.
+          - **Ngăn số dư âm nguyên tử:** Dùng `UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?`; kiểm tra nếu `rows != 1` (không đủ tiền hoặc sai tài khoản) -> ném ngoại lệ và `rollback()`.
+          - **Cộng tiền đích & ghi sổ cái:** Kiểm tra `rows == 1` khi cộng tiền đích; nếu lỗi (ví dụ tài khoản đích bị khóa hoặc không tồn tại), `rollback()` tự động trả lại tiền cho tài khoản nguồn.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          conn.setAutoCommit(false);
+          try (PreparedStatement debit = conn.prepareStatement(
+                   "UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?");
+               PreparedStatement credit = conn.prepareStatement(
+                   "UPDATE accounts SET balance = balance + ? WHERE id = ?")) {
+              debit.setBigDecimal(1, amount); debit.setLong(2, fromId); debit.setBigDecimal(3, amount);
+              if (debit.executeUpdate() != 1) throw new InsufficientFundsException("Số dư không đủ hoặc sai TK nguồn");
+              credit.setBigDecimal(1, amount); credit.setLong(2, toId);
+              if (credit.executeUpdate() != 1) throw new IllegalStateException("Không tìm thấy TK đích");
+              conn.commit();
+          } catch (Exception ex) { conn.rollback(); throw ex; }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy check-then-act ở tầng Java:** Đọc `balance` ra Java kiểm tra `if (balance >= amount)` rồi mới chạy `UPDATE accounts SET balance = balance - ?` (ở mức `READ_COMMITTED` không khóa `FOR UPDATE`) sẽ bị **race condition trừ âm số dư** khi hai giao dịch chạy song song!
+          - Ngoài cập nhật số dư ví, hệ thống tài chính thực tế còn chèn thêm 2 bút toán kép vào bảng `ledger_entries` trong cùng transaction đó để kiểm toán.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn lựa chọn mức transaction isolation dựa trên yêu cầu nhất quán và mức tranh chấp của hệ thống như thế nào?"
+        knowledge: "Bốn mức cô lập chuẩn ANSI/JDBC (READ_UNCOMMITTED, READ_COMMITTED, REPEATABLE_READ, SERIALIZABLE) và sự đánh đổi giữa ngăn chặn dị thường đọc-ghi với mức độ giữ khóa/overhead MVCC và tỷ lệ xung đột rollback; chọn mức thấp nhất còn thỏa mãn bất biến nghiệp vụ và bổ sung khóa tường minh (SELECT FOR UPDATE) hoặc version khi cần."
+        answer: |
+          **Trả lời trực diện:**
+          Mình chọn mức isolation **thấp nhất còn bảo đảm được bất biến nghiệp vụ** (thường là `READ_COMMITTED` mặc định hoặc `REPEATABLE_READ`), và với những thao tác có tranh chấp cao như trừ số dư/tồn kho thì kết hợp thêm khóa tường minh (`SELECT ... FOR UPDATE`) hoặc Optimistic Locking thay vì đẩy toàn hệ thống lên `SERIALIZABLE`.
+
+          **Bảng so sánh 4 mức cô lập ANSI/JDBC & sự đánh đổi:**
+
+          | Mức Isolation (`Connection.*`) | Dirty Read | Non-Repeatable Read | Phantom Read | Đánh đổi hiệu năng / Tranh chấp |
+          |---|---|---|---|---|
+          | `TRANSACTION_READ_UNCOMMITTED` | Có thể xảy ra | Có thể xảy ra | Có thể xảy ra | Ít dùng vì đọc phải dữ liệu rác chưa commit. |
+          | `TRANSACTION_READ_COMMITTED` | Ngăn được | Có thể xảy ra | Có thể xảy ra | Thông lượng cao, ít xung đột; mặc định ở PostgreSQL/Oracle. |
+          | `TRANSACTION_REPEATABLE_READ` | Ngăn được | Ngăn được | Tùy engine (InnoDB/PG MVCC ngăn được nhưng chú ý write skew) | Giữ snapshot MVCC lâu hơn; PG ném lỗi serialization `40001` khi ghi đụng dòng. |
+          | `TRANSACTION_SERIALIZABLE` | Ngăn được | Ngăn được | Ngăn được | An toàn tuyệt đối (chống cả write skew), nhưng tỷ lệ retry/lock rất cao. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Chỉ nâng mức isolation cho báo cáo tài chính cần snapshot nhất quán xuyên nhiều bảng
+          conn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+          conn.setReadOnly(true);
+          conn.setAutoCommit(false);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phụ thuộc DBMS:** Trên PostgreSQL `REPEATABLE_READ` dùng Snapshot Isolation ngăn được cả phantom read nhưng vẫn có thể bị **write skew** nếu không lên `SERIALIZABLE`; trong khi trên MySQL InnoDB, `REPEATABLE_READ` là mặc định và dùng gap lock để chặn phantom khi khóa đọc.
+          - Nếu chuyển sang `REPEATABLE_READ` hoặc `SERIALIZABLE` trên PostgreSQL, ứng dụng **bắt buộc** phải có vòng lặp retry khi gặp `SQLState = 40001`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn nhận diện dirty read, non-repeatable read và phantom read bằng các lịch thực thi giao dịch cụ thể như thế nào?"
+        knowledge: "Ba dị thường đọc đồng thời: dirty read (đọc dữ liệu chưa commit của giao dịch khác sau đó bị rollback), non-repeatable read (đọc lại cùng một dòng trong cùng giao dịch thấy giá trị khác do giao dịch khác đã UPDATE/DELETE và commit) và phantom read (chạy lại truy vấn điều kiện phạm vi thấy xuất hiện/biến mất dòng mới do INSERT/DELETE đã commit)."
+        answer: |
+          **Trả lời trực diện:**
+          Ba dị thường đọc đồng thời khác nhau ở loại thay đổi và trạng thái commit của giao dịch xen ngang: **Dirty Read** là đọc dữ liệu *chưa commit*, **Non-repeatable Read** là đọc lại *cùng một dòng* bị `UPDATE`/`DELETE` đã commit, còn **Phantom Read** là chạy lại *truy vấn phạm vi* thấy thêm/bớt dòng mới do `INSERT`/`DELETE` đã commit.
+
+          **Lịch thực thi minh họa cho từng dị thường (`T1` và `T2` chạy song song):**
+          - **Dirty Read:** `T1` cập nhật `balance = 0` (chưa commit) -> `T2` đọc thấy `balance = 0` và từ chối giao dịch của khách -> `T1` bị lỗi và `ROLLBACK` về `1000` -> `T2` đã hành động dựa trên dữ liệu chưa từng tồn tại.
+          - **Non-repeatable Read:** `T1` đọc dòng `id=1` thấy `price = 100` -> `T2` `UPDATE price = 150` và `COMMIT` -> `T1` đọc lại đúng dòng `id=1` trong cùng transaction lại thấy `150` (hai lần đọc một dòng ra hai giá trị).
+          - **Phantom Read:** `T1` chạy `SELECT COUNT(*) FROM orders WHERE status = 'NEW'` được `5` dòng -> `T2` `INSERT` thêm 1 đơn `'NEW'` mới và `COMMIT` -> `T1` chạy lại đúng câu `WHERE status = 'NEW'` thấy xuất hiện `6` dòng ("bóng ma" mới xuất hiện).
+
+          **Ví dụ minh họa ngắn gọn (tóm tắt bằng ký hiệu lịch):**
+          ```text
+          Dirty Read:          W1(x=0) -> R2(x=0) -> Rollback1   [x chưa từng commit!]
+          Non-repeatable Read: R1(x=100) -> W2(x=150), C2 -> R1(x=150)
+          Phantom Read:        R1(WHERE age>18 -> 5 rows) -> Insert2(age=20), C2 -> R1(WHERE age>18 -> 6 rows)
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Phân biệt nhanh lúc phỏng vấn: Non-repeatable read xảy ra trên **cùng một bản ghi đã tồn tại** (`UPDATE`/`DELETE`), còn Phantom read xảy ra trên **tập kết quả thỏa điều kiện `WHERE`** (`INSERT`/`DELETE` thêm hoặc bớt số lượng dòng).
+          - Đừng quên dị thường thứ 4 hay bị hỏi thêm là **Lost Update** và **Write Skew** (cả hai đều có thể xảy ra ở `READ_COMMITTED`, và Write Skew vẫn xảy ra dưới Snapshot Isolation nếu không khóa hoặc dùng `SERIALIZABLE`).
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Khi hai transaction cùng sửa một bản ghi, bạn xác định nguy cơ lost update và cơ chế ngăn ngừa ra sao?"
+        knowledge: "Hiện tượng lost update trong mẫu đọc-sửa-ghi đồng thời (hai giao dịch cùng đọc giá trị cũ rồi ghi đè lẫn nhau, xảy ra ngay cả ở mức READ_COMMITTED); cách ngăn chặn gồm pessimistic locking (SELECT ... FOR UPDATE), optimistic locking (cột version trong điều kiện WHERE) hoặc phép cập nhật nguyên tử trực tiếp bằng SQL."
+        answer: |
+          **Trả lời trực diện:**
+          **Lost Update** xảy ra khi hai transaction cùng đọc một giá trị cũ rồi tính toán và ghi đè lên nhau khiến cập nhật của bên ghi trước bị mất sạch; để ngăn chặn trong JDBC mình dùng một trong ba cơ chế: **cập nhật nguyên tử trực tiếp**, **Optimistic Locking (cột `version`)**, hoặc **Pessimistic Locking (`SELECT ... FOR UPDATE`)**.
+
+          **Lịch lỗi & 3 cơ chế phòng ngừa:**
+          - **Kịch bản Lost Update (ở `READ_COMMITTED`):** Tồn kho đang là `10`. `T1` đọc `10`, `T2` đọc `10`. `T1` trừ 2 ghi `8` và commit. `T2` trừ 3 từ bản nháp `10` cũ rồi ghi `7` -> mất hoàn toàn giao dịch trừ `2` của `T1` (lẽ ra còn `5`)!
+          - **1. Atomic SQL Update (tốt nhất cho bộ đếm/số dư):** `UPDATE stock SET qty = qty - ? WHERE id = ? AND qty >= ?` — không cần đọc ra Java trước.
+          - **2. Optimistic Locking (ít tranh chấp):** Thêm cột `version`: `UPDATE items SET name = ?, version = version + 1 WHERE id = ? AND version = ?`; nếu `executeUpdate() == 0` -> báo xung đột để retry hoặc trả `409 Conflict`.
+          - **3. Pessimistic Locking (tranh chấp cao / nghiệp vụ đa bước):** Chạy `SELECT ... FROM stock WHERE id = ? FOR UPDATE` trong transaction (`autoCommit = false`) để chặn `T2` đọc/sửa dòng đó cho đến khi `T1` commit.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Optimistic Locking bằng JDBC: phát hiện ngay nếu có transaction khác vừa sửa trước
+          String sql = "UPDATE products SET price = ?, version = version + 1 WHERE id = ? AND version = ?";
+          try (PreparedStatement ps = conn.prepareStatement(sql)) {
+              ps.setBigDecimal(1, newPrice);
+              ps.setLong(2, productId);
+              ps.setInt(3, loadedVersion);
+              if (ps.executeUpdate() == 0) throw new OptimisticLockException("Dữ liệu đã bị cập nhật bởi phiên khác");
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn:** Nhiều ứng viên nghĩ nâng lên `READ_COMMITTED` là hết Lost Update — **SAI**, `READ_COMMITTED` không khóa đọc thường nên mẫu *Read-Modify-Write* vẫn mất cập nhật như thường! (Trên PostgreSQL `REPEATABLE_READ` sẽ ném `SQLState 40001` chặn ghi đè thay vì mất âm thầm).
+          - Khi dùng `SELECT ... FOR UPDATE`, luôn giữ transaction ngắn và cân nhắc thêm `NOWAIT` hoặc `SKIP LOCKED` (cho hàng đợi job) để tránh treo chờ khóa.
+        readmeRelated:
+          anchorList: []
+  - groupID: 7
+    groupName: "Deadlock, Savepoint, Ranh giới Service & Trạng thái Connection"
+    questions:
+      - index: 0
+        question: "Bạn phân tích deadlock ở cơ sở dữ liệu và lên chiến lược thử lại giao dịch an toàn như thế nào?"
+        knowledge: "Cơ chế phát sinh deadlock khi hai giao dịch giữ và chờ khóa vòng tròn (thường do thứ tự khóa bảng/dòng khác nhau), DBMS chọn một bên làm nạn nhân và ném lỗi tạm thời; giải pháp gồm chuẩn hóa thứ tự cập nhật tài nguyên để giảm xác suất và thiết kế vòng lặp retry giới hạn có exponential backoff + jitter từ đầu transaction (chỉ khi thao tác idempotent)."
+        answer: |
+          **Trả lời trực diện:**
+          Deadlock xảy ra khi hai transaction giữ khóa của nhau tạo thành **chu trình chờ vòng tròn** (`T1` giữ `A` chờ `B`, `T2` giữ `B` chờ `A`); DBMS sẽ tự phát hiện, chọn một bên làm nạn nhân để rollback và ném `SQLException` (`SQLState 40P01`/`40001` hoặc vendor deadlock code) — ứng dụng phải giảm xác suất bằng **khóa theo thứ tự cố định** và **retry từ đầu transaction** có backoff + jitter.
+
+          **Giải thích cơ chế & chiến lược retry an toàn:**
+          - **Phòng ngừa gốc (Lock Ordering):** Nếu `T1` chuyển tiền `A -> B` và `T2` chuyển `B -> A`, luôn ép cả hai khóa dòng theo thứ tự khóa chính tăng dần (`min(A, B)` rồi `max(A, B)`) để triệt tiêu chu trình chờ.
+          - **Retry từ đầu toàn bộ transaction:** Không thể retry riêng câu SQL bị lỗi giữa chừng vì toàn bộ transaction đã bị DBMS hủy; phải mở transaction mới chạy lại toàn bộ các bước đọc-tính-ghi.
+          - **Giới hạn & Jitter:** Giới hạn tối đa 3–5 lần thử với **exponential backoff + random jitter** (ví dụ `50ms -> 100ms -> 200ms + random`) để hai luồng không tiếp tục đụng nhau đúng nhịp cũ, và chỉ retry khi thao tác an toàn/idempotent.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          for (int attempt = 1; attempt <= 3; attempt++) {
+              try {
+                  return txTemplate.execute(conn -> transferInOrderedLock(conn, Math.min(a, b), Math.max(a, b), a, b, amt));
+              } catch (SQLException ex) {
+                  if (!isTransientDeadlockOrSerialization(ex) || attempt == 3) throw ex;
+                  Thread.sleep(50L * (1L << attempt) + ThreadLocalRandom.current().nextInt(30));
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chết người:** Đặt vòng lặp `retry` ở **bên trong** cùng một khối transaction hoặc retry chỉ 1 câu `UPDATE` sau khi đã rollback ngầm -> gây mất nhất quán hoặc ném `Transaction rolled back`.
+          - Cần bật log khóa deadlock trên DB (ví dụ `log_lock_waits` trên PostgreSQL hoặc `innodb_print_all_deadlocks` trên MySQL) để tìm đúng hai câu SQL gây xung đột.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn sử dụng Savepoint để phục hồi một phần công việc trong transaction và giới hạn của cách làm này ra sao?"
+        knowledge: "Cơ chế setSavepoint(), rollback(Savepoint) và releaseSavepoint() cho phép hủy bỏ một nhánh con mà không làm mất toàn bộ giao dịch lớn; giới hạn về giữ khóa lâu hơn trên các bản ghi trước savepoint, tiêu tốn tài nguyên log undo của DBMS và không thay thế được việc tách transaction ngắn hợp lý."
+        answer: |
+          **Trả lời trực diện:**
+          `Savepoint` (`conn.setSavepoint()`) cho phép **rollback một phần** công việc về một điểm đánh dấu bên trong cùng một transaction lớn mà không hủy bỏ các thao tác đã làm trước mốc đó; tuy nhiên nó vẫn giữ khóa và undo log suốt thời gian transaction sống nên không thay thế được việc tách transaction ngắn.
+
+          **Cơ chế & API chuẩn trong JDBC:**
+          - Tạo điểm đánh dấu: `Savepoint sp = conn.setSavepoint("before_optional_step");`
+          - Khi nhánh phụ thất bại (nhưng luồng chính vẫn tiếp tục được với phương án dự phòng): gọi `conn.rollback(sp);` để hủy riêng các thay đổi sau `sp`, sau đó tiếp tục hoặc `conn.commit()`.
+          - Khi nhánh phụ thành công và không cần quay lại `sp` nữa: gọi `conn.releaseSavepoint(sp)` (nếu driver hỗ trợ) để giải phóng tài nguyên đánh dấu.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          conn.setAutoCommit(false);
+          insertOrderHeader(conn, order);
+          Savepoint beforeBonus = conn.setSavepoint("before_bonus");
+          try {
+              applyOptionalLoyaltyBonus(conn, order);
+          } catch (SQLException ex) {
+              conn.rollback(beforeBonus); // Hủy riêng phần cộng điểm lỗi, vẫn giữ được đơn hàng chính
+          }
+          conn.commit();
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Giới hạn & bẫy hiệu năng:** Trên PostgreSQL, mỗi `SAVEPOINT` tạo một subtransaction tiêu tốn XID; tạo hàng nghìn savepoint trong một vòng lặp (VD xử lý từng dòng batch bằng savepoint) sẽ làm cạn subtransaction cache (`SubtransSLRU`) và tụt hiệu năng DB nghiêm trọng!
+          - Savepoint **không giải phóng khóa** của các câu SQL chạy trước mốc savepoint; nếu transaction quá dài, hệ thống vẫn bị nghẽn lock.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn quản lý lại auto-commit, isolation và trạng thái read-only trước khi Connection trở về pool như thế nào?"
+        knowledge: "Nguy cơ rò rỉ trạng thái phiên (session state pollution) khi Connection quay về pool vẫn giữ autoCommit=false, mức isolation khác hoặc readOnly=true từ tác vụ trước; cách xử lý gồm khôi phục nguyên trạng trong khối finally của tầng quản lý transaction và dựa vào cấu hình reset trạng thái mặc định của connection pool."
+        answer: |
+          **Trả lời trực diện:**
+          Vì connection pool tái sử dụng lại kết nối vật lý qua nhiều request khác nhau, bất kỳ thay đổi nào về `autoCommit`, `transactionIsolation` hay `readOnly` phải được **lưu giá trị gốc trước khi sửa và khôi phục lại trong khối `finally`** (kết hợp cơ chế tự reset của pool) để tránh làm ô nhiễm trạng thái của request kế tiếp.
+
+          **Nguy cơ ô nhiễm trạng thái phiên (Session State Pollution):**
+          - Request A đặt `conn.setReadOnly(true)` và `conn.setTransactionIsolation(SERIALIZABLE)` rồi đóng trả pool mà không khôi phục -> Request B mượn lại chính `Connection` đó để `INSERT` sẽ bị DB từ chối vì kết nối đang ở chế độ `readOnly`!
+          - Tương tự, nếu Request A đặt `autoCommit = false` và quên `commit`/`rollback` trước khi đóng, pool tốt (như HikariCP) sẽ tự rollback và reset, nhưng các pool đơn giản hoặc cấu hình tắt reset sẽ gây lỗi dây chuyền.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          boolean origAuto = conn.getAutoCommit();
+          int origIso = conn.getTransactionIsolation();
+          boolean origRo = conn.isReadOnly();
+          try {
+              conn.setReadOnly(true);
+              conn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+              conn.setAutoCommit(false);
+              runReportQuery(conn);
+              conn.commit();
+          } finally {
+              conn.setReadOnly(origRo);
+              conn.setTransactionIsolation(origIso);
+              conn.setAutoCommit(origAuto);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Không tự chạy câu SQL thô kiểu `SET search_path` hoặc `SET LOCAL/SESSION` làm thay đổi trạng thái phiên trên `Connection` dùng chung từ pool nếu không reset lại (trên PostgreSQL nên dùng `SET LOCAL` bên trong transaction để tự hết hiệu lực khi `COMMIT/ROLLBACK`).
+          - Đổi `transactionIsolation` hoặc `readOnly` quá thường xuyên trong mỗi request có thể phát sinh round-trip mạng tới DB; nên tách hẳn **hai `DataSource` pool riêng** (1 pool Read-Write `READ_COMMITTED`, 1 pool Read-Only hoặc isolation đặc biệt) nếu lưu lượng báo cáo lớn.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định ranh giới transaction ở tầng service và bảo đảm nhiều DAO dùng chung Connection phù hợp ra sao?"
+        knowledge: "Nguyên tắc đặt transaction boundary ở tầng Service/Use-Case thay vì từng hàm DAO đơn lẻ để các thao tác nhiều bảng nằm chung một đơn vị nguyên tử; truyền cùng Connection qua tham số tường minh, ThreadLocal/TransactionSynchronizationManager hoặc bộ quản lý giao dịch để các DAO tham gia chung giao dịch mà không đóng nhầm kết nối."
+        answer: |
+          **Trả lời trực diện:**
+          Ranh giới transaction phải đặt ở **tầng Service (Use-Case)** chứ không đặt trong từng hàm DAO riêng lẻ, vì chỉ tầng Service mới biết trọn vẹn một đơn vị nghiệp vụ gồm nhiều bước trên nhiều bảng; các DAO phải nhận và chạy trên **cùng một `Connection`** mà tầng Service đang quản lý giao dịch.
+
+          **Ba cách chia sẻ `Connection` giữa tầng Service và các DAO:**
+          1. **Truyền `Connection` tường minh qua tham số hàm DAO** (thuần JDBC, minh bạch nhất, không có "ma thuật"): Service mượn `Connection`, tắt `autoCommit`, gọi `orderDao.save(conn, ...)` và `stockDao.reserve(conn, ...)`, cuối cùng Service tự `commit()`/`rollback()` và đóng `conn`. DAO tuyệt đối **không** đóng `conn`.
+          2. **Gắn vào `ThreadLocal` / `TransactionContext`:** Giống cách `DataSourceUtils` / `TransactionSynchronizationManager` của Spring hoạt động — Service mở transaction gắn `Connection` vào `ThreadLocal`, DAO lấy từ context đó (nhờ vậy chữ ký hàm DAO sạch hơn, nhưng cần bọc `try-finally` xóa `ThreadLocal` tránh memory leak).
+          3. **Bọc bằng `TransactionTemplate` / callback:** Service truyền lambda `txManager.inTransaction(conn -> ...)` để tách code boilerplate quản lý `commit`/`rollback` ra khỏi nghiệp vụ.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // TransactionManager helper tại tầng Service: DAO chỉ nhận Connection và KHÔNG đóng Connection
+          public <T> T inTransaction(SqlWork<T> work) throws SQLException {
+              try (Connection conn = dataSource.getConnection()) {
+                  conn.setAutoCommit(false);
+                  try { T res = work.execute(conn); conn.commit(); return res; }
+                  catch (Exception ex) { conn.rollback(); throw ex; }
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy hay gặp:** Đặt `try (Connection conn = ds.getConnection())` bên trong từng hàm DAO sẽ khiến mỗi DAO dùng một kết nối và một transaction riêng -> khi DAO thứ 2 lỗi, DAO thứ 1 đã commit mất rồi!
+          - Khi dùng `ThreadLocal` tự viết, cẩn thận với **async / Virtual Threads / `CompletableFuture`** chạy sang luồng khác sẽ không kế thừa `ThreadLocal` transaction của luồng cha.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn phát hiện các transaction kéo dài gây giữ khóa hoặc cạn kết nối và rút ngắn thời gian thực thi như thế nào?"
+        knowledge: "Nhận diện tác hại của long-running transaction (giữ row/table lock chặn luồng khác, giữ Connection không trả pool gây kiệt sức pool và phình undo/MVCC bloat); biện pháp kiểm tra thời gian giữ kết nối qua pool leak/duration metrics và đẩy lời gọi mạng ngoài (HTTP/RPC), xử lý file nặng ra ngoài khối transaction."
+        answer: |
+          **Trả lời trực diện:**
+          Transaction kéo dài là nguyên nhân hàng đầu gây **treo khóa dòng/bảng, cạn connection pool và phình undo/MVCC bloat** trên DB; để xử lý, mình đo thời gian mượn kết nối (`hikaricp.connections.usage`) kết hợp truy vấn trạng thái khóa DB (`pg_stat_activity`), rồi đẩy toàn bộ lời gọi HTTP/RPC ngoài và xử lý file nặng **ra ngoài** khối transaction.
+
+          **Cách phát hiện & rút ngắn transaction:**
+          - **Phát hiện trên ứng dụng & DB:** Theo dõi histogram `connection usage duration` của pool (báo động nếu `p99 > 500ms`), và kiểm tra trên DB các phiên ở trạng thái `idle in transaction` kéo dài hoặc chuỗi `blocking_pid` chờ khóa.
+          - **Nguyên tắc "Transaction chỉ làm việc với DB":** Chuẩn bị dữ liệu, gọi API cổng thanh toán/vận chuyển, sinh PDF hoặc gửi email phải nằm **trước** lúc mở transaction hoặc **sau** khi đã `commit()` (thông qua mẫu Outbox Pattern nếu cần đảm bảo gửi sự kiện sau commit).
+          - **Tách lô lớn:** Nếu cần cập nhật 1 triệu dòng, không làm trong 1 transaction mà chia từng batch nhỏ 500–1000 dòng commit riêng.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // ĐÚNG: Gọi HTTP thanh toán bên ngoài trước (hoặc dùng Outbox), transaction DB chỉ mở vài mili-giây
+          PaymentReceipt receipt = paymentGatewayClient.charge(req); // I/O mạng ngoài nằm NGOÀI transaction
+          txManager.inTransaction(conn -> {
+              orderDao.markPaid(conn, req.orderId(), receipt.ref());
+              outboxDao.enqueueEvent(conn, "OrderPaid", req.orderId());
+              return null;
+          });
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `idle in transaction`:** Lỗi phổ biến nhất là mở transaction (`autoCommit = false`), chạy xong SQL rồi lại gọi một API REST ngoài mất 5 giây (hoặc bị retry 3 lần mất 15 giây) -> suốt 15 giây đó `Connection` bị giữ chết và các dòng đã sửa bị khóa chặt!
+          - Trên PostgreSQL nên đặt `idle_in_transaction_session_timeout` làm hàng rào bảo vệ cuối cùng ở tầng DB.
+        readmeRelated:
+          anchorList: []
+  - groupID: 8
+    groupName: "Timeout, Xử lý SQLException, Retry & Logging"
+    questions:
+      - index: 0
+        question: "Bạn kết hợp query timeout, network timeout và thời hạn của request để không để tác vụ JDBC chờ vô hạn ra sao?"
+        knowledge: "Phối hợp các lớp timeout theo chuỗi thời gian: connection acquisition timeout ở pool, connect/socket timeout ở mức TCP/driver (setNetworkTimeout), Statement.setQueryTimeout() giới hạn thời gian chạy SQL và deadline của request gốc (không đặt timeout câu lệnh dài hơn ngân sách còn lại của request)."
+        answer: |
+          **Trả lời trực diện:**
+          Để tác vụ JDBC không bao giờ treo luồng vô hạn, mình phối hợp **4 lớp timeout đồng bộ theo ngân sách thời gian còn lại (deadline) của request**: pool acquisition timeout, connect/socket timeout ở mức TCP/driver, `Statement.setQueryTimeout()`, và statement timeout phía DB.
+
+          **Chuỗi các lớp timeout từ ngoài vào trong:**
+          1. **Pool Acquisition Timeout (`connectionTimeout`):** Thời gian tối đa chờ mượn `Connection` khi pool bận hết (VD `2–3s`) để fail-fast.
+          2. **TCP Connect & Socket Timeout (`connectTimeout`, `socketTimeout` / `conn.setNetworkTimeout`):** Ngăn socket treo vĩnh viễn khi mất gói tin mạng hoặc DB treo cứng không phản hồi cancel.
+          3. **Query Timeout (`ps.setQueryTimeout(seconds)`):** Driver/DB chủ động hủy riêng câu lệnh SQL quá hạn mà vẫn giữ `Connection` sống để rollback/tái sử dụng.
+          4. **Request Deadline Propagation:** Nếu HTTP request gốc chỉ còn `1.5s` trước khi client cắt kết nối, không đặt `queryTimeout = 30s` mà lấy `min(defaultQueryTimeout, remainingRequestBudget)`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          int remainingSec = Math.max(1, (int) Duration.between(Instant.now(), requestDeadline).toSeconds());
+          try (PreparedStatement ps = conn.prepareStatement(sql)) {
+              ps.setQueryTimeout(Math.min(5, remainingSec)); // Không chạy vượt quá deadline của request
+              try (ResultSet rs = ps.executeQuery()) { /* ... */ }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt `socketTimeout < queryTimeout`:** Nếu `socketTimeout = 3s` nhưng `queryTimeout = 10s`, socket TCP sẽ bị cắt ngay ở giây thứ 3 làm hỏng luôn cả `Connection` (pool phải đóng và mở lại kết nối mới) trước khi `queryTimeout` kịp hủy câu SQL êm đẹp! Quy tắc chuẩn: **`socketTimeout > queryTimeout`** (VD `queryTimeout = 5s`, `socketTimeout = 10s`).
+          - Trên PostgreSQL, `setQueryTimeout` gửi thêm lệnh hủy hoặc `statement_timeout`; lưu ý trên một số phiên bản cũ/pool có thể cộng thêm overhead nhỏ.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân tích SQLException theo SQLState, mã lỗi nhà cung cấp và chuỗi nguyên nhân để xác định hướng xử lý như thế nào?"
+        knowledge: "Cấu trúc chuẩn của SQLException: SQLState (mã 5 ký tự chuẩn X/Open/SQL như nhóm 23xxx vi phạm ràng buộc, 40xxx rollback/serialization failure, 08xxx lỗi kết nối), getErrorCode() đặc thù từng DBMS, và duyệt chuỗi getNextException() cùng getCause() để không bỏ sót nguyên nhân gốc."
+        answer: |
+          **Trả lời trực diện:**
+          Không nên dựa vào chuỗi `getMessage()` (dễ đổi theo ngôn ngữ và phiên bản driver), mà mình phân tích `SQLException` theo bộ ba: **`SQLState` (chuẩn 5 ký tự), `getErrorCode()` (mã đặc thù của DBMS) và duyệt hết chuỗi `getNextException()` / `getCause()`**.
+
+          **Cơ chế phân tích cấu trúc `SQLException`:**
+          - **`getSQLState()` (mã chuẩn ANSI/X-Open):** 2 ký tự đầu xác định lớp lỗi:
+            - `23xxx`: Vi phạm ràng buộc toàn vẹn (`23505` trùng khóa unique trên PG, `23503` khóa ngoại).
+            - `40xxx`: Lỗi giao dịch/rollback (`40001` serialization failure, `40P01` deadlock).
+            - `08xxx`: Lỗi kết nối mạng/ngắt socket (`08001`, `08006`).
+            - `22xxx` / `42xxx`: Lỗi dữ liệu / cú pháp SQL hoặc thiếu quyền.
+          - **`getErrorCode()`:** Cần tra khi `SQLState` dùng chung cho nhiều tình huống (ví dụ MySQL dùng `SQLState 23000` cho cả trùng khóa `1062` và khóa ngoại `1452` — phải đọc `errorCode` để phân biệt).
+          - **Duyệt chuỗi liên kết (`getNextException()`):** Đặc biệt trong `BatchUpdateException` hoặc lỗi nhiều bước, nguyên nhân thật sự đôi khi nằm ở `ex.getNextException()` chứ không phải ngoại lệ đầu tiên.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          for (Throwable t : ex) { // SQLException implements Iterable<Throwable> duyệt cả nextException & cause!
+              if (t instanceof SQLException sqlEx) {
+                  String state = sqlEx.getSQLState();
+                  if (state != null && state.startsWith("23")) throw new DuplicateOrConstraintException(sqlEx);
+                  if ("40001".equals(state) || "40P01".equals(state)) throw new TransientLockException(sqlEx);
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - Từ Java 6+, `SQLException` cài đặt `Iterable<Throwable>`, nên dùng `for (Throwable t : sqlException)` là cách gọn nhất để không bỏ sót `getNextException()`.
+          - Một số driver/proxy có thể trả `getSQLState() == null` khi lỗi xảy ra ở tầng client trước lúc gửi đi -> luôn kiểm tra `null` trước khi gọi `.startsWith(...)`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phân biệt lỗi dữ liệu, lỗi ràng buộc, lỗi kết nối tạm thời và lỗi cấu hình khi quyết định trả lỗi hay retry ra sao?"
+        knowledge: "Phân loại lỗi để định tuyến hành vi: lỗi cú pháp SQL/sai cấu hình/quyền hạn (fail-fast và cảnh báo vận hành), lỗi dữ liệu hoặc vi phạm constraint như trùng khóa/khóa ngoại (ánh xạ sang lỗi nghiệp vụ 4xx không retry) và lỗi tạm thời như deadlock, serialization failure, đứt kết nối thoáng qua (cho phép retry có giới hạn)."
+        answer: |
+          **Trả lời trực diện:**
+          Chỉ được phép **retry có giới hạn** với lỗi tạm thời (deadlock, serialization failure, đứt kết nối thoáng qua khi thao tác idempotent), còn lỗi ràng buộc dữ liệu hay lỗi cú pháp/cấu hình phải **fail-fast** ngay lập tức và ánh xạ đúng sang mã lỗi nghiệp vụ (`4xx`) hoặc cảnh báo hệ thống (`5xx`).
+
+          **Bảng phân loại & quyết định xử lý:**
+
+          | Nhóm lỗi | Dấu hiệu (`SQLState` / ngữ cảnh) | Có retry không? | Hành động chuẩn |
+          |---|---|---|---|
+          | **Lỗi cấu hình / Cú pháp / Quyền** | `42xxx`, `28xxx` (sai password, thiếu bảng/cột) | **Không** | Fail-fast, trả `500`, bắn alert vận hành. |
+          | **Lỗi dữ liệu / Vi phạm Constraint** | `22xxx`, `23xxx` (trùng email/unique, sai FK, tràn độ dài) | **Không** | Ánh xạ sang lỗi nghiệp vụ `409 Conflict` hoặc `400/422`. |
+          | **Lỗi đồng thời tạm thời** | `40001`, `40P01`, MySQL `1213` (Deadlock) | **Có** (từ đầu tx) | Retry tối đa 3–5 lần với backoff + jitter (nếu idempotent). |
+          | **Lỗi kết nối thoáng qua** | `08xxx`, `SQLTransientConnectionException` | **Có điều kiện** | Retry nếu là read-only hoặc có `idempotencyKey`. |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          boolean retryable = (sqlEx instanceof SQLTransientException)
+              || "40001".equals(state) || "40P01".equals(state)
+              || (state != null && state.startsWith("08"));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy retry mù quáng:** Thử lại 5 lần khi gặp `SQLState 23505` (Duplicate Key) hay `42P01` (Table does not exist) không bao giờ thành công, chỉ làm tăng tải DB vô ích và kéo dài độ trễ cho người dùng!
+          - Khi retry lỗi `08xxx` ở thao tác ghi (`INSERT`/`UPDATE`), **tuyệt đối cẩn thận** nếu mất kết nối xảy ra ngay lúc `COMMIT` (xem cơ chế Idempotency Key).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Khi kết nối mất ngay sau COMMIT, bạn thiết kế khả năng thực thi lại an toàn khi chưa biết giao dịch trước đã thành công hay chưa như thế nào?"
+        knowledge: "Bài toán không xác định trạng thái sau COMMIT (ambiguous outcome khi mạng đứt đúng lúc nhận gói tin xác nhận); giải pháp cốt lõi là idempotency ở mức dữ liệu (lưu idempotency key với ràng buộc UNIQUE trong cùng transaction) để khi thử lại có thể kiểm tra kết quả cũ hoặc bỏ qua an toàn."
+        answer: |
+          **Trả lời trực diện:**
+          Khi mạng đứt đúng khoảnh khắc sau `conn.commit()` nhưng trước khi ứng dụng nhận được gói tin xác nhận từ DB, ứng dụng rơi vào trạng thái **không chắc giao dịch đã thành công hay chưa (ambiguous outcome)** — giải pháp chuẩn duy nhất để retry an toàn là lưu **Idempotency Key có ràng buộc `UNIQUE` ngay bên trong chính transaction DB đó**.
+
+          **Giải thích cơ chế xử lý an toàn:**
+          1. Trước khi mở transaction, sinh một `idempotencyKey` duy nhất gắn với yêu cầu nghiệp vụ.
+          2. Bên trong transaction cùng với lệnh ghi nghiệp vụ (ví dụ trừ tiền/tạo đơn), chèn bản ghi vào bảng `idempotency_records(key PRIMARY KEY, result_payload)`.
+          3. Nếu mất kết nối ngay lúc `commit()`:
+             - **Trường hợp A (DB đã kịp commit):** Khi retry, câu `INSERT INTO idempotency_records` đụng lỗi `UNIQUE` (`23505`), ứng dụng đọc lại `result_payload` cũ và trả về thành công mà không trừ tiền lần 2!
+             - **Trường hợp B (DB chưa kịp commit và đã rollback):** Lần retry chèn mới `idempotency_records` thành công và thực thi nghiệp vụ bình thường.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Chạy trong cùng transaction với lệnh chuyển tiền/tạo đơn:
+          INSERT INTO idempotency_keys (idem_key, outcome_json) VALUES (?, ?)
+          ON CONFLICT (idem_key) DO NOTHING;
+          -- Nếu rowCount == 0 => giao dịch trước ĐÃ COMMIT thành công -> đọc lại outcome_json trả về!
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy kiểm tra ở tầng ứng dụng/Redis ngoài DB:** Nếu lưu `idempotencyKey` ở Redis riêng còn giao dịch tiền ở PostgreSQL, vẫn có khe hở hỏng nhất quán khi một bên thành công và bên kia rớt mạng — **phải đặt `idempotency_keys` trong cùng DBMS và cùng transaction**!
+          - Khi kết nối cũ rớt lúc commit, phải đóng hẳn hoặc loại bỏ wrapper đó khỏi pool (không retry trên chính socket hỏng đó) và mượn `Connection` mới sạch sẽ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn ghi log SQL, thời gian chạy và thông số chẩn đoán mà vẫn bảo vệ mật khẩu hay dữ liệu cá nhân ra sao?"
+        knowledge: "Kỹ thuật observability an toàn cho JDBC: ghi log mẫu câu SQL tham số hóa (không nội suy giá trị nhạy cảm của tham số), thời gian thực thi (để phát hiện slow query), mã lỗi SQLState/correlation ID, đồng thời che/mask PII, token và thông tin xác thực trong URL/log."
+        answer: |
+          **Trả lời trực diện:**
+          Để vừa chẩn đoán được slow query và lỗi DB vừa không làm lộ PII/mật khẩu, mình chỉ ghi log **mẫu câu SQL tham số hóa (vẫn giữ nguyên `?`), thời gian thực thi (ms), `SQLState`, tên pool và `traceId/correlationId`**, tuyệt đối không in nguyên văn giá trị tham số nhạy cảm hay JDBC URL có chứa credential.
+
+          **Quy tắc observability an toàn cho tầng JDBC:**
+          - **Chỉ bật bind-parameter logging ở local/dev:** Trên production, chỉ ghi câu SQL mẫu (`WHERE email = ? AND ssn = ?`) kèm tổng thời gian chạy; nếu cần phân biệt kiểu dữ liệu gây chậm, chỉ log kiểu hoặc độ dài chuỗi chứ không log giá trị.
+          - **Che mật khẩu trong JDBC URL & cấu hình:** Dùng thuộc tính `password` tách riêng khỏi URL; nếu logger in cấu hình `DataSource`, áp dụng redaction cho các khóa `password`, `secret`, `token`.
+          - **Cảnh báo slow query có ngữ cảnh:** Đặt ngưỡng (ví dụ `> 200ms`) để log `WARN` kèm `traceId`, `sqlHash` và số dòng trả về, giúp đối chiếu nhanh với OpenTelemetry trace và `pg_stat_statements`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          long startNs = System.nanoTime();
+          try {
+              return ps.executeQuery();
+          } catch (SQLException ex) {
+              log.error("SQL failed sqlId={} sqlState={} vendorCode={} elapsedMs={}",
+                  sqlId, ex.getSQLState(), ex.getErrorCode(), (System.nanoTime() - startNs) / 1_000_000);
+              throw ex;
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy log tự động từ `SQLException.getMessage()`:** Một số DBMS (như PostgreSQL khi lỗi `23505` duplicate key) in nguyên giá trị khóa vi phạm vào `DETAIL: Key (email)=(alice@example.com) already exists.`! Với dữ liệu cực nhạy cảm (CCCD/thẻ), cần lọc/mask trước khi đẩy log lỗi ra ngoài hoặc trả về client.
+          - Khi dùng `P6Spy` hoặc `datasource-proxy`, tắt log giá trị bind parameter trên production để vừa bảo mật vừa tránh I/O log làm chậm ứng dụng.
+        readmeRelated:
+          anchorList: []
+  - groupID: 9
+    groupName: "Hiệu năng truy vấn, Connection Pool & Read Replica"
+    questions:
+      - index: 0
+        question: "Khi một truy vấn trả kết quả chậm, bạn kết hợp đo thời gian JDBC với kế hoạch thực thi SQL để tìm nguyên nhân ra sao?"
+        knowledge: "Phân tách thời gian phía ứng dụng/JDBC (chờ lấy connection từ pool, gửi lệnh mạng, đọc/ánh xạ ResultSet lớn) với thời gian thực thi trong DBMS qua EXPLAIN / EXPLAIN ANALYZE (tìm full table scan, sort/hash tràn đĩa, ước lượng sai cardinality hoặc chờ khóa)."
+        answer: |
+          **Trả lời trực diện:**
+          Khi truy vấn chậm, trước tiên mình **tách thời gian tổng thành các chặng phía JDBC** (chờ mượn connection từ pool, thực thi `executeQuery()`, và vòng lặp đọc/ánh xạ `ResultSet`) rồi mới chạy `EXPLAIN (ANALYZE, BUFFERS)` trên chính bộ tham số thực tế ở DBMS để tìm đúng nút thắt.
+
+          **Phương pháp khoanh vùng nguyên nhân từng lớp:**
+          - **Chậm ở khâu mượn Connection (`getConnection()`):** Không phải lỗi câu SQL đó chậm, mà do pool đang cạn kết nối vì một truy vấn/transaction khác giữ kết nối lâu.
+          - **Chậm ở `executeQuery()`:** Kiểm tra `EXPLAIN ANALYZE` trên DBMS để phát hiện `Seq Scan` thiếu index, `Sort` tràn ra đĩa (`external merge Disk`), ước lượng sai số dòng (`rows=1` vs `actual rows=500000`), hoặc chờ khóa (`Lock: tuple`).
+          - **Chậm ở vòng lặp `ResultSet.next()`:** Câu SQL chạy nhanh trên DB nhưng trả về quá nhiều dòng/cột (hoặc BLOB) làm tốn băng thông mạng và GC ở JVM, hoặc thiếu `fetchSize` phù hợp.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          long t0 = System.nanoTime();
+          try (Connection conn = ds.getConnection()) {
+              long tConn = System.nanoTime();
+              try (PreparedStatement ps = conn.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+                  long tExec = System.nanoTime();
+                  while (rs.next()) { /* map */ }
+                  long tFetch = System.nanoTime();
+                  // Tách rõ: poolWaitMs = tConn-t0 | dbExecMs = tExec-tConn | networkFetchMapMs = tFetch-tExec
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `EXPLAIN` không có `ANALYZE`:** Lệnh `EXPLAIN` thường chỉ ước lượng chi phí (cost) chứ không chạy thật, có thể che giấu lỗi thống kê bảng cũ (`ANALYZE` bị trễ) hoặc chờ khóa thực tế. (Tuy nhiên với `UPDATE/DELETE`, chạy `EXPLAIN ANALYZE` phải bọc trong `BEGIN; ... ROLLBACK;` để không sửa dữ liệu thật!).
+          - Đôi khi câu SQL chạy 5ms trên DB nhưng thời gian ở Java mất 2s do chạy N+1 truy vấn trong một vòng lặp `for`!
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn đánh giá vai trò của index và sự khác biệt giữa truy vấn nhiều cột khi dùng các bộ tham số khác nhau như thế nào?"
+        knowledge: "Cách B-Tree/composite index tăng tốc lọc và sắp xếp theo quy tắc tiền tố trái nhất (leftmost prefix), tác động của độ chọn lọc (selectivity) và phân bố dữ liệu lệch khiến cùng một SQL dùng các bộ tham số khác nhau có thể dẫn đến kế hoạch thực thi khác biệt (index scan vs sequential scan), cũng như chi phí bảo trì index khi ghi."
+        answer: |
+          **Trả lời trực diện:**
+          Composite B-Tree index chỉ phát huy tác dụng theo **quy tắc tiền tố trái nhất (leftmost prefix)** và độ chọn lọc (selectivity) của điều kiện lọc; cùng một câu `PreparedStatement` nhưng hai bộ tham số có phân bố dữ liệu khác nhau có thể dẫn đến hai execution plan khác hẳn nhau (`Index Scan` vs `Seq Scan`).
+
+          **Các yếu tố quyết định hiệu quả index:**
+          - **Leftmost Prefix:** Index `(tenant_id, status, created_at)` hỗ trợ tốt `WHERE tenant_id = ? AND status = ? ORDER BY created_at`, nhưng gần như vô dụng nếu truy vấn chỉ lọc `WHERE status = ?` bỏ qua `tenant_id`.
+          - **Độ chọn lọc & Data Skew:** Với điều kiện `WHERE status = ?`, nếu `'FAILED'` chiếm `0.1%` bảng thì `Index Scan` cực nhanh; nếu `'COMPLETED'` chiếm `95%` bảng thì đọc tuần tự (`Seq Scan`) lại nhanh hơn vì tránh nhảy I/O ngẫu nhiên nhiều lần!
+          - **Đánh đổi khi ghi:** Mỗi index thêm vào làm chậm `INSERT/UPDATE/DELETE` và tốn thêm không gian lưu trữ/RAM buffer pool.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Composite Index tối ưu cho truy vấn lọc + phân trang keyset
+          CREATE INDEX idx_orders_tenant_status_created ON orders (tenant_id, status, created_at DESC);
+
+          -- Truy vấn khớp đúng thứ tự tiền tố trái nhất -> Index Scan không cần sort lại:
+          SELECT id, created_at FROM orders WHERE tenant_id = ? AND status = ? ORDER BY created_at DESC LIMIT 50;
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy vô hiệu hóa index khi viết SQL:** Bọc cột bằng hàm (`WHERE LOWER(email) = ?` hay `WHERE DATE(created_at) = ?`) hoặc ép kiểu ngầm (truyền `setString` cho cột số) làm DBMS **không dùng được B-Tree index** thông thường -> phải viết điều kiện khoảng (`created_at >= ? AND created_at < ?`) hoặc tạo expression index tương ứng.
+          - Với PostgreSQL, hãy lưu ý hiện tượng **Generic Plan** sau lần thứ 5 của `PreparedStatement`: nếu dữ liệu lệch nặng (data skew), cân nhắc cấu hình hoặc tách truy vấn cho giá trị đặc biệt.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn kích thước connection pool dựa trên tải thực tế, số transaction đồng thời và giới hạn máy chủ như thế nào?"
+        knowledge: "Nguyên lý tối ưu pool size không quá lớn: quá nhiều kết nối gây tranh chấp CPU, chuyển ngữ cảnh (context switch) và cạn bộ nhớ trên DB server; áp dụng công thức tham chiếu theo số CPU/I-O của DB server kết hợp đo thời gian chờ mượn kết nối và giới hạn tổng kết nối của toàn cụm instance."
+        answer: |
+          **Trả lời trực diện:**
+          Connection pool càng lớn **không** làm DB nhanh hơn; ngược lại, mở quá nhiều kết nối đồng thời gây tranh chấp CPU, context-switching, contention khóa và cạn RAM trên DB server — kích thước pool cần bám theo **năng lực xử lý của DB server (số nhân CPU/I-O)** chia đều cho toàn cụm instance ứng dụng và tinh chỉnh qua đo lường tải thực tế.
+
+          **Nguyên lý & công thức tính điểm xuất phát:**
+          - **Công thức tham chiếu HikariCP (từ PostgreSQL/Oracle tuning):** `total_connections ≈ (core_count * 2) + effective_spindle_count` (với SSD hiện đại và DB 8 vCPU, tổng toàn cụm thường chỉ cần khoảng `20–40` kết nối hoạt động song song là đạt thông lượng tối đa!).
+          - **Chia theo số pod/instance ứng dụng:** Nếu DB chịu tốt tối đa `100` kết nối active và cụm đang chạy `10` pod ứng dụng (cộng dư cho scale-out lên 15 pod), thì `maximumPoolSize` mỗi pod chỉ nên đặt `6–8` thay vì để mặc định `50` mỗi pod (`10 * 50 = 500` kết nối làm sập DB!).
+          - **Rút ngắn thời gian giữ kết nối quan trọng hơn tăng pool:** Một truy vấn `5ms` trên pool `10` kết nối phục vụ được `2,000 QPS`; giữ pool nhỏ ép đội ngũ phát hiện sớm slow query.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          HikariConfig cfg = new HikariConfig();
+          cfg.setMaximumPoolSize(10);      // Tổng 10 pods x 10 = 100 connections <= max_connections DB
+          cfg.setMinimumIdle(10);          // Khuyên giữ cố định bằng maxPoolSize cho tải ổn định (giảm spike mở kết nối)
+          cfg.setConnectionTimeout(2000);  // Fail-fast sau 2s thay vì treo web thread
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển:** Nhiều người đặt `maximumPoolSize = 200` để "chữa" lỗi timeout khi tải cao -> thực chất càng làm DB server quá tải context-switch và sập nhanh hơn!
+          - Khi kiến trúc có nhiều microservice hoặc autoscaling mạnh dùng PostgreSQL, nên cân nhắc thêm **PgBouncer** (transaction pooling) ở giữa nếu số lượng pod vượt quá giới hạn kết nối vật lý của DB.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện và điều tra rò rỉ Connection hoặc Statement bằng metric và dấu vết sử dụng ra sao?"
+        knowledge: "Theo dõi các chỉ số pool (active, idle, pending threads, acquisition wait time) tăng dần không giảm về 0 sau tải cao điểm; bật leakDetectionThreshold của pool để ghi nhận stack trace tại nơi mượn Connection nhưng không đóng trả, kiểm tra mã nguồn thiếu try-with-resources."
+        answer: |
+          **Trả lời trực diện:**
+          Dấu hiệu nhận biết rò rỉ kết nối rõ nhất là metric `active_connections` tăng dần và **không tụt về `0`** sau khi hết tải, kéo theo `pending_threads` và `acquire_time` tăng vọt; để tìm chính xác dòng code gây rò rỉ, mình bật `leakDetectionThreshold` trên connection pool để in stack trace nơi mượn `Connection` quá hạn không trả.
+
+          **Quy trình phát hiện và khoanh vùng rò rỉ:**
+          1. **Quan sát Pool Metrics:** Theo dõi `hikaricp_connections_active`, `hikaricp_connections_idle`, `hikaricp_connections_pending` và `hikaricp_connections_timeout_total`. Nếu `active == maxPoolSize` còn `pending > 0` ngay cả khi DB CPU thấp -> chắc chắn có connection leak hoặc long-running transaction.
+          2. **Bật `leakDetectionThreshold`:** Đặt ví dụ `5000ms` (lớn hơn truy vấn chậm nhất hợp lệ); nếu một luồng mượn `Connection` quá 5s chưa gọi `close()`, HikariCP tự log cảnh báo `Connection leak detection triggered` kèm **stack trace chính xác của hàm đã gọi `getConnection()`**.
+          3. **Kiểm tra Statement/Cursor Leak:** Theo dõi số open cursors trên DB (`v$open_cursor` trên Oracle hoặc `pg_prepared_statements`) và rà soát mọi nơi tạo `PreparedStatement`/`ResultSet` ngoài `try-with-resources`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          HikariConfig cfg = new HikariConfig();
+          cfg.setLeakDetectionThreshold(5000); // Ghi log WARNING + stack trace nếu giữ Connection > 5 giây
+          // Kết hợp Micrometer/Prometheus theo dõi active vs idle vs pending
+          cfg.setMetricRegistry(meterRegistry);
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy đặt `leakDetectionThreshold` quá nhỏ:** Nếu một job báo cáo hợp lệ chạy mất `8s` trong khi ngưỡng leak đặt `2s`, log sẽ tràn ngập cảnh báo giả — cần đặt lớn hơn `p99` thời gian transaction hợp lệ của pool đó (hoặc tách pool riêng cho báo cáo dài).
+          - Một nguồn leak tinh vi: tạo `Connection` bằng `DataSourceUtils.getConnection(ds)` ngoài transaction rồi quên gọi `releaseConnection()`, hoặc trả `Stream<T>` bọc `ResultSet` mà caller quên `try (Stream<T> s = ...)` để đóng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế giới hạn tải để ứng dụng không tạo hàng đợi vô hạn khi pool JDBC đã bận hết như thế nào?"
+        knowledge: "Cơ chế backpressure và bảo vệ quá tải: đặt connectionTimeout ngắn để fail-fast thay vì treo luồng vô thời hạn, giới hạn độ sâu hàng đợi/concurrency bằng semaphore hoặc bulkhead, và dùng circuit breaker khi DB suy giảm nghiêm trọng để giải phóng tài nguyên web thread."
+        answer: |
+          **Trả lời trực diện:**
+          Khi DB chậm và pool JDBC đã bận hết, việc để hàng nghìn request đứng xếp hàng chờ kết nối sẽ làm cạn kiệt toàn bộ web thread pool (Tomcat/Jetty) và sập dây chuyền cả dịch vụ; giải pháp là kết hợp **fail-fast `connectionTimeout` ngắn**, **Bulkhead/Semaphore giới hạn đồng thời**, và **Circuit Breaker** để tạo backpressure trả `503` sớm.
+
+          **Các tầng bảo vệ chống hàng đợi vô hạn:**
+          - **Pool `connectionTimeout` ngắn:** Đặt `1–3 giây` thay vì mặc định `30 giây` (30s là quá lâu cho request web, khiến client đã retry trong khi server vẫn giữ thread chờ).
+          - **Bulkhead theo loại tác vụ:** Tách riêng pool hoặc `Semaphore` giữa luồng cốt lõi (Thanh toán/Đặt hàng) và luồng phụ nặng (Xuất báo cáo/Tìm kiếm) để một chức năng báo cáo chậm không thể chiếm sạch toàn bộ kết nối DB của luồng thanh toán.
+          - **Circuit Breaker (Resilience4j):** Khi tỷ lệ `SQLTimeoutException` / `PoolAcquireTimeout` vượt ngưỡng (VD > 50% trong 10s), mở mạch tạm thời (open circuit) để trả lỗi nhanh `503 Service Unavailable` hoặc phục vụ dữ liệu cache dự phòng, giúp DB có khoảng thở hồi phục.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Giới hạn tối đa số request được phép tiến vào vùng chờ DB báo cáo (Bulkhead Semaphore)
+          if (!reportBulkhead.tryAcquirePermission()) {
+              throw new ServiceOverloadedException("503 Too busy — vui lòng thử lại sau");
+          }
+          try (Connection conn = reportDataSource.getConnection()) { // connectionTimeout = 1500ms
+              return runHeavyReport(conn);
+          } finally {
+              reportBulkhead.releasePermission();
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy Retry Storm khi DB quá tải:** Khi pool đã bận hết và trả timeout, nếu tầng client hoặc service lại tự động retry 3 lần **không có backoff/circuit breaker**, lưu lượng vào DB tăng vọt gấp 4 lần đúng lúc DB đang chết -> luôn có jitter và tắt retry khi mạch đang mở!
+          - Nên kết hợp trả header `Retry-After` khi từ chối tải bằng `503`/`429`.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn xác định cách ứng dụng xử lý truy vấn chỉ đọc trên replica khi dữ liệu có thể trễ so với primary ra sao?"
+        knowledge: "Đánh đổi nhất quán sau cùng (replication lag) khi định tuyến truy vấn read-only sang read replica; quy tắc giữ read-your-own-writes trên primary ngay sau thao tác ghi (hoặc theo LSN/session window), đánh dấu connection read-only phù hợp và có phương án fallback khi replica trễ hoặc mất kết nối."
+        answer: |
+          **Trả lời trực diện:**
+          Định tuyến truy vấn đọc sang **Read Replica** giúp giảm tải cho Primary nhưng phải chấp nhận độ trễ đồng bộ (**replication lag**); vì vậy mọi luồng cần **read-your-own-writes** ngay sau khi ghi (như vừa tạo đơn/sửa hồ sơ xong đọc lại ngay) hoặc luồng tài chính nhạy cảm phải giữ đọc trên **Primary**.
+
+          **Chiến lược định tuyến & bảo vệ tính nhất quán:**
+          - **Tách hai `DataSource` tường minh (`primaryDs` vs `replicaDs`):** Hoặc dùng `RoutingDataSource` chuyển hướng dựa trên thuộc tính `@Transactional(readOnly = true)` / `ReadConsistencyLevel`.
+          - **Read-your-own-writes:** Trong một khoảng cửa sổ ngắn sau khi người dùng vừa ghi (VD lưu `lastWriteAt` hoặc `primary LSN/GTID` vào session/token trong 2–5 giây), định tuyến tạm các truy vấn đọc của chính user đó về `primaryDs` (hoặc trên PostgreSQL/MySQL đợi `lsn` trên replica nếu hỗ trợ).
+          - **Giám sát lag & Fallback:** Theo dõi metric `replication_lag_ms`; nếu replica lag vượt ngưỡng (VD `> 2s`) hoặc mất kết nối, tự động rút replica khỏi danh sách đọc hoặc fallback có kiểm soát (chú ý không dồn đột ngột 100% tải báo cáo nặng làm sập Primary).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          DataSource targetDs = (readOnly && !userRecentlyWrote(userId) && replicaHealth.isLagAcceptable())
+              ? replicaDataSource
+              : primaryDataSource;
+          try (Connection conn = targetDs.getConnection()) {
+              return orderDao.findOrderSummary(conn, orderId);
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy chỉ gọi `conn.setReadOnly(true)` trên một pool duy nhất:** `conn.setReadOnly(true)` chỉ là gợi ý cho driver/DBMS (một số driver vẫn gửi thẳng về Primary nếu URL không cấu hình `targetServerType=preferSecondary` hoặc không tách pool riêng!). Tách `primaryDataSource` và `replicaDataSource` là cách rõ ràng và dễ kiểm soát nhất.
+          - Nếu transaction chứa cả đọc lẫn ghi, toàn bộ transaction đó bắt buộc dùng `primaryDataSource`.
+        readmeRelated:
+          anchorList: []
+  - groupID: 10
+    groupName: "Tiến hóa Schema, Kiểm thử, MetaData, Multi-tenancy & Đo lường"
+    questions:
+      - index: 0
+        question: "Bạn phối hợp thay đổi schema cơ sở dữ liệu và phiên bản ứng dụng để các bản triển khai JDBC cũ mới cùng hoạt động như thế nào?"
+        knowledge: "Mẫu tiến hóa schema không gián đoạn (Expand-and-Contract / backward-compatible migration với Flyway/Liquibase): tránh dùng SELECT * trong JDBC, tách bước mở rộng (thêm cột nullable/bảng mới, dual-write) triển khai trước ứng dụng mới, rồi mới thu hẹp (xóa cột cũ) sau khi phiên bản ứng dụng cũ đã rút hết."
+        answer: |
+          **Trả lời trực diện:**
+          Để các phiên bản ứng dụng JDBC cũ (`N-1`) và mới (`N`) chạy song song không lỗi trong quá trình rolling update hoặc rollback, mình áp dụng mô hình **Expand-and-Contract** qua Flyway/Liquibase kết hợp quy tắc **cấm `SELECT *`** và liệt kê tường minh danh sách cột trong mọi câu `INSERT`/`SELECT`.
+
+          **Quy trình triển khai 3 bước an toàn:**
+          1. **Pha Expand (Migration trước deploy):** Chỉ thực hiện thay đổi tương thích ngược — thêm cột mới dạng `NULLABLE` (hoặc có `DEFAULT`), tạo bảng mới hoặc index `CONCURRENTLY`; tuyệt đối **không** xóa cột cũ, không đổi tên cột, không thêm ràng buộc `NOT NULL` trực tiếp khi bản `N-1` còn chạy.
+          2. **Pha Transition (Deploy bản ứng dụng `N`):** Bản `N` đọc được cả cột cũ lẫn cột mới và ghi song song (dual-write) nếu đổi cột, sau đó chạy backfill dữ liệu lịch sử; nếu phải rollback về `N-1`, bản `N-1` vẫn hoạt động bình thường trên schema đã mở rộng.
+          3. **Pha Contract (Dọn dẹp sau cùng):** Chỉ khi 100% pod `N-1` đã tắt và cửa sổ rollback đã đóng, mới chạy migration tiếp theo để xóa cột cũ hoặc siết `NOT NULL`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- V2__expand_customer_name.sql: An toàn cho cả bản app N-1 (dùng full_name) và app N (dùng display_name)
+          ALTER TABLE customers ADD COLUMN display_name VARCHAR(120);
+          -- App N ghi cả 2 cột trong giai đoạn chuyển tiếp; chỉ DROP COLUMN full_name ở V3 sau khi rút sạch app N-1
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `SELECT *` hoặc `INSERT INTO tbl VALUES (...)` không nêu tên cột:** Chỉ cần thêm 1 cột mới vào bảng, bản app cũ dùng chỉ số cột `rs.getString(3)` hoặc `VALUES (...)` sẽ lỗi hoặc ghi lệch cột ngay lập tức!
+          - Khi thêm ràng buộc `CHECK` hoặc `NOT NULL` trên bảng lớn ở PostgreSQL, dùng `NOT VALID` trước rồi `VALIDATE CONSTRAINT` sau để tránh khóa ghi toàn bảng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xây dựng kiểm thử tích hợp JDBC với cơ sở dữ liệu thật để xác minh SQL, kiểu dữ liệu và transaction ra sao?"
+        knowledge: "Giới hạn của mock hoặc DB giả lập khác dialect (như H2 ở chế độ mặc định) trong việc phát hiện lỗi cú pháp SQL, kiểu dữ liệu đặc thù hay hành vi khóa/isolation; sử dụng Testcontainers chạy đúng engine CSDL production kèm migration schema thật để kiểm chứng DAO, transaction rollback và ánh xạ."
+        answer: |
+          **Trả lời trực diện:**
+          Mock `Connection`/`ResultSet` hay dùng H2 in-memory khác dialect không kiểm chứng được cú pháp SQL thật, kiểu dữ liệu đặc thù (`JSONB`, `TIMESTAMPTZ`), khóa dòng (`FOR UPDATE`) hay deadlock; vì vậy mình dùng **Testcontainers** khởi chạy đúng engine và phiên bản DBMS production kèm migration schema thật (Flyway/Liquibase).
+
+          **Cấu trúc bài kiểm thử tích hợp JDBC chuẩn:**
+          - **Container dùng đúng engine & version:** Khởi chạy `PostgreSQLContainer<>("postgres:16-alpine")` (chia sẻ vòng đời container cho toàn suite qua Singleton container để nhanh) và trỏ `HikariDataSource` vào JDBC URL của container.
+          - **Chạy Migration thật:** Chạy Flyway/Liquibase ngay lúc dựng container test để xác minh kịch bản SQL migration khớp 100% với code DAO.
+          - **Kiểm chứng đủ các khía cạnh khó giả lập:** Test hàm DAO trên SQL thật, test rollback khi ném lỗi ở bước giữa, test `NULL`/biên `BigDecimal`/`OffsetDateTime`, và test 2 luồng đồng thời tranh chấp khóa.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @Testcontainers
+          class OrderDaoIT {
+              @Container static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
+
+              @Test
+              void shouldRollbackWhenSecondStepFails() throws Exception {
+                  DataSource ds = buildHikari(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+                  Flyway.configure().dataSource(ds).load().migrate();
+                  // Thực thi transaction lỗi giữa chừng -> SELECT COUNT(*) phải bằng 0
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy H2 Compatibility Mode (`MODE=PostgreSQL`):** Dù bật mode giả lập, H2 vẫn khác rất xa PostgreSQL/MySQL về hành vi khóa MVCC, `ON CONFLICT`, `JSONB`, `RETURNING` và ép kiểu `null` -> không thay thế được Testcontainers.
+          - Chú ý tối ưu tốc độ CI bằng cách tái sử dụng 1 container cho nhiều class test thay vì dựng/xóa container cho từng `@Test`.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn tổ chức dữ liệu kiểm thử và dọn dẹp sau mỗi lần chạy để các bài kiểm thử CRUD JDBC độc lập nhau như thế nào?"
+        knowledge: "Các chiến lược cô lập dữ liệu trong integration test: bọc test bằng rollback tự động (lưu ý bẫy khác biệt với luồng commit thật và ẩn lỗi lazy/constraint hoãn), cắt ngắn/xóa dữ liệu bảng (TRUNCATE/DELETE theo thứ tự khóa ngoại) trước mỗi test hoặc tạo dữ liệu định danh riêng duy nhất cho từng ca test."
+        answer: |
+          **Trả lời trực diện:**
+          Để các ca kiểm thử CRUD JDBC độc lập và chạy được theo bất kỳ thứ tự nào, mình chọn một trong ba chiến lược cô lập phù hợp từng loại test: **tạo dữ liệu với định danh duy nhất cho mỗi test**, **dọn sạch bảng (`TRUNCATE ... CASCADE`) trước mỗi test**, hoặc **bọc rollback tự động** (nhưng tránh lạm dụng rollback cho test kiểm tra transaction thật).
+
+          **So sánh các chiến lược dọn dẹp dữ liệu test:**
+
+          | Chiến lược | Ưu điểm | Nhược điểm / Bẫy cần tránh |
+          |---|---|---|
+          | **Unique ID / Prefix per test** | Cho phép chạy test song song (`parallel`), không cần khóa dọn toàn bảng. | Truy vấn tổng hợp toàn bảng (như `COUNT(*)`) phải lọc theo `tenantId`/`prefix`. |
+          | **`TRUNCATE ... RESTART IDENTITY CASCADE`** | Làm sạch hoàn toàn và tái lập sequence trước `@BeforeEach`, test được cả `commit()` thật. | Không chạy song song trên cùng schema; cần tránh xóa nhầm dữ liệu danh mục tĩnh (reference data). |
+          | **Auto-Rollback sau mỗi test** | Rất nhanh, không cần dọn DB. | **Bẫy:** che khuất lỗi deferred constraint (`INITIALLY DEFERRED`) chỉ nổ lúc `COMMIT` thật và không test được logic mở/đóng transaction nhiều bước! |
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          @BeforeEach
+          void cleanTables() throws SQLException {
+              try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+                  st.execute("TRUNCATE TABLE order_items, orders RESTART IDENTITY CASCADE");
+              }
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy phỏng vấn kinh điển về `@Transactional` rollback trong test:** Nếu test của bạn kiểm tra xem hàm service có tự `rollback()` đúng hay không, hoặc kiểm tra transaction thứ 2 từ luồng khác có đọc thấy dữ liệu đã commit chưa -> test bọc trong outer rollback **sẽ vô hiệu hóa bài test đó**! Luôn dùng `TRUNCATE` hoặc unique ID cho các bài test ranh giới transaction.
+          - Nên dọn dữ liệu ở `@BeforeEach` (trước khi chạy test) thay vì chỉ ở `@AfterEach`, để nếu test bị ngắt giữa chừng vẫn luôn có trạng thái sạch ở lần chạy sau (và giữ lại dữ liệu lỗi để debug ngay khi test vừa fail).
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn dùng DatabaseMetaData hoặc ResultSetMetaData để kiểm tra khả năng hỗ trợ và cấu trúc dữ liệu động như thế nào?"
+        knowledge: "Ứng dụng hai giao diện metadata của JDBC: DatabaseMetaData để truy vấn đặc tính driver/DBMS, hỗ trợ mức isolation, getGeneratedKeys, danh sách bảng/cột/khóa chính (dùng trong công cụ migration/framework) và ResultSetMetaData để đọc động số lượng, tên, kiểu cột khi xử lý truy vấn ad-hoc."
+        answer: |
+          **Trả lời trực diện:**
+          JDBC cung cấp `DatabaseMetaData` (lấy từ `conn.getMetaData()`) để kiểm tra năng lực và lược đồ của DBMS/driver lúc khởi động hoặc khi chạy công cụ hạ tầng, còn `ResultSetMetaData` (lấy từ `rs.getMetaData()`) để đọc động số cột, tên nhãn và kiểu dữ liệu của một tập kết quả khi viết tiện ích xuất báo cáo hoặc truy vấn động.
+
+          **Ứng dụng thực tế của hai giao diện:**
+          - **`DatabaseMetaData`:**
+            - Kiểm tra hỗ trợ tính năng của driver/DB: `supportsGetGeneratedKeys()`, `supportsTransactionIsolationLevel(...)`, `supportsBatchUpdates()`, `getDatabaseProductVersion()`.
+            - Duyệt danh mục đối tượng DB (dùng trong migration tool, code generator, healthcheck): `getTables(...)`, `getColumns(...)`, `getPrimaryKeys(...)`.
+          - **`ResultSetMetaData`:**
+            - Khi viết bộ xuất CSV/JSON tổng quát không biết trước cấu trúc cột lúc biên dịch: đọc `getColumnCount()`, `getColumnLabel(i)` (ưu tiên `getColumnLabel` thay cho `getColumnName` để lấy đúng bí danh `AS ...`), và `getColumnTypeName(i)`.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```java
+          // Đọc động tiêu đề cột & giá trị bằng ResultSetMetaData (dùng getColumnLabel cho alias)
+          ResultSetMetaData meta = rs.getMetaData();
+          int cols = meta.getColumnCount();
+          List<String> headers = new ArrayList<>();
+          for (int i = 1; i <= cols; i++) {
+              headers.add(meta.getColumnLabel(i)); // Chỉ số cột bắt đầu từ 1
+          }
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy `getColumnName` vs `getColumnLabel`:** Với câu `SELECT total_amount AS revenue`, `getColumnName(1)` có thể trả về tên cột gốc `total_amount` trên một số driver (như MySQL/PostgreSQL), trong khi `getColumnLabel(1)` trả về bí danh `revenue` mà ứng dụng mong đợi!
+          - Gọi `DatabaseMetaData.getTables()`/`getColumns()` rất tốn chi phí truy vấn system catalog trên DB lớn -> chỉ chạy lúc startup/metadata sync hoặc truyền chặt `catalog`/`schemaPattern`/`tableNamePattern`, không gọi trong luồng request nghiệp vụ.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Khi cần bảo đảm truy vấn chỉ trả dữ liệu thuộc một tenant, bạn thiết kế việc ràng buộc tenant ID và kiểm thử phân quyền truy cập ra sao?"
+        knowledge: "Phòng thủ nhiều tầng cho multi-tenant JDBC: truyền tenantId từ ngữ cảnh xác thực vào mọi câu SQL (WHERE tenant_id = ?) hoặc ép ở tầng kết nối bằng Row-Level Security (RLS) của CSDL, tránh lấy tenantId từ input client và viết test tích hợp xác minh không truy cập chéo giữa hai tenant."
+        answer: |
+          **Trả lời trực diện:**
+          Để chống rò rỉ dữ liệu chéo giữa các tenant trong hệ thống multi-tenant dùng JDBC, mình áp dụng **phòng thủ nhiều tầng (Defense in Depth)**: lấy `tenantId` duy nhất từ ngữ cảnh xác thực tin cậy (JWT/Session), bắt buộc lọc `WHERE tenant_id = ?` ở tầng DAO, kết hợp **Row-Level Security (RLS)** tại DBMS và viết integration test truy cập chéo giữa 2 tenant.
+
+          **Cơ chế phòng thủ nhiều tầng:**
+          1. **Nguồn `tenantId` tin cậy:** Không bao giờ nhận `tenantId` từ query param hay body request người dùng gửi mà phải trích từ token đã xác thực vào `TenantContext`.
+          2. **Tầng JDBC / SQL:** Mọi câu `SELECT`, `UPDATE`, `DELETE` đều có điều kiện `AND tenant_id = ?` (kể cả khi đã lọc theo khóa chính `id = ?`), tránh lộ dữ liệu khi chỉ biết `id`.
+          3. **Hàng rào cuối ở DB (PostgreSQL RLS):** Gắn `SET LOCAL app.current_tenant_id = '...'` ngay đầu mỗi transaction trên `Connection` mượn từ pool để chính DB chặn cứng nếu lập trình viên lỡ quên `WHERE tenant_id = ?`.
+          4. **Test phân quyền chéo:** Integration test tạo dữ liệu cho `Tenant A` và `Tenant B`, dùng ngữ cảnh `Tenant A` gọi đọc/sửa/xóa/tìm kiếm `id` của `Tenant B` và xác nhận trả về rỗng/từ chối.
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```sql
+          -- Bật PostgreSQL RLS làm hàng rào bảo vệ ngay tại CSDL nếu tầng code quên WHERE tenant_id = ?
+          ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY tenant_isolation ON invoices
+              USING (tenant_id = current_setting('app.current_tenant_id', true));
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy với Connection Pool khi dùng biến phiên RLS:** Nếu set `SET app.current_tenant_id = 'tenant-A'` (session-level) mà quên reset khi trả `Connection` về pool, request của `Tenant B` mượn lại kết nối đó sẽ đọc nhầm dữ liệu của `Tenant A`! Luôn dùng **`SET LOCAL`** (chỉ có hiệu lực trong 1 transaction) hoặc reset rõ ràng trong `finally`.
+          - Lưu ý với bảng cha/admin không thuộc tenant (hoặc job hệ thống): dùng role DB riêng hoặc chính sách RLS rõ ràng cho bypass role có kiểm soát.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn đo thông lượng, p95 latency, số kết nối chờ và tỷ lệ lỗi để đánh giá các thay đổi tối ưu JDBC như thế nào?"
+        knowledge: "Phương pháp đánh giá hiệu năng định lượng trước và sau thay đổi: đo song song độ trễ phân vị cao (p95/p99 query và pool wait time), thông lượng (TPS/QPS), tỷ lệ lỗi/timeout, chỉ số saturation của pool và tài nguyên DB (CPU, IOPS, lock wait) dưới tải mô phỏng thực tế."
+        answer: |
+          **Trả lời trực diện:**
+          Không đánh giá tối ưu JDBC qua giá trị trung bình (`avg`) hay cảm tính trên vài request đơn lẻ; mình thiết lập **baseline trước và sau thay đổi** dưới cùng kịch bản tải, đo song song độ trễ phân vị (`p95`/`p99`), thông lượng (TPS), tỷ lệ lỗi/timeout, độ bão hòa pool (`pending`, `acquire_wait`) và tài nguyên DB.
+
+          **Bộ chỉ số đánh giá toàn diện (Application + Pool + DB):**
+          - **Độ trễ đầu-cuối & phân vị:** Đo riêng `p95/p99` của thời gian thực thi query và thời gian chờ lấy kết nối (`hikaricp_connections_acquire`) — trung bình 10ms có thể che giấu đuôi `p99 = 3s` do GC hoặc chờ khóa.
+          - **Thông lượng & Lỗi:** QPS/TPS đạt được trước khi vi phạm SLA độ trễ, kèm tỷ lệ `SQLTimeoutException` / `PoolAcquireTimeout` (`error_rate < 0.1%`).
+          - **Độ bão hòa tài nguyên:** Tỷ lệ sử dụng pool (`active / maxPoolSize`), `pending_threads`, cùng `CPU`, `IOPS`, `buffer hit ratio` và `lock waits` ở phía DB server (đảm bảo tối ưu phía app không làm quá tải DB).
+
+          **Ví dụ minh họa ngắn gọn:**
+          ```text
+          So sánh Baseline vs Sau khi bật Batch + Keyset Pagination (tải 300 VUs trong 10 phút):
+          - Throughput:  420 TPS -> 1,350 TPS (+221%)
+          - p95 Latency: 680 ms  -> 95 ms
+          - Pool Wait p99: 410 ms -> 4 ms (pending_threads = 0)
+          - Error Rate:  1.8% (pool timeout) -> 0.00%
+          ```
+
+          **Lưu ý thực tế / Bẫy phỏng vấn:**
+          - **Bẫy test hiệu năng trên tập dữ liệu quá nhỏ (warm cache bias):** Nếu DB test chỉ có 1,000 dòng nằm gọn trong RAM `shared_buffers`, mọi truy vấn đều nhanh ảo; dữ liệu benchmark phải có kích thước và phân bố skew đại diện cho production.
+          - Luôn kiểm tra cả tác động phụ: ví dụ thêm 3 index giúp `SELECT` p95 giảm 50%, nhưng phải đo xem `INSERT` batch p95 có tăng quá ngưỡng chấp nhận hay không.
+        readmeRelated:
+          anchorList: []

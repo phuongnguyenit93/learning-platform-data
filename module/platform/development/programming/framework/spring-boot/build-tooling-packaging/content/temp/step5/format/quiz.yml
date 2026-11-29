@@ -1,0 +1,592 @@
+quiz:
+  - groupID: 1
+    groupName: "Build Spring Boot với Maven, Gradle và Dependency BOM"
+    questions:
+      - index: 0
+        question: "Trong Maven, kế thừa `spring-boot-starter-parent` hỗ trợ điều gì khi build?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự dùng bản mới nhất của mọi plugin và dependency khi build."
+            explanation: "Sai vì spring-boot-starter-parent ghim chặt các phiên bản đã được kiểm thử tương thích theo từng bản phát hành Spring Boot chứ không tự kéo bản mới nhất."
+          - id: "B"
+            answer: "Chỉ thêm repository nhưng không quản lý phiên bản dependency."
+            explanation: "Sai vì spring-boot-starter-parent kế thừa spring-boot-dependencies nên quản lý tập trung phiên bản hàng trăm dependency phổ biến qua dependencyManagement."
+          - id: "C"
+            answer: "Chỉ quản lý classpath runtime mà không cấu hình plugin."
+            explanation: "Sai vì ngoài quản lý phiên bản dependency, parent POM còn cấu hình sẵn pluginManagement cho maven-compiler-plugin, maven-surefire-plugin, spring-boot-maven-plugin và lọc tài nguyên."
+          - id: "D"
+            answer: "Quản lý dependency và cấu hình plugin mặc định của dự án."
+            explanation: "Đúng vì spring-boot-starter-parent vừa cung cấp bảng quản lý phiên bản dependency tương thích, vừa đặt sẵn cấu hình mặc định cho encoding, Java version và các plugin build."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Dùng `spring-boot-dependencies` làm BOM import thay vì parent Maven có điểm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự đổi packaging của mọi module Maven thành `war`."
+            explanation: "Sai vì nhập BOM với scope import chỉ bổ sung bảng dependencyManagement, không làm thay đổi thẻ packaging của module."
+          - id: "B"
+            answer: "Tự gắn goal `repackage` vào lifecycle của mọi module."
+            explanation: "Sai vì BOM chỉ chứa khai báo dependencyManagement; khi không kế thừa spring-boot-starter-parent, dự án phải tự khai báo và gắn spring-boot-maven-plugin nếu muốn chạy repackage."
+          - id: "C"
+            answer: "BOM quản lý version dependency, không kế thừa plugin config."
+            explanation: "Đúng vì khai báo spring-boot-dependencies với type=pom và scope=import cho phép giữ parent POM riêng của công ty trong khi vẫn hưởng quản lý version dependency, nhưng cần tự cấu hình plugin."
+          - id: "D"
+            answer: "Tự thêm plugin compiler và cấu hình test runner cho dự án."
+            explanation: "Sai vì cấu hình mặc định cho compiler hay test runner nằm ở spring-boot-starter-parent chứ không được truyền qua cơ chế BOM import."
+        correctAnswerId: "C"
+      - index: 2
+        question: "Một dependency được BOM quản lý phiên bản, nhưng khai báo trực tiếp version khác. Maven xử lý ra sao?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "BOM luôn ghi đè version được đặt trong dependency."
+            explanation: "Sai vì dependencyManagement của BOM chỉ đóng vai trò giá trị mặc định khi thẻ dependency không chỉ định tường minh phiên bản."
+          - id: "B"
+            answer: "Spring Boot plugin luôn chọn version mới nhất từ kho."
+            explanation: "Sai vì việc phân giải phiên bản do bộ resolver của Maven quyết định theo POM, spring-boot-maven-plugin không tự ý nâng lên bản mới nhất từ repository."
+          - id: "C"
+            answer: "Ưu tiên version ghi trực tiếp tại dependency đó."
+            explanation: "Đúng vì theo quy tắc của Maven, giá trị <version> khai báo trực tiếp ngay trong phần tử <dependency> của dự án luôn thắng phiên bản mặc định trong dependencyManagement/BOM."
+          - id: "D"
+            answer: "Version được quyết định theo tên artifact đã tải."
+            explanation: "Sai vì Maven phân giải tọa độ groupId, artifactId và version theo cây phụ thuộc và POM chứ không đoán theo tên file đã tải."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Goal nào của `spring-boot-maven-plugin` đóng gói lại JAR/WAR để chạy được?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng goal `clean` để sinh manifest và nested libraries."
+            explanation: "Sai vì clean thuộc maven-clean-plugin dùng để xóa thư mục target, không phải goal của spring-boot-maven-plugin."
+          - id: "B"
+            answer: "Dùng goal `build-image` để tạo lại executable JAR."
+            explanation: "Sai vì goal build-image dùng Cloud Native Buildpacks để tạo container OCI image chứ không tạo tệp executable JAR."
+          - id: "C"
+            answer: "Dùng goal `test` để nhúng thư viện runtime vào JAR."
+            explanation: "Sai vì pha test chỉ chạy kiểm thử đơn vị, không thực hiện đóng gói thư viện vào archive thực thi."
+          - id: "D"
+            answer: "Dùng goal `repackage` để tạo archive có Boot Loader."
+            explanation: "Đúng vì goal repackage chạy ở pha package để gói lại JAR/WAR thông thường thành executable archive chứa BOOT-INF/lib và Spring Boot Loader (đồng thời giữ bản gốc dưới dạng .original)."
+        correctAnswerId: "D"
+      - index: 4
+        question: "JAR chỉ chứa class ứng dụng bị lỗi thiếu thư viện khi `java -jar`. Cách khắc phục nào đúng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Dùng `repackage` để đưa dependency vào executable JAR."
+            explanation: "Đúng vì plain JAR thiếu các thư viện phụ thuộc và Spring Boot Loader; chạy goal repackage (hoặc task bootJar trong Gradle) sẽ đóng gói đầy đủ dependency vào BOOT-INF/lib và thiết lập Main-Class là launcher."
+          - id: "B"
+            answer: "Đổi `Main-Class` nhưng giữ nguyên cấu trúc JAR ban đầu."
+            explanation: "Sai vì nếu vẫn giữ plain JAR không kèm các thư viện phụ thuộc thì khi chạy java -jar JVM vẫn ném NoClassDefFoundError/ClassNotFoundException."
+          - id: "C"
+            answer: "Chạy test một lần ở máy cá nhân trước khi triển khai."
+            explanation: "Sai vì chạy test trên máy phát triển dùng classpath của build tool nên không khắc phục được cấu trúc tệp JAR thiếu dependency khi chạy độc lập."
+          - id: "D"
+            answer: "Đổi phần mở rộng tệp JAR thành `boot.jar` trước khi chạy."
+            explanation: "Sai vì đổi tên tệp không làm thay đổi cấu trúc bên trong tệp archive hay bổ sung thư viện còn thiếu."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Lệnh Maven `spring-boot:build-image` nhằm tạo sản phẩm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo WAR cho máy chủ Servlet bên ngoài ứng dụng."
+            explanation: "Sai vì đóng gói WAR dùng packaging war kết hợp goal repackage, không phải spring-boot:build-image."
+          - id: "B"
+            answer: "Tạo OCI image từ Dockerfile và bỏ qua Cloud Native Buildpacks."
+            explanation: "Sai vì spring-boot:build-image không đọc Dockerfile mà sử dụng trực tiếp Cloud Native Buildpacks (mặc định Paketo builder)."
+          - id: "C"
+            answer: "Tạo Dockerfile nhiều stage mà không build image."
+            explanation: "Sai vì lệnh này dựng ra hẳn OCI container image sẵn sàng chạy/push chứ không sinh file văn bản Dockerfile."
+          - id: "D"
+            answer: "Tạo OCI image từ app bằng Cloud Native Buildpacks."
+            explanation: "Đúng vì spring-boot:build-image tích hợp với Paketo/Cloud Native Buildpacks để tự động cấu hình JRE, nạp ứng dụng phân lớp và xuất ra OCI image."
+        correctAnswerId: "D"
+      - index: 6
+        question: "Với Gradle Java plugin và Spring Boot plugin, task `bootJar` dùng để làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Khởi chạy ứng dụng trực tiếp mà không tạo artifact."
+            explanation: "Sai vì task chạy ứng dụng trực tiếp trong quá trình phát triển là bootRun, còn bootJar tạo tệp artifact đóng gói."
+          - id: "B"
+            answer: "Đóng gói JAR thư viện mỏng không có Boot Loader."
+            explanation: "Sai vì JAR mỏng không kèm Boot Loader và dependency là sản phẩm của task jar chuẩn (thường gắn classifier plain)."
+          - id: "C"
+            answer: "Đóng gói JAR chạy được và thư viện runtime đi kèm."
+            explanation: "Đúng vì bootJar tạo executable JAR hoàn chỉnh chứa các class ứng dụng, thư viện runtime trong BOOT-INF/lib và Spring Boot Loader để chạy bằng java -jar."
+          - id: "D"
+            answer: "Tạo Gradle dependency lockfile cho mọi dependency."
+            explanation: "Sai vì tạo lockfile trong Gradle thực hiện bằng cờ --write-locks khi phân giải cấu hình chứ không phải chức năng của bootJar."
+        correctAnswerId: "C"
+      - index: 7
+        question: "So với task `jar` thông thường, `bootJar` khác biệt nổi bật nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tạo image bằng Dockerfile thay vì đóng gói các class."
+            explanation: "Sai vì task tạo OCI image trong Gradle là bootBuildImage, không phải bootJar."
+          - id: "B"
+            answer: "Tạo JAR thực thi có cấu trúc của Spring Boot."
+            explanation: "Đúng vì task jar chuẩn chỉ gói class và resource của module, còn bootJar sắp xếp cấu trúc BOOT-INF/classes, BOOT-INF/lib, org/springframework/boot/loader và manifest Start-Class/Main-Class để chạy độc lập."
+          - id: "C"
+            answer: "Chỉ đóng gói source Java để dùng trong IDE của dự án."
+            explanation: "Sai vì bootJar đóng gói bytecode đã biên dịch và thư viện phụ thuộc để thực thi, không phải sources JAR."
+          - id: "D"
+            answer: "Chỉ lưu các Maven POM rồi tải runtime khi khởi chạy."
+            explanation: "Sai vì bootJar nhúng sẵn toàn bộ dependency cần thiết vào bên trong archive để chạy offline không cần tải lại từ mạng lúc khởi động."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Cấu trúc Executable JAR/WAR và Spring Boot Loader"
+    questions:
+      - index: 0
+        question: "Trong executable Spring Boot JAR, thư mục `BOOT-INF/classes` thường chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class và resource đã biên dịch của ứng dụng."
+            explanation: "Đúng vì Spring Boot đặt toàn bộ tệp .class, application.properties/yml, template và tài nguyên tĩnh của chính ứng dụng vào BOOT-INF/classes."
+          - id: "B"
+            answer: "Các tệp chỉ mục layer cho OCI image container."
+            explanation: "Sai vì thông tin phân lớp cho container image nằm ở tệp BOOT-INF/layers.idx (và BOOT-INF/classpath.idx cho thứ tự classpath)."
+          - id: "C"
+            answer: "Các JAR dependency đóng gói để nạp lúc chạy."
+            explanation: "Sai vì các tệp JAR phụ thuộc bên ngoài nằm trong thư mục BOOT-INF/lib chứ không nằm trong BOOT-INF/classes."
+          - id: "D"
+            answer: "Các class launcher của Spring Boot Loader."
+            explanation: "Sai vì các lớp launcher của Spring Boot Loader (như JarLauncher) được đặt ở thư mục gốc org/springframework/boot/loader/ để JVM nạp trực tiếp lúc khởi động."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong executable Spring Boot JAR, `BOOT-INF/lib` thường chứa gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Các JAR phụ thuộc được đặt lồng trong archive."
+            explanation: "Đúng vì mọi thư viện phụ thuộc runtime (các starter, thư viện bên thứ ba) được đóng gói nguyên vẹn dưới dạng nested JAR trong BOOT-INF/lib."
+          - id: "B"
+            answer: "Những class chính đã được biên dịch từ source."
+            explanation: "Sai vì các class biên dịch từ mã nguồn của ứng dụng được đặt trong BOOT-INF/classes."
+          - id: "C"
+            answer: "Các file Dockerfile dùng xây dựng container."
+            explanation: "Sai vì Dockerfile là tệp chỉ dẫn build container ở mã nguồn dự án, không được đóng gói vào BOOT-INF/lib."
+          - id: "D"
+            answer: "Các tệp khai báo layer để tối ưu Docker cache."
+            explanation: "Sai vì tệp chỉ mục layer (layers.idx) nằm trực tiếp trong BOOT-INF/, còn BOOT-INF/lib chỉ chứa các thư viện JAR."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Spring Boot Loader có vai trò gì khi chạy executable JAR?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đẩy các dependency đang dùng lên Maven Central."
+            explanation: "Sai vì Spring Boot Loader chạy tại runtime để khởi động ứng dụng, không liên quan đến thao tác xuất bản artifact lên Maven Central."
+          - id: "B"
+            answer: "Tạo classpath bằng tùy chọn JVM `-cp` ở bên ngoài."
+            explanation: "Sai vì JVM mặc định không đọc được nested JAR bên trong một JAR khác bằng -cp, nên Spring Boot Loader phải dùng LaunchedClassLoader (trước đây là LaunchedURLClassLoader) để tự nạp từ bên trong archive."
+          - id: "C"
+            answer: "Biên dịch lại source Java khi JVM bắt đầu chạy."
+            explanation: "Sai vì mọi mã nguồn đã được biên dịch thành bytecode trước khi đóng gói JAR; Loader chỉ nạp và chạy bytecode."
+          - id: "D"
+            answer: "Nạp class từ nested JAR trong archive của Boot."
+            explanation: "Đúng vì khi chạy java -jar, Main-Class (JarLauncher) khởi tạo ClassLoader tùy chỉnh của Spring Boot Loader để đọc trực tiếp các nested JAR trong BOOT-INF/lib và BOOT-INF/classes rồi gọi Start-Class."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Trong manifest của executable Boot JAR, `Start-Class` thường chỉ định gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Class xác định cấu hình SSL của máy chủ Servlet."
+            explanation: "Sai vì cấu hình SSL được khai báo qua properties hoặc WebServerFactoryCustomizer, không phải giá trị của Start-Class trong MANIFEST.MF."
+          - id: "B"
+            answer: "Class chứa hàm main của ứng dụng để Boot Loader gọi."
+            explanation: "Đúng vì trong MANIFEST.MF, Main-Class trỏ tới launcher của Spring Boot Loader (như JarLauncher), còn Start-Class trỏ tới lớp @SpringBootApplication chứa hàm main của ứng dụng để launcher gọi sau khi dựng xong classpath."
+          - id: "C"
+            answer: "Class dùng tạo image registry từ Buildpacks."
+            explanation: "Sai vì Start-Class là thuộc tính runtime trong MANIFEST.MF của JAR, không liên quan tới container registry hay Buildpacks."
+          - id: "D"
+            answer: "Class launcher `JarLauncher` của Spring Boot Loader."
+            explanation: "Sai vì JarLauncher nằm ở thuộc tính Main-Class trong MANIFEST.MF để JVM khởi chạy đầu tiên, không phải Start-Class."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Với ứng dụng đóng gói WAR triển khai external Servlet container, cần chuẩn bị gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Loại bỏ hoàn toàn Spring Boot auto-configuration."
+            explanation: "Sai vì ứng dụng WAR vẫn dùng đầy đủ cơ chế auto-configuration của Spring Boot khi khởi chạy bên trong Servlet container ngoài."
+          - id: "B"
+            answer: "Chuyển mọi dependency sang scope `test` trong Maven."
+            explanation: "Sai vì dependency ở scope test sẽ không được đóng gói vào WEB-INF/lib của file WAR, khiến ứng dụng thiếu thư viện khi deploy."
+          - id: "C"
+            answer: "Chuyển main class thành `JarLauncher` và đóng gói theo WAR."
+            explanation: "Sai vì khi triển khai vào external container (như Tomcat/Jetty ngoài), container dùng chuẩn Servlet initializer (WarLauncher chỉ dùng khi chạy WAR trực tiếp bằng java -jar)."
+          - id: "D"
+            answer: "Kế thừa `SpringBootServletInitializer` để boot ứng dụng."
+            explanation: "Đúng vì mở rộng SpringBootServletInitializer và ghi đè phương thức configure(SpringApplicationBuilder) cho phép Servlet container ngoài khởi tạo Spring ApplicationContext khi nạp tệp WAR."
+        correctAnswerId: "D"
+      - index: 5
+        question: "Với WAR chạy trên external servlet container, embedded server dependency thường đặt scope nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đặt ở `annotationProcessor` để đóng gói đầy đủ."
+            explanation: "Sai vì annotationProcessor chỉ dùng cho bộ xử lý chú thích lúc biên dịch (như Lombok/MapStruct), không dùng cho dependency servlet container."
+          - id: "B"
+            answer: "Đặt ở `testImplementation` để server nạp khi deploy."
+            explanation: "Sai vì testImplementation chỉ phục vụ biên dịch và chạy test, sẽ không có mặt trong classpath biên dịch chính hoặc gói WAR."
+          - id: "C"
+            answer: "Đặt ở `provided` hoặc `providedRuntime` phù hợp."
+            explanation: "Đúng vì đặt spring-boot-starter-tomcat ở scope provided (Maven) hoặc providedRuntime (Gradle) giúp tránh xung đột với servlet container ngoài (Spring Boot đặt vào WEB-INF/lib-provided) trong khi vẫn biên dịch và chạy thử cục bộ được."
+          - id: "D"
+            answer: "Đặt ở `compileOnly` rồi bỏ khỏi mọi cấu hình WAR."
+            explanation: "Sai vì compileOnly khiến runtime nội bộ lẫn khi chạy test hoặc java -jar war đều thiếu lớp Servlet/Tomcat trừ khi khai báo thêm."
+        correctAnswerId: "C"
+      - index: 6
+        question: "Nếu triển khai với `java -jar` trên máy có JVM, packaging nào thường thuận tiện?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Source JAR chỉ chứa code nguồn và tài liệu API."
+            explanation: "Sai vì source JAR không chứa bytecode đã biên dịch hay các thư viện thực thi nên không thể chạy bằng java -jar."
+          - id: "B"
+            answer: "Plain JAR không có dependency runtime cần thiết."
+            explanation: "Sai vì plain JAR thiếu Spring Boot Loader và các thư viện trong BOOT-INF/lib, không thể khởi chạy độc lập chỉ với java -jar."
+          - id: "C"
+            answer: "WAR bắt buộc chạy bằng container Servlet bên ngoài."
+            explanation: "Sai vì đóng gói WAR cho container ngoài đòi hỏi cài đặt và quản lý riêng máy chủ Servlet (như Tomcat) thay vì chạy gọn một tiến trình qua java -jar."
+          - id: "D"
+            answer: "Executable JAR kèm embedded servlet server."
+            explanation: "Đúng vì executable JAR đóng gói sẵn toàn bộ dependency và embedded server (Tomcat/Netty/Jetty), chỉ cần có JVM là khởi chạy trực tiếp bằng java -jar."
+        correctAnswerId: "D"
+  - groupID: 3
+    groupName: "Wrapper, Reproducible Build và Khóa Dependency"
+    questions:
+      - index: 0
+        question: "Maven Wrapper (`mvnw`) giúp pipeline CI đạt mục tiêu nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đưa bản đã build lên Maven Central sau mỗi lần test."
+            explanation: "Sai vì mvnw chỉ tải và thực thi đúng phiên bản Maven đã ghim cho dự án, không tự động xuất bản artifact lên Maven Central."
+          - id: "B"
+            answer: "Dùng thống nhất bản Maven đã khai báo trong dự án."
+            explanation: "Đúng vì cấu hình trong .mvn/wrapper/maven-wrapper.properties đảm bảo mọi máy dev và runner CI đều chạy đúng cùng một phiên bản Maven mà không phụ thuộc phiên bản cài sẵn trên hệ điều hành."
+          - id: "C"
+            answer: "Khóa toàn bộ phiên bản dependency trong `pom.xml`."
+            explanation: "Sai vì mvnw khóa phiên bản công cụ build Maven, còn phiên bản dependency phải quản lý bằng BOM/dependencyManagement trong pom.xml."
+          - id: "D"
+            answer: "Chọn phiên bản Java Runtime theo tên Docker image."
+            explanation: "Sai vì mvnw không chọn hay đổi phiên bản JDK/JRE từ tên Docker image; JDK chạy build do môi trường CI hoặc toolchains quy định."
+        correctAnswerId: "B"
+      - index: 1
+        question: "Gradle Wrapper (`gradlew`) có ích gì cho tính nhất quán bản dựng?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thay thế mọi dependency version bằng bản mới nhất."
+            explanation: "Sai vì gradlew nhằm giữ cố định môi trường công cụ build, hoàn toàn không tự nâng cấp phiên bản dependency."
+          - id: "B"
+            answer: "Dùng thống nhất bản phân phối Gradle đã khai báo cho dự án."
+            explanation: "Đúng vì gradle/wrapper/gradle-wrapper.properties chỉ định chính xác URL và checksum bản phân phối Gradle, tránh lỗi sai khác hành vi DSL hay plugin giữa các máy."
+          - id: "C"
+            answer: "Đăng ký tự động tất cả task của plugin Spring Boot."
+            explanation: "Sai vì các task như bootJar hay bootRun chỉ được đăng ký khi khai báo plugin org.springframework.boot trong build.gradle(.kts)."
+          - id: "D"
+            answer: "Bảo đảm mọi output archive trùng bit bất chấp môi trường."
+            explanation: "Sai vì để output trùng khớp từng bit cần cấu hình thêm reproducible archive (tắt timestamp, sắp xếp thứ tự file, cố định JDK và dependency) chứ chỉ riêng gradlew chưa đủ."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Để tăng khả năng reproducible build, cách làm nào phù hợp?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Cố định tool, dependency và timestamp của archive."
+            explanation: "Đúng vì để build lại cùng mã nguồn luôn cho ra kết quả nhất quán (thậm chí trùng checksum), cần khóa phiên bản JDK/build tool, khóa dependency (tránh SNAPSHOT/dynamic version) và cố định mốc thời gian như project.build.outputTimestamp hoặc preserveFileTimestamps=false."
+          - id: "B"
+            answer: "Đổi cấu hình Java compiler ngẫu nhiên giữa các máy."
+            explanation: "Sai vì thay đổi cờ biên dịch hay phiên bản javac giữa các máy sẽ tạo ra bytecode khác nhau."
+          - id: "C"
+            answer: "Gắn timestamp hiện tại vào mọi file trong archive."
+            explanation: "Sai vì gắn thời gian đồng hồ hiện tại vào các entry của tệp ZIP/JAR khiến mỗi lần build tạo ra checksum SHA-256 khác nhau."
+          - id: "D"
+            answer: "Để phiên bản dependency động và luôn tải bản mới nhất."
+            explanation: "Sai vì dùng phiên bản động (như + hoặc LATEST) khiến bản dựng hôm nay và ngày mai có thể kéo thư viện khác nhau."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Gradle dependency locking chủ yếu giải quyết vấn đề nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi mọi password truy cập registry vào file lock."
+            explanation: "Sai vì file lock chỉ lưu tọa độ và phiên bản dependency đã phân giải, tuyệt đối không lưu thông tin xác thực registry."
+          - id: "B"
+            answer: "Thay hoàn toàn dependency verification và scan lỗ hổng."
+            explanation: "Sai vì lockfile chỉ cố định version; kiểm tra toàn vẹn chữ ký/checksum (dependency verification) và quét CVE vẫn cần thực hiện riêng."
+          - id: "C"
+            answer: "Tự tạo container image mà không cần task build."
+            explanation: "Sai vì dependency locking thuộc bước phân giải thư viện của Gradle, không liên quan đến việc build container image."
+          - id: "D"
+            answer: "Khóa version đã resolve để build dùng nhất quán."
+            explanation: "Đúng vì gradle.lockfile ghi lại toàn bộ cây phiên bản trực tiếp và bắc cầu (transitive) sau khi resolve, đảm bảo các lần build sau dùng đúng bộ phiên bản đó kể cả khi có dùng dynamic version."
+        correctAnswerId: "D"
+      - index: 4
+        question: "Dùng Spring Boot BOM giúp nâng cấp thư viện theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự tạo lockfile và kiểm tra chữ ký từng JAR khi build."
+            explanation: "Sai vì BOM chỉ cung cấp bảng ánh xạ phiên bản tương thích trong POM/Gradle, không tự sinh lockfile hay kiểm tra chữ ký số JAR."
+          - id: "B"
+            answer: "Thay mọi dependency third-party bằng starter của Spring."
+            explanation: "Sai vì BOM quản lý phiên bản cho cả thư viện bên thứ ba phổ biến (như Jackson, SLF4J, HikariCP, PostgreSQL driver) để chúng tương thích với nhau chứ không thay thế chúng."
+          - id: "C"
+            answer: "Tự áp đặt phiên bản Java và hệ điều hành trong image."
+            explanation: "Sai vì BOM chỉ quản lý phiên bản các artifact Java trên classpath, không quyết định OS hay base image container."
+          - id: "D"
+            answer: "Quản lý tập trung các phiên bản dependency tương thích."
+            explanation: "Đúng vì khi nâng phiên bản Spring Boot BOM, toàn bộ tập thư viện nằm trong danh mục được cập nhật đồng bộ theo ma trận đã kiểm thử tương thích lẫn nhau."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Đóng gói Container Image với Dockerfile, Buildpacks và Layered JAR"
+    questions:
+      - index: 0
+        question: "Trong Docker multi-stage build, vì sao nên tách build stage và runtime stage?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để image chạy chỉ giữ artifact cùng runtime cần thiết."
+            explanation: "Đúng vì tách riêng stage build (chứa JDK, Maven/Gradle, cache tải thư viện, mã nguồn) và stage runtime (chỉ có JRE tối giản và JAR kết quả) giúp giảm mạnh kích thước image và thu hẹp bề mặt tấn công."
+          - id: "B"
+            answer: "Để source và build cache luôn được giữ trong final image."
+            explanation: "Sai vì mục tiêu của multi-stage build chính là loại bỏ mã nguồn, công cụ biên dịch và cache khỏi final image."
+          - id: "C"
+            answer: "Để tránh phải compile ứng dụng trước khi container chạy."
+            explanation: "Sai vì ứng dụng vẫn được biên dịch hoàn chỉnh ngay trong stage build của Dockerfile trước khi copy artifact sang stage runtime."
+          - id: "D"
+            answer: "Để mọi dependency được tải mới khi container khởi động."
+            explanation: "Sai vì các dependency phải được tải và đóng gói xong từ lúc build image để container khởi động nhanh và ổn định."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Trong Dockerfile nhiều stage, `COPY --from=build` thường dùng làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Sao chép nội dung image runtime ngược vào Git repository."
+            explanation: "Sai vì lệnh COPY trong Dockerfile chỉ hoạt động trong ngữ cảnh dựng image, không đẩy tệp ngược lại kho Git."
+          - id: "B"
+            answer: "Sao chép artifact đã build sang stage đóng gói runtime."
+            explanation: "Đúng vì --from=build chỉ định lấy tệp kết quả (ví dụ target/*.jar hoặc các thư mục layer đã giải nén) từ stage đặt tên build đưa sang stage runtime sạch sẽ."
+          - id: "C"
+            answer: "Sao chép trạng thái container đang chạy sang base image."
+            explanation: "Sai vì --from=build tham chiếu tới một build stage trước đó trong cùng Dockerfile (hoặc một image khác), không trích từ container đang chạy."
+          - id: "D"
+            answer: "Sao chép mọi secret của CI vào image để khởi động."
+            explanation: "Sai vì sao chép secret vào image là lỗi bảo mật nghiêm trọng khiến bí mật nằm vĩnh viễn trong lịch sử layer."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Trong Dockerfile, dùng dạng exec `ENTRYPOINT [\"java\", \"-jar\", \"app.jar\"]` có lợi điểm nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Để image luôn được ký số ngay lúc container khởi động."
+            explanation: "Sai vì chữ ký số image được thực hiện ngoại tuyến khi đẩy image lên registry (như Cosign), không liên quan đến cú pháp ENTRYPOINT."
+          - id: "B"
+            answer: "Để JVM bỏ qua mọi dependency đã đóng trong executable JAR."
+            explanation: "Sai vì chạy java -jar app.jar vẫn khởi chạy JarLauncher và nạp toàn bộ dependency trong executable JAR bình thường."
+          - id: "C"
+            answer: "JVM nhận trực tiếp tín hiệu dừng từ container runtime."
+            explanation: "Đúng vì exec form chạy trực tiếp tiến trình java ở PID 1 mà không bọc qua shell /bin/sh -c, nên tín hiệu SIGTERM khi stop pod/container đi thẳng tới JVM để Spring Boot thực hiện graceful shutdown."
+          - id: "D"
+            answer: "Để Docker tự sửa lỗi JVM mà không cần thay mã ứng dụng."
+            explanation: "Sai vì cú pháp ENTRYPOINT chỉ quyết định cách khởi chạy tiến trình chính, không can thiệp sửa lỗi mã nguồn hay JVM."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Cloud Native Buildpacks trong Spring Boot `build-image` thường làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Yêu cầu dự án phải có Dockerfile do nhóm tự viết."
+            explanation: "Sai vì giá trị cốt lõi của Cloud Native Buildpacks là xây dựng image trực tiếp từ mã nguồn/JAR mà không cần viết Dockerfile."
+          - id: "B"
+            answer: "Dò ứng dụng và dựng image qua Buildpacks lifecycle."
+            explanation: "Đúng vì builder thực hiện các pha detect và build qua Buildpacks lifecycle: chọn JRE phù hợp, cấu hình memory calculator, tách layer Spring Boot và tạo OCI image chuẩn."
+          - id: "C"
+            answer: "Chỉ tạo file TAR chứa source nhưng không thể chạy."
+            explanation: "Sai vì kết quả của build-image là một OCI container image hoàn chỉnh có thể chạy ngay bằng docker run hoặc triển khai lên Kubernetes."
+          - id: "D"
+            answer: "Chỉ tải base image và không đóng gói ứng dụng."
+            explanation: "Sai vì Buildpacks vừa dùng run/build image nền vừa đóng gói các layer ứng dụng vào thành image đích."
+        correctAnswerId: "B"
+      - index: 4
+        question: "Ưu điểm của Buildpacks so với Dockerfile tự viết trong nhiều dự án là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm thao tác tự quản lý các bước đóng gói runtime."
+            explanation: "Đúng vì các thực hành tốt như phân tách layer, tinh chỉnh bộ nhớ JVM theo giới hạn container, cài chứng chỉ và chuẩn hóa base image được Paketo Buildpacks đóng gói sẵn thay cho việc tự duy trì nhiều Dockerfile lặp lại."
+          - id: "B"
+            answer: "Loại bỏ nhu cầu xem xét bảo mật của base image."
+            explanation: "Sai vì vẫn cần chọn builder/run image cập nhật bản vá bảo mật và quét lỗ hổng CVE định kỳ (dù Buildpacks hỗ trợ rebase run image nhanh hơn)."
+          - id: "C"
+            answer: "Tự triển khai image lên Kubernetes sau mọi lần build."
+            explanation: "Sai vì Buildpacks chỉ dừng ở bước tạo (và tùy chọn publish) container image, không tự thay thế pipeline CD triển khai Kubernetes."
+          - id: "D"
+            answer: "Đảm bảo container không cần bất kỳ JVM runtime nào."
+            explanation: "Sai vì ứng dụng Java bytecode thông thường vẫn cần JRE trong run image do Buildpacks cung cấp (trừ khi bật riêng cấu hình GraalVM Native Image)."
+        correctAnswerId: "A"
+      - index: 5
+        question: "Spring Boot layered JAR hữu ích cho container image theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chuyển tất cả bean thành một library JAR duy nhất."
+            explanation: "Sai vì layered JAR không gộp các Spring bean thành một thư viện riêng mà sắp xếp nội dung bên trong archive thành các lớp theo tần suất thay đổi."
+          - id: "B"
+            answer: "Tách dependency và class để cache layer tốt hơn."
+            explanation: "Đúng vì layered JAR phân tách thành dependencies, spring-boot-loader, snapshot-dependencies và application để khi giải nén qua layertools đưa vào Docker, các tầng ít thay đổi được cache lại."
+          - id: "C"
+            answer: "Bắt các HTTP request chạy ở lớp container riêng."
+            explanation: "Sai vì layered JAR chỉ tổ chức cấu trúc lưu trữ tệp trong image, không liên quan đến cách định tuyến HTTP request."
+          - id: "D"
+            answer: "Bỏ requirement dùng classpath của Boot Loader."
+            explanation: "Sai vì sau khi giải nén bằng layertools, image vẫn chạy thông qua lớp launcher của Spring Boot (JarLauncher) và classpath.idx."
+        correctAnswerId: "B"
+      - index: 6
+        question: "Khi code ứng dụng đổi nhưng dependency vẫn giữ nguyên, build theo layer giúp gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Bỏ qua compile ứng dụng và dùng bytecode bản cũ."
+            explanation: "Sai vì mã nguồn ứng dụng vừa sửa vẫn phải được biên dịch lại thành bytecode mới ở layer application."
+          - id: "B"
+            answer: "Thay đổi checksum của mọi thư viện từ Maven Central."
+            explanation: "Sai vì các thư viện không đổi vẫn giữ nguyên nội dung và checksum nên Docker/OCI mới tái sử dụng được cache của layer đó."
+          - id: "C"
+            answer: "Giảm tạo lại layer dependency không bị ảnh hưởng."
+            explanation: "Đúng vì Docker và registry chỉ phải build, push và pull lại layer application nhỏ gọn nằm trên cùng, còn các layer dependencies nặng bên dưới được tái sử dụng hoàn toàn từ cache."
+          - id: "D"
+            answer: "Đặt tất cả lớp Boot Loader vào một layer mới."
+            explanation: "Sai vì spring-boot-loader cũng nằm ở layer riêng bên dưới và được giữ nguyên trong cache khi không nâng cấp phiên bản Spring Boot."
+        correctAnswerId: "C"
+  - groupID: 5
+    groupName: "Bảo mật Container, Chuỗi cung ứng và Tự động hóa CI"
+    questions:
+      - index: 0
+        question: "Vì sao container chạy ứng dụng nên tránh tài khoản root khi có thể?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm quyền của tiến trình nếu ứng dụng bị khai thác."
+            explanation: "Đúng vì tuân thủ nguyên tắc đặc quyền tối thiểu (least privilege) với USER non-root giúp hạn chế thiệt hại hệ thống tệp hoặc khả năng leo thang đặc quyền nếu kẻ tấn công khai thác được lỗ hổng RCE trong ứng dụng."
+          - id: "B"
+            answer: "Giảm số lượng dependency được đóng trong executable JAR."
+            explanation: "Sai vì tài khoản chạy tiến trình trong container không làm thay đổi số lượng thư viện đã đóng gói trong tệp JAR."
+          - id: "C"
+            answer: "Cho phép image không cần xác minh package đã tải."
+            explanation: "Sai vì chạy dưới quyền non-root không thay thế bước kiểm tra tính toàn vẹn hay quét lỗ hổng các gói cài đặt."
+          - id: "D"
+            answer: "Chỉ bật TLS để tiến trình có thể chạy với đặc quyền root."
+            explanation: "Sai vì cấu hình TLS và chạy tài khoản non-root là hai cơ chế độc lập; dịch vụ trong container thường lắng nghe cổng trên 1024 nên không cần quyền root."
+        correctAnswerId: "A"
+      - index: 1
+        question: "Để xử lý mật khẩu registry/database khi build image, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chèn secret vào `ARG` rồi ghi vào metadata của image."
+            explanation: "Sai vì giá trị ARG có thể lộ rõ trong lịch sử lệnh docker history và metadata của image."
+          - id: "B"
+            answer: "Lưu secret vào `ENV` của final image để dùng khi chạy."
+            explanation: "Sai vì ENV gắn cứng trong cấu hình image, ai có quyền pull hoặc inspect image đều đọc được mật khẩu."
+          - id: "C"
+            answer: "Không ghi secret vào layer; cấp động khi cần dùng."
+            explanation: "Đúng vì trong lúc build cần dùng BuildKit secret mount (--mount=type=secret) để không lưu vết vào layer, còn mật khẩu database khi chạy phải truyền qua Secret Manager hoặc biến môi trường runtime của nền tảng điều phối."
+          - id: "D"
+            answer: "Đóng gói secret trong `BOOT-INF/classes` cho tiện tải."
+            explanation: "Sai vì đặt mật khẩu trong application.yml hay tệp cấu hình bên trong JAR sẽ nhúng vĩnh viễn bí mật vào artifact và image."
+        correctAnswerId: "C"
+      - index: 2
+        question: "SBOM có vai trò chính nào trong bảo vệ chuỗi cung ứng phần mềm?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghi file image thành định dạng có thể chạy không cần JVM."
+            explanation: "Sai vì SBOM (Software Bill of Materials) là tài liệu kê khai thành phần (như định dạng CycloneDX hoặc SPDX), không phải công cụ biên dịch native image."
+          - id: "B"
+            answer: "Thay bản scan image bằng kết quả kiểm tra unit test."
+            explanation: "Sai vì SBOM hỗ trợ đầu vào cho công cụ rà soát lỗ hổng và giấy phép nhanh chóng chứ không thay thế scan hay unit test."
+          - id: "C"
+            answer: "Liệt kê thành phần và phiên bản phụ thuộc của bản phát hành."
+            explanation: "Đúng vì SBOM lập danh mục chính xác mọi thư viện, gói hệ điều hành và phiên bản có mặt trong bản dựng, giúp truy vết tức thì khi xuất hiện CVE mới như Log4Shell."
+          - id: "D"
+            answer: "Đảm bảo runtime container không thể có bất kỳ lỗ hổng."
+            explanation: "Sai vì SBOM chỉ mang tính minh bạch và kiểm kê thành phần chứ không tự vá lỗ hổng bảo mật."
+        correctAnswerId: "C"
+      - index: 3
+        question: "Khi phát hành container image qua CI, cách nào giúp kiểm tra tính toàn vẹn?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ký và xác minh digest image kèm nguồn gốc build."
+            explanation: "Đúng vì ký số theo SHA-256 digest bất biến (ví dụ qua Cosign/Sigstore) kết hợp provenance attestation giúp môi trường chạy xác nhận đúng image do CI tin cậy tạo ra và chưa bị tráo đổi."
+          - id: "B"
+            answer: "Cho phép sửa artifact sau khi ký mà không cần ký lại."
+            explanation: "Sai vì mọi thay đổi trên artifact sau khi ký sẽ làm sai lệch digest và làm hỏng hoàn toàn giá trị kiểm tra toàn vẹn của chữ ký."
+          - id: "C"
+            answer: "Tin vào tag `latest` vì nó được registry giữ bất biến."
+            explanation: "Sai vì tag như latest là nhãn có thể bị ghi đè bất kỳ lúc nào (mutable), không thể dùng làm căn cứ bảo đảm tính toàn vẹn."
+          - id: "D"
+            answer: "Bỏ quét lỗ hổng nếu Docker build kết thúc thành công."
+            explanation: "Sai vì lệnh build thành công không có nghĩa các gói và thư viện bên trong image không chứa lỗ hổng bảo mật hay chưa bị can thiệp."
+        correctAnswerId: "A"
+      - index: 4
+        question: "Để tránh CI phát hành artifact khác bản vừa kiểm thử, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chỉ đối chiếu git commit mà không so digest artifact."
+            explanation: "Sai vì dựng lại từ cùng một git commit vào hai thời điểm khác nhau vẫn có thể cho ra artifact khác nếu dependency động hoặc môi trường build thay đổi."
+          - id: "B"
+            answer: "Phát hành đúng artifact đã qua test theo digest."
+            explanation: "Đúng vì mô hình build once, promote many thăng hạng chính xác artifact/image đã vượt qua kiểm thử bằng mã băm digest (SHA-256) bất biến thay vì biên dịch lại."
+          - id: "C"
+            answer: "Build lại source với tag khác sau khi test hoàn tất."
+            explanation: "Sai vì build lại sau bước test khiến bản chạy trên production chưa từng trực tiếp trải qua bộ kiểm thử vừa chạy trước đó."
+          - id: "D"
+            answer: "Dùng tag image mới rồi bỏ bước xác minh digest."
+            explanation: "Sai vì gắn tag mới mà không đối chiếu digest vẫn không chứng minh được bản phát hành trùng khớp tuyệt đối với bản đã test."
+        correctAnswerId: "B"

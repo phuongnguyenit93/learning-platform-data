@@ -1,0 +1,301 @@
+quiz:
+  - groupID: 1
+    groupName: "Quy tắc định dạng nền tảng và cấu hình IDE"
+    questions:
+      - index: 0
+        question: "Trong dự án có nhiều người, formatter đem lại lợi ích trực tiếp nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giảm số ca unit test cần viết cho module"
+            explanation: "Sai vì formatter chỉ chuẩn hóa hình thức trình bày mã nguồn (khoảng trắng, thụt lề, xuống dòng), không thay thế việc kiểm thử hành vi bằng unit test."
+          - id: "B"
+            answer: "Xác định độ phức tạp của từng nhánh mã"
+            explanation: "Sai vì đo độ phức tạp cyclomatic hay cấu trúc rẽ nhánh thuộc về công cụ phân tích tĩnh (static analysis/linter), không phải chức năng của formatter."
+          - id: "C"
+            answer: "Ngăn build dùng thư viện đã lỗi thời"
+            explanation: "Sai vì kiểm tra phiên bản hay lỗ hổng thư viện thuộc về công cụ quản lý phụ thuộc (dependency checker), không liên quan đến formatter."
+          - id: "D"
+            answer: "Giữ quy tắc trình bày mã nhất quán"
+            explanation: "Đúng vì formatter tự động áp dụng chung một bộ quy tắc khoảng trắng, thụt lề, dấu ngoặc và ngắt dòng cho toàn bộ nhóm, giúp giảm tranh cãi style và nhiễu diff khi review."
+        correctAnswerId: "D"
+      - index: 1
+        question: "Muốn mọi IDE dùng cùng quy tắc thụt lề, nên lấy cấu hình từ đâu?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đọc profile formatter lưu trong repository"
+            explanation: "Đúng vì lưu file cấu hình formatter (hoặc `.editorconfig`/plugin build) trực tiếp trong repository giúp mọi thành viên và môi trường CI áp dụng cùng một nguồn quy tắc."
+          - id: "B"
+            answer: "Tùy chọn mặc định trên từng máy developer"
+            explanation: "Sai vì các IDE khác nhau hoặc cài đặt cá nhân trên từng máy thường có giá trị mặc định khác nhau (tab vs space, độ rộng 2 vs 4), dễ gây xung đột định dạng."
+          - id: "C"
+            answer: "Mẫu code riêng của từng người review"
+            explanation: "Sai vì dựa vào cảm quan hay mẫu code riêng của từng reviewer không nhất quán giữa các PR và không thể tự động hóa."
+          - id: "D"
+            answer: "Cấu hình được cập nhật khi deploy production"
+            explanation: "Sai vì định dạng mã nguồn được áp dụng trong lúc viết code trên IDE và kiểm tra tại CI trước khi merge, không phải cấu hình lúc deploy production."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Vị trí dấu ngoặc nhọn trong Java nên được thống nhất như thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Theo vị trí mà mỗi developer thấy dễ đọc"
+            explanation: "Sai vì để mỗi người tự chọn vị trí dấu ngoặc nhọn (K&R vs Allman) làm mã nguồn thiếu đồng nhất và tạo diff thừa mỗi khi người khác chỉnh sửa tệp."
+          - id: "B"
+            answer: "Theo một formatter profile dùng chung và có version"
+            explanation: "Đúng vì quy định kiểu đặt dấu ngoặc nhọn trong một profile formatter dùng chung được quản lý phiên bản trong repo bảo đảm nhất quán trên toàn dự án."
+          - id: "C"
+            answer: "Theo chiều dài của tên method trong từng lớp"
+            explanation: "Sai vì quy tắc đặt dấu ngoặc nhọn cần cố định và dễ đoán theo cấu trúc cú pháp chứ không đổi tùy tiện theo độ dài tên phương thức."
+          - id: "D"
+            answer: "Theo cấu hình mặc định từ từng phiên bản IDE"
+            explanation: "Sai vì mặc định của các phiên bản hoặc hãng IDE khác nhau có thể thay đổi, không bảo đảm ổn định giữa các máy."
+        correctAnswerId: "B"
+      - index: 3
+        question: "EditorConfig phù hợp để đồng nhất những yếu tố nào giữa các IDE?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Danh sách các class được nạp ở runtime"
+            explanation: "Sai vì tệp `.editorconfig` chỉ điều khiển quy ước trình soạn thảo mã nguồn, không liên quan tới cơ chế nạp class của JVM lúc runtime."
+          - id: "B"
+            answer: "Thụt lề, charset và kiểu kết thúc dòng"
+            explanation: "Đúng vì EditorConfig cung cấp các thuộc tính chuẩn đa nền tảng như `indent_style`, `indent_size`, `charset`, `end_of_line` và `insert_final_newline` được hầu hết IDE/editor hỗ trợ."
+          - id: "C"
+            answer: "Ngưỡng complexity cùng duplication của CI"
+            explanation: "Sai vì ngưỡng độ phức tạp và trùng lặp mã do các công cụ phân tích chất lượng (như SonarQube, PMD) cấu hình chứ không nằm trong `.editorconfig`."
+          - id: "D"
+            answer: "Chiến lược xử lý exception của service"
+            explanation: "Sai vì thiết kế xử lý ngoại lệ là logic kiến trúc phần mềm ở tầng mã nguồn chứ không phải quy tắc định dạng của EditorConfig."
+        correctAnswerId: "B"
+  - groupID: 2
+    groupName: "Phân biệt công cụ, tổ chức tệp và ngắt dòng"
+    questions:
+      - index: 0
+        question: "Khác biệt chính giữa formatter và linter mã Java là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Formatter tìm vi phạm rule; linter chỉ sửa layout"
+            explanation: "Sai vì mô tả này đảo ngược vai trò của hai công cụ: formatter chịu trách nhiệm chuẩn hóa bố cục (layout), còn linter phát hiện vi phạm quy tắc."
+          - id: "B"
+            answer: "Formatter tự sửa lỗi logic; linter chủ yếu xem style"
+            explanation: "Sai vì formatter không sửa lỗi logic nghiệp vụ (và giữ nguyên AST/ngữ nghĩa), còn linter phân tích cả bug tiềm ẩn, code smell lẫn quy ước code."
+          - id: "C"
+            answer: "Formatter chuẩn hóa layout; linter kiểm tra quy tắc"
+            explanation: "Đúng vì formatter tự động căn chỉnh khoảng trắng, thụt lề, xuống dòng và thứ tự import, còn linter (như Checkstyle, PMD, SpotBugs) rà soát vi phạm quy ước đặt tên, độ phức tạp hay mẫu lỗi."
+          - id: "D"
+            answer: "Formatter chọn severity; linter chỉ sắp xếp import"
+            explanation: "Sai vì gán mức độ cảnh báo (`severity` như warning/error) cho từng rule là tính năng của linter, không phải của formatter."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Repository dùng cả Windows và Linux nên quản lý line ending thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chấp nhận LF và CRLF lẫn nhau trong cùng file"
+            explanation: "Sai vì trộn lẫn LF và CRLF làm diff hiển thị toàn bộ file bị thay đổi dù chỉ sửa một dòng và có thể gây lỗi cho các script shell."
+          - id: "B"
+            answer: "Dùng encoding riêng của IDE cho mỗi lần commit"
+            explanation: "Sai vì mỗi IDE/OS dùng encoding và line ending riêng sẽ liên tục gây nhiễu commit qua lại giữa Windows và Linux."
+          - id: "C"
+            answer: "Để CI sửa line ending sau khi đã merge code"
+            explanation: "Sai vì sửa sau khi merge vẫn để các PR chứa đầy diff line ending gây khó review và làm lệch lịch sử commit."
+          - id: "D"
+            answer: "Đặt quy tắc line ending dùng chung trong repo"
+            explanation: "Đúng vì cấu hình thống nhất (thường chuẩn hóa `LF` qua `.gitattributes` và `.editorconfig`) ngay trong repo giúp mọi hệ điều hành sinh diff sạch và nhất quán."
+        correctAnswerId: "D"
+      - index: 2
+        question: "Muốn giảm diff do IDE tự sắp xếp import Java, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Thống nhất cách nhóm và thứ tự sắp import"
+            explanation: "Đúng vì đồng bộ thứ tự nhóm import (ví dụ `static`, `java.*`, `javax.*`, bên thứ ba, nội bộ) và ngưỡng wildcard trong profile formatter/IDE giúp tránh xáo trộn khối import mỗi lần lưu file."
+          - id: "B"
+            answer: "Để IDE tự chuyển import sau mỗi lần save"
+            explanation: "Sai vì nếu mỗi máy dùng quy tắc sắp xếp mặc định khác nhau mà vẫn tự chạy on-save thì các PR sẽ liên tục đảo thứ tự import qua lại."
+          - id: "C"
+            answer: "Chỉ chỉnh import khi reviewer yêu cầu"
+            explanation: "Sai vì sửa thủ công khi review tốn công sức, dễ bỏ sót và không ngăn được IDE tự sắp xếp lại ở các commit sau."
+          - id: "D"
+            answer: "Luôn đổi toàn bộ import thành wildcard"
+            explanation: "Sai vì dùng wildcard (`*`) cho mọi import dễ gây xung đột tên lớp khi thư viện cập nhật và thường bị các bộ style chuẩn (như Google Java Style) cấm."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Khi dòng Java dài vượt ngưỡng, cách ngắt dòng nào dễ duy trì nhất?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Chia dòng theo thói quen trong từng PR"
+            explanation: "Sai vì mỗi người ngắt dòng theo thói quen riêng khiến định dạng thiếu đồng bộ và dễ bị formatter tự động viết lại ở lần chỉnh sửa sau."
+          - id: "B"
+            answer: "Giữ toàn biểu thức trên một dòng dài"
+            explanation: "Sai vì dòng quá dài gây khó đọc trên trình duyệt diff cạnh-nhau (side-by-side) và làm giảm khả năng rà soát thay đổi."
+          - id: "C"
+            answer: "Ngắt theo profile formatter đã thống nhất"
+            explanation: "Đúng vì để formatter tự động ngắt dòng theo độ dài tối đa (`max line length`) và quy tắc thụt lề nối tiếp (continuation indent) đã thống nhất bảo đảm tính ổn định, lặp lại được trên mọi máy."
+          - id: "D"
+            answer: "Đổi tên API public để tránh xuống dòng"
+            explanation: "Sai vì tên API public phải rõ nghĩa theo thiết kế miền nghiệp vụ và tương thích hợp đồng, không nên cắt ngắn gượng ép chỉ để tránh ngắt dòng."
+        correctAnswerId: "C"
+  - groupID: 3
+    groupName: "Kiểm tra CI, giảm nhiễu review và áp dụng lên mã hiện hữu"
+    questions:
+      - index: 0
+        question: "CI nên kiểm tra định dạng mã nguồn theo cách nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tự sửa mã rồi commit trực tiếp vào main"
+            explanation: "Sai vì cho CI tự đẩy commit sửa format thẳng lên `main` làm bỏ qua bước kiểm thử/review trên nhánh PR và gây xung đột lịch sử cục bộ cho lập trình viên."
+          - id: "B"
+            answer: "Fail job khi mã khác kết quả formatter"
+            explanation: "Đúng vì chạy chế độ kiểm tra (`check` ở Spotless hoặc formatter plugin) trên PR và fail pipeline khi có sai lệch buộc tác giả tự format trước khi merge, giữ nhánh chính luôn sạch."
+          - id: "C"
+            answer: "Chạy formatter chỉ trên máy của reviewer"
+            explanation: "Sai vì đẩy trách nhiệm chạy kiểm tra định dạng về phía máy reviewer làm chậm quy trình và không bảo vệ được nhánh chính một cách tự động."
+          - id: "D"
+            answer: "Cho phép pass dù tệp đang sai quy chuẩn"
+            explanation: "Sai vì nếu job vẫn pass khi sai quy chuẩn thì kiểm tra trên CI trở nên vô nghĩa và mã không chuẩn sẽ nhanh chóng tích tụ trở lại."
+        correctAnswerId: "B"
+      - index: 1
+        question: "PR vừa sửa bug vừa định dạng lại nhiều tệp sẽ dễ review hơn khi nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Tách thay đổi format khỏi thay đổi logic"
+            explanation: "Đúng vì đưa phần định dạng lại hàng loạt tệp vào một commit hoặc PR riêng giúp reviewer tập trung hoàn toàn vào thay đổi hành vi sửa bug mà không bị nhiễu bởi hàng trăm dòng trắng/xuống dòng."
+          - id: "B"
+            answer: "Đưa tất cả khác biệt vào cùng một commit"
+            explanation: "Sai vì trộn chung thay đổi format diện rộng và logic sửa bug trong một commit dễ che khuất lỗi thật và làm thao tác `git blame`/`revert` về sau trở nên khó khăn."
+          - id: "C"
+            answer: "Chạy lại formatter toàn repo ở mọi bugfix"
+            explanation: "Sai vì format lại toàn bộ repo trong mỗi lần sửa lỗi nhỏ tạo ra PR khổng lồ và gây xung đột merge liên tục cho các nhánh khác."
+          - id: "D"
+            answer: "Tắt formatter cho đến lần phát hành sau"
+            explanation: "Sai vì tắt formatter khiến mã mới tiếp tục lệch chuẩn và làm khối lượng nợ định dạng tăng lên cho đợt dọn dẹp sau."
+        correctAnswerId: "A"
+      - index: 2
+        question: "Mã hiện hữu chưa đồng nhất, cách áp dụng formatter an toàn là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Buộc mọi bugfix định dạng lại tất cả module"
+            explanation: "Sai vì ép mọi PR sửa lỗi phải format toàn bộ các module sẽ làm phình to diff không liên quan và gây xung đột hàng loạt."
+          - id: "B"
+            answer: "Chỉ áp formatter trên máy của maintainer"
+            explanation: "Sai vì thiếu quy trình phân đợt rõ ràng và kiểm tra tự động thì công sức chuẩn hóa của maintainer sẽ nhanh chóng bị ghi đè bởi các commit mới."
+          - id: "C"
+            answer: "Tắt toàn bộ format check cho mã nguồn mới"
+            explanation: "Sai vì bỏ kiểm tra cả trên mã mới hoặc mã vừa chạm tới sẽ khiến phần code mới tạo cũng không tuân thủ quy chuẩn."
+          - id: "D"
+            answer: "Áp formatter theo đợt với phạm vi rõ ràng"
+            explanation: "Đúng vì chia nhỏ theo từng package/module (hoặc kết hợp cơ chế ratchet chỉ kiểm tra phần mới/đã sửa và `.git-blame-ignore-revs`) giúp kiểm soát rủi ro, dễ review và ít gây xung đột nhánh đang mở."
+        correctAnswerId: "D"
+      - index: 3
+        question: "Formatter thay đổi whitespace trong Java text block; cần rà soát điều gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Mặc định whitespace không tác động đến giá trị"
+            explanation: "Sai vì trong Java text block (`\"\"\" ... \"\"\"`), thụt lề tương đối so với dấu đóng `\"\"\"` và khoảng trắng cuối dòng có thể làm thay đổi trực tiếp giá trị chuỗi runtime."
+          - id: "B"
+            answer: "Bỏ test vì formatter không thể đổi hành vi"
+            explanation: "Sai vì nếu formatter điều chỉnh nhầm thụt lề hoặc ngắt dòng bên trong text block (như mẫu SQL/JSON/HTML so khớp chuỗi), hành vi hoặc kết quả test hoàn toàn có thể bị ảnh hưởng."
+          - id: "C"
+            answer: "Thay nội dung literal để tránh dòng quá dài"
+            explanation: "Sai vì tự ý sửa nội dung literal nghiệp vụ để né giới hạn độ dài dòng có thể làm hỏng dữ liệu mẫu, câu SQL hoặc thông báo hiển thị."
+          - id: "D"
+            answer: "Rà literal và test xem giá trị có thay đổi"
+            explanation: "Đúng vì luôn cần rà lại diff của các chuỗi đa dòng/text block và chạy đầy đủ bộ kiểm thử để bảo đảm định dạng lại không làm biến đổi ký tự khoảng trắng hay xuống dòng trong giá trị chuỗi."
+        correctAnswerId: "D"
+  - groupID: 4
+    groupName: "Đồng bộ cấu hình IDE–CI và xử lý tình huống phát sinh"
+    questions:
+      - index: 0
+        question: "Khi IDE và CI format khác nhau, bước khắc phục phù hợp là gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Giữ nguyên tùy chọn riêng của từng người"
+            explanation: "Sai vì giữ cấu hình khác biệt giữa các máy và CI khiến lập trình viên liên tục bị fail CI dù đã format trên IDE."
+          - id: "B"
+            answer: "Tắt kiểm tra trên CI cho các tệp bị lệch"
+            explanation: "Sai vì ngoại trừ hàng loạt tệp khỏi CI làm mất tính nhất quán của bộ kiểm tra chất lượng mã nguồn."
+          - id: "C"
+            answer: "Pin phiên bản và dùng cùng cấu hình"
+            explanation: "Đúng vì sự khác biệt thường do lệch phiên bản engine formatter (như google-java-format/Eclipse JDT) hoặc lệch file profile; khóa chặt phiên bản và dùng chung cấu hình giữa IDE với CI sẽ loại bỏ sai khác."
+          - id: "D"
+            answer: "Để reviewer quyết định chọn kết quả bất kỳ"
+            explanation: "Sai vì chọn cảm tính không giải quyết được xung đột kỹ thuật khi CI vẫn từ chối hoặc báo lỗi với kết quả còn lại."
+        correctAnswerId: "C"
+      - index: 1
+        question: "Muốn PR chỉ đổi định dạng dễ kiểm tra, nên làm gì trước merge?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Đổi cả format lẫn API trong cùng commit"
+            explanation: "Sai vì gộp thay đổi API và format vào cùng commit làm người review rất khó xác nhận không có thay đổi logic ẩn bên dưới."
+          - id: "B"
+            answer: "Chạy trên phạm vi rõ ràng rồi rà diff"
+            explanation: "Đúng vì giới hạn phạm vi thư mục/module rõ ràng, không trộn chỉnh sửa logic và rà lại diff (cùng kết quả test/compile) giúp xác nhận PR hoàn toàn thuần túy về định dạng."
+          - id: "C"
+            answer: "Chỉ nhìn số file được IDE tự động sửa"
+            explanation: "Sai vì chỉ xem số lượng tệp thay đổi không bảo đảm không có chuỗi literal, comment hay import bị biến đổi ngoài ý muốn."
+          - id: "D"
+            answer: "Tự merge vì format không ảnh hưởng hành vi"
+            explanation: "Sai vì vẫn cần rà diff, chạy build/test và qua CI kiểm chứng để tránh trường hợp formatter làm hỏng chuỗi text block, annotation đặc thù hoặc file cấu hình."
+        correctAnswerId: "B"
+      - index: 2
+        question: "Đưa quy chuẩn định dạng vào CI để không tái diễn lệch style, nên làm gì?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Commit cấu hình và chạy check trước merge"
+            explanation: "Đúng vì lưu file cấu hình/phiên bản formatter trong repo và gắn bước kiểm tra định dạng làm cổng bắt buộc (required status check) trên mọi PR trước khi merge giúp ngăn chặn triệt để việc lệch style tái diễn."
+          - id: "B"
+            answer: "Chỉ thêm hướng dẫn vào mẫu mô tả PR"
+            explanation: "Sai vì nhắc nhở bằng văn bản dễ bị quên nếu không có bước kiểm tra tự động trên CI thực thi."
+          - id: "C"
+            answer: "Để từng reviewer kiểm tra lại bằng mắt"
+            explanation: "Sai vì kiểm tra khoảng trắng, thụt lề bằng mắt rất tốn thời gian và dễ bỏ sót."
+          - id: "D"
+            answer: "Cho phép CI bỏ qua mọi khác biệt style"
+            explanation: "Sai vì bỏ qua sai khác trên CI đồng nghĩa không có rào chắn ngăn mã lệch chuẩn được merge vào nhánh chính."
+        correctAnswerId: "A"
+      - index: 3
+        question: "Sau khi rebase, một nhánh xuất hiện xung đột định dạng; nên xử lý thế nào?"
+        readmeRelated:
+          anchorList: []
+        answers:
+          - id: "A"
+            answer: "Ghép output của hai formatter khác nhau"
+            explanation: "Sai vì trộn kết quả của hai formatter khác quy tắc sẽ tạo ra tệp không vượt qua được kiểm tra của công cụ chuẩn trên CI."
+          - id: "B"
+            answer: "Giữ nguyên whitespace của cả hai nhánh"
+            explanation: "Sai vì giữ lẫn lộn khoảng trắng từ hai phía khi giải quyết conflict thường để lại thụt lề sai hoặc dòng thừa và dễ fail CI."
+          - id: "C"
+            answer: "Chạy formatter chuẩn rồi rà diff cuối"
+            explanation: "Đúng vì sau khi giải quyết xong nội dung logic của conflict trong quá trình rebase, chạy lại đúng formatter chuẩn của dự án và rà lại diff cuối bảo đảm mã sạch, đúng logic và pass CI."
+          - id: "D"
+            answer: "Bỏ format check vì nhánh đã từng pass"
+            explanation: "Sai vì thao tác giải quyết xung đột khi rebase có thể làm phát sinh lỗi thụt lề hoặc xuống dòng mới nên vẫn cần chạy formatter và kiểm tra lại."
+        correctAnswerId: "C"

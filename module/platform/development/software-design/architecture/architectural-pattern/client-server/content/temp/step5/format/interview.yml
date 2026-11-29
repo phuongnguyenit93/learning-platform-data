@@ -1,0 +1,1041 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: "Vai trò hai phía, vòng đời yêu cầu–phản hồi và hợp đồng giao tiếp"
+    questions:
+      - index: 0
+        question: "Trong kiến trúc client–server, bạn phân định trách nhiệm cốt lõi của client và server dựa trên tiêu chí nào?"
+        knowledge: "Nguyên lý tách biệt mối quan tâm (Separation of Concerns) trong mô hình client–server: client phụ trách tương tác người dùng, thu thập đầu vào, hiển thị và tối ưu trải nghiệm cục bộ; server đóng vai trò nguồn chân lý (source of truth) quản lý dữ liệu bền vững, quy tắc nghiệp vụ cốt lõi, xác thực và điều phối tài nguyên dùng chung."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta phân định trách nhiệm giữa client và server dựa trên **ranh giới tin cậy (trust boundary)**, **quyền sở hữu dữ liệu bền vững (source of truth)** và **tính tương tác cục bộ**: client lo giao diện và trải nghiệm người dùng, còn server chịu trách nhiệm dữ liệu gốc, luật nghiệp vụ cốt lõi và bảo mật.
+
+          **2. Bảng phân định trách nhiệm hai phía**
+          | Khía cạnh | Trách nhiệm của Client | Trách nhiệm của Server |
+          | :--- | :--- | :--- |
+          | **Giao diện & Trạng thái UI** | Hiển thị, điều hướng, lưu trạng thái form/bộ lọc tạm thời | Không quan tâm bố cục màn hình; chỉ trả dữ liệu/DTO chuẩn |
+          | **Validation & Luật nghiệp vụ** | Kiểm tra định dạng tức thì hỗ trợ UX (pre-validation) | Xác thực bắt buộc, tính giá, kiểm soát tồn kho, chuyển trạng thái |
+          | **Bảo mật & Dữ liệu** | Giữ token phiên an toàn ở phía mình | Xác thực danh tính, phân quyền tài nguyên, lưu trữ bền vững & ACID |
+
+          **3. Ví dụ minh họa ngắn**
+          - Trong giỏ hàng thương mại điện tử, client tính tạm tổng tiền để hiển thị mượt khi tăng/giảm số lượng, nhưng khi bấm `Đặt hàng`, server tự tra giá gốc từ DB, áp mã khuyến mãi và trừ tồn kho thay vì tin số `totalAmount` do client gửi lên.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng nhầm lẫn việc đưa UX validation lên client với việc bỏ validation ở server — mọi mã chạy trên thiết bị người dùng đều thuộc vùng không tin cậy và có thể bị chỉnh sửa bằng `curl`/DevTools.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt vai trò logic của client–server với số lượng tiến trình hoặc máy chủ triển khai thực tế như thế nào?"
+        knowledge: "Sự khác biệt giữa vai trò kiến trúc logic (bên chủ động gửi yêu cầu dịch vụ vs bên lắng nghe và cung cấp dịch vụ) với sơ đồ triển khai vật lý (một server có thể đồng thời đóng vai trò client khi gọi dịch vụ khác, và nhiều thành phần có thể chạy chung máy hoặc phân tán trên nhiều cụm nút)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Client–Server là vai trò tương tác logic** (bên chủ động gửi yêu cầu dịch vụ vs bên lắng nghe và phục vụ yêu cầu), hoàn toàn **không đồng nhất 1-1** với số lượng tiến trình hay số lượng máy chủ vật lý lúc triển khai.
+
+          **2. Phân tách góc nhìn Logic vs Vật lý**
+          - **Vai trò logic (Logical Role):** Bất kỳ thành phần nào khởi tạo request là *client*, còn thành phần tiếp nhận và trả phản hồi là *server*. Một tiến trình có thể đóng cả hai vai trò: ví dụ `OrderService` là **server** đối với Mobile App, nhưng lại là **client** khi gọi sang `PaymentGateway` hoặc `PostgreSQL`.
+          - **Triển khai vật lý (Physical Deployment):**
+            - *Cùng máy (Co-located):* Khi phát triển local, frontend, backend và DB đều chạy trên cùng một máy tính qua `localhost`.
+            - *Phân tán nhiều nút (Distributed):* Trên production, phía "server" logic thực chất là cả cụm gồm Load Balancer, nhiều instance App Server, Cache cluster và Database cluster.
+
+          **3. Ví dụ minh họa ngắn**
+          - Luồng `Browser -> API Gateway -> OrderService -> Redis & InventoryService`: `OrderService` vừa là server (nhận HTTP từ Gateway) vừa là client (gọi TCP tới Redis và gRPC tới `InventoryService`).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Khi mô tả kiến trúc hệ thống, cần phân biệt rõ *logical architecture* (ai gọi ai) với *deployment topology* (chạy trên bao nhiêu container/VM/region) để tránh hiểu nhầm "1 server logic = 1 máy chủ đơn lẻ".
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Nếu giao diện web chứa nhiều logic nghiệp vụ, bạn xác định phần nào cần chuyển về server để bảo đảm tính đúng đắn ra sao?"
+        knowledge: "Mô hình tin cậy (Trust Boundary): mọi mã chạy phía client đều có thể bị kiểm tra, sửa đổi hoặc bỏ qua, do đó các quy tắc tính giá, kiểm soát tồn kho, chuyển trạng thái, kiểm tra quyền hạn và bất biến dữ liệu phải do server thực thi và quyết định cuối cùng."
+        answer: |
+          **1. Trả lời trực diện**
+          Áp dụng nguyên tắc **Trust Boundary (Ranh giới tin cậy)**: bất kỳ logic nào ảnh hưởng đến **tiền bạc, quyền hạn, tính toàn vẹn dữ liệu, chuyển trạng thái vòng đời hoặc bí mật kinh doanh** đều bắt buộc phải chuyển về server; client chỉ giữ phần logic trình bày và phản hồi UX cục bộ.
+
+          **2. Tiêu chí phân loại phần cần đưa về Server**
+          - **Tính toán tài chính & chính sách:** Giá sản phẩm, thuế, chiết khấu, phí vận chuyển, hạn mức tín dụng (người dùng có thể sửa JSON/JS để gửi giá `0đ`).
+          - **Bất biến & Máy trạng thái nghiệp vụ:** Kiểm tra còn tồn kho, kiểm tra đơn `PAID` không thể quay lại `DRAFT`, kiểm tra quyền sở hữu tài nguyên.
+          - **Quy tắc dùng chung đa kênh:** Nếu ứng dụng có cả Web, iOS, Android và đối tác API, giữ logic ở server đảm bảo nhất quán (Single Source of Truth) và không cần ép tất cả người dùng cập nhật app cùng lúc khi luật đổi.
+
+          **3. Ví dụ minh họa ngắn**
+          - **Giữ ở client:** Ẩn/hiện trường nhập mã số thuế khi chọn `"Khách hàng doanh nghiệp"`, định dạng tiền tệ `1.000.000đ`, kiểm tra định dạng email cơ bản.
+          - **Chuyển về server:** Xác minh mã số thuế hợp lệ, kiểm tra mã giảm giá còn lượt dùng hay không và chốt số tiền thanh toán cuối cùng.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Không chỉ tính toán tiền bạc mới phải đưa về server — ngay cả việc ẩn nút `"Xóa bài viết"` trên UI cũng chỉ là UX, nếu server không kiểm tra quyền sở hữu khi nhận `DELETE /posts/{id}` thì hệ thống vẫn bị lỗ hổng bảo mật nghiêm trọng.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn mô tả vòng đời một yêu cầu từ thao tác người dùng đến khi client hiển thị phản hồi như thế nào?"
+        knowledge: "Chuỗi sự kiện request–response đầu cuối: thao tác giao diện, đóng gói request trên client, phân giải DNS và thiết lập kết nối TCP/TLS, định tuyến qua proxy/load balancer đến server xử lý nghiệp vụ và truy xuất dữ liệu, trả HTTP status/payload về để client cập nhật trạng thái UI."
+        answer: |
+          **1. Trả lời trực diện**
+          Một vòng đời request–response hoàn chỉnh đi qua 4 chặng: **Client chuẩn bị & khóa trạng thái UI → Thiết lập kênh mạng (DNS/TCP/TLS) qua trung gian → Server xác thực, xử lý nghiệp vụ & truy vấn dữ liệu → Client giải mã phản hồi và cập nhật UI**.
+
+          **2. Các bước chi tiết đầu-cuối**
+          1. **Phía Client (chuẩn bị):** Bắt sự kiện người dùng, bật trạng thái `loading`/chống bấm đúp, đóng gói HTTP method, header (Auth token, `Content-Type`, `X-Correlation-Id`), payload JSON và đặt timeout.
+          2. **Mạng & Biên hạ tầng:** Phân giải DNS, bắt tay TCP + TLS (hoặc tái sử dụng kết nối qua HTTP Keep-Alive/HTTP2), đi qua CDN/Reverse Proxy/Load Balancer/API Gateway để tới instance server khỏe mạnh.
+          3. **Phía Server:** Parse request, xác thực & phân quyền, thực thi logic nghiệp vụ trong ranh giới transaction với DB/cache, đóng gói DTO kết quả kèm mã trạng thái HTTP (`2xx`/`4xx`/`5xx`).
+          4. **Phản hồi về Client:** Client kiểm tra mã trạng thái, kiểm tra xem yêu cầu có bị lỗi thời/hủy không, parse dữ liệu, tắt `loading` và cập nhật trạng thái hiển thị (hoặc hiện thông báo lỗi thân thiện).
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          User click "Lưu" -> Client (loading=true, POST /api/orders) -> DNS/TLS -> LB -> AppServer
+          -> Auth -> Validate -> DB Commit -> 201 Created {orderId} -> Client (loading=false, show success)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng quên nhắc tới **Connection Reuse (Keep-Alive / HTTP/2 multiplexing)** khi nói về TCP/TLS — ở ứng dụng thực tế không phải mọi request đều bắt tay TCP/TLS lại từ đầu, và đồng thời nhắc bước xử lý ngoại lệ/timeout ở `finally` để giao diện không bị kẹt mãi ở trạng thái `loading`.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ thiết kế hợp đồng request và response để client và server phát triển độc lập ra sao?"
+        knowledge: "Nguyên tắc thiết kế hợp đồng API (API Contract / Schema-First với OpenAPI hoặc Protobuf): tách biệt mô hình giao tiếp (DTO) khỏi cấu trúc lưu trữ nội bộ của server, định rõ kiểu dữ liệu, tính bắt buộc, mã lỗi chuẩn và quy tắc tương thích ngược (thêm trường tùy chọn, không xóa/đổi nghĩa trường cũ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Để hai đội client và server tiến hóa độc lập mà không chặn nhau, ta áp dụng thiết kế **Contract-First (OpenAPI / Protobuf)** bằng cách tách biệt hợp đồng DTO khỏi schema database nội bộ, quy định rõ kiểu/tính bắt buộc/mã lỗi chuẩn và tuân thủ **tiến hóa tương thích ngược**.
+
+          **2. Các nguyên tắc thiết kế hợp đồng bền vững**
+          - **Tách DTO khỏi Persistence Entity:** Không bao giờ phơi bày trực tiếp bảng DB ra API để server tự do tách bảng/đổi tên cột nội bộ.
+          - **Đặc tả tường minh (Schema-First):** Chốt sớm đặc tả OpenAPI/Protobuf gồm đường dẫn, kiểu dữ liệu, trường bắt buộc vs tùy chọn, định dạng ngày giờ (ISO-8601 UTC), phân trang chuẩn và cấu trúc lỗi thống nhất. Nhờ đó frontend dùng mock server phát triển song song ngay khi backend chưa xong.
+          - **Quy tắc tương thích ngược:** Chỉ **thêm trường mới dạng tùy chọn** (hoặc enum mở), tuyệt đối không xóa/đổi tên/đổi kiểu hay đổi ngữ nghĩa trường đang chạy; phía client cấu hình parser **bỏ qua các trường lạ** (Tolerant Reader).
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // V1: { "orderId": "O1", "totalVnd": 150000 }
+          // V1.1 (tương thích ngược): thêm trường tùy chọn "currency": "VND"
+          // Client cũ bỏ qua "currency", client mới đọc được cả hai!
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Một thay đổi tưởng vô hại như đổi một trường từ *tùy chọn* thành *bắt buộc* trong request hoặc thêm giá trị `enum` mới mà client `switch` không có nhánh `default` đều là **breaking change**.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi HTTP trả mã thành công nhưng tác vụ nghiệp vụ thất bại, bạn biểu diễn kết quả cho client như thế nào?"
+        knowledge: "Quy ước ngữ nghĩa mã trạng thái HTTP (`4xx`/`5xx` cho thất bại giao dịch đồng bộ thay vì trả `200 OK` bọc lỗi gây nhiễu cache và giám sát) hoặc mô hình xử lý bất đồng bộ (`202 Accepted` kèm mã tác vụ để truy vấn trạng thái thất bại nghiệp vụ cụ thể qua cấu trúc lỗi chuẩn như RFC 9457 `ProblemDetails`)."
+        answer: |
+          **1. Trả lời trực diện**
+          Với giao dịch **đồng bộ**, không nên trả `200 OK` bọc lỗi bên trong JSON vì làm sai lệch ngữ nghĩa HTTP, gây nhiễu hệ thống cache và giám sát; hãy trả đúng mã **`4xx`/`5xx`** kèm body chuẩn (như RFC 9457 `ProblemDetails`). Chỉ trả thành công **`202 Accepted`** khi tác vụ chạy **bất đồng bộ** và client sẽ tra cứu trạng thái thất bại nghiệp vụ qua endpoint riêng.
+
+          **2. Phân biệt hai trường hợp thiết kế chuẩn**
+          - **Xử lý đồng bộ (Synchronous):** Thất bại nghiệp vụ (hết hàng, số dư không đủ, dữ liệu sai) phải trả **`400` / `409 Conflict` / `422 Unprocessable Content`** kèm `code` máy đọc được (`INSUFFICIENT_BALANCE`), `detail` và `correlationId`. Khi dùng đúng `4xx`, CDN/cache không cache nhầm lỗi và hệ thống giám sát SLI/SLO đếm đúng tỷ lệ thành công.
+          - **Xử lý bất đồng bộ (Asynchronous):** Server nhận yêu cầu hợp lệ ban đầu nên trả **`202 Accepted`** kèm `jobId` và `Location: /jobs/{jobId}`. Khi worker xử lý sau bị lỗi nghiệp vụ, client gọi `GET /jobs/{jobId}` nhận `200 OK` chứa trạng thái tài nguyên job là `{ "status": "FAILED", "failureReason": { ... } }` (ở đây `200 OK` phản ánh việc *đọc trạng thái job* thành công!).
+
+          **3. Ví dụ minh họa ngắn**
+          ```json
+          // Đồng bộ thất bại -> HTTP 422 (KHÔNG dùng 200 OK { "success": false })
+          {
+            "type": "https://api.shop.vn/errors/out-of-stock",
+            "title": "Insufficient inventory",
+            "status": 422,
+            "errorCode": "OUT_OF_STOCK",
+            "correlationId": "req-9f8a"
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu dùng `200 OK` cho mọi lỗi (kiểu RPC bọc `{"code": -1}`), API Gateway và Prometheus/Datadog sẽ báo tỷ lệ thành công HTTP là **100%** ngay cả khi người dùng không đặt được đơn nào.
+        readmeRelated: {anchorList: []}
+  - groupID: 2
+    groupName: "Giao thức truyền thông, bất đồng bộ mạng và phân tách trách nhiệm hai phía"
+    questions:
+      - index: 0
+        question: "Bạn lựa chọn giữa REST, RPC và giao thức giao tiếp khác dựa trên đặc điểm ứng dụng nào?"
+        knowledge: "So sánh mô hình giao tiếp theo ngữ cảnh sử dụng: REST/HTTP+JSON hướng tài nguyên (tận dụng cache HTTP, tương thích trình duyệt và API công khai), gRPC/Protobuf (hiệu năng cao, hợp đồng chặt, streaming nội bộ giữa dịch vụ) và GraphQL (tránh over/under-fetching khi client có nhu cầu dữ liệu đa dạng)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn giao thức dựa trên **loại client (trình duyệt công khai vs nội bộ service-to-service)**, **yêu cầu hiệu năng/băng thông**, **độ linh hoạt truy vấn** và **khả năng tận dụng hạ tầng HTTP cache/CDN**.
+
+          **2. Bảng so sánh lựa chọn giao thức**
+          | Giao thức | Điểm mạnh cốt lõi | Phù hợp nhất khi | Hạn chế cần lưu ý |
+          | :--- | :--- | :--- | :--- |
+          | **REST (HTTP + JSON)** | Tương thích mọi trình duyệt/công cụ, tận dụng `GET` cache/CDN/ETag tốt | API công khai, ứng dụng web/mobile tiêu chuẩn CRUD hướng tài nguyên | Dễ bị over-fetching/under-fetching khi màn hình ghép nhiều nguồn |
+          | **gRPC (HTTP/2 + Protobuf)** | Payload nhị phân nhỏ, serialize nhanh, hợp đồng `.proto` chặt, hỗ trợ streaming | Giao tiếp **nội bộ giữa các microservice**, thông lượng cao, độ trễ thấp | Trình duyệt không gọi trực tiếp thuần (cần gRPC-Web/Gateway), khó đọc payload thô |
+          | **GraphQL** | Client chọn đúng trường cần thiết trong 1 query | UI phức tạp (mobile/web) có nhiều màn hình cần tổ hợp đồ thị dữ liệu khác nhau | Phức tạp hóa caching HTTP, dễ dính lỗi N+1 query và query quá sâu nếu không giới hạn |
+
+          **3. Ví dụ minh họa ngắn**
+          - Kiến trúc phổ biến trong thực tế: **Client ↔ BFF/Gateway dùng REST hoặc GraphQL** (thân thiện trình duyệt/mobile), còn **Gateway ↔ các Microservice nội bộ dùng gRPC** (tốc độ cao, schema chặt).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng nói gRPC luôn "tốt hơn" REST — nếu hệ thống phụ thuộc mạnh vào HTTP caching qua CDN (`Cache-Control`), REST `GET` vượt trội hơn hẳn so với `POST`-only của gRPC/GraphQL.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Đặc điểm không đồng bộ của mạng ảnh hưởng thế nào đến các giả định về thứ tự phản hồi trên client?"
+        knowledge: "Bất định về độ trễ và định tuyến trên mạng: nhiều yêu cầu gửi liên tiếp từ client có thể hoàn tất và trả phản hồi lệch thứ tự (out-of-order responses), đòi hỏi cơ chế hủy yêu cầu cũ (AbortController), số phiên bản/thứ tự hoặc bỏ qua phản hồi đã lỗi thời để tránh ghi đè trạng thái UI."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì mạng là bất đồng bộ và các request đi qua nhiều server/độ trễ khác nhau, **request gửi trước không đảm bảo sẽ nhận response về trước**; nếu client mặc định ghi đè giao diện theo phản hồi mới nhất vừa về, phản hồi cũ đến muộn (out-of-order) sẽ ghi đè dữ liệu mới.
+
+          **2. Cách phòng tránh lỗi Out-of-Order trên Client**
+          - **Hủy request cũ đang chạy (`AbortController` / Cancellation):** Khi người dùng gõ ô tìm kiếm từ `"ja"` sang `"java"`, hủy ngay request `"ja"` trước khi gửi `"java"`.
+          - **Gắn số thứ tự / phiên bản yêu cầu (`requestSeq`):** Tăng biến đếm mỗi lần gửi; khi phản hồi về, kiểm tra `if (resSeq !== latestSeq) return;` để loại bỏ phản hồi lỗi thời.
+          - **Xếp hàng tuần tự cho các thao tác ghi phụ thuộc nhân quả:** Không gửi song song hai lệnh `updateAddress` và `submitOrder` mà phải `await` lệnh trước xong mới gửi lệnh sau.
+
+          **3. Ví dụ minh họa ngắn**
+          ```javascript
+          let latestSeq = 0;
+          async function onSearch(q) {
+            const seq = ++latestSeq;
+            const data = await fetch(`/search?q=${q}`).then(r => r.json());
+            if (seq === latestSeq) renderResults(data); // Bỏ qua nếu người dùng đã gõ từ khóa mới hơn!
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** `AbortController` hủy đọc phản hồi ở phía client và giải phóng UI, nhưng **không tự động rollback** nếu request cũ đã kịp chạy tới server — nên tuyệt đối không dùng pattern này để thay thế cho kiểm soát xung đột ghi ở server.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn quyết định sử dụng request–response thông thường, long polling hay WebSocket cho cập nhật thời gian thực như thế nào?"
+        knowledge: "Đánh đổi chi phí kết nối và độ trễ cập nhật: short polling (đơn giản, dễ cache nhưng tốn request khi rảnh), long polling hoặc Server-Sent Events (đẩy một chiều từ server qua HTTP chuẩn), và WebSocket (kênh hai chiều toàn phần độ trễ thấp nhưng cần quản lý trạng thái kết nối và mở rộng phức tạp hơn)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn theo **hướng giao tiếp (một chiều server→client hay hai chiều)**, **tần suất cập nhật**, và **chi phí vận hành kết nối dài hạn**: dùng Request–Response/Polling cho cập nhật thưa, **SSE / Long Polling** cho đẩy tin một chiều từ server, và **WebSocket** chỉ khi cần hai chiều thời gian thực độ trễ cực thấp.
+
+          **2. Bảng so sánh 4 cơ chế cập nhật**
+          | Cơ chế | Hướng & Giao thức | Chi phí & Mở rộng | Khi nào nên chọn |
+          | :--- | :--- | :--- | :--- |
+          | **Short Polling** | Client hỏi định kỳ qua HTTP thường | Dễ cache/stateless, nhưng tốn băng thông khi không có thay đổi | Trạng thái cập nhật chậm (vài chục giây/lần), cần cực đơn giản |
+          | **Long Polling** | HTTP giữ mở tới khi có sự kiện rồi đóng/mở lại | Tương thích proxy cũ, nhưng tốn header lặp lại khi tin dồn dập | Fallback cho môi trường mạng chặn WebSocket |
+          | **Server-Sent Events (SSE)** | **Server → Client (1 chiều)** trên HTTP chuẩn | Tự động reconnect, qua HTTP/2 rất nhẹ, không hỗ trợ binary hai chiều | Bảng giá chứng khoán, tiến độ job, thông báo, AI token streaming |
+          | **WebSocket** | **2 chiều (Full-duplex)** trên kết nối TCP nâng cấp | Độ trễ thấp nhất nhưng stateful, cần sticky/pub-sub, heartbeat phức tạp hơn | Chat thời gian thực, game nhiều người, cộng tác đồng thời (Google Docs) |
+
+          **3. Ví dụ minh họa ngắn**
+          - Màn hình theo dõi trạng thái đơn hàng cập nhật 3–4 lần (Đã xác nhận → Đang giao → Hoàn tất): dùng **SSE** (hoặc polling 10s) đơn giản và tiết kiệm chi phí hơn nhiều so với duy trì hàng trăm nghìn kết nối **WebSocket** hai chiều.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** WebSocket là kết nối **stateful** gắn vào một server instance cụ thể; khi mở rộng ngang nhiều server, bạn bắt buộc phải thêm lớp Pub/Sub (như Redis Pub/Sub hoặc Kafka) để server A phát tin tới client đang kết nối ở server B.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi một lời gọi mạng có thể mất nhiều giây, bạn thiết kế trạng thái chờ và khả năng hủy thao tác trên client ra sao?"
+        knowledge: "Quản lý trạng thái bất đồng bộ trên UI (loading/pending, vô hiệu hóa gửi lặp trên nút xác nhận, timeout rõ ràng) kết hợp cơ chế hủy phía client (`AbortSignal`/cancel token) và nhận thức giới hạn rằng hủy kết nối HTTP không tự động hoàn tác giao dịch đã bắt đầu trên server."
+        answer: |
+          **1. Trả lời trực diện**
+          Với tác vụ chậm nhiều giây, client phải chuyển ngay UI sang trạng thái **`pending/loading` và khóa gửi lặp**, đặt **timeout rõ ràng**, cho phép người dùng **hủy chờ cục bộ (`AbortController`)** hoặc chuyển sang mô hình **bất đồng bộ (`202 Accepted` + nút Hủy nghiệp vụ tường minh)** thay vì tin rằng đóng socket sẽ hủy giao dịch trên server.
+
+          **2. Quy tắc thiết kế UX & Kỹ thuật trên Client**
+          - **Chống gửi lặp (Double-submit prevention):** Vô hiệu hóa nút bấm hoặc gắn cùng `Idempotency-Key` ngay khi bắt đầu gửi.
+          - **Phân biệt hủy chờ (Client Abort) với hủy nghiệp vụ (Business Cancel):** Bấm "Hủy" ở trình duyệt (`abort()`) chỉ giúp người dùng không phải nhìn spinner nữa; nếu thao tác là tạo báo cáo hoặc chuyển tiền, cần gọi một API hủy tường minh (`POST /jobs/{id}/cancel`) để server dừng hoặc bù trừ.
+          - **Ưu tiên tác vụ nền khi > 3–5 giây:** Chuyển sang `202 Accepted` trả về `jobId` và cập nhật tiến độ qua SSE/polling để tránh timeout ở Load Balancer/Proxy (thường mặc định 30–60s).
+
+          **3. Ví dụ minh họa ngắn**
+          ```javascript
+          const controller = new AbortController();
+          setSubmitting(true);
+          try {
+            await fetch("/api/reports", { method: "POST", signal: controller.signal });
+          } finally { setSubmitting(false); } // Luôn mở khóa UI kể cả khi lỗi hay abort
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Quên đặt `finally` mở lại nút gửi hoặc không có timeout ở client làm giao diện treo vĩnh viễn khi mất kết nối âm thầm (silent packet drop).
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt xác thực dữ liệu ở client với kiểm tra bắt buộc ở server bằng ví dụ nào?"
+        knowledge: "Hai vai trò bổ sung nhau: client validation nhằm phản hồi tức thì cho trải nghiệm người dùng (định dạng email, trường bắt buộc) nhưng hoàn toàn có thể bị vượt qua bằng công cụ gọi API trực tiếp; server validation là chốt chặn bảo mật và toàn vẹn dữ liệu bắt buộc (giới hạn số dư, tồn kho, định dạng và quyền)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Client validation** chỉ nhằm mục đích **tối ưu trải nghiệm người dùng (phản hồi tức thì, giảm request rác)**, còn **Server validation** là **chốt chặn bảo mật và toàn vẹn dữ liệu bắt buộc** vì bất kỳ ai cũng có thể gửi payload tùy ý qua `curl`/Postman vượt qua trình duyệt.
+
+          **2. Bảng so sánh hai lớp kiểm tra**
+          | Tiêu chí | Client Validation | Server Validation |
+          | :--- | :--- | :--- |
+          | **Mục đích chính** | UX nhanh (báo lỗi đỏ ngay khi gõ) | Bảo mật, toàn vẹn dữ liệu, tuân thủ luật miền |
+          | **Độ tin cậy** | **Không tin cậy** (dễ bị sửa JS hoặc gọi thẳng API) | **Bắt buộc tin cậy** (nguồn chân lý cuối cùng) |
+          | **Dữ liệu kiểm tra được** | Định dạng cục bộ (rỗng, regex email, độ dài) | Cả định dạng lẫn ngữ cảnh DB (email trùng, số dư, tồn kho, quyền) |
+
+          **3. Ví dụ minh họa ngắn**
+          - Form chuyển khoản trên web giới hạn ô nhập `amount >= 1000` và `amount <= balance`. Kẻ xấu mở DevTools hoặc dùng `curl -d '{"amount": -500000}'` gửi thẳng lên `POST /transfers`. Nếu server không kiểm tra `amount > 0` và `balance >= amount`, hệ thống sẽ cộng ngược tiền cho kẻ tấn công!
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu triển khai kiểm tra trùng lặp phức tạp ở cả hai nơi, hãy dùng **JSON Schema / OpenAPI validation** chia sẻ quy tắc định dạng cơ bản từ một nguồn để tránh trường hợp client cho qua còn server báo lỗi sai định dạng (hoặc ngược lại).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi cùng một quy tắc nghiệp vụ được triển khai ở cả hai phía, bạn sẽ phòng tránh hành vi không nhất quán như thế nào?"
+        knowledge: "Nguyên tắc Nguồn chân lý duy nhất (Single Source of Truth): tránh sao chép logic phức tạp dễ lệch phiên bản giữa client và server bằng cách chia sẻ schema/ràng buộc khai báo, để server cung cấp kết quả tính toán hoặc trạng thái khả dụng cho UI hiển thị."
+        answer: |
+          **1. Trả lời trực diện**
+          Để tránh sai lệch giữa client và server (đặc biệt khi app mobile cũ chưa kịp cập nhật), ta áp dụng nguyên tắc **Single Source of Truth**: tránh viết lại công thức nghiệp vụ phức tạp ở client, thay vào đó **để server tính toán/trả về trạng thái khả dụng** hoặc **chia sẻ đặc tả ràng buộc khai báo (JSON Schema)** từ một nguồn chung.
+
+          **2. Ba chiến lược giữ đồng bộ hai phía**
+          - **Server-driven calculation (Cho quy tắc động/tiền bạc):** Client gửi giỏ hàng lên endpoint xem trước `POST /cart/preview` và hiển thị nguyên văn chiết khấu, thuế, phí ship mà server tính — mọi app cũ và mới tự động khớp 100% khi chính sách giá thay đổi.
+          - **Server-driven UI capability flags:** Thay vì để client tự đoán `if (order.status == 'PAID' && user.tier == 'GOLD') showCancelButton()`, server trả kèm danh sách hành động hợp lệ `allowedActions: ["VIEW", "CANCEL"]`.
+          - **Shared declarative schema (Cho ràng buộc tĩnh):** Sinh cả validator phía client lẫn server từ cùng một file OpenAPI/JSON Schema (độ dài tối đa, regex, enum) trong CI.
+
+          **3. Ví dụ minh họa ngắn**
+          - Khi công thức miễn phí ship đổi từ `>= 300k` sang `>= 500k` chỉ trên server: nhờ dùng `POST /cart/preview`, app mobile phiên bản 6 tháng trước vẫn hiển thị đúng phí ship `30k` cho đơn `400k` mà không cần phát hành bản cập nhật app.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Trade-off:** Gọi server tính preview tạo thêm độ trễ mạng nhỏ (khắc phục bằng debounce 300ms khi người dùng chỉnh giỏ hàng), nhưng đổi lại loại bỏ hoàn toàn lỗi lệch số tiền lúc thanh toán.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn sẽ tổ chức mã phía server thành lớp giao tiếp, dịch vụ nghiệp vụ và truy cập dữ liệu dựa trên trách nhiệm nào?"
+        knowledge: "Kiến trúc phân tầng phía server (Layered Architecture): tầng giao tiếp/presentation (nhận request, parse/validate đầu vào, ánh xạ HTTP), tầng nghiệp vụ/application-domain (điều phối quy tắc, ranh giới transaction) và tầng dữ liệu/persistence (truy vấn lưu trữ không chứa luật nghiệp vụ)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tổ chức mã phía server theo **3 lớp tách biệt trách nhiệm rõ ràng**: **Tầng Giao tiếp (Controller/Adapter)** lo giao thức HTTP/DTO, **Tầng Nghiệp vụ (Application/Domain Service)** giữ luật nghiệp vụ & ranh giới transaction, và **Tầng Truy cập dữ liệu (Repository)** chỉ lo đọc/ghi bền vững.
+
+          **2. Phân công trách nhiệm và hướng phụ thuộc**
+          - **Tầng Giao tiếp (`Controller` / `Resolver`):** Giải mã request HTTP, kiểm tra định dạng đầu vào, đọc danh tính đã xác thực, gọi xuống Service và ánh xạ kết quả/lỗi ra HTTP status + Response DTO. **Không** chứa SQL hay tính toán nghiệp vụ.
+          - **Tầng Nghiệp vụ (`UseCase` / `DomainService`):** Thực thi bất biến miền, điều phối quy trình nhiều bước, quản lý ranh giới transaction (`@Transactional`) và phát sự kiện miền. **Không** phụ thuộc `HttpServletRequest` hay `ResponseEntity`.
+          - **Tầng Dữ liệu (`Repository` / `DAO`):** Thực hiện SQL/ORM/Redis, ánh xạ bản ghi lưu trữ sang mô hình miền/projection. **Không** tự suy diễn luật nghiệp vụ hay nuốt lỗi hạ tầng thành lỗi nghiệp vụ.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          HTTP POST /orders -> OrderController (DTO + Auth)
+                            -> PlaceOrderService (Rule + @Transactional)
+                            -> OrderRepository (SQL / JPA Persistence)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Rất nhiều ứng dụng bị rơi vào lỗi "Fat Controller" (tính toán + SQL ngay trong Controller) hoặc "Anemic Domain + Business Logic in SQL/Stored Procedure", khiến khi thêm một kênh gọi mới (như Batch/Message Consumer ngoài HTTP) không thể tái sử dụng logic nghiệp vụ.
+        readmeRelated: {anchorList: []}
+  - groupID: 3
+    groupName: "Lớp trung gian, BFF, phiên bản API và xử lý retry/idempotency"
+    questions:
+      - index: 0
+        question: "Một lớp trung gian giữa client và server giúp giải quyết vấn đề nào và làm phát sinh chi phí gì?"
+        knowledge: "Lợi ích của các thành phần trung gian (tập trung hóa TLS termination, định tuyến, xác thực, rate limit, caching, nén và che giấu cấu trúc backend) đối chiếu với chi phí phát sinh (tăng độ trễ thêm một bước mạng, thêm điểm cấu hình/vận hành và nguy cơ trở thành điểm nghẽn hoặc lỗi đơn)."
+        answer: |
+          **1. Trả lời trực diện**
+          Lớp trung gian (như Reverse Proxy, API Gateway, CDN) giúp **tập trung hóa các mối quan tâm hạ tầng cắt ngang** (TLS, định tuyến, xác thực, rate limit, cache, nén) để server nghiệp vụ gọn nhẹ, nhưng đổi lại làm **tăng thêm một hop mạng (độ trễ)**, tăng chi phí vận hành và có thể trở thành điểm nghẽn hoặc lỗi đơn (SPOF).
+
+          **2. Bảng đối chiếu Lợi ích vs Chi phí phát sinh**
+          | Lợi ích của lớp trung gian | Chi phí & Rủi ro đi kèm |
+          | :--- | :--- |
+          | Che giấu IP/cấu trúc nội bộ backend, giảm bề mặt tấn công | Thêm 1 bước mạng (+1–5ms mỗi request) và chi phí serialize/proxy |
+          | Tập trung TLS termination, xác thực JWT, rate limit, CORS | Phải vận hành HA (nhiều node active-active) để không thành SPOF |
+          | Cân bằng tải, nén gzip/Brotli, cache phản hồi công khai | Khó debug hơn nếu lỗi xảy ra ở tầng cấu hình trung gian (timeout/header bị cắt) |
+
+          **3. Ví dụ minh họa ngắn**
+          - Thay vì để 10 microservice tự cài đặt TLS cert và rate limit riêng lẻ, đặt một cụm **API Gateway** ở biên lo TLS + rate limit `100 req/s/IP` + xác thực JWT rồi mới chuyển tiếp request sạch vào mạng nội bộ.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng nhồi logic nghiệp vụ miền (như tính chiết khấu hay truy vấn join bảng DB) vào lớp Gateway/Proxy trung gian — làm vậy biến lớp hạ tầng thành nút thắt khó kiểm thử và khóa chặt tiến hóa.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn phân biệt nhiệm vụ của reverse proxy, API gateway và application server trong một luồng request ra sao?"
+        knowledge: "Phân công theo tầng trong đường đi request: Reverse Proxy xử lý hạ tầng kết nối (TLS, cân bằng tải L7, nén, phục vụ nội dung tĩnh), API Gateway xử lý chính sách xuyên suốt tầng API (định tuyến theo phiên bản, xác thực token, quota/rate limit), còn Application Server thực thi logic nghiệp vụ miền."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong đường đi một request, **Reverse Proxy** xử lý kết nối hạ tầng biên (TLS, static files, L7 load balancing), **API Gateway** thực thi chính sách ở cấp độ API (auth, quota/rate limit, routing phiên bản), còn **Application Server** mới thực thi logic nghiệp vụ miền và truy xuất dữ liệu.
+
+          **2. Bảng phân vai ba tầng**
+          | Thành phần | Trách nhiệm chính | Ví dụ công nghệ & tác vụ |
+          | :--- | :--- | :--- |
+          | **Reverse Proxy** | Mạng & HTTP hạ tầng: TLS termination, nén, cache tĩnh, load balancing | Nginx, HAProxy, Envoy (chặn DDoS cơ bản, phục vụ ảnh/JS) |
+          | **API Gateway** | Chính sách API: xác thực JWT/OAuth, API key quota, route `/v1` `/v2`, logging API | Kong, AWS API Gateway, Spring Cloud Gateway |
+          | **Application Server** | Logic nghiệp vụ miền, validation sâu, transaction, truy cập DB | Spring Boot, Go/Node.js service (`OrderService`, `PaymentService`) |
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          Client --HTTPS--> Reverse Proxy (TLS + gzip) --> API Gateway (verify JWT + rate limit)
+                 --HTTP--> Application Server (PlaceOrderUseCase + DB Transaction)
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Trong hệ thống cỡ nhỏ/trung bình, một công cụ như Nginx/Envoy hoặc Spring Cloud Gateway có thể đảm nhiệm gộp cả vai trò Reverse Proxy và API Gateway để giảm số hop mạng — nhưng về mặt kiến trúc vẫn nên tách rõ hai lớp trách nhiệm này.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Khi sử dụng backend-for-frontend cho web và mobile, bạn xác định trách nhiệm riêng của từng lớp như thế nào?"
+        knowledge: "Mẫu Backend for Frontend (BFF): giữ logic nghiệp vụ lõi ở các dịch vụ backend dùng chung, còn mỗi BFF chỉ đảm nhiệm tổng hợp dữ liệu, định dạng payload và tối ưu luồng xác thực/tải cho đúng đặc thù từng loại client (màn hình rộng web vs băng thông hẹp mobile), tránh nhân bản luật nghiệp vụ vào BFF."
+        answer: |
+          **1. Trả lời trực diện**
+          Với mẫu **Backend for Frontend (BFF)**, **mọi quy tắc nghiệp vụ cốt lõi và dữ liệu gốc vẫn nằm ở các dịch vụ backend dùng chung**, còn mỗi BFF (`Web-BFF`, `Mobile-BFF`) chỉ lo **tổng hợp dữ liệu (aggregation), cắt gọt định dạng payload và cơ chế phiên/xác thực** tối ưu riêng cho từng loại client.
+
+          **2. Phân chia trách nhiệm Web-BFF vs Mobile-BFF vs Core Backend**
+          - **Web-BFF:** Phục vụ trình duyệt màn hình rộng — quản lý phiên bằng cookie `HttpOnly` + bảo vệ CSRF, tổng hợp bảng dữ liệu đầy đủ cột và phân trang lớn.
+          - **Mobile-BFF:** Tối ưu cho màn hình nhỏ và mạng di động RTT cao — dùng OAuth2/Bearer token, gộp nhiều lời gọi thành 1 endpoint màn hình, cắt bỏ trường thừa và thu gọn ảnh/payload.
+          - **Core Backend Services:** Nắm giữ 100% luật tính giá, kiểm soát tồn kho, chuyển trạng thái và phân quyền miền.
+
+          **3. Ví dụ minh họa ngắn**
+          - Màn hình Chi tiết sản phẩm trên Mobile gọi 1 request `GET /mobile/products/{id}` tới `Mobile-BFF`; BFF gọi song song `CatalogService`, `PricingService`, `ReviewService`, cắt bỏ lịch sử giá chi tiết của bản Web và trả gói JSON gọn nhẹ 2 KB.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Sai lầm hay gặp nhất là nhân bản logic nghiệp vụ (như công thức tính điểm thưởng hay quy tắc giảm giá) vào cả `Web-BFF` lẫn `Mobile-BFF`, khiến hai nền tảng tính ra số tiền khác nhau khi cập nhật thiếu một BFF.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn xử lý phiên bản API thế nào khi ứng dụng di động cũ không thể được cập nhật đồng thời với server?"
+        knowledge: "Chiến lược quản lý vòng đời phiên bản API (URI/header versioning, mở rộng tương thích ngược theo nguyên tắc Expand-and-Contract, hỗ trợ song song nhiều phiên bản trong thời gian chuyển tiếp kèm header cảnh báo ngừng hỗ trợ và cơ chế buộc nâng cấp tối thiểu khi cần thiết)."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì không thể ép mọi thiết bị di động cập nhật tức thì, server phải ưu tiên **tiến hóa tương thích ngược (Expand-and-Contract)** trước, chỉ mở **phiên bản mới (`/v2` hoặc header version) song song** khi có breaking change thực sự, đi kèm **chính sách thông báo ngừng hỗ trợ (Deprecation) và force-upgrade có kiểm soát**.
+
+          **2. Chiến lược vòng đời API cho Mobile Client**
+          - **Ưu tiên không phá vỡ hợp đồng (Non-breaking evolution):** Thêm trường mới dạng tùy chọn với giá trị mặc định hợp lý phía server, giữ nguyên trường cũ cho đến khi telemetry cho thấy lượng user cũ về ~0%.
+          - **Versioning khi có breaking change (`/api/v1/...` vs `/api/v2/...`):** Cho phép `v1` và `v2` chạy song song gọi vào cùng lõi nghiệp vụ (tầng adapter `v1` ánh xạ sang mô hình mới), đặt chính sách hỗ trợ tối thiểu N phiên bản hoặc T tháng.
+          - **Deprecation & Force-Upgrade an toàn:** Trả header `Deprecation` / `Sunset` theo chuẩn RFC 8594 và kiểm tra `App-Version` tối thiểu ở biên — chỉ trả mã yêu cầu cập nhật (`426 Upgrade Required` hoặc payload cấu hình) cho các bản quá cũ có lỗ hổng bảo mật hoặc không thể tương thích.
+
+          **3. Ví dụ minh họa ngắn**
+          - App iOS v1.0 chỉ gửi `fullName`, còn v2.0 tách `firstName` và `lastName`. Server hỗ trợ cả hai trong giai đoạn chuyển tiếp: nếu thiếu `firstName`, server tự tách từ `fullName` hoặc phục vụ qua endpoint `/v1/profile` và `/v2/profile`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng lạm dụng tạo `/v2`, `/v3`, `/v4` cho mọi thay đổi nhỏ — mỗi phiên bản song song làm tăng gấp bội ma trận test và chi phí bảo trì. Luôn ưu tiên tương thích ngược trên phiên bản hiện tại trước.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn đánh giá những trường hợp nào nên trả dữ liệu tổng hợp từ server thay vì để client gọi nhiều endpoint?"
+        knowledge: "Đánh đổi giữa chatty API và endpoint tổng hợp (API Composition): gộp dữ liệu tại server khi client chịu độ trễ mạng cao (mobile) hoặc các bước gọi phụ thuộc tuần tự nhau; giữ tách rời khi các phần dữ liệu có tần suất thay đổi, chính sách cache hoặc quyền truy cập khác hẳn nhau."
+        answer: |
+          **1. Trả lời trực diện**
+          Nên **gộp dữ liệu tại server/BFF (API Composition)** khi client hoạt động trên mạng độ trễ cao (mobile) hoặc các bước gọi phụ thuộc tuần tự nhau; ngược lại, nên **giữ các endpoint tách rời** khi các khối dữ liệu có tốc độ tải, chính sách cache CDN hoặc quyền truy cập khác hẳn nhau.
+
+          **2. Bảng đánh đổi Chatty APIs vs Aggregated Endpoint**
+          | Yếu tố đánh giá | Nên GỘP tại Server/BFF | Nên TÁCH nhiều Endpoint |
+          | :--- | :--- | :--- |
+          | **Độ trễ & số lượt khứ hồi** | Mobile/3G-4G chịu RTT lớn, tránh waterfall 5–6 request tuần tự | Dữ liệu phần phụ tải sau (lazy tab/scroll) để màn hình chính hiện nhanh |
+          | **Khả năng Caching** | Tất cả phần tử cùng vòng đời tươi mới | Một phần tĩnh cache CDN 1 ngày (mô tả SP), một phần realtime (tồn kho/giá cá nhân) |
+          | **Cô lập lỗi (Fault Isolation)** | Server dễ thực hiện gọi song song + fallback phần phụ | Một phần chậm/lỗi không làm kéo chậm toàn bộ payload lớn |
+
+          **3. Ví dụ minh họa ngắn**
+          - Trang chủ App: gộp `Profile + Banner + Featured` vào 1 endpoint `/home-summary` (tiết kiệm 3 RTT), nhưng tách riêng `GET /notifications/unread-count` vì badge thông báo cập nhật liên tục và không thể cache cùng banner tĩnh.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Gộp quá nhiều phần chậm vào một endpoint tổng hợp duy nhất sẽ khiến độ trễ của cả màn hình bị kéo theo phần chậm nhất (tail latency) — nếu gộp, server phải gọi song song các nguồn con và áp dụng fallback/timeout riêng cho dữ liệu phụ.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Khi client lặp lại một yêu cầu ghi sau timeout, bạn thiết kế idempotency để tránh phát sinh thao tác trùng ra sao?"
+        knowledge: "Cơ chế `Idempotency-Key` trong giao thức client–server: client sinh khóa duy nhất cho mỗi ý định giao dịch và gửi lại khóa đó khi retry; server lưu khóa kèm dấu vân tay tham số và kết quả đã xử lý (thường trong giao dịch nguyên tử) để trả lại đúng phản hồi cũ hoặc từ chối nếu tham số khác."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta triển khai cơ chế **`Idempotency-Key`**: client sinh một khóa duy nhất cho mỗi ý định giao dịch (giữ nguyên qua mọi lần retry), còn server kiểm tra và lưu khóa đó **nguyên tử cùng giao dịch nghiệp vụ** để trả lại kết quả cũ nếu nhận trùng khóa.
+
+          **2. Quy trình phối hợp chuẩn Client – Server**
+          1. **Phía Client:** Sinh `Idempotency-Key` (UUID v4) **trước khi gửi lần đầu**, gắn vào header HTTP. Nếu gặp timeout/503 và retry, dùng lại chính xác khóa đó.
+          2. **Phía Server (Lưu trong cùng DB transaction hoặc atomic lock):**
+             - Tính `requestHash` của payload để phát hiện trường hợp client dùng nhầm cùng key cho 2 nội dung khác nhau (nếu khác → trả `422`/`409`).
+             - Chèn bản ghi khóa trạng thái `IN_PROGRESS` (bằng `UNIQUE` constraint). Nếu đã tồn tại ở trạng thái `IN_PROGRESS` → trả `409 Conflict` (đang xử lý song song).
+             - Nếu đã tồn tại ở trạng thái `COMPLETED` → **không chạy lại nghiệp vụ**, trả ngay `status` & `responseBody` đã lưu trước đó.
+
+          **3. Ví dụ minh họa ngắn**
+          ```http
+          POST /api/payments
+          Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000
+          {"orderId": "ORD-99", "amount": 250000}
+          ```
+          → Lần 1 timeout sau khi server đã trừ tiền và lưu response `201`. Lần 2 client retry với cùng key → server đọc bảng `idempotency_records` và trả lại đúng `201` cũ, không trừ tiền lần 2.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu kiểm tra và lưu `Idempotency-Key` ở Redis *ngoài* transaction DB, trường hợp ghi DB thành công nhưng crash trước khi kịp lưu vào Redis vẫn gây xử lý trùng khi retry. Nên đặt bảng `idempotency_keys` trong cùng DB transaction với dữ liệu nghiệp vụ (và dọn TTL định kỳ, ví dụ sau 24h).
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn lựa chọn thời gian timeout, số lần retry và backoff cho client dựa trên đặc điểm giao dịch như thế nào?"
+        knowledge: "Thiết kế chính sách chịu lỗi phía client: tách riêng connect timeout và read timeout theo phân vị độ trễ thực tế của endpoint, chỉ tự động retry với yêu cầu đọc hoặc thao tác ghi có idempotency khi gặp lỗi tạm thời (`503`/mạng), kết hợp exponential backoff và jitter."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta cấu hình timeout dựa trên **phân vị độ trễ thực tế (p99) và ngân sách chờ của người dùng**, chỉ bật auto-retry cho **yêu cầu đọc (`GET`) hoặc ghi có `Idempotency-Key` khi gặp lỗi tạm thời**, và bắt buộc dùng **exponential backoff + random jitter** để tránh bão retry.
+
+          **2. Nguyên tắc chọn thông số theo loại giao dịch**
+          - **Connect timeout vs Read timeout:** `connectTimeout` luôn ngắn (1–2s để nhanh chóng phát hiện node chết/chuyển failover), còn `readTimeout` tùy loại endpoint (API UI: 3–5s; truy vấn báo cáo đồng bộ: 10–15s; tác vụ nặng hơn phải chuyển sang async job).
+          - **Điều kiện & Số lần Retry:**
+            - *Đọc (`GET`) / Ghi idempotent:* Tối đa 2–3 lần khi gặp `502`/`503`/`504` hoặc lỗi kết nối; **không bao giờ retry** lỗi `400`, `401`, `403`, `404`, `422`.
+            - *Ghi không idempotent:* Tuyệt đối không tự retry khi read timeout.
+          - **Backoff + Jitter:** Khoảng nghỉ tăng dần (ví dụ `200ms -> 400ms -> 800ms`) cộng ngẫu nhiên `±30%` jitter để các client không đánh vào server cùng một tích tắc.
+
+          **3. Ví dụ minh họa ngắn**
+          - Giao dịch thanh toán có ngân sách UI tối đa 10 giây: đặt `connectTimeout = 1.5s`, `readTimeout = 3.5s`, tối đa 1 lần retry (chỉ khi có `Idempotency-Key`) với jitter `300–500ms` → tổng thời gian xấu nhất vẫn nằm trong ngưỡng 10s.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đặt timeout vô hạn (hoặc quá dài như 120s trên mobile) kết hợp retry không jitter là nguyên nhân phổ biến gây cạn connection pool và sập dây chuyền khi hệ thống phục hồi.
+        readmeRelated: {anchorList: []}
+  - groupID: 4
+    groupName: "Quản lý trạng thái, xác thực, phân quyền và bảo mật truyền thông"
+    questions:
+      - index: 0
+        question: "Bạn sẽ quản lý trạng thái phiên làm việc khi server có nhiều instance phục vụ cùng một người dùng ra sao?"
+        knowledge: "Các mô hình chia sẻ trạng thái phiên trên cụm nhiều server: tách phiên ra khỏi bộ nhớ tiến trình cục bộ bằng kho lưu trữ phiên tập trung (như Redis), dùng token tự chứa có chữ ký (stateless token), hoặc cấu hình sticky session như giải pháp tạm thời kèm giới hạn khi mở rộng."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi chạy nhiều instance server sau Load Balancer, tuyệt đối **không lưu session trong RAM cục bộ của từng instance**; thay vào đó ta dùng **kho phiên tập trung dùng chung (Externalized Session Store như Redis)** hoặc **token tự chứa có chữ ký (như JWT)** để mọi instance đều phục vụ được người dùng ngang hàng.
+
+          **2. Ba hướng xử lý trên cụm nhiều server**
+          - **Externalized Session Store (Redis Cluster):** Client giữ `sessionId` ngẫu nhiên (cookie `HttpOnly`); mọi instance server đều đọc/ghi dữ liệu phiên vào Redis chung. Cho phép thu hồi phiên tức thì và không mất phiên khi một server restart.
+          - **Stateless Signed Token (JWT):** Server xác thực chữ ký chữ số (HMAC/RSA/EdDSA) ngay tại chỗ không cần gọi Redis; phù hợp xác thực phân tán nhưng khó thu hồi ngay tức thì trước khi token hết hạn (thường ghép với Access Token ngắn hạn + Refresh Token lưu ở DB/Redis).
+          - **Sticky Session (Giải pháp chuyển tiếp):** Ép Load Balancer gửi mọi request của một user về cùng 1 server, nhưng vẫn mất phiên nếu server đó crash hoặc scale-in.
+
+          **3. Ví dụ minh họa ngắn**
+          - User đăng nhập ở `Server-1`, `Server-1` ghi `sess:abc -> {userId: 42, roles: ["USER"]}` vào Redis với TTL 30 phút. Request tiếp theo vào `Server-3` đọc lại từ Redis bình thường.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chọn Redis session store thì cần nhớ tính sẵn sàng cao (Redis Sentinel/Cluster) và giới hạn dữ liệu nhét vào session để tránh tốn băng thông nội bộ ở mỗi request.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn so sánh session lưu trên server, session lưu ở kho dùng chung và token tự chứa theo những rủi ro nào?"
+        knowledge: "Đánh đổi bảo mật và khả năng mở rộng giữa ba cơ chế: session in-memory (khó mở rộng ngang, mất khi khởi động lại), session tại kho dùng chung (thu hồi phiên tức thì nhưng tạo độ trễ/phụ thuộc vào store) và token tự chứa như JWT (không cần tra cứu store nhưng khó thu hồi ngay trước khi hết hạn và phình kích thước header)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ba cơ chế quản lý phiên đánh đổi trực tiếp giữa **khả năng mở rộng ngang**, **độ trễ tra cứu** và **khả năng thu hồi tức thì (revocation)** khi tài khoản bị xâm phạm hoặc đổi quyền.
+
+          **2. Bảng so sánh rủi ro của ba cơ chế**
+          | Tiêu chí & Rủi ro | In-memory Session (cục bộ) | Shared Session Store (Redis) | Self-contained Token (JWT) |
+          | :--- | :--- | :--- | :--- |
+          | **Mở rộng ngang** | **Kém** (cần sticky session) | **Tốt** (mọi node dùng chung store) | **Rất tốt** (không cần store khi verify) |
+          | **Mất phiên khi deploy/crash** | **Có** (mất sạch khi restart node) | **Không** (bền vững trên Redis) | **Không** |
+          | **Thu hồi phiên tức thì (Logout/Ban)** | Tức thì | **Tức thì** (xóa key là xong) | **Khó** (vẫn hợp lệ tới khi hết `exp` trừ khi thêm blacklist/short TTL) |
+          | **Rủi ro hiệu năng & bảo mật** | Nghẽn RAM server khi user đông | Thêm 1 hop mạng Redis; Redis thành điểm phụ thuộc quan trọng | Header phình to mỗi request; dễ lộ thông tin nếu không mã hóa JWE mà nhét PII vào payload Base64 |
+
+          **3. Ví dụ minh họa ngắn**
+          - Mô hình lai phổ biến: Dùng **Access Token JWT sống ngắn (5–15 phút)** để các dịch vụ verify nhanh không cần chạm DB, kết hợp **Refresh Token lưu trạng thái ở DB/Redis** để thu hồi ngay khi người dùng bấm "Đăng xuất khỏi tất cả thiết bị".
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Payload của JWT chuẩn (JWS) chỉ được **ký chống giả mạo** chứ **không được mã hóa** (ai cũng decode Base64 đọc được) — tuyệt đối không nhét mật khẩu, số CCCD hay thông tin nhạy cảm vào JWT payload.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Trong thiết kế stateless, những loại trạng thái nào vẫn cần được lưu hoặc quản lý ở server?"
+        knowledge: "Phân biệt Application/Resource State (dữ liệu nghiệp vụ, đơn hàng, quyền hạn, danh sách thu hồi token/refresh token, idempotency key và bộ đếm rate limit phải nằm bền vững ở server) với Session/Conversational State tạm thời được client giữ và gửi kèm trong mỗi request."
+        answer: |
+          **1. Trả lời trực diện**
+          Kiến trúc "stateless" trong client–server chỉ có nghĩa là **server không giữ trạng thái hội thoại tạm thời theo phiên (session/conversational state) trong bộ nhớ tiến trình giữa các request**, còn toàn bộ **Application/Resource State** (dữ liệu nghiệp vụ, quyền hạn, refresh token, idempotency key, rate limit) vẫn bắt buộc phải quản lý ở phía server.
+
+          **2. Phân biệt hai loại trạng thái**
+          - **Trạng thái client giữ và gửi kèm (Stateless per request):** Trang hiện tại, bộ lọc tìm kiếm, con trỏ phân trang, access token định danh. Server xử lý xong request là quên ngay ngữ cảnh giao tiếp.
+          - **Trạng thái BẮT BUỘC lưu ở Server (Resource & Security State):**
+            - *Dữ liệu nghiệp vụ cốt lõi:* Tài khoản, số dư, đơn hàng, giỏ hàng bền vững đa thiết bị.
+            - *Trạng thái bảo mật & chống lạm dụng:* Refresh token, danh sách token bị thu hồi (revocation list), khóa công khai xác thực, bộ đếm rate limit và khóa chống brute-force đăng nhập.
+            - *Trạng thái kỹ thuật toàn vẹn giao dịch:* Bảng `idempotency_keys` và trạng thái các background job.
+
+          **3. Ví dụ minh họa ngắn**
+          - Khi client gọi `GET /orders?page=2&status=PAID` kèm `Authorization: Bearer <jwt>`, client tự giữ thông tin đang xem trang 2 lọc `PAID`, còn server đọc trạng thái đơn hàng bền vững từ Database và kiểm tra quyền từ token.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng hiểu nhầm "stateless server = server không có database". Stateless theo chuẩn REST nghĩa là *mỗi request phải tự chứa đủ thông tin ngữ cảnh để bất kỳ instance server nào cũng xử lý độc lập được* mà không phụ thuộc lịch sử request trước đó nằm trong RAM server.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi dùng cookie để xác thực, bạn kiểm soát thuộc tính bảo mật và nguy cơ CSRF như thế nào?"
+        knowledge: "Cơ chế bảo vệ cookie phiên: bật `HttpOnly` (chặn JS đọc chống XSS đánh cắp), `Secure` (chỉ gửi qua HTTPS), `SameSite=Lax`/`Strict` hạn chế gửi chéo trang, kết hợp token chống CSRF (Synchronizer Token hoặc Double Submit) và kiểm tra `Origin`/`Referer` cho các thao tác làm thay đổi trạng thái."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi dùng Cookie xác thực, phải bật bộ ba cờ bảo mật **`HttpOnly`**, **`Secure`** và **`SameSite=Lax` (hoặc `Strict`)** trên `Set-Cookie`, đồng thời bổ sung **CSRF Token** (và kiểm tra `Origin`/`Referer`) cho mọi endpoint làm thay đổi trạng thái để phòng chống trình duyệt tự động đính kèm cookie khi bị tấn công chéo trang.
+
+          **2. Chức năng từng lớp phòng vệ Cookie**
+          - **`HttpOnly`:** Ngăn mã JavaScript (`document.cookie`) đọc cookie phiên → bảo vệ token khỏi bị đánh cắp nếu trang bị lỗi XSS.
+          - **`Secure`:** Trình duyệt chỉ gửi cookie qua kết nối mã hóa HTTPS, chặn nghe lén trên mạng HTTP thường.
+          - **`SameSite=Lax` / `Strict`:** `Strict` chặn gửi cookie trong mọi ngữ cảnh chéo trang; `Lax` cho phép gửi ở điều hướng `GET` cấp cao (như bấm link từ email vào trang) nhưng chặn tự gửi cookie ở `POST` form/fetch ẩn từ domain lạ.
+          - **CSRF Token (Synchronizer / Double-Submit) + Check `Origin`:** Bảo vệ bổ sung cho các trình duyệt cũ và các tình huống subdomain cùng site (`SameSite` coi `sub.evil.com` cùng site nếu chia sẻ eTLD+1).
+
+          **3. Ví dụ minh họa ngắn**
+          ```http
+          Set-Cookie: sid=opaque_rand_value; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=1800
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu dùng `SameSite=None` (ví dụ nhúng iframe cross-domain), bắt buộc phải có `Secure` và **bắt buộc phải dùng CSRF token** vì `SameSite` không còn bảo vệ nữa. Ngoài ra, luôn đảm bảo các endpoint `GET` thuần túy không gây tác dụng phụ thay đổi dữ liệu.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn phân biệt xác thực danh tính với phân quyền trên từng tài nguyên tại server ra sao?"
+        knowledge: "Phân biệt Authentication (xác minh người gửi là ai qua token/session -> thiếu/hỏng trả `401 Unauthorized`) với Authorization (kiểm tra danh tính đó có vai trò hay quyền sở hữu trên tài nguyên mục tiêu hay không -> không đủ quyền trả `403 Forbidden`, phòng chống BOLA/IDOR)."
+        answer: |
+          **1. Trả lời trực diện**
+          **Authentication (Xác thực)** là xác minh *"người gọi là ai"* thông qua session/token (thất bại trả **`401 Unauthorized`**), còn **Authorization (Phân quyền)** là kiểm tra *"người đã xác thực đó có được phép thực hiện hành động này trên đúng tài nguyên mục tiêu hay không"* (thất bại trả **`403 Forbidden`**).
+
+          **2. Bảng phân biệt Authentication vs Authorization (Object-Level)**
+          | Khía cạnh | Authentication (AuthN) | Authorization (AuthZ) |
+          | :--- | :--- | :--- |
+          | **Câu hỏi trả lời** | Bạn là ai? | Bạn được làm gì trên tài nguyên nào? |
+          | **Vị trí kiểm tra** | Thường tập trung ở Gateway / Filter đầu luồng | Kiểm tra vai trò ở biên + **quyền sở hữu tài nguyên ở tầng UseCase/Service** |
+          | **Mã HTTP chuẩn** | `401 Unauthorized` (thiếu/hết hạn/sai chữ ký token) | `403 Forbidden` (đã đăng nhập hợp lệ nhưng không có quyền) |
+          | **Lỗ hổng phổ biến** | Token yếu, không verify chữ ký/hạn | **BOLA / IDOR**: User A đổi `/orders/10` thành `/orders/11` xem trộm đơn của User B |
+
+          **3. Ví dụ minh họa ngắn**
+          ```java
+          Order order = orderRepo.findById(orderId).orElseThrow(...);
+          // Đã qua AuthN (biết callerId), nay check AuthZ mức đối tượng chống IDOR:
+          if (!order.ownerId().equals(caller.userId()) && !caller.hasRole("SUPPORT_ADMIN")) {
+              throw new AccessDeniedException("403 Forbidden");
+          }
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Rất nhiều ứng viên chỉ kiểm tra `@PreAuthorize("hasRole('USER')")` (RBAC ở mức endpoint) mà quên kiểm tra **quyền sở hữu ở mức bản ghi (Object-level Authorization / ABAC)** — dẫn đến lỗ hổng số 1 trong OWASP API Top 10 (BOLA/IDOR).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Nếu client gửi trường role hoặc ownerId, server sẽ xác minh quyền thực hiện thao tác theo nguồn nào?"
+        knowledge: "Nguyên tắc không tin cậy dữ liệu tự khai báo từ client: danh tính và vai trò phải được lấy từ ngữ cảnh xác thực đã kiểm chứng trên server (session/chữ ký token đã xác thực) đối chiếu với bản ghi quyền sở hữu thực tế trong cơ sở dữ liệu, bỏ qua hoặc chặn trường giả mạo trong payload."
+        answer: |
+          **1. Trả lời trực diện**
+          Server **tuyệt đối không tin cậy** trường `role`, `userId` hay `ownerId` nằm trong JSON payload hoặc query string do client gửi lên; danh tính và vai trò phải lấy từ **ngữ cảnh xác thực đã kiểm chứng trên server (Session/JWT đã verify chữ ký)** và đối chiếu với **dữ liệu quyền sở hữu gốc trong DB**.
+
+          **2. Cơ chế phòng vệ chống giả mạo danh tính/quyền**
+          - **Bỏ qua hoặc từ chối trường tự khai báo:** DTO đầu vào của client không nên chứa trường `role`/`ownerId` cho các thao tác tạo đơn hay cập nhật hồ sơ của chính mình; server tự gán `ownerId = authenticatedUser.id()`.
+          - **Khi thực hiện hành động trên tài nguyên có sẵn:** Lấy `authenticatedUser.id()` từ SecurityContext, tải bản ghi từ DB và đối chiếu `record.ownerId().equals(authenticatedUser.id())` (hoặc truy vấn thẳng `WHERE id = :id AND owner_id = :currentUserId`).
+          - **Với hành động quản trị (chỉ định người khác):** Kiểm tra xem `authenticatedUser` có thực sự giữ quyền `ADMIN` trong ngữ cảnh xác thực/DB của server hay không trước khi cho phép gán `ownerId` khác.
+
+          **3. Ví dụ minh họa ngắn**
+          - Client gửi `POST /orders` kèm payload giả mạo `{"userId": "victim_99", "role": "ADMIN", "item": "Laptop"}`. Server phớt lờ hai trường giả mạo (dùng DTO chỉ nhận `item`) và ghi nhận đơn hàng thuộc về `SecurityContext.currentUserId()`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn (Mass Assignment):** Nếu controller bind thẳng JSON request vào JPA/ORM Entity (`UserEntity`) mà không qua DTO tách biệt, kẻ tấn công chỉ cần gửi thêm `"role": "ADMIN"` trong JSON đăng ký để tự nâng quyền mình thành quản trị viên.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn bảo vệ dữ liệu nhạy cảm khi truyền qua TLS và qua các thành phần trung gian như thế nào?"
+        knowledge: "Bảo mật truyền thông đầu cuối và qua hop trung gian: bắt buộc HTTPS/TLS (kèm HSTS, tắt giao thức cũ), kiểm soát TLS giữa gateway và upstream (mTLS hoặc mạng riêng tin cậy), không đặt bí mật/PII trên URL/query string dễ lọt vào access log và che giấu trường nhạy cảm khi ghi nhật ký."
+        answer: |
+          **1. Trả lời trực diện**
+          Bảo vệ dữ liệu trên đường truyền cần phối hợp 3 lớp: **bắt buộc TLS hiện đại (TLS 1.2/1.3 + HSTS)** ở biên ngoài, **bảo mật chặng nội bộ giữa các hop trung gian (mTLS hoặc mạng riêng cách ly)**, và **không đưa dữ liệu nhạy cảm lên URL/query string hay log không che giấu**.
+
+          **2. Bốn biện pháp kỹ thuật cụ thể**
+          - **Cứng hóa TLS ở biên (Edge):** Tắt TLS 1.0/1.1 và cipher yếu, bật HSTS (`Strict-Transport-Security`) để trình duyệt không hạ cấp về HTTP thường, tự động chuyển hướng HTTP → HTTPS.
+          - **Bảo vệ chặng sau TLS Termination (Gateway → App Server):** Khi Reverse Proxy/Load Balancer giải mã TLS ở biên, lưu lượng đi tiếp tới backend không được để lộ trên mạng công cộng mà phải dùng **mTLS** (xác thực hai chiều giữa proxy và service) hoặc chạy trong VPC/mạng riêng được kiểm soát.
+          - **Không đặt bí mật/PII trên URL:** Token, mật khẩu, số CCCD, email không được đặt vào `?token=...` vì URL bị lưu dạng văn bản thuần trong access log của proxy, lịch sử trình duyệt và header `Referer`.
+          - **Che giấu khi ghi log (Log Redaction):** Lọc bỏ/mask `Authorization`, `Cookie`, `password`, số thẻ tín dụng ở cả Gateway lẫn App Server.
+
+          **3. Ví dụ minh họa ngắn**
+          - **Sai:** `GET /api/reset-password?email=a@b.com&secret=123456` (lộ nguyên bí mật trong Nginx access log).
+          - **Đúng:** `POST /api/reset-password` qua HTTPS với secret nằm trong request body/header và middleware log tự động che thành `"secret": "***"`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều hệ thống bật HTTPS bên ngoài rất kỹ nhưng lại để Gateway giải mã TLS rồi truyền tiếp HTTP thường qua mạng dùng chung, hoặc in nguyên header `Authorization` khi log lỗi `500` ở middleware.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Bạn sẽ đặt rate limit tại client, gateway và server trong những tình huống nào?"
+        knowledge: "Phòng vệ nhiều tầng chống quá tải và lạm dụng: client thực hiện tiết lưu/backoff tự nguyện để giảm lãng phí, API gateway áp dụng hạn mức theo IP/API key/người dùng ở biên mạng trước khi chạm ứng dụng, và server bảo vệ các thao tác tốn tài nguyên hoặc nghiệp vụ nhạy cảm (như đăng nhập/OTP)."
+        answer: |
+          **1. Trả lời trực diện**
+          Rate limit hiệu quả cần triển khai **phòng thủ nhiều tầng**: **Client** tự tiết lưu (debounce/backoff) để tối ưu UX và tiết kiệm lưu lượng, **API Gateway** chặn lạm dụng theo IP/API key/User ở biên trước khi chạm ứng dụng, và **Server** bảo vệ các luồng nghiệp vụ nhạy cảm hoặc tốn tài nguyên đặc thù.
+
+          **2. Phân công đặt Rate Limit theo từng tầng**
+          | Tầng | Mục tiêu & Ngữ cảnh áp dụng | Thuật toán / Cơ chế điển hình |
+          | :--- | :--- | :--- |
+          | **Client** | Tránh gửi request thừa do người dùng gõ nhanh hoặc bấm liên tục | Debounce/Throttle UI, tôn trọng header `Retry-After` khi nhận `429` |
+          | **API Gateway** | Chặn flood/scraping, bảo vệ toàn bộ cụm service theo IP, API Key, User tier | Token Bucket / Sliding Window (Redis dùng chung), trả `429 Too Many Requests` |
+          | **Server (Domain/App)** | Bảo vệ thao tác nhạy cảm (tối đa 5 lần nhập sai OTP/mật khẩu) hoặc tác vụ cực nặng (xuất báo cáo PDF) | Giới hạn theo `userId` / `accountId` / `phoneNumber` kết hợp DB/Redis |
+
+          **3. Ví dụ minh họa ngắn**
+          - Chức năng gửi OTP đăng nhập: Gateway giới hạn `60 req/phút/IP` chống DDoS chung, còn Server giới hạn chặt `3 OTP / 15 phút / số điện thoại` (vì kẻ xấu có thể đổi nhiều IP nhưng nhắm vào cùng 1 số điện thoại).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Chỉ đặt rate limit theo **IP tại Gateway** sẽ gây 2 lỗi thực tế: (1) Chặn nhầm cả ngàn nhân viên văn phòng/mạng di động dùng chung một NAT IP công cộng, và (2) Bỏ lọt kẻ tấn công dùng botnet nhiều IP tấn công dò mật khẩu vào cùng một tài khoản (`userId`).
+        readmeRelated: {anchorList: []}
+  - groupID: 5
+    groupName: "Cân bằng tải, mở rộng chiều ngang, caching và nhất quán dữ liệu"
+    questions:
+      - index: 0
+        question: "Khi cần cân bằng tải giữa nhiều server, bạn lựa chọn thuật toán phân phối yêu cầu dựa trên thông tin nào?"
+        knowledge: "Đặc điểm các thuật toán cân bằng tải (Round-Robin cho tải đồng đều, Weighted Round-Robin khi năng lực nút khác nhau, Least Connections/Least Response Time khi thời gian xử lý biến thiên lớn, và Consistent Hashing khi cần định tuyến giữ nguyên đích theo khóa)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta chọn thuật toán cân bằng tải dựa trên **độ đồng đều năng lực phần cứng của các node**, **mức độ biến thiên thời gian xử lý giữa các request**, và **nhu cầu bám dính theo khóa định tuyến (locality/affinity)**.
+
+          **2. Bảng lựa chọn thuật toán cân bằng tải**
+          | Thuật toán | Thông tin sử dụng | Khi nào nên chọn |
+          | :--- | :--- | :--- |
+          | **Round-Robin** | Lần lượt theo danh sách node | Các node đồng nhất phần cứng, request nhẹ và thời gian xử lý tương đồng |
+          | **Weighted Round-Robin** | Trọng số cấu hình theo năng lực CPU/RAM | Cụm có máy cấu hình mạnh yếu khác nhau (hoặc canary 10% lưu lượng vào bản mới) |
+          | **Least Connections / Least Response Time** | Số kết nối đang mở hoặc độ trễ phản hồi hiện tại | Thời gian xử lý request chênh lệch lớn (endpoint báo cáo nặng xen kẽ API nhẹ) |
+          | **Consistent Hashing** | Hàm băm theo khóa (`userId`, `tenantId`, `roomId`) | Cần giữ cache cục bộ ấm (cache locality) hoặc định tuyến WebSocket/shard ổn định |
+
+          **3. Ví dụ minh họa ngắn**
+          - Dịch vụ xuất báo cáo có 20% request mất 3 giây và 80% request mất 10ms: dùng *Round-Robin* có thể dồn liên tiếp request 3 giây vào 1 node; chuyển sang **Least Connections** giúp tự động né node đang bận.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Cẩn thận với **Least Response Time** khi một node bị lỗi và trả HTTP 500 cực nhanh (1ms) — nếu không kết hợp health check/loại trừ lỗi, LB có thể dồn hết traffic vào đúng node đang trả lỗi nhanh nhất!
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn thiết kế health check và readiness check để load balancer loại bỏ instance chưa sẵn sàng ra sao?"
+        knowledge: "Phân biệt liveness probe (tiến trình còn sống chưa bị treo chết) với readiness probe (ứng dụng đã khởi động xong, kết nối được DB/phụ thuộc thiết yếu để nhận lưu lượng), kết hợp ngưỡng thử lỗi liên tiếp và cơ chế graceful shutdown (draining request đang xử lý trước khi ngắt hẳn)."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta tách biệt **`Liveness`** (kiểm tra tiến trình còn sống hay bị deadlock để orchestrator restart) khỏi **`Readiness`** (kiểm tra instance đã sẵn sàng nhận traffic hay chưa để Load Balancer đưa vào/rút khỏi pool), đồng thời kết hợp **graceful shutdown draining** khi tắt node.
+
+          **2. So sánh Liveness vs Readiness & Vòng đời tắt an toàn**
+          - **Liveness (`/health/live`):** Rất nhẹ, chỉ kiểm tra event loop / thread nội bộ không bị treo; **tuyệt đối không kiểm tra DB/dịch vụ ngoài** (nếu DB chập chờn 5 giây mà Liveness trả 503, Kubernetes/orchestrator sẽ restart toàn bộ cụm app server làm tình hình tệ hơn!).
+          - **Readiness (`/health/ready`):** Kiểm tra app đã nạp xong cache khởi động, pool DB/Redis thiết yếu sẵn sàng nhận request; dùng ngưỡng `unhealthyThreshold` (ví dụ fail 2–3 lần liên tiếp mới loại khỏi LB để tránh nhiễu mạng ngắn).
+          - **Graceful Shutdown (Connection Draining):** Khi deploy bản mới, chuyển Readiness về `503` (hoặc deregister khỏi LB) trước, đợi vài giây cho LB dừng gửi request mới, xử lý nốt các request đang dở rồi mới đóng server.
+
+          **3. Ví dụ minh họa ngắn**
+          ```text
+          SIGTERM -> Readiness=DOWN -> LB ngừng gửi request mới -> Đợi in-flight requests hoàn tất (<= 30s) -> Thoát tiến trình
+          ```
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nhiều nhóm trả `200 OK` cố định cho mọi health check hoặc gộp kiểm tra DB vào `livenessProbe` — cả hai đều gây gián đoạn diện rộng khi khởi động chậm hoặc khi DB gặp sự cố tạm thời.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Sticky session có thể giúp ứng dụng stateful trong ngắn hạn nhưng hạn chế khả năng mở rộng như thế nào?"
+        knowledge: "Hệ quả vận hành của sticky session (session affinity): phân phối tải lệch về một số server khi user hoạt động nhiều, khó tái cân bằng sang instance mới vừa auto-scale và làm rớt phiên người dùng khi server đích gặp sự cố hoặc cần triển khai rolling restart."
+        answer: |
+          **1. Trả lời trực diện**
+          **Sticky session** giúp ứng dụng lưu phiên cục bộ trong RAM chạy được tạm thời trên nhiều node, nhưng nó phá vỡ tính đối xứng của Load Balancer: gây **lệch tải (hot-spot)**, **không tận dụng được node mới khi auto-scale**, và **làm mất phiên người dùng** mỗi khi node đích crash hoặc rolling deploy.
+
+          **2. Ba hạn chế nghiêm trọng khi mở rộng**
+          - **Lệch tải không đều (Skewed Load):** Nếu một nhóm người dùng/doanh nghiệp lớn phát sinh lượng request gấp 50 lần người dùng khác (hoặc đi qua cùng NAT IP nếu sticky theo IP), server giữ phiên của họ bị quá tải trong khi các server khác rảnh.
+          - **Auto-scaling kém hiệu quả:** Khi bật thêm 5 server mới lúc cao điểm, toàn bộ phiên đang hoạt động vẫn dính chặt vào các server cũ; lưu lượng chỉ đổ sang server mới cho các user đăng nhập sau đó.
+          - **Mất phiên khi node lỗi hoặc Deploy:** Khi instance crash hoặc cần tắt để nâng cấp, toàn bộ người dùng gắn với instance đó bị văng đăng nhập/mất giỏ hàng.
+
+          **3. Ví dụ minh họa ngắn**
+          - 1.000 người dùng đang gắn sticky cookie `SRV=node-1`. Khi Kubernetes scale thêm `node-2` và `node-3` do CPU `node-1` đạt 95%, `node-1` vẫn tiếp tục chịu 100% tải của 1.000 phiên cũ đó.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Sticky session chỉ nên dùng như giải pháp chuyển tiếp khi di dời monolith cũ hoặc tối ưu nhẹ cho cache cục bộ (best-effort affinity), tuyệt đối không dùng làm cơ sở cho tính đúng đắn của trạng thái phiên.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Bạn sẽ mở rộng server theo chiều ngang khi có trạng thái phiên hoặc cache cục bộ mà không gây lỗi cho người dùng ra sao?"
+        knowledge: "Kỹ thuật chuyển ứng dụng sang kiến trúc chia sẻ không trạng thái (shared-nothing): đưa session và trạng thái tạm ra bộ nhớ phân tán dùng chung (Redis), thay cache cục bộ không đồng bộ bằng cache phân tán hoặc cơ chế vô hiệu hóa qua pub/sub và giữ tài nguyên tĩnh/tệp tải lên trên object storage."
+        answer: |
+          **1. Trả lời trực diện**
+          Để mở rộng ngang an toàn không làm gián đoạn người dùng, ta chuyển ứng dụng sang mô hình **shared-nothing (phi trạng thái trên app node)**: di chuyển mọi trạng thái chia sẻ (session, cache, file tạm) ra các kho dùng chung bên ngoài như **Redis** và **Object Storage**, hoặc đồng bộ vô hiệu cache qua **Pub/Sub**.
+
+          **2. Lộ trình gỡ trạng thái cục bộ khỏi App Server**
+          | Trạng thái cục bộ cũ | Giải pháp khi scale ngang | Lợi ích đạt được |
+          | :--- | :--- | :--- |
+          | **Session trong RAM (`HttpSession`)** | Chuyển sang Redis Session Store hoặc JWT stateless | Mọi node đều phục vụ được bất kỳ request nào của user |
+          | **Cache cục bộ bị lệch giữa các node** | Dùng Redis tập trung cho dữ liệu nóng, hoặc L1 local cache có TTL ngắn + Redis Pub/Sub invalidation | Tránh user F5 lúc thấy dữ liệu mới (node A), lúc thấy dữ liệu cũ (node B) |
+          | **File người dùng upload trên ổ đĩa local** | Lưu lên Object Storage (S3/MinIO) và phát qua CDN | Không bị lỗi `404` khi request tải file rơi sang node khác |
+
+          **3. Ví dụ minh họa ngắn**
+          - Khi `Node-A` cập nhật bảng giá sản phẩm, `Node-A` ghi DB, cập nhật/xóa key trên Redis và phát thông điệp Pub/Sub `cache:invalidate:product:42` để `Node-B` và `Node-C` xóa ngay L1 cache cục bộ nếu có dùng 2-tier cache.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng quên các biến `static Map` tự chế, job cron chạy lặp trên cả N node (cần distributed lock/ShedLock), và thư mục upload tạm trên đĩa local — đó là 3 thứ hay gây bug nhất khi lần đầu scale từ 1 lên 2+ instance.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Khi lưu lượng tập trung vào một endpoint, bạn phân biệt giới hạn của server với nút thắt của database bằng cách nào?"
+        knowledge: "Phương pháp khoanh vùng nút thắt giữa tầng ứng dụng và DB: đối chiếu CPU/heap/thread pool của app server với thời gian thực thi truy vấn, độ dài hàng đợi connection pool, IOPS/CPU và khóa bảng trên DB; nếu app server rảnh CPU mà luồng chờ JDBC tăng cao thì nút thắt nằm ở database hoặc truy vấn."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta khoanh vùng nút thắt bằng cách đối chiếu **tài nguyên của App Server (CPU, GC pause, thread pool)** với **chỉ số chờ DB (connection pool wait time, thời gian query, DB CPU/IOPS và lock contention)**: nếu App Server CPU thấp nhưng các worker thread đều đang tắc ở trạng thái chờ lấy kết nối hoặc chờ socket đọc từ DB, nút thắt nằm ở **Database**.
+
+          **2. Bảng chẩn đoán phân biệt App Server vs Database**
+          | Dấu hiệu quan sát | Nút thắt tại App Server | Nút thắt tại Database |
+          | :--- | :--- | :--- |
+          | **CPU & Heap/GC** | App CPU 90–100% hoặc GC pause liên tục | App CPU thấp (< 30%), còn DB CPU/Disk IOPS chạm trần |
+          | **Thread Dump / Tracing** | Thread bận tính toán JSON, regex, mã hóa hoặc lock Java nội bộ | Đa số HTTP thread ở trạng thái `WAITING` tại `HikariPool.getConnection()` hoặc `SocketInputStream.read()` |
+          | **Tác động khi scale App Server** | Tăng số instance app làm giảm ngay độ trễ | Tăng thêm instance app làm mở nhiều connection hơn và **làm DB chết nhanh hơn**! |
+
+          **3. Ví dụ minh họa ngắn**
+          - Distributed trace của endpoint `GET /orders` tổng mất `1200ms`: phần xử lý trong Controller/Service chỉ mất `15ms`, còn `span` truy vấn SQL mất `1185ms` (thiếu index dẫn tới full table scan hoặc row lock wait) → scale thêm App Server vô ích, phải tối ưu query/index hoặc dùng read replica/cache.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Phản xạ sai lầm phổ biến nhất khi thấy API chậm là tăng kích thước DB connection pool (`maximumPoolSize` từ 20 lên 500) hoặc auto-scale thêm nhiều pod app — điều này chỉ làm tăng context-switch và tranh chấp lock trên DB.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn cache ở trình duyệt, CDN, reverse proxy hoặc server theo độ mới dữ liệu và khả năng vô hiệu hóa ra sao?"
+        knowledge: "Phân tầng caching và kiểm soát độ mới: `Cache-Control`/`ETag` trên trình duyệt và CDN phù hợp dữ liệu công khai hoặc bất biến theo URL (rất khó thu hồi tức thì nếu thiếu purge API), reverse proxy cho phản hồi chia sẻ ngắn hạn, còn cache phía server phù hợp dữ liệu theo ngữ cảnh quyền người dùng và cần vô hiệu hóa ngay khi ghi."
+        answer: |
+          **1. Trả lời trực diện**
+          Nguyên tắc phân tầng cache là đặt dữ liệu **càng gần client càng tốt nếu dữ liệu công khai và ít đổi**, và giữ cache **ở phía server nếu dữ liệu phụ thuộc quyền người dùng hoặc cần vô hiệu hóa (invalidate) tức thì** khi có thao tác ghi.
+
+          **2. Bảng lựa chọn theo 4 tầng Caching**
+          | Tầng Cache | Phù hợp với dữ liệu | Kiểm soát độ mới & Invalidation |
+          | :--- | :--- | :--- |
+          | **Browser (`Cache-Control`, `ETag`)** | Tệp tĩnh JS/CSS/ảnh (đính hash tên file), dữ liệu cá nhân đọc lặp lại của 1 user | Không thể chủ động xóa trên máy user nếu đặt `max-age` dài → dùng filename hash hoặc `no-cache` + `ETag` tái xác thực `304` |
+          | **CDN (Edge)** | Tài nguyên tĩnh công khai, trang/API công khai giống nhau cho mọi người | Dùng `s-maxage`, `stale-while-revalidate` và Purge API khi cập nhật; **cấm cache dữ liệu riêng tư** nếu không tách key |
+          | **Reverse Proxy** | Phản hồi API công khai đọc cực nhiều với TTL ngắn (5–60s) | Micro-caching giảm tải spike cho App Server; dễ purge cục bộ |
+          | **Application / Redis Server** | Dữ liệu phân quyền theo user/tenant, dữ liệu giao dịch cần độ tươi cao | Chủ động xóa/cập nhật ngay khi ghi (`@CacheEvict` / write-through) |
+
+          **3. Ví dụ minh họa ngắn**
+          - Ảnh sản phẩm: `Cache-Control: public, max-age=31536000, immutable` trên CDN (đổi ảnh thì đổi URL hash).
+          - Giỏ hàng/Số dư: `Cache-Control: private, no-store` ở trình duyệt/CDN, chỉ cache có kiểm soát tại Redis phía server và xóa ngay khi cập nhật.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Quên header `Cache-Control: private` hoặc `Vary: Authorization` khi đi qua CDN/Reverse Proxy có thể khiến CDN lưu nhầm response chứa thông tin cá nhân của User A và trả cho User B (Web Cache Deception / Poisoning).
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Nếu client đọc dữ liệu cũ sau một thao tác ghi thành công, bạn thiết kế cơ chế đồng bộ trạng thái như thế nào?"
+        knowledge: "Bài toán Read-Your-Own-Writes trong hệ thống có read replica hoặc cache: định tuyến các lần đọc ngay sau ghi của cùng người dùng về nút chính (primary/leader) trong một cửa sổ thời gian, trả luôn trạng thái mới trong response ghi, dùng phiên bản dữ liệu (version token) hoặc vô hiệu hóa cache đồng bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Đây là bài toán **Read-Your-Own-Writes consistency** do độ trễ nhân bản (replication lag) tới Read Replica hoặc cache chưa cập nhật; ta xử lý bằng cách **trả luôn dữ liệu mới trong response ghi**, **vô hiệu hóa cache đồng bộ**, hoặc **định tuyến đọc sau ghi của chính user đó về Primary DB** trong một khoảng thời gian ngắn.
+
+          **2. Bốn giải pháp thực tế theo chi phí**
+          1. **Return updated state in Write Response:** Sau `POST /profile` hoặc `PUT /orders`, server trả về ngay DTO trạng thái mới nhất để client cập nhật UI mà không cần gọi lại `GET` ngay lập tức.
+          2. **Pin-to-Primary Window:** Sau khi user thực hiện ghi, lưu cờ `lastWriteAt` (trong Redis/cookie ngắn 3–5 giây) để các lệnh `GET` kế tiếp của *chính user đó* đọc trực tiếp từ Primary DB thay vì Read Replica.
+          3. **Monotonic Version / LSN Token:** Response ghi trả về `writeVersion` (hoặc DB LSN); nếu Read Replica có `appliedVersion < writeVersion`, router tự động chuyển sang đọc Primary.
+          4. **Synchronous Cache Invalidation:** Xóa/cập nhật key cache trước khi trả `200`/`201` cho lệnh ghi.
+
+          **3. Ví dụ minh họa ngắn**
+          - User bấm "Đăng bài" -> `POST /posts` trả `201` kèm object bài viết mới + cookie/header `X-Read-Primary-Until: now+5s` -> khi trình duyệt chuyển trang và gọi `GET /posts`, server thấy token vẫn còn hạn nên đọc từ Primary DB, bảo đảm user luôn thấy bài vừa đăng.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Lưu ý thực tế:** Chỉ ghim đọc Primary cho **chính tác giả vừa ghi** (và các màn hình quan trọng như hồ sơ/đơn vừa tạo), không đẩy toàn bộ lưu lượng đọc của mọi người dùng về Primary kẻo mất tác dụng của Read Replica.
+        readmeRelated: {anchorList: []}
+  - groupID: 6
+    groupName: "Hiệu năng mạng, chịu lỗi, triển khai liên tục và đa vùng/ngoại tuyến"
+    questions:
+      - index: 0
+        question: "Bạn đánh giá ảnh hưởng của kích thước payload và số lượt request tới trải nghiệm ở mạng di động ra sao?"
+        knowledge: "Chi phí vật lý trên mạng di động độ trễ cao (RTT lớn, băng thông biến động, tiêu hao pin radio): nhiều request tuần tự (waterfall) làm nhân bội độ trễ mạng, còn payload phình to tăng thời gian truyền và giải mã JSON — đòi hỏi nén (gzip/Brotli), phân trang, chọn trường cần thiết và giảm số lượt khứ hồi."
+        answer: |
+          **1. Trả lời trực diện**
+          Trên mạng di động, **số lượt request tuần tự (RTT)** thường phá hỏng trải nghiệm còn nặng hơn kích thước payload nhỏ, nhưng **payload phình to** lại gây tốn băng thông, chậm parse JSON trên CPU yếu và hao pin radio — do đó cần tối ưu đồng thời cả **giảm số lượt khứ hồi** lẫn **thu gọn kích thước dữ liệu**.
+
+          **2. Cơ chế tác động và biện pháp tối ưu**
+          - **Tác động của số lượt request (Latency Multiplication):** Với RTT di động 80–150ms, 6 request tuần tự (waterfall) mất tới ~1 giây chỉ riêng cho thời gian đi-về trên đường truyền trước khi tính thời gian server xử lý. → Giải pháp: dùng BFF/composition endpoint, gửi song song các request độc lập, dùng HTTP/2 multiplexing và prefetch có chọn lọc.
+          - **Tác động của kích thước payload:** Payload JSON 2MB chứa 50 trường thừa tiêu tốn băng thông 3G/4G yếu và làm khựng luồng chính khi parse. → Giải pháp: bật nén `gzip`/`Brotli` (giảm 70–85% JSON), bắt buộc phân trang (cursor/page), field projection (chỉ trả trường UI hiển thị) và tối ưu kích thước ảnh (WebP/AVIF theo độ phân giải màn hình).
+
+          **3. Ví dụ minh họa ngắn**
+          - Danh sách sản phẩm chỉ hiện ảnh, tên và giá: thu gọn mỗi phần tử từ DTO đầy đủ 4KB (kèm mô tả HTML dài và thông số kỹ thuật) xuống summary DTO 300B + nén Brotli, giảm thời gian tải màn hình từ 2.4s xuống < 300ms.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Không nên nén (`gzip`/`Brotli`) các file vốn đã nén sẵn (JPEG, PNG, MP4, PDF nén) vì vừa tốn CPU server vừa gần như không giảm thêm dung lượng.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Khi server hết connection pool tới database, bạn sẽ xác định ảnh hưởng lên thời gian phản hồi client như thế nào?"
+        knowledge: "Hiệu ứng dây chuyền khi cạn connection pool: các request mới trên server phải xếp hàng chờ lấy kết nối (tăng vọt độ trễ đuôi p95/p99), sau đó vượt quá acquire timeout hoặc request timeout gây lỗi hàng loạt `500`/`504` cho client dù CPU server chưa cao."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi DB connection pool (như HikariCP) bị cạn kiệt, thời gian phản hồi client không tăng tuyến tính mà **tăng vọt theo hình chữ L ở độ trễ đuôi (p95/p99)** do các request xếp hàng chờ lấy kết nối, rồi nhanh chóng sập hàng loạt thành **`500` (connection acquire timeout) hoặc `504` (gateway timeout)**.
+
+          **2. Chuỗi hiệu ứng dây chuyền tới Client**
+          1. **Giai đoạn xếp hàng (Queueing):** Các request hợp lệ mới đến bị chặn ở `pool.getConnection()`, khiến cả những API vốn chỉ chạy query 2ms cũng bỗng nhiên mất 2–5 giây để chờ kết nối trống.
+          2. **Giai đoạn cạn kiệt Thread Pool:** Nếu server dùng mô hình thread-per-request, các HTTP worker thread đều bị giữ cứng ở trạng thái chờ DB → đến lượt các endpoint *không dùng DB* (như health check hay static/cache hit) cũng không còn thread phục vụ và rớt luôn!
+          3. **Giai đoạn lỗi hàng loạt & Retry Storm:** Quá `connectionTimeout` ném lỗi `500`/`504`; client thấy lỗi lại retry làm hàng đợi phình to thêm.
+
+          **3. Ví dụ minh họa ngắn**
+          - Pool có 20 kết nối; một query thiếu index chậm 10s chiếm hết 20 kết nối → dù các query khác chỉ mất 5ms, client vẫn nhận `SQLTransientConnectionException: Connection is not available, request timed out after 3000ms` (`503`/`500`).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Biện pháp phòng ngừa:** Đặt `connectionTimeout` ngắn vừa đủ (2–3s) để fail-fast thay vì mặc định 30s, đặt `statement_timeout` trên DB để cắt query treo, và không bao giờ giữ DB transaction mở trong lúc đang gọi HTTP ra bên ngoài.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn thiết kế xử lý graceful degradation khi server hoặc một dịch vụ phụ thuộc không sẵn sàng ra sao?"
+        knowledge: "Nguyên lý suy giảm duyên dáng (Graceful Degradation): cô lập lỗi bằng bulkhead và circuit breaker, phân tách tính năng thiết yếu với phụ trợ, trả dữ liệu cache cũ có cảnh báo hoặc giá trị fallback an toàn trên server kết hợp thông điệp hướng dẫn rõ và giữ chức năng cốt lõi tiếp tục hoạt động trên client."
+        answer: |
+          **1. Trả lời trực diện**
+          Để hệ thống suy giảm duyên dáng (**Graceful Degradation**), ta phải **cô lập các dịch vụ phụ trợ bằng Timeout + Circuit Breaker + Bulkhead**, rồi thiết kế phương án **fallback an toàn** (trả cache cũ có gắn cờ hoặc bỏ qua phần không thiết yếu) để luồng nghiệp vụ cốt lõi vẫn sống khi phụ thuộc gặp sự cố.
+
+          **2. Chiến lược phối hợp Server & Client**
+          - **Phân loại phụ thuộc (Critical vs Optional):** Trên trang chi tiết sản phẩm, *Giá & Đặt hàng* là thiết yếu; *Gợi ý sản phẩm liên quan* hay *Đánh giá sao* là phụ trợ. Khi `RecommendationService` chết, server trả danh sách gợi ý rỗng thay vì đánh sập cả trang bằng lỗi `500`.
+          - **Circuit Breaker & Bulkhead:** Khi dịch vụ ngoài lỗi liên tục, ngắt mạch (open circuit) để fail-fast trong 1ms thay vì để thread bị treo chờ timeout; dùng bulkhead giới hạn số thread/connection tối đa cho dịch vụ phụ trợ đó.
+          - **Phía Client:** Hiển thị trạng thái xuống cấp rõ ràng (ví dụ nút "Tải lại gợi ý" hoặc dữ liệu offline cached gần nhất kèm mốc thời gian cập nhật), không khóa trắng toàn màn hình nếu chỉ một widget lỗi.
+
+          **3. Ví dụ minh họa ngắn**
+          - Khi `LoyaltyPointsService` timeout 500ms: `CheckoutService` vẫn cho phép khách đặt hàng và thanh toán bình thường, trả về `pointsPreview: null, pointsStatus: "DEFERRED"` để cộng điểm bù bất đồng bộ sau.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng dùng fallback trả dữ liệu giả (ví dụ lỗi dịch vụ kiểm tra gian lận hoặc kiểm tra số dư lại fallback thành "hợp lệ") — fallback chỉ an toàn cho dữ liệu phụ trợ/đọc cache, tuyệt đối không làm suy yếu bảo mật hay tính toàn vẹn tài chính.
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi nhiều client retry đồng thời sau lỗi mạng, bạn kiểm soát nguy cơ làm hệ thống quá tải bằng cách nào?"
+        knowledge: "Hiện tượng bão thử lại (Retry Storm / Thundering Herd): phòng tránh bằng Exponential Backoff kết hợp Random Jitter phía client để giãn đều lưu lượng phục hồi, giới hạn ngân sách retry, kèm trả mã `429`/`503` với `Retry-After` và load shedding ở gateway/server."
+        answer: |
+          **1. Trả lời trực diện**
+          Để chặn **bão thử lại (Retry Storm)** đánh sập hệ thống vừa hồi phục, ta phối hợp từ cả hai phía: **Client** dùng *Exponential Backoff + Full Jitter* và *Retry Budget*, còn **Server/Gateway** dùng *Load Shedding* và trả **`503`/`429` kèm header `Retry-After`** để giãn nhịp phục hồi.
+
+          **2. Các kỹ thuật kiểm soát đồng bộ hai phía**
+          - **Phía Client:**
+            - *Exponential Backoff + Random Jitter:* Tăng thời gian nghỉ theo lũy thừa ($2^n$) và nhân/cộng ngẫu nhiên (`Full Jitter: random(0, min(cap, base * 2^attempt))`) để rải đều hàng nghìn client theo thời gian.
+            - *Retry Budget / Circuit Breaker:* Giới hạn tổng số request retry không vượt quá 10–20% lưu lượng hiện hành; nếu toàn hệ thống đang lỗi trên 50%, tạm dừng retry tự động.
+          - **Phía Server / Gateway:**
+            - *Load Shedding & Rate Limit:* Khi hàng đợi vượt ngưỡng, từ chối nhanh ngay ở biên (`503 Service Unavailable` hoặc `429`) trước khi tốn CPU/DB xử lý sâu.
+            - *Header `Retry-After`:* Chỉ định số giây tối thiểu client phải chờ trước khi thử lại.
+
+          **3. Ví dụ minh họa ngắn**
+          - 10.000 app mobile cùng rớt kết nối lúc `10:00:00`. Không jitter: cả 10.000 cùng đánh vào server đúng `10:00:02` (chết tiếp). Có Full Jitter trong cửa sổ `[0..8s]`: lưu lượng phân tán đều ~1.250 req/s giúp server hồi phục êm ái.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Dùng *Exponential Backoff* **không có Jitter** vẫn tạo ra các đợt sóng va đập đồng bộ (synchronized waves) vào đúng mốc 2s, 4s, 8s — **Jitter** mới là yếu tố phá vỡ sự đồng bộ đó.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Bạn sẽ triển khai rolling update nhiều phiên bản server mà vẫn giữ hợp đồng tương thích với client như thế nào?"
+        knowledge: "Nguyên tắc triển khai không gián đoạn (Zero-Downtime Rolling Update): trong giai đoạn chuyển tiếp hai phiên bản server chạy song song phục vụ cả client cũ và mới, nên mọi thay đổi API và schema DB phải tương thích ngược theo mẫu Expand-and-Contract, kết hợp draining kết nối trước khi tắt instance cũ."
+        answer: |
+          **1. Trả lời trực diện**
+          Trong lúc rolling update, **server cũ (v1) và server mới (v2) chạy song song** sau Load Balancer và dùng chung Database, nên ta bắt buộc phải áp dụng mẫu **Expand-and-Contract** để giữ tương thích cả hai chiều (API và schema DB) kết hợp **connection draining** khi thay từng instance.
+
+          **2. Quy trình 3 pha Expand-and-Contract**
+          1. **Pha Expand (Mở rộng tương thích):**
+             - *DB:* Chỉ thêm cột mới (nullable hoặc có giá trị mặc định), thêm bảng/index mới — **không xóa hoặc đổi tên cột đang dùng**.
+             - *API:* Chấp nhận cả request format cũ lẫn mới; response giữ nguyên các trường cũ và chỉ bổ sung trường tùy chọn mới.
+          2. **Pha Rollout & Migrate:** Rolling update từng cụm instance server (kèm readiness check + graceful shutdown draining các request đang chạy); chạy backfill dữ liệu nếu cần.
+          3. **Pha Contract (Thu gọn sau khi ổn định):** Chỉ sau khi 100% node cũ đã tắt và các client bắt buộc đã chuyển sang dùng trường mới, mới thực hiện migration dọn cột/endpoint cũ ở đợt deploy sau.
+
+          **3. Ví dụ minh họa ngắn**
+          - Đổi cột `user_name` thành `display_name`: Deploy 1 thêm cột `display_name`, app v2 ghi vào cả 2 cột và đọc ưu tiên `display_name` (fallback `user_name`). Trong lúc v1 và v2 chạy song song, không có request nào lỗi. Deploy 2 (sau đó) mới xóa `user_name`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Nếu chia sẻ phiên/cache qua Redis giữa v1 và v2 trong lúc rolling update, phải đảm bảo class DTO/session được tuần tự hóa tương thích (ví dụ JSON tolerant reader thay vì Java native serialization dễ gãy `serialVersionUID`).
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn dùng log có correlation ID, metrics và distributed tracing để truy vết lỗi từ client tới server ra sao?"
+        knowledge: "Khả năng quan sát đầu cuối (End-to-End Observability): client sinh hoặc nhận `X-Correlation-Id` / W3C `traceparent` lan truyền qua gateway tới mọi log và span trên server, cho phép ghép nhanh triệu chứng phía người dùng với metrics độ trễ/lỗi và dấu vết nút thắt tại backend."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta kết nối ba trụ cột Observability bằng cách lan truyền **`X-Correlation-Id` / W3C `traceparent`** từ client qua Gateway tới mọi log và span ở server: **Metrics** báo *có lỗi ở đâu*, **Tracing** chỉ ra *chậm/lỗi ở chặng nào*, còn **Structured Logs** giải thích *chi tiết nguyên nhân vì sao*.
+
+          **2. Cách phối hợp thực chiến từ Client tới Backend**
+          - **Truyền ngữ cảnh đầu cuối:** Client sinh `X-Correlation-Id` (hoặc Gateway sinh ở biên nếu client không gửi và trả lại trong response header + error body cho user báo lỗi). Mọi HTTP call nội bộ, message queue và MDC log trên server đều đính kèm `traceId` / `correlationId` này.
+          - **Phối hợp 3 tín hiệu khi điều tra sự cố:**
+            1. *Metrics (Prometheus/Datadog):* Phát hiện tỷ lệ `5xx` hoặc độ trễ `p99` trên `POST /checkout` tăng vọt theo từng endpoint/status.
+            2. *Distributed Tracing (OpenTelemetry/Jaeger):* Lấy một trace lỗi hoặc chậm để xem chi tiết từng span (`Gateway 2ms -> OrderService 15ms -> PaymentProxy 3000ms timeout`).
+            3. *Centralized Logs (ELK/Loki):* Lọc theo `traceId` để xem toàn bộ dòng log ngữ cảnh (input hợp lệ đã redacted, ngoại lệ cụ thể) của đúng request đó.
+
+          **3. Ví dụ minh họa ngắn**
+          - Người dùng báo màn hình hiển thị `"Lỗi xử lý - Mã tham chiếu: req-7a9c"`. Kỹ sư gõ `req-7a9c` vào hệ thống log/trace → lập tức thấy span gọi `InventoryDB` bị deadlock lúc `14:05:12`.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng quên truyền `MDC` / `traceparent` sang các luồng bất đồng bộ (`@Async`, `ExecutorService`, Kafka consumer) bằng context propagation — nếu không, chuỗi trace sẽ bị đứt gãy ngay khi rời khỏi HTTP thread.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Khi cần phục vụ nhiều khu vực địa lý, bạn đánh đổi độ trễ, định tuyến và tính nhất quán dữ liệu như thế nào?"
+        knowledge: "Đánh đổi kiến trúc đa vùng (Multi-Region) theo định lý CAP/PACELC: định tuyến người dùng tới edge/region gần nhất qua GeoDNS/Anycast để giảm độ trễ đọc và phục vụ nội dung tĩnh, nhưng phải cân nhắc giữa nhất quán mạnh (ghi xuyên vùng tăng độ trễ) với nhất quán cuối (phân mảnh ghi cục bộ cần giải quyết xung đột)."
+        answer: |
+          **1. Trả lời trực diện**
+          Triển khai đa vùng (Multi-Region) là bài toán đánh đổi kinh điển theo **PACELC**: định tuyến người dùng tới region gần nhất giúp giảm mạnh độ trễ đọc (nhờ vật lý đường truyền ngắn), nhưng với thao tác ghi ta phải chọn giữa **nhất quán mạnh (đồng bộ xuyên vùng → tăng độ trễ)** hoặc **nhất quán cuối (ghi cục bộ nhanh → phải xử lý xung đột khi đồng bộ)**.
+
+          **2. Ba mô hình đánh đổi chính**
+          - **Edge/CDN + Single-Region Primary Write:** Nội dung tĩnh và đọc cache phục vụ tại Edge toàn cầu; mọi lệnh ghi và đọc mạnh đi về một Primary Region. Đơn giản, nhất quán cao nhưng user ở xa chịu RTT ghi lớn.
+          - **Multi-Region Read Replicas + Central Primary:** Đọc cực nhanh tại region địa phương (read-local), lệnh ghi chuyển tiếp về Primary Region. Phù hợp hệ thống đọc nhiều ghi ít (như thương mại điện tử, tin tức), kết hợp cơ chế Read-Your-Own-Writes cho người vừa ghi.
+          - **Active-Active Multi-Region Write (hoặc Geo-partitioning):**
+            - *Geo-partitioning (Khuyên dùng):* Dữ liệu của user châu Á nằm cố định ở region Singapore, user châu Âu nằm ở Frankfurt → vừa nhanh vừa nhất quán mạnh trong từng vùng!
+            - *Multi-master cùng bản ghi:* Độ trễ ghi thấp nhất nhưng khi đứt mạng xuyên vùng phải giải quyết xung đột ghi (CRDT / Last-Write-Wins / logic merge phức tạp).
+
+          **3. Ví dụ minh họa ngắn**
+          - Định tuyến qua **GeoDNS / Anycast Load Balancer** đưa request từ Việt Nam vào cụm Singapore (`20ms`) thay vì US-East (`220ms`), kết hợp lưu dữ liệu tài khoản theo `homeRegion` của người dùng.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng hứa "Active-Active đa vùng vừa ghi cục bộ < 10ms vừa nhất quán mạnh tức thì toàn cầu cho mọi tài khoản" — giới hạn tốc độ ánh sáng và định lý CAP/PACELC không cho phép điều đó nếu các vùng cùng sửa một dữ liệu.
+        readmeRelated: {anchorList: []}
+      - index: 7
+        question: "Một client hoạt động ngoại tuyến cần lưu hàng đợi thay đổi và xử lý xung đột khi kết nối lại ra sao?"
+        knowledge: "Kiến trúc Offline-First phía client: lưu hàng đợi thao tác cục bộ kèm định danh lũy đẳng (idempotency key) và mốc thời gian/phiên bản gốc (`ETag`/version vector); khi đồng bộ lại theo thứ tự, server kiểm tra xung đột ghi đè đồng thời (optimistic concurrency -> `409 Conflict`) để hợp nhất tự động hoặc yêu cầu người dùng giải quyết."
+        answer: |
+          **1. Trả lời trực diện**
+          Client ngoại tuyến (**Offline-First**) phải ghi các thay đổi vào **hàng đợi thao tác bền vững cục bộ (Outbox Queue)** kèm **`Idempotency-Key`** và **phiên bản gốc dữ liệu (`ETag` / `baseVersion`)**; khi có mạng trở lại, client đồng bộ tuần tự và server dùng **Optimistic Concurrency Control (`409 Conflict`)** để phát hiện và giải quyết xung đột ghi đè.
+
+          **2. Quy trình đồng bộ khi trực tuyến trở lại**
+          1. **Lưu cục bộ có thứ tự (Offline Outbox):** Lưu danh sách mutation (`opId` duy nhất, `entityId`, `baseVersion`, `payload`) vào SQLite/IndexedDB thay vì chỉ lưu trạng thái cuối mất lịch sử.
+          2. **Đẩy tuần tự kèm kiểm tra xung đột:** Khi có mạng, đẩy từng lệnh theo thứ tự FIFO với `Idempotency-Key = opId` và `If-Match: <baseVersion>`.
+          3. **Xử lý xung đột trên Server (`409 Conflict`):**
+             - Nếu `currentVersion == baseVersion`: Server áp dụng cập nhật, tăng version và trả `200 OK`.
+             - Nếu bản ghi trên server đã bị thiết bị/người khác sửa (`currentVersion != baseVersion`): Server trả `409 Conflict` kèm bản ghi mới nhất từ server để client thực hiện chiến lược hợp nhất (auto-merge theo từng trường không đụng nhau, LWW nếu chấp nhận được, hoặc hiện hộp thoại cho người dùng chọn giữ bản nào).
+
+          **3. Ví dụ minh họa ngắn**
+          - Nhân viên giao hàng cập nhật trạng thái đơn trong hầm gửi xe mất sóng: app lưu `{"opId": "op-11", "orderId": "O1", "baseVersion": 3, "status": "DELIVERED"}` vào SQLite. Lên mặt đất app đồng bộ lại; nhờ có `op-11` nếu rớt mạng giữa chừng khi đang sync vẫn retry an toàn không tạo bản ghi trùng.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng dựa vào đồng hồ trên thiết bị di động (`clientTimestamp`) để phân xử Last-Write-Wins cho dữ liệu quan trọng vì người dùng có thể chỉnh sai giờ máy — luôn dùng **version tăng dần trên server** (`ETag`/`version`) làm mốc phát hiện xung đột.
+        readmeRelated: {anchorList: []}
+  - groupID: 7
+    groupName: "Xử lý lỗi, kiểm thử hợp đồng, lựa chọn biến thể và đánh giá kiến trúc"
+    questions:
+      - index: 0
+        question: "Bạn phân biệt lỗi mạng, lỗi xác thực, lỗi nghiệp vụ và lỗi server trong thông báo trả về client như thế nào?"
+        knowledge: "Phân loại ngữ nghĩa lỗi rõ ràng qua ranh giới client–server: lỗi mạng/timeout (chưa chắc server đã nhận hay chưa -> cho phép retry an toàn), lỗi xác thực/quyền (`401`/`403` -> yêu cầu đăng nhập lại hoặc báo thiếu quyền), lỗi nghiệp vụ/validation (`400`/`409`/`422` kèm mã lỗi chi tiết cho UI sửa đầu vào) và lỗi hệ thống (`5xx` che chi tiết nội bộ nhưng trả correlation ID)."
+        answer: |
+          **1. Trả lời trực diện**
+          Client phải nhận diện và hiển thị 4 nhóm lỗi theo **ngữ nghĩa hành động khác nhau**: **lỗi mạng/timeout** (không rõ server đã nhận chưa → cho phép thử lại), **lỗi xác thực/quyền (`401`/`403`)** (làm mới token hoặc điều hướng đăng nhập/báo thiếu quyền), **lỗi nghiệp vụ (`400`/`409`/`422`)** (hiển thị chi tiết để user sửa đầu vào) và **lỗi hệ thống (`5xx`)** (thông báo chung kèm `correlationId`).
+
+          **2. Bảng phân loại và phản ứng chuẩn**
+          | Nhóm lỗi | Tín hiệu / Mã HTTP | Thông báo & Hành động phía Client |
+          | :--- | :--- | :--- |
+          | **Lỗi mạng / Timeout** | Không có HTTP status (`ConnectError`, `Timeout`) | Báo mất kết nối/quá giờ; cho phép retry (nếu đọc hoặc có `Idempotency-Key`) |
+          | **Xác thực / Quyền** | `401 Unauthorized` / `403 Forbidden` | `401`: refresh token hoặc đăng nhập lại; `403`: báo thiếu quyền (không retry!) |
+          | **Nghiệp vụ / Validation** | `400`, `409 Conflict`, `422` + mã lỗi chi tiết | Đọc `errorCode` + `fieldErrors` để chỉ rõ trường cần sửa cho người dùng |
+          | **Lỗi hệ thống (Server)** | `500`, `502`, `503`, `504` | Che stack trace/SQL; hiện thông báo thân thiện + `correlationId` để hỗ trợ tra cứu |
+
+          **3. Ví dụ minh họa ngắn**
+          - Server trả `422` `{ "errorCode": "INSUFFICIENT_STOCK", "sku": "A1" }` → Client hiểu ngay là lỗi nghiệp vụ, hiển thị *"Sản phẩm A1 không đủ tồn kho"* chứ không cho retry vô ích.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tuyệt đối không trả stack trace Java hay câu SQL lỗi trong JSON của lỗi `500` ra client — vừa lộ cấu trúc bảng DB cho kẻ tấn công, vừa vô nghĩa với người dùng cuối.
+        readmeRelated: {anchorList: []}
+      - index: 1
+        question: "Bạn tổ chức kiểm thử hợp đồng API để phát hiện thay đổi server làm hỏng client cũ ra sao?"
+        knowledge: "Cơ chế Contract Testing (như OpenAPI schema validation hoặc Consumer-Driven Contract Testing với Pact): client định nghĩa kỳ vọng tối thiểu đối với các phiên bản đang lưu hành và xác minh tự động trên pipeline CI của server trước khi hợp nhất thay đổi có nguy cơ phá vỡ tương thích."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đưa **Contract Testing** vào pipeline CI của server bằng hai lớp: **kiểm tra tương thích ngược trên OpenAPI/Protobuf schema (Schema Diff)** và **Consumer-Driven Contract Testing (như Pact)** lưu kỳ vọng của các phiên bản client đang chạy để chặn mọi PR phía server phá vỡ hợp đồng cũ.
+
+          **2. Quy trình tổ chức Contract Testing trong CI**
+          - **Lớp 1 — Schema Diff Check:** So sánh OpenAPI/Protobuf của nhánh mới với nhánh chính (hoặc các bản release đang hỗ trợ); tự động fail build nếu xóa trường, đổi kiểu dữ liệu, đổi tên đường dẫn hoặc biến trường tùy chọn thành bắt buộc.
+          - **Lớp 2 — Consumer-Driven Contract (Pact):**
+            1. Mỗi client (Web, iOS v1.x, Android v2.x) sinh file contract chứa tập request mẫu và các trường response tối thiểu mà client đó đọc.
+            2. Pipeline CI của Server tự động chạy xác minh (Provider Verification) đối chiếu phản hồi thật của Server với toàn bộ contract của các phiên bản client đang hoạt động trên production.
+
+          **3. Ví dụ minh họa ngắn**
+          - Một lập trình viên backend đổi tên trường `totalPrice` thành `grandTotal` trong `OrderResponseDto`. Trước khi merge PR, bước Pact/OpenAPI Diff trong CI lập tức báo đỏ: *"Breaking change: iOS v2.1 consumer expects field 'totalPrice'"*.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Integration test truyền thống giữa bản mới nhất của client và bản mới nhất của server **không phát hiện được** lỗi server mới làm hỏng **app mobile cũ** đang nằm trên máy người dùng; chỉ Contract Testing lưu giữ kỳ vọng các bản cũ mới giải quyết được bài toán này.
+        readmeRelated: {anchorList: []}
+      - index: 2
+        question: "Bạn kiểm tra hiệu năng và khả năng chịu tải của kiến trúc client–server bằng các hành trình người dùng nào?"
+        knowledge: "Thiết kế mô hình tải dựa trên hành trình người dùng thực tế (workload mix gồm đăng nhập/xác thực, luồng đọc tần suất cao, luồng ghi cạnh tranh khóa, payload lớn và tải đột biến) để đo đồng thời tác động của proxy/gateway, server, cache và database."
+        answer: |
+          **1. Trả lời trực diện**
+          Thay vì chỉ bắn tải vào một endpoint `GET /ping` vô nghĩa, ta phải thiết kế **workload mix mô phỏng hành trình người dùng thực tế** chạy xuyên qua đầy đủ các lớp từ **Gateway → App Server → Cache → DB** ở cả trạng thái tải ổn định lẫn tải đột biến (spike).
+
+          **2. Năm nhóm hành trình bắt buộc trong Load Test**
+          1. **Luồng xác thực & phiên (Auth flow):** Đăng nhập, verify/refresh token — kiểm tra nút thắt CPU mã hóa mật khẩu (bcrypt/Argon2) và Redis session/rate limit ở Gateway.
+          2. **Luồng đọc tần suất cao (Read-heavy browse/search):** Phân biệt tỷ lệ cache hit/miss thực tế (không dùng toàn 1 ID khiến cache hit 100% giả tạo).
+          3. **Luồng ghi cạnh tranh khóa (Write contention):** Nhiều user cùng đặt mua một sản phẩm hot hoặc trừ cùng tài khoản → phát hiện deadlock, lock wait và cạn DB connection pool.
+          4. **Luồng payload lớn / phân trang sâu:** Upload/download tệp, báo cáo lớn → kiểm tra áp lực RAM, GC và timeout ở Reverse Proxy/Gateway.
+          5. **Spike & Soak test:** Tăng vọt tải 5x đột ngột (flash sale) để kiểm tra auto-scaling/circuit breaker, và chạy bền bỉ vài giờ (soak test) để phát hiện memory/connection leak.
+
+          **3. Ví dụ minh họa ngắn**
+          - Kịch bản k6/JMeter cho sàn TMĐT: 75% `Xem & Tìm kiếm` (chọn ngẫu nhiên từ 10.000 SKU theo phân phối Zipf), 15% `Giỏ hàng`, 5% `Đăng nhập`, 5% `Thanh toán` với dữ liệu biến thiên.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Luôn chạy Load Test qua đúng đường mạng chứa **Load Balancer / API Gateway** (không bắn thẳng vào 1 pod app bỏ qua gateway) và phải có dữ liệu nền trong DB sát kích thước production (ví dụ 10 triệu dòng thay vì 100 dòng).
+        readmeRelated: {anchorList: []}
+      - index: 3
+        question: "Khi gateway trở thành điểm lỗi đơn, bạn lựa chọn cơ chế dự phòng và giám sát như thế nào?"
+        knowledge: "Thiết kế tính sẵn sàng cao (High Availability) cho lớp gateway: triển khai nhiều node hoạt động song song (active-active) qua nhiều vùng khả dụng phía sau load balancer tầng mạng, cấu hình tự động mở rộng, đồng bộ/tách nhẹ trạng thái rate-limit và giám sát tỷ lệ lỗi `5xx` cùng độ trễ của chính gateway."
+        answer: |
+          **1. Trả lời trực diện**
+          Vì mọi lưu lượng client đều đi qua biên, ta loại bỏ điểm lỗi đơn (SPOF) ở Gateway bằng cách triển khai **cụm Active-Active đa vùng khả dụng (Multi-AZ)** sau Network Load Balancer / DNS failover, giữ Gateway **stateless (hoặc fail-open an toàn cho rate-limit)** và giám sát riêng **metrics tại biên gateway**.
+
+          **2. Kiến trúc dự phòng và giám sát cho Gateway**
+          - **Multi-AZ Active-Active + Auto-scaling:** Tối thiểu 2–3 node Gateway chạy song song ở các Availability Zone khác nhau phía sau L4 Load Balancer; kết hợp health check nhanh để rút node lỗi trong vài giây.
+          - **Quản lý trạng thái Rate Limit / Cache an toàn:** Tránh để Redis rate-limit chết làm sập luôn toàn bộ Gateway — cấu hình chế độ suy giảm cục bộ (local fallback rate limit) hoặc fail-open có kiểm soát cho luồng quan trọng khi kho trạng thái chậm.
+          - **Giám sát tách biệt lỗi của Gateway vs lỗi Upstream:**
+            - Theo dõi riêng `502`/`504` (lỗi từ backend upstream) với lỗi nội bộ của Gateway, theo dõi CPU, số socket mở (`file descriptors`), TLS handshake time và độ trễ phụ trội do Gateway thêm vào.
+
+          **3. Ví dụ minh họa ngắn**
+          - Một node API Gateway ở AZ-1 bị hết memory hoặc mất mạng → Network Load Balancer phát hiện 2 lần health check fail liên tiếp (sau 4s) và dồn toàn bộ traffic sang các node ở AZ-2, AZ-3 với 0 downtime tổng thể.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng quên kiểm tra giới hạn **DNS TTL, chứng chỉ TLS hết hạn và quota file descriptor/port ephemeral** trên Gateway — đây là những nguyên nhân phổ biến nhất khiến toàn bộ cụm Gateway chết đồng loạt dù đã chạy Multi-AZ.
+        readmeRelated: {anchorList: []}
+      - index: 4
+        question: "Trong quá trình tách một ứng dụng nguyên khối thành client và server độc lập, bạn sẽ xác định ranh giới dữ liệu ra sao?"
+        knowledge: "Nguyên tắc tách biên sở hữu dữ liệu và API khi phân rã monolith: client chỉ giữ trạng thái trình diễn và cache tạm, không truy cập trực tiếp database mà mọi thao tác đọc/ghi phải đi qua API có kiểm soát của server; định rõ hợp đồng DTO để cắt phụ thuộc vào mô hình bảng nội bộ."
+        answer: |
+          **1. Trả lời trực diện**
+          Khi tách monolith thành client và server độc lập, ranh giới dữ liệu bất di bất dịch là **Server sở hữu độc quyền Database và dữ liệu gốc**, còn Client **chỉ giữ dữ liệu trình diễn/bộ đệm tạm thời** và mọi thao tác đọc/ghi bắt buộc phải đi qua **hợp đồng API DTO** của server.
+
+          **2. Các bước xác định và cắt ranh giới dữ liệu**
+          - **Cắt mọi kết nối DB trực tiếp từ Client:** Nếu ứng dụng desktop/monolith cũ kết nối thẳng JDBC/ODBC tới DB, chuyển toàn bộ câu SQL đó thành UseCase + API endpoint trên Server.
+          - **Tách View Model (DTO) khỏi Table Schema:** Client không nhận cấu trúc bảng thô (ẩn cột kiểm toán, khóa nội bộ, dữ liệu nhạy cảm của người khác); mỗi màn hình nhận DTO phù hợp nhu cầu hiển thị.
+          - **Phân định trạng thái sở hữu theo ranh giới:**
+            - *Client-owned ephemeral state:* Nháp đang gõ chưa bấm lưu, tab đang mở, scroll position, bộ lọc tạm.
+            - *Server-owned source of truth:* Bản ghi nghiệp vụ bền vững, số dư, quyền hạn, cấu hình hệ thống.
+
+          **3. Ví dụ minh họa ngắn**
+          - Ứng dụng POS cũ chạy trên PC nối thẳng vào SQL Server chung. Khi tách thành Web/Tablet Client + Backend Server: Client chỉ lưu giỏ hàng nháp trong IndexedDB khi đang chọn món; khi thanh toán, Client gửi danh sách `(sku, qty)` lên `POST /pos/orders` để Server kiểm tồn kho, tính tiền và ghi DB.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Tránh thiết kế API theo kiểu "CRUD proxy 1-1 cho từng bảng DB" (ví dụ để client tự gọi 5 API cập nhật từng bảng riêng lẻ để hoàn thành 1 nghiệp vụ) — hãy đóng gói theo **Use Case / Transaction boundary** trên server.
+        readmeRelated: {anchorList: []}
+      - index: 5
+        question: "Bạn lựa chọn kiến trúc client–server hai tầng, ba tầng hay có gateway trung gian dựa trên yếu tố vận hành nào?"
+        knowledge: "Đánh đổi các biến thể triển khai: 2-tier (client nối trực tiếp DB/server đơn, chỉ hợp hệ thống nội bộ nhỏ vì lộ cấu trúc dữ liệu và khó mở rộng), 3-tier (tách lớp trình diễn, ứng dụng và dữ liệu để bảo mật và scale độc lập), và mô hình thêm Gateway/BFF khi có nhiều loại client hoặc nhiều dịch vụ backend."
+        answer: |
+          **1. Trả lời trực diện**
+          Việc chọn kiến trúc **2 tầng (2-tier)**, **3 tầng (3-tier)** hay **3 tầng + Gateway/BFF** phụ thuộc vào **ranh giới bảo mật (nội bộ vs Internet công cộng)**, **số lượng loại client & microservice phía sau**, và **năng lực vận hành của đội ngũ**.
+
+          **2. Bảng đánh đổi ba biến thể Client–Server**
+          | Biến thể | Mô hình kết nối | Khi nào chọn | Rủi ro / Giới hạn |
+          | :--- | :--- | :--- | :--- |
+          | **2-Tier** | Client kết nối trực tiếp DB (hoặc 1 server gộp) | Công cụ quản trị nội bộ cực nhỏ trong mạng tin cậy | Lộ schema DB, khó phân quyền tinh, cạn DB connection khi nhiều client |
+          | **3-Tier (Chuẩn)** | Client ↔ App Server ↔ Database | Đa số ứng dụng web/API tiêu chuẩn với 1 backend modular monolith | Nếu có nhiều loại client và nhiều service sẽ thiếu nơi gom chính sách biên |
+          | **3-Tier + Gateway / BFF** | Client ↔ CDN/Gateway/BFF ↔ N Services ↔ DB | Hệ thống có cả Web + Mobile + Đối tác, hoặc kiến trúc microservices | Tăng số hop mạng, tăng độ phức tạp triển khai & observability |
+
+          **3. Ví dụ minh họa ngắn**
+          - Một startup giai đoạn đầu có 1 Web App và 1 nhóm 6 kỹ sư: chọn **3-Tier với Modular Monolith + Reverse Proxy đơn giản** giúp tốc độ phát triển nhanh mà vẫn bảo vệ chặt DB, sau này mới thêm BFF/Gateway khi mở rộng sang Mobile App và tách nhiều dịch vụ.
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Bẫy phỏng vấn:** Đừng áp dụng kiến trúc Gateway + đa BFF + hàng chục microservice ngay từ ngày đầu cho bài toán nhỏ chỉ cần 3-Tier — chi phí vận hành hạ tầng sẽ đè bẹp tốc độ phát triển sản phẩm.
+        readmeRelated: {anchorList: []}
+      - index: 6
+        question: "Bạn đánh giá một thiết kế client–server mới theo độ phức tạp, bảo mật, hiệu năng và khả năng thay đổi bằng cách nào?"
+        knowledge: "Khung đánh giá kiến trúc theo thuộc tính chất lượng (Quality Attributes & Trade-off Analysis): đối chiếu chi phí vận hành các hop trung gian, ranh giới tin cậy và chống lạm dụng API, ngân sách độ trễ/băng thông qua mạng, cùng khả năng tiến hóa độc lập giữa client và server."
+        answer: |
+          **1. Trả lời trực diện**
+          Ta đánh giá một thiết kế client–server dựa trên **4 trục thuộc tính chất lượng (Quality Attributes)** có thể đo kiểm được: **Độ phức tạp vận hành**, **Bảo mật tại ranh giới tin cậy**, **Hiệu năng & ngân sách độ trễ mạng**, và **Khả năng tiến hóa độc lập giữa hai phía**.
+
+          **2. Khung 4 tiêu chí rà soát thiết kế**
+          1. **Độ phức tạp (Simplicity & Operability):** Số lượng hop mạng, số thành phần trung gian có thực sự tương xứng với quy mô tải và số đội ngũ không? Có đủ correlation ID, tracing, health check để debug nhanh khi lỗi không?
+          2. **Bảo mật (Security & Trust Boundary):** Đã áp dụng TLS/mTLS, xác thực chuẩn, phân quyền mức tài nguyên (chống IDOR), validation bắt buộc ở server và rate limit chống lạm dụng chưa?
+          3. **Hiệu năng & Chịu lỗi (Performance & Resilience):** Số lượt RTT trên màn hình chính có thấp không, payload đã nén/phân trang chưa, timeout/retry/idempotency và circuit breaker đã được cấu hình đúng cho từng loại endpoint chưa?
+          4. **Khả năng thay đổi (Evolvability):** Hợp đồng DTO có tách khỏi bảng DB không? Thay đổi ở server có giữ tương thích ngược cho mobile client cũ (Contract Testing + Expand-and-Contract) và cho phép rolling update không gián đoạn không?
+
+          **3. Ví dụ minh họa ngắn**
+          - Khi review thiết kế tính năng Checkout mới: kiểm tra xem có bị *chatty 6 RTT* trên mobile không (hiệu năng), nút Thanh toán có gửi `Idempotency-Key` không (chịu lỗi), và server có tự tính tổng tiền từ DB thay vì tin giá từ client không (bảo mật).
+
+          **4. Lưu ý thực tế & bẫy phỏng vấn**
+          - **Chốt phỏng vấn:** Mọi quyết định kiến trúc client–server đều là **đánh đổi có chủ đích** (ví dụ: thêm BFF giảm độ trễ mobile nhưng tăng một dịch vụ phải vận hành; dùng JWT giảm tra cứu DB nhưng đánh đổi khả năng thu hồi tức thì). Trình bày rõ *được gì – mất gì* luôn ghi điểm cao nhất.
+        readmeRelated: {anchorList: []}

@@ -1,0 +1,1367 @@
+interviewQuestion:
+  - groupID: 1
+    groupName: Phạm vi E2E, thiết kế kịch bản và hành trình nghiệp vụ
+    questions:
+      - index: 0
+        question: "Bạn phân biệt E2E test với unit test và integration test theo ranh giới hệ thống, mục đích và chi phí bảo trì như thế nào?"
+        knowledge: "Nguyên lý tháp kiểm thử (Test Pyramid), ranh giới cô lập của từng tầng (hàm/lớp đơn lẻ với mock ở unit test, tương tác giữa module hoặc dịch vụ/DB ở integration test, luồng xuyên suốt từ giao diện/API đến hệ thống và dữ liệu thật ở E2E), cùng sự đánh đổi giữa độ tin cậy tích hợp với tốc độ chạy, độ ổn định và chi phí bảo trì."
+        answer: |
+          **1. Trả lời trực diện:**
+          Unit test kiểm chứng logic một đơn vị nhỏ trong bộ nhớ, integration test kiểm chứng sự phối hợp giữa các thành phần/hạ tầng thật (như service với DB), còn E2E test xác minh toàn bộ hành trình nghiệp vụ xuyên suốt từ giao diện/API qua các dịch vụ đến dữ liệu thật. Càng lên đỉnh tháp kiểm thử thì độ tin cậy tích hợp càng cao, nhưng tốc độ chạy càng chậm và chi phí bảo trì càng lớn.
+
+          **2. So sánh ranh giới, mục đích và chi phí:**
+
+          | Tiêu chí | Unit Test | Integration Test | E2E Test |
+          | :--- | :--- | :--- | :--- |
+          | **Ranh giới cô lập** | 1 lớp/hàm, mock phụ thuộc ngoài | Nhóm module, DB/Queue thật hoặc Testcontainers | Toàn hệ thống (UI/API + Backend + DB + Gateway) |
+          | **Mục đích chính** | Phát hiện lỗi logic, hỗ trợ refactor | Bắt lỗi giao tiếp, SQL, serialization, cấu hình | Xác nhận luồng người dùng đầu cuối hoạt động khớp |
+          | **Tốc độ & Ổn định** | Rất nhanh (ms), ổn định cao | Trung bình (vài giây), phụ thuộc nhẹ hạ tầng | Chậm (giây–phút), dễ flaky nếu thiết kế kém |
+          | **Chi phí bảo trì** | Thấp | Trung bình | Cao (nhạy cảm với thay đổi UI, dữ liệu, mạng) |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Với tính năng *tính tiền giỏ hàng và thanh toán*: Unit test kiểm tra hàm `applyDiscount(total, coupon)` với các mức biên; Integration test kiểm tra `OrderRepository` lưu đúng bản ghi xuống PostgreSQL; E2E test mở trình duyệt thêm hàng, điền thanh toán và kiểm tra trang xác nhận đơn hàng cùng trạng thái `PAID` trong DB.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "Inverted Pyramid" (Kim tự tháp ngược):** Nhiều đội dồn quá nhiều ca biên và tổ hợp điều kiện lên E2E test, khiến CI chạy hàng giờ và vỡ liên tục khi đổi giao diện. Nguyên tắc đúng là giữ E2E mỏng cho hành trình cốt lõi, còn tổ hợp điều kiện đẩy xuống Unit/Integration test.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn những hành trình nghiệp vụ nào cần được bảo vệ bằng E2E test dựa trên rủi ro và giá trị người dùng ra sao?"
+        knowledge: "Phân tích rủi ro nghiệp vụ (tác động doanh thu, pháp lý, trải nghiệm cốt lõi), tần suất sử dụng của hành trình người dùng (happy path và luồng giá trị chính), và nguyên tắc chọn lọc tập E2E gọn nhẹ cho các luồng liên kết đa tầng mà unit hoặc integration test không bao phủ trọn vẹn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi ưu tiên chọn một tập gọn các hành trình có **rủi ro sự cố cao nhất**, **tác động trực tiếp tới doanh thu/pháp lý** và **tần suất sử dụng lớn** mà các tầng unit hay integration test không chứng minh được tính thông suốt đầu cuối.
+
+          **2. Khung tiêu chí lựa chọn theo rủi ro và giá trị:**
+          - **Tác động doanh thu & pháp lý:** Đăng ký/đăng nhập, tìm sản phẩm, thanh toán, hoàn tiền, xuất hóa đơn hoặc phân quyền bảo mật.
+          - **Tần suất sử dụng (Critical User Journeys):** Các luồng mà 80% người dùng đi qua hàng ngày (happy path cốt lõi và 1–2 nhánh lỗi nghiêm trọng nhất).
+          - **Độ phức tạp tích hợp đa tầng:** Những điểm nối mà chỉ E2E mới thấy được lỗi thật, như cấu hình CORS/cookie giữa frontend và backend, chuyển hướng OAuth, hoặc luồng nhiều bước qua gateway và database.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Trong ứng dụng thương mại điện tử: chọn 4 kịch bản E2E cốt lõi (`Đăng nhập -> Tìm kiếm -> Thêm giỏ -> Thanh toán`, `Hủy đơn trước giao`, `Đăng ký tài khoản mới`, `Quên mật khẩu`) thay vì viết E2E cho 20 quy tắc tính mã giảm giá (vốn thuộc về Unit/API test).
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "100% E2E coverage":** Cố phủ mọi màn hình và mọi case lỗi nhập liệu bằng trình duyệt sẽ làm bộ E2E phình to không bảo trì nổi. Hãy hỏi: *"Nếu tính năng này hỏng ở production trong 15 phút, thiệt hại là bao nhiêu, và unit/integration test đã bắt được chưa?"* trước khi thêm một ca E2E mới.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn chuyển một hành trình mua hàng từ đăng nhập đến xác nhận thanh toán thành các bước kiểm thử và kết quả mong đợi như thế nào?"
+        knowledge: "Cách phân rã user journey thành chuỗi tác nhân, hành động và chuyển tiếp trạng thái; xác định tiền điều kiện (tài khoản, sản phẩm, tồn kho), điểm kiểm chứng quan sát được ở từng chặng (UI, phản hồi API, bản ghi đơn hàng) và tiêu chí hoàn tất thanh toán."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi phân rã hành trình thành chuỗi **Tiền điều kiện → Các chặng hành động + chuyển tiếp trạng thái → Kết quả mong đợi đa tầng** (cả trên UI, phản hồi API và dữ liệu lưu trữ phía sau), bảo đảm mỗi chặng đều có dấu hiệu xác minh rõ ràng trước khi chuyển bước.
+
+          **2. Quy trình phân rã hành trình mua hàng:**
+          - **Tiền điều kiện (Preconditions):** Có tài khoản khách hàng hợp lệ, sản phẩm `SKU-01` còn tồn kho `>= 2`, và cổng thanh toán sandbox sẵn sàng.
+          - **Chặng 1 — Đăng nhập:** Nhập thông tin đăng nhập → kỳ vọng điều hướng sang trang chủ, hiển thị tên người dùng và cookie/token phiên được cấp.
+          - **Chặng 2 — Chọn hàng & Giỏ hàng:** Tìm `SKU-01`, thêm số lượng `1` → kỳ vọng badge giỏ hàng tăng lên `1` và tổng tiền khớp đơn giá.
+          - **Chặng 3 — Đặt hàng & Thanh toán:** Chọn địa chỉ giao, xác nhận thanh toán sandbox → kỳ vọng API tạo đơn trả `200`/`201`, trang xác nhận hiển thị mã đơn hàng (`orderId`).
+          - **Chặng 4 — Xác minh hậu điều kiện (Postconditions):** Kiểm tra trạng thái đơn là `PAID` và tồn kho `SKU-01` đã giảm đúng `1` đơn vị.
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java theo từng chặng):**
+          ```java
+          loginPage.signIn(buyerEmail, buyerPass);
+          catalogPage.addProductToCart("SKU-01", 1);
+          String orderId = checkoutPage.submitPayment(sandboxCard);
+          assertThat(confirmationPage.displayedOrderId()).isEqualTo(orderId);
+          assertThat(orderApiClient.getOrderStatus(orderId)).isEqualTo("PAID");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra UI chuyển trang":** Trang cảm ơn vẫn có thể render thành công trong khi webhook thanh toán lỗi khiến đơn ở trạng thái `PENDING`. Luôn chốt hành trình bằng bước xác nhận trạng thái đơn thực tế ở API hoặc DB.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định điểm bắt đầu, điều kiện tiên quyết và điểm kết thúc của một kịch bản E2E để không bỏ sót trạng thái nghiệp vụ ra sao?"
+        knowledge: "Mô hình hóa máy trạng thái nghiệp vụ (preconditions, trigger, postconditions), xác định rõ ranh giới dữ liệu đầu vào trước khi chạy và các hiệu ứng phụ hoặc trạng thái cuối cần đạt trên cả giao diện lẫn hệ thống phía sau để tránh kết thúc kịch bản trước khi giao dịch thực sự hoàn tất."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi mô hình hóa kịch bản theo **máy trạng thái nghiệp vụ (Preconditions → Trigger → Postconditions)** để khóa rõ trạng thái xuất phát, điều kiện kích hoạt và toàn bộ trạng thái đích phải đạt ở cả giao diện lẫn hệ thống phía sau trước khi cho test kết thúc.
+
+          **2. Cách xác định 3 ranh giới của một ca E2E:**
+          - **Điều kiện tiên quyết (Preconditions):** Trạng thái dữ liệu và quyền bắt buộc phải tồn tại trước bước đầu tiên (tài khoản kích hoạt, số dư ví, sản phẩm mở bán), được thiết lập chủ động qua API/seed thay vì hy vọng dữ liệu có sẵn.
+          - **Điểm bắt đầu (Entry Point):** Bước đầu tiên người dùng tương tác trực tiếp cho mục tiêu ca test (không nhất thiết lúc nào cũng phải đi từ trang chủ nếu bước đăng nhập không phải trọng tâm kiểm tra).
+          - **Điểm kết thúc (Postconditions):** Bao gồm cả dấu hiệu hiển thị cho người dùng (thông báo, trang chi tiết) lẫn hiệu ứng phụ bền vững (trạng thái giao dịch `COMPLETED`, bản ghi audit, email xác nhận đã đưa vào hàng đợi).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Kịch bản *rút tiền về tài khoản ngân hàng*:
+            - *Preconditions:* Ví có số dư `500.000` đ, đã liên kết ngân hàng.
+            - *Trigger:* Gửi yêu cầu rút `200.000` đ và xác nhận OTP.
+            - *Postconditions:* UI hiện `Đang xử lý/Thành công`, số dư khả dụng giảm còn `300.000` đ và lịch sử giao dịch xuất hiện bản ghi rút tiền trạng thái khớp.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kết thúc test quá sớm":** Nhiều hệ thống xử lý bất đồng bộ (queue/webhook) sau khi UI hiện nút *Thành công*. Nếu không kiểm tra postcondition phía backend, test sẽ kết thúc và dọn môi trường trước khi giao dịch hoàn tất.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế E2E test kiểm tra hành vi quan sát được thay vì phụ thuộc vào chi tiết cài đặt giao diện như thế nào?"
+        knowledge: "Nguyên tắc kiểm thử hộp đen hướng hành vi người dùng (user-observable behavior), tách biệt ý định nghiệp vụ khỏi cấu trúc DOM nội bộ, CSS class hay thứ tự render, và chỉ kiểm chứng các tín hiệu có ý nghĩa với người dùng cùng hợp đồng hệ thống."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thiết kế test như một **người dùng thật tương tác hộp đen**: định vị phần tử theo vai trò/nhãn ngữ nghĩa (`role`, `label`, `data-testid`) và kiểm chứng các kết quả có ý nghĩa với người dùng (nội dung, trạng thái hiển thị, điều hướng, dữ liệu lưu) thay vì kiểm tra tên CSS class, cấu trúc `<div>` lồng nhau hay trạng thái state nội bộ của framework frontend.
+
+          **2. Phân biệt kiểm tra cài đặt vs kiểm tra hành vi:**
+
+          | Cách viết dễ vỡ (Implementation-coupled) | Cách viết hướng hành vi (Behavior-driven) |
+          | :--- | :--- |
+          | Assert phần tử có class `.btn-red-active` | Assert nút có trạng thái `enabled`/`disabled` hoặc `aria-pressed="true"` |
+          | Selector `div > ul > li:nth-child(3) > span` | `page.getByRole(AriaRole.BUTTON, ...)` hoặc `getByTestId("checkout-btn")` |
+          | Đọc trực tiếp `window.__REDUX_STORE__` | Kiểm tra văn bản hiển thị, URL đích và phản hồi API |
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          // NEN: kiem chung hanh vi nguoi dung nhin thay duoc
+          page.getByLabel("Ma giam gia").fill("SAVE20");
+          page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Ap dung")).click();
+          assertThat(page.getByTestId("order-total")).hasText("800.000 đ");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "refactor UI làm sập toàn bộ suite":** Nếu đội frontend đổi thư viện UI (ví dụ Tailwind hoặc Material UI) làm đổi tên class và thẻ HTML bọc ngoài nhưng hành vi vẫn giữ nguyên, một bộ E2E hướng hành vi chuẩn sẽ gần như không bị gãy.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn quyết định nên khởi động hành trình từ giao diện, từ API hay kết hợp hai cách dựa trên mục tiêu kiểm thử như thế nào?"
+        knowledge: "Phân biệt mục tiêu xác minh trải nghiệm trình duyệt với mục tiêu kiểm chứng hợp đồng và luồng dịch vụ phía sau; mô hình kết hợp (chuẩn bị trạng thái qua API rồi thực hiện bước trọng tâm trên UI hoặc E2E thuần API) nhằm cân bằng phạm vi bảo vệ, tốc độ và độ ổn định."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn theo **mục tiêu bằng chứng của ca test**: dùng **UI từ đầu** khi cần xác minh luồng điều hướng/đăng nhập thật, dùng **API thuần** cho hành trình không phụ thuộc trình duyệt, và dùng **kết hợp (Hybrid: API setup + UI core step)** cho đa số E2E UI để vừa nhanh vừa ổn định.
+
+          **2. Ma trận lựa chọn cách khởi động:**
+
+          | Mô hình | Khi nào áp dụng | Ưu / Nhược điểm |
+          | :--- | :--- | :--- |
+          | **UI hoàn toàn** | Smoke test luồng đăng nhập, OAuth, tích hợp trình duyệt từ bước đầu | Phản ánh sát người dùng nhất, nhưng chậm và dễ bị ảnh hưởng bởi bước phụ |
+          | **API E2E thuần** | Kiểm chứng chuỗi nghiệp vụ qua nhiều microservice, webhook, hợp đồng JSON | Cực nhanh, ổn định cao; không bắt được lỗi JS/render trên trình duyệt |
+          | **Kết hợp (API + UI)** | Cần sẵn giỏ hàng/đơn nháp để kiểm tra màn hình thanh toán hoặc phê duyệt | Bỏ qua thao tác UI lặp, giảm flaky, giữ bằng chứng UI tại điểm trọng tâm |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Để test màn hình *phê duyệt đơn hoàn tiền*: giữ 1 test UI riêng cho luồng *Đăng nhập*; các test còn lại gọi API tạo tài khoản, tạo đơn `PAID` và nạp cookie/storage state vào `BrowserContext`, rồi mở thẳng URL `/refunds/{id}` để bấm duyệt trên UI.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lạm dụng API setup bỏ sót lỗi đăng nhập":** Nếu 100% ca test đều bỏ qua màn hình login bằng tiêm token trực tiếp, một lỗi vỡ form đăng nhập có thể bị lọt qua. Giải pháp là luôn giữ ít nhất một kịch bản smoke chạy xuyên suốt đăng nhập qua UI.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn thiết kế các trường hợp thành công, lỗi và người dùng hủy giữa chừng cho một luồng đăng ký tài khoản ra sao?"
+        knowledge: "Kỹ thuật thiết kế kịch bản theo phân vùng kết quả (happy path, lỗi ràng buộc/nghiệp vụ, luồng hủy giữa chừng), kiểm chứng tính toàn vẹn trạng thái khi hủy bỏ (không tạo tài khoản dở dang, không cấp quyền truy cập và không phát sinh thông báo sai)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Ngoài kịch bản đăng ký thành công (happy path), tôi thiết kế tách biệt các kịch bản **từ chối nghiệp vụ** (email trùng, sai OTP) và **hủy giữa chừng** (đóng/quay lại trước bước xác nhận cuối) để bảo đảm không sinh ra tài khoản mồ côi hay rò rỉ phiên đăng nhập.
+
+          **2. Bộ 3 nhóm kịch bản cho luồng đăng ký nhiều bước:**
+          - **Thành công (Happy Path):** Điền thông tin hợp lệ → xác thực email/OTP → kỳ vọng tạo đúng 1 tài khoản trạng thái `ACTIVE`, đăng nhập được và nhận email chào mừng.
+          - **Lỗi ràng buộc/nghiệp vụ (Error Path):** Đăng ký bằng email đã tồn tại hoặc OTP sai → kỳ vọng hiển thị thông báo lỗi rõ ràng, giữ lại ngữ cảnh nhập hợp lý và không ghi đè dữ liệu tài khoản cũ.
+          - **Hủy giữa chừng (Abandonment / Cancel):** Người dùng hoàn thành bước 1 (nhập email/mật khẩu) nhưng bấm Hủy hoặc thoát trước bước xác nhận OTP → kỳ vọng quay về trang trước, **chưa có quyền truy cập hệ thống**, và không gửi thông báo kích hoạt thành công (hoặc dữ liệu tạm được thu dọn theo TTL).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Sau khi hủy ở bước OTP, thử dùng email/mật khẩu vừa nhập để gọi API `/auth/login` hoặc thử đăng nhập trên UI → hệ thống phải từ chối (`401`/`403` hoặc yêu cầu xác thực lại), chứng minh trạng thái chưa bị kích hoạt sớm.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tài khoản kẹt ở trạng thái nửa vời":** Nếu bước 1 tạo bản ghi user nhưng bước 2 bị người dùng hủy, mà lần sau đăng ký lại bằng chính email đó lại báo `"Email đã tồn tại"`, đây là lỗi thiết kế rất hay gặp trong thực tế mà kịch bản hủy giữa chừng giúp phát hiện sớm.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xác định những bất biến cần kiểm chứng ở cơ sở dữ liệu hoặc hệ thống phía sau sau khi hoàn thành giao dịch E2E như thế nào?"
+        knowledge: "Khái niệm bất biến dữ liệu (data invariants) và tính nhất quán giao dịch (số dư hoặc tồn kho cập nhật khớp, trạng thái đơn hàng chính xác, bản ghi lịch sử/sự kiện được ghi nhận đúng) để phát hiện trường hợp giao diện báo thành công nhưng dữ liệu phía sau bị sai."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi xác định các bất biến dựa trên **những thay đổi trạng thái không thể sai lệch của giao dịch** — gồm thực thể chính, các con số tài chính/số lượng bảo toàn và bản ghi lịch sử/sự kiện — để kiểm chứng qua API truy vấn hoặc DB sau khi UI báo thành công.
+
+          **2. Bốn nhóm bất biến cần đối chiếu sau giao dịch:**
+          - **Trạng thái thực thể chính:** Đơn hàng chuyển đúng sang `PAID` / `CONFIRMED` chứ không kẹt ở `PENDING`.
+          - **Bất biến bảo toàn số lượng & tiền tệ:** Tổng tiền đơn khớp tổng chi tiết mặt hàng trừ khuyến mại; ví người mua giảm đúng số tiền `X`, tồn kho giảm đúng số lượng `N` (không âm).
+          - **Bản ghi liên đới & lịch sử (Audit/Ledger):** Bút toán thanh toán hoặc sự kiện domain được ghi nhận với đúng `transactionId` và `orderId`.
+          - **Không trùng lặp (Idempotency):** Dù bấm xác nhận nhanh hoặc thử lại, chỉ phát sinh đúng 1 giao dịch.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Sau bước UI xác nhận đơn `100.000` đ cho 2 sản phẩm `SKU-A`:
+            - Query API/DB xác nhận: `order.status == "PAID"`, `wallet.balance == balanceBefore - 100000`, `inventory["SKU-A"] == stockBefore - 2`, và `paymentLedgerCount == 1`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chọc thẳng vào DB nội bộ thay cho API đọc":** Truy vấn thẳng bảng nội bộ của microservice dễ làm E2E vỡ khi đổi schema DB. Ưu tiên xác minh qua API đọc chính thức (hoặc read-only query ổn định ở hệ thống đơn thể khi cần đối chiếu sổ cái).
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn xử lý các bước cần mã OTP, email xác nhận hoặc dịch vụ thanh toán trong môi trường kiểm thử đầu cuối ra sao?"
+        knowledge: "Cơ chế kiểm soát các kênh xác thực và thanh toán ngoài trình duyệt trong môi trường test như hộp thư kiểm thử (mail catcher/test inbox API), mã OTP xác định hoặc endpoint lấy OTP nội bộ ở môi trường phi production, và cổng thanh toán sandbox/webhook giả lập có kiểm soát."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trong môi trường kiểm thử, tôi không dùng số điện thoại thật hay thẻ thật mà thay thế các kênh bên ngoài trình duyệt bằng **công cụ thu nhận kiểm soát được** như hộp thư test (Mailpit/MailHog/Inbox API), cơ chế OTP dành riêng cho môi trường phi production và cổng thanh toán sandbox/webhook giả lập.
+
+          **2. Giải pháp cho từng kênh ngoài trình duyệt:**
+          - **Email xác nhận / link kích hoạt:** Chuyển SMTP của môi trường test trỏ vào Mailpit/MailHog hoặc Mailosaur; kịch bản E2E gọi REST API của hộp thư test để đọc nội dung email mới nhất và trích xuất link/mã.
+          - **Mã OTP / 2FA:** Cấu hình ở môi trường test dùng OTP cố định theo tài khoản test, tạo seed TOTP bằng thư viện sinh mã theo secret test, hoặc mở endpoint nội bộ chỉ bật ở profile `test/staging` (có bảo vệ xác thực) để lấy OTP mới nhất.
+          - **Cổng thanh toán (Payment Gateway):** Dùng môi trường Sandbox chính thức của nhà cung cấp (với bộ số thẻ test cho case thành công/từ chối) hoặc phát webhook giả lập đã ký đúng chữ ký bí mật test.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          // Doi email xac nhan tu Mailpit REST API va trich xuat ma OTP 6 chu so
+          String otp = Awaitility.await().atMost(Duration.ofSeconds(15))
+              .until(() -> mailTestClient.fetchLatestOtpFor(userEmail), Objects::nonNull);
+          page.getByLabel("Ma xac nhan OTP").fill(otp);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy bảo mật cực kỳ nguy hiểm:** Tuyệt đối không để endpoint đọc OTP nội bộ hoặc chế độ OTP mặc định `000000` lọt lên cấu hình `production`. Luôn khóa chặt bằng cờ môi trường/build và kiểm tra tự động trong pipeline phát hành.
+        readmeRelated:
+          anchorList: []
+  - groupID: 2
+    groupName: Chuẩn bị dữ liệu, cô lập chạy song song và môi trường E2E
+    questions:
+      - index: 0
+        question: "Bạn tổ chức dữ liệu người dùng, quyền truy cập và thông tin đăng nhập dành riêng cho E2E test để bảo đảm an toàn như thế nào?"
+        knowledge: "Nguyên tắc quản lý bí mật (nạp thông tin đăng nhập qua biến môi trường hoặc secret manager của CI thay vì lưu cứng trong mã nguồn), phân tách tài khoản theo vai trò với quyền tối thiểu (least privilege), và cô lập hoàn toàn dữ liệu định danh kiểm thử khỏi dữ liệu thật trên production."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách riêng các tài khoản kiểm thử theo từng vai trò với **quyền tối thiểu**, không lưu cứng mật khẩu hay API key trong mã nguồn Git mà nạp qua **Secret Manager / biến môi trường CI**, và tuyệt đối cách ly khỏi dữ liệu người dùng thật trên production.
+
+          **2. Nguyên tắc tổ chức tài khoản & bí mật E2E:**
+          - **Phân tách theo vai trò (Least Privilege):** Tạo các nhóm tài khoản riêng (`e2e-buyer`, `e2e-approver`, `e2e-readonly-support`) thay vì dùng một tài khoản `admin` cho mọi kịch bản, giúp phát hiện cả lỗi phân quyền lẫn tránh rò rỉ quyền hạn.
+          - **Quản lý thông tin đăng nhập an toàn:** Đọc `E2E_USER_PASS`, `E2E_API_TOKEN` từ CI secrets hoặc Vault; không commit file `.env` chứa thông tin thật vào repo.
+          - **Cô lập dữ liệu định danh (No Production PII):** Dùng domain giả lập chuẩn (`@example.test` / `@e2e.internal`) và tên giả lập, không bao giờ copy nguyên bản dữ liệu khách hàng thật từ production về môi trường E2E.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          String buyerUser = System.getenv("E2E_BUYER_EMAIL");
+          String buyerPass = Objects.requireNonNull(
+              System.getenv("E2E_BUYER_PASSWORD"),
+              "Thieu bien moi truong E2E_BUYER_PASSWORD");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "in mật khẩu hoặc token ra log CI khi test fail":** Nếu dùng bước login điền mật khẩu, cần tránh log raw request/header `Authorization` hoặc bật che bí mật (masking) trên hệ thống CI và trace viewer.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn lựa chọn dùng dữ liệu cố định, dữ liệu sinh mới hoặc dữ liệu được tạo qua API để chuẩn bị kịch bản E2E theo tiêu chí nào?"
+        knowledge: "Sự đánh đổi giữa các chiến lược dữ liệu: dữ liệu seed cố định (nhanh nhưng dễ xung đột khi thay đổi), dữ liệu sinh ngẫu nhiên/định danh duy nhất (cô lập cao), và dữ liệu tạo qua API/factory (nhanh, tuân thủ hợp đồng nghiệp vụ) xét theo tính bất biến, tốc độ thực thi và khả năng chạy song song."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn chiến lược dữ liệu theo mức độ **thay đổi trạng thái của test**: dùng **seed cố định read-only** cho dữ liệu danh mục ít đổi, và dùng **dữ liệu sinh mới qua API/factory với định danh duy nhất** cho mọi kịch bản có ghi/sửa/xóa để bảo đảm chạy song song an toàn.
+
+          **2. Bảng so sánh 3 chiến lược chuẩn bị dữ liệu:**
+
+          | Chiến lược | Khi nào nên dùng | Ưu điểm | Nhược điểm / Rủi ro |
+          | :--- | :--- | :--- | :--- |
+          | **Seed cố định (Static Seed)** | Danh mục đọc-chỉ (quốc gia, loại tiền tệ, cấu hình hệ thống) | Nhanh, không cần setup từng test | Dễ xung đột nếu 2 test cùng sửa/xóa 1 bản ghi |
+          | **Sinh mới ngẫu nhiên / Unique ID** | Tạo user mới, đơn hàng mới (`e2e-order-<UUID>`) | Cô lập tuyệt đối khi chạy song song | Dữ liệu tích lũy theo thời gian nếu không dọn |
+          | **Tạo qua API / Test Data Factory** | Chuẩn bị tiền điều kiện phức tạp (user + giỏ hàng + coupon) | Nhanh hơn UI, đi qua đúng logic/validation API | Phụ thuộc độ ổn định của API setup nội bộ |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Danh mục sản phẩm tĩnh `SKU-LAPTOP-01` dùng seed chung read-only; mỗi ca test thanh toán tự gọi API tạo một tài khoản `buyer+<runId>-<uuid>@example.test` và nạp ví riêng trước khi mở trình duyệt.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chèn SQL trực tiếp bỏ qua business rule":** Tự `INSERT` thẳng vào DB có thể tạo trạng thái dữ liệu thiếu trường hoặc lệch với service logic, dẫn đến lỗi giả trên UI. Chỉ dùng API/factory chính thức của hệ thống để tạo dữ liệu test động.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn xây dựng thao tác dọn dẹp dữ liệu sau kiểm thử để lần chạy tiếp theo không phụ thuộc vào lần chạy trước ra sao?"
+        knowledge: "Nguyên lý cô lập ca kiểm thử (test isolation) và tính lũy đẳng (idempotency) của môi trường; cách phối hợp dọn dẹp ở teardown/hook với thiết kế tiền điều kiện độc lập hoặc dọn dẹp trước khi chạy để không bị hỏng dây chuyền khi ca trước kết thúc bất thường."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kết hợp **cô lập dữ liệu mới theo từng ca** với **dọn dẹp tự động theo cơ chế lũy đẳng (idempotent cleanup)** — ưu tiên dọn trước khi chạy hoặc gắn định danh chạy để không bị gãy dây chuyền nếu ca trước bị crash giữa chừng trước khi kịp vào `teardown`.
+
+          **2. Thiết kế dọn dẹp bền vững cho E2E:**
+          - **Không phụ thuộc tuyệt đối vào `afterEach`:** Nếu process CI bị kill hoặc timeout, `teardown` có thể không chạy. Vì vậy mỗi ca luôn tự tạo thực thể mang tiền tố riêng (`e2e-<runId>-...`) thay vì dựa vào một bản ghi dùng lại.
+          - **Cleanup trong `try / finally` hoặc JUnit `@AfterEach`:** Gọi API xóa mềm/hủy tài nguyên đã tạo của chính ca đó, xử lý êm trường hợp tài nguyên chưa được tạo hoặc đã bị xóa (`404` coi như thành công — tính lũy đẳng).
+          - **Dọn định kỳ theo batch / TTL:** Với môi trường E2E dùng chung dài ngày, chạy tác vụ dọn các dữ liệu có gắn nhãn `e2e-*` quá 24 giờ, hoặc dựng môi trường ephemeral sạch hoàn toàn cho mỗi pipeline.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          @AfterEach
+          void cleanUpCreatedOrder() {
+              if (createdOrderId != null) {
+                  testCleanupApi.deleteOrderIfExists(createdOrderId); // 200 hoac 404 deu OK (idempotent)
+              }
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "xóa dữ liệu trước khi kiểm tra hậu điều kiện":** Đừng xóa dữ liệu khi ca test vừa fail nếu chưa thu thập xong log/DB snapshot để debug; nên gắn tag runId để dọn sau khi lưu bằng chứng hoặc dọn ở lần chạy kế tiếp.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn ngăn hai E2E test chạy song song ghi đè dữ liệu hoặc tranh chấp cùng một tài khoản như thế nào?"
+        knowledge: "Kỹ thuật cô lập tài nguyên khi thực thi đồng thời: cấp phát tài khoản, tenant hoặc thực thể dữ liệu riêng theo worker hoặc theo từng ca kiểm thử (tiền tố duy nhất/UUID), tránh dùng chung bản ghi có khóa hoặc trạng thái toàn cục, và tách biệt phiên trình duyệt (browser context) độc lập."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi bảo đảm mọi ca test chạy song song sở hữu **phiên trình duyệt tách biệt** (`BrowserContext` / `WebDriver` riêng) và **tập dữ liệu/tài khoản riêng biệt theo từng ca hoặc từng worker**, loại bỏ hoàn toàn việc chia sẻ bản ghi có thể bị sửa đổi đồng thời.
+
+          **2. Bốn lớp cô lập khi chạy song song:**
+          - **Cô lập trình duyệt:** Trong Playwright Java, mỗi test tạo một `BrowserContext` mới (tách biệt hoàn toàn cookie, `localStorage`, sessionStorage và cache) trên cùng một `Browser` instance.
+          - **Cô lập tài khoản / Tenant:** Cấp phát tài khoản riêng cho mỗi worker (`worker-1@example.test`, `worker-2@example.test`) hoặc tạo user mới cho mỗi test case.
+          - **Cô lập thực thể nghiệp vụ:** Không dùng chung 1 sản phẩm tồn kho `qty = 1` cho 5 test mua hàng; mỗi test tự tạo sản phẩm/đơn hàng với mã riêng hoặc dùng tài nguyên không giới hạn số lượng cho luồng đọc.
+          - **Tránh cài đặt toàn cục (Global Settings):** Các test làm thay đổi feature flag hay cấu hình toàn hệ thống phải tách khỏi nhóm chạy song song hoặc chạy trên tenant riêng biệt.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          // Moi test chay song song dung BrowserContext rieng va tai khoan tao theo UUID
+          try (BrowserContext context = browser.newContext()) {
+              String uniqueEmail = "e2e-" + UUID.randomUUID() + "@example.test";
+              apiHelper.registerUser(uniqueEmail, defaultPassword);
+              Page page = context.newPage();
+              // Thuc thi doc lap khong bao gio tranh chap session hay so du voi worker khac
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tạo 2 test cùng test nút Đăng xuất (Logout) của cùng 1 user":** Nếu hệ thống thu hồi toàn bộ token theo `userId` khi đăng xuất, một ca bấm Logout sẽ làm văng phiên của ca khác đang chạy song song! Cần mỗi ca/worker một user riêng.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn quyết định mức độ giống production của môi trường E2E dựa trên phụ thuộc, chi phí và rủi ro như thế nào?"
+        knowledge: "Nguyên tắc tương đồng với production có chọn lọc (production parity): cân đối giữa cấu trúc triển khai thật (proxy, xác thực, schema cơ sở dữ liệu, mạng) với chi phí hạ tầng, bảo mật dữ liệu nhạy cảm và giới hạn của dịch vụ bên thứ ba để giữ lại đúng các yếu tố quyết định hành vi thực tế."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng nguyên tắc **Production Parity có chọn lọc**: giữ giống production ở những thành phần hay gây lỗi tích hợp (reverse proxy, HTTPS/CORS, schema DB, cơ chế xác thực, queue), và tinh giản ở quy mô tài nguyên hoặc thay thế các dịch vụ bên thứ ba tốn kém/bất ổn bằng sandbox hoặc stub có kiểm soát.
+
+          **2. Phân loại thành phần cần giống vs có thể tinh giản:**
+
+          | Thành phần | Cần giống Production? | Lý do & Cách cân đối chi phí |
+          | :--- | :--- | :--- |
+          | **Routing, Proxy, CORS, Auth/JWT** | **Bắt buộc giống** | Lỗi cấu hình Nginx/Gateway, cookie `SameSite`/`Secure` chỉ lộ khi có topology tương đương |
+          | **DB Engine & Schema Migration** | **Bắt buộc giống** | Tránh dùng H2 thay PostgreSQL vì khác kiểu dữ liệu, lock và câu lệnh SQL |
+          | **Quy mô CPU/RAM & Số replica** | Có thể thu nhỏ (1–2 pod) | Tiết kiệm chi phí CI nhưng vẫn giữ giao tiếp mạng qua service thật |
+          | **Cổng thanh toán, SMS, Email ngoài** | Sandbox hoặc Stub kiểm soát | Tránh tốn phí thật, tránh rate-limit và tránh gửi tin nhắn ra ngoài |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Dùng Docker Compose / Kubernetes ephemeral namespace chạy đúng Nginx Ingress + Frontend build thật + Backend + PostgreSQL 16 + Mailpit (thay cho SMTP thật) thay vì chạy một monolith mock trên máy cá nhân.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chạy dev server `npm run dev` thay cho bản build đóng gói thật":** Dev server có hot-reload và proxy khác hẳn bản production build (minify, bundle splitting, CSP header). E2E trên CI nên kiểm thử trên đúng bản artifact/container đã build.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn kiểm soát phiên bản frontend, backend, migration cơ sở dữ liệu và cấu hình môi trường để một ca E2E có thể tái hiện ra sao?"
+        knowledge: "Quản lý tính tái lập (reproducibility) của môi trường E2E bằng cách ghim phiên bản artifact/container image (hoặc commit SHA) của các dịch vụ, kiểm soát thứ tự áp dụng migration cơ sở dữ liệu và lưu dấu cấu hình/feature flag cho từng lần chạy."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để tái hiện chính xác một lần chạy E2E thất bại, tôi **ghim cố định phiên bản mọi thành phần** (tag/digest container image của frontend và backend theo commit SHA, phiên bản schema DB từ migration như Flyway/Liquibase, cấu hình/feature flag dưới dạng mã) và ghi lại toàn bộ thông số tổ hợp đó trong metadata của job CI.
+
+          **2. Các thành phần cần khóa để đạt tính tái lập:**
+          - **Artifact / Image không dùng `:latest`:** Gắn tag theo Git SHA hoặc immutable digest (`backend:sha-a1b2c3d`, `frontend:sha-e4f5g6h`).
+          - **Database Migration có thứ tự:** Chạy Flyway/Liquibase từ DB sạch hoặc snapshot chuẩn có gắn version trước khi kích hoạt suite E2E.
+          - **Cấu hình & Feature Flag:** Lưu file cấu hình môi trường và danh sách feature flag đang bật ngay trong repo hoặc xuất thành artifact log của pipeline.
+          - **Phiên bản bộ test & trình duyệt:** Cố định phiên bản Playwright/Selenium và image trình duyệt trong Dockerfile/pom.xml.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```yaml
+          # Luu vet bo phien ban trong CI truoc khi chay E2E
+          FRONTEND_IMAGE=registry.internal/web:${GITHUB_SHA}
+          BACKEND_IMAGE=registry.internal/api:${BACKEND_SHA}
+          DB_MIGRATION_TARGET=V2026_11_29__add_refund_flag
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "môi trường staging dùng chung bị deploy đè giữa chừng":** Nếu 2 pipeline cùng deploy lên 1 môi trường staging cố định, ca E2E của PR A có thể chạy nửa đầu trên backend v1 và nửa sau trên backend v2! Giải pháp là khóa deploy tuần tự hoặc dùng môi trường ephemeral riêng cho từng PR/run.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Khi một phụ thuộc bên ngoài không ổn định, bạn cân nhắc gọi dịch vụ thật, sandbox hay giả lập hợp đồng theo những tiêu chí nào?"
+        knowledge: "Ma trận đánh đổi giữa độ chân thực tích hợp và khả năng kiểm soát: dùng sandbox chính thức khi cần kiểm chứng luồng phối hợp thật, dùng mock/stub hoặc kiểm thử hợp đồng (contract testing) khi dịch vụ ngoài chậm, giới hạn tần suất gọi, phát sinh chi phí hoặc khó tái tạo tình huống lỗi."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn giữa dịch vụ thật, sandbox và giả lập (WireMock/stub) dựa trên 4 tiêu chí: **độ ổn định & tốc độ**, **khả năng tái tạo lỗi biên**, **chi phí/rate-limit** và **mức độ cần xác minh giao thức thực tế**.
+
+          **2. Ma trận quyết định cho phụ thuộc bên ngoài:**
+
+          | Phương án | Khi nào sử dụng | Ưu điểm | Hạn chế |
+          | :--- | :--- | :--- | :--- |
+          | **Dịch vụ thật (Production-like)** | Gần như không dùng trong CI tự động (chỉ smoke read-only hậu phát hành) | Phản ánh thực tế 100% | Tốn phí, thay đổi dữ liệu thật, dễ hỏng bởi mạng |
+          | **Sandbox đối tác** | Cần xác minh luồng redirect, chữ ký webhook, giao thức OAuth/thanh toán thật (chạy nightly/pre-release) | Kiểm tra tích hợp thật với đối tác | Thường chậm, đôi khi bảo trì hoặc rate-limit |
+          | **Mock / WireMock + Contract Test** | PR CI cần chạy nhanh, cần ép lỗi `503`/timeout/từ chối thẻ hiếm gặp | Siêu nhanh, kiểm soát 100% mọi kịch bản lỗi | Có thể lệch thực tế nếu không có Contract Test đi kèm |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Trong PR pipeline: dùng WireMock giả lập cổng vận chuyển/thanh toán để test nhanh cả 3 kịch bản (`200 PAID`, `402 INSUFFICIENT_FUNDS`, `504 GATEWAY_TIMEOUT`). Trong nightly pipeline: chạy 2 ca smoke trên Sandbox chính thức của đối tác để kiểm tra hợp đồng API không bị đổi ngầm.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "mock tùy tiện không kiểm chứng hợp đồng":** Nếu WireMock trả JSON tự bịa khác với payload thật của đối tác, E2E vẫn xanh nhưng ra production sẽ sập. Cần ghi nhận mẫu payload thực tế hoặc kết hợp Contract Testing (Pact/OpenAPI schema validation).
+        readmeRelated:
+          anchorList: []
+  - groupID: 3
+    groupName: Selenium và Playwright Java
+    questions:
+      - index: 0
+        question: "Bạn thiết kế cơ chế chờ trạng thái giao diện trong Selenium hoặc Playwright Java thay vì dùng thời gian ngủ cố định như thế nào?"
+        knowledge: "Sự khác biệt giữa chờ cứng (`Thread.sleep`) gây chậm hoặc thiếu ổn định với cơ chế chờ điều kiện động: `WebDriverWait`/`FluentWait` kết hợp `ExpectedConditions` trong Selenium và auto-waiting, `Locator.waitFor` cùng web-first assertions trong Playwright Java."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tuyệt đối tránh `Thread.sleep(...)` vì nó vừa làm chậm suite khi trang tải nhanh, vừa vẫn thất bại khi CI chậm hơn thời gian ngủ. Thay vào đó, tôi dùng **chờ điều kiện động**: `WebDriverWait`/`FluentWait` trong Selenium và **auto-waiting + web-first assertions** (`PlaywrightAssertions.assertThat`) trong Playwright Java.
+
+          **2. Cơ chế chờ chuẩn trên Selenium vs Playwright Java:**
+          - **Selenium WebDriver:** Dùng `WebDriverWait(driver, Duration.ofSeconds(10))` kết hợp `ExpectedConditions` (ví dụ `elementToBeClickable`, `textToBePresentInElementLocated`) hoặc `FluentWait` cấu hình polling interval và bỏ qua `StaleElementReferenceException` trong thời gian chờ. Tránh trộn lẫn `implicitlyWait` với `explicitWait`.
+          - **Playwright Java:** Action như `.click()`, `.fill()` tự động chờ đủ điều kiện (attached, visible, stable, enabled). Với assertion, dùng `PlaywrightAssertions.assertThat(locator).hasText(...)` để tự động retry cho tới khi khớp hoặc hết timeout, thay cho `assertEquals(locator.textContent(), ...)` vốn đọc tức thì không chờ.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          // Playwright Java: web-first assertion tu dong cho den khi nut san sang va van ban cap nhat
+          page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Luu don")).click();
+          PlaywrightAssertions.assertThat(page.getByTestId("order-status"))
+              .hasText("CONFIRMED", new LocatorAssertions.HasTextOptions().setTimeout(10_000));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy trộn `Implicit Wait` và `Explicit Wait` trong Selenium:** Đặt đồng thời `implicitlyWait(10s)` và `WebDriverWait(5s)` có thể khiến kiểm tra phần tử biến mất bị treo tới `10–15s` hoặc sinh timeout khó đoán. Chuẩn khuyến nghị là giữ `implicitWait = 0` và chỉ dùng `WebDriverWait`.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn phân biệt chờ phần tử xuất hiện, có thể tương tác và thực sự thể hiện trạng thái nghiệp vụ hoàn tất ra sao?"
+        knowledge: "Các mức độ sẵn sàng trên trình duyệt: phần tử gắn vào DOM (`attached`), hiển thị (`visible`), có thể tương tác (`enabled`, ổn định và không bị lớp phủ che), và dấu hiệu nghiệp vụ thực sự hoàn tất (biểu tượng tải biến mất, phản hồi API hoàn thành, dữ liệu đích cập nhật)."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một phần tử có mặt trong DOM chưa chắc đã nhìn thấy được, nhìn thấy được chưa chắc đã click được, và click xong cũng chưa chắc giao dịch phía sau đã hoàn tất. Tôi luôn tách rõ **4 mức sẵn sàng** để chờ đúng tín hiệu cần thiết.
+
+          **2. Bốn mức độ sẵn sàng từ DOM đến nghiệp vụ:**
+
+          | Mức sẵn sàng | Ý nghĩa kỹ thuật | Ví dụ rủi ro nếu nhầm mức |
+          | :--- | :--- | :--- |
+          | **1. Attached (Presence)** | Node đã có trong DOM (có thể `display:none`) | `presenceOfElementLocated` pass nhưng `.click()` văng `ElementNotInteractableException` |
+          | **2. Visible** | Có kích thước `> 0`, không ẩn | Đã hiện nhưng đang trượt animation hoặc bị spinner/modal che phía trên |
+          | **3. Actionable / Interactable** | Hiển thị, `enabled`, đứng yên (stable), không bị che khuất (`hit-target`) | Nút vừa render nhưng handler JS chưa gắn hoặc bị overlay chặn click |
+          | **4. Business Completed** | Spinner biến mất, API `200`, dữ liệu/URL đích đã cập nhật | Click xong màn hình vẫn giữ DOM cũ 300ms trước khi chuyển trang |
+
+          **3. Ví dụ minh họa cụ thể (Selenium):**
+          ```java
+          WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+          wait.until(ExpectedConditions.invisibilityOfElementLocated(By.cssSelector(".loading-spinner")));
+          WebElement submit = wait.until(ExpectedConditions.elementToBeClickable(By.id("submit-payment")));
+          submit.click();
+          wait.until(ExpectedConditions.textToBe(By.cssSelector("[data-testid='tx-state']"), "PAID"));
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "hydration delay" ở SPA (React/Next.js):** SSR render sẵn nút bấm trong DOM ngay từ mili-giây đầu tiên, nhưng phải 200ms sau bundle JS mới hydrate xong event `onClick`. Nếu test bấm quá sớm trước khi sẵn sàng hoặc thiếu phản hồi trạng thái, click sẽ bị "nuốt" mất.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn lựa chọn locator dựa trên role, nhãn, test id hoặc CSS để bộ E2E test ít bị ảnh hưởng bởi thay đổi giao diện như thế nào?"
+        knowledge: "Thứ tự ưu tiên độ bền vững của locator: từ thuộc tính ngữ nghĩa và khả năng truy cập (ARIA role, nhãn biểu mẫu, văn bản ổn định) đến `data-testid` chuyên dụng cho kiểm thử, hạn chế bộ chọn phụ thuộc CSS class tạo kiểu hoặc cấu trúc XPath tuyệt đối."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chọn locator theo **thang ưu tiên từ ngữ nghĩa người dùng đến thuộc tính định danh ổn định**, ưu tiên `role` + `accessible name` và `label`, kế đến là `data-testid` chuyên dụng, và tránh tối đa CSS class tạo kiểu hay XPath phụ thuộc vị trí cây DOM.
+
+          **2. Thang ưu tiên độ bền vững của Locator:**
+          1. **ARIA Role & Accessible Name (`getByRole`):** Phản ánh trực tiếp cách người dùng và trình đọc màn hình nhìn nhận phần tử (vừa bền vừa kiểm tra luôn accessibility).
+          2. **Form Label / Placeholder (`getByLabel`):** Gắn chặt vào nhãn trường nhập liệu hợp lệ.
+          3. **Test ID chuyên dụng (`data-testid` / `getByTestId`):** Dùng khi văn bản thay đổi theo đa ngôn ngữ/dữ liệu động hoặc nhiều phần tử trùng role.
+          4. **Semantic CSS/ID ổn định (`#checkout-form`):** Chỉ dùng ID nghiệp vụ cố định.
+          5. **Tránh tuyệt đối:** Class CSS sinh tự động (`css-1x9abc`), class tạo kiểu (`btn-primary`, `mt-4`), hay XPath tuyệt đối (`/html/body/div[2]/div[1]/button[3]`).
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          // Uu tien 1: Role + Name
+          page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Xac nhan dat hang")).click();
+          // Uu tien 2: Label
+          page.getByLabel("Email nhan hoa don").fill("buyer@example.test");
+          // Uu tien 3: data-testid cho vung dong / da ngon ngu
+          page.getByTestId("order-summary-total").textContent();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "gắn `data-testid` cho mọi thứ một cách mù quáng":** Nếu nút không có `aria-label` hay mất tag `<button>` đổi thành `<div onclick>`, dùng `data-testid` có thể bỏ sót lỗi accessibility nghiêm trọng. Kết hợp `getByRole` cho tương tác chính và `data-testid` cho vùng nội dung động là cân bằng tốt nhất.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn phát hiện một selector quá phụ thuộc cấu trúc DOM và cải thiện chiến lược định vị phần tử như thế nào?"
+        knowledge: "Dấu hiệu nhận biết selector dễ vỡ (chuỗi thẻ lồng sâu theo vị trí, chỉ số mảng cứng, class sinh tự động) và cách tái cấu trúc bằng định vị tương đối trong vùng ngữ nghĩa hoặc thỏa thuận bổ sung thuộc tính `data-testid`/ARIA ổn định với nhóm phát triển."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một selector quá phụ thuộc DOM thường lộ ra qua **chuỗi phân cấp lồng sâu**, **chỉ số vị trí cứng** (`nth-child`, `[2]`) hoặc **class CSS tạo kiểu/sinh ngẫu nhiên**. Tôi cải thiện bằng cách thu hẹp phạm vi qua vùng chứa ngữ nghĩa (scoping/chaining) kết hợp định danh ổn định `role`/`data-testid` do nhóm dev cùng thống nhất.
+
+          **2. Dấu hiệu selector dễ vỡ & Cách tái cấu trúc:**
+          - **Dấu hiệu nhận biết:**
+            - `//div[3]/section/ul/li[2]/div/button` (thêm 1 wrapper `<div>` là gãy).
+            - `.MuiBox-root-142 > .sc-bdVaJa` (hash CSS-in-JS đổi theo mỗi bản build).
+            - `.btn-blue` (đổi màu nút là gãy test).
+          - **Cách tái cấu trúc:**
+            - Neo vào một vùng chứa có ý nghĩa (như một dòng bảng hoặc thẻ sản phẩm cụ thể theo tên/ID) rồi tìm nút tương tác bên trong vùng đó.
+            - Thỏa thuận với team Frontend bổ sung `data-testid` hoặc `aria-label` chuẩn như một phần của Definition of Done cho UI mới.
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java chaining theo vùng ngữ nghĩa):**
+          ```java
+          // XAU: page.locator("div.cart-list > div:nth-child(2) > button.icon-del").click();
+          // TOT: Neo vao dong chua dung ma san pham, roi tim nut Xoa theo role ben trong dong do
+          Locator itemRow = page.getByRole(AriaRole.ROW, new Page.GetByRoleOptions().setName("SKU-LAPTOP-01"));
+          itemRow.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Xoa")).click();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "QA tự sửa selector vá víu mà không trao đổi với Frontend":** Nếu cứ im lặng vá XPath phức tạp mỗi lần UI đổi, chi phí bảo trì sẽ tăng theo cấp số nhân. Việc đưa `data-testid`/ARIA vào chuẩn code review của Frontend giúp giảm 80% lỗi vỡ selector.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn xử lý thao tác mở tab mới, popup, iframe hoặc chuyển hướng trong bài kiểm thử trình duyệt ra sao?"
+        knowledge: "Cơ chế quản lý và chuyển đổi ngữ cảnh trình duyệt trong Selenium (`windowHandles`, `switchTo().window/frame`, xử lý alert) và Playwright Java (`Page.waitForPopup`, `FrameLocator`, chờ sự kiện điều hướng URL) để thao tác đúng khung đích và quay lại ngữ cảnh gốc an toàn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Các thành phần như tab mới, popup, iframe hay redirect đều thay đổi **ngữ cảnh thực thi (execution context)** của trình duyệt. Trong Selenium phải chuyển ngữ cảnh tường minh (`switchTo()`) và quay lại sau khi xong; trong Playwright Java chỉ cần giữ tham chiếu tới đối tượng `Page` mới hoặc `FrameLocator` độc lập mà không làm bẩn ngữ cảnh trang chính.
+
+          **2. So sánh cách xử lý trên Selenium và Playwright Java:**
+
+          | Tình huống | Selenium WebDriver | Playwright Java |
+          | :--- | :--- | :--- |
+          | **Tab mới / Popup** | Lưu `originalHandle`, chờ `numberOfWindowsToBe(2)`, `switchTo().window(newHandle)`, đóng và switch về `originalHandle` | `Page popup = page.waitForPopup(() -> trigger.click());` thao tác song song cả `page` và `popup` |
+          | **Iframe** | `driver.switchTo().frame(...)` rồi bắt buộc gọi `switchTo().defaultContent()` sau khi xong | `FrameLocator frame = page.frameLocator("#payment-iframe");` (không cần switch/reset) |
+          | **Redirect nhiều bước** | `wait.until(ExpectedConditions.urlContains("/success"))` | `page.waitForURL("**/success**")` hoặc `assertThat(page).hasURL(...)` |
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java — popup thanh toán & iframe):**
+          ```java
+          // Xu ly iframe nhung khong can switch ngu canh thu cong
+          page.frameLocator("iframe[title='Card Input']").getByLabel("So the").fill("4242...");
+          // Xu ly cua so popup / tab moi mo ra khi bam nut
+          Page oauthPopup = page.waitForPopup(() -> page.getByRole(AriaRole.BUTTON,
+              new Page.GetByRoleOptions().setName("Dang nhap SSO")).click());
+          oauthPopup.waitForLoadState();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "quên `switchTo().defaultContent()` trong Selenium":** Nếu test ném lỗi khi đang đứng bên trong một `iframe` mà không có `finally` đưa về `defaultContent()`, các thao tác cleanup hoặc bước tiếp theo trên trang chính sẽ thất bại vì không tìm thấy phần tử.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế thao tác upload và download tệp trong Selenium hoặc Playwright Java để xác minh cả tên và nội dung tệp như thế nào?"
+        knowledge: "Kỹ thuật kiểm thử tệp không phụ thuộc hộp thoại hệ điều hành: truyền đường dẫn vào phần tử `<input type='file'>` (`sendKeys` hoặc `setInputFiles`), bắt sự kiện tải tệp (`waitForDownload` ở Playwright hoặc thư mục tải riêng có chờ hoàn tất ở Selenium) và đọc kiểm tra tên cùng nội dung tệp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Trình duyệt tự động không thể bấm vào hộp thoại chọn file của hệ điều hành, nên với **upload** tôi truyền trực tiếp đường dẫn file tuyệt đối vào `<input type="file">`, còn với **download** tôi bắt sự kiện tải về của Playwright (`waitForDownload`) hoặc cấu hình thư mục tải riêng theo từng worker trong Selenium, sau đó đọc trực tiếp file trên đĩa để kiểm chứng cả **tên tệp lẫn nội dung**.
+
+          **2. Quy trình chuẩn cho Upload và Download:**
+          - **Upload:**
+            - *Playwright:* `page.locator("input[type='file']").setInputFiles(Paths.get("src/test/resources/invoice.pdf"));` (hoặc dùng `FileChooser` nếu input bị ẩn và sinh động).
+            - *Selenium:* `driver.findElement(By.cssSelector("input[type='file']")).sendKeys(absolutePath);` (lưu ý nếu chạy trên Selenium Grid/Docker từ xa phải bật `LocalFileDetector`).
+          - **Download:**
+            - *Playwright:* Bọc thao tác click vào `Download dl = page.waitForDownload(() -> downloadBtn.click());`, sau đó `dl.saveAs(tempFile)` rồi kiểm tra `dl.suggestedFilename()` và `Files.readString(tempFile)`.
+            - *Selenium:* Tạo thư mục tải tạm riêng cho mỗi test qua `ChromeOptions` (`download.default_directory`), đợi tệp xuất hiện và không còn đuôi `.crdownload`/`.tmp`, rồi kiểm tra nội dung.
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java):**
+          ```java
+          Download download = page.waitForDownload(() ->
+              page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Xuat CSV")).click());
+          Path saved = tempDir.resolve(download.suggestedFilename());
+          download.saveAs(saved);
+          assertThat(download.suggestedFilename()).endsWith(".csv");
+          assertThat(Files.readString(saved)).contains("order_id,total_amount");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kiểm tra file vừa tải xong khi trình duyệt đang ghi `.crdownload`":** Trong Selenium, nếu chỉ thấy file xuất hiện trong thư mục tải mà đọc ngay sẽ bị rỗng hoặc thiếu dữ liệu. Phải chờ đến khi kích thước file ổn định và file tạm `.crdownload` biến mất.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn kiểm chứng thông báo lỗi biểu mẫu, trạng thái nút và phản hồi máy chủ trong cùng một kịch bản E2E như thế nào?"
+        knowledge: "Phương pháp xác minh đa lớp cho một tương tác biểu mẫu: kết hợp kiểm tra trạng thái UI (nút vô hiệu hóa/kích hoạt, thông báo lỗi hiển thị đúng ngữ cảnh) với theo dõi yêu cầu và mã trạng thái HTTP phản hồi từ máy chủ nhằm loại trừ lỗi ẩn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi kết hợp **xác minh giao diện** (thông báo lỗi gắn đúng trường, trạng thái `disabled`/`enabled` của nút) với **bắt luồng HTTP request/response thực tế** (`waitForResponse` trong Playwright hoặc network listener trong Selenium BiDi) trong cùng một hành động gửi biểu mẫu để chắc chắn không có lỗi máy chủ ẩn sau UI.
+
+          **2. Ba lớp kiểm chứng trên một form submit:**
+          - **Lớp 1 — Validation phía client & trạng thái nút:** Kiểm tra lỗi inline hiển thị đúng ngữ cảnh trường sai và nút Submit bị khóa khi đang gửi (tránh double-submit) rồi mở lại khi xong.
+          - **Lớp 2 — Hợp đồng HTTP tới backend:** Đợi đúng request `POST /api/orders` trả về mã trạng thái kỳ vọng (`400`/`422` cho đầu vào sai nghiệp vụ hoặc `201` cho hợp lệ), kiểm tra không phát sinh lỗi `500`.
+          - **Lớp 3 — Phản hồi hiển thị từ lỗi server:** Xác minh thông điệp lỗi từ payload API được ánh xạ thân thiện lên alert/toast trên màn hình chứ không bị im lặng hoặc hiện stack trace thô.
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java):**
+          ```java
+          Response resp = page.waitForResponse(
+              r -> r.url().endsWith("/api/vouchers/apply") && "POST".equals(r.request().method()),
+              () -> page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Ap dung")).click());
+          assertThat(resp.status()).isEqualTo(422);
+          PlaywrightAssertions.assertThat(page.getByRole(AriaRole.ALERT))
+              .containsText("Ma khuyen mai da het han");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "UI hiện lỗi chung chung 'Đã có lỗi xảy ra' nhưng backend thực ra vừa trả `500 NullPointerException`":** Nếu chỉ assert có thông báo lỗi hiển thị mà không kiểm tra HTTP status `422` vs `500`, test sẽ cho qua một lỗi crash nghiêm trọng ở server!
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn lựa chọn Page Object hoặc cấu trúc tương đương để chia sẻ thao tác UI mà không che mất ý nghĩa nghiệp vụ ra sao?"
+        knowledge: "Nguyên tắc thiết kế Page Object Model (POM) hoặc mô hình hành động cấp cao: đóng gói chi tiết locator và thao tác kỹ thuật vào phương thức mang ngữ nghĩa nghiệp vụ rõ ràng, tránh đặt assertion ẩn sâu bên trong Page Object để bài test vẫn thể hiện mạch nghiệp vụ minh bạch."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng Page Object (hoặc Screenplay/Flow helpers) để **đóng gói chi tiết locator và thao tác DOM kỹ thuật**, đặt tên phương thức theo **ý định nghiệp vụ**, và giữ toàn bộ **assertion nghiệp vụ ở tầng test** thay vì giấu sâu trong Page Object.
+
+          **2. Nguyên tắc thiết kế Page Object sạch và dễ đọc:**
+          - **Tách trách nhiệm rõ:** Page Object chỉ cung cấp *hành động* (`submitShippingAddress(address)`) và *truy vấn trạng thái/locator* (`orderTotalText()`), không viết `assertThat(...)` nghiệp vụ ẩn bên trong.
+          - **Không để lộ locator thô ra ngoài:** Test không gọi `loginPage.usernameInput().fill(...)` chi tiết cho từng nút nếu đó là hành động trọn vẹn; nhưng cũng tránh tạo một hàm khổng lồ `doEntireCheckoutAndAssertEverything()` làm mất mạch test.
+          - **Tách thành phần dùng chung (UI Components):** Navbar, Modal xác nhận, DataTable nên tách thành component object riêng để tái sử dụng giữa nhiều trang.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          // Trong @Test: doc len thay ro ngay mach nghiep vu (Arrange - Act - Assert)
+          loginPage.loginAs(buyerEmail, buyerPass);
+          checkoutPage.applyCoupon("SALE20");
+          assertThat(checkoutPage.displayedDiscount()).isEqualTo("-200.000 đ");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "God Page Object" và "Assertion ẩn":** Khi một Page Object dài 1.500 dòng và chứa sẵn 20 lệnh `assert`, người đọc bài test không hiểu ca test đang chứng minh điều gì, và một chỉnh sửa nhỏ làm cả trăm test hỏng khó truy vết.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn tổ chức các bước và assertion để khi một test thất bại, người đọc xác định ngay hành động nào bị sai như thế nào?"
+        knowledge: "Cấu trúc bài kiểm thử theo Arrange-Act-Assert kết hợp phân đoạn bước rõ ràng (step logging/báo cáo từng chặng), viết thông điệp assertion giàu ngữ cảnh (kỳ vọng vs thực tế và hành động đang thực thi) và dừng ngay tại điểm sai lệch đầu tiên."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tổ chức mỗi ca test theo cấu trúc **Arrange – Act – Assert** phân đoạn thành các bước có nhãn nghiệp vụ rõ ràng (`Allure.step(...)` hoặc helper step), kèm **thông điệp assertion giàu ngữ cảnh** và thất bại nhanh tại chặng sai đầu tiên để báo cáo CI chỉ thẳng đúng bước lỗi.
+
+          **2. Các kỹ thuật giúp chẩn đoán tức thì khi test đỏ:**
+          - **Phân đoạn theo bước (Step Grouping):** Gắn tên bước đọc hiểu được cho người ngoài (`"Bước 2: Áp dụng mã giảm giá WELCOME10"`) để stack trace và báo cáo HTML hiện rõ đang dừng ở bước nào.
+          - **Assertion giàu ngữ cảnh:** Dùng AssertJ `.as("Trang thai don hang sau khi thanh toan the hop le")` hoặc web-first assertion của Playwright vốn tự in locator, expected, actual và log auto-wait.
+          - **Một mục tiêu kiểm chứng rõ ràng mỗi ca (Focused Assertion):** Tránh nhồi 5 kịch bản khác nhau vào cùng 1 `@Test` dài 10 phút; nếu một ca kiểm tra hậu điều kiện gồm 3 trường liên quan cùng 1 đối tượng, có thể dùng `SoftAssertions` để báo đủ các trường lệch của bước đó mà không bỏ sót.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          // Ket hop thong diep ngu canh ro rang khi assert du lieu sau buoc thanh toan
+          assertThat(orderApi.getStatus(orderId))
+              .as("Trang thai don %s sau khi xac nhan thanh toan the %s", orderId, maskedCard)
+              .isEqualTo("PAID");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "nuốt ngoại lệ hoặc dùng `try/catch` trả boolean":** Viết `assertTrue(checkoutPage.trySubmit())` khi `trySubmit` bắt hết exception và trả `false` sẽ làm báo cáo chỉ ghi `expected true but was false`, mất sạch nguyên nhân gốc là timeout hay sai locator!
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn so sánh Selenium và Playwright cho dự án Java dựa trên khả năng điều khiển trình duyệt, cơ chế chờ và hạ tầng CI ra sao?"
+        knowledge: "So sánh kiến trúc giữa Selenium WebDriver (chuẩn W3C WebDriver, hệ sinh thái driver và Selenium Grid phân tán rộng, tự cấu hình explicit wait) và Playwright Java (giao tiếp WebSocket song song với trình duyệt quản lý sẵn, auto-waiting tích hợp, BrowserContext nhẹ và trace viewer mạnh cho CI)."
+        answer: |
+          **1. Trả lời trực diện:**
+          **Playwright Java** vượt trội cho các ứng dụng web hiện đại cần chạy nhanh và ổn định trên CI nhờ giao tiếp WebSocket trực tiếp, auto-waiting, `BrowserContext` siêu nhẹ và Trace Viewer; trong khi **Selenium WebDriver** phù hợp khi cần chuẩn W3C rộng, hỗ trợ trình duyệt cũ/thiết bị thực tế hoặc hạ tầng Selenium Grid có sẵn.
+
+          **2. Bảng so sánh kiến trúc và vận hành CI:**
+
+          | Tiêu chí | Selenium WebDriver (Java) | Playwright Java |
+          | :--- | :--- | :--- |
+          | **Giao thức điều khiển** | Chuẩn W3C WebDriver (HTTP request-response cho từng lệnh; Selenium 4+ hỗ trợ thêm BiDi) | Giao tiếp hai chiều qua WebSocket (CDP/giao thức riêng với bản trình duyệt đi kèm) |
+          | **Cơ chế chờ** | Phải tự tổ chức `WebDriverWait`/`FluentWait` (dễ quên hoặc dùng sai) | Auto-waiting tích hợp sẵn cho action + web-first assertions tự retry |
+          | **Cô lập chạy song song** | Mỗi luồng thường phải mở một browser/session `WebDriver` riêng khá nặng | Một `Browser` chia sẻ nhiều `BrowserContext` tách biệt chỉ trong vài mili-giây |
+          | **Chẩn đoán trên CI** | Tự viết listener chụp ảnh, tự gom console/network log qua BiDi/proxy | Trace Viewer dựng sẵn timeline từng action, DOM snapshot, console và network |
+          | **Hạ tầng & Trình duyệt** | Cần quản lý browser + driver (Selenium Manager/Grid), hỗ trợ Safari thật & mobile Appium | Tự tải trình duyệt khớp phiên bản (Chromium, Firefox, WebKit), chạy tốt trong Docker CI |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Dự án Spring Boot + React mới triển khai trên GitHub Actions Docker container thường chọn **Playwright Java** để chạy song song nhiều `BrowserContext` và xuất `trace.zip` khi fail. Ngược lại, hệ thống ngân hàng phải test trên Safari thật trên macOS farm hoặc kết nối Appium mobile giữ **Selenium**.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "Playwright không bao giờ flaky":** Auto-waiting của Playwright giải quyết tốt lỗi race condition lúc tìm/bấm phần tử, nhưng nếu test thiết kế dữ liệu dùng chung hay không chờ tác vụ bất đồng bộ backend xong, Playwright vẫn flaky như thường.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn thiết kế kiểm thử trên nhiều trình duyệt hoặc kích thước màn hình sao cho bao phủ rủi ro thực tế mà không tăng số ca quá mức như thế nào?"
+        knowledge: "Chiến lược ma trận trình duyệt và kích thước màn hình dựa trên rủi ro (risk-based cross-browser matrix): dựa vào dữ liệu người dùng thực để chạy toàn bộ suite trên cấu hình chủ đạo và chọn lọc tập hành trình trọng yếu cho các engine hoặc breakpoint còn lại."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi không nhân toàn bộ bộ E2E cho tất cả trình duyệt và kích thước màn hình (tránh bùng nổ tổ hợp `N × M`), mà áp dụng **ma trận dựa trên rủi ro và dữ liệu truy cập thực tế**: chạy 100% suite trên cấu hình chủ đạo, và chỉ chạy tập hành trình trọng yếu trên các engine và viewport còn lại.
+
+          **2. Chiến lược ma trận đa trình duyệt & đa kích thước (Risk-Based Matrix):**
+          - **Dựa trên Analytics thực tế:** Xác định trình duyệt chiếm tỷ lệ người dùng cao nhất (thường Chromium Desktop) làm cấu hình chính chạy ở mỗi PR.
+          - **Tập Smoke cho Engine khác:** Chạy các luồng cốt lõi (đăng nhập, thanh toán, điều hướng chính) trên WebKit (Safari) và Firefox ở lịch chạy trước release hoặc nightly để bắt lỗi tương thích CSS/Web API (như cookie, date input, Flexbox/Grid).
+          - **Breakpoint đại diện thay vì mọi độ phân giải:** Chọn 2–3 kích thước đại diện (`1440x900` desktop và `390x844` mobile viewport) cho những luồng có bố cục thay đổi mạnh (menu thu gọn, bảng chuyển sang thẻ).
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Full E2E (25 ca): `Chromium Desktop 1280x720` trên mỗi PR.
+          - Cross-browser & Responsive Smoke (5 ca cốt lõi): `WebKit Desktop` + `Chromium Mobile 390x844` chạy ở pipeline Merge/Nightly.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "dùng viewport nhỏ để test như thiết bị di động thật":** Thay đổi kích thước cửa sổ trên Desktop Chromium bắt tốt lỗi responsive layout nhưng không mô phỏng hoàn toàn Safari iOS (cơ chế keyboard ảo, `100vh`, chính sách cookie ITP). Với rủi ro mobile Safari cao, cần kết hợp chạy WebKit hoặc device cloud cho tập smoke.
+        readmeRelated:
+          anchorList: []
+  - groupID: 4
+    groupName: Chẩn đoán lỗi và xử lý flaky test
+    questions:
+      - index: 0
+        question: "Bạn phân biệt lỗi ứng dụng với lỗi môi trường, lỗi mạng và lỗi automation khi một E2E test thất bại như thế nào?"
+        knowledge: "Quy trình phân loại nguyên nhân gốc rễ (failure triage) bằng đối chiếu chéo: kiểm tra mã trạng thái HTTP và log backend/DB để nhận diện lỗi ứng dụng; kiểm tra tình trạng dịch vụ, DNS, timeout kết nối để tách lỗi môi trường/mạng; và đối chiếu DOM thực tế cùng bước tương tác để xác định lỗi kịch bản automation."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi một E2E test thất bại, tôi đối chiếu chéo theo thứ tự **mạng/HTTP → log backend → DOM & trace trình duyệt** để tách bạch lỗi thật của ứng dụng, sự cố môi trường/mạng hay lỗi của chính kịch bản automation.
+
+          **2. Bảng phân loại nhanh nguyên nhân gốc rễ (Failure Triage):**
+
+          | Loại lỗi | Dấu hiệu nhận diện chính | Bằng chứng kiểm chứng |
+          | :--- | :--- | :--- |
+          | **Lỗi ứng dụng (App Bug)** | API trả `500`/`400` bất thường, console báo `Uncaught TypeError`, dữ liệu DB sai | Trace network, stack trace log backend, screenshot đúng màn hình nghiệp vụ |
+          | **Lỗi môi trường / mạng** | `ERR_CONNECTION_REFUSED`, `502/503`, DNS fail, DB container chưa ready | Health check container, log proxy/ingress, thời điểm lỗi xảy ra đồng loạt nhiều ca |
+          | **Lỗi automation** | Backend trả `200` đúng dữ liệu nhưng test báo `TimeoutError waiting for locator` | DOM snapshot cho thấy UI đổi text/selector hoặc test click quá sớm trước render |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Test thanh toán fail ở bước bấm nút *Xác nhận*: mở Playwright Trace thấy request `POST /api/payments` trả `500` kèm `NullPointerException` trong log backend → đây chắc chắn là **lỗi ứng dụng**, không phải lỗi locator hay mạng.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "đổ lỗi ngay cho flaky test":** Nếu thấy nút *Xác nhận* không hiện rồi tắt vội test hay bấm rerun cho xanh, đội có thể bỏ lọt lỗi `500` âm thầm ở API phía sau. Luôn kiểm tra tab Network và Console trước khi kết luận do automation.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn thu thập screenshot, trace, video, console log và network log thế nào để điều tra lỗi mà không làm lộ dữ liệu bí mật?"
+        knowledge: "Cơ chế gắn hook thu thập bằng chứng tự động khi ca test thất bại (ảnh chụp màn hình, Playwright trace/video, browser console và network/HAR log) đi kèm chính sách lọc và che giấu dữ liệu nhạy cảm (masking header `Authorization`, token, mật khẩu, PII) trước khi xuất artifact lên CI."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chỉ giữ lại các bằng chứng nặng (screenshot, trace, video, console/network log) **khi bài test thất bại (`retain-on-failure`)**, và áp dụng chính sách **che giấu/lọc dữ liệu nhạy cảm (secret masking)** cho header, token và trường PII trước khi tải artifact lên CI.
+
+          **2. Cơ chế thu thập bằng chứng an toàn:**
+          - **Thu thập có điều kiện:** Cấu hình hook khi test fail lưu `trace.zip`, screenshot cuối, browser console errors và failed network requests; test pass thì xóa bỏ để tiết kiệm dung lượng CI.
+          - **Lọc bí mật trước khi ghi/xuất:**
+            - Không dùng dữ liệu khách hàng thật; mật khẩu test nạp qua CI secret và bật masking trên log CI.
+            - Khi xuất HAR/network log, lọc bỏ hoặc thay bằng `***` các header `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` và các trường nhạy cảm như `password`, `cardNumber` trong body.
+            - Giới hạn thời gian lưu artifact trên CI (ví dụ 7–14 ngày).
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java `retain-on-failure` + masking log):**
+          ```java
+          context.tracing().start(new Tracing.StartOptions()
+              .setScreenshots(true).setSnapshots(true).setSources(true));
+          // Trong @AfterEach / TestWatcher neu test that bai:
+          if (testFailed) {
+              context.tracing().stop(new Tracing.StopOptions().setPath(tracePath));
+          } else {
+              context.tracing().stop(); // Pass -> khong ghi file trace
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "lưu Playwright Trace chứa nguyên cookie/JWT session của admin vào public CI artifact":** Ở các repo mã nguồn mở hoặc nhiều người truy cập CI log, file `trace.zip` hoặc HAR lưu nguyên header `Authorization` có thể bị dùng lại nếu tài khoản test có quyền cao. Luôn dùng tài khoản test cô lập quyền tối thiểu và xóa/mask token nhạy cảm.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn phát hiện flaky test bằng những dấu hiệu và số liệu nào thay vì chỉ dựa trên một lần chạy thất bại?"
+        knowledge: "Các chỉ dấu định lượng tính bất định (flakiness): tỷ lệ pass-on-retry trên cùng một commit, tần suất thất bại ngắt quãng qua nhiều lần chạy, độ tương quan với worker/tài nguyên, và phân biệt mẫu lỗi do race condition/timeout với hồi quy ổn định do thay đổi mã nguồn."
+        answer: |
+          **1. Trả lời trực diện:**
+          Một lần chạy thất bại chưa chứng minh được test bị flaky hay code bị lỗi thật; tôi nhận diện flaky test thông qua **dữ liệu lịch sử trên cùng một commit** — đặc biệt là tỷ lệ **pass-on-retry**, mẫu lỗi ngắt quãng giữa các lần chạy và mức độ tương quan với tải CPU/chạy song song.
+
+          **2. Các dấu hiệu và chỉ số định lượng flaky test:**
+          - **Tỷ lệ Pass-on-Retry:** Lần 1 fail nhưng chạy lại trên đúng commit đó (không sửa code) lại pass → dấu hiệu rõ nhất của flakiness.
+          - **Flaky Rate theo ca test:** `Số lần vừa fail vừa pass trên cùng commit / Tổng số lần chạy` qua cửa sổ 7–14 ngày (ví dụ `> 1%` cần đưa vào diện theo dõi/cách ly).
+          - **Mẫu lỗi đặc trưng:** Lỗi xảy ra không đồng nhất ở cùng assertion nghiệp vụ mà hay rơi vào `TimeoutError`, `StaleElementReferenceException`, hoặc chỉ xuất hiện khi chạy song song nhiều worker trên CI.
+          - **So sánh kết quả trên nhánh `main` sạch:** Nhiều PR không liên quan cùng fail ở đúng một ca test chứng tỏ ca đó đang bị flaky hoặc môi trường chia sẻ bị nhiễu.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Dùng lệnh chạy lặp để tái hiện xác suất flaky: chạy riêng ca nghi ngờ `10–20` lần liên tiếp hoặc chạy song song trong container giới hạn CPU (`--cpus=2`); nếu pass 17/20 lần và fail 3/20 lần ở bước chờ spinner → xác nhận 100% là race condition flaky.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "gắn mác flaky cho mọi lỗi ngắt quãng ở tầng backend":** Đôi khi ứng dụng thật có race condition (ví dụ deadlock DB hoặc cache stale ngẫu nhiên) khiến test fail 1/10 lần! Cần điều tra nguyên nhân thay vì vội xóa hay bỏ qua ca test.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn loại bỏ phụ thuộc vào thứ tự chạy khi một E2E test chỉ thành công sau khi test khác đã chạy ra sao?"
+        knowledge: "Nguyên tắc độc lập thứ tự chạy (order independence): truy vết trạng thái dùng chung bị rò rỉ (dữ liệu DB, session/cookie, cache, biến tĩnh), chạy đảo ngẫu nhiên thứ tự thực thi để phơi bày phụ thuộc ẩn và đưa toàn bộ tiền điều kiện vào bước thiết lập riêng của từng ca."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi loại bỏ phụ thuộc thứ tự bằng cách buộc mỗi ca E2E **tự thiết lập toàn bộ tiền điều kiện của riêng mình** trong cô lập (`BrowserContext` và dữ liệu riêng), tách khỏi mọi biến static hoặc trạng thái sót lại từ ca trước, và kiểm chứng bằng chạy đơn lẻ hoặc chạy theo thứ tự ngẫu nhiên.
+
+          **2. Các bước truy vết và triệt tiêu phụ thuộc thứ tự:**
+          - **Bước 1 — Tái hiện cô lập:** Chạy riêng lẻ đúng ca nghi vấn (`mvn test -Dtest=MyE2ETest#shouldApproveOrder`) trên môi trường sạch; nếu ca đó fail khi đứng một mình, chứng tỏ nó đang ăn ké dữ liệu/session của ca trước.
+          - **Bước 2 — Truy vết 3 nguồn rò rỉ thường gặp:**
+            1. *Dữ liệu DB dùng chung:* Ca A tạo sản phẩm `SKU-SHARED`, ca B sửa hoặc xóa nó.
+            2. *Trạng thái trình duyệt:* Dùng chung 1 `WebDriver` / `BrowserContext` giữa nhiều test nên ca B ăn ké cookie đăng nhập của ca A.
+            3. *Biến static trong code test:* Lưu `static String createdOrderId` truyền ngầm giữa các `@Test`.
+          - **Bước 3 — Khắc phục & Ngăn tái diễn:** Đưa bước tạo dữ liệu riêng vào từng ca (hoặc `@BeforeEach`), tạo `BrowserContext` mới cho mỗi ca và bật `MethodOrderer.Random` trong JUnit 5.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Thay vì để `test1_createUser()` tạo `test@example.test` rồi `test2_loginUser()` đăng nhập bằng user đó, mỗi ca gọi `apiHelper.createUniqueUser()` riêng và mở `BrowserContext` riêng → chạy `test2` trước hay sau `test1` đều pass.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy dùng `@TestMethodOrder(MethodOrderer.OrderAnnotation.class)` cho các ca test độc lập:** Dùng `@Order(1)`, `@Order(2)` để che giấu sự phụ thuộc lẫn nhau sẽ làm hỏng hoàn toàn khả năng chạy song song (sharding) trên CI. Chỉ gộp thành 1 kịch bản hành trình duy nhất nếu các bước thực sự là một user journey liền mạch.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn chẩn đoán kịch bản chỉ flaky trên CI bằng cách so sánh tốc độ máy, tài nguyên, đồng hồ và môi trường trình duyệt như thế nào?"
+        knowledge: "Phân tích sai biệt giữa máy cá nhân và runner CI: tài nguyên CPU/RAM bị giới hạn làm chậm render và phản hồi mạng (lộ race condition), kích thước viewport headless mặc định khác biệt, sai lệch múi giờ/locale/font hệ thống và cách dùng trace timeline hoặc giới hạn tài nguyên để tái hiện."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi kịch bản chỉ flaky trên CI mà xanh ở máy cá nhân, tôi so sánh **4 yếu tố sai biệt môi trường** (tài nguyên CPU/RAM, chế độ headless/viewport, múi giờ/locale và tốc độ mạng dịch vụ) rồi tái hiện lại ngay ở local bằng Docker giới hạn tài nguyên kết hợp đọc Playwright Trace timeline.
+
+          **2. Bốn nguyên nhân sai biệt phổ biến giữa Local và CI:**
+
+          | Yếu tố | Máy cá nhân (Laptop) | Runner CI (Docker) | Hậu quả hay gặp |
+          | :--- | :--- | :--- | :--- |
+          | **CPU / RAM** | 8–16 cores, SSD nhanh | 2 vCPU chia sẻ, bị throttle khi chạy song song | JS hydrate/render chậm hơn làm lộ race condition hoặc timeout bước |
+          | **Trình duyệt & Viewport** | Headed, màn hình lớn (`1440x900`) | Headless mặc định nhỏ (`1280x720` hoặc `800x600`) | Nút bị thanh menu che khuất, cuộn trang khác hoặc layout chuyển mobile |
+          | **Múi giờ / Locale / Font** | `Asia/Ho_Chi_Minh`, có font đầy đủ | `UTC`, `en_US`, thiếu font tiếng Việt/CJK | Lệch ngày qua nửa đêm, khác định dạng dấu `,`/`.` hoặc sai kích thước render |
+          | **Vòng đời mạng & DB** | Localhost độ trễ `< 1ms` | Qua container bridge, nhiều service khởi động cùng lúc | Request đầu chậm hơn ngưỡng chờ cứng |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Tái hiện ở local bằng đúng image Playwright CI với giới hạn CPU: `docker run --rm --cpus=1.5 -m 2g -e TZ=UTC ...` và mở `trace.zip` để xem chính xác mili-giây nào UI chưa kịp render xong trước khi hành động chạy.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tăng bừa mọi timeout lên 60s để hết đỏ trên CI":** Tăng timeout vô tội vạ chỉ che triệu chứng hoặc làm pipeline treo rất lâu khi có lỗi thật. Cần xem trace timeline để biết do nút render chậm hay do test thiếu bước chờ API/hydration.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn thiết kế assertion cho kết quả bất đồng bộ như email gửi đi hoặc hàng đợi xử lý mà không chờ vô hạn ra sao?"
+        knowledge: "Kỹ thuật kiểm chứng bất đồng bộ bằng polling có giới hạn (bounded polling như `Awaitility` hoặc vòng lặp có khoảng nghỉ, backoff và timeout tổng) đối chiếu trạng thái cuối của hàng đợi/tác vụ nền/hộp thư test, đồng thời báo rõ trạng thái quan sát được cuối cùng khi hết thời gian chờ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi dùng kỹ thuật **bounded polling** (như thư viện `Awaitility` trong Java) với **thời gian chờ tối đa (timeout)** và **chu kỳ kiểm tra (poll interval)** hợp lý để liên tục truy vấn trạng thái đích cho tới khi thỏa mãn hoặc hết hạn kèm thông báo lỗi rõ ràng.
+
+          **2. Nguyên tắc thiết kế bounded polling cho kết quả bất đồng bộ:**
+          - **Không dùng `Thread.sleep(10_000)`:** Chờ cứng vừa lãng phí thời gian nếu worker xong sau `300ms`, vừa fail oan nếu worker mất `10.5s`.
+          - **Tách `atMost` và `pollInterval`:** Ví dụ `atMost(15s)` và `pollInterval(500ms)` (kèm `pollDelay` ngắn nếu cần), tránh spam liên tục mỗi 1ms làm nghẽn API/DB test.
+          - **Bỏ qua lỗi tạm thời có chọn lọc & in trạng thái cuối:** Khi timeout hết hạn, thông báo lỗi phải nêu rõ điều kiện đang chờ và giá trị quan sát được gần nhất (chẳng hạn trạng thái vẫn là `QUEUED` thay vì `SENT`).
+
+          **3. Ví dụ minh họa cụ thể (Awaitility trong Java):**
+          ```java
+          Awaitility.await("Cho email xac nhan don hang " + orderId)
+              .atMost(Duration.ofSeconds(15))
+              .pollInterval(Duration.ofMillis(500))
+              .untilAsserted(() -> {
+                  var emails = mailTestClient.findByRecipient(buyerEmail);
+                  assertThat(emails).anySatisfy(mail ->
+                      assertThat(mail.subject()).contains("Xac nhan don " + orderId));
+              });
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "bắt lỗi assertion ở lần poll đầu tiên":** Nếu viết hàm gọi `assertThat` bên trong `.until(...)` mà không dùng `.untilAsserted(...)` (hoặc không `ignoreExceptions`), `AssertionError` ở mili-giây đầu tiên có thể làm test thất bại ngay lập tức thay vì tiếp tục poll chờ worker xử lý xong!
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xử lý dữ liệu có tính thời gian hoặc múi giờ để tránh E2E test thất bại ở các ngày đặc biệt như thế nào?"
+        knowledge: "Các rủi ro biên thời gian (chuyển ngày nửa đêm giữa UTC và giờ địa phương, cuối tháng, năm nhuận, đổi giờ mùa hè DST); nguyên tắc chuẩn hóa múi giờ (ISO-8601/UTC), tính mốc ngày tương đối an toàn hoặc kiểm soát đồng hồ/múi giờ nhất quán giữa trình duyệt và dịch vụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chuẩn hóa **múi giờ cố định** cho cả trình duyệt (`BrowserContext` timezoneId) lẫn dữ liệu đầu vào theo **ISO-8601/UTC**, tính ngày tương đối bằng `java.time` thay vì cộng chuỗi/30 ngày thủ công, và cố định đồng hồ kiểm thử (`page.clock()` hoặc mock thời gian) cho các ca nhạy cảm với biên ngày/DST.
+
+          **2. Bốn bẫy thời gian hay làm E2E fail vào ngày đặc biệt:**
+          - **Lệch múi giờ giữa Browser và Backend:** Laptop ở `UTC+7`, CI ở `UTC` → `23:30 UTC` là ngày hôm sau ở Việt Nam; chọn "hôm nay" trên lịch UI có thể lệch ngày so với API backend.
+          - **Cộng ngày thủ công (`today + 1` hoặc `month + 1`):** Vào ngày 31/01 hoặc 28/02 năm nhuận, cộng tháng/ngày không qua `LocalDate.plusMonths(1)` dễ sinh ngày không hợp lệ.
+          - **Ngày hết hạn cố định trong fixture:** Hardcode `"2026-12-31"` khiến toàn bộ test thẻ/voucher tự động gãy vào ngày 01/01/2027.
+          - **Chuyển giờ mùa hè (DST):** Ngày có `23` hoặc `25` giờ làm phép cộng `24h` bị lệch lịch 1 ngày.
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java cố định timezone & locale cho BrowserContext):**
+          ```java
+          BrowserContext context = browser.newContext(new Browser.NewContextOptions()
+              .setTimezoneId("Asia/Ho_Chi_Minh")
+              .setLocale("vi-VN"));
+          // Dung java.time tinh ngay tuong lai an toan thay cho ngay co dinh:
+          String futureExpiry = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(30).toString();
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tạo khoảng thời gian giao dịch ngay lúc `23:59:58`":** Khi test chạy qua đúng giây chuyển giao nửa đêm, `LocalDate.now()` lúc Arrange khác `LocalDate.now()` lúc Assert sau đó 3 giây. Với ca phụ thuộc ngày hiện tại, nên cố định đồng hồ hoặc kiểm chứng theo khoảng thời gian (`Instant` / dung sai) thay vì so sánh cứng ngày lịch tại ranh giới nửa đêm.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn xử lý nội dung giao diện thay đổi theo ngôn ngữ hoặc địa phương mà vẫn xác nhận đúng hành vi nghiệp vụ ra sao?"
+        knowledge: "Cách tách biệt chiến lược định vị và kiểm chứng khỏi chuỗi văn bản dịch thuật: dùng `data-testid`, mã lỗi/khóa định danh hoặc chuẩn hóa định dạng số/ngày theo locale được ghim cố định cho phiên kiểm thử thay vì so khớp cứng câu chữ giao diện."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi tách kiểm chứng hành vi E2E khỏi chi tiết dịch thuật bằng cách **ghim cố định `locale` cho `BrowserContext`**, ưu tiên **định vị qua `data-testid` / thuộc tính ổn định** khi UI đa ngôn ngữ, và kiểm chứng **cấu trúc/mã lỗi/giá trị số đã chuẩn hóa** thay vì phụ thuộc vào câu chữ dài dễ thay đổi.
+
+          **2. Chiến lược kiểm thử trên UI đa ngôn ngữ & đa vùng (i18n/l10n):**
+          - **Ghim Locale cho bộ test chức năng:** Truyền tường minh `setLocale("en-US")` hoặc `"vi-VN"` (và header `Accept-Language`) khi tạo `BrowserContext` để tránh runner OS mặc định làm nhảy ngôn ngữ hay đổi dấu thập phân (`,` vs `.`).
+          - **Định vị độc lập với bản dịch:** Dùng `data-testid` cho các nút/vùng nội dung thay đổi theo ngôn ngữ; chỉ dùng `getByRole` theo text khi locale đã được khóa cố định.
+          - **Kiểm chứng hành vi thay vì so khớp cứng văn bản copywriting:** Kết hợp kiểm tra mã lỗi/trạng thái từ API hoặc dữ liệu số/mã đơn hàng hiển thị trên UI thay vì toàn bộ câu văn dài dễ bị bộ phận sản phẩm chỉnh sửa từ ngữ.
+          - **Tách riêng bộ kiểm thử i18n:** Chỉ chạy 1–2 ca chuyên biệt kiểm tra chuyển đổi ngôn ngữ (EN ↔ VI) và định dạng tiền tệ/ngày giờ theo locale.
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          BrowserContext viContext = browser.newContext(new Browser.NewContextOptions().setLocale("vi-VN"));
+          // Dinh vi bang data-testid de khong vo khi doi ban dich nut bam hoac thong bao
+          page.getByTestId("submit-order-btn").click();
+          PlaywrightAssertions.assertThat(page.getByTestId("order-code")).containsText(orderId);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "so khớp cứng định dạng tiền tệ/ngày như `1,000.00` vs `1.000,00`":** Nếu trình duyệt chạy trên locale khác hoặc hệ thống hỗ trợ nhiều vùng, formatter của `Intl.NumberFormat` thay đổi dấu chấm và phẩy. Ghim `locale` tường minh trong `BrowserContext` sẽ triệt tiêu lỗi sai khác định dạng này.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn quyết định khi nào nên retry một E2E test và cách ghi nhận thất bại ban đầu để tránh che giấu lỗi thật như thế nào?"
+        knowledge: "Nguyên tắc retry có kiểm soát: chỉ bật retry giới hạn cho nhiễu hạ tầng tạm thời ở CI, bắt buộc lưu nguyên trace/log của lần thất bại đầu tiên, gắn nhãn theo dõi flaky và đặt ngưỡng cảnh báo xử lý tận gốc thay vì dùng retry để che lỗi sản phẩm."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chỉ bật retry ở mức **tối đa 1–2 lần trên CI** như một lớp đệm chống nhiễu hạ tầng tạm thời, nhưng bắt buộc **lưu giữ nguyên trace/log của lần thất bại đầu tiên** và đánh dấu ca đó là `FLAKY` trong báo cáo để điều tra triệt để chứ không dùng retry để che giấu lỗi.
+
+          **2. Quy tắc sử dụng Retry có kỷ luật:**
+          - **Khi nào KHÔNG nên retry:** Khi phát triển/debug ở máy cá nhân (tắt retry để lỗi lộ ngay 100%) hoặc với các ca kiểm tra luồng tài chính/bảo mật quan trọng nếu chưa rõ nguyên nhân gốc.
+          - **Khi nào cho phép retry trên CI:** Chỉ bật `retries = 1` (hoặc `2`) ở tầng runner CI nhằm tránh nghẽn merge PR bởi sự cố mạng thoáng qua hoặc container spike.
+          - **Bắt buộc lưu dấu thất bại lần đầu:** Nếu lần 1 fail và lần 2 pass, báo cáo CI phải phân loại ca đó vào trạng thái **Flaky / Warning** (chứ không gộp thành Passed vô điều kiện) và đính kèm `trace-attempt-1.zip` để team sửa tận gốc.
+
+          **3. Ví dụ minh họa cụ thể (Maven Surefire retry + theo dõi):**
+          ```bash
+          # Chay CI cho phep toi da 1 lan thu lai khi loi ha tang, nhung bao cao rieng flakyTests
+          ./mvnw verify -Dsurefire.rerunFailingTestsCount=1
+          ```
+          Trong báo cáo XML/Allure, những ca xuất hiện thẻ `<flakyFailure>` được đẩy vào bảng theo dõi nợ kỹ thuật hàng tuần; nếu một ca flaky vượt ngưỡng (ví dụ > 3 lần/tuần), đưa vào diện sửa hoặc cách ly ngay.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "bật `rerunFailingTestsCount=3` và coi mọi test pass-on-retry là khỏe mạnh":** Việc đó khiến **race condition thật ở ứng dụng** (chỉ xảy ra 20–30% số lần bấm) gần như chắc chắn vượt qua cả 3 lần retry (`1 - 0.3^3 = 97.3%` pass!) và lọt thẳng lên production.
+        readmeRelated:
+          anchorList: []
+  - groupID: 5
+    groupName: Tích hợp E2E vào CI/CD và kiểm soát chất lượng pipeline
+    questions:
+      - index: 0
+        question: "Bạn xác định các luồng nào nên được chạy ở mỗi pull request và luồng nào phù hợp với lịch chạy ban đêm như thế nào?"
+        knowledge: "Nguyên lý tối ưu vòng phản hồi CI (feedback loop): giữ tập smoke và hành trình cốt lõi ngắn, độ ổn định cao chạy trên mỗi pull request để bảo vệ nhanh; đẩy bộ hồi quy mở rộng, kiểm thử đa trình duyệt hoặc kịch bản tốn thời gian sang lịch chạy ban đêm (nightly) hoặc trước phát hành."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi phân tầng lịch chạy theo **tốc độ phản hồi và rủi ro**: giữ một tập **smoke & luồng doanh thu cốt lõi** chạy nhanh (thường `< 5–8 phút`, độ ổn định cao) ở mỗi Pull Request, còn **hồi quy mở rộng, đa trình duyệt và các kịch bản tải/chờ dài** đẩy sang lịch chạy ban đêm (nightly) hoặc cổng trước release.
+
+          **2. Bảng phân tầng chạy E2E trong CI/CD:**
+
+          | Giai đoạn Pipeline | Tập kịch bản chạy | Mục tiêu & Ngưỡng thời gian |
+          | :--- | :--- | :--- |
+          | **Pull Request (PR Gate)** | Smoke + 3–5 Critical Journeys trên trình duyệt chính (Chromium) | Chặn hỏng luồng sống còn trước khi merge; tổng thời lượng `< 5–8 phút` |
+          | **Merge vào `main` / Pre-release** | Full critical regression + kiểm tra tích hợp dịch vụ thật/sandbox | Xác nhận an toàn tích hợp liên dịch vụ trước khi đóng gói phát hành |
+          | **Nightly (Định kỳ ban đêm)** | Toàn bộ E2E + Cross-browser (WebKit/Firefox) + kịch bản dài | Phát hiện sớm lỗi tương thích, rò rỉ bộ nhớ, edge case theo ngày mà không làm nghẽn dev ban ngày |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Trên PR: chạy `@Tag("smoke")` (`Đăng nhập`, `Tạo đơn & thanh toán`, `Hủy đơn`) mất 4 phút.
+          - Lúc 02:00 sáng hàng ngày: chạy toàn bộ `@Tag("regression")` trên Chromium + WebKit + kích thước mobile mất 25 phút và gửi cảnh báo Slack nếu có ca mới fail.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "đưa cả 200 ca E2E chạy 40 phút vào mọi PR":** Lập trình viên phải chờ gần một tiếng mới merge được 1 dòng sửa nhỏ → đội sẽ tìm cách tắt E2E hoặc bỏ qua kiểm tra, làm mất tác dụng bảo vệ chất lượng.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn tổ chức chạy song song E2E trong CI với giới hạn trình duyệt, dữ liệu và dịch vụ phụ thuộc ra sao?"
+        knowledge: "Kỹ thuật phân mảnh bộ kiểm thử (test sharding dựa trên thời lượng lịch sử) kết hợp kiểm soát mức độ đồng thời (concurrency cap) phù hợp với năng lực container trình duyệt, pool kết nối cơ sở dữ liệu và giới hạn tải của các dịch vụ phụ thuộc."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi chia tải E2E thành nhiều **shard cân bằng theo thời lượng chạy lịch sử** trên các runner CI, đồng thời đặt **trần song song (concurrency cap)** phù hợp với CPU/RAM container trình duyệt, DB connection pool và rate-limit của dịch vụ phụ thuộc để tăng tốc mà không tự làm sập môi trường test.
+
+          **2. Ba yếu tố cần cân đối khi song song hóa E2E:**
+          - **Phân mảnh theo thời lượng (Duration-based Sharding):** Chia các ca E2E thành `N` shard sao cho tổng thời gian chạy mỗi shard xấp xỉ nhau (tránh shard 1 xong trong 1 phút còn shard 2 ôm toàn test nặng chạy 10 phút).
+          - **Giới hạn đồng thời theo tài nguyên trình duyệt:** Mỗi trình duyệt Chromium headless tốn ~`300–600 MB` RAM và 1–2 CPU khi render nặng; trong container 4 vCPU / 8 GB RAM thường giới hạn tối đa `2–4` luồng trình duyệt đồng thời.
+          - **Cô lập dữ liệu & bảo vệ backend test:** Mỗi shard/worker dùng tập tài khoản/dữ liệu riêng và kiểm tra giới hạn connection pool DB hoặc rate-limit sandbox đối tác để tránh lỗi `429 Too Many Requests` hay `Too many connections`.
+
+          **3. Ví dụ minh họa cụ thể (GitHub Actions Matrix Sharding với JUnit 5):**
+          ```yaml
+          strategy:
+            fail-fast: false
+            matrix:
+              shard: [1, 2, 3, 4]
+          steps:
+            - run: ./mvnw verify -Dgroups=e2e -Djunit.jupiter.execution.parallel.config.fixed.parallelism=2 -Dshard=${{ matrix.shard }}/4
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tăng số worker lên 16 trên 1 máy 4 core":** Bật quá nhiều trình duyệt đồng thời gây nghẽn CPU (CPU starvation) và hoán đổi bộ nhớ, làm tất cả mọi ca đều chậm gấp 5 lần và đồng loạt hết timeout!
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn thiết kế bước chờ readiness của ứng dụng và cơ sở dữ liệu trước khi khởi động E2E test trong pipeline như thế nào?"
+        knowledge: "Cơ chế kiểm tra trạng thái sẵn sàng (health check và readiness probe) trong CI: xác nhận cổng dịch vụ, endpoint `/health`/`/ready`, hoàn tất migration cơ sở dữ liệu và nạp dữ liệu khởi tạo thông qua polling có giới hạn thời gian trước khi khởi chạy bộ kiểm thử."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi không bao giờ dùng `sleep 30` để đợi server khởi động trên CI; thay vào đó, tôi thiết kế bước **readiness gate** poll theo chu kỳ các endpoint `/health/ready` của backend, trạng thái `healthy` của container DB (kèm hoàn tất migration + seed dữ liệu) và kiểm tra trang frontend trả `200 OK` trong một timeout giới hạn trước khi khởi chạy E2E.
+
+          **2. Chuỗi readiness cần xác nhận trước khi chạy ca E2E đầu tiên:**
+          1. **Database & Message Broker:** Container PostgreSQL/Redis vượt qua `pg_isready` / healthcheck thật.
+          2. **Schema Migration & Seed Data:** Job Flyway/Liquibase và bước nạp seed kết thúc với exit code `0`.
+          3. **Backend Readiness (không chỉ Liveness):** Endpoint `/actuator/health/readiness` (hoặc `/ready`) trả `200 UP` chứng tỏ kết nối DB và bean khởi tạo đã sẵn sàng nhận request.
+          4. **Frontend / Reverse Proxy:** Proxy định tuyến tới giao diện trả `200` và asset chính tải được.
+
+          **3. Ví dụ minh họa cụ thể (Shell polling trong CI trước khi chạy Maven/Gradle E2E):**
+          ```bash
+          timeout 90s bash -c '
+            until curl -sf http://localhost:8080/actuator/health/readiness | grep -q "UP" \
+               && curl -sf http://localhost:3000/ >/dev/null; do
+              sleep 2
+            done
+          '
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra cổng TCP mở (`nc -z localhost 8080`) hoặc endpoint `/health/liveness`":** Cổng TCP có thể đã mở hoặc liveness trả `200` trong khi Flyway vẫn đang chạy migration hoặc connection pool chưa sẵn sàng, làm 3 test đầu tiên chết đồng loạt với `503`/`500`.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn xác định timeout cho từng bước, từng ca và toàn bộ bộ kiểm thử E2E dựa trên dữ liệu đo đạc nào?"
+        knowledge: "Thiết lập ngưỡng timeout phân tầng (mức thao tác/assertion, mức ca kiểm thử và mức job pipeline) dựa trên phân phối thời gian chạy thực tế trên CI (chẳng hạn p95/p99 cộng biên an toàn), tránh quá ngắn gây flaky hoặc quá dài làm treo tài nguyên CI."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thiết lập timeout **phân tầng rõ ràng (Action/Assertion → Test Case → CI Job)** dựa trên **phân phối thời gian chạy đo được thực tế trên chính runner CI (`p95`/`p99` + biên an toàn)** thay vì đoán mò hoặc đặt đồng loạt 60 giây cho mọi thứ.
+
+          **2. Ba tầng timeout và cách căn chỉnh theo số liệu:**
+
+          | Tầng Timeout | Giá trị tham chiếu điển hình | Căn cứ thiết lập |
+          | :--- | :--- | :--- |
+          | **Tầng 1 — Action / Web-first Assertion** | `5s – 10s` (navigation `15s – 30s`) | Dựa trên `p99` thời gian phản hồi API + render UI trên CI cộng biên `2–3x` |
+          | **Tầng 2 — Một Test Case (`@Timeout`)** | `45s – 90s` | Tổng thời gian trung bình các bước + buffer để 1 ca bị kẹt không chiếm worker mãi |
+          | **Tầng 3 — Toàn bộ Job CI (`timeout-minutes`)** | `15 – 25 phút` | Bằng `p95` tổng thời gian chạy của shard + `30–50%` dự phòng, tránh treo runner nhiều giờ |
+
+          **3. Ví dụ minh họa cụ thể (JUnit 5 + Playwright Java):**
+          ```java
+          @Timeout(value = 60, unit = TimeUnit.SECONDS) // Tran cung cho ca test case
+          @Test
+          void shouldCompleteCheckoutFlow() {
+              page.setDefaultTimeout(10_000); // Action va locator mac dinh toi da 10s
+              // ...
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "Action Timeout lớn hơn Test Case Timeout":** Nếu 1 ca có 5 bước, mỗi bước set action timeout `30s` còn test case timeout `45s`, thì khi bước 1 và bước 2 hơi chậm, test bị cắt ngang giữa chừng với lỗi timeout khó hiểu ở mức JUnit trước khi Playwright kịp báo locator nào đang chờ! Luôn giữ `Job Timeout >> Test Case Timeout >> Action Timeout`.
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn cân bằng thời lượng pipeline và mức bao phủ nghiệp vụ khi số lượng bài kiểm thử E2E tăng lên như thế nào?"
+        knowledge: "Chiến lược kiểm soát quy mô bộ E2E: đẩy các trường hợp biên và tổ hợp chi tiết xuống tầng unit, integration hoặc API test; giữ E2E tập trung vào hành trình tích hợp trọng yếu, kết hợp chạy song song, thiết lập trạng thái qua API và rà soát loại bỏ trùng lặp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Khi số lượng E2E tăng làm chậm pipeline, tôi giải quyết bằng cách **hạ tầng (shift down) các ca biên/tổ hợp xuống API & Unit test**, dùng **API setup + storage state** cho phần còn lại, **loại bỏ ca trùng lặp**, và chỉ phân mảnh song song (sharding) sau khi bộ test đã gọn sạch.
+
+          **2. Bốn đòn bẩy cân bằng tốc độ và độ phủ:**
+          - **Shift-down về đúng tầng tháp kiểm thử:** Nếu đã có 1 ca E2E UI chứng minh form thanh toán gửi đúng request và hiển thị lỗi, 12 quy tắc validation còn lại (thẻ hết hạn, sai CVV, hạn mức ngày...) chuyển xuống API/Unit test chạy trong 50ms.
+          - **API Setup & Reuse Auth State:** Chuẩn bị dữ liệu và đăng nhập bằng API, tiết kiệm 30–60% thời gian thao tác UI lặp lại.
+          - **Gộp hoặc tỉa bớt trùng lặp:** Rà soát định kỳ các ca mới thêm xem có kiểm chứng lại cùng một đường đi không; gộp các bước nhỏ cùng một hành trình hoặc xóa ca có giá trị rủi ro thấp.
+          - **Phân tầng chạy & Sharding:** Giữ smoke ngắn ở PR, đẩy full regression sang merge/nightly và shard song song trên CI.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Đội ban đầu có 60 ca E2E UI chạy mất 35 phút (trong đó 25 ca chỉ test các mã lỗi form đăng ký và 15 ca lặp lại luồng login UI). Sau khi đẩy 25 ca validation về API test và dùng auth `storageState`, bộ E2E UI còn 35 ca cốt lõi chạy trên 4 shard chỉ mất ~4 phút!
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ mua thêm runner CI để chạy song song bộ test phình to":** Tăng hạ tầng mà không tỉa trùng lặp và shift-down chỉ che tạm thời chi phí bảo trì; chi phí sửa selector và tiền runner sẽ tăng phi mã theo thời gian.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn dùng thẻ hoặc bộ lọc kịch bản để tách smoke test, regression test và hành trình có rủi ro cao như thế nào?"
+        knowledge: "Cơ chế gắn nhãn phân loại và lọc thực thi (metadata/tag như `@Tag` trong JUnit 5 hoặc nhóm TestNG) theo mức độ rủi ro, tần suất chạy và phạm vi dịch vụ để pipeline CI kích hoạt đúng tập kịch bản theo từng sự kiện."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi gắn nhãn phân loại rõ ràng bằng `@Tag` trong JUnit 5 (như `smoke`, `regression`, `high-risk`, `checkout`) hoặc annotation tùy biến kết hợp lọc theo sự kiện CI (`-Dgroups=...` trên Maven / `useJUnitPlatform { includeTags(...) }` trên Gradle) để mỗi bước pipeline chỉ chạy đúng tập kịch bản phù hợp.
+
+          **2. Quy ước gắn nhãn và lọc thực thi chuẩn:**
+          - **Nhãn theo tần suất & mục đích:** `@Tag("smoke")` (chạy mọi PR), `@Tag("regression")` (chạy merge/nightly).
+          - **Nhãn theo mức độ rủi ro / miền nghiệp vụ:** `@Tag("payment")`, `@Tag("auth")`, `@Tag("high-risk")` (chạy khi PR chạm vào dịch vụ thanh toán/xác thực hoặc trước release).
+          - **Nhãn đặc thù hạ tầng:** `@Tag("cross-browser")`, `@Tag("quarantine")` (tách riêng test đang điều tra flaky để không làm tắc PR trong lúc đang sửa, có ticket theo dõi hạn xử lý).
+
+          **3. Ví dụ minh họa cụ thể (JUnit 5 + Maven/Gradle):**
+          ```java
+          @Tag("smoke")
+          @Tag("payment")
+          @Test
+          void shouldCompleteCardPaymentJourney() { ... }
+          ```
+          ```bash
+          # PR CI: chi chay nhom smoke
+          ./mvnw verify -Dgroups=smoke
+          # Truoc release: chay ca smoke lan high-risk nhung loai tru quarantine
+          ./mvnw verify -Dgroups="smoke | high-risk" -DexcludedGroups=quarantine
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "để test trong `@Tag("quarantine")` mãi mãi":** Nếu không đặt quy tắc SLA (ví dụ phải sửa hoặc xóa trong 7 ngày, quá hạn tự động báo lỗi CI hoặc tạo issue tự động), `quarantine` sẽ biến thành bãi rác làm mất dần độ phủ E2E.
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn xác định tiêu chí chặn merge hoặc phát hành khi một bài E2E quan trọng thất bại và thông tin nào cần đưa cho người quyết định ra sao?"
+        knowledge: "Quy tắc Quality Gate trong CI/CD (phân tách bộ chặn cứng cho luồng cốt lõi với cảnh báo mềm) cùng gói thông tin quyết định phát hành gồm mức độ nghiêm trọng của hành trình, bằng chứng lỗi (trace/log/screenshot), khả năng tái hiện và phạm vi ảnh hưởng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi đặt **chặn cứng (hard block)** đối với bất kỳ thất bại nào ở tập luồng cốt lõi (`smoke`/`high-risk`), và chỉ cho phép **cảnh báo mềm hoặc xem xét miễn trừ có ký duyệt** ở các ca không trọng yếu. Khi fail xảy ra, pipeline phải cung cấp đủ **gói bằng chứng quyết định** gồm hành trình ảnh hưởng, lỗi đầu tiên vs sau retry, trace/log và phạm vi tác động.
+
+          **2. Phân tầng Quality Gate & Gói thông tin cho Release Owner:**
+          - **Quy tắc chặn cứng vs cảnh báo mềm:**
+            - *Chặn cứng merge/release:* Mọi lỗi trong luồng đăng nhập, phân quyền, thanh toán, lưu dữ liệu chính hoặc lỗi HTTP `5xx` phát sinh trên backend.
+            - *Cảnh báo mềm (non-blocking tạm thời):* Kiểm thử tương thích trình duyệt phụ ít người dùng hoặc lỗi thẩm mỹ không cản trở luồng (vẫn phải tạo ticket theo dõi).
+          - **Thông tin bắt buộc kèm báo cáo lỗi CI cho người quyết định:**
+            1. Tên hành trình nghiệp vụ & mức độ nghiêm trọng (ví dụ: *Thanh toán thẻ nội địa — Severity Blocker*).
+            2. Kết quả lịch sử trên `main` (lỗi **mới xuất hiện ở commit này** hay lỗi đã biết).
+            3. Bằng chứng trực tiếp: link tải `trace.zip`, screenshot tại bước fail, HTTP status + correlation ID / log backend tại thời điểm lỗi.
+            4. Kết luận phân loại nhanh: *App bug*, *Hạ tầng/Sandbox* hay *Automation selector*.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Khi ca `shouldCompleteCardPaymentJourney` fail ở bước PR, GitHub Actions tự động bình luận vào PR: `FAILED [Critical/Payment] — POST /api/payments returned 500 (traceId=9f8a...) + link download trace.zip`, đồng thời khóa nút Merge qua Branch Protection Rule.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "cho phép quyền `Bypass` chặn merge quá dễ dàng":** Nếu quản trị viên thường xuyên bấm merge dù `smoke` E2E đang đỏ với lý do *"chắc do môi trường"*, đội ngũ sẽ mất niềm tin vào Quality Gate và lỗi thật sớm muộn cũng lên production. Mọi ngoại lệ đều phải ghi rõ lý do và ticket theo dõi.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Bạn tổ chức theo dõi lịch sử kết quả để phân biệt một lỗi mới xuất hiện với một lỗi flaky đã biết như thế nào?"
+        knowledge: "Quản trị khả năng quan sát lịch sử kiểm thử (test history & trend dashboard) theo định danh ổn định của từng ca test, đối chiếu chuỗi kết quả qua các commit liên tiếp và liên kết với danh sách lỗi flaky đã ghi nhận để nhận diện ngay hồi quy mới."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi lưu trữ lịch sử chạy JUnit XML/Allure theo **định danh ổn định của từng ca test** qua mọi commit trên `main` và PR, sau đó đối chiếu chuỗi trạng thái gần nhất để phân biệt ngay **hồi quy mới** (trước đó xanh liên tục trên `main`, nay đỏ ở PR) với **lỗi flaky đã biết** (đã từng chớp tắt trên nhiều commit không liên quan).
+
+          **2. Cơ chế theo dõi lịch sử & phân biệt lỗi mới vs flaky:**
+          - **Định danh test case ổn định (Stable Test ID):** Giữ cố định tên package/class/method (hoặc Allure `@AllureId`), tránh sinh tên test chứa timestamp ngẫu nhiên làm đứt lịch sử.
+          - **Chuỗi lịch sử theo Commit (Commit Timeline):**
+            - `Pass -> Pass -> Pass -> FAIL (PR #412)` → **New Regression (Ưu tiên cao nhất, nghi lỗi do PR #412)**.
+            - `Pass -> Fail -> Pass -> Fail` trên các commit khác nhau → **Known Flaky Test (liên kết ticket đang sửa)**.
+          - **Báo cáo so sánh với Baseline nhánh `main`:** Công cụ báo cáo (Allure TestOps, ReportPortal, Build Scan hoặc GitHub Test Summary) gắn nhãn `NEW FAILURE` cho các ca vừa gãy so với kết quả mới nhất trên `main`.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Trên Dashboard, ca `CheckoutTest#applyCoupon` xanh 48/48 lần chạy gần nhất trên `main` nhưng vừa đỏ ở PR sửa dịch vụ Giỏ hàng → hệ thống gắn cờ `NEW REGRESSION`, chặn merge ngay để tác giả PR kiểm tra thay vì bị chìm lẫn với 1 ca flaky cũ đang có ticket theo dõi ở module Báo cáo.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "đổi tên hàm test hoặc thay đổi chuỗi tham số `@ParameterizedTest(name=...)` chứa giá trị ngẫu nhiên":** Nếu tên hiển thị test thay đổi mỗi lần chạy (`uniqueEmail=...`), hệ thống lịch sử sẽ coi mỗi lần chạy là một test case hoàn toàn mới, mất hết dữ liệu thống kê flaky! Luôn giữ tên test tĩnh hoặc không chứa UUID động.
+        readmeRelated:
+          anchorList: []
+  - groupID: 6
+    groupName: Kịch bản nâng cao, tối ưu hóa và đo hiệu quả bộ E2E
+    questions:
+      - index: 0
+        question: "Bạn đánh giá độ tin cậy của E2E test khi test xanh nhưng phía sau lại xuất hiện bản ghi sai trạng thái như thế nào?"
+        knowledge: "Khái niệm kiểm thử giả dương (false green / weak test oracle): nhận diện lỗ hổng khi assertion chỉ kiểm tra bề mặt giao diện (như thông báo toast hoặc điều hướng URL) mà thiếu xác minh hợp đồng API, trạng thái lưu trữ bền vững và hiệu ứng phụ phía sau."
+        answer: |
+          **1. Trả lời trực diện:**
+          Đó là tình trạng **kiểm thử giả dương (False Green / Weak Test Oracle)**: bài test có độ tin cậy rất thấp vì chỉ khẳng định biểu hiện bề mặt trên UI (toast thành công, chuyển URL) mà không kiểm chứng **trạng thái thực sự được lưu trữ và các tác dụng phụ phía sau**.
+
+          **2. Nguyên nhân gốc và cách nâng cấp độ tin cậy:**
+          - **Oracle quá yếu:** Optimistic UI hiện `"Đã lưu"` ngay khi vừa bấm nút trước lúc request thất bại hoặc mất trường dữ liệu.
+          - **Thiếu kiểm tra bền vững (Reload/Query Back):** Không tải lại trang hoặc truy vấn API đọc sau khi giao dịch kết thúc nên không biết dữ liệu có thực sự xuống DB không.
+          - **Thiếu kiểm tra bất biến trạng thái:** Chỉ kiểm tra trường `message` mà bỏ qua `status`, `amount`, `balance` hay bản ghi lịch sử liên quan.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - UI hiện toast `"Cập nhật thành công"` nhưng API vừa âm thầm lưu `status = DRAFT` thay vì `PUBLISHED`. Cách sửa là bổ sung truy vấn đọc lại (API GET hoặc reload trang) và assert trực tiếp các trường trạng thái cốt lõi trong DB/API.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tin vào một màu xanh không có lỗi lọt":** Một bộ E2E test yếu oracle nguy hiểm hơn không có test vì tạo cảm giác an toàn giả. Khi review PR test mới, luôn hỏi: *"Nếu backend bỏ quên lưu trường X hoặc lưu sai trạng thái Y, test này có đỏ không?"*.
+        readmeRelated:
+          anchorList: []
+      - index: 1
+        question: "Bạn xác minh tính nhất quán giữa thông báo trên UI, API phản hồi và dữ liệu lưu trữ trong một giao dịch E2E như thế nào?"
+        knowledge: "Nguyên lý đối chiếu đa tầng trong một giao dịch E2E (thông điệp hiển thị trên UI, mã trạng thái và payload của API, bản ghi lưu trữ hoặc truy vấn đọc lại sau giao dịch) nhằm phát hiện tình trạng optimistic UI hoặc sai lệch đồng bộ giữa frontend và backend."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi thực hiện **đối chiếu nhất quán đa tầng (Cross-layer Verification)** trong cùng giao dịch: bắt **phản hồi HTTP thật** từ API, xác nhận **thông điệp và dữ liệu hiển thị trên UI** khớp payload đó, rồi **truy vấn đọc lại / tải lại trang** để bảo đảm dữ liệu lưu trữ phía sau hoàn toàn đồng bộ.
+
+          **2. Ba điểm đối chiếu cho một giao dịch quan trọng:**
+          - **Tầng 1 — API Response:** Chặn/lắng nghe HTTP response của thao tác ghi (`POST/PUT`), kiểm tra status (`200`/`201`) và trích xuất `id`, `status`, `totalAmount` trả về.
+          - **Tầng 2 — UI Rendered State:** Khẳng định mã đơn, số tiền và trạng thái hiển thị trên giao diện khớp chính xác với giá trị từ API response (chống lỗi frontend tự tính lệch hoặc optimistic UI hiển thị sai).
+          - **Tầng 3 — Persistence Read-back:** Gọi `GET /api/orders/{id}` độc lập (hoặc `page.reload()`) sau giao dịch để chắc chắn dữ liệu đã commit bền vững xuống DB, không chỉ nằm trong state tạm của trình duyệt.
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java):**
+          ```java
+          Response res = page.waitForResponse(
+              r -> r.url().endsWith("/api/orders") && "POST".equals(r.request().method()),
+              () -> checkoutPage.clickConfirm());
+          assertThat(res.status()).isEqualTo(201);
+          String orderId = parseOrderId(res.text());
+          PlaywrightAssertions.assertThat(page.getByTestId("order-id")).hasText(orderId);
+          assertThat(orderApi.fetchOrder(orderId).status()).isEqualTo("CONFIRMED");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kiểm tra UI ngay lúc frontend dùng Optimistic Update":** Frontend có thể hiện trạng thái mới trước rồi âm thầm rollback sau 1 giây khi API trả `409`. Chỉ đối chiếu đủ cả HTTP response + read-back mới bắt được lỗi lệch pha này.
+        readmeRelated:
+          anchorList: []
+      - index: 2
+        question: "Bạn kiểm tra luồng hồi phục sau mất kết nối hoặc tải lại trang trong khi người dùng đang thực hiện giao dịch như thế nào?"
+        knowledge: "Kỹ thuật mô phỏng gián đoạn mạng (offline/abort request) và tải lại trang giữa giao dịch để kiểm chứng khả năng bảo toàn trạng thái tạm, cơ chế thử lại an toàn, tính lũy đẳng (idempotency key) và không tạo giao dịch trùng lặp."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi sử dụng tính năng **can thiệp mạng của trình duyệt (`page.route` / `context.setOffline`)** và thao tác **`page.reload()`** ngay giữa bước gửi giao dịch để xác minh hệ thống giữ nguyên trạng thái an toàn, cho phép thử lại sạch và **không tạo bản ghi trùng lặp** nhờ `Idempotency-Key`.
+
+          **2. Hai kịch bản gián đoạn quan trọng cần kiểm thử:**
+          - **Mất kết nối hoặc request bị abort giữa chừng:**
+            1. Chặn request `POST /api/payments` lần 1 bằng `route.abort()` (hoặc `setOffline(true)`).
+            2. Xác nhận UI hiển thị cảnh báo mất kết nối rõ ràng và mở lại nút thử lại (không treo spinner vô hạn).
+            3. Khôi phục mạng (`unroute` / `setOffline(false)`) và bấm thử lại → xác nhận giao dịch thành công và chỉ tạo đúng **1 bản ghi**.
+          - **Tải lại trang (`F5`) ngay sau khi bấm gửi / giữa quy trình nhiều bước:**
+            - Kiểm tra với cùng `Idempotency-Key` (hoặc trạng thái lưu trên server), hệ thống khôi phục bước hiện tại hoặc hiển thị kết quả giao dịch đã thực hiện thay vì trừ tiền 2 lần.
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java):**
+          ```java
+          // Chan lan gui dau tien de mo phong rot mang, sau do go chan va thu lai
+          page.route("**/api/payments", Route::abort);
+          checkoutPage.clickConfirm();
+          PlaywrightAssertions.assertThat(page.getByRole(AriaRole.ALERT)).containsText("Ket noi that bai");
+
+          page.unroute("**/api/payments");
+          checkoutPage.clickConfirm();
+          PlaywrightAssertions.assertThat(page.getByTestId("payment-status")).hasText("PAID");
+          assertThat(paymentApi.countByOrder(orderId)).isEqualTo(1);
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "double-submit khi user bấm liên tiếp hoặc retry sau timeout":** Trong thực tế mạng yếu, request lần 1 vẫn tới được backend nhưng response bị rớt trên đường về. Kiểm thử phải bao phủ cả kịch bản *request đã vào server nhưng client bị đứt mạng*, xác minh `Idempotency-Key` ngăn tạo 2 đơn/2 giao dịch trừ tiền.
+        readmeRelated:
+          anchorList: []
+      - index: 3
+        question: "Bạn thiết kế kiểm thử phiên đăng nhập hết hạn hoặc quyền bị thu hồi giữa một hành trình nhiều bước ra sao?"
+        knowledge: "Kỹ thuật giả lập biến đổi ngữ cảnh bảo mật giữa luồng (hết hạn/thu hồi token, xóa cookie phiên hoặc hạ quyền người dùng qua API quản trị trước bước xác nhận) để xác minh hệ thống chuyển hướng xác thực, chặn ở backend (`401`/`403`) và không cho phép thực thi trái phép."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi mô phỏng sự kiện bảo mật xảy ra **ngay trước bước xác nhận cuối cùng** — bằng cách thu hồi token/xóa cookie phiên hoặc gọi API quản trị hạ quyền tài khoản trong lúc form đang mở — rồi xác nhận cả **backend từ chối (`401`/`403`)** lẫn **UI xử lý an toàn** (chuyển hướng đăng nhập hoặc báo không có quyền mà không thực thi hành động).
+
+          **2. Hai kịch bản kiểm thử thay đổi ngữ cảnh bảo mật giữa luồng:**
+          - **Phiên đăng nhập hết hạn (`401 Unauthorized`):** Người dùng mở sẵn màn hình tạo/duyệt giao dịch; trước khi bấm *Xác nhận*, test gọi API `logout`/revoke session (hoặc `context.clearCookies()`) → khi bấm *Xác nhận*, API phải trả `401`, không thay đổi dữ liệu và UI điều hướng về trang đăng nhập (hoặc mở modal re-auth) chứ không văng màn hình trắng.
+          - **Quyền bị thu hồi giữa chừng (`403 Forbidden`):** Người dùng có quyền `APPROVER` mở trang duyệt yêu cầu; test dùng phiên Admin thu hồi quyền `APPROVER` của user đó trước khi bấm nút *Duyệt* → API bắt buộc chặn `403` (chứng minh kiểm tra quyền thực hiện ở backend chứ không chỉ ẩn nút trên UI!).
+
+          **3. Ví dụ minh họa cụ thể:**
+          ```java
+          approvalPage.openPendingRequest(requestId);
+          // Admin thu hoi quyen cua nguoi duyet trong luc trang van dang mo
+          adminApi.revokeRole(approverUserId, "APPROVER");
+
+          Response resp = page.waitForResponse(r -> r.url().contains("/approve"),
+              () -> approvalPage.clickApprove());
+          assertThat(resp.status()).isEqualTo(403);
+          assertThat(requestApi.getStatus(requestId)).isEqualTo("PENDING");
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chỉ kiểm tra UI ẩn nút khi không có quyền":** Ẩn nút trên frontend không phải là bảo mật. Chỉ khi để màn hình đang mở rồi thu hồi quyền/bắn request trực tiếp mới chứng minh được backend thực sự thực thi kiểm soát truy cập (`403`).
+        readmeRelated:
+          anchorList: []
+      - index: 4
+        question: "Bạn thiết kế E2E test cho luồng nhiều vai trò, chẳng hạn người tạo yêu cầu và người duyệt yêu cầu, mà không làm nhiễm trạng thái giữa các vai trò như thế nào?"
+        knowledge: "Cô lập phiên làm việc đa vai trò bằng các ngữ cảnh trình duyệt tách biệt (nhiều `BrowserContext` độc lập trong Playwright hoặc nhiều phiên `WebDriver` riêng trong Selenium) để cookie/localStorage không chồng chéo và chuyển tiếp dữ liệu qua định danh nghiệp vụ thật."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi mở **một `BrowserContext` (hoặc `WebDriver` session) tách biệt cho từng vai trò** trên cùng một kịch bản để cookie, JWT và `localStorage` hoàn toàn không lẫn vào nhau, rồi truyền `requestId` giữa hai vai trò như một quy trình cộng tác thật.
+
+          **2. So sánh cách cô lập đa vai trò vs cách làm dễ lỗi:**
+          - **Cách hay lỗi:** Dùng 1 `Page` duy nhất, làm xong bước Người tạo rồi bấm Logout → Login lại Người duyệt (vừa chậm, vừa dễ sót cookie/cache cũ hoặc token `localStorage` chưa xóa sạch).
+          - **Cách chuẩn (Multi-Context Isolation):**
+            - `requesterCtx` (nạp auth của nhân viên A) → tạo yêu cầu trên UI và lấy `requestId`.
+            - `approverCtx` (nạp auth của quản lý B) → mở chi tiết `requestId` và bấm phê duyệt.
+            - Quay lại `requesterCtx` → reload/kiểm tra trạng thái yêu cầu đã chuyển thành `APPROVED` (thậm chí kiểm tra cập nhật real-time qua WebSocket/polling nếu có).
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java):**
+          ```java
+          try (BrowserContext requesterCtx = browser.newContext(requesterAuthOptions);
+               BrowserContext approverCtx = browser.newContext(approverAuthOptions)) {
+              Page requesterPage = requesterCtx.newPage();
+              Page approverPage = approverCtx.newPage();
+
+              String reqId = submitLeaveRequestOnUi(requesterPage);
+              approveRequestOnUi(approverPage, reqId);
+              assertRequestStatusVisible(requesterPage, reqId, "APPROVED");
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "dùng 2 tab trong CÙNG 1 `BrowserContext` cho 2 user khác nhau":** Mọi tab trong cùng 1 `BrowserContext` đều dùng chung cookie và `localStorage`! Khi tab 2 đăng nhập bằng tài khoản Quản lý, tab 1 tự động bị ghi đè phiên thành Quản lý mà người viết test không hay biết.
+        readmeRelated:
+          anchorList: []
+      - index: 5
+        question: "Bạn nhận diện ranh giới giữa E2E test chức năng và kiểm thử khả năng truy cập để lựa chọn kiểm tra phù hợp trong hành trình UI ra sao?"
+        knowledge: "Phân biệt mục tiêu kiểm chứng luồng nghiệp vụ đầu cuối với kiểm thử khả năng truy cập (a11y: điều hướng bàn phím, thuộc tính ARIA, độ tương phản); cách lồng ghép quét tự động có chọn lọc (như `axe-core`) tại các màn hình trọng yếu mà không làm rối hoặc quá tải bộ E2E chức năng."
+        answer: |
+          **1. Trả lời trực diện:**
+          **E2E chức năng** trả lời câu hỏi *"Luồng nghiệp vụ từ đầu đến cuối có hoạt động đúng không?"*, còn **Accessibility (a11y) test** trả lời *"Người khuyết tật/dùng bàn phím/screen reader có sử dụng được giao diện đó theo chuẩn WCAG không?"*. Tôi giữ ranh giới tách bạch: ưu tiên dùng ARIA role trong locator E2E, và lồng ghép quét `axe-core` tại một số điểm dừng màn hình chính hoặc trong suite riêng.
+
+          **2. Bảng phân định ranh giới và cách kết hợp hiệu quả:**
+
+          | Khía cạnh | Functional E2E Test | Accessibility (a11y) Check |
+          | :--- | :--- | :--- |
+          | **Mục tiêu chính** | Xác minh logic nghiệp vụ, dữ liệu, API & DB | Xác minh chuẩn WCAG (ARIA, contrast, focus, label, tab order) |
+          | **Công cụ / Kỹ thuật** | Playwright/Selenium theo user journey | `@axe-core/playwright` scan + kiểm thử bàn phím (`Tab`, `Enter`, `Escape`) |
+          | **Cách tích hợp CI** | Chạy ở PR smoke & regression | Quét tự động tại các trang trạng thái đại diện (form, modal, checkout) ở bộ riêng hoặc cuối màn hình chính |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Trong 1 ca chuyên kiểm tra modal thanh toán: dùng phím bàn phím thật `page.keyboard().press("Tab")` / `"Escape"` kiểm tra focus trap, và gọi `AxeBuilder(page).analyze()` kiểm tra không có vi phạm mức `critical`/`serious` thay vì chạy `AxeBuilder` ở mọi bước click của 50 test chức năng khác.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tin rằng `axe-core` xanh = đạt 100% accessibility":** Quét tự động chỉ bắt được ~30–40% lỗi WCAG (thiếu `alt`, sai contrast, thiếu label). Các lỗi như thứ tự `Tab` nhảy lung tung hay focus không quay về nút mở khi đóng modal vẫn cần vài kịch bản tương tác bàn phím chủ đích (và kiểm tra thủ công với screen reader).
+        readmeRelated:
+          anchorList: []
+      - index: 6
+        question: "Bạn sử dụng API để chuẩn bị trạng thái rồi đi qua UI cho bước trọng tâm nhằm rút ngắn E2E test như thế nào?"
+        knowledge: "Mẫu thiết kế Hybrid E2E (API-assisted setup và tiêm trạng thái xác thực): dùng API nghiệp vụ tạo dữ liệu nền và nạp phiên đăng nhập (cookie/storage state) thay vì lặp lại các thao tác UI phụ, chỉ chạy trình duyệt qua đoạn tương tác trọng tâm cần kiểm chứng."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi áp dụng mẫu **Hybrid E2E (API-assisted setup + Storage State)**: dùng API nghiệp vụ để tạo dữ liệu tiền điều kiện và đăng nhập trước để lấy cookie/`localStorage` (`storageState`), sau đó mở thẳng `BrowserContext` vào đúng trang đích để thực hiện và kiểm chứng thao tác UI trọng tâm.
+
+          **2. Quy trình 3 bước của Hybrid E2E:**
+          - **Bước 1 — Auth State Reuse:** Đăng nhập 1 lần qua API (hoặc qua UI ở hook thiết lập worker) rồi lưu trạng thái xác thực (`context.storageState(...)` trong Playwright hoặc tiêm cookie/token trước khi vào trang trong Selenium).
+          - **Bước 2 — API Data Precondition:** Gọi REST API tạo nhanh sản phẩm, giỏ hàng hoặc đơn nháp (`POST /api/test/orders` hoặc API chuẩn) chỉ trong ~`50ms` thay vì bấm 15 thao tác UI mất `20s`.
+          - **Bước 3 — Focused UI Journey:** Mở URL trực tiếp tới màn hình trọng tâm (ví dụ `/checkout/{orderId}`), thực hiện tương tác người dùng cần kiểm chứng và đối chiếu kết quả đa tầng.
+
+          **3. Ví dụ minh họa cụ thể (Playwright Java):**
+          ```java
+          // Nap phien dang nhap va du lieu gio hang qua API truoc khi mo UI thanh toan
+          Path authFile = authHelper.loginViaApiAndSaveState(userEmail, password);
+          String draftOrderId = orderApi.createDraftOrder(userToken, "SKU-01", 2);
+
+          try (BrowserContext ctx = browser.newContext(new Browser.NewContextOptions().setStorageStatePath(authFile))) {
+              Page page = ctx.newPage();
+              page.navigate(baseUrl + "/checkout/" + draftOrderId);
+              // Chi chay UI tai buoc trong tam thanh toan
+          }
+          ```
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "không còn ca nào test luồng Login và Tạo giỏ hàng trên UI":** Hybrid E2E dùng để tăng tốc cho 80–90% ca chuyên sâu phía sau; vẫn phải giữ 1–2 ca smoke test đi trọn vẹn từ màn hình Login và Thêm giỏ hàng trên UI thật.
+        readmeRelated:
+          anchorList: []
+      - index: 7
+        question: "Khi một luồng E2E mất quá nhiều thời gian, bạn tìm những bước không đóng góp vào bằng chứng cần kiểm tra và tối ưu ra sao?"
+        knowledge: "Phân tích hồ sơ thời gian thực thi (step profiling/trace timeline) để phát hiện các bước dư thừa (đăng nhập lặp qua UI, tạo dữ liệu vòng vo, thời gian chờ thừa), chuyển phần thiết lập sang API hoặc hợp nhất hợp lý mà vẫn bảo toàn bằng chứng nghiệp vụ."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi mở **trace timeline / step duration profiling** của kịch bản chậm để xác định từng chặng chiếm bao nhiêu giây, phân loại bước nào tạo ra **bằng chứng trực tiếp cho mục tiêu ca test** và bước nào chỉ là **thiết lập phụ trợ lặp lại**, rồi chuyển các bước phụ sang API hoặc gộp/cắt chờ thừa.
+
+          **2. Quy trình 4 bước tối ưu một kịch bản E2E chậm:**
+          1. **Đo thời gian từng chặng (Step Profiling):** Xem Playwright Trace hoặc log timestamp từng bước để tìm điểm nghẽn (thường 60–70% thời gian rơi vào login UI lặp lại, tạo dữ liệu qua nhiều màn hình phụ, hoặc `Thread.sleep` ẩn).
+          2. **Loại bỏ bước setup UI không liên quan tới assertion:** Thay đăng nhập + điền 3 form tạo dữ liệu nền bằng API setup + `storageState`.
+          3. **Thay chờ cứng bằng chờ điều kiện động:** Xóa mọi `sleep` và tối ưu điều kiện chờ đúng tín hiệu nhanh nhất (ví dụ chờ API response thay vì chờ animation phụ).
+          4. **Chặn tài nguyên bên thứ ba không cần thiết khi test chức năng:** Trong một số trường hợp, abort/stub các script quảng cáo/analytics bên thứ ba hay làm chậm `load` event trang mà không ảnh hưởng nghiệp vụ.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Kịch bản *Xuất hóa đơn VAT* chạy mất 52s: Trace cho thấy 12s vào Login UI, 25s vào bấm chọn 5 màn hình tạo đơn, 5s ngủ cứng chờ tải file, và chỉ 10s thực sự test màn hình hóa đơn. Chuyển 2 bước đầu sang API setup và dùng `waitForDownload` kéo thời gian xuống còn **11s** mà bằng chứng kiểm chứng hóa đơn vẫn giữ nguyên 100%.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "gộp mọi kịch bản độc lập vào 1 siêu kịch bản dài 10 phút để đỡ login lại":** Làm vậy sẽ tạo chuỗi phụ thuộc dài (bước 2 fail là mất luôn kết quả kiểm tra bước 3–10) và không shard song song được. Cách đúng là giữ các ca ngắn, độc lập và tái sử dụng `storageState`.
+        readmeRelated:
+          anchorList: []
+      - index: 8
+        question: "Bạn kiểm thử quy trình rollback hoặc bù trừ khi một hành trình trải qua nhiều dịch vụ mà một bước cuối bị lỗi như thế nào?"
+        knowledge: "Nguyên lý giao dịch phân tán (Saga và compensating transaction) kết hợp tiêm lỗi có kiểm soát (fault injection/stub lỗi ở dịch vụ cuối) để xác minh các dịch vụ trước đó hoàn tác hoặc chuyển về trạng thái bù trừ nhất quán thay vì để lại dữ liệu treo."
+        answer: |
+          **1. Trả lời trực diện:**
+          Để kiểm thử quy trình Saga/bù trừ khi bước cuối thất bại, tôi áp dụng **tiêm lỗi có kiểm soát (fault injection)** vào dịch vụ cuối trong môi trường test, rồi dùng **bounded polling** kiểm chứng toàn bộ các dịch vụ trước đó đều đã thực hiện **giao dịch bù trừ (compensating transaction)** về trạng thái nhất quán và thông báo đúng cho người dùng.
+
+          **2. Các điểm kiểm chứng cho luồng Saga có lỗi ở bước cuối:**
+          - **Chuỗi bình thường:** *Dịch vụ Đơn hàng (reserve) → Dịch vụ Kho (giữ hàng) → Dịch vụ Thanh toán (trừ tiền)*, trong đó *Thanh toán* bị ép lỗi (`502` / `CARD_DECLINED` qua WireMock hoặc sandbox test card từ chối).
+          - **Kiểm chứng UI:** Giao diện hiển thị rõ giao dịch thất bại và lý do, không kẹt vô hạn ở trạng thái `"Đang xử lý"`.
+          - **Kiểm chứng Bù trừ đa dịch vụ (Compensating Invariants):**
+            1. Đơn hàng chuyển sang `FAILED` / `CANCELLED` (không treo ở `PROCESSING`).
+            2. Tồn kho đã giữ trước đó được **nhả lại đúng số lượng ban đầu** (`reservedStock == 0`).
+            3. Điểm thưởng/ví đã tạm giữ (nếu có) được hoàn trả đầy đủ.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Giả lập cổng thanh toán trả `402 Payment Declined` sau khi UI đặt đơn trừ tạm `2` sản phẩm trong kho → dùng `Awaitility` chờ tối đa 15s xác nhận `inventoryApi.getAvailable("SKU-01") == stockBefore` và `orderApi.getStatus(orderId) == "CANCELLED_PAYMENT_FAILED"`.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "kiểm tra tồn kho ngay lập tức sau khi nhận lỗi HTTP":** Compensating transaction trong kiến trúc event-driven/Saga thường chạy bất đồng bộ qua Kafka/RabbitMQ sau vài trăm mili-giây. Nếu assert ngay không dùng polling có giới hạn sẽ bị false fail.
+        readmeRelated:
+          anchorList: []
+      - index: 9
+        question: "Bạn tổ chức review và bảo trì kịch bản E2E khi hành vi nghiệp vụ thay đổi để tránh giữ các assertion lỗi thời ra sao?"
+        knowledge: "Quy trình đồng bộ vòng đời đặc tả nghiệp vụ và mã kiểm thử E2E: cập nhật kịch bản cùng pull request thay đổi tính năng, rà soát tính hợp lệ của assertion theo tiêu chí chấp nhận mới và loại bỏ hoặc viết lại ca kiểm thử đã lỗi thời."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi gắn chặt việc bảo trì E2E vào **cùng Pull Request thay đổi tính năng (co-evolution)** thay vì tách thành việc làm sau, kết hợp quy trình **review tiêu chí chấp nhận mới** và **dọn dẹp định kỳ các ca không còn giá trị** để tránh giữ assertion lỗi thời hay sửa test cho xanh một cách máy móc.
+
+          **2. Quy trình bảo trì E2E bền vững:**
+          - **Cập nhật trong cùng PR (Definition of Done):** Khi PR thay đổi luồng nghiệp vụ hoặc hợp đồng UI/API, tác giả (hoặc cặp Dev–QA) phải cập nhật hoặc thêm E2E tương ứng trong chính PR đó trước khi merge.
+          - **Review kiểm tra "Sửa test cho xanh vs Sửa theo nghiệp vụ mới":** Khi một E2E đỏ sau thay đổi code, người review phải đối chiếu với Product Spec / Acceptance Criteria mới trước khi cho phép đổi `expected` trong assertion (tránh tình huống vô tình hợp thức hóa một bug mới).
+          - **Tỉa bỏ & Tái cấu trúc định kỳ:** Nếu một tính năng bị gỡ bỏ hoặc đã được bảo vệ chắc ở tầng API/Integration test, mạnh dạn xóa ca E2E dư thừa thay vì nuôi một suite cồng kềnh.
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Khi nghiệp vụ đổi chính sách hoàn tiền từ *"tự động duyệt trong 7 ngày"* sang *"chờ quản lý duyệt mọi đơn hoàn tiền"*, PR sửa backend/UI bắt buộc cập nhật luôn E2E từ kỳ vọng trạng thái `REFUNDED` ngay sang `PENDING_APPROVAL` và bổ sung bước duyệt của vai trò Manager.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "tắt tạm hoặc `@Disabled` test khi đổi tính năng rồi quên bật lại":** Hàng chục `@Disabled` tích tụ qua các quý là dấu hiệu bộ E2E đang mục ruỗng. Mọi `@Disabled` phải gắn mã ticket có thời hạn xử lý hoặc bị chặn bởi quy tắc review.
+        readmeRelated:
+          anchorList: []
+      - index: 10
+        question: "Bạn đo tỷ lệ flaky, thời gian chạy, lỗi sản phẩm lọt qua và độ bao phủ hành trình để quyết định cải thiện bộ E2E test như thế nào?"
+        knowledge: "Hệ thống chỉ số đo lường hiệu quả bộ E2E (flaky rate, thời lượng chạy và vòng phản hồi CI, số lỗi sản phẩm lọt qua trên luồng trọng yếu, mức bao phủ hành trình rủi ro cao) làm căn cứ định lượng để ưu tiên ổn định hóa, cắt giảm hay bổ sung kiểm thử."
+        answer: |
+          **1. Trả lời trực diện:**
+          Tôi không đánh giá bộ E2E qua "tổng số ca test", mà theo dõi **4 chỉ số định lượng gắn trực tiếp với giá trị kỹ thuật và nghiệp vụ**: **Flaky Rate**, **Thời gian phản hồi CI (Duration/p95)**, **Escaped Defects (lỗi lọt lên production)** và **Critical Journey Coverage** để ra quyết định đầu tư cải thiện đúng chỗ.
+
+          **2. Bốn chỉ số và hành động cải thiện tương ứng:**
+
+          | Chỉ số | Ý nghĩa & Cách đo | Ngưỡng cảnh báo & Hành động |
+          | :--- | :--- | :--- |
+          | **Flaky Rate** | % số lần chạy vừa fail vừa pass trên cùng commit (pass-on-retry) | Nếu `> 1–2%`: ưu tiên dừng thêm test mới để ổn định hóa wait, cô lập dữ liệu và triage nguyên nhân |
+          | **PR Feedback Duration (`p95`)** | Thời gian từ lúc mở PR đến khi bộ E2E gate trả kết quả | Nếu `> 10 phút`: shift-down ca biên xuống API/Unit test, chuyển sang API setup, tăng sharding |
+          | **Escaped Defects** | Số sự cố production xảy ra trên các luồng đã có hoặc chưa có E2E | Phân tích post-mortem: nếu lọt do thiếu oracle → siết assertion đa tầng; nếu thiếu kịch bản → thêm ca smoke có giá trị |
+          | **Critical Journey Coverage** | % các hành trình doanh thu/rủi ro cao (P0/P1) được bảo vệ đầu cuối | Nếu `< 100%` trên P0: bổ sung kịch bản P0 trước khi viết thêm test cho các tính năng phụ ít rủi ro |
+
+          **3. Ví dụ minh họa cụ thể:**
+          - Sau một quý đo lường: PR duration đang là `18 phút`, flaky rate `4.5%`, và có `2` lỗi production lọt ở bước thanh toán webhook vì E2E chỉ kiểm tra UI chuyển trang. Đội hành động cụ thể: (1) xóa `15` ca validation trùng lặp (giảm PR xuống `6 phút`), (2) cô lập tài khoản theo worker (giảm flaky xuống `< 0.5%`), và (3) thêm assertion kiểm tra trạng thái đơn ở API/DB sau webhook.
+
+          **4. Lưu ý thực tế & Bẫy phỏng vấn:**
+          - **Bẫy "chạy theo KPI số lượng kịch bản E2E viết mới mỗi sprint":** Đếm số lượng ca test khuyến khích viết tràn lan các ca giá trị thấp, làm tăng thời gian CI và flaky rate trong khi lỗi nghiêm trọng vẫn lọt qua. Giá trị thật của bộ E2E nằm ở **tín hiệu tin cậy cao, nhanh và bảo vệ đúng hành trình trọng yếu**.
+        readmeRelated:
+          anchorList: []
